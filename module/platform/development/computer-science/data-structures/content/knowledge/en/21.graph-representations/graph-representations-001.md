@@ -1,155 +1,155 @@
-# Đỉnh, cạnh, cung và lựa chọn định danh cho đối tượng
+# Vertices, Edges, Arcs, and Choosing Identifiers for Objects
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Biểu diễn đồ thị
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Build data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learn invariants, operations, and time/space complexity to choose the right structure for each problem.  
+> **Chapter:** Graph Representations
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô hình hóa một đồ thị bằng tập đỉnh và tập cạnh/cung.
-2. Phân biệt **đỉnh (vertex)**, **cạnh vô hướng (edge)** và **cung có hướng (arc)**.
-3. Xác định khi nào thứ tự hai đầu mút có ý nghĩa.
-4. Nhận biết khuyên (self-loop), cạnh song song và các biến thể của đồ thị.
-5. Phân biệt danh tính (identity), nhãn hiển thị (label) và thuộc tính của đối tượng.
-6. Chọn ID ổn định cho đỉnh và cạnh trong dữ liệu thực tế.
-7. Mô hình hóa các đối tượng nghiệp vụ thành đỉnh và quan hệ giữa chúng thành cạnh/cung.
-8. Cài đặt mô hình đồ thị cơ bản bằng Python và kiểm tra các bất biến của dữ liệu.
+1. Model a graph using a set of vertices and a set of edges/arcs.
+2. Distinguish between a **vertex**, an **undirected edge**, and a **directed arc**.
+3. Determine when the order of the two endpoints matters.
+4. Recognize self-loops, parallel edges, and graph variants.
+5. Distinguish between an object's identity, display label, and attributes.
+6. Choose stable IDs for vertices and edges in real-world data.
+7. Model business objects as vertices and their relationships as edges/arcs.
+8. Implement a basic graph model in Python and validate data invariants.
 
-## 1. Đồ thị mô tả những đối tượng và quan hệ nào?
+## 1. What Objects and Relationships Do Graphs Describe?
 
-Một mạng lưới đường bộ có các thành phố và những con đường nối chúng. Một mạng xã hội có người dùng và quan hệ theo dõi. Một hệ thống phụ thuộc phần mềm có các gói và quan hệ “A cần B”. Những bài toán này có cùng cấu trúc:
+A road network has cities and roads connecting them. A social network has users and follow relationships. A software dependency system has packages and "A needs B" relationships. These problems share the same structure:
 
-- Có một tập **đối tượng** cần mô hình hóa.
-- Có một tập **quan hệ** giữa các đối tượng.
-- Ta muốn truy vấn, phân tích hoặc biến đổi các quan hệ đó.
+- There is a set of **objects** to model.
+- There is a set of **relationships** between objects.
+- We want to query, analyze, or transform those relationships.
 
-**Đồ thị (graph)** là mô hình toán học gồm các đỉnh và các cạnh/cung nối các đỉnh.
+A **graph** is a mathematical model consisting of vertices and edges/arcs connecting the vertices.
 
-Ký hiệu tổng quát:
+General notation:
 
 ~~~text
 G = (V, E)
 ~~~
 
-Trong đó:
+Where:
 
-- V (vertex set) là tập các đỉnh.
-- E (edge set) là tập các cạnh hoặc cung, tùy loại đồ thị.
+- V (vertex set) is the set of vertices.
+- E (edge set) is the set of edges or arcs, depending on the graph type.
 
-Ví dụ mạng đường bộ:
+Road network example:
 
 ~~~text
-V = {Hà Nội, Hải Phòng, Đà Nẵng, Huế}
+V = {Hanoi, Hai Phong, Da Nang, Hue}
 E = {
-    {Hà Nội, Hải Phòng},
-    {Đà Nẵng, Huế}
+    {Hanoi, Hai Phong},
+    {Da Nang, Hue}
 }
 ~~~
 
-Mỗi thành phố là một đỉnh. Mỗi con đường được mô hình hóa là một cạnh nối hai đỉnh.
+Each city is a vertex. Each road is modeled as an edge connecting two vertices.
 
-Điểm quan trọng là đồ thị mô tả **quan hệ**, không chỉ là danh sách đối tượng. Nếu chỉ lưu danh sách thành phố mà không lưu quan hệ đường đi, ta chưa có mạng lưới đường bộ.
+The key point is that a graph describes **relationships**, not just a list of objects. If we only store a list of cities without storing road connections, we do not yet have a road network.
 
-## 2. Đỉnh (vertex): đối tượng được đưa vào đồ thị
+## 2. Vertex: An Object Placed in the Graph
 
-**Đỉnh** là một thực thể mà bài toán muốn xem xét như một nút trong mạng.
+A **vertex** is an entity that the problem treats as a node in the network.
 
-Ví dụ:
+Examples:
 
-| Bài toán | Đỉnh đại diện cho |
+| Problem | Vertex represents |
 | --- | --- |
-| Mạng xã hội | Người dùng |
-| Bản đồ | Giao lộ, thành phố hoặc địa điểm |
-| Mạng máy tính | Router, switch hoặc máy chủ |
-| Phụ thuộc phần mềm | Gói thư viện hoặc tác vụ |
-| Quy trình công việc | Công đoạn hoặc trạng thái |
-| Sinh học | Protein, gene hoặc chất chuyển hóa |
+| Social network | User |
+| Map | Intersection, city, or location |
+| Computer network | Router, switch, or server |
+| Software dependencies | Library package or task |
+| Workflow | Step or state |
+| Biology | Protein, gene, or metabolite |
 
-### 2.1. Một đỉnh nên đại diện cho một đơn vị có danh tính rõ
+### 2.1. A Vertex Should Represent an Unit with Clear Identity
 
-Giả sử hệ thống có hai người cùng tên “An”. Nếu dùng tên làm định danh, hai người có thể bị nhập nhầm thành một đỉnh.
+Suppose a system has two people both named "An". If the name is used as the identifier, the two people could be mistakenly merged into a single vertex.
 
 ~~~text
-Người A: id = user-104, tên = An
-Người B: id = user-287, tên = An
+Person A: id = user-104, name = An
+Person B: id = user-287, name = An
 ~~~
 
-Đây là hai đỉnh khác nhau vì ID khác nhau, dù nhãn hiển thị giống nhau.
+These are two different vertices because their IDs differ, even though their display labels are identical.
 
-### 2.2. Đỉnh có thể mang thuộc tính
+### 2.2. Vertices Can Carry Attributes
 
-Ngoài ID, một đỉnh có thể có:
+In addition to an ID, a vertex may have:
 
-- Tên hiển thị.
-- Loại đối tượng.
-- Tọa độ địa lý.
-- Trạng thái hoạt động.
-- Thời điểm tạo.
-- Metadata riêng của ứng dụng.
+- Display name.
+- Object type.
+- Geographic coordinates.
+- Operational status.
+- Creation timestamp.
+- Application-specific metadata.
 
-Ví dụ:
+Example:
 
 ~~~python
 vertex = {
     "id": "station-17",
-    "label": "Ga trung tâm",
+    "label": "Central Station",
     "kind": "rail_station",
     "latitude": 10.776,
     "longitude": 106.701,
 }
 ~~~
 
-Các thuộc tính giúp mô tả đối tượng, còn id xác định đối tượng nào đang được tham chiếu.
+Attributes help describe the object, while `id` identifies which object is being referenced.
 
-## 3. Cạnh vô hướng (edge): quan hệ không có chiều
+## 3. Undirected Edge: A Directionless Relationship
 
-Trong đồ thị vô hướng, một cạnh nối hai đỉnh mà không gán chiều từ đầu này sang đầu kia.
+In an undirected graph, an edge connects two vertices without assigning a direction from one end to the other.
 
 ~~~text
 A ----- B
 ~~~
 
-Ta viết cạnh giữa u và v là:
+We write the edge between u and v as:
 
 ~~~text
 {u, v}
 ~~~
 
-Hai đầu mút có vai trò ngang nhau:
+Both endpoints play an equal role:
 
 ~~~text
 {u, v} = {v, u}
 ~~~
 
-Với đồ thị đơn vô hướng, tập cạnh có thể được xem là một tập các cặp đỉnh **không có thứ tự**:
+For a simple undirected graph, the edge set can be viewed as a set of **unordered** vertex pairs:
 
 ~~~text
-E ⊆ {{u, v} | u, v ∈ V và u != v}
+E ⊆ {{u, v} | u, v ∈ V and u != v}
 ~~~
 
-Điều kiện u != v loại khuyên; nếu mô hình cho phép khuyên hoặc cạnh song song, cần mở rộng định nghĩa cạnh.
+The condition `u != v` excludes self-loops; if the model allows self-loops or parallel edges, the edge definition must be extended.
 
-Ví dụ:
+Examples:
 
-- Hai thành phố có đường hai chiều.
-- Hai người là bạn của nhau theo quan hệ đối xứng.
-- Hai thiết bị nối với nhau bằng một liên kết không định hướng.
+- Two cities connected by a two-way road.
+- Two people who are friends in a symmetric relationship.
+- Two devices connected by an undirected link.
 
-Nếu A là bạn của B thì quan hệ cũng đồng thời thể hiện B là bạn của A. Vì vậy, một cạnh vô hướng là mô hình tự nhiên.
+If A is a friend of B, the relationship simultaneously expresses that B is a friend of A. Therefore, an undirected edge is a natural model.
 
-### 3.1. Đầu mút của cạnh
+### 3.1. Endpoints of an Edge
 
-Hai đỉnh được nối bởi một cạnh gọi là **hai đầu mút (endpoints)**. Cạnh e = {u, v} liên thuộc với cả u và v.
+The two vertices connected by an edge are called its **endpoints**. The edge e = {u, v} is incident to both u and v.
 
-Trong đồ thị đơn, cạnh nối hai đỉnh phân biệt và giữa một cặp đỉnh chỉ có tối đa một cạnh.
+In a simple graph, an edge connects two distinct vertices, and there is at most one edge between a pair of vertices.
 
-### 3.2. Bậc của đỉnh
+### 3.2. Degree of a Vertex
 
-Trong đồ thị vô hướng, **bậc (degree)** của đỉnh v là số cạnh liên thuộc với v. Nếu có khuyên tại v, khuyên được tính hai lần vào bậc theo quy ước đồ thị vô hướng.
+In an undirected graph, the **degree** of vertex v is the number of edges incident to v. If there is a self-loop at v, the loop is counted twice toward the degree by undirected graph convention.
 
-Ví dụ:
+Example:
 
 ~~~text
     A
@@ -164,61 +164,61 @@ Ví dụ:
 - deg(C) = 3.
 - deg(D) = 1.
 
-Định lý bắt tay:
+Handshaking lemma:
 
 ~~~text
 Σ deg(v) = 2|E|
 ~~~
 
-Mỗi cạnh vô hướng đóng góp một đơn vị bậc cho mỗi đầu mút, nên tổng bậc bằng hai lần số cạnh (với khuyên đóng góp hai vào cùng một đỉnh).
+Each undirected edge contributes one unit of degree to each endpoint, so the total degree equals twice the number of edges (with a self-loop contributing two to the same vertex).
 
-## 4. Cung có hướng (arc): quan hệ có chiều
+## 4. Directed Arc: A Relationship with Direction
 
-Trong đồ thị có hướng, quan hệ đi từ một đỉnh nguồn tới một đỉnh đích.
+In a directed graph, the relationship goes from a source vertex to a target vertex.
 
 ~~~text
 A ----> B
 ~~~
 
-Ta viết cung từ u đến v là:
+We write an arc from u to v as:
 
 ~~~text
 (u, v)
 ~~~
 
-Thứ tự hai đầu mút có ý nghĩa:
+The order of the two endpoints matters:
 
 ~~~text
 (u, v) != (v, u)
 ~~~
 
-Với đồ thị đơn có hướng, tập cung là một tập các cặp **có thứ tự**:
+For a simple directed graph, the arc set is a set of **ordered** pairs:
 
 ~~~text
 A ⊆ V × V
 ~~~
 
-Nếu không cho phép khuyên thì loại các cặp (u, u). Nếu cho phép nhiều cung cùng chiều giữa một cặp đỉnh, cần lưu từng cung như một đối tượng riêng.
+If self-loops are disallowed, pairs (u, u) are excluded. If multiple arcs in the same direction between a pair of vertices are allowed, each arc must be stored as a separate object.
 
-Ví dụ:
+Examples:
 
-- A theo dõi B trên mạng xã hội không có nghĩa B theo dõi A.
-- Công việc A phụ thuộc vào B không có nghĩa B phụ thuộc vào A.
-- Một tuyến đường một chiều từ u đến v không tự động cho phép đi từ v về u.
+- A following B on a social network does not mean B follows A.
+- Task A depending on B does not mean B depends on A.
+- A one-way route from u to v does not automatically allow traveling from v back to u.
 
-### 4.1. Đỉnh nguồn và đỉnh đích
+### 4.1. Source and Target Vertices
 
-Với cung (u, v):
+For arc (u, v):
 
-- u là **đỉnh nguồn (tail/source)**.
-- v là **đỉnh đích (head/target)**.
+- u is the **source vertex (tail/source)**.
+- v is the **target vertex (head/target)**.
 
-Đối với đỉnh trong đồ thị có hướng:
+For a vertex in a directed graph:
 
-- **Bậc vào (in-degree):** số cung đi vào đỉnh.
-- **Bậc ra (out-degree):** số cung đi ra khỏi đỉnh.
+- **In-degree:** the number of arcs entering the vertex.
+- **Out-degree:** the number of arcs leaving the vertex.
 
-Ví dụ:
+Example:
 
 ~~~text
 A ----> C <---- B
@@ -227,44 +227,44 @@ A ----> C <---- B
         D
 ~~~
 
-- A có out-degree 1, in-degree 0.
-- B có out-degree 1, in-degree 0.
-- C có in-degree 2, out-degree 1.
-- D có in-degree 1, out-degree 0.
+- A has out-degree 1, in-degree 0.
+- B has out-degree 1, in-degree 0.
+- C has in-degree 2, out-degree 1.
+- D has in-degree 1, out-degree 0.
 
-Tổng bậc vào và tổng bậc ra đều bằng số cung:
+Both the sum of in-degrees and the sum of out-degrees equal the number of arcs:
 
 ~~~text
 Σ indegree(v) = |E|
 Σ outdegree(v) = |E|
 ~~~
 
-### 4.2. Không thay cung bằng cạnh vô hướng
+### 4.2. Do Not Replace Arcs with Undirected Edges
 
-Nếu ứng dụng lưu cung A → B rồi truy vấn B → A, kết quả phải phụ thuộc vào việc có cung ngược hay không.
+If an application stores arc A → B and then queries B → A, the result must depend on whether the reverse arc exists.
 
-Nếu bỏ chiều, ta sẽ làm mất thông tin quan trọng. Trong đồ thị phụ thuộc, điều đó có thể đảo ngược thứ tự thực thi; trong mạng xã hội, có thể biến quan hệ theo dõi một chiều thành quan hệ bạn bè hai chiều.
+Dropping direction loses important information. In a dependency graph, doing so can invert execution order; in a social network, it can turn a one-way follow relationship into a two-way friendship.
 
-## 5. Đồ thị vô hướng và có hướng: chọn theo ngữ nghĩa
+## 5. Undirected and Directed Graphs: Choosing by Semantics
 
-| Câu hỏi về quan hệ | Mô hình phù hợp |
+| Question about the relationship | Suitable model |
 | --- | --- |
-| Hai người có phải bạn của nhau không? | Cạnh vô hướng, nếu tình bạn được xác nhận hai chiều |
-| A có theo dõi B không? | Cung có hướng A → B |
-| Đường có cho phép đi lại hai chiều không? | Cạnh vô hướng |
-| Tuyến đường chỉ cho phép đi từ A sang B? | Cung A → B |
-| Gói A cần gói B trước khi chạy? | Cung phụ thuộc theo quy ước rõ ràng |
-| Hai thiết bị có liên kết vật lý đối xứng? | Cạnh vô hướng |
+| Are two people friends with each other? | Undirected edge, if friendship is mutually confirmed |
+| Does A follow B? | Directed arc A → B |
+| Does the road allow two-way traffic? | Undirected edge |
+| Does the route only allow travel from A to B? | Arc A → B |
+| Does package A require package B before running? | Dependency arc under a clearly defined convention |
+| Do two devices have a symmetric physical link? | Undirected edge |
 
-Một quan hệ trong đời thực có thể cần nhiều đồ thị khác nhau tùy câu hỏi. Chẳng hạn, đường bộ có thể có một đồ thị vô hướng về kết nối vật lý và một đồ thị có hướng về chiều lưu thông.
+A real-world relationship may require multiple different graphs depending on the question. For instance, a road system might have an undirected graph for physical connectivity and a directed graph for traffic flow direction.
 
-## 6. Khuyên và cạnh song song
+## 6. Self-Loops and Parallel Edges
 
-Không phải mọi đồ thị đều bị giới hạn ở một cạnh giữa hai đỉnh phân biệt.
+Not every graph is restricted to a single edge between two distinct vertices.
 
-### 6.1. Khuyên (self-loop)
+### 6.1. Self-Loop
 
-Khuyên là cạnh/cung nối một đỉnh với chính nó:
+A self-loop is an edge/arc connecting a vertex to itself:
 
 ~~~text
    ┌───┐
@@ -272,71 +272,71 @@ Khuyên là cạnh/cung nối một đỉnh với chính nó:
    A --┘
 ~~~
 
-Trong đồ thị có hướng, khuyên tại u là cung (u, u). Trong đồ thị vô hướng, khuyên là cạnh {u, u}.
+In a directed graph, a self-loop at u is the arc (u, u). In an undirected graph, a self-loop is the edge {u, u}.
 
-Khuyên có thể mang ý nghĩa:
+A self-loop can signify:
 
-- Một trạng thái có thể chuyển về chính nó.
-- Một máy chủ tự gửi sự kiện tới chính nó.
-- Một đỉnh có quan hệ tự tham chiếu.
+- A state that can transition back to itself.
+- A server sending events to itself.
+- A vertex with a self-referential relationship.
 
-Đồ thị đơn vô hướng thường không cho phép khuyên. Các mô hình tổng quát hơn có thể cho phép.
+Simple undirected graphs typically disallow self-loops. More general models may allow them.
 
-### 6.2. Cạnh song song (parallel edges)
+### 6.2. Parallel Edges
 
-Hai hoặc nhiều cạnh song song là các cạnh khác nhau cùng nối một cặp đỉnh.
+Two or more parallel edges are distinct edges connecting the same pair of vertices.
 
 ~~~text
 A ===== B
  \_____/
 ~~~
 
-Ví dụ giữa hai thành phố có nhiều tuyến đường khác nhau; giữa hai máy chủ có nhiều kênh kết nối vật lý độc lập.
+For example, between two cities there are multiple different routes; between two servers there are multiple independent physical connection channels.
 
-Nếu các cạnh chỉ được xác định bằng cặp đầu mút, ta không phân biệt được các tuyến đường riêng. Khi cần giữ từng tuyến, mỗi cạnh phải có ID riêng.
+If edges are identified solely by their endpoint pair, individual routes cannot be distinguished. When each route must be preserved, every edge must have its own ID.
 
-### 6.3. Các loại đồ thị thường gặp
+### 6.3. Common Graph Types
 
-| Loại | Hướng | Khuyên | Cạnh/cung song song |
+| Type | Directed | Self-loops | Parallel edges/arcs |
 | --- | --- | --- | --- |
-| Đồ thị đơn vô hướng | Không | Không | Không |
-| Đa đồ thị vô hướng | Không | Tùy định nghĩa | Có |
-| Giả đồ thị vô hướng | Không | Có | Có thể có |
-| Đồ thị đơn có hướng | Có | Thường không | Không |
-| Đa đồ thị có hướng | Có | Tùy định nghĩa | Có |
+| Simple undirected graph | No | No | No |
+| Undirected multigraph | No | By definition | Yes |
+| Undirected pseudograph | No | Yes | Possible |
+| Simple directed graph | Yes | Usually no | No |
+| Directed multigraph | Yes | By definition | Yes |
 
-Tên gọi và quy ước khuyên/cạnh song song có thể khác nhau giữa tài liệu. Khi thiết kế API, hãy ghi rõ mô hình cho phép những trường hợp nào.
+Terminology and conventions for self-loops/parallel edges can vary across texts. When designing an API, explicitly document which cases the model allows.
 
-## 7. Cạnh có trọng số và thuộc tính
+## 7. Weighted Edges and Attributes
 
-Một cạnh/cung có thể mang thêm dữ liệu:
+An edge/arc can carry additional data:
 
-- Khoảng cách hoặc thời gian di chuyển.
-- Chi phí truyền dữ liệu.
-- Dung lượng liên kết.
-- Độ tin cậy.
-- Loại quan hệ.
-- Thời điểm bắt đầu/kết thúc hiệu lực.
+- Distance or travel time.
+- Data transmission cost.
+- Link capacity.
+- Reliability.
+- Relationship type.
+- Validity start/end timestamps.
 
-Đồ thị có trọng số thường được mô tả:
+A weighted graph is often written as:
 
 ~~~text
 G = (V, E, w)
 ~~~
 
-Trong đó w ánh xạ mỗi cạnh/cung tới một giá trị trọng số.
+Where w maps each edge/arc to a weight value.
 
-Ví dụ:
+Example:
 
 ~~~text
-Hà Nội ---- 120 km ---- Hải Phòng
+Hanoi ---- 120 km ---- Hai Phong
 ~~~
 
-Trọng số là thuộc tính của **quan hệ cụ thể**, không phải danh tính của hai thành phố. Nếu có hai tuyến đường giữa cùng hai thành phố, mỗi tuyến có thể có trọng số khác nhau.
+Weight is an attribute of a **specific relationship**, not the identity of the two cities. If there are two routes between the same two cities, each route can have a different weight.
 
-### 7.1. Không đồng nhất trọng số với ID cạnh
+### 7.1. Do Not Equate Weight with Edge ID
 
-Hai cạnh có thể cùng trọng số nhưng vẫn là hai đối tượng khác nhau. Ngược lại, một cạnh có thể được cập nhật trọng số mà vẫn giữ nguyên danh tính.
+Two edges can have the same weight yet still be two different objects. Conversely, an edge can have its weight updated while keeping its identity intact.
 
 ~~~text
 edge_id = road-701
@@ -345,161 +345,161 @@ target  = city-09
 weight  = 120
 ~~~
 
-Nếu ngày mai tuyến đường được đo lại thành 118 km, ID road-701 vẫn có thể giữ nguyên vì đó vẫn là cùng tuyến đường.
+If tomorrow the route is re-measured as 118 km, the ID `road-701` can still remain unchanged because it is still the same route.
 
-## 8. Danh tính, nhãn và thuộc tính là ba khái niệm khác nhau
+## 8. Identity, Label, and Attributes Are Three Distinct Concepts
 
-Đây là quyết định thiết kế quan trọng khi chuyển dữ liệu nghiệp vụ thành đồ thị.
+This is an important design decision when turning business data into a graph.
 
-### 8.1. Identity (danh tính)
+### 8.1. Identity
 
-Identity trả lời câu hỏi: **đây có phải cùng một đối tượng hay không?**
+Identity answers the question: **is this the exact same object?**
 
-Một ID tốt thường:
+A good ID is usually:
 
-- Duy nhất trong phạm vi đã chọn.
-- Ổn định trong vòng đời đối tượng.
-- Không phụ thuộc vào tên hiển thị có thể thay đổi.
-- Có thể được dùng để tham chiếu từ cạnh, bảng phụ hoặc hệ thống khác.
+- Unique within the chosen scope.
+- Stable over the object's lifecycle.
+- Independent of mutable display names.
+- Usable as a reference from edges, auxiliary tables, or other systems.
 
-Ví dụ: user-104, station-17, UUID hoặc khóa chính trong cơ sở dữ liệu.
+Examples: `user-104`, `station-17`, a UUID, or a database primary key.
 
-### 8.2. Label (nhãn hiển thị)
+### 8.2. Label
 
-Label là tên dễ đọc cho người dùng:
+A label is a human-readable display name:
 
 ~~~text
 id    = station-17
-label = Ga trung tâm
+label = Central Station
 ~~~
 
-Label có thể trùng hoặc thay đổi. Đổi tên ga không nên làm đứt các cạnh đang tham chiếu tới ga đó.
+Labels can be duplicated or changed. Renaming a station should not break edges referencing that station.
 
-### 8.3. Attributes (thuộc tính)
+### 8.3. Attributes
 
-Thuộc tính mô tả trạng thái hoặc dữ liệu của đối tượng:
+Attributes describe an object's state or data:
 
 ~~~text
 id       = station-17
-label    = Ga trung tâm
+label    = Central Station
 status   = active
 platform = 6
 ~~~
 
-Thay đổi status hoặc số sân ga không có nghĩa là tạo ra một đỉnh mới.
+Changing `status` or the platform count does not mean creating a new vertex.
 
-### 8.4. Bảng phân biệt
+### 8.4. Comparison Table
 
-| Thành phần | Câu hỏi trả lời | Có nên thay đổi thường xuyên? | Dùng làm khóa tham chiếu? |
+| Component | Question answered | Should it change often? | Used as reference key? |
 | --- | --- | --- | --- |
-| ID | Đối tượng nào? | Không nên | Có |
-| Label | Hiển thị tên gì? | Có thể | Thường không |
-| Attribute | Đối tượng có đặc điểm/trạng thái nào? | Có thể | Không mặc định |
+| ID | Which object? | Should not | Yes |
+| Label | What name to display? | Can | Usually not |
+| Attribute | What properties/state does the object have? | Can | Not by default |
 
-Không dùng tên, email, tọa độ hoặc trọng số làm ID chỉ vì chúng đang có vẻ duy nhất. Hãy cân nhắc liệu giá trị ấy có thể đổi, tái sử dụng hoặc chuẩn hóa theo cách khác trong tương lai.
+Do not use names, emails, coordinates, or weights as IDs merely because they currently appear unique. Consider whether the value could change, be reused, or be normalized differently in the future.
 
-## 9. Chọn định danh cho đỉnh
+## 9. Choosing Identifiers for Vertices
 
-### 9.1. ID tự nhiên (natural key)
+### 9.1. Natural Key
 
-ID tự nhiên là thuộc tính vốn có trong miền nghiệp vụ và được dùng để nhận diện đối tượng, ví dụ:
+A natural key is an attribute inherent to the business domain used to identify an object, for example:
 
-- Mã ISBN của một ấn bản sách.
-- Mã sân bay IATA.
-- Mã sản phẩm do hệ thống chuẩn hóa.
+- The ISBN of a book edition.
+- An IATA airport code.
+- A standardized product code in a system.
 
-Ưu điểm:
+Advantages:
 
-- Có ý nghĩa nghiệp vụ.
-- Có thể dùng chung giữa nhiều hệ thống.
-- Dễ đọc và đối chiếu dữ liệu.
+- Carries business meaning.
+- Can be shared across multiple systems.
+- Easy to read and reconcile data.
 
-Rủi ro:
+Risks:
 
-- Có thể thay đổi khi quy tắc nghiệp vụ đổi.
-- Có thể tái sử dụng hoặc không duy nhất toàn cục.
-- Có thể có vấn đề về chữ hoa/thường, dấu cách hoặc chuẩn hóa.
+- Can change when business rules change.
+- May be reused or not globally unique.
+- May suffer from case, whitespace, or normalization issues.
 
-Chỉ dùng natural key khi hợp đồng nghiệp vụ bảo đảm tính duy nhất và ổn định cần thiết.
+Use a natural key only when the business contract guarantees the required uniqueness and stability.
 
-### 9.2. ID thay thế (surrogate key)
+### 9.2. Surrogate Key
 
-Surrogate key là ID do hệ thống cấp, chẳng hạn số nguyên tăng dần hoặc UUID:
+A surrogate key is a system-assigned ID, such as an auto-incrementing integer or a UUID:
 
 ~~~text
 vertex_id = 8f1a... (UUID)
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Không phụ thuộc tên hay thuộc tính hiển thị.
-- Dễ giữ ổn định khi đối tượng đổi thông tin.
-- Phù hợp làm khóa tham chiếu giữa vertex và edge.
+- Independent of display names or attributes.
+- Easy to keep stable when the object's info changes.
+- Well-suited as a reference key between vertices and edges.
 
-Nhược điểm:
+Disadvantages:
 
-- Không tự mang ý nghĩa nghiệp vụ.
-- Cần cơ chế cấp và bảo đảm duy nhất.
-- UUID dài hơn số nguyên nhỏ trong một số cách lưu trữ.
+- Carries no inherent business meaning.
+- Requires a mechanism to generate and guarantee uniqueness.
+- UUIDs are longer than small integers in some storage layouts.
 
-### 9.3. ID cục bộ và ID toàn cục
+### 9.3. Local IDs and Global IDs
 
-ID 42 có thể duy nhất trong một đồ thị nhưng trùng với 42 ở đồ thị khác. Nếu nhiều đồ thị được hợp nhất hoặc tham chiếu chéo, cần:
+ID `42` may be unique within one graph but collide with `42` in another graph. If multiple graphs are merged or cross-referenced, you need to:
 
-- Dùng UUID toàn cục; hoặc
-- Dùng cặp (namespace, local_id); hoặc
-- Dùng ID có tiền tố hệ thống/tenant.
+- Use a global UUID; or
+- Use a `(namespace, local_id)` pair; or
+- Use an ID prefixed with the system/tenant.
 
-Ví dụ:
+Example:
 
 ~~~text
 (tenant-a, 42)
 (tenant-b, 42)
 ~~~
 
-Hai ID cục bộ giống nhau vẫn xác định hai đỉnh khác nhau vì namespace khác nhau.
+Two identical local IDs still identify two different vertices because their namespaces differ.
 
-### 9.4. Không dùng vị trí trong mảng làm ID lâu dài
+### 9.4. Do Not Use Array Positions as Long-Term IDs
 
-Trong một cấu trúc tạm thời, index có thể dùng làm ID nội bộ:
+In a temporary structure, an index can serve as an internal ID:
 
 ~~~python
 vertices = ["A", "B", "C"]
 # A -> 0, B -> 1, C -> 2
 ~~~
 
-Nhưng nếu xóa phần tử ở giữa rồi dồn mảng, index của các đỉnh sau nó có thể thay đổi. Khi cạnh lưu index cũ, quan hệ sẽ trỏ nhầm đối tượng.
+However, if an element in the middle is deleted and the array is compacted, the indices of subsequent vertices can shift. When edges store old indices, relationships will point to the wrong objects.
 
-Nếu dùng index để tối ưu bộ nhớ, hãy duy trì một bảng ánh xạ ID ổn định sang index hiện tại và cập nhật mọi tham chiếu khi tái tổ chức.
+If using indices to optimize memory, maintain a mapping table from stable IDs to current indices and update all references upon reorganization.
 
-## 10. Chọn định danh cho cạnh/cung
+## 10. Choosing Identifiers for Edges/Arcs
 
-Với đồ thị đơn, đôi khi cặp đầu mút đủ để xác định một cạnh. Với đa đồ thị hoặc dữ liệu cạnh có vòng đời riêng, nên cấp ID riêng cho từng cạnh.
+For simple graphs, an endpoint pair is sometimes enough to identify an edge. For multigraphs or edge data with an independent lifecycle, assign a separate ID to each edge.
 
-### 10.1. Khi nào cặp đầu mút là đủ?
+### 10.1. When Is an Endpoint Pair Enough?
 
-Nếu:
+If:
 
-- Không cho phép cạnh song song.
-- Không có khuyên.
-- Mỗi cặp đầu mút chỉ có một quan hệ.
-- Không cần tham chiếu cạnh độc lập từ hệ thống khác.
+- Parallel edges are not allowed.
+- There are no self-loops.
+- Each pair of endpoints has at most one relationship.
+- No independent reference to the edge is needed from other systems.
 
-Thì cạnh vô hướng có thể được nhận diện bằng cặp đã chuẩn hóa:
+Then an undirected edge can be identified by a canonicalized pair:
 
 ~~~text
 key({u, v}) = (min(u, v), max(u, v))
 ~~~
 
-Với cung có hướng, giữ thứ tự:
+For a directed arc, preserve the order:
 
 ~~~text
 key((u, v)) = (u, v)
 ~~~
 
-### 10.2. Khi nào cần edge_id?
+### 10.2. When Is an `edge_id` Needed?
 
-Nếu hai thành phố có nhiều tuyến đường, hoặc hai người có nhiều loại quan hệ khác nhau, cặp đỉnh không còn duy nhất.
+If two cities have multiple routes, or two people have multiple different kinds of relationships, the vertex pair is no longer unique.
 
 ~~~text
 edge_id = route-17
@@ -509,30 +509,30 @@ kind    = highway
 weight  = 12.5
 ~~~
 
-Một tuyến khác giữa A và B có ID route-29. Cả hai cùng đầu mút nhưng là hai cạnh khác nhau.
+Another route between A and B has ID `route-29`. Both share the same endpoints yet are two different edges.
 
-### 10.3. Cạnh vô hướng cần chuẩn hóa đầu mút khi tạo khóa
+### 10.3. Undirected Edges Need Endpoint Canonicalization When Forming Keys
 
-Nếu dùng tuple làm khóa cho cạnh vô hướng, (u, v) và (v, u) phải được xem là cùng một cặp:
+If using a tuple as a key for an undirected edge, `(u, v)` and `(v, u)` must be treated as the same pair:
 
 ~~~python
 def undirected_pair(u, v):
     return (u, v) if u <= v else (v, u)
 ~~~
 
-Hàm này giả định ID có thể so sánh được và không cho phép hai loại ID không tương thích. Nếu ID là UUID/string, có thể chuẩn hóa theo một thứ tự ổn định đã định nghĩa.
+This function assumes IDs are comparable and forbids incompatible ID types. If IDs are UUIDs/strings, they can be canonicalized using a defined stable ordering.
 
-Với cung có hướng, **không sắp xếp hai đầu mút**:
+For directed arcs, **do not sort the two endpoints**:
 
 ~~~python
 directed_key = (source, target)
 ~~~
 
-Nếu vô tình chuẩn hóa cung như cạnh vô hướng, ta sẽ gộp A → B và B → A thành một quan hệ duy nhất.
+Accidentally canonicalizing arcs like undirected edges will merge A → B and B → A into a single relationship.
 
-## 11. Mô hình hóa đối tượng bằng Python
+## 11. Modeling Objects in Python
 
-Dùng dataclass giúp phân biệt rõ ID, nhãn và thuộc tính:
+Using `dataclass` helps clearly separate ID, label, and attributes:
 
 ~~~python
 from dataclasses import dataclass, field
@@ -555,18 +555,18 @@ class Edge:
     attributes: dict[str, Any] = field(default_factory=dict)
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- Vertex.id là danh tính đỉnh.
-- Vertex.label chỉ để hiển thị.
-- Edge.id phân biệt từng quan hệ nếu cần.
-- source và target tham chiếu ID của hai đỉnh.
-- Cấu hình directed của Graph quyết định thứ tự source/target có ý nghĩa hay không.
-- weight và attributes mô tả quan hệ.
+- `Vertex.id` is the vertex's identity.
+- `Vertex.label` is solely for display.
+- `Edge.id` distinguishes individual relationships when needed.
+- `source` and `target` reference the IDs of the two vertices.
+- The `directed` configuration of `Graph` determines whether `source`/`target` order matters.
+- `weight` and `attributes` describe the relationship.
 
-Với ứng dụng lớn, thường nên tách directed/undirected thành hai loại cạnh hoặc hai lớp đồ thị riêng để không phải kiểm tra cờ ở mọi thao tác.
+For large applications, it is often better to separate directed/undirected into two edge types or two distinct graph classes to avoid checking flags on every operation.
 
-### 11.1. Một Graph tối giản có kiểm tra tham chiếu
+### 11.1. A Minimal Graph with Reference Validation
 
 ~~~python
 class Graph:
@@ -609,22 +609,22 @@ class Graph:
         self._endpoint_index.setdefault(key, []).append(edge.id)
 ~~~
 
-Đây là mô hình lõi để minh họa ID và kiểm tra hợp đồng:
+This is a core model illustrating IDs and contract checks:
 
-- ID đỉnh và ID cạnh phải duy nhất trong graph.
-- Cạnh chỉ được thêm khi cả hai đầu mút đã tồn tại.
-- Khuyên và cạnh song song được kiểm soát bằng cấu hình.
-- Với graph vô hướng, endpoint key được chuẩn hóa; với graph có hướng, giữ nguyên thứ tự.
+- Vertex IDs and edge IDs must be unique within the graph.
+- An edge can only be added when both endpoints already exist.
+- Self-loops and parallel edges are controlled via configuration.
+- For undirected graphs, the endpoint key is canonicalized; for directed graphs, order is preserved.
 
-Code này chưa triển khai xóa đỉnh/cạnh hoặc adjacency index cho truy vấn láng giềng. Khi xóa một đỉnh trong ứng dụng thật, cần quy định xử lý các cạnh liên thuộc: từ chối nếu còn cạnh, hoặc xóa các cạnh đó trong cùng một thao tác nhất quán.
+This code does not yet implement vertex/edge deletion or an adjacency index for neighbor queries. When deleting a vertex in a real application, you must specify how incident edges are handled: reject if edges remain, or delete those edges in the same consistent operation.
 
-### 11.2. Ví dụ sử dụng
+### 11.2. Usage Example
 
 ~~~python
 graph = Graph(directed=False)
 
-graph.add_vertex(Vertex("city-a", "Hà Nội"))
-graph.add_vertex(Vertex("city-b", "Hải Phòng"))
+graph.add_vertex(Vertex("city-a", "Hanoi"))
+graph.add_vertex(Vertex("city-b", "Hai Phong"))
 
 graph.add_edge(Edge(
     id="road-01",
@@ -634,11 +634,11 @@ graph.add_edge(Edge(
 ))
 ~~~
 
-Nếu đổi label của city-a từ “Hà Nội” sang một nhãn khác, cạnh road-01 vẫn trỏ đúng đỉnh vì nó tham chiếu ID.
+If `city-a`'s label changes from "Hanoi" to another label, edge `road-01` still points to the right vertex because it references the ID.
 
-### 11.3. Kiểm tra hướng và cạnh song song
+### 11.3. Checking Direction and Parallel Edges
 
-Đồ thị vô hướng không cho phép cạnh song song trong cấu hình mặc định. Vì thế thêm cạnh ngược đầu mút với ID khác vẫn bị xem là trùng:
+An undirected graph disallows parallel edges under the default configuration. Therefore, adding an edge with reversed endpoints and a different ID is still considered a duplicate:
 
 ~~~python
 try:
@@ -649,10 +649,10 @@ try:
         weight=125.0,
     ))
 except ValueError:
-    pass  # Cùng một cặp đầu mút vô hướng đã tồn tại.
+    pass  # The same undirected endpoint pair already exists.
 ~~~
 
-Trong đồ thị có hướng, hai cung ngược chiều là hai quan hệ khác nhau:
+In a directed graph, two opposite arcs are two different relationships:
 
 ~~~python
 directed_graph = Graph(directed=True)
@@ -664,75 +664,75 @@ directed_graph.add_edge(Edge("arc-2", "B", "A"))
 assert len(directed_graph.edges) == 2
 ~~~
 
-Nếu nghiệp vụ cần hai tuyến riêng cùng chiều giữa A và B, bật allow_parallel=True và cấp edge_id khác nhau cho từng tuyến.
+If the domain requires two separate routes in the same direction between A and B, enable `allow_parallel=True` and assign a distinct `edge_id` to each route.
 
-## 12. Lựa chọn mô hình cho một số miền nghiệp vụ
+## 12. Choosing Models for Specific Business Domains
 
-### 12.1. Mạng xã hội
+### 12.1. Social Networks
 
-Đỉnh:
+Vertices:
 
 ~~~text
 user_id, display_name, joined_at
 ~~~
 
-Cung:
+Arcs:
 
 ~~~text
 follower_id -> followed_id
 ~~~
 
-Nếu nền tảng có quan hệ bạn bè hai chiều, có thể mô hình riêng bằng cạnh vô hướng hoặc hai cung đối xứng tùy các truy vấn cần thực hiện.
+If the platform has bidirectional friendships, they can be modeled separately with undirected edges or two symmetric arcs depending on the queries needed.
 
-Không dùng display_name làm ID vì người dùng có thể đổi tên hoặc trùng tên.
+Do not use `display_name` as an ID because users can rename themselves or share identical names.
 
-### 12.2. Bản đồ và giao thông
+### 12.2. Maps and Transportation
 
-Đỉnh có thể là giao lộ, không nhất thiết là thành phố. Cạnh/cung đại diện cho đoạn đường giữa hai giao lộ.
+Vertices can be intersections, not necessarily cities. Edges/arcs represent road segments between two intersections.
 
-- Đường hai chiều: cạnh vô hướng hoặc hai cung đối xứng.
-- Đường một chiều: cung.
-- Nhiều làn/tuyến song song cần phân biệt: nhiều edge_id.
-- Trọng số có thể là chiều dài, thời gian hoặc chi phí.
+- Two-way roads: undirected edges or two symmetric arcs.
+- One-way roads: arcs.
+- Multiple parallel lanes/routes needing distinction: multiple `edge_id`s.
+- Weights can be length, time, or cost.
 
-Nếu cần định tuyến theo thời gian thực, trọng số có thể thay đổi mà ID đoạn đường vẫn ổn định.
+If real-time routing is needed, weights can change while segment IDs remain stable.
 
-### 12.3. Phụ thuộc phần mềm
+### 12.3. Software Dependencies
 
-Đỉnh là package/module. Cung có thể biểu diễn:
+Vertices are packages/modules. Arcs can represent:
 
 ~~~text
 package-A -> package-B
 ~~~
 
-Hãy định nghĩa rõ chiều cung có nghĩa là “A phụ thuộc B” hay “A phải chạy trước B”. Hai quy ước này ngược nhau. Chọn một quy ước và giữ nhất quán trong toàn bộ thuật toán.
+Clearly define whether the arc direction means "A depends on B" or "A must run before B". These two conventions are opposites. Pick one convention and keep it consistent across all algorithms.
 
-ID package nên phân biệt phiên bản nếu các phiên bản được coi là đối tượng khác nhau:
+Package IDs should distinguish versions if different versions are treated as distinct objects:
 
 ~~~text
 package = (name, version, registry)
 ~~~
 
-### 12.4. Mạng máy tính
+### 12.4. Computer Networks
 
-Đỉnh là interface, thiết bị hoặc router tùy mức phân giải của bài toán. Cạnh có thể là kết nối vật lý; cung có thể biểu diễn luồng dữ liệu một chiều.
+Vertices are interfaces, devices, or routers depending on the problem's granularity. Edges can represent physical connections; arcs can represent one-way data flows.
 
-Một thiết bị có nhiều cổng. Nếu chỉ dùng device_id làm đỉnh, có thể mất thông tin kết nối theo cổng. Khi câu hỏi cần phân biệt cổng, hãy mô hình mỗi interface là một đỉnh hoặc lưu port_id như thuộc tính/định danh của endpoint.
+A device has multiple ports. If only `device_id` is used as a vertex, per-port connection info can be lost. When queries need to distinguish ports, model each interface as a vertex or store `port_id` as an attribute/identifier of the endpoint.
 
-## 13. Kiểm tra mô hình đồ thị
+## 13. Validating a Graph Model
 
-Trước khi chạy thuật toán trên đồ thị, hãy kiểm tra các bất biến dữ liệu:
+Before running algorithms on a graph, verify the data invariants:
 
-1. Mọi vertex ID là duy nhất trong namespace.
-2. Mọi edge ID là duy nhất nếu cạnh được định danh riêng.
-3. Source và target của mỗi cạnh đều tham chiếu tới vertex đang tồn tại.
-4. Cạnh vô hướng không phụ thuộc thứ tự hai đầu mút.
-5. Cung có hướng giữ nguyên thứ tự source/target.
-6. Khuyên và cạnh song song tuân theo đúng chính sách graph.
-7. Trọng số có miền giá trị hợp lệ theo thuật toán (ví dụ Dijkstra yêu cầu trọng số không âm).
-8. Label và attributes không bị dùng nhầm làm identity.
+1. Every vertex ID is unique within its namespace.
+2. Every edge ID is unique if edges are individually identified.
+3. Both source and target of every edge reference an existing vertex.
+4. Undirected edges do not depend on endpoint order.
+5. Directed arcs preserve source/target order.
+6. Self-loops and parallel edges obey the graph policy.
+7. Weights fall within the valid value domain for the algorithm (for example, Dijkstra requires non-negative weights).
+8. Labels and attributes are not misused as identities.
 
-### 13.1. Kiểm tra tham chiếu bằng Python
+### 13.1. Reference Validation in Python
 
 ~~~python
 def validate_graph(graph):
@@ -748,81 +748,81 @@ def validate_graph(graph):
         assert edge_id in graph._endpoint_index.get(key, [])
 ~~~
 
-Đây là kiểm tra nhất quán cho cấu trúc Graph minh họa ở phần 11. Nếu graph cho phép xóa/cập nhật, validator cần kiểm tra thêm chiều ngược từ endpoint index về edge table để phát hiện ID mồ côi.
+This is a consistency check for the `Graph` structure illustrated in Section 11. If the graph supports deletions/updates, the validator also needs to check the reverse direction from the endpoint index back to the edge table to detect orphaned IDs.
 
-## 14. Những lỗi mô hình hóa thường gặp
+## 14. Common Modeling Mistakes
 
-1. **Dùng label làm ID:** đổi tên có thể làm đứt tham chiếu; hai đối tượng trùng tên có thể bị nhập nhầm.
-2. **Coi cạnh và cung giống nhau:** mất chiều quan hệ.
-3. **Sắp xếp đầu mút của cung:** vô tình đồng nhất u → v với v → u.
-4. **Dùng cặp đầu mút làm ID trong đa đồ thị:** không phân biệt được nhiều cạnh cùng nối hai đỉnh.
-5. **Dùng trọng số làm ID:** hai quan hệ có thể cùng trọng số; trọng số còn có thể thay đổi.
-6. **Dùng index mảng làm ID bền vững:** xóa hoặc sắp xếp lại mảng có thể làm index đổi nghĩa.
-7. **Quên kiểm tra đỉnh tồn tại trước khi thêm cạnh:** tạo tham chiếu treo.
-8. **Không định nghĩa khuyên/cạnh song song:** thuật toán và dữ liệu có thể hiểu khác nhau.
-9. **Nhầm quan hệ đối xứng với quan hệ hai chiều:** hai cung ngược chiều có thể có thuộc tính/trọng số riêng.
-10. **Chọn sai mức phân giải của đỉnh:** ví dụ dùng cả thiết bị làm một đỉnh trong khi cần phân biệt từng cổng.
-11. **Không ghi rõ chiều phụ thuộc:** thuật toán topo sort có thể cho thứ tự ngược ý nghĩa.
-12. **Đồng nhất ID cục bộ giữa nhiều tenant:** ID giống nhau có thể trỏ tới hai đối tượng khác nhau.
+1. **Using a label as an ID:** renaming can break references; two objects with the same name can be confused.
+2. **Treating edges and arcs as the same:** loses relationship direction.
+3. **Sorting endpoints of a directed arc:** accidentally equates u → v with v → u.
+4. **Using endpoint pairs as IDs in a multigraph:** cannot distinguish multiple edges connecting the same two vertices.
+5. **Using weight as an ID:** two relationships can share the same weight, and weights can change.
+6. **Using array indices as persistent IDs:** deleting or reordering elements shifts index meanings.
+7. **Forgetting to check vertex existence before adding an edge:** creates dangling references.
+8. **Not defining self-loop/parallel edge policy:** algorithms and data may interpret them differently.
+9. **Confusing symmetric relationships with bidirectional relationships:** two opposite arcs can carry separate attributes/weights.
+10. **Choosing the wrong vertex granularity:** e.g., modeling an entire device as one vertex when individual ports must be distinguished.
+11. **Not documenting dependency arc direction:** topological sort can produce an inverted execution order.
+12. **Conflating local IDs across tenants:** identical IDs can point to different objects.
 
-## 15. Bài tập tự luyện
+## 15. Practice Exercises
 
-**Câu 1.** Đồ thị G = (V, E) gồm những thành phần nào?
+**Question 1.** What components make up a graph G = (V, E)?
 
-**Câu 2.** Đỉnh biểu diễn điều gì trong mô hình đồ thị?
+**Question 2.** What does a vertex represent in a graph model?
 
-**Câu 3.** Cạnh vô hướng {u, v} khác cung có hướng (u, v) ở điểm nào?
+**Question 3.** How does an undirected edge {u, v} differ from a directed arc (u, v)?
 
-**Câu 4.** Trong đồ thị có hướng, source và target của cung (u, v) là gì?
+**Question 4.** In a directed graph, what are the source and target of arc (u, v)?
 
-**Câu 5.** Định nghĩa in-degree và out-degree.
+**Question 5.** Define in-degree and out-degree.
 
-**Câu 6.** Khuyên là gì? Đồ thị đơn vô hướng thường xử lý khuyên ra sao?
+**Question 6.** What is a self-loop? How does a simple undirected graph typically handle self-loops?
 
-**Câu 7.** Cạnh song song là gì và khi nào cần edge_id riêng?
+**Question 7.** What are parallel edges and when is a separate `edge_id` needed?
 
-**Câu 8.** Vì sao label không nên mặc định làm ID?
+**Question 8.** Why shouldn't a label be used as an ID by default?
 
-**Câu 9.** Phân biệt identity, label và attributes.
+**Question 9.** Distinguish between identity, label, and attributes.
 
-**Câu 10.** Khi nào cặp đầu mút đủ để nhận diện cạnh vô hướng?
+**Question 10.** When is an endpoint pair sufficient to identify an undirected edge?
 
-**Câu 11.** Vì sao cung có hướng không được chuẩn hóa bằng cách sắp xếp hai đầu mút?
+**Question 11.** Why must directed arcs not be canonicalized by sorting their two endpoints?
 
-**Câu 12.** Natural key và surrogate key có ưu/nhược điểm nào?
+**Question 12.** What are the pros and cons of natural keys versus surrogate keys?
 
-**Câu 13.** Vì sao index mảng không phải ID bền vững nếu mảng có thể xóa/dồn phần tử?
+**Question 13.** Why is an array index not a durable ID if the array supports deletion/compaction?
 
-**Câu 14.** Một tuyến đường thay đổi trọng số có cần đổi edge_id không?
+**Question 14.** If a route changes its weight, does its `edge_id` need to change?
 
-**Câu 15.** Nếu hai thiết bị có nhiều cổng và bài toán cần phân biệt kết nối theo cổng, nên mô hình hóa ra sao?
+**Question 15.** If two devices have multiple ports and the problem needs to distinguish per-port connections, how should it be modeled?
 
-**Câu 16.** Với quan hệ “A phụ thuộc B”, cần làm rõ điều gì trước khi dùng cung trong thuật toán?
+**Question 16.** For the relationship "A depends on B", what needs to be clarified before using arcs in an algorithm?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. V là tập đỉnh; E là tập cạnh/cung nối các đỉnh.
-2. Đỉnh đại diện cho một thực thể mà bài toán muốn xét như một nút trong mạng.
-3. Cạnh vô hướng không có thứ tự đầu mút; cung có hướng có source và target nên (u, v) khác (v, u).
-4. u là source/tail; v là target/head.
-5. In-degree là số cung đi vào; out-degree là số cung đi ra.
-6. Khuyên nối một đỉnh với chính nó. Đồ thị đơn vô hướng thường không cho phép khuyên.
-7. Các cạnh khác nhau cùng nối một cặp đỉnh. Dùng edge_id riêng khi cần phân biệt tuyến/quan hệ hoặc tham chiếu độc lập.
-8. Label có thể trùng hoặc thay đổi; dùng làm ID dễ nhập nhầm hoặc làm đứt tham chiếu.
-9. Identity xác định đối tượng; label là tên hiển thị; attributes mô tả đặc điểm/trạng thái.
-10. Khi không có khuyên/cạnh song song, mỗi cặp đỉnh có tối đa một cạnh và không cần tham chiếu cạnh riêng.
-11. Vì thứ tự source/target có ý nghĩa; sắp xếp sẽ làm mất hướng.
-12. Natural key có ý nghĩa nhưng có thể thay đổi/không duy nhất toàn cục; surrogate key ổn định và do hệ thống cấp nhưng cần cơ chế cấp ID.
-13. Khi xóa/dồn phần tử, index có thể đổi và tham chiếu cũ trỏ sang đối tượng khác.
-14. Không nhất thiết. Nếu vẫn là cùng tuyến đường, edge_id có thể giữ nguyên; trọng số là thuộc tính cập nhật.
-15. Dùng mỗi interface/port làm một đỉnh hoặc mô hình endpoint có port_id rõ ràng.
-16. Quy ước chiều cung: A → B nghĩa là A phụ thuộc B hay A phải thực thi trước B.
+1. V is the vertex set; E is the set of edges/arcs connecting vertices.
+2. A vertex represents an entity that the problem treats as a node in the network.
+3. An undirected edge has unordered endpoints; a directed arc has a source and target, so (u, v) differs from (v, u).
+4. u is the source/tail; v is the target/head.
+5. In-degree is the number of incoming arcs; out-degree is the number of outgoing arcs.
+6. A self-loop connects a vertex to itself. Simple undirected graphs usually disallow self-loops.
+7. Distinct edges connecting the same pair of vertices. Use a separate `edge_id` when routes/relationships must be distinguished or referenced independently.
+8. Labels can collide or change; using them as IDs easily causes mix-ups or broken references.
+9. Identity identifies the object; label is the display name; attributes describe properties/state.
+10. When there are no self-loops or parallel edges, each vertex pair has at most one edge and no separate edge reference is needed.
+11. Because source/target order carries meaning; sorting erases direction.
+12. Natural keys carry domain meaning but can change or lack global uniqueness; surrogate keys are stable and system-assigned but require an ID generation mechanism.
+13. When deleting/compacting elements, indices can shift and old references point to different objects.
+14. Not necessarily. If it is still the same route, `edge_id` can remain unchanged; weight is an updated attribute.
+15. Model each interface/port as a vertex, or model endpoints with an explicit `port_id`.
+16. The arc direction convention: whether A → B means A depends on B or A must execute before B.
 
 </details>
 
-## Ghi nhớ
+## Key Takeaways
 
-Đồ thị mô hình hóa đối tượng bằng **đỉnh** và quan hệ bằng **cạnh/cung**. Cạnh vô hướng không có thứ tự đầu mút, còn cung có hướng phân biệt source và target. Khuyên và cạnh song song có được phép hay không phụ thuộc loại đồ thị và hợp đồng dữ liệu.
+Graphs model objects as **vertices** and relationships as **edges/arcs**. Undirected edges have unordered endpoints, whereas directed arcs distinguish source and target. Whether self-loops and parallel edges are allowed depends on the graph type and data contract.
 
-Khi mô hình hóa, hãy tách **identity** (ID ổn định), **label** (tên hiển thị) và **attributes** (thuộc tính). Dùng cặp đầu mút để nhận diện cạnh chỉ khi đồ thị bảo đảm không có cạnh song song; nếu cần phân biệt từng quan hệ, cấp edge_id riêng. Chọn đúng ngữ nghĩa hướng, mức phân giải của đỉnh và namespace ID ngay từ đầu giúp các cấu trúc biểu diễn và thuật toán đồ thị hoạt động nhất quán.
+When modeling, separate **identity** (stable ID), **label** (display name), and **attributes** (properties). Use endpoint pairs to identify edges only when the graph guarantees no parallel edges; if individual relationships must be distinguished, assign a separate `edge_id`. Choosing the right direction semantics, vertex granularity, and ID namespace from the start keeps graph representations and algorithms consistent.

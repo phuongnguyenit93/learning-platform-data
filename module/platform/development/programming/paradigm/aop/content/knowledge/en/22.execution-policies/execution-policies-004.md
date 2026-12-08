@@ -1,10 +1,10 @@
-# Bộ nhớ đệm và điều kiện lời gọi có thể bỏ qua thực thi gốc trong AOP
+# Caching and Conditions Under Which a Call May Skip Original Execution in AOP
 
-## 1. Câu hỏi trọng tâm
+## 1. The central question
 
-Một aspect trong lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP) thường được nghĩ đến như mã chạy trước hoặc sau phương thức: ghi log, đo thời gian, kiểm tra quyền. Tuy nhiên, **around advice** có một năng lực quan trọng hơn: quyết định **có tiếp tục lời gọi đến phương thức đích hay không**. Với bộ nhớ đệm (*cache*), nếu đã có kết quả phù hợp và còn hiệu lực, advice có thể trả về ngay **mà không thực thi phương thức gốc**.
+An aspect in Aspect-Oriented Programming (AOP) is often thought of as code running before or after a method: logging, timing, authorization checks. However, **around advice** has a more powerful capability: deciding **whether to proceed with invoking the target method at all**. With caching, if a suitable and still-valid result already exists, advice can return immediately **without executing the target method**.
 
-Ví dụ, lời gọi `catalog.findLabel("A")` tốn thời gian đọc nguồn dữ liệu. Một advice có thể lưu kết quả của lần gọi đầu tiên. Ở lần gọi tiếp theo, nếu mọi yếu tố xác định kết quả không đổi và entry còn hợp lệ, advice trả giá trị đã lưu. Đây là *short-circuit* — rẽ nhánh kết thúc lời gọi sớm.
+For example, `catalog.findLabel("A")` takes time to read from a data source. An advice can store the result of the first call. On the next call, if all factors determining the result are unchanged and the entry remains valid, the advice returns the stored value. This is *short-circuiting* — branching to finish the call early.
 
 ~~~text
 Caller
@@ -12,39 +12,39 @@ Caller
   v
 Around advice
   |
-  +--> Kiểm tra điều kiện bắt buộc mỗi lời gọi
+  +--> Check checks mandatory on every call
   |
-  +--> Được phép dùng cache?
+  +--> Allowed to use cache?
   |       |
-  |       +-- Không: BYPASS -> proceed() -> trả kết quả
+  |       +-- No: BYPASS -> proceed() -> return result
   |
-  +--> Tạo khóa, đọc entry
+  +--> Build key, read entry
           |
-          +-- HIT hợp lệ -> trả cached result
-          |                  (không gọi target)
+          +-- Valid HIT -> return cached result
+          |                (target not invoked)
           |
-          +-- MISS/stale -> proceed() -> target chạy
+          +-- MISS/stale -> proceed() -> target runs
                                       |
-                                      +--> nếu result được phép lưu: put
-                                      +--> trả result
+                                      +--> if result may be stored: put
+                                      +--> return result
 ~~~
 
-Mấu chốt không phải chỉ là “đã có dữ liệu trong map” mà là **có thể bỏ qua lời gọi gốc mà vẫn giữ đúng hợp đồng nghiệp vụ**. Caching sai có thể làm bỏ qua kiểm tra quyền, làm mất side effect bắt buộc, trả dữ liệu cũ hoặc sai tenant, nhân bản lỗi bất đồng bộ và che khuất thứ tự các aspect.
+The crux is not merely “the data is already in a map,” but **whether skipping the original call still preserves the business contract**. Improper caching can bypass authorization checks, drop mandatory side effects, return stale or cross-tenant data, amplify asynchronous errors, and obscure aspect ordering.
 
-## 2. AOP can thiệp vào lời gọi ở mức nào?
+## 2. At what level does AOP intercept a call?
 
-Các khái niệm liên quan:
+Related concepts:
 
-- **Join point:** điểm có thể được quan sát hoặc can thiệp, chẳng hạn một method call/execution theo khả năng công cụ.
-- **Pointcut:** quy tắc chọn tập join point.
-- **Advice:** hành vi chạy tại join point được chọn.
-- **Around advice:** bao việc gọi đích, có thể quyết định gọi `proceed()`, trả giá trị thay thế hoặc ném ngoại lệ.
-- **Proceed:** thao tác tiếp tục qua các advice tiếp theo hoặc target, tùy mô hình và API của nền tảng.
-- **Aspect ordering:** thứ tự lồng nhau của nhiều advice, ảnh hưởng nhánh được thực thi khi cache hit.
+- **Join point:** a point that can be observed or intercepted, such as a method call/execution depending on tool capabilities.
+- **Pointcut:** a rule selecting a set of join points.
+- **Advice:** behavior executed at selected join points.
+- **Around advice:** wraps invoking the target; can decide to call `proceed()`, return an alternative value, or throw an exception.
+- **Proceed:** the operation continuing to subsequent advices or the target, depending on platform model and API.
+- **Aspect ordering:** nesting order of multiple advices, affecting which branches run on a cache hit.
 
-Một *before advice* chạy trước target nhưng thông thường không tự thay thế return value. Một *after returning advice* nhận kết quả sau khi target đã chạy: nó có thể lưu kết quả vào cache nhưng không tiết kiệm được lần thực thi đó. **Around advice** hoặc một interceptor có quyền điều khiển invocation là chỗ phù hợp để **không gọi** target trên cache hit.
+A *before advice* runs prior to the target but normally cannot replace the return value on its own. An *after returning advice* receives the result after the target has already run: it can store the result into cache, yet cannot save that execution. **Around advice** or an interceptor controlling invocation is the right place to **avoid calling** the target on a cache hit.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ~~~text
 around(invocation):
@@ -55,33 +55,33 @@ around(invocation):
     entry = cache.find(key)
 
     if entry exists and entry is valid:
-        return entry.value        # KHÔNG gọi proceed
+        return entry.value        # DO NOT call proceed
 
-    result = proceed()            # Target thực thi trên cache miss
+    result = proceed()            # Target executes on cache miss
     if mayStore(invocation, result):
         cache.put(key, result)
     return result
 ~~~
 
-Đây là mã giả, không phải API Java có sẵn. Chính sách thực tế cần xử lý exception, null, trạng thái stale, quyền, đồng thời, timeout và kiểu return.
+This is pseudocode, not a built-in Java API. Real policies must handle exceptions, nulls, stale states, permissions, concurrency, timeouts, and return types.
 
-Một short-circuit còn có thể **bỏ qua những advice nằm phía trong caching advice**, vì nhánh đó không gọi `proceed()`. Do đó thứ tự cache với kiểm tra quyền, validation, transaction, audit, tracing và retry quyết định tính đúng đắn.
+A short-circuit can also **skip advices located inside the caching advice**, because that branch never calls `proceed()`. Therefore, the ordering of caching relative to authorization, validation, transactions, auditing, tracing, and retries determines correctness.
 
-## 3. Phân biệt *hit*, *miss* và *bypass*
+## 3. Distinguishing *hit*, *miss*, and *bypass*
 
-| Nhánh | Nguyên nhân | Target được gọi? | Có thể lưu kết quả mới? |
+| Branch | Cause | Is target invoked? | Can a new result be stored? |
 | --- | --- | --- | --- |
-| **Hit** | Có entry hợp lệ đúng ngữ cảnh và policy | **Không** | Thường không; có thể cập nhật access metadata nếu policy cho phép |
-| **Miss** | Lời gọi đủ điều kiện dùng cache nhưng không có entry dùng được | **Có** | Có nếu kết quả đạt điều kiện ghi |
-| **Stale** | Entry tồn tại nhưng hết hạn hoặc sai version/quyền | **Có** hoặc chính sách refresh riêng | Có thể thay entry hợp lệ |
-| **Bypass** | Policy quy định lời gọi không được dùng cache | **Có** | Tùy chính sách; thường không ghi |
-| **Rejected** | Input không hợp lệ, thiếu quyền hoặc policy cấm lời gọi | Không nhất thiết | Không; có thể ném lỗi trước target |
+| **Hit** | Valid entry matching context and policy exists | **No** | Usually no; access metadata may update if policy allows |
+| **Miss** | Call is cache-eligible but no usable entry exists | **Yes** | Yes if the result meets write criteria |
+| **Stale** | Entry exists but expired or mismatched version/permissions | **Yes** or dedicated refresh policy | May replace with a valid entry |
+| **Bypass** | Policy forbids using cache for this call | **Yes** | Depends on policy; usually do not write |
+| **Rejected** | Invalid input, missing permissions, or call forbidden by policy | Not necessarily | No; may throw before target |
 
-**Miss khác bypass.** Với miss, hệ thống đã thử dùng cache nhưng không có dữ liệu. Với bypass, hệ thống chủ ý tránh đọc cache, chẳng hạn yêu cầu dữ liệu realtime hoặc lời gọi không thuộc diện tái sử dụng kết quả. Bypass vẫn chạy phương thức gốc, trong khi hit hợp lệ mới là nhánh tiêu biểu được phép bỏ qua thực thi gốc.
+**Miss differs from bypass.** On a miss, the system tried the cache and found no usable entry. On a bypass, the system intentionally avoids reading cache, such as requesting realtime data or calls excluded from result reuse. Bypass still runs the target method, whereas only a valid hit is the standard branch permitted to skip target execution.
 
-**Rejected không phải một loại cache miss.** Nếu caller không được quyền truy cập, không nên trả giá trị cached hay tự động chuyển sang target khi policy buộc phải chặn.
+**Rejected is not a type of cache miss.** If the caller lacks access rights, neither return a cached value nor fall through to the target when policy requires blocking.
 
-Một cache hit đúng phải thỏa ít nhất:
+A valid cache hit must satisfy at least:
 
 ~~~text
 selectedJoinPoint
@@ -95,45 +95,45 @@ AND contextAndPermissionsMatch
 AND returnContractCompatible
 ~~~
 
-Không phải mọi hệ thống cần lưu tất cả metadata trên entry, nhưng hệ thống phải có cách bảo đảm những điều kiện ảnh hưởng correctness.
+Not every system needs to store all metadata on the entry, but the system must enforce every condition affecting correctness.
 
-## 4. Phương thức nào thích hợp để cache?
+## 4. Which methods are suitable for caching?
 
-Lý tưởng là một phép tính có đầu ra xác định bởi input và một snapshot/version dữ liệu rõ ràng, không có side effect phải xảy ra trên mỗi lượt gọi. Ví dụ:
+Ideal candidates are computations whose output is determined by inputs and a clear data snapshot/version, with no side effects required per invocation. Examples:
 
-- Tra cứu tên sản phẩm dựa trên mã và phiên bản catalog.
-- Tính một kết quả số học đắt đỏ nhưng xác định.
-- Đọc dữ liệu tham chiếu với TTL/invalidation phù hợp.
-- Chuyển đổi định dạng hoặc phân tích cấu trúc dữ liệu bất biến.
-- Tạo view theo tham số + locale + quyền đã xác định.
+- Looking up a product name by code and catalog version.
+- Computing an expensive yet deterministic arithmetic result.
+- Reading reference data with appropriate TTL/invalidation.
+- Converting formats or parsing immutable data structures.
+- Building a view by parameters + locale + defined permissions.
 
-Phương thức **không nên bị short-circuit bằng read cache thông thường** nếu việc chạy nó chính là tác động nghiệp vụ:
+Methods that **should not be short-circuited by ordinary read caching** when running them *is* the business effect:
 
-- `chargeCard(request)` thực hiện thanh toán.
-- `reserveInventory(sku, amount)` trừ tồn kho.
-- `sendEmail(message)` gửi thông báo.
-- `incrementCounter()` tạo số thứ tự hoặc tăng thống kê.
-- `recordAccess()` ghi audit bắt buộc ở mỗi lần gọi.
-- `refreshLease()` gia hạn trạng thái.
-- `consumeOneTimeToken()` tiêu thụ token.
+- `chargeCard(request)` executing payment.
+- `reserveInventory(sku, amount)` decrementing stock.
+- `sendEmail(message)` sending notifications.
+- `incrementCounter()` generating sequence numbers or incrementing stats.
+- `recordAccess()` writing mandatory per-call audits.
+- `refreshLease()` extending state leases.
+- `consumeOneTimeToken()` consuming a token.
 
-Một giá trị return có thể giống nhau ở hai lượt gọi nhưng **hợp đồng quan sát được khác nhau** vì side effect. Bỏ qua target khi hit sẽ làm hành vi sai. Với lệnh ghi cần chống gọi trùng, hãy dùng hợp đồng **idempotency key + trạng thái xử lý bền vững**, không tự xem nó giống cache kết quả đọc.
+A return value may look identical across two calls while the **observable contract differs** due to side effects. Skipping the target on a hit breaks behavior. For writes needing duplicate protection, use an **idempotency key + durable processing state** contract rather than conflating it with read-result caching.
 
-### Tính thời điểm và dữ liệu biến thiên
+### Time sensitivity and volatile data
 
-Các phương thức đọc thời gian hiện tại, số ngẫu nhiên, trạng thái mạng, tỷ giá trực tiếp hoặc dữ liệu nguồn thường xuyên đổi có thể vẫn cache được nếu hợp đồng cho phép *staleness* cụ thể, nhưng phải đưa tham số quyết định output vào key hoặc có version/TTL rõ ràng. Nếu hệ thống hứa dữ liệu mạnh về nhất quán, một TTL tùy ý có thể không đáp ứng hợp đồng đó.
+Methods reading current time, random numbers, network state, live exchange rates, or rapidly changing source data may still be cached if the contract explicitly permits specific *staleness*, provided output-determining parameters enter the key or clear versions/TTLs apply. If the system promises strong consistency, an arbitrary TTL cannot satisfy that contract.
 
-### Kiểm tra bắt buộc ở mọi lời gọi
+### Mandatory checks on every call
 
-Nếu kiểm tra quyền chỉ nằm trong method đích, cache hit bỏ qua target cũng bỏ qua quyền. Cần đặt kiểm tra quyền ở một ranh giới luôn thực thi, hoặc thiết kế policy đảm bảo hit không thể lộ dữ liệu trái quyền. Thêm tenant/user ID vào key có thể cần thiết nhưng **không tự thay thế việc kiểm tra quyền còn hiệu lực**. Tương tự với quota, input validation và audit bắt buộc.
+If permission checks live only inside the target method, a cache hit skipping the target also skips authorization. Place permission checks at a boundary that always executes, or design policy so hits can never expose unauthorized data. Including tenant/user ID in the key may be necessary, yet **does not replace checking that permissions are still valid**. The same applies to quotas, input validation, and mandatory auditing.
 
-## 5. Ví dụ Java 17: dynamic proxy thực sự bỏ qua target
+## 5. Java 17 example: a dynamic proxy that truly skips the target
 
-Chương trình sau dùng `java.lang.reflect.Proxy` để mô phỏng around advice ở các lời gọi đi qua interface. Một annotation tự định nghĩa đánh dấu method được phép cache. Ba nhánh được thể hiện rõ: hit bỏ qua target, miss chạy target rồi lưu, bypass luôn chạy target.
+The following program uses `java.lang.reflect.Proxy` to simulate around advice on calls through an interface. A custom annotation marks methods eligible for caching. Three branches are demonstrated: hit skipping the target, miss running the target then storing, and bypass always running the target.
 
-**Lưu ý:** ví dụ đơn luồng cố ý dùng `HashMap` và bộ đếm thường để dễ kiểm tra output. Nó không cung cấp TTL, persistence, thread safety hoặc distributed caching. Kết quả nghiệp vụ không phụ thuộc bộ đếm: số lần tính chỉ được in qua dòng `[target]` để chứng minh có hay không thực thi. Điều này giúp cache hit giữ đúng hợp đồng kết quả cho cùng `code` trong ví dụ.
+**Note:** this single-threaded example intentionally uses a `HashMap` and plain counter so output is easy to verify. It does not provide TTL, persistence, thread safety, or distributed caching. Business results do not depend on the counter: invocation counts are printed via `[target]` lines solely to prove whether execution occurred. This lets cache hits preserve the result contract for the same `code` in the example.
 
-Lưu tệp **`CachingAdviceDemo.java`**:
+Save file **`CachingAdviceDemo.java`**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -229,14 +229,14 @@ public class CachingAdviceDemo {
 }
 ~~~
 
-Chạy bằng JDK 17 hoặc mới hơn:
+Run with JDK 17 or newer:
 
 ~~~bash
 javac CachingAdviceDemo.java
 java CachingAdviceDemo
 ~~~
 
-Đầu ra xác định:
+Deterministic output:
 
 ~~~text
 [cache] miss A
@@ -256,34 +256,34 @@ java CachingAdviceDemo
 [stats] target calls=4
 ~~~
 
-**Giải thích từng nhánh:**
+**Branch-by-branch explanation:**
 
-1. `withCachingAdvice` trả proxy triển khai `CatalogService`. Chỉ lời gọi đi qua `service` mới được handler quan sát.
-2. Handler nhận metadata `@CacheableResult` trên method interface. Annotation này chỉ là dấu hiệu cho handler; **tự annotation không thể làm cache tự chạy**.
-3. Lần gọi `lookup("A")` thứ nhất: key chưa có, advice gọi `proceed`, target tính `VALUE(A)` rồi được lưu.
-4. Lần thứ hai `lookup("A")`: cache hit, handler return `VALUE(A)`. Target không chạy, nên không xuất hiện dòng `[target]` mới và bộ đếm không tăng.
-5. Hai lần `lookup("LIVE:X")` đi vào nhánh bypass: handler **không tra cache**, luôn gọi target, vì vậy bộ đếm tăng lên 2 và 3.
-6. `lookup("B")` là miss khác: target chạy lần thứ tư. Năm lần gọi proxy nhưng **chỉ bốn lần chạy target** — chứng cứ trực tiếp của short-circuit.
-7. `proceed` unwrap `InvocationTargetException` để truyền đúng lỗi gốc từ target. `cache.put` chỉ được gọi sau khi target return bình thường; lỗi ném trực tiếp không biến thành success entry.
-8. Nhánh kiểm tra input nằm **trước cache lookup**, do đó một lời gọi input rỗng không được trả cached result để lẩn tránh validation.
+1. `withCachingAdvice` returns a proxy implementing `CatalogService`. Only calls going through `service` are observed by the handler.
+2. The handler reads `@CacheableResult` metadata on the interface method. That annotation is only a marker for the handler; **an annotation by itself cannot make caching run**.
+3. First call `lookup("A")`: key is absent, advice calls `proceed`, target computes `VALUE(A)`, and it gets stored.
+4. Second call `lookup("A")`: cache hit, handler returns `VALUE(A)`. The target does not run, so no new `[target]` line appears and the counter does not increment.
+5. Both `lookup("LIVE:X")` calls enter the bypass branch: the handler **skips cache lookup** and always invokes the target, raising the counter to 2 and 3.
+6. `lookup("B")` is another miss: the target runs a fourth time. Five proxy calls yet **only four target executions** — direct evidence of short-circuiting.
+7. `proceed` unwraps `InvocationTargetException` to propagate the true error from the target. `cache.put` runs only after the target returns normally; thrown exceptions do not become success entries.
+8. Input validation sits **before cache lookup**, so a blank-input call cannot receive a cached result and evade validation.
 
-Giới hạn: key đơn giản chỉ gồm tên method và `code` vì demo có một method cache. Với overload hoặc nhiều interface, cần định danh đầy đủ method/signature. Không dùng `HashMap` chia sẻ giữa các luồng ở production; thêm versioning, TTL, authorization context, capacity bound và invalidation theo yêu cầu.
+Limitations: the simple key contains only method name and `code` because the demo has one cached method. With overloads or multiple interfaces, full method/signature identity is required. Do not share `HashMap` across threads in production; add versioning, TTL, authorization context, capacity bounds, and invalidation as needed.
 
-## 6. Cache key là điều kiện để hit thật sự hợp lệ
+## 6. The cache key is the condition for a hit to be truly valid
 
-Một **hit** chỉ hợp lệ nếu lời gọi hiện tại được phép dùng cùng kết quả với lời gọi trước: cùng thao tác, tham số, ngữ cảnh bảo mật/tenant, locale, version hoặc yếu tố khác có khả năng làm đổi output. Key của demo là `method.getName() + "|" + code` **chỉ dành cho một method và một context cố định**; nó không phù hợp cho hệ thống nhiều tenant, overload hay kết quả phụ thuộc quyền.
+A **hit** is valid only if the current call is allowed to share the same result as the prior call: same operation, arguments, security/tenant context, locale, version, or other factors capable of changing output. The demo key `method.getName() + "|" + code` **is only for one method and one fixed context**; it does not fit multi-tenant systems, overloads, or permission-dependent results.
 
-Ví dụ `quote(tenant, sku, currency, priceVersion)` cần khóa dạng tuple bất biến, có namespace và các thành phần liên quan. Nếu hai tenant có giá khác nhau nhưng dùng chung khóa `sku`, đó là **lỗi tính đúng và có thể rò dữ liệu**. Phân quyền vẫn phải được kiểm tra tại ranh giới thích hợp kể cả khi có cache; TTL/invalidation cần bảo đảm freshness.
+For example, `quote(tenant, sku, currency, priceVersion)` needs an immutable tuple key with namespace and all relevant components. If two tenants have different prices yet share key `sku`, that is a **correctness bug and potential data leak**. Authorization must still be checked at the right boundary even with caching; TTL/invalidation must guarantee freshness.
 
-Không chuẩn hóa input bằng `trim`/`lowercase` nếu domain phân biệt các giá trị đó. Không đưa token hoặc dữ liệu nhạy cảm nguyên văn vào cache key/log. Với mảng và object mutable, phải chọn biểu diễn canonical ổn định, không dựa vào identity hoặc hash thay đổi theo thời gian.
+Do not normalize inputs with `trim`/`lowercase` if the domain distinguishes those values. Never place tokens or raw sensitive data into cache keys/logs. For arrays and mutable objects, pick a stable canonical representation rather than relying on object identity or unstable hashes.
 
-Phần thiết kế key theo ngữ cảnh có nhiều chiều, versioning, canonicalization và kiểm thử phân vùng được phân tích chuyên sâu ở bài riêng; ở đây key đủ chính xác là **tiền điều kiện** để advice được phép short-circuit.
+Multi-dimensional context key design, versioning, canonicalization, and partition testing are examined in detail in a dedicated lesson; here, an accurate key is the **precondition** permitting advice to short-circuit.
 
-## 7. Điều kiện đọc và điều kiện ghi không giống nhau
+## 7. Read conditions and write conditions are not identical
 
-**Read condition** thường được đánh giá *trước* `proceed` để quyết định có dùng cache không. Ví dụ chỉ đọc cache với request chế độ standard, không đọc khi user yêu cầu realtime.
+A **read condition** is normally evaluated *before* `proceed` to decide whether to consult the cache. For example, read cache only for standard-mode requests, not when the user requests realtime.
 
-**Write condition** được đánh giá *sau* khi đã có kết quả thực để quyết định có tạo entry không. Ví dụ chỉ cache một kết quả thành công có kích thước phù hợp và dữ liệu đủ ổn định.
+A **write condition** is evaluated *after* obtaining the real result to decide whether to store an entry. For example, cache only a successful result within size limits from sufficiently stable data.
 
 ~~~text
 if invalidRequest:
@@ -306,45 +306,45 @@ if mayCacheResult(result):
 return result
 ~~~
 
-Điều kiện “cho đọc cache” có thể dựa trên input và ngữ cảnh. Điều kiện “cho ghi” có thể cần nhìn cả output, loại lỗi, kích thước, chính sách riêng tư, version nguồn và outcome của giao dịch liên quan.
+“Allow cache read” may depend on input and context. “Allow cache write” may need to inspect output, error type, size, privacy policy, source version, and the outcome of related transactions.
 
-Một số kết quả cần chính sách riêng:
+Some outcomes require explicit policies:
 
-- **`null`:** cache có thể cần sentinel riêng, vì “không có entry” và “entry có payload null” khác nhau. `ConcurrentHashMap` không cho null value.
-- **Not found:** *negative caching* có ích với truy vấn lặp, nhưng cần TTL/invalidation khi dữ liệu mới xuất hiện.
-- **Error:** mặc định không xem exception là success entry. Một policy có thể cache một số lỗi xác định, nhưng lỗi mạng/timeout tạm thời thường không nên bị giữ lâu.
-- **Mutable value:** cần immutable snapshot hoặc defensive copy nếu caller có thể sửa dữ liệu đã cache.
-- **Return object identity:** cache cùng object có thể phá hợp đồng nếu API hứa object mới ở mỗi lần gọi.
+- **`null`:** caches may need a dedicated sentinel, since “no entry” and “entry with null payload” differ. `ConcurrentHashMap` forbids null values.
+- **Not found:** *negative caching* helps repeated queries, but needs TTL/invalidation when new data appears.
+- **Error:** by default do not treat exceptions as success entries. A policy might cache certain deterministic errors, whereas transient network/timeout errors should normally not be held long.
+- **Mutable value:** store an immutable snapshot or defensive copy if callers can mutate cached data.
+- **Return object identity:** returning the same object instance breaks contracts promising a fresh object per call.
 
-Đặt write condition sai có thể khiến cả một failure tạm thời được lưu và trả lại như kết quả hợp lệ trong nhiều giờ.
+A faulty write condition can store a transient failure and serve it as a valid result for hours.
 
-## 8. TTL, invalidation và giữ dữ liệu mới
+## 8. TTL, invalidation, and keeping data fresh
 
-Một entry có thể đã đúng tại thời điểm tạo nhưng sai khi nguồn dữ liệu thay đổi. Chính sách lifecycle thường gồm:
+An entry valid when created can become wrong when source data changes. Lifecycle policies typically include:
 
-- **TTL:** hết hạn sau một khoảng tính từ lúc ghi/refresh.
-- **Time-to-idle:** hết hạn khi không ai truy cập trong thời gian quy định.
-- **Explicit invalidation:** xóa hoặc thay entry khi có sự kiện cập nhật nguồn.
-- **Versioned key:** chuyển sang key version mới khi dữ liệu/logic thay đổi.
-- **Refresh-ahead:** tải lại dữ liệu trước khi hết hạn.
-- **Stale-while-revalidate:** cố ý cho phép đọc stale trong một khoảng nhỏ và refresh nền, nếu API chấp nhận.
+- **TTL:** expires after a duration from write/refresh.
+- **Time-to-idle:** expires when unaccessed for a configured interval.
+- **Explicit invalidation:** removes or replaces entries on source-update events.
+- **Versioned key:** switches to a new key version when data/logic changes.
+- **Refresh-ahead:** reloads data prior to expiration.
+- **Stale-while-revalidate:** intentionally serves slightly stale data briefly while refreshing in the background, if accepted by the API.
 
-TTL dài tăng khả năng hit nhưng có thể tăng stale latency; TTL ngắn tăng loader traffic. Nếu hợp đồng đòi nhất quán mạnh, một TTL tùy ý không đủ để thay cơ chế version/invalidation phù hợp.
+Long TTLs raise hit rates at the cost of stale latency; short TTLs increase loader traffic. If the contract demands strong consistency, an arbitrary TTL cannot replace proper versioning/invalidation.
 
-Một race quan trọng:
+An important race condition:
 
 ~~~text
-A: bắt đầu load dữ liệu phiên bản V1
-B: cập nhật nguồn sang V2 rồi invalidate cache
-A: hoàn tất việc đọc V1 và ghi lại V1 vào cache
-C: cache hit nhưng nhận V1 đã lỗi thời
+A: begins loading data version V1
+B: updates source to V2 then invalidates cache
+A: finishes reading V1 and writes V1 back into cache
+C: cache hit, receiving stale V1
 ~~~
 
-Cần xem xét version check, generation token hoặc conditional write để ngăn loader cũ tái điền entry sau invalidation. “Đã gọi invalidate” không tự bảo đảm mọi request sau đó đều đọc dữ liệu mới trong hệ thống đồng thời.
+Consider version checks, generation tokens, or conditional writes to stop stale loaders from repopulating entries after invalidation. Simply “having called invalidate” does not guarantee every subsequent request reads fresh data in a concurrent system.
 
-## 9. Đồng thời: cache stampede và single-flight
+## 9. Concurrency: cache stampede and single-flight
 
-Nếu nhiều caller đồng thời gặp miss trên cùng key, mỗi caller có thể gọi target:
+If many callers simultaneously miss on the same key, each may invoke the target:
 
 ~~~text
 Caller A --- miss ---> expensive target
@@ -352,50 +352,50 @@ Caller B --- miss ---> expensive target
 Caller C --- miss ---> expensive target
 ~~~
 
-Hiện tượng này gọi là *cache stampede*. Các hướng xử lý tùy hạ tầng:
+This phenomenon is a *cache stampede*. Mitigation strategies depend on infrastructure:
 
-| Cách | Cơ chế | Điểm phải chú ý |
+| Approach | Mechanism | Watch out for |
 | --- | --- | --- |
-| Per-key lock | Một loader cho mỗi key tại một instance | Deadlock, timeout, giải phóng lock |
-| Single-flight | Những caller cùng key chia sẻ một computation đang chạy | Failure, cancellation và ownership |
-| Atomic compute | Đồng bộ hóa tạo entry theo API cache | Hạn chế loader trong critical section, reentrancy |
-| Early refresh | Refresh trước khi hết hạn | Chi phí refresh |
-| TTL jitter | Phân tán thời điểm hết hạn | Không hoàn toàn loại bỏ đồng thời |
-| Distributed lock/coordinator | Phối hợp trên nhiều instance | Kết nối mạng, TTL lock, partial failure |
+| Per-key lock | One loader per key per instance | Deadlocks, timeouts, lock release |
+| Single-flight | Callers sharing a key await one in-flight computation | Failure, cancellation, and ownership |
+| Atomic compute | Synchronized entry creation via cache API | Keep loader short in critical section, avoid reentrancy |
+| Early refresh | Refresh before expiration | Refresh overhead |
+| TTL jitter | Spread expiration times | Does not eliminate concurrency completely |
+| Distributed lock/coordinator | Coordinate across multiple instances | Network issues, lock TTL, partial failures |
 
-`ConcurrentHashMap` bảo đảm an toàn cho các thao tác được tài liệu của nó quy định, nhưng nếu code tự `get` rồi `put` thành hai bước riêng, nhiều luồng vẫn có thể cùng nhìn thấy miss. `computeIfAbsent` có thể giúp tình huống loader đồng bộ cụ thể; callback tính toán không được vi phạm ràng buộc như cập nhật đệ quy cùng map. Với phép tính bất đồng bộ, cần mô hình cache in-flight riêng.
+`ConcurrentHashMap` guarantees safety for its documented operations, yet doing separate `get` then `put` steps still lets multiple threads observe a miss simultaneously. `computeIfAbsent` can help specific synchronous loaders; the computation callback must not violate constraints like recursively modifying the same map. For asynchronous computations, a dedicated in-flight cache model is needed.
 
-Nếu nhiều caller chia sẻ cùng một `CompletableFuture` đang tính, một caller hủy không nhất thiết được quyền hủy tác vụ phục vụ các caller khác. Quy tắc ownership của cancellation/timeout phải tường minh.
+If multiple callers share one in-flight `CompletableFuture`, one caller cancelling must not automatically cancel work serving other callers. Ownership rules for cancellation/timeouts must be explicit.
 
-## 10. Cache đối với phương thức bất đồng bộ
+## 10. Caching for asynchronous methods
 
-Với `CompletionStage<T>` hoặc `Future<T>`, phương thức có thể trả về handle **trước khi công việc hoàn tất**. Nếu caching advice lưu handle ngay khi method return:
+With `CompletionStage<T>` or `Future<T>`, a method may return a handle **before work finishes**. If caching advice stores the handle immediately upon method return:
 
 ~~~text
-stage = proceed()  // chỉ là handle
+stage = proceed()  // just a handle
 cache.put(key, stage)
 return stage
 ~~~
 
-thì nó đã cache **đối tượng đại diện**, chưa chứng minh đã cache payload thành công. Đây có thể là lựa chọn có chủ đích để chia sẻ một phép tính đang chạy (*single-flight*), nhưng cần xem xét:
+then it cached a **representative handle**, not yet proof of a cached successful payload. This can be an intentional choice for sharing an in-flight computation (*single-flight*), provided you account for:
 
-- Stage có thể thất bại, bị hủy, treo lâu hoặc timeout.
-- Lưu future lỗi mãi sẽ khiến các caller mới nhận lại lỗi cũ.
-- Hủy handle dùng chung có thể ảnh hưởng người gọi khác.
-- Callback hoàn tất có thể chạy trên luồng khác, cần an toàn đồng thời và truyền ngữ cảnh.
-- Invalidation chạy trong lúc task chưa xong có thể bị loader cũ ghi đè kết quả stale.
-- Thay handle trả cho caller có thể làm đổi identity, cancellation/exception propagation.
+- The stage may fail, be cancelled, hang, or time out.
+- Keeping a failed future cached forever causes new callers to receive the old error.
+- Cancelling a shared handle may affect other callers.
+- Completion callbacks may run on another thread, requiring thread safety and context propagation.
+- Invalidation while a task is in flight could be overwritten by the stale loader.
+- Swapping the returned handle can alter identity and cancellation/exception propagation.
 
-Một cách khác là **chỉ cache payload sau successful completion**. Khi hit, advice có thể trả một stage đã hoàn tất với payload cached **nếu hợp đồng cho phép**. Cần xử lý đúng các trường hợp failure/cancel/timeout và giữ tính không chặn. Không gọi `join()` trong advice chỉ để lấy kết quả thật nếu API hứa trả ngay: làm bên gọi chờ và có thể gây nghẽn/deadlock.
+Another approach is **caching only the payload after successful completion**. On a hit, advice can return an already-completed stage with the cached payload **if the contract permits**. Properly handle failure/cancel/timeout and stay non-blocking. Never call `join()` inside advice just to grab the concrete value if the API promises immediate return: that blocks the caller and risks contention/deadlock.
 
-Với publisher hoặc luồng dữ liệu lazy, return publisher chưa chắc kích hoạt công việc. Cùng publisher có thể có nhiều subscriber; cache publisher object không đồng nghĩa cache toàn bộ dữ liệu phát hoặc terminal outcome. Nếu muốn replay/share stream, phải có chính sách rõ về subscription, demand, backpressure, memory, lỗi và hủy. Aspect tự subscribe để “đổ dữ liệu vào cache” có thể kích hoạt tác vụ mới và làm thay đổi hành vi của caller.
+For lazy publishers or streams, returning a publisher does not necessarily trigger work. One publisher may have multiple subscribers; caching the publisher object does not mean caching all emitted items or terminal outcomes. To replay/share streams, define explicit policies for subscription, demand, backpressure, memory, errors, and cancellation. An aspect subscribing on its own to “fill the cache” can trigger extra work and alter caller behavior.
 
-## 11. Aspect ordering: caching có thể bỏ qua những gì khác?
+## 11. Aspect ordering: what else can caching skip?
 
-Giả sử có authorization, metrics và caching:
+Suppose authorization, metrics, and caching are present:
 
 ~~~text
-Cách A
+Option A
 authorization {
     metrics {
         cache {
@@ -404,7 +404,7 @@ authorization {
     }
 }
 
-Cách B
+Option B
 cache {
     authorization {
         metrics {
@@ -414,117 +414,117 @@ cache {
 }
 ~~~
 
-**Cách A:** mọi caller phải qua authorization và metrics, kể cả cache hit. **Cách B:** cache hit có thể không chạy authorization/metrics nằm phía trong. Nếu authorization bắt buộc ở mỗi lượt truy cập, cách B có thể vi phạm chính sách.
+**Option A:** every caller passes through authorization and metrics, even on cache hits. **Option B:** cache hits may skip inner authorization/metrics. If authorization is mandatory on every access, Option B violates policy.
 
-Tương tự:
+Similarly:
 
-- **Validation ngoài cache:** kiểm tra đầu vào ở mỗi lần; validation chỉ nằm trong target có thể bị skip trên hit.
-- **Audit ngoài cache:** ghi mỗi lượt đọc nếu hợp đồng yêu cầu; audit trong target chỉ ghi các lần miss/bypass.
-- **Tracing/metrics ngoài cache:** quan sát cả hit và miss; đặt bên trong cache chỉ đo target executions.
-- **Retry ngoài hoặc trong cache:** thay đổi phạm vi attempt, lỗi và cache loader được retry; retry target có side effect cần chính sách riêng.
-- **Transaction ngoài cache:** cache hit có thể mở một transaction không cần thiết; đặt transaction trong cache thì hit bỏ qua transaction.
-- **Cache ghi kết quả trước commit:** có thể để lộ trạng thái chưa được xác nhận. Nên phối hợp invalidation/refresh sau commit hoặc chiến lược consistency phù hợp khi dữ liệu nguồn cần giao dịch.
+- **Validation outside cache:** checks input every time; validation only inside target is skipped on hits.
+- **Audit outside cache:** logs every read if required by contract; audit inside target logs only misses/bypasses.
+- **Tracing/metrics outside cache:** observes both hits and misses; inside cache measures only target executions.
+- **Retry outside or inside cache:** alters which attempts, errors, and cache loaders are retried; retrying a target with side effects needs its own policy.
+- **Transaction outside cache:** a cache hit may open an unnecessary transaction; putting transaction inside cache lets hits skip opening a transaction.
+- **Cache writing uncommitted results:** can expose unconfirmed state. Coordinate post-commit invalidation/refresh or appropriate consistency strategies when source data is transactional.
 
-Không có một thứ tự aspect phổ quát cho mọi hệ thống. Phải xác định chính sách nào áp cho **mọi lời gọi**, chính sách nào chỉ áp cho **lần target thực thi**, và thứ tự nesting thực tế của công cụ AOP.
+There is no universal aspect ordering for all systems. Determine which policies apply to **every call**, which apply only to **target execution**, and verify the actual nesting order of your AOP tool.
 
-## 12. Phụ thuộc vào khả năng nền tảng
+## 12. Dependence on platform capabilities
 
-**Không phải mọi đường gọi đều đi qua advice**. Điều kiện intercept khác nhau theo kỹ thuật:
+**Not every call path passes through advice.** Interception conditions vary by technique:
 
-| Kỹ thuật | Khả năng áp short-circuit | Giới hạn thường gặp |
+| Technique | Short-circuit capability | Typical limitations |
 | --- | --- | --- |
-| Decorator thủ công | Wrapper có thể trả trực tiếp mà không gọi đối tượng gốc | Caller phải dùng wrapper |
-| Dynamic proxy theo interface | Invocation handler có thể không gọi target | Chỉ những method/đường gọi đi qua proxy |
-| Proxy dựa trên subclass | Có thể override/intercept method đủ điều kiện | `final`, `private`, constructor và visibility có thể giới hạn |
-| Bytecode weaving | Có thể thay đổi hành vi tại join point được hỗ trợ | Cần cấu hình weaving/pointcut và quyền truy cập bytecode đúng |
-| Runtime instrumentation | Có thể intercept/skip khi hook hỗ trợ thay return | Tùy runtime, classloader, module access và cơ chế instrument |
+| Manual decorator | Wrapper can return directly without calling original | Caller must use the wrapper |
+| Interface-based dynamic proxy | Invocation handler can skip invoking target | Only methods/call paths going through proxy |
+| Subclass-based proxy | Can override/intercept eligible methods | `final`, `private`, constructors, and visibility limit it |
+| Bytecode weaving | Can alter behavior at supported join points | Requires proper weaving/pointcut config and bytecode access |
+| Runtime instrumentation | Can intercept/skip when hooks support replacing return | Depends on runtime, classloader, module access, instrumentation |
 
-**Self-invocation:** nếu một method trong implementation gọi `this.otherMethod()`, lời gọi nội bộ ấy có thể không đi qua proxy bao ngoài, khiến cache advice của `otherMethod()` không được kích hoạt. Weaving intercept execution join point có thể cho hành vi khác. Phải kiểm chứng công cụ và điểm cắt thực, không chỉ nhìn annotation.
+**Self-invocation:** if a method in an implementation calls `this.otherMethod()`, that internal call may bypass the outer proxy, so cache advice on `otherMethod()` does not run. Weaving that intercepts execution join points can behave differently. Verify the actual tool and pointcuts rather than just reading annotations.
 
-Một short-circuit phải trả giá trị **tương thích kiểu khai báo và hợp đồng**. Không trả `null` cho primitive, không thay ngoại lệ bằng một giá trị tùy tiện, không phá identity/side-effect constraints. Với `void` mà method tạo side effect bắt buộc, bỏ body không phải tối ưu caching vô hại.
+A short-circuit must return a value **compatible with the declared type and contract**. Never return `null` for primitives, never replace exceptions with arbitrary values, and never break identity/side-effect constraints. For `void` methods producing mandatory side effects, skipping the body is not a harmless cache optimization.
 
-Điểm cắt còn có thể khác nhau giữa call/execution, overload, bridge/synthetic methods, constructor và callback do runtime khác kích hoạt. Quyết định caching cần đặt trên phạm vi interception đã được xác minh.
+Pointcuts can also differ across call vs. execution, overloads, bridge/synthetic methods, constructors, and callbacks invoked by other runtimes. Base caching decisions on verified interception scope.
 
-## 13. Quan sát và vận hành
+## 13. Observability and operations
 
-Một aspect cache tốt nên phân loại metrics:
+A solid cache aspect should classify metrics:
 
-| Metric | Diễn giải |
+| Metric | Interpretation |
 | --- | --- |
-| `cache.hit` | Trả entry hợp lệ, target không chạy |
-| `cache.miss` | Lời gọi hợp lệ phải chạy target do không có entry |
-| `cache.bypass` | Bỏ cache theo policy và gọi target |
-| `cache.stale` | Entry tồn tại nhưng không đủ freshness/version |
-| `cache.load_success` | Loader thật đã hoàn tất thành công |
-| `cache.load_failure` | Loader thật thất bại |
-| `cache.invalidation` | Entry bị loại vì dữ liệu thay đổi |
-| `cache.eviction` | Entry bị loại vì giới hạn sức chứa |
-| `cache.inflight_shared` | Caller dùng chung computation đang chạy nếu có single-flight |
+| `cache.hit` | Returned valid entry, target did not run |
+| `cache.miss` | Eligible call had to run target due to missing entry |
+| `cache.bypass` | Skipped cache per policy and called target |
+| `cache.stale` | Entry existed but failed freshness/version check |
+| `cache.load_success` | Real loader completed successfully |
+| `cache.load_failure` | Real loader failed |
+| `cache.invalidation` | Entry removed because source data changed |
+| `cache.eviction` | Entry removed due to capacity limits |
+| `cache.inflight_shared` | Caller shared an in-flight computation under single-flight |
 
-Hit rate thường tính hit/(hit+miss) cho các lượt đủ điều kiện; bypass có thể được báo riêng để không hiểu nhầm hiệu quả cache. Tách **latency của lookup cache**, **latency của loader** và **latency từ góc caller**. Một cache hit nhanh nhưng trả sai quyền hoặc stale ngoài mức cho phép vẫn là lỗi nghiêm trọng.
+Hit rate is usually `hit / (hit + miss)` over eligible calls; bypasses can be reported separately to avoid misinterpreting cache efficiency. Separate **cache lookup latency**, **loader latency**, and **caller-perceived latency**. A fast cache hit that returns wrong permissions or unacceptable staleness is still a severe bug.
 
-Giới hạn vận hành: cache không bounded gây tăng bộ nhớ/GC; key nhiều biến thể gây cardinality cao; TTL đồng loạt gây stampede; distributed cache có thể mất kết nối; dữ liệu sensitive có thể bị lộ nếu cache tier không được bảo vệ. Cần chính sách rõ nếu cache không khả dụng: có hệ thống có thể *fail open* bằng cách gọi target; có hệ thống không được làm vậy vì cache chính là một phần policy bảo mật hoặc chống lạm dụng.
+Operational limits: unbounded caches cause memory/GC growth; high-variance keys cause high cardinality; synchronized TTLs cause stampedes; distributed caches can disconnect; sensitive data can leak if the cache tier is unprotected. Define clear fallback when the cache is unavailable: some systems may *fail open* by calling the target; others must not because the cache enforces security or abuse protection.
 
-## 14. Kiểm thử hành vi quan trọng
+## 14. Testing critical behaviors
 
-| Tình huống | Kiểm chứng |
+| Scenario | Verification |
 | --- | --- |
-| Lần đầu với key mới | Miss, target chạy đúng một lần |
-| Lần sau cùng key, entry còn hợp lệ | Hit, không chạy target, kết quả đúng |
-| Input khác | Không dùng nhầm entry |
-| Bypass | Luôn gọi target, không “hit giả” |
-| Input không hợp lệ | Bị từ chối trước cache hit nếu contract yêu cầu |
-| Entry hết TTL / đổi version | Target chạy lại hoặc refresh theo policy |
-| Tenant/quyền thay đổi | Không nhận dữ liệu sai phạm vi |
-| Exception từ target | Truyền nguyên nhân gốc, không tạo success entry |
-| Null/not-found | Có policy phân biệt negative entry và miss |
-| Mutable return | Caller không thể sửa entry dùng chung ngoài hợp đồng |
-| Concurrent miss cùng key | Số lần loader chạy đúng chính sách |
-| Async failure/cancellation | Không giữ forever một exceptional/cancelled handle ngoài ý định |
-| Invalidation trong khi loader chạy | Không tái điền stale entry sai version |
-| Self-invocation | Hiểu đúng đường gọi bỏ qua proxy |
-| Caching + authorization/transaction | Ordering không phá kiểm tra/commit |
-| Cache outage | Fallback theo policy, không lộ dữ liệu |
+| First call with new key | Miss, target runs exactly once |
+| Subsequent call, same key, valid entry | Hit, target does not run, correct result |
+| Different input | Does not reuse wrong entry |
+| Bypass | Always calls target, no “false hit” |
+| Invalid input | Rejected before cache hit if contract requires |
+| Entry TTL expired / version changed | Target re-runs or refreshes per policy |
+| Tenant/permissions changed | Does not receive out-of-scope data |
+| Exception from target | Propagates original cause, creates no success entry |
+| Null/not-found | Policy distinguishes negative entry from miss |
+| Mutable return | Caller cannot corrupt shared entry beyond contract |
+| Concurrent misses on same key | Loader run count follows policy |
+| Async failure/cancellation | Does not keep an exceptional/cancelled handle cached forever unintentionally |
+| Invalidation while loader runs | Does not repopulate stale entry of wrong version |
+| Self-invocation | Accurately accounts for proxy-bypassed calls |
+| Caching + authorization/transaction | Ordering does not break checks/commits |
+| Cache outage | Falls back per policy without leaking data |
 
-Trong ví dụ Java, `[stats] target calls=4` chứng minh 5 lời gọi proxy chỉ chạy target 4 lần. Nhưng **giá trị trả về đúng và số lần target đúng** chỉ là bước đầu; triển khai thật còn cần kiểm thử freshness, concurrency, security, partial failure và nguyên tắc giới hạn cache.
+In the Java example, `[stats] target calls=4` proves 5 proxy calls ran the target only 4 times. However, **correct return values and target call counts** are only the starting point; real deployments also require tests for freshness, concurrency, security, partial failures, and cache bounds.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-1. Chỉ kiểm tra `cache.containsKey(key)` mà không xác minh TTL, version và quyền.
-2. Tạo key chỉ từ một phần tham số trong khi output còn phụ thuộc tenant, locale hoặc config.
-3. Cache method tạo side effect rồi bỏ qua việc nghiệp vụ bắt buộc phải làm mỗi lần.
-4. Đặt authorization/validation trong target nhưng cache hit xảy ra bên ngoài.
-5. Nghĩ một annotation tự mang đến interception và cache.
-6. Không hiểu self-invocation qua proxy nên kỳ vọng hit/miss không đúng.
-7. Dùng `HashMap` không an toàn giữa nhiều luồng.
-8. Làm `get` rồi `put` tách rời và tưởng concurrent loader chỉ chạy một lần.
-9. Cache `null`, “not found” và lỗi như nhau mà không có policy.
-10. Giữ future lỗi hoặc bị hủy mãi như một completed success cache entry.
-11. Trả mutable cached object khiến caller sửa dữ liệu cho người khác.
-12. Cache dữ liệu chưa commit hoặc invalidate trước khi transaction hoàn tất mà không xét race.
-13. Tự subscribe publisher chỉ để “cache kết quả” và làm phát sinh side effect.
-14. Đặt mục tiêu hit rate cao nhưng không kiểm tra correctness và bảo mật.
-15. Đánh đồng “cache hit bỏ gọi target” với idempotency của lệnh ghi.
+1. Checking only `cache.containsKey(key)` without verifying TTL, version, and permissions.
+2. Building keys from only a subset of arguments while output also depends on tenant, locale, or config.
+3. Caching a side-effecting method and skipping mandatory business actions.
+4. Putting authorization/validation inside the target while cache hits happen outside.
+5. Assuming an annotation automatically brings interception and caching.
+6. Misunderstanding proxy self-invocation and expecting hits/misses incorrectly.
+7. Using thread-unsafe `HashMap` across concurrent threads.
+8. Doing separate `get` then `put` and assuming concurrent loaders run only once.
+9. Caching `null`, “not found”, and errors identically without a policy.
+10. Retaining failed or cancelled futures forever as completed success cache entries.
+11. Returning mutable cached objects that allow one caller to corrupt data for others.
+12. Caching uncommitted data or invalidating before transaction completion without considering races.
+13. Subscribing to a publisher yourself just to “cache results” and triggering side effects.
+14. Optimizing for high hit rate without checking correctness and security.
+15. Equating “cache hit skipping target” with write idempotency.
 
-## 16. Checklist thiết kế caching advice
+## 16. Caching advice design checklist
 
-Trước khi cho phép around advice bỏ qua thực thi gốc, hãy trả lời:
+Before allowing around advice to skip target execution, answer:
 
-1. Việc trả kết quả đã lưu có **tương đương về hành vi** với thực thi target theo hợp đồng hay không?
-2. Nền tảng AOP có thật sự intercept đúng lời gọi và hỗ trợ return mà không `proceed()` không?
-3. Policy bắt buộc nào phải thực thi **trên mọi lời gọi**, kể cả hit?
-4. Điều kiện nào quyết định hit/miss/bypass/rejected?
-5. Cache key có đủ input, tenant, locale, version, mode và context phụ thuộc kết quả không?
-6. TTL/invalidation/version có đáp ứng mức freshness được cam kết không?
-7. Loại outcome nào được cache: success, null, not-found, failure, future in-flight?
-8. Giá trị trả về có mutable hoặc identity-sensitive không?
-9. Có chính sách stampede, single-flight, timeout và cancellation đúng khi đồng thời không?
-10. Cache có làm đổi semantics của transaction, retry, security, audit, tracing hoặc metrics không?
-11. Cache backend gặp lỗi thì phải gọi target, trả lỗi hay chính sách khác?
-12. Kiểm thử đã xác nhận cả **output**, **số lần target chạy** và **quyền/freshness** chưa?
+1. Is returning the stored result **behaviorally equivalent** to executing the target per contract?
+2. Does the AOP platform genuinely intercept the call and support returning without `proceed()`?
+3. Which mandatory policies must execute **on every call**, including hits?
+4. Which conditions determine hit/miss/bypass/rejected?
+5. Does the cache key include all inputs, tenant, locale, version, mode, and output-dependent context?
+6. Do TTL/invalidation/versioning satisfy promised freshness?
+7. Which outcomes are cached: success, null, not-found, failure, in-flight future?
+8. Is the return value mutable or identity-sensitive?
+9. Are stampede, single-flight, timeout, and cancellation policies sound under concurrency?
+10. Does caching alter semantics of transactions, retries, security, auditing, tracing, or metrics?
+11. When the cache backend fails, should it call the target, return an error, or follow another policy?
+12. Do tests verify **output**, **target execution count**, and **permissions/freshness**?
 
-## 17. Kết luận
+## 17. Conclusion
 
-Trong AOP, **around advice** có thể bỏ qua thực thi gốc bằng cách trả một cached result thay vì gọi `proceed()`. Điều kiện tiên quyết là entry còn hợp lệ, kết quả đúng với input/ngữ cảnh và việc không chạy target không vi phạm side effect hay chính sách phải thực hiện mỗi lần. Cache hit, miss và bypass là những nhánh khác nhau; chỉ hit hợp lệ mới là short-circuit thông thường.
+In AOP, **around advice** can skip target execution by returning a cached result instead of calling `proceed()`. The prerequisite is that the entry remains valid, the result matches the input/context, and skipping the target violates neither side effects nor per-call policies. Cache hit, miss, and bypass are distinct branches; only a valid hit is a normal short-circuit.
 
-Để sử dụng an toàn, cần hiểu khả năng interception của nền tảng, thiết kế key và lifecycle đúng, kiểm tra quyền trước khi trả cache, điều phối aspect ordering, xử lý đồng thời và trạng thái bất đồng bộ. Khi đó caching advice mới thực sự tối ưu việc thực thi mà vẫn giữ nguyên hợp đồng nghiệp vụ.
+Safe usage requires understanding platform interception capabilities, designing keys and lifecycles properly, checking authorization before serving cache, coordinating aspect ordering, and handling concurrency and asynchronous states. Only then does caching advice optimize execution while preserving the business contract.

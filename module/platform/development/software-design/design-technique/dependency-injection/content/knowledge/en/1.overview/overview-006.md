@@ -1,39 +1,39 @@
-# DI là kỹ thuật thiết kế và có thể thực hiện không cần framework
+# DI Is a Design Technique and Can Be Implemented Without a Framework
 
-## 1. Bài toán: một lớp vừa làm nghiệp vụ, vừa tự tạo phụ thuộc
+## 1. Problem: A Class Handles Business Logic and Creates Its Own Dependencies
 
-**Dependency Injection (DI, tiêm phụ thuộc)** là kỹ thuật thiết kế trong đó một đối tượng **nhận các đối tượng mà nó cần để làm việc từ bên ngoài**, thay vì tự quyết định cách khởi tạo hoặc tìm kiếm chúng. DI giúp tách ba trách nhiệm:
+**Dependency Injection (DI)** is a design technique in which an object **receives the objects it needs to do its job from the outside**, instead of deciding how to instantiate or look them up itself. DI helps separate three responsibilities:
 
-1. **Sử dụng phụ thuộc:** lớp nghiệp vụ gọi các khả năng cần thiết để hoàn thành công việc.
-2. **Tạo phụ thuộc:** một nơi khác quyết định dùng hiện thực nào và khởi tạo nó với cấu hình gì.
-3. **Lắp ghép phụ thuộc:** một nơi khác kết nối các đối tượng thành ứng dụng hoạt động được.
+1. **Using dependencies:** the business class invokes the needed capabilities to complete its task.
+2. **Creating dependencies:** another place decides which implementation to use and instantiates it with what configuration.
+3. **Wiring dependencies:** another place connects the objects into a working application.
 
-DI là **kỹ thuật thiết kế**, không phải tính năng độc quyền của Spring hay bất kỳ DI container nào. Ta có thể áp dụng DI bằng các constructor và lệnh `new` thông thường trong Java. Container chỉ giúp tự động hóa việc tạo, nối và quản lý một số đối tượng khi hệ thống phức tạp hơn.
+DI is a **design technique**, not an exclusive feature of Spring or any DI container. We can apply DI with ordinary constructors and `new` statements in Java. Containers simply help automate creating, connecting, and managing certain objects as systems become more complex.
 
-Xét chức năng thanh toán đơn hàng: `CheckoutService` cần một cổng thanh toán và một kênh gửi thông báo. Cách viết sau khiến lớp nghiệp vụ tự chọn cả hai hiện thực:
+Consider an order checkout feature: `CheckoutService` needs a payment gateway and a notification channel. The following style makes the business class pick both implementations itself:
 
 ```java
-// Trích đoạn minh họa cách ghép nối chặt, chưa phải chương trình hoàn chỉnh.
+// Excerpt illustrating tight coupling, not a complete program.
 final class CheckoutService {
     private final SandboxPaymentGateway payment = new SandboxPaymentGateway();
     private final ConsoleNotificationSender notification = new ConsoleNotificationSender();
 
     void checkout(String email, long amountVnd) {
         payment.charge(amountVnd);
-        notification.send(email, "Thanh toán thành công");
+        notification.send(email, "Payment successful");
     }
 }
 ```
 
-Ở đây `CheckoutService` phụ thuộc trực tiếp vào cách thanh toán và cách gửi thông báo cụ thể. Muốn đổi sang cổng thanh toán khác, gửi email thay vì in ra console, hoặc kiểm thử mà không thực hiện tác vụ bên ngoài, ta phải thay đổi hoặc tìm cách can thiệp vào lớp nghiệp vụ.
+Here `CheckoutService` depends directly on concrete payment and notification mechanisms. To switch to another payment gateway, send emails instead of printing to the console, or test without performing external side effects, we must modify or work around the business class.
 
-Vấn đề **không nằm ở việc dùng từ khóa `new`**. Tạo một giá trị đơn giản trong phương thức là bình thường. Vấn đề xuất hiện khi một lớp **vừa phụ trách quy tắc nghiệp vụ, vừa sở hữu quyết định chọn và cấu hình các dịch vụ mà nó phụ thuộc**.
+The issue **does not lie in using the `new` keyword**. Creating a simple value inside a method is normal. The problem arises when a class **both handles business rules and owns the decision of choosing and configuring the services it depends on**.
 
-## 2. Tách việc sử dụng khỏi việc khởi tạo bằng constructor injection
+## 2. Separating Usage from Instantiation via Constructor Injection
 
-Trong **constructor injection**, các phụ thuộc bắt buộc được truyền qua hàm tạo. Lớp nhận chúng rồi sử dụng, mà không cần biết chúng được khởi tạo ở đâu.
+In **constructor injection**, required dependencies are passed through the constructor. The class receives and uses them without needing to know where they were instantiated.
 
-Ví dụ dưới đây chỉ dùng Java thuần (Java 11 trở lên). Lưu toàn bộ thành `App.java`:
+The example below uses plain Java only (Java 11 and above). Save the entire file as `App.java`:
 
 ```java
 import java.util.Objects;
@@ -57,28 +57,28 @@ final class CheckoutService {
 
     void checkout(String email, long amountVnd) {
         if (email == null || email.isBlank()) {
-            throw new IllegalArgumentException("Email không hợp lệ");
+            throw new IllegalArgumentException("Invalid email");
         }
         if (amountVnd <= 0) {
-            throw new IllegalArgumentException("Số tiền phải lớn hơn 0");
+            throw new IllegalArgumentException("Amount must be greater than 0");
         }
 
         payment.charge(amountVnd);
-        notification.send(email, "Thanh toán thành công: " + amountVnd + " VND");
+        notification.send(email, "Payment successful: " + amountVnd + " VND");
     }
 }
 
 final class SandboxPaymentGateway implements PaymentGateway {
     @Override
     public void charge(long amountVnd) {
-        System.out.println("[Sandbox] Đã thu " + amountVnd + " VND");
+        System.out.println("[Sandbox] Charged " + amountVnd + " VND");
     }
 }
 
 final class ConsoleNotificationSender implements NotificationSender {
     @Override
     public void send(String recipient, String message) {
-        System.out.println("[Thông báo tới " + recipient + "] " + message);
+        System.out.println("[Notification to " + recipient + "] " + message);
     }
 }
 
@@ -93,62 +93,62 @@ public final class App {
 }
 ```
 
-Chạy trong thư mục chứa `App.java`:
+Run in the directory containing `App.java`:
 
 ```bash
 javac App.java
 java App
 ```
 
-**Điểm mấu chốt:** `CheckoutService` chỉ khai báo hai điều nó cần qua `PaymentGateway` và `NotificationSender`. `App.main()` quyết định dùng `SandboxPaymentGateway` và `ConsoleNotificationSender`, tạo chúng bằng `new`, rồi truyền vào constructor. Không có framework, annotation hay cơ chế quét lớp nào tham gia.
+**Key takeaway:** `CheckoutService` only declares the two things it needs via `PaymentGateway` and `NotificationSender`. `App.main()` decides to use `SandboxPaymentGateway` and `ConsoleNotificationSender`, creates them with `new`, and passes them into the constructor. No framework, annotation, or class-scanning mechanism is involved.
 
-Lần lượt có hai hướng quan hệ khác nhau:
+There are two distinct relationship directions:
 
-- **Phụ thuộc khi lập trình:** `CheckoutService` biết các *hợp đồng* `PaymentGateway` và `NotificationSender`.
-- **Lắp ghép lúc chạy:** `App.main()` chọn các *đối tượng cụ thể* và cung cấp chúng cho `CheckoutService`.
+- **Compile-time dependency:** `CheckoutService` knows the *contracts* `PaymentGateway` and `NotificationSender`.
+- **Runtime wiring:** `App.main()` selects the *concrete objects* and supplies them to `CheckoutService`.
 
 ```mermaid
 flowchart TD
-    Root["App.main() — composition root"] -->|tạo| Gateway["SandboxPaymentGateway"]
-    Root -->|tạo| Sender["ConsoleNotificationSender"]
-    Root -->|truyền qua constructor| Service["CheckoutService"]
-    Service -->|dùng qua PaymentGateway| Gateway
-    Service -->|dùng qua NotificationSender| Sender
+    Root["App.main() — composition root"] -->|creates| Gateway["SandboxPaymentGateway"]
+    Root -->|creates| Sender["ConsoleNotificationSender"]
+    Root -->|passes via constructor| Service["CheckoutService"]
+    Service -->|uses via PaymentGateway| Gateway
+    Service -->|uses via NotificationSender| Sender
 ```
 
-Ở ví dụ này, `App.main()` là một **composition root**: vị trí gần điểm khởi động ứng dụng, nơi lựa chọn hiện thực và lắp ghép đồ thị đối tượng. Đặt quyết định khởi tạo tại đây khiến phần nghiệp vụ tập trung vào hành vi, đồng thời làm rõ ứng dụng được cấu hình thế nào.
+In this example, `App.main()` is a **composition root**: a location near the application entry point where implementations are selected and the object graph is wired. Placing instantiation decisions here keeps business logic focused on behavior while clarifying how the application is configured.
 
-## 3. DI, IoC và DIP liên quan thế nào?
+## 3. How Do DI, IoC, and DIP Relate?
 
-Ba thuật ngữ thường xuất hiện cạnh nhau nhưng có vai trò khác nhau:
+Three terms that often appear side by side serve different roles:
 
-| Khái niệm | Ý nghĩa | Áp dụng vào ví dụ |
+| Concept | Meaning | Applied to the example |
 | --- | --- | --- |
-| **Inversion of Control (IoC)** — đảo ngược quyền điều khiển | Một thành phần nhường quyền quyết định hoặc điều phối một phần hoạt động cho nơi khác. Đây là ý tưởng rộng. | `CheckoutService` không tự quyết định tạo gateway nào. |
-| **Dependency Injection (DI)** — tiêm phụ thuộc | Kỹ thuật cung cấp đối tượng phụ thuộc cho đối tượng sử dụng từ bên ngoài. Đây là một cách thực hiện IoC. | Constructor nhận `PaymentGateway` và `NotificationSender`. |
-| **Dependency Inversion Principle (DIP)** — nguyên lý đảo ngược phụ thuộc | Mã nghiệp vụ cấp cao không nên bị ràng buộc với chi tiết triển khai cấp thấp; cả hai nên hướng tới abstraction phù hợp. | `CheckoutService` phụ thuộc vào interface thay vì lớp gateway cụ thể. |
+| **Inversion of Control (IoC)** | A component delegates the authority to decide or coordinate part of its operation elsewhere. This is the broad idea. | `CheckoutService` does not decide which gateway to create itself. |
+| **Dependency Injection (DI)** | A technique for supplying dependent objects to a consumer from outside. This is one way to implement IoC. | The constructor accepts `PaymentGateway` and `NotificationSender`. |
+| **Dependency Inversion Principle (DIP)** | High-level business code should not be tied to low-level implementation details; both should depend on appropriate abstractions. | `CheckoutService` depends on interfaces rather than concrete gateway classes. |
 
-**DI không bắt buộc phải có interface.** Truyền một đối tượng thuộc lớp cụ thể qua constructor vẫn là DI. Interface hữu ích khi ta thật sự cần thay thế hiện thực, tạo ranh giới kiến trúc hoặc kiểm thử độc lập. Ngược lại, chỉ khai báo interface cho mọi lớp, kể cả lớp không có nhu cầu biến đổi, có thể làm mã khó theo dõi mà không đem lại lợi ích.
+**DI does not require interfaces.** Passing an object of a concrete class via a constructor is still DI. Interfaces are useful when you genuinely need implementation substitution, architectural boundaries, or isolated testing. Conversely, declaring interfaces for every class—even ones with no need for variation—can make code harder to follow without adding value.
 
-**IoC cũng không đồng nghĩa với DI container.** IoC còn thể hiện ở callback, event handler hoặc framework gọi mã ứng dụng. DI là một kỹ thuật cụ thể để đảo ngược quyền *cung cấp phụ thuộc*.
+**IoC is not synonymous with a DI container either.** IoC also shows up in callbacks, event handlers, or frameworks invoking application code. DI is a specific technique for inverting control over *dependency provision*.
 
-## 4. Các cách đưa phụ thuộc vào đối tượng
+## 4. Ways to Supply Dependencies to an Object
 
-| Cách | Thời điểm cung cấp | Khi nào phù hợp | Điều cần lưu ý |
+| Approach | When provided | When suitable | Points to note |
 | --- | --- | --- | --- |
-| **Constructor injection** | Khi tạo đối tượng | Phụ thuộc bắt buộc, cần đảm bảo đối tượng luôn ở trạng thái hợp lệ | Constructor quá nhiều tham số có thể cho thấy lớp đang ôm quá nhiều trách nhiệm |
-| **Method/parameter injection** | Trong từng lời gọi phương thức | Phụ thuộc chỉ cần cho một thao tác hoặc thay đổi theo lần gọi | Giao diện phương thức cần thể hiện đúng dữ liệu và dịch vụ mà thao tác cần |
-| **Setter injection** | Sau khi đối tượng đã được tạo | Cấu hình tùy chọn, có thể thay đổi có kiểm soát | Dễ tạo trạng thái chưa khởi tạo đủ; phải xử lý `null`, tính hợp lệ và đồng bộ nếu có đa luồng |
+| **Constructor injection** | When creating the object | Required dependencies needed to ensure the object is always in a valid state | Too many constructor parameters may indicate the class is taking on too many responsibilities |
+| **Method/parameter injection** | On each method call | Dependencies needed only for one operation or varying per call | Method signatures should accurately express the data and services the operation needs |
+| **Setter injection** | After the object is created | Optional configuration that may change in a controlled way | Easy to leave objects under-initialized; must handle `null`, validity, and synchronization if multithreaded |
 
-Ví dụ về **method injection**: định dạng bản tóm tắt riêng cho mỗi lần xuất báo cáo có thể được truyền ngay lúc gọi `export(report, formatter)`. Nó không nhất thiết phải là trạng thái tồn tại suốt vòng đời của đối tượng. Trong khi đó, một gateway thanh toán bắt buộc có thể phù hợp hơn với constructor injection.
+Example of **method injection**: a per-export summary formatter can be passed right when calling `export(report, formatter)`. It does not have to be state lasting the object's entire lifetime. Meanwhile, a mandatory payment gateway is a better fit for constructor injection.
 
-Với các service nghiệp vụ thông thường, hãy **ưu tiên constructor injection cho phụ thuộc bắt buộc**. Việc kiểm tra `Objects.requireNonNull` tại constructor giúp báo lỗi gần điểm lắp ghép, thay vì chờ đến khi một request thực hiện mới gặp `NullPointerException`.
+For typical business services, **prefer constructor injection for required dependencies**. Checking `Objects.requireNonNull` in the constructor surfaces errors near the wiring point rather than waiting until a request runs to hit a `NullPointerException`.
 
-## 5. Kiểm thử mà không cần container, máy chủ hay dịch vụ thật
+## 5. Testing Without a Container, Server, or Real Services
 
-Khi phụ thuộc được cung cấp từ ngoài, một bài kiểm thử có thể truyền vào **test double**: đối tượng đơn giản ghi nhận lời gọi và trả về hành vi có kiểm soát. Dưới đây là kiểm thử bằng Java thuần, không cần JUnit hay Spring.
+When dependencies are supplied from outside, a test can pass in **test doubles**: simple objects that record calls and return controlled behavior. Below is plain Java testing, with no JUnit or Spring required.
 
-Tạo `CheckoutServiceTest.java` cạnh `App.java`:
+Create `CheckoutServiceTest.java` alongside `App.java`:
 
 ```java
 public final class CheckoutServiceTest {
@@ -187,10 +187,10 @@ public final class CheckoutServiceTest {
 
         service.checkout("an@example.com", 150_000);
 
-        check(gateway.calls == 1, "Phải thu tiền đúng một lần");
-        check(gateway.lastAmount == 150_000, "Số tiền phải chính xác");
-        check(sender.calls == 1, "Phải gửi đúng một thông báo");
-        check("an@example.com".equals(sender.lastRecipient), "Sai người nhận");
+        check(gateway.calls == 1, "Must charge exactly once");
+        check(gateway.lastAmount == 150_000, "Amount must be exact");
+        check(sender.calls == 1, "Must send exactly one notification");
+        check("an@example.com".equals(sender.lastRecipient), "Wrong recipient");
     }
 
     static void testInvalidAmountDoesNotCallDependencies() {
@@ -205,102 +205,102 @@ public final class CheckoutServiceTest {
             rejected = true;
         }
 
-        check(rejected, "Phải từ chối số tiền không hợp lệ");
-        check(gateway.calls == 0, "Không được thu tiền");
-        check(sender.calls == 0, "Không được gửi thông báo");
+        check(rejected, "Must reject invalid amount");
+        check(gateway.calls == 0, "Must not charge");
+        check(sender.calls == 0, "Must not send notification");
     }
 
     public static void main(String[] args) {
         testSuccessfulCheckout();
         testInvalidAmountDoesNotCallDependencies();
-        System.out.println("Tất cả kiểm thử đều đạt.");
+        System.out.println("All tests passed.");
     }
 }
 ```
 
-Chạy bằng JDK:
+Run with the JDK:
 
 ```bash
 javac App.java CheckoutServiceTest.java
 java CheckoutServiceTest
 ```
 
-Hai đối tượng `RecordingGateway` và `RecordingSender` không kết nối mạng, không thu tiền và không gửi thông báo. Chúng cho phép kiểm tra cả **kết quả hợp lệ** lẫn **việc không tạo tác dụng phụ khi dữ liệu sai**. Một bộ kiểm thử thực tế còn nên xét trường hợp cổng thanh toán ném lỗi: nếu `charge` thất bại, thông báo thành công không được gửi.
+`RecordingGateway` and `RecordingSender` make no network connections, charge no money, and send no notifications. They let us verify both **valid outcomes** and **avoiding side effects on invalid inputs**. A real test suite should also cover cases where the payment gateway throws an error: if `charge` fails, the success notification must not be sent.
 
-DI làm cho loại kiểm thử này dễ viết vì code nghiệp vụ không bị buộc phải tự tạo gateway thật. Tuy nhiên, **DI không tự đảm bảo kiểm thử tốt**; quy tắc nghiệp vụ, xử lý lỗi, dữ liệu đầu vào và các đường đi quan trọng vẫn phải được kiểm chứng.
+DI makes this kind of test easy to write because business code is not forced to instantiate real gateways itself. However, **DI does not guarantee good tests by itself**; business rules, error handling, input validation, and critical paths still need verification.
 
-## 6. Composition root: lắp ghép thủ công sao cho dễ quản lý
+## 6. Composition Root: Keeping Manual Wiring Manageable
 
-Đối với ứng dụng nhỏ, việc dùng `new` tại composition root thường là đủ. Một cách tổ chức dễ kiểm soát là:
+For small applications, using `new` at the composition root is usually sufficient. A controllable way to organize it is:
 
-1. Xác định các lớp nghiệp vụ và phụ thuộc bắt buộc của chúng.
-2. Định nghĩa abstraction ở ranh giới có nhu cầu thay thế, chẳng hạn `PaymentGateway`.
-3. Truyền phụ thuộc bằng constructor; giữ lớp nghiệp vụ không biết đến cách khởi tạo và cấu hình hạ tầng.
-4. Ở điểm khởi động, tạo đối tượng hạ tầng trước rồi tạo service dùng chúng.
-5. Cấp phát, tái sử dụng và đóng tài nguyên ở nơi **sở hữu vòng đời** của tài nguyên.
+1. Identify business classes and their required dependencies.
+2. Define abstractions at boundaries needing substitution, such as `PaymentGateway`.
+3. Pass dependencies via constructors; keep business classes unaware of infrastructure instantiation and configuration.
+4. At the entry point, instantiate infrastructure objects first, then create services that use them.
+5. Allocate, reuse, and close resources at the place that **owns the resource's lifecycle**.
 
-Ví dụ, nếu chuyển từ sandbox sang gateway thật, thay đổi có thể chỉ nằm tại composition root:
+For example, when switching from sandbox to a real gateway, the change can live solely in the composition root:
 
 ```java
-// Minh họa điểm lắp ghép; RealPaymentGateway là hiện thực do ứng dụng cung cấp.
+// Wiring point illustration; RealPaymentGateway is an implementation provided by the application.
 PaymentGateway gateway = new RealPaymentGateway(apiKey, endpoint);
 NotificationSender sender = new EmailNotificationSender(mailClient);
 CheckoutService checkout = new CheckoutService(gateway, sender);
 ```
 
-Trong mã production, khóa truy cập và endpoint nên đến từ cấu hình an toàn tại điểm khởi động. Bản thân `CheckoutService` không cần biết chúng được đọc từ đâu.
+In production code, access keys and endpoints should come from secure configuration at startup. `CheckoutService` itself does not need to know where they are read from.
 
-Nếu nhiều tầng phải truyền cùng một phụ thuộc qua constructor, đó không tự động là lỗi. Nhưng nếu nhiều lớp trung gian chỉ mang đối tượng đi qua mà không sử dụng, cần xem lại ranh giới module, đối tượng điều phối hoặc cách tổ chức composition root; không vội dùng biến toàn cục để che giấu các quan hệ ấy.
+Having multiple layers pass the same dependency through constructors is not automatically a flaw. However, if many intermediate layers merely forward an object without using it, revisit module boundaries, orchestrators, or how the composition root is structured; do not rush to global variables to hide those relationships.
 
-## 7. Scope và vòng đời cũng là quyết định thiết kế
+## 7. Scope and Lifecycle Are Also Design Decisions
 
-**Scope** mô tả phạm vi mà một phiên bản đối tượng được dùng chung. **Lifecycle** mô tả khi nó được tạo, có hiệu lực và được giải phóng. Dù không có DI container, ứng dụng vẫn phải quyết định hai điều này.
+**Scope** describes the extent to which an object instance is shared. **Lifecycle** describes when it is created, remains valid, and is released. Even without a DI container, an application still has to decide both.
 
-| Phạm vi | Cách lắp ghép thủ công | Ví dụ và lưu ý |
+| Scope | Manual wiring approach | Examples and notes |
 | --- | --- | --- |
-| **Toàn ứng dụng (application-wide)** | Tạo một lần khi khởi động, truyền cùng tham chiếu tới các thành phần cần dùng | Client cấu hình sẵn, service không giữ trạng thái theo người dùng; xem xét thread safety nếu có nhiều luồng |
-| **Theo request/tác vụ** | Tạo một bộ đối tượng cho mỗi request hoặc tác vụ, giải phóng khi tác vụ kết thúc | Ngữ cảnh truy vấn, transaction hoặc trạng thái riêng của một yêu cầu; không truyền đối tượng sống ngắn vào đối tượng sống lâu nếu sẽ dùng sau khi scope kết thúc |
-| **Mỗi lần cần (transient)** | Gọi `new` cho mỗi nơi hoặc mỗi lần dùng | Bộ xử lý có trạng thái riêng; cần cân nhắc chi phí khởi tạo và dọn dẹp tài nguyên |
+| **Application-wide** | Create once on startup, pass the same reference to components that need it | Preconfigured clients, services holding no per-user state; consider thread safety if multithreaded |
+| **Per request/task** | Create a set of objects per request or task, release when the task finishes | Query context, transaction, or per-request state; do not pass short-lived objects into long-lived objects if used after the scope ends |
+| **Transient (on demand)** | Call `new` at each location or each usage | Processors with dedicated state; weigh instantiation cost and resource cleanup |
 
-Một instance được chia sẻ toàn ứng dụng **không mặc nhiên an toàn trong môi trường đa luồng**. Nếu service giữ trạng thái mutable theo từng request (ví dụ `currentUser`), nhiều request có thể ghi đè dữ liệu của nhau. Ngược lại, tạo instance mới mỗi request cũng không tự giải quyết vấn đề nếu bên trong nó vẫn dùng chung một thành phần mutable không an toàn.
+An instance shared application-wide **is not automatically thread-safe**. If a service holds mutable per-request state (for example `currentUser`), concurrent requests can overwrite each other's data. Conversely, creating a new instance per request does not solve the problem by itself if inside it still shares an unsafe mutable component.
 
-**Ai tạo và sở hữu tài nguyên thì nên xác định rõ ai đóng nó.** Với kết nối, luồng dữ liệu hoặc client cần giải phóng, hãy dùng `try-with-resources` khi thích hợp hoặc giao cho thành phần quản lý vòng đời tương ứng. Tránh để một service tự ý đóng một phụ thuộc được chia sẻ bởi nhiều service khác. DI chỉ cung cấp tham chiếu; nó không tự xử lý đóng tài nguyên.
+**Whoever creates and owns a resource should clearly define who closes it.** For connections, streams, or clients requiring cleanup, use `try-with-resources` where appropriate or assign responsibility to a matching lifecycle manager. Avoid letting one service arbitrarily close a dependency shared by multiple other services. DI only supplies references; it does not handle resource closing on its own.
 
-Khi hệ thống lớn, các DI container có thể giúp khai báo và thực thi scope, khởi tạo theo thứ tự phụ thuộc, cấu hình và lifecycle. Tuy nhiên, ta vẫn phải hiểu scope và trách nhiệm sở hữu tài nguyên; cấu hình sai có thể gây rò rỉ hoặc dùng chung trạng thái không đúng.
+When systems grow, DI containers can help declare and enforce scopes, instantiate in dependency order, manage configuration, and handle lifecycles. Even so, we must still understand scope and resource ownership; misconfiguration can cause leaks or unintended state sharing.
 
-## 8. Những nhầm lẫn và lỗi thiết kế thường gặp
+## 8. Common Misconceptions and Design Pitfalls
 
-| Cách làm | Vì sao cần cân nhắc | Hướng xử lý |
+| Practice | Why reconsider | Remedy |
 | --- | --- | --- |
-| `new` gateway, repository hoặc mail client ngay trong lớp nghiệp vụ | Nơi sử dụng bị buộc vào chi tiết khởi tạo, khó thay thế và kiểm thử | Chuyển quyết định tạo và chọn hiện thực tới composition root |
-| `ServiceLocator.get(PaymentGateway.class)` bên trong service | Phụ thuộc bị ẩn; constructor không thể hiện đầy đủ yêu cầu của đối tượng | Khai báo phụ thuộc rõ qua constructor hoặc tham số phương thức |
-| Truyền nguyên DI container vào service để service tự tìm đối tượng | Làm ranh giới giữa nghiệp vụ và cơ chế lắp ghép trở nên mờ | Giữ container tại composition root; truyền đối tượng cần thiết |
-| Tạo interface cho mọi lớp chỉ vì muốn "có DI" | Tăng số lượng loại mà không tạo ranh giới hữu ích | Dùng interface khi có hợp đồng trừu tượng thực sự; lớp cụ thể cũng tiêm được |
-| Dùng setter cho một phụ thuộc bắt buộc | Service có thể bị gọi trước khi cấu hình đủ | Dùng constructor và kiểm tra bất biến ngay khi khởi tạo |
-| Phụ thuộc vòng tròn `A -> B -> A` | Gây khó khởi tạo, khó hiểu trách nhiệm và vòng đời | Xem lại phân tách trách nhiệm, tách một dịch vụ chung hoặc sự kiện phù hợp |
-| Một constructor nhận quá nhiều service | Có thể là dấu hiệu một lớp đang làm quá nhiều việc | Tách use case hoặc trách nhiệm trước khi tìm cách giấu danh sách phụ thuộc |
+| `new` gateway, repository, or mail client right inside the business class | The consumer is tied to instantiation details, making swapping and testing hard | Move instantiation and implementation selection decisions to the composition root |
+| `ServiceLocator.get(PaymentGateway.class)` inside a service | Dependencies are hidden; the constructor fails to expose the object's full requirements | Declare dependencies explicitly via constructor or method parameters |
+| Passing the entire DI container into a service so it looks up objects itself | Blurs the boundary between business logic and wiring mechanism | Keep the container at the composition root; pass only the needed objects |
+| Creating an interface for every class just to "have DI" | Increases type count without creating useful boundaries | Use interfaces when a real abstract contract exists; concrete classes can be injected too |
+| Using setters for required dependencies | The service may be invoked before being fully configured | Use constructors and enforce invariants upon creation |
+| Circular dependencies `A -> B -> A` | Makes instantiation, responsibility, and lifecycle hard to reason about | Revisit responsibility separation, extract a shared service, or use appropriate events |
+| A constructor taking too many services | May indicate one class is doing too many jobs | Split use cases or responsibilities before trying to hide the parameter list |
 
-**Có dùng DI thì có phải cấm mọi `new` không?** Không. Tạo các value object, collection hoặc đối tượng nội bộ ngắn hạn vốn thuộc trách nhiệm của lớp vẫn hợp lý. Điều nên tránh là che giấu việc lựa chọn, cấu hình và quản lý những dịch vụ bên ngoài mà lớp nghiệp vụ phụ thuộc.
+**Does using DI forbid every `new`?** No. Creating value objects, collections, or short-lived internal objects belonging to the class's responsibility remains reasonable. What to avoid is hiding the selection, configuration, and management of external services that the business class depends on.
 
-**Có dùng DI thì tự động tuân thủ DIP không?** Không. Một service nhận trực tiếp `ConcreteDatabaseClient` qua constructor là DI, nhưng vẫn bị ràng buộc vào lớp cụ thể. Có cần abstraction hay không còn phụ thuộc mục tiêu thiết kế và mức độ ổn định của ranh giới đó.
+**Does using DI automatically satisfy DIP?** No. A service receiving a `ConcreteDatabaseClient` directly through its constructor is DI, yet it remains bound to a concrete class. Whether an abstraction is needed depends on design goals and how stable that boundary is.
 
-## 9. Khi nào cần DI container?
+## 9. When Do You Need a DI Container?
 
-| Tình huống | Cách tiếp cận hợp lý |
+| Situation | Reasonable approach |
 | --- | --- |
-| Chương trình nhỏ, vài service, ít cách cấu hình | Constructor injection và composition root viết tay thường rõ ràng, đủ dùng |
-| Ứng dụng có nhiều module, nhiều hiện thực theo môi trường, cấu hình tạo đối tượng lặp lại | Cân nhắc DI container để giảm mã ghép nối và tập trung cấu hình |
-| Cần quản lý vòng đời phức tạp, request scope, resource cleanup hoặc tích hợp framework | Container có thể hỗ trợ, nhưng phải hiểu rõ scope và mối quan hệ phụ thuộc |
-| Đang học, viết prototype hoặc kiểm thử nghiệp vụ độc lập | Bắt đầu bằng Java thuần để nắm chắc cơ chế, rồi mới ánh xạ sang container |
+| Small program, few services, minimal configuration variants | Hand-written constructor injection and composition root are usually clear and sufficient |
+| Application with many modules, environment-specific implementations, repetitive object creation wiring | Consider a DI container to reduce boilerplate wiring and centralize configuration |
+| Need complex lifecycle management, request scoping, resource cleanup, or framework integration | A container can help, provided scopes and dependency relationships are well understood |
+| Learning, prototyping, or testing business logic independently | Start with plain Java to master the mechanics before mapping onto a container |
 
-Khi dùng Spring hoặc một framework khác sau này, bạn có thể gặp annotation để khai báo component, constructor để nhận bean, và cấu hình scope. **Những công cụ đó tự động hóa một nguyên lý đã thấy trong `App.main()`**: chọn đối tượng, tạo chúng và truyền vào nơi sử dụng. Framework không làm thay quyết định về ranh giới nghiệp vụ, abstraction hợp lý hoặc tính an toàn vòng đời.
+When using Spring or another framework later on, you may encounter annotations to declare components, constructors to receive beans, and scope configurations. **Those tools automate a principle already seen in `App.main()`**: choosing objects, creating them, and passing them where they are used. Frameworks do not make decisions about business boundaries, sound abstractions, or lifecycle safety for you.
 
-## 10. Tự luyện tập và kiểm tra hiểu biết
+## 10. Practice and Self-Check
 
-**Bài tập 1 — Thay hiện thực mà không sửa nghiệp vụ.** Viết `FailingPaymentGateway` luôn ném `IllegalStateException` trong `charge`. Truyền nó qua constructor của `CheckoutService`, kiểm tra rằng `NotificationSender` không được gọi khi thanh toán thất bại. Chỉ sửa code ở chỗ tạo đối tượng và phần kiểm thử.
+**Exercise 1 — Swap implementation without editing business logic.** Write a `FailingPaymentGateway` that always throws `IllegalStateException` in `charge`. Pass it through `CheckoutService`'s constructor and verify that `NotificationSender` is not invoked when payment fails. Modify only object creation code and tests.
 
-**Bài tập 2 — Phân biệt lựa chọn thiết kế.** Với mỗi ví dụ sau, quyết định có nên injection hay tạo trực tiếp: (a) `ArrayList` tạm để gom dữ liệu trong phương thức; (b) `EmailClient` cần endpoint và token; (c) `CurrencyFormatter` thay đổi theo mỗi request; (d) `PaymentGateway` có hai hiện thực sandbox và production. Giải thích quyết định bằng quyền sở hữu và khả năng thay thế phụ thuộc, thay vì chỉ đếm số lệnh `new`.
+**Exercise 2 — Distinguish design choices.** For each example below, decide whether to inject or instantiate directly: (a) a temporary `ArrayList` to collect data inside a method; (b) an `EmailClient` needing an endpoint and token; (c) a `CurrencyFormatter` that changes per request; (d) a `PaymentGateway` with sandbox and production implementations. Explain each decision in terms of ownership and dependency substitutability rather than counting `new` keywords.
 
-**Bài tập 3 — Vòng đời.** Giả sử `NotificationSender` dùng chung cho toàn ứng dụng, còn `CheckoutContext` chứa mã giao dịch riêng của từng request. Vẽ nơi khởi tạo và thời điểm kết thúc của mỗi đối tượng. Điều gì sai nếu `NotificationSender` ghi `currentTransactionId` vào field dùng chung?
+**Exercise 3 — Lifecycle.** Suppose `NotificationSender` is shared application-wide, while `CheckoutContext` holds a transaction ID specific to each request. Sketch where each object is created and when its lifetime ends. What goes wrong if `NotificationSender` writes `currentTransactionId` into a shared field?
 
-Để tự kiểm tra, hãy trả lời được ba câu hỏi: **Ai cần phụ thuộc? Ai tạo và chọn phụ thuộc? Ai sở hữu vòng đời của nó?** Nếu tách bạch được ba trách nhiệm đó bằng Java thuần, bạn đã nắm phần cốt lõi của Dependency Injection trước khi sử dụng DI container.
+To test your understanding, make sure you can answer three questions: **Who needs the dependency? Who creates and selects the dependency? Who owns its lifecycle?** Once you can cleanly separate those three responsibilities in plain Java, you have grasped the core of Dependency Injection before adopting a DI container.

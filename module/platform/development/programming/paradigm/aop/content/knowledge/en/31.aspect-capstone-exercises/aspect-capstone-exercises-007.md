@@ -1,54 +1,54 @@
-# Bài tập tổng hợp: Xây dựng aspect có ngữ cảnh riêng cho lời gọi đồng thời
+# Capstone Exercise: Building an Aspect with Isolated Context for Concurrent Calls
 
-## 1. Bối cảnh và mục tiêu
+## 1. Background and objectives
 
-Một hệ thống Java nhận nhiều yêu cầu cùng lúc. Mỗi yêu cầu đi qua cùng một aspect để ghi nhận mã lời gọi, quan hệ cha–con và tình trạng thành công hoặc lỗi. Nếu aspect đặt thông tin của yêu cầu hiện tại vào một biến instance dùng chung, các luồng có thể ghi đè dữ liệu của nhau: yêu cầu A bất ngờ mang mã B, log liên kết sai, thông tin nội bộ rò sang lời gọi khác. Nếu lưu ngữ cảnh bằng ThreadLocal mà không xóa khi hoàn thành, một thread trong pool có thể sử dụng lại ngữ cảnh của yêu cầu trước.
+A Java system handles many requests simultaneously. Each request passes through the same aspect to record an invocation ID, parent–child relationships, and success or failure status. If the aspect stores current request data in a shared instance field, threads overwrite one another's data: request A suddenly carries B's ID, logs link incorrectly, and internal details leak across calls. If context is stored in a `ThreadLocal` without cleanup upon completion, a pooled thread may reuse the previous request's context.
 
-**Nhiệm vụ:** xây dựng một cơ chế chặn lời gọi kiểu AOP sao cho mỗi lần vào join point có **ngữ cảnh riêng**, nhiều lời gọi đồng thời không ghi đè lên nhau, lời gọi lồng nhau có quan hệ cha–con rõ ràng, ngữ cảnh được dọn đúng cả khi phát sinh ngoại lệ. Sau đó chủ động chạy hai lời gọi đồng thời và kiểm tra các bất biến.
+**Mission:** build an AOP-style interception mechanism where every join point entry gets an **isolated context**, concurrent calls never overwrite one another, nested calls maintain clear parent–child links, and context is cleaned up properly even when exceptions occur. Then actively run two concurrent calls and verify all invariants.
 
-Bài tập dùng **AOP theo nghĩa chung**: điểm áp dụng (join point), phép chọn điểm (pointcut), advice bao quanh (around advice), context và chính sách vòng đời. Để có chương trình Java 17 tự chạy chỉ với JDK, ví dụ hiện thực hành vi chặn lời gọi bằng JDK dynamic proxy. Đây là **một cách hiện thực interception**, không phải bộ dệt bytecode tổng quát; không thể mặc định nó chặn constructor, field access, self-invocation vào target hay mọi loại join point của những công cụ AOP khác.
+This exercise uses **AOP in the general sense**: join points, pointcuts, around advice, context, and lifecycle policies. To keep the Java 17 program self-contained using only the JDK, the example implements interception via a JDK dynamic proxy. That is **one interception implementation**, not a general bytecode weaver; never assume it intercepts constructors, field accesses, target self-invocations, or every join point kind supported by other AOP tools.
 
-Sau bài học, bạn cần làm được:
+After this lesson, you should be able to:
 
-1. Giải thích sự khác nhau giữa **một ngữ cảnh cho mỗi lần gọi**, **một ngữ cảnh đang hoạt động trên mỗi thread** và **một ngữ cảnh được chuyển tường minh sang tác vụ bất đồng bộ**.
-2. Định nghĩa hợp đồng ngữ cảnh với định danh duy nhất, metadata cần thiết và quan hệ lời gọi cha–con.
-3. Tạo around advice theo mô hình **enter → gọi target → exit trong finally**, giữ đúng kết quả và ngoại lệ.
-4. Cô lập lời gọi song song; hỗ trợ lời gọi lồng nhau theo ngăn xếp, không chỉ ghi đè một giá trị ThreadLocal.
-5. Chứng minh cleanup với trường hợp thành công và lỗi, gồm thread pool tái sử dụng.
-6. Nhận biết giới hạn khi công việc chuyển sang một thread khác và thiết kế context propagation chủ động.
-7. Tạo các test có đối chứng, kiểm tra số lần advice chạy, phạm vi pointcut, race condition và chi phí.
+1. Explain the difference between **per-invocation context**, **active context per thread**, and **context explicitly propagated to asynchronous tasks**.
+2. Define a context contract with unique IDs, required metadata, and parent–child call relationships.
+3. Implement around advice following **enter → call target → exit in `finally`**, preserving return values and exceptions.
+4. Isolate parallel calls; support nested calls via a stack rather than overwriting a single `ThreadLocal` value.
+5. Prove cleanup on both success and failure paths, including reused thread-pool threads.
+6. Recognize limits when work moves to another thread and design explicit context propagation.
+7. Build controlled tests checking advice invocation count, pointcut scope, race conditions, and overhead.
 
-## 2. Kiến thức nền cần dùng
+## 2. Background knowledge required
 
-Trong một triển khai AOP:
+In an AOP deployment:
 
-- **Join point:** điểm thực thi có thể được mở rộng bằng advice. Tập join point được hỗ trợ tùy cơ chế AOP.
-- **Pointcut:** quy tắc chọn những join point mà concern cần tác động. Không nên bắt rộng ngoài phạm vi bài.
-- **Around advice:** chạy trước và sau lời gọi, có thể quản lý context, trả kết quả và chuyển ngoại lệ. Việc tiếp tục lời gọi gốc được thể hiện bằng cơ chế riêng của từng công cụ.
-- **Weaving/interception:** tạo điều kiện cho advice thực sự xuất hiện trong luồng chạy; có thể thực hiện tại build/load time hoặc qua proxy ở runtime.
-- **Invocation context:** dữ liệu gắn với **một lần đi vào join point**. Nếu method được gọi lại, dù cùng thread và cùng input, vẫn có một invocation riêng.
-- **Execution context:** ngữ cảnh cần biết trong lúc thực hiện: correlation ID, trace/span ID, deadline, thông tin quan sát đã được giảm thiểu dữ liệu. Những giá trị này có thể cần được truyền qua các thành phần và qua ranh giới bất đồng bộ.
+- **Join point:** an execution point extendable with advice. Supported join points depend on the AOP mechanism.
+- **Pointcut:** rule selecting which join points a concern affects. Never match wider than needed.
+- **Around advice:** runs before and after a call, managing context, returning results, and forwarding exceptions. Continuing the original call uses each tool's respective mechanism.
+- **Weaving / interception:** ensures advice actually runs in the execution flow, either via build/load-time transformation or runtime proxies.
+- **Invocation context:** data bound to **a single entry into a join point**. Calling the method again—even on the same thread with identical input—creates a new invocation.
+- **Execution context:** contextual state needed during execution: correlation ID, trace/span ID, deadline, minimized observability metadata. These values may need propagation across components and async boundaries.
 
-Điểm cốt lõi: **ThreadLocal cô lập giá trị theo thread, không tự cô lập “mỗi request” trong mọi hoàn cảnh**. Thread pool tái sử dụng thread; một request có thể chuyển qua nhiều thread; một thread cũng có thể xử lý lời gọi lồng nhau. Vì vậy, ThreadLocal chỉ là **cơ chế lưu trạng thái đang hoạt động trên thread tại thời điểm nhất định**. Hợp đồng vòng đời và truyền context mới bảo đảm ngữ nghĩa.
+Core insight: **`ThreadLocal` isolates values per thread, not automatically “per request” in all scenarios**. Thread pools reuse threads; one logical request may hop across threads; one thread may also execute nested calls. Thus `ThreadLocal` is merely **a mechanism holding the currently active state on a thread at a given moment**. Lifecycle contracts and explicit propagation enforce true semantics.
 
-### 2.1. Ba phạm vi dễ nhầm
+### 2.1. Three easily confused scopes
 
-| Phạm vi | Có nghĩa gì | Ví dụ | Lưu ý |
+| Scope | Meaning | Example | Note |
 | --- | --- | --- | --- |
-| Per invocation | Mỗi lần gọi nhận một ID/scope riêng | Gọi A hai lần tạo hai invocation ID | Đây là mục tiêu chính của bài |
-| Per thread | Mỗi thread có vị trí lưu trạng thái hiện hành riêng | ThreadLocal giữ đỉnh ngăn xếp context | Một thread có thể lần lượt chạy nhiều invocation |
-| Per logical operation | Một công việc có thể gồm nhiều invocation và chuyển thread | Một request phát sinh hai tác vụ async | Cần propagation và quan hệ nhân quả rõ ràng |
+| Per invocation | Each call receives its own ID/scope | Calling A twice creates two invocation IDs | Primary goal of this exercise |
+| Per thread | Each thread has its own slot for current active state | `ThreadLocal` holds top of context stack | One thread can run many invocations sequentially |
+| Per logical operation | One task may span multiple invocations and threads | One request spawns two async tasks | Requires explicit propagation and causal links |
 
-Một lời gọi có thể có ID riêng nhưng cùng correlation ID với tác vụ cha. **Không dùng chung một đối tượng mutable** cho hai phạm vi này. Nếu cần chia sẻ metadata, dùng bản chụp (snapshot) bất biến và tạo scope mới ở từng lần tiếp tục công việc.
+An invocation may have its own ID while sharing a correlation ID with its parent task. **Never share a single mutable object** across these scopes. To pass metadata onward, take an immutable snapshot and open a new scope wherever work resumes.
 
-### 2.2. Vì sao một field dùng chung là sai?
+### 2.2. Why is a shared field wrong?
 
-Thiết kế nguy hiểm thường trông như sau:
+A dangerous design often looks like this:
 
 ```java
-// Mã minh họa lỗi thiết kế; KHÔNG dùng làm aspect thật.
+// Illustrative design bug; DO NOT use as a real aspect.
 final class UnsafeInvocationState {
-    String currentRequestId; // Một field có thể bị nhiều thread ghi cùng lúc.
+    String currentRequestId; // One field writable by multiple threads concurrently.
 
     void before(String requestId) {
         currentRequestId = requestId;
@@ -60,85 +60,85 @@ final class UnsafeInvocationState {
 }
 ```
 
-Khi thread T1 gán A rồi nhường CPU, T2 gán B, T1 đọc lại có thể nhận B. Thêm `volatile` chỉ giúp một số thuộc tính hiển thị bộ nhớ, **không biến field thành trạng thái riêng cho từng lời gọi**. Dùng `synchronized` bao trùm toàn bộ tác vụ có thể vô tình tuần tự hóa các yêu cầu, thay đổi thông lượng và vẫn không giải quyết semantics của công việc bất đồng bộ. Sửa đúng phải bắt đầu từ **mô hình ownership của context**.
+When thread T1 writes A and yields the CPU, T2 writes B, and T1 reads back B. Adding `volatile` only provides certain memory visibility guarantees—it **never turns a field into per-invocation state**. Wrapping the entire task in `synchronized` accidentally serializes requests, destroys throughput, and still fails for async work. The right fix starts with **a proper context ownership model**.
 
-## 3. Đặc tả bài tập và tiêu chí đạt
+## 3. Exercise specification and acceptance criteria
 
-Giả sử có một interface nghiệp vụ `Action.execute(String input)`. Cơ chế AOP cần đáp ứng hợp đồng:
+Suppose a business interface `Action.execute(String input)`. The AOP mechanism must satisfy this contract:
 
-| Mã | Yêu cầu | Bằng chứng đạt |
+| Code | Requirement | Acceptance evidence |
 | --- | --- | --- |
-| R1 | Mỗi invocation có ID duy nhất | Hai gọi đồng thời thu được hai ID khác nhau |
-| R2 | Metadata của lời gọi A không trở thành metadata B | Trong target, `context.input` khớp tham số đã gọi |
-| R3 | Scope được gắn trước khi vào target | Target đọc được context không-null |
-| R4 | Target trả về cùng kết quả như khi không bọc, trừ metadata quan sát được quy định | Kết quả nghiệp vụ không bị sửa |
-| R5 | Ngoại lệ gốc được truyền tới caller | `IllegalArgumentException` không biến thành exception phản chiếu |
-| R6 | Cleanup xảy ra dù thành công hay lỗi | Sau khi thoát lời gọi, trên thread đó `current() == null` |
-| R7 | Invocation lồng nhau tạo context con và khi thoát khôi phục context cha | `INNER.parentId` bằng `OUTER.id`; OUTER còn hiệu lực sau INNER |
-| R8 | Có thể tái hiện và kiểm tra concurrency | Hai worker bị buộc gặp nhau trong cùng một giai đoạn bằng barrier |
-| R9 | Chỉ những điểm được chọn có advice | Test một đường đi qua proxy và một đường gọi trực tiếp |
-| R10 | Không để state của thread được giữ lại sau khi xong | Thread pool tái sử dụng mà không mang context cũ |
+| R1 | Every invocation has a unique ID | Two concurrent calls obtain two distinct IDs |
+| R2 | Metadata from call A never becomes metadata for B | Inside target, `context.input` matches the passed argument |
+| R3 | Scope is bound before entering target | Target observes non-null context |
+| R4 | Target returns the same result as unwrapped, aside from defined observability metadata | Business results remain unaltered |
+| R5 | Original exception reaches caller | `IllegalArgumentException` does not become a reflection exception |
+| R6 | Cleanup happens on both success and failure | After exiting the call, `current() == null` on that thread |
+| R7 | Nested invocations create a child context and restore parent on exit | `INNER.parentId` equals `OUTER.id`; OUTER remains active after INNER |
+| R8 | Concurrency can be reproduced and verified | Two workers are forced to overlap via a barrier |
+| R9 | Only selected points run advice | Test both a proxy path and a direct call path |
+| R10 | No thread state leaks after completion | Reused pool threads carry no stale context |
 
-Các điều kiện R1–R8 được minh họa trực tiếp bằng chương trình hoàn chỉnh ở dưới. R9–R10 cần được mở rộng thêm bằng thử nghiệm hồi quy và môi trường triển khai cụ thể.
+Requirements R1–R8 are demonstrated directly by the complete program below. R9–R10 require extension with regression tests and deployment-specific checks.
 
-**Giới hạn:** không nhét toàn bộ dữ liệu yêu cầu, thông tin xác thực hoặc dữ liệu nhạy cảm vào context chỉ vì có thể lấy được từ mọi advice. Ngữ cảnh nên chứa ít thông tin nhất phục vụ concern, có thời gian sống ngắn và quy tắc truy cập rõ.
+**Constraint:** do not stuff entire request payloads, credentials, or sensitive data into context merely because advice can access them. Context should contain the minimal fields needed by the concern, live briefly, and follow clear access rules.
 
-## 4. Thiết kế cấu trúc context và vòng đời
+## 4. Context structure and lifecycle design
 
-Ta chọn một đối tượng bất biến:
+Choose an immutable object:
 
 ```java
 record CallContext(long id, Long parentId, String input) {}
 ```
 
-- `id`: số định danh của invocation mới, lấy từ `AtomicLong` để việc sinh ID giữa các thread không đụng nhau trong **một lần chạy tiến trình**. Đây là ID minh họa, chưa phải trace ID phân tán toàn hệ thống.
-- `parentId`: null nếu là lời gọi gốc; ngược lại trỏ đến ID lời gọi đang hoạt động khi một invocation mới đi vào.
-- `input`: giá trị bài tập dùng để chứng minh context không bị ghi đè; trong sản phẩm thực tế nên cân nhắc chỉ lưu dữ liệu không nhạy cảm hoặc metadata đã giảm thiểu.
+- `id`: identifier of the new invocation, generated via `AtomicLong` so ID creation never collides across threads within **a single process run**. This is a demo ID, not a system-wide distributed trace ID.
+- `parentId`: `null` for a root call; otherwise points to the active call ID when a nested invocation enters.
+- `input`: exercise field proving context is never overwritten; in production, prefer storing only non-sensitive or minimized metadata.
 
-Vì lời gọi có thể lồng nhau trên cùng thread, lưu ngăn xếp:
+Because calls can nest on the same thread, maintain a stack:
 
 ```text
 Thread T1:
     [ OUTER(id=3, parent=null) ]
                  |
-       INNER bắt đầu trên T1
+       INNER starts on T1
                  v
     [ INNER(id=4, parent=3), OUTER(id=3, parent=null) ]
                  |
-       INNER kết thúc, pop
+       INNER finishes, pop
                  v
     [ OUTER(id=3, parent=null) ]
                  |
-       OUTER kết thúc, pop và ThreadLocal.remove()
+       OUTER finishes, pop and ThreadLocal.remove()
                  v
-    [ không có context ]
+    [ no context ]
 
 Thread T2:
-    [ A(id=1, parent=null) ]  // độc lập với T1
+    [ A(id=1, parent=null) ]  // independent of T1
 
 Thread T3:
-    [ B(id=2, parent=null) ]  // độc lập với T1 và T2
+    [ B(id=2, parent=null) ]  // independent of T1 and T2
 ```
 
-Đây là sơ đồ minh họa; số ID phụ thuộc thứ tự scheduler nên không được coi đây là thứ tự thực tế cố định.
+This diagram is illustrative; exact ID numbers depend on scheduler ordering and must not be assumed fixed.
 
-Khi vào advice:
+Upon entering advice:
 
-1. Đọc context hiện tại làm parent (nếu có).
-2. Lấy stack riêng của thread hoặc tạo một stack mới nếu chưa có.
-3. Tạo context **mới, bất biến**, push vào stack.
-4. Tiếp tục lời gọi gốc **một lần**, trừ khi bài toán công khai yêu cầu semantics khác.
-5. Trong `finally`, pop scope của lần gọi hiện tại; nếu stack rỗng thì `ThreadLocal.remove()`.
+1. Read the current context as parent (if present).
+2. Retrieve this thread's stack or create a new one if absent.
+3. Construct a **new, immutable** context and push it onto the stack.
+4. Continue to the original call **once**, unless requirements explicitly specify otherwise.
+5. In `finally`, pop the current call's scope; if the stack becomes empty, call `ThreadLocal.remove()`.
 
-Khi lời gọi con kết thúc, stack vẫn chứa lời gọi cha; vì vậy chỉ xóa hẳn ThreadLocal **khi stack rỗng**. Không gọi `remove()` vô điều kiện khi trả về từ INNER vì sẽ xóa nhầm context OUTER còn sống.
+When a child call finishes, the stack still holds the parent call; therefore remove the `ThreadLocal` **only when the stack is empty**. Never call `remove()` unconditionally when returning from `INNER`, or you will wipe out the still-live `OUTER` context.
 
-Điều cần bảo toàn về thứ tự là **LIFO** (last in, first out): mỗi scope được mở sau phải đóng trước scope bên ngoài. Một thao tác cleanup không được thay đổi kết quả hoặc nuốt ngoại lệ nghiệp vụ.
+The ordering invariant to preserve is **LIFO** (last in, first out): every inner scope must close before its outer scope. Cleanup must never alter return values or swallow business exceptions.
 
-## 5. Chương trình Java 17 hoàn chỉnh
+## 5. Complete Java 17 program
 
-Để tập trung vào tính đồng thời thay vì phụ thuộc thư viện AOP ngoài JDK, ví dụ dùng `java.lang.reflect.Proxy` chặn lời gọi qua interface `Action`. Mỗi lần chặn là một invocation scope. `ThreadLocal<Deque<CallContext>>` lưu **ngăn xếp đang hoạt động trên mỗi thread**, `AtomicLong` cấp ID duy nhất và `CyclicBarrier` làm hai lời gọi A/B cùng có mặt tại đoạn nghiệp vụ trước khi trả về.
+To focus on concurrency without external AOP dependencies, the example uses `java.lang.reflect.Proxy` to intercept calls through the `Action` interface. Each interception defines an invocation scope. `ThreadLocal<Deque<CallContext>>` holds **the active stack per thread**, `AtomicLong` assigns unique IDs, and `CyclicBarrier` forces calls A and B to occupy the business section simultaneously before returning.
 
-Tạo file **ConcurrentAspectExercise.java** với toàn bộ nội dung sau:
+Create **`ConcurrentAspectExercise.java`** with the following full source:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -275,14 +275,14 @@ public class ConcurrentAspectExercise {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 ConcurrentAspectExercise.java
 java ConcurrentAspectExercise
 ```
 
-**Kết quả chuẩn khi hai worker hoàn thành trong thời hạn chờ:**
+**Expected output when both workers finish within the timeout:**
 
 ```text
 Concurrent calls isolated: true
@@ -291,250 +291,250 @@ Failure cleanup: true
 Advice invocations: 5
 ```
 
-Mã được viết theo Java 17 và chỉ sử dụng API chuẩn của JDK. Việc dùng `javac --release 17` bảo đảm cú pháp, API nền tảng và class-file target phù hợp Java 17. Nếu môi trường quá tải khiến hai worker không gặp nhau trước timeout, chương trình sẽ báo lỗi đồng bộ thay vì in các khẳng định thành công; đó là vấn đề điều kiện chạy thử cần được đánh giá riêng.
+The code uses Java 17 and standard JDK APIs only. Passing `javac --release 17` ensures syntax, platform APIs, and bytecode target match Java 17. If an overloaded machine prevents both workers from meeting before the barrier timeout, the program throws a synchronization error rather than printing false positives—an execution-environment issue to evaluate separately.
 
-### 5.1. Giải thích từng phần
+### 5.1. Explanation of each piece
 
-**Một stack cho từng thread.** `STACK` là một biến `static`, nhưng giá trị liên kết với nó do `ThreadLocal` lưu riêng cho từng thread. Hai thread sẽ không cùng thao tác trên một `ArrayDeque` trong chương trình này. `ArrayDeque` không thread-safe, nhưng vẫn hợp lệ ở đây vì mỗi deque do một thread sở hữu và không được gửi sang thread khác. Nếu vô tình chia sẻ tham chiếu deque qua thread, tính an toàn đó không còn đúng.
+**One stack per thread.** `STACK` is a `static` variable, yet its stored value is isolated per thread by `ThreadLocal`. Two threads never touch the same `ArrayDeque` in this program. `ArrayDeque` is not thread-safe, yet it is valid here because each deque is owned by one thread and never handed to another thread. Accidentally sharing a deque reference across threads breaks that safety.
 
-**Một context cho từng invocation.** `IDS.incrementAndGet()` tạo ID mới bất kể thread nào đang gọi. Cùng một thread gọi A hai lần cũng phải có hai ID khác nhau. `CallContext` là `record`, giúp metadata của một invocation bất biến sau khi tạo. Không đặt `currentId` thành một field mutable trong singleton aspect.
+**One context per invocation.** `IDS.incrementAndGet()` allocates a fresh ID regardless of thread. Calling A twice on the same thread also produces two distinct IDs. `CallContext` is a `record`, making invocation metadata immutable once constructed. Never store `currentId` in a mutable field on a singleton aspect.
 
-**Quan hệ cha–con.** `parent = current()` được lấy **trước khi push** context mới. Khi OUTER gọi INNER qua chính proxy `self.get()`, INNER sẽ có parent ID của OUTER. Sau khi INNER trả về, `stack.pop()` chỉ loại phần tử INNER; OUTER vẫn ở đỉnh và cuối cùng được dọn đúng lúc OUTER kết thúc.
+**Parent–child linking.** `parent = current()` is read **before pushing** the new context. When `OUTER` calls `INNER` through the `self.get()` proxy, `INNER` receives `OUTER`'s ID as its parent ID. Once `INNER` returns, `stack.pop()` removes only `INNER`; `OUTER` remains on top and is cleaned up when `OUTER` exits.
 
-**Nhận diện lỗi và giữ ngoại lệ.** `Method.invoke` bọc ngoại lệ do target ném trong `InvocationTargetException`. Advice lấy `getCause()` và ném lại để caller nhận đúng `IllegalArgumentException` của target. `finally` vẫn chạy khi có ngoại lệ nên context không bị bỏ lại. Đoạn code không áp dụng retry, không nuốt lỗi và không tự thay kết quả nghiệp vụ.
+**Error propagation and exception preservation.** `Method.invoke` wraps exceptions thrown by the target inside `InvocationTargetException`. The advice extracts `getCause()` so the caller receives the target's exact `IllegalArgumentException`. `finally` still runs on exceptions, so no context leaks. The code performs no retries, swallows no errors, and alters no business outputs.
 
-**Kiểm chứng đồng thời.** Hai callable A và B chạy trên pool có hai thread. `CyclicBarrier(2)` buộc cả hai đi vào một pha trước khi chạy tiếp. Target ghi ID vào concurrent set, kết quả chứa input và ID; test kiểm tra đúng input, hai ID khác nhau và context sạch sau khi lời gọi trên thread worker đã trả về. Không in ID cụ thể, vì thứ tự cấp ID phụ thuộc scheduler và không được giả định cố định.
+**Concurrency verification.** Two callables A and B run on a two-thread pool. `CyclicBarrier(2)` forces both into the same phase before proceeding. The target inserts IDs into a concurrent set, and returns include input plus ID; tests check exact input, distinct IDs, and clean context after worker calls return. Exact IDs are not printed because assignment order depends on OS scheduling and must not be hardcoded.
 
-**Đếm advice.** Có hai invocation song song A, B; hai invocation lồng nhau OUTER, INNER; và một invocation lỗi FAIL. Tổng cộng đúng năm lần advice được thực thi. Bộ đếm `AtomicLong` dùng chung nhưng chỉ chứa **số liệu tổng hợp**, không giữ context của từng yêu cầu. Đây là khác biệt quan trọng giữa state chia sẻ có đồng bộ để quan sát và state riêng để mô tả lời gọi.
+**Advice count.** There are two parallel invocations A and B; two nested invocations `OUTER` and `INNER`; and one failing invocation `FAIL`. That totals exactly five advice executions. The shared `AtomicLong` holds only **an aggregate counter**, never per-request context—an essential distinction between synchronized shared metrics and isolated call state.
 
-### 5.2. Vì sao không dùng `ThreadLocal.withInitial(ArrayDeque::new)`?
+### 5.2. Why not `ThreadLocal.withInitial(ArrayDeque::new)`?
 
-Cách dùng `withInitial` cũng hợp lệ nếu mọi đường đi được thiết kế và dọn đúng. Trong bài, `new ThreadLocal<>()` cho phép `current()` trả về null khi thread không có context mà không tạo một deque trống mới. Nó làm phép kiểm tra cleanup trở nên rõ ràng. Quy tắc quan trọng là **không để context còn sống sau khi scope cuối kết thúc**; không phải phải dùng chính xác một kiểu khởi tạo.
+`withInitial` is also valid if all paths are designed and cleaned up properly. Here, `new ThreadLocal<>()` lets `current()` return `null` when a thread holds no context without allocating an empty deque. That makes cleanup checks crystal clear. The key rule is **leaving no live context after the final scope ends**, not using one specific initializer style.
 
-### 5.3. Điều gì xảy ra nếu bỏ `finally`?
+### 5.3. What happens if `finally` is omitted?
 
-Nếu chỉ pop ở đường thành công, lần gọi FAIL sẽ để lại một context trên thread hiện tại. Khi thread đó được tái sử dụng trong pool, lời gọi mới có thể nhận nhầm context cũ làm parent; nhật ký và phân tích nguyên nhân lỗi trở nên sai. Ngay cả khi method được gọi liên tục trên cùng thread, lỗi dọn context vẫn có thể ảnh hưởng lời gọi kế tiếp.
+Popping only on the success path leaves a stale context on the thread after `FAIL`. When a pool reuses that thread, the next request mistakenly inherits the old context as its parent, corrupting logs and root-cause analysis. Even on repeated sequential calls on one thread, leaked context corrupts subsequent calls.
 
-Nếu chỉ gọi `STACK.remove()` sau mỗi lần gọi, scope INNER sẽ xóa toàn bộ context, khiến OUTER mất trạng thái đang có. Vì vậy phải **pop một scope và chỉ remove khi deque rỗng**.
+Calling `STACK.remove()` unconditionally after every call causes `INNER` to wipe the whole stack, erasing `OUTER`'s live state. Therefore you must **pop one scope and call `remove()` only when the deque is empty**.
 
-## 6. Tự chạy bộ kiểm thử bổ sung
+## 6. Running additional self-tests
 
-Ví dụ đã kiểm tra các tình huống trọng tâm. Để thật sự hiểu thiết kế, bổ sung các test sau mà không đổi bản chất bài:
+The example covers core scenarios. To thoroughly internalize the design, add these tests without altering the core exercise:
 
-### Test A — nhiều lời gọi tuần tự trên một thread trong pool
+### Test A — multiple sequential calls on one pooled thread
 
-Tạo `Executors.newSingleThreadExecutor()`, lần lượt submit hai tác vụ đi qua proxy. Vì cùng worker thread có thể được tái sử dụng, sau mỗi lời gọi hãy assert `current() == null` ở bên trong worker, kiểm tra ID hai invocation khác nhau và parent ID null. Đây là test trực tiếp của điều kiện không rò ngữ cảnh khi thread được tái sử dụng.
+Create `Executors.newSingleThreadExecutor()`, submitting two tasks through the proxy sequentially. Because the same worker thread gets reused, assert `current() == null` inside the worker after each call, and verify two distinct IDs with `null` parent IDs. This directly tests zero context leakage across thread reuse.
 
-**Lưu ý:** target demo có barrier 2 parties dành riêng cho A/B. Khi thêm test một thread, tạo target khác không chờ barrier hoặc thêm một nhánh input riêng để tránh deadlock do thiếu party.
+**Note:** the demo target uses a 2-party barrier intended for A and B. For single-thread tests, create another target without the barrier or add a dedicated input branch to avoid deadlocking waiting for a second party.
 
-### Test B — nested invocation sâu hơn hai tầng
+### Test B — nesting deeper than two levels
 
-Cho `OUTER → MIDDLE → INNER`. Trong mỗi lời gọi, ghi lại cặp (id, parentId). Assert:
+Chain `OUTER → MIDDLE → INNER`. In each call, record `(id, parentId)`. Assert:
 
-- OUTER có parentId null.
-- MIDDLE có parentId là id của OUTER.
-- INNER có parentId là id của MIDDLE.
-- Sau INNER, đỉnh stack lại là MIDDLE; sau MIDDLE, đỉnh lại là OUTER.
-- Sau OUTER, `current() == null`.
+- `OUTER` has `parentId == null`.
+- `MIDDLE` has `parentId == OUTER.id`.
+- `INNER` has `parentId == MIDDLE.id`.
+- After `INNER`, stack top returns to `MIDDLE`; after `MIDDLE`, stack top returns to `OUTER`.
+- After `OUTER`, `current() == null`.
 
-Một biến ThreadLocal chỉ giữ **một** context sẽ không tự khôi phục đúng ba tầng. Cấu trúc stack giải quyết trường hợp này.
+A `ThreadLocal` storing only **one** context cannot restore three levels properly. A stack solves this cleanly.
 
-### Test C — ngoại lệ từ lời gọi bên trong
+### Test C — exception from an inner call
 
-Cho INNER ném lỗi. Nếu MIDDLE không bắt lỗi, ngoại lệ sẽ đi ngược qua MIDDLE và OUTER. Mỗi scope vẫn phải pop trong `finally`. Nếu MIDDLE bắt lỗi và tiếp tục, ngay sau khi INNER kết thúc, context của MIDDLE phải được khôi phục và vẫn hoạt động hợp lệ. Cần kiểm tra **cả trường hợp có và không có handler ở scope cha**.
+Make `INNER` throw. If `MIDDLE` does not catch it, the exception unwinds through `MIDDLE` and `OUTER`, and every scope must still pop in `finally`. If `MIDDLE` catches and continues, immediately after `INNER` returns, `MIDDLE`'s context must remain restored and valid. Test **both with and without a parent-scope catch handler**.
 
-### Test D — kiểm chứng đường đi qua proxy
+### Test D — verifying the proxy path
 
-Gọi `observed.execute(...)` rồi so với `target.execute(...)` khi target không phụ thuộc context, để xác định lời gọi trực tiếp không kích hoạt advice. Trong demo chính, target cố ý yêu cầu context nên muốn thử trực tiếp phải thay bằng một target đơn giản có thể chạy cả hai đường. Test này chỉ ra **giới hạn điểm áp dụng** của proxy: lời gọi không đi qua wrapper không được tự động instrument. Với một công cụ weaving khác, tập join point có thể khác và phải kiểm tra đúng cơ chế đó.
+Compare `observed.execute(...)` against `target.execute(...)` using a target that does not require context, confirming direct calls do not trigger advice. In the main demo, the target intentionally asserts context presence, so use a simpler target to run both paths. This highlights the **boundary limit** of proxies: calls bypassing the wrapper are not instrumented automatically. On a weaving tool, join point coverage may differ and must be tested for that mechanism.
 
-### Test E — stress test và race detection
+### Test E — stress test and race detection
 
-Chạy hàng nghìn invocation ngắn, nhiều thread, ghi tuple (input, invocationId, threadId, parentId, outcome). Assert mỗi invocation ID là duy nhất trong lần chạy, giá trị input tại target khớp đối tượng đang thực thi, không có context còn lại khi scope kết thúc và số lần target khớp số lần được phép. Sau đó thêm lỗi ngẫu nhiên có seed cố định và kiểm tra cleanup. Bài stress test không phải bằng chứng toán học loại trừ mọi race, nhưng giúp phát hiện việc dùng nhầm state chung và hành vi không ổn định.
+Run thousands of short invocations across many threads, recording `(input, invocationId, threadId, parentId, outcome)` tuples. Assert every invocation ID is unique within the run, target input matches the executing object, zero context lingers after scope exit, and target execution count matches expected calls. Then inject random errors with a fixed seed and verify cleanup. Stress tests are not mathematical proofs against every race, yet they expose accidental shared state and flakiness quickly.
 
-## 7. Mở rộng nâng cao: context qua tác vụ bất đồng bộ
+## 7. Advanced extension: context across async tasks
 
-`ThreadLocal` **không tự truyền context** qua `ExecutorService.submit()`. Nếu lời gọi gốc đang có context nhưng một `Callable` được chạy trên thread pool khác, thread mới có thể có context rỗng hoặc một context riêng. Điều này là đúng theo phạm vi lưu trữ thread, nhưng có thể **không đúng theo yêu cầu quan hệ nhân quả** của hệ thống.
+`ThreadLocal` **does not propagate context automatically** across `ExecutorService.submit()`. If a parent call holds context and submits a `Callable` to a thread pool, the worker thread may hold an empty context or an unrelated one. That is faithful to thread-local storage yet breaks **causal linking** across async boundaries.
 
-Nếu cần liên hệ công việc async với invocation cha, nên:
+To link async work back to its parent invocation:
 
-1. **Chụp snapshot bất biến** của metadata được phép truyền khi còn ở trong scope gốc (ví dụ correlationId, traceId, deadline).
-2. **Truyền tường minh** snapshot vào tác vụ mới hoặc thông qua thư viện propagation được thiết kế rõ ràng.
-3. Khi worker bắt đầu, **mở scope mới** gắn với snapshot; tạo invocation ID mới thay vì tái sử dụng ID của lần gọi cha làm ID của lần gọi con.
-4. Thực thi tác vụ và đóng scope trong `finally`, khôi phục context trước đó của worker nếu có.
-5. Xác định quan hệ parent/span theo semantics: một tác vụ async có thể bắt đầu sau khi scope cha đã đóng; không được kỳ vọng còn giữ nguyên stack live của thread cha.
+1. **Capture an immutable snapshot** of allowed metadata while still inside the parent scope (e.g., correlationId, traceId, deadline).
+2. **Pass the snapshot explicitly** into the new task or via a well-designed propagation wrapper.
+3. When the worker starts, **open a new scope** linked to the snapshot, generating a new invocation ID rather than reusing the parent call's ID as the child's ID.
+4. Execute the task and close the scope in `finally`, restoring any prior worker context.
+5. Define parent/span lifecycle semantics: an async task may start after the parent scope already closed; never expect the parent thread's live stack to remain intact.
 
-Ví dụ khái niệm (pseudocode, **không phải đoạn Java độc lập**):
+Conceptual example (pseudocode, **not standalone Java**):
 
 ```text
-// Trong scope hiện tại:
+// Inside current scope:
 snapshot = immutableCopyOfAllowedContextFields(current())
 future = executor.submit(() -> {
-    scope = openChildScopeFrom(snapshot)  // context mới trên worker
+    scope = openChildScopeFrom(snapshot)  // new context on worker
     try {
         return performAsyncWork()
     } finally {
-        scope.close()                    // khôi phục context cũ của worker
+        scope.close()                    // restore worker's prior state
     }
 })
 ```
 
-**Không làm**:
+**Do not:**
 
-- Đưa trực tiếp `ArrayDeque` của ThreadLocal sang worker: nó là state có thể thay đổi và không được thiết kế chia sẻ giữa thread.
-- Lấy toàn bộ object request để đưa vào thread pool vô thời hạn, vì vừa kéo dài vòng đời dữ liệu vừa tạo nguy cơ rò và race.
-- Dựa vào `InheritableThreadLocal` như cơ chế propagation mặc định cho thread pool; thread trong pool thường được tạo ở thời điểm khác và tái sử dụng, nên giá trị kế thừa lúc tạo thread không phản ánh ngữ cảnh của từng task submit.
-- Mặc định tác vụ đã hoàn thành chỉ vì method đã **trả về** một `Future`; phải làm rõ đo ở mốc trả Future hay mốc công việc async kết thúc.
+- Pass the `ThreadLocal`'s `ArrayDeque` directly to a worker: it is mutable state never meant for cross-thread sharing.
+- Retain entire request objects indefinitely in thread pools, prolonging object lifetimes and inviting leaks/races.
+- Rely on `InheritableThreadLocal` as default propagation for thread pools; pooled threads are created earlier and reused, so creation-time inheritance does not reflect individual submitted tasks.
+- Assume work is finished merely because a method **returned** a `Future`; clarify whether measurements end when returning the `Future` or when async work completes.
 
-Java 17 có thể sử dụng executor và ThreadLocal theo mô hình trên. Những cơ chế context tiên tiến khác ở các phiên bản JDK mới cần kiểm tra tài liệu runtime và chiến lược propagation tương ứng; không nên đưa đặc tính của phiên bản mới vào yêu cầu chạy Java 17.
+Java 17 supports executors and `ThreadLocal` under this model. Newer JDK context mechanisms require checking respective runtime documentation and propagation strategies; never assume newer-JDK features when targeting Java 17.
 
-### 7.1. Scope token và vòng đời an toàn hơn
+### 7.1. Scope tokens and safer lifecycles
 
-Ở hệ thống lớn, có thể đóng gói vào một abstraction kiểu `Scope` triển khai `AutoCloseable`, cho phép:
+In larger systems, encapsulate lifecycle in an `AutoCloseable` `Scope` abstraction allowing:
 
 ```java
-// Mã phác thảo API, chưa phải chương trình biên dịch độc lập.
+// API sketch only, not a standalone compilable program.
 try (InvocationScope scope = contextManager.open(metadata)) {
     return action.execute();
 }
 ```
 
-Thiết kế này có lợi khi có nhiều đường thoát. Tuy nhiên, `close()` phải bảo đảm LIFO và khôi phục context cũ, tránh đóng hai lần, tránh dùng scope từ thread khác khi cơ chế không hỗ trợ, và xử lý exception từ cleanup. Dù dùng `AutoCloseable`, việc giữ đúng vòng đời vẫn là trách nhiệm thiết kế, không tự động có được chỉ nhờ cú pháp try-with-resources.
+This helps when multiple exit paths exist. Still, `close()` must enforce LIFO restoration, guard against double-closing, guard against closing from the wrong thread where unsupported, and handle cleanup errors. Even with `AutoCloseable`, lifecycle correctness remains a design responsibility, not something granted automatically by try-with-resources syntax.
 
-### 7.2. Per-invocation, per-object và per-target khác nhau
+### 7.2. Per-invocation, per-object, and per-target are distinct
 
-Một số mô hình AOP hỗ trợ phạm vi aspect instance liên quan đến đối tượng đích, đối tượng gọi, luồng control flow hoặc những điều kiện khác. Phạm vi **aspect instance** không đương nhiên đồng nhất với **invocation context**. Một aspect instance phục vụ nhiều method call theo thời gian vẫn cần context riêng cho từng call. Trong bài, proxy `observed` là đối tượng duy nhất nhưng mỗi lần gọi có `CallContext` mới.
+Some AOP models support aspect instance scopes tied to target objects, callers, control flow, or other conditions. **Aspect instance scope** does not automatically equal **invocation context**. One aspect instance serving multiple method calls over time still needs fresh context per call. Here, the proxy `observed` is a single object, yet every call creates a new `CallContext`.
 
-Trường hợp sử dụng một aspect instance riêng cho một đối tượng nghiệp vụ vẫn có thể xuất hiện hai thread cùng gọi vào đối tượng đó; do vậy không thể coi field instance là per-invocation chỉ vì target object khác nhau.
+Even with one dedicated aspect instance per business object, two threads can call that object simultaneously; thus instance fields can never serve as per-invocation state merely because target objects differ.
 
-## 8. Tính đúng đắn trước các tình huống thất bại
+## 8. Correctness across failure modes
 
-Một implementation context được coi là đáng tin khi giữ invariant ở **mọi đường thoát**:
+A context implementation is trustworthy when invariants hold on **every exit path**:
 
-| Tình huống | Kỳ vọng | Sai lầm thường gặp |
+| Scenario | Expectation | Common mistake |
 | --- | --- | --- |
-| Target trả về bình thường | Caller nhận đúng kết quả; stack được pop | Quên dọn, giữ request cũ |
-| Target ném ngoại lệ | Caller nhận ngoại lệ gốc; stack được pop | Catch lỗi rồi trả null, hoặc bỏ qua finally |
-| Advice đo thời gian/logging thất bại | Áp dụng chính sách failure đã công bố và bảo toàn ngoại lệ ưu tiên | Lỗi ghi metric che lỗi nghiệp vụ |
-| Lời gọi lồng nhau | Khôi phục context cha ngay khi con kết thúc | Remove ThreadLocal ngay khi con trả về |
-| Hai thread gọi đồng thời | Context không chia sẻ mutable state | Một field currentContext trên aspect instance |
-| Task chuyển executor | Context được snapshot và truyền rõ ràng nếu cần | Giả định ThreadLocal “theo request” xuyên thread |
-| Task bị hủy/timeout | Dọn scope ở worker khi nó thực sự kết thúc | Coi timeout ở caller đồng nghĩa worker đã dừng |
-| Pointcut bị mở rộng | Join point ngoài hợp đồng không bị chặn | Wildcard quá rộng, không có negative test |
+| Target returns normally | Caller gets exact result; stack pops | Forgetting cleanup, leaving stale request |
+| Target throws exception | Caller gets original exception; stack pops | Catching and returning null, or skipping finally |
+| Timing/logging advice fails | Follow declared failure policy and preserve priority exception | Telemetry error masking business error |
+| Nested calls | Restore parent context immediately when child ends | Calling `ThreadLocal.remove()` as soon as child returns |
+| Two threads call concurrently | Context shares no mutable state | Single `currentContext` field on aspect instance |
+| Task moves to executor | Context snapshotted and passed explicitly if needed | Assuming `ThreadLocal` follows “per request” across threads |
+| Task canceled / times out | Clean worker scope when worker actually exits | Treating caller timeout as meaning worker stopped |
+| Pointcut widened | Out-of-contract join points not intercepted | Overly broad wildcard, no negative tests |
 
-**Đặc biệt quan trọng:** trong Java, việc caller hủy một `Future` không tự bảo đảm tác vụ đã dừng; tùy khả năng hợp tác xử lý interruption và I/O. Scope trên worker phải được dọn khi đoạn thực thi trên worker thực sự thoát. Nếu một async task sống lâu, metadata giữ cùng nó cũng có thể sống lâu; cần có giới hạn thời gian và tài nguyên tương ứng.
+**Crucial detail:** in Java, canceling a `Future` at the caller does not guarantee the task stopped; it depends on interruption handling and I/O cooperation. Worker scopes must clean up when worker execution actually exits. Long-lived async tasks also keep attached metadata alive longer; impose proper time and resource bounds.
 
-## 9. Kiểm soát pointcut và thứ tự advice
+## 9. Controlling pointcuts and advice ordering
 
-Mẫu dynamic proxy ở ví dụ chỉ có một nhánh chặn `execute`. Trong một hệ AOP thực sự, tập join point có thể được chọn qua biểu thức điểm cắt, cấu hình, annotation hoặc cơ chế khác. Không nên bắt tất cả method của toàn ứng dụng để tiện có context, vì các lời gọi hạ tầng logging và chính cơ chế context có thể bị chặn, gây đệ quy hoặc tạo context con không mong đợi.
+The dynamic proxy sample intercepts only `execute`. In a real AOP system, join points may be chosen by pointcut expressions, configuration, annotations, or other selectors. Avoid intercepting every method in the application just to have context everywhere, because logging infrastructure and context helpers themselves could get intercepted, causing recursion or unwanted child scopes.
 
-Trước khi triển khai, định nghĩa tập điểm áp dụng:
+Before deploying, define the application set:
 
-- Entry point nào cần tạo context **gốc**?
-- Các method con nào phải dùng context cha hay mở **invocation con**?
-- Đường gọi nào cố ý không có context?
-- Có chặn cả code hạ tầng của advice không?
-- Có lời gọi direct/self-invocation không qua proxy nhưng người dùng kỳ vọng nó được chặn không?
-- Nếu nhiều advice cùng chặn, điều gì xảy ra khi context scope được đặt trước hoặc sau advice retry, đo thời gian hay transaction?
+- Which entry points create a **root** context?
+- Which child methods reuse the parent context vs. open a **child invocation**?
+- Which call paths intentionally run without context?
+- Could advice infrastructure itself be matched?
+- Are there direct or self-invocation calls bypassing proxies that users expect to be intercepted?
+- When multiple advice apply, what happens if context scope sits before vs. after retry, timing, or transaction advice?
 
-**Thứ tự có ý nghĩa.** Nếu một advice retry bao ngoài advice tạo context, mỗi attempt có thể nhận invocation ID mới; nếu advice tạo context bao ngoài retry, nhiều attempt có thể nằm trong cùng một scope. Cả hai đều có thể có lý tùy bạn định nghĩa một invocation là “yêu cầu logic” hay “một lần thực thi target”. Cần lựa chọn rõ ràng, đặc biệt khi ghi log, metric, tracing, kiểm toán và idempotency key.
+**Ordering matters.** If retry advice wraps context-creation advice, each attempt gets a new invocation ID; if context wraps retry, all attempts share one scope. Either can be valid depending on whether you define an invocation as a “logical request” or a “single target execution”. Decide explicitly, especially for logs, metrics, tracing, audits, and idempotency keys.
 
-Đối với bài này, một invocation được định nghĩa là **mỗi lần đi qua proxy.execute**. Lời gọi OUTER và lời gọi INNER vì đi qua proxy hai lần nên là hai invocation có quan hệ cha–con. Khi thêm retry, phải cập nhật định nghĩa hoặc thứ tự advice và bài test đếm số lần thực thi.
+In this exercise, an invocation is defined as **each pass through `proxy.execute`**. Because `OUTER` and `INNER` traverse the proxy twice, they form two invocations with a parent–child link. Adding retries requires updating either this definition or advice ordering and execution-count tests.
 
-## 10. Thiết kế logger và telemetry không làm hỏng context
+## 10. Designing loggers and telemetry without breaking context
 
-Một aspect có thể ghi sự kiện enter/exit để giải thích hệ thống; song logger cũng có giới hạn:
+An aspect can emit enter/exit events to explain system behavior, yet loggers have constraints:
 
-- **Nhận dạng:** ghi invocation ID, correlation ID phù hợp, tên thao tác đã được cho phép và trạng thái. Không mặc định log toàn bộ input, token hoặc thông tin cá nhân.
-- **Phân biệt pha:** enter, success, failure, cleanup; có thể ghi thời lượng nếu có thiết kế đo đúng.
-- **Tính đồng thời:** dùng cấu trúc thread-safe và exporter phù hợp, tránh danh sách dùng chung không đồng bộ.
-- **Số lần sự kiện:** nested calls tạo nhiều event; xác định metric cần đếm mỗi invocation hay mỗi request. Không cộng nhầm.
-- **Failure policy:** logger/external exporter hỏng có làm thất bại tác vụ không? Tùy concern và yêu cầu; cần chọn rõ trước khi viết advice.
-- **Backpressure:** ghi đồng bộ mọi join point có thể tăng độ trễ và làm queue đầy; dùng sampling/batching nếu phù hợp, đồng thời theo dõi số event bị drop.
-- **Cleanup:** đừng để một lỗi logger ở finally ngăn stack pop. Có thể tách việc dọn state bắt buộc khỏi thao tác xuất dữ liệu có thể thất bại.
+- **Identification:** log invocation ID, appropriate correlation ID, allowed operation name, and status. Never dump full inputs, tokens, or personal data by default.
+- **Phase distinction:** enter, success, failure, cleanup; optionally duration with proper timing design.
+- **Concurrency:** use thread-safe structures and exporters instead of unsynchronized shared lists.
+- **Event counts:** nested calls emit multiple events; clarify whether metrics count per invocation or per request. Never double-count accidentally.
+- **Failure policy:** should a broken logger/exporter fail the task? Depends on the concern and requirements; decide before coding advice.
+- **Backpressure:** synchronous writes at every join point add latency and fill queues; use sampling/batching where appropriate while tracking dropped events.
+- **Cleanup:** never let a logger exception in `finally` prevent stack popping. Separate mandatory state cleanup from failable export I/O.
 
-Nếu cần log hành vi của nhiều luồng để debug, không nên dựa vào thứ tự tổng của các sự kiện để suy ra quan hệ nhân quả. Nên dùng ID, parent ID, monotonic timestamps và event boundaries, rồi dựng cây/lịch sử thực thi. Hai thread có thể xen kẽ log hợp lệ theo rất nhiều thứ tự khác nhau.
+When logging multi-threaded behavior for debugging, never rely on global event arrival order to infer causality. Record IDs, parent IDs, monotonic timestamps, and event boundaries, then reconstruct execution trees. Two threads can validly interleave logs in countless orders.
 
-## 11. Đo hiệu năng và tài nguyên của cơ chế context
+## 11. Measuring performance and resource cost of context management
 
-Context per invocation cũng có chi phí: cấp phát record, push/pop, phép truy cập ThreadLocal, sinh ID atomic và xuất dữ liệu quan sát. Không thể kết luận “ThreadLocal luôn rẻ” hoặc “AtomicLong chắc chắn là nút thắt” nếu chưa đo dưới tải đại diện.
+Per-invocation context has cost: record allocation, push/pop, `ThreadLocal` access, atomic ID generation, and telemetry export. Never claim “`ThreadLocal` is always cheap” or “`AtomicLong` is definitely a bottleneck” without measuring under representative load.
 
-Thiết kế benchmark có đối chứng:
+Design a controlled benchmark:
 
-| Biến thể | Cấu hình | Điều cần đo |
+| Variant | Configuration | What to measure |
 | --- | --- | --- |
-| B0 | Gọi target trực tiếp, không advice | Baseline logic nghiệp vụ |
-| B1 | Qua proxy nhưng advice không tạo context | Chi phí interception |
-| B2 | Qua proxy, tạo/đóng context, không ghi log ngoài | Chi phí scope, allocation, atomic ID |
-| B3 | Context + logging/tracing như production | Chi phí toàn bộ concern, I/O và queue |
+| B0 | Call target directly, no advice | Business-logic baseline |
+| B1 | Via proxy, advice creates no context | Interception overhead |
+| B2 | Via proxy, create/close context, no external logging | Scope, allocation, atomic ID cost |
+| B3 | Context + production-style logging/tracing | Full concern, I/O, and queue cost |
 
-Đo latency p50/p95/p99, throughput, CPU, allocation rate, GC và số context/advice mỗi yêu cầu. Thử cả ít thread và nhiều thread; tỷ lệ nested call cao; workload ngắn và dài; trạng thái bình thường và lỗi. Dùng cùng dữ liệu và cùng offered load, warm-up và lặp nhiều lượt. Vi mô có thể dùng công cụ benchmark chuyên dụng thay vì kết luận từ một vòng lặp `System.nanoTime()` tự viết. Đo end-to-end cũng cần máy phát tải và cấu hình runtime ổn định.
+Measure p50/p95/p99 latency, throughput, CPU, allocation rate, GC, and context/advice counts per request. Test low and high thread counts, deep nesting ratios, short and long workloads, normal and error paths. Hold data, offered load, warmup, and iteration counts constant. Microbenchmarks should use dedicated harnesses rather than ad-hoc `System.nanoTime()` loops; end-to-end tests need stable load generators and runtime configs.
 
-Sự khác nhau giữa cơ chế AOP được dùng cũng có thể thay đổi chi phí. Kết quả đo proxy mẫu không đại diện tuyệt đối cho weaving bytecode; chỉ suy rộng trong phạm vi đã chứng minh.
+Switching AOP mechanisms can also change costs. Proxy benchmark numbers do not generalize blindly to bytecode weaving; generalize only within verified bounds.
 
-## 12. Lỗi phổ biến và cách sửa
+## 12. Common bugs and fixes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Bug | Consequence | Fix |
 | --- | --- | --- |
-| Một field `currentContext` chia sẻ | Lời gọi đồng thời ghi đè nhau | Lưu state theo scope, per-thread stack khi phù hợp |
-| Chỉ dùng ThreadLocal một giá trị | Nested invocation mất context cha | Dùng stack hoặc scope có cơ chế lưu/khôi phục |
-| Quên cleanup khi throw | Thread pool mang context của yêu cầu trước | `finally` + pop + remove khi rỗng |
-| Gọi remove trong INNER | OUTER không còn context | Chỉ xóa khi scope cuối cùng kết thúc |
-| Truyền trực tiếp mutable deque sang thread khác | Race, corrupt stack, leakage | Truyền snapshot bất biến, tạo scope mới tại worker |
-| Cho rằng ThreadLocal đi theo Future | Task async thiếu context | Propagation có chủ đích và kiểm thử |
-| Chia sẻ một ID cho mọi nested invocation | Không phân biệt mỗi call với nhóm request | Tách invocation ID và correlation/parent ID |
-| Proxy không áp dụng cho self-invocation | Điểm kỳ vọng không có advice | Test đúng đường gọi; thay cơ chế/wiring nếu cần |
-| Pointcut quá rộng | Advice bắt cả logger, dễ recursion | Hợp đồng pointcut và negative tests |
-| Retry bên trong/ngoài scope thiếu định nghĩa | Sai quan hệ attempt/request, đếm log lệch | Chốt order và đơn vị quan sát |
-| Chỉ thử lần chạy tuần tự | Không lộ ghi đè context | Barrier, nhiều thread và lặp stress |
-| Chỉ assert ID không trùng | Có thể vẫn lộ input hoặc lỗi cleanup | Kiểm tra data isolation, nesting, exception, cleanup |
+| Shared `currentContext` field | Concurrent calls overwrite one another | Scope state per invocation, per-thread stack when suitable |
+| Single-value `ThreadLocal` | Nested calls lose parent context | Use a stack or save/restore scope mechanism |
+| Missing cleanup on throw | Pooled threads leak prior request context | `finally` + pop + remove when empty |
+| Calling `remove` in `INNER` | `OUTER` loses live context | Remove only when outermost scope finishes |
+| Passing mutable deque across threads | Races, corrupted stacks, leaks | Pass immutable snapshot, open fresh scope on worker |
+| Assuming `ThreadLocal` follows `Future` | Async tasks lose context | Explicit propagation and tests |
+| Sharing one ID across nested calls | Cannot distinguish each call from request group | Separate invocation ID from correlation/parent ID |
+| Proxy skips self-invocation | Expected points lack advice | Test exact call path; adjust mechanism or wiring if needed |
+| Overly broad pointcut | Advice intercepts logger, causing recursion | Tight pointcut contract and negative tests |
+| Undefined order around retry | Mismatched attempt/request links and log counts | Lock down advice order and observation unit |
+| Testing only sequential runs | Fails to expose context overwrites | Barriers, multiple threads, stress loops |
+| Asserting only unique IDs | Data leaks or broken cleanup go unseen | Verify data isolation, nesting, exceptions, and cleanup |
 
-## 13. Nâng cấp bài tập thành một thành phần thực tế
+## 13. Upgrading the exercise into a production-ready component
 
-Sau khi chương trình mẫu đạt yêu cầu, có thể refactor thành ba thành phần độc lập:
+Once the sample program meets all requirements, refactor into three independent components:
 
-1. **`ContextManager`:** tạo ID, lưu stack, trả `current()`, mở/đóng scope và quản lý snapshot. Phần này không phụ thuộc công cụ AOP.
-2. **`ContextAdvice`:** xác định enter/exit tại join point, dùng ContextManager, không nhúng logic nghiệp vụ. Bản adapter cho cơ chế AOP cụ thể có trách nhiệm gọi target và bảo toàn exceptions.
-3. **`ContextPropagation`:** tạo wrapper cho executor/callback và chuyển snapshot sang task mới theo chính sách, không chia sẻ live mutable stack.
+1. **`ContextManager`:** generates IDs, maintains stacks, serves `current()`, opens/closes scopes, and builds snapshots. Independent of any AOP tool.
+2. **`ContextAdvice`:** handles enter/exit at join points using `ContextManager`, free of business logic. Adapters for specific AOP tools handle target invocation and exception preservation.
+3. **`ContextPropagation`:** wraps executors/callbacks and passes snapshots into new tasks per policy, never sharing live mutable stacks.
 
-Tách như vậy giúp test context manager mà không cần weaving, test advice để xác minh mỗi join point mở đúng một scope, và test propagation ở ranh giới async. Một interface scope có thể hỗ trợ tài liệu hóa trách nhiệm cleanup và xây dựng invariant rõ ràng.
+This separation lets you unit-test `ContextManager` without weaving, test advice to verify one scope per join point, and test propagation across async boundaries. A scope interface also documents cleanup duties and enforces clear invariants.
 
-Khi đưa vào code thật, bổ sung giới hạn độ dài chuỗi metadata, chính sách bảo mật dữ liệu, định nghĩa thời điểm bắt đầu/kết thúc span, chiến lược ID đủ phạm vi hệ thống, cơ chế cancellation, hỗ trợ nested lỗi phức tạp và khả năng quan sát việc mất context.
+For production code, add metadata length bounds, data-security redaction, span start/end definitions, system-wide ID strategies, cancellation handling, complex nested error recovery, and observability for lost context.
 
-**Không biến lời gọi async thành synchronous chỉ để ThreadLocal tiện sử dụng.** Nếu một công việc logic đi qua nhiều thread, giải pháp là mô hình propagation tường minh hoặc công cụ hỗ trợ context được kiểm chứng, không phải buộc mọi tác vụ vào một thread.
+**Never turn async calls synchronous merely for `ThreadLocal` convenience.** When logical work spans threads, use explicit propagation or verified context tools rather than forcing everything onto one thread.
 
-## 14. Checklist đánh giá bài hoàn thành
+## 14. Completion evaluation checklist
 
-- [ ] Cấu trúc dữ liệu nói rõ scope: invocation ID, parent ID và metadata an toàn.
-- [ ] Hai lời gọi A/B đồng thời có context riêng; không ghi đè input/ID.
-- [ ] Advice thiết lập context **trước khi** target chạy.
-- [ ] Advice bảo toàn return/exception của target theo hợp đồng.
-- [ ] Cleanup đặt trong `finally`; không rò sau success hoặc failure.
-- [ ] Lời gọi lồng nhau khôi phục context cha bằng LIFO.
-- [ ] Worker thread tái sử dụng không nhận context cũ.
-- [ ] Số lần target và advice đúng theo định nghĩa invocation.
-- [ ] Có negative test cho đường không nằm trong pointcut.
-- [ ] Có kiểm thử concurrency thực sự, không dựa vào một biến chia sẻ hoặc `sleep` như bằng chứng duy nhất.
-- [ ] Hạn chế đặc trưng của proxy/weaving được giải thích chính xác.
-- [ ] Với async, metadata truyền bằng snapshot, mỗi worker mở/đóng scope rõ ràng.
-- [ ] Không có logger/telemetry hoặc advice khác làm phá cleanup.
-- [ ] Có kế hoạch đo tác động tài nguyên nếu concern chạy ở tần suất cao.
+- [ ] Data structure clearly represents scope: invocation ID, parent ID, and safe metadata.
+- [ ] Two concurrent calls A/B hold isolated contexts; inputs and IDs never overwrite.
+- [ ] Advice establishes context **before** target runs.
+- [ ] Advice preserves target returns and exceptions per contract.
+- [ ] Cleanup sits in `finally`; no leaks after success or failure.
+- [ ] Nested calls restore parent context in LIFO order.
+- [ ] Reused worker threads never inherit stale context.
+- [ ] Target and advice counts match the invocation definition.
+- [ ] Negative tests verify paths outside the pointcut.
+- [ ] True concurrency tests exist, not relying solely on shared variables or `sleep`.
+- [ ] Proxy/weaving limitations are explained accurately.
+- [ ] For async, metadata passes via snapshot and each worker opens/closes its scope explicitly.
+- [ ] No logger/telemetry or outer advice breaks cleanup.
+- [ ] Plan exists to measure resource impact if the concern runs at high frequency.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Vì sao AtomicLong sinh ID duy nhất nhưng không thay thế ThreadLocal?** AtomicLong chỉ quản lý một bộ đếm dùng chung an toàn; nó không giữ được context riêng để target đang chạy tìm lại metadata của chính invocation đó.
+**1. Why does `AtomicLong` generate unique IDs yet fail to replace `ThreadLocal`?** `AtomicLong` only manages a thread-safe shared counter; it cannot store per-invocation context so running target code can retrieve its own call metadata.
 
-**2. Vì sao một ThreadLocal chứa đúng một context vẫn sai trong lời gọi lồng nhau?** INNER sẽ ghi đè context OUTER và khi kết thúc có thể không khôi phục được OUTER. Stack hoặc scope lưu giá trị trước đó mới bảo đảm nesting.
+**2. Why is a `ThreadLocal` holding a single context wrong for nested calls?** `INNER` overwrites `OUTER` and upon exiting fails to restore `OUTER`. Only a stack or save/restore scope preserves nesting.
 
-**3. Khi nào `finally` chạy?** Khi thoát khối `try` theo đường bình thường hoặc do exception, kể cả khi exception được chuyển tiếp. Không được suy rộng thành “finally luôn chạy trong mọi hoàn cảnh” khi JVM/process bị chấm dứt cưỡng bức.
+**3. When does `finally` execute?** Upon normal exit or exception exit from `try`, including propagated exceptions. Never generalize this to “always runs under all circumstances” when the JVM/process is forcefully terminated.
 
-**4. Vì sao không dựa vào thứ tự ID A=1, B=2?** Các thread được scheduler chạy không theo một trật tự toàn cục có thể dự đoán. Test nên xác minh invariant: tính duy nhất, đúng input và cleanup, không cố định phân phối ID cho thread.
+**4. Why not rely on ID ordering A=1, B=2?** Threads run under OS scheduling with no predictable global order. Tests must verify invariants—uniqueness, matching input, and cleanup—rather than hardcoding thread-to-ID assignments.
 
-**5. Vì sao propagation khác với chia sẻ ngăn xếp ThreadLocal?** Propagation chuyển một **snapshot của ý nghĩa công việc** để worker tạo scope của chính nó; chia sẻ stack mutable tạo race và phá quy tắc LIFO.
+**5. Why does propagation differ from sharing a `ThreadLocal` stack?** Propagation passes an **immutable snapshot of task meaning** so workers create their own scopes; sharing a mutable stack causes data races and breaks LIFO ordering.
 
-**6. Nếu một advice retry gọi target ba lần, có bao nhiêu invocation?** Phụ thuộc điểm đặt scope và định nghĩa invocation. Nếu advice context mở **một lần ngoài retry**, có một scope cho yêu cầu và ba attempt. Nếu mỗi attempt đi qua join point context, có ba scope. Phải quy định và kiểm thử rõ ràng.
+**6. If a retry advice invokes the target three times, how many invocations occur?** It depends on where the context scope sits and how invocation is defined. If context advice opens **once outside retry**, there is one scope for the request and three attempts. If each attempt enters the context join point, there are three scopes. Specify and test explicitly.
 
-**7. Một lời gọi bất đồng bộ trả Future có nghĩa tác vụ gốc đã hoàn tất chưa?** Chưa chắc. Method có thể đã trả đối tượng Future trong khi tác vụ tiếp tục chạy. Cần chọn rõ scope theo lần gọi đồng bộ hay theo vòng đời công việc async.
+**7. Does an async call returning a `Future` mean the underlying task finished?** Not necessarily. The method may return the `Future` while work continues asynchronously. Explicitly scope timing/context to either the synchronous call or the async task lifecycle.
 
-## 15. Kết quả mong đợi
+## 15. Expected outcome
 
-Hoàn thành bài tập nghĩa là bạn có thể giải thích và chứng minh rằng **mỗi lần gọi có context riêng**, không bị trộn giữa các luồng, hỗ trợ quan hệ cha–con cho lời gọi lồng nhau, cleanup chính xác trong mọi đường thoát và biết giới hạn của context khi công việc chuyển thread. Một thiết kế AOP tốt không chỉ làm các concern dùng chung dễ tái sử dụng; nó còn làm vòng đời và ownership của dữ liệu ngữ cảnh **có thể kiểm chứng** dưới tải đồng thời.
+Completing this exercise means you can explain and prove that **every call gets its own isolated context**, threads never cross-contaminate, nested calls preserve parent–child relationships, cleanup runs on every exit path, and context limits across thread boundaries are understood. Good AOP design does more than make shared concerns reusable—it makes context ownership and lifecycles **verifiable** under concurrent load.

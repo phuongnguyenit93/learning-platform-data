@@ -1,82 +1,82 @@
-# Entitlement cache freshness: Bảo đảm dữ liệu quyền lợi đủ mới
+# Entitlement cache freshness: Ensuring entitlement data is sufficiently fresh
 
-## 1. Vì sao độ mới của cache là vấn đề bảo mật nghiệp vụ?
+## 1. Why is cache freshness a business logic security concern?
 
-Trong chương **Entitlement Rules**, entitlement là quyền lợi sản phẩm mà một chủ thể được hưởng: dùng tính năng xuất báo cáo, truy cập nội dung trả phí, có thêm seat hoặc sử dụng một loại tài nguyên. Quyền lợi có thể đến từ gói thuê bao, hợp đồng, khoản mua thêm hoặc quyết định cấp quyền có thời hạn.
+In the **Entitlement Rules** chapter, an entitlement is a product benefit enjoyed by a subject: using report export, accessing paid content, holding extra seats, or using a resource type. Benefits may come from subscriptions, contracts, add-on purchases, or time-bounded grant decisions.
 
-Cache giúp giảm độ trễ và tải đọc. Tuy nhiên, một bản cache hợp lệ về định dạng vẫn có thể không còn đúng về nghiệp vụ: gói đã bị hủy, tính năng đã bị thu hồi, thành viên đã rời tenant hoặc thời hạn quyền lợi đã kết thúc.
+Caching reduces latency and read load. However, a syntactically valid cache entry may no longer be accurate in business terms: a plan was canceled, a feature was revoked, a member left the tenant, or the entitlement period ended.
 
-Bài thuộc phạm vi **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**: bảo vệ business invariant, state machine, quyền theo đối tượng, transaction và idempotency trước các chuỗi thao tác lạm dụng. Với cache entitlement, câu hỏi bảo mật là:
+This lesson falls under **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**: protecting business invariants, state machines, object-level permissions, transactions, and idempotency against abusive sequences. For entitlement caches, the security question is:
 
-> Tại thời điểm thực hiện thao tác này, hệ thống có bằng chứng nào cho phép dùng bản quyền lợi đang giữ?
+> At the moment this operation executes, what evidence does the system have permitting use of the cached entitlement?
 
-Ví dụ, người dùng làm nóng cache quyền xuất dữ liệu, sau đó bị thu hồi quyền nhưng tiếp tục gọi API qua các máy chủ còn bản cũ. Nếu API cho phép mọi cache hit mà không xét độ mới, cơ chế thu hồi trên DB không còn đủ để bảo vệ hành vi thực tế.
+For example, a user warms the export entitlement cache, then has the entitlement revoked, yet keeps calling the API across nodes still holding stale entries. If the API allows every cache hit without checking freshness, revocation in the DB is no longer enough to protect actual behavior.
 
-OWASP khuyến nghị mặc định từ chối và kiểm tra quyền trên mọi request. Kiểm tra qua cache vẫn phải đáp ứng chính sách quyền và độ mới, không chỉ chứng minh một lần rằng người dùng từng có quyền. Xem [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends denying by default and checking permissions on every request. Checking via cache must still satisfy authorization and freshness policies, rather than merely proving once that the user used to have access. See [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-## 2. Xác định chính xác thứ gì đang được cache
+## 2. Identifying exactly what is being cached
 
-Không phải dữ liệu nào có chữ “quyền” cũng có cùng phạm vi:
+Not all data containing the word "permission" or "entitlement" shares the same scope:
 
-| Dữ liệu | Ví dụ | Điều cache đó chưa chứng minh |
+| Data | Example | What that cache does not prove |
 | --- | --- | --- |
-| Entitlement snapshot | Tenant có tính năng export, giới hạn 20 seat | Người dùng được xuất đối tượng cụ thể |
-| Membership/role | Người dùng là quản trị tenant A | Gói A còn quyền lợi trả phí |
-| Quyền theo đối tượng | Người dùng được xem báo cáo R | Quyền dùng tính năng export vẫn còn |
-| Quyết định cuối cùng | Cho phép U export R trong ngữ cảnh C | Các điều kiện sẽ còn đúng ở request sau |
-| Quota còn lại | Còn 3 lượt export | Hai request song song đều có thể tiêu cùng lượt |
-| Token đã ký | Có claim `export=true` | Claim chưa bị lỗi thời hoặc thu hồi |
+| Entitlement snapshot | Tenant has export feature, 20-seat limit | That the user may export a specific object |
+| Membership/role | User is admin of tenant A | That plan A still retains paid benefits |
+| Object-level permission | User may view report R | That the export feature entitlement still holds |
+| Final decision | Allow U to export R in context C | That conditions will remain true on the next request |
+| Remaining quota | 3 export runs left | That two parallel requests cannot consume the same run |
+| Signed token | Contains claim `export=true` | That the claim is not stale or revoked |
 
-Bài dùng cache **snapshot entitlement theo tenant, chủ thể và ứng dụng nhận quyền**. Quyền theo đối tượng, điều kiện phiên và lượng quota động vẫn được kiểm tra ở lớp phù hợp.
+This lesson caches **entitlement snapshots scoped by tenant, subject, and target application**. Object permissions, session conditions, and dynamic quota amounts continue to be checked at the appropriate layers.
 
-Nếu cache quyết định cuối cùng, key và thông tin phiên bản phải bao phủ mọi đầu vào quyết định: subject, tenant, action, resource, policy và các thuộc tính ngữ cảnh có ảnh hưởng. Bỏ một đầu vào có thể khiến kết quả của người này hoặc tài nguyên này được dùng cho đối tượng khác.
+If caching final decisions, keys and version metadata must cover all decision inputs: subject, tenant, action, resource, policy, and influencing context attributes. Omitting one input can cause one person's or resource's result to be served for another target.
 
-Ngay cả entitlement mới nhất cũng không cho phép vượt business invariant. Có tính năng mời thành viên không đồng nghĩa có thể tạo seat thứ 21 khi hợp đồng chỉ mua 20 seat. Cạnh tranh quota phải được kiểm soát nguyên tử tại điểm ghi.
+Even the freshest entitlement does not permit violating business invariants. Having the invite-member feature does not mean creating a 21st seat when the contract purchased only 20 seats. Quota contention must be controlled atomically at the point of write.
 
-## 3. Một sự cố thu hồi quyền điển hình
+## 3. A typical entitlement revocation incident
 
-Giả sử tenant `T1` có người dùng `U1` và quyền xuất dữ liệu:
+Suppose tenant `T1` has user `U1` and data export rights:
 
-| Mốc | Sự kiện |
+| Timestamp | Event |
 | --- | --- |
-| 10:00:00 | Node A cache snapshot revision 42, có quyền export |
-| 10:00:02 | Quản trị thu hồi quyền; DB commit revision 43 |
-| 10:00:03 | Event invalidation chưa đến node A |
-| 10:00:04 | U1 gọi export qua A, cache revision 42 vẫn tồn tại |
-| 10:00:05 | Invalidation mới đến A |
+| 10:00:00 | Node A caches snapshot revision 42, including export right |
+| 10:00:02 | Admin revokes right; DB commits revision 43 |
+| 10:00:03 | Invalidation event has not reached node A yet |
+| 10:00:04 | U1 calls export via A; cached revision 42 still exists |
+| 10:00:05 | Invalidation arrives at A |
 
-Nếu export là thao tác yêu cầu quyền hiện hành tại điểm chấp nhận công việc, request lúc 10:00:04 không được chỉ dựa vào revision 42.
+If export is an operation requiring current entitlements at job acceptance, the 10:00:04 request must not rely solely on revision 42.
 
-Giảm TTL giúp giới hạn một phần thời gian sai lệch nhưng không tự tạo bảo đảm thu hồi tức thời. Một TTL một giây vẫn để lại cửa sổ một giây nếu không có cơ chế kiểm tra tại nguồn. Ngược lại, một event đến rất nhanh trong đa số lần không chứng minh giới hạn tối đa khi mạng lỗi.
+Shortening TTLs bounds part of the drift window but does not create instant revocation guarantees. Even a one-second TTL leaves a one-second window without a source check mechanism. Conversely, an event arriving very fast most of the time does not prove an upper bound when the network fails.
 
-Cần tách ba khái niệm:
+Separate three concepts:
 
-- **TTL lưu trữ:** cache giữ entry bao lâu trước khi loại bỏ.
-- **Giới hạn độ cũ được chấp nhận:** quyết định được dùng dữ liệu cũ tối đa bao lâu.
-- **Độ trễ thu hồi thực tế:** từ lúc thay đổi có hiệu lực đến lúc đường thực thi ngừng dùng quyền cũ.
+- **Storage TTL:** how long the cache retains an entry before eviction.
+- **Accepted staleness bound:** the maximum age of stale data a decision may use.
+- **Actual revocation latency:** from when a change takes effect until execution paths stop honoring old rights.
 
-TTL của một lớp cache chỉ là một thành phần của hai đại lượng còn lại.
+A cache layer's TTL is merely one component of the other two quantities.
 
-## 4. Hợp đồng về độ mới
+## 4. Freshness contracts
 
-### 4.1. Chọn yêu cầu theo thao tác
+### 4.1. Choosing requirements per operation
 
-Các con số dưới đây là giả định thiết kế để minh họa, không phải chuẩn áp dụng cho mọi sản phẩm:
+The figures below are illustrative design assumptions, not universal standards for every product:
 
-| Loại thao tác | Hợp đồng mẫu | Đường xử lý |
+| Operation type | Sample contract | Processing path |
 | --- | --- | --- |
-| Hiển thị nhãn gói/tính năng trên giao diện | Có thể chậm tối đa 30 giây | Cache có tuổi nguồn bị giới hạn |
-| Đọc một tính năng ít nhạy cảm đã được sản phẩm chấp thuận | Có thể dùng snapshot cũ tối đa 5 giây | Kiểm tra deadline và phạm vi mỗi lần dùng |
-| Xuất dữ liệu nhạy cảm, thay đổi quyền, chấp nhận lệnh có chi phí | Quyền phải đúng tại điểm phân xử nghiệp vụ | Kiểm tra nguồn có thẩm quyền cùng transaction hoặc giao thức tương đương |
-| Kết quả không có quyền | Có thể cache ngắn, ví dụ 2 giây | Không để negative cache chặn quyền mới quá cam kết |
+| Display plan/feature badges in UI | May lag up to 30 seconds | Cache with bounded source age |
+| Read a low-sensitivity feature approved by product | May use snapshot up to 5 seconds old | Check deadline and scope on every use |
+| Export sensitive data, modify rights, accept paid/costly commands | Rights must be accurate at business arbitration point | Check authoritative source in the transaction or equivalent protocol |
+| Denial result | May cache briefly, e.g., 2 seconds | Do not let negative caches block new rights beyond SLA |
 
-Cache cho giao diện không phải bằng chứng cấp quyền cho API. Một request gửi được từ nút còn hiện trên giao diện vẫn phải qua kiểm tra phía máy chủ.
+UI caches are not authorization evidence for APIs. A request sent from a button still visible in the UI must still pass server-side checks.
 
-Với thao tác dùng dữ liệu cũ có giới hạn, sản phẩm phải chấp nhận rõ khoảng trễ sau thu hồi. Không đặt tên “real-time” cho một thiết kế chỉ dựa trên event và TTL.
+For operations using bounded stale data, the product must explicitly accept the post-revocation lag window. Never label a design "real-time" if it relies solely on events and TTLs.
 
-### 4.2. Tuổi dữ liệu tính từ nguồn
+### 4.2. Data age measured from the source
 
-Một entry nên lưu:
+An entry should store:
 
 ~~~text
 tenant_id, subject_id, audience
@@ -87,9 +87,9 @@ next_transition_at
 entitlements
 ~~~
 
-`source_verified_at` là mốc snapshot được xác minh trên nguồn có thẩm quyền theo giao thức đã chọn. Nó không phải thời điểm copy dữ liệu từ Redis sang RAM.
+`source_verified_at` is the timestamp when the snapshot was verified at the authoritative source under the chosen protocol. It is not the time the entry was copied from Redis into RAM.
 
-Ví dụ B là độ cũ tối đa và ε là biên dự phòng cho sai lệch thời gian đã được kiểm soát:
+Let B be the maximum staleness and ε be a safety margin for controlled clock skew:
 
 ~~~text
 fresh_until = min(
@@ -98,56 +98,56 @@ fresh_until = min(
 )
 ~~~
 
-Điều kiện sử dụng là `decision_at < fresh_until`; tại đúng deadline phải xác minh lại. Cần `B > ε` và quy tắc đồng bộ thời gian phù hợp. Nếu không chứng minh được biên sai lệch, không thể tuyên bố một giới hạn thời gian cứng chỉ bằng so sánh đồng hồ.
+The usage condition is `decision_at < fresh_until`; at the exact deadline, re-verification is required. This requires `B > ε` and proper time synchronization rules. Without provable skew bounds, a hard time limit cannot be claimed purely from clock comparisons.
 
-Một primary read cũng cần hợp đồng snapshot: timestamp xác minh phải ứng với dữ liệu nhất quán đã đọc. Không lấy dữ liệu từ transaction snapshot cũ rồi gắn nhãn “vừa xác minh” bằng thời gian hiện tại.
+Even a primary read needs a snapshot contract: the verification timestamp must correspond to the consistent data read. Do not read from an old transaction snapshot and stamp it "just verified" with current time.
 
-Đọc từ replica bị trễ và đặt `source_verified_at = now` có thể che tuổi thật của dữ liệu. Replica chỉ được dùng cho cam kết độ mới khi có bằng chứng nó đã bắt kịp mốc/revision cần thiết; số đo lag trung bình không chứng minh điều đó.
+Reading from a lagging replica and setting `source_verified_at = now` hides the data's true age. Replicas may satisfy freshness commitments only with proof they have caught up to the needed marker/revision; average lag metrics do not prove that.
 
-### 4.3. Không làm mới tuổi dữ liệu khi copy giữa các lớp
+### 4.3. Do not reset data age when copying between layers
 
-Giả sử L2 có entry đã được xác minh cách đây 25 giây, hợp đồng cho phép 30 giây. Khi L1 lấy entry đó, L1 chỉ còn tối đa 5 giây, trừ biên dự phòng; không được cấp lại 30 giây.
+Suppose L2 holds an entry verified 25 seconds ago under a 30-second contract. When L1 fetches that entry, L1 has at most 5 seconds left minus the safety margin; it must not grant a fresh 30 seconds.
 
-Những thao tác sau không được kéo dài thời hạn cấp quyền:
+The following operations must not extend entitlement validity:
 
-- Cache hit.
-- Copy L2 sang L1.
-- Refresh token dựa nguyên claim cũ.
-- Retry request.
-- Ghi lại một snapshot cũ vào key mới.
-- Phát lại event cũ hoặc phục hồi cache từ backup.
+- Cache hits.
+- Copying L2 to L1.
+- Refreshing tokens from old claims directly.
+- Request retries.
+- Re-writing an old snapshot under a new key.
+- Replaying old events or restoring cache from backups.
 
-Có thể giữ entry quá `fresh_until` để hỗ trợ quan sát hoặc phối hợp refresh, nhưng entry đó không còn đủ điều kiện cấp quyền theo hợp đồng cũ.
+An entry may be retained past `fresh_until` to aid observability or coordinate refreshes, yet it is no longer eligible to authorize rights under the old contract.
 
-### 4.4. Thời gian tự làm thay đổi quyền dù revision không đổi
+### 4.4. Time itself changes entitlements even if revision stays unchanged
 
-Một grant có hiệu lực từ 12:00 hoặc hết hạn lúc 18:00 có thể thay đổi quyết định mà không có một lần ghi DB mới tại mốc đó.
+A grant effective at 12:00 or expiring at 18:00 can alter decisions without a new DB write at that timestamp.
 
-`next_transition_at` phải xét mốc nghiệp vụ gần nhất có thể thay đổi kết quả: bắt đầu/kết thúc grant, kết thúc trial, pause/resume đã lên lịch hoặc hạn hợp đồng. Nếu mốc đã tới, tính lại; không chỉ đẩy deadline về tương lai.
+`next_transition_at` must consider the nearest business milestone that could alter outcomes: grant start/end, trial end, scheduled pause/resume, or contract expiration. Once that milestone arrives, recompute rather than pushing the deadline forward.
 
-Không kéo TTL qua hạn grant. Không chờ một job phát event “đã hết hạn” mới dừng cấp quyền.
+Do not let TTLs outlive grant expiration. Do not wait for a job to emit an "expired" event before stopping access.
 
-## 5. Phạm vi cache và version
+## 5. Cache scope and versions
 
-### 5.1. Key phải tách đúng chủ thể
+### 5.1. Keys must isolate subjects properly
 
-Một key snapshot có thể có dạng:
+A snapshot key may take the form:
 
 ~~~text
 entitlement:{tenant_id}:{subject_id}:{audience}:{schema_version}:{policy_model_version}
 ~~~
 
-Các thành phần cần biểu diễn chuẩn hóa, tránh va chạm do ghép chuỗi tùy tiện. Tenant và subject được xác định từ phiên/ngữ cảnh đã được xác thực, không lấy một header tùy ý rồi coi là có quyền.
+Components must be canonically encoded to avoid collisions from arbitrary string concatenation. Tenant and subject come from the authenticated session/context, never by trusting an arbitrary header as proof of access.
 
-Nếu snapshot thực sự chỉ theo tài khoản chung và không phụ thuộc người dùng, có thể tách dữ liệu quyền lợi tài khoản khỏi dữ liệu membership. Khi đó mọi request vẫn phải kiểm tra người dùng hiện tại thuộc tài khoản ấy.
+If a snapshot truly depends only on a shared account and not on individual users, account-benefit data can be separated from membership data. Every request must still verify the current user belongs to that account.
 
-Không lưu `allow=true` vào key chỉ có `user_id` nếu kết quả còn phụ thuộc tenant, ứng dụng, resource hoặc action.
+Never store `allow=true` under a key containing only `user_id` if the result also depends on tenant, app, resource, or action.
 
-### 5.2. Một revision chỉ có ý nghĩa khi bao phủ đủ đầu vào
+### 5.2. A revision is meaningful only when it covers all inputs
 
-Ví dụ đơn giản dùng `entitlement_revision` tăng đơn điệu theo aggregate `(tenant, subject, audience)`. Mọi thay đổi có thể ảnh hưởng snapshot phải đồng thời cập nhật revision trong cùng transaction tại nguồn.
+A simple example uses a monotonically increasing `entitlement_revision` per `(tenant, subject, audience)` aggregate. Any change potentially affecting the snapshot must increment that revision in the same source transaction.
 
-Nếu quyền còn phụ thuộc chính sách chung của tenant, membership hoặc catalog plan mà không cùng aggregate, cần phiên bản phụ thuộc tương ứng, chẳng hạn:
+If rights also depend on tenant-wide policies, membership, or catalog plans outside that aggregate, track corresponding dependency versions, such as:
 
 ~~~text
 subject_entitlement_revision
@@ -156,66 +156,66 @@ membership_revision
 policy_model_version
 ~~~
 
-Không cộng các revision thành một con số rồi so lớn/nhỏ. So sánh từng chiều theo giao thức đã định. Một event về grant không chứng minh membership còn hiện hành.
+Do not sum revisions into a single number and compare greater/less. Compare each dimension per the defined protocol. A grant event does not prove membership remains active.
 
-Trong phần ví dụ transaction ở bài, giả định nguồn đã gom đầy đủ đầu vào entitlement vào aggregate có revision chung. Quyền đối tượng và những điều kiện khác vẫn được kiểm tra riêng dưới phạm vi đồng bộ cần thiết.
+In this lesson's transaction examples, the source is assumed to fold all entitlement inputs into an aggregate sharing a revision. Object permissions and other conditions are still checked separately under the required synchronization scope.
 
-### 5.3. Revision mới nhất đã biết chưa chắc là mới nhất tại nguồn
+### 5.3. Highest known revision is not necessarily latest at source
 
-Giả sử node biết revision tối thiểu là 42 và entry cũng là 42. Điều đó không chứng minh DB chưa có 43; event 43 có thể chưa đến.
+Suppose a node knows the minimum revision is 42 and the entry is also 42. That does not prove the DB does not already have 43; event 43 may simply not have arrived yet.
 
-Một watermark local chỉ giúp bác bỏ revision cũ hơn điều node đã biết. Để có quyền hiện hành cho thao tác nghiêm ngặt, phải kiểm tra revision trên nguồn có thẩm quyền hoặc có một cơ chế đồng bộ với bảo đảm tương đương.
+A local watermark only rejects revisions older than what the node already knows. To have current rights for strict operations, check the revision at the authoritative source or use a synchronous mechanism with equivalent guarantees.
 
-Khi phục hồi dữ liệu, không reset revision rồi tái sử dụng các key cũ. Có thể dùng thêm epoch triển khai/khôi phục để phân biệt các thế hệ dữ liệu và vô hiệu hóa snapshot từ thế hệ trước.
+During data recovery, never reset revisions and reuse old keys. Add a deployment/recovery epoch to separate data generations and invalidate snapshots from prior generations.
 
-## 6. State machine cho vòng đời entry
+## 6. State machine for entry lifecycle
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Missing
-    Missing --> Loading: Đọc nguồn
-    Loading --> Usable: Đủ phạm vi, thời hạn và version
-    Loading --> Missing: Nạp lỗi hoặc generation đổi
-    Usable --> Stale: Chạm fresh_until hoặc mốc nghiệp vụ
-    Usable --> Invalidated: Biết revision mới hơn
-    Usable --> Unknown: Mất bằng chứng độ mới
-    Stale --> Loading: Xác minh lại
-    Invalidated --> Loading: Nạp revision phù hợp
-    Unknown --> Loading: Phục hồi nguồn tin cậy
+    Missing --> Loading: Read source
+    Loading --> Usable: Valid scope, time, and version
+    Loading --> Missing: Load failed or generation changed
+    Usable --> Stale: Reached fresh_until or business milestone
+    Usable --> Invalidated: Newer revision known
+    Usable --> Unknown: Lost freshness evidence
+    Stale --> Loading: Re-verify
+    Invalidated --> Loading: Load matching revision
+    Unknown --> Loading: Restore trusted source
 ~~~
 
-`Usable` chỉ nghĩa là entry đủ điều kiện tái sử dụng cho hợp đồng đã chọn. Nó không tự khẳng định mọi action được phép.
+`Usable` means only that the entry is eligible for reuse under the chosen contract. It does not by itself confirm every action is allowed.
 
-`Unknown` khác `DENY`: hệ thống chưa biết quyền hiện tại, chẳng hạn DB không đọc được. Với thao tác cần quyền nghiêm ngặt, trạng thái chưa biết không được trở thành allow. API có thể trả lỗi tạm thời phù hợp thay vì khẳng định người dùng chắc chắn không có quyền.
+`Unknown` differs from `DENY`: the system does not know current rights, e.g., the DB is unreachable. For operations needing strict authorization, unknown state must never become allow. APIs may return an appropriate transient error rather than claiming the user definitely lacks rights.
 
-Trước mỗi lần dùng, kiểm tra lại scope, thời hạn, mốc nghiệp vụ và watermark. Không chỉ gắn cờ `usable=true` lúc nạp rồi tin cờ đó mãi.
+Before each use, re-check scope, validity, business milestones, and watermarks. Never attach a `usable=true` flag at load time and trust it forever.
 
-## 7. Cập nhật nguồn và phát invalidation
+## 7. Updating the source and emitting invalidations
 
-### 7.1. Thay đổi quyền và revision phải nguyên tử
+### 7.1. Entitlement changes and revisions must be atomic
 
-Một command thu hồi quyền có thể đi theo trình tự:
+A revocation command may follow this sequence:
 
 ~~~text
-BEGIN trên DB chính
-  Khóa aggregate entitlement liên quan.
-  Kiểm tra tenant, quyền quản trị, trạng thái và phê duyệt nếu cần.
-  Kiểm tra command idempotency để không áp dụng lại thao tác.
-  Cập nhật grant hoặc trạng thái quyền lợi.
-  Tăng entitlement_revision.
-  Ghi audit và outbox event mang revision mới.
+BEGIN on primary DB
+  Lock relevant entitlement aggregate.
+  Verify tenant, admin permissions, state, and approval if required.
+  Check command idempotency so the operation is not re-applied.
+  Update grant or benefit state.
+  Increment entitlement_revision.
+  Write audit and outbox event carrying the new revision.
 COMMIT
 
-Worker đọc outbox đã commit và phát invalidation.
+Worker reads committed outbox and emits invalidation.
 ~~~
 
-Nếu sửa grant nhưng không tăng revision, entry cũ có thể trông hoàn toàn hợp lệ theo version. Nếu tăng revision nhưng event bị mất vì tiến trình crash sau commit, TTL và đường kiểm tra nguồn vẫn phải bảo vệ theo hợp đồng; outbox giúp sự kiện còn cơ hội được gửi lại.
+If a grant is updated without incrementing the revision, old entries can look completely valid by version. If the revision increments yet the event is lost because the process crashes after commit, TTLs and source-check paths must still protect according to the contract; the outbox gives the event a chance to be retried.
 
-Không phát invalidation như thể thay đổi đã hoàn tất trước khi transaction commit. Consumer có thể đọc trạng thái cũ hoặc nhận một revision không bao giờ tồn tại nếu transaction rollback.
+Never emit invalidation as if a change completed before the transaction commits. Consumers might read stale state or observe a revision that never existed if the transaction rolls back.
 
-### 7.2. Event nên mang căn cứ để loại snapshot cũ
+### 7.2. Events should carry evidence to evict stale snapshots
 
-Ví dụ payload nội bộ:
+Example internal payload:
 
 ~~~json
 {
@@ -228,108 +228,108 @@ Ví dụ payload nội bộ:
 }
 ~~~
 
-Payload là ví dụ, không phải một định dạng nhà cung cấp. Event ID dùng nhận diện bản phát lại; revision dùng kiểm tra tiến triển của aggregate. Hai trường không thay thế nhau.
+This payload is illustrative, not a vendor format. Event ID detects redeliveries; revision tracks aggregate progress. The two fields do not replace one another.
 
-Với event chỉ báo invalidation, consumer có thể:
+For invalidation-only events, consumers can do:
 
 ~~~text
 known_revision_floor = max(known_revision_floor, event.revision)
-loại entry có revision < known_revision_floor
+evict entries with revision < known_revision_floor
 ~~~
 
-Cập nhật watermark và loại entry phải được phối hợp nguyên tử trong phạm vi cache liên quan. Event 42 đến sau event 43 không được đưa watermark trở về 42.
+Updating the watermark and evicting entries must be coordinated atomically within the relevant cache scope. Event 42 arriving after event 43 must not push the watermark back down to 42.
 
-Nếu event mang delta để dựng lại trạng thái, phép lấy max không đủ. Bỏ qua một delta có thể làm snapshot thiếu dữ liệu; cần kiểm tra sequence liên tục hoặc tải lại snapshot đầy đủ từ nguồn.
+If events carry deltas to rebuild state, taking max does not suffice. Skipping a delta can leave the snapshot missing data; verify contiguous sequences or reload the full snapshot from the source.
 
-### 7.3. Các lớp cache đều cần hợp đồng riêng
+### 7.3. Every cache tier needs its own contract
 
-Một hệ thống có thể có:
+A system might have:
 
 ~~~text
-DB quyền lợi
-  → snapshot trong Redis
-  → cache RAM từng node
-  → quyết định trong worker/gateway
-  → giao diện hoặc token của khách hàng
+Entitlement DB
+  → snapshot in Redis
+  → in-RAM cache per node
+  → decisions in worker/gateway
+  → client UI or token
 ~~~
 
-Xóa Redis không tự xóa RAM của mọi node. Redis tracking chỉ theo dõi những thay đổi Redis được cấu hình theo dõi; nó không tự biết DB nghiệp vụ vừa sửa grant nếu ứng dụng không cập nhật hoặc invalidation đường Redis.
+Deleting from Redis does not automatically clear every node's RAM. Redis tracking watches only Redis mutations configured for tracking; it does not know the business DB just edited a grant unless the application updates or invalidates the Redis path.
 
-Tài liệu Redis mô tả cả invalidation cho client-side cache và nguy cơ stale khi mất kết nối nhận thông báo. Không coi một subscription invalidation còn được khai báo là bằng chứng rằng thông báo vẫn đến được. Xem [Redis client-side caching reference](https://redis.io/docs/latest/develop/reference/client-side-caching/).
+Redis documentation describes both client-side cache invalidation and staleness risks when invalidation notifications drop on disconnect. Never treat an active invalidation subscription declaration as proof that notifications still arrive. See [Redis client-side caching reference](https://redis.io/docs/latest/develop/reference/client-side-caching/).
 
-Mỗi lớp cần giữ nguyên nguồn gốc thời gian/version và phản ứng phù hợp khi không còn nhận invalidation. Một lớp âm thầm gia hạn TTL có thể phá giới hạn của toàn hệ thống.
+Each tier must preserve time/version provenance and react appropriately when invalidation ceases. One tier silently extending TTLs can break the guarantee of the entire system.
 
-## 8. Race condition: snapshot cũ quay lại sau khi đã xóa
+## 8. Race condition: stale snapshot returning after eviction
 
-### 8.1. Chỉ DEL key chưa đủ
+### 8.1. Calling DEL on a key is not enough
 
-Xét hai tiến trình:
+Consider two processes:
 
-| Bước | Reader A | Writer/consumer B |
+| Step | Reader A | Writer/consumer B |
 | --- | --- | --- |
-| 1 | Đọc snapshot revision 42 từ nguồn | |
-| 2 | Bị chậm trước khi ghi cache | Thu hồi quyền, commit revision 43 |
-| 3 | | Nhận event 43 và xóa cache |
-| 4 | Ghi snapshot 42 trở lại cache | |
-| 5 | Request sau đọc thấy allow cũ | |
+| 1 | Reads snapshot revision 42 from source | |
+| 2 | Stalls before writing cache | Revokes right, commits revision 43 |
+| 3 | | Receives event 43 and deletes cache |
+| 4 | Writes snapshot 42 back to cache | |
+| 5 | Next request reads stale allow | |
 
-Đây là stale fill: bản cũ được công bố sau invalidation. Cache miss sau khi xóa không bảo đảm lần nạp tiếp theo sử dụng dữ liệu mới.
+This is a stale fill: old data is published after invalidation. A cache miss after deletion does not guarantee the next populate uses fresh data.
 
-Redis cũng mô tả race giữa response đọc và thông báo invalidation trên các kết nối khác nhau. Điểm cần rút ra cho ứng dụng là phải quản lý cả lần nạp đang chạy, không chỉ entry đã tồn tại. Xem [phần tránh race condition trong tài liệu Redis](https://redis.io/docs/latest/develop/reference/client-side-caching/#avoiding-race-conditions).
+Redis also documents races between read responses and invalidation notifications across connections. The takeaway for applications is to manage in-flight loads as well, not only existing entries. See [avoiding race conditions in Redis docs](https://redis.io/docs/latest/develop/reference/client-side-caching/#avoiding-race-conditions).
 
-### 8.2. Phối hợp generation và revision floor
+### 8.2. Coordinating generation and revision floor
 
-Một cơ chế trong từng miền cache có thể như sau:
+A mechanism within each cache domain can work as follows:
 
 ~~~text
-Bắt đầu nạp:
-  giữ load_generation hiện tại của key
+Start load:
+  capture current load_generation of the key
 
-Nhận invalidation revision r:
-  tăng generation
-  nâng revision_floor lên max(revision_floor, r)
-  loại entry cũ
+Receive invalidation for revision r:
+  increment generation
+  raise revision_floor to max(revision_floor, r)
+  evict old entry
 
-Công bố kết quả nạp:
-  trong cùng thao tác nguyên tử:
-    generation phải bằng generation lúc bắt đầu nạp
-    snapshot.revision phải >= revision_floor
-    scope/schema phải khớp
-    snapshot chưa qua hạn sử dụng
-  nếu không đủ -> bỏ kết quả, xác minh lại theo hợp đồng
+Publish load result:
+  in one atomic operation:
+    generation must equal generation captured at load start
+    snapshot.revision must be >= revision_floor
+    scope/schema must match
+    snapshot is not past usage expiration
+  otherwise -> discard result, re-verify per contract
 ~~~
 
-Generation ngăn response của một lần nạp đã bị vô hiệu hóa ghi lại dữ liệu. Revision floor ngăn snapshot thấp hơn revision đã biết được chấp nhận ngay cả khi nó đến từ replica hoặc một tầng cache khác.
+Generation prevents a response from an invalidated load from overwriting data. Revision floor prevents snapshots older than known revisions from being accepted even if they arrive from a replica or another cache tier.
 
-Thao tác “đọc floor rồi SET ở lệnh sau” vẫn có race. Cần CAS, mutex thích hợp hoặc thao tác server-side nguyên tử. Nếu dùng nhiều key trong Redis Cluster, còn phải thiết kế vị trí key tương thích với giới hạn nguyên tử của cơ chế được chọn.
+Doing "read floor then SET in a subsequent command" still races. Use CAS, suitable mutexes, or atomic server-side operations. When using multiple keys in Redis Cluster, design key placement compatible with the chosen mechanism's atomicity constraints.
 
-Tài liệu Redis về một kỹ thuật placeholder không tự tạo transaction xuyên DB và Redis. Giao thức của ứng dụng vẫn phải bao phủ writer, nguồn đọc và tất cả các lớp cache.
+Redis documentation on placeholder techniques does not create cross-DB-and-Redis transactions by itself. The application protocol must still span writers, read sources, and all cache tiers.
 
-### 8.3. Tombstone không được biến mất quá sớm
+### 8.3. Tombstones must not vanish too early
 
-Sau khi xóa entry, giữ lại revision floor/generation như một dấu chống phục hồi bản cũ. Nếu xóa cả dấu đó trong khi request nạp cũ còn có thể quay về, snapshot cũ lại có thể được công bố.
+After deleting an entry, retain the revision floor/generation as a guard against resurrecting old data. If that marker is evicted while an old load request can still return, the stale snapshot can be published again.
 
-Thời gian giữ dấu phải có căn cứ từ giới hạn vòng đời của công việc đang chạy và giao thức khôi phục. Nếu không giới hạn được độ trễ, không dùng một TTL tùy chọn rồi cho rằng đã chứng minh an toàn. Có thể cần lưu floor bền vững hoặc xác minh nguồn trước khi công bố lại.
+Marker retention time must derive from in-flight work lifecycle bounds and recovery protocols. If latency cannot be bounded, do not pick an arbitrary TTL and claim safety is proven. Persist the floor durably or verify at the source before re-publishing.
 
-Khi node/cache khởi động lại mà mất watermark, trạng thái ban đầu là chưa biết. Không đặt floor bằng 0 rồi tiếp nhận bất kỳ snapshot nào từ một replica hoặc backup chưa xác minh.
+When a node/cache restarts and loses watermarks, its initial state is unknown. Never initialize floor to 0 and accept any snapshot from an unverified replica or backup.
 
-### 8.4. Điều cơ chế này chưa bảo đảm
+### 8.4. What this mechanism does not guarantee
 
-Generation/floor chặn dữ liệu thấp hơn điều cache đã biết. Nó không phát hiện revision 43 khi event 43 chưa đến.
+Generation/floor blocks data older than what the cache already knows. It does not detect revision 43 when event 43 has not yet arrived.
 
-Vì vậy:
+Therefore:
 
-- Với quyền được phép cũ có giới hạn, deadline tuổi nguồn vẫn cần được kiểm tra.
-- Với quyền phải hiện hành, vẫn cần đường kiểm tra nguồn tại điểm phân xử.
-- Việc nạp được snapshot mới không tự kiểm tra quyền theo đối tượng hay chống tiêu quota trùng.
+- For rights allowing bounded staleness, source-age deadlines must still be checked.
+- For rights requiring current accuracy, a source check path at the arbitration point is still necessary.
+- Loading a fresh snapshot does not by itself verify object permissions or prevent duplicate quota spending.
 
-## 9. Quyền phải hiện hành tại thời điểm ghi nghiệp vụ
+## 9. Rights must be current at business write time
 
-### 9.1. Dùng cache làm dữ liệu ứng viên
+### 9.1. Using cache as candidate data
 
-Với thao tác quan trọng, có thể dùng snapshot cache để tránh tính lại toàn bộ quyền, nhưng phải đối chiếu căn cứ hiện hành trong transaction.
+For critical operations, cached snapshots can avoid recomputing all permissions, yet current grounds must still be verified inside the transaction.
 
-Ví dụ đơn giản có bảng guard theo aggregate:
+A simple example with an aggregate guard table:
 
 ~~~sql
 SELECT revision, administratively_blocked
@@ -340,94 +340,94 @@ WHERE tenant_id = :tenant_id
 FOR UPDATE;
 ~~~
 
-Các placeholder cần bind theo driver. Giả định mọi writer thay đổi quyền lợi đều khóa/cập nhật cùng guard, và guard bao phủ đầy đủ đầu vào entitlement của ví dụ.
+Placeholders must be bound via the driver. Assume every writer modifying benefits locks/updates the same guard, and the guard covers all entitlement inputs in the example.
 
-Trong PostgreSQL, khóa hàng này buộc các writer/locker xung đột chờ tới khi transaction hiện tại kết thúc. Xem [tài liệu khóa hàng PostgreSQL 18](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS).
+In PostgreSQL, this row lock forces conflicting writers/lockers to wait until the current transaction finishes. See [PostgreSQL 18 row locking docs](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS).
 
-Nếu còn chính sách tenant, membership hoặc quyền đối tượng ở aggregate khác, phải kiểm tra và đồng bộ các phụ thuộc đó bằng giao thức tương ứng. Một guard của entitlement không tự khóa toàn bộ hệ thống phân quyền.
+If tenant policies, membership, or object permissions live in other aggregates, verify and synchronize those dependencies via corresponding protocols. An entitlement guard does not automatically lock the entire authorization system.
 
-### 9.2. Điểm phân xử phải nằm cùng hiệu ứng nghiệp vụ
+### 9.2. The arbitration point must coincide with the business effect
 
-Giả mã:
+Pseudocode:
 
 ~~~text
-BEGIN trên nguồn có thẩm quyền
-  Xác thực ngữ cảnh tenant/subject.
-  Khóa các guard và đối tượng theo thứ tự thống nhất.
-  Lấy decision_at sau khi đã có khóa cần thiết.
+BEGIN on authoritative source
+  Verify tenant/subject context.
+  Lock guards and objects in a consistent order.
+  Capture decision_at after acquiring necessary locks.
 
-  Đọc revision/trạng thái hiện tại.
-  Nếu candidate cache đúng scope, đúng revision và còn hợp lệ về thời gian:
-      tái sử dụng snapshot
-  Ngược lại:
-      đọc và tính quyền từ dữ liệu nguồn nhất quán
+  Read current revision/state.
+  If candidate cache matches scope, revision, and time validity:
+      reuse snapshot
+  Else:
+      read and compute rights from consistent source data
 
-  Kiểm tra entitlement, membership, quyền đối tượng và trạng thái nghiệp vụ.
-  Kiểm tra/tiêu quota nguyên tử nếu thao tác cần.
-  Ghi hiệu ứng nghiệp vụ, command idempotency và outbox.
+  Verify entitlement, membership, object permissions, and business state.
+  Atomically check/consume quota if needed by operation.
+  Write business effect, command idempotency, and outbox.
 COMMIT
 ~~~
 
-Không đọc revision hiện tại, đóng transaction, rồi vài giây sau ghi nghiệp vụ mà không kiểm tra lại. Thu hồi có thể xảy ra trong khoảng đó.
+Never read the current revision, close the transaction, and then write the business effect seconds later without re-checking. Revocation could happen in between.
 
-PostgreSQL `CURRENT_TIMESTAMP`/`now()` lấy mốc bắt đầu transaction, còn `clock_timestamp()` lấy thời gian lúc gọi. Nếu đã chờ khóa qua hạn grant, cần chính sách lấy thời điểm sau chờ thay vì xét theo mốc cũ. Xem [tài liệu thời gian PostgreSQL 18](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
+PostgreSQL `CURRENT_TIMESTAMP`/`now()` returns transaction start time, whereas `clock_timestamp()` returns the time at invocation. If waiting for a lock crossed grant expiration, adopt a policy capturing time after waiting rather than judging by the old timestamp. See [PostgreSQL 18 date/time docs](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
 
-Cần chốt thứ tự nghiệp vụ: thao tác đã được chấp nhận dưới khóa trước thu hồi có thể được coi là hợp lệ; thao tác được phân xử sau khi thu hồi commit phải thấy căn cứ mới. “Thu hồi tức thời” không tự có nghĩa là hủy hồi tố mọi công việc đã được chấp nhận trước đó.
+Lock down business ordering: operations accepted under lock prior to revocation can be treated as valid; operations arbitrated after revocation commits must see the new grounds. "Immediate revocation" does not automatically imply retroactively cancelling all previously accepted work.
 
-Không giữ khóa DB khi chờ HTTP hoặc xử lý một báo cáo dài. Với công việc bất đồng bộ, transaction có thể chỉ chấp nhận một job. Chính sách phải nói job giữ quyền tại thời điểm chấp nhận hay phải xác minh lại khi thực thi/giao dữ liệu. Nếu yêu cầu thu hồi ảnh hưởng cả job đang chạy, cần kiểm tra bổ sung hoặc fencing ở worker.
+Never hold DB locks while awaiting HTTP calls or processing long reports. For async work, the transaction may simply accept a job. Policy must state whether jobs keep admission-time rights or must re-verify at execution/delivery. If revocation must affect running jobs as well, add worker-side checks or fencing.
 
-### 9.3. Idempotency không phải giấy phép dùng quyền cũ
+### 9.3. Idempotency is not a license to use stale rights
 
-Một command đã hoàn tất có thể được retry sau thu hồi. Sau khi kiểm tra quyền xem kết quả, hệ thống có thể trả lịch sử được phép trả, nhưng không tạo lại hiệu ứng hay cấp quyền mới từ snapshot cũ.
+An already-completed command may be retried after revocation. After checking permission to view results, the system may return permitted history, yet must not re-create effects or grant fresh rights from an old snapshot.
 
-Một command chưa từng được chấp nhận phải được xét theo quyền tại thời điểm hiện hành. Không cho client gửi một “authorization decision ID” cũ rồi biến nó thành quyền thực thi vô hạn.
+An unaccepted command must be evaluated against current rights. Never let clients send an old "authorization decision ID" and turn it into perpetual execution permission.
 
-Đồng thời, cache không giải quyết chi tiêu trùng. Dù entitlement còn hợp lệ, request cùng hoặc khác key vẫn cần ràng buộc nghiệp vụ, idempotency và transaction phù hợp với hiệu ứng đang ghi.
+Simultaneously, caches do not prevent double spending. Even when entitlements remain valid, requests with the same or different keys still require business constraints, idempotency, and transactions suited to the written effect.
 
-## 10. Sự cố, nhiều vùng và token
+## 10. Failures, multi-region setups, and tokens
 
-### 10.1. Phân biệt mất cache và mất nguồn quyền
+### 10.1. Separating cache outages from authorization source outages
 
-| Tình huống | Cách xử lý theo hợp đồng |
+| Scenario | Handling under contract |
 | --- | --- |
-| Cache không truy cập được, DB quyền còn hoạt động | Đọc nguồn, có kiểm soát tải |
-| Entry quá hạn, nguồn không đọc được | Không cấp quyền mới cho thao tác yêu cầu xác minh |
-| Mất invalidation nhưng nguồn còn đọc được | Xác minh lại hoặc chuyển đường nghiêm ngặt; không gia hạn tuổi cũ |
-| Watermark mất sau restart | Đánh dấu chưa biết, bootstrap từ nguồn tin cậy |
-| Consumer lag lớn | Theo dõi và áp dụng ngưỡng chuyển chế độ đã định |
-| Chỉ UI cần hiển thị tham khảo | Có thể hiển thị dữ liệu cũ kèm trạng thái phù hợp, API vẫn tự kiểm tra |
+| Cache unreachable, entitlement DB healthy | Read source with load control |
+| Entry expired, source unreadable | Do not grant new rights for operations requiring verification |
+| Lost invalidation, source still readable | Re-verify or switch to strict path; do not extend old age |
+| Watermark lost after restart | Mark unknown, bootstrap from trusted source |
+| High consumer lag | Monitor and apply defined mode-switching thresholds |
+| UI only needs reference display | May show stale data with appropriate indicator; API still checks itself |
 
-Đối với hợp đồng cho phép dữ liệu cũ trong B giây, việc mất event không cho phép dùng quá B. Hệ thống có thể chọn ngừng dùng cache sớm hơn khi mất bằng chứng. Không kéo dài deadline mỗi lần fallback vì “nguồn đang lỗi”.
+For a contract permitting stale data up to B seconds, losing events does not permit exceeding B. The system may stop using cache earlier upon losing evidence. Never extend the deadline on every fallback because "the source is down".
 
-`stale-while-revalidate` hữu ích cho một số nội dung hiển thị. Nó chỉ dùng được cho cấp quyền khi chính sách thật sự chấp nhận cửa sổ đó và còn kiểm soát deadline; không tự động áp dụng cho xuất dữ liệu hoặc thay đổi quyền.
+`stale-while-revalidate` helps some display content. It is usable for authorization only if policy truly accepts that window and enforces deadlines; never apply it automatically to data exports or permission changes.
 
-### 10.2. Refresh và cache stampede
+### 10.2. Refreshes and cache stampedes
 
-Single-flight, khóa nạp ngắn hoặc giới hạn số refresh giúp giảm tải. Chúng không chứng minh snapshot đủ mới. Response nạp về vẫn phải qua generation, revision và deadline.
+Single-flight, short load locks, or refresh throttling reduce load. They do not prove a snapshot is fresh enough. Fetched responses must still pass generation, revision, and deadline checks.
 
-Refresh sớm có thể dùng jitter để tránh nhiều key cùng hết hạn. Jitter không được kéo `fresh_until` vượt cam kết; có thể rút ngắn thời điểm refresh hoặc đổi lịch nền bên trong giới hạn.
+Early refreshes may use jitter so keys do not expire simultaneously. Jitter must never push `fresh_until` past commitments; it may bring refresh timestamps earlier or reschedule background work within bounds.
 
-Khi cache trống hàng loạt, giới hạn tải đọc nguồn và trả lỗi kiểm soát được nếu cần. Không chuyển sang `allow=true` mặc định để giảm tải.
+When caches go cold en masse, rate-limit source reads and return controlled errors if needed. Never switch to `allow=true` by default to shed load.
 
-### 10.3. Nhiều vùng và thu hồi khẩn cấp
+### 10.3. Multiple regions and emergency revocation
 
-Một vùng vừa mất kết nối có thể vẫn phục vụ snapshot cũ. Cam kết thu hồi phải bao phủ toàn bộ vùng đang phục vụ, không chỉ vùng ghi DB.
+A partitioned region may keep serving stale snapshots. Revocation commitments must span every serving region, not just the DB write region.
 
-Với thao tác nghiêm ngặt, định tuyến tới nguồn có thẩm quyền hoặc ngừng cấp quyền khi không xác minh được. Một denylist đồng bộ bất đồng bộ ở các vùng cũng có cùng bài toán độ trễ; đặt tên “emergency revoke” không làm nó có tính nguyên tử.
+For strict operations, route to the authoritative source or stop granting access when unable to verify. An asynchronously replicated denylist across regions shares the same latency problem; calling it "emergency revoke" does not make it atomic.
 
-Nếu chấp nhận một cửa sổ sau thu hồi, đo và ghi rõ giới hạn cùng giả định về đồng hồ, nguồn đọc và thời gian xử lý. Không lấy độ trễ trung bình thay cho giới hạn tối đa.
+If a post-revocation window is tolerated, measure and document bounds along with assumptions on clocks, read sources, and processing times. Do not substitute average latency for upper bounds.
 
-### 10.4. Token có claim entitlement vẫn có thể cũ
+### 10.4. Tokens carrying entitlement claims can still go stale
 
-Chữ ký token chứng minh payload không bị sửa theo khóa tin cậy; nó không chứng minh entitlement chưa thay đổi từ lúc token được cấp.
+A token signature proves the payload was not altered relative to a trusted key; it does not prove entitlements remained unchanged since issuance.
 
-Token ngắn hạn có thể giới hạn một phần cửa sổ cũ. Muốn đối chiếu revision/session hiện hành vẫn cần nguồn kiểm tra hoặc giao thức thu hồi tương ứng.
+Short-lived tokens limit part of the staleness window. Comparing current revisions/sessions still requires a verification source or corresponding revocation protocol.
 
-Không phát token mới bằng cách sao chép claim cũ rồi đặt thời điểm cấp mới mà không xác minh. Cách đó có thể giữ quyền đã thu hồi qua nhiều vòng refresh.
+Never issue new tokens by copying old claims and resetting the issued-at timestamp without re-verifying. Doing so can preserve revoked rights across many refresh cycles.
 
-## 11. Minh họa Java: kiểm tra điều kiện tái sử dụng snapshot
+## 11. Java illustration: checking snapshot reuse conditions
 
-Hàm dưới đây chỉ phục vụ **đường đọc được phép dùng dữ liệu cũ có giới hạn**. Nó không cấp quyền action, không bảo đảm revision hiện hành ở DB và không thay thế giao thức phối hợp invalidation.
+The function below serves only **read paths permitted to use bounded stale data**. It does not authorize actions, guarantee current DB revisions, or replace invalidation coordination protocols.
 
 ~~~java
 import java.time.Duration;
@@ -500,160 +500,160 @@ public final class EntitlementCachePolicy {
 }
 ~~~
 
-Các giá trị scope, generation và revision floor lấy từ hệ thống tin cậy, không phải tham số để client tự chứng nhận. `maximumSourceAge` là ngân sách cấu hình theo endpoint sau khi đã tính biên dự phòng cần thiết.
+Scope, generation, and revision floor come from trusted system state, never parameters self-certified by clients. `maximumSourceAge` is the per-endpoint configured budget after accounting for necessary safety margins.
 
-Nếu không có mốc nghiệp vụ tương lai, ví dụ có thể dùng một sentinel như `Instant.MAX` cho `nextTransitionAt`, miễn phần lưu trữ/serialization hỗ trợ biểu diễn đó. Không mặc nhiên ghi giá trị này vào kiểu timestamp DB có miền giá trị khác.
+If there is no future business milestone, a sentinel like `Instant.MAX` can be used for `nextTransitionAt`, provided storage/serialization supports that representation. Do not blindly write it to DB timestamp types with narrower value ranges.
 
-Ví dụ với entry được xác minh lúc `10:00:00Z`:
+Example for an entry verified at `10:00:00Z`:
 
-- `fresh_until = 10:00:05Z`: xét đúng 10:00:05 phải nạp lại.
-- Copy entry từ L2 sang L1 lúc 10:00:04 không đổi `source_verified_at`.
-- Nếu biết floor đã là 43 và entry là 42, phải bỏ entry dù chưa tới deadline.
-- Nếu entry là 43 và floor là 43, hàm vẫn không chứng minh DB chưa có 44.
-- Nếu đồng hồ đọc quay lùi về trước thời điểm xác minh, hàm không cho dùng entry.
+- `fresh_until = 10:00:05Z`: checking at exact 10:00:05 must reload.
+- Copying the entry from L2 to L1 at 10:00:04 does not alter `source_verified_at`.
+- If floor is known to be 43 and entry is 42, discard the entry even before the deadline.
+- If entry is 43 and floor is 43, the function still does not prove the DB lacks 44.
+- If the clock read steps backward prior to verification time, the function forbids using the entry.
 
-Kết quả `true` chỉ cho phép dùng snapshot làm đầu vào ở đường bounded read. Sau đó vẫn phải xét quyền lợi cụ thể, quyền theo đối tượng và những điều kiện nghiệp vụ còn lại.
+Returning `true` only allows using the snapshot as input on a bounded read path. Specific benefits, object permissions, and remaining business conditions must still be evaluated afterward.
 
-Với code bất đồng bộ, không kiểm tra entry trước khi xếp hàng rồi dùng kết quả boolean đó vô hạn. Cần kiểm tra lại ở ranh giới mà chính sách chọn, hoặc ghi một quyết định đã được chấp nhận có phạm vi và vòng đời rõ ràng.
+In async code, never check the entry before queuing and reuse that boolean result indefinitely. Re-check at policy-selected boundaries, or persist an accepted decision with clear scope and lifecycle.
 
-## 12. Các chuỗi lạm dụng cache entitlement
+## 12. Entitlement cache abuse sequences
 
-| Chuỗi thao tác | Mục đích | Bất biến cần bảo vệ |
+| Sequence | Goal | Invariant to protect |
 | --- | --- | --- |
-| Làm nóng cache rồi bị thu hồi, tiếp tục gọi qua nhiều node | Tận dụng node còn allow cũ | Độ mới và đường nguồn theo endpoint |
-| Đổi tenant nhưng giữ user/token cũ | Dùng snapshot của tenant khác | Scope cache và membership hiện tại |
-| Gọi action khác với cùng cache decision | Mở rộng phạm vi quyết định | Key/đầu vào đầy đủ hoặc snapshot có kiểm tra action riêng |
-| Tạo tải để refresh chậm qua invalidation | Ghi bản cũ trở lại | Generation, revision floor và công bố nguyên tử |
-| Chờ event đảo thứ tự | Khôi phục quyền bằng event cũ | Revision không lùi |
-| Lặp refresh token trước khi hết hạn | Kéo dài claim đã bị thu hồi | Không làm mới tuổi quyền từ payload cũ |
-| Dùng tính năng sát hạn grant | Vượt thời gian đã mua | Deadline không vượt mốc nghiệp vụ |
-| Tạo nhiều request tiêu quota đồng thời | Vượt hạn mức dù quyền đúng | Cập nhật lượng nguyên tử |
-| Cố ý kích hoạt nhánh timeout/fallback | Biến lỗi nguồn thành allow | Unknown không cấp quyền ngoài hợp đồng |
-| Gọi lại command cũ sau thu hồi | Tạo hiệu ứng mới bằng căn cứ lịch sử | Idempotency và kiểm tra cho command mới |
-| Dùng negative cache cũ sau khi nâng cấp | Khiến quyền mới chưa dùng được | Cam kết độ trễ cấp quyền, invalidation và TTL deny |
-| Tận dụng cache key khác schema hoặc model | Đọc kết quả tính bằng quy tắc cũ | Version mô hình và kiểm tra tương thích |
+| Warm cache then get revoked, keep calling across nodes | Exploit nodes still holding stale allow | Freshness and source path per endpoint |
+| Switch tenant while keeping old user/token | Use another tenant's snapshot | Cache scope and current membership |
+| Call another action with the same cached decision | Widen decision scope | Full key/inputs or snapshots with separate action checks |
+| Generate load so slow refresh crosses invalidation | Write stale snapshot back | Generation, revision floor, and atomic publish |
+| Wait for out-of-order events | Restore rights via old event | Non-decreasing revisions |
+| Repeatedly refresh token before expiry | Prolong revoked claims | Never refresh entitlement age from old payloads |
+| Use feature right at grant expiration | Exceed purchased time | Deadlines never exceed business milestones |
+| Send concurrent quota-consuming requests | Exceed limits despite valid rights | Atomic quantity updates |
+| Deliberately trigger timeout/fallback branches | Turn source failures into allow | Unknown does not grant access outside contract |
+| Replay old command after revocation | Create new effects using historical grounds | Idempotency and checks for new commands |
+| Serve stale negative cache after upgrade | Delay newly granted rights | Granting latency SLAs, invalidation, and deny TTLs |
+| Exploit cache keys across differing schemas or models | Read results computed under old rules | Model versions and compatibility checks |
 
-HMAC hoặc chữ ký cho envelope cache có thể phát hiện sửa payload trong một số mô hình đe dọa. Chúng không làm revision cũ trở thành hiện hành. Quyền ghi cache cũng phải giới hạn cho các thành phần được phép; API tự phục vụ không được nhận một snapshot allow do client gửi để đưa vào cache chung.
+HMACs or signatures on cache envelopes can detect payload tampering in some threat models. They do not make an old revision current. Cache write permissions must also be restricted to authorized components; self-service APIs must never accept a client-sent allow snapshot to populate shared caches.
 
-Chỉ làm bài thử trên tài khoản, dữ liệu và môi trường do nhóm kiểm soát. Mục tiêu là chứng minh invariant trước các cách phối hợp request, không chỉ kiểm tra cơ chế cache có hoạt động.
+Perform tests only on accounts, data, and environments controlled by your team. The goal is proving invariants across request combinations, not merely testing whether caching works.
 
-## 13. Kiểm thử độ mới và race condition
+## 13. Testing freshness and race conditions
 
-### 13.1. Ma trận kiểm thử
+### 13.1. Test matrix
 
-| Nhóm | Tình huống | Kết quả cần chứng minh |
+| Category | Scenario | Result to prove |
 | --- | --- | --- |
-| Scope | Cùng user, khác tenant/audience | Không dùng chung snapshot sai phạm vi |
-| Thời hạn | Trước, đúng, sau `fresh_until` | Chỉ trước hạn mới có thể tái sử dụng |
-| Mốc nghiệp vụ | Grant hết hạn trước TTL | Không cấp quyền sau hạn grant |
-| Bắt đầu grant | Negative cache đi qua `valid_from` | Xác minh lại đúng mốc |
-| Nhiều lớp | L2 đã cũ 25 giây, L1 cấp TTL mới | Tuổi nguồn không được đặt lại |
-| Revision | Entry 42, floor 43 | Không tái sử dụng |
-| Event chưa đến | DB 43, node chỉ biết 42 | Đường nghiêm ngặt vẫn chặn quyền đã thu hồi |
-| Event đảo thứ tự | Nhận 43 rồi 42 | Không hạ watermark |
-| Event delta thiếu | Mất một phần chuỗi cập nhật | Phát hiện thiếu hoặc nạp snapshot đầy đủ |
-| Stale fill | Invalidation đến trước response load cũ | Kết quả nạp cũ không được công bố |
-| Restart | Mất watermark, còn snapshot từ backup | Bootstrap/xác minh, không mặc định tin snapshot |
-| Replica lag | Trả revision thấp nhưng đọc vừa xong | Không gắn nhãn mới nếu chưa đủ bằng chứng |
-| Mất invalidation | Kết nối ngắt, local còn allow | Không dùng quá hợp đồng; chuyển chế độ phù hợp |
-| Nguồn lỗi | Entry quá hạn và DB không đọc được | Không fallback allow cho thao tác nghiêm ngặt |
-| Negative cache | Vừa mua thêm tính năng | Không từ chối quá cam kết cấp quyền |
-| Token | Refresh claim cũ sau thu hồi | Không gia hạn quyền chỉ từ token cũ |
-| Quota | Hai request cùng thấy còn một lượt | Không ghi được hai lần tiêu |
-| Command | Retry sau commit và sau thu hồi | Không tạo hiệu ứng mới từ quyết định cũ |
-| Đồng hồ | Lệch giờ hoặc lùi trước mốc xác minh | Không kéo dài quyền ngoài cam kết |
-| Triển khai | Schema/model hoặc epoch đã đổi | Không phục vụ snapshot không tương thích |
+| Scope | Same user, different tenant/audience | Snapshots not shared across wrong scopes |
+| Expiration | Before, at, after `fresh_until` | Reusable only prior to deadline |
+| Business milestone | Grant expires before TTL | No access granted past grant expiration |
+| Grant start | Negative cache crosses `valid_from` | Re-verified at the exact start milestone |
+| Multi-tier | L2 is 25s old, L1 assigns new TTL | Source age is not reset |
+| Revision | Entry 42, floor 43 | Not reused |
+| Undelivered event | DB at 43, node knows only 42 | Strict path still blocks revoked rights |
+| Out-of-order events | Receive 43 then 42 | Watermark does not regress |
+| Missing delta | Lose part of update stream | Missing items detected or full snapshot reloaded |
+| Stale fill | Invalidation arrives before stale load response | Stale load result not published |
+| Restart | Lose watermark, backup snapshot exists | Bootstraps/verifies; does not blindly trust snapshot |
+| Replica lag | Returns low revision despite just being read | Not stamped fresh without sufficient proof |
+| Lost invalidation | Connection drops, local still holds allow | Not used past contract; switches mode appropriately |
+| Source failure | Entry expired and DB unreadable | No fallback allow for strict operations |
+| Negative cache | Just purchased additional feature | Does not deny longer than provisioning SLA |
+| Token | Refresh old claims after revocation | Does not extend rights solely from old token |
+| Quota | Two requests both see one run left | Cannot record two consumptions |
+| Command | Retry after commit and after revocation | Does not spawn new effects from old decision |
+| Clock | Skew or backward jump before verified time | Does not extend rights beyond commitment |
+| Deployment | Schema/model or epoch changed | Does not serve incompatible snapshots |
 
-Không chỉ assert cache hit/miss hoặc HTTP status. Kiểm tra revision được dùng, nguồn quyết định, scope, deadline, số hiệu ứng nghiệp vụ và audit sau commit/rollback.
+Do not assert only cache hit/miss or HTTP status. Inspect revision used, decision source, scope, deadline, business effect count, and audits after commit/rollback.
 
-### 13.2. Kiểm thử stale fill bằng điểm đồng bộ
+### 13.2. Testing stale fills with synchronization barriers
 
-Dùng cơ chế điều phối trong test thay vì chờ race ngẫu nhiên:
+Use test coordination instead of waiting for random races:
 
-1. Reader đọc snapshot 42 và dừng ngay trước bước công bố cache.
-2. Writer thu hồi quyền, commit 43 và phát event.
-3. Consumer nâng floor/generation, loại snapshot cũ.
-4. Cho reader tiếp tục.
-5. Xác nhận thao tác công bố 42 bị từ chối.
-6. Request tiếp theo phải đi theo đường nạp lại hoặc kiểm tra nguồn, không nhận allow từ 42.
+1. Reader reads snapshot 42 and pauses right before publishing to cache.
+2. Writer revokes right, commits 43, and emits event.
+3. Consumer raises floor/generation and evicts old snapshot.
+4. Let reader resume.
+5. Verify publishing 42 is rejected.
+6. Next request takes the reload or source-check path rather than receiving allow from 42.
 
-Lặp lại với L1/L2, response đọc chậm, consumer retry và dấu floor bị eviction. Nếu xóa floor làm test thất bại, hệ thống cần quy tắc giữ/khôi phục dấu đúng với vòng đời công việc.
+Repeat with L1/L2, slow read responses, consumer retries, and evicted floor markers. If evicting the floor causes tests to fail, the system needs floor retention/recovery rules matching job lifecycles.
 
-### 13.3. Kiểm thử điểm phân xử với thu hồi
+### 13.3. Testing arbitration points against revocation
 
-Dùng hai kết nối DB trên cùng guard:
+Use two DB connections on the same guard:
 
-- Một trường hợp request nghiệp vụ giữ khóa trước: ghi nhận kết quả theo quyền tại điểm chấp nhận trước thu hồi.
-- Một trường hợp thu hồi commit trước: request nghiệp vụ phải thấy revision mới và không thực hiện action đã bị cấm.
-- Một trường hợp request chờ qua hạn grant: lấy thời điểm sau chờ và không dùng thời điểm transaction bắt đầu để vượt hạn.
+- One case where the business request acquires the lock first: records outcome based on rights at pre-revocation acceptance.
+- One case where revocation commits first: business request sees the new revision and does not execute the forbidden action.
+- One case where the request waits on the lock past grant expiration: captures timestamp after waiting rather than using transaction start time to bypass expiration.
 
-Không chỉ test hàm boolean Java; test này cần đường ghi thật và giao thức khóa thật của ứng dụng. Nếu hiệu ứng là job, kiểm tra thêm quyền ở thời điểm thực thi theo chính sách đã chọn.
+Do not test only the Java boolean helper; this test requires real write paths and the application's real locking protocol. If the effect is a job, additionally check execution-time rights per chosen policy.
 
-### 13.4. Kiểm thử chuỗi thao tác và sự cố
+### 13.4. Testing operation chains and faults
 
-Một chuỗi mẫu:
+A sample sequence:
 
 ~~~text
-cấp quyền
-→ nạp cache trên hai node
-→ thu hồi
-→ làm mất event ở một node
-→ copy L2 sang L1
+grant right
+→ populate cache on two nodes
+→ revoke
+→ drop event on one node
+→ copy L2 to L1
 → retry command
 → refresh token
-→ khởi động lại một node
-→ request quyền nhạy cảm
+→ restart one node
+→ request sensitive operation
 ~~~
 
-Sau mỗi bước, xác nhận:
+After each step, confirm:
 
-- Không dùng entry ngoài scope hoặc quá deadline.
-- Tuổi nguồn không giảm chỉ vì copy/refresh.
-- Revision đã biết không lùi.
-- Snapshot bị invalidation không tự sống lại do load cũ.
-- Thao tác nghiêm ngặt không dựa hoàn toàn vào bản cache có thể cũ.
-- Sự cố không làm phát sinh hiệu ứng trùng hoặc vượt quota.
+- No entry used out of scope or past deadline.
+- Source age never shrinks due to copy/refresh.
+- Known revisions never regress.
+- Invalidated snapshots do not resurrect from stale loads.
+- Strict operations never rely entirely on potentially stale caches.
+- Failures produce no duplicate effects or quota overruns.
 
-Các giả mã và code trong bài là minh họa thiết kế; chưa cấu thành một bộ tích hợp hoàn chỉnh cho một framework hay hệ thống production cụ thể.
+Pseudocode and code in this lesson are design illustrations; they do not constitute a complete integration suite for a specific framework or production system.
 
-## 14. Quan sát, audit và triển khai
+## 14. Observability, audits, and deployment
 
-### 14.1. Ghi căn cứ của quyết định
+### 14.1. Recording decision grounds
 
-Log/audit nên lưu được:
+Logs/audits should be able to record:
 
-- Tenant, subject, audience, action và định danh đối tượng phù hợp.
-- Request/command ID và nguồn quyết định: cache L1, L2 hay DB.
-- Revision entry, revision floor và revision nguồn nếu đã kiểm tra.
-- `source_verified_at`, `decision_at`, `fresh_until` và mốc nghiệp vụ liên quan.
-- Chế độ endpoint: bounded read hay kiểm tra nguồn nghiêm ngặt.
-- Lý do như `CACHE_EXPIRED`, `REVISION_TOO_OLD`, `SCOPE_MISMATCH` hoặc `AUTHORITY_UNAVAILABLE`.
-- Căn cứ chấp nhận công việc và version chuyển cho worker nếu có.
+- Tenant, subject, audience, action, and appropriate target identifier.
+- Request/command ID and decision source: L1 cache, L2, or DB.
+- Entry revision, revision floor, and source revision if checked.
+- `source_verified_at`, `decision_at`, `fresh_until`, and relevant business milestones.
+- Endpoint mode: bounded read or strict source check.
+- Reason codes such as `CACHE_EXPIRED`, `REVISION_TOO_OLD`, `SCOPE_MISMATCH`, or `AUTHORITY_UNAVAILABLE`.
+- Job acceptance grounds and version passed to workers, if any.
 
-Không ghi access token hoặc toàn bộ danh sách dữ liệu nhạy cảm vào log. Client cũng không được tự chọn mức freshness thấp hơn để bỏ qua kiểm tra của endpoint.
+Never log access tokens or full sensitive data listings. Clients also must not choose a weaker freshness mode to bypass an endpoint's checks.
 
-### 14.2. Đo hiệu quả cùng với độ an toàn
+### 14.2. Measuring efficiency alongside safety
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Cache hit rate và thời gian đọc nguồn | Hiệu quả tối ưu |
-| Tuổi nguồn tại lúc ra quyết định | Dữ liệu thực sự cũ bao nhiêu |
-| Độ trễ từ commit đến invalidation trên từng vùng | Chất lượng truyền thay đổi |
-| Số load bị chặn vì generation/revision | Race được phát hiện |
-| Số lần source fallback và từ chối do không xác minh được | Hành vi khi sự cố |
-| Chênh lệch khi đối chiếu cache với nguồn | Phát hiện bản sai hoặc thiếu dependency |
-| Số quyết định vượt freshness budget | Vi phạm hợp đồng cần xử lý |
+| Cache hit rate and source read latency | Optimization effectiveness |
+| Source age at decision time | How old data actually is |
+| Latency from commit to invalidation per region | Change propagation quality |
+| Loads blocked by generation/revision | Races caught |
+| Source fallbacks and denials due to unverifiable state | Behavior during outages |
+| Discrepancies when reconciling cache vs. source | Detects bad entries or missing dependencies |
+| Decisions exceeding freshness budget | Contract violations needing attention |
 
-Đối chiếu lấy mẫu hữu ích để phát hiện lỗi nhưng không thay thế kiểm tra bắt buộc cho từng request quan trọng. Một tỷ lệ sai thấp vẫn có thể tập trung ở những quyền nhạy cảm.
+Sampling reconciliation helps catch bugs but does not replace mandatory checks on critical requests. A low error rate can still concentrate on sensitive entitlements.
 
-### 14.3. Thay đổi chính sách và xử lý khẩn cấp
+### 14.3. Policy changes and emergency handling
 
-Khi giảm freshness budget, các entry cũ phải chịu giới hạn mới tại lúc dùng; không chờ chúng hết TTL cũ. Đổi schema/model cần phiên bản key hoặc kiểm tra envelope tương thích.
+When tightening freshness budgets, existing entries must obey the new limit at usage time; do not wait for their old TTLs to expire. Schema/model changes require key versioning or envelope compatibility checks.
 
-Quy trình thu hồi khẩn cấp cần chỉ rõ đường nào vẫn xác minh được khi event bus/cache lỗi, vùng nào đang phục vụ và khi nào phải ngừng chấp nhận thao tác. Người vận hành phải có cách nhận biết trạng thái chưa xác minh, thay vì coi cache hit là hệ thống khỏe.
+Emergency revocation procedures must specify which path remains verifiable if the event bus/cache fails, which regions are serving, and when to stop accepting operations. Operators must have visibility into unverified states rather than mistaking cache hits for a healthy system.
 
-Sửa dữ liệu bằng command có audit và cập nhật revision/outbox đúng giao thức. Sửa trực tiếp grant hoặc xóa key thủ công có thể bỏ sót cache khác, mất dấu chống stale fill hoặc để snapshot cũ quay lại.
+Fix data using audited commands that update revisions/outbox per protocol. Editing grants directly or manually deleting keys can miss other caches, lose stale-fill guards, or allow stale snapshots to return.
 
-Freshness trở thành một phần của quy tắc nghiệp vụ khi mỗi đường thực thi biết rõ mình được chấp nhận dữ liệu cũ đến đâu, kiểm tra bằng căn cứ nào và phản ứng thế nào khi căn cứ đó không còn đủ.
+Freshness becomes part of business rules when every execution path knows how stale its inputs may be, what evidence it checks, and how it reacts when that evidence no longer suffices.

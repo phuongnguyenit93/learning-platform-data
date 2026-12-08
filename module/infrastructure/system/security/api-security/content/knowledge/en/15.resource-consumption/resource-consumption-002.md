@@ -1,98 +1,98 @@
-# Giới hạn request body, page size và batch size
+# Limiting Request Body, Page Size, and Batch Size
 
-Một API có thể xác thực và phân quyền đúng nhưng vẫn bị làm chậm hoặc ngừng hoạt động nếu cho phép client gửi request quá lớn, yêu cầu quá nhiều bản ghi trong một trang hoặc xử lý batch chứa hàng chục nghìn phần tử. Những request này có thể tiêu hao bộ nhớ, CPU, database connection, băng thông, thread và dung lượng lưu trữ. Kẻ tấn công không nhất thiết phải khai thác lỗ hổng code; chỉ cần lặp lại các request hợp lệ nhưng tốn tài nguyên là có thể gây từ chối dịch vụ (Denial of Service – DoS) hoặc làm tăng chi phí vận hành.
+An API can authenticate and authorize requests properly yet still be slowed down or taken offline if it allows clients to send oversized requests, request too many records in a single page, or process batches containing tens of thousands of elements. Such requests can exhaust memory, CPU, database connections, bandwidth, threads, and storage capacity. An attacker does not necessarily need to exploit a code vulnerability; simply repeating valid but resource-intensive requests can cause a Denial of Service (DoS) or drive up operational costs.
 
-Giới hạn request body, page size và batch size là các kiểm soát cơ bản để bảo vệ tính sẵn sàng của API. Các giới hạn cần được xác định theo nghiệp vụ, áp dụng ở nhiều tầng, có thông báo lỗi nhất quán và được kiểm thử dưới tải. Không có một con số tối đa phù hợp cho mọi endpoint: upload file, tìm kiếm, xuất báo cáo và cập nhật hàng loạt có đặc tính tài nguyên khác nhau.
+Limiting request body, page size, and batch size are fundamental controls for protecting API availability. Limits must be defined based on business requirements, enforced across multiple layers, return consistent error messages, and be tested under load. There is no single maximum suitable for every endpoint: file uploads, searches, report exports, and bulk updates have different resource profiles.
 
-## 1. Vì sao API phải giới hạn tài nguyên?
+## 1. Why must APIs limit resources?
 
-Mỗi request sử dụng một phần tài nguyên hữu hạn:
+Every request consumes a share of finite resources:
 
-- **Network:** băng thông, socket và thời gian truyền dữ liệu.
-- **Memory:** buffer nhận body, object sau deserialize, danh sách kết quả và response đang chờ gửi.
-- **CPU:** parse JSON/XML, validate, nén/giải nén, tính toán và serialize.
-- **Database:** connection, query execution, sort, join, lock, transaction và temporary storage.
-- **Thread/concurrency:** worker thread, event loop, task queue và connection pool.
-- **Storage:** file upload, export, bản ghi batch, cache và dữ liệu trung gian.
+- **Network:** Bandwidth, sockets, and data transfer time.
+- **Memory:** Buffers receiving the body, deserialized objects, result lists, and pending responses.
+- **CPU:** Parsing JSON/XML, validation, compression/decompression, computation, and serialization.
+- **Database:** Connections, query execution, sorting, joins, locks, transactions, and temporary storage.
+- **Thread/concurrency:** Worker threads, event loops, task queues, and connection pools.
+- **Storage:** Uploaded files, exports, batch records, caches, and intermediate data.
 
-Một request có body 100 MB có thể tạo ra object graph lớn hơn nhiều sau deserialize. Một truy vấn `pageSize=1000000` có thể buộc database đọc, sort và serialize hàng trăm nghìn bản ghi. Một batch gồm 50.000 lệnh cập nhật có thể giữ transaction và lock quá lâu, làm nghẽn các request khác.
+A 100 MB request body can produce a much larger object graph after deserialization. A query with `pageSize=1000000` can force the database to read, sort, and serialize hundreds of thousands of records. A batch of 50,000 updates can hold transactions and locks for too long, blocking other requests.
 
-### 1.1. Resource exhaustion và unrestricted resource consumption
+### 1.1. Resource exhaustion and unrestricted resource consumption
 
-Unrestricted Resource Consumption xảy ra khi API không giới hạn đủ việc sử dụng tài nguyên theo request, user, client hoặc tenant. Hậu quả có thể là:
+Unrestricted Resource Consumption occurs when an API fails to adequately limit resource usage per request, user, client, or tenant. Consequences can include:
 
-- API chậm, timeout hoặc hết bộ nhớ.
-- Database connection pool cạn, hàng đợi request tăng và các endpoint không liên quan cũng bị ảnh hưởng.
-- CPU tăng do parse, validate, regex, nén hoặc xử lý nghiệp vụ tốn kém.
-- Dung lượng lưu trữ bị lấp bởi file, batch hoặc export.
-- Chi phí cloud, database, bandwidth hoặc dịch vụ bên thứ ba tăng bất thường.
-- Một tenant hoặc client tiêu thụ phần lớn tài nguyên của hệ thống multi-tenant.
+- Slow API responses, timeouts, or out-of-memory errors.
+- Exhausted database connection pools, growing request queues, and degraded unrelated endpoints.
+- CPU spikes due to parsing, validation, regexes, compression, or expensive business logic.
+- Storage filled with files, batches, or exports.
+- Abnormal spikes in cloud, database, bandwidth, or third-party service costs.
+- One tenant or client consuming most of the resources in a multi-tenant system.
 
-Rate limit chỉ giới hạn số lần gọi trong một khoảng thời gian. Nó không đủ nếu một request đơn lẻ có thể yêu cầu hàng triệu bản ghi hoặc gửi body rất lớn. Cần giới hạn cả tần suất, kích thước, số lượng phần tử, thời gian xử lý và concurrency.
+Rate limiting only restricts call frequency within a time window. It is not enough if a single request can ask for millions of records or send a massive body. You must limit frequency, size, element count, processing time, and concurrency.
 
-## 2. Thiết kế giới hạn theo từng endpoint
+## 2. Designing limits per endpoint
 
-Trước khi đặt con số, hãy xác định endpoint làm gì và tài nguyên nào chi phối chi phí. Ví dụ:
+Before choosing numbers, determine what the endpoint does and which resources dominate its cost. For example:
 
-| Loại endpoint | Giới hạn cần cân nhắc |
+| Endpoint type | Limits to consider |
 |---|---|
-| Tạo/cập nhật một object JSON | Body bytes, độ sâu JSON, số field, độ dài chuỗi |
-| Upload tài liệu | Tổng request bytes, file bytes, số part, kích thước từng part, thời gian upload |
-| Search/list | Page size, số filter, độ dài filter, độ sâu sort, thời gian query |
-| Bulk update/import | Batch item count, tổng bytes, số lỗi, transaction duration, concurrency |
-| Export/report | Số bản ghi, thời gian chạy, kích thước output, số job đang chạy, quota lưu trữ |
-| Endpoint tính toán nặng | CPU budget, timeout, concurrency, request complexity |
+| Create/update a JSON object | Body bytes, JSON depth, field count, string length |
+| Document upload | Total request bytes, file bytes, part count, per-part size, upload duration |
+| Search/list | Page size, filter count, filter length, sort depth, query duration |
+| Bulk update/import | Batch item count, total bytes, error count, transaction duration, concurrency |
+| Export/report | Record count, execution time, output size, concurrent jobs, storage quota |
+| Compute-heavy endpoint | CPU budget, timeout, concurrency, request complexity |
 
-Mỗi endpoint nên có một ngân sách tài nguyên (*resource budget*) phù hợp. Giới hạn cần được công bố trong tài liệu API, đặt ở server và có thể khác nhau theo plan, client hoặc tenant nếu chính sách nghiệp vụ cho phép. Không để client tự chọn giới hạn bằng một tham số không được kiểm tra.
+Each endpoint should have an appropriate *resource budget*. Limits should be published in API documentation, enforced server-side, and may vary by plan, client, or tenant if business policy permits. Never let the client choose limits via an unchecked parameter.
 
-## 3. Giới hạn request body
+## 3. Request body limits
 
-Request body là nguồn tiêu hao bộ nhớ và CPU trực tiếp. Server cần giới hạn số byte được nhận trước khi parse, sau đó giới hạn cấu trúc và độ phức tạp của dữ liệu đã parse.
+The request body is a direct source of memory and CPU consumption. The server must cap received bytes before parsing, then limit the structure and complexity of parsed data.
 
-### 3.1. Giới hạn tổng số byte
+### 3.1. Total byte limits
 
-Ví dụ endpoint tạo hồ sơ chỉ cần JSON nhỏ, có thể đặt giới hạn body 256 KB. Endpoint upload file có thể có giới hạn riêng, chẳng hạn 10 MB cho mỗi file và 12 MB cho toàn multipart request. Các con số này chỉ là ví dụ; cần đo theo dữ liệu hợp lệ và capacity của hệ thống.
+For example, a profile creation endpoint only needs a small JSON payload and may set a 256 KB body limit. A file upload endpoint may have separate limits, such as 10 MB per file and 12 MB for the entire multipart request. These numbers are only examples; determine values based on valid payloads and system capacity.
 
-Giới hạn phải được thực thi ở:
+Limits must be enforced at:
 
-1. **CDN/load balancer/API gateway/reverse proxy:** chặn request vượt kích thước trước khi chuyển vào application.
-2. **Web server/container:** giới hạn request và buffering theo khả năng của server.
-3. **Application/framework:** kiểm soát body thực tế trước hoặc trong quá trình đọc, đặc biệt với endpoint có xử lý streaming.
-4. **Business validation:** giới hạn số field, độ dài chuỗi, số phần tử và cấu trúc lồng nhau.
+1. **CDN/load balancer/API gateway/reverse proxy:** Block oversized requests before forwarding to the application.
+2. **Web server/container:** Limit requests and buffering according to server capacity.
+3. **Application/framework:** Control actual body size before or during reading, especially for streaming endpoints.
+4. **Business validation:** Limit field count, string length, element count, and nested structure.
 
-Không chỉ dựa vào `Content-Length`. Header này có thể vắng mặt, sai hoặc không phản ánh tổng dữ liệu được đọc trong mọi kiểu truyền. Với chunked transfer hoặc streaming, server/gateway phải đếm byte thực tế và dừng đọc khi vượt giới hạn. Không cấp phát một buffer theo giá trị `Content-Length` do client cung cấp trước khi xác minh giới hạn.
+Do not rely solely on `Content-Length`. This header may be missing, inaccurate, or not reflect total data read across all transfer modes. For chunked transfers or streaming, the server/gateway must count actual bytes read and stop reading once the limit is exceeded. Never pre-allocate a buffer sized by a client-provided `Content-Length` before verifying the limit.
 
-### 3.2. Giới hạn sau giải nén
+### 3.2. Post-decompression limits
 
-Nếu API chấp nhận `Content-Encoding: gzip` hoặc một coding khác, body nhỏ sau nén có thể giải nén thành dữ liệu rất lớn (*decompression bomb*). Cần giới hạn cả:
+If the API accepts `Content-Encoding: gzip` or another coding, a small compressed body can decompress into huge data (*decompression bomb*). Limit all of the following:
 
-- Số byte nhận trước giải nén.
-- Số byte sau giải nén.
-- Tỷ lệ nén tối đa nếu phù hợp.
-- Thời gian và CPU cho giải nén.
-- Số lớp/nhiều tầng nén được phép.
+- Bytes received before decompression.
+- Bytes after decompression.
+- Maximum compression ratio if appropriate.
+- Time and CPU spent decompressing.
+- Number of allowed nested compression layers.
 
-Chỉ hỗ trợ content coding thực sự cần thiết. Nếu endpoint không hỗ trợ coding, từ chối rõ ràng. Không giải nén nhiều lần hoặc không giới hạn chỉ vì một header được gửi đến.
+Only support content codings that are genuinely needed. If an endpoint does not support a coding, reject it explicitly. Do not decompress repeatedly or without limits simply because a header was sent.
 
-### 3.3. Giới hạn cấu trúc JSON/XML
+### 3.3. JSON/XML structure limits
 
-Giới hạn byte không ngăn được mọi payload độc hại. Một JSON nhỏ nhưng lồng rất sâu có thể làm parser hoặc validator tiêu tốn CPU/stack. Một object có hàng chục nghìn field, array lớn hoặc chuỗi cực dài cũng có thể gây áp lực bộ nhớ.
+Byte limits alone do not prevent all malicious payloads. A small, deeply nested JSON document can exhaust parser or validator CPU/stack. An object with tens of thousands of fields, large arrays, or extremely long strings can also cause memory pressure.
 
-Đặt giới hạn phù hợp cho:
+Set appropriate limits for:
 
-- Độ sâu lồng nhau tối đa.
-- Số phần tử trong array và số field trong object.
-- Độ dài từng chuỗi và tổng kích thước văn bản.
-- Số lượng lỗi validation được thu thập/trả về.
-- Số lượng phần tử tham chiếu cần tra cứu trong database.
+- Maximum nesting depth.
+- Number of array elements and object fields.
+- Individual string length and total document size.
+- Number of validation errors collected/returned.
+- Number of referenced items requiring database lookups.
 
-Nếu hỗ trợ XML, cấu hình parser an toàn và tắt DTD/external entity khi không cần thiết; giới hạn độ sâu, số node và kích thước tài liệu. Nếu hỗ trợ JSON polymorphic deserialization, tránh cấu hình kiểu class tùy ý do payload điều khiển.
+If XML is supported, configure the parser securely and disable DTDs/external entities when unnecessary; limit depth, node count, and document size. If JSON polymorphic deserialization is supported, avoid allowing arbitrary payload-controlled class types.
 
-### 3.4. Giới hạn upload multipart
+### 3.4. Multipart upload limits
 
-Multipart có thể chứa nhiều part, mỗi part có header và body riêng. Chỉ giới hạn tổng request size là chưa đủ nếu một request có hàng nghìn part nhỏ. Cần giới hạn tổng byte, kích thước mỗi file, số part, kích thước metadata, thời gian upload và dung lượng lưu trữ.
+Multipart requests can contain many parts, each with its own headers and body. Limiting total request size alone is insufficient if a single request has thousands of small parts. Limit total bytes, per-file size, part count, metadata size, upload duration, and storage capacity.
 
-Ví dụ cấu hình Spring Boot cho multipart:
+Example Spring Boot configuration for multipart:
 
 ```yaml
 spring:
@@ -102,19 +102,19 @@ spring:
       max-request-size: 12MB
 ```
 
-Các thuộc tính này áp dụng cho multipart trong Servlet stack; chúng không phải giới hạn chung cho mọi JSON request. Cần cấu hình thêm ở reverse proxy/container và kiểm tra đúng phiên bản Spring Boot đang sử dụng. Không để file tạm được lưu vô hạn; dọn file thất bại/hết hạn và giới hạn quota theo tenant.
+These properties apply to multipart in the Servlet stack; they are not general limits for all JSON requests. Configure additional limits at the reverse proxy/container and verify against the exact Spring Boot version in use. Do not leave temporary files stored indefinitely; clean up failed/expired files and enforce per-tenant quotas.
 
-### 3.5. Streaming thay vì đọc toàn bộ vào memory
+### 3.5. Streaming instead of buffering entirely in memory
 
-Với file lớn hoặc dữ liệu tuần tự, streaming có thể giảm bộ nhớ đỉnh bằng cách xử lý từng chunk. Tuy nhiên, streaming không thay thế giới hạn tổng bytes, thời gian, tốc độ tối thiểu, số kết nối và dung lượng đích. Nếu consumer chậm, cần backpressure để producer không tạo queue vô hạn.
+For large files or sequential data, streaming reduces peak memory by processing chunks incrementally. However, streaming does not replace limits on total bytes, duration, minimum transfer rate, connection count, and destination capacity. If the consumer is slow, apply backpressure so the producer does not build an unbounded queue.
 
-Không dùng `readAllBytes()` hoặc deserialize toàn bộ file lớn vào memory nếu nghiệp vụ có thể xử lý theo luồng. Đặt giới hạn và kiểm tra trước khi ghi file cuối cùng; dùng file tạm an toàn và chỉ publish khi upload hoàn tất, kiểm tra thành công.
+Avoid calling `readAllBytes()` or deserializing an entire large file into memory when the workflow can stream. Set limits and verify before writing the final file; use secure temporary files and only publish once upload and validation succeed.
 
-### 3.6. Mã trạng thái khi body vượt giới hạn
+### 3.6. Status codes when the body exceeds limits
 
-`413 Content Too Large` (trước đây thường được gọi là Payload Too Large) là phản hồi phù hợp khi request content vượt giới hạn được server cho phép. Lỗi nên có định dạng thống nhất, không trả stack trace hoặc cấu hình nội bộ.
+`413 Content Too Large` (formerly known as Payload Too Large) is the appropriate response when request content exceeds the server-allowed limit. Errors should follow a consistent format and never expose stack traces or internal configuration.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -124,33 +124,33 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/request-too-large",
   "title": "Content Too Large",
   "status": 413,
-  "detail": "Request body vượt giới hạn 256 KB của endpoint này."
+  "detail": "Request body exceeds the 256 KB limit for this endpoint."
 }
 ```
 
-Nếu body có kích thước hợp lệ nhưng JSON sai cú pháp, thường trả `400 Bad Request`. Nếu media type không được hỗ trợ, trả `415 Unsupported Media Type`. Không dùng cùng một mã lỗi cho mọi nguyên nhân nếu client cần biết cách sửa request.
+If the body size is valid but JSON syntax is malformed, typically return `400 Bad Request`. If the media type is unsupported, return `415 Unsupported Media Type`. Do not use the same error code for every cause when clients need to know how to fix their requests.
 
-## 4. Giới hạn page size và pagination
+## 4. Page size and pagination limits
 
-Pagination giúp client lấy dữ liệu theo từng phần, nhưng API vẫn phải giới hạn kích thước mỗi trang. Nếu cho phép page size tùy ý, client có thể yêu cầu quá nhiều bản ghi trong một lần gọi.
+Pagination allows clients to fetch data in chunks, yet the API must still cap the size of each page. If arbitrary page sizes are allowed, clients can request too many records in a single call.
 
-### 4.1. Đặt default và maximum page size
+### 4.1. Setting default and maximum page sizes
 
-Ví dụ endpoint có default page size 20 và maximum 100:
+For example, an endpoint with a default page size of 20 and maximum of 100:
 
 ```http
 GET /api/orders?page=0&size=20 HTTP/1.1
 Authorization: Bearer <access-token>
 ```
 
-Nếu client gửi `size=100000`, server cần từ chối hoặc clamp về 100 theo hợp đồng API. Cần chọn một hành vi rõ ràng:
+If a client sends `size=100000`, the server must reject it or clamp it to 100 per the API contract. Choose an explicit behavior:
 
-- **Clamp:** giới hạn giá trị về mức tối đa và trả page size thực tế trong response metadata.
-- **Reject:** trả `400 Bad Request` khi size vượt maximum, giúp client biết phải sửa request.
+- **Clamp:** Cap the value to the maximum and return the actual page size used in response metadata.
+- **Reject:** Return `400 Bad Request` when `size` exceeds the maximum, letting the client know it must adjust the request.
 
-Không nên im lặng xử lý một page size khác xa giá trị client yêu cầu mà không thể hiện trong response.
+Never silently process a page size vastly different from what the client requested without reflecting it in the response.
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -162,24 +162,24 @@ Ví dụ response:
 }
 ```
 
-Metadata cần phản ánh page size thực tế được áp dụng, không phải giá trị ban đầu chưa kiểm tra.
+Metadata must reflect the actual applied page size, not the unvalidated input value.
 
-### 4.2. Kiểm tra page, size và số học tràn
+### 4.2. Validating page, size, and integer overflow
 
-Không chỉ kiểm tra `size`. Cần kiểm tra:
+Do not validate only `size`. Also check:
 
-- Page index không âm.
-- Page size dương và không vượt maximum.
-- Tính toán offset không bị integer overflow.
-- Sort field nằm trong allowlist; không ghép trực tiếp chuỗi sort do client gửi vào SQL.
-- Filter có số lượng và độ dài giới hạn.
-- Tổng số trang hoặc `COUNT(*)` không tạo query quá tốn kém nếu dataset lớn.
+- Page index is non-negative.
+- Page size is positive and does not exceed the maximum.
+- Offset calculation cannot suffer integer overflow.
+- Sort fields are in an allowlist; never concatenate client-supplied sort strings directly into SQL.
+- Filters have bounded count and length.
+- Total page count or `COUNT(*)` does not trigger overly expensive queries on large datasets.
 
-Ví dụ `page=2147483647` và `size=100` có thể gây tràn khi tính `page * size` nếu dùng kiểu integer. Dùng kiểu số phù hợp, kiểm tra trước phép nhân và từ chối giá trị không hợp lệ.
+For example, `page=2147483647` and `size=100` can overflow when computing `page * size` with standard integers. Use appropriate numeric types, check before multiplying, and reject invalid values.
 
-### 4.3. Offset pagination và deep pagination
+### 4.3. Offset pagination and deep pagination
 
-Offset pagination đơn giản:
+Simple offset pagination:
 
 ```sql
 SELECT id, created_at, status
@@ -189,9 +189,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT :page_size OFFSET :offset;
 ```
 
-Khi offset rất lớn, database có thể phải duyệt hoặc bỏ qua nhiều dòng trước khi trả kết quả. Điều này tốn CPU/I/O và có thể làm chậm cả hệ thống. Cần giới hạn maximum page/offset, tạo index theo filter và sort thường dùng, và kiểm soát query plan.
+When the offset is very large, the database may have to scan or skip many rows before returning results. This consumes CPU/I/O and can slow down the entire system. Cap maximum page/offset, create indexes matching common filters and sorts, and inspect query plans.
 
-Với dữ liệu lớn hoặc cần phân trang ổn định, cân nhắc cursor/keyset pagination:
+For large datasets or when stable pagination is needed, consider cursor/keyset pagination:
 
 ```sql
 SELECT id, created_at, status
@@ -202,13 +202,13 @@ ORDER BY created_at DESC, id DESC
 LIMIT :page_size;
 ```
 
-Cursor cần dựa trên thứ tự ổn định, có tie-breaker duy nhất và được kiểm tra ở server. Nếu cursor được ký hoặc mã hóa để chống sửa đổi, vẫn phải xác minh tenant, filter và quyền; cursor không phải credential cấp quyền truy cập. Cần quyết định cursor có hết hạn không và xử lý khi dữ liệu thay đổi giữa các trang.
+Cursors must rely on a stable sort order with a unique tie-breaker and be validated server-side. Even if a cursor is signed or encrypted against tampering, still verify tenant, filters, and permissions; a cursor is not an access-granting credential. Decide whether cursors expire and how to handle data changes between pages.
 
-### 4.4. Tránh lộ dữ liệu qua total count và sort/filter
+### 4.4. Avoiding data leakage via total count and sort/filter
 
-`totalElements` có thể tiết lộ quy mô dữ liệu tenant khác nếu query count thiếu tenant filter. Một số filter hoặc sort field có thể tạo query cực tốn kém. Chỉ cho phép field được index/hỗ trợ, giới hạn số điều kiện, độ sâu filter và khoảng thời gian tìm kiếm. Với tập dữ liệu lớn, cân nhắc không trả tổng số bản ghi chính xác hoặc dùng count có cache/ước lượng nếu nghiệp vụ cho phép.
+`totalElements` can reveal data volume of another tenant if the count query lacks a tenant filter. Certain filters or sort fields can produce extremely expensive queries. Allow only indexed/supported fields, cap condition count, filter depth, and search date ranges. For large datasets, consider omitting exact total record counts or using cached/estimated counts if business requirements allow.
 
-### 4.5. Ví dụ clamp page size trong Java
+### 4.5. Example of clamping page size in Java
 
 ```java
 public record PageRequestSpec(int page, int size) {
@@ -227,13 +227,13 @@ public record PageRequestSpec(int page, int size) {
 }
 ```
 
-Ví dụ này clamp size về 100. Trong ứng dụng thực tế, có thể chọn reject thay vì clamp và cần kiểm tra offset bằng phép toán an toàn trước khi tạo `PageRequest` hoặc query. Tenant filter và authorization object vẫn phải được áp dụng trong query.
+This example clamps `size` to 100. In a real application, you may choose to reject instead of clamp, and you must verify offset calculations with safe arithmetic before constructing a `PageRequest` or running a query. Tenant filters and object authorization must still be enforced in the query.
 
-## 5. Giới hạn batch size
+## 5. Batch size limits
 
-Batch API cho phép gửi nhiều thao tác trong một request để giảm round trip. Tuy nhiên, batch quá lớn làm tăng bộ nhớ, thời gian xử lý, lock, transaction log và phạm vi ảnh hưởng khi lỗi.
+Batch APIs allow sending multiple operations in one request to reduce round trips. However, oversized batches increase memory consumption, processing time, locks, transaction logs, and blast radius on failure.
 
-Ví dụ:
+Example:
 
 ```http
 POST /api/orders/batch-update HTTP/1.1
@@ -248,32 +248,32 @@ Content-Type: application/json
 }
 ```
 
-Nếu API không giới hạn số item, một request có thể chứa hàng chục nghìn thao tác. Server phải đặt maximum item count, tổng byte, kích thước từng item và chi phí tối đa.
+If the API does not limit item count, a single request can contain tens of thousands of operations. The server must enforce maximum item count, total bytes, per-item size, and maximum cost.
 
-### 5.1. Các giới hạn cần có cho batch
+### 5.1. Essential limits for batches
 
-- Số item tối đa trong một batch.
-- Tổng request bytes và kích thước mỗi item.
-- Số lượng field và độ dài chuỗi trong từng item.
-- Số lượng thao tác database hoặc dịch vụ bên ngoài được gọi.
-- Thời gian xử lý tối đa và số batch đang chạy đồng thời.
-- Số lượng lỗi chi tiết được trả về để tránh response quá lớn.
-- Số batch theo user/client/tenant trong một khoảng thời gian.
+- Maximum number of items in a batch.
+- Total request bytes and per-item size.
+- Number of fields and string lengths within each item.
+- Number of database operations or external service calls triggered.
+- Maximum processing time and number of concurrent batches.
+- Number of detailed errors returned to avoid oversized responses.
+- Number of batches per user/client/tenant over a time period.
 
-Maximum batch size nên dựa trên đo tải và đặc tính thao tác. Batch cập nhật một field có chi phí khác batch tạo giao dịch hoặc gọi nhiều dịch vụ bên ngoài. Có thể dùng giới hạn riêng theo loại endpoint và plan, nhưng server phải quyết định và kiểm tra.
+Maximum batch size should be based on load measurements and operation characteristics. A batch updating a single field has a different cost than a batch creating transactions or calling multiple external services. Different limits can apply per endpoint type and plan, but the server must decide and enforce them.
 
-### 5.2. Validation từng item và tổng thể
+### 5.2. Per-item and overall validation
 
-Không chỉ validate array không rỗng. Cần kiểm tra:
+Do not validate only that the array is non-empty. Also check:
 
-- `items` không vượt maximum và không chứa null.
-- Mỗi item đúng schema, có ID hợp lệ và chỉ có field được phép thay đổi.
-- Không có ID trùng nếu nghiệp vụ không cho phép.
-- Mỗi object thuộc tenant và phạm vi principal được phép truy cập.
-- Tổng số thao tác và dependency nằm trong budget.
-- Các item có tương thích với trạng thái nghiệp vụ hiện tại không.
+- `items` does not exceed the maximum and contains no nulls.
+- Each item matches the schema, has a valid ID, and contains only modifiable fields.
+- No duplicate IDs if disallowed by business rules.
+- Every object belongs to the tenant and scope the principal is permitted to access.
+- Total operations and dependency calls stay within budget.
+- Items are compatible with current business state.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public record BatchUpdateRequest(
@@ -288,73 +288,73 @@ public record OrderUpdateItem(
 }
 ```
 
-`@Size(max = 100)` giới hạn số item sau khi body được parse. Nó không thay thế giới hạn request bytes ở gateway/server vì application đã phải nhận và parse body để chạy Bean Validation. Cần áp dụng cả hai lớp.
+`@Size(max = 100)` limits item count after the body is parsed. It does not replace request byte limits at the gateway/server because the application has already received and parsed the body to run Bean Validation. Both layers must be enforced.
 
-### 5.3. Atomic batch hay partial success?
+### 5.3. Atomic batch or partial success?
 
-API phải công bố rõ semantics khi một item lỗi:
+The API must clearly document semantics when an item fails:
 
-- **Atomic:** tất cả thao tác thành công hoặc rollback toàn bộ. Phù hợp khi các thay đổi phải nhất quán cùng nhau, nhưng batch lớn có thể giữ transaction/lock lâu.
-- **Partial success:** xử lý từng item độc lập và trả kết quả thành công/thất bại theo item. Phù hợp với import hoặc cập nhật độc lập, nhưng client cần xử lý retry và kết quả không đồng nhất.
-- **Asynchronous job:** nhận yêu cầu, kiểm tra sơ bộ, tạo job rồi xử lý nền. Phù hợp tác vụ dài hoặc lớn; cần trạng thái job, quota, cancellation, retry và thời hạn lưu kết quả.
+- **Atomic:** All operations succeed or the entire batch rolls back. Suitable when changes must stay consistent together, though large batches can hold transactions/locks for a long time.
+- **Partial success:** Processes each item independently and returns per-item success/failure results. Suitable for imports or independent updates, though clients must handle retries and non-uniform outcomes.
+- **Asynchronous job:** Accepts the request, performs preliminary validation, creates a job, and processes it in the background. Suitable for long or large tasks; requires job status, quotas, cancellation, retries, and result retention limits.
 
-Không giữ một transaction database dài cho hàng chục nghìn item nếu không thực sự cần atomicity. Có thể chia thành chunk nhỏ, commit theo chunk và lưu tiến độ. Nếu nghiệp vụ yêu cầu atomic, cần giới hạn batch đủ nhỏ để transaction có thể hoàn tất trong budget.
+Do not hold a single long database transaction for tens of thousands of items unless atomicity is truly required. You can split into small chunks, commit per chunk, and track progress. If business rules require atomicity, cap batch size small enough for the transaction to finish within budget.
 
-### 5.4. Idempotency và retry
+### 5.4. Idempotency and retries
 
-Client có thể retry khi timeout dù server đã xử lý một phần hoặc toàn bộ batch. Với thao tác tạo giao dịch hoặc side effect, cần idempotency key hoặc định danh thao tác duy nhất. Server lưu kết quả xử lý theo principal/client, endpoint và idempotency key trong thời hạn phù hợp; request lặp lại phải trả kết quả tương ứng thay vì tạo side effect lần nữa.
+Clients may retry upon timeout even when the server has processed part or all of the batch. For operations creating transactions or side effects, require an idempotency key or unique operation identifier. The server stores processing results keyed by principal/client, endpoint, and idempotency key for an appropriate retention period; repeated requests must return the corresponding result instead of re-executing side effects.
 
-Đối với partial success, mỗi item có thể cần item ID hoặc idempotency key riêng. Không retry mù toàn bộ batch nếu một phần đã thành công. Response phải chỉ rõ item nào đã xử lý và item nào có thể retry an toàn.
+For partial success, each item may need its own item ID or idempotency key. Do not blindly retry an entire batch if some items already succeeded. The response must clearly indicate which items succeeded and which can be safely retried.
 
-### 5.5. Kiểm soát concurrency và backpressure
+### 5.5. Controlling concurrency and backpressure
 
-Batch nhỏ nhưng hàng nghìn batch chạy đồng thời vẫn có thể làm cạn tài nguyên. Giới hạn số job đồng thời theo tenant/client, độ dài hàng đợi, worker count và số database connection. Dùng backpressure hoặc từ chối sớm khi hệ thống quá tải; không đưa request vào queue vô hạn.
+Small batches running thousands of times concurrently can still exhaust resources. Limit concurrent jobs per tenant/client, queue depth, worker count, and database connections. Use backpressure or reject early when overloaded; never push requests into an unbounded queue.
 
-Với job nền, giới hạn số job đang chờ và tổng dung lượng input. Đặt timeout, retry có backoff và giới hạn số lần retry. Dead-letter queue cần có quota và quy trình dọn dữ liệu; retry liên tục một payload lỗi có thể tạo vòng lặp tiêu hao tài nguyên.
+For background jobs, limit pending job count and total input size. Set timeouts, retries with backoff, and maximum retry counts. Dead-letter queues need quotas and cleanup processes; endlessly retrying a failing payload creates a resource-consuming loop.
 
-## 6. Kết hợp giới hạn kích thước, số lượng và thời gian
+## 6. Combining size, count, and time limits
 
-Một giới hạn riêng lẻ không đủ. Ví dụ body 1 MB có thể chứa một array gồm hàng nghìn phần tử nhỏ; batch 100 item có thể khiến mỗi item gọi một API bên ngoài chậm; page size 100 có thể chạy query không có index và timeout.
+A single isolated limit is insufficient. For example, a 1 MB body can contain an array of thousands of small elements; a 100-item batch can cause each item to call a slow external API; a page size of 100 can execute an unindexed query and time out.
 
-Nên đặt nhiều lớp:
+Enforce multiple layers:
 
-| Tầng | Kiểm soát | Mục tiêu |
+| Layer | Controls | Goal |
 |---|---|---|
-| Gateway/proxy | Request bytes, header bytes, connection, timeout, rate limit | Chặn request lớn hoặc chậm trước application |
-| HTTP server | Read timeout, max connections, request limits | Bảo vệ socket, thread và buffer |
-| Parser/validation | Depth, field count, array count, string length | Giới hạn chi phí parse và object graph |
-| API contract | Page size, batch size, file size, filter count | Giới hạn công việc mỗi request |
-| Service | Business budget, dependency calls, concurrency | Ngăn thao tác nghiệp vụ quá tốn kém |
-| Database | Query timeout, index, connection pool, row limit | Bảo vệ database và lock |
-| Background worker | Queue capacity, job concurrency, retry budget | Tránh backlog và retry storm |
-| Tenant/client policy | Quota, rate limit, storage budget | Ngăn một chủ thể chiếm tài nguyên chung |
+| Gateway/proxy | Request bytes, header bytes, connections, timeouts, rate limits | Block large or slow requests before the application |
+| HTTP server | Read timeout, max connections, request limits | Protect sockets, threads, and buffers |
+| Parser/validation | Depth, field count, array count, string length | Limit parsing cost and object graph size |
+| API contract | Page size, batch size, file size, filter count | Cap work per request |
+| Service | Business budget, dependency calls, concurrency | Prevent overly expensive business operations |
+| Database | Query timeout, indexes, connection pool, row limits | Protect database and locks |
+| Background worker | Queue capacity, job concurrency, retry budget | Prevent backlogs and retry storms |
+| Tenant/client policy | Quotas, rate limits, storage budgets | Prevent one actor from monopolizing shared resources |
 
-### 6.1. Timeout và deadline
+### 6.1. Timeouts and deadlines
 
-Đặt timeout riêng cho đọc request, query database, gọi dịch vụ bên ngoài và toàn bộ request. Timeout của từng tầng cần phối hợp để request không bị giữ vô hạn. Dùng deadline tổng để các bước con không tiếp tục chạy sau khi request đã hết thời gian. Hủy công việc khi client disconnect nếu có thể và an toàn.
+Set separate timeouts for reading requests, database queries, external service calls, and the entire request. Timeouts across layers must be coordinated so requests are not held indefinitely. Propagate an overall deadline so downstream steps stop executing once the request has expired. Cancel work when the client disconnects whenever feasible and safe.
 
-### 6.2. Rate limit, quota và concurrency limit
+### 6.2. Rate limits, quotas, and concurrency limits
 
-- **Rate limit:** số request trong một cửa sổ thời gian.
-- **Quota:** tổng mức sử dụng trong ngày/tháng hoặc theo gói dịch vụ.
-- **Concurrency limit:** số request/job đang chạy đồng thời.
-- **Resource budget:** tổng bytes, rows, CPU time, dependency calls hoặc chi phí được phép.
+- **Rate limit:** Number of requests within a time window.
+- **Quota:** Total usage per day/month or service tier.
+- **Concurrency limit:** Number of requests/jobs running simultaneously.
+- **Resource budget:** Total allowed bytes, rows, CPU time, dependency calls, or cost.
 
-Áp dụng theo principal, API client, tenant và IP tùy loại endpoint. Không chỉ giới hạn theo IP vì nhiều người có thể dùng chung NAT; cũng không chỉ giới hạn theo user nếu một key/service account có thể chạy nhiều user. Cần có global protection để bảo vệ hệ thống khi nhiều client cùng tăng tải.
+Apply by principal, API client, tenant, and IP depending on the endpoint. Do not limit by IP alone because multiple users may share NAT; nor by user alone if a key/service account can act across many users. Global protection is needed to safeguard the system when many clients spike together.
 
-### 6.3. Giới hạn công bằng giữa tenant
+### 6.3. Fair limits across tenants
 
-Trong multi-tenant, một tenant có thể gửi lượng lớn request hợp lệ và chiếm database connection hoặc worker. Dùng quota/concurrency riêng theo tenant, giới hạn job export và storage, cùng global capacity limit. Khi tenant chạm quota, phản hồi rõ ràng và cho biết thời điểm có thể thử lại nếu xác định được.
+In multi-tenant systems, a single tenant can send a high volume of valid requests and exhaust database connections or workers. Use per-tenant quotas/concurrency limits, caps on export jobs and storage, and global capacity limits. When a tenant hits a quota, return a clear response indicating when to retry if determinable.
 
-Không để tenant ID do client tự gửi quyết định quota bucket. Bucket phải gắn với tenant context đã xác minh; nếu không, người gọi có thể thay ID để né giới hạn hoặc làm cạn quota của tenant khác.
+Never let a client-supplied tenant ID determine the quota bucket. Buckets must bind to the verified tenant context; otherwise, callers can alter the ID to evade limits or exhaust another tenant's quota.
 
-## 7. Triển khai với Spring Boot/Spring MVC
+## 7. Implementation with Spring Boot/Spring MVC
 
-Spring cung cấp một số lớp kiểm soát, nhưng không có một thuộc tính duy nhất áp dụng cho mọi loại request body. Cần kết hợp cấu hình proxy/container, multipart, validation và logic endpoint.
+Spring provides several control layers, though no single property covers all request body types. Combine proxy/container configuration, multipart settings, validation, and endpoint logic.
 
 ### 7.1. Multipart configuration
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -364,11 +364,11 @@ spring:
       max-request-size: 12MB
 ```
 
-Đây là giới hạn cho multipart file và tổng multipart request trong Servlet stack. Với JSON body, cần cấu hình giới hạn tại gateway/web server hoặc bộ đọc request có khả năng đếm bytes; không giả định hai thuộc tính multipart trên giới hạn mọi body.
+These limit multipart files and total multipart requests in the Servlet stack. For JSON bodies, configure limits at the gateway/web server or use a byte-counting request reader; do not assume these two multipart properties restrict all body types.
 
-### 7.2. Giới hạn page size
+### 7.2. Limiting page size
 
-Nếu dùng Spring Data `Pageable`, có thể cấu hình resolver để đặt maximum page size. Ví dụ khung cấu hình MVC:
+When using Spring Data `Pageable`, you can configure a resolver to cap maximum page size. Example MVC configuration skeleton:
 
 ```java
 @Configuration
@@ -386,9 +386,9 @@ class WebConfiguration implements WebMvcConfigurer {
 }
 ```
 
-Đây là ví dụ cấu hình resolver; cần kiểm tra cách ứng dụng đăng ký resolver mặc định và tránh đăng ký trùng hoặc vô tình bỏ qua các resolver khác. Dù framework đã giới hạn page size, service/repository vẫn phải áp tenant scope, allowlist sort/filter và kiểm soát deep offset.
+This is a resolver configuration example; verify how your application registers default resolvers to avoid duplicate registration or inadvertently overriding other resolvers. Even when the framework caps page size, services/repositories must still enforce tenant scope, sort/filter allowlists, and deep offset controls.
 
-### 7.3. Giới hạn batch bằng validation
+### 7.3. Limiting batches with validation
 
 ```java
 public record BatchCancelRequest(
@@ -398,7 +398,7 @@ public record BatchCancelRequest(
 }
 ```
 
-Controller có thể nhận DTO đã validate:
+The controller can accept the validated DTO:
 
 ```java
 @PostMapping("/api/orders/batch-cancel")
@@ -412,30 +412,30 @@ ResponseEntity<BatchResult> cancelBatch(
 }
 ```
 
-Service vẫn phải kiểm tra tenant/object authorization, trạng thái đơn và giới hạn nghiệp vụ. Annotation validation không thực thi rate limit, body byte limit, timeout hoặc concurrency limit.
+The service must still verify tenant/object authorization, order state, and business limits. Validation annotations do not enforce rate limits, body byte limits, timeouts, or concurrency limits.
 
-### 7.4. Không dùng async để né giới hạn
+### 7.4. Do not use async to evade limits
 
-Chuyển công việc sang `@Async` hoặc queue không làm biến mất chi phí. Cần giới hạn executor queue capacity, worker threads, job concurrency, thời hạn job và số lần retry. Dùng hàng đợi không giới hạn chỉ chuyển sự cố từ HTTP request sang backlog nền.
+Offloading work to `@Async` or a queue does not make the cost disappear. Cap executor queue capacity, worker threads, job concurrency, job deadlines, and retry counts. Using an unbounded queue merely shifts the failure from the HTTP request to a background backlog.
 
-## 8. Mã trạng thái và phản hồi lỗi
+## 8. Status codes and error responses
 
-Chọn status code theo nguyên nhân:
+Choose status codes based on the cause:
 
-| Status | Khi nào dùng |
+| Status | When to use |
 |---|---|
-| `400 Bad Request` | Page/size/batch parameter sai định dạng hoặc vi phạm quy tắc API khi chính sách chọn reject |
-| `413 Content Too Large` | Request body/file vượt giới hạn bytes |
-| `414 URI Too Long` | URI vượt giới hạn server/proxy |
-| `415 Unsupported Media Type` | Media type hoặc content coding không được hỗ trợ |
-| `422 Unprocessable Content` | Payload parse được nhưng không hợp lệ theo schema/nghiệp vụ |
-| `429 Too Many Requests` | Vượt rate limit hoặc quota theo chính sách; có thể kèm `Retry-After` |
-| `503 Service Unavailable` | Hệ thống tạm thời quá tải hoặc không thể nhận thêm công việc; có thể kèm `Retry-After` |
-| `504 Gateway Timeout` | Gateway không nhận được phản hồi kịp thời từ upstream |
+| `400 Bad Request` | Malformed page/size/batch parameters or API rule violations when policy chooses rejection |
+| `413 Content Too Large` | Request body/file exceeds byte limit |
+| `414 URI Too Long` | URI exceeds server/proxy limit |
+| `415 Unsupported Media Type` | Unsupported media type or content coding |
+| `422 Unprocessable Content` | Payload is parseable but invalid per schema/business rules |
+| `429 Too Many Requests` | Rate limit or policy quota exceeded; may include `Retry-After` |
+| `503 Service Unavailable` | System temporarily overloaded or unable to accept work; may include `Retry-After` |
+| `504 Gateway Timeout` | Gateway did not receive a timely upstream response |
 
-Không dùng `413` cho page size hoặc batch item count nếu body bytes không vượt giới hạn; những trường hợp này thường là lỗi tham số/hợp đồng và có thể trả `400` hoặc `422` theo quy ước API. Nếu rate limit bị vượt, `429` phù hợp hơn `503`; nếu hệ thống quá tải toàn cục và tạm thời không thể phục vụ, có thể dùng `503`.
+Do not use `413` for page size or batch item count if body bytes are within limits; these are typically parameter/contract errors and should return `400` or `422` per API conventions. When a rate limit is exceeded, `429` is more appropriate than `503`; when the system is globally overloaded and temporarily unable to serve, `503` may be used.
 
-Response lỗi nên có mã lỗi ổn định, giới hạn thông tin và gợi ý cách sửa:
+Error responses should have stable error codes, minimal disclosure, and actionable guidance:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -446,71 +446,71 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/rate-limit-exceeded",
   "title": "Too Many Requests",
   "status": 429,
-  "detail": "Đã vượt giới hạn batch đang xử lý đồng thời.",
+  "detail": "Concurrent batch processing limit exceeded.",
   "retryAfterSeconds": 30
 }
 ```
 
-Không trả stack trace, query SQL, giới hạn nội bộ nhạy cảm hoặc thông tin về tenant/client khác. Nếu có clamp page size, response metadata phải thể hiện page size thực tế.
+Never return stack traces, SQL queries, sensitive internal limits, or data about other tenants/clients. If page size is clamped, response metadata must reflect the actual applied page size.
 
-## 9. Giám sát và cảnh báo
+## 9. Monitoring and alerting
 
-Để biết giới hạn có phù hợp hay không, cần đo cả mức sử dụng và tác động lên hệ thống.
+To verify whether limits are appropriate, measure both usage and system impact.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Request body bytes: p50/p95/p99, số request bị từ chối, số request streaming lâu.
-- Page size, offset/cursor depth, số rows đọc/trả, thời gian query và count query.
-- Batch item count, tổng bytes, thời gian xử lý, tỷ lệ item lỗi và số lần retry.
-- CPU, heap/memory, GC pause, thread pool, queue depth và connection pool saturation.
-- Upload bytes, file tạm, storage quota và thời gian giữ file.
-- Rate limit/quota theo principal/client/tenant và số request bị `429`/`503`.
-- Dependency latency, timeout, query cancellation và lỗi serialization.
+- Request body bytes: p50/p95/p99, rejected request count, long-running streaming requests.
+- Page size, offset/cursor depth, rows read/returned, query duration, and count query duration.
+- Batch item count, total bytes, processing duration, item failure rate, and retry count.
+- CPU, heap/memory, GC pauses, thread pools, queue depth, and connection pool saturation.
+- Upload bytes, temporary files, storage quotas, and file retention times.
+- Rate limits/quotas by principal/client/tenant and count of `429`/`503` responses.
+- Dependency latency, timeouts, query cancellations, and serialization errors.
 
-Đặt cảnh báo khi request lớn hoặc page/batch size thường xuyên chạm maximum, query p95/p99 tăng, queue backlog tăng, database pool gần cạn hoặc một tenant chiếm tỷ lệ tài nguyên bất thường. Cần phân biệt giới hạn bị chạm thường xuyên do client hợp lệ với hành vi lạm dụng; có thể điều chỉnh contract hoặc quota sau khi đo dữ liệu thực tế.
+Alert when large requests or page/batch sizes frequently hit maximums, query p95/p99 rises, queue backlogs grow, database pools near exhaustion, or one tenant consumes an abnormal share of resources. Distinguish legitimate clients hitting limits from abusive behavior; contracts or quotas can be adjusted after measuring real-world data.
 
-Log cần ghi request ID, endpoint, principal/client/tenant ID đã xác minh, kích thước và số phần tử, kết quả limit, thời gian xử lý và mã lỗi. Không ghi toàn bộ body, token, cookie hoặc dữ liệu nhạy cảm chỉ để điều tra resource consumption.
+Logs should capture request ID, endpoint, verified principal/client/tenant ID, size and element counts, limit decision, processing time, and error code. Do not log full bodies, tokens, cookies, or sensitive data solely to investigate resource consumption.
 
-## 10. Kiểm thử giới hạn tài nguyên
+## 10. Testing resource limits
 
-Kiểm thử phải bao gồm cả trường hợp ngay dưới, đúng bằng và vượt giới hạn. Đồng thời kiểm tra hệ thống phục hồi sau khi từ chối request.
+Testing must cover cases just below, exactly at, and above the limit. Also verify that the system recovers properly after rejecting requests.
 
-| Nhóm | Trường hợp | Kết quả mong đợi |
+| Category | Test case | Expected result |
 |---|---|---|
-| Body bytes | Body nhỏ hơn, bằng và lớn hơn maximum | Request hợp lệ được xử lý; body vượt ngưỡng nhận `413` |
-| Không có Content-Length | Gửi chunked/streaming body vượt giới hạn | Server đếm bytes thực tế và dừng khi vượt ngưỡng |
-| Decompression | Body nén nhỏ nhưng giải nén vượt ngưỡng | Từ chối trước khi cạn memory/CPU |
-| JSON depth | Nested object vượt độ sâu cho phép | Parse/validation bị từ chối có kiểm soát |
-| Array/field count | Array hoặc số field quá lớn | Bị từ chối theo schema/resource limit |
-| Multipart | Quá nhiều part hoặc file vượt max-file-size | Bị từ chối và file tạm được dọn |
-| Page size | `size=0`, âm, bằng max và lớn hơn max | Hành vi clamp/reject đúng hợp đồng |
-| Page offset | Page index cực lớn gây overflow/deep pagination | Bị từ chối hoặc cursor flow vẫn có chi phí giới hạn |
-| Sort/filter | Field lạ, quá nhiều filter hoặc sort phức tạp | Chỉ allowlist được chấp nhận |
-| Batch count | 0, 1, max và max+1 item | Đúng validation và maximum |
-| Duplicate item | Một ID lặp nhiều lần trong batch | Xử lý theo semantics được công bố, không gây side effect ngoài ý muốn |
-| Partial failure | Một số item lỗi giữa batch | Kết quả từng item rõ ràng; retry an toàn |
-| Atomic failure | Một item lỗi trong atomic batch | Rollback toàn bộ nếu contract yêu cầu atomic |
-| Concurrency | Nhiều batch lớn chạy đồng thời | Concurrency/queue limit hoạt động, không backlog vô hạn |
-| Tenant fairness | Một tenant gửi tải cao liên tục | Quota tenant được áp dụng, tenant khác vẫn có tài nguyên |
-| Recovery | Sau khi request vượt giới hạn hoặc timeout | Connection, thread, temp file và transaction được giải phóng |
+| Body bytes | Body below, equal to, and above maximum | Valid requests succeed; oversized bodies receive `413` |
+| Missing Content-Length | Chunked/streaming body exceeding limit | Server counts actual bytes and stops when exceeded |
+| Decompression | Small compressed body expanding past limit | Rejected before exhausting memory/CPU |
+| JSON depth | Nested object exceeding allowed depth | Parse/validation rejected cleanly |
+| Array/field count | Oversized array or too many fields | Rejected per schema/resource limit |
+| Multipart | Too many parts or file exceeding max-file-size | Rejected and temporary files cleaned up |
+| Page size | `size=0`, negative, equal to max, and above max | Clamp/reject behavior matches contract |
+| Page offset | Huge page index causing overflow/deep pagination | Rejected or cursor flow maintains bounded cost |
+| Sort/filter | Unknown fields, too many filters, or complex sorts | Only allowlisted options accepted |
+| Batch count | 0, 1, max, and max+1 items | Validation and maximum enforced properly |
+| Duplicate items | Same ID repeated in batch | Handled per published semantics without unintended side effects |
+| Partial failure | Some items fail mid-batch | Clear per-item results; safe retry |
+| Atomic failure | One item fails in an atomic batch | Full rollback if contract requires atomicity |
+| Concurrency | Multiple large batches running simultaneously | Concurrency/queue limits enforced, no unbounded backlog |
+| Tenant fairness | One tenant sends sustained high load | Tenant quota enforced, other tenants retain resources |
+| Recovery | After limit-exceeding or timed-out requests | Connections, threads, temp files, and transactions released |
 
-Load test cần dùng dữ liệu và query gần với production, có cả tenant lớn và nhỏ, object graph phức tạp, batch lỗi và dependency chậm. Kiểm tra không chỉ throughput mà cả memory, GC, database pool, queue depth và thời gian phục hồi sau spike.
+Load tests should use production-like data and queries, including large and small tenants, complex object graphs, failing batches, and slow dependencies. Verify not only throughput but also memory, GC, database pools, queue depth, and recovery time after spikes.
 
-## 11. Checklist thiết kế trước khi phát hành
+## 11. Pre-release design checklist
 
-- [ ] Mỗi endpoint có body byte limit rõ ràng ở gateway/proxy và application phù hợp.
-- [ ] Body được đếm theo bytes thực tế; không chỉ tin `Content-Length`.
-- [ ] Có giới hạn sau giải nén, parser depth, field count, array count và string length.
-- [ ] Multipart giới hạn tổng request, từng file, số part, thời gian upload và storage quota.
-- [ ] File lớn được stream/backpressure phù hợp; file tạm được dọn.
-- [ ] Pagination có default/max page size, page index hợp lệ và xử lý offset overflow/deep pagination.
-- [ ] Sort/filter field nằm trong allowlist và query có index/timeout phù hợp.
-- [ ] Batch có maximum item count, bytes, validation từng item và semantics atomic/partial rõ ràng.
-- [ ] Batch/job có idempotency, retry budget, concurrency limit và queue capacity.
-- [ ] Quota/rate limit/concurrency được áp dụng theo principal, client, tenant và global capacity.
-- [ ] Có timeout/deadline cho request, query và dependency call.
-- [ ] `400`, `413`, `422`, `429`, `503` được dùng nhất quán và response không lộ nội bộ.
-- [ ] Có metric cho body/page/batch, query latency, memory, queue và database pool.
-- [ ] Có kiểm thử boundary, vượt giới hạn, concurrency, tenant fairness và recovery.
+- [ ] Each endpoint has clear body byte limits at both the gateway/proxy and application as appropriate.
+- [ ] Bodies are counted by actual bytes; do not trust `Content-Length` alone.
+- [ ] Limits exist for post-decompression size, parser depth, field count, array count, and string length.
+- [ ] Multipart caps total request size, per-file size, part count, upload duration, and storage quota.
+- [ ] Large files use streaming/backpressure appropriately; temporary files are cleaned up.
+- [ ] Pagination defines default/max page sizes, valid page indices, and handles offset overflow/deep pagination.
+- [ ] Sort/filter fields are allowlisted and queries have appropriate indexes/timeouts.
+- [ ] Batches enforce maximum item counts, bytes, per-item validation, and clear atomic/partial semantics.
+- [ ] Batches/jobs have idempotency, retry budgets, concurrency limits, and queue capacity.
+- [ ] Quotas/rate limits/concurrency apply per principal, client, tenant, and global capacity.
+- [ ] Timeouts/deadlines exist for requests, queries, and dependency calls.
+- [ ] `400`, `413`, `422`, `429`, and `503` are used consistently and responses do not leak internals.
+- [ ] Metrics track body/page/batch sizes, query latency, memory, queues, and database pools.
+- [ ] Tests cover boundaries, limit violations, concurrency, tenant fairness, and recovery.
 
-Giới hạn request body bảo vệ việc nhận và parse dữ liệu; page size giới hạn khối lượng truy vấn và response; batch size giới hạn số thao tác trong một lần xử lý. Kết hợp chúng với timeout, quota, concurrency control, backpressure và giám sát sẽ giúp API giữ được tính sẵn sàng ngay cả khi client gửi request lớn, chạy truy vấn tốn kém hoặc tạo tải đồng thời cao.
+Request body limits protect data ingestion and parsing; page sizes bound query and response volume; batch sizes cap operations per call. Combining them with timeouts, quotas, concurrency controls, backpressure, and monitoring helps APIs maintain availability even when clients send large payloads, run expensive queries, or generate high concurrent load.

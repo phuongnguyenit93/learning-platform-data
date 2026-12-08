@@ -1,34 +1,34 @@
-# Áp lực ngược khác gì giới hạn tốc độ và kiểm soát lưu lượng
+# How Backpressure Differs from Rate Limiting and Flow Control
 
-Khi một hệ thống reactive nhận dữ liệu nhanh hơn khả năng xử lý, hàng đợi có thể tăng mãi, độ trễ phình lên hoặc bộ nhớ cạn. Có nhiều cách xử lý tình huống này, nhưng **backpressure**, **rate limiting** và **flow control** giải quyết những khía cạnh khác nhau của vấn đề. Chọn nhầm cơ chế dễ tạo ra một pipeline vẫn quá tải, dù nhìn bề ngoài đã có giới hạn.
+When a reactive system receives data faster than it can process it, queues can grow indefinitely, latency can balloon, or memory can run out. There are multiple ways to handle this situation, yet **backpressure**, **rate limiting**, and **flow control** address different facets of the problem. Choosing the wrong mechanism easily leaves a pipeline overloaded even though it appears bounded on the surface.
 
-Bài học thuộc chương **Áp lực ngược** của module `REACTIVE_PROGRAMMING`. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, điều khiển scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Bài này tập trung phân biệt cơ chế điều tiết nhu cầu với chính sách giới hạn tốc độ và các cơ chế kiểm soát lưu lượng rộng hơn.
+This lesson belongs to the **Backpressure** chapter of the `REACTIVE_PROGRAMMING` module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and the Reactive Streams backpressure mechanism; learners practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. This lesson focuses on distinguishing demand-based throttling from rate-limiting policies and broader flow-control mechanisms.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích backpressure dựa trên nhu cầu của Subscriber và hợp đồng `request(n)`.
-- Phân biệt giới hạn số phần tử đang được yêu cầu với giới hạn số phần tử trong một đơn vị thời gian.
-- Nhận diện flow control ở cấp ứng dụng, giao thức và hệ thống.
-- Chọn cách xử lý khi nguồn có thể tạm dừng hoặc khi nguồn nóng không thể chờ.
-- Đọc đúng ý nghĩa của `limitRate`, `onBackpressureBuffer`, `delayElements` và giới hạn concurrency trong Reactor.
+- Explain backpressure based on Subscriber demand and the `request(n)` contract.
+- Distinguish limiting the number of currently requested elements from limiting the number of elements per unit of time.
+- Identify flow control at the application, protocol, and system levels.
+- Choose how to handle sources that can pause versus hot sources that cannot wait.
+- Correctly interpret `limitRate`, `onBackpressureBuffer`, `delayElements`, and concurrency limits in Reactor.
 
-## 1. Ba câu hỏi khác nhau
+## 1. Three different questions
 
-Hãy bắt đầu bằng ba câu hỏi mà mỗi cơ chế trả lời:
+Let us start with the three questions each mechanism answers:
 
-| Cơ chế | Câu hỏi chính | Đại lượng được điều tiết |
+| Mechanism | Core question | Regulated quantity |
 |---|---|---|
-| **Backpressure** | Consumer hiện có thể nhận thêm bao nhiêu phần tử? | Nhu cầu hoặc số phần tử được phép phát theo subscription. |
-| **Rate limiting** | Trong một khoảng thời gian, hệ thống được phép xử lý hoặc chấp nhận bao nhiêu yêu cầu? | Tốc độ theo thời gian, ví dụ 100 yêu cầu/giây. |
-| **Flow control** | Bên gửi cần điều chỉnh việc truyền như thế nào để phù hợp với năng lực hoặc dung lượng hiện có của bên nhận? | Tín dụng, cửa sổ, hàng đợi, mức độ bận hoặc dung lượng khả dụng. |
+| **Backpressure** | How many more elements can the consumer currently accept? | Demand or the number of elements permitted for emission on a subscription. |
+| **Rate limiting** | Within a time interval, how many requests is the system allowed to process or accept? | Time-based rate, such as 100 requests/second. |
+| **Flow control** | How must the sender adjust transmission to match the receiver's current capacity or buffer space? | Credits, windows, queues, busyness, or available capacity. |
 
-Flow control là khái niệm rộng. Backpressure là một kiểu điều khiển dựa trên phản hồi nhu cầu, thường được xem là cơ chế flow control ở cấp luồng dữ liệu. Rate limiting là chính sách giới hạn tốc độ; nó có thể tham gia một hệ thống flow control lớn hơn nhưng không tự động thay thế backpressure.
+Flow control is a broad concept. Backpressure is a form of demand-feedback control, often viewed as a data-stream-level flow-control mechanism. Rate limiting is a rate-capping policy; it can participate in a larger flow-control system, but it does not automatically replace backpressure.
 
-## 2. Backpressure: phát theo nhu cầu của consumer
+## 2. Backpressure: emitting according to consumer demand
 
-Trong Reactive Streams, `Subscriber` thông báo nhu cầu qua `Subscription.request(n)`. `n` là số phần tử mà Subscriber sẵn sàng nhận thêm từ subscription đó. Publisher phải tôn trọng nhu cầu đã tích lũy và không được phát `onNext` vượt quá số lượng được yêu cầu.
+In Reactive Streams, a `Subscriber` communicates demand via `Subscription.request(n)`. `n` is the number of additional elements the Subscriber is ready to receive on that subscription. The Publisher must honor the accumulated demand and must not emit `onNext` signals exceeding the requested count.
 
-Ví dụ, Subscriber yêu cầu từng lô:
+For example, a Subscriber requesting in batches:
 
 ```java
 final class BatchSubscriber<T> implements Subscriber<T> {
@@ -62,15 +62,15 @@ final class BatchSubscriber<T> implements Subscriber<T> {
     }
 
     private void process(T item) {
-        // Xử lý một phần tử.
+        // Process a single element.
     }
 
 }
 ```
 
-Ví dụ khởi tạo số phần tử còn lại trước khi gọi `request(20)`, rồi yêu cầu lô tiếp theo sau khi xử lý đủ 20 phần tử. Nhờ đó, ví dụ cũng xử lý được trường hợp Publisher phát tín hiệu đồng bộ ngay trong lời gọi `request`. Trong ứng dụng thực tế, cần bổ sung đồng bộ nếu trạng thái lô còn được truy cập từ thread khác. Subscriber không cần yêu cầu trước toàn bộ dữ liệu; nó có thể chỉ yêu cầu khi đã xử lý xong phần đang có.
+The example initializes the remaining element count before calling `request(20)`, then requests the next batch after processing all 20 elements. Doing so also handles the case where the Publisher emits signals synchronously inside the `request` call. In a real application, synchronization must be added if batch state is also accessed from another thread. A Subscriber does not need to request all data up front; it can request only after finishing what it currently holds.
 
-Một luồng demand cơ bản:
+A basic demand flow:
 
 ```text
 Subscriber                         Publisher
@@ -82,111 +82,111 @@ Subscriber                         Publisher
     |              ...                 |
     | <-------- onNext(20) ----------- |
     |                                  |
-    |       xử lý xong batch            |
+    |        batch processed           |
     | -------- request(20) ----------> |
     |                                  |
 ```
 
-Backpressure điều chỉnh lượng dữ liệu đang được phép chuyển qua subscription. Con số `20` không có nghĩa là 20 phần tử mỗi giây. Nếu consumer xử lý 20 phần tử trong 10 mili giây, nó có thể yêu cầu lô tiếp theo rất nhanh. Nếu mỗi phần tử mất một giây, nhịp yêu cầu sẽ chậm lại tương ứng.
+Backpressure regulates the amount of data currently permitted across a subscription. The number `20` does not mean 20 elements per second. If the consumer processes 20 elements in 10 milliseconds, it can request the next batch very quickly. If each element takes one second, the request cadence slows down accordingly.
 
-Đó là điểm cốt lõi: **backpressure phản ánh khả năng tiếp nhận hiện tại của consumer, không áp đặt một tốc độ cố định theo đồng hồ**.
+That is the key point: **backpressure reflects the consumer's current capacity to accept data, rather than imposing a fixed wall-clock rate**.
 
-### Khi nguồn có thể tôn trọng demand
+### When the source can honor demand
 
-Nếu Publisher kiểm soát được nguồn phát, nó có thể giảm hoặc tạm dừng việc lấy dữ liệu khi không còn demand. Chẳng hạn, một publisher đọc từ nguồn phân trang có thể chỉ truy vấn trang tiếp theo sau khi downstream yêu cầu thêm phần tử. Cách này giúp tránh tạo ra hàng đợi lớn ở giữa.
+If the Publisher controls its data source, it can slow down or pause fetching when no demand remains. For instance, a publisher reading from a paginated source can query the next page only after downstream requests more elements. This avoids building up large intermediate queues.
 
-Với một nguồn không thể tạm dừng, chẳng hạn cảm biến, callback từ thư viện bên ngoài hoặc một luồng sự kiện nóng, hệ thống phải quyết định điều gì xảy ra khi dữ liệu đến trong lúc downstream chưa sẵn sàng: lưu vào bộ đệm, bỏ phần tử, giữ giá trị mới nhất, hoặc báo lỗi khi vượt giới hạn. Các chính sách này xử lý sự chênh lệch giữa nguồn và consumer; chúng không làm cho nguồn nóng tự nhiên tuân theo demand.
+For a source that cannot pause—such as a sensor, a callback from an external library, or a hot event stream—the system must decide what happens when data arrives while downstream is not ready: buffer it, drop elements, keep the latest value, or signal an error when a limit is exceeded. These policies handle the mismatch between source and consumer; they do not make a hot source naturally obey demand.
 
-## 3. Rate limiting: giới hạn tốc độ theo thời gian
+## 3. Rate limiting: limiting speed over time
 
-Rate limiter đặt ra ngân sách theo thời gian. Ví dụ:
+A rate limiter enforces a budget over time. For example:
 
-- Một API key được gọi tối đa 100 lần trong mỗi giây.
-- Một dịch vụ gửi tối đa 5 email mỗi giây tới nhà cung cấp.
-- Một worker chỉ bắt đầu tối đa 30 tác vụ trong một phút.
+- An API key may be called at most 100 times per second.
+- A service sends at most 5 emails per second to a provider.
+- A worker starts at most 30 tasks per minute.
 
-Rate limiter thường cần một khái niệm thời gian và một chính sách khi ngân sách đã hết. Nó có thể từ chối, trì hoãn hoặc xếp hàng yêu cầu cho đến khi có ngân sách mới.
+A rate limiter typically needs a notion of time and a policy when the budget is exhausted. It can reject, delay, or queue requests until new budget becomes available.
 
-Một thuật toán phổ biến là **token bucket**. Bucket có dung lượng tối đa `B`; token được bổ sung với tốc độ `r` token mỗi giây. Mỗi yêu cầu tiêu thụ một hoặc nhiều token. Nếu bucket không đủ token, yêu cầu bị từ chối hoặc phải chờ theo chính sách của ứng dụng.
+A common algorithm is the **token bucket**. The bucket has a maximum capacity `B`; tokens are replenished at a rate of `r` tokens per second. Each request consumes one or more tokens. If the bucket lacks sufficient tokens, the request is rejected or waits according to the application's policy.
 
 ```text
-             bổ sung r token/giây
+             replenish r tokens/second
                       |
                       v
               +---------------+
-              |   TOKEN       |
-              |   BUCKET      |  dung lượng tối đa B
+              |    TOKEN      |
+              |    BUCKET     |  max capacity B
               +---------------+
                       |
-                yêu cầu token
+                request token
                       |
              +--------+--------+
              |                 |
-         đủ token          thiếu token
+       enough tokens     insufficient tokens
              |                 |
              v                 v
-         cho phép       từ chối hoặc chờ
+           allow         reject or wait
 ```
 
-Token bucket cho phép một lượng burst ngắn nếu bucket đã tích lũy token, trong khi vẫn giới hạn tốc độ trung bình theo tốc độ bổ sung. Một số thuật toán khác như fixed window, sliding window và leaky bucket có cách xử lý burst và ranh giới cửa sổ khác nhau.
+Token bucket allows short bursts if the bucket has accumulated tokens, while still capping the average rate at the replenishment rate. Other algorithms such as fixed window, sliding window, and leaky bucket handle bursts and window boundaries differently.
 
-Rate limiting không nhất thiết biết consumer đang có bao nhiêu demand. Ví dụ, API gateway có thể giới hạn một khách hàng ở 100 request/giây dù backend hiện đang rất rảnh. Ngược lại, một Subscriber có thể yêu cầu 100 phần tử trong một lần, rồi xử lý hết chúng trong vài mili giây; bản thân `request(100)` không giới hạn tốc độ theo giây.
+Rate limiting does not necessarily know how much demand the consumer has. For example, an API gateway may limit a client to 100 requests/second even when the backend is mostly idle. Conversely, a Subscriber can request 100 elements at once and finish them in a few milliseconds; `request(100)` itself imposes no per-second rate limit.
 
-## 4. Flow control: điều chỉnh truyền dữ liệu theo năng lực nhận
+## 4. Flow control: adjusting data transmission to receiver capacity
 
-Flow control mô tả cách bên gửi và bên nhận phối hợp để tránh bên nhận bị áp đảo. Cơ chế có thể nằm ở nhiều tầng:
+Flow control describes how a sender and receiver coordinate to avoid overwhelming the receiver. Mechanisms can exist at multiple layers:
 
-| Tầng | Ví dụ | Cách phối hợp |
+| Layer | Example | How coordination works |
 |---|---|---|
-| Reactive Streams | `Subscription.request(n)` | Subscriber cấp thêm nhu cầu cho Publisher. |
-| Message broker | Consumer prefetch hoặc credit | Broker chỉ gửi số message nằm trong giới hạn chưa xác nhận. |
-| Network transport | TCP receive window | Receiver quảng bá dung lượng nhận; sender điều chỉnh lượng dữ liệu đang truyền. |
-| HTTP/2 | Stream hoặc connection flow-control window | Sender tiêu thụ credit và chỉ tiếp tục khi nhận thêm window update. |
-| Ứng dụng | Semaphore hoặc giới hạn hàng đợi | Producer chỉ nhận thêm công việc khi còn slot hoặc capacity. |
+| Reactive Streams | `Subscription.request(n)` | Subscriber grants additional demand to the Publisher. |
+| Message broker | Consumer prefetch or credits | Broker only sends messages within the unacknowledged limit. |
+| Network transport | TCP receive window | Receiver advertises receive capacity; sender adjusts in-flight data. |
+| HTTP/2 | Stream or connection flow-control window | Sender consumes credits and continues only upon receiving window updates. |
+| Application | Semaphore or queue bound | Producer accepts more work only when slots or capacity remain. |
 
-Các cơ chế này có thể cùng tồn tại. Một ứng dụng dùng Reactive Streams vẫn chạy trên TCP; TCP flow control bảo vệ khả năng nhận dữ liệu của socket, trong khi backpressure của ứng dụng điều tiết việc phát các phần tử trong pipeline. TCP không biết một phần tử `Flux<Order>` đã được xử lý nghiệp vụ hay chưa. Tương tự, `request(n)` của Reactive Streams không trực tiếp điều khiển cửa sổ TCP.
+These mechanisms can coexist. An application using Reactive Streams still runs over TCP; TCP flow control protects socket receive buffers, while application backpressure regulates element emission in the pipeline. TCP does not know whether a `Flux<Order>` element has finished business processing. Likewise, Reactive Streams `request(n)` does not directly control the TCP window.
 
-Flow control thường dựa trên credit hoặc window. Ví dụ, consumer của một message broker có thể cho phép tối đa 50 message chưa xác nhận. Khi xác nhận một message, consumer giải phóng một credit để broker gửi message tiếp theo. Cơ chế này tương tự demand theo số lượng, nhưng giao thức và thời điểm giải phóng credit thuộc broker.
+Flow control is often based on credits or windows. For example, a message broker consumer might allow at most 50 unacknowledged messages. When acknowledging a message, the consumer releases one credit so the broker can send the next message. This resembles count-based demand, though the protocol and credit release timing belong to the broker.
 
-## 5. So sánh bằng một tình huống quá tải
+## 5. Comparing with an overload scenario
 
-Giả sử một nguồn tạo 1.000 sự kiện mỗi giây, còn consumer chỉ xử lý được 200 sự kiện mỗi giây.
+Suppose a source produces 1,000 events per second, while the consumer can process only 200 events per second.
 
-**Dùng backpressure:** nếu nguồn hỗ trợ tạm dừng hoặc đọc theo nhu cầu, consumer chỉ yêu cầu phần tử khi còn khả năng xử lý. Tốc độ phát thực tế sẽ giảm theo nhịp tiêu thụ. Nếu nguồn bắt buộc phát liên tục, cần thêm chính sách cho phần dữ liệu không thể chờ.
+**Using backpressure:** if the source supports pausing or reading on demand, the consumer requests elements only when it has processing capacity. The actual emission rate drops to match the consumption pace. If the source is forced to emit continuously, an additional policy is required for data that cannot wait.
 
-**Dùng rate limiting:** hệ thống giới hạn việc chấp nhận hoặc xử lý ở 200 sự kiện mỗi giây. 800 sự kiện còn lại mỗi giây cần được từ chối, trì hoãn, lưu ở một hàng đợi có giới hạn hoặc xử lý theo chính sách khác. Nếu cứ xếp hàng vô hạn, rate limiter chỉ chuyển điểm quá tải sang bộ nhớ.
+**Using rate limiting:** the system caps acceptance or processing at 200 events per second. The remaining 800 events per second must be rejected, delayed, stored in a bounded queue, or handled under another policy. If queued unboundedly, the rate limiter simply shifts the overload point into memory.
 
-**Dùng flow control:** producer và consumer trao đổi capacity, ví dụ consumer cấp 200 credit và cấp lại credit sau khi xử lý. Producer chỉ truyền dữ liệu khi còn credit. Cách triển khai cụ thể có thể dựa trên demand, cửa sổ hoặc giới hạn số message đang chờ xác nhận.
+**Using flow control:** producer and consumer exchange capacity—for instance, the consumer grants 200 credits and replenishes credits after processing. The producer transmits data only while credits remain. Concrete implementations may rely on demand, windows, or limits on unacknowledged messages.
 
-Ba cơ chế có thể kết hợp. Một dịch vụ có thể dùng flow control để giới hạn số tác vụ đang bay, backpressure để bảo vệ từng pipeline reactive, và rate limiter để tuân thủ quota của API bên ngoài.
+The three mechanisms can be combined. A service might use flow control to cap in-flight tasks, backpressure to protect each reactive pipeline, and a rate limiter to respect an external API quota.
 
-## 6. Nhìn đúng ý nghĩa các toán tử Reactor
+## 6. Interpreting Reactor operators accurately
 
-Các toán tử Reactor có tên gần nhau nhưng điều khiển những đại lượng khác nhau.
+Reactor operators have similar names yet control different quantities.
 
-### `limitRate`: chia nhỏ yêu cầu upstream
+### `limitRate`: splitting upstream requests
 
 ```java
 Flux<Order> orders = orderSource
     .limitRate(64);
 ```
 
-`limitRate(64)` điều tiết cách Reactor yêu cầu dữ liệu từ upstream bằng các lô có giới hạn. Nó hữu ích khi muốn tránh một yêu cầu upstream quá lớn và điều phối việc lấy phần tử theo demand downstream.
+`limitRate(64)` regulates how Reactor requests data from upstream in bounded batches. It is useful for avoiding a huge upstream request and pacing element fetching according to downstream demand.
 
-`limitRate` **không** có nghĩa là tối đa 64 phần tử mỗi giây. Nếu downstream xử lý nhanh và tiếp tục yêu cầu, các lô tiếp theo có thể được yêu cầu liên tục. Tham số này liên quan đến batching/prefetch của demand, không phải một quota theo thời gian.
+`limitRate` does **not** mean at most 64 elements per second. If downstream processes quickly and keeps requesting, subsequent batches can be requested continuously. This parameter relates to demand batching/prefetch, not a time-based quota.
 
-### `onBackpressureBuffer`: lưu phần tử khi downstream chưa nhận
+### `onBackpressureBuffer`: storing elements when downstream has not yet received them
 
 ```java
 Flux<Event> buffered = hotEvents
     .onBackpressureBuffer(500);
 ```
 
-Toán tử này dùng buffer có giới hạn để giữ các phần tử đến khi downstream có thể nhận. Khi vượt giới hạn, pipeline sẽ báo lỗi overflow theo chính sách của overload được chọn. Buffer hữu ích khi có thể hấp thụ một burst ngắn, nhưng nó không tăng năng lực xử lý của consumer.
+This operator uses a bounded buffer to hold incoming elements until downstream can receive them. When the limit is exceeded, the pipeline signals an overflow error according to the selected overload policy. A buffer is useful for absorbing short bursts, but it does not increase consumer processing capacity.
 
-Nếu nguồn tiếp tục nhanh hơn consumer trong thời gian dài, buffer sẽ đầy. Vì vậy, hãy chọn dung lượng dựa trên burst có thể chấp nhận, bộ nhớ sẵn có và cách hệ thống xử lý overflow. Buffer không giới hạn thường chỉ trì hoãn thời điểm hết bộ nhớ.
+If the source remains faster than the consumer for an extended period, the buffer will fill up. Therefore, size it based on acceptable bursts, available memory, and how the system handles overflow. Unbounded buffers usually only postpone out-of-memory failures.
 
-### `onBackpressureDrop` và `onBackpressureLatest`: chấp nhận mất dữ liệu có chủ đích
+### `onBackpressureDrop` and `onBackpressureLatest`: intentional data loss
 
 ```java
 Flux<Metric> sampledState = hotMetrics
@@ -196,74 +196,74 @@ Flux<AuditEvent> bestEffort = hotAuditEvents
     .onBackpressureDrop(event -> recordDropped(event));
 ```
 
-`onBackpressureDrop` bỏ các phần tử đến khi downstream chưa có demand; có thể cung cấp callback để ghi nhận phần tử bị bỏ. `onBackpressureLatest` giữ lại giá trị mới nhất trong lúc downstream chưa sẵn sàng, thay thế giá trị chờ cũ bằng giá trị mới.
+`onBackpressureDrop` discards elements arriving while downstream has no demand; a callback can be provided to record dropped elements. `onBackpressureLatest` retains the newest value while downstream is unready, replacing older pending values with newer ones.
 
-Hai chiến lược này chỉ phù hợp khi nghiệp vụ chấp nhận mất dữ liệu. Ví dụ, màn hình giám sát thường chỉ cần trạng thái mới nhất, trong khi sự kiện thanh toán hoặc audit thường cần được bảo toàn. Cần kiểm tra semantics của nguồn và toán tử trong pipeline cụ thể: các toán tử `onBackpressure...` xử lý tình trạng thiếu demand bằng buffer/drop/latest theo chính sách của chúng; chúng không khiến một nguồn nóng có thể tạm dừng phát.
+These two strategies are suitable only when business rules allow data loss. For example, a monitoring dashboard usually needs only the latest state, whereas payment or audit events generally must be preserved. Verify the semantics of the specific source and operators in the pipeline: `onBackpressure...` operators handle lack of demand via buffer/drop/latest per their policy; they do not make a hot source capable of pausing emission.
 
-### `delayElements`: tạo khoảng cách thời gian giữa các phần tử
+### `delayElements`: spacing elements out in time
 
 ```java
 Flux<Event> paced = events
     .delayElements(Duration.ofMillis(100));
 ```
 
-Ví dụ này thêm độ trễ giữa các phần tử trong một subscription, tạo nhịp phát chậm hơn xấp xỉ một phần tử mỗi 100 mili giây khi không có yếu tố khác chi phối. Nó có thể hữu ích để làm chậm một luồng, nhưng không phải một rate limiter dùng chung cho nhiều subscription hoặc nhiều instance. Nó cũng không tự thực thi quota toàn cục của một API.
+This example adds a delay between elements within a subscription, pacing emission to roughly one element per 100 milliseconds when no other factors dominate. It can be useful to slow down a single stream, but it is not a shared rate limiter across multiple subscriptions or multiple instances. Neither does it enforce a global API quota by itself.
 
-### Giới hạn concurrency không phải giới hạn request mỗi giây
+### Concurrency limits are not requests-per-second limits
 
 ```java
 Flux<Result> results = requests
     .flatMap(this::callRemoteService, 8);
 ```
 
-Tham số `8` giới hạn số inner publisher được subscribe đồng thời theo cấu hình của `flatMap`. Đây là cách kiểm soát số tác vụ đang chạy cùng lúc và có thể giúp bảo vệ tài nguyên. Nếu mỗi tác vụ hoàn tất rất nhanh, hệ thống vẫn có thể bắt đầu nhiều hơn 8 tác vụ trong một giây. Muốn giới hạn tốc độ theo thời gian, cần một rate limiter riêng.
+The parameter `8` limits how many inner publishers are subscribed to concurrently as configured on `flatMap`. This controls the number of simultaneously running tasks and helps protect resources. If each task finishes very quickly, the system can still start many more than 8 tasks per second. To limit rate over time, a dedicated rate limiter is required.
 
-## 7. Chọn cơ chế theo mục tiêu
+## 7. Choosing a mechanism by goal
 
-| Mục tiêu | Cơ chế nên xem xét | Câu hỏi cần trả lời |
+| Goal | Mechanism to consider | Questions to answer |
 |---|---|---|
-| Consumer chỉ muốn nhận khi đã có capacity | Backpressure qua `request(n)` | Nguồn có thể tạm dừng hoặc chỉ đọc theo nhu cầu không? |
-| API bên ngoài có quota 100 request/giây | Rate limiter | Quota áp dụng theo user, API key, instance hay toàn hệ thống? |
-| Không muốn có quá 20 tác vụ đồng thời | Giới hạn concurrency hoặc semaphore | Slot được giải phóng khi nào, kể cả khi có lỗi hoặc timeout? |
-| Broker không nên gửi quá nhiều message chưa ack | Flow control bằng prefetch/credit | Ack có giải phóng credit và broker có giữ message bền vững không? |
-| Chỉ cần trạng thái mới nhất | Latest/conflation | Có thể bỏ qua các trạng thái trung gian không? |
-| Cần giữ mọi sự kiện trong burst ngắn | Buffer có giới hạn | Overflow sẽ retry, ghi bền vững, từ chối hay báo lỗi? |
+| Consumer only wants to receive when it has capacity | Backpressure via `request(n)` | Can the source pause or read only on demand? |
+| External API has a quota of 100 requests/second | Rate limiter | Does the quota apply per user, API key, instance, or cluster-wide? |
+| Must not have more than 20 concurrent tasks | Concurrency limit or semaphore | When are slots released, including on errors or timeouts? |
+| Broker should not send too many unacked messages | Flow control via prefetch/credits | Do acks release credits and does the broker persist messages durably? |
+| Only need the latest state | Latest/conflation | Can intermediate states be ignored? |
+| Need to keep all events during a short burst | Bounded buffer | On overflow, will you retry, persist, reject, or fail? |
 
-Trước khi chọn, hãy xác định rõ phần tử nào được phép mất, thời gian chờ tối đa, giới hạn bộ nhớ, phạm vi quota và cách phục hồi khi downstream chậm. Những quyết định này thuộc yêu cầu nghiệp vụ và vận hành, không thể suy ra chỉ từ tên toán tử.
+Before choosing, clearly define which elements may be lost, maximum wait time, memory limits, quota scope, and how to recover when downstream is slow. These decisions belong to business and operational requirements and cannot be deduced from operator names alone.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why it is wrong | Correct understanding |
 |---|---|---|
-| `request(100)` nghĩa là 100 phần tử/giây | `request` không mang đơn vị thời gian. | Nó cấp quyền phát thêm tối đa 100 phần tử cho subscription. |
-| `limitRate(100)` giới hạn 100 phần tử/giây | `limitRate` điều tiết các lô demand upstream. | Dùng rate limiter khi cần quota theo thời gian. |
-| Buffer giải quyết được mọi tình trạng quá tải | Tốc độ đến cao hơn tốc độ xử lý lâu dài sẽ làm buffer đầy. | Đặt giới hạn, đo overflow và có chính sách khi đầy. |
-| Giới hạn concurrency đồng nghĩa với rate limit | Tác vụ hoàn tất nhanh có thể được thay thế liên tục. | Concurrency giới hạn công việc đang chạy; rate limit giới hạn lượt bắt đầu theo thời gian. |
-| TCP flow control bảo đảm consumer nghiệp vụ không quá tải | TCP chỉ điều tiết truyền byte giữa các endpoint. | Cần điều tiết ở tầng message hoặc pipeline ứng dụng nữa. |
-| Drop hoặc latest vẫn giữ đủ dữ liệu | Những chiến lược này chủ động loại bỏ phần tử. | Chỉ dùng khi semantics nghiệp vụ cho phép mất hoặc gộp dữ liệu. |
+| `request(100)` means 100 elements/second | `request` carries no time unit. | It grants permission to emit up to 100 more elements for the subscription. |
+| `limitRate(100)` limits to 100 elements/second | `limitRate` throttles upstream demand batches. | Use a rate limiter when a time-based quota is required. |
+| Buffers solve every overload condition | Sustained arrival rates higher than processing rates will fill the buffer. | Set bounds, measure overflows, and define a full-buffer policy. |
+| Concurrency limits equal rate limits | Fast-completing tasks can be replaced continuously. | Concurrency bounds running work; rate limits bound starts per unit time. |
+| TCP flow control guarantees business consumers won't overload | TCP only regulates byte transfer between endpoints. | Throttling is still needed at the message or application pipeline layer. |
+| Drop or latest still preserves all data | These strategies actively discard elements. | Use only when business semantics permit dropping or conflating data. |
 
-## 9. Bài tập tình huống
+## 9. Scenario exercise
 
-Một ứng dụng nhận số đo nhiệt độ liên tục từ cảm biến. Dashboard chỉ cần hiển thị nhiệt độ mới nhất mỗi 500 mili giây. Cùng lúc đó, một luồng khác ghi sự kiện cảnh báo vượt ngưỡng vào kho lưu trữ; mọi cảnh báo đều phải được giữ lại. Dịch vụ lưu trữ chỉ cho phép tối đa 40 lần ghi mỗi giây.
+An application receives continuous temperature readings from a sensor. A dashboard only needs to display the latest temperature every 500 milliseconds. At the same time, another stream writes threshold-exceeded alert events to a store; every alert must be retained. The storage service allows at most 40 writes per second.
 
-Hãy xác định chính sách cho từng luồng:
+Determine the policy for each stream:
 
-1. Với dashboard, có thể giữ giá trị mới nhất trong lúc UI bận và bỏ các giá trị trung gian, vì mục tiêu là trạng thái hiện tại.
-2. Với cảnh báo, không được dùng drop/latest nếu yêu cầu là lưu đủ. Cần buffer có giới hạn hoặc hàng đợi bền vững, kèm xử lý khi đầy và cơ chế retry có kiểm soát.
-3. Trước kho lưu trữ, cần rate limiter để tuân thủ 40 lần ghi mỗi giây. Backpressure hoặc giới hạn concurrency vẫn cần để kiểm soát lượng công việc đang chờ và đang chạy.
-4. Nếu nguồn cảm biến hỗ trợ lấy mẫu theo yêu cầu, có thể phối hợp demand để giảm dữ liệu đầu vào. Nếu cảm biến phát liên tục, phải áp dụng chính sách cho nguồn nóng.
+1. For the dashboard, the latest value can be kept while the UI is busy and intermediate values discarded, because the goal is current state.
+2. For alerts, drop/latest must not be used if full retention is required. A bounded buffer or durable queue is needed, along with a full-buffer handler and controlled retries.
+3. Before the storage service, a rate limiter is needed to enforce the 40 writes per second limit. Backpressure or concurrency limits are still needed to control pending and in-flight work.
+4. If the sensor source supports on-demand sampling, demand can be coordinated to reduce incoming data. If the sensor emits continuously, a hot-source policy must be applied.
 
-Điểm cần nhận ra là hai luồng có yêu cầu dữ liệu khác nhau dù cùng xuất phát từ cảm biến. Luồng hiển thị ưu tiên tính mới; luồng cảnh báo ưu tiên tính đầy đủ; kho lưu trữ có thêm quota tốc độ. Một cơ chế duy nhất không thể biểu đạt cả ba yêu cầu đó.
+The key takeaway is that the two streams have different data requirements despite originating from the same sensor. The display stream prioritizes freshness; the alert stream prioritizes completeness; the storage service adds a rate quota. No single mechanism can express all three requirements.
 
-## 10. Checklist trước khi đưa vào production
+## 10. Pre-production checklist
 
-- Đã xác định rõ cần giới hạn demand, tốc độ theo thời gian, concurrency hay capacity của hàng đợi.
-- Đã xác định nguồn là cold/pullable hay hot/push-only và nó có thể tạm dừng hay không.
-- Mọi buffer đều có giới hạn và có cách xử lý overflow.
-- Drop/latest chỉ được dùng khi nghiệp vụ cho phép mất hoặc gộp dữ liệu.
-- Rate limiter có phạm vi quota rõ ràng: mỗi subscription, user, process, instance hay toàn cụm.
-- Đã phân biệt giới hạn số tác vụ đang chạy với giới hạn số tác vụ bắt đầu trong một khoảng thời gian.
-- Có metric cho demand, độ dài hàng đợi, số phần tử bị bỏ, overflow, độ trễ và số lần bị rate limit.
-- Kiểm thử cả burst ngắn lẫn tình trạng tải cao kéo dài; xác minh hệ thống phục hồi khi tải giảm.
+- Clarified whether you need to limit demand, time-based rate, concurrency, or queue capacity.
+- Identified whether the source is cold/pullable or hot/push-only and whether it can pause.
+- Every buffer is bounded and has an overflow handler.
+- Drop/latest is used only where business rules allow losing or conflating data.
+- Rate limiters have an explicit quota scope: per subscription, user, process, instance, or cluster-wide.
+- Distinguished limiting simultaneously running tasks from limiting tasks started within a time window.
+- Metrics exist for demand, queue length, dropped elements, overflows, latency, and rate-limit hits.
+- Tested both short bursts and sustained high load; verified the system recovers when load drops.
 
-Khi phân biệt được ba cơ chế, bạn sẽ thiết kế pipeline `Mono`/`Flux` sát với yêu cầu hơn: backpressure giúp consumer điều tiết nhu cầu, rate limiting thực thi quota theo thời gian, còn flow control phối hợp dung lượng truyền và nhận trên từng tầng của hệ thống. Kết hợp đúng tầng giúp kiểm soát quá tải mà vẫn giữ được semantics dữ liệu của ứng dụng.
+By distinguishing these three mechanisms, you will design `Mono`/`Flux` pipelines that match requirements more closely: backpressure lets consumers regulate demand, rate limiting enforces time-based quotas, and flow control coordinates transmit and receive capacity at every layer of the system. Combining the right layers keeps overload under control while preserving application data semantics.

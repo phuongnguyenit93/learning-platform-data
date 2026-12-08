@@ -1,32 +1,32 @@
-# Đồng bộ và bất đồng bộ trong vòng đời một tác vụ
+# Synchronous and Asynchronous Behavior in a Task Lifecycle
 
-Khi một ứng dụng xử lý yêu cầu, truy vấn cơ sở dữ liệu hoặc gửi thông báo, mỗi việc đó đều có thể xem là một **tác vụ**. Tác vụ có điểm bắt đầu, thời gian thực thi và một kết quả cuối cùng. Khác biệt giữa xử lý đồng bộ và bất đồng bộ nằm ở cách luồng điều khiển của chương trình tiếp tục trong lúc tác vụ chưa hoàn tất.
+When an application handles a request, queries a database, or sends a notification, each of those activities can be viewed as a **task**. A task has a starting point, an execution duration, and a final outcome. The difference between synchronous and asynchronous processing lies in how the program's control flow proceeds while the task has not yet completed.
 
-Trong Java, hiểu rõ khác biệt này giúp chọn đúng cách gọi hàm, `CompletableFuture`, `Mono` hoặc `Flux`. Đây cũng là nền tảng để hiểu luồng sự kiện, hợp đồng Publisher–Subscriber và backpressure trong Reactive Streams.
+In Java, understanding this difference helps choose the right approach among direct method calls, `CompletableFuture`, `Mono`, or `Flux`. It is also the foundation for understanding event streams, the Publisher–Subscriber contract, and backpressure in Reactive Streams.
 
-## 1. Nhìn vào vòng đời của tác vụ
+## 1. Looking at the Task Lifecycle
 
-Một tác vụ thường đi qua các giai đoạn sau:
+A task typically goes through the following stages:
 
-1. **Khởi tạo:** tạo dữ liệu đầu vào và xác định công việc cần thực hiện.
-2. **Bắt đầu:** gọi trực tiếp công việc hoặc gửi nó tới một executor hay một publisher.
-3. **Thực thi:** đọc dữ liệu, tính toán, gọi dịch vụ khác hoặc chờ tài nguyên bên ngoài.
-4. **Hoàn tất:** tác vụ trả về giá trị, không có giá trị, phát sinh lỗi hoặc bị hủy.
-5. **Tiếp tục xử lý:** chương trình sử dụng kết quả, chuyển lỗi tới nơi xử lý hoặc dừng chuỗi công việc.
+1. **Initialization:** creating input data and defining the work to be performed.
+2. **Start:** invoking the work directly or submitting it to an executor or a publisher.
+3. **Execution:** reading data, performing computation, calling another service, or waiting on external resources.
+4. **Completion:** the task returns a value, completes with no value, produces an error, or is cancelled.
+5. **Continuation:** the program uses the result, forwards the error to a handler, or stops the workflow.
 
-Ở cách đồng bộ, luồng gọi thường phải chờ tác vụ kết thúc mới đi qua bước tiếp theo. Ở cách bất đồng bộ, luồng gọi có thể tiếp tục công việc khác trong khi tác vụ đang chạy; kết quả sẽ được chuyển tới chương trình sau đó thông qua một cơ chế hoàn tất, chẳng hạn callback, future hoặc tín hiệu reactive.
+In the synchronous approach, the calling thread usually must wait for the task to finish before moving to the next step. In the asynchronous approach, the calling thread can continue doing other work while the task is running; the result is delivered to the program later through a completion mechanism, such as a callback, a future, or a reactive signal.
 
-| Khía cạnh | Đồng bộ | Bất đồng bộ |
+| Aspect | Synchronous | Asynchronous |
 | --- | --- | --- |
-| Luồng điều khiển | Đi tiếp sau khi lời gọi hoàn tất | Có thể đi tiếp trước khi tác vụ hoàn tất |
-| Nhận kết quả | Giá trị trả về trực tiếp hoặc exception | Callback, future hoặc tín hiệu từ publisher |
-| Thứ tự | Thường thể hiện trực tiếp qua thứ tự lời gọi | Cần mô tả thứ tự bằng các bước nối tiếp hoặc phối hợp |
-| Chờ đợi | Lời gọi có thể giữ luồng gọi trong thời gian chờ | Luồng gọi có thể được giải phóng để làm việc khác |
-| Xử lý lỗi | Thường nằm trong call stack hiện tại | Phải được chuyển tiếp qua cơ chế hoàn tất bất đồng bộ |
+| Control flow | Proceeds after the call finishes | Can proceed before the task finishes |
+| Receiving the result | Direct return value or exception | Callback, future, or signal from a publisher |
+| Ordering | Usually expressed directly via call order | Order must be described using sequential or coordination steps |
+| Waiting | The call may hold the calling thread while waiting | The calling thread can be freed to do other work |
+| Error handling | Usually stays within the current call stack | Must be propagated through an asynchronous completion mechanism |
 
-## 2. Tác vụ đồng bộ: hoàn tất rồi mới tiếp tục
+## 2. Synchronous Tasks: Complete First, Then Continue
 
-Ví dụ một quy trình xử lý đơn hàng gồm tải đơn, tính phí và gửi biên nhận:
+Consider an order-processing workflow consisting of loading an order, charging payment, and sending a receipt:
 
 ```java
 Order order = orderService.loadOrder(orderId);
@@ -35,15 +35,15 @@ Receipt receipt = receiptService.create(order, payment);
 notificationService.send(receipt);
 ```
 
-Mỗi lời gọi trả về trước khi câu lệnh kế tiếp được thực hiện. Nếu `loadOrder` mất hai giây, luồng gọi không thể chạy đến `charge` cho tới khi việc tải đơn kết thúc. Nếu một lời gọi ném exception, exception truyền ngược qua call stack và có thể được bắt bằng `try/catch` ở phía gọi.
+Each call returns before the next statement executes. If `loadOrder` takes two seconds, the calling thread cannot reach `charge` until order loading finishes. If a call throws an exception, the exception propagates back up the call stack and can be caught with `try/catch` on the caller side.
 
-Cách làm này dễ đọc, dễ gỡ lỗi và phù hợp khi công việc ngắn, cần kết quả ngay hoặc khi việc chờ không gây lãng phí đáng kể. Nó trở thành vấn đề khi luồng phải chờ I/O lâu, ví dụ chờ phản hồi HTTP hoặc truy vấn cơ sở dữ liệu. Trong lúc chờ, luồng đó không thể dùng để xử lý một yêu cầu khác.
+This approach is easy to read, easy to debug, and well suited when work is short, the result is needed immediately, or waiting does not cause significant waste. It becomes a problem when a thread must wait for long I/O, such as waiting for an HTTP response or a database query. While waiting, that thread cannot be used to handle another request.
 
-Đồng bộ không đồng nghĩa với chạy trên một luồng duy nhất trong toàn ứng dụng. Nhiều yêu cầu vẫn có thể được xử lý đồng thời trên các luồng khác nhau; điều quan trọng ở đây là quan hệ giữa lời gọi và tác vụ mà lời gọi đó khởi chạy.
+Synchronous does not mean running on a single thread across the entire application. Multiple requests can still be processed concurrently on different threads; what matters here is the relationship between a call and the task that the call initiates.
 
-## 3. Tác vụ bất đồng bộ: tách thời điểm khởi chạy khỏi thời điểm hoàn tất
+## 3. Asynchronous Tasks: Separating Launch Time from Completion Time
 
-Với `CompletableFuture`, chương trình có thể gửi công việc tới một `Executor` rồi mô tả các bước tiếp theo. Ví dụ dưới đây giả định `chargeAsync` trả về `CompletableFuture<Payment>`:
+With `CompletableFuture`, a program can submit work to an `Executor` and describe subsequent steps. The example below assumes `chargeAsync` returns a `CompletableFuture<Payment>`:
 
 ```java
 CompletableFuture<Void> workflow = CompletableFuture
@@ -53,46 +53,46 @@ CompletableFuture<Void> workflow = CompletableFuture
     .thenAccept(notificationService::sendReceipt)
     .whenComplete((ignored, error) -> {
         if (error != null) {
-            log.error("Không thể hoàn tất quy trình đơn hàng", error);
+            log.error("Failed to complete order workflow", error);
         }
     });
 ```
 
-`ioExecutor` quyết định nơi chạy tác vụ được gửi bằng `supplyAsync`. Các toán tử `thenApply`, `thenCompose` và `thenAccept` nối những giai đoạn xử lý thành một chuỗi:
+`ioExecutor` determines where the task submitted via `supplyAsync` runs. The operators `thenApply`, `thenCompose`, and `thenAccept` chain processing stages together:
 
-- `thenApply` biến đổi kết quả đồng bộ khi giai đoạn trước đã có kết quả.
-- `thenCompose` nối một thao tác bất đồng bộ khác và làm phẳng future lồng nhau.
-- `thenAccept` nhận kết quả để thực hiện hành động không cần trả về giá trị.
-- `whenComplete` quan sát kết quả cuối cùng hoặc lỗi mà không biến một kết quả lỗi thành kết quả thành công.
+- `thenApply` transforms the result synchronously once the previous stage has produced a result.
+- `thenCompose` chains another asynchronous operation and flattens the nested future.
+- `thenAccept` consumes the result to perform an action without returning a value.
+- `whenComplete` observes the final result or error without turning a failed outcome into a successful one.
 
-Lời gọi tạo `workflow` trả về một `CompletableFuture` để theo dõi tiến trình. Nó không có nghĩa mọi giai đoạn đều tự động chạy song song. Các giai đoạn nối tiếp phụ thuộc vào kết quả trước đó vẫn phải chờ kết quả ấy; executor và các toán tử bất đồng bộ quyết định nơi cũng như thời điểm chúng được thực thi.
+The call that constructs `workflow` returns a `CompletableFuture` to track progress. That does not mean every stage automatically runs in parallel. Sequential stages that depend on a previous result still wait for that result; the executor and asynchronous operators determine where and when they are executed.
 
-Khi lỗi xảy ra trong một giai đoạn, các giai đoạn thành công tiếp theo sẽ không chạy theo đường thành công. Future chuyển sang trạng thái hoàn tất lỗi và lỗi được chuyển qua chuỗi. Có thể dùng `exceptionally` hoặc `handle` để phục hồi, nhưng cần quyết định rõ lỗi nào có thể chuyển thành giá trị thay thế và lỗi nào phải tiếp tục được báo lên phía gọi.
+When an error occurs in one stage, subsequent success-path stages will not run along the normal path. The future transitions to an exceptionally completed state and the error is propagated through the chain. You can use `exceptionally` or `handle` to recover, but you must decide clearly which errors can be turned into a fallback value and which errors must continue propagating to the caller.
 
-## 4. Bất đồng bộ, không chặn, đồng thời và song song là các khái niệm khác nhau
+## 4. Asynchronous, Non-Blocking, Concurrent, and Parallel Are Distinct Concepts
 
-Các khái niệm này thường xuất hiện cùng nhau nhưng không thể dùng thay thế cho nhau:
+These concepts often appear together, yet they cannot be used interchangeably:
 
-- **Bất đồng bộ (asynchronous)** mô tả cách chương trình tách thời điểm khởi chạy khỏi thời điểm nhận kết quả. Bên gọi có thể tiếp tục trước khi tác vụ hoàn tất.
-- **Không chặn (non-blocking)** mô tả hành vi chờ: khi chưa có kết quả, luồng có thể trả quyền điều khiển thay vì đứng chờ. Một API bất đồng bộ có thể vẫn chặn ở một đoạn bên trong nếu đoạn đó gọi I/O đồng bộ.
-- **Đồng thời (concurrency)** nghĩa là nhiều tác vụ có tiến trình chồng lấp theo thời gian. Chúng có thể luân phiên trên cùng một luồng.
-- **Song song (parallelism)** nghĩa là nhiều tác vụ thực sự chạy cùng một thời điểm, thường trên nhiều lõi hoặc nhiều luồng.
+- **Asynchronous** describes how a program decouples the moment work is started from the moment the result is received. The caller can continue before the task finishes.
+- **Non-blocking** describes waiting behavior: when a result is not yet available, the thread can return control instead of sitting idle waiting. An asynchronous API can still block internally if part of it performs synchronous I/O.
+- **Concurrency** means multiple tasks have overlapping progress over time. They may take turns on the same thread.
+- **Parallelism** means multiple tasks actually run at the exact same instant, typically across multiple cores or multiple threads.
 
-Ví dụ, một event loop có thể tiếp nhận nhiều yêu cầu bất đồng bộ trên một luồng. Khi một yêu cầu đang chờ I/O, event loop xử lý yêu cầu khác. Hệ thống có concurrency dù không nhất thiết thực thi hai đoạn mã cùng một thời điểm. Ngược lại, gửi một tác vụ vào thread pool không tự làm cho API bên trong trở thành non-blocking; nếu tác vụ gọi một hàm đọc tệp đồng bộ, luồng worker vẫn bị chặn trong lúc đọc.
+For example, an event loop can accept many asynchronous requests on a single thread. While one request is waiting on I/O, the event loop handles another request. The system exhibits concurrency even though it does not necessarily execute two pieces of code at the same instant. Conversely, submitting a task to a thread pool does not by itself make the inner API non-blocking; if the task calls a synchronous file-reading function, the worker thread is still blocked during the read.
 
-Vì vậy, khi đánh giá một API, hãy hỏi riêng: lời gọi có trả về trước khi công việc kết thúc không, luồng có bị giữ trong lúc chờ không, và có bao nhiêu tác vụ thực sự chạy cùng lúc?
+Therefore, when evaluating an API, ask separately: does the call return before the work finishes, is a thread held while waiting, and how many tasks actually run at the same time?
 
-## 5. Vòng đời trong Reactive Streams
+## 5. Lifecycle in Reactive Streams
 
-Reactive Programming biểu diễn một hoặc nhiều kết quả theo thời gian dưới dạng một luồng tín hiệu. Trong Reactor của hệ sinh thái Java:
+Reactive Programming represents one or more results over time as a stream of signals. In Project Reactor within the Java ecosystem:
 
-- `Mono<T>` biểu diễn tối đa một phần tử kiểu `T`, hoặc hoàn tất rỗng, hoặc kết thúc bằng lỗi.
-- `Flux<T>` biểu diễn từ không đến nhiều phần tử kiểu `T`, sau đó hoàn tất hoặc kết thúc bằng lỗi.
-- `Publisher` phát tín hiệu; `Subscriber` đăng ký nhận tín hiệu và điều khiển nhu cầu thông qua `Subscription`.
+- `Mono<T>` represents at most one element of type `T`, or completes empty, or terminates with an error.
+- `Flux<T>` represents zero to many elements of type `T`, then completes or terminates with an error.
+- `Publisher` emits signals; `Subscriber` registers to receive signals and controls demand through a `Subscription`.
 
-Với Reactor, việc mô tả pipeline thường chưa thực thi nguồn dữ liệu ngay. Chuỗi toán tử được lắp ráp trước; khi có subscriber đăng ký, quá trình xử lý mới bắt đầu theo cách publisher đó định nghĩa. Một nguồn như `Mono.just(value)` giữ sẵn giá trị đã được tính trước khi tạo publisher, trong khi `Mono.fromCallable(...)` có thể trì hoãn việc gọi hàm cho tới lúc subscribe.
+In Reactor, describing a pipeline usually does not execute the data source immediately. The operator chain is assembled first; when a subscriber subscribes, processing begins according to how that publisher is defined. A source such as `Mono.just(value)` holds a value already computed before creating the publisher, whereas `Mono.fromCallable(...)` can defer invoking the function until subscription time.
 
-Hợp đồng Reactive Streams có trình tự cơ bản như sau:
+The Reactive Streams contract follows this basic sequence:
 
 ```mermaid
 sequenceDiagram
@@ -108,13 +108,13 @@ sequenceDiagram
     P-->>S: onComplete()
 ```
 
-`onSubscribe` cung cấp đối tượng `Subscription`. Subscriber gọi `request(n)` để báo số phần tử đang sẵn sàng tiếp nhận. Publisher phát tối đa số phần tử đã được yêu cầu, có thể nhận thêm yêu cầu trong quá trình xử lý, rồi gửi một tín hiệu kết thúc là `onComplete` hoặc `onError`. Subscriber cũng có thể gọi `cancel()` để báo rằng nó không còn muốn nhận dữ liệu.
+`onSubscribe` provides the `Subscription` object. The subscriber calls `request(n)` to signal how many items it is ready to receive. The publisher emits at most the requested number of items, may receive additional requests during processing, and then sends a terminal signal of `onComplete` or `onError`. The subscriber can also call `cancel()` to indicate that it no longer wants to receive data.
 
-Cơ chế yêu cầu theo nhu cầu này là **backpressure**. Nó giúp điều tiết tốc độ phát dữ liệu theo khả năng tiếp nhận của downstream, tránh để một nguồn phát nhanh đẩy vô hạn phần tử vào một nơi xử lý chậm. Backpressure là một phần của hợp đồng truyền tín hiệu; nó không tự động làm cho mọi thao tác I/O trở thành non-blocking và cũng không thay thế việc đặt giới hạn bộ nhớ, timeout hoặc chính sách xử lý khi hàng đợi đầy.
+This demand-driven mechanism is **backpressure**. It regulates data emission rate according to downstream capacity, preventing a fast producer from pushing unbounded items into a slower consumer. Backpressure is part of the signaling contract; it does not automatically make all I/O operations non-blocking, nor does it replace setting memory limits, timeouts, or queue-full handling policies.
 
-## 6. Ví dụ một tác vụ bất đồng bộ với Mono
+## 6. Example of an Asynchronous Task with Mono
 
-Giả sử ứng dụng đang dùng một repository có phương thức đọc đơn hàng dạng blocking. Có thể đưa lời gọi đó vào `Mono` và chỉ định scheduler phù hợp:
+Suppose an application uses a repository whose order-lookup method is blocking. That call can be wrapped in a `Mono` with an appropriate scheduler assigned:
 
 ```java
 Mono<Receipt> workflow = Mono
@@ -124,15 +124,15 @@ Mono<Receipt> workflow = Mono
     .flatMap(paymentService::charge)
     .map(Receipt::from)
     .doOnError(error ->
-        log.error("Không thể tạo biên nhận cho đơn hàng {}", orderId, error)
+        log.error("Failed to create receipt for order {}", orderId, error)
     );
 ```
 
-Trong ví dụ này, `fromCallable` trì hoãn lời gọi repository tới lúc subscribe. Nếu phương thức trả về `null`, Reactor chuyển kết quả đó thành một `Mono` rỗng; `switchIfEmpty` chuyển trường hợp này thành lỗi nghiệp vụ. Nếu repository ném exception, lỗi được chuyển thành tín hiệu `onError`. `flatMap` nối thao tác thanh toán vốn trả về một `Mono`, còn `map` biến đổi kết quả thanh toán thành biên nhận.
+In this example, `fromCallable` defers the repository call until subscription. If the method returns `null`, Reactor turns that result into an empty `Mono`; `switchIfEmpty` converts that case into a business error. If the repository throws an exception, the error is converted into an `onError` signal. `flatMap` chains the payment operation that returns a `Mono`, while `map` transforms the payment result into a receipt.
 
-`subscribeOn(Schedulers.boundedElastic())` đưa việc thực thi nguồn blocking sang scheduler phù hợp với các tác vụ có thời gian chờ. Điều này giúp tránh giữ một event-loop thread trong lúc repository chờ I/O. Với một repository reactive vốn đã non-blocking, hãy dùng trực tiếp publisher của repository thay vì bọc nó trong `fromCallable` hoặc chuyển nó sang `boundedElastic` một cách máy móc.
+`subscribeOn(Schedulers.boundedElastic())` offloads execution of the blocking source onto a scheduler suited for tasks with wait time. This helps avoid holding an event-loop thread while the repository waits on I/O. With a reactive repository that is already non-blocking, use the repository's publisher directly instead of wrapping it in `fromCallable` or mechanically shifting it onto `boundedElastic`.
 
-Khi cần tự khởi chạy pipeline trong một chương trình độc lập, có thể đăng ký subscriber:
+When you need to trigger the pipeline manually in a standalone program, you can register a subscriber:
 
 ```java
 workflow.subscribe(
@@ -141,20 +141,20 @@ workflow.subscribe(
 );
 ```
 
-Trong ứng dụng WebFlux, thông thường controller trả `Mono` hoặc `Flux` cho framework để framework quản lý subscription. Tự gọi `subscribe()` bên trong controller hoặc service có thể tách công việc khỏi vòng đời yêu cầu, khiến việc truyền lỗi, hủy tác vụ và quản lý tài nguyên khó kiểm soát hơn.
+In a WebFlux application, a controller normally returns the `Mono` or `Flux` to the framework so the framework manages the subscription. Calling `subscribe()` manually inside a controller or service can detach the work from the request lifecycle, making error propagation, cancellation, and resource management harder to control.
 
-## 7. Scheduler, lỗi và hủy tác vụ là một phần của vòng đời
+## 7. Schedulers, Errors, and Cancellation Are Part of the Lifecycle
 
-Bất đồng bộ không loại bỏ nhu cầu chọn nơi thực thi. Trong Reactor, `subscribeOn` tác động tới việc đăng ký và thực thi nguồn; `publishOn` chuyển việc xử lý các toán tử phía sau nó sang scheduler được chỉ định. Có thể dùng `Schedulers.parallel()` cho công việc tính toán ngắn, có tính CPU-bound và `Schedulers.boundedElastic()` để cô lập các lời gọi blocking. Tránh chạy I/O blocking trực tiếp trên event loop vì một lời gọi chậm có thể làm trì hoãn nhiều tác vụ khác đang dùng chung luồng đó.
+Asynchronous execution does not eliminate the need to choose where work runs. In Reactor, `subscribeOn` affects subscription and source execution; `publishOn` switches processing of downstream operators to the specified scheduler. You can use `Schedulers.parallel()` for short CPU-bound computations and `Schedulers.boundedElastic()` to isolate blocking calls. Avoid running blocking I/O directly on an event loop because one slow call can delay many other tasks sharing that thread.
 
-Lỗi cũng đi theo vòng đời bất đồng bộ. Một `try/catch` quanh dòng tạo `Mono` không bắt được mọi lỗi phát sinh sau đó khi publisher được subscribe. Hãy xử lý lỗi trong pipeline bằng những toán tử phù hợp như `doOnError` để quan sát, `onErrorResume` để chuyển sang publisher thay thế, hoặc `retryWhen` để thử lại theo chính sách rõ ràng. Chỉ retry thao tác có thể thực hiện lại an toàn; một lệnh thanh toán hoặc ghi dữ liệu không có tính idempotent có thể gây tác dụng phụ lặp lại.
+Errors also follow the asynchronous lifecycle. A `try/catch` around the line creating a `Mono` will not catch errors that occur later when the publisher is subscribed to. Handle errors inside the pipeline using appropriate operators such as `doOnError` to observe, `onErrorResume` to switch to an alternative publisher, or `retryWhen` to retry under a clear policy. Only retry operations that can be safely repeated; a non-idempotent payment command or write operation can cause duplicate side effects.
 
-Hủy subscription cũng là một sự kiện trong vòng đời. Khi subscriber gọi `cancel`, yêu cầu nhận dữ liệu được dừng và tín hiệu hủy được truyền ngược về phía nguồn theo khả năng của publisher. Tuy nhiên, hủy không bảo đảm mọi lời gọi bên ngoài lập tức dừng: một thư viện blocking hoặc một hệ thống từ xa có thể không hỗ trợ ngắt giữa chừng. Vì thế, timeout, giới hạn tài nguyên và cơ chế hủy của client I/O vẫn cần được cấu hình phù hợp.
+Subscription cancellation is also a lifecycle event. When a subscriber calls `cancel`, item requests stop and the cancellation signal propagates upstream as supported by the publisher. However, cancellation does not guarantee that every external call stops immediately: a blocking library or remote system may not support mid-flight interruption. Therefore, timeouts, resource limits, and I/O client cancellation mechanisms still need proper configuration.
 
-## 8. Chọn cách xử lý theo đặc điểm tác vụ
+## 8. Choosing a Processing Approach Based on Task Characteristics
 
-Đồng bộ thường là lựa chọn dễ hiểu cho phép tính ngắn, đoạn xử lý cần kết quả ngay hoặc quy trình nhỏ không phải chờ tài nguyên bên ngoài. Bất đồng bộ hữu ích khi tác vụ phải chờ I/O, khi nhiều yêu cầu cần tiến triển đồng thời, hoặc khi kết quả đến theo thời gian dưới dạng một luồng sự kiện.
+Synchronous processing is usually the clearest choice for short calculations, code paths needing immediate results, or small workflows that do not wait on external resources. Asynchronous processing is useful when tasks must wait on I/O, when many requests need to make progress concurrently, or when results arrive over time as an event stream.
 
-Trước khi chuyển một đoạn xử lý sang bất đồng bộ, hãy xác định rõ ai sở hữu kết quả, lỗi được chuyển tới đâu, khi nào tác vụ hết thời gian, điều gì xảy ra khi bên nhận hủy và tốc độ dữ liệu được kiểm soát thế nào. Với một giá trị đơn lẻ, `CompletableFuture` hoặc `Mono` có thể diễn đạt vòng đời của kết quả. Với nhiều phần tử phát theo thời gian, `Flux` cùng backpressure giúp mô tả cả dữ liệu lẫn nhu cầu của bên nhận.
+Before converting a workflow to asynchronous execution, clearly determine who owns the result, where errors are forwarded, when the task times out, what happens when the receiver cancels, and how data rate is controlled. For a single value, `CompletableFuture` or `Mono` can express the result lifecycle. For multiple items emitted over time, `Flux` together with backpressure models both the data and the receiver's demand.
 
-Khi đọc một pipeline, hãy lần theo ba điều: tác vụ bắt đầu ở thời điểm nào, tín hiệu hoàn tất được chuyển qua những bước nào, và điều gì xảy ra nếu có lỗi hoặc hủy giữa chừng. Nắm được ba điểm này sẽ giúp phân biệt chính xác xử lý đồng bộ, bất đồng bộ và reactive trong một ứng dụng Java.
+When reading a pipeline, trace three things: when the task starts, which steps carry the completion signals, and what happens if an error or cancellation occurs mid-way. Mastering these three points helps distinguish synchronous, asynchronous, and reactive processing accurately in a Java application.

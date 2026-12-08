@@ -1,91 +1,91 @@
-# Kiểm thử tích hợp bằng JUnit và Testcontainers
+# Integration Testing with JUnit and Testcontainers
 
-Trong một ứng dụng Java/Spring, unit test có thể chứng minh một hàm tính giá hoạt động đúng khi nhận dữ liệu đầu vào, nhưng chưa chắc ứng dụng thật có thể ghi dữ liệu vào PostgreSQL, chạy migration, serialize message, gọi HTTP dependency hoặc khởi động với cấu hình production-like. Những lỗi thường chỉ xuất hiện khi các thành phần kết nối với nhau: SQL khác biệt giữa H2 và PostgreSQL, transaction không commit như dự kiến, JSON field bị đổi tên, broker từ chối quyền publish, migration không chạy trên schema mới, hoặc Spring wiring nhầm implementation.
+In a Java/Spring application, unit tests can prove a pricing function computes correctly given inputs, yet cannot guarantee the real application writes properly to PostgreSQL, executes migrations, serializes messages, calls HTTP dependencies, or starts with production-like configuration. Failures often surface only where components meet: SQL differences between H2 and PostgreSQL, transactions failing to commit as expected, renamed JSON fields, brokers rejecting publish permissions, migrations failing on updated schemas, or Spring wiring the wrong implementation.
 
-**Integration test** kiểm tra sự tương tác giữa nhiều thành phần qua ranh giới thực tế của chúng. **JUnit 5** cung cấp cách tổ chức và chạy test, lifecycle, assertions, parameterized tests và extension model. **Testcontainers** khởi tạo các dependency thực trong container tạm thời để test có thể sử dụng database, message broker, cache hoặc dịch vụ hỗ trợ gần với môi trường chạy thật. Kết hợp với Spring Boot, nhóm có thể kiểm tra repository, transaction, HTTP endpoint, messaging adapter, migration và cấu hình ứng dụng mà không phải dùng một hạ tầng dùng chung dễ gây nhiễu giữa các lần chạy.
+**Integration tests** verify interactions across components through their real boundaries. **JUnit 5** provides test structure, lifecycle hooks, assertions, parameterized tests, and an extension model. **Testcontainers** spins up real dependencies in ephemeral containers so tests exercise databases, message brokers, caches, or supporting services close to real production environments. Combined with Spring Boot, teams can verify repositories, transactions, HTTP endpoints, messaging adapters, migrations, and application configs without relying on a flaky shared environment.
 
-Bài học này dùng ví dụ hệ thống thương mại điện tử với Order Service, PostgreSQL và message broker. Các đoạn code là mẫu minh họa cần điều chỉnh theo phiên bản Java, Spring Boot, JUnit, Testcontainers và thư viện đang dùng trong dự án. Mục tiêu là hiểu cách thiết kế test có tính lặp lại, cô lập dữ liệu và kiểm tra đúng contract của hệ thống.
+This lesson uses an e-commerce example with Order Service, PostgreSQL, and a message broker. Code snippets are illustrative samples to adapt for your project's Java, Spring Boot, JUnit, Testcontainers, and library versions. The goal is designing repeatable, data-isolated tests that verify true system contracts.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt unit test, integration test, component test, contract test và end-to-end test.
-- Giải thích vai trò của JUnit Jupiter và Testcontainers trong test suite Java.
-- Khởi tạo PostgreSQL container cho JUnit 5 và kết nối Spring Boot bằng DynamicPropertySource.
-- Dùng SpringBootTest để kiểm tra wiring, repository, transaction và service behavior với dependency thật.
-- Kiểm tra Flyway/Liquibase migration trên database rỗng và database có dữ liệu phiên bản cũ.
-- Kiểm thử HTTP API qua MockMvc hoặc WebTestClient khi cần kiểm tra Spring MVC/WebFlux stack.
-- Kiểm tra message producer/consumer với broker container, xác nhận serialization, delivery và idempotency.
-- Quản lý lifecycle container, dữ liệu test, parallel execution, timeout và cleanup.
-- Tổ chức Testcontainers trong CI với Docker, image pinning, cache và diagnostics.
-- Nhận biết các lỗi thường gặp như test phụ thuộc thứ tự, port cố định, dùng database H2 thay production, chờ async bằng sleep và test quá rộng.
+- Distinguish unit tests, integration tests, component tests, contract tests, and end-to-end tests.
+- Explain the roles of JUnit Jupiter and Testcontainers in a Java test suite.
+- Start a PostgreSQL container in JUnit 5 and wire it to Spring Boot via DynamicPropertySource.
+- Use SpringBootTest to verify wiring, repositories, transactions, and service behavior with real dependencies.
+- Verify Flyway/Liquibase migrations on empty databases and databases seeded with older schema versions.
+- Test HTTP APIs with MockMvc or WebTestClient when exercising the Spring MVC/WebFlux stack.
+- Test message producers/consumers with broker containers, verifying serialization, delivery, and idempotency.
+- Manage container lifecycles, test data, parallel execution, timeouts, and cleanup.
+- Run Testcontainers in CI with Docker, image pinning, caching, and diagnostics.
+- Recognize common pitfalls such as order-dependent tests, hardcoded ports, substituting H2 for production DBs, sleeping on async operations, and overly broad tests.
 
-## 2. Các lớp kiểm thử trong một ứng dụng Spring
+## 2. Testing Tiers in a Spring Application
 
-Không phải mọi test đều cần container. Chọn đúng lớp kiểm thử giúp suite nhanh và vẫn bắt được lỗi có giá trị.
+Not every test needs containers. Choosing the right tier keeps suites fast while catching high-value bugs.
 
-| Loại test | Phạm vi | Dependency | Ví dụ |
+| Test Type | Scope | Dependencies | Example |
 |---|---|---|---|
-| Unit test | Một class/hàm và logic nội bộ | Fake/mock hoặc không có dependency | Tính tổng đơn hàng |
-| Slice test | Một lát cắt Spring | Một phần ApplicationContext | @WebMvcTest, @DataJpaTest |
-| Integration test | Tương tác giữa các thành phần | Database/broker thật hoặc dependency tương thích | Repository + PostgreSQL |
-| Component test | Một service chạy như một thành phần có ranh giới | Dependency thật hoặc giả lập có chủ đích | Order API + DB + broker |
-| Contract test | Tương thích giữa producer và consumer | Contract artifact/provider verification | Event schema, API response |
-| End-to-end test | Hành trình qua nhiều service | Hệ thống tích hợp lớn | Checkout đến Order và Payment |
+| Unit test | One class/function and internal logic | Fakes/mocks or none | Calculating order totals |
+| Slice test | A Spring slice | Partial ApplicationContext | @WebMvcTest, @DataJpaTest |
+| Integration test | Component interactions | Real DB/broker or compatible dependency | Repository + PostgreSQL |
+| Component test | One service bounded as a unit | Real or intentionally stubbed dependencies | Order API + DB + broker |
+| Contract test | Producer/consumer compatibility | Contract artifacts/provider verification | Event schemas, API responses |
+| End-to-end test | Multi-service user journeys | Large integrated environment | Checkout through Order and Payment |
 
-Một unit test của OrderCalculator nên chạy nhanh và không cần Docker. Một integration test cho OrderRepository nên dùng database cùng họ với production để phát hiện khác biệt SQL, index, constraint và transaction. Một end-to-end test không nên được dùng thay cho hàng trăm test nhỏ vì khó chẩn đoán và thường chậm.
+A unit test for OrderCalculator should run fast without Docker. An integration test for OrderRepository should use a database from the same family as production to catch SQL dialect, index, constraint, and transaction differences. An end-to-end test should not substitute for hundreds of focused tests because E2E tests are slow and hard to diagnose.
 
-### 2.1. Kim tự tháp kiểm thử
+### 2.1. The Testing Pyramid
 
 ~~~text
              E2E / journey
-           ít, chọn trọng điểm
+         fewer, targeted critical paths
         -------------------------
           Contract / component
         -------------------------
-        Integration với dependency
+        Integration with dependencies
         -------------------------
              Unit tests
-          nhiều, chạy nhanh
+          many, fast execution
 ~~~
 
-Hình này là định hướng về phạm vi và số lượng tương đối, không phải tỷ lệ cứng. Hệ thống có nhiều workflow bất đồng bộ có thể cần nhiều integration/contract tests hơn một ứng dụng CRUD đơn giản.
+This shape guides relative scope and count rather than rigid ratios. Systems heavy on asynchronous workflows may require proportionally more integration/contract tests than simple CRUD applications.
 
-### 2.2. Khi nào cần Testcontainers?
+### 2.2. When Is Testcontainers Needed?
 
-Dùng Testcontainers khi test cần hành vi của dependency thật hoặc tương thích cao với production:
+Use Testcontainers when tests require real or high-fidelity production dependency behavior:
 
-- PostgreSQL/MySQL để kiểm tra SQL, migration, locking và transaction.
-- Kafka/RabbitMQ để kiểm tra broker protocol, topic/queue và serialization.
-- Redis để kiểm tra cache semantics, TTL hoặc script.
-- LocalStack hoặc container tương thích để kiểm tra một số tích hợp cloud.
-- Elasticsearch/OpenSearch để kiểm tra query/index mapping.
-- WireMock container hoặc service giả lập có kiểm soát khi cần mô phỏng HTTP provider.
+- PostgreSQL/MySQL for SQL, migrations, locking, and transactions.
+- Kafka/RabbitMQ for broker protocols, topics/queues, and serialization.
+- Redis for cache semantics, TTLs, or scripts.
+- LocalStack or compatible containers for certain cloud integrations.
+- Elasticsearch/OpenSearch for query/index mappings.
+- WireMock containers or controlled mock servers for HTTP providers.
 
-Không cần container cho phép tính thuần, mapping đơn giản hoặc validation có thể kiểm tra độc lập. Testcontainers không biến một test thành đúng tự động; nó chỉ cung cấp dependency gần thực tế hơn.
+Containers are unnecessary for pure calculations, simple mappings, or isolated validation. Testcontainers does not automatically make a test right; it merely provides higher-fidelity dependencies.
 
-## 3. JUnit 5: nền tảng tổ chức test
+## 3. JUnit 5: Test Organization Foundation
 
-JUnit 5 thường được gọi là JUnit Jupiter ở phần API và engine. Các annotation cơ bản:
+JUnit 5's API and engine are commonly referred to as JUnit Jupiter. Core annotations:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| @Test | Một test case |
-| @BeforeEach | Chạy trước mỗi test |
-| @AfterEach | Chạy sau mỗi test |
-| @BeforeAll | Chạy một lần trước toàn bộ test class |
-| @AfterAll | Chạy một lần sau toàn bộ test class |
-| @Nested | Nhóm test theo ngữ cảnh |
-| @ParameterizedTest | Chạy một test với nhiều bộ dữ liệu |
-| @MethodSource | Lấy dữ liệu từ method |
-| @ValueSource | Dữ liệu đơn giản |
-| @DisplayName | Tên test dễ đọc |
-| @Tag | Phân loại test |
-| @Disabled | Tạm bỏ qua test có lý do rõ |
-| @ExtendWith | Đăng ký extension |
+| @Test | A single test case |
+| @BeforeEach | Runs before each test |
+| @AfterEach | Runs after each test |
+| @BeforeAll | Runs once before the entire test class |
+| @AfterAll | Runs once after the entire test class |
+| @Nested | Groups tests by context |
+| @ParameterizedTest | Runs one test across multiple datasets |
+| @MethodSource | Supplies test data from a method |
+| @ValueSource | Simple literal test data |
+| @DisplayName | Human-readable test name |
+| @Tag | Categorizes tests |
+| @Disabled | Temporarily skips a test with clear justification |
+| @ExtendWith | Registers extensions |
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.junit.jupiter.api.BeforeEach;
@@ -104,7 +104,7 @@ class OrderTotalTest {
     }
 
     @Test
-    @DisplayName("Tính tổng tiền gồm giá sản phẩm và phí vận chuyển")
+    @DisplayName("Calculates total including item prices and shipping fee")
     void calculatesTotal() {
         long total = calculator.calculate(200_000, 20_000);
 
@@ -113,11 +113,11 @@ class OrderTotalTest {
 }
 ~~~
 
-Đây là unit test. Không cần khởi tạo Spring context hay Docker vì test chỉ kiểm tra phép tính.
+This is a unit test. Neither a Spring context nor Docker is needed because it tests pure arithmetic.
 
-### 3.1. Assertion nên kiểm tra hành vi có ý nghĩa
+### 3.1. Assertions Should Verify Meaningful Behavior
 
-JUnit có các assertion phổ biến:
+Common JUnit assertions:
 
 ~~~java
 assertEquals(expected, actual);
@@ -133,7 +133,7 @@ assertAll(
 );
 ~~~
 
-Với exception, kiểm tra cả loại và thông tin quan trọng nếu đó là một phần contract:
+For exceptions, verify both type and key details if part of the contract:
 
 ~~~java
 IllegalArgumentException error = assertThrows(
@@ -143,11 +143,11 @@ IllegalArgumentException error = assertThrows(
 assertEquals("amount must be non-negative", error.getMessage());
 ~~~
 
-Không nên assert message nội bộ dễ thay đổi nếu message không phải API contract. Hãy ưu tiên kết quả nghiệp vụ, status, dữ liệu được ghi và side effect cần bảo vệ.
+Avoid asserting volatile internal messages unless they are an explicit API contract. Prioritize business outcomes, statuses, persisted records, and protected side effects.
 
-### 3.2. Parameterized test
+### 3.2. Parameterized Tests
 
-Một rule có nhiều input nên dùng parameterized test:
+A single rule with many inputs fits parameterized tests:
 
 ~~~java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -175,51 +175,51 @@ class DiscountCalculatorTest {
 }
 ~~~
 
-Dữ liệu test nên thể hiện boundary, trường hợp bình thường và trường hợp lỗi. Với tiền tệ, dùng kiểu dữ liệu/rounding phù hợp domain; ví dụ long ở đây chỉ minh họa một đơn vị tiền nguyên.
+Test cases should cover boundaries, happy paths, and error cases. For currency, use domain-appropriate types and rounding; long here merely illustrates whole minor units.
 
-## 4. Testcontainers hoạt động như thế nào?
+## 4. How Does Testcontainers Work?
 
-Testcontainers sử dụng Docker-compatible runtime để khởi chạy dependency cho test. Một test thường thực hiện:
+Testcontainers uses a Docker-compatible runtime to launch test dependencies. A typical execution flow:
 
 ~~~text
-JUnit bắt đầu test suite
+JUnit starts test suite
         |
         v
-Testcontainers khởi chạy container
+Testcontainers launches container
         |
         v
-Chờ dependency sẵn sàng
+Waits for dependency readiness
         |
         v
-Test lấy host/port/credentials động
+Test retrieves dynamic host/port/credentials
         |
         v
-Ứng dụng kết nối dependency
+Application connects to dependency
         |
         v
-JUnit chạy assertions
+JUnit runs assertions
         |
         v
-Container được dừng và dọn theo lifecycle
+Container stops and cleans up per lifecycle
 ~~~
 
-Container có thể là một PostgreSQL instance, broker hoặc dịch vụ khác. Test không nên giả định port host cố định vì Testcontainers thường ánh xạ port ngẫu nhiên để tránh xung đột.
+A container can be PostgreSQL, a broker, or another service. Tests must never hardcode host ports because Testcontainers maps random ports to avoid conflicts.
 
-### 4.1. Những khái niệm quan trọng
+### 4.1. Key Concepts
 
-- **Image:** phiên bản phần mềm container được khởi chạy, ví dụ PostgreSQL 16.
-- **Container:** instance thực tế được tạo từ image.
-- **Mapped port:** port trên host được ánh xạ tới port trong container.
-- **Wait strategy:** điều kiện xác định service đã sẵn sàng.
-- **Reusable/static container:** container sống lâu hơn một test method hoặc class tùy cấu hình.
-- **Lifecycle:** ai khởi tạo, dừng và dọn container.
-- **Network:** cách các container giao tiếp với nhau khi test nhiều dependency.
+- **Image:** container software version launched, e.g., PostgreSQL 16.
+- **Container:** running instance created from an image.
+- **Mapped port:** host port mapped to the container's internal port.
+- **Wait strategy:** condition determining when the service is ready.
+- **Reusable/static container:** container outliving one test method or class depending on configuration.
+- **Lifecycle:** who starts, stops, and cleans up containers.
+- **Network:** how containers communicate when testing multiple dependencies.
 
-Testcontainers cần Docker hoặc một môi trường tương thích được cấu hình đúng. Nếu Docker daemon không sẵn sàng, test có thể fail trước khi chạy test body; đây là lỗi môi trường test cần hiển thị rõ.
+Testcontainers requires Docker or a properly configured compatible runtime. If the Docker daemon is unavailable, tests fail before entering test bodies; surface this environment failure clearly.
 
-## 5. Thêm dependency cho JUnit và Testcontainers
+## 5. Adding Dependencies for JUnit and Testcontainers
 
-Với Gradle Groovy DSL, một cấu hình minh họa:
+Illustrative Gradle Groovy DSL configuration:
 
 ~~~groovy
 dependencies {
@@ -236,29 +236,29 @@ tasks.named('test') {
 }
 ~~~
 
-Spring Boot dependency management có thể quản lý version phù hợp cho một số dependency. Nếu dự án không dùng BOM/Dependency Management của Spring Boot, cần khai báo version Testcontainers nhất quán cho các module liên quan, tốt nhất thông qua BOM của Testcontainers.
+Spring Boot dependency management can supply compatible versions for certain dependencies. If the project does not use Spring Boot's BOM/Dependency Management, align Testcontainers module versions consistently, ideally via the Testcontainers BOM.
 
-Với Maven, cần các dependency tương đương trong test scope và cấu hình Surefire/Failsafe tương thích với JUnit Platform. Không nên trộn version ngẫu nhiên của Testcontainers core, JUnit module và database module.
+With Maven, add equivalent test-scope dependencies and configure Surefire/Failsafe for JUnit Platform. Never mix random versions of Testcontainers core, the JUnit module, and database modules.
 
-### 5.1. Kiểm tra dependency tree
+### 5.1. Checking the Dependency Tree
 
-Nếu test không tìm thấy annotation @Testcontainers hoặc class PostgreSQLContainer, kiểm tra dependency đã vào test classpath chưa. Có thể dùng Gradle:
+If tests cannot find `@Testcontainers` or `PostgreSQLContainer`, verify the test classpath. With Gradle:
 
 ~~~bash
 ./gradlew dependencies --configuration testRuntimeClasspath
 ~~~
 
-Hoặc lọc dependency cụ thể:
+Or inspect a specific dependency:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency testcontainers --configuration testRuntimeClasspath
 ~~~
 
-Lệnh cụ thể có thể khác theo tên configuration của dự án. Tránh thêm cùng một thư viện ở nhiều version chỉ để làm IDE hết báo đỏ.
+Exact commands depend on project configuration names. Avoid adding multiple versions of the same library just to silence IDE errors.
 
-## 6. Integration test PostgreSQL với JUnit 5
+## 6. PostgreSQL Integration Testing with JUnit 5
 
-Ví dụ đầu tiên dùng PostgreSQL container và JDBC để chứng minh test kết nối database thực. Đoạn code độc lập với Spring giúp hiểu lifecycle trước khi thêm ApplicationContext.
+The first example uses a PostgreSQL container and raw JDBC to prove real database connectivity. Keeping Spring out first clarifies container lifecycle before introducing ApplicationContext.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -319,11 +319,11 @@ class PostgreSqlIntegrationTest {
 }
 ~~~
 
-Ở đây container là static nên được chia sẻ trong vòng đời class theo JUnit Testcontainers extension. Các test method trong class dùng cùng database instance; do đó cần quản lý dữ liệu test để không phụ thuộc thứ tự. Với container instance field, extension có thể khởi động/dừng theo từng test method, đổi lại thời gian chạy lớn hơn.
+Because the container is static, the JUnit Testcontainers extension shares it across the class lifecycle. Test methods share that database instance, so manage test data to stay order-independent. With an instance field, the extension starts/stops per test method, trading speed for stronger isolation.
 
-### 6.1. Vì sao không hardcode localhost:5432?
+### 6.1. Why Never Hardcode localhost:5432?
 
-Testcontainers ánh xạ port động. Hãy lấy JDBC URL, username và password từ container:
+Testcontainers maps ports dynamically. Retrieve JDBC URL, username, and password from the container:
 
 ~~~java
 postgres.getJdbcUrl();
@@ -331,13 +331,13 @@ postgres.getUsername();
 postgres.getPassword();
 ~~~
 
-Không ghi cố định host port vì một developer có thể đã chạy PostgreSQL ở cổng 5432, CI có thể chạy nhiều job song song, và Docker Desktop có thể cấp port khác.
+Never hardcode host ports because a developer might already run PostgreSQL on 5432, CI might run parallel jobs, and Docker Desktop may assign arbitrary ports.
 
-## 7. Spring Boot kết nối PostgreSQL container
+## 7. Connecting Spring Boot to a PostgreSQL Container
 
-Trong ứng dụng Spring, thường muốn test cả Spring wiring, repository, migration và transaction. JUnit 5 có thể quản lý container; Spring nhận thông tin kết nối thông qua DynamicPropertySource.
+In Spring applications, you normally want to test Spring wiring, repositories, migrations, and transactions together. JUnit 5 manages the container while Spring receives connection details via DynamicPropertySource.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -385,11 +385,11 @@ class OrderDatabaseIntegrationTest {
 }
 ~~~
 
-Spring Boot tạo DataSource từ các thuộc tính động. Test xác nhận ApplicationContext có thể kết nối database thật, thay vì chỉ kiểm tra một repository bằng mock.
+Spring Boot creates the DataSource from these dynamic properties. The test verifies the ApplicationContext connects to a real database rather than mocking a repository.
 
 ### 7.1. @ServiceConnection
 
-Với Spring Boot phiên bản hỗ trợ service connections (từ Spring Boot 3.1), có thể dùng @ServiceConnection để giảm cấu hình property thủ công cho các container được hỗ trợ:
+In Spring Boot versions supporting service connections (Spring Boot 3.1+), `@ServiceConnection` cuts boilerplate property wiring for supported containers:
 
 ~~~java
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -400,11 +400,11 @@ static final PostgreSQLContainer<?> postgres =
     new PostgreSQLContainer<>("postgres:16-alpine");
 ~~~
 
-Cần thêm module Spring Boot Testcontainers tương ứng trong test scope. Cách này tiện khi auto-configuration nhận diện loại container; DynamicPropertySource vẫn hữu ích cho container tùy biến hoặc thuộc tính không được service connection tự cung cấp. Chọn một cơ chế cấu hình rõ ràng, tránh để cả hai cùng ghi đè một property mà không có lý do.
+Add the matching Spring Boot Testcontainers dependency in test scope. This works neatly when auto-configuration recognizes the container type; DynamicPropertySource remains useful for custom containers or properties not auto-wired by service connections. Pick one clear mechanism rather than letting both overwrite the same properties unnecessarily.
 
-## 8. Test repository với database thật
+## 8. Testing Repositories Against a Real Database
 
-Giả sử OrderRepository dùng Spring Data JPA. Một integration test có thể kiểm tra insert, query, unique constraint và mapping:
+Suppose OrderRepository uses Spring Data JPA. An integration test verifies inserts, queries, unique constraints, and mappings:
 
 ~~~java
 @SpringBootTest
@@ -438,11 +438,11 @@ class OrderRepositoryIntegrationTest {
 }
 ~~~
 
-Order và OrderRepository là model/repository minh họa. Trong dự án thật, dùng factory hoặc builder test để tạo entity hợp lệ; tránh tạo object thiếu field bắt buộc rồi chỉ vì test không chạm đến invariant mà tưởng repository đúng.
+Order and OrderRepository are illustrative models/repositories. In real projects, use test factories or builders to construct valid entities; avoid omitting required fields and thinking the repository works only because the test never touched an invariant.
 
-### 8.1. Kiểm tra unique constraint
+### 8.1. Verifying Unique Constraints
 
-Ví dụ hai order không được có cùng external reference:
+For example, two orders must not share the same external reference:
 
 ~~~java
 @Test
@@ -456,35 +456,35 @@ void rejectsDuplicateExternalReference() {
 }
 ~~~
 
-Nếu exception được ném ra bởi database, cần bảo đảm test flush đúng thời điểm. JPA có thể trì hoãn SQL tới flush/commit, nên gọi save mà không flush có thể không làm lỗi xuất hiện ngay trong assertion.
+When exceptions come from the database, ensure the test flushes at the right time. JPA can defer SQL until flush/commit, so calling save without flush may prevent the error from firing inside the assertion block.
 
-## 9. Vì sao database cùng loại production quan trọng?
+## 9. Why Matching the Production Database Engine Matters
 
-H2 hoặc một database in-memory có thể rất hữu ích cho một số test nhanh, nhưng không phải lúc nào cũng tương thích PostgreSQL/MySQL:
+H2 or in-memory databases work nicely for fast tests, yet are not always compatible with PostgreSQL/MySQL:
 
-- SQL dialect và function khác nhau.
-- Kiểu dữ liệu, JSON, UUID, timestamp và collation khác.
-- Locking/isolation semantics khác.
-- Unique constraint và null handling có khác biệt theo engine.
-- Index, query planner và extension không giống.
-- Migration có thể chạy ở H2 nhưng fail trên engine production.
-- Transaction/sequence behavior có thể khác.
+- SQL dialects and functions differ.
+- Data types, JSON, UUIDs, timestamps, and collations differ.
+- Locking/isolation semantics differ.
+- Unique constraints and null handling vary by engine.
+- Indexes, query planners, and extensions differ.
+- Migrations may succeed in H2 yet fail on the production engine.
+- Transaction/sequence behaviors can differ.
 
-Nếu production dùng PostgreSQL, dùng PostgreSQL container để kiểm thử repository và migration quan trọng. Không cần bỏ mọi test in-memory; chỉ cần **không dựa vào H2 để chứng minh production database behavior**.
+If production runs PostgreSQL, use a PostgreSQL container for critical repository and migration tests. You do not have to discard every in-memory test—simply **never rely on H2 to prove production database behavior**.
 
-## 10. Kiểm thử Flyway migration
+## 10. Testing Flyway Migrations
 
-Migration là một phần của ứng dụng. Một repository test chạy được trên schema tự tạo bằng tay nhưng migration production lỗi vẫn có thể làm release thất bại.
+Migrations are part of the application. A repository test passing on a hand-crafted schema can still hide a broken production migration.
 
-Một chiến lược cơ bản:
+A basic strategy:
 
-1. Khởi tạo database rỗng.
-2. Cho ứng dụng/Flyway chạy toàn bộ migration.
-3. Kiểm tra bảng, index, constraint và dữ liệu seed cần thiết.
-4. Chạy repository/service behavior.
-5. Kiểm tra migration từ version cũ nếu có đường nâng cấp quan trọng.
+1. Start an empty database.
+2. Let the application/Flyway run all migrations.
+3. Verify tables, indexes, constraints, and required seed data.
+4. Exercise repository/service behavior.
+5. Test upgrading from an earlier version when major upgrade paths exist.
 
-Ví dụ test kiểm tra schema sau migration:
+Example test checking schema post-migration:
 
 ~~~java
 @SpringBootTest
@@ -522,75 +522,75 @@ class DatabaseMigrationIntegrationTest {
 }
 ~~~
 
-Ví dụ giả định Spring Boot tự cấu hình Flyway và migration nằm đúng thư mục cấu hình. Nếu dự án dùng Liquibase hoặc migration tool khác, kiểm tra theo công cụ đó.
+This assumes Spring Boot auto-configures Flyway and migrations reside in the expected folder. For Liquibase or other migration tools, adapt checks accordingly.
 
-### 10.1. Kiểm tra nâng cấp từ schema cũ
+### 10.1. Testing Upgrades from Older Schemas
 
-Một migration có thể chạy trên database rỗng nhưng fail khi bảng đã có hàng triệu record hoặc constraint cũ. Với migration quan trọng, tạo fixture từ schema/version trước, thêm dữ liệu đại diện, chạy migration rồi xác nhận:
+A migration may pass on an empty database yet fail on tables holding millions of rows or legacy constraints. For critical migrations, seed fixtures at schema version N, populate representative data, run migrations, and verify:
 
-- Dữ liệu cũ được giữ hoặc chuyển đổi đúng.
-- Giá trị default không làm sai business meaning.
-- Unique/index constraint không fail bất ngờ.
-- Thời gian migration phù hợp cửa sổ triển khai.
-- Ứng dụng cũ/mới có thể cùng chạy trong giai đoạn expand-contract.
-- Rollback/forward-fix strategy đã được xác định.
+- Existing data is preserved or transformed properly.
+- Default values do not corrupt business meaning.
+- Unique/index constraints do not fail unexpectedly.
+- Migration duration fits deployment windows.
+- Old and new app versions can coexist during expand-contract.
+- Rollback/forward-fix strategies are defined.
 
-Không nhất thiết mọi migration đều cần một full dataset production-size trong CI. Có thể dùng bộ dữ liệu kiểm thử đại diện, còn performance/locking migration cần một kiểm thử chuyên biệt gần quy mô thực tế.
+Not every migration requires a full production-sized dataset in CI. Use representative test datasets, and run dedicated performance/locking migration rehearsals at near-production scale.
 
-## 11. Transaction và @Transactional trong integration test
+## 11. Transactions and @Transactional in Integration Tests
 
-Spring Test có thể rollback transaction của test method nếu test được cấu hình transactional. Điều này giúp dọn dữ liệu, nhưng cần hiểu ranh giới:
+Spring Test can roll back a test method's transaction when annotated transactional. This aids cleanup, yet understand its limits:
 
-- Transaction trong thread test có thể rollback khi test kết thúc.
-- HTTP request chạy ở server thread khác thường không nằm trong transaction của test client.
-- Async worker hoặc message consumer dùng transaction riêng.
-- External side effect như email/payment không rollback cùng DB.
-- Test gọi commit rõ ràng hoặc chạy propagation khác có thể không được rollback như kỳ vọng.
+- Transactions on the test thread roll back when the test ends.
+- HTTP requests executing on separate server threads normally lie outside the test client's transaction.
+- Async workers or message consumers run in their own transactions.
+- External side effects like emails/payments never roll back with the DB.
+- Tests committing explicitly or calling different propagation behaviors may not roll back as expected.
 
-Ví dụ:
+Example:
 
 ~~~java
 @SpringBootTest
 @Transactional
 class OrderServiceIntegrationTest {
-    // DB work trong transaction test có thể rollback sau mỗi test.
+    // DB work inside the test transaction rolls back after each test.
 }
 ~~~
 
-Không dựa vào @Transactional để dọn mọi trạng thái nếu test có HTTP server, broker hoặc thread nền. Cần cleanup theo từng dependency và xác minh không còn dữ liệu rác.
+Never rely on `@Transactional` to clean up state if the test involves HTTP servers, brokers, or background threads. Clean up each dependency explicitly and verify no stray data lingers.
 
-### 11.1. Khi test transaction commit
+### 11.1. When Testing Transaction Commits
 
-Một số hành vi chỉ xuất hiện sau commit, ví dụ outbox publisher hoặc event listener. Có thể dùng test không rollback hoặc commit rõ theo thiết kế, rồi xóa dữ liệu bằng cleanup có kiểm soát. Test nên xác minh behavior production thực sự sử dụng, không ép mọi code chạy trong transaction giả của test.
+Certain behaviors fire only after commit, such as outbox publishers or event listeners. Use non-transactional tests or explicit commits by design, followed by controlled cleanup. Tests should verify production behavior rather than forcing everything into a synthetic test transaction.
 
-## 12. Cô lập dữ liệu giữa các test
+## 12. Isolating Data Between Tests
 
-Test có thể chạy theo thứ tự khác nhau hoặc song song. Nếu cùng dùng một database/container, dữ liệu cần được cô lập.
+Tests may run in varying orders or in parallel. When sharing one database/container, isolate data cleanly.
 
-Các cách phổ biến:
+Common approaches:
 
-- Tạo unique ID cho từng test.
-- Xóa dữ liệu theo test key sau khi chạy.
-- Dùng schema/database riêng theo test suite hoặc worker.
-- Dùng transaction rollback khi toàn bộ hoạt động nằm trong transaction test.
-- Khởi tạo container theo class hoặc suite khi phù hợp.
-- Dùng migration/reset strategy được kiểm soát.
+- Generate unique IDs per test.
+- Delete data by test key afterward.
+- Use separate schemas/databases per test suite or worker.
+- Use transaction rollbacks when all work stays on the test transaction thread.
+- Scope containers per class or suite where appropriate.
+- Use controlled migration/reset strategies.
 
-Ví dụ unique ID:
+Unique ID example:
 
 ~~~java
 String orderId = "it-" + UUID.randomUUID();
 ~~~
 
-Không dùng ID cố định nếu nhiều test có thể chạy song song trên cùng database. Nếu cần deterministic ID để dễ debug, thêm namespace theo test class/worker.
+Never use fixed IDs when parallel tests share a database. If deterministic IDs help debugging, namespace them by test class/worker.
 
-### 12.1. Tránh cleanup quá rộng
+### 12.1. Avoid Overly Broad Cleanup
 
-Một câu lệnh xóa toàn bộ bảng trong @AfterEach có thể xóa dữ liệu của test đang chạy song song. Nếu dùng truncate/cascade, chỉ dùng trên database/schema riêng mà test đó sở hữu. Tránh dùng shared development database làm Testcontainers substitute cho integration suite.
+Truncating entire tables in `@AfterEach` can wipe data belonging to concurrently running tests. Only run truncate/cascade against a database/schema exclusively owned by that test. Never treat a shared development database as a Testcontainers substitute for integration suites.
 
-## 13. Lifecycle: static container hay instance container?
+## 13. Lifecycle: Static Container vs. Instance Container?
 
-JUnit Testcontainers extension hỗ trợ hai kiểu thường gặp:
+The JUnit Testcontainers extension supports two common patterns:
 
 ~~~java
 @Testcontainers
@@ -606,30 +606,30 @@ class ExampleTest {
 }
 ~~~
 
-- **Static field:** container chạy một lần cho test class và dừng sau class. Các method chia sẻ dependency instance.
-- **Instance field:** container có lifecycle theo test method, giúp cô lập mạnh hơn nhưng tốn thời gian khởi động.
+- **Static field:** starts once for the test class and stops afterward; test methods share the container instance.
+- **Instance field:** scoped per test method, offering stronger isolation at higher startup cost.
 
-Lựa chọn phụ thuộc chi phí khởi động, yêu cầu cô lập và trạng thái test. Với database lớn, thường chia sẻ static container trong class nhưng dùng dữ liệu riêng từng test. Với test kiểm tra trạng thái broker hoặc cấu hình có thể thay đổi mạnh, container riêng có thể an toàn hơn.
+Choose based on startup cost, isolation needs, and statefulness. For heavy databases, a static container per class with isolated per-test data is typical. For tests heavily mutating broker state or configs, per-test containers may be safer.
 
-### 13.1. Không để container lifecycle xung đột Spring context cache
+### 13.1. Do Not Let Container Lifecycles Clash with Spring Context Caching
 
-Spring Test cache ApplicationContext giữa các test class có cùng cấu hình. Nếu một class dừng container trong khi context vẫn giữ DataSource trỏ tới container đó, test class tiếp theo có thể gặp connection refused.
+Spring Test caches ApplicationContexts across test classes sharing identical configurations. If one class stops its container while a cached context still holds a DataSource pointing to it, the next test class hits connection refused.
 
-Các cách giảm rủi ro:
+Ways to mitigate:
 
-- Dùng cùng một cấu trúc container/lifecycle cho nhóm test chia sẻ context.
-- Tạo một base class hoặc cấu hình test thống nhất nếu thật sự phù hợp.
-- Tránh nhiều static container khác nhau nhưng Spring context được cache chung với dynamic properties không tương ứng.
-- Chỉ dùng @DirtiesContext khi cần loại bỏ context cache; không dùng bừa bãi vì làm test suite chậm.
-- Cân nhắc suite-level container hoặc service connection được quản lý tập trung nếu số lượng test lớn.
+- Standardize one container/lifecycle structure across classes sharing a context.
+- Use a shared base class or unified test configuration where truly appropriate.
+- Avoid spinning distinct static containers across classes that share a cached Spring context with mismatched dynamic properties.
+- Use `@DirtiesContext` sparingly only when cache invalidation is truly needed; overusing it slows suites dramatically.
+- Consider centrally managed suite-level containers or service connections for large test suites.
 
-Phải xác định rõ ai sở hữu lifecycle container và context. Một cấu hình test chạy ổn riêng từng class nhưng fail khi chạy toàn suite thường có vấn đề ở đây.
+Define clearly who owns container and context lifecycles. Tests passing individually yet failing when run as a whole suite usually stem from this mismatch.
 
-## 14. Testcontainers với message broker
+## 14. Testcontainers with Message Brokers
 
-Một service có thể ghi Order vào PostgreSQL và phát OrderCreated qua Kafka. Unit test producer bằng mock chỉ chứng minh code gọi method; integration test với broker container kiểm tra kết nối, serialization, topic và consumer behavior gần thực tế.
+A service might write Order to PostgreSQL and publish OrderCreated to Kafka. Mocking producers proves only that code calls a method; integration tests with a broker container verify connectivity, serialization, topics, and consumer behavior under realistic conditions.
 
-Ví dụ khái niệm với Kafka container:
+Conceptual example with a Kafka container:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -657,11 +657,11 @@ class KafkaContainerIntegrationTest {
 }
 ~~~
 
-API và package Kafka module phụ thuộc phiên bản Testcontainers. Một số dự án cũ dùng Kafka module/constructor khác; cần theo tài liệu version đã pin. Ví dụ trên chỉ minh họa cách lấy bootstrap servers từ container.
+Kafka module APIs and packages vary by Testcontainers version. Older projects may use different modules/constructors; follow documentation for your pinned version. This snippet merely demonstrates retrieving bootstrap servers from the container.
 
-### 14.1. Cấu hình Spring Kafka
+### 14.1. Configuring Spring Kafka
 
-Có thể truyền bootstrap server động qua DynamicPropertySource:
+Pass bootstrap servers dynamically via DynamicPropertySource:
 
 ~~~java
 @DynamicPropertySource
@@ -673,23 +673,23 @@ static void kafkaProperties(DynamicPropertyRegistry registry) {
 }
 ~~~
 
-Sau đó khởi tạo producer/consumer bean theo cấu hình ứng dụng. Cần bảo đảm topic được tạo đúng, serializer/deserializer tương thích và listener có đủ thời gian xử lý trước khi assertion.
+Then wire producer/consumer beans per application configuration. Ensure topics exist, serializers/deserializers match, and listeners have time to process before asserting.
 
-### 14.2. Test publish và consume
+### 14.2. Testing Publish and Consume
 
-Một test hữu ích nên kiểm tra:
+A valuable test checks:
 
-1. Producer gửi event có key và schema đúng.
-2. Broker nhận record.
-3. Consumer đọc được payload.
-4. Business handler tạo trạng thái đúng.
-5. Duplicate event không tạo side effect lần hai.
-6. Event sai schema/poison message được xử lý theo policy.
-7. Retry/DLQ behavior được kiểm tra ở test chuyên biệt.
+1. Producer emits events with proper keys and schemas.
+2. Broker accepts records.
+3. Consumer reads payloads.
+4. Business handlers produce expected state.
+5. Duplicate events trigger no second side effect.
+6. Malformed schemas/poison messages follow policy.
+7. Retries/DLQs have dedicated tests.
 
-Không dùng sleep cố định để chờ consumer. Dùng Awaitility hoặc polling có timeout và điều kiện cụ thể; nếu không, test sẽ chậm và flaky.
+Never use fixed sleeps waiting on consumers. Use Awaitility or bounded polling with explicit conditions; otherwise tests turn slow and flaky.
 
-Ví dụ polling đơn giản:
+Simple polling example:
 
 ~~~java
 await()
@@ -702,11 +702,11 @@ await()
     });
 ~~~
 
-Đoạn code cần dependency Awaitility và import tương ứng. Polling phải có timeout ngắn hợp lý và failure message đủ để debug.
+Requires the Awaitility dependency and matching imports. Set reasonable short timeouts and informative failure messages for debugging.
 
-## 15. Testcontainers với RabbitMQ, Redis và các dependency khác
+## 15. Testcontainers with RabbitMQ, Redis, and Other Dependencies
 
-Testcontainers có nhiều module tích hợp. Ví dụ khái niệm:
+Testcontainers offers many integrations. Conceptual examples:
 
 ~~~java
 // Redis: org.testcontainers:redis
@@ -714,39 +714,39 @@ GenericContainer<?> redis =
     new GenericContainer<>("redis:7-alpine")
         .withExposedPorts(6379);
 
-// RabbitMQ: module RabbitMQ tương ứng
-// Có thể dùng container chuyên biệt hoặc GenericContainer.
+// RabbitMQ: corresponding RabbitMQ module
+// Can use a dedicated container module or GenericContainer.
 ~~~
 
-Lấy host/port qua container:
+Retrieve host/port from the container:
 
 ~~~java
 String host = redis.getHost();
 Integer port = redis.getMappedPort(6379);
 ~~~
 
-Không assume service luôn ở localhost:6379 trên host. Trong một Docker network, container-to-container có thể dùng alias và internal port; test JVM chạy trên host thường dùng host/mapped port.
+Never assume services listen on host localhost:6379. Inside a Docker network, containers address each other via aliases and internal ports; host-side JVM tests use host and mapped ports.
 
-### 15.1. Chọn image có chủ đích
+### 15.1. Choosing Images Intentionally
 
-- Pin major/minor hoặc digest phù hợp mức tái lập.
-- Chọn image được duy trì và có nguồn đáng tin.
-- Cân nhắc kiến trúc CPU của developer/CI.
-- Không dùng tag latest trong suite quan trọng vì nội dung image có thể đổi mà source không đổi.
-- Nâng image có kế hoạch và chạy lại migration/compatibility tests.
+- Pin major/minor tags or digests for reproducibility.
+- Pick maintained images from trusted sources.
+- Account for developer/CI CPU architectures.
+- Never use `latest` tags in critical suites because image contents drift without source changes.
+- Upgrade images deliberately and re-run migration/compatibility tests.
 
-Một image pin không đảm bảo tuyệt đối tái lập nếu registry thay đổi tag; digest là định danh mạnh hơn khi cần cố định artifact.
+A pinned tag is not strictly immutable if a registry overwrites tags; digests offer stronger pinning when immutability is required.
 
-## 16. Kiểm thử HTTP API với Spring MVC
+## 16. Testing HTTP APIs with Spring MVC
 
-Có hai lựa chọn phổ biến:
+Two common choices:
 
-- **MockMvc:** chạy Spring MVC stack trong test context mà không cần mở server port thật.
-- **RANDOM_PORT/WebTestClient/HTTP client:** chạy server thật trên port ngẫu nhiên và gửi request qua HTTP.
+- **MockMvc:** exercises the Spring MVC stack inside the test context without opening a real server port.
+- **RANDOM_PORT/WebTestClient/HTTP client:** starts a real server on a random port and sends real HTTP requests.
 
-MockMvc phù hợp để kiểm tra controller, filter, validation, serialization và service wiring. RANDOM_PORT phù hợp khi muốn kiểm tra network boundary, server configuration hoặc behavior phụ thuộc container thực.
+MockMvc suits verifying controllers, filters, validation, serialization, and service wiring. RANDOM_PORT suits verifying network boundaries, server configs, or behavior tied to real servlet containers.
 
-Ví dụ MockMvc với SpringBootTest:
+MockMvc example with SpringBootTest:
 
 ~~~java
 @SpringBootTest
@@ -775,9 +775,9 @@ class OrderApiIntegrationTest {
 }
 ~~~
 
-Ví dụ cần import MockMvc, request builder, MediaType và jsonPath. Nó minh họa controller + Spring context; để kiểm tra DB thật, class cần cấu hình Testcontainers database như các phần trước.
+Requires MockMvc, request builder, MediaType, and jsonPath imports. This illustrates controller + Spring context; to test against a real DB, configure a Testcontainers database as shown earlier.
 
-### 16.1. Kiểm tra HTTP server thực
+### 16.1. Testing a Real HTTP Server
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -788,16 +788,16 @@ class OrderHttpIntegrationTest {
 
     @Test
     void healthEndpointResponds() {
-        // Gửi HTTP request tới localhost với port được cấp động.
+        // Send HTTP request to localhost using the dynamically assigned port.
     }
 }
 ~~~
 
-Không hardcode 8080 vì test song song và môi trường developer có thể đã dùng port này. Với HTTP integration, kiểm tra response body, headers, status và side effect nghiệp vụ khi phù hợp.
+Never hardcode 8080 because parallel tests or developer processes may already bind it. For HTTP integration tests, assert response bodies, headers, statuses, and business side effects where relevant.
 
-## 17. Test database + broker trong cùng một service
+## 17. Testing Database + Broker Within One Service
 
-Một workflow thường có transactional outbox:
+Workflows frequently involve a transactional outbox:
 
 ~~~text
 HTTP POST /orders
@@ -820,30 +820,30 @@ Outbox publisher -> Kafka
 Consumer -> downstream state
 ~~~
 
-Một component test có thể dựng PostgreSQL và Kafka containers cùng lúc để xác minh wiring và contract. Nhưng test phải có mục tiêu rõ:
+A component test can launch PostgreSQL and Kafka containers together to verify wiring and contracts. Keep test objectives crisp:
 
-- Sau khi tạo order, row Order được commit.
-- Outbox row được ghi cùng transaction.
-- Publisher phát event với stable eventId.
-- Consumer xử lý event và tạo downstream state đúng.
-- Nếu publisher gửi lại, consumer không tạo side effect trùng.
+- After creating an order, the Order row commits.
+- The outbox row writes in the same transaction.
+- The publisher emits the event with a stable eventId.
+- The consumer processes the event and creates expected downstream state.
+- If the publisher resends, the consumer produces no duplicate side effects.
 
-Không nhất thiết mỗi test repository đều khởi động cả PostgreSQL và Kafka. Tách test DB, broker và một số ít component flow giúp chẩn đoán nhanh hơn.
+Every repository test does not need both PostgreSQL and Kafka. Keeping focused DB tests, broker tests, and select component flows speeds up diagnosis.
 
-### 17.1. Kiểm tra atomicity của outbox
+### 17.1. Testing Outbox Atomicity
 
-Test có thể mô phỏng transaction rollback:
+Tests can simulate transaction rollbacks:
 
-- Gây lỗi trước commit và xác nhận cả Order lẫn Outbox đều không tồn tại.
-- Commit thành công và xác nhận cả hai tồn tại.
-- Publisher crash sau publish nhưng trước khi đánh dấu sent; event có thể được gửi lại.
-- Consumer dedup theo eventId và không nhân đôi business effect.
+- Fail before commit and assert neither Order nor Outbox exists.
+- Succeed on commit and assert both exist.
+- Crash the publisher after publishing yet before marking sent; the event can be resent.
+- Consumer deduplicates by eventId without doubling business effects.
 
-Đây là behavior quan trọng của hệ thống phân tán; chỉ assert rằng publisher method được gọi một lần là chưa đủ.
+This is core distributed-systems behavior; merely asserting a publisher mock was invoked once is insufficient.
 
-## 18. Test dữ liệu bất đồng bộ đúng cách
+## 18. Testing Asynchronous Data Properly
 
-Một consumer có thể xử lý event sau khi test method đã gửi message. Cách chờ nên dựa trên điều kiện cuối:
+A consumer may process an event after the test method finishes sending. Wait on the final condition:
 
 ~~~java
 await()
@@ -856,109 +856,109 @@ await()
     });
 ~~~
 
-Tránh:
+Avoid:
 
 ~~~java
 Thread.sleep(5000);
 ~~~
 
-Sleep cố định có hai vấn đề: nếu consumer nhanh, test lãng phí thời gian; nếu consumer chậm hơn, test vẫn fail. Polling có timeout mô tả điều kiện cần đạt và cho biết lỗi khi không đạt.
+Fixed sleeps fail twice: when consumers are fast, tests waste time; when consumers run slower, tests still flake. Bounded polling expresses the target condition and diagnoses unmet assertions.
 
-### 18.1. Timeout phải phản ánh hợp đồng
+### 18.1. Timeouts Must Reflect Contracts
 
-Một test chạy trong CI chậm hơn local. Timeout nên đủ cho môi trường CI nhưng không quá dài để che deadlock. Với mỗi async test:
+CI runs slower than local machines. Timeouts should accommodate CI without masking deadlocks. For every async test:
 
-- Đặt timeout có lý do.
-- Poll trạng thái có ý nghĩa.
-- Khi fail, in correlation ID, topic/partition/offset hoặc trạng thái hiện tại.
-- Không retry test thất bại vô hạn để làm xanh pipeline.
-- Dọn message/state của test.
+- Choose a reasoned timeout.
+- Poll meaningful state.
+- On failure, print correlation IDs, topic/partition/offset, or current state.
+- Never retry failing tests indefinitely just to get green builds.
+- Clean up test messages/state.
 
-## 19. Test contract và schema evolution
+## 19. Testing Contracts and Schema Evolution
 
-Testcontainers giúp chạy broker thật, nhưng không thay thế contract testing. Producer/consumer cần kiểm tra:
+Testcontainers runs real brokers, yet does not replace contract testing. Producers/consumers must verify:
 
 - Schema compatibility.
 - Required/optional fields.
 - Semantic meaning.
-- Event identity và aggregate version.
+- Event identities and aggregate versions.
 - Ordering assumptions.
-- Retry, duplicate và replay.
-- Backward/forward compatibility theo policy.
+- Retries, duplicates, and replays.
+- Backward/forward compatibility per policy.
 
-Một producer có thể gửi JSON hợp lệ nhưng consumer vẫn hiểu sai semantics. Ví dụ field amount đổi từ “đơn vị đồng” sang “đơn vị xu” mà tên và kiểu vẫn giữ nguyên. Contract test schema không tự phát hiện thay đổi ý nghĩa; cần domain tests và review.
+A producer can emit valid JSON that consumers misinterpret semantically—for example changing an amount field from "whole units" to "minor subunits" while keeping name and type unchanged. Schema contract tests alone miss semantic shifts; domain tests and reviews are needed.
 
-### 19.1. Kiểm tra compatibility qua nhiều phiên bản
+### 19.1. Verifying Compatibility Across Versions
 
-Một test có thể deserialize fixture event của phiên bản cũ bằng consumer mới, hoặc xác minh producer mới vẫn tương thích với consumer cũ theo contract đã chọn. Giữ fixture có nguồn gốc/version rõ và tránh chỉ copy JSON tùy ý vào test.
+Tests can deserialize archived old-version event fixtures with new consumers, or check that new producers stay compatible with old consumers per contract. Maintain versioned fixtures with clear provenance instead of pasting arbitrary JSON snippets.
 
-## 20. Kiểm thử transaction, locking và concurrency
+## 20. Testing Transactions, Locking, and Concurrency
 
-Database container cho phép test behavior gần production engine:
+Database containers let you test engine-accurate concurrency behaviors:
 
-- Unique constraint khi hai request cùng ghi business key.
-- Optimistic locking và version column.
-- Pessimistic lock/row contention.
-- Isolation level và lost update.
-- Atomic conditional update.
-- Transaction rollback.
-- Deadlock handling/retry policy.
+- Unique constraints when two requests write the same business key.
+- Optimistic locking and version columns.
+- Pessimistic locks/row contention.
+- Isolation levels and lost updates.
+- Atomic conditional updates.
+- Transaction rollbacks.
+- Deadlock handling/retry policies.
 
-Một test concurrency cần đồng bộ worker có chủ đích, dùng dữ liệu riêng và timeout. Không nên dựa vào Thread.sleep để “tạo race condition”. Có thể dùng CountDownLatch, CyclicBarrier hoặc ExecutorService để điều khiển thời điểm hai transaction cùng thực hiện.
+Concurrency tests must deliberately synchronize workers using isolated data and timeouts. Never rely on `Thread.sleep` hoping to "trigger a race condition." Use `CountDownLatch`, `CyclicBarrier`, or `ExecutorService` to overlap two transactions cleanly.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 ExecutorService pool = Executors.newFixedThreadPool(2);
 CountDownLatch ready = new CountDownLatch(2);
 CountDownLatch start = new CountDownLatch(1);
 
-// Mỗi worker:
-// 1. Mở transaction riêng
-// 2. Đọc cùng trạng thái
+// Each worker:
+// 1. Opens its own transaction
+// 2. Reads the same state
 // 3. ready.countDown()
 // 4. start.await()
-// 5. Thực hiện cập nhật
-// 6. Ghi nhận kết quả
+// 5. Performs update
+// 6. Records outcome
 ~~~
 
-Sau test cần assert invariant cuối, ví dụ số reservation thành công không vượt lượng token. Đừng chỉ assert một thread nhận exception; hệ thống có thể vẫn ghi dữ liệu sai ở transaction còn lại.
+Afterward, assert final invariants—for instance, successful reservations never exceed available tokens. Never assert only that one thread threw an exception; the surviving transaction could still have corrupted data.
 
-### 20.1. Test thực tế với engine thật
+### 20.1. Real-Engine Fidelity
 
-Một concurrency test trên H2 có thể không tái hiện locking hoặc isolation của PostgreSQL. Dùng cùng engine production cho test có rủi ro dữ liệu, tài chính hoặc stock correctness.
+A concurrency test on H2 may fail to reproduce PostgreSQL locking or isolation semantics. Run tests guarding financial, inventory, or data integrity invariants on the production database engine family.
 
-## 21. Kiểm thử migration và rollback compatibility
+## 21. Testing Migrations and Rollback Compatibility
 
-Migration trong hệ thống triển khai rolling update có thể gặp ứng dụng version cũ và mới cùng chạy. Test nên mô phỏng:
+During rolling updates, migrations run while old and new app versions coexist. Tests should simulate:
 
-1. Database schema version N.
-2. Seed dữ liệu như production cũ.
-3. Chạy migration lên N+1.
-4. Chạy code mới.
-5. Khi cần, xác minh code cũ vẫn đọc được trong cửa sổ tương thích.
-6. Kiểm tra data backfill và invariant.
-7. Xác định rollback chỉ đổi application hay cần forward fix/data repair.
+1. Database at schema version N.
+2. Seed production-like data.
+3. Run migration to N+1.
+4. Run new code.
+5. Where needed, verify old code still reads cleanly within the compatibility window.
+6. Verify backfills and invariants.
+7. Clarify whether rollback merely reverts the app or requires forward-fixes/data repair.
 
-Không giả định mọi DDL đều rollback dễ dàng hoặc migration destructive có thể đảo ngược. Với thay đổi lớn, dùng expand-contract: thêm cấu trúc mới, chuyển traffic, backfill/verify, rồi mới xóa cấu trúc cũ sau deprecation window.
+Never assume every DDL rolls back effortlessly or destructive migrations are reversible. For major changes, apply expand-contract: add new structures, shift traffic, backfill/verify, and remove old structures after the deprecation window.
 
-## 22. Kiểm thử security integration ở mức phù hợp
+## 22. Appropriate Security Integration Testing
 
-Integration test cũng có thể xác minh:
+Integration tests can also verify:
 
-- Spring Security filter chain hoạt động.
-- Endpoint yêu cầu authentication.
-- Role/scope được ánh xạ đúng.
-- Service-to-service identity được kiểm tra.
-- Database role chỉ có quyền cần thiết.
-- TLS/certificate configuration nếu test environment hỗ trợ.
-- Secret được inject qua property/reference và không log ra output.
+- Spring Security filter chain enforcement.
+- Endpoints require authentication.
+- Roles/scopes map properly.
+- Service-to-service identities are checked.
+- Database roles hold least-privilege permissions.
+- TLS/certificate configs where test environments support them.
+- Secrets inject via properties/references and never appear in logs.
 
-Không đưa secret thật vào test source, fixture hoặc CI logs. Dùng credential dùng riêng cho container, biến môi trường test hoặc secret store được kiểm soát. Testcontainers database username/password đơn giản chỉ dành cho môi trường test cô lập.
+Never commit real secrets into test sources, fixtures, or CI logs. Use container-only credentials, test env vars, or controlled secret stores. Simple Testcontainers DB usernames/passwords belong strictly to isolated tests.
 
-## 23. Tổ chức test suite theo tag và nhóm chạy
+## 23. Organizing Test Suites by Tags and Execution Groups
 
-Không phải integration test nào cũng cần chạy ở mỗi vòng feedback. Có thể dùng JUnit tags:
+Not every integration test needs to run on every rapid feedback loop. Use JUnit tags:
 
 ~~~java
 @Tag("integration")
@@ -966,7 +966,7 @@ class OrderRepositoryIT {
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 @Tag("component")
@@ -974,23 +974,23 @@ class CheckoutComponentIT {
 }
 ~~~
 
-Một chiến lược CI minh họa:
+Illustrative CI strategy:
 
-| Nhóm | Khi chạy | Mục tiêu |
+| Group | When Run | Goal |
 |---|---|---|
-| Unit | Mọi commit/PR | Feedback nhanh |
-| Slice | Mọi PR | Kiểm tra Spring layer |
-| Integration | PR và main branch | DB/broker behavior thật |
-| Contract | PR producer/consumer | Compatibility |
-| Component | PR quan trọng hoặc nightly | Một service và dependencies |
-| E2E | Nightly/release/canary | Hành trình trọng điểm |
-| Migration/performance | Theo thay đổi và lịch riêng | Rủi ro dữ liệu/capacity |
+| Unit | Every commit/PR | Fast feedback |
+| Slice | Every PR | Verify Spring layers |
+| Integration | PR and main branch | Real DB/broker behavior |
+| Contract | Producer/consumer PRs | Compatibility |
+| Component | Key PRs or nightly | One service and dependencies |
+| E2E | Nightly/release/canary | Critical user journeys |
+| Migration/performance | By change and separate schedule | Data/capacity risks |
 
-Tên nhóm và cách chạy phụ thuộc build. Dùng JUnit tags, Gradle tasks hoặc Maven profiles nhưng phải bảo đảm test quan trọng không bị bỏ khỏi pipeline mặc định ngoài ý muốn.
+Group names and execution commands depend on build config. Use JUnit tags, Gradle tasks, or Maven profiles while ensuring critical tests are never accidentally dropped from default pipelines.
 
-## 24. CI với Docker và Testcontainers
+## 24. CI with Docker and Testcontainers
 
-CI runner cần môi trường Docker-compatible. Một pipeline thường:
+CI runners need a Docker-compatible environment. A typical pipeline:
 
 ~~~text
 Checkout source
@@ -1014,78 +1014,78 @@ Collect test reports/container logs
 Build artifact + publish only if checks pass
 ~~~
 
-### 24.1. Những điều cần chuẩn bị
+### 24.1. Prerequisites
 
-- Docker daemon hoặc Testcontainers Cloud/remote runtime được cấu hình phù hợp.
-- Quyền truy cập image registry.
-- Network/DNS đủ để pull image và test kết nối.
-- CPU/RAM đủ cho database/broker.
-- Timeout phù hợp với runner.
-- Artifact lưu test report và log khi fail.
-- Image version được pin.
-- Không để container/test data tồn tại ngoài lifecycle ngoài ý muốn.
+- Properly configured Docker daemon or Testcontainers Cloud/remote runtime.
+- Image registry access permissions.
+- Network/DNS able to pull images and test connections.
+- Sufficient CPU/RAM for databases/brokers.
+- Runner-appropriate timeouts.
+- Artifact archiving for test reports and logs on failure.
+- Pinned image versions.
+- Clean teardown so containers/test data never leak past lifecycle.
 
-### 24.2. Không bỏ qua test khi Docker không có
+### 24.2. Never Skip Tests Silently When Docker Is Missing
 
-Có thể dùng cấu hình disabledWithoutDocker cho một số test local tùy mục đích, nhưng trong CI bắt buộc kiểm thử integration thì Docker unavailable phải khiến pipeline báo lỗi rõ. Nếu mọi test tự động skip khi không có Docker, pipeline xanh nhưng không hề kiểm tra dependency thật.
+You may allow `disabledWithoutDocker` locally for specific developer ergonomics, yet in mandatory CI integration gates, Docker unavailability must fail the pipeline clearly. If tests silently skip without Docker, pipelines go green without verifying real dependencies.
 
-Phân biệt **local developer convenience** với **CI acceptance policy**.
+Distinguish **local developer convenience** from **CI acceptance policy**.
 
-### 24.3. Build cache và image pull
+### 24.3. Build Caches and Image Pulls
 
-Pull image có thể chiếm nhiều thời gian. Có thể cache layer/image ở runner theo policy, nhưng không dùng image cache cũ thiếu kiểm chứng hoặc chia sẻ mutable state giữa job không an toàn. Test vẫn phải chạy với image digest/version dự kiến.
+Pulling images takes time. Runners can cache image layers per policy, yet avoid stale unverified image caches or unsafe mutable state across jobs. Tests must run against intended image digests/versions.
 
-## 25. Parallel execution và tài nguyên
+## 25. Parallel Execution and Resources
 
-JUnit có thể chạy test song song, nhưng container và database state cần được thiết kế cho điều đó.
+JUnit can run tests in parallel, provided containers and database state are built for it.
 
-Rủi ro:
+Risks:
 
-- Hai test cùng dùng một ID.
-- Hai class cùng migrate một database.
-- Một test xóa bảng khi test khác đang chạy.
-- Broker topic dùng chung và consumer nhận message của test khác.
-- Container bị dừng trong khi Spring context khác vẫn sử dụng.
-- Nhiều container cùng lúc làm CI hết RAM/CPU.
-- Port cố định xung đột.
+- Two tests colliding on the same ID.
+- Two classes migrating one database concurrently.
+- One test truncating tables while another runs.
+- Shared broker topics delivering another test's messages.
+- Stopping a container while another Spring context still uses it.
+- Too many simultaneous containers exhausting CI RAM/CPU.
+- Hardcoded port collisions.
 
-Cách xử lý:
+Mitigations:
 
-- Namespace dữ liệu theo test/worker.
-- Topic/schema riêng hoặc unique key.
-- Không cleanup toàn cục trên shared database.
-- Giới hạn parallelism theo tài nguyên.
-- Dùng lifecycle container nhất quán.
-- Cân nhắc tách test cần isolation cao sang process/task riêng.
-- Thu log và thread dump khi test treo.
+- Namespace data by test/worker.
+- Separate topics/schemas or unique keys.
+- Avoid global cleanups on shared databases.
+- Bound parallelism to available resources.
+- Keep container lifecycles consistent.
+- Isolate tests needing strict separation into separate tasks/processes.
+- Collect logs and thread dumps on hangs.
 
-Chạy song song chỉ hữu ích nếu test độc lập và runner đủ tài nguyên. Tăng số thread có thể làm suite chậm hơn khi database hoặc Docker đã bão hòa.
+Parallel execution helps only when tests are isolated and runners have headroom. Adding threads slows suites once Docker or the database saturates.
 
-## 26. Testcontainers và Spring context cache
+## 26. Testcontainers and Spring Context Caching
 
-Một lỗi thường gặp là mỗi test class tạo một container riêng nhưng Spring tái sử dụng context được cấu hình bởi container đã dừng. Kết quả là test đầu pass, test sau báo connection refused.
+A frequent mistake is creating a fresh container per test class while Spring reuses a cached context configured against the first, now-stopped container. The first test passes; subsequent tests fail with connection refused.
 
-Cần thống nhất strategy:
+Standardize on one strategy:
 
-- Một static container dùng chung cho một context/configuration.
-- Một test base/configuration quản lý lifecycle chung nếu nhóm test cùng dependency.
-- Container suite-level khi cần tối ưu startup và đã có cơ chế cleanup đáng tin.
-- Context riêng khi endpoint/credentials/container thực sự khác nhau.
-- Tránh @DirtiesContext hàng loạt chỉ để chữa triệu chứng lifecycle.
+- One shared static container per context/configuration.
+- A unified base class/test configuration managing lifecycle across classes sharing dependencies.
+- Suite-level containers for faster startup when cleanup is rock-solid.
+- Distinct contexts when endpoints/credentials/containers genuinely differ.
+- Avoid plastering `@DirtiesContext` everywhere just to mask lifecycle issues.
 
-Không tạo static singleton container bằng utility tùy tiện nếu JUnit/Spring lifecycle không được hiểu rõ. Một singleton sai có thể sống qua test suite, giữ resource và khiến test phụ thuộc thứ tự.
+Never build ad-hoc static singleton containers in utilities without understanding JUnit/Spring lifecycles. Mismanaged singletons outlive suites, leak resources, and introduce test-order dependencies.
 
-## 27. Chờ readiness đúng cách
+## 27. Waiting for Readiness Properly
 
-Container process chạy không đồng nghĩa database/broker đã nhận kết nối. Testcontainers module thường có wait strategy phù hợp, nhưng container tùy chỉnh có thể cần cấu hình:
+A running container process does not mean the database/broker accepts connections yet. Testcontainers modules supply sensible wait strategies, while custom containers may need:
 
-- Log message readiness.
-- HTTP health endpoint.
-- TCP port open.
-- Healthcheck.
-- Custom wait strategy với timeout.
+- Readiness log messages.
+- HTTP health endpoints.
+- Open TCP ports.
+- Container healthchecks.
+- Custom wait strategies with timeouts.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 container.waitingFor(
@@ -1095,11 +1095,11 @@ container.waitingFor(
 );
 ~~~
 
-Chỉ dùng endpoint thật phản ánh dependency sẵn sàng cho test. Một TCP port mở nhưng schema migration chưa xong vẫn có thể làm test flaky.
+Target endpoints that reflect genuine readiness for tests. An open TCP port before schema migrations finish still produces flaky tests.
 
-## 28. Test data builder và fixture
+## 28. Test Data Builders and Fixtures
 
-Fixture tốt giúp test tập trung vào hành vi:
+Clean fixtures keep tests focused on behavior:
 
 ~~~java
 final class OrderTestData {
@@ -1114,40 +1114,40 @@ final class OrderTestData {
 }
 ~~~
 
-Builder/factory nên tạo object hợp lệ theo domain invariants, cho phép override field cần thiết và không giấu logic quan trọng. Tránh một ObjectMother khổng lồ với hàng trăm flag tùy chọn khiến test không rõ dữ liệu thực tế.
+Builders/factories should construct domain-valid objects, allow overriding relevant fields, and avoid hiding critical logic. Avoid giant ObjectMothers full of hundreds of flags obscuring actual test data.
 
-Với database, fixture cần phản ánh constraint thật và không dùng chung ID giữa test chạy song song. Dữ liệu nhạy cảm nên là synthetic, không sao chép customer production vào local container.
+For databases, fixtures must satisfy real constraints and avoid ID collisions under parallel runs. Use synthetic test data—never copy production customer records into local containers.
 
-## 29. Kiểm tra cả dữ liệu và side effect
+## 29. Verifying Both Data and Side Effects
 
-Một integration test không nên chỉ xác nhận method trả về một object. Tùy use case, cần kiểm tra:
+An integration test should do more than check a method's return value. Depending on the use case, verify:
 
-- Database row/relationship đúng.
-- Transaction commit/rollback.
-- Event/outbox được ghi.
-- Cache invalidation hoặc update.
-- Audit record.
-- HTTP status/body/headers.
-- Duplicate request không nhân đôi effect.
-- Error path không để lại trạng thái nửa vời.
+- Correct database rows/relationships.
+- Transaction commits/rollbacks.
+- Persisted events/outbox rows.
+- Cache invalidations or updates.
+- Audit records.
+- HTTP statuses/bodies/headers.
+- Duplicate requests cause no double effects.
+- Error paths leave no half-baked state.
 
-Ví dụ create order:
+Example create-order assertions:
 
 ~~~text
-Gửi POST /orders
+Send POST /orders
     |
     +--> HTTP 201 + orderId
-    +--> Order row tồn tại
-    +--> Outbox OrderCreated tồn tại
-    +--> Tổng tiền và currency đúng
-    +--> Không có payment charge ngoài ý muốn
+    +--> Order row exists
+    +--> Outbox OrderCreated exists
+    +--> Total and currency match
+    +--> No unintended payment charges
 ~~~
 
-Không phải test nào cũng phải kiểm tra tất cả. Chọn các assertion trực tiếp chứng minh contract quan trọng của test case.
+Not every test checks every item. Assert the outcomes that directly prove the test case's contract.
 
-## 30. Kiểm thử idempotency và retry
+## 30. Testing Idempotency and Retries
 
-Trong hệ thống phân tán, request có thể được gửi lại sau timeout. Integration test nên xác minh cùng idempotency key không tạo hai order/payment effects:
+In distributed systems, requests resend after timeouts. Integration tests should prove identical idempotency keys never create duplicate order/payment effects:
 
 ~~~java
 @Test
@@ -1162,26 +1162,26 @@ void repeatedRequestWithSameIdempotencyKeyDoesNotDuplicateOrder() {
 }
 ~~~
 
-Đây là ví dụ cần điều chỉnh theo API thật. Cần test thêm trường hợp cùng key nhưng payload khác; hệ thống thường phải trả conflict hoặc quy tắc đã định nghĩa thay vì âm thầm dùng kết quả cũ cho một yêu cầu khác.
+Adapt to your real API. Also test reusing the same key with a different payload; systems should return conflict or follow defined rules rather than silently returning stale mismatched results.
 
-Với payment provider, test sandbox/fake provider có contract riêng; PostgreSQL container không chứng minh provider thực xử lý idempotency đúng. Khi outcome timeout chưa rõ, kiểm tra lookup/reconciliation thay vì retry capture bằng key mới.
+For payment providers, test against sandboxes/fake providers per their contracts; a PostgreSQL container cannot prove a live provider handles idempotency properly. On timeout with unknown outcomes, test status lookups/reconciliation rather than retrying capture with a fresh key.
 
-## 31. Kiểm tra consumer duplicate và out-of-order
+## 31. Testing Consumer Duplicates and Out-of-Order Events
 
-Một consumer cần test:
+Consumers need tests for:
 
-- Event gửi hai lần chỉ tạo một business effect.
-- Event version cũ vẫn được xử lý theo compatibility policy.
-- Event đến sai thứ tự không làm state lùi.
-- Missing sequence/gap được phát hiện.
-- Poison message không chặn vô hạn partition.
-- Retry/DLQ có observability và replay procedure.
+- Delivering an event twice produces one business effect.
+- Older event versions follow compatibility policies.
+- Out-of-order events do not regress state.
+- Missing sequences/gaps are detected.
+- Poison messages never wedge partitions forever.
+- Retries/DLQs have observability and replay procedures.
 
-Ví dụ logic version:
+Example version check logic:
 
 ~~~java
 if (event.version() <= aggregate.getVersion()) {
-    return; // duplicate hoặc event cũ theo policy
+    return; // duplicate or stale event per policy
 }
 if (event.version() != aggregate.getVersion() + 1) {
     throw new MissingSequenceException();
@@ -1189,30 +1189,30 @@ if (event.version() != aggregate.getVersion() + 1) {
 aggregate.apply(event);
 ~~~
 
-Đây chỉ là mô hình cho aggregate có sequence liên tục. Không áp dụng kiểm tra version liên tiếp cho mọi loại event; semantics phải theo domain contract. Integration test cần chứng minh database state cuối, inbox/dedup record và offset/ACK behavior.
+This models aggregates with contiguous sequences. Do not enforce contiguous checks blindly on all event types; match domain semantics. Integration tests must assert final DB state, inbox/dedup rows, and offset/ACK behavior.
 
-## 32. Kiểm thử external HTTP dependency
+## 32. Testing External HTTP Dependencies
 
-Không phải dependency nào cũng có thể hoặc nên chạy trong container. Với payment/email/provider API, có thể dùng WireMock hoặc service giả lập để điều khiển response:
+Not every external dependency can or should run inside a container. For payment/email/third-party APIs, use WireMock or mock servers to drive responses:
 
-- 2xx thành công.
-- 4xx không retry.
-- 5xx retry có giới hạn.
-- Timeout sau khi provider đã xử lý.
-- Connection reset.
-- Response malformed.
-- Rate limit/429 với Retry-After.
-- TLS/authentication failure.
+- 2xx success.
+- 4xx non-retryable.
+- 5xx bounded retries.
+- Timeout after the provider already processed.
+- Connection resets.
+- Malformed responses.
+- Rate limit/429 with Retry-After.
+- TLS/authentication failures.
 
-Mục tiêu là mô phỏng failure mode có chủ đích. Nhưng test với mock server không chứng minh integration thực tế với provider production; cần contract/sandbox tests hoặc kiểm thử định kỳ phù hợp.
+The goal is simulating failure modes intentionally. Keep in mind mock server tests do not prove real production provider compatibility; pair with contract/sandbox tests or scheduled checks where appropriate.
 
-### 32.1. Không giả lập mọi thứ
+### 32.1. Do Not Mock Everything
 
-Nếu test cần xác minh serialization của Kafka, hãy dùng Kafka thật qua Testcontainers. Nếu test chỉ kiểm tra Checkout gọi Payment client với đúng idempotency key, một HTTP mock server có thể phù hợp và nhanh hơn. Chọn mức thật theo ranh giới đang kiểm tra.
+When testing Kafka serialization, use real Kafka via Testcontainers. When testing only that Checkout passes the right idempotency key to the Payment client, an HTTP mock server is faster and fits nicely. Pick fidelity to match the boundary under test.
 
-## 33. Testcontainers với nhiều container và Docker network
+## 33. Testcontainers with Multiple Containers and Docker Networks
 
-Một component test có thể cần PostgreSQL và Kafka. Test JVM có thể kết nối tới cả hai qua mapped ports. Nếu một container cần gọi container khác, dùng Docker network và network alias:
+Component tests may require PostgreSQL and Kafka together. The test JVM connects to both via mapped ports. When one container must call another, create a Docker network and assign aliases:
 
 ~~~java
 Network network = Network.newNetwork();
@@ -1228,76 +1228,76 @@ GenericContainer<?> serviceB =
         .withNetworkAliases("service-b");
 ~~~
 
-Cần quản lý lifecycle Network và container đúng cách, thường dùng try-with-resources hoặc container rules phù hợp. Không hardcode container IP vì Docker network có thể cấp địa chỉ khác giữa các lần chạy.
+Manage Network and container lifecycles cleanly via try-with-resources or container rules. Never hardcode container IPs because Docker networks assign dynamic addresses across runs.
 
-## 34. Testcontainers reuse và hiệu năng suite
+## 34. Testcontainers Reuse and Suite Performance
 
-Khởi động container mỗi test method có thể rất chậm. Một số chiến lược:
+Spinning containers per test method gets slow quickly. Strategies:
 
 - Static container per class.
-- Chia sẻ container theo test suite với lifecycle rõ.
-- Dùng image/cache ở runner.
-- Giảm số container trong test không cần chúng.
-- Chạy test độc lập song song trong giới hạn tài nguyên.
-- Dùng database/schema reset nhanh nhưng an toàn.
-- Tách migration/performance tests khỏi mọi commit nếu chi phí lớn, vẫn chạy ở lịch/release phù hợp.
+- Shared suite-level containers with explicit lifecycle management.
+- Runner image caching.
+- Omitting containers in tests that do not need them.
+- Parallelizing independent tests within resource limits.
+- Fast yet safe database/schema resets.
+- Splitting heavy migration/performance tests from per-commit loops onto scheduled/release pipelines.
 
-Testcontainers có tính năng reusable containers ở một số cấu hình, thường yêu cầu bật rõ ràng và có giới hạn. Reuse có thể giữ state giữa các lần chạy, làm test không còn sạch nếu reset không đúng. Không bật reuse trong CI một cách mặc định; ưu tiên lifecycle có thể tái lập.
+Testcontainers offers reusable containers under certain configurations requiring explicit opt-in and caveats. Reuse can retain dirty state across runs, breaking isolation if resets miss something. Keep reuse disabled by default in CI; favor reproducible lifecycles.
 
-## 35. Debug integration test thất bại
+## 35. Debugging Failing Integration Tests
 
-Khi test fail, thu thập:
+When tests fail, collect:
 
-- JUnit test report và stack trace đầy đủ.
-- Container startup logs và exit code.
-- Image/version/digest.
-- Host và mapped port (không ghi secret).
-- Spring property source đã áp dụng ở mức an toàn.
-- Database logs, migration history và query failure.
-- Broker topic/partition/consumer group/lag nếu liên quan.
-- Thread dump khi treo hoặc timeout.
-- CI runner resource pressure và Docker daemon status.
+- Full JUnit test reports and stack traces.
+- Container startup logs and exit codes.
+- Image names/versions/digests.
+- Hosts and mapped ports (redact secrets).
+- Resolved Spring property sources safely.
+- Database logs, migration history, and failing queries.
+- Broker topics/partitions/consumer groups/lag if relevant.
+- Thread dumps on hangs or timeouts.
+- CI runner resource pressure and Docker daemon status.
 
-Một số lỗi thường gặp:
+Common errors:
 
-| Lỗi | Nguyên nhân có thể | Hướng điều tra |
+| Error | Possible Cause | Investigation Direction |
 |---|---|---|
-| Could not find a valid Docker environment | Docker daemon/runtime chưa sẵn sàng | Kiểm tra Docker Desktop/CI socket |
-| Connection refused | Container chưa ready hoặc lifecycle đã dừng | Wait strategy, Spring context cache |
-| Port already allocated | Hardcode port hoặc cấu hình mapping sai | Dùng mapped port |
-| Migration failed | SQL/schema/extension khác môi trường | Xem Flyway/Liquibase logs |
-| Test pass riêng, fail cả suite | Shared state/lifecycle/order dependency | Chạy lặp, parallel và kiểm tra cleanup |
-| Consumer timeout | Topic/ACL/serialization/async wait | Kiểm tra broker và consumer logs |
-| Random constraint violation | Test data trùng hoặc test song song | Unique IDs, schema isolation |
-| Context loads with wrong URL | Property precedence/cache | Dynamic properties/service connection |
-| CI chậm bất thường | Image pull/resource contention | Image cache, parallelism, runner sizing |
+| Could not find a valid Docker environment | Docker daemon/runtime unavailable | Check Docker Desktop/CI socket |
+| Connection refused | Container not ready or stopped early | Wait strategy, Spring context cache |
+| Port already allocated | Hardcoded port or misconfigured mapping | Use mapped ports |
+| Migration failed | Engine SQL/schema/extension differences | Inspect Flyway/Liquibase logs |
+| Passes alone, fails in suite | Shared state/lifecycle/order dependency | Repeat runs, parallel runs, check cleanup |
+| Consumer timeout | Topic/ACL/serialization/async wait | Inspect broker and consumer logs |
+| Random constraint violation | Colliding test data or parallel runs | Unique IDs, schema isolation |
+| Context loads with wrong URL | Property precedence/cache | Dynamic properties/service connections |
+| CI unusually slow | Image pulls/resource contention | Image cache, parallelism, runner sizing |
 
-Không chữa test flaky bằng cách tăng timeout vô hạn hoặc retry test tự động nhiều lần. Tìm nguyên nhân nondeterminism trước.
+Never mask flaky tests by cranking up timeouts or adding blanket auto-retries. Find the root nondeterminism first.
 
-## 36. Test report và chẩn đoán khi CI fail
+## 36. Test Reports and Diagnostics on CI Failures
 
-Gradle thường tạo JUnit XML và HTML reports dưới thư mục build/test-results và build/reports. CI nên lưu các report này cùng container logs khi failure.
+Gradle generates JUnit XML and HTML reports under build/test-results and build/reports. CI should archive these reports alongside container logs on failure.
 
-Một task có thể được gọi riêng:
+Target a single test:
 
 ~~~bash
 ./gradlew test --tests '*OrderDatabaseIntegrationTest'
 ~~~
 
-Hoặc theo tag/nhóm task tùy build configuration. Không nên chạy toàn suite mỗi khi sửa một test nhỏ, nhưng trước merge cần chạy tập kiểm tra mà repository yêu cầu.
+Or filter by tags/tasks per build setup. Avoid running the entire suite for every tiny edit, yet run all repository-required checks before merging.
 
-### 36.1. Không che test failure
+### 36.1. Do Not Hide Test Failures
 
-- Không dùng ignoreFailures cho pipeline acceptance.
-- Không catch Throwable rồi log mà không fail test.
-- Không biến Docker unavailable thành skipped trong CI bắt buộc.
-- Không gắn @Disabled lâu dài mà không có issue/owner.
-- Không retry tất cả test flaky để có build xanh.
-- Giữ log đủ để tìm nguyên nhân nhưng loại bỏ credentials và dữ liệu nhạy cảm.
+- Never set `ignoreFailures` on acceptance pipelines.
+- Never catch `Throwable` and only log without failing the test.
+- Never turn missing Docker into skipped tests in mandatory CI.
+- Never leave `@Disabled` tests without an issue/owner.
+- Never auto-retry all flaky tests just to force a green build.
+- Keep diagnostic logs thorough while stripping credentials and sensitive data.
 
-## 37. Tổ chức source và naming
+## 37. Source Organization and Naming
 
-Một cách tổ chức minh họa:
+Illustrative layout:
 
 ~~~text
 src/
@@ -1318,30 +1318,30 @@ src/
         json/
 ~~~
 
-Dự án có thể dùng source set riêng như integrationTest để chạy độc lập với unit tests. Nếu dùng Gradle custom source set, cần khai báo classpath, task, JUnit Platform và dependency configuration đầy đủ.
+Projects can separate a custom `integrationTest` source set to run independently from unit tests. If using a custom Gradle source set, configure classpaths, tasks, JUnit Platform, and dependency configurations completely.
 
-Naming có thể dùng hậu tố IT cho integration test nếu build tách test task. Nếu tất cả chạy trong test task mặc định, tên class không nhất thiết phải theo một quy ước cứng; điều quan trọng là dễ tìm, dễ chạy và phân loại được.
+Class names can use an `IT` suffix if builds split test tasks. If everything runs in the default test task, naming conventions can be flexible as long as tests are easy to locate, run, and categorize.
 
-## 38. Một chiến lược integration test cho Order Service
+## 38. An Integration Testing Strategy for Order Service
 
-Giả sử Order Service dùng Spring Boot, PostgreSQL, Kafka và external Payment API.
+Suppose Order Service uses Spring Boot, PostgreSQL, Kafka, and an external Payment API.
 
-| Nhóm test | Dependency | Những gì kiểm tra |
+| Test Group | Dependencies | What It Verifies |
 |---|---|---|
-| OrderRepositoryIT | PostgreSQL container | CRUD, query, constraints, locking |
-| OrderMigrationIT | PostgreSQL container sạch/cũ | Flyway migrations, backfill, compatibility |
-| OrderApiIT | Spring context + PostgreSQL | Validation, serialization, status, persistence |
-| OrderOutboxIT | PostgreSQL + Kafka | Commit outbox, publish, duplicate handling |
-| OrderConsumerIT | Kafka + PostgreSQL | Deserialize, idempotency, ordering |
-| PaymentAdapterIT | HTTP mock/sandbox | Timeout, retry, idempotency, error mapping |
-| OrderComponentIT | DB + broker + provider stub | Một luồng Order end-to-end trong phạm vi service |
-| CheckoutE2E | Nhiều service | Hành trình người dùng trọng điểm |
+| OrderRepositoryIT | PostgreSQL container | CRUD, queries, constraints, locking |
+| OrderMigrationIT | Clean/seeded PostgreSQL container | Flyway migrations, backfills, compatibility |
+| OrderApiIT | Spring context + PostgreSQL | Validation, serialization, statuses, persistence |
+| OrderOutboxIT | PostgreSQL + Kafka | Outbox commits, publishing, duplicate handling |
+| OrderConsumerIT | Kafka + PostgreSQL | Deserialization, idempotency, ordering |
+| PaymentAdapterIT | HTTP mock/sandbox | Timeouts, retries, idempotency, error mapping |
+| OrderComponentIT | DB + broker + provider stub | End-to-end Order flow within service boundary |
+| CheckoutE2E | Multiple services | Critical user journeys |
 
-Không cần chạy tất cả mọi tổ hợp dependency trong mỗi test. Tập trung vào boundary có rủi ro cao và các invariants quan trọng.
+Not every test needs every dependency combination. Focus on high-risk boundaries and critical invariants.
 
-## 39. Ví dụ cấu hình Spring Boot test profile
+## 39. Example Spring Boot Test Profile Configuration
 
-Một file application-test.yml có thể giữ các cấu hình không nhạy cảm:
+An `application-test.yml` file can hold non-sensitive defaults:
 
 ~~~yaml
 spring:
@@ -1359,15 +1359,15 @@ logging:
     org.testcontainers: INFO
 ~~~
 
-JDBC URL, username/password và broker address nên được cấp động bởi Testcontainers. Không ghi host/port production hoặc secret thật vào test profile. Nếu test cần tắt một scheduled job hoặc external integration, cấu hình rõ trong profile test và bảo đảm không vô tình làm thay đổi behavior đang cần kiểm tra.
+JDBC URLs, usernames/passwords, and broker addresses should be injected dynamically by Testcontainers. Never put production hosts/ports or real secrets in test profiles. If tests disable scheduled jobs or external integrations, configure that explicitly in the test profile and make sure it does not invalidate the behavior under test.
 
-### 39.1. Tránh ddl-auto=create-drop che migration
+### 39.1. Avoid ddl-auto=create-drop Masking Migrations
 
-Nếu production dùng Flyway/Liquibase, integration test nên chạy migration thật và dùng validate phù hợp. Hibernate tự tạo schema có thể che lỗi migration, index hoặc constraint không đúng. Có thể dùng create-drop trong test chuyên biệt cho một số mục đích, nhưng không dùng nó làm bằng chứng migration production chạy được.
+If production uses Flyway/Liquibase, integration tests should execute real migrations and validate schemas accordingly. Letting Hibernate auto-generate schemas hides broken migrations, missing indexes, and bad constraints. `create-drop` has narrow specialized uses, yet never proves production migrations work.
 
-## 40. Kiểm thử Spring context và auto-configuration
+## 40. Testing Spring Context and Auto-Configuration
 
-Một integration test có thể xác nhận bean graph khởi tạo với dependency thật:
+An integration test can verify the bean graph wires up against real dependencies:
 
 ~~~java
 @SpringBootTest
@@ -1385,222 +1385,222 @@ class ApplicationContextIntegrationTest {
 }
 ~~~
 
-Test context load hữu ích để phát hiện missing bean, profile sai hoặc configuration conflict. Nhưng không nên coi việc ApplicationContext khởi tạo thành công là đủ: cần test hành vi thực tế qua database/broker/API.
+Context load tests catch missing beans, broken profiles, and config conflicts. Still, context loading alone is not enough—test real behavior through databases/brokers/APIs.
 
-### 40.1. Context test quá rộng
+### 40.1. Overly Broad Context Tests
 
-@SpringBootTest có thể khởi động nhiều bean và dependency, làm test chậm. Dùng @DataJpaTest, @WebMvcTest hoặc test cấu hình hẹp hơn khi mục tiêu chỉ là một layer. Nếu test cần full wiring thì dùng SpringBootTest có chủ đích.
+`@SpringBootTest` can boot many beans and dependencies, slowing runs. Use `@DataJpaTest`, `@WebMvcTest`, or narrower slice configs when targeting a single layer. Use full `SpringBootTest` intentionally when full wiring is under test.
 
-## 41. Testcontainers và phiên bản ứng dụng
+## 41. Testcontainers and Application Versions
 
-Một test pass trên image PostgreSQL 16 không đảm bảo production PostgreSQL 15 tương thích hoàn toàn. Pin image gần production hoặc test ma trận version nếu tổ chức hỗ trợ nhiều phiên bản.
+Passing on a PostgreSQL 16 image does not guarantee full compatibility with production PostgreSQL 15. Pin images close to production or test a version matrix when supporting multiple versions.
 
-Cũng cần lưu ý:
+Also track:
 
 - Java runtime/version.
-- Spring Boot và Hibernate version.
-- Database engine/extension.
-- Kafka broker và client version.
-- Serializer/schema registry.
-- OS/architecture của runner.
-- Timezone/locale và clock behavior.
+- Spring Boot and Hibernate versions.
+- Database engine/extensions.
+- Kafka broker and client versions.
+- Serializers/schema registries.
+- Runner OS/architecture.
+- Timezone/locale and clock behavior.
 
-Không phải lúc nào cũng cần test mọi tổ hợp. Chọn ma trận theo supported compatibility và thay đổi có rủi ro.
+You do not always need to test every permutation. Build a test matrix driven by supported compatibility and change risk.
 
-## 42. Test migration có dữ liệu lịch sử
+## 42. Testing Migrations with Historical Data
 
-Một migration có thể chạy nhanh trên database rỗng nhưng fail khi có dữ liệu cũ hoặc giá trị bất thường.
+A migration may run instantly on an empty DB yet fail against legacy data or edge-case values.
 
-Một bộ test migration nên có fixture cho:
+Migration test suites should include fixtures for:
 
-- Bản ghi có nullable field.
-- Bản ghi duplicate theo dữ liệu lịch sử.
-- Giá trị ở biên min/max.
-- Encoding/timezone nếu liên quan.
-- Foreign key/reference không còn hợp lệ.
-- Bảng lớn cần backfill theo batch.
-- Trạng thái đang chạy dở hoặc retry.
+- Records with nullable fields.
+- Historical duplicates.
+- Min/max boundary values.
+- Encoding/timezone edge cases where relevant.
+- Broken foreign keys/dangling references.
+- Large tables requiring batched backfills.
+- In-flight or retrying intermediate states.
 
-Nếu migration cần backfill dài, không chạy toàn bộ dữ liệu production trong mỗi PR. Có thể có test logic, test dữ liệu đại diện và performance rehearsal riêng. Mục tiêu là phát hiện rủi ro trước khi migration chạm production.
+If a migration needs a long backfill, avoid running full production volumes on every PR. Combine logic tests, representative-data tests, and dedicated performance rehearsals to catch risks before touching production.
 
-## 43. Test tính lặp lại và độc lập
+## 43. Testing Repeatability and Independence
 
-Một test tốt phải có thể chạy:
+A healthy test must run reliably:
 
-- Một mình.
-- Trong toàn suite.
-- Nhiều lần liên tiếp.
-- Theo thứ tự khác.
-- Song song trong giới hạn hỗ trợ.
-- Trên máy developer và CI.
-- Với dữ liệu test mới, không phụ thuộc state cũ.
+- In isolation.
+- Inside the full suite.
+- Repeatedly back-to-back.
+- In different execution orders.
+- In parallel within supported bounds.
+- On developer laptops and in CI.
+- Against fresh data, independent of stale state.
 
-Có thể chạy lặp một test để tìm flaky behavior:
+Run a test repeatedly to uncover flakiness:
 
 ~~~bash
 ./gradlew test --tests '*OrderConsumerIT'
 ~~~
 
-Lặp nhiều lần có thể thực hiện ở CI hoặc một script riêng; không cần nhét vòng lặp retry vào chính test. Nếu fail ngẫu nhiên, ghi lại seed, event ID, container logs và thời điểm để tái hiện.
+Repetitive stress runs belong in CI or dedicated scripts rather than baking retry loops inside tests. On intermittent failures, log seeds, event IDs, container logs, and timestamps to reproduce.
 
-## 44. Các lỗi thường gặp khi dùng Testcontainers
+## 44. Common Mistakes When Using Testcontainers
 
-**Dùng H2 thay PostgreSQL rồi kết luận SQL production đúng.** Engine khác nhau có semantics khác nhau. Dùng container cùng họ với production cho test DB quan trọng.
+**Using H2 instead of PostgreSQL and trusting production SQL.** Engines differ in semantics. Use production-family containers for critical DB tests.
 
-**Dùng latest image.** Build có thể đổi behavior khi tag di chuyển. Pin version/digest theo policy.
+**Using latest images.** Behavior shifts silently when tags move. Pin versions/digests per policy.
 
-**Hardcode port.** CI song song hoặc developer đã chiếm port. Lấy mapped port từ container.
+**Hardcoding ports.** Parallel CI or local processes occupy fixed ports. Use mapped ports from containers.
 
-**Dùng sleep cố định cho async consumer.** Test chậm và flaky. Poll điều kiện với timeout.
+**Using fixed sleeps for async consumers.** Makes tests slow and flaky. Poll conditions with bounded timeouts.
 
-**Chia sẻ database nhưng dùng ID cố định.** Test va chạm dữ liệu. Tạo unique ID hoặc schema riêng.
+**Sharing a database with fixed IDs.** Tests collide on data. Use unique IDs or isolated schemas.
 
-**Dùng @Transactional để giả định mọi side effect rollback.** Thread khác, broker và provider không thuộc transaction test. Cleanup/dedup riêng.
+**Relying on @Transactional expecting all side effects to roll back.** Other threads, brokers, and providers sit outside the test transaction. Clean up and deduplicate explicitly.
 
-**Dừng container quá sớm trong khi Spring context còn cache.** Test sau connection refused. Đồng bộ lifecycle container và context.
+**Stopping containers too early while Spring caches contexts.** Subsequent tests fail with connection refused. Align container and context lifecycles.
 
-**Chỉ test container startup.** Dependency có thể mở port nhưng behavior chưa đúng. Test hành vi qua client thực.
+**Testing only container startup.** An open port does not prove valid behavior. Exercise real clients.
 
-**Bỏ qua migration.** Schema tự tạo che lỗi release. Chạy migration production-like.
+**Skipping migrations.** Auto-generated schemas mask release failures. Run production-like migrations.
 
-**Mock tất cả dependency.** Không phát hiện serialization, SQL và protocol mismatch. Dùng Testcontainers ở boundary cần xác minh.
+**Mocking every dependency.** Misses serialization, SQL, and protocol mismatches. Use Testcontainers at high-risk boundaries.
 
-**Dùng container cho mọi unit test.** Suite chậm, debug khó. Giữ unit test nhẹ và chọn integration test theo rủi ro.
+**Spinning containers for every unit test.** Slows suites and complicates debugging. Keep unit tests lightweight and target integration tests by risk.
 
-**Tăng timeout vô hạn để chữa flaky test.** Che race condition hoặc dependency treo. Điều tra readiness, data isolation và async behavior.
+**Inflating timeouts endlessly to hide flaky tests.** Masks race conditions or stalled dependencies. Investigate readiness, isolation, and async logic.
 
-**Không thu log khi CI fail.** Khó phân biệt lỗi code, Docker, network hay image. Lưu report/container logs có kiểm soát.
+**Skipping log collection on CI failures.** Makes separating code, Docker, network, and image errors hard. Archive reports and container logs safely.
 
-**Tái sử dụng container có state cũ.** Test phụ thuộc lịch sử. Reset state hoặc dùng lifecycle sạch.
+**Reusing containers with leftover state.** Tests leak dependencies on prior runs. Reset state or use clean lifecycles.
 
-**Không kiểm tra duplicate/replay.** Message có thể được xử lý hai lần trong production. Test idempotency và side effects.
+**Skipping duplicate/replay tests.** Production delivers messages twice. Verify idempotency and side effects.
 
-**Dùng test credentials thật.** Có thể lộ secret trong log/artifact. Dùng credential riêng, synthetic và quyền tối thiểu.
+**Using real test credentials.** Risks leaking secrets in logs/artifacts. Use synthetic, least-privilege test credentials.
 
-## 45. Quy trình thực hiện một integration test mới
+## 45. Process for Writing a New Integration Test
 
-Một quy trình thực dụng:
+A pragmatic workflow:
 
-1. Viết rõ boundary cần kiểm tra: repository, HTTP, broker hay cả component.
-2. Chọn dependency thật cần thiết; không khởi tạo container thừa.
-3. Chọn image/version tương thích production.
-4. Khai báo lifecycle và wait strategy.
-5. Cấu hình Spring bằng service connection hoặc dynamic properties.
-6. Chuẩn bị dữ liệu độc lập, có cleanup.
-7. Thực hiện hành động qua public boundary mà test cần kiểm tra.
-8. Assert cả response và side effect quan trọng.
-9. Với async, chờ điều kiện bằng polling có timeout.
-10. Thu diagnostics khi fail và chạy test độc lập/toàn suite.
-11. Tích hợp vào đúng CI task/tag.
-12. Ghi rõ test bảo vệ invariant hoặc regression nào.
+1. Explicitly name the boundary under test: repository, HTTP, broker, or component.
+2. Select only required real dependencies; avoid launching unnecessary containers.
+3. Choose production-compatible images/versions.
+4. Define container lifecycles and wait strategies.
+5. Wire Spring using service connections or dynamic properties.
+6. Set up isolated test data and cleanup.
+7. Trigger behavior through the public boundary under test.
+8. Assert both responses and critical side effects.
+9. For async flows, poll conditions with bounded timeouts.
+10. Collect diagnostics on failure and run both standalone and full-suite.
+11. Assign to the right CI task/tag.
+12. Document which invariant or regression the test guards.
 
-Không viết một test quá rộng chỉ để chứng minh “mọi thứ chạy được”. Một test có mục tiêu hẹp thường cho failure message hữu ích hơn.
+Never write a sprawling catch-all test just to claim "everything works." Narrowly scoped tests yield far clearer failure diagnostics.
 
-## 46. Ví dụ hoàn chỉnh theo luồng Order
+## 46. Complete Example Following the Order Flow
 
-Một component integration test có thể theo logic:
+A component integration test can follow this structure:
 
 ~~~text
 Arrange:
-  - PostgreSQL container sẵn sàng
-  - Kafka container sẵn sàng
-  - Spring ApplicationContext được cấu hình
-  - Tạo customer/order input duy nhất
+  - PostgreSQL container ready
+  - Kafka container ready
+  - Spring ApplicationContext configured
+  - Generate unique customer/order inputs
 
 Act:
-  - Gọi OrderService.createOrder(command)
-  - Outbox publisher phát OrderCreated
+  - Call OrderService.createOrder(command)
+  - Outbox publisher emits OrderCreated
 
 Assert:
-  - Order row tồn tại và status đúng
-  - Outbox event có eventId/aggregateId
-  - Kafka nhận event theo schema
-  - Consumer tạo downstream state
-  - Gửi lại cùng eventId không tạo side effect thứ hai
+  - Order row exists with expected status
+  - Outbox event has eventId/aggregateId
+  - Kafka receives schema-valid event
+  - Consumer produces downstream state
+  - Resending the same eventId triggers no second side effect
 
 Cleanup:
-  - Dữ liệu có namespace riêng
-  - Container được dừng theo lifecycle
-  - Không để message test ảnh hưởng test khác
+  - Data stays isolated by namespace
+  - Containers stop per lifecycle
+  - Test messages do not leak into other tests
 ~~~
 
-Một số phần có thể được chia thành nhiều test để dễ chẩn đoán. Component test tổng hợp chỉ cần đủ để chứng minh đường tích hợp quan trọng; không cần lặp mọi assertion của repository test.
+Parts can split across focused tests for sharper diagnostics. Overall component tests only need to prove the critical integration path without duplicating every repository assertion.
 
-## 47. Checklist trước khi merge
+## 47. Pre-Merge Checklist
 
-- [ ] Test có kiểm tra một behavior/contract rõ ràng.
-- [ ] Dependency được chọn phù hợp với boundary cần kiểm tra.
-- [ ] Image/version được pin theo policy.
-- [ ] Không hardcode port hoặc credential production.
-- [ ] Container readiness được xác định đúng.
-- [ ] Spring properties được cấp từ container động.
-- [ ] Migration thật được chạy khi test cần database schema.
-- [ ] Dữ liệu test không phụ thuộc thứ tự hoặc test khác.
-- [ ] Transaction/async/external side effect được xử lý đúng.
-- [ ] Không dùng Thread.sleep cố định cho consumer.
-- [ ] Duplicate/retry/error path được kiểm tra khi có rủi ro.
-- [ ] Test chạy được riêng và trong suite.
-- [ ] Parallelism không làm va chạm state.
-- [ ] CI có Docker-compatible runtime.
-- [ ] CI không âm thầm skip integration tests bắt buộc.
-- [ ] Test report và container logs có thể thu thập khi fail.
-- [ ] Output không chứa secrets hoặc dữ liệu cá nhân.
-- [ ] Test không quá rộng hoặc khởi tạo container không cần thiết.
+- [ ] Test verifies a clear behavior/contract.
+- [ ] Dependencies match the boundary under test.
+- [ ] Images/versions are pinned per policy.
+- [ ] No hardcoded ports or production credentials.
+- [ ] Container readiness is properly verified.
+- [ ] Spring properties come dynamically from containers.
+- [ ] Real migrations execute when database schemas are involved.
+- [ ] Test data is order-independent and isolated from other tests.
+- [ ] Transactions/async/external side effects are handled accurately.
+- [ ] No fixed `Thread.sleep` waits for consumers.
+- [ ] Duplicate/retry/error paths are tested where risky.
+- [ ] Tests pass standalone and within the full suite.
+- [ ] Parallelism causes no state collisions.
+- [ ] CI has a Docker-compatible runtime.
+- [ ] CI never silently skips mandatory integration tests.
+- [ ] Test reports and container logs are captured on failure.
+- [ ] Output contains no secrets or personal data.
+- [ ] Tests are not overly broad or launching unnecessary containers.
 
-## 48. Bài tập thực hành
+## 48. Practical Exercises
 
-### Bài A — Repository với PostgreSQL
+### Exercise A — Repository with PostgreSQL
 
-Tạo OrderRepository dùng Spring Data JPA. Viết integration test dùng PostgreSQL container để lưu, đọc, cập nhật trạng thái và kiểm tra unique constraint. Chạy migration thay vì tạo schema thủ công.
+Build an OrderRepository using Spring Data JPA. Write integration tests with a PostgreSQL container to save, load, update status, and verify unique constraints. Run migrations instead of creating schemas manually.
 
-### Bài B — Dynamic properties
+### Exercise B — Dynamic Properties
 
-Viết test SpringBootTest với PostgreSQL container. Cấu hình URL, username, password bằng DynamicPropertySource. Sau đó chuyển sang ServiceConnection nếu phiên bản Spring Boot hỗ trợ và so sánh độ rõ của cấu hình.
+Write a SpringBootTest using a PostgreSQL container. Wire URL, username, and password with DynamicPropertySource. Then migrate to ServiceConnection if your Spring Boot version supports it and compare clarity.
 
-### Bài C — Migration từ phiên bản cũ
+### Exercise C — Migration from an Older Version
 
-Tạo schema version N, seed dữ liệu cũ, chạy Flyway lên N+1. Kiểm tra dữ liệu, constraint và khả năng ứng dụng mới đọc. Mô phỏng trường hợp duplicate/null trong dữ liệu lịch sử.
+Create schema version N, seed legacy data, and run Flyway up to N+1. Verify data, constraints, and new application reads. Simulate duplicate/null edge cases in historical data.
 
-### Bài D — Kafka producer/consumer
+### Exercise D — Kafka Producer/Consumer
 
-Dựng Kafka container, gửi OrderCreated event và xác nhận consumer cập nhật trạng thái. Gửi cùng eventId hai lần và chứng minh business effect chỉ xảy ra một lần.
+Launch a Kafka container, emit an OrderCreated event, and confirm the consumer updates state. Send the same eventId twice and prove the business effect occurs only once.
 
-### Bài E — Outbox atomicity
+### Exercise E — Outbox Atomicity
 
-Tạo transaction ghi Order và Outbox. Test rollback trước commit, publisher crash sau publish và consumer redelivery. Xác nhận không mất event đã commit và không tạo effect trùng.
+Create a transaction persisting Order and Outbox. Test pre-commit rollback, post-publish publisher crashes, and consumer redeliveries. Verify committed events are never lost and side effects never duplicate.
 
-### Bài F — HTTP API
+### Exercise F — HTTP API
 
-Dùng MockMvc hoặc RANDOM_PORT để gọi POST /orders. Kiểm tra status, response schema, database state và validation errors. Giải thích trường hợp nào cần HTTP server thực.
+Use MockMvc or RANDOM_PORT to call POST /orders. Verify status codes, response schemas, database state, and validation errors. Explain when a real HTTP server is required.
 
-### Bài G — Async polling
+### Exercise G — Async Polling
 
-Viết test chờ order chuyển từ CREATED sang CONFIRMED bằng Awaitility. Không dùng sleep. Đặt timeout, poll interval và message giúp xác định consumer lag hoặc lỗi xử lý.
+Write a test waiting for an order to transition from CREATED to CONFIRMED using Awaitility instead of sleep. Configure timeouts, poll intervals, and failure diagnostics pointing to consumer lag or processing errors.
 
-### Bài H — Concurrency
+### Exercise H — Concurrency
 
-Cho hai request cùng reserve một đơn vị inventory. Dùng PostgreSQL container và synchronization primitives để tạo cạnh tranh. Assert không oversell và kết quả transaction đúng.
+Have two requests concurrently reserve the last unit of inventory. Use a PostgreSQL container and synchronization primitives to force overlap. Assert zero oversell and valid transaction outcomes.
 
-### Bài I — Lifecycle và Spring context
+### Exercise I — Lifecycle and Spring Context
 
-Tạo hai test class dùng cùng Spring context nhưng container lifecycle khác nhau. Tái hiện lỗi connection refused, sau đó thiết kế lifecycle dùng chung hoặc context tách biệt.
+Create two test classes sharing a Spring context yet differing in container lifecycles. Reproduce the connection refused bug, then fix it with a shared lifecycle or separated contexts.
 
-### Bài J — CI integration tests
+### Exercise J — CI Integration Tests
 
-Cấu hình pipeline có Docker-compatible runner, chạy unit trước integration, lưu JUnit report và container logs khi fail. Chứng minh CI fail nếu Docker không sẵn sàng thay vì skip toàn bộ test bắt buộc.
+Configure a pipeline with a Docker-compatible runner, run unit tests before integration tests, and archive JUnit reports plus container logs on failure. Prove CI fails clearly when Docker is unavailable instead of skipping mandatory tests.
 
-### Bài K — Provider timeout
+### Exercise K — Provider Timeout
 
-Dùng HTTP mock container để mô phỏng provider đã xử lý request nhưng response timeout. Test stable idempotency key, lookup trạng thái và reconciliation; không tạo payment attempt mới một cách mù.
+Use an HTTP mock container to simulate a provider processing a request while the response times out. Test stable idempotency keys, status lookups, and reconciliation without blindly creating new payment attempts.
 
-### Bài L — Chạy song song
+### Exercise L — Parallel Execution
 
-Bật parallel execution cho một nhóm integration tests. Dùng unique IDs/topic names, kiểm tra cleanup và chạy lặp để phát hiện flaky tests. Giới hạn concurrency theo tài nguyên CI.
+Enable parallel execution for a group of integration tests. Use unique IDs/topic names, verify cleanup, and run repeatedly to expose flakiness. Bound concurrency to CI resources.
 
-## 49. Kết luận
+## 49. Conclusion
 
-JUnit 5 tổ chức test và assertions; Testcontainers cung cấp các dependency thật trong môi trường tạm thời; Spring Boot kết nối các thành phần qua cấu hình test có thể kiểm soát. Kết hợp đúng cách giúp phát hiện những lỗi mà mock hoặc database in-memory khó mô phỏng: SQL/migration khác engine, transaction boundary, serialization, broker protocol, Spring wiring và behavior khi retry/duplicate.
+JUnit 5 organizes tests and assertions; Testcontainers provides real ephemeral dependencies; Spring Boot wires components under controlled test configurations. Together they catch bugs mocks and in-memory databases hide: cross-engine SQL/migration differences, transaction boundaries, serialization issues, broker protocols, Spring wiring, and retry/duplicate behaviors.
 
-Một integration test có giá trị khi nó kiểm tra **một ranh giới có ý nghĩa và một hành vi có thể quan sát**, dữ liệu được cô lập, lifecycle rõ và kết quả lặp lại được trên developer machine lẫn CI. Không cần biến mọi test thành một hệ thống end-to-end nặng. Hãy giữ unit tests nhanh, dùng Testcontainers cho những dependency mà tính tương thích thực sự quan trọng, và bổ sung component/E2E tests cho các hành trình có rủi ro cao.
+An integration test delivers real value when it checks **a meaningful boundary and observable behavior** with isolated data, explicit lifecycles, and repeatable results across developer laptops and CI. Avoid turning every test into a heavy end-to-end suite. Keep unit tests fast, apply Testcontainers where real dependency fidelity matters, and reserve component/E2E tests for high-risk journeys.
 
-Khi test được thiết kế quanh contract và business invariant, nhóm có thể thay đổi service tự tin hơn: migration được kiểm tra trước release, message replay không nhân đôi side effect, transaction được xác minh trên database thật và lỗi môi trường được phân biệt với lỗi ứng dụng. Đó là cách đưa integration testing vào vòng đời phát triển Spring một cách bền vững.
+When tests center on contracts and business invariants, teams evolve services confidently: migrations are vetted pre-release, message replays never double side effects, transactions are proven on real databases, and environment issues separate cleanly from application bugs. That is how integration testing becomes a sustainable part of the Spring development lifecycle.

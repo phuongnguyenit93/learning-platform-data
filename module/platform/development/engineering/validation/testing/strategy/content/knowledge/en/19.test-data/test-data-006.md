@@ -1,116 +1,116 @@
-# Thiết kế tạo mới, đặt lại, dọn dẹp và thời hạn tồn tại
+# Designing Creation, Reset, Cleanup, and Time-to-Live
 
-Dữ liệu kiểm thử quyết định một bài kiểm thử bắt đầu từ trạng thái nào, có thể lặp lại ra sao và môi trường còn sạch sau khi chạy hay không. Nếu dữ liệu được tạo thủ công, phụ thuộc vào lần chạy trước hoặc dùng chung giữa nhiều test, kết quả dễ chập chờn và khó tái hiện. Nếu dữ liệu không được dọn đúng cách, queue có thể chứa message cũ, cache có thể trả bản ghi hết hạn, tài khoản thử nghiệm có thể tích tụ và các lần chạy sau có thể đọc nhầm trạng thái. Vì vậy, chiến lược dữ liệu cần quy định toàn bộ vòng đời: tạo mới, đặt lại, dọn dẹp và thời hạn tồn tại.
+Test data determines what state a test starts from, how repeatable it is, and whether the environment stays clean after execution. If data is created manually, depends on a prior run, or is shared across multiple tests, results quickly become flaky and hard to reproduce. If data is not cleaned up properly, queues may hold stale messages, caches may serve expired records, test accounts may accumulate, and subsequent runs may read the wrong state. Therefore, a data strategy must govern the entire lifecycle: creation, reset, cleanup, and time-to-live (TTL).
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, thiết kế vòng đời dữ liệu kiểm thử cần bảo đảm dữ liệu đúng mục đích, có thể truy vết, được cô lập, có thể tái tạo và được xóa hoặc hết hạn theo chính sách. Mỗi loại dữ liệu cần có chủ sở hữu, phạm vi sử dụng, cách tạo, cách reset, cách cleanup và thời hạn lưu. Thiết kế phải hỗ trợ chạy riêng, chạy lặp và chạy song song mà không làm ảnh hưởng dữ liệu của người dùng hoặc nhóm khác.
+Within **VALIDATION_TESTING_STRATEGY**, test data lifecycle design must ensure data is fit for purpose, traceable, isolated, reproducible, and deleted or expired per policy. Every data category needs an owner, usage scope, creation method, reset method, cleanup method, and retention period. The design must support standalone runs, repeated runs, and parallel execution without affecting other users' or teams' data.
 
-## 1. Xác định vòng đời dữ liệu kiểm thử
+## 1. Defining the Test Data Lifecycle
 
-### Bốn hoạt động cần được thiết kế cùng nhau
+### Four Activities to Design Together
 
-Vòng đời dữ liệu kiểm thử thường gồm bốn hoạt động liên kết:
+The test data lifecycle typically consists of four linked activities:
 
-1. **Tạo mới (create):** chuẩn bị dữ liệu và trạng thái ban đầu đáp ứng điều kiện của kịch bản.
-2. **Đặt lại (reset):** đưa dữ liệu hoặc môi trường về trạng thái đã biết để có thể chạy lại.
-3. **Dọn dẹp (cleanup):** xóa hoặc thu hồi tài nguyên do kiểm thử tạo ra sau khi hoàn tất hoặc thất bại.
-4. **Hết hạn (expiration/TTL):** tự động ngừng lưu giữ dữ liệu sau thời hạn đã quy định, kể cả khi cleanup không chạy được.
+1. **Create:** prepare initial data and state meeting scenario preconditions.
+2. **Reset:** return data or the environment to a known state so tests can be re-run.
+3. **Cleanup:** delete or revoke test-created resources after completion or failure.
+4. **Expiration (TTL):** automatically stop retaining data after a defined period, even when cleanup fails to run.
 
-Không nên xem TTL là phương án thay thế hoàn toàn cho cleanup. Cleanup giải phóng tài nguyên ngay khi có thể; TTL là lớp bảo vệ cuối để dữ liệu không tồn tại vô thời hạn khi tiến trình bị dừng hoặc teardown thất bại.
+Do not treat TTL as a full replacement for cleanup. Cleanup frees resources as soon as possible; TTL is the last line of defense ensuring data does not linger indefinitely when a process crashes or teardown fails.
 
-### Phân loại dữ liệu theo vòng đời
+### Classifying Data by Lifecycle
 
-Trước khi chọn kỹ thuật, hãy xác định dữ liệu thuộc nhóm nào:
+Before choosing techniques, identify which category the data belongs to:
 
-| Loại dữ liệu | Ví dụ | Cách quản lý thường dùng |
+| Data category | Example | Common management approach |
 |---|---|---|
-| Dữ liệu nền dùng chung | Danh mục, cấu hình tham chiếu, mã vùng | Seed có phiên bản, chỉ đọc trong test |
-| Fixture theo suite | Tài khoản, tenant, sản phẩm chuẩn | Tạo ở setup suite, reset theo ranh giới suite |
-| Dữ liệu theo test | Đơn hàng, phiên, giao dịch, bản ghi tạm | Tạo riêng, cleanup theo test ID |
-| Dữ liệu theo lần chạy | Namespace, queue, bucket hoặc schema | Tạo theo run ID, xóa khi run kết thúc hoặc hết hạn |
-| Dữ liệu phát sinh bất đồng bộ | Message, job, webhook, outbox | Theo dõi trạng thái, xử lý hết hạn và dọn theo chính sách |
-| Artifact kiểm thử | File upload, báo cáo, screenshot | Lưu riêng, giới hạn quyền và TTL |
-| Dữ liệu cần giữ để điều tra | Snapshot lỗi, log, trace, fixture tái hiện | Giữ theo thời hạn sự cố, sau đó xóa có kiểm soát |
+| Shared baseline data | Catalogs, reference configs, region codes | Versioned seeds, read-only during tests |
+| Suite-level fixtures | Standard accounts, tenants, products | Created in suite setup, reset at suite boundaries |
+| Per-test data | Orders, sessions, transactions, temporary records | Created per test, cleaned up by test ID |
+| Per-run data | Namespaces, queues, buckets, or schemas | Created by run ID, deleted on run end or expiration |
+| Asynchronous generated data | Messages, jobs, webhooks, outboxes | Track state, handle expiration, clean up per policy |
+| Test artifacts | Uploaded files, reports, screenshots | Stored separately, restricted permissions and TTL |
+| Data retained for investigation | Error snapshots, logs, traces, repro fixtures | Retained for incident window, then deleted under control |
 
-Dữ liệu nền dùng chung cần bất biến trong thời gian chạy. Nếu một test có thể sửa dữ liệu nền, các test khác sẽ phụ thuộc thứ tự hoặc gặp kết quả không nhất quán. Khi cần thay đổi, hãy tạo bản sao riêng cho test.
+Shared baseline data must remain immutable during execution. If one test can modify baseline data, other tests become order-dependent or suffer inconsistent results. When mutation is needed, create a dedicated copy for the test.
 
-### Mô tả trạng thái trước và sau
+### Describing Before and After States
 
-Với mỗi kịch bản, xác định rõ:
+For each scenario, clearly define:
 
-- Trạng thái cần có trước khi chạy.
-- Dữ liệu và quan hệ được tạo mới.
-- Những trường hoặc trạng thái có thể bị thay đổi.
-- Tác dụng phụ phát sinh ở database, cache, queue và dịch vụ ngoài.
-- Trạng thái cần đạt sau khi test hoàn tất.
-- Tài nguyên nào cần giữ để điều tra và thời hạn giữ.
-- Tài nguyên nào phải xóa hoặc thu hồi.
+- State required before running.
+- Newly created data and relationships.
+- Fields or states that may be modified.
+- Side effects generated in databases, caches, queues, and external services.
+- Target state after the test finishes.
+- Which resources must be retained for investigation and for how long.
+- Which resources must be deleted or revoked.
 
-Ví dụ, kiểm thử hủy đơn hàng cần xác định đơn ở trạng thái có thể hủy, thanh toán ở sandbox, message chưa được phát hoặc đã phát, tồn kho trước và sau thao tác, email nào được phép gửi và cách dọn đơn sau test. Chỉ xóa bản ghi đơn hàng có thể chưa đủ nếu các message hoặc giao dịch liên quan vẫn còn.
+For example, an order cancellation test must specify the order in a cancellable state, sandbox payment state, unpublished or published messages, inventory before and after the operation, which emails may be sent, and how the order is cleaned up afterward. Deleting only the order record may be insufficient if related messages or transactions remain.
 
-## 2. Đặt yêu cầu cho dữ liệu kiểm thử
+## 2. Setting Requirements for Test Data
 
-### Dữ liệu phải phù hợp mục tiêu và có thể tái tạo
+### Data Must Fit Purpose and Be Reproducible
 
-Một bộ dữ liệu tốt cần:
+A good dataset should:
 
-- Đại diện cho điều kiện nghiệp vụ cần kiểm tra.
-- Có giá trị và quan hệ xác định.
-- Có thể tạo lại bằng cùng phiên bản fixture hoặc seed.
-- Không phụ thuộc dữ liệu còn sót từ lần chạy trước.
-- Không chứa bí mật hoặc dữ liệu cá nhân thật ngoài phạm vi được phép.
-- Có định danh để truy vết và cleanup.
-- Có thời hạn lưu và chủ sở hữu rõ ràng.
+- Represent the business conditions under test.
+- Have deterministic values and relationships.
+- Be reproducible with the same fixture version or seed.
+- Not depend on leftover data from prior runs.
+- Contain no unauthorized secrets or real personal data.
+- Carry identifiers for traceability and cleanup.
+- Have a clear retention period and owner.
 
-Dữ liệu ngẫu nhiên có thể hữu ích cho fuzzing hoặc property-based testing, nhưng phải lưu seed và đầu vào gây lỗi. Khi phát hiện lỗi, cần có cách chuyển dữ liệu đó thành fixture hồi quy ổn định.
+Random data can be helpful for fuzzing or property-based testing, but seeds and failing inputs must be saved. When a bug is found, convert that data into a stable regression fixture.
 
-### Phân biệt fixture, factory và seed
+### Distinguishing Fixtures, Factories, and Seeds
 
-Các khái niệm thường được dùng như sau:
+These concepts are commonly used as follows:
 
-- **Fixture:** trạng thái hoặc tập dữ liệu chuẩn mà test cần, có thể bao gồm tài khoản, quyền, bản ghi và quan hệ.
-- **Factory:** cơ chế tạo đối tượng hoặc dữ liệu theo tham số, thường giúp sinh nhiều biến thể hợp lệ.
-- **Seed:** dữ liệu khởi tạo được nạp vào môi trường, thường có phiên bản và dùng lại giữa nhiều lần chạy.
-- **Snapshot:** bản chụp trạng thái đã biết, dùng để khôi phục nhanh trong môi trường cô lập.
-- **Test data builder:** API hoặc helper tạo một cấu trúc dữ liệu dễ đọc theo mục đích test.
+- **Fixture:** a standard state or dataset a test needs, potentially including accounts, permissions, records, and relationships.
+- **Factory:** a parameterized mechanism to construct objects or data, often helping generate multiple valid variants.
+- **Seed:** initial data loaded into an environment, usually versioned and reused across runs.
+- **Snapshot:** a captured known state used for fast restoration in isolated environments.
+- **Test data builder:** an API or helper constructing readable data structures tailored to a test objective.
 
-Chọn cách phù hợp với cấp kiểm thử. Unit test thường dùng builder hoặc object fixture trong bộ nhớ; integration test có thể dùng factory ghi vào database thật; E2E có thể gọi API setup được bảo vệ hoặc dùng seed của môi trường.
+Choose the approach matching the test level. Unit tests typically use builders or in-memory object fixtures; integration tests may use factories writing to a real database; E2E tests may call protected setup APIs or rely on environment seeds.
 
-### Xác định nguồn dữ liệu có thẩm quyền
+### Identifying Authoritative Data Sources
 
-Khi cùng một thông tin xuất hiện ở database, cache, search index và queue, cần biết nguồn nào là chuẩn. Ví dụ, trạng thái thanh toán có thể được xác nhận từ bản ghi giao dịch có thẩm quyền; cache chỉ là bản sao phục vụ đọc.
+When the same information appears in a database, cache, search index, and queue, know which source is authoritative. For example, payment status may be confirmed from the authoritative transaction record; the cache is only a read replica.
 
-Quy định rõ oracle để kiểm tra:
+Clearly define the verification oracle:
 
-- Dữ liệu chính được đọc từ đâu?
-- Trạng thái bất đồng bộ được xác nhận bằng API hay event nào?
-- Bản sao có thời gian hội tụ tối đa bao lâu?
-- Dữ liệu nào chỉ dùng cho hiển thị và không được dùng để quyết định kết quả?
-- Khi nguồn dữ liệu mâu thuẫn, nhóm nào chịu trách nhiệm xác minh?
+- Where is primary data read from?
+- Which API or event confirms asynchronous state?
+- What is the maximum convergence window for replicas?
+- Which data is display-only and must not decide test outcomes?
+- When data sources conflict, which team is responsible for verifying?
 
-Không kết luận dữ liệu đã được ghi đúng chỉ dựa vào giao diện nếu giao diện có thể hiển thị cache cũ.
+Do not conclude data was persisted correctly based solely on the UI if the UI can display stale cache data.
 
-## 3. Tạo mới dữ liệu một cách có kiểm soát
+## 3. Controlled Data Creation
 
-### Tạo dữ liệu theo cấp kiểm thử
+### Creating Data by Test Level
 
-Mỗi cấp có cách chuẩn bị phù hợp:
+Each level has suitable preparation methods:
 
-| Cấp kiểm thử | Cách tạo dữ liệu phù hợp | Lưu ý |
+| Test level | Suitable data creation approach | Notes |
 |---|---|---|
-| Unit | Object builder, fixture trong bộ nhớ, fake clock | Không cần phụ thuộc hạ tầng ngoài |
-| Component | Factory và database/schema cô lập | Xác minh mapping và ràng buộc thật |
-| Integration | API setup, seed có phiên bản, container riêng | Bao gồm quan hệ và cấu hình phụ thuộc |
-| System/E2E | Tài khoản và tenant thử nghiệm, API quản trị được bảo vệ | Theo dõi tác dụng phụ xuyên dịch vụ |
-| Performance | Dataset có kích thước và phân bố đại diện | Ghi rõ seed, số lượng và cách tạo |
-| Resilience/Recovery | Snapshot hoặc dữ liệu có invariant kiểm tra được | Có kế hoạch phục hồi và đối soát |
+| Unit | Object builders, in-memory fixtures, fake clocks | No external infrastructure dependencies needed |
+| Component | Factories and isolated database/schema | Verify real mappings and constraints |
+| Integration | Setup APIs, versioned seeds, dedicated containers | Include relationships and dependency configs |
+| System / E2E | Test accounts and tenants, protected admin APIs | Monitor cross-service side effects |
+| Performance | Datasets with representative size and distribution | Document seeds, counts, and generation methods |
+| Resilience / Recovery | Snapshots or data with verifiable invariants | Include recovery and reconciliation plans |
 
-Không dùng cùng một phương pháp tạo dữ liệu cho mọi cấp. Ví dụ, tạo trực tiếp bản ghi database trong E2E có thể bỏ qua quy tắc nghiệp vụ mà người dùng thực sự đi qua. Ngược lại, tạo toàn bộ dữ liệu qua giao diện có thể làm suite chậm và dễ lỗi.
+Do not use the exact same data creation method for all levels. For instance, inserting database records directly in E2E can bypass business rules that real users traverse. Conversely, creating all data through the UI can make the suite slow and brittle.
 
-### Dùng factory và builder có ý nghĩa nghiệp vụ
+### Using Business-Meaningful Factories and Builders
 
-Factory nên cung cấp mặc định hợp lệ và cho phép ghi đè những thuộc tính liên quan đến mục tiêu test. Tên hàm nên diễn đạt trạng thái nghiệp vụ, chẳng hạn tạo thành viên đang hoạt động, tạo đơn chờ xử lý hoặc tạo lời mời đã hết hạn, thay vì chỉ tạo một đối tượng với nhiều tham số khó hiểu.
+Factories should provide valid defaults and allow overriding attributes relevant to the test objective. Function names should express business states—such as creating an active member, creating a pending order, or creating an expired invitation—rather than creating an object with cryptic parameter lists.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~typescript
 const tenant = await testData.createTenant();
@@ -127,280 +127,280 @@ const invitation = await testData.createInvitation({
 });
 ~~~
 
-Ví dụ chỉ minh họa cách diễn đạt. Trong hệ thống thật, factory phải dùng API hoặc cơ chế được hỗ trợ, kiểm tra quyền và ghi nhận tài nguyên được tạo để cleanup.
+This example illustrates expression style only. In real systems, factories must use supported APIs or mechanisms, check permissions, and record created resources for cleanup.
 
-### Tạo dữ liệu theo thứ tự phụ thuộc
+### Creating Data in Dependency Order
 
-Một số dữ liệu cần quan hệ cha-con. Hãy mô tả thứ tự tạo và thứ tự dọn:
+Some data requires parent-child relationships. Define creation order and cleanup order:
 
-- Tạo tenant trước thành viên.
-- Tạo khách hàng trước đơn hàng.
-- Tạo đơn hàng trước giao dịch liên quan.
-- Tạo job trước khi phát event nếu hợp đồng yêu cầu.
-- Tạo đối tượng tham chiếu trước bản ghi phụ thuộc.
+- Create tenant before members.
+- Create customer before orders.
+- Create order before related transactions.
+- Create job before publishing events if required by contract.
+- Create reference objects before dependent records.
 
-Khi setup thất bại giữa chừng, phải biết những tài nguyên nào đã được tạo để dọn phần đã hoàn thành. Setup nên ghi lại ID ngay sau mỗi thao tác thành công thay vì chỉ lưu tất cả khi kết thúc.
+When setup fails midway, know which resources were already created so partial state can be cleaned up. Setup should record IDs immediately after each successful operation rather than saving everything only at the end.
 
-### Dùng ID duy nhất và namespace
+### Using Unique IDs and Namespaces
 
-Để tránh xung đột giữa test, tạo định danh theo run ID và test ID. Có thể dùng:
+To avoid test collisions, generate identifiers from run ID and test ID. You can use:
 
-- Prefix cho tên tenant, tài khoản hoặc tài nguyên.
-- UUID hoặc ID sinh riêng cho mỗi test.
-- Schema hoặc database riêng cho mỗi worker.
-- Cache key prefix.
-- Queue/topic hoặc subscription riêng khi hạ tầng cho phép.
-- Thư mục hoặc bucket riêng cho file.
+- Prefixes for tenant, account, or resource names.
+- UUIDs or uniquely generated IDs per test.
+- Separate schemas or databases per worker.
+- Cache key prefixes.
+- Dedicated queues/topics or subscriptions when infrastructure permits.
+- Separate directories or buckets for files.
 
-Định danh nên đủ duy nhất nhưng không chứa mật khẩu, token, email thật hoặc dữ liệu nhạy cảm. Ghi ID vào báo cáo để người điều tra tìm được tài nguyên tương ứng.
+Identifiers should be sufficiently unique without containing passwords, tokens, real emails, or sensitive data. Log IDs into reports so investigators can locate corresponding resources.
 
-### Seed dữ liệu nền có phiên bản
+### Versioned Baseline Seeds
 
-Seed dùng chung nên được quản lý như một artifact có phiên bản. Khi thay đổi seed:
+Shared seeds should be managed as versioned artifacts. When updating seeds:
 
-- Ghi version hoặc checksum.
-- Xác định migration hoặc cách nâng cấp.
-- Xác minh dữ liệu cũ còn tương thích.
-- Chỉ cho phép test đọc nếu mục tiêu không yêu cầu sửa.
-- Có quy trình reset về seed chuẩn.
-- Không để nhiều suite đồng thời sửa cùng seed.
+- Record version or checksum.
+- Define migrations or upgrade paths.
+- Verify legacy data remains compatible.
+- Allow tests read-only access unless mutation is required by the objective.
+- Have a process to reset back to baseline seed.
+- Do not allow multiple suites to mutate the same seed concurrently.
 
-Nếu dữ liệu nền lớn, có thể dùng snapshot được tạo từ seed đã kiểm tra. Cần bảo đảm snapshot không chứa dữ liệu production nhạy cảm.
+If baseline data is large, use snapshots built from validated seeds. Ensure snapshots contain no sensitive production data.
 
-## 4. Thiết kế reset để có thể chạy lại an toàn
+## 4. Designing Safe, Repeatable Resets
 
-### Phân biệt reset với cleanup
+### Distinguishing Reset from Cleanup
 
-Reset đưa dữ liệu hoặc môi trường về trạng thái ban đầu để chạy lại. Cleanup xóa hoặc thu hồi tài nguyên sau khi không còn cần. Một số cách reset giữ nguyên dữ liệu nền; một số cách xóa toàn bộ namespace rồi tạo lại.
+Reset returns data or an environment to an initial state for re-execution. Cleanup deletes or revokes resources when they are no longer needed. Some reset methods preserve baseline data; others wipe the entire namespace and recreate it.
 
-Ví dụ:
+Examples:
 
-- Reset một test: xóa đơn hàng của test rồi tạo đơn mới.
-- Reset suite: rollback transaction hoặc nạp lại fixture.
-- Reset database: tạo schema mới từ migration và seed.
-- Reset môi trường E2E: xóa tenant test và các tài nguyên liên quan, sau đó khởi tạo lại.
-- Reset worker: xóa job/message thuộc run, xác minh consumer không còn xử lý tác vụ cũ.
+- Resetting one test: delete the test's order and create a fresh one.
+- Resetting a suite: roll back transactions or reload fixtures.
+- Resetting a database: create a fresh schema from migrations and seeds.
+- Resetting an E2E environment: delete the test tenant and related resources, then re-initialize.
+- Resetting a worker: purge messages/jobs belonging to the run and confirm consumers no longer process old tasks.
 
-Không reset một tài nguyên dùng chung khi test khác vẫn đang sử dụng nó.
+Never reset a shared resource while another test is actively using it.
 
-### Chọn chiến lược reset phù hợp
+### Choosing the Right Reset Strategy
 
-| Chiến lược | Cách hoạt động | Ưu điểm | Giới hạn |
+| Strategy | How it works | Advantages | Limitations |
 |---|---|---|---|
-| Transaction rollback | Thực hiện test trong transaction rồi rollback | Nhanh, ít để lại dữ liệu | Không phù hợp với tác dụng phụ ngoài transaction hoặc nhiều kết nối độc lập |
-| Xóa theo namespace | Xóa bản ghi có run/test ID | Hỗ trợ chạy song song nếu namespace riêng | Phải theo dõi đầy đủ quan hệ và tài nguyên ngoài database |
-| Tạo schema/database mới | Tạo môi trường dữ liệu riêng cho run | Cô lập mạnh, dễ bỏ toàn bộ | Tốn thời gian và tài nguyên |
-| Restore snapshot | Khôi phục bản chụp trạng thái chuẩn | Nhanh với dataset lớn | Snapshot phải đúng phiên bản và không chứa dữ liệu nhạy cảm |
-| Re-seed | Xóa dữ liệu biến đổi rồi nạp lại seed | Dễ hiểu, có thể lặp | Có thể chậm và cần quản lý phụ thuộc |
-| API reset được bảo vệ | Gọi chức năng quản trị trong môi trường test | Giữ quy tắc nghiệp vụ và dễ tự động hóa | Cần giới hạn quyền và không được mở rộng thành đường xóa production |
+| Transaction rollback | Execute test inside a transaction and roll back | Fast, leaves minimal data | Unsuitable for external side effects or multiple independent connections |
+| Delete by namespace | Delete records carrying the run/test ID | Supports parallel runs with separate namespaces | Must track all relationships and non-database resources |
+| Create fresh schema/database | Provision a dedicated data environment per run | Strong isolation, easy to drop completely | Time- and resource-consuming |
+| Restore snapshot | Restore a baseline state snapshot | Fast for large datasets | Snapshot must match version and hold no sensitive data |
+| Re-seed | Delete mutable data and reload seeds | Easy to understand, repeatable | Can be slow and requires dependency management |
+| Protected reset API | Invoke admin reset functions in test environments | Preserves business rules and is easy to automate | Must restrict permissions and never expose deletion path to production |
 
-Có thể kết hợp nhiều chiến lược. Ví dụ, dùng database riêng cho mỗi worker, transaction rollback cho test đơn vị tích hợp và cleanup theo run ID cho queue hoặc file.
+Strategies can be combined. For example, use a dedicated database per worker, transaction rollback for component/integration tests, and run-ID cleanup for queues or files.
 
-### Bảo đảm reset có tính idempotent
+### Ensuring Idempotent Resets
 
-Một thao tác reset idempotent có thể chạy nhiều lần mà vẫn đưa hệ thống về cùng trạng thái mục tiêu. Ví dụ, xóa tài nguyên đã không còn tồn tại không nên làm cleanup thất bại nếu kết quả cuối vẫn đúng.
+An idempotent reset operation can run multiple times and still bring the system to the same target state. For example, deleting a resource that no longer exists should not cause cleanup to fail if the end state is already clean.
 
-Hãy xác minh:
+Verify that:
 
-- Reset lần đầu thành công.
-- Reset lặp lại vẫn thành công.
-- Reset sau khi setup chỉ hoàn thành một phần vẫn dọn được.
-- Reset không xóa tài nguyên của run khác.
-- Sau reset, dữ liệu nền và invariant đúng.
-- Cache, queue và search index cũng được xử lý theo chính sách.
+- First-time reset succeeds.
+- Repeated reset still succeeds.
+- Reset after partial setup still cleans up completely.
+- Reset does not delete another run's resources.
+- After reset, baseline data and invariants hold.
+- Caches, queues, and search indexes are also handled per policy.
 
-### Chọn thời điểm reset
+### Choosing Reset Timing
 
-Reset có thể thực hiện trước mỗi test, trước mỗi suite, giữa các bước hoặc sau khi chạy. Cần xác định ranh giới dựa trên tính độc lập và chi phí:
+Resets can occur before each test, before each suite, between steps, or after execution. Define boundaries based on independence and cost:
 
-- Test cần trạng thái riêng: reset hoặc tạo mới trước mỗi test.
-- Nhiều test chỉ đọc dữ liệu nền: có thể dùng chung fixture bất biến.
-- Hành trình nhiều bước: giữ trạng thái trong một test có phạm vi rõ.
-- Test tải: reset giữa các vòng để không làm lệch số liệu.
-- Test phục hồi: cần giữ trạng thái có chủ đích để xác minh sau lỗi.
+- Tests needing dedicated state: reset or create fresh data before each test.
+- Multiple tests reading baseline data only: share immutable fixtures.
+- Multi-step journeys: maintain state within a clearly scoped single test.
+- Load tests: reset between iterations to avoid skewing metrics.
+- Recovery tests: intentionally retain state to verify post-failure outcomes.
 
-Không reset quá sớm nếu cần giữ bằng chứng điều tra, và không giữ quá lâu nếu tài nguyên có thể ảnh hưởng đến test khác.
+Do not reset too early if investigation evidence must be kept, and do not keep data too long if resources can affect other tests.
 
-## 5. Dọn dẹp dữ liệu và tài nguyên sau kiểm thử
+## 5. Cleaning Up Data and Resources After Testing
 
-### Xây dựng danh mục tài nguyên cần cleanup
+### Building a Cleanup Resource Inventory
 
-Cleanup không chỉ giới hạn ở bản ghi chính. Một hành trình có thể tạo:
+Cleanup is not limited to primary records. A journey can create:
 
-- Tài khoản, tenant, phiên và token.
-- Bản ghi nghiệp vụ và bản ghi liên quan.
-- File upload, báo cáo và object storage.
-- Cache key và search index.
-- Queue message, job, outbox và dead-letter record.
-- Webhook subscription hoặc endpoint tạm.
-- Giao dịch sandbox, hóa đơn hoặc tác vụ nhà cung cấp.
-- Log, trace và artifact cần lưu theo thời hạn riêng.
+- Accounts, tenants, sessions, and tokens.
+- Business records and linked records.
+- Uploaded files, reports, and object storage objects.
+- Cache keys and search indexes.
+- Queue messages, jobs, outboxes, and dead-letter records.
+- Temporary webhook subscriptions or endpoints.
+- Sandbox transactions, invoices, or provider tasks.
+- Logs, traces, and artifacts retained under separate retention rules.
 
-Mỗi tài nguyên cần chỉ rõ cách tìm, người sở hữu, quyền xóa và điều kiện giữ lại.
+Every resource needs a clear lookup method, owner, deletion permissions, and retention condition.
 
-### Cleanup theo dependency graph
+### Cleanup by Dependency Graph
 
-Nếu tài nguyên có quan hệ phụ thuộc, thứ tự xóa thường ngược với thứ tự tạo. Ví dụ, xóa giao dịch và message liên quan trước khi xóa đơn hàng hoặc tenant. Tuy nhiên, một số hệ thống có audit hoặc retention bắt buộc nên không được xóa bản ghi theo cách thông thường.
+When resources have dependencies, deletion order is usually the reverse of creation order. For instance, delete related transactions and messages before deleting orders or tenants. However, some systems enforce mandatory audit or retention rules prohibiting standard record deletion.
 
-Hãy lập dependency graph và xác định ngoại lệ. Không dùng lệnh xóa cascade rộng nếu chưa biết phạm vi dữ liệu liên quan.
+Build a dependency graph and identify exceptions. Do not run broad cascading deletes without knowing the full scope of affected records.
 
 ~~~mermaid
 flowchart TD
-    A["Tạo tenant test"] --> B["Tạo thành viên"]
-    B --> C["Tạo đơn hàng"]
-    C --> D["Tạo giao dịch sandbox"]
-    C --> E["Phát message"]
-    E --> F["Tạo job / artifact"]
-    F --> G["Xác minh kết quả"]
-    G --> H["Cleanup tài nguyên theo run ID"]
-    H --> I["Xác minh không còn tài nguyên ngoài chính sách giữ lại"]
+    A["Create test tenant"] --> B["Create member"]
+    B --> C["Create order"]
+    C --> D["Create sandbox transaction"]
+    C --> E["Publish message"]
+    E --> F["Create job / artifact"]
+    F --> G["Verify results"]
+    G --> H["Clean up resources by run ID"]
+    H --> I["Verify no resources remain outside retention policy"]
 ~~~
 
-Sơ đồ mô tả luồng đơn giản. Thứ tự cleanup thực tế cần dựa trên quan hệ và chính sách lưu giữ của từng thành phần.
+This diagram shows a simple flow. Actual cleanup order must reflect each component's dependencies and retention policies.
 
-### Dùng teardown an toàn kể cả khi test fail
+### Safe Teardown Even When Tests Fail
 
-Teardown nên chạy trong khối đảm bảo thực thi, hook sau test hoặc quy trình dọn dẹp độc lập. Cần thiết kế cho các tình huống:
+Teardown should execute inside guaranteed blocks, post-test hooks, or independent cleanup processes. Design for scenarios such as:
 
-- Setup tạo được một phần rồi lỗi.
-- Assertion thất bại giữa hành trình.
-- Runner bị dừng đột ngột.
-- Mạng mất khi cleanup.
-- Tài nguyên đã bị xóa bởi một tiến trình khác.
-- Cleanup của một loại tài nguyên thất bại nhưng loại khác vẫn cần được xử lý.
+- Setup fails partway after creating partial state.
+- An assertion fails mid-journey.
+- The runner is terminated abruptly.
+- Network drops during cleanup.
+- A resource was already deleted by another process.
+- Cleanup of one resource type fails while other types still need handling.
 
-Không để lỗi cleanup che mất lỗi kiểm thử chính. Báo cáo cần lưu riêng lỗi chính và lỗi cleanup, cùng danh sách tài nguyên còn lại.
+Do not let cleanup failures mask primary test failures. Reports must record primary failures separately from cleanup errors, along with any remaining resources.
 
-### Cleanup phải có phạm vi an toàn
+### Cleanup Must Have a Safe Scope
 
-Mọi thao tác xóa nên giới hạn theo run ID, test ID hoặc namespace đã xác định. Trước khi xóa, có thể kiểm tra marker sở hữu, môi trường và trạng thái tài nguyên. Quyền cleanup chỉ nên cho phép xóa tài nguyên test trong phạm vi được giao.
+All deletions must be restricted by run ID, test ID, or designated namespace. Before deleting, verify ownership markers, environment, and resource state. Cleanup credentials should only be allowed to delete test resources within assigned scopes.
 
-Không dùng lệnh xóa toàn bộ database, bucket, queue hoặc tenant dùng chung để dọn một test. Với dữ liệu không thể đảo ngược hoặc có retention, dùng sandbox hoặc quy trình bù trừ thay vì cố xóa trực tiếp.
+Never wipe an entire database, bucket, queue, or shared tenant to clean up one test. For irreversible or retention-bound data, use sandboxes or compensating workflows instead of trying to delete directly.
 
-### Xác minh sau cleanup
+### Verifying Post-Cleanup State
 
-Cleanup hoàn tất khi các tài nguyên thuộc phạm vi đã được xử lý theo chính sách, không phải chỉ khi lệnh xóa trả thành công. Xác minh:
+Cleanup is complete when scoped resources are handled per policy, not merely when delete commands return success. Verify:
 
-- Không còn bản ghi hoặc tài nguyên tạm ngoài danh sách được giữ.
-- Không còn message/job có thể tác động đến test tiếp theo.
-- Cache và index không còn dữ liệu lỗi thời do test tạo.
-- Token, phiên hoặc quyền tạm đã bị thu hồi.
-- File và object được xóa hoặc chuyển sang vùng lưu giữ đúng.
-- Audit record cần giữ vẫn còn theo chính sách.
-- Không có tài nguyên của run khác bị ảnh hưởng.
+- No temporary records or resources remain outside the retained list.
+- No leftover messages/jobs can impact subsequent tests.
+- Caches and indexes retain no stale test-created data.
+- Temporary tokens, sessions, or permissions have been revoked.
+- Files and objects have been deleted or moved to appropriate storage tiers.
+- Required audit records remain intact per policy.
+- No resources from other runs were affected.
 
-## 6. Thiết kế thời hạn tồn tại và TTL
+## 6. Designing Expiration and TTL
 
-### TTL là gì và áp dụng ở đâu?
+### What Is TTL and Where Does It Apply?
 
-TTL (time to live) là thời hạn một dữ liệu hoặc tài nguyên được phép tồn tại trước khi hết hiệu lực hoặc bị xóa theo chính sách. TTL có thể áp dụng cho:
+TTL (time to live) is the duration a piece of data or resource is permitted to exist before expiring or being deleted per policy. TTL can apply to:
 
-- Tài khoản hoặc tenant thử nghiệm tạm thời.
-- Phiên, token và lời mời.
-- Cache key.
-- Queue message và job.
-- File upload và báo cáo.
-- Webhook endpoint hoặc subscription.
-- Snapshot, log và artifact kiểm thử.
-- Namespace hoặc database theo run.
+- Temporary test accounts or tenants.
+- Sessions, tokens, and invitations.
+- Cache keys.
+- Queue messages and jobs.
+- Uploaded files and reports.
+- Webhook endpoints or subscriptions.
+- Snapshots, logs, and test artifacts.
+- Per-run namespaces or databases.
 
-TTL có thể mang ý nghĩa hết hiệu lực nghiệp vụ hoặc xóa vật lý. Ví dụ, token hết hạn có thể bị từ chối ngay cả khi bản ghi vẫn còn trong storage; một file có thể được đánh dấu hết hạn trước khi tiến trình purge xóa nó. Phải phân biệt hai thời điểm này.
+TTL may mean business expiration or physical deletion. For example, an expired token may be rejected even while the record remains in storage; a file may be marked expired before a purge job removes it. Distinguish these two points in time.
 
-### Đặt TTL theo mục đích và rủi ro
+### Setting TTL by Purpose and Risk
 
-Không nên đặt một TTL chung cho mọi loại dữ liệu. Hãy cân nhắc:
+Do not apply one blanket TTL to every data type. Consider:
 
-- Thời gian cần thiết để chạy test và điều tra lỗi.
-- Độ trễ bất đồng bộ và thời gian retry.
-- Nhu cầu giữ artifact để tái hiện.
-- Dung lượng và chi phí lưu trữ.
-- Mức nhạy cảm của dữ liệu.
-- Nghĩa vụ audit hoặc retention.
-- Khả năng cleanup bị gián đoạn.
-- Mức ảnh hưởng nếu dữ liệu hết hạn quá sớm hoặc quá muộn.
+- Time required to execute tests and investigate failures.
+- Asynchronous delays and retry windows.
+- Need to retain artifacts for reproduction.
+- Storage capacity and cost.
+- Data sensitivity level.
+- Audit or retention obligations.
+- Likelihood of cleanup interruption.
+- Impact if data expires too early or too late.
 
-TTL quá ngắn có thể xóa fixture trước khi test hoàn tất hoặc làm mất bằng chứng khi điều tra. TTL quá dài làm tích tụ dữ liệu, tăng chi phí và rủi ro lộ thông tin.
+A TTL that is too short can delete fixtures before tests finish or erase investigation evidence. A TTL that is too long accumulates data, raises costs, and increases exposure risk.
 
-### Phân biệt TTL với retention
+### Distinguishing TTL from Retention
 
-TTL thường mô tả thời gian sống của một mục dữ liệu hoặc tài nguyên. Retention policy quy định dữ liệu phải hoặc được phép lưu trong khoảng thời gian nào, có thể bao gồm yêu cầu pháp lý, audit, điều tra và xóa an toàn.
+TTL usually describes the lifespan of a data item or resource. A retention policy governs how long data must or may be stored, factoring in legal, audit, investigation, and secure-deletion requirements.
 
-Một số dữ liệu kiểm thử có thể cần giữ lâu hơn thời gian chạy để điều tra lỗi, nhưng không được giữ lâu hơn chính sách tổ chức. Nếu chính sách retention yêu cầu giữ audit record, cleanup không được xóa nó chỉ vì test đã kết thúc.
+Some test data may need to be kept longer than execution time for debugging, but never longer than organizational policy permits. If a retention policy requires keeping audit records, cleanup must not delete them merely because the test ended.
 
-### Tính TTL từ thời điểm nào?
+### When Does TTL Start Counting?
 
-Cần định nghĩa điểm bắt đầu:
+Define the starting anchor:
 
-- Từ lúc tạo tài nguyên.
-- Từ lần truy cập cuối.
-- Từ khi test kết thúc.
-- Từ khi run bị đánh dấu thất bại.
-- Từ khi artifact được tạo.
-- Từ mốc thời gian do hệ thống nghiệp vụ quy định.
+- From resource creation time.
+- From last access time.
+- From test completion time.
+- From when a run is marked failed.
+- From artifact generation time.
+- From a business-defined timestamp milestone.
 
-Với dữ liệu test theo run, TTL tính từ lúc tạo thường dễ quản lý và bảo đảm tài nguyên có giới hạn ngay cả khi runner bị mất. Nếu TTL tính từ lần truy cập cuối, một test lỗi có thể liên tục gia hạn tài nguyên và khiến dữ liệu tồn tại vô hạn. Cần có giới hạn tuổi tối đa.
+For per-run test data, TTL from creation time is usually easiest to manage and bounds resource lifespan even if the runner vanishes. If TTL is measured from last access, a buggy test could continuously extend the resource and let it live forever. Set a maximum age cap.
 
-### Kiểm tra hành vi hết hạn
+### Testing Expiration Behavior
 
-Với mỗi loại dữ liệu có TTL, kiểm tra:
+For each data type with TTL, verify:
 
-- Dữ liệu còn hợp lệ trước thời điểm hết hạn.
-- Dữ liệu bị từ chối hoặc đánh dấu hết hạn đúng thời điểm.
-- Tiến trình purge xóa vật lý trong khoảng trễ được chấp nhận.
-- TTL được giữ đúng khi cập nhật hoặc sao chép dữ liệu.
-- Đồng hồ lệch không làm dữ liệu hết hạn quá sớm hoặc quá muộn ngoài giới hạn.
-- Tác vụ đang chạy có chính sách xử lý rõ khi tài nguyên hết hạn.
-- Dữ liệu cần giữ để audit không bị purge trái chính sách.
+- Data remains valid before expiration.
+- Data is rejected or marked expired at the exact threshold.
+- Physical purge removes it within an acceptable lag window.
+- TTL is preserved accurately across updates or copies.
+- Clock skew does not expire data prematurely or late outside bounds.
+- In-flight tasks have clear handling policies when resources expire.
+- Records required for audit are not purged against policy.
 
-Không kiểm tra TTL bằng sleep dài không kiểm soát. Dùng clock giả lập cho logic hết hạn nếu có thể; với tiến trình purge thực, kiểm tra lịch chạy, độ trễ và trạng thái sau khi job hoàn tất.
+Do not test TTL using long uncontrolled sleeps. Use mockable clocks for expiration logic when possible; for real purge jobs, verify schedule, lag, and post-job states.
 
-## 7. Quản lý dữ liệu bất đồng bộ và tài nguyên phân tán
+## 7. Managing Asynchronous Data and Distributed Resources
 
-### Theo dõi message, job và outbox
+### Tracking Messages, Jobs, and Outboxes
 
-Một test có thể kết thúc trước khi worker xử lý xong. Nếu cleanup xóa dữ liệu đầu vào trong khi worker vẫn chạy, hệ thống có thể phát sinh lỗi hoặc tác dụng phụ ngoài dự kiến.
+A test may finish before workers complete processing. If cleanup deletes input data while workers are still running, the system can encounter errors or unintended side effects.
 
-Cần xác định:
+Clarify:
 
-- Test có chờ job đạt trạng thái cuối trước cleanup không?
-- Message được ack, retry hoặc chuyển DLQ theo quy tắc nào?
-- Có thể hủy job an toàn không?
-- Event ID hoặc run ID nào liên kết message với test?
-- Outbox record cần giữ để đối soát không?
-- Worker có thể tiếp tục sau khi runner đã kết thúc không?
+- Does the test wait for jobs to reach terminal states before cleanup?
+- Under what rules are messages acked, retried, or routed to DLQ?
+- Can jobs be cancelled safely?
+- Which event ID or run ID links messages to tests?
+- Must outbox records be kept for reconciliation?
+- Can workers continue running after the runner exits?
 
-Với test cần kiểm tra retry hoặc phục hồi, không dọn message trước khi đã thu thập bằng chứng. Dùng namespace hoặc queue riêng khi phù hợp.
+For tests verifying retries or recovery, do not purge messages before collecting evidence. Use dedicated namespaces or queues when appropriate.
 
-### Xử lý tác dụng phụ từ nhà cung cấp
+### Handling Provider Side Effects
 
-Dịch vụ ngoài có thể giữ dữ liệu sau khi test kết thúc, ví dụ giao dịch sandbox, webhook subscription hoặc email sink. Hãy:
+External services may retain state after tests end, such as sandbox transactions, webhook subscriptions, or email sinks. Ensure you:
 
-- Dùng tài khoản và môi trường sandbox.
-- Gắn external reference ID theo run/test ID.
-- Lưu trạng thái và mã tham chiếu để đối soát.
-- Dùng API hủy hoặc xóa của nhà cung cấp nếu có.
-- Đặt TTL hoặc retention theo chính sách sandbox.
-- Ghi rõ tài nguyên không thể xóa và thời hạn nhà cung cấp tự dọn.
+- Use sandbox accounts and environments.
+- Attach external reference IDs incorporating run/test IDs.
+- Save statuses and reference IDs for reconciliation.
+- Use provider cancel or delete APIs if available.
+- Set TTL or retention per sandbox policy.
+- Document non-deletable resources and provider auto-cleanup windows.
 
-Không gửi thông báo hoặc giao dịch thật chỉ để kiểm tra cleanup. Nếu nhà cung cấp không hỗ trợ xóa, cần giới hạn dữ liệu và thời hạn ngay từ bước tạo.
+Never send real notifications or real transactions just to test cleanup. If a provider does not support deletion, bound data and lifetime right at creation time.
 
-### Xử lý cache và search index
+### Handling Caches and Search Indexes
 
-Xóa bản ghi database không đồng nghĩa cache và search index đã sạch. Cần kiểm tra:
+Deleting a database record does not mean caches and search indexes are clean. Verify:
 
-- Cache key theo namespace đã bị xóa hoặc hết hạn.
-- Invalidation event đã được xử lý.
-- Search document được xóa hoặc cập nhật.
-- Replica hoặc read model đã hội tụ.
-- Không có consumer tạo lại dữ liệu từ message còn sót.
+- Namespaced cache keys have been deleted or expired.
+- Invalidation events have been processed.
+- Search documents have been removed or updated.
+- Replicas or read models have converged.
+- No consumer recreates data from leftover messages.
 
-Nếu dùng eventual consistency, cleanup cần chờ trạng thái hội tụ có giới hạn và xác minh sau thời hạn. Tránh dùng sleep cố định mà không kiểm tra trạng thái.
+With eventual consistency, cleanup must wait for convergence within a bounded timeout and verify after the window. Avoid fixed sleeps without state checks.
 
-### Phối hợp cleanup giữa nhiều thành phần
+### Coordinating Cleanup Across Multiple Components
 
-Có thể dùng một registry tài nguyên theo run ID để ghi nhận tài nguyên đã tạo và trạng thái cleanup. Registry giúp tiến trình dọn dẹp độc lập tìm tài nguyên khi runner bị dừng.
+A per-run resource registry can track created resources and cleanup status. A registry helps an independent cleanup process find resources when a runner terminates unexpectedly.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~json
 {
@@ -417,234 +417,233 @@ Ví dụ cấu trúc:
 }
 ~~~
 
-Đây là ví dụ minh họa. Registry không nên chứa secret hoặc payload nhạy cảm; cần phân quyền, retention và cách cập nhật trạng thái an toàn.
+This is an illustrative example. A registry must not store secrets or sensitive payloads; it requires access control, retention, and safe state updates.
 
-## 8. Bảo vệ dữ liệu và môi trường khi tạo, reset, cleanup
+## 8. Protecting Data and Environments During Create, Reset, and Cleanup
 
-### Dùng dữ liệu tổng hợp hoặc đã khử định danh
+### Using Synthetic or De-identified Data
 
-Dữ liệu kiểm thử nên được tạo tổng hợp hoặc khử định danh theo chính sách. Tránh sao chép dữ liệu production sang môi trường test nếu chưa có cơ sở và quy trình được phê duyệt.
+Test data should be synthetically generated or de-identified per policy. Avoid copying production data to test environments without justification and an approved process.
 
-Cần kiểm tra:
+Verify:
 
-- Tên, email, số điện thoại và địa chỉ không thuộc người thật ngoài ý muốn.
-- Token, password, secret và khóa không được lưu trong fixture hoặc log.
-- Dữ liệu thanh toán dùng sandbox hoặc giá trị thử nghiệm được nhà cung cấp chấp nhận.
-- Artifact và snapshot không chứa dữ liệu nhạy cảm.
-- Dữ liệu được phân quyền theo tenant và vai trò.
-- Bản sao lưu test có thời hạn và quyền truy cập rõ.
+- Names, emails, phone numbers, and addresses do not unintentionally belong to real individuals.
+- Tokens, passwords, secrets, and keys are not stored in fixtures or logs.
+- Payment data uses sandbox or provider-accepted test values.
+- Artifacts and snapshots contain no sensitive data.
+- Data is permissioned by tenant and role.
+- Test backups have clear retention periods and access controls.
 
-### Phân quyền thao tác dữ liệu
+### Authorizing Data Operations
 
-Tách quyền tạo, đọc, reset và xóa nếu cần. Ví dụ, test runner có thể tạo và xóa tài nguyên trong namespace của nó nhưng không được xóa tenant dùng chung hoặc đọc dữ liệu của tenant khác.
+Separate create, read, reset, and delete permissions as needed. For instance, a test runner can create and delete resources in its own namespace, but must not delete shared tenants or read another tenant's data.
 
-Các thao tác reset diện rộng cần có bảo vệ bổ sung:
+Broad reset operations require additional safeguards:
 
-- Xác nhận môi trường đích.
-- Kiểm tra namespace hoặc marker sở hữu.
-- Giới hạn tài khoản và quyền.
-- Audit thao tác.
-- Có phương án khôi phục nếu dữ liệu bị xóa nhầm.
+- Confirm target environment.
+- Validate namespace or ownership marker.
+- Restrict accounts and permissions.
+- Audit the operation.
+- Have a recovery plan if data is deleted accidentally.
 
-### Tránh chạy cleanup trên production
+### Avoiding Cleanup on Production
 
-Các cơ chế cleanup và reset phải mặc định bị giới hạn ở môi trường test. Nếu một công cụ có thể chạy trên nhiều môi trường, phải xác minh môi trường và quyền trước khi thực hiện. Không dựa vào một biến môi trường dễ bị thiếu để bảo vệ thao tác xóa diện rộng.
+Cleanup and reset mechanisms must default to being restricted to test environments. If a tool can run across multiple environments, it must verify environment and permissions before execution. Do not rely on a single easily omitted environment variable to guard broad deletion actions.
 
-Với production, dữ liệu kiểm thử hoặc synthetic monitoring cần tuân theo quy trình riêng, dùng tài khoản và tài nguyên được phê duyệt, có tác dụng phụ giới hạn và không dùng cleanup tổng quát.
+In production, test data or synthetic monitoring must follow dedicated processes, use approved accounts and resources, limit side effects, and never run general-purpose cleanup.
 
-## 9. Thiết kế quy trình vận hành vòng đời dữ liệu
+## 9. Designing Operational Workflows for Data Lifecycle
 
-### Quy trình setup, test, teardown
+### Setup, Test, Teardown Workflow
 
-Một quy trình chuẩn có thể gồm:
+A standard workflow may include:
 
-1. Tạo run ID và namespace.
-2. Kiểm tra môi trường, quyền và giới hạn tài nguyên.
-3. Tạo fixture nền cần thiết.
-4. Tạo dữ liệu theo test và ghi registry.
-5. Xác minh trạng thái trước khi thực thi.
-6. Chạy test và thu thập bằng chứng.
-7. Chờ hoặc hủy tác vụ bất đồng bộ theo chính sách.
-8. Cleanup tài nguyên theo dependency graph.
-9. Xác minh trạng thái sau cleanup.
-10. Lưu artifact cần thiết theo retention.
-11. Đánh dấu run đã hoàn tất và đặt TTL cho phần còn lại.
+1. Generate run ID and namespace.
+2. Check environment, permissions, and resource limits.
+3. Prepare required baseline fixtures.
+4. Create per-test data and record in the registry.
+5. Verify state prior to execution.
+6. Run tests and collect evidence.
+7. Wait for or cancel asynchronous tasks per policy.
+8. Clean up resources following the dependency graph.
+9. Verify post-cleanup state.
+10. Retain needed artifacts per retention policy.
+11. Mark run complete and set TTL for remaining items.
 
-Nếu bất kỳ bước nào thất bại, ghi nhận trạng thái và cho phép quy trình cleanup tiếp tục hoặc được chạy lại an toàn.
+If any step fails, record state and allow cleanup to continue or be safely re-run.
 
-### Dọn dẹp định kỳ cho tài nguyên bị bỏ sót
+### Periodic Cleanup of Orphaned Resources
 
-Một tiến trình janitor hoặc sweeper có thể tìm tài nguyên test quá hạn và dọn chúng. Nó nên:
+A janitor or sweeper process can find expired test resources and clean them up. It should:
 
-- Chỉ xử lý namespace có marker test và chủ sở hữu rõ.
-- Kiểm tra expiresAt hoặc TTL.
-- Bỏ qua tài nguyên đang được run hợp lệ sử dụng.
-- Ghi log/audit kết quả.
-- Retry lỗi tạm thời có giới hạn.
-- Đưa tài nguyên không thể xóa vào danh sách cần điều tra.
-- Có metric về số lượng tài nguyên quá hạn và cleanup thất bại.
+- Process only namespaces with test markers and clear ownership.
+- Check `expiresAt` or TTL.
+- Skip resources actively used by valid running executions.
+- Log/audit outcomes.
+- Retry transient failures with bounds.
+- Escalate undeletable resources to an investigation list.
+- Emit metrics on expired resource counts and cleanup failures.
 
-Janitor không nên xóa theo tên gần giống hoặc pattern rộng mà không xác minh ownership. Một thao tác purge sai có thể gây mất dữ liệu ngoài phạm vi.
+Janitors must never delete by loose name similarity or broad patterns without verifying ownership. A bad purge can cause out-of-scope data loss.
 
-### Theo dõi tình trạng dữ liệu
+### Monitoring Data Health
 
-Có thể theo dõi:
+Track:
 
-- Số tài nguyên test đang tồn tại theo môi trường.
-- Số tài nguyên quá TTL.
-- Tuổi của dữ liệu test lâu nhất.
-- Tỷ lệ cleanup thành công.
-- Số run kết thúc nhưng còn tài nguyên.
-- Dung lượng fixture, snapshot và artifact.
-- Số message/job test còn tồn.
-- Số lần cleanup phải retry hoặc can thiệp thủ công.
+- Active test resources by environment.
+- Resources past TTL.
+- Age of oldest test data.
+- Cleanup success rate.
+- Finished runs still holding resources.
+- Size of fixtures, snapshots, and artifacts.
+- Remaining test messages/jobs.
+- Cleanup retries or manual interventions required.
 
-Các chỉ số này giúp phát hiện dữ liệu tích tụ trước khi làm môi trường chậm hoặc gây xung đột.
+These metrics catch data buildup before it slows environments down or causes collisions.
 
-## 10. Ví dụ: vòng đời dữ liệu cho E2E tạo đơn hàng
+## 10. Example: Data Lifecycle for E2E Order Creation
 
-Giả sử một E2E kiểm tra người dùng tạo đơn, thanh toán sandbox, nhận sự kiện và xem trạng thái đơn. Hành trình sử dụng tenant, thành viên, sản phẩm, đơn hàng, giao dịch, queue message và email sink.
+Suppose an E2E test verifies a user creating an order, paying via sandbox, receiving events, and viewing order status. The journey uses tenant, member, product, order, transaction, queue message, and email sink.
 
-### Tạo mới
+### Creation
 
-- Sinh run ID và tenant riêng.
-- Tạo thành viên với vai trò cần kiểm tra.
-- Tạo sản phẩm và tồn kho có giá trị cố định.
-- Cấu hình payment sandbox với external reference gắn run ID.
-- Tạo email sink hoặc địa chỉ nhận test.
-- Ghi tất cả ID vào registry.
-- Xác minh trạng thái ban đầu trước khi thực hiện hành trình.
+- Generate a run ID and dedicated tenant.
+- Create a member with the role under test.
+- Create a product and inventory with fixed values.
+- Configure the payment sandbox with an external reference tied to the run ID.
+- Create an email sink or test recipient address.
+- Record all IDs in the registry.
+- Verify initial state before starting the journey.
 
-### Thực thi và xác minh
+### Execution and Verification
 
-- Gửi yêu cầu tạo đơn với idempotency key.
-- Chờ đơn chuyển trạng thái cuối bằng API trạng thái có thẩm quyền.
-- Xác minh giao dịch sandbox và event ID.
-- Xác minh tồn kho, hóa đơn và audit event.
-- Kiểm tra email sink nhận đúng người nhận và số lần.
-- Lưu trace, log và ID cần thiết để điều tra.
+- Submit the order creation request with an idempotency key.
+- Wait for the order to reach its terminal state via the authoritative status API.
+- Verify the sandbox transaction and event ID.
+- Verify inventory, invoice, and audit events.
+- Check that the email sink received the message for the right recipient the expected number of times.
+- Save traces, logs, and IDs needed for investigation.
 
-### Đặt lại và dọn dẹp
+### Reset and Cleanup
 
-Nếu test cần chạy lại:
+If the test must re-run:
 
-- Xác nhận worker đã hoàn tất hoặc hủy job an toàn.
-- Xóa message còn chờ thuộc run hoặc reset queue namespace.
-- Hủy giao dịch sandbox nếu nhà cung cấp hỗ trợ.
-- Xóa email sink data theo API sandbox.
-- Xóa đơn hàng và dữ liệu liên quan theo thứ tự phụ thuộc.
-- Xóa cache key và search document.
-- Thu hồi phiên và xóa tenant test.
-- Xác minh không còn tài nguyên ngoài artifact được giữ lại.
+- Confirm workers finished or safely cancel jobs.
+- Delete pending messages belonging to the run or reset the queue namespace.
+- Cancel the sandbox transaction if supported by the provider.
+- Delete email sink data via sandbox API.
+- Delete the order and related records in dependency order.
+- Delete cache keys and search documents.
+- Revoke sessions and delete the test tenant.
+- Verify no resources remain outside retained artifacts.
 
-Nếu test thất bại giữa lúc thanh toán đang xử lý, không xóa ngay dữ liệu cần đối soát. Đánh dấu run cần điều tra, giữ các ID và artifact cần thiết trong thời hạn ngắn đã quy định, rồi cleanup sau khi có kết luận.
+If the test fails mid-payment processing, do not immediately delete reconciliation data. Mark the run for investigation, retain required IDs and artifacts for the defined short window, and clean up once conclusions are reached.
 
-### Chính sách TTL mẫu
+### Sample TTL Policy
 
-| Tài nguyên | Thời hạn minh họa | Lý do |
+| Resource | Illustrative TTL | Reason |
 |---|---|---|
-| Tenant và dữ liệu E2E | 2 giờ sau khi run kết thúc | Cho phép điều tra ngắn, sau đó dọn |
-| Message test chưa xử lý | Theo retention queue ngắn và run status | Tránh message cũ ảnh hưởng run mới |
-| Cache key test | Không vượt quá thời hạn dữ liệu test | Ngăn dữ liệu cũ được đọc lại |
-| Screenshot và trace khi pass | Thời hạn ngắn theo chính sách CI | Giảm dung lượng |
-| Artifact khi fail | Thời hạn dài hơn nhưng có giới hạn | Hỗ trợ điều tra và tái hiện |
-| Audit record bắt buộc | Theo chính sách audit | Cleanup test không được xóa trái quy định |
+| E2E tenant and data | 2 hours after run ends | Allows short investigation, then cleans up |
+| Unprocessed test messages | Short queue retention and run status | Prevents old messages from affecting new runs |
+| Test cache keys | Not exceeding test data TTL | Prevents stale data from being read back |
+| Screenshots and traces on pass | Short duration per CI policy | Saves storage |
+| Artifacts on failure | Longer but bounded duration | Supports investigation and reproduction |
+| Mandatory audit records | Per audit policy | Test cleanup must not delete against regulations |
 
-Các thời hạn chỉ là ví dụ, cần thay bằng chính sách thực tế về điều tra, bảo mật, dung lượng và retention.
+These durations are examples and must be replaced with actual policies for investigation, security, capacity, and retention.
 
-## 11. Tiêu chí lựa chọn và kiểm chứng chiến lược dữ liệu
+## 11. Criteria for Selecting and Verifying Data Strategies
 
-### Tiêu chí cho dữ liệu có thể tái tạo
+### Criteria for Reproducible Data
 
-- Có nguồn tạo hoặc seed được quản lý phiên bản.
-- Có ID và quan hệ rõ ràng.
-- Có thể tạo từ đầu trong môi trường sạch.
-- Có thể xác minh trạng thái trước khi test.
-- Không phụ thuộc kết quả của test khác.
-- Dữ liệu ngẫu nhiên có seed và đầu vào lưu lại.
+- Has a versioned generation source or seed.
+- Has clear IDs and relationships.
+- Can be built from scratch in a clean environment.
+- State can be verified prior to testing.
+- Does not depend on other tests' results.
+- Random data saves seeds and inputs.
 
-### Tiêu chí cho reset và cleanup
+### Criteria for Reset and Cleanup
 
-- Reset có thể lặp lại và đưa dữ liệu về trạng thái xác định.
-- Cleanup giới hạn theo quyền sở hữu và namespace.
-- Setup thất bại giữa chừng vẫn có thể cleanup.
-- Cleanup có thể chạy lại khi gặp lỗi tạm thời.
-- Tài nguyên bất đồng bộ được xử lý trước hoặc theo chính sách riêng.
-- Không xóa dữ liệu cần giữ cho audit hoặc điều tra.
-- Trạng thái sau cleanup được xác minh.
+- Reset is repeatable and returns data to a deterministic state.
+- Cleanup is scoped by ownership and namespace.
+- Partial setup failures can still be cleaned up.
+- Cleanup can be retried on transient failures.
+- Asynchronous resources are handled first or under a dedicated policy.
+- Data needed for audit or investigation is not deleted.
+- Post-cleanup state is verified.
 
-### Tiêu chí cho TTL
+### Criteria for TTL
 
-- Mỗi loại tài nguyên có thời hạn và điểm bắt đầu rõ.
-- TTL phù hợp với thời gian chạy, retry và điều tra.
-- Hết hiệu lực và xóa vật lý được phân biệt.
-- Có tiến trình xử lý dữ liệu hết hạn.
-- Có giới hạn tuổi tối đa khi TTL được gia hạn.
-- Cleanup và TTL không xung đột với retention bắt buộc.
-- Tài nguyên quá hạn và purge thất bại được giám sát.
+- Each resource type has a clear duration and start anchor.
+- TTL fits execution, retry, and investigation times.
+- Business expiration and physical deletion are distinguished.
+- A process exists to handle expired data.
+- A maximum age cap exists when TTL can be extended.
+- Cleanup and TTL do not conflict with mandatory retention.
+- Expired resources and failed purges are monitored.
 
-### Kiểm thử chính cơ chế quản lý dữ liệu
+### Testing the Data Management Mechanisms Themselves
 
-Cần có kiểm tra cho công cụ fixture, reset, cleanup và janitor:
+Test fixture, reset, cleanup, and janitor tools:
 
-- Tạo dữ liệu hai lần có tạo trùng ngoài dự kiến không?
-- Reset có đưa dữ liệu về đúng trạng thái không?
-- Cleanup có xóa nhầm tài nguyên khác không?
-- Cleanup có hoạt động sau setup một phần không?
-- TTL có hết hạn đúng và purge trong giới hạn không?
-- Tài nguyên đang được sử dụng có bị xóa sớm không?
-- Janitor có nhận diện đúng tài nguyên thuộc test không?
-- Khi cleanup thất bại, có thể retry và điều tra không?
+- Does creating data twice generate unintended duplicates?
+- Does reset return data to the exact baseline state?
+- Does cleanup accidentally delete other resources?
+- Does cleanup work after partial setup?
+- Does TTL expire accurately and purge within bounds?
+- Are actively used resources deleted prematurely?
+- Does the janitor accurately identify test-owned resources?
+- When cleanup fails, can it be retried and investigated?
 
-Công cụ quản lý dữ liệu kiểm thử cũng là phần mềm cần được xác minh. Một lỗi trong helper cleanup có thể ảnh hưởng đến nhiều suite hoặc xóa dữ liệu ngoài ý muốn.
+Test data management tools are software too and require verification. A bug in a cleanup helper can impact multiple suites or delete unintended data.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-- **Chỉ tạo dữ liệu mà không quản lý vòng đời:** dữ liệu tích tụ và làm sai lệch lần chạy sau.
-- **Dùng dữ liệu dùng chung có thể thay đổi:** test phụ thuộc thứ tự và chạy song song không an toàn.
-- **Cleanup chỉ xóa bản ghi chính:** bỏ sót cache, queue, file hoặc dữ liệu nhà cung cấp.
-- **Giả định teardown luôn chạy:** runner có thể bị dừng hoặc mất kết nối.
-- **Dùng TTL thay cho cleanup:** tài nguyên tồn tại lâu hơn cần thiết và có thể gây tác dụng phụ trong thời gian chờ hết hạn.
-- **Đặt TTL quá ngắn:** dữ liệu hoặc artifact biến mất trước khi test hay điều tra hoàn tất.
-- **Không ghi ID tài nguyên:** không thể tìm đúng dữ liệu cần reset hoặc cleanup.
-- **Xóa theo pattern rộng:** có thể ảnh hưởng dữ liệu của run hoặc nhóm khác.
-- **Reset database dùng chung:** làm hỏng test đang chạy hoặc môi trường của nhóm khác.
-- **Không xử lý tác vụ bất đồng bộ:** worker tiếp tục dùng dữ liệu đã bị xóa.
-- **Bỏ qua nguồn dữ liệu có thẩm quyền:** cache hoặc read model cũ bị hiểu nhầm là trạng thái đúng.
-- **Giữ artifact vô thời hạn:** tăng chi phí và rủi ro lộ dữ liệu.
-- **Không kiểm thử janitor:** tiến trình tự động dọn có thể xóa nhầm hoặc bỏ sót tài nguyên.
-- **Dùng dữ liệu production không kiểm soát:** tạo rủi ro quyền riêng tư và bảo mật.
+- **Creating data without managing lifecycle:** data accumulates and corrupts future runs.
+- **Using mutable shared data:** tests become order-dependent and unsafe in parallel.
+- **Cleanup deleting only primary records:** misses caches, queues, files, or provider data.
+- **Assuming teardown always runs:** runners can be killed or lose connectivity.
+- **Using TTL instead of cleanup:** resources linger longer than needed and can cause side effects while waiting to expire.
+- **Setting TTL too short:** data or artifacts vanish before tests or investigations finish.
+- **Not recording resource IDs:** unable to find the right data to reset or clean up.
+- **Deleting by broad patterns:** can impact other runs or teams' data.
+- **Resetting shared databases:** breaks active tests or another team's environment.
+- **Ignoring asynchronous tasks:** workers keep using already-deleted data.
+- **Ignoring authoritative data sources:** stale caches or read models are mistaken for true state.
+- **Retaining artifacts indefinitely:** increases costs and exposure risks.
+- **Not testing the janitor:** automated sweepers may delete the wrong data or miss resources.
+- **Using production data without controls:** creates privacy and security risks.
 
-## 13. Đầu ra cần có trước khi chốt thiết kế vòng đời dữ liệu
+## 13. Deliverables Before Finalizing Lifecycle Design
 
-Một kế hoạch đủ dùng nên có:
+A sufficient plan should include:
 
-1. **Danh mục dữ liệu:** loại, mục đích, nguồn, chủ sở hữu và độ nhạy cảm.
-2. **Mô hình phụ thuộc:** quan hệ giữa tài khoản, tenant, bản ghi, message, file và dịch vụ ngoài.
-3. **Quy tắc tạo mới:** fixture, factory, seed, snapshot, ID và namespace.
-4. **Trạng thái chuẩn:** điều kiện trước, trạng thái cuối và nguồn dữ liệu có thẩm quyền.
-5. **Chiến lược reset:** phạm vi, thời điểm, cách thực hiện và tính idempotent.
-6. **Chiến lược cleanup:** dependency graph, quyền, xử lý lỗi và xác minh sau xóa.
-7. **Chính sách TTL/retention:** thời hạn, điểm bắt đầu, gia hạn, hết hiệu lực và xóa vật lý.
-8. **Quản lý bất đồng bộ:** message, job, webhook, outbox và tác dụng phụ cần đối soát.
-9. **Kiểm soát bảo mật:** dữ liệu tổng hợp, phân quyền, secret, audit và môi trường.
-10. **Giám sát:** tài nguyên quá hạn, cleanup thất bại, dung lượng và run còn sót.
-11. **Quy trình phục hồi:** xử lý setup một phần, runner bị dừng và cleanup không hoàn tất.
-12. **Ví dụ và tiêu chí xác minh:** kịch bản đại diện chứng minh toàn bộ vòng đời hoạt động.
+1. **Data catalog:** type, purpose, origin, owner, and sensitivity.
+2. **Dependency model:** relationships across accounts, tenants, records, messages, files, and external services.
+3. **Creation rules:** fixtures, factories, seeds, snapshots, IDs, and namespaces.
+4. **Baseline states:** preconditions, final states, and authoritative data sources.
+5. **Reset strategy:** scope, timing, execution method, and idempotency.
+6. **Cleanup strategy:** dependency graph, permissions, error handling, and post-deletion checks.
+7. **TTL / retention policy:** durations, start anchors, extensions, expiration, and physical deletion.
+8. **Async management:** messages, jobs, webhooks, outboxes, and side effects to reconcile.
+9. **Security controls:** synthetic data, access control, secrets, auditing, and environments.
+10. **Monitoring:** expired resources, failed cleanups, storage size, and orphaned runs.
+11. **Recovery workflow:** handling partial setups, killed runners, and incomplete cleanups.
+12. **Examples and verification criteria:** representative scenarios proving the entire lifecycle works.
 
-Trước khi đưa chiến lược vào sử dụng, hãy rà soát:
+Before putting the strategy into use, review:
 
-- Mỗi test có thể tạo dữ liệu cần thiết từ trạng thái sạch không?
-- Fixture và seed có phiên bản và có thể tái tạo không?
-- ID và namespace có ngăn va chạm giữa các run không?
-- Reset có an toàn, idempotent và không ảnh hưởng tài nguyên dùng chung không?
-- Cleanup có bao phủ database, cache, queue, file và dịch vụ ngoài không?
-- Setup hoặc teardown thất bại giữa chừng có thể phục hồi không?
-- TTL có đủ dài cho chạy test và điều tra nhưng vẫn giới hạn tuổi dữ liệu không?
-- Hết hiệu lực và xóa vật lý có được kiểm tra riêng không?
-- Retention bắt buộc và audit record có được bảo toàn không?
-- Có giám sát tài nguyên quá hạn và cleanup thất bại không?
-- Dữ liệu nhạy cảm và quyền xóa có được kiểm soát không?
+- Can every test create its required data from a clean state?
+- Are fixtures and seeds versioned and reproducible?
+- Do IDs and namespaces prevent collisions across runs?
+- Is reset safe, idempotent, and harmless to shared resources?
+- Does cleanup cover databases, caches, queues, files, and external services?
+- Can partial setup or teardown failures recover cleanly?
+- Is TTL long enough for execution and investigation while still capping data age?
+- Are expiration and physical deletion tested separately?
+- Are mandatory retention and audit records preserved?
+- Are expired resources and cleanup failures monitored?
+- Are sensitive data and deletion permissions controlled?
 
-Thiết kế tạo mới, đặt lại, dọn dẹp và thời hạn tồn tại giúp dữ liệu kiểm thử trở thành một phần có quản trị của chiến lược xác thực. Khi dữ liệu được tạo có chủ đích, cô lập theo phạm vi, reset an toàn và hết hạn đúng chính sách, nhóm có thể chạy lặp và song song với kết quả đáng tin cậy. Hãy xem lại vòng đời dữ liệu khi hành trình, kiến trúc, phụ thuộc hoặc yêu cầu lưu giữ thay đổi.
-
+Designing creation, reset, cleanup, and TTL turns test data into a governed part of the validation strategy. When data is created purposefully, scoped for isolation, reset safely, and expired per policy, teams can run repeatedly and in parallel with trustworthy results. Revisit the data lifecycle whenever journeys, architecture, dependencies, or retention requirements change.

@@ -1,283 +1,283 @@
-# User visible audit context — Ngữ cảnh kiểm toán hiển thị cho người dùng
+# User visible audit context
 
-## 1. Người dùng cần hiểu lịch sử nghiệp vụ như thế nào?
+## 1. How do users need to understand business history?
 
-Một dòng lịch sử như “Đã cập nhật” thường không đủ để giải thích điều gì vừa xảy ra. Người dùng có thể cần biết ai đã phê duyệt, số tiền nào đã thay đổi, thao tác được thực hiện trực tiếp hay qua đại diện và kết quả đã hoàn tất hay còn chờ xử lý.
+A history line like "Updated" is rarely enough to explain what just happened. Users may need to know who approved, what amount changed, whether the action was performed directly or via delegation, and whether the outcome is complete or still pending.
 
-**User visible audit context** là tập thông tin kiểm toán được chọn lọc và trình bày cho một người xem có quyền, giúp họ hiểu nguồn gốc và diễn biến của một hành động nghiệp vụ.
+**User visible audit context** is a curated set of audit information presented to an authorized viewer to help them understand the origin and progression of a business action.
 
-Trong bảo mật logic nghiệp vụ, ngữ cảnh này hỗ trợ:
+In business logic security, this context supports:
 
-- Nhận ra thay đổi giá, quyền hoặc trạng thái mà người dùng không thực hiện.
-- Kiểm tra một phê duyệt có đến từ người phù hợp hay không.
-- Phân biệt lệnh đã gửi, tác động đã commit và bước còn đang xử lý.
-- Tránh gửi lại một thao tác chỉ vì chưa nhìn thấy kết quả.
-- Cung cấp thông tin để yêu cầu hỗ trợ hoặc báo cáo bất thường.
+- Recognizing price, permission, or state changes the user did not perform.
+- Verifying whether an approval came from the appropriate person.
+- Distinguishing submitted commands, committed effects, and steps still processing.
+- Avoiding resubmitting an action merely because the outcome is not yet visible.
+- Providing information to request support or report anomalies.
 
-Một lịch sử dành cho người dùng không phải bản sao nguyên vẹn của log nội bộ. Nó là một **khung nhìn được kiểm soát quyền**, giữ đúng sự thật nghiệp vụ và loại bỏ các chi tiết người xem không được phép biết.
+A user-facing history is not a verbatim copy of internal logs. It is an **access-controlled view** that preserves business truth while stripping details the viewer is not permitted to know.
 
-Việc hiển thị lịch sử không thay thế kiểm tra quyền, business invariants, transaction hoặc idempotency. Một hệ thống vẫn phải chặn thao tác sai dù người dùng có đọc lịch sử hay không.
+Displaying history does not replace permission checks, business invariants, transactions, or idempotency. A system must still block invalid actions regardless of whether the user reads the history.
 
-## 2. Tình huống xuyên suốt: lịch sử một yêu cầu hoàn tiền
+## 2. Walkthrough scenario: history of a refund request
 
-Giả sử hoàn tiền R-420 thuộc tenant t-a, trị giá 750.000 VND. Quy trình yêu cầu người phê duyệt độc lập với người tạo và chỉ thanh toán sau khi có phê duyệt hợp lệ.
+Suppose refund `R-420` belongs to tenant `t-a` for `750,000 VND`. The workflow requires an approver independent of the creator and only pays out after valid approval.
 
-Một lịch sử có thể được trình bày như sau, nếu người xem có quyền thấy các thông tin tương ứng:
+A history could be presented as follows, if the viewer has permission to see the corresponding details:
 
 ~~~text
-Yêu cầu hoàn tiền R-420
-Trạng thái hiện tại: Đang xử lý thanh toán
+Refund request R-420
+Current status: Payment processing
 
-09:00 — Lan tạo yêu cầu hoàn tiền
-Số tiền: 750.000 VND
+09:00 — Lan created refund request
+Amount: 750,000 VND
 
-09:05 — Minh phê duyệt yêu cầu
-Số tiền được phê duyệt: 750.000 VND
+09:05 — Minh approved request
+Approved amount: 750,000 VND
 
-09:05 — Hệ thống chuyển yêu cầu sang bước xử lý thanh toán
-Kết quả thanh toán chưa được xác nhận
+09:05 — System moved request to payment processing step
+Payment outcome not yet confirmed
 ~~~
 
-Lịch sử này trả lời được những câu hỏi cơ bản:
+This history answers basic questions:
 
-- Lan là người tạo, Minh là người phê duyệt.
-- Phê duyệt áp dụng cho số tiền nào.
-- Phê duyệt đã xảy ra nhưng thanh toán chưa chắc hoàn tất.
-- Bước tự động không bị gán nhầm thành thao tác của người dùng.
+- Lan is the creator, Minh is the approver.
+- Which amount the approval applied to.
+- Approval occurred, but payment is not necessarily completed.
+- Automated steps are not misattributed as user actions.
 
-Nếu lệnh thanh toán được retry do timeout, giao diện không nên thêm nhiều dòng “Đã hoàn tiền” như thể có nhiều tác động thành công. Nếu đối tác sau đó xác nhận lệnh, thông điệp cần phản ánh đúng nội dung xác nhận, không tự hứa thời điểm tiền có thể sử dụng trong tài khoản người nhận.
+If the payment command is retried due to a timeout, the UI should not append multiple "Refunded" lines as if multiple successful effects occurred. If the partner later confirms the command, the message must reflect the exact confirmation content without promising when funds become available in the recipient's account.
 
-Một lần tự phê duyệt bị chặn cũng có thể tồn tại trong audit nội bộ. Việc người tạo, khách hàng hay nhân viên khác được thấy lần thử đó là quyết định về quyền và mục đích hiển thị, không phải mặc định mọi người đều thấy toàn bộ.
+A blocked self-approval attempt might also exist in internal audits. Whether the creator, customer, or other staff can see that attempt is a decision about permissions and display purpose, not a default that everyone sees everything.
 
-## 3. Tách trạng thái hiện tại, lịch sử và bằng chứng nội bộ
+## 3. Separate current state, history, and internal evidence
 
-Ba nguồn thông tin thường bị trộn lẫn:
+Three information sources are often mixed up:
 
-| Thành phần | Câu hỏi chính | Yêu cầu quan trọng |
+| Component | Main question | Key requirement |
 |---|---|---|
-| Trạng thái nghiệp vụ hiện tại | Đối tượng hiện đang ở bước nào? | Lấy từ nguồn có thẩm quyền cho trạng thái |
-| Lịch sử người dùng được xem | Những hoạt động nào được phép hiển thị cho người này? | Lọc theo quyền, trình bày đúng ý nghĩa và nguồn gốc |
-| Audit nội bộ | Quyết định và tác động đã xảy ra như thế nào? | Có bằng chứng chi tiết, tính toàn vẹn và quyền điều tra phù hợp |
+| Current business state | Which step is the object currently in? | Sourced from the authoritative state store |
+| User-viewable history | Which activities are permitted to be shown to this viewer? | Filtered by permissions, conveying accurate meaning and origin |
+| Internal audit | How did decisions and effects occur? | Detailed evidence, integrity, and appropriate investigative access |
 
-### 3.1. Không suy ra trạng thái hiện tại chỉ từ dòng cuối
+### 3.1. Do not infer current state solely from the last line
 
-Lịch sử có thể được xây dựng bất đồng bộ. Database đã chuyển trạng thái nhưng projector chưa cập nhật dòng hoạt động mới.
+History may be built asynchronously. The database has transitioned state, but the projector has not yet updated the new activity line.
 
-Nếu giao diện lấy dòng cuối của timeline làm trạng thái duy nhất, người dùng có thể thấy “Chờ phê duyệt” dù thao tác đã commit. Ngược lại, một dòng “đã gửi” không chứng minh đã phê duyệt.
+If the UI takes the timeline's last line as the sole state, users might see "Pending approval" even though the action already committed. Conversely, a "submitted" line does not prove approval.
 
-Nên có hợp đồng rõ ràng giữa trạng thái hiện tại và lịch sử. Khi hai phần có độ mới khác nhau, giao diện cần thể hiện sự khác biệt thay vì tự suy đoán.
+There should be a clear contract between current state and history. When the two have differing freshness, the interface needs to reflect the difference rather than guessing.
 
-### 3.2. Không gọi khung nhìn giới hạn là toàn bộ audit
+### 3.2. Do not call a restricted view the full audit
 
-Người dùng có thể chỉ được xem một số loại sự kiện, một khoảng thời gian hoặc một phần thông tin tác nhân.
+A user may only be permitted to see certain event types, a time range, or partial actor details.
 
-Tiêu đề như “Các hoạt động bạn được phép xem” chính xác hơn “Toàn bộ bằng chứng hệ thống” khi phạm vi không đầy đủ.
+A heading like "Activities you are permitted to view" is more accurate than "All system evidence" when the scope is incomplete.
 
-Không cần thông báo rằng có một sự kiện điều tra bí mật đang bị ẩn. Cần mô tả phạm vi hợp lệ mà không làm lộ sự tồn tại của dữ liệu nhạy cảm.
+There is no need to announce that a secret investigative event is hidden. Describe the valid scope without leaking the existence of sensitive data.
 
-### 3.3. Lịch sử không tự chứng minh ý chí của người thật
+### 3.3. History does not by itself prove real human intent
 
-Một bản ghi cho biết hệ thống đã xử lý hành động dưới danh tính đã xác thực. Nó không tự chứng minh chủ tài khoản thực sự ngồi trước thiết bị hoặc đồng ý với hành động nếu tài khoản đã bị chiếm đoạt.
+A record indicates the system processed an action under an authenticated identity. It does not by itself prove the account owner was actually at the device or consented if the account was compromised.
 
-Không thêm nhãn “Không thể chối bỏ” hay “Chắc chắn do bạn thực hiện” chỉ vì có user ID. Người dùng cần có cách báo cáo hoạt động không nhận ra.
+Do not add labels like "Non-repudiable" or "Definitely performed by you" merely because a user ID exists. Users need a way to report unrecognized activity.
 
-## 4. Một mục hoạt động nên có những gì?
+## 4. What should an activity item contain?
 
-| Nhóm thông tin | Nội dung hữu ích | Giới hạn cần xét |
+| Information group | Useful content | Limits to consider |
 |---|---|---|
-| Hành động | Tạo yêu cầu, thay đổi giá, phê duyệt, hủy | Tên nghiệp vụ, không phải câu SQL hoặc tên hàm |
-| Đối tượng | Yêu cầu hoặc đơn hàng liên quan | Chỉ định danh và liên kết trong phạm vi được xem |
-| Người thực hiện | Người dùng, nhân viên đại diện hoặc hệ thống | Hiển thị theo quyền, không gán nhầm chủ thể |
-| Thời gian | Thời điểm hoạt động xảy ra | Phân biệt với thời điểm nhận hoặc dựng trang |
-| Kết quả | Đã commit, bị từ chối, đang xử lý, chưa xác định | Không khẳng định thành công quá sớm |
-| Nội dung thay đổi | Giá trị trước/sau cần thiết | Chỉ các trường và giá trị được phép công khai |
-| Ngữ cảnh | Thực hiện qua đại diện, luồng phê duyệt phù hợp | Không lộ grant, token hoặc tín hiệu nhạy cảm |
-| Lý do | Lý do do người thao tác nhập hoặc mã lý do công khai | Phân biệt lời khai với dữ kiện đã xác minh |
-| Tra cứu | Mã hoạt động hoặc đường hỗ trợ | Không biến mã thành quyền truy cập |
-| Liên kết | Hoạt động gốc, đính chính hoặc kết quả liên quan | Mỗi lần mở vẫn kiểm tra quyền |
+| Action | Created request, changed price, approved, cancelled | Business name, not SQL statements or function names |
+| Object | Related request or order | Identify and link only within viewable scope |
+| Actor | User, delegated staff, or system | Display per permissions, do not misattribute principal |
+| Time | When the activity occurred | Distinguish from receipt or page-render time |
+| Outcome | Committed, rejected, processing, undetermined | Do not assert success prematurely |
+| Change details | Necessary before/after values | Only fields and values permitted for disclosure |
+| Context | Executed via delegation, appropriate approval flow | Do not leak grants, tokens, or sensitive signals |
+| Reason | Actor-entered reason or public reason code | Distinguish self-reported statements from verified facts |
+| Lookup | Activity code or support path | Do not turn codes into access permissions |
+| Links | Original activity, corrections, or related outcomes | Re-verify permissions on every open |
 
-Không phải mọi mục đều cần đủ mọi trường. Một mục “Hệ thống đã chuyển sang xử lý thanh toán” không cần hiển thị tên workload nội bộ, host hoặc trace ID.
+Not every item needs every field. A "System moved to payment processing" item does not need to display internal workload names, hosts, or trace IDs.
 
-### 4.1. Dùng từ ngữ nghiệp vụ ổn định
+### 4.1. Use stable business wording
 
-Nên hiển thị “Minh phê duyệt yêu cầu hoàn tiền” thay vì “UPDATE refund status=2”.
+Display "Minh approved refund request" rather than "UPDATE refund status=2."
 
-Mã trạng thái có thể thay đổi khi triển khai. Ý nghĩa lịch sử cần được giữ, hoặc được chuyển đổi bằng bộ đọc có phiên bản phù hợp.
+Status codes may change across implementations. Historical meaning must be preserved, or translated via appropriately versioned readers.
 
-Một sự kiện PAYMENT_SUBMITTED không được đổi thành “Đã hoàn tiền” chỉ để giao diện ngắn hơn. Cách viết phải giữ đúng mức độ hoàn tất.
+A `PAYMENT_SUBMITTED` event must not be changed to "Refunded" just to make the UI shorter. Wording must preserve exact completion levels.
 
-### 4.2. Thay đổi số tiền phải có đơn vị
+### 4.2. Amount changes must include units
 
-Ví dụ:
-
-~~~text
-Số tiền hoàn đã thay đổi
-Trước: 700.000 VND
-Sau:   750.000 VND
-~~~
-
-Giao diện cần dùng currency và quy ước đơn vị của dữ liệu nguồn. Không tính toán lại từ chuỗi đã định dạng hoặc bỏ đơn vị khiến người dùng nhầm tiền tệ.
-
-Nếu người xem không có quyền thấy số tiền cũ, không gửi nó ra trình duyệt rồi chỉ che bằng giao diện.
-
-## 5. Trình bày đúng tác nhân và quan hệ đại diện
-
-### 5.1. Thao tác trực tiếp
-
-Ví dụ:
+Example:
 
 ~~~text
-Minh đã phê duyệt yêu cầu.
+Refund amount changed
+Before: 700,000 VND
+After:  750,000 VND
 ~~~
 
-Thông điệp chỉ phù hợp khi audit xác định Minh là người thực hiện theo mô hình danh tính của hệ thống và người xem được phép thấy tên đó.
+The UI must use the currency and unit conventions of the source data. Do not recalculate from formatted strings or omit units, causing currency confusion.
 
-Không lấy tên từ trường actorName do client tự gửi. Danh tính phải gắn với chủ thể đã được xác minh ở phía máy chủ.
+If the viewer lacks permission to see the old amount, do not send it to the browser and merely mask it in the UI.
 
-### 5.2. Thao tác qua nhân viên hỗ trợ
+## 5. Presenting actors and delegation relationships accurately
 
-Giả sử support-9 thao tác thay mặt customer-42 trong một phiên hỗ trợ hợp lệ.
+### 5.1. Direct operations
 
-Nếu chỉ hiển thị “Khách hàng đã thay đổi yêu cầu”, lịch sử sẽ quy sai hành động cho khách hàng.
-
-Một cách trình bày phù hợp khi được phép:
+Example:
 
 ~~~text
-Nhân viên hỗ trợ Hà đã cập nhật thông tin thay mặt khách hàng.
-Thực hiện trong phiên hỗ trợ được cấp quyền.
+Minh approved the request.
 ~~~
 
-Nếu tên nhân viên không được công khai cho nhóm người xem này:
+This message is only appropriate when the audit identifies Minh as the actor under the system's identity model and the viewer is permitted to see that name.
+
+Do not take names from a client-supplied `actorName` field. Identity must be bound to the server-verified principal.
+
+### 5.2. Operations via support staff
+
+Suppose `support-9` acts on behalf of `customer-42` during a valid support session.
+
+If only "Customer changed request" is shown, the history misattributes the action to the customer.
+
+An appropriate presentation when permitted:
 
 ~~~text
-Nhân viên hỗ trợ đã cập nhật thông tin thay mặt khách hàng.
+Support staff Ha updated information on behalf of customer.
+Performed during an authorized support session.
 ~~~
 
-Việc giới hạn danh tính không được làm sai bản chất tác nhân. Không biến nhân viên thành khách hàng, cũng không biến người dùng thành “Hệ thống” chỉ vì không muốn hiển thị tên.
-
-Các thông tin như grant ID, phạm vi quyền chi tiết hoặc thông tin xác thực của phiên hỗ trợ thường không cần xuất hiện trên timeline người dùng.
-
-### 5.3. Hoạt động tự động
-
-Một scheduler hoặc worker không nên bị gán cho tài khoản admin mặc định.
-
-Có thể hiển thị:
+If staff names are not disclosed to this viewer group:
 
 ~~~text
-Hệ thống tự động chuyển yêu cầu sang bước đối chiếu.
+Support staff updated information on behalf of customer.
 ~~~
 
-Tên thành phần nên phục vụ sự hiểu biết của người dùng. Không cần lộ service account, địa chỉ máy hoặc cấu trúc triển khai nếu không có mục đích được phép.
+Restricting identity must not distort actor nature. Do not turn staff into the customer, nor turn a user into "System" merely to avoid showing a name.
 
-Nếu hoạt động tự động bắt nguồn từ một yêu cầu của người dùng, có thể liên kết tới yêu cầu gốc trong phạm vi quyền thay vì nói người đó trực tiếp thực hiện mọi bước kỹ thuật.
+Details such as grant IDs, granular permission scopes, or support session credentials usually do not need to appear on user timelines.
 
-### 5.4. Tài khoản đổi tên hoặc không còn hiển thị
+### 5.3. Automated activities
 
-Không nên phân giải lịch sử chỉ bằng email hoặc tên hiện tại. Một email có thể được tái sử dụng cho người khác.
+A scheduler or worker should not be attributed to a default admin account.
 
-Audit cần gắn với định danh ổn định. Khung nhìn có thể dùng tên tại thời điểm hành động, tên hiện tại hoặc nhãn đã giảm nhận dạng theo chính sách. Cách lựa chọn cần nhất quán và không đánh đồng hai người.
-
-Nếu danh tính không còn được phép hiển thị, dùng nhãn phù hợp như “Danh tính không còn hiển thị”. Không bịa tên, không đổi actor cũ thành một tài khoản mới có cùng email.
-
-## 6. Quyền xem lịch sử là quyền theo đối tượng và dữ liệu
-
-Có quyền đọc một đơn hàng chưa chắc đồng nghĩa có quyền đọc mọi thông tin audit liên quan đến nó.
-
-Ví dụ, khách hàng có thể xem trạng thái và số tiền, nhưng không được thấy ghi chú điều tra hoặc thông tin phân công nhân sự nội bộ.
-
-Cần xét nhiều lớp quyền:
+It can display:
 
 ~~~text
-Người xem đã xác thực
-    -> đúng tenant hoặc phạm vi truy cập
-    -> được xem đối tượng
-    -> được xem loại hoạt động
-    -> được xem từng nhóm trường
-    -> được mở tài nguyên hoặc bản xuất liên quan
+System automatically moved request to reconciliation step.
 ~~~
 
-### 6.1. Kiểm tra ở phía máy chủ
+Component names should serve user comprehension. Do not expose service accounts, host addresses, or deployment topology without a permitted purpose.
 
-Endpoint lịch sử phải xác minh quyền trên đối tượng được yêu cầu. Đổi refund ID trong URL không được làm lộ lịch sử của tenant khác.
+If an automated activity stems from a user request, it can link to the original request within permission scope instead of claiming the user directly executed every technical step.
 
-Việc dùng UUID, mã khó đoán hoặc ID công khai riêng không thay thế kiểm tra quyền. Mã hoạt động cũng không phải bearer token cấp quyền xem.
+### 5.4. Renamed or no-longer-visible accounts
 
-Không tải toàn bộ audit xuống client rồi lọc theo role bằng JavaScript. Dữ liệu đã gửi vẫn có thể bị đọc qua công cụ mạng.
+History should not be resolved solely by current email or name. An email may be recycled for someone else.
 
-### 6.2. Kiểm tra lại ở trang tiếp theo và phần chi tiết
+Audits must bind to stable identifiers. Views can use the name at action time, current name, or a pseudonymized label per policy. The choice must be consistent and never conflate two individuals.
 
-Cursor, nút “Xem thêm” hoặc liên kết một hoạt động không được cấp quyền vĩnh viễn.
+If an identity is no longer permitted to be displayed, use an appropriate label such as "Identity no longer visible." Do not fabricate names, and do not reattribute an old actor to a new account sharing the same email.
 
-Khi người dùng đổi tenant, bị thu hồi quyền hoặc chuyển chế độ đại diện, các lần truy vấn tiếp theo cần áp dụng ngữ cảnh mới theo mô hình quyền của hệ thống.
+## 6. History view permissions are object- and data-level permissions
 
-Cursor nên được kiểm soát tính toàn vẹn và gắn với phạm vi truy vấn thích hợp. Không nhận một cursor của đối tượng khác rồi tin rằng nó đã được cấp quyền từ trước.
+Having read permission on an order does not necessarily mean having read permission on all audit information related to it.
 
-### 6.3. Lọc cả sự tồn tại của sự kiện
+For example, customers can see status and amounts, but must not see investigative notes or internal staff assignment details.
 
-Che nội dung một ghi chú điều tra nhưng vẫn hiển thị “Một ghi chú điều tra đã được tạo” có thể làm lộ thông tin nhạy cảm.
+Multiple permission layers must be considered:
 
-Đối với mỗi loại sự kiện, phải quyết định:
+~~~text
+Authenticated viewer
+    -> right tenant or access scope
+    -> permitted to view object
+    -> permitted to view activity type
+    -> permitted to view each field group
+    -> permitted to open related resources or exports
+~~~
 
-- Có được tiết lộ sự tồn tại của hoạt động không?
-- Nếu có, trường nào được hiển thị?
-- Tác nhân và lý do được chi tiết đến mức nào?
-- Liên kết nào được cung cấp?
+### 6.1. Server-side verification
 
-Không suy ra rằng xóa vài trường khỏi JSON là đủ cho mọi trường hợp.
+History endpoints must verify permissions on the requested object. Swapping `refund ID` in the URL must not leak another tenant's history.
 
-### 6.4. Tổng số và khoảng trống cũng có thể làm lộ thông tin
+Using UUIDs, unguessable codes, or separate public IDs does not replace permission checks. Activity codes are also not bearer tokens granting view access.
 
-Nếu người dùng được thấy 3 sự kiện nhưng API trả totalCount bằng 10, họ có thể biết có thêm hoạt động bị ẩn.
+Do not download the entire audit to the client and filter by role in JavaScript. Data already sent can still be inspected via network tools.
 
-Tương tự, sequence nội bộ hoặc danh sách ID liên tiếp có thể làm lộ cấu trúc lịch sử không cần thiết.
+### 6.2. Re-verify on next pages and detail views
 
-Pagination và tổng số nên được định nghĩa theo khung nhìn được phép, hoặc không công khai tổng nếu không cần. Không gửi thống kê nội bộ rồi trông cậy giao diện bỏ qua.
+Cursors, "Load more" buttons, or links to an activity do not grant permanent permission.
 
-## 7. Thiết kế một khung nhìn công khai từ audit
+When a user switches tenants, has permissions revoked, or switches delegation mode, subsequent queries must apply the new context under the system's permission model.
 
-Một kiến trúc minh họa:
+Cursors should have integrity protection and be bound to appropriate query scopes. Do not accept a cursor from another object and assume it was pre-authorized.
+
+### 6.3. Filter event existence as well
+
+Hiding the content of an investigative note while still showing "An investigative note was created" can leak sensitive information.
+
+For each event type, decide:
+
+- May the existence of the activity be disclosed?
+- If yes, which fields are displayed?
+- How detailed may the actor and reason be?
+- Which links are provided?
+
+Do not assume stripping a few fields from JSON suffices in every case.
+
+### 6.4. Totals and gaps can also leak information
+
+If a user sees 3 events while the API returns `totalCount` as 10, they can infer additional hidden activities exist.
+
+Similarly, internal sequences or contiguous ID lists can expose unnecessary history structure.
+
+Pagination and totals should be defined over the permitted view, or omit totals if unnecessary. Do not send internal statistics and rely on the UI to ignore them.
+
+## 7. Designing a public view from audit data
+
+An illustrative architecture:
 
 ~~~mermaid
 flowchart TD
-    A["Thay đổi nghiệp vụ và sự kiện cùng transaction"] --> B["Outbox hoặc nguồn sự kiện đã commit"]
-    B --> C["Audit nội bộ và dữ liệu hoạt động"]
-    C --> D["Khung nhìn ứng viên có liên kết nguồn"]
-    D --> E["Kiểm tra quyền hiện tại của người xem"]
-    E --> F["Lọc sự kiện và trường theo đối tượng, vai trò"]
-    F --> G["Ánh xạ tên hành động, tác nhân và dữ liệu an toàn"]
-    G --> H["API lịch sử dành cho người dùng"]
-    H --> I["Timeline hoặc trang chi tiết hoạt động"]
+    A["Business change and event in same transaction"] --> B["Outbox or committed event source"]
+    B --> C["Internal audit and activity data"]
+    C --> D["Candidate view linked to source"]
+    D --> E["Verify viewer's current permissions"]
+    E --> F["Filter events and fields by object and role"]
+    F --> G["Map action name, actor, and safe data"]
+    G --> H["User-facing history API"]
+    H --> I["Timeline or activity detail page"]
 ~~~
 
-Sơ đồ tập trung vào sự kiện thành công. Các lần từ chối hoặc lỗi có thể cần đường ghi riêng để không mất theo rollback; chỉ được đưa vào khung nhìn khi chính sách cho phép.
+The diagram focuses on successful events. Rejections or errors may need a separate write path so they are not lost on rollback; they are included in the view only when policy allows.
 
-### 7.1. Khung nhìn là dữ liệu dẫn xuất
+### 7.1. The view is derived data
 
-Có thể lưu một read model để tìm kiếm và phân trang nhanh. Tuy nhiên, nó không nên trở thành nguồn độc lập tự tuyên bố một tác động đã xảy ra mà không có liên kết với dữ liệu có thẩm quyền.
+A read model may be stored for fast search and pagination. However, it must not become an independent source claiming an effect occurred without linkage to authoritative data.
 
-Nên giữ được quan hệ nội bộ từ mục hoạt động đến sự kiện nguồn hoặc tác động nghiệp vụ. Quan hệ này hỗ trợ đối chiếu khi projector xử lý sai hoặc cần dựng lại khung nhìn.
+Maintain internal linkage from activity items to source events or business effects. This linkage aids reconciliation when a projector misbehaves or the view needs rebuilding.
 
-Không cần gửi định danh trace, offset broker hoặc vị trí lưu log cho người dùng.
+There is no need to send trace identifiers, broker offsets, or log storage locations to users.
 
-### 7.2. Tránh tạo nhiều mục cho cùng một sự kiện
+### 7.2. Avoid creating multiple items for the same event
 
-Publisher và consumer có thể giao nhận lặp. Một sự kiện đã commit được nhận lại không được tạo thêm dòng phê duyệt thành công.
+Publishers and consumers may deliver duplicates. Re-receiving a committed event must not create an extra successful approval line.
 
-Read model cần định danh và ràng buộc chống lặp phù hợp, chẳng hạn trên sự kiện nguồn và kiểu mục được tạo. Nếu một tác động có nhiều sự kiện kỹ thuật, phải xác định sự kiện nào tạo hoạt động nghiệp vụ.
+Read models need appropriate identifiers and deduplication constraints, such as on the source event and generated item type. If one effect emits multiple technical events, determine which event creates the business activity.
 
-Không gom mọi sự kiện cùng command thành một dòng nếu command thực sự có nhiều bước cần phân biệt, như phê duyệt và xác nhận thanh toán.
+Do not collapse all events sharing a command into one line if the command truly has distinct steps, such as approval and payment confirmation.
 
-### 7.3. Không đóng băng quyền lúc tạo khung nhìn
+### 7.3. Do not freeze permissions when building the view
 
-Nếu projector từng cho phép một vai trò thấy dữ liệu, điều đó không có nghĩa mọi người thuộc vai trò đó luôn được xem về sau.
+If a projector once allowed a role to see data, that does not mean everyone in that role can always view it later.
 
-Có thể tiền xử lý dữ liệu, nhưng việc phục vụ kết quả phải áp dụng quyền hiện hành và mô hình thu hồi đã thiết kế. Một blob JSON đã dựng cho người quản trị không được dùng lại cho khách hàng.
+Data can be pre-processed, but serving results must enforce current permissions and the designed revocation model. A JSON blob built for an administrator must not be reused for a customer.
 
-Cache cũng phải xét phạm vi người xem và các điều kiện quyền liên quan. Cache theo mỗi refund ID là không đủ nếu các nhóm người xem được thấy những trường khác nhau.
+Caching must also consider viewer scope and relevant permission conditions. Caching solely by `refund ID` is insufficient if different viewer groups see different fields.
 
-## 8. Hợp đồng API hiển thị hoạt động
+## 8. Activity display API contract
 
-Một response minh họa cho người được phép xem tên người phê duyệt và số tiền:
+An illustrative response for someone permitted to see the approver's name and amount:
 
 ~~~json
 {
@@ -312,7 +312,7 @@ Một response minh họa cho người được phép xem tên người phê duy
       "occurredAt": "2026-11-22T02:05:10Z",
       "actor": {
         "kind": "SYSTEM",
-        "displayName": "Hệ thống",
+        "displayName": "System",
         "actingMode": "AUTOMATED"
       },
       "result": "PENDING",
@@ -323,31 +323,31 @@ Một response minh họa cho người được phép xem tên người phê duy
 }
 ~~~
 
-Các trường và tập giá trị do ứng dụng tự định nghĩa.
+Fields and value sets are defined by the application.
 
-### 8.1. generatedAt không chứng minh lịch sử đã đầy đủ
+### 8.1. `generatedAt` does not prove history is complete
 
-generatedAt là thời điểm dựng response. Nó không tự nói rằng mọi sự kiện trước thời điểm đó đã được nhận hoặc đã xử lý.
+`generatedAt` is when the response was constructed. It does not by itself state that all events prior to that time have been received or processed.
 
-AVAILABLE chỉ cho biết khung nhìn có thể phục vụ theo hợp đồng đã định nghĩa. Không nên diễn giải thành “toàn bộ audit đã được đối chiếu và không thiếu”.
+`AVAILABLE` only indicates the view can be served per the defined contract. It should not be interpreted as "all audits reconciled with zero gaps."
 
-Nếu cần cam kết độ mới mạnh hơn, phải có cơ chế theo dõi tiến độ nguồn phù hợp. Lấy timestamp lớn nhất của một sự kiện không chứng minh không còn khoảng trống trước nó.
+If stronger freshness guarantees are required, an appropriate source-progress tracking mechanism is needed. Taking the maximum timestamp of an event does not prove no gaps precede it.
 
-### 8.2. Type ổn định, nội dung được bản địa hóa
+### 8.2. Stable types, localized content
 
-Client có thể ánh xạ REFUND_APPROVED sang câu tiếng Việt. Không phân tích chuỗi “đã duyệt” để quyết định trạng thái hoặc cho phép hành động.
+Clients can map `REFUND_APPROVED` to a localized sentence. Do not parse the string "approved" to determine state or enable actions.
 
-Dữ liệu động như displayName phải được hiển thị an toàn. Không coi chuỗi từ API là HTML tin cậy.
+Dynamic data like `displayName` must be rendered safely. Do not treat strings from the API as trusted HTML.
 
-### 8.3. Activity ID hỗ trợ truy vấn, không cấp quyền
+### 8.3. Activity ID aids queries, does not grant permission
 
-ID có thể giúp liên kết tới trang chi tiết hoặc yêu cầu hỗ trợ. Endpoint nhận ID đó vẫn cần tìm phạm vi và kiểm tra quyền.
+IDs can help link to detail pages or support requests. The endpoint receiving that ID still needs to resolve scope and verify permissions.
 
-Không tạo một đường “xem chi tiết audit” bỏ qua kiểm tra tài nguyên chỉ vì link đã được phát từ trang lịch sử.
+Do not create a "view audit details" route that skips resource checks merely because the link was emitted from the history page.
 
-## 9. Ví dụ tổ chức tầng Java phục vụ lịch sử
+## 9. Java-layer example for serving history
 
-Mã dưới đây là mã giả theo phong cách Java. Các lớp và phương thức là hợp đồng minh họa, không phải API thư viện có sẵn.
+The code below is Java-style pseudocode. Classes and methods are illustrative contracts, not pre-existing library APIs.
 
 ~~~java
 ActivityPage listActivities(
@@ -368,8 +368,8 @@ ActivityPage listActivities(
         refund.id(),
         viewer.accessScope());
 
-    // Hợp đồng: chọn cửa sổ theo khung nhìn được phép;
-    // không công khai tổng hoặc cursor của audit thô.
+    // Contract: select window over permitted view;
+    // do not disclose raw audit totals or cursors.
     VisibleWindow window = history.loadVisibleWindow(
         refund.id(), cursor, visibility);
 
@@ -386,206 +386,206 @@ ActivityPage listActivities(
 }
 ~~~
 
-Các điều kiện cần giữ:
+Conditions to preserve:
 
-- VerifiedViewer được tạo từ xác thực và ngữ cảnh tenant, đại diện đã xác minh.
-- Quyền xem lịch sử được kiểm tra riêng theo mô hình ứng dụng.
-- VisibilityPlan quyết định cả sự kiện được thấy và trường được phép xuất.
-- Presenter không serialize nguyên entity audit hoặc exception nội bộ.
-- Cursor được kiểm tra cho phạm vi đang yêu cầu, không thay thế quyền.
-- Trạng thái hiện tại không được suy ra tùy ý từ mục cuối của window.
-- Lỗi truy vấn không được biến thành danh sách rỗng rồi gọi là “không có hoạt động”.
+- `VerifiedViewer` is constructed from verified authentication and tenant/delegation context.
+- History viewing permission is checked separately per application model.
+- `VisibilityPlan` determines both viewable events and outputtable fields.
+- Presenter does not serialize raw audit entities or internal exceptions.
+- Cursor is validated for the requested scope, not substituting for permission.
+- Current status is not arbitrarily inferred from the last item in the window.
+- Query errors are not turned into empty lists called "no activity."
 
-Trong triển khai thực tế, việc lọc và phân trang phải phối hợp. Chỉ lấy một trang audit thô rồi loại các mục ẩn có thể tạo trang rỗng, làm lộ tổng số hoặc bỏ sót dữ liệu khi chuyển cursor.
+In actual implementations, filtering and pagination must coordinate. Fetching one page of raw audits and dropping hidden items can produce empty pages, leak totals, or miss data across cursor pages.
 
-Cần xác định thứ tự ổn định, ranh giới cửa sổ và cách xử lý khi quyền hoặc dữ liệu thay đổi giữa các trang. Một snapshot truy vấn có thể hỗ trợ tính nhất quán nhưng vẫn không được dùng để vượt mô hình thu hồi quyền.
+Stable ordering, window boundaries, and behavior when permissions or data change between pages must be defined. A query snapshot can support consistency but still must not be used to bypass permission revocation models.
 
-## 10. Thời gian, thứ tự và độ trễ hiển thị
+## 10. Time, ordering, and display latency
 
-### 10.1. Phân biệt lúc xảy ra và lúc hiển thị
+### 10.1. Distinguish occurrence time from display time
 
-Một worker có thể xử lý lệnh lúc 09:05 nhưng projector nhận sự kiện lúc 09:07.
+A worker may process a command at 09:05 while the projector receives the event at 09:07.
 
-Nếu có dữ liệu đáng tin cậy, timeline nên dùng thời điểm hoạt động xảy ra và thể hiện độ trễ khi cần. Không đổi thời điểm hành động thành lúc projector nhận chỉ để trông như cập nhật tức thì.
+If reliable data exists, the timeline should use when the activity occurred and indicate lag when needed. Do not change action time to projector receipt time merely to look instantly updated.
 
-Ngược lại, nếu chỉ biết thời điểm tiếp nhận, không bịa một occurredAt chính xác hơn. Cần xác định ý nghĩa trường và cách ghi nhãn phù hợp.
+Conversely, if only ingestion time is known, do not fabricate a more precise `occurredAt`. Field meanings and appropriate labels must be defined.
 
-### 10.2. Timestamp không luôn đủ để sắp thứ tự
+### 10.2. Timestamps are not always sufficient for ordering
 
-Đồng hồ giữa các dịch vụ có thể lệch. Hai sự kiện có cùng timestamp cũng có thể có thứ tự nghiệp vụ rõ ràng.
+Clocks across services can drift. Two events with the same timestamp can also have a clear business order.
 
-Có thể cần phiên bản đối tượng, thứ tự sự kiện theo đối tượng hoặc liên kết nhân quả ở tầng xử lý. Không cần hiển thị toàn bộ thông tin kỹ thuật đó cho người dùng, nhưng cách sắp xếp phải có căn cứ.
+Object versions, per-object event sequences, or causal links may be needed at the processing layer. There is no need to show all those technical details to users, but ordering must have a sound basis.
 
-Không ghép các sự kiện từ nhiều nguồn thành một chuỗi chắc chắn chỉ vì thời gian hiển thị gần nhau.
+Do not merge events from multiple sources into a guaranteed sequence solely because their displayed timestamps are close.
 
-### 10.3. Múi giờ phải rõ ràng
+### 10.3. Timezones must be clear
 
-Nếu giao diện hiển thị giờ địa phương, cần biết đang dùng múi giờ nào. Khi người dùng đổi múi giờ, cùng một hoạt động vẫn phải trỏ tới cùng thời điểm.
+If the interface shows local time, it must be clear which timezone is used. When a user changes timezone, the same activity must still point to the same instant.
 
-Định dạng ngày mơ hồ hoặc chỉ ghi “hôm qua” có thể gây khó đối chiếu. Có thể dùng nhãn tương đối để đọc nhanh và cung cấp ngày giờ đầy đủ khi cần.
+Ambiguous date formats or merely writing "yesterday" can hinder reconciliation. Relative labels can help quick reading while full date-time details are provided when needed.
 
-### 10.4. Trạng thái mới nhưng lịch sử còn cập nhật
+### 10.4. State is new while history is still updating
 
-Nếu hệ thống biết lịch sử đang chậm, có thể hiển thị:
-
-~~~text
-Trạng thái hiện tại: Đã phê duyệt
-
-Lịch sử hoạt động đang được cập nhật.
-Bạn không cần gửi lại lệnh phê duyệt.
-~~~
-
-Câu cuối chỉ phù hợp khi hệ thống đã biết lệnh được phê duyệt. Nếu chưa biết kết quả, phải nói đúng mức độ chưa xác định và hướng người dùng tra cứu.
-
-Một danh sách trống do lỗi hoặc độ trễ không được trình bày như bằng chứng rằng chưa từng có hoạt động.
-
-## 11. Lý do, thay đổi dữ liệu và đính chính
-
-### 11.1. Lý do do người thao tác nhập là lời khai
-
-Ví dụ:
+If the system knows history is lagging, it can show:
 
 ~~~text
-Lý do người thao tác cung cấp:
-“Điều chỉnh theo đề nghị của khách hàng.”
+Current status: Approved
+
+Activity history is updating.
+You do not need to resend the approval command.
 ~~~
 
-Đây là nội dung do một chủ thể khai báo. Nó không tự chứng minh khách hàng đã đồng ý hoặc dữ kiện được nêu là đúng.
+The last sentence is only appropriate when the system already knows the command was approved. If the outcome is unknown, state the exact degree of uncertainty and guide the user to look up status.
 
-Không chuyển nó thành câu khẳng định của hệ thống như “Khách hàng đã xác nhận điều chỉnh” nếu không có bằng chứng riêng.
+An empty list caused by error or lag must not be presented as proof that no activity ever occurred.
 
-Ghi chú có thể chứa dữ liệu cá nhân, nội dung không phù hợp hoặc ký tự đặc biệt. Cần giới hạn độ dài, xử lý hiển thị an toàn và áp dụng quyền xem.
+## 11. Reasons, data changes, and corrections
 
-### 11.2. Before/after phải lọc theo từng trường
+### 11.1. Actor-entered reasons are assertions
 
-Không gửi toàn bộ object cũ và mới để frontend tự tạo diff. Một object có thể chứa dữ liệu người xem không được biết.
-
-Cần xác định:
-
-- Người xem có được biết trường đó đã thay đổi không?
-- Có được xem giá trị trước và sau không?
-- Có cần giảm độ chi tiết hoặc che một phần không?
-- Việc kết hợp nhiều trường có làm lộ dữ liệu khác không?
-
-Nếu sự tồn tại của thay đổi là nhạy cảm, việc hiển thị “Một trường bí mật đã đổi” vẫn có thể vượt phạm vi.
-
-### 11.3. Đính chính không được âm thầm viết lại lịch sử
-
-Nếu một mục hiển thị sai do dữ liệu nguồn cần đính chính, nên có cơ chế ghi nhận chỉnh sửa có thẩm quyền và liên kết với thông tin trước đó theo chính sách.
-
-Ví dụ:
+Example:
 
 ~~~text
-Thông tin hoạt động trước đã được đính chính.
-Nội dung cập nhật: số tiền được phê duyệt là 750.000 VND.
+Reason provided by operator:
+"Adjusted per customer's request."
 ~~~
 
-Ai được thấy bản trước và lý do đính chính phụ thuộc quyền và chính sách dữ liệu. Nhưng không nên sửa một phê duyệt cũ thành tên người khác mà không có dấu vết nội bộ.
+This is content declared by a principal. It does not by itself prove the customer agreed or the stated facts are true.
 
-Cần phân biệt lỗi trình bày có thể dựng lại từ nguồn đúng với thay đổi chính dữ kiện nghiệp vụ. Không dùng thao tác sửa khung nhìn để hợp thức hóa một quyết định chưa từng xảy ra.
+Do not turn it into a system assertion like "Customer confirmed adjustment" without separate evidence.
 
-### 11.4. Lưu giữ và phạm vi hiển thị
+Notes may contain personal data, inappropriate content, or special characters. Bound length, sanitize display safely, and enforce view permissions.
 
-Lịch sử người dùng có thể chỉ hiển thị một khoảng thời gian. Khi phù hợp, cần nói rõ khoảng hiển thị hoặc phạm vi tìm kiếm.
+### 11.2. Before/after must be filtered field by field
 
-Không tìm thấy mục không tự chứng minh hành động chưa xảy ra: dữ liệu có thể ngoài cửa sổ, chưa được cập nhật hoặc không nằm trong quyền người xem.
+Do not send entire old and new objects for the frontend to compute diffs. An object may contain data the viewer is not allowed to see.
 
-Việc audit còn được giữ nội bộ không mặc nhiên cho mọi người quyền xem. Ngược lại, không thấy trên giao diện cũng không đồng nghĩa dữ liệu đã bị hủy.
+Determine:
 
-## 12. Chi tiết, bản xuất và luồng báo cáo bất thường
+- Is the viewer permitted to know that field changed?
+- Can they see both before and after values?
+- Should granularity be reduced or partially masked?
+- Could combining multiple fields leak other data?
 
-### 12.1. Liên kết mở rộng vẫn cần kiểm tra quyền
+If the existence of a change is sensitive, even showing "A secret field changed" can exceed scope.
 
-Một mục hoạt động có thể liên kết tới yêu cầu gốc, hóa đơn hoặc quyết định phê duyệt. Mỗi tài nguyên đích có thể có quyền riêng.
+### 11.3. Corrections must not silently rewrite history
 
-Không vì người dùng xem được câu “Yêu cầu đã phê duyệt” mà cho phép tải toàn bộ tài liệu nội bộ của quy trình.
+If a displayed item was wrong because source data needs correction, there should be a mechanism to record authoritative edits and link to prior information per policy.
 
-### 12.2. Export là một luồng truy cập dữ liệu riêng
+Example:
 
-Bản xuất có thể gom nhiều dữ liệu hơn một trang, tồn tại lâu hơn và được tạo bất đồng bộ. Cần kiểm soát:
+~~~text
+Previous activity information has been corrected.
+Updated content: approved amount is 750,000 VND.
+~~~
 
-- Phạm vi đối tượng, thời gian và trường dữ liệu.
-- Quyền lúc yêu cầu và lúc cung cấp bản xuất theo mô hình thu hồi.
-- Quyền của worker tạo file.
-- Thời hạn truy cập, nơi lưu và vòng đời file.
-- Việc tải xuống và các lần truy cập liên quan.
+Who sees the prior version and correction reason depends on permissions and data policies. However, an old approval must never be edited to someone else's name without an internal trail.
 
-Không cho worker export quyền lấy mọi audit chỉ vì tác vụ chạy ở nền. Không cache một bản xuất của người quản trị rồi đưa cho khách hàng.
+Distinguish presentation bugs rebuildable from accurate sources from changes to the business facts themselves. Do not use view-editing operations to legitimize a decision that never happened.
 
-Link khó đoán hoặc có chữ ký không tự giải quyết mọi yêu cầu thu hồi. Nếu file đã được tải xuống, hệ thống không thể hứa thu hồi mọi bản sao bên ngoài chỉ bằng việc xóa link.
+### 11.4. Retention and display scope
 
-### 12.3. Giúp người dùng báo cáo hoạt động không nhận ra
+User history may only display a limited time window. When appropriate, clearly state the display window or search scope.
 
-Có thể cung cấp một luồng như “Tôi không nhận ra hoạt động này” hoặc “Yêu cầu kiểm tra”, nếu sản phẩm hỗ trợ.
+Finding no items does not by itself prove an action never happened: data may lie outside the window, not yet be projected, or lie outside the viewer's permissions.
 
-Luồng nên dùng activity ID và ngữ cảnh đã có, không buộc người dùng sao chép token, header hoặc dữ liệu xác thực để chứng minh vấn đề.
+Internal audit retention does not automatically grant everyone view permission. Conversely, absence on the UI does not mean data has been destroyed.
 
-Việc gửi báo cáo không mặc nhiên đảo ngược giao dịch. Cần giải thích rõ hệ thống đã tiếp nhận báo cáo, có tạo hồ sơ hay không và người dùng có thể theo dõi ở đâu.
+## 12. Details, exports, and anomaly reporting flows
 
-Không tự kết luận tài khoản bị chiếm đoạt chỉ vì người dùng không nhận ra một dòng lịch sử. Đó là tín hiệu cần được xác minh theo quy trình.
+### 12.1. Drill-down links still require permission checks
 
-## 13. Tình huống kiểm thử khi triển khai
+An activity item may link to the original request, invoice, or approval decision. Each target resource may have its own permissions.
 
-Các tình huống dưới đây dùng để thiết kế kiểm thử cho một hệ thống thực tế; mã minh họa trong bài chưa phải triển khai đã được chạy.
+Being able to read "Request approved" does not entitle someone to download all internal documents in the workflow.
 
-| Tình huống | Điều cần xác minh |
+### 12.2. Export is a separate data access flow
+
+Exports can gather more data than one page, persist longer, and be generated asynchronously. Controls are needed for:
+
+- Object, time, and data field scope.
+- Permissions at request time and at export delivery time per revocation model.
+- Permissions of the file-generating worker.
+- Access expiration, storage location, and file lifecycle.
+- Downloads and related access events.
+
+Do not grant an export worker permission to pull all audits merely because the job runs in the background. Do not cache an administrator's export and serve it to a customer.
+
+Unguessable or signed links do not solve all revocation requirements on their own. Once a file has been downloaded, the system cannot promise to revoke external copies solely by deleting the link.
+
+### 12.3. Helping users report unrecognized activity
+
+A flow like "I do not recognize this activity" or "Request review" can be provided if the product supports it.
+
+The flow should use the existing activity ID and context, without forcing users to copy tokens, headers, or authentication credentials to prove the issue.
+
+Submitting a report does not automatically reverse the transaction. Clearly explain that the system received the report, whether a case was created, and where the user can track it.
+
+Do not automatically conclude an account is compromised just because a user does not recognize one history line. It is a signal requiring verification per workflow.
+
+## 13. Test scenarios during implementation
+
+The scenarios below are for designing tests for a real system; the illustrative code in this lesson has not been executed as an implementation.
+
+| Scenario | What to verify |
 |---|---|
-| Đổi resource ID sang tenant khác | Không lộ hoạt động, actor, tổng số hoặc liên kết trái quyền |
-| Có quyền xem tài nguyên nhưng không xem ghi chú nội bộ | Lọc đúng cả sự kiện và từng trường |
-| Tái sử dụng cursor cho đối tượng khác | Bị chặn hoặc xử lý theo hợp đồng an toàn |
-| Quyền bị thu hồi giữa hai trang | Trang tiếp theo áp dụng mô hình quyền hiện hành |
-| Dùng cache sau khi đổi tenant hoặc chế độ đại diện | Không phục vụ khung nhìn của ngữ cảnh cũ |
-| Nhân viên thao tác thay khách hàng | Không quy sai hành động cho khách hàng |
-| Actor đổi tên, bị xóa hoặc email được tái sử dụng | Không gán lịch sử cho người mới |
-| Cùng sự kiện được giao lại | Không tạo thêm phê duyệt hoặc tác động hiển thị giả |
-| Transaction rollback | Không có mục tuyên bố tác động thành công đã commit |
-| Trạng thái đã đổi nhưng projector chậm | Không khuyên gửi lại chỉ vì timeline chưa cập nhật |
-| Query lịch sử lỗi | Không trả danh sách rỗng như một kết luận không có hoạt động |
-| Ghi chú chứa HTML hoặc dữ liệu nhạy cảm | Hiển thị an toàn và lọc đúng quyền |
-| Before/after có trường ngoài quyền | Không gửi giá trị hoặc dấu hiệu nhạy cảm không được phép |
-| Có sự kiện nội bộ bị ẩn | Tổng số, cursor và giao diện không làm lộ ngoài hợp đồng |
-| Đồng hồ lệch hoặc sự kiện đến sai thứ tự | Thứ tự hiển thị có căn cứ, không bịa chuỗi nhân quả |
-| Dữ liệu cần đính chính | Giữ liên kết và dấu vết phù hợp, không âm thầm đổi actor |
-| Export chạy sau khi quyền thay đổi | Không dùng quyền cũ để phát dữ liệu trái mô hình |
-| Hoạt động ngoài cửa sổ lưu hoặc hiển thị | Không diễn giải vắng mặt thành chưa từng xảy ra |
-| Khách hàng mở activity ID của người khác | Mã tham chiếu không vượt được quyền theo đối tượng |
-| Người dùng gửi báo cáo bất thường | Thông báo đúng trạng thái tiếp nhận, không hứa đảo ngược giao dịch |
+| Swap `resource ID` to another tenant | Leaks no unauthorized activities, actors, totals, or links |
+| Has permission to view resource but not internal notes | Filters both events and individual fields accurately |
+| Reuse cursor for another object | Blocked or handled per safe contract |
+| Permission revoked between two pages | Next page enforces current permission model |
+| Use cache after switching tenant or delegation mode | Does not serve view from stale context |
+| Staff acts on behalf of customer | Does not misattribute action to customer |
+| Actor renamed, deleted, or email recycled | Does not attribute history to new person |
+| Same event redelivered | Does not create extra fake approvals or displayed effects |
+| Transaction rollback | No item claiming committed success effect |
+| State changed but projector delayed | Does not advise resending merely because timeline not yet updated |
+| History query fails | Does not return empty list as conclusion of zero activity |
+| Note contains HTML or sensitive data | Displayed safely and filtered per permissions |
+| Before/after has unauthorized fields | Does not send unauthorized values or sensitive hints |
+| Hidden internal events exist | Totals, cursors, and UI do not leak outside contract |
+| Clock skew or out-of-order events | Display order has sound basis, no fabricated causal chain |
+| Data requires correction | Preserves links and trail appropriately, does not silently swap actor |
+| Export runs after permission changes | Does not use stale permissions to distribute unauthorized data |
+| Activity outside retention or display window | Does not interpret absence as never occurred |
+| Customer opens someone else's `activity ID` | Reference code does not bypass object-level permissions |
+| User submits anomaly report | Accurately states receipt status, does not promise transaction reversal |
 
-Cần đối chiếu nội dung hiển thị với audit nguồn và trạng thái nghiệp vụ. Chỉ kiểm tra “timeline có một dòng mới” không phát hiện được sai actor, sai số tiền hoặc một thành công được hiển thị trước commit.
+Compare displayed content against source audits and business state. Checking only "timeline has a new line" misses wrong actors, wrong amounts, or success shown before commit.
 
-### 13.1. Kiểm tra khả năng hiểu
+### 13.1. Testing comprehensibility
 
-Có thể yêu cầu người dùng trả lời từ màn hình:
+Users can be asked to answer from the screen:
 
-- Ai thực hiện hoạt động và có đang đại diện cho ai không?
-- Số tiền nào đã được phê duyệt?
-- Thanh toán đã được xác nhận hay còn chờ?
-- Họ có cần gửi lại lệnh không?
-- Nếu không nhận ra hoạt động, bước tiếp theo là gì?
+- Who performed the activity and were they acting on behalf of anyone?
+- What amount was approved?
+- Is payment confirmed or still pending?
+- Do they need to resend the command?
+- If they do not recognize an activity, what is the next step?
 
-Nếu nhiều người hiểu “đang xử lý” thành “đã nhận được tiền”, cần sửa cách diễn đạt và bố cục, không chỉ thêm một biểu tượng.
+If many people interpret "processing" as "funds received," fix the wording and layout rather than just adding an icon.
 
-### 13.2. Giám sát chất lượng khung nhìn
+### 13.2. Monitoring view quality
 
-Có thể theo dõi độ trễ projection, lỗi ánh xạ loại sự kiện, số lần giao nhận lặp được loại và lỗi kiểm tra quyền.
+Projection lag, event-type mapping errors, deduplicated redelivery counts, and permission check errors can be monitored.
 
-Metric dùng loại hoạt động hoặc nhóm lỗi hữu hạn. User ID, resource ID và activity ID nằm ở sự kiện điều tra có quyền truy cập, không trở thành nhãn metric không giới hạn.
+Metrics use bounded activity types or error groups. User IDs, resource IDs, and activity IDs belong in access-controlled investigative events, not unbounded metric labels.
 
-Một khung nhìn ngừng cập nhật cần có tín hiệu vận hành. Việc không có thêm dòng mới không đủ để kết luận hệ thống không có hoạt động.
+A view that stops updating needs an operational signal. Having no new lines is insufficient to conclude the system has no activity.
 
-## 14. Checklist thiết kế lịch sử người dùng được xem
+## 14. Checklist for designing user-visible history
 
-Trước khi đưa audit context vào luồng sửa giá, phê duyệt, thanh toán hoặc thay đổi quyền, hãy xác định:
+Before adding audit context to price modification, approval, payment, or permission change flows, determine:
 
-1. Người xem cần hiểu hành động, tác nhân, đối tượng và kết quả nào?
-2. Nguồn nào chứng minh tác động đã commit, đang chờ hoặc chưa xác định?
-3. Trạng thái hiện tại và lịch sử có độ mới khác nhau được trình bày ra sao?
-4. Actor trực tiếp, người đại diện và hoạt động tự động có được phân biệt đúng không?
-5. Quyền xem có áp dụng cho đối tượng, sự kiện, từng trường, trang tiếp theo và export không?
-6. Before/after, ghi chú và dữ liệu danh tính có được lọc trước khi gửi xuống client không?
-7. Retry và giao nhận lặp có tạo dòng thành công hoặc nguồn gốc sai không?
-8. Thời gian, đơn vị tiền tệ và thứ tự hoạt động có được giải thích nhất quán không?
-9. Đính chính, mất quyền, giới hạn thời gian hiển thị và danh tính không còn công khai được xử lý thế nào?
-10. Người dùng có đường hợp lệ để hỏi hoặc báo cáo một hoạt động mà không cần cung cấp bí mật xác thực không?
+1. Which actions, actors, objects, and outcomes do viewers need to understand?
+2. Which source proves an effect is committed, pending, or undetermined?
+3. How are differences in freshness between current state and history presented?
+4. Are direct actors, delegates, and automated activities distinguished accurately?
+5. Are view permissions enforced for objects, events, individual fields, next pages, and exports?
+6. Are before/after diffs, notes, and identity data filtered before sending to the client?
+7. Do retries and duplicate deliveries create fake success lines or wrong origins?
+8. Are time, currency units, and activity ordering explained consistently?
+9. How are corrections, lost permissions, display time limits, and no-longer-public identities handled?
+10. Do users have a valid path to question or report an activity without providing authentication secrets?
 
-Một khung nhìn audit có ích giúp người dùng hiểu điều đã xảy ra mà không cấp thêm quyền hoặc bóp méo bằng chứng. Nó cần giữ chính xác nguồn gốc tác nhân, kết quả thực tế và phạm vi người xem được biết, đồng thời phối hợp với state machine, transaction và idempotency ở phía máy chủ.
+A useful audit view helps users understand what happened without granting extra permissions or distorting evidence. It must preserve accurate actor origin, actual outcomes, and viewer-permitted scope while coordinating with server-side state machines, transactions, and idempotency.

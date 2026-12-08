@@ -1,112 +1,112 @@
-# Phủ đỉnh nhỏ nhất trong đồ thị hai phía từ ghép cặp
+# Minimum Vertex Cover in Bipartite Graphs from Matching
 
-> **Chủ đề:** Computer Science Algorithms → **Ghép cặp và phân công** (*Matching and Assignment*).  
-> **Mục tiêu:** Tìm **phủ đỉnh nhỏ nhất** (*minimum vertex cover*, MVC) của một **đồ thị hai phía vô hướng** sau khi tính **ghép cặp cực đại** (*maximum bipartite matching*). Hiểu định lý **Kőnig**, thuật toán duyệt **đường luân phiên** từ các đỉnh trái chưa ghép, công thức `(L\Z_L)∪(R∩Z_R)`, chứng minh tính tối ưu, cài Java 17, kiểm thử bằng vét cạn và tránh nhầm thuật toán với bài toán đồ thị tổng quát.
+> **Topic:** Computer Science Algorithms → **Matching and Assignment**.  
+> **Goal:** Find a **minimum vertex cover** (MVC) of an **undirected bipartite graph** after computing a **maximum bipartite matching**. Understand **Kőnig's theorem**, the **alternating-path** traversal starting from unmatched left vertices, the formula `(L\Z_L)∪(R∩Z_R)`, optimality proof, Java 17 implementation, brute-force verification, and avoiding confusion with the general-graph problem.
 
-## 1. Bài toán và cách diễn giải đầu ra
+## 1. The Problem and Output Interpretation
 
-Cho đồ thị hai phía `G=(L∪R,E)`:
+Given a bipartite graph `G=(L∪R,E)`:
 
-- `L` là tập đỉnh **phía trái**, thường đánh chỉ số `0..nL−1`.
-- `R` là tập đỉnh **phía phải**, đánh chỉ số **riêng** `0..nR−1`.
-- Mỗi cạnh nối một đỉnh bên L với một đỉnh bên R. Không có cạnh giữa hai đỉnh cùng phía.
-- Đồ thị ở đây **vô hướng**. Trong code, `adj[u]` có các chỉ số v thuộc R mà đỉnh trái u nối tới.
+- `L` is the **left** vertex set, typically 0-indexed `0..nL−1`.
+- `R` is the **right** vertex set, **separately** 0-indexed `0..nR−1`.
+- Every edge connects a vertex in L with a vertex in R. There is no edge between two vertices on the same side.
+- The graph here is **undirected**. In code, `adj[u]` contains the indices v in R connected to left vertex u.
 
-**Phủ đỉnh** (*vertex cover*) là tập đỉnh `C⊆L∪R` sao cho **mỗi cạnh (u,v)∈E có ít nhất một đầu thuộc C**. Không bắt buộc cả hai đầu đều được chọn; chỉ cần một đầu đủ để “phủ” cạnh.
+A **vertex cover** is a set of vertices `C⊆L∪R` such that **every edge `(u,v)∈E` has at least one endpoint in C**. Both endpoints need not be chosen; one endpoint suffices to "cover" the edge.
 
-**Phủ đỉnh nhỏ nhất** (*minimum vertex cover*) là phủ đỉnh có **ít đỉnh nhất** trong tất cả phủ đỉnh hợp lệ:
+A **minimum vertex cover** is a vertex cover with the **fewest vertices** among all valid vertex covers:
 
-`minimize |C| subject to: ∀(u,v)∈E, u∈C hoặc v∈C`.
+`minimize |C| subject to: ∀(u,v)∈E, u∈C or v∈C`.
 
-Nếu đồ thị không có cạnh, **C=∅**, size 0, là nghiệm tối ưu.
+If the graph has no edges, **C=∅**, size 0, is the optimal solution.
 
-### 1.1. Ghép cặp là gì?
+### 1.1. What Is a Matching?
 
-**Ghép cặp** (*matching*) M là một tập cạnh **không có hai cạnh nào dùng chung một đỉnh**.
+A **matching** M is a set of edges such that **no two edges share a vertex**.
 
-- Mỗi đỉnh ghép với **tối đa một đỉnh đối diện**.
-- Đỉnh **tự do/chưa ghép** là đỉnh không chạm cạnh nào thuộc M.
-- **Ghép cặp cực đại về kích thước** (*maximum matching*) có **nhiều cạnh nhất**, ký hiệu `ν(G)=|M*|`.
-- Một **ghép cặp cực đại theo bao hàm** (*maximal matching*) chỉ là ghép cặp không thể thêm một cạnh mà vẫn giữ tính matching. Nó **chưa chắc** là matching có kích thước tối đa.
+- Each vertex matches with **at most one vertex on the opposite side**.
+- A **free/unmatched** vertex is one not incident to any edge in M.
+- A **maximum-cardinality matching** (*maximum matching*) has the **largest number of edges**, denoted `ν(G)=|M*|`.
+- A **maximal matching** (*maximal by inclusion*) is merely a matching to which no edge can be added while preserving the matching property. It is **not necessarily** a maximum-cardinality matching.
 
-Phân biệt **maximum** và **maximal** là tối quan trọng, vì công thức khôi phục phủ đỉnh tối ưu phía sau **yêu cầu maximum matching**.
+Distinguishing **maximum** and **maximal** is crucial, because the formula below for recovering an optimal vertex cover **requires a maximum matching**.
 
-### 1.2. Ghép cặp khác phủ đỉnh
+### 1.2. Matching Differs from Vertex Cover
 
-Ghép cặp **chọn cạnh**, sao cho các cạnh không chung đầu. Phủ đỉnh **chọn đỉnh**, sao cho mọi cạnh đều có một đầu được chọn. Hai tập khác loại đối tượng, nhưng trên đồ thị hai phía, **giá trị tối ưu bằng nhau**.
+A matching **picks edges** such that no edges share an endpoint. A vertex cover **picks vertices** such that every edge has a chosen endpoint. They are sets of different kinds of objects, yet on bipartite graphs **their optimal values are equal**.
 
-Ví dụ cạnh duy nhất `L0—R0`: matching tối đa chọn cạnh ấy, size 1; phủ đỉnh tối thiểu có thể chọn `{L0}` hoặc `{R0}`, size 1.
+For a single edge `L0—R0`: the maximum matching chooses that edge, size 1; a minimum vertex cover can choose `{L0}` or `{R0}`, size 1.
 
-### 1.3. Đầu ra nên trả những gì?
+### 1.3. What Should the Output Return?
 
-Một chương trình hoàn chỉnh nên trả:
+A complete program should return:
 
-1. `matchingSize`: số cạnh trong maximum matching.
-2. `pairLeft[u]`: đỉnh R được ghép với u, hoặc `-1` nếu u tự do.
-3. `pairRight[v]`: đỉnh L được ghép với v, hoặc `-1` nếu v tự do.
-4. `Z_L`, `Z_R`: những đỉnh tới được qua đường luân phiên xuất phát từ **tất cả đỉnh tự do ở L**.
-5. `coverLeft = L\Z_L` và `coverRight = Z_R`.
+1. `matchingSize`: number of edges in the maximum matching.
+2. `pairLeft[u]`: the R vertex matched with u, or `-1` if u is free.
+3. `pairRight[v]`: the L vertex matched with v, or `-1` if v is free.
+4. `Z_L`, `Z_R`: vertices reached via alternating paths starting from **all free vertices in L**.
+5. `coverLeft = L\Z_L` and `coverRight = Z_R`.
 6. `coverSize = |coverLeft|+|coverRight| = matchingSize`.
 
-Trả hai danh sách `coverLeft`, `coverRight` riêng biệt giúp tránh nhầm đỉnh `L0` với `R0`, vốn có cùng chỉ số số nguyên nhưng là **hai đỉnh khác nhau**.
+Returning two separate lists `coverLeft` and `coverRight` prevents confusing `L0` with `R0`, which share the same integer index yet are **two distinct vertices**.
 
-## 2. Định lý Kőnig: cầu nối giữa matching và vertex cover
+## 2. Kőnig's Theorem: Bridge Between Matching and Vertex Cover
 
-**Định lý Kőnig** (*Kőnig's theorem*): đối với mọi đồ thị **hai phía hữu hạn**,
+**Kőnig's theorem:** for every **finite bipartite** graph,
 
 `|maximum matching| = |minimum vertex cover|`.
 
-Thường ký hiệu:
+Commonly denoted:
 
 `ν(G) = τ(G)`,
 
-trong đó ν là kích thước ghép cặp lớn nhất, τ là kích thước phủ đỉnh nhỏ nhất.
+where ν is the maximum matching size and τ is the minimum vertex cover size.
 
-Đẳng thức này **không đúng với mọi đồ thị vô hướng**. Ví dụ tam giác ba đỉnh là đồ thị **không hai phía**, maximum matching có size 1 nhưng mọi vertex cover cần ít nhất 2 đỉnh.
+This equality **does not hold for all undirected graphs**. For example, a three-vertex triangle is **non-bipartite**: maximum matching has size 1, yet every vertex cover requires at least 2 vertices.
 
-### 2.1. Bất đẳng thức dễ: mọi vertex cover ≥ mọi matching
+### 2.1. Easy Inequality: Every Vertex Cover ≥ Every Matching
 
-Lấy **bất kỳ matching M**, gồm k cạnh không chung đỉnh. Muốn phủ k cạnh ấy, ta phải chọn **ít nhất k đỉnh**, vì một đỉnh không thể phủ **hai cạnh thuộc M** (chúng không chung đầu).
+Take **any matching M**, consisting of k vertex-disjoint edges. To cover those k edges, we must select **at least k vertices**, because a single vertex cannot cover **two edges of M** (they share no endpoint).
 
-Do đó đối với mọi cover C:
+Hence for every cover C:
 
 `|M| ≤ |C|`.
 
-Đặc biệt:
+In particular:
 
 `ν(G) ≤ τ(G)`.
 
-Bước này đúng trên **mọi đồ thị**, không cần giả thiết hai phía.
+This step holds on **every graph**, with no bipartiteness assumption needed.
 
-### 2.2. Bước khó: từ một maximum matching dựng cover size bằng matching
+### 2.2. Hard Step: From a Maximum Matching, Build a Cover of Equal Size
 
-Trên đồ thị hai phía, ta sẽ dùng đường luân phiên từ đỉnh trái chưa ghép để dựng C thỏa:
+On bipartite graphs, we use alternating paths from unmatched left vertices to construct C satisfying:
 
 `|C| = |M|`.
 
-Kết hợp với bất đẳng thức trên:
+Combining with the inequality above:
 
 `|M| ≤ τ(G) ≤ |C| = |M|`.
 
-Vậy C là **minimum vertex cover**, đồng thời M là **maximum matching**. Phần 4–5 xây thuật toán và chứng minh từng bước.
+Thus C is a **minimum vertex cover**, and simultaneously M is a **maximum matching**. Sections 4–5 present the algorithm and step-by-step proof.
 
-## 3. Đường luân phiên và đường tăng
+## 3. Alternating Paths and Augmenting Paths
 
-Cho matching M hiện tại.
+Given the current matching M.
 
-Một **đường luân phiên** (*alternating path*) là đường trong đồ thị mà các cạnh lần lượt là:
+An **alternating path** is a path in the graph whose edges alternate:
 
-`không thuộc M, thuộc M, không thuộc M, thuộc M, ...`.
+`not in M, in M, not in M, in M, ...`.
 
-Khi xuất phát từ một đỉnh **chưa ghép ở L**, ta đi:
+Starting from an **unmatched vertex in L**, we traverse:
 
-1. Từ **L sang R** qua **cạnh không thuộc M**.
-2. Từ **R sang L** qua **cạnh đang thuộc M** (nếu R đó đã được ghép).
-3. Lặp lại cho tới khi hết đường có thể đi.
+1. From **L to R** via an **edge not in M**.
+2. From **R to L** via an **edge currently in M** (if that R is matched).
+3. Repeat until no further edges can be traversed.
 
-Một **đường tăng** (*augmenting path*) là đường luân phiên bắt đầu và kết thúc ở **hai đỉnh tự do** (một ở L, một ở R). Đảo trạng thái thuộc matching của mọi cạnh trên đường tăng sẽ **tăng kích thước matching thêm 1**.
+An **augmenting path** is an alternating path starting and ending at **two free vertices** (one in L, one in R). Flipping membership in M along every edge of an augmenting path **increases matching size by 1**.
 
-### 3.1. Ví dụ cần tăng lại matching cũ
+### 3.1. Example Requiring Re-Augmenting an Old Matching
 
 ```text
 L0 -- R0
@@ -116,73 +116,73 @@ L0 -- R0
 L1 -- R0
 ```
 
-Hai đỉnh trái L0,L1; hai đỉnh phải R0,R1; các cạnh `(L0,R0)`, `(L0,R1)`, `(L1,R0)`.
+Two left vertices L0,L1; two right vertices R0,R1; edges `(L0,R0)`, `(L0,R1)`, `(L1,R0)`.
 
-Giả sử matching tạm mới có `M={(L0,R0)}`, L1 chưa ghép:
+Suppose the temporary matching is only `M={(L0,R0)}`, leaving L1 unmatched:
 
-- Từ L1 đi cạnh chưa ghép `(L1,R0)`.
-- R0 đang ghép L0, nên theo cạnh ghép `(R0,L0)`.
-- Từ L0 đi cạnh chưa ghép `(L0,R1)`.
-- R1 chưa ghép ⇒ tìm thấy **đường tăng**.
+- From L1 take unmatched edge `(L1,R0)`.
+- R0 is matched to L0, so follow matched edge `(R0,L0)`.
+- From L0 take unmatched edge `(L0,R1)`.
+- R1 is unmatched ⇒ an **augmenting path** is found.
 
-Đảo cạnh trên đường này cho matching mới:
+Flipping edges along this path gives the new matching:
 
 `M'={(L1,R0),(L0,R1)}`, size 2.
 
-Nếu dừng ở matching size 1 rồi cố dùng định lý Kőnig để báo MVC size 1, kết quả sẽ sai. **Phải tìm maximum matching trước.**
+Stopping at matching size 1 and trying to apply Kőnig's theorem to report MVC size 1 would be wrong. **A maximum matching must be found first.**
 
-### 3.2. Dấu hiệu matching đã tối đa
+### 3.2. Criterion for a Maximum Matching
 
-**Định lý Berge:** matching M có kích thước tối đa khi và chỉ khi **không còn đường tăng** so với M.
+**Berge's lemma:** a matching M has maximum size if and only if **no augmenting path exists** relative to M.
 
-Trên đồ thị hai phía, đường tăng bắt đầu từ một đỉnh tự do bên L, kết thúc ở một đỉnh tự do bên R. Thuật toán Hopcroft–Karp hoặc DFS tăng ghép (*Kuhn*) khai thác tiêu chí này để tìm maximum matching.
+On bipartite graphs, an augmenting path starts at a free vertex in L and ends at a free vertex in R. Hopcroft–Karp or augmenting DFS (*Kuhn*) exploits this criterion to find a maximum matching.
 
-Sau khi matching tối đa, phép duyệt luân phiên từ các đỉnh tự do ở L sẽ **không thể** tới một đỉnh tự do ở R. Đây là điều kiện quan trọng trong chứng minh |cover|=|matching|.
+Once the matching is maximum, alternating traversal from free vertices in L **cannot** reach any free vertex in R. This is a key condition in proving `|cover|=|matching|`.
 
-## 4. Thuật toán khôi phục phủ đỉnh từ maximum matching
+## 4. Algorithm to Recover Vertex Cover from Maximum Matching
 
-Giả sử đã có maximum matching M, lưu:
+Suppose we already have a maximum matching M, stored as:
 
-- `pairL[u] = v` nếu `(L_u,R_v)∈M`, ngược lại `-1`.
-- `pairR[v] = u` nếu `(L_u,R_v)∈M`, ngược lại `-1`.
+- `pairL[u] = v` if `(L_u,R_v)∈M`, else `-1`.
+- `pairR[v] = u` if `(L_u,R_v)∈M`, else `-1`.
 
-### 4.1. Bước 1 — chọn tất cả nguồn BFS
+### 4.1. Step 1 — Select All BFS Sources
 
-Khởi tạo `Z_L=∅`, `Z_R=∅`.
+Initialize `Z_L=∅`, `Z_R=∅`.
 
-**Đưa vào hàng đợi tất cả đỉnh L chưa ghép**, tức `pairL[u]==-1`, đánh dấu chúng vào `Z_L`.
+**Enqueue all unmatched L vertices**, i.e., `pairL[u]==-1`, and mark them in `Z_L`.
 
-Không chỉ chọn một đỉnh chưa ghép: các thành phần liên thông và nhánh luân phiên khác nhau có thể phát sinh từ nhiều đỉnh nguồn.
+Do not pick just one unmatched vertex: distinct connected components and alternating branches can originate from multiple source vertices.
 
-### 4.2. Bước 2 — duyệt đường luân phiên
+### 4.2. Step 2 — Traverse Alternating Paths
 
-Lặp khi queue còn đỉnh trái u:
+Loop while the queue contains a left vertex u:
 
-- Với mỗi cạnh `(u,v)` từ L sang R **không thuộc M** (`pairL[u]!=v`):
-  - Nếu R_v chưa vào `Z_R`, thêm v.
-  - Nếu R_v đang ghép với L_x (`pairR[v]=x`), và x chưa vào `Z_L`, thêm x và enqueue x.
-  - Nếu R_v **chưa ghép**, tìm thấy đường tăng ⇒ matching ban đầu **chưa maximum**, không được công bố MVC đã tối ưu.
+- For each edge `(u,v)` from L to R **not in M** (`pairL[u]!=v`):
+  - If `R_v` is not yet in `Z_R`, add v.
+  - If `R_v` is matched with `L_x` (`pairR[v]=x`), and x is not yet in `Z_L`, add x and enqueue x.
+  - If `R_v` is **unmatched**, an augmenting path is found ⇒ the initial matching **was not maximum**, and the MVC must not be claimed optimal.
 
-Ta chỉ cần queue các đỉnh **bên L**; khi gặp R qua cạnh chưa ghép, tức thì theo cạnh ghép ngược về L nếu có. Tương đương có thể duyệt trên đồ thị trạng thái gồm hai loại đỉnh và cạnh luân phiên.
+We only need to queue vertices on the **L side**; upon reaching R via an unmatched edge, immediately step back along its matched edge to L if one exists. Equivalently, one can search the state graph with two vertex types and alternating edges.
 
-### 4.3. Bước 3 — dựng phủ đỉnh
+### 4.3. Step 3 — Build the Vertex Cover
 
-Sau khi queue cạn, đặt:
+After the queue empties, set:
 
 `C = (L \ Z_L) ∪ (R ∩ Z_R)`.
 
-Vì `Z_R⊆R`, cách viết ngắn gọn là:
+Since `Z_R⊆R`, the concise form is:
 
 `coverLeft = {u∈L : u∉Z_L}`,
 
 `coverRight = {v∈R : v∈Z_R}`.
 
-**Quy tắc nhớ:**
+**Rule of thumb:**
 
-- Bên **L**, chọn những đỉnh **KHÔNG được duyệt tới**.
-- Bên **R**, chọn những đỉnh **ĐƯỢC duyệt tới**.
+- On **L**, pick vertices **NOT reached**.
+- On **R**, pick vertices **REACHED**.
 
-Không được lấy `(L∩Z_L)∪(R\Z_R)`; đó là phép chọn ngược, thường không phải vertex cover.
+Do not take `(L∩Z_L)∪(R\Z_R)`; that is the opposite selection, which is generally not a vertex cover.
 
 ### 4.4. Pseudocode
 
@@ -201,7 +201,7 @@ minimumVertexCoverAfterMaximumMatching(adj, pairL, pairR):
         u = queue.pop()
         for v in adj[u]:
             if pairL[u] == v:
-                continue                  // Không đi L->R qua cạnh ghép.
+                continue                  // Do not go L->R along matched edge.
             if ZR[v]:
                 continue
             ZR[v] = true
@@ -211,7 +211,7 @@ minimumVertexCoverAfterMaximumMatching(adj, pairL, pairR):
                 error("Matching was not maximum")
             if not ZL[x]:
                 ZL[x] = true
-                queue.push(x)              // R->L qua cạnh ghép.
+                queue.push(x)              // R->L along matched edge.
 
     coverLeft  = all u such that not ZL[u]
     coverRight = all v such that ZR[v]
@@ -223,69 +223,69 @@ minimumVertexCoverAfterMaximumMatching(adj, pairL, pairR):
     return coverLeft, coverRight
 ```
 
-### 4.5. Chi phí chỉ riêng giai đoạn khôi phục
+### 4.5. Cost of the Recovery Phase Alone
 
-Mỗi đỉnh trái vào queue tối đa một lần, mỗi cạnh kề trái được quét tối đa một lần. Vì vậy:
+Each left vertex enters the queue at most once, and each left adjacency edge is scanned at most once. Hence:
 
-- Thời gian: `O(|L|+|R|+|E|)`.
-- Bộ nhớ phụ: `O(|L|+|R|)` cho visited, queue và danh sách đáp án (không tính input).
+- Time: `O(|L|+|R|+|E|)`.
+- Auxiliary space: `O(|L|+|R|)` for visited flags, queue, and output lists (excluding input).
 
-Nếu maximum matching đã có, **không cần chạy thêm thuật toán tối ưu**: chỉ duyệt một lần mạng cạnh luân phiên.
+If a maximum matching is already available, **no additional optimization algorithm is needed**: just one pass over the alternating edge network.
 
-## 5. Chứng minh phủ đỉnh khôi phục được là hợp lệ
+## 5. Proof That the Recovered Vertex Cover Is Valid
 
-Đặt `Z_L,Z_R` là hai tập tới được sau BFS, và:
+Let `Z_L, Z_R` be the two sets reached after BFS, and:
 
 `C=(L\Z_L)∪Z_R`.
 
-Xét **cạnh bất kỳ** `(u,v)∈E`.
+Consider **any edge** `(u,v)∈E`.
 
-### 5.1. Nếu u không ở Z_L
+### 5.1. If u Is Not in Z_L
 
-Khi `u∉Z_L`, chính u thuộc `L\Z_L`, nên `u∈C`. Cạnh đã được phủ.
+When `u∉Z_L`, u itself lies in `L\Z_L`, so `u∈C`. The edge is covered.
 
-### 5.2. Nếu u ở Z_L và cạnh không thuộc M
+### 5.2. If u Is in Z_L and the Edge Is Not in M
 
-Thuật toán xét cạnh **chưa ghép** từ mọi u∈Z_L, nên v được đưa vào `Z_R`. Vì `v∈Z_R⊆C`, cạnh được phủ.
+The algorithm inspects **unmatched** edges from every `u∈Z_L`, so v is added to `Z_R`. Since `v∈Z_R⊆C`, the edge is covered.
 
-### 5.3. Nếu u ở Z_L và cạnh thuộc M
+### 5.3. If u Is in Z_L and the Edge Is in M
 
-Đỉnh u **đã được ghép**, nên không thể là một đỉnh gốc tự do của BFS. Do đó u chỉ được đưa vào Z_L khi đi **từ đỉnh R_v đang ghép với u** qua cạnh ghép `(v,u)`. Suy ra `v∈Z_R⊆C`.
+Vertex u is **matched**, so it cannot be a free BFS root. Therefore u could only be added to `Z_L` by traversing **from `R_v` (matched with u)** along matched edge `(v,u)`. Hence `v∈Z_R⊆C`.
 
-Vậy mọi cạnh E đều có ít nhất một đầu trong C: **C là một vertex cover hợp lệ**.
+Thus every edge in E has at least one endpoint in C: **C is a valid vertex cover**.
 
-### 5.4. Vì sao C không có đỉnh “thừa” so với matching?
+### 5.4. Why Does C Have No "Extra" Vertices Relative to the Matching?
 
-Khi matching M đã maximum, BFS không gặp R tự do; nếu gặp sẽ có đường tăng, mâu thuẫn. Vì thế **mọi v∈Z_R đều đã được ghép**.
+Because M is maximum, BFS encounters no free R; doing so would yield an augmenting path, a contradiction. Hence **every `v∈Z_R` is matched**.
 
-Mặt khác **mọi đỉnh L chưa ghép nằm trong Z_L ngay từ đầu**, nên những đỉnh trái được chọn vào `L\Z_L` cũng **đã được ghép**.
+On the other hand, **all unmatched L vertices are in `Z_L` from the start**, so the left vertices selected into `L\Z_L` are also **matched**.
 
-Với mỗi cạnh ghép `(u,v)∈M`:
+For each matched edge `(u,v)∈M`:
 
-- Nếu `u∈Z_L` thì `v∈Z_R`: chọn **v**, không chọn u.
-- Nếu `u∉Z_L` thì `v∉Z_R`: vì nếu v được duyệt tới, cạnh ghép ngược v→u sẽ đưa u vào Z_L. Do đó chọn **u**, không chọn v.
+- If `u∈Z_L`, then `v∈Z_R`: **v** is chosen, u is not.
+- If `u∉Z_L`, then `v∉Z_R`: because if v had been visited, the backward matched edge v→u would have placed u into `Z_L`. Thus **u** is chosen, v is not.
 
-**Mỗi cạnh ghép đóng góp đúng một đỉnh vào C**, không trùng nhau vì các cạnh trong matching không chung đầu. Và mọi đỉnh được chọn đều thuộc một cạnh ghép.
+**Each matched edge contributes exactly one vertex to C**, with no overlap since matching edges share no endpoints. Moreover, every chosen vertex belongs to a matched edge.
 
-Suy ra:
+It follows that:
 
 `|C| = |M|`.
 
-Vì |M| là cận dưới của mọi cover (phần 2.1), C vừa là cover **hợp lệ** vừa đạt cận dưới, nên **C nhỏ nhất**.
+Since `|M|` is a lower bound for every cover (section 2.1), C is both a **valid** cover and meets the lower bound, so **C is minimum**.
 
-### 5.5. Định lý Kőnig được chứng minh
+### 5.5. Kőnig's Theorem Proved
 
-Từ `|M|≤τ(G)` và cover xây được `|C|=|M|`, suy ra:
+From `|M|≤τ(G)` and the constructed cover `|C|=|M|`, it follows that:
 
 `τ(G)=ν(G)`.
 
-Đây là chứng minh **mang tính thuật toán**: không chỉ biết hai giá trị bằng nhau, ta còn lấy được **danh sách đỉnh tối ưu**.
+This is an **algorithmic proof**: not only do we know the two quantities are equal, we also obtain an **optimal vertex list**.
 
-## 6. Ví dụ xuyên suốt: phủ đỉnh chứa cả đỉnh L và R
+## 6. Running Example: Vertex Cover Containing Both L and R Vertices
 
-Xét đồ thị có 7 đỉnh trái `L0..L6` và 6 đỉnh phải `R0..R5`. Danh sách kề:
+Consider a graph with 7 left vertices `L0..L6` and 6 right vertices `R0..R5`. Adjacency list:
 
-| Đỉnh trái | Các đỉnh phải kề |
+| Left vertex | Adjacent right vertices |
 |---|---|
 | L0 | R0, R1 |
 | L1 | R0 |
@@ -293,13 +293,13 @@ Xét đồ thị có 7 đỉnh trái `L0..L6` và 6 đỉnh phải `R0..R5`. Dan
 | L3 | R2 |
 | L4 | R2, R3 |
 | L5 | R3, R4 |
-| L6 | *(không có)* |
+| L6 | *(none)* |
 
-R5 cũng là đỉnh cô lập (không cạnh nối). Input có **tổng 8 cạnh**.
+R5 is also an isolated vertex (no edges). Input has **8 edges in total**.
 
-### 6.1. Một maximum matching
+### 6.1. A Maximum Matching
 
-Có thể chọn các cặp:
+We can choose pairs:
 
 ```text
 L0 - R0
@@ -309,62 +309,62 @@ L4 - R3
 L5 - R4
 ```
 
-Số cạnh ghép = **5**. L1 và L6 chưa ghép; R5 cũng chưa ghép.
+Number of matched edges = **5**. L1 and L6 are unmatched; R5 is also unmatched.
 
-Đây là maximum matching vì chỉ có **5 đỉnh R có cạnh**, nên không matching nào có thể có nhiều hơn 5 cạnh. Ngoài ra phần phủ đỉnh dưới đây có size 5, tạo chứng nhận tối ưu kép.
+This is a maximum matching because there are only **5 R vertices with edges**, so no matching can have more than 5 edges. Furthermore, the vertex cover below has size 5, forming a dual optimality certificate.
 
-### 6.2. Khởi tạo tìm kiếm luân phiên
+### 6.2. Initializing the Alternating Search
 
-Các đỉnh L chưa ghép:
+Unmatched L vertices:
 
 `L1`, `L6`.
 
-Bắt đầu:
+Start:
 
 `Z_L={L1,L6}`, `Z_R=∅`.
 
-L6 cô lập, không mở rộng thêm. L1 có cạnh chưa ghép L1—R0, nên đưa R0 vào Z_R. R0 đang ghép L0, nên theo cạnh ghép ngược về L0, đưa L0 vào Z_L.
+L6 is isolated and expands no further. L1 has unmatched edge L1—R0, adding R0 to `Z_R`. R0 is matched to L0, so follow the backward matched edge to L0, adding L0 to `Z_L`.
 
-Tiếp tục từ L0: cạnh L0—R1 **không thuộc matching**, nên đưa R1 vào Z_R. R1 đang ghép L2, nên đưa L2 vào Z_L. L2 chỉ có cạnh ghép tới R1, không còn cạnh chưa ghép để mở rộng.
+Continue from L0: edge L0—R1 is **not in the matching**, so add R1 to `Z_R`. R1 is matched to L2, so add L2 to `Z_L`. L2 only has the matched edge to R1, with no unmatched edges to expand further.
 
-Kết quả:
+Result:
 
 `Z_L={L0,L1,L2,L6}`.
 
 `Z_R={R0,R1}`.
 
-### 6.3. Xây min vertex cover
+### 6.3. Building the Min Vertex Cover
 
-Theo công thức:
+By the formula:
 
 `coverLeft=L\Z_L={L3,L4,L5}`.
 
 `coverRight=Z_R={R0,R1}`.
 
-Vậy:
+Thus:
 
-`C={L3,L4,L5,R0,R1}` và `|C|=5`.
+`C={L3,L4,L5,R0,R1}` and `|C|=5`.
 
-Kiểm từng cạnh:
+Checking every edge:
 
-- L0—R0 và L0—R1 được phủ bởi R0 hoặc R1.
-- L1—R0 được phủ bởi R0.
-- L2—R1 được phủ bởi R1.
-- L3—R2 được phủ bởi L3.
-- L4—R2 và L4—R3 được phủ bởi L4.
-- L5—R3 và L5—R4 được phủ bởi L5.
+- L0—R0 and L0—R1 are covered by R0 or R1.
+- L1—R0 is covered by R0.
+- L2—R1 is covered by R1.
+- L3—R2 is covered by L3.
+- L4—R2 and L4—R3 are covered by L4.
+- L5—R3 and L5—R4 are covered by L5.
 
-Không còn cạnh chưa phủ. Vì maximum matching cũng có 5 cạnh không chung đầu, không thể có cover size <5. Kết luận: **C là phủ đỉnh nhỏ nhất**.
+No uncovered edge remains. Since the maximum matching also has 5 vertex-disjoint edges, no cover can have size <5. Conclusion: **C is a minimum vertex cover**.
 
-### 6.4. Matching và vertex cover không nhất thiết duy nhất
+### 6.4. Matchings and Vertex Covers Need Not Be Unique
 
-Có thể đổi phần ghép của ba đỉnh đầu thành:
+We can swap the pairing of the first three vertices to:
 
 `(L1,R0), (L0,R1)`
 
-và để L2 chưa ghép; matching vẫn size 5, nên maximum matching **không duy nhất**.
+leaving L2 unmatched; the matching still has size 5, so maximum matching is **not unique**.
 
-Phủ đỉnh tối thiểu cũng có thể không duy nhất. Với đồ thị trên, có **4 minimum vertex covers** khác nhau (mỗi phủ đều có size 5):
+Minimum vertex covers need not be unique either. On the graph above, there are **4 distinct minimum vertex covers** (each of size 5):
 
 ```text
 1. Left=[3, 4, 5], Right=[0, 1]
@@ -373,29 +373,29 @@ Phủ đỉnh tối thiểu cũng có thể không duy nhất. Với đồ thị
 4. Left=[],        Right=[0, 1, 2, 3, 4]
 ```
 
-Thuật toán đường luân phiên trả **một** phủ tối ưu, không hứa liệt kê mọi phủ tối ưu.
+The alternating-path algorithm returns **one** optimal cover; it does not promise to list all optimal covers.
 
-### 6.5. Đỉnh cô lập được xử lý thế nào?
+### 6.5. How Are Isolated Vertices Handled?
 
-L6 cô lập và chưa ghép, nên nó **thuộc Z_L** nhưng **không** được chọn vào coverLeft.
+L6 is isolated and unmatched, so it **belongs to `Z_L`** and is **not** placed in `coverLeft`.
 
-R5 cô lập, không reachable từ L chưa ghép nên **không thuộc Z_R** và không chọn vào coverRight.
+R5 is isolated, unreachable from unmatched L, so it **does not belong to `Z_R`** and is not placed in `coverRight`.
 
-Đúng trực giác: đỉnh cô lập không phủ thêm cạnh nào, nên không có lý do đưa nó vào **minimum vertex cover** khi mỗi đỉnh có chi phí đơn vị dương.
+This matches intuition: an isolated vertex covers no edges, so there is no reason to include it in a **minimum vertex cover** when every vertex has unit positive cost.
 
-## 7. Cài đặt Java 17 — Hopcroft–Karp + dựng min vertex cover
+## 7. Java 17 Implementation — Hopcroft–Karp + Minimum Vertex Cover
 
-**Hopcroft–Karp** tìm maximum matching của đồ thị hai phía bằng cách:
+**Hopcroft–Karp** finds a maximum matching in a bipartite graph by:
 
-1. BFS phân lớp từ tất cả L chưa ghép và xác định độ dài ngắn nhất của các đường tăng.
-2. DFS tìm **nhiều đường tăng ngắn nhất** trong một pha và cập nhật matching.
-3. Lặp tới khi không còn đường tăng.
+1. Layered BFS from all unmatched L vertices, determining the shortest length of augmenting paths.
+2. DFS finding **multiple shortest augmenting paths** in one phase and updating the matching.
+3. Repeating until no augmenting path remains.
 
-Sau đó chạy **một BFS đường luân phiên khác** để khôi phục C theo định lý Kőnig.
+Then it runs **another alternating-path BFS** to recover C via Kőnig's theorem.
 
-### 7.1. Chương trình độc lập
+### 7.1. Standalone Program
 
-Lưu thành **BipartiteMinVertexCoverHopcroftKarpDemo.java**:
+Save as **`BipartiteMinVertexCoverHopcroftKarpDemo.java`**:
 
 ```java
 import java.util.ArrayDeque;
@@ -439,8 +439,8 @@ public class BipartiteMinVertexCoverHopcroftKarpDemo {
             Arrays.fill(pairR, -1);
         }
 
-        // Khoảng cách ngắn nhất từ một L tự do tới một R tự do
-        // tính theo số lần đi từ L sang R trong đường tăng.
+        // Shortest distance from a free L to a free R
+        // measured by L-to-R steps in an augmenting path.
         int bfsLayer() {
             Arrays.fill(dist, -1);
             ArrayDeque<Integer> q = new ArrayDeque<>();
@@ -490,7 +490,7 @@ public class BipartiteMinVertexCoverHopcroftKarpDemo {
                 }
             }
 
-            dist[u] = -1; // Không còn đường tăng ngắn nhất từ u.
+            dist[u] = -1; // No shortest augmenting path left from u.
             return false;
         }
 
@@ -512,7 +512,7 @@ public class BipartiteMinVertexCoverHopcroftKarpDemo {
                 }
             }
 
-            // Duyệt alternating reachability từ TOÀN BỘ L chưa ghép.
+            // Traverse alternating reachability from ALL unmatched L.
             boolean[] zL = new boolean[nLeft];
             boolean[] zR = new boolean[nRight];
             ArrayDeque<Integer> q = new ArrayDeque<>();
@@ -529,7 +529,7 @@ public class BipartiteMinVertexCoverHopcroftKarpDemo {
 
                 for (int v : adj[u]) {
                     if (pairL[u] == v || zR[v]) {
-                        continue; // Chỉ đi L->R qua cạnh chưa ghép.
+                        continue; // Traverse L->R only on unmatched edges.
                     }
 
                     zR[v] = true;
@@ -614,7 +614,7 @@ public class BipartiteMinVertexCoverHopcroftKarpDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 BipartiteMinVertexCoverHopcroftKarpDemo.java
@@ -637,58 +637,58 @@ Perfect-left matching: 2, cover size: 2, phases: 2
 No-edge matching: 0, cover size: 0
 ```
 
-### 7.2. Tại sao BFS phân lớp của Hopcroft–Karp khác BFS khôi phục cover?
+### 7.2. Why Does Hopcroft–Karp Layered BFS Differ from Cover-Recovery BFS?
 
-**BFS phân lớp** trong `bfsLayer` được chạy trong **quá trình tối đa hóa matching** và tìm độ dài ngắn nhất của các **đường tăng còn tồn tại**. `dfsAugment` cập nhật matching bằng cách đi theo những lớp phù hợp.
+**Layered BFS** in `bfsLayer` runs **while maximizing the matching** and finds the shortest length of remaining **augmenting paths**. `dfsAugment` updates the matching by following matching layers.
 
-**BFS khôi phục cover** chỉ chạy **sau khi không còn đường tăng**. Nó duyệt tất cả những đỉnh có thể tới từ các L tự do qua cạnh luân phiên, không cần tìm đích R tự do vì theo giả thiết maximum, không còn đỉnh R tự do reachable.
+**Cover-recovery BFS** runs only **after no augmenting path remains**. It explores all vertices reachable from free L vertices via alternating edges, without looking for free R destinations since under maximality no free R is reachable.
 
-Hai lần BFS có mục tiêu khác nhau; không tự dùng mảng `dist` của lần tối đa hóa để suy ra `Z_L/Z_R` nếu chưa chứng minh nó lưu đúng tập reachability.
+The two BFS passes serve different goals; do not reuse the `dist` array from the maximization phase to deduce `Z_L/Z_R` without proving it records exact reachability.
 
-### 7.3. Vì sao `pairL` và `pairR` phải đối xứng?
+### 7.3. Why Must `pairL` and `pairR` Be Symmetric?
 
-Nếu `pairL[u]=v`, thì `pairR[v]` phải bằng u, và ngược lại. Khi DFS tái ghép một nhánh, cập nhật **cả hai** mảng tương ứng. Không được chỉ đổi một chiều: thuật toán dựng cover cần biết ai đang ghép với v để theo cạnh R→L.
+If `pairL[u]=v`, then `pairR[v]` must equal u, and vice versa. When DFS re-pairs a branch, update **both** arrays correspondingly. Never update only one direction: the cover-building algorithm needs to know who is matched to v in order to follow the R→L edge.
 
-### 7.4. Vì sao `shortest` cần thiết?
+### 7.4. Why Is `shortest` Necessary?
 
-Nếu BFS chỉ biết “có một đường tăng ở đâu đó” mà DFS tự do tìm các đường tùy ý, code có thể vẫn tìm matching nhưng không còn đúng kỹ thuật phân pha của Hopcroft–Karp. `shortest` giới hạn các đường DFS ở **độ dài tăng ngắn nhất**, giúp thuật toán đạt độ phức tạp đặc trưng.
+If BFS only checked "some augmenting path exists somewhere" and DFS wandered freely along arbitrary paths, the code could still find a matching yet lose Hopcroft–Karp's phased layering property. `shortest` restricts DFS paths to **shortest augmenting length**, giving the algorithm its characteristic complexity.
 
-### 7.5. Kiểm kết quả trả về
+### 7.5. Checking the Returned Results
 
-Code tự xác nhận:
+The code self-verifies:
 
 1. `|coverLeft|+|coverRight| == matchingSize`.
-2. Mọi cạnh đầu vào có một đầu nằm trong cover tương ứng.
-3. Không còn R tự do reachable từ L tự do trong BFS alternating.
+2. Every input edge has one endpoint in the corresponding cover.
+3. No free R is reachable from free L in alternating BFS.
 
-Nhờ đó, nếu cài sai một trong hai giai đoạn, bài không âm thầm in danh sách “có vẻ hợp lý” mà sai.
+Thus if either phase has a bug, the program does not silently print a "plausible-looking" wrong list.
 
-### 7.6. Độ phức tạp Hopcroft–Karp
+### 7.6. Hopcroft–Karp Complexity
 
-Đặt `V=nL+nR`, `E=|E|`.
+Let `V=nL+nR`, `E=|E|`.
 
-- Hopcroft–Karp: `O(E sqrt(V))` với cách đánh giá chuẩn (cộng chi phí khởi tạo `O(V+E)`).
-- BFS reconstruct: `O(V+E)`.
-- Tổng: `O(V+E sqrt(V))` với V≥1, E≥1.
-- Bộ nhớ: `O(V+E)` cho adjacency, cặp ghép, level, queue, reachability và kết quả.
+- Hopcroft–Karp: `O(E sqrt(V))` under standard analysis (plus `O(V+E)` initialization).
+- Reconstruction BFS: `O(V+E)`.
+- Total: `O(V+E sqrt(V))` for `V≥1, E≥1`.
+- Space: `O(V+E)` for adjacency, pairing arrays, levels, queue, reachability, and outputs.
 
-Trong code mẫu, phép kiểm cuối dùng `List.contains` trên danh sách cover, có thể làm bước **kiểm định bổ sung** chậm hơn `O(V+E)` ở các đầu vào lớn. Khi dùng thực tế, hãy kiểm bằng `boolean[] inCoverL/inCoverR` để giữ bước kiểm định cũng `O(V+E)`; hoặc bỏ kiểm định khỏi vòng hiệu năng. Điều này **không** thay đổi độ phức tạp lõi của thuật toán Hopcroft–Karp.
+In the sample code, the final check uses `List.contains` on cover lists, which can make the **extra validation step** slower than `O(V+E)` on large inputs. In production, check via `boolean[] inCoverL/inCoverR` to keep validation `O(V+E)` too, or omit validation outside performance loops. This **does not** change the core complexity of Hopcroft–Karp.
 
-## 8. Cài đặt Java 17 — Kuhn DFS đơn giản để đối chiếu
+## 8. Java 17 Implementation — Simple Kuhn DFS for Comparison
 
-Với input không quá lớn, thuật toán **Kuhn** dùng DFS tìm đường tăng từ từng đỉnh L là lựa chọn dễ viết:
+For moderate-sized inputs, **Kuhn's** algorithm using DFS to find augmenting paths from each L vertex is easy to write:
 
-1. Ban đầu mọi R đều chưa ghép.
-2. Với mỗi L_u, chạy DFS qua các R kề, sử dụng mảng `seenRight` **mới cho mỗi lần tìm**.
-3. Nếu R_v tự do, ghép u-v. Nếu R_v đã ghép L_x, thử **đẩy x sang một R khác** bằng đệ quy.
-4. Nếu thành công, cập nhật `pairR[v]=u`.
-5. Sau khi duyệt hết L, xây `pairL` từ `pairR`.
+1. Initially all R are unmatched.
+2. For each `L_u`, run DFS through adjacent R vertices using a **fresh `seenRight`** array per search.
+3. If `R_v` is free, match `u-v`. If `R_v` is already matched to `L_x`, try **pushing x to another R** recursively.
+4. On success, update `pairR[v]=u`.
+5. After scanning all L, build `pairL` from `pairR`.
 
-Kuhn vẫn tìm **maximum matching**, dù thường chậm hơn Hopcroft–Karp trên đồ thị lớn.
+Kuhn still finds a **maximum matching**, though typically slower than Hopcroft–Karp on large graphs.
 
-### 8.1. Chương trình độc lập
+### 8.1. Standalone Program
 
-Lưu thành **KuhnMatchingVertexCoverDemo.java**:
+Save as **`KuhnMatchingVertexCoverDemo.java`**:
 
 ```java
 import java.util.ArrayDeque;
@@ -824,7 +824,7 @@ public class KuhnMatchingVertexCoverDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 KuhnMatchingVertexCoverDemo.java
@@ -844,38 +844,38 @@ Kuhn cover size: 5
 Reassigned pair left: [1, 0]
 ```
 
-### 8.2. Tại sao hai thuật toán có thể trả matching khác nhau?
+### 8.2. Why Can Two Algorithms Return Different Matchings?
 
-Hopcroft–Karp theo BFS ngắn nhất và Kuhn DFS theo thứ tự đỉnh/cạnh có thể tìm **hai maximum matchings khác tập cạnh**. Trong ví dụ, Hopcroft–Karp để L1 tự do, còn Kuhn để L2 tự do.
+Hopcroft–Karp via shortest BFS and Kuhn DFS via vertex/edge order can find **two maximum matchings with different edge sets**. In the example, Hopcroft–Karp leaves L1 free, while Kuhn leaves L2 free.
 
-Nhưng cả hai có kích thước **5** và khôi phục được một minimum vertex cover kích thước **5**. Không so sánh hai mảng `pairLeft` theo từng phần tử rồi kết luận thuật toán sai; phải kiểm **tính hợp lệ, kích thước tối đa và cover hợp lệ**.
+Yet both have size **5** and recover a minimum vertex cover of size **5**. Do not compare two `pairLeft` arrays element-by-element and conclude one algorithm is wrong; check **validity, maximum size, and valid cover**.
 
-### 8.3. Độ phức tạp Kuhn
+### 8.3. Kuhn Complexity
 
-Nếu mỗi lần augment có thể duyệt nhiều cạnh và ta thử cho nL đỉnh trái, độ phức tạp worst-case thường viết:
+Since each augmentation may inspect many edges and we try `nL` left vertices, worst-case complexity is commonly written:
 
-`O(nL · E)` (cộng chi phí khởi tạo/đánh dấu visited).
+`O(nL · E)` (plus initialization/visited-marking cost).
 
-Bộ nhớ `O(V+E)`. Đệ quy có thể sâu trên đồ thị lớn; nếu lo stack overflow, dùng DFS tường minh hoặc Hopcroft–Karp phù hợp.
+Space `O(V+E)`. Recursion can grow deep on large graphs; if worried about stack overflow, use explicit-stack DFS or Hopcroft–Karp.
 
-**Không** quên cấp mảng `seenRight` mới cho mỗi lần thử từ một đỉnh trái; giữ một visited vĩnh viễn từ lần thử trước sẽ chặn những đường tăng hợp lệ về sau.
+**Do not** forget to allocate a fresh `seenRight` for each left-vertex search; retaining a permanent visited array from earlier searches blocks valid future augmenting paths.
 
-## 9. Oracle độc lập: vét cạn tất cả tập đỉnh khi V nhỏ
+## 9. Independent Oracle: Brute-Forcing All Vertex Subsets for Small V
 
-Để kiểm chứng rằng cover khôi phục thực sự nhỏ nhất, có thể dùng phương pháp **không phụ thuộc matching**:
+To verify that the recovered cover is genuinely minimum, we can use a method **independent of matching**:
 
-1. Gộp các đỉnh thành dãy `[L0..L(nL−1), R0..R(nR−1)]`.
-2. Duyệt mọi bitmask biểu thị một tập đỉnh C.
-3. Kiểm với mọi cạnh `(u,v)`: bit của L_u hoặc bit của R_v phải bằng 1.
-4. Giữ kích thước nhỏ nhất và đếm các bitmask đạt kích thước ấy.
+1. Combine vertices into `[L0..L(nL−1), R0..R(nR−1)]`.
+2. Iterate over every bitmask representing a vertex subset C.
+3. Check for every edge `(u,v)`: the bit of `L_u` or the bit of `R_v` must be 1.
+4. Keep the smallest size and count bitmasks achieving that size.
 
-Với `nL+nR` nhỏ, đây là một **oracle độc lập**, dùng kiểm thử Hopcroft–Karp, Kuhn và công thức König.
+For small `nL+nR`, this serves as an **independent oracle** for testing Hopcroft–Karp, Kuhn, and Kőnig's formula.
 
-Có `2^(nL+nR)` tập cần xét, nên không dùng brute force cho dữ liệu lớn.
+There are `2^(nL+nR)` subsets to check, so do not use brute force for large data.
 
-### 9.1. Java 17 — đếm và in mọi minimum vertex cover nhỏ
+### 9.1. Java 17 — Count and Print All Small Minimum Vertex Covers
 
-Lưu thành **BipartiteMinVertexCoverBruteOracleDemo.java**:
+Save as **`BipartiteMinVertexCoverBruteOracleDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -967,7 +967,7 @@ public class BipartiteMinVertexCoverBruteOracleDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 BipartiteMinVertexCoverBruteOracleDemo.java
@@ -987,135 +987,135 @@ No-edge optimum: 0
 Reassignment graph optimum: 2
 ```
 
-### 9.2. Vì sao bốn phủ tối ưu đều có size 5?
+### 9.2. Why Do All Four Optimal Covers Have Size 5?
 
-Thành phần `{L0,L1,L2,R0,R1}` yêu cầu tối thiểu **hai** đỉnh cover, và lựa chọn size2 duy nhất là `{R0,R1}`.
+The component `{L0,L1,L2,R0,R1}` requires at least **two** cover vertices, and the only size-2 choice is `{R0,R1}`.
 
-Thành phần `{L3,L4,L5,R2,R3,R4}` là một đồ thị dạng đường, yêu cầu tối thiểu **ba** đỉnh cover. Có bốn cách chọn ba đỉnh tương ứng với bốn dòng in. Hai đỉnh cô lập L6 và R5 không được chọn trong nghiệm tối ưu.
+The component `{L3,L4,L5,R2,R3,R4}` is a path graph requiring at least **three** cover vertices. There are four ways to choose three vertices, corresponding to the four printed lines. The two isolated vertices L6 and R5 are excluded from optimal solutions.
 
-Nhân số lựa chọn giữa các thành phần độc lập sẽ cho số nghiệm tối ưu tổng thể: `1×4=4`.
+Multiplying choices across independent components gives total optimal solutions: `1×4=4`.
 
-### 9.3. Độ phức tạp và giới hạn
+### 9.3. Complexity and Limits
 
-- Mỗi bitmask phải kiểm nhiều nhất E cạnh, có `2^V` bitmask.
-- Thời gian: `O(2^V (V+E))` nếu kể tạo danh sách nghiệm.
-- Bộ nhớ: phụ thuộc số nghiệm được lưu, có thể tới `O(numberOfOptimalCovers·V)`.
-- Đặt `V<=16` để demo kiểm thử được; **không** được coi đây là thuật toán giải tổng quát hiệu quả.
+- Each bitmask must check up to E edges, with `2^V` bitmasks.
+- Time: `O(2^V (V+E))` including building solution lists.
+- Space: depends on stored optimal covers, up to `O(numberOfOptimalCovers·V)`.
+- Restrict `V<=16` for testable demos; **do not** treat this as a general efficient solver.
 
-Brute force không sử dụng matching, nên việc nó trả cùng size 5 tạo kiểm chứng độc lập cho thuật toán chính.
+Brute force uses no matching, so returning the same size 5 independently verifies the main algorithm.
 
-## 10. Kiểm tra một matching và một cover đã trả
+## 10. Validating a Returned Matching and Cover
 
-Không nên chỉ so `coverSize==matchingSize` mà bỏ kiểm các điều kiện nền tảng.
+Do not check only `coverSize==matchingSize` while skipping foundational checks.
 
-### 10.1. Kiểm matching
+### 10.1. Validating the Matching
 
-Với `pairL`, `pairR`:
+Given `pairL`, `pairR`:
 
-- Nếu `pairL[u]=v>=0`, thì `(u,v)` phải là **cạnh có thật** trong input.
-- `pairR[v]` phải bằng u và ngược lại.
-- Không có hai đỉnh L cùng ghép một R hoặc ngược lại.
-- `matchingSize` bằng số u có `pairL[u]!=-1`, đồng thời bằng số v có `pairR[v]!=-1`.
-- Nếu cần chứng minh maximum, không còn đường tăng (hoặc có cover hợp lệ cùng size làm chứng chỉ theo Kőnig).
+- If `pairL[u]=v>=0`, then `(u,v)` must be a **real edge** in the input.
+- `pairR[v]` must equal u and vice versa.
+- No two L vertices match the same R or vice versa.
+- `matchingSize` equals the count of u with `pairL[u]!=-1`, and equals the count of v with `pairR[v]!=-1`.
+- If proving maximum, no augmenting path remains (or a valid cover of equal size serves as a Kőnig certificate).
 
-### 10.2. Kiểm cover
+### 10.2. Validating the Cover
 
-Dùng boolean `inCoverL[u]` và `inCoverR[v]`, rồi:
+Use booleans `inCoverL[u]` and `inCoverR[v]`, then:
 
 ```text
 for every edge (u,v) in E:
     assert inCoverL[u] || inCoverR[v]
 ```
 
-Đây là điều kiện **đúng định nghĩa**. Nếu một cạnh có cả hai đầu không được chọn, danh sách đó **không phải** vertex cover, dù kích thước tình cờ bằng số cạnh matching.
+This is the **exact definition**. If any edge has neither endpoint selected, that list is **not** a vertex cover, even if its size happens to match the matching edge count.
 
-### 10.3. Chứng chỉ tối ưu kép
+### 10.3. Dual Optimality Certificate
 
-Nếu đã xác nhận:
+Once verified:
 
-1. M là một matching **hợp lệ** có k cạnh.
-2. C là một vertex cover **hợp lệ** có k đỉnh.
+1. M is a **valid** matching of k edges.
+2. C is a **valid** vertex cover of k vertices.
 
-Thì không cần tin M được tính bởi thuật toán nào: vì mọi cover có size≥k, mọi matching có size≤k, nên cả M và C **đều tối ưu**.
+Then you do not even need to trust which algorithm computed M: since every cover has `size≥k` and every matching has `size≤k`, both M and C **are optimal**.
 
-Điều này tạo ra chứng chỉ dễ kiểm toán trong hệ thống phân công thực tế.
+This provides an easily auditable certificate in real assignment systems.
 
-### 10.4. Duyệt alternating không phải kết quả BFS thường
+### 10.4. Alternating Traversal Is Not Plain BFS Output
 
-BFS trên **toàn bộ cạnh của graph vô hướng** từ L chưa ghép sẽ lan sang quá nhiều đỉnh và không lưu chiều “cạnh ghép / cạnh chưa ghép”. Quy tắc đúng là **cạnh chưa ghép L→R, cạnh ghép R→L**. Nếu quên định hướng alternating, công thức khôi phục C có thể sai.
+BFS over **all edges of the undirected graph** from unmatched L spreads to too many vertices and ignores "matched / unmatched edge" directions. The exact rule is **unmatched edges L→R, matched edges R→L**. Forgetting alternating orientation breaks the recovery formula for C.
 
-## 11. Mối liên hệ với bài toán independent set
+## 11. Connection to the Independent Set Problem
 
-Một **tập độc lập** (*independent set*) I là tập đỉnh **không có cạnh nào nối giữa hai đỉnh thuộc I**.
+An **independent set** I is a vertex set with **no edge connecting any two vertices in I**.
 
-C và `V\C` có quan hệ:
+C and `V\C` are related by:
 
-- C là vertex cover **khi và chỉ khi** `V\C` là independent set.
-- Vậy bổ sung của **minimum vertex cover** là **maximum independent set**.
+- C is a vertex cover **if and only if** `V\C` is an independent set.
+- Thus the complement of a **minimum vertex cover** is a **maximum independent set**.
 
-Do đó trên mọi đồ thị:
+Hence on every graph:
 
 `α(G) + τ(G) = |V|`,
 
-với α là kích thước independent set lớn nhất.
+where α is the maximum independent set size.
 
-Kết hợp với định lý Kőnig trên đồ thị hai phía:
+Combining with Kőnig's theorem on bipartite graphs:
 
 `α(G) = |L| + |R| − ν(G)`.
 
-Ví dụ phần 6 có `|L|+|R|=13`, matching size5. Vì thế maximum independent set có size:
+The example in section 6 has `|L|+|R|=13`, matching size 5. Therefore maximum independent set size is:
 
 `13−5=8`.
 
-Một tập độc lập lớn nhất có thể lấy trực tiếp là phần bù của cover đã dựng:
+One maximum independent set can be taken directly as the complement of the constructed cover:
 
 `I=Z_L ∪ (R\Z_R)`.
 
-Với ví dụ:
+In the example:
 
 `I={L0,L1,L2,L6,R2,R3,R4,R5}`,
 
-có 8 đỉnh và không có cạnh nối giữa hai đỉnh trong I.
+which has 8 vertices and no edge connecting any two vertices in I.
 
-**Không nhầm:** independent set chọn các đỉnh **không kề nhau**, trong khi vertex cover chọn các đỉnh **phủ mọi cạnh**.
+**Do not confuse them:** an independent set picks **non-adjacent** vertices, while a vertex cover picks vertices **covering every edge**.
 
-## 12. Mối liên hệ với định lý Hall và matching đầy đủ
+## 12. Connection to Hall's Theorem and Saturating Matchings
 
-Một **matching phủ hết phía trái** (*left-perfect matching*) là matching có `nL` cạnh; đòi `nL<=nR` và mọi đỉnh L đều được ghép.
+A **left-perfect matching** has `nL` edges; it requires `nL<=nR` and every L vertex matched.
 
-**Định lý Hall:** đồ thị hai phía có matching phủ hết L khi và chỉ khi với mọi tập con `X⊆L`,
+**Hall's theorem:** a bipartite graph has a matching covering L if and only if for every subset `X⊆L`,
 
 `|N(X)| ≥ |X|`,
 
-trong đó `N(X)` là tập các đỉnh R kề với ít nhất một đỉnh thuộc X.
+where `N(X)` is the set of R vertices adjacent to at least one vertex in X.
 
-### 12.1. Nếu matching phủ hết L
+### 12.1. If the Matching Covers All of L
 
-Không có đỉnh L tự do để làm nguồn BFS alternating, nên:
+There are no free L vertices to serve as alternating BFS sources, so:
 
 `Z_L=∅`, `Z_R=∅`.
 
-Công thức Kőnig trả:
+Kőnig's formula returns:
 
 `C=L`, size `nL=|M|`.
 
-Đây là một vertex cover nhỏ nhất **hợp lệ** vì mọi cạnh của bipartite graph chạm phía L; không có nghĩa C=L là **nghiệm nhỏ nhất duy nhất**. Ví dụ perfect matching hai bên có thể có cover khác cùng size, như chọn toàn phía R.
+This is a **valid** minimum vertex cover because every edge of the bipartite graph touches L; it does not imply `C=L` is the **unique minimum solution**. For example, a two-sided perfect matching may have another cover of the same size, such as picking all of R.
 
-### 12.2. Nếu matching không phủ hết L
+### 12.2. If the Matching Does Not Cover All of L
 
-Có ít nhất một đỉnh trái tự do; alternating search giúp tìm nhóm đỉnh có cạnh bị cạnh tranh, phản ánh sự thiếu chỗ ghép. Nếu matching đã maximum, không có đường tăng dẫn tới R tự do. Các đỉnh reachable và không reachable cho công thức cover tối ưu.
+At least one free left vertex exists; alternating search finds vertices whose edges face contention, reflecting a shortage of slots. Since the matching is maximum, no augmenting path leads to a free R. Reachable and unreachable vertices give the optimal cover formula.
 
-Định lý Hall thường dùng chứng minh tồn tại phân công cho mọi người; Kőnig cho số **đỉnh cần chọn ít nhất để giám sát/phủ mọi quan hệ**. Chúng liên hệ sâu sắc nhưng trả lời hai câu hỏi khác nhau.
+Hall's theorem is typically used to prove existence of assignments for everyone; Kőnig gives the **minimum number of vertices needed to monitor/cover all relations**. They are deeply connected yet answer two different questions.
 
-## 13. Phủ đỉnh có trọng số: không dùng trực tiếp công thức số lượng
+## 13. Weighted Vertex Cover: Do Not Directly Use the Cardinality Formula
 
-Trong bài hiện tại, mỗi đỉnh được chọn có **chi phí 1**. Khi mỗi đỉnh u có **trọng số/chi phí khác nhau** `w(u)≥0`, mục tiêu đổi thành:
+In this lesson, each chosen vertex has **cost 1**. When each vertex u has a **distinct weight/cost** `w(u)≥0`, the objective becomes:
 
 `min Σ_(v∈C) w(v)`.
 
-Đây là **minimum-weight vertex cover**, không phải chỉ cần số đỉnh ít nhất.
+This is **minimum-weight vertex cover**, not merely minimizing vertex count.
 
-Ví dụ hình sao hai phía:
+Bipartite star example:
 
 ```text
 L0 -- R0
@@ -1123,435 +1123,435 @@ L0 -- R1
 L0 -- R2
 ```
 
-Cho `cost(L0)=10`, còn `cost(R0)=cost(R1)=cost(R2)=1`.
+Let `cost(L0)=10`, and `cost(R0)=cost(R1)=cost(R2)=1`.
 
-- Phủ đỉnh ít đỉnh nhất: `{L0}`, size 1 nhưng cost 10.
-- Phủ đỉnh có tổng cost nhỏ nhất: `{R0,R1,R2}`, size 3, cost **3**.
+- Fewest-vertex cover: `{L0}`, size 1 but cost 10.
+- Minimum-cost cover: `{R0,R1,R2}`, size 3, cost **3**.
 
-Vậy công thức từ maximum **cardinality** matching chỉ tối ưu **số đỉnh**, không tự động tối ưu tổng cost khi trọng số khác nhau.
+Thus the formula from maximum **cardinality** matching optimizes only **vertex count**, not total cost when weights differ.
 
-### 13.1. Reduction weighted bipartite vertex cover → min s–t cut
+### 13.1. Reduction: Weighted Bipartite Vertex Cover → Min s–t Cut
 
-Với chi phí đỉnh không âm, dựng mạng luồng:
+With non-negative vertex weights, build a flow network:
 
-1. Thêm super-source s và super-sink t.
-2. Với mỗi đỉnh L_u, thêm cung `s→L_u` dung lượng `w(L_u)`.
-3. Với mỗi cạnh hai phía `(L_u,R_v)`, thêm cung `L_u→R_v` dung lượng **INF**.
-4. Với mỗi R_v, thêm cung `R_v→t` dung lượng `w(R_v)`.
+1. Add super-source s and super-sink t.
+2. For each `L_u`, add arc `s→L_u` of capacity `w(L_u)`.
+3. For each bipartite edge `(L_u,R_v)`, add arc `L_u→R_v` of capacity **INF**.
+4. For each `R_v`, add arc `R_v→t` of capacity `w(R_v)`.
 
-Chọn INF **lớn hơn tổng trọng số tất cả đỉnh**, không dùng giá trị vô cực giả quá nhỏ hoặc cộng bị tràn.
+Choose INF **larger than the sum of all vertex weights**; do not use a too-small fake infinity or overflow when adding.
 
-Với một min-cut `(S,T)`, vì không thể tối ưu khi cắt cung INF:
+Given a min-cut `(S,T)`, since an optimal cut never severs an INF arc:
 
-- Những đỉnh L thuộc **T** được tính phí `w(L)` do cắt cung s→L.
-- Những đỉnh R thuộc **S** được tính phí `w(R)` do cắt cung R→t.
+- L vertices in **T** incur cost `w(L)` by cutting s→L.
+- R vertices in **S** incur cost `w(R)` by cutting R→t.
 
-Các cạnh L→R vô cùng lớn ép điều kiện: nếu L thuộc S mà R thuộc T, cut quá đắt. Vì vậy tập:
+Infinite L→R edges enforce the constraint: if L were in S and R in T, the cut would be too expensive. Hence the set:
 
 `C=(L∩T) ∪ (R∩S)`
 
-là một weighted vertex cover tối ưu.
+is an optimal weighted vertex cover.
 
-Đây là **liên hệ qua min-cut** cho weighted bipartite vertex cover, **khác** công thức dùng alternating BFS từ matching cực đại không trọng số. Nếu cho phép chi phí âm, cần xử lý lại mô hình; reduction trên giả sử **không âm**.
+This is a **min-cut reduction** for weighted bipartite vertex cover, **different** from the alternating BFS formula after unweighted maximum matching. If negative weights are allowed, the model must be reworked; the reduction above assumes **non-negativity**.
 
-## 14. Đồ thị tổng quát: vì sao không áp Kőnig bừa?
+## 14. General Graphs: Why Not Blindly Apply Kőnig?
 
-Với đồ thị ba đỉnh tạo tam giác A—B, B—C, C—A:
+On a three-vertex triangle A—B, B—C, C—A:
 
-- Maximum matching chỉ có thể chọn **một cạnh**, size1.
-- Minimum vertex cover cần **hai đỉnh** để phủ cả ba cạnh, size2.
+- Maximum matching can select only **one edge**, size 1.
+- Minimum vertex cover requires **two vertices** to cover all three edges, size 2.
 
-Do đó:
+Hence:
 
 `ν=1 < τ=2`.
 
-Với **đồ thị vô hướng tổng quát**, bài minimum vertex cover là một bài toán khó tính toán (NP-hard); không thể kỳ vọng luôn lấy MVC chỉ bằng một maximum matching như trên đồ thị hai phía.
+On **general undirected graphs**, minimum vertex cover is computationally hard (NP-hard); you cannot expect to always obtain an MVC merely from a maximum matching as in bipartite graphs.
 
-Tuy nhiên, với một **maximal matching** trong đồ thị bất kỳ, chọn **cả hai đầu mút** của mọi cạnh ghép tạo một vertex cover có size ≤2 lần optimum. Đây là **xấp xỉ 2**, không phải nghiệm tối ưu chính xác và không phải công thức Kőnig.
+However, given a **maximal matching** in any graph, selecting **both endpoints** of every matched edge forms a vertex cover of size ≤2 times optimum. That is a **2-approximation**, not an exact optimum and not Kőnig's formula.
 
-### 14.1. Cách nhận ra đầu vào có thực sự hai phía
+### 14.1. Detecting Whether Input Is Truly Bipartite
 
-Nếu input chưa cho hai nhóm L/R, có thể chạy BFS/DFS **tô hai màu**:
+If the input does not separate L/R, run **two-coloring** via BFS/DFS:
 
-- Chọn màu 0 cho một đỉnh chưa thăm.
-- Mỗi cạnh (u,v) yêu cầu màu(u) khác màu(v).
-- Nếu phát hiện một cạnh nối hai đỉnh cùng màu ⇒ đồ thị **không hai phía**.
+- Pick color 0 for an unvisited vertex.
+- Every edge `(u,v)` requires `color(u) != color(v)`.
+- If an edge connects two same-colored vertices ⇒ the graph is **non-bipartite**.
 
-Graph có nhiều thành phần vẫn tô tiếp từ mọi đỉnh chưa thăm. Self-loop luôn làm graph **không hai phía** theo định nghĩa; cạnh song song giữa hai phía không cản trở tô màu.
+Disconnected graphs still color from every unvisited vertex. Any self-loop makes a graph **non-bipartite** by definition; parallel edges between the two sides do not hinder two-coloring.
 
-Sau khi tách được L/R, ánh xạ ID gốc vào `0..nL−1` và `0..nR−1` để chạy matching.
+Once L/R are separated, map original IDs into `0..nL−1` and `0..nR−1` to run matching.
 
-### 14.2. Đồ thị hai phía không nhất thiết liên thông
+### 14.2. Bipartite Graphs Need Not Be Connected
 
-Kőnig vẫn đúng với nhiều thành phần và cả đỉnh cô lập. Không cần biến thành graph liên thông. Matching cực đại của toàn graph là hợp matching cực đại từng thành phần; minimum cover toàn graph là hợp minimum cover từng thành phần.
+Kőnig still holds with multiple components and isolated vertices. There is no need to make the graph connected. The global maximum matching is the union of per-component maximum matchings; the global minimum cover is the union of per-component minimum covers.
 
-## 15. Những trường hợp biên quan trọng
+## 15. Important Edge Cases
 
-| Trường hợp | Hành vi đúng |
+| Case | Correct Behavior |
 |---|---|
-| Không có cạnh | Matching size0; cover tối ưu **rỗng** |
-| Không có đỉnh L | Không có cạnh; cover rỗng |
-| Không có đỉnh R | Không có cạnh; cover rỗng |
-| Một cạnh L0—R0 | Matching1; cover có thể chọn L0 hoặc R0 |
-| Đỉnh L cô lập | Là nguồn BFS nếu tự do; không được chọn vào cover |
-| Đỉnh R cô lập | Không xuất hiện trong Z_R; không được chọn vào cover |
-| Matching phủ hết L | Z_L=Z_R=∅; cover trả toàn L |
-| Matching chưa maximum | Có thể gặp R tự do reachable; không công bố C tối ưu |
-| Nhiều matching maximum | Pair arrays khác nhưng size giống; cover có thể giống hoặc khác |
-| Nhiều MVC | Thuật toán trả **một** nghiệm tối ưu, không liệt kê tất cả |
-| Cạnh trùng/parallel L–R | Không thay đổi định nghĩa cover; có thể cần deduplicate để tăng tốc |
-| Chỉ số L0 và R0 | Hai đỉnh khác nhau dù cùng số 0 |
-| Một đỉnh nối mọi R | Có thể cover bằng một đỉnh L |
-| `nL>nR` | Matching size ≤nR; vẫn tìm cover được |
-| `nR>nL` | Matching size ≤nL; vẫn tìm cover được |
-| Có cạnh trong cùng phía | Input **không đúng mô hình bipartite** |
-| Có trọng số đỉnh | Phải giải minimum-weight cover, không dùng cardinality cover nguyên xi |
-| Cần tất cả MVC | Bài nâng cao, không thể chỉ in một Z từ một matching |
-| Nhiều thành phần | Không ảnh hưởng tính đúng, phải khởi tạo mọi đỉnh tự do L |
+| No edges | Matching size 0; optimal cover **empty** |
+| No L vertices | No edges; empty cover |
+| No R vertices | No edges; empty cover |
+| Single edge L0—R0 | Matching 1; cover can choose L0 or R0 |
+| Isolated L vertex | BFS source if free; never picked for cover |
+| Isolated R vertex | Absent from `Z_R`; never picked for cover |
+| Matching covers all of L | `Z_L=Z_R=∅`; cover returns all of L |
+| Matching not yet maximum | Free R may be reachable; do not claim C is optimal |
+| Multiple maximum matchings | Pair arrays differ yet size matches; cover may be same or different |
+| Multiple MVCs | Algorithm returns **one** optimal solution, does not list all |
+| Duplicate/parallel L–R edges | Does not alter cover definition; deduplicating can speed up |
+| Indices L0 and R0 | Two distinct vertices despite sharing number 0 |
+| One vertex connected to all R | Can be covered by that single L vertex |
+| `nL>nR` | Matching size `≤nR`; cover still found |
+| `nR>nL` | Matching size `≤nL`; cover still found |
+| Same-side edge present | Input **violates bipartite model** |
+| Weighted vertices | Must solve minimum-weight cover, not plain cardinality cover |
+| All MVCs required | Harder task; cannot just print one Z from one matching |
+| Multiple components | Does not affect correctness; initialize all free L vertices |
 
-### 15.1. Cạnh song song ảnh hưởng kết quả ra sao?
+### 15.1. How Do Parallel Edges Affect Results?
 
-Nếu có nhiều cạnh **cùng cặp L_u—R_v**, một vertex cover phủ chúng bằng cách chọn u hoặc v — vẫn như một cạnh đơn. Các bản sao không thể tăng matching size vì chúng dùng chung hai đầu.
+If multiple edges connect the **same pair `L_u—R_v`**, a vertex cover covers all of them by choosing u or v — identical to a single edge. Copies cannot increase matching size because they share both endpoints.
 
-Có thể **khử trùng adjacency** cho bài matching/cardinality cover để giảm thời gian, miễn giữ mô hình số đỉnh đúng. Nếu đề đòi đếm **matching phân biệt ID cạnh**, các bản sao có thể làm thay đổi số nghiệm; không khử trùng trong bài đếm đó nếu ID có ý nghĩa.
+Adjacency lists can be **deduplicated** for cardinality matching/cover to save time, provided vertex counts remain intact. If a problem asks to count **matchings distinguished by edge ID**, copies may change solution counts; do not deduplicate when edge IDs carry meaning.
 
-### 15.2. Trường hợp `nL=0` hoặc `nR=0`
+### 15.2. Cases `nL=0` or `nR=0`
 
-Matching size0; mọi cạnh vắng mặt nếu input hợp lệ; minimum cover rỗng. Với code, mảng adjacency phải có đúng nL dòng; mỗi ID v được kiểm `[0,nR)`.
+Matching size 0; all edges absent if input is valid; minimum cover empty. In code, the adjacency array must have `nL` rows; every index v is checked in `[0,nR)`.
 
-Nếu `nR=0` nhưng adjacency có một v, đó là input sai chỉ số; phải **báo lỗi**, không im lặng bỏ.
+If `nR=0` yet adjacency contains an index v, that is an out-of-bounds input; **throw an error** instead of silently ignoring it.
 
-## 16. Các lỗi triển khai thường gặp
+## 16. Common Implementation Mistakes
 
-### Lỗi 1 — Nhầm maximum với maximal matching
+### Mistake 1 — Confusing maximum with maximal matching
 
-Chọn cạnh greedily không thể thêm nữa chỉ đảm bảo *maximal*, có thể chưa maximum. Công thức phủ đỉnh cần **maximum matching**. Hãy chạy Kuhn/Hopcroft–Karp đến khi không còn đường tăng.
+Greedily picking edges until no more can be added guarantees only *maximal*, not necessarily maximum. The vertex-cover formula requires a **maximum matching**. Run Kuhn/Hopcroft–Karp until no augmenting path remains.
 
-### Lỗi 2 — Bắt đầu BFS từ R tự do
+### Mistake 2 — Starting BFS from free R
 
-Công thức `(L\Z_L) ∪ Z_R` được xây bằng BFS **từ L tự do**. Nếu bắt đầu từ R tự do, phải đổi đối xứng công thức và hướng luân phiên; không thể dùng nguyên công thức trên.
+The formula `(L\Z_L) ∪ Z_R` is built via BFS **from free L**. If starting from free R, both the formula and alternating orientation must be symmetrically flipped; the original formula cannot be reused as-is.
 
-### Lỗi 3 — Chỉ bắt đầu từ một đỉnh trái tự do
+### Mistake 3 — Starting from only one free left vertex
 
-Nhiều vùng luân phiên không nối nhau có thể bị bỏ sót. Hãy enqueue **tất cả** L chưa ghép trước khi BFS.
+Multiple disconnected alternating regions can be missed. Enqueue **all** unmatched L vertices before starting BFS.
 
-### Lỗi 4 — Đi L→R qua cả cạnh đang ghép
+### Mistake 4 — Going L→R along matched edges
 
-Hướng chuẩn của alternating search là **cạnh chưa ghép L→R, cạnh ghép R→L**. Bỏ ràng buộc dễ khiến bạn duyệt sai trạng thái và suy diễn Z sai.
+Standard alternating orientation is **unmatched L→R, matched R→L**. Dropping this rule visits wrong states and corrupts Z.
 
-### Lỗi 5 — Đi R→L qua mọi cạnh
+### Mistake 5 — Going R→L along arbitrary edges
 
-Ở R, chỉ được theo **cạnh thuộc matching** về đỉnh L đang ghép với R. Đi theo cạnh chưa ghép ngược về L làm mất cấu trúc luân phiên.
+At R, follow only the **matching edge** back to the L vertex paired with R. Traversing unmatched edges backward to L breaks the alternating structure.
 
-### Lỗi 6 — Lấy `(Z_L)∪(R\Z_R)` làm phủ
+### Mistake 6 — Taking `(Z_L)∪(R\Z_R)` as the cover
 
-Đó là phép chọn ngược với công thức Kőnig đang dùng. Đúng là **`(L\Z_L)∪Z_R`**.
+That is the inverse of Kőnig's formula used here. The right one is **`(L\Z_L)∪Z_R`**.
 
-### Lỗi 7 — Chọn tất cả đỉnh đã BFS tới
+### Mistake 7 — Picking all BFS-visited vertices
 
-Chọn `Z_L ∪ Z_R` thường thừa hoặc không phủ hết; bên L phải lấy **phần bù** reachability.
+Picking `Z_L ∪ Z_R` is usually excessive or fails to cover all edges; on L you must take the **complement** of reachability.
 
-### Lỗi 8 — Nhầm số lượng với danh sách đỉnh
+### Mistake 8 — Confusing vertex count with the vertex list
 
-Đề hỏi **tập phủ**, không chỉ hỏi size. In mỗi `matchingSize` là thiếu đầu ra. Phải in `coverLeft` và `coverRight` khi yêu cầu.
+When a problem asks for the **cover set**, printing only `matchingSize` is incomplete. Output `coverLeft` and `coverRight` when requested.
 
-### Lỗi 9 — Không xây lại pairLeft từ pairRight
+### Mistake 9 — Failing to rebuild `pairLeft` from `pairRight`
 
-Kuhn có thể chỉ duy trì `pairRight`; nếu muốn alternating BFS, cần biết cạnh ghép của từng L. Dựng `pairLeft` trước khi duyệt để nhận diện cạnh chưa ghép.
+Kuhn may maintain only `pairRight`; for alternating BFS, you need each L's matched edge. Build `pairLeft` before searching so unmatched edges can be identified.
 
-### Lỗi 10 — Pair arrays thiếu đối xứng
+### Mistake 10 — Asymmetric pair arrays
 
-Nếu `pairL[u]=v` mà `pairR[v]!=u`, BFS R→L sai và matching không còn hợp lệ. Luôn cập nhật hoặc dựng hai mảng nhất quán.
+If `pairL[u]=v` while `pairR[v]!=u`, R→L BFS breaks and the matching is invalid. Always update or build both arrays consistently.
 
-### Lỗi 11 — Dùng visited vĩnh viễn cho mọi lượt Kuhn
+### Mistake 11 — Reusing a permanent visited array across Kuhn passes
 
-Mảng `seenRight` phải được làm mới mỗi lần tìm đường tăng từ L tiếp theo, nếu không sẽ bỏ qua đường tăng hợp lệ.
+`seenRight` must be refreshed for each augmenting search from the next L, otherwise valid augmenting paths are skipped.
 
-### Lỗi 12 — Kết luận cover tối ưu dù R tự do reachable
+### Mistake 12 — Claiming the cover is optimal despite reachable free R
 
-R tự do reachable từ một L tự do qua alternating path tạo đường tăng. Hãy kiểm và **tiếp tục tăng matching**, thay vì dùng kết quả phủ.
+A free R reachable from a free L via an alternating path forms an augmenting path. Check and **keep augmenting the matching** instead of using the cover.
 
-### Lỗi 13 — Nhầm thứ tự các chỉ số
+### Mistake 13 — Confusing index namespaces
 
-L0 và R0 là hai đỉnh khác phía; nếu gộp into một `boolean visited[0]` mà không offset hoặc tách mảng, sẽ đánh dấu đè.
+L0 and R0 are vertices on opposite sides; merging them into a single `boolean visited[0]` without an offset or separate arrays causes overwriting.
 
-### Lỗi 14 — Không xử lý đỉnh cô lập
+### Mistake 14 — Mishandling isolated vertices
 
-Đỉnh cô lập vẫn tồn tại trong V. L cô lập là unmatched root; R cô lập không reachable, cả hai không nên có mặt trong minimum cover.
+Isolated vertices still exist in V. Isolated L is an unmatched root; isolated R is unreachable; neither should appear in a minimum cover.
 
-### Lỗi 15 — Tuyên bố MVC luôn duy nhất
+### Mistake 15 — Claiming MVC is always unique
 
-Có thể có nhiều phủ tối ưu cùng size. Matching khác nhau cũng có thể tạo các phủ khác nhau; chỉ cần trả một phủ tối ưu khi đề không đòi liệt kê.
+Multiple optimal covers of the same size can exist. Different matchings can also yield different covers; returning one optimal cover suffices unless enumeration is asked.
 
-### Lỗi 16 — Coi graph bất kỳ đều áp được định lý Kőnig
+### Mistake 16 — Thinking Kőnig's theorem holds for any graph
 
-Định lý bằng nhau áp cho **bipartite graph**. Tam giác là phản ví dụ: matching1, cover2.
+The equality theorem holds for **bipartite graphs**. A triangle is a counterexample: matching 1, cover 2.
 
-### Lỗi 17 — Tối ưu nhầm số đỉnh khi có trọng số
+### Mistake 17 — Minimizing vertex count when weights exist
 
-Minimum-weight vertex cover có thể chọn **nhiều đỉnh hơn** để tổng cost thấp hơn. Dùng min-cut reduction cho bài weighted, không áp bài cardinality máy móc.
+A minimum-weight vertex cover may pick **more vertices** for lower total cost. Use the min-cut reduction for weighted covers rather than applying cardinality mechanically.
 
-### Lỗi 18 — Không kiểm từng cạnh có được phủ
+### Mistake 18 — Failing to verify every edge is covered
 
-`coverSize==matchingSize` chưa đủ nếu matching hoặc cover sai. Kiểm `inCoverL[u]||inCoverR[v]` với mọi cạnh thật.
+`coverSize==matchingSize` is not enough if the matching or cover is invalid. Check `inCoverL[u]||inCoverR[v]` for every real edge.
 
-### Lỗi 19 — Lẫn vertex cover với edge cover
+### Mistake 19 — Confusing vertex cover with edge cover
 
-Vertex cover chọn **đỉnh** để chạm mọi cạnh. Edge cover chọn **cạnh** để chạm mọi đỉnh. Hai bài khác nhau và không thể thay tên mà giữ thuật toán.
+A vertex cover picks **vertices** to touch every edge. An edge cover picks **edges** to touch every vertex. They are different problems and cannot share the same algorithm by renaming.
 
-### Lỗi 20 — Dùng thuật toán đồ thị có hướng không đúng
+### Mistake 20 — Misapplying directed-graph algorithms
 
-Bài này là graph hai phía **vô hướng** (quan hệ được biểu diễn L→R chỉ để lưu adjacency). Nếu cạnh thực sự có hướng và mục tiêu phủ cung theo định nghĩa khác, phải kiểm lại bài toán.
+This lesson deals with **undirected** bipartite graphs (relations written L→R solely for adjacency storage). If edges are genuinely directed and arc-covering has another definition, re-examine the problem.
 
-### Lỗi 21 — Truy cập v ngoài `[0,nR)`
+### Mistake 21 — Accessing v outside `[0,nR)`
 
-Mỗi dòng adj[u] phải chứa chỉ số R hợp lệ, không phải ID chung của toàn graph nếu chưa ánh xạ. Kiểm validation đầu vào.
+Each row `adj[u]` must hold valid R indices, not unmapped global graph IDs. Enforce input validation.
 
-### Lỗi 22 — Không giới hạn brute force
+### Mistake 22 — Not bounding brute force
 
-Vét cạn `2^V` không khả thi cho V lớn. Chỉ dùng làm oracle trên V nhỏ; production dùng matching và alternating BFS.
+`2^V` enumeration is infeasible for large V. Use it only as a small-V oracle; production uses matching + alternating BFS.
 
-### Lỗi 23 — Không kiểm lớp BFS trong Hopcroft–Karp
+### Mistake 23 — Omitting BFS layering in Hopcroft–Karp
 
-DFS của mỗi pha phải theo độ dài đường tăng ngắn nhất để giữ cận thời gian `O(E√V)`. Nếu tùy tiện đi cạnh có thể vẫn tìm nghiệm nhưng phân tích độ phức tạp khác.
+DFS in each phase must follow shortest-augmenting-path layers to retain `O(E√V)` complexity. Arbitrary traversal may still find matchings yet alters the complexity bound.
 
-### Lỗi 24 — So sánh chính xác `pairLeft` giữa hai thuật toán
+### Mistake 24 — Comparing `pairLeft` element-by-element across two algorithms
 
-Có thể tồn tại nhiều maximum matching. Kuhn và Hopcroft–Karp cho cặp khác nhau nhưng đều tối ưu. So size, tính hợp lệ và phủ tối ưu, không ép pair arrays giống từng ô.
+Multiple maximum matchings may exist. Kuhn and Hopcroft–Karp can pick different pairs while both being optimal. Compare size, validity, and valid optimal cover, not exact array elements.
 
-### Lỗi 25 — Giả định greedy chọn R đầu tiên là đủ
+### Mistake 25 — Assuming greedy selection of the first R suffices
 
-Nếu L0 nhận R0 ngay, L1 chỉ có R0, thì L1 bị bỏ; nhưng L0 có thể chuyển sang R1 để nhường R0 cho L1. Cần đường tăng và tái ghép.
+If L0 immediately grabs R0 and L1 only has R0, L1 gets left out; yet L0 can switch to R1 to free R0 for L1. Augmenting paths and re-pairing are needed.
 
-### Lỗi 26 — Tính independent set bằng cách chọn phủ chứ không lấy bù
+### Mistake 26 — Returning the cover instead of its complement for independent set
 
-Maximum independent set tương ứng là **`V\C`**, không phải C. Kích thước tối ưu của independent set bằng `V−matchingSize`.
+A maximum independent set is **`V\C`**, not C. Its optimal size is `V−matchingSize`.
 
-## 17. Bộ kiểm thử cần có
+## 17. Essential Test Suite
 
-| Input | Matching tối đa | Một phủ nhỏ nhất hợp lệ | Lưu ý |
+| Input | Max Matching | One Valid Min Cover | Notes |
 |---|---:|---|---|
-| L=∅, R bất kỳ | 0 | ∅ | Không có cạnh |
-| L bất kỳ, R=∅ | 0 | ∅ | Không có cạnh |
-| L0—R0 | 1 | {L0} hoặc {R0} | Nhiều nghiệm |
-| `L0:{R0,R1}`, `L1:{R0}` | 2 | `{L0,L1}` hoặc `{R0,R1}` | Cần tái ghép nếu tham lam sai |
-| Tam giác 1,1,2 theo **graph hai phía không có cạnh trong cùng phía** | Theo graph | Theo graph | Không dùng tam giác ba đỉnh thường |
-| Đồ thị có tất cả L đều ghép | nL | Toàn bộ L | `Z_L=Z_R=∅` |
-| Có L và R cô lập | Không tăng | Không chọn đỉnh cô lập | Giữ đủ số đỉnh |
-| Ngôi sao một L, nhiều R | 1 | Chọn L trung tâm | Matching1 và cover1 |
-| Ví dụ 7L,6R phần 6 | 5 | L3,L4,L5,R0,R1 | Z_L={0,1,2,6}, Z_R={0,1} |
-| Hai cạnh song song L0—R0 | 1 | L0 hoặc R0 | Duplicate không tăng matching |
-| Graph disconnected | Tổng matching các component | Hợp cover các component | Không cần nối thêm cạnh |
-| Complete bipartite `K_(p,q)` | `min(p,q)` | Toàn phía nhỏ hơn | Nhiều lựa chọn nếu p=q |
+| L=∅, any R | 0 | ∅ | No edges |
+| Any L, R=∅ | 0 | ∅ | No edges |
+| L0—R0 | 1 | {L0} or {R0} | Multiple solutions |
+| `L0:{R0,R1}`, `L1:{R0}` | 2 | `{L0,L1}` or `{R0,R1}` | Needs reassignment if greedy fails |
+| Triangle-like 1,1,2 as a **bipartite graph with no same-side edges** | Per graph | Per graph | Not the 3-vertex triangle |
+| Graph with all L matched | nL | All of L | `Z_L=Z_R=∅` |
+| Isolated L and R | No increase | Exclude isolated vertices | Maintain exact vertex count |
+| Star: one L, many R | 1 | Pick center L | Matching 1 and cover 1 |
+| 7L, 6R example in section 6 | 5 | L3,L4,L5,R0,R1 | `Z_L={0,1,2,6}, Z_R={0,1}` |
+| Two parallel L0—R0 edges | 1 | L0 or R0 | Duplicates do not increase matching |
+| Disconnected graph | Sum of component matchings | Union of component covers | No need to add edges |
+| Complete bipartite `K_(p,q)` | `min(p,q)` | Entire smaller side | Multiple choices if p=q |
 
-### 17.1. Kiểm thử ngẫu nhiên có oracle
+### 17.1. Randomized Testing with an Oracle
 
-Quy trình đáng tin cho các đồ thị hai phía nhỏ:
+Reliable procedure for small bipartite graphs:
 
-1. Sinh `nL`, `nR` nhỏ, có thể bằng 0.
-2. Sinh adjacency có cạnh, cạnh trùng, thành phần rời và đỉnh cô lập.
-3. Chạy Hopcroft–Karp và lấy `matchingSize`, `coverLeft`, `coverRight`.
-4. Chạy Kuhn độc lập để so matchingSize.
-5. Dùng brute force duyệt mọi tập đỉnh để lấy `minimumCoverSize`.
-6. Yêu cầu `HKmatchingSize == KuhnMatchingSize == bruteMinimumCoverSize`.
-7. Xác nhận mọi cạnh có đầu trong cover; `coverSize==matchingSize`.
-8. Xác nhận pair arrays đối xứng, matching không chung đầu.
-9. Kiểm mọi unmatched L thuộc Z_L, mọi reached R đều matched.
-10. Nếu đếm nhiều nghiệm, không buộc cover HK trùng cover đầu tiên từ brute.
+1. Generate small `nL`, `nR`, including 0.
+2. Generate adjacency with edges, duplicate edges, disconnected components, and isolated vertices.
+3. Run Hopcroft–Karp to obtain `matchingSize`, `coverLeft`, `coverRight`.
+4. Run Kuhn independently to compare `matchingSize`.
+5. Run brute force over all vertex subsets to get `minimumCoverSize`.
+6. Assert `HKmatchingSize == KuhnMatchingSize == bruteMinimumCoverSize`.
+7. Verify every edge has an endpoint in the cover and `coverSize==matchingSize`.
+8. Verify pair arrays are symmetric and vertex-disjoint.
+9. Verify all unmatched L are in `Z_L`, and all reached R are matched.
+10. When multiple optima exist, do not require the HK cover to match the first brute-force cover.
 
-**Đừng chỉ test perfect matching.** Khi mọi L đã ghép, BFS reconstruction có thể không mở rộng gì, che giấu lỗi xử lý các chuỗi alternating từ L chưa ghép.
+**Do not test only perfect matchings.** When every L is matched, cover-reconstruction BFS expands nothing, hiding bugs in alternating-chain handling from unmatched L vertices.
 
-## 18. Bài tập thực hành và đáp án
+## 18. Practice Exercises and Answers
 
-### Bài 1 — Định nghĩa
+### Exercise 1 — Definition
 
-Vertex cover của đồ thị là gì?
+What is a vertex cover of a graph?
 
-**Đáp án:** tập đỉnh C sao cho với mọi cạnh (u,v), ít nhất một trong hai đầu u,v thuộc C.
+**Answer:** a set of vertices C such that for every edge `(u,v)`, at least one of u, v belongs to C.
 
-### Bài 2 — Ghép cặp
+### Exercise 2 — Matching
 
-Matching gồm ba cạnh không chung đầu. Có thể có phủ đỉnh size2 không?
+A matching has three vertex-disjoint edges. Can a vertex cover of size 2 exist?
 
-**Đáp án:** không, vì ba cạnh matching rời nhau về đỉnh, mỗi cạnh đòi ít nhất một đỉnh cover riêng; cover phải có size≥3.
+**Answer:** no, because the three matching edges are vertex-disjoint, each requiring at least one dedicated cover vertex; any cover must have `size≥3`.
 
-### Bài 3 — Kőnig
+### Exercise 3 — Kőnig
 
-Đồ thị hai phía có maximum matching size7. Minimum vertex cover có size bao nhiêu?
+A bipartite graph has maximum matching size 7. What is its minimum vertex cover size?
 
-**Đáp án:** 7.
+**Answer:** 7.
 
-### Bài 4 — Đồ thị tổng quát
+### Exercise 4 — General Graph
 
-Tam giác ba đỉnh có maximum matching size1. Minimum vertex cover có size1 không?
+A 3-vertex triangle has maximum matching size 1. Does its minimum vertex cover have size 1?
 
-**Đáp án:** không; cần hai đỉnh. Kőnig không áp cho tam giác vì không bipartite.
+**Answer:** no; two vertices are needed. Kőnig does not apply to a triangle because it is non-bipartite.
 
-### Bài 5 — Công thức
+### Exercise 5 — Formula
 
-Đã biết `Z_L={L0,L2}` trên L={L0,L1,L2,L3}, `Z_R={R1}` trên R={R0,R1,R2}. Một cover theo Kőnig là gì?
+Given `Z_L={L0,L2}` on `L={L0,L1,L2,L3}`, and `Z_R={R1}` on `R={R0,R1,R2}`. What is a Kőnig cover?
 
-**Đáp án:** `coverLeft={L1,L3}` và `coverRight={R1}`, size3, **nếu** Z lấy từ alternating BFS của một maximum matching.
+**Answer:** `coverLeft={L1,L3}` and `coverRight={R1}`, size 3, **provided** Z comes from alternating BFS of a maximum matching.
 
-### Bài 6 — Hướng cạnh luân phiên
+### Exercise 6 — Alternating Edge Direction
 
-Khi đi từ L tới R, đi cạnh thuộc matching hay không thuộc matching?
+When stepping from L to R, do we take a matching edge or a non-matching edge?
 
-**Đáp án:** **không thuộc matching**. Khi đi từ R sang L, đi **cạnh thuộc matching**.
+**Answer:** **non-matching edge**. When stepping from R to L, take a **matching edge**.
 
-### Bài 7 — Nguồn BFS
+### Exercise 7 — BFS Sources
 
-Có ba đỉnh trái tự do. Dùng mấy đỉnh làm nguồn?
+There are three free left vertices. How many are used as sources?
 
-**Đáp án:** **cả ba**, đưa đồng thời vào queue.
+**Answer:** **all three**, enqueued simultaneously.
 
-### Bài 8 — R tự do reachable
+### Exercise 8 — Reachable Free R
 
-Khi BFS luân phiên chạm một R chưa ghép, suy ra gì?
+When alternating BFS reaches an unmatched R, what do we deduce?
 
-**Đáp án:** tồn tại đường tăng từ một L tự do tới R tự do; matching chưa maximum.
+**Answer:** an augmenting path exists from a free L to a free R; the matching is not yet maximum.
 
-### Bài 9 — Ví dụ chính
+### Exercise 9 — Main Example
 
-Graph phần 6 có matching size và cover size bao nhiêu?
+What are the matching size and cover size of the graph in section 6?
 
-**Đáp án:** cả hai đều bằng **5**.
+**Answer:** both equal **5**.
 
-### Bài 10 — Tập Z
+### Exercise 10 — Sets Z
 
-Với ví dụ phần 6, tập Z_L và Z_R là gì?
+For the example in section 6, what are `Z_L` and `Z_R`?
 
-**Đáp án:** `Z_L={0,1,2,6}`, `Z_R={0,1}`.
+**Answer:** `Z_L={0,1,2,6}`, `Z_R={0,1}`.
 
-### Bài 11 — Kết quả cover
+### Exercise 11 — Cover Result
 
-Với Z phần 6, coverLeft và coverRight?
+From Z in section 6, what are `coverLeft` and `coverRight`?
 
-**Đáp án:** `coverLeft={3,4,5}`, `coverRight={0,1}`.
+**Answer:** `coverLeft={3,4,5}`, `coverRight={0,1}`.
 
-### Bài 12 — Đỉnh cô lập
+### Exercise 12 — Isolated Vertex
 
-L cô lập mà chưa ghép có thuộc Z_L không? Có nằm trong cover tối ưu không?
+Does an isolated unmatched L belong to `Z_L`? Is it in the optimal cover?
 
-**Đáp án:** có thuộc Z_L vì là nguồn; **không** nằm trong coverLeft do phải lấy L\Z_L.
+**Answer:** yes, it belongs to `Z_L` as a root; it is **not** in `coverLeft` because we take `L\Z_L`.
 
-### Bài 13 — Perfect matching phía trái
+### Exercise 13 — Left-Perfect Matching
 
-Nếu matching ghép đủ mọi L, công thức trả cover nào?
+If the matching matches every L, what cover does the formula return?
 
-**Đáp án:** `Z_L=Z_R=∅`, nên cover trả **toàn bộ L**, size nL.
+**Answer:** `Z_L=Z_R=∅`, so the cover returns **all of L**, size `nL`.
 
-### Bài 14 — Matching không duy nhất
+### Exercise 14 — Non-Unique Matching
 
-Hai thuật toán trả matching khác cặp nhưng size bằng nhau. Có cần kết luận một thuật toán sai không?
+Two algorithms return matchings with different pairs yet equal size. Must one be wrong?
 
-**Đáp án:** không. Cần kiểm tính hợp lệ và giá trị maximum; matching tối đa có thể không duy nhất.
+**Answer:** no. Check validity and maximum value; maximum matchings need not be unique.
 
-### Bài 15 — Cover không duy nhất
+### Exercise 15 — Non-Unique Cover
 
-Ví dụ phần 6 có bao nhiêu minimum covers xét theo tập đỉnh?
+How many minimum vertex covers (as vertex sets) does the section 6 example have?
 
-**Đáp án:** **4**.
+**Answer:** **4**.
 
-### Bài 16 — Đồ thị không cạnh
+### Exercise 16 — Edgelss Graph
 
-`nL=3`, `nR=4`, E=∅. Minimum cover?
+`nL=3`, `nR=4`, `E=∅`. Minimum cover?
 
-**Đáp án:** tập rỗng, size0; mọi L chưa ghép đều thuộc Z_L.
+**Answer:** empty set, size 0; all unmatched L belong to `Z_L`.
 
-### Bài 17 — Star
+### Exercise 17 — Star
 
-Một L0 nối với 100 đỉnh R. Maximum matching size và min vertex cover size?
+One L0 connects to 100 R vertices. Maximum matching size and min vertex cover size?
 
-**Đáp án:** đều bằng 1; chọn L0 làm cover.
+**Answer:** both equal 1; pick L0 as the cover.
 
-### Bài 18 — Independent set
+### Exercise 18 — Independent Set
 
-Đồ thị hai phía có 20 đỉnh tổng, maximum matching size6. Maximum independent set size?
+A bipartite graph has 20 total vertices and maximum matching size 6. Maximum independent set size?
 
-**Đáp án:** `20−6=14`.
+**Answer:** `20−6=14`.
 
-### Bài 19 — Weighted cover
+### Exercise 19 — Weighted Cover
 
-Star có L0 cost10 và ba R cost1 mỗi đỉnh. Minimum-cardinality cover và minimum-weight cover có khác nhau không?
+A star has L0 of cost 10 and three R vertices of cost 1 each. Do minimum-cardinality cover and minimum-weight cover differ?
 
-**Đáp án:** có: cardinality chọn `{L0}` size1 cost10; weighted chọn cả ba R size3 cost3.
+**Answer:** yes: cardinality picks `{L0}` size 1 cost 10; weighted picks all three R size 3 cost 3.
 
-### Bài 20 — Kuhn complexity
+### Exercise 20 — Kuhn Complexity
 
-Một lần DFS tăng có thể quét nhiều cạnh, lặp nL lần. Chặn thời gian phổ biến?
+One augmenting DFS can scan many edges, repeated `nL` times. Standard time bound?
 
-**Đáp án:** `O(nL·E)` worst-case với cấu trúc DFS thích hợp.
+**Answer:** `O(nL·E)` worst case with appropriate DFS structure.
 
-### Bài 21 — Hopcroft–Karp complexity
+### Exercise 21 — Hopcroft–Karp Complexity
 
-Đồ thị hai phía V đỉnh, E cạnh. Matching Hopcroft–Karp và cover reconstruction có độ phức tạp?
+Bipartite graph with V vertices, E edges. Complexities of Hopcroft–Karp matching and cover reconstruction?
 
-**Đáp án:** matching `O(E√V)`, reconstruction `O(V+E)`.
+**Answer:** matching `O(E√V)`, reconstruction `O(V+E)`.
 
-### Bài 22 — Hai màu
+### Exercise 22 — Two-Coloring
 
-BFS tô hai màu phát hiện cạnh có hai đầu cùng màu, suy ra gì?
+Two-coloring BFS detects an edge with same-colored endpoints; what does this imply?
 
-**Đáp án:** đồ thị không bipartite (với tô màu đúng theo duyệt); không áp công thức König.
+**Answer:** the graph is not bipartite (under proper traversal coloring); do not apply Kőnig's formula.
 
-### Bài 23 — Cặp ghép nhất quán
+### Exercise 23 — Consistent Pairings
 
-Nếu pairL[2]=4 nhưng pairR[4]=1, matching hợp lệ không?
+If `pairL[2]=4` yet `pairR[4]=1`, is the matching valid?
 
-**Đáp án:** không; hai mảng bất nhất, không được dùng để reconstruct.
+**Answer:** no; the two arrays are inconsistent and must not be used for reconstruction.
 
-### Bài 24 — Kiểm cover
+### Exercise 24 — Checking the Cover
 
-CoverSize bằng matchingSize, nhưng còn một cạnh có cả hai đầu nằm ngoài C. Có phải min vertex cover không?
+`CoverSize` equals `matchingSize`, yet one edge has both endpoints outside C. Is it a minimum vertex cover?
 
-**Đáp án:** không. Nó **không phải cover** vì cạnh ấy chưa được phủ, dù số lượng tình cờ bằng matching.
+**Answer:** no. It is **not a cover** because that edge is uncovered, even though the count happens to equal the matching size.
 
-### Bài 25 — Hai cạnh song song
+### Exercise 25 — Two Parallel Edges
 
-Hai bản sao cạnh L0—R0 có làm tăng matching size tối đa lên 2 không?
+Do two copies of edge L0—R0 raise the maximum matching size to 2?
 
-**Đáp án:** không; cả hai dùng chung đầu, chỉ chọn tối đa một trong matching.
+**Answer:** no; both share the same endpoints, so at most one can enter the matching.
 
-### Bài 26 — Chứng chỉ tối ưu
+### Exercise 26 — Optimality Certificate
 
-Một matching hợp lệ có 9 cạnh và một vertex cover hợp lệ có 9 đỉnh trên cùng đồ thị. Có cần brute force để biết tối ưu không?
+A valid matching has 9 edges and a valid vertex cover has 9 vertices on the same graph. Is brute force needed to verify optimality?
 
-**Đáp án:** không. Mọi cover có ít nhất 9 đỉnh do matching; đã có cover 9 nên nó tối ưu. Tương tự matching9 là tối đa.
+**Answer:** no. Every cover needs at least 9 vertices due to the matching; having a cover of 9 proves it is optimal. Likewise the size-9 matching is maximum.
 
-## 19. Checklist trước khi nộp lời giải
+## 19. Pre-Submission Checklist
 
-1. Đồ thị có thực sự **hai phía** hay đã được tô hai màu hợp lệ?
-2. Có tách rõ ID của L và R không?
-3. Đồ thị có **cạnh trong cùng phía** hoặc self-loop không? Nếu có, không đúng input bipartite.
-4. Có xét **đỉnh cô lập** và hai phía có số lượng khác nhau?
-5. Matching tính ra là **maximum**, không chỉ maximal?
-6. `pairLeft`, `pairRight` có nhất quán và không chung đầu?
-7. Có kiểm mọi cạnh matching thực sự tồn tại trong input?
-8. Có khởi tạo BFS alternating từ **tất cả L chưa ghép**?
-9. Có đi L→R chỉ qua **cạnh chưa ghép**?
-10. Có đi R→L chỉ qua **cạnh ghép**?
-11. Có đánh dấu visited trước khi enqueue để tránh vòng lặp?
-12. Có đảm bảo không còn R tự do reachable?
-13. Có tạo đúng `coverLeft=L\Z_L`?
-14. Có tạo đúng `coverRight=Z_R`?
-15. Có phân biệt `L0` với `R0` trong output?
-16. Có kiểm **mọi cạnh** có ít nhất một đầu thuộc cover?
-17. Có kiểm `coverSize==matchingSize`?
-18. Có nhớ rằng output chỉ cần **một** cover tối ưu, không phải mọi cover?
-19. Nếu matching phủ hết L, có xử lý Z rỗng đúng?
-20. Nếu graph không có cạnh, cover có phải rỗng?
-21. Có dùng boolean arrays để kiểm coverage trong O(E), tránh List.contains chậm?
-22. Với đồ thị lớn, đã chọn Hopcroft–Karp thay Kuhn khi cần hiệu năng?
-23. Với đồ thị nhỏ, đã đối chiếu brute force tối thiểu độc lập?
-24. Nếu đỉnh có trọng số, đã chuyển sang **minimum-weight cover**, không coi cardinality cover là đủ?
-25. Nếu graph không bipartite, đã dừng áp định lý Kőnig?
-26. Nếu đề cần independent set, đã lấy **V\C**, không lấy C?
-27. Nếu đếm nghiệm theo ID cạnh, đã xử lý duplicate theo đúng định nghĩa?
-28. Có nêu rõ chi phí matching và chi phí khôi phục là hai giai đoạn khác nhau?
+1. Is the graph truly **bipartite** or validly two-colored?
+2. Are IDs of L and R cleanly separated?
+3. Does the graph have **same-side edges** or self-loops? If so, it violates bipartite input.
+4. Are **isolated vertices** and unequal partition sizes considered?
+5. Is the computed matching **maximum**, not merely maximal?
+6. Are `pairLeft` and `pairRight` consistent and vertex-disjoint?
+7. Did you verify every matched edge actually exists in input?
+8. Did alternating BFS start from **all unmatched L**?
+9. Did L→R move only along **unmatched edges**?
+10. Did R→L move only along **matched edges**?
+11. Did you mark visited before enqueueing to prevent loops?
+12. Did you verify no free R is reachable?
+13. Did you compute `coverLeft=L\Z_L` correctly?
+14. Did you compute `coverRight=Z_R` correctly?
+15. Did you distinguish `L0` from `R0` in the output?
+16. Did you verify **every edge** has at least one endpoint in the cover?
+17. Did you verify `coverSize==matchingSize`?
+18. Did you remember output needs only **one** optimal cover, not all covers?
+19. When the matching covers all L, is empty Z handled properly?
+20. When the graph has no edges, is the cover empty?
+21. Did you use boolean arrays to verify coverage in O(E), avoiding slow `List.contains`?
+22. For large graphs, did you choose Hopcroft–Karp over Kuhn where performance matters?
+23. For small graphs, did you cross-check against an independent minimum brute-force oracle?
+24. If vertices have weights, did you switch to **minimum-weight cover** instead of treating cardinality cover as sufficient?
+25. If the graph is non-bipartite, did you stop applying Kőnig's theorem?
+26. If the problem asks for an independent set, did you take **`V\C`**, not C?
+27. If counting solutions by edge ID, did you handle duplicates per definition?
+28. Did you distinguish matching cost and reconstruction cost as two separate phases?
 
-**Ghi nhớ:** Với đồ thị **hai phía** và một **maximum matching M**, bắt đầu từ **tất cả đỉnh L chưa ghép**. Duyệt **cạnh chưa ghép từ L sang R**, rồi **cạnh đang ghép từ R về L** để tìm `Z_L` và `Z_R`. Khi không còn đường tăng, kết quả:
+**Key takeaway:** Given a **bipartite** graph and a **maximum matching M**, start from **all unmatched L vertices**. Traverse **unmatched edges from L to R**, then **matched edges from R back to L** to compute `Z_L` and `Z_R`. When no augmenting path remains, the result:
 
 `MinimumVertexCover = (L \ Z_L) ∪ Z_R`.
 
-Tập ấy phủ mọi cạnh và có **đúng |M| đỉnh** theo định lý Kőnig; do đó nó là **phủ đỉnh nhỏ nhất**. Đừng đảo chiều công thức, đừng bắt đầu từ một L tự do duy nhất, đừng dùng matching mới maximal, và đừng áp kết quả này lên đồ thị không hai phía hoặc bài toán phủ đỉnh **có trọng số** mà không điều chỉnh.
+That set covers every edge and has **exactly `|M|` vertices** by Kőnig's theorem; hence it is a **minimum vertex cover**. Do not invert the formula, do not start from only a single free L, do not use a merely maximal matching, and do not apply this result to non-bipartite graphs or **weighted** vertex cover problems without adaptation.

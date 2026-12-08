@@ -1,159 +1,159 @@
-# Lịch deprecation và thông báo client
+# Deprecation Schedule and Client Notifications
 
-Trong chương **Version và deprecation** của module `SECURITY_API_SECURITY`, việc ngừng hỗ trợ một phiên bản API cần được quản lý như một thay đổi có ảnh hưởng đến bảo mật và luồng nghiệp vụ. Một endpoint cũ có thể tiếp tục tồn tại vì client chưa nâng cấp, nhưng kéo dài hỗ trợ vô thời hạn làm tăng chi phí vận hành, giữ lại cơ chế xác thực yếu hoặc parser lỗi thời và khiến đội ngũ khó loại bỏ hành vi không an toàn.
+In the **Versioning and Deprecation** chapter of the `SECURITY_API_SECURITY` module, discontinuing support for an API version must be managed as a change affecting both security and business workflows. An old endpoint may remain live because clients have not upgraded yet, but extending support indefinitely increases operational costs, preserves weak authentication mechanisms or outdated parsers, and makes it harder for teams to remove unsafe behavior.
 
-**Deprecation** là thông báo rằng một API, phiên bản, endpoint, field hoặc hành vi sẽ không còn được khuyến nghị và có thể bị loại bỏ trong tương lai. **Sunset** là thời điểm một API hoặc tài nguyên dự kiến ngừng hoạt động. Hai khái niệm này cần được phân biệt: deprecation bắt đầu giai đoạn chuyển đổi; sunset đánh dấu hạn cuối để client hoàn tất chuyển đổi.
+**Deprecation** is the announcement that an API, version, endpoint, field, or behavior is no longer recommended and may be removed in the future. **Sunset** is the point in time when an API or resource is scheduled to stop operating. These two concepts must be distinguished: deprecation starts the transition period; sunset marks the deadline for clients to complete migration.
 
-Một lịch deprecation tốt phải trả lời được: thành phần nào bị ảnh hưởng, client nào đang sử dụng, cần chuyển sang lựa chọn nào, thời gian còn lại là bao lâu, ai chịu trách nhiệm hỗ trợ và hệ thống sẽ phản ứng thế nào sau ngày sunset. Mục tiêu là cho client đủ thông tin để nâng cấp có kế hoạch, đồng thời giúp tổ chức loại bỏ phiên bản cũ đúng hạn và giảm bề mặt tấn công.
+A good deprecation schedule must answer: which components are affected, which clients are using them, what alternative to migrate to, how much time remains, who is responsible for support, and how the system will respond after the sunset date. The goal is to give clients enough information to upgrade on schedule while enabling the organization to retire old versions on time and reduce the attack surface.
 
-## Vì sao deprecation là một phần của API security?
+## Why Is Deprecation Part of API Security?
 
-API cũ có thể chứa các rủi ro mà phiên bản mới đã khắc phục:
+Old APIs may contain risks that newer versions have fixed:
 
-- Cơ chế xác thực cũ chấp nhận token yếu, thuật toán lỗi thời hoặc cách truyền credential không an toàn.
-- Endpoint cũ thiếu object-level authorization, kiểm tra tenant hoặc validation nhất quán.
-- Schema cũ cho phép field nhạy cảm bị ghi đè, trả quá nhiều dữ liệu hoặc dùng kiểu dữ liệu không còn phù hợp.
-- Parser, thư viện TLS, thuật toán ký hoặc dependency đã hết hỗ trợ bảo mật.
-- Giới hạn body, pagination, timeout hoặc rate limit không đủ để chống lạm dụng tài nguyên.
-- Cấu trúc URL hoặc hành vi tương thích ngược khiến hệ thống phải giữ một nhánh code không còn được kiểm thử đầy đủ.
+- Old authentication mechanisms accept weak tokens, outdated algorithms, or insecure credential transmission methods.
+- Old endpoints lack object-level authorization, tenant checks, or consistent validation.
+- Old schemas allow sensitive fields to be overwritten, return excessive data, or use inappropriate data types.
+- Parsers, TLS libraries, signing algorithms, or dependencies are past security end-of-life.
+- Body, pagination, timeout, or rate limits are insufficient to prevent resource abuse.
+- URL structures or backward-compatible behaviors force the system to maintain a code branch that is no longer thoroughly tested.
 
-Ví dụ, `POST /v1/transfers` có thể cho phép client truyền `ownerId` trong body và server tin giá trị đó. Phiên bản `v2` lấy chủ sở hữu từ principal đã xác thực và kiểm tra quyền trên tài khoản nguồn. Nếu tiếp tục duy trì `v1` vô thời hạn, lỗ hổng phân quyền vẫn tồn tại dù `v2` đã an toàn hơn.
+For example, `POST /v1/transfers` might allow clients to pass `ownerId` in the body and have the server trust that value. Version `v2` derives the owner from the authenticated principal and checks permissions on the source account. If `v1` continues to be maintained indefinitely, the authorization flaw persists even though `v2` is more secure.
 
-Không nên xem deprecation chỉ là việc đổi URL. Một thay đổi có thể ảnh hưởng đến semantics, quyền truy cập, dữ liệu trả về, retry, idempotency, trạng thái lỗi, giới hạn tài nguyên hoặc yêu cầu lưu trữ. Những khác biệt đó phải được ghi rõ trong hướng dẫn chuyển đổi và thông báo cho client.
+Deprecation must not be viewed merely as changing URLs. A change can affect semantics, access permissions, returned data, retries, idempotency, error states, resource limits, or storage requirements. Those differences must be clearly documented in the migration guide and communicated to clients.
 
-## Phân biệt các mốc vòng đời
+## Distinguishing Lifecycle Milestones
 
-Một chính sách vòng đời API nên định nghĩa rõ các trạng thái và điều kiện chuyển tiếp:
+An API lifecycle policy should clearly define states and transition conditions:
 
-| Trạng thái | Ý nghĩa | Hành động với client |
+| State | Meaning | Client Action |
 |---|---|---|
-| Active | Phiên bản đang được hỗ trợ bình thường | Có thể tích hợp mới theo tài liệu hiện hành |
-| Deprecated | Đã công bố kế hoạch ngừng hỗ trợ | Không khuyến khích tích hợp mới; client hiện tại bắt đầu migration |
-| Sunset announced | Đã xác định ngày ngừng hoạt động | Hoàn tất nâng cấp trước hạn; theo dõi thông báo và usage |
-| Read-only / restricted (nếu có) | Giai đoạn hạn chế được công bố trước | Chỉ cho phép thao tác được nêu rõ, ví dụ đọc dữ liệu để đối soát |
-| Retired | Đã ngừng cung cấp | Request tới API cũ bị từ chối theo chính sách đã công bố |
+| Active | Version is under normal support | New integrations may use it per current documentation |
+| Deprecated | End-of-support plan has been announced | New integrations discouraged; existing clients begin migration |
+| Sunset announced | Stop-service date has been set | Complete upgrade before deadline; monitor notices and usage |
+| Read-only / restricted (if applicable) | Pre-announced restricted phase | Only explicitly stated operations allowed, e.g., reading data for reconciliation |
+| Retired | No longer provided | Requests to the old API are rejected per published policy |
 
-`Deprecated` và `Sunset announced` có thể được gộp trong một quy trình nếu ngày sunset đã biết ngay khi công bố. Điều quan trọng là trạng thái phải nhất quán giữa tài liệu, portal, response header, dashboard và thông tin hỗ trợ.
+`Deprecated` and `Sunset announced` can be combined into one process if the sunset date is already known at announcement time. What matters is that status remains consistent across documentation, portals, response headers, dashboards, and support communications.
 
-Các mốc không nhất thiết giống nhau cho mọi loại API. API public có nhiều client không kiểm soát được thường cần cửa sổ dài hơn API nội bộ có owner rõ ràng. Endpoint xử lý dữ liệu nhạy cảm hoặc có lỗ hổng đang bị khai thác có thể cần lịch rút ngắn và biện pháp giảm thiểu ngay lập tức. Thời gian chuyển đổi phải dựa trên rủi ro, mức độ ảnh hưởng, hợp đồng dịch vụ và khả năng liên hệ client.
+Milestones do not need to be identical for all API types. Public APIs with many uncontrolled clients often require longer windows than internal APIs with clear owners. Endpoints handling sensitive data or actively exploited vulnerabilities may require a shortened schedule and immediate mitigations. Transition durations must be based on risk, impact level, service contracts, and the ability to contact clients.
 
-## Xây dựng chính sách deprecation
+## Building a Deprecation Policy
 
-### 1. Xác định chính xác phạm vi bị ngừng hỗ trợ
+### 1. Define the Exact Scope Being Discontinued
 
-Thông báo phải xác định được một hoặc nhiều đối tượng sau:
+Notices must identify one or more of the following targets:
 
-- Phiên bản API: ví dụ `/v1` hoặc một version được chọn qua media type.
-- Endpoint và HTTP method cụ thể: ví dụ `POST /v1/transfers`.
-- Field hoặc parameter: ví dụ `legacyAccountNumber` trong request.
-- Giá trị enum hoặc trạng thái: ví dụ trạng thái `PENDING_REVIEW` cũ được thay bằng một state machine mới.
-- Cơ chế xác thực hoặc chữ ký: ví dụ một loại API key hoặc thuật toán ký sắp bị loại bỏ.
-- Hành vi: ví dụ server không còn tự động retry một thao tác ghi.
-- SDK, webhook schema hoặc phiên bản callback.
+- API version: e.g., `/v1` or a version selected via media type.
+- Specific endpoint and HTTP method: e.g., `POST /v1/transfers`.
+- Field or parameter: e.g., `legacyAccountNumber` in the request.
+- Enum value or state: e.g., legacy `PENDING_REVIEW` status replaced by a new state machine.
+- Authentication or signature mechanism: e.g., an API key type or signing algorithm about to be retired.
+- Behavior: e.g., the server no longer automatically retries a write operation.
+- SDK, webhook schema, or callback version.
 
-Không nên ghi chung chung “API v1 sắp bị xóa” nếu chỉ một số endpoint bị ảnh hưởng. Phạm vi mơ hồ khiến client không biết phải thay đổi gì và dễ dẫn đến việc nâng cấp thiếu sót.
+Do not state vaguely “API v1 will be removed soon” if only certain endpoints are affected. An ambiguous scope leaves clients unsure what to change and easily leads to incomplete upgrades.
 
-### 2. Chọn phiên bản thay thế và mô tả khác biệt
+### 2. Choose the Replacement Version and Describe Differences
 
-Mỗi thông báo cần có đích chuyển đổi cụ thể: version mới, endpoint thay thế, SDK tương ứng hoặc quy trình thay thế. Nếu chưa có phương án thay thế, phải nói rõ client cần làm gì và đội phụ trách nào có thể hỗ trợ.
+Every notice needs a concrete migration target: new version, replacement endpoint, corresponding SDK, or alternative workflow. If no replacement exists yet, clearly state what clients must do and which team can provide support.
 
-Migration guide nên liệt kê khác biệt theo nhóm:
+The migration guide should list differences by category:
 
-| Nhóm thay đổi | Nội dung cần mô tả |
+| Change Category | Details to Describe |
 |---|---|
-| URL và method | Route mới, method mới hoặc cách chọn API version |
-| Authentication | Scope, audience, token claim, key rotation hoặc chữ ký mới |
-| Authorization | Quyền mới, điều kiện tenant/owner và quyền trên từng đối tượng |
-| Request schema | Field bị xóa/đổi tên, field bắt buộc, kiểu và giới hạn mới |
-| Response schema | Field mới/mất đi, enum, pagination và error format |
-| Business semantics | Thay đổi trạng thái, thứ tự xử lý, tính toán hoặc side effect |
-| Reliability | Timeout, retry, idempotency, rate limit và consistency |
-| Data handling | Thời hạn lưu, masking, encryption hoặc dữ liệu không còn trả về |
+| URL and method | New routes, new methods, or how to select the API version |
+| Authentication | Scopes, audience, token claims, key rotation, or new signatures |
+| Authorization | New permissions, tenant/owner conditions, and per-object permissions |
+| Request schema | Removed/renamed fields, required fields, types, and new limits |
+| Response schema | Added/removed fields, enums, pagination, and error formats |
+| Business semantics | Changes to states, processing order, calculations, or side effects |
+| Reliability | Timeouts, retries, idempotency, rate limits, and consistency |
+| Data handling | Retention periods, masking, encryption, or data no longer returned |
 
-Với thay đổi bảo mật, giải thích hành vi mới và lý do ở mức client cần biết. Không công bố chi tiết khai thác, secret, cấu hình nội bộ hoặc thông tin có thể giúp tấn công phiên bản cũ.
+For security changes, explain the new behavior and rationale at the level clients need to know. Do not disclose exploit details, secrets, internal configurations, or information that could help attack the old version.
 
-### 3. Đặt thời gian chuyển đổi có căn cứ
+### 3. Set Evidence-Based Transition Timelines
 
-Lịch deprecation phải có ngày công bố, ngày bắt đầu deprecation, ngày sunset, các mốc nhắc nhở và ngày ngừng hỗ trợ thực tế. Một lịch mẫu cho API public có thể như sau:
+A deprecation schedule must include the announcement date, deprecation start date, sunset date, reminder milestones, and actual end-of-support date. A sample schedule for a public API might look like this:
 
-| Mốc tham khảo | Hoạt động |
+| Reference Milestone | Activity |
 |---|---|
-| T-180 ngày | Công bố deprecation, migration guide và version thay thế; mở kênh hỗ trợ |
-| T-120 ngày | Gửi thông báo trực tiếp cho client có usage; cung cấp SDK và ví dụ chuyển đổi |
-| T-90 ngày | Nhắc client chưa migration; chia sẻ dashboard hoặc báo cáo endpoint đang dùng |
-| T-30 ngày | Thông báo hạn cuối; xác nhận kế hoạch với client có lưu lượng hoặc nghiệp vụ quan trọng |
-| T-7 ngày | Nhắc lần cuối và kiểm tra readiness, exception đã được phê duyệt |
-| T0 | Ngừng phục vụ theo kế hoạch; trả response lỗi nhất quán và ghi nhận metric |
+| T-180 days | Announce deprecation, migration guide, and replacement version; open support channels |
+| T-120 days | Send direct notices to clients with active usage; provide SDKs and migration examples |
+| T-90 days | Remind unmigrated clients; share dashboards or reports of endpoints in use |
+| T-30 days | Final deadline notice; confirm plans with high-traffic or business-critical clients |
+| T-7 days | Final reminder and check readiness and approved exceptions |
+| T0 | Stop serving as planned; return consistent error responses and record metrics |
 
-Đây là lịch tham khảo, không phải thời hạn bắt buộc cho mọi API. Với API nội bộ, có thể dùng cửa sổ ngắn hơn nếu từng consumer có owner và lịch release rõ ràng. Với client bên ngoài có chu kỳ chứng nhận, procurement hoặc triển khai dài, cần tính các phụ thuộc đó vào thời gian thông báo.
+This is a reference schedule, not a mandatory timeline for every API. For internal APIs, shorter windows can be used if each consumer has an owner and clear release schedule. For external clients with long certification, procurement, or deployment cycles, factor those dependencies into the notice period.
 
-Tránh thay đổi ngày sunset nhiều lần mà không có lý do. Nếu buộc phải gia hạn, công bố ngày mới, nguyên nhân, client bị ảnh hưởng và tác động đến kế hoạch hỗ trợ. Nếu phải rút ngắn do sự cố bảo mật, cần nêu rõ hành động khẩn cấp và biện pháp tạm thời client phải thực hiện.
+Avoid changing the sunset date repeatedly without reason. If an extension is unavoidable, announce the new date, cause, affected clients, and impact on support plans. If it must be shortened due to a security incident, clearly state urgent actions and temporary mitigations clients must take.
 
-### 4. Quy định exception
+### 4. Define Exception Rules
 
-Một số client có thể không kịp chuyển đổi vì phụ thuộc bên thứ ba hoặc yêu cầu vận hành. Exception chỉ nên được chấp nhận khi có:
+Some clients may miss the migration deadline due to third-party dependencies or operational constraints. Exceptions should only be approved when the following exist:
 
-- Tên client, application/client ID và owner chịu trách nhiệm.
-- Endpoint, version và luồng dữ liệu nằm trong phạm vi ngoại lệ.
-- Lý do, rủi ro còn lại và biện pháp giảm thiểu.
-- Ngày hết hạn, mốc migration và người phê duyệt.
-- Cách thu hồi quyền hoặc chặn truy cập nếu exception hết hạn.
+- Client name, application/client ID, and accountable owner.
+- Endpoints, versions, and data flows covered by the exception.
+- Justification, residual risk, and compensating controls.
+- Expiration date, migration milestones, and approver.
+- Method to revoke access or block traffic when the exception expires.
 
-Không tạo ngoại lệ vô thời hạn chỉ vì client có lưu lượng lớn. Client quan trọng cần kế hoạch chuyển đổi rõ hơn, không phải quyền sử dụng phiên bản lỗi thời vĩnh viễn. Nếu phiên bản cũ có lỗ hổng nghiêm trọng đang bị khai thác, exception không được phép làm mất biện pháp khắc phục bắt buộc.
+Do not create indefinite exceptions solely because a client has high traffic. Critical clients need a clearer migration plan, not permanent permission to use an outdated version. If the old version has a severe, actively exploited vulnerability, exceptions must not override mandatory remediation.
 
-## Thông báo cho client
+## Notifying Clients
 
-### 1. Duy trì danh sách client có thể liên hệ
+### 1. Maintain a Contactable Client List
 
-Để thông báo đến đúng người, hệ thống cần biết ai đang gọi API và ai chịu trách nhiệm cho tích hợp đó. Tùy mô hình, có thể dùng:
+To notify the right people, the system must know who is calling the API and who owns that integration. Depending on the model, you can use:
 
-- OAuth `client_id`, API key ID hoặc credential ID (chỉ lưu định danh, không lưu secret để làm báo cáo).
-- Tên ứng dụng, tổ chức/tenant, môi trường và owner kỹ thuật.
-- Email hoặc contact đã đăng ký cho thông báo vận hành.
-- Endpoint/version được sử dụng và thời điểm request gần nhất.
-- Mức độ quan trọng của nghiệp vụ và kênh hỗ trợ đã thỏa thuận.
+- OAuth `client_id`, API key ID, or credential ID (store identifiers only, never store secrets for reporting).
+- Application name, organization/tenant, environment, and technical owner.
+- Email or contact registered for operational notifications.
+- Endpoints/versions used and timestamp of most recent request.
+- Business criticality and agreed support channel.
 
-Không nên dựa riêng vào `User-Agent`, IP hoặc chuỗi tự khai báo để xác định client vì các giá trị này có thể thiếu, thay đổi hoặc bị giả mạo. Nếu không thể xác định client, cần cải thiện onboarding và đăng ký ứng dụng; không thu thập thêm dữ liệu cá nhân quá mức cần thiết chỉ để gửi thông báo.
+Do not rely solely on `User-Agent`, IP, or self-reported strings to identify clients, as these values can be missing, volatile, or spoofed. If clients cannot be identified, improve onboarding and application registration; do not collect excessive personal data merely to send notifications.
 
-### 2. Dùng nhiều kênh thông báo
+### 2. Use Multiple Notification Channels
 
-Thông tin deprecation nên xuất hiện tại nơi client có khả năng nhìn thấy:
+Deprecation information should appear where clients are likely to see it:
 
-- Developer portal và trang trạng thái API.
-- Changelog, release notes và tài liệu OpenAPI.
-- Email đến contact đã đăng ký của application owner.
-- Dashboard hiển thị usage theo version và endpoint.
-- SDK warning hoặc thông báo trong công cụ quản trị, nếu có cơ chế phù hợp.
-- Kênh hỗ trợ hoặc account manager cho client có hợp đồng và luồng nghiệp vụ quan trọng.
-- HTTP response header trong giai đoạn deprecation, nếu giao thức và hạ tầng hỗ trợ.
+- Developer portal and API status page.
+- Changelogs, release notes, and OpenAPI documentation.
+- Email to the application owner's registered contact.
+- Dashboards showing usage by version and endpoint.
+- SDK warnings or notices in admin tools, if an appropriate mechanism exists.
+- Support channels or account managers for clients with contracts and critical business flows.
+- HTTP response headers during the deprecation phase, if supported by protocol and infrastructure.
 
-Không gửi thông tin nhạy cảm của một client cho client khác. Dashboard hoặc email cần giới hạn dữ liệu theo quyền của application owner và tenant. Không đưa token, request body hoặc dữ liệu cá nhân vào báo cáo deprecation.
+Do not send one client's sensitive data to another client. Dashboards or emails must scope data by the application owner's and tenant's permissions. Do not include tokens, request bodies, or personal data in deprecation reports.
 
-### 3. Nội dung thông báo cần có
+### 3. Required Notification Content
 
-Một thông báo có thể hành động được nên bao gồm:
+An actionable notification should include:
 
-1. Tên API/version/endpoint hoặc field bị deprecate.
-2. Ngày bắt đầu deprecation và ngày sunset có timezone rõ ràng (ưu tiên UTC trong tài liệu kỹ thuật).
-3. Lý do ở mức phù hợp, ví dụ nâng cấp bảo mật, thay đổi hợp đồng hoặc hợp nhất endpoint.
-4. Phiên bản thay thế và link migration guide.
-5. Những thay đổi cụ thể trong request, response, quyền và semantics.
-6. Cách kiểm tra ứng dụng có đang sử dụng API cũ không.
-7. Hướng dẫn kiểm thử và xác nhận migration thành công.
-8. Contact hỗ trợ, quy trình xin exception và hạn chót gửi yêu cầu.
-9. Tác động sau sunset, gồm status/error response và khả năng khôi phục (nếu có).
+1. Name of the deprecated API/version/endpoint or field.
+2. Deprecation start date and sunset date with explicit timezone (prefer UTC in technical documentation).
+3. Reason at an appropriate level, e.g., security upgrade, contract change, or endpoint consolidation.
+4. Replacement version and link to the migration guide.
+5. Specific changes in requests, responses, permissions, and semantics.
+6. How to verify whether an application is still calling the old API.
+7. Instructions for testing and confirming successful migration.
+8. Support contact, exception request process, and submission deadline.
+9. Post-sunset behavior, including status/error responses and recovery options (if any).
 
-Tránh dùng câu “hãy nâng cấp sớm” mà không nêu thời hạn và bước tiếp theo. Client cần biết chính xác việc nào phải hoàn thành và làm thế nào để xác nhận.
+Avoid phrases like “please upgrade soon” without stating deadlines and next steps. Clients need to know exactly what must be completed and how to confirm it.
 
-### 4. HTTP response header hỗ trợ thông báo
+### 4. HTTP Response Headers Supporting Notifications
 
-Hai chuẩn HTTP hữu ích là `Deprecation` và `Sunset`:
+Two useful HTTP standards are `Deprecation` and `Sunset`:
 
-- **Deprecation** được định nghĩa trong RFC 9745. Giá trị là Structured Field Date, biểu diễn thời điểm tài nguyên bị deprecate dưới dạng Unix timestamp có tiền tố `@`.
-- **Sunset** được định nghĩa trong RFC 8594. Giá trị là HTTP-date cho thời điểm tài nguyên dự kiến không còn khả dụng.
-- Có thể dùng `Link` với relation `deprecation` để trỏ tới tài liệu giải thích và hướng dẫn migration.
+- **Deprecation** is defined in RFC 9745. Its value is a Structured Field Date representing when the resource was deprecated as a Unix timestamp prefixed with `@`.
+- **Sunset** is defined in RFC 8594. Its value is an HTTP-date for when the resource is expected to become unavailable.
+- `Link` with relation `deprecation` can be used to point to explanatory documentation and migration guides.
 
-Ví dụ response minh họa:
+Illustrative response example:
 
 ```http
 HTTP/1.1 200 OK
@@ -164,56 +164,56 @@ Link: <https://developer.example.com/deprecations/transfers-v1>; rel="deprecatio
 Cache-Control: no-store
 ```
 
-Timestamp và ngày trong ví dụ chỉ minh họa cú pháp; khi triển khai phải thay bằng thời điểm đã được phê duyệt và bảo đảm hai header cùng chỉ đến đúng lịch thực tế. `Deprecation` thông báo trạng thái deprecate, còn `Sunset` thông báo thời điểm dự kiến ngừng hoạt động. Nếu chưa xác định được ngày sunset, không tự tạo một ngày giả chỉ để điền header.
+The timestamp and date in the example only illustrate syntax; in implementation, replace them with approved timestamps and ensure both headers refer to the actual schedule. `Deprecation` signals deprecated status, whereas `Sunset` signals the planned end of operation. If a sunset date has not been set, do not fabricate a dummy date just to populate the header.
 
-Header là tín hiệu bổ sung. Proxy, cache hoặc client có thể không hiển thị hay xử lý chúng, vì vậy vẫn cần portal, email, changelog và dashboard. Không dựa vào header để thay thế nghĩa vụ thông báo đã cam kết trong hợp đồng.
+Headers are supplementary signals. Proxies, caches, or clients may not surface or process them, so portals, emails, changelogs, and dashboards remain necessary. Do not rely on headers to replace contractually committed notification obligations.
 
-## Đo lường mức độ sử dụng và readiness
+## Measuring Usage and Readiness
 
-Không thể quyết định an toàn thời điểm sunset nếu không biết client nào còn sử dụng API cũ. Telemetry nên được thiết kế từ trước khi công bố deprecation.
+You cannot safely decide on a sunset time without knowing which clients still use the old API. Telemetry should be designed before announcing deprecation.
 
-### 1. Thu thập usage có kiểm soát
+### 1. Collecting Usage in a Controlled Manner
 
-Các metric hữu ích gồm:
+Useful metrics include:
 
-- Request count theo version, endpoint, method và client ID.
-- Thời điểm request thành công gần nhất của từng client.
-- Tỷ lệ lỗi và retry sau khi client bắt đầu migration.
-- Tỷ lệ request còn dùng field hoặc behavior sắp bị loại bỏ.
-- Số client đã xác nhận migration, đang migration hoặc chưa phản hồi.
-- Lưu lượng từ client không xác định được owner.
+- Request counts by version, endpoint, method, and client ID.
+- Timestamp of each client's most recent successful request.
+- Error and retry rates after clients begin migration.
+- Percentage of requests still using fields or behaviors scheduled for removal.
+- Number of clients confirmed migrated, migrating, or unresponsive.
+- Traffic from clients with unidentified owners.
 
-Dùng định danh client ổn định, pseudonymous khi phù hợp và áp dụng retention phù hợp. Tránh ghi toàn bộ URL có thể chứa ID nhạy cảm, request body, token hoặc thông tin cá nhân vào metric label. Cardinality cao từ client ID tùy ý cũng có thể làm tăng chi phí telemetry; cần giới hạn và dùng hệ thống báo cáo phù hợp.
+Use stable, pseudonymous client identifiers where appropriate and apply suitable retention. Avoid placing full URLs that may contain sensitive IDs, request bodies, tokens, or personal data into metric labels. High cardinality from arbitrary client IDs can also inflate telemetry costs; apply limits and use an appropriate reporting system.
 
-### 2. Phân biệt không có traffic và không quan sát được traffic
+### 2. Distinguishing No Traffic from Unobserved Traffic
 
-Client không phát sinh request trong 30 ngày chưa chắc đã ngừng sử dụng API. Có thể đó là tích hợp theo mùa, batch hàng quý hoặc luồng dự phòng chỉ chạy khi có sự cố. Cần kết hợp:
+A client that generates no requests for 30 days has not necessarily stopped using the API. It could be a seasonal integration, quarterly batch, or failover flow that runs only during incidents. Combine:
 
-- Khoảng thời gian quan sát đủ dài so với chu kỳ nghiệp vụ.
-- Xác nhận trực tiếp từ application owner.
-- Lịch batch, sự kiện mùa vụ và dependency đã đăng ký.
-- Log gateway, service mesh và ứng dụng để xác định điểm mù.
-- Test synthetic cho các luồng quan trọng, nếu phù hợp.
+- An observation window long enough for business cycles.
+- Direct confirmation from application owners.
+- Batch schedules, seasonal events, and registered dependencies.
+- Gateway, service mesh, and application logs to identify blind spots.
+- Synthetic tests for critical flows, where appropriate.
 
-Không xem metric thiếu dữ liệu là bằng chứng rằng client đã migration. Dashboard nên phân biệt `no observed usage`, `unknown client` và `confirmed migrated`.
+Do not treat missing metric data as proof that a client has migrated. Dashboards should distinguish `no observed usage`, `unknown client`, and `confirmed migrated`.
 
-### 3. Định nghĩa điều kiện sẵn sàng sunset
+### 3. Defining Sunset Readiness Criteria
 
-Trước ngày sunset, xác nhận các điều kiện phù hợp:
+Before the sunset date, confirm the appropriate conditions:
 
-- Các client có owner đã được thông báo và có đủ thời gian chuyển đổi.
-- Client trọng yếu đã xác nhận migration hoặc có exception còn hiệu lực.
-- Version thay thế đã ổn định, tài liệu và SDK có thể sử dụng.
-- Contract test, security test và production smoke test đã đạt.
-- Không còn traffic hợp lệ hoặc traffic còn lại đã được đánh giá và xử lý theo exception.
-- Support team, on-call, dashboard và runbook đã chuẩn bị cho thời điểm ngừng dịch vụ.
-- Có kế hoạch rollback hoặc khôi phục trong giới hạn kỹ thuật và chính sách dữ liệu.
+- Owned clients have been notified and given sufficient transition time.
+- Critical clients have confirmed migration or hold valid exceptions.
+- The replacement version is stable, with documentation and SDKs available.
+- Contract tests, security tests, and production smoke tests have passed.
+- No legitimate traffic remains, or remaining traffic has been assessed and handled via exceptions.
+- Support teams, on-call staff, dashboards, and runbooks are prepared for end-of-service.
+- A rollback or recovery plan exists within technical and data policy constraints.
 
-Không đặt tiêu chí “traffic bằng 0 trong 24 giờ” cho mọi API. Cửa sổ quan sát phải phản ánh chu kỳ nghiệp vụ và mức độ rủi ro của endpoint.
+Do not set a universal “zero traffic for 24 hours” rule for every API. The observation window must reflect the endpoint's business cycle and risk level.
 
-## Ví dụ migration từ API v1 sang v2
+## Migration Example from API v1 to v2
 
-Giả sử API cũ nhận chủ sở hữu tài khoản từ body:
+Suppose the old API accepts the account owner from the request body:
 
 ```http
 POST /v1/transfers
@@ -228,7 +228,7 @@ Content-Type: application/json
 }
 ```
 
-API v2 lấy chủ sở hữu từ danh tính đã xác thực và kiểm tra quyền trên tài khoản:
+API v2 derives the owner from the authenticated identity and checks permissions on the account:
 
 ```http
 POST /v2/transfers
@@ -244,23 +244,23 @@ Idempotency-Key: 7a13f9a2-8d21-4a3f-a2b1-6f32e1d40a10
 }
 ```
 
-Migration guide cần nói rõ `ownerId` đã bị loại bỏ và server lấy principal từ token đã xác thực; client phải có quyền chuyển tiền trên tài khoản nguồn; `currency` trở thành field bắt buộc; request ghi cần idempotency key theo quy tắc mới. Nếu response hoặc error schema cũng đổi, phải có ví dụ tương ứng.
+The migration guide must clearly state that `ownerId` was removed and the server derives the principal from the authenticated token; the client must have transfer permissions on the source account; `currency` is now a required field; and write requests require an idempotency key under the new rules. If response or error schemas also change, provide corresponding examples.
 
-Client nên kiểm thử ít nhất các trường hợp: token hợp lệ nhưng không có quyền với tài khoản nguồn, tài khoản thuộc tenant khác, số tiền ngoài giới hạn, idempotency key bị gửi lại và timeout xảy ra sau khi server đã nhận request. Những test này giúp xác nhận migration không làm thay đổi ngoài ý muốn semantics tài chính hoặc mở lại lỗi phân quyền.
+Clients should test at least these cases: valid token lacking permission on the source account, account belonging to another tenant, amount outside limits, resent idempotency key, and timeout occurring after the server has received the request. These tests verify that migration does not unintentionally alter financial semantics or reintroduce authorization flaws.
 
-## Hành vi tại và sau ngày sunset
+## Behavior At and After the Sunset Date
 
-Trước ngày sunset, server có thể tiếp tục phục vụ API cũ trong giới hạn chính sách đã công bố và thêm header deprecation/sunset. Có thể bổ sung warning có cấu trúc trong response, nhưng không nên thay đổi schema hiện tại theo cách khiến client cũ parse thất bại.
+Before the sunset date, the server can continue serving the old API within published policy limits while adding deprecation/sunset headers. Structured warnings may be added to responses, but existing schemas must not be changed in a way that breaks old client parsing.
 
-Tại ngày sunset:
+On the sunset date:
 
-- Từ chối request tới endpoint/version đã retired theo một hành vi nhất quán.
-- Có thể trả `410 Gone` khi tài nguyên đã bị loại bỏ vĩnh viễn và muốn diễn đạt rõ trạng thái đó; dùng error body machine-readable với mã lỗi và link tài liệu migration.
-- Không trả stack trace, cấu hình nội bộ, thông tin credential hoặc chi tiết về hệ thống phía sau.
-- Không tự động chuyển request ghi từ v1 sang v2 nếu semantics, authorization hoặc idempotency khác nhau. Proxy chuyển tiếp âm thầm có thể làm thay đổi side effect và gây lỗi nghiệp vụ.
-- Ghi metric số request bị từ chối theo client ID và endpoint để hỗ trợ điều tra, nhưng không log payload nhạy cảm.
+- Reject requests to retired endpoints/versions with consistent behavior.
+- `410 Gone` can be returned when a resource has been permanently removed and you want to express that status clearly; use a machine-readable error body with an error code and migration documentation link.
+- Do not return stack traces, internal configurations, credential details, or backend system details.
+- Do not automatically forward write requests from v1 to v2 if semantics, authorization, or idempotency differ. Silent proxy forwarding can alter side effects and cause business errors.
+- Record rejected request counts by client ID and endpoint for investigation, without logging sensitive payloads.
 
-Ví dụ lỗi sau sunset:
+Post-sunset error example:
 
 ```http
 HTTP/1.1 410 Gone
@@ -277,53 +277,53 @@ Cache-Control: no-store
 }
 ```
 
-Thông báo lỗi cần đủ thông tin để client xử lý tự động và tìm tài liệu, nhưng không tiết lộ lý do bảo mật nội bộ. `410 Gone` là lựa chọn phù hợp khi muốn thể hiện endpoint đã bị gỡ; tổ chức vẫn phải định nghĩa rõ hành vi theo hợp đồng API và cân nhắc gateway, cache, client retry. Không để client retry vô hạn một request đã bị retire.
+Error messages must contain enough detail for clients to handle them programmatically and find documentation, without exposing internal security rationales. `410 Gone` is appropriate when signaling that the endpoint was removed; organizations must still define exact behavior per the API contract and account for gateways, caches, and client retries. Do not let clients infinitely retry a retired request.
 
-## Kiểm thử và vận hành lịch deprecation
+## Testing and Operating the Deprecation Schedule
 
-Lịch deprecation cũng cần được kiểm thử như một thay đổi sản phẩm:
+The deprecation schedule itself must be tested like a product change:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Client gọi version đang deprecated | Request vẫn theo chính sách hỗ trợ; response có header và link deprecation chính xác |
-| Ngày sunset chưa được công bố | Không phát ra ngày sunset giả hoặc không nhất quán |
-| Client không có contact đã đăng ký | Dashboard đánh dấu owner chưa xác định và tạo công việc bổ sung inventory |
-| Client có traffic theo mùa | Không kết luận đã migration chỉ vì khoảng quan sát ngắn không có request |
-| Client dùng endpoint cũ sau sunset | Nhận lỗi machine-readable đã công bố, không phát sinh side effect |
-| Client gửi request ghi có retry | Idempotency và semantics được giữ đúng; không tự chuyển route ngoài hợp đồng |
-| Exception hết hạn | Cảnh báo và thực thi chính sách thu hồi đã phê duyệt |
-| Ngày sunset thay đổi | Portal, header, email, dashboard và tài liệu cùng được cập nhật |
-| Metric chứa client ID không hợp lệ hoặc cardinality cao | Hệ thống telemetry giới hạn và xử lý an toàn |
-| API cũ có lỗ hổng nghiêm trọng | Kích hoạt quy trình rút ngắn, giảm thiểu hoặc chặn khẩn cấp |
+| Client calls deprecated version | Request still follows support policy; response has accurate deprecation headers and link |
+| Sunset date not yet announced | No fabricated or inconsistent sunset date is emitted |
+| Client lacks registered contact | Dashboard flags owner as unknown and generates inventory follow-up work |
+| Client has seasonal traffic | Do not conclude migration is complete just because a short observation window shows no requests |
+| Client calls old endpoint after sunset | Receives published machine-readable error with no side effects |
+| Client sends write request with retry | Idempotency and semantics are preserved; no off-contract route forwarding |
+| Exception expires | Alerts trigger and approved revocation policy executes |
+| Sunset date changes | Portal, headers, emails, dashboards, and documentation are updated together |
+| Metrics contain invalid or high-cardinality client IDs | Telemetry system enforces bounds and handles safely |
+| Old API has severe vulnerability | Shortened timeline, mitigation, or emergency blocking workflow activates |
 
-Theo dõi các chỉ số: số client còn dùng version cũ, tỷ lệ migration theo tuần, request volume còn lại, số exception, số client chưa xác định owner, số lỗi sau sunset và thời gian xử lý yêu cầu hỗ trợ. Dashboard phải hỗ trợ lọc theo client, tenant, version, endpoint và môi trường mà không làm lộ dữ liệu của client khác.
+Track metrics: number of clients still using the old version, weekly migration rate, remaining request volume, exception count, clients with unknown owners, post-sunset error counts, and support request resolution time. Dashboards must support filtering by client, tenant, version, endpoint, and environment without exposing other clients' data.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-- Chỉ đăng changelog công khai nhưng không gửi thông báo tới application owner đã đăng ký.
-- Công bố ngày sunset mà chưa có version thay thế hoặc migration guide.
-- Dùng `User-Agent` hoặc IP làm định danh client duy nhất.
-- Xem không có traffic trong thời gian ngắn là bằng chứng client đã ngừng sử dụng.
-- Gửi cảnh báo deprecation bằng cách thêm field tùy ý vào response đang được client parse nghiêm ngặt.
-- Thay đổi ngày sunset ở một nơi nhưng quên cập nhật header, portal hoặc dashboard.
-- Gia hạn exception liên tục mà không có owner, biện pháp giảm thiểu và ngày hết hạn.
-- Tự động chuyển request ghi sang version mới dù semantics hoặc quyền truy cập đã thay đổi.
-- Tiếp tục giữ API có lỗ hổng nghiêm trọng chỉ vì lịch thông báo thông thường chưa kết thúc.
-- Log request đầy đủ để tìm client, vô tình lưu token, thông tin cá nhân hoặc dữ liệu giao dịch.
+- Posting only a public changelog without notifying registered application owners.
+- Announcing a sunset date before a replacement version or migration guide exists.
+- Using `User-Agent` or IP as the sole client identifier.
+- Treating a short period of zero traffic as proof that clients have stopped using the API.
+- Sending deprecation warnings by adding arbitrary fields to responses parsed strictly by clients.
+- Changing the sunset date in one place while forgetting to update headers, portals, or dashboards.
+- Continuously extending exceptions without owners, mitigations, and expiration dates.
+- Automatically forwarding write requests to a new version even though semantics or access permissions changed.
+- Continuing to keep a severely vulnerable API live merely because the normal notice schedule has not ended.
+- Logging full requests to find clients, accidentally storing tokens, personal data, or transaction data.
 
-## Checklist trước khi công bố và sunset
+## Pre-Announcement and Sunset Checklist
 
-- [ ] Phạm vi deprecation xác định rõ version, endpoint, method, field hoặc behavior.
-- [ ] Có version thay thế và migration guide với ví dụ request/response.
-- [ ] Khác biệt về authentication, authorization, dữ liệu và semantics được mô tả.
-- [ ] Có ngày công bố, ngày deprecation, ngày sunset, timezone và các mốc nhắc nhở.
-- [ ] Client registry có application ID, owner và contact phù hợp.
-- [ ] Portal, changelog, email và dashboard dùng cùng một nguồn lịch.
-- [ ] Header `Deprecation`, `Sunset` và link tài liệu được phát ra chính xác khi áp dụng.
-- [ ] Telemetry phân biệt client đã migration, còn usage, không quan sát được và chưa xác định owner.
-- [ ] Exception có phạm vi, owner, biện pháp giảm thiểu, phê duyệt và ngày hết hạn.
-- [ ] Contract/security test và smoke test của version thay thế đã đạt.
-- [ ] Runbook sunset định nghĩa status/error body, metric, retry và hỗ trợ.
-- [ ] Quy trình khẩn cấp cho lỗ hổng nghiêm trọng có thể rút ngắn lịch thông báo an toàn.
+- [ ] Deprecation scope clearly specifies version, endpoint, method, field, or behavior.
+- [ ] Replacement version and migration guide with request/response examples exist.
+- [ ] Differences in authentication, authorization, data, and semantics are documented.
+- [ ] Announcement date, deprecation date, sunset date, timezone, and reminder milestones are set.
+- [ ] Client registry includes application ID, owner, and appropriate contact.
+- [ ] Portal, changelog, email, and dashboard use a single schedule source.
+- [ ] `Deprecation`, `Sunset`, and documentation link headers are emitted accurately when applicable.
+- [ ] Telemetry distinguishes migrated clients, remaining usage, unobserved traffic, and unknown owners.
+- [ ] Exceptions have scope, owner, mitigations, approval, and expiration date.
+- [ ] Contract/security tests and smoke tests for the replacement version pass.
+- [ ] Sunset runbook defines status/error body, metrics, retries, and support.
+- [ ] Emergency process for severe vulnerabilities can safely shorten the notification schedule.
 
-Deprecation là một quy trình quản lý thay đổi có thời hạn và có bằng chứng. Khi tổ chức xác định đúng phạm vi, công bố lịch nhất quán, thông báo tới đúng client, đo lường mức độ sử dụng và kiểm thử hành vi sau sunset, việc loại bỏ API cũ sẽ ít gây gián đoạn hơn và giúp hệ thống loại bỏ dần các cơ chế không còn đáp ứng yêu cầu bảo mật.
+Deprecation is a time-bounded, evidence-driven change management process. When an organization defines scope accurately, publishes a consistent schedule, notifies the right clients, measures usage, and tests post-sunset behavior, retiring old APIs causes less disruption and progressively eliminates mechanisms that no longer meet security requirements.

@@ -1,148 +1,148 @@
-# _seq_no, _primary_term và kiểm soát cập nhật đồng thời trong Elasticsearch
+# `_seq_no`, `_primary_term`, and Optimistic Concurrency Control in Elasticsearch
 
-Khi nhiều người dùng hoặc nhiều tiến trình đồng thời chỉnh sửa cùng một document, một request gửi muộn có thể vô tình ghi đè kết quả của request gửi trước. Elasticsearch là hệ thống phân tán, nên việc sao chép document giữa primary shard và replica, failover, xử lý hàng đợi và retry càng khiến thứ tự thời gian tại client không đủ để xác định phiên bản nào mới nhất. Hai metadata **`_seq_no`** và **`_primary_term`** cho phép ứng dụng kiểm tra rằng một document **chưa bị ai thay đổi kể từ khi mình đọc nó**, trước khi ghi cập nhật.
+When multiple users or processes concurrently edit the same document, a late request can accidentally overwrite the result of an earlier one. Because Elasticsearch is a distributed system, replication between primary shards and replicas, failovers, queue processing, and retries make client-side wall-clock order insufficient to tell which version is newest. The two metadata fields **`_seq_no`** and **`_primary_term`** let an application verify that a document **has not been modified by anyone else since it was read** before writing an update.
 
-Bài thuộc chương **Thao tác document** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Đây là phần thiết yếu khi lập chỉ mục và sửa document trong Java/Spring Boot, đồng thời liên hệ với mapping, Query DSL, refresh, shard replication, hiệu năng, bảo mật, sao lưu và thiết kế tìm kiếm nhất quán.
+This lesson belongs to the **Document Operations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It is essential when indexing and modifying documents in Java/Spring Boot, and connects to mappings, Query DSL, refresh, shard replication, performance, security, backups, and consistent search design.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích lost update, optimistic concurrency control (OCC), `_seq_no` và `_primary_term`.
-2. Dùng Get API và Search API lấy **token phiên bản**, rồi gửi request Index/Update/Delete có `if_seq_no` và `if_primary_term`.
-3. Thực hành tạo xung đột HTTP **409**, phân biệt lỗi xung đột với lỗi mapping, xác thực hoặc shard unavailable.
-4. Chọn chính sách khi có conflict: báo người dùng, đọc lại/merge, thử lại có giới hạn, dùng script hoặc thiết kế idempotency.
-5. Hiểu `retry_on_conflict` của Update API khác với retry của client, external versioning và các tác vụ `_update_by_query`/`_bulk`.
-6. Áp dụng OCC vào ứng dụng Java/Spring Data Elasticsearch mà không nhầm nó với giao dịch nhiều document.
+1. Explain lost updates, optimistic concurrency control (OCC), `_seq_no`, and `_primary_term`.
+2. Use the Get API and Search API to fetch **version tokens**, then send Index/Update/Delete requests with `if_seq_no` and `if_primary_term`.
+3. Reproduce an HTTP **409** conflict in practice and distinguish conflict errors from mapping, auth, or shard-unavailable errors.
+4. Choose a conflict resolution policy: inform the user, re-read/merge, bounded retry, script-based update, or idempotency design.
+5. Understand how Update API's `retry_on_conflict` differs from client retries, external versioning, and `_update_by_query`/`_bulk` operations.
+6. Apply OCC in Java/Spring Data Elasticsearch applications without mistaking it for multi-document transactions.
 
-> **Phạm vi phiên bản:** Ví dụ sử dụng các REST API phổ biến trong Elasticsearch 8.19/9.x và giả định index có hỗ trợ sequence numbers. Từ các bản Elasticsearch 9.4+ và một số loại triển khai Serverless có tùy chọn thử nghiệm `index.disable_sequence_numbers`; nếu tùy chọn đó bật, các thao tác OCC bằng `if_seq_no`/`if_primary_term` không khả dụng. Luôn kiểm tra cấu hình và tài liệu của cluster đang dùng.
+> **Version scope:** Examples use standard REST APIs in Elasticsearch 8.19/9.x and assume the index supports sequence numbers. Starting in Elasticsearch 9.4+ and certain Serverless deployments, an experimental `index.disable_sequence_numbers` setting exists; if enabled, OCC operations via `if_seq_no`/`if_primary_term` are unavailable. Always verify the configuration and documentation of your cluster.
 
-## 1. Bài toán thực tế: lost update
+## 1. Real-World Problem: Lost Update
 
-Giả sử index chứa hồ sơ một khóa học:
+Suppose an index holds a course profile:
 
 ```json
 {
   "course_id": "java-core",
   "title": "Java Core",
-  "description": "Lập trình Java căn bản",
+  "description": "Foundational Java programming",
   "status": "DRAFT",
   "editor": "system"
 }
 ```
 
-Hai người cùng mở giao diện chỉnh sửa:
+Two users open the editing UI at the same time:
 
 ```text
-Thời điểm      Người A                             Người B
+Time           User A                              User B
 -----------    ---------------------------------   ----------------------------------
 t0             GET course                          GET course
                title="Java Core"                   title="Java Core"
                status="DRAFT"                      status="DRAFT"
 
-t1             Đổi title thành "Java Nền tảng"
+t1             Changes title to "Java Foundations"
 
-t2                                                 Đổi status thành "PUBLISHED"
+t2                                                 Changes status to "PUBLISHED"
 
-t3             Ghi toàn bộ document                (chưa ghi)
+t3             Writes full document                (has not written yet)
 
-t4                                                 Ghi toàn bộ document từ bản cũ
+t4                                                 Writes full document from old copy
 
-Kết quả cuối nếu không kiểm soát:
-title="Java Core"   <-- Thay đổi của A bị ghi đè!
+Final state without control:
+title="Java Core"   <-- User A's change was overwritten!
 status="PUBLISHED"
 ```
 
-Đây là **lost update**: cả hai client đều thao tác hợp lệ trên dữ liệu mà họ nhìn thấy, nhưng request B được xây từ bản cũ và thay thế toàn bộ document sau khi A vừa cập nhật.
+This is a **lost update**: both clients acted validly on the data they saw, but B's request was built from a stale copy and replaced the entire document right after A updated it.
 
-Một số hệ thống dùng **last write wins** theo ý muốn, ví dụ trạng thái telemetry chỉ cần giá trị cuối cùng. Tuy nhiên, với nội dung bài học, số lượng tồn kho, quyền truy cập hoặc trạng thái quy trình, mất cập nhật là lỗi nghiệp vụ nghiêm trọng.
+Some systems intentionally use **last write wins**, such as telemetry statuses where only the latest value matters. However, for lesson content, inventory counts, access permissions, or workflow states, losing an update is a serious business bug.
 
-### 1.1. Ba cách tiếp cận khác nhau
+### 1.1. Three Different Approaches
 
-| Chiến lược | Cách hoạt động | Khi thích hợp | Rủi ro |
+| Strategy | How It Works | When Appropriate | Risk |
 |---|---|---|---|
-| **Last write wins** | Ghi mới nhất được chấp nhận, không kiểm tra snapshot đã đọc | Dữ liệu có thể thay thế an toàn, không cần merge | Lost update |
-| **Optimistic concurrency control (OCC)** | Đọc token, chỉ ghi nếu document chưa thay đổi | Nhiều người/tiến trình sửa cùng document, xung đột không quá thường xuyên | Cần xử lý HTTP 409 và quyết định của nghiệp vụ |
-| **Cập nhật server-side có script** | Chạy phép biến đổi trên giá trị hiện tại trong Update API | Tăng bộ đếm, thêm phần tử hoặc thay một trường có quy tắc xác định | Retry/idempotency và invariants vẫn phải được thiết kế |
+| **Last write wins** | Latest write is accepted without checking the read snapshot | Data that can be safely overwritten without merging | Lost update |
+| **Optimistic concurrency control (OCC)** | Read tokens; write only if document has not changed | Multiple users/processes edit the same document and conflicts are relatively infrequent | Must handle HTTP 409 and business resolution |
+| **Server-side scripted updates** | Execute transformation on current values inside Update API | Incrementing counters, appending elements, or deterministic single-field rules | Retries/idempotency and invariants still require design |
 
-OCC không khóa document trong suốt thời gian người dùng mở form. Nó hoạt động theo kiểu **compare-and-set**: khi commit, server so token client gửi với phiên bản hiện tại; không trùng thì từ chối thay vì âm thầm ghi đè.
+OCC does not lock the document while a user keeps a form open. It works via **compare-and-set**: at commit time, the server compares the client-supplied tokens against the current version; on mismatch, it rejects rather than silently overwriting.
 
-## 2. Ý nghĩa của `_seq_no` và `_primary_term`
+## 2. Meaning of `_seq_no` and `_primary_term`
 
-### 2.1. `_seq_no`: thứ tự thao tác trên primary shard
+### 2.1. `_seq_no`: Operation Sequence on the Primary Shard
 
-Mỗi thao tác ghi document được primary shard phụ trách gán một **sequence number**. Sequence numbers tăng theo thứ tự thao tác tại shard để Elasticsearch biết bản cập nhật nào mới hơn và không cho một thao tác cũ ghi đè bản mới khi các thay đổi đến replica không cùng thứ tự.
+Each document write handled by a primary shard is assigned a **sequence number**. Sequence numbers increase in operation order on the shard so Elasticsearch knows which update is newer and prevents an older operation from overwriting a newer one if replicated changes arrive out of order.
 
-Điều cần nhớ:
+Points to remember:
 
-- `_seq_no` là **số thứ tự thao tác ở phạm vi shard**, **không** phải bộ đếm riêng của một document.
-- Hai lần chỉnh sửa cùng một document có thể nhận sequence numbers cách nhau xa vì shard còn xử lý thao tác cho những document khác.
-- `_seq_no` không nên được dùng làm ID nghiệp vụ, thứ tự thời gian toàn cluster hay giá trị tăng liền nhau cho mỗi document.
-- Nó có thể xuất hiện trong phản hồi Index/Get/Update/Delete và, nếu yêu cầu, trong từng search hit.
+- `_seq_no` is a **shard-scoped operation sequence number**, **not** a per-document edit counter.
+- Two consecutive edits to the same document can receive sequence numbers far apart because the shard also processes operations for other documents.
+- `_seq_no` should not be used as a business ID, cluster-wide timestamp order, or a contiguous per-document counter.
+- It appears in Index/Get/Update/Delete responses and, when requested, in individual search hits.
 
-### 2.2. `_primary_term`: thế hệ lãnh đạo của primary shard
+### 2.2. `_primary_term`: Leadership Generation of the Primary Shard
 
-`_primary_term` là số nguyên biểu thị **thế hệ primary shard**. Khi Elasticsearch bầu/promote primary mới sau sự cố hoặc thay đổi vai trò, primary term của shard có thể tăng. Nó giúp phân biệt thao tác thuộc thế hệ primary cũ với thế hệ mới.
+`_primary_term` is an integer representing the **primary shard generation**. When Elasticsearch elects/promotes a new primary after a failure or role change, the shard's primary term increments. This distinguishes operations belonging to an older primary generation from the new generation.
 
-Điều cần nhớ:
+Points to remember:
 
-- Không phải mỗi lần sửa document đều làm tăng `_primary_term`.
-- Nhiều document cùng shard có thể có cùng primary term nhưng sequence numbers khác nhau.
-- Sau failover, primary term mới là tín hiệu quan trọng khi các thao tác từ primary cũ xuất hiện muộn.
-- `_primary_term` không phải số replica, không phải `_version` và cũng không phải “lần edit thứ N của document”.
+- Not every document edit increments `_primary_term`.
+- Many documents on the same shard share the same primary term while having different sequence numbers.
+- After failover, the new primary term serves as a critical guard when late operations from a former primary appear.
+- `_primary_term` is not the replica count, not `_version`, and not "the Nth edit of this document".
 
-### 2.3. Vì sao phải dùng cả hai?
+### 2.3. Why Must Both Be Used Together?
 
-**Cặp (`_seq_no`, `_primary_term`)** được Elasticsearch sử dụng để xác định trạng thái sửa đổi mà client đã đọc và áp điều kiện **nếu chưa có thay đổi thì ghi**.
+The **(`_seq_no`, `_primary_term`) pair** is used by Elasticsearch to identify the exact modification state a client read and enforce **write only if unchanged**.
 
 ```text
                       CLIENT A
                         |
      GET /courses/_doc/java-core
                         |
-              Nhận _source + token
+              Receive _source + tokens
                (_seq_no = S,
                 _primary_term = T)
                         |
-        Chỉnh sửa và gửi PUT/POST/DELETE
-     if_seq_no=S & if_primary_term=T
+         Edit and send PUT/POST/DELETE
+      if_seq_no=S & if_primary_term=T
                         |
                         v
-                  PRIMARY SHARD
+                   PRIMARY SHARD
                         |
               +---------+---------+
               |                   |
-        Token khớp           Token đã cũ
+        Tokens match         Tokens are stale
               |                   |
-       Ghi cập nhật       HTTP 409 Conflict
-       Token mới           Không ghi đè
+        Write update       HTTP 409 Conflict
+        New tokens         No overwrite
               |                   |
               v                   v
-       Trả kết quả      Ứng dụng quyết định:
-                        đọc lại, merge hoặc báo lỗi
+       Return result    Application decides:
+                        re-read, merge, or error
 ```
 
-Ở thời điểm thực thi lệnh ghi, nếu metadata của document hiện tại không khớp điều kiện, Elasticsearch trả **HTTP 409** kèm lỗi loại version conflict. Cơ chế này bảo vệ ở **một document**; nó không thực hiện giao dịch nguyên tử xuyên nhiều document, index hoặc hệ thống ngoài Elasticsearch.
+At write execution time, if the current document's metadata does not match the condition, Elasticsearch returns **HTTP 409** with a version conflict error. This mechanism protects **a single document**; it does not perform atomic transactions across multiple documents, indices, or external systems.
 
-### 2.4. So sánh với `_version`
+### 2.4. Comparison with `_version`
 
-| Metadata | Có ý nghĩa gì? | Nơi thường dùng |
+| Metadata | What Does It Mean? | Common Usage |
 |---|---|---|
-| `_seq_no` | Thứ tự thao tác tại shard; có thể không liên tục theo document | OCC hiện đại, replication |
-| `_primary_term` | Thế hệ primary shard; gắn với failover/lãnh đạo shard | Kết hợp `_seq_no` cho OCC |
-| `_version` | Version của document, có thể dùng internal/external versioning theo API | Tích hợp hệ thống có version bên ngoài, theo dõi version |
-| `_id` | Định danh document trong index | Get/Index/Update/Delete; **không** tự ngăn lost update |
-| `_index` | Index cụ thể chứa document | Phân biệt nơi lưu, quan trọng khi alias chuyển đích |
+| `_seq_no` | Operation order on the shard; may have gaps per document | Modern OCC, replication |
+| `_primary_term` | Primary shard generation; tied to failover/shard leadership | Combined with `_seq_no` for OCC |
+| `_version` | Document version, usable for internal/external versioning per API | Integrating external versioned systems, tracking versions |
+| `_id` | Document identifier within an index | Get/Index/Update/Delete; **does not** by itself prevent lost updates |
+| `_index` | Concrete index holding the document | Distinguishing storage location, important during alias switches |
 
-Elasticsearch vẫn hỗ trợ các trường hợp dùng `version` và `version_type=external`. Nhưng khi ứng dụng muốn “chỉ sửa nếu document vẫn như lúc đọc”, **`if_seq_no` kết hợp `if_primary_term`** là cách OCC được tài liệu khuyến nghị. Đừng coi `_version` là một tên khác của `_seq_no`.
+Elasticsearch still supports cases using `version` and `version_type=external`. However, when an application wants "update only if the document is still as read", **`if_seq_no` combined with `if_primary_term`** is the officially recommended OCC approach. Do not treat `_version` as an alias for `_seq_no`.
 
-## 3. API nào trả về token OCC?
+## 3. Which APIs Return OCC Tokens?
 
-### 3.1. Get API — lựa chọn chính khi biết ID
+### 3.1. Get API — Primary Choice When ID Is Known
 
 ```http
 GET /courses/_doc/java-core
 ```
 
-Phản hồi **minh họa**:
+**Illustrative** response:
 
 ```json
 {
@@ -155,16 +155,16 @@ Phản hồi **minh họa**:
   "_source": {
     "course_id": "java-core",
     "title": "Java Core",
-    "description": "Lập trình Java căn bản",
+    "description": "Foundational Java programming",
     "status": "DRAFT",
     "editor": "system"
   }
 }
 ```
 
-Hai con số `18` và `2` chỉ minh họa; **không được hard-code** trong ứng dụng. `GET /{index}/_doc/{id}` có chế độ **realtime mặc định**, có thể nhìn thấy lần ghi đã thành công dù `_search` vẫn chưa refresh. Đây là đặc điểm hữu ích của vòng đọc-sửa-ghi. Khi có custom routing, Get/Update/Delete phải sử dụng routing nhất quán để đến đúng shard.
+The numbers `18` and `2` are illustrative only; **never hard-code them** in applications. `GET /{index}/_doc/{id}` runs in **real-time mode by default**, seeing acknowledged writes even before `_search` refreshes. This is helpful for read-modify-write loops. When using custom routing, Get/Update/Delete must supply consistent routing to reach the right shard.
 
-### 3.2. Search API — cần bật `seq_no_primary_term`
+### 3.2. Search API — Requires Enabling `seq_no_primary_term`
 
 ```http
 GET /courses/_search?seq_no_primary_term=true
@@ -178,62 +178,62 @@ GET /courses/_search?seq_no_primary_term=true
 }
 ```
 
-Khi bật tham số này, mỗi hit có thể chứa `_seq_no` và `_primary_term` tương ứng với lần sửa đổi của document. Không bật thì đừng giả định chúng luôn có trong search hits.
+When this parameter is enabled, each hit can include `_seq_no` and `_primary_term` corresponding to the document's modification. Without enabling it, do not assume they will always appear in search hits.
 
-**Phân biệt quan trọng:** Search là **near-real-time**; nếu document vừa sửa mà index chưa refresh, kết quả tìm kiếm có thể chưa thể hiện bản mới. Trong workflow sửa một document đã biết `_id`, dùng Get API để lấy tình trạng mới nhất thường rõ ràng hơn. Dù token lấy từ Search đã cũ, OCC vẫn có thể từ chối ghi bằng 409, nhưng UX có thể phải đọc lại.
+**Important distinction:** Search is **near-real-time**; if a document was just modified and the index has not refreshed, search results may not yet reflect the latest copy. In workflows editing a single document with a known `_id`, using the Get API to fetch the latest state is clearer. Even if tokens fetched from Search are stale, OCC will still reject the write with 409, though UX may force a re-read.
 
-## 4. Ba API ghi hỗ trợ điều kiện OCC
+## 4. Three Write APIs Supporting OCC Conditions
 
-| API | Mục đích | Cách gắn token OCC |
+| API | Purpose | How to Attach OCC Tokens |
 |---|---|---|
-| `PUT /{index}/_doc/{id}` | Index/thay thế toàn bộ document theo ID | `?if_seq_no=S&if_primary_term=T` |
-| `POST /{index}/_update/{id}` | Cập nhật một phần hoặc chạy script trên `_source` hiện tại | `?if_seq_no=S&if_primary_term=T` |
-| `DELETE /{index}/_doc/{id}` | Xóa document nếu trạng thái còn như lúc đọc | `?if_seq_no=S&if_primary_term=T` |
+| `PUT /{index}/_doc/{id}` | Index/replace entire document by ID | `?if_seq_no=S&if_primary_term=T` |
+| `POST /{index}/_update/{id}` | Partial update or run script on current `_source` | `?if_seq_no=S&if_primary_term=T` |
+| `DELETE /{index}/_doc/{id}` | Delete document if state still matches read | `?if_seq_no=S&if_primary_term=T` |
 
-S và T là **số thực tế** nhận từ Get/Search/response ghi. Cần truyền **cả hai** để biểu diễn một điều kiện rõ ràng, chứ không gửi một token đơn lẻ rồi kỳ vọng Elasticsearch suy ra phần còn lại.
+S and T are the **actual numbers** received from Get/Search/write responses. Pass **both** to express a valid condition rather than sending a single token and expecting Elasticsearch to infer the other.
 
-### 4.1. Index API: thay thế toàn bộ document
+### 4.1. Index API: Whole-Document Replacement
 
 ```http
 PUT /courses/_doc/java-core?if_seq_no=18&if_primary_term=2
 {
   "course_id": "java-core",
-  "title": "Java nền tảng",
-  "description": "Lập trình Java căn bản",
+  "title": "Java Foundations",
+  "description": "Foundational Java programming",
   "status": "DRAFT",
   "editor": "alice"
 }
 ```
 
-**Chỉ chạy ví dụ trên khi Get thật cho ra chính xác 18 và 2.** Nếu token khác, sửa URL theo response thật. Với Index API, JSON body được dùng làm **toàn bộ `_source` mới**; field cũ không có trong body có thể bị mất, ngay cả khi OCC thành công. OCC ngăn ghi đè **bản sửa mới của người khác**, không ngăn chính ứng dụng gửi một bản document thiếu field.
+**Run the example above only if an actual Get returned exactly 18 and 2.** If your tokens differ, update the URL per your actual response. With the Index API, the JSON body becomes the **entire new `_source`**; old fields omitted from the body will be lost even when OCC succeeds. OCC prevents overwriting **someone else's newer edit**, not your own application sending an incomplete document.
 
-### 4.2. Update API: partial update
+### 4.2. Update API: Partial Update
 
 ```http
 POST /courses/_update/java-core?if_seq_no=18&if_primary_term=2
 {
   "doc": {
-    "title": "Java nền tảng",
+    "title": "Java Foundations",
     "editor": "alice"
   }
 }
 ```
 
-Nếu điều kiện còn đúng, `_update` merge partial `doc` vào source hiện tại, thay vì phải gửi toàn bộ document. Tuy nhiên, Update API nội bộ vẫn **lấy document, áp thay đổi và index lại kết quả**; nó không phải thao tác sửa in-place trên một ô của index Lucene. `_source` phải khả dụng cho Update API.
+If the condition still holds, `_update` merges the partial `doc` into the existing source instead of requiring you to send the whole document. Internally, however, the Update API still **retrieves the document, applies changes, and reindexes the result**; it is not an in-place edit on a Lucene index cell. `_source` must be available for the Update API.
 
-### 4.3. Delete API: xóa có điều kiện
+### 4.3. Delete API: Conditional Delete
 
 ```http
 DELETE /courses/_doc/java-core?if_seq_no=18&if_primary_term=2
 ```
 
-Chỉ xóa nếu document còn khớp token. Với màn hình duyệt xóa hoặc workflow phê duyệt, điều này giúp tránh xóa nhầm bản mà một người khác vừa sửa. Đây là thao tác **phá hủy document**, nên ví dụ trong phần này chỉ để hiểu cú pháp; lab bên dưới có một ID khác dành riêng cho xóa.
+Deletes only if the document still matches the tokens. For moderation screens or approval workflows, this avoids accidentally deleting a record someone else just edited. Because this is a **destructive document operation**, the snippet here illustrates syntax only; the lab below uses a separate ID specifically for deletion.
 
-## 5. Lab chính: hai client cùng sửa một document
+## 5. Main Lab: Two Clients Concurrently Editing One Document
 
-**Môi trường:** Kibana Dev Tools → Console, Elasticsearch 8.19/9.x, tài khoản có quyền tạo index, ghi, đọc và xóa document ở **index lab riêng**. Lab cố ý tạo request lỗi HTTP 409; đó là **kết quả mong đợi**, không phải lỗi bài học. Không chạy trên index production.
+**Environment:** Kibana Dev Tools → Console, Elasticsearch 8.19/9.x, an account with permissions to create indices, write, read, and delete documents in a **dedicated lab index**. The lab intentionally triggers HTTP 409 errors; that is the **expected result**, not a lesson failure. Do not run against production indices.
 
-### Bước 1 — Tạo index và dữ liệu ban đầu
+### Step 1 — Create Index and Initial Data
 
 ```http
 PUT /occ_lab
@@ -258,24 +258,24 @@ PUT /occ_lab/_doc/course-1?refresh=wait_for
 {
   "course_id": "course-1",
   "title": "Java Core",
-  "description": "Lập trình Java căn bản",
+  "description": "Foundational Java programming",
   "status": "DRAFT",
   "editor": "system",
   "revision_note": "initial"
 }
 ```
 
-Phản hồi tạo document có `result: "created"`, `_seq_no`, `_primary_term` và `_version`. Những con số này tùy trạng thái cluster và thứ tự thao tác. Trong lab chỉ một primary, số `_seq_no` đầu tiên thường là 0, nhưng **không được mặc định** điều đó.
+The document creation response includes `result: "created"`, `_seq_no`, `_primary_term`, and `_version`. These numbers depend on cluster state and operation order. In a single-primary lab, the first `_seq_no` is often 0, yet **never assume** that value.
 
-`number_of_replicas: 0` chỉ để chạy lab đơn node mà không có replica unassigned; production cần thiết kế chịu lỗi và backup phù hợp.
+`number_of_replicas: 0` is only for running a single-node lab without unassigned replicas; production requires proper fault tolerance and backups.
 
-### Bước 2 — Cả Client A và Client B cùng đọc
+### Step 2 — Both Client A and Client B Read
 
 ```http
 GET /occ_lab/_doc/course-1
 ```
 
-Giả sử response là:
+Suppose the response is:
 
 ```json
 {
@@ -288,7 +288,7 @@ Giả sử response là:
   "_source": {
     "course_id": "course-1",
     "title": "Java Core",
-    "description": "Lập trình Java căn bản",
+    "description": "Foundational Java programming",
     "status": "DRAFT",
     "editor": "system",
     "revision_note": "initial"
@@ -296,34 +296,34 @@ Giả sử response là:
 }
 ```
 
-**Đây chỉ là ví dụ.** Hãy ghi lại **S = giá trị `_seq_no` thực tế** và **T = giá trị `_primary_term` thực tế** từ response của chính bạn. Giả sử A và B đều đã nhận được cùng S, T.
+**This is only an example.** Record **S = your actual `_seq_no` value** and **T = your actual `_primary_term` value** from your own response. Assume both A and B received the same S and T.
 
-### Bước 3 — Client A ghi cập nhật với token ban đầu
+### Step 3 — Client A Writes an Update with the Initial Tokens
 
-Trong URL sau, **thay `<S>` và `<T>` bằng các số vừa đọc**, ví dụ `0` và `1` nếu đúng trên cluster của bạn:
+In the URL below, **replace `<S>` and `<T>` with the numbers you just read**, e.g. `0` and `1` if those match your cluster:
 
 ```http
 POST /occ_lab/_update/course-1?if_seq_no=<S>&if_primary_term=<T>
 {
   "doc": {
-    "title": "Java nền tảng",
+    "title": "Java Foundations",
     "editor": "alice",
     "revision_note": "client-A"
   }
 }
 ```
 
-Đây là cú pháp **template để thay số bằng tay**, chưa phải request chạy nguyên văn. Khi token đúng, A thành công với `result: "updated"`; server trả token **mới**. Đọc lại:
+This is a **template to substitute values manually**, not a literal runnable request. When the tokens match, A succeeds with `result: "updated"`; the server returns **new** tokens. Read back:
 
 ```http
 GET /occ_lab/_doc/course-1
 ```
 
-Lúc này `title` là “Java nền tảng”; `status` vẫn `DRAFT`. `_seq_no` thường tăng, `_primary_term` có thể giữ nguyên nếu không có primary failover. Ghi lại token mới **S2, T2**.
+Now `title` is "Java Foundations"; `status` is still `DRAFT`. `_seq_no` increments, while `_primary_term` stays the same absent a primary failover. Record the new tokens **S2, T2**.
 
-### Bước 4 — Client B ghi bằng token **cũ S, T**
+### Step 4 — Client B Writes Using the **Stale Tokens S, T**
 
-B đang giữ snapshot cũ và muốn đổi `status`:
+B still holds the old snapshot and wants to change `status`:
 
 ```http
 POST /occ_lab/_update/course-1?if_seq_no=<S>&if_primary_term=<T>
@@ -336,7 +336,7 @@ POST /occ_lab/_update/course-1?if_seq_no=<S>&if_primary_term=<T>
 }
 ```
 
-Lưu ý vẫn dùng **S, T của bước 2**, không dùng S2, T2. Elasticsearch phải từ chối với **HTTP 409** và lỗi kiểu `version_conflict_engine_exception` vì document đã bị A sửa. Một phản hồi minh họa:
+Notice it still uses **S, T from step 2**, not S2, T2. Elasticsearch must reject it with **HTTP 409** and an error like `version_conflict_engine_exception` because A already modified the document. Illustrative response:
 
 ```json
 {
@@ -348,17 +348,17 @@ Lưu ý vẫn dùng **S, T của bước 2**, không dùng S2, T2. Elasticsearch
 }
 ```
 
-Chuỗi `reason` thực tế thay đổi theo phiên bản và tình trạng shard; không viết parser phụ thuộc vào nguyên văn thông điệp. Kết quả mong đợi là **B không ghi đè thay đổi của A**.
+The actual `reason` string varies by version and shard state; do not write a parser relying on exact wording. The expected outcome is that **B does not overwrite A's change**.
 
-### Bước 5 — B giải quyết xung đột một cách có ý thức
+### Step 5 — B Resolves the Conflict Deliberately
 
-B cần quyết định theo quy tắc nghiệp vụ: liệu `status=PUBLISHED` còn hợp lệ sau khi A đổi tiêu đề không? Giả sử có.
+B must decide per business rules: is `status=PUBLISHED` still valid after A changed the title? Suppose yes.
 
-1. B chạy `GET /occ_lab/_doc/course-1` để đọc bản hiện tại.
-2. B so với snapshot cũ, xác định field nào thay đổi và điều kiện phê duyệt có còn đúng.
-3. B áp patch `status` lên bản mới **sau khi người dùng/quy tắc nghiệp vụ chấp nhận**.
-4. B gửi request có token **S2, T2** của bản mới.
-5. Nếu lại 409, giới hạn số lần retry, báo xung đột hoặc yêu cầu người dùng tải lại.
+1. B runs `GET /occ_lab/_doc/course-1` to read the current version.
+2. B compares against its old snapshot to identify which fields changed and whether approval criteria still hold.
+3. B applies the `status` patch onto the new copy **after the user or business rule approves**.
+4. B sends the request with the new tokens **S2, T2**.
+5. If 409 occurs again, bound retry attempts, report the conflict, or ask the user to reload.
 
 ```http
 POST /occ_lab/_update/course-1?if_seq_no=<S2>&if_primary_term=<T2>
@@ -371,22 +371,22 @@ POST /occ_lab/_update/course-1?if_seq_no=<S2>&if_primary_term=<T2>
 }
 ```
 
-Nếu vẫn không có thay đổi cạnh tranh khác, response thành công. Kiểm tra:
+If no other concurrent edit intervened, the response succeeds. Verify:
 
 ```http
 GET /occ_lab/_doc/course-1
 ```
 
-Kết quả kỳ vọng: `title` của A được giữ và `status` của B được áp. OCC bảo vệ cơ sở cho **quyết định merge**, không tự quyết định field nào là đúng.
+Expected result: A's `title` is preserved and B's `status` is applied. OCC provides the foundation for **informed merge decisions**, rather than automatically deciding which field wins.
 
-### Bước 6 — Thử xóa có điều kiện trên một document riêng
+### Step 6 — Try Conditional Delete on a Separate Document
 
 ```http
 PUT /occ_lab/_doc/temp-1?refresh=wait_for
 {
   "course_id": "temp-1",
-  "title": "Tài liệu tạm",
-  "description": "Dùng để thử delete",
+  "title": "Temporary document",
+  "description": "Used for testing delete",
   "status": "DRAFT",
   "editor": "system",
   "revision_note": "temp"
@@ -395,25 +395,25 @@ PUT /occ_lab/_doc/temp-1?refresh=wait_for
 GET /occ_lab/_doc/temp-1
 ```
 
-Ghi S3, T3 từ Get. Sau đó:
+Record S3, T3 from Get. Then:
 
 ```http
 DELETE /occ_lab/_doc/temp-1?if_seq_no=<S3>&if_primary_term=<T3>
 ```
 
-Nếu chưa có ghi xen vào, xóa thành công. Nếu người khác vừa sửa `temp-1`, request xóa bị từ chối 409. Với custom routing, nhớ gửi cùng `routing` đã dùng lúc tạo.
+If no intervening write occurred, the delete succeeds. If someone else just modified `temp-1`, the delete is rejected with 409. With custom routing, remember to pass the same `routing` used at creation.
 
-### Bước 7 — Dọn index lab
+### Step 7 — Clean Up the Lab Index
 
 ```http
 DELETE /occ_lab
 ```
 
-Chỉ xóa index do bạn tạo cho bài học, sau khi không còn cần dữ liệu. **Không** chạy lệnh này trên production hoặc tài nguyên dùng chung.
+Delete only the index you created for the lesson once you no longer need the data. **Do not** run this command on production or shared resources.
 
-## 6. `retry_on_conflict` khác với CAS và retry của client
+## 6. `retry_on_conflict` Differs from CAS and Client Retries
 
-Update API có tham số `retry_on_conflict`, ví dụ:
+The Update API has a `retry_on_conflict` parameter, for example:
 
 ```http
 POST /occ_lab/_update/course-1?retry_on_conflict=3
@@ -424,22 +424,22 @@ POST /occ_lab/_update/course-1?retry_on_conflict=3
 }
 ```
 
-Trong ví dụ trên, nếu Update API gặp conflict nội bộ khi đọc/sửa/index document, Elasticsearch có thể **đọc lại bản hiện tại và thử áp update** tối đa theo số lần cấu hình. Tham số mặc định là 0. Nó hữu ích khi phép cập nhật đơn giản có thể áp lại lên source mới mà không làm sai nghiệp vụ.
+In this example, if the Update API encounters an internal conflict while reading/modifying/indexing the document, Elasticsearch can **re-read the current version and re-attempt the update** up to the configured limit. The default is 0. It is useful when a simple update can be safely re-applied onto the latest source without breaking business logic.
 
-**Điểm khác biệt:**
+**Key differences:**
 
-| Phương pháp | Elasticsearch có thể tự đọc lại/đánh giá update? | Dành cho |
+| Method | Can Elasticsearch Automatically Re-Read/Re-Evaluate Update? | Intended For |
 |---|---|---|
-| `if_seq_no` + `if_primary_term` | Chỉ chấp nhận khi token **cụ thể** khớp; stale token bị 409 | Ghi trên snapshot mà client đã kiểm tra |
-| `retry_on_conflict` của Update API | Có thể thử lại việc update trong server khi gặp conflict | Partial update/script chấp nhận áp lên bản source mới |
-| Client retry cùng request CAS sau HTTP 409 | **Không có ích** nếu vẫn dùng token cũ | Phải GET lại, merge/recompute và tạo token mới |
-| Client retry sau timeout/network error | Phụ thuộc request đã được áp chưa và thao tác có idempotent không | Cần chính sách retry + idempotency rõ ràng |
+| `if_seq_no` + `if_primary_term` | Accepts only when the **specific** tokens match; stale tokens get 409 | Writes tied to a snapshot the client inspected |
+| Update API `retry_on_conflict` | Can retry the update server-side on internal conflict | Partial updates/scripts safe to apply onto the latest source |
+| Client retries same CAS request after HTTP 409 | **Useless** if keeping the stale tokens | Must re-GET, merge/recompute, and use new tokens |
+| Client retries after timeout/network error | Depends on whether the request was applied and is idempotent | Requires explicit retry + idempotency policy |
 
-Không lấy `retry_on_conflict=10` làm giải pháp chung cho việc **hai người dùng cùng sửa một form**: nó không hỏi người dùng về xung đột giữa các ý định chỉnh sửa. Nếu B gửi partial `doc` chứa giá trị cũ cho cùng field mà A vừa sửa, retry có thể dẫn tới **last write wins** trên field đó.
+Do not use `retry_on_conflict=10` as a blanket fix when **two users edit the same form**: it never asks users about conflicting intents. If B sends a partial `doc` holding an old value for the exact field A just edited, retrying can effectively cause **last write wins** on that field.
 
-### 6.1. Script update: tránh vòng GET rồi ghi ở client cho phép cộng
+### 6.1. Scripted Updates: Avoid Client-Side GET-Then-Write Loops for Additions
 
-Khi nhiều sự kiện làm tăng bộ đếm, tránh quy trình mỗi client GET count rồi PUT count+1 từ snapshot cũ:
+When multiple events increment a counter, avoid having each client GET count and then PUT count+1 from a stale snapshot:
 
 ```http
 POST /occ_lab/_update/course-1?retry_on_conflict=3
@@ -454,78 +454,78 @@ POST /occ_lab/_update/course-1?retry_on_conflict=3
 }
 ```
 
-Với trường `view_count` chưa khai báo trong mapping lab, Elasticsearch có thể dynamic-map số này thành numeric tùy thiết lập; trên production nên **khai báo mapping** và giữ type nhất quán trước. Script được chạy dựa trên source hiện tại của lần update và có thể được chạy lại trong retry nội bộ. Nó giúp tránh lost update do đọc count trên client rồi đặt bằng một giá trị cũ.
+Since `view_count` was not declared in the lab mapping, Elasticsearch may dynamically map this number as numeric depending on settings; in production, **declare mappings explicitly** and keep types consistent upfront. The script runs against the current source during the update and can re-run during internal retries. This prevents lost updates caused by reading a count client-side and writing back a stale value.
 
-**Cảnh báo idempotency:** phép cộng `+1` không **idempotent** nếu client gửi lại cùng một event sau khi request trước đã được server áp nhưng phản hồi bị mất. `retry_on_conflict` không cấp bảo đảm exactly-once đối với event trùng lặp. Khi cần đếm chính xác tác vụ hoặc thanh toán, thiết kế **event ID**, deduplication, transaction/outbox tại nguồn dữ liệu phù hợp thay vì tin vào retry.
+**Idempotency warning:** a `+1` increment is **not idempotent** if the client resends the same event after the server applied the previous request yet the response was lost. `retry_on_conflict` does not provide exactly-once guarantees for duplicate events. When exact counts are required for tasks or billing, design **event IDs**, deduplication, or transactional/outbox patterns at the authoritative source rather than relying on retries.
 
 ### 6.2. `detect_noop`
 
-`_update` có mặc định `detect_noop: true` cho partial update: nếu patch không đổi giá trị, API có thể trả `result: "noop"`. `noop` là tín hiệu về việc không có thay đổi được ghi, **không** phải bằng chứng rằng request ban đầu chưa từng được nhận. Đừng tự suy diễn sequence number luôn tăng sau mọi lệnh `_update`.
+`_update` defaults to `detect_noop: true` for partial updates: if a patch changes no values, the API may return `result: "noop"`. `noop` indicates no change was written, **not** proof that the original request was never received. Do not assume sequence numbers always increment after every `_update` call.
 
-## 7. Index API, Update API và thao tác tạo mới có điều kiện
+## 7. Index API, Update API, and Conditional Creation
 
-| Nhu cầu | API phù hợp | Điều cần chú ý |
+| Need | Appropriate API | Watch Out For |
 |---|---|---|
-| **Tạo duy nhất một lần** theo ID | `PUT /{index}/_create/{id}` hoặc `PUT /{index}/_doc/{id}?op_type=create` | Nếu ID đã tồn tại, conflict; không cần GET trước để tránh race |
-| Ghi/ghi đè **toàn bộ** source | `PUT /{index}/_doc/{id}` | Không OCC thì có thể overwrite thay đổi đồng thời |
-| Ghi đè khi đúng snapshot vừa đọc | Index API + `if_seq_no`/`if_primary_term` | Server kiểm tra trước khi thay source |
-| Cập nhật một vài field | `POST /{index}/_update/{id}` với `doc` | Partial merge, nội bộ reindex; cần `_source` |
-| Tăng bộ đếm dựa trên giá trị hiện tại | `_update` với Painless script | Cân nhắc `retry_on_conflict` và event idempotency |
-| Xóa khi đúng snapshot đã duyệt | Delete API + cặp token | Nếu vừa bị sửa, 409 thay vì xóa âm thầm |
-| Nạp nhiều thao tác | `POST /_bulk` | Mỗi item có thể thành công/thất bại độc lập |
+| **Create exactly once** by ID | `PUT /{index}/_create/{id}` or `PUT /{index}/_doc/{id}?op_type=create` | If ID exists, conflicts; avoids a GET-before-create race |
+| Write/overwrite **entire** source | `PUT /{index}/_doc/{id}` | Without OCC, can overwrite concurrent edits |
+| Overwrite only if matching read snapshot | Index API + `if_seq_no`/`if_primary_term` | Server validates before replacing source |
+| Update a few fields | `POST /{index}/_update/{id}` with `doc` | Partial merge, internally reindexes; requires `_source` |
+| Increment counter from current value | `_update` with Painless script | Consider `retry_on_conflict` and event idempotency |
+| Delete if matching reviewed snapshot | Delete API + token pair | Returns 409 if recently edited instead of silently deleting |
+| Submit multiple operations | `POST /_bulk` | Each item can succeed or fail independently |
 
-### 7.1. Tạo document mới bằng `op_type=create`
+### 7.1. Creating a New Document with `op_type=create`
 
-Nếu hai client cùng tạo `course-2`, một request `_create` có thể thành công; request kia nhận conflict thay vì ghi đè. Đây là cách ngăn **duplicate ID** khi cần “chỉ tạo nếu chưa có”.
+If two clients simultaneously create `course-2`, one `_create` request succeeds while the other receives a conflict instead of overwriting. This prevents **duplicate IDs** when "create only if absent" is required.
 
 ```http
 PUT /occ_lab/_create/course-2
 {
   "course_id": "course-2",
-  "title": "Spring Boot căn bản",
-  "description": "Giới thiệu Spring Boot",
+  "title": "Spring Boot Basics",
+  "description": "Introduction to Spring Boot",
   "status": "DRAFT",
   "editor": "system",
   "revision_note": "created"
 }
 ```
 
-Lặp lại chính request trên sẽ báo conflict nếu document còn tồn tại. Đây là kiểm soát điều kiện **tồn tại**, khác với kiểm soát **snapshot đã đọc** qua `if_seq_no`/`if_primary_term`. Trong data stream, thao tác index trực tiếp thường chỉ cho phép **create**; Update/Delete cần nhắm đến backing index phù hợp theo tài liệu API.
+Repeating the exact same request raises a conflict if the document still exists. This is an **existence** check, different from checking **a read snapshot** via `if_seq_no`/`if_primary_term`. In data streams, direct index operations normally permit **create** only; updates/deletes must target the appropriate backing index per API rules.
 
-### 7.2. `refresh` không thay thế OCC
+### 7.2. `refresh` Does Not Replace OCC
 
-Elasticsearch phân biệt:
+Elasticsearch distinguishes:
 
-- **Write success/acknowledgement:** thao tác ghi được chấp nhận, phản hồi chứa token mới.
-- **Search visibility:** document trở nên nhìn thấy bởi `_search` sau refresh (near-real-time).
-- **Get realtime:** Get theo ID mặc định có thể thấy thay đổi trước lúc search refresh.
-- **Concurrent write protection:** điều kiện `if_seq_no`/`if_primary_term`.
+- **Write success/acknowledgement:** the write is accepted, and the response contains new tokens.
+- **Search visibility:** the document becomes visible to `_search` after refresh (near-real-time).
+- **Real-time Get:** Get by ID can observe changes before a search refresh by default.
+- **Concurrent write protection:** `if_seq_no`/`if_primary_term` preconditions.
 
-`refresh=wait_for` có thể chờ search visibility, nhưng **không ngăn lost update** nếu client ghi đè không kèm token. Ngược lại, OCC có thể hoạt động đúng dù ngay sau ghi Search chưa thấy bản mới. Không trộn khái niệm consistency/visibility này với replica count hoặc tính bền vững của snapshot.
+`refresh=wait_for` waits for search visibility, yet **does not prevent lost updates** if a client overwrites without tokens. Conversely, OCC works properly even if Search does not immediately see the new version right after a write. Do not conflate visibility/consistency settings with replica count or snapshot durability.
 
-## 8. OCC trong Bulk API và Update by Query
+## 8. OCC in the Bulk API and Update by Query
 
-### 8.1. Bulk API: kiểm soát tại từng item
+### 8.1. Bulk API: Per-Item Control
 
-Bulk nhận **NDJSON** (newline-delimited JSON), mỗi dòng metadata xác định thao tác, tiếp theo là dòng source/update payload nếu thao tác cần body. Có thể đặt `if_seq_no`/`if_primary_term` trên metadata của từng action phù hợp.
+Bulk accepts **NDJSON** (newline-delimited JSON): each metadata line specifies an operation, followed by a source/update payload line if required. You can specify `if_seq_no`/`if_primary_term` in the metadata of each applicable action.
 
-Ví dụ **minh họa** hai thao tác Index và Update:
+**Illustrative** example combining Index and Update:
 
 ```http
 POST /_bulk
 {"index":{"_index":"occ_lab","_id":"course-1","if_seq_no":12,"if_primary_term":1}}
-{"course_id":"course-1","title":"Java mở rộng","description":"Nâng cao","status":"DRAFT","editor":"bulk","revision_note":"bulk-index"}
+{"course_id":"course-1","title":"Advanced Java","description":"Deep dive","status":"DRAFT","editor":"bulk","revision_note":"bulk-index"}
 {"update":{"_index":"occ_lab","_id":"course-2","if_seq_no":13,"if_primary_term":1}}
 {"doc":{"editor":"bulk"}}
 ```
 
-**Số 12/1 và 13/1 chỉ là ví dụ; phải dùng token thật từ từng document nếu chạy.** Bulk response có trường `errors` tổng và `items` chi tiết. HTTP 200 cho **toàn bulk** không bảo đảm mọi item đều thành công; một item có thể trả `status:409` trong khi item khác thành công. Ứng dụng cần phân loại và xử lý **theo từng item**.
+**Numbers `12/1` and `13/1` are examples only; supply real tokens from each document if running.** The Bulk response includes an overall `errors` flag and detailed `items`. HTTP 200 for the **overall bulk** does not guarantee every item succeeded; one item can return `status:409` while another succeeds. Applications must classify and handle outcomes **per item**.
 
-Đối với bulk `update`, metadata còn có thể hỗ trợ `retry_on_conflict`. Không nên bật retry mù trên các update yêu cầu bảo toàn snapshot của người dùng. Với bulk index/delete, kiểm tra API đúng phiên bản về thuộc tính điều kiện và permission.
+For bulk `update`, metadata also supports `retry_on_conflict`. Do not blindly enable retries on updates meant to preserve a user's snapshot. For bulk index/delete, verify version-specific conditional attributes and permissions.
 
-### 8.2. Update by Query: xung đột theo snapshot khi quét nhiều document
+### 8.2. Update by Query: Snapshot Conflicts When Scanning Many Documents
 
-`POST /{index}/_update_by_query` truy vấn các document khớp một điều kiện, lấy snapshot ban đầu rồi cập nhật thành nhiều batch. Nếu document bị thay đổi sau khi snapshot được lấy, thao tác với document đó có thể gặp version conflict.
+`POST /{index}/_update_by_query` queries matching documents, captures an initial snapshot, and updates in batches. If a document changes after the snapshot was taken, updating that document can hit a version conflict.
 
 ```http
 POST /occ_lab/_update_by_query?conflicts=proceed&wait_for_completion=true
@@ -545,151 +545,151 @@ POST /occ_lab/_update_by_query?conflicts=proceed&wait_for_completion=true
 }
 ```
 
-`conflicts=proceed` nghĩa là **đếm và bỏ qua document xung đột, tiếp tục xử lý document khác**, không phải ép ghi đè hoặc tự merge. Response chứa `version_conflicts`, `updated`, `failures`. Dù một batch gặp lỗi sau đó, các document đã update thành công **không được rollback tập thể**. Đây không phải transaction nhiều document.
+`conflicts=proceed` means **count and skip conflicted documents and continue processing others**, not force-overwrite or auto-merge. The response contains `version_conflicts`, `updated`, and `failures`. Even if a later batch fails, documents already updated successfully are **not rolled back together**. This is not a multi-document transaction.
 
-Khi dùng `conflicts=abort` (mặc định), tác vụ dừng khi gặp version conflict theo quy tắc API. Các thao tác đã thành công trước đó vẫn giữ kết quả. Cần báo cáo tỉ lệ conflict và quyết định có cần chạy lại theo danh sách document còn thiếu.
+With `conflicts=abort` (the default), the task stops on a version conflict per API rules. Previously completed operations keep their results. Report conflict rates and decide whether to rerun on the remaining missing documents.
 
-### 8.3. Delete by Query và Reindex
+### 8.3. Delete by Query and Reindex
 
-Các tác vụ `_delete_by_query` và `_reindex` cũng có xử lý conflict và kết quả theo batch, nhưng mục đích khác nhau. `_delete_by_query` có thể xóa nhiều document đã khớp query; phải giới hạn mục tiêu cẩn thận. `_reindex` sao chép dữ liệu từ source sang destination và có quy tắc external versioning riêng.
+`_delete_by_query` and `_reindex` also handle conflicts and batched outcomes, though with different goals. `_delete_by_query` removes documents matching a query; scope targets carefully. `_reindex` copies data from source to destination and has its own external versioning options.
 
-Không suy rằng `conflicts=proceed` biến mọi tác vụ thành an toàn; nó có thể **bỏ qua phần dữ liệu đang bị sửa**, tạo kết quả chưa đầy đủ. Khi migrate mapping/analyzer/vector fields, phải kiểm tra số document, tính nhất quán của dữ liệu và những ghi phát sinh trong lúc reindex, trước khi đổi alias.
+Do not assume `conflicts=proceed` makes every task safe; it can **skip actively edited records**, leaving incomplete results. When migrating mappings, analyzers, or vector fields, verify document counts, data consistency, and writes arriving during reindexing before switching aliases.
 
-## 9. External versioning: tình huống khác OCC bằng token Elasticsearch
+## 9. External Versioning: A Different Use Case from Elasticsearch OCC Tokens
 
-Một hệ thống có **database nguồn** và Elasticsearch chỉ là search index có thể muốn dùng **revision/sequence từ nguồn** để bỏ qua sự kiện đến sai thứ tự. Ví dụ DB phát ra event phiên bản 7 và 8; vì network, event 8 đến Elasticsearch trước event 7. Nếu cứ Index thông thường, event 7 đến sau sẽ ghi đè dữ liệu mới.
+A system with an **authoritative source database** where Elasticsearch is just a search index may want to use **source-assigned revisions/sequences** to discard out-of-order events. For example, the DB emits events version 7 and 8; due to network delays, event 8 reaches Elasticsearch before event 7. Without protection, late event 7 would overwrite newer data.
 
-Index API hỗ trợ:
+The Index API supports:
 
 ```http
 PUT /occ_lab/_doc/course-3?version=8&version_type=external
 {
   "course_id": "course-3",
-  "title": "Java phiên bản 8",
-  "description": "Đồng bộ từ database",
+  "title": "Java version 8",
+  "description": "Synced from database",
   "status": "PUBLISHED",
   "editor": "db-sync",
   "revision_note": "source-rev-8"
 }
 ```
 
-Với `version_type=external`, Elasticsearch chỉ chấp nhận nếu version được cung cấp **lớn hơn** version của document hiện tại (hoặc document chưa tồn tại theo quy tắc API). Nếu event revision 7 đến sau, nó bị từ chối conflict.
+With `version_type=external`, Elasticsearch accepts the write only if the supplied version is **strictly greater than** the document's current version (or if the document does not yet exist per API rules). When revision 7 arrives later, it is rejected with a conflict.
 
 ```http
 PUT /occ_lab/_doc/course-3?version=7&version_type=external
 {
   "course_id": "course-3",
-  "title": "Java phiên bản 7",
-  "description": "Dữ liệu cũ",
+  "title": "Java version 7",
+  "description": "Stale data",
   "status": "DRAFT",
   "editor": "db-sync",
   "revision_note": "source-rev-7"
 }
 ```
 
-**Dự kiến:** 409 vì version 7 thấp hơn version đã lưu là 8. Cần quản lý version tăng đơn điệu **theo document** tại nguồn. External versioning không thể được sử dụng tùy tiện cùng với một hệ thống ghi trực tiếp khác không theo cùng quy ước revision.
+**Expected:** 409 because version 7 is lower than stored version 8. The source must maintain monotonically increasing versions **per document**. External versioning cannot be mixed arbitrarily with another direct writer that does not follow the same revision convention.
 
-| Khía cạnh | OCC `if_seq_no`/`if_primary_term` | `version_type=external` |
+| Aspect | OCC `if_seq_no`/`if_primary_term` | `version_type=external` |
 |---|---|---|
-| Ai sinh token/version? | Elasticsearch | Nguồn bên ngoài (DB, CDC, event log…) |
-| Mục đích chính | Kiểm tra document chưa thay đổi kể từ lần đọc | Từ chối các bản snapshot/event cũ tới không đúng thứ tự |
-| Có cần GET trước không? | Thường cần để lấy token | Không bắt buộc nếu nguồn đã sinh version |
-| Điều kiện thành công | Token cặp khớp bản hiện tại | Version mới **lớn hơn** version hiện tại |
-| Dùng cho mọi Update API script? | Cặp token hỗ trợ Update API | External versioning chủ yếu trên Index/Bulk index theo hợp đồng API; không mặc định dùng cho `_update` |
-| Cần quản lý xóa và tái tạo? | Có, theo trạng thái document hiện tại | Có, phải quản lý tombstone/version của nguồn và cửa sổ giữ thông tin xóa |
+| Who generates the token/version? | Elasticsearch | External source (DB, CDC, event log…) |
+| Primary purpose | Verify document has not changed since read | Reject stale snapshots/events arriving out of order |
+| Requires prior GET? | Typically yes to obtain tokens | Not required if source already supplies the version |
+| Success condition | Token pair matches current document | New version is **strictly greater** than current version |
+| Works for all Update API scripts? | Token pair supports the Update API | External versioning is primarily for Index/Bulk index per API contract; not normally used on `_update` |
+| Needs delete and recreation management? | Yes, per current document state | Yes, must manage source tombstones/versions and delete retention window |
 
-Chế độ `external_gte` cho phép version **bằng hoặc cao hơn**, nhưng tài liệu Elastic cảnh báo rằng dùng sai có thể gây **mất dữ liệu**: hai payload khác nhau với cùng version có thể ghi đè nhau. Chỉ dùng khi điều kiện idempotency và nguồn dữ liệu được xác minh nghiêm ngặt.
+`external_gte` allows versions **greater than or equal to** the stored version, yet Elastic's documentation warns that misuse can cause **data loss**: two different payloads sharing the same version can overwrite each other. Use it only when idempotency conditions and data sources are strictly verified.
 
-## 10. Failure, failover và phạm vi bảo đảm
+## 10. Failures, Failovers, and Guarantee Boundaries
 
-### 10.1. Vì sao primary term quan trọng trong cluster phân tán?
+### 10.1. Why Does Primary Term Matter in a Distributed Cluster?
 
 ```text
 Client X ----> Primary P (term T) ----> Replica R
                   |
-               Node lỗi
+               Node fails
                   v
-              Replica R được promote
-              làm primary mới (term T+1)
+              Replica R promoted
+              as new primary (term T+1)
                   |
-Client Y ----> Primary mới ----> ghi thao tác tiếp theo
+Client Y ----> New primary ----> writes next operation
 ```
 
-Khi primary thay đổi, term mới giúp phân biệt thế hệ primary. Một request chứa token cũ từ phiên bản document trước failover không được mặc nhiên áp lên document đã sửa ở thế hệ mới. Elasticsearch phối hợp `_seq_no` và `_primary_term` để tránh cập nhật lỗi thời.
+When the primary changes, the new term distinguishes primary generations. A request bearing stale tokens from a document version prior to failover will not blindly apply onto a document modified in the new generation. Elasticsearch pairs `_seq_no` and `_primary_term` to prevent stale updates.
 
-**Không lấy `_primary_term` làm bằng chứng node nào đang là primary** hoặc thời điểm chính xác node fail; đây là metadata nội bộ của phiên bản thao tác. Số term có thể lớn hơn 1 trong lab lâu chạy hoặc sau failover, vì vậy không đoán giá trị.
+**Do not use `_primary_term` as proof of which node is primary** or the exact timestamp a node failed; it is internal metadata of the operation version. Term numbers can exceed 1 in long-lived labs or after failovers, so never guess values.
 
-### 10.2. OCC bảo vệ điều gì và không bảo vệ điều gì?
+### 10.2. What OCC Protects and What It Does Not Protect
 
-OCC giúp **phát hiện stale write trên một document** khi có token và metadata phù hợp. Nó không:
+OCC **detects stale writes on a single document** when valid tokens and metadata are supplied. It does not:
 
-- Cấp khóa trên document cho đến khi người dùng nhấn Lưu.
-- Bảo đảm mỗi yêu cầu HTTP được xử lý **đúng một lần** nếu retry sau mất kết nối.
-- Cung cấp ACID transaction xuyên nhiều document, index, DB, message queue hoặc API ngoài.
-- Tự giải quyết **business invariants** như “không được bán quá số lượng tồn kho” trên nhiều document.
-- Thay thế phân quyền, TLS, backup/snapshot, replica và kiểm thử restore.
-- Bảo đảm `_search` ngay lập tức nhìn thấy document mới trước refresh.
-- Tự merge những thay đổi xung đột trên cùng field.
+- Lock the document until the user clicks Save.
+- Guarantee every HTTP request runs **exactly once** when retried after a dropped connection.
+- Provide ACID transactions across multiple documents, indices, databases, message queues, or external APIs.
+- Automatically enforce **business invariants** like "never sell beyond available stock" across multiple documents.
+- Replace authorization, TLS, backups/snapshots, replicas, and restore testing.
+- Guarantee `_search` immediately sees the new document before a refresh.
+- Automatically merge conflicting edits on the same field.
 
-Một phương án “đọc A, đọc B, rồi cập nhật cả hai nếu đủ điều kiện” cần điều phối ngoài Elasticsearch nếu invariant phải đúng **nguyên tử** giữa hai tài nguyên. Với dữ liệu tài chính/đơn hàng, database nguồn có transaction và Elasticsearch là read model thường là kiến trúc dễ kiểm soát hơn.
+A pattern like "read A, read B, then update both if a condition holds" requires coordination outside Elasticsearch if the invariant must be **atomic** across two resources. For financial/order data, keeping a transactional database as source of truth and Elasticsearch as a read model is generally easier to reason about.
 
-### 10.3. Index alias và custom routing
+### 10.3. Index Aliases and Custom Routing
 
-Cặp token OCC có ý nghĩa trong **phạm vi document thực tế**. Nếu ứng dụng đọc từ alias trỏ `courses-v1` rồi alias được chuyển sang `courses-v2` trước khi ghi, không được giả định token cũ an toàn cho index mới. Tên index cụ thể, ID và routing (nếu dùng) cần được liên kết với snapshot được đọc. Khi có migration alias, ứng dụng phải có quy tắc xử lý request đang mở hoặc đọc lại trên index đích trước khi ghi.
+OCC token pairs are meaningful within **the scope of a concrete document**. If an application reads from an alias pointing to `courses-v1` and the alias switches to `courses-v2` before the write, never assume the old tokens are safe for the new index. Concrete index name, ID, and routing (if used) should be tied to the read snapshot. During alias migrations, applications need rules for handling in-flight requests or re-reading from the target index before writing.
 
-Nếu custom routing được dùng khi index, thì Get/Update/Delete phải mang **đúng routing**; nếu không, có thể truy cập sai shard hoặc nhận 404 và làm sai quy trình OCC. Đừng hiểu lỗi 404 do routing như bằng chứng document thực sự không tồn tại ở mọi shard.
+If custom routing was used at index time, Get/Update/Delete must pass **the exact same routing**; otherwise, requests can hit the wrong shard or return 404, breaking OCC. Do not interpret a routing-induced 404 as proof that the document does not exist anywhere.
 
-## 11. Chiến lược xử lý HTTP 409 trong Java/Spring Boot
+## 11. Strategies for Handling HTTP 409 in Java/Spring Boot
 
-Khi một REST API của ứng dụng nhận yêu cầu lưu document, có thể triển khai quy trình:
+When an application REST API handles a save request, it can implement this workflow:
 
 ```text
-GET /courses/{id} từ Elasticsearch
+GET /courses/{id} from Elasticsearch
         |
- Trả form + token (seqNo, primaryTerm)
+ Return form + tokens (seqNo, primaryTerm)
         |
- Người dùng sửa dữ liệu
+ User edits data
         |
- PUT /api/courses/{id} cùng token
+ PUT /api/courses/{id} with tokens
         |
- Backend validate quyền + body
+ Backend validates permissions + body
         |
- Gửi Update/Index có cặp token
+ Send Update/Index with token pair
         |
   +-----+---------------------------+
   |                                 |
- Success                           HTTP 409
+Success                           HTTP 409
   |                                 |
- Trả document/token mới        GET bản mới, so diff
+Return new doc/tokens       GET latest copy, diff changes
                                     |
                        +------------+-------------+
                        |                          |
-                 Merge được theo quy tắc      Cùng field/ý định xung đột
+                 Auto-mergeable per rules   Same field/intent conflict
                        |                          |
-                 Retry token mới            Trả 409 cho frontend
-                       |                    và dữ liệu hiện tại
+                 Retry with new tokens      Return 409 to frontend
+                       |                    with current data
                        v                          |
-                Thành công                  Người dùng quyết định
+                    Success                  User decides
 ```
 
-### 11.1. Dữ liệu request cần mang theo
+### 11.1. Request Data to Carry
 
-Ví dụ REST DTO do ứng dụng tự định nghĩa:
+Example application-defined REST DTO:
 
 ```json
 {
-  "title": "Java Nền tảng",
+  "title": "Java Foundations",
   "status": "DRAFT",
   "expectedSeqNo": 18,
   "expectedPrimaryTerm": 2
 }
 ```
 
-Hai trường `expected*` là **metadata kiểm soát concurrency của ứng dụng**, không phải field cần lưu vào `_source`. Backend phải kiểm tra quyền sửa, giá trị field và danh tính tài khoản. Không cho người dùng sửa tùy tiện trường `editor`/`owner` chỉ bằng cách gửi trong body. OCC không phải lớp xác thực/ủy quyền.
+The two `expected*` fields are **application concurrency-control metadata**, not fields to store inside `_source`. The backend must verify edit permissions, field values, and user identity. Never let users arbitrarily overwrite `editor`/`owner` fields simply by sending them in the body. OCC is not an authentication/authorization layer.
 
-### 11.2. Java API Client: Get rồi Update có điều kiện
+### 11.2. Java API Client: Get Then Conditional Update
 
-Một ví dụ Java định hướng sử dụng **Elasticsearch Java API Client** (bỏ qua khởi tạo client, dependency và lớp `Course`):
+Java example using the **Elasticsearch Java API Client** (omitting client initialization, dependencies, and the `Course` class):
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -715,91 +715,91 @@ try {
               .id("course-1")
               .ifSeqNo(seqNo)
               .ifPrimaryTerm(primaryTerm)
-              .doc(new CoursePatch("Java nền tảng")),
+              .doc(new CoursePatch("Java Foundations")),
         Course.class
     );
-    // Dùng updated.seqNo()/updated.primaryTerm() nếu cần tiếp tục cập nhật.
+    // Use updated.seqNo()/updated.primaryTerm() if further updates follow.
 } catch (ElasticsearchException e) {
     if (e.status() == 409) {
-        // Đọc lại, so sánh thay đổi, báo conflict hoặc merge theo nghiệp vụ.
+        // Re-read, compare changes, report conflict or merge per business rules.
     } else {
         throw e;
     }
 }
 ```
 
-**Điểm cần kiểm tra khi biên dịch:** API getters, xử lý nullable metadata và serializer của `CoursePatch` có thể khác theo phiên bản client; đoạn trên thể hiện ý tưởng, **không phải chương trình độc lập**. Trong hệ thống thật, với form gửi token đã đọc **từ lần render trang trước đó**, backend phải dùng token do frontend gửi, **không GET lại ngay trước Update rồi lấy token mới một cách vô điều kiện**, vì làm vậy bỏ qua việc phát hiện form đã cũ.
+**Items to check when compiling:** API getters, nullable metadata handling, and `CoursePatch` serialization can vary by client version; this snippet illustrates the concept and is **not a standalone program**. In a real system, when a form submits tokens read **when the page was previously rendered**, the backend must pass the frontend's tokens rather than **unconditionally re-GETting right before Update to grab fresh tokens**, which would defeat stale-form detection.
 
-Nên có hai luồng tách biệt:
+Maintain two distinct flows:
 
-1. **Lúc mở form:** GET source + token và trả cho người dùng.
-2. **Lúc lưu:** kiểm tra token form; gửi conditional Update; nếu 409 thì trả conflict/merge, **không tự thay token bằng giá trị mới rồi ghi đè**.
+1. **On opening the form:** GET source + tokens and send them to the user.
+2. **On saving:** pass the form's tokens in the conditional Update; on 409, return a conflict/merge prompt **instead of swapping in new tokens and overwriting**.
 
 ### 11.3. Spring Data Elasticsearch
 
-Với Spring Data Elasticsearch, có thể dùng `ElasticsearchOperations`, các lớp metadata/versioning hoặc gọi Java API Client cho thao tác cần tham số `if_seq_no`/`if_primary_term` chính xác. API cụ thể phụ thuộc release train Spring Data và phiên bản Elasticsearch, nên kiểm thử integration thay vì suy ra `@Version` luôn tương đương hoàn toàn với cơ chế cặp token.
+With Spring Data Elasticsearch, you can use `ElasticsearchOperations`, metadata/versioning classes, or call the Java API Client directly for operations needing exact `if_seq_no`/`if_primary_term` parameters. Exact APIs depend on your Spring Data release train and Elasticsearch version, so write integration tests rather than assuming `@Version` behaves identically to the token-pair mechanism in every detail.
 
-Nếu ứng dụng dùng `@Version` và cơ chế optimistic locking của Spring Data, hãy phân biệt **version field theo abstraction của framework** với token Elasticsearch trong REST API. Nếu yêu cầu bảo toàn form theo snapshot từ Get API, cần xác minh ORM/SDK có truyền đúng điều kiện mà bạn mong đợi.
+If the application uses `@Version` and Spring Data's optimistic locking, distinguish the **framework's version abstraction** from Elasticsearch's REST API tokens. When preserving a form against a Get API snapshot, verify that your ORM/SDK passes the exact preconditions you expect.
 
-Một controller ứng dụng có thể trả HTTP **409 Conflict** với body được thiết kế rõ:
+An application controller can return HTTP **409 Conflict** with a well-designed body:
 
 ```json
 {
   "code": "COURSE_CONCURRENT_MODIFICATION",
-  "message": "Tài liệu đã được cập nhật bởi một người khác.",
+  "message": "The document was updated by someone else.",
   "current": {
-    "title": "Java nền tảng",
+    "title": "Java Foundations",
     "status": "DRAFT"
   }
 }
 ```
 
-Không trả nguyên văn thông báo lỗi nội bộ Elasticsearch chứa hạ tầng hoặc dữ liệu nhạy cảm cho người dùng cuối. Chỉ trả dữ liệu hiện tại mà tài khoản có quyền nhìn thấy.
+Never forward raw internal Elasticsearch error strings exposing infrastructure or sensitive data to end users. Return only current data the authenticated user is permitted to view.
 
-### 11.4. Retry có giới hạn
+### 11.4. Bounded Retries
 
-Nếu tự retry sau conflict vì nghiệp vụ cho phép tự merge:
+If automatically retrying after a conflict because business rules allow auto-merging:
 
-- Giới hạn số lần (ví dụ 2–3 lần, tùy workload).
-- Mỗi lần **đọc lại**, kiểm tra lại business rule, lấy token mới, xây request mới.
-- Đo và log tỷ lệ conflict, số lần retry, latency p95/p99 và lỗi cuối cùng.
-- Khi conflict lặp lại, trả trạng thái để người dùng quyết định thay vì retry vô hạn.
-- Với retry do HTTP 429/503/network timeout, phân loại riêng và kiểm tra **idempotency**; không gom tất cả lỗi thành version conflict.
+- Cap retries (e.g., 2–3 attempts depending on workload).
+- On each attempt, **re-read**, re-validate business rules, obtain fresh tokens, and build a new request.
+- Measure and log conflict rates, retry counts, p95/p99 latency, and final failures.
+- When conflicts persist, return state for user resolution instead of retrying forever.
+- For retries due to HTTP 429/503/network timeouts, classify separately and check **idempotency**; do not lump all errors under version conflicts.
 
-## 12. Giám sát và troubleshooting
+## 12. Monitoring and Troubleshooting
 
-| Biểu hiện | Cách hiểu khả dĩ | Bước kiểm tra |
+| Symptom | Possible Interpretation | Investigation Step |
 |---|---|---|
-| `HTTP 409` + `version_conflict_engine_exception` | Token hoặc version gửi không còn khớp trạng thái hiện tại | GET bằng đúng index/ID/routing; so token và nguồn đã thay đổi |
-| `HTTP 404` từ GET/Update/Delete | Không có document ở index/shard được target hoặc routing/alias sai | Kiểm tra ID, index alias, backing index, custom routing và quyền |
-| `HTTP 400` do mapping/script | Payload, mapping hoặc Painless script sai | Đọc `error.type`/`error.reason`, kiểm tra field/kiểu |
-| `HTTP 401/403` | Chưa xác thực hoặc thiếu đặc quyền đọc/ghi/xóa | Kiểm tra API key, role và index privileges |
-| `HTTP 429` hoặc queue/rejection cao | Cluster bị giới hạn tài nguyên, quá nhiều request đồng thời | Theo dõi thread pool, heap/CPU/I/O; backoff hợp lý |
-| Update thành công nhưng Search chưa thấy thay đổi | Chưa refresh; Get realtime có thể thấy ngay | Kiểm tra Get, refresh interval; `refresh=wait_for` khi thật sự cần |
-| Bulk HTTP 200 nhưng một số document không cập nhật | Item-level 409/400/429 | Xem `errors` và `items[*].status/error`, retry có chọn lọc |
-| `_update_by_query` báo `version_conflicts > 0` | Document bị sửa trong quá trình chạy batch | Xem `conflicts`, log số lượng bỏ qua; chạy lại theo chiến lược |
-| Sau failover term khác trước | Thế hệ primary thay đổi | Đọc token mới, kiểm tra shard health và quyền ghi |
-| OCC params bị reject dù đúng cú pháp | Index có thể tắt sequence numbers trong phiên bản hỗ trợ tùy chọn này | Đọc `index.disable_sequence_numbers` và version/triển khai |
-| Retry script tăng số đếm hai lần | Request trước thành công nhưng phản hồi mất; client gửi lại | Thiết kế event ID/dedup/idempotent command |
-| Token cũ từ alias áp lên index khác | Alias đã được chuyển khi người dùng giữ form | Liên kết token với concrete index/epoch, đọc lại sau migration |
+| `HTTP 409` + `version_conflict_engine_exception` | Sent tokens or version no longer match current state | GET with exact index/ID/routing; compare tokens and changed source |
+| `HTTP 404` from GET/Update/Delete | No document at target index/shard or wrong routing/alias | Verify ID, index alias, backing index, custom routing, and permissions |
+| `HTTP 400` from mapping/script | Invalid payload, mapping, or Painless script | Read `error.type`/`error.reason`; verify fields/types |
+| `HTTP 401/403` | Unauthenticated or lacking read/write/delete privileges | Check API key, roles, and index privileges |
+| `HTTP 429` or high queues/rejections | Cluster resource limits hit or too many concurrent requests | Monitor thread pools, heap/CPU/I/O; apply appropriate backoff |
+| Update succeeded yet Search doesn't see change | Not refreshed yet; real-time Get may see it immediately | Check Get and refresh interval; `refresh=wait_for` when genuinely needed |
+| Bulk HTTP 200 yet some documents unchanged | Item-level 409/400/429 | Inspect `errors` and `items[*].status/error`; selectively retry |
+| `_update_by_query` reports `version_conflicts > 0` | Documents edited during batch execution | Check `conflicts`, log skipped count; rerun per strategy |
+| Term differs from before after failover | Primary leadership generation changed | Read fresh tokens; check shard health and write permissions |
+| OCC params rejected despite valid syntax | Index may have sequence numbers disabled in versions supporting that option | Check `index.disable_sequence_numbers` and version/deployment |
+| Script retry incremented counter twice | Prior request succeeded yet response was lost; client resent | Design event IDs/deduplication/idempotent commands |
+| Old tokens from alias applied to another index | Alias switched while user held form open | Bind tokens to concrete index/epoch; re-read after migration |
 
-### 12.1. Phân biệt HTTP 409 với lỗi hạ tầng
+### 12.1. Distinguishing HTTP 409 from Infrastructure Failures
 
-409 phản ánh **xung đột về phiên bản/trạng thái** trong những API hỗ trợ OCC. Nó không nhất thiết là “cluster lỗi”. Server có thể vận hành bình thường và từ chối stale write đúng thiết kế. Ngược lại, 503 hoặc lỗi shard unavailable là sự cố cần xử lý availability, không thể tự biến thành “thử lại với token mới” mà bỏ qua tính nhất quán.
+409 reflects a **version/state conflict** in OCC-enabled APIs. It is not necessarily a "cluster failure"—the server may be operating normally and rejecting stale writes as designed. Conversely, 503 or shard-unavailable errors are availability incidents and must not be turned into "retry with fresh tokens" at the expense of consistency.
 
-Theo dõi các chỉ số:
+Track these metrics:
 
-| Chỉ số | Vì sao hữu ích |
+| Metric | Why It Is Useful |
 |---|---|
-| OCC conflict rate | Nhiều người/worker cùng sửa một ID hay không? |
-| Retry per update | Có contention liên tục hoặc vòng retry sai? |
-| Bulk item failures by status | Có bỏ sót item conflict dù bulk HTTP thành công? |
-| p95/p99 request latency | Retry và conflict có làm chậm trải nghiệm lưu không? |
-| Document write QPS theo ID/domain | Hot document có phải điểm nghẽn không? |
-| Node search/index thread pool rejected | Cluster có bị quá tải ngoài xung đột logic? |
-| Version từ DB nguồn | Event có đến sai thứ tự, bị replay hoặc trùng ID không? |
+| OCC conflict rate | Are many users/workers editing the same ID concurrently? |
+| Retries per update | Is there persistent contention or a flawed retry loop? |
+| Bulk item failures by status | Are item conflicts slipping by unnoticed despite Bulk HTTP 200? |
+| p95/p99 request latency | Are retries and conflicts slowing down saves? |
+| Document write QPS by ID/domain | Is a hot document creating a bottleneck? |
+| Node search/index thread pool rejections | Is the cluster overloaded beyond logical conflicts? |
+| Source DB versions | Are events arriving out of order, replayed, or duplicating IDs? |
 
-Elasticsearch cung cấp các API quan sát:
+Elasticsearch provides observability APIs:
 
 ```http
 GET /_cluster/health
@@ -808,69 +808,69 @@ GET /occ_lab/_stats
 GET /_nodes/stats/indices,thread_pool
 ```
 
-Các API này phục vụ chẩn đoán; chúng **không thay thế** log ứng dụng ghi lại expected token, document ID đã được mã hóa/ẩn thông tin nhạy cảm, trạng thái 409 và quyết định retry. Tránh log nguyên `_source` nếu chứa dữ liệu cá nhân.
+These APIs aid diagnostics; they **do not replace** application logs recording expected tokens, masked/hashed document IDs, 409 occurrences, and retry decisions. Avoid logging raw `_source` payloads containing personal data.
 
-## 13. Những nhầm lẫn nên tránh
+## 13. Common Misconceptions to Avoid
 
-1. **“`_seq_no` là số lần sửa riêng của document.”** Sai: số thứ tự thao tác ở phạm vi **primary shard**, nên không liên tục theo document.
-2. **“Chỉ cần `_seq_no`, không cần `_primary_term`.”** Không đầy đủ: OCC dựa trên **cặp token**; term phân biệt thế hệ primary.
-3. **“`_primary_term` tăng sau mỗi lần ghi.”** Sai: nó liên quan thế hệ primary, thường chỉ thay đổi khi đổi lãnh đạo shard.
-4. **“Có `refresh=wait_for` thì không mất cập nhật.”** Sai: refresh chỉ ảnh hưởng khả năng search nhìn thấy dữ liệu, không kiểm tra snapshot.
-5. **“`retry_on_conflict` tự merge mọi xung đột người dùng.”** Sai: nó thử lại cập nhật theo logic server, không hiểu ý định nghiệp vụ.
-6. **“`_update` sửa tại chỗ nên không có conflict.”** Sai: update nội bộ đọc source và index lại kết quả; có thể gặp conflict.
-7. **“Bulk trả HTTP 200 nghĩa là mọi item đều thành công.”** Sai: phải đọc `errors` và kết quả từng item.
-8. **“GET document mới nhất rồi luôn ghi, như vậy đã làm OCC.”** Sai nếu snapshot người dùng đã cũ: phải kiểm tra token **từ lúc người dùng đọc dữ liệu**.
-9. **“Có OCC thì request chỉ chạy một lần.”** Sai: nó không giải quyết exactly-once khi client retry sau timeout.
-10. **“OCC đảm bảo nguyên tử giữa hai document.”** Sai: điều kiện áp dụng cho từng document, không phải transaction đa tài nguyên.
-11. **“Có thể áp token index v1 sang index v2 sau khi đổi alias.”** Không an toàn; token phải gắn với đúng logical document được đọc.
-12. **“Mọi index Elasticsearch 9.x đều bắt buộc có sequence numbers.”** Không còn đúng trong một số bản/triển khai hỗ trợ `index.disable_sequence_numbers`.
+1. **"`_seq_no` is a per-document edit counter."** False: it is a **primary-shard-scoped** operation sequence number, so it is not contiguous per document.
+2. **"Only `_seq_no` is needed, not `_primary_term`."** Incomplete: OCC relies on the **token pair**; term distinguishes primary generations.
+3. **"`_primary_term` increments after every write."** False: it tracks primary shard generations and normally changes only on leadership changes.
+4. **"With `refresh=wait_for`, updates cannot be lost."** False: refresh only affects search visibility and does not validate read snapshots.
+5. **"`retry_on_conflict` auto-merges all user conflicts."** False: it retries server-side update logic without understanding business intent.
+6. **"`_update` edits in place so it cannot conflict."** False: update internally reads source and reindexes the result; conflicts can occur.
+7. **"Bulk returning HTTP 200 means every item succeeded."** False: inspect `errors` and each item's outcome.
+8. **"Always GETting the latest document right before writing counts as OCC."** False if the user's snapshot was already stale: validate the tokens **from when the user read the data**.
+9. **"OCC guarantees requests execute only once."** False: it does not solve exactly-once semantics when a client retries after a timeout.
+10. **"OCC guarantees atomicity across two documents."** False: preconditions apply per document, not as a multi-resource transaction.
+11. **"Tokens from index v1 can be applied to index v2 after an alias switch."** Unsafe; tokens must correspond to the exact logical document read.
+12. **"Every Elasticsearch 9.x index necessarily has sequence numbers."** No longer true in versions/deployments supporting `index.disable_sequence_numbers`.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** Hai client đọc cùng `_seq_no=7`, `_primary_term=1`. A ghi thành công và server trả `_seq_no=8`. B dùng 7/1 để ghi thì điều gì xảy ra?  
-*Đáp án:* B bị HTTP 409 do token cũ. B cần đọc lại, giải quyết conflict rồi gửi token mới nếu còn hợp lệ.
+**Question 1.** Two clients read `_seq_no=7`, `_primary_term=1`. A writes successfully and the server returns `_seq_no=8`. What happens when B writes using 7/1?  
+*Answer:* B receives HTTP 409 due to stale tokens. B must re-read, resolve the conflict, and send the new tokens if still valid.
 
-**Câu 2.** Index có một shard. Cập nhật document A từ `_seq_no=20`; giữa hai lần cập nhật A có ba thao tác trên document B. Lần cập nhật mới của A có nhất thiết `_seq_no=21` không?  
-*Đáp án:* Không. Sequence numbers gắn với các thao tác ở **shard**, có thể nhảy nhiều số giữa hai lần sửa A.
+**Question 2.** An index has one shard. Document A is updated at `_seq_no=20`; between two updates to A, three operations run on document B. Will A's next update necessarily get `_seq_no=21`?  
+*Answer:* No. Sequence numbers apply to **shard-wide** operations and can jump across multiple numbers between two edits of A.
 
-**Câu 3.** Tại sao không thể chỉ dùng `_primary_term` để phát hiện hai người cùng sửa document khi không có failover?  
-*Đáp án:* Term có thể giữ nguyên dù rất nhiều thao tác trên shard; cần cả `_seq_no`.
+**Question 3.** Why can't `_primary_term` alone detect two concurrent editors when no failover occurs?  
+*Answer:* Term can remain unchanged across thousands of shard operations; `_seq_no` is also required.
 
-**Câu 4.** Backend nhận form có token cũ, nhưng trước khi ghi nó GET lại token mới rồi bỏ qua token form. OCC có còn bảo vệ thay đổi đang giữ trên màn hình không?  
-*Đáp án:* Không theo ý định form. Backend phải đối chiếu với snapshot lúc user đọc, hoặc merge/validation rõ ràng.
+**Question 4.** A backend receives a form with stale tokens, yet before writing it calls GET for fresh tokens and discards the form's tokens. Does OCC still protect edits shown on the user's screen?  
+*Answer:* Not for the form's intent. The backend must check against the snapshot from when the user read the data, or perform explicit merging/validation.
 
-**Câu 5.** Khi nào nên dùng `retry_on_conflict`?  
-*Đáp án:* Khi Update API có logic có thể áp lại trên source mới và chấp nhận kết quả, ví dụ một số script increment; không thay thế quyết định người dùng ở xung đột form.
+**Question 5.** When should you use `retry_on_conflict`?  
+*Answer:* When the Update API logic can safely re-apply onto a newer source and the outcome remains valid—such as certain counter increment scripts; never as a substitute for user decisions in form conflicts.
 
-**Câu 6.** Cộng `view_count += 1` qua script có an toàn nếu client gửi lại event vì mất phản hồi không?  
-*Đáp án:* Không tự động. Cần event idempotency/dedup để tránh tăng hai lần.
+**Question 6.** Is incrementing `view_count += 1` via script safe if a client resends the event due to a lost response?  
+*Answer:* Not automatically. Event idempotency/deduplication is needed to prevent double increments.
 
-**Câu 7.** Bulk có 100 item, response HTTP 200 và `errors=true`, có thể coi 100 item thành công không?  
-*Đáp án:* Không. Phải kiểm tra từng `items[*].status`/`error`; xử lý 409 riêng với lỗi hạ tầng.
+**Question 7.** A Bulk request with 100 items returns HTTP 200 and `errors=true`. Can you assume all 100 items succeeded?  
+*Answer:* No. Inspect each `items[*].status`/`error`; handle 409 separately from infrastructure errors.
 
-**Câu 8.** Database phát event version 10 rồi 9 đến Elasticsearch theo thứ tự ngược. Cơ chế nào giúp tránh event 9 ghi đè event 10?  
-*Đáp án:* External versioning với version tăng từ nguồn theo đúng quy ước và Index API.
+**Question 8.** A database emits event version 10 then 9 to Elasticsearch out of order. Which mechanism prevents event 9 from overwriting event 10?  
+*Answer:* External versioning with monotonically increasing source versions and the Index API.
 
-**Câu 9.** Nếu `_search` chưa nhìn thấy lần cập nhật nhưng GET theo ID đã thấy, có phải OCC hỏng không?  
-*Đáp án:* Không. Đây thường là khác biệt refresh/near-real-time search so với realtime Get.
+**Question 9.** If `_search` does not yet show an update while GET by ID already sees it, is OCC broken?  
+*Answer:* No. That is normal refresh/near-real-time search lag versus real-time Get.
 
-**Câu 10.** Một thao tác yêu cầu cập nhật hai document cùng lúc sao cho hoặc cả hai thành công hoặc không cái nào được đổi. OCC của Elasticsearch có đáp ứng trực tiếp không?  
-*Đáp án:* Không. Cần kiến trúc transaction/điều phối ở hệ thống phù hợp.
+**Question 10.** An operation must update two documents simultaneously so that either both succeed or neither changes. Does Elasticsearch OCC satisfy this directly?  
+*Answer:* No. You need transactional/coordination architecture in the appropriate system.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
 1. [Elasticsearch — Optimistic concurrency control](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/optimistic-concurrency-control).
-2. [Get document API — realtime và metadata `_seq_no`/`_primary_term`](https://www.elastic.co/docs/api/elasticsearch/operation/operation-get).
-3. [Index API — conditional index và external versioning](https://www.elastic.co/docs/api/elasticsearch/operation/operation-index).
+2. [Get document API — real-time reads and `_seq_no`/`_primary_term` metadata](https://www.elastic.co/docs/api/elasticsearch/operation/operation-get).
+3. [Index API — conditional indexing and external versioning](https://www.elastic.co/docs/api/elasticsearch/operation/operation-index).
 4. [Update API — partial update, script, `retry_on_conflict`, conditional update](https://www.elastic.co/docs/api/elasticsearch/operation/operation-update).
-5. [Delete API — conditional delete](https://www.elastic.co/docs/api/elasticsearch/operation/operation-delete).
+5. [Delete API — conditional deletion](https://www.elastic.co/docs/api/elasticsearch/operation/operation-delete).
 6. [Search API — `seq_no_primary_term=true`](https://www.elastic.co/docs/api/elasticsearch/operation/operation-search).
 7. [Bulk API — NDJSON, conditional metadata, item errors](https://www.elastic.co/docs/api/elasticsearch/operation/operation-bulk).
-8. [Update by Query API — snapshot, version conflict, `conflicts=proceed`](https://www.elastic.co/docs/api/elasticsearch/operation/operation-update-by-query).
-9. [Delete by Query API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-delete-by-query) và [Reindex API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-reindex).
-10. [General index settings — `index.disable_sequence_numbers` ở một số bản mới](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules).
-11. [Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) và [Spring Data Elasticsearch Reference](https://docs.spring.io/spring-data/elasticsearch/reference/).
+8. [Update by Query API — snapshots, version conflicts, `conflicts=proceed`](https://www.elastic.co/docs/api/elasticsearch/operation/operation-update-by-query).
+9. [Delete by Query API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-delete-by-query) and [Reindex API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-reindex).
+10. [General index settings — `index.disable_sequence_numbers` in newer versions](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules).
+11. [Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) and [Spring Data Elasticsearch Reference](https://docs.spring.io/spring-data/elasticsearch/reference/).
 12. [Elasticsearch security privileges](https://www.elastic.co/docs/reference/elasticsearch/security-privileges).
-13. [Near real-time search và refresh](https://www.elastic.co/docs/manage-data/data-store/near-real-time-search).
+13. [Near real-time search and refresh](https://www.elastic.co/docs/manage-data/data-store/near-real-time-search).
 
-**Tổng kết:** Khi người dùng hoặc nhiều worker cùng sửa document, hãy lưu **cặp token từ thời điểm đọc**, truyền nó vào điều kiện `if_seq_no`/`if_primary_term` và xử lý 409 theo nghiệp vụ. Dùng `retry_on_conflict` cho những biến đổi server-side được phép thử lại và `external versioning` khi nguồn khác quản lý thứ tự sự kiện. Không dùng một trong những cơ chế đó để thay thế transaction nhiều tài nguyên hoặc idempotency của request.
+**Conclusion:** When users or multiple workers concurrently modify documents, retain **the token pair from read time**, pass it via `if_seq_no`/`if_primary_term`, and handle 409 according to business logic. Use `retry_on_conflict` for safely retryable server-side mutations and `external versioning` when an external source manages event order. Never use any of these mechanisms as a replacement for multi-resource transactions or request-level idempotency.

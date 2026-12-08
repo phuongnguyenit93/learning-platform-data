@@ -1,184 +1,184 @@
-# Xác định bất biến cần được bảo vệ trong cùng giao dịch
+# Identifying Invariants That Must Be Protected Within the Same Transaction
 
-Trong Domain-Driven Design (DDD), **Aggregate** là một ranh giới nhất quán của mô hình miền. Nó gom một Aggregate Root cùng các đối tượng liên quan để bảo vệ những điều kiện nghiệp vụ phải luôn đúng khi một thay đổi được ghi nhận. Các đối tượng bên ngoài chỉ yêu cầu thay đổi thông qua Aggregate Root; root kiểm tra quy tắc và điều phối cập nhật trước khi trạng thái mới được lưu.
+In Domain-Driven Design (DDD), an **Aggregate** is a consistency boundary of the domain model. It groups an Aggregate Root together with related objects to protect business conditions that must always hold true when a change is recorded. External objects request changes only through the Aggregate Root; the root checks rules and coordinates updates before the new state is saved.
 
-Một quyết định quan trọng khi thiết kế Aggregate là xác định **invariant** nào cần được bảo vệ trong cùng một giao dịch. Nếu một quy tắc đòi hỏi nhiều dữ liệu phải thay đổi nguyên tử, các dữ liệu đó có thể cần nằm trong cùng ranh giới Aggregate. Nếu một quy tắc có thể được phối hợp qua nhiều bước và chấp nhận trạng thái tạm thời, nó có thể phù hợp với quy trình hoặc chính sách xuyên Aggregate thay vì mở rộng một Aggregate thật lớn.
+A crucial decision when designing an Aggregate is identifying which **invariants** must be protected within the same transaction. If a rule requires multiple pieces of data to change atomically, those data items may need to reside inside the same Aggregate boundary. If a rule can be coordinated across multiple steps and tolerates temporary intermediate states, it may fit a cross-Aggregate workflow or policy rather than expanding a large Aggregate.
 
-Ví dụ, trong quản lý tồn kho, số lượng đã giữ không được vượt quá số lượng có thể đáp ứng. Hai yêu cầu giữ hàng đồng thời không được cùng đọc một lượng tồn cũ rồi cùng xác nhận khiến tồn khả dụng âm. Quy tắc này cần được bảo vệ tại nơi sở hữu tồn kho bằng một thao tác có kiểm soát đồng thời. Trong khi đó, việc một đơn hàng được giao thành công và hóa đơn được phát hành có thể liên quan nhiều context và cần một quy trình phối hợp.
+For example, in inventory management, the reserved quantity must never exceed the fulfillable quantity. Two concurrent reservation requests must not read the same stale stock level and both confirm, driving available stock negative. This rule must be protected where inventory is owned using an operation with concurrency control. Meanwhile, delivering an order successfully and issuing an invoice may involve multiple contexts and require a coordinated workflow.
 
-Bài học này trình bày cách nhận diện invariant, phân biệt chúng với validation thông thường, xác định ranh giới nhất quán, hiện thực giao dịch và xử lý các quy tắc vượt qua nhiều Aggregate.
+This lesson explains how to identify invariants, distinguish them from ordinary validation, determine consistency boundaries, implement transactions, and handle rules spanning multiple Aggregates.
 
-## 1. Invariant là gì?
+## 1. What Is an Invariant?
 
-**Invariant** là điều kiện nghiệp vụ phải luôn đúng đối với mô hình trong phạm vi mà nó bảo vệ. Khi một hành động được chấp nhận và giao dịch hoàn tất, invariant phải tiếp tục được thỏa mãn.
+An **invariant** is a business condition that must always hold true for the model within the scope it protects. Once an action is accepted and the transaction completes, the invariant must continue to be satisfied.
 
-Ví dụ:
+Examples:
 
-- Số lượng hàng đã giữ không được vượt quá lượng hàng có thể đáp ứng.
-- Một đơn hàng đã xác nhận phải có ít nhất một dòng hàng.
-- Tổng tiền của đơn phải được tính từ các dòng hàng theo chính sách giá và thuế đã áp dụng.
-- Một khoản phân bổ không được vượt quá hạn mức được cấp.
-- Một kỳ hợp đồng đã đóng không được nhận thêm giao dịch thuộc kỳ đó, trừ quy trình điều chỉnh được cho phép.
-- Một reservation đã giải phóng không thể được giải phóng lần nữa như một hành động mới.
+- Reserved stock quantity must not exceed fulfillable stock quantity.
+- A confirmed order must have at least one order line.
+- The order total must be calculated from the order lines according to the applied pricing and tax policies.
+- An allocation must not exceed the granted limit.
+- A closed contract period must not accept new transactions belonging to that period, except via an authorized adjustment workflow.
+- A released reservation cannot be released again as a new action.
 
-Invariant không chỉ là điều kiện dữ liệu hợp lệ. Nó phản ánh một sự thật mà nghiệp vụ yêu cầu phải được giữ vững. Nếu vi phạm, mô hình có thể đưa ra quyết định sai, mất tiền, bán vượt hàng, phá vỡ cam kết hoặc làm sai lịch sử giao dịch.
+An invariant is not merely a data-validity check. It reflects a truth that the business requires to be upheld. If violated, the model can make wrong decisions, lose money, oversell stock, break commitments, or corrupt transaction history.
 
-### 1.1. Invariant được kiểm tra tại thời điểm nào?
+### 1.1. When Are Invariants Checked?
 
-Trong mô hình miền, một đối tượng có thể đi qua các bước nội bộ khi thực hiện một hành vi. Điều cần bảo đảm là trạng thái được công bố và commit phải hợp lệ. Ví dụ, phương thức có thể tính toán các giá trị tạm thời, nhưng không được để một giao dịch hoàn tất với `reservedQuantity` lớn hơn `onHandQuantity`.
+Inside the domain model, an object may pass through intermediate internal steps while executing a behavior. What must be guaranteed is that the published and committed state is valid. For instance, a method may compute temporary values, but it must never allow a transaction to complete with `reservedQuantity` greater than `onHandQuantity`.
 
-Invariant thường được kiểm tra:
+Invariants are typically checked:
 
-- Khi tạo Aggregate hoặc khôi phục dữ liệu vào mô hình miền.
-- Trước hoặc trong hành vi làm thay đổi trạng thái liên quan.
-- Khi hoàn tất giao dịch và lưu Aggregate.
-- Khi xử lý cạnh tranh cập nhật để tránh một trạng thái hợp lệ riêng lẻ nhưng sai khi xét đồng thời.
+- When creating an Aggregate or reconstituting data into the domain model.
+- Before or during behavior that modifies relevant state.
+- When committing the transaction and saving the Aggregate.
+- When handling update contention to prevent states that are individually valid yet wrong concurrently.
 
-Kiểm tra trong constructor hoặc method là cần thiết, nhưng chưa đủ nếu nhiều giao dịch đồng thời có thể ghi đè kết quả của nhau. Tính nhất quán còn phụ thuộc vào cơ chế transaction và concurrency control ở tầng lưu trữ.
+Checking in constructors or methods is necessary, but insufficient if multiple concurrent transactions can overwrite each other's results. Consistency also depends on transaction and concurrency control mechanisms at the persistence layer.
 
-## 2. Phân biệt invariant với validation và business rule
+## 2. Distinguishing Invariants from Validation and Business Rules
 
-Các khái niệm này có liên quan nhưng không đồng nghĩa.
+These concepts are related but not synonymous.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Input validation | Kiểm tra dữ liệu đầu vào có đúng định dạng và đủ điều kiện cơ bản không | Mã SKU không rỗng, số lượng là số dương |
-| Business rule | Quy tắc nghiệp vụ quyết định hành động hoặc kết quả | Khách hàng hạng Gold được hưởng chính sách giảm giá |
-| Invariant | Điều kiện phải được duy trì trong ranh giới nhất quán | Tổng số lượng giữ không vượt quá tồn có thể đáp ứng |
-| Authorization | Kiểm tra chủ thể có quyền thực hiện hành động không | Chỉ nhân viên được phân quyền mới điều chỉnh tồn |
-| Process policy | Điều phối hành động khi một sự kiện xảy ra | Khi thanh toán được ghi nhận, yêu cầu xác nhận đơn nếu đơn còn hiệu lực |
+| Input validation | Checks whether input data is properly formatted and meets basic conditions | SKU code is non-empty, quantity is positive |
+| Business rule | Business rule governing an action or outcome | Gold-tier customers receive a discount policy |
+| Invariant | Condition that must be upheld within a consistency boundary | Total reserved quantity does not exceed fulfillable stock |
+| Authorization | Checks whether the actor has permission to perform the action | Only authorized staff can adjust inventory |
+| Process policy | Orchestrates actions when an event occurs | When payment is recorded, request order confirmation if the order is still valid |
 
-Một business rule có thể tạo thành invariant nếu nó phải luôn đúng trong một ranh giới giao dịch. Nhưng không phải mọi rule đều là invariant. Ví dụ, “gửi email sau khi đơn được xác nhận” là một policy hoặc hành động hậu xử lý, không phải điều kiện cấu trúc phải luôn đúng bên trong Order Aggregate.
+A business rule can form an invariant if it must always hold true within a transaction boundary. But not every rule is an invariant. For example, "send an email after an order is confirmed" is a policy or post-processing action, not a structural condition that must always hold inside the Order Aggregate.
 
-Tương tự, kiểm tra số lượng lớn hơn 0 là validation hoặc một quy tắc của Value Object. Quy tắc “tổng lượng đã giữ không vượt lượng có thể đáp ứng” là invariant của mô hình tồn kho vì nó phụ thuộc vào nhiều giá trị và phải được bảo vệ khi các yêu cầu cạnh tranh.
+Similarly, checking that quantity is greater than 0 is validation or a Value Object rule. The rule "total reserved quantity does not exceed fulfillable quantity" is an invariant of the inventory model because it depends on multiple values and must be protected against competing requests.
 
-## 3. Vì sao invariant quyết định ranh giới Aggregate?
+## 3. Why Do Invariants Determine Aggregate Boundaries?
 
-Aggregate không nên được hình thành chỉ bằng cách nhóm các đối tượng có quan hệ hoặc có cùng tên miền. Ranh giới nên xuất phát từ những quy tắc cần được bảo vệ nhất quán.
+An Aggregate should not be formed merely by grouping related objects or objects sharing a domain name. Boundaries should derive from the rules that must be protected consistently.
 
-Hãy đặt câu hỏi:
+Ask:
 
-- Những dữ liệu nào phải được đọc và thay đổi cùng nhau để một quyết định hợp lệ?
-- Nếu chỉ cập nhật một phần dữ liệu, trạng thái trung gian có thể vi phạm quy tắc nào?
-- Ai chịu trách nhiệm quyết định thay đổi đó?
-- Có cần đảm bảo tất cả thay đổi được commit hoặc rollback cùng nhau không?
-- Quy tắc có thể được thực hiện bằng một bước đặt chỗ, xác nhận hoặc bù trừ không?
-- Có thể chấp nhận trạng thái tạm thời trong khi các Aggregate khác được cập nhật không?
+- Which data must be read and changed together for a decision to be valid?
+- If only part of the data is updated, what rule could the intermediate state violate?
+- Who holds the authority to decide on that change?
+- Must all changes be guaranteed to commit or roll back together?
+- Can the rule be enforced via a reservation, confirmation, or compensation step?
+- Can a temporary state be tolerated while other Aggregates are being updated?
 
-Nếu nhiều đối tượng phải cùng thay đổi nguyên tử để bảo vệ một invariant, chúng là ứng viên để nằm trong cùng Aggregate. Nếu chúng có vòng đời và quyền sở hữu riêng, việc tham chiếu qua ID và phối hợp bằng sự kiện có thể phù hợp hơn.
+If multiple objects must change atomically together to protect an invariant, they are candidates to sit inside the same Aggregate. If they have separate lifecycles and ownership, referencing via ID and coordinating with events may be more suitable.
 
-### 3.1. Ranh giới nhất quán không phải ranh giới toàn bộ quy trình
+### 3.1. A Consistency Boundary Is Not the Boundary of an Entire Process
 
-Một quy trình đặt hàng có thể gồm tạo đơn, giữ hàng, thu tiền, đóng gói, giao hàng và phát hành hóa đơn. Không có nghĩa tất cả dữ liệu này phải nằm trong một Aggregate. Mỗi phần có thể có invariant riêng:
+An ordering process may include creating the order, reserving stock, collecting payment, packing, shipping, and issuing an invoice. That does not mean all of this data belongs in one Aggregate. Each part can have its own invariants:
 
-- Order Aggregate bảo vệ dòng hàng, trạng thái và tổng tiền theo chính sách của đơn.
-- Inventory Aggregate bảo vệ lượng hàng khả dụng và reservation.
-- Payment Aggregate bảo vệ giao dịch và trạng thái ghi nhận tiền.
-- Shipment Aggregate bảo vệ kiện hàng và tiến trình bàn giao.
+- Order Aggregate protects order lines, status, and totals under the order's policy.
+- Inventory Aggregate protects available quantity and reservations.
+- Payment Aggregate protects transactions and payment recording states.
+- Shipment Aggregate protects parcels and handover progress.
 
-Quy trình tổng thể điều phối các Aggregate qua command, event và các bước xử lý. Một bước thất bại có thể dẫn đến retry, đối soát hoặc hành động bù trừ.
+The overall workflow coordinates Aggregates through commands, events, and processing steps. A failed step can lead to retries, reconciliation, or compensating actions.
 
-## 4. Cách khám phá invariant từ nghiệp vụ
+## 4. How to Discover Invariants from the Business
 
-Không nên bắt đầu bằng câu hỏi “Aggregate này có những field nào?”. Hãy bắt đầu từ các quyết định nghiệp vụ có hậu quả nếu sai.
+Do not start with the question "Which fields does this Aggregate have?" Start from business decisions that carry consequences if wrong.
 
-### 4.1. Tìm quyết định cần được bảo vệ
+### 4.1. Find Decisions That Need Protection
 
-Hỏi chuyên gia nghiệp vụ:
+Ask business experts:
 
-- Điều gì tuyệt đối không được xảy ra?
-- Khi nào một hành động phải bị từ chối?
-- Có hai yêu cầu đồng thời nào có thể khiến kết quả sai không?
-- Những giá trị nào phải luôn khớp nhau?
-- Khi thay đổi một giá trị, những giá trị nào bắt buộc phải thay đổi theo?
-- Nếu quy tắc bị vi phạm, hậu quả đối với khách hàng, tài chính hoặc vận hành là gì?
-- Ai có quyền tạo ngoại lệ và ngoại lệ có cần được ghi nhận không?
+- What must absolutely never happen?
+- When must an action be rejected?
+- Can two concurrent requests produce an incorrect outcome?
+- Which values must always match?
+- When one value changes, which values must necessarily change with it?
+- If a rule is violated, what is the impact on customers, finances, or operations?
+- Who has authority to grant exceptions, and must exceptions be recorded?
 
-Yêu cầu người tham gia kể một tình huống thật: đơn vượt tồn, khoản chi vượt hạn mức, hai người cùng phê duyệt hoặc một giao dịch được ghi nhận hai lần. Tình huống cụ thể thường làm lộ invariant rõ hơn một danh sách thuộc tính.
+Ask participants to recount a real incident: oversold orders, expenditures exceeding limits, two people approving at once, or a transaction recorded twice. Concrete incidents usually reveal invariants much more clearly than a list of attributes.
 
-### 4.2. Tìm điều kiện trước và sau hành động
+### 4.2. Identify Preconditions and Postconditions of Actions
 
-Với mỗi command, ghi:
+For each command, record:
 
-- **Precondition:** điều kiện cần có trước khi hành động được chấp nhận.
-- **Hành động:** quyết định hoặc phép biến đổi được thực hiện.
-- **Postcondition:** kết quả phải đúng sau khi hành động hoàn tất.
-- **Invariant liên quan:** điều kiện phải tiếp tục đúng sau mọi hành động hợp lệ.
+- **Precondition:** conditions required before the action can be accepted.
+- **Action:** the decision or transformation performed.
+- **Postcondition:** the outcome that must hold true after the action completes.
+- **Related invariant:** the condition that must remain true after every valid action.
 
-Ví dụ command `ReserveStock`:
+Example command `ReserveStock`:
 
-| Thành phần | Nội dung minh họa |
+| Component | Illustrative Content |
 |---|---|
-| Precondition | Số lượng yêu cầu dương; SKU và địa điểm hợp lệ; reservation chưa được xử lý với cùng request ID |
-| Hành động | Tạo reservation và tăng lượng đã giữ |
-| Postcondition | Reservation được ghi nhận; lượng đã giữ được cập nhật |
-| Invariant | Lượng đã giữ không vượt lượng tồn có thể đáp ứng |
-| Kết quả từ chối | Không đủ hàng, yêu cầu trùng không tương thích hoặc trạng thái không cho phép |
+| Precondition | Requested quantity is positive; SKU and location are valid; reservation has not already been processed with the same request ID |
+| Action | Create reservation and increase reserved quantity |
+| Postcondition | Reservation is recorded; reserved quantity is updated |
+| Invariant | Reserved quantity does not exceed fulfillable stock |
+| Rejection outcome | Insufficient stock, incompatible duplicate request, or disallowed state |
 
-Precondition của một command không tự động là invariant. Ví dụ “người gọi có quyền” có thể được kiểm tra ở application/security boundary; còn số lượng giữ không vượt khả năng đáp ứng phải được bảo vệ trong mô hình tồn kho và giao dịch lưu trữ.
+A command's precondition is not automatically an invariant. For example, "the caller has permission" can be checked at the application/security boundary; whereas reserved quantity not exceeding fulfillable capacity must be protected in the inventory model and persistence transaction.
 
-### 4.3. Tìm giá trị biên và trường hợp đồng thời
+### 4.3. Check Boundary Values and Concurrency Cases
 
-Với mỗi quy tắc định lượng hoặc thời gian, kiểm tra:
+For every quantitative or time-based rule, check:
 
-- Giá trị thấp hơn giới hạn.
-- Đúng bằng giới hạn.
-- Cao hơn giới hạn.
-- Hai yêu cầu cùng đọc trạng thái trước khi cập nhật.
-- Một yêu cầu được gửi lại sau timeout.
-- Dữ liệu hoặc sự kiện đến muộn.
-- Một phần thao tác thành công nhưng phần còn lại thất bại.
+- Values below the limit.
+- Values equal to the limit.
+- Values above the limit.
+- Two requests reading state before updating.
+- A request retried after a timeout.
+- Data or events arriving late.
+- One part of an operation succeeding while the rest fails.
 
-Ví dụ, nếu tồn khả dụng là 5, hai yêu cầu cùng giữ 4 đơn vị không thể đều thành công. Kiểm tra đơn lẻ mỗi request trên snapshot cũ có thể cho kết quả sai; cần cơ chế bảo vệ khi commit.
+For example, if available stock is 5, two concurrent requests to reserve 4 units cannot both succeed. Checking each request individually against a stale snapshot can produce the wrong result; protection at commit time is required.
 
-## 5. Xác định Aggregate Root và các đối tượng bên trong
+## 5. Identifying the Aggregate Root and Internal Objects
 
-Sau khi nhận diện invariant, nhóm mới quyết định đối tượng nào cần nằm trong Aggregate.
+Only after identifying invariants should the team decide which objects belong in the Aggregate.
 
-### 5.1. Aggregate Root là điểm vào duy nhất
+### 5.1. The Aggregate Root Is the Single Entry Point
 
-Aggregate Root là Entity có identity và chịu trách nhiệm bảo vệ invariant của Aggregate. Các đối tượng bên ngoài yêu cầu thay đổi thông qua root, thay vì sửa trực tiếp child entity hoặc collection nội bộ.
+The Aggregate Root is an Entity with identity responsible for protecting the Aggregate's invariants. External objects request changes through the root instead of directly mutating child entities or internal collections.
 
-Ví dụ một `Order` có thể chứa:
+For example, an `Order` may contain:
 
-- `OrderLine` là entity con hoặc thành phần có identity trong phạm vi đơn.
-- `Money`, `ProductReference`, `Quantity` là Value Object.
-- Trạng thái đơn và các quy tắc xác nhận/hủy.
+- `OrderLine` as a child entity or component with identity within the order's scope.
+- `Money`, `ProductReference`, `Quantity` as Value Objects.
+- Order status and confirmation/cancellation rules.
 
-Nếu một dòng hàng thay đổi số lượng, root có thể kiểm tra trạng thái đơn, số lượng hợp lệ và cập nhật tổng tiền hoặc các thông tin liên quan. Consumer không tự sửa collection `lines` từ bên ngoài.
+If a line changes quantity, the root can check order status, valid quantity, and update totals or related details. Consumers do not mutate the `lines` collection directly from outside.
 
-### 5.2. Tham chiếu Aggregate khác bằng identity
+### 5.2. Reference Other Aggregates by Identity
 
-Thông thường, một Aggregate nên tham chiếu Aggregate khác bằng ID thay vì giữ toàn bộ object graph. Ví dụ Order lưu `CustomerId` và `WarehouseId`, không cần nhúng toàn bộ Customer Aggregate hoặc Warehouse Aggregate vào trong Order.
+Typically, one Aggregate should reference another Aggregate by ID rather than holding the entire object graph. For example, Order stores `CustomerId` and `WarehouseId`; it does not need to embed the entire Customer Aggregate or Warehouse Aggregate inside Order.
 
-Điều này giúp:
+This helps:
 
-- Tránh một giao dịch vô tình cập nhật nhiều Aggregate.
-- Giữ quyền sở hữu trạng thái rõ ràng.
-- Giảm tải object graph và phụ thuộc mô hình.
-- Cho phép mỗi Aggregate có vòng đời và cơ chế concurrency riêng.
+- Avoid accidentally updating multiple Aggregates in one transaction.
+- Keep state ownership clear.
+- Reduce object graph loading and model coupling.
+- Allow each Aggregate to have its own lifecycle and concurrency mechanism.
 
-Nếu cần thông tin từ Aggregate khác, application service có thể truy vấn hoặc gọi contract phù hợp rồi truyền dữ liệu cần thiết vào hành vi. Cần xác định rõ dữ liệu nào là snapshot, dữ liệu tham chiếu hay quyết định có thẩm quyền.
+When information from another Aggregate is needed, an application service can query or invoke an appropriate contract and pass the required data into the behavior. Clarify which data is a snapshot, reference data, or an authoritative decision.
 
-### 5.3. Không đưa mọi đối tượng liên quan vào một Aggregate
+### 5.3. Do Not Put Every Related Object Into One Aggregate
 
-Một đơn hàng có thể liên quan đến khách hàng, sản phẩm, tồn kho, thanh toán, vận chuyển và hóa đơn. Nếu nhúng tất cả vào một Aggregate, mỗi thay đổi nhỏ đều có thể yêu cầu nạp và khóa một lượng dữ liệu lớn, đồng thời tạo giao dịch dài và cạnh tranh cao.
+An order may relate to customer, product, inventory, payment, shipping, and invoicing. Embedding all of them into one Aggregate could require loading and locking large amounts of data for every minor change, while creating long transactions and high contention.
 
-Chỉ giữ các đối tượng cần thiết để bảo vệ invariant của root. Quan hệ nghiệp vụ không đồng nghĩa với quan hệ sở hữu trong Aggregate.
+Keep only objects required to protect the root's invariants. A business relationship does not equate to ownership within an Aggregate.
 
-## 6. Ví dụ: bảo vệ invariant của tồn kho
+## 6. Example: Protecting Inventory Invariants
 
-Giả sử Inventory Context quản lý lượng hàng tại từng địa điểm. Quy tắc nghiệp vụ là không được giữ nhiều hàng hơn số lượng có thể đáp ứng.
+Suppose the Inventory Context manages stock quantities at each location. The business rule is that no more stock may be reserved than can be fulfilled.
 
-### 6.1. Định nghĩa invariant
+### 6.1. Defining the Invariant
 
-Gọi:
+Let:
 
-- (H): số lượng hàng hiện có được tính cho mục đích phân bổ.
-- (R): tổng số lượng đang được giữ và chưa giải phóng/xuất kho.
-- (A): số lượng khả dụng.
+- (H): current on-hand quantity counted for allocation purposes.
+- (R): total quantity currently reserved and not yet released/shipped.
+- (A): available quantity.
 
-Ta có:
+We have:
 
 \[
 A = H - R
@@ -190,17 +190,17 @@ Invariant:
 H \geq 0,\quad R \geq 0,\quad R \leq H
 \]
 
-Vì vậy (A \geq 0). Nếu nghiệp vụ có hàng đang hỏng, hàng bị khóa, hàng an toàn hoặc hàng chưa kiểm định, công thức cần mở rộng để phản ánh chính xác định nghĩa `available` của context. Không nên dùng một công thức giản lược nếu các loại tồn có ý nghĩa khác nhau.
+Therefore (A \geq 0). If the business includes damaged stock, blocked stock, safety stock, or uninspected stock, the formula must be extended to accurately reflect that context's definition of `available`. Do not use an oversimplified formula if different stock categories carry different meanings.
 
-### 6.2. Chọn ranh giới Aggregate
+### 6.2. Choosing the Aggregate Boundary
 
-Một lựa chọn có thể là `StockItem` Aggregate cho một SKU tại một địa điểm. Root quản lý số lượng và các reservation đang hoạt động cần thiết để bảo vệ invariant. Khóa định danh Aggregate có thể là cặp `(SKU, LocationId)`.
+One option is a `StockItem` Aggregate for a SKU at a location. The root manages quantities and active reservations needed to protect the invariant. The Aggregate identifier key can be the pair `(SKU, LocationId)`.
 
-Các thao tác như giữ hàng, giải phóng reservation và ghi nhận xuất kho đi qua root. Một đơn hàng chỉ giữ `ReservationId` hoặc tham chiếu phù hợp; nó không trực tiếp sửa lượng tồn.
+Operations such as reserving stock, releasing reservations, and recording stock issues go through the root. An order only holds `ReservationId` or an appropriate reference; it does not modify stock quantities directly.
 
-Nếu số lượng reservation rất lớn, không nhất thiết phải tải toàn bộ lịch sử vào Aggregate. Có thể giữ tổng số đang hoạt động và thiết kế dữ liệu reservation riêng, nhưng mọi thao tác làm thay đổi tổng phải đi qua một cơ chế nhất quán có cùng quyền sở hữu và kiểm soát concurrency. Ranh giới logic phải được bảo vệ dù dữ liệu vật lý có thể được lưu ở nhiều bảng.
+If the number of reservations is very large, it is not necessary to load the entire history into the Aggregate. You can keep the active total and model reservation records separately, provided every operation changing the total goes through a consistent mechanism with shared ownership and concurrency control. The logical boundary must be protected even if physical data is stored across multiple tables.
 
-### 6.3. Hành vi domain
+### 6.3. Domain Behavior
 
 ```java
 public final class StockItem {
@@ -243,11 +243,11 @@ public final class StockItem {
 }
 ```
 
-Ví dụ rút gọn để minh họa hành vi và invariant. Trong hệ thống thực tế, cần thêm identity reservation, trạng thái, idempotency, ghi nhận xuất kho, điều chỉnh tồn và kiểm soát đồng thời. Nếu `release` cần xác định reservation cụ thể, nên nhận `ReservationId` và kiểm tra trạng thái của reservation thay vì chỉ giảm một con số tùy ý.
+This example is condensed to illustrate behavior and invariants. In a real system, reservation identity, status, idempotency, shipment deduction, stock adjustments, and concurrency control would be needed. If `release` needs to target a specific reservation, it should accept `ReservationId` and check the reservation's status rather than simply decrementing an arbitrary number.
 
-### 6.4. Thực hiện trong một giao dịch
+### 6.4. Executing Within a Transaction
 
-Application service tải Aggregate, gọi hành vi và lưu thay đổi trong một transaction:
+The application service loads the Aggregate, invokes behavior, and saves changes in a transaction:
 
 ```java
 @Transactional
@@ -269,32 +269,32 @@ public ReservationResult reserve(ReserveStockCommand command) {
 }
 ```
 
-Đoạn code này chỉ đúng nếu `StockItem` và reservation được ghi trong cùng một ranh giới giao dịch có kiểm soát, hoặc có thiết kế khác bảo vệ tổng số lượng một cách nguyên tử. Nếu reservation nằm trong một kho dữ liệu độc lập và việc lưu hai nơi không thể atomic, cần điều chỉnh mô hình hoặc dùng cơ chế nhất quán phù hợp. Không nên cho rằng chỉ có annotation `@Transactional` là mọi resource đều được commit cùng nhau.
+This snippet is valid only if `StockItem` and the reservation are persisted within the same controlled transaction boundary, or another design atomically protects the total quantity. If reservations reside in an independent data store and saving in two places cannot be atomic, the model must be adjusted or an appropriate consistency mechanism must be used. Do not assume that merely adding a `@Transactional` annotation guarantees all resources commit together.
 
-## 7. Bảo vệ invariant khi có nhiều yêu cầu đồng thời
+## 7. Protecting Invariants Under Concurrent Requests
 
-Một Aggregate có method kiểm tra đúng vẫn có thể bị vi phạm nếu hai giao dịch cùng đọc một trạng thái cũ và cùng ghi kết quả mới.
+An Aggregate with accurate validation methods can still be violated if two transactions read the same stale state and both write new results.
 
-Giả sử tồn khả dụng là 5:
+Suppose available stock is 5:
 
-1. Transaction A đọc `available = 5` và yêu cầu giữ 4.
-2. Transaction B cũng đọc `available = 5` và yêu cầu giữ 4.
-3. Cả hai đều vượt qua kiểm tra trong bộ nhớ.
-4. Nếu cả hai cùng ghi mà không có concurrency control, tổng lượng giữ có thể thành 8.
+1. Transaction A reads `available = 5` and requests to reserve 4.
+2. Transaction B also reads `available = 5` and requests to reserve 4.
+3. Both pass the in-memory check.
+4. If both write without concurrency control, the total reserved could become 8.
 
-Đây là race condition. Cần bảo vệ invariant ở thời điểm commit, không chỉ lúc chạy method.
+This is a race condition. Invariants must be protected at commit time, not only during method execution.
 
-### 7.1. Pessimistic locking
+### 7.1. Pessimistic Locking
 
-Pessimistic locking khóa bản ghi hoặc tài nguyên cần cập nhật để giao dịch khác phải chờ. Ví dụ `SELECT ... FOR UPDATE` có thể khóa hàng tồn kho tương ứng trong một transaction.
+Pessimistic locking locks the record or resource to be updated so competing transactions must wait. For example, `SELECT ... FOR UPDATE` can lock the corresponding stock row within a transaction.
 
-Phù hợp khi cạnh tranh cao và thời gian giữ khóa có thể kiểm soát. Cần chú ý deadlock, timeout, thứ tự lấy khóa và không giữ transaction quá lâu.
+This fits when contention is high and lock duration can be controlled. Watch out for deadlocks, timeouts, lock acquisition order, and avoid holding transactions open too long.
 
-### 7.2. Optimistic locking
+### 7.2. Optimistic Locking
 
-Optimistic locking dùng version hoặc cơ chế so sánh trạng thái khi ghi. Nếu một giao dịch khác đã cập nhật trước, lần ghi hiện tại thất bại và có thể được retry sau khi tải trạng thái mới.
+Optimistic locking uses a version number or state-comparison mechanism when writing. If another transaction has updated first, the current write fails and can be retried after loading the new state.
 
-Ví dụ với JPA:
+Example with JPA:
 
 ```java
 @Entity
@@ -310,71 +310,71 @@ public class StockItemRecord {
 }
 ```
 
-`@Version` giúp phát hiện một số xung đột cập nhật trên cùng bản ghi. Ứng dụng cần xử lý optimistic lock exception phù hợp: tải lại, đánh giá lại điều kiện và thử lại có giới hạn hoặc trả kết quả xung đột. Không được lặp lại mù quáng một command có tác động bên ngoài.
+`@Version` helps detect update conflicts on the same record. The application must handle optimistic lock exceptions properly: reload, re-evaluate conditions, and perform bounded retries or return a conflict outcome. Never blindly repeat a command that causes external side effects.
 
-### 7.3. Constraint ở database
+### 7.3. Database Constraints
 
-Database constraint như `CHECK (reserved >= 0 AND reserved <= on_hand)` có thể là lớp bảo vệ bổ sung. Nó hữu ích để ngăn dữ liệu sai ngay cả khi có đường ghi ngoài ứng dụng. Tuy nhiên, constraint không thay thế hành vi domain vì nó không diễn đạt đầy đủ ý nghĩa, thông báo lỗi và quy trình xử lý nghiệp vụ.
+Database constraints such as `CHECK (reserved >= 0 AND reserved <= on_hand)` can serve as an extra layer of protection. They are useful for preventing invalid data even when writes bypass the application. However, constraints do not replace domain behavior because they do not clearly express business semantics, error messages, or handling workflows.
 
-Với một quy tắc cần kiểm tra nhiều bản ghi, cần thiết kế transaction isolation, khóa hoặc mô hình dữ liệu phù hợp. Một `CHECK` trên từng dòng không tự bảo vệ tổng hợp qua nhiều dòng nếu database không hỗ trợ điều kiện đó theo cách cần thiết.
+For rules that must inspect multiple records, proper transaction isolation, locking, or data modeling is required. A row-level `CHECK` does not automatically protect an aggregate sum across multiple rows unless the database supports such conditions in the required manner.
 
-## 8. Phân biệt invariant nội bộ với quy tắc xuyên Aggregate
+## 8. Distinguishing Internal Invariants from Cross-Aggregate Rules
 
-Một số quy tắc liên quan nhiều Aggregate nhưng không nhất thiết phải được bảo vệ bằng một transaction duy nhất.
+Some rules involve multiple Aggregates yet do not necessarily need to be protected by a single transaction.
 
-Ví dụ:
+Examples:
 
-- Một khách hàng không được có tổng dư nợ vượt hạn mức tín dụng.
-- Một đơn hàng chỉ được giao sau khi thanh toán được ghi nhận và hàng đã sẵn sàng.
-- Một chương trình khuyến mãi có ngân sách tổng cho nhiều đơn hàng.
-- Một khách hàng chỉ được có một yêu cầu đang hoạt động cho một loại dịch vụ.
+- A customer's total outstanding balance must not exceed their credit limit.
+- An order is only shipped after payment is recorded and stock is ready.
+- A promotional campaign has a total budget across multiple orders.
+- A customer may have only one active request for a given service type.
 
-Trước tiên hãy xác định quy tắc cần **nhất quán ngay lập tức** hay có thể **nhất quán cuối cùng** sau một quy trình phối hợp.
+First determine whether the rule requires **immediate consistency** or can rely on **eventual consistency** after a coordinated workflow.
 
-### 8.1. Khi quy tắc phải được bảo vệ ngay lập tức
+### 8.1. When the Rule Must Be Protected Immediately
 
-Nếu hai thao tác đồng thời có thể làm vượt hạn mức hoặc gây thiệt hại không thể chấp nhận, cần có một điểm quyết định nguyên tử. Có thể:
+If two concurrent operations could exceed a limit or cause unacceptable damage, there must be an atomic decision point. Options include:
 
-- Đặt một Aggregate sở hữu hạn mức và số tiền đã cam kết.
-- Tạo cơ chế reservation/authorization để giữ trước một phần hạn mức.
-- Dùng transaction hoặc locking trên tài nguyên có thẩm quyền.
-- Thiết kế lại mô hình để quy tắc cần nhất quán nằm trong một ranh giới rõ.
+- Placing an Aggregate that owns the limit and the committed amount.
+- Creating a reservation/authorization mechanism to hold part of the limit in advance.
+- Using transactions or locking on the authoritative resource.
+- Redesigning the model so the rule requiring consistency sits inside a clear boundary.
 
-Ví dụ, thay vì mỗi Order tự đọc hạn mức Customer rồi tự cộng khoản mới, Credit Account Aggregate có thể thực hiện `reserveCredit(amount)` và bảo vệ tổng đã cam kết. Mỗi đơn giữ một `CreditReservationId`; khi đơn bị hủy, reservation được giải phóng qua một hành vi riêng.
+For example, rather than each Order reading the Customer's credit limit and adding its own amount, a Credit Account Aggregate can execute `reserveCredit(amount)` and protect the committed total. Each order holds a `CreditReservationId`; when an order is cancelled, the reservation is released via a separate behavior.
 
-### 8.2. Khi có thể chấp nhận nhất quán cuối cùng
+### 8.2. When Eventual Consistency Is Acceptable
 
-Nếu quy trình cho phép một khoảng thời gian chờ và có cách xử lý khi bước sau thất bại, có thể dùng event và process manager/saga để phối hợp. Ví dụ, sau khi đơn được xác nhận, hệ thống gửi yêu cầu tạo shipment; khi shipment được tạo, một event thông báo lại Sales. Trong thời gian chờ, đơn có thể ở trạng thái `AwaitingFulfillment`.
+If the workflow allows a waiting window and has a way to handle downstream failures, events and a process manager/saga can coordinate. For example, after an order is confirmed, the system sends a shipment creation request; when the shipment is created, an event notifies Sales. While waiting, the order can be in an `AwaitingFulfillment` state.
 
-Không nên giả định event tự động bảo đảm invariant xuyên Aggregate. Event có thể trễ, trùng hoặc thất bại khi tiêu thụ. Quy trình cần idempotency, retry, theo dõi trạng thái, timeout và hành động bù trừ.
+Do not assume events automatically enforce cross-Aggregate invariants. Events can be delayed, duplicated, or fail during consumption. The workflow needs idempotency, retries, state tracking, timeouts, and compensating actions.
 
-### 8.3. Không dùng một Aggregate khổng lồ để né phối hợp
+### 8.3. Do Not Use a Giant Aggregate to Avoid Coordination
 
-Đưa Customer, Order, Payment, Inventory và Shipment vào cùng một Aggregate có thể làm giao dịch lớn, khóa rộng và quyền sở hữu mơ hồ. Nó cũng khiến các phần có nhịp thay đổi khác nhau bị buộc phải thay đổi cùng nhau.
+Putting Customer, Order, Payment, Inventory, and Shipment into the same Aggregate creates large transactions, wide locks, and blurry ownership. It also forces parts with different rates of change to change together.
 
-Nếu nghiệp vụ thực sự yêu cầu một invariant xuyên nhiều dữ liệu phải được bảo vệ tức thời, hãy xem xét lại mô hình và cơ chế lưu trữ một cách có chủ đích. Nhưng đừng mở rộng Aggregate chỉ để tránh phải thiết kế quy trình phối hợp.
+If the business genuinely requires an invariant spanning multiple datasets to be protected immediately, revisit the model and persistence mechanism deliberately. But do not bloat an Aggregate just to avoid designing a coordination workflow.
 
-## 9. Phân loại quy tắc trước khi quyết định ranh giới
+## 9. Classifying Rules Before Deciding Boundaries
 
-Một bảng phân loại giúp nhóm tránh gom mọi business rule vào Aggregate:
+A classification table helps teams avoid dumping every business rule into an Aggregate:
 
-| Loại quy tắc | Phạm vi thường phù hợp | Cách bảo vệ gợi ý |
+| Rule Type | Typically Appropriate Scope | Suggested Protection |
 |---|---|---|
-| Giá trị đơn lẻ hợp lệ | Value Object | Constructor/factory và phép toán bất biến |
-| Quan hệ giữa các thuộc tính của một entity | Entity hoặc Aggregate | Hành vi và invariant trong mô hình |
-| Nhiều entity cần thay đổi nguyên tử | Một Aggregate | Aggregate Root và transaction |
-| Quy tắc liên quan nhiều Aggregate có reservation | Aggregate sở hữu tài nguyên được đặt chỗ | Reservation/authorization và quy trình phối hợp |
-| Quy trình nhiều bước qua context | Application/process manager/saga | Event, command, retry và compensation |
-| Quyền truy cập | Security/application boundary | Authorization policy và kiểm tra quyền |
-| Giới hạn dữ liệu cuối cùng | Database | Constraint, unique index và transaction isolation |
+| Single valid value | Value Object | Constructor/factory and immutable operations |
+| Relationships among an entity's attributes | Entity or Aggregate | Behavior and invariants in the model |
+| Multiple entities needing atomic change | One Aggregate | Aggregate Root and transaction |
+| Rule spanning Aggregates with reservations | Aggregate owning the reserved resource | Reservation/authorization and coordination workflow |
+| Multi-step workflow across contexts | Application/process manager/saga | Events, commands, retries, and compensation |
+| Access permissions | Security/application boundary | Authorization policies and permission checks |
+| Final data boundaries | Database | Constraints, unique indexes, and transaction isolation |
 
-Đây là hướng dẫn lựa chọn, không phải luật cứng. Cần xét ý nghĩa nghiệp vụ, tần suất thay đổi, yêu cầu đồng bộ và khả năng phục hồi của từng trường hợp.
+This is a decision guide, not a rigid law. Consider business meaning, frequency of change, synchronization requirements, and recoverability in each case.
 
-## 10. Cách viết hành vi để invariant luôn được bảo vệ
+## 10. Writing Behaviors So Invariants Stay Protected
 
-Aggregate Root nên cung cấp các hành vi diễn đạt ngôn ngữ nghiệp vụ. Thay vì công khai setter cho mọi field, hãy cung cấp command method với điều kiện và kết quả rõ ràng.
+The Aggregate Root should provide behaviors expressed in the business language. Instead of exposing setters for every field, provide command methods with clear preconditions and outcomes.
 
-Ví dụ:
+Examples:
 
 ```java
 order.addLine(productId, quantity, unitPrice);
@@ -382,53 +382,53 @@ order.confirm(paymentReference);
 order.cancel(cancellationReason);
 ```
 
-Các method này có thể kiểm tra:
+These methods can check:
 
-- Trạng thái hiện tại có cho phép hành động không?
-- Giá trị mới có hợp lệ không?
-- Các đối tượng liên quan có thỏa invariant không?
-- Có cần cập nhật nhiều thành phần bên trong Aggregate không?
-- Có cần ghi nhận domain event sau khi thay đổi thành công không?
+- Does the current state permit the action?
+- Are the new values valid?
+- Do the related objects satisfy invariants?
+- Do multiple components inside the Aggregate need to update together?
+- Should a domain event be recorded after the change succeeds?
 
-Không nên viết API kiểu `setStatus("CONFIRMED")` nếu việc xác nhận đòi hỏi nhiều điều kiện nghiệp vụ. Một method `confirm()` diễn đạt ý nghĩa và giữ quy tắc ở đúng nơi.
+Do not write APIs like `setStatus("CONFIRMED")` when confirmation requires multiple business checks. A `confirm()` method expresses intent and keeps rules in the right place.
 
-### 10.1. Bất biến phải được bảo vệ ở mọi đường vào
+### 10.1. Invariants Must Be Protected at Every Entry Point
 
-Một Aggregate có thể được tạo từ command, import dữ liệu, job nền, consumer event hoặc phục hồi từ database. Không được chỉ kiểm tra invariant ở REST controller. Các đường vào khác có thể bỏ qua controller.
+An Aggregate may be created from commands, data imports, background jobs, event consumers, or reconstituted from a database. Do not check invariants solely in a REST controller. Other entry points can bypass controllers.
 
-Hãy đặt quy tắc trong mô hình miền và bảo đảm dữ liệu được khôi phục cũng hợp lệ. Nếu cần xử lý dữ liệu legacy không hợp lệ, nên có quy trình migration/repair riêng thay vì âm thầm bỏ qua invariant trong mọi lần load.
+Place rules in the domain model and ensure reconstituted data is also valid. If invalid legacy data must be handled, create a dedicated migration/repair process rather than silently bypassing invariants on every load.
 
-## 11. Giao dịch và ranh giới Aggregate
+## 11. Transactions and Aggregate Boundaries
 
-Một transaction database thường là cơ chế kỹ thuật để lưu thay đổi của Aggregate Root và các đối tượng bên trong một cách nguyên tử. Nhưng ranh giới Aggregate là quyết định mô hình miền; transaction là cách hiện thực một phần quyết định đó.
+A database transaction is typically the technical mechanism used to persist changes to the Aggregate Root and its internal objects atomically. However, the Aggregate boundary is a domain modeling decision; the transaction is how part of that decision is implemented.
 
-### 11.1. Một command, một Aggregate chính
+### 11.1. One Command, One Primary Aggregate
 
-Một quy tắc thực hành phổ biến là mỗi command thay đổi một Aggregate chính. Application service tải root, gọi hành vi và lưu nó. Các Aggregate khác được tham chiếu bằng ID hoặc được phối hợp qua quy trình.
+A common practical rule is that each command modifies one primary Aggregate. The application service loads the root, invokes behavior, and saves it. Other Aggregates are referenced by ID or coordinated through workflows.
 
-Điều này không có nghĩa một transaction không bao giờ được cập nhật nhiều Aggregate. Một số hệ thống có thể cần điều đó, nhưng nếu thường xuyên phải làm vậy, cần kiểm tra xem ranh giới Aggregate có phản ánh đúng invariant hay không.
+This does not mean a transaction may never update multiple Aggregates. Some systems may need that, but if it happens frequently, check whether the Aggregate boundaries accurately reflect the invariants.
 
-### 11.2. Domain Event và transactional outbox
+### 11.2. Domain Events and Transactional Outbox
 
-Khi Aggregate thay đổi, nó có thể ghi nhận domain event. Để công bố sự kiện ra broker mà không mất sự nhất quán giữa database và message broker, có thể dùng transactional outbox: lưu thay đổi Aggregate và bản ghi outbox trong cùng transaction; một tiến trình khác gửi message và đánh dấu đã xử lý.
+When an Aggregate changes, it can record domain events. To publish events to a broker without losing consistency between the database and the message broker, a transactional outbox can be used: save Aggregate changes and outbox records in the same transaction; a separate process sends messages and marks them processed.
 
-Outbox giúp tránh trường hợp database commit thành công nhưng gửi event thất bại, hoặc gửi event rồi database rollback. Consumer vẫn cần idempotency vì message có thể được gửi lại.
+An outbox avoids scenarios where the database commits successfully but event sending fails, or where an event is sent and the database rolls back. Consumers still need idempotency because messages may be redelivered.
 
-### 11.3. Không giữ transaction quá lâu
+### 11.3. Do Not Hold Transactions Too Long
 
-Không nên mở transaction database rồi gọi một dịch vụ mạng chậm trong khi vẫn giữ khóa. Hãy cân nhắc tách bước: ghi nhận ý định hoặc reservation, commit, gọi hệ thống ngoài và xử lý kết quả bằng một bước tiếp theo. Quy trình cụ thể phụ thuộc vào invariant và mức độ nhất quán nghiệp vụ yêu cầu.
+Do not open a database transaction and then invoke a slow network service while holding locks. Consider splitting steps: record an intent or reservation, commit, call the external system, and process the outcome in a subsequent step. The exact flow depends on the invariants and consistency level the business requires.
 
-## 12. Ví dụ: Aggregate Order bảo vệ invariant của đơn hàng
+## 12. Example: Order Aggregate Protecting Order Invariants
 
-Giả sử Order Aggregate có các quy tắc:
+Suppose the Order Aggregate has the following rules:
 
-- Đơn ở trạng thái Draft mới được thêm hoặc xóa dòng hàng.
-- Đơn muốn xác nhận phải có ít nhất một dòng hàng.
-- Số lượng mỗi dòng phải lớn hơn 0.
-- Tổng tiền được tính từ các dòng hàng theo chính sách giá đã áp dụng.
-- Đơn đã giao không thể bị hủy như một đơn chưa xử lý.
+- Only orders in Draft status may add or remove order lines.
+- An order must have at least one line to be confirmed.
+- Each line's quantity must be greater than 0.
+- The total amount is calculated from the lines according to applied pricing policies.
+- A delivered order cannot be cancelled like an unprocessed order.
 
-Một cách tổ chức có thể là:
+One possible structure:
 
 ```text
 Order (Aggregate Root)
@@ -442,7 +442,7 @@ Order (Aggregate Root)
 └── Total (Money Value Object)
 ```
 
-Ví dụ hành vi:
+Example behavior:
 
 ```java
 public final class Order {
@@ -472,58 +472,58 @@ public final class Order {
 }
 ```
 
-Ví dụ rút gọn, bỏ qua constructor, total calculation, event collection và persistence. Trong hệ thống thật, `OrderLine` nên tự bảo vệ các quy tắc thuộc nó; Order Root bảo vệ các quy tắc liên quan toàn đơn. Nếu tổng tiền cần snapshot giá, cần lưu rõ giá áp dụng tại thời điểm đặt hàng thay vì đọc giá hiện tại từ Product Context mỗi lần tính lại.
+This is a condensed example, omitting constructors, total calculation, event collection, and persistence. In a real system, `OrderLine` should protect its own rules; the Order Root protects order-wide rules. If the total requires a price snapshot, explicitly store the price applied at order placement rather than reading the current price from Product Context on every recalculation.
 
-## 13. Xử lý lỗi và kết quả không xác định
+## 13. Handling Errors and Unknown Outcomes
 
-Khi một command bị từ chối vì invariant, hệ thống cần trả một kết quả đủ rõ để caller biết điều gì có thể làm tiếp. Ví dụ, `InsufficientStock` có thể dẫn đến đề xuất giảm số lượng hoặc chọn địa điểm khác.
+When a command is rejected because of an invariant, the system should return a clear enough result for the caller to know what to do next. For example, `InsufficientStock` could lead to suggesting a reduced quantity or choosing another location.
 
-Phân biệt:
+Distinguish between:
 
-- **Business rejection:** yêu cầu không thỏa quy tắc; không nên retry vô hạn.
-- **Concurrency conflict:** trạng thái đã thay đổi bởi giao dịch khác; có thể tải lại và đánh giá lại.
-- **Transient infrastructure failure:** timeout hoặc lỗi kết nối; retry theo chính sách phù hợp.
-- **Unknown outcome:** caller không biết hành động đã commit hay chưa; cần truy vấn theo request ID hoặc đối soát.
+- **Business rejection:** request violates rules; do not retry indefinitely.
+- **Concurrency conflict:** state was changed by another transaction; can reload and re-evaluate.
+- **Transient infrastructure failure:** timeout or connection error; retry according to an appropriate policy.
+- **Unknown outcome:** caller does not know whether the action committed; query by request ID or reconcile.
 
-Không nên biến mọi lỗi thành một exception chung rồi retry. Một yêu cầu giữ hàng bị từ chối vì hết tồn không thể được giải quyết bằng retry liên tục nếu không có thay đổi về tồn kho.
+Do not collapse every error into one generic exception and retry. A stock reservation request rejected due to out-of-stock cannot be resolved by repeated retries unless inventory changes.
 
-## 14. Các sai lầm thường gặp khi xác định invariant
+## 14. Common Mistakes When Identifying Invariants
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 |---|---|---|
-| Xem mọi business rule là invariant của một Aggregate | Aggregate phình to và giao dịch xuyên miền | Phân biệt invariant nội bộ với policy/quy trình xuyên Aggregate |
-| Nhóm đối tượng theo quan hệ dữ liệu | Ranh giới không phản ánh yêu cầu nhất quán | Bắt đầu từ quy tắc phải được bảo vệ cùng nhau |
-| Đặt mọi entity liên quan vào một Aggregate | Object graph lớn, khóa rộng và cạnh tranh cao | Tham chiếu Aggregate khác bằng ID |
-| Chỉ kiểm tra trong controller | Job hoặc consumer có thể bỏ qua quy tắc | Bảo vệ invariant trong mô hình miền và cơ chế lưu trữ |
-| Nghĩ method check là đủ | Race condition vẫn có thể làm sai khi commit | Dùng locking, versioning hoặc transaction isolation phù hợp |
-| Cho phép setter công khai | Trạng thái có thể thay đổi ngoài hành vi nghiệp vụ | Cung cấp command method trên Aggregate Root |
-| Dùng event để giả định giao dịch nguyên tử xuyên context | Có khoảng thời gian không nhất quán và có thể thất bại | Thiết kế state machine, retry, idempotency và compensation |
-| Dựa hoàn toàn vào database constraint | Mất ngữ nghĩa và thông báo nghiệp vụ | Kết hợp domain model với constraint làm lớp bảo vệ bổ sung |
-| Retry mọi lỗi | Lặp hành động hoặc gây tải không cần thiết | Phân loại business rejection, conflict và lỗi hạ tầng |
-| Không kiểm tra dữ liệu khi load | Aggregate cũ có thể vi phạm invariant | Xác minh dữ liệu và có quy trình migration/repair |
+| Treating every business rule as an Aggregate invariant | Aggregates bloat and transactions cross contexts | Distinguish internal invariants from cross-Aggregate policies/workflows |
+| Grouping objects by data relationships | Boundaries fail to reflect consistency requirements | Start from rules that must be protected together |
+| Putting all related entities into one Aggregate | Large object graphs, broad locks, high contention | Reference other Aggregates by ID |
+| Checking rules only in controllers | Background jobs or consumers can bypass rules | Protect invariants in the domain model and storage layer |
+| Assuming method checks are enough | Race conditions can still cause errors at commit | Use appropriate locking, versioning, or transaction isolation |
+| Exposing public setters | State can mutate outside business behaviors | Provide command methods on the Aggregate Root |
+| Using events while assuming atomic cross-context transactions | Leads to inconsistent windows and potential failures | Design state machines, retries, idempotency, and compensation |
+| Relying entirely on database constraints | Loses business semantics and domain messaging | Combine the domain model with constraints as an added safety layer |
+| Retrying every error | Repeats actions or creates unnecessary load | Classify business rejections, conflicts, and infrastructure errors |
+| Skipping validation when loading data | Old Aggregates may violate invariants | Validate data and establish migration/repair processes |
 
-## 15. Checklist xác định invariant và ranh giới giao dịch
+## 15. Checklist for Identifying Invariants and Transaction Boundaries
 
-Trước khi hoàn tất thiết kế Aggregate, hãy kiểm tra:
+Before finalizing an Aggregate design, verify:
 
-- [ ] Invariant được viết thành điều kiện cụ thể và có thể kiểm tra.
-- [ ] Có ví dụ hợp lệ, không hợp lệ và giá trị biên.
-- [ ] Đã xác định hành động nào có thể làm thay đổi invariant.
-- [ ] Đã xác định Aggregate Root chịu trách nhiệm bảo vệ quy tắc.
-- [ ] Các đối tượng cần thay đổi nguyên tử nằm trong cùng ranh giới hợp lý.
-- [ ] Aggregate khác được tham chiếu bằng ID hoặc hợp đồng rõ ràng.
-- [ ] Đã phân biệt invariant với validation, authorization và process policy.
-- [ ] Đã xác định quy tắc cần nhất quán ngay và quy tắc có thể nhất quán cuối cùng.
-- [ ] Có cơ chế transaction và concurrency control phù hợp.
-- [ ] Có xử lý idempotency, retry, timeout và kết quả chưa xác định khi cần.
-- [ ] Domain event được ghi nhận sau khi hành động nghiệp vụ thành công.
-- [ ] Có kiểm thử domain, persistence và tình huống cập nhật đồng thời.
-- [ ] Có cách xử lý dữ liệu legacy không thỏa invariant.
+- [ ] Invariants are written as concrete, testable conditions.
+- [ ] Valid, invalid, and boundary-value examples exist.
+- [ ] Actions capable of affecting invariants have been identified.
+- [ ] The Aggregate Root responsible for protecting the rules is identified.
+- [ ] Objects needing atomic changes sit within the same sensible boundary.
+- [ ] Other Aggregates are referenced by ID or clear contracts.
+- [ ] Invariants are distinguished from validation, authorization, and process policies.
+- [ ] Rules requiring immediate consistency vs. eventual consistency are identified.
+- [ ] Appropriate transaction and concurrency control mechanisms are in place.
+- [ ] Idempotency, retries, timeouts, and unknown outcomes are handled where needed.
+- [ ] Domain events are recorded after business actions succeed.
+- [ ] Domain, persistence, and concurrent-update test cases exist.
+- [ ] A strategy exists for handling legacy data that violates invariants.
 
-## 16. Kết nối với các khái niệm DDD khác
+## 16. Connecting to Other DDD Concepts
 
-Invariant là đầu mối quan trọng để xác định Aggregate và Aggregate Root. Entity cung cấp identity và vòng đời; Value Object biểu diễn giá trị bất biến; Aggregate Root bảo vệ các quy tắc cần duy trì trong cùng ranh giới nhất quán. Repository nạp và lưu Aggregate như một đơn vị, còn Domain Event thông báo các thay đổi nghiệp vụ có ý nghĩa sau khi chúng được ghi nhận.
+Invariants are the primary clue for identifying Aggregates and Aggregate Roots. Entities provide identity and lifecycle; Value Objects represent immutable values; Aggregate Roots protect rules that must hold within the same consistency boundary. Repositories load and save Aggregates as a unit, while Domain Events announce meaningful business changes after they are recorded.
 
-Ở mức ứng dụng, Application Service điều phối command, transaction và repository. Khi quy tắc vượt qua nhiều Aggregate hoặc bounded context, Context Map và các mẫu tích hợp giúp xác định quan hệ, quyền sở hữu và cách phối hợp. Có thể dùng process manager hoặc saga để quản lý quy trình nhiều bước, nhưng phải thiết kế trạng thái, retry và hành động bù trừ rõ ràng.
+At the application level, Application Services orchestrate commands, transactions, and repositories. When rules span multiple Aggregates or bounded contexts, Context Maps and integration patterns clarify relationships, ownership, and coordination. A process manager or saga can manage multi-step workflows, provided states, retries, and compensating actions are designed explicitly.
 
-Một Aggregate tốt không phải Aggregate chứa nhiều dữ liệu nhất. Nó là ranh giới nhỏ và rõ, đủ để bảo vệ những invariant cần được duy trì nhất quán khi một hành động nghiệp vụ hoàn tất. Xác định đúng invariant trước khi chọn cấu trúc đối tượng giúp mô hình vừa bảo vệ được nghiệp vụ, vừa tránh giao dịch lớn và phụ thuộc không cần thiết.
+A good Aggregate is not the one containing the most data. It is a small, clear boundary sufficient to protect the invariants that must remain consistent when a business action completes. Identifying the right invariants before selecting object structures allows a model both to protect the business and to avoid large transactions and unnecessary coupling.

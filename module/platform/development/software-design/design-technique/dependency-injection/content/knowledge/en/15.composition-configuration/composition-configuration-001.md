@@ -1,126 +1,126 @@
-# Phân biệt cấu hình giá trị với đăng ký đối tượng phụ thuộc
+# Distinguishing Value Configuration from Dependency Registration
 
-Khi khởi động một ứng dụng Java, ta thường đọc các giá trị như `notice.mode=memory`, `notice.prefix=BOOKING`, thời gian chờ kết nối hoặc tên môi trường chạy. Cũng tại thời điểm đó, ứng dụng phải quyết định sẽ sử dụng những đối tượng nào: một adapter lưu trữ, một sender gửi thông báo, một nguồn thời gian hoặc các service nghiệp vụ. Hai nhóm quyết định này có liên quan nhưng **không phải cùng một loại cấu hình**.
+When starting a Java application, we often read values such as `notice.mode=memory`, `notice.prefix=BOOKING`, connection timeouts, or the runtime environment name. At the same time, the application must decide which objects to use: a storage adapter, a notification sender, a time source, or business services. These two groups of decisions are related, yet they are **not the same kind of configuration**.
 
-- **Cấu hình giá trị** mô tả những dữ liệu, tham số và lựa chọn có thể thay đổi theo môi trường chạy.
-- **Đăng ký đối tượng phụ thuộc** mô tả những triển khai có thể được tạo, cách tạo, và đối tượng nào được cấp cho consumer qua **Dependency Injection (DI)**.
+- **Value configuration** describes the data, parameters, and choices that can vary by runtime environment.
+- **Dependency registration** describes which implementations can be created, how to create them, and which object is supplied to a consumer via **Dependency Injection (DI)**.
 
-Ví dụ, chuỗi `notice.mode=memory` là một **giá trị**. Việc đăng ký `MEMORY → RecordingNoticeSender::new` là một **quy tắc tạo thành phần**. Giá trị có thể dùng để chọn quy tắc đăng ký, nhưng bản thân chuỗi `memory` không phải một đối tượng sender đã được tạo.
+For example, the string `notice.mode=memory` is a **value**. Registering `MEMORY → RecordingNoticeSender::new` is a **component creation rule**. A value can be used to select a registration rule, but the string `memory` itself is not an already-created sender object.
 
-Bài này thuộc chương **Cấu hình lắp ghép** của module **DEPENDENCY_INJECTION**. Ta xây dựng một **composition root** bằng Java thuần, phân biệt rõ cấu hình giá trị với quy tắc đăng ký và chọn dependency, thực hành **constructor injection** và **Inversion of Control (IoC)**, xác định scope/vòng đời, rồi kiểm thử mà không khởi động DI container.
+This lesson belongs to the **Composition Configuration** chapter of the **DEPENDENCY_INJECTION** module. We will build a **composition root** in plain Java, clearly distinguish value configuration from registration rules and dependency selection, practice **constructor injection** and **Inversion of Control (IoC)**, determine scope/lifecycle, and test without starting a DI container.
 
-## 1. Hai loại thông tin khác nhau ở điểm khởi động ứng dụng
+## 1. Two Different Kinds of Information at Application Startup
 
-Xét chức năng xác nhận một booking. `BookingService` cần gửi thông báo qua hợp đồng `NoticeSender`. Khi deploy, ứng dụng nhận hai giá trị:
+Consider a booking confirmation feature. `BookingService` needs to send notifications through the `NoticeSender` contract. Upon deployment, the application receives two values:
 
 ```properties
 notice.mode=memory
 notice.prefix=BOOKING
 ```
 
-Ý nghĩa của chúng:
+Their meanings:
 
-- `notice.mode` cho biết **lựa chọn cấu hình**: dùng chế độ `memory` thay vì `console`. Cần ánh xạ giá trị này sang một lựa chọn hợp lệ.
-- `notice.prefix` là **dữ liệu được dùng để tạo nội dung thông báo**; thay đổi tiền tố không nhất thiết đòi viết class mới.
+- `notice.mode` indicates a **configuration choice**: use `memory` mode instead of `console`. This value must be mapped to a valid option.
+- `notice.prefix` is **data used to construct the notification content**; changing the prefix does not necessarily require writing a new class.
 
-Trong mã khởi động, ứng dụng có thể định nghĩa hai đăng ký:
+In startup code, the application can define two registrations:
 
 ```java
 registry.register(NoticeMode.CONSOLE, ConsoleNoticeSender::new);
 registry.register(NoticeMode.MEMORY, RecordingNoticeSender::new);
 ```
 
-Những dòng trên không phải khai báo hai giá trị cấu hình. Chúng cung cấp **hai khả năng tạo dependency** tương ứng với hai chế độ, để composition root chọn một. Các tên kiểu và biến trong đoạn này sẽ được định nghĩa trong ví dụ Java hoàn chỉnh ở phần 4.
+These lines do not declare two configuration values. They provide **two dependency creation capabilities** corresponding to the two modes, so the composition root can choose one. The type and variable names in this snippet will be defined in the complete Java example in Section 4.
 
-| Câu hỏi | Cấu hình giá trị | Đăng ký đối tượng phụ thuộc |
+| Question | Value Configuration | Dependency Registration |
 | --- | --- | --- |
-| Mô tả cái gì? | Tham số và lựa chọn của môi trường | Thành phần có thể được tạo/cấp vào đồ thị |
-| Ví dụ | `notice.mode=memory`, `notice.prefix=BOOKING` | `MEMORY → RecordingNoticeSender::new` |
-| Kiểu dữ liệu thường gặp | `String`, `int`, `Duration`, enum, đối tượng settings bất biến | Constructor, factory, `Supplier<T>`, binding interface → implementation |
-| Cần kiểm tra gì? | Đúng định dạng, miền giá trị, bắt buộc/mặc định, quan hệ giữa các giá trị | Có đăng ký hợp lệ, không trùng khóa, có đủ dependency, scope phù hợp |
-| Ảnh hưởng thời điểm nào? | Khi đọc và chuyển đổi giá trị; có thể là snapshot lúc khởi động | Khi khởi tạo hoặc khi provider tạo/lấy instance |
-| Ai dùng trực tiếp? | Composition root, adapter hoặc consumer cần giá trị đó | Composition root/container để lắp ghép đối tượng |
-| Lỗi phổ biến | `timeout=abc`, chế độ không hỗ trợ, thiếu giá trị bắt buộc | Không có sender cho mode đã chọn, đăng ký trùng hoặc instance được chia sẻ sai scope |
+| What does it describe? | Environment parameters and choices | Components that can be created/supplied to the graph |
+| Examples | `notice.mode=memory`, `notice.prefix=BOOKING` | `MEMORY → RecordingNoticeSender::new` |
+| Common data types | `String`, `int`, `Duration`, enum, immutable settings object | Constructor, factory, `Supplier<T>`, interface → implementation binding |
+| What needs validation? | Format, value domain, required/default, relationships between values | Valid registration exists, no duplicate keys, sufficient dependencies, appropriate scope |
+| When does it take effect? | When reading and converting values; may be a startup snapshot | During initialization or when a provider creates/retrieves an instance |
+| Who uses it directly? | Composition root, adapter, or consumer that needs the value | Composition root/container to assemble objects |
+| Common errors | `timeout=abc`, unsupported mode, missing required value | No sender for the selected mode, duplicate registration, or instance shared with wrong scope |
 
-**Không phải mọi giá trị cấu hình đều cần một đối tượng DI riêng.** Một tiền tố chuỗi có thể là constructor parameter hợp lệ. Ngược lại, một `NoticeSender` không thể được thay thế bằng chuỗi tên class rồi để service nghiệp vụ tự phản chiếu (reflection) để tạo đối tượng.
+**Not every configuration value needs its own DI object.** A string prefix can be a valid constructor parameter. Conversely, a `NoticeSender` cannot be replaced by a class-name string and left for a business service to instantiate via reflection.
 
-## 2. Luồng biến đổi: giá trị thô → cấu hình có kiểu → lựa chọn đăng ký → đồ thị đối tượng
+## 2. Transformation Flow: Raw Values → Typed Configuration → Registration Selection → Object Graph
 
-Ta nên phân tách các bước tại điểm lắp ghép:
+We should separate the steps at the composition point:
 
 ```mermaid
 flowchart TD
-    Raw["Giá trị thô: Properties / env / CLI"] --> Parse["Parse + validate"]
+    Raw["Raw values: Properties / env / CLI"] --> Parse["Parse + validate"]
     Parse --> Typed["AppSettings: mode, prefix"]
     Typed --> Root["Composition root"]
-    Reg["Đăng ký: mode → factory NoticeSender"] --> Root
-    Root --> Selected["NoticeSender cụ thể đã chọn"]
+    Reg["Registration: mode → NoticeSender factory"] --> Root
+    Root --> Selected["Concrete selected NoticeSender"]
     Root --> Service["BookingService"]
     Selected -->|"constructor injection"| Service
-    Typed -->|"prefix được cấp vào constructor"| Service
-    Clock["Clock từ composition root"] --> Service
+    Typed -->|"prefix passed into constructor"| Service
+    Clock["Clock from composition root"] --> Service
 ```
 
-Quy trình này có các ranh giới rõ ràng:
+This process has clear boundaries:
 
-1. **Đọc cấu hình:** nhận giá trị từ tệp, biến môi trường, tham số dòng lệnh hoặc hệ thống cấu hình. Những nguồn đó thường trả về chuỗi.
-2. **Chuyển đổi và kiểm tra:** chuyển chuỗi thành enum, số, `Duration` hoặc một đối tượng settings có kiểu. Từ chối giá trị sai ngay ở ranh giới này.
-3. **Đăng ký thành phần:** xác định những implementation và factory *được phép* sử dụng; kiểm tra trùng khóa nếu ứng dụng yêu cầu duy nhất.
-4. **Lựa chọn và tạo instance:** dùng settings để chọn registration, gọi factory theo chính sách tạo, rồi lắp graph.
-5. **Tiêm dependency:** constructor của consumer nhận đối tượng cùng những giá trị thực sự cần; consumer không đọc `System.getenv(...)` hoặc tìm adapter trong registry toàn cục.
+1. **Read configuration:** receive values from files, environment variables, command-line arguments, or a configuration system. Those sources usually return strings.
+2. **Convert and validate:** convert strings into enums, numbers, `Duration`, or a typed settings object. Reject invalid values right at this boundary.
+3. **Register components:** specify which implementations and factories are *allowed* to be used; check for duplicate keys if the application requires uniqueness.
+4. **Select and instantiate:** use settings to pick a registration, invoke the factory according to the creation policy, and wire the graph.
+5. **Inject dependencies:** the consumer's constructor receives the objects along with the values it actually needs; the consumer does not read `System.getenv(...)` or look up adapters in a global registry.
 
-Việc đặt các quyết định ở composition root thể hiện **IoC**: đối tượng nghiệp vụ không tự quyết định dùng implementation nào hoặc tạo nó bằng cách nào. **DI** là cách đưa instance đã được chọn vào consumer.
+Placing these decisions in the composition root embodies **IoC**: the business object does not decide which implementation to use or how to create it. **DI** is the mechanism for passing the selected instance into the consumer.
 
-### 2.1. Cấu hình có kiểu là ranh giới hữu ích
+### 2.1. Typed Configuration Is a Useful Boundary
 
-Chuỗi `notice.mode=memory` có thể chuyển thành enum `NoticeMode.MEMORY`. Chuỗi `notice.prefix=BOOKING` được kiểm tra không rỗng rồi giữ thành giá trị bất biến. Từ đó, các thành phần phía trong ứng dụng sử dụng một `AppSettings` hợp lệ thay vì lặp lại việc parse ở nhiều nơi.
+The string `notice.mode=memory` can be converted into the enum `NoticeMode.MEMORY`. The string `notice.prefix=BOOKING` is checked to be non-blank and kept as an immutable value. From there, internal application components use a valid `AppSettings` instead of repeating parsing logic in multiple places.
 
-**Fail fast** khác nhau theo nguồn lỗi:
+**Fail fast** differs by error source:
 
-- Sai giá trị, ví dụ `notice.mode=unknown` → lỗi **cấu hình giá trị**.
-- Giá trị hợp lệ `MEMORY` nhưng registry không có factory tương ứng → lỗi **đăng ký/wiring**.
-- Registry có hai factory cùng key `MEMORY` → lỗi **trùng đăng ký**.
-- Factory trả `null` hoặc thiếu constructor dependency → lỗi **tạo đối tượng**.
-- Adapter có cấu hình đúng nhưng kết nối ngoài thất bại khi sử dụng → lỗi **runtime hoặc tích hợp**, cần xử lý riêng.
+- Invalid value, e.g. `notice.mode=unknown` → **value configuration** error.
+- Valid value `MEMORY` but the registry has no matching factory → **registration/wiring** error.
+- Registry has two factories with the same key `MEMORY` → **duplicate registration** error.
+- Factory returns `null` or misses a constructor dependency → **object creation** error.
+- Adapter has valid configuration but external connection fails during use → **runtime or integration** error, needing separate handling.
 
-Đưa lỗi ra đúng tầng giúp người vận hành hiểu nên sửa tệp cấu hình, sửa đăng ký thành phần hay kiểm tra tài nguyên ngoài.
+Surfacing errors at the right layer helps operators understand whether to fix a config file, fix component registration, or inspect an external resource.
 
-## 3. Cấu hình giá trị: xác định nguồn, thứ tự ưu tiên và giá trị mặc định
+## 3. Value Configuration: Defining Sources, Precedence, and Defaults
 
-Ứng dụng thường có nhiều nguồn cấu hình: giá trị mặc định trong code, tệp theo môi trường, biến môi trường và tham số chạy. **Thứ tự ưu tiên phải được quy định**, không nên để phần nghiệp vụ tự chọn nguồn. Một chính sách minh họa có thể là:
+Applications often have multiple configuration sources: defaults in code, environment-specific files, environment variables, and runtime arguments. **Precedence must be specified** rather than letting business logic choose a source on its own. An illustrative policy might be:
 
 ```text
-mặc định < tệp cấu hình < biến môi trường < tham số dòng lệnh
+defaults < config file < environment variables < command-line arguments
 ```
 
-Dấu `<` trong sơ đồ biểu thị nguồn bên phải được phép ghi đè giá trị cùng khóa của nguồn bên trái. Đây **chỉ là quy tắc minh họa**, không phải quy tắc mặc định của `java.util.Properties` hoặc mọi framework.
+The `<` sign in the diagram indicates that a source on the right is allowed to override a value with the same key from a source on the left. This is **only an illustrative rule**, not the default rule of `java.util.Properties` or every framework.
 
-Khi gộp nguồn cấu hình, nên xác định rõ:
+When merging configuration sources, you should clearly define:
 
-| Chính sách | Câu hỏi cần trả lời |
+| Policy | Question to Answer |
 | --- | --- |
-| Giá trị bắt buộc | Thiếu khóa có dừng khởi động không? |
-| Giá trị mặc định | Có mặc định an toàn và được công bố không? |
-| Ghi đè | Nguồn nào thắng khi cùng khóa có nhiều giá trị? |
-| Định dạng | Chuỗi có cần thành enum, số nguyên, `Duration`, URL hoặc danh sách không? |
-| Giới hạn | Timeout âm hoặc quá lớn có được phép không? |
-| Giá trị nhạy cảm | Secret được lấy ở đâu, ai có quyền đọc, có vô tình bị log không? |
-| Thời điểm áp dụng | Đọc một lần lúc khởi động hay hỗ trợ thay đổi động? |
+| Required values | Does a missing key halt startup? |
+| Default values | Are defaults safe and explicitly documented? |
+| Overriding | Which source wins when the same key has multiple values? |
+| Format | Does the string need to become an enum, integer, `Duration`, URL, or list? |
+| Bounds | Are negative or excessively large timeouts allowed? |
+| Sensitive values | Where are secrets fetched from, who has read access, could they be logged accidentally? |
+| Application timing | Read once at startup or support dynamic updates? |
 
-Ví dụ, cấu hình thời gian chờ nên được parse thành `Duration` với đơn vị rõ ràng; nếu chỉ dùng số `5000`, người đọc khó biết đó là mili giây hay giây. Với đường dẫn hoặc endpoint, kiểm tra cú pháp chưa đủ chứng minh tài nguyên ngoài đang hoạt động. Cần kiểm thử kết nối riêng.
+For example, timeout configuration should be parsed into a `Duration` with an explicit unit; if you only use the number `5000`, readers can hardly tell whether it means milliseconds or seconds. For paths or endpoints, syntax validation alone does not prove the external resource is operational. A separate connectivity check is needed.
 
-**Không dùng cấu hình để che lỗi thiếu thành phần bắt buộc.** Nếu hệ thống bắt buộc ghi dữ liệu, việc thiếu repository không thể được “giải quyết” bằng cách mặc định sang một no-op repository, trừ khi nghiệp vụ chủ động định nghĩa chế độ chạy như vậy.
+**Do not use configuration to mask missing required components.** If the system is required to persist data, a missing repository cannot be "resolved" by defaulting to a no-op repository, unless the business domain explicitly defines such an operating mode.
 
-## 4. Ví dụ Java hoàn chỉnh: tách `AppSettings` khỏi `SenderRegistry`
+## 4. Complete Java Example: Separating `AppSettings` from `SenderRegistry`
 
-Ví dụ này cố ý chỉ có hai chế độ gửi thông báo:
+This example intentionally has only two notification modes:
 
-- `CONSOLE`: thông báo được in ra standard output.
-- `MEMORY`: thông báo được ghi vào danh sách trong bộ nhớ để quan sát và kiểm thử.
+- `CONSOLE`: notifications are printed to standard output.
+- `MEMORY`: notifications are recorded in an in-memory list for observation and testing.
 
-`AppSettings` chịu trách nhiệm **parse và validate giá trị**. `SenderRegistry` chịu trách nhiệm **đăng ký factory theo mode**. `compose(...)` nhận cả hai nguồn thông tin, chọn một sender, rồi tiêm sender cùng prefix và `Clock` vào `BookingService`.
+`AppSettings` is responsible for **parsing and validating values**. `SenderRegistry` is responsible for **registering factories by mode**. `compose(...)` receives both sources of information, selects a sender, and injects the sender along with the prefix and `Clock` into `BookingService`.
 
-Lưu toàn bộ mã vào **`CompositionConfigExample.java`**, dùng JDK 11 trở lên:
+Save the entire code into **`CompositionConfigExample.java`**, using JDK 11 or higher:
 
 ```java
 import java.time.Clock;
@@ -142,7 +142,7 @@ public final class CompositionConfigExample {
         CONSOLE, MEMORY
     }
 
-    // Chỉ chứa GIÁ TRỊ đã parse và validate.
+    // Holds only parsed and validated VALUES.
     public static final class AppSettings {
         private final NoticeMode mode;
         private final String prefix;
@@ -210,7 +210,7 @@ public final class CompositionConfigExample {
         }
     }
 
-    // Chứa ĐĂNG KÝ factory; không phải nơi lưu giá trị mode/prefix.
+    // Holds factory REGISTRATIONS; not a place to store mode/prefix values.
     public static final class SenderRegistry {
         private final Map<NoticeMode, Supplier<? extends NoticeSender>>
             factories = new EnumMap<>(NoticeMode.class);
@@ -262,7 +262,7 @@ public final class CompositionConfigExample {
         }
     }
 
-    // Trong bài thực hành, graph cho phép quan sát wiring.
+    // In this exercise, graph allows observing the wiring.
     public static final class AppGraph {
         public final AppSettings settings;
         public final NoticeSender sender;
@@ -277,7 +277,7 @@ public final class CompositionConfigExample {
         }
     }
 
-    // Composition root: parse trước rồi mới lựa chọn/tạo dependency.
+    // Composition root: parse first, then select/create dependencies.
     public static AppGraph compose(
             Properties raw, SenderRegistry registry, Clock clock) {
         Objects.requireNonNull(registry, "registry");
@@ -312,14 +312,14 @@ public final class CompositionConfigExample {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac CompositionConfigExample.java
 java CompositionConfigExample
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Selected mode: MEMORY
@@ -327,37 +327,37 @@ Selected adapter: RecordingNoticeSender
 Messages: [BOOKING:BK-101@2026-01-10T10:15:30Z]
 ```
 
-Ở đây, ép kiểu trong `main()` chỉ dùng để **quan sát adapter MEMORY của bản demo** mà composition root đã chọn một cách tường minh. `BookingService` không ép kiểu hoặc biết class `RecordingNoticeSender`; nó chỉ gọi hợp đồng `NoticeSender`. Trong ứng dụng thật, phần quan sát này nên thuộc adapter/kiểm thử hoặc telemetry, không buộc nghiệp vụ phụ thuộc vào implementation.
+Here, the cast in `main()` is only used to **observe the demo's MEMORY adapter** that the composition root explicitly selected. `BookingService` does not cast or know the `RecordingNoticeSender` class; it only calls the `NoticeSender` contract. In a real application, such observation belongs in adapters/tests or telemetry, without forcing business logic to depend on an implementation.
 
-### 4.1. Điều gì thuộc cấu hình giá trị?
+### 4.1. What Belongs to Value Configuration?
 
-`AppSettings.from(raw)` xử lý chuỗi `memory` và `BOOKING`. Khi tạo ra `AppSettings`, cả hai đã có kiểu và được kiểm tra:
+`AppSettings.from(raw)` processes the strings `memory` and `BOOKING`. Once `AppSettings` is created, both are typed and validated:
 
-- `NoticeMode` là một enum có hai giá trị được hỗ trợ.
-- `prefix` là chuỗi không rỗng sau khi loại khoảng trắng đầu/cuối.
-- Mặc định được công bố trong code: `console` và `booking`.
+- `NoticeMode` is an enum with two supported values.
+- `prefix` is a non-empty string after trimming leading/trailing whitespace.
+- Defaults are declared in code: `console` and `booking`.
 
-`AppSettings` là đối tượng **bất biến về giá trị** sau khi tạo. Nếu caller sửa `Properties` về sau, settings của graph cũ vẫn giữ lựa chọn đã parse. Đó là quy ước **snapshot lúc composition**, không có nghĩa `Properties` tự đồng bộ với graph đã tạo.
+`AppSettings` is a **value-immutable** object after creation. If the caller modifies `Properties` afterward, the existing graph's settings still retain the parsed selection. That is the **snapshot at composition time** convention, not an automatic synchronization between `Properties` and the created graph.
 
-### 4.2. Điều gì thuộc đăng ký đối tượng?
+### 4.2. What Belongs to Object Registration?
 
-`SenderRegistry.register(...)` lưu các factory cho từng `NoticeMode`. Registry từ chối đăng ký trùng mode. `SenderRegistry.create(...)` kiểm tra mode đã được đăng ký và factory không trả `null`.
+`SenderRegistry.register(...)` stores factories for each `NoticeMode`. The registry rejects duplicate mode registrations. `SenderRegistry.create(...)` checks that the mode is registered and that the factory does not return `null`.
 
-Trong ví dụ, đăng ký dùng method reference `ConsoleNoticeSender::new` và `RecordingNoticeSender::new`. Mỗi lần gọi factory này sẽ tạo một adapter mới, nhưng `compose(...)` chỉ gọi factory **một lần trên mỗi graph**. Vì vậy, nhiều lời gọi `bookingService.confirm(...)` trong cùng graph dùng chung một sender.
+In the example, registrations use the method references `ConsoleNoticeSender::new` and `RecordingNoticeSender::new`. Each call to such a factory creates a new adapter, but `compose(...)` invokes the factory **only once per graph**. Therefore, multiple calls to `bookingService.confirm(...)` within the same graph share one sender.
 
-Không nên hiểu rằng “có `Supplier` thì mỗi lần nghiệp vụ gọi service sẽ có instance mới”. Đối tượng mới được tạo **khi composition root gọi `registry.create(...)`**, không phải khi mỗi lệnh `confirm(...)` chạy. Nếu đăng ký `() -> sharedSender`, hai lần compose còn có thể nhận **cùng instance**. Quy tắc vòng đời phụ thuộc factory và điểm gọi nó.
+Do not assume that "having a `Supplier` means every business call to the service gets a new instance." A new object is created **when the composition root calls `registry.create(...)`**, not on every `confirm(...)` call. If you register `() -> sharedSender`, two compositions can even receive the **same instance**. Lifecycle rules depend on the factory and where it is called.
 
-### 4.3. Vì sao registry không được truyền vào service?
+### 4.3. Why Is the Registry Not Passed into the Service?
 
-Nếu `BookingService` nhận `SenderRegistry` rồi tự gọi `create(settings.mode())` ở mỗi lần xác nhận, nó phải chịu trách nhiệm chọn implementation, thời điểm tạo và xử lý lỗi đăng ký. Những trách nhiệm đó thuộc **composition root** trong ví dụ này.
+If `BookingService` received `SenderRegistry` and called `create(settings.mode())` on every confirmation, it would become responsible for implementation selection, creation timing, and registration error handling. Those responsibilities belong to the **composition root** in this example.
 
-Thay vì để service đọc `notice.mode` và biết có những adapter nào, composition root đưa **một `NoticeSender` đã được chọn** vào constructor. Nhờ vậy service không phụ thuộc tên môi trường, logic lựa chọn hoặc thư viện cấu hình. Đây là ranh giới DI/IoC quan trọng.
+Instead of letting the service read `notice.mode` and know which adapters exist, the composition root passes **a single selected `NoticeSender`** into the constructor. As a result, the service does not depend on environment names, selection logic, or configuration libraries. This is a crucial DI/IoC boundary.
 
-## 5. Kiểm thử bằng Java thuần: tách lỗi giá trị khỏi lỗi wiring
+## 5. Testing in Plain Java: Separating Value Errors from Wiring Errors
 
-Một bộ kiểm tra hữu ích cần xác minh cả **cấu hình giá trị** và **chính sách đăng ký/lựa chọn**. Các test sau chạy trực tiếp bằng `main()`, không cần Spring, JUnit, truy cập tệp hay biến môi trường.
+A useful check suite should verify both **value configuration** and **registration/selection policies**. The following tests run directly via `main()`, without needing Spring, JUnit, file access, or environment variables.
 
-Lưu đoạn mã thành **`CompositionConfigCheck.java`** cùng thư mục với ví dụ trên:
+Save the code as **`CompositionConfigCheck.java`** in the same directory as the example above:
 
 ```java
 import java.time.Clock;
@@ -576,37 +576,37 @@ public final class CompositionConfigCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac CompositionConfigExample.java CompositionConfigCheck.java
 java CompositionConfigCheck
 ```
 
-Kết quả khi tất cả điều kiện đạt:
+Output when all checks pass:
 
 ```text
 PASS: 8 composition configuration checks
 ```
 
-Các kiểm tra dùng `AssertionError` thông qua `check(...)`, vì vậy không cần bật tùy chọn `-ea`. Đây là test bằng **Java thuần**, tập trung vào quy tắc cấu hình, lựa chọn instance và phạm vi của đồ thị.
+These checks use `AssertionError` via `check(...)`, so enabling the `-ea` flag is not required. These are **plain Java** tests focused on configuration rules, instance selection, and graph scope.
 
-| Phép kiểm | Vấn đề được xác minh |
+| Check | Verified Behavior |
 | --- | --- |
-| `selectsRegisteredAdapter` | Mode là giá trị, factory là đăng ký, chỉ factory được chọn mới được gọi |
-| `defaultsAreTypedAndApplied` | Giá trị mặc định được chuyển sang settings có kiểu |
-| `invalidValueFailsBeforeFactoryCall` | Sai mode/prefix bị từ chối trước khi tạo adapter |
-| `missingRegistrationFailsClearly` | Mode hợp lệ nhưng thiếu binding gây lỗi wiring |
-| `duplicateRegistrationFailsClearly` | Hai đăng ký cùng mode không âm thầm ghi đè |
-| `inputChangeDoesNotRewireExistingGraph` | Đồ thị đang chạy sử dụng settings snapshot; cần lắp lại nếu muốn áp dụng thay đổi |
-| `registrationCanControlInstanceScope` | Factory có thể tạo mới hoặc trả instance có sẵn theo quy tắc |
-| `invalidFactoryResultFailsClearly` | Kết quả factory không hợp lệ bị phát hiện tại composition root |
+| `selectsRegisteredAdapter` | Mode is a value, factory is a registration, and only the selected factory is called |
+| `defaultsAreTypedAndApplied` | Default values are converted into typed settings |
+| `invalidValueFailsBeforeFactoryCall` | Invalid mode/prefix is rejected before creating any adapter |
+| `missingRegistrationFailsClearly` | Valid mode without a binding causes a wiring error |
+| `duplicateRegistrationFailsClearly` | Two registrations for the same mode do not silently overwrite each other |
+| `inputChangeDoesNotRewireExistingGraph` | A running graph uses a settings snapshot; recomposition is needed to apply changes |
+| `registrationCanControlInstanceScope` | A factory can create a new instance or return an existing one per policy |
+| `invalidFactoryResultFailsClearly` | Invalid factory results are caught at the composition root |
 
-Các bài test này chưa chứng minh adapter mạng/cơ sở dữ liệu thực tế kết nối được hay có thể xử lý nhiều luồng. Những bảo đảm đó cần **integration test** riêng với tài nguyên thử nghiệm và cấu hình triển khai tương ứng.
+These tests do not yet prove that a real network or database adapter can connect or handle multiple threads. Those guarantees require separate **integration tests** with test resources and corresponding deployment configurations.
 
-## 6. Thay đổi cấu hình lúc chạy không tự động thay đổi graph đã lắp
+## 6. Runtime Configuration Changes Do Not Automatically Rewire an Assembled Graph
 
-Khi composition root đã tạo:
+Once the composition root has created:
 
 ```java
 AppSettings settings = AppSettings.from(raw);
@@ -615,116 +615,116 @@ BookingService service =
     new BookingService(sender, settings.prefix(), clock);
 ```
 
-thì `BookingService` giữ một tham chiếu sender và chuỗi prefix đã được cấp. Sửa `raw.setProperty("notice.mode", "console")` sau đó **không tự thay sender** trong service. Đây là hành vi hợp lý cho ứng dụng đọc cấu hình một lần khi khởi động.
+`BookingService` holds a reference to the provided sender and prefix string. Modifying `raw.setProperty("notice.mode", "console")` afterward **does not automatically replace the sender** inside the service. This is reasonable behavior for an application that reads configuration once at startup.
 
-Nếu sản phẩm cần **cấu hình động**, phải thiết kế riêng cơ chế áp dụng:
+If a product requires **dynamic configuration**, an explicit application mechanism must be designed:
 
-- Tạo và kiểm tra một snapshot cấu hình mới; nếu hợp lệ, có thể xây dựng graph mới rồi thay điểm đầu vào một cách có kiểm soát.
-- Hoặc tiêm một đối tượng cung cấp cấu hình hiện hành với ngữ nghĩa rõ ràng, trong đó việc đọc/ghi và thay đổi adapter phải bảo đảm nhất quán.
-- Với adapter có tài nguyên, chỉ đóng graph cũ sau khi các thao tác đang dùng nó kết thúc hoặc có cơ chế chuyển giao an toàn.
+- Build and validate a new configuration snapshot; if valid, construct a new graph and swap the entry point in a controlled manner.
+- Or inject an object providing the current configuration with clear semantics, ensuring reads/writes and adapter swaps remain consistent.
+- For adapters holding resources, close the old graph only after in-flight operations finish or via a safe handoff mechanism.
 
-Không nên để nhiều service tự gọi `System.getenv(...)` hoặc đọc `Properties` mutable để “tự cập nhật”, vì có thể gây tình trạng service này thấy cấu hình cũ còn service khác thấy cấu hình mới trong cùng một giao dịch.
+Do not let multiple services call `System.getenv(...)` or read mutable `Properties` to "self-update," as this can cause one service to see the old configuration while another sees the new configuration within the same transaction.
 
-### 6.1. Đừng trộn giá trị và đăng ký thành một chuỗi tên class
+### 6.1. Do Not Mix Values and Registrations into a Class-Name String
 
-Một cách cấu hình dễ gây rủi ro thiết kế là:
+A configuration style that introduces design risks is:
 
 ```properties
 notice.implementation=com.example.mail.CustomNoticeSender
 ```
 
-rồi để `BookingService` dùng reflection tải class và tự tạo instance. Cách này khiến service phụ thuộc vào cách dựng object, khó kiểm tra constructor, scope và quyền đóng; cấu hình còn phải biết tên class cụ thể. Chỉ nên dùng cơ chế plugin/reflection khi đó là một yêu cầu có chủ đích, với quy trình xác thực, giới hạn lớp được phép tải và owner quản lý vòng đời rõ ràng.
+and then letting `BookingService` use reflection to load the class and instantiate it. This makes the service depend on object construction details, making constructors, scope, and closing ownership hard to verify; configuration must also know concrete class names. Plugin/reflection mechanisms should only be used when intentionally required, with a validation pipeline, an allowlist of loadable classes, and a clear lifecycle owner.
 
-Đối với ví dụ hiện tại, **mode là khóa nghiệp vụ/cấu hình được xác thực** và registry chỉ cho phép các factory đã được chương trình đăng ký. Composition root chịu trách nhiệm kết nối hai bên, còn service chỉ nhận hợp đồng `NoticeSender`.
+For the current example, **mode is a validated business/configuration key** and the registry allows only factories programmatically registered by the application. The composition root is responsible for connecting the two sides, while the service receives only the `NoticeSender` contract.
 
-## 7. Scope, vòng đời và quyền sở hữu không nằm trong chuỗi cấu hình
+## 7. Scope, Lifecycle, and Ownership Do Not Live in Configuration Strings
 
-Thử đặt `notice.mode=memory` hai lần trong hai file cấu hình: điều đó **không cho biết** ứng dụng tạo một hay hai `RecordingNoticeSender`. Số instance được tạo còn phụ thuộc vào registration, thời điểm gọi factory và phạm vi của composition root.
+Try putting `notice.mode=memory` twice in two configuration files: that **does not tell you** whether the application creates one or two `RecordingNoticeSender` instances. How many instances are created depends on the registration, when the factory is called, and the scope of the composition root.
 
-| Thành phần | Bản chất | Quyết định vòng đời trong ví dụ |
+| Component | Nature | Lifecycle Decision in Example |
 | --- | --- | --- |
-| `AppSettings` | Giá trị bất biến | Một snapshot cho mỗi lần `compose(...)` |
-| `SenderRegistry` | Các factory được đăng ký | Được caller tạo và có thể dùng để compose nhiều graph |
-| `NoticeSender` | Phụ thuộc được chọn | `registry.create(...)` gọi **một lần mỗi graph** |
-| `BookingService` | Consumer được tiêm | Một service mới mỗi graph, giữ nguyên sender đã chọn |
-| `Clock` | Abstraction cho thời gian | Caller quyết định chia sẻ; test dùng `Clock.fixed(...)` |
-| `RecordingNoticeSender` | Adapter có trạng thái trong bộ nhớ | Mỗi instance có danh sách riêng; không thread-safe trong demo |
+| `AppSettings` | Immutable value | One snapshot per `compose(...)` call |
+| `SenderRegistry` | Registered factories | Created by the caller and can be reused to compose multiple graphs |
+| `NoticeSender` | Selected dependency | `registry.create(...)` called **once per graph** |
+| `BookingService` | Injected consumer | One new service per graph, keeping the selected sender |
+| `Clock` | Abstraction for time | Caller decides sharing; tests use `Clock.fixed(...)` |
+| `RecordingNoticeSender` | In-memory stateful adapter | Each instance has its own list; not thread-safe in the demo |
 
-Factory `RecordingNoticeSender::new` tạo sender mới mỗi lần compose, trong khi `() -> sharedSender` trả cùng instance cho nhiều graph. Nếu factory trả một adapter **`AutoCloseable`**, composition root còn phải quản lý quyền sở hữu và điểm đóng. Một graph dùng chung tài nguyên không được để một service tự đóng resource khi service khác vẫn cần.
+The `RecordingNoticeSender::new` factory creates a new sender on each composition, whereas `() -> sharedSender` returns the same instance across multiple graphs. If a factory returns an **`AutoCloseable`** adapter, the composition root must also manage ownership and closing points. A graph sharing a resource must not allow one service to close the resource while another service still needs it.
 
-Trong ứng dụng thực tế, một `DataSource` hay HTTP client có thể được chia sẻ nếu implementation cho phép; connection hoặc transaction thường có scope ngắn hơn. **DI container** giúp tự động hóa việc tạo, chia sẻ và cleanup theo cấu hình, nhưng không thể tự quyết định chính sách nghiệp vụ về scope và quyền sở hữu nếu ta không thiết kế chúng.
+In real applications, a `DataSource` or HTTP client can be shared if the implementation allows it; connections or transactions typically have shorter scopes. A **DI container** helps automate creation, sharing, and cleanup according to configuration, but it cannot determine business policies on scope and ownership unless you design them.
 
-### 7.1. Khi khởi tạo một phần bị lỗi
+### 7.1. When Partial Initialization Fails
 
-Nếu composition root đã tạo một client giữ socket rồi mới phát hiện thiếu registration khác, tài nguyên đã tạo cần được dọn dẹp. Vì vậy, nên **validate giá trị và kiểm tra đăng ký bắt buộc trước khi mở những resource đắt tiền**, trong phạm vi có thể.
+If the composition root has already created a client holding a socket before discovering that another registration is missing, the already-created resource must be cleaned up. Therefore, you should **validate values and check required registrations before opening expensive resources**, insofar as possible.
 
-Khi nhiều resource thực sự được mở trong lúc lắp graph, phải tổ chức rollback/cleanup nếu một bước sau ném lỗi. Có thể dùng `try-with-resources` trong giai đoạn khởi tạo, rồi chuyển quyền sở hữu sang graph đã dựng thành công theo hợp đồng rõ ràng. Ví dụ `CompositionConfigExample` chỉ dùng adapter không cần đóng tài nguyên ngoài nên chưa triển khai khối cleanup này.
+When multiple resources are genuinely opened during graph assembly, you must organize rollback/cleanup if a subsequent step throws an error. You can use `try-with-resources` during initialization and transfer ownership to the successfully built graph under a clear contract. The `CompositionConfigExample` uses adapters that do not need external resource closing, so it does not implement this cleanup block.
 
-## 8. Đưa cấu hình vào lớp nào?
+## 8. Which Layer Should Receive Configuration?
 
-Không phải mọi cấu hình đều cần được đưa vào `BookingService`. Hãy phân loại theo **bên thực sự cần giá trị**:
+Not every configuration needs to be passed into `BookingService`. Classify by **the party that actually needs the value**:
 
-| Giá trị | Thành phần nên nhận | Lý do |
+| Value | Component That Should Receive It | Reason |
 | --- | --- | --- |
-| `notice.mode` | Composition root | Chỉ dùng để chọn adapter |
-| `notice.prefix` | `BookingService` hoặc formatter | Ảnh hưởng cách xây thông điệp nghiệp vụ |
-| `http.timeout` | HTTP adapter/client factory | Chi tiết kết nối thuộc hạ tầng |
-| `db.poolSize` | DataSource/pool factory | Không phải quyết định của service nghiệp vụ |
-| `Clock` | Service cần thời gian | Là khả năng có thể tiêm để test có thể tái lập |
-| Đường dẫn secret, token nhạy cảm | Adapter hoặc factory được phép dùng | Không đưa rộng rãi vào đối tượng settings mà mọi lớp đều thấy |
+| `notice.mode` | Composition root | Used only to select the adapter |
+| `notice.prefix` | `BookingService` or formatter | Affects how business messages are built |
+| `http.timeout` | HTTP adapter/client factory | Infrastructure connection detail |
+| `db.poolSize` | DataSource/pool factory | Not a business service decision |
+| `Clock` | Service that needs time | Injectable capability so tests are reproducible |
+| Secret paths, sensitive tokens | Authorized adapter or factory | Do not expose widely in a settings object visible to every class |
 
-Trong dự án lớn, nên dùng các đối tượng settings nhỏ theo mục đích, chẳng hạn `HttpClientSettings`, `RetrySettings` hoặc `BillingRules`, thay vì tiêm một `GlobalConfig` chứa toàn bộ biến môi trường cho mọi service. Một service chỉ nên nhận những phụ thuộc hoặc giá trị nó thực sự cần.
+In large projects, use small purpose-specific settings objects such as `HttpClientSettings`, `RetrySettings`, or `BillingRules` instead of injecting a `GlobalConfig` containing all environment variables into every service. A service should receive only the dependencies or values it genuinely needs.
 
-### 8.1. Dữ liệu cấu hình và secret
+### 8.1. Configuration Data and Secrets
 
-`Properties`, biến môi trường hay secret manager là **nguồn giá trị**, không phải bằng chứng rằng giá trị đó an toàn để đưa vào mọi logger. Tránh in toàn bộ settings khi chúng chứa mật khẩu, khóa API hoặc token. Việc đọc secret nên được giới hạn ở thành phần cần dùng, và quyền truy cập/hủy bỏ được quản lý theo môi trường triển khai.
+`Properties`, environment variables, or a secret manager are **sources of values**, not proof that those values are safe to send to every logger. Avoid printing entire settings objects when they contain passwords, API keys, or tokens. Reading secrets should be restricted to the components that need them, with access and revocation managed per deployment environment.
 
-`AppSettings` trong ví dụ chỉ giữ mode và prefix công khai, nên có thể dùng đơn giản. Nếu mở rộng sang endpoint/token thực, phải tránh nhầm lẫn giữa **kiểm tra định dạng giá trị** với **kiểm tra quyền truy cập dịch vụ thật**.
+`AppSettings` in the example holds only public mode and prefix values, so it can be used simply. When extending to real endpoints/tokens, avoid confusing **value format validation** with **verifying access permissions to the real service**.
 
-## 9. Liên hệ với DI container và framework
+## 9. Connection to DI Containers and Frameworks
 
-Trong Spring hoặc một DI container khác, các khái niệm này thường xuất hiện dưới hai nhóm cấu hình:
+In Spring or another DI container, these concepts typically appear as two configuration groups:
 
-- **Binding giá trị/cấu hình:** đưa các property vào đối tượng settings có kiểu, khai báo mặc định hoặc validation.
-- **Bean/service registration:** khai báo implementation, factory, qualifier, scope và lifecycle, sau đó container tiêm instance cho consumer.
+- **Value/configuration binding:** mapping properties into typed settings objects, declaring defaults, or performing validation.
+- **Bean/service registration:** declaring implementations, factories, qualifiers, scopes, and lifecycles, after which the container injects instances into consumers.
 
-Ví dụ, một property `notice.mode` có thể quyết định bean nào được đăng ký hoặc được chọn tại thời điểm khởi động. Tuy nhiên, phải phân biệt **đọc property**, **điều kiện đăng ký**, **giải quyết một dependency** và **tạo instance theo scope**. Cơ chế và lỗi phát sinh cụ thể phụ thuộc container và cấu hình; không nên suy ra rằng chỉ có một property hợp lệ là container chắc chắn có đúng một bean phù hợp.
+For instance, a `notice.mode` property may determine which bean is registered or selected at startup. However, you must distinguish **reading a property**, **registration conditions**, **resolving a dependency**, and **instantiating by scope**. Exact mechanisms and failure modes depend on the container and configuration; do not assume that merely having a valid property guarantees the container has exactly one matching bean.
 
-Việc học Java thuần trước giúp giữ nguyên các câu hỏi cốt lõi khi chuyển sang framework: giá trị đến từ đâu, ai parse/validate, đăng ký nào hợp lệ, ai chọn implementation, dùng chung instance trong phạm vi nào, và ai đóng resource?
+Learning plain Java first preserves the core questions when moving to a framework: where do values come from, who parses/validates them, which registrations are valid, who chooses the implementation, within what scope is an instance shared, and who closes resources?
 
-## 10. Các sai lầm thường gặp
+## 10. Common Mistakes
 
-**Đọc cấu hình ở mọi lớp nghiệp vụ.** Khi `BookingService` tự gọi `System.getenv("NOTICE_MODE")`, nó vừa chứa logic nghiệp vụ vừa biết cách lấy cấu hình và chọn hạ tầng. Dễ khó kiểm thử và tạo ra hành vi khác nhau theo môi trường. Tập trung quyết định chọn ở composition root.
+**Reading configuration in every business class.** When `BookingService` calls `System.getenv("NOTICE_MODE")` itself, it mixes business logic with fetching configuration and selecting infrastructure. This becomes hard to test and produces environment-dependent behavior. Centralize selection decisions in the composition root.
 
-**Dùng chuỗi thô khắp đồ thị.** Phương thức nhận `String mode` ở nhiều nơi phải tự giải thích `"memory"` nghĩa là gì. Parse một lần thành enum hoặc settings có kiểu giúp lỗi hiện sớm.
+**Passing raw strings throughout the graph.** Methods accepting `String mode` in multiple places must each interpret what `"memory"` means. Parsing once into an enum or typed settings object surfaces errors early.
 
-**Coi cấu hình hợp lệ là wiring hợp lệ.** `notice.mode=memory` có thể parse thành enum hợp lệ nhưng registry không có factory. Kiểm tra cả giá trị lẫn đăng ký.
+**Treating valid configuration as valid wiring.** `notice.mode=memory` may parse into a valid enum while the registry has no factory for it. Check both values and registrations.
 
-**Đăng ký trùng và ghi đè âm thầm.** Nếu registry dùng `put(key, factory)` mà không kiểm tra, bản đăng ký sau có thể thay bản trước. Khi key yêu cầu duy nhất, phát hiện trùng trước khi chạy nghiệp vụ.
+**Duplicate registrations that silently overwrite.** If a registry uses `put(key, factory)` without checking, a later registration can replace an earlier one. When keys must be unique, detect duplicates before running business logic.
 
-**Nhầm số lần tạo với số lần sử dụng.** Factory được đăng ký không nhất thiết được gọi; một factory có thể trả instance mới hoặc sẵn có. Scope phụ thuộc việc gọi và chính sách của factory, không chỉ kiểu `Supplier`.
+**Confusing creation count with usage count.** A registered factory is not necessarily invoked; a factory may return a new instance or an existing one. Scope depends on invocation and factory policy, not merely on the `Supplier` type.
 
-**Dùng mặc định nguy hiểm.** Một hệ thống yêu cầu gửi thông báo thật nhưng tự chuyển sang `memory` khi thiếu cấu hình có thể mất sự kiện quan trọng. Mặc định chỉ phù hợp khi yêu cầu nghiệp vụ cho phép và được công bố.
+**Using dangerous defaults.** A system required to send real notifications that silently falls back to `memory` when configuration is missing can lose critical events. Defaults are appropriate only when business requirements allow them and they are explicitly documented.
 
-**Thay đổi giá trị thô rồi kỳ vọng graph tự cập nhật.** Với settings snapshot, phải khởi tạo lại graph hoặc có cơ chế thay đổi động rõ ràng. Không tự suy từ `Properties` mutable.
+**Changing raw values and expecting the graph to auto-update.** With snapshot settings, you must rebuild the graph or provide an explicit dynamic update mechanism. Do not assume mutable `Properties` updates propagate automatically.
 
-**Không tính vòng đời khi đổi adapter.** Đổi từ in-memory sang client mạng có thể kéo theo pool, kết nối, khả năng thread-safe và `close()`. Cấu hình mode không tự bảo đảm cleanup an toàn.
+**Ignoring lifecycle when swapping adapters.** Switching from an in-memory adapter to a network client may bring pools, connections, thread-safety requirements, and `close()`. Mode configuration alone does not guarantee safe cleanup.
 
-## 11. Quy trình thực hành tại composition root
+## 11. Practical Workflow at the Composition Root
 
-1. **Liệt kê các giá trị cấu hình** và nguồn lấy chúng. Ghi rõ giá trị bắt buộc, mặc định, định dạng và chính sách ghi đè.
-2. **Parse vào settings có kiểu và validate sớm.** Thông báo lỗi chứa tên khóa liên quan, tránh in secret.
-3. **Liệt kê những phụ thuộc cần lắp ghép.** Xác định hợp đồng consumer cần, các implementation hợp lệ và qualifier/key chọn.
-4. **Đăng ký factory/instance rõ ràng.** Kiểm tra thiếu hoặc trùng đăng ký và điều kiện lựa chọn.
-5. **Dùng settings chọn thành phần.** Đưa lựa chọn vào composition root thay vì nằm trong service nghiệp vụ.
-6. **Quyết định scope và ownership.** Xác định tạo một lần hay mỗi lần gọi, được chia sẻ với ai và khi nào đóng.
-7. **Tiêm dependency qua constructor.** Consumer nhận interface cùng những giá trị phù hợp với trách nhiệm của nó.
-8. **Kiểm thử bằng Java thuần.** Phân biệt lỗi giá trị, lỗi đăng ký, wiring đúng, thay đổi snapshot, chia sẻ instance và đường lỗi.
-9. **Kiểm thử tích hợp.** Xác minh adapter thật, cấu hình môi trường, pool, timeout và lifecycle khi ứng dụng chạy thực tế.
+1. **List configuration values** and their sources. Document required values, defaults, formats, and override policies.
+2. **Parse into typed settings and validate early.** Error messages should name the relevant key while avoiding printing secrets.
+3. **List dependencies to assemble.** Identify the contracts consumers need, valid implementations, and selection keys/qualifiers.
+4. **Register factories/instances explicitly.** Check for missing or duplicate registrations and selection conditions.
+5. **Use settings to select components.** Keep selection in the composition root rather than inside business services.
+6. **Decide scope and ownership.** Specify once-per-graph vs. per-call creation, who shares the instance, and when it is closed.
+7. **Inject dependencies via constructors.** Consumers receive interfaces along with values matching their responsibilities.
+8. **Test in plain Java.** Separate value errors, registration errors, correct wiring, snapshot changes, instance sharing, and error paths.
+9. **Integration test.** Verify real adapters, environment configuration, pools, timeouts, and lifecycle when the application actually runs.
 
-### Bài tập tự kiểm tra
+### Self-Check Exercise
 
-Một ứng dụng xử lý thanh toán nhận các giá trị:
+A payment processing application receives these values:
 
 ```properties
 payment.mode=card
@@ -732,14 +732,14 @@ payment.currency=VND
 payment.timeoutSeconds=3
 ```
 
-Ứng dụng có `CardPaymentGateway` và `BankTransferGateway`, cả hai triển khai `PaymentGateway`. Hãy tự trả lời:
+The application has `CardPaymentGateway` and `BankTransferGateway`, both implementing `PaymentGateway`. Answer for yourself:
 
-1. Giá trị nào quyết định **chọn implementation**, giá trị nào là dữ liệu nghiệp vụ hoặc hạ tầng?
-2. Nếu `payment.mode=card` hợp lệ nhưng composition root không đăng ký card gateway, lỗi thuộc nhóm nào?
-3. Nếu card gateway có hai factory cùng key `card`, nên xử lý ra sao để không lựa chọn ngẫu nhiên?
-4. Có nên truyền cả `Properties` vào `PaymentService` để service tự đọc timeout và mode hay chỉ truyền những khả năng/giá trị nó cần?
-5. Khi đổi mode từ card sang bank trong lúc ứng dụng chạy, làm sao bảo đảm giao dịch đang thực hiện vẫn có adapter và vòng đời nhất quán?
+1. Which value determines **implementation selection**, and which values are business or infrastructure data?
+2. If `payment.mode=card` is valid but the composition root did not register a card gateway, which error category does that belong to?
+3. If the card gateway has two factories under the same key `card`, how should it be handled to avoid arbitrary selection?
+4. Should the entire `Properties` object be passed into `PaymentService` so the service reads timeout and mode itself, or should only the capabilities/values it needs be passed?
+5. When switching mode from card to bank while the application is running, how do you ensure in-flight transactions retain a consistent adapter and lifecycle?
 
-Một hướng giải là parse các chuỗi vào `PaymentSettings` có kiểu; dùng mode đã được validate để chọn đúng một gateway registration tại composition root; cấp `PaymentGateway` qua constructor cho `PaymentService`. Timeout cấu hình ở client/gateway adapter phù hợp; currency được truyền như giá trị nghiệp vụ nếu service cần xử lý. Khi thay đổi mode lúc chạy, xây graph mới có kiểm tra và chỉ chuyển luồng công việc khi bảo đảm các giao dịch đang chạy sử dụng tài nguyên còn hợp lệ.
+One approach is to parse the strings into a typed `PaymentSettings`; use the validated mode to select a single gateway registration at the composition root; and pass `PaymentGateway` via constructor to `PaymentService`. Timeout is configured on the appropriate client/gateway adapter; currency is passed as a business value if the service needs to process it. When changing mode at runtime, build a validated new graph and transition workflow traffic only when in-flight transactions are guaranteed to use resources that remain valid.
 
-**Ghi nhớ:** **Cấu hình giá trị** trả lời *môi trường yêu cầu những tham số/lựa chọn nào*; **đăng ký đối tượng phụ thuộc** trả lời *những thành phần nào có thể được tạo và cấp cho consumer*. Composition root kết nối hai thế giới: parse và kiểm tra giá trị, chọn registration, tạo instance theo scope, rồi tiêm vào lớp nghiệp vụ. Phân biệt rõ hai việc này giúp Dependency Injection dễ kiểm thử, dễ đổi môi trường và an toàn hơn khi mở rộng sang DI container.
+**Key takeaway:** **Value configuration** answers *which parameters and choices the environment requires*; **dependency registration** answers *which components can be created and supplied to consumers*. The composition root bridges both worlds: parsing and validating values, selecting a registration, creating instances according to scope, and injecting them into business classes. Clearly distinguishing these two concerns makes Dependency Injection easier to test, easier to adapt across environments, and safer when scaling to a DI container.

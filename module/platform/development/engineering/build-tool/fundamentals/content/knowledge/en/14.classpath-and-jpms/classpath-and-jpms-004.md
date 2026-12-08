@@ -1,20 +1,20 @@
-# Lớp trùng tên và ảnh hưởng của thứ tự classpath
+# Duplicate Class Names and the Impact of Classpath Order
 
-Một ứng dụng Java thường được tạo từ nhiều thư mục class và nhiều JAR. Mỗi thư viện có thể chứa hàng trăm hoặc hàng nghìn lớp. Khi JVM cần nạp một lớp, nó phải tìm định nghĩa lớp phù hợp từ các nguồn được cung cấp cho class loader.
+A Java application is usually assembled from multiple class directories and many JARs. Each library can contain hundreds or thousands of classes. When the JVM needs to load a class, it must find the appropriate class definition from the sources provided to the class loader.
 
-Vấn đề xuất hiện khi hai nguồn cùng chứa một lớp có tên đầy đủ giống nhau, chẳng hạn cả `library-a.jar` và `library-b.jar` đều có `com.example.util.StringHelper`. Khi đó, thứ tự classpath và chính sách của class loader có thể quyết định định nghĩa nào được sử dụng. Kết quả có thể là ứng dụng chạy với phiên bản khác dự kiến, lỗi `NoSuchMethodError`, `NoSuchFieldError`, `ClassCastException`, hoặc lỗi chỉ xuất hiện trên một môi trường.
+Problems arise when two sources both contain a class with the same fully qualified name—for example, both `library-a.jar` and `library-b.jar` contain `com.example.util.StringHelper`. In this case, classpath order and class loader policies can determine which definition gets used. The outcome may be that the application runs with an unexpected version, throws `NoSuchMethodError`, `NoSuchFieldError`, or `ClassCastException`, or fails only in a specific environment.
 
-Để hiểu hiện tượng này, cần phân biệt **tên lớp**, **định danh lớp trong JVM**, **thứ tự tìm kiếm classpath** và **cơ chế delegation của class loader**. Thứ tự classpath là một yếu tố quan trọng, nhưng không phải yếu tố duy nhất quyết định lớp nào được nạp.
+To understand this phenomenon, you must distinguish **class name**, **class identity in the JVM**, **classpath search order**, and **class loader delegation**. Classpath order is an important factor, though not the only factor deciding which class gets loaded.
 
-## 1. Classpath là gì?
+## 1. What is the classpath?
 
-Classpath là danh sách vị trí mà Java compiler, launcher hoặc class loader sử dụng để tìm lớp và tài nguyên. Các phần tử có thể là:
+The classpath is a list of locations used by the Java compiler, launcher, or class loader to locate classes and resources. Entries can be:
 
-- Thư mục chứa cấu trúc package và các tệp `.class`.
-- Tệp JAR chứa class file và resource.
-- Các JAR/thư mục khác được thêm vào qua cấu hình khởi chạy hoặc công cụ build.
+- Directories containing a package structure and `.class` files.
+- JAR files containing class files and resources.
+- Other JARs/directories added via launch configuration or build tools.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 application/
@@ -25,27 +25,27 @@ application/
     └── reporting.jar
 ```
 
-Khi chạy ứng dụng, có thể chỉ định classpath:
+When running the application, you can specify the classpath:
 
 ```bash
-# Linux/macOS: các phần tử classpath phân cách bằng dấu :
+# Linux/macOS: classpath entries separated by :
 java -cp "build/classes/java/main:lib/commons.jar:lib/reporting.jar" \
   com.example.Application
 ```
 
 ```powershell
-# Windows: các phần tử classpath phân cách bằng dấu ;
+# Windows: classpath entries separated by ;
 java -cp "build\classes\java\main;lib\commons.jar;lib\reporting.jar" `
   com.example.Application
 ```
 
-Classpath có thể được đặt bằng tùy chọn `-cp` hoặc `-classpath`, biến môi trường `CLASSPATH`, manifest của JAR trong một số cách khởi chạy, hay build tool. Nếu chỉ định `-cp` trên command line, giá trị đó được dùng cho lần khởi chạy và thay thế classpath môi trường theo quy tắc của launcher.
+The classpath can be set via `-cp` or `-classpath`, the `CLASSPATH` environment variable, a JAR's manifest in certain launch modes, or a build tool. If `-cp` is specified on the command line, that value is used for that launch and overrides the environment classpath according to launcher rules.
 
-Trong dự án Gradle/Maven, người dùng thường không tự ghép classpath. Build tool phân giải dependency và xây dựng compile/runtime classpath tương ứng.
+In Gradle/Maven projects, users do not usually assemble the classpath manually. The build tool resolves dependencies and constructs the corresponding compile/runtime classpaths.
 
-## 2. Tên lớp đầy đủ và vị trí class file
+## 2. Fully qualified class names and class file paths
 
-Một lớp Java có tên đầy đủ (fully qualified class name) gồm package và tên lớp. Ví dụ:
+A Java class has a fully qualified class name consisting of its package and class name. For example:
 
 ```java
 package com.example.util;
@@ -54,27 +54,27 @@ public class StringHelper {
 }
 ```
 
-Tên đầy đủ của lớp là:
+The fully qualified name of the class is:
 
 ```text
 com.example.util.StringHelper
 ```
 
-Khi class loader tìm lớp này trong một thư mục classpath, nó tìm đường dẫn tương ứng:
+When a class loader searches for this class in a classpath directory, it looks for the corresponding path:
 
 ```text
 com/example/util/StringHelper.class
 ```
 
-Trong JAR, entry cũng có đường dẫn tương tự:
+Inside a JAR, the entry has the same path:
 
 ```text
 com/example/util/StringHelper.class
 ```
 
-Vì vậy, nếu hai JAR đều chứa entry này, chúng đang cung cấp hai định nghĩa nhị phân có cùng tên lớp đầy đủ. JVM không xem chúng là hai lớp khác nhau chỉ vì chúng nằm trong hai file JAR khác nhau.
+Therefore, if two JARs both contain this entry, they are supplying two binary definitions with the exact same fully qualified class name. The JVM does not treat them as two different classes merely because they reside in two different JAR files.
 
-Ví dụ:
+Example:
 
 ```text
 lib-a.jar
@@ -84,123 +84,123 @@ lib-b.jar
 └── com/example/util/StringHelper.class
 ```
 
-Nếu cả hai JAR nằm trong cùng classpath và được cùng một class loader tìm kiếm, một định nghĩa thường được tìm thấy trước và được dùng cho tên lớp đó. JAR còn lại không tự tạo ra một lớp thứ hai cùng tên trong cùng class loader.
+If both JARs are on the same classpath and searched by the same class loader, one definition is typically found first and used for that class name. The remaining JAR does not automatically create a second class with the same name in the same class loader.
 
-## 3. Thứ tự phần tử classpath ảnh hưởng thế nào?
+## 3. How does classpath entry order affect resolution?
 
-Khi class loader tìm một lớp trong các phần tử classpath, thứ tự tìm kiếm của các phần tử có thể quyết định nguồn định nghĩa được chọn. Với application class loader thông thường, classpath được cung cấp cho launcher được tìm theo thứ tự của các entry sau khi xét cơ chế delegation tới parent loader.
+When a class loader searches for a class across classpath entries, the search order of entries can decide which definition source gets chosen. With a standard application class loader, the classpath supplied to the launcher is searched in entry order after considering delegation to parent loaders.
 
-Giả sử:
+Suppose:
 
 ```text
 classpath = build/classes/java/main:lib-a.jar:lib-b.jar
 ```
 
-Trong đó:
+Where:
 
-- `lib-a.jar` chứa `com.example.util.StringHelper` phiên bản 1.
-- `lib-b.jar` chứa cùng lớp nhưng là phiên bản 2.
+- `lib-a.jar` contains `com.example.util.StringHelper` version 1.
+- `lib-b.jar` contains the same class, but version 2.
 
-Khi application class loader tìm `com.example.util.StringHelper`, nếu parent loader không định nghĩa lớp đó, nó tìm trong classpath theo thứ tự. Nếu lớp được tìm thấy trong `lib-a.jar` trước, định nghĩa từ `lib-a.jar` thường được nạp. Việc đảo thứ tự hai JAR có thể làm định nghĩa từ `lib-b.jar` được chọn.
+When the application class loader searches for `com.example.util.StringHelper`, if the parent loader does not define that class, it searches the classpath in order. If the class is found in `lib-a.jar` first, the definition from `lib-a.jar` is typically loaded. Swapping the order of the two JARs can cause the definition from `lib-b.jar` to be chosen.
 
 ```text
 Classpath A:
 build/classes -> lib-a.jar -> lib-b.jar
                          |
-                         +--> StringHelper version 1 được tìm thấy trước
+                         +--> StringHelper version 1 is found first
 
 Classpath B:
 build/classes -> lib-b.jar -> lib-a.jar
                          |
-                         +--> StringHelper version 2 được tìm thấy trước
+                         +--> StringHelper version 2 is found first
 ```
 
-Điều này có thể làm cùng một mã nguồn chạy khác nhau chỉ vì thứ tự JAR trong classpath khác nhau.
+This can cause the exact same source code to behave differently solely because the JAR order on the classpath changed.
 
-### 3.1. Thứ tự classpath không phải lúc nào cũng là toàn bộ quy tắc
+### 3.1. Classpath order is not always the whole rule
 
-Trước khi tìm trong classpath ứng dụng, class loader có thể hỏi parent loader theo mô hình delegation. Vì vậy, một lớp có thể được nạp từ JDK hoặc một loader cha trước khi application classpath được xét.
+Before searching the application classpath, a class loader may query its parent loader under the delegation model. Thus, a class can be loaded from the JDK or a parent loader before the application classpath is even consulted.
 
-Ngoài ra:
+In addition:
 
-- Class loader tùy chỉnh có thể dùng chính sách child-first hoặc quy tắc tìm kiếm khác.
-- Một số framework/module container quản lý class loader theo ứng dụng, plugin hoặc module.
-- Nếu lớp đã được nạp bởi một class loader, thay đổi thứ tự classpath sau đó không làm JVM tự thay thế lớp đã nạp.
-- Wildcard classpath như `lib/*` không bảo đảm thứ tự các JAR được mở rộng theo một thứ tự cố định.
+- Custom class loaders may use a child-first policy or custom search rules.
+- Some frameworks and module containers manage class loaders per application, plugin, or module.
+- Once a class has been loaded by a class loader, changing classpath order afterward does not cause the JVM to automatically replace the loaded class.
+- Classpath wildcards such as `lib/*` do not guarantee a fixed expansion order for JARs.
 
-Do đó, muốn kết luận lớp đến từ đâu, cần quan sát class loader và nguồn thực tế của lớp, không chỉ đọc chuỗi `-cp`.
+Therefore, to conclude where a class comes from, inspect the class loader and the actual source of the class rather than merely reading the `-cp` string.
 
-## 4. Hai lớp cùng tên có thực sự là một lớp không?
+## 4. Are two classes with the same name actually the same class?
 
-Trong JVM, danh tính của một lớp được xác định bởi **tên nhị phân (binary name) và defining class loader**. Có thể diễn đạt:
+In the JVM, the identity of a class is determined by its **binary name and defining class loader**. This can be expressed as:
 
 ```text
 Class identity = (binary name, defining class loader)
 ```
 
-Ví dụ:
+For example:
 
 ```text
-com.example.Plugin được định nghĩa bởi Loader A
-com.example.Plugin được định nghĩa bởi Loader B
+com.example.Plugin defined by Loader A
+com.example.Plugin defined by Loader B
 ```
 
-Hai lớp này có cùng binary name nhưng khác defining class loader, vì vậy JVM xem chúng là hai kiểu khác nhau.
+These two classes share the same binary name but have different defining class loaders, so the JVM treats them as two distinct types.
 
-Ngược lại, nếu hai JAR cùng chứa `com.example.Plugin` nhưng cả hai được tìm qua cùng một class loader, class loader thường chỉ định nghĩa lớp một lần cho binary name đó. Nguồn được tìm thấy đầu tiên thường quyết định bytecode được dùng.
+Conversely, if two JARs both contain `com.example.Plugin` and both are searched through the same class loader, the class loader typically defines the class only once for that binary name. The first source found usually determines which bytecode is used.
 
-Điều này giải thích hai loại tình huống:
+This explains two categories of situations:
 
-1. **Trùng lớp trong cùng class loader:** một bản định nghĩa che khuất bản còn lại theo thứ tự tìm kiếm.
-2. **Cùng tên lớp trong các class loader khác nhau:** cả hai có thể được nạp, nhưng đối tượng và kiểu của chúng không tương thích trực tiếp chỉ vì tên giống nhau.
+1. **Duplicate class in the same class loader:** one definition shadows the other according to search order.
+2. **Same class name in different class loaders:** both can be loaded, but their objects and types are not directly compatible simply because their names match.
 
 ## 5. Class loader delegation
 
-JVM dùng class loader để nạp định nghĩa lớp. Mô hình phổ biến là parent delegation: khi một loader cần lớp, nó yêu cầu parent loader thử nạp trước; nếu parent không tìm được, loader hiện tại mới tìm theo nguồn của nó.
+The JVM uses class loaders to load class definitions. The common model is parent delegation: when a loader needs a class, it asks its parent loader to try loading it first; if the parent cannot find it, the current loader searches its own sources.
 
-Sơ đồ khái quát:
+General diagram:
 
 ```text
 Application Class Loader
           |
-          | yêu cầu lớp
+          | requests class
           v
 Platform Class Loader
           |
-          | yêu cầu lớp
+          | requests class
           v
 Bootstrap Class Loader
           |
           v
-Các lớp nền tảng được nạp
+Core platform classes loaded
 ```
 
-Trong thực tế, luồng gọi bắt đầu từ application loader và delegation đi lên parent chain; nếu parent không tìm được, việc tìm kiếm quay lại loader con để nó tự tìm. Sơ đồ trên mô tả quan hệ parent, không phải thứ tự chạy từ trên xuống.
+In practice, the call begins at the application loader and delegation walks up the parent chain; if the parents cannot find it, lookup returns to the child loader to search itself. The diagram above illustrates the parent relationship, not top-down execution order.
 
-Các loader thường gặp trong JVM hiện đại:
+Common loaders in a modern JVM:
 
-- **Bootstrap class loader:** nạp các lớp cốt lõi của nền tảng Java. Nó được triển khai ở mức runtime và có thể được biểu diễn là `null` khi gọi `Class.getClassLoader()` đối với lớp do bootstrap loader định nghĩa.
-- **Platform class loader:** nạp các module/lớp nền tảng thuộc JDK.
-- **Application class loader:** nạp lớp ứng dụng từ classpath thông thường.
-- **Custom class loader:** do ứng dụng hoặc framework tạo để nạp lớp từ nguồn riêng, chẳng hạn plugin, network, encrypted archive hoặc thư mục module.
+- **Bootstrap class loader:** loads core Java platform classes. It is implemented at the runtime level and may be represented as `null` when calling `Class.getClassLoader()` on classes defined by the bootstrap loader.
+- **Platform class loader:** loads JDK platform modules and classes.
+- **Application class loader:** loads application classes from the standard classpath.
+- **Custom class loader:** created by applications or frameworks to load classes from custom sources such as plugins, networks, encrypted archives, or module directories.
 
-Parent delegation giúp các lớp nền tảng được ưu tiên và tránh việc ứng dụng vô tình thay thế lớp cốt lõi bằng một định nghĩa cùng tên.
+Parent delegation gives priority to platform classes and prevents an application from accidentally replacing core classes with a definition of the same name.
 
-### 5.1. Parent-first và child-first
+### 5.1. Parent-first and child-first
 
-**Parent-first** là chính sách yêu cầu parent thử nạp lớp trước. Đây là mô hình phổ biến của class loader tiêu chuẩn.
+**Parent-first** is the policy of asking the parent to attempt loading a class first. This is the common model for standard class loaders.
 
-**Child-first** là chính sách loader con ưu tiên tìm lớp trong nguồn của nó trước, sau đó mới hỏi parent nếu không tìm được. Một số plugin framework hoặc application server dùng child-first cho một số package để cô lập phiên bản thư viện.
+**Child-first** is the policy where the child loader searches its own sources first and asks the parent only if not found. Some plugin frameworks or application servers use child-first for certain packages to isolate library versions.
 
-Child-first có thể giúp hai ứng dụng dùng hai version thư viện khác nhau trong cùng tiến trình, nhưng cũng làm tăng độ phức tạp. Nếu class loader con tự định nghĩa một kiểu mà API cha mong đợi, lỗi tương thích kiểu có thể xảy ra.
+Child-first allows two applications to use different versions of a library within the same process, but it increases complexity. If the child class loader defines a type expected by a parent API, type compatibility errors can occur.
 
-Các framework thường áp dụng quy tắc ngoại lệ cho package nền tảng như `java.*`, hoặc các API phải dùng chung giữa container và ứng dụng. Không nên tự viết child-first loader nếu chưa hiểu đầy đủ ranh giới API và lifecycle của class loader.
+Frameworks typically enforce exceptions for platform packages such as `java.*`, or APIs that must be shared between the container and applications. Do not write a custom child-first loader without fully understanding API boundaries and class loader lifecycles.
 
-### 5.2. Class loader và phạm vi nhìn thấy lớp
+### 5.2. Class loaders and class visibility scope
 
-Một class loader có thể tìm lớp trong phạm vi nguồn của nó và delegation chain. Loader con thường có thể nhìn thấy lớp do parent định nghĩa, nhưng parent không tự nhìn thấy lớp chỉ được định nghĩa bởi loader con.
+A class loader can find classes within its own sources and delegation chain. A child loader can normally see classes defined by its parent, but a parent does not automatically see classes defined only by a child loader.
 
-Ví dụ:
+Example:
 
 ```text
 Parent loader
@@ -215,21 +215,21 @@ Plugin loader B
   └── plugin-b-library.jar
 ```
 
-Hai plugin có thể dùng hai version của một thư viện nếu loader được thiết kế để cô lập chúng. Tuy nhiên, các kiểu trao đổi qua ranh giới plugin nên đến từ một API chung được loader cha định nghĩa. Nếu plugin A và plugin B cùng truyền một đối tượng có kiểu riêng được định nghĩa độc lập, JVM có thể từ chối ép kiểu dù tên lớp trông giống nhau.
+Two plugins can use two versions of a library if loaders are designed to isolate them. However, types exchanged across plugin boundaries should come from a shared API defined by the parent loader. If plugin A and plugin B pass around an object whose type was defined independently by each loader, the JVM may reject casting even though the class names look identical.
 
-## 6. Lớp đã nạp không tự đổi khi classpath thay đổi
+## 6. Loaded classes do not change when the classpath changes
 
-Trong cùng một class loader, một binary name được định nghĩa một lần. Sau khi lớp đã được nạp, việc thay thế JAR trên đĩa hoặc thay đổi chuỗi classpath không khiến loader tự động nạp lại một định nghĩa khác cho cùng tên lớp.
+Within the same class loader, a binary name is defined once. Once a class is loaded, replacing a JAR on disk or altering the classpath string does not make the loader automatically reload another definition for the same class name.
 
-Ví dụ, ứng dụng đã nạp `com.example.Service` từ `service-v1.jar`. Sau đó, một tiến trình khác thay file JAR trên đĩa bằng phiên bản mới. Lớp đang tồn tại trong JVM vẫn là định nghĩa đã nạp trước đó. Để dùng định nghĩa mới, thường cần khởi động JVM mới hoặc dùng cơ chế class loader mới/hot reload được thiết kế rõ ràng.
+For example, suppose the application loaded `com.example.Service` from `service-v1.jar`. Afterward, another process replaces the JAR file on disk with a new version. The class existing in the JVM remains the previously loaded definition. To use the new definition, you normally must restart the JVM or use an explicitly designed new-classloader or hot-reload mechanism.
 
-Đây là lý do việc cập nhật file JAR trong thư mục ứng dụng đang chạy không đồng nghĩa code mới đã có hiệu lực.
+This is why updating a JAR file in a running application's directory does not mean the new code is in effect.
 
-## 7. Hậu quả khi nạp nhầm phiên bản lớp
+## 7. Consequences of loading the wrong class version
 
-Hai JAR có thể chứa cùng tên lớp nhưng API khác nhau.
+Two JARs can contain the same class name with different APIs.
 
-Giả sử phiên bản 1:
+Suppose version 1:
 
 ```java
 package com.example.api;
@@ -241,7 +241,7 @@ public class Formatter {
 }
 ```
 
-Phiên bản 2 bổ sung method:
+Version 2 adds a method:
 
 ```java
 package com.example.api;
@@ -257,49 +257,49 @@ public class Formatter {
 }
 ```
 
-Ứng dụng được biên dịch với phiên bản 2 và gọi:
+The application is compiled against version 2 and calls:
 
 ```java
 formatter.format("hello", true);
 ```
 
-Nhưng lúc chạy, classpath lại đặt JAR phiên bản 1 trước. Compiler đã tạo bytecode chứa lời gọi method hai tham số, trong khi class được nạp không có method đó. Khi lời gọi được liên kết/thực hiện, JVM có thể ném:
+At runtime, however, the classpath places the version 1 JAR first. The compiler emitted bytecode containing a call to the two-parameter method, whereas the loaded class lacks that method. When the call is linked or executed, the JVM may throw:
 
 ```text
 java.lang.NoSuchMethodError
 ```
 
-Các lỗi liên quan thường gặp:
+Common related errors:
 
-| Lỗi | Nguyên nhân có thể liên quan đến phiên bản lớp |
+| Error | Possible cause related to class version |
 |---|---|
-| `NoSuchMethodError` | Bytecode gọi method không có trong class được nạp |
-| `NoSuchFieldError` | Bytecode truy cập field không có trong class được nạp |
-| `AbstractMethodError` | Implementation được nạp không cung cấp implementation phù hợp cho method cần gọi |
-| `IncompatibleClassChangeError` | Thay đổi không tương thích giữa class được compile và class được nạp |
-| `ClassCastException` | Đối tượng không thuộc kiểu đích; có thể do cùng tên lớp được định nghĩa bởi loader khác nhau |
-| `LinkageError` | Nhóm lỗi liên kết lớp/method/field không tương thích |
+| `NoSuchMethodError` | Bytecode calls a method missing from the loaded class |
+| `NoSuchFieldError` | Bytecode accesses a field missing from the loaded class |
+| `AbstractMethodError` | Loaded implementation fails to provide a compatible implementation for the invoked method |
+| `IncompatibleClassChangeError` | Incompatible structural change between the compiled class and loaded class |
+| `ClassCastException` | Object does not belong to target type; may occur when the same class name is defined by different loaders |
+| `LinkageError` | Family of errors for incompatible class/method/field linkage |
 
-Không phải mọi lỗi trên đều do thứ tự classpath. Nhưng khi lỗi xuất hiện sau khi thay JAR hoặc khác nhau giữa local và CI, cần kiểm tra phiên bản class thực tế đã được nạp.
+Not every instance of these errors is caused by classpath order. However, when an error appears after swapping JARs or differs between local and CI, inspect the actual class version loaded.
 
-## 8. Trùng resource cũng chịu ảnh hưởng của classpath
+## 8. Duplicate resources are also affected by classpath order
 
-Classpath không chỉ chứa class file mà còn có resource như:
+The classpath contains not only class files but also resources such as:
 
 - `application.properties`.
 - `META-INF/services/...`.
-- File cấu hình logging.
-- Template, schema và dữ liệu đóng gói trong JAR.
+- Logging configuration files.
+- Templates, schemas, and data packaged in JARs.
 
-Hai JAR có thể chứa resource cùng đường dẫn, ví dụ:
+Two JARs can contain a resource at the same path, for example:
 
 ```text
 config/default.properties
 ```
 
-Khi gọi `ClassLoader.getResource(...)`, class loader thường trả về một resource phù hợp đầu tiên theo quy tắc delegation và tìm kiếm của loader. Vì vậy, thứ tự classpath có thể làm ứng dụng đọc nhầm file cấu hình hoặc template.
+When calling `ClassLoader.getResource(...)`, the class loader typically returns the first matching resource according to its delegation and search rules. Thus, classpath order can cause an application to read the wrong configuration file or template.
 
-Nếu muốn liệt kê nhiều resource cùng tên, dùng `getResources(...)`:
+If you want to list multiple resources with the same name, use `getResources(...)`:
 
 ```java
 import java.net.URL;
@@ -313,13 +313,13 @@ while (resources.hasMoreElements()) {
 }
 ```
 
-Đoạn code giúp quan sát các URL resource được tìm thấy. Thứ tự enumeration phụ thuộc class loader và nguồn tài nguyên; không nên dựa vào thứ tự đó nếu ứng dụng cần hợp nhất cấu hình theo quy tắc riêng.
+This code lets you inspect the discovered resource URLs. Enumeration order depends on the class loader and resource sources; do not rely on that order if the application needs to merge configurations using custom rules.
 
-### 8.1. `ServiceLoader` và nhiều file service descriptor
+### 8.1. `ServiceLoader` and multiple service descriptor files
 
-Java SPI thường dùng file dưới `META-INF/services/` để đăng ký implementation. Nhiều JAR có thể cùng cung cấp descriptor cho một interface. `ServiceLoader` được thiết kế để tìm các provider theo các descriptor nhìn thấy qua class loader, nên trường hợp này có thể cần đọc nhiều resource thay vì chỉ lấy file đầu tiên.
+Java SPI typically uses files under `META-INF/services/` to register implementations. Multiple JARs can each supply a descriptor for an interface. `ServiceLoader` is designed to discover providers across descriptors visible through the class loader, so this case may need to read multiple resources rather than only taking the first file.
 
-Ví dụ:
+Example:
 
 ```java
 ServiceLoader<PaymentProvider> providers =
@@ -330,29 +330,29 @@ for (PaymentProvider provider : providers) {
 }
 ```
 
-Nếu đóng gói các JAR thành một fat JAR, cần bảo đảm quá trình merge resource không ghi đè mất các file `META-INF/services` của thư viện khác. Một số plugin cung cấp chiến lược merge service descriptor.
+When packaging JARs into a fat JAR, ensure resource merging does not overwrite `META-INF/services` files from other libraries. Several plugins provide strategies to merge service descriptors.
 
-## 9. Wildcard classpath và thứ tự không xác định
+## 9. Wildcard classpaths and non-deterministic order
 
-Java launcher hỗ trợ wildcard cho các JAR trong một thư mục:
+The Java launcher supports a wildcard for JARs in a directory:
 
 ```bash
 java -cp "lib/*:build/classes/java/main" com.example.Application
 ```
 
-Trên Windows, dùng dấu `;` để phân tách:
+On Windows, use `;` as the separator:
 
 ```powershell
 java -cp "lib\*;build\classes\java\main" com.example.Application
 ```
 
-Wildcard `lib/*` cho phép launcher đưa các JAR phù hợp trong thư mục vào classpath. Tuy nhiên, thứ tự các JAR được mở rộng không được bảo đảm theo một thứ tự cố định.
+The `lib/*` wildcard lets the launcher place matching JARs in the directory onto the classpath. However, the expansion order of those JARs is not guaranteed to follow a fixed order.
 
-Vì vậy, nếu hai JAR trong `lib/` chứa cùng lớp, không nên dựa vào wildcard để quyết định JAR nào được ưu tiên. Hãy loại bỏ xung đột hoặc xây dựng classpath có thứ tự tường minh.
+Therefore, if two JARs in `lib/` contain the same class, do not rely on a wildcard to decide which JAR wins. Resolve the conflict or construct a classpath with an explicit order.
 
-## 10. Manifest `Class-Path` trong JAR
+## 10. Manifest `Class-Path` in JARs
 
-Manifest của một JAR có thể khai báo thuộc tính `Class-Path` để tham chiếu thêm các JAR hoặc thư mục liên quan. Ví dụ:
+A JAR's manifest can declare a `Class-Path` attribute to reference additional related JARs or directories. Example:
 
 ```text
 Manifest-Version: 1.0
@@ -360,24 +360,24 @@ Main-Class: com.example.Application
 Class-Path: lib/commons.jar lib/reporting.jar
 ```
 
-Khi launcher sử dụng JAR theo cách hỗ trợ manifest class path, các URL được khai báo có thể được thêm vào phạm vi tìm kiếm. Đường dẫn tương đối được diễn giải tương đối với vị trí JAR chứa manifest.
+When the launcher uses a JAR in a mode that supports the manifest class path, the declared URLs can be added to the search scope. Relative paths are interpreted relative to the location of the JAR containing the manifest.
 
-Manifest class path có quy tắc riêng về URL và phân tách bằng khoảng trắng; không dùng dấu `:` hoặc `;` như chuỗi classpath của command line. Khi điều tra một ứng dụng chạy bằng `java -jar`, cần kiểm tra cả `Main-Class` và `Class-Path` trong manifest.
+Manifest class paths have their own URL and space-separation rules; do not use `:` or `;` as in command-line classpath strings. When investigating an application run via `java -jar`, check both `Main-Class` and `Class-Path` in the manifest.
 
-Có thể xem manifest bằng:
+You can inspect the manifest with:
 
 ```bash
 jar --list --file application.jar
 jar --describe-module --file application.jar
 ```
 
-Lệnh thứ hai liên quan đến thông tin module và có thể không cần cho mọi JAR. Để đọc manifest, có thể giải nén hoặc dùng công cụ JDK phù hợp; kiểm tra nội dung `META-INF/MANIFEST.MF` trong archive.
+The second command pertains to module metadata and may not be needed for every JAR. To read the manifest, extract it or use an appropriate JDK tool to inspect `META-INF/MANIFEST.MF` inside the archive.
 
-## 11. Compile classpath và runtime classpath
+## 11. Compile classpath and runtime classpath
 
-Một dự án có thể biên dịch thành công nhưng chạy với classpath khác. Khi đó, compiler đã nhìn thấy một version API, còn JVM lại nạp version khác.
+A project can compile cleanly yet run with a different classpath. In that situation, the compiler saw one version of an API while the JVM loaded another version.
 
-Ví dụ:
+Example:
 
 ```text
 Compile classpath:
@@ -389,16 +389,16 @@ Runtime classpath:
   support.jar
 ```
 
-Nếu source code gọi method chỉ có trong `api-v2.jar`, compile sẽ thành công. Nhưng runtime nạp `api-v1.jar`, dẫn đến `NoSuchMethodError` khi method đó được gọi.
+If source code calls a method present only in `api-v2.jar`, compilation succeeds. Yet runtime loads `api-v1.jar`, resulting in `NoSuchMethodError` when that method is called.
 
-Trong Gradle, compile và runtime classpath được biểu diễn bằng các configuration riêng như `compileClasspath` và `runtimeClasspath`. Có thể xem chúng bằng:
+In Gradle, compile and runtime classpaths are represented by separate configurations such as `compileClasspath` and `runtimeClasspath`. You can inspect them with:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Để xem lý do version được chọn:
+To see why a version was selected:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -406,38 +406,38 @@ Trong Gradle, compile và runtime classpath được biểu diễn bằng các c
   --configuration runtimeClasspath
 ```
 
-Trong Maven, dùng dependency tree và các plugin goal phù hợp để xem dependency graph. Cần kiểm tra cả scope và cách plugin đóng gói runtime dependency.
+In Maven, use the dependency tree and appropriate plugin goals to inspect the dependency graph. Check both scopes and how plugins package runtime dependencies.
 
-## 12. Classpath trong Gradle và Maven
+## 12. Classpaths in Gradle and Maven
 
-Trong dự án build tool, classpath thường được tạo tự động từ source set và dependency configuration.
+In build-tool projects, classpaths are normally generated automatically from source sets and dependency configurations.
 
 ### 12.1. Gradle
 
-Với Java plugin, các configuration phổ biến:
+With the Java plugin, common configurations are:
 
-| Configuration | Vai trò |
+| Configuration | Role |
 |---|---|
-| `compileClasspath` | Classpath dùng để biên dịch source set chính |
-| `runtimeClasspath` | Classpath dùng khi chạy ứng dụng/test tùy source set |
-| `testCompileClasspath` | Classpath biên dịch test |
-| `testRuntimeClasspath` | Classpath chạy test |
+| `compileClasspath` | Classpath used to compile the main source set |
+| `runtimeClasspath` | Classpath used when running the application/tests depending on source set |
+| `testCompileClasspath` | Test compile classpath |
+| `testRuntimeClasspath` | Test runtime classpath |
 
-Dependency được khai báo trong `implementation`, `api`, `compileOnly` hoặc `runtimeOnly` sẽ tham gia các classpath theo quy tắc của plugin và variant. Nếu hai dependency cung cấp cùng binary name, cần xem dependency graph và artifact nội dung thực tế.
+Dependencies declared in `implementation`, `api`, `compileOnly`, or `runtimeOnly` participate in classpaths according to plugin and variant rules. If two dependencies supply the same binary name, inspect the dependency graph and actual artifact contents.
 
-Gradle có thể giải quyết version conflict trong cùng một module coordinate, nhưng nó không tự hiểu rằng hai artifact khác tọa độ chứa cùng một class. Ví dụ `com.vendor:legacy-utils` và `org.other:compat-utils` có thể cùng đóng gói `com.example.util.StringHelper`. Cả hai module đều có thể được giữ trong graph vì tọa độ khác nhau, dẫn đến duplicate class.
+Gradle resolves version conflicts within the same module coordinates, but it does not automatically know that two artifacts with different coordinates contain the same class. For example, `com.vendor:legacy-utils` and `org.other:compat-utils` might both package `com.example.util.StringHelper`. Both modules can remain in the graph because their coordinates differ, leading to duplicate classes.
 
 ### 12.2. Maven
 
-Maven dependency mediation giải quyết xung đột version theo tọa độ dependency, chẳng hạn hai đường dependency yêu cầu các version khác nhau của cùng `groupId:artifactId`. Nhưng nếu hai artifact khác tọa độ cùng chứa một binary class name, Maven không nhất thiết phát hiện hoặc loại bỏ duplicate class đó.
+Maven dependency mediation resolves version conflicts by dependency coordinates, such as two dependency paths requesting different versions of the same `groupId:artifactId`. However, if two artifacts with different coordinates both contain the same binary class name, Maven does not necessarily detect or remove that duplicate class.
 
-Vì vậy, `mvn dependency:tree` là bước đầu để hiểu graph, nhưng không đủ để phát hiện mọi lớp trùng. Có thể cần kiểm tra nội dung JAR hoặc dùng plugin kiểm tra duplicate classes.
+Therefore, `mvn dependency:tree` is a starting point to understand the graph, but it is not enough to catch every duplicate class. You may need to inspect JAR contents or use a duplicate-class checking plugin.
 
-## 13. Quan sát lớp được nạp từ đâu
+## 13. Observing where a class is loaded from
 
-Khi nghi ngờ JVM đang nạp sai JAR, hãy kiểm tra nguồn của lớp trong runtime.
+When you suspect the JVM is loading the wrong JAR, inspect the origin of the class at runtime.
 
-### 13.1. In nguồn định nghĩa từ Java code
+### 13.1. Printing the definition origin from Java code
 
 ```java
 public final class ClassOrigin {
@@ -458,83 +458,83 @@ public final class ClassOrigin {
 }
 ```
 
-`Class.getClassLoader()` cho biết defining loader; với lớp do bootstrap loader định nghĩa, giá trị có thể là `null`. `ProtectionDomain.getCodeSource()` có thể không có giá trị hoặc không cung cấp vị trí trong một số môi trường, nên code cần xử lý trường hợp `null`.
+`Class.getClassLoader()` shows the defining loader; for classes defined by the bootstrap loader, the value may be `null`. `ProtectionDomain.getCodeSource()` may have no value or may not provide a location in some environments, so the code should handle `null`.
 
-Có thể gọi:
+You can call:
 
 ```java
 ClassOrigin.print(com.example.util.StringHelper.class);
 ```
 
-Kết quả giúp xác định lớp đến từ thư mục hoặc JAR nào khi runtime cung cấp CodeSource.
+The output identifies which directory or JAR the class came from when the runtime provides a `CodeSource`.
 
-### 13.2. Bật log nạp lớp
+### 13.2. Enabling class-loading logs
 
-Với Java 9 trở lên:
+On Java 9 and later:
 
 ```bash
 java -Xlog:class+load=info -cp "app.jar:lib/*" com.example.Application
 ```
 
-Log có thể hiển thị lớp được nạp và nguồn tương ứng. Cú pháp classpath trong ví dụ dùng dấu `:` cho Linux/macOS; trên Windows dùng `;`.
+Logs can show each loaded class and its source. The classpath syntax in this example uses `:` for Linux/macOS; on Windows use `;`.
 
-Với Java 8:
+On Java 8:
 
 ```bash
 java -verbose:class -cp "app.jar;lib/*" com.example.Application
 ```
 
-Tùy chọn log có thể tạo output lớn. Khi điều tra, có thể lọc log theo package hoặc tên lớp bằng công cụ shell tương ứng.
+Logging options can produce large output. When investigating, filter logs by package or class name using an appropriate shell tool.
 
-### 13.3. Kiểm tra nội dung JAR
+### 13.3. Inspecting JAR contents
 
-Liệt kê nội dung một JAR:
+List the contents of a JAR:
 
 ```bash
 jar tf lib-a.jar
 ```
 
-Tìm class cụ thể:
+Search for a specific class:
 
 ```bash
 jar tf lib-a.jar | grep 'com/example/util/StringHelper.class'
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 jar tf .\lib-a.jar | Select-String 'com/example/util/StringHelper.class'
 ```
 
-Lặp lại với các JAR nghi ngờ. Nếu cùng một entry xuất hiện trong nhiều artifact, cần xác định vì sao cả hai dependency cùng có mặt.
+Repeat for suspected JARs. If the same entry appears in multiple artifacts, determine why both dependencies are present.
 
-### 13.4. Kiểm tra bằng `javap`
+### 13.4. Inspecting with `javap`
 
-Có thể xem chữ ký method của lớp trong một classpath cụ thể:
+You can inspect a class's method signatures on a specific classpath:
 
 ```bash
 javap -classpath lib-a.jar -p com.example.util.StringHelper
 javap -classpath lib-b.jar -p com.example.util.StringHelper
 ```
 
-So sánh output để nhận ra API khác nhau. `javap` chỉ kiểm tra định nghĩa được tìm thấy theo classpath truyền vào lệnh; nó không tự chứng minh ứng dụng runtime đã nạp đúng định nghĩa đó.
+Compare outputs to spot API differences. `javap` only inspects the definition found on the classpath passed to the command; it does not by itself prove the runtime application loaded that exact definition.
 
-## 14. Duplicate class và cách xử lý
+## 14. Duplicate classes and how to resolve them
 
-Khi hai artifact khác nhau chứa cùng binary name, nên giải quyết ở nguồn dependency thay vì dựa vào thứ tự classpath.
+When two different artifacts contain the same binary name, resolve the issue at the dependency source instead of relying on classpath order.
 
-Các hướng xử lý thường gặp:
+Common solutions:
 
-1. **Loại dependency dư thừa:** nếu một JAR cũ được kéo vào qua module khác nhưng không còn cần thiết, loại nó khỏi graph.
-2. **Dùng một version thống nhất:** nếu hai đường dependency yêu cầu các version khác nhau của cùng module, dùng constraint, dependency management hoặc resolution rule phù hợp.
-3. **Thay thư viện trùng lớp:** chọn một artifact chính thức thay vì hai bản fork chứa cùng package/class.
-4. **Relocate/shade package:** nếu cần đóng gói hai thư viện cùng tên lớp, có thể đổi package của một thư viện bằng shading/relocation để binary name không còn trùng.
-5. **Tách class loader:** trong kiến trúc plugin/container, cô lập dependency theo loader nếu thực sự cần nhiều version cùng tiến trình.
-6. **Sửa publication:** nếu thư viện publish nhầm class đã có trong dependency khác, sửa artifact đầu ra hoặc dependency metadata.
+1. **Remove redundant dependencies:** if an older JAR is pulled in via another module and is no longer needed, exclude it from the graph.
+2. **Align on one unified version:** if two dependency paths request different versions of the same module, use constraints, dependency management, or appropriate resolution rules.
+3. **Replace overlapping libraries:** choose one official artifact instead of two forks containing the same packages/classes.
+4. **Relocate/shade packages:** if you genuinely need to package two libraries sharing class names, rename one library's package using shading/relocation so binary names no longer collide.
+5. **Separate class loaders:** in plugin/container architectures, isolate dependencies by loader if multiple versions are genuinely needed in the same process.
+6. **Fix publication:** if a library accidentally publishes classes already present in another dependency, fix the output artifact or dependency metadata.
 
-### 14.1. Exclude dependency bắc cầu
+### 14.1. Excluding transitive dependencies
 
-Với Gradle, có thể exclude module được kéo vào qua một dependency:
+In Gradle, you can exclude a module pulled in through a dependency:
 
 ```groovy
 dependencies {
@@ -544,7 +544,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+In Maven:
 
 ```xml
 <dependency>
@@ -560,132 +560,132 @@ Với Maven:
 </dependency>
 ```
 
-Exclude chỉ phù hợp khi dependency bị loại không còn cần thiết hoặc đã được thay bằng một dependency tương thích khác. Nếu thư viện cần class đó ở runtime, loại bỏ nó có thể dẫn tới `ClassNotFoundException` hoặc `NoClassDefFoundError`.
+Excluding is only appropriate when the excluded dependency is no longer needed or has been replaced by a compatible one. If the library requires that class at runtime, removing it can cause `ClassNotFoundException` or `NoClassDefFoundError`.
 
-### 14.2. Dependency version conflict khác duplicate class
+### 14.2. Dependency version conflict vs. duplicate class
 
-Hai tình huống cần phân biệt:
+Two situations must be distinguished:
 
-| Tình huống | Ví dụ | Cách giải quyết thường dùng |
+| Situation | Example | Common resolution |
 |---|---|---|
-| Cùng tọa độ, khác version | `com.example:util:1.0` và `com.example:util:2.0` | Version conflict resolution, constraints, dependency management |
-| Khác tọa độ, cùng binary class | `com.vendor:util-a` và `org.fork:util-b` đều chứa `com.example.Util` | Exclude, thay artifact, relocate hoặc tách class loader |
+| Same coordinates, different versions | `com.example:util:1.0` and `com.example:util:2.0` | Version conflict resolution, constraints, dependency management |
+| Different coordinates, same binary class | `com.vendor:util-a` and `org.fork:util-b` both contain `com.example.Util` | Exclude, replace artifact, relocate, or separate class loaders |
 
-Build tool thường giải quyết trường hợp thứ nhất dựa trên metadata dependency. Trường hợp thứ hai cần phân tích nội dung artifact vì dependency coordinates không cho biết chúng chứa class trùng nhau.
+Build tools normally resolve the first case using dependency metadata. The second case requires inspecting artifact contents because dependency coordinates do not reveal overlapping classes.
 
-## 15. Package sealing và các vấn đề liên quan
+## 15. Package sealing and related issues
 
-JAR manifest có thể khai báo package sealing, yêu cầu các class thuộc một package được nạp từ cùng một code source trong phạm vi class loader theo quy tắc sealing. Nếu cùng package bị nạp từ nhiều JAR không phù hợp với sealing policy, JVM có thể ném `SecurityException` khi định nghĩa lớp.
+A JAR manifest can declare package sealing, requiring classes belonging to a package to be loaded from the same code source within a class loader according to sealing rules. If the same package is loaded from multiple JARs in violation of the sealing policy, the JVM may throw `SecurityException` when defining a class.
 
-Đây là một cơ chế khác với việc hai JAR chứa cùng một class. Ngay cả khi các class có tên khác nhau nhưng cùng package, sealing vẫn có thể khiến việc kết hợp nhiều nguồn thất bại.
+This is a different mechanism from two JARs containing the same class. Even when classes have different names, sharing a package can still cause combining multiple sources to fail under sealing.
 
-Khi gặp lỗi liên quan đến sealed package, kiểm tra `Sealed: true` hoặc thuộc tính package-specific trong `META-INF/MANIFEST.MF` của JAR. Không nên khắc phục bằng cách tùy tiện đảo classpath; cần xác định package nào được seal và artifact nào phải cùng một code source.
+When encountering sealed-package errors, inspect `Sealed: true` or package-specific attributes in the JAR's `META-INF/MANIFEST.MF`. Do not attempt to fix it by arbitrarily reordering the classpath; identify which package is sealed and which artifact should be the sole code source.
 
-## 16. Classpath và JPMS module path
+## 16. Classpath and JPMS module path
 
-Từ Java 9, Java Platform Module System (JPMS) bổ sung module path. Classpath và module path có vai trò khác nhau.
+Starting in Java 9, the Java Platform Module System (JPMS) introduced the module path. The classpath and module path serve different roles.
 
 | Classpath | Module path |
 |---|---|
-| Các lớp thường thuộc unnamed module của class loader tương ứng | Các module được nhận diện bằng module descriptor hoặc automatic module name |
-| Không có module descriptor bắt buộc | Module có tên và metadata module |
-| Không áp dụng module readability/exports như module có tên | Có quy tắc `requires`, `exports`, `opens` và module resolution |
-| Duplicate class có thể bị che khuất theo class loader/search order | Module resolution có quy tắc module name, readability, package và version metadata; không phải cơ chế chọn JAR theo classpath order |
+| Classes usually belong to the corresponding class loader's unnamed module | Modules are identified by a module descriptor or automatic module name |
+| No mandatory module descriptor | Modules have names and module metadata |
+| Does not enforce module readability/exports like named modules | Enforces `requires`, `exports`, `opens`, and module resolution rules |
+| Duplicate classes can be shadowed by class loader/search order | Module resolution uses rules for module names, readability, packages, and version metadata; it is not a JAR selection mechanism by classpath order |
 
-### 16.1. Classpath trong ứng dụng dùng JPMS
+### 16.1. Classpath in applications using JPMS
 
-Các lớp đặt trên classpath thuộc unnamed module của class loader tương ứng. Chúng không có `module-info.class` để khai báo module name và exports. Khi ứng dụng kết hợp classpath với module path, cần hiểu ranh giới giữa unnamed module và named modules.
+Classes placed on the classpath belong to the unnamed module of the corresponding class loader. They lack `module-info.class` to declare a module name and exports. When an application combines the classpath and module path, understand the boundary between the unnamed module and named modules.
 
-### 16.2. Module path và module resolution
+### 16.2. Module path and module resolution
 
-Trên module path, JVM/launcher tìm các module có tên và giải quyết module graph dựa trên descriptor, yêu cầu `requires`, exports và các quy tắc JPMS. Hai module không thể tùy tiện chứa cùng package theo cách làm split package trong một layer/module configuration thông thường; module system có các kiểm tra để phát hiện cấu hình không hợp lệ.
+On the module path, the JVM/launcher locates named modules and resolves the module graph based on descriptors, `requires`, exports, and JPMS rules. Two modules cannot arbitrarily share the same package in a way that creates a split package within a typical layer/module configuration; the module system has checks to detect invalid configurations.
 
-Một JAR không có `module-info.class` có thể được xử lý như automatic module khi đặt trên module path, thường dùng tên từ `Automatic-Module-Name` trong manifest hoặc tên suy ra từ tên JAR theo quy tắc module naming. Automatic module có hành vi tương thích khác named module tường minh và thường đọc rộng hơn các module khác.
+A JAR without `module-info.class` can be treated as an automatic module when placed on the module path, typically taking its name from `Automatic-Module-Name` in the manifest or inferred from the JAR filename under module naming rules. Automatic modules have compatibility behavior different from explicit named modules and generally read other modules more broadly.
 
-### 16.3. Không dùng thứ tự classpath để sửa lỗi module path
+### 16.3. Do not use classpath ordering to fix module path errors
 
-Nếu lỗi liên quan tới module resolution, `requires`, `exports`, split package hoặc module name, đổi thứ tự JAR trên classpath thường không giải quyết đúng vấn đề. Cần kiểm tra module path, module descriptor và lệnh khởi chạy.
+If an error involves module resolution, `requires`, `exports`, split packages, or module names, changing JAR order on the classpath will usually not properly resolve the issue. Inspect the module path, module descriptors, and launch command.
 
-Có thể xem module của JAR bằng:
+You can inspect a JAR's module metadata with:
 
 ```bash
 jar --describe-module --file library.jar
 ```
 
-Nếu JAR không phải explicit module, công cụ có thể hiển thị thông tin automatic module hoặc thông báo phù hợp tùy phiên bản JDK và nội dung archive.
+If the JAR is not an explicit module, the tool may display automatic module info or an appropriate message depending on the JDK version and archive contents.
 
-## 17. Thứ tự classpath trong các môi trường phổ biến
+## 17. Classpath order in common environments
 
 ### 17.1. Command line
 
-Với danh sách tường minh:
+With an explicit list:
 
 ```bash
 java -cp "classes:lib-a.jar:lib-b.jar" com.example.Application
 ```
 
-thứ tự các phần tử được thể hiện rõ trong chuỗi classpath. Khi điều tra xung đột, có thể đổi vị trí hai JAR để xác nhận giả thuyết về lớp được tìm thấy trước, nhưng đó chỉ là thử nghiệm chẩn đoán, không phải giải pháp kiến trúc lâu dài.
+the order of entries is explicitly shown in the classpath string. When investigating a conflict, you can temporarily swap two JARs to confirm a hypothesis about which class gets found first, but that is strictly a diagnostic test, not a long-term architectural fix.
 
 ### 17.2. Gradle
 
-Gradle xây dựng runtime classpath từ dependency graph và artifact đã phân giải. Không nên tự thêm JAR thủ công vào `-cp` để che một dependency conflict mà build script chưa mô hình hóa. Hãy kiểm tra `runtimeClasspath`, dependencyInsight và artifact thực tế.
+Gradle builds the runtime classpath from the dependency graph and resolved artifacts. Do not manually pass JARs to `-cp` to mask a dependency conflict that the build script has not modeled. Inspect `runtimeClasspath`, `dependencyInsight`, and the actual artifacts.
 
 ### 17.3. Maven
 
-Maven xây dựng classpath thông qua dependency resolution và plugin. Thứ tự dependency trong classpath có thể chịu ảnh hưởng từ dependency graph và cách plugin tạo classpath. Không nên giả định việc đổi thứ tự trong `<dependencies>` là cách ổn định để chọn class trùng.
+Maven builds classpaths through dependency resolution and plugins. Dependency order on the classpath can be affected by the dependency graph and how plugins assemble the classpath. Do not assume reordering `<dependencies>` is a stable way to choose between duplicate classes.
 
-### 17.4. Application server và plugin framework
+### 17.4. Application servers and plugin frameworks
 
-Application server có thể có class loader riêng cho server, application, module hoặc plugin. Quy tắc parent-first/child-first có thể được cấu hình. Khi triển khai lên server, cần đọc chính sách class loading của server cụ thể; classpath của lệnh `java` đơn giản không mô tả đầy đủ môi trường đó.
+Application servers may have separate class loaders for the server, applications, modules, or plugins. Parent-first or child-first policies may be configurable. When deploying to a server, read the class-loading policy of that specific server; a simple `java` command-line classpath does not fully describe that environment.
 
-## 18. Quy trình chẩn đoán lớp trùng tên
+## 18. Duplicate class diagnostic workflow
 
-Khi nghi ngờ lớp được nạp từ JAR sai, hãy lần theo các bước:
+When you suspect a class is being loaded from the wrong JAR, follow these steps:
 
-1. **Xác định binary name:** ghi lại tên đầy đủ của lớp trong stack trace hoặc code.
-2. **Liệt kê dependency graph:** dùng Gradle `dependencies`/`dependencyInsight` hoặc Maven `dependency:tree`.
-3. **Tìm class entry trùng:** chạy `jar tf` trên các JAR nghi ngờ và tìm đường dẫn `.class` tương ứng.
-4. **So sánh API:** dùng `javap` trên từng artifact để xem method/field khác nhau.
-5. **Quan sát runtime origin:** in `Class.getClassLoader()` và `ProtectionDomain.getCodeSource()` hoặc bật log class loading.
-6. **Kiểm tra compile/runtime classpath:** xác nhận compiler và JVM đang dùng cùng phiên bản tương thích.
-7. **Kiểm tra loader delegation:** nếu dùng framework/container, tìm hiểu parent-first hay child-first và loader nào định nghĩa lớp.
-8. **Kiểm tra resource trùng:** nếu lỗi liên quan cấu hình hoặc SPI, liệt kê `getResources(...)` và kiểm tra merge trong archive.
-9. **Sửa dependency graph hoặc đóng gói:** loại dependency dư, thống nhất version, relocate package hoặc tách class loader khi phù hợp.
-10. **Kiểm thử trên môi trường thực:** xác nhận CI, container và production nạp đúng artifact sau khi sửa.
+1. **Identify the binary name:** note the full class name from the stack trace or code.
+2. **List the dependency graph:** use Gradle `dependencies`/`dependencyInsight` or Maven `dependency:tree`.
+3. **Find duplicate class entries:** run `jar tf` on suspected JARs and search for the corresponding `.class` path.
+4. **Compare APIs:** run `javap` on each artifact to inspect differences in methods/fields.
+5. **Observe runtime origin:** print `Class.getClassLoader()` and `ProtectionDomain.getCodeSource()` or enable class-loading logs.
+6. **Check compile/runtime classpaths:** verify the compiler and JVM are using compatible versions.
+7. **Check loader delegation:** if using a framework or container, determine whether it is parent-first or child-first and which loader defines the class.
+8. **Check duplicate resources:** if the error involves config or SPI, enumerate `getResources(...)` and inspect archive merging.
+9. **Fix the dependency graph or packaging:** remove redundant dependencies, unify versions, relocate packages, or separate class loaders as appropriate.
+10. **Test in the real environment:** confirm CI, containers, and production load the right artifact after the fix.
 
-## 19. Những lỗi thường gặp
+## 19. Common errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation direction |
 |---|---|---|
-| `NoSuchMethodError` sau khi deploy | Runtime nạp JAR cũ hơn lúc compile | Kiểm tra class origin, runtime classpath và version artifact |
-| Local chạy được nhưng CI lỗi | Thứ tự classpath hoặc dependency graph khác nhau | So sánh runtime classpath và log class loading |
-| Hai JAR có cùng class entry | Dependency khác tọa độ đóng gói trùng package/class | Tìm đường dependency và loại/relocate một bản |
-| `ClassCastException` dù hai lớp in ra cùng tên | Hai defining class loader khác nhau | In `getClassLoader()` và kiểm tra ranh giới loader |
-| `ClassNotFoundException` | Không có lớp trong phạm vi loader đang tìm hoặc loader không nhìn thấy nguồn | Kiểm tra classpath, loader và nguồn class |
-| `NoClassDefFoundError` | Lớp cần thiết không có hoặc lỗi nạp/khởi tạo trước đó | Đọc nguyên nhân gốc trong stack trace và kiểm tra runtime dependency |
-| Đọc nhầm file cấu hình trong JAR | Resource cùng đường dẫn xuất hiện nhiều lần | Dùng `getResources()` và kiểm tra classpath order |
-| SPI provider bị mất sau khi đóng gói fat JAR | `META-INF/services` bị ghi đè thay vì merge | Cấu hình merge service descriptors trong packaging plugin |
-| `SecurityException: sealing violation` | Package bị seal nhưng class cùng package đến từ code source khác | Kiểm tra manifest và package sealing |
-| Module resolution báo split package | Hai named modules chứa package xung đột trong module layer | Kiểm tra module path và module descriptors |
+| `NoSuchMethodError` after deployment | Runtime loads an older JAR than compile time | Check class origin, runtime classpath, and artifact versions |
+| Runs locally but fails on CI | Different classpath order or dependency graph | Compare runtime classpaths and class-loading logs |
+| Two JARs contain the same class entry | Dependencies with different coordinates package overlapping packages/classes | Trace dependency paths and remove/relocate one copy |
+| `ClassCastException` even though two classes print the same name | Two different defining class loaders | Print `getClassLoader()` and inspect loader boundaries |
+| `ClassNotFoundException` | Class absent from the searching loader's scope or loader cannot see the source | Inspect classpath, loader, and class origin |
+| `NoClassDefFoundError` | Required class missing or prior load/initialization failure | Read root cause in stack trace and check runtime dependencies |
+| Wrong config file read from JAR | Resource at the same path appears multiple times | Use `getResources()` and inspect classpath order |
+| SPI provider lost after fat JAR packaging | `META-INF/services` overwritten instead of merged | Configure merging of service descriptors in packaging plugin |
+| `SecurityException: sealing violation` | Package is sealed yet class in same package comes from another code source | Inspect manifest and package sealing |
+| Module resolution reports split package | Two named modules contain a conflicting package in the module layer | Inspect module path and module descriptors |
 
-## 20. Nguyên tắc phòng tránh
+## 20. Prevention principles
 
-- Tránh đưa nhiều artifact chứa cùng binary class name vào runtime classpath.
-- Dùng dependency coordinates và version rõ ràng; không dựa vào thứ tự JAR để chọn phiên bản.
-- Giữ compile classpath và runtime classpath tương thích.
-- Không dựa vào thứ tự mở rộng của wildcard `lib/*`.
-- Kiểm tra class origin khi lỗi chỉ xuất hiện ở một môi trường.
-- Dùng dependency constraints, locking và repository metadata để kiểm soát version.
-- Exclude dependency chỉ khi đã xác nhận không làm mất class cần thiết.
-- Dùng shading/relocation khi thực sự cần đóng gói hai thư viện có package trùng.
-- Thiết kế plugin class loader với API chung rõ ràng nếu cần cô lập version.
-- Khi dùng JPMS, xử lý lỗi module resolution theo module path và descriptor, không theo mẹo sắp xếp classpath.
-- Kiểm tra resource và SPI descriptor trùng khi đóng gói fat JAR.
+- Avoid putting multiple artifacts containing the same binary class name onto the runtime classpath.
+- Use explicit dependency coordinates and versions; do not rely on JAR order to select versions.
+- Keep compile classpath and runtime classpath compatible.
+- Do not rely on the expansion order of the `lib/*` wildcard.
+- Inspect class origin when an error occurs only in one environment.
+- Use dependency constraints, locking, and repository metadata to control versions.
+- Exclude dependencies only after verifying they do not remove needed classes.
+- Use shading/relocation when you truly must package two libraries with overlapping packages.
+- Design plugin class loaders with a clear shared API if version isolation is required.
+- When using JPMS, resolve module resolution errors via module path and descriptors, not classpath ordering tricks.
+- Check for duplicate resources and SPI descriptors when building fat JARs.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Thứ tự classpath có thể quyết định nguồn định nghĩa lớp được tìm thấy trước khi cùng một class loader nạp một binary name. Tuy nhiên, kết quả thực tế còn phụ thuộc parent delegation, class loader tùy chỉnh, lớp đã được nạp trước đó và cách launcher/build tool tạo classpath.
+Classpath order can determine which class definition source is found first when the same class loader loads a binary name. However, the actual outcome also depends on parent delegation, custom class loaders, previously loaded classes, and how the launcher or build tool constructs the classpath.
 
-Hai JAR chứa cùng một class không tự tạo ra hai kiểu độc lập trong cùng class loader. Nếu hai class loader khác nhau cùng định nghĩa một binary name, JVM xem chúng là hai kiểu khác nhau vì defining loader là một phần của class identity. Trùng resource cũng có thể khiến ứng dụng đọc nhầm cấu hình hoặc mất service provider khi đóng gói.
+Two JARs containing the same class do not automatically create two independent types in the same class loader. If two different class loaders define the same binary name, the JVM treats them as two distinct types because the defining loader is part of class identity. Duplicate resources can also cause an application to read the wrong configuration or lose service providers during packaging.
 
-Khi gặp lỗi liên quan phiên bản lớp, hãy kiểm tra dependency graph, nội dung JAR, compile/runtime classpath và nguồn lớp thực tế trong JVM. Sửa dependency graph hoặc ranh giới class loader sẽ tạo ra kết quả ổn định hơn việc chỉ đảo thứ tự JAR. Với JPMS, hãy phân biệt classpath và module path vì module resolution có quy tắc riêng.
+When encountering class version errors, inspect the dependency graph, JAR contents, compile/runtime classpaths, and actual class origins in the JVM. Fixing the dependency graph or class loader boundaries yields much more stable results than merely shuffling JAR order. With JPMS, distinguish the classpath from the module path because module resolution has its own rules.

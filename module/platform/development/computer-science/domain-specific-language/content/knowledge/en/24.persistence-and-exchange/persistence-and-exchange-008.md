@@ -1,14 +1,14 @@
-# Nhập và xuất
+# Import and Export
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL) thường được dùng để mô tả cấu hình, quy trình, quy tắc hoặc mô hình nghiệp vụ. Dữ liệu trong DSL có thể được nạp từ tệp, chuyển đổi từ hệ thống khác, lưu vào kho dữ liệu, xuất thành JSON/YAML hoặc sinh thành cấu hình cho một nền tảng đích. **Nhập và xuất (import and export)** là hai nhóm thao tác đưa dữ liệu vào mô hình DSL và đưa mô hình đó ra các định dạng hoặc hệ thống khác.
+A Domain-Specific Language (DSL) is commonly used to describe configurations, workflows, rules, or business models. Data in a DSL can be loaded from files, converted from other systems, stored in repositories, exported as JSON/YAML, or generated into configuration for a target platform. **Import and export** are the two groups of operations that bring external data into a DSL model and output that model to other formats or systems.
 
-Nhập dữ liệu cần chuyển đổi nội dung bên ngoài thành mô hình miền có cấu trúc, kiểm tra kiểu và quy tắc nghiệp vụ, xử lý tham chiếu và báo lỗi có thể khắc phục. Xuất dữ liệu cần chuyển mô hình thành định dạng đích, bảo toàn thông tin theo hợp đồng, tạo đầu ra ổn định và ghi dữ liệu an toàn. Hai chiều có liên quan nhưng không phải lúc nào cũng đảo ngược hoàn toàn: định dạng đích có thể không biểu diễn được mọi khả năng của DSL, hoặc import phải áp dụng giá trị mặc định và chuẩn hóa dữ liệu.
+Importing data requires converting external content into a structured domain model, checking types and business rules, resolving references, and reporting actionable errors. Exporting data requires transforming the model into a target format, preserving information per the contract, producing stable output, and writing data safely. Both directions are related yet not always completely reversible: the target format may not represent all capabilities of the DSL, or importing may have to apply default values and normalize data.
 
-Một thiết kế nhập/xuất tốt cần trả lời rõ dữ liệu đến từ đâu, định dạng nào được hỗ trợ, schema phiên bản nào được áp dụng, dữ liệu không hợp lệ được xử lý ra sao, trường chưa biết có được giữ lại không và kết quả được lưu hoặc gửi đi như thế nào. Những quy tắc đó giúp DSL trao đổi dữ liệu với công cụ khác mà không làm mất ý nghĩa miền hoặc tạo trạng thái không nhất quán.
+A good import/export design clearly answers where data comes from, which formats are supported, which schema version applies, how invalid data is handled, whether unknown fields are preserved, and how results are stored or transmitted. Those rules allow a DSL to exchange data with other tools without losing domain meaning or creating inconsistent states.
 
-## 1. Nhập và xuất trong vòng đời DSL
+## 1. Import and export in the DSL lifecycle
 
-Trong pipeline điển hình, nhập dữ liệu bắt đầu từ nguồn bên ngoài, đi qua bước giải mã và phân tích, rồi trở thành mô hình đã kiểm chứng. Xuất dữ liệu đi theo hướng ngược lại: lấy mô hình đã được xác nhận, chuyển thành cấu trúc định dạng đích và ghi ra đích lưu trữ.
+In a typical pipeline, importing begins from an external source, passes through decoding and parsing, and becomes a validated model. Exporting goes in the opposite direction: taking a confirmed model, converting it into the target format's structure, and writing it to a storage destination.
 
 ~~~mermaid
 flowchart TD
@@ -22,75 +22,75 @@ flowchart TD
     H --> I[File or external system]
 ~~~
 
-Các bước nhập thường gồm:
+Import steps typically include:
 
-1. Xác định nguồn và định dạng.
-2. Đọc byte hoặc luồng dữ liệu.
-3. Giải mã ký tự theo encoding được hỗ trợ.
-4. Parse dữ liệu thành cấu trúc trung gian.
-5. Ánh xạ trường và giá trị sang mô hình miền.
-6. Áp dụng default hoặc migration nếu được phép.
-7. Phân giải tham chiếu và kiểm chứng ràng buộc.
-8. Trả mô hình cùng diagnostics hoặc lưu vào kho đích.
+1. Identify source and format.
+2. Read bytes or data stream.
+3. Decode characters per supported encoding.
+4. Parse data into an intermediate structure.
+5. Map fields and values to the domain model.
+6. Apply defaults or migrations if permitted.
+7. Resolve references and validate constraints.
+8. Return the model with diagnostics or save to target storage.
 
-Các bước xuất thường gồm:
+Export steps typically include:
 
-1. Lấy mô hình đã kiểm chứng.
-2. Chọn schema và định dạng đích.
-3. Chuyển mô hình thành cấu trúc tuần tự hóa.
-4. Chuẩn hóa thứ tự, literal và cách biểu diễn giá trị.
-5. Mã hóa thành byte hoặc ghi qua writer.
-6. Hoàn tất tệp hoặc giao dịch tại hệ thống đích.
-7. Trả kết quả, metadata và lỗi nếu có.
+1. Obtain the validated model.
+2. Select target schema and format.
+3. Convert model to serialization structure.
+4. Normalize ordering, literals, and value representations.
+5. Encode into bytes or write via a writer.
+6. Finalize the file or transaction at the target system.
+7. Return result, metadata, and errors if any.
 
-Không phải mọi ứng dụng cần tất cả các bước. Một DSL nhỏ có thể đọc trực tiếp JSON và tạo model; một nền tảng lớn có thể có adapter riêng cho từng nguồn và đích. Dù kiến trúc đơn giản hay phức tạp, ranh giới giữa đọc dữ liệu, chuyển đổi và kiểm chứng nên được xác định rõ.
+Not every application needs all steps. A small DSL may read JSON directly and create a model; a large platform may have dedicated adapters for each source and destination. Whether simple or complex, the boundaries between reading data, transforming, and validating should be clearly defined.
 
-## 2. Phân biệt import/export với parse/serialize
+## 2. Distinguishing import/export from parse/serialize
 
-Các thuật ngữ có liên quan nhưng mang ý nghĩa khác nhau:
+These terms are related yet carry different meanings:
 
-- **Parsing:** chuyển văn bản theo grammar thành CST hoặc AST.
-- **Serialization:** chuyển một đối tượng hoặc mô hình thành biểu diễn có thể lưu hoặc truyền đi.
-- **Import:** đưa dữ liệu từ một nguồn vào mô hình hoặc hệ thống hiện tại; thường bao gồm parse, mapping, migration và validation.
-- **Export:** lấy dữ liệu từ mô hình hiện tại và tạo biểu diễn cho một định dạng hoặc hệ thống đích; thường bao gồm chọn schema, mapping và encoding.
+- **Parsing:** converting text per a grammar into a CST or AST.
+- **Serialization:** converting an object or model into a storable or transmittable representation.
+- **Import:** bringing data from a source into the current model or system; typically includes parsing, mapping, migration, and validation.
+- **Export:** taking data from the current model and generating a representation for a target format or system; typically includes selecting schemas, mapping, and encoding.
 
-Ví dụ, parser có thể đọc cú pháp DSL thành AST nhưng chưa biết customerId có tồn tại trong hệ thống hay không. Import đầy đủ cần ánh xạ tham chiếu và kiểm tra quy tắc miền. Tương tự, serializer có thể tạo JSON từ một object, nhưng export nghiệp vụ còn cần quyết định trường nào được phép công khai, phiên bản schema nào dùng và có cần loại bỏ dữ liệu nội bộ hay không.
+For example, a parser can read DSL syntax into an AST without knowing whether `customerId` exists in the system. A full import must map references and check domain rules. Similarly, a serializer can produce JSON from an object, yet business export must also decide which fields may be exposed, which schema version to use, and whether internal data must be stripped.
 
-## 3. Các nguồn dữ liệu có thể nhập
+## 3. Potential import data sources
 
-Một DSL có thể nhận dữ liệu từ nhiều nguồn:
+A DSL can receive data from multiple sources:
 
-- Tệp DSL do người dùng viết.
-- JSON, YAML, XML, TOML hoặc CSV.
-- Cơ sở dữ liệu hoặc kho cấu hình.
-- REST API, message queue hoặc event stream.
-- Công cụ mô hình hóa trực quan.
-- Tệp được sinh từ template hoặc hệ thống khác.
-- Phiên bản cũ của chính DSL.
+- Human-written DSL files.
+- JSON, YAML, XML, TOML, or CSV.
+- Databases or configuration stores.
+- REST APIs, message queues, or event streams.
+- Visual modeling tools.
+- Files generated from templates or other systems.
+- Older versions of the DSL itself.
 
-Mỗi nguồn có đặc điểm khác nhau. Tệp DSL có grammar và vị trí lỗi rõ ràng; JSON/YAML có cấu trúc dữ liệu tổng quát; CSV thường là bảng phẳng và thiếu kiểu miền; API có thể phân trang hoặc trả dữ liệu theo từng đợt; cơ sở dữ liệu có thể chứa khóa ngoại và transaction riêng.
+Each source has different characteristics. DSL files have grammars and clear error positions; JSON/YAML have general-purpose data structures; CSV is usually flat tables lacking domain types; APIs may paginate or stream data in batches; databases may have foreign keys and separate transactions.
 
-Không nên giả định mọi nguồn có cùng ngữ nghĩa. Ví dụ, một ô CSV rỗng có thể có nghĩa là chuỗi rỗng, giá trị bị thiếu hoặc không áp dụng. Một trường JSON không xuất hiện cũng khác với trường có giá trị null. Import adapter cần quy định cách ánh xạ từng trường hợp.
+Never assume all sources share the same semantics. For instance, an empty CSV cell can mean an empty string, a missing value, or not applicable. A JSON field not appearing also differs from a field with value `null`. Import adapters must specify how each case is mapped.
 
-## 4. Các định dạng xuất phổ biến
+## 4. Common export formats
 
-Định dạng đích nên được chọn theo mục đích trao đổi và đặc tính dữ liệu.
+The target format should be chosen based on exchange purpose and data characteristics.
 
-| Định dạng | Phù hợp với | Điểm cần chú ý |
+| Format | Suitable for | Points to note |
 |---|---|---|
-| DSL text | Con người chỉnh sửa và quản lý bằng Git | Cần grammar và quy tắc phiên bản |
-| JSON | API, ứng dụng và cấu trúc lồng nhau | Không có comment trong chuẩn JSON cơ bản; kiểu ngày giờ cần quy ước |
-| YAML | Cấu hình có thể đọc bằng mắt | Có nhiều tính năng cú pháp; cần giới hạn schema và parser an toàn |
-| XML | Hệ thống tích hợp và schema phong phú | Namespace, schema validation và bảo mật parser |
-| TOML | Cấu hình ứng dụng tương đối đơn giản | Mô hình dữ liệu có giới hạn hơn JSON/YAML |
-| CSV | Trao đổi bảng và phân tích dữ liệu | Không biểu diễn tự nhiên quan hệ lồng nhau hoặc kiểu phức tạp |
-| Binary format | Truyền dữ liệu gọn và hiệu quả | Khó đọc trực tiếp; cần schema và quản lý tương thích |
+| DSL text | Human editing and Git management | Needs grammar and versioning rules |
+| JSON | APIs, apps, and nested structures | No comments in basic JSON standard; date/time types need conventions |
+| YAML | Human-readable configuration | Many syntactic features; needs schema limits and safe parsers |
+| XML | Integration systems and rich schemas | Namespaces, schema validation, and parser security |
+| TOML | Relatively simple app configuration | More limited data model than JSON/YAML |
+| CSV | Tabular exchange and data analysis | Does not naturally express nested relations or complex types |
+| Binary formats | Compact and efficient transmission | Hard to read directly; needs schemas and compatibility management |
 
-Một dự án có thể hỗ trợ nhiều định dạng nhưng nên có mô hình miền chuẩn làm điểm hội tụ. Nếu mỗi định dạng có logic nghiệp vụ riêng, quy tắc sẽ bị lặp và dễ không nhất quán.
+A project can support multiple formats yet should maintain a canonical domain model as the convergence point. If each format has separate business logic, rules get duplicated and easily diverge.
 
-## 5. Tách adapter định dạng khỏi mô hình miền
+## 5. Decoupling format adapters from the domain model
 
-Một kiến trúc dễ bảo trì thường có adapter riêng cho mỗi định dạng. Adapter chịu trách nhiệm đọc hoặc ghi cú pháp của định dạng, còn mapping layer chuyển cấu trúc dữ liệu sang mô hình miền.
+A maintainable architecture has a dedicated adapter for each format. Adapters handle reading or writing format syntax, while a mapping layer converts data structures into the domain model.
 
 ~~~mermaid
 flowchart TD
@@ -111,15 +111,15 @@ flowchart TD
     X --> O4[CSV]
 ~~~
 
-Lợi ích của cách tách này:
+Benefits of this separation:
 
-- Mỗi adapter có thể được kiểm thử độc lập.
-- Quy tắc miền được dùng chung cho mọi nguồn.
-- Có thể thêm định dạng mới mà không sửa toàn bộ domain model.
-- Lỗi cú pháp được tách khỏi lỗi ánh xạ và lỗi nghiệp vụ.
-- Các định dạng có thể dùng cùng một schema nội bộ.
+- Each adapter can be tested independently.
+- Domain rules are shared across all sources.
+- New formats can be added without modifying the entire domain model.
+- Syntax errors are separated from mapping and business errors.
+- Formats can share the same internal schema.
 
-Một interface khái niệm trong Java:
+A conceptual interface in Java:
 
 ~~~java
 interface ImportAdapter<S> {
@@ -131,13 +131,13 @@ interface ExportAdapter<T> {
 }
 ~~~
 
-S có thể là InputStream, Path, một cây JSON hoặc response API. T có thể là byte[], String, OutputStream hoặc một cấu trúc request. Trong hệ thống thực tế, nên định nghĩa rõ quyền sở hữu và đóng stream, encoding, lỗi I/O và giới hạn kích thước.
+`S` may be `InputStream`, `Path`, a JSON tree, or an API response. `T` may be `byte[]`, `String`, `OutputStream`, or a request structure. In a real system, explicitly define stream ownership and closing, encoding, I/O errors, and size limits.
 
-## 6. Mô hình trung gian khi nhập dữ liệu
+## 6. Intermediate models during import
 
-Dữ liệu bên ngoài thường không khớp trực tiếp với domain model. Có thể dùng một import DTO hoặc canonical import model làm cấu trúc trung gian.
+External data rarely matches the domain model directly. An import DTO or canonical import model can serve as an intermediate structure.
 
-Ví dụ JSON từ hệ thống bán hàng:
+JSON example from a sales system:
 
 ~~~json
 {
@@ -150,7 +150,7 @@ Ví dụ JSON từ hệ thống bán hàng:
 }
 ~~~
 
-Mô hình nội bộ có thể dùng các kiểu miền:
+The internal model can use domain types:
 
 ~~~java
 record OrderImportDto(
@@ -167,81 +167,81 @@ record ItemImportDto(
 ) {}
 ~~~
 
-Sau khi parse JSON, mapping layer có thể chuyển DTO thành Order, CustomerId, Quantity, Money và OrderStatus. Bước này có thể cần phân giải buyerCode thành khách hàng thực sự và kiểm tra SKU có tồn tại hay không.
+After parsing JSON, the mapping layer converts the DTO into `Order`, `CustomerId`, `Quantity`, `Money`, and `OrderStatus`. This step may need to resolve `buyerCode` to an actual customer and check whether the SKU exists.
 
-DTO giúp tránh để tên trường và cấu trúc của một hệ thống ngoài lan vào domain model. Nếu API ngoài đổi buyer thành customer_ref, chỉ adapter hoặc mapping cần cập nhật nếu mô hình nghiệp vụ không đổi.
+DTOs prevent field names and structures of an external system from leaking into the domain model. If an external API renames `buyer` to `customer_ref`, only the adapter or mapping needs updating if the business model is unchanged.
 
-## 7. Ánh xạ trường và quy tắc dữ liệu
+## 7. Field mapping and data rules
 
-Mapping định nghĩa cách trường nguồn tương ứng với thuộc tính đích. Một bảng mapping nên mô tả:
+Mapping defines how source fields correspond to target attributes. A mapping table should describe:
 
-- Tên trường nguồn và tên trường đích.
-- Kiểu dữ liệu nguồn và kiểu đích.
-- Trường bắt buộc hay tùy chọn.
-- Giá trị mặc định nếu thiếu.
-- Quy tắc chuyển đổi hoặc chuẩn hóa.
-- Cách xử lý giá trị không hợp lệ.
-- Có giữ trường chưa biết hay không.
+- Source field name and target field name.
+- Source data type and target type.
+- Required or optional field.
+- Default value if missing.
+- Conversion or normalization rules.
+- How invalid values are handled.
+- Whether unknown fields are preserved.
 
-Ví dụ:
+Example:
 
-| Trường nguồn | Trường mô hình | Quy tắc |
+| Source field | Model field | Rule |
 |---|---|---|
-| order_code | OrderId | Chuẩn hóa và kiểm tra định dạng ID |
-| buyer | CustomerId | Phân giải khách hàng |
-| qty | Quantity | Số nguyên dương |
-| unit_price | Money.amount | Đọc decimal chính xác |
-| state | OrderStatus | Ánh xạ tên trạng thái theo bảng quy đổi |
+| `order_code` | `OrderId` | Normalize and check ID format |
+| `buyer` | `CustomerId` | Resolve customer |
+| `qty` | `Quantity` | Positive integer |
+| `unit_price` | `Money.amount` | Parse exact decimal |
+| `state` | `OrderStatus` | Map status name via lookup table |
 
-Không nên dùng ép kiểu ngầm tùy tiện. Ví dụ, nếu nguồn gửi chuỗi 12.50, mapping cần parse decimal theo locale và quy tắc rõ. Không nên dùng double rồi làm tròn tùy tiện nếu dữ liệu là tiền tệ.
+Do not use arbitrary implicit type casting. For instance, if a source sends the string `12.50`, mapping must parse decimals per explicit locale and rules. Do not use `double` and round arbitrarily for monetary data.
 
-## 8. Giá trị thiếu, null và giá trị mặc định
+## 8. Missing values, nulls, and default values
 
-Một trong những vấn đề khó nhất khi import là phân biệt các trạng thái dữ liệu:
+One of the hardest problems in importing is distinguishing data states:
 
-- Trường không xuất hiện.
-- Trường xuất hiện với null.
-- Trường xuất hiện với chuỗi rỗng.
-- Trường có giá trị mặc định.
-- Trường không áp dụng.
-- Trường không biết vì nguồn không cung cấp.
+- Field absent.
+- Field present with `null`.
+- Field present with empty string.
+- Field with default value.
+- Field not applicable.
+- Field unknown because the source did not provide it.
 
-Ví dụ JSON rỗng khác với trường enabled có giá trị null và khác với enabled bằng false.
+For example, empty JSON differs from an `enabled` field with `null`, and differs from `enabled` equal to `false`.
 
-Nếu importer ánh xạ cả ba trường hợp thành false, nó có thể làm mất ý định của nguồn. Một import DTO có thể dùng trạng thái riêng như Missing, NullValue và Present(value) nếu nghiệp vụ cần phân biệt.
+If the importer maps all three cases to `false`, it can lose the source's intent. An import DTO can use distinct states such as `Missing`, `NullValue`, and `Present(value)` if the business requires distinguishing them.
 
-Giá trị mặc định cần được áp dụng ở một bước có chủ đích. Có thể áp dụng default khi tạo mô hình mới từ nguồn thiếu trường, migration tài liệu cũ sang schema mới hoặc chuẩn hóa cấu hình trước validation.
+Default values must be applied at an intentional step. Defaults can be applied when creating a new model from a source lacking fields, migrating old documents to a new schema, or normalizing configurations before validation.
 
-Nên ghi nhận trường nào được suy ra để diagnostics hoặc export có thể giải thích. Nếu default thay đổi giữa các phiên bản, dữ liệu thiếu trường có thể được hiểu khác, vì vậy versioning rất quan trọng.
+Record which fields were inferred so diagnostics or exports can explain them. If defaults change across versions, data lacking fields can be interpreted differently, making versioning crucial.
 
-## 9. Kiểu dữ liệu và chuyển đổi an toàn
+## 9. Data types and safe conversions
 
-Importer cần chuyển đổi dữ liệu theo hợp đồng kiểu của DSL.
+Importers must convert data according to the DSL's type contract.
 
-| Dữ liệu nguồn | Kiểu miền đích | Điều cần kiểm tra |
+| Source data | Target domain type | Checks required |
 |---|---|---|
-| Số nguyên JSON | Integer hoặc Quantity | Giới hạn và miền giá trị |
-| Chuỗi decimal | BigDecimal hoặc Money | Locale, scale và độ chính xác |
-| Chuỗi ngày | LocalDate | Format và ngày hợp lệ |
-| Chuỗi timestamp | Instant hoặc OffsetDateTime | Offset, timezone và độ chính xác |
-| Chuỗi mã | CustomerId | Định dạng và tham chiếu tồn tại |
-| Chuỗi trạng thái | Enum | Có giá trị được hỗ trợ hay không |
-| Mảng | List hoặc Set | Kiểu phần tử, thứ tự và phần tử trùng |
+| JSON integer | `Integer` or `Quantity` | Bounds and value domain |
+| Decimal string | `BigDecimal` or `Money` | Locale, scale, and precision |
+| Date string | `LocalDate` | Format and valid calendar date |
+| Timestamp string | `Instant` or `OffsetDateTime` | Offset, timezone, and precision |
+| Code string | `CustomerId` | Format and reference existence |
+| Status string | `Enum` | Whether value is supported |
+| Array | `List` or `Set` | Element type, ordering, and duplicates |
 
-Các chuyển đổi nên được phân loại:
+Conversions should be classified:
 
-- **Chuyển đổi an toàn:** không mất thông tin theo hợp đồng, ví dụ số nguyên nhỏ sang kiểu số rộng hơn.
-- **Chuyển đổi có điều kiện:** cần kiểm tra range hoặc định dạng.
-- **Chuyển đổi có mất mát:** có thể làm tròn, cắt bớt hoặc bỏ thông tin; cần cảnh báo hoặc từ chối.
-- **Không hỗ trợ:** không có cách biểu diễn tương ứng trong mô hình đích.
+- **Safe conversions:** lossless per contract, e.g., small integer to wider numeric type.
+- **Conditional conversions:** require range or format checks.
+- **Lossy conversions:** may round, truncate, or drop info; require warnings or rejection.
+- **Unsupported:** no corresponding representation in the target model.
 
-Với tiền tệ, nên dùng BigDecimal hoặc kiểu decimal chính xác, đồng thời giữ mã tiền tệ. Với thời gian, cần quyết định giữ instant, offset hay timezone vùng. Với số đo, cần lưu đơn vị hoặc chuẩn hóa theo một quy ước rõ ràng.
+For currency, use `BigDecimal` or an exact decimal type, and preserve the currency code. For time, decide whether to retain instant, offset, or regional timezone. For measurements, store the unit or normalize under an explicit convention.
 
-## 10. Import từ CSV
+## 10. Importing from CSV
 
-CSV phù hợp với dữ liệu dạng bảng như danh sách người dùng, sản phẩm hoặc bản ghi đơn giản. Tuy nhiên, CSV không có kiểu dữ liệu và cấu trúc quan hệ chuẩn như JSON. Mỗi trường thường được đọc ban đầu dưới dạng chuỗi.
+CSV suits tabular data such as lists of users, products, or simple records. However, CSV lacks built-in data types and standard relational structures like JSON. Each field is initially read as a string.
 
-Ví dụ:
+Example:
 
 ~~~csv
 sku,name,quantity,unit_price
@@ -249,35 +249,35 @@ BOOK-1,Domain Modeling,2,12.50
 PEN-3,Blue Pen,10,1.20
 ~~~
 
-Importer cần xác định:
+The importer must specify:
 
-- Header có bắt buộc không.
-- Tên cột có phân biệt chữ hoa/chữ thường không.
-- Dấu phân cách là comma, semicolon hay tab.
-- Quy tắc quote và escape.
-- Encoding và BOM.
-- Cách xử lý dòng thiếu hoặc thừa cột.
-- Cách xử lý dấu phân cách trong giá trị được quote.
-- Quy tắc locale cho decimal và ngày.
+- Whether headers are required.
+- Whether column names are case-sensitive.
+- Whether the delimiter is comma, semicolon, or tab.
+- Quoting and escaping rules.
+- Encoding and BOM.
+- Handling rows with missing or extra columns.
+- Handling delimiters inside quoted values.
+- Locale rules for decimals and dates.
 
-CSV có thể chứa newline trong trường được quote. Không nên tách file bằng split newline và tách cột bằng split comma nếu muốn hỗ trợ CSV đúng chuẩn. Nên dùng thư viện CSV đã được kiểm chứng hoặc parser tuân theo dialect được công bố.
+CSV can contain newlines inside quoted fields. Do not split files by newline and split columns by comma if standard CSV support is needed. Use a vetted CSV library or a parser conforming to the published dialect.
 
-### 10.1. Xử lý dòng lỗi
+### 10.1. Handling faulty rows
 
-Một import lớn có thể có một số dòng sai. Hệ thống cần chọn một trong các chính sách:
+A large import may have some invalid rows. The system must choose one of these policies:
 
-- Từ chối toàn bộ file nếu có bất kỳ dòng lỗi nào.
-- Bỏ qua dòng lỗi và nhập các dòng hợp lệ.
-- Nhập vào vùng staging, cho người dùng review rồi commit.
-- Cho phép một số lỗi ở mức warning nhưng từ chối lỗi ảnh hưởng toàn vẹn.
+- Reject the entire file if any row fails.
+- Skip faulty rows and import valid rows.
+- Import into a staging area, let users review, and then commit.
+- Allow certain warnings while rejecting integrity-breaking errors.
 
-Kết quả cần ghi rõ số dòng đọc, số dòng hợp lệ, số dòng bị từ chối và diagnostics theo số dòng/cột.
+Results must report rows read, valid rows, rejected rows, and diagnostics by row/column number.
 
-## 11. Import từ JSON và YAML
+## 11. Importing from JSON and YAML
 
-JSON và YAML thường phù hợp với cấu trúc lồng nhau và API. JSON có cú pháp tương đối hạn chế; YAML hỗ trợ alias, anchor, tag và nhiều cách viết rút gọn tùy phiên bản. Vì vậy, importer cần xác định profile hoặc subset được hỗ trợ.
+JSON and YAML commonly suit nested structures and APIs. JSON has a relatively constrained syntax; YAML supports aliases, anchors, tags, and many shorthands depending on version. Therefore, importers must define the supported profile or subset.
 
-Ví dụ YAML:
+YAML example:
 
 ~~~yaml
 application: shop
@@ -290,25 +290,25 @@ services:
       - catalog
 ~~~
 
-Sau khi parse, cấu trúc có thể được ánh xạ thành Application và danh sách Service. Các tham chiếu depends_on cần được phân giải sau khi đã thu thập các service.
+After parsing, the structure can map to `Application` and a list of `Service`. `depends_on` references must be resolved after collecting services.
 
-Nên giới hạn tính năng YAML nếu DSL không cần chúng. Ví dụ, alias đệ quy hoặc custom tags có thể làm việc kiểm tra và bảo mật phức tạp hơn. Không nên coi mọi cấu trúc YAML đều tự động tương thích với domain model.
+Restrict YAML features if the DSL does not need them. For instance, recursive aliases or custom tags complicate validation and security. Never assume every YAML construct automatically maps cleanly to the domain model.
 
-### 11.1. Trường chưa biết
+### 11.1. Unknown fields
 
-Khi schema mới có trường mà importer cũ không biết, có thể:
+When a new schema contains fields unknown to an old importer, it can:
 
-- Từ chối để tránh hiểu sai.
-- Bỏ qua và cảnh báo.
-- Giữ lại dưới dạng extension/unknown fields để export lại.
+- Reject to avoid misinterpretation.
+- Ignore and warn.
+- Retain as extension/unknown fields for re-export.
 
-Chính sách cần phụ thuộc vào mục đích. Với API command, strict mode thường an toàn hơn. Với công cụ chỉnh sửa tài liệu có thể cần bảo toàn trường chưa biết để không làm mất dữ liệu khi lưu lại.
+Policy depends on purpose. For command APIs, strict mode is usually safer. For document editing tools, preserving unknown fields may be needed to avoid data loss on save.
 
-## 12. Import từ XML
+## 12. Importing from XML
 
-XML có thể biểu diễn cấu trúc lồng nhau, namespace, attribute và nội dung văn bản. Khi import XML, cần xác định schema, namespace và cách ánh xạ element/attribute sang model.
+XML can express nested structures, namespaces, attributes, and text content. When importing XML, determine the schema, namespaces, and how elements/attributes map to the model.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <service name="catalog">
@@ -317,23 +317,23 @@ Ví dụ:
 </service>
 ~~~
 
-Một adapter có thể ánh xạ service/@name thành tên service, replicas thành số nguyên và dependsOn thành tham chiếu. Nếu dùng XSD, có thể thực hiện schema validation trước hoặc trong khi mapping.
+An adapter can map `service/@name` to service name, `replicas` to an integer, and `dependsOn` to a reference. If XSD is used, schema validation can run before or during mapping.
 
-XML parser cần được cấu hình an toàn. Không bật external entities hoặc DTD resolution nếu không cần thiết, vì cấu hình không an toàn có thể tạo lỗ hổng XXE, đọc file cục bộ hoặc truy vấn tài nguyên mạng. Cần giới hạn kích thước, độ sâu và số node khi xử lý tài liệu không tin cậy.
+XML parsers must be configured securely. Do not enable external entities or DTD resolution unless necessary, as unsafe settings can create XXE vulnerabilities, read local files, or query network resources. Limit size, depth, and node counts when processing untrusted documents.
 
-## 13. Xuất mô hình thành DSL
+## 13. Exporting models to DSL
 
-Export sang DSL thường dùng pretty printer hoặc serializer theo grammar. Cần quyết định:
+Exporting to DSL typically uses a pretty printer or grammar-driven serializer. Decide:
 
-- Thứ tự khai báo và thuộc tính.
-- Cách biểu diễn literal và escape chuỗi.
-- Cách ghi giá trị mặc định.
-- Cách biểu diễn enum, đơn vị và thời gian.
-- Cách biểu diễn tham chiếu: tên, qualified name hay ID.
-- Cách định dạng danh sách và khối lồng nhau.
-- Cách giữ hoặc tạo comment/metadata.
+- Ordering of declarations and properties.
+- Literal formatting and string escaping.
+- Whether default values are written.
+- Representation of enums, units, and timestamps.
+- Representation of references: name, qualified name, or ID.
+- Formatting of lists and nested blocks.
+- Preserving or generating comments/metadata.
 
-Ví dụ mô hình:
+Model example:
 
 ~~~text
 Application(name = "shop")
@@ -341,7 +341,7 @@ Application(name = "shop")
   Service(name = "checkout", replicas = 2, dependsOn = [catalog])
 ~~~
 
-Có thể export thành:
+Can export as:
 
 ~~~text
 application "shop" {
@@ -356,13 +356,13 @@ application "shop" {
 }
 ~~~
 
-Serializer phải bảo đảm kết quả tuân theo grammar và giữ ý nghĩa mô hình. Nếu mô hình chứa trạng thái không thể biểu diễn bằng DSL, export cần báo lỗi hoặc yêu cầu một extension format đã được định nghĩa.
+The serializer must guarantee output conforms to the grammar and preserves model meaning. If the model contains states not expressible in the DSL, export must report an error or require a defined extension format.
 
-## 14. Xuất JSON/YAML và lựa chọn schema
+## 14. Exporting JSON/YAML and schema selection
 
-Khi export sang JSON hoặc YAML, cần có schema đích rõ ràng. Không nên serialize trực tiếp mọi trường nội bộ của domain object vì có thể làm lộ cache, ID nội bộ, tham chiếu vòng hoặc dữ liệu nhạy cảm.
+When exporting to JSON or YAML, use an explicit target schema. Never serialize all internal fields of domain objects directly, as doing so can expose caches, internal IDs, circular references, or sensitive data.
 
-Một DTO xuất riêng có thể giúp kiểm soát:
+A dedicated export DTO helps control exposure:
 
 ~~~java
 record ServiceExportDto(
@@ -372,26 +372,26 @@ record ServiceExportDto(
 ) {}
 ~~~
 
-Mapping từ model sang DTO quyết định trường nào được công khai. Sau đó serializer JSON/YAML chỉ xử lý cấu trúc DTO.
+Mapping from model to DTO governs which fields are public. Thereafter, the JSON/YAML serializer handles only the DTO structure.
 
-Các quyết định quan trọng:
+Key decisions:
 
-- Tên trường dùng camelCase, snake_case hay quy ước khác.
-- Trường mặc định có được ghi không.
-- Giá trị null có được ghi hay bị bỏ qua.
-- Enum xuất bằng tên, mã ổn định hay giá trị số.
-- Ngày giờ dùng ISO 8601 hay định dạng riêng.
-- Số decimal giữ scale hay chuẩn hóa.
-- Collection có thứ tự ổn định không.
-- Trường extension được ghi ở đâu.
+- Field names using `camelCase`, `snake_case`, or another convention.
+- Whether default-valued fields are written.
+- Whether `null` values are written or omitted.
+- Enums exported as names, stable codes, or numbers.
+- Dates/times using ISO 8601 or custom format.
+- Decimals keeping scale or normalized.
+- Whether collections have deterministic ordering.
+- Where extension fields are written.
 
-Schema xuất nên được version hóa nếu có consumer bên ngoài. Thay đổi tên trường hoặc kiểu dữ liệu có thể phá vỡ consumer ngay cả khi domain model nội bộ vẫn tương thích.
+Export schemas should be versioned if external consumers exist. Changing field names or types can break consumers even when the internal domain model remains compatible.
 
-## 15. Xuất CSV và giới hạn cấu trúc
+## 15. Exporting CSV and structural limitations
 
-Khi xuất mô hình lồng nhau thành CSV, cần quyết định cách làm phẳng (flatten) dữ liệu. Ví dụ application có nhiều service và mỗi service có nhiều dependency. Có thể xuất một dòng cho mỗi service, lặp tên application; hoặc tạo một tệp riêng cho service và một tệp cho dependency.
+When exporting nested models to CSV, decide how to flatten data. For example, an application has multiple services and each service has multiple dependencies. One can export one row per service repeating the application name, or create one file for services and another for dependencies.
 
-Một cách biểu diễn:
+One representation:
 
 ~~~csv
 application,service,replicas,dependency
@@ -399,22 +399,22 @@ shop,catalog,3,
 shop,checkout,2,catalog
 ~~~
 
-Cần quy định header và thứ tự cột, escape dấu phẩy, dấu quote và newline, cách biểu diễn danh sách trong một ô, giá trị null và chuỗi rỗng, encoding và newline, cùng việc có xuất ID nội bộ hay chỉ tên hiển thị.
+Specify headers and column order, escaping of commas/quotes/newlines, representation of lists in a single cell, `null` vs. empty string, encoding and newlines, and whether internal IDs or only display names are exported.
 
-CSV không thể biểu diễn mọi quan hệ một cách tự nhiên. Nếu cần giữ cấu trúc phong phú, JSON, YAML hoặc DSL text có thể phù hợp hơn. Không nên làm phẳng dữ liệu mà không tài liệu hóa cách khôi phục.
+CSV cannot naturally represent every relationship. If rich structure must be preserved, JSON, YAML, or DSL text is more suitable. Do not flatten data without documenting how to reconstruct it.
 
-## 16. Phiên bản schema và migration khi nhập
+## 16. Schema versioning and migration during import
 
-Định dạng dữ liệu trao đổi thường tồn tại lâu hơn một phiên bản ứng dụng. Schema có thể thay đổi:
+Interchange formats typically outlive a single application version. Schemas can change:
 
-- Thêm trường mới.
-- Đổi tên hoặc tách trường.
-- Thay đổi kiểu dữ liệu.
-- Thay đổi giá trị enum.
-- Thay đổi quan hệ hoặc cardinality.
-- Bỏ một tính năng cũ.
+- Adding new fields.
+- Renaming or splitting fields.
+- Changing data types.
+- Changing enum values.
+- Changing relationships or cardinality.
+- Removing an old feature.
 
-Một tài liệu có thể chứa metadata phiên bản:
+A document can carry version metadata:
 
 ~~~json
 {
@@ -424,9 +424,9 @@ Một tài liệu có thể chứa metadata phiên bản:
 }
 ~~~
 
-Khi import, hệ thống đọc schemaVersion rồi chọn parser, mapping hoặc migration tương ứng. Không nên đoán phiên bản chỉ từ việc một trường có tồn tại hay không nếu các phiên bản có thể chồng lấn.
+During import, the system reads `schemaVersion` and selects the corresponding parser, mapping, or migration. Do not guess versions solely from whether a field is present if versions can overlap.
 
-Một pipeline migration:
+A migration pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -436,34 +436,34 @@ flowchart LR
     D --> E[Validate]
 ~~~
 
-Migration nên là bước tường minh, có thể kiểm thử và ghi nhận. Nếu thay đổi mất thông tin, importer cần cảnh báo hoặc từ chối tùy chính sách. Với dữ liệu quan trọng, giữ bản nguồn hoặc backup trước khi migration.
+Migrations should be explicit, testable, and logged. If a change loses information, the importer must warn or reject per policy. For critical data, keep the original source or backup before migrating.
 
-## 17. Tương thích ngược và tương thích tiến
+## 17. Backward compatibility and forward compatibility
 
-Hai khái niệm thường gặp:
+Two common concepts:
 
-- **Backward compatibility:** phiên bản mới có thể đọc dữ liệu được tạo bởi phiên bản cũ.
-- **Forward compatibility:** phiên bản cũ có thể xử lý dữ liệu được tạo bởi phiên bản mới ở mức đã cam kết, chẳng hạn giữ trường chưa biết hoặc bỏ qua extension an toàn.
+- **Backward compatibility:** a new version can read data produced by an old version.
+- **Forward compatibility:** an old version can process data produced by a new version to a committed extent, such as preserving unknown fields or safely ignoring extensions.
 
-Không phải định dạng nào cũng có thể đạt cả hai. Nếu phiên bản mới thêm một trường bắt buộc mà phiên bản cũ không hiểu, forward compatibility có thể không thực hiện được.
+Not every format can achieve both. If a new version adds a mandatory field that the old version does not understand, forward compatibility may be unachievable.
 
-Một số chiến lược:
+Strategies:
 
-- Đặt giá trị mặc định cho trường mới.
-- Giữ unknown fields khi cần bảo toàn.
-- Dùng namespace extension cho tính năng mới.
-- Tách schema API công khai khỏi domain model nội bộ.
-- Cung cấp migration có phiên bản.
-- Dùng capability negotiation khi hai hệ thống trao đổi trực tiếp.
-- Từ chối rõ ràng khi phiên bản không được hỗ trợ.
+- Assign default values for new fields.
+- Retain unknown fields when preservation is needed.
+- Use namespaced extensions for new features.
+- Decouple public API schemas from internal domain models.
+- Provide versioned migrations.
+- Use capability negotiation when two systems communicate directly.
+- Reject explicitly when a version is unsupported.
 
-Không nên âm thầm bỏ trường mới nếu trường đó ảnh hưởng đến hành vi nghiệp vụ. Bỏ qua chỉ an toàn khi hợp đồng xác nhận trường đó không ảnh hưởng consumer cũ.
+Do not silently drop new fields if they affect business behavior. Ignoring is only safe when the contract confirms the field does not impact older consumers.
 
-## 18. Import dữ liệu lớn và streaming
+## 18. Importing large data and streaming
 
-Đọc toàn bộ tệp vào bộ nhớ đơn giản nhưng có thể không phù hợp với dữ liệu lớn. Một tệp CSV hàng triệu dòng hoặc JSON rất lớn có thể gây áp lực bộ nhớ nếu parser tạo toàn bộ cây rồi mới xử lý.
+Reading an entire file into memory is simple yet unsuitable for large datasets. A multi-million-row CSV or huge JSON file can cause memory pressure if the parser builds the entire tree before processing.
 
-Streaming import xử lý dữ liệu từng phần:
+Streaming import processes data incrementally:
 
 ~~~mermaid
 flowchart LR
@@ -474,64 +474,64 @@ flowchart LR
     E --> F[Destination]
 ~~~
 
-Các lợi ích:
+Benefits:
 
-- Giảm bộ nhớ đỉnh.
-- Có thể bắt đầu xử lý trước khi đọc hết nguồn.
-- Phù hợp với CSV hoặc định dạng record-oriented.
-- Có thể áp dụng batch và backpressure khi nguồn là stream.
+- Reduces peak memory.
+- Begins processing before reading the entire source.
+- Well suited for CSV or record-oriented formats.
+- Supports batching and backpressure when the source is a stream.
 
-Đổi lại, streaming làm việc kiểm tra quan hệ toàn cục phức tạp hơn. Ví dụ, một record có thể tham chiếu đến đối tượng xuất hiện ở cuối tệp. Có thể dùng staging table, index tạm, hai lượt đọc hoặc trì hoãn reference validation đến khi tất cả record đã được nạp.
+In return, streaming complicates global relationship checks. For instance, a record may reference an object appearing at the end of the file. Staging tables, temporary indexes, two passes, or deferring reference validation until all records are loaded can be used.
 
-Không phải mọi định dạng đều hỗ trợ streaming dễ dàng. JSON lồng sâu có thể dùng streaming parser, nhưng mapping vẫn cần giữ trạng thái cha-con. Với XML, SAX hoặc StAX có thể xử lý theo sự kiện; DOM thường giữ toàn bộ cây trong bộ nhớ.
+Not every format supports streaming easily. Deeply nested JSON can use a streaming parser, yet mapping still needs parent-child state. For XML, SAX or StAX can process event-by-event; DOM usually holds the entire tree in memory.
 
-## 19. Import theo batch và transaction
+## 19. Batch imports and transactions
 
-Khi nhập nhiều bản ghi vào cơ sở dữ liệu hoặc dịch vụ, cần quyết định ranh giới transaction.
+When importing multiple records into a database or service, determine transaction boundaries.
 
-Các chính sách phổ biến:
+Common policies:
 
-- **All-or-nothing:** nếu một bản ghi lỗi, rollback toàn bộ lô.
-- **Per-record:** mỗi bản ghi là một transaction riêng.
-- **Batch transaction:** chia dữ liệu thành các lô nhỏ; mỗi lô commit độc lập.
-- **Staging then promote:** nhập vào vùng tạm, kiểm chứng toàn bộ, rồi chuyển sang dữ liệu chính thức.
+- **All-or-nothing:** if one record fails, roll back the entire batch.
+- **Per-record:** each record is its own transaction.
+- **Batch transaction:** split data into small batches; each batch commits independently.
+- **Staging then promote:** import into a temporary area, validate everything, then promote to production data.
 
-All-or-nothing giữ tính nhất quán mạnh nhưng có thể tốn tài nguyên cho lô lớn. Per-record dễ tiếp tục khi một dòng lỗi nhưng có thể tạo tập dữ liệu chỉ nhập được một phần. Staging phù hợp khi cần review trước khi công bố.
+All-or-nothing preserves strong consistency yet can consume heavy resources for large batches. Per-record continues easily when one row fails yet can produce a partially imported dataset. Staging fits workflows needing review before publishing.
 
-Kết quả import nên báo số bản ghi đọc, hợp lệ, đã commit, bị từ chối và còn chờ xử lý. Nếu quá trình bị gián đoạn, cần biết có thể chạy lại an toàn hay không.
+Import results should report records read, valid, committed, rejected, and pending. If interrupted midway, clarify whether it is safe to re-run.
 
-## 20. Import lặp lại và xử lý bản ghi trùng
+## 20. Repeated imports and handling duplicate records
 
-Một nguồn có thể được nhập nhiều lần do retry, đồng bộ định kỳ hoặc người dùng chạy lại lệnh. Nếu mỗi lần import đều tạo bản ghi mới, dữ liệu sẽ bị trùng.
+A source may be imported multiple times due to retries, periodic syncing, or user re-runs. If every import creates new records, data becomes duplicated.
 
-Cần xác định khóa nhận diện (identity key) cho từng loại đối tượng, ví dụ OrderId, mã khách hàng hoặc tổ hợp tenant và externalId. Chính sách khi gặp bản ghi đã tồn tại có thể là:
+Define an identity key for each object type, such as `OrderId`, customer code, or `(tenant, externalId)`. Policies when encountering an existing record can be:
 
-- **Insert-only:** bỏ qua hoặc báo lỗi nếu ID đã tồn tại.
-- **Upsert:** tạo mới nếu chưa có, cập nhật nếu đã có.
-- **Replace:** thay thế toàn bộ bản ghi theo nguồn mới.
-- **Merge:** chỉ cập nhật các trường nguồn sở hữu, giữ trường nội bộ khác.
-- **Reject conflict:** từ chối nếu dữ liệu hiện tại và dữ liệu import khác nhau.
+- **Insert-only:** skip or error if ID already exists.
+- **Upsert:** insert if missing, update if present.
+- **Replace:** overwrite the entire record from the new source.
+- **Merge:** update only fields owned by the source, keeping internal fields intact.
+- **Reject conflict:** reject if current data and imported data differ.
 
-Upsert không tự động an toàn. Cần xác định trường nào được phép cập nhật, cách xử lý version và xung đột với chỉnh sửa của người dùng. Nếu có thể, dùng external ID ổn định và revision/version của nguồn để phát hiện dữ liệu cũ.
+Upsert is not automatically safe. Specify which fields may be updated, how versions are handled, and conflicts with user edits. Where possible, use stable external IDs and source revisions/versions to detect stale data.
 
-## 21. Xuất dữ liệu nhất quán
+## 21. Consistent data exports
 
-Export trong khi mô hình đang được sửa có thể tạo ra một tệp chứa dữ liệu từ nhiều revision khác nhau. Để tránh snapshot không nhất quán, nên xuất từ một snapshot hoặc transaction nhất quán.
+Exporting while a model is being modified can yield a file containing data from multiple revisions. To avoid inconsistent snapshots, export from a consistent snapshot or transaction.
 
-Các lựa chọn:
+Options:
 
-- Đọc mô hình trong một database transaction với isolation phù hợp.
-- Tạo immutable snapshot trước khi serialize.
-- Gắn revision ID hoặc timestamp logic vào export.
-- Nếu dữ liệu phân trang từ API, dùng cursor/snapshot token để các trang thuộc cùng một phiên bản dữ liệu.
+- Read the model within a database transaction at an appropriate isolation level.
+- Take an immutable snapshot before serializing.
+- Attach a revision ID or logical timestamp to the export.
+- If paginating from an API, use a cursor/snapshot token so all pages reflect the same data version.
 
-Một export lớn có thể được stream ra tệp tạm, sau đó đổi tên khi hoàn tất. Nếu lỗi xảy ra giữa chừng, không nên để tệp đích có vẻ như một bản export hoàn chỉnh nhưng chỉ chứa một phần dữ liệu.
+Large exports can stream to a temporary file and rename upon completion. If an error occurs midway, never leave a target file looking like a complete export when it holds only partial data.
 
-## 22. Ghi tệp xuất an toàn
+## 22. Writing export files safely
 
-Khi export ra tệp, nên ghi vào tệp tạm rồi thay thế đích sau khi hoàn tất. Cách này giảm nguy cơ tệp cũ bị ghi đè một phần khi tiến trình thất bại.
+When exporting to a file, write to a temporary file and replace the destination upon completion. This reduces the risk of partially overwriting old files if the process fails.
 
-Ví dụ Java giản lược:
+Simplified Java example:
 
 ~~~java
 static void exportAtomically(Path target, byte[] bytes) throws IOException {
@@ -556,67 +556,67 @@ static void exportAtomically(Path target, byte[] bytes) throws IOException {
 }
 ~~~
 
-Đây là ví dụ cho một tệp và filesystem hỗ trợ atomic move. Nếu môi trường không hỗ trợ, cần quyết định fallback hoặc báo lỗi. Với export nhiều tệp, có thể ghi vào thư mục staging và công bố manifest hoặc thư mục phiên bản sau khi tất cả tệp đã hoàn tất.
+This example assumes a single file and a filesystem supporting atomic moves. If the environment lacks support, decide whether to fall back or report an error. For multi-file exports, write to a staging directory and publish a manifest or versioned directory once all files finish.
 
-## 23. Encoding, BOM và newline
+## 23. Encoding, BOM, and newlines
 
-Nhập/xuất văn bản cần quy định encoding. UTF-8 thường là lựa chọn phù hợp cho DSL đa ngôn ngữ, nhưng importer cần xử lý rõ:
+Text import/export must specify encoding. UTF-8 is typically suitable for multilingual DSLs, yet importers must explicitly handle:
 
-- Tệp có BOM hoặc không có BOM.
-- Encoding được khai báo hay phải cấu hình.
-- Byte sequence không hợp lệ.
-- Newline LF, CRLF hoặc CR.
-- Chuẩn hóa Unicode nếu định danh cần quy tắc so sánh thống nhất.
+- Files with or without a BOM.
+- Declared vs. configured encodings.
+- Invalid byte sequences.
+- LF, CRLF, or CR newlines.
+- Unicode normalization if identifiers need consistent comparison rules.
 
-Không nên tự đoán encoding một cách âm thầm nếu dữ liệu quan trọng. Nếu encoding không được hỗ trợ, báo lỗi rõ và chỉ ra nguồn. Với export, dùng encoding cố định hoặc ghi metadata phù hợp để consumer biết cách giải mã.
+Do not silently guess encodings for critical data. If an encoding is unsupported, report a clear error identifying the source. For exports, use a fixed encoding or record appropriate metadata so consumers know how to decode.
 
-Newline cũng có thể ảnh hưởng đến diff và source location. Nếu export phục vụ Git, nên chuẩn hóa newline theo quy ước dự án. Nếu cần bảo toàn văn bản gốc, giữ newline trong metadata hoặc dùng chế độ không chuẩn hóa.
+Newlines also affect diffs and source locations. If exports feed into Git, normalize newlines per project conventions. If original text must be preserved, store newlines in metadata or use an unnormalized mode.
 
-## 24. Bảo mật khi nhập dữ liệu
+## 24. Security during data import
 
-Import xử lý dữ liệu có thể không đáng tin cậy. Cần kiểm soát kích thước, cấu trúc và hành vi của parser.
+Imports handle potentially untrusted data. Control size, structure, and parser behavior.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- Tệp quá lớn làm cạn bộ nhớ.
-- Cấu trúc lồng quá sâu gây tràn stack.
-- JSON/YAML/XML chứa cấu trúc bất thường làm tăng chi phí xử lý.
-- XML external entity hoặc DTD truy cập tài nguyên ngoài ý muốn.
-- Tên tệp hoặc đường dẫn chứa dấu chấm chấm gây path traversal khi giải nén hoặc lưu attachment.
-- Chuỗi được import chứa script hoặc biểu thức được thực thi không an toàn.
-- CSV formula injection khi xuất dữ liệu được mở bằng spreadsheet.
-- Secret hoặc dữ liệu cá nhân bị đưa vào log và diagnostics.
-- Import tham chiếu tài nguyên ngoài phạm vi tenant/project.
+- Oversized files exhausting memory.
+- Deeply nested structures causing stack overflow.
+- JSON/YAML/XML containing anomalous constructs driving high processing costs.
+- XML external entities or DTDs accessing unintended resources.
+- Filenames or paths containing `..` causing path traversal when extracting or saving attachments.
+- Imported strings containing scripts or expressions executed unsafely.
+- CSV formula injection when exported data is opened in spreadsheets.
+- Secrets or personal data leaked into logs and diagnostics.
+- Imports referencing resources outside tenant/project boundaries.
 
-Biện pháp kiểm soát:
+Controls:
 
-- Giới hạn kích thước tệp, số record, độ sâu và số trường.
-- Dùng parser an toàn, tắt tính năng ngoài nhu cầu.
-- Không thực thi nội dung DSL trong giai đoạn import.
-- Kiểm tra đường dẫn sau chuẩn hóa và xử lý symlink.
-- Phân quyền nguồn và đích theo danh tính thực thi.
-- Redact dữ liệu nhạy cảm khỏi log.
-- Với CSV, xử lý các giá trị bắt đầu bằng dấu bằng, cộng, trừ hoặc @ theo chính sách chống formula injection khi export cho spreadsheet.
-- Kiểm tra quyền và giới hạn tài nguyên ở runtime, không chỉ dựa vào validation tĩnh.
+- Limit file sizes, record counts, depth, and field counts.
+- Use safe parsers with unnecessary features disabled.
+- Do not execute DSL contents during the import phase.
+- Validate paths after normalization and handle symlinks.
+- Authorize sources and destinations by execution identity.
+- Redact sensitive data from logs.
+- For CSV, handle values starting with `=`, `+`, `-`, or `@` under anti-formula-injection policies when exporting for spreadsheets.
+- Enforce permissions and resource limits at runtime rather than relying solely on static validation.
 
-## 25. Lỗi import/export và diagnostics
+## 25. Import/export errors and diagnostics
 
-Lỗi cần được phân loại để người dùng biết nên sửa dữ liệu, cấu hình hay hệ thống.
+Errors must be categorized so users know whether to fix data, configuration, or the system.
 
-| Nhóm lỗi | Ví dụ | Thông tin nên trả |
+| Error group | Example | Info to return |
 |---|---|---|
-| I/O | Không đọc được tệp | Đường dẫn, thao tác và nguyên nhân hệ thống |
-| Encoding | Byte không hợp lệ | Encoding mong đợi và offset |
-| Syntax | JSON/YAML/DSL sai cú pháp | Dòng, cột và token/construct liên quan |
-| Mapping | Không tìm thấy trường bắt buộc | Tên trường nguồn và trường đích |
-| Conversion | Chuỗi không phải số hợp lệ | Giá trị, kiểu đích và vị trí record |
-| Reference | ID khách hàng không tồn tại | Khóa tham chiếu và nguồn khai báo |
-| Validation | Số lượng âm | Quy tắc miền và đối tượng liên quan |
-| Compatibility | Schema version không hỗ trợ | Phiên bản hiện tại và phiên bản được hỗ trợ |
-| Conflict | Bản ghi đã thay đổi từ revision khác | ID, revision và lựa chọn xử lý |
-| Export | Mô hình không biểu diễn được trong format đích | Trường hoặc tính năng không hỗ trợ |
+| I/O | Cannot read file | Path, operation, and system cause |
+| Encoding | Invalid bytes | Expected encoding and offset |
+| Syntax | Malformed JSON/YAML/DSL | Line, column, and relevant token/construct |
+| Mapping | Required field not found | Source field name and target field |
+| Conversion | String is not a valid number | Value, target type, and record location |
+| Reference | Customer ID does not exist | Reference key and declaration source |
+| Validation | Negative quantity | Domain rule and related object |
+| Compatibility | Unsupported schema version | Current version and supported versions |
+| Conflict | Record changed from another revision | ID, revision, and resolution options |
+| Export | Model unrepresentable in target format | Unsupported field or feature |
 
-Một kết quả import có thể có cấu trúc:
+An import result can be structured as:
 
 ~~~java
 record ImportResult<T>(
@@ -628,24 +628,24 @@ record ImportResult<T>(
 ) {}
 ~~~
 
-value có thể là mô hình hoàn chỉnh, mô hình staging hoặc vắng mặt tùy policy. Không nên trả mô hình một phần mà không đánh dấu rõ trạng thái, vì caller có thể vô tình sử dụng nó như dữ liệu hợp lệ.
+`value` may be a complete model, a staging model, or absent per policy. Do not return a partial model without marking its status clearly, as callers might accidentally use it as valid data.
 
-## 26. Chế độ strict, lenient và preview
+## 26. Strict, lenient, and preview modes
 
-Importer có thể hỗ trợ nhiều chế độ:
+Importers can support multiple modes:
 
-- **Strict:** từ chối ngay khi có trường không biết, kiểu sai hoặc vi phạm ràng buộc quan trọng.
-- **Lenient:** bỏ qua hoặc chuyển đổi một số trường không quan trọng, đồng thời phát warning.
-- **Preview/dry-run:** đọc, mapping và validation để hiển thị kết quả dự kiến nhưng không commit dữ liệu.
-- **Partial:** chấp nhận bản ghi hợp lệ và báo riêng bản ghi bị từ chối nếu nghiệp vụ cho phép.
+- **Strict:** reject immediately on unknown fields, wrong types, or critical constraint violations.
+- **Lenient:** ignore or convert non-critical fields while emitting warnings.
+- **Preview/dry-run:** read, map, and validate to show expected outcomes without committing data.
+- **Partial:** accept valid records and report rejected records separately if business rules permit.
 
-Không nên để lenient có nghĩa là “bỏ qua mọi lỗi”. Mỗi loại lỗi cần có chính sách cụ thể. Ví dụ, trường mô tả không biết có thể được giữ như extension; tham chiếu khách hàng không tồn tại có thể phải từ chối vì làm sai quan hệ miền.
+Never let lenient mean "ignore all errors". Each error category needs a concrete policy. For instance, an unknown description field might be preserved as an extension, whereas a nonexistent customer reference must be rejected to protect domain integrity.
 
-Preview hữu ích cho dữ liệu lớn hoặc migration. Người dùng có thể xem số lượng record, cảnh báo, xung đột và thay đổi trước khi commit. Preview cần gắn với revision nguồn để khi dữ liệu thay đổi, kết quả cũ không được áp dụng nhầm.
+Preview is helpful for large datasets or migrations. Users can review record counts, warnings, conflicts, and changes before committing. Previews should bind to source revisions so stale results are not misapplied if data changes.
 
-## 27. API nhập/xuất có kiểu và có thể kiểm soát
+## 27. Typed and controllable import/export APIs
 
-Một API tốt nên thể hiện định dạng, context và kết quả lỗi một cách tường minh.
+A good API makes formats, contexts, and error outcomes explicit.
 
 ~~~java
 record ImportOptions(
@@ -673,13 +673,13 @@ interface ModelExchangeService {
 }
 ~~~
 
-Đây là API khái niệm. Một implementation thực tế cần xác định ai đóng InputStream hoặc OutputStream, charset và media type, giới hạn kích thước và timeout, cancellation và backpressure, cách trả diagnostics và partial result, cách ghi transaction hoặc commit, cùng version và format được hỗ trợ.
+This is a conceptual API. A real implementation must determine who closes `InputStream` or `OutputStream`, charsets and media types, size limits and timeouts, cancellation and backpressure, returning diagnostics and partial results, writing transactions or commits, and supported versions and formats.
 
-Tránh API chỉ nhận Object hoặc Map<String, Object> cho mọi dữ liệu nếu có thể định nghĩa DTO/schema rõ. Kiểu rõ ràng giúp phát hiện lỗi sớm và giảm ép kiểu không an toàn.
+Avoid APIs accepting only `Object` or `Map<String, Object>` for all data when explicit DTOs/schemas can be defined. Clear types catch errors early and reduce unsafe casting.
 
-## 28. CLI cho thao tác nhập và xuất
+## 28. CLI for import and export operations
 
-Một công cụ DSL có thể cung cấp lệnh CLI tường minh:
+A DSL tool can expose explicit CLI commands:
 
 ~~~text
 dsl import orders.json --format json --schema v2 --dry-run
@@ -691,77 +691,77 @@ dsl export application.dsl --format yaml --output application.yaml
 dsl export application.dsl --format json --schema v3 --check
 ~~~
 
-CLI nên trả exit code có ý nghĩa:
+The CLI should return meaningful exit codes:
 
-- 0: thao tác hoàn tất theo policy.
-- Mã khác 0: lỗi cú pháp, mapping, validation, I/O hoặc conflict.
-- Có thể dùng mã riêng cho partial import nếu pipeline cần phân biệt.
+- `0`: operation completed per policy.
+- Non-zero: syntax, mapping, validation, I/O, or conflict error.
+- Dedicated codes can distinguish partial imports if pipelines need them.
 
-Thông báo cần nêu số record và đường dẫn đầu ra, nhưng không in dữ liệu nhạy cảm. dry-run không được commit thay đổi. check nên xác nhận đầu ra hiện tại có khớp với kết quả dự kiến mà không ghi lại dữ liệu.
+Output messages should report record counts and output paths without printing sensitive data. `dry-run` must not commit changes. `check` should verify that current output matches expected output without rewriting data.
 
-## 29. Kiểm thử import và export
+## 29. Testing import and export
 
-Kiểm thử nên bao gồm adapter, mapping, validation và thao tác I/O.
+Testing should cover adapters, mapping, validation, and I/O operations.
 
-### 29.1. Kiểm thử định dạng
+### 29.1. Format testing
 
-Dùng fixture cho JSON, YAML, XML, CSV và DSL; xác nhận parser đọc đúng cấu trúc, encoding và trường hợp newline/escape.
+Use fixtures for JSON, YAML, XML, CSV, and DSL; verify parsers read structure, encoding, and newline/escape cases properly.
 
-### 29.2. Kiểm thử mapping
+### 29.2. Mapping testing
 
-Xác nhận tên trường, kiểu, default, enum, đơn vị, tham chiếu và unknown fields được ánh xạ theo hợp đồng.
+Verify field names, types, defaults, enums, units, references, and unknown fields map per contract.
 
-### 29.3. Kiểm thử dữ liệu không hợp lệ
+### 29.3. Invalid data testing
 
-Bao gồm trường thiếu, null, giá trị sai kiểu, decimal ngoài range, tham chiếu không tồn tại, schema version không hỗ trợ và cấu trúc quá sâu.
+Cover missing fields, `null`s, wrong-type values, out-of-range decimals, nonexistent references, unsupported schema versions, and overly deep structures.
 
-### 29.4. Kiểm thử export
+### 29.4. Export testing
 
-Xác nhận định dạng đầu ra hợp lệ, thứ tự ổn định, encoding đúng, trường nhạy cảm bị loại bỏ và các trường bắt buộc được ghi.
+Verify valid output format, deterministic ordering, proper encoding, stripped sensitive fields, and emitted required fields.
 
-### 29.5. Kiểm thử tích hợp
+### 29.5. Integration testing
 
-Import dữ liệu vào mô hình, kiểm chứng, export sang định dạng đích rồi đọc lại nếu hợp đồng yêu cầu. So sánh theo semantic equality hoặc tiêu chí bảo toàn đã công bố.
+Import data into the model, validate, export to target formats, and re-import if the contract requires. Compare by semantic equality or published preservation criteria.
 
-### 29.6. Kiểm thử streaming và lỗi giữa chừng
+### 29.6. Streaming and mid-flight failure testing
 
-Mô phỏng stream bị ngắt, đích ghi đầy, transaction thất bại hoặc process bị hủy. Xác nhận không công bố một tệp export dở dang như kết quả hoàn chỉnh.
+Simulate interrupted streams, full disk destinations, failed transactions, or killed processes. Confirm incomplete export files are never published as complete outputs.
 
-### 29.7. Kiểm thử bảo mật
+### 29.7. Security testing
 
-Dùng tệp quá lớn, cấu trúc lồng sâu, XML có external entity, đường dẫn traversal, symlink và CSV formula. Xác nhận giới hạn và chính sách được thực thi.
+Use oversized files, deeply nested structures, XML with external entities, traversal paths, symlinks, and CSV formulas. Verify limits and policies are enforced.
 
-## 30. Quy trình thiết kế một luồng nhập/xuất
+## 30. Process for designing an import/export flow
 
-Có thể triển khai theo các bước:
+It can be implemented in these steps:
 
-1. **Xác định use case:** nhập để tạo mới, cập nhật, đồng bộ hay migration; xuất để đọc, triển khai hay trao đổi.
-2. **Chọn format và schema:** công bố định dạng, version, encoding và giới hạn.
-3. **Xác định mapping:** tên trường, kiểu, default, enum, reference và unknown fields.
-4. **Tạo DTO hoặc canonical model:** tách cấu trúc ngoài khỏi domain model.
-5. **Parse và chuyển đổi:** xử lý cú pháp, encoding và kiểu dữ liệu.
-6. **Phân giải tham chiếu:** liên kết ID và quan hệ giữa đối tượng.
-7. **Validation:** kiểm tra bất biến, uniqueness và chính sách miền.
-8. **Chọn transaction policy:** all-or-nothing, batch, per-record hoặc staging.
-9. **Xuất từ snapshot:** tránh tạo output từ nhiều revision khác nhau.
-10. **Ghi an toàn:** dùng staging/atomic replace khi phù hợp.
-11. **Báo cáo diagnostics:** nêu lỗi theo tệp, dòng, cột hoặc record.
-12. **Kiểm thử tương thích:** giữ fixture theo từng phiên bản schema và consumer.
+1. **Identify use case:** import to create, update, sync, or migrate; export for reading, deployment, or interchange.
+2. **Choose format and schema:** publish format, version, encoding, and limits.
+3. **Define mapping:** field names, types, defaults, enums, references, and unknown fields.
+4. **Create DTO or canonical model:** separate external structure from the domain model.
+5. **Parse and convert:** handle syntax, encoding, and data types.
+6. **Resolve references:** link IDs and object relationships.
+7. **Validate:** check invariants, uniqueness, and domain policies.
+8. **Choose transaction policy:** all-or-nothing, batch, per-record, or staging.
+9. **Export from snapshot:** avoid generating output from mixed revisions.
+10. **Write safely:** use staging/atomic replace where appropriate.
+11. **Report diagnostics:** specify errors by file, line, column, or record.
+12. **Test compatibility:** maintain fixtures for each schema version and consumer.
 
-## 31. Nguyên tắc thiết kế
+## 31. Design principles
 
-- **Có schema và version rõ ràng:** consumer cần biết dữ liệu được biểu diễn theo hợp đồng nào.
-- **Tách adapter khỏi domain model:** tránh để định dạng ngoài chi phối logic nghiệp vụ.
-- **Không ép kiểu tùy tiện:** chuyển đổi phải có quy tắc, range và xử lý mất mát.
-- **Phân biệt missing, null và default:** tránh làm thay đổi ý nghĩa dữ liệu.
-- **Quản lý unknown fields có chủ đích:** strict, preserve hoặc drop theo policy.
-- **Phân giải tham chiếu sau khi thu thập dữ liệu cần thiết:** tránh phụ thuộc thứ tự record nếu không có yêu cầu.
-- **Kiểm chứng trước khi commit:** dữ liệu không hợp lệ không nên trở thành mô hình chính thức.
-- **Chọn transaction theo use case:** báo rõ partial import và khả năng retry.
-- **Xuất từ snapshot nhất quán:** tránh trộn nhiều revision.
-- **Ghi tệp an toàn:** không công bố output một phần như bản hoàn chỉnh.
-- **Bảo vệ parser và hệ thống tệp:** giới hạn tài nguyên, kiểm tra đường dẫn và cấu hình parser an toàn.
-- **Giữ diagnostics hữu ích:** phân biệt I/O, syntax, mapping, conversion, reference và validation errors.
-- **Kiểm thử phiên bản và trường hợp biên:** bảo đảm consumer cũ/mới được hỗ trợ theo hợp đồng.
+- **Explicit schemas and versions:** consumers must know which contract data follows.
+- **Decouple adapters from domain models:** prevent external formats from dictating business logic.
+- **No arbitrary type casting:** conversions must have rules, ranges, and loss handling.
+- **Distinguish missing, null, and default:** avoid altering data meaning.
+- **Manage unknown fields intentionally:** strict, preserve, or drop per policy.
+- **Resolve references after collecting needed data:** avoid record-order dependencies unless required.
+- **Validate before committing:** invalid data must not become the official model.
+- **Pick transactions by use case:** clearly report partial imports and retry safety.
+- **Export from consistent snapshots:** avoid mixing revisions.
+- **Write files safely:** never publish partial output as complete.
+- **Protect parsers and filesystems:** limit resources, validate paths, and configure parsers securely.
+- **Keep diagnostics useful:** separate I/O, syntax, mapping, conversion, reference, and validation errors.
+- **Test versions and edge cases:** ensure old/new consumers remain supported per contract.
 
-Nhập và xuất là cầu nối giữa mô hình DSL với tệp, API và hệ thống lưu trữ bên ngoài. Khi định dạng và schema được công bố rõ; adapter được tách khỏi domain model; mapping, kiểu dữ liệu, giá trị thiếu và tham chiếu được xử lý tường minh; cùng với transaction, streaming, bảo mật và diagnostics phù hợp, dữ liệu có thể đi qua các hệ thống mà vẫn giữ được ý nghĩa và tính nhất quán cần thiết.
+Import and export serve as the bridge between DSL models and external files, APIs, and storage systems. When formats and schemas are clearly published; adapters are separated from domain models; mappings, data types, missing values, and references are handled explicitly; and appropriate transactions, streaming, security, and diagnostics are in place, data can flow across systems while retaining its intended meaning and consistency.

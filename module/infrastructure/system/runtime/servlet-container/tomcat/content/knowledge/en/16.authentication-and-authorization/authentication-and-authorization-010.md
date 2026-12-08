@@ -1,33 +1,33 @@
-# Bảo vệ credential và lựa chọn cơ chế băm mật khẩu
+# Credential Protection and Choosing Password Hashing Mechanisms
 
-Ứng dụng Java chạy trên Apache Tomcat thường nhận thông tin đăng nhập, tạo session và kiểm tra quyền truy cập. Mật khẩu người dùng có thể được xác minh bằng Tomcat `Realm` hoặc bằng framework của ứng dụng, nhưng trong cả hai trường hợp, việc lưu trữ sai cách đều có thể khiến một vụ rò rỉ database dẫn đến chiếm đoạt hàng loạt tài khoản. Ngoài mật khẩu, hệ thống còn phải bảo vệ credential của JDBC DataSource, API key, client secret, private key và tài khoản quản trị Tomcat.
+Java applications running on Apache Tomcat routinely receive login credentials, create sessions, and enforce access control. User passwords may be verified by a Tomcat `Realm` or by an application framework, yet in either case improper storage means a single database leak can lead to mass account takeover. Beyond passwords, systems must also protect JDBC DataSource credentials, API keys, client secrets, private keys, and Tomcat administrative accounts.
 
-Bài học thuộc chương **Xác thực và phân quyền** của module vận hành Tomcat. Nội dung giải thích cách chọn thuật toán băm mật khẩu thích ứng, quản lý salt/pepper/cost, cấu hình `CredentialHandler` và `Realm` trên Tomcat 10.1, chuyển đổi verifier legacy, tránh rò credential ở log và cấu hình, cùng quy trình kiểm thử trên staging.
+This lesson belongs to the **Authentication and Authorization** chapter of the Tomcat operations module. It explains how to choose an adaptive password hashing algorithm, manage salts/peppers/cost parameters, configure `CredentialHandler` and `Realm` on Tomcat 10.1, migrate legacy verifiers, prevent credential leaks in logs and configuration files, and run staging verification tests.
 
-**Nguyên tắc nền tảng:** Mật khẩu do con người chọn nên được băm bằng thuật toán chuyên dụng như Argon2id, scrypt, bcrypt hoặc PBKDF2 với tham số phù hợp; không lưu plaintext, Base64 hay SHA-256 một lần. Password hashing bảo vệ dữ liệu khi bị lộ, nhưng không thay thế HTTPS, MFA, chống brute force hoặc quản lý session.
+**Core principle:** Human-chosen passwords should be hashed with a dedicated algorithm such as Argon2id, scrypt, bcrypt, or PBKDF2 with appropriate parameters; never store plaintext, Base64, or a single pass of SHA-256. Password hashing protects data at rest if leaked, but it does not replace HTTPS, MFA, brute-force defenses, or session management.
 
-## 1. Phân loại credential trước khi chọn biện pháp bảo vệ
+## 1. Classifying credentials before selecting protections
 
-Không phải credential nào cũng nên được xử lý như mật khẩu người dùng.
+Not every credential should be handled like a user password.
 
-| Loại credential | Ví dụ | Cách bảo vệ phù hợp |
+| Credential type | Example | Appropriate protection |
 |---|---|---|
-| Mật khẩu do người dùng chọn | Password đăng nhập web | Password KDF có salt riêng, cost và metadata thuật toán |
-| Session ID | Cookie `JSESSIONID` | ID ngẫu nhiên khó đoán, cookie an toàn, rotate và invalidate |
-| API key entropy cao | Token ngẫu nhiên 256 bit | Chỉ hiển thị khi tạo, lưu verifier/hash/HMAC, scope và revocation |
-| Mật khẩu kết nối database | Password cho JDBC DataSource | Secret manager hoặc cơ chế cấu hình được kiểm soát, cấp quyền tối thiểu và rotation |
-| OAuth client secret | Credential của ứng dụng | Secret manager/HSM/KMS, không đưa vào WAR hoặc log |
-| TLS private key | Key của HTTPS Connector | Keystore được bảo vệ, giới hạn quyền đọc và quản lý vòng đời chứng chỉ |
-| Reset-password token | Token dùng một lần | Random token, thời hạn ngắn, verifier trong DB và thu hồi sau sử dụng |
-| Account quản trị Tomcat | Manager/Host Manager user | Password verifier an toàn, giới hạn mạng, role và cơ chế kiểm soát truy cập |
+| Human-chosen password | Web login password | Password KDF with unique salt, cost, and algorithm metadata |
+| Session ID | `JSESSIONID` cookie | Unpredictable random ID, secure cookies, rotation, and invalidation |
+| High-entropy API key | 256-bit random token | Display only at creation; store verifier/hash/HMAC, scopes, and revocation |
+| Database connection password | JDBC DataSource password | Secret manager or controlled config injection, least privilege, and rotation |
+| OAuth client secret | Application credential | Secret manager/HSM/KMS; never place in WAR or logs |
+| TLS private key | HTTPS Connector key | Protected keystore, restricted read permissions, and certificate lifecycle management |
+| Password-reset token | Single-use token | Random token, short expiry, stored verifier in DB, revoked after use |
+| Tomcat admin account | Manager/Host Manager user | Secure password verifier, network restrictions, dedicated roles, and access controls |
 
-Mật khẩu người dùng không cần được giải mã: login chỉ cần kiểm tra ứng viên vừa nhập có tạo ra verifier khớp bản ghi đã lưu hay không. Ngược lại, Tomcat phải lấy được secret của database ở runtime để kết nối; chỉ băm password JDBC sẽ không giúp client đăng nhập database theo giao thức thông thường.
+User passwords never need to be decrypted: login only checks whether the submitted candidate produces a verifier matching the stored record. Conversely, Tomcat must recover the database secret at runtime to connect; merely hashing a JDBC password will not let clients authenticate to a database over standard protocols.
 
-### 1.1. Ai chịu trách nhiệm xác thực?
+### 1.1. Who is responsible for authentication?
 
 ~~~mermaid
 flowchart TD
-    A["Request đăng nhập qua HTTPS"] --> B{"Mô hình xác thực"}
+    A["Login request over HTTPS"] --> B{"Authentication model"}
     B --> C["Container-managed"]
     B --> D["Application-managed"]
     B --> E["IdP / SSO"]
@@ -37,222 +37,222 @@ flowchart TD
     D --> I["Security Framework / Password Encoder"]
     I --> H
     E --> J["OIDC / SAML, external IdP"]
-    H --> K["Kết quả xác thực"]
+    H --> K["Authentication outcome"]
     J --> K
-    K --> L["Session, principal và authorization"]
+    K --> L["Session, principal, and authorization"]
 ~~~
 
-- **Container-managed security:** Tomcat `Realm` đọc user, role và credential; `CredentialHandler` so khớp giá trị đã lưu.
-- **Application-managed security:** Servlet hoặc framework tự gọi password encoder; cài một handler trong Tomcat không tự thay đổi thuật toán framework đang dùng.
-- **Identity provider:** IdP có thể giữ mật khẩu người dùng; Tomcat/app vẫn phải bảo vệ client secret, token, session và cấu hình kết nối IdP.
+- **Container-managed security:** Tomcat `Realm` reads users, roles, and credentials; `CredentialHandler` matches the stored value.
+- **Application-managed security:** a Servlet or framework calls its own password encoder; configuring a handler in Tomcat does not alter the framework's algorithm.
+- **Identity provider:** the IdP may hold user passwords; Tomcat/the app must still protect client secrets, tokens, sessions, and IdP connection settings.
 
-Không triển khai hai luồng xác thực độc lập mà không xác định rõ source of truth và format verifier.
+Never deploy two independent authentication flows without clearly defining the source of truth and verifier format.
 
-## 2. Vì sao mật khẩu phải được băm bằng thuật toán chuyên dụng?
+## 2. Why must passwords be hashed with a dedicated algorithm?
 
-Khi bảng user bị đọc trộm, bên tấn công có thể thử đoán password **offline**. Rate limit của endpoint login không chặn được việc đoán trên máy của họ. Nếu database lưu mật khẩu dạng rõ, người tấn công không cần đoán. Nếu database chỉ lưu SHA-256 một lần, họ có thể tính hash rất nhanh cho lượng lớn mật khẩu phổ biến.
+Once a user table is exfiltrated, attackers can guess passwords **offline**. Login-endpoint rate limits cannot stop offline guessing on their hardware. If the database stores plaintext, attackers need no guessing at all. If it stores bare single-round SHA-256, they can compute hashes at massive speed across common password lists.
 
-### 2.1. So sánh encoding, encryption và hashing
+### 2.1. Comparing encoding, encryption, and hashing
 
-| Cách lưu | Nhận xét | Có phù hợp password người dùng? |
+| Storage approach | Assessment | Suitable for user passwords? |
 |---|---|---|
-| Plaintext | Đọc được ngay khi database/file bị lộ | **Không** |
-| Base64, hex | Chỉ là cách biểu diễn dữ liệu; có thể đảo ngược | **Không** |
-| AES encryption | Có thể giải mã nếu lấy được key; tăng yêu cầu bảo vệ key | Thông thường **không** |
-| MD5/SHA-1/SHA-256 trực tiếp | Hàm băm nhanh, phù hợp tác vụ khác nhưng không chống đoán offline tốt | **Không** |
-| SHA-256 cộng một salt cố định | Vẫn nhanh, salt dùng chung làm giảm lợi ích bảo vệ | **Không** |
-| Argon2id, scrypt, bcrypt, PBKDF2 | Có cost điều chỉnh, tạo verifier chuyên dụng | **Có**, nếu cấu hình đúng |
+| Plaintext | Immediately readable if DB/file leaks | **No** |
+| Base64, hex | Merely data encoding; trivially reversible | **No** |
+| AES encryption | Reversible if key is compromised; adds key-protection burden | Generally **no** |
+| Bare MD5/SHA-1/SHA-256 | Fast digests suited to other tasks, weak against offline guessing | **No** |
+| SHA-256 plus one fixed salt | Still fast; shared salt reduces defensive value | **No** |
+| Argon2id, scrypt, bcrypt, PBKDF2 | Tunable cost, purpose-built verifier | **Yes**, when configured properly |
 
-SHA-256 vẫn hữu ích cho integrity, HMAC và chữ ký số. Việc SHA-256 được xem là an toàn về collision không có nghĩa một vòng SHA-256 thích hợp để lưu password dễ đoán.
+SHA-256 remains valuable for integrity, HMAC, and digital signatures. Being collision-resistant does not make a single round of SHA-256 suitable for storing guessable passwords.
 
-### 2.2. Hash không làm mật khẩu bất khả xâm phạm
+### 2.2. Hashing does not make passwords invincible
 
-Password KDF chỉ **tăng chi phí cho mỗi lần thử đoán**. Những password ngắn, nằm trong danh sách phổ biến hoặc đã bị lộ vẫn có thể bị tìm ra. Cần bổ sung:
+A password KDF only **raises the cost per guess**. Short passwords, passwords on common lists, or previously breached passwords can still be cracked. Complement hashing with:
 
-- Chính sách password/passphrase phù hợp.
-- Chặn password đã xuất hiện trong dữ liệu rò rỉ.
-- MFA cho account và hành động có rủi ro.
-- Rate limit/credential-stuffing detection.
-- Phân quyền tối thiểu cho database và backup chứa verifier.
-- Quy trình reset và thu hồi credential.
+- Sound password/passphrase policies.
+- Blocking passwords known from breach datasets.
+- MFA for accounts and high-risk actions.
+- Rate limiting and credential-stuffing detection.
+- Least-privilege permissions on databases and backups holding verifiers.
+- Credential reset and revocation workflows.
 
-## 3. Salt: ngẫu nhiên, riêng cho từng verifier
+## 3. Salt: random and unique per verifier
 
-Salt là dữ liệu ngẫu nhiên được đưa vào KDF cùng password. Mỗi lần tạo verifier mới cần salt mới, kể cả một user đặt lại cùng mật khẩu.
+A salt is random data fed into the KDF alongside the password. Every new verifier needs a fresh salt, even when a user resets to the same password.
 
 ~~~text
 User A:  password + saltA + cost -> verifierA
 User B:  password + saltB + cost -> verifierB
 
-Khi saltA != saltB, verifierA và verifierB thường khác nhau
-dù hai user chọn password giống nhau.
+When saltA != saltB, verifierA and verifierB differ
+even if both users chose the same password.
 ~~~
 
-Salt giúp giảm lợi ích của bảng băm tạo sẵn và ngăn việc nhìn hash trùng để suy ra hai tài khoản dùng chung password. **Salt không phải secret**: có thể lưu ngay cạnh verifier.
+Salts defeat precomputed hash tables and prevent identical hashes from revealing that two accounts share a password. **A salt is not a secret**: it can be stored right alongside the verifier.
 
-Nguyên tắc:
+Rules:
 
-- Dùng CSPRNG, ví dụ `java.security.SecureRandom` hoặc để thư viện KDF tự sinh salt.
-- Không dùng username, email, thời gian hiện tại hoặc chuỗi cố định làm salt.
-- Không tái sử dụng một salt cho mọi tài khoản.
-- Lưu salt và định dạng encoding đủ để verifier đọc được.
-- Nếu dùng 16 byte salt ngẫu nhiên như ví dụ trong bài, cần lưu đủ 16 byte hoặc representation tương ứng.
+- Use a CSPRNG such as `java.security.SecureRandom`, or let the KDF library generate the salt.
+- Never use username, email, current timestamp, or a constant string as the salt.
+- Never reuse one salt across multiple accounts.
+- Store the salt and encoding format cleanly so the verifier stays parseable.
+- If using 16 bytes of random salt as in this lesson's examples, store all 16 bytes or their encoded representation.
 
-## 4. Work factor: cân bằng phòng thủ và năng lực Tomcat
+## 4. Work factor: balancing defense and Tomcat capacity
 
-Thuật toán password hashing thường có tham số để khiến việc kiểm tra mật khẩu tốn tài nguyên:
+Password hashing algorithms provide parameters to make password verification resource-intensive:
 
-- **Argon2id:** dung lượng bộ nhớ `m`, số lượt `t`, mức song song `p`.
-- **scrypt:** cost `N`, block size `r` và parallelization `p`.
-- **bcrypt:** work factor logarithmic, thường gọi là cost.
-- **PBKDF2:** số lần lặp và hàm HMAC như HMAC-SHA256.
+- **Argon2id:** memory size `m`, iterations `t`, parallelism `p`.
+- **scrypt:** cost `N`, block size `r`, parallelization `p`.
+- **bcrypt:** logarithmic work factor, commonly called cost.
+- **PBKDF2:** iteration count and HMAC function such as HMAC-SHA256.
 
-Khi tăng cost, cả bên phòng thủ lẫn bên thử đoán đều phải chi nhiều tài nguyên hơn. Điều này làm brute force offline đắt hơn nhưng cũng khiến request login dùng nhiều CPU/RAM.
+Raising cost forces both defenders and attackers to spend more resources. That slows offline brute force while increasing CPU/RAM usage per login request.
 
-### 4.1. Cách benchmark
+### 4.1. How to benchmark
 
-1. Chọn thuật toán, phiên bản thư viện/JDK và chính sách bảo mật.
-2. Dùng tham số tham khảo từ hướng dẫn bảo mật cập nhật.
-3. Đo thời gian hash/verify p50, p95, p99 trên hạ tầng tương tự production.
-4. Chạy thử nhiều login đồng thời và tình huống burst.
-5. Theo dõi CPU, memory, GC, Tomcat busy threads và thời gian truy cập credential store.
-6. Thiết lập rate limit và số phép verify đồng thời tối đa.
-7. Ghi cost vào verifier để còn đọc được record cũ sau khi nâng mức bảo vệ.
-8. Định kỳ benchmark lại khi phần cứng, traffic và chính sách thay đổi.
+1. Choose the algorithm, library/JDK version, and security policy.
+2. Start from current security guidance reference parameters.
+3. Measure p50, p95, and p99 hash/verify durations on production-like hardware.
+4. Test concurrent logins and burst scenarios.
+5. Monitor CPU, memory, GC, Tomcat busy threads, and credential store lookup time.
+6. Set rate limits and a cap on concurrent verifications.
+7. Embed cost metadata in verifiers so older records remain readable after raising protection levels.
+8. Re-benchmark periodically as hardware, traffic, and policies evolve.
 
-Ví dụ, nếu mỗi phép Argon2id yêu cầu khoảng 19 MiB vùng làm việc, 100 phép verify đồng thời có thể cần gần 1,9 GiB chỉ cho vùng này, chưa kể RAM của JVM và implementation. Đây là phép tính minh họa, không phải đo đạc thực tế.
+For instance, if each Argon2id verification requires roughly 19 MiB of working memory, 100 concurrent verifications may require nearly 1.9 GiB for working memory alone, before JVM overhead and implementation buffers. That is an illustrative calculation, not a live measurement.
 
-**Không nâng cost vô hạn:** một thuật toán quá chậm có thể làm login endpoint trở thành mục tiêu denial-of-service.
+**Do not raise cost unboundedly:** an overly slow algorithm turns the login endpoint into a denial-of-service vector.
 
-## 5. Lựa chọn Argon2id, scrypt, bcrypt hoặc PBKDF2
+## 5. Choosing Argon2id, scrypt, bcrypt, or PBKDF2
 
-Hướng dẫn OWASP Password Storage Cheat Sheet tại thời điểm viết bài đưa ra các điểm khởi đầu sau; phải đánh giá lại khi triển khai và kiểm tra thay đổi theo phiên bản tài liệu.
+At the time of writing, the OWASP Password Storage Cheat Sheet provides these starting points; re-evaluate during deployment and check updates in current documentation.
 
-| Thuật toán | Ưu điểm | Khi nào chọn | Tham số tham khảo |
+| Algorithm | Strengths | When to choose | Reference parameters |
 |---|---|---|---|
-| **Argon2id** | Memory-hard, chủ động điều chỉnh chi phí bộ nhớ và CPU | Ưu tiên cho ứng dụng mới khi có thư viện uy tín | `m=19456 KiB, t=2, p=1` hoặc cấu hình tương đương |
-| **scrypt** | Memory-hard, có trên nhiều thư viện | Khi Argon2id không phù hợp/không khả dụng | `N=2^17, r=8, p=1` |
-| **bcrypt** | Triển khai rộng, tương thích hệ thống legacy | Khi hệ thống đang dùng bcrypt, thư viện an toàn | Cost tối thiểu 10, điều chỉnh theo tải |
-| **PBKDF2-HMAC-SHA256** | Chuẩn lâu năm, có trong JCA/JDK, dễ tích hợp Tomcat | Môi trường yêu cầu FIPS hoặc dùng `SecretKeyCredentialHandler` | Từ khoảng 600.000 iterations theo OWASP |
+| **Argon2id** | Memory-hard, tunable memory and CPU cost | Preferred for new apps with a trusted library | `m=19456 KiB, t=2, p=1` or equivalent configuration |
+| **scrypt** | Memory-hard, widely available in libraries | When Argon2id is unsuitable/unavailable | `N=2^17, r=8, p=1` |
+| **bcrypt** | Broadly deployed, compatible with legacy systems | When already using bcrypt with a safe library | Minimum cost 10, tuned to load |
+| **PBKDF2-HMAC-SHA256** | Long-standing standard, built into JCA/JDK, easy Tomcat fit | FIPS environments or using `SecretKeyCredentialHandler` | Starting around 600,000 iterations per OWASP |
 
 ### 5.1. Argon2id
 
-Argon2id là lựa chọn tốt cho ứng dụng mới vì chi phí bộ nhớ làm việc thử đoán hàng loạt trên phần cứng song song trở nên đắt hơn. Khi dùng Argon2id:
+Argon2id is a strong default for new applications because memory cost makes parallel hardware guessing expensive. When using Argon2id:
 
-- Dùng implementation uy tín, được duy trì và có kiểm thử.
-- Ưu tiên format chuẩn của thư viện, thường là **PHC string** chứa thuật toán, version, cost, salt và hash.
-- Kiểm tra memory cost theo số request xác thực đồng thời.
-- Giữ tham số `p` đúng nghĩa mức song song của KDF; không nhầm nó với số thread của Connector.
-- Không tự triển khai lại thuật toán mật mã.
+- Use a reputable, maintained, well-tested implementation.
+- Prefer standard library output formats, typically a **PHC string** encoding algorithm, version, cost, salt, and hash.
+- Size memory cost against concurrent authentication load.
+- Keep `p` aligned with KDF parallelism; do not confuse it with Connector thread count.
+- Never implement cryptographic primitives from scratch.
 
-Tomcat 10.1 không cung cấp `Argon2idCredentialHandler` dựng sẵn trong danh sách handler tiêu chuẩn. Nếu authentication nằm ở framework/app, dùng Argon2id password encoder của framework. Nếu Realm phải verify Argon2id, cần custom CredentialHandler được thiết kế và audit hoặc chuyển xác thực sang thành phần hỗ trợ trực tiếp.
+Tomcat 10.1 does not ship a built-in `Argon2idCredentialHandler` among its standard handlers. If authentication lives in the framework/app, use the framework's Argon2id password encoder. If a Realm must verify Argon2id, either build an audited custom `CredentialHandler` or move authentication to a component supporting it natively.
 
 ### 5.2. scrypt
 
-scrypt cũng là memory-hard KDF. Các tham số `N`, `r`, `p` không tương đương iteration count của PBKDF2; đừng sao chép các con số giữa hai thuật toán.
+scrypt is also a memory-hard KDF. Its parameters `N`, `r`, and `p` are not comparable to PBKDF2's iteration count; never copy numbers across the two algorithms.
 
-Dùng scrypt nếu hệ thống có thư viện đã kiểm chứng và không dùng được Argon2id; lưu đầy đủ cost và salt.
+Use scrypt when a vetted library is available and Argon2id cannot be used; persist full cost and salt metadata.
 
-### 5.3. bcrypt và giới hạn 72 byte
+### 5.3. bcrypt and the 72-byte limit
 
-Nhiều implementation bcrypt chỉ xử lý tối đa 72 byte input. Không cắt password dài một cách âm thầm, vì hai password có cùng 72 byte đầu có thể cho cùng verifier.
+Many bcrypt implementations process at most 72 bytes of input. Do not silently truncate long passwords, as two passwords sharing the same first 72 bytes produce identical verifiers.
 
-Cần tính theo byte encoding (thường UTF-8), không chỉ số ký tự Unicode. Không tự ý pre-hash bằng SHA-256 rồi bcrypt để vượt giới hạn: các cách ghép không được thiết kế có thể gặp vấn đề null byte và password shucking.
+Measure length in encoded bytes (usually UTF-8), not Unicode character count. Avoid ad-hoc pre-hashing with SHA-256 before bcrypt to bypass the limit: poorly designed compositions risk null-byte truncation and password-shucking issues.
 
 ### 5.4. PBKDF2
 
-PBKDF2-HMAC-SHA256 sử dụng nhiều vòng HMAC thay vì chạy SHA-256 một lần. Khi có yêu cầu FIPS, cần dùng provider/cryptographic module phù hợp; **chỉ chọn tên PBKDF2 không tự chứng minh FIPS compliance**.
+PBKDF2-HMAC-SHA256 runs many HMAC rounds rather than a single SHA-256 pass. Where FIPS compliance is required, use a validated provider/cryptographic module; **merely selecting the name PBKDF2 does not prove FIPS compliance**.
 
-Trong Java thường có:
+In Java, this commonly uses:
 
 ~~~java
 SecretKeyFactory factory =
     SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
 ~~~
 
-PBKDF2 không memory-hard như Argon2id/scrypt, nhưng có ưu điểm sẵn trong JCA và tương thích cơ chế built-in của Tomcat.
+PBKDF2 is not memory-hard like Argon2id/scrypt, yet benefits from built-in JCA support and native compatibility with Tomcat's built-in handler.
 
-## 6. Pepper: lớp bảo vệ bổ sung tách khỏi database
+## 6. Pepper: an extra defense layer separate from the database
 
-Pepper là một secret được dùng thêm trong quá trình tạo/xác minh verifier, khác với salt:
+A pepper is a secret additionally applied when creating/verifying verifiers, unlike a salt:
 
-| Thuộc tính | Salt | Pepper |
+| Property | Salt | Pepper |
 |---|---|---|
-| Có bí mật không? | Không | Có |
-| Riêng cho từng password? | Có | Thường dùng chung cho nhiều password |
-| Lưu ở đâu? | Cùng verifier | Secret manager/KMS/HSM tách khỏi database |
-| Có dễ rotate không? | Tạo mới khi đổi password | Thường phức tạp vì phải rehash/reset |
-| Thay được KDF? | Không | Không |
+| Secret? | No | Yes |
+| Unique per password? | Yes | Usually shared across many passwords |
+| Stored where? | Alongside the verifier | Secret manager/KMS/HSM separate from the DB |
+| Easy to rotate? | Regenerated on password change | Typically complex due to rehashing/resetting |
+| Replaces a KDF? | No | No |
 
-Có các mô hình pre-hash pepper hoặc post-hash HMAC với key bí mật. Cần dùng thiết kế từ thư viện/chính sách đã được đánh giá, không tùy tiện nối chuỗi pepper vào password rồi gọi một hash nhanh.
+Approaches include pre-hash peppering or post-hash keyed HMAC. Follow vetted library/policy designs rather than concatenating a pepper onto a password and calling a fast hash.
 
-Nếu attacker có cả DB và pepper, lợi ích phân tách biến mất. Vì vậy:
+If an attacker steals both the DB and the pepper, the separation benefit vanishes. Therefore:
 
-- Không lưu pepper trong `tomcat-users.xml`, WAR, mã nguồn hay backup chung DB.
-- Quản lý version key và khả năng khôi phục khi secret manager lỗi.
-- Thiết kế kế hoạch rotate/thu hồi trước khi sử dụng.
-- Pepper mất hoặc bị rotate sai có thể khiến tất cả user không còn đăng nhập được nếu không có đường chuyển đổi.
+- Never store a pepper in `tomcat-users.xml`, the WAR, source code, or shared DB backups.
+- Manage key versions and recovery behavior if the secret manager is unavailable.
+- Design rotation/revocation procedures before adopting a pepper.
+- Losing or mis-rotating a pepper can lock out all users unless a transition path exists.
 
-## 7. Lưu format verifier có thuật toán và cost
+## 7. Storing verifier formats with algorithm and cost
 
-Verifier phải chứa đủ metadata để kiểm tra ở thời điểm tương lai. Dạng khái niệm:
+A verifier must encode enough metadata to verify in the future. Conceptual layout:
 
 ~~~text
 <algorithm-id>$<parameters-or-version>$<salt>$<derived-hash>
 ~~~
 
-Ví dụ chỉ để minh họa, **không phải verifier thật**:
+Illustrative examples, **not real verifiers**:
 
 ~~~text
 argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>
 pbkdf2-sha256$600000$<salt-base64>$<hash-base64>
 ~~~
 
-PHC string của Argon2id có format cụ thể do thư viện sinh ra, thường bắt đầu `$argon2id$`. Tomcat `SecretKeyCredentialHandler` lại dùng dạng riêng với salt và derived key hex. Hai hệ thống cùng nói “PBKDF2” chưa chắc đọc được verifier của nhau.
+An Argon2id PHC string follows a library-specific format, typically starting with `$argon2id$`. Tomcat's `SecretKeyCredentialHandler` uses its own hex-encoded format for salt and derived key. Two systems both claiming "PBKDF2" may not parse each other's verifiers.
 
-### 7.1. Không quên khả năng nâng cấp
+### 7.1. Plan for future upgrades
 
-Khi policy thay đổi:
+When policy evolves:
 
-- Người dùng mới được tạo verifier theo cost/algorithm mới.
-- Verifier cũ vẫn được đọc bằng cấu hình/migration policy tương thích trong thời gian chuyển tiếp.
-- Sau login thành công, ứng dụng có thể hash lại password với policy mới.
-- Với user không còn đăng nhập, cần chính sách yêu cầu đổi password hoặc reset.
+- New users receive verifiers using the new cost/algorithm.
+- Older verifiers remain readable during a transition period via compatible migration settings.
+- Upon successful login, the application can rehash the password under the new policy.
+- For dormant users who never log in, define a deadline forcing resets or restricting access until changed.
 
-Không thể suy ra password gốc từ verifier cũ để chuyển sang KDF mới. Hash lại **chuỗi hash cũ** không tương đương với hash password gốc.
+You cannot recover the original password from an old verifier to re-run a new KDF directly. Hashing **an old hash string** is not equivalent to hashing the original password.
 
-## 8. Tomcat Realm và CredentialHandler
+## 8. Tomcat Realm and CredentialHandler
 
-Với container-managed authentication, Tomcat `Realm` quản lý nguồn username, credential và role. Realm có thể nằm trong `Engine`, `Host` hoặc `Context`, với phạm vi áp dụng khác nhau.
+In container-managed authentication, a Tomcat `Realm` manages the source of usernames, credentials, and roles. A Realm can live inside `Engine`, `Host`, or `Context` with distinct scopes.
 
-Những Realm thường gặp:
+Common Realms:
 
-- `UserDatabaseRealm`: dùng UserDatabase, thường dựa trên `conf/tomcat-users.xml`.
-- `DataSourceRealm`: dùng bảng user/role trong database qua JNDI DataSource.
-- `JNDIRealm`: tích hợp LDAP/directory.
-- `JAASRealm`: dựa trên JAAS LoginModule.
-- `CombinedRealm` và `LockOutRealm`: ghép nhiều Realm hoặc hỗ trợ lockout.
+- `UserDatabaseRealm`: uses `UserDatabase`, typically backed by `conf/tomcat-users.xml`.
+- `DataSourceRealm`: uses database user/role tables via a JNDI DataSource.
+- `JNDIRealm`: integrates LDAP/directory services.
+- `JAASRealm`: based on a JAAS `LoginModule`.
+- `CombinedRealm` and `LockOutRealm`: compose multiple Realms or add lockout protection.
 
-`CredentialHandler` là thành phần được khai báo **bên trong Realm** để so sánh credential người dùng nhập với verifier lưu trong Realm.
+`CredentialHandler` is declared **nested inside a Realm** to compare user-entered credentials against stored verifiers in that Realm.
 
-### 8.1. Những CredentialHandler quan trọng trong Tomcat 10.1
+### 8.1. Key CredentialHandlers in Tomcat 10.1
 
-| Implementation | Chức năng | Ghi chú bảo mật |
+| Implementation | Function | Security notes |
 |---|---|---|
-| `MessageDigestCredentialHandler` | Digest qua `MessageDigest`, hỗ trợ nhiều format legacy | Nếu không cấu hình algorithm có thể so sánh **plaintext** |
-| `SecretKeyCredentialHandler` | Tạo/xác minh verifier qua `SecretKeyFactory` như PBKDF2 | Phải khai báo rõ thuật toán, salt, iterations, key length |
-| `NestedCredentialHandler` | Kiểm tra lần lượt các handler con | Hỗ trợ migration, không tự rehash/ghi DB |
-| Custom CredentialHandler | Xử lý format khác theo nhu cầu | Cần audit, quản lý dependency/classloader, test nghiêm túc |
+| `MessageDigestCredentialHandler` | Digests via `MessageDigest`, supports legacy formats | Without an algorithm configured, may compare **plaintext** |
+| `SecretKeyCredentialHandler` | Generates/verifies via `SecretKeyFactory` such as PBKDF2 | Must explicitly set algorithm, salt, iterations, and key length |
+| `NestedCredentialHandler` | Tries child handlers sequentially | Aids migration; does not auto-rehash or write to DB |
+| Custom `CredentialHandler` | Handles custom formats as needed | Requires audit, dependency/classloader care, and thorough testing |
 
-**Cảnh báo:** Tomcat có thể tạo `MessageDigestCredentialHandler` mặc định nếu Realm không khai báo handler. Không nên kết luận rằng mặc định Realm đang băm mật khẩu an toàn.
+**Warning:** Tomcat may instantiate a default `MessageDigestCredentialHandler` if no handler is declared on a Realm. Never assume a Realm hashes passwords securely by default.
 
-### 8.2. Khác với framework authentication
+### 8.2. Difference from framework authentication
 
-Nếu ứng dụng dùng Spring Security hoặc một thư viện password encoder riêng, cấu hình `CredentialHandler` của Tomcat không tự áp dụng cho bảng user do framework quản lý. Phải xác định thật rõ luồng `login -> verifier -> source of truth` trước khi sửa.
+If an application uses Spring Security or its own password encoder library, Tomcat's `CredentialHandler` does not automatically apply to framework-managed user tables. Trace the exact `login -> verifier -> source of truth` path before making changes.
 
-## 9. Cấu hình PBKDF2 trong Tomcat DataSourceRealm
+## 9. Configuring PBKDF2 in Tomcat DataSourceRealm
 
-Ví dụ **fragment** cho Tomcat 10.1, đặt trong Context có JNDI DataSource tên `jdbc/AuthDB` và schema tương ứng:
+Illustrative **fragment** for Tomcat 10.1 inside a Context holding a JNDI DataSource named `jdbc/AuthDB` and matching schema:
 
 ~~~xml
 <Context>
@@ -277,38 +277,38 @@ Ví dụ **fragment** cho Tomcat 10.1, đặt trong Context có JNDI DataSource 
 </Context>
 ~~~
 
-Đây không phải toàn bộ Context descriptor để copy vào server chưa chuẩn bị. `localDataSource="true"` phải khớp nơi DataSource được khai báo; nếu dùng Global JNDI Resource, cần cấu hình đúng scope. Tên bảng/cột là ví dụ, không được Tomcat tạo tự động.
+This is not a complete Context descriptor to copy onto an unprepared server. `localDataSource="true"` must match where the DataSource is declared; if using a Global JNDI Resource, configure the appropriate scope. Table and column names are illustrative and are not auto-created by Tomcat.
 
-Trong cấu hình này:
+In this configuration:
 
-- `algorithm` phải có trong JCA provider được Tomcat/JDK sử dụng.
-- `iterations` là số vòng PBKDF2 dùng khi sinh verifier mới.
-- `saltLength` tính theo byte; `keyLength` tính theo bit.
-- Cột `password_verifier` phải đủ dài để chứa salt/iterations/hash encoding.
-- DataSourceRealm đọc user và role; nó **không tự quản lý đăng ký user hoặc cập nhật password**.
-- Tài khoản JDBC dùng bởi Realm chỉ cần quyền thích hợp; không nên cấp quyền DBA.
+- `algorithm` must exist in the JCA provider used by Tomcat/JDK.
+- `iterations` sets PBKDF2 round count when generating new verifiers.
+- `saltLength` is in bytes; `keyLength` is in bits.
+- The `password_verifier` column must be wide enough for the encoded salt, iterations, and hash.
+- `DataSourceRealm` reads users and roles; it **does not manage registration or password updates**.
+- The JDBC account used by the Realm needs only minimal read privileges, never DBA rights.
 
-### 9.1. Format verifier của Tomcat
+### 9.1. Tomcat's verifier format
 
-`SecretKeyCredentialHandler` hỗ trợ dạng:
+`SecretKeyCredentialHandler` supports the form:
 
 ~~~text
 <salt-hex>$<iteration-count>$<derived-key-hex>
 ~~~
 
-Ví dụ ký hiệu:
+Symbolic example:
 
 ~~~text
 a1b2c3...$600000$9e8f7a...
 ~~~
 
-Đây là placeholder, không dùng để đăng nhập. Format này không giống format PBKDF2 tùy biến của framework/app dù primitive KDF trùng tên. `keyLength` cần tương thích với cấu hình đã dùng để tạo verifier.
+This is a placeholder, not usable for login. This format differs from custom framework/app PBKDF2 formats even when the underlying KDF primitive shares the same name. `keyLength` must match the parameter used when generating verifiers.
 
-### 9.2. Tạo verifier bằng digest utility
+### 9.2. Generating verifiers with the digest utility
 
-Tomcat có utility `digest.sh` trên Linux hoặc `digest.bat` trên Windows. Khi tạo verifier PBKDF2 để dùng với Realm, phải chọn đúng handler, thuật toán, iterations, salt/key length.
+Tomcat provides `digest.sh` on Linux and `digest.bat` on Windows. When generating PBKDF2 verifiers for a Realm, specify matching handler, algorithm, iterations, salt length, and key length.
 
-Cú pháp minh họa trong **môi trường lab**:
+Illustrative syntax in a **lab environment**:
 
 ~~~bash
 "$CATALINA_HOME/bin/digest.sh" \
@@ -318,15 +318,15 @@ Cú pháp minh họa trong **môi trường lab**:
   -f /secure-lab/password-input.txt
 ~~~
 
-`-f` đọc password test từ file, một password mỗi dòng. Chỉ dùng file test được giới hạn quyền, xóa sau khi sử dụng. Không để mật khẩu thật trong command line, shell history, CI output hoặc ticket. Output của tiện ích chứa verifier, cũng cần giới hạn truy cập vì có thể được dùng để đoán password offline.
+`-f` reads test passwords from a file, one password per line. Use only restricted test files and delete them after use. Never place real passwords in command lines, shell history, CI outputs, or tickets. Tool output contains verifiers, so restrict access to it too since verifiers enable offline guessing.
 
-Xác minh login bằng một tài khoản test trên đúng runtime đích trước khi dùng production.
+Verify login with a test account on the exact target runtime before production use.
 
-## 10. MessageDigestCredentialHandler và legacy credential
+## 10. MessageDigestCredentialHandler and legacy credentials
 
-Tomcat có `MessageDigestCredentialHandler` để tương thích nhiều định dạng lưu trữ cũ, ví dụ digest hex, `{MD5}`, `{SHA}`, `{SSHA}` và `salt$iterationCount$digest`.
+Tomcat provides `MessageDigestCredentialHandler` for compatibility with older formats such as hex digests, `{MD5}`, `{SHA}`, `{SSHA}`, and `salt$iterationCount$digest`.
 
-Ví dụ **cấu hình legacy không khuyến nghị**:
+Example **unrecommended legacy configuration**:
 
 ~~~xml
 <CredentialHandler
@@ -336,19 +336,19 @@ Ví dụ **cấu hình legacy không khuyến nghị**:
     saltLength="0" />
 ~~~
 
-Một vòng SHA-256 không salt dễ bị thử đoán offline. Không xem việc chuyển từ MD5 sang SHA-512 trực tiếp là đã giải quyết bảo mật mật khẩu; các digest này đều được thiết kế tính nhanh.
+A single unsalted round of SHA-256 is vulnerable to offline guessing. Do not treat moving from MD5 to bare SHA-512 as solving password security; all plain digests are designed to be fast.
 
-### 10.1. Tránh nhầm với HTTP DIGEST
+### 10.1. Avoid confusing with HTTP DIGEST
 
-`DIGEST` là một cơ chế HTTP authentication truyền thống. Trong môi trường legacy, nó có yêu cầu riêng về verifier HA1 và MD5. Điều đó **khác** với lựa chọn KDF hiện đại để lưu mật khẩu người dùng.
+`DIGEST` is a traditional HTTP authentication scheme. In legacy setups, it imposes specific requirements on HA1 and MD5 verifiers. That is **distinct** from choosing a modern KDF to store user passwords.
 
-`BASIC` truyền credential dưới dạng Base64 trong header; Base64 không mã hóa dữ liệu. Với BASIC và FORM, phải bắt buộc HTTPS/TLS, dù database đã lưu password hash an toàn.
+`BASIC` sends Base64 credentials in headers; Base64 does not encrypt data. Require HTTPS/TLS for both BASIC and FORM regardless of how securely passwords are hashed in the database.
 
-## 11. NestedCredentialHandler và lộ trình migration
+## 11. NestedCredentialHandler and migration roadmap
 
-Một hệ thống cũ có thể lưu verifier của nhiều thuật toán. `NestedCredentialHandler` cho phép thử nhiều handler theo thứ tự khai báo.
+A legacy system may hold verifiers from multiple algorithms. `NestedCredentialHandler` tries child handlers in declared order.
 
-Fragment ví dụ:
+Illustrative fragment:
 
 ~~~xml
 <Realm className="org.apache.catalina.realm.DataSourceRealm"
@@ -368,7 +368,7 @@ Fragment ví dụ:
             iterations="600000"
             saltLength="16"
             keyLength="256" />
-        <!-- Chỉ dùng legacy tạm thời trong migration. -->
+        <!-- Temporary legacy support during migration only. -->
         <CredentialHandler
             className="org.apache.catalina.realm.MessageDigestCredentialHandler"
             algorithm="SHA-256" />
@@ -376,24 +376,24 @@ Fragment ví dụ:
 </Realm>
 ~~~
 
-**Không hiểu sai:** NestedCredentialHandler xác thực nhiều format, **không tự cập nhật** hash cũ trong database. Nếu một người dùng được xác thực bởi handler SHA-256, bản ghi vẫn có thể là SHA-256 cho đến khi application/account manager thực hiện đổi password hoặc rehash.
+**Do not misunderstand:** `NestedCredentialHandler` validates multiple formats, **it does not automatically upgrade old hashes in the database**. If a user authenticates via the SHA-256 handler, the row stays SHA-256 until an application/account manager performs a password change or rehash.
 
-Quy trình hợp lý:
+Sound workflow:
 
-1. Kiểm kê số lượng tài khoản theo format cũ.
-2. Thiết kế parser/version format rõ ràng và test compatibility.
-3. Triển khai khả năng verify cả cũ và mới tạm thời.
-4. Mọi password mới/đổi password được tạo bằng policy mới.
-5. Với application-managed authentication, rehash khi login thành công rồi cập nhật có kiểm soát.
-6. Với Realm đọc DB không tự ghi password, dùng thành phần quản lý account riêng hoặc buộc reset.
-7. Theo dõi tỷ lệ credential legacy còn lại và quyết định thời điểm ngừng hỗ trợ.
-8. Gỡ handler cũ và kiểm thử rollback/rollout trên nhiều Tomcat instance.
+1. Inventory accounts by legacy format.
+2. Design a clear version/format parser and test compatibility.
+3. Temporarily deploy verification supporting both old and new formats.
+4. Generate all new passwords/changes under the new policy.
+5. For application-managed auth, rehash upon successful login and update in a controlled manner.
+6. For read-only DB Realms, upgrade hashes via the account management service or enforce resets.
+7. Monitor the share of remaining legacy credentials and set a cutoff date.
+8. Remove the legacy handler and test rollout/rollback across multiple Tomcat instances.
 
-Không dùng verifier plaintext/hash quá yếu mãi chỉ để tránh reset mật khẩu. Kế hoạch security cần có thời hạn kết thúc migration.
+Never leave plaintext or severely weak hashes indefinitely just to avoid password resets. Security plans need a migration end date.
 
-## 12. Ví dụ Java: PBKDF2 cho ứng dụng tự quản lý mật khẩu
+## 12. Java example: PBKDF2 for application-managed passwords
 
-Đây là ví dụ về **application-level** hashing, không phải format lưu trực tiếp cho Tomcat `SecretKeyCredentialHandler`. Nếu dùng một framework có password encoder, nên ưu tiên encoder đã được kiểm toán thay vì tự duy trì parser và KDF.
+This illustrates **application-level** hashing, not Tomcat `SecretKeyCredentialHandler`'s storage format. When using a framework with a built-in password encoder, prefer the audited encoder over maintaining custom parsers and KDF wrappers.
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -453,7 +453,7 @@ public final class PasswordHashes {
         try {
             iterations = Integer.parseInt(parts[1]);
 
-            // Ví dụ giới hạn tránh cost tùy ý từ record lỗi.
+            // Example bound preventing arbitrary cost from malformed records.
             if (iterations < 100_000 || iterations > 2_000_000) {
                 return false;
             }
@@ -499,69 +499,69 @@ public final class PasswordHashes {
 }
 ~~~
 
-Giới hạn của ví dụ:
+Limitations of this example:
 
-- Lưu theo format `pbkdf2-sha256$iterations$salt-base64$hash-base64` **khác** format của Tomcat handler dùng hex.
-- Parser giới hạn iterations/kích thước để phòng verify dữ liệu sai hoặc làm KDF tiêu tốn tài nguyên vô hạn.
-- Trong hệ thống có dữ liệu legacy cost thấp hơn, cần có migration policy riêng; không tự loại bỏ mọi user cũ.
-- `char[]` có thể xóa được một số bản sao, nhưng HTTP/framework/JVM có thể đã tạo `String` hoặc bản sao khác.
-- Không tự ghi password/verifier vào log hoặc trả về client.
-- Cần thêm rate limit, MFA, password policy, session management và kiểm thử trong tích hợp thực.
+- Stores `pbkdf2-sha256$iterations$salt-base64$hash-base64`, which **differs** from Tomcat handler's hex format.
+- Parser bounds iterations/sizes to prevent verifying corrupted records or triggering unbounded KDF cost.
+- Systems carrying legacy records with lower costs need an explicit migration policy rather than rejecting older users automatically.
+- Clearing `char[]` wipes one buffer copy, though HTTP/framework/JVM layers may still hold `String` or intermediate copies.
+- Never log passwords/verifiers or return them to clients.
+- Production still requires rate limiting, MFA, password policies, session management, and integration testing.
 
-### 12.1. Xóa input password khi có quyền sở hữu buffer
+### 12.1. Clearing input passwords when owning the buffer
 
 ~~~java
-char[] password = readPasswordFromRequest(); // Hàm minh họa.
+char[] password = readPasswordFromRequest(); // Illustrative helper.
 try {
     boolean valid = PasswordHashes.matches(password, storedVerifier);
-    // Xử lý trạng thái xác thực.
+    // Handle authentication state.
 } finally {
     java.util.Arrays.fill(password, '\0');
 }
 ~~~
 
-`readPasswordFromRequest()` không phải API Servlet có sẵn. Không nên tự viết parser request HTTP chỉ để tránh kiểu `String`; ưu tiên framework được kiểm toán, đồng thời giảm thời gian lưu plaintext trong RAM khi khả thi.
+`readPasswordFromRequest()` is not a built-in Servlet API. Do not write a custom HTTP request parser just to avoid `String`; prefer audited frameworks while minimizing plaintext retention in RAM where practical.
 
-## 13. Rehash-on-login, reset và cập nhật đồng thời
+## 13. Rehash-on-login, resets, and concurrent updates
 
-Khi user đăng nhập bằng password đúng nhưng verifier có cost/algorithm cũ, hệ thống có thể nâng cấp ngay:
+When a user logs in with the right password against a verifier using an older cost/algorithm, the system can upgrade it immediately:
 
 ~~~text
-Đọc credential record và version
-  -> Verify bằng thuật toán của record
-  -> Sai: trả lỗi chung
-  -> Đúng:
-       Nếu verifier đã đạt policy mới: hoàn tất login
-       Nếu verifier quá cũ:
-          Tạo verifier mới từ password vừa nhập
+Read credential record and version
+  -> Verify using the record's algorithm
+  -> Invalid: return generic error
+  -> Valid:
+       If verifier meets current policy: complete login
+       If verifier is outdated:
+          Derive new verifier from entered password
           UPDATE record WHERE id=? AND version/old_hash=?
-          Nếu cập nhật thất bại: đọc lại record và xử lý cạnh tranh
-          Rotate session ID theo security policy
+          If update fails: re-read record and handle concurrency
+          Rotate session ID per security policy
 ~~~
 
-Điều kiện cập nhật theo `version` hoặc `old_hash` tránh ghi đè password vừa được user thay ở request khác. Hãy ưu tiên database transaction/CAS phù hợp với thiết kế lưu trữ.
+Updating conditionally on `version` or `old_hash` prevents overwriting a password changed concurrently by another request. Use database transactions/CAS appropriate to your persistence model.
 
-### 13.1. Không có plaintext thì không tự nâng cấp tương đương được
+### 13.1. Without plaintext, equivalent upgrades are impossible
 
-Không có cách lấy lại password gốc từ hash để chạy một KDF mới đầy đủ. Với tài khoản không đăng nhập lâu ngày, có thể đặt deadline buộc reset hoặc hạn chế truy cập đến khi đổi password.
+You cannot invert an existing hash to re-run a stronger KDF on the original password. For dormant accounts that have not logged in for a long time, set a deadline requiring a password reset or restrict access until changed.
 
-### 13.2. Chu trình reset password
+### 13.2. Password reset lifecycle
 
-- Trả response không tiết lộ account có tồn tại không.
-- Sinh token reset ngẫu nhiên, hạn ngắn, một lần sử dụng.
-- Lưu verifier của token cùng expiry và scope; không ghi token vào log.
-- Xác thực token trước khi nhận password mới.
-- Sinh salt mới, verifier mới theo cost hiện tại.
-- Thu hồi token reset và session/token liên quan theo chính sách.
-- Gửi thông báo hoạt động thay đổi password mà không gửi mật khẩu.
+- Return responses that do not reveal whether an account exists.
+- Generate random, short-lived, single-use reset tokens.
+- Store a verifier of the token with expiry and scope; never log raw tokens.
+- Validate the token before accepting a new password.
+- Generate a fresh salt and verifier under current cost.
+- Revoke the reset token and related sessions/tokens per policy.
+- Send a password-change notification without including the password.
 
-## 14. Bảo vệ secret trong Tomcat configuration và JNDI
+## 14. Protecting secrets in Tomcat configuration and JNDI
 
-Realm có thể dùng database username/password để truy cập credential store. Secret này **khác** password của end user và phải được cung cấp an toàn cho Tomcat ở runtime.
+A Realm may need a database username/password to reach its credential store. This secret **differs** from end-user passwords and must be supplied securely to Tomcat at runtime.
 
-### 14.1. DataSource password
+### 14.1. DataSource passwords
 
-Ví dụ ý tưởng cấu hình:
+Conceptual configuration example:
 
 ~~~xml
 <Resource name="jdbc/AuthDB"
@@ -574,35 +574,35 @@ Ví dụ ý tưởng cấu hình:
           maxTotal="20" />
 ~~~
 
-`VALUE_FROM_MANAGED_SECRET_SOURCE` chỉ là placeholder. **Tomcat không tự thay thế mọi chuỗi placeholder tùy ý**: phải dùng đúng cơ chế property source, JNDI, secret injection hoặc credential provider mà hạ tầng đã triển khai và kiểm thử.
+`VALUE_FROM_MANAGED_SECRET_SOURCE` is only a placeholder. **Tomcat does not automatically substitute arbitrary placeholder strings**: use the exact property source, JNDI, secret injection, or credential provider implemented and tested by your infrastructure.
 
-Không lưu mật khẩu thật trong source, WAR, image, `server.xml` được phân phối rộng, pipeline artifact hoặc ticket.
+Never store real passwords in source repositories, WARs, images, widely distributed `server.xml` files, pipeline artifacts, or tickets.
 
-Các biện pháp:
+Safeguards:
 
-- Tài khoản Realm chỉ cần quyền đọc bảng user/role nếu luồng này không cập nhật DB.
-- Phân tách account phục vụ xác thực và account quản lý/đổi password.
-- Giới hạn quyền đọc file cấu hình và mount secret.
-- Mã hóa backup, giới hạn retention và log audit truy cập.
-- Chuẩn bị rotation không làm connection pool ngừng phục vụ ngoài ý muốn.
+- The Realm's DB account needs only read access to user/role tables if this path never writes.
+- Separate the authentication-reading account from the account-management/password-update account.
+- Restrict read permissions on config files and secret mounts.
+- Encrypt backups, bound retention, and audit access.
+- Plan zero-downtime secret rotation without stalling connection pools unexpectedly.
 
-### 14.2. tomcat-users.xml, Manager và Host Manager
+### 14.2. tomcat-users.xml, Manager, and Host Manager
 
-`$CATALINA_BASE/conf/tomcat-users.xml` có thể là nguồn user của UserDatabaseRealm và giao diện Manager/Host Manager. Cần hạn chế quyền truy cập hệ điều hành và bảo vệ verifier theo CredentialHandler đã chọn.
+`$CATALINA_BASE/conf/tomcat-users.xml` can serve both `UserDatabaseRealm` and Manager/Host Manager UIs. Restrict OS file permissions and protect verifiers with your chosen `CredentialHandler`.
 
-- Không bật các tài khoản mặc định/credential dễ đoán cho production.
-- Chỉ cấp role Manager/Host Manager cho đúng người cần.
-- Giới hạn truy cập Manager bằng firewall/VPN, không mở public nếu không cần.
-- Dùng account riêng biệt, không tái sử dụng mật khẩu của DB hoặc tài khoản ứng dụng.
-- Không ghi mật khẩu quản trị trong command line, CI log, script dễ đọc hoặc hướng dẫn triển khai.
+- Never enable default accounts or guessable credentials in production.
+- Grant Manager/Host Manager roles strictly to those who need them.
+- Restrict Manager access via firewall/VPN; never expose it publicly unnecessarily.
+- Use separate accounts—never reuse DB passwords or application credentials.
+- Never put admin passwords in command lines, CI logs, readable scripts, or deployment guides.
 
-## 15. TLS, form authentication, logging và credential lifetime
+## 15. TLS, form authentication, logging, and credential lifetimes
 
-### 15.1. Hash trong DB không bảo vệ password đang truyền qua HTTP
+### 15.1. Hashing in the DB does not protect passwords sent over HTTP
 
-Password được hash ở server sau khi đã được nhận. Nếu người dùng gửi qua HTTP cleartext, kẻ đứng trên đường truyền vẫn có thể xem password.
+Passwords are hashed on the server after arrival. If a user submits over cleartext HTTP, anyone on the network path can read the password.
 
-Bắt buộc HTTPS cho login và các trang xử lý session. Một `web.xml` fragment:
+Require HTTPS for login and session-handling pages. Example `web.xml` fragment:
 
 ~~~xml
 <security-constraint>
@@ -617,82 +617,82 @@ Bắt buộc HTTPS cho login và các trang xử lý session. Một `web.xml` fr
 </security-constraint>
 ~~~
 
-Cấu hình này hỗ trợ container-managed transport guarantee. Vẫn cần đúng Connector/TLS hoặc reverse proxy, xử lý forwarded metadata an toàn, HSTS và cookie `Secure` phù hợp.
+This supports container-managed transport guarantees. You still need proper Connector/TLS or reverse proxy settings, secure forwarded-header handling, HSTS, and `Secure` cookies.
 
-### 15.2. Log không được chứa credential
+### 15.2. Logs must never contain credentials
 
-Không ghi:
+Never log:
 
-- Request body chứa password.
-- Header `Authorization` hoặc bearer/API token.
-- Cookie `JSESSIONID` và reset link.
-- Password hash/verifier hoặc pepper.
-- JDBC connection string chứa password.
-- Full error stack có lộ secret qua tham số.
+- Request bodies containing passwords.
+- `Authorization` headers or bearer/API tokens.
+- `JSESSIONID` cookies and reset links.
+- Password hashes/verifiers or peppers.
+- JDBC connection strings containing passwords.
+- Full error stack traces leaking secrets through parameters.
 
-Có thể log request correlation ID, thời điểm, loại lỗi xác thực, kết quả, thông tin account đã xử lý theo chính sách và tín hiệu rate limit. Tránh dùng username/email thô làm metric label gây cardinality cao.
+Log request correlation IDs, timestamps, authentication error categories, outcomes, policy-compliant account identifiers, and rate-limit signals. Avoid raw usernames/emails as metric labels due to high cardinality.
 
-### 15.3. Heap dump cũng là dữ liệu nhạy cảm
+### 15.3. Heap dumps are also sensitive data
 
-Heap dump có thể chứa password hiện còn trong RAM, `String`, `char[]`, verifier, token và thông tin cấu hình. Phải giới hạn quyền đọc, mã hóa/lưu trữ phù hợp và xóa theo retention policy. Không tự động upload heap dump vào công cụ công khai.
+Heap dumps can contain live passwords in RAM, `String`s, `char[]` buffers, verifiers, tokens, and configuration strings. Restrict read access, encrypt/store securely, and purge per retention policy. Never upload heap dumps to public tools automatically.
 
-## 16. Online attack: chống brute force, credential stuffing và enumeration
+## 16. Online attacks: brute force, credential stuffing, and enumeration
 
-Password hashing làm chậm tấn công offline; nó **không đủ** để bảo vệ login endpoint khi bị thử mật khẩu trực tiếp.
+Password hashing slows offline cracking; it is **insufficient** to protect live login endpoints from online guessing.
 
-Các lớp bảo vệ cần phối hợp:
+Combine layered defenses:
 
-- Rate limit theo account, IP, dải nguồn, device risk và toàn hệ thống.
-- Concurrency limit cho phép hash password, tránh bão hòa Tomcat worker.
-- MFA, đặc biệt với tài khoản quản trị và thao tác nhạy cảm.
-- Password reset và breach-password checking.
-- Không báo “không tìm thấy username” khác hẳn “password sai”.
-- Hạn chế sự khác biệt thời gian quá lớn giữa account tồn tại và không tồn tại.
-- Kiểm tra input length và encoding trước KDF, nhưng không cắt password âm thầm.
-- Theo dõi login failure, lockout và IP/account bất thường.
+- Rate limits by account, IP, network range, device risk, and global load.
+- Concurrency caps on password hashing to prevent saturating Tomcat worker threads.
+- MFA, especially for admin accounts and sensitive operations.
+- Password reset protections and breached-password checks.
+- Avoid reporting "username not found" differently from "wrong password."
+- Minimize large timing discrepancies between existing and nonexistent accounts.
+- Validate input length and encoding before running KDFs without silently truncating passwords.
+- Monitor login failures, lockouts, and anomalous IPs/accounts.
 
-`LockOutRealm` của Tomcat có thể cung cấp chính sách khóa tạm, nhưng lockout quá chặt có thể bị lợi dụng gây từ chối dịch vụ cho người dùng hợp lệ; nó không thay rate limit, MFA hoặc KDF.
+Tomcat's `LockOutRealm` provides temporary lockouts, yet overly aggressive lockouts can be abused for user denial of service; it does not replace rate limiting, MFA, or KDFs.
 
-### 16.1. Chú ý password Unicode
+### 16.1. Watch out for Unicode passwords
 
-- Cho phép password dài theo chính sách hợp lý; tránh áp đặt các quy tắc composition quá rắc rối.
-- Xác định encoding và chính sách normalization nhất quán giữa register và login.
-- Không bất ngờ thay normalization đối với dữ liệu production khi chưa có migration.
-- Với bcrypt, giới hạn 72 **byte** (trong nhiều implementation) là điểm cần kiểm thử.
-- Không dùng trim/lowercase password một cách vô ý.
+- Allow long passwords per sensible policy; avoid overly rigid composition rules.
+- Enforce consistent encoding and normalization between registration and login.
+- Never abruptly alter normalization on production data without a migration.
+- With bcrypt, test the 72-**byte** limit present in many implementations.
+- Never inadvertently trim or lowercase passwords.
 
-## 17. Triển khai trên nhiều Tomcat node
+## 17. Deploying across multiple Tomcat nodes
 
-Nếu có nhiều instance Tomcat dùng chung database hoặc session store:
+When multiple Tomcat instances share a database or session store:
 
-1. Mọi node phải verify được format hiện có.
-2. KDF provider/JDK và password policy cần tương thích.
-3. Cost tạo verifier mới nên thống nhất trên toàn cụm.
-4. Pepper/secret version phải được phân phối an toàn đến các node liên quan.
-5. Khi rollout format mới, node cũ phải có khả năng đọc hoặc có chiến lược rollout tương thích.
-6. Rollback mã ứng dụng không thể “rollback” verifier vừa được ghi theo thuật toán mới trừ khi ứng dụng cũ đọc được format ấy.
-7. Sau đổi password, kiểm tra session và cached principal/role có được cập nhật theo chính sách hay không.
+1. All nodes must be able to verify existing formats.
+2. KDF providers/JDKs and password policies must be compatible.
+3. Cost parameters for generating new verifiers should be consistent cluster-wide.
+4. Pepper/secret versions must be distributed securely to all participating nodes.
+5. During a format rollout, older nodes must read the format or use a compatible rollout strategy.
+6. Application code rollbacks cannot "roll back" verifiers already written in a new format unless older code understands that format.
+7. After password changes, verify sessions and cached principals/roles update per policy.
 
-Không chỉ xác nhận login trên một node rồi cho rằng toàn bộ cluster hoạt động đúng.
+Never verify login on a single node and assume the entire cluster behaves identically.
 
-## 18. Các lỗi thường gặp và cách điều tra
+## 18. Common errors and how to investigate
 
-| Triệu chứng | Khả năng xảy ra | Kiểm tra |
+| Symptom | Likely cause | What to check |
 |---|---|---|
-| Login lỗi sau bật PBKDF2 | Hash cũ không đúng format handler mới | Kiểm tra format/version bằng dữ liệu test |
-| `NoSuchAlgorithmException` | Provider không hỗ trợ `PBKDF2WithHmacSHA256` | Kiểm tra JDK/JCA provider của instance |
-| Realm khởi động nhưng user không đăng nhập | Sai tên JNDI resource, bảng hoặc cột | Kiểm tra Realm scope, DataSource và schema |
-| Account login được node A nhưng sai node B | Cấu hình/pepper/provider khác nhau | So sánh release và config theo node |
-| UserDatabaseRealm còn plaintext | Chưa có handler hoặc credential chưa được chuyển | Kiểm tra cấu hình, không in password ra log |
-| Verifier bị cắt | Cột database quá ngắn | Đo chiều dài record thật và điều chỉnh schema |
-| Login p99 tăng mạnh | Iterations/cost hoặc đồng thời quá cao | Benchmark và giới hạn concurrency |
-| Bật NestedCredentialHandler nhưng hash không đổi | Handler chỉ verify, không tự rehash | Bổ sung account management flow |
-| Password Unicode lỗi sau deploy | Thay encoding/normalization | Đối chiếu phiên bản code và test |
-| Truy cập DB vẫn lộ secret | Password nằm trong config/log/backup | Secret manager, permission và rotation |
+| Login fails after enabling PBKDF2 | Legacy hashes do not match new handler format | Check format/version with test data |
+| `NoSuchAlgorithmException` | Provider lacks `PBKDF2WithHmacSHA256` | Check instance JDK/JCA providers |
+| Realm starts yet users cannot log in | Wrong JNDI resource name, table, or column | Check Realm scope, DataSource, and schema |
+| Account works on Node A yet fails on Node B | Config/pepper/provider mismatch | Compare releases and configs per node |
+| `UserDatabaseRealm` still has plaintext | Missing handler or unmigrated credentials | Inspect config without logging passwords |
+| Verifier truncated | Database column too short | Measure actual record length and alter schema |
+| Login p99 spikes sharply | Iterations/cost or concurrency too high | Benchmark and cap concurrency |
+| `NestedCredentialHandler` enabled yet hashes stay unchanged | Handler only verifies; does not auto-rehash | Add account management rehash flow |
+| Unicode passwords break after deploy | Encoding/normalization changed | Compare code versions and test cases |
+| DB access still leaks secrets | Password sitting in config/logs/backups | Secret manager, permissions, and rotation |
 
-### 18.1. Chẩn đoán mà không làm lộ dữ liệu
+### 18.1. Diagnosing without leaking data
 
-Trên staging có thể log dưới dạng:
+In staging, log structured non-secret fields like:
 
 ~~~text
 auth.result=FAILED
@@ -702,105 +702,104 @@ auth.error_category=INVALID_CREDENTIAL
 auth.request_id=...
 ~~~
 
-Không thêm password, hash, session ID hoặc Authorization header vào log. Nếu cần điều tra account cụ thể, dùng audit store có giới hạn quyền theo chính sách.
+Never include passwords, hashes, session IDs, or `Authorization` headers in logs. When investigating specific accounts, use access-controlled audit stores per policy.
 
-## 19. Bài lab: triển khai và kiểm thử PBKDF2 trên Tomcat
+## 19. Lab exercise: configuring and testing PBKDF2 on Tomcat
 
-Mục tiêu là cấu hình handler an toàn hơn cho Realm, xác minh format, đo hiệu năng và thử migration trên dữ liệu **giả lập**.
+Goal: configure a stronger Realm handler, validate formats, benchmark performance, and test migration on **synthetic** data.
 
-### Bước 1. Chuẩn bị
+### Step 1. Preparation
 
-- Tomcat 10.1 và JDK hỗ trợ PBKDF2-HMAC-SHA256.
-- Database test chứa bảng `app_users` và `app_user_roles` cùng JDBC DataSource.
-- Web application có resource được bảo vệ bằng container-managed authentication.
-- Account test có role được cấp đúng; không dùng password thật.
-- Môi trường cô lập, không mở Manager ra Internet.
+- Tomcat 10.1 and a JDK supporting `PBKDF2-HMAC-SHA256`.
+- Test database with `app_users` and `app_user_roles` tables plus a JDBC DataSource.
+- Web application with resources protected by container-managed authentication.
+- Test accounts granted appropriate roles; never use real passwords.
+- Isolated environment without exposing Manager to the Internet.
 
-### Bước 2. Cấu hình CredentialHandler
+### Step 2. Configure CredentialHandler
 
-Áp dụng fragment `DataSourceRealm` + `SecretKeyCredentialHandler` ở mục 9, với đúng JNDI name/scope, bảng/cột và cost đã chọn cho lab.
+Apply the `DataSourceRealm` + `SecretKeyCredentialHandler` fragment from section 9 with exact JNDI name/scope, tables/columns, and lab cost parameters.
 
-### Bước 3. Tạo verifier thử nghiệm
+### Step 3. Generate test verifiers
 
-Dùng `digest.sh`/`digest.bat`, chỉ định thuật toán, iterations, salt length, key length và input file được bảo vệ. Kiểm tra format `salt$iterations$hash` và ghi verifier vào cột tương ứng.
+Run `digest.sh`/`digest.bat` specifying algorithm, iterations, salt length, key length, and a protected input file. Verify the `salt$iterations$hash` format and insert the verifier into the column.
 
-Không đưa input password hoặc verifier vào báo cáo công khai.
+Never include input passwords or verifiers in public reports.
 
-### Bước 4. Kiểm thử logic
+### Step 4. Functional logic tests
 
-- Password đúng → đăng nhập thành công, role đúng.
-- Password sai → bị từ chối bằng thông báo chung.
-- Verifier format hỏng → fail an toàn, log không lộ dữ liệu.
-- Tài khoản không tồn tại → không tiết lộ thông tin nhạy cảm.
-- Đổi password/reset → verifier mới có salt mới.
-- Logout → session bị invalidated theo ứng dụng/framework.
+- Valid password → login succeeds with expected roles.
+- Wrong password → rejected with generic message.
+- Malformed verifier format → fails safely with zero secret leakage in logs.
+- Nonexistent account → reveals no sensitive information.
+- Password change/reset → new verifier gets a fresh salt.
+- Logout → session invalidated per application/framework.
 
-### Bước 5. Benchmark và giới hạn concurrency
+### Step 5. Benchmark and cap concurrency
 
-Đo verify p50/p95/p99 khi tăng iterations theo policy. Tạo burst nhỏ có kiểm soát, xem CPU, heap, Tomcat busy threads và error rate; tránh làm ảnh hưởng hệ thống dùng chung.
+Measure p50/p95/p99 verification latency as iterations increase per policy. Generate a small controlled burst while observing CPU, heap, Tomcat busy threads, and error rates; avoid impacting shared systems.
 
-### Bước 6. Thử chuyển đổi legacy
+### Step 6. Test legacy migration
 
-Tạo account test legacy SHA-256 và account PBKDF2. Trên lab, cấu hình `NestedCredentialHandler` để verify hai dạng, rồi xác nhận rằng bản ghi SHA-256 **không tự được thay bằng PBKDF2**. Bổ sung quy trình reset hoặc rehash-on-login ở thành phần quản lý user.
+Create a legacy SHA-256 test account and a PBKDF2 account. In the lab, configure `NestedCredentialHandler` to verify both, then confirm the SHA-256 row **is not automatically replaced with PBKDF2**. Add reset or rehash-on-login logic in the user management component.
 
-### Bước 7. Báo cáo
+### Step 7. Report
 
-| Kiểm tra | Kết quả kỳ vọng | Số đo thực tế |
+| Check | Expected result | Measured result |
 |---|---|---|
-| Realm kết nối credential store | PASS | Ghi kết quả |
-| Password PBKDF2 đúng | Login thành công | Ghi kết quả |
-| Password sai | Từ chối an toàn | Ghi kết quả |
-| Hash sai format | Fail an toàn | Ghi kết quả |
-| Secret không trong log | PASS | Ghi kết quả |
-| Tải login đồng thời | Trong SLO và ngân sách | Ghi kết quả |
-| Legacy migration | Có quy trình update/reset riêng | Ghi kết quả |
-| TLS và session | PASS | Ghi kết quả |
+| Realm connects to credential store | PASS | Record result |
+| Valid PBKDF2 password | Login succeeds | Record result |
+| Wrong password | Safely denied | Record result |
+| Malformed hash format | Fails safely | Record result |
+| Secrets absent from logs | PASS | Record result |
+| Concurrent login load | Within SLO and resource budget | Record result |
+| Legacy migration | Dedicated update/reset flow exists | Record result |
+| TLS and sessions | PASS | Record result |
 
-## 20. Checklist trước production
+## 20. Pre-production checklist
 
-### Lưu trữ và mật mã
+### Storage and cryptography
 
-- [ ] Không lưu mật khẩu dạng rõ, Base64 hoặc MD5/SHA trực tiếp.
-- [ ] Có KDF phù hợp: Argon2id/scrypt hoặc PBKDF2 khi có ràng buộc.
-- [ ] Salt ngẫu nhiên riêng cho mỗi verifier.
-- [ ] Cost được benchmark dưới tải thực tế.
-- [ ] Verifier lưu được thuật toán/version/cost để nâng cấp.
-- [ ] Không cắt password dài ngoài ý muốn, đặc biệt với bcrypt.
-- [ ] Nếu dùng pepper, secret được tách khỏi DB và có kế hoạch rotation.
+- [ ] No passwords stored as plaintext, Base64, or bare MD5/SHA.
+- [ ] Appropriate KDF chosen: Argon2id/scrypt, or PBKDF2 when constrained.
+- [ ] Unique random salt per verifier.
+- [ ] Cost benchmarked under realistic load.
+- [ ] Verifier stores algorithm/version/cost for future upgrades.
+- [ ] No silent truncation of long passwords, especially with bcrypt.
+- [ ] If using a pepper, secret is isolated from DB and has a rotation plan.
 
-### Tomcat và Realm
+### Tomcat and Realm
 
-- [ ] Đã xác định container-managed, framework-managed hay IdP.
-- [ ] Realm đặt đúng `Engine`/`Host`/`Context`.
-- [ ] CredentialHandler có algorithm/cost/salt/key length rõ.
-- [ ] Verifier trong store đúng format handler.
-- [ ] Handler plaintext/legacy có hạn chót chuyển đổi.
-- [ ] User/role store và JNDI resource có quyền tối thiểu.
-- [ ] Manager/Host Manager chỉ cho phép account và mạng quản trị hợp lệ.
+- [ ] Clarified container-managed, framework-managed, or IdP authentication.
+- [ ] Realm placed at the right `Engine`/`Host`/`Context`.
+- [ ] `CredentialHandler` explicitly sets algorithm/cost/salt/key length.
+- [ ] Stored verifiers match handler format.
+- [ ] Legacy/plaintext handlers have a retirement deadline.
+- [ ] User/role store and JNDI resource have least-privilege permissions.
+- [ ] Manager/Host Manager restrict access to authorized accounts and admin networks.
 
-### Ứng dụng và vận hành
+### Application and operations
 
-- [ ] Login bắt buộc HTTPS và session cookie an toàn.
-- [ ] MFA, rate limit và credential stuffing detection phù hợp.
-- [ ] Password reset dùng token một lần và revoke đúng.
-- [ ] Password/verifier/Authorization không trong log, tracing và metric.
-- [ ] Secret quản lý qua nguồn được bảo vệ, không nằm trong WAR.
-- [ ] Có runbook credential leak, database secret rotation và thu hồi session.
-- [ ] Các node trong cluster tương thích verifier và secret version.
-- [ ] Đã thử upgrade/rollback/migration trên staging và kiểm thử Unicode.
+- [ ] Login requires HTTPS and secure session cookies.
+- [ ] MFA, rate limits, and credential-stuffing detection are in place.
+- [ ] Password resets use single-use tokens and revoke properly.
+- [ ] Passwords/verifiers/Authorization absent from logs, traces, and metrics.
+- [ ] Secrets managed via protected stores, never bundled inside WARs.
+- [ ] Runbooks exist for credential leaks, DB secret rotation, and session revocation.
+- [ ] All cluster nodes support active verifier and secret versions.
+- [ ] Upgrade/rollback/migration and Unicode passwords tested in staging.
 
-## 21. Kết quả cần đạt sau bài học
+## 21. Expected learning outcomes
 
-Người học có thể giải thích vì sao password cần KDF thích ứng, chọn thuật toán và tham số dựa trên threat model, phân biệt salt/pepper, cấu hình PBKDF2 trong Tomcat Realm và sinh verifier đúng format. Đồng thời, người học biết giới hạn của `NestedCredentialHandler`, thiết kế chuyển đổi credential legacy, bảo vệ secret trong JNDI/Manager, và chứng minh bằng kiểm thử rằng xác thực, log, TLS và rollout nhiều node hoạt động an toàn.
+Learners can explain why passwords require an adaptive KDF, choose algorithms and parameters based on threat models, distinguish salts from peppers, configure PBKDF2 in Tomcat Realms, and generate correctly formatted verifiers. Additionally, learners understand the limits of `NestedCredentialHandler`, design legacy credential migrations, protect secrets in JNDI/Manager, and verify through testing that authentication, logging, TLS, and multi-node rollouts operate securely.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): thuật toán, salt, pepper, work factor và migration.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): login, chống enumeration và bảo vệ mật khẩu.
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): token reset và quy trình thay mật khẩu.
-- [Apache Tomcat 10.1 — CredentialHandler](https://tomcat.apache.org/tomcat-10.1-doc/config/credentialhandler.html): handler, các thuộc tính và format verifier.
-- [Apache Tomcat 10.1 — Realm](https://tomcat.apache.org/tomcat-10.1-doc/config/realm.html): Realm và DataSourceRealm.
-- [Apache Tomcat 10.1 — Realm Configuration How-To](https://tomcat.apache.org/tomcat-10.1-doc/realm-howto.html): cấu hình xác thực và công cụ digest.
-- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): hardening runtime, Manager và ứng dụng.
-- [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/): tham chiếu chính sách mật khẩu và xác thực; kiểm tra phiên bản áp dụng theo tổ chức.
-
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): algorithms, salts, peppers, work factors, and migration.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): login, anti-enumeration, and password protection.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): reset tokens and password-change workflows.
+- [Apache Tomcat 10.1 — CredentialHandler](https://tomcat.apache.org/tomcat-10.1-doc/config/credentialhandler.html): handlers, attributes, and verifier formats.
+- [Apache Tomcat 10.1 — Realm](https://tomcat.apache.org/tomcat-10.1-doc/config/realm.html): Realms and `DataSourceRealm`.
+- [Apache Tomcat 10.1 — Realm Configuration How-To](https://tomcat.apache.org/tomcat-10.1-doc/realm-howto.html): authentication setup and the digest utility.
+- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): runtime hardening, Manager, and applications.
+- [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/): password and authentication policy reference; check the applicable revision for your organization.

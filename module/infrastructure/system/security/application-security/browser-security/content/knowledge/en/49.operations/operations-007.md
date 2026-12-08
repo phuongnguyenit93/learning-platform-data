@@ -1,44 +1,44 @@
 # Dependency update
 
-Dependency update là quy trình cập nhật thư viện, framework, công cụ build và thành phần bên thứ ba mà ứng dụng web đang sử dụng. Với ứng dụng chạy trong trình duyệt, một dependency có thể được đóng gói trực tiếp vào JavaScript/CSS, tải từ CDN, chạy trong worker hoặc tham gia quá trình build và kiểm thử. Mỗi thay đổi phiên bản đều có thể ảnh hưởng tới bảo mật, khả năng tương thích trình duyệt, hiệu năng và hành vi của ứng dụng.
+Dependency update is the process of updating libraries, frameworks, build tools, and third-party components used by a web application. For applications running in the browser, a dependency may be bundled directly into JavaScript/CSS, loaded from a CDN, run inside a worker, or participate in the build and testing pipeline. Every version change can affect security, browser compatibility, performance, and application behavior.
 
-Trong module bảo mật ứng dụng web, dependency update cần được xem là một hoạt động vận hành có kiểm soát. Thư viện mới có thể sửa lỗ hổng XSS hoặc lỗi phân tích URL, nhưng cũng có thể thay đổi cách xử lý HTML, cookie, request, CSP, Trusted Types hoặc source map. Cập nhật an toàn cần biết thành phần nào đang được dùng, vì sao cần cập nhật, phiên bản nào được chọn, cách kiểm chứng và cách khôi phục khi phát hành gặp sự cố.
+In the web application security module, dependency updates must be treated as a controlled operational activity. A new library version may fix an XSS vulnerability or a URL parsing bug, but it can also change how HTML, cookies, requests, CSP, Trusted Types, or source maps are handled. Updating safely requires knowing which components are in use, why an update is needed, which version is chosen, how to verify it, and how to roll back if a release encounters issues.
 
-Bài học này tập trung vào dependency của ứng dụng web và công cụ phát triển frontend. Các lệnh minh họa dùng npm; nếu dự án dùng pnpm, Yarn hoặc hệ thống quản lý package khác, hãy áp dụng lệnh tương ứng và giữ nguyên nguyên tắc kiểm soát lockfile.
+This lesson focuses on web application dependencies and frontend development tooling. Illustrative commands use npm; if a project uses pnpm, Yarn, or another package manager, apply the corresponding commands and maintain the same lockfile control principles.
 
-## Mục tiêu
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Lập danh mục dependency trực tiếp, gián tiếp và dependency được tải lúc chạy.
-- Đánh giá bản cập nhật theo mức độ rủi ro, khả năng khai thác và tác động tới ứng dụng.
-- Cập nhật package cùng lockfile một cách có thể tái lập và kiểm tra được.
-- Phát hiện rủi ro chuỗi cung ứng như package giả mạo, dependency bị chiếm quyền hoặc install script bất thường.
-- Kiểm tra tương thích với CSP, Trusted Types, service worker và các browser engine.
-- Phát hành theo từng giai đoạn, theo dõi lỗi và khôi phục phiên bản khi cần.
+- Inventory direct, transitive, and runtime-loaded dependencies.
+- Evaluate updates based on risk level, exploitability, and impact on the application.
+- Update packages and lockfiles in a reproducible and auditable manner.
+- Detect supply chain risks such as typosquatted packages, hijacked dependencies, or abnormal install scripts.
+- Verify compatibility with CSP, Trusted Types, service workers, and browser engines.
+- Release in stages, monitor for errors, and roll back versions when needed.
 
-## Dependency trong ứng dụng web
+## Dependencies in a web application
 
-Dependency là thành phần mà mã nguồn hoặc quy trình phát triển dựa vào. Không phải dependency nào cũng được đưa vào trình duyệt, nhưng một package ở giai đoạn build vẫn có thể ảnh hưởng tới mã được phát hành.
+A dependency is any component that source code or the development workflow relies on. Not every dependency is shipped into the browser, yet a build-time package can still affect the released code.
 
-| Nhóm | Ví dụ | Rủi ro cần quan tâm |
+| Category | Examples | Risks to consider |
 |---|---|---|
-| Runtime dependency | Framework giao diện, router, thư viện xử lý ngày giờ | Lỗ hổng trong mã được chạy trên trình duyệt, thay đổi hành vi và API |
-| Transitive dependency | Package mà một package khác phụ thuộc | Lỗ hổng gián tiếp, khó nhận biết từ `package.json` |
-| Development dependency | Bundler, compiler, test runner, lint tool | Mã build bị can thiệp, artifact đầu ra không đáng tin cậy |
-| Build plugin | Plugin minify, CSS processor, loader | Thay đổi bundle, source map, CSS hoặc xử lý asset |
-| Third-party script | Analytics, chat widget, SDK thanh toán tải từ CDN | Mã bên thứ ba chạy trong trang và có thể truy cập quyền của origin |
-| Browser/runtime dependency | API trình duyệt, polyfill, worker script | Khác biệt giữa browser engine, phiên bản và môi trường triển khai |
+| Runtime dependency | UI frameworks, routers, date/time utilities | Vulnerabilities in browser-executed code, behavior and API changes |
+| Transitive dependency | Packages depended on by other packages | Indirect vulnerabilities, harder to notice from `package.json` |
+| Development dependency | Bundlers, compilers, test runners, linters | Tampered build code, untrusted output artifacts |
+| Build plugin | Minifiers, CSS processors, loaders | Alterations to bundles, source maps, CSS, or asset processing |
+| Third-party script | Analytics, chat widgets, payment SDKs loaded from CDNs | Third-party code executing inside the page with access to the origin's privileges |
+| Browser/runtime dependency | Browser APIs, polyfills, worker scripts | Differences across browser engines, versions, and deployment environments |
 
-Dependency trực tiếp thường được khai báo trong manifest như `package.json`. Dependency gián tiếp được giải quyết từ các package khác. Lockfile ghi lại cây phiên bản cụ thể và thông tin integrity để các lần cài đặt có thể tái lập.
+Direct dependencies are typically declared in a manifest such as `package.json`. Transitive dependencies are resolved from other packages. Lockfiles record exact resolved versions and integrity metadata so installations are reproducible.
 
-Một thư viện chỉ dùng trong build vẫn quan trọng. Nếu bundler hoặc plugin bị xâm phạm, nó có thể chèn mã vào bundle cuối cùng dù package đó không xuất hiện trong `dependencies`. Vì vậy, danh mục cần bao gồm cả `dependencies`, `devDependencies`, optional dependencies, package được tải động và script bên ngoài.
+A build-only library still matters. If a bundler or plugin is compromised, it can inject code into the final bundle even if that package never appears under `dependencies`. Therefore, the inventory must include `dependencies`, `devDependencies`, optional dependencies, dynamically loaded packages, and external scripts.
 
-## Lập danh mục và xác định phạm vi ảnh hưởng
+## Inventorying and scoping impact
 
-Trước khi cập nhật, xác định package nào thực sự có mặt trong ứng dụng, package nào chỉ phục vụ phát triển và package nào đến từ bên thứ ba lúc chạy.
+Before updating, determine which packages are actually present in the application, which serve only development, and which arrive from third parties at runtime.
 
-Với npm, có thể bắt đầu bằng các lệnh:
+With npm, you can start with these commands:
 
 ```bash
 npm ls --depth=0
@@ -47,79 +47,79 @@ npm outdated
 npm explain <package-name>
 ```
 
-- `npm ls --depth=0` liệt kê dependency trực tiếp đã cài.
-- `npm ls --all` hiển thị cây dependency sâu hơn.
-- `npm outdated` cho biết package có phiên bản mới hơn trong phạm vi registry và cấu hình hiện tại.
-- `npm explain` giúp tìm lý do một package xuất hiện trong cây dependency.
+- `npm ls --depth=0` lists installed direct dependencies.
+- `npm ls --all` displays the deeper dependency tree.
+- `npm outdated` shows packages with newer versions available within current registry and configuration ranges.
+- `npm explain` helps trace why a package appears in the dependency tree.
 
-Lệnh có thể trả trạng thái khác 0 khi cây dependency có vấn đề hoặc package thiếu; đọc phần output để phân biệt cảnh báo với lỗi cài đặt. Không coi danh sách package trực tiếp là toàn bộ bề mặt phụ thuộc.
+Commands may return a non-zero status when the dependency tree has issues or packages are missing; read the output to distinguish warnings from installation failures. Do not treat the direct package list as the entire dependency surface.
 
-Với ứng dụng lớn, tạo Software Bill of Materials (SBOM) bằng định dạng được tổ chức hỗ trợ, chẳng hạn CycloneDX hoặc SPDX. SBOM cần được tạo từ artifact hoặc lockfile của đúng bản build đang phát hành. Lưu lại phiên bản công cụ và thời điểm tạo để có thể đối chiếu khi có advisory mới.
+For large applications, generate a Software Bill of Materials (SBOM) in an organization-supported format such as CycloneDX or SPDX. The SBOM should be generated from the artifact or lockfile of the exact released build. Record the tool version and generation timestamp so it can be cross-referenced when new advisories appear.
 
-Danh mục nên ghi nhận tối thiểu:
+An inventory should record at minimum:
 
-- Tên package, phiên bản đang dùng và nguồn registry/CDN.
-- Dependency trực tiếp hay gián tiếp; package cha nào kéo nó vào.
-- Mục đích sử dụng và thành phần sản phẩm bị ảnh hưởng.
-- Có chạy trong trình duyệt, server, build, test hay CI hay không.
-- Người hoặc nhóm chịu trách nhiệm cập nhật.
-- License, trạng thái bảo trì và nguồn thông báo bảo mật nếu có.
+- Package name, current version, and registry/CDN source.
+- Direct or transitive dependency; which parent package pulls it in.
+- Intended purpose and affected product components.
+- Whether it runs in the browser, server, build, test, or CI.
+- Person or team accountable for updates.
+- License, maintenance status, and security advisory source if available.
 
-Với script tải trực tiếp từ CDN, ghi cả URL đầy đủ, phiên bản, nhà cung cấp, cách xác minh integrity, CSP allowlist và chức năng mà script được cấp quyền thực hiện. Một URL dạng `latest` hoặc không ghim phiên bản khiến nội dung có thể thay đổi mà không có thay đổi trong repository.
+For scripts loaded directly from a CDN, record the full URL, pinned version, provider, integrity verification method, CSP allowlist entry, and the functions the script is authorized to perform. A `latest` or unpinned URL allows contents to change without any change in the repository.
 
-## Theo dõi bản cập nhật và advisory bảo mật
+## Tracking updates and security advisories
 
-Nguồn thông tin cập nhật thường gồm:
+Update information sources typically include:
 
-- Security advisory của nhà phát hành package và registry.
-- Cơ sở dữ liệu lỗ hổng như GitHub Advisory Database hoặc OSV.
-- Release notes, changelog và hướng dẫn migration chính thức.
-- Cảnh báo từ công cụ quét dependency trong CI hoặc nền tảng quản lý mã nguồn.
-- Thông báo từ nhà cung cấp CDN, SDK và dịch vụ bên thứ ba.
+- Security advisories from package publishers and registries.
+- Vulnerability databases such as the GitHub Advisory Database or OSV.
+- Official release notes, changelogs, and migration guides.
+- Alerts from dependency scanning tools in CI or source control platforms.
+- Notices from CDN, SDK, and third-party service providers.
 
-Không đánh giá chỉ bằng số phiên bản hoặc một điểm CVSS. Cần xác định phiên bản bị ảnh hưởng, điều kiện khai thác, package có thực sự được sử dụng ở đường chạy liên quan hay không, có cấu hình làm lộ bề mặt tấn công không và có bản vá hoặc biện pháp giảm thiểu nào.
+Do not evaluate solely by version number or a CVSS score. Determine affected versions, exploitation prerequisites, whether the package is actually used on the relevant execution path, whether configuration exposes the attack surface, and what patches or mitigations exist.
 
-### Phân loại mức độ ưu tiên
+### Prioritization levels
 
-| Mức ưu tiên | Dấu hiệu | Hành động vận hành |
+| Priority level | Indicators | Operational action |
 |---|---|---|
-| Khẩn cấp | Lỗ hổng đang bị khai thác, ảnh hưởng trực tiếp tới mã production hoặc dữ liệu nhạy cảm | Đánh giá ngay, cô lập nếu cần và triển khai bản vá theo quy trình ứng phó sự cố |
-| Cao | Lỗ hổng nghiêm trọng, package nằm trên đường xử lý dữ liệu không tin cậy hoặc quyền nhạy cảm | Lập bản cập nhật ưu tiên, kiểm thử tập trung và phát hành sớm |
-| Trung bình | Có điều kiện khai thác hạn chế hoặc ảnh hưởng tới môi trường ít nhạy cảm | Đưa vào chu kỳ cập nhật gần nhất, ghi nhận lý do và biện pháp giảm thiểu |
-| Thấp | Cập nhật bảo trì, sửa lỗi nhỏ hoặc cải thiện tương thích | Gom theo đợt cập nhật định kỳ và kiểm tra hồi quy phù hợp |
+| Critical | Actively exploited vulnerability, directly affects production code or sensitive data | Assess immediately, isolate if necessary, and deploy patch per incident response process |
+| High | Severe vulnerability, package lies on untrusted data processing or sensitive privilege paths | Schedule priority update, run focused testing, and release promptly |
+| Medium | Limited exploitation prerequisites or impact on less sensitive environments | Include in nearest update cycle, document rationale and mitigations |
+| Low | Maintenance updates, minor bug fixes, or compatibility improvements | Batch into periodic update cycles with appropriate regression testing |
 
-Đây là cách phân loại vận hành; tổ chức cần áp dụng chính sách SLA và tiêu chí rủi ro của mình. Một lỗ hổng trong thư viện parse HTML, URL hoặc xử lý Markdown có thể có mức ưu tiên cao nếu dữ liệu đầu vào đến từ người dùng. Một package chỉ dùng trong test có thể có mức ảnh hưởng production khác, nhưng vẫn cần xem xét nguy cơ xâm phạm pipeline build.
+This is an operational classification; organizations must apply their own SLA policies and risk criteria. A vulnerability in an HTML parser, URL parser, or Markdown processor can warrant high priority if inputs come from users. A test-only package may have different production impact, yet build pipeline compromise risks still need evaluation.
 
-### Xác định dependency có thực sự bị ảnh hưởng
+### Determining whether a dependency is truly affected
 
-Khi nhận advisory, kiểm tra:
+When receiving an advisory, check:
 
-1. Dải phiên bản bị ảnh hưởng và phiên bản đã được sửa.
-2. Package xuất hiện trực tiếp hay qua dependency nào.
-3. Mã dễ bị ảnh hưởng có nằm trong bundle hoặc đường chạy đang dùng không.
-4. Cấu hình, API hoặc input nào kích hoạt lỗi.
-5. Có bản vá tương thích hay cần nâng cấp major.
-6. Có biện pháp giảm thiểu tạm thời được nhà phát hành khuyến nghị không.
+1. Affected version range and fixed version.
+2. Whether the package appears directly or via which dependency.
+3. Whether the vulnerable code ends up in the bundle or active execution path.
+4. Which configuration, API, or input triggers the bug.
+5. Whether a compatible patch exists or a major upgrade is required.
+6. Whether temporary mitigations are recommended by the publisher.
 
-Không tự kết luận “không bị ảnh hưởng” chỉ vì package nằm trong `devDependencies`. Package build có thể thực thi trong CI với quyền truy cập repository, registry hoặc artifact. Cũng không bỏ qua package gián tiếp: một dependency lồng sâu vẫn có thể được bundle vào JavaScript production.
+Do not automatically conclude "not affected" just because a package is in `devDependencies`. Build packages execute in CI with access to repositories, registries, or artifacts. Nor should transitive packages be ignored: a deeply nested dependency can still be bundled into production JavaScript.
 
-## Chọn chiến lược cập nhật
+## Choosing an update strategy
 
-### Patch, minor và major
+### Patch, minor, and major
 
-Theo Semantic Versioning, phiên bản thường có dạng `MAJOR.MINOR.PATCH`:
+Under Semantic Versioning, versions typically follow `MAJOR.MINOR.PATCH`:
 
-- Patch thường sửa lỗi tương thích trong cùng minor line.
-- Minor thường bổ sung tính năng tương thích ngược theo cam kết của package.
-- Major có thể chứa breaking changes và yêu cầu migration.
+- Patch usually fixes compatible bugs within the same minor line.
+- Minor usually adds backward-compatible features per the package's commitment.
+- Major may contain breaking changes and require migration.
 
-SemVer là cam kết của nhà phát hành, không phải bằng chứng rằng thay đổi không gây rủi ro. Một patch có thể thay đổi hành vi bảo mật, một minor có thể thay đổi bundle hoặc API trình duyệt, và một major có thể loại bỏ cơ chế cũ vốn không an toàn.
+SemVer is a publisher's promise, not proof that a change carries zero risk. A patch can alter security behavior, a minor can change bundles or browser APIs, and a major can remove older insecure mechanisms.
 
-Ưu tiên bản vá bảo mật được nhà phát hành hỗ trợ. Nếu phải nâng major, đọc migration guide, xác định API đã bị loại bỏ, kiểm tra cấu hình mới và chia thay đổi thành các bước có thể review. Tránh nâng đồng loạt nhiều framework lớn trong một lần nếu không thể xác định nguyên nhân khi hồi quy.
+Prioritize vendor-supported security patches. If a major upgrade is necessary, read the migration guide, identify removed APIs, check new configuration options, and split changes into reviewable steps. Avoid upgrading multiple major frameworks simultaneously in one batch if regressions would become impossible to isolate.
 
-### Cập nhật một package có chủ đích
+### Updating a package intentionally
 
-Ví dụ với npm:
+Example with npm:
 
 ```bash
 npm outdated
@@ -128,61 +128,61 @@ npm ls <package-name>
 npm audit
 ```
 
-Lệnh `npm install` cập nhật manifest và lockfile theo cách npm giải quyết dependency. Nếu dự án yêu cầu phiên bản chính xác, dùng quy ước pin phiên bản của dự án, chẳng hạn `--save-exact`. Không tự thay đổi chính sách version range trong một PR nếu không có lý do rõ ràng.
+`npm install` updates both the manifest and lockfile according to how npm resolves dependencies. If the project requires exact versions, follow the project's pinning convention, such as `--save-exact`. Do not change version range policies unilaterally inside a PR without a clear reason.
 
-`npm update` thường cập nhật trong phạm vi version range hiện có. Tùy chọn `--latest` hoặc thay đổi version range có thể đưa package sang phiên bản major mới; cần kiểm tra tài liệu của package manager và diff trước khi chấp nhận.
+`npm update` generally updates within existing version ranges. Options like `--latest` or changing version ranges can move a package onto a new major version; check the package manager's documentation and diffs before accepting.
 
-### Không dùng cập nhật tự động như quyết định cuối cùng
+### Do not rely on automated fixes as the final decision
 
-`npm audit fix` có thể sửa một số advisory bằng cách thay đổi cây dependency và lockfile; nó không thay thế việc đọc advisory hoặc review diff. Với thay đổi có breaking change, công cụ có thể không tự giải quyết hoặc có thể yêu cầu nâng cấp ngoài phạm vi hiện tại. Không chạy lệnh nâng cấp cưỡng bức trên toàn bộ cây dependency trong production branch mà không kiểm tra kết quả.
+`npm audit fix` can resolve some advisories by modifying the dependency tree and lockfile; it does not replace reading advisories or reviewing diffs. For breaking changes, tooling may fail to resolve automatically or require upgrades outside current constraints. Never run forced tree-wide upgrades on a production branch without inspecting the results.
 
-Một PR cập nhật nên giới hạn phạm vi, nêu package bị thay đổi, lý do, advisory liên quan, phiên bản đích và kết quả kiểm thử. Nếu một bản cập nhật kéo theo nhiều dependency khác, xem xét từng thay đổi trong lockfile để xác định có hợp lý không.
+An update PR should have a bounded scope, stating the modified package, rationale, related advisory, target version, and test results. If an update pulls in many other dependency changes, inspect each change in the lockfile to verify whether it is reasonable.
 
-## Lockfile và cài đặt có thể tái lập
+## Lockfiles and reproducible installs
 
-Lockfile là một phần của nguồn kiểm soát phiên bản. Với npm, file thường là `package-lock.json`; pnpm dùng `pnpm-lock.yaml`; Yarn dùng `yarn.lock`. Lockfile ghi phiên bản đã giải quyết và metadata cần để tái tạo cây dependency.
+Lockfiles are part of version-controlled source. For npm, the file is typically `package-lock.json`; pnpm uses `pnpm-lock.yaml`; Yarn uses `yarn.lock`. The lockfile records resolved versions and metadata needed to recreate the dependency tree.
 
-Quy trình an toàn cần:
+A safe workflow requires:
 
-- Commit manifest và lockfile cùng nhau khi dependency thay đổi.
-- Không xóa lockfile chỉ để “sửa” lỗi cài đặt hoặc làm diff biến mất.
-- Không chỉnh tay hàng loạt phiên bản trong lockfile nếu package manager có thể tạo lại đúng cách.
-- Cài đặt từ lockfile trong CI, ví dụ `npm ci` với npm.
-- Review các thay đổi về phiên bản, URL registry, integrity hash và dependency mới.
-- Dùng phiên bản Node.js và package manager được dự án hỗ trợ, có thể ghim qua công cụ quản lý runtime hoặc cấu hình CI.
+- Committing the manifest and lockfile together whenever dependencies change.
+- Never deleting the lockfile just to "fix" install errors or make diffs disappear.
+- Never manually bulk-editing versions in a lockfile when the package manager can regenerate it properly.
+- Installing from the lockfile in CI, e.g. `npm ci` for npm.
+- Reviewing changes to versions, registry URLs, integrity hashes, and new dependencies.
+- Using project-supported Node.js and package manager versions, pinned via runtime managers or CI configuration.
 
-`npm ci` yêu cầu lockfile đồng bộ với manifest và cài cây dependency theo lockfile; nó xóa thư mục `node_modules` hiện có trước khi cài. Nếu lệnh thất bại vì manifest và lockfile không đồng bộ, hãy cập nhật lockfile bằng package manager trong nhánh làm việc rồi review diff.
+`npm ci` requires the lockfile to be in sync with the manifest and installs the tree strictly from the lockfile; it deletes the existing `node_modules` directory before installing. If it fails because the manifest and lockfile are out of sync, update the lockfile via the package manager on a working branch and review the diff.
 
-Không chấp nhận thay đổi integrity hash hoặc registry URL bất thường mà không xác minh nguồn package. Hash integrity giúp phát hiện nội dung tarball không khớp metadata đã khóa, nhưng không chứng minh package ban đầu là lành tính. Nếu package độc hại được phát hành hợp lệ, hash của nó vẫn có thể đúng.
+Never accept unexpected integrity hash or registry URL changes without verifying the package source. Integrity hashes detect tarball contents that do not match locked metadata, but they do not prove the original package was benign. If a malicious package was legitimately published, its hash can still be valid.
 
-## Bảo vệ chuỗi cung ứng phần mềm
+## Protecting the software supply chain
 
-Dependency update cũng là cơ hội rà soát nguy cơ chuỗi cung ứng. Package có thể bị chiếm tài khoản maintainer, bị publish nhầm, bị thay thế bằng package tên gần giống hoặc chứa install script thực thi lệnh trong lúc cài.
+Dependency updates are also an opportunity to review supply chain risks. Packages can suffer maintainer account compromise, accidental publishing, typosquatting, or install scripts that execute commands during installation.
 
-### Xác minh danh tính và nguồn package
+### Verifying package identity and origin
 
-Trước khi thêm package mới:
+Before adding a new package:
 
-- Xác minh tên package chính xác từ tài liệu chính thức của dự án.
-- Kiểm tra publisher, repository, lịch sử phát hành, maintainer và kênh thông báo bảo mật.
-- Cẩn trọng với package có tên gần giống thư viện phổ biến hoặc package mới tạo nhưng được kéo vào bởi một hướng dẫn không đáng tin.
-- Dùng registry được tổ chức phê duyệt và cấu hình scope rõ ràng.
-- Kiểm tra package có script `preinstall`, `install`, `postinstall` hoặc script lifecycle khác không.
-- Xác minh provenance/attestation hoặc chữ ký nếu registry và nhà phát hành hỗ trợ.
+- Verify the exact package name from the project's official documentation.
+- Check the publisher, repository, release history, maintainers, and security reporting channels.
+- Be cautious of packages with names closely resembling popular libraries or newly created packages pulled in from untrusted guides.
+- Use organization-approved registries and configure scopes clearly.
+- Check whether the package contains `preinstall`, `install`, `postinstall`, or other lifecycle scripts.
+- Verify provenance/attestations or signatures if supported by the registry and publisher.
 
-Không coi số lượt tải, nhãn verified hoặc một repository công khai là bằng chứng độc lập về an toàn. Cần xem nguồn phát hành, quyền mà package cần và khả năng tái tạo build.
+Do not treat download counts, verified badges, or a public repository as standalone proof of safety. Inspect the release origin, permissions the package requires, and build reproducibility.
 
-### Kiểm tra install scripts
+### Inspecting install scripts
 
-Install script có thể chạy mã trong môi trường cài đặt, thường với quyền của tiến trình CI hoặc máy phát triển. Khi dependency mới có lifecycle script, xác định script làm gì, tải thêm binary hay kết nối ra ngoài không và có thực sự cần thiết không.
+Install scripts can run code inside the installation environment, typically with the privileges of the CI process or developer machine. When a new dependency includes lifecycle scripts, determine what the script does, whether it downloads binaries or makes external connections, and whether it is truly necessary.
 
-Không vô hiệu hóa tất cả install scripts một cách mù quáng vì một số package cần biên dịch native module hoặc chuẩn bị binary. Thay vào đó, giới hạn quyền của CI, dùng secret tối thiểu, tách job build không cần quyền phát hành và review các script mới hoặc thay đổi bất thường.
+Do not blindly disable all install scripts because some packages require compiling native modules or fetching binaries. Instead, restrict CI privileges, use minimal secrets, isolate build jobs that do not need publishing permissions, and review new or unexpectedly modified scripts.
 
-### Kiểm soát registry và cấu hình
+### Controlling registries and configuration
 
-File cấu hình như `.npmrc` có thể chỉ định registry, proxy, scope và hành vi cài đặt. Không commit token registry hoặc credential vào repository. Dùng secret manager của CI và token có quyền đọc tối thiểu. Kiểm tra cấu hình registry để tránh package nội bộ bị resolve từ registry công khai ngoài ý muốn.
+Configuration files like `.npmrc` can specify registries, proxies, scopes, and install behavior. Never commit registry tokens or credentials to the repository. Use CI secret managers and read-only tokens with minimal scope. Audit registry configuration to prevent internal packages from unintentionally resolving from public registries.
 
-Đối với package CDN, ghim phiên bản cụ thể và dùng Subresource Integrity (SRI) khi tài nguyên phù hợp với cơ chế này:
+For CDN packages, pin specific versions and use Subresource Integrity (SRI) when the resource fits this mechanism:
 
 ```html
 <script
@@ -191,126 +191,126 @@ File cấu hình như `.npmrc` có thể chỉ định registry, proxy, scope v�
   crossorigin="anonymous"></script>
 ```
 
-Giá trị integrity trong ví dụ là placeholder, không thể dùng trực tiếp. Lấy hash từ quy trình phát hành đáng tin cậy hoặc tự tính từ đúng artifact đã xác minh. Khi nội dung thay đổi, hash phải được cập nhật tương ứng. SRI kiểm tra nội dung tải về có khớp hash đã khai báo; nó không xác minh logic của thư viện hoặc độ an toàn của nhà cung cấp.
+The integrity value in the example is a placeholder and cannot be used directly. Obtain the hash from a trusted release pipeline or compute it from the exact verified artifact. Whenever content changes, the hash must be updated accordingly. SRI checks that downloaded bytes match the declared hash; it does not verify library logic or provider trustworthiness.
 
-Không tải script từ URL `latest`, branch mutable hoặc endpoint không ghim phiên bản nếu cần kiểm soát chính xác nội dung production. Giữ CSP allowlist đủ hẹp và review mọi host mới được thêm vào `script-src`, `connect-src`, `worker-src` hoặc directive liên quan.
+Do not load scripts from `latest` URLs, mutable branches, or unpinned endpoints when exact production content control is needed. Keep CSP allowlists narrow and review every new host added to `script-src`, `connect-src`, `worker-src`, or related directives.
 
-## Kiểm tra tác động tới bảo mật trình duyệt
+## Testing impact on browser security
 
-Một dependency frontend có thể thay đổi cách ứng dụng tương tác với DOM, URL, cookie, storage và chính sách trình duyệt. Sau khi cập nhật, chạy các kiểm thử tập trung theo chức năng package.
+A frontend dependency can change how the application interacts with the DOM, URLs, cookies, storage, and browser policies. After updating, run tests focused on the package's functionality.
 
-### XSS, DOM sink và Trusted Types
+### XSS, DOM sinks, and Trusted Types
 
-Nếu cập nhật framework, template engine, Markdown renderer hoặc thư viện sanitize HTML, kiểm tra lại:
+If updating a framework, template engine, Markdown renderer, or HTML sanitizer, re-check:
 
-- Mọi dữ liệu không tin cậy vẫn được escape theo đúng ngữ cảnh.
-- Các API chèn HTML thô không được thêm mới ngoài thiết kế.
-- Sanitizer vẫn dùng allowlist phù hợp và không làm mất bảo vệ với URL scheme nguy hiểm.
-- Trusted Types policy vẫn hoạt động và không xuất hiện policy mặc định quá rộng.
-- CSP không phải nới lỏng bằng `unsafe-inline` hoặc `unsafe-eval` chỉ để tương thích với package mới mà chưa đánh giá.
-- Bundle không đưa thêm script từ host bên ngoài ngoài dự kiến.
+- All untrusted data remains contextually escaped.
+- Raw HTML insertion APIs were not newly introduced outside design intent.
+- Sanitizers still enforce an appropriate allowlist and do not lose protection against dangerous URL schemes.
+- Trusted Types policies remain functional and no overly broad default policy was introduced.
+- CSP did not have to be loosened with `unsafe-inline` or `unsafe-eval` merely for compatibility with the new package without assessment.
+- The bundle does not introduce unexpected external host scripts.
 
-Đối với thay đổi ở sanitizer, kiểm thử payload đại diện cho HTML, SVG, URL và thuộc tính sự kiện trong môi trường an toàn. Xác nhận output được render theo mong đợi và không thực thi script. Một bộ test unit của package không thay thế kiểm thử tích hợp trên DOM thật.
+For sanitizer changes, test representative HTML, SVG, URL, and event-attribute payloads in a safe environment. Confirm output renders as expected and executes no scripts. A package's unit test suite does not substitute for integration testing against a real DOM.
 
-### Cookie, request và CORS
+### Cookies, requests, and CORS
 
-Nếu package thay đổi HTTP client, router, authentication SDK hoặc thư viện form, kiểm tra:
+If a package modifies the HTTP client, router, authentication SDK, or form library, verify:
 
-- `credentials`/cookie có được gửi đúng origin và endpoint không.
-- Redirect không chuyển token hoặc header nhạy cảm sang host khác.
-- CORS preflight và custom header vẫn theo allowlist.
-- CSRF token vẫn được gửi và xác minh trên các thao tác thay đổi trạng thái.
-- Retry không lặp thao tác có tác dụng phụ ngoài dự kiến.
-- URL được parse và chuẩn hóa an toàn; không phát sinh open redirect hoặc lỗi kiểm tra origin.
+- `credentials`/cookies are sent only to the intended origins and endpoints.
+- Redirects do not forward tokens or sensitive headers to other hosts.
+- CORS preflights and custom headers still conform to the allowlist.
+- CSRF tokens are still sent and verified on state-changing operations.
+- Retries do not replay operations with unintended side effects.
+- URLs are parsed and normalized safely; no open redirects or origin check bugs are introduced.
 
-Không giả định nâng cấp HTTP client chỉ ảnh hưởng cú pháp API. Thay đổi mặc định về redirect, cookie, timeout hoặc retry có thể làm thay đổi ranh giới bảo mật.
+Do not assume an HTTP client upgrade only affects API syntax. Changes to defaults around redirects, cookies, timeouts, or retries can shift security boundaries.
 
-### CSP và security headers
+### CSP and security headers
 
-Thay đổi bundler hoặc framework có thể đổi tên file, cách tạo inline script/style, dynamic import, worker hoặc preload. Kiểm tra CSP report và response header trên các route quan trọng. Nếu build mới tạo inline script, hãy đánh giá nonce/hash theo kiến trúc hiện tại; không tự động thêm `'unsafe-inline'` để làm hết lỗi Console.
+Bundler or framework changes can alter filenames, inline script/style generation, dynamic imports, workers, or preloads. Check CSP reports and response headers across critical routes. If a new build generates inline scripts, evaluate nonces/hashes under the current architecture; never automatically add `'unsafe-inline'` just to clear Console errors.
 
-Kiểm tra các header liên quan như `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy` và `Cross-Origin-Resource-Policy` khi chúng thuộc cấu hình ứng dụng. Đảm bảo pipeline deploy không vô tình bỏ header hoặc chỉ áp dụng header cho một số route.
+Verify related headers such as `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy`, and `Cross-Origin-Resource-Policy` when part of the application configuration. Ensure the deployment pipeline does not accidentally drop headers or apply them to only a subset of routes.
 
-### Service worker và cache
+### Service workers and caches
 
-Dependency update có thể thay đổi tên bundle, manifest hoặc chiến lược cache. Service worker cũ có thể tiếp tục phục vụ HTML/JavaScript cũ trong khi server đã triển khai asset mới, dẫn tới lỗi phiên bản hoặc chạy mã không còn phù hợp.
+Dependency updates can change bundle filenames, manifests, or caching strategies. Older service workers may continue serving stale HTML/JavaScript while the server has deployed new assets, causing version mismatches or executing outdated code.
 
-Kiểm tra:
+Check:
 
-- Cache key và version của precache manifest được cập nhật đúng.
-- Service worker mới được cài và kích hoạt theo vòng đời mong muốn.
-- Asset cũ không bị xóa trước khi client đang mở còn cần chúng.
-- Luồng update/reload không làm mất dữ liệu biểu mẫu hoặc trạng thái nghiệp vụ.
-- Rollback có thể phục hồi cả bundle và asset tương ứng, không chỉ manifest.
+- Cache keys and precache manifest versions are updated properly.
+- New service workers install and activate according to the intended lifecycle.
+- Old assets are not deleted while open clients still need them.
+- Update/reload flows do not lose form data or business state.
+- Rollbacks can restore both bundles and matching assets, not just the manifest.
 
-Không xóa cache người dùng hàng loạt như một cách khắc phục mặc định. Nếu cần buộc cập nhật service worker, thiết kế thông báo và thời điểm reload phù hợp để tránh gián đoạn thao tác đang diễn ra.
+Do not wipe user caches indiscriminately as a default fix. If forcing a service worker update is needed, design appropriate notifications and reload timing to avoid disrupting ongoing actions.
 
-### Tương thích browser và accessibility
+### Browser compatibility and accessibility
 
-Kiểm tra các browser engine mà sản phẩm hỗ trợ, không chỉ một phiên bản Chrome trên máy phát triển. Cập nhật có thể thay đổi polyfill, event handling, focus behavior, clipboard, file upload, Web Worker hoặc API mới.
+Test across the browser engines the product supports, not only one Chrome version on a developer machine. Updates can change polyfills, event handling, focus behavior, clipboard, file uploads, Web Workers, or newer APIs.
 
-Chạy smoke test trên các trình duyệt mục tiêu, kích thước màn hình cần hỗ trợ và chế độ hỗ trợ tiếp cận phù hợp. Kiểm tra keyboard navigation, focus sau khi đóng dialog, thông báo lỗi cho screen reader và trạng thái loading. Một dependency cập nhật có thể không gây lỗi JavaScript nhưng vẫn làm trải nghiệm hoặc khả năng truy cập suy giảm.
+Run smoke tests across target browsers, required viewport sizes, and appropriate accessibility modes. Check keyboard navigation, focus after closing dialogs, screen reader error announcements, and loading states. A dependency update might produce no JavaScript errors while still degrading usability or accessibility.
 
-## Quy trình cập nhật trong repository
+## Update workflow in the repository
 
-Một quy trình thực tế có thể chia thành các bước sau:
+A practical workflow can be divided into the following steps:
 
-1. **Tạo nhánh cập nhật:** ghi rõ package, phiên bản hiện tại, phiên bản đích và lý do.
-2. **Đọc advisory/changelog:** xác định lỗ hổng được sửa, breaking change và migration cần thiết.
-3. **Cập nhật có phạm vi:** thay đổi package cần thiết và lockfile bằng package manager của dự án.
-4. **Review diff:** kiểm tra manifest, lockfile, registry, integrity, package mới và install script.
-5. **Cài đặt sạch:** chạy lệnh cài đặt từ lockfile trong môi trường được kiểm soát.
-6. **Kiểm thử:** lint, type check, unit, integration, browser security test và build production.
-7. **Tạo artifact:** lưu SBOM hoặc metadata build nếu quy trình yêu cầu.
-8. **Review và phát hành:** mô tả rủi ro còn lại, phê duyệt theo chính sách và triển khai theo giai đoạn.
-9. **Theo dõi:** quan sát lỗi runtime, CSP report, crash, hiệu năng và cảnh báo bảo mật.
-10. **Đóng cập nhật:** ghi phiên bản đã phát hành, bằng chứng kiểm thử và kế hoạch xử lý nếu có phát hiện mới.
+1. **Create an update branch:** state the package, current version, target version, and rationale.
+2. **Read advisories/changelogs:** identify fixed vulnerabilities, breaking changes, and required migrations.
+3. **Update within scope:** update the required package and lockfile using the project's package manager.
+4. **Review the diff:** inspect manifest, lockfile, registry, integrity, new packages, and install scripts.
+5. **Clean install:** run a lockfile install in a controlled environment.
+6. **Test:** run lint, type check, unit, integration, browser security tests, and production build.
+7. **Generate artifacts:** store SBOM or build metadata if required by policy.
+8. **Review and release:** document residual risks, obtain policy approvals, and deploy in stages.
+9. **Monitor:** observe runtime errors, CSP reports, crashes, performance, and security alerts.
+10. **Close the update:** record the released version, test evidence, and action plan if new findings emerge.
 
-Ví dụ chuỗi lệnh kiểm tra trong dự án npm:
+Example verification command sequence in an npm project:
 
 ```bash
-# Xác nhận phiên bản runtime và package manager
+# Confirm runtime and package manager versions
 node --version
 npm --version
 
-# Xem trạng thái dependency trước khi cập nhật
+# Inspect dependency state before updating
 npm ls --depth=0
 npm outdated
 npm audit
 
-# Cập nhật package đã chọn; thay placeholder bằng package và phiên bản đã review
+# Update the selected package; replace placeholders with the reviewed package and version
 npm install <package-name>@<target-version>
 
-# Cài sạch theo lockfile và chạy kiểm tra của dự án
+# Clean install from lockfile and run project checks
 npm ci
 npm run lint
 npm test
 npm run build
 
-# Kiểm tra lại cây dependency sau cập nhật
+# Re-check the dependency tree after updating
 npm ls --all
 npm audit
 ```
 
-Các script `lint`, `test` và `build` là ví dụ; dùng tên script thật của repository. Chạy `npm ci` sau khi đã tạo lockfile mới để kiểm tra khả năng cài đặt tái lập. Không chạy lệnh cập nhật trực tiếp trên môi trường production.
+The `lint`, `test`, and `build` scripts are examples; use your repository's actual script names. Run `npm ci` after generating the new lockfile to verify reproducible installation. Never run update commands directly in a production environment.
 
-## Tích hợp kiểm tra dependency vào CI/CD
+## Integrating dependency checks into CI/CD
 
-CI nên kiểm tra dependency trên mỗi pull request và theo lịch định kỳ. Một pipeline tối thiểu có thể gồm:
+CI should check dependencies on every pull request and on a periodic schedule. A minimal pipeline can include:
 
-- Cài đặt từ lockfile bằng phiên bản runtime/package manager đã ghim.
-- Quét advisory cho dependency trực tiếp và gián tiếp.
-- Kiểm tra license hoặc policy package theo quy định tổ chức.
-- Phát hiện manifest thay đổi nhưng lockfile chưa cập nhật.
-- Chạy lint, unit, integration, browser test và build.
-- Tạo SBOM hoặc artifact provenance nếu pipeline hỗ trợ.
-- Lưu kết quả scan cùng commit/build identifier để truy vết.
+- Installing from the lockfile using pinned runtime/package manager versions.
+- Scanning advisories for direct and transitive dependencies.
+- Checking licenses or package policies per organizational rules.
+- Detecting when a manifest changed without updating the lockfile.
+- Running lint, unit, integration, browser tests, and build.
+- Generating SBOM or artifact provenance if supported by the pipeline.
+- Storing scan results alongside commit/build identifiers for traceability.
 
-Không nên để một cảnh báo không liên quan chặn vô thời hạn mọi bản vá khẩn cấp. Cần có quy trình ngoại lệ có thời hạn, người phê duyệt, lý do, biện pháp giảm thiểu và ngày xem xét lại. Ngoại lệ không được âm thầm trở thành trạng thái vĩnh viễn.
+Do not let an unrelated warning block urgent patches indefinitely. Establish an exception workflow with an expiration date, approver, rationale, mitigations, and review date. Exceptions must never silently become permanent states.
 
-### Tự động hóa Dependabot
+### Dependabot automation
 
-Với repository GitHub, Dependabot có thể mở pull request cập nhật dependency theo lịch. Ví dụ cấu hình tối thiểu:
+For GitHub repositories, Dependabot can open scheduled dependency update pull requests. Minimal example configuration:
 
 ```yaml
 version: 2
@@ -324,89 +324,89 @@ updates:
       - "dependencies"
 ```
 
-Đặt file cấu hình tại `.github/dependabot.yml` trong repository nếu tổ chức sử dụng GitHub Dependabot. Chọn lịch và giới hạn PR phù hợp với khả năng review. Cấu hình này chỉ tạo đề xuất cập nhật; vẫn cần kiểm tra diff, kiểm thử và phê duyệt trước khi merge.
+Place the configuration file at `.github/dependabot.yml` in the repository if the organization uses GitHub Dependabot. Choose a schedule and PR limit suited to review capacity. This configuration only creates update proposals; diffs still require inspection, testing, and approval before merging.
 
-Nếu dùng Renovate hoặc công cụ khác, áp dụng nguyên tắc tương tự: nhóm cập nhật theo mức độ rủi ro, tránh gom quá nhiều major change vào một PR và ưu tiên security update theo SLA.
+If using Renovate or other tools, apply the same principles: group updates by risk level, avoid bundling too many major changes into one PR, and prioritize security updates according to SLA.
 
-## Phát hành, theo dõi và rollback
+## Release, monitoring, and rollback
 
-Dependency update có thể ảnh hưởng tới người dùng sau khi bundle mới được tải. Nếu có thể, phát hành theo canary hoặc một phần lưu lượng trước khi mở rộng. Theo dõi:
+Dependency updates can affect users once the new bundle loads. When possible, release via canary or a fraction of traffic before expanding. Monitor:
 
-- Tỷ lệ lỗi JavaScript và lỗi tải chunk.
-- Lỗi CSP, Trusted Types, CORS và service worker.
-- Lỗi xác thực, request bị từ chối bất thường hoặc retry tăng cao.
-- Core Web Vitals, thời gian tải và kích thước bundle.
-- Crash hoặc lỗi riêng theo browser engine.
-- Cảnh báo mới từ scanner hoặc nhà phát hành dependency.
+- JavaScript error rates and chunk loading failures.
+- CSP, Trusted Types, CORS, and service worker errors.
+- Authentication errors, abnormal request rejections, or elevated retries.
+- Core Web Vitals, load times, and bundle sizes.
+- Crashes or engine-specific browser errors.
+- New alerts from scanners or dependency publishers.
 
-Rollback cần khôi phục một tập artifact tương thích: bundle, manifest, asset, service worker và cấu hình liên quan. Nếu bản cập nhật có thay đổi schema dữ liệu hoặc định dạng cache, rollback code đơn thuần có thể không đủ. Lập kế hoạch tương thích ngược trước khi triển khai các thay đổi như vậy.
+Rollback must restore a compatible artifact set: bundles, manifests, assets, service workers, and related configuration. If an update changed data schemas or cache formats, rolling back code alone may be insufficient. Plan backward compatibility before deploying such changes.
 
-Khi rollback, ghi lại phiên bản bị lỗi, dấu hiệu kích hoạt, phạm vi người dùng bị ảnh hưởng và lý do. Không giữ lại một dependency đã biết có lỗ hổng nghiêm trọng chỉ vì rollback tiện hơn; nếu cần quay lại tạm thời, phải có biện pháp giảm thiểu, giới hạn thời gian và kế hoạch bản vá tiếp theo.
+When rolling back, record the failing version, trigger symptoms, affected user scope, and rationale. Never keep a dependency with a known critical vulnerability simply because rollback is convenient; if a temporary revert is necessary, apply mitigations, set a strict time limit, and plan the follow-up patch.
 
-## Xử lý khi phát hiện dependency bị xâm phạm
+## Handling a compromised dependency
 
-Nếu phát hiện package đã phát hành bị chiếm quyền hoặc có mã độc:
+If a published package is found to be hijacked or contain malicious code:
 
-1. Xác định phiên bản và khoảng thời gian package có mặt trong build hoặc CI.
-2. Dừng sử dụng phiên bản bị ảnh hưởng và ngăn pipeline tiếp tục cài đặt nó.
-3. Kiểm tra artifact, log cài đặt, build runner, registry token và secret có thể đã bị truy cập.
-4. Xác định bundle production nào chứa mã bị ảnh hưởng và phạm vi người dùng đã tải bundle.
-5. Thực hiện quy trình ứng phó sự cố của tổ chức; thu hồi hoặc xoay vòng credential nếu có bằng chứng hoặc nguy cơ lộ.
-6. Thay bằng phiên bản sạch đã xác minh hoặc gỡ dependency nếu có thể.
-7. Build lại trong môi trường sạch, kiểm thử và phát hành artifact mới.
-8. Ghi nhận timeline, tác động, quyết định và hành động phòng ngừa.
+1. Identify the versions and timeframe in which the package was present in builds or CI.
+2. Stop using the affected version and block pipelines from continuing to install it.
+3. Audit artifacts, install logs, build runners, registry tokens, and secrets that could have been accessed.
+4. Determine which production bundles contain the affected code and the scope of users who loaded them.
+5. Execute the organization's incident response process; revoke or rotate credentials if exposure occurred or is suspected.
+6. Replace with a verified clean version or remove the dependency if possible.
+7. Rebuild in a clean environment, test, and release new artifacts.
+8. Document the timeline, impact, decisions, and preventive actions.
 
-Chỉ cập nhật version number chưa đủ nếu package registry, maintainer account hoặc pipeline build vẫn bị xâm phạm. Cần xác minh nguồn phát hành và môi trường build trước khi tin artifact mới.
+Simply bumping a version number is insufficient if the package registry, maintainer account, or build pipeline remains compromised. Verify the release source and build environment before trusting new artifacts.
 
-## Lỗi thường gặp khi cập nhật dependency
+## Common issues when updating dependencies
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| CI cài package khác máy phát triển | Lockfile thiếu hoặc không đồng bộ; khác phiên bản package manager | Dùng lệnh cài sạch từ lockfile và ghim toolchain |
-| Bundle phát sinh lỗi CSP | Package thêm inline script, worker hoặc host mới | Xác định directive bị vi phạm, đánh giá nonce/hash hoặc cấu hình resource; không nới lỏng CSP tùy tiện |
-| Trusted Types báo lỗi | Dependency mới dùng DOM sink hoặc policy chưa được hỗ trợ | Xác định sink, cập nhật tích hợp an toàn và giữ policy hẹp |
-| Một số người dùng vẫn chạy bundle cũ | Service worker hoặc cache CDN giữ asset cũ | Kiểm tra cache version, manifest, thời gian sống asset và quy trình cập nhật client |
-| `npm audit` vẫn báo lỗ hổng | Advisory ở dependency gián tiếp hoặc chưa có bản vá | Dùng `npm explain`, kiểm tra dải ảnh hưởng và phương án giảm thiểu; ghi nhận ngoại lệ có thời hạn nếu cần |
-| Cập nhật gây lỗi browser cũ | Package bỏ polyfill hoặc dùng API mới | Kiểm tra browser support, cấu hình transpile/polyfill và test trên engine mục tiêu |
-| Diff lockfile thay đổi quá lớn | Runtime/package manager khác hoặc giải quyết lại toàn bộ cây | Dùng đúng toolchain, giới hạn phạm vi và review package tăng/giảm |
-| Package tải từ nguồn lạ | Registry hoặc scope cấu hình sai | Kiểm tra `.npmrc`, registry, package identity và credential |
+| CI installs different packages than dev machines | Missing or out-of-sync lockfile; different package manager versions | Use clean lockfile installs and pin toolchains |
+| Bundle triggers CSP errors | Package adds inline scripts, workers, or new hosts | Identify the violated directive, evaluate nonces/hashes or resource config; do not loosen CSP carelessly |
+| Trusted Types throws errors | New dependency uses DOM sinks or unsupported policies | Locate the sink, update integration safely, and keep policies narrow |
+| Some users still run old bundles | Service worker or CDN cache holds old assets | Check cache versions, manifests, asset TTLs, and client update flows |
+| `npm audit` still reports vulnerabilities | Advisory in transitive dependency or no patch available | Use `npm explain`, inspect affected range and mitigations; record a time-bound exception if needed |
+| Update breaks older browsers | Package dropped polyfills or uses newer APIs | Check browser support, transpile/polyfill settings, and test on target engines |
+| Lockfile diff is unexpectedly large | Different runtime/package manager or full tree re-resolution | Use the standard toolchain, narrow scope, and review added/removed packages |
+| Package downloaded from unexpected source | Misconfigured registry or scope | Inspect `.npmrc`, registry config, package identity, and credentials |
 
-## Checklist cho một pull request dependency update
+## Checklist for a dependency update pull request
 
-- [ ] Nêu package, phiên bản hiện tại, phiên bản đích và lý do cập nhật.
-- [ ] Đọc advisory, changelog và migration guide liên quan.
-- [ ] Xác định package trực tiếp/gián tiếp và thành phần sản phẩm bị ảnh hưởng.
-- [ ] Manifest và lockfile được cập nhật cùng nhau bằng package manager phù hợp.
-- [ ] Kiểm tra registry URL, integrity hash, package mới và lifecycle script.
-- [ ] Cài đặt sạch từ lockfile thành công.
-- [ ] Quét dependency và ghi nhận cảnh báo còn lại cùng lý do.
-- [ ] Chạy lint, test, build và browser security regression test phù hợp.
-- [ ] Kiểm tra CSP, Trusted Types, CORS, cookie, service worker và bundle khi liên quan.
-- [ ] Có kế hoạch phát hành, theo dõi và rollback.
-- [ ] Không có secret, token hoặc dữ liệu nhạy cảm trong diff và log CI.
+- [ ] Stated the package, current version, target version, and rationale for updating.
+- [ ] Read relevant advisories, changelogs, and migration guides.
+- [ ] Identified direct/transitive packages and affected product components.
+- [ ] Manifest and lockfile updated together using the project's package manager.
+- [ ] Verified registry URLs, integrity hashes, new packages, and lifecycle scripts.
+- [ ] Clean install from lockfile succeeded.
+- [ ] Ran dependency scan and documented any remaining warnings with rationale.
+- [ ] Ran appropriate lint, tests, build, and browser security regression tests.
+- [ ] Verified CSP, Trusted Types, CORS, cookies, service workers, and bundles where relevant.
+- [ ] Release, monitoring, and rollback plan in place.
+- [ ] No secrets, tokens, or sensitive data in diffs or CI logs.
 
-## Thực hành
+## Practice
 
-Trong một ứng dụng frontend thử nghiệm, chọn một dependency trực tiếp và một dependency gián tiếp. Dùng package manager của dự án để xác định package cha, phiên bản hiện tại và phiên bản có thể cập nhật.
+In a test frontend application, select one direct dependency and one transitive dependency. Use the project's package manager to identify the parent package, current version, and available update version.
 
-Thực hiện các bước:
+Perform these steps:
 
-1. Lưu lại kết quả `npm ls --all`, `npm outdated` và `npm audit` trước cập nhật.
-2. Đọc changelog/advisory của package được chọn và xác định lý do cần nâng cấp.
-3. Tạo nhánh riêng, cập nhật một package cùng lockfile và review toàn bộ diff.
-4. Cài sạch bằng `npm ci`, chạy kiểm tra và build production.
-5. Kiểm tra bundle, CSP/Trusted Types và các luồng browser có sử dụng package đó.
-6. Tạo bản build thử nghiệm, theo dõi lỗi và diễn tập rollback về artifact trước đó.
-7. Ghi lại kết quả, cảnh báo còn lại và quyết định chấp nhận hoặc hoãn cập nhật.
+1. Save the output of `npm ls --all`, `npm outdated`, and `npm audit` prior to updating.
+2. Read the changelog/advisory for the chosen package and state the reason for upgrading.
+3. Create a separate branch, update one package along with the lockfile, and review the full diff.
+4. Perform a clean install with `npm ci`, run checks, and create a production build.
+5. Inspect the bundle, CSP/Trusted Types, and browser flows that use that package.
+6. Create a test build, monitor errors, and rehearse rolling back to the previous artifact.
+7. Record results, remaining warnings, and the decision to accept or defer the update.
 
-Nếu không có advisory hoặc phiên bản mới trong package được chọn, hãy dùng một package thử nghiệm riêng và không tạo thay đổi giả trong dependency production. Không dùng token, dữ liệu người dùng hoặc package không rõ nguồn trong bài thực hành.
+If no advisory or newer version exists for the selected package, use a separate test package and do not introduce artificial changes into production dependencies. Never use real tokens, user data, or untrusted packages in practice exercises.
 
-## Ghi nhớ
+## Key takeaways
 
-- Dependency gồm package runtime, package gián tiếp, công cụ build và script bên thứ ba tải lúc chạy.
-- Lockfile, toolchain và registry được kiểm soát giúp tái lập bản build.
-- Ưu tiên theo khả năng khai thác và tác động thực tế; không chỉ dựa vào số phiên bản hoặc điểm CVSS.
-- Review package identity, integrity, provenance và install script để giảm rủi ro chuỗi cung ứng.
-- Kiểm tra hồi quy XSS, CSP, Trusted Types, CORS, cookie, service worker và tương thích browser khi dependency có liên quan.
-- Phát hành theo giai đoạn, theo dõi lỗi và chuẩn bị rollback cho cả bundle lẫn asset/cache.
-- Ghi nhận ngoại lệ bảo mật có người chịu trách nhiệm, biện pháp giảm thiểu và thời hạn xem xét.
+- Dependencies include runtime packages, transitive packages, build tools, and runtime-loaded third-party scripts.
+- Controlled lockfiles, toolchains, and registries make builds reproducible.
+- Prioritize by exploitability and real impact; do not rely solely on version numbers or CVSS scores.
+- Review package identity, integrity, provenance, and install scripts to reduce supply chain risk.
+- Run regression checks for XSS, CSP, Trusted Types, CORS, cookies, service workers, and browser compatibility when relevant dependencies change.
+- Release in stages, monitor errors, and prepare rollbacks covering both bundles and assets/caches.
+- Document security exceptions with an accountable owner, mitigations, and review deadline.

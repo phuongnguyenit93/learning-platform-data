@@ -1,40 +1,40 @@
-# Phát hiện slot thiếu, nút lỗi và trạng thái cụm không hợp lệ trong Redis Cluster
+# Detecting Missing Slots, Failed Nodes, and Invalid Cluster States in Redis Cluster
 
-## 1. Bài toán và mục tiêu học tập
+## 1. Problem Statement and Learning Objectives
 
-Redis Cluster giúp hệ thống mở rộng dữ liệu và lưu lượng bằng cách **phân phối key trên nhiều primary**, đồng thời sử dụng replica để hỗ trợ failover. Trong vận hành thực tế, không phải lúc nào một node Redis đang chạy và trả `PONG` cũng đồng nghĩa **toàn cụm** khỏe mạnh. Một node vẫn có thể trả lời `PING` nhưng `CLUSTER INFO` của nó đang báo:
+Redis Cluster helps systems scale data and traffic by **distributing keys across multiple primaries**, while using replicas to support failover. In real operations, a Redis node running and answering `PONG` does not always mean **the whole cluster** is healthy. A node can still answer `PING` while its `CLUSTER INFO` reports:
 
 ```text
 cluster_state:fail
 ```
 
-Khi ứng dụng Java gọi `GET` hoặc `SET`, nó có thể nhận:
+When a Java application calls `GET` or `SET`, it may receive:
 
 ```text
 CLUSTERDOWN The cluster is down
 ```
 
-hoặc một số key vẫn truy cập được trong khi những key khác thất bại. Để giải quyết đúng, phải phân biệt **slot chưa được gán**, **slot có chủ sở hữu nhưng node đang lỗi**, **phân vùng mạng khiến node không thấy đa số primary**, và **topology đã đổi nhưng client vẫn dùng slot map cũ**. Những trường hợp này có cách xử lý khác nhau; sửa nhầm có thể gây mất dữ liệu.
+or some keys stay readable while other keys fail. To resolve this properly, you must distinguish **unassigned slots**, **slots with an owner whose node is failing**, **network partitions isolating a node from the majority of primaries**, and **topology changes where the client retains a stale slot map**. Each scenario calls for a different fix; applying the wrong remediation can lose data.
 
-Bài nằm trong chương **Redis Cluster** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`, kết nối nội dung về đặt tên khóa, replication, persistence, Java client và chẩn đoán hiệu năng.
+This lesson sits in the **Redis Cluster** chapter of module `DATABASE_ENGINE_KEY_VALUE_REDIS`, linking key naming, replication, persistence, Java clients, and performance diagnostics.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao Redis Cluster phải ánh xạ **16.384 hash slot**, từ `0` đến `16383`, vào các primary.
-2. Đọc chính xác `cluster_state`, `cluster_slots_assigned`, `cluster_slots_ok`, `cluster_slots_pfail` và `cluster_slots_fail`.
-3. Phân biệt **unassigned slot**, `PFAIL`, `FAIL`, mất kết nối và lỗi client routing.
-4. Dùng `CLUSTER INFO`, `CLUSTER NODES`, `CLUSTER SHARDS`/`CLUSTER SLOTS` và `redis-cli --cluster check` để khoanh vùng.
-5. Hiểu các lỗi `CLUSTERDOWN`, `MOVED`, `ASK`, `TRYAGAIN` và `CROSSSLOT` mà không gộp tất cả thành “cluster bị chết”.
-6. Hiểu failover và sự khác nhau giữa **node còn chạy**, **slot còn chủ sở hữu**, **slot khả dụng** và **cluster đủ đa số primary**.
-7. Xây dựng runbook **thu thập chứng cứ → phân loại → khôi phục → xác minh → đối soát**.
-8. Viết một health probe Java/Jedis giám sát per-node mà không chạy lệnh thay đổi topology.
-9. Thiết kế integration test cho những trạng thái không hợp lệ trong Redis Cluster **cô lập**, không phá hạ tầng đang phục vụ người dùng.
+1. Explain why Redis Cluster must map **16,384 hash slots**, from `0` to `16383`, onto primaries.
+2. Read `cluster_state`, `cluster_slots_assigned`, `cluster_slots_ok`, `cluster_slots_pfail`, and `cluster_slots_fail` accurately.
+3. Distinguish **unassigned slots**, `PFAIL`, `FAIL`, disconnects, and client routing bugs.
+4. Use `CLUSTER INFO`, `CLUSTER NODES`, `CLUSTER SHARDS`/`CLUSTER SLOTS`, and `redis-cli --cluster check` to isolate issues.
+5. Understand `CLUSTERDOWN`, `MOVED`, `ASK`, `TRYAGAIN`, and `CROSSSLOT` without lumping them all as "the cluster died."
+6. Understand failover and differences among **living node**, **slot has owner**, **servable slot**, and **cluster has primary majority**.
+7. Build a runbook of **gather evidence → classify → recover → verify → reconcile**.
+8. Write a Java/Jedis health probe monitoring per-node status without executing topology-mutating commands.
+9. Design integration tests for invalid states in an **isolated** Redis Cluster without breaking user-facing infrastructure.
 
-> **Nguyên tắc:** không dùng `CLUSTER ADDSLOTS`, `CLUSTER DELSLOTS`, `CLUSTER SETSLOT`, `CLUSTER FAILOVER`, `CLUSTER RESET` hay `redis-cli --cluster fix` trên production chỉ để “cho cluster xanh lại”. Trước tiên phải xác định **slot và dữ liệu thực sự thuộc node nào**, vì một thao tác điều khiển sai có thể làm mất khả năng truy cập dữ liệu hoặc tạo ownership xung đột.
+> **Principle:** never run `CLUSTER ADDSLOTS`, `CLUSTER DELSLOTS`, `CLUSTER SETSLOT`, `CLUSTER FAILOVER`, `CLUSTER RESET`, or `redis-cli --cluster fix` in production just to "turn the cluster green." First identify **which node truly holds which slots and data**, because a wrong control command can lose data accessibility or create conflicting ownership.
 
-## 2. Nhắc lại hash slot và kiến trúc Redis Cluster
+## 2. Recap of Hash Slots and Redis Cluster Architecture
 
-Redis Cluster phân dữ liệu thành **16.384 slot**. Tên key ánh xạ sang một slot theo công thức cơ bản:
+Redis Cluster divides data into **16,384 slots**. Key names map to slots using the basic formula:
 
 \[
 \operatorname{slot}(key)
@@ -42,10 +42,10 @@ Redis Cluster phân dữ liệu thành **16.384 slot**. Tên key ánh xạ sang 
 \operatorname{CRC16}_{\mathrm{XMODEM}}(key)\bmod 16384
 \]
 
-Với **hash tag** hợp lệ trong tên key, Redis dùng nội dung giữa cặp ngoặc nhọn đầu tiên phù hợp thay vì toàn bộ tên.
+With a valid **hash tag** inside the key name, Redis uses the substring inside the first matching brace pair instead of the entire name.
 
 ```text
-                        16.384 hash slots
+                        16,384 hash slots
                      0               16383
                      |-------------------|
                            |
@@ -57,91 +57,91 @@ Với **hash tag** hợp lệ trong tên key, Redis dùng nội dung giữa cặ
           Replica A     Replica B     Replica C
 ```
 
-Số slot được gán trong sơ đồ là **ví dụ hợp lệ**:
+Assigned slot numbers in the diagram are a **valid example**:
 
-- Primary A: từ 0 đến 5460 → 5.461 slot.
-- Primary B: từ 5461 đến 10922 → 5.462 slot.
-- Primary C: từ 10923 đến 16383 → 5.461 slot.
-- Tổng cộng 16.384 slot, không có khoảng trống.
+- Primary A: 0 through 5460 → 5,461 slots.
+- Primary B: 5461 through 10922 → 5,462 slots.
+- Primary C: 10923 through 16383 → 5,461 slots.
+- Total 16,384 slots, zero gaps.
 
-Trong một Cluster khỏe, mỗi slot có **một primary sở hữu có hiệu lực** tại thời điểm ổn định. Một primary có thể phục vụ hàng nghìn slot, một replica chứa bản sao dữ liệu của primary nó theo dõi, nhưng **replica không tự động trở thành primary** chỉ vì node chủ slot mất kết nối.
+In a healthy Cluster, each slot has **one effective owning primary** at steady state. One primary can serve thousands of slots, and a replica holds a copy of its tracked primary's data, yet **a replica does not automatically become primary** simply because its slot-owning node disconnects.
 
-### 2.1. Slot là đơn vị phân phối, không phải Redis key
+### 2.1. A Slot Is a Distribution Unit, Not a Redis Key
 
-Một slot có thể chứa hàng nghìn Redis key hoặc không chứa key nào. Việc chưa có dữ liệu trong slot **không có nghĩa slot được phép bỏ trống về quyền sở hữu** nếu cấu hình yêu cầu đủ coverage.
+One slot can hold thousands of Redis keys or zero keys. Having no data in a slot **does not allow leaving that slot unassigned** when configuration requires full coverage.
 
-Ví dụ:
+Example:
 
 ```redis
 CLUSTER KEYSLOT demo:cluster:{order42}:status
 CLUSTER KEYSLOT demo:cluster:{order42}:total
 ```
 
-Hai key dùng tag `order42` nên có cùng slot, nhưng slot đó có thể đang chứa 0, 2 hoặc rất nhiều key khác. Lệnh `CLUSTER KEYSLOT` xác định **slot từ tên key**, không chứng minh slot ấy hiện có primary còn sống.
+Both keys share tag `order42` and thus share a slot, though that slot may currently contain 0, 2, or many other keys. `CLUSTER KEYSLOT` computes **the slot from the key name**—it does not prove that slot currently has a living primary.
 
-### 2.2. Các khái niệm thường bị lẫn
+### 2.2. Frequently Confused Concepts
 
-| Khái niệm | Ý nghĩa chính xác |
+| Concept | Exact meaning |
 | --- | --- |
-| **Assigned slot** | Slot có thông tin gán cho một primary trong topology node đang quan sát |
-| **Unassigned slot** | Slot không được gán cho primary nào theo topology đó |
-| **Healthy slot** | Slot được gán cho một node không bị đánh dấu `PFAIL`/`FAIL` trong góc nhìn đang quan sát |
-| **Failed slot** | Slot thuộc node được đánh dấu `FAIL` |
-| **PFAIL slot** | Slot thuộc node bị đánh dấu lỗi có thể xảy ra, chưa xác nhận `FAIL` |
-| **Cluster state** | Trạng thái khả năng phục vụ cluster theo nhận định của **node được hỏi** |
-| **Slot map của client** | Bản đồ định tuyến do client lưu, có thể đã cũ |
-| **Replica** | Bản sao dữ liệu của primary; chưa sở hữu slot nếu chưa được promote hợp lệ |
+| **Assigned slot** | Slot recorded as assigned to a primary in the observing node's topology |
+| **Unassigned slot** | Slot not assigned to any primary in that topology |
+| **Healthy slot** | Slot assigned to a node not marked `PFAIL`/`FAIL` from the observing view |
+| **Failed slot** | Slot belonging to a node marked `FAIL` |
+| **PFAIL slot** | Slot belonging to a node marked possibly failing, not yet confirmed `FAIL` |
+| **Cluster state** | Cluster servability status as judged by the **queried node** |
+| **Client slot map** | Routing table cached by the client, which can become stale |
+| **Replica** | Data copy of a primary; owns no slots unless validly promoted |
 
-Điều quan trọng là **slot được gán** không tương đương **slot có thể phục vụ**. Nếu một primary chết, các slot của nó có thể **vẫn được gán cho node đó** trong topology nhưng không khả dụng cho tới khi phục hồi hoặc replica được promote.
+Crucially, **assigned slot** does not equal **servable slot**. When a primary crashes, its slots can **remain assigned to that node** in topology while unavailable until recovery or replica promotion.
 
-## 3. Bốn nguyên nhân nền tảng khiến cụm không hợp lệ
+## 3. Four Root Causes Making a Cluster Invalid
 
-Khi một node báo `cluster_state:fail`, không nên kết luận ngay rằng “thiếu slot”. Tài liệu `CLUSTER INFO` mô tả các nhóm điều kiện chính:
+When a node reports `cluster_state:fail`, do not jump to "missing slots." `CLUSTER INFO` documentation describes the main condition groups:
 
-1. **Có slot chưa được gán** cho node nào.
-2. **Có slot thuộc node đang ở trạng thái `FAIL`**.
-3. **Node không kết nối được với đa số primary** cần thiết để cluster duy trì hoạt động.
-4. Trong quá trình chuyển trạng thái topology/failover, những điều kiện trên có thể chỉ xuất hiện **tạm thời** ở một phần node.
+1. **Some slots are unassigned** to any node.
+2. **Some slots belong to a node in `FAIL` state**.
+3. **The node cannot reach the majority of primaries** needed for cluster continuity.
+4. During topology/failover transitions, these conditions can appear **briefly** on a subset of nodes.
 
 ```text
          CLUSTER INFO -> cluster_state:fail
                              |
              +---------------+---------------+
              |               |               |
-         Slot trống      Node giữ slot   Không thấy đa số
-       assigned<16384     bị FAIL         primary
+        Empty slots     Slot owner     Lost primary
+       assigned<16384    is FAIL         majority
              |               |               |
-      Lỗi ownership    Lỗi node/data     Partition/quorum
+      Ownership error   Node/data loss   Partition/quorum
              |               |               |
-       Kiểm tra slot   Kiểm tra replica  Kiểm tra network
-       map và migration /failover        cluster bus
+       Check slot map   Check replicas   Check cluster bus
+       and migration    /failover        networking
 ```
 
-**Cùng triệu chứng `CLUSTERDOWN` nhưng nguyên nhân khác nhau** thì runbook cũng khác nhau.
+**Identical `CLUSTERDOWN` symptoms with different root causes** require different runbooks.
 
-### 3.1. Slot thiếu không giống node chết
+### 3.1. Missing Slots Differ from a Dead Node
 
-Ví dụ `cluster_slots_assigned:16284` nghĩa là **100 slot chưa được gán** theo node đang quan sát. Nhưng nếu `cluster_slots_assigned:16384` và `cluster_slots_fail:5461`, mọi slot có thể **vẫn được gán**; chỉ có 5.461 slot thuộc node bị đánh dấu FAIL.
+For example, `cluster_slots_assigned:16284` means **100 slots are unassigned** per the queried node. Conversely, if `cluster_slots_assigned:16384` and `cluster_slots_fail:5461`, all slots **are still assigned**; 5,461 slots belong to a node marked FAIL.
 
-### 3.2. Mất đa số primary không cần một slot cụ thể bị unassigned
+### 3.2. Losing Primary Majority Does Not Require Unassigned Slots
 
-Trong partition, một node ở phía **thiểu số primary** có thể tự chuyển sang trạng thái không phục vụ yêu cầu, dù nó vẫn có slot mapping đầy đủ. Không nên suy nguyên nhân fail chỉ từ `cluster_slots_assigned`.
+During a partition, a node on the **primary minority** side can transition to non-serving state even while holding a full slot mapping. Never deduce failure cause from `cluster_slots_assigned` alone.
 
-### 3.3. Cần xác minh từ nhiều góc nhìn
+### 3.3. Verify from Multiple Perspectives
 
-`CLUSTER INFO` và `CLUSTER NODES` là **góc nhìn của node nhận lệnh**, nhất là khi gossip hoặc kết nối cluster bus bị gián đoạn. Hai node có thể báo khác nhau trong một khoảng thời gian.
+`CLUSTER INFO` and `CLUSTER NODES` represent the **view of the queried node**, especially when gossip or cluster bus links are disrupted. Two nodes may report differing states briefly.
 
-Khi làm incident, thu dữ liệu từ **nhiều primary còn liên lạc được**, dùng timestamp chung và không ghi đè chứng cứ topology trước khi biết tình huống.
+During an incident, collect data from **multiple reachable primaries**, use a shared timestamp, and never overwrite topology evidence before understanding the situation.
 
-## 4. CLUSTER INFO: bảng đo sức khỏe đầu tiên
+## 4. CLUSTER INFO: The First Health Dashboard
 
-Lệnh quan sát:
+Inspection command:
 
 ```redis
 CLUSTER INFO
 ```
 
-Ví dụ **minh họa** cluster khỏe:
+**Illustrative** healthy cluster output:
 
 ```text
 cluster_state:ok
@@ -157,27 +157,27 @@ cluster_stats_messages_sent:1483972
 cluster_stats_messages_received:1483968
 ```
 
-### 4.1. Ý nghĩa các trường quan trọng
+### 4.1. Meaning of Important Fields
 
-| Field | Ý nghĩa và cách diễn giải |
+| Field | Meaning and interpretation |
 | --- | --- |
-| `cluster_state` | `ok` nếu node cho rằng cluster có thể phục vụ theo policy; `fail` nếu vi phạm điều kiện sức khỏe quan trọng |
-| `cluster_slots_assigned` | Số slot được gán cho node nào đó; trạng thái đầy đủ bình thường là **16384** |
-| `cluster_slots_ok` | Số slot được gán tới node không `PFAIL`/`FAIL` |
-| `cluster_slots_pfail` | Số slot gắn với node `PFAIL` theo góc nhìn này |
-| `cluster_slots_fail` | Số slot gắn với node `FAIL` |
-| `cluster_known_nodes` | Số node được biết đến, kể cả một số node đang `HANDSHAKE` |
-| `cluster_size` | Số **primary phục vụ ít nhất một slot**, không phải tổng node |
-| `cluster_current_epoch` | Epoch logic của thông tin cluster node đã biết |
-| `cluster_my_epoch` | Epoch của node hoặc primary liên quan theo ngữ nghĩa cluster |
-| `cluster_stats_messages_sent` | Thống kê thông điệp cluster bus đã gửi |
-| `cluster_stats_messages_received` | Thống kê thông điệp cluster bus đã nhận |
+| `cluster_state` | `ok` if the node judges the cluster servable per policy; `fail` if a critical health condition fails |
+| `cluster_slots_assigned` | Number of slots assigned to some node; normal full state is **16384** |
+| `cluster_slots_ok` | Slots assigned to nodes neither `PFAIL` nor `FAIL` |
+| `cluster_slots_pfail` | Slots tied to `PFAIL` nodes from this perspective |
+| `cluster_slots_fail` | Slots tied to `FAIL` nodes |
+| `cluster_known_nodes` | Known nodes, including some still in `HANDSHAKE` |
+| `cluster_size` | Number of **primaries serving at least one slot**, not total nodes |
+| `cluster_current_epoch` | Logical epoch of known cluster node info |
+| `cluster_my_epoch` | Epoch of the node or relevant primary per cluster semantics |
+| `cluster_stats_messages_sent` | Count of cluster bus messages sent |
+| `cluster_stats_messages_received` | Count of cluster bus messages received |
 
-Một số phiên bản trả thêm field như `total_cluster_links_buffer_limit_exceeded` và các chỉ số khác. **Không xây parser bắt buộc chỉ có đúng những dòng trong ví dụ.**
+Some versions return extra fields like `total_cluster_links_buffer_limit_exceeded` and additional counters. **Never build a rigid parser expecting only the exact lines in the example.**
 
-### 4.2. Một invariant hữu ích
+### 4.2. A Helpful Invariant
 
-Theo góc nhìn `CLUSTER INFO`, các nhóm slot có thể phân loại:
+From `CLUSTER INFO`'s view, slot groups break down as:
 
 \[
 cluster\_slots\_assigned =
@@ -186,37 +186,37 @@ cluster\_slots\_pfail +
 cluster\_slots\_fail
 \]
 
-Trong một snapshot thông thường, tổng ba nhóm phải phù hợp với số slot đã được gán. Đây là phép kiểm tra cấu trúc số liệu, **không thay thế** việc xác minh mỗi slot sở hữu bởi node nào.
+In a normal snapshot, the sum of the three categories aligns with assigned slots. This is a numerical sanity check, **not a substitute** for verifying which node owns each slot.
 
-Để biết số slot chưa gán:
+To find unassigned slot counts:
 
 \[
 unassigned = 16384 - cluster\_slots\_assigned
 \]
 
-Nếu `unassigned > 0`, phải điều tra slot map; không nên mặc định tất cả slot thiếu đều “đã mất key”.
+If `unassigned > 0`, investigate the slot map; never assume missing slots "lost their keys."
 
-### 4.3. Vì sao cluster_known_nodes không phải số primary khỏe
+### 4.3. Why cluster_known_nodes Is Not Healthy Primary Count
 
-Một cluster thường có 3 primary và 3 replica, nên `cluster_known_nodes:6`, `cluster_size:3` là bình thường. Nhưng `known_nodes:6` **không chứng minh** cả 6 node online hoặc có 3 replica đang bám đúng primary.
+A typical cluster has 3 primaries and 3 replicas, making `cluster_known_nodes:6` and `cluster_size:3` normal. Yet `known_nodes:6` **does not prove** all 6 nodes are online or 3 replicas are following the right primaries.
 
-Node ở trạng thái `handshake` cũng có thể được tính vào danh sách biết đến. Hãy kiểm tra `CLUSTER NODES` và `CLUSTER SHARDS` để biết roles/health.
+Nodes in `handshake` state may also be included in known nodes. Inspect `CLUSTER NODES` and `CLUSTER SHARDS` for roles/health.
 
-### 4.4. cluster_state:ok chưa có nghĩa không có lỗi nghiệp vụ
+### 4.4. cluster_state:ok Does Not Mean Zero Business Errors
 
-Một cluster có thể báo `ok` khi các primary phục vụ slot vẫn hoạt động, nhưng:
+A cluster can report `ok` while slot-serving primaries still run, even though:
 
-- Một replica đã offline, khiến HA yếu đi.
-- Redis persistence RDB/AOF thất bại.
-- Một shard quá tải, request timeout.
-- Client đang dùng slot map cũ và gặp `MOVED` liên tiếp.
-- Redis có vấn đề ACL/TLS hoặc lượng connection quá lớn.
+- A replica went offline, weakening HA.
+- Redis RDB/AOF persistence failed.
+- One shard is overloaded, timing out requests.
+- Clients hold stale slot maps and hit repeated `MOVED`s.
+- Redis has ACL/TLS issues or connection exhaustion.
 
-Do đó healthcheck cần kết hợp **slot coverage**, **replica availability**, **persistence**, **latency** và **kết quả request**.
+Health checks must therefore combine **slot coverage**, **replica availability**, **persistence**, **latency**, and **request outcomes**.
 
-## 5. Ví dụ CLUSTER INFO: slot bị thiếu
+## 5. CLUSTER INFO Example: Missing Slots
 
-Giả sử một lỗi cấu hình khiến slot 10000..10099 chưa có owner:
+Suppose a misconfiguration leaves slots 10000..10099 unowned:
 
 ```text
 cluster_state:fail
@@ -228,61 +228,61 @@ cluster_known_nodes:6
 cluster_size:3
 ```
 
-Diễn giải:
+Interpretation:
 
-- Có **100 slot chưa gán**.
-- Những slot **đã gán** có thể đều thuộc node không `PFAIL`/`FAIL`.
-- Cluster vẫn có thể báo `fail` vì coverage không đủ theo cấu hình yêu cầu đủ slot.
-- Không có số liệu nào trong output này chứng minh node nào đang chết.
-- Cần xem slot map để tìm đúng **100 số slot thiếu**.
+- **100 slots are unassigned**.
+- **Assigned** slots belong to nodes that are not `PFAIL`/`FAIL`.
+- Cluster can still report `fail` because coverage is incomplete under full-coverage policy.
+- Nothing in this output proves any node died.
+- Inspect the slot map to find the exact **100 missing slot numbers**.
 
-### 5.1. Tìm slot thiếu bằng CLUSTER SHARDS hoặc CLUSTER SLOTS
+### 5.1. Finding Missing Slots via CLUSTER SHARDS or CLUSTER SLOTS
 
-Trên Redis 7.0+:
+On Redis 7.0+:
 
 ```redis
 CLUSTER SHARDS
 ```
 
-Trên các bản hỗ trợ giao diện cũ hơn:
+On versions using older interfaces:
 
 ```redis
 CLUSTER SLOTS
 ```
 
-Hai lệnh mô tả **những khoảng slot được gán**; trong topology sai có thể không bao phủ toàn bộ 0..16383.
+Both commands list **assigned slot ranges**; in a broken topology, they fail to cover all 0..16383.
 
-Ví dụ phần lớn các khoảng liên tục:
+Illustrative mostly contiguous ranges:
 
 ```text
 Primary A:   0-5460
 Primary B:   5461-9999
 Primary C:   10100-16383
 
-Khoảng trống: 10000-10099
+Gap: 10000-10099
 ```
 
-**Không dựa vào việc query một key ngẫu nhiên để tìm slot thiếu.** Phải phân tích các range inclusive, đánh dấu đủ 16.384 slot rồi tìm những slot không xuất hiện.
+**Never rely on querying random keys to spot missing slots.** Parse inclusive ranges, mark all 16,384 slots, and list those missing.
 
-### 5.2. CLUSTER KEYSLOT không xác nhận slot còn chủ
+### 5.2. CLUSTER KEYSLOT Does Not Confirm a Slot Has a Live Owner
 
 ```redis
 CLUSTER KEYSLOT demo:cluster:foo
 ```
 
-Lệnh chỉ tính số slot của key từ byte tên key. Nó vẫn có thể trả một số nguyên dù slot tương ứng **đang unassigned**.
+The command only computes the key's slot from its name bytes. It still returns an integer even if that slot **is currently unassigned**.
 
-Để xác minh slot có owner, dùng topology `CLUSTER SHARDS`/`SLOTS` hoặc `CLUSTER NODES`. Nếu muốn test bằng một key thuộc slot đang thiếu, phải xác định key đó ánh xạ tới slot cần kiểm tra; không tự dựng một tên rồi đoán.
+To verify slot ownership, inspect `CLUSTER SHARDS`/`SLOTS` or `CLUSTER NODES`. When testing a missing slot with a key, verify that the chosen key actually hashes to the target slot—never invent a name and guess.
 
-### 5.3. Vì sao slot trống ảnh hưởng cả key chưa tồn tại?
+### 5.3. Why Empty Slots Affect Even Non-Existent Keys
 
-Redis Cluster định tuyến theo **slot**, không theo việc hiện có key trong slot. Nếu slot chưa có owner, ứng dụng không thể an toàn tạo/đọc key thuộc slot đó theo cơ chế cluster bình thường.
+Redis Cluster routes by **slot**, not by whether a key currently exists inside the slot. If a slot lacks an owner, applications cannot safely create or read keys mapping to it through normal cluster mechanics.
 
-Nói cách khác, “slot đó không có key nên không cần gán” là nhận định sai về cấu hình Redis Cluster.
+In other words, "that slot holds no keys so it doesn't need assigning" is a wrong understanding of Redis Cluster configuration.
 
-## 6. Ví dụ CLUSTER INFO: primary giữ slot bị FAIL
+## 6. CLUSTER INFO Example: Slot-Holding Primary Is FAIL
 
-Giả sử primary A đang phục vụ slot 0..5460, nhưng node ấy được đánh dấu `FAIL` và chưa có replica được promote:
+Suppose primary A serves slots 0..5460, yet A is marked `FAIL` with no replica promoted yet:
 
 ```text
 cluster_state:fail
@@ -294,97 +294,97 @@ cluster_known_nodes:6
 cluster_size:3
 ```
 
-Diễn giải:
+Interpretation:
 
-- Cả **16.384 slot vẫn có owner** trong topology.
-- **5.461 slot** thuộc primary `FAIL`, không khả dụng ở thời điểm này.
-- `cluster_slots_assigned` đầy đủ **không** đủ để nói Cluster khỏe.
-- `cluster_slots_fail` lớn hơn 0 là cảnh báo cần ưu tiên xử lý.
+- All **16,384 slots remain assigned** in topology.
+- **5,461 slots** belong to a `FAIL` primary and are currently unavailable.
+- Full `cluster_slots_assigned` **does not** prove the Cluster is healthy.
+- `cluster_slots_fail > 0` is a priority alert requiring investigation.
 
-### 6.1. Vì sao không tự gán slot sang primary bất kỳ?
+### 6.1. Why Not Arbitrarily Assign Slots to Another Primary?
 
-Nếu A còn dữ liệu nhưng network tạm thời gián đoạn, ép các slot của A sang B **không tự chuyển toàn bộ key/value**. Client có thể đọc `nil` trên node được gán nhầm và viết dữ liệu mới xung đột với A.
+If A still holds data during a transient network interruption, forcing A's slots onto B **does not move keys/values**. Clients will read `nil` from the misassigned node and write conflicting new data against A.
 
-Hướng xử lý là điều tra tình trạng A, replica tương ứng, khả năng failover an toàn và **quy trình reshard/recovery chính thức**, không thực hiện `CLUSTER SETSLOT` hoặc `ADDSLOTS` để làm đẹp metric.
+The right response is investigating A, its replica, safe failover capability, and **official recovery/resharding procedures**—never running `CLUSTER SETSLOT` or `ADDSLOTS` to make metrics look pretty.
 
-### 6.2. Khi nào cluster có thể hồi phục?
+### 6.2. When Can the Cluster Recover?
 
-- A phục hồi mạng/tiến trình, tham gia lại cluster theo đúng topology.
-- Một replica đủ điều kiện được bầu thành primary, nhận ownership slot từ A.
-- Hạ tầng mạng/cluster bus được khôi phục giúp các primary đạt quorum.
-- Một thay đổi slot mapping đã được kiểm soát hoàn tất.
+- A recovers network/process health and rejoins cleanly per topology.
+- An eligible replica wins election as primary, taking slot ownership from A.
+- Network/cluster bus connectivity heals so primaries regain quorum.
+- A controlled slot mapping fix finishes.
 
-Sau đó, phải xác nhận lại `cluster_slots_ok:16384` và toàn bộ range/ownership, thay vì chỉ thấy client `GET` của một key hoạt động.
+Afterward, verify `cluster_slots_ok:16384` and all ranges/owners, rather than merely seeing one client `GET` succeed.
 
-## 7. PFAIL và FAIL: hai cấp độ phát hiện node lỗi
+## 7. PFAIL and FAIL: Two Levels of Node Failure Detection
 
-Redis Cluster dùng heartbeat/gossip và cơ chế failure detection để nhận biết một node có thể bị lỗi.
+Redis Cluster uses heartbeats/gossip and failure detection to identify unresponsive nodes.
 
 ### 7.1. PFAIL — Possible Failure
 
-Một node có thể đánh dấu node khác `PFAIL` khi không thể liên lạc tới node đó trong thời gian lớn hơn ngưỡng `cluster-node-timeout`.
+A node marks a peer `PFAIL` when unable to contact it for longer than `cluster-node-timeout`.
 
-Trong `CLUSTER NODES`, flag thường biểu diễn bằng:
+In `CLUSTER NODES`, this flag is usually written:
 
 ```text
 fail?
 ```
 
-Đây là **đánh giá cục bộ** từ góc nhìn node đang trả lời. PFAIL có thể do:
+This is a **local assessment** from the responding node's view. PFAIL can stem from:
 
-- Node thật sự crash.
-- Firewall hoặc cluster bus bị chặn.
-- Mạng bị gián đoạn giữa hai node.
-- CPU/OS pause quá lâu làm mất heartbeat.
-- Địa chỉ announce sai.
-- Network partition tạm thời.
+- Genuine node crash.
+- Blocked firewall or cluster bus.
+- Temporary network drop between two nodes.
+- Long CPU/OS pause missing heartbeats.
+- Wrong announced address.
+- Temporary network partition.
 
-`PFAIL` **không nhất thiết có nghĩa node đã hỏng vĩnh viễn**.
+`PFAIL` **does not necessarily mean the node is permanently dead**.
 
-### 7.2. FAIL — Failure đã được xác nhận
+### 7.2. FAIL — Confirmed Failure
 
-Redis Cluster có thể nâng `PFAIL` thành `FAIL` khi thu thập đủ failure reports từ **đa số primary** theo cửa sổ thời gian hợp lệ. Khi một node xác nhận FAIL, nó gửi thông điệp FAIL cho những node có thể liên lạc được.
+Redis Cluster upgrades `PFAIL` to `FAIL` upon collecting enough failure reports from a **majority of primaries** within a valid time window. When a node confirms FAIL, it broadcasts FAIL to all reachable peers.
 
-Trong `CLUSTER NODES`, flag là:
+In `CLUSTER NODES`, the flag is:
 
 ```text
 fail
 ```
 
-Đây là tín hiệu quan trọng vì nó có thể kích hoạt **replica election và failover**.
+This is a critical signal because it can trigger **replica election and failover**.
 
-### 7.3. Không coi quorum failure detection là giao dịch đồng bộ
+### 7.3. Do Not Mistake Quorum Failure Detection for Synchronous Transactions
 
-Việc đa số primary báo node khác không liên lạc được chủ yếu là cơ chế **phát hiện lỗi và điều phối failover**. Nó không có nghĩa:
+A majority of primaries agreeing a peer is unreachable is purely **failure detection and failover coordination**. It does not mean:
 
-- Replica có đầy đủ mọi write vừa được primary cũ ACK.
-- Không thể có phân vùng mạng.
-- Một commit nghiệp vụ đã được lưu bền trên đĩa.
-- Redis Cluster là database consensus có linearizability.
+- Replicas hold every write ACKed by the old primary.
+- Network partitions cannot happen.
+- Business commits are persisted to disk.
+- Redis Cluster is a linearizable consensus database.
 
-Cần tách rõ **availability**, **replication safety**, **fencing** và **business durability**.
+Separate **availability**, **replication safety**, **fencing**, and **business durability**.
 
-### 7.4. PFAIL vẫn có thể phục vụ slot
+### 7.4. PFAIL Nodes Can Still Serve Slots
 
-Một node bị PFAIL theo góc nhìn của node khác có thể **chưa được nâng thành FAIL**. Redis mô tả các slot thuộc node PFAIL có thể còn phục vụ bình thường, tùy topology và đường kết nối.
+A node marked PFAIL by another node may **not yet be promoted to FAIL**. Redis notes slots on a PFAIL node can continue serving normally depending on topology and client connectivity.
 
-Vì vậy, `cluster_slots_pfail > 0` là cảnh báo cần điều tra mạng và khả năng xảy ra FAIL sắp tới, nhưng chưa mặc định tương đương toàn cụm down.
+Hence `cluster_slots_pfail > 0` warns you to inspect networking and potential impending FAIL, rather than automatically meaning the whole cluster is down.
 
-### 7.5. FAIL có thể tồn tại sau khi TCP kết nối lại
+### 7.5. FAIL Flags Can Persist After TCP Reconnects
 
-Một flag FAIL không đơn giản bị xóa ngay khi node trả `PONG`. Redis có các quy tắc clearing tùy vai trò, trạng thái slot và thời gian. Trên production, hãy để thuật toán cluster và quy trình phục hồi có kiểm soát xử lý, không cố “xóa flag” bằng lệnh cấu hình nguy hiểm mà chưa biết ownership.
+A FAIL flag does not immediately clear just because a node answers `PONG`. Redis clears FAIL under specific rules depending on role, slot state, and timing. In production, let the cluster algorithm and controlled recovery handle clearing rather than running risky config commands without knowing ownership.
 
-## 8. CLUSTER NODES: đọc đúng topology và trạng thái node
+## 8. CLUSTER NODES: Reading Topology and Node States Accurately
 
-Lệnh:
+Command:
 
 ```redis
 CLUSTER NODES
 ```
 
-Đầu ra là các dòng mô tả từng node, trong đó có trường **node ID**, **address**, **flags**, **master ID**, thông tin ping/pong, **config epoch**, trạng thái link và các slot/range.
+Output contains lines describing each node, including **node ID**, **address**, **flags**, **master ID**, ping/pong timestamps, **config epoch**, link state, and slots/ranges.
 
-Ví dụ **giản lược**, các ID/địa chỉ chỉ minh họa:
+**Simplified** example with illustrative IDs/addresses:
 
 ```text
 aaa111 127.0.0.1:7000@17000 myself,master - 0 0 3 connected 0-5460
@@ -395,44 +395,44 @@ eee555 127.0.0.1:7004@17004 slave bbb222 0 0 4 connected
 fff666 127.0.0.1:7005@17005 slave ccc333 0 0 5 connected
 ```
 
-**Node ID thật dài hơn** ví dụ trong bảng, và các giá trị ping/pong/time/epoch thay đổi theo thời điểm. Dùng đoạn trên để hiểu format, không làm input cho script tự động khi chưa kiểm thử parser với output thực.
+**Real node IDs are much longer** than in the table, and ping/pong/epoch values change dynamically. Use the snippet to understand formatting, not as parser test input without validating against real outputs.
 
-### 8.1. Những flag cần nhận ra
+### 8.1. Flags to Recognize
 
-| Flag | Ý nghĩa |
+| Flag | Meaning |
 | --- | --- |
-| `myself` | Node mà client đang hỏi |
-| `master` | Node là primary |
-| `slave` | Node là replica (tên giao thức còn dùng thuật ngữ cũ) |
-| `fail?` | Node được đánh dấu `PFAIL` |
-| `fail` | Node được đánh dấu `FAIL` |
-| `handshake` | Node đang trong quá trình bắt tay/tham gia |
-| `noaddr` | Node chưa có địa chỉ dùng được |
-| `nofailover` | Replica không tự tìm cách failover |
-| `noflags` | Không có flag cụ thể trong mục đó |
+| `myself` | The node answering the client |
+| `master` | Node is a primary |
+| `slave` | Node is a replica (protocol retains legacy term) |
+| `fail?` | Node marked `PFAIL` |
+| `fail` | Node marked `FAIL` |
+| `handshake` | Node mid-handshake/joining |
+| `noaddr` | Node lacks a usable address |
+| `nofailover` | Replica will not attempt auto-failover |
+| `noflags` | No specific flags present in that field |
 
-### 8.2. disconnected không đồng nghĩa fail
+### 8.2. disconnected Does Not Mean fail
 
-Trường `link-state` có thể là:
+The `link-state` field can be:
 
 ```text
 connected
 disconnected
 ```
 
-Một link `disconnected` phản ánh đường **cluster bus từ node đang trả lời** đến node đó. Nó không tự chứng minh node đã được đa số primary xác nhận `FAIL`.
+`disconnected` reflects the **cluster bus link from the responding node** to that peer. It does not by itself prove a majority of primaries marked the node `FAIL`.
 
-Cần đọc **cả flags**, thời gian ping/pong và góc nhìn node khác. Cũng có thể node Redis đang chạy và trả `PING` trên cổng client nhưng **cluster bus không thông**, dẫn tới `PFAIL`/`FAIL`.
+Read **both flags**, ping/pong times, and other nodes' views. A Redis node can also remain alive answering `PING` on the client port while **cluster bus links fail**, triggering `PFAIL`/`FAIL`.
 
-### 8.3. config-epoch và slot ownership
+### 8.3. config-epoch and Slot Ownership
 
-`config-epoch` giúp Redis Cluster hội tụ khi các node có thông tin ownership khác nhau. Trong tình huống hai primary cùng tuyên bố sở hữu một slot, epoch cao hơn theo quy tắc giao thức có thể giành quyền.
+`config-epoch` helps Redis Cluster converge when nodes disagree on ownership. If two primaries claim the same slot, the higher epoch wins per protocol rules.
 
-Không sửa `config-epoch` hoặc đổi owner thủ công khi chưa hiểu tình trạng dữ liệu. Việc “làm cho topology thống nhất” không đồng nghĩa dữ liệu ở primary có epoch cao hơn chắc chắn là đủ nhất cho nghiệp vụ.
+Never edit `config-epoch` or swap owners manually without knowing the data state. "Making topology agree" does not mean the primary with the higher epoch holds the most complete business data.
 
-### 8.4. Đọc slot range inclusive
+### 8.4. Reading Inclusive Slot Ranges
 
-Trong `CLUSTER NODES`:
+In `CLUSTER NODES`:
 
 ```text
 0-5460
@@ -440,26 +440,26 @@ Trong `CLUSTER NODES`:
 10923-16383
 ```
 
-Mỗi đầu mút **đều được tính**. Sai một đơn vị khi kiểm tra sẽ tạo báo cáo nhầm có slot thiếu hoặc slot trùng.
+Both endpoints **are inclusive**. Being off by one in checks causes false missing-slot or duplicate-slot reports.
 
-Nếu node có nhiều khoảng không liên tiếp, có thể xuất hiện nhiều range hoặc số slot riêng lẻ. Không giả định mỗi primary luôn có đúng một range.
+If a node holds non-contiguous ranges, multiple ranges or single slot numbers appear. Never assume each primary always holds exactly one range.
 
-### 8.5. Trạng thái migration trong CLUSTER NODES
+### 8.5. Migration States in CLUSTER NODES
 
-Trong khi resharding, node có thể hiển thị annotation:
+During resharding, a node may display annotations:
 
 ```text
 [1234->-target-node-id]
 [1234-<-source-node-id]
 ```
 
-- `->-`: slot đang **migrating** từ node nguồn.
-- `-<-`: slot đang **importing** ở node đích.
-- Đây là thông tin **cục bộ** của node đang được hỏi.
+- `->-`: slot **migrating** out of source node.
+- `-<-`: slot **importing** into destination node.
+- This is **local** information on the queried node.
 
-Annotation migration **không phải** cách biểu diễn một slot unassigned, cũng không tự đồng nghĩa cluster đã hỏng. Nhưng nếu migration bị kẹt, có thể xuất hiện lỗi `ASK`, `TRYAGAIN` và một số lệnh nhiều key tạm thời không thực hiện được.
+Migration annotations are **not** unassigned slots and do not mean the cluster broke. Still, if migration stalls, `ASK`, `TRYAGAIN`, and temporary multi-key command errors can occur.
 
-## 9. CLUSTER SHARDS và CLUSTER SLOTS: xem bản đồ slot
+## 9. CLUSTER SHARDS and CLUSTER SLOTS: Inspecting the Slot Map
 
 ### 9.1. CLUSTER SHARDS (Redis 7.0+)
 
@@ -467,13 +467,13 @@ Annotation migration **không phải** cách biểu diễn một slot unassigned
 CLUSTER SHARDS
 ```
 
-Đây là giao diện topology có cấu trúc, mô tả các **shard** với:
+A structured topology interface describing **shards** with:
 
-- `slots`: các cặp đầu-cuối của range, **bao gồm** hai đầu.
-- `nodes`: danh sách primary/replica liên quan.
-- Metadata node như `id`, `endpoint`, `ip`, `port`, `role`, `replication-offset` và `health` tùy output/phiên bản.
+- `slots`: start–end pairs, **inclusive** at both ends.
+- `nodes`: list of associated primaries/replicas.
+- Node metadata such as `id`, `endpoint`, `ip`, `port`, `role`, `replication-offset`, and `health` depending on version/output.
 
-`health` của node có thể là:
+Node `health` can be:
 
 ```text
 online
@@ -481,7 +481,7 @@ failed
 loading
 ```
 
-Đây là tín hiệu hữu ích giúp client không route request tới một node chưa sẵn sàng.
+This signal helps clients avoid routing requests to unready nodes.
 
 ### 9.2. CLUSTER SLOTS
 
@@ -489,11 +489,11 @@ loading
 CLUSTER SLOTS
 ```
 
-Cung cấp các range slot và node phục vụ. Lệnh vẫn hữu ích để hỗ trợ client/phiên bản cũ, nhưng với Redis hiện đại `CLUSTER SHARDS` cung cấp metadata mở rộng hơn.
+Returns slot ranges and serving nodes. Still useful for older clients/versions, though modern Redis prefers `CLUSTER SHARDS` for richer metadata.
 
-### 9.3. Cách tìm khoảng slot thiếu từ range
+### 9.3. Finding Missing Slot Ranges from Ranges
 
-Giả sử topology báo:
+Suppose topology reports:
 
 ```text
 0-5460
@@ -501,237 +501,237 @@ Giả sử topology báo:
 9100-16383
 ```
 
-Khoảng trống là **9000..9099**, gồm **100 slot**. Một thuật toán kiểm tra cần:
+The gap is **9000..9099**, totaling **100 slots**. A verification algorithm should:
 
-1. Tạo tập/range đã gán từ output.
-2. Bảo đảm mọi endpoint đều nằm trong `[0,16383]`.
-3. Với mỗi slot, đếm số owner được công bố bởi primary.
-4. Slot có **0 owner** → unassigned.
-5. Slot có **nhiều owner mâu thuẫn** → cần điều tra config epoch/topology đang hội tụ.
-6. Không tự gán chủ sở hữu khi chưa xác minh nguồn dữ liệu và migration state.
+1. Collect assigned sets/ranges from output.
+2. Verify all bounds lie within `[0,16383]`.
+3. Count how many primary-announced owners cover each slot.
+4. Slots with **0 owners** → unassigned.
+5. Slots with **conflicting multiple owners** → investigate config epochs/converging topology.
+6. Never assign ownership without verifying old data locations and migration state.
 
-Chỉ ghép các range của **một node trả lời** chưa đủ để kết luận mọi node khác đã đồng thuận; với sự cố phân vùng, cần so sánh từ nhiều primary.
+Parsing ranges from **a single responding node** does not prove peers agree; during partitions, compare across multiple primaries.
 
-### 9.4. Phân biệt slot thiếu và node đã fail
+### 9.4. Separating Missing Slots from Failed Nodes
 
-Một topology có đủ range `0..16383` vẫn có thể **không dùng được** nếu primary owner của một range đang `FAIL`.
+A topology covering `0..16383` can still be **unusable** if one range's primary owner is `FAIL`.
 
-Ngược lại, một cluster thiếu 100 slot có thể vẫn có đủ sáu node online. **Slot coverage** và **node reachability** phải đo riêng.
+Conversely, a cluster missing 100 slots may still have all six nodes online. **Slot coverage** and **node reachability** must be measured separately.
 
-## 10. redis-cli --cluster check: kiểm tra tự động từ CLI
+## 10. redis-cli --cluster check: Automated CLI Verification
 
-Trong môi trường được phép truy cập Redis Cluster:
+In an environment with Cluster access:
 
 ```bash
 redis-cli --cluster check 127.0.0.1:7000
 ```
 
-Lệnh này giúp kiểm tra topology, slot coverage và một số vấn đề phân phối/ownership được công cụ hỗ trợ.
+This checks topology, slot coverage, and certain distribution/ownership issues supported by the tool.
 
-Kỳ vọng trên cluster khỏe có dòng ý nghĩa như:
+On a healthy cluster, expect a summary line like:
 
 ```text
 [OK] All 16384 slots covered.
 ```
 
-Với cluster lỗi, công cụ có thể báo thiếu slot, cấu hình node không thống nhất hoặc vấn đề migration/slot coverage.
+On a broken cluster, the tool reports missing slots, inconsistent node configs, or open migration/coverage issues.
 
-### 10.1. Đừng coi output [OK] là chứng nhận toàn bộ hệ thống
+### 10.1. Do Not Treat [OK] as Full System Certification
 
-Một phép kiểm tra slot không chứng minh:
+A slot check does not prove:
 
-- RDB/AOF trên mọi node đang ghi thành công.
-- Các replica mới nhất và đầy đủ.
-- Mọi request Java có latency đạt SLO.
-- Không còn key sai schema.
-- Một write vừa ACK không thể mất sau failover.
+- RDB/AOF on every node is writing cleanly.
+- Replicas are caught up and intact.
+- Java requests meet latency SLOs.
+- No keys have malformed schemas.
+- An ACKed write survives every failover.
 
-Cần kết hợp cả metrics ứng dụng, persistence, replica lag và vận hành mạng.
+Combine app metrics, persistence, replica lag, and network monitoring.
 
-### 10.2. Phân biệt check và fix
+### 10.2. Distinguish check from fix
 
 ```text
-redis-cli --cluster check ...   # Kiểm tra
-redis-cli --cluster fix ...     # Có thể thay đổi trạng thái cluster
+redis-cli --cluster check ...   # Read-only check
+redis-cli --cluster fix ...     # Can mutate cluster state
 ```
 
-**Không dùng `--cluster fix` như thao tác chẩn đoán read-only.** Nó có thể điều chỉnh topology/slot ownership theo chiến lược tool; trước khi chạy phải có backup, plan, quyền, đối chiếu dữ liệu và cơ chế rollback.
+**Never run `--cluster fix` as a read-only diagnostic.** It can alter topology/slot ownership per tool heuristics; before running it, prepare backups, a plan, authorization, data reconciliation, and rollback.
 
-### 10.3. Kiểm tra trên nhiều primary khi nghi partition
+### 10.3. Check Across Multiple Primaries When Suspecting Partitions
 
-`--cluster check` từ một điểm truy cập có thể thiếu toàn bộ sự thật nếu nó không đi được tới nhóm node bị phân vùng. Hãy thu `CLUSTER INFO`/`NODES` trực tiếp ở các primary còn truy cập được theo từng phía mạng.
+`--cluster check` from one vantage point can miss the full picture if it cannot reach a partitioned group. Collect `CLUSTER INFO`/`NODES` directly from reachable primaries on each network side.
 
-## 11. CLUSTERDOWN và các lỗi thường đi kèm
+## 11. CLUSTERDOWN and Accompanying Errors
 
-Không phải mọi Redis error đều cùng nguyên nhân:
+Not all Redis errors share the same cause:
 
-| Lỗi | Ý nghĩa chính | Hướng phản ứng |
+| Error | Core meaning | Response path |
 | --- | --- | --- |
-| `CLUSTERDOWN The cluster is down` | Node coi Cluster đang thất bại, không phục vụ theo policy | Kiểm tra `CLUSTER INFO` và nguyên nhân coverage/FAIL/majority |
-| `CLUSTERDOWN Hash slot not served` | Slot liên quan không có đường phục vụ hợp lệ | Tìm owner của slot và topology hiện tại |
-| `MOVED slot host:port` | Slot có owner khác so với node nhận lệnh | Cluster-aware client cập nhật slot map và route lại |
-| `ASK slot host:port` | Redirect tạm khi slot đang migrate | Client dùng `ASKING` theo giao thức, không coi là MOVED vĩnh viễn |
-| `TRYAGAIN` | Thao tác tạm không thể hoàn tất, thường trong migration | Retry bounded/backoff sau khi xác định an toàn |
-| `CROSSSLOT` | Một lệnh nhiều key thuộc **nhiều slot** | Sửa key/hash tag hoặc chia thao tác |
-| `READONLY` | Lệnh ghi nhầm tới replica | Client tìm primary hiện tại |
-| `NOREPLICAS` | Primary có policy yêu cầu replica khỏe nhưng không đủ | Kiểm tra replication và cấu hình fail-closed |
-| `MISCONF` | Một vấn đề cấu hình/persistence ảnh hưởng lệnh ghi | Kiểm tra `INFO persistence`, log và message cụ thể |
-| Timeout | Không nhận reply đúng hạn | Không tự suy command chưa chạy; xem topology, network, idempotency |
+| `CLUSTERDOWN The cluster is down` | Node considers Cluster failed per policy and refuses service | Inspect `CLUSTER INFO` for coverage/FAIL/majority causes |
+| `CLUSTERDOWN Hash slot not served` | Specific slot lacks a valid serving path | Locate slot owner and current topology |
+| `MOVED slot host:port` | Slot owned by another node vs. receiver | Cluster-aware client updates slot map and reroutes |
+| `ASK slot host:port` | Temporary redirect while slot migrates | Client sends `ASKING` per protocol, not permanent MOVED |
+| `TRYAGAIN` | Operation temporarily blocked, often mid-migration | Bounded retry/backoff after checking safety |
+| `CROSSSLOT` | Multi-key command references **multiple slots** | Fix keys/hash tags or split operation |
+| `READONLY` | Write sent to replica by mistake | Client locates current primary |
+| `NOREPLICAS` | Primary policy requires healthy replicas not met | Check replication and fail-closed config |
+| `MISCONF` | Config/persistence error blocking writes | Check `INFO persistence`, logs, exact error text |
+| Timeout | Reply not received in time | Never assume command didn't run; check topology, network, idempotency |
 
-### 11.1. MOVED không phải cluster down
+### 11.1. MOVED Is Not Cluster Down
 
-Ví dụ:
+Example:
 
 ```text
-Client gửi GET foo tới Primary A
-Owner của slot foo là Primary B
-Primary A trả MOVED <slot> <B>
+Client sends GET foo to Primary A
+Slot owner for foo is Primary B
+Primary A returns MOVED <slot> <B>
 ```
 
-Khi client làm mới slot map, request có thể thành công. Lỗi này thường xuất hiện **sau reshard/failover** nếu client vẫn dùng routing cũ.
+Once the client refreshes its slot map, the request succeeds. This commonly happens **after resharding/failover** while a client uses stale routing.
 
-Đừng đổi ownership slot mỗi khi thấy `MOVED`. Việc đầu tiên thường là xác minh **client cluster-aware** và bản đồ topology.
+Never change slot ownership whenever `MOVED` appears. First verify **cluster-aware client** behavior and topology maps.
 
-### 11.2. ASK và TRYAGAIN trong resharding
+### 11.2. ASK and TRYAGAIN During Resharding
 
-Trong giai đoạn migrate slot, key có thể nằm một phần ở source và destination. `ASK` hướng client tạm tới nơi chứa hoặc tạo key; `TRYAGAIN` có thể xuất hiện khi lệnh nhiều key chưa thể xử lý nhất quán trên một node.
+While a slot migrates, keys may split across source and destination. `ASK` temporarily directs the client where the key lives or goes; `TRYAGAIN` arises when multi-key commands cannot execute consistently on one node yet.
 
-Đây **không luôn là slot thiếu hoặc node chết**. Xem annotation migrating/importing trong `CLUSTER NODES` và nhật ký resharding.
+This is **not necessarily missing slots or dead nodes**. Check migrating/importing annotations in `CLUSTER NODES` and resharding logs.
 
-### 11.3. Timeout và idempotency
+### 11.3. Timeouts and Idempotency
 
-Nếu ứng dụng gửi `INCR` rồi mất response, command có thể đã thực thi. Retry nguyên lệnh có thể làm tăng bộ đếm hai lần. Đặc biệt trong failover, outcome có thể **unknown** hoặc ghi ở primary cũ không xuất hiện trên primary mới.
+If an app sends `INCR` and loses the response, the command may already have executed. Retrying verbatim can double-increment the counter. Especially during failover, outcomes may be **unknown**, or a write on the old primary may vanish on the new primary.
 
-Dùng request ID, marker idempotency và nguồn dữ liệu đối soát theo yêu cầu nghiệp vụ. Với trường hợp quan trọng như thanh toán, Redis Cluster không thay thế transaction của hệ lưu trữ phù hợp.
+Use request IDs, idempotency markers, and authoritative reconciliation per business requirements. For critical domains like payments, Redis Cluster does not replace an appropriate transactional store.
 
-## 12. cluster-require-full-coverage: đầy đủ slot hay phục vụ một phần?
+## 12. cluster-require-full-coverage: Full Slots or Partial Serving?
 
-Redis Cluster có cấu hình:
+Redis Cluster configuration:
 
 ```conf
 cluster-require-full-coverage yes
 ```
 
-Thông thường mặc định là `yes` trên Redis Open Source Cluster.
+Typically defaults to `yes` in Redis Open Source Cluster.
 
-### 12.1. Khi yes
+### 12.1. When yes
 
-Nếu một phần keyspace **không còn được phục vụ** vì thiếu owner hoặc primary đã FAIL mà chưa được thay thế, cluster có thể chuyển `cluster_state:fail` và từ chối yêu cầu để tránh dịch vụ hoạt động với cấu hình không đầy đủ.
+If any slice of the keyspace **stops being served** due to missing owners or failed primaries without replacement, the cluster switches `cluster_state:fail` and rejects normal requests to avoid operating with incomplete data.
 
-Ưu điểm: ngăn ứng dụng vô tình coi dữ liệu từng phần là toàn bộ dữ liệu.
+Advantage: prevents apps from mistaking partial results for the full dataset.
 
-Chi phí: một lỗi liên quan một phần slot có thể ảnh hưởng cả request thuộc những slot khác.
+Cost: an outage in a subset of slots impacts requests even for unrelated slots.
 
-### 12.2. Khi no
+### 12.2. When no
 
 ```conf
 cluster-require-full-coverage no
 ```
 
-Redis có thể tiếp tục phục vụ các slot **vẫn có owner khả dụng**, trong khi request tới slot không phục vụ vẫn lỗi.
+Redis keeps serving slots **still having available owners**, while requests to uncovered slots error.
 
-Điều này có thể phù hợp với nghiệp vụ có khả năng chịu **partial availability**, nhưng dễ gây:
+This fits workloads tolerating **partial availability**, yet risks:
 
-- API kết quả thiếu dữ liệu mà không phân biệt được một shard đã down.
-- Thống kê đếm thiếu đơn hàng/user ở những slot lỗi.
-- Workflow xuyên shard chỉ cập nhật được một phần.
-- Vi phạm giả định “đã truy vấn toàn bộ dữ liệu”.
-- Báo cáo dịch vụ “up” giả nếu healthcheck chỉ ping một key.
+- APIs returning incomplete data without noticing one shard is down.
+- Analytics undercounting orders/users in failed slots.
+- Cross-shard workflows partially updating.
+- Breaking assumptions of "queried the whole dataset."
+- False-green service health checks if a probe pings only one key.
 
-### 12.3. no không loại bỏ rủi ro mất majority
+### 12.3. no Does Not Eliminate Majority Loss Risk
 
-Tùy tình trạng phân vùng, một node không liên lạc được với **đa số primary** vẫn có thể coi Cluster bị down. `cluster-require-full-coverage no` không có nghĩa Cluster luôn chấp nhận ghi trong mọi partition.
+Depending on the partition, a node cut off from the **primary majority** may still mark Cluster down. `cluster-require-full-coverage no` does not mean Cluster accepts writes in every partition.
 
-### 12.4. Không thay đổi trong lúc incident theo cảm tính
+### 12.4. Never Flip This Impulsively Mid-Incident
 
-Xem cấu hình:
+Inspect setting:
 
 ```redis
 CONFIG GET cluster-require-full-coverage
 ```
 
-Thay đổi sang `no` là **quyết định sản phẩm/SLO** về partial results, không phải lệnh sửa slot ownership hoặc dữ liệu.
+Switching to `no` is a **product/SLO decision** about partial results, not a command to repair slot ownership or data.
 
-Nếu môi trường phải có báo cáo tài chính toàn diện, partial availability có thể tệ hơn fail-fast vì tạo dữ liệu thiếu mà người dùng không biết.
+If an environment produces comprehensive financial reports, partial availability can be worse than failing fast because it silently produces incomplete figures.
 
-## 13. cluster-allow-reads-when-down: vẫn đọc khi cluster fail?
+## 13. cluster-allow-reads-when-down: Keep Reading While Cluster Fails?
 
-Redis Cluster có cấu hình:
+Redis Cluster configuration:
 
 ```conf
 cluster-allow-reads-when-down no
 ```
 
-Theo cấu hình thông thường, khi Cluster bị đánh dấu fail, node có thể ngừng phục vụ traffic thay vì chỉ từ chối ghi.
+Under standard configs, when Cluster is marked failed, nodes reject traffic rather than merely blocking writes.
 
-Nếu được cấu hình:
+If set to:
 
 ```conf
 cluster-allow-reads-when-down yes
 ```
 
-node có thể cho phép một số lệnh **chỉ đọc** khi cluster đang failed; lệnh ghi bị từ chối trong trạng thái fail.
+nodes may permit certain **read-only** commands while Cluster is failed; writes remain rejected in fail state.
 
-### 13.1. Không nên xem đây là consistency guarantee
+### 13.1. Do Not Treat This as a Consistency Guarantee
 
-Khi Cluster failed:
-- Một node có thể giữ **giá trị cũ**, nhất là khi topology/failover chưa đồng bộ.
-- Một số key có thể không còn khả dụng.
-- Replica read nếu được cho phép vẫn có thể stale.
-- Không có global snapshot hoặc bảo đảm mọi shard nhất quán.
+While Cluster is failed:
+- Nodes may hold **stale values**, especially if topology/failover hasn't converged.
+- Some keys may be unavailable.
+- Replica reads, if permitted, remain potentially stale.
+- No global snapshot or cross-shard consistency guarantee exists.
 
-Do đó, chỉ cho phép reads-when-down nếu nghiệp vụ có thể chấp nhận dữ liệu có thể thiếu/cũ và có cách cảnh báo/đối soát.
+Therefore enable reads-when-down only when business logic tolerates incomplete/stale data and includes clear warnings/reconciliation.
 
-### 13.2. Hai cờ cấu hình có mục đích khác nhau
+### 13.2. Two Flags Serving Distinct Goals
 
-| Cờ | Mục tiêu | Không làm được |
+| Flag | Goal | Cannot do |
 | --- | --- | --- |
-| `cluster-require-full-coverage no` | Cho phép phục vụ slot còn dùng được dù coverage không đầy đủ | Không tự sửa slot mất owner; không tạo majority |
-| `cluster-allow-reads-when-down yes` | Cho phép read trong trạng thái Cluster failed | Không tạo write availability; không đảm bảo dữ liệu fresh |
-| `cluster-node-timeout` | Thời gian nền cho phát hiện node không phản hồi và nhiều cơ chế liên quan | Không trực tiếp sửa network/ownership |
+| `cluster-require-full-coverage no` | Keep serving available slots despite incomplete coverage | Does not fix unowned slots; does not create majority |
+| `cluster-allow-reads-when-down yes` | Allow reads during Cluster failed state | Does not provide write availability or fresh reads |
+| `cluster-node-timeout` | Baseline timeout for unresponsive peer detection and timers | Does not directly fix networking or ownership |
 
-Không tự suy từ tên config rằng chúng tương đương nhau hoặc có thể bật cùng lúc để “giữ service luôn xanh”.
+Never assume from their names that these flags are interchangeable or can be flipped together just to "keep the service green."
 
-## 14. cluster-node-timeout và việc phát hiện nút lỗi
+## 14. cluster-node-timeout and Failing-Node Detection
 
-Cấu hình ví dụ:
+Example configuration:
 
 ```conf
 cluster-node-timeout 15000
 ```
 
-Giá trị được tính bằng **mili giây**.
+Value is in **milliseconds**.
 
-Đây là tham số quan trọng trong phát hiện một node không reachable. Redis sẽ dùng nó cùng heartbeat/gossip và các điều kiện nội bộ để chuyển một node từ trạng thái bình thường sang `PFAIL`, rồi có thể tới `FAIL` khi đa số primary xác nhận.
+This key parameter governs detecting unreachable nodes. Redis uses it alongside heartbeats/gossip and internal checks to transition a node from normal to `PFAIL`, and potentially to `FAIL` once a majority of primaries confirms.
 
-### 14.1. Timeout không phải thời gian failover cố định
+### 14.1. Timeout Is Not a Fixed Failover Duration
 
-Không được suy rằng `cluster-node-timeout=15000` nghĩa là “failover hoàn tất chắc chắn sau đúng 15 giây”.
+Never assume `cluster-node-timeout=15000` guarantees "failover definitely completes in 15 seconds."
 
-Còn các bước:
-- Peer gửi/nhận PING/PONG.
-- PFAIL được nhận định cục bộ.
-- Failure reports lan qua gossip.
-- Đa số primary xác nhận FAIL.
-- Replica đủ điều kiện bầu cử.
-- Bầu epoch mới, promote và thông báo slot ownership.
-- Client cập nhật topology và reconnect.
+Additional steps occur:
+- Peers exchange PING/PONG.
+- Local PFAIL assessment.
+- Failure reports spread via gossip.
+- Majority of primaries confirms FAIL.
+- Eligible replica starts election.
+- New epoch voted, promotion, slot ownership broadcast.
+- Clients refresh topology and reconnect.
 
-Thời gian thực có thể tăng do network, I/O, tải máy và khả năng chọn replica.
+Actual duration grows with network conditions, I/O, machine load, and replica eligibility.
 
-### 14.2. Quá ngắn gây false positive
+### 14.2. Too Short Causes False Positives
 
-Nếu timeout quá thấp so với network RTT, pause VM/GC, CPU hoặc tải cluster bus, những node còn hoạt động có thể bị đánh dấu PFAIL/FAIL không cần thiết, gây failover không mong muốn.
+If the timeout is set too low relative to network RTT, VM/GC pauses, CPU spikes, or cluster bus congestion, healthy nodes may get flagged PFAIL/FAIL unnecessarily, triggering unwanted failovers.
 
-### 14.3. Quá dài kéo dài gián đoạn
+### 14.3. Too Long Prolongs Outages
 
-Nếu timeout quá cao, Cluster có thể phát hiện node thật sự chết chậm, kéo dài thời gian request tới shard lỗi trả timeout và thời gian phục hồi.
+If set too high, Cluster reacts slowly when a node truly crashes, stretching client timeouts and outage recovery times.
 
-Đừng đổi timeout trong production để “chữa” một kết nối bị firewall chặn. Cần sửa mạng/endpoint và đánh giá SLO trước.
+Never tweak timeout in production to "work around" a firewalled connection. Fix networking/endpoints and evaluate SLOs first.
 
-## 15. Cluster bus: node vẫn PONG nhưng cluster vẫn FAIL
+## 15. Cluster Bus: Node Answers PONG Yet Cluster Remains FAIL
 
-Redis Cluster dùng các kết nối **node-to-node cluster bus**, tách với kết nối client thông thường.
+Redis Cluster relies on **node-to-node cluster bus** connections separate from client connections.
 
 ```text
              Java client
@@ -748,203 +748,203 @@ Redis Cluster dùng các kết nối **node-to-node cluster bus**, tách với k
            Redis Primary C
 ```
 
-Ở nhiều deployment Redis Cluster, cluster bus port truyền thống mặc định bằng **data port + 10000**, nhưng có thể cấu hình riêng bằng `cluster-port`/thông tin announce tùy phiên bản và cách triển khai.
+In many Redis Cluster deployments, the cluster bus port traditionally defaults to **data port + 10000**, though explicit ports can be set via `cluster-port`/announce settings depending on version and setup.
 
-### 15.1. Mở cổng client chưa đủ
+### 15.1. Opening Only Client Ports Is Insufficient
 
-Nếu client gọi:
+If a client runs:
 
 ```redis
 PING
 ```
 
-và nhận:
+and receives:
 
 ```text
 PONG
 ```
 
-thì chỉ chứng minh **đường client–Redis process** tại thời điểm đó hoạt động. Redis node có thể không liên lạc được với những primary khác qua cluster bus, gây PFAIL/FAIL hoặc mất majority.
+that proves only that the **client–Redis process path** worked at that instant. The Redis node may still be unable to reach other primaries over the cluster bus, causing PFAIL/FAIL or majority loss.
 
-### 15.2. Kiểm tra các lớp mạng
+### 15.2. Network Layers to Inspect
 
-- Firewall giữa những Redis node.
-- Cluster bus port thực tế, không chỉ công thức data port + 10000.
-- NAT/container advertised IP và port.
-- DNS/hostname announce nếu dùng.
-- Security Group/Kubernetes NetworkPolicy.
-- TLS/cluster bus TLS theo cấu hình và phiên bản.
-- Load balancer có phù hợp giao thức node-to-node không.
-- Hạn mức kết nối, lỗi NIC, packet loss, latency.
+- Firewalls between Redis nodes.
+- Actual cluster bus port, not just assuming data port + 10000.
+- NAT/container advertised IPs and ports.
+- Announced DNS/hostnames if used.
+- Security Groups / Kubernetes NetworkPolicies.
+- TLS / cluster bus TLS per config and version.
+- Whether load balancers break node-to-node protocols.
+- Connection limits, NIC errors, packet loss, latency.
 
-Khi một nhóm node cùng bị PFAIL trong một AZ/subnet, cần xem network partition trước khi kết luận tất cả process Redis đồng thời crash.
+When a group of nodes in one AZ/subnet enters PFAIL simultaneously, check for a network partition before assuming every Redis process crashed at once.
 
-### 15.3. Không đo connectivity bằng một host
+### 15.3. Never Measure Peer Connectivity from One Host
 
-Một probe chạy từ máy A đến máy B không chứng minh **B có thể nói chuyện với C**. Failover và gossip phụ thuộc mạng giữa các Redis nodes; điều tra phải đo theo **đường giao tiếp thực sự của các peer**.
+A probe running from host A to host B does not prove **B can talk to C**. Failover and gossip depend on connectivity among Redis nodes themselves; inspect **actual peer-to-peer paths**.
 
-## 16. Majority của primary và khả năng failover
+## 16. Primary Majority and Failover Capability
 
-Redis Cluster cần khả năng **liên lạc với đa số primary** để phối hợp quyết định nhất định và tránh hai phía phân vùng cùng nhận ghi vô hạn.
+Redis Cluster needs to **reach a majority of primaries** to coordinate key decisions and prevent two partitioned sides from taking writes indefinitely.
 
-Ví dụ ba primary P1/P2/P3:
+Example with three primaries P1/P2/P3:
 
 ```text
-Trước partition:
+Before partition:
   P1 <----> P2 <----> P3
    |         |         |
   R1        R2        R3
 
-Sau partition:
-  Nhóm A: P1, R1        Nhóm B: P2, P3, R2, R3
+After partition:
+  Group A: P1, R1        Group B: P2, P3, R2, R3
         1/3                    2/3
-       thiểu số                đa số
+      minority               majority
 ```
 
-Ở nhóm thiểu số, Redis Cluster có thể chuyển `cluster_state:fail` và từ chối traffic khi nhận thấy không còn majority.
+On the minority side, Redis Cluster transitions to `cluster_state:fail` and stops serving traffic once it detects majority loss.
 
-Ở nhóm đa số, nếu P1 đã bị xác nhận FAIL và R1 không thể được bầu vì cũng bị phân vùng cùng P1, các slot do P1 phục vụ vẫn có thể không có owner khả dụng. Với `cluster-require-full-coverage yes`, **nhóm đa số cũng có thể bị ảnh hưởng toàn bộ cluster** do thiếu slot.
+On the majority side, if P1 is confirmed FAIL yet R1 cannot be elected because R1 sits partitioned with P1, P1's slots still lack an available owner. With `cluster-require-full-coverage yes`, **the majority side can also become unavailable cluster-wide** due to missing slots.
 
-### 16.1. Majority chưa đủ nếu không có replica phù hợp
+### 16.1. Majority Is Not Enough Without an Eligible Replica
 
-Việc đa số primary còn sống không tự thay thế được P1. Phải có replica có thể được bầu hợp lệ cho những slot P1 phục vụ, hoặc P1 phải hồi phục; nếu không, cluster vẫn thiếu khả năng phục vụ những slot đó.
+Having a majority of primaries alive cannot replace P1 by itself. There must be an eligible replica for P1's slots, or P1 must recover; otherwise those slots stay unserved.
 
-### 16.2. Tính khả dụng sau failover
+### 16.2. Availability After Failover
 
-Khi replica R1 ở phía có majority được promote hợp lệ:
-- R1 trở thành primary mới cho các slot của P1.
-- Cluster cập nhật epoch/ownership.
-- Các node khác học topology mới qua gossip.
-- Client có thể nhận `MOVED` cho những key trước đây ở P1.
-- Có thể có khoảng gián đoạn trước khi mọi primary và client hội tụ.
+When replica R1 on the majority side is validly promoted:
+- R1 becomes the new primary for P1's slots.
+- Cluster updates epoch/ownership.
+- Peers learn new topology via gossip.
+- Clients receive `MOVED` for keys formerly on P1.
+- A brief disruption occurs before all primaries and clients converge.
 
-Không dùng `CLUSTER FAILOVER TAKEOVER` để ép một replica trong nhánh thiểu số thành primary, trừ khi có kế hoạch recovery rất cụ thể và hiểu rủi ro split-brain/data loss.
+Never run `CLUSTER FAILOVER TAKEOVER` to force a minority-side replica into primary, unless executing a very specific recovery plan with full awareness of split-brain/data-loss risks.
 
-### 16.3. Dữ liệu đã ACK vẫn có thể mất
+### 16.3. ACKed Data Can Still Be Lost
 
-Redis replication mặc định bất đồng bộ. Một primary cũ có thể đã trả `OK` cho lệnh ghi ngay trước khi fail, nhưng replica được promote chưa nhận lệnh đó. Failover có thể làm mất ghi đã ACK.
+Redis replication is asynchronous by default. An old primary may have returned `OK` to a write right before failing, before the promoted replica received it. Failover can drop ACKed writes.
 
-Các cơ chế `WAIT`/`WAITAOF` có thể tăng mức an toàn theo điều kiện và phiên bản nhưng **không biến Redis Cluster thành hệ thống nhất quán mạnh** hoặc hoàn toàn tránh mất dữ liệu.
+Mechanisms like `WAIT`/`WAITAOF` raise safety margins under specific conditions and versions, yet **do not turn Redis Cluster into a strongly consistent system** or eliminate data loss completely.
 
-## 17. Resharding và ownership tạm thời không nhất quán
+## 17. Resharding and Temporary Inconsistent Ownership
 
-Resharding di chuyển slot từ primary nguồn sang primary đích. Trong lúc chuyển, Redis dùng trạng thái migrating/importing, redirect `ASK` và cập nhật ownership khi dữ liệu đã được di chuyển theo quy trình thích hợp.
+Resharding moves slots from a source primary to a target primary. Mid-transfer, Redis uses migrating/importing states, `ASK` redirects, and updates ownership once keys finish moving properly.
 
 ```text
-Trước:
+Before:
    Slot 8000 -> Primary A
 
-Đang chuyển:
+Migrating:
    A (migrating) ----- keys -----> B (importing)
-   ASK redirect cho một số request
+   ASK redirects for selected requests
 
-Sau:
+After:
    Slot 8000 -> Primary B
-   MOVED redirect đối với client giữ slot map cũ
+   MOVED redirects for clients with stale slot maps
 ```
 
-### 17.1. Importing/migrating không đồng nghĩa slot thiếu
+### 17.1. Importing/Migrating Does Not Mean Missing Slots
 
-Trong khi slot đang chuyển, source có thể vẫn là owner hợp lệ, còn destination nhận yêu cầu thông qua `ASKING` cho những key đã/chưa được chuyển theo giao thức. Không kết luận “slot không có owner” chỉ vì thấy annotation chuyển slot.
+While a slot transfers, source stays the valid official owner while destination handles requests via `ASKING` for keys as moved per protocol. Never claim "slot has no owner" merely upon seeing migration annotations.
 
-### 17.2. Một reshard bị gián đoạn có thể gây lỗi kéo dài
+### 17.2. An Interrupted Reshard Can Cause Persistent Errors
 
-Nếu quy trình bị dừng giữa chừng:
-- Một số key đã sang đích.
-- Một số key vẫn ở nguồn.
-- Client nhận nhiều `ASK` hoặc `TRYAGAIN`.
-- Range/epoch có thể chưa hội tụ đúng.
-- Công cụ kiểm tra có thể cảnh báo open slots hoặc trạng thái migration chưa hoàn tất.
+If interrupted mid-way:
+- Some keys sit on destination.
+- Some keys stay on source.
+- Clients hit frequent `ASK` or `TRYAGAIN`.
+- Ranges/epochs may fail to converge cleanly.
+- Check tools warn of open slots or incomplete migrations.
 
-**Không tự chạy script gán owner lại** khi chưa biết dữ liệu đang nằm ở hai bên thế nào. Cần kế hoạch hoàn tất hoặc rollback migration có kiểm kê key, backup và xác minh.
+**Never run scripts reassigning owners blindly** before checking how data sits on both sides. You need a completion or rollback plan backed by key inventory, backups, and verification.
 
-### 17.3. Tại sao MGET nhiều key cùng slot có thể tạm lỗi?
+### 17.3. Why Can Same-Slot MGET Temporarily Error?
 
-Trong lúc reshard, hai key thuộc **cùng slot** có thể đang nằm trên các node khác nhau. Một lệnh `MGET` cùng slot đôi khi vẫn trả `TRYAGAIN` để tránh thực thi ở trạng thái chưa thể đáp ứng an toàn.
+Mid-reshard, two keys sharing the **same slot** may temporarily sit on two different nodes. A same-slot `MGET` can return `TRYAGAIN` rather than executing inconsistently.
 
-Đây là điều khác với `CROSSSLOT` (các key thuộc **slot khác nhau** do cách đặt tên/key layout).
+This differs from `CROSSSLOT` (keys belonging to **different slots** by key naming/layout).
 
-## 18. Quy trình chẩn đoán không phá dữ liệu: sáu lớp kiểm tra
+## 18. Non-Destructive Diagnostics: Six Verification Layers
 
-Một runbook có ích cần đặt **quan sát trước sửa đổi**. Với một incident Redis Cluster, có thể chia thành sáu lớp:
+A solid runbook puts **observation before mutation**. For a Redis Cluster incident, check six layers:
 
 ```text
-Lớp 1: Ứng dụng
-  Timeout, CLUSTERDOWN, MOVED, error rate, affected keys
+Layer 1: Application
+  Timeouts, CLUSTERDOWN, MOVED, error rates, affected keys
                   |
                   v
-Lớp 2: Cluster health
+Layer 2: Cluster health
   CLUSTER INFO, slots assigned/ok/pfail/fail
                   |
                   v
-Lớp 3: Slot ownership
+Layer 3: Slot ownership
   CLUSTER SHARDS/SLOTS, CLUSTER NODES, ranges
                   |
                   v
-Lớp 4: Redis processes / network
+Layer 4: Redis processes / network
   ROLE, INFO replication, PING, cluster bus, routing
                   |
                   v
-Lớp 5: Persistence / resources
+Layer 5: Persistence / resources
   INFO persistence, memory, disk, CPU, OOM, logs
                   |
                   v
-Lớp 6: Recovery and verification
+Layer 6: Recovery and verification
   restore connectivity/failover/migration, then cross-check
 ```
 
-### 18.1. Lớp 1 — Thu dấu hiệu từ ứng dụng
+### 18.1. Layer 1 — Gather Application Signals
 
-Trước hết trả lời:
+First answer:
 
-- Lỗi có ảnh hưởng **mọi key** hay chỉ một nhóm key/slot?
-- Chỉ write bị lỗi hay cả GET?
-- Lỗi xuất hiện trên một service/client hay toàn bộ?
-- Có `MOVED`/`ASK`/`TRYAGAIN` tăng sau thay đổi topology không?
-- Có bản deploy client Java, thay chứng chỉ/TLS hoặc thay firewall gần đây không?
-- Lỗi theo thời gian đã bắt đầu trước hay sau quá trình resharding/failover?
-- Các request đã timeout có tác dụng ghi không chắc chắn không?
+- Do errors hit **every key** or just a specific key/slot group?
+- Are only writes failing or GETs too?
+- Is one service/client failing or all of them?
+- Did `MOVED`/`ASK`/`TRYAGAIN` spike after a topology event?
+- Was there a recent Java client deploy, TLS cert change, or firewall update?
+- Did errors begin before or after resharding/failover?
+- Do timed-out requests carry uncertain write side effects?
 
-Nếu chỉ một client báo `MOVED` và những client khác chạy bình thường, đừng mặc nhiên thực hiện thao tác cứu cluster.
+If only one client logs `MOVED` while peers run cleanly, never rush to alter the Redis cluster.
 
-### 18.2. Lớp 2 — CLUSTER INFO trên nhiều primary
+### 18.2. Layer 2 — CLUSTER INFO Across Multiple Primaries
 
-Đọc `CLUSTER INFO` từ ít nhất hai node còn truy cập được, tốt nhất là mọi primary:
+Read `CLUSTER INFO` from at least two reachable nodes, ideally every primary:
 
 ```redis
 CLUSTER INFO
 ```
 
-Ghi lại **đồng thời**:
+Record **together**:
 - Host/port/node ID.
-- Timestamp quan sát.
+- Observation timestamp.
 - `cluster_state`.
 - `cluster_slots_assigned`, `cluster_slots_ok`, `cluster_slots_pfail`, `cluster_slots_fail`.
 - `cluster_known_nodes`, `cluster_size`, `cluster_current_epoch`.
 
-Nếu hai node có trạng thái khác nhau, đó là **dữ kiện điều tra**, không nên lấy một node bất kỳ làm sự thật duy nhất.
+If two nodes report different states, that is **investigative evidence**—never treat one random node as the sole truth.
 
-### 18.3. Lớp 3 — Đối chiếu range và role
+### 18.3. Layer 3 — Compare Ranges and Roles
 
 ```redis
 CLUSTER NODES
 CLUSTER SHARDS
 ```
 
-Nếu Redis cũ chưa có `CLUSTER SHARDS`, dùng `CLUSTER SLOTS`.
+On older Redis lacking `CLUSTER SHARDS`, use `CLUSTER SLOTS`.
 
-Kiểm tra:
-- Range bao phủ 0..16383 chưa?
-- Có số slot nào không xuất hiện?
-- Có slot được hai node cùng nhận quyền không?
-- Primary có flag `fail?` hoặc `fail`?
-- Replica nào theo primary bị lỗi?
-- Có annotation `migrating`/`importing` chưa hoàn tất?
-- Config epoch và node IDs có nhất quán giữa các primary?
+Verify:
+- Do ranges cover 0..16383?
+- Are any slot numbers missing?
+- Do two nodes claim ownership of the same slot?
+- Do primaries show `fail?` or `fail` flags?
+- Which replicas follow any failing primary?
+- Are there unfinished `migrating`/`importing` annotations?
+- Do config epochs and node IDs agree across primaries?
 
-### 18.4. Lớp 4 — Kiểm tra kết nối và replication
+### 18.4. Layer 4 — Check Connectivity and Replication
 
-Trên từng Redis node được phép truy cập:
+On each accessible Redis node:
 
 ```redis
 PING
@@ -952,11 +952,11 @@ ROLE
 INFO replication
 ```
 
-`PING` có thể thành công nhưng `ROLE`/cluster gossip sai. Trên replica, chú ý `master_link_status` và sync state; trên primary, xem số replica connected và replication offsets.
+`PING` may succeed while `ROLE`/cluster gossip is broken. On replicas check `master_link_status` and sync state; on primaries inspect connected replica counts and offsets.
 
-Kết hợp log hệ thống để kiểm tra node-to-node cluster bus. Không đổi slot ownership chỉ vì một link đang `disconnected`.
+Combine with system logs to check node-to-node cluster bus links. Never alter slot ownership solely because a link shows `disconnected`.
 
-### 18.5. Lớp 5 — Kiểm tra tài nguyên/persistence
+### 18.5. Layer 5 — Check Resources and Persistence
 
 ```redis
 INFO persistence
@@ -964,67 +964,67 @@ INFO memory
 INFO stats
 ```
 
-Tìm:
-- RDB/AOF lỗi và `MISCONF`.
-- Process OOM/restart, thiếu memory cho `fork()`.
-- Disk đầy/read-only.
-- CPU nghẽn khiến heartbeat trễ.
+Look for:
+- RDB/AOF failures and `MISCONF`.
+- OOM/process restarts or insufficient RAM for `fork()`.
+- Full or read-only disks.
+- CPU saturation delaying heartbeats.
 - File descriptor/connection exhaustion.
-- Network packet loss/timeout giữa node.
+- Inter-node packet loss or timeouts.
 
-Các lỗi này có thể **gây PFAIL/FAIL như hiệu ứng thứ cấp**.
+These faults frequently **trigger PFAIL/FAIL as secondary symptoms**.
 
-### 18.6. Lớp 6 — Khôi phục và xác minh
+### 18.6. Layer 6 — Recover and Verify
 
-Chỉ sau khi phân loại chính xác mới chọn:
-- Sửa firewall/routing/cluster bus.
-- Khởi động lại node với dữ liệu cũ được bảo vệ đúng cách.
-- Khôi phục replication/failover theo quy trình được phê duyệt.
-- Hoàn tất hoặc rollback resharding đã bị gián đoạn.
-- Gán các slot thực sự unassigned dựa trên kế hoạch ownership và dữ liệu.
-- Khắc phục loss of majority.
-- Cập nhật client slot map hoặc cấu hình discovery.
+Only after accurate classification, choose to:
+- Repair firewalls/routing/cluster bus.
+- Restart nodes while protecting existing data safely.
+- Execute approved replication/failover recovery.
+- Complete or roll back interrupted resharding.
+- Assign truly unassigned slots per ownership plans and data location.
+- Restore lost majority.
+- Refresh client slot maps or discovery settings.
 
-Khi khôi phục, xác nhận **mọi slot và primary**, không chỉ một request `GET` đã thành công.
+Upon recovery, verify **every slot and primary**, never just one passing `GET`.
 
-## 19. Ma trận CLUSTER INFO: đọc chỉ số và suy luận có giới hạn
+## 19. CLUSTER INFO Matrix: Reading Metrics Without Over-Inferring
 
-Các dòng sau là **tình huống minh họa**, không phải dữ liệu thu từ một cluster thật:
+The rows below are **illustrative scenarios**, not live data from a real cluster:
 
-| Tình huống | State | Assigned | OK | PFAIL | FAIL | Nhận định đầu tiên |
+| Scenario | State | Assigned | OK | PFAIL | FAIL | First assessment |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| A — Khỏe | `ok` | 16384 | 16384 | 0 | 0 | Slot đầy đủ, không có node bị PFAIL/FAIL theo góc nhìn này |
-| B — Thiếu 100 slot | `fail` | 16284 | 16284 | 0 | 0 | Có slot unassigned |
-| C — Primary FAIL | `fail` | 16384 | 10923 | 0 | 5461 | Một primary giữ 5461 slot bị đánh dấu FAIL |
-| D — PFAIL tạm | Có thể `ok` | 16384 | 10923 | 5461 | 0 | Một primary bị nghi ngờ mất liên lạc |
-| E — Mất đa số | `fail` | 16384 | Có thể vẫn rất cao | Tùy node | Tùy node | Cần xem partition/quorum, không chỉ slot |
-| F — Partial coverage | Có thể `ok` nếu policy cho phép | 16284 | 16284 | 0 | 0 | Không đồng nghĩa truy cập được các slot thiếu |
+| A — Healthy | `ok` | 16384 | 16384 | 0 | 0 | Full slots, zero PFAIL/FAIL nodes from this view |
+| B — 100 slots missing | `fail` | 16284 | 16284 | 0 | 0 | Unassigned slots exist |
+| C — Primary FAIL | `fail` | 16384 | 10923 | 0 | 5461 | A primary holding 5,461 slots is marked FAIL |
+| D — Temporary PFAIL | Possibly `ok` | 16384 | 10923 | 5461 | 0 | One primary suspected unreachable |
+| E — Majority lost | `fail` | 16384 | May still be high | Varies | Varies | Check partition/quorum, not just slots |
+| F — Partial coverage | Possibly `ok` if policy permits | 16284 | 16284 | 0 | 0 | Does not mean missing slots are reachable |
 
-### 19.1. Vì sao PFAIL chưa nhất thiết dẫn đến cluster_state:fail?
+### 19.1. Why Doesn't PFAIL Always Cause cluster_state:fail?
 
-PFAIL là trạng thái **nghi ngờ** của một node; Redis chưa xác nhận bằng failure reports của đa số primary. Các slot được đánh dấu PFAIL chưa tự là các slot ở trạng thái FAIL. Tuy nhiên, client có thể gặp timeout khi gửi request tới node nghi ngờ lỗi, nên không được bỏ qua cảnh báo.
+PFAIL is a node's **suspicion**; Redis has not yet confirmed it via failure reports from a majority of primaries. PFAIL slots are not automatically FAIL slots. Still, clients may time out hitting the suspected node, so never ignore the alert.
 
-### 19.2. Vì sao đủ 16.384 slot chưa đủ để gọi cụm khỏe?
+### 19.2. Why Are 16,384 Assigned Slots Insufficient for Health?
 
-Assigned chỉ nói **có thông tin owner**, không chứng minh owner đang reachable/healthy. Trong tình huống C, tất cả slot đều assigned nhưng 5.461 slot thuộc primary FAIL.
+Assigned only means **an owner record exists**, not that the owner is reachable/healthy. In scenario C, all slots are assigned while 5,461 sit on a FAIL primary.
 
-### 19.3. Vì sao có khi state=fail mà slots_ok cao?
+### 19.3. Why Can state=fail Occur Alongside High slots_ok?
 
-Nếu một node ở phía thiểu số không liên lạc được với majority, nó có thể đánh dấu cluster failed do **network partition/quorum**. Số slot mà nó đã học trong topology vẫn có thể đầy đủ hoặc chỉ mới có PFAIL.
+A node stranded in a minority partition cut off from majority marks the cluster failed due to **network partition/quorum**. Its cached topology may still list full assigned slots or only recent PFAILs.
 
-### 19.4. Các con số thay đổi theo thời điểm
+### 19.4. Numbers Shift Over Time
 
-`CLUSTER INFO` là một **snapshot** tại thời điểm hỏi. Trong failover, các node có thể nhất thời báo khác nhau; không lấy hai ảnh chụp cách nhau nhiều giây rồi suy có lỗi số học.
+`CLUSTER INFO` is a point-in-time **snapshot**. During failover, nodes briefly disagree; never compare two snapshots taken seconds apart and assume an arithmetic bug.
 
-## 20. Bài thực hành CLI A — kiểm tra cluster khỏe
+## 20. CLI Practice A — Inspecting a Healthy Cluster
 
-Chỉ dùng cluster thử nghiệm đã được cung cấp, với quyền đọc các lệnh quản trị:
+Use only a provided test cluster with read access for admin commands:
 
 ```bash
 redis-cli -c -h 127.0.0.1 -p 7000
 ```
 
-Trong CLI:
+Inside CLI:
 
 ```redis
 PING
@@ -1033,45 +1033,45 @@ CLUSTER NODES
 CLUSTER SHARDS
 ```
 
-Trên Redis trước 7.0, thay `CLUSTER SHARDS` bằng:
+On Redis older than 7.0, replace `CLUSTER SHARDS` with:
 
 ```redis
 CLUSTER SLOTS
 ```
 
-### 20.1. Kết quả mong đợi
+### 20.1. Expected Results
 
-- `PING` trả `PONG`.
-- `CLUSTER INFO` trả `cluster_state:ok`.
+- `PING` returns `PONG`.
+- `CLUSTER INFO` returns `cluster_state:ok`.
 - `cluster_slots_assigned:16384`.
 - `cluster_slots_ok:16384`.
 - `cluster_slots_pfail:0`, `cluster_slots_fail:0`.
-- `CLUSTER SHARDS` mô tả các range không có gap ở 0..16383.
-- Các primary/replica có trạng thái như topology dự kiến.
+- `CLUSTER SHARDS` describes gap-free ranges spanning 0..16383.
+- Primaries/replicas match expected topology.
 
-### 20.2. Không phán đoán từ một dấu hiệu
+### 20.2. Never Judge from One Signal
 
-Dù `PING` và `GET` đều thành công, hãy cố ý trả lời: “Đã kiểm tra được **bao nhiêu slot**?” Nếu chỉ query một key, bạn mới biết một đường truy cập hoạt động, **không biết cả 16.384 slot**.
+Even when `PING` and `GET` succeed, deliberately ask: "**How many slots** did I actually check?" Querying one key verifies only one path, **not all 16,384 slots**.
 
-## 21. Bài thực hành CLI B — kiểm tra slot map không cần sửa
+## 21. CLI Practice B — Inspecting the Slot Map Read-Only
 
-Chạy từ shell ở máy có `redis-cli`:
+Run from a shell with `redis-cli`:
 
 ```bash
 redis-cli --cluster check 127.0.0.1:7000
 ```
 
-Đọc output và ghi lại:
+Read output and note:
 
-1. Có báo đầy đủ 16.384 slot?
-2. Có cảnh báo open slots/importing/migrating?
-3. Số primary thực đang giữ slot?
-4. Có node unreachable hoặc topology không nhất quán?
-5. Đầu ra ở lần chạy này có khác với một primary khác?
+1. Are all 16,384 slots reported covered?
+2. Any warnings for open slots/importing/migrating?
+3. How many primaries actually hold slots?
+4. Any unreachable nodes or topology inconsistencies?
+5. Does output here match another primary?
 
-### 21.1. Nếu thấy cảnh báo, không bấm “fix” ngay
+### 21.1. If Warnings Appear, Do Not Immediately Hit "fix"
 
-Trong các bài lab sau, **chỉ phân tích output**. Không chạy:
+In the exercises below, **only analyze output**. Do not run:
 
 ```text
 redis-cli --cluster fix ...
@@ -1079,29 +1079,29 @@ redis-cli --cluster reshard ...
 redis-cli --cluster rebalance ...
 ```
 
-trừ khi một bài thực hành quản trị riêng đã cấp quyền, xác nhận backup và có hướng dẫn recovery rõ ràng.
+unless a dedicated admin lab explicitly authorizes it, backups are confirmed, and a clear recovery guide is provided.
 
-### 21.2. Kiểm tra CLUSTER KEYSLOT để xác định key bị ảnh hưởng
+### 21.2. Using CLUSTER KEYSLOT to Identify Affected Keys
 
-Nếu Java log lỗi với key:
+If Java logs an error on key:
 
 ```text
 prod:shop:order:{order42}:state
 ```
 
-thì có thể kiểm tra:
+you can check:
 
 ```redis
 CLUSTER KEYSLOT prod:shop:order:{order42}:state
 ```
 
-Sau đó ánh xạ **số slot trả về** tới `CLUSTER SHARDS`/`NODES` để tìm primary/replica và tình trạng ownership.
+Then map the **returned slot number** in `CLUSTER SHARDS`/`NODES` to find the primary/replica and ownership status.
 
-Đừng suy rằng chuỗi `order42` ứng với một số slot cụ thể khi chưa chạy lệnh hoặc hàm CRC16 đúng.
+Never guess which slot `order42` maps to without running the command or a proper CRC16 function.
 
-## 22. Bài thực hành phân loại PFAIL và FAIL
+## 22. Practice Classifying PFAIL and FAIL
 
-Giả sử các kết quả `CLUSTER NODES` minh họa:
+Suppose `CLUSTER NODES` shows this illustrative output:
 
 ```text
 aaa111 10.0.0.11:7000@17000 master - 0 0 3 connected 0-5460
@@ -1109,42 +1109,42 @@ bbb222 10.0.0.12:7000@17000 master,fail? - 0 0 4 disconnected 5461-10922
 ccc333 10.0.0.13:7000@17000 master - 0 0 5 connected 10923-16383
 ```
 
-Câu hỏi:
-- Node nào đang bị nghi ngờ không reachable?
-- Các slot của node đó nằm trong khoảng nào?
-- `fail?` đã đủ để kết luận quá trình failover hoàn tất chưa?
-- Cần hỏi các node khác xem họ có cùng đánh giá hay không?
-- Nếu cấu hình replication có replica B, replica đó đang ở trạng thái gì?
+Questions:
+- Which node is suspected unreachable?
+- Which slot range does it hold?
+- Does `fail?` mean failover already completed?
+- Should peers be queried to see if they agree?
+- If replication includes replica B, what state is it in?
 
-Sau đó nếu flag chuyển thành:
+Later, if the flag transitions to:
 
 ```text
 master,fail
 ```
 
-hãy mô tả quá trình có thể xảy ra: gossip failure reports, đa số primary xác nhận, replica election nếu có replica đủ điều kiện, thay đổi ownership và client nhận redirect.
+describe what happens next: gossiped failure reports, primary majority confirmation, replica election if eligible, ownership switch, and client redirects.
 
-### 22.1. Kiểm tra failure reports
+### 22.1. Checking Failure Reports
 
-Redis Cluster hỗ trợ:
+Redis Cluster supports:
 
 ```redis
 CLUSTER COUNT-FAILURE-REPORTS <node-id>
 ```
 
-Thay `<node-id>` bằng ID đầy đủ của node cần quan sát. Lệnh trả **số failure report chưa hết hạn mà node nhận lệnh đang giữ từ các node khác**. Nó **không bao gồm nhận định riêng của node đang trả lời**.
+Replace `<node-id>` with the full ID of the target node. It returns **the number of unexpired failure reports the queried node holds from peers**. It **excludes the queried node's own assessment**.
 
-Đây là chỉ số hỗ trợ debug, không phải công thức duy nhất để dự đoán chính xác thời điểm failover.
+This aids debugging, rather than serving as a sole predictor of exact failover timing.
 
-### 22.2. Vì sao “số report = 0” không chứng minh node khỏe?
+### 22.2. Why "0 reports" Does Not Prove a Node Is Healthy
 
-Failure reports có **thời gian tồn tại giới hạn** (theo giao thức thường liên quan hai lần node timeout), và kết quả phụ thuộc node được hỏi. Một node mới mất kết nối hoặc một partition khiến gossip chưa đến có thể trả 0 dù network đang có vấn đề.
+Failure reports have a **finite lifetime** (per protocol, typically tied to twice the node timeout), and results depend on which node is asked. A freshly disconnected node or a partition blocking gossip can report 0 even during an active outage.
 
-Hãy kết hợp `CLUSTER NODES`, `CLUSTER INFO`, node logs và kiểm tra cluster bus.
+Combine `CLUSTER NODES`, `CLUSTER INFO`, node logs, and cluster bus checks.
 
-## 23. Bài thực hành mô phỏng slot thiếu trên giấy
+## 23. Paper Exercise: Simulating Missing Slots
 
-Không cần phá topology thật. Giả sử `CLUSTER SHARDS` từ một node trả:
+No need to break a real topology. Suppose `CLUSTER SHARDS` from a node returns:
 
 ```text
 Primary A: 0-5460
@@ -1152,27 +1152,27 @@ Primary B: 5461-9999
 Primary C: 10100-16383
 ```
 
-Hãy tính:
-- Tổng assigned là bao nhiêu?
-- Range nào thiếu?
-- Có thể kết luận primary B đã chết không?
-- `cluster_slots_fail` có bắt buộc lớn hơn 0 không?
-- Với `cluster-require-full-coverage yes`, điều gì có thể xảy ra với các request?
+Calculate:
+- What is total assigned?
+- Which range is missing?
+- Can we conclude primary B died?
+- Must `cluster_slots_fail` be greater than 0?
+- Under `cluster-require-full-coverage yes`, what happens to requests?
 
-**Lời giải:**
+**Solution:**
 
-- Khoảng thiếu là `10000..10099`.
-- Số slot thiếu = `10099 - 10000 + 1 = 100`.
-- Số assigned = `16384 - 100 = 16284`.
-- Không có căn cứ kết luận một node đã chết; có thể chỉ là slot mapping không đầy đủ.
-- `cluster_slots_fail` có thể vẫn bằng 0.
-- Cluster có thể bị đánh dấu `fail` do thiếu coverage.
+- Missing range is `10000..10099`.
+- Missing slot count = `10099 - 10000 + 1 = 100`.
+- Assigned count = `16384 - 100 = 16284`.
+- No evidence any node died; it may just be incomplete slot mapping.
+- `cluster_slots_fail` can still be 0.
+- Cluster can be marked `fail` due to insufficient coverage.
 
-**Điều không nên làm:** tự chạy `CLUSTER ADDSLOTS 10000 ... 10099` lên primary nào đó chưa kiểm tra dữ liệu/key ownership cũ. Đây không phải chỉ là phép điền số vào bảng.
+**What never to do:** blindly run `CLUSTER ADDSLOTS 10000 ... 10099` on an arbitrary primary without checking old data/key ownership. This is not just filling blanks in a spreadsheet.
 
-## 24. Bài thực hành mô phỏng node bị lỗi trên giấy
+## 24. Paper Exercise: Simulating a Failed Node
 
-Topology ban đầu:
+Initial topology:
 
 ```text
 P1: 0-5460        Replica R1
@@ -1180,69 +1180,69 @@ P2: 5461-10922    Replica R2
 P3: 10923-16383   Replica R3
 ```
 
-Giả sử P2 crash, R2 vẫn healthy và kết nối được đa số primary.
+Suppose P2 crashes while R2 stays healthy and reaches a majority of primaries.
 
-### 24.1. Giai đoạn trước failover
+### 24.1. Pre-Failover Phase
 
-- `CLUSTER NODES` trên các node khác có thể gắn `fail?`, rồi `fail` cho P2.
-- Các slot `5461..10922` có thể tạm không phục vụ.
-- Với full coverage được yêu cầu, `cluster_state` có thể chuyển fail.
-- Client có thể nhận timeout hoặc CLUSTERDOWN.
+- `CLUSTER NODES` on peers flags P2 `fail?`, then `fail`.
+- Slots `5461..10922` temporarily fail to serve.
+- With full coverage required, `cluster_state` can switch to fail.
+- Clients may see timeouts or CLUSTERDOWN.
 
-### 24.2. Giai đoạn sau failover hợp lệ
+### 24.2. Post-Valid-Failover Phase
 
-- R2 được bầu và trở thành primary mới.
-- Ownership `5461..10922` chuyển sang R2.
-- `cluster_slots_ok` có thể trở lại 16384.
-- `cluster_slots_fail` có thể về 0 sau khi topology hội tụ.
-- Client cũ nhận `MOVED` và làm mới slot map.
+- R2 wins election and promotes to new primary.
+- Ownership of `5461..10922` shifts to R2.
+- `cluster_slots_ok` returns to 16384.
+- `cluster_slots_fail` drops to 0 once topology converges.
+- Stale clients get `MOVED` and refresh slot maps.
 
-### 24.3. Điều gì còn phải kiểm tra?
+### 24.3. What Else Must Be Verified?
 
-- Replica R2 có thật sự đủ dữ liệu mới nhất theo SLA không?
-- Các write trước khi P2 crash đã replicate chưa?
-- Replica R2 đang có RDB/AOF khỏe không?
-- Những client bị timeout có write outcome không chắc chắn không?
-- Sau failover, P2 cũ trở lại có được cấu hình đúng thành replica không?
-- Các request nghiệp vụ đã dùng idempotency chưa?
+- Does Replica R2 actually hold sufficiently fresh data per SLA?
+- Did writes right before P2's crash replicate?
+- Are RDB/AOF on Replica R2 healthy?
+- Do timed-out clients hold uncertain write outcomes?
+- When old P2 returns, is it cleanly reconfigured as a replica?
+- Did business requests use idempotency?
 
-Một cluster chuyển từ fail sang ok **không bảo đảm không mất dữ liệu đã ACK** trong thời điểm failover.
+A cluster flipping from fail back to ok **does not guarantee zero ACKed data loss** during failover.
 
-## 25. Tình huống lỗi: cluster bị chia mạng
+## 25. Failure Scenario: Split-Brain Network Partition
 
-Giả sử ba primary và các replica chia thành hai phía:
+Suppose three primaries and replicas split into two sides:
 
 ```text
-Nhóm A: P1, R1              Nhóm B: P2, P3, R2, R3
-         1/3                         2/3 primary
-         thiểu số                    đa số
+Group A: P1, R1              Group B: P2, P3, R2, R3
+         1/3                         2/3 primaries
+       minority                    majority
 ```
 
-### 25.1. Nhóm thiểu số
+### 25.1. Minority Group
 
-P1 có thể mất liên lạc với đa số primary. Sau khoảng thời gian/điều kiện của giao thức, nó có thể chuyển `cluster_state:fail` và từ chối các command để tránh tiếp tục phục vụ như bình thường trong partition.
+P1 loses contact with the primary majority. After the protocol timeout/conditions, it switches to `cluster_state:fail` and rejects commands to avoid serving abnormally during the partition.
 
-### 25.2. Nhóm đa số
+### 25.2. Majority Group
 
-P2/P3 có thể xác nhận P1 `FAIL`. Tuy nhiên, nếu R1 cũng ở phía P1, không có replica phù hợp ở phía đa số để thay thế P1. Những slot của P1 thiếu đường phục vụ.
+P2/P3 confirm P1 `FAIL`. However, because R1 is trapped on P1's side, no eligible replica sits on the majority side to replace P1. P1's slots lack a serving path.
 
-Với `cluster-require-full-coverage yes`, nhóm đa số **cũng có thể** không phục vụ yêu cầu bình thường dù họ chiếm đa số primary.
+Under `cluster-require-full-coverage yes`, the majority side **also stops serving normal requests** despite holding a majority of primaries.
 
-### 25.3. Nếu R1 nằm ở nhóm đa số?
+### 25.3. What if R1 Sits on the Majority Side?
 
-Khi một replica của P1 có đủ điều kiện và giành được phiếu bầu từ majority, R1 có thể được promote để tiếp nhận slot của P1. Sau đó nhóm đa số có thể khôi phục khả năng phục vụ.
+When P1's replica is eligible and wins majority votes, R1 promotes to take over P1's slots, restoring service on the majority side.
 
-Tình huống vẫn cần đánh giá **replication lag và mất acknowledged write**.
+You must still assess **replication lag and lost ACKed writes**.
 
-### 25.4. Không tự ép hai nhánh thành hai cluster hoạt động
+### 25.4. Never Force Both Halves into Two Live Clusters
 
-Không dùng `CLUSTER RESET`, `FAILOVER TAKEOVER` hay tùy tiện đổi cấu hình epoch để “cho cả hai nhóm chạy” khi chưa có kế hoạch chống split-brain và reconciliation. Với dữ liệu giao dịch, yêu cầu correctness có thể buộc tạm dừng write đến khi topology thống nhất.
+Never run `CLUSTER RESET`, `FAILOVER TAKEOVER`, or manually tweak config epochs to "let both halves run" without split-brain prevention and reconciliation plans. For transactional data, correctness may require pausing writes until topology unifies.
 
-## 26. Java/Jedis: health probe quan sát CLUSTER INFO
+## 26. Java/Jedis: Health Probe Observing CLUSTER INFO
 
-Giám sát chỉ qua `PING` là chưa đủ. Một probe nên lấy `CLUSTER INFO` từ **từng node cần theo dõi**, và kiểm tra các invariant cụ thể.
+Monitoring via `PING` alone is insufficient. A probe should fetch `CLUSTER INFO` from **every monitored node** and check explicit invariants.
 
-Ví dụ Java dùng Jedis trên endpoint Redis Cluster được phép truy cập. API `Jedis.clusterInfo()` được minh họa theo những phiên bản Jedis có hỗ trợ lệnh này; cần xác minh version và cấu hình TLS/auth của dự án.
+Java example using Jedis against an authorized Redis Cluster endpoint. `Jedis.clusterInfo()` is illustrated for Jedis versions supporting it; verify your project's exact version and TLS/auth setup.
 
 ```java
 import java.util.HashMap;
@@ -1311,7 +1311,7 @@ public final class RedisClusterHealthProbe {
     }
 
     public static void main(String[] args) {
-        // Chỉ là endpoint lab được phép truy cập.
+        // Authorized lab endpoint only.
         try (Jedis jedis = new Jedis("127.0.0.1", 7000)) {
             ClusterHealth h = read(jedis);
 
@@ -1333,129 +1333,129 @@ public final class RedisClusterHealthProbe {
 }
 ```
 
-### 26.1. fullyHealthy là điều kiện của probe, không phải định nghĩa mọi SLO
+### 26.1. fullyHealthy Is a Probe Condition, Not Every SLO
 
-Hàm `fullyHealthy()` trên cố tình **nghiêm ngặt**: chỉ đạt khi slot đầy đủ, không có PFAIL/FAIL và node báo `ok`.
+`fullyHealthy()` above is intentionally **strict**: true only when all slots are assigned, zero PFAIL/FAIL exist, and the node reports `ok`.
 
-Đây là mức kiểm tra **topology healthy**, không thay thế:
-- Kiểm tra đủ replica cho mỗi primary.
-- AOF/RDB persistence khỏe.
-- Disk/memory/CPU không bão hòa.
-- Độ trễ đọc/ghi ở các shard.
-- Nghiệp vụ có thể chấp nhận partial availability hay không.
+This checks **topology health**, not:
+- Sufficient replicas per primary.
+- Healthy AOF/RDB persistence.
+- Non-saturated disk/memory/CPU.
+- Per-shard read/write latency.
+- Whether business logic tolerates partial availability.
 
-Trên môi trường `cluster-require-full-coverage no`, một Cluster vẫn có thể phục vụ **một phần** khi `fullyHealthy()` trả false. Nên tách “degraded” và “unavailable” thay vì gộp mọi thứ thành 503.
+Under `cluster-require-full-coverage no`, a Cluster can still serve **partially** when `fullyHealthy()` returns false. Separate "degraded" from "unavailable" instead of turning everything into 503.
 
-### 26.2. Kiểm tra một endpoint chưa đủ
+### 26.2. Querying One Endpoint Is Not Enough
 
-`Jedis` ở ví dụ nối **trực tiếp một node**, không tự tổng hợp tình trạng của tất cả primary.
+`Jedis` in the example connects **directly to one node** and does not aggregate every primary's view.
 
-Với monitoring production:
-- Discover topology/seed endpoints an toàn.
-- Thu `CLUSTER INFO` từ tất cả primary/replica phù hợp.
-- Lưu timestamp và endpoint của từng phép đo.
-- So sánh slot map/epoch giữa những primary.
-- Cảnh báo khi một node `fail` nhưng node khác `ok`, vì có thể là network partition.
-- Không chỉ query một node qua load balancer rồi coi là đánh giá toàn cluster.
+For production monitoring:
+- Safely discover topology/seed endpoints.
+- Collect `CLUSTER INFO` from all relevant primaries/replicas.
+- Record timestamps and endpoints per sample.
+- Compare slot maps/epochs across primaries.
+- Alert when one node sees `fail` while another sees `ok`, indicating a possible partition.
+- Never poll one node behind a load balancer and treat it as a whole-cluster check.
 
-### 26.3. Dùng kết quả read-only cho quyết định ứng dụng
+### 26.3. Using Read-Only Results for App Decisions
 
-Nếu chỉ có một replica bị fail mà tất cả slot vẫn phục vụ, có thể cảnh báo HA degraded nhưng chưa cần chặn mọi request.
+If only one replica failed while all slots keep serving, raise a degraded-HA alert without blocking traffic.
 
-Ngược lại, nếu các slot quan trọng unassigned hoặc owner FAIL, application phải chuyển sang **degraded mode có chủ đích**, tránh trả dữ liệu thiếu như thể đầy đủ.
+Conversely, if critical slots are unassigned or have a FAIL owner, transition the app into an **intentional degraded mode** rather than serving partial data as complete.
 
-`CLUSTER INFO` là một tín hiệu cho hệ thống điều phối; không tự thay đổi ownership trong phương thức healthcheck.
+`CLUSTER INFO` is an input to orchestration; never mutate slot ownership inside a health check.
 
-## 27. Java client: xử lý lỗi topology và retry
+## 27. Java Client: Handling Topology Errors and Retries
 
-Một cluster-aware client (ví dụ Jedis Cluster hoặc Lettuce Cluster) nên:
-1. Khởi tạo topology từ các seed node.
-2. Học slot→primary và replica mapping.
-3. Định tuyến lệnh đến đúng node.
-4. Theo `MOVED` để cập nhật slot map khi ownership đổi.
-5. Theo `ASK` tạm khi migration.
-6. Retry bounded/backoff cho một số lỗi tạm thời như `TRYAGAIN`.
-7. Phân loại `CLUSTERDOWN` và kiểm tra cluster state trước khi retry dài.
-8. Không retry lệnh ghi **không idempotent** mù quáng sau timeout.
+A cluster-aware client (such as Jedis Cluster or Lettuce Cluster) should:
+1. Initialize topology from seed nodes.
+2. Learn slot→primary and replica mappings.
+3. Route commands to the right node.
+4. Follow `MOVED` to update the slot map when owners shift.
+5. Follow temporary `ASK` during migration.
+6. Use bounded backoff retries for transient errors like `TRYAGAIN`.
+7. Classify `CLUSTERDOWN` and check cluster state before long retries.
+8. Never blindly retry **non-idempotent** writes after timeouts.
 
-### 27.1. Pseudo-code xử lý request
+### 27.1. Request-Handling Pseudocode
 
 ```java
-// Pseudocode minh họa chính sách, không phải API Jedis đầy đủ.
+// Pseudocode illustrating policy, not full compile-ready Jedis API.
 Response executeRedis(Command command, Request request) {
     try {
         return clusterAwareClient.execute(command);
     } catch (CrossSlotException e) {
-        // Lỗi mô hình key, retry không giúp được.
+        // Key model bug; retries will not help.
         throw new BadKeyLayoutException(e);
     } catch (ClusterDownException e) {
-        // Cluster down: circuit breaker và báo degraded.
+        // Cluster down: trip circuit breaker and report degraded.
         metrics.clusterDown.increment();
         throw new DependencyUnavailableException(e);
     } catch (MovedOrAskException e) {
-        // Client cluster-aware thường xử lý redirect này
-        // bên trong driver, với số lần chuyển hướng giới hạn.
+        // Cluster-aware clients normally handle redirects inside
+        // the driver with a bounded redirect count.
         throw new RetryThroughClusterClientException(e);
     } catch (ConnectionTimeoutException e) {
-        // Không biết chắc Redis đã thực thi lệnh ghi chưa.
-        // Chỉ retry nếu yêu cầu có idempotency/reconciliation.
+        // Uncertain whether Redis executed the write command.
+        // Only retry if the request has idempotency/reconciliation.
         return recoverUsingRequestId(request);
     }
 }
 ```
 
-Các lớp ngoại lệ trong đoạn **pseudo-code** là tên mô tả ý tưởng, không phải class Jedis có thể biên dịch nguyên xi. Khi triển khai cần dùng type exception thật của dependency và phân biệt lỗi socket, Redis reply và request đã gửi.
+Exception classes in the **pseudocode** are conceptual names, not compilable Jedis classes. Use your dependency's real exception hierarchy and distinguish socket errors, Redis replies, and sent requests.
 
-### 27.2. Không tự cài phần mềm sửa cluster trong đường request
+### 27.2. Never Embed Cluster-Repair Commands in Request Paths
 
-Một API `GET` thất bại không được tự gọi:
+A failing `GET` API must never automatically execute:
 - `CLUSTER SETSLOT`.
 - `CLUSTER MEET`.
 - `CLUSTER FAILOVER`.
 - `redis-cli --cluster fix`.
 
-Những lệnh trên thuộc **quy trình vận hành quản trị được cấp quyền** và có nguy cơ sửa topology. HTTP request không có đủ ngữ cảnh để thực hiện recovery an toàn.
+Those belong to **authorized admin runbooks** and risk corrupting topology. HTTP handlers lack enough context to perform safe recovery.
 
-### 27.3. Client phải hỗ trợ endpoint được announce
+### 27.3. Clients Must Reach Announced Endpoints
 
-Nếu Redis Cluster trả `MOVED 1234 10.10.0.5:7000` nhưng Java không thể truy cập endpoint này do NAT/Kubernetes routing/TLS, client có thể lặp lỗi dù node Redis thực sự khỏe.
+If Redis Cluster returns `MOVED 1234 10.10.0.5:7000` yet Java cannot reach that endpoint due to NAT/Kubernetes routing/TLS, the client loops on errors even while Redis is healthy.
 
-Cần kiểm tra địa chỉ announce, DNS/hostname và kết nối giữa vùng chạy application với mọi data node của cluster.
+Verify announce addresses, DNS/hostnames, and connectivity from application subnets to every Cluster data node.
 
-## 28. Monitoring và alerting theo mức độ nghiêm trọng
+## 28. Monitoring and Alerting by Severity
 
-| Tín hiệu | Mức gợi ý | Nội dung cần phân loại |
+| Signal | Suggested severity | What to classify |
 | --- | --- | --- |
-| `cluster_state:fail` | Cao | Mất slot, failed owner hoặc mất majority |
-| `cluster_slots_assigned < 16384` | Cao | Có unassigned slots |
-| `cluster_slots_fail > 0` | Cao | Một số slot thuộc node đã FAIL |
-| `cluster_slots_pfail > 0` | Cảnh báo sớm | Nghi mạng/node bị nghi ngờ lỗi |
-| `cluster_known_nodes` giảm bất ngờ | Trung bình/Cao | Topology membership hoặc network |
-| `cluster_size` đổi bất thường | Trung bình/Cao | Một primary ngừng giữ slot/failover/reshard |
-| Nhiều `MOVED` liên tiếp | Trung bình | Client slot cache cũ hoặc churn topology |
-| `TRYAGAIN` tăng khi migration | Trung bình/Cao | Reshard kéo dài, key phân tán giữa source/target |
-| Client `CLUSTERDOWN` error rate | Cao | Ảnh hưởng trực tiếp request |
-| Cluster bus link `disconnected` | Cảnh báo sớm | Node-to-node network, announce, firewall |
-| Replica thiếu hoặc lag cao | Trung bình/Cao | Khả năng failover/RPO suy giảm |
-| RDB/AOF lỗi | Cao | Nguy cơ mất dữ liệu bền vững |
-| Địa chỉ announce không reachable | Cao với một nhóm client | Client có thể không đến được owner sau redirect |
+| `cluster_state:fail` | High | Missing slots, failed owner, or lost majority |
+| `cluster_slots_assigned < 16384` | High | Unassigned slots exist |
+| `cluster_slots_fail > 0` | High | Slots belong to a FAIL node |
+| `cluster_slots_pfail > 0` | Early warning | Suspected network/node trouble |
+| Sudden drop in `cluster_known_nodes` | Medium/High | Topology membership or network change |
+| Unexpected `cluster_size` change | Medium/High | Primary stopped holding slots / failover / reshard |
+| Sustained `MOVED` bursts | Medium | Stale client slot cache or topology churn |
+| `TRYAGAIN` spike during migration | Medium/High | Prolonged resharding, keys split across source/target |
+| Client `CLUSTERDOWN` error rate | High | Direct user request impact |
+| Cluster bus link `disconnected` | Early warning | Node-to-node network, announce, firewall |
+| Missing or lagging replica | Medium/High | Degraded failover readiness / RPO |
+| RDB/AOF failures | High | Risk of losing persistent data |
+| Unreachable announced address | High for affected clients | Clients cannot reach owner after redirect |
 
-### 28.1. Đếm số slot, không chỉ đếm node
+### 28.1. Count Slots, Not Just Nodes
 
-Nếu một primary nắm 5.000 slot bị FAIL, ảnh hưởng của nó không nên được tính giống một replica không sở hữu slot đang FAIL.
+If a primary holding 5,000 slots goes FAIL, its impact must not be weighted the same as a non-slot-owning replica going FAIL.
 
-Alerting nên có:
-- Số slot unassigned.
-- Số slot FAIL/PFAIL.
-- Số primary phục vụ slot.
-- Số replica healthy theo từng primary.
-- Tỉ lệ request lỗi theo slot/primary.
-- Thời lượng topology ở trạng thái fail.
-- Kết quả đối soát dữ liệu sau failover.
+Alerting should track:
+- Unassigned slot count.
+- FAIL/PFAIL slot counts.
+- Slot-serving primary count.
+- Healthy replicas per primary.
+- Request error rates by slot/primary.
+- Duration topology stays failed.
+- Post-failover data reconciliation results.
 
-### 28.2. Alert phải có thông tin hành động
+### 28.2. Alerts Must Be Actionable
 
-Một alert “Redis cluster unhealthy” chưa đủ. Nên hiển thị:
+A vague "Redis cluster unhealthy" alert is insufficient. Include:
 
 ```text
 Environment: production
@@ -1475,21 +1475,21 @@ Cluster bus links: investigate
 Action: follow node-failure/failover runbook
 ```
 
-Các giá trị trên là **dữ liệu ví dụ**; không thay thế kết quả thực tế. Không ghi secret hoặc dữ liệu nhạy cảm trong thông báo.
+Values above are **sample data**; never substitute for real observations. Never put secrets or sensitive data into alert messages.
 
-## 29. Runbook khôi phục: phân loại trước khi chạm topology
+## 29. Recovery Runbook: Classify Before Touching Topology
 
-### Bước 1 — Ghi nhận triệu chứng và phạm vi
+### Step 1 — Record Symptoms and Blast Radius
 
-- Alert bắt đầu khi nào?
-- Ảnh hưởng GET, SET hay cả hai?
-- Một số slot hay toàn bộ keyspace?
-- Những client nào bị lỗi, từ network zone nào?
-- Có deployment, thay chứng chỉ, thay network policy, reshard/failover gần đây?
+- When did the alert start?
+- Are GETs, SETs, or both failing?
+- Some slots or the whole keyspace?
+- Which clients are failing, and from which network zones?
+- Any recent deploys, cert rotations, network policy updates, or resharding/failovers?
 
-Nếu có write timeout hoặc failover, ghi nhận **outcome chưa xác định** để nghiệp vụ đối soát, không lập tức retry toàn bộ.
+If write timeouts or failovers occurred, flag **uncertain outcomes** for business reconciliation rather than immediately replaying everything.
 
-### Bước 2 — Thu dữ liệu chỉ đọc từ nhiều node
+### Step 2 — Collect Read-Only Data from Multiple Nodes
 
 ```redis
 CLUSTER INFO
@@ -1500,73 +1500,73 @@ INFO replication
 INFO persistence
 ```
 
-Trên Redis cũ thay `CLUSTER SHARDS` bằng `CLUSTER SLOTS`.
+On older Redis, replace `CLUSTER SHARDS` with `CLUSTER SLOTS`.
 
-Dùng `redis-cli --cluster check` nếu khả dụng. Lưu timestamp, endpoint và output của từng lần đọc.
+Run `redis-cli --cluster check` if available. Save timestamps, endpoints, and outputs from each read.
 
-### Bước 3 — Tính slot coverage và xác định owner hỏng
+### Step 3 — Calculate Slot Coverage and Locate Broken Owners
 
-- `16384 - cluster_slots_assigned` = số slot chưa gán.
-- `cluster_slots_fail` = số slot thuộc node FAIL.
-- `cluster_slots_pfail` = số slot thuộc node PFAIL.
-- `cluster_slots_ok` giúp ước lượng phần slot có owner không bị đánh dấu PFAIL/FAIL.
-- `CLUSTER NODES`/`SHARDS` giúp tìm **đúng node** chịu trách nhiệm range lỗi.
+- `16384 - cluster_slots_assigned` = unassigned slots.
+- `cluster_slots_fail` = slots on FAIL nodes.
+- `cluster_slots_pfail` = slots on PFAIL nodes.
+- `cluster_slots_ok` estimates slots whose owners are neither PFAIL nor FAIL.
+- `CLUSTER NODES`/`SHARDS` pinpoint **the exact node** responsible for broken ranges.
 
-Không dùng một giá trị `cluster_state` duy nhất làm căn cứ chuyển dữ liệu.
+Never rely on a single `cluster_state` value to decide data moves.
 
-### Bước 4 — Phân nhánh sự cố
+### Step 4 — Branch by Failure Type
 
-**Nhánh A: Slot thật sự unassigned.**
+**Branch A: Slots are genuinely unassigned.**
 
-- Xác minh range thiếu và lịch sử cluster creation/reshard.
-- Xem dữ liệu của slot có nằm trên node cũ hay đang migrate.
-- Kiểm tra slot ownership giữa các primary, config epochs, backup.
-- Lập kế hoạch gán lại đúng owner sau khi biết vị trí dữ liệu và rủi ro.
-- Không gán ồ ạt sang một primary trống dữ liệu để trả lại status `ok`.
+- Verify missing ranges and cluster creation/reshard history.
+- Check whether those slots' data sits on an old node or mid-migration.
+- Inspect slot ownership across primaries, config epochs, and backups.
+- Plan reassignment to the right owner only after locating data and weighing risks.
+- Never blindly assign gaps to an empty primary just to restore `ok`.
 
-**Nhánh B: Slot assigned nhưng node owner FAIL.**
+**Branch B: Slots assigned, yet owner node is FAIL.**
 
-- Kiểm tra Redis process, cluster bus, CPU/memory/disk và khả năng kết nối.
-- Xem replica của owner có thể được bầu failover hay không.
-- Nếu failover đã xảy ra, xác minh owner mới và slot map được cập nhật.
-- Nếu không thể failover, cân nhắc khôi phục node cũ/dữ liệu từ backup qua quy trình duyệt.
+- Inspect Redis process, cluster bus, CPU/memory/disk, and connectivity.
+- Check whether the owner's replica can win failover election.
+- If failover occurred, verify the new owner and refreshed client slot maps.
+- If failover cannot proceed, restore the old node or recover from backups via approved processes.
 
-**Nhánh C: Majority không reachable / network partition.**
+**Branch C: Majority unreachable / network partition.**
 
-- Phân định các nhóm mạng còn liên lạc được.
-- Kiểm tra firewall, route, endpoint announce, cluster bus.
-- Không ép các nhóm thiểu số trở thành cluster ghi độc lập.
-- Cân nhắc tạm chặn nghiệp vụ không chấp nhận dữ liệu phân kỳ.
-- Khi mạng hồi phục, theo dõi cluster convergence và các write không chắc chắn.
+- Map which network groups can still communicate.
+- Inspect firewalls, routes, announce endpoints, and cluster bus.
+- Never force minority partitions into independent writable clusters.
+- Consider pausing workflows unable to tolerate divergent data.
+- Once networking heals, monitor cluster convergence and uncertain writes.
 
-**Nhánh D: Resharding bị gián đoạn.**
+**Branch D: Interrupted resharding.**
 
-- Xác định source/destination, migrating/importing slot, key đã di chuyển.
-- Theo runbook migrate/reshard chính thức, chuẩn bị backup và rollback.
-- Không tự sửa config epoch hay xóa trạng thái migration bằng thao tác thủ công thiếu kiểm chứng.
-- Sau hoàn tất, kiểm tra không còn open slots không mong muốn.
+- Identify source/destination, migrating/importing slots, and moved keys.
+- Follow the official migration/reshard runbook with backups and rollback prepared.
+- Never manually edit config epochs or clear migration states unverified.
+- Afterward, confirm zero unwanted open slots remain.
 
-**Nhánh E: Cluster khỏe nhưng client lỗi routing.**
+**Branch E: Cluster is healthy, yet clients fail routing.**
 
-- Kiểm tra `MOVED`/`ASK`, client version, seed nodes, slot cache.
-- Xem TLS/ACL/NAT/announce addresses.
-- Refresh topology hoặc reconnect bằng cluster-aware client.
-- Không đụng dữ liệu/ownership trên Redis khi vấn đề nằm ở client.
+- Check `MOVED`/`ASK`, client version, seed nodes, and slot cache.
+- Inspect TLS/ACL/NAT/announce addresses.
+- Refresh topology or reconnect with a cluster-aware client.
+- Never touch Redis data or slot ownership when the bug is client-side.
 
-### Bước 5 — Khôi phục theo phương án được duyệt
+### Step 5 — Execute Approved Recovery
 
-Chỉ thực hiện những thao tác mutation/topology được admin chấp thuận và có:
+Only perform admin-approved topology/data mutations with:
 
-1. Xác nhận nguyên nhân và phạm vi.
-2. Bản sao dữ liệu/backup cần thiết.
-3. Kế hoạch tránh xung đột slot ownership.
-4. Kế hoạch kết nối client sau failover.
-5. Phương án rollback nếu thao tác giữa chừng thất bại.
-6. Người chịu trách nhiệm theo dõi RPO/RTO và nghiệp vụ.
+1. Confirmed root cause and scope.
+2. Required data copies/backups.
+3. Plan preventing slot ownership conflicts.
+4. Client reconnection plan post-failover.
+5. Rollback plan if recovery fails mid-way.
+6. Designated owner tracking RPO/RTO and business impact.
 
-Nếu dữ liệu thật đã bị phân kỳ, không chỉ sửa cluster map: cần **reconciliation nghiệp vụ**.
+If actual data diverged, fixing the cluster map is not enough: run **business reconciliation**.
 
-### Bước 6 — Xác minh tất cả điều kiện sau recovery
+### Step 6 — Verify All Post-Recovery Conditions
 
 ```redis
 CLUSTER INFO
@@ -1576,62 +1576,62 @@ INFO replication
 INFO persistence
 ```
 
-Kiểm tra:
-- `cluster_state:ok` từ các primary.
+Confirm:
+- `cluster_state:ok` across primaries.
 - `cluster_slots_assigned:16384`.
-- `cluster_slots_ok:16384` và `pfail=0`, `fail=0` nếu đặt mục tiêu fully healthy.
-- Slot map không có gap/overlap bất thường.
-- Các replica theo đúng primary và không còn sync lỗi.
-- Mạng client tới endpoint announce hoạt động.
-- Không còn `CLUSTERDOWN`/`TRYAGAIN` kéo dài.
-- Một số request đọc/ghi thử trên key **được cấp phép** thành công.
-- Dữ liệu nghiệp vụ và request timeout trước đó đã được đối soát.
+- `cluster_slots_ok:16384` and `pfail=0`, `fail=0` when targeting full health.
+- Zero unexpected slot gaps or overlaps.
+- Replicas follow the right primaries with healthy syncs.
+- Client connectivity to announced endpoints works.
+- No lingering `CLUSTERDOWN`/`TRYAGAIN` errors.
+- Synthetic reads/writes on **authorized test keys** succeed.
+- Business data and earlier timed-out writes reconciled.
 
-### Bước 7 — Điều tra nguyên nhân và phòng ngừa
+### Step 7 — Root-Cause Analysis and Prevention
 
-- Vì sao node fail? Disk, OOM, network, cấu hình, rolling update?
-- Tại sao replica không thể failover nếu đã được triển khai?
-- Có slot unassigned do một quy trình reshard chưa hoàn tất không?
-- Cluster bus/NAT có được kiểm tra tự động trước thay đổi không?
-- Client đang giữ slot map cũ quá lâu không?
-- Có hệ thống giám sát per-primary và per-slot không?
-- Hệ thống đã test thực tế failover/restore trong môi trường riêng chưa?
+- Why did the node fail? Disk, OOM, network, config, rolling update?
+- Why couldn't the replica fail over if one existed?
+- Were unassigned slots left behind by an unfinished reshard?
+- Are cluster bus/NAT rules verified automatically before changes?
+- Do clients cache stale slot maps for too long?
+- Is per-primary and per-slot monitoring active?
+- Has failover/restore been tested practically in an isolated environment?
 
-## 30. Phân biệt healthcheck L4, L7 và nghiệp vụ
+## 30. Distinguishing L4, L7, and Business Health Checks
 
-Một Redis process vẫn có thể ở trạng thái:
+A Redis process can sit in this state:
 
 ```text
-TCP port mở
+TCP port open
 PING -> PONG
 CLUSTER INFO -> cluster_state:fail
 SET -> CLUSTERDOWN
 ```
 
-Vì vậy, healthcheck cần nhiều tầng:
+Health checks therefore need multiple layers:
 
-| Tầng | Kiểm tra | Phát hiện được | Không phát hiện được |
+| Layer | Check | Detects | Misses |
 | --- | --- | --- | --- |
-| TCP/L4 | Kết nối tới port | Process/network có thể truy cập | Slot coverage, availability theo key |
-| Redis command | `PING` | Redis phản hồi lệnh đơn giản | Cluster state/slot map |
-| Cluster control | `CLUSTER INFO` | State và số slot theo node | Một số vấn đề client/persistence |
-| Topology | `CLUSTER SHARDS`/`NODES` | Owner range, node flags | End-to-end business correctness |
-| Synthetic request | Đọc/ghi key test trên nhiều slot | Khả năng phục vụ một số đường dữ liệu | Không tự chứng minh mọi key đúng |
-| Business invariant | Kiểm tra trạng thái order, event, idempotency | Ảnh hưởng nghiệp vụ của incident | Không thay thế health infra |
+| TCP/L4 | Connect to port | Reachable process/network | Slot coverage, per-key availability |
+| Redis command | `PING` | Redis answers simple commands | Cluster state/slot map |
+| Cluster control | `CLUSTER INFO` | Node-level state and slot counts | Some client/persistence issues |
+| Topology | `CLUSTER SHARDS`/`NODES` | Owner ranges, node flags | End-to-end business correctness |
+| Synthetic request | Read/write test keys across slots | Real data-path servability | Does not prove every key is intact |
+| Business invariant | Order/event/idempotency checks | Business impact of incidents | Does not replace infra health |
 
-### 30.1. Đặt readiness theo chính sách ứng dụng
+### 30.1. Align Readiness with Application Policy
 
-Một cache chịu được partial availability có thể vẫn phục vụ một số request dù cluster chưa fully healthy. Một API giao dịch cần đủ slot có thể chọn **fail closed** nếu cluster không đầy đủ.
+A cache tolerating partial availability may stay ready while the cluster is degraded. A transactional API needing all slots may choose **fail closed** when the cluster is incomplete.
 
-Không cài readiness “chỉ `PING`” cho tất cả hệ thống, nhưng cũng không cho mọi service auto-restart chỉ vì một replica bị PFAIL, gây cascading failure. Cần một chính sách degraded mode rõ ràng.
+Never configure readiness as "just `PING`" everywhere, yet also avoid auto-restarting every app pod just because one replica went PFAIL (which triggers cascading failures). Define clear degraded-mode policies.
 
-### 30.2. Không chạy các lệnh thay đổi cluster trong readiness
+### 30.2. Never Run Cluster-Mutating Commands in Readiness Probes
 
-Health probe phải **read-only**. Tự gọi `CLUSTER MEET`/`FAILOVER`/`RESET` khi readiness thất bại có thể khiến cluster khó cứu hơn và che mất chứng cứ ban đầu.
+Health probes must be **read-only**. Automatically invoking `CLUSTER MEET`/`FAILOVER`/`RESET` on failed readiness makes recovery harder and destroys initial forensic evidence.
 
-## 31. Tình huống ứng dụng: một nhóm đơn hàng lỗi, nhóm khác vẫn đọc được
+## 31. App Scenario: One Order Group Errors While Another Remains Readable
 
-Một hệ thống thương mại điện tử lưu đơn hàng theo tag:
+An e-commerce system stores orders by tag:
 
 ```text
 prod:shop:order:{order42}:state
@@ -1639,155 +1639,154 @@ prod:shop:order:{order43}:state
 prod:shop:order:{order44}:state
 ```
 
-Giả sử slot của `order42` thuộc primary A, slot của `order43` thuộc primary B, còn `order44` thuộc primary C (chỉ là giả định).
+Suppose `order42`'s slot sits on primary A, `order43`'s on primary B, and `order44`'s on primary C (hypothetical).
 
-### 31.1. Triệu chứng
+### 31.1. Symptoms
 
-- API tìm đơn `order42` báo `CLUSTERDOWN` hoặc timeout.
-- API đơn `order43` vẫn có thể đọc thành công trong cấu hình partial coverage.
-- UI hiển thị “không thấy order42” nếu Java catch exception rồi trả `null`.
-- Dashboard đếm đơn bị thấp vì một shard không phục vụ.
+- API fetching `order42` errors with `CLUSTERDOWN` or timeout.
+- API for `order43` succeeds under partial-coverage mode.
+- UI shows "order42 not found" if Java catches exceptions and returns `null`.
+- Dashboards undercount orders because one shard stopped serving.
 
-### 31.2. Sai lầm cần tránh
+### 31.2. Mistake to Avoid
 
-**Sai:**
+**Wrong:**
 
 ```java
 try {
     return redis.get(orderKey);
 } catch (Exception error) {
-    return null; // Tự biến lỗi cluster thành "đơn hàng không tồn tại".
+    return null; // Turns a cluster outage into "order does not exist."
 }
 ```
 
-Cách này khiến sự cố hạ tầng giống hệt kết quả nghiệp vụ “không có đơn”.
+This makes an infrastructure outage look identical to "no order exists."
 
-### 31.3. Chính sách xử lý hợp lý hơn
+### 31.3. Better Handling Policy
 
-Phân biệt:
+Separate:
 
-- **Key không có trong cluster khỏe:** có thể là kết quả `not found` thật.
-- **CLUSTERDOWN/owner không phục vụ:** trả lỗi dependency/unavailable, có thể HTTP 503 tùy API.
-- **Timeout sau write:** outcome unknown, cần idempotency/reconciliation.
-- **Stale read replica:** nếu là trạng thái nhạy cảm, đọc primary hoặc nguồn sự thật phù hợp.
-- **Partial coverage:** không chạy tổng hợp cross-shard như thể kết quả đầy đủ nếu không có cờ “partial” rõ ràng.
+- **Key absent in a healthy cluster:** genuine `not found`.
+- **CLUSTERDOWN/owner unavailable:** return dependency/unavailable error (e.g., HTTP 503 per API contract).
+- **Timeout after write:** outcome unknown; needs idempotency/reconciliation.
+- **Stale replica read:** for sensitive state, read primary or authoritative source.
+- **Partial coverage:** never present cross-shard aggregations as complete totals without an explicit "partial" flag.
 
-Đối với thanh toán hoặc fulfillment, Redis có thể là read model/cache; nguồn sự thật phải có độ bền và giao dịch tương ứng nghiệp vụ.
+For payments or fulfillment, Redis can act as a read model/cache while an authoritative store holds durable transactions.
 
-### 31.4. Sau recovery: đừng chỉ test GET
+### 31.4. Post-Recovery: Don't Just Test One GET
 
-Cần kiểm tra:
-1. Client Java có thể route tới owner mới.
-2. `cluster_slots_ok` trên các primary đã hồi phục.
-3. Replica của owner mới hoạt động.
-4. Những đơn hàng từng bị timeout có tồn tại đúng version.
-5. Các event/transaction có side effect đã được đối soát.
-6. Không có double processing do retry không idempotent.
+Verify:
+1. Java clients route cleanly to the new owner.
+2. `cluster_slots_ok` recovered across primaries.
+3. New owner's replicas are active.
+4. Timed-out orders exist at the right version.
+5. Side-effecting events/transactions are reconciled.
+6. Zero double processing from non-idempotent retries.
 
-## 32. Những lỗi thiết kế và chẩn đoán thường gặp
+## 32. Common Design and Diagnostic Mistakes
 
-| Sai lầm | Hậu quả | Cách hiểu/khắc phục |
+| Mistake | Consequence | Proper understanding/fix |
 | --- | --- | --- |
-| `PING` trả PONG nên cụm chắc chắn khỏe | Bỏ sót `cluster_state:fail` | Dùng `CLUSTER INFO` và slot map |
-| `cluster_slots_assigned=16384` nghĩa không lỗi | Không thấy owner `FAIL` | Kiểm tra `slots_ok/pfail/fail` |
-| `cluster_slots_fail=0` nghĩa không có vấn đề | Có thể thiếu slot/mất majority | Kiểm tra assigned, state và network |
-| `PFAIL` giống hệt `FAIL` | Chẩn đoán failover sai | PFAIL nghi ngờ, FAIL được xác nhận |
-| Node `disconnected` chắc chắn đã chết | Nhầm lỗi cluster bus với process crash | Kiểm tra các node khác và logs |
-| Một replica chết khiến cả cluster down | Chẩn đoán quá mức | Replica không tự giữ slot; cần xem primary coverage |
-| Có đa số primary thì tất cả slot tự hoạt động | Bỏ qua primary lỗi không có replica eligible | Xem failover và slot owner |
-| Slot không có key thì không cần gán | Không tạo được key mới thuộc slot | Mọi slot cần ownership theo policy |
-| Range inclusive bị tính thiếu một slot | Báo nhầm slot gap | Kiểm tra cả hai đầu range |
-| `CLUSTER KEYSLOT` báo slot số N nên slot N khỏe | Nhầm hashing với topology | Kiểm tra SHARDS/SLOTS |
-| `MOVED` là lỗi node chết | Sửa Redis không cần thiết | Cập nhật client slot map |
-| `ASK` là ownership mới vĩnh viễn | Route sai trong reshard | ASK là tạm thời |
-| `TRYAGAIN` là CROSSSLOT | Retry/sửa key sai | Khác biệt lỗi migration |
-| `cluster-require-full-coverage no` sửa lỗi | Partial results mà không cảnh báo | Chỉ là policy availability |
-| `cluster-allow-reads-when-down yes` tạo strong reads | Dữ liệu có thể stale/missing | Đọc khi down không tạo consistency |
-| Tự gọi `CLUSTER SETSLOT` để xóa cảnh báo | Owner sai, dữ liệu không được migrate | Chỉ thay topology theo runbook |
-| Chạy `redis-cli --cluster fix` như một lệnh check | Có thể sửa cluster không kiểm soát | Phân biệt check read-only và fix mutation |
-| Một GET thử thành công nghĩa tất cả slot ổn | Không nhận ra lỗi theo shard | Test slot map và synthetic keys |
-| Thay `cluster-node-timeout` để chữa firewall | Lỗi mạng vẫn tồn tại | Sửa network/announce trước |
-| Ghi vào replica sau failover | `READONLY` hoặc dữ liệu phân kỳ | Cluster-aware client tìm primary |
-| Retry `INCR` sau timeout vô hạn | Double count | Idempotency và đối soát |
-| Một primary `CLUSTER INFO` đại diện mọi góc nhìn | Bỏ sót partition | Thu nhiều node, lưu timestamp |
-| RDB/AOF khỏe nghĩa slot map khỏe | Hai lớp độc lập | Theo dõi persistence và cluster riêng |
-| Redis Cluster tự bảo đảm acknowledged write tồn tại sau failover | Mất dữ liệu gần thời điểm sự cố | Đánh giá replication/WAIT/WAITAOF và source of truth |
+| "`PING` returned PONG so cluster is healthy." | Misses `cluster_state:fail` | Check `CLUSTER INFO` and slot map |
+| "`cluster_slots_assigned=16384` means zero errors." | Misses `FAIL` owners | Check `slots_ok/pfail/fail` |
+| "`cluster_slots_fail=0` means no issues." | May still have missing slots or lost majority | Check assigned, state, and networking |
+| "`PFAIL` equals `FAIL`." | Misdiagnoses failover | PFAIL is suspicion, FAIL is confirmed |
+| "`disconnected` node is definitely dead." | Confuses cluster bus fault with process crash | Inspect peer views and logs |
+| "One replica dying downs the whole cluster." | Over-diagnosis | Replicas don't own slots; check primary coverage |
+| "Primary majority guarantees all slots work." | Misses failed primary lacking eligible replica | Check failover and slot owners |
+| "Empty slots don't need assignment." | Cannot create new keys in those slots | All slots need owners per policy |
+| "Off-by-one on inclusive ranges." | False slot-gap alerts | Count both endpoints inclusively |
+| "`CLUSTER KEYSLOT` returned N so slot N is healthy." | Confuses hashing with topology | Inspect SHARDS/SLOTS |
+| "`MOVED` means a dead node." | Unnecessary Redis intervention | Refresh client slot map |
+| "`ASK` is permanent new ownership." | Broken routing during reshard | ASK is temporary only |
+| "`TRYAGAIN` equals `CROSSSLOT`." | Wrong retries/key edits | Separate migration transient from key layout |
+| "`cluster-require-full-coverage no` fixes errors." | Silent partial results | It is purely an availability trade-off |
+| "`cluster-allow-reads-when-down yes` gives strong reads." | Reads may be stale/missing | Reading while down adds no consistency |
+| "Calling `CLUSTER SETSLOT` clears alerts." | Wrong owner without migrating data | Change topology only via runbooks |
+| "Running `redis-cli --cluster fix` as a check." | Uncontrolled cluster mutations | Separate read-only check from mutating fix |
+| "One passing test GET means all slots work." | Misses per-shard outages | Test full slot map and synthetic keys |
+| "Changing `cluster-node-timeout` fixes firewalls." | Network fault persists | Fix networking/announce configs first |
+| "Writing to replica after failover." | `READONLY` or divergent data | Cluster-aware clients locate the primary |
+| "Retrying `INCR` endlessly on timeout." | Double counts | Use idempotency and reconciliation |
+| "One primary's `CLUSTER INFO` speaks for everyone." | Misses network partitions | Poll multiple nodes with timestamps |
+| "Healthy RDB/AOF means healthy slot map." | Two independent layers | Monitor persistence and cluster state separately |
+| "Cluster guarantees ACKed writes survive failovers." | Data loss around crash time | Evaluate async replication/`WAIT`/`WAITAOF` and source of truth |
 
-## 33. Checklist production: phát hiện và xử lý Cluster không hợp lệ
+## 33. Production Checklist: Detecting and Resolving Invalid Clusters
 
-1. **Đã hiểu 16.384 hash slot?** Mọi slot từ 0 đến 16383 có owner hợp lệ theo thiết kế.
-2. **Có monitor `cluster_state` từ nhiều primary?** Không chỉ từ một endpoint load-balanced.
-3. **Có cảnh báo khi `assigned < 16384`?** Đây là unassigned slots.
-4. **Có cảnh báo khi `slots_fail > 0`?** Owner của những slot này đang FAIL.
-5. **Có cảnh báo sớm khi `slots_pfail > 0`?** Kiểm tra network và heartbeat.
-6. **Có so sánh `slots_ok` với `assigned`?** Hiểu tổng slot được phân loại.
-7. **Có xem `CLUSTER NODES` flags?** `fail?`, `fail`, `handshake`, `noaddr`, `disconnected`.
-8. **Có kiểm tra `CLUSTER SHARDS`?** Redis 7+; fallback `CLUSTER SLOTS` cho phiên bản cũ.
-9. **Có phát hiện range gap/overlap?** Các đầu mút tính inclusive.
-10. **Có kiểm tra replica theo từng primary?** Không chỉ đếm `cluster_known_nodes`.
-11. **Có đo cluster bus thực tế?** Firewall, NAT, DNS, announced endpoints.
-12. **Có chính sách node-timeout rõ ràng?** Không quá nhạy hoặc quá chậm.
-13. **Có hiểu majority?** Thiểu số có thể ngừng phục vụ khi partition.
-14. **Có chính sách full coverage?** Quyết định rõ có chấp nhận partial availability không.
-15. **Có hiểu reads-when-down?** Không coi stale read là dữ liệu hoàn chỉnh.
-16. **Có phân loại `CLUSTERDOWN`/`MOVED`/`ASK`/`TRYAGAIN`/`CROSSSLOT`?** Không retry cùng một cách.
-17. **Có giới hạn retry/circuit breaker?** Tránh retry storm khi cluster down.
-18. **Có idempotency cho write?** Timeout/failover có thể tạo outcome không rõ.
-19. **Có nguồn sự thật cho dữ liệu quan trọng?** Redis Cluster không thay transaction tài chính.
-20. **Có bảo vệ quyền lệnh quản trị?** Service thường không được sửa slot ownership.
-21. **Có backup trước recovery?** Không tự gán slot lên node trống dữ liệu.
-22. **Có kiểm tra migration state?** Phân biệt open slot với unassigned slot.
-23. **Có runbook cho node FAIL?** Kiểm tra replica, failover, recovery và dữ liệu đã ACK.
-24. **Có runbook cho slot gap?** Xác minh ownership, key locations và lịch sử reshard.
-25. **Có kiểm tra data loss sau failover?** Đối soát order/event/version.
-26. **Có test khả năng phục vụ nhiều slot?** Không chỉ `PING` hoặc một key.
-27. **Có metrics persistence?** RDB/AOF của từng node phải được theo dõi riêng.
-28. **Có log topology change?** Epoch, node ID, slot map, MOVED, client reconnect.
-29. **Có test network partition an toàn?** Chỉ trong môi trường lab cô lập.
-30. **Có kế hoạch rollback trước thao tác mutation?** Bao gồm owner mới, dữ liệu và client routing.
+1. **Understand 16,384 hash slots?** Every slot 0..16383 has a valid planned owner.
+2. **Monitor `cluster_state` across multiple primaries?** Never just behind one load-balanced endpoint.
+3. **Alert on `assigned < 16384`?** Indicates unassigned slots.
+4. **Alert on `slots_fail > 0`?** Owners of those slots are FAIL.
+5. **Early warning on `slots_pfail > 0`?** Check networking and heartbeats.
+6. **Compare `slots_ok` vs. `assigned`?** Understand slot breakdown.
+7. **Monitor `CLUSTER NODES` flags?** `fail?`, `fail`, `handshake`, `noaddr`, `disconnected`.
+8. **Check `CLUSTER SHARDS`?** Redis 7+; fall back to `CLUSTER SLOTS` on older versions.
+9. **Detect range gaps/overlaps?** Inclusive endpoint math.
+10. **Check replicas per primary?** Don't just count `cluster_known_nodes`.
+11. **Verify real cluster bus connectivity?** Firewalls, NAT, DNS, announced endpoints.
+12. **Explicit `node-timeout` policy?** Neither hair-trigger nor sluggish.
+13. **Understand majority?** Minority stops serving during partitions.
+14. **Explicit full-coverage policy?** Decide intentionally whether partial availability is acceptable.
+15. **Understand reads-when-down?** Never mistake stale reads for complete data.
+16. **Classify `CLUSTERDOWN`/`MOVED`/`ASK`/`TRYAGAIN`/`CROSSSLOT`?** Never apply one retry strategy to all.
+17. **Retry caps and circuit breakers?** Prevent retry storms during outages.
+18. **Write idempotency?** Timeouts/failovers yield unknown outcomes.
+19. **Authoritative store for critical data?** Redis Cluster never replaces financial transactions.
+20. **Protect admin commands?** App services shouldn't mutate slot ownership.
+21. **Backups before recovery?** Never assign slots blindly onto empty nodes.
+22. **Inspect migration state?** Distinguish open migrating slots from unassigned slots.
+23. **Runbook for FAIL nodes?** Check replicas, failover, recovery, and ACKed data.
+24. **Runbook for slot gaps?** Verify ownership, key locations, and reshard history.
+25. **Check data loss post-failover?** Reconcile orders/events/versions.
+26. **Test multi-slot servability?** Not just `PING` or one key.
+27. **Monitor persistence metrics?** Track each node's RDB/AOF individually.
+28. **Log topology changes?** Epochs, node IDs, slot maps, MOVED, client reconnects.
+29. **Safe partition testing?** Strictly in isolated labs.
+30. **Rollback plan before mutations?** Covers new owners, data, and client routing.
 
-## 34. Câu hỏi tự đánh giá
+## 34. Self-Assessment Questions
 
-1. Redis Cluster có bao nhiêu slot và dùng công thức nào để tính slot của key?
-2. Vì sao `cluster_slots_assigned=16384` chưa đủ chứng minh Cluster khỏe?
-3. Nếu `cluster_slots_assigned=16284`, số slot chưa gán là bao nhiêu?
-4. Với `cluster_slots_fail=5461`, điều đó nói gì về những slot đã được gán?
-5. `cluster_slots_pfail` khác `cluster_slots_fail` ra sao?
-6. `PFAIL` được xác nhận thành `FAIL` bởi cơ chế nào?
-7. Vì sao `CLUSTER NODES` có `disconnected` nhưng chưa chắc node chết?
-8. `cluster_size` là số primary phục vụ slot hay tổng primary+replica?
-9. Khi nào `cluster_state` có thể fail dù slot map đầy đủ?
-10. `CLUSTER SHARDS` có từ Redis phiên bản nào?
-11. Vì sao các range trong `CLUSTER SLOTS` cần tính đủ hai đầu?
-12. `CLUSTER KEYSLOT` có xác nhận slot hiện có owner còn sống không?
-13. Lệnh `redis-cli --cluster check` và `--cluster fix` khác nhau ra sao?
-14. `MOVED` và `ASK` khác nhau như thế nào?
-15. Vì sao một lệnh MGET cùng slot vẫn có thể nhận `TRYAGAIN` khi reshard?
-16. `CROSSSLOT` có nghĩa Cluster đã down không?
-17. Khi primary có slot bị FAIL mà không có replica eligible, nhóm đa số có tự thay thế được không?
-18. Cờ `cluster-require-full-coverage no` thay đổi điều gì?
-19. `cluster-allow-reads-when-down yes` có bảo đảm read dữ liệu mới nhất không?
-20. Khi node trả PONG nhưng CLUSTERDOWN, bạn kiểm tra gì đầu tiên?
-21. Vì sao retry INCR sau timeout có thể sai?
-22. Tại sao tự gán slot mất owner sang primary bất kỳ nguy hiểm?
-23. Nếu chỉ một primary báo fail, tại sao cần hỏi những primary khác?
-24. Recovery thành công có đồng nghĩa không mất write đã ACK khi failover không?
-25. Bạn sẽ xây dựng alert và runbook theo slot như thế nào để tránh mất dữ liệu nghiệp vụ?
+1. How many slots does Redis Cluster have, and what formula maps keys to slots?
+2. Why isn't `cluster_slots_assigned=16384` enough to prove the Cluster is healthy?
+3. If `cluster_slots_assigned=16284`, how many slots are unassigned?
+4. With `cluster_slots_fail=5461`, what does that say about assigned slots?
+5. How does `cluster_slots_pfail` differ from `cluster_slots_fail`?
+6. Through what mechanism is `PFAIL` confirmed as `FAIL`?
+7. Why might `CLUSTER NODES` show `disconnected` without the node being dead?
+8. Does `cluster_size` count slot-serving primaries or total primaries+replicas?
+9. When can `cluster_state` be fail despite a complete slot map?
+10. Which Redis version introduced `CLUSTER SHARDS`?
+11. Why must ranges in `CLUSTER SLOTS` count both endpoints inclusively?
+12. Does `CLUSTER KEYSLOT` confirm a slot has a living owner?
+13. How do `redis-cli --cluster check` and `--cluster fix` differ?
+14. How do `MOVED` and `ASK` differ?
+15. Why can a same-slot MGET still receive `TRYAGAIN` during resharding?
+16. Does `CROSSSLOT` mean the Cluster is down?
+17. When a slot-holding primary goes FAIL without an eligible replica, can the majority side replace it automatically?
+18. What does `cluster-require-full-coverage no` change?
+19. Does `cluster-allow-reads-when-down yes` guarantee fresh reads?
+20. When a node answers PONG yet throws CLUSTERDOWN, what do you inspect first?
+21. Why can retrying `INCR` after a timeout be wrong?
+22. Why is assigning orphaned slots to an arbitrary primary dangerous?
+23. If only one primary reports fail, why should you query other primaries?
+24. Does a successful recovery guarantee zero ACKed writes were lost during failover?
+25. How would you build per-slot alerts and runbooks to prevent business data loss?
 
-## 35. Tài liệu tham khảo chính thức
+## 35. Official References
 
-- Redis — [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): cơ chế 16.384 slot, hash tag, gossip, PFAIL/FAIL, failover, epoch và giới hạn khả dụng.
+- Redis — [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): 16,384 slots, hash tags, gossip, PFAIL/FAIL, failover, epochs, and availability limits.
 - Redis — [CLUSTER INFO](https://redis.io/docs/latest/commands/cluster-info/): `cluster_state`, `cluster_slots_assigned`, `cluster_slots_ok`, `cluster_slots_pfail`, `cluster_slots_fail`.
-- Redis — [CLUSTER NODES](https://redis.io/docs/latest/commands/cluster-nodes/): node flags, connection state, ownership và annotation migrating/importing.
-- Redis — [CLUSTER SHARDS](https://redis.io/docs/latest/commands/cluster-shards/): topology có cấu trúc và health từng node trên Redis 7+.
-- Redis — [CLUSTER SLOTS](https://redis.io/docs/latest/commands/cluster-slots/): ánh xạ slot range sang primary/replica.
-- Redis — [CLUSTER KEYSLOT](https://redis.io/docs/latest/commands/cluster-keyslot/): cách xác định hash slot từ tên key.
-- Redis — [CLUSTER COUNT-FAILURE-REPORTS](https://redis.io/docs/latest/commands/cluster-count-failure-reports/): giám sát failure reports từ gossip.
-- Redis — [CLUSTERDOWN error](https://redis.io/docs/latest/develop/reference/errors/common/clusterdown/): kiểm tra cluster state, slot coverage và những cờ availability liên quan.
-- Redis — [Scale with Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/): tạo cluster, `redis-cli --cluster check`, slot migration, cluster config và client routing.
-- Redis — [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/): nhân bản bất đồng bộ, failover và rủi ro mất acknowledged write.
-- Redis — [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/): AOF/RDB, backup và khôi phục dữ liệu.
-- Redis — [Jedis Java client](https://redis.io/docs/latest/develop/clients/jedis/): kết nối, client API và tích hợp Redis với Java.
+- Redis — [CLUSTER NODES](https://redis.io/docs/latest/commands/cluster-nodes/): node flags, link state, ownership, and migrating/importing annotations.
+- Redis — [CLUSTER SHARDS](https://redis.io/docs/latest/commands/cluster-shards/): structured topology and per-node health in Redis 7+.
+- Redis — [CLUSTER SLOTS](https://redis.io/docs/latest/commands/cluster-slots/): mapping slot ranges to primary/replicas.
+- Redis — [CLUSTER KEYSLOT](https://redis.io/docs/latest/commands/cluster-keyslot/): determining a key's hash slot.
+- Redis — [CLUSTER COUNT-FAILURE-REPORTS](https://redis.io/docs/latest/commands/cluster-count-failure-reports/): inspecting gossip failure reports.
+- Redis — [CLUSTERDOWN error](https://redis.io/docs/latest/develop/reference/errors/common/clusterdown/): checking cluster state, slot coverage, and availability flags.
+- Redis — [Scale with Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/): cluster setup, `redis-cli --cluster check`, slot migration, cluster configs, and client routing.
+- Redis — [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/): async replication, failover, and lost-ACKed-write risk.
+- Redis — [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/): AOF/RDB, backups, and data recovery.
+- Redis — [Jedis Java client](https://redis.io/docs/latest/develop/clients/jedis/): connecting, client APIs, and Java Redis integration.
 
-**Kết luận:** khi Redis Cluster báo lỗi, không nên kết luận “node chết” chỉ từ `PING` hoặc `cluster_state:fail`. Hãy phân biệt **slot chưa gán**, **owner bị `PFAIL`/`FAIL`**, **node mất majority** và **client giữ topology cũ** bằng `CLUSTER INFO`, `CLUSTER NODES` và `CLUSTER SHARDS`. Trạng thái `assigned=16384` chưa đủ bảo đảm slot khả dụng; `cluster-require-full-coverage no` chỉ là quyết định chấp nhận phục vụ một phần, không sửa dữ liệu. Recovery phải dựa trên **chứng cứ ownership, replica, network, replication và persistence**, thực hiện bởi quy trình quản trị có kiểm soát, rồi xác minh đủ 16.384 slot và đối soát dữ liệu nghiệp vụ sau failover.
-
+**Conclusion:** when Redis Cluster reports errors, never conclude "a node died" solely from `PING` or `cluster_state:fail`. Distinguish **unassigned slots**, **owners marked `PFAIL`/`FAIL`**, **nodes lacking majority**, and **clients holding stale topologies** using `CLUSTER INFO`, `CLUSTER NODES`, and `CLUSTER SHARDS`. `assigned=16384` alone does not guarantee servable slots; `cluster-require-full-coverage no` is merely a partial-availability policy, not a data repair tool. Recovery must rest on **evidence of ownership, replicas, networking, replication, and persistence**, executed via controlled admin runbooks, followed by verifying all 16,384 slots and reconciling business data post-failover.

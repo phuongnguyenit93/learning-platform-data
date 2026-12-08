@@ -1,31 +1,31 @@
-# Giữ đúng liên kết cha, gốc và thông tin phụ khi xóa
+# Keeping Parent, Root, and Auxiliary Metadata Correct on Deletion
 
-Xóa một khóa khỏi **cây tìm kiếm nhị phân (Binary Search Tree — BST)** thường được mô tả bằng ba trường hợp: nút lá, nút có một con và nút có hai con. Nhưng nếu mỗi nút còn lưu **con trỏ cha**, cây có **con trỏ gốc**, và mỗi nút duy trì **kích thước cây con, chiều cao hoặc tổng giá trị**, thì xóa không chỉ là bỏ một nút khỏi hình vẽ. Mọi liên kết liên quan và mọi thông tin phụ bị ảnh hưởng đều phải được cập nhật nhất quán.
+Deleting a key from a **Binary Search Tree (BST)** is often described via three cases: a leaf node, a node with one child, and a node with two children. However, when each node also stores a **parent pointer**, the tree maintains a **root pointer**, and each node tracks **subtree size, height, or aggregate sums**, deletion is more than erasing a node from a diagram. Every affected link and every affected piece of auxiliary metadata must be updated consistently.
 
-Ví dụ, khi xóa nút có hai con, ta thường thay nó bằng **nút kế nhiệm inorder** (nút nhỏ nhất trong cây con phải). Nếu nút kế nhiệm nằm sâu bên dưới, nó phải được tách khỏi cha cũ, có thể thay thế bằng chính con phải của nó, rồi chuyển lên vị trí của nút bị xóa. Một phép gán thiếu có thể khiến **một nút có hai cha, một nút mất liên kết, con trỏ cha không khớp con trỏ con, hoặc metadata sai dù thứ tự khóa nhìn qua vẫn đúng**.
+For example, when deleting a two-child node, we typically replace it with its **inorder successor** (the smallest node in its right subtree). If the successor lies deep below, it must be detached from its old parent, possibly replaced by its own right child, and then moved into the deleted node's slot. A single missing assignment can leave **a node with two parents, an orphaned node, mismatched parent and child pointers, or stale metadata even when key ordering looks valid at first glance**.
 
-Bài thuộc chương **Cây tìm kiếm nhị phân** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **xóa nút BST an toàn**, bảo toàn liên kết cha, gốc và metadata phụ trợ.
+This lesson belongs to the **Binary Search Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data-structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while studying invariants, operations, and time/space complexity to choose the right structure. This lesson focuses on **safe BST deletion**, preserving parent links, root, and auxiliary metadata.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phát biểu bất biến thứ tự của BST và bất biến của liên kết cha–con.
-2. Phân tích ba trường hợp xóa: **không có con, có một con, có hai con**.
-3. Dùng thao tác **transplant** để thay một nút bằng một cây con mà không bỏ sót cập nhật gốc hoặc cha.
-4. Xóa nút có hai con bằng **successor** hoặc **predecessor**, kể cả khi nút thay thế nằm sâu trong cây con.
-5. Duy trì đúng các trường `parent`, `root`, `subtree_size`, `height` và tổng hợp khác.
-6. Phân biệt **sao chép khóa/giá trị** với **di chuyển đối tượng nút** và hiểu ảnh hưởng đến identity của node.
-7. Cài đặt thao tác xóa trong Python, kiểm tra bất biến sau mỗi trường hợp.
-8. Phân tích chi phí theo chiều cao cây `h`, nhận diện trường hợp cây lệch và những mở rộng như AVL/Red–Black.
+1. State the BST ordering invariant and the parent–child link invariants.
+2. Analyze the three deletion cases: **no children, one child, two children**.
+3. Use the **transplant** operation to replace a node with a subtree without missing root or parent updates.
+4. Delete a two-child node using **successor** or **predecessor**, including when the replacement node lies deep inside a subtree.
+5. Maintain `parent`, `root`, `subtree_size`, `height`, and other aggregates accurately.
+6. Distinguish **copying key/value** from **moving the node object** and understand the impact on node identity.
+7. Implement deletion in Python and verify invariants after every case.
+8. Analyze cost in terms of tree height `h`, recognize skewed-tree behavior, and see extensions such as AVL/Red–Black.
 
-## 2. Bất biến của cây tìm kiếm nhị phân
+## 2. Invariant of a Binary Search Tree
 
-Một BST lưu khóa theo thứ tự. Với quy ước **khóa phân biệt** và comparator nhất quán:
+A BST stores keys in order. Under the **distinct-keys** convention and a consistent comparator:
 
-- Mọi khóa trong cây con trái của nút `x` nhỏ hơn `x.key`.
-- Mọi khóa trong cây con phải của nút `x` lớn hơn `x.key`.
-- Quy tắc được áp dụng đệ quy cho mọi nút.
+- Every key in the left subtree of node `x` is smaller than `x.key`.
+- Every key in the right subtree of node `x` is greater than `x.key`.
+- The rule applies recursively to every node.
 
 ```text
                  8
@@ -36,35 +36,35 @@ Một BST lưu khóa theo thứ tự. Với quy ước **khóa phân biệt** v�
                / \   \
               4   7   11
 
-Với mọi nút x:
-    mọi key(left subtree) < x.key
-    mọi key(right subtree) > x.key
+For every node x:
+    all key(left subtree) < x.key
+    all key(right subtree) > x.key
 ```
 
-Nếu cho phép khóa trùng, cần chọn một chính sách nhất quán, chẳng hạn:
+If duplicate keys are allowed, choose a consistent policy, such as:
 
-- Khóa trùng luôn đi về một phía (ví dụ bên phải), nhưng quy tắc phải được giữ sau mọi phép xóa và xoay.
-- Mỗi nút lưu một bộ đếm hoặc danh sách giá trị cho cùng một khóa.
-- Comparator định nghĩa các khóa tương đương và cấu trúc chỉ lưu một đại diện.
+- Equal keys always go to one side (e.g., to the right), while ensuring the rule still holds after all deletions and rotations.
+- Each node stores a counter or list of values for the same key.
+- A comparator defines equivalent keys and the structure stores only one representative.
 
-Bài này dùng quy ước **mỗi khóa xuất hiện tối đa một lần** để tập trung vào liên kết và metadata. Với comparator, “nhỏ hơn” và “bằng nhau” phải hiểu theo đúng quan hệ thứ tự của comparator đó.
+This lesson uses the **each key appears at most once** convention to focus on links and metadata. With a comparator, "less than" and "equal to" must be interpreted strictly according to that comparator's ordering relation.
 
-### Bất biến liên kết cha–con
+### Parent–Child Link Invariants
 
-Nếu mỗi nút lưu `left`, `right` và `parent`, phải giữ:
+If each node stores `left`, `right`, and `parent`, we must maintain:
 
-1. Nếu `x.left = y` thì `y.parent = x`.
-2. Nếu `x.right = y` thì `y.parent = x`.
-3. Nếu `x.parent = p`, thì `x` phải là **đúng một trong hai con** của `p`.
-4. Nút gốc có `parent = None`.
-5. Không có chu trình và mọi nút trong cây đều đi tới được từ `root`.
-6. Mỗi nút (ngoại trừ root) có đúng một cha.
+1. If `x.left = y`, then `y.parent = x`.
+2. If `x.right = y`, then `y.parent = x`.
+3. If `x.parent = p`, then `x` must be **exactly one of the two children** of `p`.
+4. The root node has `parent = None`.
+5. There are no cycles, and every node in the tree is reachable from `root`.
+6. Every node (except `root`) has exactly one parent.
 
-Việc cập nhật một phía mà quên phía còn lại là lỗi rất phổ biến. Ví dụ, gán `parent.left = child` mà không gán `child.parent = parent` khiến duyệt xuống thấy con nhưng duyệt ngược lên lại thấy cha cũ hoặc `None`.
+Updating one direction while forgetting the other is a very common bug. For example, setting `parent.left = child` without setting `child.parent = parent` causes downward traversal to see the child while upward traversal sees the old parent or `None`.
 
-## 3. Cấu trúc nút và metadata phụ
+## 3. Node Structure and Auxiliary Metadata
 
-Một nút BST có thể lưu:
+A BST node can store:
 
 ```text
 Node:
@@ -75,38 +75,38 @@ Node:
     parent
     subtree_size
     height
-    aggregate (ví dụ sum)
+    aggregate (e.g., sum)
 
 BST:
     root
     size
 ```
 
-Các trường không phải liên kết con trỏ có thể là **metadata (thông tin phụ)**:
+Fields other than pointer links are **metadata (auxiliary information)**:
 
-| Trường | Ý nghĩa | Công thức/điều kiện |
+| Field | Meaning | Formula/condition |
 |---|---|---|
-| `size` của BST | Số nút toàn cây | Bằng số nút có thể đi tới từ root |
-| `subtree_size(x)` | Số nút trong cây con gốc `x` | `1 + size(left) + size(right)` |
-| `height(x)` | Chiều cao cây con gốc `x` | `1 + max(height(left), height(right))` nếu lá cao 1 |
-| `sum(x)` | Tổng khóa/giá trị trong cây con | `value(x) + sum(left) + sum(right)` |
-| `balance_factor(x)` | Độ lệch chiều cao hai nhánh | `height(left) - height(right)` |
-| `min_node`, `max_node` | Con trỏ tới cực trị toàn cây | Phải trỏ tới nút còn tồn tại, đúng cực trị |
+| BST `size` | Number of nodes in the entire tree | Equals the number of nodes reachable from `root` |
+| `subtree_size(x)` | Number of nodes in subtree rooted at `x` | `1 + size(left) + size(right)` |
+| `height(x)` | Height of subtree rooted at `x` | `1 + max(height(left), height(right))` if leaf height is 1 |
+| `sum(x)` | Sum of keys/values in subtree | `value(x) + sum(left) + sum(right)` |
+| `balance_factor(x)` | Height difference between branches | `height(left) - height(right)` |
+| `min_node`, `max_node` | Pointers to tree extrema | Must point to existing nodes that are the true extrema |
 
-Trong bài, quy ước chiều cao của cây rỗng là `0`, lá là `1`. Một số tài liệu dùng chiều cao lá bằng `0`; cả hai đều hợp lệ nếu áp dụng nhất quán.
+In this lesson, an empty tree has height `0` and a leaf has height `1`. Some texts use leaf height `0`; both conventions are valid if applied consistently.
 
-**Metadata là một phần của bất biến.** Cây có thể vẫn thỏa thứ tự BST nhưng `subtree_size` sai, khiến thao tác chọn phần tử thứ `k` (order statistic) trả kết quả sai. Tương tự, `height` sai có thể làm thuật toán cân bằng đưa ra quyết định sai.
+**Metadata is part of the invariant.** A tree may still satisfy BST key order while having wrong `subtree_size`, causing order-statistic (`k`-th element) queries to return wrong results. Likewise, wrong `height` can cause balancing algorithms to make wrong decisions.
 
-## 4. Vì sao cần thao tác transplant?
+## 4. Why Do We Need the `transplant` Operation?
 
-**Transplant** là thao tác thay nút `u` trong vị trí hiện tại bằng cây con có gốc `v`:
+**Transplant** replaces node `u` in its current slot with the subtree rooted at `v`:
 
-- Nếu `u` là root, cập nhật `tree.root = v`.
-- Nếu `u` là con trái của cha, gán `parent.left = v`.
-- Nếu `u` là con phải của cha, gán `parent.right = v`.
-- Nếu `v` khác rỗng, gán `v.parent = parent` mới.
+- If `u` is `root`, update `tree.root = v`.
+- If `u` is the left child of its parent, set `parent.left = v`.
+- If `u` is the right child of its parent, set `parent.right = v`.
+- If `v` is non-empty, set `v.parent` to the new parent.
 
-Mã giả:
+Pseudocode:
 
 ```text
 transplant(u, v):
@@ -121,21 +121,21 @@ transplant(u, v):
         v.parent = u.parent
 ```
 
-`transplant` chỉ xử lý **liên kết cấu trúc**. Nó chưa tự cập nhật `subtree_size`, `height`, `sum`, số nút toàn cây hay các chỉ mục khác. Tách riêng hai trách nhiệm này giúp thuật toán xóa dễ kiểm tra hơn:
+`transplant` handles only **structural links**. It does not automatically update `subtree_size`, `height`, `sum`, total tree size, or other indices. Separating these two responsibilities makes deletion easier to verify:
 
-1. Sắp xếp lại các liên kết để có một cây BST đúng.
-2. Tính lại metadata ở những nút bị ảnh hưởng.
+1. Rearrange links so we have a valid BST.
+2. Recompute metadata on affected nodes.
 
-Một lỗi thường gặp là viết `parent.left = v` nhưng không kiểm tra trường hợp `u` chính là root. Khi đó `tree.root` vẫn trỏ vào nút sắp bị loại.
+A common mistake is writing `parent.left = v` without checking whether `u` is the root itself. Then `tree.root` still points to the removed node.
 
-## 5. Trường hợp 1: xóa nút lá
+## 5. Case 1: Deleting a Leaf Node
 
-Nút lá không có con. Ta chỉ cần thay liên kết từ cha tới nút đó bằng `None`.
+A leaf node has no children. We simply replace the link from its parent to that node with `None`.
 
-Ví dụ xóa `1`:
+Example deleting `1`:
 
 ```text
-Trước:                 Sau:
+Before:                After:
         8                      8
        / \                    / \
       3  12                  3  12
@@ -143,31 +143,31 @@ Trước:                 Sau:
     1   6                  ·   6
 ```
 
-Các bước:
+Steps:
 
-1. Ghi lại `parent = node.parent`.
-2. Nếu `node` là con trái của parent, đặt `parent.left = None`; nếu là con phải, đặt `parent.right = None`.
-3. Đặt `node.parent = None` nếu muốn tách đối tượng nút khỏi cây trước khi trả/hủy.
-4. Cập nhật metadata trên đường từ `parent` lên root.
-5. Giảm `tree.size` đúng một lần.
+1. Record `parent = node.parent`.
+2. If `node` is `parent`'s left child, set `parent.left = None`; if right child, set `parent.right = None`.
+3. Set `node.parent = None` to detach the node object from the tree before returning/destroying it.
+4. Update metadata along the path from `parent` up to `root`.
+5. Decrement `tree.size` exactly once.
 
-Nếu nút bị xóa là root duy nhất của cây, chỉ cần đặt `root = None` và `size = 0`.
+If the deleted node was the sole root of the tree, simply set `root = None` and `size = 0`.
 
-### Trường hợp nút lá là root
+### Case: Leaf Node Is the Root
 
 ```text
-Trước:       Sau:
+Before:      After:
    8           ·
 ```
 
-Không có cha để cập nhật. Vì vậy, thuật toán phải xử lý root như một trường hợp rõ ràng, không giả định `node.parent` luôn tồn tại.
+There is no parent to update. Thus, the algorithm must handle `root` as an explicit case and never assume `node.parent` always exists.
 
-## 6. Trường hợp 2: xóa nút có đúng một con
+## 6. Case 2: Deleting a Node with Exactly One Child
 
-Nếu nút `z` chỉ có một con `c`, ta có thể **đưa `c` lên vị trí của `z`**:
+If node `z` has only one child `c`, we can **move `c` up into `z`'s position**:
 
 ```text
-Trước:                 Sau:
+Before:                After:
        8                       8
       / \                     / \
      3  12                   6  12
@@ -177,50 +177,50 @@ Trước:                 Sau:
      4
 ```
 
-Thực hiện `transplant(z, c)`. Kết quả:
+Execute `transplant(z, c)`. Result:
 
-- Cha cũ của `z` (hoặc `root`) trỏ tới `c`.
-- `c.parent` trỏ tới cha cũ của `z`.
-- Các liên kết con của `c` giữ nguyên.
-- `z` được tách khỏi cây.
+- `z`'s old parent (or `root`) points to `c`.
+- `c.parent` points to `z`'s old parent.
+- `c`'s child links stay intact.
+- `z` is detached from the tree.
 
-Nếu `z` là root và `c` là con duy nhất, `root` phải trở thành `c`, đồng thời `c.parent = None`.
+If `z` is `root` and `c` is its sole child, `root` must become `c`, with `c.parent = None`.
 
-### Không cần nối lại các con của c
+### No Need to Relink `c`'s Children
 
-Ta không thay `c.left` hoặc `c.right`: toàn bộ cây con gốc `c` được chuyển nguyên vẹn lên vị trí của `z`. Vì vậy, metadata nội bộ của cây con `c` không đổi; metadata ở các tổ tiên phía trên có thể cần tính lại.
+We do not modify `c.left` or `c.right`: the entire subtree rooted at `c` moves intact into `z`'s position. Therefore, internal metadata within subtree `c` does not change; metadata at ancestors above may need recomputation.
 
-## 7. Trường hợp 3: xóa nút có hai con
+## 7. Case 3: Deleting a Node with Two Children
 
-Đây là trường hợp cần cẩn thận nhất. Với nút `z` có cả `left` và `right`, không thể bỏ `z` rồi tùy tiện nối hai cây con vào một nút mới mà vẫn giữ thứ tự BST.
+This case requires the greatest care. For a node `z` with both `left` and `right`, we cannot remove `z` and arbitrarily attach both subtrees to a new node while keeping BST order.
 
-Hai lựa chọn chuẩn:
+Two standard choices:
 
-- **Successor (kế nhiệm inorder):** nút nhỏ nhất trong cây con phải của `z`.
-- **Predecessor (tiền nhiệm inorder):** nút lớn nhất trong cây con trái của `z`.
+- **Successor (inorder successor):** the smallest node in `z`'s right subtree.
+- **Predecessor (inorder predecessor):** the largest node in `z`'s left subtree.
 
-Bài dùng **successor** để trình bày. Gọi `y = minimum(z.right)`. Vì `y` là nhỏ nhất trong cây con phải:
+This lesson uses **successor** for presentation. Let `y = minimum(z.right)`. Since `y` is the smallest in the right subtree:
 
-- `y.left` luôn rỗng.
-- `y` có thể không có con phải, hoặc có một con phải.
-- Mọi khóa trong cây con trái của `z` nhỏ hơn `y`.
-- Mọi khóa trong cây con phải của `z` khác `y` đều lớn hơn `y`.
+- `y.left` is always empty.
+- `y` either has no right child or has one right child.
+- Every key in `z`'s left subtree is smaller than `y`.
+- Every key in `z`'s right subtree other than `y` is greater than `y`.
 
-Do đó, đưa `y` lên vị trí của `z` giữ được thứ tự BST, nếu liên kết được chuyển đúng.
+Hence, moving `y` into `z`'s position preserves BST order, provided links are transferred properly.
 
-## 8. Successor là con phải trực tiếp của nút bị xóa
+## 8. Successor Is the Direct Right Child of the Deleted Node
 
-Ví dụ:
+Example:
 
 ```text
-Trước:
+Before:
           8
          / \
         3   12  ◀── successor
        / \    \
       1   6    14
 
-Xóa 8:
+Delete 8:
 
           12
          /  \
@@ -229,23 +229,23 @@ Xóa 8:
       1   6
 ```
 
-Ở đây `y = z.right` (successor chính là con phải trực tiếp). Ta:
+Here `y = z.right` (the successor is the direct right child). We:
 
-1. Thay `z` bằng `y` qua `transplant(z, y)`.
-2. Gắn cây con trái cũ của `z` vào `y.left`.
-3. Cập nhật `y.left.parent = y`.
-4. `y.right` giữ nguyên vì vốn là cây con phải của `y`.
-5. Cập nhật metadata từ `y` đi lên root.
-6. Tách `z` khỏi cây và giảm `size` một lần.
+1. Replace `z` with `y` via `transplant(z, y)`.
+2. Attach `z`'s old left subtree to `y.left`.
+3. Update `y.left.parent = y`.
+4. Keep `y.right` unchanged since it is already `y`'s right subtree.
+5. Update metadata from `y` upward to `root`.
+6. Detach `z` from the tree and decrement `size` once.
 
-Không được chạy `transplant(y, y.right)` trong trường hợp này rồi xử lý như successor ở sâu, vì `y.parent == z` và thao tác đó không cần thiết; nếu xử lý sai thứ tự có thể làm mất liên kết phải.
+Do not run `transplant(y, y.right)` in this case and treat it like a deep successor, because `y.parent == z` and that operation is unnecessary; doing it in the wrong order can drop the right link.
 
-## 9. Successor nằm sâu trong cây con phải
+## 9. Successor Lies Deep Inside the Right Subtree
 
-Ví dụ:
+Example:
 
 ```text
-Trước:
+Before:
              8 (z)
             / \
            3   14
@@ -256,7 +256,7 @@ Trước:
                   \
                    13
 
-Xóa 8:
+Delete 8:
 
              9 (y)
             / \
@@ -269,23 +269,23 @@ Xóa 8:
                     13
 ```
 
-Ở ví dụ này, successor `y=9` nằm sâu trong cây con phải. Nó có thể có **con phải** (nếu successor có con trái thì nó không phải nút nhỏ nhất). Khi tách `y`, phải đưa con phải của `y` lên vị trí cũ của `y`; sau đó mới đưa `y` lên vị trí `z`.
+In this example, successor `y=9` lies deep in the right subtree. It may have a **right child** (if the successor had a left child, it wouldn't be the smallest node). When detaching `y`, we must move `y`'s right child into `y`'s old slot; only then do we move `y` into `z`'s slot.
 
-Các bước đúng:
+Correct steps:
 
 1. `y = minimum(z.right)`.
-2. Lưu `old_y_parent = y.parent`.
-3. Vì `y.parent != z`, gọi `transplant(y, y.right)`. Nếu `y.right` tồn tại, con đó nhận cha cũ của `y`.
-4. Gán `y.right = z.right`, rồi gán `y.right.parent = y`.
-5. Gọi `transplant(z, y)` để đưa `y` lên vị trí cũ của `z`.
-6. Gán `y.left = z.left`, rồi `y.left.parent = y`.
-7. Cập nhật metadata theo đúng đường bị ảnh hưởng.
+2. Save `old_y_parent = y.parent`.
+3. Since `y.parent != z`, call `transplant(y, y.right)`. If `y.right` exists, that child receives `y`'s old parent.
+4. Set `y.right = z.right`, then set `y.right.parent = y`.
+5. Call `transplant(z, y)` to move `y` into `z`'s old position.
+6. Set `y.left = z.left`, then `y.left.parent = y`.
+7. Update metadata along the exact affected paths.
 
-**Thứ tự quan trọng:** phải tách `y` khỏi vị trí cũ trước khi gắn cây con phải của `z` vào `y`. Nếu gắn `y.right = z.right` trước, trong khi `y` vẫn đang nằm bên trong chính cây con đó, có thể tạo chu trình.
+**Order matters:** detach `y` from its old position before attaching `z`'s right subtree to `y`. Setting `y.right = z.right` while `y` is still inside that subtree can create a cycle.
 
-## 10. Hàm transplant và tìm successor
+## 10. `transplant` and Finding Successor
 
-Ví dụ Python với khóa phân biệt:
+Python example with distinct keys:
 
 ```python
 class Node:
@@ -321,11 +321,11 @@ class BST:
             new.parent = parent
 ```
 
-`transplant` không đặt `old.parent = None`, vì có những thuật toán cần lưu cha cũ để cập nhật metadata hoặc trả lại node. Khi xóa xong, ta chủ động **tách node bị xóa** để không giữ liên kết vào cây còn sống.
+`transplant` does not set `old.parent = None`, because some algorithms need the old parent to update metadata or return the node. When deletion finishes, we explicitly **detach the removed node** so no links point back into the live tree.
 
-## 11. Cập nhật metadata: công thức và đường lan truyền
+## 11. Updating Metadata: Formulas and Propagation Path
 
-Với mỗi nút `x`, giả sử lưu `subtree_size` và `height`. Quy ước chiều cao cây rỗng là `0`, lá là `1`:
+For each node `x`, suppose we store `subtree_size` and `height`. Using the convention empty tree height `0`, leaf height `1`:
 
 \[
 \mathrm{subtree\_size}(x)=1+
@@ -338,7 +338,7 @@ Với mỗi nút `x`, giả sử lưu `subtree_size` và `height`. Quy ước ch
 \max(\mathrm{height}(x.left),\mathrm{height}(x.right)).
 \]
 
-Mã tính lại một nút:
+Code to recompute a single node:
 
 ```python
 def node_size(node):
@@ -364,51 +364,51 @@ def recompute_upwards(node):
         node = node.parent
 ```
 
-Sau một lần thay đổi cấu trúc, metadata của một nút chỉ phụ thuộc vào chính nó và các cây con. Do đó ta cập nhật **từ dưới lên trên**. Cập nhật cha trước con sẽ dùng metadata cũ của con và có thể tạo kết quả sai.
+After a structural change, a node's metadata depends only on itself and its subtrees. Therefore we update **bottom-up**. Updating a parent before its child uses stale child metadata and can produce wrong results.
 
-### Metadata nào cần sửa?
+### Which Metadata Needs Fixing?
 
-| Metadata | Ảnh hưởng khi xóa |
+| Metadata | Impact on deletion |
 |---|---|
-| `BST.size` | Giảm đúng 1 khi một khóa được xóa thành công |
-| `subtree_size` | Các nút trên đường từ vị trí thay đổi cấu trúc lên root |
-| `height` | Các tổ tiên có thể đổi chiều cao; cần lan truyền cho tới khi ổn định hoặc hết đường |
-| `sum`, `min`, `max` của cây con | Các tổ tiên của vị trí thay đổi có thể phải tính lại |
-| `balance_factor` | Có thể đổi tại các tổ tiên; AVL cần kiểm tra và xoay |
-| Con trỏ `min_node`, `max_node` | Cần tính lại nếu nút cực trị bị xóa |
-| Chỉ mục `rank/select` | Dựa vào `subtree_size`; sai metadata làm truy vấn sai |
+| `BST.size` | Decrement by 1 when a key is successfully deleted |
+| `subtree_size` | Nodes along the path from the modified position up to `root` |
+| `height` | Ancestors may change height; propagate until stable or reaching top |
+| Subtree `sum`, `min`, `max` | Ancestors of the changed position may need recomputing |
+| `balance_factor` | May change at ancestors; AVL needs checks and rotations |
+| `min_node`, `max_node` pointers | Must be recomputed if an extreme node is deleted |
+| `rank/select` indices | Depend on `subtree_size`; stale metadata breaks queries |
 
-**Không phải mọi nút trong cây đều cần cập nhật.** Khi xóa một nút lá hoặc một nút một con, các cây con không bị thay đổi bên trong; khi xóa hai con bằng successor, có tối đa hai đường tổ tiên quan trọng cần tính lại.
+**Not every node in the tree needs updating.** When deleting a leaf or one-child node, subtrees do not change internally; when deleting a two-child node via successor, at most two key ancestor paths matter for recomputation.
 
-## 12. Cập nhật metadata khi xóa nút lá hoặc một con
+## 12. Updating Metadata When Deleting a Leaf or One-Child Node
 
-Với nút `z` có không quá một con:
+For a node `z` with at most one child:
 
-1. Lưu `old_parent = z.parent`.
-2. Chọn `replacement = z.left` nếu có, nếu không lấy `z.right`.
+1. Save `old_parent = z.parent`.
+2. Choose `replacement = z.left` if present, otherwise `z.right`.
 3. `transplant(z, replacement)`.
-4. Nếu `old_parent` khác rỗng, chạy `recompute_upwards(old_parent)`.
-5. Nếu `z` là root, replacement giữ nguyên metadata nội bộ; không có tổ tiên phải cập nhật.
-6. Giảm `BST.size` một lần.
+4. If `old_parent` is non-empty, run `recompute_upwards(old_parent)`.
+5. If `z` was root, `replacement` keeps its internal metadata; there are no ancestors to update.
+6. Decrement `BST.size` once.
 
-Nếu root được thay bằng một cây con, `replacement.parent` đã được `transplant` đặt thành `None`. Không được tự gán root rồi quên cha cũ.
+If the root is replaced by a subtree, `replacement.parent` has already been set to `None` by `transplant`. Do not manually reassign root while forgetting the old parent.
 
-## 13. Cập nhật metadata khi successor nằm sâu
+## 13. Updating Metadata When the Successor Lies Deep
 
-Đây là phần dễ bỏ sót nhất. Khi `y` được lấy ra khỏi vị trí cũ:
+This is the easiest part to overlook. When `y` is pulled out of its old slot:
 
-- Cây con tại `old_y_parent` mất nút `y` (và nhận `y.right` nếu có).
-- Sau khi `y` được chuyển lên vị trí `z`, nó nhận cây con trái và cây con phải mới.
+- The subtree at `old_y_parent` loses node `y` (and receives `y.right` if present).
+- After `y` moves into `z`'s position, it receives new left and right subtrees.
 
-Đường từ `old_y_parent` đi lên sẽ đi qua các tổ tiên trong cây con phải cũ và cuối cùng tới `y` (sau khi `y` trở thành cha của gốc cây con phải đó). Nếu ta cập nhật metadata **sau khi mọi liên kết đã được chuyển**, một lượt `recompute_upwards(old_y_parent)` có thể đi từ dưới lên, tính lại các nút trung gian, rồi đến `y` và các tổ tiên của nó.
+The path upward from `old_y_parent` passes through ancestors in the old right subtree and eventually reaches `y` (once `y` has become the parent of that right subtree's root). If we update metadata **after all links have been transferred**, a single pass of `recompute_upwards(old_y_parent)` walks bottom-up, recomputing intermediate nodes, then `y`, and then `y`'s ancestors.
 
-Nếu successor là con phải trực tiếp của `z`, không có đường cũ bên dưới để bắt đầu; chỉ cần bắt đầu cập nhật từ `y`.
+If the successor was the direct right child of `z`, there is no old path below to start from; simply start updating from `y`.
 
-Đây là lý do cần giữ lại `old_y_parent` trước khi transplant. Nếu chỉ nhớ `y.parent` sau khi đã đưa `y` lên vị trí `z`, ta đã mất điểm bắt đầu của đường metadata cũ.
+This is why `old_y_parent` must be saved before `transplant`. Reading `y.parent` after moving `y` into `z`'s slot loses the starting point of the old metadata path.
 
-## 14. Cài đặt Python hoàn chỉnh: BST có parent, size và height
+## 14. Complete Python Implementation: BST with `parent`, `size`, and `height`
 
-Mã sau cài khóa duy nhất, so sánh bằng thứ tự số nguyên, các liên kết `parent/left/right`, `BST.size`, `subtree_size` và `height`. Xóa hai con bằng **di chuyển node successor**, không chép đè khóa.
+The following code implements unique keys ordered as integers, `parent`/`left`/`right` links, `BST.size`, `subtree_size`, and `height`. Two-child deletion works by **moving the successor node**, without overwriting keys.
 
 ```python
 class Node:
@@ -469,7 +469,7 @@ class BST:
         while current is not None:
             parent = current
             if key == current.key:
-                raise ValueError("Khóa đã tồn tại")
+                raise ValueError("Key already exists")
             if key < current.key:
                 current = current.left
             else:
@@ -532,17 +532,17 @@ class BST:
                 y.left = z.left
                 y.left.parent = y
 
-                # Sau khi nối lại, đường từ old_y_parent đi lên
-                # cuối cùng sẽ tới y rồi tới các tổ tiên của z.
+                # After relinking, the path upward from old_y_parent
+                # eventually reaches y and then z's ancestors.
                 repair_start = old_y_parent
             else:
-                # y chính là z.right; y.right giữ nguyên.
+                # y is z.right; y.right stays intact.
                 self._transplant(z, y)
                 y.left = z.left
                 y.left.parent = y
                 repair_start = y
 
-        # Tách node z đã bị loại khỏi cây.
+        # Detach the removed node z from the tree.
         z.parent = None
         z.left = None
         z.right = None
@@ -566,68 +566,68 @@ assert tree.find(7) is not None
 assert tree.find(8) is None
 ```
 
-### Vì sao `repair_start` khác nhau?
+### Why Does `repair_start` Differ?
 
-| Trường hợp | Điểm bắt đầu cập nhật |
+| Case | Starting point for updates |
 |---|---|
-| Xóa lá | Cha cũ của nút bị xóa |
-| Xóa một con | Cha cũ của nút bị xóa |
-| Hai con, successor là con phải trực tiếp | Successor `y` |
-| Hai con, successor nằm sâu | Cha cũ `old_y_parent` của successor |
+| Leaf deletion | Old parent of deleted node |
+| One-child deletion | Old parent of deleted node |
+| Two children, direct right-child successor | Successor `y` |
+| Two children, deep successor | Successor's old parent `old_y_parent` |
 
-Trong trường hợp successor sâu, sau khi mọi liên kết được chuyển, đường `parent` từ `old_y_parent` đi lên qua phần cây phải còn lại và tới `y`. Vì vậy một lượt đi lên có thể cập nhật cả vùng bị ảnh hưởng, từ dưới lên đúng thứ tự.
+In the deep-successor case, once all links are transferred, the `parent` path from `old_y_parent` climbs through the remaining right subtree and reaches `y`. Hence a single upward pass updates the entire affected region bottom-up in the right order.
 
-**Lưu ý:** code này là BST cơ bản, **không tự cân bằng**. `height` được duy trì để minh họa metadata; nó không tự bảo đảm chênh lệch chiều cao nằm trong giới hạn AVL.
+**Note:** this code is a basic BST, **not self-balancing**. `height` is maintained to illustrate metadata; it does not enforce AVL height-difference bounds.
 
-## 15. Xóa bằng cách chép khóa successor hay di chuyển node?
+## 15. Delete by Copying Successor Key vs. Moving the Node?
 
-Có hai cách triển khai thường gặp khi `z` có hai con:
+There are two common implementations when `z` has two children:
 
-### Cách A — Chép khóa/giá trị successor vào z
+### Approach A — Copy Successor Key/Value into `z`
 
-1. Tìm successor `y`.
-2. Chép `y.key` và `y.value` vào `z`.
-3. Xóa nút `y` ở vị trí cũ (nó có tối đa một con phải).
+1. Find successor `y`.
+2. Copy `y.key` and `y.value` into `z`.
+3. Delete node `y` at its old position (it has at most one right child).
 
-Ưu điểm: có thể giữ đối tượng nút `z` ở vị trí cũ, code liên kết đôi khi ngắn hơn.
+Pros: keeps node object `z` in its old slot, linking code can be shorter.
 
-Nhược điểm:
+Cons:
 
-- Identity của nút `z` không còn đại diện cho khóa cũ.
-- Nếu bên ngoài giữ tham chiếu tới `z`, họ thấy `z.key` đổi bất ngờ.
-- Nếu node chứa tài nguyên gắn với khóa (file handle, object ID, payload), việc chép có thể không đúng ngữ nghĩa.
-- Metadata cần tính lại ở đường xóa successor và tại `z`.
+- Node `z`'s identity no longer represents the old key.
+- External holders of references to `z` see `z.key` change unexpectedly.
+- If a node holds key-bound resources (file handles, object IDs, payloads), copying may violate semantics.
+- Metadata must be recomputed along the successor-deletion path and at `z`.
 
-### Cách B — Di chuyển chính node successor lên vị trí z
+### Approach B — Move the Successor Node Itself into `z`'s Slot
 
-Đây là cách code ở mục 14 dùng. `y` vẫn là đối tượng nút chứa khóa successor; nó được nối vào vị trí mới. Nút `z` bị tách khỏi cây.
+This is what the code in Section 14 does. `y` stays the node object holding the successor key; it is wired into the new position. Node `z` is detached from the tree.
 
-Ưu điểm:
+Pros:
 
-- Các nút còn tồn tại giữ identity gắn với khóa của chúng.
-- Không phải chép payload hoặc tài nguyên của successor.
-- Hữu ích khi API trả handle/iterator tới node và identity là một phần hợp đồng.
+- Surviving nodes keep the identity bound to their keys.
+- Avoids copying payloads or resources of the successor.
+- Useful when APIs return node handles/iterators and identity is part of the contract.
 
-Nhược điểm:
+Cons:
 
-- Cần cẩn thận hơn với `parent`, `left`, `right`.
-- Phải xử lý riêng successor trực tiếp và successor nằm sâu.
+- Requires extra care with `parent`, `left`, `right`.
+- Must handle direct successor and deep successor separately.
 
-Không có một cách đúng cho mọi API. Nếu node là chi tiết nội bộ và không ai giữ tham chiếu, chép payload có thể đơn giản. Nếu identity nút quan trọng, **di chuyển node vật lý** thường rõ ràng hơn.
+Neither approach is universally right for every API. If nodes are internal details with no external references, copying payload can be simple. If node identity matters, **moving the physical node** is usually cleaner.
 
-## 16. Kiểm tra bất biến sau xóa
+## 16. Checking Invariants After Deletion
 
-Không nên chỉ kiểm tra `find(key)` cho vài giá trị. Một bộ kiểm tra tốt cần xác nhận:
+Do not check only `find(key)` for a few values. A good validation suite verifies:
 
-1. `root is None` hoặc `root.parent is None`.
-2. Mọi con trái có `child.parent is node`.
-3. Mọi con phải có `child.parent is node`.
-4. Không có node nào được thăm hai lần từ root (phát hiện chu trình hoặc chia sẻ con).
-5. Khóa ở nhánh trái/phải thỏa giới hạn BST của toàn bộ tổ tiên, không chỉ so với cha trực tiếp.
-6. `subtree_size` và `height` khớp giá trị tính lại từ dưới lên.
-7. Số nút đếm được bằng `BST.size`.
+1. `root is None` or `root.parent is None`.
+2. Every left child has `child.parent is node`.
+3. Every right child has `child.parent is node`.
+4. No node is visited twice from `root` (detects cycles or shared children).
+5. Keys in left/right branches satisfy BST bounds from all ancestors, not just the direct parent.
+6. `subtree_size` and `height` match values recomputed bottom-up.
+7. Counted nodes equal `BST.size`.
 
-Ví dụ kiểm tra bằng cận khóa:
+Example validation using key bounds:
 
 ```python
 def validate_bst(tree):
@@ -643,15 +643,15 @@ def validate_bst(tree):
             return 0, 0
 
         if node in seen:
-            raise AssertionError("Chu trình hoặc node được chia sẻ")
+            raise AssertionError("Cycle or shared node")
         seen.add(node)
 
         if node.parent is not expected_parent:
-            raise AssertionError("parent pointer sai")
+            raise AssertionError("Wrong parent pointer")
         if lower is not None and not (lower < node.key):
-            raise AssertionError("Vi phạm cận dưới BST")
+            raise AssertionError("BST lower bound violated")
         if upper is not None and not (node.key < upper):
-            raise AssertionError("Vi phạm cận trên BST")
+            raise AssertionError("BST upper bound violated")
 
         left_size, left_height = walk(
             node.left, lower, node.key, node
@@ -664,9 +664,9 @@ def validate_bst(tree):
         expected_height = 1 + max(left_height, right_height)
 
         if node.subtree_size != expected_size:
-            raise AssertionError("subtree_size sai")
+            raise AssertionError("Wrong subtree_size")
         if node.height != expected_height:
-            raise AssertionError("height sai")
+            raise AssertionError("Wrong height")
 
         return expected_size, expected_height
 
@@ -677,170 +677,170 @@ def validate_bst(tree):
 validate_bst(tree)
 ```
 
-Đây là bộ kiểm tra cho **khóa phân biệt và kiểu số có thứ tự thông thường**. Với comparator tùy chỉnh, cần truyền comparator hoặc cận theo đúng quy tắc của comparator; không thể mặc định dùng toán tử `<` của Python.
+This validator assumes **distinct keys and standard numeric ordering**. For custom comparators, pass the comparator or bounds matching that comparator's rules; do not rely unconditionally on Python's `<` operator.
 
-**Chi phí kiểm tra:** `O(n)` thời gian và `O(n)` bộ nhớ phụ trong trường hợp cây có `n` nút. Dùng cho kiểm thử/gỡ lỗi, không tính vào độ phức tạp của thao tác xóa trong triển khai bình thường.
+**Validation cost:** `O(n)` time and `O(n)` auxiliary space for a tree of `n` nodes. Used for testing/debugging, not counted in normal deletion complexity.
 
-## 17. Các trường hợp kiểm thử xóa bắt buộc
+## 17. Mandatory Deletion Test Cases
 
-| Ca kiểm thử | Cấu trúc trước | Điều cần xác nhận |
+| Test case | Before structure | What to assert |
 |---|---|---|
-| Xóa root duy nhất | Chỉ có một nút | `root=None`, `size=0` |
-| Xóa lá trái | Nút lá là con trái | Liên kết trái của cha thành `None` |
-| Xóa lá phải | Nút lá là con phải | Liên kết phải của cha thành `None` |
-| Xóa root có một con trái | Root chỉ có left | Con trái lên root, `parent=None` |
-| Xóa root có một con phải | Root chỉ có right | Con phải lên root, `parent=None` |
-| Xóa nút giữa cây có một con | Có cha và một nhánh con | Cha nối đúng tới con, parent con đúng |
-| Hai con, successor trực tiếp | `y=z.right` | Không làm mất `y.right` |
-| Hai con, successor sâu, không có con phải | `y` có parent sâu | Cha cũ nối đúng tới `None` |
-| Hai con, successor sâu có con phải | `y.right` tồn tại | Con phải của `y` thay vào vị trí cũ |
-| Xóa nút cực tiểu/cực đại | Có metadata min/max | Con trỏ cực trị được cập nhật |
-| Xóa khóa không tồn tại | Không tìm được node | Cây và `size` không đổi |
-| Xóa lần lượt mọi khóa | Cây co dần về rỗng | Mọi liên kết và metadata luôn hợp lệ |
+| Delete sole root | Single node | `root=None`, `size=0` |
+| Delete left leaf | Leaf is left child | Parent's left link becomes `None` |
+| Delete right leaf | Leaf is right child | Parent's right link becomes `None` |
+| Delete root with only left child | Root has only `left` | Left child becomes root, `parent=None` |
+| Delete root with only right child | Root has only `right` | Right child becomes root, `parent=None` |
+| Delete interior one-child node | Has parent and one branch | Parent links properly to child, child's parent matches |
+| Two children, direct successor | `y=z.right` | Does not lose `y.right` |
+| Two children, deep successor without right child | `y` has deeper parent | Old parent links properly to `None` |
+| Two children, deep successor with right child | `y.right` exists | `y`'s right child replaces `y` at old slot |
+| Delete min/max node | Has min/max metadata | Extremum pointers updated |
+| Delete non-existent key | Node not found | Tree and `size` unchanged |
+| Delete all keys sequentially | Tree shrinks to empty | All links and metadata stay valid at every step |
 
-Một kiểm thử quan trọng là xóa root có hai con, trong đó successor nằm sâu và có con phải. Ca này đồng thời kiểm tra `transplant(y, y.right)`, việc chuyển `y` lên root và cập nhật metadata hai đường.
+One critical test is deleting a two-child root whose successor lies deep and has a right child. This simultaneously exercises `transplant(y, y.right)`, lifting `y` to root, and updating metadata along both paths.
 
-## 18. Cây không cân bằng: độ phức tạp của xóa
+## 18. Unbalanced Trees: Complexity of Deletion
 
-Gọi `h` là chiều cao BST:
+Let `h` be BST height:
 
-- Tìm nút cần xóa: `O(h)`.
-- Tìm successor bằng cách đi trái từ cây con phải: `O(h)`.
-- Thay liên kết bằng transplant: `O(1)` phép cập nhật liên kết.
-- Cập nhật metadata trên các đường tổ tiên: `O(h)` nếu mỗi nút tính lại metadata trong `O(1)`.
+- Find node to delete: `O(h)`.
+- Find successor by walking left from right subtree: `O(h)`.
+- Replace links via transplant: `O(1)` link updates.
+- Update metadata along ancestor paths: `O(h)` if each node recomputes in `O(1)`.
 
-Do đó, xóa trong BST cơ bản có:
+Thus, deletion in a basic BST has:
 
 \[
 \boxed{T_{\mathrm{delete}}=O(h).}
 \]
 
-Nhưng BST cơ bản **không bảo đảm cân bằng**:
+However, a basic BST **does not guarantee balance**:
 
-| Hình dạng | Chiều cao | Xóa/tìm/chèn |
+| Shape | Height | Delete/search/insert |
 |---|---:|---:|
-| Cây tương đối cân bằng | `O(log n)` | `O(log n)` |
-| Cây lệch thành dây | `O(n)` | `O(n)` |
+| Reasonably balanced tree | `O(log n)` | `O(log n)` |
+| Skewed chain tree | `O(n)` | `O(n)` |
 
-Nếu cần bảo đảm `O(log n)` trong worst case, có thể dùng AVL hoặc Red–Black tree. Khi đó xóa còn phải cập nhật **balance factor/color và thực hiện rotations**; không thể chỉ áp dụng thao tác BST cơ bản rồi bỏ qua quy tắc cân bằng.
+If worst-case `O(log n)` guarantees are needed, AVL or Red–Black trees can be used. Deletion then also updates **balance factors/colors and performs rotations**; you cannot apply basic BST steps while ignoring balance rules.
 
-## 19. Metadata trong cây AVL và Red–Black
+## 19. Metadata in AVL and Red–Black Trees
 
-### AVL tree
+### AVL Tree
 
-AVL lưu chiều cao hoặc balance factor và yêu cầu:
+AVL stores height or balance factor and requires:
 
 \[
 |\mathrm{height}(left)-\mathrm{height}(right)|\le1
 \]
 
-tại mọi nút. Sau khi xóa:
+at every node. After deletion:
 
-1. Cập nhật height từ vùng bị ảnh hưởng đi lên.
-2. Tính balance factor.
-3. Nếu mất cân bằng, thực hiện một trong các phép xoay LL, LR, RR hoặc RL.
-4. Sau mỗi phép xoay, cập nhật **metadata của nút bị xoay theo thứ tự từ dưới lên**.
-5. Tiếp tục kiểm tra tổ tiên vì xóa có thể làm chiều cao nhánh giảm qua nhiều mức.
+1. Update height upward from the affected region.
+2. Compute balance factor.
+3. If imbalanced, perform one of the LL, LR, RR, or RL rotations.
+4. After each rotation, update **rotated nodes' metadata bottom-up**.
+5. Continue checking ancestors because deletion can reduce a branch's height across multiple levels.
 
-Xóa AVL có thể cần nhiều lần xoay trên đường tổ tiên, nhưng vẫn giữ chiều cao `O(log n)`.
+AVL deletion may require multiple rotations along the ancestor path, yet keeps height `O(log n)`.
 
-### Red–Black tree
+### Red–Black Tree
 
-Red–Black tree lưu màu đỏ/đen và duy trì các quy tắc về đường đi tới lá. Xóa một nút có thể làm mất cân bằng màu/black-height, cần **fix-up** bằng đổi màu và xoay. Ngoài `parent`, `left`, `right`, quá trình còn phải cập nhật **root, màu và các liên kết liên quan**.
+A Red–Black tree stores red/black colors and maintains rules on root-to-leaf paths. Deleting a node can break color/black-height balance, requiring **fix-up** via recoloring and rotations. In addition to `parent`, `left`, `right`, the process must update **`root`, colors, and affected links**.
 
-Điểm chung: thao tác xóa trong cây cân bằng là một **chuỗi biến đổi cục bộ có hậu điều kiện toàn cây**. Metadata và liên kết phải được cập nhật trong từng phép xoay, không chỉ ở bước transplant ban đầu.
+Common theme: deletion in a balanced tree is a **sequence of local transformations with tree-wide postconditions**. Metadata and links must be updated in every rotation, not just in the initial transplant step.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Thay root nhưng quên `tree.root` | Cây vẫn bắt đầu từ nút đã bị loại | Xử lý root trong `transplant` |
-| Gắn con mới nhưng quên `child.parent` | Đi xuống và đi lên cho kết quả khác nhau | Cập nhật cả hai phía |
-| Xóa nút có một con bằng cách đặt liên kết cha thành `None` | Làm mất cả cây con | Dùng `transplant(z, child)` |
-| Successor sâu: gắn `y` lên trước khi tách khỏi chỗ cũ | Có thể tạo chu trình | Tách `y` và nối `y.right` trước |
-| Quên chuyển `y.right` khi successor sâu | Mất cây con phải của successor | `transplant(y, y.right)` |
-| Quên gắn `z.left` vào successor | Mất cây con trái | Đặt `y.left=z.left`, cập nhật parent |
-| Successor trực tiếp bị xử lý như successor sâu | Có thể làm hỏng liên kết phải | Phân nhánh khi `y.parent is z` |
-| Quên giảm `BST.size` hoặc giảm hai lần | Kích thước toàn cây sai | Chỉ giảm một lần khi xóa thành công |
-| Chỉ cập nhật metadata tại node bị xóa | Tổ tiên vẫn giữ size/height cũ | Cập nhật từ dưới lên trên đường bị ảnh hưởng |
-| Cập nhật cha trước con | Dùng metadata cũ của con | Recompute theo thứ tự bottom-up |
-| Chép key nhưng quên value | Khóa và payload không còn khớp | Chép cả cặp hoặc di chuyển node |
-| Di chuyển node nhưng giữ tham chiếu cũ tới parent | Parent pointer sai | Cập nhật parent ở mọi liên kết đổi |
-| Kiểm tra BST chỉ với cha trực tiếp | Có thể bỏ lọt vi phạm ở tổ tiên xa | Dùng cận lower/upper truyền xuống |
-| Cho rằng BST luôn `O(log n)` | Cây có thể lệch `O(n)` | Chọn cấu trúc tự cân bằng khi cần worst-case |
+| Replacing root without updating `tree.root` | Tree still starts at the removed node | Handle root inside `transplant` |
+| Attaching new child without setting `child.parent` | Downward and upward traversals disagree | Update both directions |
+| Deleting one-child node by setting parent link to `None` | Drops an entire subtree | Use `transplant(z, child)` |
+| Deep successor: moving `y` up before detaching from old slot | Can create a cycle | Detach `y` and splice `y.right` first |
+| Forgetting to move `y.right` on deep successor | Loses successor's right subtree | `transplant(y, y.right)` |
+| Forgetting to attach `z.left` to successor | Loses left subtree | Set `y.left=z.left`, update parent |
+| Treating direct successor like deep successor | Can corrupt right link | Branch on `y.parent is z` |
+| Forgetting to decrement `BST.size` or decrementing twice | Tree size becomes wrong | Decrement once on successful deletion |
+| Updating metadata only at deleted node | Ancestors retain stale size/height | Update bottom-up along affected paths |
+| Updating parent before child | Uses stale child metadata | Recompute in bottom-up order |
+| Copying key without value | Keys and payloads mismatch | Copy both or move node |
+| Moving node while keeping stale parent reference | Corrupt parent pointer | Update parent on every changed link |
+| Checking BST only against direct parent | Misses distant ancestor violations | Pass lower/upper bounds downward |
+| Assuming BST is always `O(log n)` | Tree can skew to `O(n)` | Choose a self-balancing structure when worst-case bounds are needed |
 
-## 21. Bài tập vận dụng
+## 21. Practice Exercises
 
-**Bài 1 — Xóa lá.** BST có root `8`, con trái `3`, con phải `12`. Xóa nút `3` nếu nó không có con. Những trường nào cần cập nhật?
+**Exercise 1 — Leaf Deletion.** A BST has root `8`, left child `3`, right child `12`. Delete node `3` if it has no children. Which fields need updating?
 
-**Gợi ý:** `8.left=None`, `3.parent=None` nếu tách node, `BST.size` giảm một; cập nhật metadata của `8` và các tổ tiên của nó.
+**Hint:** `8.left=None`, `3.parent=None` if detaching node, decrement `BST.size` by one; update metadata of `8` and its ancestors.
 
-**Bài 2 — Xóa nút một con.** Nút `3` có con phải `6`, không có con trái. Khi xóa `3`, cha của `6` là ai và liên kết nào được thay?
+**Exercise 2 — One-Child Deletion.** Node `3` has right child `6` and no left child. When deleting `3`, who becomes `6`'s parent and which link changes?
 
-**Gợi ý:** `6` thay `3` ở vị trí cũ; `6.parent` thành cha cũ của `3`. Nếu `3` là root thì `6` trở thành root và parent bằng `None`.
+**Hint:** `6` replaces `3` in its old slot; `6.parent` becomes `3`'s old parent. If `3` was root, `6` becomes root with parent `None`.
 
-**Bài 3 — Successor trực tiếp.** Xóa `8` trong cây mà `8.right=12` và `12.left=None`. Vì sao `12` có thể thay `8` mà không cần tách `12` khỏi cây con phải trước?
+**Exercise 3 — Direct Successor.** Delete `8` in a tree where `8.right=12` and `12.left=None`. Why can `12` replace `8` without first detaching `12` from the right subtree?
 
-**Gợi ý:** `12` chính là gốc cây con phải. Chỉ cần transplant `8` bằng `12`, sau đó gắn cây con trái cũ của `8` vào `12.left`; `12.right` giữ nguyên.
+**Hint:** `12` is the root of the right subtree itself. Simply transplant `8` with `12`, then attach `8`'s old left subtree to `12.left`; `12.right` stays intact.
 
-**Bài 4 — Successor sâu.** `z.right` là `14`, `14.left=10`, `10.left=9`, `9.right=11`. Khi xóa `z`, successor là ai? Nút nào thay vào vị trí cũ của successor?
+**Exercise 4 — Deep Successor.** `z.right` is `14`, `14.left=10`, `10.left=9`, `9.right=11`. When deleting `z`, who is the successor? Which node replaces the successor in its old slot?
 
-**Gợi ý:** Successor là `9`. Vì `9` có con phải `11`, `11` thay `9` ở vị trí cũ trước khi `9` được chuyển lên vị trí `z`.
+**Hint:** Successor is `9`. Since `9` has right child `11`, `11` replaces `9` in its old slot before `9` is moved into `z`'s position.
 
-**Bài 5 — Parent pointer.** Sau khi `transplant(z, c)`, nếu quên `c.parent = z.parent`, hãy nêu một thao tác có thể bị sai.
+**Exercise 5 — Parent Pointer.** After `transplant(z, c)`, if you forget `c.parent = z.parent`, give one operation that can break.
 
-**Gợi ý:** Đi từ `c` lên tổ tiên bằng `parent`, tìm successor/predecessor dựa trên parent hoặc cập nhật metadata theo đường tổ tiên có thể đi sai.
+**Hint:** Climbing from `c` to ancestors via `parent`, parent-based successor/predecessor lookup, or updating metadata along the ancestor path can go wrong.
 
-**Bài 6 — subtree_size.** Một cây con gốc `y` có `subtree_size=4` được đưa lên thay `z`. Vì sao không cần đặt `y.subtree_size=1`?
+**Exercise 6 — `subtree_size`.** A subtree rooted at `y` has `subtree_size=4` and is lifted to replace `z`. Why shouldn't you set `y.subtree_size=1`?
 
-**Gợi ý:** `y` tiếp tục giữ các cây con của nó và còn nhận cây con trái/phải mới; cần tính lại theo các con thực tế, không đặt mặc định bằng một.
+**Hint:** `y` keeps its existing subtrees and receives new left/right subtrees; it must be recomputed from its actual children, not reset to one.
 
-**Bài 7 — Hai đường cập nhật.** Khi successor nằm sâu, tại sao phải lưu `old_y_parent` trước khi transplant?
+**Exercise 7 — Two Update Paths.** When the successor lies deep, why must `old_y_parent` be saved before `transplant`?
 
-**Gợi ý:** Đó là điểm bắt đầu để cập nhật metadata của nhánh đã mất successor; sau khi di chuyển `y`, `y.parent` đã đổi nên không còn cho biết đường cũ.
+**Hint:** It is the starting point for updating metadata of the branch that lost the successor; after moving `y`, `y.parent` has changed and no longer points to the old path.
 
-**Bài 8 — Identity node.** Nếu xóa hai con bằng cách chép khóa successor vào `z`, điều gì xảy ra với một biến bên ngoài đang giữ tham chiếu tới `z`?
+**Exercise 8 — Node Identity.** If two-child deletion copies the successor's key into `z`, what happens to an external variable holding a reference to `z`?
 
-**Gợi ý:** Tham chiếu vẫn tới cùng object `z`, nhưng `z.key` thay đổi. Nếu identity node gắn với khóa nghiệp vụ, điều này có thể phá hợp đồng API.
+**Hint:** The reference still points to the same object `z`, yet `z.key` changes. If node identity is bound to a business key, this can break the API contract.
 
-**Bài 9 — Metadata height.** Một nút có hai con với chiều cao lần lượt `4` và `2`. Theo quy ước lá cao `1`, height của nút là bao nhiêu? Nếu xóa nhánh cao, height có thể đổi ra sao?
+**Exercise 9 — Height Metadata.** A node has two children with heights `4` and `2`. Under the leaf-height-`1` convention, what is the node's height? If the taller branch shrinks or disappears, how can height change?
 
-**Gợi ý:** Height hiện tại là `1+max(4,2)=5`; sau khi nhánh cao giảm hoặc biến mất, cần tính lại từ các con.
+**Hint:** Current height is `1+max(4,2)=5`; after the taller branch shrinks or disappears, it must be recomputed from the children.
 
-**Bài 10 — Cận BST.** Vì sao kiểm tra `node.left.key < node.key` và `node.right.key > node.key` ở từng nút chưa đủ để xác minh toàn BST?
+**Exercise 10 — BST Bounds.** Why is checking `node.left.key < node.key` and `node.right.key > node.key` at each node insufficient to validate the whole BST?
 
-**Gợi ý:** Một nút sâu có thể thỏa với cha trực tiếp nhưng vi phạm cận của tổ tiên xa. Dùng khoảng `(lower, upper)` truyền xuống.
+**Hint:** A deep node may satisfy its direct parent yet violate a distant ancestor's bound. Pass `(lower, upper)` intervals downward.
 
-**Bài 11 — Độ phức tạp.** Một BST có `n=10000` nút nhưng lệch thành dây. Xóa một khóa gần cuối cây có thể tốn bậc thời gian nào?
+**Exercise 11 — Complexity.** A BST has `n=10000` nodes yet is skewed into a chain. What time complexity order can deleting a key near the end of the tree take?
 
-**Gợi ý:** `h=Θ(n)`, nên tìm và cập nhật metadata có thể `Θ(n)`, không phải `O(log n)`.
+**Hint:** `h=Θ(n)`, so finding and updating metadata can take `Θ(n)`, not `O(log n)`.
 
-**Bài 12 — Cây AVL.** Sau khi xóa một nút lá trong AVL, vì sao có thể cần tiếp tục cập nhật và xoay ở nhiều tổ tiên?
+**Exercise 12 — AVL Tree.** After deleting a leaf node in an AVL tree, why might you need to continue updating and rotating at multiple ancestors?
 
-**Gợi ý:** Chiều cao một nhánh có thể giảm, làm balance factor của tổ tiên đổi; việc cân bằng cần lan truyền lên tới root trong một số trường hợp.
+**Hint:** A branch's height can decrease, changing ancestors' balance factors; rebalancing may need to propagate up to the root in some cases.
 
-## 22. Checklist trước khi hoàn tất thao tác xóa
+## 22. Pre-Completion Checklist for Deletion
 
-Sau khi triển khai xóa BST, hãy xác nhận:
+After implementing BST deletion, verify:
 
-1. **Tìm đúng nút:** comparator/equality và chính sách khóa trùng nhất quán.
-2. **Phân loại đúng trường hợp:** lá, một con hay hai con.
-3. **Root:** nếu nút bị xóa là root, `tree.root` đã được thay đúng chưa?
-4. **Parent:** replacement có `parent` trỏ tới cha mới chưa?
-5. **Child:** cha cũ có trỏ tới replacement đúng phía trái/phải chưa?
-6. **Successor/predecessor:** nếu hai con, nút thay thế có được tách khỏi vị trí cũ đúng cách?
-7. **Cây con của successor:** con phải của successor sâu có được nối vào vị trí cũ của nó không?
-8. **Liên kết dư:** node bị xóa có còn `parent/left/right` trỏ vào cây đang sống không, và API muốn detach hay destroy?
-9. **Kích thước:** `BST.size` giảm đúng một lần; `subtree_size` của các tổ tiên được tính lại?
-10. **Chiều cao/tổng hợp:** `height`, `sum`, balance factor hoặc metadata khác đã được sửa?
-11. **Identity:** API có yêu cầu giữ nguyên đối tượng nút hay cho phép chép payload?
-12. **Bất biến toàn cây:** không có chu trình, nút chia sẻ, khóa sai thứ tự hoặc parent pointer không khớp?
-13. **Kiểm thử biên:** root duy nhất, root một con, successor trực tiếp, successor sâu có con phải, khóa không tồn tại?
+1. **Right node found:** comparator/equality and duplicate-key policy are consistent.
+2. **Case classified accurately:** leaf, one child, or two children.
+3. **Root:** if the deleted node was `root`, was `tree.root` replaced properly?
+4. **Parent:** does `replacement.parent` point to its new parent?
+5. **Child:** does the old parent point to `replacement` on the right left/right side?
+6. **Successor/predecessor:** in the two-child case, was the replacement node detached cleanly from its old slot?
+7. **Successor's subtree:** was a deep successor's right child spliced into its old position?
+8. **Leftover links:** does the deleted node still have `parent`/`left`/`right` pointing into the live tree, and does the API intend detach or destroy?
+9. **Size:** was `BST.size` decremented once; was `subtree_size` recomputed for ancestors?
+10. **Height/aggregates:** were `height`, `sum`, balance factor, or other metadata fixed?
+11. **Identity:** does the API require preserving node objects or allow payload copying?
+12. **Tree-wide invariants:** no cycles, shared nodes, out-of-order keys, or mismatched parent pointers?
+13. **Edge-case tests:** sole root, one-child root, direct successor, deep successor with right child, absent key?
 
-## 23. Tổng kết
+## 23. Summary
 
-**Xóa trong BST là một phép biến đổi cấu trúc có nhiều bất biến liên quan.** Trường hợp lá chỉ bỏ liên kết; trường hợp một con thay nút bằng cây con duy nhất; trường hợp hai con dùng successor hoặc predecessor, nhưng phải tách nút thay thế khỏi vị trí cũ trước khi gắn nó lên vị trí mới. Thao tác `transplant` giúp gom logic cập nhật **root, liên kết từ cha và parent của replacement** vào một nơi dễ kiểm tra.
+**Deletion in a BST is a structural transformation involving multiple coupled invariants.** The leaf case simply clears a link; the one-child case replaces the node with its sole subtree; the two-child case uses successor or predecessor, yet must detach the replacement node from its old slot before attaching it into the new slot. The `transplant` operation centralizes updates to **`root`, the parent's child link, and the replacement's `parent`** in one easily verifiable place.
 
-Khi nút lưu `subtree_size`, `height` hoặc các tổng hợp khác, cần **tính lại từ dưới lên trên các đường bị ảnh hưởng**. Đặc biệt, successor nằm sâu tạo ra một điểm bắt đầu cập nhật metadata ở **cha cũ của successor**, còn successor trực tiếp thường bắt đầu từ chính successor. Chỉ nhìn vào thứ tự khóa không đủ để chứng minh cấu trúc còn đúng.
+When nodes store `subtree_size`, `height`, or other aggregates, **recompute bottom-up along affected paths**. In particular, a deep successor creates a metadata repair starting point at the **successor's old parent**, whereas a direct successor typically starts at the successor itself. Checking key order alone is not enough to prove the structure remains valid.
 
-Với BST cơ bản, xóa và cập nhật metadata thường tốn `O(h)`, trong đó cây lệch có thể khiến `h=Θ(n)`. Nếu dùng AVL hoặc Red–Black, còn phải duy trì bất biến cân bằng/màu qua các phép xoay và fix-up. Một thao tác xóa đáng tin cậy vì thế phải xác định rõ **cấu trúc, quyền sở hữu nút, identity, metadata và các hậu điều kiện** trước khi kết luận về độ phức tạp.
+For a basic BST, deletion and metadata updates typically take `O(h)`, where skewed trees can cause `h=Θ(n)`. With AVL or Red–Black trees, color/balance invariants must also be maintained via rotations and fix-ups. A reliable deletion operation must therefore pin down **structure, node ownership, identity, metadata, and postconditions** before making claims about complexity.

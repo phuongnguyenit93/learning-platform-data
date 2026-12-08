@@ -1,12 +1,12 @@
-# Target mặc định và thời điểm chạy các task ở cấp project
+# Default Target and Execution Timing of Project-Level Tasks
 
-Trong Apache Ant, `default` của thẻ `<project>` chỉ định target mặc định: target Ant sẽ chạy khi người dùng gọi build mà không nêu tên target. Bên cạnh các task nằm bên trong target, `build.xml` còn có thể khai báo task trực tiếp dưới `<project>`. Những task này được gọi là **top-level tasks** (task ở cấp project). Ant thực hiện chúng trước khi bắt đầu chạy bất kỳ target nào.
+In Apache Ant, the `default` attribute on the `<project>` tag specifies the default target: the target Ant runs when the user invokes a build without naming a target. Alongside tasks located inside targets, `build.xml` can also declare tasks directly under `<project>`. These are called **top-level tasks** (project-level tasks). Ant executes them before starting any target.
 
-Hai cơ chế này giải quyết hai vấn đề khác nhau. Default target chọn điểm bắt đầu của luồng build; top-level tasks thực hiện công việc khởi tạo ở cấp project trước luồng đó. Muốn hiểu một lệnh Ant sẽ chạy những gì, cần xem cả target được chọn, dependency của target và các task đặt ngoài target.
+These two mechanisms solve different problems. The default target chooses the entry point of the build flow; top-level tasks perform project-level initialization before that flow begins. To understand everything an Ant command will execute, you must examine the selected target, target dependencies, and any tasks placed outside targets.
 
-## 1. Target mặc định là gì?
+## 1. What Is the Default Target?
 
-Một Ant project thường khai báo target mặc định bằng thuộc tính `default` của phần tử `<project>`:
+An Ant project typically declares a default target using the `default` attribute on the `<project>` element:
 
 ~~~xml
 <project name="sample-app" default="dist" basedir=".">
@@ -26,44 +26,44 @@ Một Ant project thường khai báo target mặc định bằng thuộc tính 
 </project>
 ~~~
 
-Trong ví dụ này, `dist` là default target. Khi chạy lệnh:
+In this example, `dist` is the default target. When running:
 
 ~~~bash
 ant
 ~~~
 
-Ant chọn target `dist`. Trước khi thực hiện nội dung của `dist`, Ant thực hiện các target mà `dist` phụ thuộc: `compile`, rồi `init` theo dependency graph. Như vậy, default target là điểm bắt đầu của build khi dòng lệnh không yêu cầu một target cụ thể.
+Ant selects the `dist` target. Before executing the body of `dist`, Ant executes the targets that `dist` depends on—`compile`, and then `init`—according to the dependency graph. Thus, the default target is the starting point of the build when the command line does not request a specific target.
 
-Tên target mặc định không bắt buộc phải là `dist`, `build` hay `main`. Nó có thể là bất kỳ target đã khai báo nào, kể cả target `help` chỉ hiển thị hướng dẫn. Thuộc tính `default` là tên target, không phải một lệnh shell hay một task.
+The default target name does not have to be `dist`, `build`, or `main`. It can be any declared target, including a `help` target that simply prints usage instructions. The `default` attribute holds a target name, not a shell command or a task.
 
-### 1.1. Default target chỉ được dùng khi không chỉ định target
+### 1.1. The Default Target Is Used Only When No Target Is Specified
 
-Nếu người dùng gọi Ant kèm tên target, Ant thực hiện target được yêu cầu và các dependency của nó. Default target không tự động chạy thêm.
+If the user invokes Ant with one or more target names, Ant executes the requested targets and their dependencies. The default target does not run automatically in addition to them.
 
-Ví dụ với project có `default="dist"`:
+Example for a project with `default="dist"`:
 
 ~~~bash
-# Chạy target dist vì không chỉ định target
+# Runs the dist target because no target is specified
 ant
 
-# Chỉ chạy target compile cùng các dependency của nó
+# Runs only the compile target along with its dependencies
 ant compile
 
-# Chạy clean rồi dist theo thứ tự được yêu cầu trên command line
+# Runs clean and then dist in the order requested on the command line
 ant clean dist
 ~~~
 
-Khi gọi `ant compile`, Ant không chạy `dist` chỉ vì `dist` là target mặc định. Khi gọi `ant clean dist`, Ant xử lý các target được yêu cầu theo thứ tự trên command line; dependency của mỗi target được thực hiện trước target đó. Một target đã được thực hiện trong cùng lượt chạy project sẽ không bị thực hiện lặp lại chỉ vì target khác cũng phụ thuộc vào nó.
+When invoking `ant compile`, Ant does not run `dist` merely because `dist` is the default target. When invoking `ant clean dist`, Ant processes the requested targets in command-line order; each target's dependencies are executed before that target. A target already executed during the same project invocation will not be executed again just because another target also depends on it.
 
-Nếu không khai báo `default`, người chạy nên chỉ định target rõ ràng thay vì trông chờ Ant tự chọn target đầu tiên trong file. Ví dụ:
+If `default` is not declared, callers should specify a target explicitly rather than relying on Ant choosing the first target in the file. Example:
 
 ~~~bash
 ant -f build.xml compile
 ~~~
 
-### 1.2. Default target không phải target đầu tiên trong file
+### 1.2. The Default Target Is Not Necessarily the First Target in the File
 
-Ant không dùng vị trí đầu tiên của `<target>` để thay thế ý nghĩa của thuộc tính `default`. Target mặc định được xác định bởi giá trị `default` trên `<project>`.
+Ant does not use the position of the first `<target>` to override the meaning of the `default` attribute. The default target is determined by the `default` value on `<project>`.
 
 ~~~xml
 <project name="sample-app" default="release">
@@ -87,11 +87,11 @@ Ant không dùng vị trí đầu tiên của `<target>` để thay thế ý ngh
 </project>
 ~~~
 
-Ở đây `help` được khai báo trước, nhưng lệnh `ant` vẫn chọn `release`. Muốn xem hướng dẫn, người dùng phải gọi `ant help`. Thứ tự khai báo target trong XML không thay thế cấu hình default.
+Here `help` is declared first, yet running `ant` still selects `release`. To view the usage message, the user must run `ant help`. Target declaration order in XML does not replace the default configuration.
 
-### 1.3. Default target và dependency là hai cấp lựa chọn khác nhau
+### 1.3. Default Target and Dependencies Are Two Different Selection Levels
 
-`default` chọn target gốc khi không có target trên command line. `depends` xác định các target phải được chạy trước target đó.
+`default` selects the root target when no target is given on the command line. `depends` specifies which targets must run before that target.
 
 ~~~xml
 <project name="sample-app" default="package">
@@ -115,11 +115,11 @@ Ant không dùng vị trí đầu tiên của `<target>` để thay thế ý ngh
 </project>
 ~~~
 
-Lệnh `ant` chọn `package`, rồi đi ngược qua dependency để thực hiện `init`, `compile`, `test` và cuối cùng là `package`. Lệnh `ant compile` chỉ cần `init` và `compile`. Không có target nào tự chạy chỉ vì nó xuất hiện trong file.
+The command `ant` selects `package`, then walks dependencies to execute `init`, `compile`, `test`, and finally `package`. The command `ant compile` only requires `init` and `compile`. No target runs automatically simply because it appears in the file.
 
-## 2. Task ở cấp project là gì?
+## 2. What Are Project-Level Tasks?
 
-Một task ở cấp project là task được khai báo trực tiếp bên trong `<project>`, không nằm trong phần thân của `<target>` nào.
+A project-level task is a task declared directly inside `<project>`, outside the body of any `<target>`.
 
 ~~~xml
 <project name="sample-app" default="compile">
@@ -136,57 +136,57 @@ Một task ở cấp project là task được khai báo trực tiếp bên tron
 </project>
 ~~~
 
-Trong ví dụ trên:
+In the example above:
 
-- Hai task `<property>` được khai báo ở cấp project.
-- Task `<echo>` đầu tiên cũng ở cấp project.
-- Các task `<mkdir>` và `<echo>` bên trong target `compile` chỉ chạy khi target `compile` được thực hiện.
+- The two `<property>` tasks are declared at the project level.
+- The first `<echo>` task is also at the project level.
+- The `<mkdir>` and `<echo>` tasks inside the `compile` target run only when the `compile` target is executed.
 
-Task ở cấp project thường được dùng để nạp property, khai báo task mở rộng, chuẩn bị cấu hình chung hoặc in thông tin khởi tạo. Chúng không thuộc dependency graph của target và không cần target khác phụ thuộc vào chúng.
+Project-level tasks are commonly used to load properties, declare extension tasks, prepare shared configuration, or print initialization messages. They do not belong to the target dependency graph and do not require other targets to depend on them.
 
-Một số cấu hình thường đặt ở cấp project gồm:
+Common configurations placed at the project level include:
 
-- `<property>` để nạp file cấu hình, lấy biến môi trường hoặc đặt giá trị mặc định.
-- `<taskdef>` và `<typedef>` để đăng ký task hoặc data type mở rộng.
-- `<echo>` để in thông tin khởi tạo hoặc thông báo về cấu hình build.
-- Các task cấu hình khác cần có sẵn trước khi target được thực hiện.
+- `<property>` to load configuration files, read environment variables, or set default values.
+- `<taskdef>` and `<typedef>` to register custom tasks or datatypes.
+- `<echo>` to print initialization info or build configuration notices.
+- Other configuration tasks that must be ready before any target executes.
 
-Các data type như `<path>` cũng có thể được khai báo ở cấp project với `id` để target tham chiếu. Cần phân biệt việc khai báo một data type/reference với task thực thi công việc: ví dụ `<path>` mô tả một tập đường dẫn, còn `<javac>` thực hiện biên dịch.
+Datatypes such as `<path>` can also be declared at the project level with `id` so targets can reference them. Distinguish declaring a datatype/reference from executing a task: for example, `<path>` describes a set of paths, whereas `<javac>` performs compilation.
 
-## 3. Task cấp project chạy vào thời điểm nào?
+## 3. When Do Project-Level Tasks Run?
 
-Ant thực hiện các top-level tasks trước khi bắt đầu thực hiện bất kỳ target nào trong project. Các top-level tasks được chạy theo thứ tự chúng xuất hiện ở cấp project trong build file.
+Ant executes top-level tasks before starting any target in the project. Top-level tasks execute in the order they appear at the project level in the build file.
 
-Có thể hình dung thứ tự tổng quát như sau:
+The general sequence can be visualized as follows:
 
 ~~~text
-Gọi lệnh ant
+Invoke ant command
      |
      v
-Khởi động JVM chạy Ant
+Start JVM running Ant
      |
      v
-Đọc và cấu hình build project
+Read and configure build project
      |
      v
-Thực hiện top-level tasks
-(theo thứ tự khai báo ở cấp project)
+Execute top-level tasks
+(in declaration order at project level)
      |
      v
-Chọn target cần chạy
-(default nếu command line không nêu target)
+Select target(s) to run
+(default if command line omits target)
      |
      v
-Thực hiện các dependency của target
+Execute target dependencies
      |
      v
-Thực hiện task trong target
+Execute tasks in target
      |
      v
-Kết thúc lượt chạy project
+Finish project run
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="sample-app" default="package">
@@ -209,7 +209,7 @@ Ví dụ:
 </project>
 ~~~
 
-Khi chạy `ant`, thứ tự thông báo là:
+When running `ant`, the message order is:
 
 ~~~text
 A. Top-level task
@@ -218,7 +218,7 @@ C. compile target
 D. package target
 ~~~
 
-Nếu chạy `ant compile`, thứ tự là:
+If running `ant compile`, the order is:
 
 ~~~text
 A. Top-level task
@@ -226,15 +226,15 @@ B. init target
 C. compile target
 ~~~
 
-Task cấp project vẫn chạy dù target mặc định `package` không được chọn. Target `package` không chạy trong lượt `ant compile`, nhưng top-level tasks vẫn đã được thực hiện trước khi Ant chạy `compile`.
+The project-level task still runs even though the default target `package` is not selected. The `package` target does not run during `ant compile`, yet the top-level tasks have already executed before Ant runs `compile`.
 
-Thứ tự XML giữa các target không có nghĩa là Ant thực thi lần lượt tất cả target từ trên xuống dưới. Chỉ target được yêu cầu, default target và các dependency của chúng mới tham gia lượt chạy. Quy tắc thứ tự xuất hiện ở cấp project áp dụng cho các top-level tasks với nhau.
+The XML order of targets does not mean Ant executes all targets sequentially from top to bottom. Only the requested target, default target, and their dependencies participate in the run. The file-order rule at the project level applies among top-level tasks themselves.
 
-## 4. Top-level tasks không thuộc dependency graph
+## 4. Top-Level Tasks Are Not Part of the Dependency Graph
 
-Một điểm quan trọng là task ở cấp project không phải target. Vì vậy, chúng không có thuộc tính `depends` để yêu cầu một target khác chạy trước, và target cũng không thể tham chiếu trực tiếp tới chúng như một dependency.
+An important point is that project-level tasks are not targets. Therefore, they cannot have a `depends` attribute to require another target to run first, and targets cannot reference them directly as a dependency.
 
-Ví dụ sau không hợp lệ về ý tưởng cấu trúc:
+The following example is structurally invalid in concept:
 
 ~~~xml
 <project name="sample-app" default="compile">
@@ -248,9 +248,9 @@ Ví dụ sau không hợp lệ về ý tưởng cấu trúc:
 </project>
 ~~~
 
-`depends` chỉ nhận tên target. `prepare-config` phải là một target thực sự nếu được liệt kê trong dependency. Một task `<property>` ở cấp project không tạo ra target có tên tương ứng.
+`depends` only accepts target names. `prepare-config` must be an actual target if listed in a dependency. A `<property>` task at the project level does not create a target of that name.
 
-Nếu một bước cần chạy theo dependency, hãy đặt nó trong target:
+If a step must run via dependencies, place it inside a target:
 
 ~~~xml
 <project name="sample-app" default="compile">
@@ -269,13 +269,13 @@ Nếu một bước cần chạy theo dependency, hãy đặt nó trong target:
 </project>
 ~~~
 
-Lúc này `prepare-config` chỉ chạy khi nó nằm trong luồng dependency của target được gọi. Nếu người dùng gọi một target không phụ thuộc `prepare-config`, bước chuẩn bị đó sẽ không chạy.
+Now `prepare-config` runs only when it lies in the dependency flow of the invoked target. If the user invokes a target that does not depend on `prepare-config`, that preparation step will not run.
 
-Ngược lại, nếu công việc là cấu hình chung bắt buộc trước mọi target, task cấp project có thể phù hợp. Ví dụ, nạp property file hoặc đăng ký task mở rộng thường phải sẵn sàng trước khi target bắt đầu.
+Conversely, if the work is shared configuration required before any target, a project-level task may be appropriate. For instance, loading a property file or registering custom tasks typically needs to be ready before targets start.
 
-## 5. Top-level tasks vẫn chạy khi gọi target tường minh
+## 5. Top-Level Tasks Still Run When Explicit Targets Are Invoked
 
-Một nhầm lẫn thường gặp là nghĩ rằng chỉ task nằm trong target được chọn mới chạy. Thực tế, top-level tasks đã được thực hiện trước khi Ant bắt đầu target được yêu cầu.
+A common misconception is that only tasks inside the selected target will run. In reality, top-level tasks have already executed before Ant begins the requested target.
 
 ~~~xml
 <project name="sample-app" default="release">
@@ -298,17 +298,17 @@ Một nhầm lẫn thường gặp là nghĩ rằng chỉ task nằm trong targe
 </project>
 ~~~
 
-Khi gọi `ant help`, Ant vẫn thực hiện `echo` và nạp `build.properties` ở cấp project, sau đó mới chạy target `help`. Khi gọi `ant compile`, hai task cấp project đó vẫn chạy trước target `compile`.
+When running `ant help`, Ant still executes `echo` and loads `build.properties` at the project level before running the `help` target. When running `ant compile`, those two project-level tasks still run before `compile`.
 
-Điều này có hệ quả thực tế: không đặt thao tác nặng hoặc có side effect vào cấp project nếu chỉ một số target cần nó. Ví dụ, không nên tải dependency lớn, xóa thư mục, gọi dịch vụ từ xa hoặc triển khai ứng dụng bằng top-level task chỉ vì muốn cấu hình một target. Những thao tác đó có thể xảy ra cả khi người dùng chỉ gọi target `help`, `clean` hoặc một target không liên quan.
+This has a practical consequence: do not put heavy operations or side effects at the project level if only certain targets need them. For example, avoid downloading large dependencies, deleting directories, calling remote services, or deploying the application in a top-level task just to configure one target. Those operations would execute even when the user merely invokes `help`, `clean`, or an unrelated target.
 
-Nếu thao tác chỉ cần cho một luồng cụ thể, hãy đặt nó trong target chuyên trách và nối bằng `depends`. Cách đó làm cho thời điểm thực thi rõ ràng và dễ kiểm soát hơn.
+If an operation is needed only for a specific workflow, place it in a dedicated target and wire it with `depends`. That makes execution timing explicit and easier to control.
 
-## 6. Thứ tự giữa các top-level tasks và ảnh hưởng của property
+## 6. Ordering Among Top-Level Tasks and Property Effects
 
-Các top-level tasks chạy theo thứ tự xuất hiện ở cấp project. Thứ tự này đặc biệt quan trọng với task `<property>` vì property của Ant có tính chất chỉ thiết lập giá trị một lần: khi một property đã được đặt, một lần `<property>` sau đó với cùng tên thường không ghi đè giá trị cũ.
+Top-level tasks execute in the order they appear at the project level. This order is especially important for the `<property>` task because Ant properties are write-once: once a property is set, a later `<property>` task with the same name normally does not overwrite the existing value.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="sample-app" default="show-version">
@@ -323,53 +323,53 @@ Ví dụ:
 </project>
 ~~~
 
-Nếu `build.properties` chứa:
+If `build.properties` contains:
 
 ~~~properties
 release.version=2.3.0
 ~~~
 
-thì property file được nạp trước và giá trị `2.3.0` được giữ. Giá trị mặc định `0.1.0-SNAPSHOT` chỉ được sử dụng nếu file không cung cấp property đó.
+then the property file is loaded first and the value `2.3.0` is kept. The default value `0.1.0-SNAPSHOT` is used only if the file does not supply that property.
 
-Nếu đảo thứ tự:
+If you reverse the order:
 
 ~~~xml
 <property name="release.version" value="0.1.0-SNAPSHOT"/>
 <property file="build.properties"/>
 ~~~
 
-thì giá trị mặc định đã được đặt trước; property file không thay thế giá trị đó. Vì vậy, khi thiết kế cấu hình, hãy nạp nguồn có độ ưu tiên cao trước và đặt giá trị fallback sau.
+then the default value has already been set first; the property file does not replace it. Therefore, when designing configuration, load higher-priority sources first and declare fallback defaults afterward.
 
-Property truyền từ command line, ví dụ `-Drelease.version=2.4.0`, là user property và có độ ưu tiên cao hơn các giá trị được đặt bằng task `<property>` thông thường. Có thể chạy:
+Properties passed from the command line, such as `-Drelease.version=2.4.0`, are user properties and take precedence over values set by normal `<property>` tasks. You can run:
 
 ~~~bash
 ant -Drelease.version=2.4.0 show-version
 ~~~
 
-Khi đó target dùng giá trị `2.4.0`, kể cả khi property file hoặc giá trị mặc định khai báo một phiên bản khác.
+In that case the target uses `2.4.0`, even if the property file or default declaration specifies a different version.
 
-Thứ tự cấu hình thường gặp:
+Common configuration precedence order:
 
 ~~~text
-Property truyền từ command line (-D)
+Property passed from command line (-D)
               |
               v
-Property lấy từ file cấu hình
+Property loaded from configuration file
               |
               v
-Giá trị mặc định trong build.xml
+Default value in build.xml
               |
               v
-Target sử dụng property
+Target uses property
 ~~~
 
-Đây là thứ tự ưu tiên nên chủ động thiết kế; hãy nhớ rằng cơ chế property của Ant là first value wins đối với các lần thiết lập thông thường, trong khi user properties truyền từ command line có ưu tiên riêng.
+This is an order of precedence to design intentionally; keep in mind that Ant's property mechanism is first-value-wins for normal assignments, while user properties passed from the command line have higher priority.
 
-## 7. Dùng top-level task để nạp cấu hình và đăng ký task mở rộng
+## 7. Using Top-Level Tasks to Load Configuration and Register Extension Tasks
 
-Một build file có thể dùng top-level tasks để chuẩn bị những khả năng mà nhiều target cùng cần.
+A build file can use top-level tasks to prepare capabilities needed by multiple targets.
 
-Ví dụ nạp biến môi trường và property file:
+Example loading environment variables and a property file:
 
 ~~~xml
 <project name="sample-app" default="compile">
@@ -393,9 +393,9 @@ Ví dụ nạp biến môi trường và property file:
 </project>
 ~~~
 
-Task `<property environment="env"/>` đưa các biến môi trường vào namespace `env`, cho phép tham chiếu như `${env.JAVA_HOME}`. Property file có thể cung cấp cấu hình riêng của dự án. Các target sử dụng cùng giá trị đã được chuẩn bị.
+The `<property environment="env"/>` task imports environment variables under the `env` prefix, allowing references such as `${env.JAVA_HOME}`. The property file can supply project-specific settings. Targets share the prepared values.
 
-Task `<taskdef>` cũng thường được khai báo ở cấp project để đăng ký task mở rộng trước khi target sử dụng nó:
+The `<taskdef>` task is also commonly declared at the project level to register extension tasks before targets use them:
 
 ~~~xml
 <project name="sample-app" default="verify">
@@ -410,22 +410,22 @@ Task `<taskdef>` cũng thường được khai báo ở cấp project để đă
              classpathref="custom.tasks.classpath"/>
 
     <target name="verify">
-        <!-- Gọi custom task đã được đăng ký ở cấp project. -->
+        <!-- Invoke custom task registered at project level. -->
         <checkconfiguration/>
     </target>
 
 </project>
 ~~~
 
-Ví dụ minh họa cách đăng ký task theo resource; tên resource, JAR và tên task phải khớp với thư viện mở rộng thực tế. Nếu target dùng task trước khi task được đăng ký, Ant có thể báo không nhận diện task. Đặt cấu hình đăng ký ở cấp project giúp task sẵn sàng trước khi target được thực thi.
+This example illustrates registering tasks via a resource; the resource name, JAR, and task name must match the actual extension library. If a target uses a task before it is registered, Ant may report an unrecognized task. Placing registration at the project level ensures the task is ready before any target runs.
 
-Không phải mọi khai báo đều cần là top-level task. Chỉ đưa cấu hình lên cấp project khi nó thực sự là phần chuẩn bị chung của project. Cấu hình chỉ phục vụ một target nên nằm gần target đó để người đọc thấy được phạm vi sử dụng.
+Not every declaration needs to be a top-level task. Elevate configuration to the project level only when it truly serves as shared project setup. Configuration serving only one target should stay close to that target so readers can see its scope.
 
-## 8. Điều kiện của target không điều khiển top-level tasks
+## 8. Target Conditions Do Not Control Top-Level Tasks
 
-Target có thể dùng `if` hoặc `unless` để quyết định task bên trong target có được thực hiện hay không. Các thuộc tính này kiểm tra sự tồn tại của property. Chúng không áp dụng ngược lên top-level tasks.
+Targets can use `if` or `unless` to decide whether tasks inside the target are executed. These attributes check whether a property exists. They do not apply retroactively to top-level tasks.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="sample-app" default="build">
@@ -447,21 +447,21 @@ Ví dụ:
 </project>
 ~~~
 
-Task `<condition>` và `<echo>` ở cấp project vẫn được thực hiện trước khi target bắt đầu. Nếu property `is.windows` được đặt, các task trong `windows-setup` mới được thực hiện. Nếu property không được đặt, phần thân của target `windows-setup` bị bỏ qua.
+The `<condition>` and `<echo>` tasks at the project level still execute before targets begin. Only if the `is.windows` property is set will the tasks inside `windows-setup` execute. If the property is unset, the body of `windows-setup` is skipped.
 
-Cần lưu ý rằng điều kiện `if`/`unless` của target không biến target thành một dependency tùy chọn: các target được khai báo trong `depends` vẫn được xét và thực hiện theo dependency graph; điều kiện kiểm soát phần task bên trong target. Vì vậy, nếu cần bỏ qua cả một nhánh công việc, hãy thiết kế dependency và target điều kiện cẩn thận, thay vì nghĩ rằng `if` sẽ ngăn toàn bộ target đó xuất hiện trong luồng.
+Keep in mind that `if`/`unless` on a target does not turn the target into an optional dependency: targets declared in `depends` are still evaluated and processed along the dependency graph; the condition governs execution of the tasks inside the target. Therefore, if you need to skip an entire branch of work, design the dependency graph and target conditions carefully rather than assuming `if` prevents the target from appearing in the execution flow.
 
-## 9. Top-level tasks và target khi có nhiều target được gọi
+## 9. Top-Level Tasks and Targets When Multiple Targets Are Invoked
 
-Một lần gọi Ant có thể chỉ định nhiều target:
+A single Ant invocation can specify multiple targets:
 
 ~~~bash
 ant clean compile test
 ~~~
 
-Trong một project invocation, các top-level tasks được thực hiện trước. Sau đó Ant xử lý các target theo thứ tự được yêu cầu trên command line, đồng thời thực hiện dependency trước target cần chạy. Target đã chạy rồi sẽ không bị chạy lại trong cùng invocation chỉ vì target tiếp theo cũng phụ thuộc vào nó.
+Within one project invocation, top-level tasks run first. Ant then processes the targets in the order requested on the command line, executing dependencies before each target. A target that has already run will not run again in the same invocation merely because a subsequent target also depends on it.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="sample-app" default="release">
@@ -487,7 +487,7 @@ Ví dụ:
 </project>
 ~~~
 
-Lệnh `ant clean release` có thứ tự khái quát:
+The command `ant clean release` has the following overall order:
 
 ~~~text
 Project-level initialization
@@ -497,67 +497,67 @@ compile
 release
 ~~~
 
-`compile` và `test` chạy vì dependency của `release`; `clean` chạy trước vì được nêu trước trên command line. Task cấp project chỉ chạy một lần trước các target, không lặp lại trước từng target được liệt kê.
+`compile` and `test` run due to `release`'s dependencies; `clean` runs first because it was listed first on the command line. The project-level task runs only once before the targets, not repeatedly before each listed target.
 
-Nếu một target gọi build khác bằng task `<ant>` hoặc `<subant>`, build con có project context riêng. Build con sẽ đọc cấu hình project của nó, thực hiện top-level tasks của nó và chọn target theo target được yêu cầu hoặc default của build con. Không nên nhầm top-level tasks của build cha với top-level tasks của build con.
+If a target invokes another build using `<ant>` or `<subant>`, the sub-build has its own project context. The sub-build reads its own project configuration, runs its own top-level tasks, and selects a target based on the requested target or the sub-build's default. Do not confuse the parent build's top-level tasks with the sub-build's top-level tasks.
 
-## 10. Khi nào nên đặt task ở cấp project, khi nào nên đặt trong target?
+## 10. When to Place a Task at the Project Level vs. Inside a Target
 
-Hãy chọn vị trí theo thời điểm và phạm vi cần thực hiện.
+Choose placement based on execution timing and scope.
 
-| Nhu cầu | Vị trí phù hợp | Lý do |
+| Need | Suitable location | Reason |
 |---|---|---|
-| Nạp property file dùng chung | Cấp project | Các target cần cấu hình trước khi bắt đầu |
-| Đăng ký custom Ant task dùng ở nhiều target | Cấp project | Task cần được nhận diện trước khi target sử dụng |
-| In thông tin cấu hình chung | Cấp project | Muốn thông báo xuất hiện ở mọi lần chạy project |
-| Tạo thư mục build chỉ khi compile | Target `init` hoặc `compile` | Chỉ cần khi luồng compile được gọi |
-| Xóa thư mục đầu ra | Target `clean` | Không nên xóa dữ liệu khi người dùng chỉ gọi `help` hoặc target khác |
-| Biên dịch mã nguồn | Target `compile` | Là một bước nghiệp vụ build có thể được chọn và phụ thuộc rõ ràng |
-| Chạy test | Target `test` | Chỉ chạy khi luồng test/verify yêu cầu |
-| Upload hoặc deploy | Target riêng có điều kiện | Là hành động có side effect, cần được gọi tường minh hoặc qua pipeline đã kiểm soát |
+| Load shared property files | Project level | Targets need configuration before starting |
+| Register custom Ant tasks used across multiple targets | Project level | Tasks must be recognized before targets use them |
+| Print general configuration info | Project level | Desired to appear on every project run |
+| Create build directory only during compile | `init` or `compile` target | Needed only when the compile flow is invoked |
+| Delete output directory | `clean` target | Should not delete data when users run `help` or another target |
+| Compile source code | `compile` target | A distinct build step that can be explicitly selected and depended upon |
+| Run tests | `test` target | Runs only when the test/verify flow requires it |
+| Upload or deploy | Dedicated conditional target | Has side effects; should be invoked explicitly or via a controlled pipeline |
 
-Một quy tắc dễ áp dụng: nếu task phải chạy trước mọi target để project có thể được cấu hình đúng, đặt ở cấp project. Nếu task chỉ cần cho một luồng build nhất định, đặt trong target và dùng `depends` để thể hiện quan hệ.
+A practical rule of thumb: if a task must run before every target so the project can be configured properly, place it at the project level. If a task is needed only for a particular build workflow, place it inside a target and use `depends` to express relationships.
 
-Không nên dùng top-level task như một nơi gom mọi lệnh build. Làm như vậy khiến lệnh `ant help` hoặc `ant clean` cũng có thể kích hoạt các bước không liên quan, khiến build khó dự đoán và khó kiểm soát side effect.
+Avoid using top-level tasks as a dumping ground for all build commands. Doing so can cause commands like `ant help` or `ant clean` to trigger unrelated steps, making builds unpredictable and side effects difficult to control.
 
-## 11. Cách lần theo thứ tự chạy khi đọc build.xml
+## 11. How to Trace Execution Order When Reading `build.xml`
 
-Khi cần biết một lệnh cụ thể sẽ thực hiện những gì, hãy phân tích theo trình tự:
+When you need to determine what a specific command will execute, analyze it in sequence:
 
-1. Xem thẻ `<project>` để tìm `default`, `name` và `basedir`.
-2. Liệt kê các task khai báo trực tiếp dưới `<project>`; ghi nhận thứ tự xuất hiện của chúng.
-3. Xác định lệnh gọi Ant có truyền target trên command line hay không. Nếu không, target mặc định được chọn.
-4. Với từng target được yêu cầu, lần theo `depends` để xác định các target phụ thuộc và thứ tự thực hiện.
-5. Kiểm tra `if`/`unless` của target để biết phần thân target có được thực hiện hay không; nhớ rằng dependency vẫn được xử lý.
-6. Đọc các task bên trong target theo thứ tự khai báo.
-7. Kiểm tra các task gọi build con như `<ant>` hoặc `<subant>` vì chúng mở một lượt cấu hình và thực thi project khác.
+1. Inspect the `<project>` tag to find `default`, `name`, and `basedir`.
+2. List the tasks declared directly under `<project>`; note their order of appearance.
+3. Determine whether the Ant invocation passes targets on the command line. If not, the default target is selected.
+4. For each requested target, trace `depends` to identify dependent targets and their execution order.
+5. Check `if`/`unless` on targets to see whether each target's body executes; remember that dependencies are still processed.
+6. Read tasks inside each target in their declared order.
+7. Check tasks that invoke sub-builds such as `<ant>` or `<subant>`, as they initiate a separate project configuration and execution pass.
 
-Có thể dùng lệnh sau để liệt kê target và mô tả:
+You can use the following command to list targets and descriptions:
 
 ~~~bash
 ant -p
 ~~~
 
-Để xem log chi tiết khi thực hiện target:
+To view detailed logs when running a target:
 
 ~~~bash
 ant -verbose compile
 ~~~
 
-`-p` hỗ trợ xem các target có trong build file; nó không thay thế việc đọc top-level tasks và dependency. `-verbose` giúp theo dõi quá trình chạy, nhưng cần đọc đúng phần log thuộc project và target đang điều tra.
+`-p` helps inspect the targets available in a build file; it does not replace reading top-level tasks and dependencies. `-verbose` helps trace execution, though you must read the log sections corresponding to the specific project and target under investigation.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Vấn đề | Hệ quả | Cách thiết kế lại |
+| Issue | Consequence | Redesign approach |
 |---|---|---|
-| Nghĩ target đầu tiên là default | Lệnh `ant` chạy target ngoài dự kiến hoặc không chạy target mong muốn | Khai báo `default` rõ ràng trên `<project>` |
-| Đặt việc xóa hoặc upload ở cấp project | Side effect xảy ra ngay cả khi gọi target không liên quan | Chuyển vào target `clean`, `publish` hoặc `deploy` riêng |
-| Dùng task cấp project như dependency | `depends` không tìm thấy target tương ứng | Đặt bước cần điều phối trong một target có tên |
-| Đặt property mặc định trước property file | Giá trị trong file không ghi đè được property đã đặt | Nạp file trước, khai báo fallback sau |
-| Nghĩ `ant compile` sẽ bỏ qua top-level tasks | Cấu hình hoặc thông báo cấp project vẫn chạy | Đưa công việc chỉ dành cho compile vào target |
-| Nghĩ `if` bỏ qua toàn bộ dependency | Các dependency vẫn có thể được thực hiện | Thiết kế graph và điều kiện ở từng target đúng mục đích |
-| Build cha và build con dùng chung một lượt target | Khó hiểu thứ tự và trạng thái cấu hình | Theo dõi riêng project invocation của `<ant>`/`<subant>` |
+| Assuming the first target is the default | Running `ant` executes an unexpected target or misses the intended one | Declare `default` explicitly on `<project>` |
+| Putting deletion or upload at the project level | Side effects occur even when invoking unrelated targets | Move into dedicated `clean`, `publish`, or `deploy` targets |
+| Treating a project-level task as a dependency | `depends` cannot find a corresponding target | Place the step requiring orchestration inside a named target |
+| Placing default properties before property files | File values cannot override already-set properties | Load files first, declare fallbacks afterward |
+| Assuming `ant compile` skips top-level tasks | Project-level setup or messages still run | Move compile-only work into a target |
+| Assuming `if` skips all dependencies | Dependencies may still be executed | Design the graph and per-target conditions intentionally |
+| Mixing parent and child build target runs | Execution order and configuration state become hard to follow | Track the separate project invocations of `<ant>`/`<subant>` |
 
-## Kết luận
+## Conclusion
 
-`default` trên `<project>` xác định target được chọn khi lệnh Ant không nêu target. Target này vẫn chạy theo dependency graph: các target phụ thuộc được thực hiện trước rồi mới tới task trong target. Task khai báo trực tiếp dưới `<project>` là top-level tasks; chúng được thực hiện theo thứ tự khai báo trước khi Ant bắt đầu bất kỳ target nào, kể cả khi người dùng gọi một target tường minh. Vì top-level tasks không thuộc dependency graph và không được điều khiển bởi `if`/`unless` của target, hãy dùng chúng cho cấu hình chung cần có từ đầu project; đặt compile, test, clean, publish và các thao tác chỉ thuộc một luồng cụ thể bên trong target tương ứng.
+`default` on `<project>` determines which target is selected when the Ant command omits a target. That target still executes according to the dependency graph: dependent targets run first, followed by tasks inside the target. Tasks declared directly under `<project>` are top-level tasks; they execute in declaration order before Ant begins any target, even when the user specifies a target explicitly. Because top-level tasks do not belong to the dependency graph and are not governed by target `if`/`unless` conditions, reserve them for shared setup needed from the start of the project; place compile, test, clean, publish, and flow-specific operations inside their respective targets.

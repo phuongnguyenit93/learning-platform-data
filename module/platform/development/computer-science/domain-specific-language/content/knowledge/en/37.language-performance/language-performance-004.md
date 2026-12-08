@@ -1,137 +1,137 @@
-# Phân tích tăng dần
+# Incremental Analysis
 
-Trong hiệu năng của ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), **phân tích tăng dần (incremental analysis)** là kỹ thuật chỉ phân tích lại phần dữ liệu bị ảnh hưởng sau một thay đổi, đồng thời tái sử dụng kết quả phân tích trước đó ở những phần không đổi. Thay vì mỗi lần người dùng sửa một dòng DSL đều phải đọc, phân tích cú pháp, phân giải tên, kiểm tra kiểu và xây dựng toàn bộ mô hình từ đầu, toolchain xác định chính xác phần nào đã thay đổi, phần nào phụ thuộc vào nó và chỉ tính lại những kết quả cần thiết.
+In Domain-Specific Language (DSL) performance, **incremental analysis** is the technique of re-analyzing only the data affected after a change while reusing prior analysis results for unchanged parts. Rather than reading, parsing, resolving names, type-checking, and rebuilding the entire model from scratch every time a user edits a line of DSL, the toolchain pinpoints exactly what changed, what depends on it, and recomputes only the required results.
 
-Ví dụ, một project DSL có 300 module. Người dùng chỉ sửa một biểu thức trong module billing. Nếu thay đổi đó không ảnh hưởng đến module catalog hoặc reporting, IDE và compiler có thể giữ nguyên kết quả phân tích của các module độc lập. Chỉ module billing và những phần thực sự phụ thuộc vào interface hoặc kết quả của nó cần được cập nhật. Điều này giúp phản hồi nhanh hơn, giảm CPU và memory, đồng thời cải thiện trải nghiệm khi làm việc với project lớn.
+For example, suppose a DSL project has 300 modules. A user edits only a single expression inside the `billing` module. If that change does not affect the `catalog` or `reporting` modules, the IDE and compiler can preserve the analysis results of independent modules. Only `billing` and the parts actually depending on its interface or results need updating. This delivers faster feedback, lowers CPU and memory consumption, and improves the experience when working on large projects.
 
-Incremental analysis không đơn giản là lưu kết quả cũ rồi bỏ qua các bước tiếp theo. Hệ thống phải theo dõi dependency, xác định input nào ảnh hưởng đến output nào, phát hiện thay đổi chính xác, vô hiệu hóa cache khi cần và bảo đảm kết quả cuối tương đương với một lần phân tích đầy đủ trên cùng snapshot đầu vào. Nếu bỏ sót một dependency, toolchain có thể hiển thị kết quả cũ dù source đã thay đổi. Nếu invalidation quá rộng, hệ thống vẫn đúng nhưng mất lợi ích hiệu năng.
+Incremental analysis is not simply saving old results and skipping subsequent steps. The system must track dependencies, determine which inputs affect which outputs, detect changes accurately, invalidate caches when necessary, and guarantee that the final result matches a full analysis over the same input snapshot. Missing a dependency causes the toolchain to display stale results despite changed source. Overly broad invalidation remains correct, yet forfeits performance gains.
 
-## 1. Phân tích tăng dần là gì?
+## 1. What is incremental analysis?
 
-Phân tích tăng dần là cách duy trì kết quả phân tích qua nhiều phiên bản của input. Mỗi thay đổi tạo ra một phiên bản mới; engine xác định phần bị ảnh hưởng rồi cập nhật những kết quả liên quan.
+Incremental analysis maintains analysis results across multiple versions of input. Each change creates a new version; the engine determines the affected region and updates the relevant results.
 
 ### 1.1. Full analysis
 
-Full analysis xử lý toàn bộ input như một đơn vị. Với compiler DSL, quy trình có thể gồm đọc source, lexing, parsing, tạo AST, phân giải symbol, type checking, validation và sinh intermediate representation. Cách này đơn giản và thường là baseline để so sánh tính đúng đắn.
+Full analysis processes the entire input as a single unit. For a DSL compiler, the pipeline may include reading source, lexing, parsing, building the AST, resolving symbols, type checking, validation, and generating intermediate representation. This approach is straightforward and typically serves as the baseline for verifying correctness.
 
 ### 1.2. Incremental analysis
 
-Incremental analysis nhận biết phần thay đổi và cập nhật một phần các kết quả. Những node không bị ảnh hưởng có thể tiếp tục sử dụng kết quả cũ nếu fingerprint và dependency của chúng vẫn hợp lệ.
+Incremental analysis recognizes what changed and partially updates results. Unaffected nodes can continue using previous results as long as their fingerprints and dependencies remain valid.
 
-### 1.3. Phân tích theo phiên bản
+### 1.3. Versioned analysis
 
-Mỗi lần chỉnh sửa tạo một snapshot hoặc revision. Kết quả phân tích cần gắn với revision tương ứng để tránh trộn AST, symbol table và diagnostic từ các trạng thái source khác nhau.
+Each edit produces a snapshot or revision. Analysis results must be tagged with their corresponding revision to avoid mixing ASTs, symbol tables, and diagnostics from different source states.
 
-### 1.4. Tính đúng đắn
+### 1.4. Correctness
 
-Một triển khai incremental đúng phải cho kết quả tương đương full analysis đối với cùng input snapshot, cùng cấu hình và cùng toolchain semantics. Sự khác biệt có thể chỉ nằm ở thời gian thực hiện hoặc metadata không ảnh hưởng ngữ nghĩa.
+A proper incremental implementation must yield results equivalent to full analysis for the same input snapshot, configuration, and toolchain semantics. Differences should lie only in execution time or metadata that does not affect semantics.
 
-### 1.5. Incremental không có nghĩa là bỏ qua kiểm tra
+### 1.5. Incremental does not mean skipping checks
 
-Nếu một thay đổi có thể ảnh hưởng đến kết quả, phần liên quan phải được tính lại. Tối ưu chỉ hợp lệ khi engine có đủ bằng chứng rằng kết quả cũ vẫn đúng.
+If a change can affect a result, the related part must be recomputed. Optimization is valid only when the engine has sufficient proof that the old result remains correct.
 
-## 2. Vì sao DSL cần incremental analysis?
+## 2. Why DSLs need incremental analysis
 
-DSL thường được sử dụng trong IDE, build system, configuration editor, rule engine và công cụ mô hình hóa. Người dùng thay đổi source liên tục, nên phân tích toàn bộ project sau mỗi thao tác có thể tạo độ trễ lớn.
+DSLs are widely used in IDEs, build systems, configuration editors, rule engines, and modeling tools. Users modify source continuously, so analyzing the entire project after every operation can cause severe latency.
 
-### 2.1. Phản hồi nhanh trong editor
+### 2.1. Fast feedback in editors
 
-Khi người dùng gõ một ký tự, IDE có thể cập nhật syntax highlight, completion và diagnostic cho vùng liên quan mà không chờ toàn bộ project được phân tích lại.
+As the user types a character, the IDE can update syntax highlighting, completion, and diagnostics for the relevant region without waiting for the entire project to be re-analyzed.
 
-### 2.2. Giảm thời gian build
+### 2.2. Shorter build times
 
-Nếu chỉ một module hoặc một file thay đổi, build tool có thể tránh compile hoặc validate những phần không bị ảnh hưởng.
+If only one module or file changes, the build tool can avoid compiling or validating unaffected parts.
 
-### 2.3. Tiết kiệm tài nguyên
+### 2.3. Resource savings
 
-Project lớn có thể chứa nhiều module, schema, rule và dependency. Tái sử dụng kết quả hợp lệ giúp giảm CPU, memory, I/O và network.
+Large projects can contain many modules, schemas, rules, and dependencies. Reusing valid results saves CPU, memory, I/O, and network bandwidth.
 
-### 2.4. Hỗ trợ tương tác liên tục
+### 2.4. Continuous interactivity
 
-Các công cụ DSL có thể cần phân tích sau mỗi lần sửa, khi người dùng đổi profile, chọn target hoặc thay đổi một tham số. Incremental analysis giữ trải nghiệm tương tác ổn định.
+DSL tools may need to re-analyze after every edit, or when users switch profiles, select targets, or change a parameter. Incremental analysis keeps interactive responsiveness steady.
 
-### 2.5. Phân tích project nhiều module
+### 2.5. Multi-module project analysis
 
-Một thay đổi trong module độc lập không nên bắt buộc phân tích lại toàn bộ workspace. Dependency graph cho phép giới hạn phạm vi tính toán.
+A change in an independent module should not force re-analyzing the whole workspace. A dependency graph constrains the scope of recomputation.
 
-### 2.6. Tăng khả năng mở rộng
+### 2.6. Better scalability
 
-Khi project tăng từ vài file lên hàng nghìn file, full analysis có thể trở nên quá chậm. Incremental architecture giúp chi phí mỗi thay đổi gần với kích thước vùng bị ảnh hưởng thay vì toàn bộ project.
+As a project grows from a few files to thousands, full analysis becomes prohibitively slow. An incremental architecture keeps per-change cost proportional to the affected region rather than the entire project.
 
-## 3. Phân biệt incremental analysis với các kỹ thuật liên quan
+## 3. Distinguishing incremental analysis from related techniques
 
-Các khái niệm này thường đi cùng nhau nhưng giải quyết những vấn đề khác nhau.
+These concepts often work together but address different problems.
 
-| Kỹ thuật | Mục tiêu |
+| Technique | Goal |
 |---|---|
-| Incremental parsing | Cập nhật cấu trúc cú pháp sau khi source thay đổi |
-| Incremental semantic analysis | Cập nhật symbol, type và semantic result bị ảnh hưởng |
-| Incremental compilation | Chỉ compile phần cần thiết |
-| Incremental build | Chỉ chạy lại task có input hoặc prerequisite thay đổi |
-| Caching | Tái sử dụng kết quả đã tính |
-| Memoization | Ghi nhớ kết quả của phép tính theo input key |
-| Live analysis | Cập nhật kết quả khi người dùng đang chỉnh sửa |
-| Change detection | Xác định input nào đã thay đổi |
+| Incremental parsing | Update syntactic structure after source changes |
+| Incremental semantic analysis | Update affected symbols, types, and semantic results |
+| Incremental compilation | Recompile only necessary parts |
+| Incremental build | Re-run only tasks whose inputs or prerequisites changed |
+| Caching | Reuse previously computed results |
+| Memoization | Remember function results by input key |
+| Live analysis | Update results while the user is editing |
+| Change detection | Identify which inputs have changed |
 
 ### 3.1. Incremental parsing
 
-Incremental parsing tập trung vào việc cập nhật parse tree hoặc AST khi một đoạn source được sửa. Nó không tự giải quyết dependency giữa các module hoặc type checking.
+Incremental parsing focuses on updating the parse tree or AST when a source segment is edited. It does not by itself handle cross-module dependencies or type checking.
 
 ### 3.2. Incremental semantic analysis
 
-Semantic analysis xác định ý nghĩa của AST, chẳng hạn phân giải tên, kiểm tra kiểu và ràng buộc miền. Incremental semantic analysis tính lại những kết quả phụ thuộc vào phần AST hoặc symbol đã thay đổi.
+Semantic analysis determines the meaning of the AST, such as name resolution, type checking, and domain constraints. Incremental semantic analysis recomputes results that depend on the modified AST subtrees or symbols.
 
 ### 3.3. Incremental compilation
 
-Incremental compilation quyết định phần source nào cần biên dịch lại. Nó có thể dùng kết quả của incremental parsing và semantic analysis nhưng còn phải xét compiler options, dependency ABI và generated output.
+Incremental compilation decides which source parts require recompilation. It can build on incremental parsing and semantic analysis, while also considering compiler options, dependency ABIs, and generated outputs.
 
 ### 3.4. Incremental build
 
-Incremental build hoạt động ở mức task graph. Nó xác định task nào cần chạy lại dựa trên input, output, dependency và cache state. Một task có thể gọi compiler incremental hoặc compiler full.
+Incremental builds operate at the task-graph level. They determine which tasks need to re-run based on inputs, outputs, dependencies, and cache state. A task may invoke either an incremental or a full compiler.
 
 ### 3.5. Caching
 
-Caching lưu kết quả để tái sử dụng. Nếu cache key thiếu input hoặc dependency quan trọng, cache có thể trả kết quả cũ không hợp lệ. Incremental analysis cần một chiến lược invalidation chính xác.
+Caching stores results for reuse. If a cache key omits an important input or dependency, the cache can serve invalid stale results. Incremental analysis requires a precise invalidation strategy.
 
 ### 3.6. Live analysis
 
-Live analysis là trải nghiệm cập nhật gần thời gian thực. Nó thường dùng incremental analysis nhưng còn phải quản lý debounce, cancellation, stale result và ưu tiên tác vụ tương tác.
+Live analysis provides the near-real-time update experience. It typically uses incremental analysis while also managing debouncing, cancellation, stale results, and interactive task prioritization.
 
-## 4. Mô hình dữ liệu cho incremental analysis
+## 4. Data model for incremental analysis
 
-Để biết phần nào cần tính lại, engine cần biểu diễn input, kết quả và quan hệ phụ thuộc.
+To know what needs recomputation, the engine must represent inputs, results, and dependency relationships.
 
-### 4.1. Input node
+### 4.1. Input nodes
 
-Input node có thể là file DSL, schema, cấu hình, dependency descriptor, plugin metadata hoặc một giá trị môi trường đã được đưa vào snapshot.
+An input node may be a DSL file, schema, configuration, dependency descriptor, plugin metadata, or an environment value captured into the snapshot.
 
-### 4.2. Analysis node
+### 4.2. Analysis nodes
 
-Analysis node đại diện cho một phép tính như parse file, tạo symbol table, resolve import, infer type hoặc validate rule set.
+An analysis node represents a computation such as parsing a file, building a symbol table, resolving imports, inferring types, or validating a rule set.
 
-### 4.3. Output node
+### 4.3. Output nodes
 
-Output node có thể là AST, symbol index, type result, diagnostic, intermediate representation hoặc generated artifact.
+An output node may be an AST, symbol index, type result, diagnostic, intermediate representation, or generated artifact.
 
-### 4.4. Dependency edge
+### 4.4. Dependency edges
 
-Edge mô tả output của node này phụ thuộc vào input hoặc output của node khác. Khi một node thay đổi, engine đi theo dependency graph để tìm các kết quả có thể bị ảnh hưởng.
+Edges describe that one node's output depends on another node's input or output. When a node changes, the engine traverses the dependency graph to locate potentially affected results.
 
-### 4.5. Revision
+### 4.5. Revisions
 
-Revision nhận diện một snapshot source hoặc workspace. Nó có thể là document version trong editor, commit ID, build invocation ID hoặc một revision nội bộ.
+A revision identifies a source or workspace snapshot. It can be an editor document version, commit ID, build invocation ID, or an internal monotonic revision.
 
-### 4.6. Fingerprint
+### 4.6. Fingerprints
 
-Fingerprint là dấu nhận diện được tính từ input liên quan. Nó có thể là content hash, normalized syntax, configuration hash hoặc tổ hợp nhiều thành phần.
+A fingerprint is an identifier computed from relevant inputs. It can be a content hash, normalized syntax, configuration hash, or a combination of components.
 
-### 4.7. Analysis record
+### 4.7. Analysis records
 
-Một analysis record có thể lưu node ID, input fingerprint, dependency fingerprints, tool version, output reference, diagnostic và trạng thái hoàn tất.
+An analysis record may store node ID, input fingerprint, dependency fingerprints, tool version, output reference, diagnostics, and completion status.
 
-## 5. Pipeline của incremental analysis
+## 5. Incremental analysis pipeline
 
-Một pipeline điển hình gồm phát hiện thay đổi, xác định vùng ảnh hưởng, tính lại và cập nhật snapshot.
+A typical pipeline detects changes, determines the affected scope, recomputes, and updates the snapshot.
 
 ~~~mermaid
 flowchart TD
@@ -144,109 +144,109 @@ flowchart TD
     G --> H[Reuse valid results next time]
 ~~~
 
-### 5.1. Nhận snapshot mới
+### 5.1. Receiving a new snapshot
 
-Engine nhận source và configuration mới. Các file cần được đọc theo một revision nhất quán để tránh phân tích file A trước thay đổi và file B sau thay đổi trong cùng một kết quả.
+The engine acquires new source and configuration. Files must be read at a consistent revision to avoid analyzing file A before an edit and file B after the edit within the same result.
 
-### 5.2. Phát hiện thay đổi
+### 5.2. Change detection
 
-So sánh revision, timestamp, file metadata hoặc content hash để xác định input thay đổi. Với editor, change event có thể chỉ rõ range được sửa.
+Compare revisions, timestamps, file metadata, or content hashes to determine changed inputs. In editors, change events can specify the exact edited ranges.
 
-### 5.3. Tìm vùng ảnh hưởng
+### 5.3. Finding the affected region
 
-Dựa trên dependency graph, engine xác định analysis node nào phụ thuộc trực tiếp hoặc gián tiếp vào input thay đổi.
+Using the dependency graph, the engine identifies which analysis nodes depend directly or transitively on the changed inputs.
 
-### 5.4. Invalidate kết quả cũ
+### 5.4. Invalidating stale results
 
-Kết quả không còn hợp lệ được đánh dấu stale. Không nên xóa cache ngay nếu còn cần giữ snapshot cũ cho request đang chạy hoặc rollback.
+Results no longer valid are marked stale. Do not evict caches immediately if old snapshots must be kept for in-flight requests or rollbacks.
 
-### 5.5. Tính lại
+### 5.5. Recomputation
 
-Scheduler tính lại node bị ảnh hưởng theo thứ tự dependency. Các node độc lập có thể chạy song song nếu không có xung đột tài nguyên hoặc state.
+The scheduler recomputes affected nodes in dependency order. Independent nodes can run in parallel if there are no resource or state conflicts.
 
-### 5.6. Hợp nhất kết quả
+### 5.6. Merging results
 
-Kết quả mới được kết hợp với kết quả cũ còn hợp lệ. Việc hợp nhất phải tạo một snapshot nhất quán, không để consumer nhìn thấy trạng thái nửa cũ nửa mới.
+New results are merged with still-valid old results. Merging must produce a consistent snapshot so consumers never observe half-old, half-new state.
 
-### 5.7. Công bố snapshot
+### 5.7. Publishing the snapshot
 
-Khi phân tích hoàn tất theo policy, engine công bố revision mới cho IDE, build tool hoặc caller. Kết quả cần mang revision để consumer nhận biết tính mới.
+Once analysis finishes according to policy, the engine publishes the new revision to the IDE, build tool, or caller. Results should carry the revision so consumers recognize freshness.
 
-## 6. Phát hiện thay đổi đầu vào
+## 6. Input change detection
 
-Change detection là bước đầu tiên. Nếu phát hiện sai, mọi bước incremental phía sau đều có thể sai.
+Change detection is the first step. If detection fails, every downstream incremental step can become wrong.
 
-### 6.1. Timestamp
+### 6.1. Timestamps
 
-Timestamp file có chi phí thấp nhưng không đủ tin cậy làm bằng chứng duy nhất. Một số công cụ có thể giữ timestamp, filesystem có độ phân giải thời gian khác nhau và nội dung có thể thay đổi mà timestamp không phản ánh đúng như kỳ vọng.
+File timestamps are cheap to check but unreliable as sole proof. Some tools preserve timestamps, filesystems have varying timestamp granularity, and content can change without timestamps reflecting expectations.
 
-### 6.2. File size
+### 6.2. File sizes
 
-Kích thước giúp nhận biết một số thay đổi nhưng hai nội dung khác nhau có thể có cùng kích thước. Không dùng size làm fingerprint duy nhất.
+Size catches some changes, yet two different contents can have identical byte lengths. Never rely on size as the sole fingerprint.
 
-### 6.3. Content hash
+### 6.3. Content hashes
 
-Hash nội dung cho biết file có thay đổi hay không với xác suất va chạm rất thấp tùy thuật toán. Hash cần được tính trên bytes hoặc normalized representation được quy định rõ.
+Content hashing indicates whether a file changed with very low collision probability depending on the algorithm. Hashes must be computed over bytes or a well-defined normalized representation.
 
-### 6.4. Version counter
+### 6.4. Version counters
 
-Editor hoặc document store có thể cung cấp version tăng dần mỗi lần sửa. Version hữu ích cho stale-result detection nhưng cần được gắn với document identity.
+Editors or document stores can supply a monotonically increasing version per edit. Versions help detect stale results, provided they are bound to document identity.
 
-### 6.5. Version control revision
+### 6.5. Version control revisions
 
-Build trong CI có thể dùng commit ID hoặc diff giữa hai revision. Cần xét generated files, submodule và uncommitted changes nếu build từ working tree.
+CI builds can use commit IDs or diffs between two revisions. Account for generated files, submodules, and uncommitted changes when building from a working tree.
 
-### 6.6. File watcher
+### 6.6. File watchers
 
-File watcher giúp phát hiện thay đổi nhanh nhưng có thể gộp event, bỏ sót event khi buffer đầy hoặc báo nhiều event cho cùng một thao tác. Nên có cơ chế rescan hoặc đối chiếu fingerprint.
+File watchers detect changes quickly, yet can coalesce events, drop events when buffers overflow, or emit multiple events for a single operation. Provide periodic rescans or fingerprint checks for reconciliation.
 
-### 6.7. Rename và delete
+### 6.7. Renames and deletes
 
-Rename có thể tương đương xóa file cũ và thêm file mới, nhưng IDE có thể giữ document identity. Delete cần invalidate mọi dependency vào file, symbol và resource do file cung cấp.
+A rename may be equivalent to deleting an old file and adding a new one, though IDEs may preserve document identity. Deletes must invalidate all dependencies on the file, its symbols, and resources it provided.
 
 ### 6.8. Configuration changes
 
-Thay đổi compiler option, DSL version, target platform, profile hoặc plugin có thể làm nhiều kết quả stale dù source file không đổi. Các yếu tố này phải là input của fingerprint.
+Changing compiler options, DSL version, target platform, profiles, or plugins can render many results stale even when source files are untouched. These factors must be fingerprint inputs.
 
 ## 7. Dependency tracking
 
-Dependency tracking ghi lại quan hệ giữa input và kết quả phân tích. Đây là nền tảng để biết thay đổi nào cần tính lại.
+Dependency tracking records relationships between inputs and analysis results. It is the foundation for knowing what needs recomputation on change.
 
-### 7.1. Explicit dependency
+### 7.1. Explicit dependencies
 
-Dependency được khai báo trực tiếp, ví dụ module A import module B hoặc task compile phụ thuộc generated source.
+Explicitly declared dependencies, such as module A importing module B or a compile task depending on generated source.
 
-### 7.2. Implicit dependency
+### 7.2. Implicit dependencies
 
-Một phép tính có thể đọc dữ liệu mà source không thể hiện trực tiếp. Ví dụ macro đọc file schema, compiler plugin đọc configuration hoặc generator lấy environment. Những input này cũng cần được ghi nhận.
+A computation may read data not directly visible in source, such as a macro reading a schema file, a compiler plugin reading configuration, or a generator inspecting environment variables. These inputs must also be recorded.
 
-### 7.3. Fine-grained dependency
+### 7.3. Fine-grained dependencies
 
-Theo dõi ở mức file, declaration, symbol hoặc expression giúp giảm phạm vi invalidation. Tuy nhiên, granularity càng nhỏ thì metadata và quản lý dependency càng phức tạp.
+Tracking at file, declaration, symbol, or expression level narrows invalidation scope. However, finer granularity increases metadata volume and dependency management complexity.
 
-### 7.4. Coarse-grained dependency
+### 7.4. Coarse-grained dependencies
 
-Theo dõi theo module hoặc project đơn giản hơn nhưng có thể tính lại nhiều phần không cần thiết. Đây là lựa chọn hợp lý ở giai đoạn đầu hoặc khi chi phí phân tích graph chi tiết quá cao.
+Tracking at module or project level is simpler but may recompute unaffected parts. It is a sensible choice early on or when fine-grained graph maintenance costs too much.
 
-### 7.5. Dependency theo symbol
+### 7.5. Symbol-level dependencies
 
-Một file có thể khai báo nhiều symbol. Nếu consumer chỉ dùng một symbol, thay đổi ở declaration không liên quan có thể không cần làm consumer phân tích lại, miễn interface mà consumer dùng không đổi.
+A file may declare many symbols. If a consumer uses only one symbol, changes to unrelated declarations need not force re-analyzing the consumer, provided the interface the consumer uses stays unchanged.
 
-### 7.6. Negative dependency
+### 7.6. Negative dependencies
 
-Kết quả có thể phụ thuộc vào việc một symbol hoặc file không tồn tại. Nếu một file mới xuất hiện làm tên trước đây unresolved trở nên hợp lệ, những kết quả đã dựa vào sự vắng mặt đó phải được cập nhật.
+A result may depend on the non-existence of a symbol or file. If a newly added file causes a previously unresolved name to resolve, results that relied on its absence must be updated.
 
-### 7.7. Dynamic dependency
+### 7.7. Dynamic dependencies
 
-Plugin hoặc macro có thể xác định dependency trong lúc chạy. Engine cần ghi nhận những input thực tế đã được đọc hoặc buộc plugin khai báo dependency đầy đủ.
+Plugins or macros may determine dependencies at runtime. The engine must record actual inputs read or require plugins to declare dependencies completely.
 
 ### 7.8. Dependency invalidation
 
-Khi một input đổi, engine duyệt reverse dependency graph để tìm các consumer cần tính lại. Cần tránh bỏ sót cạnh và tránh invalidation không cần thiết.
+When an input changes, the engine traverses the reverse dependency graph to locate consumers needing recomputation. Avoid both missing edges and unnecessary invalidations.
 
-## 8. Dependency graph và vùng ảnh hưởng
+## 8. Dependency graphs and impact scope
 
-Một graph phân tích có thể mô hình hóa chuỗi quan hệ từ source đến kết quả.
+An analysis graph models the chain of relationships from source to results.
 
 ~~~mermaid
 flowchart TD
@@ -259,631 +259,631 @@ flowchart TD
     H[logging.dsl] --> I[Logging analysis]
 ~~~
 
-Nếu common.dsl thay đổi, orders AST hoặc semantic result có thể cần cập nhật tùy cách import. logging.dsl nằm ở nhánh độc lập nên có thể giữ kết quả cũ.
+If `common.dsl` changes, the `Orders` AST or semantic results may need updating depending on imports. `logging.dsl` sits on an independent branch and can retain its cached results.
 
-### 8.1. Forward dependency
+### 8.1. Forward dependencies
 
-Forward dependency mô tả node cần những node nào. Nó giúp tính toán prerequisite và thứ tự phân tích.
+Forward dependencies describe which nodes a given node requires. They determine prerequisites and analysis order.
 
-### 8.2. Reverse dependency
+### 8.2. Reverse dependencies
 
-Reverse dependency cho biết node nào đang dùng kết quả của node hiện tại. Nó hỗ trợ impact analysis và invalidation.
+Reverse dependencies reveal which nodes consume the current node's output. They drive impact analysis and invalidation.
 
 ### 8.3. Transitive impact
 
-Thay đổi ở node A có thể ảnh hưởng B, rồi B ảnh hưởng C. Engine cần duyệt toàn bộ đường phụ thuộc liên quan, không chỉ direct consumers.
+A change in node A can affect B, which in turn affects C. The engine must traverse the entire relevant dependency path, not only direct consumers.
 
-### 8.4. Impact boundary
+### 8.4. Impact boundaries
 
-Một thay đổi có thể làm AST đổi nhưng public interface không đổi. Nếu consumer chỉ phụ thuộc public interface, engine có thể dừng invalidation ở ranh giới đó.
+A change may alter the AST while leaving the public interface unchanged. If consumers depend only on the public interface, the engine can stop invalidation at that boundary.
 
-### 8.5. Dependency summary
+### 8.5. Dependency summaries
 
-Lưu summary của dependency như public symbol set hoặc ABI fingerprint giúp xác định consumer có thật sự cần phân tích lại hay không.
+Storing dependency summaries such as public symbol sets or ABI fingerprints lets the engine verify whether consumers actually need re-analysis.
 
-### 8.6. Graph snapshot
+### 8.6. Graph snapshots
 
-Graph cần gắn với revision và configuration snapshot. Không trộn cạnh được tạo từ hai revision khác nhau nếu điều đó làm kết quả không nhất quán.
+The graph must be tied to a revision and configuration snapshot. Never mix edges created across two different revisions if doing so compromises consistency.
 
-## 9. Incremental lexing và parsing
+## 9. Incremental lexing and parsing
 
-Parser có thể cập nhật một phần cây cú pháp khi người dùng chỉnh sửa một đoạn source.
+A parser can update part of the syntax tree when a user edits a source region.
 
 ### 9.1. Lexical state
 
-Lexer có thể lưu trạng thái tại các điểm đồng bộ như đầu dòng hoặc đầu block. Khi một vùng thay đổi, lexer bắt đầu từ checkpoint gần nhất trước vùng đó và tiếp tục đến khi trạng thái token ổn định.
+A lexer can record states at synchronization points such as line or block boundaries. When a region changes, the lexer resumes from the nearest checkpoint before the edit and continues until token states stabilize.
 
-### 9.2. Token range
+### 9.2. Token ranges
 
-Editor thường cung cấp range thay đổi. Lexer có thể chỉ tokenize lại vùng đó và một vùng lân cận cần thiết để xử lý token bị nối hoặc tách.
+Editors typically supply an edited range. The lexer can re-tokenize just that region plus a small surrounding window needed to handle merged or split tokens.
 
-### 9.3. Parser checkpoint
+### 9.3. Parser checkpoints
 
-Parser có thể lưu trạng thái tại các boundary an toàn như declaration hoặc statement. Sau chỉnh sửa, parser phục hồi từ checkpoint trước vùng thay đổi.
+The parser can save state at safe boundaries like declarations or statements. After an edit, the parser restores from the checkpoint preceding the change.
 
-### 9.4. Reparse region
+### 9.4. Reparse regions
 
-Chỉ subtree có thể bị ảnh hưởng được parse lại. Nếu thay đổi làm mất dấu ngoặc hoặc delimiter bao quanh, vùng reparse có thể mở rộng đến parent block hoặc toàn file.
+Only potentially affected subtrees are re-parsed. If an edit removes an enclosing brace or delimiter, the reparse region may expand to the parent block or the whole file.
 
-### 9.5. Stable node identity
+### 9.5. Stable node identities
 
-Node identity ổn định giúp giữ diagnostic, symbol reference và editor selection qua các lần parse. Không nên dùng source offset đơn lẻ làm ID vì offset thay đổi khi chèn text phía trước.
+Stable node identities preserve diagnostics, symbol references, and editor selections across parses. Never use a bare source offset as an ID, since inserting text earlier shifts every offset.
 
 ### 9.6. Error recovery
 
-Trong lúc người dùng gõ, source có thể tạm thời không hợp lệ. Parser IDE có thể tạo error node và giữ phần cây còn đọc được, nhưng execution/compiler release path phải yêu cầu parse hợp lệ.
+While users type, source may be temporarily invalid. An IDE parser can emit error nodes and preserve readable parts of the tree, whereas compiler release or execution paths must demand valid parses.
 
 ### 9.7. Parser complexity
 
-Incremental parser cần tránh trường hợp một chỉnh sửa nhỏ khiến parse lại gần như toàn bộ file thường xuyên. Tuy nhiên, khi cấu trúc bao ngoài thay đổi, reparse lớn có thể là cần thiết để bảo đảm đúng.
+An incremental parser should avoid frequently re-parsing nearly the entire file on tiny edits. Nonetheless, when outer structure changes, a broad reparse may be necessary to preserve correctness.
 
 ### 9.8. Grammar changes
 
-Nếu DSL grammar hoặc parser version thay đổi, các checkpoint và AST cache cũ có thể không còn hợp lệ. Grammar version phải là một phần cache key.
+If the DSL grammar or parser version changes, cached checkpoints and ASTs become invalid. The grammar version must be part of the cache key.
 
-## 10. AST diff và node identity
+## 10. AST diffs and node identity
 
-AST diff so sánh cây cú pháp trước và sau thay đổi để nhận diện node được thêm, xóa hoặc sửa.
+AST diffing compares syntax trees before and after a change to identify added, deleted, or modified nodes.
 
 ### 10.1. Structural comparison
 
-Có thể so sánh loại node, tên, child structure và normalized content. So sánh cấu trúc giúp tránh coi mọi offset change là thay đổi semantics.
+Compare node kinds, names, child structures, and normalized content. Structural comparison avoids treating every offset shift as a semantic change.
 
-### 10.2. Source position
+### 10.2. Source positions
 
-Source span hỗ trợ liên kết node với text editor và diagnostic. Position có thể thay đổi mà node semantics vẫn giữ nguyên.
+Source spans link nodes to text editors and diagnostics. Positions can shift while node semantics remain unchanged.
 
-### 10.3. Stable identity strategy
+### 10.3. Stable identity strategies
 
-Có thể dùng declaration name kết hợp parent scope, persistent node ID hoặc matching heuristic. Không có một chiến lược duy nhất phù hợp mọi grammar.
+Strategies include combining declaration name with parent scope, persistent node IDs, or matching heuristics. No single strategy fits all grammars.
 
-### 10.4. Insert và delete
+### 10.4. Inserts and deletes
 
-Khi declaration được thêm hoặc xóa, symbol table và mọi reference có thể bị ảnh hưởng. Engine cần invalidate các lookup phụ thuộc vào scope đó.
+When a declaration is added or removed, symbol tables and references can be affected. The engine must invalidate lookups depending on that scope.
 
-### 10.5. Rename
+### 10.5. Renames
 
-Rename symbol thường cần cập nhật declaration, references, import và diagnostic. Rename refactoring có thể dùng symbol identity thay vì chỉ tìm chuỗi trùng tên.
+Renaming a symbol typically updates the declaration, references, imports, and diagnostics. Rename refactoring can rely on symbol identity rather than matching raw name strings.
 
 ### 10.6. Semantic equivalence
 
-Hai đoạn source có thể khác text nhưng tương đương về semantics, chẳng hạn thay đổi whitespace hoặc comment. Normalized AST hoặc semantic fingerprint có thể tránh invalidation không cần thiết.
+Two source snippets may differ in text yet remain semantically equivalent, such as whitespace or comment edits. Normalized ASTs or semantic fingerprints prevent unnecessary invalidations.
 
 ### 10.7. Matching ambiguity
 
-Khi nhiều node giống nhau, matching heuristic có thể gán nhầm identity. Nếu không chắc chắn, engine nên tạo node mới hoặc mở rộng phạm vi phân tích thay vì tái sử dụng kết quả sai.
+When multiple nodes look similar, matching heuristics can misassign identities. When uncertain, the engine should allocate new node identities or broaden analysis scope instead of reusing wrong results.
 
 ## 11. Incremental symbol resolution
 
-Symbol resolution tìm declaration tương ứng với identifier trong scope hiện tại. Kết quả có thể được tái sử dụng nếu các scope và declaration liên quan không đổi.
+Symbol resolution locates the declaration matching an identifier in the current scope. Results can be reused if the relevant scopes and declarations have not changed.
 
-### 11.1. Symbol table
+### 11.1. Symbol tables
 
-Symbol table lưu tên, loại, scope, declaration location, visibility và metadata. Có thể tổ chức theo module hoặc namespace.
+Symbol tables store names, kinds, scopes, declaration locations, visibility, and metadata. They can be organized by module or namespace.
 
-### 11.2. Import dependency
+### 11.2. Import dependencies
 
-Nếu file A import module B, thay đổi export của B có thể ảnh hưởng A. Nếu chỉ phần implementation nội bộ của B đổi, A có thể không cần resolve lại.
+If file A imports module B, changes to B's exports can affect A. If only B's internal implementation changes, A may not need re-resolution.
 
 ### 11.3. Scope invalidation
 
-Thêm declaration vào scope có thể làm thay đổi kết quả lookup trước đó, kể cả những lookup từng unresolved. Vì vậy, dependency tracking cần ghi nhận scope được truy vấn, không chỉ symbol được tìm thấy.
+Adding a declaration to a scope can alter prior lookup results, including previously unresolved lookups. Dependency tracking must record queried scopes, not only resolved symbols.
 
-### 11.4. Public interface fingerprint
+### 11.4. Public interface fingerprints
 
-Tạo fingerprint từ public declarations, exported types và signature. Consumer chỉ cần phân tích lại khi fingerprint của interface mà nó sử dụng thay đổi.
+Compute fingerprints from public declarations, exported types, and signatures. Consumers only need re-analysis when the fingerprint of an interface they use changes.
 
 ### 11.5. Namespace changes
 
-Đổi namespace hoặc package path có thể ảnh hưởng nhiều import và generated reference. Engine cần theo dõi cả mapping namespace-to-module.
+Changing a namespace or package path can affect many imports and generated references. The engine must track namespace-to-module mappings as well.
 
-### 11.6. Ambiguous reference
+### 11.6. Ambiguous references
 
-Nếu thêm một declaration khiến reference trước đây duy nhất trở nên ambiguous, các consumer phụ thuộc vào scope cần được phân tích lại.
+If adding a declaration makes a previously unique reference ambiguous, consumers depending on that scope must be re-analyzed.
 
-### 11.7. Unresolved reference
+### 11.7. Unresolved references
 
-Khi một module mới xuất hiện hoặc import path thay đổi, unresolved reference có thể trở thành resolved. Negative dependency giúp phát hiện thay đổi này.
+When a new module appears or an import path changes, unresolved references can become resolved. Negative dependencies detect this transition.
 
 ## 12. Incremental type checking
 
-Type checking xác định các biểu thức và declaration có kiểu tương thích. Kết quả type có thể phụ thuộc vào declaration và type environment ở nhiều module.
+Type checking ensures expressions and declarations have compatible types. Type results can depend on declarations and type environments across many modules.
 
-### 12.1. Type environment
+### 12.1. Type environments
 
-Type environment ánh xạ symbol sang type, constraint và generic parameter. Nó là input của phép kiểm tra biểu thức.
+A type environment maps symbols to types, constraints, and generic parameters. It serves as an input to expression checking.
 
-### 12.2. Local type result
+### 12.2. Local type results
 
-Một expression có thể được type check độc lập nếu các type của operand không đổi. Engine có thể giữ lại result khi AST node và type environment fingerprint còn hợp lệ.
+An expression can be type-checked independently if its operands' types remain unchanged. The engine can retain the result while AST node and type environment fingerprints stay valid.
 
-### 12.3. Type dependency
+### 12.3. Type dependencies
 
-Nếu function signature đổi, caller có thể cần type check lại. Nếu chỉ body function đổi và signature không đổi, caller có thể không cần cập nhật type result.
+If a function signature changes, callers may require re-type-checking. If only the function body changes while the signature stays identical, callers may keep their type results.
 
 ### 12.4. Generic inference
 
-Generic inference có thể phụ thuộc nhiều call site hoặc constraint. Khi một constraint thay đổi, vùng invalidation có thể lớn hơn expression đang sửa.
+Generic inference can span multiple call sites or constraints. When one constraint changes, invalidation scope can extend beyond the edited expression.
 
 ### 12.5. Overload resolution
 
-Thêm overload mới có thể làm call expression trước đó chọn function khác hoặc trở nên ambiguous. Lookup set của overload group phải được theo dõi.
+Adding a new overload can cause an existing call expression to pick a different function or become ambiguous. The lookup set of the overload group must be tracked.
 
-### 12.6. Type alias và schema changes
+### 12.6. Type alias and schema changes
 
-Đổi type alias hoặc field type trong schema có thể ảnh hưởng mọi consumer tham chiếu. Public type fingerprint giúp xác định phạm vi này.
+Changing a type alias or schema field type can affect all referencing consumers. Public type fingerprints identify this scope.
 
 ### 12.7. Constraint propagation
 
-Một thay đổi có thể làm constraint truyền qua nhiều biểu thức. Engine có thể dùng worklist để tiếp tục tính cho đến khi không còn kết quả thay đổi.
+A change can propagate constraints across multiple expressions. Engines can use a worklist to iterate until results stabilize.
 
 ### 12.8. Error recovery
 
-Trong editor, một type chưa xác định có thể được biểu diễn bằng error/unknown type để tiếp tục phân tích các phần khác. Không nên xem unknown type là bằng chứng chương trình hợp lệ.
+In editors, an unknown type can be represented by an error/unknown type to continue checking other parts. Never treat an unknown type as proof that the program is valid.
 
-## 13. Incremental semantic analysis cho DSL có domain model
+## 13. Incremental semantic analysis for domain-model DSLs
 
-Nhiều DSL không chỉ có type checking mà còn có các quy tắc miền như workflow, policy, schema mapping hoặc deployment model.
+Many DSLs enforce not only type checking but also domain rules such as workflows, policies, schema mappings, or deployment models.
 
-### 13.1. Domain model node
+### 13.1. Domain model nodes
 
-Một declaration có thể tạo node trong model, ví dụ service, endpoint, rule, resource hoặc event. Semantic analyzer xây quan hệ giữa các node.
+A declaration may create model nodes such as services, endpoints, rules, resources, or events. The semantic analyzer builds relationships among nodes.
 
-### 13.2. Rule dependency
+### 13.2. Rule dependencies
 
-Một rule có thể tham chiếu field, constant hoặc rule khác. Khi một dependency đổi, chỉ rule và consumer liên quan cần được đánh giá lại.
+A rule can reference fields, constants, or other rules. When a dependency changes, only affected rules and consumers need re-evaluation.
 
-### 13.3. Cross-reference
+### 13.3. Cross-references
 
-Các reference giữa file hoặc module cần index để tìm consumer nhanh. Khi declaration đổi, engine truy vấn reverse index để xác định affected set.
+References across files or modules need indices for fast consumer lookup. When a declaration changes, the engine queries the reverse index to compute the affected set.
 
 ### 13.4. Constraint validation
 
-Ràng buộc như unique name, allowed transition hoặc resource compatibility có thể phụ thuộc vào toàn bộ tập declaration trong một scope. Thay đổi một phần tử có thể làm validation của các phần tử khác đổi.
+Constraints like unique names, allowed transitions, or resource compatibility may depend on the entire set of declarations within a scope. Changing one element can alter the validity of others.
 
-### 13.5. Global invariant
+### 13.5. Global invariants
 
-Một số invariant chỉ có thể kiểm tra trên toàn model, chẳng hạn không có hai resource dùng cùng external identifier. Engine có thể dùng index và summary để kiểm tra lại invariant liên quan thay vì duyệt toàn bộ nếu có thể chứng minh phạm vi.
+Some invariants only apply across the whole model, such as ensuring no two resources share an external identifier. Engines can use indices and summaries to re-check relevant invariants instead of scanning everything when scope can be proven.
 
-### 13.6. Dependency summary
+### 13.6. Dependency summaries
 
-Mỗi module có thể công bố summary như exported service, event type, endpoint hoặc resource. Consumer dựa vào summary thay vì parse lại toàn bộ source của producer.
+Each module can publish summaries such as exported services, event types, endpoints, or resources. Consumers rely on summaries instead of re-parsing the producer's entire source.
 
-### 13.7. Dynamic model
+### 13.7. Dynamic models
 
-Nếu plugin hoặc macro tạo declaration động, cần ghi lại nguồn và dependency của declaration được sinh. Thay đổi plugin hoặc input generator có thể invalidate toàn bộ phần generated model liên quan.
+If plugins or macros generate declarations dynamically, record the origin and dependencies of generated declarations. Changes to the plugin or generator inputs can invalidate the entire generated model subset.
 
-## 14. Invalidation và recomputation
+## 14. Invalidation and recomputation
 
-Invalidation xác định kết quả nào không còn đáng tin. Recomputation tính lại những kết quả đó.
+Invalidation identifies which results are no longer trustworthy. Recomputation recalculates those results.
 
 ### 14.1. Direct invalidation
 
-Khi input node thay đổi, các analysis node đọc trực tiếp input đó bị invalidate.
+When an input node changes, analysis nodes directly reading that input are invalidated.
 
 ### 14.2. Transitive invalidation
 
-Nếu output của analysis node A đổi, mọi consumer phụ thuộc vào output đó có thể cần invalidate tiếp. Quá trình tiếp tục đến khi đạt các boundary không bị ảnh hưởng.
+If the output of analysis node A changes, consumers depending on that output may require invalidation in turn, continuing until unaffected boundaries are reached.
 
 ### 14.3. Change propagation
 
-Không phải mọi node downstream đều phải invalidate khi upstream source thay đổi. Nếu public summary không đổi, consumer phụ thuộc summary có thể tiếp tục dùng kết quả cũ.
+Not every downstream node must invalidate when upstream source changes. If a public summary remains identical, consumers depending only on that summary can continue reusing old results.
 
 ### 14.4. Worklist algorithm
 
-Engine có thể dùng hàng đợi các node cần xử lý. Khi output của một node đổi, thêm consumer của output đó vào worklist. Kết thúc khi worklist rỗng và trạng thái đạt ổn định.
+The engine can maintain a queue of nodes to process. When a node's output changes, enqueue its consumers into the worklist. Terminate when the worklist empties and state stabilizes.
 
 ### 14.5. Equality of results
 
-Cần định nghĩa equality cho output. Với AST, có thể so structural fingerprint; với type result, so type identity và constraints; với generated artifact, so content hash.
+Define equality for outputs: structural fingerprints for ASTs, type identity and constraints for type results, and content hashes for generated artifacts.
 
-### 14.6. Avoid unnecessary propagation
+### 14.6. Avoiding unnecessary propagation
 
-Nếu output mới tương đương output cũ, không cần tiếp tục invalidation downstream nếu consumer chỉ phụ thuộc giá trị đó. Đây là một tối ưu quan trọng.
+If a new output equals the previous output, stop propagating invalidation downstream to consumers that depend solely on that value. This is a critical optimization.
 
 ### 14.7. Conservative invalidation
 
-Khi không thể chứng minh output không đổi, invalidate rộng hơn là lựa chọn an toàn. Hệ thống có thể chậm hơn nhưng không trả kết quả stale.
+When inability to prove an output unchanged exists, broader invalidation is the safe choice. The system may run slower, but it will never serve stale results.
 
-### 14.8. Recompute ordering
+### 14.8. Recomputation ordering
 
-Recompute theo dependency order để consumer chỉ dùng output đã cập nhật. Node độc lập có thể chạy song song.
+Recompute in dependency order so consumers always observe updated outputs. Independent nodes can run in parallel.
 
-## 15. Fixed-point analysis và dataflow
+## 15. Fixed-point analysis and dataflow
 
-Một số phân tích không thể cập nhật bằng một lượt topo đơn giản vì các giá trị được truyền qua nhiều node hoặc có quan hệ lặp.
+Some analyses cannot be updated in a single topological pass because values flow across multiple nodes or involve cyclic dependencies.
 
 ### 15.1. Dataflow analysis
 
-Dataflow analysis truyền thông tin qua graph, ví dụ variable liveness, reachability, permission propagation hoặc abstract state. Mỗi node nhận input từ predecessor và tạo output cho successor.
+Dataflow analysis propagates information across a graph—such as variable liveness, reachability, permission propagation, or abstract state. Each node reads inputs from predecessors and computes outputs for successors.
 
 ### 15.2. Fixed point
 
-Fixed point là trạng thái mà việc áp dụng tiếp transfer function không làm thay đổi kết quả. Engine lặp đến khi mọi node ổn định hoặc đạt giới hạn.
+A fixed point is a state where further applications of transfer functions produce no changes. The engine iterates until all nodes stabilize or a bound is reached.
 
 ### 15.3. Monotonicity
 
-Một số thuật toán hội tụ dễ dự đoán nếu transfer function đơn điệu trên lattice phù hợp. Semantics của analysis cần được xác định để bảo đảm hội tụ.
+Certain algorithms converge predictably when transfer functions are monotonic over a suitable lattice. Analysis semantics must guarantee convergence.
 
-### 15.4. Worklist update
+### 15.4. Worklist updates
 
-Khi input của một node thay đổi, đưa node đó vào worklist. Nếu output mới khác output cũ, đưa successor vào để tính lại.
+When a node's input changes, enqueue it into the worklist. If its new output differs from its old output, enqueue successors for recomputation.
 
 ### 15.5. Strongly connected regions
 
-Cycle trong dataflow graph có thể được xử lý bằng fixed-point iteration nếu thuật toán hỗ trợ. Điều này khác với task build prerequisite, nơi cycle thường là lỗi.
+Cycles in a dataflow graph can be solved via fixed-point iteration if the algorithm supports it. This differs from build task prerequisites, where cycles are typically errors.
 
-### 15.6. Widening và convergence limit
+### 15.6. Widening and convergence limits
 
-Với domain vô hạn hoặc chuỗi giá trị tăng không dừng, có thể cần widening hoặc giới hạn iteration. Khi không hội tụ trong budget, báo analysis incomplete thay vì công bố kết quả cuối giả định.
+For infinite domains or unboundedly growing chains, widening or iteration caps may be needed. If convergence fails within budget, report analysis incomplete rather than publishing an assumed final result.
 
-## 16. Fingerprint, cache key và tính hợp lệ của cache
+## 16. Fingerprints, cache keys, and cache validity
 
-Cache giúp tái sử dụng kết quả nhưng chỉ an toàn khi key phản ánh đủ input ảnh hưởng.
+Caching enables result reuse, but is safe only when keys capture every influencing input.
 
-### 16.1. Content fingerprint
+### 16.1. Content fingerprints
 
-Hash source bytes hoặc normalized content. Nếu chỉ dùng timestamp, thay đổi nội dung có thể không được phát hiện trong một số trường hợp.
+Hash source bytes or normalized content. Using timestamps alone can miss content changes in several situations.
 
-### 16.2. Dependency fingerprint
+### 16.2. Dependency fingerprints
 
-Kết quả có thể phụ thuộc vào output hoặc public interface của dependency. Fingerprint của dependency cần được đưa vào cache key.
+A result may depend on outputs or public interfaces of dependencies. Include dependency fingerprints in the cache key.
 
-### 16.3. Toolchain fingerprint
+### 16.3. Toolchain fingerprints
 
-Parser version, compiler version, plugin version và rule engine version có thể thay đổi semantics. Chúng phải là một phần của cache key.
+Parser version, compiler version, plugin versions, and rule engine version can change semantics. Include them in cache keys.
 
-### 16.4. Configuration fingerprint
+### 16.4. Configuration fingerprints
 
-Profile, target platform, feature flags, compiler options và schema version cũng ảnh hưởng kết quả. Không được bỏ qua chúng chỉ vì source không đổi.
+Profiles, target platforms, feature flags, compiler options, and schema versions also influence results. Never omit them just because source did not change.
 
 ### 16.5. Environment inputs
 
-Nếu analysis đọc environment variable hoặc file ngoài, input đó phải được khai báo hoặc được chụp thành snapshot. Tránh phụ thuộc ngầm vào environment của máy chạy.
+If analysis reads environment variables or external files, declare or snapshot those inputs. Avoid implicit dependence on the host machine's environment.
 
-### 16.6. Cache namespace
+### 16.6. Cache namespaces
 
-Cache key cần phân biệt project, tenant, toolchain và trust domain. Không dùng cache của workspace khác nếu chưa xác minh quyền và input identity.
+Cache keys must distinguish projects, tenants, toolchains, and trust domains. Never reuse another workspace's cache without verifying permissions and input identity.
 
 ### 16.7. Cache corruption
 
-Kiểm tra checksum hoặc content digest của cache artifact. Nếu cache hỏng, loại bỏ và tính lại từ input đáng tin cậy.
+Verify checksums or content digests on cached artifacts. If corrupt, discard and recompute from trusted inputs.
 
 ### 16.8. Cache eviction
 
-Cache có thể được giới hạn theo dung lượng, tuổi hoặc tần suất sử dụng. Eviction ảnh hưởng hiệu năng nhưng không được ảnh hưởng tính đúng đắn.
+Caches can be bounded by size, age, or access frequency. Eviction affects performance but must never compromise correctness.
 
-### 16.9. Cache hit và miss
+### 16.9. Cache hits and misses
 
-Metrics nên phân biệt cache hit, miss, invalidation và recomputation. Tỷ lệ hit cao không có ý nghĩa nếu kết quả sai; cần correctness checks phù hợp.
+Metrics should separate cache hits, misses, invalidations, and recomputations. A high hit rate means nothing if results are wrong; include suitable correctness checks.
 
-## 17. Incremental build và task execution
+## 17. Incremental builds and task execution
 
-Build engine dùng dependency graph để xác định task cần chạy lại.
+A build engine uses a dependency graph to decide which tasks must re-run.
 
-### 17.1. Task input/output
+### 17.1. Task inputs/outputs
 
-Task khai báo input và output để engine biết điều gì quyết định kết quả. Input cần bao gồm file, configuration, tool version và dependency cần thiết.
+Tasks declare inputs and outputs so the engine knows what determines results. Inputs include files, configuration, tool versions, and required dependencies.
 
-### 17.2. Task fingerprint
+### 17.2. Task fingerprints
 
-Fingerprint của task có thể kết hợp input hashes, dependency output hashes và task implementation version.
+A task fingerprint combines input hashes, dependency output hashes, and task implementation version.
 
-### 17.3. Up-to-date check
+### 17.3. Up-to-date checks
 
-Nếu fingerprint không đổi và output tồn tại, task có thể được đánh dấu up-to-date. Kiểm tra này chỉ hợp lệ khi input/output declaration đầy đủ.
+If the fingerprint is unchanged and outputs exist, the task can be marked up-to-date. This check is valid only when input/output declarations are complete.
 
 ### 17.4. Generated source
 
-Nếu DSL compiler sinh source, thay đổi ở một module có thể chỉ yêu cầu generate lại file liên quan. Các task compile phía sau chỉ cần chạy lại khi generated output thay đổi.
+If a DSL compiler generates source, editing one module may require regenerating only related files. Downstream compile tasks re-run only when generated outputs change.
 
 ### 17.5. ABI-based invalidation
 
-Thay đổi implementation không làm thay public ABI có thể không cần recompile consumer. Cách này đòi hỏi compiler tạo ABI fingerprint chính xác và xét các thuộc tính ảnh hưởng binary compatibility.
+Implementation edits that leave the public ABI intact need not recompile consumers. This requires the compiler to produce accurate ABI fingerprints covering all attributes affecting binary compatibility.
 
 ### 17.6. Test selection
 
-Một số build system có thể chọn test dựa trên source hoặc dependency bị thay đổi. Cần bảo đảm mapping từ code đến test đủ tin cậy; nếu không, chạy full test suite vẫn là lựa chọn an toàn.
+Some build systems select tests based on modified sources or dependencies. Ensure source-to-test mappings are trustworthy; otherwise, running the full test suite remains the safe default.
 
-### 17.7. Remote cache
+### 17.7. Remote caches
 
-CI runner có thể tải output từ remote cache khi task fingerprint khớp. Cache phải được xác minh integrity và phân tách theo trust domain.
+CI runners can pull outputs from a remote cache when task fingerprints match. Caches must verify artifact integrity and isolate across trust domains.
 
-### 17.8. Non-hermetic task
+### 17.8. Non-hermetic tasks
 
-Task đọc file tùy ý, clock hoặc network mà không khai báo input sẽ làm incremental build không đáng tin. Cần làm task hermetic hoặc vô hiệu hóa cache/incremental cho task đó.
+Tasks reading arbitrary files, clocks, or the network without declaring inputs undermine incremental builds. Make tasks hermetic or disable caching/incrementality for them.
 
-## 18. Incremental analysis trong IDE và language server
+## 18. Incremental analysis in IDEs and language servers
 
-IDE thường cần kết quả nhanh hơn compiler release vì người dùng liên tục sửa source.
+IDEs demand faster turnaround than release compilers because users continuously edit source.
 
-### 18.1. Document version
+### 18.1. Document versions
 
-Mỗi document có version tăng dần. Analysis request và result phải gắn version để client bỏ qua kết quả cũ đến muộn.
+Each document carries an increasing version. Analysis requests and results must tag versions so clients discard late responses from old versions.
 
-### 18.2. Debounce
+### 18.2. Debouncing
 
-Khi người dùng gõ liên tục, có thể đợi một khoảng ngắn trước khi chạy phân tích tốn kém. Debounce cần cân bằng độ trễ và mức sử dụng CPU.
+While the user types continuously, wait a short interval before running expensive analysis. Debouncing balances latency against CPU utilization.
 
 ### 18.3. Cancellation
 
-Nếu document thay đổi trong lúc phân tích, hủy request cũ khi có thể. Cancellation không bảo đảm task dừng tức thời, nên result vẫn phải được kiểm tra revision trước khi publish.
+If a document changes mid-analysis, cancel stale requests where possible. Cancellation does not guarantee immediate termination, so check revisions before publishing results.
 
 ### 18.4. Priority
 
-Syntax diagnostics và completion thường cần phản hồi nhanh; whole-workspace validation có thể chạy nền. Scheduler nên ưu tiên tác vụ tương tác.
+Syntax diagnostics and completions need fast responses; whole-workspace validation can run in the background. Schedulers should prioritize interactive tasks.
 
-### 18.5. Partial result
+### 18.5. Partial results
 
-IDE có thể hiển thị syntax tree hoặc diagnostics một phần trong lúc semantic analysis đang chạy. UI cần thể hiện trạng thái incomplete nếu kết quả chưa đầy đủ.
+IDEs may show partial syntax trees or diagnostics while semantic analysis runs. UIs should indicate incomplete status when results are partial.
 
-### 18.6. Workspace index
+### 18.6. Workspace indices
 
-Symbol index dùng chung giúp completion và go-to-definition tìm kiếm nhanh. Index cần cập nhật incremental khi file, module hoặc import thay đổi.
+Shared symbol indices speed up completion and go-to-definition. Indices must update incrementally when files, modules, or imports change.
 
-### 18.7. Open document và disk state
+### 18.7. Open documents vs. disk state
 
-Nội dung trong editor có thể khác file trên disk. Engine cần ưu tiên document snapshot mới nhất cho phân tích tương tác và tránh ghi đè thay đổi chưa lưu.
+Editor buffer contents can differ from files on disk. The engine must prioritize the latest in-editor snapshot for interactive analysis and avoid overwriting unsaved changes.
 
-### 18.8. Workspace reload
+### 18.8. Workspace reloads
 
-Khi đổi branch, đổi project configuration hoặc thêm/xóa module, một phần lớn index có thể stale. Language server cần phát hiện và tái tạo phần phù hợp.
+Switching branches, changing project configuration, or adding/removing modules can stale large index portions. Language servers must detect this and rebuild affected parts.
 
-## 19. Diagnostic incremental
+## 19. Incremental diagnostics
 
-Diagnostics gồm lỗi, cảnh báo và thông tin được tạo từ source hoặc model.
+Diagnostics include errors, warnings, and info messages emitted from source or models.
 
-### 19.1. Gắn diagnostic với revision
+### 19.1. Tagging diagnostics with revisions
 
-Mỗi diagnostic cần mang document/workspace revision. IDE không nên hiển thị lỗi từ revision cũ như thể nó thuộc source hiện tại.
+Every diagnostic must carry its document/workspace revision. IDEs must not display errors from stale revisions as if they belong to current source.
 
-### 19.2. Replace theo document
+### 19.2. Per-document replacement
 
-Khi phân tích lại file, có thể thay toàn bộ diagnostics của file đó bằng tập mới. Nếu diagnostics cross-file, cần xác định owner và cách cập nhật khi dependency đổi.
+When re-analyzing a file, replace all diagnostics for that file with the new set. For cross-file diagnostics, track ownership and update rules when dependencies change.
 
-### 19.3. Diagnostic identity
+### 19.3. Diagnostic identities
 
-ID ổn định có thể giúp UI giữ trạng thái hoặc tránh nhấp nháy. Identity nên dựa vào rule, source span và semantic context phù hợp, không chỉ message text.
+Stable IDs help UIs preserve state and avoid flicker. Identity should rely on rule ID, source span, and relevant semantic context rather than message text alone.
 
 ### 19.4. Stale diagnostics
 
-Nếu một file chưa được phân tích lại nhưng dependency của nó đã đổi, diagnostic liên quan có thể stale. Dependency graph cần cho biết file nào cần refresh.
+If a file has not been re-analyzed yet while a dependency changed, related diagnostics may be stale. The dependency graph identifies which files need refreshing.
 
 ### 19.5. Diagnostic suppression
 
-Suppression hoặc baseline có thể phụ thuộc source location và rule ID. Khi node di chuyển hoặc rule version thay đổi, suppression cần được xác minh lại.
+Suppressions or baselines may depend on source location and rule ID. When nodes move or rule versions change, suppressions must be re-verified.
 
 ### 19.6. Partial diagnostics
 
-Nếu engine hủy phân tích giữa chừng, không được xóa toàn bộ diagnostics cũ rồi chỉ công bố một phần mới mà không đánh dấu trạng thái incomplete.
+If the engine cancels analysis midway, never wipe all previous diagnostics and publish only a partial new set without marking incomplete status.
 
-## 20. Concurrency và snapshot consistency
+## 20. Concurrency and snapshot consistency
 
-Incremental analysis thường chạy đồng thời nhiều request. Cần quản lý revision và cache để tránh kết quả trộn lẫn.
+Incremental analysis often serves multiple concurrent requests. Manage revisions and caches to prevent mixed results.
 
-### 20.1. Immutable snapshot
+### 20.1. Immutable snapshots
 
-Phân tích một snapshot bất biến giúp mỗi task nhìn thấy cùng một phiên bản source và configuration.
+Analyzing immutable snapshots ensures every task sees a consistent version of source and configuration.
 
 ### 20.2. Versioned cache entries
 
-Cache entry cần gắn fingerprint hoặc revision. Không ghi đè entry mới bằng kết quả của request cũ chạy chậm hơn.
+Cache entries must store fingerprints or revisions. Never overwrite a newer entry with results from an older, slower request.
 
 ### 20.3. Stale result rejection
 
-Trước khi publish result, so sánh revision với revision hiện hành. Nếu result cũ, bỏ qua hoặc giữ riêng cho consumer đang cần snapshot đó.
+Before publishing a result, compare its revision to the current revision. If stale, discard it or restrict it to callers explicitly requesting that snapshot.
 
-### 20.4. Cancellation token
+### 20.4. Cancellation tokens
 
-Truyền cancellation token qua parser, semantic analyzer và task graph. Các bước tốn kém nên kiểm tra token tại điểm an toàn.
+Propagate cancellation tokens through the parser, semantic analyzer, and task graph. Expensive steps should check the token at safe checkpoints.
 
-### 20.5. Atomic publish
+### 20.5. Atomic publishing
 
-Công bố một analysis snapshot sau khi các thành phần cần thiết đã hoàn tất. Consumer không nên đọc symbol table revision mới cùng type result revision cũ.
+Publish an analysis snapshot only once all required components finish. Consumers must not read a new symbol table paired with an old type result.
 
 ### 20.6. Locking
 
-Lock có thể bảo vệ shared index hoặc cache mutation, nhưng lock rộng làm giảm concurrency. Ưu tiên immutable data, versioning và atomic swap khi phù hợp.
+Locks can protect shared indices or cache mutations, though coarse locks hurt concurrency. Prefer immutable data, versioning, and atomic swaps where practical.
 
 ### 20.7. Parallel recomputation
 
-Các node độc lập có thể tính song song. Scheduler cần tôn trọng dependency và tránh hai task cùng sửa một mutable structure.
+Independent nodes can compute in parallel. The scheduler must respect dependencies and prevent two tasks from mutating the same structure simultaneously.
 
 ### 20.8. Memory lifecycle
 
-Giữ nhiều revision có thể tiêu tốn memory. Có thể reference-count snapshot, giới hạn số revision và giải phóng kết quả không còn consumer sử dụng.
+Retaining many revisions consumes memory. Reference-count snapshots, cap retained revisions, and release results with no remaining consumers.
 
-## 21. Tính đúng đắn và giới hạn của incremental analysis
+## 21. Correctness and limits of incremental analysis
 
-Tối ưu incremental cần ưu tiên correctness. Một kết quả nhanh nhưng stale có thể gây lỗi build, sai diagnostic hoặc deployment sai.
+Incremental optimizations must prioritize correctness. Fast yet stale results cause build failures, misleading diagnostics, or broken deployments.
 
 ### 21.1. Sound invalidation
 
-Khi một thay đổi có thể ảnh hưởng output, engine phải invalidate node đó. Bỏ sót dependency tạo false cache hit.
+Whenever a change can alter an output, the engine must invalidate that node. Missing dependencies produce false cache hits.
 
 ### 21.2. Precision
 
-Precision đo mức độ tránh tính lại phần không bị ảnh hưởng. Invalidation quá rộng vẫn đúng nhưng giảm hiệu năng.
+Precision measures how well recomputing unaffected parts is avoided. Overly broad invalidation stays correct at the expense of performance.
 
 ### 21.3. Full analysis as oracle
 
-Có thể dùng full analysis làm oracle trong test để so sánh với incremental result. Đây là cách phát hiện lỗi dependency tracking và cache invalidation.
+Use full analysis as an oracle in tests to compare against incremental results. This uncovers dependency tracking and cache invalidation bugs.
 
 ### 21.4. Conservative fallback
 
-Nếu engine không hiểu dependency động hoặc metadata không đầy đủ, chuyển sang phân tích lại module hoặc project lớn hơn. Không đoán rằng phần đó không bị ảnh hưởng.
+If the engine cannot determine dynamic dependencies or metadata is incomplete, fall back to re-analyzing the enclosing module or project. Never guess that a region is unaffected.
 
-### 21.5. Unknown dependency
+### 21.5. Unknown dependencies
 
-Plugin có thể truy cập input ngoài graph. Nếu không thể theo dõi, đánh dấu task non-incremental hoặc yêu cầu plugin khai báo input/output.
- 
+Plugins can access inputs outside the graph. When untrackable, mark the task non-incremental or require plugins to declare inputs/outputs.
+
 ### 21.6. Nondeterministic analysis
 
-Phân tích phụ thuộc thời gian, randomness hoặc external service cần snapshot các giá trị đó hoặc không cache kết quả. Nếu không, cùng fingerprint có thể tạo output khác.
+Analyses relying on time, randomness, or external services must snapshot those values or skip caching. Otherwise, identical fingerprints can yield different outputs.
 
-### 21.7. Semantic versioning của analyzer
+### 21.7. Analyzer semantic versioning
 
-Khi thuật toán phân tích thay đổi, kết quả cũ có thể không còn tương thích. Analyzer version cần được đưa vào cache key và snapshot metadata.
+When analysis algorithms change, old cached results may become incompatible. Include the analyzer version in cache keys and snapshot metadata.
 
 ### 21.8. Fail-safe behavior
 
-Nếu cache corrupt, graph thiếu cạnh hoặc snapshot không nhất quán, engine nên bỏ cache và phân tích lại theo đường an toàn.
+If caches corrupt, graph edges are missing, or snapshots become inconsistent, discard caches and fall back to safe re-analysis.
 
-## 22. Chiến lược fallback và full rebuild
+## 22. Fallback strategies and full rebuilds
 
-Incremental analysis không phải lúc nào cũng có lợi. Có những trường hợp full analysis đơn giản và nhanh hơn.
+Incremental analysis is not always faster. Sometimes full analysis is simpler and quicker.
 
-### 22.1. Thay đổi toàn cục
+### 22.1. Global changes
 
-Đổi DSL language version, compiler semantics, global configuration hoặc plugin có thể làm gần như mọi node stale.
+Changing the DSL language version, compiler semantics, global configuration, or plugins can stale nearly every node.
 
-### 22.2. Dependency graph không đầy đủ
+### 22.2. Incomplete dependency graphs
 
-Nếu một plugin không khai báo input hoặc dependency, engine không thể chứng minh phần nào còn hợp lệ. Full analysis hoặc invalidate module chứa plugin là lựa chọn an toàn.
+If a plugin omits input or dependency declarations, the engine cannot prove what stays valid. Full analysis or invalidating modules using that plugin is the safe choice.
 
-### 22.3. Thay đổi quá lớn
+### 22.3. Massive edits
 
-Nếu số node bị ảnh hưởng gần bằng toàn graph, chi phí tính affected set và hợp nhất cache có thể lớn hơn full analysis.
+When affected nodes approach the entire graph, computing the affected set and merging caches can cost more than full analysis.
 
-### 22.4. Cache schema thay đổi
+### 22.4. Cache schema changes
 
-Khi cache format hoặc analyzer version không tương thích, xóa cache liên quan và tạo lại.
+When cache formats or analyzer versions become incompatible, purge related caches and rebuild.
 
-### 22.5. Recovery sau lỗi
+### 22.5. Recovery after failures
 
-Sau crash hoặc process interruption, snapshot có thể ở trạng thái không hoàn chỉnh. Engine cần kiểm tra commit marker hoặc trạng thái transaction trước khi reuse.
+After a crash or process interruption, snapshots may be incomplete. The engine must inspect commit markers or transaction state before reusing caches.
 
-### 22.6. User-requested clean build
+### 22.6. User-requested clean builds
 
-Người dùng có thể yêu cầu clean build để xác minh kết quả không phụ thuộc cache. Clean mode nên bỏ qua hoặc xóa cache theo phạm vi được chọn.
+Users may request a clean build to verify results without cache reliance. Clean mode should bypass or clear caches within the selected scope.
 
-### 22.7. Threshold policy
+### 22.7. Threshold policies
 
-Engine có thể đặt threshold: nếu affected set vượt một tỷ lệ hoặc chi phí ước tính, chọn full analysis. Threshold cần dựa trên metrics thực tế và không làm thay đổi kết quả.
+The engine can apply a threshold: if the affected set exceeds a percentage or estimated cost, switch to full analysis. Thresholds should rely on real metrics and preserve identical outcomes.
 
-## 23. Hiệu năng và đo lường
+## 23. Performance and measurement
 
-Cần đo cả thời gian tính lại lẫn chi phí duy trì graph và cache.
+Measure both recomputation time and graph/cache maintenance overhead.
 
 ### 23.1. Analysis latency
 
-Đo thời gian từ khi nhận thay đổi đến khi kết quả có thể sử dụng. Với IDE, p50/p95 latency thường hữu ích hơn một con số trung bình.
+Measure time from receiving a change until results are usable. For IDEs, p50/p95 latencies are more informative than a simple mean.
 
 ### 23.2. Recomputed node count
 
-Đếm số node được tính lại so với tổng số node. Tỷ lệ thấp cho thấy invalidation có độ chính xác tốt, nhưng cần đối chiếu correctness.
+Count recomputed nodes relative to total nodes. A low ratio indicates high invalidation precision, provided correctness is verified.
 
 ### 23.3. Cache hit rate
 
-Theo dõi cache hit, miss, stale rejection và eviction. Cache hit cao nhưng phải kiểm tra fingerprint có đầy đủ hay không.
+Track cache hits, misses, stale rejections, and evictions. High hit rates still require confirming fingerprint completeness.
 
 ### 23.4. Dependency graph cost
 
-Đo thời gian xây graph, cập nhật reverse index và tìm affected set. Với graph lớn, chi phí quản lý metadata có thể trở thành nút thắt.
+Measure graph construction time, reverse index updates, and affected-set traversal. On large graphs, metadata management can become a bottleneck.
 
 ### 23.5. Memory usage
 
-Theo dõi AST, symbol index, semantic result và các revision đang được giữ. Tái sử dụng quá nhiều snapshot có thể làm tăng memory đáng kể.
+Track ASTs, symbol indices, semantic results, and retained revisions. Keeping too many snapshots can significantly inflate memory.
 
 ### 23.6. Cancellation waste
 
-Đo công việc bị hủy do người dùng sửa tiếp trước khi analysis hoàn tất. Debounce và priority có thể giảm phần tính toán bị bỏ phí.
+Measure wasted work canceled because the user typed again before analysis finished. Debouncing and prioritization cut wasted compute.
 
 ### 23.7. Critical path
 
-Trong build graph, đo task trên critical path và thời gian chờ dependency. Tối ưu một task không nằm trên critical path có thể không giảm tổng build time.
+In build graphs, measure tasks on the critical path and dependency wait times. Optimizing an off-critical-path task may not reduce total build time.
 
-### 23.8. Benchmark workload
+### 23.8. Benchmark workloads
 
-Dùng project nhỏ, project lớn, thay đổi một dòng, đổi interface, thêm file, đổi cấu hình toàn cục và thay dependency. Benchmark phải phản ánh cách người dùng thực sự sửa project.
+Test small projects, large projects, single-line edits, interface edits, file additions, global config changes, and dependency updates. Benchmarks must reflect real user editing patterns.
 
-## 24. Kiểm thử incremental analysis
+## 24. Testing incremental analysis
 
-Kiểm thử cần chứng minh incremental result đúng và phạm vi recomputation hợp lý.
+Tests must prove both correctness of incremental results and reasonable recomputation scope.
 
 ### 24.1. Compare with full analysis
 
-Với mỗi fixture, chạy full analysis trên revision mới và so sánh AST/semantic result/diagnostics với incremental analysis.
+For every fixture, run full analysis on the new revision and compare ASTs, semantic results, and diagnostics against incremental analysis.
 
-### 24.2. Single-file edit
+### 24.2. Single-file edits
 
-Sửa một biểu thức cục bộ và xác minh chỉ node liên quan bị tính lại nếu dependency cho phép.
+Edit a local expression and verify only related nodes recompute where dependencies permit.
 
-### 24.3. Public interface edit
+### 24.3. Public interface edits
 
-Đổi public signature và xác minh consumer phụ thuộc được invalidate.
+Modify a public signature and verify dependent consumers are invalidated.
 
-### 24.4. Implementation-only edit
+### 24.4. Implementation-only edits
 
-Đổi implementation nhưng giữ interface không đổi; kiểm tra consumer không bị phân tích lại nếu semantics cho phép.
+Change an implementation while keeping its interface identical; verify consumers are not re-analyzed if semantics permit.
 
-### 24.5. Add/remove/rename file
+### 24.5. Add/remove/rename files
 
-Kiểm tra symbol index, import, unresolved reference và negative dependency được cập nhật.
+Verify symbol indices, imports, unresolved references, and negative dependencies update properly.
 
 ### 24.6. Configuration changes
 
-Đổi compiler flag, DSL version, profile hoặc plugin và xác minh đúng phạm vi cache bị invalidate.
+Change compiler flags, DSL versions, profiles, or plugins and verify the expected cache scope is invalidated.
 
-### 24.7. Dynamic dependency
+### 24.7. Dynamic dependencies
 
-Dùng fixture plugin đọc file hoặc resource động và kiểm tra engine theo dõi dependency hoặc chọn fallback an toàn.
+Use test plugin fixtures reading dynamic files or resources and check whether the engine tracks dependencies or triggers a safe fallback.
 
 ### 24.8. Concurrent edits
 
-Tạo hai revision liên tiếp, cho analysis revision cũ hoàn tất sau revision mới và xác minh result cũ không ghi đè snapshot mới.
+Produce two consecutive revisions, let the older revision's analysis finish after the newer one, and confirm stale results never overwrite the newer snapshot.
 
 ### 24.9. Cancellation
 
-Hủy task giữa parse hoặc semantic analysis và kiểm tra không publish partial result như kết quả hoàn chỉnh.
+Cancel a task mid-parse or mid-semantic-analysis and verify partial results are never published as complete.
 
 ### 24.10. Cache corruption
 
-Làm hỏng cache entry và xác minh engine loại bỏ entry rồi tính lại thay vì dùng dữ liệu không hợp lệ.
+Corrupt a cache entry and verify the engine discards the entry and recomputes instead of using invalid data.
 
 ### 24.11. Property-based tests
 
-Sinh các thay đổi source ngẫu nhiên trong giới hạn, so sánh incremental với full analysis để tìm trường hợp invalidation bị thiếu.
+Generate randomized bounded source edits and compare incremental results against full analysis to uncover missing invalidations.
 
 ### 24.12. Performance regression tests
 
-Theo dõi thời gian và node recomputation trên fixture ổn định. Không chỉ tối ưu một microbenchmark không đại diện workload.
+Track execution time and recomputed node counts on stable fixtures. Do not optimize solely for unrepresentative microbenchmarks.
 
-## 25. Thiết kế API cho incremental analyzer
+## 25. API design for an incremental analyzer
 
-API cần làm rõ revision, change set, snapshot và cancellation.
+The API must clarify revisions, change sets, snapshots, and cancellation.
 
-### 25.1. Analysis request
+### 25.1. Analysis requests
 
-Request có thể chứa workspace ID, document versions, source snapshot, configuration fingerprint và cancellation token.
+Requests can carry workspace ID, document versions, source snapshot, configuration fingerprint, and cancellation token.
 
-### 25.2. Change set
+### 25.2. Change sets
 
-Change set mô tả file thêm, sửa, xóa, rename hoặc configuration thay đổi. Nó có thể chứa text range khi làm việc với editor.
+Change sets describe added, modified, deleted, or renamed files and configuration changes, plus text ranges for editors.
 
 ### 25.3. Result metadata
 
-Result nên có revision, analyzer version, diagnostics, output references, affected node count và trạng thái complete/incomplete.
+Results should include revision, analyzer version, diagnostics, output references, affected node count, and complete/incomplete status.
 
 ### 25.4. Snapshot API
 
-Consumer có thể yêu cầu snapshot cụ thể hoặc snapshot mới nhất. Không nên trả một phần dữ liệu thuộc nhiều revision.
+Consumers can request a specific snapshot or the latest snapshot. Never return a partial mix spanning multiple revisions.
 
 ### 25.5. Cancellation API
 
-Caller có thể hủy request cũ khi có revision mới. Engine cần xác nhận trạng thái cancellation và tránh publish kết quả cũ.
+Callers can cancel old requests when new revisions arrive. The engine must honor cancellation and suppress stale publishes.
 
 ### 25.6. Full analysis mode
 
-API có thể cung cấp chế độ full để clean build, debugging hoặc đối chiếu correctness.
+The API can expose a full-analysis mode for clean builds, debugging, or correctness verification.
 
 ### 25.7. Observability hooks
 
-Có thể phát event về cache hit, invalidation, recomputation và analysis completion để IDE hoặc telemetry hiển thị trạng thái.
+Emit events for cache hits, invalidations, recomputations, and analysis completion so IDEs or telemetry can display status.
 
-## 26. Ví dụ DSL khai báo incremental analysis
+## 26. Example DSL declaring incremental analysis
 
-Một DSL build có thể khai báo các task với input/output và dependency để engine xác định phần cần tính lại.
+A build DSL can declare tasks with inputs, outputs, and dependencies so the engine knows what to recompute.
 
 ~~~text
 module common {
@@ -917,31 +917,31 @@ task analyzeCommon {
 }
 ~~~
 
-Cú pháp trên chỉ minh họa một khả năng. DSL thực tế cần định nghĩa chính xác granularity, public API fingerprint và quan hệ task để tránh khai báo không đầy đủ.
+This syntax is purely illustrative. A real DSL must define exact granularity, public API fingerprints, and task relationships to prevent incomplete declarations.
 
 ### 26.1. Source revision
 
-Khi một file trong common thay đổi, engine tạo revision mới và tính fingerprint cho file đó.
+When a file in `common` changes, the engine creates a new revision and computes a fingerprint for that file.
 
 ### 26.2. Common analysis
 
-Engine parse và phân tích declaration bị ảnh hưởng trong common. Nếu public interface fingerprint không đổi, billing có thể tiếp tục dùng semantic result trước đó.
+The engine parses and analyzes affected declarations in `common`. If the public interface fingerprint stays unchanged, `billing` can continue reusing its previous semantic results.
 
 ### 26.3. Public API change
 
-Nếu một public signature đổi, consumer phụ thuộc vào signature đó được đưa vào affected set. Billing được phân tích lại theo dependency graph.
+If a public signature changes, consumers depending on that signature enter the affected set. `billing` is re-analyzed via the dependency graph.
 
 ### 26.4. Implementation-only change
 
-Nếu chỉ body nội bộ đổi và public interface không đổi, module consumer không cần type check lại, nhưng artifact của common vẫn có thể cần build lại.
+If only an internal body changes while the public interface holds steady, consumer modules skip re-type-checking, though `common`'s own artifacts may still rebuild.
 
 ### 26.5. Full fallback
 
-Nếu compiler version đổi hoặc plugin không cung cấp dependency metadata, engine invalidate phạm vi rộng hơn hoặc chạy full analysis.
+If the compiler version changes or a plugin provides no dependency metadata, the engine invalidates a wider scope or runs full analysis.
 
-## 27. Ví dụ: sửa một declaration trong project nhiều module
+## 27. Example: editing a declaration in a multi-module project
 
-Giả sử project có ba module:
+Suppose a project has three modules:
 
 ~~~text
 module common {
@@ -960,169 +960,169 @@ module reports {
 }
 ~~~
 
-### 27.1. Thay đổi implementation
+### 27.1. Implementation change
 
-Người dùng sửa thân hàm normalizeId nhưng giữ nguyên signature. Analysis của common cần cập nhật implementation; orders và reports có thể giữ type result nếu chúng chỉ phụ thuộc public signature.
+The user edits the body of `normalizeId` while keeping its signature identical. Analysis of `common` updates the implementation; `orders` and `reports` can keep their type results if they depend only on the public signature.
 
-### 27.2. Thay đổi signature
+### 27.2. Signature change
 
-Nếu normalizeId đổi từ String sang một kiểu input khác, consumer gọi hàm này cần được type check lại. Các module chỉ dùng CustomerId có thể không bị ảnh hưởng nếu alias và contract đó không đổi.
+If `normalizeId` changes its input from `String` to another type, consumers calling the function need re-type-checking. Modules referencing only `CustomerId` may remain unaffected if the alias and contract stay unchanged.
 
-### 27.3. Thay đổi type alias
+### 27.3. Type alias change
 
-Nếu CustomerId đổi từ UUID sang String, cả orders và reports có thể bị ảnh hưởng vì type được dùng trong public API của chúng.
+If `CustomerId` changes from `UUID` to `String`, both `orders` and `reports` may be impacted because the type appears in their public APIs.
 
-### 27.4. Thêm declaration
+### 27.4. Adding a declaration
 
-Nếu thêm một overload normalizeId, call expression có thể đổi kết quả overload resolution hoặc trở nên ambiguous. Các call site trong dependency scope cần được kiểm tra lại.
+If an overload of `normalizeId` is added, call expressions may change overload resolution or become ambiguous. Call sites within the dependency scope must be re-checked.
 
-### 27.5. Xóa module
+### 27.5. Deleting a module
 
-Nếu common bị xóa hoặc đổi module path, import của orders và reports trở thành unresolved. Negative dependency và module index cần cập nhật.
+If `common` is deleted or its module path changes, imports in `orders` and `reports` become unresolved. Negative dependencies and module indices must update.
 
-### 27.6. Phạm vi recomputation
+### 27.6. Recomputation scope
 
-Engine dùng dependency summary để phân biệt consumer phụ thuộc implementation, signature hoặc type. Điều này giảm recomputation nhưng vẫn bảo đảm kết quả phù hợp với source mới.
+The engine uses dependency summaries to distinguish consumers depending on implementation, signatures, or types. This reduces recomputation while preserving alignment with the new source.
 
-## 28. Những sai lầm thường gặp
+## 28. Common mistakes
 
-### 28.1. Chỉ so sánh timestamp
+### 28.1. Comparing timestamps only
 
-Timestamp không đủ chứng minh nội dung không đổi. Dùng content fingerprint hoặc revision đáng tin cậy.
+Timestamps do not prove unchanged content. Use content fingerprints or reliable revisions.
 
-### 28.2. Không theo dõi dependency ngầm
+### 28.2. Ignoring implicit dependencies
 
-Plugin, macro hoặc generator có thể đọc file ngoài khai báo. Nếu không ghi nhận input, cache có thể trả kết quả stale.
+Plugins, macros, or generators may read undeclared files. Failing to record inputs causes caches to serve stale results.
 
-### 28.3. Invalidate quá ít
+### 28.3. Under-invalidation
 
-Bỏ sót consumer của symbol hoặc scope tạo kết quả cũ. Khi không chắc chắn, mở rộng phạm vi recomputation.
+Omitting consumers of a symbol or scope produces stale results. When uncertain, widen the recomputation scope.
 
-### 28.4. Invalidate quá nhiều
+### 28.4. Over-invalidation
 
-Mỗi thay đổi đều làm lại toàn project khiến incremental analysis không có lợi. Dùng dependency summary và granularity phù hợp.
+Rebuilding the whole project on every edit negates the value of incremental analysis. Use dependency summaries and appropriate granularity.
 
-### 28.5. Dùng source offset làm node ID
+### 28.5. Using source offsets as node IDs
 
-Chèn một dòng đầu file làm offset của mọi node phía sau thay đổi. Dùng stable identity hoặc matching dựa trên cấu trúc.
+Inserting a line at the top of a file shifts offsets of all following nodes. Use stable identities or structural matching.
 
-### 28.6. Không xử lý negative dependency
+### 28.6. Ignoring negative dependencies
 
-Một reference chưa resolve có thể trở nên hợp lệ khi file hoặc symbol mới xuất hiện. Cần theo dõi cả kết quả lookup thất bại.
+Unresolved references can become valid when new files or symbols appear. Track failed lookup outcomes too.
 
-### 28.7. Trộn revision
+### 28.7. Mixing revisions
 
-AST của revision mới kết hợp symbol table của revision cũ có thể tạo kết quả không nhất quán. Dùng immutable snapshot và revision tagging.
+Combining an AST from a new revision with a symbol table from an old revision causes inconsistent results. Use immutable snapshots and revision tagging.
 
-### 28.8. Publish stale result
+### 28.8. Publishing stale results
 
-Analysis cũ có thể hoàn tất sau analysis mới. Kiểm tra revision trước khi publish và bỏ kết quả lỗi thời.
+Older analyses can complete after newer ones. Check revisions before publishing and drop outdated results.
 
-### 28.9. Cache thiếu compiler options
+### 28.9. Caching without compiler options
 
-Cùng source nhưng khác target, flag hoặc plugin có thể tạo semantics khác. Đưa toàn bộ configuration liên quan vào cache key.
+Identical source with different targets, flags, or plugins can have different semantics. Include all relevant configuration in cache keys.
 
-### 28.10. Không kiểm thử với full analysis
+### 28.10. Skipping comparison against full analysis
 
-Một incremental engine có thể nhanh nhưng sai ở trường hợp dependency hiếm. Dùng full analysis làm oracle trong test.
+An incremental engine can be fast yet wrong in rare dependency cases. Use full analysis as a test oracle.
 
-### 28.11. Cache task có side effect
+### 28.11. Caching tasks with side effects
 
-Publish, deploy hoặc gọi API không thể được cache như một phép tính thuần nếu chưa có semantics idempotency rõ.
+Publishing, deploying, or API calls cannot be cached like pure computations without explicit idempotency semantics.
 
-### 28.12. Giữ quá nhiều revision
+### 28.12. Keeping too many revisions
 
-Giữ AST, index và output của mọi revision có thể làm cạn memory. Cần lifecycle và eviction policy.
+Retaining ASTs, indices, and outputs for every revision can exhaust memory. Enforce lifecycle and eviction policies.
 
-### 28.13. Không có fallback
+### 28.13. Lacking a fallback
 
-Khi graph hoặc metadata không đáng tin, engine cần có đường full analysis hoặc invalidate rộng. Tiếp tục dùng cache không chắc chắn là rủi ro.
+When graphs or metadata are untrustworthy, the engine needs a full-analysis or broad-invalidation path. Continuing with uncertain caches is risky.
 
-## 29. Nguyên tắc thiết kế incremental analysis cho DSL
+## 29. Design principles for DSL incremental analysis
 
-Một incremental analyzer tốt cần cân bằng tính đúng đắn, độ chi tiết của dependency và chi phí duy trì trạng thái.
+A well-designed incremental analyzer balances correctness, dependency granularity, and state maintenance cost.
 
-### 29.1. Xác định đơn vị phân tích
+### 29.1. Define the unit of analysis
 
-Chọn granularity phù hợp như file, module, declaration, symbol hoặc expression. Không cần dùng granularity cực nhỏ nếu overhead lớn hơn lợi ích.
+Choose suitable granularity such as file, module, declaration, symbol, or expression. Avoid ultra-fine granularity when its overhead outweighs benefits.
 
-### 29.2. Theo dõi mọi input có ảnh hưởng
+### 29.2. Track every influencing input
 
-Source, import, configuration, plugin, compiler option, dependency version và environment snapshot cần được đưa vào dependency model khi chúng ảnh hưởng output.
+Sources, imports, configurations, plugins, compiler options, dependency versions, and environment snapshots must enter the dependency model whenever they affect outputs.
 
-### 29.3. Dùng fingerprint đầy đủ
+### 29.3. Use complete fingerprints
 
-Cache key phải phản ánh content, dependency result và toolchain semantics. Thiếu input có thể gây stale result.
+Cache keys must reflect content, dependency results, and toolchain semantics. Missing inputs cause stale results.
 
-### 29.4. Xây reverse dependency index
+### 29.4. Build reverse dependency indices
 
-Cho phép tìm consumer của node thay đổi mà không phải quét toàn graph ở mọi lần chỉnh sửa.
+Locate consumers of changed nodes without scanning the whole graph on every edit.
 
-### 29.5. Dùng public interface boundary
+### 29.5. Enforce public interface boundaries
 
-Phân biệt implementation với public contract để tránh làm consumer phân tích lại khi interface không đổi.
+Separate implementations from public contracts so consumers avoid re-analysis when interfaces stay intact.
 
-### 29.6. Snapshot nhất quán
+### 29.6. Consistent snapshots
 
-Mỗi analysis chạy trên một revision rõ ràng. Không hợp nhất kết quả thuộc nhiều revision thành một snapshot.
+Each analysis runs against an explicit revision. Never combine results from multiple revisions into one snapshot.
 
-### 29.7. Hủy và ưu tiên tác vụ
+### 29.7. Cancel and prioritize tasks
 
-Trong IDE, hủy request lỗi thời và ưu tiên syntax/completion trước tác vụ toàn workspace. Kiểm tra revision trước khi publish.
+In IDEs, cancel outdated requests and prioritize syntax/completion ahead of workspace-wide tasks. Verify revisions before publishing.
 
-### 29.8. Fallback an toàn
+### 29.8. Safe fallbacks
 
-Nếu dependency động, cache hỏng hoặc graph không đầy đủ, invalidate rộng hoặc chạy full analysis.
+On dynamic dependencies, corrupt caches, or incomplete graphs, invalidate broadly or run full analysis.
 
-### 29.9. Đo hiệu năng thực tế
+### 29.9. Measure real performance
 
-Theo dõi latency, affected node count, cache hit, memory, cancellation và critical path. Tối ưu dựa trên workload đại diện.
+Track latency, affected node counts, cache hits, memory, cancellation waste, and critical paths. Optimize using representative workloads.
 
-### 29.10. So sánh với full analysis
+### 29.10. Validate against full analysis
 
-Dùng full analysis làm chuẩn trong kiểm thử để bảo đảm incremental result tương đương.
+Use full analysis as a benchmark oracle in tests to guarantee equivalence of incremental results.
 
-### 29.11. Quản lý lifecycle cache
+### 29.11. Manage cache lifecycles
 
-Đưa analyzer version, schema version và configuration vào cache identity. Giải phóng revision và cache entry không còn sử dụng.
+Include analyzer versions, schema versions, and configurations in cache identities. Release unused revisions and cache entries.
 
-### 29.12. Diagnostic có revision
+### 29.12. Revision-tagged diagnostics
 
-Mọi diagnostic và semantic result cần gắn revision để IDE không hiển thị kết quả cũ như trạng thái hiện tại.
+Every diagnostic and semantic result must carry a revision so IDEs never display stale results as current state.
 
-## 30. Thuật ngữ cần nhớ
+## 30. Key terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Incremental Analysis | Chỉ phân tích lại phần bị ảnh hưởng bởi thay đổi |
-| Full Analysis | Phân tích lại toàn bộ input |
-| Incremental Parsing | Cập nhật parse tree/AST theo vùng source thay đổi |
-| Incremental Semantic Analysis | Cập nhật symbol, type và semantic result bị ảnh hưởng |
-| Incremental Compilation | Chỉ biên dịch lại phần cần thiết |
-| Incremental Build | Chỉ chạy lại task có input hoặc dependency thay đổi |
-| Change Detection | Phát hiện file, cấu hình hoặc revision đã thay đổi |
-| Dependency Tracking | Ghi nhận quan hệ giữa input và kết quả phân tích |
-| Reverse Dependency Graph | Graph cho biết node nào tiêu thụ output của node khác |
-| Invalidation | Đánh dấu kết quả cũ không còn hợp lệ |
-| Recomputation | Tính lại kết quả đã bị invalidate |
-| AST Diff | So sánh cấu trúc AST giữa các revision |
-| Stable Node Identity | Định danh node không phụ thuộc đơn thuần vào source offset |
-| Symbol Table | Bảng ánh xạ tên đến declaration và metadata |
-| Public Interface Fingerprint | Dấu nhận diện của phần contract được consumer sử dụng |
-| Negative Dependency | Dependency vào việc một symbol hoặc resource chưa tồn tại |
-| Fingerprint | Dấu nhận diện input hoặc kết quả theo nội dung và metadata |
-| Cache Key | Khóa xác định kết quả cache có thể tái sử dụng hay không |
-| Cache Invalidation | Loại bỏ hoặc đánh dấu cache không còn hợp lệ |
-| Worklist | Hàng đợi các node cần xử lý hoặc tính lại |
-| Fixed Point | Trạng thái không đổi sau khi áp dụng tiếp phép phân tích |
-| Dataflow Analysis | Phân tích truyền thông tin qua graph |
-| Snapshot | Bản dữ liệu nhất quán gắn với một revision |
-| Stale Result | Kết quả thuộc revision cũ hoặc input không còn hiện hành |
-| Debounce | Trì hoãn tác vụ một khoảng ngắn để gộp nhiều thay đổi liên tiếp |
-| Cancellation | Hủy công việc không còn cần thiết |
-| Critical Path | Đường task quyết định thời gian hoàn tất build |
-| Hermetic Task | Task chỉ phụ thuộc input được khai báo và kiểm soát |
-| Full Analysis Oracle | Kết quả phân tích đầy đủ dùng làm chuẩn đối chiếu |
-| Incremental Analyzer | Thành phần quản lý dependency, invalidation và recomputation |
+| Incremental Analysis | Re-analyzing only parts affected by changes |
+| Full Analysis | Re-analyzing the entire input |
+| Incremental Parsing | Updating parse trees/ASTs for changed source regions |
+| Incremental Semantic Analysis | Updating affected symbols, types, and semantic results |
+| Incremental Compilation | Recompiling only required parts |
+| Incremental Build | Re-running only tasks with changed inputs or dependencies |
+| Change Detection | Detecting modified files, configurations, or revisions |
+| Dependency Tracking | Recording relationships between inputs and analysis results |
+| Reverse Dependency Graph | Graph showing which nodes consume another node's output |
+| Invalidation | Marking cached results no longer valid |
+| Recomputation | Re-evaluating invalidated results |
+| AST Diff | Comparing AST structure across revisions |
+| Stable Node Identity | Node identity independent of raw source offsets |
+| Symbol Table | Table mapping names to declarations and metadata |
+| Public Interface Fingerprint | Identifier capturing the contract portion used by consumers |
+| Negative Dependency | Dependency on the non-existence of a symbol or resource |
+| Fingerprint | Identifier derived from input/output content and metadata |
+| Cache Key | Key determining whether cached results may be reused |
+| Cache Invalidation | Removing or marking cache entries invalid |
+| Worklist | Queue of nodes awaiting processing or recomputation |
+| Fixed Point | State unchanged under further applications of analysis |
+| Dataflow Analysis | Analysis propagating facts across a graph |
+| Snapshot | Consistent data view tied to a revision |
+| Stale Result | Result belonging to an older revision or outdated inputs |
+| Debounce | Briefly delaying a task to coalesce consecutive edits |
+| Cancellation | Aborting work that is no longer needed |
+| Critical Path | Task chain determining total build duration |
+| Hermetic Task | Task depending solely on declared, controlled inputs |
+| Full Analysis Oracle | Complete analysis result used as correctness reference |
+| Incremental Analyzer | Component managing dependencies, invalidation, and recomputation |
 
-Phân tích tăng dần giúp DSL toolchain phản hồi nhanh bằng cách tái sử dụng những kết quả còn hợp lệ và chỉ tính lại vùng bị ảnh hưởng. Để đạt được điều đó, hệ thống cần change detection đáng tin cậy, dependency tracking đầy đủ, fingerprint bao quát mọi input, invalidation chính xác và snapshot nhất quán. Khi kết hợp incremental parsing, symbol resolution, type checking, build scheduling, cache management và kiểm thử đối chiếu với full analysis, DSL có thể mở rộng đến project lớn mà vẫn giữ được tính đúng đắn và trải nghiệm tương tác tốt.
+Incremental analysis keeps DSL toolchains responsive by reusing valid results and recomputing only affected regions. Achieving this requires reliable change detection, thorough dependency tracking, comprehensive fingerprints, accurate invalidation, and consistent snapshots. Combining incremental parsing, symbol resolution, type checking, build scheduling, cache management, and differential testing against full analysis allows DSLs to scale to large projects while preserving correctness and responsive interactivity.

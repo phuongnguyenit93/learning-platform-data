@@ -1,205 +1,205 @@
-# Giữ, điều chỉnh hoặc loại bỏ quy tắc theo bằng chứng
+# Keeping, Adjusting, or Retiring Rules Based on Evidence
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Cải thiện liên tục** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu cách quản lý quy tắc chất lượng phần mềm theo vòng đời: **đề xuất, thử nghiệm, áp dụng, đánh giá lại, điều chỉnh hoặc loại bỏ**. Một quy tắc hữu ích ở thời điểm này có thể trở nên quá chặt, quá lỏng hoặc không còn phù hợp khi kiến trúc, công cụ và cách làm việc thay đổi.
+In the **Continuous Improvement** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we explore how to manage software quality rules across their lifecycle: **proposing, piloting, enforcing, re-evaluating, adjusting, or retiring**. A rule that helps at one point can become too strict, too loose, or mismatched as architecture, tooling, and workflows evolve.
 
-Module hướng đến việc **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Quy tắc coding convention, static analysis, kiểm thử kiến trúc và quality gate đều nhằm giảm rủi ro. Tuy nhiên, nếu nhóm chỉ thêm quy tắc mà không đo hiệu quả, hệ thống có thể tích lũy cảnh báo sai, ngoại lệ vĩnh viễn và thủ tục khó tuân thủ. Nếu loại bỏ quy tắc chỉ vì nó gây phiền, lỗi mà quy tắc từng ngăn có thể quay lại.
+The module aims to **understand the properties that determine whether source code is reliable, understandable, and easy to change**. Coding conventions, static analysis, architecture tests, and quality gates all exist to reduce risk. Yet if a team only adds rules without measuring effectiveness, the system accumulates false warnings, permanent exceptions, and painful bureaucracy. Conversely, deleting rules solely because they feel annoying can let previously prevented defects return.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định mục tiêu, phạm vi và rủi ro mà một quy tắc chất lượng cần kiểm soát.
-- Thu thập bằng chứng về hiệu quả, chi phí tuân thủ, false positive và tác động đến luồng phát triển.
-- Quyết định **giữ nguyên, điều chỉnh hoặc loại bỏ** quy tắc dựa trên dữ liệu và bối cảnh.
-- Thiết kế vòng thử nghiệm có thời hạn trước khi enforce rộng rãi.
-- Quản lý ngoại lệ có owner, lý do và ngày xem xét lại.
-- Dùng ví dụ Java 17 về xử lý exception để minh họa cách thu hẹp một quy tắc quá rộng.
-- Ghi lại quyết định và theo dõi kết quả sau thay đổi để quy tắc không trở thành di sản khó hiểu.
+- Define the goal, scope, and risk a quality rule is meant to control.
+- Collect evidence on effectiveness, compliance cost, false positives, and workflow impact.
+- Decide to **keep, adjust, or retire** rules based on data and context.
+- Design time-boxed trials before broad enforcement.
+- Manage exceptions with owners, rationales, and review dates.
+- Use a Java 17 exception-handling example to illustrate narrowing an overly broad rule.
+- Document decisions and monitor post-change outcomes so rules do not turn into obscure legacy artifacts.
 
-## 2. Vì sao quy tắc chất lượng cần được xem xét lại?
+## 2. Why Do Quality Rules Need Re-evaluation?
 
-Một quy tắc được đưa vào nhóm thường nhằm ngăn một loại rủi ro:
+A rule typically enters a team's workflow to prevent a specific risk:
 
-- Không nuốt exception vì lỗi có thể bị che giấu.
-- Không để application phụ thuộc trực tiếp vào adapter hạ tầng.
-- Không thêm issue bảo mật nghiêm trọng mới.
-- Bảo vệ ngưỡng coverage cho phần code mới.
-- Không tạo chu kỳ phụ thuộc giữa các module.
-- Dùng định dạng thống nhất để diff dễ đọc.
+- Never swallow exceptions because errors can be hidden.
+- Prevent application code from depending directly on infrastructure adapters.
+- Block new high-severity security issues.
+- Protect coverage thresholds on newly written code.
+- Prevent dependency cycles between modules.
+- Enforce consistent formatting so diffs stay readable.
 
-Những mục tiêu này có giá trị, nhưng **cách diễn đạt hoặc cách thực thi quy tắc có thể chưa hoàn hảo**.
+These goals carry real value, yet **a rule's phrasing or enforcement mechanism can be flawed**.
 
-Ví dụ, nhóm ban hành quy tắc “Không được bắt `Exception`”. Sau một thời gian, review ghi nhận:
+For example, a team introduces the rule "Never catch `Exception`." Over time, code reviews reveal:
 
-- Một số đoạn code bắt exception rộng rồi bỏ qua lỗi thật sự nguy hiểm.
-- Một số boundary handler cần bắt lỗi rộng để ghi log, chuyển thành response có kiểm soát và kết thúc request theo hợp đồng.
-- Một số thư viện cũ chỉ ném exception tổng quát.
-- Static analyzer báo cả những trường hợp đã giữ nguyên cause và không che giấu lỗi.
+- Some code catches broad exceptions and ignores truly dangerous errors.
+- Some boundary handlers must catch broad exceptions to log them, translate them into controlled responses, and close requests per contract.
+- Some legacy libraries throw only generic exceptions.
+- Static analyzers flag cases that already preserve causes without hiding failures.
 
-Nếu giữ nguyên quy tắc, nhóm có thể phải thêm suppression liên tục. Nếu xóa quy tắc hoàn toàn, hành vi nuốt lỗi có thể quay lại. Cần xem **mục tiêu ban đầu** và bằng chứng để quyết định thu hẹp quy tắc thành điều thực sự cần bảo vệ.
+Keeping the rule unchanged forces constant suppressions. Deleting it outright risks bringing back swallowed errors. Revisit the **original goal** and evidence to narrow the rule toward what actually needs protection.
 
-### Quy tắc là phương tiện để bảo vệ chất lượng
+### Rules Are Means to Protect Quality
 
-Một quy tắc nên giúp nhóm:
+A rule should help the team:
 
-1. Ngăn một loại lỗi hoặc rủi ro có thể mô tả rõ.
-2. Giữ hợp đồng, ranh giới kiến trúc hoặc thuộc tính mã nguồn đã thống nhất.
-3. Phát hiện vấn đề đủ sớm để sửa với chi phí thấp.
-4. Cung cấp phản hồi nhất quán và có thể hành động.
-5. Không tạo chi phí lớn hơn lợi ích mà nó mang lại.
+1. Prevent a clearly describable defect or risk category.
+2. Preserve agreed contracts, architectural boundaries, or code properties.
+3. Catch problems early enough for low-cost fixes.
+4. Provide consistent, actionable feedback.
+5. Avoid creating costs exceeding the benefits delivered.
 
-Khi bối cảnh thay đổi, nhóm cần kiểm tra lại **quy tắc còn bảo vệ đúng mục tiêu không**, **công cụ có đang đo đúng điều cần đo không** và **có cách thực thi tốt hơn không**.
+When context changes, re-verify **whether the rule still protects the right goal**, **whether tools measure the right thing**, and **whether a better enforcement mechanism exists**.
 
-## 3. Vòng đời của một quy tắc chất lượng
+## 3. Lifecycle of a Quality Rule
 
-Không nên đưa mọi đề xuất thành quy định bắt buộc ngay lập tức. Một vòng đời có kiểm soát có thể gồm:
+Not every proposal should become mandatory enforcement immediately. A controlled lifecycle can include:
 
 ```mermaid
 flowchart TD
-    A["Đề xuất quy tắc và rủi ro cần ngăn"] --> B["Xác định phạm vi, owner và cách đo"]
-    B --> C["Thử nghiệm / report-only"]
-    C --> D{"Bằng chứng đủ tốt?"}
-    D -->|Chưa| E["Điều chỉnh rule hoặc dữ liệu"]
+    A["Propose rule and risk to prevent"] --> B["Define scope, owner, and measurement"]
+    B --> C["Pilot / report-only"]
+    C --> D{"Evidence good enough?"}
+    D -->|Not yet| E["Adjust rule or data"]
     E --> C
-    D -->|Có| F["Enforce theo phạm vi đã duyệt"]
-    F --> G["Theo dõi hiệu quả và chi phí"]
-    G --> H{"Còn phù hợp?"}
-    H -->|Có| I["Giữ và review định kỳ"]
-    H -->|Cần sửa| J["Điều chỉnh phạm vi/ngưỡng/cách báo"]
-    H -->|Không| K["Loại bỏ có kế hoạch"]
+    D -->|Yes| F["Enforce within approved scope"]
+    F --> G["Monitor effectiveness and cost"]
+    G --> H{"Still suitable?"}
+    H -->|Yes| I["Keep and review periodically"]
+    H -->|Needs tuning| J["Adjust scope/threshold/reporting"]
+    H -->|No| K["Retire systematically"]
     J --> C
-    K --> L["Cập nhật tài liệu và cấu hình"]
+    K --> L["Update docs and configuration"]
 ```
 
-### Các trạng thái nên phân biệt
+### States Worth Distinguishing
 
-| Trạng thái | Ý nghĩa | Điều kiện chuyển tiếp |
+| State | Meaning | Transition condition |
 | --- | --- | --- |
-| **Proposed** | Đang được đề xuất, chưa áp dụng | Có mục tiêu, owner và giả thuyết về lợi ích |
-| **Pilot** | Chạy thử, thường ở chế độ report-only hoặc phạm vi nhỏ | Có kết quả thử nghiệm và phản hồi người dùng |
-| **Enforced** | Đã trở thành điều kiện bắt buộc trong phạm vi xác định | Có bằng chứng đủ tốt và hướng xử lý khi vi phạm |
-| **Adjusted** | Phạm vi, ngưỡng hoặc cách phát hiện đã thay đổi | Có quyết định mới, cấu hình và tài liệu được cập nhật |
-| **Exception** | Một trường hợp cụ thể được miễn có kiểm soát | Có lý do, owner, phạm vi và ngày review |
-| **Retired** | Quy tắc không còn được áp dụng | Có lý do loại bỏ và đã cập nhật các nơi phụ thuộc |
+| **Proposed** | Suggested, not yet active | Has goal, owner, and benefit hypothesis |
+| **Pilot** | Trialing, typically report-only or narrow scope | Has trial results and practitioner feedback |
+| **Enforced** | Mandatory gate within defined scope | Has sufficient evidence and clear remediation guidance |
+| **Adjusted** | Scope, threshold, or detection changed | Has fresh decision, updated config, and updated docs |
+| **Exception** | Specific case exempted under control | Has reason, owner, scope, and review date |
+| **Retired** | Rule no longer applied | Has retirement rationale and updated dependents |
 
-Các trạng thái này là mô hình quản trị gợi ý, không phải tên trạng thái bắt buộc của một công cụ cụ thể. Nhóm có thể dùng nhãn khác, miễn mọi người hiểu rõ **quy tắc đang ở đâu và điều gì được phép**.
+These states are a suggested governance model, not mandatory status names in any specific tool. Teams may use different labels as long as everyone knows **where a rule stands and what is permitted**.
 
-## 4. Bắt đầu bằng mục tiêu, không bắt đầu bằng cú pháp rule
+## 4. Start from the Goal, Not Rule Syntax
 
-Trước khi giữ hoặc thay đổi một quy tắc, hãy mô tả:
+Before keeping or changing a rule, describe:
 
-- **Rủi ro:** điều gì có thể xảy ra nếu không có quy tắc?
-- **Tác động:** người dùng, dữ liệu, bảo mật, vận hành hoặc bảo trì bị ảnh hưởng thế nào?
-- **Phạm vi:** áp dụng cho code production, test, generated code, adapter hay toàn repository?
-- **Hành vi cần ngăn:** có thể viết thành điều kiện kiểm chứng được không?
-- **Ngoại lệ hợp lệ:** trường hợp nào được phép và vì sao?
-- **Bằng chứng:** dữ liệu nào cho thấy rule phát hiện đúng vấn đề?
+- **Risk:** what can happen without the rule?
+- **Impact:** how are users, data, security, operations, or maintenance affected?
+- **Scope:** does it cover production code, tests, generated code, adapters, or the whole repo?
+- **Behavior to prevent:** can it be stated as a verifiable condition?
+- **Valid exceptions:** which cases are permitted and why?
+- **Evidence:** what data shows the rule catches real problems?
 
-Ví dụ, mục tiêu “code phải sạch” quá mơ hồ để thành rule. Mục tiêu cụ thể hơn:
+For example, "code must be clean" is too vague to enforce as a rule. A concrete goal is:
 
-> “Trong application service, không được bắt exception rồi trả kết quả thành công hoặc giá trị mặc định khi thao tác chưa hoàn tất; khi chuyển loại lỗi, phải giữ nguyên nguyên nhân để caller và hệ thống quan sát có thể chẩn đoán.”
+> "In application services, never catch an exception and return a success result or default value when the operation failed; when translating error types, preserve the root cause so callers and observability can diagnose failures."
 
-Mục tiêu này mô tả **hành vi nguy hiểm** và có thể tạo test hoặc static-analysis rule phù hợp. Nó cũng để lại chỗ cho boundary handler xử lý exception rộng nếu việc đó có chủ đích và không che giấu lỗi.
+This goal describes **dangerous behavior** and maps cleanly to tests or static analysis rules. It also leaves room for boundary handlers to catch broad exceptions intentionally without hiding failures.
 
-## 5. Bằng chứng nào giúp quyết định?
+## 5. What Evidence Guides Decisions?
 
-Không nên giữ hoặc xóa quy tắc chỉ vì một vài người thích hay không thích nó. Cần xem nhiều loại bằng chứng:
+Never keep or delete a rule just because a few people like or dislike it. Examine multiple forms of evidence:
 
-| Nhóm bằng chứng | Câu hỏi cần trả lời | Ví dụ dữ liệu |
+| Evidence category | Question to answer | Example data |
 | --- | --- | --- |
-| **Hiệu quả phát hiện** | Rule đã tìm ra vấn đề thật nào? | Bug, incident, security finding hoặc vi phạm kiến trúc được xác nhận |
-| **Độ chính xác** | Bao nhiêu cảnh báo được xác nhận là đúng? | Findings đã review, false positives, false negatives được phát hiện sau đó |
-| **Chi phí xử lý** | Rule làm nhóm tốn bao nhiêu thời gian? | Thời gian phân loại, sửa, giải thích và xử lý suppression |
-| **Khả năng tuân thủ** | Nhóm có thể hiểu và làm theo không? | Tỷ lệ vi phạm lặp lại, câu hỏi thường gặp, bypass |
-| **Tác động quy trình** | Rule có làm CI chậm hoặc cản trở công việc hợp lệ không? | Thời gian pipeline, số lần retry, PR bị chặn nhầm |
-| **Tính phù hợp kiến trúc** | Rule còn đúng với cấu trúc hiện tại không? | Dependency graph, module mới, generated code, framework mới |
-| **Kết quả dài hạn** | Rủi ro có giảm sau khi enforce không? | Lỗi tái diễn, escaped defects, xu hướng issue và thời gian sửa |
+| **Detection effectiveness** | Which real issues did the rule catch? | Confirmed bugs, incidents, security findings, architecture violations |
+| **Precision** | How many alerts proved valid? | Reviewed findings, false positives, later-discovered false negatives |
+| **Handling cost** | How much team time does the rule cost? | Triage, fixing, explaining, and managing suppressions |
+| **Compliance friction** | Can the team understand and follow it? | Recurring violations, frequent questions, bypasses |
+| **Workflow impact** | Does it slow CI or block valid work? | Pipeline time, rerun counts, wrongly blocked PRs |
+| **Architectural fit** | Does it fit current code structure? | Dependency graphs, new modules, generated code, new frameworks |
+| **Long-term outcomes** | Did risk fall after enforcement? | Recurring bugs, escaped defects, issue trends, fix times |
 
-### Định nghĩa một số tỷ lệ cần cẩn trọng
+### Define Certain Rates Carefully
 
-Nếu nhóm muốn đo độ chính xác của cảnh báo, cần định nghĩa mẫu số:
+If measuring alert precision, define the denominator:
 
-- **Tỷ lệ false positive trong các finding đã review** = số finding được xác nhận là false positive / tổng số finding đã được phân loại.
-- **Tỷ lệ finding được xác nhận** = số finding được xác nhận có vấn đề / tổng số finding đã được phân loại.
+- **False-positive rate among reviewed findings** = confirmed false positives / total triaged findings.
+- **Confirmed finding rate** = findings confirmed as real issues / total triaged findings.
 
-Hai tỷ lệ này chỉ mô tả **mẫu đã review**, không chứng minh toàn bộ cảnh báo hoặc toàn bộ code. Nếu nhóm chỉ review những cảnh báo nghiêm trọng, mẫu sẽ thiên lệch. Những vấn đề công cụ bỏ sót (false negatives) còn cần được tìm qua bug, incident, review hoặc kiểm thử khác.
+Both ratios describe only the **reviewed sample**, not all warnings or the entire codebase. If the team reviews only critical alerts, the sample is skewed. Tool blind spots (false negatives) must also be caught via bugs, incidents, reviews, or other tests.
 
-Ví dụ giả định: nhóm review 40 finding của một rule, xác nhận 30 là vấn đề thật và 10 là false positive. Tỷ lệ false positive trong mẫu đã review là 25%. Đây là tín hiệu cần điều tra, nhưng chưa đủ để tự động xóa rule; cần xem **mức độ nghiêm trọng của 30 vấn đề thật**, chi phí xử lý và cách thu hẹp phạm vi.
+Hypothetical example: a team reviews 40 findings from a rule, confirming 30 real issues and 10 false positives. False-positive rate in the reviewed sample is 25%. That warrants investigation, not automatic deletion—weigh **the severity of the 30 real issues**, handling cost, and ways to narrow scope.
 
-## 6. Ba quyết định: giữ, điều chỉnh hoặc loại bỏ
+## 6. Three Decisions: Keep, Adjust, or Retire
 
-### 6.1. Giữ nguyên khi quy tắc vẫn có giá trị
+### 6.1. Keep When the Rule Still Delivers Value
 
-Nên giữ khi:
+Keep when:
 
-- Rule phát hiện được rủi ro có tác động đáng kể.
-- Cảnh báo có độ chính xác đủ tốt trong phạm vi đã xác định.
-- Chi phí tuân thủ hợp lý so với hậu quả nếu bỏ qua.
-- Nhóm hiểu cách sửa và có thể xử lý vi phạm nhất quán.
-- Không có thay đổi bối cảnh làm mục tiêu của rule mất ý nghĩa.
+- The rule catches risks with significant impact.
+- Alerts are reasonably accurate within the defined scope.
+- Compliance cost is reasonable compared to consequences of omission.
+- The team understands how to fix violations consistently.
+- Context changes have not invalidated the rule's goal.
 
-Ví dụ: rule cấm hard-code secret vẫn phát hiện credential mới trong source sản phẩm; các cảnh báo được xác nhận, và việc dùng secret manager đã có hướng dẫn rõ. Có thể tiếp tục enforce và theo dõi rule.
+Example: a rule banning hardcoded secrets still catches real credentials in production source PRs; findings are accurate, and secret-manager docs are clear. Keep enforcing and monitoring it.
 
-**Giữ nguyên không có nghĩa không xem xét lại.** Ghi lại thời điểm review, bằng chứng và owner để quyết định có thể được đánh giá lại khi bối cảnh thay đổi.
+**Keeping does not mean never revisiting.** Record review dates, evidence, and owners so decisions can be reassessed as context evolves.
 
-### 6.2. Điều chỉnh khi mục tiêu còn đúng nhưng cách áp dụng chưa phù hợp
+### 6.2. Adjust When the Goal Holds Yet Execution Misses the Mark
 
-Nên điều chỉnh khi:
+Adjust when:
 
-- Rule quá rộng và báo cả trường hợp hợp lệ.
-- Ngưỡng không phù hợp với loại module hoặc độ rủi ro.
-- Cách phát hiện phụ thuộc cú pháp nên bỏ sót biến thể tương đương.
-- Công cụ đã có khả năng mới giúp rule chính xác hơn.
-- Tác động đến developer quá lớn so với lợi ích ở một phạm vi cụ thể.
+- The rule is too broad and flags valid cases.
+- Thresholds clash with module type or risk level.
+- Syntax-based detection misses equivalent variants.
+- Newer tooling enables more accurate checks.
+- Developer friction outweighs gains in a specific scope.
 
-Các kiểu điều chỉnh:
+Adjustment options:
 
-- Thu hẹp hoặc chia nhỏ phạm vi.
-- Đổi severity hoặc điều kiện enforce theo mức rủi ro.
-- Bổ sung ngoại lệ có cấu trúc và thời hạn.
-- Chuyển từ rule cú pháp sang kiểm tra kiến trúc/hợp đồng.
-- Chạy report-only ở phạm vi mới trước khi enforce.
-- Thay ngưỡng sau khi có dữ liệu phù hợp, không chỉ vì một PR bị chặn.
+- Narrow or split scope.
+- Change severity or enforcement conditions by risk tier.
+- Add structured, time-bounded exceptions.
+- Shift from syntax rules to architectural/contract checks.
+- Run report-only in new scopes before blocking.
+- Tune thresholds using data rather than reacting to one blocked PR.
 
-Ví dụ: thay vì cấm mọi `catch (Exception)`, rule có thể tập trung vào **nuốt exception**, trả kết quả thành công khi thao tác thất bại hoặc chuyển lỗi mà không giữ cause. Boundary handler có thể được phép bắt rộng nếu nó log đầy đủ, chuyển thành lỗi có kiểm soát và không che giấu trạng thái thất bại.
+Example: instead of banning every `catch (Exception)`, focus on **swallowed exceptions**, returning success on failure, or dropping causes during translation. Allow boundary handlers to catch broadly if they log properly, emit controlled errors, and preserve failure state.
 
-### 6.3. Loại bỏ khi mục tiêu không còn phù hợp hoặc chi phí vượt lợi ích
+### 6.3. Retire When the Goal Is Obsolete or Costs Outweigh Gains
 
-Có thể loại bỏ khi:
+Retire when:
 
-- Rule đo một thuộc tính không còn liên quan đến kiến trúc hoặc ngôn ngữ hiện tại.
-- Một kiểm tra khác đã bảo vệ cùng mục tiêu tốt hơn, tránh kiểm tra trùng lặp.
-- Công cụ không thể phát hiện chính xác và không có cách cải thiện hợp lý.
-- Rule tạo chi phí lớn nhưng không có bằng chứng cho thấy nó giảm rủi ro đáng kể.
-- Quy tắc dựa trên giả định đã bị thay thế bởi một hợp đồng hoặc cơ chế mới.
+- The rule measures a property irrelevant to current architecture or language.
+- Another check protects the same goal better, avoiding redundant gates.
+- Tools cannot detect reliably with no reasonable path to improve.
+- The rule imposes heavy cost with no evidence of meaningful risk reduction.
+- Assumptions behind the rule were replaced by a new contract or mechanism.
 
-Trước khi loại bỏ, cần hỏi:
+Before retiring, ask:
 
-- Rủi ro ban đầu còn tồn tại không?
-- Có cơ chế thay thế nào đang bảo vệ rủi ro đó?
-- Có finding hoặc exception nào phụ thuộc vào rule?
-- Có tài liệu, pipeline, dashboard hoặc hướng dẫn nào cần cập nhật?
-- Có cần giai đoạn chuyển tiếp để nhóm thích nghi?
+- Does the original risk still exist?
+- Does a replacement mechanism protect that risk?
+- Do existing findings or exceptions depend on this rule?
+- Which docs, pipelines, dashboards, or guides need updating?
+- Is a transition window needed for the team to adapt?
 
-**Loại bỏ một rule không có nghĩa bỏ mục tiêu chất lượng mà rule từng bảo vệ.** Nếu rủi ro còn tồn tại, phải xác định cách bảo vệ khác hoặc ghi rõ quyết định chấp nhận rủi ro.
+**Retiring a rule does not mean abandoning the quality goal it protected.** If the risk persists, define the replacement protection or explicitly document risk acceptance.
 
-## 7. Ví dụ Java 17: điều chỉnh quy tắc bắt exception
+## 7. Java 17 Example: Adjusting an Exception-Catching Rule
 
-Giả sử nhóm có rule ban đầu:
+Suppose a team starts with the rule:
 
-> “Không được dùng `catch (Exception)` trong code Java.”
+> "Never use `catch (Exception)` in Java code."
 
-Mục tiêu ban đầu là tránh che giấu lỗi. Sau khi áp dụng, review ghi nhận:
+The original goal was preventing hidden errors. After enforcement, reviews reveal:
 
-1. Một service bắt exception rộng, ghi log rồi trả `true` như thể thao tác thành công.
-2. Một HTTP boundary handler bắt lỗi để chuyển thành response chuẩn, ghi log có request ID và kết thúc request theo hợp đồng.
+1. One service catches broad exceptions, logs, and returns `true` as if it succeeded.
+2. An HTTP boundary handler catches errors to map them into standard responses, logs with a request ID, and ends the request per contract.
 
-Rule hiện tại đánh dấu cả hai giống nhau. Cấm tuyệt đối không phân biệt được hành vi nguy hiểm và boundary có chủ đích.
+The current rule flags both identically. An absolute ban fails to distinguish dangerous error-hiding from intentional boundary handling.
 
-### 7.1. Trường hợp thật sự cần ngăn
+### 7.1. The Case That Truly Must Be Prevented
 
 ```java
-// OrderSubmissionServiceBefore.java — nuốt lỗi và báo thành công.
+// OrderSubmissionServiceBefore.java — swallows failure and reports success.
 public final class OrderSubmissionServiceBefore {
     private final OrderGateway gateway;
 
@@ -212,21 +212,21 @@ public final class OrderSubmissionServiceBefore {
             gateway.submit(order);
             return true;
         } catch (Exception exception) {
-            // Lỗi bị che giấu; caller không biết thao tác thất bại.
+            // Failure is hidden; caller thinks submission succeeded.
             return true;
         }
     }
 }
 ```
 
-Vấn đề không chỉ là kiểu `Exception` rộng. Service **biến thất bại thành thành công**, làm caller có thể ghi nhận đơn đã gửi dù gateway chưa xử lý. Rule nên tập trung vào hành vi này.
+The problem is not merely catching broad `Exception`. The service **turns failure into success**, letting callers record an order as submitted even though the gateway failed. The rule should target this behavior.
 
-### 7.2. Trường hợp boundary có chủ đích
+### 7.2. The Intentional Boundary Case
 
-Một HTTP boundary có thể cần chuyển nhiều loại lỗi thành response thống nhất. Ví dụ rút gọn:
+An HTTP boundary may need to convert various failures into a unified error response. Condensed example:
 
 ```java
-// RequestBoundaryHandler.java — minh họa xử lý tại ranh giới.
+// RequestBoundaryHandler.java — illustrates handling at a boundary.
 public final class RequestBoundaryHandler {
     public ApiResponse handle(Request request) {
         try {
@@ -238,33 +238,33 @@ public final class RequestBoundaryHandler {
     }
 
     private ApiResponse dispatch(Request request) {
-        // Điều phối request theo hợp đồng của ứng dụng.
+        // Dispatch request per application contract.
         throw new UnsupportedOperationException("example");
     }
 
     private void logFailure(String requestId, Exception exception) {
-        // Ghi log có ngữ cảnh, không ghi dữ liệu bí mật.
+        // Log with context without leaking secrets.
     }
 }
 ```
 
-Đoạn này là minh họa cho một boundary handler, không phải một logging framework hoàn chỉnh. Việc bắt rộng chỉ hợp lý khi:
+This illustrates a boundary handler, not a complete logging framework. Broad catching makes sense only when:
 
-- Đây là ranh giới chịu trách nhiệm chuyển lỗi thành response.
-- Trạng thái thất bại vẫn được thể hiện đúng, không trả response thành công.
-- Lỗi được ghi nhận với ngữ cảnh phù hợp và không lộ dữ liệu nhạy cảm.
-- Những lỗi cần retry, rollback hoặc chuyển tiếp không bị xử lý sai.
-- Các lỗi nghiêm trọng của runtime không bị cố tình che giấu nếu nền tảng yêu cầu để chúng lan truyền.
+- It sits at the boundary responsible for mapping errors to responses.
+- Failure state remains accurately represented without returning success.
+- Failures are logged with context without exposing sensitive data.
+- Errors needing retries, rollbacks, or propagation are not mishandled.
+- Critical runtime errors are not suppressed if the platform requires them to propagate.
 
-### 7.3. Rule được điều chỉnh
+### 7.3. The Adjusted Rule
 
-Một phiên bản mục tiêu rõ hơn:
+A clearer target version:
 
-> “Không nuốt exception hoặc biến lỗi thành kết quả thành công. Khi chuyển đổi một exception dự kiến sang loại lỗi khác, phải giữ nguyên cause. Bắt exception rộng chỉ được dùng tại boundary có trách nhiệm xử lý lỗi cuối cùng, với log/response phù hợp và không che giấu trạng thái thất bại.”
+> "Never swallow exceptions or turn failures into success results. When translating an expected exception to another error type, preserve the cause. Broad exception catching is permitted only at designated boundaries responsible for final error mapping, with appropriate logging/responses and without masking failure state."
 
-Rule mới bảo vệ **ngữ nghĩa xử lý lỗi**, đồng thời cho phép trường hợp hợp lệ có kiểm soát. Nó cũng dễ review hơn vì reviewer có thể kiểm tra hành vi thay vì chỉ nhìn từ khóa.
+The new rule protects **error-handling semantics** while permitting controlled valid cases. It also improves reviews because reviewers check behavior rather than scanning keywords.
 
-### 7.4. Hiện thực giữ nguyên nguyên nhân lỗi
+### 7.4. Implementation Preserving Error Cause
 
 ```java
 import java.io.IOException;
@@ -299,9 +299,9 @@ public final class OrderSubmissionService {
 }
 ```
 
-Ở đây service bắt loại lỗi mà hợp đồng gateway khai báo, rồi chuyển thành exception phù hợp với use case và giữ nguyên cause. Nếu lỗi cần được retry hoặc phân loại khác, hợp đồng phải bổ sung thông tin thay vì gộp mọi lỗi thành một loại chung.
+Here the service catches the checked failure declared by the gateway contract, translates it into a use-case exception, and preserves the cause. If callers need retryability or finer error categories, enrich the contract rather than flattening every error into one type.
 
-### 7.5. Kiểm thử JUnit 5
+### 7.5. JUnit 5 Tests
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -338,312 +338,312 @@ class OrderSubmissionServiceTest {
 }
 ```
 
-Test xác minh service không biến lỗi thành thành công và giữ cause để chẩn đoán. Trong dự án thực, cần thêm kiểm thử boundary handler để xác nhận response lỗi, log/trace và transaction theo hợp đồng của hệ thống.
+Tests verify the service does not convert failures into success and preserves the cause for diagnosis. Real projects also test boundary handlers to verify error responses, logs/traces, and transaction behavior against system contracts.
 
-## 8. Đo hiệu quả của một quy tắc sau khi áp dụng
+## 8. Measuring Rule Effectiveness After Adoption
 
-Sau khi điều chỉnh rule, không nên chỉ kiểm tra pipeline có xanh hay không. Hãy theo dõi:
+After adjusting a rule, do not merely verify whether pipelines stay green. Track:
 
-| Chỉ số/quan sát | Cách diễn giải |
+| Metric / observation | Interpretation |
 | --- | --- |
-| **Finding được xác nhận** | Rule có tiếp tục phát hiện hành vi cần ngăn không? |
-| **False positive trong mẫu đã review** | Có bao nhiêu cảnh báo không phải vấn đề trong phạm vi được kiểm tra? |
-| **Finding mới bị chặn trước merge** | Rule giúp phát hiện vấn đề sớm đến mức nào? |
-| **Lỗi cùng loại lọt production** | Rule hoặc kiểm tra khác có bỏ sót tình huống quan trọng không? |
-| **Thời gian xử lý finding** | Developer có hiểu và sửa được cảnh báo không? |
-| **Số suppression/exception** | Rule có quá rộng, quá khó áp dụng hoặc có nhiều trường hợp hợp lệ chưa được mô tả? |
-| **Tỷ lệ bypass** | Nhóm có thường xuyên vượt qua gate? Vì lý do khẩn cấp hay do rule thiếu phù hợp? |
-| **Chi phí CI** | Rule có làm tăng đáng kể thời gian pipeline hoặc tài nguyên không? |
+| **Confirmed findings** | Does the rule continue catching target behaviors? |
+| **False positives in reviewed sample** | How many alerts are non-issues within checked scope? |
+| **New findings blocked pre-merge** | How early does the rule catch problems? |
+| **Escaped production errors of same class** | Are rules or other checks missing key cases? |
+| **Finding resolution time** | Do developers understand and fix alerts? |
+| **Suppressions / exceptions** | Is the rule too broad, hard to satisfy, or missing valid exemptions? |
+| **Bypass rate** | Do teams frequently override gates—for emergencies or rule mismatch? |
+| **CI cost** | Does the rule add noticeable runtime or resource cost? |
 
-### Đặt câu hỏi về quan hệ nhân quả
+### Question Causality
 
-Nếu sau khi bật rule, số incident giảm, chưa thể kết luận chỉ rule đó gây ra thay đổi. Có thể nhóm đồng thời thêm test, thay API hoặc cải thiện quy trình review. Nên ghi nhận **đóng góp có khả năng**, không tuyên bố quan hệ nhân quả nếu chưa có thiết kế đo lường phù hợp.
+If incidents drop after enabling a rule, you cannot conclude the rule alone caused it. The team may also have added tests, changed APIs, or tightened reviews simultaneously. Credit **likely contribution**, not sole causation, without stronger measurement design.
 
-Tương tự, nếu số false positive tăng sau khi nâng analyzer, có thể do:
+Similarly, if false positives jump after upgrading an analyzer, possible reasons include:
 
-- Phiên bản mới thay đổi thuật toán phát hiện.
-- Rule profile được mở rộng.
-- Phạm vi code được quét tăng.
-- Code mới sử dụng pattern mà rule chưa hỗ trợ tốt.
+- Newer detection algorithms changed behavior.
+- Rule profiles expanded.
+- Scanned code scope grew.
+- New code uses patterns the rule handles poorly.
 
-Hãy xem cấu hình và mẫu issue trước khi kết luận rule đã kém hiệu quả.
+Check configurations and sample issues before declaring the rule ineffective.
 
-## 9. Thử nghiệm rule trước khi enforce rộng
+## 9. Piloting a Rule Before Broad Enforcement
 
-Một cách giảm rủi ro là chạy **pilot**:
+A low-risk way to roll out is a **pilot**:
 
-1. Chọn một hoặc vài module đại diện.
-2. Chạy rule ở chế độ report-only trong khoảng thời gian hoặc số PR đã định trước.
-3. Phân loại finding: đúng, false positive, cần làm rõ hoặc ngoài phạm vi.
-4. Đo thời gian xử lý, mức độ lặp lại và chi phí CI.
-5. Thu thập phản hồi từ tác giả, reviewer và owner kiến trúc.
-6. Điều chỉnh rule, tài liệu và ví dụ sửa.
-7. Quyết định enforce, tiếp tục pilot có mục tiêu rõ hoặc dừng.
+1. Pick one or a few representative modules.
+2. Run the rule in report-only mode for a preset timeframe or PR count.
+3. Triage findings: valid, false positive, needs clarification, or out of scope.
+4. Measure handling time, recurrence, and CI cost.
+5. Gather feedback from authors, reviewers, and architecture owners.
+6. Tune rule, documentation, and remediation examples.
+7. Decide to enforce, extend a targeted pilot, or stop.
 
-### Tiêu chí chuyển từ pilot sang enforce
+### Promotion Criteria from Pilot to Enforcement
 
-Trước pilot, hãy xác định tiêu chí kết thúc, ví dụ:
+Before starting a pilot, define exit criteria, such as:
 
-- Các finding thuộc phạm vi đã được phân loại.
-- Không còn false positive nghiêm trọng chưa có cách xử lý.
-- Hướng sửa và ngoại lệ hợp lệ đã được tài liệu hóa.
-- CI hoàn tất ổn định trên các module mục tiêu.
-- Owner và quy trình xử lý khi gate thất bại đã rõ.
+- In-scope findings are triaged.
+- No critical unresolved false positives remain.
+- Fix guidance and valid exceptions are documented.
+- CI runs stably on target modules.
+- Owners and failure-handling workflows are clear.
 
-Không nên để report-only kéo dài vô thời hạn. Một quy tắc cảnh báo mà không ai xem hoặc không có thời điểm quyết định sẽ tạo **alert fatigue** và làm giảm niềm tin vào hệ thống.
+Never leave report-only running indefinitely. Warnings nobody reviews or acts on create **alert fatigue** and erode trust in quality tooling.
 
-## 10. Quản lý ngoại lệ có trách nhiệm
+## 10. Managing Exceptions Responsibly
 
-Không phải mọi trường hợp vi phạm đều có thể sửa ngay. Có thể cần ngoại lệ khi:
+Not every flagged case can be fixed immediately. Exceptions may be warranted when:
 
-- Framework hoặc generated code tạo ra pattern mà rule không hiểu.
-- Một API cũ cần được giữ trong giai đoạn migration.
-- Boundary handler có lý do kỹ thuật để xử lý lỗi rộng.
-- Một module phụ thuộc ngoài chưa thể thay đổi trong chu kỳ hiện tại.
+- Frameworks or generated code produce patterns the rule misreads.
+- A legacy API must remain during a migration window.
+- Boundary handlers have sound technical reasons for broad error handling.
+- An external dependency cannot be changed in the current cycle.
 
-Ngoại lệ nên ghi:
+Exceptions should record:
 
-- Rule và issue cụ thể.
-- File, symbol hoặc phạm vi chính xác.
-- Lý do kỹ thuật và bằng chứng.
-- Owner chịu trách nhiệm.
-- Ticket hoặc biện pháp giảm thiểu.
-- Ngày hết hạn/ngày review lại.
+- Specific rule and issue.
+- Exact file, symbol, or scope.
+- Technical rationale and evidence.
+- Accountable owner.
+- Tracking ticket or compensating mitigation.
+- Expiration / next review date.
 
-Ví dụ metadata minh họa:
+Illustrative metadata example:
 
 ```yaml
 exception:
   ruleId: ERR-004
   scope: "RequestBoundaryHandler.handle"
-  reason: "Boundary chuyển lỗi thành response chuẩn; không trả kết quả thành công"
+  reason: "Boundary maps errors to standard responses; never returns success on failure"
   owner: "team-api"
   trackingTicket: "QUALITY-218"
   reviewBy: "2027-02-01"
 ```
 
-Đây là ví dụ về thông tin cần quản lý, không phải schema của một công cụ cụ thể. Ngoại lệ càng rộng thì càng khó xác minh; nên ưu tiên **một issue hoặc một symbol cụ thể** thay vì suppress cả package.
+This illustrates information to govern, not a specific tool's schema. Broader exceptions are harder to verify; prefer **one specific issue or symbol** over suppressing an entire package.
 
-### Ngoại lệ không phải trạng thái vĩnh viễn
+### Exceptions Are Not Permanent States
 
-Đến ngày review, owner cần xác nhận:
+By the review date, the owner must confirm:
 
-- Trường hợp hợp lệ còn tồn tại không?
-- Rule mới đã được điều chỉnh để không cần suppression chưa?
-- Hành vi có thể được refactor về đúng boundary không?
-- Ticket giảm nợ đã hoàn thành chưa?
-- Có cần gia hạn với lý do mới và người phê duyệt không?
+- Does the valid justification still hold?
+- Has the updated rule eliminated the need for suppression?
+- Can the behavior be refactored cleanly to the right boundary?
+- Is the debt ticket resolved?
+- Does renewal have fresh justification and approval?
 
-Nếu ngoại lệ không còn cần thiết, hãy xóa suppression và xác minh rule hoạt động lại. Không để comment “TODO remove later” mà không có owner hoặc mốc thời gian.
+When an exception is no longer needed, remove the suppression and confirm the rule activates again. Never leave `TODO remove later` comments without an owner or timeline.
 
-## 11. Khi nào nên thay đổi ngưỡng, phạm vi hoặc cách phát hiện?
+## 11. When to Adjust Thresholds, Scope, or Detection Method?
 
-### Ngưỡng
+### Thresholds
 
-Ví dụ rule giới hạn complexity của một method ở mức 10. Nếu nhiều phương thức hợp lệ vượt ngưỡng do một thuật toán nghiệp vụ khó tránh, cần xem:
+Consider a rule capping method complexity at 10. If many valid methods cross the cap due to unavoidable business branching, examine:
 
-- Complexity được tính theo công cụ nào?
-- Những phương thức đó có thực sự khó hiểu hoặc khó test không?
-- Có thể tách theo trách nhiệm mà không làm logic phân tán?
-- Một ngưỡng khác có phù hợp với loại module này không?
+- How does the tool compute complexity?
+- Are those methods genuinely hard to understand or test?
+- Can responsibilities split without fragmenting logic?
+- Does a different threshold fit that module type?
 
-Không tăng ngưỡng lên 20 chỉ để làm pipeline xanh. Cũng không hạ xuống 5 chỉ vì muốn dashboard có số đẹp. Ngưỡng nên dựa trên **mẫu mã, rủi ro và khả năng xử lý thực tế**.
+Never raise thresholds to 20 just to turn pipelines green, nor drop to 5 just to make dashboards look strict. Base thresholds on **code samples, risk, and realistic maintainability**.
 
-### Phạm vi
+### Scope
 
-Một rule có thể áp dụng cho production code nhưng không phù hợp với generated code hoặc test fixture. Thay đổi phạm vi cần:
+A rule suited to production code may clash with generated code or test fixtures. Adjusting scope requires:
 
-- Chỉ rõ đường dẫn/source set bị thêm hoặc loại.
-- Xác nhận phần code sản phẩm vẫn được kiểm tra.
-- Ghi lý do và người phê duyệt.
-- Đánh giá tác động lên baseline và báo cáo xu hướng.
+- Naming exact paths/source sets added or excluded.
+- Confirming production code stays covered.
+- Recording rationale and approver.
+- Checking impact on baselines and trend charts.
 
-Không loại cả một thư mục lớn chỉ vì một số file được sinh tự động.
+Never exclude a whole broad directory just because a few files inside are generated.
 
-### Cách phát hiện
+### Detection Method
 
-Một rule cú pháp có thể báo mọi `catch (Exception)`, nhưng mục tiêu thật là tránh nuốt lỗi. Có thể thay bằng:
+A syntactic rule may flag all `catch (Exception)` blocks when the real goal is stopping swallowed errors. Replace it with:
 
-- Rule kiểm tra exception bị bỏ qua hoặc không được ném lại.
-- Rule phát hiện trả giá trị thành công trong nhánh catch.
-- Rule kiểm tra cause khi chuyển exception.
-- Review/architecture test tại boundary có trách nhiệm xử lý lỗi.
+- Rules flagging ignored or un-rethrown exceptions.
+- Rules detecting success returns inside catch blocks.
+- Rules verifying cause preservation when wrapping exceptions.
+- Reviews or architecture tests at designated error-handling boundaries.
 
-Không nhất thiết mọi mục tiêu đều có thể được static analysis kiểm tra hoàn toàn. Nếu công cụ chỉ phát hiện được một phần, hãy ghi rõ phần còn cần review hoặc test.
+Static analysis cannot enforce every goal completely. When tooling catches only part of a risk, note what still relies on reviews or tests.
 
-## 12. Ví dụ quyết định giữ, điều chỉnh hay loại bỏ
+## 12. Example Decisions: Keep, Adjust, or Retire
 
-Giả sử nhóm xem xét ba quy tắc sau sau một quý:
+Suppose a team reviews three rules after one quarter:
 
-| Quy tắc | Bằng chứng giả định | Quyết định phù hợp để thảo luận |
+| Rule | Hypothetical evidence | Sensible decision to discuss |
 | --- | --- | --- |
-| **SEC-001: Không hard-code secret** | Phát hiện một credential thật trong PR trước; rule hiện tại có finding chính xác và hướng sửa rõ | **Giữ** và tiếp tục enforce; kiểm tra thêm secret scanning ở lịch sử nếu cần |
-| **ERR-004: Cấm mọi `catch (Exception)`** | Nhiều false positive ở boundary handler; mục tiêu thật là tránh nuốt lỗi; có test chứng minh boundary xử lý có kiểm soát | **Điều chỉnh** thành rule về nuốt lỗi, giữ cause và boundary exception có phạm vi |
-| **STYLE-009: Bắt buộc một kiểu comment cho mọi private method** | Không thấy lợi ích rõ; comment thường lặp lại tên method, phát sinh nhiều cảnh báo lỗi thời; IDE và tên method đã diễn đạt tốt | Có thể **loại bỏ** hoặc chuyển thành hướng dẫn chỉ viết comment khi bổ sung ngữ cảnh cần thiết |
+| **SEC-001: No hardcoded secrets** | Caught a real credential in a past PR; alerts are accurate with clear remediation docs | **Keep** enforcing; consider history scanning if needed |
+| **ERR-004: Ban all `catch (Exception)`** | Many false positives in boundary handlers; real goal is preventing swallowed errors; tests verify boundary behavior | **Adjust** into rules on swallowing errors, preserving causes, and scoped boundary handlers |
+| **STYLE-009: Mandatory comment format on all private methods** | No clear benefit; comments repeat method names and go stale; IDE and naming already convey intent | Consider **retiring** or turning into guidance to comment only for non-obvious context |
 
-Đây là các tình huống minh họa. Quyết định thật cần dựa trên cấu trúc, ngôn ngữ, công cụ và yêu cầu của repository.
+These are illustrative scenarios. Real decisions depend on repository structure, language, tooling, and requirements.
 
-### Bảng quyết định ngắn
+### Short Decision Table
 
-| Câu hỏi | Nếu câu trả lời là “có” | Hướng xem xét |
+| Question | If answer is "yes" | Direction to consider |
 | --- | --- | --- |
-| Mục tiêu rủi ro vẫn quan trọng và rule phát hiện tốt? | Có | Giữ |
-| Mục tiêu còn đúng nhưng phạm vi/ngưỡng/cách báo chưa phù hợp? | Có | Điều chỉnh |
-| Có cơ chế thay thế bảo vệ cùng mục tiêu tốt hơn? | Có | Có thể loại bỏ rule cũ sau khi xác minh |
-| Không có bằng chứng về lợi ích và chi phí tuân thủ cao? | Có | Thử thu hẹp hoặc loại bỏ có kiểm soát |
-| Rủi ro nghiêm trọng còn tồn tại nhưng rule gây false positive? | Có | Thiết kế kiểm tra thay thế; không xóa mục tiêu |
+| Risk goal still important and rule catches well? | Yes | Keep |
+| Goal still right yet scope/threshold/reporting misses? | Yes | Adjust |
+| Alternative mechanism protects same goal better? | Yes | Consider retiring old rule after verification |
+| No evidence of benefit and high compliance cost? | Yes | Trial narrowing or controlled retirement |
+| Severe risk persists yet rule triggers false positives? | Yes | Design replacement check; never delete the goal |
 
-Không nên biến bảng thành một công thức tự động. Quyết định cần có người chịu trách nhiệm và lý do có thể đọc lại.
+Never turn this table into an automated formula. Decisions need accountable owners and readable rationale.
 
-## 13. Ghi lại quyết định để quy tắc có thể tiến hóa
+## 13. Documenting Decisions So Rules Can Evolve
 
-Một quyết định quản lý rule nên có tối thiểu:
+A rule-governance decision should capture at minimum:
 
 ```text
-Rule ID / tên:
-Mục tiêu rủi ro:
-Phạm vi áp dụng:
+Rule ID / name:
+Risk objective:
+Applicable scope:
 Owner:
-Trạng thái hiện tại:
+Current status:
 
-Bằng chứng:
-- Findings đã xác nhận:
-- False positives trong mẫu đã review:
-- Tác động đến CI/luồng làm việc:
-- Sự cố hoặc lỗi liên quan:
+Evidence:
+- Confirmed findings:
+- False positives in reviewed sample:
+- CI/workflow impact:
+- Related incidents or defects:
 
-Quyết định:
-- Giữ / Điều chỉnh / Loại bỏ:
-- Lý do:
-- Thay đổi cấu hình hoặc cách phát hiện:
-- Ngoại lệ và biện pháp giảm thiểu:
+Decision:
+- Keep / Adjust / Retire:
+- Rationale:
+- Config or detection changes:
+- Exceptions and mitigations:
 
-Theo dõi:
-- Ngày áp dụng:
-- Ngày review lại:
-- Tiêu chí đánh giá thành công:
-- Owner và ticket:
+Follow-up:
+- Effective date:
+- Next review date:
+- Success evaluation criteria:
+- Owner and ticket:
 ```
 
-Ghi quyết định trong nơi nhóm đang quản lý chính sách kỹ thuật hoặc architecture decision record. Không để lý do chỉ tồn tại trong một cuộc trò chuyện hoặc trong comment suppression.
+Store decisions where the team tracks engineering policies or architecture decision records. Never leave rationale buried in chat threads or inline suppression comments.
 
-### Quản lý phiên bản quy tắc
+### Versioning Rules
 
-Khi rule thay đổi, nên ghi:
+When a rule changes, record:
 
-- Rule ID có giữ nguyên không; nếu mục tiêu đã khác, có cần ID mới?
-- Ngày bắt đầu enforce.
-- Module/phạm vi bị ảnh hưởng.
-- Thay đổi severity, threshold hoặc exception.
-- Cách xử lý finding hiện hữu.
-- Hướng dẫn sửa và ví dụ trước/sau.
+- Whether Rule ID stays intact; if the goal changed, does it need a new ID?
+- Enforcement start date.
+- Affected modules/scopes.
+- Severity, threshold, or exception updates.
+- Handling plan for existing findings.
+- Fix guidance and before/after examples.
 
-Điều này giúp nhóm hiểu vì sao một finding xuất hiện hoặc biến mất sau khi nâng phiên bản cấu hình. Nếu rule profile được thay đổi mà không lưu lịch sử, xu hướng chất lượng có thể không còn so sánh được.
+This explains why findings appear or vanish after policy updates. Changing rule profiles without version history breaks trend comparability.
 
-## 14. Tránh các cách cải thiện giả
+## 14. Avoiding Fake Improvements
 
-**Tắt rule vì CI đỏ nhiều.** Điều này làm mất khả năng phát hiện cả lỗi mới. Hãy phân loại finding và thu hẹp điều kiện báo nếu cần.
+**Disabling a rule because CI turns red often.** This blinds detection of new bugs. Triage findings and refine alert conditions instead.
 
-**Nới ngưỡng không có bằng chứng.** Nếu một method vượt ngưỡng, hãy đọc logic và đánh giá trách nhiệm; không tự động tăng giới hạn chỉ để PR qua gate.
+**Relaxing thresholds without evidence.** When a method trips a threshold, read its logic and responsibilities; never bump caps automatically just to unblock PRs.
 
-**Suppress cả package.** Ngoại lệ rộng có thể che vấn đề mới không liên quan; giới hạn theo issue/symbol và có ngày review.
+**Suppressing entire packages.** Broad waivers hide unrelated new issues; scope to specific issues/symbols with review dates.
 
-**Thêm rule cho mọi sự cố.** Một incident có thể cần cải thiện test, kiến trúc hoặc vận hành chứ không nhất thiết cần một static-analysis rule mới. Quá nhiều rule làm tăng nhiễu.
+**Adding a new rule for every incident.** An incident may call for better tests, architecture, or ops rather than another lint rule. Too many rules breed noise.
 
-**Giữ rule vì “từ trước đến nay vẫn thế”.** Lịch sử là thông tin, không phải bằng chứng đủ về lợi ích hiện tại.
+**Keeping rules "because we always have."** Tradition is context, not proof of current value.
 
-**Xóa rule chỉ vì có false positive.** Một rule vẫn có thể ngăn rủi ro nghiêm trọng dù cần điều chỉnh. Hãy cân nhắc tỷ lệ phát hiện đúng, tác động và phương án thay thế.
+**Deleting rules solely over false positives.** A rule may still stop critical risks even if it needs tuning. Weigh precision, severity, and alternatives.
 
-**Đánh giá rule chỉ bằng số cảnh báo.** Finding tăng có thể do phạm vi quét tăng hoặc analyzer tốt hơn; finding giảm có thể do suppression hoặc exclusion.
+**Judging rules purely by alert counts.** Rising findings may reflect wider scanning or smarter analyzers; falling findings may hide suppressions or exclusions.
 
-**Để pilot kéo dài mãi.** Report-only không có owner và ngày kết thúc sẽ tạo cảnh báo bị bỏ qua.
+**Letting pilots run forever.** Unowned report-only rules without end dates produce ignored noise.
 
-**Không kiểm tra lại sau khi sửa rule.** Cấu hình mới có thể làm mất cả finding hợp lệ hoặc tạo lỗi pipeline; cần test trên tập mã đại diện.
+**Skipping validation after rule edits.** Updated configs can drop valid findings or break pipelines; test against representative code samples.
 
-## 15. Quy trình review định kỳ
+## 15. Periodic Review Process
 
-Một nhóm có thể xem xét rule theo chu kỳ hoặc khi có tín hiệu bất thường:
+Teams can review rules periodically or upon anomaly signals:
 
-1. **Chọn rule cần review:** dựa trên false positive, suppression tăng, thời gian CI, incident hoặc thay đổi kiến trúc.
-2. **Đọc lại mục tiêu gốc:** rủi ro nào rule được tạo để ngăn?
-3. **Thu thập dữ liệu có phạm vi:** finding, phân loại, thời gian xử lý, bypass và lỗi liên quan.
-4. **Lấy mẫu code thật:** xem finding đúng, false positive và những trường hợp có thể bị bỏ sót.
-5. **Thảo luận với owner và người dùng rule:** developer, reviewer, security/architecture owner khi phù hợp.
-6. **Chọn giữ, điều chỉnh hoặc loại bỏ:** ghi lý do và phương án thay thế nếu mục tiêu vẫn quan trọng.
-7. **Thử nghiệm thay đổi:** chạy report-only hoặc phạm vi nhỏ; kiểm tra cả code hợp lệ và code vi phạm.
-8. **Enforce theo mốc đã công bố:** cập nhật tài liệu, cấu hình và hướng xử lý.
-9. **Theo dõi sau áp dụng:** xác nhận hiệu quả và chi phí theo tiêu chí đã đặt.
-10. **Lưu quyết định:** owner, ngày review tiếp theo và bằng chứng.
+1. **Pick rules to review:** triggered by false positives, rising suppressions, CI time, incidents, or architecture shifts.
+2. **Re-read original goal:** which risk was this created to prevent?
+3. **Collect scoped data:** findings, triage outcomes, fix times, bypasses, and related defects.
+4. **Inspect real code samples:** check true positives, false positives, and likely false negatives.
+5. **Consult owners and practitioners:** developers, reviewers, and security/architecture owners as needed.
+6. **Choose keep, adjust, or retire:** document rationale and replacement safeguards if risk remains.
+7. **Test changes:** run report-only or narrow scope; check both valid and violating code.
+8. **Enforce on announced date:** update docs, configs, and remediation guides.
+9. **Monitor post-rollout:** verify effectiveness and cost against set criteria.
+10. **Archive decision:** owner, next review date, and evidence.
 
-Không cần chờ đến kỳ review nếu rule đang gây false negative nghiêm trọng hoặc cản trở sửa một lỗ hổng khẩn cấp. Có thể xử lý sớm theo quy trình thay đổi khẩn cấp, nhưng vẫn cần ghi lại quyết định và kiểm tra sau đó.
+Do not wait for scheduled reviews if a rule causes severe false negatives or blocks urgent security fixes. Handle urgently via emergency change workflows, while still documenting and reviewing afterward.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài tập 1 — giữ hay điều chỉnh?
+### Exercise 1 — Keep or Adjust?
 
-Một rule giới hạn method complexity ở 10. Trong ba tháng, 80% finding đã review là phương thức điều phối hợp lệ; tuy nhiên, 5 method phức tạp thật sự được xác nhận có bug nhánh và khó test.
+A rule caps method complexity at 10. Over three months, 80% of reviewed findings were valid orchestration methods; however, 5 truly complex methods had confirmed branch bugs and were hard to test.
 
-**Câu hỏi:** Có nên xóa rule vì nhiều false positive không? Cần xem bằng chứng nào tiếp theo?
+**Question:** Should the rule be deleted due to high false positives? What evidence should be checked next?
 
-**Gợi ý:** Chưa nên xóa ngay. Xem cách analyzer tính complexity, loại method và khả năng thu hẹp phạm vi; xác định liệu finding đúng có mang lại giá trị đủ lớn. Có thể điều chỉnh threshold hoặc áp dụng khác nhau cho orchestration và domain logic, rồi pilot.
+**Hint:** Do not delete immediately. Inspect how the analyzer computes complexity, method types, and scope-narrowing options; assess whether true positives justify the cost. Consider distinct thresholds or scoping between orchestration and domain logic, then pilot.
 
-### Bài tập 2 — loại bỏ rule trùng lặp
+### Exercise 2 — Retiring Duplicate Rules
 
-Một rule nội bộ kiểm tra dependency vulnerability trùng với scanner dependency đã được chuẩn hóa, nhưng hai công cụ cho kết quả khác nhau và một pipeline chạy chậm.
+An internal dependency-vulnerability rule overlaps with a standardized scanner, yet both tools report differing results and one pipeline runs slowly.
 
-**Câu hỏi:** Có thể xóa rule nội bộ ngay không?
+**Question:** Can the internal rule be deleted immediately?
 
-**Gợi ý:** Cần so sánh database lỗ hổng, phiên bản, phạm vi dependency, cách xử lý transitive dependency và mức độ nghiêm trọng. Nếu scanner chuẩn hóa bảo vệ đầy đủ mục tiêu, có thể retire rule cũ sau khi xác minh pipeline và báo cáo.
+**Hint:** Compare vulnerability databases, versions, dependency scopes, transitive handling, and severity mappings. Once the standard scanner demonstrably covers the goal, retire the old rule after verifying pipelines and reporting.
 
-### Bài tập 3 — ngoại lệ không có ngày hết hạn
+### Exercise 3 — Expiring-Less Exceptions
 
-Một package có suppression cho rule kiến trúc từ hai năm trước, owner đã rời nhóm và ticket không còn tồn tại.
+A package carries an architecture-rule suppression from two years ago; the owner left the team and the ticket no longer exists.
 
-**Câu hỏi:** Nhóm nên làm gì trước khi xóa hoặc gia hạn suppression?
+**Question:** What should the team do before deleting or renewing the suppression?
 
-**Gợi ý:** Tìm hiểu ranh giới và phụ thuộc hiện tại, xác định lý do ban đầu nếu có bằng chứng, gán owner mới và đánh giá rủi ro. Không tự động xóa nếu việc đó làm build hỏng, cũng không gia hạn vô thời hạn mà không có quyết định.
+**Hint:** Inspect current boundaries and dependencies, reconstruct original rationale if possible, assign a new owner, and assess risk. Do not delete blindly if builds break, nor renew indefinitely without a decision.
 
-### Bài tập 4 — rule bắt exception
+### Exercise 4 — Exception-Catching Rule
 
-Rule cấm mọi `catch (Exception)` tạo false positive ở boundary handler nhưng từng phát hiện một service nuốt lỗi rồi trả thành công.
+A rule banning all `catch (Exception)` triggers false positives in boundary handlers yet once caught a service swallowing errors and returning success.
 
-**Câu hỏi:** Mục tiêu nào cần giữ? Phần nào cần điều chỉnh?
+**Question:** Which goal should stay? What needs adjusting?
 
-**Gợi ý:** Giữ mục tiêu không che giấu thất bại và bảo toàn nguyên nhân lỗi; điều chỉnh để cho phép boundary bắt rộng trong phạm vi có trách nhiệm, với response lỗi/log phù hợp. Test service và boundary riêng.
+**Hint:** Keep the goal of preventing hidden failures and preserving causes; adjust to allow scoped broad catching at responsible boundaries with proper error responses/logging. Test services and boundaries separately.
 
-### Bài tập 5 — pilot không có tiêu chí kết thúc
+### Exercise 5 — Pilot Without Exit Criteria
 
-Rule mới chạy report-only sáu tháng. Không ai phân loại cảnh báo và không có ngày quyết định enforce.
+A new rule runs report-only for six months. Nobody triages alerts and no enforcement decision date exists.
 
-**Câu hỏi:** Vì sao trạng thái này không phải thử nghiệm hiệu quả? Cần bổ sung gì?
+**Question:** Why is this not an effective experiment? What is missing?
 
-**Gợi ý:** Không có dữ liệu phân loại, owner và tiêu chí quyết định; cảnh báo trở thành nhiễu. Chọn mẫu review, người chịu trách nhiệm, thời gian pilot, tiêu chí pass/fail và ngày kết thúc.
+**Hint:** Lacks triage data, owner, and decision criteria; warnings turn into noise. Pick review sample, accountable owner, pilot window, pass/fail criteria, and end date.
 
-### Bài tập 6 — quyết định dựa trên số liệu
+### Exercise 6 — Data-Driven Rule Decision
 
-Một rule có 50 finding đã review: 40 finding đúng, 10 false positive. Trong các finding đúng, 8 finding là lỗi nghiêm trọng đã được sửa trước merge. Chi phí xử lý false positive trung bình là 3 phút mỗi finding.
+A rule has 50 reviewed findings: 40 valid, 10 false positives. Of valid ones, 8 were severe defects fixed pre-merge. Average false-positive triage took 3 minutes each.
 
-**Câu hỏi:**
+**Question:**
 
-1. Tỷ lệ false positive trong mẫu đã review là bao nhiêu?
-2. Chỉ số này có đủ để loại rule không?
-3. Cần ghi nhận lợi ích và chi phí nào khác?
+1. What is the false-positive rate in the reviewed sample?
+2. Is this metric alone enough to retire the rule?
+3. What other benefits and costs should be recorded?
 
-**Gợi ý:** Tỷ lệ false positive là 10/50 = 20%. Chưa đủ để loại rule vì 8 finding nghiêm trọng đã được ngăn trước merge. Cần xem mức độ rủi ro, false negatives, thời gian xử lý finding đúng, chi phí CI, khả năng thu hẹp rule và phương án thay thế.
+**Hint:** False-positive rate is 10/50 = 20%. Insufficient to retire because 8 severe issues were stopped pre-merge. Consider risk severity, false negatives, fix time for valid findings, CI cost, narrowing possibilities, and alternatives.
 
-## 17. Checklist trước khi thay đổi một quy tắc
+## 17. Checklist Before Changing a Rule
 
-- **Mục tiêu gốc còn quan trọng không?** Rủi ro cần ngăn có còn xuất hiện trong kiến trúc hiện tại?
-- **Bằng chứng có đủ đại diện không?** Đã review cả finding đúng, false positive và các trường hợp có thể bị bỏ sót?
-- **Phạm vi và cách đo rõ không?** Rule đang áp dụng ở đâu, dùng phiên bản/cấu hình nào?
-- **Chi phí tuân thủ được ghi nhận chưa?** Thời gian phân loại, sửa, CI và số ngoại lệ?
-- **Quyết định có đúng loại không?** Giữ, điều chỉnh hay retire; có phương án bảo vệ thay thế không?
-- **Ngoại lệ có giới hạn không?** Issue/scope, owner, lý do, ticket và ngày review?
-- **Pilot có tiêu chí kết thúc không?** Ai phân loại, bao lâu và điều gì cho phép enforce?
-- **Cấu hình mới đã được kiểm tra không?** Có phát hiện vi phạm thật và tránh báo sai trường hợp hợp lệ?
-- **Tài liệu và lịch sử đã cập nhật chưa?** Rule ID, phạm vi, severity, ví dụ sửa và quyết định?
-- **Có kế hoạch đo lại không?** Khi nào xác nhận quy tắc mới thực sự cải thiện chất lượng?
+- **Does the original goal still matter?** Does the prevented risk still exist in current architecture?
+- **Is evidence representative?** Reviewed valid findings, false positives, and potential misses?
+- **Are scope and measurement clear?** Where does the rule run, and under which version/config?
+- **Are compliance costs tracked?** Triage time, fix time, CI cost, and exception counts?
+- **Is the decision type clear?** Keep, adjust, or retire; replacement protection defined if needed?
+- **Are exceptions bounded?** Scoped to issue/symbol, owner, reason, ticket, and review date?
+- **Do pilots have exit criteria?** Who triages, how long, and what permits enforcement?
+- **Is the new config tested?** Catches real violations while sparing valid patterns?
+- **Are docs and history updated?** Rule ID, scope, severity, fix examples, and decision record?
+- **Is there a re-measurement plan?** When will you confirm the updated rule actually improved quality?
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Giữ, điều chỉnh hoặc loại bỏ quy tắc theo bằng chứng** là một phần của cải thiện liên tục. Quy tắc cần có mục tiêu rủi ro rõ, phạm vi đo được và người chịu trách nhiệm. Hãy xem cả finding được xác nhận, false positive, chi phí tuân thủ, lỗi lọt qua và sự thay đổi của kiến trúc. Giữ quy tắc còn giá trị; điều chỉnh phạm vi, ngưỡng hoặc cách phát hiện khi mục tiêu đúng nhưng cách áp dụng chưa phù hợp; chỉ loại bỏ khi đã xác minh mục tiêu không còn cần thiết hoặc có cơ chế thay thế. Pilot có tiêu chí, ngoại lệ có thời hạn và quyết định được ghi lại giúp **hệ thống kiểm soát chất lượng tiến hóa cùng codebase mà vẫn giữ được những bảo đảm quan trọng**.
+**Keeping, adjusting, or retiring rules based on evidence** is core to continuous improvement. Rules need clear risk objectives, measurable scopes, and accountable owners. Weigh confirmed findings, false positives, compliance cost, escaped defects, and architectural shifts. Keep rules delivering value; adjust scope, thresholds, or detection when goals hold yet execution misfires; retire rules only after verifying the goal is obsolete or covered by a replacement. Criteria-driven pilots, time-bounded exceptions, and recorded decisions help **quality controls evolve alongside the codebase while preserving essential guarantees**.

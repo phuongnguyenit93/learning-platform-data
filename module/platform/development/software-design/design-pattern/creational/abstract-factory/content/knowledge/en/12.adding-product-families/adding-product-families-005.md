@@ -1,79 +1,79 @@
-# Tái sử dụng contract test và mở rộng kiểm thử tương thích cho họ mới
+# Reusing Contract Tests and Extending Compatibility Tests for a New Family
 
-> **Chương:** Thêm họ sản phẩm  
-> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về abstract factory trong design pattern.
+> **Chapter:** Adding Product Families  
+> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning about the abstract factory in design patterns.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-**Abstract Factory** giúp client tạo và sử dụng nhiều loại sản phẩm liên quan thông qua các interface chung. Khi thêm một **họ sản phẩm mới**, chẳng hạn bổ sung giao diện **High Contrast** bên cạnh **Light** và **Dark**, ta muốn giữ nguyên client và hợp đồng factory, nhưng phải chứng minh factory mới tạo ra bộ sản phẩm **đủ chức năng, đúng hợp đồng và tương thích với nhau**.
+**Abstract Factory** enables clients to create and use multiple related product types through shared interfaces. When adding a **new product family**—for example, adding a **High Contrast** theme alongside **Light** and **Dark**—we want to preserve the client and factory contract, yet we must prove that the new factory produces a product suite that is **fully functional, contract-compliant, and mutually compatible**.
 
-Bài này tập trung vào hai tầng kiểm thử:
+This lesson focuses on two testing layers:
 
-1. **Contract test dùng chung**: cùng một bộ tình huống được chạy với **mọi concrete factory**, nhằm kiểm tra những yêu cầu mà tất cả họ đều phải tuân theo.
-2. **Compatibility test theo họ**: kiểm tra các sản phẩm được tạo từ một factory mới có tuân theo **quy tắc của cùng một họ** và có thể phối hợp hoạt động không.
+1. **Shared contract tests**: the same set of scenarios run against **every concrete factory**, verifying requirements that all families must obey.
+2. **Family compatibility tests**: verifying that products created from a new factory follow **the rules of the same family** and work together properly.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-- Phân biệt hợp đồng **chung cho từng loại sản phẩm** với ràng buộc **tương thích giữa các sản phẩm cùng họ**.
-- Thiết kế bộ contract test tái sử dụng khi thêm một concrete factory.
-- Đưa factory mới vào danh sách kiểm thử mà không sao chép cùng một bài test thành nhiều bản.
-- Phát hiện lỗi factory mới trả về sản phẩm thuộc họ cũ dù vẫn đúng kiểu interface.
-- Bổ sung kiểm thử riêng cho đặc tính mới mà không biến contract test chung thành một bộ `if/else` theo từng họ.
-- Xây dựng tiêu chí hoàn thành, kiểm thử CI và kế hoạch mở rộng bộ kiểm thử khi số họ tăng lên.
+- Distinguish a **shared per-product-type contract** from **compatibility constraints among products in the same family**.
+- Design a reusable contract test suite when adding a concrete factory.
+- Include the new factory in the test list without duplicating the same test into multiple copies.
+- Detect when a new factory returns a product from an old family even though it still matches the interface type.
+- Add tests specific to new traits without turning shared contract tests into a chain of per-family `if/else` branches.
+- Define completion criteria, CI checks, and a test scaling plan as the number of families grows.
 
-## 2. Bối cảnh: thêm họ High Contrast vào giao diện
+## 2. Context: Adding the High Contrast Family to the UI
 
-Ứng dụng có hai họ sản phẩm hiện có là `Light` và `Dark`, mỗi họ gồm:
+The application has two existing product families, `Light` and `Dark`, each containing:
 
-- `Button`: nhận thao tác nhấn.
-- `Checkbox`: chuyển đổi trạng thái.
-- `Dialog`: mở hộp thoại.
+- `Button`: handles click actions.
+- `Checkbox`: toggles state.
+- `Dialog`: opens a dialog box.
 
-Yêu cầu mới: hỗ trợ `HighContrast`. Màn hình được cấu hình với họ này phải sử dụng **nút, ô chọn và hộp thoại cùng quy tắc giao diện High Contrast**.
+New requirement: support `HighContrast`. A screen configured with this family must use a **button, checkbox, and dialog following the same High Contrast UI rules**.
 
-Ma trận sau thay đổi:
+The matrix after the change:
 
-| Loại sản phẩm | Light | Dark | High Contrast (mới) |
+| Product type | Light | Dark | High Contrast (new) |
 | --- | --- | --- | --- |
 | `Button` | `LightButton` | `DarkButton` | `HighContrastButton` |
 | `Checkbox` | `LightCheckbox` | `DarkCheckbox` | `HighContrastCheckbox` |
 | `Dialog` | `LightDialog` | `DarkDialog` | `HighContrastDialog` |
 | Concrete factory | `LightUIFactory` | `DarkUIFactory` | `HighContrastUIFactory` |
 
-**Các tên class ở ma trận mô tả vai trò/biến thể**, không bắt buộc mỗi ô phải có một class riêng trong mọi dự án. Nếu một implementation có thể cấu hình lại an toàn bằng token giao diện và vẫn đáp ứng hợp đồng, nhiều ô có thể dùng chung mã. Điều không được thay đổi là **bộ sản phẩm do một factory tạo ra phải thuộc họ tương thích**.
+**Class names in the matrix describe roles/variants**; not every project needs a separate class per cell. If one implementation can be safely reconfigured via UI tokens while satisfying the contract, multiple cells may share code. What must not change is that **the product suite created by a single factory must belong to a compatible family**.
 
-### Bất biến thiết kế
+### Design Invariant
 
-Đối với một màn hình sử dụng một `UIFactory` được chọn:
+For a screen using one selected `UIFactory`:
 
-> Mọi `Button`, `Checkbox` và `Dialog` do factory đó tạo phải thực hiện hợp đồng chung và thể hiện nhất quán họ giao diện đã chọn.
+> Every `Button`, `Checkbox`, and `Dialog` created by that factory must fulfill the shared contract and consistently reflect the selected UI family.
 
-Có hai nhóm lỗi khác nhau:
+There are two distinct failure modes:
 
-- **Sai hợp đồng:** `Checkbox.toggle()` không đổi trạng thái như đã cam kết; `Dialog.open()` không đánh dấu đã mở; phương thức tạo trả về `null`.
-- **Sai tương thích:** `HighContrastUIFactory.createDialog()` vô tình tạo một `DarkDialog` hoặc gán bộ màu không tương thích với các thành phần High Contrast còn lại.
+- **Contract violation:** `Checkbox.toggle()` does not flip state as promised; `Dialog.open()` does not mark itself opened; a creation method returns `null`.
+- **Compatibility violation:** `HighContrastUIFactory.createDialog()` accidentally creates a `DarkDialog` or assigns a color set incompatible with the rest of the High Contrast components.
 
-Một bộ contract test chỉ kiểm tra thao tác `open()` có thể vẫn **PASS** khi factory trả về `DarkDialog`. Vì vậy phải có **bài kiểm tra tương thích** riêng.
+A contract test suite that only checks `open()` may still **PASS** when the factory returns `DarkDialog`. That is why dedicated **compatibility tests** are required.
 
-## 3. Hai lớp kiểm thử phục vụ hai câu hỏi
+## 3. Two Test Layers Answering Two Questions
 
-| Nhóm | Câu hỏi cần trả lời | Ví dụ kết quả cần xác minh |
+| Category | Question to answer | Example outcome to verify |
 | --- | --- | --- |
-| **Product contract** | Mỗi loại sản phẩm có tuân theo API và hành vi chung? | Nút nhấn được, checkbox đổi trạng thái, dialog mở |
-| **Factory contract** | Mỗi factory có tạo đủ loại sản phẩm theo abstraction? | `createButton()`, `createCheckbox()`, `createDialog()` đều trả về đối tượng hợp lệ |
-| **Family compatibility** | Các sản phẩm của một factory có cùng cấu hình/họ và phối hợp được? | Không có `DarkDialog` nằm trong bộ High Contrast |
-| **Family-specific requirement** | Họ mới có đáp ứng những quy tắc riêng đã được công bố? | High Contrast áp dụng palette và tiêu chí tương phản phù hợp |
-| **Integration/regression** | Điểm chọn factory và client sử dụng có hoạt động với họ mới? | Chọn High Contrast được; không cần sửa logic `SettingsScreen` |
+| **Product contract** | Does each product type follow the shared API and behavior? | Button can be clicked, checkbox toggles state, dialog opens |
+| **Factory contract** | Does each factory create all product types per the abstraction? | `createButton()`, `createCheckbox()`, `createDialog()` all return valid objects |
+| **Family compatibility** | Do products from a factory share the same family/config and work together? | No `DarkDialog` slips into the High Contrast suite |
+| **Family-specific requirement** | Does the new family satisfy its declared special rules? | High Contrast applies the right palette and contrast criteria |
+| **Integration/regression** | Do the factory selection point and consuming client work with the new family? | High Contrast can be selected; `SettingsScreen` logic needs no edits |
 
-**Contract test** kiểm tra hành vi được mô tả bởi abstraction. Nó phải chạy được với **cả họ mới và các họ cũ** mà không cần biết tên concrete product.
+**Contract tests** verify behavior described by the abstractions. They must run against **both new and existing families** without knowing concrete product names.
 
-**Compatibility test** kiểm tra tính đúng đắn của tổ hợp sản phẩm trong một họ. Nó có thể đọc metadata của các sản phẩm đã render, kiểm tra token giao diện, dùng semantic assertions hoặc chạy qua giao diện thực tế. Đừng chỉ dựa vào `instanceof` nếu các implementation có thể dùng chung class hoặc class cụ thể sẽ thay đổi sau refactor.
+**Compatibility tests** verify correctness of the product combination within a family. They may read metadata from rendered products, check UI tokens, use semantic assertions, or run against real UIs. Do not rely solely on `instanceof` if implementations can share classes or concrete classes might change during refactoring.
 
-**Family-specific test** xác minh yêu cầu bổ sung của High Contrast. Ví dụ, phần mềm giao diện thật cần đo tương phản bằng giá trị màu đầu ra thực tế hoặc công cụ kiểm tra truy cập phù hợp. Một cờ `highContrast=true` có thể dùng cho bài tập mô phỏng, nhưng **không chứng minh** giao diện thật đã đáp ứng chuẩn tương phản.
+**Family-specific tests** verify the extra requirements of High Contrast. For example, real UI software must measure contrast using actual rendered color values or proper accessibility tools. A flag like `highContrast=true` works for a simulation exercise, yet **does not prove** that the real UI meets contrast standards.
 
-## 4. Tách contract chung khỏi dữ liệu về từng họ
+## 4. Separating the Shared Contract from Per-Family Data
 
-Thay vì tạo ba bộ test gần như giống nhau:
+Instead of creating three nearly identical test suites:
 
 ```text
 LightButtonTest
@@ -81,7 +81,7 @@ DarkButtonTest
 HighContrastButtonTest
 ```
 
-Ta xây dựng một **contract suite** dùng chung và danh sách các **factory case**:
+We build one shared **contract suite** and a list of **factory cases**:
 
 ```text
 runCommonContract(LightUIFactory)
@@ -93,29 +93,29 @@ runFamilyCompatibility(DarkUIFactory, DARK)
 runFamilyCompatibility(HighContrastUIFactory, HIGH_CONTRAST)
 ```
 
-Các test được tái sử dụng phải mô tả hành vi client thực sự cần, ví dụ:
+Reusable tests must describe behavior that clients genuinely rely on, for example:
 
-- Factory trả về đúng các interface và không trả về `null`.
-- Nút ban đầu chưa được nhấn; sau `click()` trạng thái phản ánh thao tác nhấn.
-- Checkbox ban đầu chưa chọn; `toggle()` thay đổi trạng thái và có thể thay đổi lại.
-- Dialog ban đầu đóng; sau `open()` ở trạng thái mở.
-- Hai đối tượng được tạo riêng có trạng thái độc lập, **nếu hợp đồng quy định mỗi lần tạo trả về một component có state riêng**.
+- The factory returns proper interfaces and never returns `null`.
+- A button starts unclicked; after `click()`, its state reflects the click.
+- A checkbox starts unchecked; `toggle()` flips the state and can flip it back.
+- A dialog starts closed; after `open()`, it is in the open state.
+- Two separately created objects have independent state, **if the contract specifies each creation returns a component with separate state**.
 
-Một số sản phẩm bất biến có thể được dùng chung instance. Vì vậy, **không nên áp dụng máy móc** điều kiện “mỗi lần gọi factory phải tạo object mới” cho mọi Abstract Factory. Chỉ test tính độc lập instance khi đó là một phần của hợp đồng sản phẩm.
+Some immutable products may share instances. Thus, **do not mechanically enforce** "every factory call must allocate a new object" for every Abstract Factory. Test instance independence only when it is part of the product contract.
 
-### Cần kiểm tra tất cả factory thực sự được hỗ trợ
+### Ensuring All Supported Factories Are Actually Tested
 
-Khi thêm High Contrast, ta không nên chỉ sửa phần sản xuất mà quên đăng ký kiểm thử. Hãy có một danh sách nguồn chân lý rõ ràng về các họ được hỗ trợ, đồng thời xác minh dữ liệu case của test **bao phủ danh sách đó**.
+When adding High Contrast, we must not update production code while forgetting to register it in tests. Maintain a single source of truth listing supported families, and verify that test case data **covers that list**.
 
-Ví dụ, nếu hệ thống có registry theo `themeId`, việc thêm `high-contrast` vào registry nên đi kèm một kiểm tra rằng registry và danh sách factory case trong test biểu diễn **cùng tập theme**. Nếu test chỉ chạy trên những factory được liệt kê sẵn, một factory bị bỏ sót sẽ không thể làm test thất bại.
+For instance, if the system has a registry keyed by `themeId`, adding `high-contrast` to the registry should come with a check that the registry and the test factory-case list represent **the same set of themes**. If tests run only over a hardcoded list, a forgotten factory will never cause the test suite to fail.
 
-## 5. Mẫu mã Java 17: một bộ kiểm thử cho ba họ
+## 5. Java 17 Code Sample: One Test Suite for Three Families
 
-Để ví dụ có thể chạy **không cần JUnit hoặc thư viện ngoài**, ta dùng các hàm assertion tự định nghĩa. Trong dự án thật, cấu trúc này có thể chuyển sang test parameterized của JUnit 5, với mỗi phần tử `FactoryCase` là một test case.
+So the example can run **without JUnit or external libraries**, it uses custom assertion helpers. In a real project, this structure maps cleanly to JUnit 5 parameterized tests, with each `FactoryCase` acting as a test case.
 
-Ví dụ minh họa sử dụng `StyleToken` gồm mã họ và mã palette để quan sát tính tương thích. Đó là metadata đơn giản cho bài học; sản phẩm thật có thể kiểm tra output của renderer hoặc style system. Các class `BasicButton`, `BasicCheckbox` và `BasicDialog` dùng chung phần triển khai, nhưng **factory quyết định biến thể** qua `StyleToken`.
+The sample uses `StyleToken` containing a family ID and palette ID to observe compatibility. That is simple metadata for learning purposes; real products can inspect renderer outputs or style systems. `BasicButton`, `BasicCheckbox`, and `BasicDialog` share implementation code, while **the factory determines the variant** via `StyleToken`.
 
-Lưu code thành `FamilyContractDemo.java`:
+Save the code as `FamilyContractDemo.java`:
 
 ```java
 import java.util.List;
@@ -130,7 +130,7 @@ public class FamilyContractDemo {
         StyleToken {
             Objects.requireNonNull(theme, "theme");
             if (paletteId == null || paletteId.isBlank()) {
-                throw new IllegalArgumentException("paletteId rỗng");
+                throw new IllegalArgumentException("paletteId is blank");
             }
         }
     }
@@ -232,7 +232,7 @@ public class FamilyContractDemo {
         }
     }
 
-    // Mỗi concrete factory chọn một bộ StyleToken nhất quán.
+    // Each concrete factory selects a consistent StyleToken.
     static final class LightUIFactory implements UIFactory {
         private final StyleToken token =
                 new StyleToken(Theme.LIGHT, "light-v1", false);
@@ -273,7 +273,7 @@ public class FamilyContractDemo {
         }
     }
 
-    // Họ mới: không cần thay đổi UIFactory hoặc client.
+    // New family: no changes needed to UIFactory or clients.
     static final class HighContrastUIFactory implements UIFactory {
         private final StyleToken token =
                 new StyleToken(Theme.HIGH_CONTRAST, "high-contrast-v1", true);
@@ -301,69 +301,69 @@ public class FamilyContractDemo {
             UIFactory factory
     ) {}
 
-    // Dùng trong mã minh họa; JUnit thường dùng assertTrue/assertEquals.
+    // Used in demo code; JUnit typically uses assertTrue/assertEquals.
     static void check(boolean condition, String message) {
         if (!condition) {
             throw new AssertionError(message);
         }
     }
 
-    // Contract chung: hoàn toàn không biết Light/Dark/HighContrast.
+    // Shared contract: completely unaware of Light/Dark/HighContrast.
     static void runSharedContract(UIFactory factory) {
         Button button = factory.createButton();
         Checkbox checkbox = factory.createCheckbox();
         Dialog dialog = factory.createDialog();
 
-        check(button != null, "Button không được null");
-        check(checkbox != null, "Checkbox không được null");
-        check(dialog != null, "Dialog không được null");
+        check(button != null, "Button must not be null");
+        check(checkbox != null, "Checkbox must not be null");
+        check(dialog != null, "Dialog must not be null");
 
-        check(!button.clicked(), "Button ban đầu chưa được nhấn");
+        check(!button.clicked(), "Button starts unclicked");
         button.click();
-        check(button.clicked(), "Button phải ghi nhận click");
+        check(button.clicked(), "Button must record click");
 
-        check(!checkbox.checked(), "Checkbox ban đầu chưa chọn");
+        check(!checkbox.checked(), "Checkbox starts unchecked");
         checkbox.toggle();
-        check(checkbox.checked(), "Checkbox phải bật sau toggle");
+        check(checkbox.checked(), "Checkbox must turn on after toggle");
         checkbox.toggle();
-        check(!checkbox.checked(), "Checkbox phải tắt sau toggle tiếp");
+        check(!checkbox.checked(), "Checkbox must turn off after second toggle");
 
-        check(!dialog.opened(), "Dialog ban đầu phải đóng");
+        check(!dialog.opened(), "Dialog must start closed");
         dialog.open();
-        check(dialog.opened(), "Dialog phải mở sau open");
+        check(dialog.opened(), "Dialog must open after open()");
 
-        // Ví dụ này quy định mỗi component có state riêng.
+        // This example specifies independent state per component.
         Button anotherButton = factory.createButton();
         check(!anotherButton.clicked(),
-                "Nút mới không được dùng chung state với nút đã click");
+                "New button must not share state with clicked button");
     }
 
-    // Kiểm tra tương thích các sản phẩm trong một họ.
+    // Verify compatibility of products within a family.
     static void runFamilyCompatibility(FactoryCase testCase) {
         UIFactory factory = testCase.factory();
         StyleToken b = factory.createButton().style();
         StyleToken c = factory.createCheckbox().style();
         StyleToken d = factory.createDialog().style();
 
-        check(b.theme() == testCase.expectedTheme(), "Sai theme của Button");
-        check(c.theme() == testCase.expectedTheme(), "Sai theme của Checkbox");
-        check(d.theme() == testCase.expectedTheme(), "Sai theme của Dialog");
+        check(b.theme() == testCase.expectedTheme(), "Wrong Button theme");
+        check(c.theme() == testCase.expectedTheme(), "Wrong Checkbox theme");
+        check(d.theme() == testCase.expectedTheme(), "Wrong Dialog theme");
 
         check(b.paletteId().equals(testCase.expectedPalette()),
-                "Sai palette của Button");
+                "Wrong Button palette");
         check(c.paletteId().equals(testCase.expectedPalette()),
-                "Sai palette của Checkbox");
+                "Wrong Checkbox palette");
         check(d.paletteId().equals(testCase.expectedPalette()),
-                "Sai palette của Dialog");
+                "Wrong Dialog palette");
 
         boolean expectedHighContrast =
                 testCase.expectedTheme() == Theme.HIGH_CONTRAST;
         check(b.highContrast() == expectedHighContrast,
-                "Sai chế độ tương phản của Button");
+                "Wrong Button contrast mode");
         check(c.highContrast() == expectedHighContrast,
-                "Sai chế độ tương phản của Checkbox");
+                "Wrong Checkbox contrast mode");
         check(d.highContrast() == expectedHighContrast,
-                "Sai chế độ tương phản của Dialog");
+                "Wrong Dialog contrast mode");
     }
 
     public static void main(String[] args) {
@@ -378,9 +378,9 @@ public class FamilyContractDemo {
         );
 
         for (FactoryCase testCase : cases) {
-            // Mỗi factory phải vượt qua CÙNG MỘT contract.
+            // Every factory must pass the EXACT SAME contract.
             runSharedContract(testCase.factory());
-            // Sau đó kiểm tra tính nhất quán theo cấu hình họ.
+            // Then check consistency against the family configuration.
             runFamilyCompatibility(testCase);
             System.out.println("PASS: " + testCase.name());
         }
@@ -388,14 +388,14 @@ public class FamilyContractDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac FamilyContractDemo.java
 java FamilyContractDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: Light
@@ -403,97 +403,97 @@ PASS: Dark
 PASS: High Contrast
 ```
 
-**Điểm đáng quan sát:** Phương thức `runSharedContract` không đổi khi thêm họ High Contrast. Một `FactoryCase` mới được thêm vào danh sách; test chung được chạy trên factory mới cùng với hai factory cũ.
+**Observation:** `runSharedContract` does not change when adding the High Contrast family. A new `FactoryCase` is added to the list; the shared tests run on the new factory alongside the two existing factories.
 
-Nếu trong `HighContrastUIFactory.createDialog()` ta vô tình truyền token `Theme.DARK`, các phương thức `open()` và `opened()` vẫn có thể chạy đúng. Khi đó:
+If in `HighContrastUIFactory.createDialog()` we accidentally pass the `Theme.DARK` token, `open()` and `opened()` can still run fine. Then:
 
-- `runSharedContract` có thể **PASS**.
-- `runFamilyCompatibility` phải **FAIL** vì dialog không thuộc họ High Contrast.
+- `runSharedContract` may **PASS**.
+- `runFamilyCompatibility` must **FAIL** because the dialog does not belong to the High Contrast family.
 
-Đó là lý do cần cả hai lớp kiểm thử.
+That is why both layers of testing are needed.
 
-## 6. Contract test nên xác nhận những gì?
+## 6. What Should Contract Tests Verify?
 
-Contract của sản phẩm nên được mô tả bằng **hành vi quan sát được** từ interface, không phải bằng cách implementation được viết.
+Product contracts should be described in terms of **observable behavior** through the interfaces, not how implementations are written.
 
-| Hợp đồng | Kiểm tra tối thiểu | Không nên kiểm tra trong contract chung |
+| Contract | Minimum verification | What NOT to test in the shared contract |
 | --- | --- | --- |
-| `UIFactory` | Tạo đủ `Button`, `Checkbox`, `Dialog` hợp lệ | Factory dùng constructor nào, gọi bao nhiêu private method |
-| `Button` | Gọi `click()` đạt hiệu quả theo hợp đồng | Tên concrete class hay private field |
-| `Checkbox` | `toggle()` đổi trạng thái đúng kỳ vọng | Code của `toggle()` dùng boolean hay state machine |
-| `Dialog` | `open()` tạo trạng thái mở | Chi tiết triển khai UI của từng nền tảng |
-| Vòng đời đối tượng | State độc lập, tái sử dụng hay bất biến **theo hợp đồng đã định** | Tự ý bắt mọi factory phải `new` mỗi lần gọi |
+| `UIFactory` | Creates valid `Button`, `Checkbox`, `Dialog` | Which constructor the factory calls or private helper calls |
+| `Button` | Calling `click()` achieves the contracted effect | Concrete class name or private fields |
+| `Checkbox` | `toggle()` flips state as expected | Whether `toggle()` uses a boolean or a state machine |
+| `Dialog` | `open()` produces the open state | Platform-specific UI implementation details |
+| Object lifecycle | Independent state, reuse, or immutability **per defined contract** | Arbitrarily forcing every factory to call `new` each time |
 
-Cách xác định contract là hỏi: “Nếu thay `LightUIFactory` bằng `HighContrastUIFactory`, client có quyền kỳ vọng điều gì vẫn đúng?”.
+The way to define the contract is to ask: "If `LightUIFactory` is replaced with `HighContrastUIFactory`, what does the client have the right to expect will remain true?"
 
-Không biến mọi chi tiết của Light thành yêu cầu cho Dark/High Contrast. Ví dụ `background=#fff` là đặc trưng của một palette cụ thể, **không phải hợp đồng chung** của mọi `Button`.
+Do not turn Light's specific details into requirements for Dark/High Contrast. For example, `background=#fff` is specific to a particular palette, **not a shared contract** of every `Button`.
 
-Nếu sản phẩm của các họ có hành vi đặc biệt (ví dụ hộp thoại High Contrast bắt buộc có focus outline rõ), kiểm thử riêng của họ đó sẽ xác nhận đặc tính riêng. Còn hành vi mở hộp thoại và xử lý focus theo những cam kết chung phải nằm trong contract test nếu mọi họ đều được yêu cầu cung cấp.
+If a family's products have special behavior (for example, High Contrast dialogs require a prominent focus outline), tests specific to that family confirm that trait. Meanwhile, dialog opening and focus behavior governed by shared commitments belong in the contract tests if every family is required to provide them.
 
-### Mở rộng với trường hợp biên và lỗi
+### Extending to Edge Cases and Error Paths
 
-Đừng chỉ kiểm tra “gọi method không ném lỗi”. Nếu hợp đồng nghiệp vụ quy định rõ, cần bổ sung:
+Do not test only "calling the method throws no exception." Where the business contract specifies, add:
 
-- Thao tác nhiều lần (ví dụ toggle hai lần trở lại trạng thái ban đầu).
-- Dữ liệu không hợp lệ (ví dụ nhãn rỗng hoặc payload thiếu) được xử lý theo cùng quy tắc.
-- Quy tắc idempotent hoặc khả năng gọi lặp nếu interface cam kết.
-- Vòng đời, tính độc lập trạng thái và thread-safety **chỉ khi** chúng thuộc hợp đồng thực.
-- Bảo toàn bất biến của client sau khi đổi factory.
+- Repeated operations (e.g., toggling twice returns to the initial state).
+- Invalid inputs (e.g., empty labels or missing payloads) handled under the same rules.
+- Idempotency or repeatability rules if promised by the interface.
+- Lifecycle, state independence, and thread-safety **only when** they are part of the real contract.
+- Preserving client invariants after swapping the factory.
 
-Không bắt buộc mọi bài contract test đều kiểm tra đồng thời tất cả các đặc tính trên; phải dựa vào hợp đồng đã được thống nhất.
+Not every contract test has to check all of these simultaneously; rely on the agreed contract.
 
-## 7. Compatibility test không chỉ kiểm tra “cùng tên theme”
+## 7. Compatibility Tests Check More Than Just "Same Theme Name"
 
-Trong code minh họa, ta dùng `StyleToken` để kiểm tra một family marker chung. Cách này đủ cho việc giải thích cơ chế phát hiện **lẫn family token** nhưng chưa đủ cho UI thực tế.
+In the illustrative code, we use `StyleToken` to check a shared family marker. This is enough to explain how **mixed family tokens** are caught, yet insufficient for a real UI.
 
-Một kế hoạch kiểm thử tương thích nên có nhiều mức độ:
+A compatibility test plan should span multiple levels:
 
-| Mức | Ví dụ điều kiện | Hướng kiểm tra |
+| Level | Example condition | How to test |
 | --- | --- | --- |
-| **Family identity** | Cùng theme/palette được cấp cho bộ thành phần | Metadata hoặc configuration output |
-| **Tính nhất quán của tài nguyên** | Nút, ô chọn và dialog dùng cùng hệ font, spacing, icon set, palette được quy định | Kiểm tra style token/cấu hình render của từng product |
-| **Tương tác liên sản phẩm** | Mở dialog từ nút không gây sai trạng thái hoặc mất điều hướng focus | Integration test tại màn hình sử dụng nhiều sản phẩm |
-| **Đặc tính riêng High Contrast** | Màu chữ/nền và focus indicator đủ rõ theo tiêu chí được chọn | Đo màu render thực tế, kiểm thử accessibility, screenshot khi có ích |
-| **Chuyển đổi họ** | Sau khi đổi Light → High Contrast, các thành phần được tái tạo/cập nhật đúng phạm vi | End-to-end hoặc integration test theo cơ chế vòng đời của UI |
+| **Family identity** | Same theme/palette supplied to the component suite | Metadata or configuration output |
+| **Resource consistency** | Button, checkbox, and dialog use the prescribed font set, spacing, icon set, palette | Inspect style tokens / render configuration of each product |
+| **Cross-product interaction** | Opening a dialog from a button does not corrupt state or lose focus navigation | Integration test on a screen using multiple products |
+| **High Contrast specifics** | Text/background colors and focus indicators are clear per chosen criteria | Measure actual rendered colors, run accessibility tests, screenshots where helpful |
+| **Family switching** | After switching Light → High Contrast, components rebuild/update within proper scope | End-to-end or integration test matching the UI lifecycle mechanism |
 
-Một số quy tắc tương thích là **cùng giá trị** (ví dụ cùng mã palette). Một số quy tắc lại là **phối hợp đúng** giữa các giá trị khác nhau (ví dụ nền dialog khác nền button nhưng vẫn nằm trong bộ màu nhất quán). Vì vậy, trong ứng dụng thật, không nên viết một assertion cứng rằng mọi foreground/background của các component phải giống hệt nhau.
+Some compatibility rules mean **identical values** (such as the same palette ID). Other rules mean **proper coordination** among different values (for example, dialog background differs from button background while staying in a coherent color set). Therefore, in real applications, do not write a rigid assertion that every component's foreground/background must be identical.
 
-Nếu dùng CSS hoặc component library, test có thể kiểm tra theme provider và style được tính toán từ renderer. Nếu dùng GUI desktop, cần kiểm tra hành vi và thuộc tính hiển thị của các widget thật. Mục tiêu là kiểm tra **ràng buộc tương thích được công bố**, không kiểm tra tên class.
+When using CSS or a component library, tests can inspect the theme provider and computed styles from the renderer. When using a desktop GUI, inspect behavior and display properties of real widgets. The goal is testing **declared compatibility constraints**, not class names.
 
-## 8. Luồng kiểm thử khi một họ mới xuất hiện
+## 8. Testing Workflow When a New Family Appears
 
 ```mermaid
 flowchart TD
-    A["Thêm HighContrastUIFactory"] --> B["Liệt kê đủ product type cần tạo"]
-    B --> C["Đăng ký factory mới vào danh sách được hỗ trợ"]
-    C --> D["Chạy shared contract suite trên mọi factory"]
-    D --> E{"Có lỗi contract?"}
-    E -- Có --> F["Sửa behavior/hợp đồng implementation"]
+    A["Add HighContrastUIFactory"] --> B["List all product types to create"]
+    B --> C["Register new factory in supported list"]
+    C --> D["Run shared contract suite on every factory"]
+    D --> E{"Any contract failure?"}
+    E -- Yes --> F["Fix behavior/contract implementation"]
     F --> D
-    E -- Không --> G["Chạy compatibility suite cho từng họ"]
-    G --> H{"Có sản phẩm sai họ hay lệch token?"}
-    H -- Có --> I["Sửa factory hoặc cấu hình sản phẩm"]
+    E -- No --> G["Run compatibility suite for each family"]
+    G --> H{"Wrong-family product or mismatched token?"}
+    H -- Yes --> I["Fix factory or product config"]
     I --> G
-    H -- Không --> J["Chạy kiểm thử đặc tính High Contrast"]
-    J --> K["Integration: chọn họ và dùng client"]
-    K --> L["Hoàn thành khi mọi yêu cầu được xác minh"]
+    H -- No --> J["Run High Contrast specific tests"]
+    J --> K["Integration: select family and use client"]
+    K --> L["Done when all requirements are verified"]
 ```
 
-Từ sơ đồ có thể xây dựng một checklist triển khai:
+From the diagram we can build an implementation checklist:
 
-1. **Giữ nguyên contract:** Họ mới triển khai `UIFactory` hiện có và tạo đủ các loại sản phẩm, không buộc sửa code client sử dụng `UIFactory`.
-2. **Đăng ký đầy đủ:** Factory mới được nhận diện tại composition root/registry và xuất hiện trong tập test case.
-3. **Tái sử dụng test:** Shared contract suite chạy trên **toàn bộ** factory, không chỉ factory mới.
-4. **Bổ sung compatibility:** Kiểm tra ít nhất một tổ hợp gồm tất cả loại sản phẩm của họ mới trong cùng phạm vi sử dụng.
-5. **Kiểm tra yêu cầu riêng:** Với High Contrast, xác nhận những đặc tính đã được đưa vào acceptance criteria; với ứng dụng thật nên có kiểm tra accessibility trên output thực.
-6. **Kiểm thử đường chọn họ:** Người dùng chọn High Contrast và client tạo/sử dụng đúng sản phẩm mà không cần nhánh kiểm tra concrete type.
-7. **Chạy hồi quy:** Các họ Light/Dark tiếp tục hoạt động theo hợp đồng cũ.
+1. **Keep the contract unchanged:** the new family implements the existing `UIFactory` and creates all product types without forcing edits to client code using `UIFactory`.
+2. **Register completely:** the new factory is recognized at the composition root/registry and included in the test case set.
+3. **Reuse tests:** the shared contract suite runs on **all** factories, not just the new one.
+4. **Add compatibility checks:** verify at least one combination containing every product type of the new family within the same usage scope.
+5. **Verify family-specific requirements:** for High Contrast, verify properties included in acceptance criteria; real applications should test accessibility on actual output.
+6. **Test the family selection path:** selecting High Contrast causes the client to create/use the right products without concrete-type branching.
+7. **Run regressions:** Light/Dark families continue working under the existing contract.
 
-Việc thêm họ có thể chỉ yêu cầu **một cột mới** trong ma trận sản phẩm, nhưng số lượng kịch bản kết hợp thực tế tăng lên. Hãy ưu tiên các ranh giới có rủi ro cao và quy tắc tương thích cụ thể, thay vì cố gắng kiểm tra mọi tổ hợp không liên quan.
+Adding a family may require only **one new column** in the product matrix, yet the number of practical combination scenarios increases. Prioritize high-risk boundaries and concrete compatibility rules rather than trying to test every unrelated combination.
 
-## 9. Tổ chức test để mỗi họ mới được kiểm tra tự động
+## 9. Structuring Tests So Every New Family Is Checked Automatically
 
-Một cấu trúc dễ bảo trì khi dùng framework kiểm thử là:
+A maintainable structure when using a testing framework is:
 
 ```text
 UiFactoryContractSuite
@@ -515,12 +515,12 @@ AppIntegrationSuite
   - selectingThemeCreatesCorrectFamily
 ```
 
-Trong JUnit 5, có thể cấp các factory bằng `@MethodSource`, `@ParameterizedTest` hoặc interface test contract. Ví dụ **phác thảo**:
+In JUnit 5, factories can be supplied via `@MethodSource`, `@ParameterizedTest`, or test contract interfaces. **Sketch** example:
 
 ```java
-// Minh họa ý tưởng dùng JUnit 5; phụ thuộc junit-jupiter là cần thiết.
-// Các interface/classes UIFactory, FactoryCase và hàm kiểm tra
-// được định nghĩa trong mã sản xuất hoặc test fixture của dự án.
+// Illustrates the JUnit 5 approach; the junit-jupiter dependency is required.
+// UIFactory, FactoryCase, and check helpers are defined in the project's
+// production code or test fixtures.
 
 @ParameterizedTest(name = "{0}")
 @MethodSource("factoryCases")
@@ -535,21 +535,21 @@ void allFamiliesAreCompatible(FactoryCase testCase) {
 }
 ```
 
-Test **không được phụ thuộc** vào thứ tự phần tử của danh sách factory để xác định họ; mỗi case cần có tên, expected family và factory cụ thể. Nếu dự án lấy factory từ dependency injection hoặc registry, test có thể sinh case trực tiếp từ registry để tránh bỏ sót. Nhưng phải cẩn thận: test chỉ duyệt registry hiện có sẽ **không phát hiện** một họ đáng lẽ được hỗ trợ nhưng chưa được đăng ký. Vì vậy cần một assertion độc lập so khớp với **danh sách họ yêu cầu**.
+Tests **must not depend** on element order in the factory list to identify a family; each case needs an explicit name, expected family, and factory instance. If the project pulls factories from dependency injection or a registry, tests can generate cases directly from the registry to avoid omissions. Be careful, however: a test that only iterates over the current registry **will not catch** a family that ought to be supported but was never registered. Therefore, include an independent assertion matching against the **required families list**.
 
-### Cần công bố rõ expected behavior
+### Explicitly Declaring Expected Behavior
 
-Khi một họ mới có khác biệt có chủ đích, ví dụ dialog High Contrast không dùng animation, hãy xác định đó là:
+When a new family has intentional differences—for instance, High Contrast dialogs disable animations—decide whether that is:
 
-- Một **khác biệt triển khai được phép** vì không phá contract.
-- Một **capability tùy chọn** phải được mô hình hóa trong abstraction nếu client cần quyết định dựa vào nó.
-- Hay một **vi phạm contract** nếu mọi dialog đều bắt buộc thực hiện animation.
+- An **allowed implementation difference** because it does not break the contract.
+- An **optional capability** that must be modeled in the abstraction if clients need to make decisions based on it.
+- Or a **contract violation** if every dialog is required to animate.
 
-Nếu cả Light và Dark đều có một tính năng nhưng High Contrast không, không nên tự động làm yếu contract chung chỉ để test mới PASS. Hãy xem lại yêu cầu và khả năng thay thế của family mới.
+If both Light and Dark have a feature that High Contrast lacks, do not automatically weaken the shared contract just to make the new test PASS. Review the requirements and substitutability of the new family.
 
-## 10. Ví dụ lỗi để thấy vì sao cần hai bộ kiểm thử
+## 10. Failure Example Showing Why Both Test Suites Are Needed
 
-Giả sử một developer sao chép `DarkUIFactory` để tạo `HighContrastUIFactory` và quên đổi một dòng:
+Suppose a developer copies `DarkUIFactory` to create `HighContrastUIFactory` and forgets to change one line:
 
 ```java
 final class HighContrastUIFactory implements UIFactory {
@@ -565,127 +565,127 @@ final class HighContrastUIFactory implements UIFactory {
 
     @Override
     public Dialog createDialog() {
-        return new DarkDialog(); // Sai họ; vẫn là Dialog hợp lệ.
+        return new DarkDialog(); // Wrong family; still a valid Dialog.
     }
 }
 ```
 
-Ở ví dụ này, cả ba sản phẩm đều có thể đáp ứng **hành vi chung**: nút nhấn được, checkbox chuyển trạng thái, dialog mở được.
+In this example, all three products can satisfy **shared behavior**: the button clicks, the checkbox toggles, and the dialog opens.
 
-| Bài kiểm tra | Kết quả có thể xảy ra | Lý do |
+| Test | Possible outcome | Reason |
 | --- | --- | --- |
-| Biên dịch `HighContrastUIFactory` | PASS | `DarkDialog` vẫn implements `Dialog` |
-| Shared contract test | PASS | `DarkDialog.open()` có thể đúng hành vi chung |
-| Compatibility test | **FAIL** | Dialog không thuộc họ High Contrast |
-| Kiểm thử UI tích hợp | Có thể FAIL | Style/focus/độ tương phản của dialog khác bộ thành phần còn lại |
+| Compile `HighContrastUIFactory` | PASS | `DarkDialog` still implements `Dialog` |
+| Shared contract test | PASS | `DarkDialog.open()` can satisfy shared behavior |
+| Compatibility test | **FAIL** | Dialog does not belong to the High Contrast family |
+| Integrated UI test | May FAIL | Dialog's style/focus/contrast differs from the rest of the components |
 
-Cách sửa là tạo hoặc cấp `HighContrastDialog` (hoặc một dialog được cấu hình phù hợp High Contrast) từ `HighContrastUIFactory`. Sau đó chạy lại **cả contract và compatibility test**.
+The fix is creating or providing `HighContrastDialog` (or a dialog configured appropriately for High Contrast) from `HighContrastUIFactory`. Then re-run **both contract and compatibility tests**.
 
-**Câu hỏi quan trọng:** “Factory mới trả về đúng interface” mới chỉ là yêu cầu **cần**. Để bảo đảm một họ sản phẩm, ta còn phải chứng minh **đúng biến thể và tương thích giữa các loại sản phẩm**.
+**Key question:** "The new factory returns the right interfaces" is only a **necessary** condition. To guarantee a product family, we must also prove **the right variant and compatibility across product types**.
 
-## 11. Các lỗi thường gặp khi viết bộ test
+## 11. Common Pitfalls When Writing the Test Suite
 
-### Lỗi 1 — Sao chép test thành một file cho mỗi họ
+### Pitfall 1 — Duplicating Tests into One File per Family
 
-Khi có 5 họ và 12 tình huống hành vi chung, sao chép test sẽ gây nhiều điểm cần cập nhật. Một thay đổi contract dễ được bổ sung cho Light nhưng quên Dark/High Contrast.
+With 5 families and 12 shared behavior scenarios, copying tests creates many places to maintain. A contract change is easily added for Light and forgotten for Dark/High Contrast.
 
-**Cách xử lý:** Dùng shared suite, cấp factory dưới dạng test data. Chỉ đặt test riêng cho hành vi hoặc ràng buộc **thực sự khác nhau**.
+**Fix:** Use a shared suite, passing factories as test data. Write separate tests only for behaviors or constraints that **genuinely differ**.
 
-### Lỗi 2 — Kiểm tra tên concrete class trong shared contract
+### Pitfall 2 — Checking Concrete Class Names Inside the Shared Contract
 
 ```java
-// Không phù hợp cho shared contract của mọi họ:
+// Unsuitable for a shared contract across all families:
 check(factory.createButton() instanceof LightButton, "must be LightButton");
 ```
 
-Đoạn này làm test không thể tái sử dụng cho Dark/High Contrast. Hãy kiểm tra hành vi chung bằng interface; kiểm tra biến thể trong **compatibility suite** với thông tin dự kiến của từng họ.
+This prevents reusing the test for Dark/High Contrast. Check shared behavior through interfaces; check variants in the **compatibility suite** using each family's expected metadata.
 
-### Lỗi 3 — Chỉ thêm case mới mà không kiểm tra đăng ký
+### Pitfall 3 — Adding a New Case Without Checking Registration
 
-Test chạy trên `Light`, `Dark` và `HighContrast` nhưng bộ chọn theme của ứng dụng chưa biết `high-contrast`. Unit test vẫn xanh, người dùng vẫn không chọn được họ mới.
+Tests run on `Light`, `Dark`, and `HighContrast`, yet the application's theme selector does not recognize `high-contrast`. Unit tests stay green while users still cannot choose the new family.
 
-**Cách xử lý:** Thêm integration test qua đường khởi tạo thực tế, đồng thời kiểm tra **toàn bộ họ phải hỗ trợ** được registry phục vụ.
+**Fix:** Add an integration test through the real startup path, and verify that **all required families** are served by the registry.
 
-### Lỗi 4 — Đánh đồng metadata với khả năng truy cập
+### Pitfall 4 — Equating Metadata with Accessibility
 
-`StyleToken.highContrast()==true` không chứng minh chữ/nền hay focus đủ tương phản. Một implementation có thể ghi cờ đúng nhưng render sai.
+`StyleToken.highContrast()==true` does not prove text/background contrast or focus visibility is sufficient. An implementation could set the flag properly yet render poorly.
 
-**Cách xử lý:** Dùng cờ/metadata để kiểm tra ranh giới cấu hình, rồi dùng **computed styles, kiểm tra tương phản thực tế, hành vi bàn phím và focus** để xác nhận đặc tính UI. Không lấy con số tương phản từ dữ liệu tự khai báo làm bằng chứng cuối cùng.
+**Fix:** Use flags/metadata to check configuration boundaries, then use **computed styles, real contrast checks, keyboard behavior, and focus checks** to verify UI properties. Do not treat self-reported contrast numbers as final proof.
 
-### Lỗi 5 — Chỉ kiểm tra từng product riêng lẻ
+### Pitfall 5 — Testing Each Product Only in Isolation
 
-Button, Checkbox và Dialog đều chạy được; nhưng dialog lấy palette Dark trong màn hình High Contrast. Unit test hành vi không phát hiện.
+Button, Checkbox, and Dialog all work individually; yet the dialog picks the Dark palette inside a High Contrast screen. Isolated behavioral unit tests miss this.
 
-**Cách xử lý:** Tạo bộ sản phẩm từ **cùng một factory**, kiểm tra ràng buộc chung và một số luồng phối hợp thực tế.
+**Fix:** Create the product suite from the **same factory**, verify shared constraints, and test realistic coordinated flows.
 
-### Lỗi 6 — Thử mọi tổ hợp giữa các họ dù không được hỗ trợ
+### Pitfall 6 — Testing Every Cross-Family Combination Even When Unsupported
 
-Nếu hợp đồng yêu cầu mọi sản phẩm của một màn hình phải cùng họ, việc test `LightButton` + `DarkDialog` như tổ hợp hợp lệ có thể làm sai yêu cầu. Chỉ kiểm tra **cross-family integration** khi có một use case thực sự cho phép phối hợp giữa các họ.
+If the contract requires all products on a screen to belong to the same family, testing `LightButton` + `DarkDialog` as a valid combination contradicts the requirement. Test **cross-family integration** only when a real use case intentionally allows mixing families.
 
-### Lỗi 7 — Tạo contract test quá đặc thù
+### Pitfall 7 — Making Contract Tests Overly Specific
 
-Ví dụ yêu cầu mọi checkbox phải dùng cùng màu nền xanh như Light, khiến Dark và High Contrast “vi phạm” một chi tiết vốn chưa từng là contract. Shared contract cần mô tả **đầu ra và hành vi chung**, còn chi tiết phong cách nằm trong expected properties của từng họ.
+For example, requiring every checkbox to use the same blue background as Light causes Dark and High Contrast to "violate" a detail that was never part of the contract. Shared contracts must describe **common outputs and behaviors**, while styling details belong in per-family expected properties.
 
-## 12. Chiến lược bao phủ khi số họ tăng
+## 12. Coverage Strategy as the Number of Families Grows
 
-Giả sử có `F` concrete factories và `P` loại sản phẩm. Nếu mỗi loại có `K` tình huống hành vi chung, việc chạy shared contract trên mọi họ có quy mô kiểm tra xấp xỉ **`F × P × K`**. Ta **tái sử dụng mã test**, nhưng số lượt thực thi vẫn tăng theo số họ; đây là điều mong muốn để tránh mất độ bao phủ.
+Suppose there are `F` concrete factories and `P` product types. If each type has `K` shared behavior scenarios, running the shared contract across all families has roughly **`F × P × K`** test executions. We **reuse the test code**, while execution count scales with the number of families; this is desirable to prevent coverage gaps.
 
-Compatibility test cần đánh giá ít nhất **một bộ đủ `P` sản phẩm cho mỗi họ**, sau đó bổ sung các tương tác có ý nghĩa. Không cần tự động thử tất cả tổ hợp khác họ nếu những tổ hợp đó bị cấm theo thiết kế.
+Compatibility tests should evaluate at least **one complete set of `P` products per family**, then add meaningful interactions. There is no need to automatically permute cross-family combinations if those combinations are forbidden by design.
 
-Khi thêm `HighContrast`, tối thiểu nên có:
+When adding `HighContrast`, at a minimum you should have:
 
-| Phạm vi | Light | Dark | High Contrast |
+| Scope | Light | Dark | High Contrast |
 | --- | --- | --- | --- |
-| Shared factory contract | Chạy lại | Chạy lại | **Chạy mới** |
-| Shared product behavior | Chạy lại | Chạy lại | **Chạy mới** |
-| Compatibility toàn họ | Chạy lại | Chạy lại | **Chạy mới** |
-| Tính năng riêng từng họ | Giữ yêu cầu Light | Giữ yêu cầu Dark | **Bổ sung yêu cầu High Contrast** |
-| Chọn factory trong ứng dụng | Chạy hồi quy | Chạy hồi quy | **Xác minh đường mới** |
+| Shared factory contract | Re-run | Re-run | **New run** |
+| Shared product behavior | Re-run | Re-run | **New run** |
+| Whole-family compatibility | Re-run | Re-run | **New run** |
+| Family-specific features | Keep Light rules | Keep Dark rules | **Add High Contrast rules** |
+| Factory selection in app | Regression run | Regression run | **Verify new path** |
 
-Nếu sản phẩm thật có nhiều cấp cấu hình (nền tảng, ngôn ngữ, theme, phiên bản), nên xây dựng test theo **những trục biến thiên có ràng buộc thực tế**. Không tự động nhân tất cả tổ hợp nếu nhiều trục độc lập và đã được test riêng.
+If a real product has multiple configuration axes (platform, language, theme, version), structure tests around **axes with real mutual constraints**. Do not automatically multiply every combination if multiple axes are independent and tested separately.
 
-## 13. Bài tập thực hành: thêm họ Solarized
+## 13. Practice Exercise: Adding the Solarized Family
 
-Giữ nguyên `UIFactory` với ba phương thức `createButton()`, `createCheckbox()`, `createDialog()`. Sản phẩm có các hành vi như ví dụ Java, nhưng hãy thêm họ thứ tư **Solarized**.
+Keep `UIFactory` with its three methods `createButton()`, `createCheckbox()`, and `createDialog()`. Products have the same behaviors as the Java example, but add a fourth family: **Solarized**.
 
-Nhiệm vụ:
+Tasks:
 
-1. Thêm một cột Solarized vào ma trận `Button`/`Checkbox`/`Dialog`. Xác định ba biến thể tương ứng, dùng class riêng hoặc cấu hình có chủ đích.
-2. Tạo `SolarizedUIFactory` implements `UIFactory`, không sửa `SettingsScreen`.
-3. Thêm một `FactoryCase("Solarized", ...)` vào dữ liệu test. Không viết một bản `runSharedContractSolarized` sao chép riêng.
-4. Kiểm tra ba product có cùng `Theme.SOLARIZED` và cùng palette được khai báo.
-5. Giả lập lỗi `SolarizedUIFactory.createCheckbox()` trả về checkbox Dark. Cho biết suite nào phải báo lỗi và tại sao.
-6. Thêm một đường kiểm tra rằng theme Solarized có thể được chọn qua composition root/registry, ngoài việc factory có thể được `new` trực tiếp trong test.
-7. Chỉ ra một yêu cầu riêng của Solarized có thể kiểm tra bằng test khác nhưng **không nên bắt Light/Dark/High Contrast phải tuân theo**.
+1. Add a Solarized column to the `Button`/`Checkbox`/`Dialog` matrix. Define the three corresponding variants, using separate classes or intentional configuration.
+2. Create `SolarizedUIFactory` implementing `UIFactory`, without editing `SettingsScreen`.
+3. Add a `FactoryCase("Solarized", ...)` to the test data. Do not write a duplicated `runSharedContractSolarized`.
+4. Verify all three products carry `Theme.SOLARIZED` and the declared palette.
+5. Simulate a bug where `SolarizedUIFactory.createCheckbox()` returns a Dark checkbox. State which suite must fail and why.
+6. Add a check proving the Solarized theme can be selected via the composition root/registry, in addition to instantiating the factory directly in tests.
+7. Name one Solarized-specific requirement that can be verified in a separate test but **should not be imposed on Light/Dark/High Contrast**.
 
-**Gợi ý đáp án:** Khi bổ sung giá trị `SOLARIZED` vào enum/theme registry, sửa expected case và triển khai factory mới, **shared contract test phải dùng nguyên**. Compatibility suite cần biết expected family/palette cho Solarized. Nếu checkbox từ họ Dark, test hành vi `toggle()` có thể vẫn PASS nhưng test tương thích phải FAIL.
+**Answer hint:** After adding `SOLARIZED` to the theme enum/registry, updating expected cases, and implementing the new factory, **shared contract tests must remain untouched**. The compatibility suite needs to know the expected family/palette for Solarized. If the checkbox comes from the Dark family, the `toggle()` behavior test may still PASS, while the compatibility test must FAIL.
 
-### Thử thêm một loại sản phẩm thay vì họ
+### Try Adding a Product Type Instead of a Family
 
-Sau bài tập trên, giả sử có yêu cầu thêm `Slider` cho **mọi** họ. Hãy giải thích vì sao lúc này ta không thể chỉ thêm một `FactoryCase`. Hợp đồng `UIFactory` phải có `createSlider()`, mọi concrete factory phải triển khai khả năng đó và shared contract suite cần bổ sung các ca kiểm tra `Slider`. Đây là khác biệt quan trọng giữa **thêm cột (họ)** và **thêm hàng (loại)** trong ma trận Abstract Factory.
+After the exercise above, suppose a requirement asks to add `Slider` for **all** families. Explain why adding one `FactoryCase` is no longer enough here. The `UIFactory` contract must gain `createSlider()`, every concrete factory must implement it, and the shared contract suite must add `Slider` test cases. This is the crucial difference between **adding a column (family)** and **adding a row (type)** in the Abstract Factory matrix.
 
-## 14. Rubric tự đánh giá
+## 14. Self-Assessment Rubric
 
-| Tiêu chí | Điểm tối đa | Dấu hiệu đạt |
+| Criterion | Max points | Passing indicator |
 | --- | ---: | --- |
-| Giữ nguyên hợp đồng chung khi thêm họ | 20 | `UIFactory` và client không phải thêm điều kiện chọn concrete product |
-| Tái sử dụng contract test | 25 | Cùng test suite chạy với Light/Dark/High Contrast và họ mới |
-| Kiểm tra tính tương thích | 25 | Bắt được trường hợp factory tạo sản phẩm đúng interface nhưng sai họ/palette |
-| Kiểm tra yêu cầu riêng và tích hợp | 20 | Yêu cầu riêng của họ mới và đường lựa chọn factory đều được xác minh |
-| Đảm bảo bao phủ và tính dễ bảo trì | 10 | Có danh sách họ được hỗ trợ, không bỏ sót factory và không sao chép test không cần thiết |
-| **Tổng** | **100** | |
+| Preserving shared contract when adding a family | 20 | `UIFactory` and clients need no concrete-product conditionals |
+| Reusing contract tests | 25 | Same test suite runs for Light/Dark/High Contrast and the new family |
+| Verifying compatibility | 25 | Catches a factory returning interface-valid products from the wrong family/palette |
+| Verifying specific requirements and integration | 20 | Both new-family requirements and factory-selection path are verified |
+| Coverage and maintainability | 10 | Supported family list exists, no omitted factories, no unnecessary test duplication |
+| **Total** | **100** | |
 
-## 15. Checklist trước khi chấp nhận họ sản phẩm mới
+## 15. Acceptance Checklist for a New Product Family
 
-- [ ] Concrete factory mới triển khai đủ các phương thức của abstract factory.
-- [ ] Mỗi product đáp ứng **hợp đồng hành vi chung** của loại sản phẩm tương ứng.
-- [ ] Factory mới tham gia **shared contract suite** giống tất cả factory cũ.
-- [ ] Danh sách factory được kiểm thử bao phủ đủ các họ ứng dụng công bố hỗ trợ.
-- [ ] Các product trong cùng một factory tương thích về họ và những tài nguyên phụ thuộc nhau.
-- [ ] Compatibility suite phát hiện được lỗi trả về sản phẩm thuộc một họ khác.
-- [ ] Những yêu cầu riêng của họ mới có test hoặc bằng chứng kiểm chứng phù hợp.
-- [ ] Composition root/registry chọn được factory mới và client tiếp tục dùng abstraction.
-- [ ] Kiểm thử hồi quy của các họ hiện có vẫn đạt.
-- [ ] Các giới hạn của bài kiểm tra mô phỏng đã được phân biệt với xác minh hành vi/render thực tế.
+- [ ] The new concrete factory implements all methods of the abstract factory.
+- [ ] Each product satisfies the **shared behavioral contract** of its product type.
+- [ ] The new factory participates in the **shared contract suite** just like all existing factories.
+- [ ] The tested factory list covers all families the application claims to support.
+- [ ] Products from the same factory are compatible in family and interdependent resources.
+- [ ] The compatibility suite catches returning a product from a different family.
+- [ ] New-family-specific requirements have appropriate tests or verification evidence.
+- [ ] Composition root/registry can select the new factory and clients keep using abstractions.
+- [ ] Regression tests for existing families still pass.
+- [ ] Limitations of simulated tests are distinguished from real behavior/render verification.
 
-**Ghi nhớ:** Thêm một họ sản phẩm không chỉ là thêm concrete factory và các biến thể tương ứng. Cần **chạy lại contract test chung trên mọi họ**, **mở rộng compatibility test cho họ mới** và **kiểm tra đường lựa chọn factory trong ứng dụng**. Contract đúng đảm bảo mỗi loại sản phẩm có thể thay thế qua abstraction; kiểm tra tương thích mới đảm bảo các sản phẩm được tạo ra thực sự thuộc về cùng một họ.
+**Key takeaway:** Adding a product family is not just adding a concrete factory and matching variants. You must **re-run shared contract tests across all families**, **extend compatibility tests for the new family**, and **verify the factory-selection path in the application**. A solid contract guarantees each product type is substitutable via abstractions; compatibility checks ensure created products genuinely belong to the same family.

@@ -1,45 +1,45 @@
-# Kiểm tra định dạng, phân tích tĩnh và các cổng chất lượng
+# Formatting Checks, Static Analysis, and Quality Gates
 
-Một dự án Java có thể biên dịch thành công nhưng vẫn chứa mã khó đọc, quy tắc đặt tên không thống nhất, lỗi tiềm ẩn hoặc rủi ro khó phát hiện bằng unit test thông thường. Vì vậy, quy trình build thường bổ sung các bước kiểm tra định dạng, phân tích tĩnh và các cổng chất lượng (quality gates). Những bước này giúp nhóm phát hiện vấn đề sớm, thống nhất tiêu chuẩn mã nguồn và quyết định khi nào một thay đổi đủ điều kiện được tích hợp hoặc phát hành.
+A Java project can compile cleanly yet still contain hard-to-read code, inconsistent naming conventions, latent bugs, or risks difficult to catch with ordinary unit tests. Consequently, build workflows often add formatting checks, static analysis, and **quality gates**. These steps help teams detect issues early, standardize source code norms, and decide when a change is eligible for integration or release.
 
-Các công cụ này có mục đích khác nhau. Formatter tự động chuẩn hóa cách trình bày mã nguồn; linter và static analyzer tìm các mẫu code đáng ngờ hoặc vi phạm quy ước; test kiểm tra hành vi khi chương trình chạy; coverage đo phần mã được test thực thi; quality gate tổng hợp các điều kiện cần đạt và có thể làm build thất bại nếu vi phạm. Khi cấu hình đúng, terminal, IDE và CI thực hiện cùng một chính sách, còn báo cáo giúp lập trình viên hiểu và xử lý từng vấn đề.
+These tools serve distinct purposes. Formatters automatically standardize source presentation; linters and static analyzers find suspicious code patterns or convention violations; tests verify runtime behavior; coverage measures how much code tests execute; and quality gates aggregate required conditions and can fail the build on violation. When properly configured, the terminal, IDE, and CI enforce the same policy, while reports help developers understand and fix each issue.
 
-## 1. Những lớp kiểm tra trong quy trình chất lượng
+## 1. Check Layers in a Quality Pipeline
 
-Không có một công cụ đơn lẻ nào chứng minh mã nguồn hoàn toàn đúng. Một quy trình chất lượng thường kết hợp nhiều lớp, mỗi lớp phát hiện một loại vấn đề.
+No single tool proves source code is completely defect-free. A quality workflow typically combines multiple layers, each catching a different class of problems.
 
-| Lớp kiểm tra | Mục tiêu | Ví dụ công cụ/kỹ thuật |
+| Check Layer | Goal | Example Tools/Techniques |
 |---|---|---|
-| Formatting | Chuẩn hóa cách trình bày mã nguồn | Spotless, google-java-format, formatter của IDE |
-| Style/lint | Kiểm tra quy ước và mẫu code không mong muốn | Checkstyle, PMD |
-| Static analysis | Phát hiện lỗi tiềm ẩn mà không cần chạy ứng dụng | SpotBugs, Error Prone, SonarQube analyzers |
-| Compile checks | Xác nhận source hợp lệ với compiler và cấu hình | `javac`, `-Xlint`, `-Werror` |
-| Automated tests | Kiểm tra hành vi khi thực thi | JUnit, TestNG, integration tests |
-| Coverage | Đo mức độ code được thực thi bởi test | JaCoCo |
-| Dependency/security checks | Phát hiện dependency hoặc cấu hình có rủi ro | Dependency vulnerability scanners, dependency verification |
-| Quality gate | Quyết định build có đạt điều kiện để tiếp tục hay không | Gradle `check`, Maven `verify`, SonarQube Quality Gate, CI rules |
+| Formatting | Standardize source code presentation | Spotless, google-java-format, IDE formatters |
+| Style/lint | Enforce conventions and disallow undesirable patterns | Checkstyle, PMD |
+| Static analysis | Detect latent bugs without running the application | SpotBugs, Error Prone, SonarQube analyzers |
+| Compile checks | Verify sources satisfy compiler and configuration rules | `javac`, `-Xlint`, `-Werror` |
+| Automated tests | Verify runtime behavior | JUnit, TestNG, integration tests |
+| Coverage | Measure how much code tests execute | JaCoCo |
+| Dependency/security checks | Detect risky dependencies or configurations | Dependency vulnerability scanners, dependency verification |
+| Quality gate | Decide whether the build meets criteria to proceed | Gradle `check`, Maven `verify`, SonarQube Quality Gate, CI rules |
 
-Một số lớp có thể chạy ở nhiều thời điểm. Formatter có thể được chạy ngay khi lưu file; static analysis có thể chạy trong IDE hoặc CI; quality gate thường được áp dụng ở pull request và pipeline phát hành.
+Some layers can run at multiple points. Formatters can run on file save; static analysis can run in the IDE or CI; quality gates are commonly enforced on pull requests and release pipelines.
 
 ```mermaid
 flowchart TD
-    A["Thay đổi mã nguồn"] --> B["Format check"]
-    B --> C["Compile và compiler warnings"]
+    A["Source code change"] --> B["Format check"]
+    B --> C["Compile and compiler warnings"]
     C --> D["Static analysis"]
     D --> E["Unit / integration tests"]
-    E --> F["Coverage và báo cáo"]
-    F --> G{"Quality gate đạt?"}
-    G -->|Không| H["Trả lỗi và báo cáo cho nhóm"]
-    G -->|Có| I["Cho phép tích hợp / phát hành theo chính sách"]
+    E --> F["Coverage and reports"]
+    F --> G{"Quality gate passed?"}
+    G -->|No| H["Return errors and reports to the team"]
+    G -->|Yes| I["Allow integration / release per policy"]
 ```
 
-Sơ đồ là một luồng khái quát. Build thực tế có thể chạy một số bước song song hoặc theo task graph; điều quan trọng là gate cuối cùng phải đợi đủ kết quả mà chính sách yêu cầu.
+This diagram shows a conceptual flow. Actual builds may run some steps in parallel or according to the task graph; what matters is that the final gate waits for all results required by policy.
 
-## 2. Formatting: chuẩn hóa cách trình bày mã nguồn
+## 2. Formatting: Standardizing Code Presentation
 
-Formatting là việc áp dụng quy tắc thống nhất cho khoảng trắng, thụt lề, dấu ngoặc, xuống dòng, import và cách bố trí code. Mục tiêu là giảm khác biệt trình bày giữa các thành viên, giúp review tập trung vào logic và tránh tranh luận lặp lại về phong cách cá nhân.
+Formatting applies consistent rules for whitespace, indentation, braces, line breaks, imports, and code layout. The goal is reducing presentation differences across team members, keeping code reviews focused on logic, and avoiding repetitive debates over personal style.
 
-Ví dụ, hai đoạn code sau có thể có hành vi giống nhau nhưng hình thức khác nhau:
+For example, the two snippets below share identical behavior yet differ in appearance:
 
 ```java
 public class PriceCalculator{public int total(int price,int quantity){return price*quantity;}}
@@ -53,28 +53,28 @@ public class PriceCalculator {
 }
 ```
 
-Formatter tự động đưa code về một kiểu trình bày đã chọn. Nó không chứng minh thuật toán đúng, không thay thế test và cũng không nhất thiết phát hiện lỗi logic.
+A formatter automatically brings code to a chosen presentation style. It does not prove algorithms are correct, replace testing, or necessarily detect logic bugs.
 
-### 2.1. Formatter và format check
+### 2.1. Formatter vs. Format Check
 
-Hai thao tác cần được phân biệt:
+Two operations must be distinguished:
 
-- **Format/apply:** sửa file để tuân theo quy tắc.
-- **Format check:** chỉ kiểm tra file đã tuân theo quy tắc hay chưa; nếu chưa, trả lỗi và yêu cầu lập trình viên định dạng lại.
+- **Format/apply:** modifies files to comply with rules.
+- **Format check:** checks only whether files comply; if not, fails and requires the developer to reformat.
 
-Trong môi trường phát triển, lập trình viên có thể chạy formatter để sửa tự động. Trong CI, thường dùng chế độ check để build không tự thay đổi source tree. Nhờ đó, một pull request không thể vượt qua gate khi code chưa được format theo chuẩn chung.
+In development environments, developers can run the formatter to fix files automatically. In CI, check mode is normally used so the build does not modify the source tree itself. This prevents a pull request from passing the gate when code does not match the shared standard.
 
-### 2.2. Chọn một formatter và pin phiên bản
+### 2.2. Choosing One Formatter and Pinning Its Version
 
-Một nhóm nên chọn một formatter làm chuẩn, ví dụ google-java-format hoặc quy tắc Spotless đã cấu hình. Cần pin phiên bản formatter vì bản mới có thể thay đổi cách xuống dòng hoặc xử lý một số cấu trúc Java. Nếu mỗi IDE hoặc máy dùng phiên bản khác, cùng một file có thể bị thay đổi qua lại.
+A team should pick one standard formatter, such as `google-java-format` or configured Spotless rules. Pin the formatter version because newer versions can change line wrapping or how certain Java constructs are formatted. If different IDEs or machines use different versions, the same file can flip back and forth.
 
-Nên lưu cấu hình formatter trong repository hoặc build logic dùng chung. IDE có thể tự động format khi lưu, nhưng cần dùng cùng formatter và phiên bản tương ứng với build.
+Store formatter configuration in the repository or shared build logic. IDEs can auto-format on save, provided they use the exact same formatter and version as the build.
 
 ### 2.3. `.editorconfig`
 
-`.editorconfig` giúp chia sẻ một số thiết lập editor phổ biến như charset, line ending, indentation và khoảng trắng cuối dòng.
+`.editorconfig` helps share common editor settings such as charset, line endings, indentation, and trailing whitespace.
 
-Ví dụ:
+Example:
 
 ```ini
 root = true
@@ -94,11 +94,11 @@ indent_style = space
 indent_size = 2
 ```
 
-Editor hỗ trợ EditorConfig sẽ đọc các thiết lập này khi mở/lưu file. Tuy nhiên, `.editorconfig` không thay thế formatter: nó không định dạng lại toàn bộ cấu trúc Java như import, wrapping hay vị trí dấu ngoặc.
+Editors supporting EditorConfig apply these settings when opening or saving files. However, `.editorconfig` does not replace a formatter: it does not reformat full Java structures such as imports, wrapping, or brace placement.
 
-### 2.4. Dùng Spotless trong Gradle
+### 2.4. Using Spotless in Gradle
 
-Spotless cung cấp task áp dụng và kiểm tra formatting. Ví dụ Groovy DSL:
+Spotless provides tasks to apply and check formatting. Groovy DSL example:
 
 ```groovy
 plugins {
@@ -118,26 +118,26 @@ tasks.named('check') {
 }
 ```
 
-Các task chính:
+Main tasks:
 
 ```bash
-# Sửa source theo formatter
+# Format sources
 ./gradlew spotlessApply
 
-# Chỉ kiểm tra, không sửa source
+# Check only, without modifying sources
 ./gradlew spotlessCheck
 
-# Chạy các bước verification được nối vào lifecycle check
+# Run verification steps wired into the check lifecycle
 ./gradlew check
 ```
 
-Ví dụ dùng phiên bản plugin và formatter minh họa; hãy chọn phiên bản đã được nhóm kiểm thử. `spotlessApply` thay đổi file trong working tree. `spotlessCheck` là task phù hợp cho CI. Việc nối `spotlessCheck` vào `check` giúp một lệnh chuẩn của dự án bao gồm cả format gate.
+This example uses illustrative plugin and formatter versions; choose versions tested by your team. `spotlessApply` modifies files in the working tree. `spotlessCheck` is the appropriate task for CI. Wiring `spotlessCheck` into `check` ensures a single standard project command covers the format gate.
 
-Nếu build có nhiều module, hãy quyết định formatter được cấu hình ở root project hay trong convention plugin để tất cả module áp dụng cùng quy tắc. Không để một module dùng Google Java Format còn module khác dùng formatter riêng nếu không có lý do kiến trúc rõ ràng.
+In multi-module builds, decide whether the formatter is configured at the root project or in a convention plugin so every module follows the same rules. Avoid letting one module use Google Java Format while another uses a different formatter without a clear architectural reason.
 
-### 2.5. Dùng Spotless trong Maven
+### 2.5. Using Spotless in Maven
 
-Spotless cũng có Maven plugin. Ví dụ cấu hình rút gọn:
+Spotless also provides a Maven plugin. Condensed configuration example:
 
 ```xml
 <plugin>
@@ -162,39 +162,39 @@ Spotless cũng có Maven plugin. Ví dụ cấu hình rút gọn:
 </plugin>
 ```
 
-Chạy:
+Run:
 
 ```bash
-# Áp dụng formatting
+# Apply formatting
 ./mvnw spotless:apply
 
-# Kiểm tra formatting
+# Check formatting
 ./mvnw spotless:check
 
-# Chạy lifecycle đến verify, bao gồm execution đã gắn vào phase
+# Run lifecycle up to verify, including bound executions
 ./mvnw verify
 ```
 
-Tên goal và cấu hình chi tiết cần khớp với phiên bản plugin được pin trong dự án. Cũng như Gradle, chỉ nên dùng `apply` để sửa file ở môi trường phát triển; CI nên thực hiện `check`.
+Goal names and exact configuration must match the pinned plugin version in the project. As with Gradle, use `apply` only to fix files during development; CI should run `check`.
 
-## 3. Style checking và lint
+## 3. Style Checking and Linting
 
-Style checker kiểm tra các quy ước mà nhóm muốn áp dụng cho source code: tên class/method, import, độ dài dòng, modifier, Javadoc, cấu trúc package hoặc các mẫu code bị cấm. Một số rule chỉ liên quan đến khả năng đọc; rule khác có thể ngăn lỗi phổ biến.
+Style checkers verify conventions a team wants to enforce across source code: class/method naming, imports, line length, modifiers, Javadoc, package structure, or forbidden code patterns. Some rules relate solely to readability; others prevent common errors.
 
-Style checker thường phân tích source code hoặc cấu trúc cú pháp. Nó không nhất thiết hiểu đầy đủ ngữ nghĩa runtime của ứng dụng.
+Style checkers usually inspect source code or syntax trees. They do not necessarily understand the application's full runtime semantics.
 
 ### 3.1. Checkstyle
 
-Checkstyle kiểm tra Java source theo bộ rule đã cấu hình. Các rule có thể bao gồm:
+Checkstyle checks Java sources against a configured ruleset. Rules can cover:
 
-- Quy tắc đặt tên class, method, field và constant.
-- Import không dùng hoặc import wildcard.
-- Indentation, line length và khoảng trắng.
-- Modifier và thứ tự khai báo.
-- Javadoc và comment.
-- Các quy ước cấu trúc source.
+- Naming conventions for classes, methods, fields, and constants.
+- Unused imports or wildcard imports.
+- Indentation, line length, and whitespace.
+- Modifiers and declaration ordering.
+- Javadoc and comments.
+- Source structural conventions.
 
-Một file cấu hình Checkstyle có thể được lưu tại `config/checkstyle/checkstyle.xml`. Ví dụ Gradle:
+A Checkstyle config file can be stored at `config/checkstyle/checkstyle.xml`. Gradle example:
 
 ```groovy
 plugins {
@@ -210,9 +210,9 @@ checkstyle {
 }
 ```
 
-Gradle Checkstyle plugin tạo các task phân tích source set, thường gồm `checkstyleMain` và `checkstyleTest`, cùng các task report tương ứng. Plugin tích hợp các task kiểm tra vào lifecycle `check` theo convention của nó.
+The Gradle Checkstyle plugin creates tasks analyzing source sets, typically `checkstyleMain` and `checkstyleTest`, along with corresponding report tasks. By convention, the plugin wires check tasks into the `check` lifecycle.
 
-Có thể chạy riêng:
+You can run individually:
 
 ```bash
 ./gradlew checkstyleMain
@@ -220,11 +220,11 @@ Có thể chạy riêng:
 ./gradlew check
 ```
 
-Khi đặt `maxWarnings = 0`, warning vượt ngưỡng sẽ làm task thất bại. `ignoreFailures = false` giữ hành vi fail khi có vi phạm theo cấu hình task. Nếu nhóm mới áp dụng Checkstyle cho codebase cũ, nên có kế hoạch xử lý baseline thay vì bật một bộ rule quá nghiêm ngặt khiến hàng nghìn vi phạm cũ chặn mọi thay đổi.
+When `maxWarnings = 0` is set, exceeding the warning limit fails the task. `ignoreFailures = false` preserves failure behavior on violations per task configuration. When adopting Checkstyle on a legacy codebase, establish a baseline plan instead of enabling an overly strict ruleset where thousands of existing violations block every change.
 
-### 3.2. Checkstyle trong Maven
+### 3.2. Checkstyle in Maven
 
-Maven Checkstyle Plugin có goal `check` để kiểm tra vi phạm và có thể gắn vào phase `verify`:
+The Maven Checkstyle Plugin has a `check` goal to detect violations and can bind to the `verify` phase:
 
 ```xml
 <plugin>
@@ -248,27 +248,27 @@ Maven Checkstyle Plugin có goal `check` để kiểm tra vi phạm và có th�
 </plugin>
 ```
 
-Chạy kiểm tra độc lập:
+Run standalone check:
 
 ```bash
 ./mvnw checkstyle:check
 ```
 
-Hoặc chạy `./mvnw verify` để thực hiện theo lifecycle đã cấu hình. Đường dẫn config có thể được chia sẻ qua parent POM hoặc một file trong repository. Cần bảo đảm CI dùng cùng file cấu hình và phiên bản plugin như local.
+Or run `./mvnw verify` to execute through the configured lifecycle. Config locations can be shared via a parent POM or a repository file. Ensure CI uses the exact same config file and plugin version as local builds.
 
 ### 3.3. PMD
 
-PMD phân tích source để tìm các mẫu code có thể gây vấn đề hoặc làm giảm chất lượng, ví dụ:
+PMD analyzes source code to detect problematic or quality-degrading patterns, such as:
 
-- Biến hoặc tham số không được sử dụng.
-- Nhánh điều kiện hoặc code không thể đạt tới.
-- Khối code quá phức tạp.
-- Sử dụng API hoặc mẫu code đáng ngờ.
-- Một số lỗi logic phổ biến và vi phạm quy ước.
+- Unused variables or parameters.
+- Unreachable conditional branches or dead code.
+- Overly complex code blocks.
+- Suspicious API usage or code idioms.
+- Common logic pitfalls and convention violations.
 
-PMD có các rule set mặc định và cho phép nhóm tự định nghĩa rule set. Không nên bật mọi rule chỉ vì chúng có sẵn; cần chọn rule phù hợp với ngôn ngữ, framework và mục tiêu của dự án.
+PMD ships default rulesets and lets teams define custom rulesets. Do not enable every rule simply because it exists; select rules suited to your language version, frameworks, and project goals.
 
-Gradle ví dụ:
+Gradle example:
 
 ```groovy
 plugins {
@@ -292,9 +292,9 @@ tasks.withType(Pmd).configureEach {
 }
 ```
 
-Gradle PMD plugin cung cấp task như `pmdMain`, `pmdTest`; task kiểm tra tương ứng được tích hợp vào lifecycle `check`. Report HTML giúp lập trình viên đọc vi phạm, còn XML thuận tiện cho CI hoặc hệ thống thu thập kết quả.
+The Gradle PMD plugin provides tasks such as `pmdMain` and `pmdTest`; the corresponding verification tasks are wired into the `check` lifecycle. HTML reports help developers read violations, while XML suits CI or result-collection systems.
 
-Maven ví dụ:
+Maven example:
 
 ```xml
 <plugin>
@@ -317,26 +317,26 @@ Maven ví dụ:
 </plugin>
 ```
 
-Có thể chạy `./mvnw pmd:check` hoặc `./mvnw verify` theo cấu hình. PMD cũng tạo report; hãy lưu report CI ngay cả khi gate thất bại để người phát triển biết rule nào bị vi phạm.
+You can run `./mvnw pmd:check` or `./mvnw verify` according to configuration. PMD also generates reports; save CI reports even when the gate fails so developers see which rules were violated.
 
-## 4. Static analysis: tìm lỗi tiềm ẩn mà không cần chạy ứng dụng
+## 4. Static Analysis: Finding Latent Bugs Without Running the Application
 
-Static analysis phân tích source, bytecode hoặc metadata để phát hiện vấn đề mà compiler và test chưa chắc bắt được. Công cụ có thể tìm null dereference tiềm ẩn, tài nguyên không được đóng, điều kiện logic bất thường, lỗi equals/hashCode, xử lý exception không hợp lý hoặc các API nguy hiểm.
+Static analysis inspects source code, bytecode, or metadata to detect issues that neither the compiler nor tests are guaranteed to catch. Tools can spot potential null dereferences, unclosed resources, anomalous conditional logic, `equals`/`hashCode` flaws, improper exception handling, or dangerous APIs.
 
-Kết quả là các **finding** hoặc **issue** với mức độ nghiêm trọng, vị trí file/dòng, rule và mô tả. Static analyzer không phải oracle tuyệt đối: có thể có false positive (cảnh báo không phải lỗi thật) và false negative (bỏ sót lỗi thật).
+Results are reported as **findings** or **issues** with severity, file/line location, rule name, and description. Static analyzers are not infallible oracles: they can produce false positives (warnings that are not real bugs) and false negatives (missed real bugs).
 
 ### 4.1. SpotBugs
 
-SpotBugs phân tích Java bytecode để tìm các mẫu bug phổ biến. Vì nó phân tích class đã biên dịch, nó cần bước compile hoàn thành trước khi phân tích. Một số nhóm lỗi mà SpotBugs có thể phát hiện:
+SpotBugs analyzes Java bytecode to find common bug patterns. Because it inspects compiled classes, compilation must complete beforehand. Categories SpotBugs can detect include:
 
-- Null pointer dereference có khả năng xảy ra.
-- Sai sót trong `equals`/`hashCode`.
-- Resource hoặc stream không được đóng đúng cách.
-- Đồng bộ hóa thread không an toàn.
-- Sử dụng API có khả năng gây lỗi.
-- Một số vấn đề về serialization và bảo mật.
+- Potential null pointer dereferences.
+- Mistakes in `equals`/`hashCode`.
+- Unclosed resources or streams.
+- Unsafe thread synchronization.
+- Error-prone API usage.
+- Certain serialization and security issues.
 
-Gradle dùng plugin SpotBugs bên ngoài. Ví dụ cấu hình minh họa:
+Gradle uses an external SpotBugs plugin. Illustrative configuration:
 
 ```groovy
 plugins {
@@ -362,11 +362,11 @@ tasks.named('check') {
 }
 ```
 
-Plugin version và SpotBugs engine version cần được chọn theo tương thích Gradle/JDK của dự án. Tên task/report API có thể khác giữa các thế hệ plugin; kiểm tra tài liệu của phiên bản đang dùng trước khi áp dụng cấu hình. Với dự án nhiều source set, cân nhắc thêm task cho test hoặc source set riêng nếu cần.
+Plugin and SpotBugs engine versions should be chosen for Gradle/JDK compatibility. Task names and report APIs can vary across plugin generations; check the documentation for the version in use before applying configuration. In projects with multiple source sets, consider adding tasks for tests or custom source sets if needed.
 
-### 4.2. SpotBugs trong Maven
+### 4.2. SpotBugs in Maven
 
-Maven có SpotBugs Plugin để phân tích bytecode. Có thể cấu hình goal kiểm tra trong lifecycle `verify`:
+Maven has a SpotBugs Plugin to analyze bytecode. The check goal can be bound to the `verify` lifecycle:
 
 ```xml
 <plugin>
@@ -389,55 +389,55 @@ Maven có SpotBugs Plugin để phân tích bytecode. Có thể cấu hình goal
 </plugin>
 ```
 
-Các giá trị version và threshold trong ví dụ là minh họa. Cần kiểm tra tài liệu plugin để xác nhận ngưỡng và goal phù hợp. Việc tăng `effort` có thể làm phân tích sâu hơn và tốn thời gian hơn; threshold thấp hơn thường phát hiện nhiều finding hơn và có thể tăng false positives.
+Version and threshold values in the example are illustrative. Consult plugin documentation to confirm appropriate thresholds and goals. Increasing `effort` can deepen analysis at higher runtime cost; lower thresholds generally surface more findings and may increase false positives.
 
 ### 4.3. Error Prone
 
-Error Prone là công cụ phân tích được tích hợp với quá trình biên dịch Java, giúp phát hiện nhiều lỗi lập trình ở mức source/compile như so sánh chuỗi không đúng, sử dụng API sai hoặc các cấu trúc dễ gây bug. Nó có thể làm compiler báo lỗi đối với các pattern được cấu hình ở mức severity tương ứng.
+Error Prone is an analyzer integrated into the Java compilation process, catching many programming errors at source/compile time such as incorrect string comparisons, misused APIs, or bug-prone constructs. It can cause the compiler to emit errors for patterns configured at matching severity levels.
 
-Error Prone có thể được tích hợp qua compiler/plugin phù hợp với Gradle hoặc Maven. Vì nó can thiệp vào compiler, cần đồng bộ JDK, compiler args và version giữa local/CI. Không nên thêm Error Prone vào dự án mà chưa xác nhận tương thích với JDK và build tool đang sử dụng.
+Error Prone can be integrated via compatible compiler/plugin setups in Gradle or Maven. Because it hooks into the compiler, synchronize JDK, compiler arguments, and versions across local and CI environments. Do not add Error Prone to a project without confirming compatibility with your JDK and build tool.
 
 ### 4.4. SonarQube
 
-SonarQube phân tích mã nguồn và tổng hợp các loại issue như bug, vulnerability, code smell, coverage và duplication tùy ngôn ngữ, plugin và cấu hình. SonarQube Server có thể áp dụng **Quality Gate** để quyết định một analysis có đạt điều kiện hay không.
+SonarQube analyzes source code and aggregates issue types such as bugs, vulnerabilities, code smells, coverage, and duplication depending on language, plugins, and configuration. SonarQube Server can enforce a **Quality Gate** to decide whether an analysis passes.
 
-Một số điều kiện gate thường gặp:
+Common gate conditions include:
 
-- Không có bug mới ở mức nghiêm trọng đã chọn.
-- Không có vulnerability mới chưa được xử lý.
-- Coverage trên code mới đạt ngưỡng tối thiểu.
-- Duplication trên code mới nằm dưới ngưỡng.
-- Reliability/Security/Maintainability rating đạt yêu cầu.
+- Zero new bugs at the selected severity level.
+- Zero unresolved new vulnerabilities.
+- Coverage on new code meets a minimum threshold.
+- Duplication on new code stays below a threshold.
+- Reliability/Security/Maintainability ratings meet requirements.
 
-Không nên chỉ nhìn một điểm số tổng hợp. Cần hiểu metric nào đang làm gate thất bại, issue nằm ở code mới hay code cũ, và cách tổ chức đặt quality profile/quality gate.
+Do not rely solely on a single summary score. Understand which metric is failing the gate, whether issues are in new or legacy code, and how the organization defines quality profiles and quality gates.
 
-## 5. Tests và coverage trong bức tranh chất lượng
+## 5. Tests and Coverage in the Quality Picture
 
-Static analysis kiểm tra cấu trúc và các pattern mà không cần chạy ứng dụng. Test thực thi code với input cụ thể để kiểm tra kết quả. Coverage đo phần code được thực thi trong quá trình test; nó không đo trực tiếp chất lượng assertion hoặc khả năng phát hiện bug.
+Static analysis checks structure and patterns without running the application. Tests execute code with concrete inputs to verify outcomes. Coverage measures how much code executed during tests; it does not directly measure assertion quality or defect-detection effectiveness.
 
-### 5.1. Unit test và integration test
+### 5.1. Unit Tests and Integration Tests
 
-Unit test kiểm tra một đơn vị nhỏ với phụ thuộc được kiểm soát. Integration test xác nhận các thành phần phối hợp, ví dụ repository với database, API với message broker hoặc module với dịch vụ ngoài.
+Unit tests verify small units with controlled dependencies. Integration tests verify collaborating components, such as a repository with a database, an API with a message broker, or a module with an external service.
 
-Một quality gate có thể yêu cầu:
+A quality gate may require:
 
-- Tất cả unit test thành công.
-- Integration test cần thiết chạy trong CI.
-- Không có test bị bỏ qua ngoài danh sách được chấp nhận.
-- Test report được lưu để xem chi tiết khi thất bại.
+- All unit tests pass.
+- Essential integration tests run in CI.
+- No skipped tests outside an approved list.
+- Test reports saved for detailed inspection on failure.
 
-Không nên dùng static analysis thay cho test hoặc dùng coverage cao để kết luận chương trình không có bug. Hai phương pháp bổ sung cho nhau.
+Never use static analysis as a substitute for testing, nor treat high coverage as proof of zero bugs. The two approaches complement each other.
 
-### 5.2. JaCoCo và coverage threshold
+### 5.2. JaCoCo and Coverage Thresholds
 
-JaCoCo đo coverage cho Java bytecode. Các metric thường dùng gồm:
+JaCoCo measures coverage on Java bytecode. Common metrics include:
 
-- Instruction coverage: tỷ lệ bytecode instruction được thực thi.
-- Branch coverage: tỷ lệ nhánh điều kiện được thực thi.
-- Line coverage: tỷ lệ dòng có bytecode được thực thi.
-- Method/class coverage: mức độ method/class được chạm tới.
+- Instruction coverage: ratio of executed bytecode instructions.
+- Branch coverage: ratio of executed conditional branches.
+- Line coverage: ratio of lines with executed bytecode.
+- Method/class coverage: extent to which methods/classes were touched.
 
-Gradle ví dụ:
+Gradle example:
 
 ```groovy
 plugins {
@@ -477,9 +477,9 @@ tasks.named('check') {
 }
 ```
 
-Ví dụ yêu cầu line coverage tối thiểu 80% cho phạm vi rule mặc định. Ngưỡng thực tế cần dựa trên baseline và mục tiêu của nhóm. Task coverage verification cần có execution data; nếu dự án có nhiều test task/source set, hãy cấu hình report và verification cho đúng phạm vi. `jacocoTestReport` tạo báo cáo; `jacocoTestCoverageVerification` kiểm tra ngưỡng và có thể làm build thất bại.
+This example requires at least 80% line coverage across the default rule scope. Actual thresholds should reflect team baselines and goals. The coverage verification task needs execution data; if a project has multiple test tasks or source sets, configure reporting and verification for the appropriate scope. `jacocoTestReport` generates reports; `jacocoTestCoverageVerification` checks thresholds and can fail the build.
 
-Maven JaCoCo Plugin có các goal như `prepare-agent`, `report` và `check`. `prepare-agent` cấu hình agent cho test JVM; `report` tạo báo cáo; `check` đánh giá rule coverage. Ví dụ cấu hình rule:
+The Maven JaCoCo Plugin provides goals such as `prepare-agent`, `report`, and `check`. `prepare-agent` configures the agent for the test JVM; `report` creates reports; `check` evaluates coverage rules. Example rule configuration:
 
 ```xml
 <plugin>
@@ -518,52 +518,52 @@ Maven JaCoCo Plugin có các goal như `prepare-agent`, `report` và `check`. `p
 </plugin>
 ```
 
-Trong dự án thực tế, có thể tách cấu hình `report` và `check` hoặc đặt configuration ở vị trí plugin phù hợp với phiên bản đang dùng. Chạy `./mvnw verify` để thực hiện lifecycle đến phase `verify`.
+In real projects, `report` and `check` can be split or configured in the plugin block matching the version in use. Run `./mvnw verify` to execute the lifecycle through the `verify` phase.
 
-### 5.3. Vì sao coverage cao chưa chắc test tốt?
+### 5.3. Why High Coverage Does Not Guarantee Good Tests
 
-Một test có thể thực thi 100% dòng code nhưng không kiểm tra kết quả quan trọng. Ví dụ, test gọi một method rồi không assert gì; code được chạy nhưng bug vẫn không bị phát hiện.
+A test can execute 100% of code lines without checking any important outcomes. For instance, a test calls a method without asserting anything; the code runs, yet bugs remain undetected.
 
-Coverage nên được dùng như tín hiệu để tìm vùng chưa được kiểm tra, kết hợp với chất lượng assertion, test boundary cases, error paths và integration behavior. Không nên viết test vô nghĩa chỉ để tăng phần trăm coverage.
+Use coverage as a signal to discover untested areas, combined with strong assertions, boundary cases, error paths, and integration behavior. Never write meaningless tests just to raise coverage percentages.
 
-### 5.4. Đặt gate cho code mới
+### 5.4. Setting Gates for New Code
 
-Codebase cũ có thể có coverage thấp hoặc nhiều issue tồn đọng. Nếu áp ngưỡng tổng thể ngay lập tức, mọi thay đổi nhỏ có thể bị chặn bởi vấn đề lịch sử không liên quan. Nhiều nhóm áp quality gate tập trung vào code mới hoặc yêu cầu thay đổi mới không làm giảm baseline.
+Legacy codebases may have low coverage or many accumulated issues. Applying an overall threshold immediately can block every minor change due to unrelated historical problems. Many teams enforce quality gates focused on new code or require that new changes do not lower the baseline.
 
-Điều này giúp nâng chất lượng dần theo từng pull request. Các issue cũ vẫn cần kế hoạch xử lý, nhưng không nhất thiết phải giải quyết toàn bộ trước khi nhóm có thể áp dụng gate cho thay đổi mới.
+This allows quality to improve steadily pull request by pull request. Existing issues still need a remediation plan, yet they do not all have to be resolved before the team enforces gates on new changes.
 
-## 6. Quality gate là gì?
+## 6. What Is a Quality Gate?
 
-Quality gate là tập hợp điều kiện có thể đo được để quyết định một thay đổi hoặc build có đạt tiêu chuẩn chất lượng hay không. Gate có thể được thực hiện bởi task build, plugin phân tích, server phân tích chất lượng hoặc chính sách CI.
+A quality gate is a set of measurable conditions that determine whether a change or build meets quality standards. Gates can be enforced by build tasks, analysis plugins, quality servers, or CI policies.
 
-Một gate tốt trả lời rõ:
+A well-defined gate clearly answers:
 
-- Kiểm tra nào bắt buộc phải chạy?
-- Mức vi phạm nào làm build thất bại?
-- Áp dụng cho toàn bộ code hay chỉ code mới?
-- Report được lưu ở đâu?
-- Ai có thể xem hoặc xử lý finding?
-- Có ngoại lệ không, ai phê duyệt và thời hạn xử lý là gì?
+- Which checks must run?
+- What violation level fails the build?
+- Does it apply to the entire codebase or only new code?
+- Where are reports stored?
+- Who can review or resolve findings?
+- Are exceptions allowed, who approves them, and what is the expiration date?
 
-Ví dụ một gate cho pull request:
+Example pull request gate:
 
-| Điều kiện | Tiêu chuẩn minh họa | Kết quả khi không đạt |
+| Condition | Illustrative Standard | Result on Failure |
 |---|---|---|
-| Compile | Không có compile error | Build fail |
-| Formatting | Không có file lệch formatter | Build fail, yêu cầu format lại |
-| Checkstyle | Không có violation vượt ngưỡng | Build fail |
-| Static analysis | Không có bug mới ở mức blocker/critical | Build fail hoặc yêu cầu xử lý |
-| Unit test | Tất cả test bắt buộc pass | Build fail |
-| Coverage code mới | Line coverage đạt ngưỡng nhóm chọn | Build fail hoặc cần exception được duyệt |
-| Dependency/security | Không có lỗ hổng vượt mức chấp nhận | Chặn merge hoặc phát hành |
+| Compile | Zero compile errors | Build fails |
+| Formatting | No files diverge from formatter | Build fails, reformatting required |
+| Checkstyle | No violations exceeding threshold | Build fails |
+| Static analysis | Zero new blocker/critical bugs | Build fails or requires resolution |
+| Unit tests | All required tests pass | Build fails |
+| New code coverage | Line coverage meets team threshold | Build fails or requires approved exception |
+| Dependency/security | No vulnerabilities above accepted severity | Blocks merge or release |
 
-Các ngưỡng trên chỉ là ví dụ. Mỗi nhóm cần xác định mức độ rủi ro, loại ứng dụng và chi phí kiểm tra để chọn tiêu chuẩn phù hợp.
+These thresholds are examples only. Each team must assess risk, application type, and check overhead to pick suitable standards.
 
-### 6.1. Gate cục bộ trong Gradle
+### 6.1. Local Gates in Gradle
 
-Gradle có lifecycle task `check` dành cho verification. Các plugin như Java, Checkstyle, PMD và JaCoCo có thể cung cấp task riêng rồi nối vào `check`.
+Gradle provides the `check` lifecycle task for verification. Plugins such as Java, Checkstyle, PMD, and JaCoCo provide their own tasks and wire them into `check`.
 
-Ví dụ:
+Example:
 
 ```groovy
 tasks.named('check') {
@@ -574,70 +574,70 @@ tasks.named('check') {
 }
 ```
 
-Nếu plugin đã nối một task vào `check`, không cần thêm dependency trùng lặp. Cần kiểm tra task graph và tên task thực tế theo plugin/version. Lệnh:
+If a plugin already wires a task into `check`, do not add duplicate dependencies. Inspect the task graph and exact task names for your plugins and versions. The command:
 
 ```bash
 ./gradlew check
 ```
 
-trở thành một điểm vào thống nhất để chạy các bước verification.
+becomes a single entry point for running verification steps.
 
-### 6.2. Gate trong Maven lifecycle
+### 6.2. Gates in the Maven Lifecycle
 
-Maven lifecycle có các phase như `test`, `package`, `verify`, `install` và `deploy`. Plugin goal có thể được gắn vào phase thích hợp. Ví dụ, formatting check, Checkstyle, PMD, SpotBugs và coverage check có thể được cấu hình để chạy ở `verify`.
+Maven's lifecycle includes phases such as `test`, `package`, `verify`, `install`, and `deploy`. Plugin goals can be bound to appropriate phases. For example, formatting checks, Checkstyle, PMD, SpotBugs, and coverage checks can be configured to run during `verify`.
 
 ```bash
 ./mvnw clean verify
 ```
 
-Lệnh này chạy các phase trước `verify` trong default lifecycle và thực hiện các goal đã được gắn vào chúng. Một plugin chỉ được khai báo nhưng không có execution/goal phù hợp có thể không chạy khi gọi lifecycle; hãy kiểm tra effective POM và log để xác nhận.
+This command runs phases prior to `verify` in the default lifecycle and executes the goals bound to them. A plugin merely declared without a suitable execution/goal may not run during lifecycle invocations; inspect the effective POM and logs to confirm.
 
 ### 6.3. SonarQube Quality Gate
 
-SonarQube có thể tổng hợp analysis từ scanner và đánh giá Quality Gate ở phía server. Build scanner có thể hoàn tất upload analysis trước khi server xử lý xong; pipeline cần chờ kết quả gate nếu chính sách yêu cầu quyết định đó chặn merge.
+SonarQube can aggregate scanner analyses and evaluate the Quality Gate on the server side. The scanner build can finish uploading analysis before the server finishes processing; the pipeline must wait for the gate result if policy requires that decision to block merges.
 
-Một dự án có thể dùng Gradle SonarQube plugin hoặc Maven Sonar scanner, sau đó để CI đợi quality gate result. Cách cấu hình cụ thể phụ thuộc phiên bản scanner, SonarQube Server/Cloud và CI provider. Không nên chỉ chạy scanner rồi giả định gate đã được áp dụng; cần xác nhận pipeline nhận được trạng thái pass/fail và dùng trạng thái đó làm điều kiện merge/release.
+A project can use the Gradle SonarQube plugin or Maven Sonar scanner, then have CI wait for the quality gate status. Exact configuration depends on scanner version, SonarQube Server/Cloud, and the CI provider. Do not merely run the scanner and assume the gate was enforced; confirm the pipeline receives the pass/fail status and uses it to gate merges or releases.
 
-## 7. Tổ chức rule, mức độ nghiêm trọng và ngưỡng
+## 7. Organizing Rules, Severities, and Thresholds
 
-Một công cụ có thể phát hiện rất nhiều vấn đề. Nếu mọi finding đều bị coi là lỗi nghiêm trọng, nhóm dễ bị quá tải và bắt đầu bỏ qua báo cáo. Chính sách nên phân loại theo tác động và đặt ngưỡng phù hợp.
+A tool can report large numbers of findings. If every finding is treated as a critical error, teams get overwhelmed and start ignoring reports. Policy should classify by impact and set sensible thresholds.
 
 ### 7.1. Severity
 
-Các công cụ có hệ thống severity khác nhau, nhưng thường có thể quy về các mức:
+Tools use different severity systems, yet they often map to levels such as:
 
-- **Blocker/Critical:** có nguy cơ gây lỗi nghiêm trọng, lỗ hổng bảo mật hoặc làm hệ thống không hoạt động.
-- **Major/High:** vấn đề có ảnh hưởng đáng kể và cần xử lý sớm.
-- **Minor/Medium:** vấn đề về chất lượng, khả năng bảo trì hoặc bug tiềm ẩn ít nghiêm trọng hơn.
-- **Info/Low:** khuyến nghị hoặc cảnh báo để cải thiện.
+- **Blocker/Critical:** risks severe failure, security vulnerability, or system outage.
+- **Major/High:** significant impact requiring prompt resolution.
+- **Minor/Medium:** less severe quality, maintainability, or potential bug issues.
+- **Info/Low:** recommendations or improvement notices.
 
-Không nên so sánh trực tiếp tên severity giữa hai công cụ. Hãy đọc định nghĩa rule và mức ảnh hưởng trong ngữ cảnh dự án.
+Do not compare severity labels directly across two different tools. Read the rule definitions and impact in the context of your project.
 
-### 7.2. Ngưỡng và baseline
+### 7.2. Thresholds and Baselines
 
-Baseline là trạng thái chất lượng được chấp nhận hoặc kết quả phân tích tại một thời điểm. Nó giúp nhóm phân biệt issue đã tồn tại với issue mới phát sinh.
+A baseline is an accepted quality state or analysis snapshot at a point in time. It helps teams distinguish preexisting issues from newly introduced ones.
 
-Ví dụ:
+Examples:
 
-- Không tăng số bug mức critical so với baseline.
-- Không tạo issue blocker mới.
-- Coverage trên code mới không thấp hơn ngưỡng.
-- Không tăng duplication vượt giới hạn.
-- Không có dependency mới chứa vulnerability vượt mức được phép.
+- Do not increase critical bugs relative to the baseline.
+- Introduce zero new blocker issues.
+- Coverage on new code is not below the threshold.
+- Do not increase duplication beyond the limit.
+- Zero new dependencies with vulnerabilities above the allowed level.
 
-Gate trên code mới giúp nhóm cải thiện dần mà không phải chặn toàn bộ tiến độ vì nợ kỹ thuật cũ. Tuy nhiên, baseline không nên trở thành cách hợp thức hóa vấn đề tồn đọng mãi mãi; cần theo dõi xu hướng và có kế hoạch giảm nợ kỹ thuật.
+Gating on new code lets teams improve incrementally without halting progress over old technical debt. However, a baseline should not legitimize backlog issues forever; track trends and plan debt reduction.
 
-### 7.3. Rule profile
+### 7.3. Rule Profiles
 
-Rule profile là bộ quy tắc được bật cho một dự án hoặc nhóm dự án. Profile nên được quản lý tập trung và review khi thay đổi. Khi nâng phiên bản công cụ, rule mới có thể xuất hiện hoặc kết quả phân tích thay đổi; cần đánh giá tác động trước khi áp dụng rộng.
+A rule profile is the set of rules enabled for a project or group of projects. Profiles should be managed centrally and reviewed on change. Upgrading tool versions can introduce new rules or alter analysis outcomes; assess impact before rolling upgrades out broadly.
 
-## 8. Suppression và ngoại lệ
+## 8. Suppressions and Exceptions
 
-Không phải finding nào cũng là lỗi thật. Có trường hợp analyzer không hiểu invariant của ứng dụng, hoặc code phải tuân theo API/framework đặc biệt. Khi cần bỏ qua một finding, hãy dùng suppression có phạm vi hẹp và giải thích lý do.
+Not every finding is a true defect. Sometimes an analyzer does not understand an application invariant, or code must satisfy a specific API or framework constraint. When suppressing a finding, use narrow-scoped suppression and explain why.
 
-### 8.1. Suppression theo dòng hoặc thành phần
+### 8.1. Line- or Element-Level Suppression
 
-Một số công cụ hỗ trợ annotation hoặc comment suppression. Ví dụ với SpotBugs:
+Some tools support annotations or comment suppressions. Example with SpotBugs:
 
 ```java
 @SuppressFBWarnings(
@@ -649,62 +649,62 @@ public ImmutableValue value() {
 }
 ```
 
-Annotation và tên rule phải khớp công cụ/phiên bản đang dùng. Suppression nên kèm justification để reviewer hiểu vì sao finding không cần xử lý.
+Annotations and rule names must match the active tool and version. Suppressions should include a justification so reviewers understand why the finding need not be fixed.
 
-### 8.2. Không tắt rule trên toàn dự án chỉ để bỏ một cảnh báo
+### 8.2. Do Not Disable a Rule Project-Wide Just to Silence One Warning
 
-Nếu chỉ một vị trí có ngoại lệ, tránh vô hiệu hóa rule trên toàn module hoặc toàn repository. Ngoại lệ rộng làm giảm khả năng phát hiện lỗi tương tự ở nơi khác.
+If an exception applies to a single location, avoid disabling the rule across an entire module or repository. Broad exceptions reduce detection of real bugs elsewhere.
 
-### 8.3. Quản lý suppression theo thời hạn
+### 8.3. Time-Bounded Suppression Management
 
-Với vấn đề tạm thời, có thể ghi issue ID, người phụ trách hoặc thời hạn xem xét. Suppression không nên tồn tại vô thời hạn mà không có lý do. Khi code được sửa, hãy xóa suppression để analyzer tiếp tục bảo vệ vùng code đó.
+For temporary issues, record an issue ID, owner, or review deadline. Suppressions should not persist indefinitely without reason. Once the underlying code is fixed, remove the suppression so the analyzer continues guarding that code.
 
-## 9. Tích hợp kiểm tra vào terminal, IDE và CI
+## 9. Integrating Checks into Terminal, IDE, and CI
 
-Một chính sách chất lượng chỉ hữu ích khi mọi môi trường thực hiện nó nhất quán.
+A quality policy is only useful when every environment enforces it consistently.
 
 ### 9.1. Terminal
 
-Lập trình viên có thể chạy các task riêng trong lúc phát triển:
+Developers can run individual tasks during development:
 
 ```bash
-# Format source
+# Format sources
 ./gradlew spotlessApply
 
-# Kiểm tra format và style
+# Check formatting and style
 ./gradlew spotlessCheck checkstyleMain pmdMain
 
-# Chạy toàn bộ verification
+# Run full verification
 ./gradlew check
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
-# Áp dụng formatter
+# Apply formatter
 ./mvnw spotless:apply
 
-# Chạy quality gate theo lifecycle
+# Run quality gate via lifecycle
 ./mvnw clean verify
 ```
 
-Nên có lệnh chuẩn trong README/CONTRIBUTING để thành viên mới biết cần chạy gì trước khi mở pull request.
+Document the standard command in README/CONTRIBUTING so new contributors know what to run before opening a pull request.
 
 ### 9.2. IDE
 
-IDE có thể hiển thị lỗi Checkstyle, PMD hoặc Sonar trực tiếp trong editor nếu cài plugin phù hợp. Formatter có thể chạy khi lưu file. Điều này giúp phát hiện vấn đề sớm, nhưng không nên coi kết quả IDE là bằng chứng duy nhất vì plugin IDE có thể dùng rule profile hoặc phiên bản khác với CI.
+IDEs can highlight Checkstyle, PMD, or Sonar issues directly in the editor when matching plugins are installed. Formatters can run on save. This provides early feedback, yet IDE results should not be treated as the sole evidence because IDE plugins may use different rule profiles or versions than CI.
 
-Để đồng bộ:
+To stay synchronized:
 
-- Import cấu hình từ repository khi plugin IDE hỗ trợ.
-- Dùng cùng formatter và phiên bản formatter.
-- Đồng bộ rule profile Checkstyle/PMD hoặc analyzer tương ứng.
-- Dùng Gradle/Maven Wrapper khi chạy task chuẩn.
-- Xác nhận CI là nơi thực thi gate bắt buộc cho pull request.
+- Import repository configurations where IDE plugins support it.
+- Use the same formatter and formatter version.
+- Align Checkstyle/PMD or analyzer rule profiles.
+- Use the Gradle/Maven Wrapper when running standard tasks.
+- Confirm CI enforces mandatory pull request gates.
 
-### 9.3. CI pipeline
+### 9.3. CI Pipeline
 
-CI nên checkout source sạch, chọn JDK/toolchain, chạy Wrapper và lưu report. Ví dụ GitHub Actions cho Gradle:
+CI should check out clean sources, select the JDK/toolchain, run the Wrapper, and save reports. GitHub Actions example for Gradle:
 
 ```yaml
 name: Quality checks
@@ -739,37 +739,37 @@ jobs:
           if-no-files-found: ignore
 ```
 
-JDK version chỉ là ví dụ; thay bằng version mà Wrapper, plugin và toolchain của dự án yêu cầu. `if: always()` giúp upload report ngay cả khi bước kiểm tra thất bại, miễn là runner còn hoạt động và file report đã được tạo.
+The JDK version is illustrative; replace it with the version required by your project's Wrapper, plugins, and toolchain. `if: always()` ensures reports upload even when verification fails, provided the runner remains active and report files were generated.
 
-Với Maven, bước verify có thể là:
+With Maven, the verify step might look like:
 
 ```yaml
 - name: Verify
   run: ./mvnw --batch-mode --no-transfer-progress clean verify
 ```
 
-CI cần lưu test report, static analysis report và coverage report để người phát triển xem được nguyên nhân fail. Chỉ hiển thị một dòng “build failed” sẽ khiến việc sửa lỗi khó hơn.
+CI must preserve test reports, static analysis reports, and coverage reports so developers can diagnose failures. Displaying only a "build failed" line makes fixing issues harder.
 
-### 9.4. Gate phải chặn đúng điểm
+### 9.4. Gates Must Block at the Right Point
 
-Một quality gate cho pull request cần trả trạng thái về hệ thống quản lý source control để branch protection có thể yêu cầu check đó thành công trước khi merge. Nếu scanner chỉ upload report nhưng pipeline không chờ gate result, pull request có thể được merge dù quality gate trên server đang fail.
+A pull request quality gate must report status back to source control so branch protection can require that check to pass before merging. If a scanner uploads a report without the pipeline waiting for the gate result, a pull request could be merged while the server-side quality gate is failing.
 
-Với release pipeline, gate có thể yêu cầu thêm integration test, security scan hoặc coverage. Nên phân biệt gate nhanh cho pull request và gate sâu hơn trước khi phát hành để cân bằng tốc độ phản hồi và mức độ bảo đảm.
+For release pipelines, gates can require additional integration tests, security scans, or coverage checks. Separate fast gates for pull requests from deeper gates before release to balance feedback speed with assurance.
 
-## 10. Thứ tự chạy và tích hợp vào build lifecycle
+## 10. Execution Order and Integration into the Build Lifecycle
 
-Các bước chất lượng cần có prerequisite phù hợp:
+Quality steps need appropriate prerequisites:
 
-- Formatter check có thể chạy trực tiếp trên source, không cần compile.
-- Checkstyle và PMD thường phân tích source nên có thể chạy độc lập với compile nếu plugin không yêu cầu output bytecode.
-- SpotBugs cần class đã biên dịch.
-- Unit test cần class test và runtime classpath.
-- JaCoCo cần execution data từ test.
-- Sonar analysis có thể cần compile output, test report và coverage report tùy cấu hình.
+- Format checks can run directly on source code without compilation.
+- Checkstyle and PMD typically analyze sources, so they can run independently of compilation if plugins do not require bytecode output.
+- SpotBugs requires compiled classes.
+- Unit tests require compiled test classes and the runtime classpath.
+- JaCoCo requires execution data from tests.
+- Sonar analysis may require compiled output, test reports, and coverage reports depending on configuration.
 
-Gradle task graph và Maven lifecycle giúp thể hiện thứ tự này. Không nên gắn mọi task vào mọi task khác. Hãy dùng lifecycle `check`/`verify` làm điểm tập hợp và khai báo prerequisite đúng theo dữ liệu mà công cụ cần.
+The Gradle task graph and Maven lifecycle express this ordering. Do not wire every task to every other task. Use the `check`/`verify` lifecycle as the aggregation point and declare prerequisites strictly according to what each tool needs.
 
-Ví dụ sơ đồ:
+Example diagram:
 
 ```mermaid
 flowchart TD
@@ -783,45 +783,45 @@ flowchart TD
     F --> G
 ```
 
-Trong build thật, các task có thể chạy song song khi không phụ thuộc lẫn nhau. Nếu một task report cần kết quả của test, phải khai báo quan hệ output/prerequisite để Gradle/Maven không chạy report trước khi dữ liệu sẵn sàng.
+In real builds, independent tasks can run in parallel. Whenever a reporting task needs test results, declare output/prerequisite relationships so Gradle or Maven does not run reporting before data is ready.
 
-## 11. Multi-module build và quy tắc chất lượng dùng chung
+## 11. Multi-Module Builds and Shared Quality Rules
 
-Với dự án nhiều module, có hai cách tổ chức phổ biến:
+In multi-module projects, there are two common ways to organize checks:
 
-1. Mỗi module tự áp dụng plugin và rule set nhưng lấy cấu hình từ một nguồn dùng chung.
-2. Dùng convention plugin hoặc parent POM để áp dụng quy tắc cho toàn bộ module.
+1. Each module applies plugins and rulesets individually while pulling configuration from a shared source.
+2. Use a convention plugin or parent POM to apply rules across all modules.
 
-Không nên để mỗi module tự chọn formatter/rule version. Điều đó làm cho một thay đổi có thể pass ở module này nhưng fail ở module khác chỉ vì chính sách khác nhau.
+Do not let each module choose its own formatter or rule versions. That allows a change to pass in one module yet fail in another purely due to differing policies.
 
-### 11.1. Gradle convention plugin
+### 11.1. Gradle Convention Plugins
 
-Build logic dùng chung có thể áp dụng plugin Java, Checkstyle, PMD, Spotless và cấu hình task. Các module chỉ cần áp dụng convention plugin thay vì lặp lại nhiều đoạn cấu hình. Cách này đặc biệt hữu ích trong monorepo.
+Shared build logic can apply Java, Checkstyle, PMD, Spotless plugins, and task configurations. Modules simply apply the convention plugin instead of duplicating configuration blocks. This approach is especially helpful in monorepos.
 
-### 11.2. Maven parent POM
+### 11.2. Maven Parent POM
 
-Parent POM có thể khai báo plugin trong `pluginManagement` để quản lý version/configuration. Để goal thực sự chạy trong module, cần khai báo plugin trong `<build><plugins>` hoặc cấu hình execution phù hợp theo cấu trúc parent. `pluginManagement` quản lý mặc định; tự nó không phải lúc nào cũng kích hoạt plugin goal.
+A parent POM can declare plugins in `pluginManagement` to centralize versions and configurations. For goals to actually run inside modules, declare the plugin in `<build><plugins>` or configure appropriate executions per the parent structure. `pluginManagement` manages defaults; by itself it does not always activate plugin goals.
 
-### 11.3. Module ngoại lệ
+### 11.3. Module Exceptions
 
-Một module sinh mã, module legacy hoặc module chứa API đặc thù có thể cần rule riêng. Hãy giới hạn ngoại lệ ở module đó, ghi rõ lý do và tránh làm yếu gate toàn repository.
+A code-generation module, legacy module, or module with specialized APIs may need tailored rules. Scope exceptions to that module, document the reason, and avoid weakening repository-wide gates.
 
-## 12. Báo cáo và cách đọc finding
+## 12. Reports and How to Read Findings
 
-Report giúp chuyển kết quả phân tích thành công việc có thể xử lý. Một finding hữu ích thường có:
+Reports turn analysis output into actionable work. A useful finding typically contains:
 
-- Tên rule và mô tả vấn đề.
-- Severity hoặc priority.
-- File và vị trí dòng.
-- Đoạn code hoặc đường đi dữ liệu liên quan.
-- Lý do công cụ đánh giá đây là vấn đề.
-- Cách khắc phục hoặc tham chiếu tài liệu rule.
+- Rule name and issue description.
+- Severity or priority.
+- File and line location.
+- Relevant code snippet or data-flow path.
+- Why the tool flagged it as an issue.
+- Remediation guidance or rule documentation reference.
 
-Khi xem report, hãy xác định vấn đề là bug thật, vi phạm style, cảnh báo cần điều tra hay false positive. Không nên sửa code chỉ để làm report sạch nếu chưa hiểu rule. Ngược lại, không nên bỏ qua một finding chỉ vì ứng dụng chưa từng gặp lỗi; analyzer có thể phát hiện đường đi chưa được test.
+When reviewing a report, determine whether an item is a real bug, a style violation, a warning needing investigation, or a false positive. Never alter code purely to silence a report without understanding the rule. Conversely, never dismiss a finding simply because the application has not crashed yet; analyzers can catch paths not yet covered by tests.
 
-### 12.1. Report Gradle
+### 12.1. Gradle Reports
 
-Report của Gradle plugin thường được lưu trong thư mục `build/reports/`, ví dụ:
+Reports from Gradle plugins are typically saved under `build/reports/`, for example:
 
 ```text
 build/reports/
@@ -832,104 +832,104 @@ build/reports/
 └── tests/
 ```
 
-Đường dẫn cụ thể phụ thuộc plugin và task. Test result dạng XML thường nằm trong `build/test-results/`. Khi CI thất bại, hãy lưu các thư mục report làm artifact để có thể xem sau khi job kết thúc.
+Exact paths depend on the plugins and tasks. XML test results typically reside under `build/test-results/`. When CI fails, save report directories as artifacts so they remain inspectable after the job ends.
 
-### 12.2. Report Maven
+### 12.2. Maven Reports
 
-Maven plugin thường tạo report dưới `target/`, chẳng hạn `target/site/` hoặc các file XML/HTML trong `target/`. Đường dẫn chính xác phụ thuộc plugin và goal. Nếu pipeline chỉ thu thập `build/reports/**`, report Maven có thể bị bỏ sót; cần cấu hình upload cả `target/**` theo phạm vi cần thiết.
+Maven plugins usually write reports under `target/`, such as `target/site/` or XML/HTML files inside `target/`. Exact paths depend on the plugin and goal. If a pipeline only collects `build/reports/**`, Maven reports will be missed; configure artifact uploads to cover `target/**` as needed.
 
-### 12.3. Tách lỗi công cụ khỏi finding của mã nguồn
+### 12.3. Separating Tool Errors from Source Code Findings
 
-Build có thể thất bại vì analyzer không khởi động được, thiếu JDK, không tải được plugin hoặc report output không ghi được. Đây là lỗi hạ tầng/tool configuration, khác với việc analyzer chạy thành công và phát hiện vi phạm. Hãy đọc log để xác định task thất bại ở giai đoạn nào.
+A build can fail because an analyzer failed to start, lacked a compatible JDK, failed to download a plugin, or could not write report outputs. That is an infrastructure/tool configuration failure, distinct from an analyzer running cleanly and reporting violations. Read logs to identify which stage failed.
 
-## 13. Quản lý false positives và nợ chất lượng
+## 13. Managing False Positives and Quality Debt
 
-Static analysis có thể báo vấn đề không áp dụng cho một đoạn code cụ thể. Cần xử lý có trách nhiệm:
+Static analysis can report findings that do not apply to a given piece of code. Handle them responsibly:
 
-1. Đọc rule và hiểu đường đi/điều kiện tạo finding.
-2. Kiểm tra code và invariant thực tế.
-3. Nếu là lỗi thật, sửa nguyên nhân và thêm test phù hợp.
-4. Nếu là false positive, dùng suppression hẹp, có justification.
-5. Nếu rule không phù hợp với dự án, điều chỉnh profile sau khi review tác động.
-6. Theo dõi số lượng suppression và issue cũ để tránh tích lũy nợ chất lượng.
+1. Read the rule and understand the path or condition that triggered the finding.
+2. Inspect the code and actual invariants.
+3. If it is a real bug, fix the root cause and add appropriate tests.
+4. If it is a false positive, apply a narrow suppression with a justification.
+5. If a rule does not fit the project, adjust the profile after reviewing the impact.
+6. Track suppression counts and aged issues to avoid accumulating quality debt.
 
-Không nên tắt toàn bộ analyzer khi một rule gây nhiều cảnh báo. Có thể tạm hạ severity hoặc áp baseline trong giai đoạn chuyển đổi, nhưng cần đặt mục tiêu và thời hạn để tăng lại mức kiểm soát.
+Do not disable an entire analyzer when one rule generates noisy warnings. You can temporarily lower severity or adopt a baseline during a transition period, while setting clear targets and deadlines to tighten controls back up.
 
-## 14. Tối ưu tốc độ mà vẫn giữ gate đáng tin cậy
+## 14. Optimizing Speed While Keeping Gates Reliable
 
-Chạy nhiều analyzer có thể làm build chậm, đặc biệt ở monorepo. Một số cách tối ưu:
+Running many analyzers can slow down builds, especially in monorepos. Ways to optimize:
 
-- Chạy formatter/style check trên file thay đổi trong pre-commit hoặc IDE để phản hồi nhanh.
-- Dùng incremental build và cache khi task khai báo input/output đúng.
-- Tách test nhanh cho pull request và test tích hợp sâu cho pipeline phù hợp.
-- Chạy các analyzer độc lập song song khi build tool hỗ trợ.
-- Chỉ phân tích module bị ảnh hưởng khi có cơ chế xác định dependency chính xác.
-- Pin version tool/plugin để cache và kết quả ổn định.
-- Lưu report và log để tránh phải chạy lại chỉ nhằm tìm nguyên nhân.
+- Run formatting/style checks on changed files in pre-commit hooks or the IDE for fast feedback.
+- Use incremental builds and caching when tasks declare inputs/outputs properly.
+- Separate fast pull-request tests from deeper integration suites on dedicated pipelines.
+- Run independent analyzers in parallel where the build tool supports it.
+- Analyze only affected modules when accurate dependency detection is in place.
+- Pin tool and plugin versions so caches and results remain stable.
+- Save reports and logs to avoid rerunning solely to discover root causes.
 
-Không nên bỏ một gate bắt buộc chỉ để rút ngắn build mà không đánh giá rủi ro. Nếu analyzer quá chậm, hãy đo thời gian từng task và xem có thể giảm phạm vi, cache hoặc tách lịch chạy mà vẫn giữ được điều kiện merge/release cần thiết hay không.
+Never drop a mandatory gate solely to shorten build times without evaluating risk. If an analyzer is too slow, measure per-task timings and explore scoping, caching, or scheduling adjustments while preserving required merge and release conditions.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common Misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Formatter chứng minh code đúng | Formatter chỉ chuẩn hóa hình thức, không kiểm tra logic |
-| Checkstyle, PMD và SpotBugs giống nhau | Chúng dùng kỹ thuật và rule set khác nhau; SpotBugs chủ yếu phân tích bytecode |
-| Static analysis thay thế unit test | Static analysis và test phát hiện các loại vấn đề khác nhau |
-| Coverage 100% nghĩa là không còn bug | Coverage đo phần code được thực thi, không đo chất lượng assertion |
-| Khai báo plugin là plugin tự chạy | Cần task/goal và quan hệ lifecycle phù hợp |
-| Có report nghĩa là gate đã chặn merge | CI/branch protection phải nhận và yêu cầu trạng thái pass/fail |
-| Tắt warning là cách giải quyết vấn đề | Có thể che giấu lỗi thật và làm giảm giá trị analyzer |
-| Chạy gate trên máy cá nhân là đủ | CI cần chạy lại trên môi trường sạch để bảo đảm tính nhất quán |
-| Một ngưỡng coverage phù hợp cho mọi module | Mức hợp lý phụ thuộc loại code, baseline và rủi ro |
+| Formatters prove code is correct | Formatters standardize layout only; they do not check logic |
+| Checkstyle, PMD, and SpotBugs do the same thing | They use different techniques and rulesets; SpotBugs primarily analyzes bytecode |
+| Static analysis replaces unit tests | Static analysis and tests catch different classes of problems |
+| 100% coverage means zero bugs | Coverage measures executed code, not assertion quality |
+| Declaring a plugin means it runs automatically | Appropriate tasks/goals and lifecycle bindings are still required |
+| Having a report means the gate blocked the merge | CI/branch protection must receive and require the pass/fail status |
+| Disabling warnings solves the problem | It can mask real defects and diminish the analyzer's value |
+| Running gates locally is sufficient | CI must rerun on a clean environment to guarantee consistency |
+| One coverage threshold fits every module | Reasonable levels depend on code type, baseline, and risk |
 
-## 16. Ví dụ một chính sách chất lượng thực tế
+## 16. Example of a Practical Quality Policy
 
-Giả sử nhóm phát triển một dịch vụ Java với Gradle. Nhóm thống nhất:
+Suppose a team develops a Java service with Gradle. The team agrees on:
 
-- Spotless dùng Google Java Format và được kiểm tra trong `check`.
-- Checkstyle áp dụng rule set chung cho source chính và test.
-- PMD chạy với rule set được nhóm lựa chọn.
-- SpotBugs phân tích bytecode sau compile.
-- Unit test phải pass.
-- JaCoCo kiểm tra coverage line tối thiểu trên phạm vi đã thống nhất.
-- CI lưu HTML/XML reports ngay cả khi gate thất bại.
-- Pull request không được merge khi required quality check chưa pass.
+- Spotless uses Google Java Format and is checked in `check`.
+- Checkstyle applies a shared ruleset to main and test sources.
+- PMD runs with a team-curated ruleset.
+- SpotBugs analyzes bytecode after compilation.
+- Unit tests must pass.
+- JaCoCo enforces a minimum line coverage threshold across the agreed scope.
+- CI saves HTML/XML reports even when gates fail.
+- Pull requests cannot merge until required quality checks pass.
 
-Một workflow phát triển có thể là:
+A development workflow might look like:
 
 ```mermaid
 flowchart TD
-    A["Lập trình viên sửa code"] --> B["IDE format / lint nhanh"]
-    B --> C["Chạy ./gradlew check"]
-    C --> D{"Local gate pass?"}
-    D -->|Không| E["Sửa code và chạy lại"]
+    A["Developer edits code"] --> B["IDE formatting / quick lint"]
+    B --> C["Run ./gradlew check"]
+    C --> D{"Local gate passed?"}
+    D -->|No| E["Fix code and rerun"]
     E --> C
-    D -->|Có| F["Tạo Pull Request"]
-    F --> G["CI chạy clean check"]
-    G --> H{"Required checks pass?"}
-    H -->|Không| I["Đọc report, sửa finding"]
+    D -->|Yes| F["Open Pull Request"]
+    F --> G["CI runs clean check"]
+    G --> H{"Required checks passed?"}
+    H -->|No| I["Read reports, fix findings"]
     I --> F
-    H -->|Có| J["Review và merge theo chính sách"]
+    H -->|Yes| J["Review and merge per policy"]
 ```
 
-CI là nguồn quyết định cuối cùng cho trạng thái gate vì nó chạy trên checkout và môi trường đã được quản lý. Kết quả local giúp phản hồi sớm, nhưng không thay thế required checks.
+CI is the final source of truth for gate status because it runs on a clean checkout and managed environment. Local checks give fast feedback, yet do not replace required checks.
 
-## 17. Checklist vận hành chất lượng cho dự án
+## 17. Project Quality Operations Checklist
 
-Khi thiết lập hoặc thay đổi quality gate, hãy xác định:
+When establishing or updating quality gates, verify:
 
-- Formatter nào là chuẩn và phiên bản nào được pin?
-- `.editorconfig` có thống nhất charset, line ending và indentation không?
-- Checkstyle/PMD/SpotBugs dùng rule set nào và ai sở hữu cấu hình?
-- Các plugin được nối vào `check` hoặc `verify` đúng cách chưa?
-- Test và coverage report có được tạo và lưu không?
-- Ngưỡng gate áp dụng cho toàn code hay code mới?
-- Severity nào được phép, severity nào chặn build?
-- Suppression có justification và phạm vi hẹp không?
-- IDE, terminal và CI có dùng cùng Wrapper/JDK/config không?
-- Branch protection có yêu cầu đúng CI status checks không?
-- Khi gate fail, người phát triển có truy cập được report không?
-- Có quy trình nâng phiên bản analyzer và review thay đổi rule không?
+- Which formatter is standard and which version is pinned?
+- Does `.editorconfig` standardize charset, line endings, and indentation?
+- Which rulesets do Checkstyle/PMD/SpotBugs use, and who owns the configs?
+- Are plugins wired properly into `check` or `verify`?
+- Are test and coverage reports generated and retained?
+- Do gate thresholds apply to all code or only new code?
+- Which severities are allowed and which block the build?
+- Do suppressions include justifications and narrow scope?
+- Do the IDE, terminal, and CI use the same Wrapper, JDK, and configs?
+- Does branch protection require the right CI status checks?
+- When a gate fails, can developers access the reports?
+- Is there a process to upgrade analyzer versions and review rule changes?
 
-Formatting, static analysis, test và quality gate giải quyết những phần khác nhau của chất lượng phần mềm. Formatter tạo phong cách trình bày nhất quán; Checkstyle/PMD kiểm tra quy ước và mẫu code; SpotBugs hoặc SonarQube tìm lỗi tiềm ẩn ở mức sâu hơn; test kiểm tra hành vi; coverage cho biết vùng code chưa được thực thi. Quality gate kết hợp các kết quả này thành điều kiện có thể kiểm soát trong build và CI. Khi rule, ngưỡng, phiên bản công cụ và report được quản lý rõ ràng, nhóm có thể phát hiện vấn đề sớm, review hiệu quả và giữ chất lượng ổn định qua từng thay đổi.
+Formatting, static analysis, testing, and quality gates each address a different dimension of software quality. Formatters create consistent presentation; Checkstyle and PMD enforce conventions and code patterns; SpotBugs or SonarQube uncover deeper latent defects; tests verify runtime behavior; and coverage reveals unexecuted code paths. Quality gates combine these outcomes into controllable conditions in the build and CI. When rules, thresholds, tool versions, and reports are managed explicitly, teams catch issues early, review effectively, and maintain steady quality across every change.

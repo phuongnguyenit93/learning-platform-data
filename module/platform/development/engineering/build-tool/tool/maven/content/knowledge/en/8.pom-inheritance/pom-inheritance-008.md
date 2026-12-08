@@ -1,40 +1,40 @@
-# Parent dùng chung cho tổ chức và chi phí thay đổi đến các dự án con
+# Organization-Wide Shared Parent POMs and the Cost of Changes to Child Projects
 
-Khi một tổ chức có hàng chục dịch vụ Java, việc lặp lại cùng phiên bản plugin, quy tắc biên dịch, cấu hình test và danh sách phiên bản thư viện trong từng `pom.xml` khiến cấu hình khó đồng bộ. Maven cho phép tạo **parent POM dùng chung**: mỗi dự án con khai báo `<parent>` để kế thừa những chính sách build đã được quản lý tập trung.
+When an organization maintains dozens of Java services, repeating the same plugin versions, compilation rules, test configuration, and library version lists in every `pom.xml` makes configuration hard to keep in sync. Maven allows creating a **shared parent POM**: each child project declares `<parent>` to inherit centrally managed build policies.
 
-Lợi ích là giảm sao chép và thống nhất cách build; đổi lại, **mỗi bản cập nhật parent có thể ảnh hưởng đến nhiều dự án con**, làm tăng nhu cầu kiểm tra tương thích, phối hợp nâng cấp, phát hành và khả năng quay lui. Tổ chức cần hiểu chính xác những gì được kế thừa, điều gì chỉ được quản lý phiên bản, và **khi nào thay đổi parent mới thật sự có hiệu lực tại từng dự án**.
+The benefit is reduced duplication and standardized builds; in return, **each parent update can affect many child projects**, increasing the need for compatibility testing, coordinated upgrades, releases, and rollback capability. Organizations must understand exactly what is inherited, what is merely version-managed, and **when a parent change actually takes effect in each project**.
 
-## 1. Parent POM là gì và khi nào nên dùng ở cấp tổ chức?
+## 1. What Is a Parent POM and When Should It Be Used at the Organization Level?
 
-Parent POM là một Maven project có `<packaging>pom</packaging>`, cung cấp các khai báo và cấu hình được **kế thừa** qua quan hệ `<parent>`. Nó có tọa độ Maven riêng, ví dụ:
+A parent POM is a Maven project with `<packaging>pom</packaging>`, providing declarations and configuration that are **inherited** through the `<parent>` relationship. It has its own Maven coordinates, for example:
 
 ```text
 vn.example.build:organization-parent:pom:1.2.0
 ```
 
-Một dự án con khai báo tọa độ parent để Maven tìm POM đó và kết hợp model parent với model của chính dự án con trước khi thực hiện build. Dự án con có thể nhận các `properties`, dependency/plugin management, cấu hình plugin, thông tin repositories và một số thành phần POM khác từ parent theo quy tắc inheritance của Maven.
+A child project declares the parent coordinates so Maven locates that POM and merges the parent model with the child project's own model before executing a build. A child project can receive `properties`, dependency/plugin management, plugin configuration, repository definitions, and other POM elements from the parent according to Maven inheritance rules.
 
-Dùng parent ở cấp tổ chức khi các dự án thực sự có **chính sách build chung**, chẳng hạn:
+Use an organization-wide parent when projects genuinely share **common build policies**, such as:
 
-- Phiên bản JDK/compiler release và encoding thống nhất.
-- Bộ Maven plugin, phiên bản và cấu hình plugin đã được thử nghiệm.
-- Quy tắc chạy unit test, kiểm tra chất lượng, đóng gói và báo cáo.
-- Phiên bản dependency dùng lặp lại, thông qua `dependencyManagement`.
-- Quy ước metadata hoặc cấu hình phù hợp nhiều project.
+- Standardized JDK/compiler release versions and character encoding.
+- Tested sets of Maven plugins, plugin versions, and plugin configurations.
+- Rules for unit tests, quality checks, packaging, and reporting.
+- Versions of commonly used dependencies, via `dependencyManagement`.
+- Metadata conventions or settings applicable across many projects.
 
-Không nên buộc mọi dự án dùng cùng một parent nếu chúng có hệ sinh thái, tốc độ nâng cấp, runtime hoặc yêu cầu bảo mật khác nhau đáng kể. Một parent quá lớn có thể biến mọi nâng cấp nhỏ thành đợt kiểm thử trên toàn bộ tổ chức.
+Do not force every project onto the same parent if they differ markedly in ecosystem, upgrade cadence, runtime, or security requirements. An oversized parent can turn every minor upgrade into an organization-wide testing campaign.
 
-## 2. Phân biệt parent, aggregator và BOM
+## 2. Distinguishing Parent, Aggregator, and BOM
 
-Ba cách tổ chức Maven thường bị nhầm:
+Three Maven organization mechanisms are frequently confused:
 
-| Cơ chế | Khai báo chính | Mục đích | Có tự tạo quan hệ kế thừa? |
+| Mechanism | Primary Declaration | Purpose | Automatically Creates Inheritance? |
 | --- | --- | --- | --- |
-| **Parent POM** | Dự án con khai báo `<parent>` | Kế thừa cấu hình POM và quy tắc build | **Có** |
-| **Aggregator POM** | POM tổng khai báo `<modules>` | Gom nhiều module vào một Maven reactor để build cùng | **Không** |
-| **BOM** (*Bill of Materials*) | Project import POM trong `<dependencyManagement>` với `type=pom`, `scope=import` | Cấp bộ phiên bản dependency theo nền tảng | **Không**; chỉ import dependency management |
+| **Parent POM** | Child project declares `<parent>` | Inherits POM configuration and build rules | **Yes** |
+| **Aggregator POM** | Aggregator POM declares `<modules>` | Groups multiple modules into one Maven reactor to build together | **No** |
+| **BOM** (*Bill of Materials*) | Project imports a POM inside `<dependencyManagement>` with `type=pom`, `scope=import` | Supplies a platform-aligned set of dependency versions | **No**; imports dependency management only |
 
-Ví dụ một **aggregator**:
+Example of an **aggregator**:
 
 ```xml
 <modules>
@@ -43,9 +43,9 @@ Ví dụ một **aggregator**:
 </modules>
 ```
 
-Đây là đoạn XML đặt trong POM packaging `pom`. Nó làm Maven biết các module được build cùng nhau, nhưng chỉ thêm `<modules>` **không khiến** các module kế thừa configuration. Ngược lại, một parent POM đã publish trong repository có thể được hàng trăm repository độc lập tham chiếu mà không chứa bất kỳ `<modules>` nào.
+This is an XML snippet placed inside a POM with `pom` packaging. It tells Maven which modules to build together, yet adding `<modules>` alone **does not make** those modules inherit configuration. Conversely, a parent POM published to a repository can be referenced by hundreds of independent repositories without containing any `<modules>` at all.
 
-Ví dụ import **BOM**, cũng chỉ là đoạn XML bên trong `<dependencyManagement>`:
+Example of importing a **BOM**, also just an XML snippet inside `<dependencyManagement>`:
 
 ```xml
 <dependency>
@@ -57,17 +57,17 @@ Ví dụ import **BOM**, cũng chỉ là đoạn XML bên trong `<dependencyMana
 </dependency>
 ```
 
-BOM giúp chia sẻ phiên bản thư viện mà **không yêu cầu** các service nhận toàn bộ plugin, profiles, properties, parent coordinates hoặc các execution build khác từ parent. Một kiến trúc linh hoạt là **parent mỏng** cho quy định build và **BOM riêng** cho các phiên bản thư viện ứng dụng.
+A BOM lets you share library versions **without requiring** services to receive all plugins, profiles, properties, parent coordinates, or other build executions from a parent. A flexible architecture uses a **thin parent** for build policies and a **separate BOM** for application library versions.
 
-**Nguyên tắc thiết kế:** khi một yêu cầu chỉ là đồng bộ version thư viện, cân nhắc BOM; khi là chuẩn hóa Maven plugin/build, cân nhắc parent; khi cần thực thi nhiều module cùng nhau, dùng aggregator. Một POM có thể kiêm nhiều vai trò, nhưng cần rõ mục đích và phạm vi ảnh hưởng.
+**Design principle:** when a requirement is solely synchronizing library versions, consider a BOM; when standardizing Maven plugins/builds, consider a parent; when running multiple modules together, use an aggregator. One POM can combine roles, provided its purpose and blast radius remain clear.
 
-## 3. Parent chia sẻ những gì đến dự án con?
+## 3. What Does a Parent Share with Child Projects?
 
-Maven tính **effective POM** bằng cách kết hợp cấu hình của Super POM, parent POM, project con và các profile được kích hoạt, theo những quy tắc merge/override cụ thể.
+Maven computes the **effective POM** by combining the Super POM, parent POM, child project, and activated profiles according to specific merge/override rules.
 
-### 3.1. `properties` và chính sách compiler
+### 3.1. `properties` and Compiler Policy
 
-Parent có thể đặt:
+A parent can define:
 
 ```xml
 <properties>
@@ -76,11 +76,11 @@ Parent có thể đặt:
 </properties>
 ```
 
-Nếu child không ghi đè, các property này được dùng trong build của child. Khi child định nghĩa lại `maven.compiler.release`, giá trị sau khi merge có thể khác policy của parent; cần có test hoặc plugin kiểm tra quy tắc nếu tổ chức không muốn cho phép ghi đè. `maven.compiler.release=17` không tự tải JDK 17; môi trường CI phải cung cấp compiler/runtime tương thích.
+If the child does not override them, these properties apply to the child's build. When a child redefines `maven.compiler.release`, the post-merge value may differ from the parent's policy; add verification tests or plugins if the organization wants to forbid overrides. `maven.compiler.release=17` does not download JDK 17 itself; the CI environment must provide a compatible compiler/runtime.
 
-### 3.2. `dependencyManagement`: quản lý version, không tự thêm dependency
+### 3.2. `dependencyManagement`: Manages Versions Without Adding Dependencies Automatically
 
-Parent có thể quản lý phiên bản JUnit:
+A parent can manage the JUnit version:
 
 ```xml
 <dependencyManagement>
@@ -94,7 +94,7 @@ Parent có thể quản lý phiên bản JUnit:
 </dependencyManagement>
 ```
 
-Child **chỉ thực sự phụ thuộc JUnit** khi khai báo trong `<dependencies>` (hoặc nhận dependency qua kế thừa từ một khai báo `<dependencies>` của parent):
+A child **only actually depends on JUnit** when it declares it in `<dependencies>` (or inherits a dependency from a `<dependencies>` declaration on the parent):
 
 ```xml
 <dependencies>
@@ -106,32 +106,32 @@ Child **chỉ thực sự phụ thuộc JUnit** khi khai báo trong `<dependenci
 </dependencies>
 ```
 
-Vì có management ở parent, child không cần nhắc lại `<version>5.11.0</version>`. Scope `test` do child chọn. Nếu parent chỉ khai báo JUnit trong `dependencyManagement` và child không khai báo nó, JUnit **không tự xuất hiện** như dependency trực tiếp của child. Ngược lại, thêm dependency thực sự trong parent `<dependencies>` có thể làm mọi child nhận dependency đó, tăng bề mặt thay đổi và xung đột.
+Because the parent manages it, the child does not repeat `<version>5.11.0</version>`. Scope `test` is chosen by the child. If the parent only lists JUnit in `dependencyManagement` and the child does not declare it, JUnit **does not automatically appear** as a direct dependency of the child. Conversely, adding an actual dependency in the parent's `<dependencies>` pushes that dependency onto every child, expanding the change surface and conflict risk.
 
-### 3.3. `pluginManagement` và `plugins`
+### 3.3. `pluginManagement` and `plugins`
 
-Hai vùng build có ý nghĩa khác nhau:
+The two build sections serve different purposes:
 
-- `<build><pluginManagement>` định nghĩa version và cấu hình mặc định cho plugin được dùng bởi project con hoặc lifecycle; **không có nghĩa mọi goal của mọi plugin được quản lý đều tự chạy**.
-- `<build><plugins>` là các plugin được khai báo để sử dụng. Những execution của plugin trong parent có thể được kế thừa (theo cờ `inherited` và các quy tắc merge), dẫn đến goal thực thi trong child khi phase được gọi.
+- `<build><pluginManagement>` defines default versions and configurations for plugins used by child projects or lifecycles; **it does not mean every goal of every managed plugin runs automatically**.
+- `<build><plugins>` lists plugins declared for active use. Plugin executions in the parent can be inherited (subject to the `inherited` flag and merge rules), causing goals to execute in children when phases are invoked.
 
-Ví dụ, đặt `maven-compiler-plugin` version `3.13.0` trong `pluginManagement` giúp lifecycle compile dùng bản được quản lý. Nếu parent thêm execution chạy formatter vào `validate` trong `<plugins>`, mọi child kế thừa execution đó có thể bị thay đổi kết quả build.
+For example, putting `maven-compiler-plugin` version `3.13.0` in `pluginManagement` makes the compile lifecycle use that managed version. If the parent adds a formatter execution bound to `validate` inside `<plugins>`, every child inheriting that execution can have its build behavior altered.
 
-Maven có `<inherited>false</inherited>` cho một số cấu hình plugin/execution nhằm giới hạn kế thừa. Không nên dùng rộng rãi mà thiếu thử nghiệm vì luật merge giữa parent và child phụ thuộc vị trí và ID execution.
+Maven offers `<inherited>false</inherited>` for certain plugin/execution settings to restrict inheritance. Do not use it indiscriminately without testing, because merge rules between parent and child depend on placement and execution IDs.
 
-### 3.4. Những gì không nên đặt trong parent
+### 3.4. What Should Not Go into a Parent
 
-- Thông tin bí mật: mật khẩu repository, token, key nội bộ; nên dùng Maven `settings.xml`/secret store của CI.
-- Dependency chỉ đúng với một ứng dụng, trừ khi đây là một platform parent đã chủ đích áp đặt.
-- Đường dẫn tuyệt đối hoặc lệnh chỉ hoạt động trên máy quản trị.
-- Execution tốn kém của tool không phải dự án con nào cũng cần.
-- Cấu hình repository không ổn định hoặc phụ thuộc mạng nội bộ mà mọi team không truy cập được.
+- Secrets: repository passwords, tokens, internal keys; use Maven `settings.xml`/CI secret stores.
+- Dependencies specific to a single application, unless this is an intentionally opinionated platform parent.
+- Absolute paths or commands that only work on an administrator's workstation.
+- Expensive tool executions that not every child project needs.
+- Unstable repository configurations or internal network dependencies unreachable by all teams.
 
-Parent POM không thay thế cấu hình môi trường (JDK, credentials, Maven Wrapper, CI runners). Nó là một **hợp đồng build được version hóa**, không phải hệ thống quản trị toàn bộ máy phát triển.
+A parent POM does not replace environment configuration (JDK, credentials, Maven Wrapper, CI runners). It is a **versioned build contract**, not a full workstation provisioning system.
 
-## 4. Ví dụ Java 17 hoàn chỉnh: một parent và một service con
+## 4. Complete Java 17 Example: One Parent and One Child Service
 
-Tạo hai project anh em trong cùng một workspace để thực hành parent inheritance mà không phải publish parent ngay. Thư mục:
+Create two sibling projects in the same workspace to practice parent inheritance without needing to publish the parent immediately. Directory layout:
 
 ```text
 workspace/
@@ -208,7 +208,7 @@ workspace/
 </project>
 ```
 
-Parent khai báo `packaging=pom`, chuẩn Java 17/UTF-8, version quản lý cho JUnit và một số Maven plugins. Nó **không khai báo `<modules>`**, vì vậy đây là parent chia sẻ cấu hình, **không tự động là aggregator** cho `order-service`.
+The parent declares `packaging=pom`, Java 17/UTF-8 standards, managed JUnit version, and several Maven plugins. It **does not declare `<modules>`**, so this is a configuration-sharing parent, **not automatically an aggregator** for `order-service`.
 
 ### 4.2. File `order-service/pom.xml`
 
@@ -239,9 +239,9 @@ Parent khai báo `packaging=pom`, chuẩn Java 17/UTF-8, version quản lý cho 
 </project>
 ```
 
-Child không khai báo `groupId`, `version` hoặc `maven.compiler.release` nên thừa hưởng chúng từ parent. Tọa độ của child là **`vn.example.build:order-service:1.2.0`**; với packaging mặc định `jar`, file đầu ra sẽ thường là `target/order-service-1.2.0.jar`. Lưu ý rằng child **không kế thừa `packaging=pom`** của parent thành packaging của chính mình; nó dùng packaging mặc định `jar` nếu không khai báo.
+The child does not declare `groupId`, `version`, or `maven.compiler.release`, so it inherits them from the parent. The child's coordinates are **`vn.example.build:order-service:1.2.0`**; with default `jar` packaging, the output file will typically be `target/order-service-1.2.0.jar`. Note that the child **does not inherit the parent's `packaging=pom`** as its own packaging; it uses the default `jar` packaging when omitted.
 
-`<relativePath>../build-parent/pom.xml</relativePath>` là đường dẫn tính từ thư mục chứa POM child. Nó cho phép Maven tìm parent ở cây thư mục cục bộ khi tọa độ khớp, không cần parent đã được publish/installed cho ví dụ này. Trong dự án độc lập tải parent từ repository, có thể dùng `<relativePath/>` để bỏ qua bước tìm parent theo đường dẫn mặc định `../pom.xml`.
+`<relativePath>../build-parent/pom.xml</relativePath>` is evaluated relative to the directory containing the child POM. It lets Maven find the parent in the local directory tree when coordinates match, without needing the parent published/installed for this example. In standalone projects pulling the parent from a repository, `<relativePath/>` can skip looking at the default `../pom.xml` path.
 
 ### 4.3. File `order-service/src/main/java/vn/example/orders/App.java`
 
@@ -278,11 +278,11 @@ class AppTest {
 }
 ```
 
-Test sử dụng JUnit Jupiter. Version `5.11.0` không nằm trong `pom.xml` của child mà được áp dụng qua `dependencyManagement` của parent. Maven Surefire (đã quản lý version) là plugin chạy unit test trong lifecycle JAR.
+The test uses JUnit Jupiter. Version `5.11.0` is absent from the child's `pom.xml` and is supplied via the parent's `dependencyManagement`. Maven Surefire (version-managed) runs the unit test in the JAR lifecycle.
 
-### 4.5. Chạy và xác minh những gì được kế thừa
+### 4.5. Run and Verify What Was Inherited
 
-Từ thư mục `workspace/order-service`, cần JDK 17+, Maven 3.9.x phù hợp và mạng để tải plugin/dependency lần đầu:
+From `workspace/order-service`, with JDK 17+, a compatible Maven 3.9.x, and network access for initial plugin/dependency downloads:
 
 ```bash
 java -version
@@ -291,30 +291,30 @@ mvn -B clean verify
 java -cp target/order-service-1.2.0.jar vn.example.orders.App
 ```
 
-Nếu build `clean verify` thành công, lệnh `java` sau cùng in **chính xác**:
+If `clean verify` succeeds, the final `java` command prints **exactly**:
 
 ```text
 Order service ready
 ```
 
-Đây là stdout của chương trình `App`, **không phải** toàn bộ log Maven. Unit test không in một dòng này lên stdout: nó so sánh giá trị trả về và báo PASS khi assertion thành công.
+This is the stdout of `App`, **not** the full Maven log. The unit test does not print this line to stdout: it asserts the return value and reports PASS when the assertion succeeds.
 
-Có thể xem effective POM và dependency graph:
+You can inspect the effective POM and dependency graph:
 
 ```bash
 mvn help:effective-pom -Doutput=target/effective-pom.xml
 mvn dependency:tree -Dscope=test
 ```
 
-Các goal `help:effective-pom` và `dependency:tree` cần tương ứng Maven Help/Dependency Plugin có thể tải từ repository; nếu offline chưa cache đủ, chúng có thể thất bại độc lập với mã ứng dụng. Trong effective POM, kiểm tra `groupId=vn.example.build`, `version=1.2.0`, `maven.compiler.release=17`, JUnit Jupiter được quản lý version và các plugin versions tương ứng. `dependency:tree` cho thấy JUnit và dependency bắc cầu ở scope test.
+The goals `help:effective-pom` and `dependency:tree` require Maven Help/Dependency Plugins downloadable from repositories; if running offline without cached plugins, they can fail independently of application code. In the effective POM, verify `groupId=vn.example.build`, `version=1.2.0`, `maven.compiler.release=17`, managed JUnit Jupiter version, and plugin versions. `dependency:tree` displays JUnit and its transitive dependencies in test scope.
 
-**Không chạy `mvn package` bên trong `build-parent` rồi đợi tự build `order-service`**: parent không có `<modules>`. Hãy chạy goal tại project con, hoặc tạo một aggregator riêng nếu cần reactor tập hợp.
+**Do not run `mvn package` inside `build-parent` expecting it to automatically build `order-service`**: the parent has no `<modules>`. Run goals in the child project, or create a separate aggregator if a combined reactor is needed.
 
-## 5. Parent được tìm và phát hành như thế nào?
+## 5. How Are Parents Located and Published?
 
-Trong repository thực tế, parent thường được build và **publish như artifact kiểu `pom`**, ví dụ `vn.example.build:organization-parent:pom:1.2.0`, vào Maven repository manager đã được doanh nghiệp phê duyệt. Dự án con đặt tọa độ của parent trong `<parent>` và dùng repository/settings hợp lệ để resolve.
+In real repositories, a parent is typically built and **published as a `pom`-typed artifact**, e.g., `vn.example.build:organization-parent:pom:1.2.0`, to an approved enterprise Maven repository manager. Child projects put the parent's coordinates in `<parent>` and use valid repository/settings to resolve it.
 
-Maven có thể tìm parent qua đường dẫn cục bộ `<relativePath>` nếu phù hợp; sau đó có thể resolve từ local repository hoặc remote repository khi được cấu hình. Mặc định `relativePath` là `../pom.xml`. Nếu chỉ có parent publish và repository độc lập, thường đặt:
+Maven can locate the parent via a local `<relativePath>` if appropriate; otherwise it resolves from the local repository or configured remote repositories. Default `relativePath` is `../pom.xml`. When only using a published parent in an independent repository, teams normally write:
 
 ```xml
 <parent>
@@ -325,22 +325,22 @@ Maven có thể tìm parent qua đường dẫn cục bộ `<relativePath>` nế
 </parent>
 ```
 
-Đây là **đoạn XML**, đặt bên trong `<project>`. `<relativePath/>` yêu cầu Maven **không tìm parent qua đường dẫn file cục bộ mặc định**; parent phải có sẵn trong repository local/remote phù hợp. Với các project ở nhiều Git repositories, cách này tránh vô tình trỏ tới POM không liên quan ở thư mục cha.
+This is an **XML snippet** placed inside `<project>`. `<relativePath/>` instructs Maven **not to look for the parent via the default local file path**; the parent must be available in an appropriate local/remote repository. For projects spread across multiple Git repositories, this prevents accidentally picking up an unrelated POM in a parent folder.
 
-Để publish parent, tổ chức cần pipeline phát hành POM, version quản lý độc lập và quyền truy cập repository. `mvn install` chỉ cài trong **local repository trên máy đó**; `mvn deploy` mới thực hiện publish tới remote repository theo `distributionManagement` và credential phù hợp. Không commit credentials trong parent POM; nên cấu hình chúng ở settings/CI secret store.
+To publish a parent, an organization needs a POM release pipeline, independent version management, and repository permissions. `mvn install` only places it in the **local repository on that machine**; `mvn deploy` publishes it to a remote repository according to `distributionManagement` and appropriate credentials. Never commit credentials into a parent POM; configure them in settings or a CI secret store.
 
-## 6. Parent version cố định: thay đổi không tự lan đến mọi child
+## 6. Fixed Parent Versions: Changes Do Not Automatically Propagate to Every Child
 
-Đây là điểm quan trọng nhất khi đánh giá chi phí thay đổi.
+This is the most critical point when assessing the cost of change.
 
-Giả sử tổ chức đã publish hai phiên bản parent:
+Suppose the organization has published two parent versions:
 
 ```text
 vn.example.build:organization-parent:pom:1.2.0
 vn.example.build:organization-parent:pom:1.3.0
 ```
 
-Một child vẫn khai báo:
+A child still declaring:
 
 ```xml
 <parent>
@@ -351,7 +351,7 @@ Một child vẫn khai báo:
 </parent>
 ```
 
-thì **không tự nhận cấu hình parent 1.3.0** chỉ vì tổ chức đã phát hành bản mới. Để nhận chính sách mới, child phải **đổi version parent**, rồi build/test lại:
+**does not automatically receive the 1.3.0 parent configuration** merely because the organization released a new version. To adopt the new policy, the child must **update its parent version**, then rebuild and re-test:
 
 ```xml
 <parent>
@@ -362,11 +362,11 @@ thì **không tự nhận cấu hình parent 1.3.0** chỉ vì tổ chức đã 
 </parent>
 ```
 
-Phiên bản parent release nên được coi là **bất biến**. Sửa nội dung và publish lại dưới cùng tọa độ release có thể gây cache khác nhau giữa các máy, làm mất khả năng tái lập build. Nếu dùng parent `-SNAPSHOT`, Maven có thể cập nhật bản snapshot theo chính sách repository, tạo thay đổi mà child chưa sửa Git; vì vậy cần kiểm soát rõ khi áp dụng cho môi trường production.
+Released parent versions should be treated as **immutable**. Modifying contents and re-publishing under the same release coordinates causes mismatched caches across machines and breaks build reproducibility. If using a `-SNAPSHOT` parent, Maven may fetch updated snapshots per repository policy, introducing changes without Git commits in the child; control this carefully before ever letting it near production environments.
 
-**Cảnh báo về phiên bản chính child:** ví dụ ở mục 4 kế thừa luôn `<version>1.2.0</version>` của parent. Nếu chỉ đổi `<parent><version>` sang `1.3.0` mà không khai báo `<project><version>` riêng, **tọa độ artifact của child cũng đổi từ `...:order-service:1.2.0` thành `...:order-service:1.3.0`**. Điều này có thể ảnh hưởng downstream dependencies, tên artifact, container image tag, release pipeline và lịch phát hành sản phẩm.
+**Warning about the child's own version:** the example in section 4 inherits the parent's `<version>1.2.0</version>` directly. If you only change `<parent><version>` to `1.3.0` without declaring a separate `<project><version>`, **the child's artifact coordinates also change from `...:order-service:1.2.0` to `...:order-service:1.3.0`**. That can break downstream dependencies, artifact names, container image tags, release pipelines, and product release schedules.
 
-Nếu tổ chức muốn version dịch vụ độc lập với version của build parent, child nên khai báo rõ:
+If the organization wants service versions independent of the build parent version, the child should explicitly declare:
 
 ```xml
 <parent>
@@ -380,86 +380,86 @@ Nếu tổ chức muốn version dịch vụ độc lập với version của bu
 <version>2.7.0</version>
 ```
 
-Đây là đoạn POM minh họa: parent version `1.3.0` dùng cho **chính sách build**, còn project version `2.7.0` dùng cho **artifact nghiệp vụ**. Hai vòng đời phiên bản có thể vận hành độc lập.
+This is an illustrative POM snippet: parent version `1.3.0` governs **build policy**, while project version `2.7.0` governs the **business artifact**. The two version lifecycles can operate independently.
 
-## 7. Chi phí thay đổi parent lan tới nhiều dự án như thế nào?
+## 7. How Does the Cost of a Parent Change Ripple Across Multiple Projects?
 
-Chi phí chính không phải “sửa một dòng XML” ở parent mà là **kiểm chứng những dự án chịu tác động khi nâng version parent**.
+The main cost is not "editing one line of XML" in the parent, but **validating all affected projects when upgrading the parent version**.
 
-| Loại thay đổi parent | Ảnh hưởng có thể phát sinh ở child | Việc cần kiểm tra |
+| Type of Parent Change | Potential Impact on Children | What Must Be Checked |
 | --- | --- | --- |
-| Đổi `maven.compiler.release` từ 17 lên 21 | Runner dùng JDK 17 không biên dịch được target 21; thư viện runtime không tương thích | JDK CI/local, runtime triển khai, toolchain, test trên JDK mục tiêu |
-| Nâng `maven-compiler-plugin` | Thay hành vi compile, annotation processing hoặc thông báo lỗi | Build tất cả kiểu module, source/target và generated code |
-| Nâng `maven-surefire-plugin` hoặc cấu hình test | Thay cách khám phá/chạy unit test, test providers | JUnit/TestNG, CI report, test pass/fail và thời gian |
-| Nâng phiên bản managed dependency/BOM | Thay API hoặc transitive dependency graph của child **có sử dụng dependency đó** | Dependency tree, unit/integration test, tương thích binary/runtime |
-| Chuyển goal kiểm tra sang `<plugins>` và bind vào `verify` | Build của nhiều child chậm đi hoặc fail vì rule mới | Plugin execution thực tế, thời gian CI, rule exceptions |
-| Thêm dependency ở `<dependencies>` của parent | Mọi child có thể nhận dependency trực tiếp, classpath thay đổi | Conflict/exclusion, license, CVE, classpath |
-| Đổi repositories/pluginRepositories | Parent/dependency/plugin có thể không resolve được trên CI | Repository/mirror, quyền truy cập, policy network |
-| Đổi metadata/encoding/packaging config | Artifact output, file encoding, manifest hoặc published POM khác | So sánh artifact, checksum, manifest, consumer |
-| Đổi `<parent><version>` ở child có kế thừa project version | **Artifact version của child thay đổi** ngoài dự định | Release tagging, downstream compatibility, deploy path |
+| Changing `maven.compiler.release` from 17 to 21 | Runners on JDK 17 fail to compile target 21; runtime libraries may be incompatible | CI/local JDKs, deployment runtimes, toolchains, tests on target JDK |
+| Upgrading `maven-compiler-plugin` | Changes compiler behavior, annotation processing, or error diagnostics | Builds across all module types, source/target, generated code |
+| Upgrading `maven-surefire-plugin` or test settings | Changes unit test discovery/execution, test providers | JUnit/TestNG, CI reports, test pass/fail, execution time |
+| Upgrading managed dependency/BOM versions | Changes API or transitive dependency graph of children **that use that dependency** | Dependency tree, unit/integration tests, binary/runtime compatibility |
+| Moving check goals into `<plugins>` bound to `verify` | Many child builds slow down or fail under new rules | Actual plugin execution, CI duration, rule exceptions |
+| Adding a dependency in parent `<dependencies>` | Every child may receive the direct dependency, altering classpaths | Conflicts/exclusions, licenses, CVEs, classpath |
+| Changing `repositories`/`pluginRepositories` | Parent/dependencies/plugins may fail to resolve on CI | Repositories/mirrors, permissions, network policies |
+| Changing metadata/encoding/packaging config | Output artifacts, file encoding, manifests, or published POMs differ | Compare artifacts, checksums, manifests, consumers |
+| Changing `<parent><version>` in a child inheriting project version | **Child's artifact version changes** unintentionally | Release tagging, downstream compatibility, deploy paths |
 
-Đặc biệt nguy hiểm là **thay đổi cấu hình plugin execution**: một goal mới gắn vào `validate` hoặc `verify` có thể làm hàng chục project build chậm hoặc thất bại, dù mã nguồn của chúng không đổi. Chi phí sẽ gồm phân tích tính tương thích, cập nhật CI/JDK, sửa code hoặc config cục bộ, chạy test, review và hỗ trợ team.
+Particularly risky are **plugin execution changes**: a new goal bound to `validate` or `verify` can slow down or break dozens of projects even though none of their source code changed. Costs include compatibility analysis, CI/JDK updates, local code or config fixes, test runs, reviews, and supporting teams.
 
-Có thể suy nghĩ chi phí một đợt migration theo mô hình:
+You can model the effort of a migration wave as:
 
 ```text
-Tổng effort xấp xỉ:
-  xây dựng + QA bản parent mới
-+ kiểm thử dự án đại diện
-+ tổng effort nâng parent ở từng child
-+ tổng effort khắc phục lỗi tương thích
-+ release/triển khai/phối hợp giữa các nhóm
-+ giám sát và kế hoạch rollback
+Approximate total effort:
+  building + QA of the new parent
++ testing representative projects
++ sum of effort to upgrade parent in each child
++ sum of effort to fix compatibility issues
++ release/deployment/cross-team coordination
++ monitoring and rollback plan
 ```
 
-Không thể lấy số dự án nhân với một thời gian cố định: mức độ ảnh hưởng tùy sự khác biệt giữa các project, việc chúng có sử dụng dependency/plugin được đổi hay không, độ bao phủ test, số nền tảng chạy và quyền tự chủ của từng team. Các chỉ số thực tế hữu ích là **tỷ lệ child đã nâng**, **số build/test thất bại vì parent mới**, **thời gian CI thay đổi**, và **thời gian hoàn tất một đợt nâng cấp**.
+You cannot simply multiply project count by a fixed duration: impact depends on differences across projects, whether they actually use the changed dependency/plugin, test coverage, runtime diversity, and team autonomy. Useful practical metrics are **percentage of children upgraded**, **builds/tests broken by the new parent**, **CI time delta**, and **time to complete an upgrade wave**.
 
-## 8. Cách thiết kế parent để giảm “bán kính ảnh hưởng”
+## 8. Designing a Parent to Minimize "Blast Radius"
 
-Một parent dùng chung tốt nên tách phần **policy thật sự chung** khỏi phần **tuỳ chọn theo dự án**:
+A well-designed shared parent separates **truly universal policies** from **project-optional choices**:
 
-1. **Ưu tiên management thay vì áp đặt:** giữ version chung trong `dependencyManagement` và `pluginManagement`; chỉ thêm dependency/plugin execution áp dụng cho mọi child khi có chủ đích.
-2. **Parent mỏng, tính tương thích rõ ràng:** chia thành parent cho library, service hoặc application platform khi policy khác nhau thật sự. Tránh một parent chứa mọi tool của mọi nhóm.
-3. **BOM độc lập nếu chỉ cần versions:** consumer có thể import BOM mà không thay đổi cấu hình build hoặc quan hệ parent.
-4. **Project versions độc lập nếu phát hành độc lập:** không để mọi service vô tình đổi tọa độ chỉ vì nâng parent build.
-5. **Pin versions của Maven plugins/dependencies:** không phụ thuộc bản mới “tình cờ” từ repository.
-6. **Bảo vệ extension point:** xác định những property/execution child được override, những quy định bắt buộc cần kiểm tra bằng CI hoặc công cụ kiểm định, thay vì coi mọi phần tử được khai báo ở parent là bất biến.
-7. **Không lồng môi trường vào model:** tách secrets, proxy và credential khỏi parent; dùng Maven settings, CI variables và secret store.
-8. **Tài liệu hóa parent:** có compatibility matrix (Maven, JDK, framework), changelog, ví dụ nâng version, nhóm sở hữu và quy trình báo lỗi.
+1. **Prefer management over imposition:** keep shared versions in `dependencyManagement` and `pluginManagement`; only add dependencies or plugin executions applied to every child deliberately.
+2. **Keep parents thin with clear compatibility:** split into parents for libraries, services, or application platforms when policies genuinely diverge. Avoid one parent packing every tool from every team.
+3. **Use an independent BOM when only versions are needed:** consumers can import a BOM without altering build configuration or parent relationships.
+4. **Use independent project versions if releasing independently:** prevent services from accidentally changing artifact coordinates when bumping the build parent.
+5. **Pin Maven plugin/dependency versions:** do not rely on whatever latest version happens to sit in a repository.
+6. **Protect extension points:** define which properties/executions children may override and which mandatory rules should be enforced via CI or verification tools, rather than assuming everything in the parent is immutable.
+7. **Keep environment details out of the model:** keep secrets, proxies, and credentials out of the parent; use Maven settings, CI variables, and secret stores.
+8. **Document the parent:** provide a compatibility matrix (Maven, JDK, framework), changelog, upgrade examples, owning team, and issue-reporting process.
 
-Một số dự án đã kế thừa một parent khác, ví dụ parent của framework. Maven chỉ cho một **`<parent>` trực tiếp**; muốn dùng cả framework parent lẫn parent tổ chức, cần quyết định chuỗi kế thừa (organization parent kế thừa framework parent, hoặc ngược lại), hoặc **dùng BOM và quản lý plugin tường minh**. Không thể khai báo hai thẻ `<parent>` độc lập rồi mong Maven trộn tự động.
+Some projects already inherit another parent, such as a framework parent. Maven allows only **one direct `<parent>`**; to combine both a framework parent and an organization parent, decide on an inheritance chain (organization parent inherits framework parent, or vice versa), or **use a BOM and explicit plugin management**. You cannot declare two independent `<parent>` tags and expect Maven to merge them automatically.
 
-## 9. Quy trình thay đổi parent có kiểm soát
+## 9. Controlled Process for Changing a Parent
 
-### 9.1. Trước khi phát hành
+### 9.1. Before Publishing
 
-- **Xác định thay đổi chính xác:** POM elements, plugins, managed dependencies, inherited executions, profiles và version chính sách JDK.
-- **Phân loại mức ảnh hưởng:** lỗi build tiềm năng, đổi API/runtime, thay artifact output, tăng yêu cầu môi trường hay chỉ sửa metadata.
-- **Chọn child đại diện:** library thuần Java, web service, batch job, multi-module, project có annotation processors, test integration, OS/JDK khác nhau.
-- **Chạy baseline:** build phiên bản parent cũ thành công trên các project đại diện; ghi version Maven Wrapper/JDK/runner.
-- **Tạo parent release mới:** không mutate phiên bản release đang dùng. Viết changelog và hướng dẫn migration.
+- **Specify exact changes:** POM elements, plugins, managed dependencies, inherited executions, profiles, and JDK policy versions.
+- **Classify impact:** potential build breakages, API/runtime changes, artifact output changes, stricter environment requirements, or metadata-only edits.
+- **Pick representative children:** pure Java library, web service, batch job, multi-module repo, annotation-processor projects, integration tests, different OS/JDKs.
+- **Establish a baseline:** build the old parent version cleanly across representative projects; record Maven Wrapper/JDK/runner versions.
+- **Create a new parent release:** do not mutate an existing release version in use. Write a changelog and migration guide.
 
-### 9.2. Phát hành và rollout theo đợt
+### 9.2. Release and Phased Rollout
 
-1. Publish `organization-parent:1.3.0` như POM artifact vào Maven repository manager chính thức.
-2. Nâng một hoặc vài child **pilot** từ 1.2.0 lên 1.3.0; không tự đồng loạt cập nhật mọi repository.
-3. Chạy compile, unit test, integration test, quality gates và packaging như môi trường production.
-4. Kiểm tra Maven effective POM và dependency graph để biết **những gì thật sự thay đổi** sau khi merge.
-5. So sánh artifact đầu ra, manifest, thông số Java, thời gian CI và các cảnh báo mới.
-6. Nếu pilot đạt yêu cầu, nâng từng nhóm child bằng PR có chủ sở hữu, reviewer và bằng chứng test.
-7. Theo dõi tỷ lệ adoption, lỗi tương thích mới và phản hồi; giữ parent cũ đủ thời gian để các dự án chưa kịp nâng vẫn build được.
+1. Publish `organization-parent:1.3.0` as a POM artifact to the official Maven repository manager.
+2. Upgrade one or a few **pilot** children from 1.2.0 to 1.3.0; do not auto-update every repository at once.
+3. Run compile, unit tests, integration tests, quality gates, and packaging matching production environments.
+4. Inspect the Maven effective POM and dependency graph to verify **what actually changed** after merging.
+5. Compare output artifacts, manifests, Java bytecode targets, CI durations, and new warnings.
+6. If the pilot passes, upgrade groups of children via PRs with owners, reviewers, and test evidence.
+7. Monitor adoption rate, new compatibility issues, and feedback; keep older parents available long enough so projects that have not upgraded can still build.
 
-Đây là **rollout opt-in theo phiên bản**. Nếu mọi child pin parent `1.2.0` thì việc publish 1.3.0 không đồng nghĩa chúng lập tức bị ảnh hưởng. Điều này giúp giảm sự cố đồng loạt, đổi lại có chi phí duy trì song song nhiều nhánh chính sách parent.
+This is a **versioned opt-in rollout**. When every child pins parent `1.2.0`, publishing `1.3.0` does not immediately impact them. This reduces fleet-wide outages, at the cost of maintaining multiple parent policy branches in parallel.
 
-### 9.3. Khi cần rollback
+### 9.3. When Rollback Is Needed
 
-Nếu một child nâng version parent và build/test thất bại, có thể revert thay đổi `<parent><version>` về bản release trước rồi chạy lại pipeline với cấu hình cũ, miễn repository còn lưu bản đó và các thay đổi liên quan cũng được hoàn nguyên.
+If a child upgrades its parent version and builds/tests fail, you can revert the `<parent><version>` change back to the previous release and re-run the pipeline with the old configuration, provided the repository still retains that version and related edits are reverted too.
 
-**Không đồng nhất rollback parent với rollback ứng dụng đã deploy.** Nếu project kế thừa version artifact từ parent, nâng version parent có thể đã tạo/publish artifact mang tọa độ khác; quay lại source POM không tự xóa hoặc thu hồi artifact đã phát hành, cũng không rollback môi trường runtime. Cần có chính sách phát hành và deployment rollback riêng.
+**Do not equate rolling back a parent with rolling back a deployed application.** If the project inherited its artifact version from the parent, upgrading the parent may have built/published an artifact with different coordinates; reverting source POMs does not delete or unpublish released artifacts, nor does it roll back runtime environments. Maintain separate release and deployment rollback policies.
 
-## 10. Tự kiểm tra tác động bằng lệnh Maven
+## 10. Verifying Impact Yourself with Maven Commands
 
-Trong **thư mục một child** và với settings/repository có đủ quyền truy cập:
+Inside a **child directory** with accessible settings and repositories:
 
 ```bash
 mvn --version
@@ -468,51 +468,51 @@ mvn dependency:tree
 mvn -B clean verify
 ```
 
-Những lệnh này giúp xác minh:
+These commands verify:
 
-- Maven/JDK thực tế trên máy có hỗ trợ policy mới không.
-- **Effective POM** chứa version project, compiler release, plugin management/actual plugin configuration thế nào sau inheritance.
-- **Dependency tree** có thay đổi trực tiếp/bắc cầu hoặc version conflict không.
-- Build/test có đi qua các goal thực tế không; với project quan trọng, vẫn phải chạy integration/end-to-end/security tests tùy đặc thù.
+- Whether the local Maven/JDK supports the new policy.
+- What the **effective POM** contains for project version, compiler release, and plugin management/active plugin configuration after inheritance.
+- Whether the **dependency tree** shows direct/transitive shifts or version conflicts.
+- Whether build/tests pass actual goals; for critical projects, still run integration, end-to-end, and security tests as appropriate.
 
-Muốn so sánh trước/sau, lưu hai kết quả effective POM và dependency tree ở **hai môi trường build riêng biệt** trước và sau thay đổi; tránh ghi đè cùng một file. Không lấy số lượng dòng khác nhau trong effective POM làm kết luận tự động về mức độ rủi ro; cần đánh giá những plugin, dependencies và thuộc tính nào thực sự ảnh hưởng.
+To compare before and after, save both effective POM and dependency tree outputs in **two separate build states/files** before and after the change; avoid overwriting the same file. Do not judge risk merely by the line count of effective POM diffs; evaluate which plugins, dependencies, and properties actually changed.
 
-Nếu gặp lỗi parent:
+If you encounter parent errors:
 
-| Dấu hiệu | Chẩn đoán hợp lý |
+| Symptom | Reasonable Diagnosis |
 | --- | --- |
-| `Non-resolvable parent POM` | Parent không có ở local/remote repository, credentials/mirror sai, mạng lỗi hoặc tọa độ nhầm |
-| `parent.relativePath points at wrong local POM` | File local được tìm không khớp `groupId:artifactId:version` của parent khai báo |
-| Child dùng Java khác mong đợi | Effective POM/properties bị override hoặc CI JDK không đúng |
-| Version plugin không đúng bản parent quản lý | Child/parent trung gian ghi đè hoặc plugin execution khác |
-| Tự nhiên xuất hiện dependency/library mới | Có thể parent dùng `<dependencies>` thay vì chỉ `<dependencyManagement>` |
-| Nâng parent làm đổi tên/version JAR | Child có thể kế thừa `<version>` của parent hoặc thay đổi `finalName` |
+| `Non-resolvable parent POM` | Parent missing from local/remote repository, wrong credentials/mirror, network issue, or wrong coordinates |
+| `parent.relativePath points at wrong local POM` | Local file found does not match the declared parent's `groupId:artifactId:version` |
+| Child uses an unexpected Java version | Effective POM/properties were overridden or CI JDK is wrong |
+| Plugin version differs from parent management | Child or intermediate parent overrode it, or a different plugin execution applies |
+| Unexpected new dependency/library appears | Parent may have used `<dependencies>` instead of `<dependencyManagement>` only |
+| Upgrading parent changes JAR name/version | Child may inherit parent's `<version>` or changed `finalName` |
 
-**Đọc log và effective POM trước khi sửa.** Thay đổi `relativePath` chỉ hợp lý khi hiểu parent sẽ được lấy từ file local hay repository. Đừng tự copy parent POM vào mỗi repo: điều đó sẽ làm mất mục tiêu quản trị tập trung và tăng divergence.
+**Read logs and the effective POM before editing.** Changing `relativePath` only makes sense when you know whether the parent should come from a local file or a repository. Never copy the parent POM into every repository: that defeats centralized governance and increases divergence.
 
-## 11. Câu hỏi tự luyện và đáp án
+## 11. Practice Questions and Answers
 
-**Tình huống 1:** parent khai báo `junit-jupiter:5.11.0` trong `dependencyManagement` nhưng child không thêm JUnit vào `<dependencies>`. Child có tự động chạy JUnit tests không?
+**Scenario 1:** The parent declares `junit-jupiter:5.11.0` in `dependencyManagement`, but the child does not add JUnit to `<dependencies>`. Will the child automatically run JUnit tests?
 
-**Đáp án:** Không. Management chỉ cung cấp version/chi tiết cấu hình khi dependency được sử dụng. Muốn dùng JUnit, child phải khai báo dependency (hoặc nhận từ một `<dependencies>` inherited) và có test cũng như plugin phù hợp.
+**Answer:** No. Management only supplies version/configuration details when the dependency is used. To use JUnit, the child must declare the dependency (or inherit it from an inherited `<dependencies>` block) along with tests and an appropriate test plugin.
 
-**Tình huống 2:** parent tổ chức phát hành 1.3.0. Child đang pin 1.2.0. Ngày hôm sau child CI chạy build mà code không đổi. Nó có tự nhận plugin versions của 1.3.0 không?
+**Scenario 2:** The organization parent releases `1.3.0`. A child pins `1.2.0`. The next day, child CI runs a build without code changes. Does it automatically receive `1.3.0` plugin versions?
 
-**Đáp án:** Không, với parent release được pin đúng tọa độ và không bị mutate. Child vẫn resolve parent 1.2.0. Muốn áp dụng 1.3.0 cần cập nhật tham chiếu parent và kiểm chứng lại.
+**Answer:** No, assuming the release parent is pinned by exact coordinates and has not been mutated. The child still resolves parent `1.2.0`. Adopting `1.3.0` requires updating the parent reference and re-verifying.
 
-**Tình huống 3:** child `order-service` không khai báo project `version` và đang kế thừa 1.2.0. Team đổi `<parent><version>` thành 1.3.0. Điều gì có thể xảy ra với tọa độ child?
+**Scenario 3:** Child `order-service` omits project `version` and currently inherits `1.2.0`. The team changes `<parent><version>` to `1.3.0`. What can happen to the child's coordinates?
 
-**Đáp án:** Version artifact của child cũng sẽ thành 1.3.0, nếu không có cơ chế override/version khác; cần xem effective POM. Đây là ảnh hưởng release cần phát hiện trước migration.
+**Answer:** The child's artifact version will also become `1.3.0`, unless another override/versioning mechanism applies; check the effective POM. This is a release impact to catch prior to migration.
 
-**Tình huống 4:** một đội chỉ muốn đồng bộ version của 20 thư viện giữa các service đã có framework parent riêng. Có cần ép mọi service chuyển sang một parent tổ chức mới?
+**Scenario 4:** One team only wants to synchronize versions of 20 libraries across services that already have a framework parent. Must every service be forced onto a new organization parent?
 
-**Đáp án:** Không nhất thiết. Cân nhắc import **BOM** vào `dependencyManagement` để thống nhất versions mà không thay quan hệ parent hoặc plugin executions. Các trường hợp conflict/version precedence vẫn cần kiểm tra trong effective POM và dependency tree.
+**Answer:** Not necessarily. Consider importing a **BOM** into `dependencyManagement` to standardize versions without altering parent relationships or plugin executions. Conflicts and version precedence should still be checked in the effective POM and dependency tree.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Apache Maven — Introduction to the POM: project inheritance, aggregation và variables](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
+- [Apache Maven — Introduction to the POM: project inheritance, aggregation, and variables](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
 - [Apache Maven — POM Reference: dependencyManagement, pluginManagement, inheritance](https://maven.apache.org/pom.html)
-- [Apache Maven — Introduction to the Dependency Mechanism: dependencyManagement và BOM](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
+- [Apache Maven — Introduction to the Dependency Mechanism: dependencyManagement and BOM](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
 - [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html)
 - [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html)

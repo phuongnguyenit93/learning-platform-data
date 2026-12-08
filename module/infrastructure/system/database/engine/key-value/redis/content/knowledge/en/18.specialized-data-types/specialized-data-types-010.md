@@ -1,63 +1,63 @@
-# Đánh đổi sai số, dung lượng và lựa chọn cấu trúc phù hợp trong Redis
+# Error–Space Trade-Offs and Choosing the Right Structure in Redis
 
-## 1. Bài toán: không phải mọi câu hỏi đều cần dữ liệu chính xác tuyệt đối
+## 1. The Problem: Not Every Question Needs Absolute Exactness
 
-Một nền tảng học tập Java có hàng triệu lượt truy cập. Sản phẩm cần trả lời những câu hỏi khác nhau:
+A Java learning platform serves millions of visits. The product needs to answer diverse questions:
 
-- Hôm nay có bao nhiêu **người học duy nhất**?
-- Một tài liệu **có thể đã được xem** hay chắc chắn chưa nằm trong tập được ghi nhận?
-- Từ khóa nào **xuất hiện nhiều nhất** trong luồng tìm kiếm?
-- User A đã truy cập bài X **chính xác bao nhiêu lần**?
-- Độ trễ API ở **phân vị p95/p99** gần đây là bao nhiêu?
-- Tồn kho, thanh toán hoặc quyền truy cập đã đủ điều kiện **hay chưa**?
+- How many **unique learners** visited today?
+- Might a document **already have been viewed**, or is it definitely absent from the recorded set?
+- Which search keywords **appear most often** in the query stream?
+- **Exactly how many times** did User A visit Lesson X?
+- What is the recent **p95/p99 API latency**?
+- Have inventory, payment, or access permissions met conditions **or not**?
 
-Các câu hỏi này có mức chấp nhận sai số khác nhau. Redis cung cấp cả cấu trúc **chính xác** (String counter, Set, Hash, Sorted Set, Streams) và cấu trúc **xác suất/ước lượng** như HyperLogLog, Bloom filter, Cuckoo filter, Count-Min Sketch, Top-K và t-digest.
+These questions tolerate very different levels of error. Redis provides both **exact** structures (String counters, Set, Hash, Sorted Set, Streams) and **probabilistic/approximate** structures such as HyperLogLog, Bloom filter, Cuckoo filter, Count-Min Sketch, Top-K, and t-digest.
 
-Một cấu trúc tiết kiệm dung lượng có thể trả lời rất tốt câu hỏi thống kê, nhưng lại **không được dùng làm nguồn quyết định duy nhất** khi ứng dụng cần bảo đảm tài khoản có quyền, tránh cấp trùng lợi ích hoặc trừ tiền chính xác.
+A space-saving structure can answer statistical questions brilliantly, yet **must never serve as the sole decision authority** when the application guarantees user permissions, prevents double-granting rewards, or deducts money accurately.
 
-Đây là bài học thuộc chương **Dữ liệu chuyên biệt** trong module `DATABASE_ENGINE_KEY_VALUE_REDIS`: hiểu Redis như hệ khóa–giá trị với String, Hash, Set, Sorted Set, Streams, TTL và lưu bền; thực hành thiết kế key, cache, giao dịch, replication, clustering, Java client và chẩn đoán hiệu năng.
+This lesson belongs to the **Specialized Data Types** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module: understanding Redis as a key–value system with String, Hash, Set, Sorted Set, Streams, TTL, and persistence; practicing key design, caching, transactions, replication, clustering, Java clients, and performance diagnostics.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **kết quả chính xác**, **ước lượng cardinality**, **false positive/false negative**, **ước lượng tần suất**, **heavy hitters** và **ước lượng phân vị**.
-2. Tính chi phí byte sơ bộ của Bloom filter, HyperLogLog và Count-Min Sketch.
-3. Hiểu các đánh đổi của HyperLogLog, Bloom, Cuckoo, CMS, Top-K, t-digest, Set, Sorted Set và String counters.
-4. Chọn cấu trúc dữ liệu từ **hợp đồng sai số nghiệp vụ**, không chỉ từ kích thước RAM.
-5. Phân biệt lệnh Redis core với các lệnh phụ thuộc tính năng Redis Bloom/Query Engine theo phiên bản/phân phối.
-6. Thiết kế một quy trình Java kết hợp **bộ lọc xác suất** và **nguồn dữ liệu chính** để không biến false positive thành lỗi nghiệp vụ.
-7. Đặt tiêu chí benchmark recall, false-positive rate, sai số tương đối/tuyệt đối, memory, p95/p99, TTL và khả năng phục hồi.
+1. Distinguish **exact results**, **cardinality estimates**, **false positives/false negatives**, **frequency estimates**, **heavy hitters**, and **quantile estimates**.
+2. Compute preliminary byte costs for Bloom filters, HyperLogLog, and Count-Min Sketch.
+3. Understand trade-offs across HyperLogLog, Bloom, Cuckoo, CMS, Top-K, t-digest, Set, Sorted Set, and String counters.
+4. Choose data structures from a **business error contract**, not just RAM size.
+5. Separate Redis core commands from commands depending on Redis Bloom/Query Engine capabilities per version/distribution.
+6. Design a Java pipeline pairing **probabilistic filters** with **authoritative data sources** so false positives never become business bugs.
+7. Set benchmark criteria for recall, false-positive rate, relative/absolute error, memory, p95/p99, TTL, and recoverability.
 
-## 2. Từ “sai số” phải tách thành các dạng cụ thể
+## 2. "Error" Must Be Broken Down into Specific Forms
 
-Không có một thông số `accuracy=99%` dùng chung cho tất cả cấu trúc.
+There is no single universal `accuracy=99%` parameter shared across all structures.
 
-| Câu hỏi | Đại lượng đúng cần biết | Kiểu sai số cần kiểm soát |
+| Question | Exact quantity to know | Error type to control |
 |---|---|---|
-| Đếm người duy nhất | `|unique(userId)|` | Sai số **cardinality estimate** |
-| “ID có thuộc tập không?” | True/false chính xác | **False positive**, có thể **false negative** do vận hành/sử dụng sai |
-| “ID có bao nhiêu lượt?” | Số lần xuất hiện | Sai số **frequency estimate** |
-| “Top 10 ID nhiều lượt nhất?” | Danh sách heavy hitters thực | **Missed heavy hitter**, thành phần top-K sai |
-| “p99 latency là bao nhiêu?” | Giá trị tại phân vị 0,99 | Sai số **quantile/value** phụ thuộc phân phối |
-| “Được phép cấp quyền không?” | Quyết định nghiệp vụ chính xác | Sai âm/dương **không được suy từ bộ lọc ước lượng** |
+| Counting unique users | `|unique(userId)|` | **Cardinality estimate** error |
+| "Does ID belong to the set?" | Exact true/false | **False positives**, possible **false negatives** from operational/usage bugs |
+| "How many hits for ID?" | Occurrence count | **Frequency estimate** error |
+| "Top 10 highest-hit IDs?" | True heavy-hitters list | **Missed heavy hitters**, wrong top-K composition |
+| "What is p99 latency?" | Value at 0.99 quantile | **Quantile/value** error depending on distribution |
+| "Authorized to grant access?" | Exact business decision | False positives/negatives **must never rely on approximate filters** |
 
-### 2.1. False positive và false negative
+### 2.1. False Positives and False Negatives
 
-Giả sử một filter trả lời “có thể thuộc tập”:
+Suppose a filter answers "might belong to the set":
 
-| Thực tế | Filter báo “có” | Filter báo “không” |
+| Reality | Filter reports "yes" | Filter reports "no" |
 |---|---|---|
-| Item thực sự đã được thêm | True positive | False negative |
-| Item chưa từng được thêm | **False positive** | True negative |
+| Item was actually added | True positive | False negative |
+| Item was never added | **False positive** | True negative |
 
-Với Bloom filter chuẩn, được xây dựng và sử dụng đúng, không mất trạng thái và không xóa bit, **không có false negative đối với item đã thêm thành công**. Nhưng vẫn có false positive: item chưa được thêm có thể bị báo “có”.
+In a standard Bloom filter, properly built and operated without losing state or clearing bits, **there are no false negatives for items successfully added**. False positives still occur: an unadded item may report "yes."
 
-**Cực kỳ quan trọng:** tuyên bố trên chỉ đúng đối với **tập đã ghi vào filter**. Nếu database có user X nhưng sự kiện cập nhật Bloom bị bỏ lỡ, Redis báo “không” dù database thực sự có X. Đó là lỗi **đồng bộ chỉ mục**, không phải hạn chế lý thuyết của Bloom filter. Ở ứng dụng thực, cả hai lớp sai số phải được kiểm soát.
+**Crucially:** that claim applies strictly to **the set written into the filter**. If the database has user X while the Bloom update event was dropped, Redis reports "no" even though the database actually contains X. That is an **index synchronization bug**, not a theoretical limit of Bloom filters. Real systems must control both layers of error.
 
-### 2.2. Sai số tuyệt đối, tương đối và xác suất
+### 2.2. Absolute, Relative, and Probabilistic Error
 
-Nếu số thực là 100.000 nhưng ước lượng là 101.000:
+If true count is 100,000 and estimate is 101,000:
 
 \[
 \text{absoluteError}=|101000-100000|=1000
@@ -67,28 +67,28 @@ Nếu số thực là 100.000 nhưng ước lượng là 101.000:
 \text{relativeError}=\frac{1000}{100000}=1\%
 \]
 
-Một cấu trúc có **standard error** 0,81% không có nghĩa mọi lần ước lượng đều trong ±0,81%. Standard error mô tả sự phân tán của ước lượng theo giả định thuật toán; nó **không phải cận sai số tuyệt đối được bảo đảm 100%**.
+A structure having a **standard error** of 0.81% does not mean every estimate stays within ±0.81%. Standard error describes the dispersion of estimates under algorithmic assumptions; it is **not a 100%-guaranteed hard absolute error bound**.
 
-Với Count-Min Sketch, một tham số như `error=0.001` thường liên hệ với tổng tần suất `N`, chứ **không** có nghĩa mọi item được đếm chính xác trong ±0,1% số lượt của chính item ấy.
+With Count-Min Sketch, a parameter like `error=0.001` ties to total frequency `N`, **not** ensuring every item is counted within ±0.1% of that single item's count.
 
-### 2.3. Memory không chỉ là dữ liệu thô
+### 2.3. Memory Is More Than Raw Payload
 
-Redis memory cho một key bao gồm:
+Redis memory for a key comprises:
 
 ```text
-Payload cấu trúc
+Structure payload
   + Redis key/object metadata
   + internal arrays / counters / fingerprints
   + allocator overhead / fragmentation
-  + index phụ, nếu có
-  + replication / client / persistence buffers ở cấp hệ thống
+  + secondary indexes, if any
+  + system-level replication / client / persistence buffers
 ```
 
-Một công thức bit lý thuyết là **ước tính khởi đầu**, không thay `MEMORY USAGE`, `INFO memory` và benchmark trên workload thực.
+A theoretical bit formula is only a **starting estimate**, never a substitute for `MEMORY USAGE`, `INFO memory`, and workload benchmarks.
 
-## 3. Redis Set: baseline chính xác cho membership và unique count
+## 3. Redis Set: Exact Baseline for Membership and Unique Count
 
-Trước khi dùng xác suất, cần biết cấu trúc chính xác đáp ứng gì:
+Before reaching for probabilistic structures, know what exact structures deliver:
 
 ```bash
 redis-cli SADD lab:spec:users alice bob carol alice
@@ -98,32 +98,32 @@ redis-cli SISMEMBER lab:spec:users dave
 redis-cli SREM lab:spec:users bob
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `SADD` lưu member duy nhất; thêm `alice` lại không tạo bản sao.
-- `SCARD` trả số member **chính xác** tại thời điểm truy vấn.
-- `SISMEMBER` kiểm tra membership **chính xác** theo state Redis.
-- `SREM` hỗ trợ xóa đúng member.
-- `SMEMBERS` có thể liệt kê các ID, nhưng **không nên gọi trên Set cực lớn** nếu chỉ cần đếm.
+- `SADD` stores unique members; re-adding `alice` creates no duplicate.
+- `SCARD` returns **exact** member count at query time.
+- `SISMEMBER` tests **exact** membership per Redis state.
+- `SREM` deletes an exact member.
+- `SMEMBERS` lists IDs, though **avoid calling it on huge Sets** when only a count is needed.
 
-Đổi lại, bộ nhớ Set thường tăng theo số member và kích thước member (cùng metadata). Nếu có hàng triệu ID dạng UUID/string, lưu chính xác mọi ID có thể tốn nhiều hơn một sketch nhỏ.
+In return, Set memory scales with member count and member length (plus metadata). With millions of UUID/string IDs, storing every ID verbatim costs far more than a compact sketch.
 
-| Yêu cầu | Redis Set |
+| Requirement | Redis Set |
 |---|---|
-| Đếm unique chính xác | Có |
-| Kiểm tra thành viên chính xác | Có |
-| Liệt kê các ID | Có, cần tránh response quá lớn |
-| Xóa một ID | Có |
-| Bộ nhớ gần như cố định theo số unique tăng | Không |
-| Sai số do bản thân thuật toán | Không |
+| Exact unique count | Yes |
+| Exact membership check | Yes |
+| Enumerate IDs | Yes; avoid oversized responses |
+| Delete one ID | Yes |
+| Nearly constant memory as uniques grow | No |
+| Algorithmic approximation error | None |
 
-**Ghi nhớ:** Redis Set chính xác theo trạng thái **đang có trong Redis**, nhưng vẫn chịu tác động từ TTL, eviction, persistence, failover hoặc lỗi đồng bộ với nguồn dữ liệu khác.
+**Remember:** Redis Set is exact relative to state **currently in Redis**, yet still remains subject to TTL, eviction, persistence, failover, or sync bugs with external sources.
 
-## 4. HyperLogLog: đếm số phần tử khác nhau với ít RAM
+## 4. HyperLogLog: Counting Distinct Elements with Minimal RAM
 
-HyperLogLog (HLL) trả lời: **“Đã thấy khoảng bao nhiêu giá trị phân biệt?”**, không trả danh sách ID đã thấy.
+HyperLogLog (HLL) answers: **"Roughly how many distinct values have been seen?"**, without returning the list of seen IDs.
 
-Các lệnh Redis core:
+Redis core commands:
 
 ```text
 PFADD key element [element ...]
@@ -131,7 +131,7 @@ PFCOUNT key [key ...]
 PFMERGE destkey sourcekey [sourcekey ...]
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli PFADD lab:spec:hll:today alice bob carol alice
@@ -140,38 +140,38 @@ redis-cli PFADD lab:spec:hll:today dave
 redis-cli PFCOUNT lab:spec:hll:today
 ```
 
-Với dataset nhỏ, Redis thường có thể trả giá trị trùng số unique thực; **không lấy ví dụ đó làm bằng chứng HLL luôn chính xác**. HLL là thuật toán ước lượng.
+On tiny datasets, Redis often returns the exact unique count; **never use that tiny demo to conclude HLL is always exact**. HLL is an estimation algorithm.
 
-### 4.1. Sai số và bộ nhớ
+### 4.1. Error and Memory
 
-Theo tài liệu Redis, HLL có:
+Per Redis documentation, HLL features:
 
-- **Standard error khoảng 0,81%** cho ước lượng cardinality.
-- Kích thước tối đa khoảng **12 KiB** cho HLL dense representation; với số phần tử nhỏ có dạng sparse tiết kiệm hơn.
-- Bộ nhớ gần như **không tăng tuyến tính theo số lượng user phân biệt** như Set.
+- **Standard error around 0.81%** for cardinality estimates.
+- Maximum size roughly **12 KiB** for dense HLL representation; small sets use an even smaller sparse representation.
+- Memory remains **nearly constant regardless of how many distinct users are added**, unlike Set.
 
-Ước lượng trực giác ở cardinality thực `100000`:
+Intuitive scale at true cardinality `100000`:
 
 \[
 0.0081\times100000\approx810
 \]
 
-Đây là **quy mô độ lệch chuẩn tham khảo**, không phải lời hứa kết quả luôn nằm trong `[99190,100810]`. Với dashboard marketing, chênh lệch vài trăm ở mức 100.000 unique có thể chấp nhận; với phát thưởng cho đúng 100.000 người, không thể dùng con số HLL làm danh sách đủ điều kiện.
+This is a **reference standard-deviation scale**, not a promise that every result stays inside `[99190,100810]`. On a marketing dashboard, differing by a few hundred at 100,000 uniques is acceptable; when awarding prizes to strictly the first 100,000 users, HLL cannot determine eligibility.
 
-### 4.2. PFADD không báo “ID mới” theo nghĩa chính xác
+### 4.2. `PFADD` Does Not Reliably Report a "New ID"
 
-`PFADD` trả `1` nếu cấu trúc HLL bị thay đổi, `0` nếu không thay đổi. Nó **không phải** kiểm tra `item chưa từng xuất hiện` đáng tin cậy. Một item mới có thể không thay đổi các thanh ghi đã có, và HLL không có lệnh tra chính xác từng member.
+`PFADD` returns `1` if the HLL internal registers changed and `0` if unchanged. It is **not** a reliable check for `item never seen before`. A brand-new item might not alter existing registers, and HLL offers no exact per-member lookup.
 
-**Sai lầm cần tránh:**
+**Mistake to avoid:**
 
 ```text
 if PFADD(hll, userId) == 1:
-    issueOneTimeReward(userId)   // SAI: HLL không phải dedup chính xác.
+    issueOneTimeReward(userId)   // WRONG: HLL is not exact deduplication.
 ```
 
-Nếu cần cấp quà đúng một lần, dùng database unique constraint, idempotency ledger hoặc Redis Set/SADD trong phạm vi bảo đảm phù hợp.
+To award perks strictly once, use a database unique constraint, idempotency ledger, or Redis Set/`SADD` under appropriate durability guarantees.
 
-### 4.3. Union cardinality
+### 4.3. Union Cardinality
 
 ```bash
 redis-cli PFADD lab:spec:hll:mon alice bob carol
@@ -181,25 +181,25 @@ redis-cli PFMERGE lab:spec:hll:two-days lab:spec:hll:mon lab:spec:hll:tue
 redis-cli PFCOUNT lab:spec:hll:two-days
 ```
 
-Đếm union giúp tránh cộng hai số unique của từng ngày (vì `bob` xuất hiện ở cả hai ngày). Tuy nhiên, trong Redis Cluster, các thao tác **nhiều key** phải đáp ứng ràng buộc cùng hash slot hoặc cần kiến trúc tổng hợp thích hợp.
+Union counting avoids double-counting overlaps (`bob` visited both days). However, in Redis Cluster, **multi-key** operations must satisfy same-slot rules or use suitable aggregation.
 
-Đọc một `PFCOUNT` đơn key có thể cập nhật cache cardinality trong dữ liệu HLL, nên không nên giả định nó **hoàn toàn read-only ở cấp byte**. Khi dùng replication/ACL/cluster, kiểm tra hành vi của Redis và client cụ thể.
+Note a single-key `PFCOUNT` can update a cached cardinality field inside the HLL representation, so never assume it is **strictly byte-level read-only**. With replication/ACL/cluster, check exact Redis and client behavior.
 
-### 4.4. Những gì HLL không làm được
+### 4.4. What HLL Cannot Do
 
-- Không lưu danh sách user để xuất báo cáo audit.
-- Không trả `SISMEMBER` đúng/sai cho một ID.
-- Không xóa một user đơn lẻ khỏi HLL bằng lệnh hỗ trợ chuẩn.
-- Không cho tần suất của một user.
-- Không phù hợp làm nguồn thực thi quyền truy cập hoặc tiền thưởng chính xác.
+- Cannot store a user list for audit export.
+- Cannot answer true/false `SISMEMBER` for an ID.
+- Cannot remove a single user from an HLL via standard commands.
+- Cannot report a single user's visit frequency.
+- Unsuitable as an authority for access control or exact financial rewards.
 
-HLL có thể được **rebuild** từ nguồn dữ liệu chính nếu cần xóa sự kiện sai, giải quyết yêu cầu quyền xóa dữ liệu hoặc điều chỉnh ngày/partition. Đặt key theo time window như `hll:unique:2026-11-29` để quản lý vòng đời, tránh tích lũy không kiểm soát vào một HLL vĩnh viễn.
+An HLL can be **rebuilt** from the primary source if erroneous events must be purged, erasure requests fulfilled, or dates/partitions adjusted. Key by time windows like `hll:unique:2026-11-29` to manage lifecycle rather than accumulating endlessly into one eternal HLL.
 
-## 5. Bloom filter: membership xác suất và công thức sizing
+## 5. Bloom Filter: Probabilistic Membership and Sizing Formulas
 
-Bloom filter giải quyết: **“Một item chắc chắn chưa được thêm, hay có thể đã được thêm?”**. Nó sử dụng một vùng bit với nhiều hàm băm để ghi dấu item.
+A Bloom filter answers: **"Was an item definitely never added, or might it have been added?"**. It uses a bit array and multiple hash functions to mark items.
 
-Nguyên tắc:
+Principle:
 
 ```text
             Item "alice"
@@ -210,16 +210,16 @@ Nguyên tắc:
 bits:   0 1 0 1 1 0 ... 1 0 1
          ^   ^           ^
 
-Khi kiểm tra:
-- Chỉ cần một bit mục tiêu = 0 -> CHẮC CHẮN CHƯA được thêm.
-- Tất cả bit = 1           -> CÓ THỂ đã được thêm.
+On check:
+- Even one target bit = 0   -> DEFINITELY NOT added.
+- All target bits = 1       -> MIGHT have been added.
 ```
 
-Bloom filter chuẩn **không hỗ trợ xóa chính xác một item**: reset các bit của item có thể làm mất dấu của item khác vì nhiều item cùng dùng bit.
+Standard Bloom filters **do not support exact single-item deletion**: clearing an item's bits can erase another item's trace because items share bits.
 
-### 5.1. Redis Bloom commands
+### 5.1. Redis Bloom Commands
 
-Các lệnh này cần Redis có tính năng/module Bloom:
+These commands require Redis with Bloom module/capability:
 
 ```bash
 redis-cli BF.RESERVE lab:spec:bloom 0.01 10000
@@ -230,25 +230,25 @@ redis-cli BF.EXISTS lab:spec:bloom unknown
 redis-cli BF.INFO lab:spec:bloom
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `BF.RESERVE key error_rate capacity` tạo filter với false-positive target và số item dự kiến.
-- `BF.ADD` ghi dấu item; kết quả không là chứng cứ chính xác rằng item chưa từng có.
-- `BF.EXISTS` trả `0` cho **chắc chắn không có trong filter đã xây đúng**; `1` nghĩa là **có thể có**.
-- `BF.INFO` cho biết số liệu filter, kích thước và lượng phần tử được ghi nhận theo khả năng phiên bản.
+- `BF.RESERVE key error_rate capacity` creates a filter with target false-positive rate and expected item count.
+- `BF.ADD` marks an item; its return value is not exact proof the item was absent beforehand.
+- `BF.EXISTS` returns `0` for **definitely absent from a properly built filter**; `1` means **may exist**.
+- `BF.INFO` reports filter stats, byte size, and recognized item counts per version capability.
 
-Nếu key filter đã tồn tại, gọi lại `BF.RESERVE` thường báo lỗi; khởi tạo filter là một bước migration/configuration riêng, **không** là thao tác mỗi request.
+If the filter key already exists, calling `BF.RESERVE` again errors; reserve during migration/configuration setup, **not** on every request.
 
-### 5.2. Công thức chọn memory và số hash functions
+### 5.2. Memory and Hash-Function Sizing Formulas
 
-Với:
+Given:
 
-- `n`: số item dự kiến sẽ được thêm.
-- `p`: false-positive probability mục tiêu.
-- `m`: số bit cần dùng.
-- `k`: số hàm băm.
+- `n`: expected number of items to add.
+- `p`: target false-positive probability.
+- `m`: required bits.
+- `k`: number of hash functions.
 
-Ước lượng tối ưu:
+Optimal estimates:
 
 \[
 m \approx -\frac{n\ln p}{(\ln2)^2}
@@ -258,49 +258,49 @@ m \approx -\frac{n\ln p}{(\ln2)^2}
 k \approx \frac{m}{n}\ln2
 \]
 
-Tài liệu Redis đưa ra các mức:
+Redis docs list reference levels:
 
-| FPR mục tiêu | Bits/item gần đúng | Hash functions gần đúng | Bộ nhớ thô với 1.000.000 item |
+| Target FPR | Approx. bits/item | Approx. hash functions | Raw memory for 1,000,000 items |
 |---|---:|---:|---:|
-| 1% = `0.01` | 9,585 | 7 | ~1,20 MB |
-| 0,1% = `0.001` | 14,378 | 10 | ~1,80 MB |
-| 0,01% = `0.0001` | 19,170 | 14 | ~2,40 MB |
+| 1% = `0.01` | 9.585 | 7 | ~1.20 MB |
+| 0.1% = `0.001` | 14.378 | 10 | ~1.80 MB |
+| 0.01% = `0.0001` | 19.170 | 14 | ~2.40 MB |
 
-Đây là **lý thuyết cho một filter được sizing phù hợp**, chưa cộng Redis object, subfilters, phân mảnh bộ nhớ hoặc buffer. Số item thực vượt capacity hoặc scaling thêm subfilter có thể làm độ trễ/chi phí cao hơn.
+These are **theoretical figures for a properly sized filter**, excluding Redis objects, subfilters, fragmentation, or buffers. Exceeding capacity or scaling subfilters raises latency and memory cost.
 
-### 5.3. FPR không phải “1% item đã được thêm bị bỏ sót”
+### 5.3. FPR Does Not Mean "1% of Added Items Are Missed"
 
-Với `p=0.01` và một triệu query tra các ID **không thực sự nằm trong tập đã ghi**, số false positive **kỳ vọng khoảng 10.000** theo giả định workload/hash phân bố phù hợp. Các query tra ID đã thêm thành công không tự nhiên có 1% false negative.
+With `p=0.01` and one million queries for IDs **not present in the recorded set**, false positives are **expected around 10,000** under well-behaved hashes/workloads. Queries for successfully added items do not spontaneously suffer 1% false negatives.
 
-Nếu dùng Bloom làm cache prefilter cho database:
+When using Bloom as a database cache prefilter:
 
 ```text
-BF.EXISTS(id) == 0  -> có thể bỏ lookup DB chỉ khi filter đầy đủ và đồng bộ
-BF.EXISTS(id) == 1  -> đọc DB để xác nhận tồn tại thật
+BF.EXISTS(id) == 0  -> may skip DB lookup only if filter is complete & synced
+BF.EXISTS(id) == 1  -> query DB to confirm real existence
 ```
 
-Đặt điều kiện “filter đầy đủ và đồng bộ” rất quan trọng. Khi filter chưa backfill xong hoặc đang được cập nhật bất đồng bộ, trả 404 chỉ dựa vào `0` có thể sai do **false negative ở cấp tích hợp**.
+That "complete & synced" precondition is vital. While backfill is incomplete or async updates lag, returning 404 from `0` causes **integration-level false negatives**.
 
-### 5.4. Scaling, NONSCALING và EXPANSION
+### 5.4. Scaling, `NONSCALING`, and `EXPANSION`
 
-Redis Bloom filter mặc định có thể tạo thêm **subfilter** khi đầy capacity:
+Redis Bloom filters by default can append **subfilters** when reaching capacity:
 
 ```redis
 BF.RESERVE lab:spec:bloom:grow 0.001 10000 EXPANSION 2
 BF.RESERVE lab:spec:bloom:fixed 0.001 10000 NONSCALING
 ```
 
-- `EXPANSION 2`: khi cần, subfilter mới có capacity tăng so với trước; tổng memory/CPU tra cứu có thể tăng do nhiều subfilter.
-- `NONSCALING`: không tự tăng capacity; insert có thể báo lỗi khi đầy. Phải xử lý lỗi chứ không tự coi item đã được ghi.
-- Nếu đã biết `n` khá chính xác, nên reserve đủ capacity ngay từ đầu thay vì để nhiều subfilter chồng lên nhau.
+- `EXPANSION 2`: when needed, new subfilters scale capacity up; total memory/lookup CPU rises with subfilter count.
+- `NONSCALING`: never grows capacity; inserts error when full. Handle those errors explicitly instead of pretending items were added.
+- When `n` is known reasonably well, reserve full capacity upfront rather than stacking many subfilters.
 
-Không tự giả định cấu hình đặt FPR 1% **mãi mãi cho mọi chu kỳ** khi số phần tử tăng không giới hạn, bản filter scale, dữ liệu bị duplicate nhiều hoặc workload thay đổi. Hãy đo FPR thực nghiệm và `BF.INFO`.
+Never assume a 1% FPR target holds **forever across unbounded growth**, scaling layers, heavy duplicate inserts, or shifting workloads. Measure empirical FPR and `BF.INFO`.
 
-## 6. Cuckoo filter: membership xác suất có hỗ trợ xóa
+## 6. Cuckoo Filter: Probabilistic Membership with Deletion Support
 
-Cuckoo filter dùng **fingerprint** của item và các bucket. Nó có thể hỗ trợ xóa item theo fingerprint, trong khi Bloom filter chuẩn không hỗ trợ xóa an toàn từng item.
+Cuckoo filters store item **fingerprints** inside buckets. They support removing items by fingerprint, whereas standard Bloom filters cannot safely delete individual items.
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli CF.RESERVE lab:spec:cuckoo 10000
@@ -312,16 +312,16 @@ redis-cli CF.EXISTS lab:spec:cuckoo alice
 redis-cli CF.INFO lab:spec:cuckoo
 ```
 
-**Đừng nhầm “có lệnh DEL” với “Set chính xác”:**
+**Do not confuse "has a DEL command" with "exact Set":**
 
-- CF.EXISTS có thể **false positive** vì fingerprint của những item khác có thể trùng.
-- CF.ADD có thể thêm **cùng item nhiều lần**, tăng mức lấp đầy; dùng `CF.ADDNX` nếu chỉ muốn bỏ qua trường hợp được filter báo đã có, nhưng ADDNX cũng chịu false positive.
-- CF.DEL xóa theo fingerprint. Nếu cố xóa item không thực sự đã thêm nhưng filter báo có do collision, bạn có nguy cơ xóa fingerprint đang đại diện cho item khác và gây **false negative về sau**.
-- Trước khi xóa cần biết rõ item từng được thêm, và cần có cơ chế đồng bộ với nguồn dữ liệu chính.
+- `CF.EXISTS` can produce **false positives** when distinct items collide on fingerprints.
+- `CF.ADD` can insert **the same item multiple times**, raising occupancy; `CF.ADDNX` skips items the filter thinks exist, yet `ADDNX` also suffers false positives.
+- `CF.DEL` removes by fingerprint. Attempting to delete an item never actually added that returned positive via collision risks deleting another item's fingerprint, causing **future false negatives**.
+- Only delete items verified to have been added, and synchronize closely with the primary data source.
 
-### 6.1. Đánh đổi capacity, bucket size và error
+### 6.1. Capacity, Bucket Size, and Error Trade-Offs
 
-Cú pháp:
+Syntax:
 
 ```text
 CF.RESERVE key capacity
@@ -334,42 +334,42 @@ CF.RESERVE key capacity
 redis-cli CF.RESERVE lab:spec:cuckoo:tuned 10000 BUCKETSIZE 4 MAXITERATIONS 20 EXPANSION 2
 ```
 
-Một bucket lớn thường giúp cải thiện **fill rate**, nhưng làm xác suất trùng fingerprint tăng. Tăng số lần relocation có thể giúp chèn thành công khi gần đầy nhưng tốn CPU. Nếu nhiều subfilter được tạo, memory, lookup cost và FPR tổng cũng có thể tăng.
+Larger buckets improve **fill rate**, yet increase fingerprint collision probability. More relocation iterations improve insert success near full load at higher CPU cost. Multiple subfilters raise memory, lookup cost, and overall FPR.
 
-Cuckoo filter có thể báo đầy **trước khi chạm đúng capacity đã khai báo** vì thuật toán đặt fingerprint. Sizing cần để headroom và kiểm tra kết quả của lệnh ghi, không chỉ tin con số dự kiến.
+Cuckoo filters can report full **before reaching exact declared capacity** due to fingerprint placement dynamics. Leave headroom during sizing and check write replies rather than relying purely on nominal limits.
 
-### 6.2. Bloom hay Cuckoo?
+### 6.2. Bloom or Cuckoo?
 
-| Yêu cầu | Bloom | Cuckoo |
+| Requirement | Bloom | Cuckoo |
 |---|---|---|
-| Kiểm tra member gần đúng | Có | Có |
-| False positive | Có | Có |
-| Xóa item riêng lẻ chuẩn | Không | Có, nhưng phải kiểm soát collision/ownership |
-| Dễ sizing theo error_rate mong muốn | Có, `BF.RESERVE error_rate capacity` | Dựa vào bucket/fingerprint/capacity, cần benchmark |
-| Duplicate additions | Có thể không phân biệt chính xác | CF.ADD lặp có thể dùng thêm slot |
-| Lựa chọn cho cache prefilter read-heavy không cần xóa | Thường đơn giản | Cần cân nhắc thêm |
-| Lựa chọn khi xóa/reinsert thường xuyên | Phải rebuild hoặc filter theo window | Cuckoo có cơ chế DEL nhưng không thay dữ liệu chính xác |
+| Approximate membership check | Yes | Yes |
+| False positives | Yes | Yes |
+| Standard single-item deletion | No | Yes, with collision/ownership controls |
+| Easy sizing by target `error_rate` | Yes, `BF.RESERVE error_rate capacity` | Governed by bucket/fingerprint/capacity; benchmark needed |
+| Duplicate additions | Indistinguishable internally | Repeated `CF.ADD` consumes extra slots |
+| Read-heavy cache prefilter without deletes | Usually simpler | Requires extra care |
+| Frequent deletes/reinserts | Rebuild or windowed filters | Supports `DEL`, yet never replaces exact data |
 
-Không tuyên bố Cuckoo **luôn** ít bộ nhớ hơn Bloom hay FPR thấp hơn Bloom. Kết quả phụ thuộc tham số và phân bố insert/delete.
+Never claim Cuckoo **always** uses less memory or yields lower FPR than Bloom. Results depend on parameters and insert/delete patterns.
 
-## 7. Bảng so sánh exact membership, approximate membership và cardinality
+## 7. Comparison Table: Exact Membership, Approximate Membership, and Cardinality
 
-| Hỏi gì? | Set | HyperLogLog | Bloom | Cuckoo |
+| Question? | Set | HyperLogLog | Bloom | Cuckoo |
 |---|---|---|---|---|
-| “ID X thuộc tập?” | **Chính xác** | Không hỗ trợ | Có thể có / chắc chắn chưa ghi | Có thể có / chắc chắn chưa ghi trong điều kiện đúng |
-| “Có bao nhiêu ID phân biệt?” | **Chính xác** với `SCARD` | **Ước lượng** `PFCOUNT` | Không phải chức năng cardinality chính xác | Thống kê item-count không đồng nghĩa unique exact |
-| “Liệt kê tất cả ID?” | Có | Không | Không | Không |
-| “Xóa ID?” | Có | Không trực tiếp | Không trực tiếp | Có, với rủi ro fingerprint/collision |
-| Memory theo số unique | Tăng | Gần cố định | Phụ thuộc capacity/FPR, có thể scale | Phụ thuộc capacity/fingerprint/subfilter |
-| Hợp cho idempotency tài chính | Có thể làm thành phần nhưng vẫn cần durability/transaction | **Không** | **Không** | **Không** |
+| "Is ID X in the set?" | **Exact** | Unsupported | May exist / definitely not written | May exist / definitely not written under valid ops |
+| "How many distinct IDs?" | **Exact** via `SCARD` | **Estimate** via `PFCOUNT` | Not an exact cardinality feature | Item count stats are not exact uniques |
+| "List all IDs?" | Yes | No | No | No |
+| "Delete an ID?" | Yes | Not directly | Not directly | Yes, with fingerprint/collision risk |
+| Memory as uniques grow | Grows | Nearly constant | Depends on capacity/FPR; can scale | Depends on capacity/fingerprint/subfilters |
+| Fit for financial idempotency | Can assist, still needs durability/transactions | **No** | **No** | **No** |
 
-**Nguyên tắc nền:** nếu cần xác thực, quyền, tính đúng từng item, kiểm tra unique constraint hay xuất danh sách đối soát, hãy dùng **nguồn có trạng thái chính xác**. Cấu trúc gần đúng chỉ hỗ trợ bước tối ưu hoặc thống kê khi nghiệp vụ đã chấp nhận sai số.
+**Core principle:** whenever authentication, permissions, per-item exactness, unique constraints, or reconciliation lists are required, use an **authoritative exact state source**. Approximate structures serve optimization or statistical analytics where bounded error is accepted.
 
-## 8. Count-Min Sketch: ước lượng số lần xuất hiện của từng item
+## 8. Count-Min Sketch: Estimating Per-Item Occurrence Counts
 
-HyperLogLog trả lời **bao nhiêu giá trị khác nhau**. Count-Min Sketch (CMS) trả lời **một giá trị xuất hiện khoảng bao nhiêu lần** trong luồng sự kiện.
+HyperLogLog answers **how many distinct values**. Count-Min Sketch (CMS) answers **roughly how many times a value occurred** in a stream.
 
-Ví dụ một luồng tìm kiếm:
+Example search stream:
 
 ```text
 redis
@@ -379,14 +379,14 @@ redis
 python
 java
 
-Tần suất thực: redis=3, java=2, python=1.
+True frequencies: redis=3, java=2, python=1.
 ```
 
-CMS duy trì nhiều hàng counter với các hàm băm khác nhau. Khi thêm một item, nó tăng một counter ở mỗi hàng. Khi truy vấn, nó lấy giá trị nhỏ nhất qua các hàng để giảm ảnh hưởng collision.
+CMS keeps multiple counter rows with distinct hashes. Adding an item increments one counter per row. Querying returns the minimum across rows to reduce collision inflation.
 
-### 8.1. Lệnh Redis CMS
+### 8.1. Redis CMS Commands
 
-Các lệnh thuộc tính năng Redis Bloom/Count-Min Sketch:
+These commands require Redis Bloom / Count-Min Sketch capability:
 
 ```bash
 redis-cli CMS.INITBYPROB lab:spec:cms:search 0.001 0.01
@@ -397,11 +397,11 @@ redis-cli CMS.INFO lab:spec:cms:search
 
 `CMS.INITBYPROB key error probability`:
 
-- `error` là dung sai ước lượng **theo tổng số sự kiện**, không phải lỗi tương đối cho riêng một item.
-- `probability` điều khiển mức xác suất xảy ra ước lượng cao hơn ngưỡng sai số.
-- Chọn `error` nhỏ hơn hoặc `probability` nhỏ hơn thường tăng width/depth, từ đó tăng RAM và CPU.
+- `error` is estimation tolerance **relative to total event count**, not relative error per individual item.
+- `probability` governs the chance of exceeding the error threshold.
+- Smaller `error` or `probability` increases width/depth, consuming more RAM and CPU.
 
-Ngoài ra còn:
+Additional commands:
 
 ```text
 CMS.INITBYDIM key width depth
@@ -411,33 +411,33 @@ CMS.INFO key
 CMS.MERGE destination numKeys source [source ...]
 ```
 
-Với dữ liệu rất nhỏ, kết quả thường trùng giá trị thực. Trên dữ liệu lớn có collision, CMS có thể **ước lượng cao hơn** tần suất thật.
+On tiny datasets, outputs typically match true counts. On large datasets with collisions, CMS tends to **overestimate** true frequencies.
 
-### 8.2. Vì sao CMS thường không đếm thiếu?
+### 8.2. Why Does CMS Usually Not Undercount?
 
-Với các cập nhật **không âm**, mỗi sự kiện của item X làm tăng các counter dành cho X. Event của item khác có thể va chạm và tăng cùng counter, nhưng không làm giảm giá trị của X. Khi lấy min qua các hàng:
+With **non-negative** updates, every event for item X increments X's counters. Other items can collide and raise those same counters, never lowering X's count. Taking the min across rows satisfies:
 
 \[
 \widehat{f}(x)\ge f(x)
 \]
 
-trong mô hình CMS chuẩn, giả định không có counter overflow, xóa sai hoặc mất dữ liệu cập nhật.
+in the standard CMS model, assuming no counter overflow, erroneous deletes, or dropped updates.
 
-Điều này khác Bloom filter:
+This differs from Bloom filters:
 
-- CMS không trả một true/false membership đáng tin cậy; nó trả **ước lượng số lần**.
-- Estimate > 0 **không chứng minh** item thực sự đã xuất hiện: collision cũng có thể khiến kết quả dương.
-- Estimate = 0 là dấu hiệu mạnh item chưa được ghi vào sketch, nhưng nếu pipeline ingest bỏ sót event, không thể khẳng định dataset chính không có.
+- CMS does not give a reliable boolean membership answer; it returns an **estimated count**.
+- Estimate > 0 **does not prove** the item appeared: collisions can yield positive counts.
+- Estimate = 0 strongly hints the item was not recorded in the sketch, yet if ingestion dropped events, you cannot prove the primary dataset lacks it.
 
-### 8.3. Công thức error–memory của CMS
+### 8.3. CMS Error–Memory Formulas
 
-Ký hiệu:
+Notation:
 
-- `N`: tổng increment của mọi item.
-- `\varepsilon`: tỉ lệ sai số theo tổng N.
-- `\delta`: xác suất thuật toán vượt cận sai số (theo giả định hash).
+- `N`: total increment weight across all items.
+- `\varepsilon`: error ratio relative to total `N`.
+- `\delta`: probability of exceeding the error bound (under hash assumptions).
 
-Thiết lập thường dùng:
+Standard sizing:
 
 \[
 \text{width}\approx\left\lceil\frac{e}{\varepsilon}\right\rceil
@@ -447,42 +447,42 @@ Thiết lập thường dùng:
 \text{depth}\approx\left\lceil\ln\frac{1}{\delta}\right\rceil
 \]
 
-Khi không overflow và hash đủ độc lập, bảo đảm lý thuyết:
+Assuming no overflow and independent hashes, theoretical bound:
 
 \[
 P\bigl[\widehat f(x)\le f(x)+\varepsilon N\bigr]
 \ge1-\delta
 \]
 
-Ví dụ `\varepsilon=0.001`, `\delta=0.01`:
+Example `\varepsilon=0.001`, `\delta=0.01`:
 
 ```text
 width ≈ ceil(e / 0.001) = 2719
 depth ≈ ceil(ln(100)) = 5
-counter memory ≈ 2719 × 5 × 4 = 54.380 byte ≈ 53,1 KiB
+counter memory ≈ 2719 × 5 × 4 = 54,380 bytes ≈ 53.1 KiB
 ```
 
-Redis CMS dùng counter kích thước hữu hạn (thường 32-bit trong triển khai Redis Bloom), nên cần kiểm soát overflow/saturation; công thức chỉ mô tả payload counter, chưa có metadata/allocator.
+Redis CMS uses finite-width counters (commonly 32-bit in RedisBloom builds), requiring overflow/saturation checks; the formula covers raw counter payload only, excluding metadata/allocator overhead.
 
-Nếu tổng N=1.000.000, `\varepsilon N=1000`. Một item thực sự có 20 lượt **có thể** được ước lượng cao hơn đáng kể so với chính 20 lượt đó mà vẫn ở trong cận sai số. CMS vì vậy phù hợp tìm **heavy hitters** và số liệu tần suất tương đối, không phù hợp làm ledger chính xác cho mỗi user.
+If total N=1,000,000, `\varepsilon N=1000`. An item with only 20 real hits **can** be estimated far higher than 20 while remaining within bound. Thus, CMS fits identifying **heavy hitters** and relative volume, not exact per-user billing ledgers.
 
-### 8.4. CMS không tự tìm top-K item
+### 8.4. CMS Does Not Automatically Discover Top-K Items
 
-`CMS.QUERY key item` yêu cầu bạn **đã biết item** để truy vấn. CMS thường không lưu danh sách đầy đủ mọi item có thể liệt kê ra; nó không tự trả “10 từ khóa phổ biến nhất” trong toàn bộ tập chưa biết.
+`CMS.QUERY key item` requires **already knowing the item** to query. CMS does not retain a full list of items to enumerate, so it cannot spontaneously answer "top 10 keywords" across an unknown vocabulary.
 
-Để tìm heavy hitters từ luồng vô hạn mà không lưu mọi tên, hãy dùng **Top-K sketch** hoặc một hệ tổng hợp khác. Có thể kết hợp CMS để ước lượng số lần của các candidate Top-K, nhưng cần hiểu hai ước lượng có sai số riêng.
+To find heavy hitters from an unbounded stream without storing every name, use a **Top-K sketch** or another aggregator. You can pair CMS to estimate counts of Top-K candidates, recognizing each brings its own approximation error.
 
-### 8.5. Tránh thao tác âm, xóa hoặc replay
+### 8.5. Avoid Negative Operations, Deletions, or Replays
 
-CMS thiên về **luồng insert/increment không âm**. Không coi nó là database counter có thể cộng/trừ bất kỳ rồi đảm bảo cận sai số. Xóa sự kiện sai, rollback hoặc replay có thể đòi hỏi rebuild sketch từ log nguồn đáng tin cậy.
+CMS targets **non-negative insert/increment streams**. Never treat it as an arbitrary add/subtract database counter expecting error bounds to hold. Fixing bad events, rollbacks, or replays typically requires rebuilding the sketch from reliable source logs.
 
-Một event xử lý hai lần sẽ tăng CMS hai lần. **Thuật toán gần đúng không làm retry trở thành idempotent.** Nếu thống kê chỉ nhận một lần mỗi event ID, cần dedup trước hoặc chấp nhận thống kê trên “số lượt xử lý” thay vì “số sự kiện duy nhất”.
+An event processed twice increments CMS twice. **Probabilistic algorithms do not make retries idempotent.** If counts must reflect unique events rather than processing attempts, deduplicate upstream.
 
-## 9. Top-K: những item xuất hiện nhiều nhất, nhưng là ước lượng
+## 9. Top-K: Most Frequent Items, Approximately
 
-Top-K trả lời câu hỏi: **“Các item xuất hiện thường xuyên nhất trong luồng là gì?”**. Khác CMS, Top-K theo dõi **danh sách ứng viên heavy hitters**.
+Top-K answers: **"Which items appear most frequently in the stream?"**. Unlike CMS, Top-K actively tracks a **list of heavy-hitter candidates**.
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli TOPK.RESERVE lab:spec:topk:queries 3 100 5 0.9
@@ -491,24 +491,24 @@ redis-cli TOPK.LIST lab:spec:topk:queries WITHCOUNT
 redis-cli TOPK.INFO lab:spec:topk:queries
 ```
 
-`TOPK.RESERVE key topk [width depth decay]` khởi tạo một sketch:
+`TOPK.RESERVE key topk [width depth decay]` initializes a sketch:
 
-- `topk`: số item phổ biến cần giữ.
-- `width/depth`: cấu hình các counter phục vụ ước lượng.
-- `decay`: thông số điều chỉnh cơ chế thay thế/tập trung heavy hitters.
+- `topk`: number of popular items to retain.
+- `width/depth`: counter table dimensions for estimation.
+- `decay`: controls replacement/heavy-hitter focus mechanics.
 
-Kết quả `TOPK.LIST ... WITHCOUNT` là một danh sách **ước lượng**, theo thứ tự tần suất giảm dần; không hứa lúc nào cũng đúng tuyệt đối với một bảng `GROUP BY item ORDER BY count DESC LIMIT K` ở database.
+`TOPK.LIST ... WITHCOUNT` returns an **estimated** list ordered by descending estimated frequency; it does not guarantee exact parity with a database `GROUP BY item ORDER BY count DESC LIMIT K` query.
 
-### 9.1. Hai loại lỗi của Top-K
+### 9.1. Two Error Modes of Top-K
 
-1. **Sai thành phần top-K:** item thuộc top-K thực tế có thể không được giữ, đặc biệt khi tần suất sát nhau hoặc dữ liệu phân phối khó.
-2. **Sai tần suất ước lượng:** số lượt kèm theo item có thể không trùng giá trị chính xác.
+1. **Wrong top-K membership:** a true top-K item may be omitted, especially when frequencies are tight or distributions are challenging.
+2. **Inaccurate count estimates:** numbers paired with items may diverge from true counts.
 
-Trong luồng có phân phối Zipf, vài item vượt trội rất rõ, Top-K có thể cho chất lượng tốt. Nếu hàng nghìn item có tần suất sát nhau, “top 10 tuyệt đối” khó hơn và cần benchmark.
+On Zipfian streams where a few items dominate, Top-K performs well. When thousands of items tie closely, an "exact top 10" is harder and requires benchmarking.
 
-### 9.2. Vì sao không dùng ZSet exact counter luôn?
+### 9.2. Why Not Always Use ZSet Exact Counters?
 
-Có thể dùng Redis Sorted Set:
+You could use a Redis Sorted Set:
 
 ```redis
 ZINCRBY lab:spec:exact-frequencies 1 redis
@@ -517,34 +517,34 @@ ZINCRBY lab:spec:exact-frequencies 1 redis
 ZREVRANGE lab:spec:exact-frequencies 0 9 WITHSCORES
 ```
 
-Đây là **bộ đếm chính xác theo member** trong ZSet, tiện cho top-N theo trạng thái hiện có. Nhưng memory tăng theo số lượng **item phân biệt**. Nếu mỗi request tạo một từ khóa mới (long tail rất lớn), ZSet có thể phình nhanh và thành hot key.
+This is an **exact per-member counter** in ZSet, great for exact top-N. Yet memory scales with **distinct item count**. If every request invents a long-tail keyword, the ZSet balloons quickly and becomes a hot key.
 
-Top-K sketch có ngân sách cố định/tương đối nhỏ hơn và chấp nhận nhầm lẫn về những item rìa bảng xếp hạng.
+Top-K sketches keep memory bounded/compact while accepting uncertainty around borderline ranks.
 
-### 9.3. Top-K thích hợp và không thích hợp
+### 9.3. Suitable and Unsuitable Cases for Top-K
 
-| Trường hợp | Top-K |
+| Scenario | Top-K |
 |---|---|
-| Dashboard “từ khóa hot gần đây” với độ lệch chấp nhận được | Phù hợp |
-| Gợi ý xu hướng, telemetry traffic, log categories | Phù hợp |
-| Chốt thưởng tài chính đúng 10 người cao điểm nhất | Không phù hợp |
-| Xác nhận người đứng thứ 1 có bao nhiêu điểm tuyệt đối | Cần nguồn exact |
-| Phân loại rủi ro theo heavy hitters rồi điều tra tiếp | Phù hợp như tín hiệu |
+| "Recent trending keywords" dashboard tolerating minor drift | Suitable |
+| Trend suggestions, traffic telemetry, log categories | Suitable |
+| Awarding cash prizes strictly to the top 10 highest scorers | Unsuitable |
+| Certifying the #1 user's exact point total | Needs exact source |
+| Surfacing heavy hitters for risk triage and further investigation | Suitable as a signal |
 
-**Không đồng nhất** Top-K là “đúng K phần tử”. Khi chưa có đủ item, kết quả có thể ít hơn K; khi có tie/động lượng cập nhật, ranking của sketch có thể thay đổi theo ước lượng.
+**Do not equate** Top-K with "always K items." Before enough distinct items arrive, fewer than K appear; with ties or update churn, sketch rankings shift per estimates.
 
-## 10. t-digest: ước lượng phân vị (p50, p95, p99)
+## 10. t-digest: Estimating Quantiles (p50, p95, p99)
 
-T-digest trả lời câu hỏi về **phân phối** của dữ liệu số:
+t-digest answers questions about the **distribution** of numeric measurements:
 
-- p50: giá trị trung vị xấp xỉ.
-- p95: khoảng 95% mẫu có giá trị không lớn hơn mức này, theo định nghĩa quantile cụ thể.
-- p99: gần mức đuôi chậm nhất 1% số lượt.
-- CDF: tỷ lệ mẫu nằm dưới một ngưỡng.
+- p50: approximate median.
+- p95: value below which ~95% of samples fall, per specific quantile rules.
+- p99: near the slowest 1% tail.
+- CDF: fraction of samples below a threshold.
 
-Với độ trễ API có một số outlier cao, trung bình có thể che giấu trải nghiệm của người dùng cuối. p95/p99 giúp hiểu tail latency.
+When API latency contains high outliers, averages hide real user pain. p95/p99 expose tail latency.
 
-### 10.1. Lệnh t-digest
+### 10.1. t-digest Commands
 
 ```bash
 redis-cli TDIGEST.CREATE lab:spec:latency COMPRESSION 100
@@ -554,9 +554,9 @@ redis-cli TDIGEST.CDF lab:spec:latency 20 100
 redis-cli TDIGEST.INFO lab:spec:latency
 ```
 
-Lệnh `TDIGEST.QUANTILE key quantile [quantile...]` dùng phân số trong **[0,1]**:
+`TDIGEST.QUANTILE key quantile [quantile...]` takes fractions in **[0,1]**:
 
-| Phân vị | Tham số đúng |
+| Percentile | Proper argument |
 |---|---:|
 | p50 | `0.50` |
 | p90 | `0.90` |
@@ -564,54 +564,54 @@ Lệnh `TDIGEST.QUANTILE key quantile [quantile...]` dùng phân số trong **[0
 | p99 | `0.99` |
 | p99.9 | `0.999` |
 
-**Không truyền `99` để yêu cầu p99**: lệnh dùng phân số 0 đến 1. Các giá trị trả về là **ước lượng**, đặc biệt với số mẫu ít và phân vị cao; không hardcode số cụ thể như kết quả đảm bảo.
+**Never pass `99` to ask for p99**: the command expects fractions between 0 and 1. Returned values are **estimates**, especially at low sample counts and extreme tails; never hardcode exact figures as guaranteed assertions.
 
-### 10.2. COMPRESSION là tham số đổi memory lấy độ chính xác
+### 10.2. COMPRESSION Trades Memory for Accuracy
 
-`TDIGEST.CREATE key [COMPRESSION compression]` dùng thông số compression. Theo tài liệu Redis, giá trị mặc định thường là `100`; giá trị lớn như `1000` có thể tăng độ chính xác ở một số vùng phân vị, **đổi lấy nhiều memory hơn**.
+`TDIGEST.CREATE key [COMPRESSION compression]` sets compression. Per Redis docs, the default is typically `100`; larger values like `1000` can sharpen accuracy in parts of the distribution **at higher memory cost**.
 
-Thông số này **không phải** “nén gấp 100 lần” hay “sai số tuyệt đối = 1/100”. Cách t-digest gom điểm vào các centroid và lỗi phụ thuộc **phân phối dữ liệu**, đặc biệt phân vị ở đuôi. Muốn biết p99 sai bao nhiêu mili-giây trên hệ thống mình, phải so với percentile **exact từ mẫu nguyên bản**.
+It does **not** mean "100× byte compression" or "absolute error = 1/100." How t-digest merges centroids and where error lands depend on the **data distribution**, especially in the tails. To know how many milliseconds p99 drifts on your workload, benchmark against **exact percentiles from raw samples**.
 
-### 10.3. T-digest không phải TimeSeries hoặc kho log
+### 10.3. t-digest Is Neither TimeSeries Nor a Log Store
 
-Nếu cần tìm từng request có latency 200ms, t-digest không trả raw event ID. Nó cũng không tự cung cấp lịch sử theo timestamp của từng mẫu để xóa đúng một mẫu. Với giám sát:
+If you need to inspect individual requests taking 200 ms, t-digest cannot return raw event IDs, nor store per-sample timestamps to delete single samples. For monitoring:
 
 ```text
-Raw latency events ---> nguồn lưu/log/metrics có retention
+Raw latency events ---> retained store/logs/metrics
           |
-          +----> t-digest cho cửa sổ 1 phút/5 phút
+          +----> t-digest per 1-minute/5-minute window
                         |
-                        +----> đọc p95/p99 phục vụ dashboard
+                        +----> read p95/p99 for dashboards
 ```
 
-Nên dùng key phân theo cửa sổ:
+Use time-windowed keys:
 
 ```text
 td:latency:{api-a}:2026-11-29T08:00
 td:latency:{api-a}:2026-11-29T08:05
 ```
 
-Với t-digest, **TTL là cấp key của cửa sổ**, không phải từng mẫu. Nếu ghi mọi latency vào một key tồn tại mãi, p99 sẽ đại diện cho **toàn bộ lịch sử được ghi**, không tự là “p99 trong 5 phút gần nhất”.
+For t-digest, **TTL applies to the window's key**, not individual samples. Writing every latency into one eternal key makes p99 reflect **all recorded history**, not automatically "the last 5 minutes."
 
-### 10.4. Sự khác biệt giữa p99 và SLO
+### 10.4. Difference Between p99 and SLOs
 
-Nếu SLO quy định “99% request có latency nhỏ hơn 150ms”, ước lượng p99 bằng t-digest có thể dùng **giám sát gần thời gian thực**, nhưng quyết định hợp đồng/penalty cần xem cách đo, kích thước mẫu, timestamp, sampling, lượng sai số và tính toàn vẹn dữ liệu. Một percentile estimate không chứng minh từng request đúng SLO.
+If an SLO specifies "99% of requests under 150 ms," t-digest p99 serves **near-real-time monitoring**, whereas contractual/penalty decisions must inspect measurement methodology, sample size, timestamps, sampling, error bounds, and data integrity. An estimated quantile alone does not verify every request met the SLO.
 
-Trong dashboard, có thể hiển thị p99 kèm sample count, window và độ trễ dữ liệu, tránh gây hiểu nhầm rằng một kết quả đơn lẻ là tuyệt đối chính xác.
+Dashboards should display p99 alongside sample count, window, and data lag so viewers never mistake a single number for absolute exactness.
 
-## 11. Các cấu trúc chính xác khác: Bitmap, String counter, Hash và Sorted Set
+## 11. Other Exact Structures: Bitmap, String Counters, Hash, and Sorted Set
 
-Không phải cứ muốn tiết kiệm memory là phải dùng probabilistic structure. Có những dữ liệu **miền giá trị giới hạn**, phù hợp kiểu exact gọn:
+Saving memory does not always mean reaching for probabilistic structures. Data with **dense, bounded integer domains** fits compact exact types well:
 
-### 11.1. Bitmap cho ID số nguyên nằm trong miền dày
+### 11.1. Bitmap for Dense Integer ID Domains
 
-Nếu các ID là số nguyên liên tiếp từ 0 đến 999.999, một bitmap chỉ cần:
+If IDs are contiguous integers from 0 to 999,999, a bitmap needs only:
 
 \[
-\frac{1000000}{8}=125000\ \text{byte}
+\frac{1000000}{8}=125000\ \text{bytes}
 \]
 
-cho **payload bit** (khoảng 122,1 KiB), chưa tính key/Redis memory overhead. Ví dụ:
+of **bit payload** (~122.1 KiB), excluding key/Redis object overhead. Example:
 
 ```bash
 redis-cli SETBIT lab:spec:seen:bitmap 12 1
@@ -620,22 +620,22 @@ redis-cli GETBIT lab:spec:seen:bitmap 12
 redis-cli BITCOUNT lab:spec:seen:bitmap
 ```
 
-Bitmap cho membership **chính xác ở từng offset**, không false positive. Nó rất hiệu quả nếu ID có mapping ổn định và miền max offset vừa phải.
+Bitmaps deliver **exact** membership at each offset with zero false positives. They are ideal when IDs map cleanly to a bounded max offset.
 
-**Bẫy:** nếu user ID là 900.000.000.000 rồi đưa trực tiếp làm bit offset, Redis có thể cần mở rộng String khổng lồ hoặc trả lỗi giới hạn kích thước. Bitmap dành cho **miền ID số nguyên có cận rõ ràng**, không dành cho UUID lớn hoặc ID thưa không kiểm soát.
+**Trap:** feeding a raw user ID like `900,000,000,000` directly as a bit offset forces Redis to allocate an enormous String or hit size limits. Bitmaps suit **bounded dense integer IDs**, never huge UUIDs or sparse unbounded IDs.
 
-### 11.2. String/Hash counter chính xác
+### 11.2. Exact String/Hash Counters
 
 ```redis
 INCR lab:spec:visits:course-1
 HINCRBY lab:spec:visits:per-course course-2 1
 ```
 
-Các thao tác tăng Redis String/Hash là nguyên tử theo từng command và **chính xác theo giá trị đang lưu** trong miền số nguyên được hỗ trợ. Khi cần số lượt đúng cho từng đối tượng, chọn chúng thay CMS.
+String/Hash increments are atomic per command and **exact relative to stored state** within supported integer limits. Choose them over CMS when exact per-entity counts matter.
 
-Tuy nhiên, exact counter trong Redis vẫn không giải quyết **event dedup** qua mạng hoặc giao dịch phân tán; cùng một sự kiện bị replay có thể tăng hai lần. Cần một cơ chế idempotency riêng nếu mỗi event chỉ được tính một lần.
+Still, exact Redis counters alone do not solve network **event deduplication** or distributed transactions; replaying an event still increments twice. Maintain separate idempotency when events must count once.
 
-### 11.3. Sorted Set cho thứ hạng chính xác
+### 11.3. Sorted Set for Exact Rankings
 
 ```redis
 ZINCRBY lab:spec:exact:topcourses 1 course-1
@@ -643,146 +643,146 @@ ZINCRBY lab:spec:exact:topcourses 1 course-2
 ZRANGE lab:spec:exact:topcourses 0 9 REV WITHSCORES
 ```
 
-ZSet lưu score của từng member và có thể trả top-10 theo score, nhưng memory tăng theo số lượng member. Cần phân biệt **top-K theo số lượt** với **top-K theo điểm chất lượng**: nếu score có nhiều nghĩa, nên dùng các key khác nhau.
+ZSet stores exact scores per member and returns exact top-10, though memory scales with member count. Distinguish **top-K by hits** from **top-K by quality score**: separate different score meanings into separate keys.
 
-### 11.4. Streams/TimeSeries để giữ dữ liệu gốc
+### 11.4. Streams/TimeSeries to Retain Source Data
 
-Nếu cần tái tính sketch sau lỗi hoặc phục vụ audit, nên lưu dữ liệu nguồn với retention phù hợp:
+To rebuild sketches after faults or support audits, retain raw sources appropriately:
 
-- Streams giúp lưu event theo thứ tự, có ID và khả năng consumer processing.
-- Một hệ metrics/time-series phù hợp giúp lưu các observation theo timestamp.
-- Database lưu source of truth và ràng buộc nghiệp vụ.
+- Streams preserve ordered events with IDs and consumer group processing.
+- A suitable metrics/time-series engine stores timestamped observations.
+- Databases hold sources of truth and business constraints.
 
-Probabilistic sketches là **derived state**; chúng không thay thế toàn bộ dữ liệu nguồn cho những use case cần tra sự kiện cụ thể.
+Probabilistic sketches are **derived state**; they never replace source data when specific event inspection is required.
 
-## 12. Bảng lựa chọn theo loại truy vấn
+## 12. Selection Table by Query Type
 
-| Câu hỏi nghiệp vụ | Cấu trúc nên cân nhắc | Độ chính xác | Cảnh báo |
+| Business question | Structure to consider | Accuracy | Caveats |
 |---|---|---|---|
-| Unique visitors trên dashboard | **HyperLogLog** | Cardinality gần đúng | 0,81% là standard error, không phải hard bound |
-| Unique user IDs để export/audit | **Set** hoặc database | Chính xác | Memory tăng theo unique |
-| Một UID có thuộc tập ID liên tiếp? | **Bitmap** | Chính xác | Max offset quyết định bộ nhớ |
-| Item có thể tồn tại trong DB? | **Bloom** trước, DB xác nhận | Có false positive | Không dùng filter làm nguồn quyền |
-| Membership có nhu cầu xóa | **Cuckoo** + nguồn exact | Có false positive | Không CF.DEL dựa vào positive chưa xác minh |
-| Tần suất query X xấp xỉ | **Count-Min Sketch** | Thường overestimate | Sai số theo tổng N |
-| Tần suất user X phải đúng | **String/Hash counter**, database | Chính xác theo state | Cần idempotency và durability |
-| Xu hướng “top 10 từ khóa” | **Top-K sketch** | Heavy hitters gần đúng | Có thể sai thành phần khi tần suất sát nhau |
-| Top 10 tài khoản nhận giải | **Sorted Set/database** | Chính xác theo score | Cần tie-break và snapshot/transaction |
-| p95/p99 latency | **t-digest** | Quantile gần đúng | Window, compression, sample size |
-| p99 chính xác để đối soát | **Raw events** + tính exact | Chính xác theo tập mẫu | Tốn lưu trữ/CPU; phải định nghĩa sample |
-| Queue tác vụ/ACK | **Streams/List** + cơ chế ACK | Không phải phép thống kê | Không thay bằng Top-K/CMS |
-| Vector nearest neighbor | **Vector Search/Sets** | Exact/ANN theo index | Distance, recall khác loại sai số ở đây |
+| Unique visitors on dashboard | **HyperLogLog** | Approximate cardinality | 0.81% is standard error, not a hard bound |
+| Unique user IDs for export/audit | **Set** or database | Exact | Memory grows with uniques |
+| Does UID belong to dense integer range? | **Bitmap** | Exact | Max offset dictates RAM |
+| Might item exist in DB? | **Bloom** first, DB confirms | Has false positives | Never use filter as permission authority |
+| Membership needing deletions | **Cuckoo** + exact source | Has false positives | Never `CF.DEL` on unverified positive |
+| Approximate frequency of query X | **Count-Min Sketch** | Usually overestimates | Error scales with total N |
+| Exact frequency for user X | **String/Hash counter**, DB | Exact per state | Requires idempotency and durability |
+| Trending "top 10 keywords" | **Top-K sketch** | Approx heavy hitters | Can misorder tight frequencies |
+| Top 10 prize-winning accounts | **Sorted Set/database** | Exact per score | Needs tie-breaking and snapshot/transaction |
+| p95/p99 latency | **t-digest** | Approx quantiles | Window, compression, sample size |
+| Exact p99 for reconciliation | **Raw events** + exact calc | Exact over sample set | High storage/CPU; define sample rules |
+| Task queue/ACK | **Streams/List** + ACKs | Not a statistic | Never substitute Top-K/CMS |
+| Vector nearest neighbor | **Vector Search/Sets** | Exact/ANN per index | Distance/recall differ from errors here |
 
-Quyết định **không chỉ** phụ thuộc sai số chấp nhận. Phải xem volume, cardinality, tỷ lệ update/delete, timestamp, khả năng rebuild, cache consistency và quyền/ACL của từng request.
+Decisions **never** rest solely on tolerable error. Weigh volume, cardinality, update/delete rates, timestamps, rebuildability, cache consistency, and per-request ACLs.
 
-## 13. Ví dụ tính dung lượng cho một hệ thống thật
+## 13. Capacity Sizing Example for a Real System
 
-Giả sử một ngày có:
+Suppose daily volume is:
 
-- 1.000.000 user IDs phân biệt.
-- 50.000.000 lượt event.
-- 100.000 từ khóa tìm kiếm phân biệt.
-- 2.000.000 mẫu latency.
+- 1,000,000 distinct user IDs.
+- 50,000,000 events.
+- 100,000 distinct search keywords.
+- 2,000,000 latency samples.
 
-Mục tiêu: báo cáo số unique, phát hiện từ khóa phổ biến và ước lượng p99.
+Goals: report unique users, spot popular keywords, and estimate p99.
 
-### 13.1. Unique users
+### 13.1. Unique Users
 
-**Exact Set:** phải lưu 1 triệu member strings + overhead; bộ nhớ tăng theo unique count. Ví dụ chỉ riêng ID dài 16 byte đã có payload ký tự khoảng 16 MB, chưa tính Redis metadata và bảng băm.
+**Exact Set:** must store 1 million member strings + overhead; memory scales with unique count. Just 16-byte IDs alone represent ~16 MB of string payload before Redis hash-table and metadata overhead.
 
-**HLL:** tối đa cỡ 12 KiB cho một sketch dense, standard error ~0,81%, không lưu ID. Khoảng cách memory rất lớn; đối với **dashboard thống kê** HLL có thể phù hợp, nhưng với **đối soát từng người** phải giữ Set/database.
+**HLL:** caps around 12 KiB for a dense sketch, ~0.81% standard error, without storing IDs. The memory gap is huge; for **analytics dashboards** HLL fits well, whereas **per-user reconciliation** requires Set/database.
 
-### 13.2. Bloom prefilter
+### 13.2. Bloom Prefilter
 
-Để xem một user ID có thể nằm trong tập 1 triệu user, chọn Bloom `p=1%`:
+To check whether a user ID might lie in 1 million users, pick Bloom `p=1%`:
 
 \[
 m\approx 9.585\times1000000
-=9{,}585{,}000\ \text{bit}
+=9{,}585{,}000\ \text{bits}
 \approx1.20\ \text{MB}
 \]
 
-Nếu chạy 100.000 query cho những ID chắc chắn chưa tồn tại, **kỳ vọng** khoảng 1.000 query false positive vẫn cần truy vấn DB; phần còn lại có thể bị loại nhanh nếu filter đã đồng bộ và hệ thống chấp nhận bỏ tra DB khi negative.
+Out of 100,000 queries for genuinely absent IDs, **expected** false positives run ~1,000 extra DB lookups; the rest short-circuit quickly when the filter is synced and negatives are trusted.
 
-Bloom **không tự cho số unique** và không lưu danh sách ID; không dùng nó thay HLL hoặc Set cho câu hỏi khác.
+Bloom **gives no unique count** and stores no ID list; never substitute it for HLL or Set on those tasks.
 
-### 13.3. CMS tần suất search
+### 13.3. CMS for Search Frequencies
 
-Chọn `error=0.001`, `probability=0.01`, payload counter tối thiểu tính gần 54 KiB theo công thức phần 8. Khi N=50.000.000 event, biên sai số cho một item từ mô hình lý thuyết là:
+Picking `error=0.001`, `probability=0.01`, minimum counter payload computes near 54 KiB per Section 8's formula. At N=50,000,000 events, the theoretical per-item error bound is:
 
 \[
 \varepsilon N=0.001\times50000000=50000
 \]
 
-Sai số cộng thêm **có thể tới hàng chục nghìn lượt** ở cận xác suất cho từng item, nên không đủ tốt cho tần suất exact của các query chỉ có vài chục lượt. Nếu muốn sai số tuyệt đối dưới 50, phải giảm epsilon rất mạnh, kéo theo tăng width/memory.
+Additive error **can reach tens of thousands of hits** within the probabilistic bound for any item—far too coarse for exact counts on queries appearing dozens of times. To keep absolute error below 50, epsilon must drop drastically, sharply inflating width/memory.
 
-Đây là ví dụ vì sao **memory nhỏ không mặc nhiên nghĩa là câu trả lời đủ tốt**. Với 100.000 query khác nhau và yêu cầu đếm exact, một Hash/ZSet có thể hợp lý hơn nếu đủ RAM và cần số liệu chính xác.
+This illustrates why **tiny memory does not mean an answer is good enough**. For 100,000 distinct queries needing exact counts, a Hash/ZSet can be far better if RAM permits and exactness matters.
 
-### 13.4. Top-K và t-digest
+### 13.4. Top-K and t-digest
 
-Top-K giữ ứng viên từ khóa heavy hitters mà không cần duy trì một score field cho toàn bộ long tail, phù hợp một dashboard “hot queries”. T-digest giữ mô hình phân phối latency nén để trả p50/p95/p99. Cả hai phải benchmark với số liệu **exact lấy từ một mẫu event có retention**.
+Top-K keeps heavy-hitter keyword candidates without maintaining score entries for the entire long tail, fitting a "hot queries" dashboard. t-digest keeps a compressed latency distribution for p50/p95/p99. Benchmark both against **exact stats computed from retained sample events**.
 
-Nếu p99 là thước đo SLO, cần báo cả số mẫu và window. Một p99 từ dữ liệu 2 triệu event/ngày **không thể** dùng để suy ra p99 trong năm phút gần nhất nếu không chia key theo thời gian.
+If p99 drives SLOs, report sample count and window too. A p99 from 2 million daily events **cannot** represent the last 5 minutes' p99 unless keys are partitioned by time.
 
-## 14. Quy trình ra quyết định theo hợp đồng nghiệp vụ
+## 14. Decision Workflow Based on Business Contracts
 
-Trước khi chọn cấu trúc Redis, đặt các câu hỏi theo thứ tự:
+Before picking a Redis structure, ask in order:
 
 ```mermaid
 flowchart TD
-    A["Cần trả lời điều gì?"] --> B{"Một kết quả sai có gây lỗi quyền, tiền, tồn kho, audit?"}
-    B -- "Có" --> C["Nguồn exact: DB / Set / Hash / ZSet"]
-    B -- "Không" --> D{"Loại phép hỏi?"}
-    D -- "Đếm unique" --> E["HyperLogLog"]
-    D -- "Kiểm tra thành viên" --> F{"Cần xóa thường xuyên?"}
-    F -- "Không" --> G["Bloom + nguồn exact"]
-    F -- "Có" --> H["Cuckoo + nguồn exact / rebuild"]
-    D -- "Tần suất item đã biết" --> I["Count-Min Sketch"]
-    D -- "Top items phổ biến" --> J["Top-K sketch"]
-    D -- "Phân vị độ trễ/giá trị" --> K["t-digest"]
-    C --> L["Đặt SLO memory, accuracy, latency, durability"]
+    A["What needs answering?"] --> B{"Would one wrong answer break auth, money, inventory, audit?"}
+    B -- "Yes" --> C["Exact source: DB / Set / Hash / ZSet"]
+    B -- "No" --> D{"Query type?"}
+    D -- "Unique count" --> E["HyperLogLog"]
+    D -- "Membership check" --> F{"Frequent deletes needed?"}
+    F -- "No" --> G["Bloom + exact source"]
+    F -- "Yes" --> H["Cuckoo + exact source / rebuild"]
+    D -- "Known item frequency" --> I["Count-Min Sketch"]
+    D -- "Top popular items" --> J["Top-K sketch"]
+    D -- "Latency/value quantiles" --> K["t-digest"]
+    C --> L["Set memory, accuracy, latency, durability SLOs"]
     E --> L
     G --> L
     H --> L
     I --> L
     J --> L
     K --> L
-    L --> M["Benchmark + kiểm thử lỗi + kế hoạch rebuild"]
+    L --> M["Benchmark + failure testing + rebuild plan"]
 ```
 
-### 14.1. Xác định hậu quả của một kết quả sai
+### 14.1. Assessing the Consequence of a Wrong Answer
 
-| Quyết định | Hậu quả false positive/estimate sai | Mức chấp nhận |
+| Decision | Impact of false positive/bad estimate | Tolerance |
 |---|---|---|
-| Trả lời “đã xem gợi ý này” | Gợi ý bị bỏ qua không đáng kể | Có thể chấp nhận |
-| Báo cáo “khoảng 1 triệu người xem” | Dashboard chênh lệch vài nghìn | Có thể chấp nhận nếu công bố là ước lượng |
-| Trừ quota giao dịch của user | Từ chối sai quyền hợp lệ | Thường không chấp nhận |
-| Cho phép truy cập tài liệu bí mật | Lộ thông tin | **Không** dùng filter gần đúng làm nguồn quyền |
-| Gửi voucher một lần | Cấp trùng hoặc bỏ sót khách | Cần idempotency/exact ledger |
-| Báo động “p99 latency cao” | Báo động sớm hoặc trễ | Đánh giá theo mục tiêu SLO |
-| Top từ khóa đề xuất | Một từ khóa hiếm chen vào top | Thường chấp nhận khi có cơ chế kiểm tra |
+| Answering "already saw this recommendation" | Negligible skipped suggestion | Acceptable |
+| Reporting "~1 million viewers" | Dashboard off by a few thousand | Acceptable if labeled approximate |
+| Deducting user transaction quota | Wrongly denies valid privilege | Usually unacceptable |
+| Granting access to confidential doc | Data leak | **Never** use approximate filters for authorization |
+| Issuing a single-use voucher | Double-granting or skipping users | Needs idempotency/exact ledger |
+| Alerting "high p99 latency" | Slightly early or late alert | Evaluate against SLO goals |
+| Suggested trending keywords | Rare keyword sneaks into top | Usually acceptable with checks |
 
-Sai số phải được thương lượng bằng tiêu chí đo **cụ thể**, không chỉ chấp nhận bằng câu “xác suất thấp”.
+Error budgets must be negotiated with **concrete measurable criteria**, never waived off with "low probability."
 
-### 14.2. Xác định pattern dữ liệu
+### 14.2. Characterizing the Data Pattern
 
-Trước khi sizing:
+Before sizing:
 
-- **N:** tổng lượt cập nhật/số item thêm mỗi window.
-- **U:** số item phân biệt.
-- **QPS đọc/ghi:** số command trên một key, có hot key không.
-- **Growth:** số item có tăng không giới hạn, bao lâu reset.
-- **Delete/update:** cần xóa từng item hay chỉ cộng?
-- **Time window:** thống kê tích lũy hay sliding window?
-- **Data ownership:** Redis là nguồn chính hay derived index có thể tái dựng?
-- **Cluster:** một key lớn sẽ nằm trên một shard; có cần chia theo tenant/time/bucket?
-- **SLA:** giới hạn memory/p95 latency, độ mới và độ bền dữ liệu.
+- **N:** total updates/items added per window.
+- **U:** distinct item count.
+- **Read/write QPS:** commands per key; hot-key risk.
+- **Growth:** does item count grow unbounded, and how often does it reset?
+- **Deletes/updates:** need single-item deletion or increment-only?
+- **Time window:** cumulative stats or sliding window?
+- **Data ownership:** is Redis primary source or rebuildable derived index?
+- **Cluster:** one large key sits on one shard; partition by tenant/time/bucket?
+- **SLA:** memory/p95 latency budgets, freshness, and durability.
 
-Thiếu những thông số này, chọn `error_rate=0.01` hoặc `capacity=1000000` chỉ là phỏng đoán.
+Without these metrics, picking `error_rate=0.01` or `capacity=1000000` is guesswork.
 
-### 14.3. Xác định câu trả lời có phải exact hay statistical
+### 14.3. Clarify Whether Responses Are Exact or Statistical
 
-Một API nên biểu đạt rõ:
+An API should state explicitly:
 
 ```json
 {
@@ -795,22 +795,22 @@ Một API nên biểu đạt rõ:
 }
 ```
 
-*Giá trị 100850 ở đây chỉ để minh họa response, không phải kết quả truy vấn thực.* Đừng viết API như trả số đếm exact nhưng thực ra âm thầm dùng HyperLogLog. Phía frontend/BI cần phân biệt số ước lượng và số kiểm toán.
+*`100850` here illustrates response shape only, not a real query.* Never make an API pretend to return exact counts while silently backed by HyperLogLog. Frontend/BI layers must distinguish estimated metrics from audited figures.
 
-## 15. Java: Bloom là bộ lọc phụ, database mới quyết định
+## 15. Java: Bloom Is an Auxiliary Filter, the Database Decides
 
-Một kiểu tích hợp hữu ích là **cache penetration protection**: khi một request hỏi một ID gần như chắc chắn không tồn tại, Bloom có thể bỏ qua một lượt lookup database. Khi Bloom nói “có thể tồn tại”, vẫn phải tra database.
+A useful pattern is **cache penetration protection**: when a request asks for an ID almost certainly absent, Bloom can bypass a database lookup. When Bloom says "might exist," always query the database.
 
-Tuy nhiên, bỏ database lookup khi Bloom âm chỉ an toàn nếu hệ thống chứng minh **filter đã được backfill đầy đủ và không bỏ lỡ cập nhật**. Nếu không, phải fallback database kể cả khi Bloom âm.
+However, skipping the database on a negative is safe only when the system proves **the filter was fully backfilled and missed zero updates**. Otherwise, fall back to the database even on negatives.
 
-### 15.1. Java interfaces minh họa
+### 15.1. Illustrative Java Interfaces
 
 ```java
 import java.util.Optional;
 
 interface BloomMembershipPort {
-    // true nghĩa là "có thể đã được thêm";
-    // false nghĩa là "không có trong filter ở trạng thái hiện tại".
+    // true means "might have been added";
+    // false means "absent from filter in current state".
     boolean mightContain(String key, String id);
 }
 
@@ -819,14 +819,14 @@ interface SourceOfTruthPort<T> {
 }
 
 interface FilterCoveragePort {
-    // Chỉ true khi build/reconcile đầy đủ cho domain/key đang truy vấn.
+    // True only when built/reconciled completely for the queried domain/key.
     boolean canTrustNegatives(String key);
 }
 ```
 
-Các interface trên **do ứng dụng tự định nghĩa** để bọc Redis Bloom + database; chúng **không** phải tên phương thức chuẩn của Lettuce.
+These interfaces are **application-defined** abstractions wrapping Redis Bloom + database; they are **not** standard Lettuce method names.
 
-### 15.2. Service có fallback khi filter không đáng tin
+### 15.2. Service with Fallback When Filter Is Untrusted
 
 ```java
 import java.util.Optional;
@@ -852,7 +852,7 @@ public final class BloomPrefilteredLookup<T> {
         String bloomKey = "bf:learners:version-3";
 
         if (!coverage.canTrustNegatives(bloomKey)) {
-            // Filter chưa backfill hoặc trạng thái đồng bộ chưa rõ.
+            // Filter not backfilled or sync state uncertain.
             return source.findById(id);
         }
 
@@ -860,31 +860,31 @@ public final class BloomPrefilteredLookup<T> {
         try {
             maybePresent = bloom.mightContain(bloomKey, id);
         } catch (RuntimeException redisUnavailable) {
-            // Redis không sẵn sàng: không được biến thành NOT_FOUND.
+            // Redis unavailable: never convert into NOT_FOUND.
             return source.findById(id);
         }
 
         if (!maybePresent) {
             return Optional.empty();
         }
-        // Positive có thể là false positive; phải xác minh ở nguồn exact.
+        // Positive may be a false positive; verify at exact source.
         return source.findById(id);
     }
 }
 ```
 
-**Chỗ cần bổ sung trong production:**
+**Production additions needed:**
 
-1. Quyền truy cập/tenant phải được áp dụng trong `SourceOfTruthPort`; Bloom positive không cấp quyền.
-2. `canTrustNegatives` là trạng thái coverage có **ngữ nghĩa theo version/epoch**, không chỉ một boolean hardcoded; dữ liệu phải được cập nhật trước khi cho phép dùng negative shortcut.
-3. Redis filter key phải version hóa, backfill đầy đủ và cutover nguyên tử về namespace.
-4. Khi database thêm ID mới, cần định nghĩa thứ tự giao dịch và cập nhật filter. Nếu ghi DB trước rồi Bloom cập nhật bất đồng bộ, trong khoảng trễ **negative shortcut là không an toàn**.
-5. Có circuit breaker, timeout, rate limit và metrics để tránh Redis lỗi làm DB bị quá tải vì tất cả request fallback.
-6. Nếu lookup có tác động nghiệp vụ (ví dụ cấp quyền), ngay cả kết quả source cũng phải kiểm tra transaction/time-of-check-versus-time-of-use.
+1. Authorization/tenant isolation must be enforced inside `SourceOfTruthPort`; Bloom positive grants no access.
+2. `canTrustNegatives` carries **version/epoch-aware coverage semantics**, not a hardcoded boolean; data must catch up before enabling the negative shortcut.
+3. Version Redis filter keys, backfill fully, and cut over namespace references atomically.
+4. When the database inserts new IDs, define transaction and filter-update ordering. During any async lag after DB commit, **the negative shortcut is unsafe**.
+5. Add circuit breakers, timeouts, rate limits, and metrics so Redis outages do not stampede the DB with fallbacks.
+6. If lookups drive stateful actions (e.g., granting access), verify transactions/TOCTOU on the source side too.
 
-Lưu ý: `String.isBlank()` cần Java 11+. Nếu dự án chạy Java 8, thay bằng kiểm tra trim phù hợp.
+Note: `String.isBlank()` requires Java 11+. For Java 8 projects, use equivalent trim checks.
 
-### 15.3. Java sizing Bloom không phụ thuộc Redis client
+### 15.3. Client-Independent Bloom Sizing in Java
 
 ```java
 public final class BloomSizing {
@@ -921,14 +921,14 @@ public final class BloomSizing {
 }
 ```
 
-Ví dụ dùng **Java record (Java 16+)** và chỉ tính ước lượng lý thuyết, không phản ánh chính xác bộ nhớ Redis server. Muốn Java 11, thay record bằng class dữ liệu thông thường. Bộ mã thực thi `BF.RESERVE` của client cần được kiểm tra với phiên bản Lettuce/Jedis đang dùng.
+Uses **Java record (Java 16+)** and computes theoretical estimates only, not exact Redis server memory. For Java 11, replace `record` with a regular data class. Verify actual `BF.RESERVE` client execution against your Lettuce/Jedis version.
 
-### 15.4. Adapter Java cho các sketch
+### 15.4. Java Sketch Adapters
 
 Pseudocode:
 
 ```java
-// Các method dưới đây là interface của dự án, không phải Lettuce API chuẩn.
+// Methods below are project-defined interfaces, not standard Lettuce APIs.
 sketchPort.addUniqueVisitor("hll:visitors:2026-11-29", userId);
 long visitorsEstimate = sketchPort.uniqueEstimate("hll:visitors:2026-11-29");
 
@@ -939,56 +939,56 @@ sketchPort.recordLatency("td:latency:api-a:5min", latencyMs);
 double p99Estimate = sketchPort.quantile("td:latency:api-a:5min", 0.99);
 ```
 
-Không gộp `visitorsEstimate`, `queryCountEstimate` và `p99Estimate` thành một loại “estimatedCount” chung. Chúng có **đơn vị, sai số và semantics hoàn toàn khác nhau**. API/metrics phải mô tả rõ thuật toán và window.
+Never lump `visitorsEstimate`, `queryCountEstimate`, and `p99Estimate` under one generic `estimatedCount`. They carry **completely different units, error characteristics, and semantics**. APIs/metrics must name algorithms and windows explicitly.
 
-## 16. Benchmark sai số và bộ nhớ đúng cách
+## 16. Benchmarking Error and Memory Properly
 
-Không đánh giá chỉ bằng một ví dụ có ba ID. Hãy lập một tập dữ liệu có phân bố thật hoặc mô phỏng giống production:
+Never judge a structure from a three-ID toy example. Build datasets with realistic or production-like distributions:
 
 ```text
-Dataset A: uniform IDs, ít trùng
-Dataset B: Zipf / long-tail, vài item cực phổ biến
-Dataset C: IDs có độ dài thay đổi, nhiều trùng
-Dataset D: insert/delete/retry/late events
-Dataset E: latency có outlier, burst và ngày/đêm khác nhau
+Dataset A: uniform IDs, low duplicates
+Dataset B: Zipf / long-tail, a few super-popular items
+Dataset C: variable-length IDs, heavy duplicates
+Dataset D: inserts/deletes/retries/late events
+Dataset E: latencies with outliers, bursts, day/night shifts
 ```
 
-### 16.1. Benchmark HyperLogLog
+### 16.1. Benchmarking HyperLogLog
 
-1. Tạo ground truth exact bằng Set hoặc SQL `COUNT(DISTINCT id)` trên cùng sample.
-2. Ghi những ID đó vào HLL.
-3. So sánh `PFCOUNT` và số exact.
-4. Lặp trên nhiều sample/hash distributions và nhiều mức cardinality.
-5. Báo mean/median relative error, spread và các trường hợp lệch lớn.
-6. Đo `MEMORY USAGE`, throughput cập nhật và thời gian query.
+1. Build exact ground truth via Set or SQL `COUNT(DISTINCT id)` on the same sample.
+2. Insert those IDs into HLL.
+3. Compare `PFCOUNT` against exact count.
+4. Repeat across multiple sample/hash distributions and cardinality scales.
+5. Report mean/median relative error, spread, and worst-case deviations.
+6. Measure `MEMORY USAGE`, update throughput, and query latency.
 
-Không kết luận “HLL luôn chính xác” nếu một lần `PFCOUNT` vô tình bằng exact.
+Never conclude "HLL is always exact" if `PFCOUNT` happens to match exact once.
 
-### 16.2. Benchmark Bloom/Cuckoo
+### 16.2. Benchmarking Bloom/Cuckoo
 
-Cần phân biệt:
+Separate clearly:
 
-- **Positive test:** danh sách ID chắc chắn đã được insert thành công.
-- **Negative test:** danh sách ID chắc chắn chưa từng được insert.
-- **FPR quan sát:** `falsePositives / testedNegatives`.
-- **FNR quan sát:** `falseNegatives / testedPositives`, phải bằng 0 với Bloom chuẩn đã ingest đúng (nếu không có lỗi vận hành).
+- **Positive test:** IDs confirmed successfully inserted.
+- **Negative test:** IDs guaranteed never inserted.
+- **Observed FPR:** `falsePositives / testedNegatives`.
+- **Observed FNR:** `falseNegatives / testedPositives`, which must be 0 for intact, properly ingested standard Bloom.
 
-Với Bloom 1% target, chạy 100 kiểm tra âm không đủ để xác nhận FPR ổn định: kết quả có thể ngẫu nhiên 0, 1 hay vài false positive. Cần số sample đủ lớn và khoảng tin cậy/biến thiên thống kê.
+At a 1% Bloom target, 100 negative checks are too few to stabilize FPR: results randomly hit 0, 1, or several false positives. Use large sample sizes and confidence intervals.
 
-Đối với Cuckoo, test thêm:
+For Cuckoo, also test:
 
-- Duplicate adds và số slot bị chiếm.
-- Xóa item đã có.
-- Thử hành vi nếu xóa item không có (chỉ trên lab).
-- Fill ratio/capacity và mở rộng subfilter.
-- FPR sau khi insert/delete nhiều vòng.
+- Duplicate adds and slot occupancy.
+- Deleting existing items.
+- Behavior when deleting absent items (in lab only).
+- Fill ratio/capacity and subfilter expansion.
+- FPR after multiple insert/delete cycles.
 
-### 16.3. Benchmark CMS và Top-K
+### 16.3. Benchmarking CMS and Top-K
 
-Lưu exact counts bằng Hash/ZSet trong dataset kiểm thử. Sau đó:
+Store exact counts in Hash/ZSet for the test dataset. Then:
 
 ```text
-Mỗi item:
+Each item:
   exact = number of input occurrences
   cms   = CMS.QUERY
   error = cms - exact
@@ -998,48 +998,48 @@ Metrics:
   error distribution
   overestimate frequency
   heavy-hitter recall@K
-  top-K Jaccard / overlap với exact top-K
+  top-K Jaccard / overlap vs. exact top-K
   memory, p95 query/update latency
 ```
 
-Với CMS, phải ghi lại **tổng số event N**, vì error bound theo `\varepsilon N`. Với Top-K, đo riêng **top-K inclusion** và **count estimate error**.
+For CMS, record **total events N**, since error bounds scale as `\varepsilon N`. For Top-K, measure **top-K inclusion** separately from **count estimate error**.
 
-### 16.4. Benchmark t-digest
+### 16.4. Benchmarking t-digest
 
-1. Lấy raw latency có timestamp, đơn vị ms, không trộn microseconds.
-2. Dựng exact quantile theo cùng định nghĩa percentile và sample.
-3. Ghi vào t-digest theo các COMPRESSION khác nhau.
-4. So sánh sai số ở p50/p90/p95/p99/p99.9 và ở nhiều sample sizes.
-5. Kiểm tra riêng tail outliers, biến động theo thời gian, cửa sổ ít mẫu.
-6. Đo memory, thời gian ingest, thời gian truy vấn và độ ổn định dưới tải.
+1. Collect timestamped raw latencies in ms, never mixing microseconds.
+2. Compute exact quantiles using consistent percentile and sample definitions.
+3. Feed into t-digest across different `COMPRESSION` values.
+4. Compare error at p50/p90/p95/p99/p99.9 across multiple sample sizes.
+5. Inspect tail outliers, shifts over time, and sparse windows separately.
+6. Measure memory, ingest time, query latency, and stability under load.
 
-Nếu p99 chỉ dựa trên 20 mẫu, một sự kiện outlier có thể khiến percentile biến động mạnh ngay cả khi thuật toán tính exact. **Sai số do sampling/thiếu dữ liệu** khác **sai số do t-digest**; phải tách khi báo kết quả.
+If p99 rests on 20 samples, one outlier swings even exact percentiles wildly. **Sampling/low-volume variance** differs from **t-digest approximation error**; separate them in reports.
 
-### 16.5. Bảng metric vận hành
+### 16.5. Operational Metrics Table
 
-| Cấu trúc | Metric cần đo |
+| Structure | Metrics to track |
 |---|---|
-| HLL | Unique exact vs estimate, relative error, memory, cardinality/window |
-| Bloom | FPR/FNR quan sát, fill/capacity, số subfilter, query bypass rate |
+| HLL | Exact vs. estimated uniques, relative error, memory, cardinality/window |
+| Bloom | Observed FPR/FNR, fill/capacity, subfilter count, DB bypass rate |
 | Cuckoo | FPR, delete/insert failures, load factor, duplicate operations |
-| CMS | N, error tuyệt đối vs exact, overflow, update/query QPS |
-| Top-K | Recall@K, count deviation, thay đổi heavy hitters, memory |
-| t-digest | Error p95/p99, sample count, compression, window age |
-| Tất cả | p50/p95/p99 Redis latency, CPU, network, memory fragmentation, replication lag |
+| CMS | N, absolute error vs. exact, overflows, update/query QPS |
+| Top-K | Recall@K, count deviation, heavy-hitter churn, memory |
+| t-digest | p95/p99 error, sample count, compression, window age |
+| All | p50/p95/p99 Redis latency, CPU, network, memory fragmentation, replication lag |
 
-**Quy tắc:** benchmark trong điều kiện **cùng cấu hình, dataset và workload**, không chỉ lấy memory lý thuyết từ README.
+**Rule:** benchmark under **matching configuration, datasets, and workloads**, never relying solely on theoretical memory numbers from a README.
 
-## 17. TTL, sliding windows, replication và Redis Cluster
+## 17. TTL, Sliding Windows, Replication, and Redis Cluster
 
-### 17.1. TTL thường áp dụng cho cả key sketch
+### 17.1. TTL Applies to the Entire Sketch Key
 
 ```redis
 EXPIRE hll:visitors:2026-11-29 86400
 ```
 
-Lệnh này đặt hạn cho **toàn bộ HLL**, không xóa “một user” bên trong HLL. Cũng tương tự với Bloom/Cuckoo/CMS/Top-K/t-digest: TTL key không tự thực hiện cơ chế một entry riêng hết hạn đúng thời điểm.
+This expires the **whole HLL**, rather than deleting "one user" inside it. The same holds for Bloom/Cuckoo/CMS/Top-K/t-digest: key TTL does not expire individual entries on schedule.
 
-Nếu muốn thống kê theo giờ:
+To gather hourly statistics:
 
 ```text
 hll:visitors:2026-11-29:08
@@ -1048,58 +1048,58 @@ topk:keywords:2026-11-29:08
 td:latency:api-a:2026-11-29:08
 ```
 
-Quản lý cửa sổ theo key giúp kiểm soát retention. Tuy nhiên, **sliding window liên tục** khó hơn: không phải sketch nào cũng hỗ trợ trừ/xóa mẫu cũ khỏi một sketch đã gộp. Có thể cần chia bucket nhỏ rồi query/merge trong phạm vi cần thiết, hoặc rebuild từ stream/time-series.
+Key-per-window patterns simplify retention. However, **continuous sliding windows** are harder: not every sketch supports subtracting/removing old events from a merged sketch. You may need finer buckets merged on query or rebuilds from streams/time-series.
 
-### 17.2. HyperLogLog merge không đồng nghĩa phép trừ
+### 17.2. HyperLogLog Merge Is Not Subtraction
 
-HLL có `PFMERGE` để hợp nhất tập unique của nhiều key; nhưng không có phép `PFUNMERGE` chuẩn để trừ người chỉ xuất hiện ở ngày trước. Nếu một dashboard cần rolling 7 ngày, có thể merge các HLL ngày phù hợp vào một key tạm rồi bỏ khi cửa sổ dịch chuyển. Redis Cluster phải kiểm soát **same-slot** cho các lệnh merge nhiều key; không đặt mọi key toàn hệ vào cùng tag nếu dẫn đến hot shard.
+HLL provides `PFMERGE` to union distinct sets across keys, yet has no standard `PFUNMERGE` to subtract users who only visited on an earlier day. For a rolling 7-day dashboard, merge the 7 relevant daily HLLs into a temporary key and discard it as the window slides. In Redis Cluster, satisfy **same-slot** constraints on multi-key merges, avoiding putting all system keys under one tag that creates a hot shard.
 
-### 17.3. CMS/Top-K/t-digest và dữ liệu đến muộn
+### 17.3. CMS/Top-K/t-digest and Late-Arriving Data
 
-Nếu sự kiện 07:59 đến vào lúc 08:05, ứng dụng cần xác định ghi vào sketch bucket **thời gian event** hay bucket **thời gian xử lý**. Hai định nghĩa cho báo cáo khác nhau. Với at-least-once delivery, duplicate event sẽ làm sai frequency/percentile nếu không dedup từ trước.
+If a 07:59 event arrives at 08:05, decide whether it writes to the **event-time** bucket or **processing-time** bucket. Both give different reports. Under at-least-once delivery, duplicate events skew frequencies/percentiles unless deduplicated beforehand.
 
-Nếu có **retraction** (“event cũ hóa ra sai”), nhiều cấu trúc probabilistic không thể xóa/giảm đúng một item tùy ý. Phải có source log và kế hoạch rebuild/replay có version.
+With **retractions** ("an old event turned out invalid"), most probabilistic structures cannot arbitrarily delete/decrement one item. Maintain source logs and versioned rebuild/replay workflows.
 
-### 17.4. Một key thuộc một primary
+### 17.4. One Key Lives on One Primary
 
-Trong Redis Cluster, một sketch key nằm trên một hash slot/primary, không được tự trải các counter/bit của chính key đó qua nhiều primary. Một sketch toàn cục có update QPS rất cao có thể thành **hot key** dù memory nhỏ.
+In Redis Cluster, a sketch key maps to one hash slot/primary; its internal counters/bits do not span multiple primaries. A global sketch taking high write QPS becomes a **hot key** despite tiny memory.
 
-Giải pháp:
+Solutions:
 
-- Chia sketch theo tenant/region/bucket/time.
-- Gộp kết quả ở tầng báo cáo nếu thuật toán hỗ trợ đúng phép merge.
-- Tránh nhét nhiều cấu trúc cùng hash tag quá rộng khiến mọi key vào một slot.
-- Lưu ý một số phép merge nhiều key yêu cầu same-slot hoặc dùng tổng hợp ở ứng dụng.
-- Đo CPU, latency và replication lag của primary chịu tải, không chỉ `MEMORY USAGE`.
+- Partition sketches by tenant/region/bucket/time.
+- Aggregate results at the reporting layer when algorithms support valid merges.
+- Avoid overly broad hash tags forcing unrelated keys onto one slot.
+- Remember multi-key merges require same-slot placement or application-side aggregation.
+- Monitor primary CPU, latency, and replication lag—not only `MEMORY USAGE`.
 
-### 17.5. Atomicity không phải durability
+### 17.5. Atomicity Is Not Durability
 
-Một lệnh `PFADD`, `BF.ADD` hay `CMS.INCRBY` được xử lý theo lịch command trên Redis, nhưng write đã ACK không mặc định chứng minh **đã fsync hoặc đã được replica khác lưu bền vững**. Nếu failover làm mất một số cập nhật, sketch có thể thấp hơn thực tế hoặc filter thiếu item, gây lỗi đáng kể cho logic negative shortcut.
+`PFADD`, `BF.ADD`, and `CMS.INCRBY` execute atomically on Redis, yet an acknowledged write does not automatically prove **fsync to disk or replication to standbys**. If failover drops recent updates, sketches undercount or filters miss items—severely breaking negative-shortcut assumptions.
 
-Với thống kê có thể tái tính, thường nên có nguồn event bền vững để rebuild. Với logic không thể chịu mất trạng thái, phải đánh giá AOF/RDB, replication/failover, backup, idempotency, recovery và nguồn dữ liệu chính; không dựa trên “xác suất sai rất nhỏ” để giải quyết bài toán durability.
+For recomputable analytics, keep a durable event source to rebuild from. For state that cannot suffer loss, evaluate AOF/RDB, replication/failover, backups, idempotency, recovery, and primary data stores rather than hoping "small error probability" covers durability.
 
-## 18. Lỗi triển khai thường gặp
+## 18. Common Implementation Pitfalls
 
-| Triệu chứng | Sai lầm | Cách xử lý |
+| Symptom | Mistake | Fix |
 |---|---|---|
-| `BF.RESERVE` báo unknown command | Server không có tính năng Bloom/ACL | Kiểm tra version/module và quyền lệnh |
-| Unique report sai vài % | Dùng HLL nhưng hiểu là exact | Báo estimate, đo error vs ground truth |
-| Cấp voucher cho cùng user hai lần | Dùng `PFADD` trả 1 làm dedup | Dùng ledger/unique constraint |
-| Từ chối user hợp lệ | Dựa vào Bloom negative khi chưa backfill | Fallback DB cho đến khi filter coverage PASS |
-| Coi Bloom positive là tồn tại thật | Bỏ qua false positive | Lookup DB để xác minh |
-| Cuckoo bị false negative sau delete | Xóa theo fingerprint chưa xác thực item | Chỉ xóa item đã xác nhận, kiểm soát nguồn exact |
-| Filter insert chậm sau vài tháng | Capacity quá nhỏ, nhiều subfilters | Reserve theo n, version/migration/rebuild |
-| CMS dự đoán item ít lượt sai lớn | Error theo **N tổng**, không theo item | Giảm epsilon hoặc dùng exact counter |
-| CMS count tăng gấp đôi | Event replay/duplicate | Dedup hoặc chấp nhận semantics số lượt xử lý |
-| TOPK.LIST thiếu một item thật trong top | Approximate heavy hitters | So sánh exact, tăng quality parameters |
-| p99 dashboard không khớp log | t-digest approx, khác sample/window | Cố định window và exact baseline |
-| t-digest báo p99 của cả năm | Dùng một key không chia window | Phân key theo thời gian, retention/merge |
-| Memory cao hơn công thức | Object/allocator/subfilters/index overhead | `MEMORY USAGE` và `INFO memory` |
-| Một primary nóng | Sketch update toàn cục trên một key | Chia shard/time/tenant |
-| Số liệu giảm sau failover | Write chưa replica/fsync | Review durability/RPO, rebuild from log |
-| Sai quyền truy cập | Dùng bộ lọc xác suất làm authorization | Nguồn exact có ACL/domain logic |
+| `BF.RESERVE` returns unknown command | Server lacks Bloom/ACL | Check version/module and command permissions |
+| Unique reports off by a few percent | Used HLL expecting exactness | Label as estimate, measure error vs. ground truth |
+| Issued voucher twice to same user | Used `PFADD` returning 1 as dedup | Use ledger/unique constraint |
+| Denied legitimate user | Trusted Bloom negative before backfill | Fall back to DB until coverage PASSES |
+| Treated Bloom positive as real existence | Ignored false positives | Query DB to verify |
+| Cuckoo false negatives after delete | Deleted by fingerprint without item check | Delete only verified items; guard via exact source |
+| Filter inserts slow after months | Undersized capacity, stacked subfilters | Size for `n`; version/migrate/rebuild |
+| Rare items hugely wrong in CMS | Error scales with **total N**, not per-item | Shrink epsilon or use exact counters |
+| CMS counts doubled | Event replay/duplicates | Deduplicate or adopt processing-attempt semantics |
+| `TOPK.LIST` misses a true top item | Approximate heavy hitters | Compare exact; tune quality parameters |
+| Dashboard p99 disagrees with logs | Approximate t-digest, mismatched sample/window | Align windows and exact baseline |
+| t-digest reports year-long p99 | Single key without windowing | Partition keys by time, retention/merge |
+| Memory higher than formula | Object/allocator/subfilter/index overhead | Inspect `MEMORY USAGE` and `INFO memory` |
+| One primary hot | Global sketch updated on one key | Partition by shard/time/tenant |
+| Metrics drop after failover | Unreplicated/unfsynced writes | Review durability/RPO; rebuild from logs |
+| Broken access control | Used probabilistic filter for authorization | Enforce ACL/domain checks on exact source |
 
-### 18.1. Lệnh preflight và quan sát
+### 18.1. Preflight and Observability Commands
 
 ```bash
 redis-cli COMMAND INFO PFADD
@@ -1115,9 +1115,9 @@ redis-cli INFO replication
 redis-cli SLOWLOG GET 10
 ```
 
-Một lệnh `COMMAND INFO` không có thông tin về command có thể biểu thị chưa được hỗ trợ; đừng tự động tạo sketch nếu tính năng chưa có hoặc ACL không cho phép. Việc bộ lọc hỗ trợ trong Redis 8/Open Source, Redis Bloom module hoặc managed service phụ thuộc phiên bản và cấu hình deployment.
+Missing entries in `COMMAND INFO` indicate unsupported commands; never auto-create sketches when features are absent or ACL-blocked. Support across Redis 8/Open Source, the Redis Bloom module, or managed services depends on build and deployment config.
 
-### 18.2. Memory trực tiếp cho từng key
+### 18.2. Direct Per-Key Memory
 
 ```bash
 redis-cli MEMORY USAGE lab:spec:users
@@ -1129,13 +1129,13 @@ redis-cli MEMORY USAGE lab:spec:topk:queries
 redis-cli MEMORY USAGE lab:spec:latency
 ```
 
-Trên một số bản/phân phối, cách module khai báo thống kê memory có thể khác, nên nếu `MEMORY USAGE` không cho đủ số liệu cần xem lệnh `BF.INFO`, `CF.INFO`, `CMS.INFO`, `TOPK.INFO`, `TDIGEST.INFO` và số liệu allocator tổng thể.
+On some builds/distributions, module memory reporting differs, so if `MEMORY USAGE` looks incomplete, inspect `BF.INFO`, `CF.INFO`, `CMS.INFO`, `TOPK.INFO`, `TDIGEST.INFO`, and overall allocator stats.
 
-## 19. Bài thực hành có lời giải định hướng
+## 19. Practice Exercises with Guided Solutions
 
-Các bài dùng namespace `lab:spec:` và chỉ chạy trên **Redis phục vụ học tập**. Bài dùng `PF*` có thể chạy trên Redis core hỗ trợ HyperLogLog; các bài `BF.*`, `CF.*`, `CMS.*`, `TOPK.*`, `TDIGEST.*` yêu cầu server có tính năng tương ứng. Không chạy `FLUSHALL` hoặc xóa key không được giao trong production.
+All exercises use namespace `lab:spec:` and run only on **learning Redis instances**. `PF*` works on core Redis with HyperLogLog; `BF.*`, `CF.*`, `CMS.*`, `TOPK.*`, and `TDIGEST.*` require servers with matching capabilities. Never run `FLUSHALL` or delete unassigned keys in production.
 
-### Bài 1 — Set exact và HyperLogLog
+### Exercise 1 — Exact Set vs. HyperLogLog
 
 ```bash
 redis-cli DEL lab:spec:ex1:set lab:spec:ex1:hll
@@ -1146,13 +1146,13 @@ redis-cli PFCOUNT lab:spec:ex1:hll
 redis-cli SISMEMBER lab:spec:ex1:set b
 ```
 
-**Yêu cầu:** chọn cách đếm exact, cách đếm estimate và giải thích vì sao không thể dùng `PFCOUNT` để liệt kê ba ID hay xác nhận ID b có trong tập.
+**Task:** choose the exact counting method, the estimated method, and explain why `PFCOUNT` cannot enumerate the three IDs or certify whether ID `b` is present.
 
-**Đáp án:** Set có cardinality **chính xác bằng 3**. HLL trả ước lượng, thường gần/trùng 3 với dữ liệu nhỏ nhưng không có bảo đảm exact cho mọi dataset; không có member enumeration/membership exact. Dùng `SISMEMBER` hoặc database nếu cần quyết định chính xác.
+**Answer:** Set has **exact** cardinality 3. HLL returns an estimate—often matching 3 on tiny datasets yet without exact guarantees across all datasets; no member enumeration or exact membership check exists. Use `SISMEMBER` or a database when exact decisions are needed.
 
-### Bài 2 — Sizing Bloom cho một triệu ID
+### Exercise 2 — Sizing Bloom for One Million IDs
 
-Cho `n=1.000.000`, `p=0.01`. Tính số bit, byte và số hàm băm gần đúng, rồi giảm FPR xuống `p=0.001`.
+Given `n=1,000,000`, `p=0.01`. Compute approximate bits, bytes, and hash functions, then lower FPR to `p=0.001`.
 
 ```text
 n = 1_000_000
@@ -1162,18 +1162,18 @@ m = -n * ln(p) / (ln(2)^2)
 k = ceil(-ln(p) / ln(2))
 ```
 
-**Đáp án:** p1 cần khoảng 9,585 triệu bit (~1,20 MB) và khoảng 7 hash functions. p2 cần khoảng 14,378 triệu bit (~1,80 MB) và khoảng 10 hash functions. Memory thô tăng xấp xỉ 50%, **không** phải tăng 10 lần khi giảm FPR từ 1% xuống 0,1%.
+**Answer:** `p1` needs ~9.585 million bits (~1.20 MB) and ~7 hash functions. `p2` needs ~14.378 million bits (~1.80 MB) and ~10 hash functions. Raw memory rises ~50%, **not** 10× when tightening FPR from 1% to 0.1%.
 
-Thử trên server:
+Test on server:
 
 ```redis
 BF.RESERVE lab:spec:ex2:bf 0.001 1000000
 BF.INFO lab:spec:ex2:bf
 ```
 
-So sánh số liệu BF.INFO với tính toán lý thuyết và giải thích overhead.
+Compare `BF.INFO` figures against theory and explain overhead.
 
-### Bài 3 — False positive không phải false negative
+### Exercise 3 — False Positives Are Not False Negatives
 
 ```bash
 redis-cli BF.RESERVE lab:spec:ex3:bf 0.01 1000
@@ -1183,11 +1183,11 @@ redis-cli BF.EXISTS lab:spec:ex3:bf alice
 redis-cli BF.EXISTS lab:spec:ex3:bf never-added
 ```
 
-**Yêu cầu:** nếu `BF.EXISTS never-added` trả 1 thì có nghĩa gì? Nếu trả 0 thì có thể kết luận gì? Nếu database có `carol` nhưng event thêm carol vào Bloom chưa chạy, `BF.EXISTS carol=0` có cho phép API trả 404 không?
+**Task:** if `BF.EXISTS never-added` returns `1`, what does it mean? If it returns `0`, what can you conclude? If the database contains `carol` yet the event adding `carol` to Bloom never ran, does `BF.EXISTS carol=0` permit the API to return 404?
 
-**Đáp án:** positive chỉ nghĩa “có thể có”, phải kiểm tra nguồn exact; negative nghĩa item không ở filter đã được ghi đúng. Khi DB/filter chưa đồng bộ, không thể trả 404 chỉ bằng negative. Không giả định lab sẽ tạo false positive trong vài phép thử.
+**Answer:** positive only means "might exist," so verify the exact source; negative means the item is not in a properly written filter. When DB/filter are out of sync, never return 404 from negative alone. Do not expect a few lab probes to reliably trigger a false positive.
 
-### Bài 4 — Cuckoo: insert lặp và xóa
+### Exercise 4 — Cuckoo: Repeated Inserts and Deletion
 
 ```bash
 redis-cli CF.RESERVE lab:spec:ex4:cf 100
@@ -1198,11 +1198,11 @@ redis-cli CF.DEL lab:spec:ex4:cf alice
 redis-cli CF.COUNT lab:spec:ex4:cf alice
 ```
 
-**Yêu cầu:** giải thích vì sao CF.ADD lặp có thể tạo nhiều dấu vết fingerprint, và tại sao không nên gọi `CF.DEL unknown` chỉ vì một lần CF.EXISTS trả 1.
+**Task:** explain why repeated `CF.ADD` creates multiple fingerprint traces, and why you must not call `CF.DEL unknown` merely because `CF.EXISTS` returned `1`.
 
-**Đáp án:** Cuckoo có thể giữ dấu vết của insert lặp, chịu collision; CF.COUNT có tính xác suất. Xóa một fingerprint không xác minh ở nguồn chính có thể vô tình ảnh hưởng item khác. Kiểm tra duplicate và quy trình delete từ nguồn exact trước khi dùng trong nghiệp vụ.
+**Answer:** Cuckoo can store repeated insert traces and suffers collisions; `CF.COUNT` is probabilistic. Deleting an unverified fingerprint can accidentally affect another item. Check duplicates and exact-source deletion rules before using in production.
 
-### Bài 5 — CMS và sai số theo tổng N
+### Exercise 5 — CMS and Error Scaling with Total N
 
 ```bash
 redis-cli CMS.INITBYPROB lab:spec:ex5:cms 0.001 0.01
@@ -1211,11 +1211,11 @@ redis-cli CMS.QUERY lab:spec:ex5:cms redis java python unknown
 redis-cli CMS.INFO lab:spec:ex5:cms
 ```
 
-**Yêu cầu:** nếu N thực tế tăng lên 10 triệu, sai số cộng thêm theo epsilon=0.001 có thể ở cỡ bao nhiêu? Item chỉ có 10 lượt có thể bị estimate 50 hay 200 mà vẫn trong biên xác suất không?
+**Task:** if actual N grows to 10 million, roughly how large can additive error be at `epsilon=0.001`? Could an item with only 10 hits be estimated at 50 or 200 while staying within the probabilistic bound?
 
-**Đáp án:** `epsilon*N = 10000`, nên các sai lệch nêu ra có thể nằm trong cận lý thuyết cho từng item, tùy collision. CMS phù hợp thống kê item phổ biến hơn là bill/ledger chính xác theo user. Với dữ liệu nhỏ thường không có collision đáng kể; không suy từ lab rằng CMS luôn exact.
+**Answer:** `epsilon*N = 10000`, so those deviations easily fall inside theoretical bounds depending on collisions. CMS suits popular-item stats rather than per-user billing ledgers. Small lab datasets rarely collide; never infer CMS is always exact from a tiny test.
 
-### Bài 6 — Top-K sketch và ZSet exact
+### Exercise 6 — Top-K Sketch vs. Exact ZSet
 
 ```bash
 redis-cli TOPK.RESERVE lab:spec:ex6:topk 3 100 5 0.9
@@ -1229,11 +1229,11 @@ redis-cli ZINCRBY lab:spec:ex6:exact 1 yellow
 redis-cli ZRANGE lab:spec:ex6:exact 0 2 REV WITHSCORES
 ```
 
-**Yêu cầu:** so sánh thành phần top-3, counts và memory. Nếu green/yellow cùng tần suất, tiêu chí nào quyết định “hạng 3” ở bản exact? Có nên coi thứ tự của TOPK.LIST là kết quả kiểm toán không?
+**Task:** compare top-3 membership, counts, and memory. When `green` and `yellow` tie in frequency, what determines "#3" in exact ZSet? Should `TOPK.LIST` ordering be treated as an audit result?
 
-**Đáp án:** red có 4, blue có 2, green/yellow có 1 theo dữ liệu exact. ZSet có quy tắc tie-break theo member khi score bằng nhau; sketch Top-K là approximate, không bảo đảm luôn giống exact trong mọi luồng.
+**Answer:** `red` has 4, `blue` has 2, `green`/`yellow` have 1 in exact data. ZSet breaks score ties lexicographically by member; Top-K sketch is approximate and never guaranteed to match exact ordering across arbitrary streams.
 
-### Bài 7 — t-digest và phân vị
+### Exercise 7 — t-digest and Quantiles
 
 ```bash
 redis-cli TDIGEST.CREATE lab:spec:ex7:td COMPRESSION 100
@@ -1243,37 +1243,37 @@ redis-cli TDIGEST.CDF lab:spec:ex7:td 20
 redis-cli TDIGEST.INFO lab:spec:ex7:td
 ```
 
-**Yêu cầu:** phân biệt p99 và max; giải thích tại sao với 10 mẫu kết quả percentile rất nhạy với 120/200, và vì sao không thể dùng kết quả này làm p99 của “5 phút gần nhất” nếu key giữ cả năm.
+**Task:** distinguish p99 from max; explain why with 10 samples quantile estimates are very sensitive to 120/200, and why this result cannot serve as "last 5 minutes p99" if the key holds a full year.
 
-**Đáp án:** p99 là phân vị cao, còn max là giá trị lớn nhất; chúng có thể gần nhau khi mẫu rất ít, nhưng không đồng nhất. Phân vị 0,99 trên t-digest là ước lượng từ các mẫu đã ghi vào key; muốn window cần chia key/retention đúng.
+**Answer:** p99 is a high quantile whereas max is the single largest value; they may sit close with tiny sample counts yet remain distinct concepts. `0.99` on t-digest estimates across all samples written to that key; windowing requires proper key splitting/retention.
 
-### Bài 8 — Lựa chọn cho hệ thống chống cache penetration
+### Exercise 8 — Designing Anti-Cache-Penetration
 
-Một bảng sản phẩm có 10 triệu ID. Mỗi giây có nhiều request tìm ID không tồn tại. Business yêu cầu:
+A product table holds 10 million IDs. Every second, many requests look up non-existent IDs. Business requirements:
 
-- Không được trả 404 nhầm cho ID đã tồn tại.
-- Có thể chấp nhận một tỷ lệ nhỏ request không tồn tại vẫn truy vấn DB.
-- Hệ thống có quy trình backfill và CDC đồng bộ.
+- Must never falsely return 404 for an existing ID.
+- Can tolerate a small fraction of absent requests hitting the DB.
+- System has backfill and CDC synchronization pipelines.
 
-**Yêu cầu:** chọn Set hay Bloom, phân loại false positive và đề xuất quy trình cutover.
+**Task:** pick Set or Bloom, classify false positives, and propose a cutover workflow.
 
-**Đáp án định hướng:** Bloom là prefilter tốt nếu false positive chỉ gây thêm DB lookup. Trước khi backfill/CDC bắt kịp, không dùng negative shortcut; dùng nguồn chính. Khi filter đủ coverage và cutover có version, negative có thể bỏ qua DB theo contract; positive luôn xác minh. Có cơ chế fallback nếu Redis unavailable/coverage không chắc.
+**Guided answer:** Bloom is a strong prefilter when false positives only cause extra DB lookups. Until backfill/CDC catches up, skip negative shortcutting and query the primary source. Once the filter has verified coverage and versioned cutover completes, negatives can bypass DB per contract; positives always verify. Keep a fallback path if Redis is unavailable or coverage is uncertain.
 
-### Bài 9 — Top 10 có được dùng để thưởng tiền?
+### Exercise 9 — Can Top 10 Award Cash Vouchers?
 
-Sản phẩm muốn tặng voucher 500.000 đồng cho đúng 10 người hoạt động tích cực nhất. Dữ liệu event có replay và một số user sát ranh giới hạng 10/11.
+Product wants to award 500,000 VND vouchers to strictly the top 10 most active users. Events experience replays and several users sit right near the #10/#11 boundary.
 
-**Yêu cầu:** Top-K sketch có thể quyết định danh sách chốt thưởng không? Cần mô hình nào?
+**Task:** can a Top-K sketch decide the final winners? Which architecture is needed?
 
-**Đáp án:** không nên dùng Top-K approximate làm nguồn cuối. Dùng event nguồn có idempotency, exact counters/ZSet hoặc database, quy tắc tie-break rõ ràng và snapshot thời điểm chốt; Top-K có thể phát hiện candidate ban đầu, nhưng phải xác minh exact cả những người có khả năng ở quanh ranh giới.
+**Guided answer:** never use approximate Top-K as final authority. Use idempotent source events, exact counters/ZSet or a database, explicit tie-breaking rules, and a cutoff snapshot; Top-K can surface initial candidates, provided exact counts verify everyone near the cutoff boundary.
 
-### Bài 10 — Chọn thiết kế theo window và Cluster
+### Exercise 10 — Windowed Design and Cluster
 
-Một hệ thống thu thập 50 triệu event/ngày trên 20 tenant, dashboard cần unique visitors mỗi giờ, hot search terms mỗi 5 phút và p99 latency theo API mỗi 1 phút.
+A system ingests 50 million events/day across 20 tenants; dashboards need hourly unique visitors, 5-minute hot search terms, and 1-minute API p99 latency.
 
-**Yêu cầu:** thiết kế key naming, TTL, phân vùng, nguồn rebuild và dashboard metadata.
+**Task:** design key naming, TTL, partitioning, rebuild source, and dashboard metadata.
 
-**Đáp án định hướng:**
+**Guided answer:**
 
 ```text
 hll:unique:{tenant-001}:2026-11-29:08
@@ -1281,84 +1281,84 @@ topk:query:{tenant-001}:2026-11-29:08:00
 td:latency:{tenant-001}:api-a:2026-11-29:08:00
 ```
 
-*Lưu ý:* cùng hash tag `{tenant-001}` đưa các key của tenant đó về cùng slot; chỉ dùng khi thật cần same-slot operations. Nếu tenant lớn/hot, chọn hash tag có phân vùng tốt hơn hoặc bỏ tag để phân bố slot. Đặt TTL theo retention, hỗ trợ late events, rebuild từ nguồn event và công bố window/sample count/error semantics.
+*Note:* shared hash tag `{tenant-001}` places a tenant's keys in one slot; use only when same-slot operations are genuinely required. For huge/hot tenants, pick finer partition tags or omit tags to spread across slots. Attach TTLs per retention, handle late events, rebuild from event sources, and expose window/sample count/error metadata.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Sai số cardinality của HLL khác false-positive rate của Bloom thế nào?
-2. 0,81% standard error của HLL có phải mọi kết quả đều nằm trong ±0,81% không?
-3. Vì sao `PFADD` trả 1 không chứng minh item là ID mới?
-4. Một HLL có thể liệt kê chính xác danh sách người đã truy cập không?
-5. `SCARD` và `PFCOUNT` khác nhau ra sao?
-6. Bloom trả 1 có nghĩa item chắc chắn tồn tại trong database không?
-7. Vì sao Bloom chuẩn không hỗ trợ xóa một item bằng cách reset bit?
-8. Bloom 1% FPR với một triệu **negative lookups** dự kiến có bao nhiêu false positive?
-9. Vì sao `capacity` và `error_rate` ảnh hưởng trực tiếp tới memory Bloom?
-10. Nếu Bloom đã backfill nhưng consumer CDC lỗi, negative shortcut có còn an toàn không?
-11. CF.ADD lặp và CF.DEL có những nguy cơ gì so với Redis Set?
-12. CMS có báo chính xác tần suất của item xuất hiện 10 lần trong luồng 50 triệu event không?
-13. Vì sao CMS thường overestimate thay vì underestimate khi increments không âm?
-14. Tham số `probability` trong CMS.INITBYPROB có vai trò gì?
-15. CMS.QUERY có tự tìm ra các item chưa biết thuộc top 10 không?
-16. TOPK.LIST WITHCOUNT khác ZREVRANGE trên exact counter ZSet như thế nào?
-17. Tại sao hai item sát nhau ở ranh giới top-K làm bài toán sketch khó?
-18. p99 latency là gì và vì sao không bằng max latency?
-19. Tham số COMPRESSION của t-digest có phải sai số bằng 1/COMPRESSION không?
-20. Tại sao không thể dùng một t-digest tồn tại cả năm cho SLO 5 phút?
-21. Bitmap chính xác có thể tiết kiệm hơn Set trong tình huống nào?
-22. Tại sao bit offset lớn tùy tiện có thể làm Redis String phình to?
-23. Tất cả sketch có thể xóa riêng một event cũ để tạo sliding window chính xác không?
-24. Khi nào cần duy trì nguồn event log để rebuild sketch?
-25. Vì sao một sketch vài KB vẫn có thể trở thành hot key trong Redis Cluster?
-26. Tại sao phải tách “Redis command atomic” khỏi “write được lưu bền qua failover”?
-27. Những error metrics nào bạn sẽ dùng để so sánh HLL, Bloom, CMS, Top-K và t-digest?
-28. Sai số nào không được chấp nhận nếu quyết định cấp quyền truy cập tài liệu riêng tư?
+1. How does HLL cardinality error differ from Bloom false-positive rate?
+2. Does HLL's 0.81% standard error guarantee every result stays within ±0.81%?
+3. Why does `PFADD` returning `1` not prove an item is a brand-new ID?
+4. Can an HLL list the exact users who visited?
+5. How do `SCARD` and `PFCOUNT` differ?
+6. Does Bloom returning `1` mean the item definitely exists in the database?
+7. Why does standard Bloom not support deleting an item by resetting its bits?
+8. At 1% FPR across one million **negative lookups**, roughly how many false positives are expected?
+9. Why do `capacity` and `error_rate` directly govern Bloom memory?
+10. If a Bloom filter is backfilled yet the CDC consumer fails, is the negative shortcut still safe?
+11. What risks do repeated `CF.ADD` and `CF.DEL` carry compared to Redis Set?
+12. Will CMS report the exact frequency of an item appearing 10 times in a 50-million-event stream?
+13. Why does CMS usually overestimate rather than underestimate under non-negative increments?
+14. What role does `probability` play in `CMS.INITBYPROB`?
+15. Can `CMS.QUERY` discover unknown items belonging to the top 10?
+16. How does `TOPK.LIST WITHCOUNT` differ from `ZREVRANGE` on an exact ZSet counter?
+17. Why do two closely ranked items near the top-K boundary challenge sketches?
+18. What is p99 latency and why does it differ from max latency?
+19. Does t-digest `COMPRESSION` mean error equals `1/COMPRESSION`?
+20. Why can't a single year-long t-digest answer a 5-minute SLO?
+21. When can an exact Bitmap save more memory than a Set?
+22. Why can arbitrarily large bit offsets bloat a Redis String?
+23. Can every sketch delete a single old event to build an exact sliding window?
+24. When must you maintain a source event log to rebuild sketches?
+25. Why can a few-KB sketch still become a hot key in Redis Cluster?
+26. Why separate "atomic Redis command" from "write durable across failover"?
+27. Which error metrics would you compare across HLL, Bloom, CMS, Top-K, and t-digest?
+28. What error level is unacceptable when authorizing access to private documents?
 
-## 21. Checklist triển khai và tổng kết
+## 21. Implementation Checklist and Summary
 
-| Hạng mục | Điều cần xác nhận |
+| Item | What to confirm |
 |---|---|
-| **Câu hỏi dữ liệu** | Unique? Membership? Frequency? Top-K? Percentile? Hay exact ledger? |
-| **Tác động sai số** | Được phép false positive/estimate lệch mức nào, trong thời gian bao lâu? |
-| **Cấu trúc** | Set/Bitmap/Hash/ZSet exact hay HLL/Bloom/Cuckoo/CMS/Top-K/t-digest? |
-| **Version** | Server có đúng lệnh/tính năng và ACL? |
-| **Capacity** | N, U, FPR, epsilon, delta, compression, rate update/delete |
-| **Dữ liệu nguồn** | Có thể rebuild sau mất dữ liệu/đổi tham số/migration? |
-| **Window** | Theo event-time hay processing-time, retention và late events? |
-| **Memory** | Payload lý thuyết, MEMORY USAGE, allocator/index/subfilters |
-| **Latency** | p50/p95/p99 command & API, CPU, network, hot shard |
-| **Cluster** | Key/slot, multi-key merge, hashing, partition theo tenant/time |
-| **Consistency** | Filter có ingest đủ, CDC/backfill chưa trễ, replay/idempotency? |
+| **Data question** | Uniques? Membership? Frequency? Top-K? Quantiles? Or exact ledger? |
+| **Error impact** | How much false positive/estimate drift is tolerable, and for how long? |
+| **Structure** | Exact Set/Bitmap/Hash/ZSet or HLL/Bloom/Cuckoo/CMS/Top-K/t-digest? |
+| **Version** | Does server support the exact commands/features and ACLs? |
+| **Capacity** | N, U, FPR, epsilon, delta, compression, update/delete rate |
+| **Source data** | Can you rebuild after data loss, param changes, or migrations? |
+| **Windows** | Event-time vs. processing-time, retention, and late events? |
+| **Memory** | Theoretical payload, `MEMORY USAGE`, allocator/index/subfilter overhead |
+| **Latency** | p50/p95/p99 command & API latency, CPU, network, hot shards |
+| **Cluster** | Key/slot placement, multi-key merges, hash tags, tenant/time sharding |
+| **Consistency** | Complete ingest, CDC/backfill lag, replay/idempotency? |
 | **Durability** | AOF/RDB, replication, failover, backup/RPO/RTO |
-| **Bảo mật** | ACL/TLS, quyền tenant, không dùng sketch làm authorization |
-| **Đánh giá** | Ground truth exact, FPR/relative error/recall@K/quantile error |
-| **Báo cáo** | Có ghi rõ approximate, algorithm, window, sample count? |
+| **Security** | ACL/TLS, tenant boundaries, never using sketches for authorization |
+| **Evaluation** | Exact ground truth, FPR/relative error/recall@K/quantile error |
+| **Reporting** | Disclose approximate status, algorithm, window, sample count? |
 
-### Bảng ghi nhớ nhanh
+### Quick Reference Table
 
-| Cấu trúc | Trả lời tốt nhất | Nhược điểm cốt lõi |
+| Structure | Answers best | Core drawback |
 |---|---|---|
-| Redis **Set** | Thành viên/unique exact | Memory tăng theo số member |
-| **Bitmap** | Membership exact của ID số có miền dày | Offset cao gây cấp phát lớn |
-| **HyperLogLog** | Số unique gần đúng | Không có member listing; standard error ~0,81% |
-| **Bloom filter** | “Chắc chắn chưa ghi hay có thể đã ghi?” | False positive; không xóa item chuẩn |
-| **Cuckoo filter** | Membership gần đúng có thao tác delete | Fingerprint collision, sizing/insert/delete phức tạp |
-| **Count-Min Sketch** | Tần suất của một item đã biết | Overestimate; error theo tổng N |
-| **Top-K** | Các item xuất hiện phổ biến | Có thể miss heavy hitter/tie hoặc sai count |
-| **t-digest** | p50/p95/p99/CDF của dòng số | Approximate quantile, không giữ event |
-| **String/Hash counter** | Số đếm exact theo key/field | Cần nguồn idempotency cho replay |
-| **Sorted Set** | Top-N exact theo score | Memory tăng theo cardinality |
+| Redis **Set** | Exact membership/uniques | Memory grows with member count |
+| **Bitmap** | Exact membership for dense numeric IDs | High offsets trigger huge allocations |
+| **HyperLogLog** | Approximate unique count | No member listing; ~0.81% standard error |
+| **Bloom filter** | "Definitely unwritten or might be written?" | False positives; no standard item delete |
+| **Cuckoo filter** | Approximate membership with delete support | Fingerprint collisions; complex sizing/insert/delete |
+| **Count-Min Sketch** | Frequency of a known item | Overestimates; error scales with total N |
+| **Top-K** | Frequently appearing items | May miss close heavy hitters or skew counts |
+| **t-digest** | Numeric stream p50/p95/p99/CDF | Approximate quantiles; retains no raw events |
+| **String/Hash counter** | Exact counts per key/field | Needs external idempotency on replays |
+| **Sorted Set** | Exact Top-N by score | Memory grows with cardinality |
 
-**Kết luận:** lựa chọn dữ liệu chuyên biệt trong Redis không phải cuộc thi “cấu trúc nào ít byte nhất”. Câu hỏi đúng là: **một kết quả sai có hậu quả gì, sai kiểu nào, được lệch bao nhiêu, trong cửa sổ nào và có thể phục hồi thế nào?** Khi sai số phục vụ dashboard/gợi ý, cấu trúc probabilistic có thể giảm memory và chi phí đáng kể. Khi kết quả điều khiển quyền truy cập, tiền, tồn kho hoặc đối soát, phải có nguồn dữ liệu **chính xác và bền vững**, dùng sketch như lớp tối ưu phụ trợ nếu phù hợp.
+**Conclusion:** Choosing specialized Redis data types is not a contest to see "which structure uses the fewest bytes." The real questions are: **what happens on a wrong answer, which error mode applies, how much drift is allowed, over what window, and how do you recover?** When approximation serves dashboards or recommendations, probabilistic structures cut memory and cost dramatically. Whenever results govern permissions, money, inventory, or audits, maintain an **exact and durable** data source, using sketches strictly as auxiliary accelerators where appropriate.
 
-### Tài liệu Redis chính thức
+### Official Redis Documentation
 
-- [Probabilistic data types](https://redis.io/docs/latest/develop/data-types/probabilistic/) — nhóm các cấu trúc ước lượng.
+- [Probabilistic data types](https://redis.io/docs/latest/develop/data-types/probabilistic/) — family of approximate structures.
 - [Redis HyperLogLog](https://redis.io/docs/latest/develop/data-types/probabilistic/hyperloglogs/) — cardinality, 12 KiB, standard error.
-- [PFADD](https://redis.io/docs/latest/commands/pfadd/), [PFCOUNT](https://redis.io/docs/latest/commands/pfcount/) và [PFMERGE](https://redis.io/docs/latest/commands/pfmerge/) — thao tác HLL.
-- [Bloom filter](https://redis.io/docs/latest/develop/data-types/probabilistic/bloom-filter/) và [BF.RESERVE](https://redis.io/docs/latest/commands/bf.reserve/) — FPR, capacity, memory và scaling.
-- [Cuckoo filter](https://redis.io/docs/latest/develop/data-types/probabilistic/cuckoo-filter/) và [CF.RESERVE](https://redis.io/docs/latest/commands/cf.reserve/) — membership gần đúng có delete.
-- [Count-Min Sketch](https://redis.io/docs/latest/develop/data-types/probabilistic/count-min-sketch/) và [CMS.INITBYPROB](https://redis.io/docs/latest/commands/cms.initbyprob/) — ước lượng tần suất.
-- [Top-K](https://redis.io/docs/latest/develop/data-types/probabilistic/top-k/) và [TOPK.RESERVE](https://redis.io/docs/latest/commands/topk.reserve/) — heavy hitters.
-- [t-digest](https://redis.io/docs/latest/develop/data-types/probabilistic/t-digest/) và [TDIGEST.QUANTILE](https://redis.io/docs/latest/commands/tdigest.quantile/) — ước lượng phân vị.
-- [Redis Sets](https://redis.io/docs/latest/develop/data-types/sets/), [Bitmaps](https://redis.io/docs/latest/develop/data-types/bitmaps/) và [Sorted Sets](https://redis.io/docs/latest/develop/data-types/sorted-sets/) — các lựa chọn exact để so sánh.
+- [PFADD](https://redis.io/docs/latest/commands/pfadd/), [PFCOUNT](https://redis.io/docs/latest/commands/pfcount/), and [PFMERGE](https://redis.io/docs/latest/commands/pfmerge/) — HLL operations.
+- [Bloom filter](https://redis.io/docs/latest/develop/data-types/probabilistic/bloom-filter/) and [BF.RESERVE](https://redis.io/docs/latest/commands/bf.reserve/) — FPR, capacity, memory, and scaling.
+- [Cuckoo filter](https://redis.io/docs/latest/develop/data-types/probabilistic/cuckoo-filter/) and [CF.RESERVE](https://redis.io/docs/latest/commands/cf.reserve/) — approximate membership with deletion.
+- [Count-Min Sketch](https://redis.io/docs/latest/develop/data-types/probabilistic/count-min-sketch/) and [CMS.INITBYPROB](https://redis.io/docs/latest/commands/cms.initbyprob/) — frequency estimation.
+- [Top-K](https://redis.io/docs/latest/develop/data-types/probabilistic/top-k/) and [TOPK.RESERVE](https://redis.io/docs/latest/commands/topk.reserve/) — heavy hitters.
+- [t-digest](https://redis.io/docs/latest/develop/data-types/probabilistic/t-digest/) and [TDIGEST.QUANTILE](https://redis.io/docs/latest/commands/tdigest.quantile/) — quantile estimation.
+- [Redis Sets](https://redis.io/docs/latest/develop/data-types/sets/), [Bitmaps](https://redis.io/docs/latest/develop/data-types/bitmaps/), and [Sorted Sets](https://redis.io/docs/latest/develop/data-types/sorted-sets/) — exact alternatives for comparison.

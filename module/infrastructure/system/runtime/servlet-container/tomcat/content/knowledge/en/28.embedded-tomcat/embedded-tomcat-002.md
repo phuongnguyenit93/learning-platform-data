@@ -1,13 +1,13 @@
-# Khởi tạo Tomcat bằng API Java
+# Initializing Tomcat with the Java API
 
-## 1. Mục tiêu: đưa servlet container vào chính ứng dụng Java
+## 1. Goal: Bringing the Servlet Container Into the Java Application Itself
 
-Khi triển khai ứng dụng web Java theo mô hình truyền thống, đội vận hành cài một Apache Tomcat độc lập, cấu hình `server.xml` rồi chép WAR vào `webapps`. Với **Tomcat nhúng (embedded Tomcat)**, một chương trình Java **tự tạo và khởi động Tomcat thông qua API**, đăng ký web application, Servlet, Connector và quản lý vòng đời container ngay trong tiến trình của ứng dụng.
+When deploying a Java web application in the traditional model, operations teams install a standalone Apache Tomcat, configure `server.xml`, and copy the WAR into `webapps`. With **embedded Tomcat**, a Java program **creates and starts Tomcat itself via API**, registers web applications, Servlets, and Connectors, and manages the container lifecycle directly inside the application process.
 
-Điểm khác biệt quan trọng không phải Tomcat đã biến mất. Các thành phần quen thuộc như Connector, Servlet container, Context, Session, classloader, JNDI và logging vẫn tồn tại, nhưng **người tạo chương trình chịu trách nhiệm lắp ghép và vận hành** chúng thay vì dựa vào cấu hình/launcher của một bản Tomcat cài sẵn.
+The key difference is not that Tomcat has disappeared. Familiar components such as Connector, Servlet container, Context, Session, classloader, JNDI, and logging still exist, but **the program author takes responsibility for assembling and operating them** instead of relying on the configuration/launcher of a pre-installed Tomcat distribution.
 
 ~~~text
-Mô hình Tomcat độc lập:
+Standalone Tomcat model:
 
 OS / service manager
       |
@@ -19,7 +19,7 @@ Server -> Service -> Engine -> Host -> Context
                                    |
                                 orders.war
 
-Mô hình embedded:
+Embedded model:
 
 OS / container runtime
       |
@@ -37,36 +37,36 @@ Application main()
       +-- manage stop/destroy
 ~~~
 
-Bài trong chương **Tomcat nhúng** của module Apache Tomcat tập trung vào **khởi tạo bằng API Java thuần**. Sau bài học, người học có thể viết một ứng dụng HTTP chạy bằng Tomcat embedded, hiểu thành phần nào được tạo, chọn giữa `addContext` và `addWebapp`, tổ chức base directory, kiểm soát vòng đời, kiểm thử và tránh những lỗi thường gặp khi dùng cách triển khai này ở production.
+This lesson in the **Embedded Tomcat** chapter of the Apache Tomcat module focuses on **initialization using the pure Java API**. After completing the lesson, you will be able to write an HTTP application running on embedded Tomcat, understand which components are created, choose between `addContext` and `addWebapp`, organize the base directory, control the lifecycle, test, and avoid common pitfalls when using this deployment approach in production.
 
-## 2. Khi nào nên chọn embedded Tomcat?
+## 2. When Should You Choose Embedded Tomcat?
 
-Embedded Tomcat phù hợp khi:
+Embedded Tomcat is suitable when:
 
-- Muốn đóng gói một Java service thành ứng dụng **tự khởi động** có hàm `main()`.
-- Cần chạy API/Servlet với một launcher thống nhất trong container hoặc môi trường microservice.
-- Muốn tạo server tạm thời cho integration test, dùng port động và dọn dẹp sau test.
-- Muốn thay đổi Connector, Context hoặc Servlet registration theo cấu hình runtime bằng mã có kiểm soát.
-- Muốn giảm thao tác cài đặt server độc lập, thay bằng artifact có dependency và version rõ ràng.
+- You want to package a Java service as a **self-starting** application with a `main()` method.
+- You need to run an API/Servlet with a unified launcher inside containers or microservice environments.
+- You want to spin up a temporary server for integration tests using a dynamic port and clean up afterward.
+- You want to alter Connector, Context, or Servlet registrations according to runtime configuration via controlled code.
+- You want to reduce standalone server installation steps, replacing them with an artifact having explicit dependencies and versions.
 
-Không nên mặc định embedded tốt hơn trong mọi trường hợp. Tomcat độc lập có lợi khi nhiều WAR cùng được host trong một instance có chính sách vận hành tập trung, dùng công cụ deploy/Manager sẵn có hoặc yêu cầu phân tách rõ application team với platform team.
+Do not assume embedded is better in every scenario. Standalone Tomcat is advantageous when multiple WARs are hosted in one instance under centralized operational policies, using existing deploy/Manager tooling, or requiring strict separation between application teams and platform teams.
 
-| Quyết định | Embedded Tomcat | Tomcat độc lập |
+| Decision | Embedded Tomcat | Standalone Tomcat |
 |---|---|---|
-| Ai tạo container? | `main()`/framework của ứng dụng | Bootstrap/service manager Tomcat |
-| Artifact phổ biến | Executable JAR hoặc bộ JAR + launcher | WAR đưa vào một instance |
-| Cấu hình | Java API, properties, framework/runtime | `server.xml`, Context descriptor, scripts |
-| Dependency Tomcat | Do build của ứng dụng chọn | Do bản Tomcat được cài đặt quản lý |
-| Nâng cấp Tomcat | Thay dependency rồi build/release | Thay installation/container image |
-| Nhiều WAR một instance | Có thể nhưng phức tạp và ít phù hợp mô hình | Trường hợp sử dụng truyền thống |
-| Tích hợp test | Có thể khởi động server tạm trong test | Cần instance test hoặc quản lý riêng |
-| Security/monitoring | Ứng dụng phải cấu hình đầy đủ | Vẫn cần hardening nhưng có layout quy chuẩn |
+| Who creates the container? | Application `main()`/framework | Tomcat bootstrap/service manager |
+| Common artifact | Executable JAR or JAR bundle + launcher | WAR placed into an instance |
+| Configuration | Java API, properties, framework/runtime | `server.xml`, Context descriptor, scripts |
+| Tomcat dependency | Selected by application build | Managed by installed Tomcat distribution |
+| Upgrading Tomcat | Change dependency then build/release | Replace installation/container image |
+| Multiple WARs per instance | Possible, but complex and less natural for the model | Traditional use case |
+| Integration testing | Can spin up a temporary server inside tests | Requires a test instance or separate management |
+| Security/monitoring | Application must configure everything fully | Still requires hardening, but has a standardized layout |
 
-**Không coi embedded là “Tomcat rút gọn không có Connector hoặc security”.** Dù dùng API Java, server vẫn phải được vá, cấp TLS, bảo vệ cổng, giám sát và dừng an toàn.
+**Do not treat embedded as a "stripped-down Tomcat with no Connector or security".** Even when using the Java API, the server still needs patching, TLS provisioning, port protection, monitoring, and safe shutdown.
 
-## 3. Cấu trúc container vẫn giữ nguyên
+## 3. Container Structure Remains Unchanged
 
-Các thành phần cốt lõi của Tomcat:
+Tomcat's core components:
 
 ~~~text
 Server
@@ -86,38 +86,38 @@ Server
                           +-- Sessions / Resources
 ~~~
 
-Vai trò:
+Roles:
 
-- **Server:** vòng đời tổng thể của Tomcat.
-- **Service:** liên kết các Connector với một Engine.
-- **Connector:** nhận kết nối TCP/TLS, xử lý protocol và chuyển request tới container.
-- **Engine:** xử lý request theo cơ chế virtual hosts.
-- **Host:** virtual host chứa một hoặc nhiều web applications.
-- **Context:** một web application với context path, docBase, classloader, resources, session manager.
-- **Wrapper:** thành phần Tomcat đại diện cho một Servlet và cấu hình ánh xạ của nó.
+- **Server:** overall Tomcat lifecycle.
+- **Service:** binds Connectors to an Engine.
+- **Connector:** accepts TCP/TLS connections, handles the protocol, and forwards requests to the container.
+- **Engine:** processes requests through the virtual hosts mechanism.
+- **Host:** virtual host containing one or more web applications.
+- **Context:** a web application with context path, docBase, classloader, resources, and session manager.
+- **Wrapper:** Tomcat component representing a Servlet and its mapping configuration.
 
-Lớp `org.apache.catalina.startup.Tomcat` là API tiện ích để dựng các thành phần cần thiết cho một Tomcat embedded phổ biến. Nó **không loại bỏ** các đối tượng Catalina ở phía dưới; các thao tác như `getConnector()`, `addContext()`, `addWebapp()` và `start()` thực chất chuẩn bị hoặc điều phối cấu trúc này.
+The `org.apache.catalina.startup.Tomcat` class is a utility API for constructing the necessary components for a typical embedded Tomcat setup. It **does not eliminate** the underlying Catalina objects; operations like `getConnector()`, `addContext()`, `addWebapp()`, and `start()` essentially prepare or orchestrate this hierarchy.
 
-## 4. Chọn phiên bản Tomcat và Servlet API trước khi viết code
+## 4. Choosing Tomcat and Servlet API Versions Before Writing Code
 
-Tomcat embedded vẫn chịu ràng buộc tương thích Java/Servlet/Jakarta EE:
+Embedded Tomcat is still subject to Java/Servlet/Jakarta EE compatibility constraints:
 
-| Nhánh | Servlet API chính | Namespace ứng dụng | JDK tối thiểu điển hình |
+| Branch | Main Servlet API | Application namespace | Typical minimum JDK |
 |---|---|---|---|
 | Tomcat 9.0.x | Servlet 4.0 | `javax.servlet.*` | Java 8 |
-| Tomcat 10.0.x | Servlet 5.0 | `jakarta.servlet.*` | Java 8; nhánh đã cũ, không chọn cho dự án mới |
+| Tomcat 10.0.x | Servlet 5.0 | `jakarta.servlet.*` | Java 8; older branch, do not choose for new projects |
 | Tomcat 10.1.x | Servlet 6.0 | `jakarta.servlet.*` | Java 11 |
 | Tomcat 11.0.x | Servlet 6.1 | `jakarta.servlet.*` | Java 17 |
 
-Bảng định hướng cho các nhánh phổ biến; hãy xác nhận compatibility và trạng thái bảo trì/bản vá trên tài liệu phát hành của phiên bản sẽ triển khai.
+This table serves as a guide for common branches; confirm compatibility and maintenance/patch status in the release notes of the version you plan to deploy.
 
-Bài thực hành dưới đây dùng **Tomcat 10.1**, **JDK 17** và `jakarta.servlet.*`. Khi sử dụng Tomcat 9, cần đổi toàn bộ API Servlet liên quan sang `javax.servlet.*` và dependency phù hợp. Không trộn Tomcat 9 implementation với Jakarta Servlet 6 trong cùng application classpath.
+The lab below uses **Tomcat 10.1**, **JDK 17**, and `jakarta.servlet.*`. When using Tomcat 9, you must switch all related Servlet APIs to `javax.servlet.*` and matching dependencies. Do not mix a Tomcat 9 implementation with Jakarta Servlet 6 on the same application classpath.
 
-Các module embedded cùng nhánh, chẳng hạn `tomcat-embed-core`, `tomcat-embed-el`, `tomcat-embed-websocket` và `tomcat-embed-jasper`, nên dùng **cùng chính xác patch version** do tổ chức phê duyệt. Không ghép `tomcat-embed-core` 10.1.x với `tomcat-embed-jasper` 11.x.
+Embedded modules from the same branch—such as `tomcat-embed-core`, `tomcat-embed-el`, `tomcat-embed-websocket`, and `tomcat-embed-jasper`—should use **the exact same patch version** approved by your organization. Do not pair `tomcat-embed-core` 10.1.x with `tomcat-embed-jasper` 11.x.
 
-## 5. Phụ thuộc Maven tối thiểu
+## 5. Minimal Maven Dependencies
 
-Để dựng server chỉ có Servlet HTTP, dependency trọng tâm là:
+To build an HTTP Servlet-only server, the core dependency is:
 
 ~~~xml
 <dependency>
@@ -127,7 +127,7 @@ Các module embedded cùng nhánh, chẳng hạn `tomcat-embed-core`, `tomcat-em
 </dependency>
 ~~~
 
-Một `pom.xml` có thể khai báo property version và Java release:
+A `pom.xml` can declare the version property and Java release:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -142,8 +142,8 @@ Một `pom.xml` có thể khai báo property version và Java release:
     <properties>
         <maven.compiler.release>17</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <!-- Ví dụ phiên bản cũ để học: cập nhật bản vá an toàn
-             được phê duyệt trước khi dùng môi trường thật. -->
+        <!-- Old version example for learning: update to an approved
+             secure patch before using in real environments. -->
         <tomcat.version>10.1.34</tomcat.version>
     </properties>
 
@@ -178,11 +178,11 @@ Một `pom.xml` có thể khai báo property version và Java release:
 </project>
 ~~~
 
-**Lưu ý phiên bản:** `10.1.34` là số phiên bản *minh họa trong bài*, không phải khuyến nghị bản vá mới nhất ở thời điểm triển khai. Trước khi dùng production, thay bằng patch release Tomcat còn được hỗ trợ, không có advisory chưa xử lý theo chính sách tổ chức và kiểm thử tương thích. Chốt version/digest thay vì dùng `LATEST` hoặc range tự nâng không kiểm soát.
+**Version note:** `10.1.34` is an *illustrative version number in the lesson*, not a recommendation for the latest patch at deployment time. Before using in production, replace it with a supported Tomcat patch release with no unresolved advisories per organizational policy, and test compatibility. Pin exact versions/digests instead of using `LATEST` or uncontrolled auto-upgrading ranges.
 
-Với ví dụ chỉ đăng ký Servlet HTTP, không cần thêm Jasper/JSP, WebSocket hoặc JSTL. Những khả năng đó đòi hỏi dependency và cấu hình riêng được trình bày ở phần sau.
+For an example that only registers an HTTP Servlet, there is no need to add Jasper/JSP, WebSocket, or JSTL. Those capabilities require separate dependencies and configurations covered later.
 
-## 6. Bố cục dự án thực hành
+## 6. Lab Project Layout
 
 ~~~text
 embedded-tomcat-lab/
@@ -192,22 +192,22 @@ embedded-tomcat-lab/
 │       └── java/
 │           └── com/example/
 │               └── EmbeddedTomcatApp.java
-└── runtime/                     # tạo lúc chạy trong lab
+└── runtime/                     # created at runtime in the lab
     ├── tomcat-base/
     └── webroot/
 ~~~
 
-Giải thích:
+Explanation:
 
-- `pom.xml` quản lý thư viện và cách chạy bài lab.
-- `EmbeddedTomcatApp.java` chứa entry point và API dựng Tomcat.
-- `runtime/tomcat-base` là thư mục làm việc có thể ghi cho Tomcat instance.
-- `runtime/webroot` là docBase dùng cho web application root của ví dụ.
-- Bài mẫu **không cần WAR** và không cần file `server.xml` độc lập.
+- `pom.xml` manages libraries and how the lab runs.
+- `EmbeddedTomcatApp.java` contains the entry point and Tomcat construction API.
+- `runtime/tomcat-base` is the writable working directory for the Tomcat instance.
+- `runtime/webroot` is the docBase used for the example's web application root.
+- This sample **does not need a WAR** and does not need a standalone `server.xml` file.
 
-Trong production, không tạo ngẫu nhiên `runtime` bên dưới working directory nếu container filesystem read-only hoặc nhiều replica chia sẻ volume. Đường dẫn runtime phải có quyền, cô lập theo instance, dọn dẹp và chính sách storage riêng.
+In production, do not create `runtime` arbitrarily beneath the working directory if the container filesystem is read-only or multiple replicas share a volume. Runtime paths must have proper permissions, per-instance isolation, cleanup, and dedicated storage policies.
 
-## 7. Ví dụ Java hoàn chỉnh: khởi tạo Tomcat và đăng ký Servlet
+## 7. Complete Java Example: Initializing Tomcat and Registering a Servlet
 
 File `src/main/java/com/example/EmbeddedTomcatApp.java`:
 
@@ -241,11 +241,11 @@ public final class EmbeddedTomcatApp {
         tomcat.setBaseDir(baseDir.toString());
         tomcat.setPort(8080);
 
-        // Tạo Connector và chỉ bind loopback cho bài lab.
+        // Create Connector and bind loopback only for the lab.
         Connector connector = tomcat.getConnector();
         connector.setProperty("address", "127.0.0.1");
 
-        // Context path "" đại diện ứng dụng gốc.
+        // Context path "" represents the root application.
         Context context = tomcat.addContext("", webRoot.toString());
 
         HttpServlet helloServlet = new HttpServlet() {
@@ -282,36 +282,36 @@ public final class EmbeddedTomcatApp {
         tomcat.start();
         System.out.println("Listening at http://127.0.0.1:8080/hello");
 
-        // Giữ main sống khi ứng dụng không dùng Tomcat shutdown port.
+        // Keep main alive when the app does not use a Tomcat shutdown port.
         new CountDownLatch(1).await();
     }
 }
 ~~~
 
-**Mục đích đoạn mã:** tạo một Tomcat embedded tối thiểu, bind loopback, đăng ký Servlet với path `/hello` và dọn tài nguyên trong shutdown hook khi JVM được kết thúc bình thường. Nó chưa có TLS, authentication, access log production, health endpoints, persistent session management hay orchestrator integration.
+**Purpose of the snippet:** creates a minimal embedded Tomcat, binds loopback, registers a Servlet at `/hello`, and cleans up resources in a shutdown hook when the JVM exits normally. It does not yet include TLS, authentication, production access logs, health endpoints, persistent session management, or orchestrator integration.
 
-Có hai điểm dễ bị bỏ sót:
+Two easily overlooked details:
 
-1. Gọi `tomcat.getConnector()` **trước** `tomcat.start()` để tạo/khởi tạo default Connector theo API helper. Chỉ gọi `setPort()` mà không hề tạo Connector ở một số mẫu code có thể khiến server khởi động mà không lắng nghe cổng như mong đợi.
-2. `tomcat.getServer().await()` không phải lúc nào cũng chặn theo ý muốn trong embedded deployment, đặc biệt khi shutdown port bị vô hiệu hóa. Ví dụ dùng `CountDownLatch` để giữ main thread sống. Trong ứng dụng thực, framework/service launcher có thể quản lý vòng đời bằng cách khác.
+1. Call `tomcat.getConnector()` **before** `tomcat.start()` to create/initialize the default Connector per the helper API. Calling only `setPort()` without ever creating a Connector in some code samples can cause the server to start without listening on the expected port.
+2. `tomcat.getServer().await()` does not always block as intended in embedded deployments, especially when the shutdown port is disabled. The example uses `CountDownLatch` to keep the main thread alive. In real applications, a framework/service launcher may manage the lifecycle differently.
 
-Lệnh shutdown hook là biện pháp dọn dẹp khi JVM nhận tín hiệu dừng bình thường; nó **không thể chạy** khi process bị `SIGKILL`, JVM crash nặng hoặc host mất nguồn. Ứng dụng vẫn phải chịu được đóng kết nối bất thường.
+A shutdown hook is a cleanup mechanism when the JVM receives a normal stop signal; it **cannot run** when the process receives `SIGKILL`, suffers a severe JVM crash, or the host loses power. The application must still tolerate abrupt connection termination.
 
-## 8. Chạy và kiểm chứng kết quả
+## 8. Running and Verifying the Result
 
-Trong thư mục project có `pom.xml`, với Maven và JDK 17 sẵn có:
+Inside the project directory containing `pom.xml`, with Maven and JDK 17 available:
 
 ~~~bash
 mvn -q compile exec:java
 ~~~
 
-Ở một terminal khác trên cùng máy:
+In another terminal on the same machine:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/hello
 ~~~
 
-Kỳ vọng đại ý:
+Expected output (approximately):
 
 ~~~http
 HTTP/1.1 200
@@ -320,32 +320,32 @@ Content-Type: text/plain;charset=UTF-8
 Hello from embedded Tomcat
 ~~~
 
-Cú pháp và cách trình bày HTTP headers thực tế có thể khác; kiểm tra quan trọng là status 200 và body từ Servlet. Nếu `curl` trả connection refused, hãy kiểm tra output khởi động, cổng đã được tạo, địa chỉ bind và tình trạng JVM thay vì đoán Servlet mapping sai.
+Actual HTTP header syntax and formatting may vary; the essential check is status 200 and the Servlet body. If `curl` returns connection refused, inspect startup output, whether the port was created, bind address, and JVM status rather than guessing the Servlet mapping is wrong.
 
-Để dừng bài lab, kết thúc tiến trình chạy Maven/Java bằng cơ chế bình thường (ví dụ Ctrl-C ở terminal tương tác). Trong production, dùng SIGTERM/service stop và ngân sách drain hợp lý; không dùng `kill -9` làm cách dừng chuẩn.
+To stop the lab, terminate the Maven/Java process using a normal mechanism (such as Ctrl-C in an interactive terminal). In production, use `SIGTERM`/service stop and an appropriate drain budget; do not use `kill -9` as the standard stop method.
 
-`mvn exec:java` phù hợp bài học vì chạy `main()` trong tiến trình Maven plugin, **không** chứng minh artifact đã được đóng gói thành standalone executable JAR. Phần đóng gói được tách riêng ở dưới.
+`mvn exec:java` is suitable for learning because it runs `main()` inside the Maven plugin process, **not** proving the artifact has been packaged into a standalone executable JAR. Packaging is covered separately below.
 
-## 9. Giải phẫu từng bước của main()
+## 9. Step-by-Step Anatomy of main()
 
-| API | Tác dụng | Cần kiểm tra |
+| API | Effect | What to verify |
 |---|---|---|
-| `new Tomcat()` | Tạo helper khởi tạo embedded container | Tomcat dependency đúng phiên bản |
-| `setBaseDir(path)` | Đặt thư mục làm việc/bộ dữ liệu tạm của instance | Writable, không dùng chung giữa replicas |
-| `setPort(8080)` | Đặt port cho default Connector | Không xung đột port |
-| `getConnector()` | Lấy/tạo default Connector | Có Connector thực được khởi động |
-| `setProperty("address",...)` | Ràng buộc địa chỉ bind Connector | Chỉ loopback trong lab |
-| `addContext("",docBase)` | Tạo Context root với document base | Đường dẫn tồn tại và đúng quyền |
-| `Tomcat.addServlet(...)` | Tạo Wrapper và đăng ký Servlet instance | Class tương thích Jakarta Servlet |
-| `addServletMappingDecoded(...)` | Ánh xạ URL vào Servlet name | Context path và mapping chính xác |
-| `start()` | Khởi động các thành phần container | Lỗi lifecycle, Connector, context |
-| `stop()` / `destroy()` | Dừng và giải phóng container resources | Giới hạn thời gian và xử lý lỗi |
+| `new Tomcat()` | Creates helper to initialize embedded container | Correct Tomcat dependency version |
+| `setBaseDir(path)` | Sets working/temp data directory for instance | Writable, not shared across replicas |
+| `setPort(8080)` | Sets port for default Connector | No port conflict |
+| `getConnector()` | Retrieves/creates default Connector | An actual Connector is started |
+| `setProperty("address",...)` | Restricts Connector bind address | Loopback only in lab |
+| `addContext("",docBase)` | Creates root Context with document base | Path exists with proper permissions |
+| `Tomcat.addServlet(...)` | Creates Wrapper and registers Servlet instance | Class compatible with Jakarta Servlet |
+| `addServletMappingDecoded(...)` | Maps URL to Servlet name | Exact Context path and mapping |
+| `start()` | Starts container components | Lifecycle, Connector, context errors |
+| `stop()` / `destroy()` | Stops and releases container resources | Time limits and error handling |
 
-Cấu hình phải hoàn tất **trước** khi gọi `start()` đối với các thành phần chỉ đọc lúc khởi tạo. Đổi cổng hoặc mapping sau khi Context đã chạy không phải lúc nào cũng có hiệu lực động; nên coi đó là thao tác lifecycle cần kiểm thử.
+Configuration must be completed **before** calling `start()` for components read only at initialization. Changing the port or mappings after the Context is running does not always take effect dynamically; treat that as a lifecycle operation requiring testing.
 
-## 10. Context path khác URL pattern của Servlet
+## 10. Context Path Differs from Servlet URL Pattern
 
-Giả sử tạo Context:
+Suppose you create a Context:
 
 ~~~java
 Context context = tomcat.addContext(
@@ -353,89 +353,89 @@ Context context = tomcat.addContext(
 context.addServletMappingDecoded("/health", "healthServlet");
 ~~~
 
-Nếu Servlet có tên `healthServlet` đã được đăng ký, URL thường là:
+If a Servlet named `healthServlet` is registered, the URL is typically:
 
 ~~~text
 http://127.0.0.1:8080/orders/health
               connector |--context--|--mapping--|
 ~~~
 
-- **Connector port:** nơi Tomcat nhận HTTP request.
-- **Context path:** phần đường dẫn chọn web application (ví dụ `/orders`).
-- **Servlet mapping:** phần đường dẫn bên trong Context (ví dụ `/health`).
+- **Connector port:** where Tomcat accepts HTTP requests.
+- **Context path:** the path segment selecting the web application (e.g., `/orders`).
+- **Servlet mapping:** the path segment inside the Context (e.g., `/health`).
 
-Trong ví dụ đầu, Context path `""` là root application và servlet mapping `/hello` nên URL chỉ có `/hello`. Dùng `addContext("/orders",...)` nhưng vẫn gọi `/hello` là một lỗi test thường gặp.
+In the first example, Context path `""` is the root application and servlet mapping `/hello` makes the URL simply `/hello`. Using `addContext("/orders",...)` while still requesting `/hello` is a common testing mistake.
 
-Không tự thêm context path vào `addServletMappingDecoded` nếu nó đã được áp vào `addContext`; nếu ghi `/orders/health` vào mapping của Context `/orders`, URL thực có thể bị lặp thành `/orders/orders/health`.
+Do not manually prepend the context path to `addServletMappingDecoded` if it is already applied to `addContext`; writing `/orders/health` into a mapping for Context `/orders` can result in a duplicated URL `/orders/orders/health`.
 
-## 11. baseDir, docBase, appBase và tempDir không phải một
+## 11. baseDir, docBase, appBase, and tempDir Are Not the Same
 
-Tomcat dùng một số đường dẫn với mục đích khác nhau:
+Tomcat uses several directories for different purposes:
 
-| Khái niệm | Chức năng |
+| Concept | Function |
 |---|---|
-| `Tomcat.setBaseDir` | Thư mục làm việc của Tomcat embedded, liên quan runtime/config/work theo cách API khởi tạo |
-| `Context docBase` | Nguồn tài nguyên của web application: thư mục triển khai hoặc WAR |
-| `Host appBase` | Vùng Host có thể tìm web applications khi auto-deploy được bật |
-| `ServletContext.TEMPDIR` | Thư mục tạm do container cung cấp cho web application |
-| `java.io.tmpdir` | Vùng tạm của JVM/process, không nhất thiết trùng tempDir webapp |
+| `Tomcat.setBaseDir` | Working directory of embedded Tomcat, related to runtime/config/work depending on API initialization |
+| `Context docBase` | Resource source for a web application: exploded directory or WAR |
+| `Host appBase` | Area where Host can look for web applications when auto-deploy is enabled |
+| `ServletContext.TEMPDIR` | Temporary directory provided by the container for the web application |
+| `java.io.tmpdir` | JVM/process temp area, not necessarily identical to webapp tempDir |
 
-Đừng lấy `setBaseDir("/data")` làm bằng chứng mọi static file sẽ được phục vụ từ `/data`; ứng dụng vẫn có `docBase` riêng. Và đừng đặt `docBase` trỏ đến thư mục chứa secret chỉ vì cần một đường dẫn có tồn tại.
+Do not take `setBaseDir("/data")` as proof that all static files will be served from `/data`; the application still has its own `docBase`. And do not point `docBase` to a directory containing secrets just because you need an existing path.
 
-Trên container:
+On containers:
 
-- Dùng runtime directory có thể ghi trong vùng được cho phép.
-- Khi filesystem read-only, mount volume/tmpfs cần thiết cho work/temp nếu framework cần.
-- Tránh để nhiều replicas cùng ghi vào một thư mục work do shared volume.
-- Đặt permissions theo user không phải root.
-- Lập kế hoạch cleanup, giới hạn dung lượng và quota.
+- Use a writable runtime directory inside a permitted area.
+- When the filesystem is read-only, mount necessary volumes/tmpfs for work/temp if needed by the framework.
+- Avoid having multiple replicas write to the same work directory on a shared volume.
+- Set permissions for a non-root user.
+- Plan for cleanup, storage limits, and quotas.
 
-## 12. Tại sao cần phân biệt addContext và addWebapp?
+## 12. Why Distinguish addContext from addWebapp?
 
-Đây là quyết định API quan trọng khi tạo Tomcat embedded.
+This is an important API decision when writing embedded Tomcat.
 
-**`addContext(contextPath, docBase)`** phù hợp để tạo Context có tính lập trình cao. Bạn thường sẽ tự đăng ký Servlet, Filters, listeners và những thành phần cần thiết. Đặc biệt, không nên mặc định `addContext` thực hiện toàn bộ công việc quét cấu hình của một web application hoàn chỉnh.
+**`addContext(contextPath, docBase)`** is suited for creating a highly programmatic Context. You will typically register Servlets, Filters, listeners, and required components yourself. Specifically, do not assume `addContext` performs the full configuration scanning of a complete web application.
 
-**`addWebapp(contextPath, docBase)`** phù hợp hơn khi muốn triển khai một web application có bố cục tiêu chuẩn, WAR/exploded directory, `WEB-INF/web.xml`, Servlet annotations và các khía cạnh webapp scanning/lifecycle theo cơ chế Tomcat.
+**`addWebapp(contextPath, docBase)`** is better suited when deploying a web application with standard layout, WAR/exploded directory, `WEB-INF/web.xml`, Servlet annotations, and Tomcat's webapp scanning/lifecycle behavior.
 
 ~~~java
 Tomcat tomcat = new Tomcat();
 tomcat.setPort(8080);
 tomcat.getConnector();
 
-// Một Context tạo và cấu hình Servlet bằng Java API.
+// A Context created and configured with Servlets via Java API.
 Context apiContext = tomcat.addContext(
     "/api", "/srv/app/api-docroot");
 
-// Một web application hiện hữu cần web.xml/annotation scanning.
+// An existing web application needing web.xml/annotation scanning.
 Context legacyContext = tomcat.addWebapp(
     "/legacy", "/srv/apps/legacy.war");
 ~~~
 
-Các đường dẫn trong code là **địa chỉ ví dụ**, phải được thay bằng đường dẫn có thật mà service được phép truy cập. Nếu gọi hai lần với cùng context path trên cùng Host, có thể xung đột Context; các Context phải được đặt tên và quản lý rõ ràng.
+Paths in the code are **example addresses** and must be replaced with real paths the service is allowed to access. Calling twice with the same context path on the same Host can cause Context conflicts; Contexts must be named and managed explicitly.
 
-Sự khác biệt còn nằm ở classloader, resource scanning, JSP/tag libraries và deployment descriptor. Với `addContext`, một Servlet tạo thủ công hoạt động không có nghĩa rằng mọi `@WebServlet`, `@WebFilter` và `web.xml` sẽ tự được xử lý đầy đủ như khi `addWebapp`.
+The difference also extends to classloaders, resource scanning, JSP/tag libraries, and deployment descriptors. With `addContext`, a manually created Servlet working does not mean every `@WebServlet`, `@WebFilter`, and `web.xml` will be fully processed as with `addWebapp`.
 
-## 13. Đăng ký Servlet bằng class thay vì instance
+## 13. Registering a Servlet by Class Instead of Instance
 
-Có hai hướng thường gặp:
+Two common approaches:
 
 ~~~java
-// Tạo sẵn Servlet instance:
+// Pre-created Servlet instance:
 Tomcat.addServlet(context, "hello", new HelloServlet());
 
-// Hoặc đăng ký Servlet class:
+// Or register Servlet class:
 Tomcat.addServlet(context, "hello",
                   "com.example.web.HelloServlet");
 ~~~
 
-Với class name, Tomcat cần có thể nạp class bằng classloader phù hợp và khởi tạo Servlet theo quy định. Với instance được tạo sẵn, ứng dụng có thể chủ động xây dựng object nhưng phải hiểu lifecycle và dependency injection: Tomcat không tự tiêm mọi dependency của một DI framework vào một object do người dùng tạo.
+With a class name, Tomcat must be able to load the class with an appropriate classloader and instantiate the Servlet as specified. With a pre-created instance, the application can construct the object directly, but you must understand lifecycle and dependency injection: Tomcat does not automatically inject DI framework dependencies into a user-created object.
 
-Chọn một cách có chủ đích. Trong môi trường thực tế, nếu Servlet phụ thuộc DataSource hoặc service nghiệp vụ, nên dùng cơ chế khởi tạo/injection rõ ràng và không giữ mutable request state trong Servlet singleton.
+Choose one approach deliberately. In real environments, if a Servlet depends on a DataSource or business service, use an explicit initialization/injection mechanism and do not hold mutable request state in a Servlet singleton.
 
-Servlet instance thường xử lý nhiều request đồng thời. Không tạo field kiểu `currentRequestId` hoặc `currentUser` trong Servlet để lưu dữ liệu của một request; dùng local variables, request attributes hoặc context có thread-safety phù hợp.
+A Servlet instance typically handles multiple concurrent requests. Do not create fields like `currentRequestId` or `currentUser` on the Servlet to store single-request data; use local variables, request attributes, or thread-safe context mechanisms.
 
-## 14. Lifecycle của Servlet và container
+## 14. Servlet and Container Lifecycle
 
 ~~~text
 Create Tomcat / Context / Wrapper
@@ -457,35 +457,35 @@ Create Tomcat / Context / Wrapper
        tomcat.destroy()
 ~~~
 
-Các điểm lưu ý:
+Key points:
 
-- `init()` được gọi theo lifecycle Servlet. `setLoadOnStartup(1)` yêu cầu container tải/khởi tạo sớm; nếu không, Servlet có thể khởi tạo khi nhận request đầu tiên, tùy registration.
-- `service()`/`doGet()` có thể được gọi đồng thời từ nhiều worker threads.
-- `destroy()` là điểm dọn tài nguyên theo Servlet lifecycle, không phải nơi để bảo đảm commit dữ liệu khi process bị kill.
-- `stop()` dừng container; `destroy()` giải phóng những resources container đã tạo.
-- `@PreDestroy` của một object DI framework không mặc nhiên đồng nghĩa Servlet `destroy()`; cần biết framework nào quản lý object.
+- `init()` is called according to the Servlet lifecycle. `setLoadOnStartup(1)` requests early loading/initialization; otherwise, the Servlet may initialize on the first request depending on registration.
+- `service()`/`doGet()` can be invoked concurrently by multiple worker threads.
+- `destroy()` is the Servlet lifecycle cleanup hook, not a guarantee to commit data if the process is killed.
+- `stop()` stops the container; `destroy()` frees resources created by the container.
+- `@PreDestroy` on a DI framework object does not automatically mean Servlet `destroy()`; know which framework manages the object.
 
-Khi có WebSocket connections, long requests, JDBC transactions hoặc background schedulers, một lệnh `stop()` có thể làm chúng bị gián đoạn. Cần định nghĩa **graceful shutdown/drain** ở tầng ứng dụng và orchestrator, không chỉ dựa vào Java shutdown hook.
+When WebSocket connections, long requests, JDBC transactions, or background schedulers exist, a `stop()` call can interrupt them. **Graceful shutdown/drain** must be defined at the application and orchestrator layers, not solely via a Java shutdown hook.
 
-## 15. Cấu hình qua API trước khi khởi động
+## 15. Configuring via API Before Startup
 
-Một quy tắc dễ thực hành: chuẩn bị mọi thứ cần thiết rồi mới `start()`.
+An easy rule to follow: prepare everything needed before calling `start()`.
 
 ~~~text
-1. Đọc và xác thực runtime configuration
-2. Tạo writable baseDir, xác định docBase
-3. Tạo Tomcat, Service/Host/Context
-4. Cấu hình Connector: port, address, limits, TLS khi cần
-5. Đăng ký Servlet/Filter/listener, mappings, resources
-6. Đăng ký shutdown handling/health signals
+1. Read and validate runtime configuration
+2. Create writable baseDir, determine docBase
+3. Create Tomcat, Service/Host/Context
+4. Configure Connector: port, address, limits, TLS if needed
+5. Register Servlet/Filter/listener, mappings, resources
+6. Register shutdown handling/health signals
 7. tomcat.start()
-8. Chỉ READY sau khi startup và dependencies ổn
-9. Chờ stop signal, drain rồi stop/destroy
+8. Mark READY only after startup and dependencies are healthy
+9. Wait for stop signal, drain, then stop/destroy
 ~~~
 
-Đừng chọn default bind address ngẫu nhiên trong production. Với bài lab, chỉ bind `127.0.0.1`. Nếu đặt sau reverse proxy trong container khác, cần bind đúng interface nội bộ và dùng firewall/network policy bảo vệ backend. Bind `0.0.0.0` mà không có authentication hoặc network segmentation có thể lộ toàn bộ endpoint.
+Do not pick a random default bind address in production. For the lab, bind only `127.0.0.1`. If placed behind a reverse proxy in another container, bind the appropriate internal interface and use firewalls/network policies to protect the backend. Binding `0.0.0.0` without authentication or network segmentation can expose all endpoints.
 
-Ví dụ cổng:
+Port example:
 
 ~~~java
 tomcat.setPort(8080);
@@ -494,11 +494,11 @@ connector.setProperty("address", "127.0.0.1");
 connector.setProperty("connectionTimeout", "20000");
 ~~~
 
-Thuộc tính của Connector/ProtocolHandler có thể khác theo nhánh Tomcat và giao thức; kiểm tra API/version trước khi áp một giá trị production. Không tăng `maxThreads`, `maxConnections` hoặc `acceptCount` chỉ để làm server “nhanh hơn” nếu chưa đo bottleneck.
+Connector/ProtocolHandler properties can vary by Tomcat branch and protocol; check the API/version before applying any production value. Do not increase `maxThreads`, `maxConnections`, or `acceptCount` just to make the server "faster" without measuring the bottleneck.
 
-## 16. Lập trình vs cấu hình: nơi lưu tham số môi trường
+## 16. Code vs. Configuration: Where to Store Environment Parameters
 
-Một executable embedded app thường đọc port, bind address, profile và đường dẫn runtime từ nguồn bên ngoài JAR. Ví dụ:
+An executable embedded app typically reads port, bind address, profile, and runtime paths from outside the JAR. For example:
 
 ~~~java
 String portText = System.getenv().getOrDefault(
@@ -511,25 +511,25 @@ if (port < 1 || port > 65535) {
 tomcat.setPort(port);
 ~~~
 
-Mã trên chỉ minh họa cách đọc/kiểm tra port. Trong thực tế cần xử lý sai định dạng, chọn policy về default/fail-fast, và kiểm tra rằng startup log không vô tình in các environment variables nhạy cảm.
+This snippet only illustrates reading/validating a port. In practice, handle malformed formats, define a default/fail-fast policy, and ensure startup logs do not accidentally print sensitive environment variables.
 
-Có thể có nhiều nguồn:
+Multiple sources may exist:
 
-| Nguồn | Thường chứa | Cảnh báo |
+| Source | Typically holds | Warning |
 |---|---|---|
-| CLI arguments | Port, profile, mode | Process args có thể bị quan sát |
-| Environment variables | Port, bind address, nonsecret config; secret reference | Không coi env là vault tuyệt đối |
-| Config file ngoài JAR | Các tham số runtime | Đảm bảo permissions/versioning |
-| Secret manager hoặc mounted secret | Credential/trust material | Cần integration và rotation |
-| JVM system properties | Một số flags và app properties | Tránh truyền password dạng `-D...` |
+| CLI arguments | Port, profile, mode | Process args may be observable |
+| Environment variables | Port, bind address, non-secret config; secret references | Do not treat env as an absolute vault |
+| Config file outside JAR | Runtime parameters | Ensure permissions/versioning |
+| Secret manager or mounted secret | Credentials/trust material | Requires integration and rotation |
+| JVM system properties | Certain flags and app properties | Avoid passing passwords via `-D...` |
 
-**Một JAR nhiều môi trường** không có nghĩa phải nhúng credentials của mọi môi trường vào mã. Tách config/secret giống nguyên tắc của Tomcat độc lập, chỉ khác điểm đọc và gắn vào API.
+**"One JAR across multiple environments"** does not mean embedding credentials for every environment in code. Separate config/secrets following the same principle as standalone Tomcat, differing only in where they are read and wired to the API.
 
-## 17. Thêm static resource: docBase phải là vùng được phép public
+## 17. Adding Static Resources: docBase Must Be a Publicly Permitted Area
 
-Khi `docBase` có tài nguyên tĩnh, cần xác định resource nào có thể được phục vụ qua DefaultServlet hoặc mapping tương ứng. Với `addContext` lập trình, không mặc định mọi resource sẽ được phục vụ nếu chưa đăng ký DefaultServlet cần thiết.
+When `docBase` contains static resources, determine which resources can be served via `DefaultServlet` or corresponding mappings. With programmatic `addContext`, do not assume resources will be served unless the necessary `DefaultServlet` is registered.
 
-Ví dụ:
+Example:
 
 ~~~java
 Context context = tomcat.addContext(
@@ -540,29 +540,29 @@ Tomcat.addServlet(context, "static",
 context.addServletMappingDecoded("/assets/*", "static");
 ~~~
 
-Đây là minh họa **cơ chế** đăng ký DefaultServlet; việc mapping cho một prefix có thể có semantics khác với resource root/mapping khác, vì vậy phải kiểm tra URL thực và cách Servlet resolve path. Với webapp đầy đủ qua `addWebapp`, default servlet/resource processing thường được cấu hình theo cơ chế chuẩn của Host.
+This demonstrates the **mechanism** for registering `DefaultServlet`; mapping to a prefix can have different semantics from a root resource mapping, so verify actual URLs and how the Servlet resolves paths. With a full webapp via `addWebapp`, default servlet/resource processing is typically configured according to the Host's standard mechanism.
 
-Không chọn `docBase` là home directory, repository root, thư mục chứa private key hoặc mounted secrets. Nếu dùng default servlet sai, có thể vô tình làm lộ những file không intended public.
+Do not set `docBase` to a home directory, repository root, private key folder, or mounted secrets. Misusing the default servlet can accidentally expose files not intended to be public.
 
-## 18. Embedded không tự thêm các framework conveniences
+## 18. Embedded Does Not Automatically Add Framework Conveniences
 
-Tomcat cung cấp Servlet container, **không tự động** có:
+Tomcat provides a Servlet container; it **does not automatically** include:
 
-- Spring MVC hoặc bất kỳ dependency injection framework nào.
-- Spring Boot Actuator hay health endpoints.
-- JSON binding, validation và auth middleware cho ứng dụng.
-- Database migrations hoặc JDBC connection pool cấu hình sẵn đúng nhu cầu.
-- Access logs, metrics exporter, distributed tracing và SLO dashboard đầy đủ.
-- TLS certificate management, secret rotation hay graceful rollout.
-- JSP/EL/WebSocket/JSTL runtime nếu không thêm đúng module và config.
+- Spring MVC or any dependency injection framework.
+- Spring Boot Actuator or health endpoints.
+- JSON binding, validation, or application auth middleware.
+- Database migrations or pre-configured JDBC connection pools matching your needs.
+- Full access logs, metrics exporters, distributed tracing, and SLO dashboards.
+- TLS certificate management, secret rotation, or graceful rollout.
+- JSP/EL/WebSocket/JSTL runtimes without adding the right modules and configs.
 
-Spring Boot có thể dùng embedded Tomcat nhưng tự tổ chức nhiều bước cấu hình. Bài này chủ động dùng **Tomcat API thuần** để thấy rõ những công việc framework thường che khuất. Không nhầm “gọi `new Tomcat()` thành công” với “ứng dụng đã sẵn sàng production”.
+Spring Boot can use embedded Tomcat while orchestrating many configuration steps itself. This lesson intentionally uses the **pure Tomcat API** to highlight the work frameworks often hide. Do not confuse "calling `new Tomcat()` succeeded" with "the application is production-ready".
 
-## 19. Thêm Filter và Listener: trách nhiệm thuộc về người dựng Context
+## 19. Adding Filters and Listeners: Responsibility Belongs to the Context Builder
 
-Khi dùng `addContext`, một phần cấu hình filter/listener có thể được đăng ký bằng API Catalina thay vì trông chờ `web.xml` được quét tự động.
+When using `addContext`, filter/listener configurations can be registered via Catalina APIs instead of relying on automatic `web.xml` scanning.
 
-Ví dụ khung đăng ký Filter:
+Filter registration skeleton example:
 
 ~~~java
 import org.apache.tomcat.util.descriptor.web.FilterDef;
@@ -579,15 +579,15 @@ filterMap.addURLPattern("/*");
 context.addFilterMap(filterMap);
 ~~~
 
-Filter class phải tồn tại, có constructor/cơ chế tạo phù hợp và được classloader load được. Một request logging Filter production phải tránh in Authorization header, session cookies, body chứa PII hoặc secrets. Không biến ví dụ này thành hướng dẫn log toàn bộ request.
+The Filter class must exist, have an appropriate constructor/creation mechanism, and be loadable by the classloader. A production request-logging Filter must avoid printing `Authorization` headers, session cookies, PII bodies, or secrets. Do not turn this example into an instruction to log entire requests.
 
-Với listener, có thể dùng các cơ chế đăng ký listener được Context/Tomcat version hỗ trợ hoặc xử lý trong `ServletContextListener`. Hãy kiểm tra thứ tự khởi tạo so với Servlet, tài nguyên và lúc Context bị dừng.
+For listeners, you can use listener registration mechanisms supported by the Context/Tomcat version or handle initialization in a `ServletContextListener`. Check initialization order relative to Servlets, resources, and Context shutdown.
 
-Nếu chuyển một WAR cũ sang embedded bằng cách thay `addWebapp` thành `addContext`, cần rà soát đủ Servlet mappings, listeners, filters, initializers, annotation scanning và JSP; thiếu một thành phần có thể dẫn đến lỗi chức năng hoặc bảo mật âm thầm.
+If migrating a legacy WAR to embedded by replacing `addWebapp` with `addContext`, audit all Servlet mappings, listeners, filters, initializers, annotation scanning, and JSPs; missing one component can cause silent functional or security bugs.
 
-## 20. Kịch bản cấu hình root Context và nhiều Context
+## 20. Configuring a Root Context and Multiple Contexts
 
-Có thể tạo nhiều Context trên cùng Host:
+You can create multiple Contexts on the same Host:
 
 ~~~java
 Context api = tomcat.addContext("/api",
@@ -596,17 +596,17 @@ Context admin = tomcat.addContext("/admin",
         "/srv/runtime/admin-docroot");
 ~~~
 
-Các Context phải có đường dẫn duy nhất trong cùng Host. Mỗi Context có thể có webapp classloader, Servlet registration, session config, JNDI resources và lifecycle riêng.
+Contexts must have unique paths within the same Host. Each Context can have its own webapp classloader, Servlet registrations, session config, JNDI resources, and lifecycle.
 
-Tuy nhiên, nhiều Context cùng một embedded JVM **không có biên giới bảo mật mạnh** như tách thành hai process/Pod. Một application bị lỗi CPU, memory hoặc RCE có thể ảnh hưởng tới container chung.
+However, multiple Contexts in one embedded JVM **do not provide strong security isolation** compared to separating into two processes/Pods. An application with a CPU, memory, or RCE issue can affect the shared container.
 
-Nếu /admin cần quyền quản trị, không nên mở trực tiếp nó ra Internet chỉ vì có Context path riêng. Phân tách theo mạng, authentication/authorization và có thể tách process khi mức tin cậy khác nhau.
+If `/admin` requires administrative privileges, do not expose it directly to the Internet just because it has a separate Context path. Isolate via network, authentication/authorization, and potentially separate processes when trust levels differ.
 
-Đối với microservice, một Context root hoặc một app Context thường đơn giản hơn và dễ quản lý rolling release. Chỉ tạo nhiều Context khi có nhu cầu kiến trúc được chứng minh.
+For microservices, a single root Context or single app Context is usually simpler and easier to manage during rolling releases. Only create multiple Contexts when justified by architectural requirements.
 
-## 21. Đăng ký Connector và nhiều cổng
+## 21. Registering Connectors and Multiple Ports
 
-Một Tomcat `Service` có thể có nhiều Connector cùng chuyển request vào Engine. Embedded app có thể thêm một Connector trước khi gọi `start()`:
+A Tomcat `Service` can have multiple Connectors routing requests into the Engine. An embedded app can add a Connector before calling `start()`:
 
 ~~~java
 import org.apache.catalina.connector.Connector;
@@ -618,17 +618,17 @@ internal.setProperty("address", "127.0.0.1");
 tomcat.getService().addConnector(internal);
 ~~~
 
-Đoạn này chỉ là mảnh mã để đặt trong hàm khởi tạo đã có đối tượng `tomcat`. Nó không thay default Connector; nếu đã gọi `getConnector()` trước đó, hai Connector có thể cùng hoạt động.
+This is a snippet to place in initialization code that already has a `tomcat` object. It does not replace the default Connector; if `getConnector()` was called earlier, two Connectors can operate concurrently.
 
-Cần xác định chính xác Connector nào dành cho public, private/metrics, TLS termination, readiness và traffic nghiệp vụ. Một endpoint `/admin` trong cùng Engine có thể vẫn truy cập được qua Connector public nếu không có biện pháp authorization/network segregation tương ứng.
+Specify clearly which Connector serves public, private/metrics, TLS termination, readiness, and business traffic. An `/admin` endpoint in the same Engine may still be reachable via the public Connector unless authorization/network segregation measures are applied.
 
-Thêm cổng không tạo boundary bảo mật tự động. Nếu muốn tách đặc quyền, dùng network policy và authentication hoặc tách process/container khi cần. Cần kiểm tra conflict cổng, bind address và giới hạn worker/connection thực tế cho mỗi Connector.
+Adding a port does not create an automatic security boundary. If privilege separation is needed, use network policies and authentication or separate processes/containers. Verify port conflicts, bind addresses, and actual worker/connection limits for each Connector.
 
-## 22. Bảo vệ giao tiếp HTTPS
+## 22. Securing HTTPS Communication
 
-Embedded Tomcat vẫn cần TLS nếu trực tiếp nhận HTTPS. Có thể cấu hình Connector và `SSLHostConfig`/Certificate bằng API Catalina, nhưng cú pháp/khả năng hỗ trợ thay đổi theo Tomcat version, TLS provider và deployment model.
+Embedded Tomcat still needs TLS if it receives HTTPS directly. You can configure the Connector and `SSLHostConfig`/Certificate via Catalina APIs, though syntax and support vary across Tomcat versions, TLS providers, and deployment models.
 
-Hai mô hình:
+Two models:
 
 ~~~text
 Client -- HTTPS:443 --> Reverse proxy -- HTTP --> Embedded Tomcat
@@ -638,19 +638,19 @@ Client ----------- HTTPS:8443 -------> Embedded Tomcat
                                       direct TLS termination
 ~~~
 
-Nếu reverse proxy kết thúc TLS, cần:
+If a reverse proxy terminates TLS, you must:
 
-- Giới hạn mạng giữa proxy và Tomcat; không cho client bypass proxy.
-- Kiểm tra `X-Forwarded-Proto` và headers bằng trust policy phù hợp.
-- Xác định có cần TLS/mTLS cho chặng backend hay không.
-- Quản lý certificate, expiry, rotation và authentication ở đúng tầng.
-- Không trả redirect sang HTTP chỉ vì Tomcat nhận backend protocol HTTP.
+- Restrict networking between proxy and Tomcat; prevent clients from bypassing the proxy.
+- Validate `X-Forwarded-Proto` and headers with an appropriate trust policy.
+- Determine whether TLS/mTLS is needed on the backend hop.
+- Manage certificates, expiry, rotation, and authentication at the right layer.
+- Avoid returning redirects to HTTP simply because Tomcat receives backend HTTP traffic.
 
-Nếu Tomcat phục vụ TLS trực tiếp, phải cấu hình key material, certificate SAN/chain, TLS versions/ciphers, permissions và test handshake. Đừng public Connector HTTP của bài lab chỉ vì nó chạy trong cùng JAR với ứng dụng đã có endpoint login.
+If Tomcat serves TLS directly, configure key material, certificate SAN/chain, TLS versions/ciphers, permissions, and test the handshake. Do not expose the lab HTTP Connector publicly just because it runs in the same JAR as an app with a login endpoint.
 
-## 23. RemoteIpValve và forwarded headers
+## 23. RemoteIpValve and Forwarded Headers
 
-Sau reverse proxy, `request.getRemoteAddr()` có thể trả proxy IP thay vì client IP; `request.getScheme()` có thể là `http` dù client đang dùng `https`. Một cách xử lý là `RemoteIpValve` với danh sách proxy tin cậy.
+Behind a reverse proxy, `request.getRemoteAddr()` may return the proxy IP instead of the client IP; `request.getScheme()` may be `http` even when the client uses `https`. One way to handle this is `RemoteIpValve` with a trusted proxy list.
 
 ~~~java
 import org.apache.catalina.valves.RemoteIpValve;
@@ -659,20 +659,20 @@ RemoteIpValve remoteIpValve = new RemoteIpValve();
 remoteIpValve.setRemoteIpHeader("x-forwarded-for");
 remoteIpValve.setProtocolHeader("x-forwarded-proto");
 
-// Chỉ minh họa proxy trên loopback; cập nhật đúng hạ tầng.
+// Illustrates loopback proxy only; update for actual infrastructure.
 remoteIpValve.setInternalProxies("127\\.0\\.0\\.1");
 tomcat.getEngine().getPipeline().addValve(remoteIpValve);
 ~~~
 
-Chỉ dùng khi topology thực có proxy tin cậy và đã giới hạn đường truy cập backend. Header forward do client Internet đưa vào **không đáng tin** nếu proxy không xóa/ghi đè; cho phép spoofed IP có thể phá audit, IP allowlist, rate limiting và redirect scheme.
+Use only when the real topology has a trusted proxy and backend access is restricted. Forwarded headers sent by Internet clients **are untrusted** if the proxy does not strip/overwrite them; allowing spoofed IPs can break audits, IP allowlists, rate limiting, and redirect schemes.
 
-Chuỗi regex `internalProxies` phải được thiết kế theo chính sách mạng thực, không đặt pattern tin mọi IP để sửa nhanh vấn đề log client address. Kiểm tra qua integration test với request đi qua proxy và request có header spoof từ nguồn không tin cậy.
+The `internalProxies` regex string must be designed per actual network policy—never set a pattern trusting every IP as a quick fix for client address logging. Verify via integration tests using both proxied requests and requests with spoofed headers from untrusted sources.
 
-## 24. Naming/JNDI Resource vẫn cần cấu hình
+## 24. Naming/JNDI Resources Still Require Configuration
 
-Embedded app có thể cần `java:comp/env/jdbc/Orders` như ứng dụng chạy trên Tomcat độc lập. Nhưng Resource không tự xuất hiện khi gọi `new Tomcat()`.
+An embedded app might require `java:comp/env/jdbc/Orders` just like an app on standalone Tomcat. However, Resources do not appear automatically when calling `new Tomcat()`.
 
-Mô hình:
+Model:
 
 ~~~text
 Servlet code -> InitialContext.lookup("java:comp/env/jdbc/Orders")
@@ -686,7 +686,7 @@ Servlet code -> InitialContext.lookup("java:comp/env/jdbc/Orders")
                           Database
 ~~~
 
-Tomcat helper có API `enableNaming()`; Resource cho Context có thể được tạo qua `ContextResource`:
+The Tomcat helper provides `enableNaming()`; a Context Resource can be created via `ContextResource`:
 
 ~~~java
 import org.apache.tomcat.util.descriptor.web.ContextResource;
@@ -703,28 +703,28 @@ resource.setProperty("driverClassName", "org.postgresql.Driver");
 context.getNamingResources().addResource(resource);
 ~~~
 
-Đây là ví dụ **chưa đủ để lấy connection**. URL, secret, pool limits, JDBC driver/classloader và khởi tạo naming đúng thứ tự đều phải được cấu hình thêm trong hệ thống thực. Không hardcode password trong Java source hoặc log.
+This example is **incomplete for acquiring a connection**. URL, secrets, pool limits, JDBC driver/classloader, and proper naming initialization order must all be configured in a real system. Never hardcode passwords in Java source or logs.
 
-`javax.sql.DataSource` là interface thuộc Java SE, **không đổi thành** `jakarta.sql.DataSource` khi chạy Tomcat 10.1; trong khi Servlet API của Tomcat 10.1 dùng `jakarta.servlet.*`.
+`javax.sql.DataSource` is a Java SE interface; **do not change it to** `jakarta.sql.DataSource` on Tomcat 10.1, even though Tomcat 10.1's Servlet API uses `jakarta.servlet.*`.
 
-## 25. HTTP Session trong embedded Tomcat
+## 25. HTTP Session in Embedded Tomcat
 
-Về cơ bản, `HttpSession` vẫn do Context/Manager quản lý. Embedded Tomcat không tự biến HTTP session thành state được lưu ở bên ngoài JVM.
+Fundamentally, `HttpSession` is still managed by the Context/Manager. Embedded Tomcat does not automatically turn HTTP sessions into state stored outside the JVM.
 
-Cần hỏi:
+Questions to ask:
 
-- Session có phải tồn tại qua JVM restart không?
-- Có nhiều replicas không, có sticky routing hay session persistence/replication không?
-- Session cookie đã đặt `Secure`, `HttpOnly`, `SameSite` phù hợp chưa?
-- Khi login có session ID rotation để tránh session fixation không?
-- Serialization compatibility và quyền truy cập session state được xử lý thế nào?
-- Khi WebSocket mở, có cơ chế reconnect/re-subscribe thay vì nghĩ socket tự di chuyển không?
+- Must sessions survive JVM restarts?
+- Are there multiple replicas, and is sticky routing or session persistence/replication configured?
+- Are session cookies set with appropriate `Secure`, `HttpOnly`, and `SameSite` flags?
+- Is session ID rotation performed on login to prevent session fixation?
+- How are serialization compatibility and access control over session state handled?
+- When WebSockets are open, is there a reconnect/re-subscribe mechanism instead of assuming sockets migrate automatically?
 
-Nếu app cần stateless scaling, tránh lưu state nghiệp vụ bền vững trong HttpSession heap. Nếu cần state server-side nhiều node, chọn session store/persistence phù hợp và kiểm tra dưới rolling deployment.
+If the app needs stateless scaling, avoid storing durable business state in HttpSession heap. If multi-node server-side state is needed, choose an appropriate session store/persistence and test under rolling deployments.
 
-## 26. JSP, EL, JSTL và WebSocket không mặc định có đủ
+## 26. JSP, EL, JSTL, and WebSocket Are Not Complete by Default
 
-Ví dụ Servlet tối thiểu chỉ cần `tomcat-embed-core`. Nếu dùng JSP/Jakarta Pages hoặc WebSocket, thêm các embedded dependencies phù hợp **cùng patch version**:
+The minimal Servlet example only needs `tomcat-embed-core`. If using JSP/Jakarta Pages or WebSocket, add the matching embedded dependencies **with the same patch version**:
 
 ~~~xml
 <dependency>
@@ -740,30 +740,30 @@ Ví dụ Servlet tối thiểu chỉ cần `tomcat-embed-core`. Nếu dùng JSP/
 </dependency>
 ~~~
 
-Jasper phục vụ JSP; các tag libraries như JSTL/Jakarta Tags có dependencies riêng, không tự có đầy đủ chỉ vì thêm Jasper. WebSocket endpoints cần discovery/registration theo startup model. Một Context dựng bằng `addContext` có thể không quét ứng dụng như `addWebapp`.
+Jasper serves JSP; tag libraries such as JSTL/Jakarta Tags have separate dependencies and are not automatically complete just by adding Jasper. WebSocket endpoints need discovery/registration according to the startup model. A Context built with `addContext` may not scan the application like `addWebapp`.
 
-Không trộn `javax.websocket.*` của Java EE cũ với Tomcat 10.1 Jakarta WebSocket API. Nếu ứng dụng chỉ chạy REST, giảm dependency JSP/WebSocket cũng giảm bề mặt cập nhật và startup complexity.
+Do not mix legacy Java EE `javax.websocket.*` with Tomcat 10.1's Jakarta WebSocket API. If the application only serves REST, omitting JSP/WebSocket dependencies also reduces patch surface and startup complexity.
 
-## 27. Classloader, dependency và shading
+## 27. Classloaders, Dependencies, and Shading
 
-Với embedded, thư viện của Tomcat thường đi cùng classpath ứng dụng hoặc packaging tool, thay vì chỉ nằm ở một `CATALINA_HOME/lib` bên ngoài. Điều này có thể phát sinh:
+With embedded, Tomcat libraries typically travel on the application classpath or via a packaging tool, rather than sitting solely in an external `CATALINA_HOME/lib`. This can cause:
 
-- Hai versions của `tomcat-embed-core` qua transitive dependency.
-- Namespace `javax.servlet.*` và `jakarta.servlet.*` bị trộn.
-- `tomcat-embed-jasper` và `tomcat-embed-core` không trùng patch version.
-- JDBC driver không ở classloader nhìn thấy bởi JNDI DataSource factory.
-- Fat JAR gộp sai `META-INF/services`, TLD, annotations hoặc duplicated resources.
-- Framework tự tạo servlet container khác với instance bạn đã khởi động.
+- Two versions of `tomcat-embed-core` pulled via transitive dependencies.
+- Mixed `javax.servlet.*` and `jakarta.servlet.*` namespaces.
+- `tomcat-embed-jasper` and `tomcat-embed-core` having mismatched patch versions.
+- JDBC driver not in a classloader visible to the JNDI DataSource factory.
+- Fat JARs improperly merging `META-INF/services`, TLDs, annotations, or duplicated resources.
+- A framework creating a different servlet container than the instance you started.
 
-Khi cần chạy WAR truyền thống bằng `addWebapp`, hãy kiểm tra `WEB-INF/lib` không mang bản Tomcat implementation xung đột với container. Với reload nhiều lần, custom threads/ThreadLocal/JDBC drivers giữ classloader cũ có thể tạo metaspace leak như trên Tomcat độc lập.
+When running a traditional WAR via `addWebapp`, check that `WEB-INF/lib` does not bring Tomcat implementation jars that conflict with the container. Across repeated reloads, custom threads/ThreadLocals/JDBC drivers holding old classloaders can cause metaspace leaks just as on standalone Tomcat.
 
-Trước khi phát hành, xem dependency tree và SBOM, cố định version các embedded modules, kiểm tra compatibility với JDK và cập nhật security patches.
+Before release, inspect the dependency tree and SBOM, pin embedded module versions, check JDK compatibility, and apply security patches.
 
-## 28. Đóng gói thành executable JAR
+## 28. Packaging as an Executable JAR
 
-`mvn compile exec:java` khởi chạy chương trình thông qua Maven, **không** tự biến output thành executable JAR. Để chạy `java -jar app.jar`, cần có Main-Class trong manifest và dependency packaging.
+`mvn compile exec:java` launches the program through Maven; it does **not** turn the output into an executable JAR. To run `java -jar app.jar`, you need a `Main-Class` in the manifest and dependency packaging.
 
-Một ví dụ Maven Shade Plugin cho bài lab Servlet đơn giản:
+A Maven Shade Plugin example for the simple Servlet lab:
 
 ~~~xml
 <plugin>
@@ -791,15 +791,15 @@ Một ví dụ Maven Shade Plugin cho bài lab Servlet đơn giản:
 </plugin>
 ~~~
 
-Trong ví dụ, thêm plugin vào `<build><plugins>` của `pom.xml` rồi chạy `mvn package`. Sau đó xác minh JAR có manifest, thư viện cần thiết và chạy được bằng Java 17 của môi trường đích.
+In the example, add the plugin under `<build><plugins>` in `pom.xml` and run `mvn package`. Then verify that the JAR has the manifest, required libraries, and runs on Java 17 in the target environment.
 
-**Cảnh báo:** shading có thể làm mất/ghi đè trùng `META-INF/services`, taglib resources hoặc metadata dùng cho webapp scanning. Một application dùng JSP/WebSocket/ServiceLoader cần integration tests sau đóng gói. Có thể dùng thin JAR + thư mục dependency hoặc framework packaging nếu việc gộp JAR gây xung đột.
+**Warning:** shading can lose or overwrite duplicate `META-INF/services`, taglib resources, or metadata used for webapp scanning. An application using JSP/WebSocket/ServiceLoader needs integration tests after packaging. You can use a thin JAR + dependency directory or framework packaging if merging JARs causes conflicts.
 
-Không nhúng Tomcat version lỗi thời vào một fat JAR rồi nghĩ nâng JDK trên máy sẽ tự cập nhật thư viện Tomcat. Version của embedded server do artifact quản lý.
+Do not embed an outdated Tomcat version inside a fat JAR and assume upgrading the host JDK will update Tomcat libraries automatically. Embedded server versions are managed by the artifact.
 
-## 29. Container image: immutable artifact, runtime tách biệt
+## 29. Container Image: Immutable Artifact, Separate Runtime
 
-Một cách phát hành embedded Tomcat là đóng gói ứng dụng thành executable JAR rồi chạy trong container:
+One way to ship embedded Tomcat is packaging the app as an executable JAR and running it in a container:
 
 ~~~dockerfile
 FROM eclipse-temurin:17-jre
@@ -812,22 +812,22 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/opt/app/app.jar"]
 ~~~
 
-Đây là **mẫu cấu trúc**, không phải Dockerfile production đã hardening. Cần lưu ý:
+This is a **structural template**, not a hardened production Dockerfile. Keep in mind:
 
-- JAR phải thực sự có Main-Class và dependencies sau bước package.
-- Thư mục runtime dùng bởi `setBaseDir` phải ghi được bởi UID đang chạy.
-- Có thể cần mount volume hoặc tmpfs cho work/temp; tránh ghi vào image layer read-only.
-- Java heap và native memory phải phù hợp container memory limit.
-- Base image cần được chọn bản vá hỗ trợ, ghim digest và scan vulnerabilities.
-- Không copy secret, keystore private key hoặc dữ liệu production vào image.
+- The JAR must actually contain `Main-Class` and dependencies after the package step.
+- The runtime directory used by `setBaseDir` must be writable by the running UID.
+- Volumes or tmpfs may need to be mounted for work/temp; avoid writing to a read-only image layer.
+- Java heap and native memory must fit container memory limits.
+- Base images must use supported patches, pinned digests, and vulnerability scanning.
+- Do not copy secrets, keystore private keys, or production data into the image.
 
-**Quan trọng:** code lab bind `127.0.0.1`. Khi chạy Kubernetes/Docker với client ở network namespace khác, một Container/Pod Service có thể **không truy cập được** Connector nếu vẫn chỉ listen loopback. Hãy định nghĩa bind address từ runtime config và chặn mạng backend theo policy, không mở toàn bộ endpoint công khai.
+**Important:** the lab code binds `127.0.0.1`. When running in Kubernetes/Docker with clients in another network namespace, a Container/Pod Service may **not be able to reach** the Connector if it still listens only on loopback. Define the bind address from runtime config and restrict backend networking via policy rather than exposing all endpoints publicly.
 
-Trong thiết kế immutable, application classes và Tomcat library version đi cùng artifact. URL database, port, secret và các giới hạn vận hành cần là cấu hình runtime có kiểm soát.
+In an immutable design, application classes and the Tomcat library version travel with the artifact. Database URLs, ports, secrets, and operational limits should be controlled runtime configuration.
 
-## 30. Quản lý vòng đời: startup, readiness, drain, stop
+## 30. Lifecycle Management: Startup, Readiness, Drain, Stop
 
-Embedded app cần xác định vòng đời thay vì chỉ gọi `tomcat.start()` và bỏ mặc process:
+An embedded app needs a defined lifecycle rather than just calling `tomcat.start()` and leaving the process unattended:
 
 ~~~text
 CREATED
@@ -854,40 +854,40 @@ STOPPING
 STOPPED
 ~~~
 
-Để phối hợp với orchestrator, nên có cơ chế nhận tín hiệu **drain trước JVM shutdown** nếu nghiệp vụ cần hoàn tất request. Chỉ shutdown hook trong `main()` không bảo đảm client nhận response, WebSocket close frame hoặc transaction cuối.
+To coordinate with an orchestrator, include a mechanism to receive a **drain signal before JVM shutdown** if business logic requires completing requests. A shutdown hook in `main()` alone does not guarantee clients receive responses, WebSocket close frames, or final transactions.
 
-Một thứ tự thường phù hợp:
+A typically suitable sequence:
 
-1. Mark node NOT_READY.
-2. Chờ propagation để proxy/LB dừng cấp traffic mới.
-3. Chặn/giảm admission tại app nếu có request mới đến trong thời gian propagation.
-4. Đóng các kết nối sống lâu theo policy, hoàn tất in-flight jobs trong deadline.
-5. Dừng Tomcat và tài nguyên phụ thuộc.
-6. Process thoát với mã đúng; platform dọn Pod/service.
+1. Mark the node `NOT_READY`.
+2. Wait for propagation so proxies/LBs stop sending new traffic.
+3. Reject/throttle admission at the app if new requests arrive during propagation.
+4. Close long-lived connections per policy and finish in-flight jobs within a deadline.
+5. Stop Tomcat and dependent resources.
+6. Process exits with an appropriate code; the platform cleans up the Pod/service.
 
-Đừng chờ vô hạn các WebSocket connections có thể tồn tại hàng giờ. Grace period cần hữu hạn, cùng chiến lược client reconnect, retry và state recovery.
+Do not wait indefinitely for WebSocket connections that can stay open for hours. Grace periods must be finite, paired with client reconnect, retry, and state recovery strategies.
 
-## 31. Readiness khác liveness và “cổng đã bind”
+## 31. Readiness Differs from Liveness and "Port Bound"
 
-Một HTTP port đang lắng nghe không chứng minh ứng dụng có thể phục vụ đầy đủ.
+A listening HTTP port does not prove the application can fully serve requests.
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| TCP port open | Connector đã bind một socket |
-| Tomcat started | Container đã qua một số bước lifecycle khởi động |
-| Application readiness | Servlet, config, secret, DB và dependencies thiết yếu đủ khả dụng |
-| Liveness | Process có thể tiếp tục chạy; không nhất thiết mọi dependency đều khỏe |
-| Draining | Không nên nhận request mới dù process còn chạy |
+| TCP port open | Connector has bound a socket |
+| Tomcat started | Container has passed certain startup lifecycle steps |
+| Application readiness | Servlets, config, secrets, DB, and essential dependencies are sufficiently available |
+| Liveness | Process can keep running; not necessarily every dependency is healthy |
+| Draining | Should not receive new requests even though process is still alive |
 
-Một ứng dụng embedded nên có một ready flag hoặc health component quản lý lifecycle. Readiness servlet có thể trả `200` khi đủ điều kiện phục vụ và `503` khi chưa sẵn sàng/đang drain. Không đặt health endpoint public trả toàn bộ environment, JDBC URL hay secret.
+An embedded application should have a ready flag or lifecycle-managed health component. A readiness servlet can return `200` when ready to serve and `503` when not ready or draining. Do not create a public health endpoint that dumps the entire environment, JDBC URLs, or secrets.
 
-Trong Kubernetes, nếu liveness probe liên tục gọi DB và đánh dấu Tomcat không sống khi DB outage, có thể tạo restart storm trên nhiều replicas. Liveness nên phản ánh khả năng tiến triển nội tại; readiness có thể xét dependency thiết yếu theo policy.
+In Kubernetes, if a liveness probe repeatedly queries the DB and marks Tomcat dead during a DB outage, it can trigger a restart storm across replicas. Liveness should reflect internal progress capability; readiness can factor in essential dependencies per policy.
 
-Đặt readiness READY **sau** `tomcat.start()` và sau bước bootstrap nghiệp vụ cần thiết, không chỉ vì method `main()` đã bắt đầu chạy.
+Set readiness to `READY` **after** `tomcat.start()` and required business bootstrap steps—not simply because `main()` started executing.
 
-## 32. Access logging và application logging
+## 32. Access Logging and Application Logging
 
-Tomcat embedded vẫn có `Valve` để ghi access logs. Ví dụ đăng ký `AccessLogValve` qua API:
+Embedded Tomcat still has a `Valve` for writing access logs. Example registering `AccessLogValve` via API:
 
 ~~~java
 import org.apache.catalina.valves.AccessLogValve;
@@ -901,53 +901,53 @@ accessLog.setPattern("%h %l %u %t \"%r\" %s %b %D");
 tomcat.getHost().getPipeline().addValve(accessLog);
 ~~~
 
-Đây chỉ là **fragment minh họa**. Pattern `%r` có thể bao gồm URL query string, làm lộ session token hoặc dữ liệu cá nhân nếu ứng dụng đặt secret trong URL. Trong production phải review format, retention, permissions, masking và ingestion.
+This is only an **illustrative fragment**. The `%r` pattern may include URL query strings, exposing session tokens or personal data if the application puts secrets in URLs. Production must review format, retention, permissions, masking, and ingestion.
 
-Có thể chọn structured access logs đi vào collector tập trung hoặc stdout/stderr trong container. Nếu ghi file, chọn đường dẫn writable có quota/rotation; không để hai replicas ghi chồng cùng một log file trên shared volume.
+You can opt for structured access logs sent to a centralized collector or stdout/stderr inside containers. If writing files, pick a writable path with quota/rotation; do not let two replicas overwrite the same log file on a shared volume.
 
-Application logging phải có correlation ID, mức log hợp lý và không ghi raw Authorization/Cookie headers. Đừng dùng `System.out.println` của bài lab làm chiến lược logging production.
+Application logging must include correlation IDs, appropriate log levels, and avoid logging raw `Authorization`/`Cookie` headers. Do not use the lab's `System.out.println` as a production logging strategy.
 
-## 33. JMX, metrics và hiệu năng embedded
+## 33. JMX, Metrics, and Embedded Performance
 
-Các thành phần Connector/Executor của embedded Tomcat có giới hạn giống bản độc lập. Để vận hành cần đo:
+Embedded Tomcat's Connector/Executor components have the same limits as standalone. For operations, measure:
 
-| Nhóm | Ví dụ metric |
+| Category | Example metrics |
 |---|---|
 | Traffic | Request rate, 4xx/5xx, bytes, p95/p99 |
-| Connector | Open connections, new connections, maxConnections |
-| Workers | Busy/current/max threads, queue depth nếu implementation có |
-| JVM | Heap, GC pause, CPU/throttling, RSS, file descriptors |
-| Downstream | JDBC pool wait/active, SQL latency, remote API timeout |
+| Connector | Open connections, new connections, `maxConnections` |
+| Workers | Busy/current/max threads, queue depth if implementation provides it |
+| JVM | Heap, GC pauses, CPU/throttling, RSS, file descriptors |
+| Downstream | JDBC pool wait/active, SQL latency, remote API timeouts |
 | Sessions/WebSocket | Active sessions, close codes, reconnect rates |
 | Lifecycle | Startup time, readiness, restarts, OOMKilled |
 
-Tomcat có MBeans liên quan `ThreadPool`, `GlobalRequestProcessor` và `Manager` khi được đăng ký phù hợp. ObjectName và attributes tùy version/Connector/Executor; đừng mặc định một `queueSize` luôn tồn tại.
+Tomcat exposes MBeans related to `ThreadPool`, `GlobalRequestProcessor`, and `Manager` when appropriately registered. ObjectNames and attributes vary by version/Connector/Executor; do not assume a `queueSize` always exists.
 
-Không expose JMX remote hay Tomcat Manager public chỉ để thu thập metrics. Ưu tiên exporter/agent nội bộ và mạng có kiểm soát. Các metric labels không nên chứa raw session IDs, user tokens hoặc URL có PII.
+Do not expose remote JMX or Tomcat Manager publicly just to collect metrics. Prefer internal exporters/agents and controlled networks. Metric labels should not contain raw session IDs, user tokens, or URLs with PII.
 
-Tăng `maxThreads` để đạt RPS cao hơn chỉ hợp lý nếu điểm nghẽn là worker concurrency **và** database, CPU, network còn headroom. Embedded Tomcat không loại bỏ dependency bottleneck.
+Increasing `maxThreads` for higher RPS only makes sense if the bottleneck is worker concurrency **and** database, CPU, and network still have headroom. Embedded Tomcat does not eliminate downstream bottlenecks.
 
-## 34. Failure handling: đừng báo ready khi startup hỏng
+## 34. Failure Handling: Do Not Report Ready When Startup Fails
 
-Một số lỗi startup hay gặp:
+Common startup errors:
 
-- Port bind thất bại do đã có process khác lắng nghe.
-- Class `jakarta.servlet.*` thiếu hoặc xung đột bản `javax.servlet.*`.
-- Tomcat/JDK không tương thích.
-- `docBase` trỏ sai thư mục hoặc `baseDir` không writable.
-- Servlet class không load được hoặc `init()` ném exception.
-- Filter/Listener mapping sai hoặc cấu hình bảo mật chưa được áp dụng.
-- JDBC resource/secret/keystore không tồn tại.
-- Một Context khác đã chiếm context path.
-- Connector bị tạo trễ, không hề listen cổng mong muốn.
+- Port bind failure because another process is already listening.
+- Missing `jakarta.servlet.*` classes or conflict with `javax.servlet.*`.
+- Tomcat/JDK incompatibility.
+- `docBase` pointing to a missing directory or `baseDir` not writable.
+- Servlet class fails to load or `init()` throws an exception.
+- Incorrect Filter/Listener mapping or unapplied security configuration.
+- Missing JDBC resource/secret/keystore.
+- Another Context already occupies the context path.
+- Connector created too late, never listening on the desired port.
 
-Khi `tomcat.start()` hoặc bootstrap thất bại, process nên ghi lỗi đã được làm sạch và kết thúc với mã lỗi thích hợp. **Không bắt exception rồi tiếp tục phát tín hiệu READY**.
+When `tomcat.start()` or bootstrap fails, the process should log a sanitized error and exit with a non-zero exit code. **Do not catch the exception and continue signaling READY**.
 
-Khi đổi phiên bản Tomcat embedded, kiểm tra migration của Servlet namespace, TLD, classpath, Jakarta API compatibility và các config attributes. Nhiều lỗi chỉ xuất hiện khi init Servlet hoặc request đầu tiên, không nhất thiết khi JVM vừa tạo process.
+When upgrading the embedded Tomcat version, verify Servlet namespace migration, TLDs, classpath, Jakarta API compatibility, and config attributes. Many errors only surface during Servlet init or the first request, not necessarily when the JVM starts.
 
-## 35. Test port động để tránh xung đột
+## 35. Testing with Dynamic Ports to Avoid Conflicts
 
-Với integration test, hardcode port 8080 làm test chạy song song dễ đụng cổng. Có thể cấu hình port 0 để hệ điều hành chọn cổng còn trống:
+In integration tests, hardcoding port 8080 causes parallel tests to collide. You can configure port `0` so the OS picks a free port:
 
 ~~~java
 Tomcat tomcat = new Tomcat();
@@ -957,7 +957,7 @@ tomcat.setPort(0);
 Connector connector = tomcat.getConnector();
 connector.setProperty("address", "127.0.0.1");
 
-// Tạo Context và đăng ký Servlet ở đây.
+// Create Context and register Servlet here.
 tomcat.start();
 
 int actualPort = connector.getLocalPort();
@@ -966,50 +966,50 @@ if (actualPort <= 0) {
 }
 ~~~
 
-Phần mã này là fragment cho một test đã có `tempBaseDir` và các registrations, không chạy độc lập. Sau startup, client test gọi `http://127.0.0.1:<actualPort>/hello` với actualPort thật.
+This snippet is a fragment for a test that already has `tempBaseDir` and registrations; it does not run standalone. After startup, the test client calls `http://127.0.0.1:<actualPort>/hello` using the actual port.
 
-Yêu cầu:
+Requirements:
 
-- Dùng temp baseDir/docBase riêng cho mỗi test.
-- Đặt connect/read timeout cho HTTP client test.
-- Test HTTP status, headers, body và error behavior.
-- Luôn gọi `stop()/destroy()` trong teardown, kể cả khi assertion lỗi.
-- Không dùng production DB/secret trong test.
-- Không để test chạy xong mà giữ static thread hoặc HTTP listener.
+- Use a separate temp `baseDir`/`docBase` per test.
+- Set connect/read timeouts on the HTTP test client.
+- Test HTTP status, headers, body, and error behavior.
+- Always call `stop()/destroy()` during teardown, even if assertions fail.
+- Never use production DBs/secrets in tests.
+- Do not leave static threads or HTTP listeners running after a test finishes.
 
-## 36. Unit test, integration test và smoke test
+## 36. Unit Tests, Integration Tests, and Smoke Tests
 
-Không nên coi mọi loại test là như nhau:
+Do not treat all test types as equivalent:
 
-| Loại | Kiểm tra | Cần Tomcat thật? |
+| Type | Verifies | Needs real Tomcat? |
 |---|---|---|
-| Unit test service | Quy tắc nghiệp vụ và validation | Thường không |
-| Servlet unit test với mock | Mapping logic hoặc response behavior đơn vị | Không nhất thiết |
-| Embedded integration test | Real Connector, Servlet lifecycle và HTTP round-trip | Có |
-| WAR compatibility test | `web.xml`, annotations, Filters, JSP, sessions theo WAR | Có, chọn `addWebapp` khi phù hợp |
-| Container image smoke test | Entrypoint, port, file permissions, JDK và readiness | Có |
-| Production canary | TLS/proxy/security/metrics và real dependency | Có, trong môi trường quản trị |
+| Service unit test | Business rules and validation | Usually no |
+| Servlet unit test with mocks | Isolated mapping logic or response behavior | Not necessarily |
+| Embedded integration test | Real Connector, Servlet lifecycle, and HTTP round-trip | Yes |
+| WAR compatibility test | `web.xml`, annotations, Filters, JSP, sessions per WAR | Yes, use `addWebapp` when appropriate |
+| Container image smoke test | Entrypoint, port, file permissions, JDK, and readiness | Yes |
+| Production canary | TLS/proxy/security/metrics and real dependencies | Yes, in a controlled environment |
 
-Một test `new Tomcat(); start(); stop();` chỉ xác nhận container bắt đầu/dừng ở mức nào đó. Nó không thay thế test request qua network, authentication/authorization, concurrent access và behavior lúc restart.
+A test running `new Tomcat(); start(); stop();` only confirms the container starts/stops to some degree. It does not replace testing requests over the network, authentication/authorization, concurrent access, and restart behavior.
 
-Với một ứng dụng có POST tạo đơn hàng, kiểm tra idempotency/retry và trạng thái sau khi connection bị ngắt. Tomcat embedded chỉ là transport/container, không bảo đảm nghiệp vụ được commit chính xác nếu client mất response.
+For an application with a `POST` creating orders, test idempotency/retries and state after connection drops. Embedded Tomcat is only the transport/container; it does not ensure business transactions commit cleanly if the client loses the response.
 
-## 37. Bài thực hành: tự dựng Tomcat có Context riêng
+## 37. Hands-On Lab: Building Tomcat with a Custom Context
 
-**Mục tiêu:** từ một project Maven với Tomcat embed-core, khởi động HTTP server, tạo Context path, đăng ký hai Servlet và xác minh request.
+**Goal:** from a Maven project with `tomcat-embed-core`, start an HTTP server, create a Context path, register two Servlets, and verify requests.
 
-### Bước 1 — Tạo môi trường
+### Step 1 — Create the environment
 
-1. Dùng JDK 17, Maven tương thích và một thư mục project riêng.
-2. Khai báo dependency `tomcat-embed-core` cùng patch version đã phê duyệt.
-3. Tạo entry point `EmbeddedTomcatApp` theo mục 7.
-4. Tạo runtime baseDir và webRoot do user chạy app có quyền ghi.
-5. Bind Connector chỉ trên `127.0.0.1` cho bài lab, không công khai qua Internet.
-6. Xác nhận cổng 8080 không bị process khác sử dụng.
+1. Use JDK 17, compatible Maven, and a dedicated project directory.
+2. Declare the `tomcat-embed-core` dependency with an approved patch version.
+3. Create the `EmbeddedTomcatApp` entry point per section 7.
+4. Create runtime `baseDir` and `webRoot` writable by the user running the app.
+5. Bind the Connector only on `127.0.0.1` for the lab, not exposed to the Internet.
+6. Confirm port 8080 is not in use by another process.
 
-### Bước 2 — Thêm Servlet thứ hai
+### Step 2 — Add a second Servlet
 
-Giả sử có một Servlet tên `healthServlet`, thực hiện:
+Suppose there is a Servlet named `healthServlet` doing:
 
 ~~~java
 HttpServlet health = new HttpServlet() {
@@ -1026,128 +1026,128 @@ Tomcat.addServlet(context, "healthServlet", health);
 context.addServletMappingDecoded("/health", "healthServlet");
 ~~~
 
-Fragment dùng các imports `HttpServlet`, `HttpServletRequest`, `HttpServletResponse`, `IOException` từ ví dụ trước. Nó chỉ minh họa health endpoint đơn giản; trong production readiness phải phản ánh trạng thái bootstrap/drain và dependencies thiết yếu.
+This fragment uses the `HttpServlet`, `HttpServletRequest`, `HttpServletResponse`, and `IOException` imports from the previous example. It illustrates only a simple health endpoint; in production, readiness must reflect bootstrap/drain state and essential dependencies.
 
-### Bước 3 — Kiểm chứng
+### Step 3 — Verify
 
 ~~~bash
 mvn -q compile exec:java
 
-# Ở terminal khác:
+# In another terminal:
 curl -i http://127.0.0.1:8080/hello
 curl -i http://127.0.0.1:8080/health
 curl -i http://127.0.0.1:8080/missing
 ~~~
 
-Kỳ vọng:
+Expected results:
 
-- `/hello` trả 200 và nội dung Servlet.
-- `/health` trả 200, nội dung `READY`.
-- `/missing` không khớp mapping và trả 404.
-- Đổi context path từ `""` sang `/orders` phải đổi URL thành `/orders/hello` và `/orders/health`.
-- Nếu cố tình chiếm cổng 8080 trước khi chạy, startup phải báo lỗi chứ không tiếp tục như server khỏe.
+- `/hello` returns 200 and the Servlet body.
+- `/health` returns 200, body `READY`.
+- `/missing` matches no mapping and returns 404.
+- Changing context path from `""` to `/orders` must change URLs to `/orders/hello` and `/orders/health`.
+- If you intentionally occupy port 8080 before running, startup must report an error rather than continuing as a healthy server.
 
-### Bước 4 — Khởi động lại
+### Step 4 — Restart
 
-Dừng tiến trình bằng cách bình thường, kiểm tra Connector đã đóng. Khởi động lại rồi lặp các request. Nếu dùng file runtime được tạo tự động, xác nhận app không cần quyền root và không vô tình để secret trong docBase.
+Stop the process normally and verify the Connector has closed. Restart and repeat requests. If using automatically created runtime files, verify the app does not require root privileges and does not accidentally leave secrets in `docBase`.
 
-Bài thực hành này kiểm chứng **cấu trúc** embedded Tomcat, không đo throughput hoặc coi kết quả là production readiness.
+This lab verifies the **structure** of embedded Tomcat; it does not measure throughput or treat results as production readiness.
 
-## 38. Bài thực hành mở rộng: so sánh addContext và addWebapp
+## 38. Extended Lab: Comparing addContext and addWebapp
 
-Tạo một WAR thử nghiệm chứa `WEB-INF/web.xml` với mapping servlet và một `@WebServlet`. Dùng hai cấu hình riêng:
+Create a test WAR containing `WEB-INF/web.xml` with a servlet mapping and a `@WebServlet`. Use two separate configurations:
 
-**Cấu hình A:**
+**Configuration A:**
 
 ~~~java
 Context context = tomcat.addContext(
         "/demo", "/path/to/exploded-webroot");
-// Đăng ký Servlet và Filter thủ công.
+// Register Servlets and Filters manually.
 ~~~
 
-**Cấu hình B:**
+**Configuration B:**
 
 ~~~java
 Context context = tomcat.addWebapp(
         "/demo", "/path/to/demo.war");
-// Để Tomcat xử lý webapp descriptor/scan phù hợp.
+// Let Tomcat process webapp descriptors/scanning appropriately.
 ~~~
 
-Thử nghiệm ở hai lần chạy khác nhau vì cùng Host không nên có hai Context cùng `/demo`:
+Test in two separate runs because the same Host should not have two Contexts at `/demo`:
 
-1. Kiểm tra Servlet mapping nào tồn tại.
-2. Kiểm tra `web.xml` đã được xử lý như dự kiến chưa.
-3. Kiểm tra annotation scanning và `@WebServlet`.
-4. Nếu có JSP, xác minh Jasper/tag library modules.
-5. So sánh classloader, resource access và startup time.
-6. Kiểm tra Context stop/redeploy có đóng hết custom threads không.
+1. Check which Servlet mappings exist.
+2. Check whether `web.xml` was processed as expected.
+3. Check annotation scanning and `@WebServlet`.
+4. If JSP is present, verify Jasper/tag library modules.
+5. Compare classloaders, resource access, and startup time.
+6. Verify whether Context stop/redeploy shuts down all custom threads.
 
-**Bài học:** `addContext` thuận tiện cho registration bằng Java, còn `addWebapp` phù hợp hơn khi muốn chạy một webapp theo quy ước WAR. Không giả định hai API cùng xử lý mọi metadata webapp một cách giống nhau.
+**Lesson:** `addContext` is convenient for Java-based registration, while `addWebapp` is better suited for running a webapp following WAR conventions. Do not assume both APIs handle all webapp metadata identically.
 
-## 39. Embedded Tomcat khác gì Spring Boot dùng Tomcat?
+## 39. How Embedded Tomcat Differs from Spring Boot Using Tomcat
 
-Một ứng dụng Spring Boot dùng Servlet stack có thể nhúng Tomcat, nhưng Spring Boot thường tự tổ chức:
+A Spring Boot application using the Servlet stack can embed Tomcat, but Spring Boot typically orchestrates:
 
-- Tạo `ServletWebServerApplicationContext` và web server factory tương ứng.
-- Đọc cấu hình port, context path, SSL, thread limits từ properties.
-- Đăng ký DispatcherServlet, filters, application listeners.
-- Quản lý startup/shutdown theo framework lifecycle.
-- Cung cấp health/metrics qua các thành phần bổ sung khi được bật.
-- Đóng gói executable archive theo build plugin của framework.
+- Creating `ServletWebServerApplicationContext` and the corresponding web server factory.
+- Reading port, context path, SSL, and thread limit configs from properties.
+- Registering `DispatcherServlet`, filters, and application listeners.
+- Managing startup/shutdown via the framework lifecycle.
+- Providing health/metrics via additional components when enabled.
+- Packaging an executable archive via the framework's build plugin.
 
-Vì vậy, nếu ứng dụng đã dùng Spring Boot, **không tạo thêm một `new Tomcat()` song song** trong `main()` chỉ để chỉnh port hoặc đăng ký Servlet; làm vậy có thể mở cổng thứ hai và tạo hai application contexts ngoài ý muốn.
+Therefore, if the application already uses Spring Boot, **do not create another `new Tomcat()` alongside it** in `main()` just to set a port or register a Servlet; doing so can open a second port and create two application contexts unintentionally.
 
-Ví dụ Java API thuần trong bài giúp hiểu những gì nằm bên dưới framework. Khi ứng dụng có framework, nên dùng API cấu hình/customizer chính thức của framework cho embedded server theo đúng version, tránh chỉnh trực tiếp các đối tượng Tomcat khi framework đã quản lý lifecycle.
+The pure Java API examples in this lesson help explain what happens beneath the framework. When using a framework, use the framework's official configuration/customizer API for the embedded server matching your exact version, avoiding direct manipulation of Tomcat objects while the framework manages the lifecycle.
 
-## 40. Chẩn đoán lỗi thường gặp
+## 40. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible cause | Check |
 |---|---|---|
-| `mvn compile exec:java` lỗi compile import Servlet | Dependency/version hoặc namespace sai | Tomcat 10.1 dùng `jakarta.servlet.*` |
-| Chương trình chạy nhưng không mở port | Chưa tạo Connector hoặc bind sai | `getConnector()` trước start, địa chỉ/port |
-| Port 8080 already in use | Process khác đang listen | OS socket/process listing, chọn port khác |
-| `/hello` trả 404 | Context path/mapping sai | `addContext` path, `addServletMappingDecoded` |
-| `/orders/hello` trả 404 nhưng `/hello` OK | Context đang root thay vì `/orders` | Kiểm tra Context path thực |
-| Servlet không chạy `init()` tại startup | Chưa cấu hình load-on-startup hoặc class init lỗi | Wrapper, lifecycle logs |
-| `@WebServlet` không được quét | Dùng `addContext` nhưng kỳ vọng full webapp scan | Xem `addWebapp` và discovery policy |
-| JSP trả lỗi compiler/taglib | Thiếu Jasper/EL/JSTL hoặc config sai | Dependency versions, TLD scanning |
-| WebSocket endpoint không tồn tại | Thiếu websocket module hoặc endpoint discovery | Jakarta API và startup model |
-| `ClassNotFoundException` khi chạy fat JAR | Shading/classpath làm mất class/resources | JAR entries, META-INF/services, manifests |
-| Container health OK nhưng service không truy cập được | Bind loopback trong Pod | Socket bind address, Service/network policy |
-| 502 từ ingress | Backend chưa READY, port mismatch, reset | Proxy upstream, Tomcat logs, readiness |
-| Redirect sai sang http | Forwarded headers/trust policy chưa chuẩn | `RemoteIpValve`, TLS termination |
-| Không lookup được JNDI | Naming chưa bật/resource chưa đăng ký | `enableNaming()`, ContextResource |
-| `OutOfMemoryError` sau khi tăng connections | Heap/native/FD/thread buffers bão hòa | JVM/GC/OS metrics |
-| App không thoát khi dừng | Non-daemon threads, latch/stop lifecycle sai | Thread dumps, shutdown hook, timeouts |
-| App thoát ngay sau start | Main kết thúc hoặc shutdown await không chặn | Lifecycle wait/CountDownLatch |
-| Session mất sau restart | Session chỉ ở local heap | Manager/persistence/replication policy |
-| Metrics không có queue depth | Executor/exporter không expose | MBean inventory, instrumentation |
+| `mvn compile exec:java` fails Servlet import compilation | Wrong dependency/version or namespace | Tomcat 10.1 uses `jakarta.servlet.*` |
+| Program runs but opens no port | Connector not created or wrong bind | `getConnector()` before start, address/port |
+| Port 8080 already in use | Another process is listening | OS socket/process listing, pick another port |
+| `/hello` returns 404 | Wrong Context path/mapping | `addContext` path, `addServletMappingDecoded` |
+| `/orders/hello` returns 404 while `/hello` works | Context is root instead of `/orders` | Check actual Context path |
+| Servlet does not run `init()` at startup | Missing `load-on-startup` or class init error | Wrapper, lifecycle logs |
+| `@WebServlet` is not scanned | Using `addContext` while expecting full webapp scan | Check `addWebapp` and discovery policy |
+| JSP returns compiler/taglib error | Missing Jasper/EL/JSTL or wrong config | Dependency versions, TLD scanning |
+| WebSocket endpoint does not exist | Missing websocket module or endpoint discovery | Jakarta API and startup model |
+| `ClassNotFoundException` running fat JAR | Shading/classpath dropped classes/resources | JAR entries, `META-INF/services`, manifests |
+| Container health OK but service unreachable | Bound loopback inside Pod | Socket bind address, Service/network policy |
+| 502 from ingress | Backend not READY, port mismatch, reset | Proxy upstream, Tomcat logs, readiness |
+| Wrong redirect to http | Invalid forwarded headers/trust policy | `RemoteIpValve`, TLS termination |
+| Cannot lookup JNDI | Naming not enabled/resource not registered | `enableNaming()`, `ContextResource` |
+| `OutOfMemoryError` after increasing connections | Heap/native/FD/thread buffers saturated | JVM/GC/OS metrics |
+| App does not exit on stop | Non-daemon threads, wrong latch/stop lifecycle | Thread dumps, shutdown hook, timeouts |
+| App exits immediately after start | Main returns or shutdown await does not block | Lifecycle wait/`CountDownLatch` |
+| Session lost after restart | Session only in local heap | Manager/persistence/replication policy |
+| Metrics lack queue depth | Executor/exporter does not expose it | MBean inventory, instrumentation |
 
-Một thứ tự điều tra hữu ích là **Java process/entrypoint → dependency/runtime → Connector/bind → Host/Context → Servlet mapping → Filters/security → downstream resources → readiness/proxy**. Đừng sửa Servlet mapping nếu client còn chưa kết nối được tới port.
+A helpful investigation sequence is **Java process/entrypoint → dependency/runtime → Connector/bind → Host/Context → Servlet mapping → Filters/security → downstream resources → readiness/proxy**. Do not fix Servlet mappings if the client cannot even connect to the port yet.
 
-## 41. Hardening riêng cho ứng dụng embedded
+## 41. Hardening Specific to Embedded Applications
 
-Mô hình embedded chuyển trách nhiệm quản lý container vào ứng dụng và pipeline. Một checklist bảo mật:
+The embedded model shifts container management responsibility to the application and pipeline. A security checklist:
 
-- Cố định và cập nhật bản vá Tomcat embedded/JDK; theo dõi CVE/advisories.
-- Giảm dependency không cần thiết (JSP, WebSocket, admin components nếu không dùng).
-- Không tự bật Tomcat Manager/Host Manager hoặc trang quản trị public.
-- Bind Connector theo topology, chặn truy cập backend bypass reverse proxy.
-- Dùng HTTPS/TLS policy hợp lệ ở edge hoặc Tomcat; quản lý certificate/keys an toàn.
-- Chỉ tin forwarded headers từ proxy đã kiểm soát.
-- Kiểm tra authentication/authorization trên **từng endpoint** và role chính xác.
-- Cấu hình session cookie, CSRF, CORS và security headers theo threat model.
-- Giới hạn request/body/header size, connections, threads, timeouts và upload paths.
-- Không phục vụ docBase chứa repository, config, secret, heap dump hoặc log.
-- Chạy process bằng tài khoản tối thiểu, filesystem read-only khi phù hợp và runtime volume giới hạn quyền.
-- Không expose JMX, debug endpoints, thread dumps hoặc environment properties public.
-- Có logs/metrics/correlation nhưng không thu thập credential, cookie và dữ liệu nhạy cảm tùy tiện.
+- Pin and update embedded Tomcat/JDK patches; track CVEs/advisories.
+- Remove unnecessary dependencies (JSP, WebSocket, admin components if unused).
+- Do not automatically enable Tomcat Manager/Host Manager or public admin pages.
+- Bind Connectors per topology, blocking backend access that bypasses the reverse proxy.
+- Enforce valid HTTPS/TLS policies at the edge or Tomcat; manage certificates/keys safely.
+- Trust forwarded headers only from controlled proxies.
+- Verify authentication/authorization on **every endpoint** with accurate roles.
+- Configure session cookies, CSRF, CORS, and security headers per threat model.
+- Limit request/body/header sizes, connections, threads, timeouts, and upload paths.
+- Never serve a `docBase` containing repositories, configs, secrets, heap dumps, or logs.
+- Run the process with a least-privilege account, read-only filesystem where suitable, and permission-restricted runtime volumes.
+- Do not expose JMX, debug endpoints, thread dumps, or environment properties publicly.
+- Collect logs/metrics/correlation without arbitrarily capturing credentials, cookies, and sensitive data.
 
-Một embedded app có thể vận hành an toàn như Tomcat độc lập khi thiết kế đầy đủ những lớp này. Ngược lại, câu lệnh `new Tomcat(); tomcat.start()` chỉ chứng minh có một HTTP server, không phải security posture production.
+An embedded app can operate as securely as standalone Tomcat when all these layers are properly designed. Conversely, calling `new Tomcat(); tomcat.start()` only proves you have an HTTP server, not a production security posture.
 
-## 42. Kế hoạch release, canary và rollback
+## 42. Release, Canary, and Rollback Planning
 
-Với Tomcat embedded, nâng phiên bản Tomcat thường là nâng **dependency của ứng dụng** rồi build/redeploy:
+With embedded Tomcat, upgrading Tomcat usually means upgrading an **application dependency** and building/redeploying:
 
 ~~~text
 Source + pinned Tomcat dependency
@@ -1174,54 +1174,54 @@ Rolling rollout + metrics
 Complete or rollback
 ~~~
 
-Trước khi thay Tomcat major/minor hoặc JDK:
+Before changing Tomcat major/minor versions or JDK:
 
-1. Kiểm tra matrix Servlet/Jakarta compatibility.
-2. Rà soát thuộc tính Connector, Session Manager, SSL và classloader.
-3. Chạy tests có HTTP request thật, Servlet init/destroy, Filter, JSP/WS nếu có.
-4. Kiểm tra security headers, TLS, forwarded headers và static files.
-5. Đo p95/p99, throughput, memory/GC, startup time.
-6. Thử rolling shutdown, retry của client và session behavior.
-7. Ghi artifact digest, config version và image digest.
-8. Có rollback artifact/config tương thích, không chỉ rollback version string.
+1. Check the Servlet/Jakarta compatibility matrix.
+2. Audit Connector, Session Manager, SSL, and classloader properties.
+3. Run tests with real HTTP requests, Servlet init/destroy, Filters, and JSP/WS if applicable.
+4. Check security headers, TLS, forwarded headers, and static files.
+5. Measure p95/p99, throughput, memory/GC, and startup time.
+6. Test rolling shutdown, client retries, and session behavior.
+7. Record artifact digest, config version, and image digest.
+8. Keep compatible rollback artifacts/configs, not just rolling back a version string.
 
-Một lợi ích của embedded là ứng dụng và container version đi cùng nhau, nhưng cũng là một rủi ro: **mỗi service phải chủ động cập nhật** thư viện nhúng. Nếu tổ chức có hàng chục microservices, cần quy trình inventory và patch rollout, không nghĩ đội platform cập nhật một Tomcat cài chung là đủ.
+One benefit of embedded is that the application and container version travel together, yet it also carries a risk: **each service must proactively update** its embedded libraries. If an organization has dozens of microservices, an inventory and patch rollout process is essential—do not assume the platform team patching a shared Tomcat installation covers embedded services.
 
-## 43. Checklist trước khi đưa vào production
+## 43. Pre-Production Checklist
 
-**Khởi tạo và đóng gói**
+**Initialization and packaging**
 
-- Có `main()` hoặc framework launcher duy nhất; không vô tình tạo hai Tomcat instances.
-- Các modules Tomcat embedded dùng cùng version đã được phê duyệt.
-- Java/Jakarta Servlet API tương thích với Tomcat đang nhúng.
-- `baseDir`/`docBase`/temp dirs đúng quyền và không chứa secrets.
-- Connector được tạo trước `start()`, bind/port đúng topology.
-- Servlet/Filter/listener/JNDI registration đầy đủ.
-- Executable JAR/image chạy độc lập, không chỉ chạy được qua Maven.
+- Single `main()` or framework launcher; no accidental creation of two Tomcat instances.
+- Embedded Tomcat modules share the exact same approved version.
+- Java/Jakarta Servlet API compatible with the embedded Tomcat version.
+- `baseDir`/`docBase`/temp dirs have proper permissions and contain no secrets.
+- Connector created before `start()`, bind/port match topology.
+- Servlet/Filter/listener/JNDI registrations are complete.
+- Executable JAR/image runs standalone, not only via Maven.
 
-**Vận hành và độ tin cậy**
+**Operations and reliability**
 
-- Liveness/readiness và quá trình draining phù hợp.
-- Startup error khiến process fail, không trả READY giả.
-- Shutdown dọn Tomcat, worker threads, scheduler và JDBC resources.
-- Có bounded timeout cho in-flight work và client reconnect.
-- Session persistence/replication/affinity được xác định, không dựa vào giả định.
-- Có integration tests trên đúng artifact và môi trường runtime.
-- Có access logs, metrics, GC/process diagnostics và dashboard.
-- Có canary, rollback, dependency/security scanning và version inventory.
+- Appropriate liveness/readiness and draining processes.
+- Startup errors cause the process to fail rather than returning a false READY.
+- Shutdown cleans up Tomcat, worker threads, schedulers, and JDBC resources.
+- Bounded timeouts exist for in-flight work and client reconnects.
+- Session persistence/replication/affinity defined explicitly, not assumed.
+- Integration tests run against the actual artifact and runtime environment.
+- Access logs, metrics, GC/process diagnostics, and dashboards exist.
+- Canary, rollback, dependency/security scanning, and version inventory exist.
 
-**Bảo mật**
+**Security**
 
-- Backend Connector và admin endpoints được bảo vệ bằng mạng/identity.
-- TLS/forwarded headers/host routing đúng trust boundary.
-- Không có credential trong JAR, command line, docBase hoặc logs.
-- Access logs không để lộ URL chứa token/PII.
-- Không public JMX, Manager, shutdown API hoặc debug information.
-- Container chạy least privilege, có quota cho files/memory/FD.
-- Session cookies, upload limits và authorization được kiểm thử.
+- Backend Connectors and admin endpoints protected by network/identity controls.
+- TLS/forwarded headers/host routing match trust boundaries.
+- No credentials inside JAR, command line, docBase, or logs.
+- Access logs do not expose URLs containing tokens/PII.
+- No public JMX, Manager, shutdown API, or debug information.
+- Container runs least-privilege with quotas for files/memory/FDs.
+- Session cookies, upload limits, and authorization are tested.
 
-## 44. Kết luận
+## 44. Conclusion
 
-**Khởi tạo Tomcat bằng API Java** cho phép xây một ứng dụng tự chạy với `Tomcat`, `Connector`, `Context`, `Wrapper/Servlet` và vòng đời `start() → stop() → destroy()`. Đây là cách hữu ích để làm microservice Java, dựng integration test và hiểu rõ những thành phần mà framework thường cấu hình thay.
+**Initializing Tomcat via the Java API** lets you build a self-running application with `Tomcat`, `Connector`, `Context`, `Wrapper/Servlet`, and the `start() → stop() → destroy()` lifecycle. This is a useful approach for building Java microservices, setting up integration tests, and understanding the components frameworks normally configure behind the scenes.
 
-Điểm cốt lõi là không dừng ở việc khởi động server rồi nhận HTTP 200. Cần chọn đúng `addContext` hoặc `addWebapp`, kiểm soát baseDir/docBase, classloader và dependency versions, cấu hình TLS và nguồn secret, giám sát hiệu năng, đặt readiness/draining và thử shutdown/rollback. **Embedded Tomcat vẫn là Apache Tomcat với đầy đủ trách nhiệm bảo mật và vận hành production; thay đổi nằm ở người dựng và quản lý lifecycle của container.**
+The key takeaway is not stopping once the server starts and returns HTTP 200. You must choose properly between `addContext` and `addWebapp`, control `baseDir`/`docBase`, classloaders and dependency versions, configure TLS and secret sources, monitor performance, implement readiness/draining, and test shutdown/rollback. **Embedded Tomcat is still Apache Tomcat with full production security and operational responsibilities; what changes is who constructs and manages the container lifecycle.**

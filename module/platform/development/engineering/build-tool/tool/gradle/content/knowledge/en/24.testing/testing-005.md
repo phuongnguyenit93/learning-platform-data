@@ -1,50 +1,50 @@
-# Tạo integration test và gắn vào lifecycle có chủ đích trong Gradle
+# Creating Integration Tests and Intentionally Attaching Them to the Lifecycle in Gradle
 
-## 1. Vấn đề: kiểm thử tích hợp không đơn thuần là “nhiều unit test hơn”
+## 1. The Problem: Integration Testing Is Not Simply “More Unit Tests”
 
-Trong một project Java, Gradle thường có task `test` để chạy những test thuộc `src/test/java`. Nhưng khi phần mềm có nhiều lớp/phần tương tác với nhau — ví dụ service → repository → filesystem/database, API → HTTP client → server hoặc ứng dụng → message broker — bạn cần thêm **integration tests** để kiểm tra sự phối hợp thực tế.
+In a Java project, Gradle usually provides a `test` task to run tests under `src/test/java`. However, when software has multiple interacting layers or parts — for example, service → repository → filesystem/database, API → HTTP client → server, or application → message broker — you need additional **integration tests** to verify real collaboration.
 
-Integration test thường:
+Integration tests typically:
 
-- Mất thời gian hơn unit test.
-- Cần cấu hình riêng về dependencies, environment variables, ports, tài nguyên hoặc test fixtures.
-- Phải cách ly dữ liệu và dọn tài nguyên sau test.
-- Không nên bị lẫn vào các vòng chạy unit test nhanh.
-- Chỉ được đưa vào lifecycle `check`/`build` sau khi team xác định rõ chính sách chạy local và CI.
+- Take longer than unit tests.
+- Require separate configuration for dependencies, environment variables, ports, resources, or test fixtures.
+- Must isolate data and clean up resources after the test.
+- Should not be mixed into fast unit-test loops.
+- Should only be wired into the `check`/`build` lifecycle after the team defines an explicit local and CI execution policy.
 
-Chủ đề bài học là **tạo một suite integration test riêng trong Gradle và nối nó vào lifecycle một cách có chủ đích**. Nó bao gồm hai cách triển khai hợp lệ:
+The topic of this lesson is **creating a dedicated integration test suite in Gradle and attaching it to the lifecycle intentionally**. It covers two valid implementations:
 
-1. **JVM Test Suite plugin**: DSL `testing { suites { ... } }` hiện đại, tiện quản lý nguồn, dependencies, testing framework và task. API này vẫn được Gradle đánh dấu *incubating*, nên cần đối chiếu phiên bản Gradle Wrapper.
-2. **SourceSet + Test task thủ công**: khai báo `sourceSets.create("integrationTest")`, configurations, classpath và `tasks.register<Test>("integrationTest")`. Phù hợp khi cần kiểm soát chi tiết hoặc tránh phụ thuộc một DSL incubating.
+1. **JVM Test Suite plugin**: the modern `testing { suites { ... } }` DSL for managing sources, dependencies, testing framework, and tasks. Gradle still marks this API *incubating*, so verify against your Gradle Wrapper version.
+2. **Manual `SourceSet` + `Test` task**: declaring `sourceSets.create("integrationTest")`, configurations, classpaths, and `tasks.register<Test>("integrationTest")`. Suitable when fine-grained control is needed or when avoiding an incubating DSL.
 
-Hai cách là **các lựa chọn thay thế**, không áp dụng đồng thời vào một project vì sẽ tạo trùng source set/task `integrationTest`.
+These two approaches are **alternatives**; do not apply both simultaneously in one project, as doing so creates duplicate `integrationTest` source sets and tasks.
 
-### Mục tiêu đạt được
+### Target Outcomes
 
-Sau bài học, bạn sẽ biết phân biệt integration test với unit/functional/E2E test; tạo `src/integrationTest/java`; dùng JUnit Jupiter; quản lý integration-only dependencies; hiểu quan hệ `check`/`build`/`test`/`integrationTest` và khác biệt `dependsOn`, `shouldRunAfter`, `mustRunAfter`; chủ động bật/tắt trong pipeline; kiểm tra log, reports và giải quyết lỗi classpath hoặc test discovery.
+After this lesson, you will know how to distinguish integration tests from unit, functional, and E2E tests; create `src/integrationTest/java`; use JUnit Jupiter; manage integration-only dependencies; understand the relationships among `check`/`build`/`test`/`integrationTest` and the differences between `dependsOn`, `shouldRunAfter`, and `mustRunAfter`; intentionally enable or disable them in a pipeline; inspect logs and reports; and resolve classpath or test discovery errors.
 
-## 2. Phân biệt những cấp độ test
+## 2. Distinguishing Testing Levels
 
-| Loại | Trọng tâm | Ví dụ | Thời điểm thường chạy |
+| Type | Focus | Example | Typical Execution Time |
 | --- | --- | --- | --- |
-| **Unit test** | Một đơn vị xử lý, cô lập I/O bằng fake/mock. | Service chuẩn hóa text với in-memory repository. | Trên mỗi commit, ngay khi phát triển. |
-| **Integration test** | Các component thật tương tác qua ranh giới. | Service lưu và đọc lại dữ liệu qua file repository; DB repository + database. | CI thích hợp, có thể chạy local khi cần. |
-| **Functional test** | Một hành vi người dùng hoặc chức năng ở mức hệ thống. | Gọi ứng dụng qua HTTP rồi kiểm tra business result. | Pipeline xác minh chức năng. |
-| **End-to-end (E2E)** | Luồng hoàn chỉnh qua nhiều dịch vụ/phần môi trường. | Browser → gateway → service → DB. | Pipeline với environment kiểm soát. |
-| **Gradle plugin functional test** | Build thử bằng Gradle TestKit. | Tạo test project và gọi `GradleRunner`. | Khi phát triển Gradle plugin; khác integration test của ứng dụng Java. |
+| **Unit test** | A single processing unit, isolating I/O with fakes/mocks. | Service normalizing text using an in-memory repository. | On every commit, during active development. |
+| **Integration test** | Real components interacting across boundaries. | Service saving and reading back data via a file repository; DB repository + database. | Appropriate CI stage; runnable locally when needed. |
+| **Functional test** | A user behavior or system-level feature. | Calling the application over HTTP and checking business results. | Functional verification pipeline. |
+| **End-to-end (E2E)** | Complete flow across multiple services and environment components. | Browser → gateway → service → DB. | Pipeline with a controlled environment. |
+| **Gradle plugin functional test** | Trial builds using Gradle TestKit. | Creating a test project and invoking `GradleRunner`. | When developing a Gradle plugin; differs from Java app integration tests. |
 
-Tên gọi có thể khác theo team; một test dùng filesystem thật nhưng không cần Docker vẫn có thể là integration test nếu nó xác minh **mối tương tác giữa component và adapter lưu trữ thật**.
+Names may vary by team; a test using the real filesystem without Docker can still be an integration test if it verifies **the interaction between a component and a real storage adapter**.
 
-**Đừng lấy thời gian chạy làm tiêu chí duy nhất:** một integration test chạy 50 ms vẫn là integration test về phạm vi. Mục tiêu phân chia là để quản trị dependencies, isolation, reporting và lifecycle rõ ràng.
+**Do not use runtime duration as the sole criterion:** an integration test running in 50 ms is still an integration test in scope. The goal of separation is clean management of dependencies, isolation, reporting, and lifecycle.
 
-## 3. Bốn đối tượng cần tách biệt trong Gradle
+## 3. Four Objects to Separate in Gradle
 
-1. **Source set** `integrationTest`: quy ước vị trí file Java/resources, đầu ra biên dịch và các configurations classpath.
-2. **Dependencies**: JUnit libraries, project production outputs, DB drivers, HTTP testing libraries hoặc test fixtures mà integration test cần.
-3. **Task `integrationTest`** (kiểu `Test`): chọn test classes, runtime classpath và testing framework để chạy.
-4. **Lifecycle task `check`**: không tự biết integrationTest do bạn tạo; phải quyết định có `dependsOn` suite/task đó hay không.
+1. **Source set** `integrationTest`: defines locations for Java/resource files, compilation outputs, and classpath configurations.
+2. **Dependencies**: JUnit libraries, project production outputs, DB drivers, HTTP testing libraries, or test fixtures needed by integration tests.
+3. **Task `integrationTest`** (of type `Test`): selects test classes, runtime classpath, and testing framework to execute.
+4. **Lifecycle task `check`**: does not automatically know about an `integrationTest` you created; you must decide whether to `dependsOn` that suite/task.
 
-Ví dụ cây:
+Directory tree example:
 
 ```text
 src/
@@ -56,23 +56,23 @@ src/
 │   └── resources/
 └── integrationTest/
     ├── java/           # Integration tests, task integrationTest
-    └── resources/      # Dữ liệu riêng, nếu có
+    └── resources/      # Dedicated data, if any
 ```
 
-**Cùng tên “integrationTest” ở các đối tượng khác nhau không có nghĩa chúng tự xuất hiện đồng thời.** JVM Test Suite tạo source set và task theo mô hình suite; nếu tạo `SourceSet` thủ công, bạn phải tự đăng ký một `Test` task để chạy test.
+**Sharing the name “integrationTest” across different objects does not mean they appear together automatically.** JVM Test Suite creates both the source set and the task under the suite model; if you create a `SourceSet` manually, you must register a `Test` task yourself to run tests.
 
-## 4. Vòng đời Java plugin: check, build, test và integrationTest
+## 4. Java Plugin Lifecycle: check, build, test, and integrationTest
 
-Với Java/Application plugin, các lifecycle tasks quan trọng thường là:
+With the Java/Application plugin, key lifecycle tasks are typically:
 
-- `compileJava`: compile production Java.
-- `test`: chạy unit tests ở built-in test source set.
-- `check`: thực hiện các verification tasks được nối vào nó. Java plugin nối `test` vào `check`.
-- `assemble`: tạo đầu ra package/artifact; không đồng nghĩa chạy mọi test.
-- `build`: lifecycle tổng hợp, thường phụ thuộc cả `assemble` và `check`.
-- `integrationTest`: task tùy biến, không mặc nhiên chạy cùng `check` trừ khi được nối.
+- `compileJava`: compiles production Java code.
+- `test`: runs unit tests in the built-in `test` source set.
+- `check`: runs verification tasks wired into it. The Java plugin wires `test` into `check`.
+- `assemble`: builds package/artifact outputs; does not imply running all tests.
+- `build`: aggregation lifecycle, typically depending on both `assemble` and `check`.
+- `integrationTest`: custom task, not run with `check` by default unless explicitly wired.
 
-Sau khi định nghĩa rõ `check.dependsOn(integrationTest)`, mô hình đơn giản sẽ là:
+Once `check.dependsOn(integrationTest)` is explicitly defined, the simplified model is:
 
 ```text
                 ./gradlew build
@@ -86,21 +86,21 @@ Sau khi định nghĩa rõ `check.dependsOn(integrationTest)`, mô hình đơn g
                         test     integrationTest
                            \         /
                       shouldRunAfter(test)
-                         (thứ tự mềm)
+                         (soft order)
 ```
 
-Sơ đồ chỉ mô tả phụ thuộc/lifecycle; Gradle có thêm task như `classes`, `jar`, `compileTestJava`, `compileIntegrationTestJava` và các task sinh resources. Quan hệ `shouldRunAfter(test)` thuộc về integrationTest, không phải một đường `dependsOn` ngược.
+This diagram illustrates only dependencies and lifecycle; Gradle adds tasks such as `classes`, `jar`, `compileTestJava`, `compileIntegrationTestJava`, and resource tasks. The `shouldRunAfter(test)` relation belongs on `integrationTest`, not as a reverse `dependsOn` edge.
 
-### 4.1. Ba khái niệm task graph phải tách biệt
+### 4.1. Three Task Graph Concepts to Keep Separate
 
-| Cú pháp | Ý nghĩa | Tự làm task kia chạy? |
+| Syntax | Meaning | Causes the other task to run automatically? |
 | --- | --- | --- |
-| `dependsOn(taskB)` trên taskA | TaskA cần TaskB hoàn thành trước khi chạy. | **Có**, TaskB tham gia graph khi TaskA được chọn. |
-| `shouldRunAfter(taskB)` trên taskA | Nếu cả hai cùng tham gia graph, ưu tiên A sau B khi khả thi. | **Không**. |
-| `mustRunAfter(taskB)` trên taskA | Nếu cả hai cùng tham gia graph, bắt buộc A sau B. | **Không**. |
-| `finalizedBy(cleanupTask)` | Lập lịch finalizer sau task chính cho cleanup phù hợp. | Có, về mục đích finalization, nhưng **không** là thay thế cho dependency check/test. |
+| `dependsOn(taskB)` on `taskA` | `TaskA` requires `TaskB` to finish before running. | **Yes**, `TaskB` enters the graph when `TaskA` is selected. |
+| `shouldRunAfter(taskB)` on `taskA` | If both are in the graph, prefer running A after B when feasible. | **No**. |
+| `mustRunAfter(taskB)` on `taskA` | If both are in the graph, require running A after B. | **No**. |
+| `finalizedBy(cleanupTask)` | Schedules a finalizer after the main task for appropriate cleanup. | Yes, for finalization, though it is **not** a substitute for check/test dependencies. |
 
-**Tình huống sai thường gặp:**
+**Common mistake:**
 
 ```kotlin
 tasks.named("integrationTest") {
@@ -108,19 +108,19 @@ tasks.named("integrationTest") {
 }
 ```
 
-Đoạn này chỉ yêu cầu thứ tự **nếu cả hai được chọn**. Nó không làm `./gradlew test` tự chạy `integrationTest`, cũng không làm `./gradlew check` tự chạy integration test nếu bạn chưa thêm `dependsOn` vào `check`.
+This snippet only requests ordering **if both are selected**. It does not make `./gradlew test` run `integrationTest`, nor does it make `./gradlew check` run integration tests if you have not added `dependsOn` to `check`.
 
-Gradle docs khuyến nghị `shouldRunAfter` thay vì `mustRunAfter` cho trường hợp test tích hợp nên chạy sau unit test vì nó cho Gradle linh hoạt hơn khi thực thi song song. Cả hai **không phải dependency edges**.
+Gradle docs recommend `shouldRunAfter` over `mustRunAfter` when integration tests should follow unit tests because it gives Gradle greater flexibility for parallel execution. Neither creates **dependency edges**.
 
-## 5. Hướng A — JVM Test Suite plugin (khuyến nghị khi phù hợp Gradle version)
+## 5. Approach A — JVM Test Suite Plugin (Recommended When Gradle Version Fits)
 
-JVM Test Suite plugin có ID `jvm-test-suite`, được áp dụng tự động cùng Java plugin ở các Gradle versions hỗ trợ. Với `java` hoặc `application` bạn có thể dùng extension `testing` để khai báo suites.
+The JVM Test Suite plugin has ID `jvm-test-suite` and is applied automatically with the Java plugin in supported Gradle versions. With `java` or `application`, you can use the `testing` extension to declare suites.
 
-**Trạng thái:** Gradle vẫn đánh dấu API `JvmTestSuite` là *incubating*. Khi cần hỗ trợ nhiều Gradle releases, đọc tài liệu của **Gradle Wrapper thực tế**, không copy DSL của bản mới vào Wrapper cũ rồi kết luận logic sai.
+**Status:** Gradle still marks the `JvmTestSuite` API as *incubating*. When supporting multiple Gradle releases, consult documentation for your **actual Gradle Wrapper**, rather than copying DSL from a newer version into an older Wrapper and concluding the logic is broken.
 
-### 5.1. Vì sao dùng suite thay vì register Test trống?
+### 5.1. Why Use a Suite Instead of Registering a Bare `Test` Task?
 
-Khai báo:
+Declaring:
 
 ```kotlin
 testing {
@@ -135,28 +135,28 @@ testing {
 }
 ```
 
-tạo một suite có source set `integrationTest`, configurations tương ứng, một target mặc định và `Test` task cùng tên `integrationTest`. Framework `useJUnitJupiter("5.11.4")` giúp cấu hình test execution và các dependencies JUnit cần thiết.
+creates a suite with an `integrationTest` source set, matching configurations, a default target, and a `Test` task also named `integrationTest`. `useJUnitJupiter("5.11.4")` configures test execution and the required JUnit dependencies.
 
-Khác biệt rất quan trọng:
+Key differences:
 
-- Built-in suite `test` được nối với production code/dependencies theo quy ước của Java plugin.
-- **Suite `integrationTest` bổ sung không tự nhận production output/dependencies**. Bạn phải khai báo `dependencies { implementation(project()) }` nếu test này cần gọi trực tiếp mã của chính project.
-- Custom suite **không tự được nối vào `check`**. Muốn chạy khi `check` chạy thì khai báo dependency rõ.
-- Mỗi suite có configurations như `integrationTestImplementation`, `integrationTestRuntimeOnly`, `integrationTestCompileClasspath` và `integrationTestRuntimeClasspath`, nhưng bạn thường không phải tự tạo.
+- The built-in `test` suite is wired to production code and dependencies by Java plugin convention.
+- **An additional `integrationTest` suite does not automatically inherit production outputs or dependencies**. You must declare `dependencies { implementation(project()) }` if these tests call the project's own code directly.
+- Custom suites **are not automatically wired into `check`**. To run them during `check`, declare an explicit dependency.
+- Each suite gets configurations such as `integrationTestImplementation`, `integrationTestRuntimeOnly`, `integrationTestCompileClasspath`, and `integrationTestRuntimeClasspath`, without manual creation.
 
-### 5.2. Version JUnit có thể cố định
+### 5.2. Pinning the JUnit Version
 
-Có thể dùng `useJUnitJupiter()` để Gradle chọn version mặc định, hoặc `useJUnitJupiter("5.11.4")` để bài thực hành dùng version cụ thể. Đây là **version minh họa được pin**, không phải tuyên bố nó là bản JUnit mới nhất.
+You can call `useJUnitJupiter()` to let Gradle choose its default version, or `useJUnitJupiter("5.11.4")` so the lab uses a specific version. This is an **illustrative pinned version**, not a claim that it is the newest JUnit release.
 
-Framework ở cấp `JvmTestSuite` khác `Test.useJUnitPlatform()`: `useJUnitJupiter(...)` **vừa thêm các framework dependencies thích hợp vừa cấu hình task chạy chúng**. Với các `Test` tasks tự tạo bằng tay, bạn phải khai báo dependencies và gọi `useJUnitPlatform()` riêng.
+Framework configuration at the `JvmTestSuite` level differs from `Test.useJUnitPlatform()`: `useJUnitJupiter(...)` **both adds the appropriate framework dependencies and configures the task to run them**. With manually created `Test` tasks, you must declare dependencies and call `useJUnitPlatform()` separately.
 
-## 6. Bài thực hành hoàn chỉnh — ứng dụng Java 17 có unit test và integration test
+## 6. Complete Hands-On Lab — Java 17 App with Unit Tests and Integration Tests
 
-Bài lab này tạo một service chuẩn hóa nội dung và lưu vào repository. Unit test dùng in-memory fake repository; integration test dùng **filesystem thật trong thư mục tạm riêng** và kiểm tra dữ liệu vẫn đọc được qua một repository instance mới.
+This lab creates a service that normalizes text and persists it to a repository. Unit tests use an in-memory fake repository; integration tests use the **real filesystem inside a dedicated temporary directory** and verify that data can still be read back through a fresh repository instance.
 
-Không cần Docker hoặc PostgreSQL để thấy đúng ý nghĩa test tích hợp. Bài lab cần JDK 17/toolchain, Gradle Wrapper phù hợp, và lần đầu có Maven Central/cached artifacts cho JUnit 5.
+Docker or PostgreSQL is not needed to see the essence of integration testing. The lab requires JDK 17/toolchain, a compatible Gradle Wrapper, and Maven Central/cached artifacts for JUnit 5 on the first run.
 
-### 6.1. Cây file
+### 6.1. File Tree
 
 ```text
 gradle-integration-lab/
@@ -174,15 +174,15 @@ gradle-integration-lab/
         └── TaskServiceIntegrationTest.java
 ```
 
-**Chỉ chọn một build script**: Kotlin ở mục 6.2 hoặc Groovy tương đương ở mục 7. Java source files được dùng chung cho cả hai.
+**Choose only one build script**: Kotlin in Section 6.3 or the Groovy equivalent in Section 7. The Java source files are shared by both.
 
-### 6.2. settings.gradle.kts
+### 6.2. `settings.gradle.kts`
 
 ```kotlin
 rootProject.name = "gradle-integration-lab"
 ```
 
-### 6.3. build.gradle.kts — đầy đủ theo JVM Test Suite DSL
+### 6.3. `build.gradle.kts` — Complete Using the JVM Test Suite DSL
 
 ```kotlin
 plugins {
@@ -205,7 +205,7 @@ application {
 
 testing {
     suites {
-        // Built-in unit test suite: cần chọn framework rõ ràng.
+        // Built-in unit test suite: select the framework explicitly.
         named<JvmTestSuite>("test") {
             useJUnitJupiter("5.11.4")
             targets {
@@ -220,12 +220,12 @@ testing {
             }
         }
 
-        // Custom integration suite: không tự thấy production outputs.
+        // Custom integration suite: does not see production outputs automatically.
         register<JvmTestSuite>("integrationTest") {
             useJUnitJupiter("5.11.4")
 
             dependencies {
-                // Kết nối test suite với production component của project.
+                // Connect the test suite to the project's production component.
                 implementation(project())
             }
 
@@ -247,26 +247,26 @@ testing {
     }
 }
 
-// Quyết định có chủ đích: check BAO GỒM integrationTest.
+// Intentional decision: check INCLUDES integrationTest.
 tasks.named("check") {
     dependsOn(testing.suites.named("integrationTest"))
 }
 ```
 
-**Giải thích từng khối:**
+**Block-by-block explanation:**
 
-1. `application` áp dụng Java support và tạo `run`; JVM Test Suite DSL đã có qua Java plugin.
-2. `mavenCentral()` cung cấp JUnit dependencies, không ảnh hưởng Java standard library của production code.
-3. `java.toolchain` yêu cầu Java 17 cho compile/test theo plugin integration.
-4. `named<JvmTestSuite>("test")` cấu hình **suite có sẵn**; không tạo thêm một test task cùng tên.
-5. `register<JvmTestSuite>("integrationTest")` tạo suite riêng, với `src/integrationTest/java` và task `integrationTest`.
-6. `implementation(project())` trong **suite dependencies** cho phép integration test dùng classes/dependencies của chính project. Đây **không phải** `implementation(project())` đặt trong top-level dependencies của production code.
-7. `shouldRunAfter(tasks.named("test"))` yêu cầu integration test ưu tiên chạy sau unit test **nếu cả hai cùng trong graph**.
-8. `tasks.named("check").dependsOn(testing.suites.named("integrationTest"))` là liên kết **thực sự** đưa suite vào verification lifecycle.
+1. `application` applies Java support and creates `run`; the JVM Test Suite DSL is already available through the Java plugin.
+2. `mavenCentral()` provides JUnit dependencies and does not affect the Java standard library used by production code.
+3. `java.toolchain` requests Java 17 for compiling and testing via plugin integration.
+4. `named<JvmTestSuite>("test")` configures the **existing built-in suite**; it does not create a duplicate test task with the same name.
+5. `register<JvmTestSuite>("integrationTest")` creates a separate suite with `src/integrationTest/java` and task `integrationTest`.
+6. `implementation(project())` inside **suite dependencies** lets integration tests use the project's own classes and dependencies. This is **not** `implementation(project())` placed in top-level production dependencies.
+7. `shouldRunAfter(tasks.named("test"))` prefers running integration tests after unit tests **if both are in the graph**.
+8. `tasks.named("check").dependsOn(testing.suites.named("integrationTest"))` is the **actual link** that brings the suite into the verification lifecycle.
 
-Khi chạy riêng `./gradlew integrationTest`, Gradle **không có nghĩa vụ** chạy `test` trước vì `shouldRunAfter` không tự thêm task `test` vào graph. Khi chạy `./gradlew check`, Java plugin đã nối unit test và đoạn trên nối integration suite; cả hai sẽ được lên lịch.
+When running `./gradlew integrationTest` alone, Gradle **is not obligated** to run `test` beforehand because `shouldRunAfter` does not add `test` to the graph. When running `./gradlew check`, the Java plugin already wires unit `test` and the snippet above wires the integration suite, so both are scheduled.
 
-### 6.4. TaskRepository.java — contract cho lưu trữ
+### 6.4. `TaskRepository.java` — Storage Contract
 
 **`src/main/java/demo/TaskRepository.java`:**
 
@@ -282,9 +282,9 @@ public interface TaskRepository {
 }
 ```
 
-Một interface giúp service không phụ thuộc trực tiếp vào cách lưu trữ. Unit test có thể cung cấp fake implementation, còn integration test dùng adapter filesystem thật.
+An interface decouples the service from the storage implementation. Unit tests can provide a fake implementation, while integration tests use a real filesystem adapter.
 
-### 6.5. FileTaskRepository.java — filesystem adapter thật
+### 6.5. `FileTaskRepository.java` — Real Filesystem Adapter
 
 **`src/main/java/demo/FileTaskRepository.java`:**
 
@@ -325,9 +325,9 @@ public final class FileTaskRepository implements TaskRepository {
 }
 ```
 
-`pathFor` giới hạn ID vào chữ/số/dấu gạch hợp lệ, tránh biến input thành đường dẫn arbitrary. `Files.writeString` và `Files.readString` có sẵn từ Java 11, do đó chạy được trên Java 17. Khi lưu, adapter tạo directory nếu chưa có; khi đọc một file không tồn tại, IOException sẽ được truyền lên caller.
+`pathFor` restricts IDs to valid letters, digits, underscores, and hyphens, preventing input from becoming an arbitrary path. `Files.writeString` and `Files.readString` have been available since Java 11, so they run on Java 17. On save, the adapter creates the directory if missing; on load of a nonexistent file, an `IOException` propagates to the caller.
 
-### 6.6. TaskService.java — business logic
+### 6.6. `TaskService.java` — Business Logic
 
 **`src/main/java/demo/TaskService.java`:**
 
@@ -359,9 +359,9 @@ public final class TaskService {
 }
 ```
 
-Service đảm nhiệm chuẩn hóa text, repository đảm nhiệm I/O. Sự phối hợp giữa hai component là điều integration test sẽ quan sát.
+The service handles text normalization, while the repository handles I/O. The collaboration between these two components is what the integration test observes.
 
-### 6.7. Main.java — chương trình Java 17 chạy trực tiếp
+### 6.7. `Main.java` — Direct Java 17 Program
 
 **`src/main/java/demo/Main.java`:**
 
@@ -392,15 +392,15 @@ public final class Main {
 }
 ```
 
-Lệnh `./gradlew -q run` (khi toolchain hoạt động) in đúng:
+Running `./gradlew -q run` (when the toolchain works) prints exactly:
 
 ```text
 APP_OK:HELLO
 ```
 
-Chương trình đã tạo directory tạm, lưu rồi đọc lại file và dọn hai file/directory biết trước. Đây là ví dụ học tập tối giản; hệ thống production cần chính sách cleanup khi có nhiều file, lỗi mở file hoặc concurrent writes.
+The program creates a temporary directory, saves and reads back the file, and cleans up the two known files/directories. This is a minimal learning example; production systems need cleanup policies covering multiple files, open-file errors, or concurrent writes.
 
-### 6.8. TaskServiceTest.java — unit test với fake
+### 6.8. `TaskServiceTest.java` — Unit Test with Fake
 
 **`src/test/java/demo/TaskServiceTest.java`:**
 
@@ -442,9 +442,9 @@ public class TaskServiceTest {
 }
 ```
 
-Test này không gọi filesystem vì fake repository chỉ lưu trong Map. Nó xác minh logic chuẩn hóa và phối hợp ở mức interface, nhưng chưa kiểm tra rằng adapter thật sẽ ghi/đọc file đúng.
+This test does not touch the filesystem because the fake repository stores data only in a `Map`. It verifies normalization logic and collaboration at the interface level, without checking whether the real adapter writes and reads files accurately.
 
-### 6.9. TaskServiceIntegrationTest.java — integration test thật
+### 6.9. `TaskServiceIntegrationTest.java` — Real Integration Test
 
 **`src/integrationTest/java/demo/TaskServiceIntegrationTest.java`:**
 
@@ -480,7 +480,7 @@ public class TaskServiceIntegrationTest {
             Files.readString(persistedFile, StandardCharsets.UTF_8)
         );
 
-        // Tạo instance mới để kiểm tra dữ liệu đã thực sự lưu.
+        // Create a new instance to verify the data was actually persisted.
         TaskService restarted =
             new TaskService(new FileTaskRepository(tempDirectory));
 
@@ -491,19 +491,19 @@ public class TaskServiceIntegrationTest {
 }
 ```
 
-JUnit Jupiter `@TempDir` tạo một thư mục tạm cho bài test. Test vừa đi qua service, vừa gọi FileTaskRepository thật, vừa kiểm chứng file tồn tại/nội dung, rồi tạo repository instance mới để đọc lại. Đây là một **integration test của các component với filesystem**, không phải unit test dùng fake.
+JUnit Jupiter's `@TempDir` creates a temporary directory for the test. The test goes through the service, invokes the real `FileTaskRepository`, verifies file existence and content, and then constructs a new repository instance to read it back. This is a **component-to-filesystem integration test**, not a unit test using fakes.
 
-Không sử dụng một đường dẫn cố định `/tmp/integration-test` cho tất cả tests: `@TempDir` giảm va chạm giữa test cases và chạy song song. Nếu test có nhiều tài nguyên bên ngoài (database/container), cần cơ chế lifecycle/cleanup bổ sung.
+Never hardcode a shared path like `/tmp/integration-test` for all tests: `@TempDir` reduces collisions between test cases and parallel executions. If tests rely on external resources (databases/containers), add lifecycle and cleanup mechanisms as needed.
 
-## 7. Bản Groovy DSL cho bài lab ở mục 6
+## 7. Groovy DSL Version for the Lab in Section 6
 
-Các file Java **không thay đổi**. Thay `settings.gradle.kts` bằng `settings.gradle`:
+The Java files **do not change**. Replace `settings.gradle.kts` with `settings.gradle`:
 
 ```groovy
 rootProject.name = 'gradle-integration-lab'
 ```
 
-Thay toàn bộ `build.gradle.kts` bằng **`build.gradle`**:
+Replace the entire `build.gradle.kts` with **`build.gradle`**:
 
 ```groovy
 plugins {
@@ -571,18 +571,18 @@ tasks.named('check') {
 }
 ```
 
-Điểm khác cú pháp:
+Syntactic differences:
 
-- Kotlin dùng `register<JvmTestSuite>("integrationTest")`; Groovy dùng `integrationTest(JvmTestSuite)`.
-- Kotlin dùng `implementation(project())` trong suite; Groovy dùng `implementation project()`.
-- Kotlin gọi `languageVersion.set(...)`; Groovy thường gán `languageVersion = ...`.
-- Cả hai áp dụng cùng JVM Test Suite concepts; kết quả unit/integration tests giống nhau khi chạy trong môi trường có JUnit và JDK 17.
+- Kotlin uses `register<JvmTestSuite>("integrationTest")`; Groovy uses `integrationTest(JvmTestSuite)`.
+- Kotlin uses `implementation(project())` inside the suite; Groovy uses `implementation project()`.
+- Kotlin calls `languageVersion.set(...)`; Groovy typically assigns `languageVersion = ...`.
+- Both apply the same JVM Test Suite concepts; unit/integration test results are identical when run in an environment with JUnit and JDK 17.
 
-Đừng giữ đồng thời hai build scripts cùng vai trò rồi đoán Gradle sẽ chọn file nào; dùng một DSL rõ ràng cho bài tập.
+Do not keep two competing build scripts with the same role and guess which file Gradle will pick; use one clear DSL for the exercise.
 
-## 8. Chạy bài lab và hiểu output
+## 8. Running the Lab and Understanding the Output
 
-Từ root có Gradle Wrapper:
+From the root containing the Gradle Wrapper:
 
 ```bash
 ./gradlew --version
@@ -594,39 +594,39 @@ Từ root có Gradle Wrapper:
 ./gradlew build
 ```
 
-Với Windows, dùng `gradlew.bat` (PowerShell: `.\gradlew.bat`). Nếu repository mới chưa có Wrapper nhưng máy đã cài Gradle, có thể tạo bằng `gradle wrapper` trước khi chạy các lệnh trên.
+On Windows, use `gradlew.bat` (PowerShell: `.\gradlew.bat`). If a new repository does not have a Wrapper yet but Gradle is installed locally, generate one with `gradle wrapper` before running the commands above.
 
-### 8.1. Những kết quả đáng tin cậy
+### 8.1. Reliable Outputs
 
-- `./gradlew -q run`: chương trình Java in **`APP_OK:HELLO`**.
-- `./gradlew test`: chạy test ở `src/test/java`; với cấu hình test logging trên, captured stdout của test chứa **`UNIT_OK`**.
-- `./gradlew integrationTest`: chạy test ở `src/integrationTest/java`; captured stdout của test chứa **`INTEGRATION_OK`**.
-- `./gradlew check`: chạy những verification dependencies của `check`, bao gồm unit test và integration test bởi vì ta đã khai báo `dependsOn`.
-- `./gradlew build`: chạy `assemble` và `check` (và các task con), do đó bao gồm integration test trong cấu hình này.
+- `./gradlew -q run`: the Java program prints **`APP_OK:HELLO`**.
+- `./gradlew test`: runs tests in `src/test/java`; with the test logging configuration above, captured test stdout contains **`UNIT_OK`**.
+- `./gradlew integrationTest`: runs tests in `src/integrationTest/java`; captured test stdout contains **`INTEGRATION_OK`**.
+- `./gradlew check`: runs `check`'s verification dependencies, including unit tests and integration tests because we declared `dependsOn`.
+- `./gradlew build`: runs `assemble` and `check` (and their subtasks), thus including integration tests in this configuration.
 
-**Không khẳng định toàn bộ terminal stdout cố định:** Gradle có thể thêm task path, trạng thái `UP-TO-DATE`, download logs, test class/method labels hoặc report links tùy version, cache, mức log. Các chuỗi `APP_OK:HELLO`, `UNIT_OK` và `INTEGRATION_OK` là những dòng được code Java in ra nếu test thực sự chạy, không phải toàn bộ log Gradle.
+**Do not claim the entire terminal stdout is fixed:** Gradle may add task paths, `UP-TO-DATE` statuses, download logs, test class/method labels, or report links depending on version, cache, and log level. The strings `APP_OK:HELLO`, `UNIT_OK`, and `INTEGRATION_OK` are lines printed by Java code when tests actually execute, not the entire Gradle log.
 
-### 8.2. Kiểm tra task graph mà không chạy tests
+### 8.2. Inspecting the Task Graph Without Running Tests
 
 ```bash
 ./gradlew check --dry-run
 ./gradlew integrationTest --dry-run
 ```
 
-`--dry-run` liệt kê các task dự định chạy mà không thực thi chúng. Trong output của `check --dry-run` nên thấy cả `test` và `integrationTest` nếu cấu hình đã nối đúng. Nhưng **dry-run không chứng minh assertions chạy đúng**, environment được cấp đủ hoặc DB/service có thể truy cập; vẫn phải chạy integration test thật.
+`--dry-run` lists the tasks planned to run without executing them. In the output of `check --dry-run`, both `test` and `integrationTest` should appear if wired properly. However, **dry-run does not prove assertions pass**, that environments are sufficiently provisioned, or that DBs/services are reachable; you must still run real integration tests.
 
-### 8.3. Kiểm tra đúng một test class hoặc method
+### 8.3. Running a Single Test Class or Method
 
 ```bash
 ./gradlew integrationTest --tests "demo.TaskServiceIntegrationTest"
 ./gradlew integrationTest --tests "demo.TaskServiceIntegrationTest.persistsAcrossRepositoryInstances"
 ```
 
-`--tests` là filter của task `Test` cụ thể. `./gradlew test --tests ...` sẽ không tìm bài integration test trong source set khác, trừ khi người làm thay đổi cấu trúc task/test classes khác với lab này.
+`--tests` filters a specific `Test` task. `./gradlew test --tests ...` will not find integration tests located in a different source set unless someone altered the task/test class structure away from this lab.
 
-### 8.4. Reports khác nhau
+### 8.4. Separate Reports
 
-Thông thường báo cáo HTML/XML của hai tasks ở các vị trí:
+Typically, HTML/XML reports for the two tasks reside at:
 
 ```text
 build/reports/tests/test/index.html
@@ -636,15 +636,15 @@ build/test-results/test/
 build/test-results/integrationTest/
 ```
 
-Đường dẫn có thể bị override bằng cấu hình reports hoặc thay đổi theo Gradle version. Không coi report của `integrationTest` được tự động gộp vào báo cáo `test`; nếu cần coverage/report aggregation phải cấu hình riêng.
+Paths can be overridden via report configurations or vary by Gradle version. Do not assume `integrationTest` reports are automatically merged into the `test` report; if you need coverage or report aggregation, configure it separately.
 
-## 9. Hướng B — tự tạo SourceSet + Test task (không dùng JVM Test Suite DSL)
+## 9. Approach B — Manually Creating a SourceSet + Test Task (Without JVM Test Suite DSL)
 
-Nếu tổ chức không muốn sử dụng API `JvmTestSuite` còn incubating, bạn có thể dùng Java source sets và một custom `Test` task. Đây là **phương án thay thế toàn bộ build file ở mục 6/7**, không phải các đoạn được phép copy bổ sung vào cùng một build.
+If an organization prefers not to use the still-incubating `JvmTestSuite` API, you can use Java source sets and a custom `Test` task. This is a **full replacement for the build file in Sections 6/7**, not snippets to paste alongside it in the same build.
 
-Vẫn dùng cùng Java files, cùng layout `src/main/java`, `src/test/java` và `src/integrationTest/java` của bài lab. Chỉ thay Gradle build script.
+Keep the same Java files and the same `src/main/java`, `src/test/java`, and `src/integrationTest/java` layout from the lab. Only replace the Gradle build script.
 
-### 9.1. Bản Kotlin DSL đầy đủ
+### 9.1. Complete Kotlin DSL Version
 
 **`build.gradle.kts`:**
 
@@ -667,21 +667,21 @@ application {
     mainClass.set("demo.Main")
 }
 
-// Bước 1: tạo source set riêng (và các configurations tương ứng).
+// Step 1: create a separate source set (and corresponding configurations).
 val integrationTestSourceSet = sourceSets.create("integrationTest") {
     compileClasspath += sourceSets["main"].output
     runtimeClasspath += sourceSets["main"].output
 }
 
-// Bước 2: kế thừa dependencies production khi thực sự cần.
+// Step 2: inherit production dependencies when actually needed.
 configurations[integrationTestSourceSet.implementationConfigurationName]
     .extendsFrom(configurations["implementation"])
 
 configurations[integrationTestSourceSet.runtimeOnlyConfigurationName]
     .extendsFrom(configurations["runtimeOnly"])
 
-// Bước 3: khai báo JUnit Jupiter và Platform Launcher.
-// Không dựa vào dependencies mà Gradle test worker từng leak.
+// Step 3: declare JUnit Jupiter and Platform Launcher.
+// Do not rely on dependencies that Gradle test workers used to leak.
 dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
@@ -696,7 +696,7 @@ dependencies {
     )
 }
 
-// Bước 4: chỉ chọn JUnit Platform cho unit test task.
+// Step 4: select JUnit Platform for the unit test task.
 tasks.named<Test>("test") {
     useJUnitPlatform()
     testLogging {
@@ -705,7 +705,7 @@ tasks.named<Test>("test") {
     }
 }
 
-// Bước 5: tạo task Test thật cho integration source set.
+// Step 5: create the actual Test task for the integration source set.
 val integrationTestTask = tasks.register<Test>("integrationTest") {
     group = "verification"
     description = "Runs integration tests"
@@ -722,26 +722,26 @@ val integrationTestTask = tasks.register<Test>("integrationTest") {
     }
 }
 
-// Bước 6: nối vào lifecycle có chủ đích.
+// Step 6: wire into the lifecycle intentionally.
 tasks.named("check") {
     dependsOn(integrationTestTask)
 }
 ```
 
-**Các điểm khác với JVM Test Suite:**
+**Differences from JVM Test Suite:**
 
-- `sourceSets.create("integrationTest")` tạo source set, related configurations và compile tasks, **không tự tạo test-execution task**. Bước 5 bắt buộc.
-- `compileClasspath += sourceSets["main"].output` và `runtimeClasspath += sourceSets["main"].output` cho tests gọi production classes/resources.
-- `extendsFrom(configurations["implementation"])` và `extendsFrom(configurations["runtimeOnly"])` truyền dependency declarations của production sang test classpath theo policy đã chọn.
-- `testImplementation` và `integrationTestImplementation` là các buckets **khác nhau**; ở đây mỗi bên nhận JUnit riêng vì không mặc nhiên kế thừa toàn bộ test dependencies.
-- `testRuntimeOnly` và `integrationTestRuntimeOnly` thêm `junit-platform-launcher` để Gradle 9+ không phụ thuộc classpath injection cũ.
-- `useJUnitPlatform()` chọn framework execution cho mỗi `Test` task; nó **không tự kéo thư viện JUnit**, nên cần dependencies ở bước 3.
-- `testClassesDirs` là directory của compiled test classes, khác `classpath` là toàn bộ runtime classpath cho test worker.
-- `dependsOn(integrationTestTask)` bảo đảm `check` chạy custom task nếu policy yêu cầu.
+- `sourceSets.create("integrationTest")` creates the source set, related configurations, and compile tasks, **without automatically creating a test-execution task**. Step 5 is mandatory.
+- `compileClasspath += sourceSets["main"].output` and `runtimeClasspath += sourceSets["main"].output` allow tests to call production classes and resources.
+- `extendsFrom(configurations["implementation"])` and `extendsFrom(configurations["runtimeOnly"])` propagate production dependency declarations onto the test classpath according to the chosen policy.
+- `testImplementation` and `integrationTestImplementation` are **different buckets**; here each receives JUnit separately rather than inheriting all unit test dependencies by default.
+- `testRuntimeOnly` and `integrationTestRuntimeOnly` add `junit-platform-launcher` so Gradle 9+ does not depend on legacy classpath injection.
+- `useJUnitPlatform()` selects execution framework for each `Test` task; it **does not automatically fetch JUnit libraries**, which is why Step 3 is required.
+- `testClassesDirs` is the directory of compiled test classes, distinct from `classpath` which is the full runtime classpath for the test worker.
+- `dependsOn(integrationTestTask)` ensures `check` runs the custom task when policy requires it.
 
-### 9.2. Bản Groovy DSL tương đương
+### 9.2. Equivalent Groovy DSL Version
 
-**`build.gradle` — thay cho Kotlin script của mục 9.1:**
+**`build.gradle` — replaces the Kotlin script in Section 9.1:**
 
 ```groovy
 plugins {
@@ -816,37 +816,37 @@ tasks.named('check') {
 }
 ```
 
-File `settings.gradle` của Groovy có:
+Groovy's `settings.gradle` contains:
 
 ```groovy
 rootProject.name = 'gradle-integration-lab'
 ```
 
-Hai cách trong mục 9 đều tạo task `integrationTest` chạy cùng Java tests, với framework/runtime classpath tường minh và `check` được nối rõ. **Chọn một cách** (suite DSL hoặc sourceSet thủ công), không tạo cả hai cùng tên trong một project.
+Both versions in Section 9 create an `integrationTest` task running the same Java tests, with explicit framework/runtime classpaths and `check` explicitly wired. **Pick one approach** (suite DSL or manual `sourceSet`); do not create both with the same name in one project.
 
-### 9.3. Vì sao không nên kế thừa toàn bộ unit test configuration?
+### 9.3. Why Shouldn't You Inherit the Entire Unit Test Configuration?
 
-Có thể gặp:
+You may encounter:
 
 ```kotlin
-// Chỉ khi test tích hợp thật sự dùng cùng dependency set:
+// Only when integration tests genuinely share the exact same dependency set:
 configurations["integrationTestImplementation"]
     .extendsFrom(configurations["testImplementation"])
 ```
 
-Điều này thuận tiện nhưng cũng kéo theo tất cả libraries chỉ phục vụ unit tests, ví dụ Mockito, JUnit4 Vintage hoặc nhiều mocking tools không cần thiết. Dự án lớn nên giữ `integrationTestImplementation` độc lập và chỉ chia sẻ dependency groups có lý do.
+This is convenient, yet it pulls in every library meant solely for unit tests, such as Mockito, JUnit 4 Vintage, or unnecessary mocking tools. Large projects should keep `integrationTestImplementation` independent and share dependency groups only with clear justification.
 
-Ngược lại, không kế thừa production outputs/dependencies khi test gọi production code có thể gây `cannot find symbol` hoặc `ClassNotFoundException`. Chọn classpath theo cách test thật sự tương tác với ứng dụng: gọi class trực tiếp khác với gửi HTTP request đến một process độc lập.
+Conversely, failing to inherit production outputs/dependencies when tests call production code directly causes `cannot find symbol` or `ClassNotFoundException`. Choose the classpath based on how tests actually interact with the application: calling classes directly differs from sending HTTP requests to a separate process.
 
-## 10. Gắn lifecycle như thế nào là “có chủ đích”?
+## 10. What Does “Intentionally Attaching to the Lifecycle” Mean?
 
-Một team có thể muốn **luôn chạy integration test khi check/build**. Team khác chỉ muốn **chạy ở CI stage riêng**, vì integration test cần Docker/database hoặc mất 10 phút.
+One team may want to **always run integration tests on `check`/`build`**. Another team may want to **run them only in a separate CI stage**, because integration tests need Docker/databases or take 10 minutes.
 
-Đây là **quyết định về task graph**, không phải luật cố định của Gradle.
+This is a **task graph decision**, not a rigid Gradle rule.
 
-### 10.1. Chính sách A — check luôn chạy integration tests
+### 10.1. Policy A — `check` Always Runs Integration Tests
 
-Chính sách đã dùng trong lab:
+The policy already used in the lab:
 
 **Kotlin:**
 
@@ -864,20 +864,20 @@ tasks.named('check') {
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 ./gradlew check
 ./gradlew build
 ```
 
-sẽ có integration test trong graph. Trong Java plugin, `build` thường phụ thuộc `check`; nếu build bỏ qua test qua `-x`, `--continue` hoặc task được up-to-date, kết quả cần diễn giải theo command đã chạy.
+will include `integrationTest` in the graph. In the Java plugin, `build` typically depends on `check`; if the build skips tests via `-x`, `--continue`, or an up-to-date task, interpret results according to the actual command run.
 
-**Không nên thêm ngược `test.dependsOn(integrationTest)`** nếu bạn muốn unit test nhanh luôn độc lập: nó khiến `./gradlew test` vô tình chạy integration test và phá mục đích phân tầng.
+**Do not add the reverse `test.dependsOn(integrationTest)`** if you want fast unit tests to stay independent: it causes `./gradlew test` to inadvertently run integration tests and defeats the purpose of tiering.
 
-### 10.2. Chính sách B — chỉ chạy theo yêu cầu của CI
+### 10.2. Policy B — Run Only When Requested by CI
 
-Với JVM Test Suite, **bỏ** block `tasks.named("check") { dependsOn(...) }` ở cuối bài lab rồi thay bằng block có điều kiện:
+With JVM Test Suite, **remove** the `tasks.named("check") { dependsOn(...) }` block at the end of the lab and replace it with a conditional block:
 
 **Kotlin:**
 
@@ -907,46 +907,46 @@ tasks.named('check') {
 }
 ```
 
-Ví dụ hai cách dùng:
+Two usage patterns:
 
 ```bash
-# Chỉ những verification tasks đã được check nối mặc định:
+# Only the verification tasks attached to check by default:
 ./gradlew check
 
-# Chủ động bao gồm integration test:
+# Intentionally include integration tests:
 ./gradlew check -PwithIntegrationTests=true
 
-# Luôn có thể chạy trực tiếp, dù property không bật:
+# Always runnable directly, even without the property enabled:
 ./gradlew integrationTest
 ```
 
-**Đây là lựa chọn thay thế của block lifecycle**, không copy cả hai. Nếu giữ `dependsOn` vô điều kiện ở nơi khác, property sẽ không thể tắt integration test.
+**This is a replacement for the lifecycle block**; do not copy both. If an unconditional `dependsOn` remains elsewhere, the property will be unable to disable integration tests.
 
-Với phương án SourceSet thủ công, chỉ thay biểu thức `dependsOn(testing.suites.named("integrationTest"))` bằng `dependsOn(integrationTestTask)`; phần logic property tương tự.
+With the manual `SourceSet` approach, simply replace `dependsOn(testing.suites.named("integrationTest"))` with `dependsOn(integrationTestTask)`; the property logic is identical.
 
-**Cảnh báo:** không nên dùng `onlyIf { providers.gradleProperty("...")... }` để âm thầm skip integration test khi `check` vốn là gate bắt buộc. CI có thể báo xanh mà không thực sự chạy kiểm thử. Tốt hơn là thể hiện rõ policy qua task graph hoặc CI stages và xác minh test reports tồn tại.
+**Warning:** do not use `onlyIf { providers.gradleProperty("...")... }` to silently skip integration tests when `check` is supposed to be a mandatory gate. CI may report green without actually running tests. It is better to express policy explicitly through the task graph or CI stages and verify that test reports exist.
 
-### 10.3. Chính sách C — CI tách hai jobs rõ ràng
+### 10.3. Policy C — CI Separates Two Explicit Jobs
 
-Ví dụ lịch chạy có chủ đích:
+Example of an intentional schedule:
 
 ```text
-Job 1 — unit + compile (nhanh):
+Job 1 — unit + compile (fast):
     ./gradlew clean test
 
-Job 2 — integration (sau Job 1, có environment):
+Job 2 — integration (after Job 1, with environment):
     ./gradlew integrationTest
 
 Job 3 — package/release:
     ./gradlew assemble
-    chỉ chạy khi các gates bắt buộc đều PASS
+    runs only when all mandatory gates PASS
 ```
 
-Đây là **minh họa CI flow**, không phải YAML cho hệ thống CI cụ thể. Gradle không tự ép Job 2 chạy sau Job 1: **CI pipeline** phải định nghĩa dependency giữa jobs/stages. Nếu integration tests là yêu cầu release, hãy cấu hình stage/job failures **chặn publish/deploy**, kể cả khi bạn không nối integrationTest vào `check`.
+This is a **CI flow illustration**, not YAML for a specific CI system. Gradle does not force Job 2 to run after Job 1: the **CI pipeline** must define dependencies between jobs/stages. If integration tests are a release requirement, configure stage/job failures to **block publish/deploy**, even if `integrationTest` is not wired into `check`.
 
-## 11. Diễn giải chính xác dependsOn, shouldRunAfter và mustRunAfter
+## 11. Interpreting `dependsOn`, `shouldRunAfter`, and `mustRunAfter` Accurately
 
-### 11.1. dependsOn — quan hệ điều kiện cần
+### 11.1. `dependsOn` — Prerequisite Relation
 
 ```kotlin
 tasks.named("check") {
@@ -954,11 +954,11 @@ tasks.named("check") {
 }
 ```
 
-`check` sẽ yêu cầu chạy `integrationTest` trước khi `check` hoàn tất (trừ khi bị skip/disabled/excluded và các chính sách command khác). Nhưng dòng này **không tự quy định** integrationTest chạy trước hay sau task `test`; cả hai cùng là dependencies của `check`.
+`check` requires `integrationTest` to run before `check` completes (unless skipped/disabled/excluded or affected by other command policies). However, this line **does not prescribe** whether `integrationTest` runs before or after `test`; both are dependencies of `check`.
 
-Trong suite DSL, có thể depend trực tiếp vào `testing.suites.named("integrationTest")` như tài liệu chính thức: Gradle sẽ đưa tất cả targets phù hợp của suite vào task graph.
+In the suite DSL, you can depend directly on `testing.suites.named("integrationTest")` as shown in official docs: Gradle brings all matching targets of the suite into the task graph.
 
-### 11.2. shouldRunAfter — thứ tự mềm
+### 11.2. `shouldRunAfter` — Soft Ordering
 
 ```kotlin
 tasks.named("integrationTest") {
@@ -966,14 +966,14 @@ tasks.named("integrationTest") {
 }
 ```
 
-Nó hữu ích khi integration suite đắt và bạn muốn unit test fail sớm. Nhưng:
+This helps when the integration suite is expensive and you want unit tests to fail fast. However:
 
-- Không thêm `test` vào graph khi bạn chạy riêng `integrationTest`.
-- Không thay thế `check.dependsOn(integrationTest)`.
-- Gradle vẫn có thể có những ràng buộc task ordering khác; không dùng nó làm cơ chế đồng bộ correctness cho cơ sở dữ liệu hoặc shared mutable state.
-- Với project đa module hoặc chạy song song, hãy xem xét isolation và dependencies thực sự giữa task outputs/environment.
+- It does not add `test` to the graph when running `integrationTest` alone.
+- It does not replace `check.dependsOn(integrationTest)`.
+- Gradle may still apply other task ordering constraints; do not use it as a synchronization mechanism for correctness over databases or shared mutable state.
+- With multi-module projects or parallel execution, evaluate real isolation and dependencies between task outputs/environments.
 
-### 11.3. mustRunAfter — thứ tự cứng nếu cùng được chọn
+### 11.3. `mustRunAfter` — Hard Ordering When Both Are Selected
 
 ```kotlin
 tasks.named("integrationTest") {
@@ -981,13 +981,13 @@ tasks.named("integrationTest") {
 }
 ```
 
-Đây là yêu cầu thứ tự mạnh hơn; nó **vẫn không làm task test tự tham gia graph**. Chỉ nên dùng nếu có lý do kỹ thuật cần bảo đảm thứ tự hai tasks khi cùng được chọn. Nếu hai nhóm test chia sẻ state đến mức phải bắt buộc serial, cũng nên xem lại tính độc lập, vì ordering không giải quyết hoàn toàn tranh chấp dữ liệu trong test processes.
+This is a stronger ordering requirement; it **still does not pull `test` into the graph**. Use it only when there is a technical necessity to guarantee order between two tasks whenever both are selected. If two test groups share state so tightly that serial execution is mandatory, also review test independence, because ordering alone does not fully resolve data contention across test processes.
 
-### 11.4. finalizedBy — dành cho cleanup, không dành cho verification dependency
+### 11.4. `finalizedBy` — For Cleanup, Not for Verification Dependencies
 
-Nếu phải khởi động service/container cho integration test, có thể cần task dọn sau khi test hoàn tất. `finalizedBy(...)` là cơ chế liên kết finalizer nhưng không có nghĩa Gradle tự biết cách chờ service ready hay cleanup mọi môi trường bên ngoài.
+When starting a service/container for integration tests, a cleanup task may be needed after tests finish. `finalizedBy(...)` binds a finalizer, though it does not mean Gradle automatically knows how to wait for service readiness or clean up every external environment.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```kotlin
 val cleanupSandbox = tasks.register("cleanupSandbox") {
@@ -1001,13 +1001,13 @@ tasks.named("integrationTest") {
 }
 ```
 
-Đoạn này chỉ minh họa finalizer và log, **không thực sự dọn database/container**. Với môi trường thật, cleanup phải được lập trình idempotent, chạy được kể cả khi test thất bại và không xóa tài nguyên không thuộc bài test.
+This snippet only illustrates a finalizer and a log message; it **does not actually clean up a database or container**. In real environments, cleanup must be programmed idempotently, run even when tests fail, and never delete resources not owned by the test.
 
-## 12. Tổ chức dependencies và test fixtures
+## 12. Organizing Dependencies and Test Fixtures
 
-### 12.1. Test suite dependencies là scope riêng
+### 12.1. Test Suite Dependencies Are a Separate Scope
 
-Trong JVM Test Suite DSL:
+In the JVM Test Suite DSL:
 
 ```kotlin
 testing {
@@ -1024,13 +1024,13 @@ testing {
 }
 ```
 
-Đây là ví dụ mở rộng độc lập với bài lab chính (những artifacts phải tồn tại và được repo cung cấp). `implementation(project())` đưa production component vào suite; AssertJ chỉ dành cho integration test assertions; SLF4J binding chỉ cần runtime khi project/framework thực sự dùng SLF4J.
+This is an extended example independent of the main lab (the artifacts must exist and be served by a repository). `implementation(project())` brings the production component into the suite; AssertJ is scoped only to integration test assertions; the SLF4J binding is needed at runtime only when the project or framework actually uses SLF4J.
 
-**Không nhầm `dependencies { implementation(...) }` trong suite với top-level `dependencies`**: DSL suite tự ánh xạ tới `integrationTestImplementation`, `integrationTestRuntimeOnly`..., trong khi top-level `implementation` thuộc production code.
+**Do not confuse `dependencies { implementation(...) }` inside a suite with top-level `dependencies`**: the suite DSL maps to `integrationTestImplementation`, `integrationTestRuntimeOnly`, etc., whereas top-level `implementation` belongs to production code.
 
-### 12.2. Java Test Fixtures plugin để chia sẻ helper đúng chỗ
+### 12.2. Java Test Fixtures Plugin to Share Helpers Properly
 
-Khi unit/integration tests cần chung test data builders hoặc fake dependencies, cân nhắc plugin `java-test-fixtures` và source set `src/testFixtures/java`. Với suite integration:
+When unit and integration tests need shared test data builders or fake dependencies, consider the `java-test-fixtures` plugin and the `src/testFixtures/java` source set. With an integration suite:
 
 ```kotlin
 plugins {
@@ -1050,24 +1050,24 @@ testing {
 }
 ```
 
-Đây là **mẫu minh họa riêng**; cần sử dụng trong project có Java plugin và test fixtures source. Không phải mọi helper của unit test nên trở thành dependency của integration test; ưu tiên fixtures ổn định, tách khỏi data/state dùng chung không an toàn.
+This is a **separate illustrative pattern**; it must be used in a project with the Java plugin and test fixture sources. Not every unit-test helper should become a dependency of integration tests; prefer stable fixtures separated from unsafe shared state/data.
 
-Nếu consumer lấy fixtures từ project khác, cú pháp có thể là `testFixtures(project(":shared-test-support"))` khi producer có published fixtures variant phù hợp.
+If a consumer pulls fixtures from another project, the syntax can be `testFixtures(project(":shared-test-support"))` when the producer exposes a matching fixtures variant.
 
-### 12.3. Không kéo testImplementation sang integrationTest một cách mù quáng
+### 12.3. Do Not Blindly Pull `testImplementation` into `integrationTest`
 
-Một build source-set cũ có thể cấu hình:
+An older source-set build might configure:
 
 ```kotlin
 configurations["integrationTestImplementation"]
     .extendsFrom(configurations["testImplementation"])
 ```
 
-Điều này giúp chia sẻ các dependencies nhưng cũng có thể kéo MockK/Mockito, Vintage engine và nhiều libs chỉ phục vụ unit test. Chỉ kế thừa nếu đó là chiến lược có chủ đích. Với JVM Test Suite, việc khai báo framework và dependencies theo suite riêng thường dễ bảo trì hơn.
+This shares dependencies, yet also pulls in MockK/Mockito, the Vintage engine, and unit-test-only libraries. Inherit only if that is an intentional strategy. With JVM Test Suite, declaring frameworks and dependencies per suite is usually easier to maintain.
 
-## 13. Cấu hình Test task: timeout, heap, fork, logging và filter
+## 13. Configuring the Test Task: Timeouts, Heap, Forks, Logging, and Filters
 
-Integration tests có thể tốn RAM, cần flags hoặc cần ngăn chạy song song. Với JVM Test Suite DSL:
+Integration tests may consume more RAM, require extra flags, or need to avoid parallel runs. With the JVM Test Suite DSL:
 
 ```kotlin
 testing {
@@ -1086,7 +1086,7 @@ testing {
                                 org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
                         }
 
-                        // Chỉ dùng khi integration test cần giá trị này:
+                        // Use only if the integration test needs this property:
                         systemProperty("app.test.profile", "integration")
                     }
                 }
@@ -1096,15 +1096,15 @@ testing {
 }
 ```
 
-Đây là **đoạn cấu hình bổ sung** cho suite đã được định nghĩa ở bài lab, không phải lời yêu cầu đăng ký suite lần thứ hai. Nếu copy, hãy đưa phần `targets` vào suite hiện có hoặc cấu hình nó bằng `named<JvmTestSuite>`, không tạo duplicate registration.
+This is an **additional configuration snippet** for the suite already defined in the lab, not an instruction to register the suite a second time. When copying, place the `targets` section into the existing suite or configure it with `named<JvmTestSuite>` rather than creating a duplicate registration.
 
-- `maxParallelForks = 1` hạn chế số JVM test workers **trong một Test task**, không tự tuần tự hóa toàn bộ các task của nhiều subprojects.
-- `maxHeapSize` quy định JVM heap cho test workers, không phải Gradle Daemon.
-- `systemProperty` truyền cấu hình vào test process; tránh đẩy secrets vào log.
-- JUnit Platform tags có thể được lọc qua `useJUnitPlatform { includeTags("integration") }` trong task nếu team dùng `@Tag`, nhưng **không dùng tags thay thế cho source set** nếu cần dependencies/environment riêng.
-- `--tests` lọc test classes/methods của đúng task, thuận tiện debug.
+- `maxParallelForks = 1` caps the number of JVM test workers **within one `Test` task**; it does not automatically serialize tasks across subprojects.
+- `maxHeapSize` sets the JVM heap for test workers, not the Gradle Daemon.
+- `systemProperty` passes configuration into the test process; avoid leaking secrets into logs.
+- JUnit Platform tags can be filtered via `useJUnitPlatform { includeTags("integration") }` on the task if the team uses `@Tag`, though **do not use tags as a replacement for a source set** when separate dependencies or environments are needed.
+- `--tests` filters test classes/methods on that exact task, handy for debugging.
 
-### 13.1. Dùng JUnit @Tag khi cần phân tầng trong cùng source set
+### 13.1. Using JUnit `@Tag` When Tiering Within the Same Source Set
 
 ```java
 import org.junit.jupiter.api.Tag;
@@ -1114,26 +1114,26 @@ import org.junit.jupiter.api.Test;
 class TaggedIntegrationTest {
     @Test
     void example() {
-        // Test logic thực của dự án đặt ở đây.
+        // Real project test logic goes here.
     }
 }
 ```
 
-Đây là ví dụ Java **không độc lập** (thiếu package và project JUnit), dùng để giải thích tag. Khi dùng JUnit `@Tag("integration")`, task phải được cấu hình filter tương ứng nếu muốn chỉ chạy tag đó. Chỉ đặt `@Tag` không khiến Gradle tự tạo task `integrationTest` và cũng không tự thiết lập classpath/environment.
+This is a **non-standalone Java snippet** (missing package and project JUnit setup) used to explain tags. When using JUnit `@Tag("integration")`, the task must be configured with a matching filter if you want to run only that tag. Simply adding `@Tag` does not make Gradle create an `integrationTest` task, nor does it configure classpaths or environments.
 
-## 14. Integration test với database, HTTP service hoặc containers
+## 14. Integration Tests with Databases, HTTP Services, or Containers
 
-Bài lab filesystem là một integration test có môi trường đơn giản. Khi chuyển sang thành phần thật như PostgreSQL, Redis, Kafka hoặc HTTP service, cần xác định:
+The filesystem lab is an integration test with a simple environment. When moving to real components such as PostgreSQL, Redis, Kafka, or HTTP services, determine:
 
-1. **Ai chuẩn bị resource?** CI service container, Testcontainers, một task setup, hay một môi trường được cấp sẵn?
-2. **Khi nào resource được coi là ready?** Có health check/readiness condition, không chỉ sleep cố định.
-3. **Ai sở hữu dữ liệu?** Mỗi test dùng schema/database/namespace riêng, hoặc rollback/reset rõ ràng.
-4. **Ai cleanup khi thất bại?** JUnit extension, `try/finally`, lifecycle của Testcontainers, hoặc CI teardown.
-5. **Secrets được cung cấp thế nào?** Environment/CI secret store, không commit credential.
-6. **Có thể chạy song song không?** Tránh port hard-code và shared mutable state.
-7. **Failure là lỗi sản phẩm hay môi trường?** Report/log nên tách connection refused, service unhealthy với assertion fail.
+1. **Who prepares the resource?** CI service container, Testcontainers, a setup task, or a pre-provisioned environment?
+2. **When is the resource considered ready?** Use health checks/readiness conditions, not fixed sleeps.
+3. **Who owns the data?** Each test uses its own schema/database/namespace, or explicit rollback/reset.
+4. **Who cleans up on failure?** JUnit extension, `try/finally`, Testcontainers lifecycle, or CI teardown.
+5. **How are secrets supplied?** Environment/CI secret store; never commit credentials.
+6. **Can tests run in parallel?** Avoid hardcoded ports and shared mutable state.
+7. **Is a failure a product bug or an environment failure?** Reports/logs should distinguish connection refused or service unhealthy from assertion failures.
 
-Ví dụ nhận JDBC URL qua system property trong test process:
+Example of passing a JDBC URL via a system property to the test process:
 
 ```kotlin
 tasks.named<Test>("integrationTest") {
@@ -1144,26 +1144,26 @@ tasks.named<Test>("integrationTest") {
 }
 ```
 
-Đây là **mẫu điều khiển cấu hình**, không phải một test JDBC chạy độc lập; phải có driver, DB và code/credentials cụ thể. Không tự coi chuỗi rỗng là database URL hợp lệ; test setup phải báo thiếu cấu hình bằng lỗi rõ hoặc CI chỉ chạy suite khi môi trường đã chuẩn bị.
+This is a **configuration-control snippet**, not a standalone runnable JDBC test; you need a driver, DB, and concrete code/credentials. Do not treat an empty string as a valid database URL; test setup should fail with a clear message if configuration is missing, or CI should only run the suite when the environment is provisioned.
 
-**Ưu tiên test tự sở hữu vòng đời dependency** khi có thể; nếu dùng shared CI environment, cần ranh giới dữ liệu và chính sách bảo vệ dữ liệu. Không chạy integration tests phá dữ liệu trên database production.
+**Prefer tests owning their dependency lifecycle** when feasible; if using a shared CI environment, enforce data boundaries and data-protection policies. Never run destructive integration tests against a production database.
 
-## 15. Gradle build cache, up-to-date, --rerun-tasks và test reports
+## 15. Gradle Build Cache, Up-to-Date, `--rerun-tasks`, and Test Reports
 
-Tasks kiểu `Test` có input/output được Gradle theo dõi. Tùy cấu hình, nếu inputs không đổi và kết quả còn hợp lệ, Gradle có thể đánh dấu `UP-TO-DATE` hoặc tận dụng build cache thay vì chạy lại tests.
+`Test` tasks have inputs and outputs tracked by Gradle. Depending on configuration, if inputs are unchanged and results remain valid, Gradle can mark the task `UP-TO-DATE` or reuse the build cache instead of re-running tests.
 
-Đây là điều cần lưu ý khi integration test phụ thuộc trạng thái **bên ngoài Gradle** như database đang chạy: task inputs không nhất thiết phản ánh đầy đủ trạng thái external service.
+Keep this in mind when integration tests depend on state **outside Gradle** such as a running database: task inputs do not necessarily reflect the full external service state.
 
-- Khi debug một integration test cần chạy lại, dùng `./gradlew integrationTest --rerun-tasks` nếu phù hợp. Nó có thể khiến các dependency tasks cũng rerun; cân nhắc chi phí.
-- Khi môi trường test thay đổi mà Gradle không thấy trong inputs, cần khai báo task inputs hoặc quản lý khả năng cache/up-to-date theo đúng mức độ.
-- Đừng vô hiệu hóa caching của mọi test task chỉ vì một integration suite đặc biệt; tập trung vào suite cần thiết.
-- Reports của `test` và `integrationTest` tách riêng; CI có thể thu thập cả hai tập XML ở `build/test-results/...`.
-- Nếu yêu cầu code coverage, JaCoCo cần cấu hình cho custom test tasks/suites. `jacocoTestReport` không nhất thiết tự bao phủ `integrationTest`.
-- Khi test lỗi, xem XML/HTML report, stacktrace và captured stdout. Log chỉ chứa một phần thông tin.
+- When debugging an integration test that must re-run, use `./gradlew integrationTest --rerun-tasks` if appropriate. It can cause dependency tasks to re-run as well; weigh the cost.
+- When test environments change without Gradle noticing in inputs, declare task inputs or manage cacheability/up-to-date behavior appropriately.
+- Do not disable caching for every test task because of one special integration suite; scope it to the suite that needs it.
+- Reports for `test` and `integrationTest` are separate; CI can collect both XML sets under `build/test-results/...`.
+- If code coverage is required, JaCoCo must be configured for custom test tasks/suites. `jacocoTestReport` does not automatically cover `integrationTest`.
+- When tests fail, inspect XML/HTML reports, stack traces, and captured stdout. Console logs hold only partial information.
 
-## 16. Lựa chọn runtime Java và chạy test trên nhiều JDK
+## 16. Selecting the Java Runtime and Testing Across Multiple JDKs
 
-Với Java plugin cấu hình toolchain 17, built-in `test` và custom/suite test tasks được hỗ trợ thường dùng Java 17 launcher. Nếu muốn kiểm thử integration trên Java 21, có thể override launcher của riêng suite target:
+With the Java plugin configured for toolchain 17, the built-in `test` and supported custom/suite test tasks normally use the Java 17 launcher. To run integration tests on Java 21, override the launcher on the suite target alone:
 
 ```kotlin
 testing {
@@ -1185,19 +1185,19 @@ testing {
 }
 ```
 
-Đoạn này chỉ thay **JVM chạy tests**, không đổi bytecode đã compile. Phải đảm bảo JDK 21 tồn tại hoặc có toolchain resolver. Nếu mã đang compile thành Java 21 bytecode, không thể hạ launcher test xuống Java 17 mà mong nó chạy.
+This only changes the **JVM running the tests**, not the compiled bytecode. Ensure JDK 21 exists or a toolchain resolver is configured. If code is compiled to Java 21 bytecode, you cannot downgrade the test launcher to Java 17 and expect it to run.
 
-Custom test suite có thể có nhiều targets chạy trên JVM versions khác nhau nếu mục tiêu là compatibility matrix. Nhưng mỗi target có môi trường/tài nguyên riêng và Gradle plugin version phải hỗ trợ API đó.
+A custom test suite can have multiple targets running on different JVM versions when a compatibility matrix is the goal. However, each target has its own environment/resources and the Gradle plugin version must support that API.
 
-## 17. Tích hợp vào multi-project builds
+## 17. Integrating into Multi-Project Builds
 
-Với `:api`, `:service` và `:app`, không nhất thiết mọi module đều cần integration test. Ví dụ:
+With `:api`, `:service`, and `:app`, not every module necessarily needs integration tests. For example:
 
-- `:api` chỉ chứa DTO: unit test có thể đủ.
-- `:service` có repository adapter: cần integration tests với DB/filesystem.
-- `:app` có HTTP endpoint: có thể cần integration tests với server.
+- `:api` contains only DTOs: unit tests may suffice.
+- `:service` contains repository adapters: needs integration tests with DB/filesystem.
+- `:app` exposes HTTP endpoints: may need server integration tests.
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew :service:integrationTest
@@ -1205,122 +1205,122 @@ Khi chạy:
 ./gradlew check
 ```
 
-- `:service:integrationTest` chạy đúng task của service (nếu module định nghĩa).
-- `:service:check` chỉ chạy những verification dependencies của module service.
-- `./gradlew check` ở root có thể chọn tasks theo tên trong nhiều project; hành vi phụ thuộc cấu trúc build và task selection. Không nên dùng nó như một contract CI mơ hồ khi bạn cần chỉ định một subset modules chính xác.
+- `:service:integrationTest` runs the exact task of `service` (if defined by that module).
+- `:service:check` runs only the verification dependencies of the `service` module.
+- `./gradlew check` at the root can select matching task names across multiple projects; behavior depends on build structure and task selection. Do not treat it as an ambiguous CI contract when you need to target an exact subset of modules.
 
-Nếu nhiều module cần chung policies, dùng **convention plugin** đăng ký test suite và kết nối lifecycle thay vì copy-paste block `subprojects { ... }` phức tạp. Nhưng convention phải chỉ áp dụng cho project có JVM plugin và environment test phù hợp; không bắt Android/native modules nhận `JvmTestSuite` vô điều kiện.
+If multiple modules share the same policies, use a **convention plugin** to register the test suite and wire the lifecycle instead of copy-pasting complex `subprojects { ... }` blocks. However, the convention should apply only to projects with a JVM plugin and appropriate test environment; do not force Android or native modules to receive `JvmTestSuite` unconditionally.
 
-### 17.1. Tách integration testing của plugin Gradle
+### 17.1. Separating Gradle Plugin Integration Testing
 
-Nếu project phát triển **Gradle plugin**, test tích hợp chức năng plugin thường dùng **Gradle TestKit** và `GradleRunner`. Khi tạo source set/suite functional riêng, cần thêm `gradleTestKit()` và cấu hình plugin classpath thông qua `java-gradle-plugin`/`gradlePlugin.testSourceSets(...)` tương ứng.
+If a project develops a **Gradle plugin**, functional integration tests for the plugin usually use **Gradle TestKit** and `GradleRunner`. When creating a separate functional source set/suite, add `gradleTestKit()` and configure the plugin classpath via `java-gradle-plugin`/`gradlePlugin.testSourceSets(...)` as appropriate.
 
-Đừng đem cấu hình TestKit áp dụng nguyên xi vào một Java web service: TestKit kiểm thử build/plugin behavior, không tự kiểm thử HTTP/database business logic.
+Do not copy a TestKit configuration verbatim into a Java web service: TestKit tests build/plugin behavior, not HTTP/database business logic.
 
-## 18. Troubleshooting: build xanh nhưng integration test không chạy
+## 18. Troubleshooting: Green Build Yet Integration Tests Did Not Run
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| `./gradlew check` chỉ chạy unit tests | Chưa nối `integrationTest` vào `check`. | Thêm `check.dependsOn(...)` hoặc quy định CI chạy suite riêng. |
-| `./gradlew test` không chạy integration tests | Chủ ý tách suite, `test` chỉ chạy source set test. | Dùng `integrationTest` hoặc `check` theo policy; không coi là lỗi. |
-| `shouldRunAfter(test)` nhưng integration test không thấy trong graph | Ordering không thêm dependencies. | Dùng `dependsOn` ở lifecycle hoặc gọi task trực tiếp. |
-| `mustRunAfter` mà task test không chạy | mustRunAfter chỉ áp khi cả hai tasks được chọn. | Dùng `dependsOn` nếu cần task tham gia graph. |
-| `Task 'integrationTest' not found` | Chưa đăng ký suite/task, hoặc tên khác, áp nhầm project. | Kiểm tra `tasks --all`, plugin và `src/integrationTest`/task registration. |
-| `Cannot add a task with name 'integrationTest'` | Đã dùng JVM Test Suite và lại register thủ công task cùng tên. | Chọn một mô hình; không tạo hai lần. |
-| `cannot find symbol TaskService` khi compile integration tests | Suite thiếu `implementation(project())` hoặc manual source set không có main output. | Khai báo project dependency hoặc nối compileClasspath đúng cách. |
-| `NoClassDefFoundError` khi chạy tests | Thiếu runtime dependency/project output. | Kiểm tra `integrationTestRuntimeClasspath`, runtimeOnly và classpath của Test task. |
-| JUnit `@Test` không được phát hiện | Chưa chọn framework hoặc thiếu JUnit Platform/engine/launcher. | Suite dùng `useJUnitJupiter`; manual task dùng dependencies + `useJUnitPlatform`. |
-| `No tests found for given includes` | `--tests` filter sai package/class/method hoặc chọn nhầm task. | Xem fully qualified class name và đúng task. |
-| Test chỉ chạy ở local, CI fail | CI thiếu filesystem permission, DB, Docker, JDK hoặc network. | Chuẩn hóa môi trường và kiểm tra readiness/permissions. |
-| Test treo hoặc chậm | External resource không sẵn sàng, connection timeout quá dài, shared locks. | Thêm timeout/readiness hợp lý, isolation, logs, và giới hạn parallelism khi cần. |
-| Integration test chạy song song làm hỏng dữ liệu | Test dùng DB/schema/port/file cố định. | Mỗi test sở hữu resource/namespace hoặc phối hợp resource lock được quản lý. |
-| Không thấy `INTEGRATION_OK` trong terminal | TestLogging chưa show stdout, task UP-TO-DATE hoặc không chạy. | Bật `showStandardStreams`, kiểm tra reports, dùng rerun khi cần. |
-| `build` chạy quá lâu ngoài dự kiến | `check` được nối integration tests tốn tài nguyên. | Chọn policy opt-in hoặc CI stage riêng, có documentation. |
-| `No matching toolchains found` | JDK 17 không được tìm thấy/cấp phát. | Kiểm tra `javaToolchains` và toolchain resolver/CI image. |
-| Suite có JUnit version khác unit tests | Version framework khác nhau hoặc dependencies/constraints xung đột. | Pin version có chủ đích và dùng `dependencyInsight`. |
-| `jacocoTestReport` thiếu coverage integration tests | Task report chỉ gắn unit test. | Cấu hình custom/aggregation report theo JaCoCo Gradle docs. |
-| Test pass vì bị skip âm thầm | `onlyIf`/`enabled=false`, `-x integrationTest` hoặc env flag. | Xác minh task graph, reports và CI gate, không chỉ exit code. |
+| `./gradlew check` runs only unit tests | `integrationTest` is not wired into `check`. | Add `check.dependsOn(...)` or have CI invoke the suite directly. |
+| `./gradlew test` does not run integration tests | Intentional suite separation; `test` runs only the `test` source set. | Use `integrationTest` or `check` per policy; not an error. |
+| `shouldRunAfter(test)` set, yet `integrationTest` missing from graph | Ordering does not add dependencies. | Use `dependsOn` on the lifecycle or invoke the task directly. |
+| `mustRunAfter` set, yet the other test task does not run | `mustRunAfter` applies only when both tasks are selected. | Use `dependsOn` if the task must enter the graph. |
+| `Task 'integrationTest' not found` | Suite/task not registered, different name, or wrong project. | Check `tasks --all`, plugins, and `src/integrationTest`/task registration. |
+| `Cannot add a task with name 'integrationTest'` | Used JVM Test Suite and also manually registered a task with the same name. | Choose one model; never define both. |
+| `cannot find symbol TaskService` when compiling integration tests | Suite missing `implementation(project())` or manual source set lacks main output. | Add project dependency or wire `compileClasspath` properly. |
+| `NoClassDefFoundError` at test runtime | Missing runtime dependency/project output. | Inspect `integrationTestRuntimeClasspath`, `runtimeOnly`, and `Test` task classpath. |
+| JUnit `@Test` not discovered | Framework not selected or missing JUnit Platform/engine/launcher. | Suite: `useJUnitJupiter`; manual task: dependencies + `useJUnitPlatform`. |
+| `No tests found for given includes` | Wrong `--tests` package/class/method filter or wrong task selected. | Verify fully qualified class name and target task. |
+| Tests pass locally, fail in CI | CI lacks filesystem permissions, DB, Docker, JDK, or network. | Standardize environment and check readiness/permissions. |
+| Tests hang or run slowly | External resource not ready, overly long connection timeout, shared locks. | Add reasonable timeouts/readiness, isolation, logs, and limit parallelism if needed. |
+| Parallel integration tests corrupt data | Tests share hardcoded DB/schema/port/file. | Give each test its own resource/namespace or use managed resource locks. |
+| `INTEGRATION_OK` missing in terminal | `testLogging` does not show stdout, task is `UP-TO-DATE`, or didn't run. | Enable `showStandardStreams`, check reports, use rerun if needed. |
+| `build` takes unexpectedly long | `check` is wired to resource-heavy integration tests. | Choose opt-in policy or separate CI stage, and document it. |
+| `No matching toolchains found` | JDK 17 not found or provisioned. | Check `javaToolchains` and toolchain resolver/CI image. |
+| Suite has a different JUnit version than unit tests | Different framework versions or dependency/constraint conflict. | Pin versions intentionally and use `dependencyInsight`. |
+| `jacocoTestReport` lacks integration test coverage | Report task is wired only to unit `test`. | Configure custom/aggregated reports per JaCoCo Gradle docs. |
+| Tests pass due to silent skipping | `onlyIf`/`enabled=false`, `-x integrationTest`, or env flag. | Verify task graph, reports, and CI gate, not just exit code. |
 
-### 18.1. Lệnh điều tra có hệ thống
+### 18.1. Systematic Investigation Commands
 
 ```bash
-# Xem plugin/tasks và lifecycle graph:
+# Inspect plugins/tasks and lifecycle graph:
 ./gradlew tasks --all
 ./gradlew check --dry-run
 
-# Xem classpath của hai test scopes:
+# Inspect classpaths of both test scopes:
 ./gradlew dependencies --configuration testRuntimeClasspath
 ./gradlew dependencies --configuration integrationTestRuntimeClasspath
 
-# Chạy đúng test suite và chẩn đoán chi tiết:
+# Run the exact test suite and diagnose in detail:
 ./gradlew integrationTest --tests "demo.TaskServiceIntegrationTest"
 ./gradlew integrationTest --info
 ./gradlew integrationTest --stacktrace
 
-# Xem JVM và versions:
+# Inspect JVMs and versions:
 ./gradlew --version
 ./gradlew -q javaToolchains
 ```
 
-Khi chỉ định version dependency test sai, báo cáo `dependencies`/`dependencyInsight` giúp biết module nào được chọn. Nhưng `--dry-run` chỉ xác minh task selection, không thay thế chạy thật.
+When a wrong test dependency version is resolved, `dependencies`/`dependencyInsight` reports reveal which module was chosen. Remember that `--dry-run` only verifies task selection and never replaces real execution.
 
-### 18.2. Chiến lược khi unit PASS nhưng integration FAIL
+### 18.2. Strategy When Unit PASSES but Integration FAILS
 
-Phân loại nguyên nhân:
+Classify the root cause:
 
-1. **Classpath/compilation**: test không thấy production classes hoặc JUnit.
-2. **Test discovery**: classes/method/package/filter không đúng.
-3. **Environment**: database/port/credential/permission không đúng.
-4. **Functional behavior**: assertion fail, dữ liệu ghi/đọc sai, API contract thay đổi.
-5. **Isolation**: tests ảnh hưởng lẫn nhau hoặc phụ thuộc dữ liệu có sẵn.
-6. **Lifecycle graph**: task thực ra không chạy hoặc chạy nhầm module.
+1. **Classpath/compilation**: tests cannot see production classes or JUnit.
+2. **Test discovery**: incorrect classes/methods/packages/filters.
+3. **Environment**: incorrect database/port/credentials/permissions.
+4. **Functional behavior**: assertion failure, wrong persisted/read data, API contract drift.
+5. **Isolation**: tests interfere with one another or depend on pre-existing data.
+6. **Lifecycle graph**: the task did not actually run or ran in the wrong module.
 
-Sau khi phân loại, sửa đúng tầng; không thêm `--ignore-failures` hoặc `ignoreFailures = true` chỉ để CI xanh khi integration test là quality gate bắt buộc.
+Once classified, fix the right layer; do not add `--ignore-failures` or `ignoreFailures = true` just to turn CI green when integration tests are a mandatory quality gate.
 
-## 19. Các bài tập mở rộng
+## 19. Extension Exercises
 
-1. **Để test độc lập:** chạy `./gradlew test` và xác minh không có `integrationTest` trong task graph. Giải thích tại sao `shouldRunAfter` không khiến nó chạy.
-2. **Bật lifecycle:** chạy `./gradlew check --dry-run`, xác nhận có unit/integration tasks; rồi chạy `check` thật.
-3. **Thử sai dependency:** bỏ `implementation(project())` khỏi custom suite rồi chạy compile integration tests. Dự đoán lỗi class `TaskService` không tìm thấy; khôi phục dependency sau khi quan sát.
-4. **Thử isolation:** thêm một integration test khác với `@TempDir` của riêng nó; chạy `integrationTest` nhiều lần để kiểm tra không phụ thuộc state từ lần chạy trước.
-5. **Thử chính sách CI:** chuyển từ `check.dependsOn` luôn bật sang `-PwithIntegrationTests=true` opt-in, đối chiếu task graph ở hai chế độ.
-6. **Đổi Gradle DSL:** thay Kotlin bằng Groovy build script đã cung cấp mà không đổi Java sources, so sánh số tests được chạy.
-7. **Dùng Java 21 cho test:** cấu hình `javaLauncher` của suite và kiểm tra class files Java 17 vẫn chạy được trên JVM 21; nếu không cài JDK 21, giải quyết toolchain chứ không bỏ validation.
-8. **Thêm DB adapter:** viết test dùng Testcontainers và một database thực; bảo đảm resource readiness, cleanup và CI policy trước khi nối vào `check`.
-9. **Thêm báo cáo coverage:** cấu hình JaCoCo thu thập cả unit và integration test data, so sánh coverage riêng trước khi quyết định merge.
-10. **Kiểm tra build reproducibility:** dùng Gradle Wrapper, pin dependency versions, chạy integration test trong CI sạch và so sánh kết quả với local.
+1. **Keep tests independent:** run `./gradlew test` and verify `integrationTest` is not in the task graph. Explain why `shouldRunAfter` does not make it run.
+2. **Enable lifecycle:** run `./gradlew check --dry-run`, verify both unit and integration tasks appear, then run `check` for real.
+3. **Break a dependency intentionally:** remove `implementation(project())` from the custom suite and compile integration tests. Predict the missing `TaskService` compile error; restore the dependency after observing it.
+4. **Test isolation:** add another integration test with its own `@TempDir`; run `integrationTest` multiple times to verify it does not depend on state from prior runs.
+5. **Try CI policy:** switch from unconditional `check.dependsOn` to `-PwithIntegrationTests=true` opt-in and compare task graphs in both modes.
+6. **Switch Gradle DSL:** replace Kotlin with the provided Groovy build script without modifying Java sources, and compare executed test counts.
+7. **Use Java 21 for tests:** configure the suite's `javaLauncher` and verify Java 17 class files still run on JVM 21; if JDK 21 is not installed, resolve the toolchain rather than skipping validation.
+8. **Add a DB adapter:** write a test using Testcontainers and a real database; ensure resource readiness, cleanup, and CI policy before wiring into `check`.
+9. **Add coverage reporting:** configure JaCoCo to collect both unit and integration test data, comparing separate coverage before deciding to merge.
+10. **Verify build reproducibility:** use the Gradle Wrapper, pin dependency versions, run integration tests in clean CI, and compare results against local runs.
 
-## 20. Bảng tra nhanh
+## 20. Quick Reference Table
 
-| Câu hỏi | Câu trả lời |
+| Question | Answer |
 | --- | --- |
-| Dùng thư mục nào cho integration tests? | `src/integrationTest/java` và `src/integrationTest/resources` theo source set/suite. |
-| API hiện đại? | `testing.suites.register<JvmTestSuite>("integrationTest")` (Kotlin), `integrationTest(JvmTestSuite)` (Groovy). |
-| JVM Test Suite đã ổn định hoàn toàn chưa? | Gradle vẫn đánh dấu **incubating**; kiểm tra Wrapper và compatibility. |
-| Suite có tự thấy production code không? | Không đối với custom suite; thêm `dependencies { implementation(project()) }`. |
-| Suite có tự chọn JUnit Jupiter không? | Custom suite thường mặc định Jupiter; explicit `useJUnitJupiter("version")` giúp thống nhất. Built-in `test` nên chọn framework rõ. |
-| Suite có tự chạy cùng `check` không? | **Không**; thêm `tasks.named("check") { dependsOn(...) }` nếu muốn. |
-| Muốn chạy riêng integration tests? | `./gradlew integrationTest`. |
-| Muốn chạy cả unit/integration theo lifecycle? | `./gradlew check` hoặc `build` khi đã nối task. |
-| Muốn unit tests chạy trước nếu cả hai cùng được chọn? | `integrationTest.shouldRunAfter(test)`. |
-| `shouldRunAfter` có buộc unit test chạy không? | Không; chỉ là quy tắc ordering mềm. |
-| Muốn chính sách CI opt-in? | Không nối vô điều kiện; dùng property hoặc CI stage riêng với gate rõ. |
-| Không muốn JVM Test Suite DSL? | Tạo `SourceSet` + configurations + `Test` task thủ công. |
-| Chọn JUnit trong custom `Test`? | `useJUnitPlatform()` + test dependencies + launcher/engine. |
-| Chọn riêng một test? | `integrationTest --tests "package.Class.method"`. |
-| Xem lifecycle có task integrationTest chưa? | `./gradlew check --dry-run`. |
-| Xem kết quả? | `build/reports/tests/integrationTest/` và `build/test-results/integrationTest/`. |
-| Nếu CI không có Docker/DB? | Dùng filesystem test cho lab, hoặc provision service rõ ràng; không skip âm thầm. |
+| Which folder for integration tests? | `src/integrationTest/java` and `src/integrationTest/resources` by source set/suite. |
+| Modern API? | `testing.suites.register<JvmTestSuite>("integrationTest")` (Kotlin), `integrationTest(JvmTestSuite)` (Groovy). |
+| Is JVM Test Suite completely stable? | Gradle still marks it **incubating**; check your Wrapper and compatibility. |
+| Does a suite see production code automatically? | Not for custom suites; add `dependencies { implementation(project()) }`. |
+| Does a suite pick JUnit Jupiter automatically? | Custom suites usually default to Jupiter; explicit `useJUnitJupiter("version")` keeps versions consistent. Built-in `test` should select a framework explicitly. |
+| Does a suite run with `check` automatically? | **No**; add `tasks.named("check") { dependsOn(...) }` if desired. |
+| Want to run only integration tests? | `./gradlew integrationTest`. |
+| Want to run both unit and integration via lifecycle? | `./gradlew check` or `build` once wired. |
+| Want unit tests to run before integration tests when both are selected? | `integrationTest.shouldRunAfter(test)`. |
+| Does `shouldRunAfter` force unit tests to run? | No; it is only a soft ordering rule. |
+| Want an opt-in CI policy? | Do not wire unconditionally; use a property or a separate CI stage with a clear gate. |
+| Don't want the JVM Test Suite DSL? | Create a `SourceSet` + configurations + `Test` task manually. |
+| Selecting JUnit in a custom `Test` task? | `useJUnitPlatform()` + test dependencies + launcher/engine. |
+| Selecting a single test? | `integrationTest --tests "package.Class.method"`. |
+| Check whether the lifecycle includes `integrationTest`? | `./gradlew check --dry-run`. |
+| Inspect results? | `build/reports/tests/integrationTest/` and `build/test-results/integrationTest/`. |
+| What if CI lacks Docker/DB? | Use a filesystem test for labs, or provision the service explicitly; never skip silently. |
 
-**Kết luận:** Tạo source set/test suite riêng **chưa đủ** để tích hợp integration test vào quy trình bảo đảm chất lượng. Bạn cần **dependencies đúng, Test task thật, môi trường được kiểm soát và quyết định task graph rõ ràng**. Với Java project hiện đại, JVM Test Suite cung cấp DSL thuận tiện và tự cấu hình framework/targets; với build yêu cầu API ổn định hơn hoặc kiểm soát thủ công, có thể dùng `SourceSet + Test`. `dependsOn` quyết định task nào được chạy; `shouldRunAfter` chỉ hỗ trợ thứ tự; CI mới quyết định integration tests là gate bắt buộc ở giai đoạn nào.
+**Conclusion:** Creating a separate source set or test suite **is not enough** to integrate integration tests into a quality assurance workflow. You need **correct dependencies, a real `Test` task, controlled environments, and explicit task graph decisions**. For modern Java projects, JVM Test Suite provides a convenient DSL that configures frameworks and targets automatically; for builds requiring more stable APIs or manual control, use `SourceSet + Test`. `dependsOn` decides which tasks run; `shouldRunAfter` only helps with ordering; and CI determines at which stage integration tests act as a mandatory gate.
 
-### Tài liệu chính thức để đối chiếu
+### Official Documentation for Cross-Reference
 
-- [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): suites, dependencies, targets, `implementation(project())`, và ví dụ `check.dependsOn`.
-- [Gradle — Testing in Java and JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): `SourceSet + Test` thủ công, JUnit Platform, reports, integration tests.
-- [Gradle — Best Practices for Testing](https://docs.gradle.org/current/userguide/best_practices_testing.html): tách các loại test, TestKit và cấu hình test suites.
-- [Gradle — Test Task DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html): testClassesDirs, classpath, logging, filters, heap/forks.
-- [Gradle — Controlling Task Execution](https://docs.gradle.org/current/userguide/controlling_task_execution.html): dependsOn, mustRunAfter, shouldRunAfter, finalizedBy, onlyIf và task graph.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): source sets, configurations, test/check/build lifecycle.
-- [Gradle — JaCoCo Plugin](https://docs.gradle.org/current/userguide/jacoco_plugin.html): coverage cho các task Test khác nhau.
-- [Gradle — Java Test Fixtures Plugin](https://docs.gradle.org/current/userguide/java_testing.html#sec:java_test_fixtures): tái sử dụng test fixtures giữa suites/projects.
+- [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): suites, dependencies, targets, `implementation(project())`, and `check.dependsOn` examples.
+- [Gradle — Testing in Java and JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): manual `SourceSet + Test`, JUnit Platform, reports, integration tests.
+- [Gradle — Best Practices for Testing](https://docs.gradle.org/current/userguide/best_practices_testing.html): separating test types, TestKit, and configuring test suites.
+- [Gradle — Test Task DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html): `testClassesDirs`, `classpath`, logging, filters, heap/forks.
+- [Gradle — Controlling Task Execution](https://docs.gradle.org/current/userguide/controlling_task_execution.html): `dependsOn`, `mustRunAfter`, `shouldRunAfter`, `finalizedBy`, `onlyIf`, and the task graph.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): source sets, configurations, `test`/`check`/`build` lifecycle.
+- [Gradle — JaCoCo Plugin](https://docs.gradle.org/current/userguide/jacoco_plugin.html): coverage across different `Test` tasks.
+- [Gradle — Java Test Fixtures Plugin](https://docs.gradle.org/current/userguide/java_testing.html#sec:java_test_fixtures): reusing test fixtures across suites/projects.

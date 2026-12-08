@@ -1,229 +1,229 @@
-# Thiết kế lớp public, private và cô lập dữ liệu trên Alibaba Cloud
+# Designing Public, Private, and Data Isolation Tiers on Alibaba Cloud
 
-> **Chương:** Nền tảng mạng VPC
+> **Chapter:** VPC Networking Fundamentals
 >
 > **Module:** `CLOUD_PROVIDERS_ALIBABA`
 >
-> **Bối cảnh:** Tìm hiểu cách xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, phân quyền, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless và tích hợp sự kiện. Người học thực hành thiết kế hạ tầng an toàn, có khả năng mở rộng, giám sát và kiểm soát chi phí.
+> **Context:** Learn how to build and operate applications on Alibaba Cloud—from accounts, authorization, VPC, ECS, OSS, and databases to containers, serverless, and event integration. Learners practice designing secure, scalable, observable, and cost-controlled infrastructure.
 
-Khi triển khai một API Spring Boot, trình duyệt khách hàng cần gửi HTTPS đến ứng dụng; ứng dụng cần truy cập RDS và đọc/ghi object trên OSS; máy chủ có thể cần tải bản cập nhật hoặc gọi một API ngoài Internet. **Không phải thành phần nào cũng cần địa chỉ công khai.** Thiết kế mạng tốt xác định điểm vào Internet, đường đi nội bộ, nơi lưu dữ liệu, và cách chặn những luồng không nằm trong yêu cầu.
+When deploying a Spring Boot API, client browsers must send HTTPS requests to the application; the application must access RDS and read/write objects in OSS; and servers may need to download updates or call an external Internet API. **Not every component needs a public address.** Good network design defines Internet entry points, internal paths, where data resides, and how to block flows outside requirements.
 
-Bài này xây dựng kiến trúc **public (ingress) → private (application) → data (cô lập dữ liệu)** trên Alibaba Cloud VPC. Trọng tâm là phân lớp và kiểm chứng kết nối thực tế, bởi tên vSwitch `public` hoặc `private` không tự nó tạo ranh giới bảo mật.
+This lesson builds a **public (ingress) → private (application) → data (data isolation)** architecture on Alibaba Cloud VPC. The focus is on layering and verifying real connectivity, because naming a vSwitch `public` or `private` does not create a security boundary on its own.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích VPC, vSwitch, CIDR, Availability Zone (AZ), route table, Security Group và Network ACL.
-2. Phân biệt hướng lưu lượng *Internet vào* với hướng *tài nguyên trong VPC ra Internet*.
-3. Quy hoạch hai AZ với vSwitch cho ingress, app và dữ liệu, không có CIDR chồng lấn.
-4. Chọn Internet-facing ALB, EIP, Internet NAT Gateway, IPv4 Gateway và VPC endpoint đúng mục đích.
-5. Cấu hình chính sách nguồn–đích–cổng cho ALB → ECS → RDS và truy cập OSS.
-6. Nêu lý do mạng con dữ liệu còn cần IP whitelist, RAM/bucket policy và kiểm soát danh tính.
-7. Kiểm thử **ALLOW** và **DENY**, xác định nguyên nhân khi kết nối thất bại và theo dõi chi phí vận hành.
+1. Explain VPC, vSwitch, CIDR, Availability Zone (AZ), route table, Security Group, and Network ACL.
+2. Distinguish *inbound from Internet* traffic from *outbound from VPC resources to Internet* traffic.
+3. Plan two AZs with vSwitches for ingress, app, and data without overlapping CIDRs.
+4. Select Internet-facing ALB, EIP, Internet NAT Gateway, IPv4 Gateway, and VPC endpoints for the right purposes.
+5. Configure source–destination–port policies for ALB → ECS → RDS and OSS access.
+6. Explain why the data subnet still requires IP whitelists, RAM/bucket policies, and identity controls.
+7. Test **ALLOW** and **DENY** cases, identify causes when connections fail, and monitor operational costs.
 
-## 2. Bắt đầu từ lưu lượng và yêu cầu bảo vệ
+## 2. Start from Traffic Flows and Protection Requirements
 
-Giả sử hệ thống có API Spring Boot ở ECS, RDS MySQL lưu giao dịch, OSS lưu hình ảnh và ALB phục vụ lưu lượng web:
+Suppose a system has a Spring Boot API on ECS, RDS MySQL storing transactions, OSS storing images, and ALB serving web traffic:
 
-| Nguồn | Đích | Cổng/giao thức | Yêu cầu |
+| Source | Destination | Port/Protocol | Requirement |
 |---|---|---|---|
-| Khách hàng Internet | ALB | HTTPS/443 | **Cho phép** |
-| ALB | ECS API | TCP/8080 qua mạng nội bộ | **Cho phép** từ backend source hợp lệ |
-| Internet | ECS API trực tiếp | TCP/8080 hoặc SSH/22 | **Từ chối** |
-| ECS API | RDS MySQL | TCP/3306 qua internal endpoint | **Cho phép** từ nguồn ứng dụng hợp lệ |
-| Internet | RDS | TCP/3306 | **Từ chối**, không cấp public endpoint |
-| ECS API | OSS | HTTPS bằng private/internal endpoint | **Cho phép** theo RAM và bucket policy |
-| RAM principal không được cấp quyền | Bucket OSS private | `GetObject` | **Từ chối** |
-| ECS API | API bên ngoài, nếu cần | HTTPS/443 qua SNAT | **Cho phép outbound có kiểm soát** |
-| ECS khác không thuộc nhóm ứng dụng | RDS | TCP/3306 | **Từ chối** |
-| Nhân viên vận hành | ECS | Kênh quản trị riêng | Chỉ qua cách quản trị được ủy quyền |
+| Internet clients | ALB | HTTPS/443 | **Allow** |
+| ALB | ECS API | TCP/8080 via internal network | **Allow** from valid backend source |
+| Internet | ECS API directly | TCP/8080 or SSH/22 | **Deny** |
+| ECS API | RDS MySQL | TCP/3306 via internal endpoint | **Allow** from valid application source |
+| Internet | RDS | TCP/3306 | **Deny**; do not provision public endpoint |
+| ECS API | OSS | HTTPS via private/internal endpoint | **Allow** per RAM and bucket policy |
+| Unauthorized RAM principal | Private OSS bucket | `GetObject` | **Deny** |
+| ECS API | External API, if needed | HTTPS/443 via SNAT | **Allow controlled outbound** |
+| Other ECS outside app group | RDS | TCP/3306 | **Deny** |
+| Operations staff | ECS | Dedicated admin channel | Only via authorized admin method |
 
-Có bốn lớp cần xét riêng: **địa chỉ và route**, **lọc lưu lượng**, **xác thực danh tính**, **quyền trên dữ liệu**. Một ECS chỉ có IP `10.x.x.x` không đồng nghĩa nó không thể ra Internet; một RDS có private endpoint cũng không đương nhiên từ chối mọi máy trong VPC. Cả hai đều phụ thuộc các kiểm soát bổ sung.
+Four layers must be evaluated separately: **addressing and routes**, **traffic filtering**, **identity authentication**, and **data permissions**. An ECS having only a `10.x.x.x` IP does not mean it cannot reach the Internet; an RDS with a private endpoint does not automatically deny every host in the VPC. Both depend on additional controls.
 
-## 3. Khái niệm cốt lõi của Alibaba Cloud VPC
+## 3. Core Concepts of Alibaba Cloud VPC
 
-### 3.1. VPC, vSwitch và Local route
+### 3.1. VPC, vSwitch, and Local Routes
 
-- **VPC:** mạng ảo cô lập theo **Region**, có dải địa chỉ mạng riêng, vRouter, các vSwitch và bảng định tuyến.
-- **vSwitch:** một subnet thuộc **một AZ** của VPC. ECS và tài nguyên hỗ trợ có địa chỉ IP riêng được cấp trong vSwitch.
-- **Route table:** quyết định next hop tới một CIDR đích; mỗi vSwitch gắn với một route table. System route table tạo sẵn cho VPC, có thể dùng thêm custom route table để khác biệt đường đi.
-- **Local route:** tuyến hệ thống giúp những vSwitch thuộc cùng VPC trao đổi lưu lượng riêng khi các cơ chế kiểm soát khác cho phép.
-- **Security Group (SG):** firewall ảo gắn ECS/ENI được hỗ trợ, kiểm tra inbound/outbound; **stateful**.
-- **Network ACL (NACL):** kiểm soát mạng ở mức vSwitch với phạm vi ENI được hỗ trợ; **stateless**.
+- **VPC:** A **Region**-isolated virtual network with private address ranges, a vRouter, vSwitches, and route tables.
+- **vSwitch:** A subnet belonging to **one AZ** of a VPC. ECS instances and supported resources receive private IP addresses allocated from the vSwitch.
+- **Route table:** Determines the next hop to a destination CIDR; each vSwitch attaches to one route table. A system route table is created by default for the VPC, and custom route tables can differentiate paths.
+- **Local route:** A system route enabling vSwitches in the same VPC to exchange private traffic when other control mechanisms permit.
+- **Security Group (SG):** Virtual firewall attached to supported ECS/ENIs, inspecting inbound/outbound traffic; **stateful**.
+- **Network ACL (NACL):** Network control at the vSwitch level for supported ENI scope; **stateless**.
 
-**Hệ quả quan trọng:** đặt ECS app ở `vsw-app` và RDS ở `vsw-data` **không tự động chặn** app hoặc những máy khác trong VPC kết nối đến data. Các Local route vẫn tồn tại. Cần cấu hình whitelist RDS, SG, ACL (nếu có tác dụng trên đúng tài nguyên) và quyền truy cập dữ liệu.
+**Key implication:** placing app ECS in `vsw-app` and RDS in `vsw-data` **does not automatically block** the app or other hosts in the VPC from reaching data. Local routes still exist. You must configure RDS whitelists, SGs, ACLs (where effective on the exact resource), and data access permissions.
 
-### 3.2. Khi nào một vSwitch được xem là public/private?
+### 3.2. When Is a vSwitch Considered Public vs. Private?
 
-Với Alibaba Cloud, `public`/`private` thường mô tả **mục đích và kết nối thực tế** của phân đoạn:
+In Alibaba Cloud, `public`/`private` generally describes the **intent and actual connectivity** of a segment:
 
-- Tài nguyên có public IP/EIP hoặc Internet-facing endpoint hay không?
-- Route table có đường đến Internet, NAT hay IPv4 Gateway không?
-- SG, NACL, listener và chính sách dịch vụ có mở cho Internet không?
-- Có IPv6 public, DNAT, proxy, VPN hoặc kết nối ngoài VPC khác không?
+- Do resources have public IPs/EIPs or Internet-facing endpoints?
+- Does the route table have a path to the Internet, NAT, or an IPv4 Gateway?
+- Are SGs, NACLs, listeners, and service policies open to the Internet?
+- Are there public IPv6, DNAT, proxies, VPNs, or other external VPC connections?
 
-Trong mô hình dùng **IPv4 Gateway**, tài liệu Alibaba Cloud định nghĩa *public vSwitch* có tuyến `0.0.0.0/0` đến IPv4 Gateway; *private vSwitch* không có tuyến như vậy. Tài nguyên private cần outbound có thể có route tới Internet NAT Gateway. Mô hình này **không đồng nghĩa** mọi VPC đều đã bật IPv4 Gateway: ở các cấu hình khác, cách kết nối bằng EIP/public endpoint có thể khác.
+In the model using an **IPv4 Gateway**, Alibaba Cloud documentation defines a *public vSwitch* as having a `0.0.0.0/0` route to the IPv4 Gateway, and a *private vSwitch* as lacking such a route. Private resources needing outbound access may have a route to an Internet NAT Gateway. This model **does not mean** every VPC has IPv4 Gateway enabled: in other configurations, EIP/public endpoint connectivity behaves differently.
 
-Không đổi route hoặc bật IPv4 Gateway trong VPC đang phục vụ người dùng khi chưa đánh giá kỹ: kích hoạt gateway làm thay đổi chế độ truy cập Internet và có thể gây mất kết nối nếu cấu hình không phù hợp.
+Do not change routes or enable an IPv4 Gateway in a live VPC serving users without careful evaluation: activating the gateway changes Internet access mode and can break connectivity if misconfigured.
 
-**Đừng phân loại chỉ bằng tên.** Một ECS ở `vsw-private` nhưng có EIP, inbound mở rộng và đường công khai hợp lệ vẫn có thể bị truy cập trực tiếp. Một ECS không có EIP nhưng có SNAT được phép có thể **tự kết nối ra ngoài** mà không nhận các kết nối do Internet khởi tạo.
+**Never classify by name alone.** An ECS in `vsw-private` that has an EIP, wide inbound rules, and a valid public path can still be reached directly. An ECS without an EIP yet covered by SNAT can **initiate outbound connections** without accepting Internet-initiated inbound connections.
 
-## 4. Kiến trúc ba lớp cho ứng dụng Spring Boot
+## 4. Three-Tier Architecture for a Spring Boot Application
 
 ```mermaid
 flowchart TB
-    Client["Khách hàng Internet"] -->|"HTTPS :443"| ALB["Internet-facing ALB\nPublic ingress"]
+    Client["Internet Client"] -->|"HTTPS :443"| ALB["Internet-facing ALB\nPublic ingress"]
     ALB -->|"TCP :8080 private"| AppA["ECS API Zone A\nPrivate application"]
     ALB -->|"TCP :8080 private"| AppB["ECS API Zone B\nPrivate application"]
     AppA -->|"TCP :3306 internal"| DB["RDS MySQL HA\nPrivate endpoint + IP whitelist"]
     AppB -->|"TCP :3306 internal"| DB
-    AppA -->|"HTTPS + RAM role"| OSS["OSS bucket private\nInternal/gateway endpoint"]
+    AppA -->|"HTTPS + RAM role"| OSS["Private OSS bucket\nInternal/gateway endpoint"]
     AppB -->|"HTTPS + RAM role"| OSS
-    AppA -->|"Outbound nếu cần"| NAT["Internet NAT Gateway\nSNAT + EIP"]
-    AppB -->|"Outbound nếu cần"| NAT
-    NAT -->|"HTTPS"| External["API bên ngoài"]
-    Admin["Quản trị viên"] -.->|"VPN hoặc kênh được ủy quyền"| Manage["Kênh quản trị riêng"]
+    AppA -->|"Outbound if needed"| NAT["Internet NAT Gateway\nSNAT + EIP"]
+    AppB -->|"Outbound if needed"| NAT
+    NAT -->|"HTTPS"| External["External API"]
+    Admin["Administrator"] -.->|"VPN or authorized channel"| Manage["Private admin channel"]
     Manage -.-> AppA
     Manage -.-> AppB
 ```
 
-Mô hình có các ranh giới:
+The model defines clear boundaries:
 
-| Lớp | Thành phần | Quy tắc |
+| Tier | Components | Rules |
 |---|---|---|
-| **Public ingress** | Internet-facing ALB, HTTPS listener, chứng chỉ TLS | Chỉ tiếp nhận những cổng/dịch vụ công khai được duyệt |
-| **Private application** | ECS/ACK workload ở các vSwitch riêng | Không gắn EIP từng backend; nhận từ ALB, giao tiếp dữ liệu nội bộ |
-| **Data** | RDS trong VPC, OSS bucket private qua endpoint | Không có public RDS endpoint; dữ liệu kiểm soát theo IP, danh tính và policy |
-| **Management** | VPN/bastion/giải pháp quản trị được hỗ trợ | IAM/RAM, MFA, audit; không mở SSH công khai cho mọi ECS |
+| **Public ingress** | Internet-facing ALB, HTTPS listener, TLS certificate | Expose only approved public ports/services |
+| **Private application** | ECS/ACK workloads in private vSwitches | No EIP per backend; receive from ALB, communicate with data internally |
+| **Data** | RDS inside VPC, private OSS bucket via endpoint | No public RDS endpoint; data controlled by IP, identity, and policy |
+| **Management** | VPN/bastion/supported management solution | IAM/RAM, MFA, audit; no public SSH on all ECS instances |
 
-ALB được lựa chọn vì ứng dụng có lưu lượng HTTP(S) công khai; nếu workload thuần TCP hoặc chỉ phục vụ nội bộ, xem xét NLB hoặc internal-facing load balancer phù hợp. Nếu dùng container hoặc serverless, thay ECS bằng cơ chế kết nối VPC mà ACK, SAE hoặc Function Compute hỗ trợ.
+ALB is chosen because the application handles public HTTP(S) traffic; if the workload is pure TCP or internal-only, consider NLB or an internal-facing load balancer. If using containers or serverless, replace ECS with the VPC connectivity mechanism supported by ACK, SAE, or Function Compute.
 
-### 4.1. Phân bổ CIDR và hai AZ
+### 4.1. CIDR Allocation and Two AZs
 
-Ví dụ quy hoạch VPC `10.42.0.0/16`:
+Example plan for VPC `10.42.0.0/16`:
 
-| AZ | Mục đích | Tên vSwitch | CIDR | Ví dụ tài nguyên |
+| AZ | Purpose | vSwitch Name | CIDR | Example Resources |
 |---|---|---|---|---|
 | Zone A | Public ingress | `vsw-ingress-a` | `10.42.0.0/24` | ALB zone attachment |
 | Zone B | Public ingress | `vsw-ingress-b` | `10.42.1.0/24` | ALB zone attachment |
 | Zone A | Application | `vsw-app-a` | `10.42.10.0/24` | ECS API A |
 | Zone B | Application | `vsw-app-b` | `10.42.11.0/24` | ECS API B |
-| Zone A | Data | `vsw-data-a` | `10.42.20.0/24` | Tài nguyên dữ liệu được hỗ trợ |
-| Zone B | Data | `vsw-data-b` | `10.42.21.0/24` | Phương án data HA phù hợp |
-| Tùy chọn | Management | `vsw-mgmt` | `10.42.30.0/24` | Công cụ quản trị nội bộ |
+| Zone A | Data | `vsw-data-a` | `10.42.20.0/24` | Supported data resources |
+| Zone B | Data | `vsw-data-b` | `10.42.21.0/24` | Appropriate HA data plan |
+| Optional | Management | `vsw-mgmt` | `10.42.30.0/24` | Internal admin tools |
 
-Các dải trên minh họa, **không phải cấu hình mặc định**. Trước khi tạo phải xác nhận không trùng CIDR của VPC khác, IDC/on-prem, VPN, CEN/Transit Router và đủ IP cho mở rộng. Với ACK, tính nhu cầu IP của worker, Pod, ENI và quy trình rolling update, không áp dụng `/24` máy móc.
+The ranges above are illustrative, **not a default configuration**. Before creating them, verify there is no overlap with other VPCs, IDC/on-prem, VPN, or CEN/Transit Router, and ensure sufficient IPs for scaling. For ACK, calculate IP requirements for workers, Pods, ENIs, and rolling updates rather than mechanically using `/24`.
 
-VPC là tài nguyên cấp Region, vSwitch là tài nguyên cấp Zone. Hai Zone giảm phụ thuộc sự cố một Zone nhưng **không tự động** làm RDS hay backend có HA: còn cần cấu hình sản phẩm, health check, số lượng instance, replication và failover.
+VPC is a Region-level resource, while vSwitch is a Zone-level resource. Two Zones reduce dependency on a single Zone outage, yet **do not automatically** make RDS or backends HA: you still need product configuration, health checks, instance count, replication, and failover.
 
-## 5. Route table: phân biệt đường vào và đường ra
+## 5. Route Tables: Separating Inbound and Outbound Paths
 
-### 5.1. Các loại tuyến thường gặp
+### 5.1. Common Route Types
 
-| Route đích | Next hop | Công dụng |
+| Destination Route | Next Hop | Purpose |
 |---|---|---|
-| CIDR các vSwitch thuộc VPC | `Local` (system route) | Giao tiếp nội bộ giữa subnet |
-| `0.0.0.0/0` | Internet NAT Gateway | Outbound qua SNAT cho phân đoạn được cấu hình |
-| `0.0.0.0/0` | IPv4 Gateway (khi dùng tính năng này) | Truy cập Internet theo phương án public vSwitch |
-| CIDR mạng on-prem hoặc VPC khác | VPN/peering/Transit Router tùy kiến trúc | Kết nối riêng/hybrid đa mạng |
-| Prefix đích dịch vụ cloud được hỗ trợ | VPC gateway endpoint / tuyến dịch vụ | Truy cập OSS hoặc dịch vụ private theo tính năng |
+| VPC vSwitch CIDRs | `Local` (system route) | Internal communication between subnets |
+| `0.0.0.0/0` | Internet NAT Gateway | Outbound via SNAT for configured segments |
+| `0.0.0.0/0` | IPv4 Gateway (when using this feature) | Internet access per public vSwitch pattern |
+| On-prem or other VPC CIDR | VPN/peering/Transit Router per architecture | Multi-network private/hybrid connectivity |
+| Supported cloud service destination prefix | VPC gateway endpoint / service route | Access OSS or private services as supported |
 
-**Mỗi vSwitch chỉ gắn một route table tại một thời điểm**, nhưng nhiều vSwitch có thể dùng chung một bảng. Để app và data có default route khác nhau, gắn custom route table riêng cho từng nhóm.
+**Each vSwitch attaches to only one route table at a time**, though multiple vSwitches can share a single table. To give app and data different default routes, attach separate custom route tables to each group.
 
-### 5.2. Ví dụ route table theo lớp
+### 5.2. Sample Route Tables by Tier
 
-| Route table | vSwitch sử dụng | Default route ví dụ | Ý định |
+| Route Table | vSwitches Using It | Example Default Route | Intent |
 |---|---|---|---|
-| `rt-ingress` | `vsw-ingress-a/b` | Đến IPv4 Gateway **nếu thiết kế bật IPv4 Gateway** | Internet-facing ingress |
-| `rt-app` | `vsw-app-a/b` | Đến Internet NAT Gateway **nếu cần gọi Internet** | Application outbound qua SNAT |
-| `rt-data` | `vsw-data-a/b` | **Không cấp** default route ra Internet | Không tạo outbound công khai không cần thiết |
-| `rt-mgmt` | `vsw-mgmt` | VPN/NAT/đường riêng theo quy định | Quản trị có kiểm soát |
+| `rt-ingress` | `vsw-ingress-a/b` | To IPv4 Gateway **if design enables IPv4 Gateway** | Internet-facing ingress |
+| `rt-app` | `vsw-app-a/b` | To Internet NAT Gateway **if Internet calls are needed** | Application outbound via SNAT |
+| `rt-data` | `vsw-data-a/b` | **Do not add** default Internet route | Avoid unnecessary public outbound |
+| `rt-mgmt` | `vsw-mgmt` | VPN/NAT/private path per policy | Controlled management |
 
-Bảng trên là **mẫu kiến trúc**, cần điều chỉnh theo cách EIP/ALB/IPv4 Gateway hoạt động ở tài khoản và Region thực tế. Trường hợp không bật IPv4 Gateway, không thêm tuyến tới một gateway không tồn tại. Khi tự thay đổi route `0.0.0.0/0` của system route table, tất cả vSwitch đang gắn bảng đó có thể bị ảnh hưởng.
+This table is an **architectural template** and must be adapted to how EIP/ALB/IPv4 Gateway operate in the actual account and Region. If IPv4 Gateway is not enabled, do not add a route pointing to a nonexistent gateway. Modifying `0.0.0.0/0` on the system route table can affect every vSwitch attached to it.
 
-**Không có default route tới Internet chưa đủ cô lập data**: Local route giữa vSwitch vẫn tồn tại, vì thế cần thêm chính sách trên dịch vụ dữ liệu.
+**Lacking a default route to the Internet is not enough to isolate data**: Local routes between vSwitches still exist, so policies on the data services themselves remain necessary.
 
-## 6. Lớp public: thiết kế Internet-facing ALB
+## 6. Public Tier: Designing an Internet-Facing ALB
 
-Để khách hàng truy cập API:
+To serve API clients:
 
-1. Tạo **Internet-facing ALB** tại Region phù hợp, chọn hai Zone/vSwitch được hỗ trợ.
-2. Tạo listener **HTTPS/443**, cấu hình chứng chỉ TLS hợp lệ cho hostname.
-3. Tạo server group nhận backend ECS ở private IP và cổng `8080`.
-4. Cấu hình health check đến endpoint thích hợp, ví dụ `/actuator/health/readiness` (điều chỉnh theo Spring Boot Actuator, quyền truy cập và logic health thực tế).
-5. Cho phép ALB kết nối đến backend qua SG/ACL thích hợp, kiểm tra đúng source IP hoặc khả năng tham chiếu SG của ALB.
-6. Bật logging/giám sát và bảo vệ ứng dụng (xác thực, WAF, rate limiting) theo nhu cầu.
+1. Create an **Internet-facing ALB** in the right Region, selecting two supported Zones/vSwitches.
+2. Create an **HTTPS/443** listener and configure a valid TLS certificate for the hostname.
+3. Create a server group containing the backend ECS instances at their private IPs and port `8080`.
+4. Configure health checks against a suitable endpoint, such as `/actuator/health/readiness` (adjust for Spring Boot Actuator, access controls, and real health logic).
+5. Allow ALB to reach backends via proper SGs/ACLs, checking exact source IPs or ALB SG reference support.
+6. Enable logging/monitoring and application protection (authentication, WAF, rate limiting) as required.
 
-**Internet-facing ALB** có khả năng truy cập công khai và nội bộ; **internal-facing ALB** chỉ truy cập qua mạng riêng. ALB loại public có thể phát sinh phí instance, LCU, EIP và traffic Internet. Backend ECS không cần EIP để phục vụ request do ALB chuyển tiếp.
+An **Internet-facing ALB** is reachable both publicly and internally; an **internal-facing ALB** is reachable only over private networks. Public ALBs can incur instance, LCU, EIP, and Internet traffic charges. Backend ECS instances do not need EIPs to serve requests forwarded by ALB.
 
-Với backend API, không mở `0.0.0.0/0:8080` chỉ vì ALB health check đang lỗi. Trước tiên xác định phương thức ALB gửi request đến backend và chỉnh đúng SG/ACL/port.
+For backend APIs, never open `0.0.0.0/0:8080` merely because ALB health checks are failing. First determine how ALB sends requests to backends and adjust the exact SG/ACL/port.
 
-## 7. Lớp private: outbound qua Internet NAT Gateway
+## 7. Private Tier: Outbound via Internet NAT Gateway
 
-Private ECS đôi khi cần tải bản cập nhật hoặc gọi API đối tác bên ngoài. **Internet NAT Gateway với SNAT** cho phép các nguồn private chia sẻ một hoặc nhiều EIP cho outbound.
+Private ECS instances sometimes need to download updates or call external partner APIs. An **Internet NAT Gateway with SNAT** lets private sources share one or more EIPs for outbound traffic.
 
-Các bước logic:
+Logical steps:
 
-1. Tạo Internet NAT Gateway và gắn EIP theo khả năng/quy mô cần thiết.
-2. Tạo **SNAT entry** khớp vSwitch hoặc ECS nguồn, ví dụ hai CIDR `10.42.10.0/24` và `10.42.11.0/24`.
-3. Với custom `rt-app`, tạo route `0.0.0.0/0`, next hop là NAT Gateway. Với system route table, kiểm tra cơ chế tự thêm route và trạng thái hiện có.
-4. Kiểm SG outbound cho HTTPS hoặc những đích đã được duyệt.
-5. Từ ECS API, kiểm tra egress IP; thông thường sẽ thấy EIP của NAT.
-6. Không tự tạo SNAT cho `vsw-data-a/b` nếu data tier không cần Internet.
+1. Create an Internet NAT Gateway and attach EIPs matching required capacity/scale.
+2. Create **SNAT entries** matching the source vSwitches or ECS instances—for example, `10.42.10.0/24` and `10.42.11.0/24`.
+3. In custom `rt-app`, add route `0.0.0.0/0` with the NAT Gateway as next hop. For system route tables, inspect auto-added routes and current state.
+4. Check SG outbound rules for HTTPS or approved destinations.
+5. From the API ECS, verify egress IP; typically it shows the NAT's EIP.
+6. Do not create SNAT entries for `vsw-data-a/b` if the data tier does not require Internet access.
 
-**Hai điều kiện đều cần:** route trỏ NAT và SNAT entry khớp nguồn. Nếu tạo thêm vSwitch mới, SNAT entry có thể **không tự động** bao phủ vSwitch đó, khiến route tồn tại mà ECS vẫn không kết nối được.
+**Both conditions are necessary:** a route pointing to NAT and an SNAT entry matching the source. If you add a new vSwitch later, SNAT entries may **not automatically** cover it, leaving the route in place while ECS instances still fail to reach the Internet.
 
-**SNAT khác DNAT:** SNAT xử lý kết nối **khởi tạo từ bên trong ra ngoài**. Nó không tự mở đường để Internet chủ động kết nối vào ECS. DNAT là ánh xạ inbound khác, chỉ tạo khi thật sự cần và có phê duyệt kỹ thuật. Với HTTP(S) ứng dụng, ưu tiên ALB làm ingress.
+**SNAT vs. DNAT:** SNAT handles connections **initiated from inside going outward**. It does not open a path for the Internet to initiate inbound connections to ECS. DNAT is a separate inbound mapping, created only when genuinely required and technically approved. For application HTTP(S), prefer ALB as ingress.
 
-Khi sử dụng cùng **IPv4 Gateway**, NAT cần cấu hình tương thích (ví dụ mode NAT theo tài liệu sản phẩm) và route private phải dẫn đúng đến NAT. Không bật IPv4 Gateway trên VPC đang chạy mà chưa kiểm thử ảnh hưởng tới toàn bộ đường vào/ra.
+When used alongside **IPv4 Gateway**, NAT requires compatible configuration (such as NAT mode per product documentation) and private routes must point properly to NAT. Never enable IPv4 Gateway on a running VPC without testing its impact on all inbound/outbound paths.
 
-## 8. Security Group và Network ACL: hai phạm vi khác nhau
+## 8. Security Groups and Network ACLs: Two Different Scopes
 
-### 8.1. Security Group cho ECS ứng dụng
+### 8.1. Security Group for Application ECS
 
-Security Group (**stateful**) bảo vệ các ECS/ENI được hỗ trợ. Khi một phiên được cho phép đi vào ECS, phản hồi trong phiên được xử lý theo trạng thái kết nối.
+Security Groups (**stateful**) protect supported ECS/ENIs. When a session is permitted into an ECS, replies within that session are handled via connection state.
 
-| Đối tượng | Chiều | Protocol/port | Nguồn hoặc đích dự kiến | Mục tiêu |
+| Target | Direction | Protocol/Port | Expected Source or Destination | Objective |
 |---|---|---|---|---|
-| ALB | Inbound | TCP/443 | Internet đến listener | Cho phép |
-| `sg-app-api` | Inbound | TCP/8080 | Nguồn backend của ALB được xác nhận theo sản phẩm | Cho phép |
-| `sg-app-api` | Inbound | TCP/8080 | Các nguồn khác | Không cấp rule |
-| `sg-app-api` | Inbound | TCP/22 hoặc 3389 | Internet | Không cấp rule |
-| `sg-app-api` | Outbound | TCP/3306 | RDS internal endpoint/IP phù hợp | Cho phép |
-| `sg-app-api` | Outbound | TCP/443 | OSS endpoint hoặc API được duyệt | Cho phép theo yêu cầu |
-| `sg-app-api` | Outbound | Không liên quan nhiệm vụ | Những đích khác | Giới hạn nếu policy cho phép |
+| ALB | Inbound | TCP/443 | Internet to listener | Allow |
+| `sg-app-api` | Inbound | TCP/8080 | ALB backend source confirmed per product | Allow |
+| `sg-app-api` | Inbound | TCP/8080 | Other sources | Do not add rule |
+| `sg-app-api` | Inbound | TCP/22 or 3389 | Internet | Do not add rule |
+| `sg-app-api` | Outbound | TCP/3306 | RDS internal endpoint/appropriate IP | Allow |
+| `sg-app-api` | Outbound | TCP/443 | OSS endpoint or approved API | Allow per requirement |
+| `sg-app-api` | Outbound | Unrelated to workload | Other destinations | Restrict if policy permits |
 
-Nguồn backend của ALB phải được xác nhận theo loại ALB, cấu hình chuyển tiếp và hỗ trợ security-group reference tại Region. Không suy đoán rằng source IP luôn là vSwitch của ALB hoặc IP khách hàng. Kiểm tra log/flow nếu cần.
+The ALB backend source must be verified based on ALB type, forwarding configuration, and security-group reference support in that Region. Do not guess that the source IP is always the ALB vSwitch or client IP. Inspect logs/flows if needed.
 
-Nếu SG đang có một rule outbound `0.0.0.0/0` rộng từ trước, **thêm allow hẹp không thu hồi allow rộng**. Rà soát các rule hiện có và các SG cùng gắn trên tài nguyên.
+If an SG already has a broad outbound `0.0.0.0/0` rule, **adding a narrow allow rule does not revoke the broad allow**. Review existing rules and all SGs attached concurrently to the resource.
 
-### 8.2. Network ACL ở mức vSwitch
+### 8.2. Network ACL at the vSwitch Level
 
-Network ACL (**stateless**) áp dụng cho ENI nằm trong vSwitch theo phạm vi dịch vụ hỗ trợ, dùng rule ingress/egress có thứ tự ưu tiên. Phải cho phép cả **request và return traffic**; ví dụ TCP/8080 inbound có thể cần rule outbound tới dải cổng tạm thời (*ephemeral ports*) của client. ACL sai chiều trả lời làm kết nối timeout dù SG đã cho phép.
+Network ACLs (**stateless**) apply to ENIs inside a vSwitch within supported service scope, using prioritized ingress/egress rules. Both **request and return traffic** must be allowed; for example, inbound TCP/8080 may need an outbound rule to the client's *ephemeral ports*. A misconfigured ACL return direction causes connection timeouts even when SGs allow it.
 
-| Khác biệt | Security Group | Network ACL |
+| Difference | Security Group | Network ACL |
 |---|---|---|
-| Phạm vi | ECS/ENI hỗ trợ | ENI ở vSwitch liên kết |
-| Stateful | Có | Không |
-| Lưu lượng trả lời | Xử lý theo state | Cần rule phù hợp chiều ngược |
-| Mục đích | Kiểm soát chi tiết workload | Guardrail ở phân đoạn |
-| Cần lưu ý | Rule Allow/Deny và nhiều SG | Ưu tiên, chiều, cổng phản hồi, phạm vi ENI |
+| Scope | Supported ECS/ENI | ENIs in associated vSwitch |
+| Stateful | Yes | No |
+| Return traffic | Handled by state | Needs matching reverse rule |
+| Purpose | Fine-grained workload control | Segment guardrail |
+| Things to watch | Allow/Deny rules and multiple SGs | Priority, direction, return ports, ENI scope |
 
-**Hạn chế quan trọng của NACL:** theo Alibaba Cloud, tính năng không kiểm soát trực tiếp **RDS và CLB**, vì các tài nguyên này không dùng ENI thuộc phạm vi NACL nói trên. NACL cũng không chặn traffic giữa các ECS trong cùng vSwitch theo cách một firewall giữa mọi máy có thể làm. Với RDS, dùng **IP whitelist/VPC** của dịch vụ và xác thực database.
+**Important NACL limitation:** according to Alibaba Cloud, NACLs do not directly control **RDS and CLB**, because those resources do not use ENIs within the NACL enforcement scope described above. NACLs also do not block traffic between ECS instances inside the same vSwitch the way a host-to-host firewall would. For RDS, use the service's **IP whitelist/VPC** and database authentication.
 
-## 9. Lớp dữ liệu RDS: private endpoint, IP whitelist, tài khoản SQL
+## 9. RDS Data Tier: Private Endpoint, IP Whitelist, SQL Accounts
 
-Để RDS MySQL chỉ phục vụ ứng dụng:
+To ensure RDS MySQL serves only the application:
 
-1. Chọn RDS chạy trong VPC phù hợp, vSwitch/Zone theo khả năng engine; chọn phương án HA khi cần.
-2. Dùng **internal endpoint** của RDS; không tạo public endpoint nếu không có yêu cầu sử dụng rõ ràng.
-3. Tại **IP whitelist**, chỉ cấp IP riêng của ECS API hoặc CIDR nguồn ứng dụng thật sự cần, ví dụ `10.42.10.0/24`, `10.42.11.0/24` trong lab.
-4. Khi hệ thống có ít máy với IP ổn định, có thể dùng tập IP cụ thể để thu hẹp thay vì toàn CIDR.
-5. Dùng database user ít quyền, TLS, quản lý secret và rotation theo khả năng dịch vụ.
-6. Với job migration, cấp đường đi và whitelist tạm thời cho danh tính/tài nguyên có nhiệm vụ, sau đó thu hồi.
+1. Deploy RDS in the appropriate VPC and vSwitch/Zone per engine capabilities; choose an HA option when needed.
+2. Use the RDS **internal endpoint**; do not create a public endpoint unless there is an explicit, approved requirement.
+3. In the **IP whitelist**, allow only the API ECS private IPs or genuinely needed application source CIDRs—for example `10.42.10.0/24` and `10.42.11.0/24` in the lab.
+4. When the system has a small number of hosts with stable IPs, use the specific IP set to narrow beyond the full CIDR.
+5. Use least-privilege database users, TLS, secret management, and rotation per service capabilities.
+6. For migration jobs, grant temporary paths and whitelists only for the responsible identity/resource, then revoke afterward.
 
-Ví dụ cấu hình Spring Boot dưới đây để lại **placeholder**, không đưa mật khẩu thật vào file:
+The Spring Boot configuration example below uses **placeholders**; never put real passwords into files:
 
 ```yaml
 spring:
@@ -233,25 +233,25 @@ spring:
     password: <PASSWORD_FROM_SECRET_STORE>
 ```
 
-Trong triển khai thật, đọc các giá trị nhạy cảm từ secret manager hoặc biến môi trường bảo vệ và cấu hình xác minh TLS theo JDBC driver/certificate của RDS. **Whitelist không thay thế quyền SQL** và không cho phép tự động tạo kết nối từ nguồn không có route.
+In real deployments, read sensitive values from a secret manager or protected environment variables and configure TLS verification per the JDBC driver/RDS certificate. **Whitelists do not replace SQL privileges** and cannot enable connections from sources lacking a route.
 
-Một kết nối TCP tới RDS thành công nhưng đăng nhập SQL bị từ chối là vấn đề **xác thực/quyền database**; lỗi timeout thường cần điều tra DNS, route, IP whitelist và chính sách mạng trước. Không mở whitelist `0.0.0.0/0` để “sửa nhanh”.
+A TCP connection to RDS that succeeds followed by a rejected SQL login is a **database authentication/privilege** issue; timeouts usually require investigating DNS, routes, IP whitelists, and network policies first. Never open a `0.0.0.0/0` whitelist as a "quick fix."
 
-## 10. OSS: dữ liệu ở dịch vụ độc lập, không đặt trong vSwitch
+## 10. OSS: Data in an Independent Service, Not Inside a vSwitch
 
-**OSS bucket không nằm trong một vSwitch như ECS.** Bucket có Region, endpoint và hệ thống ACL/RAM/bucket policy. Khi ứng dụng đọc/ghi OSS, cần bảo vệ **đường mạng** và **quyền dữ liệu**:
+**An OSS bucket does not reside inside a vSwitch like an ECS.** A bucket has a Region, endpoints, and ACL/RAM/bucket policy controls. When an application reads/writes OSS, both the **network path** and **data permissions** must be protected:
 
-1. Đặt bucket ACL là **private**, không mở anonymous/public read ngoài nhu cầu đã xét duyệt.
-2. Cấp quyền cho ứng dụng qua **RAM role** và credentials tạm thời, không dùng AccessKey của tài khoản chủ.
-3. Với ECS ở cùng Region, dùng **OSS internal endpoint** nếu phù hợp, xác minh DNS thực sự phân giải đường internal.
-4. Ở Region hỗ trợ, có thể dùng **VPC gateway endpoint cho OSS**. Gateway endpoint thêm route đến tiền tố dịch vụ vào các route table đã chọn và cho phép giới hạn bằng endpoint policy.
-5. Khi cần chỉ cho phép nguồn từ một VPC, cấu hình **bucket policy** với điều kiện `acs:SourceVpc` và kiểm thử từ cả nguồn hợp lệ lẫn nguồn phải bị chặn.
-6. Lưu ý explicit Deny trong bucket policy có thể ảnh hưởng tới cả chủ bucket và các job backup/cross-account; thử trước trên bucket lab.
-7. Sử dụng HTTPS, mã hóa dữ liệu lưu trữ, logging và phân quyền object/prefix đúng nhu cầu.
+1. Set the bucket ACL to **private**; do not enable anonymous/public read outside approved requirements.
+2. Grant application permissions via **RAM roles** and temporary credentials rather than root/long-term AccessKeys.
+3. For ECS in the same Region, use the **OSS internal endpoint** where suitable and verify DNS resolves to the internal path.
+4. In supported Regions, you can use a **VPC gateway endpoint for OSS**. Gateway endpoints inject a route to the service prefix into selected route tables and allow restriction via endpoint policies.
+5. When restricting access to a single VPC, configure a **bucket policy** with the `acs:SourceVpc` condition and test from both allowed and disallowed sources.
+6. Note that an explicit Deny in a bucket policy can even affect the bucket owner and backup/cross-account jobs; test on a lab bucket first.
+7. Use HTTPS, server-side encryption, logging, and object/prefix permissions tailored to requirements.
 
-**Không có NAT không đồng nghĩa không truy cập được OSS.** Alibaba Cloud có đường private tới các dịch vụ cloud, internal endpoint và gateway endpoint. Gateway endpoint hiện được hỗ trợ cho OSS ở các Region nhất định; hãy kiểm tra Region trước khi thiết kế phụ thuộc vào nó.
+**No NAT does not mean no OSS access.** Alibaba Cloud provides private paths to cloud services, internal endpoints, and gateway endpoints. Gateway endpoints for OSS are currently supported in specific Regions; check Region support before designing a dependency on them.
 
-### 10.1. Ví dụ RAM policy đọc ảnh trên OSS
+### 10.1. Example RAM Policy to Read Images from OSS
 
 ```json
 {
@@ -271,197 +271,197 @@ Một kết nối TCP tới RDS thành công nhưng đăng nhập SQL bị từ 
 }
 ```
 
-Ví dụ trên cho phép liệt kê object ở bucket mẫu và chỉ đọc object thuộc `images/`. **Giới hạn `GetObject` theo prefix không có nghĩa đã giới hạn `ListObjects` theo cùng prefix**; nếu cần, bổ sung condition thích hợp theo tài liệu OSS. Policy không tự hạn chế nguồn VPC, vì vậy vẫn cần bucket/endpoint policy cho yêu cầu nguồn mạng.
+This example allows listing objects in the sample bucket and reading only objects under `images/`. **Restricting `GetObject` by prefix does not mean `ListObjects` is restricted to the same prefix**; if needed, add the appropriate condition per OSS documentation. The policy does not restrict VPC source on its own, so bucket/endpoint policies are still needed for network-source requirements.
 
-Khi OSS console hiển thị `AccessDenied` trong khi SDK đọc được object, có thể console thiếu quyền API hỗ trợ hiển thị bucket; tìm action cụ thể trước khi mở `oss:*`.
+When the OSS console shows `AccessDenied` while the SDK reads objects fine, the console may simply lack auxiliary API permissions to list buckets; find the exact action rather than granting `oss:*`.
 
-## 11. Quy trình triển khai lab ba lớp
+## 11. Three-Tier Lab Deployment Procedure
 
-**Chuẩn bị:** một Region và tài khoản Alibaba Cloud được phép dùng, RAM identity có quyền phù hợp, VPC mới `10.42.0.0/16` (nếu không xung đột mạng), chi phí lab được phê duyệt, máy client để thử từ bên ngoài và một hoặc hai ECS để thử bên trong.
+**Preparation:** an authorized Alibaba Cloud Region and account, a RAM identity with appropriate permissions, a new VPC `10.42.0.0/16` (if no network conflict), approved lab budget, an external client machine for testing, and one or two ECS instances for internal testing.
 
-### Bước 1 — Tạo VPC và vSwitch
+### Step 1 — Create VPC and vSwitches
 
-1. Mở **VPC console → VPCs → Create VPC**.
-2. Đặt tên `vpc-app-lab` và CIDR `10.42.0.0/16`; ghi lại Region, VPC ID.
-3. Tạo sáu vSwitch theo bảng ở mục 4.1; xác nhận AZ, CIDR, số IP có thể cấp.
-4. Gắn tag lab và thiết lập cách dọn tài nguyên sau khi thực hành để tránh chi phí kéo dài.
-5. Chưa cấp EIP cho các ECS ứng dụng hoặc RDS.
+1. Open **VPC console → VPCs → Create VPC**.
+2. Name it `vpc-app-lab` with CIDR `10.42.0.0/16`; record Region and VPC ID.
+3. Create six vSwitches per the table in Section 4.1; confirm AZs, CIDRs, and assignable IP counts.
+4. Apply lab tags and plan cleanup steps afterward to avoid ongoing charges.
+5. Do not assign EIPs to application ECS instances or RDS.
 
-### Bước 2 — Tạo route table và NAT khi cần
+### Step 2 — Create Route Tables and NAT if Needed
 
-1. Kiểm **system route table** và những `Local routes` tự động của VPC.
-2. Tạo custom `rt-app`, `rt-data` nếu cần đường ra khác nhau; liên kết đúng vSwitch.
-3. Không thêm default Internet route ở `rt-data`.
-4. Nếu cần outbound, tạo Internet NAT Gateway + EIP, cấu hình SNAT cho hai vSwitch app, route `0.0.0.0/0` từ `rt-app` đến NAT.
-5. Trước khi đụng IPv4 Gateway, xác nhận kiến trúc cần tính năng này và tác động tới mọi route/public endpoint hiện hữu.
+1. Inspect the **system route table** and automatic VPC `Local routes`.
+2. Create custom `rt-app` and `rt-data` if different outbound paths are needed; associate them with the right vSwitches.
+3. Do not add a default Internet route to `rt-data`.
+4. If outbound is required, create an Internet NAT Gateway + EIP, configure SNAT for the two app vSwitches, and route `0.0.0.0/0` from `rt-app` to NAT.
+5. Before touching IPv4 Gateway, confirm whether the architecture requires it and assess impacts on all existing routes/public endpoints.
 
-### Bước 3 — Tạo ECS private và ALB công khai
+### Step 3 — Create Private ECS and Public ALB
 
-1. Tạo hai ECS trong `vsw-app-a/b`, không cấp EIP/public IP trực tiếp.
-2. Gắn `sg-app-api` và triển khai ứng dụng HTTP trên `8080`.
-3. Tạo Internet-facing ALB với hai Zone được hỗ trợ, server group chứa ECS private.
-4. Cấu hình HTTPS listener, TLS và health check.
-5. Cho phép backend source thực tế của ALB tới TCP/8080; kiểm tra backend healthy.
-6. Dùng kênh quản trị riêng thay vì mở SSH Internet.
+1. Create two ECS instances in `vsw-app-a/b` without assigning direct EIPs/public IPs.
+2. Attach `sg-app-api` and deploy an HTTP application on `8080`.
+3. Create an Internet-facing ALB across two supported Zones with a server group containing the private ECS instances.
+4. Configure an HTTPS listener, TLS, and health checks.
+5. Allow ALB's actual backend source to TCP/8080; verify backends become healthy.
+6. Use a private management channel instead of opening SSH to the Internet.
 
-### Bước 4 — Tạo data và giới hạn nguồn
+### Step 4 — Create Data Services and Restrict Sources
 
-1. Tạo RDS trong VPC, dùng internal endpoint và whitelist chỉ nguồn app.
-2. Tạo bucket OSS private, cấp RAM role cho workload, đặt policy đủ quyền theo tài nguyên.
-3. Cấu hình SDK/ứng dụng dùng OSS internal endpoint hoặc gateway endpoint theo Region và nhu cầu.
-4. Không đưa mật khẩu database, AccessKey hoặc STS token vào `application.yml`, Git hay log.
+1. Create RDS in the VPC using an internal endpoint and whitelist only the app source.
+2. Create a private OSS bucket, attach a RAM role to the workload, and set resource-scoped policies.
+3. Configure the SDK/application to use the OSS internal endpoint or gateway endpoint per Region and requirement.
+4. Never store database passwords, AccessKeys, or STS tokens in `application.yml`, Git, or logs.
 
-### Bước 5 — Thiết lập giám sát và tính sẵn sàng
+### Step 5 — Set Up Monitoring and Availability
 
-1. Theo dõi ALB listener/backend health, log truy cập API và chỉ số ECS.
-2. Theo dõi NAT/EIP, kết nối RDS và các mã lỗi OSS trong CloudMonitor hoặc công cụ phù hợp.
-3. Dùng ActionTrail cho thay đổi cấu hình tài nguyên; cân nhắc VPC Flow Logs cho các ENI/vSwitch được hỗ trợ.
-4. Cấu hình RDS HA và backend multi-AZ theo yêu cầu SLA; **hai vSwitch data không tự tạo HA cho DB**.
-5. Ghi nhận chi phí ALB, EIP, NAT, RDS, log và lưu lượng truyền giữa Zone/Region nếu có.
+1. Monitor ALB listener/backend health, API access logs, and ECS metrics.
+2. Monitor NAT/EIP, RDS connections, and OSS error codes in CloudMonitor or suitable tools.
+3. Use ActionTrail for resource configuration changes; consider VPC Flow Logs for supported ENIs/vSwitches.
+4. Configure RDS HA and multi-AZ backends per SLA targets; **two data vSwitches alone do not make the DB HA**.
+5. Track costs for ALB, EIP, NAT, RDS, logs, and cross-Zone/cross-Region transfer if applicable.
 
-## 12. Ma trận kiểm chứng đường đi thật
+## 12. Real-Path Verification Matrix
 
-Một kiến trúc đúng chỉ khi kiểm thử được cả **những hành động hợp lệ** và **những truy cập bị từ chối**.
+An architecture is verified only when testing both **valid actions** and **denied access**.
 
-| Ca | Nguồn | Đích/hành động | Kết quả mong đợi |
+| Case | Source | Target / Action | Expected Result |
 |---|---|---|---|
 | T1 | Internet | ALB HTTPS/443 | **ALLOW** |
-| T2 | Internet | IP riêng/cổng 8080 ECS API | **DENY** hoặc không có đường public |
-| T3 | ALB | ECS API TCP/8080 và health check | **ALLOW**, backend healthy |
+| T2 | Internet | ECS API private IP / port 8080 | **DENY** or no public path |
+| T3 | ALB | ECS API TCP/8080 and health check | **ALLOW**, backend healthy |
 | T4 | ECS API | RDS internal endpoint TCP/3306 | **ALLOW** |
-| T5 | ECS lab khác không nằm trong whitelist | RDS TCP/3306 | **DENY**/timeout |
-| T6 | Internet | Public RDS endpoint | Không tồn tại/không cấp, **DENY** |
-| T7 | ECS API có RAM role | `GetObject` OSS được cấp | **ALLOW** |
-| T8 | Principal khác không được cấp quyền | `GetObject` bucket private | **DENY** |
-| T9 | ECS app | HTTPS API ngoài bằng SNAT | **ALLOW** nếu thiết kế cho phép |
-| T10 | ECS data không có public IP/route egress | Kết nối Internet bên ngoài | **DENY** |
-| T11 | Internet | SSH/22 trên ECS API | **DENY** |
-| T12 | Backend Zone A lỗi được mô phỏng trong lab | ALB tiếp tục tới Zone B | **PASS** nếu cấu hình HA và health check đầy đủ |
+| T5 | Another lab ECS outside whitelist | RDS TCP/3306 | **DENY** / timeout |
+| T6 | Internet | Public RDS endpoint | Does not exist / not provisioned, **DENY** |
+| T7 | ECS API with RAM role | Authorized OSS `GetObject` | **ALLOW** |
+| T8 | Other unauthorized principal | Private bucket `GetObject` | **DENY** |
+| T9 | App ECS | External HTTPS API via SNAT | **ALLOW** if permitted by design |
+| T10 | Data ECS without public IP/egress route | External Internet connection | **DENY** |
+| T11 | Internet | SSH/22 on ECS API | **DENY** |
+| T12 | Simulated Zone A backend outage in lab | ALB continues serving Zone B | **PASS** if full HA and health checks are configured |
 
-Dùng nguồn thử độc lập và nêu rõ điều kiện. Với T10 phải chắc chắn máy thử không có tuyến khác, EIP, proxy hoặc đường IPv6 công khai. T12 chỉ thử trên lab có quyền thao tác và có phương án khôi phục.
+Use independent test sources and state conditions clearly. For T10, ensure the test machine has no alternate routes, EIP, proxy, or public IPv6 path. Perform T12 only in an authorized lab with a recovery plan.
 
-### 12.1. Lệnh kiểm tra từ ECS Linux
+### 12.1. Verification Commands from Linux ECS
 
 ```bash
-# Xem IP riêng và route trên ECS
+# Inspect private IP and routes on ECS
 ip -brief address
 ip route
 
-# Kiểm phân giải DNS RDS internal endpoint
+# Check DNS resolution of RDS internal endpoint
 getent hosts <rds-internal-host>
 
-# Kiểm TCP đến RDS, chưa xác thực SQL
+# Check TCP to RDS (does not verify SQL auth)
 nc -vz -w 3 <rds-internal-host> 3306
 
-# Kiểm API nội bộ theo endpoint thực tế
+# Check internal API at actual endpoint
 curl --connect-timeout 5 -I http://<app-private-ip>:8080/actuator/health/readiness
 
-# Chỉ chạy nếu subnet được thiết kế outbound Internet qua NAT
+# Run only if subnet is designed for Internet outbound via NAT
 curl --connect-timeout 5 https://ifconfig.me
 ```
 
-Đọc kết quả theo lớp:
+Interpret results layer by layer:
 
-- DNS trả IP không chứng minh TCP sẽ thông.
-- `nc` thành công không chứng minh đăng nhập MySQL thành công.
-- HTTP 401/403 là phản hồi quyền ứng dụng, khác với timeout TCP.
-- `curl ifconfig.me` khi egress bằng SNAT thường trả về EIP của NAT; chỉ chạy ở môi trường được phép outbound.
-- Không cần thử kết nối trực tiếp đến IP `10.42.x.x` từ Internet nếu VPC không có đường công khai tương ứng.
+- DNS returning an IP does not prove TCP will succeed.
+- `nc` succeeding does not prove MySQL login succeeds.
+- HTTP 401/403 is an application authorization response, different from a TCP timeout.
+- `curl ifconfig.me` when egressing via SNAT usually returns the NAT's EIP; run only in environments permitted outbound access.
+- There is no need to attempt connecting directly to `10.42.x.x` from the Internet if the VPC has no corresponding public path.
 
-### 12.2. Mẫu báo cáo lab
+### 12.2. Lab Report Template
 
 ```text
 VPC / CIDR: vpc-app-lab / 10.42.0.0/16
 Ingress: Internet-facing ALB / HTTPS 443
-App: vsw-app-a + vsw-app-b / ECS không gắn EIP
-Data: RDS private + whitelist app / OSS private + RAM role
-NAT: SNAT chỉ cho app nếu cần
+App: vsw-app-a + vsw-app-b / ECS without EIP
+Data: Private RDS + app whitelist / private OSS + RAM role
+NAT: SNAT for app only if needed
 T1/T2/T3/T4: ALLOW / DENY / ALLOW / ALLOW
 T5/T6/T7/T8: DENY / DENY / ALLOW / DENY
-T9/T10/T11: Theo thiết kế / DENY / DENY
-T12: PASS nếu đã thử phương án HA
-Sai lệch: nguồn → đích:port, route, SG/NACL, whitelist, policy, log
+T9/T10/T11: Per design / DENY / DENY
+T12: PASS if HA plan tested
+Deviations: source → destination:port, route, SG/NACL, whitelist, policy, logs
 ```
 
-Không lưu mật khẩu, mã MFA, token STS, AccessKey, thông tin cá nhân hay dữ liệu khách hàng trong biên bản.
+Never save passwords, MFA codes, STS tokens, AccessKeys, personal data, or customer data in lab reports.
 
-## 13. Sửa lỗi theo lớp thay vì mở hết quyền
+## 13. Fix Faults by Layer Instead of Opening All Permissions
 
-| Triệu chứng | Nguyên nhân cần loại trừ |
+| Symptom | Causes to Rule Out |
 |---|---|
-| DNS website không vào ALB | Bản ghi DNS, hostname, listener, chứng chỉ, bảo vệ layer 7 |
-| ALB trả `502/503` | Backend unhealthy, sai port, SG/ACL, API lỗi, health check |
-| ECS private không ra Internet | Thiếu `0.0.0.0/0` → NAT, thiếu SNAT entry cho vSwitch mới, SG outbound |
-| NAT hoạt động nhưng ECS bị truy cập công khai | EIP/DNAT hay đường public khác tồn tại, không phải SNAT tự tạo inbound |
-| App timeout khi kết nối RDS | Sai internal endpoint/Region/VPC, IP whitelist, DNS hoặc route |
-| Đã mở NACL nhưng RDS vẫn kết nối được | NACL không trực tiếp kiểm soát RDS; kiểm IP whitelist của dịch vụ |
+| Website DNS does not reach ALB | DNS record, hostname, listener, certificate, layer-7 protection |
+| ALB returns `502/503` | Unhealthy backend, wrong port, SG/ACL, app error, health check |
+| Private ECS cannot reach Internet | Missing `0.0.0.0/0` → NAT, missing SNAT entry for new vSwitch, outbound SG |
+| NAT works yet ECS is publicly reachable | EIP/DNAT or another public path exists; SNAT does not create inbound |
+| App times out connecting to RDS | Wrong internal endpoint/Region/VPC, IP whitelist, DNS, or route |
+| Opened NACL yet RDS still unreachable (or reachable when blocked) | NACL does not directly control RDS; check service IP whitelist |
 | OSS `AccessDenied` | RAM role, bucket/endpoint policy, explicit Deny, object ARN, SourceVpc |
-| OSS gọi ra Internet dù app private | SDK đang dùng public endpoint, DNS hoặc Region chưa đúng |
-| Kết nối đến VPC khác bị timeout | Chồng CIDR, thiếu route hai chiều, CEN/VPN/peering, SG |
-| App có route nhưng TCP timeout | SG/NACL, NACL thiếu gói phản hồi, backend không lắng nghe |
-| Zone B không nhận được traffic khi Zone A hỏng | Chỉ một backend, thiếu health check, thiếu tài nguyên/data HA |
+| OSS goes over Internet despite private app | SDK using public endpoint, wrong DNS or Region |
+| Connection to another VPC times out | Overlapping CIDRs, missing bidirectional routes, CEN/VPN/peering, SG |
+| App has route yet TCP times out | SG/NACL, NACL missing return traffic, backend not listening |
+| Zone B gets no traffic when Zone A fails | Only one backend, missing health check, missing resource/data HA |
 
-**Phương pháp điều tra:** nguồn/đích/cổng → DNS/IP → route → Security Group/NACL → kiểm soát RDS/OSS/RAM → log ứng dụng. Mở `0.0.0.0/0` trong SG hoặc RDS whitelist để xử lý triệu chứng có thể tạo ra lỗ hổng lớn hơn lỗi ban đầu.
+**Investigation method:** source/destination/port → DNS/IP → route → Security Group/NACL → RDS/OSS/RAM controls → application logs. Opening `0.0.0.0/0` in an SG or RDS whitelist to mask symptoms can create a larger vulnerability than the original fault.
 
-## 14. Những sai lầm thiết kế và chi phí
+## 14. Design Mistakes and Cost Pitfalls
 
-1. **Cho rằng đổi tên vSwitch thành private là đủ.** Phải kiểm route, EIP, ALB/DNAT, SG, ACL, IPv6 và endpoint.
-2. **Cho rằng data subnet không có default route đã cô lập hết.** Local route trong VPC còn cho phép trao đổi; cần quyền truy cập ở tầng dữ liệu.
-3. **Đặt cả backend và data trong một vSwitch.** Khó áp guardrail và khó phân vùng theo AZ; nhiều môi trường cần phân đoạn phù hợp hơn.
-4. **Mở SSH/3389 trực tiếp đến ECS.** Tăng bề mặt Internet, khó truy vết; dùng kênh quản trị được bảo vệ bằng RAM/MFA.
-5. **Nhầm tính stateful của SG với stateless của NACL.** Có thể vô tình chặn gói trả lời, làm backend timeout.
-6. **Gắn EIP cho mọi backend.** Không cần khi có ALB và NAT; tăng bề mặt tấn công và có thể tăng chi phí.
-7. **Bật policy OSS `Deny` quá rộng.** Có thể khóa cả luồng backup và thao tác quản trị; phải thử trên bucket lab trước.
-8. **Đánh giá HA chỉ bằng việc tạo hai vSwitch.** Cần ít nhất hai backend hoạt động, RDS HA/failover và định tuyến phù hợp.
-9. **Bỏ qua chi phí của public egress và đa AZ.** ALB, EIP, NAT, traffic, logging, sao lưu và dữ liệu xuyên AZ/Region đều có thể tạo phí.
-10. **Không kiểm soát CIDR dài hạn.** VPC/IDC trùng CIDR khiến VPN/CEN/peering khó triển khai và có thể phải tái thiết kế mạng.
+1. **Assuming renaming a vSwitch to "private" is enough.** Must check routes, EIPs, ALB/DNAT, SGs, ACLs, IPv6, and endpoints.
+2. **Assuming a data subnet without a default route is completely isolated.** Local routes inside the VPC still allow traffic; data-layer access controls are needed.
+3. **Placing both backends and data in one vSwitch.** Hard to apply guardrails and separate by AZ; many environments require clearer segmentation.
+4. **Opening SSH/3389 directly to ECS.** Increases Internet attack surface and hinders auditing; use RAM/MFA-protected management channels.
+5. **Confusing stateful SG with stateless NACL.** Can accidentally drop return packets, causing backend timeouts.
+6. **Attaching EIPs to every backend.** Unnecessary with ALB and NAT; expands attack surface and can raise costs.
+7. **Enabling overly broad OSS `Deny` policies.** Can lock out backup jobs and admin actions; test on a lab bucket first.
+8. **Measuring HA solely by creating two vSwitches.** Requires at least two active backends, RDS HA/failover, and proper routing.
+9. **Ignoring public egress and multi-AZ costs.** ALB, EIP, NAT, traffic, logging, backups, and cross-AZ/cross-Region data transfer can all generate charges.
+10. **Neglecting long-term CIDR governance.** Overlapping VPC/IDC CIDRs hinder VPN/CEN/peering and can force network redesigns.
 
-## 15. Bài tập tổng hợp
+## 15. Capstone Exercise
 
-**Tình huống:** nhóm triển khai một API Spring Boot phục vụ Internet, lưu giao dịch trên RDS, ảnh trên OSS và đôi lúc gọi API thanh toán bên ngoài. Yêu cầu chịu được lỗi một ECS/Zone, giới hạn kết nối database và truy vết lưu lượng Internet.
+**Scenario:** A team deploys an Internet-facing Spring Boot API, stores transactions in RDS, stores images in OSS, and occasionally calls an external payment API. Requirements include surviving a single ECS/Zone failure, restricting database connectivity, and auditing Internet traffic.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Vẽ sơ đồ **Internet → HTTPS ALB → ECS private → RDS private / OSS private**, cùng NAT cho outbound.
-2. Quy hoạch CIDR trong VPC `10.42.0.0/16` cho hai AZ và ba lớp, giải thích các dải dự phòng.
-3. Lập bảng route cho ingress/app/data, trình bày rõ mô hình có hay không dùng IPv4 Gateway.
-4. Mô tả rule SG cho ECS và nếu dùng NACL, bao gồm cả đường trả lời.
-5. Cho RDS private endpoint và whitelist chỉ CIDR nguồn app; tạo database user đủ quyền.
-6. Cho OSS bucket private, RAM role đọc/ghi theo prefix và endpoint private phù hợp Region.
-7. Thiết kế SNAT chỉ cho ECS cần Internet và phương án không cho data tier truy cập Internet.
-8. Thực hiện ma trận T1–T12 trên lab được phép, giải thích mọi trường hợp khác mong đợi.
-9. Nêu các điểm lỗi đơn lẻ, phương án đa AZ và bảng nguồn chi phí ALB/EIP/NAT/data/log.
+1. Draw **Internet → HTTPS ALB → private ECS → private RDS / private OSS**, plus NAT for outbound.
+2. Plan CIDRs in VPC `10.42.0.0/16` across two AZs and three tiers, explaining reserve ranges.
+3. Build route tables for ingress/app/data, clearly stating both with and without IPv4 Gateway models.
+4. Specify SG rules for ECS and, if using NACL, include return paths.
+5. Provision RDS with a private endpoint and whitelist only the app source CIDR; create a least-privilege database user.
+6. Provision a private OSS bucket, a prefix-scoped read/write RAM role, and a Region-appropriate private endpoint.
+7. Design SNAT only for ECS needing Internet access and ensure the data tier has no Internet access.
+8. Execute the T1–T12 verification matrix in an authorized lab, explaining any deviations from expected results.
+9. Identify single points of failure, the multi-AZ plan, and a cost source breakdown covering ALB/EIP/NAT/data/logs.
 
-**Sản phẩm nộp:** sơ đồ, bảng CIDR, route table, SG/NACL/whitelist, phân quyền OSS, ma trận ALLOW/DENY và danh sách kiểm soát chi phí. Che account ID và thông tin nhạy cảm khi chụp màn hình cấu hình.
+**Deliverables:** architecture diagram, CIDR table, route tables, SG/NACL/whitelist rules, OSS permissions, ALLOW/DENY matrix, and cost control checklist. Redact account IDs and sensitive info in configuration screenshots.
 
-**Tiêu chí đạt:** Internet chỉ vào ALB; ECS API không có public IP trực tiếp; RDS không mở public endpoint; OSS private và chỉ danh tính phù hợp truy cập; SNAT chỉ hỗ trợ outbound theo nhu cầu; ít nhất một ca deny được kiểm chứng trên từng tầng liên quan.
+**Pass criteria:** Internet enters only via ALB; API ECS has no direct public IP; RDS exposes no public endpoint; OSS is private and accessed only by valid identities; SNAT supports outbound only as needed; at least one deny case is verified at each relevant tier.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Hai vSwitch nằm trong cùng VPC, khác CIDR có tự chặn được nhau không?** Không. Các Local route vẫn tồn tại; cần SG, dịch vụ data và kiểm soát khác.
-2. **ECS không có EIP nhưng dùng SNAT có thể ra Internet không?** Có, nếu route, SNAT entry và chính sách outbound phù hợp.
-3. **SNAT có cho Internet gọi trực tiếp vào ECS không?** Không; cần ingress/public listener hoặc DNAT khác có chủ đích.
-4. **Vì sao không dùng NACL của vSwitch làm firewall duy nhất cho RDS?** NACL áp dụng cho ENI thuộc phạm vi hỗ trợ, không trực tiếp cho RDS; phải dùng VPC/IP whitelist và quyền DB.
-5. **OSS bucket thuộc vSwitch data nào?** Không thuộc vSwitch nào theo cách ECS; OSS là dịch vụ có endpoint, ACL và policy.
-6. **Thiếu default route `0.0.0.0/0` thì data tier chắc chắn hoàn toàn cô lập?** Chưa. Local routes trong VPC và các đường private vẫn có thể cho truy cập.
-7. **API đọc RDS được nhưng Internet không gọi được ứng dụng thì xem đâu?** DNS, ALB listener/health check, đường ALB → ECS và SG.
-8. **Có NAT route nhưng API không ra Internet?** Có thể thiếu SNAT entry, SG outbound hoặc route table gắn sai vSwitch.
+1. **Do two vSwitches in the same VPC with different CIDRs automatically block each other?** No. Local routes still exist; SGs, data-service controls, and other safeguards are required.
+2. **Can an ECS without an EIP reach the Internet via SNAT?** Yes, if routes, SNAT entries, and outbound policies match.
+3. **Does SNAT allow the Internet to initiate direct calls into ECS?** No; that requires a purposeful ingress/public listener or DNAT.
+4. **Why not rely on a vSwitch NACL as the sole firewall for RDS?** NACLs apply to ENIs within supported scope, not directly to RDS; VPC/IP whitelists and DB privileges must be used.
+5. **Which data vSwitch does an OSS bucket belong to?** None in the way an ECS does; OSS is an endpoint-accessed service governed by ACLs and policies.
+6. **Without a `0.0.0.0/0` default route, is the data tier guaranteed to be fully isolated?** Not yet. VPC local routes and private paths can still allow access.
+7. **If the API reads RDS fine yet Internet clients cannot reach the app, where should you look?** DNS, ALB listener/health check, ALB → ECS path, and SGs.
+8. **What if a NAT route exists yet the API cannot reach the Internet?** Could be a missing SNAT entry, outbound SG, or route table attached to the wrong vSwitch.
 
-## 16. Tài liệu chính thức Alibaba Cloud
+## 16. Official Alibaba Cloud Documentation
 
-Các liên kết sau cung cấp chi tiết về chức năng và cấu hình theo Region/phiên bản. Đối chiếu chúng trước khi triển khai production:
+The links below detail features and settings by Region/version. Cross-reference them before production deployment:
 
-1. [VPC — VPCs and vSwitches](https://www.alibabacloud.com/help/en/vpc/vpc-and-vswitch): cấp Region/Zone và địa chỉ mạng.
-2. [VPC — Plan networks](https://www.alibabacloud.com/help/en/vpc/vpc-network-planning): quy hoạch CIDR, private/public.
-3. [VPC — VPC route tables](https://www.alibabacloud.com/help/en/vpc/vpc-route-table/): system/custom route, Local, IPv4 Gateway, NAT.
-4. [VPC — Internet access for VPC resources](https://www.alibabacloud.com/help/en/vpc/public-network-access/): EIP và mô hình IPv4 Gateway.
-5. [NAT Gateway — Use an Internet NAT gateway](https://www.alibabacloud.com/help/en/nat-gateway/user-guide/use-internet-nat-gateway-for-public-network-access): cấu hình route và SNAT.
-6. [VPC — Access control](https://www.alibabacloud.com/help/en/vpc/access-control): Security Group và NACL.
-7. [VPC — Network ACL overview](https://www.alibabacloud.com/help/en/vpc/network-acl-overview): stateless rule, giới hạn tài nguyên/ENI.
-8. [ALB — Change the network type](https://www.alibabacloud.com/help/en/slb/application-load-balancer/change-the-network-type-of-an-alb-instance): Internet-facing và internal-facing ALB.
-9. [VPC — Private access to Alibaba Cloud services](https://www.alibabacloud.com/help/en/vpc/vpc-connection-to-cloud-service): OSS gateway endpoint và PrivateLink.
-10. [OSS — Permissions and access control](https://www.alibabacloud.com/help/en/oss/user-guide/permissions-and-access-control-overview): bucket private, RAM và bucket policy.
-11. [OSS — Bucket policy](https://www.alibabacloud.com/help/en/oss/user-guide/oss-bucket-policy): điều kiện `acs:SourceVpc` và kiểm soát mạng.
-12. [RDS — Network isolation](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-sql-server/network-isolation): ví dụ cơ chế private endpoint và whitelist; xem tài liệu engine MySQL thực tế khi triển khai.
+1. [VPC — VPCs and vSwitches](https://www.alibabacloud.com/help/en/vpc/vpc-and-vswitch): Region/Zone hierarchy and network addressing.
+2. [VPC — Plan networks](https://www.alibabacloud.com/help/en/vpc/vpc-network-planning): CIDR planning, private/public design.
+3. [VPC — VPC route tables](https://www.alibabacloud.com/help/en/vpc/vpc-route-table/): system/custom routes, Local, IPv4 Gateway, NAT.
+4. [VPC — Internet access for VPC resources](https://www.alibabacloud.com/help/en/vpc/public-network-access/): EIP and IPv4 Gateway models.
+5. [NAT Gateway — Use an Internet NAT gateway](https://www.alibabacloud.com/help/en/nat-gateway/user-guide/use-internet-nat-gateway-for-public-network-access): route and SNAT configuration.
+6. [VPC — Access control](https://www.alibabacloud.com/help/en/vpc/access-control): Security Groups and NACLs.
+7. [VPC — Network ACL overview](https://www.alibabacloud.com/help/en/vpc/network-acl-overview): stateless rules, resource/ENI limits.
+8. [ALB — Change the network type](https://www.alibabacloud.com/help/en/slb/application-load-balancer/change-the-network-type-of-an-alb-instance): Internet-facing and internal-facing ALB.
+9. [VPC — Private access to Alibaba Cloud services](https://www.alibabacloud.com/help/en/vpc/vpc-connection-to-cloud-service): OSS gateway endpoint and PrivateLink.
+10. [OSS — Permissions and access control](https://www.alibabacloud.com/help/en/oss/user-guide/permissions-and-access-control-overview): private buckets, RAM, and bucket policies.
+11. [OSS — Bucket policy](https://www.alibabacloud.com/help/en/oss/user-guide/oss-bucket-policy): `acs:SourceVpc` condition and network controls.
+12. [RDS — Network isolation](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-sql-server/network-isolation): example of private endpoint and whitelist mechanisms; check the actual MySQL engine documentation when deploying.
 
-**Ghi nhớ:** Public/private là **kết quả của địa chỉ, route và chính sách kết nối**; vSwitch là đơn vị chia subnet, còn cô lập dữ liệu cần **RAM/DB permission và kiểm soát của chính dịch vụ**. Luôn kiểm tra cả đường Internet → ALB → app và app → RDS/OSS/NAT để xác nhận thiết kế ba lớp đã có hiệu lực.
+**Remember:** Public/private is the **result of addressing, routes, and connectivity policies**; a vSwitch is a subnetting unit, while data isolation requires **RAM/DB permissions and service-native controls**. Always test both Internet → ALB → app and app → RDS/OSS/NAT to confirm the three-tier design is enforced.

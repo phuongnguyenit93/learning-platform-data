@@ -1,21 +1,21 @@
-# Lập chỉ mục bằng băm để giảm tra cứu lặp lại
+# Hash-Based Indexing to Reduce Repeated Lookups
 
-**Lập chỉ mục bằng băm** (*hash-based indexing*) là kỹ thuật **tiền xử lý** tập dữ liệu thành một cấu trúc ánh xạ từ **khóa tra cứu** tới vị trí hoặc nhóm bản ghi mang khóa đó. Thay vì quét lại toàn bộ dữ liệu cho mỗi câu hỏi, chương trình trả lời bằng cách tra khóa trong **bảng băm** (*hash table*, thường là HashMap trong Java), rồi chỉ xử lý các bản ghi liên quan.
+**Hash-based indexing** is a **preprocessing** technique that transforms a dataset into a structure mapping a **lookup key** to the positions or group of records carrying that key. Instead of rescanning the entire dataset for every question, the program answers by looking up the key in a **hash table** (typically `HashMap` in Java), and then processes only the relevant records.
 
-Đây là một sự đánh đổi có chủ đích: **trả chi phí xây dựng chỉ mục một lần và dùng thêm bộ nhớ để giảm thời gian của nhiều lượt truy vấn về sau**. Với \(n\) bản ghi, \(q\) truy vấn và phép băm có thời gian kỳ vọng hằng số, quét tuyến tính mất cỡ \(O(qn)\), còn tạo chỉ mục một lần rồi tra cứu có thể tốn khoảng \(O(n+q+\sum t_j)\), trong đó \(t_j\) là số kết quả mà truy vấn thứ \(j\) thật sự phải trả về.
+This is a deliberate trade-off: **pay an upfront index-building cost and use extra memory to reduce the time of many subsequent queries**. With \(n\) records, \(q\) queries, and constant expected-time hashing, linear scanning takes roughly \(O(qn)\), whereas building the index once and looking up keys can take roughly \(O(n+q+\sum t_j)\), where \(t_j\) is the number of results that the \(j\)-th query must actually return.
 
-Điểm quan trọng không chỉ là dùng HashMap. Cần xác định **khóa là gì**, **một khóa có bao nhiêu bản ghi**, **chỉ mục chứa ID, chỉ số hay bản ghi**, **dữ liệu có thay đổi sau khi lập chỉ mục không**, và **khi nào chi phí tiền xử lý thực sự đáng giá**.
+The key point is not merely using `HashMap`. You must determine **what the key is**, **how many records correspond to one key**, **whether the index stores IDs, indices, or records**, **whether the data changes after indexing**, and **when the preprocessing cost actually pays off**.
 
-## 1. Bài toán trước khi có chỉ mục
+## 1. The Problem Before Indexing
 
-Giả sử có danh sách log sự kiện theo thứ tự thời gian, mỗi bản ghi gồm:
+Suppose we have a chronological list of event logs, each record containing:
 
-- **userId**: định danh người dùng, dùng làm khóa tra cứu.
-- **action**: hành động đã xảy ra.
+- **userId**: user identifier, used as the lookup key.
+- **action**: the action that occurred.
 
-Ví dụ dữ liệu:
+Sample data:
 
-| Vị trí trong danh sách | userId | action |
+| Position in list | userId | action |
 |---:|---|---|
 | 0 | u-10 | login |
 | 1 | u-20 | view |
@@ -23,42 +23,42 @@ Ví dụ dữ liệu:
 | 3 | u-30 | logout |
 | 4 | u-20 | purchase |
 
-Câu hỏi: **“Tìm toàn bộ sự kiện của userId = u-10.”**
+Question: **"Find all events for `userId = u-10`."**
 
-Cách đơn giản nhất là quét từ đầu tới cuối, so sánh userId ở mỗi hàng, rồi gom các bản ghi khớp. Kết quả là hai bản ghi ở vị trí **0 và 2**, theo đúng thứ tự nguồn:
+The simplest way is to scan from start to finish, compare `userId` on every row, and collect matching records. The result is the two records at positions **0 and 2**, in their exact source order:
 
 ~~~text
 [u-10:login, u-10:purchase]
 ~~~
 
-Một lần quét cần kiểm tra tới \(n\) bản ghi, tức \(O(n)\) phép kiểm tra khóa. Nếu có \(q\) truy vấn độc lập mà mỗi lần đều bắt đầu quét lại danh sách, phần công việc tìm kiếm có thể tăng thành **\(O(qn)\)**. Ví dụ dữ liệu gồm một triệu bản ghi và hàng chục nghìn câu hỏi lặp lại về userId: quét từ đầu cho mọi câu hỏi sẽ thực hiện nhiều lần những phép so sánh giống nhau.
+One scan inspects all \(n\) records, i.e., \(O(n)\) key checks. If there are \(q\) independent queries that each restart scanning the list from the beginning, the search work can grow to **\(O(qn)\)**. For instance, with a million records and tens of thousands of repeated `userId` queries, scanning from the start on every query repeats the exact same comparisons over and over.
 
-**Nhưng không phải bài toán nào cũng cần chỉ mục.** Nếu dữ liệu rất nhỏ, chỉ có một truy vấn, hoặc phải đọc toàn bộ bản ghi bất kể khóa, một lần quét có thể đơn giản và nhanh hơn việc cấp phát HashMap.
+**However, not every problem needs an index.** If the data is very small, there is only a single query, or all records must be read regardless of key, a single scan can be simpler and faster than allocating a `HashMap`.
 
-## 2. Chỉ mục thực chất lưu điều gì?
+## 2. What Does an Index Actually Store?
 
-Chỉ mục băm dùng ý tưởng:
+A hash index uses the idea:
 
 \[
-index[key] \longrightarrow \text{thông tin giúp định vị kết quả}.
+index[key] \longrightarrow \text{information helping locate the result}.
 \]
 
-Tùy hợp đồng truy vấn, phần giá trị được lưu có thể là:
+Depending on the query contract, the stored value can be:
 
-| Nhu cầu truy vấn | Dạng chỉ mục | Bộ nhớ/ý nghĩa |
+| Query requirement | Index form | Memory / meaning |
 |---|---|---|
-| Kiểm tra khóa có tồn tại không | HashSet<Key> | Mỗi khóa phân biệt xuất hiện một lần |
-| Một khóa ứng với đúng một bản ghi | HashMap<Key, Record> | Khóa ánh xạ tới bản ghi |
-| Một khóa có nhiều bản ghi | HashMap<Key, List<Record>> | Giữ toàn bộ bản ghi mang khóa |
-| Dữ liệu nằm trong danh sách cố định | **HashMap<Key, List<Integer>>** | Giữ các **vị trí** trong danh sách nguồn |
-| Đếm số bản ghi của mỗi khóa | HashMap<Key, Integer> | Lưu **tần suất**, không cần giữ từng bản ghi |
-| Cần tổng/số liệu gộp theo khóa | HashMap<Key, Aggregate> | Tiền xử lý sẵn các thống kê phù hợp |
+| Check whether a key exists | `HashSet<Key>` | Each distinct key appears once |
+| One key maps to exactly one record | `HashMap<Key, Record>` | Key maps directly to the record |
+| One key has multiple records | `HashMap<Key, List<Record>>` | Stores all records carrying the key |
+| Data resides in a fixed list | **`HashMap<Key, List<Integer>>`** | Stores **positions** in the source list |
+| Count records per key | `HashMap<Key, Integer>` | Stores **frequency**, no need to retain individual records |
+| Need sums/aggregates per key | `HashMap<Key, Aggregate>` | Precomputes appropriate statistics |
 
-**Không thể tùy ý dùng Map<Key, Record> nếu khóa không duy nhất.** Mỗi lần put cùng khóa thường thay thế giá trị trước đó, làm mất những bản ghi cũ. Với ví dụ, nếu đưa các sự kiện userId = u-10 vào một Map<String, Event> bằng put liên tiếp, bản ghi purchase có thể ghi đè bản ghi login. Chỉ mục đó không đáp ứng yêu cầu “tất cả sự kiện”.
+**You cannot arbitrarily use `Map<Key, Record>` if keys are not unique.** Each `put` with the same key usually replaces the previous value, losing earlier records. In our example, inserting `userId = u-10` events into a `Map<String, Event>` via consecutive `put` calls causes the `purchase` record to overwrite the `login` record. That index fails the "all events" requirement.
 
-Bài học sử dụng **Map<String, List<Integer>>**: khóa là userId, giá trị là danh sách vị trí khớp trong bảng nguồn. Dạng này giữ được dữ liệu nguồn tại một nơi; chỉ mục chỉ chứa các tham chiếu vị trí.
+This lesson uses **`Map<String, List<Integer>>`**: the key is `userId`, and the value is the list of matching positions in the source table. This keeps the source data in one place; the index holds only positional references.
 
-Với bảng ví dụ, cấu trúc logic thu được là:
+For the sample table, the resulting logical structure is:
 
 ~~~text
 u-10 -> [0, 2]
@@ -66,99 +66,99 @@ u-20 -> [1, 4]
 u-30 -> [3]
 ~~~
 
-Trật tự ba **khóa** khi duyệt HashMap không được bảo đảm. Tuy nhiên, **thứ tự các vị trí trong từng danh sách** là thứ tự xuất hiện ở nguồn nếu xây chỉ mục bằng cách đi từ hàng đầu tới hàng cuối và thêm vị trí vào cuối danh sách.
+The iteration order of the three **keys** in a `HashMap` is not guaranteed. However, **the order of positions within each list** matches the source appearance order if the index is built by iterating from the first row to the last and appending each position to the end of its list.
 
-## 3. Từ quét tuyến tính sang tiền xử lý một lần
+## 3. From Linear Scans to One-Time Preprocessing
 
-Quy trình xây dựng chỉ mục từ danh sách nguồn ổn định gồm:
+The procedure to build an index from a stable source list is:
 
-1. Tạo một HashMap rỗng, từ khóa tới danh sách chỉ số.
-2. Duyệt lần lượt từng bản ghi ở vị trí **i = 0..n-1**.
-3. Lấy khóa key từ bản ghi.
-4. Nếu key chưa có trong Map, tạo danh sách vị trí rỗng cho key.
-5. Thêm i vào **cuối** danh sách vị trí của key.
-6. Sau khi duyệt xong, giữ Map lại để phục vụ nhiều truy vấn.
+1. Create an empty `HashMap` from key to list of indices.
+2. Iterate sequentially over each record at position **i = 0..n-1**.
+3. Extract `key` from the record.
+4. If `key` is not yet in the `Map`, create an empty position list for `key`.
+5. Append `i` to the **end** of `key`'s position list.
+6. After finishing the pass, retain the `Map` to serve many queries.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 buildIndex(rows):
-    index = HashMap rỗng
+    index = empty HashMap
     for i = 0 .. n-1:
         key = rows[i].userId
-        if key chưa có trong index:
-            index[key] = danh sách rỗng
+        if key not in index:
+            index[key] = empty list
         index[key].append(i)
     return index
 ~~~
 
-Trong Java, có thể rút gọn bước tìm/tạo nhóm bằng **computeIfAbsent**:
+In Java, the find-or-create group step can be shortened using **`computeIfAbsent`**:
 
 ~~~java
 index.computeIfAbsent(key, ignored -> new ArrayList<>()).add(i);
 ~~~
 
-Biểu thức đó có nghĩa: lấy danh sách đang gắn với key; nếu chưa có giá trị tương ứng thì tạo một ArrayList mới; sau đó thêm chỉ số i vào danh sách. Trong ví dụ này **không lưu giá trị null** trong Map, nên không có sự nhập nhằng giữa khóa không tồn tại và khóa có giá trị null.
+That expression means: retrieve the list associated with `key`; if no value exists yet, create a new `ArrayList`; then add index `i` to the list. Because this example **never stores null values** in the `Map`, there is no ambiguity between an absent key and a key mapped to null.
 
-**Điểm quan trọng về thời gian:** HashMap không có gì thần kỳ giúp “bỏ qua” dữ liệu ban đầu. Bước xây dựng vẫn phải **đọc qua n bản ghi ít nhất một lần**. Lợi ích đến từ việc **không cần lặp lại bước quét đó cho mỗi câu hỏi**.
+**Important point about time:** `HashMap` has no magic that lets it "skip" the initial data. The build step still has to **read through all `n` records at least once**. The benefit comes from **not having to repeat that scan for every query**.
 
-## 4. Mô phỏng việc tạo chỉ mục
+## 4. Tracing Index Construction
 
-Với năm bản ghi ở phần 1, trạng thái các nhóm sau mỗi bước như sau:
+For the five records in Section 1, the group states after each step are:
 
-| i | Khóa đang đọc | Nhóm được cập nhật | Trạng thái logic sau bước đó |
+| i | Key read | Group updated | Logical state after step |
 |---:|---|---|---|
-| 0 | u-10 | Tạo nhóm u-10, thêm 0 | u-10 → [0] |
-| 1 | u-20 | Tạo nhóm u-20, thêm 1 | u-10 → [0]; u-20 → [1] |
-| 2 | u-10 | Thêm 2 vào nhóm cũ | u-10 → [0,2]; u-20 → [1] |
-| 3 | u-30 | Tạo nhóm u-30, thêm 3 | u-30 → [3] và các nhóm trước |
-| 4 | u-20 | Thêm 4 vào nhóm cũ | u-10 → [0,2]; u-20 → [1,4]; u-30 → [3] |
+| 0 | u-10 | Create group u-10, add 0 | u-10 → [0] |
+| 1 | u-20 | Create group u-20, add 1 | u-10 → [0]; u-20 → [1] |
+| 2 | u-10 | Add 2 to existing group | u-10 → [0,2]; u-20 → [1] |
+| 3 | u-30 | Create group u-30, add 3 | u-30 → [3] and previous groups |
+| 4 | u-20 | Add 4 to existing group | u-10 → [0,2]; u-20 → [1,4]; u-30 → [3] |
 
-Sau khi xây chỉ mục, để tìm userId u-10:
+After building the index, to find `userId` `u-10`:
 
-1. Tra **index.get("u-10")** và nhận **[0,2]** (kỳ vọng chi phí tra khóa gần hằng số với bảng băm phân bố tốt).
-2. Đọc **rows.get(0)** và **rows.get(2)** để tạo kết quả.
-3. Trả các bản ghi khớp.
+1. Look up **`index.get("u-10")`** and obtain **`[0,2]`** (expected near-constant key lookup cost with a well-distributed hash table).
+2. Read **`rows.get(0)`** and **`rows.get(2)`** to build the result.
+3. Return the matching records.
 
-Với userId u-99 không tồn tại, không cần quét tất cả bản ghi; Map cho biết không có nhóm. Hợp đồng ví dụ trả **danh sách rỗng**, không phải null.
+For a nonexistent `userId` `u-99`, there is no need to scan any records; the `Map` indicates no group exists. The example contract returns an **empty list**, not `null`.
 
-Khi trả **toàn bộ** \(t\) bản ghi khớp, ngay cả truy vấn dùng chỉ mục cũng phải mất tối thiểu thời gian liên quan tới **\(t\)** để đọc/tạo/ghi những bản ghi kết quả. Vì vậy, độ phức tạp cho một truy vấn trả đầy đủ dữ liệu thường là **\(O(1+t)\) kỳ vọng**, không phải luôn O(1).
+When returning **all** \(t\) matching records, even an indexed query must spend at least time proportional to **\(t\)** to read/construct/write those result records. Hence, the complexity of a query returning full records is typically **expected \(O(1+t)\)**, not always `O(1)`.
 
-## 5. Bất biến và chứng minh tính đúng
+## 5. Invariant and Proof of Correctness
 
-Giả sử danh sách nguồn không thay đổi sau khi xây chỉ mục. Sau khi xử lý đúng i phần tử đầu, bất biến là:
+Assume the source list does not mutate after building the index. After processing the first `i` elements, the invariant is:
 
-> Với mọi khóa key đã xuất hiện, index[key] chứa **đúng và đủ** các vị trí j trong đoạn \([0,i)\) mà rows[j].userId bằng key, **theo thứ tự tăng dần của j**.
+> For every key seen so far, `index[key]` contains **exactly and completely** the positions `j` in \([0,i)\) where `rows[j].userId` equals `key`, **in strictly ascending order of `j`**.
 
-**Cơ sở.** Trước khi đọc phần tử nào, Map rỗng. Không có chỉ số hợp lệ trong đoạn [0,0), nên bất biến đúng.
+**Base case.** Before reading any element, the `Map` is empty. There are no valid indices in `[0,0)`, so the invariant holds.
 
-**Bước quy nạp.** Giả sử bất biến đúng sau i phần tử. Khi đọc rows[i] có khóa key, thuật toán chỉ thêm vị trí i vào cuối nhóm key (tạo nhóm nếu cần). Mọi nhóm khác giữ nguyên. Vì i là vị trí mới lớn hơn tất cả vị trí đã duyệt, nhóm key vẫn được sắp tăng theo vị trí và nhận chính xác phần tử vừa đọc. Không có bản ghi nào khác bị thêm nhầm.
+**Inductive step.** Assume the invariant holds after `i` elements. When reading `rows[i]` with key `key`, the algorithm only appends position `i` to the end of `key`'s group (creating the group if needed). All other groups remain unchanged. Because `i` is a new position greater than all previously visited positions, `key`'s group stays sorted ascending by position and receives the exact element just read. No other record is added by mistake.
 
-**Kết luận.** Sau n bước, với mỗi khóa key, danh sách chỉ số chứa **tất cả và chỉ những vị trí** có khóa bằng key trong toàn bộ nguồn. Lấy rows[position] cho từng vị trí trong danh sách trả đúng toàn bộ kết quả, không mất bản ghi và không tạo thêm bản ghi không khớp.
+**Conclusion.** After `n` steps, for every key `key`, its index list contains **all and only those positions** whose key equals `key` across the entire source. Fetching `rows[position]` for each position in the list returns the exact full result, losing no matching records and introducing no mismatches.
 
-Chứng minh này dựa trên việc **khóa có ý nghĩa nhất quán**, **không sửa các bản ghi/vị trí nguồn sau lúc xây**, và **mỗi lần thêm một vị trí đúng nhóm**. Nếu những giả thiết đó thay đổi, phải cập nhật hoặc xây lại chỉ mục.
+This proof relies on **keys having consistent meaning**, **source records/positions not mutating after build**, and **each pass appending a position to the right group**. If any of those assumptions change, the index must be updated or rebuilt.
 
-## 6. Tại sao HashMap giúp tra cứu nhanh?
+## 6. Why Does HashMap Speed Up Lookups?
 
-HashMap dựa trên một **hàm băm** (*hash function*) chuyển khóa thành thông tin để chọn vùng lưu trữ thích hợp. Khi truy vấn cùng khóa, cấu trúc dùng hàm băm và kiểm tra tương đương để tìm mục tương ứng, thay vì duyệt tất cả các khóa từng lưu.
+A `HashMap` relies on a **hash function** that transforms a key into information used to select an appropriate storage region. When querying the same key, the structure uses the hash function and equality checks to find the corresponding entry instead of scanning every stored key.
 
-Một số khái niệm cần phân biệt:
+Several concepts must be distinguished:
 
-- **hashCode:** giá trị băm do khóa cung cấp theo hợp đồng Java.
-- **equals:** phép xác định hai khóa có được coi là bằng nhau hay không.
-- **Bucket:** nhóm/vị trí lưu trữ ứng với kết quả phân bố băm; các khóa khác nhau vẫn có thể cùng bucket.
-- **Collision (va chạm):** hai khóa khác nhau có băm hoặc bucket trùng nhau; HashMap phải xử lý bằng cơ chế nội bộ, không thể giả định hashCode khác nhau cho mọi khóa.
-- **Load factor và resize:** khi số phần tử tăng, bảng có thể được mở rộng/rehash. Chi phí một lần mở rộng có thể lớn, nhưng khi phân tích nhiều lần thêm với giả định băm tốt thì chi phí trung bình khấu hao thường gần hằng số trên một lần thêm.
+- **`hashCode`:** hash value provided by the key per Java's contract.
+- **`equals`:** operation determining whether two keys are considered equal.
+- **Bucket:** storage slot/group corresponding to the hash distribution; distinct keys can still land in the same bucket.
+- **Collision:** two distinct keys sharing a hash or bucket; `HashMap` must resolve this internally, as distinct keys cannot be assumed to have distinct `hashCode`s.
+- **Load factor and resize:** as elements grow, the table may expand/rehash. A single resize can be expensive, but over many insertions under good hashing assumptions, the amortized cost per insertion remains near constant.
 
-Với khóa có hashCode phân bố tốt và phép băm/so sánh có chi phí xem như O(1), thao tác tra khóa trong bảng băm có **thời gian kỳ vọng O(1)**. Đây là kỳ vọng/trung bình dưới các giả thiết thích hợp, **không phải cận trên O(1) chắc chắn cho mọi khóa và mọi đầu vào**. Va chạm nặng, phép tính hash/equals đắt hoặc hành vi bị khai thác có thể làm hiệu năng giảm. Java HashMap hiện đại có những biện pháp giảm tác động của va chạm như chuyển một số bucket sang cấu trúc cây, nhưng không nên suy ra hiệu năng luôn hằng số ở trường hợp xấu nhất.
+With keys having well-distributed `hashCode`s, hashing/equality taking `O(1)`, key lookup in a hash table takes **expected `O(1)` time**. This is an expected/average bound under suitable assumptions, **not a hard `O(1)` worst-case guarantee for all keys and inputs**. Heavy collisions, expensive `hash`/`equals`, or adversarial input can degrade performance. Modern Java `HashMap` mitigates heavy collisions (e.g., converting certain buckets to tree structures), yet constant worst-case time should never be assumed unconditionally.
 
-**Hợp đồng quan trọng của khóa Java:** nếu **x.equals(y)** trả true, thì **x.hashCode()** phải bằng **y.hashCode()**. Nếu vi phạm, HashMap có thể không tìm lại được khóa tương đương. Đối với khóa là String, Java đã triển khai equals/hashCode phù hợp; với khóa tự định nghĩa, cần triển khai nhất quán. Những trường dùng trong equals/hashCode **không nên thay đổi khi đối tượng đang làm khóa trong Map**.
+**Crucial Java key contract:** if **`x.equals(y)`** returns `true`, then **`x.hashCode()`** must equal **`y.hashCode()`**. Violating this may prevent `HashMap` from finding an equal key. For `String` keys, Java implements `equals`/`hashCode` appropriately; for custom keys, implement them consistently. Fields used in `equals`/`hashCode` **must not be mutated while the object serves as a key in the `Map`**.
 
-## 7. Java 17+: từ nhiều lần quét sang chỉ mục khóa → vị trí
+## 7. Java 17+: From Repeated Scans to a Key → Position Index
 
-Chương trình hoàn chỉnh minh họa một danh sách **Event(userId, action)**. Hàm buildIndex duyệt nguồn một lần, lưu Map từ userId tới các **vị trí**. Hàm findByScan quét nguồn cho mỗi truy vấn. Hàm findByIndex chỉ đọc danh sách vị trí của khóa cần tìm rồi lấy các bản ghi tương ứng.
+The complete program demonstrates a list of **`Event(userId, action)`**. `buildIndex` scans the source once, storing a `Map` from `userId` to **positions**. `findByScan` scans the source per query. `findByIndex` reads only the position list for the requested key and fetches the corresponding records.
 
-Tạo tệp **HashIndexDemo.java**:
+Create **`HashIndexDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -234,14 +234,14 @@ public class HashIndexDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ~~~bash
 javac HashIndexDemo.java
 java HashIndexDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Rows: 5
@@ -252,170 +252,170 @@ Index u-10: [Event[userId=u-10, action=login], Event[userId=u-10, action=purchas
 Index missing: []
 ~~~
 
-**Giải thích các quyết định trong mã:**
+**Explanation of code decisions:**
 
-- **record Event** (Java 17) tự tạo phương thức toString theo cú pháp Event[userId=..., action=...], vì vậy stdout ở trên có dạng đó.
-- **List.of** tạo danh sách đầu vào không cho thêm/xóa/thay thế phần tử. Bản ghi Event là record không thể thay đổi các trường sau khi tạo; điều này giúp ví dụ tránh chỉ mục bị lỗi thời.
-- **computeIfAbsent** tạo ArrayList chỉ khi userId chưa có nhóm. Các vị trí được thêm theo thứ tự i tăng nên kết quả trong một nhóm giữ thứ tự nguồn.
-- **HashMap** không đảm bảo thứ tự duyệt các khóa. Mã chỉ in index.size() và index.get("u-10"), không in toàn Map; vì vậy stdout không phụ thuộc thứ tự bucket.
-- **getOrDefault(key, List.of())** trả danh sách rỗng khi không có khóa. Điều này phù hợp với hợp đồng “không tìm thấy → không có bản ghi”.
-- **findByIndex** tạo một List<Event> kết quả mới. Nếu khóa có t vị trí, truy vấn phải truy cập và đưa t bản ghi vào danh sách; chi phí lập danh sách là O(t) ngoài chi phí tra khóa.
-- **String userId** được so sánh theo nội dung qua equals/hashCode của String. Trong chương trình, khóa null bị từ chối khi lập chỉ mục và khi truy vấn. Dữ liệu đã kiểm tra hợp lệ trong buildIndex nên findByScan có thể gọi equals an toàn trên những bản ghi đó.
-- Vì danh sách **positions** của Map và bản ghi trong nguồn được trả lại dưới dạng tham chiếu, hệ thống thực nên tránh để bên gọi tùy tiện sửa cấu trúc chỉ mục. Ví dụ giữ mã ngắn để minh họa thuật toán; không phải API bất biến hoàn chỉnh cho môi trường đa luồng.
+- **`record Event`** (Java 17) automatically generates `toString` in the format `Event[userId=..., action=...]`, which is why stdout looks as shown above.
+- **`List.of`** creates an immutable input list disallowing add/remove/replace operations. `Event` is a record whose fields cannot be changed after creation; this helps keep the index from going stale in the example.
+- **`computeIfAbsent`** creates an `ArrayList` only when `userId` does not yet have a group. Positions are appended in ascending `i` order, so results within a group retain source order.
+- **`HashMap`** does not guarantee key iteration order. The code prints `index.size()` and `index.get("u-10")`, not the entire `Map`, so stdout does not depend on bucket ordering.
+- **`getOrDefault(key, List.of())`** returns an empty list when the key is absent, matching the "not found → no records" contract.
+- **`findByIndex`** creates a new `List<Event>` result. If a key has `t` positions, the query must access and add `t` records to the list; building the result costs `O(t)` beyond the key lookup.
+- **`String userId`** is compared by content via `String`'s `equals`/`hashCode`. In the program, null keys are rejected during both indexing and querying. Since data is validated in `buildIndex`, `findByScan` can safely invoke `equals` on those records.
+- Because the `Map`'s **`positions`** lists and source records are handled by reference, real systems should prevent callers from arbitrarily mutating index internals. The example keeps code concise to illustrate the algorithm; it is not a full immutable API for multithreaded environments.
 
-## 8. Phân tích độ phức tạp và lợi ích của tiền xử lý
+## 8. Complexity Analysis and Benefits of Preprocessing
 
-Đặt:
+Let:
 
-- **n:** số bản ghi ban đầu.
-- **m:** số khóa phân biệt; \(m\le n\) nếu n>0.
-- **q:** số truy vấn tra theo khóa.
-- **t_j:** số bản ghi phải trả cho truy vấn thứ j.
+- **n:** number of original records.
+- **m:** number of distinct keys; \(m\le n\) if `n>0`.
+- **q:** number of key-lookup queries.
+- **t_j:** number of records returned for the `j`-th query.
 
-Giả sử đầu vào là List có **truy cập theo chỉ số O(1)** (ví dụ ArrayList hoặc List.of), thao tác băm/equals với khóa đủ ngắn được coi là O(1), phân bố hash hợp lý và thao tác thêm cuối ArrayList có chi phí khấu hao O(1).
+Assume the input is a `List` with **`O(1)` indexed access** (such as `ArrayList` or `List.of`), `hash`/`equals` on reasonably short keys takes `O(1)`, hash distribution is good, and appending to an `ArrayList` takes amortized `O(1)`.
 
-| Phương án | Công việc ban đầu | Một truy vấn trả t bản ghi | Tổng cho q truy vấn |
+| Approach | Upfront work | One query returning `t` records | Total for `q` queries |
 |---|---:|---:|---:|
-| **Quét lại nguồn** | O(1) phụ trợ | O(n+t), trong đó quét n thường đã trội | \(O(qn+\sum t_j)\) |
-| **Tạo chỉ mục băm một lần** | O(n) kỳ vọng | **O(1+t) kỳ vọng** | **\(O(n+q+\sum t_j)\) kỳ vọng** |
+| **Rescan source** | `O(1)` auxiliary | `O(n+t)`, where scanning `n` usually dominates | \(O(qn+\sum t_j)\) |
+| **Build hash index once** | Expected `O(n)` | **Expected `O(1+t)`** | **Expected \(O(n+q+\sum t_j)\)** |
 
-Trong thực tế, quét nguồn cũng tạo danh sách các kết quả nếu API yêu cầu, còn truy vấn chỉ mục cũng cần đọc các bản ghi tương ứng. **Không được gọi truy vấn trả t bản ghi là O(1) khi t lớn.** Chỉ riêng bước lấy **danh sách vị trí đã lưu** từ Map có thể kỳ vọng O(1); việc trả toàn bộ dữ liệu có chi phí tỷ lệ kích thước kết quả.
+In practice, scanning the source also builds a result list if required by the API, and an indexed query also reads the corresponding records. **Do not call a query returning `t` records `O(1)` when `t` is large.** Only fetching the **stored position list** from the `Map` is expected `O(1)`; returning the full data scales with output size.
 
-**Bộ nhớ:** Map có m khóa và m danh sách vị trí; tổng cộng chứa đúng n vị trí khi mỗi bản ghi gắn với một khóa. Vì vậy chỉ mục chiếm **O(n+m) = O(n)** đơn vị lưu trữ ngoài danh sách nguồn, chưa tính overhead đối tượng. Nếu mỗi khóa chỉ cần đếm hoặc cờ tồn tại, có thể dùng cấu trúc **O(m)** thay cho n vị trí. Một truy vấn đang tạo danh sách trả t bản ghi cần thêm O(t) phần tử cho kết quả.
+**Memory:** The `Map` holds `m` keys and `m` position lists containing `n` positions in total when every record has one key. Hence the index occupies **`O(n+m) = O(n)`** storage units beyond the source list, excluding object overhead. If each key only needs a count or existence flag, an **`O(m)`** structure suffices instead of `n` positions. A query constructing a list of `t` records also allocates `O(t)` elements for the result.
 
-**Java cụ thể:** List<Integer> lưu chỉ số đã boxing, ArrayList có mảng lưu tham chiếu và HashMap có overhead theo bucket/node. Không thể lấy trực tiếp hệ số byte từ ký hiệu Big-O; nên benchmark lượng heap khi n, m rất lớn. Nếu dữ liệu nguồn không hỗ trợ rows.get(i) O(1), ví dụ LinkedList, thiết kế lưu **chỉ số rồi truy cập ngẫu nhiên** có thể làm mất lợi thế; lúc đó dùng danh sách bản ghi trực tiếp, chuyển nguồn sang cấu trúc truy cập nhanh, hoặc lưu offset/ID theo cách thích hợp.
+**Java specifics:** `List<Integer>` stores boxed indices, `ArrayList` holds a backing reference array, and `HashMap` incurs bucket/node overhead. Byte footprints cannot be read straight from Big-O; benchmark heap usage when `n` and `m` are very large. If the source does not support `O(1)` `rows.get(i)` (e.g., `LinkedList`), storing **indices for random access** can negate the benefit; in that case, store record lists directly, convert the source to a random-access structure, or store offsets/IDs appropriately.
 
-### Khi nào chi phí xây chỉ mục được bù lại?
+### When Does Index Construction Pay Off?
 
-Chi phí xấp xỉ là:
+Approximate costs are:
 
 \[
 T_{\text{scan}} \approx q\cdot c_s n,\qquad
 T_{\text{indexed}} \approx c_b n + q\cdot c_h + c_o\sum t_j,
 \]
 
-với các hệ số \(c_s,c_b,c_h,c_o\) phụ thuộc máy, dữ liệu, cách băm, cache CPU và cách trả kết quả. Không có **một ngưỡng q cố định** áp dụng cho mọi bài toán.
+where coefficients \(c_s,c_b,c_h,c_o\) depend on hardware, data, hashing, CPU cache, and output construction. There is **no single fixed `q` threshold** valid for all problems.
 
-- Nếu q ít và n nhỏ, việc quét có thể đơn giản hơn.
-- Nếu q nhiều, các truy vấn theo cùng trường khóa lặp lại, chỉ mục thường có lợi rõ rệt.
-- Nếu một khóa khớp gần như toàn bộ n bản ghi, chi phí tạo/đọc kết quả vẫn gần O(n) cho truy vấn đó: chỉ mục không xóa chi phí đầu ra.
-- Nếu dữ liệu thay đổi rất thường xuyên, việc cập nhật chỉ mục có thể tốn công hoặc làm phức tạp tính đúng; phải tính chi phí cập nhật vào mô hình.
-- Nếu RAM hạn chế hoặc miền khóa quá lớn, cần cân nhắc cấu trúc lưu phù hợp, có thể là lưu trữ trên đĩa/cơ sở dữ liệu thay vì Map trong heap.
+- If `q` is small and `n` is small, scanning can be simpler.
+- If `q` is large and queries repeatedly target the same key field, indexing usually pays off substantially.
+- If one key matches nearly all `n` records, building/reading the result still takes nearly `O(n)` for that query: an index cannot eliminate output cost.
+- If data mutates very frequently, maintaining the index can be costly or complicate correctness; factor update costs into the model.
+- If RAM is constrained or the key space is huge, consider an appropriate storage structure, such as on-disk/database indexing rather than an in-heap `Map`.
 
-## 9. Các dạng truy vấn và chọn cấu trúc tương ứng
+## 9. Query Types and Choosing the Right Structure
 
-**Tra đúng một khóa (equality lookup).** Bảng băm phù hợp vì truy vấn dựa trên phép bằng: userId = "u-10". Không cần thứ tự từ điển của các khóa.
+**Exact key lookup (equality lookup).** A hash table fits well because queries rely on equality: `userId = "u-10"`. Lexicographic key order is unnecessary.
 
-**Kiểm tra tồn tại.** Nếu chỉ muốn biết userId đã từng xuất hiện hay chưa, **HashSet<String>** thường gọn hơn Map<String, List<Integer>>: không cần lưu mọi vị trí.
+**Existence check.** If you only need to know whether `userId` has ever appeared, **`HashSet<String>`** is leaner than `Map<String, List<Integer>>`: no need to store positions.
 
-**Đếm số lần xuất hiện.** Dùng Map<String, Integer> và tăng tần suất. Không cần trả từng bản ghi, nên bộ nhớ phụ chỉ theo m khóa phân biệt. Chú ý số đếm có thể cần long nếu tổng dữ liệu vượt miền int.
+**Occurrence counting.** Use `Map<String, Integer>` and increment counts. No individual records need to be returned, so extra memory scales only with the `m` distinct keys. Note counts may require `long` if totals exceed `int` range.
 
-**Tìm tất cả vị trí xuất hiện.** Dùng Map<String, List<Integer>> như ví dụ. Nếu thêm các vị trí theo thứ tự nguồn, danh sách vị trí của từng khóa có thứ tự tăng.
+**Finding all occurrence positions.** Use `Map<String, List<Integer>>` as in the example. Appending positions in source order keeps each key's position list ascending.
 
-**Lấy bản ghi trực tiếp.** Dùng Map<String, List<Event>> nếu nguồn không có truy cập theo chỉ số nhanh hoặc không muốn lệ thuộc vào vị trí. Tuy nhiên các bản ghi gốc còn phải tồn tại; tùy cách lưu mà bộ nhớ và vòng đời đối tượng khác nhau.
+**Retrieving records directly.** Use `Map<String, List<Event>>` if the source lacks fast random access or you want to decouple from positional indices. However, the original records still remain referenced; memory and object lifetimes vary accordingly.
 
-**Truy vấn khoảng hoặc thứ tự.** HashMap không tự hỗ trợ “mọi userId từ a đến m” hay “khóa nhỏ tiếp theo” theo thứ tự. Nếu cần truy vấn khoảng, min/max khóa, hoặc duyệt theo thứ tự, có thể cân nhắc **TreeMap**, mảng đã sắp + tìm kiếm nhị phân, B-tree/cơ sở dữ liệu, hay cấu trúc khác phù hợp với loại dữ liệu và khả năng cập nhật.
+**Range or order queries.** `HashMap` does not natively support ordered queries like "all `userId`s from `a` to `m`" or "next smallest key." If you need range queries, min/max keys, or ordered traversal, consider **`TreeMap`**, a sorted array + binary search, B-trees/databases, or another structure matching your data and update requirements.
 
-**Truy vấn nhiều điều kiện.** Chỉ mục theo userId giúp rút nhỏ tập ứng viên trước khi lọc action, nhưng không tự trả lời nhanh mọi câu hỏi như “userId là u-10 và action là purchase”. Có thể tạo khóa kết hợp (userId,action), nhiều chỉ mục hoặc thống kê gộp nếu các truy vấn thực tế cần thiết; mỗi chỉ mục thêm đều tăng bộ nhớ và chi phí bảo trì.
+**Multi-condition queries.** Indexing on `userId` narrows candidates before filtering `action`, yet it does not automatically answer "where `userId` is `u-10` and `action` is `purchase`" in `O(1)`. You can create composite keys `(userId,action)`, secondary indices, or precomputed aggregates if workloads require them; each extra index increases memory and maintenance overhead.
 
-## 10. Khóa, đồng nhất và chuẩn hóa dữ liệu
+## 10. Keys, Canonicalization, and Data Normalization
 
-Một chỉ mục chỉ đúng nếu chương trình nhất quán về **thế nào là cùng một khóa**. Ví dụ:
+An index is only correct if the program agrees consistently on **what constitutes the same key**. For example:
 
-- "u-10" và "U-10" là **hai String khác nhau** trong Java nếu không chuẩn hóa.
-- "u-10" và "u-10 " cũng khác nhau vì có khoảng trắng cuối.
-- Nếu business yêu cầu không phân biệt chữ hoa/thường, cần quyết định rõ quy tắc chuẩn hóa khi **xây chỉ mục lẫn khi truy vấn**.
-- Chuẩn hóa Unicode, khoảng trắng hoặc định dạng số điện thoại cần dựa trên hợp đồng dữ liệu; không tự động biến mọi chuỗi thành lowercase nếu điều đó làm mất ý nghĩa của mã phân biệt hoa/thường.
+- `"u-10"` and `"U-10"` are **two distinct `String`s** in Java unless normalized.
+- `"u-10"` and `"u-10 "` also differ due to the trailing space.
+- If business rules specify case-insensitivity, define normalization rules clearly for **both index building and querying**.
+- Unicode normalization, whitespace trimming, or phone-number formatting must follow the data contract; never lowercase every string automatically if case carries meaning.
 
-**Quy tắc tốt:** tạo một hàm **normalizeKey** được gọi thống nhất ở cả đường ghi và đường đọc, với quy tắc được tài liệu hóa. Không được xây Map bằng chuỗi nguyên bản nhưng truy vấn bằng chuỗi đã chuẩn hóa ở phía chỉ gọi; làm vậy dễ tạo “không tìm thấy” giả.
+**Good practice:** write a single **`normalizeKey`** function invoked uniformly on both the write path and the read path, with documented rules. Never build the `Map` with raw strings while normalizing only on the query side; doing so causes false misses.
 
-Với khóa là đối tượng tự viết, **equals và hashCode phải nhất quán** và các trường tham gia vào tính bằng/băm nên **bất biến** khi đối tượng nằm trong HashMap. Nếu thay đổi ID của đối tượng làm khóa sau khi chèn, entry có thể nằm ở bucket cũ trong khi truy vấn dùng giá trị băm mới, dẫn đến không tìm được dữ liệu.
+For custom key objects, **`equals` and `hashCode` must be consistent**, and fields participating in equality/hashing should be **immutable** while the object sits in a `HashMap`. Mutating a key object's ID after insertion leaves the entry in its old bucket while lookups compute the new hash, causing lost data.
 
-Các chi tiết này thuộc **tính đúng của tiền xử lý**, không chỉ là tối ưu hiệu năng.
+These details belong to **preprocessing correctness**, not merely performance optimization.
 
-## 11. Dữ liệu thay đổi: chỉ mục có thể bị lỗi thời
+## 11. Mutating Data: Indexes Can Go Stale
 
-Giả sử chỉ mục đã xây cho các hàng [0..n-1]. Sau đó có thao tác thêm, xóa hoặc sửa dữ liệu:
+Suppose an index is built for rows `[0..n-1]`. Later, inserts, deletes, or edits occur:
 
-| Thao tác với nguồn | Hệ quả cho chỉ mục lưu vị trí | Cách xử lý |
+| Source mutation | Impact on position-based index | How to handle |
 |---|---|---|
-| Thêm bản ghi vào cuối | Khóa mới chưa có vị trí mới | Thêm chỉ số mới vào đúng nhóm, nếu thiết kế cập nhật gia tăng |
-| Thêm bản ghi vào giữa | Nhiều chỉ số cũ phía sau bị dịch | Có thể phải cập nhật nhiều vị trí hoặc **xây lại chỉ mục** |
-| Xóa một bản ghi ở giữa | Nhiều chỉ số cũ không còn trỏ đúng bản ghi | Cập nhật các vị trí bị ảnh hưởng, dùng ID ổn định hoặc xây lại |
-| Sửa userId của bản ghi | Vị trí đang nằm trong nhóm khóa cũ | Xóa khỏi nhóm cũ, đưa vào nhóm mới, hoặc xây lại |
-| Sửa action nhưng userId không đổi | Vị trí vẫn trỏ đúng bản ghi, nếu cùng đối tượng/danh sách | Cần bảo đảm dữ liệu kết quả mới nhất được đọc từ nguồn |
-| Sắp xếp lại danh sách | Các chỉ số thay đổi ý nghĩa | **Xây lại** hoặc cập nhật ánh xạ theo ID ổn định |
+| Append record at the end | Key lacks the new position | Append new index to the right group if incremental updates are supported |
+| Insert record in the middle | Many subsequent indices shift | Update many positions or **rebuild the index** |
+| Delete a record in the middle | Subsequent indices point to wrong records | Update affected positions, use stable IDs, or rebuild |
+| Edit a record's `userId` | Position still sits under old key's group | Remove from old group, insert into new group, or rebuild |
+| Edit `action` with `userId` unchanged | Position still points to the record if same object/list | Ensure queries read the latest record data from source |
+| Reorder/sort the list | Positions change meaning | **Rebuild** or map via stable IDs |
 
-**Chỉ mục là dữ liệu dẫn xuất**, không phải nguồn sự thật. Nếu nguồn và chỉ mục không đồng bộ, tra cứu băm có thể **nhanh nhưng sai**. Vì vậy, cần thiết kế giao diện cập nhật dữ liệu và chỉ mục như **một đơn vị nhất quán**, hoặc công bố rằng chỉ mục chỉ phản ánh một **snapshot bất biến**.
+**An index is derived data**, not the source of truth. If source and index drift out of sync, hash lookups become **fast yet wrong**. Therefore, design data and index updates as **a consistent unit**, or explicitly specify that the index reflects an **immutable snapshot**.
 
-Với hệ thống có ghi đồng thời, chỉ đọc HashMap từ nhiều luồng sau khi đã công bố an toàn một snapshot bất biến là tình huống khác với việc vừa đọc vừa sửa cùng một HashMap. **HashMap không hỗ trợ cập nhật đồng thời không đồng bộ an toàn**. Cân nhắc khóa đồng bộ, ConcurrentHashMap kết hợp cấu trúc nhóm thích hợp, copy-on-write, hoặc kiến trúc chỉ mục của cơ sở dữ liệu. ConcurrentHashMap chỉ bảo đảm an toàn cho các thao tác nó quản lý, **không tự biến ArrayList bên trong thành cấu trúc an toàn cho nhiều luồng ghi**.
+In systems with concurrent writes, reading a `HashMap` from multiple threads after safely publishing an immutable snapshot differs fundamentally from concurrently reading and mutating the same `HashMap`. **`HashMap` does not support unsafe concurrent modifications.** Consider synchronized locking, `ConcurrentHashMap` paired with thread-safe group structures, copy-on-write, or database indexing. `ConcurrentHashMap` only protects operations it manages; **it does not make an inner `ArrayList` safe for concurrent writers**.
 
-## 12. Băm không phải lời giải cho mọi dạng tiền xử lý
+## 12. Hashing Is Not the Solution for Every Preprocessing Need
 
-Lập chỉ mục băm giải tốt một loại câu hỏi: **tra theo khóa chính xác**. Những trường hợp sau cần cân nhắc:
+Hash-based indexing excels at one kind of question: **exact key lookup**. Consider alternatives in these cases:
 
-1. **Một lần tra duy nhất:** quét tuyến tính có thể rẻ hơn tạo toàn bộ Map.
-2. **Đòi trả hầu hết dữ liệu:** phần đầu ra lớn vẫn phải xử lý, dù tra khóa nhanh.
-3. **Phải duyệt khóa theo thứ tự:** HashMap không bảo đảm thứ tự; TreeMap hoặc mảng sắp phù hợp hơn.
-4. **Cần so khớp tiền tố, khoảng hay gần đúng:** phải thiết kế chỉ mục chuyên biệt như trie, cây hoặc inverted index phù hợp với kiểu truy vấn.
-5. **Dữ liệu biến đổi nhanh, nhiều phép chèn/xóa giữa danh sách:** chỉ số vị trí dễ lỗi thời; lưu ID ổn định hoặc chọn cấu trúc hỗ trợ cập nhật.
-6. **Bộ nhớ không đủ:** chỉ mục có thể chiếm RAM đáng kể; dùng hệ thống lưu trữ/đánh chỉ mục ngoài bộ nhớ hoặc chiến lược caching chọn lọc.
-7. **Dữ liệu do tác nhân không tin cậy tạo khóa:** phải quan tâm tới va chạm cố ý, chi phí hash/equals và phòng tránh tấn công gây cạn tài nguyên.
-8. **Cần thứ tự và khả năng phân trang:** một Map tra đúng khóa không tự cung cấp thứ tự kết quả tổng thể; phải quy định thứ tự nguồn hoặc tiêu chí sắp riêng.
+1. **Single lookup only:** a linear scan can be cheaper than constructing an entire `Map`.
+2. **Returning most of the dataset:** large output volume still dominates work regardless of fast key lookup.
+3. **Ordered key traversal required:** `HashMap` gives no ordering guarantees; `TreeMap` or sorted arrays fit better.
+4. **Prefix, range, or fuzzy matching needed:** use specialized indices such as tries, trees, or inverted indices tailored to the query type.
+5. **Rapidly mutating data with mid-list inserts/deletes:** positional indices go stale easily; store stable IDs or use an updatable index structure.
+6. **Insufficient memory:** the index may consume substantial RAM; use out-of-core storage/indexing or selective caching.
+7. **Keys supplied by untrusted actors:** guard against deliberate hash collisions, expensive `hash`/`equals`, and resource-exhaustion attacks.
+8. **Global ordering and pagination needed:** an exact-key `Map` does not inherently order results globally; define source ordering or explicit sorting criteria.
 
-**HashMap khác cache.** Chỉ mục lưu quan hệ từ khóa tới dữ liệu nguồn; cache lưu kết quả tính toán/truy vấn đã thực hiện và có thể có quy tắc hết hạn, loại bỏ, kích thước tối đa. Có thể dùng HashMap triển khai cả hai, nhưng **hợp đồng tính đúng, vòng đời và cách cập nhật là khác nhau**.
+**A `HashMap` index differs from a cache.** An index maps keys to source records; a cache stores computed/query results and often has expiration, eviction, and maximum size policies. Both can be implemented with `HashMap`, yet **their correctness contracts, lifecycles, and update strategies differ**.
 
-## 13. Kiểm thử tính đúng và so sánh hiệu năng
+## 13. Correctness Testing and Performance Comparison
 
-Một phương pháp kiểm thử đáng tin là xem **quét tuyến tính** như **oracle** trên dữ liệu nhỏ: xây chỉ mục, rồi với mỗi khóa thử nghiệm so sánh **toàn bộ danh sách bản ghi trả về và thứ tự** của findByIndex với findByScan.
+A reliable testing strategy treats **linear scanning** as an **oracle** on small datasets: build the index, then for each test key compare **both the full returned record list and its order** between `findByIndex` and `findByScan`.
 
-Các ca cần có:
+Essential test cases:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Danh sách nguồn rỗng | Chỉ mục rỗng; mọi khóa hợp lệ trả [] |
-| Một bản ghi | Khóa tồn tại trả một bản ghi; khóa khác trả [] |
-| Nhiều bản ghi có cùng khóa | Trả **đầy đủ các bản ghi**, không ghi đè và không đảo thứ tự |
-| Các khóa xuất hiện xen kẽ | Mỗi danh sách vị trí vẫn tăng theo thứ tự nguồn |
-| Khóa không tồn tại | Trả [] theo hợp đồng |
-| Khóa gần giống nhau về chữ hoa/space | Phù hợp quy tắc phân biệt hay chuẩn hóa đã công bố |
-| Khóa null | Ví dụ Java từ chối, không lập nhóm ngầm khi không được phép |
-| Cập nhật/xóa/sắp xếp lại nguồn | Cập nhật chỉ mục hoặc xây lại; không để vị trí cũ trỏ sai |
-| Khóa khác nhau có cùng hashCode | HashMap vẫn phải dùng equals phân biệt đúng hai khóa |
-| Rất nhiều khóa phân biệt | Đo RAM, thời gian tạo chỉ mục và số bucket/đối tượng |
-| Một khóa có rất nhiều kết quả | Đo chi phí tạo/truyền danh sách lớn; không hứa hằng số |
+| Empty source list | Empty index; any valid key returns `[]` |
+| Single record | Present key returns one record; others return `[]` |
+| Multiple records with the same key | Returns **all records**, without overwriting or reordering |
+| Interleaved keys | Each position list remains ascending in source order |
+| Nonexistent key | Returns `[]` per contract |
+| Keys differing in case/whitespace | Matches documented distinction or normalization rules |
+| Null key | Java example rejects it rather than grouping silently when disallowed |
+| Source insert/delete/reorder | Update or rebuild index; never leave stale positions pointing wrongly |
+| Distinct keys with identical `hashCode` | `HashMap` still distinguishes both keys via `equals` |
+| Very many distinct keys | Measure RAM, index build time, and bucket/object counts |
+| One key with very many results | Measure cost of building/returning large lists; never promise constant time |
 
-Khi benchmark, nên đo **hai phần riêng**:
+When benchmarking, measure **two parts separately**:
 
-- **Thời gian xây chỉ mục:** đọc toàn bộ n bản ghi và tạo Map/list.
-- **Thời gian xử lý q truy vấn:** bao gồm việc tạo hoặc duyệt kết quả, không chỉ một lệnh Map.get.
+- **Index build time:** reading all `n` records and creating the `Map`/lists.
+- **Time to execute `q` queries:** including building or iterating over results, not just a bare `Map.get`.
 
-So sánh trên cùng dữ liệu, cùng tập khóa truy vấn, cùng kiểu kết quả; bỏ qua chi phí đầu ra ở một bên rồi tính ở bên kia sẽ dẫn đến kết luận sai. Với Java, môi trường JIT, GC, kích thước heap và phân bố khóa có thể làm thời gian thực tế khác biệt; cần warm-up và công cụ benchmark phù hợp nếu đo rất chính xác.
+Compare on identical data, identical query keys, and identical output types; omitting output construction on one side while counting it on the other skews conclusions. In Java, JIT compilation, GC, heap sizing, and key distribution significantly affect timings; use warm-up and proper benchmarking tools for precision measurements.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài 1.** Cho userId theo thứ tự nguồn: [A,B,A,C,A,B]. Nếu lập Map từ khóa tới danh sách vị trí, chỉ mục của A và B là gì?
+**Exercise 1.** Given `userId`s in source order: `[A,B,A,C,A,B]`. If building a `Map` from key to position list, what are the index entries for `A` and `B`?
 
-*Đáp án:* A → [0,2,4]; B → [1,5]. Mỗi danh sách vị trí tăng dần vì được thêm theo thứ tự nguồn.
+*Answer:* `A → [0,2,4]`; `B → [1,5]`. Each position list is ascending because entries are appended in source order.
 
-**Bài 2.** Nếu dùng Map<String, Event> và put liên tục tất cả bản ghi, điều gì xảy ra khi một khóa xuất hiện ba lần?
+**Exercise 2.** If using `Map<String, Event>` and repeatedly calling `put` for all records, what happens when a key appears three times?
 
-*Đáp án:* Giá trị gắn với khóa thường bị thay bằng bản ghi put sau cùng; các bản ghi trước bị mất trong Map. Muốn lấy tất cả, cần lưu danh sách hoặc một cấu trúc đa ánh xạ phù hợp.
+*Answer:* The value for that key is replaced by the last record `put`; earlier records are lost from the `Map`. To retrieve all of them, store a list or an appropriate multimap structure.
 
-**Bài 3.** Giả sử cần trả t bản ghi cho một khóa. Vì sao không thể tuyên bố toàn bộ truy vấn chỉ mất O(1)?
+**Exercise 3.** Suppose `t` records must be returned for a key. Why can't the entire query be claimed to take `O(1)`?
 
-*Đáp án:* HashMap có thể tìm **địa chỉ nhóm** trong O(1) kỳ vọng, nhưng tạo/đọc/trả t bản ghi cần O(t) công việc, nên tổng là **O(1+t) kỳ vọng** trong mô hình truy cập bản ghi O(1).
+*Answer:* `HashMap` locates the **group address** in expected `O(1)`, yet creating/reading/returning `t` records takes `O(t)` work, giving **expected `O(1+t)`** total under an `O(1)` record-access model.
 
-**Bài 4.** Với n bản ghi, m khóa phân biệt và q câu hỏi tra cứu lặp lại, hãy viết độ phức tạp kỳ vọng khi lập chỉ mục một lần rồi trả đầy đủ t_j bản ghi cho câu hỏi j.
+**Exercise 4.** Given `n` records, `m` distinct keys, and `q` repeated lookup queries, state the expected complexity of indexing once and returning all `t_j` records for query `j`.
 
-*Đáp án:* Khoảng **O(n+q+\sum t_j)** thời gian kỳ vọng, bộ nhớ chỉ mục **O(n+m)** nếu giữ tất cả vị trí; so với **O(qn+\sum t_j)** cho quét lại mỗi lần.
+*Answer:* Roughly **`O(n+q+\sum t_j)`** expected time, and **`O(n+m)`** index memory if storing all positions; compared to **`O(qn+\sum t_j)`** for rescanning every time.
 
-**Bài 5.** Sau khi xây chỉ mục vị trí, dữ liệu được xóa một phần tử ở giữa và các phần tử còn lại dịch chỉ số. Có thể tiếp tục dùng nguyên chỉ mục không?
+**Exercise 5.** After building a positional index, an element is deleted from the middle of the source list, shifting subsequent indices. Can the existing index still be used as-is?
 
-*Đáp án:* **Không**: các vị trí đã lưu có thể trỏ sai bản ghi. Cần cập nhật vị trí, xây lại chỉ mục hoặc chuyển sang ID ổn định và cơ chế đồng bộ tương ứng.
+*Answer:* **No**: stored positions may point to wrong records. You must update positions, rebuild the index, or switch to stable IDs with corresponding synchronization.
 
-**Bài 6.** HashMap có đảm bảo liệt kê các khóa theo thứ tự tăng không? Nếu cần truy vấn mọi khóa từ A tới M thì nên làm gì?
+**Exercise 6.** Does `HashMap` guarantee iterating keys in ascending order? What should you do if you need to query all keys from `A` to `M`?
 
-*Đáp án:* **Không.** HashMap phù hợp tra chính xác theo khóa. Với yêu cầu theo thứ tự/khoảng, hãy cân nhắc TreeMap, mảng sắp kết hợp tìm kiếm biên hoặc chỉ mục có thứ tự khác.
+*Answer:* **No.** `HashMap` suits exact key lookups. For order/range requirements, consider `TreeMap`, a sorted array with boundary binary search, or another ordered index.
 
-**Ghi nhớ:** Lập chỉ mục bằng băm là **tiền xử lý để tái sử dụng kết quả phân nhóm theo khóa**, giúp tránh quét n bản ghi cho mọi truy vấn. Hãy thiết kế đúng dạng ánh xạ, xử lý khóa trùng, công bố chi phí **xây một lần O(n) kỳ vọng**, **tra cứu O(1+t) kỳ vọng** khi phải trả t kết quả, và giữ chỉ mục nhất quán với nguồn. Tốc độ tra cứu chỉ có ý nghĩa khi **kết quả vẫn đúng** và bộ nhớ/cập nhật phù hợp với khối lượng công việc.
+**Key takeaway:** Hash-based indexing is **preprocessing to reuse key-based grouping**, avoiding scanning `n` records for every query. Design the right mapping, handle duplicate keys, report **expected `O(n)` upfront build** and **expected `O(1+t)` lookup** when returning `t` results, and keep the index consistent with the source. Lookup speed only matters when **results remain correct** and memory/update costs fit the workload.

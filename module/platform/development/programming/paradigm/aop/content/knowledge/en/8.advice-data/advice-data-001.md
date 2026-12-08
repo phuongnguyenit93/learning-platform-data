@@ -1,193 +1,193 @@
-# Truy cập chữ ký và mô tả điểm can thiệp trong advice AOP
+# Accessing Signatures and Join Point Descriptions in AOP Advice
 
-> **Mục tiêu học tập:** Hiểu dữ liệu mô tả **join point** mà một advice có thể quan sát: loại điểm can thiệp, **chữ ký khai báo** (signature), kiểu khai báo, tên, các kiểu tham số, kiểu kết quả và metadata tùy mô hình; phân biệt chúng với **đối số, đối tượng và ngữ cảnh thực thi thực tế**. Biết khai thác thông tin để ghi vết, đo lường và chẩn đoán mà không nhầm call site với execution, phương thức giao diện với phương thức triển khai, hoặc dữ liệu mô tả tĩnh với dữ liệu thay đổi theo từng lần gọi.
+> **Learning Objective:** Understand the **join point** descriptive data that an advice can observe: join point kind, **declared signature**, declaring type, name, parameter types, return type, and model-specific metadata; distinguish them from **actual runtime arguments, objects, and execution context**. Know how to leverage this information for tracing, measurement, and diagnostics without confusing a call site with an execution, an interface method with an implementation method, or static descriptive data with per-invocation dynamic data.
 
-## 1. Vì sao advice cần biết nó đang đứng ở đâu?
+## 1. Why Does an Advice Need to Know Where It Stands?
 
-Một hệ thống có nhiều thao tác như `submitOrder`, `refund` và `cancelOrder`. Nếu một advice chỉ in thông báo “đã vào phương thức” thì rất khó xác định hoạt động nào đang được quan sát, đặc biệt khi có **overload** (nhiều phương thức cùng tên nhưng khác chữ ký) hoặc những nhóm lớp dùng tên phương thức giống nhau.
+A system has many operations such as `submitOrder`, `refund`, and `cancelOrder`. If an advice only prints a message like "entered method", it is very hard to determine which operation is being observed, especially when there are **overloads** (multiple methods with the same name but different signatures) or groups of classes using identical method names.
 
-Hành vi ghi nhận hữu ích thường cần thông tin có cấu trúc:
+Useful logging behavior typically requires structured information:
 
 ~~~text
-Loại join point:  thực thi phương thức
-Phương thức:       OrderService.submit(String, int)
-Đối tượng đích:   OrderServiceImpl
-Đối số lần này:   ["A-17", 2]
-Kết quả:           "receipt-A-17"
+Join point kind:  method execution
+Method:           OrderService.submit(String, int)
+Target object:    OrderServiceImpl
+Arguments:        ["A-17", 2]
+Result:           "receipt-A-17"
 ~~~
 
-Trong đó:
+In this breakdown:
 
-- **Loại join point, tên và chữ ký** mô tả **phần tử hoặc ranh giới chương trình** mà công cụ đang quan sát.
-- **Đối tượng đích và đối số** nói về **một lần thực thi cụ thể**.
-- **Kết quả hoặc ngoại lệ** chỉ biết được sau khi phần thực thi liên quan hoàn tất theo ngữ nghĩa của advice.
-- Một số thông tin khác như **vị trí mã nguồn, annotation, caller, luồng điều khiển** chỉ có khi mô hình AOP, môi trường chạy và cơ chế weaving thực sự cung cấp.
+- **Join point kind, name, and signature** describe the **program element or boundary** that the tool is observing.
+- **Target object and arguments** refer to **a specific execution**.
+- **Result or exception** is only known after the relevant execution completes, according to the semantics of the advice.
+- Other information such as **source location, annotations, caller, and control flow** is available only when the AOP model, runtime environment, and weaving mechanism actually provide it.
 
-Bài học tập trung vào câu hỏi: **“Từ bên trong một advice, ta biết điểm can thiệp này là gì, và mô tả nó chính xác đến mức nào?”** Đây là kiến thức nền tảng để làm logging, tracing, kiểm toán kỹ thuật, đo thời lượng và chẩn đoán pointcut.
+This lesson focuses on the question: **"From inside an advice, how do we know what this join point is, and how accurately can we describe it?"** This is foundational knowledge for logging, tracing, technical auditing, duration measurement, and pointcut diagnostics.
 
-## 2. Vị trí của dữ liệu join point trong AOP
+## 2. The Place of Join Point Data in AOP
 
-Các thành phần thường gặp:
+Common components:
 
-| Thành phần | Trách nhiệm | Thông tin liên quan |
+| Component | Responsibility | Related Information |
 |---|---|---|
-| **Join point** | Điểm/sự kiện trong luồng chương trình mà mô hình AOP cho phép can thiệp | Loại điểm, phần tử thực thi, ngữ cảnh |
-| **Pointcut** | Điều kiện lựa chọn tập join point | Có thể dùng một phần chữ ký và ngữ cảnh để so khớp |
-| **Advice** | Hành vi bổ sung chạy tại join point được chọn | Có thể được cung cấp dữ liệu mô tả điểm và dữ liệu runtime |
-| **Aspect** | Tổ chức các pointcut và advice của một mối quan tâm xuyên suốt | Nhóm các chính sách quan sát hoặc kiểm soát |
-| **Weaving** | Kết hợp advice với chương trình | Quyết định khả năng truy cập dữ liệu tại điểm được hỗ trợ |
+| **Join point** | A point/event in the program flow where the AOP model allows interception | Point kind, executing element, context |
+| **Pointcut** | A condition that selects a set of join points | May use part of the signature and context for matching |
+| **Advice** | Additional behavior executed at the selected join points | May be provided with point descriptive data and runtime data |
+| **Aspect** | Organizes pointcuts and advice for a cross-cutting concern | Groups observation or control policies |
+| **Weaving** | Combines advice with the program | Determines data accessibility at supported points |
 
-**Chữ ký không phải là advice.** Chữ ký mô tả phần tử của chương trình. **Điểm can thiệp không phải pointcut.** Pointcut là điều kiện lựa chọn các điểm đó. Một advice có thể đọc dữ liệu của **join point đã được lựa chọn**, nhưng không được suy rằng nó tự thấy mọi hoạt động tồn tại trong hệ thống.
+**A signature is not an advice.** A signature describes a program element. **A join point is not a pointcut.** A pointcut is a condition that selects those points. An advice can read the data of a **selected join point**, but it must not be assumed that it automatically sees every activity existing in the system.
 
-Một công cụ chỉ hỗ trợ chặn **lời gọi phương thức qua proxy** không tự cung cấp join point của phép gán trường hoặc lời gọi constructor. Không thể yêu cầu “đọc chữ ký của field-set join point” khi cơ chế thực tế không có loại join point ấy.
+A tool that only supports intercepting **method calls through a proxy** does not automatically provide join points for field assignments or constructor calls. You cannot ask to "read the signature of a field-set join point" when the underlying mechanism does not have that join point kind.
 
-## 3. Signature là gì?
+## 3. What Is a Signature?
 
-**Signature** (chữ ký) là thông tin nhận diện cấu trúc của một phần tử chương trình tại một loại join point phù hợp. Với phương thức Java, một mô tả chữ ký có thể chứa:
+A **signature** is the structural identifying information of a program element at a suitable join point kind. For a Java method, a signature description may contain:
 
-- Tên phương thức: `submitOrder`.
-- Kiểu khai báo: `OrderService`.
-- Các kiểu tham số: `String`, `int`.
-- Kiểu trả về: `Receipt` hoặc `void`.
-- Một số thuộc tính khai báo như modifier, metadata hoặc thông tin kiểu, tùy API.
-- Trong một số mô hình, một đối tượng signature có kiểu chuyên biệt: method signature, constructor signature, field signature…
+- Method name: `submitOrder`.
+- Declaring type: `OrderService`.
+- Parameter types: `String`, `int`.
+- Return type: `Receipt` or `void`.
+- Some declaration attributes such as modifiers, metadata, or type information, depending on the API.
+- In some models, a signature object has a specialized type: method signature, constructor signature, field signature, and so on.
 
-Ví dụ mô tả dành cho người đọc:
+Example of a human-readable description:
 
 ~~~text
 OrderService.submitOrder(String, int):Receipt
 ~~~
 
-**Đây là ký pháp trình bày**, không phải biểu thức Java chuẩn hay cú pháp pointcut bắt buộc. Các công cụ AOP có thể định dạng chữ ký khác nhau; một đối tượng signature có thể trả nhiều trường thông tin thay vì chỉ một chuỗi.
+**This is a presentation notation**, not a standard Java expression or mandatory pointcut syntax. Different AOP tools may format signatures differently; a signature object may expose multiple fields instead of just a single string.
 
-### 3.1. Tên và chữ ký không giống nhau
+### 3.1. Name and Signature Are Not the Same
 
-Hai phương thức dưới đây có **cùng tên** nhưng khác danh sách kiểu tham số:
+The two methods below have the **same name** but different parameter type lists:
 
 ~~~java
 void submitOrder(String id);
 void submitOrder(String id, int quantity);
 ~~~
 
-*Đây là hai khai báo minh họa, không phải chương trình Java độc lập.*
+*These are two illustrative declarations, not a standalone Java program.*
 
-Chỉ ghi `submitOrder` vào log sẽ không cho biết overload nào được thực thi. Khi cần phân biệt, nên hiển thị **kiểu khai báo + tên + danh sách kiểu tham số**, và thêm kiểu trả về nếu hữu ích cho việc đọc.
+Logging only `submitOrder` will not tell you which overload was executed. When distinction is needed, you should display **declaring type + name + parameter type list**, and include the return type if helpful for readability.
 
-### 3.2. “Chữ ký Java” và “chuỗi mô tả đầy đủ” không hoàn toàn tương đương
+### 3.2. "Java Signature" and "Full Descriptive String" Are Not Completely Equivalent
 
-Trong quy tắc khai báo/overload của Java, **không thể overload chỉ bằng cách đổi kiểu trả về**. Một chuỗi mô tả để log có thể chứa kiểu trả về, modifier và annotation, dù những trường đó **không nhất thiết thuộc định nghĩa chữ ký dùng cho overload** của ngôn ngữ Java.
+In Java's declaration/overloading rules, **you cannot overload solely by changing the return type**. A descriptive string for logging may include the return type, modifiers, and annotations, even though those fields **do not necessarily belong to the signature definition used for overloading** in the Java language.
 
-Ví dụ:
+For example:
 
 ~~~text
 public String find(String id)
 ~~~
 
-là một mô tả giàu thông tin hơn chỉ `find(String)`. Khi trình bày dữ liệu AOP, hãy phân biệt:
+is a richer description than just `find(String)`. When presenting AOP data, distinguish between:
 
-1. **Danh tính/đặc điểm của phần tử khai báo** theo mô hình ngôn ngữ.
-2. **Đối tượng metadata** do API/công cụ cung cấp.
-3. **Chuỗi diễn giải** mà advice tự tạo để con người dễ đọc.
+1. **Identity/characteristics of the declared element** according to the language model.
+2. **Metadata object** provided by the API/tool.
+3. **Descriptive string** constructed by the advice itself for human readability.
 
-## 4. Signature khác dữ liệu runtime của một lời gọi
+## 4. Signature Differs from Runtime Data of an Invocation
 
-Xét phương thức:
+Consider the method:
 
 ~~~java
 String submitOrder(String orderId, int quantity);
 ~~~
 
-Hai lần thực thi có thể là:
+Two executions might be:
 
 ~~~text
-Lần 1: submitOrder("A-17", 2)
-Lần 2: submitOrder("B-28", 5)
+Call 1: submitOrder("A-17", 2)
+Call 2: submitOrder("B-28", 5)
 ~~~
 
-Ở cùng một phương thức khai báo, **tên và kiểu tham số không đổi**. Nhưng giá trị `orderId`, `quantity` khác nhau.
+For the same declared method, **the name and parameter types do not change**. However, the values of `orderId` and `quantity` differ.
 
-| Câu hỏi | Dữ liệu cần dùng |
+| Question | Data Needed |
 |---|---|
-| Đây là phương thức có tên gì? | Signature/metadata |
-| Phương thức khai báo ở kiểu nào? | Declaring type của signature |
-| Tham số thứ hai được khai báo kiểu nào? | Kiểu tham số trong signature |
-| Lần gọi này truyền số lượng mấy? | **Đối số runtime** |
-| Đối tượng triển khai thật sự thuộc lớp nào? | **Runtime target/receiver**, nếu công cụ cung cấp |
-| Caller đã nhận kết quả nào? | Return value ở advice có ngữ nghĩa phù hợp |
-| Ngoại lệ nào vừa được ném ra ngoài điểm này? | Dữ liệu exception ở advice tương ứng |
+| What is the name of this method? | Signature/metadata |
+| In which type is the method declared? | Declaring type of the signature |
+| What type is the second parameter declared as? | Parameter type in the signature |
+| What quantity was passed in this call? | **Runtime argument** |
+| Which class does the actual implementation object belong to? | **Runtime target/receiver**, if provided by the tool |
+| What result did the caller receive? | Return value in an advice with appropriate semantics |
+| Which exception was just thrown out of this point? | Exception data in the corresponding advice |
 
-Một lời gọi có thể dùng cùng chữ ký nhưng **đối số khác**, **đối tượng đích khác**, **trạng thái khác**, hoặc được kích hoạt từ **caller khác**. Không được ghi một chữ ký rồi coi đó là bản sao đầy đủ của sự kiện runtime.
+An invocation can share the same signature while having **different arguments**, a **different target object**, **different state**, or being triggered from a **different caller**. You must not log a signature and treat it as a complete record of the runtime event.
 
-### 4.1. Static metadata và dynamic context
+### 4.1. Static Metadata and Dynamic Context
 
-Thông tin chữ ký khai báo thường là **cấu trúc**, có thể được biết trước khi một lần gọi xảy ra. Dữ liệu runtime như đối số thực tế chỉ tồn tại tại lần xảy ra đó.
+Declared signature information is typically **structural** and can be known before an invocation occurs. Runtime data such as actual arguments only exists at that specific occurrence.
 
-Tuy nhiên, “cấu trúc” không có nghĩa một cơ chế bắt buộc phân tích ở compile time. Metadata có thể được đọc qua reflection ở runtime hoặc được đưa sẵn vào advice trong quá trình weaving.
+However, "structural" does not mean a mechanism is forced to analyze it at compile time. Metadata may be read via reflection at runtime or pre-supplied to the advice during weaving.
 
-## 5. Các loại join point có chữ ký tương ứng khác nhau
+## 5. Different Join Point Kinds Have Correspondingly Different Signatures
 
-Không phải mọi join point đều là thực thi phương thức.
+Not every join point is a method execution.
 
-| Loại join point nếu mô hình hỗ trợ | Thông tin mô tả thường hữu ích | Ví dụ |
+| Join Point Kind (if supported by model) | Typically Useful Descriptive Information | Example |
 |---|---|---|
-| **Method execution** | Phương thức được thực thi, tên, kiểu khai báo, kiểu tham số/return | `OrderService.submit(String)` |
-| **Method call** | Lời gọi được tạo tại một call site, phần tử được gọi | `caller -> service.submit(...)` |
-| **Constructor call** | Constructor được yêu cầu ở nơi tạo đối tượng | `new Order(String)` |
-| **Constructor execution** | Constructor cụ thể đang thực thi | `Order(String)` |
-| **Field get** | Trường được đọc, kiểu khai báo, kiểu dữ liệu | `Order.status:String` |
-| **Field set** | Trường được ghi, kiểu khai báo, kiểu dữ liệu | `Order.status:String` |
-| **Exception handler** | Loại điểm xử lý ngoại lệ, dữ liệu có thể khác kiểu chữ ký method | Ranh giới xử lý `catch` nếu mô hình có hỗ trợ |
+| **Method execution** | Executed method, name, declaring type, parameter/return types | `OrderService.submit(String)` |
+| **Method call** | Call made at a call site, called member | `caller -> service.submit(...)` |
+| **Constructor call** | Constructor requested at object creation site | `new Order(String)` |
+| **Constructor execution** | Specific constructor currently executing | `Order(String)` |
+| **Field get** | Field being read, declaring type, field data type | `Order.status:String` |
+| **Field set** | Field being written, declaring type, field data type | `Order.status:String` |
+| **Exception handler** | Exception-handling point kind, data may differ from method signature types | `catch` handling boundary if supported by the model |
 
-Một mô hình AOP có thể cung cấp **signature của field**, **signature của constructor** hoặc các loại descriptor khác. Không nên ép tất cả vào API method signature.
+An AOP model may provide a **field signature**, **constructor signature**, or other descriptor types. You should not force everything into a method signature API.
 
-**Giới hạn quan trọng:** Đó là các **khả năng theo mô hình**, không phải lời hứa mọi hệ AOP đều hỗ trợ toàn bộ các loại join point trên. Khi viết advice, trước tiên phải xem công cụ đang chọn được loại điểm nào, và loại đối tượng mô tả nào được cung cấp ở chính điểm đó.
+**Important limitation:** Those are **model-level capabilities**, not a promise that every AOP system supports all of the join point kinds above. When writing advice, first check which point kinds the tool can select, and which descriptor object type is provided at that exact point.
 
-## 6. Mô tả join point thường gồm những nhóm dữ liệu nào?
+## 6. What Data Groups Does a Join Point Description Usually Contain?
 
-Có thể chia theo vai trò:
+They can be divided by role:
 
-### 6.1. Kind — loại điểm can thiệp
+### 6.1. Kind — Join Point Kind
 
-Ví dụ: method execution, method call, constructor execution, field get/set. Loại điểm quyết định các thuộc tính nào có ý nghĩa.
+For example: method execution, method call, constructor execution, field get/set. The point kind determines which attributes are meaningful.
 
-### 6.2. Signature — phần tử được quan sát
+### 6.2. Signature — Observed Element
 
-Một method signature có thể chứa tên, declaring type, parameter types, return type và modifier. Một constructor signature thường không có kiểu trả về như một phương thức thông thường. Field signature có tên trường và kiểu của trường.
+A method signature may contain name, declaring type, parameter types, return type, and modifiers. A constructor signature typically does not have a return type like a regular method. A field signature has the field name and field type.
 
-### 6.3. Source location — vị trí mã nguồn nếu được cung cấp
+### 6.3. Source Location — Source Code Position if Provided
 
-Một số cơ chế có thể trả file và dòng nguồn liên quan đến join point shadow hoặc call site. Nhưng vị trí này **không phải luôn có**, và số dòng có thể thiếu hoặc thay đổi khi build, generate code, tối ưu hoặc không giữ debug metadata.
+Some mechanisms can return the source file and line number associated with the join point shadow or call site. However, this location is **not always available**, and line numbers may be missing or shifted due to builds, generated code, optimizations, or stripped debug metadata.
 
-### 6.4. Target/this/receiver — đối tượng liên quan
+### 6.4. Target/this/receiver — Involved Objects
 
-Tùy mô hình, join point có thể cung cấp đối tượng đích, đối tượng đang thực thi hoặc một đối tượng đại diện. Không được giả định các khái niệm đó luôn cùng tham chiếu, nhất là khi dùng proxy hay các loại join point khác nhau.
+Depending on the model, a join point may provide the target object, the currently executing object, or a proxy/representative object. You must not assume those concepts always hold the same reference, especially when proxies or different join point kinds are involved.
 
-### 6.5. Arguments — đối số tại lần xảy ra
+### 6.5. Arguments — Arguments at the Occurrence
 
-Danh sách đối số hoặc các binding tương ứng có thể cho biết dữ liệu mà lời gọi mang theo. Giá trị này cần được phân biệt với **kiểu tham số khai báo**.
+The argument list or corresponding bindings can reveal the data carried by the call. These values must be distinguished from **declared parameter types**.
 
-### 6.6. Return value và exception — dữ liệu sau thực thi
+### 6.6. Return Value and Exception — Post-Execution Data
 
-Không phải advice nào cũng có quyền quan sát kết quả. Advice chạy **trước** phần gốc chưa có return value của lần đó. Advice sau hoàn tất bình thường hoặc sau ngoại lệ có thể có dữ liệu khác nhau. Around advice có thể nhận giá trị hoặc lỗi khi continuation/proceed kết thúc.
+Not every advice has access to observe the result. Advice running **before** the original body does not yet have a return value for that call. Advice after normal completion or after an exception can have different data. Around advice may receive a value or error when the continuation/proceed finishes.
 
-**Đừng tự giả định một API join point duy nhất luôn có tất cả các trường trên.** Mỗi điểm và mỗi loại advice có thể có hợp đồng dữ liệu riêng.
+**Do not assume a single join point API always contains all of the fields above.** Each point kind and each advice kind may have its own data contract.
 
-## 7. Phân biệt method call với method execution khi đọc chữ ký
+## 7. Distinguishing Method Call from Method Execution When Reading Signatures
 
-Một dòng chương trình có thể tạo một lời gọi:
+A line of code can make a call:
 
 ~~~java
 service.submitOrder("A-17");
 ~~~
 
-Trong mô hình phân biệt các loại điểm:
+In a model that distinguishes point kinds:
 
-- **Method call join point:** diễn ra ở **vị trí caller yêu cầu gọi**.
-- **Method execution join point:** diễn ra khi **phương thức đích được thực thi**.
+- **Method call join point:** occurs at the **site where the caller invokes the call**.
+- **Method execution join point:** occurs when the **target method actually executes**.
 
-Cả hai có thể mô tả `submitOrder`, nhưng **ranh giới** khác nhau. Nếu một công cụ hỗ trợ cả hai, advice ở call site và advice ở execution có thể chạy khác thời điểm, khác phạm vi và có thông tin vị trí mã nguồn khác nhau.
+Both may describe `submitOrder`, yet the **boundaries** are different. If a tool supports both, advice at the call site and advice at execution may run at different times, with different scopes, and with different source location information.
 
-Ví dụ phương thức được gọi từ hai nơi:
+For example, a method called from two places:
 
 ~~~text
 CheckoutScreen.checkout()  ──┐
@@ -195,36 +195,36 @@ CheckoutScreen.checkout()  ──┐
 BatchImport.run()        ────┘
 ~~~
 
-Có hai **vị trí gọi** khác nhau nhưng cùng có thể đi tới một phương thức thực thi ở phía đích. Chữ ký method giống nhau không đủ để nói caller nào đã gọi; cần **call site hoặc ngữ cảnh** tương ứng, nếu mô hình có hỗ trợ.
+There are two different **call sites** that can both reach one method execution on the target side. The same method signature is not enough to tell which caller invoked it; you need the corresponding **call site or context**, if supported by the model.
 
-Vì vậy, advice cần phân biệt:
+Therefore, an advice needs to distinguish:
 
-- **Chữ ký phần tử được gọi**.
-- **Vị trí của join point đang được chọn**.
-- **Ngữ cảnh thực tế của lần xuất hiện**.
+- **Signature of the called element.**
+- **Location of the selected join point.**
+- **Actual runtime context of the occurrence.**
 
-### 7.1. Gọi qua interface và thực thi lớp triển khai
+### 7.1. Calling Through an Interface vs. Executing an Implementation Class
 
-Biến `service` có thể được khai báo kiểu `OrderService`, còn đối tượng thực tế thuộc `OrderServiceImpl`.
+The variable `service` may be declared with type `OrderService`, while the actual object belongs to `OrderServiceImpl`.
 
-Một cơ chế quan sát lời gọi trên **giao diện** có thể cung cấp metadata của method trên interface, không tự động là `Method` của lớp triển khai. Một cơ chế quan sát execution có thể quy định cách lấy method khác.
+A mechanism observing calls on an **interface** may provide the metadata of the interface method, not automatically the `Method` of the implementation class. A mechanism observing execution may define a different way to obtain the method.
 
-Đó không phải lỗi của metadata: **hai nguồn mô tả những ranh giới khác nhau**.
+That is not a metadata bug: **the two sources describe different boundaries**.
 
-## 8. Ví dụ Java 17 hoàn chỉnh: quan sát chữ ký và ngữ cảnh qua proxy
+## 8. Complete Java 17 Example: Observing Signatures and Context via Proxy
 
-Ví dụ này dùng Java Dynamic Proxy để chứng minh:
+This example uses Java Dynamic Proxy to demonstrate:
 
-1. Lấy `Method` mô tả phương thức được gọi qua giao diện.
-2. Đọc tên, declaring type, các kiểu tham số và kiểu trả về.
-3. Đọc annotation trên phương thức giao diện.
-4. Đọc đối số **của từng lần gọi**.
-5. Phân biệt kiểu khai báo của method và lớp thực tế của đối tượng đích.
-6. Truyền lời gọi tới phần nghiệp vụ và bảo toàn kết quả.
+1. Obtaining the `Method` describing the method called through an interface.
+2. Reading the name, declaring type, parameter types, and return type.
+3. Reading annotations on the interface method.
+4. Reading the arguments **of each individual call**.
+5. Distinguishing the method's declaring type from the actual class of the target object.
+6. Forwarding the call to the business logic and preserving the result.
 
-**Đây là chương trình Java 17 chạy độc lập, dùng proxy để mô phỏng ranh giới can thiệp; không phải một hệ weaving AOP tổng quát.** Java Dynamic Proxy không tự can thiệp vào constructor hay phép gán trường, và không quan sát các lời gọi không đi qua proxy.
+**This is a standalone Java 17 program using a proxy to simulate an interception boundary; it is not a general-purpose AOP weaving system.** Java Dynamic Proxy does not automatically intercept constructors or field assignments, and does not observe calls that do not go through the proxy.
 
-Lưu tệp **`JoinPointSignatureDemo.java`**:
+Save the file **`JoinPointSignatureDemo.java`**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -310,14 +310,14 @@ public class JoinPointSignatureDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac JoinPointSignatureDemo.java
 java JoinPointSignatureDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 [point] Operations.submit(String,int):String
@@ -334,44 +334,44 @@ java JoinPointSignatureDemo
 [caller] preview:B-8
 ~~~
 
-### 8.1. Vì sao chữ ký có `Operations`, không phải `OperationsImpl`?
+### 8.1. Why Does the Signature Have `Operations`, Not `OperationsImpl`?
 
-Đối tượng `Method` trong lời gọi proxy giao diện mô tả **phương thức được khai báo trên giao diện**. Do đó:
+The `Method` object in an interface proxy call describes the **method declared on the interface**. Therefore:
 
 ~~~text
 method.getDeclaringClass().getSimpleName() → Operations
 target.getClass().getSimpleName()          → OperationsImpl
 ~~~
 
-Cả hai kết quả đều đúng nhưng trả lời **hai câu hỏi khác nhau**. Đó là lý do không nên mặc định dùng `method.getDeclaringClass()` để kết luận runtime target class.
+Both results are correct, but they answer **two different questions**. That is why you should not default to using `method.getDeclaringClass()` to conclude the runtime target class.
 
-### 8.2. Vì sao giá trị tagged khác nhau?
+### 8.2. Why Do the `tagged` Values Differ?
 
-`submit` được đánh dấu `@Tracked` trên giao diện, còn `preview` không có dấu hiệu đó. `@Retention(RUNTIME)` cho phép reflection quan sát annotation vào lúc chạy. Nếu đặt annotation **chỉ trên phương thức triển khai** mà handler vẫn nhận `Method` của giao diện, `method.isAnnotationPresent(...)` có thể không trả cùng kết quả.
+`submit` is marked with `@Tracked` on the interface, whereas `preview` does not have that marker. `@Retention(RUNTIME)` allows reflection to observe the annotation at runtime. If an annotation is placed **only on the implementation method** while the handler still receives the interface `Method`, `method.isAnnotationPresent(...)` may not return the same result.
 
-Một cơ chế AOP khác có thể định nghĩa quy tắc lookup annotation riêng, vì thế phải xem **phần tử nào** đang được dùng làm metadata source.
+Another AOP mechanism may define its own annotation lookup rules, so you must check **which element** is being used as the metadata source.
 
-### 8.3. `Arrays.toString(values)` có ý nghĩa gì?
+### 8.3. What Does `Arrays.toString(values)` Mean?
 
-`values` chứa đối số thực tế tại **lần gọi hiện tại**; đối số `int` đi qua cơ chế phản chiếu dưới dạng đối tượng boxed phù hợp, nên in ra `2`. Đó là dữ liệu runtime, không phải kiểu tham số `int` trong signature.
+`values` holds the actual arguments at the **current invocation**; the `int` argument passes through the reflection mechanism as an appropriate boxed object, so it prints `2`. That is runtime data, not the `int` parameter type in the signature.
 
-Trong chương trình thật, **không nên tự in mọi đối số**: có thể chứa mật khẩu, token, dữ liệu cá nhân, nội dung lớn hoặc đối tượng mà `toString()` tốn chi phí/gây tác dụng phụ. Ví dụ in đối số chỉ nhằm minh họa cấu trúc.
+In real programs, **you should not blindly print all arguments**: they may contain passwords, tokens, personal data, large payloads, or objects whose `toString()` is expensive or causes side effects. Printing arguments in this example is solely to illustrate the structure.
 
-### 8.4. Kết quả trả về được xử lý ra sao?
+### 8.4. How Is the Return Value Handled?
 
-Handler gọi phương thức đích rồi nhận giá trị. `callTarget` giải gói `InvocationTargetException` để trả lại nguyên nhân lỗi do method đích ném, nếu có. Ở hai lời gọi minh họa đều không có lỗi, nên handler in `[return]` và trả kết quả.
+The handler invokes the target method and receives the value. `callTarget` unwraps `InvocationTargetException` to rethrow the cause thrown by the target method, if any. In both illustrative calls there are no errors, so the handler prints `[return]` and returns the result.
 
-Nếu method đích **ném ngoại lệ**, dòng `[return]` ở phiên bản này sẽ không xuất hiện; muốn ghi nhận đường lỗi cần `catch` hoặc `finally` thích hợp. **Khả năng đọc chữ ký không phụ thuộc việc phương thức thành công**, nhưng dữ liệu kết quả chỉ có nếu ranh giới thực thi thực sự hoàn tất bình thường.
+If the target method **throws an exception**, the `[return]` line in this version will not appear; to record the error path, an appropriate `catch` or `finally` is needed. **The ability to read a signature does not depend on whether the method succeeds**, but result data only exists if the execution boundary actually completes normally.
 
-### 8.5. Giới hạn phạm vi của ví dụ
+### 8.5. Scope Limitations of the Example
 
-Java Dynamic Proxy chặn những lời gọi **đi qua đối tượng `observed`**, không tự chặn mọi lời gọi lên `target` hay những lời gọi nội bộ trên target. Ví dụ vì thế minh họa API metadata và dữ liệu runtime, **không chứng minh một công cụ AOP nào có thể truy cập mọi loại join point**.
+Java Dynamic Proxy intercepts calls **going through the `observed` object**; it does not automatically intercept all calls to `target` or internal calls on the target. The example therefore illustrates metadata APIs and runtime data, **not proof that any AOP tool can access every join point kind**.
 
-## 9. Ví dụ thứ hai: phương thức, constructor và field có dạng mô tả khác nhau
+## 9. Second Example: Methods, Constructors, and Fields Have Different Descriptive Forms
 
-Khi mô hình AOP hỗ trợ các loại join point khác ngoài phương thức, khái niệm signature cũng thay đổi tương ứng. Java Reflection có các phần tử `Method`, `Constructor` và `Field`; chúng là **nguồn metadata Java**, không tự động là đối tượng join point của một engine AOP.
+When an AOP model supports join point kinds other than methods, the concept of signature changes accordingly. Java Reflection has `Method`, `Constructor`, and `Field` elements; they are **Java metadata sources**, not automatically the join point objects of an AOP engine.
 
-Lưu tệp **`SignatureKindsDemo.java`**:
+Save the file **`SignatureKindsDemo.java`**:
 
 ~~~java
 import java.lang.reflect.Constructor;
@@ -423,14 +423,14 @@ public class SignatureKindsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac SignatureKindsDemo.java
 java SignatureKindsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 constructor=Ledger(String)
@@ -438,13 +438,13 @@ method=Ledger.code():String
 field=Ledger.code:String
 ~~~
 
-Ở đây constructor được mô tả bằng tên lớp và tham số, method bằng tên/tham số/kiểu trả về, field bằng tên/kiểu trường. Việc Java Reflection có thể đọc metadata **không đồng nghĩa** một công cụ AOP có thể gắn advice vào mọi constructor hoặc field access.
+Here, a constructor is described by class name and parameters, a method by name/parameters/return type, and a field by field name/type. The fact that Java Reflection can read metadata **does not mean** an AOP tool can attach advice to every constructor or field access.
 
-Muốn từ metadata tới một sự kiện AOP, cần có **mô hình join point hỗ trợ loại điểm**, pointcut lựa chọn và cơ chế weaving xử lý đúng nơi.
+To go from metadata to an AOP event, you need a **join point model supporting that point kind**, a selecting pointcut, and a weaving mechanism operating at the right location.
 
-## 10. Các mức chi tiết khi in chữ ký
+## 10. Levels of Detail When Printing Signatures
 
-Một advice có thể muốn log:
+An advice might want to log:
 
 ~~~text
 submit
@@ -454,107 +454,107 @@ Operations.submit(String,int):String
 public abstract Operations.submit(String,int):String
 ~~~
 
-Mỗi dòng có độ phân biệt và độ dài khác nhau. Chọn mức chi tiết theo mục đích:
+Each line has a different level of specificity and length. Choose the level of detail according to the purpose:
 
-- **Log ngắn:** chỉ tên hoặc tên + kiểu khai báo nếu không có nguy cơ trùng.
-- **Chẩn đoán overload:** cần danh sách **kiểu tham số**.
-- **Phân tích API/kiểu:** thêm kiểu trả về, modifier hoặc metadata đặc biệt.
-- **Định danh ổn định hơn:** có thể cần tên kiểu đầy đủ (fully qualified name), cùng thông tin module/class loader khi thực sự có xung đột.
-- **Đo hiệu năng:** tránh dựng chuỗi dài, đọc annotation lặp hoặc serialize mọi đối số ở đường thực thi tần suất cao.
+- **Short logs:** only the name, or name + declaring type if there is no collision risk.
+- **Overload diagnostics:** requires the **parameter types** list.
+- **API/type analysis:** include return type, modifiers, or specialized metadata.
+- **More stable identification:** may require fully qualified type names, along with module/class loader information when conflicts actually occur.
+- **Performance measurement:** avoid building long strings, repeatedly reading annotations, or serializing all arguments on high-frequency execution paths.
 
-Một chuỗi `toString()` của đối tượng join point có thể dễ đọc nhưng **không nhất thiết là định dạng ổn định để parse**. Nếu cần hệ thống theo dõi tự động, nên lấy **các trường cấu trúc riêng** mà API cung cấp, rồi tự định nghĩa schema thống nhất.
+A `toString()` string of a join point object may be human-readable, but it is **not necessarily a stable format for parsing**. If an automated tracking system is needed, extract the **individual structured fields** provided by the API and define a consistent schema yourself.
 
-## 11. Tên kiểu đơn giản và tên kiểu đầy đủ
+## 11. Simple Type Names vs. Fully Qualified Type Names
 
-Trong Java:
+In Java:
 
-- `Class.getSimpleName()` trả tên dạng ngắn, ví dụ `String`.
-- `Class.getName()` hoặc `getTypeName()` thường chứa mô tả đầy đủ hơn theo API, ví dụ `java.lang.String`.
-- Tên của **array**, **kiểu lồng**, **kiểu ẩn danh**, **kiểu sinh tự động**, **generic** và **kiểu bị erasure** có những khác biệt cần cân nhắc.
+- `Class.getSimpleName()` returns the short name, such as `String`.
+- `Class.getName()` or `getTypeName()` usually contains a fuller description depending on the API, such as `java.lang.String`.
+- Names of **arrays**, **nested types**, **anonymous types**, **generated types**, **generics**, and **erased types** have differences that need consideration.
 
-Ví dụ `String` và `java.lang.String` có thể là hai cách hiển thị cùng một kiểu. Nhưng hai lớp thuộc các package khác nhau đều có thể có simple name `Service`, nên định dạng chỉ dùng simple name dễ gây nhầm.
+For example, `String` and `java.lang.String` can be two ways of displaying the same type. However, two classes in different packages can both have the simple name `Service`, so a format using only simple names easily causes confusion.
 
-**Một identifier dễ đọc không đương nhiên là identifier toàn cục.** Trong hệ thống lớn có nhiều module, class loader hoặc mã sinh, nên thiết kế khóa định danh join point một cách rõ ràng thay vì dùng một chuỗi ngắn làm khóa duy nhất.
+**A human-readable identifier is not automatically a global identifier.** In large systems with multiple modules, class loaders, or generated code, you should design join point identification keys explicitly rather than using a short string as a unique key.
 
-## 12. Tham số khai báo, tên tham số và giá trị đối số
+## 12. Declared Parameters, Parameter Names, and Argument Values
 
-Ba loại dữ liệu khác nhau:
+Three different kinds of data:
 
-| Dữ liệu | Ví dụ | Nguồn |
+| Data | Example | Source |
 |---|---|---|
-| **Kiểu tham số** | `String, int` | Chữ ký khai báo |
-| **Tên tham số** | `orderId, quantity` | Metadata khai báo nếu được giữ và truy cập được |
-| **Giá trị đối số thực tế** | `"A-7", 2` | Ngữ cảnh runtime của lần gọi |
+| **Parameter types** | `String, int` | Declared signature |
+| **Parameter names** | `orderId, quantity` | Declared metadata if retained and accessible |
+| **Actual argument values** | `"A-7", 2` | Runtime context of the call |
 
-Trong Java Reflection, `Method.getParameterTypes()` cung cấp kiểu tham số ở dạng `Class<?>[]`, còn `Method.getParameters()` cho thông tin `Parameter`. **Tên tham số gốc** không luôn được lưu ở dạng có thể đọc: với mã biên dịch bằng `javac -parameters`, reflection có thể thấy tên khai báo; nếu thiếu metadata đó, API có thể hiển thị tên tổng hợp như `arg0`.
+In Java Reflection, `Method.getParameterTypes()` provides parameter types as `Class<?>[]`, while `Method.getParameters()` gives `Parameter` information. **Original parameter names** are not always stored in a readable form: for code compiled with `javac -parameters`, reflection can see the declared names; without that metadata, the API may show synthetic names such as `arg0`.
 
-Vì vậy không được xây chính sách quan trọng dựa trên việc tên tham số tự động luôn là `orderId`. Khi cần bind dữ liệu theo tham số, phải xem ngôn ngữ/công cụ AOP dùng **vị trí, tên, kiểu hoặc cơ chế binding** nào và biên dịch yêu cầu metadata gì.
+Therefore, do not build critical policies assuming parameter names are always automatically `orderId`. When data needs to be bound by parameter, check whether the AOP language/tool uses **position, name, type, or another binding mechanism**, and what compilation metadata is required.
 
-### 12.1. Varargs và mảng
+### 12.1. Varargs and Arrays
 
-Một phương thức khai báo `log(String... tags)` thường được biểu diễn ở cấp bytecode/reflection bằng tham số mảng `String[]`. Khi tạo mô tả cho người đọc, cần quyết định hiển thị `String...` hay `String[]`, dựa trên cờ varargs và API có sẵn.
+A method declared as `log(String... tags)` is usually represented at the bytecode/reflection level by an array parameter `String[]`. When generating a human-readable description, decide whether to display `String...` or `String[]`, based on the varargs flag and available APIs.
 
-Không nên coi hai chuỗi hiển thị khác nhau đó là bằng chứng hai phương thức khai báo độc lập.
+You should not treat those two different display strings as proof of two independent declared methods.
 
-## 13. Generic, type erasure và bridge method
+## 13. Generics, Type Erasure, and Bridge Methods
 
-Một chữ ký ở mã nguồn có thể chứa `List<String>`, `T` hoặc generic bound; còn kiểu tham số trong bytecode thường chịu **type erasure**.
+A source-code signature may contain `List<String>`, `T`, or generic bounds; whereas parameter types in bytecode normally undergo **type erasure**.
 
-Ví dụ khai báo:
+Illustrative declaration:
 
 ~~~java
 void send(java.util.List<String> items);
 ~~~
 
-Đây là khai báo minh họa. Nếu chỉ gọi `Method.getParameterTypes()`, kiểu tham số có thể được nhìn thấy là `java.util.List`. Muốn đọc metadata generic khai báo, reflection có các API như `getGenericParameterTypes()`, nhưng không phải mọi thông tin generic của đối tượng runtime đều còn tồn tại.
+This is an illustrative declaration. If you only call `Method.getParameterTypes()`, the parameter type may be seen as `java.util.List`. To read declared generic metadata, reflection offers APIs like `getGenericParameterTypes()`, though not all generic information of runtime objects remains available.
 
-**Trong Java không thể khai báo hai overload chỉ khác `List<String>` so với `List<Integer>`** trên cùng kiểu theo cách khiến hai method có cùng erasure. Vì vậy, một định danh AOP dựa trên chữ ký runtime không được tự suy rằng parameterized type arguments luôn giúp phân biệt overload.
+**In Java, you cannot declare two overloads that differ only by `List<String>` vs. `List<Integer>`** on the same type in a way that gives two methods the same erasure. Therefore, an AOP identifier based on runtime signatures must not assume that parameterized type arguments always distinguish overloads.
 
-Khi Java compiler tạo **bridge method** để phục vụ tính tương thích đa hình với generic/covariant return, reflection có thể thấy các phương thức có cờ `isBridge()` hoặc `isSynthetic()`. Nếu một công cụ AOP quan sát các method-level join point ở bytecode, cần tìm hiểu nó xử lý bridge/synthetic method ra sao để tránh đếm trùng hoặc hiểu sai điểm gốc.
+When the Java compiler generates a **bridge method** to preserve polymorphic compatibility with generics/covariant returns, reflection may encounter methods with the `isBridge()` or `isSynthetic()` flag. If an AOP tool observes method-level join points at the bytecode level, check how it handles bridge/synthetic methods to avoid double-counting or misunderstanding the original point.
 
-Không nên tự dùng tên phương thức đơn giản làm điều kiện duy nhất trong hệ có generic và các lớp triển khai phức tạp.
+Do not rely solely on a simple method name as the only condition in systems with generics and complex implementation hierarchies.
 
-## 14. Annotation là dữ liệu mô tả nhưng nơi khai báo rất quan trọng
+## 14. Annotations Are Descriptive Data, but Declaration Location Matters Greatly
 
-Một annotation có thể xuất hiện ở:
+An annotation can appear on:
 
-- Kiểu/lớp.
-- Phương thức của giao diện.
-- Phương thức triển khai.
-- Constructor.
-- Field hoặc tham số.
-- Một phần tử khác theo `@Target`.
+- A type/class.
+- An interface method.
+- An implementation method.
+- A constructor.
+- A field or parameter.
+- Another element according to `@Target`.
 
-Từ góc độ advice, câu hỏi không chỉ là “có annotation này không?” mà còn là:
+From an advice perspective, the question is not just "is this annotation present?" but also:
 
-> **Annotation đang được tra cứu trên chính phần tử nào?**
+> **On which exact element is the annotation being looked up?**
 
-Ví dụ một method trên interface có `@Tracked`, nhưng method triển khai không được ghi annotation đó. Java Reflection trên `Method` của lớp triển khai không tự có nghĩa kết quả giống method trên interface. Một cơ chế AOP có thể có quy tắc kết hợp hoặc tra cứu metadata riêng; cần nêu rõ.
+For example, an interface method has `@Tracked`, while the implementation method does not carry that annotation. Java Reflection on the implementation class's `Method` does not automatically yield the same result as on the interface method. An AOP mechanism may have its own metadata combination or lookup rules; these must be stated explicitly.
 
-**Retention** cũng ảnh hưởng khả năng đọc metadata. Annotation phục vụ compile time không nhất thiết tồn tại cho `isAnnotationPresent` khi chạy. Một bộ phân tích mã/bytecode có thể có nguồn dữ liệu khác reflection runtime.
+**Retention** also affects metadata readability. Compile-time annotations do not necessarily exist for `isAnnotationPresent` at runtime. A code/bytecode analyzer may have a different data source than runtime reflection.
 
-### 14.1. Không gộp annotation của class với annotation của method
+### 14.1. Do Not Conflate Class Annotations with Method Annotations
 
-Một annotation trên class không tự đồng nghĩa mọi method đều trực tiếp mang annotation ấy. Nếu chính sách pointcut muốn chọn mọi method thuộc một class được đánh dấu, cần biểu thức phù hợp với **metadata của class**, không chỉ kiểm tra method annotation.
+An annotation on a class does not automatically mean every method directly carries that annotation. If a pointcut policy wants to select all methods belonging to an annotated class, it needs an expression matching **class metadata**, not just checking method annotations.
 
-## 15. Modifier và khả năng truy cập
+## 15. Modifiers and Accessibility
 
-Metadata có thể mô tả `public`, `private`, `static`, `final`, `abstract` hoặc các thuộc tính khác, nhưng không phải mọi modifier đều có cùng ý nghĩa với mọi loại phần tử.
+Metadata can describe `public`, `private`, `static`, `final`, `abstract`, or other attributes, but not every modifier has the same meaning for every element kind.
 
-Ví dụ:
+For example:
 
-- Một constructor không được override như instance method.
-- Một static method không được dispatch đa hình như instance method.
-- Một field có modifier final không nói được điểm field-read có được weaving hay không.
-- Một phương thức private có thể không chặn được bằng một cơ chế subclass override, nhưng một cơ chế weaving trực tiếp mã có thể có khả năng khác.
+- A constructor is not overridden like an instance method.
+- A static method is not polymorphically dispatched like an instance method.
+- A field having the `final` modifier does not tell you whether a field-read point is woven.
+- A `private` method might not be interceptable by a subclass-override proxy mechanism, whereas a direct code-weaving mechanism may have different capabilities.
 
-**Đọc được chữ ký không đồng nghĩa chặn được hành vi.** Java Reflection có thể trả `Method` cho một private method, nhưng một công cụ AOP dùng proxy giao diện không tự nhiên can thiệp vào mọi lần private method thực thi.
+**Being able to read a signature does not mean being able to intercept behavior.** Java Reflection can return a `Method` for a private method, but an AOP tool using interface proxies does not naturally intercept every private method execution.
 
-Tương tự, khả năng dùng reflection để **truy cập/invoke** một phần tử và khả năng chỉ **đọc metadata** là những quyền khác nhau, có thể chịu ràng buộc module/access của Java.
+Similarly, the ability to use reflection to **access/invoke** an element and the ability to only **read metadata** are different permissions, and may be subject to Java module/access restrictions.
 
-## 16. Source location: hữu ích nhưng không phải luôn đáng tin làm khóa định danh
+## 16. Source Location: Useful, but Not Always Reliable as an Identity Key
 
-Một số mô hình join point cho phép lấy file nguồn, dòng hoặc vị trí gần điểm can thiệp. Điều này hữu ích khi chẩn đoán:
+Some join point models allow obtaining the source file, line, or position near the interception point. This is useful for diagnostics:
 
 ~~~text
 point: method call
@@ -562,288 +562,288 @@ called member: OrderService.submit(String)
 source: CheckoutScreen.java, line 87
 ~~~
 
-Đây chỉ là **ví dụ định dạng**, không phải một kết quả có thật được đo từ chương trình.
+This is only a **formatting example**, not an actual measurement from a program.
 
-Cần lưu ý:
+Note the following:
 
-1. Không phải mọi điểm đều có thông tin file/line.
-2. Mã bytecode có thể được tạo từ nhiều nguồn; debug metadata có thể bị bỏ.
-3. Refactor hoặc chèn dòng có thể thay đổi số dòng mà ngữ nghĩa nghiệp vụ không đổi.
-4. Cùng một phương thức có thể được gọi tại nhiều call site, nhưng execution join point không nhất thiết cung cấp caller source location.
-5. Class loader, mã generate và optimization có thể ảnh hưởng dữ liệu mà công cụ báo.
+1. Not every point has file/line information.
+2. Bytecode may be generated from multiple sources; debug metadata may be stripped.
+3. Refactoring or inserting lines can change line numbers without changing business semantics.
+4. The same method can be called at many call sites, yet an execution join point does not necessarily provide the caller's source location.
+5. Class loaders, code generation, and optimizations can affect the data reported by tools.
 
-Không nên dùng **số dòng mã nguồn** làm khóa duy nhất cho sự kiện kiểm toán lâu dài. Nó thích hợp để điều tra, không phải danh tính nghiệp vụ bền vững.
+Do not use **source code line numbers** as a unique key for long-term audit events. They are suitable for investigation, not as durable business identities.
 
-## 17. Static part và dynamic context của join point
+## 17. Static Part and Dynamic Context of a Join Point
 
-Trong một số mô hình AOP, đối tượng join point có thể có phần mô tả **tĩnh** (*static part*) và ngữ cảnh động của **lần thực thi**.
+In some AOP models, a join point object may have a **static** descriptive part (*static part*) and a dynamic context for the **execution occurrence**.
 
-Mô hình tư duy:
+Mental model:
 
 ~~~text
 STATIC PART
     kind
     signature
-    source location (nếu có)
-    thông tin cấu trúc khác
+    source location (if available)
+    other structural information
           |
-          | được dùng tại nhiều lần xuất hiện
+          | reused across many occurrences
           v
 DYNAMIC JOIN POINT OCCURRENCE
-    đối tượng hiện tại / đối tượng đích
-    đối số cụ thể
-    ngữ cảnh lời gọi
-    kết quả / ngoại lệ nếu phù hợp với loại advice
+    current object / target object
+    concrete arguments
+    invocation context
+    result / exception if applicable to the advice kind
 ~~~
 
-Ví dụ một method execution có cùng chữ ký xuất hiện 10.000 lần. Bộ máy có thể tái sử dụng phần metadata tĩnh và đưa dữ liệu động cho từng lần xảy ra. Nhưng **không được tự suy rằng mọi API AOP đều công khai một kiểu `StaticPart` hoặc có cùng chiến lược cache**.
+For example, a method execution with the same signature might occur 10,000 times. The engine can reuse the static metadata part and supply dynamic data for each occurrence. However, **do not assume every AOP API exposes a `StaticPart` type or uses the same caching strategy**.
 
-### 17.1. Điều kiện tĩnh không có nghĩa runtime không cần xử lý
+### 17.1. A Static Condition Does Not Mean Runtime Needs No Handling
 
-Một bộ máy có thể phân tích chữ ký trước rồi tạo code can thiệp. Một proxy đơn giản có thể kiểm tra method qua reflection khi được gọi. Hai cách đều có thể dùng **thông tin cấu trúc**.
+An engine may analyze signatures upfront and generate interception code. A simple proxy may inspect the method via reflection when invoked. Both approaches can use **structural information**.
 
-Đừng nhầm **loại thông tin** với **thời điểm công cụ tính ra thông tin đó**.
+Do not confuse the **kind of information** with **when the tool computes that information**.
 
-## 18. Tên join point không đồng nghĩa ngữ nghĩa nghiệp vụ
+## 18. A Join Point Name Does Not Equal Business Semantics
 
-Một method tên `save()` có thể:
+A method named `save()` might:
 
-- Lưu bản nháp.
-- Lưu giao dịch đã được xác nhận.
-- Lưu một bản ghi chẩn đoán.
-- Gửi một yêu cầu tới hệ thống ngoài mà chưa bảo đảm kết quả cuối.
+- Save a draft.
+- Save a confirmed transaction.
+- Save a diagnostic record.
+- Send a request to an external system without guaranteeing the final outcome.
 
-Nếu advice quyết định chính sách chỉ theo tên `save`, nó có thể bao phủ quá rộng. **Signature mô tả cấu trúc**, không bảo đảm ý nghĩa nghiệp vụ hoặc trạng thái kết quả.
+If an advice decides policy solely by the name `save`, it may match too broadly. **A signature describes structure**, not guaranteed business meaning or outcome state.
 
-Khi cần phân biệt “đã lưu thành công”, advice thường phải căn cứ vào hợp đồng trả về, ngoại lệ, điểm commit hoặc sự kiện có ngữ nghĩa phù hợp. Dữ liệu runtime có thể mang những thông tin đó, nhưng vẫn phải chọn đúng ranh giới quan sát.
+When you need to distinguish "saved successfully", the advice typically must rely on the return contract, exceptions, commit point, or a semantically appropriate event. Runtime data can carry that information, yet you still must choose the right observation boundary.
 
-**Ví dụ:** `processAsync()` trả về một `Future` bình thường. Chữ ký có kiểu trả về `Future`, còn công việc thực sự có thể thất bại vài giây sau. Advice đọc chữ ký và thấy phương thức trả về không đồng nghĩa “công việc đã hoàn tất”.
+**Example:** `processAsync()` returns a `Future` normally. The signature has return type `Future`, while the actual work may fail seconds later. An advice reading the signature and seeing the method return does not mean "the work has completed".
 
-## 19. Rủi ro khi ghi đối số và kết quả thô vào log
+## 19. Risks of Logging Raw Arguments and Return Values
 
-Lấy được dữ liệu join point chỉ là khả năng kỹ thuật, **không có nghĩa luôn nên ghi ra**.
+Being able to retrieve join point data is a technical capability; **it does not mean you should always log it**.
 
-Những rủi ro:
+Risks include:
 
-- Dữ liệu nhạy cảm: thông tin khách hàng, token, bí mật, tài khoản, dữ liệu sức khỏe.
-- Đối tượng lớn hoặc đệ quy: in toàn bộ object graph gây tốn tài nguyên hoặc lỗi stack.
-- `toString()` có tác dụng phụ hoặc chi phí lớn.
-- Dữ liệu đồng thời thay đổi: chuỗi log có thể không mô tả một snapshot nhất quán.
-- Số lượng log quá cao tại hot path.
-- Tên loại hoặc chữ ký nội bộ có thể không nên lộ ra bên ngoài ranh giới tin cậy.
+- Sensitive data: customer information, tokens, secrets, accounts, health data.
+- Large or recursive objects: printing an entire object graph consumes excessive resources or causes stack errors.
+- `toString()` with side effects or high cost.
+- Concurrently mutated data: the log string may not describe a consistent snapshot.
+- Excessive log volume on hot paths.
+- Internal type names or signatures that should not be exposed outside a trust boundary.
 
-Cách làm phù hợp:
+Appropriate practices:
 
-1. Ưu tiên **metadata cấu trúc** cần thiết như operation name và loại join point.
-2. Định nghĩa danh sách giá trị được phép ghi, masking/redaction và giới hạn kích thước.
-3. Chỉ ghi dữ liệu runtime đúng mục đích, tránh serialize tùy tiện.
-4. Tách log kỹ thuật khỏi quyết định nghiệp vụ/kiểm soát quyền.
-5. Bảo đảm lỗi của logger không vô tình thay đổi giá trị trả về hoặc che ngoại lệ gốc nếu quan sát được kỳ vọng là best-effort.
+1. Prioritize necessary **structural metadata** such as operation name and join point kind.
+2. Define an allowlist of permissible values, masking/redaction, and size limits.
+3. Log runtime data only for a clear purpose; avoid arbitrary serialization.
+4. Separate technical logs from business decisions and access control checks.
+5. Ensure logger failures do not accidentally alter the return value or mask the original exception when observation is expected to be best-effort.
 
-## 20. Metadata, performance và cache đúng cách
+## 20. Metadata, Performance, and Proper Caching
 
-Chữ ký của một `Method` không đổi vì đối số `"A-7"` hay `"B-8"`. Vì vậy có thể cân nhắc **cache phép định dạng chữ ký** theo một khóa metadata phù hợp, trong phạm vi vòng đời và class loader đúng.
+The signature of a `Method` does not change whether the argument is `"A-7"` or `"B-8"`. Therefore, you may consider **caching signature formatting** by an appropriate metadata key, within the proper lifecycle and class loader scope.
 
-Nhưng **đối số, receiver và kết quả** thay đổi theo từng lần gọi, không nên dùng một cache chỉ dựa trên tên method để lưu chúng.
+However, **arguments, receivers, and results** change per invocation and must not be stored in a cache keyed only by method name.
 
-Ví dụ chiến lược:
+Example strategy:
 
 ~~~text
-Ở giai đoạn chuẩn bị / khi gặp method đầu tiên:
-    xây chuỗi mô tả signature
-    cache theo định danh Method thích hợp
+During preparation / upon first seeing a method:
+    build the signature description string
+    cache by an appropriate Method identifier
 
-Ở mỗi lần join point xuất hiện:
-    lấy signature có sẵn
-    đọc đối số thực tế lần này
-    thực hiện advice theo chính sách
+On each join point occurrence:
+    retrieve the cached signature
+    read the actual arguments for this call
+    execute advice according to policy
 ~~~
 
-Đây là pseudocode, không phải thuật toán bắt buộc. Trong chương trình có **nhiều class loader hoặc hot reload**, cache có thể cần chính sách vòng đời để tránh giữ tham chiếu class mãi mãi.
+This is pseudocode, not a mandatory algorithm. In programs with **multiple class loaders or hot reload**, a cache may need a lifecycle policy to avoid holding class references indefinitely.
 
-**Tránh tối ưu sớm:** việc dùng cache phải được đo đạc, không nên thêm độ phức tạp nếu chi phí chính đến từ I/O logging, serialization hoặc truy vấn trạng thái.
+**Avoid premature optimization:** caching should be measured; do not add complexity if the primary cost comes from logging I/O, serialization, or state lookups.
 
-## 21. Phân biệt thông tin ở before, after và around advice
+## 21. Distinguishing Available Information in Before, After, and Around Advice
 
-| Loại advice | Có thể mong đợi thông tin nào? | Không nên giả định |
+| Advice Kind | What Information Can Be Expected? | What Should Not Be Assumed |
 |---|---|---|
-| **Before** | Metadata của join point và ngữ cảnh đầu vào nếu có | Đã biết kết quả trả về của hoạt động chưa chạy |
-| **After-returning** | Metadata và kết quả hoàn tất bình thường nếu cơ chế cung cấp | Mọi lần trả bình thường đều thành công nghiệp vụ |
-| **After-throwing** | Metadata và ngoại lệ đi ra khỏi ranh giới nếu cơ chế cung cấp | Mọi ngoại lệ được bắt trong phương thức đều đi ra |
-| **After/finally** | Metadata và thông tin kết thúc theo semantics của công cụ | Luôn có cả return value lẫn exception trong một lần thoát |
-| **Around** | Metadata, ngữ cảnh khi vào, kết quả/ngoại lệ từ continuation nếu gọi tiếp | `proceed` luôn gọi thẳng phần gốc hoặc luôn chỉ được gọi một lần |
+| **Before** | Join point metadata and input context if available | Already knowing the return value of an operation that has not run yet |
+| **After-returning** | Metadata and normal completion result if provided by the mechanism | Every normal return is a business success |
+| **After-throwing** | Metadata and exception exiting the boundary if provided by the mechanism | Every exception caught inside the method exits |
+| **After/finally** | Metadata and termination information per the tool's semantics | Always having both a return value and an exception in a single exit |
+| **Around** | Metadata, entry context, and result/exception from the continuation if invoked | `proceed` always calls the original directly or is only ever called once |
 
-Một số cơ chế cấp quyền truy cập đối tượng join point trong advice qua tham số ràng buộc; một số có một context object hay API khác. Không thể suy ra cú pháp chỉ từ khái niệm AOP.
+Some mechanisms grant access to a join point object inside advice via a bound parameter; others provide a context object or another API. You cannot deduce exact syntax purely from AOP concepts.
 
-### 21.1. Proceed và dữ liệu join point
+### 21.1. Proceed and Join Point Data
 
-Trong around advice, `proceed` hoặc continuation tương đương biểu diễn **phần thực thi tiếp theo trong chuỗi**. Nó có thể đi qua advice khác trước khi tới phần gốc. Nếu around advice không gọi tiếp, dữ liệu return/exception mà caller thấy có thể phản ánh **kết quả thay thế**, không phải kết quả nghiệp vụ gốc.
+In around advice, `proceed` or an equivalent continuation represents the **next execution step in the chain**. It may pass through other advice before reaching the original target. If around advice does not proceed, the return/exception data seen by the caller may reflect a **substitute result**, not the original business result.
 
-Nếu cơ chế cho phép thay đối số khi tiếp tục, cần phân biệt **đối số tại điểm vào**, **đối số được truyền xuống** và **đối số advice phía trong nhìn thấy**. Không có hợp đồng chung cho tất cả công cụ.
+If the mechanism allows replacing arguments when continuing, you must distinguish **arguments at entry**, **arguments passed downward**, and **arguments seen by inner advice**. There is no universal contract across all tools.
 
-## 22. Điểm cần cẩn thận với nhiều aspect
+## 22. Points of Caution with Multiple Aspects
 
-Nếu hai aspect cùng quan sát một join point, chúng có thể cùng đọc signature và đối số, nhưng:
+If two aspects observe the same join point, they can both read the signature and arguments, yet:
 
-- Thứ tự chạy có thể khác nhau.
-- Around advice phía ngoài có thể short-circuit, khiến phần gốc hoặc advice phía trong không chạy.
-- Around advice có thể thay return value hoặc exception theo chính sách.
-- Điều kiện động có thể thay đổi tập điểm được chọn từng lần.
-- Mã nghiệp vụ có thể hoàn tất bình thường nhưng trạng thái nghiệp vụ thất bại.
+- Execution order may differ.
+- Outer around advice may short-circuit, preventing the original code or inner advice from running.
+- Around advice may alter the return value or exception according to policy.
+- Dynamic conditions may change the selected point set per invocation.
+- Business code may complete normally while business state indicates failure.
 
-**Một metadata signature giống nhau không bảo đảm hai advice cùng thấy một sự kiện có cùng kết quả cuối.** Phải nêu rõ ranh giới và thứ tự advice khi diễn giải log.
+**Identical signature metadata does not guarantee two advice see an event with the same final outcome.** You must explicitly state the boundaries and advice ordering when interpreting logs.
 
-## 23. Những lỗi phổ biến khi truy cập signature/join point
+## 23. Common Mistakes When Accessing Signatures and Join Points
 
-### 23.1. Chỉ in tên mà bỏ kiểu khai báo và tham số
+### 23.1. Printing Only the Name and Omitting Declaring Type and Parameters
 
-Rủi ro: log `submit` không phân biệt hai overload hoặc hai lớp khác nhau.
+Risk: logging `submit` does not distinguish two overloads or two different classes.
 
-**Khắc phục:** định nghĩa định dạng gồm đủ các trường cần để phân biệt.
+**Fix:** define a format containing enough fields to disambiguate.
 
-### 23.2. Đồng nhất declaring type với runtime target
+### 23.2. Equating Declaring Type with Runtime Target
 
-Rủi ro: metadata lấy từ interface `Operations` nhưng lại ghi “đối tượng thực thi là Operations”.
+Risk: metadata comes from the `Operations` interface, yet the log claims "executing object is Operations".
 
-**Khắc phục:** đọc đúng trường **declaring type** và trường **đối tượng runtime** riêng biệt, nếu công cụ có cung cấp.
+**Fix:** read the **declaring type** field and the **runtime object** field separately, if the tool provides them.
 
-### 23.3. Coi giá trị đối số là một phần cố định của signature
+### 23.3. Treating Argument Values as a Fixed Part of the Signature
 
-Rủi ro: dùng cùng chữ ký `pay(String,int)` để suy mọi lời gọi đều là VIP hoặc đều có số tiền giống nhau.
+Risk: using the same signature `pay(String,int)` to assume every call is VIP or has the same amount.
 
-**Khắc phục:** phân biệt metadata tĩnh với ngữ cảnh từng lần thực thi.
+**Fix:** distinguish static metadata from per-execution context.
 
-### 23.4. Coi string từ `toString()` là hợp đồng API
+### 23.4. Treating Strings from `toString()` as an API Contract
 
-Rủi ro: định dạng thay đổi theo phiên bản hoặc mô hình; parser log bị lỗi.
+Risk: formatting changes across versions or models; log parsers break.
 
-**Khắc phục:** truy cập trường có cấu trúc, tạo schema/log format riêng.
+**Fix:** access structured fields and define your own schema/log format.
 
-### 23.5. Tưởng Method của interface có mọi annotation ở implementation
+### 23.5. Assuming an Interface `Method` Carries Every Annotation from the Implementation
 
-Rủi ro: đọc annotation không đúng nguồn và loại nhầm join point.
+Risk: reading annotations from the wrong source and mistakenly excluding join points.
 
-**Khắc phục:** xác định rõ phần tử metadata; kiểm tra quy tắc lookup của cơ chế đang dùng.
+**Fix:** clearly identify the metadata element and check the lookup rules of the mechanism in use.
 
-### 23.6. Cho rằng reflection đọc được nghĩa là AOP chặn được
+### 23.6. Assuming Readable Reflection Metadata Means AOP Can Intercept It
 
-Rủi ro: đọc được `Field` hoặc constructor qua Reflection rồi kết luận tool proxy hiện tại hỗ trợ field/constructor join point.
+Risk: reading a `Field` or constructor via Reflection and concluding the current proxy tool supports field/constructor join points.
 
-**Khắc phục:** kiểm tra join point model, pointcut, weaving scope và runtime path.
+**Fix:** check the join point model, pointcut, weaving scope, and runtime path.
 
-### 23.7. Đọc source location như một định danh ổn định
+### 23.7. Treating Source Location as a Stable Identifier
 
-Rủi ro: sửa file, biên dịch lại hoặc bỏ debug info khiến file/line thay đổi.
+Risk: editing files, recompiling, or stripping debug info changes file/line numbers.
 
-**Khắc phục:** dùng source location cho chẩn đoán, không làm khóa nghiệp vụ duy nhất.
+**Fix:** use source location for diagnostics, not as a unique business key.
 
-### 23.8. Ghi toàn bộ arguments/return value
+### 23.8. Logging All Arguments or Return Values
 
-Rủi ro: rò rỉ dữ liệu nhạy cảm, tạo log khổng lồ, `toString` có tác dụng phụ.
+Risk: leaking sensitive data, producing massive logs, `toString` side effects.
 
-**Khắc phục:** redaction, whitelist, giới hạn độ dài và kiểm tra tác động hiệu năng.
+**Fix:** redaction, allowlists, length limits, and performance impact checks.
 
-### 23.9. Lấy thời điểm method return làm thời điểm hoàn tất toàn bộ async task
+### 23.9. Treating Method Return Time as Completion Time of an Entire Async Task
 
-Rủi ro: advice ghi `SUCCESS` khi thực chất mới nhận một handle tới công việc đang chạy.
+Risk: advice logs `SUCCESS` when it has only received a handle to work still in progress.
 
-**Khắc phục:** quan sát đúng sự kiện hoàn tất của tác vụ nếu đó mới là mục tiêu.
+**Fix:** observe the task's actual completion event if that is the true goal.
 
-### 23.10. Dùng dữ liệu metadata để thay kiểm tra quyền
+### 23.10. Using Metadata to Replace Authorization Checks
 
-Rủi ro: suy rằng phương thức có tên `authorized*` nghĩa là người dùng đã được phân quyền.
+Risk: assuming a method named `authorized*` means the user has already been authorized.
 
-**Khắc phục:** chính sách an toàn phải dựa trên ranh giới đáng tin cậy và dữ liệu quyền thực tế; signature chỉ hỗ trợ nhận diện thao tác.
+**Fix:** security policies must rely on trusted boundaries and actual authorization data; signatures only help identify operations.
 
-## 24. Quy trình thực hành khi thiết kế advice đọc chữ ký
+## 24. Practical Workflow When Designing Signature-Reading Advice
 
-1. **Xác định mục đích:** logging, audit, metrics hay chẩn đoán pointcut?
-2. **Chọn loại join point:** method call, execution, constructor, field…; kiểm tra mô hình có hỗ trợ không.
-3. **Liệt kê metadata cần thiết:** kind, declaring type, member name, parameter types, return type, annotation, location nếu có.
-4. **Liệt kê ngữ cảnh động cần thiết:** receiver/target, đối số, kết quả/exception, correlation ID.
-5. **Xác định thời điểm có dữ liệu:** before, returning, throwing, finally hay around?
-6. **Xác định nguồn metadata:** interface, implementation, call site hay đối tượng signature chuyên biệt?
-7. **Thiết kế định dạng:** ưu tiên trường có cấu trúc, ổn định và tránh phụ thuộc chuỗi mặc định.
-8. **Thiết kế xử lý dữ liệu nhạy cảm:** không in thô mọi đối số; giới hạn độ dài và masking.
-9. **Kiểm thử overload/generic/proxy:** các điểm giống tên nhưng khác kiểu có được phân biệt?
-10. **Kiểm thử nhánh thành công/lỗi:** có bảo toàn return/exception và không làm thay đổi nghiệp vụ?
-11. **Kiểm thử phạm vi can thiệp:** method gọi qua proxy hay gọi trực tiếp, điểm có thuộc phạm vi weaving không?
-12. **Đo chi phí:** cache metadata cấu trúc nếu cần; không cache giá trị runtime như dữ liệu cố định.
-13. **Tài liệu hóa giới hạn:** dữ liệu nào được hỗ trợ, dữ liệu nào không thể lấy ở mô hình hiện tại.
+1. **Define the goal:** logging, audit, metrics, or pointcut diagnostics?
+2. **Choose the join point kind:** method call, execution, constructor, field, etc.; verify whether the model supports it.
+3. **List required metadata:** kind, declaring type, member name, parameter types, return type, annotations, location if available.
+4. **List required dynamic context:** receiver/target, arguments, result/exception, correlation ID.
+5. **Determine when data is available:** before, returning, throwing, finally, or around?
+6. **Identify metadata source:** interface, implementation, call site, or specialized signature object?
+7. **Design the format:** prefer structured, stable fields and avoid relying on default strings.
+8. **Design sensitive-data handling:** do not print all raw arguments; enforce length limits and masking.
+9. **Test overloads/generics/proxies:** are same-named points with different types distinguished?
+10. **Test success/failure paths:** are returns/exceptions preserved and business logic left unchanged?
+11. **Test interception scope:** is the method called through a proxy or directly, and is the point within weaving scope?
+12. **Measure overhead:** cache structural metadata if needed; never cache runtime values as fixed data.
+13. **Document limitations:** which data is supported, and which cannot be obtained in the current model.
 
-Một advice tốt không chỉ “in được tên phương thức”; nó **biết tên đó phản ánh ranh giới nào, có thể tin cậy đến mức nào và những dữ liệu runtime nào không được phép suy ra từ chữ ký**.
+A good advice does not just "print the method name"; it **knows which boundary that name reflects, how far it can be trusted, and which runtime data must never be inferred from the signature**.
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-Check Exercises
 
-### Bài 1. Tên và chữ ký
+### Exercise 1. Name and Signature
 
-Hai phương thức `send(String)` và `send(String,int)` có cùng tên. Nếu log chỉ in `send`, thiếu dữ liệu gì để phân biệt overload?
+Two methods `send(String)` and `send(String,int)` share the same name. If a log only prints `send`, what data is missing to distinguish the overloads?
 
-**Đáp án:** cần danh sách **kiểu tham số khai báo** (và thường thêm kiểu khai báo để phân biệt các lớp). Kiểu trả về có thể hữu ích khi mô tả nhưng không phải căn cứ overload chỉ dựa vào return type.
+**Answer:** you need the list of **declared parameter types** (and usually the declaring type to distinguish classes). Return type can help when describing it, but overloading is not determined solely by return type.
 
-### Bài 2. Giao diện và lớp đích
+### Exercise 2. Interface and Target Class
 
-Advice dùng proxy giao diện lấy `method.getDeclaringClass().getSimpleName()` bằng `Operations`; đối tượng đích là `OperationsImpl`. Hai giá trị có mâu thuẫn không?
+An advice using an interface proxy obtains `method.getDeclaringClass().getSimpleName()` as `Operations`; the target object is `OperationsImpl`. Do these two values contradict each other?
 
-**Đáp án:** không. Một giá trị mô tả **nơi phương thức phản chiếu được khai báo**, giá trị kia là **lớp của đối tượng runtime**.
+**Answer:** no. One value describes **where the reflected method is declared**, while the other is the **runtime object's class**.
 
-### Bài 3. Static versus dynamic
+### Exercise 3. Static vs. Dynamic
 
-Cùng method `pay(String,int)` được gọi `pay("VIP",120)` rồi `pay("NORMAL",120)`. Dữ liệu nào có thể dùng lại giữa hai lần?
+The same method `pay(String,int)` is called as `pay("VIP",120)` and then `pay("NORMAL",120)`. Which data can be reused between the two calls?
 
-**Đáp án:** tên, declaring type, kiểu tham số và return type có thể giống nhau; **giá trị tier** khác, phải đọc tại mỗi lần gọi nếu chính sách phụ thuộc nó.
+**Answer:** name, declaring type, parameter types, and return type can remain the same; the **tier value** differs and must be read on each invocation if policy depends on it.
 
-### Bài 4. Metadata của annotation
+### Exercise 4. Annotation Metadata
 
-Annotation nằm trên method implementation, nhưng advice kiểm tra `Method` của interface. Có thể kết luận annotation chắc chắn hiện diện không?
+An annotation is placed on the implementation method, but the advice inspects the interface's `Method`. Can you conclude the annotation will definitely be present?
 
-**Đáp án:** không. Phải xác định phần tử được tra cứu và quy tắc metadata lookup; reflection trên method interface không tự kế thừa mọi annotation của method triển khai.
+**Answer:** no. You must identify which element is queried and the metadata lookup rules; reflection on an interface method does not automatically inherit every annotation of the implementation method.
 
-### Bài 5. Generic signature
+### Exercise 5. Generic Signatures
 
-`getParameterTypes()` đối với một tham số khai báo `List<String>` có nhất thiết trả một kiểu runtime độc lập tên `List<String>` không?
+Does `getParameterTypes()` for a parameter declared as `List<String>` necessarily return an independent runtime type named `List<String>`?
 
-**Đáp án:** không. Type erasure và API reflection ảnh hưởng cách biểu diễn; `getGenericParameterTypes()` có thể đọc metadata generic khai báo khi còn lưu, nhưng không biến type argument thành kiểu runtime phân biệt overload.
+**Answer:** no. Type erasure and reflection APIs affect representation; `getGenericParameterTypes()` can read declared generic metadata when retained, but does not turn type arguments into runtime types that distinguish overloads.
 
-### Bài 6. Constructor và field
+### Exercise 6. Constructors and Fields
 
-Java Reflection tìm được `Constructor` và `Field`. Có được kết luận một công cụ AOP hiện tại chặn mọi constructor execution và field set không?
+Java Reflection can find `Constructor` and `Field`. Can you conclude that the current AOP tool intercepts all constructor executions and field sets?
 
-**Đáp án:** không. Khả năng đọc metadata Java khác với hỗ trợ **loại join point** và **weaving scope** của công cụ AOP.
+**Answer:** no. The ability to read Java metadata differs from an AOP tool's supported **join point kinds** and **weaving scope**.
 
-### Bài 7. Source location
+### Exercise 7. Source Location
 
-Một điểm can thiệp hôm nay được ghi ở dòng 87, mai refactor thành dòng 95. Điều đó có chắc là hai hoạt động nghiệp vụ khác nhau?
+An interception point is recorded at line 87 today, and tomorrow refactoring moves it to line 95. Does that necessarily mean two different business operations?
 
-**Đáp án:** không. Dòng nguồn hữu ích cho chẩn đoán, nhưng không phải khóa định danh ngữ nghĩa ổn định.
+**Answer:** no. Source line numbers are helpful for diagnostics, not as stable semantic identifiers.
 
-### Bài 8. Ngoại lệ
+### Exercise 8. Exceptions
 
-Advice chạy trước method `submit`. Nó có thể biết trước ngoại lệ thực tế mà method sẽ ném ra sau đó chỉ bằng cách đọc chữ ký `throws` không?
+An advice runs before the `submit` method. Can it know in advance the actual exception the method will throw later solely by reading the `throws` signature?
 
-**Đáp án:** không. Danh sách kiểu ngoại lệ **được khai báo** (nếu có) là metadata; ngoại lệ **thực tế xảy ra** của một lần thực thi chỉ biết khi đường lỗi phát sinh và được quan sát.
+**Answer:** no. The list of **declared** exception types (if any) is metadata; the **actual** exception occurring in an execution is only known when the error path arises and is observed.
 
-### Bài 9. Kết quả async
+### Exercise 9. Async Results
 
-Một method có signature trả `CompletionStage<Result>`. Advice đọc chữ ký và thấy method return bình thường. Có thể ghi “công việc cuối cùng thành công” không?
+A method has a signature returning `CompletionStage<Result>`. An advice reads the signature and sees the method return normally. Can it log "the final work succeeded"?
 
-**Đáp án:** không. Return của phương thức và việc tác vụ bất đồng bộ hoàn tất là hai mốc khác nhau; cần quan sát kết quả hoàn tất đúng ranh giới.
+**Answer:** no. Method return and asynchronous task completion are two different milestones; you need to observe the completion result at the proper boundary.
 
-### Bài 10. Dữ liệu log
+### Exercise 10. Logging Data
 
-Tại sao in `Arrays.toString(args)` cho mọi advice không phải chính sách production an toàn?
+Why is printing `Arrays.toString(args)` in every advice not a safe production policy?
 
-**Đáp án:** đối số có thể chứa dữ liệu nhạy cảm, lớn hoặc object có `toString()` gây tác dụng phụ. Cần chọn trường được phép ghi, masking, giới hạn kích thước và đo chi phí.
+**Answer:** arguments can contain sensitive data, large payloads, or objects whose `toString()` causes side effects. You need an allowlist of permissible fields, masking, size limits, and cost measurement.
 
-## 26. Tổng kết
+## 26. Summary
 
-- **Signature** mô tả **phần tử khai báo hoặc ranh giới cấu trúc** liên quan đến join point: tên, declaring type, các kiểu tham số, kiểu trả về và metadata khác khi mô hình cung cấp.
-- **Mô tả join point** có thể rộng hơn signature, gồm loại điểm, vị trí mã, target/receiver, đối số và ngữ cảnh liên quan.
-- **Đối số, đối tượng, kết quả và ngoại lệ thực tế** là thông tin của **một lần thực thi**, không phải đặc điểm bất biến của chữ ký.
-- **Method call và method execution** có thể mang cùng member name nhưng là **hai ranh giới khác nhau**; thông tin call site không tự được suy ra từ execution signature.
-- Java Reflection cho phép đọc **Method/Constructor/Field**, nhưng đọc được metadata **không đồng nghĩa một công cụ AOP chặn được tất cả loại join point**.
-- Cần chú ý interface so với implementation, overload, annotation retention, generic erasure, bridge method, varargs, modifier và source location.
-- Khi đưa metadata vào advice, phải thiết kế định dạng log ổn định, kiểm soát dữ liệu nhạy cảm và chi phí; không suy trạng thái nghiệp vụ từ tên method.
-- **Pointcut, loại join point, weaving và runtime path** vẫn quyết định dữ liệu nào có thể được quan sát ở một điểm thực tế.
+- **Signature** describes the **declared element or structural boundary** associated with a join point: name, declaring type, parameter types, return type, and other metadata when provided by the model.
+- **Join point description** can be broader than signature, including point kind, source location, target/receiver, arguments, and relevant context.
+- **Actual arguments, objects, results, and exceptions** belong to **a single execution**, not immutable traits of the signature.
+- **Method call and method execution** can carry the same member name yet are **two different boundaries**; call site information cannot be automatically inferred from an execution signature.
+- Java Reflection can read **`Method`/`Constructor`/`Field`**, but reading metadata **does not mean an AOP tool intercepts every join point kind**.
+- Pay attention to interface vs. implementation, overloads, annotation retention, generic erasure, bridge methods, varargs, modifiers, and source location.
+- When using metadata in advice, design a stable log format, control sensitive data and cost, and do not infer business status from a method name.
+- **Pointcut, join point kind, weaving, and runtime path** still determine which data can actually be observed at a given point.
 
-**Câu hỏi kiểm tra quan trọng nhất:** *“Thông tin này mô tả phần tử chương trình, vị trí join point, hay giá trị của lần thực thi hiện tại — và cơ chế AOP có thực sự cung cấp nó tại ranh giới mà tôi đã chọn không?”*
+**Most important sanity check:** *"Does this information describe a program element, a join point location, or a value from the current execution — and does the AOP mechanism actually provide it at the boundary I chose?"*

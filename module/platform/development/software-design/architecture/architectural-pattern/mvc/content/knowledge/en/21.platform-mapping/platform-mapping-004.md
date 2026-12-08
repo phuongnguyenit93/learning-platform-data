@@ -1,43 +1,43 @@
-# Ánh xạ Front Controller trong Spring MVC
+# Mapping Front Controller in Spring MVC
 
-## Mục tiêu
+## Objectives
 
-Front Controller là mẫu kiến trúc đặt một điểm tiếp nhận tập trung trước các handler của ứng dụng web. Điểm tiếp nhận này nhận request, áp dụng những bước xử lý dùng chung, tìm handler phù hợp, điều phối việc thực thi và chuyển kết quả thành response. Trong Spring MVC, vai trò đó được đảm nhiệm bởi DispatcherServlet.
+Front Controller is an architectural pattern that places a centralized entry point in front of a web application's handlers. This entry point receives requests, applies shared processing steps, locates the appropriate handler, coordinates execution, and turns the result into a response. In Spring MVC, that role is fulfilled by DispatcherServlet.
 
-Khi hiểu DispatcherServlet, người phát triển có thể theo dõi một request đi qua servlet container, filter, Spring Security, HandlerMapping, HandlerAdapter, Controller, bộ chuyển đổi dữ liệu, bộ xử lý exception và ViewResolver. Các thành phần này phối hợp để Controller tập trung vào hành vi của endpoint, còn những công việc chung được thực hiện tại đúng ranh giới.
+By understanding DispatcherServlet, developers can trace a request through the servlet container, filters, Spring Security, HandlerMapping, HandlerAdapter, Controllers, data converters, exception handlers, and ViewResolver. These components collaborate so the Controller focuses on endpoint behavior while common tasks are performed at the right boundaries.
 
-Bài học này giải thích Front Controller pattern và cách Spring MVC ánh xạ request đến handler. Ví dụ sử dụng Spring Boot và Spring MVC trên Servlet stack.
+This lesson explains the Front Controller pattern and how Spring MVC maps requests to handlers. Examples use Spring Boot and Spring MVC on the Servlet stack.
 
-Sau khi học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Giải thích mục đích của Front Controller và vai trò của DispatcherServlet.
-- Phân biệt servlet container, Filter, DispatcherServlet và Controller.
-- Mô tả vòng đời xử lý request trong Spring MVC.
-- Giải thích vai trò của HandlerMapping và HandlerAdapter.
-- Nhận diện cách Spring phân giải tham số, đọc request body và xử lý kiểu trả về.
-- Phân biệt xử lý View với trả response body cho REST API.
-- Giải thích Interceptor, HandlerExceptionResolver và ViewResolver.
-- Hiểu luồng async request và cách cấu hình MVC mở rộng.
-- Kiểm thử việc ánh xạ request bằng MockMvc và integration test.
+- Explain the purpose of Front Controller and the role of DispatcherServlet.
+- Distinguish the servlet container, Filter, DispatcherServlet, and Controller.
+- Describe the request processing lifecycle in Spring MVC.
+- Explain the roles of HandlerMapping and HandlerAdapter.
+- Identify how Spring resolves parameters, reads request bodies, and handles return types.
+- Distinguish View rendering from returning a response body for REST APIs.
+- Explain Interceptor, HandlerExceptionResolver, and ViewResolver.
+- Understand async request flow and how to extend MVC configuration.
+- Test request mapping using MockMvc and integration tests.
 
-## 1. Front Controller là gì?
+## 1. What Is Front Controller?
 
-Front Controller là một mẫu thiết kế trong đó các request đi vào ứng dụng qua một điểm điều phối trung tâm. Điểm này tiếp nhận request, áp dụng các bước xử lý chung và chuyển request đến thành phần chuyên trách xử lý nghiệp vụ hoặc endpoint.
+Front Controller is a design pattern in which requests enter the application through a central coordination point. This point receives the request, applies common processing steps, and forwards the request to a component specialized in handling the business operation or endpoint.
 
-Nếu không có điểm điều phối chung, mỗi handler có thể phải tự thực hiện những việc lặp lại như xác định loại request, kiểm tra một số quy tắc chung, chọn handler, xử lý lỗi và tạo response. Điều đó khiến chính sách dễ bị triển khai không nhất quán.
+Without a shared coordination point, each handler might have to repeat tasks such as determining the request type, checking certain common rules, selecting a handler, handling errors, and building a response. That leads to inconsistent policy enforcement.
 
-Front Controller tập trung các trách nhiệm giao tiếp chung như:
+Front Controller centralizes common communication responsibilities such as:
 
-- Tiếp nhận request và xác định luồng xử lý.
-- Kết nối request với handler phù hợp.
-- Phối hợp các thành phần xử lý trước và sau handler.
-- Chuyển exception thành response phù hợp.
-- Hỗ trợ việc render View hoặc ghi response body.
-- Tạo một nơi thống nhất để mở rộng và quan sát luồng HTTP.
+- Receiving requests and determining the processing flow.
+- Connecting requests with the appropriate handler.
+- Coordinating components that run before and after the handler.
+- Translating exceptions into appropriate responses.
+- Supporting View rendering or writing response bodies.
+- Providing a unified place to extend and observe the HTTP flow.
 
-Front Controller không nên chứa quy tắc nghiệp vụ cụ thể của từng chức năng. Nó điều phối request; Controller chuyên trách xử lý endpoint; application service và domain model thực hiện use case và quy tắc nghiệp vụ.
+Front Controller should not contain business rules specific to individual features. It dispatches requests; the Controller specializes in handling the endpoint; application services and domain models execute use cases and business rules.
 
-### Một luồng khái quát
+### An Overview Flow
 
     Browser / API Client
              |
@@ -45,7 +45,7 @@ Front Controller không nên chứa quy tắc nghiệp vụ cụ thể của t�
              v
        Front Controller
              |
-             | tìm handler và điều phối
+             | find handler and dispatch
              v
        Specific Controller
              |
@@ -65,45 +65,45 @@ Front Controller không nên chứa quy tắc nghiệp vụ cụ thể của t�
              v
        HTTP response
 
-Trong Spring MVC, DispatcherServlet là Front Controller. Controller thường là một class có các method được ánh xạ bằng annotation như RequestMapping, GetMapping hoặc PostMapping.
+In Spring MVC, DispatcherServlet is the Front Controller. A Controller is typically a class whose methods are mapped using annotations such as RequestMapping, GetMapping, or PostMapping.
 
-## 2. Vì sao Spring MVC dùng DispatcherServlet?
+## 2. Why Does Spring MVC Use DispatcherServlet?
 
-Một ứng dụng web có nhiều endpoint nhưng vẫn cần một cách xử lý nhất quán. Ví dụ:
+A web application has many endpoints yet still needs consistent handling. For example:
 
-- GET /courses hiển thị danh sách khóa học.
-- GET /courses/42 hiển thị chi tiết.
-- POST /courses tạo khóa học.
-- PATCH /courses/42 cập nhật.
-- GET /api/courses/42 trả dữ liệu JSON.
+- GET /courses displays the course list.
+- GET /courses/42 displays details.
+- POST /courses creates a course.
+- PATCH /courses/42 updates it.
+- GET /api/courses/42 returns JSON data.
 
-Mỗi endpoint có handler riêng, nhưng chúng vẫn cần một số cơ chế dùng chung như routing, content negotiation, binding, validation, xử lý lỗi và hỗ trợ các loại response.
+Each endpoint has its own handler, yet they still need shared mechanisms such as routing, content negotiation, binding, validation, error handling, and support for multiple response types.
 
-DispatcherServlet cung cấp một điểm điều phối cho các thành phần MVC. Nó không cần biết chi tiết nghiệp vụ của khóa học hoặc hồ sơ; nó biết cách tìm và gọi handler phù hợp thông qua các chiến lược của Spring MVC.
+DispatcherServlet provides a single coordination point for MVC components. It does not need to know the business details of courses or profiles; it knows how to locate and invoke the right handler through Spring MVC strategies.
 
-### Lợi ích
+### Benefits
 
-**Tập trung luồng request:** Các bước điều phối chung có một nơi thực hiện, giúp hành vi giữa các endpoint nhất quán.
+**Centralized request flow:** Common coordination steps have a single place of execution, keeping behavior consistent across endpoints.
 
-**Tách routing khỏi nghiệp vụ:** DispatcherServlet tìm handler; Controller xử lý endpoint; service/domain xử lý nghiệp vụ.
+**Separating routing from business logic:** DispatcherServlet locates handlers; Controllers handle endpoints; services/domains handle business logic.
 
-**Mở rộng theo chiến lược:** Spring MVC cho phép thay hoặc bổ sung HandlerMapping, HandlerAdapter, argument resolver, message converter, exception resolver và ViewResolver.
+**Strategy-based extensibility:** Spring MVC allows replacing or adding HandlerMapping, HandlerAdapter, argument resolvers, message converters, exception resolvers, and ViewResolver.
 
-**Hỗ trợ nhiều kiểu response:** Cùng cơ chế dispatch có thể phục vụ HTML, JSON, XML hoặc các kiểu representation khác tùy cấu hình.
+**Support for multiple response types:** The same dispatch mechanism can serve HTML, JSON, XML, or other representations depending on configuration.
 
-**Dễ kiểm thử:** Có thể kiểm tra mapping và response qua MockMvc mà không cần mở cổng HTTP thật cho phần lớn MVC test.
+**Easy to test:** Mappings and responses can be tested with MockMvc without opening a real HTTP port for most MVC tests.
 
-### Chi phí và giới hạn
+### Costs and Limitations
 
-Điểm điều phối trung tâm làm tăng một lớp gián tiếp. Khi cấu hình sai, lỗi có thể nằm ở filter, mapping, adapter, converter, resolver hoặc Controller. Vì vậy, người phát triển cần hiểu thứ tự xử lý và biết cách quan sát từng bước.
+A central coordination point adds a layer of indirection. When misconfigured, errors may lie in a filter, mapping, adapter, converter, resolver, or Controller. Therefore, developers need to understand the execution order and know how to inspect each step.
 
-DispatcherServlet cũng không tự làm ứng dụng an toàn hoặc có cấu trúc tốt. Authentication, authorization, validation, transaction và quy tắc nghiệp vụ vẫn cần được đặt ở các thành phần phù hợp.
+Nor does DispatcherServlet automatically make an application secure or well-structured. Authentication, authorization, validation, transactions, and business rules still must be placed in the appropriate components.
 
-## 3. Vị trí của DispatcherServlet trong Servlet stack
+## 3. DispatcherServlet's Position in the Servlet Stack
 
-Spring MVC chạy trên Servlet API. Servlet container như Tomcat, Jetty hoặc Undertow tiếp nhận kết nối HTTP, tạo servlet request/response và gọi filter cùng servlet theo cấu hình.
+Spring MVC runs on the Servlet API. A servlet container such as Tomcat, Jetty, or Undertow accepts HTTP connections, creates servlet request/response objects, and invokes filters and servlets according to configuration.
 
-Một request thường đi qua các lớp sau:
+A request typically passes through the following layers:
 
     HTTP Client
         |
@@ -132,58 +132,58 @@ Một request thường đi qua các lớp sau:
         v
     HTTP Response
 
-Servlet container chịu trách nhiệm vòng đời servlet và kết nối HTTP. Filter có thể xử lý request/response trước và sau servlet. DispatcherServlet là servlet của Spring MVC, điều phối request đến handler. Controller là handler cụ thể cho endpoint.
+The servlet container is responsible for servlet lifecycle and HTTP connections. Filters can process requests/responses before and after the servlet. DispatcherServlet is Spring MVC's servlet, dispatching requests to handlers. The Controller is the specific handler for an endpoint.
 
-### Spring Security nằm ở đâu?
+### Where Does Spring Security Sit?
 
-Trong ứng dụng Servlet thông thường, Spring Security được tích hợp thông qua DelegatingFilterProxy và FilterChainProxy. Vì vậy, security filter chain thường chạy trước DispatcherServlet.
+In a typical Servlet application, Spring Security is integrated via DelegatingFilterProxy and FilterChainProxy. Therefore, the security filter chain usually runs before DispatcherServlet.
 
-Luồng khái quát:
+Overview flow:
 
-1. Request đi vào servlet container.
-2. Filter chain được gọi.
-3. Spring Security xác thực request và áp dụng các quy tắc bảo vệ ở filter chain.
-4. Nếu request được phép tiếp tục, DispatcherServlet nhận request.
-5. Spring MVC tìm handler và gọi Controller.
+1. The request enters the servlet container.
+2. The filter chain is invoked.
+3. Spring Security authenticates the request and enforces protection rules in the filter chain.
+4. If the request is allowed to proceed, DispatcherServlet receives it.
+5. Spring MVC locates the handler and invokes the Controller.
 
-Một request bị Spring Security từ chối có thể kết thúc trước khi Controller chạy. Vì vậy, không phải mọi response 401 hoặc 403 đều xuất phát từ Controller hoặc HandlerExceptionResolver của MVC.
+A request rejected by Spring Security may terminate before the Controller runs. Therefore, not every 401 or 403 response originates from a Controller or MVC's HandlerExceptionResolver.
 
-### Filter khác Interceptor
+### Filter vs. Interceptor
 
-| Thành phần | Vị trí | Phạm vi thường gặp |
+| Component | Position | Typical Scope |
 |---|---|---|
-| Servlet Filter | Trước/sau servlet trong filter chain | Request đến servlet hoặc nhóm URL được map |
-| Spring HandlerInterceptor | Quanh quá trình thực thi handler của Spring MVC | Request đã được DispatcherServlet ánh xạ đến handler |
-| Controller | Handler cụ thể | Một endpoint hoặc nhóm endpoint |
-| Application Service | Application layer | Một use case |
+| Servlet Filter | Before/after the servlet in the filter chain | Requests to a servlet or mapped URL group |
+| Spring HandlerInterceptor | Around Spring MVC handler execution | Requests already mapped by DispatcherServlet to a handler |
+| Controller | Specific handler | An endpoint or group of endpoints |
+| Application Service | Application layer | A use case |
 
-Filter có thể áp dụng cho request không đi qua Spring MVC nếu URL được map tới filter. Interceptor hoạt động trong cơ chế handler của Spring MVC và thường có thông tin về handler đã được chọn.
+Filters can apply to requests that do not pass through Spring MVC if the URL is mapped to the filter. Interceptors operate within Spring MVC's handler mechanism and typically have information about the selected handler.
 
-Không dùng Interceptor thay cho Spring Security để bảo vệ tài nguyên. Security filter chain là ranh giới bảo mật phù hợp cho authentication và các quy tắc truy cập web; authorization theo tài nguyên vẫn cần được bảo vệ ở application/domain layer.
+Do not use Interceptors instead of Spring Security to protect resources. The security filter chain is the proper security boundary for authentication and web access rules; resource-level authorization still needs to be enforced in the application/domain layer.
 
-## 4. DispatcherServlet và các chiến lược của Spring MVC
+## 4. DispatcherServlet and Spring MVC Strategies
 
-DispatcherServlet điều phối request thông qua các thành phần chiến lược. Các thành phần này thường được đăng ký tự động từ Spring MVC configuration.
+DispatcherServlet coordinates requests through strategy components. These components are typically registered automatically by Spring MVC configuration.
 
-| Thành phần | Nhiệm vụ |
+| Component | Responsibility |
 |---|---|
-| HandlerMapping | Tìm handler phù hợp với request |
-| HandlerAdapter | Gọi handler đã được tìm thấy |
-| HandlerInterceptor | Thực hiện xử lý trước/sau handler |
-| HandlerMethodArgumentResolver | Tạo giá trị cho tham số method của Controller |
-| HttpMessageConverter | Đọc request body hoặc ghi response body |
-| HandlerMethodReturnValueHandler | Xử lý giá trị trả về từ Controller |
-| HandlerExceptionResolver | Chuyển exception thành kết quả xử lý |
-| ViewResolver | Tìm View từ tên View logic |
-| MultipartResolver | Hỗ trợ phân tích request multipart nếu được cấu hình |
-| LocaleResolver | Xác định locale cho request |
-| FlashMapManager | Quản lý flash attributes trong redirect |
+| HandlerMapping | Finds the handler matching the request |
+| HandlerAdapter | Invokes the located handler |
+| HandlerInterceptor | Executes processing before/after the handler |
+| HandlerMethodArgumentResolver | Builds values for Controller method parameters |
+| HttpMessageConverter | Reads request bodies or writes response bodies |
+| HandlerMethodReturnValueHandler | Processes the return value from the Controller |
+| HandlerExceptionResolver | Translates exceptions into a handled result |
+| ViewResolver | Resolves a View from a logical View name |
+| MultipartResolver | Supports parsing multipart requests if configured |
+| LocaleResolver | Determines the locale for the request |
+| FlashMapManager | Manages flash attributes across redirects |
 
-Không phải mọi request đều sử dụng tất cả các thành phần. Ví dụ, một REST endpoint trả ResponseEntity thường dùng message converter để ghi JSON và không cần ViewResolver. Một request tải file tĩnh có thể được xử lý bởi ResourceHttpRequestHandler thay vì Controller nghiệp vụ.
+Not every request uses all of these components. For example, a REST endpoint returning ResponseEntity typically uses a message converter to write JSON and does not need ViewResolver. A request for a static file may be handled by ResourceHttpRequestHandler instead of a business Controller.
 
-## 5. Vòng đời request trong DispatcherServlet
+## 5. Request Lifecycle in DispatcherServlet
 
-Một request MVC thông thường có thể được mô tả theo trình tự:
+A typical MVC request can be described by the following sequence:
 
     Servlet Container
           |
@@ -194,7 +194,7 @@ Một request MVC thông thường có thể được mô tả theo trình tự:
     DispatcherServlet
           |
           v
-    Kiểm tra multipart request
+    Check multipart request
           |
           v
     HandlerMapping
@@ -222,7 +222,7 @@ Một request MVC thông thường có thể được mô tả theo trình tự:
     Interceptor postHandle
           |
           v
-    Render View / hoàn tất response
+    Render View / complete response
           |
           v
     Interceptor afterCompletion
@@ -230,34 +230,34 @@ Một request MVC thông thường có thể được mô tả theo trình tự:
           v
     HTTP Response
 
-Đây là luồng khái quát. Khi exception xảy ra, DispatcherServlet chuyển sang cơ chế xử lý lỗi. Khi request chuyển sang xử lý bất đồng bộ, luồng servlet ban đầu có thể kết thúc trước khi response cuối cùng được hoàn tất.
+This is the general flow. When an exception occurs, DispatcherServlet switches to the error handling mechanism. When a request switches to asynchronous processing, the initial servlet thread may finish before the final response completes.
 
-### Các bước chính
+### Key Steps
 
-1. Servlet container gọi DispatcherServlet sau filter chain.
-2. DispatcherServlet chuẩn bị request context và kiểm tra request multipart nếu có.
-3. DispatcherServlet yêu cầu HandlerMapping tìm handler.
-4. HandlerMapping trả về handler cùng các interceptor liên quan, thường dưới dạng HandlerExecutionChain.
-5. Interceptor có thể chạy preHandle.
-6. HandlerAdapter gọi handler phù hợp.
-7. Controller thực hiện xử lý và trả về một giá trị.
-8. Return-value handler xử lý giá trị trả về; có thể ghi response body hoặc chuẩn bị ModelAndView.
-9. Nếu cần View, ViewResolver tìm View và View render response.
-10. Interceptor thực hiện các callback phù hợp; sau khi hoàn tất, response được trả về container.
+1. The servlet container invokes DispatcherServlet after the filter chain.
+2. DispatcherServlet prepares the request context and checks for a multipart request if applicable.
+3. DispatcherServlet asks HandlerMapping to find a handler.
+4. HandlerMapping returns the handler along with associated interceptors, typically as a HandlerExecutionChain.
+5. Interceptors may run preHandle.
+6. HandlerAdapter invokes the appropriate handler.
+7. The Controller executes processing and returns a value.
+8. Return-value handler processes the returned value; it may write a response body or prepare a ModelAndView.
+9. If a View is needed, ViewResolver locates the View and the View renders the response.
+10. Interceptors execute appropriate callbacks; once complete, the response is returned to the container.
 
 ### HandlerExecutionChain
 
-HandlerExecutionChain kết hợp handler được chọn với danh sách interceptor áp dụng cho request đó. DispatcherServlet dùng chain này để chạy các callback trước, sau và khi hoàn tất.
+HandlerExecutionChain combines the selected handler with the list of interceptors applicable to that request. DispatcherServlet uses this chain to run pre-, post-, and completion callbacks.
 
-Nếu một interceptor trả false trong preHandle, quá trình gọi handler dừng lại. Interceptor đó phải tự hoàn tất response hoặc chuyển hướng theo chính sách. Những interceptor đã chạy trước đó được xử lý callback hoàn tất phù hợp theo quy tắc của framework.
+If an interceptor returns false in preHandle, handler invocation stops. That interceptor must complete the response or redirect according to policy. Interceptors that already ran earlier receive appropriate completion callbacks according to framework rules.
 
-## 6. HandlerMapping: ánh xạ request đến handler
+## 6. HandlerMapping: Mapping Requests to Handlers
 
-HandlerMapping chịu trách nhiệm xác định handler nào phù hợp với request hiện tại. Nó có thể dựa trên path, HTTP method, header, parameter, content type, request condition hoặc loại handler.
+HandlerMapping is responsible for determining which handler matches the current request. It can rely on path, HTTP method, headers, parameters, content type, request conditions, or handler type.
 
-Trong ứng dụng annotation-based phổ biến, RequestMappingHandlerMapping phát hiện các method Controller được đánh dấu bằng RequestMapping và các biến thể như GetMapping, PostMapping, PutMapping, PatchMapping, DeleteMapping.
+In common annotation-based applications, RequestMappingHandlerMapping detects Controller methods annotated with RequestMapping and variants such as GetMapping, PostMapping, PutMapping, PatchMapping, and DeleteMapping.
 
-Ví dụ:
+Example:
 
     @Controller
     @RequestMapping("/courses")
@@ -292,20 +292,20 @@ Ví dụ:
         }
     }
 
-Các annotation tạo ra điều kiện mapping. Request GET /courses/42 có thể khớp method detail nếu UUID có thể được chuyển đổi. Request POST /courses có thể khớp method create.
+Annotations define mapping conditions. A GET /courses/42 request can match the detail method if the value can be converted to UUID. A POST /courses request can match the create method.
 
-### Nhiều điều kiện mapping
+### Multiple Mapping Conditions
 
-Có thể ràng buộc endpoint theo:
+Endpoints can be constrained by:
 
 - Path: /courses/{courseId}.
-- Method: GET, POST, PATCH hoặc DELETE.
-- Params: yêu cầu hoặc loại trừ request parameter.
-- Headers: yêu cầu header cụ thể.
-- Consumes: loại media type request body được chấp nhận.
-- Produces: loại media type response có thể tạo.
+- Method: GET, POST, PATCH, or DELETE.
+- Params: requiring or excluding request parameters.
+- Headers: requiring specific headers.
+- Consumes: accepted request body media types.
+- Produces: producible response media types.
 
-Ví dụ:
+Example:
 
     @PostMapping(
             path = "/api/courses",
@@ -317,19 +317,19 @@ Ví dụ:
         return courseService.create(request);
     }
 
-Nếu request không khớp điều kiện mapping, Spring có thể trả lỗi như 404 hoặc 405 tùy trường hợp và cấu hình. Nếu path khớp nhưng Content-Type không được hỗ trợ, kết quả có thể là 415 Unsupported Media Type. Nếu Accept không tương thích với representation được cung cấp, có thể xảy ra 406 Not Acceptable.
+If a request fails to match mapping conditions, Spring may return errors such as 404 or 405 depending on the case and configuration. If the path matches but Content-Type is unsupported, the result may be 415 Unsupported Media Type. If Accept is incompatible with the provided representation, 406 Not Acceptable may occur.
 
-### Path variable và query parameter
+### Path Variables and Query Parameters
 
-Path variable thường xác định tài nguyên:
+Path variables typically identify a resource:
 
     GET /courses/42
 
-Query parameter thường bổ sung điều kiện truy vấn:
+Query parameters typically add query criteria:
 
     GET /courses?page=2&size=20&status=OPEN
 
-Controller có thể khai báo:
+The Controller can declare:
 
     @GetMapping
     public String search(
@@ -343,37 +343,37 @@ Controller có thể khai báo:
         return "courses/list";
     }
 
-Không dùng query parameter hoặc path variable làm bằng chứng xác thực hay quyền sở hữu. Giá trị do client gửi phải được validate và authorization theo dữ liệu đáng tin cậy.
+Do not use query parameters or path variables as proof of authentication or ownership. Client-sent values must be validated and authorized against trusted data.
 
-### Mapping xung đột
+### Conflicting Mappings
 
-Hai method có điều kiện mapping trùng nhau có thể làm ứng dụng không khởi động hoặc gây lỗi ánh xạ không rõ ràng. Hãy thiết kế path và method rõ ràng, tránh hai handler cùng khớp một request với điều kiện tương đương.
+Two methods with identical mapping conditions can prevent the application from starting or cause ambiguous mapping errors. Design paths and methods clearly, avoiding two handlers matching the same request under equivalent conditions.
 
-## 7. HandlerAdapter: gọi handler theo cách thống nhất
+## 7. HandlerAdapter: Invoking Handlers Uniformly
 
-HandlerMapping tìm handler nhưng không trực tiếp quyết định cách gọi mọi loại handler. HandlerAdapter cung cấp cơ chế gọi handler theo loại mà adapter hỗ trợ.
+HandlerMapping locates a handler but does not directly decide how to invoke every handler type. HandlerAdapter provides the mechanism to invoke handlers of types the adapter supports.
 
-Trong Spring MVC hiện đại, RequestMappingHandlerAdapter gọi các method Controller được ánh xạ bằng annotation. Nó phối hợp:
+In modern Spring MVC, RequestMappingHandlerAdapter invokes annotation-mapped Controller methods. It coordinates:
 
-- Tạo đối số method từ request.
-- Binding và validation.
-- Gọi method Controller.
-- Xử lý giá trị trả về.
-- Chuyển lỗi phát sinh trong quá trình xử lý đến cơ chế thích hợp.
+- Building method arguments from the request.
+- Binding and validation.
+- Invoking the Controller method.
+- Handling the return value.
+- Routing errors raised during processing to the appropriate mechanism.
 
-Việc tách HandlerMapping và HandlerAdapter giúp DispatcherServlet không cần biết chi tiết cách gọi từng loại handler.
+Separating HandlerMapping and HandlerAdapter keeps DispatcherServlet from needing to know how each handler type is invoked.
 
-### Ví dụ về vai trò adapter
+### Example of the Adapter Role
 
-HandlerMapping có thể trả về một HandlerMethod đại diện cho method trong CourseController. DispatcherServlet tìm HandlerAdapter hỗ trợ HandlerMethod đó, thường là RequestMappingHandlerAdapter. Adapter phân giải tham số, gọi method và xử lý kết quả.
+HandlerMapping may return a HandlerMethod representing a method in CourseController. DispatcherServlet finds a HandlerAdapter supporting that HandlerMethod, typically RequestMappingHandlerAdapter. The adapter resolves parameters, calls the method, and handles the result.
 
-Trong ứng dụng cũ hoặc cấu hình đặc biệt, có thể có loại handler và adapter khác. Phần lớn ứng dụng Spring Boot không cần tự tạo HandlerAdapter.
+In legacy applications or special configurations, other handler and adapter types may exist. Most Spring Boot applications do not need custom HandlerAdapters.
 
-## 8. HandlerMethodArgumentResolver: tạo tham số cho Controller
+## 8. HandlerMethodArgumentResolver: Building Controller Parameters
 
-Controller method có thể nhận nhiều loại tham số. Spring MVC dùng các argument resolver để tạo giá trị tương ứng từ request hoặc context.
+Controller methods can accept many parameter types. Spring MVC uses argument resolvers to produce corresponding values from the request or context.
 
-Ví dụ:
+Example:
 
     @GetMapping("/courses/{courseId}")
     public String detail(
@@ -382,33 +382,33 @@ Ví dụ:
             @RequestHeader("Accept-Language") Locale locale,
             Principal principal,
             Model model) {
-        // xử lý request
+        // handle request
         return "courses/detail";
     }
 
-Một số nguồn tham số thường gặp:
+Common parameter sources:
 
-| Annotation / kiểu | Nguồn dữ liệu |
+| Annotation / Type | Data Source |
 |---|---|
-| PathVariable | Biến trong URI template |
-| RequestParam | Query parameter hoặc form parameter |
+| PathVariable | Variable in the URI template |
+| RequestParam | Query parameter or form parameter |
 | RequestHeader | HTTP request header |
 | CookieValue | Cookie |
-| ModelAttribute | Request parameter được bind vào object |
-| RequestBody | HTTP request body qua message converter |
-| RequestPart | Một phần của multipart request |
-| Principal | Danh tính đã xác thực nếu có |
-| AuthenticationPrincipal | Principal được Spring Security cung cấp qua integration |
-| Model | Model dùng để đưa dữ liệu sang View |
-| HttpServletRequest | Servlet request hiện tại |
+| ModelAttribute | Request parameters bound into an object |
+| RequestBody | HTTP request body via a message converter |
+| RequestPart | A part of a multipart request |
+| Principal | Authenticated identity if present |
+| AuthenticationPrincipal | Principal provided by Spring Security via integration |
+| Model | Model used to pass data to the View |
+| HttpServletRequest | Current servlet request |
 
-Spring cũng hỗ trợ custom HandlerMethodArgumentResolver khi ứng dụng có một kiểu tham số chuyên biệt. Chỉ nên tạo resolver khi nó biểu diễn một quy tắc phân giải dùng chung; không dùng resolver để che giấu việc gọi nghiệp vụ phức tạp.
+Spring also supports custom HandlerMethodArgumentResolvers when an application has a specialized parameter type. Only create a resolver when it represents a shared resolution rule; do not use resolvers to hide complex business calls.
 
-### Binding và validation
+### Binding and Validation
 
-Với ModelAttribute, Spring có thể bind request parameter vào object. Annotation Valid hoặc Validated kích hoạt validation theo cấu hình.
+With ModelAttribute, Spring can bind request parameters into an object. Valid or Validated annotations trigger validation according to configuration.
 
-Ví dụ:
+Example:
 
     public record CourseForm(
             @NotBlank
@@ -433,17 +433,17 @@ Ví dụ:
         return "redirect:/courses";
     }
 
-BindingResult phải đứng ngay sau tham số được validate để Controller nhận lỗi binding/validation theo cách thông thường. Không coi dữ liệu đã bind là đáng tin cậy; validation cấu trúc không thay thế authorization hoặc kiểm tra quy tắc domain.
+BindingResult must immediately follow the validated parameter for the Controller to receive binding/validation errors normally. Do not treat bound data as trustworthy; structural validation does not replace authorization or domain rule checks.
 
-### Custom argument resolver
+### Custom Argument Resolvers
 
-Có thể tạo annotation riêng để lấy actor hoặc tenant từ một context đã được xác thực. Tuy nhiên, cần bảo đảm nguồn dữ liệu đó đáng tin cậy và không để client tự khai báo danh tính hoặc tenant rồi được resolver chấp nhận.
+You can create custom annotations to extract an actor or tenant from an authenticated context. However, ensure that data source is trustworthy and do not let clients self-declare identity or tenant and have the resolver accept it.
 
-## 9. HttpMessageConverter: đọc và ghi HTTP body
+## 9. HttpMessageConverter: Reading and Writing HTTP Bodies
 
-HttpMessageConverter chuyển đổi giữa HTTP message body và object Java. Nó thường được dùng khi Controller nhận RequestBody hoặc trả ResponseBody.
+HttpMessageConverter converts between HTTP message bodies and Java objects. It is typically used when a Controller accepts RequestBody or returns ResponseBody.
 
-Ví dụ JSON request:
+JSON request example:
 
     @PostMapping(
             path = "/api/courses",
@@ -456,41 +456,41 @@ Ví dụ JSON request:
         return ResponseEntity.status(HttpStatus.CREATED).body(result);
     }
 
-Một converter JSON như MappingJackson2HttpMessageConverter có thể đọc JSON thành CreateCourseRequest và ghi CourseResponse thành JSON. Converter cụ thể phụ thuộc dependency và cấu hình ứng dụng.
+A JSON converter such as MappingJackson2HttpMessageConverter can read JSON into CreateCourseRequest and write CourseResponse as JSON. The exact converter depends on dependencies and application configuration.
 
-### Content-Type và Accept
+### Content-Type and Accept
 
-- Content-Type mô tả định dạng body mà client gửi.
-- Accept mô tả định dạng response mà client có thể nhận.
+- Content-Type describes the body format the client sends.
+- Accept describes the response format the client can accept.
 
-Nếu client gửi JSON nhưng endpoint không chấp nhận media type đó, có thể nhận 415. Nếu client chỉ chấp nhận một kiểu response mà server không thể tạo, có thể nhận 406.
+If a client sends JSON to an endpoint that does not accept that media type, it may receive 415. If a client only accepts a response type the server cannot produce, it may receive 406.
 
-### Converter khác ViewResolver
+### Converter vs. ViewResolver
 
-HttpMessageConverter ghi hoặc đọc message body. ViewResolver tìm View để render template. REST endpoint dùng ResponseBody thường không cần ViewResolver; Controller server-rendered trả tên template thường đi qua ViewResolver.
+HttpMessageConverter reads or writes message bodies. ViewResolver finds Views to render templates. REST endpoints using ResponseBody typically do not need ViewResolver; server-rendered Controllers returning template names typically go through ViewResolver.
 
-### Custom converter
+### Custom Converters
 
-Chỉ thêm converter khi ứng dụng cần một media type hoặc định dạng chưa được hỗ trợ phù hợp. Thứ tự converter và media type có thể ảnh hưởng converter nào được chọn. Cấu hình converter tùy tiện có thể khiến JSON hoặc String được xử lý khác mong đợi.
+Only add a converter when the application needs a media type or format not adequately supported. Converter ordering and media types can affect which converter is selected. Arbitrary converter configuration can cause JSON or String values to be handled unexpectedly.
 
-## 10. HandlerMethodReturnValueHandler: xử lý kết quả Controller
+## 10. HandlerMethodReturnValueHandler: Processing Controller Results
 
-Sau khi Controller chạy xong, Spring cần xác định cách diễn giải giá trị trả về. HandlerMethodReturnValueHandler xử lý những kiểu kết quả khác nhau.
+After a Controller finishes running, Spring must determine how to interpret the return value. HandlerMethodReturnValueHandler processes different result types.
 
-Một số kiểu phổ biến:
+Common types:
 
-| Kiểu trả về | Ý nghĩa thường gặp |
+| Return Type | Typical Meaning |
 |---|---|
-| String trong Controller server-side | Tên View logic hoặc redirect |
-| ModelAndView | View cùng Model |
-| Model / Map | Dữ liệu đưa vào Model, tùy kiểu method |
-| ResponseEntity | HTTP status, header và body |
-| Object với ResponseBody | Ghi object thành response body |
-| void | Có thể đã tự ghi response hoặc phụ thuộc cấu hình |
-| Callable / DeferredResult | Xử lý request bất đồng bộ |
-| Streaming response | Ghi dữ liệu theo luồng |
+| String in a server-side Controller | Logical View name or redirect |
+| ModelAndView | View along with Model |
+| Model / Map | Data added to Model, depending on method style |
+| ResponseEntity | HTTP status, headers, and body |
+| Object with ResponseBody | Write object as response body |
+| void | May have written response directly or depends on configuration |
+| Callable / DeferredResult | Asynchronous request handling |
+| Streaming response | Write data as a stream |
 
-### Trả tên View
+### Returning a View Name
 
     @GetMapping("/courses")
     public String list(Model model) {
@@ -498,9 +498,9 @@ Một số kiểu phổ biến:
         return "courses/list";
     }
 
-Chuỗi courses/list là tên View logic. Spring chuyển nó qua ViewResolver để tìm template phù hợp.
+The string courses/list is a logical View name. Spring passes it through ViewResolver to locate the matching template.
 
-### Trả ResponseEntity
+### Returning ResponseEntity
 
     @GetMapping("/api/courses/{id}")
     public ResponseEntity<CourseResponse> detail(
@@ -509,58 +509,58 @@ Chuỗi courses/list là tên View logic. Spring chuyển nó qua ViewResolver �
         return ResponseEntity.ok(courseQuery.getDetails(id));
     }
 
-ResponseEntity cho phép chỉ định status, header và body. Khi body là object và endpoint dùng cơ chế response body, message converter ghi dữ liệu ra HTTP response.
+ResponseEntity allows specifying status, headers, and body. When the body is an object and the endpoint uses the response-body mechanism, a message converter writes the data to the HTTP response.
 
-### Tránh nhầm tên View với nội dung response
+### Avoid Confusing View Names with Response Content
 
-Trong Controller server-side, String thường là tên View, không phải văn bản sẽ gửi trực tiếp cho browser. Nếu muốn trả chuỗi làm body, cần dùng ResponseBody hoặc ResponseEntity<String> theo hợp đồng endpoint.
+In a server-side Controller, String is usually a View name, not text sent directly to the browser. If you want to return a string as the body, use ResponseBody or ResponseEntity<String> according to the endpoint contract.
 
-## 11. ViewResolver: tìm template để render HTML
+## 11. ViewResolver: Locating Templates to Render HTML
 
-Khi Controller trả tên View logic, DispatcherServlet phối hợp ViewResolver để tìm View phù hợp. View chịu trách nhiệm render Model thành response, thường là HTML.
+When a Controller returns a logical View name, DispatcherServlet coordinates with ViewResolver to find a matching View. The View is responsible for rendering the Model into a response, typically HTML.
 
-Ví dụ Controller trả:
+Example Controller return:
 
     return "courses/detail";
 
-Với Thymeleaf, Spring Boot có thể cấu hình template resolver để tìm file tương ứng trong thư mục template theo quy ước của ứng dụng. Tên và vị trí chính xác phụ thuộc cấu hình prefix/suffix.
+With Thymeleaf, Spring Boot can configure a template resolver to find the corresponding file in the templates directory by application convention. Exact names and locations depend on prefix/suffix configuration.
 
-### Model và View
+### Model and View
 
-Model chứa dữ liệu trình bày, chẳng hạn:
+The Model holds presentation data, for instance:
 
     model.addAttribute("course", courseDetails);
     model.addAttribute("canEdit", accessPolicy.canEdit(actor, course));
 
-Template dùng những thuộc tính được cung cấp để render HTML. View không nên tự truy cập repository hoặc thực hiện thay đổi nghiệp vụ.
+The template uses the provided attributes to render HTML. The View should not access repositories or execute business mutations directly.
 
-### Redirect và forward
+### Redirect and Forward
 
-Một Controller có thể trả redirect để browser gửi request mới:
+A Controller can return a redirect so the browser sends a new request:
 
     return "redirect:/courses";
 
-Redirect thường hữu ích sau POST để áp dụng Post/Redirect/Get, giảm nguy cơ gửi lại form khi refresh.
+Redirects are commonly useful after a POST to apply Post/Redirect/Get, reducing the risk of form resubmission on refresh.
 
-Forward chuyển request nội bộ đến tài nguyên khác trong server mà không tạo một HTTP request mới từ browser. Hai cơ chế có semantics khác nhau về URL, request lifecycle và cách browser quan sát response.
+Forward internally transfers the request to another resource on the server without causing a new HTTP request from the browser. The two mechanisms have different semantics for URLs, request lifecycle, and how the browser observes the response.
 
-### Không phải mọi Controller đều dùng ViewResolver
+### Not Every Controller Uses ViewResolver
 
-REST controller thường trả response body. Trong trường hợp đó, return-value handler và message converter xử lý body; ViewResolver không cần tham gia.
+REST controllers typically return a response body. In that case, return-value handlers and message converters process the body; ViewResolver does not need to participate.
 
-## 12. HandlerExceptionResolver: xử lý exception tập trung
+## 12. HandlerExceptionResolver: Centralized Exception Handling
 
-Exception có thể xảy ra khi binding, gọi Controller, thực hiện use case hoặc render View. Spring MVC dùng HandlerExceptionResolver để thử chuyển exception thành một ModelAndView hoặc một response đã được xử lý.
+Exceptions can occur during binding, invoking a Controller, executing a use case, or rendering a View. Spring MVC uses HandlerExceptionResolver to attempt translating exceptions into a ModelAndView or a handled response.
 
-Các resolver phổ biến trong cấu hình MVC gồm:
+Common resolvers in MVC configuration include:
 
-- ExceptionHandlerExceptionResolver: xử lý method có ExceptionHandler và ControllerAdvice.
-- ResponseStatusExceptionResolver: xử lý một số exception có metadata status hoặc ResponseStatus.
-- DefaultHandlerExceptionResolver: ánh xạ một số exception MVC chuẩn thành HTTP status.
+- ExceptionHandlerExceptionResolver: handles methods annotated with ExceptionHandler and ControllerAdvice.
+- ResponseStatusExceptionResolver: handles certain exceptions with status metadata or ResponseStatus.
+- DefaultHandlerExceptionResolver: maps standard MVC exceptions to HTTP statuses.
 
-Thứ tự và cấu hình cụ thể có thể thay đổi theo phiên bản hoặc custom configuration.
+Exact ordering and configuration may vary by version or custom setup.
 
-### Xử lý tập trung bằng ControllerAdvice
+### Centralized Handling with ControllerAdvice
 
     @ControllerAdvice
     public class WebExceptionHandler {
@@ -572,28 +572,28 @@ Thứ tự và cấu hình cụ thể có thể thay đổi theo phiên bản ho
 
             model.addAttribute(
                     "message",
-                    "Không tìm thấy khóa học được yêu cầu.");
+                    "Requested course was not found.");
             return "errors/not-found";
         }
     }
 
-Với API, có thể dùng RestControllerAdvice để trả một error DTO hoặc Problem Details. Thông báo công khai cần được kiểm soát; không trả stack trace, câu SQL hoặc exception message thô.
+For APIs, RestControllerAdvice can return an error DTO or Problem Details. Public messages must be controlled; never return stack traces, SQL queries, or raw exception messages.
 
-### Exception trong Filter và ngoài MVC
+### Exceptions in Filters and Outside MVC
 
-Exception phát sinh trước khi DispatcherServlet được gọi, ví dụ trong một security filter, không nhất thiết đi qua HandlerExceptionResolver. Tương tự, lỗi trong servlet container hoặc trong quá trình ghi response có thể nằm ngoài luồng exception handling thông thường của Controller.
+Exceptions thrown before DispatcherServlet is called—for instance, in a security filter—do not necessarily pass through HandlerExceptionResolver. Likewise, errors in the servlet container or while writing the response may sit outside normal Controller exception handling.
 
-Vì vậy, cần cấu hình error handling ở đúng lớp: filter/security entry point, MVC advice, servlet error handling hoặc tầng vận hành tùy nơi lỗi phát sinh.
+Therefore, configure error handling at the right layer: filter/security entry point, MVC advice, servlet error handling, or operational layer depending on where the error occurs.
 
-## 13. HandlerInterceptor: xử lý quanh handler
+## 13. HandlerInterceptor: Processing Around Handlers
 
-HandlerInterceptor cho phép chạy logic trước và sau handler được chọn. Một interceptor thường có ba callback:
+HandlerInterceptor lets logic run before and after the selected handler. An interceptor typically has three callbacks:
 
-- preHandle: chạy trước khi handler được gọi; trả false để dừng luồng.
-- postHandle: chạy sau khi handler hoàn tất nhưng trước khi View render trong luồng đồng bộ thông thường.
-- afterCompletion: chạy sau khi request hoàn tất xử lý trong DispatcherServlet.
+- preHandle: runs before the handler is invoked; returning false stops the flow.
+- postHandle: runs after the handler finishes but before View rendering in a normal synchronous flow.
+- afterCompletion: runs after request processing completes in DispatcherServlet.
 
-Ví dụ ghi nhận thời gian xử lý:
+Example recording processing duration:
 
     public class RequestTimingInterceptor
             implements HandlerInterceptor {
@@ -621,12 +621,12 @@ Ví dụ ghi nhận thời gian xử lý:
             Long start = (Long) request.getAttribute(START);
             if (start != null) {
                 long durationNanos = System.nanoTime() - start;
-                // ghi metric hoặc log theo chính sách
+                // record metric or log according to policy
             }
         }
     }
 
-Đăng ký interceptor:
+Registering the interceptor:
 
     @Configuration
     public class WebConfig implements WebMvcConfigurer {
@@ -639,27 +639,27 @@ Ví dụ ghi nhận thời gian xử lý:
         }
     }
 
-Trong ứng dụng thật, interceptor nên được quản lý như bean nếu nó cần dependency injection hoặc cấu hình phức tạp.
+In real applications, interceptors should be managed as beans if they require dependency injection or complex configuration.
 
-### Khi nào dùng Filter, khi nào dùng Interceptor?
+### When to Use Filter vs. Interceptor?
 
-Dùng Filter khi logic cần áp dụng ở ranh giới servlet, trước khi Spring MVC chọn handler, ví dụ xử lý encoding, correlation ID hoặc tích hợp security theo filter chain.
+Use a Filter when logic must apply at the servlet boundary before Spring MVC selects a handler—such as encoding handling, correlation IDs, or filter-chain security integration.
 
-Dùng Interceptor khi logic cần biết handler nào được chọn hoặc cần gắn với các endpoint MVC, ví dụ metadata, timing theo handler hoặc một số chính sách giao diện.
+Use an Interceptor when logic needs to know which handler was selected or needs to attach to MVC endpoints—such as metadata, per-handler timing, or certain UI policies.
 
-Không đặt toàn bộ authentication/authorization vào interceptor. Interceptor có thể hữu ích cho một số kiểm tra bổ sung, nhưng không thay thế Spring Security filter chain và kiểm tra quyền ở application layer.
+Do not put all authentication/authorization in interceptors. Interceptors can be useful for supplementary checks, but they do not replace the Spring Security filter chain and application-layer authorization checks.
 
-### Async interceptor callbacks
+### Async Interceptor Callbacks
 
-Với request async, postHandle và afterCompletion có thể không diễn ra theo thời điểm của thread ban đầu. AsyncHandlerInterceptor cung cấp callback afterConcurrentHandlingStarted để xử lý khi request chuyển sang chế độ concurrent. Khi container redispatch request để hoàn tất, interceptor có thể được gọi lại theo lifecycle của request.
+For async requests, postHandle and afterCompletion may not occur on the initial thread's timeline. AsyncHandlerInterceptor provides the afterConcurrentHandlingStarted callback to handle when a request enters concurrent mode. When the container redispatches the request to finish, interceptors may be invoked again according to the request lifecycle.
 
-Không giả định một request async chỉ chạy qua interceptor đúng một lần.
+Do not assume an async request passes through an interceptor only once.
 
-## 14. MultipartResolver và upload file
+## 14. MultipartResolver and File Uploads
 
-Khi endpoint nhận file upload qua multipart/form-data, Spring MVC cần phân tích multipart request. MultipartResolver hoặc cơ chế multipart của Servlet container hỗ trợ chuyển request thành các phần có thể truy cập trong Controller.
+When an endpoint receives file uploads via multipart/form-data, Spring MVC must parse the multipart request. MultipartResolver or the Servlet container's multipart support helps convert the request into parts accessible in the Controller.
 
-Ví dụ:
+Example:
 
     @PostMapping(
             path = "/documents",
@@ -671,31 +671,31 @@ Ví dụ:
         return "redirect:/documents";
     }
 
-Upload file cần thêm kiểm tra:
+File uploads require additional checks:
 
-- Giới hạn kích thước request và file.
-- Xác thực loại nội dung bằng dữ liệu thực tế khi cần, không chỉ tin filename hoặc Content-Type do client gửi.
-- Đổi tên file theo ID do server tạo.
-- Lưu file ngoài thư mục thực thi web nếu phù hợp.
-- Ngăn path traversal và thực thi nội dung tải lên.
-- Kiểm tra quyền upload và quyền truy cập file.
-- Xử lý file tạm và dọn dẹp khi request thất bại.
+- Limit request and file sizes.
+- Validate content type using actual data when necessary, not merely trusting the client-sent filename or Content-Type.
+- Rename files using server-generated IDs.
+- Store files outside web-executable directories when appropriate.
+- Prevent path traversal and execution of uploaded content.
+- Check upload permissions and file access permissions.
+- Handle temporary files and clean up when requests fail.
 
-DispatcherServlet có thể phối hợp multipart resolver, nhưng chính sách bảo mật file vẫn thuộc ứng dụng và hạ tầng lưu trữ.
+DispatcherServlet can coordinate the multipart resolver, but file security policies remain the responsibility of the application and storage infrastructure.
 
-## 15. LocaleResolver, FlashMap và các thành phần hỗ trợ
+## 15. LocaleResolver, FlashMap, and Supporting Components
 
-Spring MVC có một số thành phần hỗ trợ trải nghiệm request–response.
+Spring MVC includes supporting components for the request–response experience.
 
 ### LocaleResolver
 
-LocaleResolver xác định locale của request để ứng dụng chọn ngôn ngữ và định dạng phù hợp. Có thể dựa trên header, cookie, session hoặc cơ chế cấu hình khác.
+LocaleResolver determines the request's locale so the application can pick appropriate language and formatting. It can rely on headers, cookies, session, or other configuration mechanisms.
 
-Controller và View có thể dùng locale để hiển thị message phù hợp. Không nên coi locale do client gửi là dữ liệu có thể ảnh hưởng đến quyền hoặc nghiệp vụ.
+Controllers and Views can use the locale to render appropriate messages. Client-sent locales should not be treated as data that affects permissions or business logic.
 
-### Flash attributes
+### Flash Attributes
 
-Flash attribute là dữ liệu ngắn hạn được giữ qua một lần redirect. Ví dụ sau khi tạo khóa học thành công, Controller có thể đưa thông báo vào RedirectAttributes để hiển thị ở request kế tiếp.
+Flash attributes are short-lived data preserved across a single redirect. For example, after creating a course successfully, a Controller can place a notice in RedirectAttributes to display on the next request.
 
     @PostMapping("/courses")
     public String create(
@@ -710,25 +710,25 @@ Flash attribute là dữ liệu ngắn hạn được giữ qua một lần redi
         courseCommand.create(form);
         redirect.addFlashAttribute(
                 "notice",
-                "Đã tạo khóa học thành công.");
+                "Course created successfully.");
 
         return "redirect:/courses";
     }
 
-FlashMapManager phối hợp lưu và lấy flash attributes qua redirect. Không dùng flash attributes làm nơi lưu dữ liệu nhạy cảm hoặc trạng thái nghiệp vụ dài hạn.
+FlashMapManager coordinates storing and retrieving flash attributes across redirects. Do not use flash attributes to store sensitive data or long-lived business state.
 
-## 16. Xử lý request bất đồng bộ
+## 16. Asynchronous Request Handling
 
-Một số endpoint cần chờ tác vụ tốn thời gian hoặc gọi dịch vụ bên ngoài. Spring MVC hỗ trợ async request để servlet thread ban đầu có thể được giải phóng trong khi kết quả đang được xử lý.
+Some endpoints must wait on time-consuming tasks or external service calls. Spring MVC supports async requests so the initial servlet thread can be released while the result is being processed.
 
-Ví dụ với Callable:
+Example with Callable:
 
     @GetMapping("/reports/monthly")
     public Callable<ReportViewModel> monthlyReport() {
         return reportService::generateMonthlyReport;
     }
 
-Ví dụ với DeferredResult:
+Example with DeferredResult:
 
     @GetMapping("/reports/status")
     public DeferredResult<ResponseEntity<ReportStatus>> status() {
@@ -747,28 +747,28 @@ Ví dụ với DeferredResult:
         return result;
     }
 
-Các ví dụ cần executor và timeout policy phù hợp trong ứng dụng thực tế.
+In real applications, these examples require appropriate executor and timeout policies.
 
-### Luồng async khái quát
+### General Async Flow
 
-1. DispatcherServlet nhận request và gọi Controller.
-2. Controller trả một async return type hoặc bắt đầu async processing.
-3. Servlet request chuyển sang trạng thái async; thread ban đầu được giải phóng.
-4. Công việc hoàn tất trên executor hoặc callback.
-5. Kết quả được đưa vào async context.
-6. Servlet container redispatch request để hoàn tất response qua Spring MVC.
+1. DispatcherServlet receives the request and invokes the Controller.
+2. The Controller returns an async return type or starts async processing.
+3. The servlet request enters async mode; the initial thread is released.
+4. Work completes on an executor or callback.
+5. The result is placed into the async context.
+6. The servlet container redispatches the request to complete the response through Spring MVC.
 
-Không giữ transaction database mở trong suốt một tác vụ async dài nếu không cần thiết. Transaction thường nên được mở quanh từng đơn vị persistence cụ thể.
+Do not hold database transactions open across a long async operation unnecessarily. Transactions should normally wrap specific persistence units of work.
 
-### ThreadLocal và SecurityContext
+### ThreadLocal and SecurityContext
 
-Request async có thể tiếp tục trên thread khác. Không giả định ThreadLocal, MDC hoặc context tự động được truyền qua mọi executor. Nếu công việc cần actor hoặc trace context, hãy truyền dữ liệu cần thiết rõ ràng hoặc dùng cơ chế context propagation đã được cấu hình.
+Async requests may continue on another thread. Do not assume ThreadLocal, MDC, or context propagates automatically across every executor. If work requires actor or trace context, pass necessary data explicitly or use configured context propagation mechanisms.
 
-## 17. Static resources và DefaultServletHttpRequestHandler
+## 17. Static Resources and DefaultServletHttpRequestHandler
 
-Không phải request nào cũng cần Controller nghiệp vụ. CSS, JavaScript, ảnh và font thường được phục vụ qua resource handler.
+Not every request requires a business Controller. CSS, JavaScript, images, and fonts are typically served via resource handlers.
 
-Spring MVC có thể ánh xạ static resources bằng ResourceHttpRequestHandler. Ví dụ cấu hình:
+Spring MVC can map static resources using ResourceHttpRequestHandler. Configuration example:
 
     @Configuration
     public class StaticResourceConfig implements WebMvcConfigurer {
@@ -782,15 +782,15 @@ Spring MVC có thể ánh xạ static resources bằng ResourceHttpRequestHandle
         }
     }
 
-Khi request khớp /assets/**, Spring MVC có thể chọn resource handler thay vì Controller thông thường. Tùy cấu hình, DefaultServletHttpRequestHandler có thể chuyển request không được MVC xử lý sang default servlet của container.
+When a request matches /assets/**, Spring MVC can select the resource handler instead of a normal Controller. Depending on configuration, DefaultServletHttpRequestHandler may forward requests not handled by MVC to the container's default servlet.
 
-Cần tránh mapping Controller quá rộng làm che khuất static resource. Dùng URL namespace rõ như /assets/** cho tài nguyên tĩnh và kiểm thử cache/header cho tài nguyên được phục vụ.
+Avoid overly broad Controller mappings that shadow static resources. Use a clear URL namespace such as /assets/** for static resources and test cache/headers for served assets.
 
-## 18. Cấu hình Spring MVC trong Spring Boot
+## 18. Configuring Spring MVC in Spring Boot
 
-Spring Boot tự động cấu hình nhiều thành phần MVC khi có dependency phù hợp. Ứng dụng thường chỉ cần khai báo Controller, template engine và các cấu hình tùy chỉnh cần thiết.
+Spring Boot auto-configures many MVC components when appropriate dependencies are present. Applications usually only need to declare Controllers, template engines, and necessary customizations.
 
-Có thể mở rộng qua WebMvcConfigurer:
+Extensions can be made via WebMvcConfigurer:
 
     @Configuration
     public class MvcConfig implements WebMvcConfigurer {
@@ -807,27 +807,27 @@ Có thể mở rộng qua WebMvcConfigurer:
         }
     }
 
-Trong Spring Boot, triển khai WebMvcConfigurer thường cho phép bổ sung cấu hình trong khi giữ auto-configuration. Thêm @EnableWebMvc thay đổi cách Boot cấu hình MVC và thường làm ứng dụng chuyển sang cấu hình MVC do người phát triển kiểm soát nhiều hơn. Chỉ dùng khi chủ động muốn thay đổi hành vi auto-configuration; không thêm annotation này chỉ để đăng ký một interceptor hoặc formatter.
+In Spring Boot, implementing WebMvcConfigurer typically lets you add configuration while keeping auto-configuration intact. Adding @EnableWebMvc changes how Boot configures MVC and generally shifts the application to more developer-controlled MVC setup. Only use it when actively intending to alter auto-configuration behavior; do not add this annotation merely to register an interceptor or formatter.
 
-### Khi cần custom strategy
+### When Custom Strategies Are Needed
 
-Có thể mở rộng:
+You can extend:
 
-- Interceptor.
-- Formatter và Converter.
+- Interceptors.
+- Formatters and Converters.
 - HandlerMethodArgumentResolver.
 - HttpMessageConverter.
-- ResourceHandler.
-- ViewResolver.
-- CORS mapping.
+- ResourceHandlers.
+- ViewResolvers.
+- CORS mappings.
 
-Trước khi thay một strategy mặc định, hãy kiểm tra xem WebMvcConfigurer hoặc cấu hình chuyên biệt đã đủ chưa. Thay toàn bộ danh sách converter hoặc resolver có thể vô tình loại bỏ hỗ trợ mặc định của framework.
+Before replacing a default strategy, verify whether WebMvcConfigurer or targeted configuration is already sufficient. Replacing an entire converter or resolver list can accidentally remove default framework support.
 
-## 19. Kiểm thử Front Controller và request mapping
+## 19. Testing Front Controller and Request Mapping
 
-MockMvc cho phép gửi request mô phỏng qua Spring MVC infrastructure và kiểm tra status, header, model hoặc response body. Nó hữu ích cho Controller test mà không cần mở HTTP server thật.
+MockMvc allows sending simulated requests through the Spring MVC infrastructure and checking status, headers, model, or response body. It is useful for Controller tests without opening a real HTTP server.
 
-### Kiểm tra mapping và response
+### Checking Mapping and Response
 
     @WebMvcTest(CourseController.class)
     class CourseControllerTest {
@@ -853,7 +853,7 @@ MockMvc cho phép gửi request mô phỏng qua Spring MVC infrastructure và ki
         }
     }
 
-Đây là ví dụ server-rendered. Với REST endpoint, có thể kiểm tra content type và JSON body:
+This is a server-rendered example. For REST endpoints, you can assert content type and JSON body:
 
     mockMvc.perform(get("/api/courses/42")
                     .accept(MediaType.APPLICATION_JSON))
@@ -861,127 +861,127 @@ MockMvc cho phép gửi request mô phỏng qua Spring MVC infrastructure và ki
             .andExpect(content().contentTypeCompatibleWith(
                     MediaType.APPLICATION_JSON));
 
-### Những trường hợp mapping nên kiểm tra
+### Mapping Cases to Test
 
-- Path đúng và HTTP method đúng.
-- Path không tồn tại trả kết quả 404 phù hợp.
-- Method không được hỗ trợ có kết quả 405 phù hợp.
-- Request Content-Type không hợp lệ có kết quả 415.
-- Accept không được hỗ trợ có kết quả 406 khi phù hợp.
-- Path variable không chuyển đổi được được xử lý đúng.
-- Request parameter thiếu hoặc sai kiểu có lỗi binding phù hợp.
-- Validation lỗi trả lại form hoặc error response đúng.
-- Controller trả View logic đúng hoặc body đúng.
-- Interceptor áp dụng đúng pattern và loại trừ đúng URL.
-- Exception được ánh xạ qua ControllerAdvice.
-- Security filter từ chối request trước Controller khi cần.
+- Valid path and valid HTTP method.
+- Non-existent path returns an appropriate 404 result.
+- Unsupported method produces an appropriate 405 result.
+- Invalid request Content-Type produces 415.
+- Unsupported Accept produces 406 when applicable.
+- Unconvertible path variable is handled properly.
+- Missing or wrongly typed request parameter produces appropriate binding errors.
+- Validation errors return the form or proper error response.
+- Controller returns the expected logical View or body.
+- Interceptors match the right patterns and exclude the right URLs.
+- Exceptions are mapped via ControllerAdvice.
+- Security filters reject requests before the Controller when required.
 
-### Slice test và full integration test
+### Slice Tests vs. Full Integration Tests
 
-@WebMvcTest tập trung vào MVC slice, thường phù hợp để kiểm tra mapping, binding, converter, controller advice và một phần security tùy cấu hình test.
+@WebMvcTest focuses on the MVC slice, typically suitable for verifying mappings, binding, converters, controller advice, and part of security depending on test configuration.
 
-@SpringBootTest kết hợp @AutoConfigureMockMvc kiểm tra nhiều cấu hình ứng dụng hơn, gồm các bean và filter chain thực tế được load trong test context.
+@SpringBootTest combined with @AutoConfigureMockMvc tests more of the application configuration, including actual beans and filter chains loaded in the test context.
 
-Nếu cần xác nhận servlet container, async dispatch, multipart limits hoặc cookie/session behavior ở mức container, hãy bổ sung integration test chạy với embedded server thay vì chỉ dựa vào MockMvc.
+If you need to verify servlet container behavior, async dispatch, multipart limits, or container-level cookie/session behavior, add integration tests running with an embedded server rather than relying solely on MockMvc.
 
-## 20. Quan sát request qua Front Controller
+## 20. Observing Requests Through the Front Controller
 
-DispatcherServlet là điểm thuận lợi để quan sát request MVC, nhưng cần kết hợp log, metric và trace ở nhiều lớp.
+DispatcherServlet is a convenient vantage point for observing MVC requests, though logs, metrics, and traces should be combined across layers.
 
-Một request có thể được gắn các thông tin:
+A request can be tagged with:
 
-- Request ID hoặc trace ID.
-- HTTP method và route template.
-- Handler class/method đã được chọn.
-- Application version và instance ID.
-- Response status và thời gian xử lý.
-- Exception category nếu có.
-- Loại response: View render, JSON, file hoặc async.
+- Request ID or trace ID.
+- HTTP method and route template.
+- Selected handler class/method.
+- Application version and instance ID.
+- Response status and processing duration.
+- Exception category if any.
+- Response type: View render, JSON, file, or async.
 
-Không log toàn bộ request body mặc định vì có thể chứa password, token hoặc dữ liệu cá nhân. Không đưa ID có cardinality cao vào metric label nếu làm tăng số chuỗi thời gian quá lớn.
+Do not log full request bodies by default, as they may contain passwords, tokens, or personal data. Do not place high-cardinality IDs in metric labels if doing so blows up time-series counts.
 
-### Phân biệt lỗi trước và sau DispatcherServlet
+### Distinguishing Pre- and Post-DispatcherServlet Errors
 
-Nếu request bị từ chối trong security filter, Controller không chạy. Nếu lỗi mapping xảy ra trong DispatcherServlet, handler có thể chưa được gọi. Nếu lỗi trong application service, Controller đã bắt đầu thực thi. Nếu lỗi khi render template, use case có thể đã hoàn thành nhưng response HTML thất bại.
+If a request is rejected in a security filter, the Controller does not run. If a mapping error happens in DispatcherServlet, the handler may never have been invoked. If an error occurs in an application service, the Controller already began executing. If an error occurs during template rendering, the use case may have completed while the HTML response failed.
 
-Log nên ghi đủ ngữ cảnh để phân biệt các giai đoạn này. Request ID giúp nối log từ filter, MVC và application service.
+Logs should record enough context to distinguish these stages. A request ID helps correlate logs across filters, MVC, and application services.
 
-## 21. Các sai lầm thường gặp
+## 21. Common Mistakes
 
-### Nhầm DispatcherServlet với Controller
+### Confusing DispatcherServlet with Controller
 
-DispatcherServlet là Front Controller điều phối request. Controller là handler cụ thể cho một endpoint. Đưa logic nghiệp vụ vào DispatcherServlet hoặc cố tạo một Controller duy nhất xử lý mọi request sẽ làm mất ranh giới trách nhiệm.
+DispatcherServlet is the Front Controller dispatching requests. A Controller is a specific handler for an endpoint. Putting business logic into DispatcherServlet or trying to build a single Controller handling every request destroys responsibility boundaries.
 
-### Nghĩ mọi request đều đi qua Controller annotation
+### Assuming Every Request Goes Through an Annotated Controller
 
-Static resources có thể được phục vụ bởi resource handler. Security filter có thể từ chối request trước MVC. Một số request có thể được chuyển tiếp hoặc xử lý async. Hãy xác định handler thực tế được chọn.
+Static resources may be served by resource handlers. Security filters may reject requests before MVC. Some requests may be forwarded or handled asynchronously. Always identify the actual handler selected.
 
-### Dùng Interceptor thay cho Security Filter
+### Using Interceptors Instead of Security Filters
 
-Interceptor chạy trong luồng MVC sau khi handler mapping. Nó không bao phủ mọi request ở servlet layer và không thay thế security filter chain. Dùng Spring Security cho authentication và authorization ở ranh giới web.
+Interceptors run in the MVC flow after handler mapping. They do not cover every request at the servlet layer and do not replace the security filter chain. Use Spring Security for authentication and authorization at the web boundary.
 
-### Cho rằng mọi String return đều là response body
+### Assuming Every String Return Value Is a Response Body
 
-Trong Controller server-side, String thường là tên View. Dùng ResponseBody hoặc ResponseEntity nếu muốn trả body dạng text.
+In a server-side Controller, String is usually a View name. Use ResponseBody or ResponseEntity if you intend to return a text body.
 
-### Cấu hình lại toàn bộ MVC không cần thiết
+### Reconfiguring All of MVC Unnecessarily
 
-Thêm @EnableWebMvc hoặc thay danh sách converter có thể làm mất auto-configuration. Chỉ tùy chỉnh strategy thực sự cần thiết và kiểm thử hành vi mặc định quan trọng.
+Adding @EnableWebMvc or replacing the converter list can disable auto-configuration. Only customize the strategies you genuinely need and test critical default behavior.
 
-### Đặt nghiệp vụ vào HandlerInterceptor
+### Putting Business Logic into HandlerInterceptor
 
-Interceptor phù hợp với cross-cutting behavior quanh handler, không phải nơi điều phối use case hoặc chứa domain rule. Đưa nghiệp vụ vào application service/domain layer.
+Interceptors suit cross-cutting behavior around handlers, not use case orchestration or domain rules. Place business logic in the application service/domain layer.
 
-### Không kiểm thử content negotiation
+### Not Testing Content Negotiation
 
-Endpoint có thể hoạt động với browser nhưng thất bại với API client vì Accept hoặc Content-Type khác. Hãy kiểm thử các media type thuộc hợp đồng endpoint.
+An endpoint may work in browsers yet fail for API clients because Accept or Content-Type differs. Test all media types in the endpoint contract.
 
-### Giả định async chạy trên cùng thread
+### Assuming Async Runs on the Same Thread
 
-Async request có thể đổi thread và redispatch. Không dựa vào ThreadLocal nếu chưa cấu hình context propagation.
+Async requests can switch threads and redispatch. Do not rely on ThreadLocal unless context propagation is configured.
 
-## 22. Quy trình lần theo một request khi debug
+## 22. Procedure for Tracing a Request When Debugging
 
-Khi endpoint không hoạt động như mong đợi, hãy lần theo các câu hỏi:
+When an endpoint does not behave as expected, trace through these questions:
 
-1. Request có đến servlet container và đúng context path không?
-2. Filter nào đã xử lý hoặc từ chối request?
-3. Spring Security có cho request tiếp tục không?
-4. DispatcherServlet nào nhận request?
-5. HandlerMapping có tìm được handler không?
-6. HandlerExecutionChain có interceptor nào?
-7. HandlerAdapter nào hỗ trợ handler?
-8. Argument resolver có bind đúng path, query, header và body không?
-9. Controller có được gọi không?
-10. Application service/domain/repository có hoàn tất không?
-11. Return-value handler chọn body hay View?
-12. Nếu là View, ViewResolver có tìm được template không?
-13. Exception resolver hoặc error handler nào xử lý lỗi?
-14. Response cuối cùng có status, content type và body như mong đợi không?
+1. Did the request reach the servlet container with the right context path?
+2. Which filters processed or rejected the request?
+3. Did Spring Security allow the request to proceed?
+4. Which DispatcherServlet received the request?
+5. Did HandlerMapping locate a handler?
+6. Which interceptors are in the HandlerExecutionChain?
+7. Which HandlerAdapter supports the handler?
+8. Did argument resolvers bind path, query, header, and body properly?
+9. Was the Controller invoked?
+10. Did the application service/domain/repository complete?
+11. Did the return-value handler choose a body or a View?
+12. If a View, did ViewResolver locate the template?
+13. Which exception resolver or error handler handled errors?
+14. Does the final response have the expected status, content type, and body?
 
-Cách lần theo này giúp xác định lỗi ở đúng tầng thay vì sửa Controller khi request chưa bao giờ đến Controller.
+This trace helps pinpoint errors at the right layer instead of editing a Controller when the request never reached it.
 
-## 23. Checklist khi ánh xạ Front Controller trong Spring MVC
+## 23. Checklist for Mapping Front Controller in Spring MVC
 
-- DispatcherServlet được đăng ký và nhận đúng URL mapping.
-- Servlet filter chain và Spring Security được cấu hình theo thứ tự mong muốn.
-- HandlerMapping ánh xạ path, method và media type rõ ràng.
-- Không có mapping xung đột.
-- HandlerAdapter hỗ trợ loại handler đang dùng.
-- Controller method có tham số và binding phù hợp.
-- Validation được thực hiện trước khi use case thay đổi dữ liệu.
-- HttpMessageConverter hỗ trợ media type của API.
-- Return-value handler xử lý đúng View, ResponseEntity hoặc async result.
-- ViewResolver tìm được template logic.
-- HandlerExceptionResolver và ControllerAdvice trả lỗi an toàn.
-- Filter và Interceptor được dùng đúng phạm vi.
-- Static resources không bị mapping nghiệp vụ che khuất.
-- Async context và timeout có chính sách rõ.
-- MockMvc và integration test bao phủ luồng request quan trọng.
-- Log/trace có request ID và thông tin handler mà không lộ dữ liệu nhạy cảm.
+- DispatcherServlet is registered and receives the intended URL mappings.
+- Servlet filter chain and Spring Security are configured in the intended order.
+- HandlerMapping maps paths, methods, and media types unambiguously.
+- No conflicting mappings exist.
+- HandlerAdapter supports the handler types in use.
+- Controller methods have appropriate parameters and bindings.
+- Validation runs before the use case mutates data.
+- HttpMessageConverter supports the API's media types.
+- Return-value handlers process Views, ResponseEntity, or async results properly.
+- ViewResolver locates logical templates.
+- HandlerExceptionResolver and ControllerAdvice return safe errors.
+- Filters and Interceptors are applied within their proper scopes.
+- Static resources are not shadowed by business mappings.
+- Async context and timeouts have clear policies.
+- MockMvc and integration tests cover critical request flows.
+- Logs/traces include request IDs and handler info without leaking sensitive data.
 
-## Kết luận
+## Conclusion
 
-Front Controller cung cấp một điểm tiếp nhận và điều phối request dùng chung. Trong Spring MVC, DispatcherServlet thực hiện vai trò này bằng cách phối hợp HandlerMapping, HandlerAdapter, interceptor, argument resolver, message converter, return-value handler, exception resolver và ViewResolver.
+Front Controller provides a shared point for receiving and dispatching requests. In Spring MVC, DispatcherServlet performs this role by coordinating HandlerMapping, HandlerAdapter, interceptors, argument resolvers, message converters, return-value handlers, exception resolvers, and ViewResolver.
 
-Controller vẫn chịu trách nhiệm cho endpoint cụ thể; application service và domain model thực hiện use case; View hoặc message converter tạo representation trả về. Filter và Spring Security xử lý những mối quan tâm ở ranh giới servlet trước khi request đến MVC. Khi hiểu đúng thứ tự và trách nhiệm của từng thành phần, người phát triển có thể lần theo request, mở rộng cấu hình có kiểm soát và kiểm thử hành vi MVC một cách chính xác.
+Controllers remain responsible for specific endpoints; application services and domain models execute use cases; Views or message converters produce the returned representation. Filters and Spring Security handle servlet-boundary concerns before requests reach MVC. Understanding the exact order and responsibility of each component enables developers to trace requests, extend configuration deliberately, and test MVC behavior accurately.

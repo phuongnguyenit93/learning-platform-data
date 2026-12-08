@@ -1,77 +1,77 @@
-# Các mối quan tâm xuyên tầng
+# Cross-Cutting Concerns
 
-## Tránh che giấu quy tắc nghiệp vụ trong cơ chế tự động xuyên tầng
+## Avoiding Hiding Business Rules Inside Cross-Cutting Automation
 
-Trong module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` — **Học tổ chức phần mềm theo kiến trúc phân tầng** — một số hành vi kỹ thuật xuất hiện ở nhiều nơi: transaction, bảo mật, ghi log, đo thời gian, xử lý lỗi và kiểm tra đầu vào. Các cơ chế xuyên tầng như Spring AOP, interceptor, filter, annotation hoặc callback giúp áp dụng những hành vi đó nhất quán mà không phải lặp lại mã ở mọi phương thức.
+In the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module — **Learning to organize software using layered architecture** — certain technical behaviors appear in many places: transactions, security, logging, timing, error handling, and input validation. Cross-cutting mechanisms such as Spring AOP, interceptors, filters, annotations, or callbacks apply those behaviors consistently without repeating code in every method.
 
-Tuy nhiên, cơ chế tự động cũng có thể làm một quyết định nghiệp vụ biến mất khỏi luồng xử lý mà người đọc nhìn thấy. Ví dụ, một aspect tự chặn hủy đơn sau thời hạn, một entity listener tự đổi trạng thái đơn khi cập nhật database, hoặc một annotation khiến một thao tác bị từ chối theo điều kiện kinh doanh không được thể hiện trong application service hay domain model. Khi đó, hành vi quan trọng trở nên khó tìm, khó giải thích và khó kiểm thử đúng ngữ cảnh.
+However, automated mechanisms can also make a business decision disappear from the visible processing flow. For example, an aspect silently blocks order cancellation past a deadline, an entity listener changes order status when updating the database, or an annotation rejects an operation based on commercial rules not visible in the application service or domain model. When that happens, important behavior becomes hard to locate, hard to explain, and hard to test in proper context.
 
-Bài học này giúp phân biệt **cơ chế thực thi xuyên tầng** với **quy tắc quyết định nghiệp vụ**, nhận diện dấu hiệu che giấu và đặt mỗi trách nhiệm vào nơi phù hợp. Ví dụ dùng Java/Spring với quy trình hủy đơn hàng.
+This lesson helps distinguish **cross-cutting execution mechanisms** from **business decision rules**, spot signs of hidden logic, and place each responsibility where it belongs. Examples use Java/Spring with an order cancellation workflow.
 
-## 1. Cơ chế xuyên tầng và quy tắc nghiệp vụ là hai việc khác nhau
+## 1. Cross-Cutting Mechanisms and Business Rules Are Two Different Things
 
-**Mối quan tâm xuyên tầng (cross-cutting concern)** là trách nhiệm cần được áp dụng ở nhiều thành phần hoặc nhiều ca sử dụng, thường vì một yêu cầu kỹ thuật chung. Ví dụ:
+A **cross-cutting concern** is a responsibility applied across many components or use cases, typically driven by a shared technical requirement. Examples:
 
-- Mở, commit hoặc rollback transaction.
-- Xác thực danh tính và kiểm tra quyền truy cập ở ranh giới.
-- Ghi log, trace và đo thời gian thực thi.
-- Chuyển đổi lỗi kỹ thuật thành phản hồi phù hợp.
-- Áp dụng retry, giới hạn tốc độ hoặc kiểm tra chữ ký request.
+- Opening, committing, or rolling back a transaction.
+- Authenticating identity and checking boundary access permissions.
+- Logging, tracing, and measuring execution time.
+- Translating technical errors into appropriate responses.
+- Applying retries, rate limits, or verifying request signatures.
 
-**Quy tắc nghiệp vụ (business rule)** mô tả điều kiện, giới hạn hoặc quyết định chi phối kết quả của hoạt động nghiệp vụ. Ví dụ:
+A **business rule** describes conditions, constraints, or decisions governing the outcome of business activity. Examples:
 
-- Đơn chỉ được hủy trước khi giao cho đơn vị vận chuyển.
-- Khách hàng chỉ được hủy đơn của chính mình.
-- Yêu cầu hoàn tiền phải nằm trong thời hạn do chính sách bán hàng quy định.
-- Tổng giá trị đơn không được vượt hạn mức tín dụng còn lại.
-- Không được xác nhận đặt chỗ nếu số chỗ còn lại không đủ.
+- An order may only be cancelled before handover to the carrier.
+- Customers may only cancel their own orders.
+- Refund requests must fall within the window specified by sales policy.
+- Total order value must not exceed remaining credit limit.
+- Bookings cannot be confirmed if remaining capacity is insufficient.
 
-Một cách phân biệt hữu ích là hỏi: **cơ chế này đang giúp một hành động được thực thi như thế nào, hay đang quyết định hành động đó có được phép xảy ra và kết quả nghiệp vụ là gì?**
+A useful distinction is asking: **is this mechanism helping execute an action, or is it deciding whether the action is permitted and what the business outcome is?**
 
-| Nội dung | Cơ chế xuyên tầng thường phù hợp | Quy tắc nghiệp vụ thường phù hợp |
+| Area | Typical Cross-Cutting Mechanism | Typical Business Rule |
 | --- | --- | --- |
-| Transaction | Bắt đầu, commit, rollback theo ranh giới use case | Điều kiện nào phải đúng trước khi chuyển trạng thái |
-| Bảo mật | Xác thực token, kiểm tra quyền truy cập thô ở endpoint | Người này có được hủy chính đơn hàng này trong trạng thái hiện tại không |
-| Logging/audit | Ghi nhận ai gọi, lúc nào, correlation ID và kết quả kỹ thuật | Sự kiện nghiệp vụ nào có ý nghĩa phải được lưu trong lịch sử đơn |
-| Retry | Thử lại lỗi tạm thời theo chính sách kỹ thuật | Có được lặp lại thao tác nghiệp vụ hay phải yêu cầu xác nhận mới |
-| Validation | Kiểm tra request đúng định dạng, giới hạn kích thước | Đơn có đủ điều kiện được duyệt theo chính sách hay không |
+| Transaction | Begin, commit, roll back along use-case boundary | Which conditions must hold before changing state |
+| Security | Verify token, check coarse endpoint permission | May this person cancel this specific order in its current state |
+| Logging/audit | Record caller, timestamp, correlation ID, and technical outcome | Which meaningful business event must be stored in order history |
+| Retry | Retry transient failures per technical policy | Whether a business operation may repeat or requires fresh confirmation |
+| Validation | Check well-formed request and size limits | Whether an order qualifies for approval under policy |
 
-Ranh giới không phải lúc nào cũng tuyệt đối. Một số chính sách bảo mật hoặc tuân thủ có thể là quy tắc nghiệp vụ và cần được biểu diễn rõ trong application/domain. Một số thao tác audit có ý nghĩa nghiệp vụ, trong khi log chẩn đoán chỉ phục vụ vận hành. Hãy phân loại theo ý nghĩa và người chịu trách nhiệm thay đổi, không chỉ theo tên thư viện.
+The boundary is not always absolute. Some security or compliance policies can be business rules and should be expressed explicitly in application/domain. Some audit actions carry business meaning, while diagnostic logs serve operations only. Classify by meaning and who owns changes, not merely by library name.
 
-## 2. Những cơ chế tự động thường gặp
+## 2. Common Automated Mechanisms
 
-Trong Java/Spring, các cơ chế sau có thể chạy mà không xuất hiện trực tiếp trong thân phương thức:
+In Java/Spring, the following mechanisms can run without appearing directly in a method body:
 
-| Cơ chế | Cách hoạt động | Ví dụ phù hợp |
+| Mechanism | How It Works | Suitable Examples |
 | --- | --- | --- |
-| AOP / method interceptor | Bao quanh lời gọi phương thức dựa trên pointcut hoặc annotation | Đo thời gian, ghi log, áp dụng transaction |
-| Servlet filter / HandlerInterceptor | Chạy trước hoặc sau xử lý HTTP | Kiểm tra request ID, xác thực, CORS |
-| Method security | Kiểm tra quyền trước khi gọi method | Chặn người không có authority gọi một nhóm chức năng |
-| ORM lifecycle callback / entity listener | Chạy khi entity được persist, update hoặc load | Gán timestamp kỹ thuật, đồng bộ trường audit |
-| Event listener | Phản ứng khi có event được phát | Gửi thông báo sau khi đơn đã được hủy thành công |
-| Bean validation | Kiểm tra constraint khai báo trên dữ liệu | Tên request không rỗng, số lượng có định dạng hợp lệ |
+| AOP / method interceptor | Wraps method calls based on pointcuts or annotations | Timing, logging, applying transactions |
+| Servlet filter / HandlerInterceptor | Runs before or after HTTP handling | Request ID checks, authentication, CORS |
+| Method security | Checks permissions before invoking a method | Blocking callers lacking an authority from invoking a feature group |
+| ORM lifecycle callback / entity listener | Runs when an entity is persisted, updated, or loaded | Setting technical timestamps, syncing audit fields |
+| Event listener | Reacts when an event is published | Sending notifications after an order is successfully cancelled |
+| Bean validation | Checks declarative constraints on data | Request name not blank, quantity in valid format |
 
-Những cơ chế này hữu ích khi hành vi có tính tổng quát, áp dụng nhất quán và không làm người đọc mất dấu quyết định nghiệp vụ. Vấn đề bắt đầu khi annotation, pointcut hoặc callback trở thành nơi duy nhất chứa chính sách quan trọng.
+These mechanisms are valuable when behavior is generic, applied consistently, and does not obscure business decisions from readers. Problems begin when annotations, pointcuts, or callbacks become the sole home for important policies.
 
-## 3. Dấu hiệu quy tắc nghiệp vụ đang bị che giấu
+## 3. Signs That Business Rules Are Being Hidden
 
-Hãy xem xét lại thiết kế nếu gặp một hoặc nhiều dấu hiệu sau:
+Re-evaluate the design if you encounter one or more of these signs:
 
-- Một annotation tự định nghĩa như `@CancelAllowedUntil(...)` quyết định thời hạn hủy đơn nhưng không có domain policy hoặc use case nào thể hiện điều kiện đó.
-- Một aspect dựa vào tên phương thức, package hoặc tham số để suy ra loại nghiệp vụ rồi âm thầm chặn hoặc sửa dữ liệu.
-- Một entity listener tự đổi trạng thái `PAID`, `CANCELLED` hoặc `SHIPPED` khi ORM lưu entity.
-- Một thao tác gọi `orderService.cancel(id)` nhưng kết quả phụ thuộc vào cấu hình pointcut, thứ tự aspect hoặc listener mà người đọc không dễ tìm thấy.
-- Quy tắc chỉ được kiểm thử gián tiếp bằng cách khởi động toàn bộ Spring context; không thể kiểm thử điều kiện nghiệp vụ độc lập.
-- Thay đổi chính sách kinh doanh buộc nhóm phải sửa annotation, biểu thức AOP hoặc cấu hình framework mà không thấy được nơi quyết định trạng thái miền.
-- Cùng một quy tắc xuất hiện trong nhiều aspect, listener hoặc interceptor nên hành vi giữa các luồng không nhất quán.
+- A custom annotation such as `@CancelAllowedUntil(...)` decides the cancellation window while no domain policy or use case expresses that condition.
+- An aspect inspects method names, packages, or arguments to infer business type and silently blocks or mutates data.
+- An entity listener flips statuses like `PAID`, `CANCELLED`, or `SHIPPED` when the ORM saves an entity.
+- Calling `orderService.cancel(id)` yields outcomes dependent on pointcut configuration, aspect ordering, or listeners that readers cannot easily find.
+- Rules can only be tested indirectly by booting the entire Spring context; business conditions cannot be tested independently.
+- Changing a commercial policy forces the team to edit annotations, AOP expressions, or framework config without seeing where domain state is decided.
+- The same rule appears across multiple aspects, listeners, or interceptors, causing inconsistent behavior across flows.
 
-Không phải cứ có annotation là thiết kế sai. `@Transactional` ở application service có thể làm ranh giới giao dịch dễ nhận biết; `@PreAuthorize` cho quyền thô ở endpoint có thể làm chính sách truy cập rõ ràng. Cần xem annotation đang khai báo một cơ chế chung hay đang giấu một quyết định nghiệp vụ có ngữ cảnh.
+Having annotations does not automatically mean poor design. `@Transactional` on an application service makes transaction boundaries easy to recognize; `@PreAuthorize` for coarse endpoint permissions clarifies access policy. Examine whether an annotation declares a generic mechanism or hides a contextual business decision.
 
-## 4. Ví dụ: không giấu chính sách hủy đơn trong AOP
+## 4. Example: Do Not Hide Order Cancellation Policy in AOP
 
-Giả sử doanh nghiệp quy định: khách hàng chỉ được hủy đơn của mình khi đơn đang ở trạng thái `PLACED` và chưa quá 30 phút từ lúc đặt. Đây là quyết định nghiệp vụ vì nó phụ thuộc chủ sở hữu, trạng thái và thời điểm tạo đơn.
+Suppose the business specifies: a customer may cancel their own order only when the order is in `PLACED` status and no more than 30 minutes have passed since placement. This is a business decision because it depends on owner, state, and order placement time.
 
-Một cách thiết kế khó hiểu là dùng aspect tự kiểm tra điều kiện trước mọi phương thức có tên `cancel`:
+A confusing design uses an aspect that checks conditions before any method named `cancel`:
 
 ```java
 @Aspect
@@ -80,16 +80,16 @@ class CancellationPolicyAspect {
 
     @Around("execution(* *.cancel(..))")
     Object checkWindow(ProceedingJoinPoint joinPoint) throws Throwable {
-        // Tìm orderId từ tham số, tải đơn và kiểm tra thời hạn.
-        // Từ chối lời gọi nếu quá 30 phút hoặc đơn không ở trạng thái phù hợp.
+        // Extract orderId from arguments, load order, and check deadline.
+        // Reject call if past 30 minutes or order is not in valid state.
         return joinPoint.proceed();
     }
 }
 ```
 
-Đoạn mã là ví dụ về một cách làm nên tránh. Pointcut có thể bắt nhầm phương thức `cancel` không liên quan đến đơn hàng; người đọc không biết chính sách nằm ở đâu; aspect phải tự tìm dữ liệu nghiệp vụ và có thể tạo thêm transaction hoặc truy vấn ngầm. Nếu một luồng gọi không đi qua Spring proxy, hành vi có thể không được áp dụng như dự kiến.
+This snippet illustrates an approach to avoid. The pointcut can accidentally match unrelated `cancel` methods; readers cannot tell where policy lives; the aspect must fetch business data itself and may trigger extra transactions or hidden queries. If a call path bypasses the Spring proxy, the behavior may silently fail to run.
 
-Đưa điều kiện vào mô hình miền để quyết định chuyển trạng thái được thể hiện ngay tại nơi sở hữu đơn hàng:
+Move the condition into the domain model so state transition decisions are expressed right where the order is owned:
 
 ```java
 public class Order {
@@ -113,7 +113,7 @@ public class Order {
 }
 ```
 
-Application service điều phối việc tải đơn, gọi quyết định miền và lưu kết quả:
+The application service coordinates loading the order, invoking the domain decision, and saving the outcome:
 
 ```java
 @Service
@@ -137,105 +137,104 @@ class CancelOrderService {
 }
 ```
 
-Trong ví dụ này, `Order` sở hữu điều kiện về chủ sở hữu, trạng thái và thời hạn; application service điều phối ca sử dụng; `@Transactional` khai báo ranh giới giao dịch. Đồng hồ được truyền vào để thời gian có thể kiểm soát trong kiểm thử. Mã minh họa lược bỏ constructor, getter và chi tiết repository; trong dự án thật, kiểu lỗi và chính sách thời hạn cần khớp với ngôn ngữ nghiệp vụ.
+In this example, `Order` owns conditions regarding owner, status, and deadline; the application service orchestrates the use case; `@Transactional` declares the transaction boundary. A clock is injected so time can be controlled in tests. The illustrative code omits constructors, getters, and repository details; in a real project, error types and deadline policies should align with domain language.
 
-Nếu thời hạn 30 phút có thể thay đổi theo loại khách hàng hoặc chiến dịch, không nên cố định nó trong aspect. Có thể đưa chính sách vào một domain policy/service có tên rõ ràng, được application service gọi với dữ liệu cần thiết. Điều quan trọng là luồng use case cho thấy quyết định đó đang diễn ra.
+If the 30-minute window can vary by customer tier or campaign, do not hard-code it inside an aspect. Place the policy in a clearly named domain policy/service invoked explicitly by the application service with the required data. What matters is that the use-case flow visibly shows that decision taking place.
 
-## 5. Đặt các cơ chế xuyên tầng vào đúng vai trò
+## 5. Placing Cross-Cutting Mechanisms in Their Proper Roles
 
-### Transaction: cơ chế tự động bao quanh use case
+### Transaction: automatic wrapper around a use case
 
-`@Transactional` là ví dụ tốt về khai báo xuyên tầng. Nó cho Spring biết cách mở và kết thúc transaction quanh một phương thức. Nó không nên tự quyết định một đơn có được hủy hay không.
+`@Transactional` is a good example of cross-cutting declaration. It tells Spring how to open and close a transaction around a method. It should not itself decide whether an order can be cancelled.
 
 ```java
 @Transactional
 public void cancel(CancelOrderCommand command) {
-    // Tải đơn, gọi order.cancelBy(...), lưu thay đổi.
+    // Load order, call order.cancelBy(...), save changes.
 }
 ```
 
-Ranh giới transaction thường thuộc application service vì service biết những bước nào của use case cần cùng commit hoặc rollback. Quy tắc trạng thái vẫn nằm trong domain model hoặc policy được gọi rõ ràng.
+Transaction boundaries normally belong on the application service because the service knows which steps of a use case must commit or roll back together. State rules still live in the domain model or an explicitly called policy.
 
-### Bảo mật: phân biệt quyền truy cập thô và quyền theo ngữ cảnh
+### Security: distinguishing coarse permissions from contextual permissions
 
-Method security có thể chặn một nhóm chức năng theo authority:
+Method security can gate a group of capabilities by authority:
 
 ```java
 @PreAuthorize("hasAuthority('ORDER_CANCEL')")
 public void cancel(CancelOrderCommand command) {
-    // Kiểm tra quyền chức năng ở ranh giới method.
-    // Sau đó domain vẫn kiểm tra đơn có thể hủy trong ngữ cảnh cụ thể.
+    // Check functional authority at method boundary.
+    // Then domain still checks whether the order can be cancelled in context.
 }
 ```
 
-Điều kiện `ORDER_CANCEL` có thể là quyền chức năng chung. Nhưng điều kiện “người này chỉ hủy đơn của chính họ khi đơn chưa được giao” phụ thuộc dữ liệu và trạng thái của đơn; nên được kiểm tra trong use case/domain. Một annotation không thay thế kiểm tra quyền theo tài nguyên nếu nó không có đủ ngữ cảnh hoặc không làm rõ chính sách.
+`ORDER_CANCEL` can be a general functional authority. Yet "this person may only cancel their own order while unshipped" depends on the order's data and state; it should be checked in the use case/domain. An annotation does not replace resource-level permission checks when it lacks full context or obscures policy.
 
-### Logging và audit: ghi nhận khác với quyết định
+### Logging and audit: recording differs from deciding
 
-Aspect ghi log method, thời gian, correlation ID và lỗi kỹ thuật là phù hợp nếu không làm lộ dữ liệu nhạy cảm. Nhưng lịch sử nghiệp vụ như “đơn đã bị khách hàng hủy” nên được biểu diễn bằng sự kiện/domain record có nội dung và tác nhân rõ ràng. Log một dòng `cancel() called` không thay thế bản ghi nghiệp vụ có thể truy vấn và kiểm toán.
+Aspects that log methods, duration, correlation IDs, and technical failures are appropriate as long as they avoid leaking sensitive data. However, business history such as "order was cancelled by customer" should be represented by an explicit event or domain record carrying clear content and actor. A single `cancel() called` log line does not replace queryable, auditable business records.
 
-### ORM callback: giữ cho callback đơn giản và kỹ thuật
+### ORM callbacks: keep callbacks simple and technical
 
-Entity listener có thể gán `createdAt`, `updatedAt` hoặc trường kỹ thuật trước khi persist/update. Không nên để `@PreUpdate` tự kiểm tra thời hạn hoàn tiền, tự đổi trạng thái đơn hoặc gọi dịch vụ thanh toán. Callback ORM có thể chạy trong các thao tác lưu không thể hiện rõ trong luồng use case; nó cũng không phải nơi phù hợp để điều phối nhiều hệ thống.
+Entity listeners can populate `createdAt`, `updatedAt`, or technical fields prior to persist/update. Do not let `@PreUpdate` check refund deadlines, mutate order status, or call a payment service. ORM callbacks can run during saves not obvious in use-case flows; they are also not the right place to coordinate multiple systems.
 
-### Event listener: phản ứng sau quyết định, không thay thế quyết định
+### Event listeners: reacting after decisions, not replacing decisions
 
-Sau khi `Order.cancelBy` thành công, ứng dụng có thể phát `OrderCancelled` để gửi email hoặc cập nhật một read model. Listener phản ứng với sự kiện đã xảy ra; nó không nên là nơi quyết định đơn có đủ điều kiện hủy hay không. Nếu cần bảo đảm sự kiện được phát cùng thay đổi dữ liệu, cân nhắc transactional outbox thay vì phát thông điệp không thể thu hồi trước commit.
+After `Order.cancelBy` succeeds, the application can publish `OrderCancelled` to send an email or update a read model. Listeners react to an event that has already occurred; they should not be where the system decides whether an order qualifies for cancellation. If guaranteed event publication alongside data changes is needed, consider transactional outbox rather than emitting irreversible messages prior to commit.
 
-## 6. Quy tắc nào nên đặt ở đâu?
+## 6. Which Rule Should Go Where?
 
-| Loại quyết định/hành vi | Vị trí thường phù hợp | Ví dụ |
+| Decision / Behavior Type | Typically Appropriate Location | Example |
 | --- | --- | --- |
-| Quy tắc bất biến của một đối tượng miền | Entity/value object/domain service | Đơn chỉ chuyển từ `PLACED` sang `CANCELLED` khi đủ điều kiện |
-| Điều phối một ca sử dụng | Application service | Tải đơn, kiểm tra quyền theo ngữ cảnh, gọi domain, lưu và phát sự kiện |
-| Ranh giới transaction | Application service kết hợp `@Transactional` | Commit hoặc rollback toàn bộ thao tác dữ liệu của ca sử dụng |
-| Xác thực và quyền chức năng chung | Security filter/method security | Request phải có danh tính và authority `ORDER_CANCEL` |
-| Ghi log, trace, metrics | Filter, interceptor hoặc aspect | Ghi thời gian và correlation ID |
-| Mapping HTTP và persistence | Controller/mapper và repository adapter | Request DTO sang command; domain sang entity lưu trữ |
-| Phản ứng với sự kiện đã xảy ra | Event handler/listener | Gửi thông báo sau khi đơn được hủy |
+| Invariants of a domain object | Entity / value object / domain service | Order transitions from `PLACED` to `CANCELLED` only when eligible |
+| Orchestrating a use case | Application service | Load order, check contextual permission, call domain, save, and publish event |
+| Transaction boundary | Application service with `@Transactional` | Commit or roll back all data operations of the use case |
+| Authentication and coarse functional permissions | Security filter / method security | Request has verified identity and `ORDER_CANCEL` authority |
+| Logging, tracing, metrics | Filter, interceptor, or aspect | Record duration and correlation ID |
+| HTTP and persistence mapping | Controller/mapper and repository adapter | Request DTO to command; domain to persistence entity |
+| Reacting to occurred events | Event handler/listener | Send notification after order cancellation |
 
-Đôi khi một quy tắc không thuộc riêng một entity, chẳng hạn chính sách giá phụ thuộc nhiều aggregate. Có thể đặt nó trong domain service hoặc policy object có tên rõ ràng. Application service gọi policy đó một cách tường minh. Tránh chuyển nó thành aspect chỉ vì muốn dùng ở nhiều nơi; tái sử dụng chính sách không đòi hỏi che giấu điểm gọi.
+Sometimes a rule does not belong to a single entity, such as pricing policies spanning multiple aggregates. It can live in a clearly named domain service or policy object. The application service invokes that policy explicitly. Avoid turning it into an aspect simply to reuse it across multiple callers; reusing a policy does not require hiding the call site.
 
-## 7. Làm cho hành vi tự động dễ nhìn thấy và kiểm thử
+## 7. Making Automated Behavior Visible and Testable
 
-Khi dùng cơ chế xuyên tầng, người đọc cần biết nó áp dụng ở đâu, thứ tự ra sao và có tác dụng phụ nào. Một số thực hành hữu ích:
+When using cross-cutting mechanisms, readers need to see where they apply, in what order, and what side effects they carry. Helpful practices:
 
-- Dùng annotation chuẩn của framework cho hành vi có ngữ nghĩa kỹ thuật rõ, chẳng hạn `@Transactional`, `@Cacheable` hoặc `@PreAuthorize` cho quyền chức năng.
-- Đặt aspect theo annotation có tên mô tả đúng cơ chế, thay vì pointcut rộng dựa vào tên method như `*Service.*(..)` hoặc `execution(* *.save(..))`.
-- Giữ aspect mỏng: nhận diện điểm cắt, gọi cơ chế kỹ thuật và ghi nhận kết quả; không tải aggregate rồi áp dụng chính sách nghiệp vụ.
-- Tài liệu hóa thứ tự khi nhiều interceptor/aspect cùng tác động, nhất là transaction, security, retry và logging.
-- Tránh để listener âm thầm thay đổi trạng thái miền; nếu listener làm thay đổi dữ liệu nghiệp vụ, hãy xem đó có phải một use case khác cần điểm vào rõ ràng không.
-- Không để cơ chế tự động phụ thuộc vào tên package hoặc quy ước đặt tên mong manh nếu có thể dùng interface/annotation rõ ràng.
+- Use standard framework annotations for behaviors with clear technical semantics, such as `@Transactional`, `@Cacheable`, or `@PreAuthorize` for functional authorities.
+- Target aspects via annotations with names accurately describing the mechanism, rather than broad method-name pointcuts such as `*Service.*(..)` or `execution(* *.save(..))`.
+- Keep aspects thin: identify the join point, invoke the technical mechanism, and record the outcome; do not load aggregates to apply business policies.
+- Document execution order when multiple interceptors/aspects interact, especially transactions, security, retries, and logging.
+- Avoid letting listeners silently mutate domain state; if a listener changes business data, evaluate whether that is a separate use case needing an explicit entry point.
+- Do not couple automated mechanisms to package names or fragile naming conventions when explicit interfaces or annotations are possible.
 
-Kiểm thử nên phản ánh hai loại trách nhiệm:
+Testing should reflect both kinds of responsibility:
 
-1. **Kiểm thử quy tắc nghiệp vụ:** kiểm thử `Order.cancelBy` với đơn đúng chủ sở hữu, sai chủ sở hữu, đúng thời hạn, quá thời hạn và trạng thái không cho phép hủy. Dùng `Instant` cố định để kiểm thử không phụ thuộc đồng hồ thật.
-2. **Kiểm thử điều phối use case:** kiểm tra application service tải đúng đơn, gọi domain, lưu khi thành công và không lưu khi quy tắc ném lỗi.
-3. **Kiểm thử cơ chế xuyên tầng:** kiểm tra `@Transactional` tạo rollback khi lỗi, method security từ chối người thiếu authority, aspect logging không làm thay đổi kết quả nghiệp vụ.
-4. **Kiểm thử tích hợp:** khởi động Spring context khi cần xác nhận proxy, listener, transaction và thứ tự interceptor hoạt động đúng trong môi trường thật.
+1. **Testing business rules:** test `Order.cancelBy` with matching owner, wrong owner, within deadline, past deadline, and disallowed statuses. Use a fixed `Instant` so tests do not rely on the real clock.
+2. **Testing use-case orchestration:** verify the application service loads the right order, calls domain, saves on success, and does not save when rules throw errors.
+3. **Testing cross-cutting mechanisms:** verify `@Transactional` triggers rollback on failure, method security rejects callers lacking authority, and logging aspects do not alter business outcomes.
+4. **Integration testing:** boot the Spring context when needed to confirm proxies, listeners, transactions, and interceptor ordering work together in a real environment.
 
-Nếu một quy tắc chỉ có thể được xác nhận bằng cách chạy toàn bộ ứng dụng, hãy xem xét đưa quyết định về một đối tượng hoặc policy có thể kiểm thử độc lập. Nếu một aspect chỉ làm nhiệm vụ kỹ thuật, kiểm thử tích hợp cơ chế là phù hợp.
+If a rule can only be verified by running the entire application, consider extracting the decision into an object or policy that can be tested independently. If an aspect performs purely technical duties, integration testing the mechanism is appropriate.
 
-## 8. Checklist khi review một annotation, aspect hoặc listener
+## 8. Checklist When Reviewing an Annotation, Aspect, or Listener
 
-Trước khi thêm cơ chế tự động, hãy tự hỏi:
+Before adding an automated mechanism, ask:
 
-1. Nó đang áp dụng chính sách kỹ thuật hay đang quyết định kết quả nghiệp vụ?
-2. Nếu chính sách thay đổi, nhóm phát triển sẽ tìm và sửa ở đâu?
-3. Người đọc một use case có thể nhận ra các điều kiện làm thay đổi trạng thái không?
-4. Cơ chế có cần tải dữ liệu nghiệp vụ, gọi repository hoặc phối hợp dịch vụ khác không?
-5. Hành vi có chạy trong mọi đường gọi cần thiết, kể cả gọi nội bộ, job nền và test không?
-6. Có thể kiểm thử quy tắc độc lập khỏi Spring proxy hoặc ORM lifecycle không?
-7. Có thứ tự thực thi, transaction hoặc tác dụng phụ ngầm nào cần công khai không?
+1. Is it enforcing a technical policy or deciding a business outcome?
+2. If the policy changes, where will the development team look to edit it?
+3. Can a reader of the use case spot the conditions that change state?
+4. Does the mechanism need to load business data, call repositories, or coordinate other services?
+5. Will the behavior run across all necessary call paths, including internal calls, background jobs, and tests?
+6. Can the rule be tested independently of Spring proxies or ORM lifecycles?
+7. Are there execution orders, transactions, or hidden side effects that need to be made explicit?
 
-Một cơ chế xuyên tầng tốt giúp hành vi kỹ thuật nhất quán và giảm lặp lại. Một quy tắc nghiệp vụ tốt có tên, ngữ cảnh và điểm gọi dễ tìm. Khi giữ hai phần này rõ ràng, kiến trúc phân tầng dễ đọc hơn, chính sách dễ thay đổi hơn và kiểm thử có thể tập trung đúng vào quyết định cần bảo vệ.
+A good cross-cutting mechanism keeps technical behavior consistent and reduces repetition. A good business rule has a clear name, context, and easy-to-find call site. Keeping these two parts distinct makes layered architecture easier to read, policies easier to evolve, and tests focused on the exact decisions being protected.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Vì sao điều kiện “đơn chỉ được hủy trong 30 phút và bởi chủ sở hữu” nên được thể hiện trong domain/use case thay vì một aspect chung?
-2. `@Transactional` có thể tự động hóa điều gì và không nên quyết định điều gì?
-3. `@PreAuthorize` kiểm tra authority chức năng có thay thế được quy tắc “chỉ chủ đơn được hủy đơn chưa giao” không? Vì sao?
-4. Entity listener phù hợp với việc gán `updatedAt` nhưng có rủi ro gì nếu tự đổi trạng thái đơn?
-5. Sự khác nhau giữa log kỹ thuật `cancel()` và sự kiện nghiệp vụ `OrderCancelled` là gì?
-6. Làm thế nào để kiểm thử chính sách thời hạn hủy đơn mà không phụ thuộc thời gian thực hoặc Spring AOP?
-
+1. Why should the condition "an order may only be cancelled within 30 minutes and by its owner" be expressed in the domain/use case rather than a generic aspect?
+2. What can `@Transactional` automate and what should it not decide?
+3. Does `@PreAuthorize` checking a functional authority replace the rule "only the order owner may cancel an unshipped order"? Why or why not?
+4. An entity listener fits setting `updatedAt`, yet what risks arise if it mutates order status on its own?
+5. What is the difference between a technical log of `cancel()` and a business event `OrderCancelled`?
+6. How can you test the cancellation deadline policy without depending on real time or Spring AOP?

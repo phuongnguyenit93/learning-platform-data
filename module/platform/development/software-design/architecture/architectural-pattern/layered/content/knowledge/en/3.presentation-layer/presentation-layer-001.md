@@ -1,104 +1,104 @@
-# Vai trò của controller, view và bộ tiếp nhận HTTP, GUI hoặc CLI
+# The Role of Controller, View, and HTTP, GUI, or CLI Input Receivers
 
-Bài học này thuộc chương **Tầng trình bày** của module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, trong chương trình **học tổ chức phần mềm theo kiến trúc phân tầng**. Tầng trình bày là nơi ứng dụng tiếp xúc với người dùng hoặc hệ thống gọi nó. Một tương tác có thể đến qua HTTP, giao diện đồ họa (GUI) hoặc giao diện dòng lệnh (CLI); dù hình thức khác nhau, tầng này đều cần tiếp nhận đầu vào, chuyển nó thành yêu cầu mà ứng dụng hiểu được và trình bày kết quả phù hợp với kênh giao tiếp.
+This lesson belongs to the **Presentation Layer** chapter of the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, in the **learning how to organize software with layered architecture** curriculum. The presentation layer is where the application interacts with the user or calling system. An interaction can arrive via HTTP, a graphical user interface (GUI), or a command-line interface (CLI); regardless of the form, this layer needs to accept input, translate it into a request the application understands, and present results appropriate to the communication channel.
 
-Trong mô hình MVC, các khái niệm **controller** và **view** thường được dùng để mô tả hai trách nhiệm quan trọng của tầng trình bày. Trong ứng dụng thực tế còn có bộ tiếp nhận hoặc adapter của từng kênh: endpoint HTTP, bộ xử lý sự kiện GUI, hay command handler của CLI. Các thành phần này phối hợp với nhau nhưng không thay thế trách nhiệm của tầng application và domain.
+In the MVC pattern, the concepts of **controller** and **view** are commonly used to describe two key responsibilities of the presentation layer. In real-world applications, there is also a channel-specific input receiver or adapter: an HTTP endpoint, a GUI event handler, or a CLI command handler. These components collaborate with one another without replacing the responsibilities of the application and domain layers.
 
-Sau bài học, bạn có thể phân biệt vai trò của controller, view và bộ tiếp nhận đầu vào; mô tả request đi từ HTTP, GUI hoặc CLI đến ca sử dụng; và quyết định phần xử lý nào thuộc tầng trình bày, phần nào cần giao cho application hoặc domain.
+After this lesson, you will be able to distinguish the roles of controller, view, and input receiver; describe how a request flows from HTTP, GUI, or CLI to a use case; and decide which processing belongs in the presentation layer and which should be delegated to the application or domain layer.
 
-## 1. Tầng trình bày làm nhiệm vụ gì?
+## 1. What Does the Presentation Layer Do?
 
-Tầng trình bày (presentation layer) xử lý ranh giới giao tiếp giữa ứng dụng với tác nhân bên ngoài. Tác nhân có thể là người dùng, một ứng dụng khác, một script tự động hoặc một thiết bị. Tầng này thường đảm nhận các việc sau:
+The presentation layer handles the communication boundary between the application and an external actor. The actor can be a human user, another application, an automated script, or a device. This layer typically takes responsibility for:
 
-- Tiếp nhận tương tác theo giao thức hoặc quy ước của kênh, chẳng hạn HTTP request, thao tác nhấn nút, lệnh terminal hoặc dữ liệu nhập từ bàn phím.
-- Phân tích và chuyển đổi dữ liệu đầu vào thành tham số, command hoặc query mà tầng application có thể sử dụng.
-- Thực hiện kiểm tra phù hợp với hình thức đầu vào, như trường bắt buộc, kiểu dữ liệu, cú pháp JSON, tham số dòng lệnh hoặc định dạng ngày.
-- Gọi ca sử dụng ở tầng application và nhận kết quả.
-- Chuyển kết quả thành dạng phù hợp với kênh: HTTP status và JSON, HTML, cập nhật thành phần GUI hoặc văn bản hiển thị trên terminal.
-- Trình bày lỗi theo cách người dùng hoặc hệ thống gọi có thể hiểu, đồng thời tránh làm lộ thông tin nội bộ.
+- Receiving interactions according to the channel's protocol or conventions, such as an HTTP request, a button click, a terminal command, or keyboard input.
+- Parsing and converting input data into parameters, commands, or queries that the application layer can use.
+- Performing validation appropriate to the input format, such as required fields, data types, JSON syntax, command-line arguments, or date formats.
+- Invoking the use case in the application layer and receiving the result.
+- Transforming the result into a form suitable for the channel: HTTP status and JSON, HTML, GUI component updates, or text displayed in the terminal.
+- Presenting errors in a way that the user or calling system can understand while avoiding exposing internal details.
 
-Tầng trình bày có thể thay đổi khi ứng dụng đổi từ giao diện server-rendered sang SPA, bổ sung ứng dụng di động hoặc cung cấp CLI. Các quy tắc nghiệp vụ cốt lõi không nên phải viết lại chỉ vì một kênh giao tiếp mới xuất hiện. Đó là lý do tầng trình bày thường đóng vai trò bộ chuyển đổi giữa giao thức bên ngoài và các ca sử dụng bên trong.
+The presentation layer can change when an application switches from a server-rendered UI to an SPA, adds a mobile app, or provides a CLI. Core business rules should not have to be rewritten just because a new communication channel appears. That is why the presentation layer typically acts as an adapter between external protocols and internal use cases.
 
-## 2. Controller, view và bộ tiếp nhận đầu vào
+## 2. Controller, View, and Input Receiver
 
-### Controller: điều phối một tương tác từ phía giao diện
+### Controller: Orchestrating an Interaction from the Interface Side
 
-**Controller** nhận một tương tác đã được bộ tiếp nhận định tuyến đến đúng handler, lấy dữ liệu cần thiết, gọi hành động hoặc truy vấn tương ứng ở tầng application, rồi quyết định cách phản hồi. Trong một ứng dụng web, controller thường là lớp có các endpoint như `GET /orders/{id}` hoặc `POST /orders`. Trong GUI, vai trò tương tự có thể nằm ở event handler hoặc controller của màn hình. Trong CLI, vai trò đó thường do command handler đảm nhận.
+The **controller** receives an interaction routed by the input receiver to the appropriate handler, extracts the required data, invokes the corresponding action or query in the application layer, and decides how to respond. In a web application, a controller is typically a class with endpoints such as `GET /orders/{id}` or `POST /orders`. In a GUI, a similar role may reside in an event handler or screen controller. In a CLI, that role is usually handled by a command handler.
 
-Controller thường chịu trách nhiệm:
+A controller is typically responsible for:
 
-- Đọc dữ liệu đầu vào đã được framework hoặc bộ tiếp nhận phân tích, chẳng hạn path variable, query parameter, request body hoặc sự kiện từ widget.
-- Chuyển dữ liệu giao diện thành input model của ca sử dụng; không để DTO HTTP hoặc đối tượng widget trở thành mô hình nghiệp vụ.
-- Gọi application service/use case và chuyển danh tính người gọi hoặc ngữ cảnh cần thiết theo hợp đồng.
-- Chọn kết quả trình bày: chuyển hướng, trả JSON, chọn view, cập nhật trạng thái màn hình hoặc in kết quả CLI.
-- Chuyển các kết quả và lỗi đã biết thành phản hồi phù hợp với kênh.
+- Reading input data already parsed by the framework or input receiver, such as path variables, query parameters, request bodies, or widget events.
+- Converting interface data into the use case's input model; preventing HTTP DTOs or widget objects from becoming business models.
+- Calling the application service/use case and passing caller identity or required context according to the contract.
+- Selecting the presentation outcome: redirecting, returning JSON, choosing a view, updating screen state, or printing CLI output.
+- Translating known results and errors into channel-appropriate responses.
 
-Controller có thể có logic điều phối nhỏ, nhưng không nên trở thành nơi chứa quy tắc như cách tính phí, điều kiện duyệt đơn hoặc trạng thái hợp lệ của một giao dịch. Những quy tắc đó cần được đặt ở application hoặc domain theo bản chất của chúng. Controller càng phụ thuộc vào cơ sở dữ liệu, framework persistence hay chi tiết nghiệp vụ thì càng khó tái sử dụng cùng ca sử dụng từ kênh khác.
+A controller may contain minor orchestration logic, but it should not become the place for rules such as fee calculation, order approval conditions, or valid states of a transaction. Those rules belong in the application or domain layer according to their nature. The more a controller depends on the database, persistence framework, or business details, the harder it becomes to reuse the same use case from another channel.
 
-### View: trình bày trạng thái và kết quả
+### View: Presenting State and Results
 
-**View** chịu trách nhiệm thể hiện dữ liệu cho người hoặc hệ thống tiêu thụ. View có thể là:
+The **view** is responsible for rendering data for a human or consuming system. A view can be:
 
-- Template HTML phía máy chủ như Thymeleaf, JSP hoặc một template engine khác.
-- Thành phần giao diện trên trình duyệt trong ứng dụng SPA, ví dụ component hiển thị danh sách đơn hàng.
-- Màn hình và widget trong ứng dụng desktop/mobile.
-- Đầu ra văn bản, bảng hoặc JSON được định dạng cho CLI.
+- A server-side HTML template such as Thymeleaf, JSP, or another template engine.
+- A browser UI component in an SPA, such as a component displaying a list of orders.
+- Screens and widgets in a desktop/mobile application.
+- Formatted text, tables, or JSON output for a CLI.
 
-View quyết định cách hiển thị: nhãn, thứ tự cột, định dạng ngày giờ, màu sắc, trạng thái loading, thông báo dễ hiểu và cách trình bày lỗi. View không nên tự quyết định một quy tắc nghiệp vụ. Ví dụ, view có thể ẩn nút “Hủy đơn” nếu dữ liệu quyền hoặc trạng thái cho biết thao tác không khả dụng; nhưng việc hủy đơn có hợp lệ tại thời điểm xử lý hay không vẫn phải được kiểm tra trong application/domain. Giao diện có thể lỗi thời, bị sửa hoặc bị gọi bỏ qua, nên không thể là nơi bảo vệ bất biến nghiệp vụ duy nhất.
+The view decides how to display information: labels, column ordering, date/time formatting, colors, loading states, user-friendly messages, and error presentation. The view should not decide a business rule on its own. For example, a view can hide a "Cancel order" button if permission or status data indicates the action is unavailable; however, whether cancelling the order is valid at processing time must still be checked in the application/domain layer. A UI can be outdated, modified, or bypassed, so it cannot be the sole guardian of business invariants.
 
-Trong API trả JSON, không nhất thiết có một template view riêng. Response DTO cùng serializer đóng vai trò biểu diễn kết quả cho client. Trong SPA, view có thể nằm hoàn toàn ở trình duyệt và backend chỉ cung cấp HTTP API. Do đó, “view” nên được hiểu theo trách nhiệm trình bày, không chỉ là một file HTML phía máy chủ.
+In a JSON-returning API, there does not necessarily have to be a separate view template. The response DTO together with the serializer plays the role of representing the result to the client. In an SPA, the view may live entirely in the browser while the backend only provides an HTTP API. Therefore, "view" should be understood as a presentation responsibility, not merely a server-side HTML file.
 
-### Bộ tiếp nhận hoặc adapter: kết nối một kênh với controller
+### Input Receiver or Adapter: Connecting a Channel to a Controller
 
-**Bộ tiếp nhận đầu vào** (input receiver, handler hoặc inbound adapter) là phần tích hợp với kênh cụ thể. Nó biết cách nhận dữ liệu theo giao thức hoặc framework, phân tích cú pháp, định tuyến và gọi controller/handler thích hợp. Tùy công nghệ, bộ tiếp nhận và controller có thể là hai thành phần riêng hoặc được framework kết hợp trong một lớp.
+An **input receiver** (handler or inbound adapter) is the part that integrates with a specific channel. It knows how to receive data according to the protocol or framework, parse syntax, route, and invoke the appropriate controller/handler. Depending on the technology, the input receiver and controller may be two separate components or combined by the framework into a single class.
 
-| Kênh | Bộ tiếp nhận thường gặp | Dạng đầu vào | Dạng phản hồi |
+| Channel | Common Input Receiver | Input Form | Response Form |
 |---|---|---|---|
-| HTTP | Web server, servlet container, router và endpoint adapter | Method, URL, header, body, cookie | Status, header, JSON, HTML hoặc redirect |
-| GUI | Event loop và event listener của toolkit | Click, nhập liệu, chọn mục, gesture | Cập nhật view, thông báo hoặc điều hướng |
-| CLI | Process entry point, command parser và command handler | Argument, option, stdin, environment | stdout, stderr, mã thoát và file đầu ra nếu có |
+| HTTP | Web server, servlet container, router, and endpoint adapter | Method, URL, header, body, cookie | Status, header, JSON, HTML, or redirect |
+| GUI | Toolkit event loop and event listener | Click, text input, item selection, gesture | View update, notification, or navigation |
+| CLI | Process entry point, command parser, and command handler | Argument, option, stdin, environment | stdout, stderr, exit code, and output file if any |
 
-Bộ tiếp nhận hiểu giao thức hoặc framework. Application service nên nhận một yêu cầu có ý nghĩa với ca sử dụng, không cần biết yêu cầu đó đến từ HTTP, nút bấm hay câu lệnh terminal.
+The input receiver understands the protocol or framework. The application service should receive a request that is meaningful to the use case, without needing to know whether that request came from HTTP, a button click, or a terminal command.
 
-## 3. Luồng HTTP trong ứng dụng Java/Spring
+## 3. HTTP Flow in a Java/Spring Application
 
-Giả sử người dùng gửi yêu cầu tạo đơn hàng bằng `POST /api/orders`. Một luồng thường gặp trong Spring MVC có thể diễn ra như sau:
+Suppose a user sends a request to create an order using `POST /api/orders`. A typical flow in Spring MVC can proceed as follows:
 
-1. Web server hoặc servlet container nhận kết nối HTTP và chuyển request vào ứng dụng.
-2. Các filter và thành phần hạ tầng liên quan có thể xử lý bảo mật, logging, CORS hoặc các mối quan tâm xuyên suốt.
-3. `DispatcherServlet` nhận request, tìm handler phù hợp dựa trên mapping.
-4. `OrderController` nhận DTO đã được bind từ request body; validation ở mức cấu trúc/định dạng có thể được kích hoạt.
-5. Controller chuyển dữ liệu thành input của `PlaceOrderUseCase` và gọi ca sử dụng ở tầng application.
-6. Application/domain thực thi quy tắc nghiệp vụ và trả kết quả hoặc lỗi đã xác định.
-7. Controller hoặc cơ chế xử lý lỗi chuyển kết quả thành response DTO, HTTP status và nội dung phản hồi. Message converter/serializer ghi response về client.
-8. View phía trình duyệt hiển thị kết quả hoặc thông báo phù hợp.
+1. The web server or servlet container accepts the HTTP connection and passes the request into the application.
+2. Filters and related infrastructure components may handle security, logging, CORS, or other cross-cutting concerns.
+3. `DispatcherServlet` receives the request and finds the matching handler based on mappings.
+4. `OrderController` receives the DTO bound from the request body; structural/format validation may be triggered.
+5. The controller converts the data into the input of `PlaceOrderUseCase` and invokes the use case in the application layer.
+6. The application/domain executes business rules and returns a defined result or error.
+7. The controller or error-handling mechanism converts the result into a response DTO, HTTP status, and response payload. The message converter/serializer writes the response back to the client.
+8. The browser-side view displays the result or appropriate message.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng / Browser
+    participant U as User / Browser
     participant H as HTTP receiver\nServer, filters, DispatcherServlet
     participant C as OrderController
     participant A as Application use case
     participant D as Domain
     participant V as Response view / JSON
     U->>H: POST /api/orders + JSON
-    H->>H: Nhận, lọc, định tuyến và bind request
-    H->>C: Gọi endpoint đã ánh xạ
-    C->>C: Kiểm tra cấu trúc và map input
+    H->>H: Receive, filter, route, and bind request
+    H->>C: Invoke mapped endpoint
+    C->>C: Validate structure and map input
     C->>A: PlaceOrder(command)
-    A->>D: Thực thi quy tắc đơn hàng
-    D-->>A: Kết quả nghiệp vụ
+    A->>D: Execute order rules
+    D-->>A: Business result
     A-->>C: Use-case result
-    C->>V: Map response DTO và status
+    C->>V: Map response DTO and status
     V-->>H: Serialize response
     H-->>U: HTTP response
 ```
 
-Trong Spring MVC, `DispatcherServlet` là front controller của framework: nó nhận request trong servlet pipeline và điều phối đến handler phù hợp. Một lớp có `@RestController` là endpoint/controller của ứng dụng. Không nên gộp mọi thành phần của HTTP stack thành một “controller” duy nhất khi phân tích trách nhiệm: web server, servlet container, filter, dispatcher và endpoint có thể có vai trò khác nhau.
+In Spring MVC, `DispatcherServlet` is the framework's front controller: it receives requests in the servlet pipeline and dispatches them to the appropriate handler. A class annotated with `@RestController` is an application endpoint/controller. When analyzing responsibilities, you should not lump every component of the HTTP stack into a single "controller": the web server, servlet container, filters, dispatcher, and endpoint can each have distinct roles.
 
-### Ví dụ controller mỏng với Spring MVC
+### Example of a Thin Controller with Spring MVC
 
-Ví dụ dưới đây cho thấy controller nhận DTO dành cho HTTP, gọi use case và trả response DTO. Tên interface và lớp use case chỉ minh họa hợp đồng ở tầng application.
+The example below shows a controller receiving an HTTP-specific DTO, calling a use case, and returning a response DTO. The interface and use case class names merely illustrate the application-layer contract.
 
 ```java
 public record CreateOrderRequest(
@@ -131,27 +131,27 @@ public class OrderController {
 }
 ```
 
-Ví dụ tập trung vào ranh giới trách nhiệm; các import, kiểu `PlaceOrderUseCase`, command và result được lược bớt. Controller không tự lưu entity, không tự tính giá và không quyết định quy tắc có thể đặt hàng. Nó chuyển hợp đồng HTTP sang hợp đồng của ca sử dụng rồi chuyển kết quả ngược lại thành response.
+The example focuses on responsibility boundaries; imports, the `PlaceOrderUseCase` type, command, and result are omitted. The controller does not persist entities itself, does not calculate prices itself, and does not decide the rules for whether an order can be placed. It translates the HTTP contract into the use case contract and then translates the result back into a response.
 
-### Kiểm tra đầu vào và xử lý lỗi
+### Input Validation and Error Handling
 
-Không phải mọi kiểm tra đều thuộc cùng một nơi:
+Not all checks belong in the same place:
 
-- **Kiểm tra giao thức/định dạng:** JSON có parse được không, path parameter có chuyển thành UUID được không, trường bắt buộc có hiện diện không, option CLI có hợp lệ không. Đây thường là trách nhiệm của bộ tiếp nhận hoặc tầng trình bày.
-- **Kiểm tra quy tắc ca sử dụng:** người gọi có quyền thực hiện thao tác này không, dữ liệu tham chiếu có tồn tại theo yêu cầu của ca sử dụng không, bước xử lý có thể thực hiện trong trạng thái hiện tại không. Thường thuộc application.
-- **Bất biến nghiệp vụ:** số lượng không âm, đơn hàng không thể chuyển từ trạng thái đã giao sang trạng thái mới không hợp lệ, tổng tiền tuân theo quy tắc tính toán. Thuộc domain hoặc thành phần nghiệp vụ phù hợp.
+- **Protocol/format validation:** Can the JSON be parsed, can the path parameter be converted to a UUID, are required fields present, are CLI options valid? This is typically the responsibility of the input receiver or presentation layer.
+- **Use-case rule validation:** Does the caller have permission to perform this operation, does referenced data exist as required by the use case, can the processing step be executed in the current state? This usually belongs in the application layer.
+- **Business invariants:** Non-negative quantities, an order cannot transition from shipped to an invalid new state, total amount follows calculation rules. These belong in the domain or the appropriate business component.
 
-Ví dụ, `@NotBlank` có thể phát hiện `customerId` rỗng trước khi gọi use case. Nhưng việc khách hàng đó có được phép đặt loại hàng cụ thể hay không là quy tắc của ứng dụng. Dù controller đã kiểm tra trước để cải thiện trải nghiệm, application/domain vẫn phải bảo vệ quy tắc khi được gọi từ một kênh khác hoặc khi trạng thái thay đổi giữa các bước.
+For example, `@NotBlank` can detect an empty `customerId` before calling the use case. However, whether that customer is allowed to order a specific category of goods is an application rule. Even if the controller validates early to improve the user experience, the application/domain must still enforce the rule when invoked from another channel or when state changes between steps.
 
-Với HTTP, lỗi đầu vào thường được ánh xạ thành `400 Bad Request`; tài nguyên không tồn tại có thể thành `404 Not Found`; xung đột trạng thái có thể thành `409 Conflict`; và thành công tạo tài nguyên thường dùng `201 Created`. Việc chọn status phụ thuộc hợp đồng API. Một `@ControllerAdvice` hoặc exception handler có thể gom logic ánh xạ lỗi để các controller không lặp lại. Không nên trả stack trace, câu SQL, token hoặc chi tiết nội bộ trong thông báo cho client.
+With HTTP, input errors are typically mapped to `400 Bad Request`; missing resources can become `404 Not Found`; state conflicts can become `409 Conflict`; and successful resource creation typically uses `201 Created`. Status selection depends on the API contract. A `@ControllerAdvice` or exception handler can centralize error mapping logic so controllers do not duplicate it. Stack traces, SQL statements, tokens, or internal details should not be returned in messages to the client.
 
-## 4. Cùng ca sử dụng qua GUI và CLI
+## 4. The Same Use Case via GUI and CLI
 
-Một ưu điểm của việc giữ tầng trình bày tách khỏi application là cùng một ca sử dụng có thể được gọi từ nhiều giao diện.
+One advantage of keeping the presentation layer separate from the application layer is that the same use case can be invoked from multiple interfaces.
 
-### GUI: sự kiện người dùng trở thành yêu cầu ứng dụng
+### GUI: User Events Become Application Requests
 
-Trong ứng dụng desktop JavaFX, người dùng nhập mã khách hàng rồi nhấn nút “Tạo đơn”. View hiển thị form và trạng thái; event handler nhận sự kiện, đọc giá trị từ form, tạo command và gọi use case. Kết quả được chuyển thành cập nhật giao diện.
+In a JavaFX desktop application, the user enters a customer ID and clicks the "Create Order" button. The view displays the form and status; the event handler receives the event, reads values from the form, creates a command, and calls the use case. The result is translated into UI updates.
 
 ```java
 createButton.setOnAction(event -> {
@@ -164,36 +164,36 @@ createButton.setOnAction(event -> {
                     messageLabel.setText(toUserMessage(error));
                     return;
                 }
-                messageLabel.setText("Đã tạo đơn " + result.orderId());
+                messageLabel.setText("Created order " + result.orderId());
             }));
 });
 ```
 
-Đây là ví dụ minh họa luồng, giả định use case trả về một kết quả bất đồng bộ. Trong ứng dụng thực tế, cần xử lý trạng thái đang gửi, tránh người dùng gửi lặp, quản lý vòng đời task và phân biệt lỗi mạng với lỗi nghiệp vụ. Event handler không nên tự chứa quy tắc tính tổng tiền hoặc cập nhật trực tiếp database.
+This is an illustrative flow example assuming the use case returns an asynchronous result. In a real application, you need to handle the submitting state, prevent duplicate user submissions, manage task lifecycles, and distinguish network errors from business errors. The event handler should not contain total-price calculation rules or update the database directly.
 
-View GUI có thể hiển thị cùng dữ liệu theo cách khác với HTTP: một bảng, hộp thoại xác nhận, trạng thái loading hoặc thông báo inline. Controller/event handler chịu trách nhiệm chuyển sự kiện thành lệnh, còn view tập trung trình bày và phản ánh trạng thái.
+A GUI view can display the same data differently from HTTP: a table, a confirmation dialog, a loading state, or an inline message. The controller/event handler is responsible for converting the event into a command, while the view focuses on presenting and reflecting state.
 
-### CLI: command handler tiếp nhận lệnh và trình bày kết quả
+### CLI: Command Handler Receives Commands and Presents Results
 
-Với CLI, bộ tiếp nhận phân tích tên lệnh, option và argument. Command handler kiểm tra cấu trúc tham số, tạo command của application và định dạng đầu ra. Ví dụ một lệnh có thể là:
+With a CLI, the input receiver parses the command name, options, and arguments. The command handler checks argument structure, constructs an application command, and formats the output. For example, a command might look like:
 
 ```text
 orders create --customer C-104 --product P-1 --product P-7
 ```
 
-Luồng xử lý có thể được biểu diễn như sau:
+The processing flow can be represented as follows:
 
 ```java
 int runCreateOrder(String customerId, List<String> productIds) {
     if (customerId == null || customerId.isBlank()) {
-        System.err.println("Thiếu mã khách hàng (--customer)");
+        System.err.println("Missing customer ID (--customer)");
         return 2;
     }
 
     try {
         var result = placeOrder.execute(
                 new PlaceOrderCommand(customerId, productIds));
-        System.out.println("Đã tạo đơn: " + result.orderId());
+        System.out.println("Created order: " + result.orderId());
         return 0;
     } catch (OrderRuleViolation ex) {
         System.err.println(toUserMessage(ex));
@@ -202,13 +202,13 @@ int runCreateOrder(String customerId, List<String> productIds) {
 }
 ```
 
-Mã thoát `0` thường biểu thị thành công; mã khác `0` báo có lỗi theo quy ước của CLI. Chi tiết mã thoát nên được định nghĩa ổn định nếu script khác sẽ gọi lệnh này. Với CLI dùng thư viện parser, framework sẽ đảm nhận một phần công việc phân tích option và hiển thị trợ giúp; command handler vẫn nên tập trung vào việc chuyển lệnh thành use case và trình bày kết quả.
+Exit code `0` typically indicates success; non-zero codes signal errors according to CLI conventions. Specific exit codes should be stably defined if other scripts will invoke this command. With a CLI using a parser library, the framework handles part of parsing options and displaying help; the command handler should still focus on translating the command into a use case and presenting the result.
 
-### Ba kênh, một hợp đồng application
+### Three Channels, One Application Contract
 
 ```mermaid
 flowchart TB
-    subgraph Channels["Các kênh trình bày"]
+    subgraph Channels["Presentation channels"]
         HTTP["HTTP endpoint / controller"]
         GUI["GUI event handler"]
         CLI["CLI command handler"]
@@ -221,49 +221,49 @@ flowchart TB
     UseCase --> Domain
 ```
 
-HTTP, GUI và CLI có thể dùng các DTO đầu vào khác nhau vì mỗi kênh có quy ước riêng. Chúng nên chuyển dữ liệu về một hợp đồng application có ý nghĩa nhất quán. Không nhất thiết phải ép cả ba kênh dùng chung một lớp request; điều cần chia sẻ là hành vi ca sử dụng và quy tắc nghiệp vụ.
+HTTP, GUI, and CLI may use different input DTOs because each channel has its own conventions. They should convert data into a consistently meaningful application contract. It is not necessary to force all three channels to share a single request class; what needs to be shared is the use case behavior and business rules.
 
-## 5. View và controller có phải luôn là hai lớp riêng?
+## 5. Do View and Controller Always Have to Be Two Separate Classes?
 
-Không. MVC là một cách tổ chức trách nhiệm, không bắt buộc mỗi khái niệm phải tương ứng đúng một class hoặc file. Trong ứng dụng server-rendered, controller có thể chọn template và truyền model cho view engine. Trong API JSON, response DTO cùng serializer có thể đảm nhiệm phần biểu diễn mà không có template riêng. Trong một component UI hiện đại, event handler và phần render có thể nằm gần nhau trong cùng component, nhưng vẫn nên phân biệt logic chuyển sự kiện với logic trình bày.
+No. MVC is a way of organizing responsibilities, not a requirement that every concept correspond to exactly one class or file. In a server-rendered application, a controller may select a template and pass a model to the view engine. In a JSON API, a response DTO together with a serializer may handle representation without a separate template. In a modern UI component, the event handler and rendering part may sit close together in the same component, though event-conversion logic should still be distinguished from presentation logic.
 
-Điều cần duy trì là ranh giới trách nhiệm:
+What must be maintained are the responsibility boundaries:
 
-- Thành phần nhận tương tác hiểu giao thức hoặc widget của kênh.
-- Thành phần điều phối tương tác gọi application use case.
-- Thành phần view biểu diễn dữ liệu và trạng thái cho người dùng.
-- Thành phần application/domain quyết định hành vi và quy tắc của hệ thống.
+- The component receiving the interaction understands the channel's protocol or widgets.
+- The component orchestrating the interaction invokes the application use case.
+- The view component represents data and state to the user.
+- The application/domain component decides the system's behavior and rules.
 
-Nếu một ứng dụng nhỏ gộp một số vai trò trong cùng lớp, hãy giữ lớp đó ở mức đơn giản và tránh để chi tiết giao diện lan vào nghiệp vụ. Khi view/controller phình to, có nhiều nhánh theo kênh hoặc khó kiểm thử, đó là tín hiệu nên tách rõ các trách nhiệm.
+If a small application combines several roles in the same class, keep that class simple and avoid letting UI details leak into business logic. When a view/controller bloats, has many channel-specific branches, or becomes hard to test, that is a signal to separate those responsibilities clearly.
 
-## 6. Kiểm thử tầng trình bày
+## 6. Testing the Presentation Layer
 
-Kiểm thử nên xác nhận hợp đồng của từng kênh và cách nó chuyển tiếp yêu cầu. Không cần kiểm thử lại toàn bộ quy tắc nghiệp vụ ở mọi controller nếu application/domain đã có kiểm thử riêng.
+Tests should verify each channel's contract and how it forwards requests. There is no need to re-test all business rules in every controller if the application/domain already has its own tests.
 
-| Thành phần | Điều nên kiểm tra | Ví dụ |
+| Component | What to Test | Example |
 |---|---|---|
-| HTTP receiver/controller | Mapping, bind dữ liệu, validation đầu vào, status, header, response DTO và lỗi được ánh xạ | Gửi JSON thiếu trường bắt buộc nhận `400`; yêu cầu hợp lệ gọi đúng use case và trả `201` |
-| View/template | Dữ liệu được hiển thị, trạng thái rỗng/loading/error, nội dung an toàn và định dạng | Danh sách đơn hàng hiển thị đúng trạng thái; nội dung người dùng nhập được escape phù hợp |
-| GUI handler | Sự kiện tạo đúng command, khóa thao tác khi đang gửi và phản ánh thành công/lỗi | Nhấn nút gọi use case một lần và cập nhật nhãn kết quả |
-| CLI handler | Parse argument, thông báo, stdout/stderr và mã thoát | Thiếu `--customer` in trợ giúp phù hợp và trả mã thoát lỗi |
-| Application/domain | Quy tắc và kết quả nghiệp vụ độc lập với giao thức | Đơn đã giao không thể bị hủy theo quy tắc hiện hành |
+| HTTP receiver/controller | Mapping, data binding, input validation, status, headers, response DTO, and mapped errors | Sending JSON missing a required field returns `400`; a valid request calls the right use case and returns `201` |
+| View/template | Data rendered, empty/loading/error states, safe content, and formatting | The order list displays the right status; user-entered content is properly escaped |
+| GUI handler | Event creates the right command, locks actions while submitting, and reflects success/error | Clicking the button calls the use case once and updates the result label |
+| CLI handler | Argument parsing, messages, stdout/stderr, and exit code | Missing `--customer` prints appropriate help and returns an error exit code |
+| Application/domain | Protocol-independent business rules and outcomes | A shipped order cannot be cancelled under current rules |
 
-Với Spring, `@WebMvcTest` và `MockMvc` có thể kiểm tra controller cùng cấu hình MVC mà không cần khởi động toàn bộ hệ thống. Có thể mock use case để xác nhận controller chuyển đúng input và response. Test application service nên kiểm tra hành vi nghiệp vụ với các collaborator phù hợp. Với GUI, test event handler hoặc component ở mức hành vi; với CLI, gọi command handler với argument giả lập và kiểm tra đầu ra/mã thoát. Một số luồng end-to-end vẫn hữu ích để kiểm tra việc tích hợp giữa các phần, nhưng không nên thay thế kiểm thử đơn vị và kiểm thử hợp đồng ở ranh giới.
+With Spring, `@WebMvcTest` and `MockMvc` can test controllers along with MVC configuration without starting the entire system. You can mock the use case to confirm the controller passes the right input and response. Application service tests should check business behavior with appropriate collaborators. For GUI, test event handlers or components at the behavioral level; for CLI, invoke the command handler with simulated arguments and check output/exit codes. Some end-to-end flows remain useful for checking integration across parts, but they should not replace unit and contract tests at the boundaries.
 
-## 7. Lỗi thiết kế thường gặp
+## 7. Common Design Mistakes
 
-1. **Đặt quy tắc nghiệp vụ trong controller.** Ví dụ controller tự tính chiết khấu hoặc cho phép hủy đơn dựa trên một điều kiện riêng. Khi thêm GUI hoặc CLI, quy tắc dễ bị sao chép và không nhất quán. Hãy chuyển quy tắc vào application/domain.
-2. **Để view tự truy cập repository.** View hoặc template gọi database làm giao diện phụ thuộc hạ tầng, khó kiểm thử và dễ tạo truy vấn ngoài kiểm soát. Hãy để use case lấy dữ liệu và cung cấp model phù hợp cho view.
-3. **Đưa DTO giao thức vào sâu trong nghiệp vụ.** `HttpServletRequest`, `ResponseEntity`, JavaFX `TextField` hoặc kiểu option của CLI không nên trở thành tham số của domain. Hãy map chúng thành input model có ý nghĩa với use case.
-4. **Tin rằng validation ở giao diện bảo vệ được nghiệp vụ.** Client có thể bỏ qua validation, gửi request trực tiếp hoặc dùng phiên bản giao diện cũ. Bất biến và quyền thực thi phải được kiểm tra ở phía tin cậy trong application/domain.
-5. **Để controller tự xử lý mọi loại lỗi.** Lặp lại mapping exception và status làm các endpoint không nhất quán. Dùng cơ chế xử lý lỗi chung khi phù hợp, nhưng vẫn giữ hợp đồng phản hồi rõ ràng.
-6. **Tạo một controller khổng lồ cho mọi kênh.** HTTP, GUI và CLI có vòng đời, kiểu dữ liệu và cách phản hồi khác nhau. Chúng có thể chia sẻ use case, nhưng adapter của từng kênh nên phản ánh đúng giao thức của nó.
-7. **Đồng nhất view với HTML.** API JSON, GUI desktop và CLI đều cần cách biểu diễn đầu ra. Hãy nhìn view như trách nhiệm trình bày, không giới hạn ở template web.
+1. **Placing business rules in the controller.** For example, the controller calculates discounts itself or allows order cancellation based on an ad-hoc condition. When adding a GUI or CLI, rules are easily duplicated and become inconsistent. Move rules into application/domain.
+2. **Letting the view access repositories directly.** Views or templates querying the database couple the UI to infrastructure, make testing difficult, and easily cause uncontrolled queries. Let the use case fetch data and provide an appropriate model to the view.
+3. **Passing protocol DTOs deep into business logic.** `HttpServletRequest`, `ResponseEntity`, JavaFX `TextField`, or CLI option types should not become domain parameters. Map them into an input model meaningful to the use case.
+4. **Assuming UI validation protects business logic.** Clients can bypass validation, send requests directly, or use an outdated UI version. Invariants and execution permissions must be checked on the trusted side in application/domain.
+5. **Letting controllers handle every error type individually.** Duplicating exception and status mapping makes endpoints inconsistent. Use a shared error-handling mechanism where appropriate while keeping the response contract clear.
+6. **Creating one giant controller for all channels.** HTTP, GUI, and CLI have different lifecycles, data types, and response mechanisms. They can share a use case, but each channel's adapter should reflect its own protocol.
+7. **Equating view with HTML.** JSON APIs, desktop GUIs, and CLIs all need output representation. View should be seen as a presentation responsibility, not limited to web templates.
 
-## 8. Cân nhắc khi thiết kế tầng trình bày
+## 8. Considerations When Designing the Presentation Layer
 
-Tách tầng trình bày rõ ràng giúp có thể thay giao diện, hỗ trợ nhiều kênh, kiểm thử hợp đồng đầu vào/đầu ra và giữ nghiệp vụ ít phụ thuộc framework. Đổi lại, nếu mọi trường đều phải đi qua nhiều lớp chuyển tiếp không có giá trị, mã sẽ dài và khó theo dõi. Không cần tạo interface hoặc class riêng cho từng thao tác đơn giản khi framework và cấu trúc hiện tại đã đủ rõ.
+Clearly separating the presentation layer makes it possible to swap interfaces, support multiple channels, test input/output contracts, and keep business logic minimally dependent on frameworks. On the other hand, if every field must pass through multiple forwarding classes that add no value, the code becomes verbose and hard to follow. There is no need to create separate interfaces or classes for every simple operation when the framework and current structure are already clear enough.
 
-Một cách thực tế là tạo ranh giới theo kênh ở bên ngoài và giữ use case dùng chung ở bên trong. Ví dụ, `OrderController`, `CreateOrderCommandHandler` của CLI và handler của màn hình GUI có thể cùng gọi `PlaceOrderUseCase`. Mỗi adapter chỉ làm phần chuyển đổi cần thiết cho kênh của nó. Nếu sau này có thêm kênh, nhóm chỉ cần bổ sung adapter và view tương ứng; các quy tắc nghiệp vụ không phải được chép lại.
+A practical approach is to establish channel boundaries on the outside while keeping shared use cases on the inside. For example, `OrderController`, a CLI `CreateOrderCommandHandler`, and a GUI screen handler can all invoke `PlaceOrderUseCase`. Each adapter performs only the conversion needed for its channel. If another channel is added later, the team only needs to add the corresponding adapter and view; business rules do not have to be copied.
 
-Khi xem xét một lớp có thuộc tầng trình bày hay không, hãy hỏi: nó có đang xử lý giao thức, sự kiện, định dạng hoặc cách hiển thị của một kênh cụ thể không? Nếu có, đó thường là trách nhiệm trình bày. Nếu nó điều phối một ca sử dụng xuyên suốt nhiều thành phần, hãy cân nhắc tầng application. Nếu nó xác định điều gì được phép theo quy tắc nghiệp vụ, hãy đặt quy tắc ở domain hoặc application theo bản chất. Phân biệt được các câu hỏi này giúp controller và view giữ đúng vai trò, đồng thời làm kiến trúc phân tầng dễ thay đổi hơn.
+When evaluating whether a class belongs to the presentation layer, ask: is it handling the protocol, events, formatting, or display behavior of a specific channel? If yes, it is usually a presentation responsibility. If it coordinates a use case across multiple components, consider the application layer. If it determines what is permitted according to business rules, place the rule in the domain or application layer according to its nature. Answering these questions keeps controllers and views in their proper roles and makes a layered architecture easier to evolve.

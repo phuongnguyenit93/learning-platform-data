@@ -1,33 +1,33 @@
-# Chọn theo annotation và siêu dữ liệu của chương trình
+# Selecting by Annotations and Program Metadata
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một **pointcut** trong Aspect-Oriented Programming (AOP) xác định những **join point** mà advice sẽ áp dụng. Ngoài lựa chọn theo tên, chữ ký, kiểu hoặc vị trí trong chương trình, nhiều cơ chế AOP cho phép chọn dựa trên **annotation** và các dạng **siêu dữ liệu (metadata)** khác. Đây là cách mô tả ý nghĩa của điểm can thiệp mà không phải gắn chặt pointcut với tên hàm.
+A **pointcut** in Aspect-Oriented Programming (AOP) specifies which **join points** an advice will apply to. Beyond selecting by name, signature, type, or program location, many AOP mechanisms allow selection based on **annotations** and other forms of **metadata**. This provides a way to describe the intent of an interception point without tightly coupling pointcuts to function names.
 
-Ví dụ, thay vì viết “chọn mọi phương thức có tên bắt đầu bằng `process`”, một nhóm phát triển có thể đặt marker `@Observed` lên những thao tác cần đo thời gian. Một pointcut thích hợp sau đó chọn những join point có metadata tương ứng.
+For example, instead of writing “select all methods whose name starts with `process`”, a team can place an `@Observed` marker on operations that need timing. An appropriate pointcut then selects join points carrying the corresponding metadata.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-1. Phân biệt **annotation là dữ liệu mô tả** với **pointcut là quy tắc chọn** và **advice là hành vi được thực thi**.
-2. Hiểu metadata có thể nằm trên **lớp, interface, phương thức, tham số, trường, constructor, annotation khác** hoặc đến từ hệ thống build/runtime.
-3. Xác định vai trò của `@Target`, `@Retention`, `@Inherited`, `@Repeatable`, quan hệ kế thừa và cơ chế reflection trong Java.
-4. Thiết kế biểu thức ghép giữa metadata với tên, kiểu, phạm vi chương trình và thông tin runtime mà vẫn kiểm soát được tập join point.
-5. Phân biệt **metadata ở declaration nào** với **matcher đang đọc declaration nào**, nhất là giữa interface và implementation, phương thức override hoặc method bridge.
-6. Hiểu những khác biệt giữa **matching tĩnh**, **matching động**, **proxy** và **weaving**, cùng cách kiểm thử phần được chọn và phần phải loại trừ.
+1. Distinguish **annotations as descriptive data** from **pointcuts as selection rules** and **advice as executed behavior**.
+2. Understand that metadata can reside on **classes, interfaces, methods, parameters, fields, constructors, other annotations**, or come from build/runtime systems.
+3. Identify the roles of `@Target`, `@Retention`, `@Inherited`, `@Repeatable`, inheritance relationships, and Java reflection mechanisms.
+4. Design composite expressions combining metadata with names, types, program scope, and runtime info while keeping the join point set under control.
+5. Distinguish **which declaration holds metadata** from **which declaration the matcher inspects**, especially across interfaces vs. implementations, overridden methods, and bridge methods.
+6. Understand the differences among **static matching**, **dynamic matching**, **proxies**, and **weaving**, along with how to test both what should be selected and what must be excluded.
 
-Đây là kiến thức về **AOP nói chung**. Các ví dụ Java 17 dùng annotation và reflection để minh họa cơ chế; không có một cú pháp pointcut áp dụng được cho mọi công cụ AOP.
+This knowledge applies to **AOP in general**. The Java 17 examples use annotations and reflection to illustrate the mechanics; no single pointcut syntax applies to every AOP tool.
 
-## 1. Khái niệm nền tảng: ba vai trò không được đánh đồng
+## 1. Foundational concepts: three roles not to conflate
 
-| Thành phần | Câu hỏi trả lời | Minh họa |
+| Component | Question answered | Illustration |
 | --- | --- | --- |
-| **Annotation / metadata** | Một phần của chương trình được mô tả bằng thông tin gì? | Phương thức `submit` được đánh dấu `@Observed`. |
-| **Join point** | Sự kiện can thiệp có thể xuất hiện ở đâu trong luồng chạy? | Một lần thực thi hoặc một lần gọi `submit`, tùy mô hình AOP. |
-| **Pointcut** | Trong các join point khả dụng, chọn những điểm nào? | Chỉ chọn execution của phương thức có marker `@Observed`. |
-| **Advice** | Khi điểm được chọn xảy ra thì làm gì? | Đo latency, thêm correlation ID, ghi kết quả. |
-| **Weaving / interception** | Làm sao advice thực sự được kết hợp với chương trình? | Proxy, biến đổi mã, instrumentation hoặc một cơ chế khác. |
+| **Annotation / metadata** | What descriptive information is attached to a program element? | Method `submit` is marked `@Observed`. |
+| **Join point** | Where in the execution flow can an interception event occur? | An execution or a call of `submit`, depending on the AOP model. |
+| **Pointcut** | Among available join points, which ones are selected? | Select only executions of methods carrying `@Observed`. |
+| **Advice** | When a selected point occurs, what happens? | Measure latency, attach correlation ID, record outcome. |
+| **Weaving / interception** | How is advice actually combined with the program? | Proxy, code transformation, instrumentation, or another mechanism. |
 
-**Annotation không tự thực thi hành vi.** Trong Java, khai báo:
+**An annotation does not execute behavior on its own.** In Java, the declaration:
 
 ```java
 @Observed
@@ -36,46 +36,46 @@ void submit() {
 }
 ```
 
-không tự tạo log, đo thời gian hay đổi luồng chạy. Phải có **thành phần đọc marker**, quy tắc chọn điểm và cơ chế thực thi advice. Các công cụ có thể đánh giá annotation khi build, khi nạp lớp hoặc khi runtime; metadata chỉ tạo **cơ sở lựa chọn**.
+does not automatically produce logs, measure time, or alter control flow. There must be a **component reading the marker**, a point-selection rule, and an advice execution mechanism. Tools may evaluate annotations at build time, class-load time, or runtime; metadata merely provides the **basis for selection**.
 
-Nói cách khác:
+In other words:
 
 ```text
-metadata trên mã
+metadata on code
        |
        v
-pointcut đọc/diễn giải metadata
+pointcut reads/interprets metadata
        |
        v
-lọc join point trong tập được công cụ hỗ trợ
+filters join points within the tool-supported set
        |
        v
-cơ chế AOP kích hoạt advice ở lượt thực thi phù hợp
+AOP mechanism triggers advice at matching executions
 ```
 
-Không có bước nào tự bảo đảm các bước còn lại. Ví dụ, matcher có thể chọn đúng phương thức theo marker nhưng lời gọi đi thẳng vào target và bỏ qua proxy nên không có advice.
+No single step automatically guarantees the rest. For instance, a matcher may properly select a method by marker, yet a call going straight to the target bypasses the proxy so no advice runs.
 
-## 2. “Siêu dữ liệu của chương trình” rộng hơn một annotation
+## 2. “Program metadata” is broader than a single annotation
 
-**Metadata** là thông tin mô tả chương trình hoặc phần tử của chương trình, không nhất thiết là logic trực tiếp xử lý nghiệp vụ. Trong nhiều ngôn ngữ, metadata có thể bao gồm:
+**Metadata** is information describing a program or program element, not necessarily direct business logic. In many languages, metadata can include:
 
-- **Annotation / attribute / decorator metadata:** marker, tên chính sách, mức độ quan sát, nhãn kỹ thuật.
-- **Kiểu và chữ ký:** tên lớp, interface đã cài đặt, tên method, kiểu tham số và return, visibility, modifier.
-- **Cấu trúc sở hữu:** package, namespace, module, kiểu khai báo, quan hệ kế thừa và override.
-- **Thông tin build hoặc bytecode:** annotation, cờ compiler, mã sinh, các metadata có thể xuất hiện ở tầng biên dịch nhưng không có ở runtime.
-- **Quy ước hoặc registry bên ngoài:** cấu hình được gắn tới các loại và phương thức; có thể được engine AOP nạp thành một tập quy tắc.
+- **Annotation / attribute / decorator metadata:** markers, policy names, observability levels, technical labels.
+- **Types and signatures:** class names, implemented interfaces, method names, parameter and return types, visibility, modifiers.
+- **Ownership structure:** package, namespace, module, declaring type, inheritance and override relationships.
+- **Build or bytecode info:** annotations, compiler flags, generated code, metadata that may exist at compile time but not at runtime.
+- **External conventions or registries:** configuration mapped to types and methods; may be loaded by an AOP engine as a rule set.
 
-Không phải mọi thứ ở trên là *annotation*, và cũng không phải công cụ AOP nào cho phép dùng tất cả làm điều kiện pointcut. Vì vậy cần xác định chính xác **nguồn metadata**, **vị trí lưu**, **thời điểm nó còn tồn tại** và **cách matcher truy cập**.
+Not everything above is an *annotation*, and not every AOP tool allows all of them as pointcut conditions. Therefore, accurately identify the **metadata source**, **storage location**, **lifetime across stages**, and **how the matcher accesses it**.
 
-### 2.1. Marker và annotation có thuộc tính
+### 2.1. Markers and annotations with attributes
 
-Một marker rỗng chỉ biểu thị có/không:
+An empty marker expresses only presence/absence:
 
 ```java
 @interface Observed {}
 ```
 
-Một annotation có thuộc tính mang thêm dữ liệu:
+An annotation with attributes carries extra data:
 
 ```java
 @interface Observed {
@@ -84,39 +84,39 @@ Một annotation có thuộc tính mang thêm dữ liệu:
 }
 ```
 
-Ví dụ `@Observed(operation = "checkout", sampleRate = 10)` chứa metadata. Cơ chế AOP có thể dùng sự **hiện diện của annotation** làm điều kiện chọn, hoặc nếu được hỗ trợ thì **đọc thuộc tính** để cấu hình advice. Một số công cụ cho phép bind annotation vào tham số advice; một số đòi code tự tra cứu.
+For example, `@Observed(operation = "checkout", sampleRate = 10)` holds metadata. An AOP mechanism may use the **presence of the annotation** as a selection condition, or if supported, **read its attributes** to configure advice. Some tools let you bind the annotation into an advice parameter; others require code to look it up manually.
 
-Không nên dùng thuộc tính annotation để cất thông tin nhạy cảm hoặc dữ liệu thay đổi theo từng request. Metadata khai báo thường là **cấu hình tương đối tĩnh**, còn dữ liệu request/transaction là **ngữ cảnh runtime**.
+Do not use annotation attributes to store sensitive information or data that changes per request. Declarative metadata is typically **relatively static configuration**, whereas request/transaction data is **runtime context**.
 
-### 2.2. Quy tắc lựa chọn dựa trên ý nghĩa
+### 2.2. Selection rules based on semantic intent
 
-Ví dụ, xét hai cách mô tả:
+For example, consider two ways to describe selection:
 
 ```text
-Cách theo quy ước tên:
+Naming-convention approach:
   methodNameStartsWith("save")
 
-Cách theo ý nghĩa:
+Semantic-intent approach:
   methodHasAnnotation("Observed")
 ```
 
-Cách thứ hai hữu ích khi method tên khác nhau nhưng cùng cần một chính sách kỹ thuật, chẳng hạn `send`, `save`, `publish`. Nó giúp người viết method **công bố điểm áp dụng có chủ đích**. Song marker cũng tạo trách nhiệm: ai phải gắn marker, việc bỏ marker có được review không, và quy tắc kế thừa có khiến một method không mong đợi bị chọn hay không?
+The second approach is helpful when differently named methods share a technical policy, such as `send`, `save`, and `publish`. It lets the method author **explicitly declare intended application points**. Yet markers also create responsibilities: who must apply the marker, is marker removal reviewed, and could inheritance rules cause an unexpected method to be selected?
 
-### 2.3. Annotation không phải bất biến nghiệp vụ
+### 2.3. Annotations are not business invariants
 
-Gắn `@RequireOwnership` lên một method không tự chứng minh tất cả đường cập nhật dữ liệu đều được bảo vệ. Nếu kiểm tra quyền phụ thuộc chủ sở hữu tài liệu, trạng thái bản ghi hoặc luồng nhiều bước, bất biến cần được đảm bảo ở biên tin cậy và logic nghiệp vụ. AOP có thể giúp áp một chính sách kỹ thuật đã định nghĩa rõ, nhưng metadata + pointcut có thể không bao phủ mọi đường gọi.
+Putting `@RequireOwnership` on a method does not by itself prove every data update path is protected. If permission checks depend on document ownership, record state, or multi-step flows, invariants must be enforced at trusted boundaries and in business logic. AOP can help apply a clearly defined technical policy, but metadata + pointcuts may not cover every call path.
 
-## 3. Annotation trong Java: Target, Retention và phạm vi khai báo
+## 3. Annotations in Java: Target, Retention, and declaration scope
 
-Trên Java, `@interface` khai báo một annotation type. Ba nhóm câu hỏi cần tách biệt:
+In Java, `@interface` declares an annotation type. Three groups of questions should be kept separate:
 
-1. **Annotation được phép đặt ở đâu?** Do `@Target` quy định nếu có.
-2. **Annotation tồn tại ở giai đoạn nào?** Do `@Retention` quy định.
-3. **Công cụ AOP kiểm tra annotation ở declaration nào và tại thời điểm nào?** Do engine/matcher và đường chạy quyết định.
+1. **Where may the annotation be placed?** Governed by `@Target` if present.
+2. **At which stages does the annotation exist?** Governed by `@Retention`.
+3. **On which declaration and at what time does the AOP tool check the annotation?** Decided by the engine/matcher and execution path.
 
-### 3.1. `@Target`: nơi annotation có thể được dùng
+### 3.1. `@Target`: where an annotation can be used
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -126,23 +126,23 @@ import java.lang.annotation.Target;
 @interface Observed {}
 ```
 
-Marker trên có thể đặt ở **type declaration** và **method declaration**. Java còn có các phần tử như `FIELD`, `PARAMETER`, `CONSTRUCTOR`, `ANNOTATION_TYPE`, `TYPE_USE`, `TYPE_PARAMETER`, `PACKAGE`, `MODULE` và `RECORD_COMPONENT` (tùy phiên bản). Được phép đặt annotation tại một phần tử **không đồng nghĩa** một engine AOP có join point tương ứng với phần tử đó.
+The marker above can be placed on **type declarations** and **method declarations**. Java also defines elements like `FIELD`, `PARAMETER`, `CONSTRUCTOR`, `ANNOTATION_TYPE`, `TYPE_USE`, `TYPE_PARAMETER`, `PACKAGE`, `MODULE`, and `RECORD_COMPONENT` (depending on version). Being allowed on an element **does not mean** an AOP engine has a corresponding join point for that element.
 
-Ví dụ, `@Target(FIELD)` cho phép đánh dấu trường, nhưng một interface dynamic proxy không tự chặn thao tác đọc/ghi field. Muốn chọn **field-access join point**, công cụ phải hỗ trợ loại điểm này cùng cách weaving thích hợp.
+For example, `@Target(FIELD)` allows marking a field, yet an interface dynamic proxy does not automatically intercept field reads/writes. Selecting **field-access join points** requires tool support for that join point kind along with suitable weaving.
 
-Nếu không khai báo `@Target`, annotation có thể được áp lên các loại declaration trong phạm vi quy tắc Java; điều đó không tạo bảo đảm về khả năng matching hoặc interception của AOP.
+If `@Target` is omitted, an annotation may be applied to declaration kinds within Java's rules; that offers no guarantee of AOP matching or interception capability.
 
-### 3.2. `@Retention`: SOURCE, CLASS và RUNTIME
+### 3.2. `@Retention`: SOURCE, CLASS, and RUNTIME
 
-| Chính sách | Đặc điểm | Hệ quả với pointcut |
+| Policy | Characteristics | Consequence for pointcuts |
 | --- | --- | --- |
-| `RetentionPolicy.SOURCE` | Metadata được dùng ở source rồi bị compiler loại khỏi class file. | Không thể dựa vào reflection runtime để đọc trực tiếp annotation này từ class đã biên dịch. Công cụ phân tích source có thể sử dụng nó trước đó. |
-| `RetentionPolicy.CLASS` | Metadata được ghi trong class file, nhưng Java reflection không bắt buộc trả về annotation đó ở runtime. | Công cụ đọc/biến đổi bytecode có thể dùng; matcher chỉ dùng reflection runtime không nên trông đợi nó. |
-| `RetentionPolicy.RUNTIME` | Metadata có thể được đọc qua reflection ở runtime. | Thích hợp cho ví dụ runtime proxy/reflective matcher. |
+| `RetentionPolicy.SOURCE` | Metadata is used in source and discarded by the compiler from class files. | Cannot rely on runtime reflection to read this annotation directly from compiled classes. Source-analysis tools can use it beforehand. |
+| `RetentionPolicy.CLASS` | Metadata is recorded in class files, though Java reflection is not required to return it at runtime. | Bytecode reading/transformation tools can use it; runtime-reflection-only matchers should not expect it. |
+| `RetentionPolicy.RUNTIME` | Metadata can be read via reflection at runtime. | Suitable for runtime proxy/reflective matcher examples. |
 
-**Mặc định của annotation Java khi không có `@Retention` là `RetentionPolicy.CLASS`.** Nếu thiết kế matcher bằng `Method.getAnnotation(...)` hoặc `isAnnotationPresent(...)`, cần annotation có `RUNTIME` retention ở vị trí đang đọc. Không nên suy rằng metadata không đọc được qua reflection thì vô dụng cho **mọi** công cụ AOP: các công cụ hoạt động ở compile/load time có thể xét cấu trúc class file hoặc source.
+**The default for a Java annotation without `@Retention` is `RetentionPolicy.CLASS`.** If designing a matcher using `Method.getAnnotation(...)` or `isAnnotationPresent(...)`, the annotation needs `RUNTIME` retention at the location being inspected. Do not conclude that metadata unreadable via reflection is useless to **all** AOP tools: compile-time or load-time tools can inspect class-file structures or source.
 
-Ví dụ marker runtime:
+Example runtime marker:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -157,17 +157,17 @@ import java.lang.annotation.Target;
 }
 ```
 
-Đoạn trên là **khai báo annotation để dùng cùng mã khác**; bản thân nó không phải một chương trình độc lập có `main`.
+The snippet above is an **annotation declaration intended for use with other code**; by itself it is not a standalone program with `main`.
 
-### 3.3. Một annotation xuất hiện ở đúng vị trí chưa chắc đúng pointcut
+### 3.3. An annotation in the right place does not guarantee the right pointcut
 
-`@Traced` trên một method không tự có nghĩa “mọi method call tương ứng được bắt”. Nếu pointcut chọn **method execution**, loại sự kiện được xét có thể khác với **method call**. Nếu công cụ chỉ chặn lời gọi qua proxy, có annotation vẫn không khiến lời gọi trực tiếp target chạy advice.
+`@Traced` on a method does not automatically mean “every corresponding method call is intercepted”. If a pointcut selects **method execution**, the event kind examined differs from **method call**. If a tool only intercepts calls via a proxy, having an annotation still does not make direct calls to the target run advice.
 
-Bất kỳ kết luận nào về độ phủ đều cần xác nhận **join-point kind + vị trí metadata + matcher + đường interception**.
+Any conclusion about coverage must verify **join-point kind + metadata location + matcher + interception path**.
 
-## 4. Khác biệt giữa annotation trên method và annotation trên type
+## 4. Difference between method annotations and type annotations
 
-Xét:
+Consider:
 
 ```java
 @Observed
@@ -177,16 +177,16 @@ class ImportService {
 }
 ```
 
-Có hai cách thiết kế pointcut rất khác:
+There are two very different pointcut designs:
 
-- **Chọn method được annotation trực tiếp:** matcher hỏi chính declaration của `importFile` có `@Observed` không. Nếu chỉ có marker ở class, một phép tra cứu `Method.getAnnotation(Observed.class)` đơn giản thường **không** trả về marker của class.
-- **Chọn method nằm trong type có annotation:** matcher hỏi *declaring type* hoặc **runtime target type** có marker `@Observed` không. Khi đó có thể chọn cả `importFile` và `validate` theo quy tắc của matcher.
+- **Select directly annotated methods:** the matcher asks whether `importFile`'s own declaration has `@Observed`. If the marker is only on the class, a simple `Method.getAnnotation(Observed.class)` lookup usually **does not** return the class marker.
+- **Select methods within an annotated type:** the matcher asks whether the *declaring type* or **runtime target type** has `@Observed`. That can select both `importFile` and `validate` per the matcher's rules.
 
-Hai câu hỏi này khác nhau. Đặt annotation ở class thường mang ngữ nghĩa **một nhóm method cùng thuộc chính sách**, nhưng không mặc nhiên là hành vi của mọi engine. Cần xác nhận matcher xét type khai báo, hierarchy, interface hay runtime class.
+These two questions are different. Placing an annotation on a class often conveys **a group of methods sharing a policy**, though it is not automatically the behavior of every engine. Confirm whether the matcher checks the declaring type, hierarchy, interfaces, or runtime class.
 
-### 4.1. Annotation trên interface và implementation
+### 4.1. Annotations on interfaces and implementations
 
-Xét:
+Consider:
 
 ```java
 interface FileApi {
@@ -200,32 +200,32 @@ class FileService implements FileApi {
 }
 ```
 
-Trên Java reflection thông thường, `FileApi.class.getMethod("save")` và `FileService.class.getMethod("save")` là **hai đối tượng `Method` mô tả hai declaration khác nhau**. `getAnnotation(Traced.class)` trên method của implementation không tự lấy annotation đã đặt ở method interface.
+In standard Java reflection, `FileApi.class.getMethod("save")` and `FileService.class.getMethod("save")` are **two `Method` objects describing two different declarations**. Calling `getAnnotation(Traced.class)` on the implementation's method does not automatically retrieve an annotation placed on the interface's method.
 
-Vì vậy:
+Therefore:
 
-- Matcher xem **interface method** có thể thấy `@Traced`.
-- Matcher xem **implementation method** có thể không thấy annotation nếu chỉ đặt marker trên interface.
-- Một công cụ AOP có thể chủ động duyệt interface/implementation rồi hợp nhất metadata; đó là **khả năng riêng của công cụ**, không phải mặc định của Java reflection.
-- Một proxy theo interface thường nhận method mô tả lời gọi qua **interface**; một cơ chế weaving có thể dùng loại metadata khác.
+- A matcher inspecting the **interface method** can see `@Traced`.
+- A matcher inspecting the **implementation method** may miss the annotation if the marker is only on the interface.
+- An AOP tool may proactively traverse interfaces/implementations and merge metadata; that is a **tool-specific capability**, not default Java reflection behavior.
+- An interface-based proxy typically receives `Method` objects describing calls through the **interface**; a weaving mechanism may use different metadata.
 
-**Quy tắc học tập:** Luôn hỏi “annotation đặt ở đâu?” và “pointcut đọc `Method` hoặc `Class` nào?” trước khi kết luận đã chọn hay chưa.
+**Study rule:** Always ask “where is the annotation placed?” and “which `Method` or `Class` does the pointcut inspect?” before concluding whether it matches.
 
-### 4.2. Overload, override và generic bridge method
+### 4.2. Overloads, overrides, and generic bridge methods
 
-Method `save(String)` và `save(byte[])` là hai declaration khác nhau. Đánh dấu một overload không tự đánh dấu overload còn lại.
+`save(String)` and `save(byte[])` are two separate declarations. Annotating one overload does not annotate the other.
 
-Khi override, annotation đặt trên method ở superclass hoặc interface không tự được kế thừa theo quy tắc `@Inherited` dành cho **class-level annotation**. Một công cụ có thể định nghĩa chiến lược riêng để tìm marker trên method bị override.
+When overriding, annotations placed on a superclass or interface method are not automatically inherited under the `@Inherited` rule meant for **class-level annotations**. A tool may define its own strategy for locating markers on overridden methods.
 
-Với generics và *type erasure*, Java compiler có thể tạo **bridge method** để đảm bảo dispatch. Matcher dựa vào reflection/bytecode có thể gặp method synthetic hoặc bridge. Để tránh chọn sai hoặc xử lý trùng, cần hiểu engine có bỏ qua, ánh xạ hoặc chuẩn hóa bridge method không; thử nghiệm bằng generic interface nếu phạm vi quan trọng.
+With generics and *type erasure*, the Java compiler can generate **bridge methods** to preserve dispatch. Reflection/bytecode matchers may encounter synthetic or bridge methods. To avoid wrong selection or duplicate processing, understand whether the engine ignores, maps, or normalizes bridge methods; test with generic interfaces when scope is critical.
 
-## 5. `@Inherited`, `@Repeatable` và meta-annotation: các giới hạn tinh tế
+## 5. `@Inherited`, `@Repeatable`, and meta-annotations: subtle limits
 
-### 5.1. `@Inherited` chỉ áp dụng theo quy tắc class-level
+### 5.1. `@Inherited` applies only under class-level rules
 
-Java cung cấp `@Inherited` để biểu thị một annotation **trên class** có thể được class con kế thừa khi truy vấn annotation bằng cơ chế Java reflection phù hợp.
+Java provides `@Inherited` to indicate that an annotation **on a class** can be inherited by subclasses when queried through appropriate Java reflection mechanisms.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 import java.lang.annotation.Inherited;
@@ -242,23 +242,23 @@ class BaseService {}
 class ChildService extends BaseService {}
 ```
 
-Trong ví dụ, `ChildService.class.isAnnotationPresent(AuditedType.class)` có thể trả về `true` theo quy tắc `@Inherited`. Tuy nhiên:
+In this example, `ChildService.class.isAnnotationPresent(AuditedType.class)` can return `true` under `@Inherited` rules. However:
 
-- `@Inherited` **không** làm annotation trên method tự động kế thừa sang method override.
-- Quy tắc kế thừa này liên quan tới **superclass**, không có nghĩa annotation ở một interface tự động thành class annotation ở lớp cài interface.
-- Matcher của một công cụ AOP có thể dùng phép tìm annotation riêng khác với `Class.getAnnotation`; cần kiểm tra hợp đồng.
+- `@Inherited` **does not** cause method annotations to be automatically inherited by overriding methods.
+- This inheritance rule relates to **superclasses**, meaning annotations on an interface do not automatically become class annotations on implementing classes.
+- An AOP tool's matcher may use custom lookup logic differing from `Class.getAnnotation`; check its contract.
 
-### 5.2. `@Repeatable`: một declaration có thể có nhiều annotation cùng loại
+### 5.2. `@Repeatable`: a single declaration can carry multiple annotations of the same type
 
-Java cho phép loại annotation được `@Repeatable` xuất hiện nhiều lần với một container annotation. Ví dụ một method có thể mang hai nhãn kỹ thuật khác nhau để mô tả hai nhóm quan sát.
+Java allows an annotation marked `@Repeatable` to appear multiple times via a container annotation. For example, a method might carry two distinct technical tags describing two observation groups.
 
-Với reflection, `getAnnotationsByType(SomeAnnotation.class)` là API thích hợp để thu thập các annotation cùng loại được lặp theo hợp đồng của Java; chỉ dùng `getAnnotation` có thể bỏ qua cách biểu diễn qua container trong một số tình huống. Khi công cụ AOP chọn theo “có annotation” và annotation ấy repeatable, cần xác minh matcher hiểu **container và các phần tử bên trong** thế nào.
+With reflection, `getAnnotationsByType(SomeAnnotation.class)` is the appropriate API for collecting repeated annotations per Java's contract; calling only `getAnnotation` can miss the container representation in some situations. When an AOP tool selects by “has annotation” and that annotation is repeatable, verify how the matcher interprets **the container and its inner elements**.
 
-Không được suy “hai annotation cùng loại = advice chạy hai lần”: việc có nhiều marker là thông tin, còn số advice được kích hoạt phụ thuộc **pointcut, cấu hình và từng occurrence**.
+Do not assume “two annotations of the same type = advice runs twice”: having multiple markers is data, whereas the number of advice activations depends on **the pointcut, configuration, and each occurrence**.
 
-### 5.3. Meta-annotation: annotation mô tả annotation khác
+### 5.3. Meta-annotations: annotations describing other annotations
 
-Một annotation có thể được gắn lên **annotation type** để thể hiện phân loại:
+An annotation can be placed on an **annotation type** to express classification:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -276,39 +276,39 @@ import java.lang.annotation.Target;
 @interface Counted {}
 ```
 
-Method gắn `@Counted` **không mặc nhiên có trực tiếp `@ObservabilityMarker`** theo phép `method.isAnnotationPresent(ObservabilityMarker.class)`. Một matcher muốn nhận diện meta-annotation phải đọc các annotation được gắn trên method, rồi kiểm tra annotation type của chúng có marker `@ObservabilityMarker` hay không, hoặc dùng API chuyên biệt nếu công cụ cung cấp.
+A method annotated with `@Counted` **does not automatically carry `@ObservabilityMarker` directly** according to `method.isAnnotationPresent(ObservabilityMarker.class)`. A matcher wanting to recognize meta-annotations must inspect the annotations on the method and check whether their annotation types carry `@ObservabilityMarker`, or use a dedicated API if provided by the tool.
 
-Một số engine AOP hỗ trợ meta-annotation/composed annotation; một số chỉ tìm annotation trực tiếp. Đây là khác biệt có ý nghĩa về **mô hình matching**, không chỉ cách đặt tên marker.
+Some AOP engines support meta-annotations/composed annotations; others check only direct annotations. This is a meaningful difference in the **matching model**, not merely marker naming.
 
-## 6. Chọn điểm theo metadata: bốn cấp độ phổ biến
+## 6. Selecting points by metadata: four common levels
 
-Bốn kiểu lựa chọn dưới đây có thể được hỗ trợ riêng rẽ hoặc kết hợp, tùy công cụ.
+The four selection patterns below may be supported individually or combined, depending on the tool.
 
-### Cấp 1: Chọn theo sự hiện diện của annotation
+### Level 1: Selecting by annotation presence
 
-Giả mã:
+Pseudocode:
 
 ```text
 methodExecution
 AND methodHasAnnotation("Observed")
 ```
 
-Chỉ chọn những occurrence method execution mà matcher nhận diện marker phù hợp. Với static matching, engine có thể xác định từ chữ ký/bytecode trước; với runtime matching, nó có thể tra cứu reflective metadata.
+Selects only method execution occurrences where the matcher identifies the appropriate marker. With static matching, the engine can determine this from signature/bytecode upfront; with runtime matching, it can query reflective metadata.
 
-### Cấp 2: Chọn theo thuộc tính annotation
+### Level 2: Selecting by annotation attributes
 
-Giả mã:
+Pseudocode:
 
 ```text
 methodHasAnnotation("Observed")
 AND annotationAttribute("category") == "io"
 ```
 
-Không phải DSL nào cũng có phép so sánh thuộc tính trực tiếp. Một cách khác là bind annotation instance vào advice để policy đọc giá trị `category`. Cần phân biệt **điều kiện chọn điểm** với **dữ liệu cấu hình hành vi advice sau khi đã chọn**.
+Not every DSL offers direct attribute comparisons. Another approach is binding the annotation instance into advice so the policy reads `category`. Distinguish **point-selection conditions** from **configuration data for advice behavior after selection**.
 
-### Cấp 3: Ghép annotation với kiểu, tên và phạm vi
+### Level 3: Combining annotations with types, names, and scopes
 
-Giả mã:
+Pseudocode:
 
 ```text
 methodExecution
@@ -316,37 +316,37 @@ AND (methodHasAnnotation("Observed") OR typeHasAnnotation("MonitoredType"))
 AND NOT belongsToModule("internal.instrumentation")
 ```
 
-Dấu ngoặc làm rõ phạm vi loại trừ: nếu viết `A OR (B AND NOT C)` thay vì `(A OR B) AND NOT C`, một nhánh có thể bỏ qua điều kiện cấm. Khi quy tắc có **OR + NOT**, cần có negative tests cho mọi nhánh.
+Parentheses clarify exclusion scope: writing `A OR (B AND NOT C)` instead of `(A OR B) AND NOT C` lets one branch bypass the exclusion condition. When rules mix **OR + NOT**, negative tests are needed for every branch.
 
-### Cấp 4: Kết hợp metadata tĩnh với ngữ cảnh runtime
+### Level 4: Combining static metadata with runtime context
 
-Giả mã:
+Pseudocode:
 
 ```text
 methodHasAnnotation("Sampled")
 AND runtimeContext.sampled == true
 ```
 
-Metadata cho phép xác định ứng viên; điều kiện runtime có thể thay đổi theo từng lần gọi. Một method được đánh dấu giống nhau nhưng có thể được advice chọn ở lượt này và không chọn ở lượt khác. Không phải mọi công cụ cho phép matcher đọc runtime context hoặc bind tham số; không nên coi giả mã như cú pháp chung.
+Metadata identifies candidates; runtime conditions can vary per invocation. The same annotated method may be selected by advice on one call and skipped on another. Not all tools let matchers read runtime context or bind arguments; do not treat pseudocode as universal syntax.
 
-### 6.1. Cần tách “đánh dấu để chọn” và “đánh dấu để cấu hình”
+### 6.1. Separate “marking for selection” and “marking for configuration”
 
-Nếu `@Observed(category = "payment")` chỉ dùng để **chọn** điểm, policy có thể coi mọi method có annotation giống nhau. Nếu category dùng để **định tuyến số liệu** sau khi advice chạy, annotation trở thành dữ liệu đầu vào của advice. Nếu category quyết định **có chạy advice hay không**, matcher cần năng lực so sánh giá trị.
+If `@Observed(category = "payment")` is used only to **select** points, a policy can treat all annotated methods identically. If `category` is used to **route metrics** after advice runs, the annotation becomes input data to the advice. If `category` decides **whether advice runs at all**, the matcher needs value-comparison capability.
 
-Cùng một annotation có thể đóng nhiều vai trò, nhưng viết tài liệu phải nêu rõ vai trò nào đang được dùng để tránh hiểu nhầm.
+The same annotation can serve multiple roles, but documentation must state clearly which role is used to avoid misunderstandings.
 
-## 7. Ví dụ Java 17 chạy được: chọn theo marker và loại trừ metadata
+## 7. Runnable Java 17 example: selecting by marker and excluding metadata
 
-Ví dụ này dùng **JDK dynamic proxy** để minh họa một phần ý tưởng AOP. Handler đọc annotation ở **interface method**, chọn theo công thức:
+This example uses a **JDK dynamic proxy** to illustrate part of the AOP idea. The handler reads annotations on **interface methods**, selecting according to the formula:
 
 ```text
 hasAnnotation(Tracked)
 AND NOT hasAnnotation(Internal)
 ```
 
-Nếu được chọn, handler ghi thông báo trước/sau hoặc khi target ném exception. Đây là ví dụ runnable bằng Java chuẩn để học **cách matcher dùng metadata**, không phải một AOP engine hoàn chỉnh.
+When selected, the handler logs messages before/after or when the target throws an exception. This is a runnable standard Java example for learning **how a matcher uses metadata**, not a complete AOP engine.
 
-Tạo tệp `AnnotationPointcutDemo.java`:
+Create file `AnnotationPointcutDemo.java`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -450,14 +450,14 @@ public class AnnotationPointcutDemo {
 }
 ```
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ```bash
 javac AnnotationPointcutDemo.java
 java AnnotationPointcutDemo
 ```
 
-Stdout theo đúng thứ tự:
+Stdout in exact order:
 
 ```text
 ADVICE before orders:submit
@@ -475,47 +475,47 @@ TARGET submit DIRECT
 RESULT ACCEPTED DIRECT
 ```
 
-### 7.1. Bảng đối chiếu tập được chọn
+### 7.1. Selection comparison table
 
-| Method trên interface | `@Tracked`? | `@Internal`? | Có advice khi gọi qua proxy? |
+| Interface method | `@Tracked`? | `@Internal`? | Advice runs when called via proxy? |
 | --- | --- | --- | --- |
-| `submit` | Có; category = `orders`. | Không. | **Có**, cả success và failure. |
-| `sync` | Có; category = `health`. | Có. | **Không**, vì điều kiện NOT loại bỏ. |
-| `status` | Không. | Không. | **Không**, vì thiếu điều kiện chọn dương. |
+| `submit` | Yes; category = `orders`. | No. | **Yes**, both success and failure. |
+| `sync` | Yes; category = `health`. | Yes. | **No**, excluded by the NOT condition. |
+| `status` | No. | No. | **No**, missing the positive selection condition. |
 
-Lời gọi `target.submit("DIRECT")` không xuất hiện thông báo advice vì **đi thẳng vào target**, không thông qua proxy. Đây là giới hạn của cơ chế JDK proxy trong ví dụ, không phải mọi kiểu weaving.
+The call `target.submit("DIRECT")` prints no advice messages because it **goes straight to the target**, bypassing the proxy. This is a limitation of the JDK proxy mechanism in the example, not of every weaving approach.
 
-### 7.2. Vì sao xử lý exception như vậy?
+### 7.2. Why handle exceptions this way?
 
-`Method.invoke(target, arguments)` bọc exception do target ném vào `InvocationTargetException`. Handler ghi sự kiện thất bại và `throw ex.getCause()` để caller nhận `IllegalArgumentException` gốc. Nếu handler nuốt lỗi rồi trả mặc định, hợp đồng method bị thay đổi ngoài ý định.
+`Method.invoke(target, arguments)` wraps exceptions thrown by the target inside `InvocationTargetException`. The handler records the failure event and runs `throw ex.getCause()` so the caller receives the original `IllegalArgumentException`. If the handler swallowed the error and returned a default value, the method contract would be altered unintentionally.
 
-Nếu chính **advice ghi log** ném exception, ví dụ chưa đặt chính sách xử lý riêng. Trong hệ thống thật phải quyết định logging/metrics lỗi thì nghiệp vụ có tiếp tục không; điều này phụ thuộc mức độ bắt buộc của chính sách.
+If the **logging advice itself** throws an exception, the example has no separate error policy defined. In real systems, you must decide whether business logic should continue when logging/metrics fail; this depends on how mandatory the policy is.
 
-### 7.3. Vì sao `@Internal` cần đọc ở cùng nơi với `@Tracked`?
+### 7.3. Why must `@Internal` be read from the same place as `@Tracked`?
 
-Trong demo, cả hai marker được đặt ở **method interface** và handler dùng `Method` của interface. Nếu chỉ chuyển `@Internal` xuống implementation, handler có thể không thấy điều kiện loại trừ và vô tình chạy advice cho `sync`. Đây là một ví dụ thực tế về lỗi **metadata khác declaration mà matcher đang đọc**.
+In the demo, both markers are placed on the **interface method**, and the handler inspects the interface's `Method`. If only `@Internal` were moved down to the implementation, the handler would fail to see the exclusion condition and inadvertently run advice for `sync`. This is a practical example of the bug where **metadata sits on a different declaration than the one inspected by the matcher**.
 
-### 7.4. Bài tập thay đổi chính xác một yếu tố
+### 7.4. Exercises changing exactly one factor
 
-1. Bỏ `@Internal` ở `TaskApi.sync`: lời gọi qua proxy bắt đầu phát thông báo advice theo category `health`.
-2. Chuyển `@Tracked` của `TaskApi.submit` sang `TaskService.submit` nhưng **giữ nguyên handler**: matcher kiểm tra method interface không thấy marker nữa, vì vậy không áp dụng advice cho `submit`.
-3. Đổi `@Retention(RetentionPolicy.RUNTIME)` thành `CLASS` cho `Tracked`: matcher dùng reflection không nhận được annotation theo cách hiện tại.
-4. Giữ nguyên annotation nhưng gọi trực tiếp `target.submit("X")`: target chạy, proxy handler không chạy.
-5. Thêm một method overload ở interface và chỉ gắn marker cho một overload: dự đoán overload nào được chọn.
+1. Remove `@Internal` on `TaskApi.sync`: calls through the proxy begin emitting advice messages with category `health`.
+2. Move `@Tracked` from `TaskApi.submit` to `TaskService.submit` while **keeping the handler unchanged**: the matcher checking interface methods no longer sees the marker, so no advice is applied to `submit`.
+3. Change `@Retention(RetentionPolicy.RUNTIME)` to `CLASS` on `Tracked`: the reflection-based matcher can no longer see the annotation under the current implementation.
+4. Keep annotations unchanged, but call `target.submit("X")` directly: the target runs, the proxy handler does not.
+5. Add an overloaded method on the interface and annotate only one overload: predict which overload gets selected.
 
-Mỗi thay đổi cần được kiểm tra cùng **expected stdout** và ghi rõ điều kiện nào trong pointcut đã đổi.
+Each change should be verified against **expected stdout**, noting clearly which pointcut condition changed.
 
-## 8. Phân biệt metadata tĩnh và dữ liệu thực thi
+## 8. Distinguishing static metadata from execution data
 
-Metadata như annotation thường được cố định theo artifact chương trình. Một join point khi runtime xảy ra lại có thông tin biến đổi:
+Metadata such as annotations is generally fixed per program artifact. A join point occurring at runtime carries varying information:
 
-- **Receiver:** object thực hiện method thực sự có kiểu nào?
-- **Arguments:** đối số hiện tại có giá trị gì?
-- **Result/exception:** method trả về bình thường hay ném lỗi?
-- **Thread/context:** đang ở tác vụ hoặc correlation context nào?
-- **Thời điểm:** lần gọi hiện tại diễn ra trước/sau sự kiện nào?
+- **Receiver:** what actual type does the object executing the method have?
+- **Arguments:** what values do the current arguments have?
+- **Result/exception:** did the method return normally or throw an error?
+- **Thread/context:** which task or correlation context is active?
+- **Timing:** before/after which event is the current call happening?
 
-Một pointcut dùng annotation và một điểm dựa vào tham số có thể biểu diễn hai tầng:
+A pointcut using annotations and an argument-based condition can express two layers:
 
 ```text
 STATIC:  methodHasAnnotation("Traced")
@@ -524,57 +524,57 @@ DYNAMIC: argument("important") == true
 SELECT: STATIC AND DYNAMIC
 ```
 
-Ở một cơ chế có hỗ trợ matching động, một method có marker được gọi mười lần, chỉ bốn lần thỏa `important=true`, thì advice có thể chạy ở bốn occurrence (giả sử không có các giới hạn khác). Không dùng số method có marker để suy ra số lời gọi advice.
+In a mechanism supporting dynamic matching, if an annotated method is called ten times and only four satisfy `important=true`, advice may run on those four occurrences (assuming no other restrictions). Do not use the count of annotated methods to infer the count of advice invocations.
 
-**Lưu ý về metadata sửa được lúc chạy:** Một số ngôn ngữ hỗ trợ metadata động hoặc monkey-patching; trên JVM có cơ chế instrumentation và class loading riêng. Không nên áp trực giác của một ngôn ngữ lên ngôn ngữ khác. Với Java annotation runtime, nên coi metadata declaration là thông tin ổn định của class đang được nạp, trừ khi có cơ chế biến đổi được xác định rõ.
+**Note on runtime-modifiable metadata:** Some languages support dynamic metadata or monkey-patching; on the JVM there are dedicated instrumentation and class-loading mechanisms. Do not project one language's intuition onto another. For Java runtime annotations, treat declaration metadata as stable class information for the loaded class unless a well-defined transformation mechanism is present.
 
-## 9. Cùng một annotation, nhiều join-point model khác nhau
+## 9. Same annotation, different join-point models
 
-Metadata có thể giống nhau nhưng pointcut chọn **loại sự kiện** khác nhau:
+Metadata may look identical while pointcuts select different **event kinds**:
 
-| Loại cần chọn | Điều cần xác minh |
+| Kind to select | What to verify |
 | --- | --- |
-| **Method execution** | Engine có nhận diện method implementation được thực thi? Nó đọc metadata ở interface, override hay implementation? |
-| **Method call** | Engine có hỗ trợ điểm ở phía caller không? Metadata của method được gọi lấy theo kiểu tĩnh hay target runtime? |
-| **Constructor execution/call** | Công cụ có hỗ trợ join point constructor không? Annotation ở constructor được đọc theo cách nào? |
-| **Field get/set** | Công cụ có quan sát field access hay chỉ method wrapper? Annotation `@Target(FIELD)` không đủ để tạo hook. |
-| **Type initialization** | Công cụ có hỗ trợ loại điểm này không? Metadata type được xác định tại thời điểm nào? |
-| **Runtime proxy invocation** | Caller có đi qua proxy thật không? Proxy đọc `Method` nào? Lời gọi nội bộ có bị bỏ qua? |
+| **Method execution** | Does the engine recognize the executing implementation method? Does it read metadata on the interface, override, or implementation? |
+| **Method call** | Does the engine support points on the caller side? Is called-method metadata taken from the static type or runtime target? |
+| **Constructor execution/call** | Does the tool support constructor join points? How are constructor annotations read? |
+| **Field get/set** | Does the tool observe field access or only method wrappers? `@Target(FIELD)` alone does not create hooks. |
+| **Type initialization** | Does the tool support this join point kind? When is type metadata resolved? |
+| **Runtime proxy invocation** | Do callers actually go through the proxy? Which `Method` does the proxy inspect? Are self-invocations skipped? |
 
-Không có “cú pháp annotation pointcut” duy nhất đảm bảo chọn tất cả loại điểm. Trước khi viết matcher, phải chọn **join point kind** phù hợp với chính sách. Ví dụ: “theo dõi mọi lần lưu dữ liệu” cần xem việc đặt hook ở method execution của tầng lưu trữ có bao phủ được mọi đường gọi hay không; một marker trên interface đơn thuần không giải quyết mọi vấn đề độ phủ.
+There is no single “annotation pointcut syntax” guaranteed to select all join point kinds. Before writing a matcher, pick the **join point kind** matching the policy. For example, “monitor every data save” requires checking whether hooking storage-layer method executions covers all call paths; a marker on an interface alone does not solve all coverage issues.
 
-## 10. Vị trí và mức độ kế thừa của metadata
+## 10. Metadata location and inheritance depth
 
-Để kiểm thử một pointcut theo annotation, hãy lập một **ma trận declaration** thay vì chỉ thử một method đơn giản:
+To test an annotation-based pointcut, build a **declaration matrix** instead of testing only one simple method:
 
-| Trường hợp | Câu hỏi quan trọng |
+| Case | Key question |
 | --- | --- |
-| Annotation trên interface method | Matcher có duyệt interface method không? |
-| Annotation trên implementation method | Matcher có duyệt method thực thi hay chỉ method interface không? |
-| Annotation trên type | Pointcut đang chọn type annotation hay method annotation? |
-| Superclass có `@Inherited` trên type | Matcher có tuân quy tắc Java reflection hoặc chiến lược kế thừa khác không? |
-| Override method | Annotation ở method gốc có được matcher tìm thấy theo chính sách riêng không? |
-| Overload cùng tên | Annotation gắn chính xác cho chữ ký nào? |
-| Method generic/bridge | Công cụ có normalize bridge/synthetic và không xử lý trùng không? |
-| Repeatable annotation | Matcher hiểu annotation trực tiếp và container ra sao? |
-| Meta-annotation | Matcher có duyệt annotation type hay chỉ annotation trực tiếp? |
-| Annotation giữ ở `CLASS`, không phải `RUNTIME` | Công cụ dùng bytecode matcher hay reflection runtime? |
+| Annotation on interface method | Does the matcher traverse interface methods? |
+| Annotation on implementation method | Does the matcher check the executing method or only interface methods? |
+| Annotation on type | Is the pointcut selecting type annotations or method annotations? |
+| Superclass with `@Inherited` on type | Does the matcher follow Java reflection rules or a custom inheritance strategy? |
+| Overridden method | Does the matcher find annotations on the base method via its own policy? |
+| Overloads with same name | Which exact signature carries the annotation? |
+| Generic/bridge methods | Does the tool normalize bridge/synthetic methods without duplicate processing? |
+| Repeatable annotation | How does the matcher handle direct annotations vs. containers? |
+| Meta-annotation | Does the matcher inspect annotation types or only direct annotations? |
+| Annotation with `CLASS` retention, not `RUNTIME` | Does the tool use a bytecode matcher or runtime reflection? |
 
-Không có một đáp án “có/không” cho mọi hàng trên mọi công cụ. Thay vì đoán, hãy tạo class/method thử, quan sát **positive matching**, **negative matching** và đường gọi thực tế.
+There is no single “yes/no” answer across every row for every tool. Instead of guessing, create test classes/methods and observe **positive matching**, **negative matching**, and actual call paths.
 
-### Ví dụ về “cùng tên” nhưng metadata khác nhau
+### Example of “same name” but different metadata
 
-Giả sử interface có `process(String)`, implementation override và class khác có method trùng tên. Một pointcut “method có tên process” có thể chọn cả ba theo phạm vi rộng, trong khi marker đặt ở **một declaration duy nhất**. Metadata giúp chỉ định **ý nghĩa**, nhưng vẫn phải xác định engine giải quyết quan hệ interface/implementation như thế nào.
+Suppose an interface has `process(String)`, an implementation overrides it, and another class has a method of the same name. A “method named process” pointcut may match all three broadly, whereas a marker sits on **one single declaration**. Metadata specifies **semantic intent**, yet you must still determine how the engine resolves interface/implementation relationships.
 
-## 11. Thiết kế pointcut ghép với annotation mà vẫn kiểm soát phạm vi
+## 11. Designing scoped composite pointcuts with annotations
 
-Một bài toán thực tế: đo latency cho thao tác của nhóm I/O được đánh dấu hoặc thuộc một interface quan sát, nhưng phải bỏ qua module chứa bộ đo.
+A realistic problem: measure latency for operations in an I/O group that are annotated or belong to an observed interface, while excluding the module containing the measurement code itself.
 
-Viết bằng lời:
+Stated in words:
 
-> Chọn method execution trong biên I/O, khi method có marker `@Observed` **hoặc** type có marker `@MeasuredType`, **và không** thuộc module instrumentation.
+> Select method executions at the I/O boundary when the method has `@Observed` **or** the type has `@MeasuredType`, **and** it does **not** belong to the instrumentation module.
 
-Giả mã:
+Pseudocode:
 
 ```text
 execution(method in IO boundary)
@@ -585,147 +585,147 @@ AND (
 AND NOT belongsToModule("instrumentation")
 ```
 
-Phải xác định:
+Must clarify:
 
-- **`execution`:** Công cụ có method-execution join point không?
-- **`methodHasAnnotation`:** Đọc marker trên method nào?
-- **`targetTypeHasAnnotation`:** Là type khai báo hay runtime target type? Có xét superclass, interface không?
-- **`NOT instrumentation`:** Loại trừ có bao phủ toàn bộ nhánh OR chưa?
-- **`IO boundary`:** Là phạm vi module/package/class nào, có thay đổi theo refactor không?
-- **Kết quả:** Advice chạy mỗi occurrence thỏa rule hay chỉ ở biên proxy?
+- **`execution`:** Does the tool have method-execution join points?
+- **`methodHasAnnotation`:** On which method declaration is the marker read?
+- **`targetTypeHasAnnotation`:** Is this the declared type or runtime target type? Does it inspect superclasses and interfaces?
+- **`NOT instrumentation`:** Does the exclusion cover the entire OR branch?
+- **`IO boundary`:** Which module/package/class scope is this, and could refactoring break it?
+- **Result:** Does advice run on every rule-matching occurrence or only at proxy boundaries?
 
-### 11.1. Điều kiện loại trừ cần được áp cho toàn bộ nhánh OR
+### 11.1. Exclusion conditions must cover the entire OR branch
 
-Khác biệt:
+Difference:
 
 ```text
-(A OR B) AND NOT C       // C loại khỏi cả A và B
-A OR (B AND NOT C)       // nhánh A vẫn được chọn dù C đúng
+(A OR B) AND NOT C       // C is excluded from both A and B
+A OR (B AND NOT C)       // branch A is still selected even if C is true
 ```
 
-Nếu C biểu thị mã logging nội bộ, biểu thức thứ hai có thể khiến logging gọi lại chính aspect và phát sinh recursion. Dùng dấu ngoặc rõ ràng và kiểm thử method vừa thỏa A vừa thỏa C.
+If C represents internal logging code, the second expression could let logging re-trigger the aspect and cause recursion. Use explicit parentheses and test methods satisfying both A and C.
 
-### 11.2. Binding annotation ở những nhánh khác nhau
+### 11.2. Binding annotations across different branches
 
-Nếu một số công cụ cho phép advice nhận đối tượng annotation qua biến binding, thì biểu thức OR gồm:
+If a tool lets advice receive the annotation object through a bound variable, an OR expression like:
 
 ```text
 hasAnnotation(Tracked, bind annotation as tag)
 OR typeMatches(ObservedType)
 ```
 
-có thể tạo trường hợp nhánh thứ hai khớp nhưng **không có giá trị `tag`**. Engine có thể từ chối, yêu cầu mọi nhánh bind nhất quán hoặc định nghĩa quy tắc riêng. Đừng coi phép OR Boolean là đủ chứng minh binding hợp lệ. Có thể tách thành hai pointcut/advice hoặc thiết kế nguồn cấu hình chung rõ ràng.
+can create a situation where the second branch matches without **a value for `tag`**. The engine may reject this, require consistent bindings across branches, or define specialized rules. Do not treat a Boolean OR as sufficient proof of valid binding. You may split into two pointcuts/advices or design a clear shared configuration source.
 
-## 12. Trường hợp nên và không nên dùng annotation-based pointcut
+## 12. When to use and when not to use annotation-based pointcuts
 
-### Nên cân nhắc
+### Worth considering
 
-- Một nhóm method hoặc type cần cùng **chính sách quan sát kỹ thuật**, không phụ thuộc chi tiết nghiệp vụ.
-- Các nhóm tên khác nhau nhưng chung **ngữ nghĩa chọn**, chẳng hạn cần trace hoặc ghi chỉ số.
-- Muốn nhà phát triển nhìn ngay ở declaration biết một chính sách sẽ được áp dụng.
-- Tập điểm chọn cần được quản lý qua review và test rõ ràng; annotation có chủ sở hữu và quy ước sử dụng.
-- Cơ chế interception/weaving đã được chứng minh bao phủ đường chạy dự kiến.
+- A group of methods or types needs the same **technical observability policy**, independent of business details.
+- Differently named methods share **selection semantics**, such as needing tracing or metrics.
+- Developers should see directly at the declaration that a policy applies.
+- The selected set is governed by clear reviews and tests; annotations have owners and usage conventions.
+- The interception/weaving mechanism has been verified to cover intended execution paths.
 
-### Cần cân nhắc phương án khác
+### Consider alternatives
 
-- Quyết định giá, trạng thái đơn hàng, quyền sở hữu dữ liệu hoặc quy tắc domain quan trọng: nên biểu diễn bằng domain service/policy hoặc workflow tường minh.
-- Chính sách bắt buộc không được bỏ sót bất kỳ đường truy cập nào, nhưng chỉ dựa vào marker do con người nhớ gắn: nên có biên bảo vệ tin cậy và kiểm soát invariant thực tế.
-- Một vài method cần xử lý khác nhau về thứ tự hoặc ngữ nghĩa: lời gọi trực tiếp, decorator hay interceptor tại biên rõ có thể dễ bảo trì hơn.
-- Marker cần lưu dữ liệu thay đổi theo từng người dùng hoặc request: dùng runtime context phù hợp thay vì cố ép giá trị động vào annotation declaration.
-- Mỗi loại method cần nhiều ngoại lệ riêng khiến pointcut trở nên dài và khó kiểm thử: rà soát lại ranh giới trách nhiệm và cách phân nhóm concern.
+- Pricing decisions, order states, data ownership, or critical domain rules: express them in explicit domain services/policies or workflows.
+- Mandatory policies that must never miss any access path, relying only on humans remembering to add markers: enforce at trusted guard boundaries and control actual invariants.
+- A few methods needing distinct ordering or semantics: direct calls, decorators, or clear boundary interceptors may be more maintainable.
+- Markers needing per-user or per-request changing data: use an appropriate runtime context instead of forcing dynamic values into annotation declarations.
+- Each method needing numerous individual exceptions making pointcuts long and hard to test: revisit responsibility boundaries and concern grouping.
 
-**Tiêu chí quan trọng:** Một annotation-based pointcut tốt không chỉ tiện gắn marker mà phải giúp người bảo trì **trả lời được chính xác những điểm nào được chọn và vì sao**.
+**Key criterion:** A good annotation-based pointcut is not just convenient to mark; it lets maintainers **answer precisely which points are selected and why**.
 
-## 13. Vấn đề bảo trì, bảo mật và vận hành
+## 13. Maintenance, security, and operational considerations
 
-### 13.1. Pointcut có thể im lặng mất hiệu lực sau refactor
+### 13.1. Pointcuts can silently lose effect after refactoring
 
-Đổi tên package/class, tách interface, di chuyển marker hoặc chuyển một method sang đường gọi mới có thể làm matcher thay đổi tập được chọn mà logic nghiệp vụ vẫn chạy bình thường. Cần kiểm thử độ phủ và review tác động khi thay declaration/metadata.
+Renaming packages/classes, extracting interfaces, moving markers, or routing a method through a new call path can alter what the matcher selects while business logic continues running normally. Maintain coverage tests and review impact when changing declarations/metadata.
 
-### 13.2. Annotation không phải một hàng rào bảo mật
+### 13.2. Annotations are not a security barrier
 
-Nếu advice kiểm tra quyền nhưng một số đường gọi bỏ qua proxy hoặc một vài method không gắn marker, kiểm tra có thể bị bỏ qua. Ngoài việc test metadata, phải bảo vệ bất biến tại **biên tin cậy** hoặc tầng nghiệp vụ liên quan. Không dùng annotation làm bằng chứng duy nhất rằng mọi đường truy cập đã được bảo vệ.
+If advice checks permissions yet some paths bypass the proxy or certain methods lack the marker, checks can be skipped. Beyond metadata tests, enforce invariants at **trusted boundaries** or relevant business layers. Never rely on annotations as sole proof that all access paths are secured.
 
-### 13.3. Tránh pointcut quá rộng và logging thông tin nhạy cảm
+### 13.3. Avoid overly broad pointcuts and logging sensitive data
 
-Một `@Observed` áp lên cả type có thể vô tình theo dõi method truy cập dữ liệu nhạy cảm. Advice không nên tự động in toàn bộ đối số/kết quả; cần cơ chế masking, sampling và kiểm soát cardinality. Logging ở hot path có thể tác động lớn hơn overhead của chính interception.
+An `@Observed` placed on an entire type can inadvertently monitor methods accessing sensitive data. Advice should not automatically dump all arguments/results; use masking, sampling, and cardinality controls. Hot-path logging can outweigh the overhead of interception itself.
 
-### 13.4. Phải kiểm thử lỗi của target và lỗi của advice
+### 13.4. Test both target failures and advice failures
 
-Một advice có thể ghi thành công khi method return, nhưng điều đó không chứng minh transaction đã được commit hoặc sự kiện đã lưu bền vững. Nếu ghi đo lường lỗi, policy fail-open/fail-closed cần rõ. Không để exception do advice gây ra vô tình thay thế lỗi gốc khi không có chủ đích.
+An advice recording success upon method return does not prove a transaction committed or an event was durably persisted. If recording metrics fails, fail-open/fail-closed policies must be explicit. Never let an exception thrown by advice unintentionally mask the original error.
 
-### 13.5. Bất đồng bộ làm thay đổi mốc quan sát
+### 13.5. Asynchrony shifts observation milestones
 
-Method trả `Future`/promise có thể kết thúc lời gọi trước khi công việc thực sự hoàn thành. Annotation trên method không tự làm advice quan sát được completion của task; cần hook tại mốc phù hợp nếu mục tiêu là đo latency end-to-end. Context như correlation ID cũng không tự truyền qua mọi scheduler/thread.
+Methods returning `Future`/promises may finish their call before the work actually completes. An annotation on the method does not make advice observe task completion automatically; hook at the appropriate milestone when measuring end-to-end latency. Context like correlation IDs also does not automatically propagate across every scheduler/thread.
 
-## 14. Quy trình kiểm thử annotation pointcut
+## 14. Process for testing annotation pointcuts
 
-Đề xuất một ma trận đủ bao phủ tính năng và ranh giới:
+Recommended matrix covering features and boundaries:
 
-| Ca | Input/thiết lập | Kỳ vọng |
+| Case | Input/setup | Expectation |
 | --- | --- | --- |
-| Positive direct marker | Method interface có `@Tracked`, gọi qua proxy. | Advice chạy đúng lần, đọc được category. |
-| Negative missing marker | Method không có marker, gọi qua proxy. | Không có hành vi advice. |
-| Negative excluded | Method có `@Tracked` và `@Internal`. | Điều kiện loại trừ thắng. |
-| Error path | Method được chọn ném exception. | Advice failure chạy; caller nhận lỗi theo hợp đồng. |
-| Direct target | Bỏ qua proxy. | Handler proxy không chạy. |
-| Annotation trên implementation | Marker chỉ có ở implementation. | Quan sát và ghi rõ matcher interface-only có/không tìm thấy. |
-| Marker trên type | Chỉ đánh dấu class. | Phân biệt type matcher với method matcher. |
-| Override/overload | Marker ở method gốc hoặc một overload. | Tập pointcut khớp đúng đặc tả. |
-| `SOURCE`/`CLASS` retention | Runtime matcher đọc qua reflection. | Không giả định marker vẫn xuất hiện. |
-| Repeatable/meta-annotation | Marker lặp hoặc được bọc qua meta-annotation. | Hành vi đúng theo matcher công cụ đang dùng. |
-| Async | Method được chọn trả handle công việc. | Tách return của method và completion thật. |
-| Performance | Pointcut được gọi nhiều lần. | Đo overhead, log volume, cấp phát và không lộ dữ liệu. |
+| Positive direct marker | Interface method has `@Tracked`, called via proxy. | Advice runs the exact number of times, reads category. |
+| Negative missing marker | Method lacks marker, called via proxy. | No advice behavior. |
+| Negative excluded | Method has `@Tracked` and `@Internal`. | Exclusion condition wins. |
+| Error path | Selected method throws exception. | Failure advice runs; caller gets error per contract. |
+| Direct target | Bypasses proxy. | Proxy handler does not run. |
+| Annotation on implementation | Marker exists only on implementation. | Observe and document whether interface-only matcher finds it. |
+| Marker on type | Only class is annotated. | Distinguish type matcher from method matcher. |
+| Override/overload | Marker on base method or one overload. | Pointcut set matches specification accurately. |
+| `SOURCE`/`CLASS` retention | Runtime matcher reads via reflection. | Do not assume marker remains visible. |
+| Repeatable/meta-annotation | Repeated marker or wrapped via meta-annotation. | Behavior matches the active tool's matcher. |
+| Async | Selected method returns work handle. | Separate method return from true completion. |
+| Performance | Pointcut called frequently. | Measure overhead, log volume, allocations, and ensure no data leaks. |
 
-**Thứ tự QA hợp lý:**
+**Sensible QA order:**
 
-1. Kiểm tra annotation declaration, `@Target`, `@Retention`, thuộc tính và nơi khai báo.
-2. Kiểm tra matcher đang đọc đúng `Class`, `Method` hay thông tin bytecode nào.
-3. Kiểm tra loại join point mà công cụ hỗ trợ.
-4. Kiểm tra đường can thiệp thực tế: proxy hay weaving, có bao phủ caller không.
-5. Chạy positive/negative tests, đường lỗi và trường hợp kế thừa/metadata khác tầng.
-6. Kiểm thử concurrency và mức tải nếu advice sử dụng context hoặc có chi phí đáng kể.
+1. Check annotation declarations, `@Target`, `@Retention`, attributes, and placement locations.
+2. Check which `Class`, `Method`, or bytecode information the matcher reads.
+3. Check which join point kinds the tool supports.
+4. Check the actual interception path: proxy vs. weaving, and whether callers are covered.
+5. Run positive/negative tests, error paths, and cross-layer inheritance/metadata cases.
+6. Test concurrency and load if advice uses context or carries significant cost.
 
-Không chỉ kiểm tra “advice có chạy tại một ví dụ”; cần kiểm tra cả **nơi không được chạy** và đường có nguy cơ bypass.
+Do not merely test “does advice run on one example”; also test **where it must not run** and potential bypass paths.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-assessment questions
 
-**1.** Một Java method có `@Tracked` nhưng không có công cụ nào đọc annotation hoặc kết hợp advice. Điều gì xảy ra?
+**1.** A Java method has `@Tracked`, yet no tool reads the annotation or binds advice. What happens?
 
-**Đáp án:** Marker vẫn là metadata theo retention; không tự phát sinh hành vi AOP.
+**Answer:** The marker remains metadata per its retention policy; no AOP behavior happens automatically.
 
-**2.** Vì sao `@Retention(RUNTIME)` cần thiết trong ví dụ JDK proxy?
+**2.** Why is `@Retention(RUNTIME)` needed in the JDK proxy example?
 
-**Đáp án:** Handler dùng reflection runtime để lấy annotation từ `Method`; nếu marker không được giữ ở runtime thì matcher này không quan sát được.
+**Answer:** The handler uses runtime reflection to retrieve annotations from `Method`; if the marker is not retained at runtime, this matcher cannot observe it.
 
-**3.** Marker trên method của interface có tự trở thành marker trên method implementation khi dùng `Method.getAnnotation` không?
+**3.** Does a marker on an interface method automatically become a marker on the implementation method under `Method.getAnnotation`?
 
-**Đáp án:** Không. Hai declaration khác nhau; matcher phải chủ động duyệt hoặc hợp nhất nếu muốn hỗ trợ.
+**Answer:** No. They are two separate declarations; the matcher must explicitly traverse or merge them if desired.
 
-**4.** `@Inherited` có làm method override tự kế thừa annotation từ method superclass không?
+**4.** Does `@Inherited` cause overriding methods to inherit annotations from superclass methods?
 
-**Đáp án:** Không. `@Inherited` trong Java quy định tra cứu annotation trên **class** theo superclass, không phải kế thừa method annotation.
+**Answer:** No. `@Inherited` in Java governs annotation lookup on **classes** along superclass chains, not method annotation inheritance.
 
-**5.** `@Observed` trên một class có làm `Method.isAnnotationPresent(Observed.class)` của tất cả method true không?
+**5.** Does `@Observed` on a class make `Method.isAnnotationPresent(Observed.class)` true for all its methods?
 
-**Đáp án:** Không mặc nhiên. Phải dùng type matcher hoặc logic tìm annotation trên declaring/runtime class phù hợp.
+**Answer:** Not by default. You need a type matcher or explicit lookup logic on the appropriate declaring/runtime class.
 
-**6.** Một annotation repeatable xuất hiện hai lần. Có thể kết luận advice chạy hai lần không?
+**6.** A repeatable annotation appears twice. Can we conclude advice runs twice?
 
-**Đáp án:** Không. Số annotation là dữ liệu; pointcut/advice có quy tắc matching và số occurrence riêng.
+**Answer:** No. The annotation count is data; pointcuts/advices have their own matching and occurrence rules.
 
-**7.** Có một method được marker `@Tracked` nhưng gọi trực tiếp target trong hệ thống chỉ dùng proxy. Advice có chắc chạy không?
+**7.** A method is marked `@Tracked`, yet the target is called directly in a proxy-only system. Is advice guaranteed to run?
 
-**Đáp án:** Không. Điều kiện metadata có thể đúng nhưng handler không nhận lời gọi bỏ qua proxy.
+**Answer:** No. Metadata conditions may hold, yet the handler never receives calls bypassing the proxy.
 
-**8.** Một method có marker `@Counted` và annotation type `Counted` có meta-annotation `@ObservabilityMarker`. Vì sao `method.isAnnotationPresent(ObservabilityMarker.class)` không phải cách chắc chắn để chọn method?
+**8.** A method is marked `@Counted` and annotation type `Counted` has meta-annotation `@ObservabilityMarker`. Why is `method.isAnnotationPresent(ObservabilityMarker.class)` not a reliable way to select the method?
 
-**Đáp án:** Vì `ObservabilityMarker` được khai báo trên **annotation type**, không trực tiếp trên method. Cần matcher hỗ trợ meta-annotation hoặc tự duyệt metadata nhiều cấp.
+**Answer:** Because `ObservabilityMarker` is declared on the **annotation type**, not directly on the method. A matcher supporting meta-annotations or multi-level metadata traversal is required.
 
-**9.** Lợi ích và rủi ro của chọn theo annotation thay vì tên method là gì?
+**9.** What are the benefits and risks of selecting by annotation instead of method name?
 
-**Đáp án:** Marker biểu đạt ý nghĩa và ít phụ thuộc quy ước tên hơn; nhưng gắn thiếu marker, đặt sai declaration, retention không phù hợp hoặc đường interception không bao phủ sẽ khiến advice bị bỏ qua.
+**Answer:** Markers express semantic intent and rely less on naming conventions; however, missing markers, placing them on the wrong declaration, wrong retention, or uncovered interception paths will cause advice to be skipped.
 
-## Kết luận
+## Conclusion
 
-Chọn join point theo annotation và metadata là cách làm cho pointcut thể hiện **ngữ nghĩa và ý định áp dụng** thay vì chỉ dựa vào tên/chữ ký. Muốn chính xác, cần giải quyết đồng thời bốn câu hỏi: **metadata nằm ở đâu, còn tồn tại ở giai đoạn nào, matcher đọc chính xác declaration nào, và đường thực thi có đi qua cơ chế AOP hay không**. Khi sử dụng Java, đặc biệt lưu ý retention, type-vs-method, interface-vs-implementation, `@Inherited`, repeatable/meta-annotation và khả năng proxy/weaving. Một pointcut theo annotation đáng tin phải có positive tests, negative tests, đường lỗi và bằng chứng về độ phủ runtime.
+Selecting join points by annotations and metadata lets pointcuts express **semantic intent and applicability** rather than relying solely on names/signatures. To be accurate, you must answer four questions simultaneously: **where is the metadata located, at which stages does it survive, which exact declaration does the matcher read, and does the execution path pass through the AOP mechanism**. In Java, pay particular attention to retention, type-vs-method, interface-vs-implementation, `@Inherited`, repeatable/meta-annotations, and proxy/weaving capabilities. A reliable annotation-based pointcut requires positive tests, negative tests, error paths, and evidence of runtime coverage.

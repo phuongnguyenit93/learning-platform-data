@@ -1,229 +1,229 @@
-# Ghi quyết định về ranh giới, bất biến và lựa chọn nhất quán
+# Recording Decisions on Boundaries, Invariants, and Consistency Choices
 
-Trong Domain-Driven Design (DDD), đội phát triển phải đưa ra nhiều quyết định ảnh hưởng lâu dài đến cách mô hình nghiệp vụ được tổ chức và vận hành: một Bounded Context bắt đầu và kết thúc ở đâu, Aggregate bảo vệ những invariant nào, dữ liệu nào phải được cập nhật nguyên tử, phần nào có thể nhất quán trễ và các context phối hợp với nhau bằng API, event hay quy trình Saga.
+In Domain-Driven Design (DDD), development teams must make many decisions with long-term impact on how the domain model is structured and operated: where a Bounded Context begins and ends, which invariants an Aggregate protects, which data must be updated atomically, which parts can be eventually consistent, and how contexts coordinate via APIs, events, or Saga processes.
 
-Những quyết định này thường được hình thành qua workshop, trao đổi với chuyên gia nghiệp vụ, review code và thử nghiệm kỹ thuật. Nếu chỉ lưu kết quả trong đầu người tham gia hoặc trong một đoạn chat, người đến sau khó biết vì sao hệ thống được thiết kế như vậy. Khi một yêu cầu mới xuất hiện, đội ngũ có thể lặp lại cuộc tranh luận cũ hoặc vô tình phá vỡ một ràng buộc quan trọng.
+These decisions typically emerge from workshops, discussions with domain experts, code reviews, and technical experiments. If the outcomes exist only in participants’ heads or in a chat thread, newcomers struggle to understand why the system was designed that way. When a new requirement arrives, the team may repeat old debates or accidentally break a critical constraint.
 
-**Ghi quyết định kiến trúc** là cách lưu lại bối cảnh, lựa chọn, lý do, phương án đã cân nhắc và hệ quả dự kiến để mọi người có thể hiểu, kiểm tra và xem xét lại. Trong DDD, decision record đặc biệt hữu ích cho ranh giới Bounded Context, Aggregate boundary, invariant và consistency strategy.
+**Architecture decision recording** is the practice of capturing context, choices, rationale, considered alternatives, and expected consequences so everyone can understand, verify, and revisit them. In DDD, decision records are especially valuable for Bounded Context boundaries, Aggregate boundaries, invariants, and consistency strategies.
 
-Mục tiêu không phải tạo tài liệu thật dài cho mọi thay đổi. Mục tiêu là để một người không tham gia cuộc thảo luận ban đầu vẫn hiểu quyết định nào đang có hiệu lực, quyết định đó bảo vệ điều gì và điều kiện nào có thể khiến đội ngũ cần xem xét lại.
+The goal is not to produce lengthy documents for every change. The goal is for someone who did not attend the original discussion to still understand which decision is currently in effect, what it protects, and what conditions might require the team to reconsider it.
 
-## 1. Vì sao cần ghi quyết định?
+## 1. Why Record Decisions?
 
-### 1.1. Kết quả không giải thích được lý do sẽ nhanh chóng mất ngữ cảnh
+### 1.1. Outcomes Without Rationale Quickly Lose Context
 
-Giả sử một nhóm thống nhất rằng Ordering và Inventory là hai Bounded Context riêng. Nếu chỉ ghi “tách Ordering khỏi Inventory”, người đọc chưa biết:
+Suppose a team agrees that Ordering and Inventory are two separate Bounded Contexts. Writing only “split Ordering from Inventory” leaves readers unsure:
 
-- Hai context có trách nhiệm nghiệp vụ khác nhau ở điểm nào?
-- Vì sao không dùng chung một mô hình Product/Stock?
-- Ai sở hữu số lượng tồn khả dụng?
-- Khi đơn hàng được xác nhận, việc giữ chỗ tồn kho diễn ra đồng bộ hay bất đồng bộ?
-- Nếu Inventory phản hồi thất bại, Ordering phải làm gì?
-- Quyết định này dựa trên quy mô hiện tại hay là yêu cầu dài hạn?
+- How do the two contexts differ in business responsibility?
+- Why not share a single Product/Stock model?
+- Who owns available stock quantity?
+- When an order is confirmed, does stock reservation happen synchronously or asynchronously?
+- If Inventory returns a failure, what must Ordering do?
+- Is this decision based on current scale or a long-term requirement?
 
-Không có bối cảnh và lý do, người khác có thể hợp nhất hai context để giảm số module, hoặc tạo một API đồng bộ mới mà không nhận ra trade-off đã được thảo luận.
+Without context and rationale, someone later might merge the two contexts to reduce module count, or introduce a new synchronous API without realizing the trade-offs already discussed.
 
-### 1.2. Quyết định có hệ quả vượt ra ngoài một class
+### 1.2. Decisions Have Consequences Beyond a Single Class
 
-Một quyết định về Aggregate boundary có thể ảnh hưởng đến:
+A decision about an Aggregate boundary can affect:
 
 - Transaction scope.
-- Cách tổ chức repository.
-- Concurrency control và locking.
-- API và event contract.
-- Cách kiểm thử invariant.
-- Cách chia công việc giữa các team.
+- Repository organization.
+- Concurrency control and locking.
+- API and event contracts.
+- How invariants are tested.
+- How work is divided across teams.
 
-Một quyết định về eventual consistency có thể ảnh hưởng đến:
+A decision about eventual consistency can affect:
 
-- Trải nghiệm người dùng khi dữ liệu chưa cập nhật.
-- Retry và idempotency.
-- Outbox/Inbox.
-- Monitoring và vận hành sự cố.
-- Quy trình bù trừ khi một bước thất bại.
+- User experience while data has not yet updated.
+- Retries and idempotency.
+- Outbox/Inbox mechanisms.
+- Monitoring and incident operations.
+- Compensating processes when a step fails.
 
-Vì vậy, các quyết định này cần được giải thích ở cấp độ nghiệp vụ và kiến trúc, không chỉ bằng tên class hoặc sơ đồ database.
+Therefore, these decisions must be explained at the business and architectural level, not merely via class names or database schemas.
 
-### 1.3. Tài liệu quyết định giúp tránh tranh luận lặp lại
+### 1.3. Decision Records Prevent Repeated Debates
 
-Một decision record tốt cho phép đội ngũ nói:
+A good decision record allows the team to answer:
 
-- Quyết định hiện tại là gì?
-- Nó được đưa ra trong bối cảnh nào?
-- Những phương án nào đã được cân nhắc?
-- Vì sao phương án được chọn phù hợp hơn?
-- Hệ quả nào đã được chấp nhận?
-- Điều gì sẽ khiến quyết định cần được xem xét lại?
+- What is the current decision?
+- In what context was it made?
+- Which alternatives were considered?
+- Why is the chosen option a better fit?
+- Which consequences were accepted?
+- What would trigger revisiting the decision?
 
-Khi bối cảnh thay đổi, đội ngũ có thể mở lại quyết định dựa trên bằng chứng mới thay vì tranh luận như thể chưa từng có lịch sử.
+When context changes, the team can reopen the decision based on new evidence instead of debating as if there were no history.
 
-## 2. Decision Record và Architecture Decision Record
+## 2. Decision Records and Architecture Decision Records
 
-### 2.1. Decision Record là gì?
+### 2.1. What Is a Decision Record?
 
-Decision Record là một tài liệu ngắn, có cấu trúc, mô tả một quyết định quan trọng và lý do của nó. Architecture Decision Record (ADR) là cách phổ biến để ghi quyết định kiến trúc theo dạng này.
+A Decision Record is a short, structured document describing an important decision and its rationale. An Architecture Decision Record (ADR) is a common format for recording architectural decisions in this way.
 
-Một ADR thường tập trung vào một quyết định có phạm vi rõ, ví dụ:
+An ADR typically focuses on a clearly scoped decision, for example:
 
-- Ordering và Inventory là hai Bounded Context riêng.
-- Order aggregate sở hữu OrderLine nhưng không sở hữu Payment.
-- Tồn kho được giữ chỗ bằng quy trình bất đồng bộ.
-- Mỗi service dùng Transactional Outbox để phát integration event.
-- Billing lưu version hợp đồng đã áp dụng trong từng hóa đơn.
+- Ordering and Inventory are two separate Bounded Contexts.
+- The Order aggregate owns `OrderLine` but does not own `Payment`.
+- Inventory stock is reserved via an asynchronous workflow.
+- Each service uses a Transactional Outbox to publish integration events.
+- Billing stores the applied contract version inside each invoice.
 
-### 2.2. ADR khác với tài liệu thiết kế tổng thể
+### 2.2. How ADRs Differ from Comprehensive Design Docs
 
-| Tài liệu | Câu hỏi chính | Nội dung |
+| Document | Primary Question | Content |
 |---|---|---|
-| Domain glossary | Thuật ngữ có nghĩa gì? | Tên khái niệm và định nghĩa |
-| Context map | Các context liên hệ ra sao? | Upstream/downstream, quan hệ tích hợp |
-| Model/design document | Mô hình được tổ chức thế nào? | Entity, Value Object, Aggregate, workflow |
-| ADR | Vì sao chọn phương án này? | Bối cảnh, lựa chọn, alternatives, consequences |
-| Runbook | Khi vận hành cần làm gì? | Kiểm tra, xử lý lỗi, phục hồi |
-| API/event contract | Hai bên trao đổi dữ liệu thế nào? | Schema, semantics, versioning |
+| Domain glossary | What does a term mean? | Concept names and definitions |
+| Context map | How do contexts relate? | Upstream/downstream, integration relationships |
+| Model/design document | How is the model structured? | Entities, Value Objects, Aggregates, workflows |
+| ADR | Why was this option chosen? | Context, choice, alternatives, consequences |
+| Runbook | What to do during operations? | Checks, error handling, recovery |
+| API/event contract | How do two sides exchange data? | Schema, semantics, versioning |
 
-Các tài liệu này bổ sung cho nhau. ADR có thể liên kết tới context map, model diagram, code và runbook thay vì sao chép toàn bộ nội dung.
+These documents complement one another. An ADR can link to the context map, model diagrams, code, and runbooks instead of duplicating all their content.
 
-### 2.3. Khi nào nên tạo ADR?
+### 2.3. When Should an ADR Be Created?
 
-Nên ghi quyết định khi nó:
+Record a decision when it:
 
-- Ảnh hưởng đến ranh giới Bounded Context hoặc quyền sở hữu dữ liệu.
-- Định nghĩa Aggregate boundary hoặc invariant quan trọng.
-- Chọn consistency model, transaction boundary hoặc cơ chế phối hợp.
-- Tạo contract được nhiều module/team sử dụng.
-- Có trade-off đáng kể về độ tin cậy, hiệu năng, chi phí hoặc khả năng vận hành.
-- Khó đảo ngược hoặc tốn kém nếu thay đổi sau này.
-- Giải quyết một tranh luận lặp lại giữa các nhóm.
+- Affects Bounded Context boundaries or data ownership.
+- Defines Aggregate boundaries or critical invariants.
+- Selects a consistency model, transaction boundary, or coordination mechanism.
+- Creates a contract used by multiple modules/teams.
+- Carries significant trade-offs in reliability, performance, cost, or operability.
+- Is hard to reverse or expensive to change later.
+- Resolves a recurring debate across teams.
 
-Không cần ADR cho mọi đổi tên method, sửa lỗi nhỏ hoặc lựa chọn implementation cục bộ dễ đảo ngược. Có thể dùng pull request description hoặc code comment cho các thay đổi nhỏ.
+You do not need an ADR for every method rename, minor bug fix, or easily reversible local implementation choice. Pull request descriptions or code comments work fine for small changes.
 
-### 2.4. Một ADR nên ghi một quyết định
+### 2.4. One ADR Should Capture One Decision
 
-Tránh gộp các quyết định không liên quan vào một tài liệu dài. Ví dụ, “tách Inventory thành service riêng”, “dùng Kafka” và “dùng PostgreSQL” có thể là ba quyết định có lý do và vòng đời khác nhau.
+Avoid bundling unrelated decisions into one long document. For instance, “split Inventory into a separate service,” “use Kafka,” and “use PostgreSQL” may be three decisions with different rationales and lifecycles.
 
-Chúng có thể liên kết với nhau, nhưng nên tách nếu mỗi quyết định có thể được xem xét hoặc thay thế độc lập.
+They can link to each other, but they should be separate if each decision can be reviewed or replaced independently.
 
-## 3. Cấu trúc của một quyết định tốt
+## 3. Structure of a Good Decision
 
-Một ADR có thể dùng các phần sau:
+An ADR can use the following sections:
 
-| Phần | Nội dung cần trả lời |
+| Section | Question to Answer |
 |---|---|
-| Title/ID | Quyết định về điều gì? |
-| Status | Đang đề xuất, đã chấp nhận hay đã bị thay thế? |
-| Date/Owners | Khi nào và ai chịu trách nhiệm? |
-| Context | Vấn đề, bối cảnh nghiệp vụ và ràng buộc là gì? |
-| Decision drivers | Tiêu chí nào quan trọng nhất? |
-| Decision | Đội ngũ chọn phương án nào? |
-| Alternatives | Những phương án nào đã cân nhắc? |
-| Rationale | Vì sao lựa chọn phù hợp với bối cảnh? |
-| Consequences | Lợi ích, chi phí và rủi ro nào được chấp nhận? |
-| Validation | Làm sao biết quyết định đang hoạt động đúng? |
-| Revisit conditions | Điều kiện nào khiến cần xem xét lại? |
-| Related records | Quyết định và tài liệu nào có liên quan? |
+| Title/ID | What is the decision about? |
+| Status | Is it proposed, accepted, or superseded? |
+| Date/Owners | When was it made and who is accountable? |
+| Context | What are the problem, business context, and constraints? |
+| Decision drivers | Which criteria matter most? |
+| Decision | Which option did the team choose? |
+| Alternatives | Which options were considered? |
+| Rationale | Why does this choice fit the context? |
+| Consequences | What benefits, costs, and risks are accepted? |
+| Validation | How do we know the decision is working properly? |
+| Revisit conditions | What conditions require revisiting it? |
+| Related records | Which related decisions and documents exist? |
 
-Không phải ADR nào cũng cần đủ mọi phần. Với quyết định nhỏ, có thể rút gọn. Với quyết định về dữ liệu tài chính hoặc consistency, phần consequences, validation và revisit conditions thường cần chi tiết hơn.
+Not every ADR needs every section. For smaller decisions, it can be trimmed down. For decisions involving financial data or consistency, the consequences, validation, and revisit conditions sections usually need more detail.
 
-## 4. Template ADR có thể dùng trong dự án
+## 4. An ADR Template for Projects
 
-Một template Markdown đơn giản:
+A simple Markdown template:
 
 ~~~markdown
-# ADR-NNN: <Tên quyết định>
+# ADR-NNN: <Decision Title>
 
 - Status: Proposed | Accepted | Rejected | Superseded | Deprecated
 - Date: YYYY-MM-DD
-- Decision owners: <vai trò/team>
-- Review date: <nếu có>
+- Decision owners: <role/team>
+- Review date: <if applicable>
 
 ## Context
 
-<Vấn đề nghiệp vụ, bối cảnh hệ thống, ràng buộc và điều gì đang thúc đẩy quyết định.>
+<Business problem, system context, constraints, and what is driving the decision.>
 
 ## Decision drivers
 
-- <Tiêu chí 1>
-- <Tiêu chí 2>
-- <Tiêu chí 3>
+- <Criterion 1>
+- <Criterion 2>
+- <Criterion 3>
 
 ## Decision
 
-<Lựa chọn cụ thể, phạm vi áp dụng và điều gì nằm ngoài phạm vi.>
+<Specific choice, applicability scope, and what is out of scope.>
 
 ## Alternatives considered
 
 ### Option A
 
-- Mô tả:
-- Ưu điểm:
-- Hạn chế:
-- Lý do không chọn:
+- Description:
+- Pros:
+- Cons:
+- Reason not chosen:
 
 ### Option B
 
-- Mô tả:
-- Ưu điểm:
-- Hạn chế:
-- Lý do không chọn:
+- Description:
+- Pros:
+- Cons:
+- Reason not chosen:
 
 ## Consequences
 
 ### Positive
-- <Lợi ích>
+- <Benefit>
 
 ### Negative / Trade-offs
-- <Chi phí, rủi ro hoặc giới hạn đã chấp nhận>
+- <Accepted cost, risk, or limitation>
 
 ### Operational impact
 - <Monitoring, retry, recovery, ownership>
 
 ## Validation
 
-- <Test, metric, review hoặc bằng chứng>
+- <Tests, metrics, reviews, or evidence>
 
 ## Revisit when
 
-- <Điều kiện cụ thể để mở lại quyết định>
+- <Specific conditions to reopen the decision>
 
 ## Related
 
-- <ADR, context map, contract, code, issue>
+- <ADRs, context map, contracts, code, issues>
 ~~~
 
-Template là khung để hỗ trợ suy nghĩ, không phải biểu mẫu bắt buộc phải điền cho đủ. Nếu một mục không liên quan, có thể ghi “Không áp dụng” hoặc bỏ mục đó theo quy ước của đội.
+A template is a thinking aid, not a mandatory form where every box must be filled. If a section does not apply, write “Not applicable” or omit it according to team convention.
 
-## 5. Ghi quyết định về Bounded Context
+## 5. Recording Decisions on Bounded Contexts
 
-### 5.1. Những câu hỏi cần trả lời
+### 5.1. Questions to Answer
 
-Khi xác định một Bounded Context, ADR nên làm rõ:
+When defining a Bounded Context, an ADR should clarify:
 
-- Năng lực nghiệp vụ mà context chịu trách nhiệm.
-- Ngôn ngữ và mô hình cốt lõi.
-- Những khái niệm context sở hữu.
-- Những khái niệm chỉ tham chiếu từ context khác.
-- Upstream và downstream.
-- Contract trao đổi.
-- Quyền sở hữu dữ liệu và cách thay đổi.
-- Điều gì nằm ngoài ranh giới.
+- The business capability the context is responsible for.
+- The core language and model.
+- Which concepts the context owns.
+- Which concepts are only referenced from other contexts.
+- Upstream and downstream relationships.
+- Exchange contracts.
+- Data ownership and how changes are made.
+- What lies outside the boundary.
 
-### 5.2. Ghi ranh giới bằng trách nhiệm, không chỉ bằng tên service
+### 5.2. Define Boundaries by Responsibility, Not Just Service Names
 
-Một service tên `order-service` chưa chắc là một Bounded Context. Một Bounded Context có thể được triển khai trong một module hoặc nhiều service; ngược lại, một service có thể chứa nhiều module hoặc context nếu ranh giới nội bộ được giữ rõ.
+A service named `order-service` is not necessarily a single Bounded Context. One Bounded Context may be deployed in one module or across multiple services; conversely, one service may contain multiple modules or contexts if internal boundaries are kept clear.
 
-ADR cần mô tả trách nhiệm và ngôn ngữ của context. Tên triển khai là chi tiết có thể thay đổi.
+An ADR must describe the context’s responsibilities and language. Deployment names are details that can change.
 
-### 5.3. Context map là bằng chứng trực quan bổ trợ
+### 5.3. Context Maps Are Supporting Visual Evidence
 
-Context map có thể thể hiện:
+A context map can show:
 
-- Ordering là upstream của Inventory đối với OrderSubmitted.
-- Inventory công bố StockReserved hoặc StockReservationRejected.
-- Billing tiêu thụ sự kiện đã chốt để tạo nghĩa vụ thanh toán.
-- ACL chuyển đổi contract của nhà vận chuyển bên ngoài thành mô hình Fulfillment.
+- Ordering is upstream of Inventory for `OrderSubmitted`.
+- Inventory publishes `StockReserved` or `StockReservationRejected`.
+- Billing consumes finalized events to create payment obligations.
+- An ACL translates external carrier contracts into the Fulfillment model.
 
-ADR nên liên kết tới sơ đồ context map và giải thích vì sao các quan hệ đó được chọn.
+The ADR should link to the context map diagram and explain why those relationships were chosen.
 
 ~~~mermaid
 flowchart LR
@@ -234,12 +234,12 @@ flowchart LR
     A --> F["Fulfillment Context"]
 ~~~
 
-Sơ đồ chỉ minh họa quan hệ trao đổi. Nó không thay thế việc định nghĩa event schema, semantics, retry hoặc ownership.
+The diagram only illustrates exchange relationships. It does not replace defining event schemas, semantics, retries, or ownership.
 
-### 5.4. Ví dụ ADR: tách Ordering và Inventory
+### 5.4. ADR Example: Splitting Ordering and Inventory
 
 ~~~markdown
-# ADR-014: Ordering và Inventory là hai Bounded Context riêng
+# ADR-014: Ordering and Inventory Are Separate Bounded Contexts
 
 - Status: Accepted
 - Date: 2026-11-18
@@ -247,224 +247,225 @@ Sơ đồ chỉ minh họa quan hệ trao đổi. Nó không thay thế việc �
 
 ## Context
 
-Ordering quản lý ý định mua, giá đã chốt và vòng đời đơn hàng.
-Inventory quản lý số lượng vật lý, lượng có thể bán, giữ chỗ và giải phóng
-giữ chỗ. Hai nhóm dùng từ "số lượng" nhưng có ý nghĩa khác nhau.
+Ordering manages purchase intent, locked-in prices, and the order lifecycle.
+Inventory manages physical stock counts, sellable quantities, reservations,
+and reservation releases. Both groups use the word "quantity" but with different
+meanings.
 
-Ordering cần biết sản phẩm có thể được đáp ứng hay không, nhưng không
-được tự quyết định số lượng tồn kho. Inventory phải xử lý nhiều nguồn
-nhu cầu và các lần giữ chỗ đồng thời.
+Ordering needs to know whether items can be fulfilled, but must not decide
+inventory quantities itself. Inventory must handle multiple demand sources
+and concurrent reservations.
 
 ## Decision drivers
 
-- Mỗi nhóm phải sở hữu invariant và dữ liệu của mình.
-- Nhiều đơn có thể tranh chấp cùng một lượng tồn.
-- Ordering cần phản hồi rõ khi giữ chỗ thất bại.
-- Hai mô hình có thể thay đổi theo nhịp khác nhau.
+- Each team must own its own invariants and data.
+- Multiple orders may contend for the same stock.
+- Ordering needs clear feedback when reservation fails.
+- The two models can evolve at different cadences.
 
 ## Decision
 
-Ordering và Inventory là hai Bounded Context riêng.
-Ordering phát OrderSubmitted sau khi đơn đạt điều kiện.
-Inventory quyết định giữ chỗ và phát kết quả.
-Ordering lưu trạng thái quy trình tương ứng.
+Ordering and Inventory are two separate Bounded Contexts.
+Ordering publishes OrderSubmitted once an order meets conditions.
+Inventory decides reservations and publishes the outcome.
+Ordering stores the corresponding process state.
 
 ## Alternatives considered
 
-1. Một mô hình Order/Stock chung:
-   - Ít tích hợp ban đầu.
-   - Trộn ý nghĩa available quantity và ordered quantity.
-   - Hai nhóm cùng thay đổi một mô hình.
-2. Ordering gọi đồng bộ Inventory:
-   - Có kết quả ngay trong request.
-   - Tăng coupling và phụ thuộc availability của Inventory.
-   - Cần xử lý timeout khi không biết giữ chỗ đã thành công chưa.
+1. One shared Order/Stock model:
+   - Less initial integration work.
+   - Mixes the meanings of available quantity and ordered quantity.
+   - Both teams modify the same model.
+2. Ordering calls Inventory synchronously:
+   - Immediate result within the request.
+   - Increases runtime coupling and dependency on Inventory availability.
+   - Requires handling timeouts when reservation success is unknown.
 
 ## Consequences
 
-- Hai context có mô hình và persistence riêng.
-- Quy trình submit có thể hoàn tất trước khi giữ chỗ xong.
-- Cần trạng thái chờ, timeout, retry và xử lý kết quả thất bại.
-- Consumer phải idempotent.
+- The two contexts have separate models and persistence.
+- Order submission can complete before reservation finishes.
+- Requires pending states, timeouts, retries, and failure handling.
+- Consumers must be idempotent.
 
 ## Validation
 
-- Architecture test cấm import Inventory internal model từ Ordering.
-- Contract test cho OrderSubmitted và StockReservationResult.
-- Metric theo dõi tuổi yêu cầu giữ chỗ chưa hoàn tất.
+- Architecture tests forbid importing Inventory internal models from Ordering.
+- Contract tests for OrderSubmitted and StockReservationResult.
+- Metrics tracking age of incomplete reservation requests.
 
 ## Revisit when
 
-- Quy trình cần xác nhận tồn kho đồng bộ theo yêu cầu nghiệp vụ mới.
-- Hai context thực tế có cùng ownership và invariant sau khi domain discovery.
+- New business requirements demand synchronous stock confirmation.
+- Domain discovery reveals both contexts actually share ownership and invariants.
 ~~~
 
-Ví dụ này cho thấy ADR ghi cả lý do và chi phí của quyết định. Nếu chỉ ghi “tách thành hai service” thì người đọc không biết đâu là lý do nghiệp vụ và đâu là chi tiết triển khai.
+This example shows how an ADR captures both the rationale and the costs of the decision. Writing only “split into two services” leaves readers unable to tell business reasons from implementation details.
 
-## 6. Ghi quyết định về Aggregate boundary và invariant
+## 6. Recording Decisions on Aggregate Boundaries and Invariants
 
-### 6.1. Invariant phải được viết thành câu có thể kiểm chứng
+### 6.1. Invariants Must Be Written as Verifiable Statements
 
-Một câu như “Order phải hợp lệ” quá mơ hồ. Nên diễn đạt cụ thể:
+A statement like “Order must be valid” is too vague. Express it concretely:
 
-- Order chỉ được Submit khi có ít nhất một OrderLine.
-- Mỗi OrderLine có Quantity lớn hơn 0.
-- Sau khi Submit, giá và số lượng của dòng hàng không được thay đổi qua hành vi chỉnh sửa thông thường.
-- Order không được chuyển từ Cancelled sang Confirmed.
-- Tổng tiền phải dùng cùng currency trong toàn bộ phép cộng.
+- An Order can be Submitted only when it has at least one OrderLine.
+- Each OrderLine has a Quantity greater than 0.
+- After Submit, line item prices and quantities cannot be altered via normal editing actions.
+- An Order cannot transition from Cancelled to Confirmed.
+- Line totals must use the same currency throughout summation.
 
-Một invariant tốt có phạm vi, điều kiện và thời điểm áp dụng rõ ràng.
+A good invariant has a clear scope, condition, and enforcement point.
 
-### 6.2. Ghi ai sở hữu invariant
+### 6.2. Record Who Owns Each Invariant
 
-Ví dụ:
+Example:
 
-| Invariant | Chủ sở hữu |
+| Invariant | Owner |
 |---|---|
-| Order phải có dòng hàng trước khi Submit | Ordering / Order Aggregate |
-| Số lượng giữ chỗ không vượt khả năng khả dụng | Inventory / Stock Aggregate |
-| Payment capture không vượt số tiền được authorize | Payment / Payment Aggregate |
-| Invoice tham chiếu đúng nghĩa vụ đã phát sinh | Billing / Invoice Aggregate |
+| Order must have line items before Submit | Ordering / Order Aggregate |
+| Reserved quantity must not exceed available capacity | Inventory / Stock Aggregate |
+| Payment capture must not exceed authorized amount | Payment / Payment Aggregate |
+| Invoice references valid incurred obligations | Billing / Invoice Aggregate |
 
-Nếu một invariant cần nhiều aggregate hoặc nhiều context cùng bảo vệ, cần làm rõ nó là invariant cục bộ hay quy trình phối hợp. Đừng mô tả một quy tắc xuyên context như thể một aggregate có thể bảo đảm nó nguyên tử.
+If an invariant spans multiple aggregates or contexts, clarify whether it is a local invariant or a coordinated workflow. Never describe a cross-context rule as though a single aggregate can enforce it atomically.
 
-### 6.3. Ghi quyết định chọn Aggregate boundary
+### 6.3. Record Aggregate Boundary Decisions
 
-ADR nên nêu:
+An ADR should state:
 
 - Aggregate Root.
-- Entity/Value Object thuộc bên trong.
-- ID của aggregate khác được tham chiếu.
-- Những hành vi được phép thay đổi trạng thái.
-- Invariant cần bảo vệ.
-- Transaction boundary dự kiến.
-- Cách xử lý concurrency.
+- Internal Entities/Value Objects.
+- Referenced IDs of other aggregates.
+- Allowed state-changing behaviors.
+- Invariants to protect.
+- Expected transaction boundary.
+- Concurrency handling strategy.
 
-Ví dụ, Order sở hữu OrderLine và bảo vệ việc submit. Payment có identity và lifecycle riêng nên là aggregate khác. Order lưu PaymentId hoặc nhận trạng thái thanh toán qua integration result; nó không giữ toàn bộ Payment object để thay đổi trực tiếp.
+For example, Order owns `OrderLine` and protects submission. Payment has its own identity and lifecycle, so it is a separate aggregate. Order stores `PaymentId` or receives payment status via integration results; it does not hold the full Payment object to mutate directly.
 
-### 6.4. Ví dụ ADR: Order sở hữu OrderLine, không sở hữu Payment
+### 6.4. ADR Example: Order Owns OrderLine, Not Payment
 
 ~~~markdown
-# ADR-015: Order và Payment có Aggregate boundary riêng
+# ADR-015: Order and Payment Have Separate Aggregate Boundaries
 
 - Status: Accepted
 - Decision owners: Ordering Team, Payment Team
 
 ## Context
 
-OrderLine chỉ có ý nghĩa trong đơn hàng và các thay đổi dòng hàng
-phải tuân theo trạng thái của Order. Payment có transaction reference,
-provider response, retry attempt, authorization và capture lifecycle.
+OrderLine has meaning only within an order, and line changes must obey Order
+state. Payment has transaction references, provider responses, retry attempts,
+and authorization and capture lifecycles.
 
-Một Order có thể có nhiều payment attempt. Payment cần được đối soát
-độc lập với vòng đời chỉnh sửa Order.
+An Order can have multiple payment attempts. Payment needs reconciliation
+independent of the Order editing lifecycle.
 
 ## Decision
 
-Order aggregate sở hữu OrderLine.
-Payment là aggregate riêng, tham chiếu OrderId.
-Ordering không sửa trạng thái Payment trực tiếp.
-Payment công bố kết quả qua integration event/contract.
+The Order aggregate owns OrderLine.
+Payment is a separate aggregate referencing OrderId.
+Ordering does not mutate Payment state directly.
+Payment publishes outcomes via integration events/contracts.
 
 ## Alternatives considered
 
-- Đưa Payment vào Order aggregate: đơn giản khi đọc, nhưng làm Order
-  lớn và kéo payment retry/settlement vào transaction của đơn.
-- Chỉ lưu PaymentStatus trên Order: dễ hiển thị, nhưng không đủ
-  biểu diễn nhiều lần thử và đối soát.
+- Put Payment inside the Order aggregate: simpler reads, but bloats Order
+  and pulls payment retries/settlement into the order transaction.
+- Store only PaymentStatus on Order: easy to display, but insufficient to
+  represent multiple attempts and reconciliation.
 
 ## Consequences
 
-- Có hai repository và lifecycle riêng.
-- Cần idempotency cho payment command và event.
-- Order có thể hiển thị trạng thái thanh toán qua projection.
-- Cần định nghĩa trạng thái khi payment thành công nhưng event đến trễ.
+- Two separate repositories and lifecycles.
+- Idempotency required for payment commands and events.
+- Order can display payment status via a projection.
+- Must define state when payment succeeds but the event arrives late.
 
 ## Validation
 
-- Unit test invariant Order và Payment độc lập.
-- Integration test cho payment result handling.
-- Architecture test cấm Ordering truy cập Payment internal entity.
+- Independent unit tests for Order and Payment invariants.
+- Integration tests for payment result handling.
+- Architecture tests forbid Ordering from accessing internal Payment entities.
 ~~~
 
-### 6.5. Không ghi Aggregate boundary như một quy tắc bất biến vĩnh viễn
+### 6.5. Do Not Treat Aggregate Boundaries as Eternal Rules
 
-Ranh giới có thể thay đổi khi domain discovery cho thấy invariant khác, khi quy trình mới xuất hiện hoặc khi hệ thống cần thay đổi consistency guarantee.
+Boundaries can change when domain discovery reveals different invariants, when new processes appear, or when consistency guarantees need to shift.
 
-ADR ghi lại quyết định tại thời điểm đưa ra, không tuyên bố mô hình không bao giờ được thay đổi. Nếu quyết định cũ bị thay thế, giữ lại lịch sử và liên kết ADR mới.
+An ADR records the decision at the time it was made; it does not declare the model immutable forever. If an old decision is replaced, keep its history and link to the new ADR.
 
-## 7. Ghi quyết định về consistency và transaction
+## 7. Recording Decisions on Consistency and Transactions
 
-### 7.1. Phân biệt consistency trong aggregate và giữa context
+### 7.1. Distinguish Intra-Aggregate and Cross-Context Consistency
 
-Trong một aggregate, invariant thường cần được bảo vệ ngay khi command hoàn tất. Ví dụ, Order không thể Submit nếu thiếu dòng hàng.
+Inside an aggregate, invariants usually must be enforced as soon as a command finishes. For example, an Order cannot be Submitted without line items.
 
-Giữa các Bounded Context, dữ liệu có thể được đồng bộ qua event và cập nhật sau. Ví dụ, Ordering đã submit nhưng Inventory chưa xử lý giữ chỗ.
+Across Bounded Contexts, data may be synchronized via events and updated later. For example, Ordering has submitted an order while Inventory has not yet processed the reservation.
 
-ADR cần chỉ ra:
+The ADR should specify:
 
-- Dữ liệu nào phải nhất quán ngay lập tức?
-- Dữ liệu nào có thể nhất quán trễ?
-- Người dùng nhìn thấy trạng thái trung gian nào?
-- Bao lâu là chậm có thể chấp nhận?
-- Khi quá thời hạn, hệ thống xử lý thế nào?
+- Which data must be immediately consistent?
+- Which data can be eventually consistent?
+- Which intermediate states do users see?
+- How much lag is acceptable?
+- When thresholds are exceeded, how does the system respond?
 
-### 7.2. Không dùng “eventual consistency” như một câu trả lời đầy đủ
+### 7.2. Do Not Use “Eventual Consistency” as a Complete Answer
 
-Nói “hệ thống dùng eventual consistency” chưa giải thích được:
+Saying “the system uses eventual consistency” fails to explain:
 
-- Sự kiện nào kích hoạt cập nhật?
-- Consumer nào sở hữu thay đổi?
-- Message có thể bị gửi trùng không?
-- Thứ tự event có quan trọng không?
-- Khi consumer lỗi thì retry trong bao lâu?
-- Người dùng thấy trạng thái Pending hay một trạng thái cũ?
-- Khi quy trình không hoàn tất, ai can thiệp?
+- Which event triggers updates?
+- Which consumer owns the change?
+- Can messages be delivered more than once?
+- Does event ordering matter?
+- When a consumer fails, how long is it retried?
+- Do users see a Pending status or stale data?
+- When a process fails to complete, who intervenes?
 
-ADR phải mô tả contract và hành vi vận hành cần thiết.
+The ADR must describe the necessary contracts and operational behavior.
 
-### 7.3. Ma trận consistency
+### 7.3. Consistency Matrix
 
-| Dữ liệu/quy tắc | Consistency cần thiết | Cơ chế gợi ý |
+| Data/Rule | Required Consistency | Suggested Mechanism |
 |---|---|---|
-| Order status và OrderLine trong cùng Order | Đồng bộ trong aggregate | Một local transaction |
-| Stock reservation và available quantity | Đồng bộ trong Inventory | Transaction + concurrency control |
-| Ordering nhận kết quả giữ chỗ | Có thể trễ | Integration Event |
-| Search index cập nhật theo Order | Có thể trễ | Projection/consumer |
-| Báo cáo tổng hợp doanh thu | Có thể trễ theo SLA | Batch/stream projection |
-| Ghi Order và ý định phát event | Phải nguyên tử tại service nguồn | Transactional Outbox |
+| Order status and OrderLine within the same Order | Immediate within aggregate | Single local transaction |
+| Stock reservation and available quantity | Immediate within Inventory | Transaction + concurrency control |
+| Ordering receiving reservation result | Can be eventual | Integration Event |
+| Search index updated from Order | Can be eventual | Projection/consumer |
+| Revenue summary reports | Can be eventual per SLA | Batch/stream projection |
+| Saving Order and intent to emit event | Must be atomic at source service | Transactional Outbox |
 
-Mức nhất quán nên xuất phát từ hậu quả nghiệp vụ nếu dữ liệu tạm thời chưa đồng bộ. Không nên chọn đồng bộ chỉ vì dễ hiểu hoặc chọn bất đồng bộ chỉ vì muốn giảm coupling.
+Consistency levels should follow from the business consequences of temporary divergence. Do not pick synchronous merely because it feels simpler, or asynchronous merely to reduce coupling.
 
-### 7.4. Ghi rõ transaction boundary
+### 7.4. Specify Transaction Boundaries Explicitly
 
-ADR về transaction cần nêu:
+An ADR on transactions should state:
 
-- Những thay đổi nào nằm trong cùng local transaction?
-- Database/resource nào tham gia?
-- Điều gì được commit trước khi gọi hệ thống ngoài?
-- Khi một bước thất bại, dữ liệu nào rollback?
-- Có cần Outbox hoặc Inbox không?
-- Retry có thể tạo duplicate hay không?
+- Which changes sit inside the same local transaction?
+- Which databases/resources participate?
+- What is committed before calling external systems?
+- When a step fails, which data rolls back?
+- Are Outbox or Inbox patterns needed?
+- Can retries produce duplicates?
 
-Không nên ghi “toàn bộ use case nằm trong transaction” nếu nó thực tế gọi broker hoặc HTTP service mà không tham gia cùng distributed transaction.
+Never write “the entire use case runs in a transaction” if it actually calls a message broker or HTTP service outside a distributed transaction.
 
-### 7.5. Ghi rõ concurrency control
+### 7.5. Specify Concurrency Control Explicitly
 
-Nếu hai request có thể thay đổi cùng dữ liệu, ADR cần xác định:
+If two requests can modify the same data, the ADR should determine:
 
-- Optimistic locking hay pessimistic locking?
-- Unique/exclusion constraint nào bảo vệ invariant?
-- Có thể retry khi conflict không?
-- Khi conflict, caller nhận lỗi nào?
-- Có thứ tự cần bảo đảm theo aggregate không?
+- Optimistic locking or pessimistic locking?
+- Which unique/exclusion constraints protect invariants?
+- Can conflicts be retried?
+- On conflict, which error does the caller receive?
+- Is per-aggregate ordering required?
 
-Ví dụ, Inventory có thể dùng optimistic version để phát hiện hai lần giữ chỗ đồng thời. Nếu một lần cập nhật thất bại do version conflict, use case tải lại trạng thái và đánh giá lại số lượng khả dụng.
+For example, Inventory may use an optimistic version to detect two concurrent reservations. If an update fails due to a version conflict, the use case reloads state and re-evaluates available quantity.
 
-## 8. Ví dụ ADR: chọn Transactional Outbox
+## 8. ADR Example: Choosing Transactional Outbox
 
 ~~~markdown
-# ADR-016: Dùng Transactional Outbox cho integration event
+# ADR-016: Use Transactional Outbox for Integration Events
 
 - Status: Accepted
 - Date: 2026-11-18
@@ -472,262 +473,262 @@ Ví dụ, Inventory có thể dùng optimistic version để phát hiện hai l�
 
 ## Context
 
-Khi Order được submit, Ordering cần lưu trạng thái và phát OrderSubmitted.
-Nếu commit database thành công nhưng publish thất bại, Inventory không nhận
-được yêu cầu giữ chỗ. Nếu publish trước rồi database rollback, Inventory
-có thể xử lý một đơn chưa được submit.
+When an Order is submitted, Ordering must persist state and publish
+OrderSubmitted. If the database commits but publishing fails, Inventory never
+receives the reservation request. If publishing happens first and the database
+rolls back, Inventory may process an unsubmitted order.
 
 ## Decision drivers
 
-- Không làm mất ý định phát event sau khi Order commit.
-- Không yêu cầu broker tham gia database transaction.
-- Có thể retry sau process restart.
-- Consumer có thể xử lý duplicate an toàn.
+- Never lose event publication intent after Order commits.
+- Do not require the broker to join the database transaction.
+- Support retries after process restarts.
+- Consumers can handle duplicates safely.
 
 ## Decision
 
-Ordering ghi Order và Outbox record trong cùng database transaction.
-Relay publish các record đã commit. Consumer dùng eventId làm idempotency key.
+Ordering writes the Order and Outbox record in the same database transaction.
+A relay publishes committed records. Consumers use eventId as an idempotency key.
 
 ## Alternatives considered
 
-1. Publish trực tiếp trong application transaction:
-   - Dễ triển khai.
-   - Có dual-write failure window.
-2. Publish sau commit bằng callback trong memory:
-   - Không publish khi transaction rollback.
-   - Process có thể dừng sau commit trước khi callback gửi.
+1. Publish directly inside the application transaction:
+   - Easy to implement.
+   - Has a dual-write failure window.
+2. Publish after commit via in-memory callback:
+   - Does not publish on transaction rollback.
+   - Process may crash after commit before the callback sends.
 3. Distributed transaction:
-   - Có thể phối hợp resource nếu hỗ trợ.
-   - Tăng coupling và độ phức tạp vận hành.
+   - Can coordinate resources where supported.
+   - Increases coupling and operational complexity.
 
 ## Consequences
 
-- Cần relay, retry, monitoring và retention cho Outbox.
-- Message có thể được gửi nhiều lần.
-- Consumer phải idempotent và ack sau khi local transaction commit.
-- Event schema cần versioning.
+- Requires relay, retries, monitoring, and Outbox retention.
+- Messages can be delivered more than once.
+- Consumers must be idempotent and ack after local transaction commit.
+- Event schemas require versioning.
 
 ## Validation
 
-- Test rollback khi Outbox insert thất bại.
-- Test relay retry sau broker failure.
-- Test consumer nhận cùng eventId nhiều lần.
-- Alert theo tuổi của Outbox event chưa publish.
+- Test rollback when Outbox insert fails.
+- Test relay retry after broker failure.
+- Test consumer receiving the same eventId multiple times.
+- Alert on age of unpublished Outbox events.
 
 ## Revisit when
 
-- Nền tảng hỗ trợ một cơ chế atomic publication khác với chi phí vận hành thấp hơn.
-- Throughput hoặc latency khiến polling relay không còn phù hợp và cần CDC.
+- Platform supports another atomic publication mechanism with lower operational cost.
+- Throughput or latency outgrows polling relay and requires CDC.
 ~~~
 
-Ví dụ này ghi rõ cả guarantee và giới hạn. Outbox bảo đảm thay đổi nghiệp vụ và ý định phát event được lưu cùng transaction; nó không tự bảo đảm exactly-once delivery end-to-end.
+This example states both guarantees and limits. Outbox ensures business changes and publication intent are persisted in the same transaction; it does not by itself guarantee end-to-end exactly-once delivery.
 
-## 9. So sánh alternatives một cách có trách nhiệm
+## 9. Comparing Alternatives Responsibly
 
-### 9.1. Không mô tả phương án không chọn như một phương án tồi
+### 9.1. Do Not Paint Unchosen Options as Bad Options
 
-Một ADR hữu ích ghi cả lợi thế của phương án bị loại. Điều đó giúp người đọc hiểu trade-off và nhận ra khi bối cảnh đã thay đổi thì phương án cũ có thể trở nên phù hợp.
+A useful ADR records the strengths of rejected options too. That helps readers understand trade-offs and recognize when changed conditions might make an earlier option viable.
 
-Ví dụ, synchronous call giữa hai context có thể phù hợp khi:
+For example, synchronous calls between two contexts can fit when:
 
-- Caller cần câu trả lời ngay để tiếp tục.
-- Dependency availability được chấp nhận.
-- Timeout và failure semantics được định nghĩa.
-- Quy trình cần một quyết định tức thời.
+- The caller needs an immediate answer to proceed.
+- Dependency availability is acceptable.
+- Timeout and failure semantics are defined.
+- The process requires an immediate decision.
 
-Asynchronous event có thể phù hợp khi:
+Asynchronous events can fit when:
 
-- Không cần phản hồi ngay.
-- Consumer có thể xử lý trễ.
-- Cần giảm coupling thời gian chạy.
-- Có thể thiết kế trạng thái trung gian và retry.
+- Immediate response is not required.
+- Consumers can process with lag.
+- Runtime coupling needs to be reduced.
+- Intermediate states and retries can be designed.
 
-Không có một lựa chọn đúng cho mọi tình huống.
+No single choice is right for every situation.
 
-### 9.2. Ghi tiêu chí trước khi chọn
+### 9.2. Record Criteria Before Choosing
 
-Các tiêu chí có thể gồm:
+Criteria may include:
 
-- Tính đúng nghiệp vụ.
+- Business correctness.
 - Latency.
 - Availability.
-- Khả năng retry/recovery.
-- Độ phức tạp vận hành.
-- Khả năng quan sát.
-- Chi phí hạ tầng.
-- Khả năng thay đổi và migration.
-- Mức phụ thuộc giữa team.
+- Retry/recovery capability.
+- Operational complexity.
+- Observability.
+- Infrastructure cost.
+- Evolvability and migration.
+- Cross-team dependency level.
 
-Nên xác định tiêu chí quan trọng trước khi đánh giá phương án để tránh chọn theo sở thích công nghệ.
+Define important criteria before evaluating options to avoid choosing based on technology preference.
 
-### 9.3. Bảng trade-off
+### 9.3. Trade-Off Table
 
-| Tiêu chí | Synchronous API | Asynchronous Event |
+| Criterion | Synchronous API | Asynchronous Event |
 |---|---|---|
-| Phản hồi ngay | Có thể | Thường không |
-| Coupling thời gian chạy | Cao hơn | Thấp hơn |
-| Xử lý consumer chậm | Caller có thể chờ/timeout | Consumer xử lý sau |
-| Retry | Caller và server cần phối hợp | Broker/consumer có thể retry |
-| Duplicate | Có thể do retry request | Có thể do redelivery |
-| Trạng thái trung gian | Thường ít hơn | Cần mô hình hóa rõ |
-| Quan sát | Request trace | Correlation/event trace và backlog |
+| Immediate response | Possible | Typically no |
+| Runtime coupling | Higher | Lower |
+| Slow consumer handling | Caller waits or times out | Consumer processes later |
+| Retries | Caller and server coordinate | Broker/consumer can retry |
+| Duplicates | Possible via request retries | Possible via redelivery |
+| Intermediate states | Usually fewer | Must be explicitly modeled |
+| Observability | Request trace | Correlation/event trace and backlog |
 
-ADR nên giải thích tiêu chí nào quan trọng hơn trong bối cảnh cụ thể, không chỉ đưa ra một bảng chung.
+The ADR should explain which criteria matter most in the specific context rather than just presenting a generic table.
 
-## 10. Ghi consequences, rủi ro và giả định
+## 10. Recording Consequences, Risks, and Assumptions
 
-### 10.1. Positive consequences
+### 10.1. Positive Consequences
 
-Ghi những lợi ích thực tế dự kiến:
+Record expected practical benefits:
 
-- Ordering và Inventory có thể thay đổi mô hình độc lập.
-- Invariant của từng context có chủ sở hữu rõ.
-- Có thể triển khai consumer mới mà không sửa domain model producer.
-- Có thể kiểm tra dependency bằng architecture test.
+- Ordering and Inventory can evolve models independently.
+- Invariants in each context have clear owners.
+- New consumers can be deployed without changing the producer’s domain model.
+- Dependencies can be verified with architecture tests.
 
-### 10.2. Negative consequences và trade-off
+### 10.2. Negative Consequences and Trade-Offs
 
-Ghi những chi phí phải chấp nhận:
+Record accepted costs:
 
-- Dữ liệu trên màn hình có thể cập nhật trễ.
-- Cần xử lý duplicate và event ordering.
-- Cần thêm dashboard và alert.
-- Khó debug hơn một call đồng bộ đơn giản.
-- Phải duy trì event contract và schema compatibility.
+- UI data may reflect updates with delay.
+- Duplicate handling and event ordering must be addressed.
+- Additional dashboards and alerts are needed.
+- Harder to debug than a simple synchronous call.
+- Event contracts and schema compatibility must be maintained.
 
-Không ghi “không có nhược điểm”. Mọi quyết định kiến trúc đều có phạm vi và chi phí.
+Never write “no downsides.” Every architectural decision has scope and cost.
 
 ### 10.3. Assumptions
 
-Assumption là giả định chưa được chứng minh nhưng ảnh hưởng đến quyết định.
+An assumption is an unproven premise that influences the decision.
 
-Ví dụ:
+Examples:
 
-- Inventory có thể phản hồi giữ chỗ trong vòng vài giây ở tải thông thường.
-- Một Order chỉ cần một kết quả giữ chỗ cuối cùng cho mỗi phiên bản yêu cầu.
-- Broker có thể giữ message đủ lâu để phục hồi consumer.
-- Các team có khả năng trực vận hành relay và consumer.
+- Inventory can respond to reservations within a few seconds under normal load.
+- An Order needs only one final reservation outcome per request version.
+- The broker retains messages long enough for consumer recovery.
+- Teams can operate relays and consumers on call.
 
-Giả định cần có cách kiểm chứng hoặc thời điểm xem xét lại. Nếu giả định sai, quyết định có thể cần thay đổi.
+Assumptions need a verification method or review point. If an assumption proves false, the decision may need to change.
 
-### 10.4. Risks và mitigations
+### 10.4. Risks and Mitigations
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 |---|---|
-| Event backlog tăng | Alert theo oldest event age và throughput |
-| Consumer nhận duplicate | Inbox/idempotency key |
-| Event đến sai thứ tự | Aggregate sequence/partition key |
-| Schema không tương thích | Versioning và contract test |
-| Context phụ thuộc internal model | Architecture test và public contract |
-| Một team không rõ ownership | Ghi owner và escalation path |
+| Growing event backlog | Alert on oldest event age and throughput |
+| Consumer receives duplicates | Inbox/idempotency key |
+| Out-of-order events | Aggregate sequence/partition key |
+| Incompatible schema | Versioning and contract tests |
+| Context depends on internal model | Architecture tests and public contracts |
+| Unclear team ownership | Record owner and escalation path |
 
-ADR không thay thế risk register hoặc runbook, nhưng cần liên kết đến chúng khi rủi ro đáng kể.
+An ADR does not replace a risk register or runbook, but it should link to them when risks are significant.
 
-## 11. Status và vòng đời của ADR
+## 11. ADR Status and Lifecycle
 
-Một decision record cần cho người đọc biết nó đang ở trạng thái nào.
+A decision record should tell readers what state it is in.
 
-Các trạng thái phổ biến:
+Common statuses:
 
-- Proposed: đang được thảo luận, chưa phải quyết định có hiệu lực.
-- Accepted: đã được chấp nhận và có thể triển khai.
-- Rejected: đã xem xét nhưng không chọn.
-- Superseded: đã được một ADR mới thay thế.
-- Deprecated: không còn được khuyến nghị, nhưng có thể vẫn tồn tại trong hệ thống.
+- Proposed: under discussion, not yet an active decision.
+- Accepted: approved and ready for implementation.
+- Rejected: reviewed and not selected.
+- Superseded: replaced by a newer ADR.
+- Deprecated: no longer recommended, though it may still exist in the system.
 
-Tên status có thể khác giữa các tổ chức. Điều quan trọng là định nghĩa rõ semantics và tránh để một đề xuất bị hiểu nhầm là quyết định đã chấp nhận.
+Status names may vary across organizations. What matters is defining semantics clearly so a proposal is not mistaken for an accepted decision.
 
-### 11.1. Không sửa lịch sử quyết định đã chấp nhận để làm như nó chưa từng tồn tại
+### 11.1. Do Not Rewrite Accepted History as If It Never Existed
 
-Nếu ADR Accepted không còn phù hợp:
+If an Accepted ADR is no longer suitable:
 
-1. Tạo ADR mới mô tả bối cảnh và lựa chọn hiện tại.
-2. Liên kết ADR mới với ADR cũ.
-3. Đánh dấu ADR cũ là Superseded.
-4. Ghi migration hoặc transition plan nếu cần.
+1. Create a new ADR describing the current context and choice.
+2. Link the new ADR to the old ADR.
+3. Mark the old ADR as Superseded.
+4. Record a migration or transition plan if needed.
 
-Giữ lịch sử giúp đội ngũ hiểu hệ thống đã tiến hóa vì sao.
+Preserving history helps teams understand why the system evolved as it did.
 
-### 11.2. Một ADR có thể được cập nhật trước khi Accepted
+### 11.2. An ADR Can Be Edited Before Acceptance
 
-Khi còn Proposed, có thể sửa trực tiếp nội dung để phản ánh thảo luận mới. Nên ghi người cập nhật và ngày review theo quy ước của đội.
+While still Proposed, its content can be updated directly to reflect new discussion. Record who updated it and the review date according to team convention.
 
-Sau khi Accepted, thay đổi nội dung quyết định nên được ghi thành ADR mới hoặc amendment có lịch sử rõ.
+After Acceptance, changes to decision content should be recorded as a new ADR or an amendment with clear history.
 
-### 11.3. Review date không phải ngày hết hạn tự động
+### 11.3. Review Dates Are Not Automatic Expiration Dates
 
-Một quyết định có thể được review sau sáu tháng để xác minh giả định. Review không có nghĩa tự động hết hiệu lực.
+A decision may be reviewed after six months to verify assumptions. A review does not mean automatic invalidation.
 
-Kết quả review có thể là:
+Review outcomes can be:
 
-- Giữ nguyên vì bối cảnh vẫn đúng.
-- Bổ sung bằng chứng hoặc vận hành.
-- Đề xuất ADR mới.
-- Đánh dấu Superseded khi đã có quyết định thay thế.
+- Keep as-is because context still holds.
+- Add operational evidence.
+- Propose a new ADR.
+- Mark as Superseded once a replacement decision exists.
 
-## 12. Quyền sở hữu và cách cộng tác
+## 12. Ownership and Collaboration
 
-### 12.1. Ai viết ADR?
+### 12.1. Who Writes ADRs?
 
-Người đề xuất quyết định hoặc nhóm chịu trách nhiệm về phần kiến trúc thường soạn bản nháp. Người viết không nhất thiết là người có quyền phê duyệt cuối cùng.
+The decision proposer or the team responsible for that part of the architecture usually drafts it. The author is not necessarily the final approver.
 
-Với quyết định liên quan nhiều context, cần có đại diện các nhóm sở hữu:
+For decisions spanning multiple contexts, representatives from owning teams are needed:
 
 - Domain/business owner.
-- Team sở hữu Bounded Context.
-- Platform/architecture khi có ảnh hưởng nền tảng.
-- Security, compliance hoặc operations khi quyết định tác động tới trách nhiệm của họ.
+- Bounded Context owning teams.
+- Platform/architecture when foundational systems are affected.
+- Security, compliance, or operations when the decision impacts their responsibilities.
 
-Không cần mời mọi người vào mọi ADR. Chỉ mời các vai trò chịu ảnh hưởng thực tế.
+Do not invite everyone to every ADR. Invite only roles genuinely impacted.
 
-### 12.2. Chuyên gia nghiệp vụ cần tham gia phần nào?
+### 12.2. Where Domain Experts Need to Participate
 
-Chuyên gia nghiệp vụ giúp xác nhận:
+Domain experts help confirm:
 
-- Thuật ngữ và định nghĩa.
-- Invariant và ngoại lệ.
-- Quy trình khi một bước thất bại.
-- Mức trễ dữ liệu có thể chấp nhận.
-- Hậu quả của việc từ chối, hủy hoặc bù trừ.
-- Các quy tắc pháp lý/hợp đồng liên quan.
+- Terms and definitions.
+- Invariants and exceptions.
+- Processes when a step fails.
+- Acceptable data latency.
+- Consequences of rejection, cancellation, or compensation.
+- Relevant legal or contractual rules.
 
-Đội kỹ thuật chịu trách nhiệm chuyển các cam kết đó thành mô hình, consistency strategy và cơ chế triển khai.
+The technical team is responsible for translating those commitments into models, consistency strategies, and implementation mechanisms.
 
-### 12.3. Tách câu hỏi nghiệp vụ khỏi câu hỏi kỹ thuật
+### 12.3. Separate Business Questions from Technical Questions
 
-Ví dụ:
+Example:
 
-| Câu hỏi | Người cần xác nhận |
+| Question | Who Must Confirm |
 |---|---|
-| Đơn có được xác nhận khi chưa giữ chỗ tồn kho không? | Chuyên gia Ordering/Operations |
-| Bao lâu được xem là giữ chỗ bị timeout? | Nghiệp vụ và Operations |
-| Dùng Outbox polling hay CDC? | Kiến trúc/Platform |
-| Consumer duplicate được xử lý ra sao? | Team sở hữu consumer |
-| Khi hết hàng thì hủy hay cho phép backorder? | Chủ sở hữu chính sách bán hàng |
+| Can an order be confirmed before stock is reserved? | Ordering/Operations experts |
+| How long before a reservation is considered timed out? | Business and Operations |
+| Use Outbox polling or CDC? | Architecture/Platform |
+| How are consumer duplicates handled? | Consumer-owning team |
+| On out-of-stock, cancel or allow backorder? | Sales policy owner |
 
-Không nên để lựa chọn công nghệ quyết định ngược lại quy tắc nghiệp vụ.
+Never let a technology choice override a business rule in reverse.
 
-### 12.4. Quy trình review ngắn và có trọng tâm
+### 12.4. Short, Focused Review Process
 
-Một buổi review ADR có thể theo thứ tự:
+An ADR review session can follow this order:
 
-1. Người đề xuất trình bày vấn đề và bối cảnh.
-2. Chuyên gia nghiệp vụ xác nhận thuật ngữ và invariant.
-3. Team nêu các decision drivers.
-4. So sánh alternatives và trade-offs.
-5. Xác định consequences và rủi ro vận hành.
-6. Chọn người quyết định hoặc cơ chế đồng thuận.
-7. Ghi status và owner.
-8. Liên kết tài liệu và ticket triển khai.
+1. Proposer presents the problem and context.
+2. Domain experts confirm terms and invariants.
+3. Team states the decision drivers.
+4. Compare alternatives and trade-offs.
+5. Identify consequences and operational risks.
+6. Designate the decision maker or consensus mechanism.
+7. Record status and owner.
+8. Link related documents and implementation tickets.
 
-Review không nên biến thành buổi tranh luận về sở thích công nghệ trước khi vấn đề nghiệp vụ được làm rõ.
+A review should not turn into a debate over technology preferences before the business problem is clear.
 
-## 13. Tổ chức thư mục và liên kết tài liệu
+## 13. Folder Structure and Document Linking
 
-### 13.1. Lưu ADR gần code hoặc trong kho tài liệu có version control
+### 13.1. Store ADRs Near Code or in Version-Controlled Docs
 
-Một cấu trúc có thể là:
+A possible structure:
 
 ~~~text
 docs/
@@ -745,195 +746,195 @@ docs/
       inventory/
 ~~~
 
-Nếu tổ chức dùng hệ thống tài liệu tập trung, cần có version history, quyền truy cập và link ổn định. Vị trí lưu trữ không quan trọng bằng việc người làm việc có thể tìm thấy và hiểu trạng thái mới nhất.
+If the organization uses a centralized documentation system, ensure version history, access permissions, and stable links. Storage location matters less than whether practitioners can find and understand the latest status.
 
-### 13.2. Dùng ID ổn định
+### 13.2. Use Stable IDs
 
-ID ADR không nên phụ thuộc vào tên file có thể đổi. Một mã như `ADR-016` có thể được tham chiếu từ:
+An ADR ID should not depend on a filename that might be renamed. An identifier like `ADR-016` can be referenced from:
 
-- Pull request.
-- Issue.
-- Code comment khi thật sự cần.
-- Context map.
-- Runbook.
-- Decision index.
+- Pull requests.
+- Issues.
+- Code comments when genuinely needed.
+- Context maps.
+- Runbooks.
+- Decision indexes.
 
-### 13.3. Decision index
+### 13.3. Decision Index
 
-Một file index giúp tìm quyết định theo chủ đề:
+An index file helps locate decisions by topic:
 
-| ID | Quyết định | Status | Owner |
+| ID | Decision | Status | Owner |
 |---|---|---|---|
-| ADR-014 | Ordering và Inventory là hai context | Accepted | Ordering/Inventory |
-| ADR-015 | Order và Payment có aggregate riêng | Accepted | Ordering/Payment |
-| ADR-016 | Transactional Outbox cho integration event | Accepted | Platform |
+| ADR-014 | Ordering and Inventory are separate contexts | Accepted | Ordering/Inventory |
+| ADR-015 | Order and Payment have separate aggregates | Accepted | Ordering/Payment |
+| ADR-016 | Transactional Outbox for integration events | Accepted | Platform |
 
-Index chỉ là danh mục. Nội dung chính thức vẫn nằm trong từng ADR để tránh một file tổng hợp dài và khó cập nhật.
+The index is just a directory. Official content stays inside individual ADRs to avoid one massive file that is hard to maintain.
 
-### 13.4. Liên kết ADR với code và test
+### 13.4. Linking ADRs to Code and Tests
 
-Một ADR nên dẫn tới:
+An ADR should point to:
 
-- Module/package thực thi quyết định.
-- Architecture test bảo vệ ranh giới.
-- Contract schema liên quan.
-- Dashboard hoặc runbook nếu có ảnh hưởng vận hành.
-- Pull request hoặc issue triển khai.
+- Modules/packages implementing the decision.
+- Architecture tests enforcing boundaries.
+- Relevant contract schemas.
+- Dashboards or runbooks if there is operational impact.
+- Implementation pull requests or issues.
 
-Ngược lại, test có thể ghi tên ADR trong mô tả để người sửa hiểu vì sao rule tồn tại.
+Conversely, tests can mention the ADR ID in their descriptions so future maintainers understand why a rule exists.
 
-Không cần thêm comment ADR vào mọi class. Chỉ liên kết ở nơi quyết định có thể không rõ từ code.
+Do not add ADR comments to every class. Link only where the rationale might not be obvious from code alone.
 
-## 14. Từ quyết định đến kiểm chứng
+## 14. From Decisions to Verification
 
-### 14.1. Quyết định cần có bằng chứng
+### 14.1. Decisions Need Evidence
 
-ADR không kết thúc ở câu “đã thống nhất”. Hãy xác định cách kiểm chứng:
+An ADR does not end with “agreed.” Define how to verify it:
 
-- Unit test cho invariant.
-- Integration test cho transaction boundary.
-- Architecture test cho dependency direction.
-- Contract test cho integration event.
-- Load test cho throughput/latency.
-- Dashboard cho backlog và failure rate.
-- Review định kỳ cho assumption.
+- Unit tests for invariants.
+- Integration tests for transaction boundaries.
+- Architecture tests for dependency direction.
+- Contract tests for integration events.
+- Load tests for throughput/latency.
+- Dashboards for backlog and failure rates.
+- Periodic reviews for assumptions.
 
-### 14.2. Ví dụ mapping decision với verification
+### 14.2. Example Mapping Decisions to Verification
 
-| Quyết định | Bằng chứng kiểm chứng |
+| Decision | Verification Evidence |
 |---|---|
-| Domain không phụ thuộc Spring/JPA | ArchUnit rule |
-| Order sở hữu OrderLine | Unit test và repository mapping test |
-| Payment là aggregate riêng | Dependency test và integration test |
-| Ordering không import Inventory internal | Architecture test |
-| Outbox ghi cùng Order | Rollback integration test |
-| Consumer idempotent | Duplicate delivery test |
-| Inventory giữ chỗ không âm | Concurrency test + database constraint |
+| Domain does not depend on Spring/JPA | ArchUnit rule |
+| Order owns OrderLine | Unit tests and repository mapping tests |
+| Payment is a separate aggregate | Dependency tests and integration tests |
+| Ordering does not import Inventory internals | Architecture test |
+| Outbox writes atomically with Order | Rollback integration test |
+| Consumer is idempotent | Duplicate delivery test |
+| Inventory reservation stays non-negative | Concurrency test + database constraint |
 
-### 14.3. Metric xác minh trade-off sau triển khai
+### 14.3. Metrics to Verify Post-Deployment Trade-Offs
 
-Nếu quyết định chọn eventual consistency, có thể theo dõi:
+If a decision selects eventual consistency, track:
 
 - Event publication latency.
 - Consumer processing latency.
 - Oldest unprocessed event age.
 - Retry count.
 - Duplicate count.
-- Tỷ lệ quy trình chuyển sang trạng thái cần can thiệp.
+- Rate of workflows entering manual-intervention states.
 
-Nếu SLA thực tế không đáp ứng decision driver, cần xem lại cơ chế hoặc giả định ban đầu.
+If actual SLAs fail to meet decision drivers, revisit the mechanism or initial assumptions.
 
-### 14.4. Ghi kết quả khác với dự kiến
+### 14.4. Record Outcomes That Differ from Expectations
 
-Nếu quyết định đúng về mặt lý thuyết nhưng vận hành cho thấy chi phí quá cao, hãy cập nhật bằng chứng và tạo quyết định mới nếu cần. Không nên giữ ADR như một tài liệu quảng bá lựa chọn đã qua.
+If a decision looked sound in theory but operations reveal excessive cost, update the evidence and create a new decision if necessary. Do not keep an ADR as promotional material for a past choice.
 
-## 15. Khi nào cần xem xét lại quyết định?
+## 15. When to Revisit a Decision
 
-Một ADR có thể định nghĩa điều kiện mở lại:
+An ADR can define reopening conditions:
 
-- Số lượng giao dịch tăng vượt ngưỡng thiết kế.
-- SLA hoặc latency không còn đáp ứng.
-- Một Bounded Context nhận thêm trách nhiệm nghiệp vụ mới.
-- Invariant thay đổi do chính sách hoặc quy định mới.
-- Hai team có ownership thay đổi.
-- Một integration contract có quá nhiều consumer khó nâng cấp.
-- Chi phí vận hành vượt lợi ích.
-- Công nghệ hoặc nền tảng hiện tại không còn được hỗ trợ.
+- Transaction volume grows beyond design thresholds.
+- SLAs or latency targets are no longer met.
+- A Bounded Context takes on new business responsibilities.
+- Invariants change due to new policies or regulations.
+- Ownership shifts between teams.
+- An integration contract has too many consumers that are hard to upgrade.
+- Operational cost outweighs benefits.
+- Current technology or platform is no longer supported.
 
-Điều kiện nên có thể quan sát hoặc kiểm chứng. “Khi cần” không đủ rõ để giúp người vận hành biết lúc nào nên review.
+Conditions should be observable or verifiable. “When needed” is not specific enough to tell operators when a review is due.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-**Chỉ ghi kết quả, không ghi bối cảnh.** Người đọc không hiểu quyết định giải quyết vấn đề nào. Hãy mô tả tình huống nghiệp vụ và ràng buộc.
+**Recording only outcomes without context.** Readers do not know what problem the decision solves. Describe the business situation and constraints.
 
-**Ghi quyết định nhưng không ghi alternatives.** Không thấy trade-off và lý do loại phương án khác. Ghi ít nhất những lựa chọn thực sự đã cân nhắc.
+**Recording decisions without alternatives.** Trade-offs and reasons for rejecting other options are lost. Record at least the options genuinely considered.
 
-**Gộp nhiều quyết định độc lập vào một ADR.** Khi một phần thay đổi, toàn bộ tài liệu trở nên mơ hồ. Tách theo quyết định có thể xem xét độc lập.
+**Bundling multiple independent decisions into one ADR.** When one part changes, the whole document becomes ambiguous. Split by independently reviewable decisions.
 
-**Viết ADR như tài liệu quảng bá công nghệ.** ADR phải giải thích vấn đề và hệ quả, không chỉ liệt kê ưu điểm của framework hoặc broker.
+**Writing ADRs as technology advocacy.** An ADR must explain problems and consequences, not merely list pros of a framework or broker.
 
-**Dùng “eventual consistency” mà không có trạng thái trung gian.** Người dùng và support không biết quy trình đang ở đâu. Định nghĩa Pending, timeout, retry và failure outcome.
+**Using “eventual consistency” without intermediate states.** Users and support do not know where a workflow stands. Define Pending, timeout, retry, and failure outcomes.
 
-**Ghi invariant không có chủ sở hữu.** Khi xảy ra vi phạm, không biết aggregate hoặc context nào chịu trách nhiệm. Gắn từng invariant với owner.
+**Writing invariants without owners.** When violations occur, nobody knows which aggregate or context is accountable. Attach every invariant to an owner.
 
-**Nhầm Bounded Context với microservice.** Context là ranh giới mô hình và ngôn ngữ. Cách triển khai có thể thay đổi mà không nhất thiết thay đổi context.
+**Confusing Bounded Contexts with microservices.** Contexts are model and language boundaries. Deployment topology can change without necessarily changing contexts.
 
-**Sửa ADR Accepted mà không lưu lịch sử.** Người đọc mất khả năng biết hệ thống từng quyết định gì. Tạo ADR mới và đánh dấu tài liệu cũ là Superseded.
+**Editing Accepted ADRs without keeping history.** Readers lose visibility into past system decisions. Create a new ADR and mark the old one Superseded.
 
-**Tài liệu tách rời code.** ADR nói một hướng nhưng code đã thay đổi. Liên kết ADR với test, module và contract; review khi implementation đổi.
+**Documentation detached from code.** The ADR points one way while code has changed. Link ADRs to tests, modules, and contracts; review when implementation changes.
 
-**Không có owner hoặc revisit condition.** Quyết định không ai chịu trách nhiệm theo dõi và không có tín hiệu xem xét lại. Ghi owner và điều kiện review.
+**Missing owners or revisit conditions.** Nobody monitors the decision and there is no signal to re-evaluate it. Record owners and review triggers.
 
-**Ghi quá nhiều chi tiết implementation.** ADR nhanh lỗi thời khi tên class hoặc thư viện thay đổi. Ghi quyết định ở mức kiến trúc; để chi tiết code ở tài liệu kỹ thuật hoặc code.
+**Including too many implementation details.** ADRs go stale quickly when class names or libraries change. Keep decisions at the architectural level; leave code details to technical docs or code.
 
-## 17. Quy trình ghi một quyết định DDD
+## 17. Process for Recording a DDD Decision
 
-1. Xác định vấn đề nghiệp vụ hoặc kiến trúc đang cần giải quyết.
-2. Thu thập thuật ngữ, ví dụ và ngoại lệ từ chuyên gia.
-3. Xác định Bounded Context, Aggregate, invariant hoặc consistency boundary liên quan.
-4. Viết decision drivers và ràng buộc trước khi chọn giải pháp.
-5. Liệt kê các alternatives có thể thực hiện.
-6. So sánh lợi ích, chi phí, rủi ro và khả năng đảo ngược.
-7. Chọn phương án và ghi rõ phạm vi áp dụng.
-8. Xác định owner, status và người cần review.
-9. Ghi consequences, assumption, validation và revisit conditions.
-10. Liên kết ADR với context map, model, contract, code và test.
-11. Triển khai theo lát cắt có thể kiểm chứng.
-12. Theo dõi bằng chứng sau triển khai và mở lại ADR khi điều kiện thay đổi.
+1. Identify the business or architectural problem to solve.
+2. Gather terminology, examples, and exceptions from domain experts.
+3. Identify relevant Bounded Contexts, Aggregates, invariants, or consistency boundaries.
+4. Write decision drivers and constraints before picking a solution.
+5. List feasible alternatives.
+6. Compare benefits, costs, risks, and reversibility.
+7. Choose an option and clearly state its applicability scope.
+8. Identify owners, status, and required reviewers.
+9. Record consequences, assumptions, validation, and revisit conditions.
+10. Link the ADR to the context map, model, contracts, code, and tests.
+11. Implement in verifiable slices.
+12. Monitor post-deployment evidence and reopen the ADR when conditions change.
 
 ~~~mermaid
 flowchart TD
-    A["Vấn đề / thay đổi nghiệp vụ"] --> B["Khám phá domain và invariant"]
-    B --> C["Xác định ranh giới và decision drivers"]
-    C --> D["So sánh alternatives"]
-    D --> E["Ghi ADR: decision + rationale + consequences"]
-    E --> F{"Được chấp nhận?"}
-    F -->|Chưa| G["Bổ sung bằng chứng / thảo luận"]
+    A["Business problem / change"] --> B["Explore domain and invariants"]
+    B --> C["Define boundaries and decision drivers"]
+    C --> D["Compare alternatives"]
+    D --> E["Write ADR: decision + rationale + consequences"]
+    E --> F{"Accepted?"}
+    F -->|Not yet| G["Gather more evidence / discuss"]
     G --> D
-    F -->|Có| H["Triển khai và liên kết code/test"]
-    H --> I["Theo dõi metric và assumption"]
-    I --> J{"Bối cảnh còn đúng?"}
-    J -->|Có| K["Giữ quyết định"]
-    J -->|Không| L["Tạo ADR mới và supersede"]
+    F -->|Yes| H["Implement and link code/tests"]
+    H --> I["Monitor metrics and assumptions"]
+    I --> J{"Context still valid?"}
+    J -->|Yes| K["Keep decision"]
+    J -->|No| L["Create new ADR and supersede"]
 ~~~
 
-## 18. Checklist review ADR
+## 18. ADR Review Checklist
 
-**Bối cảnh**
+**Context**
 
-- Vấn đề nghiệp vụ được mô tả cụ thể chưa?
-- Thuật ngữ đã được chuyên gia xác nhận chưa?
-- Ràng buộc và giả định có được nêu rõ không?
-- Phạm vi và phần không thuộc phạm vi có rõ không?
+- Is the business problem described concretely?
+- Have terms been confirmed by domain experts?
+- Are constraints and assumptions stated clearly?
+- Are scope and out-of-scope clear?
 
-**Ranh giới và invariant**
+**Boundaries and invariants**
 
-- Bounded Context nào sở hữu khái niệm?
-- Aggregate Root và invariant nào liên quan?
-- Quyền sở hữu dữ liệu có rõ không?
-- Quy tắc nào cần transaction cục bộ, quy tắc nào là workflow liên context?
+- Which Bounded Context owns the concept?
+- Which Aggregate Roots and invariants are involved?
+- Is data ownership clear?
+- Which rules require local transactions versus cross-context workflows?
 
 **Consistency**
 
-- Dữ liệu nào phải nhất quán ngay?
-- Dữ liệu nào có thể cập nhật trễ?
-- Trạng thái trung gian và SLA có rõ không?
-- Retry, duplicate, ordering, timeout và compensation đã được xem xét chưa?
-- Transaction boundary và resource tham gia có chính xác không?
+- Which data must be immediately consistent?
+- Which data can update with delay?
+- Are intermediate states and SLAs clear?
+- Have retries, duplicates, ordering, timeouts, and compensation been considered?
+- Are transaction boundaries and participating resources accurate?
 
-**Lựa chọn**
+**Options**
 
-- Alternatives thực sự đã được cân nhắc có được ghi không?
-- Tiêu chí chọn có gắn với nhu cầu nghiệp vụ không?
-- Trade-off và negative consequences có được thừa nhận không?
-- Có giải thích vì sao lựa chọn phù hợp trong bối cảnh hiện tại không?
+- Are genuinely considered alternatives recorded?
+- Are selection criteria tied to business needs?
+- Are trade-offs and negative consequences acknowledged?
+- Is there an explanation of why the choice fits the current context?
 
-**Quản trị và kiểm chứng**
+**Governance and verification**
 
-- Status, date và owner có rõ không?
-- Có test, metric hoặc bằng chứng để xác minh không?
-- Có điều kiện cụ thể để xem xét lại không?
-- ADR liên kết tới context map, contract, code và runbook liên quan chưa?
-- ADR cũ có được liên kết khi bị thay thế không?
+- Are status, date, and owners clear?
+- Are there tests, metrics, or evidence to verify it?
+- Are there concrete conditions for revisiting?
+- Does the ADR link to related context maps, contracts, code, and runbooks?
+- Is the old ADR linked when superseded?
 
-Ghi quyết định về ranh giới, invariant và consistency giúp đội ngũ duy trì cùng một cách hiểu khi nhiều người cùng phát triển hệ thống. Bounded Context cho biết ai sở hữu mô hình; Aggregate cho biết invariant được bảo vệ ở đâu; consistency decision cho biết các phần phối hợp và cập nhật với nhau như thế nào. Khi bối cảnh, lựa chọn, trade-off và bằng chứng được lưu rõ ràng, quyết định có thể được thực thi, kiểm chứng và thay đổi có trách nhiệm theo sự tiến hóa của nghiệp vụ.
+Recording decisions on boundaries, invariants, and consistency helps teams maintain shared understanding as multiple people evolve the system. Bounded Contexts state who owns the model; Aggregates state where invariants are protected; consistency decisions state how parts coordinate and update together. When context, options, trade-offs, and evidence are clearly recorded, decisions can be executed, verified, and responsibly evolved alongside the business.

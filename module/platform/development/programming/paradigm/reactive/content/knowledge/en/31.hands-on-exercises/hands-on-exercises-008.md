@@ -1,25 +1,25 @@
-# Xây dựng API WebFlux phát dữ liệu qua Server-Sent Events
+# Building a WebFlux API Streaming Data via Server-Sent Events
 
-## Bối cảnh
+## Context
 
-Một dashboard cần nhận trạng thái mới từ máy chủ ngay khi có dữ liệu, chẳng hạn số liệu giám sát, tiến độ xử lý hoặc thông báo trong hệ thống. Nếu dùng HTTP polling, trình duyệt phải gửi yêu cầu lặp lại dù chưa có dữ liệu mới. Với Server-Sent Events (SSE), máy chủ giữ một kết nối HTTP và gửi các sự kiện nối tiếp về trình duyệt.
+A dashboard needs to receive updated server status as soon as data becomes available, such as monitoring metrics, processing progress, or system notifications. With HTTP polling, the browser must send repeated requests even when no new data exists. With Server-Sent Events (SSE), the server keeps an HTTP connection open and pushes sequential events to the browser.
 
-Trong bài thực hành này, bạn xây dựng một endpoint bằng Spring WebFlux. Endpoint trả về `Flux<ServerSentEvent<StreamEvent>>`, phát một sự kiện mỗi giây và cho phép trình duyệt nhận dữ liệu liên tục. Bài tập tập trung vào cách tạo luồng, định dạng sự kiện, vòng đời subscription và cách kiểm tra kết nối.
+In this exercise, you build a Spring WebFlux endpoint. The endpoint returns `Flux<ServerSentEvent<StreamEvent>>`, emits one event per second, and allows the browser to receive data continuously. The exercise focuses on stream creation, event formatting, subscription lifecycle, and connection testing.
 
-## Mục tiêu
+## Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-- Giải thích được SSE truyền dữ liệu một chiều từ máy chủ đến client qua HTTP.
-- Tạo endpoint WebFlux trả về `Flux<ServerSentEvent<T>>` với đúng media type `text/event-stream`.
-- Gửi `id`, `event`, `retry` và `data` trong từng sự kiện.
-- Quan sát việc client kết nối, nhận dữ liệu và hủy subscription khi ngắt kết nối.
-- Phân biệt cơ chế tự kết nối lại của trình duyệt với khả năng phát lại sự kiện mà ứng dụng phải tự triển khai.
-- Chọn chính sách xử lý tải ngược phù hợp với loại dữ liệu được phát.
+- Explain how SSE streams data unidirectionally from server to client over HTTP.
+- Create a WebFlux endpoint returning `Flux<ServerSentEvent<T>>` with the proper `text/event-stream` media type.
+- Send `id`, `event`, `retry`, and `data` in each event.
+- Observe client connection, data receipt, and subscription cancellation upon disconnect.
+- Distinguish the browser's automatic reconnection mechanism from event replay, which the application must implement itself.
+- Choose an appropriate backpressure strategy for the type of data emitted.
 
-## Chuẩn bị
+## Prerequisites
 
-Sử dụng Java 17 trở lên và một dự án Spring Boot 3.x có dependency WebFlux. Với Maven, thêm dependency sau vào `pom.xml` (phiên bản được quản lý bởi Spring Boot parent hoặc BOM của dự án):
+Use Java 17 or later and a Spring Boot 3.x project with the WebFlux dependency. For Maven, add the following dependency to `pom.xml` (the version is managed by the Spring Boot parent or project BOM):
 
 ```xml
 <dependency>
@@ -28,24 +28,24 @@ Sử dụng Java 17 trở lên và một dự án Spring Boot 3.x có dependency
 </dependency>
 ```
 
-Các đoạn mã dưới đây dùng package mẫu `com.example.reactive.sse`. Hãy đổi package cho phù hợp với dự án của bạn. Ví dụ sử dụng Java record để biểu diễn payload.
+The snippets below use the sample package `com.example.reactive.sse`. Adjust the package to match your project. The example uses a Java record to represent the payload.
 
-## Thiết kế luồng sự kiện
+## Designing the Event Stream
 
-Endpoint `GET /api/events` sẽ phát một sự kiện mỗi giây. Mỗi sự kiện có:
+The endpoint `GET /api/events` will emit one event per second. Each event includes:
 
-| Trường SSE | Vai trò |
+| SSE Field | Role |
 | --- | --- |
-| `id` | Định danh sự kiện; trình duyệt có thể gửi lại giá trị cuối cùng qua header `Last-Event-ID` khi kết nối lại. |
-| `event` | Tên loại sự kiện để client đăng ký listener tương ứng. |
-| `retry` | Khoảng thời gian client chờ trước khi thử kết nối lại, tính bằng mili giây trên giao thức SSE. |
-| `data` | Payload của sự kiện; Spring sẽ tuần tự hóa đối tượng thành dữ liệu truyền đi. |
+| `id` | Event identifier; the browser can send the last received value via the `Last-Event-ID` header on reconnect. |
+| `event` | Event type name so clients can register corresponding listeners. |
+| `retry` | Reconnection wait interval for the client before attempting to reconnect, in milliseconds per the SSE protocol. |
+| `data` | Event payload; Spring serializes the object into transmitted data. |
 
-SSE phù hợp khi client chỉ cần nhận dữ liệu từ server. Nếu client và server cần trao đổi hai chiều liên tục trong cùng kết nối, hãy cân nhắc WebSocket.
+SSE fits when the client only needs to receive data from the server. If the client and server need continuous bidirectional exchange over the same connection, consider WebSocket.
 
-## Bước 1: Tạo payload
+## Step 1: Create the Payload
 
-Tạo file `StreamEvent.java`:
+Create `StreamEvent.java`:
 
 ```java
 package com.example.reactive.sse;
@@ -60,11 +60,11 @@ public record StreamEvent(
 }
 ```
 
-Payload giữ số thứ tự, thời điểm phát và nội dung. `sequence` cũng được dùng làm SSE event ID để client có thể nhận biết sự kiện đã đọc đến đâu.
+The payload holds the sequence number, emission timestamp, and message. `sequence` is also used as the SSE event ID so the client knows which event it has read up to.
 
-## Bước 2: Tạo service phát sự kiện
+## Step 2: Create the Event-Streaming Service
 
-Tạo `EventStreamService.java`:
+Create `EventStreamService.java`:
 
 ```java
 package com.example.reactive.sse;
@@ -95,7 +95,7 @@ public class EventStreamService {
                     StreamEvent payload = new StreamEvent(
                             id,
                             Instant.now(),
-                            "Sự kiện reactive số " + id
+                            "Reactive event #" + id
                     );
 
                     return ServerSentEvent.<StreamEvent>builder()
@@ -106,20 +106,20 @@ public class EventStreamService {
                             .build();
                 })
                 .doOnSubscribe(subscription ->
-                        log.info("Client đã đăng ký SSE stream"))
+                        log.info("Client subscribed to SSE stream"))
                 .doFinally(signal ->
-                        log.info("SSE stream kết thúc với tín hiệu: {}", signal));
+                        log.info("SSE stream ended with signal: {}", signal));
     }
 }
 ```
 
-`Flux.interval` tạo một Publisher phát số thứ tự theo chu kỳ. Toán tử `map` chuyển mỗi tick thành một `ServerSentEvent`. `AtomicLong` tạo ID tăng dần an toàn khi nhiều subscription cùng phát sự kiện trong một instance ứng dụng.
+`Flux.interval` creates a `Publisher` emitting sequential ticks periodically. The `map` operator turns each tick into a `ServerSentEvent`. `AtomicLong` generates incrementing IDs safely when multiple subscriptions emit events within one application instance.
 
-`doOnSubscribe` và `doFinally` chỉ quan sát vòng đời của luồng. Khi client đóng tab hoặc mất kết nối, subscription thường bị hủy và `doFinally` nhận tín hiệu `CANCEL`. Trong thực tế, hãy dùng tín hiệu này để giải phóng tài nguyên gắn với client nếu service có giữ tài nguyên riêng.
+`doOnSubscribe` and `doFinally` only observe the stream lifecycle. When a client closes the tab or loses connection, the subscription is typically cancelled and `doFinally` receives `CANCEL`. In production, use this signal to release client-bound resources if the service holds any dedicated resources.
 
-## Bước 3: Tạo WebFlux controller
+## Step 3: Create the WebFlux Controller
 
-Tạo `EventStreamController.java`:
+Create `EventStreamController.java`:
 
 ```java
 package com.example.reactive.sse;
@@ -149,39 +149,39 @@ public class EventStreamController {
 }
 ```
 
-Điểm quan trọng là controller trả thẳng `Flux` cho WebFlux. Không gọi `subscribe()` hoặc `block()` trong controller: framework quản lý subscription và ghi từng phần tử ra HTTP response. `MediaType.TEXT_EVENT_STREAM_VALUE` khai báo định dạng phản hồi `text/event-stream` để client xử lý như một luồng SSE.
+The key point is that the controller returns the `Flux` directly to WebFlux. Do not call `subscribe()` or `block()` in the controller: the framework manages the subscription and writes each element to the HTTP response. `MediaType.TEXT_EVENT_STREAM_VALUE` declares the `text/event-stream` response format so clients handle it as an SSE stream.
 
-## Bước 4: Chạy và quan sát API
+## Step 4: Run and Observe the API
 
-Khởi động ứng dụng Spring Boot, sau đó mở terminal và chạy:
+Start the Spring Boot application, then open a terminal and run:
 
 ```bash
 curl -N -H "Accept: text/event-stream" http://localhost:8080/api/events
 ```
 
-Trên Windows PowerShell, dùng `curl.exe` nếu lệnh `curl` đang được ánh xạ sang alias của PowerShell:
+On Windows PowerShell, use `curl.exe` if `curl` is mapped to a PowerShell alias:
 
 ```powershell
 curl.exe -N -H "Accept: text/event-stream" http://localhost:8080/api/events
 ```
 
-Tùy thời điểm và bộ tuần tự hóa JSON, kết quả có dạng tương tự:
+Depending on timing and the JSON serializer, the output looks similar to:
 
 ```text
 id:1
 event:stream-update
 retry:3000
-data:{"sequence":1,"occurredAt":"2026-01-01T10:00:00Z","message":"Sự kiện reactive số 1"}
+data:{"sequence":1,"occurredAt":"2026-01-01T10:00:00Z","message":"Reactive event #1"}
 
 id:2
 event:stream-update
 retry:3000
-data:{"sequence":2,"occurredAt":"2026-01-01T10:00:01Z","message":"Sự kiện reactive số 2"}
+data:{"sequence":2,"occurredAt":"2026-01-01T10:00:01Z","message":"Reactive event #2"}
 ```
 
-Tùy chọn `-N` tắt buffering phía `curl`, giúp bạn nhìn thấy từng sự kiện ngay khi nhận được. Nhấn `Ctrl+C` để đóng kết nối và quan sát log kết thúc subscription ở server.
+The `-N` option disables buffering in `curl`, letting you see each event immediately as it arrives. Press `Ctrl+C` to close the connection and observe the subscription-termination log on the server.
 
-Bạn cũng có thể kiểm tra bằng trình duyệt trên cùng origin:
+You can also test from a browser on the same origin:
 
 ```javascript
 const source = new EventSource("/api/events");
@@ -195,19 +195,19 @@ source.onerror = (error) => {
   console.warn("SSE connection encountered an error", error);
 };
 
-// Gọi khi không còn cần nhận sự kiện:
+// Call when you no longer need events:
 // source.close();
 ```
 
-`EventSource` tự thử kết nối lại khi kết nối bị gián đoạn. Trình duyệt gửi ID cuối cùng đã nhận trong header `Last-Event-ID` khi thực hiện lần kết nối lại phù hợp. Tuy nhiên, server trong bài này chỉ tạo tick mới; nó chưa đọc header đó và chưa lưu lịch sử. Vì vậy, ID hiện tại chỉ minh họa định danh sự kiện, chưa bảo đảm phát lại các sự kiện bị bỏ lỡ.
+`EventSource` automatically attempts to reconnect when the connection is interrupted. The browser sends the last received ID in the `Last-Event-ID` header during eligible reconnects. However, the server in this exercise only generates new ticks; it does not read that header or persist history. Therefore, the ID currently illustrates event identification rather than guaranteeing replay of missed events.
 
-## Bước 5: Kiểm tra tải ngược và vòng đời
+## Step 5: Verify Backpressure and Lifecycle
 
-Mỗi client tạo một subscription riêng vào `Flux.interval`; service mẫu phát dữ liệu định kỳ cho từng subscription. Khi có nhiều client, số luồng và công việc phát sinh tăng theo số kết nối. Hãy quan sát log khi mở hai terminal cùng gọi endpoint, sau đó dừng từng client để thấy mỗi subscription kết thúc độc lập.
+Each client creates its own subscription to `Flux.interval`; the sample service emits periodic data per subscription. With multiple clients, active streams and generated work scale with connection count. Watch the logs while opening two terminals calling the endpoint concurrently, then stopping each client to see each subscription end independently.
 
-WebFlux truyền dữ liệu theo mô hình reactive và có thể điều tiết việc ghi dựa trên nhu cầu downstream. Tuy nhiên, nguồn phát có nhịp cố định vẫn cần chính sách khi client đọc chậm. Không nên thêm buffer không giới hạn vì một client chậm có thể làm bộ nhớ tăng liên tục.
+WebFlux writes data reactively and can throttle writes based on downstream demand. However, a fixed-pace source still needs a policy when a client reads slowly. Do not add an unbounded buffer because a slow client can cause memory to grow endlessly.
 
-Nếu dữ liệu là snapshot trạng thái và chỉ giá trị mới nhất quan trọng, có thể cân nhắc `onBackpressureLatest()`. Nếu dùng buffer hữu hạn và chấp nhận bỏ sự kiện cũ, có thể cấu hình rõ giới hạn và chính sách tràn:
+If the data represents state snapshots where only the newest value matters, consider `onBackpressureLatest()`. If using a bounded buffer and dropping old events is acceptable, explicitly configure the limit and overflow strategy:
 
 ```java
 import reactor.core.publisher.BufferOverflowStrategy;
@@ -215,34 +215,34 @@ import reactor.core.publisher.BufferOverflowStrategy;
 Flux.interval(Duration.ofSeconds(1))
         .onBackpressureBuffer(
                 256,
-                () -> log.warn("SSE buffer đã đầy"),
+                () -> log.warn("SSE buffer is full"),
                 BufferOverflowStrategy.DROP_OLDEST
         );
 ```
 
-Đây chỉ là lựa chọn cho dữ liệu có thể bỏ bớt, chẳng hạn snapshot giám sát. Không dùng `DROP_OLDEST` cho thông báo kiểm toán, giao dịch hoặc sự kiện nghiệp vụ bắt buộc phải xử lý đủ. Với các trường hợp đó, cần nguồn sự kiện có lưu trữ, giới hạn tốc độ và cơ chế tiêu thụ có thể tiếp tục từ vị trí đã xác nhận.
+This is only suitable for droppable data such as monitoring snapshots. Do not use `DROP_OLDEST` for audit logs, transactions, or business events that must all be processed. For those cases, you need a persistent event source, rate limiting, and a consumption mechanism capable of resuming from an acknowledged position.
 
-## Xử lý lỗi và khả năng kết nối lại
+## Error Handling and Reconnection
 
-Khi Publisher phát lỗi, luồng SSE hiện tại kết thúc. Có thể dùng `doOnError` để ghi log và dùng `retryWhen` khi lỗi upstream có thể phục hồi. Nếu muốn thông báo lỗi có cấu trúc cho client, hãy ánh xạ lỗi thành một SSE event có tên riêng, không gửi stack trace hoặc thông tin nội bộ trong `data`. Sau khi gửi thông báo, server có thể đóng luồng để client áp dụng chính sách kết nối lại.
+When the `Publisher` emits an error, the current SSE stream terminates. You can use `doOnError` to log and `retryWhen` when upstream errors are recoverable. If you want to deliver structured error notifications to the client, map errors to a dedicated named SSE event without exposing stack traces or internal details in `data`. After sending the notification, the server can close the stream so the client applies its reconnection policy.
 
-Tự kết nối lại của `EventSource` chỉ khôi phục kết nối HTTP. Để phát lại dữ liệu bị bỏ lỡ, ứng dụng phải triển khai lưu trữ và truy vấn sự kiện. Một cách triển khai là đọc `Last-Event-ID` từ request, tìm các sự kiện có ID lớn hơn trong event store rồi nối tiếp luồng sự kiện mới. Trong môi trường nhiều instance, ID và lịch sử sự kiện cần được chia sẻ qua một kho lưu trữ hoặc message broker; `AtomicLong` trong bộ nhớ của một instance không đáp ứng yêu cầu đó.
+Automatic reconnection in `EventSource` only restores the HTTP connection. To replay missed data, the application must implement event storage and querying. One approach is reading `Last-Event-ID` from the request, fetching events with higher IDs from an event store, and concatenating the live event stream afterward. In a multi-instance deployment, IDs and event history must be shared via a persistent store or message broker; an in-memory `AtomicLong` on one instance does not meet that requirement.
 
-## Tiêu chí hoàn thành
+## Completion Criteria
 
-- [ ] Ứng dụng khởi động thành công với `spring-boot-starter-webflux`.
-- [ ] `GET /api/events` trả về HTTP response có media type `text/event-stream`.
-- [ ] Client nhận được sự kiện định kỳ, mỗi sự kiện có `id`, `event`, `retry` và `data`.
-- [ ] Có thể mở nhiều client đồng thời và quan sát subscription riêng của từng client.
-- [ ] Khi client ngắt kết nối, server quan sát được tín hiệu kết thúc hoặc hủy subscription.
-- [ ] Controller không tự gọi `subscribe()` hay `block()`.
-- [ ] Có giải thích rõ giới hạn của ví dụ về phát lại sự kiện và lựa chọn xử lý client đọc chậm.
+- [ ] The application starts successfully with `spring-boot-starter-webflux`.
+- [ ] `GET /api/events` returns an HTTP response with media type `text/event-stream`.
+- [ ] Clients receive periodic events, each containing `id`, `event`, `retry`, and `data`.
+- [ ] Multiple concurrent clients can connect and each client's independent subscription is observable.
+- [ ] When a client disconnects, the server observes the termination or cancellation signal.
+- [ ] The controller does not call `subscribe()` or `block()`.
+- [ ] Limitations regarding event replay and strategies for handling slow clients are clearly explained.
 
-## Bài mở rộng
+## Extension Exercises
 
-1. Thay dữ liệu tick bằng tiến độ của một tác vụ xử lý dài. Mỗi sự kiện nên có `jobId`, `sequence`, `status` và `occurredAt`.
-2. Lưu sự kiện vào cơ sở dữ liệu hoặc message broker. Đọc `Last-Event-ID` khi client kết nối lại và phát bù các sự kiện còn thiếu trước khi chuyển sang luồng mới.
-3. Viết kiểm thử với `StepVerifier` cho một Publisher hữu hạn, xác minh thứ tự ID và payload. Có thể tách phần tạo sự kiện thành một phương thức nhận nguồn dữ liệu để kiểm thử mà không phải chờ một luồng vô hạn.
-4. Đo số kết nối đồng thời, tốc độ phát, độ trễ và bộ nhớ khi client đọc chậm. Chọn chính sách buffer hoặc lưu trữ dựa trên yêu cầu mất dữ liệu của nghiệp vụ.
+1. Replace tick data with progress updates from a long-running job. Each event should include `jobId`, `sequence`, `status`, and `occurredAt`.
+2. Persist events in a database or message broker. Read `Last-Event-ID` when a client reconnects and replay missing events before switching to the live stream.
+3. Write a `StepVerifier` test for a finite `Publisher` verifying ID ordering and payload. You can extract event generation into a method accepting a data source so tests do not wait on an infinite stream.
+4. Measure concurrent connections, emission rate, latency, and memory when a client reads slowly. Choose a buffer or storage strategy based on business data-loss requirements.
 
-Khi hoàn thành, bạn có một API SSE chạy trên WebFlux và hiểu các quyết định cần bổ sung trước khi dùng luồng sự kiện này cho dữ liệu nghiệp vụ quan trọng.
+Once finished, you have a running WebFlux SSE API and understand the additional design decisions needed before using this event stream for critical business data.

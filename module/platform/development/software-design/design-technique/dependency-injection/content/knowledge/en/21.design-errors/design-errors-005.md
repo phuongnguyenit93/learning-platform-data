@@ -1,28 +1,28 @@
-# Phụ thuộc vòng được che bằng lazy hoặc setter nhưng chưa giải quyết thiết kế
+# Circular dependencies hidden by lazy or setter injection without resolving the design
 
-Trong chương **Lỗi thiết kế** của module **Dependency Injection (DI)**, có một tình huống dễ gây hiểu lầm: hai thành phần cần tham chiếu đến nhau; ứng dụng không dựng được object graph bằng constructor injection, nên người viết chuyển một cạnh sang **lazy provider** hoặc **setter injection**. Chương trình có thể khởi động trở lại, nhưng quan hệ phụ thuộc vòng chưa chắc đã biến mất.
+In the **Design Errors** chapter of the **Dependency Injection (DI)** module, there is a situation that easily misleads developers: two components need references to each other; the application cannot build the object graph with constructor injection, so the author switches one edge to a **lazy provider** or **setter injection**. The program may start up again, yet the circular dependency may not actually be gone.
 
-**Dependency Injection** và **Inversion of Control (IoC)** tách việc *sử dụng dependency* khỏi việc *tạo, chọn và lắp ghép dependency*. Lợi ích lớn của **constructor injection** là làm lộ những dependency bắt buộc ngay ở chữ ký constructor. Khi một đồ thị không thể dựng vì vòng phụ thuộc, đó có thể là **tín hiệu về ranh giới trách nhiệm**, không chỉ là một trở ngại cần vượt qua để container chạy được.
+**Dependency Injection** and **Inversion of Control (IoC)** separate *using dependencies* from *creating, selecting, and wiring dependencies*. A major benefit of **constructor injection** is exposing required dependencies right in the constructor signature. When a graph cannot be built due to a circular dependency, it can be a **signal about responsibility boundaries**, not merely an obstacle to bypass so the container starts.
 
-Bài này phân tích vì sao **lazy/provider và setter đôi khi chỉ trì hoãn việc giải quyết vòng phụ thuộc**, cách phân biệt lỗi khởi tạo với vòng gọi lúc chạy, và cách refactor thành đồ thị có hướng rõ ràng. Ví dụ dùng **Java thuần** để quan sát trước khi xét đến các tính năng của DI container.
+This lesson analyzes why **lazy/provider and setter injection sometimes only postpone resolving a circular dependency**, how to distinguish initialization errors from runtime call loops, and how to refactor into a clean directed graph. Examples use **plain Java** to observe behavior before considering DI container features.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Vẽ và phân biệt **vòng phụ thuộc giữa thành phần**, **vòng trong object graph** và **vòng gọi phương thức lúc chạy**.
-- Giải thích vì sao hai constructor bắt buộc tham chiếu lẫn nhau không thể được cấp bằng cách tạo thông thường.
-- Nhận ra lazy provider, scoped proxy hoặc setter có thể làm mất lỗi startup nhưng không tự xóa quan hệ thiết kế.
-- Phân tích các rủi ro *partially initialized object*, lỗi thời điểm resolve, đệ quy, khả năng kiểm thử, scope mismatch và shutdown.
-- Áp dụng các cách phá vòng: chuyển dữ liệu qua tham số, tách một collaborator chung, đưa thứ tự điều phối lên orchestrator, dùng port/event khi đúng nhu cầu.
-- Viết test Java thuần để bảo vệ hành vi khi thay thiết kế, thay vì chỉ kiểm tra “container tạo được bean”.
+- Draw and distinguish **component-level dependency cycles**, **object-graph cycles**, and **runtime method-call loops**.
+- Explain why two constructors mutually requiring each other cannot be satisfied via ordinary instantiation.
+- Recognize that lazy providers, scoped proxies, or setters can eliminate startup errors without removing the underlying design coupling.
+- Analyze risks of *partially initialized objects*, resolution-time errors, recursion, testability, scope mismatches, and shutdown issues.
+- Apply cycle-breaking techniques: passing data via parameters, extracting a shared collaborator, lifting orchestration order to an orchestrator, or using ports/events when genuinely appropriate.
+- Write plain Java tests to protect behavior during redesign rather than checking only that "the container creates beans."
 
-## 1. Nhận diện vòng phụ thuộc trước khi sửa cách inject
+## 1. Identify the circular dependency before changing injection style
 
-Giả sử ứng dụng đặt chỗ có:
+Suppose a booking application has:
 
-- `BookingService`: tạo và quản lý booking.
-- `ConfirmationService`: gửi xác nhận booking.
+- `BookingService`: creates and manages bookings.
+- `ConfirmationService`: sends booking confirmations.
 
-Thiết kế ban đầu:
+Initial design:
 
 ```java
 final class BookingService {
@@ -42,40 +42,40 @@ final class ConfirmationService {
 }
 ```
 
-Quan hệ constructor là:
+The constructor relationship is:
 
 ```mermaid
 flowchart LR
-    A["BookingService"] -->|"cần trong constructor"| B["ConfirmationService"]
-    B -->|"cần trong constructor"| A
+    A["BookingService"] -->|"needed in constructor"| B["ConfirmationService"]
+    B -->|"needed in constructor"| A
 ```
 
-Không thể dựng hai đối tượng này bằng hai lệnh `new` thông thường mà cả hai constructor đều nhận **instance hoàn chỉnh** của đối tượng còn lại:
+These two objects cannot be constructed with two ordinary `new` calls where each constructor receives a **complete instance** of the other:
 
 ```java
-// Cần có ConfirmationService để tạo BookingService.
-// Nhưng cần có BookingService để tạo ConfirmationService.
-// Đây không phải lời giải:
+// ConfirmationService is needed to create BookingService.
+// Yet BookingService is needed to create ConfirmationService.
+// This is not a solution:
 // new BookingService(new ConfirmationService(???));
 ```
 
-Một DI container cũng phải xử lý cùng một ràng buộc. Container có thể **phát hiện chu trình và báo lỗi**, hoặc một số container/framework có cơ chế tham chiếu sớm, proxy, lazy resolution hay setter để tạo object theo nhiều giai đoạn. Nhưng **khả năng dựng thành công không chứng minh phân chia trách nhiệm đã hợp lý**.
+A DI container must handle the exact same constraint. A container may **detect the cycle and throw an error**, or some containers/frameworks offer early references, proxies, lazy resolution, or setters to construct objects in multiple phases. Yet **succeeding at construction does not prove the division of responsibilities is sound**.
 
-### Ba loại “vòng” không được đánh đồng
+### Three kinds of "cycles" that must not be conflated
 
-| Loại vòng | Ví dụ | Điều đáng quan tâm |
+| Cycle type | Example | Key concern |
 | --- | --- | --- |
-| **Vòng phụ thuộc mã nguồn/thành phần** | A gọi API của B, B lại biết và cần API của A | Hai thành phần ràng buộc trách nhiệm, khó thay đổi và test độc lập |
-| **Vòng tạo object** | Constructor A cần instance B hoàn chỉnh, constructor B cần instance A hoàn chỉnh | Không thể dựng trực tiếp bằng constructor injection thuần |
-| **Vòng gọi runtime** | `A.run() -> B.run() -> A.run() -> ...` | Có thể gây đệ quy vô hạn, `StackOverflowError` hoặc hành vi reentrant sai |
+| **Source/component dependency cycle** | A calls B's API, and B knows and needs A's API | Two components couple responsibilities; hard to change and test independently |
+| **Object construction cycle** | Constructor A needs a complete B, and constructor B needs a complete A | Cannot be built directly with pure constructor injection |
+| **Runtime call loop** | `A.run() -> B.run() -> A.run() -> ...` | Can cause infinite recursion, `StackOverflowError`, or buggy reentrant behavior |
 
-Một vòng **giữa các thành phần** không nhất thiết gây đệ quy vô hạn. Ví dụ, B gọi phương thức tra cứu thuần của A rồi dừng. Tuy nhiên, dù không tràn stack, cấu trúc A–B–A vẫn có thể che giấu trách nhiệm trùng lặp và khiến scope/lifecycle khó quản lý.
+A cycle **between components** does not necessarily cause infinite recursion. For example, B calls a pure lookup method on A and stops. Still, even without stack overflow, an A–B–A structure can hide overlapping responsibilities and complicate scope/lifecycle management.
 
-Ngược lại, hai class không có vòng constructor vẫn có thể gọi nhau đệ quy thông qua callback, listener hoặc message. Do đó, **xóa lỗi cycle lúc startup** và **giải quyết vòng trách nhiệm** là hai mục tiêu khác nhau.
+Conversely, two classes with no constructor cycle can still call each other recursively via callbacks, listeners, or messages. Thus, **eliminating a startup cycle error** and **resolving a responsibility cycle** are two different goals.
 
-## 2. Lazy/provider đã thay đổi điều gì?
+## 2. What did lazy/provider injection actually change?
 
-Một cách “vá” phổ biến là biến một phụ thuộc bắt buộc thành một **supplier**:
+A common "patch" is turning a required dependency into a **supplier**:
 
 ```java
 import java.util.function.Supplier;
@@ -89,35 +89,35 @@ final class ConfirmationService {
 
     void send(String bookingId) {
         BookingService service = bookings.get();
-        // Dùng service để tra cứu chi tiết booking.
+        // Use service to look up booking details.
     }
 }
 ```
 
-Tại thời điểm xây `ConfirmationService`, ta chỉ cần cấp một `Supplier<BookingService>`, chưa cần có `BookingService`. Nhờ vậy, lỗi vòng **tạo object trực tiếp** có thể được trì hoãn hoặc tránh tại khởi tạo.
+When constructing `ConfirmationService`, we only need to pass a `Supplier<BookingService>`, without having `BookingService` yet. Consequently, the **direct object-construction cycle** error can be deferred or avoided at initialization.
 
-Nhưng khi `send` được gọi, `ConfirmationService` **vẫn yêu cầu `BookingService`**. Cạnh phụ thuộc trong thiết kế chưa được loại bỏ; nó chỉ được **đi qua một lớp gián tiếp**.
+However, when `send` is invoked, `ConfirmationService` **still requires `BookingService`**. The dependency edge in the design has not been removed; it has merely been **routed through an indirection layer**.
 
 ```mermaid
 flowchart LR
     A["BookingService"] --> B["ConfirmationService"]
     B --> C["Supplier / Provider"]
-    C -.->|"resolve khi gọi send()"| A
+    C -.->|"resolved when calling send()"| A
 ```
 
-Điều quan trọng:
+Key observations:
 
-1. **Lazy chỉ thay thời điểm resolve.** Lỗi thiếu registration hoặc lỗi scope có thể chuyển từ lúc startup sang lúc nhận request/job đầu tiên.
-2. **Provider không bảo đảm tạo mới.** `get()` có thể trả singleton, proxy, instance theo request hoặc tạo mới mỗi lần — tùy hợp đồng và cấu hình.
-3. **Không có gì buộc một provider phải trả instance hợp lệ.** Nếu resolve quá sớm hoặc ngoài scope yêu cầu, có thể gặp lỗi lúc chạy.
-4. **Truy cập chéo vẫn còn.** Nếu B phải truy cập A để hoàn thành trách nhiệm của B, cần hỏi liệu B có đang mang quá nhiều trách nhiệm hoặc thiếu dữ liệu đầu vào.
-5. **Lazy không ngăn đệ quy gọi phương thức.** Nếu A gọi B rồi B gọi lại đúng thao tác của A, việc giải quyết instance thành công chỉ khiến đường gọi nguy hiểm thực sự chạy được.
+1. **Lazy only shifts resolution timing.** Missing registration or scope errors can move from startup to the first live request or job.
+2. **A provider does not guarantee creating a new instance.** `get()` may return a singleton, proxy, request-scoped instance, or a fresh object each time—depending on contract and configuration.
+3. **Nothing forces a provider to return a valid instance.** Resolving too early or outside the required scope can fail at runtime.
+4. **Cross-dependency remains.** If B must reach back into A to fulfill B's responsibility, ask whether B holds too much responsibility or lacks input data.
+5. **Lazy does not prevent method-call recursion.** If A calls B and B calls back into the same operation on A, successfully resolving the instance simply lets the dangerous call path run.
 
-Lazy injection có **ứng dụng hợp lệ** — ví dụ trì hoãn tạo một resource đắt tiền, chỉ resolve dependency tùy chọn hoặc lấy dependency đúng scope ở thời điểm sử dụng. Nhưng **dùng lazy chỉ để giấu cycle mà không xem lại thiết kế** là phản mẫu của bài này.
+Lazy injection has **valid uses**—such as deferring an expensive resource, resolving optional dependencies on demand, or obtaining a properly scoped dependency at time of use. However, **using lazy solely to hide a cycle without reviewing the design** is the anti-pattern of this lesson.
 
-## 3. Setter injection có thể tạo ra trạng thái chưa hoàn chỉnh
+## 3. Setter injection can create an incomplete state
 
-Một cách khác là tạo object trước, sau đó **nối tham chiếu bằng setter**:
+Another approach creates objects first and then **wires references via setters**:
 
 ```java
 final class BookingService {
@@ -128,7 +128,7 @@ final class BookingService {
     }
 
     void book(String id) {
-        confirmation.send(id); // Nếu chưa gọi setter: NullPointerException.
+        confirmation.send(id); // If setter was not called yet: NullPointerException.
     }
 }
 
@@ -140,61 +140,61 @@ final class ConfirmationService {
     }
 
     void send(String id) {
-        // Có thể gọi ngược vào bookings.
+        // May call back into bookings.
     }
 }
 
-// Hai pha:
+// Two phases:
 BookingService bookings = new BookingService();
 ConfirmationService confirmations = new ConfirmationService();
 bookings.setConfirmation(confirmations);
 confirmations.setBookings(bookings);
 ```
 
-Đây là mã cấu trúc minh họa lỗi thiết kế, không phải ví dụ khuyến nghị. Nó có thể tạo ra hai instance liên kết vòng, nhưng đồng thời tạo một **khoảng thời gian nguy hiểm** giữa lúc constructor hoàn tất và lúc mọi setter được gọi.
+This is structural code illustrating a design error, not a recommended pattern. It can create two mutually linked instances, yet simultaneously introduces a **dangerous window** between constructor completion and all setters being invoked.
 
-Nếu một constructor, callback khởi tạo, event listener hoặc thread khác dùng đối tượng trong khoảng này, dependency bắt buộc có thể còn `null`. Dù thêm `Objects.requireNonNull` trong setter, **trạng thái trước khi setter chạy vẫn chưa đầy đủ**.
+If a constructor, initialization callback, event listener, or another thread uses the object during this window, a required dependency can still be `null`. Even with `Objects.requireNonNull` inside the setter, **the state before the setter runs remains incomplete**.
 
-| Cách inject | Điều có thể cải thiện | Điều không tự được giải quyết |
+| Injection style | What it can improve | What it does not fix automatically |
 | --- | --- | --- |
-| **Constructor injection** | Phụ thuộc bắt buộc hiện rõ, field có thể `final`, dễ dựng fake để test | Vòng constructor sẽ bị lộ ra thay vì tự biến mất |
-| **Setter injection** | Có thể cấu hình sau khi tạo, phù hợp với một số tùy chọn thật sự không bắt buộc | Đối tượng có thể được dùng trước khi cấu hình xong; vòng trách nhiệm còn |
-| **Lazy/provider** | Có thể dời việc lấy dependency tới lúc dùng; tránh tạo eager object | Có thể lỗi lúc chạy, giấu back-edge và gây scope mismatch |
-| **Proxy container** | Có thể trì hoãn/chuyển tiếp lời gọi theo scope | Không thay đổi việc hai dịch vụ đang biết hoặc gọi lẫn nhau |
+| **Constructor injection** | Required dependencies are explicit, fields can be `final`, easy to pass fakes in tests | Constructor cycles are exposed rather than vanishing |
+| **Setter injection** | Configurable after creation; fits genuinely optional dependencies | Object may be used before configuration finishes; responsibility cycle remains |
+| **Lazy/provider** | Defers acquiring dependencies until use; avoids eager creation | Can fail at runtime, hides back-edges, and risks scope mismatches |
+| **Container proxy** | Can defer/forward calls by scope | Does not change the fact that two services know or call each other |
 
-Một số container có hỗ trợ giải quyết một số vòng qua setter hoặc proxy, một số cấu hình không cho phép. Không nên suy ra **mọi container** hoặc **mọi phiên bản** framework chấp nhận dạng cycle nào đó. Ngay cả khi hỗ trợ, việc khởi tạo nhiều pha, gọi đồng thời, callback lifecycle và kiểm thử vẫn cần được xem xét.
+Some containers support resolving certain cycles via setters or proxies, while some configurations forbid them. Do not assume **every container** or **every framework version** accepts a given cycle shape. Even when supported, multi-phase initialization, concurrent calls, lifecycle callbacks, and testing still demand careful review.
 
-## 4. Vì sao “chạy được” chưa chắc là thiết kế đúng?
+## 4. Why "it runs" does not prove the design is sound
 
-Việc che vòng bằng setter/lazy thường tạo ra một hoặc nhiều hệ quả:
+Masking a cycle with setters or lazy providers often produces one or more consequences:
 
-**Phụ thuộc khó nhìn thấy:** chữ ký constructor của B không còn nói thẳng B cần A để thực hiện công việc. Người đọc thấy `Supplier<BookingService>` hoặc setter được gọi ở nơi xa, khó biết quan hệ thiết kế thực sự.
+**Dependencies become hard to see:** B's constructor signature no longer states directly that B needs A to do its job. Readers see `Supplier<BookingService>` or setters called elsewhere, obscuring the true design relationship.
 
-**Lỗi bị chuyển thời điểm:** trước đây ứng dụng báo circular dependency khi khởi động. Sau khi thêm lazy, lỗi thiếu scope, thiếu cấu hình hoặc resolve lại chính mình có thể xuất hiện ở một request hiếm vào thời điểm production đang chịu tải.
+**Failures shift in time:** previously the app reported a circular dependency at startup. After adding lazy, errors from missing scope, missing configuration, or self-resolution can surface in a rare request under production load.
 
-**Khó kiểm thử độc lập:** muốn kiểm thử B có thể phải tạo A; muốn tạo A lại phải tạo B. Test dùng fake có thể cần các thủ thuật `AtomicReference`, biến mutable hoặc setter nhiều pha giống production, thay vì tạo mỗi component với dependency rõ ràng.
+**Harder to test in isolation:** testing B may force creating A; creating A forces creating B. Tests with fakes may end up needing `AtomicReference` tricks, mutable holders, or multi-phase setters mirroring production instead of instantiating each component with clear dependencies.
 
-**Nguy cơ runtime call loop:** một listener, callback hoặc “tra cứu thêm” có thể gọi ngược vào phương thức ban đầu, dẫn đến đệ quy không có điểm dừng. Nếu qua network/queue, vòng còn có thể tạo event storm thay vì stack overflow.
+**Risk of runtime call loops:** a listener, callback, or "quick lookup" can call back into the originating method, causing unbounded recursion. Across a network or queue, the loop can trigger an event storm instead of a stack overflow.
 
-**Scope/lifecycle thiếu rõ:** một singleton có thể giữ provider trỏ tới dependency theo request. Nếu provider được resolve ngoài request context, việc gọi có thể thất bại; nếu instance ngắn hạn bị cache sai, dữ liệu có thể bị rò sang request khác. Resource đóng theo thứ tự nào cũng khó suy luận khi các component sở hữu lẫn nhau.
+**Unclear scope/lifecycle:** a singleton may hold a provider pointing to a request-scoped dependency. Resolving the provider outside a request context can fail; accidentally caching a short-lived instance can leak data to another request. Determining resource closing order is also difficult when components mutually own one another.
 
-**Càng khó thay đổi hệ thống:** hai team chỉnh hai service sẽ phải hiểu và phối hợp các callback hai chiều. Refactor một bên dễ phá logic của bên còn lại dù interface vẫn biên dịch.
+**Harder to evolve the system:** two teams modifying two services must understand and coordinate bidirectional callbacks. Refactoring one side easily breaks the other's logic even while interfaces still compile.
 
-Vì vậy, tiêu chí refactor không nên chỉ là **“container khởi động xanh”** mà cần là **“phụ thuộc có một hướng hợp lý, scope rõ và test độc lập hơn”**.
+Therefore, the refactoring criterion should not merely be **"the container starts green"** but **"dependencies flow in a clear direction, scopes are explicit, and tests are more independent."**
 
-## 5. Ví dụ Java 17: một vòng lazy có thể hoạt động nhưng vẫn bất ổn
+## 5. Java 17 example: a lazy cycle that works yet remains fragile
 
-Ví dụ sau mô phỏng tình huống:
+The following example simulates this scenario:
 
-- `LegacyBookingService` quản lý danh sách booking và gọi `LegacyConfirmationService`.
-- `LegacyConfirmationService` muốn biết email của booking nên **gọi ngược** vào `LegacyBookingService` qua một `Supplier`.
-- Composition root phải dùng `AtomicReference` làm “ô giữ chỗ” rồi lắp hai service theo thứ tự đặc biệt.
+- `LegacyBookingService` manages bookings and calls `LegacyConfirmationService`.
+- `LegacyConfirmationService` wants the booking's email, so it **calls back** into `LegacyBookingService` via a `Supplier`.
+- The composition root must use an `AtomicReference` as a "placeholder slot" and wire the two services in a special order.
 
-Chú ý: ví dụ này **không** ném `StackOverflowError` khi hoạt động đúng, vì phương thức tra cứu `find` không gọi lại notification. Đây chính là điểm dễ gây nhầm: **vòng phụ thuộc thiết kế có thể tồn tại mà không đệ quy vô hạn**.
+Note: this example **does not** throw `StackOverflowError` when run properly, because the `find` lookup does not call notification back. That is precisely what misleads people: **a design dependency cycle can exist without infinite recursion**.
 
-### 5.1. Một phiên bản tốt hơn: truyền dữ liệu cần thiết thay vì gọi ngược
+### 5.1. A better version: pass the required data instead of calling back
 
-Sau refactor, `BookingService` tạo `Booking` rồi truyền **đối tượng giá trị đó** cho `ConfirmationSender`. Sender không cần biết toàn bộ `BookingService`. Các dependency trở thành:
+After refactoring, `BookingService` creates `Booking` and passes **that value object** to `ConfirmationSender`. The sender no longer needs to know all of `BookingService`. The dependencies become:
 
 ```mermaid
 flowchart TD
@@ -203,18 +203,18 @@ flowchart TD
     Store["BookingStore port"]
     Sender["ConfirmationSender port"]
     Data["Booking value"]
-    Root -->|"new và inject"| Service
+    Root -->|"news and injects"| Service
     Service --> Store
     Service --> Sender
-    Service -->|"truyền theo lời gọi"| Data
-    Data -.->|"tham số"| Sender
+    Service -->|"passes per call"| Data
+    Data -.->|"parameter"| Sender
 ```
 
-Đây là **đồ thị không có cạnh quay ngược**: mỗi dependency phục vụ một trách nhiệm, còn dữ liệu thuộc từng booking đi qua tham số, không bị lưu vào singleton hoặc resolve từ một service khác.
+This is a **graph with no backward edge**: each dependency serves one responsibility, while per-booking data travels via parameters rather than being stored in a singleton or resolved from another service.
 
-### 5.2. Chương trình minh họa và kiểm thử bằng Java thuần
+### 5.2. Demonstration program and plain Java tests
 
-Lưu nội dung sau thành `CircularDependencyDesignDemo.java` (Java 17 trở lên):
+Save the following as `CircularDependencyDesignDemo.java` (Java 17 or later):
 
 ```java
 import java.util.ArrayList;
@@ -242,7 +242,7 @@ public class CircularDependencyDesignDemo {
         }
     }
 
-    // -------- BEFORE: dependency cycle được che qua Supplier --------
+    // -------- BEFORE: dependency cycle masked via Supplier --------
 
     static final class LegacyBookingService {
         private final LegacyConfirmationService confirmations;
@@ -283,7 +283,7 @@ public class CircularDependencyDesignDemo {
         }
 
         void send(String id) {
-            // Đến thời điểm chạy mới lấy lại BookingService.
+            // Only at runtime is BookingService retrieved again.
             LegacyBookingService bookingService =
                     Objects.requireNonNull(
                             bookingProvider.get(),
@@ -297,7 +297,7 @@ public class CircularDependencyDesignDemo {
         }
     }
 
-    // -------- AFTER: port một chiều + dữ liệu qua tham số --------
+    // -------- AFTER: unidirectional ports + data via parameters --------
 
     @FunctionalInterface
     interface BookingStore {
@@ -344,7 +344,7 @@ public class CircularDependencyDesignDemo {
                     return service;
                 }, legacyEvents);
 
-        // Provider đã được cấp, nhưng graph CHƯA sẵn sàng.
+        // Provider was supplied, yet the graph is NOT ready.
         boolean earlyFailure = false;
         try {
             confirmations.send("B-01");
@@ -357,7 +357,7 @@ public class CircularDependencyDesignDemo {
 
         LegacyBookingService bookings =
                 new LegacyBookingService(confirmations, legacyEvents);
-        slot.set(bookings); // Hoàn tất lắp graph vòng bằng tay.
+        slot.set(bookings); // Manually complete wiring the cyclic graph.
 
         Booking result = bookings.book(
                 "B-01", "alice@example.invalid");
@@ -373,7 +373,7 @@ public class CircularDependencyDesignDemo {
         List<String> events = new ArrayList<>();
         List<Booking> stored = new ArrayList<>();
 
-        // Test/composition root tạo hai port giả, rồi inject trực tiếp.
+        // Test/composition root creates two fake ports and injects them directly.
         BookingStore store = booking -> {
             stored.add(booking);
             events.add("save:" + booking.id());
@@ -438,34 +438,34 @@ public class CircularDependencyDesignDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac CircularDependencyDesignDemo.java
 java CircularDependencyDesignDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: 4 circular-dependency design checks
 ```
 
-**Điểm cần quan sát:**
+**Points to observe:**
 
-1. `LegacyConfirmationService` chỉ nhận `Supplier<LegacyBookingService>`, vì thế nó được tạo trước khi `LegacyBookingService` tồn tại. Nhưng gọi `send` quá sớm vẫn thất bại. Lazy đã **dời** yêu cầu dependency chứ chưa bỏ nó.
-2. `AtomicReference` trong mã khởi tạo chỉ là **thủ thuật giữ chỗ phục vụ minh họa**. Nó không có lợi ích kiến trúc cho use case và khiến thứ tự lắp graph trở nên bắt buộc.
-3. Bản cũ gọi qua chuỗi `LegacyBookingService -> LegacyConfirmationService -> LegacyBookingService.find`. Vòng dừng được vì `find` không quay lại `send`. Nếu một thay đổi trong tương lai khiến `find` gọi notification, tình huống có thể trở thành vòng gọi runtime.
-4. Bản mới tạo `Booking` một lần rồi truyền cho `ConfirmationSender`, không còn lý do để sender gọi ngược vào service. Các test bảo vệ **kết quả, thứ tự lưu–gửi, xử lý lỗi và validation**.
-5. Bản mới dùng port do ứng dụng định nghĩa và constructor injection. Test có thể tạo `BookingService` với hai lambda; không cần provider vòng, setter nhiều pha hoặc DI container.
+1. `LegacyConfirmationService` only accepts `Supplier<LegacyBookingService>`, so it can be constructed before `LegacyBookingService` exists. Yet calling `send` too early still fails. Lazy **postponed** the dependency requirement rather than removing it.
+2. `AtomicReference` in the initialization code is purely an **educational placeholder trick**. It adds no architectural value to the use case and imposes a mandatory graph-assembly order.
+3. The old version calls `LegacyBookingService -> LegacyConfirmationService -> LegacyBookingService.find`. The cycle stops because `find` does not call back into `send`. If a future change makes `find` trigger notification, the situation can turn into a runtime call loop.
+4. The new version constructs `Booking` once and passes it to `ConfirmationSender`, giving the sender no reason to call back into the service. Tests guard **outputs, save-before-send ordering, error handling, and validation**.
+5. The new version uses application-defined ports and constructor injection. Tests can create `BookingService` with two lambdas; no cyclic provider, multi-phase setters, or DI container is required.
 
-**Giới hạn ví dụ:** Hai bản chỉ mô phỏng hành vi ghi/gửi bằng list, không giao tiếp database hoặc email thật. Một thao tác lưu thành công rồi gửi thất bại vẫn có rủi ro cần giải quyết bằng transaction/outbox hoặc workflow thích hợp; **việc xóa vòng phụ thuộc không tự tạo tính nguyên tử**. `ArrayList`, `HashMap` và các fake chỉ được dùng tuần tự trong demo.
+**Example limitations:** both versions simulate writing/sending with lists and do not communicate with a real database or email system. A successful save followed by a failed send still carries risk that must be handled with transaction/outbox or proper workflows; **removing a circular dependency does not automatically create atomicity**. `ArrayList`, `HashMap`, and the fakes are only used sequentially in this demo.
 
-## 6. Cách phá vòng 1: chuyển dữ liệu thay vì truyền cả service
+## 6. Cycle-breaking technique 1: pass data instead of passing the whole service
 
-Đây thường là cách đơn giản nhất khi B chỉ gọi A để **lấy dữ liệu mà A đã có**:
+This is usually the simplest approach when B only calls A to **retrieve data A already holds**:
 
-**Trước:**
+**Before:**
 
 ```java
 final class ConfirmationService {
@@ -473,40 +473,40 @@ final class ConfirmationService {
 
     void send(String id) {
         Booking booking = bookings.get().find(id);
-        // Dùng booking.email() để gửi.
+        // Use booking.email() to send.
     }
 }
 ```
 
-**Sau:**
+**After:**
 
 ```java
 interface ConfirmationSender {
     void send(Booking booking);
 }
 
-// Trong BookingService:
+// Inside BookingService:
 Booking booking = new Booking(id, email);
 store.save(booking);
 sender.send(booking);
 ```
 
-Hai đoạn trên là **mã minh họa cấu trúc**, với `Booking` được định nghĩa trong chương trình hoàn chỉnh ở phần 5. Điểm chính là `ConfirmationSender` không cần đọc lại trạng thái từ `BookingService` khi chính caller đang nắm dữ liệu đó.
+These two snippets are **illustrative structural code**, with `Booking` defined in the complete program in Section 5. The key point is that `ConfirmationSender` does not need to re-read state from `BookingService` when the caller itself already holds that data.
 
-Ưu điểm: **giảm số cạnh phụ thuộc**, test đơn giản, tránh truy vấn lại và không buộc sender biết API của service. Tuy nhiên, **không truyền đối tượng mutable chia sẻ** nếu sender có thể giữ hoặc thay đổi nó ngoài phạm vi an toàn. Trong ví dụ, `Booking` là record chỉ chứa `String`, nên dễ chia sẻ như một snapshot giá trị.
+Advantages: **reduces dependency edges**, simplifies tests, avoids extra lookups, and keeps the sender from needing the service's API. However, **do not pass shared mutable objects** if the sender could retain or mutate them outside safe boundaries. In the example, `Booking` is a record containing only `String`s, making it safe to share as a value snapshot.
 
-## 7. Cách phá vòng 2: đưa thứ tự điều phối lên một orchestrator
+## 7. Cycle-breaking technique 2: lift orchestration order to an orchestrator
 
-Nếu A cần B để làm bước thứ hai, còn B cần A để yêu cầu bước đầu tiên, có thể cả hai đang cố đảm nhiệm vai trò điều phối.
+If A needs B for step two while B needs A to request step one, both may be trying to play the orchestration role.
 
-Giả sử:
+Suppose:
 
 ```text
 BookingService -> PaymentService
 PaymentService -> BookingService
 ```
 
-Thay vì hai service gọi lẫn nhau, tạo một thành phần điều phối ở tầng ứng dụng:
+Instead of having two services call each other, introduce an application-layer orchestrator:
 
 ```mermaid
 flowchart TB
@@ -521,10 +521,10 @@ flowchart TB
     Payment --> Gateway
 ```
 
-`BookingWorkflow` quyết định thứ tự:
+`BookingWorkflow` controls the sequence:
 
 ```java
-// Pseudocode: các hợp đồng được giả định tồn tại.
+// Pseudocode: contracts are assumed to exist.
 final class BookingWorkflow {
     private final ReservationService reservations;
     private final PaymentService payments;
@@ -544,22 +544,22 @@ final class BookingWorkflow {
 }
 ```
 
-Ví dụ trên là cấu trúc giải thích, không tự định nghĩa các class miền `ReservationService`, `PaymentService` hay `Receipt`. Trong thực tế, quy trình đặt giữ chỗ và thanh toán còn cần xử lý hủy, hoàn tiền, idempotency, lỗi một phần và transaction. **Thêm orchestrator không tự bảo đảm giao dịch phân tán an toàn**, nhưng nó làm rõ nơi chịu trách nhiệm quản lý workflow.
+This example is explanatory structure and does not define domain types `ReservationService`, `PaymentService`, or `Receipt`. In practice, booking and payment workflows must also handle cancellation, refunds, idempotency, partial failures, and transactions. **Adding an orchestrator does not automatically guarantee safe distributed transactions**, but it clarifies where workflow ownership lives.
 
-Một dấu hiệu tốt: hai service con không còn phải biết hoặc resolve lẫn nhau. Composition root tạo repository/gateway, tạo hai service, rồi inject vào coordinator.
+A good sign: the two sub-services no longer know or resolve each other. The composition root creates the repository/gateway, creates both sub-services, and injects them into the coordinator.
 
-## 8. Cách phá vòng 3: tách một dependency chung
+## 8. Cycle-breaking technique 3: extract a shared dependency
 
-Đôi khi A cần B và B cần A vì cả hai cùng sử dụng một **nguồn dữ liệu hoặc chính sách chưa được tách ra**.
+Sometimes A needs B and B needs A because both use an **unextracted data source or shared policy**.
 
-Ví dụ:
+For example:
 
 ```text
 BookingService -> NotificationService
-NotificationService -> BookingService (để lấy Booking)
+NotificationService -> BookingService (to fetch Booking)
 ```
 
-Có thể thay cạnh `NotificationService -> BookingService` bằng việc inject một `BookingReader` độc lập được triển khai bởi repository:
+You can replace the `NotificationService -> BookingService` edge by injecting an independent `BookingReader` implemented by the repository:
 
 ```mermaid
 flowchart TB
@@ -570,22 +570,22 @@ flowchart TB
     Store --> Repo
 ```
 
-`BookingReader` là **port chỉ đọc** cung cấp dữ liệu mà notification thực sự cần, không phải facade giữ nguyên toàn bộ API của `BookingService`. Lưu ý một repository adapter có thể triển khai cả port ghi và đọc mà vẫn được **một owner** quản lý nếu dùng chung.
+`BookingReader` is a **read-only port** supplying only the data notification actually needs, rather than a facade exposing `BookingService`'s full API. Note that one repository adapter may implement both read and write ports while still being managed by **a single owner** if shared.
 
-Nhưng cần cân nhắc độ nhất quán: ngay sau khi ghi, một kho dữ liệu đọc theo kiểu eventually consistent có thể chưa nhìn thấy booking. Nếu caller đã có dữ liệu cần dùng, **truyền giá trị qua tham số** (cách 1) có thể đơn giản và ít phụ thuộc hơn.
+Still, consider consistency: right after a write, an eventually consistent read store might not yet see the booking. If the caller already holds the needed data, **passing the value via parameter** (technique 1) can be simpler with fewer dependencies.
 
-Một biến thể khác là tách **chính sách chung** thành service/đối tượng bất biến `C` mà cả A và B cùng dùng:
+Another variant is extracting a **shared policy** into an immutable service/object `C` used by both A and B:
 
 ```text
-Trước: A <-> B
-Sau:   A -> C <- B
+Before: A <-> B
+After:  A -> C <- B
 ```
 
-Cần kiểm tra xem C có thật sự là một trách nhiệm riêng có ý nghĩa, không phải “god service” để giấu cycle.
+Verify that C represents a genuinely meaningful responsibility rather than a "god service" merely hiding the cycle.
 
-## 9. Cách phá vòng 4: sự kiện và xử lý bất đồng bộ — không phải phép màu
+## 9. Cycle-breaking technique 4: events and asynchronous processing — not a silver bullet
 
-Một thành phần có thể **phát sự kiện** thay vì gọi trực tiếp thành phần khác:
+A component can **publish an event** instead of calling another component directly:
 
 ```text
 BookingService --(BookingConfirmed event)--> EventPublisher
@@ -594,167 +594,167 @@ BookingService --(BookingConfirmed event)--> EventPublisher
                                    NotificationHandler
 ```
 
-Mô hình này hữu ích khi:
+This model is useful when:
 
-- Booking không cần biết có bao nhiêu consumer xử lý sự kiện.
-- Gửi thông báo không cần chặn hoàn tất tác vụ đặt chỗ, theo hợp đồng nghiệp vụ.
-- Có cơ chế lưu bền vững sự kiện, retry và idempotency phù hợp.
+- Booking does not need to know how many consumers handle the event.
+- Sending notifications does not need to block completing the booking action, per the business contract.
+- Durable event storage, retries, and idempotency mechanisms are properly in place.
 
-Nhưng event **không tự xóa vòng ở cấp hệ thống**: handler A có thể phát event B, handler B lại phát event A, tạo **event loop**. Những câu hỏi mới xuất hiện: sự kiện có đến ít nhất một lần hay đúng một lần theo hợp đồng, thứ tự xử lý ra sao, retry có tạo trùng không, và ai chịu trách nhiệm khi event không xử lý được?
+However, events **do not automatically eliminate system-level cycles**: handler A can emit event B, and handler B emits event A, forming an **event loop**. New questions arise: are events delivered at-least-once or exactly-once per contract, what is the ordering, can retries create duplicates, and who owns handling dead-letter failures?
 
-Nếu cần phát event **cùng giao dịch** với việc lưu booking, có thể cần một mẫu như transactional outbox. Đó là **quyết định kiến trúc riêng**, không phải thay một lời gọi trực tiếp bằng event rồi mặc định dữ liệu sẽ nhất quán.
+If publishing the event must occur **in the same transaction** as saving the booking, a pattern like transactional outbox may be needed. That is a **separate architectural decision**, not something where replacing a direct call with an event automatically makes data consistent.
 
-**Không chọn event chỉ để làm container hết báo circular dependency.** Hãy chọn khi tính bất đồng bộ, ghép lỏng và ngữ nghĩa nhất quán thực sự phù hợp với yêu cầu.
+**Do not choose events merely to stop the container from reporting a circular dependency.** Choose them when asynchrony, loose coupling, and consistency semantics genuinely fit the requirements.
 
-## 10. Khi nào lazy/setter vẫn là lựa chọn hợp lý?
+## 10. When are lazy/setter options still reasonable?
 
-Không phải mọi lần dùng `Supplier<T>` hay setter đều là lỗi.
+Not every use of `Supplier<T>` or setters is a mistake.
 
-| Trường hợp | Có thể hợp lý nếu... | Dấu hiệu cần xem lại |
+| Case | Can be reasonable if... | Warning sign to review |
 | --- | --- | --- |
-| **Lazy initialization** | Resource tốn kém, ít được dùng; không có dependency quay ngược và có chính sách lỗi rõ | Chỉ thêm lazy sau khi container báo A–B–A |
-| **Factory/provider** | Cần instance mới mỗi job/request, hợp đồng cấp và đóng rõ | Singleton giữ provider chỉ để gọi ngược vào chính singleton |
-| **Optional setter** | Dependency thực sự tùy chọn và object có hành vi hợp lệ trước khi set | Dependency luôn phải có để mọi phương thức làm việc |
-| **Callback/listener** | Quan hệ sự kiện rõ, có quy tắc không reentrant/retry và ownership | Callback lại gọi thao tác phát event, dẫn tới lặp |
-| **Framework proxy** | Cần lazy/scoped dispatch theo tài liệu của framework và đã test lifecycle | Proxy được dùng để bỏ qua một cảnh báo thiết kế mà không phân tích |
-| **Hai pha khởi tạo đặc thù** | Một giao thức kỹ thuật thực sự bắt buộc và có trạng thái “not ready” được kiểm soát | Object bị công bố cho thread khác trước khi hoàn tất wiring |
+| **Lazy initialization** | Resource is expensive and rarely used; no backward dependency; clear error policy | Lazy was added only after the container reported A–B–A |
+| **Factory/provider** | New instance needed per job/request; explicit creation and closing contracts | A singleton holds a provider just to call back into itself |
+| **Optional setter** | Dependency is genuinely optional and the object behaves validly before setting | Dependency is always required for every method to work |
+| **Callback/listener** | Event relationship is clear with non-reentrancy/retry rules and ownership | Callback calls back into event-publishing operations, causing loops |
+| **Framework proxy** | Lazy/scoped dispatch is needed per framework docs and lifecycle is tested | Proxy is used to silence a design warning without analysis |
+| **Specialized two-phase init** | A technical protocol strictly requires it with a controlled "not ready" state | Object is published to other threads before wiring completes |
 
-Nếu bất khả kháng phải giữ vòng trong giai đoạn chuyển tiếp, hãy **ghi rõ lý do**, điểm resolve, scope, thứ tự khởi tạo và **kế hoạch loại bỏ vòng**. Bổ sung test để phát hiện gọi sớm, vòng gọi runtime và đóng tài nguyên sai. Đừng mô tả workaround là giải pháp đã hoàn tất.
+If a cycle must temporarily remain during transition, **document why**, the resolution point, scope, initialization order, and **the plan to remove the cycle**. Add tests to detect early calls, runtime call loops, and improper resource closing. Never describe a workaround as a finished solution.
 
-## 11. Mối liên hệ với scope, lifecycle và ownership
+## 11. Connection to scope, lifecycle, and ownership
 
-Vòng phụ thuộc có thể đặc biệt nguy hiểm khi một cạnh đi qua scope ngắn hạn:
+Circular dependencies are especially hazardous when an edge crosses a short-lived scope:
 
 ```text
 Singleton A -> Provider<RequestScoped B>
 RequestScoped B -> Singleton A
 ```
 
-Nếu A gọi `provider.get()` **ngoài request context**, container có thể không có instance B hợp lệ để cấp. Nếu A vô tình **cache B** trong field, một instance request có thể bị sử dụng qua nhiều request hoặc sau khi vòng đời request đã kết thúc.
+If A calls `provider.get()` **outside a request context**, the container may have no valid B instance to supply. If A accidentally **caches B** in a field, one request's instance may be reused across requests or after its lifetime expires.
 
-Tương tự, hai đối tượng `AutoCloseable` giữ tham chiếu và tự đóng lẫn nhau có thể gây double-close, lỗi shutdown hoặc đóng resource vẫn còn được dùng. Dùng setter để tạo vòng không làm rõ **ai là owner cuối cùng**.
+Similarly, two `AutoCloseable` objects holding references to each other and closing one another can cause double-close bugs, shutdown errors, or closing resources still in use. Using setters to form a cycle obscures **who is the ultimate owner**.
 
-Khi phân tích một vòng có tài nguyên, hãy hỏi:
+When analyzing a cycle involving resources, ask:
 
-1. A và B được tạo ở **scope** nào? Có dùng chung trên nhiều thread không?
-2. Bằng cách nào một dependency được resolve: constructor, lazy provider, proxy hay setter?
-3. Ai có quyền gọi `close()`? Có hai owner cùng đóng một resource không?
-4. Ai dừng tiếp nhận request/job mới trước khi resource bị đóng?
-5. Nếu khởi tạo thất bại sau khi chỉ một phần graph đã được tạo, ai cleanup?
-6. Một callback trong quá trình `close()` có thể gọi ngược tới một component đã đóng không?
+1. In which **scope** are A and B created? Are they shared across threads?
+2. How is each dependency resolved: constructor, lazy provider, proxy, or setter?
+3. Who has authority to call `close()`? Do two owners close the same resource?
+4. Who stops accepting new requests/jobs before resources are closed?
+5. If initialization fails after only part of the graph is constructed, who cleans up?
+6. Can a callback during `close()` call back into an already-closed component?
 
-Một **composition root** tốt tạo dependency theo thứ tự rõ, cấp chúng qua constructor và đóng những tài nguyên nó sở hữu theo lifecycle. Một graph không vòng thường giúp các quyết định này dễ suy luận hơn. DI container có thể hỗ trợ lifecycle, nhưng nó không tự suy ra ownership nghiệp vụ.
+A good **composition root** instantiates dependencies in clear order, supplies them via constructors, and closes resources it owns according to lifecycle. An acyclic graph generally makes these decisions far easier to reason about. A DI container can assist with lifecycle, but it cannot infer business ownership on its own.
 
-## 12. Kiểm thử để chứng minh đã giải quyết thiết kế
+## 12. Testing to prove the design is truly resolved
 
-**Chỉ kiểm tra “container start OK” là chưa đủ.** Nên có:
+**Checking only "the container starts OK" is insufficient.** You should have:
 
-| Cấp test | Cần chứng minh | Kỹ thuật |
+| Test level | What it proves | Technique |
 | --- | --- | --- |
-| **Unit test của A** | A không cần tạo B thật và có thể chạy với fake port | `new A(fakeDependency)` |
-| **Unit test của B** | B không cần tạo hoặc resolve A để hoàn thành trách nhiệm | `new B(fakeDataOrPort)` |
-| **Behavior parity** | Refactor không đổi output, validation và thứ tự side effect có ý nghĩa | Recording fake, expected value độc lập |
-| **Validation** | Không có đường chạy gọi dependency khi input sai | Fake ném `AssertionError` nếu bị gọi |
-| **Failure path** | Nếu lưu thất bại thì không gửi thông báo theo hợp đồng | Failing store và spy sender |
-| **Composition test** | Các binding/constructor vẫn dựng được object graph dự kiến | Bootstrap thủ công hoặc DI container |
-| **Lifecycle test** | Resource đóng đúng một owner sau khi việc đang chạy hoàn thành | Fake `AutoCloseable`, integration test |
-| **Concurrency/reentrancy test** | Không rò trạng thái, không tạo vòng gọi khi đồng thời/callback | Kịch bản có kiểm soát, timeout và quan sát sự kiện |
+| **Unit test of A** | A does not need a real B and runs with fake ports | `new A(fakeDependency)` |
+| **Unit test of B** | B does not need to create or resolve A to fulfill its responsibility | `new B(fakeDataOrPort)` |
+| **Behavior parity** | Refactor did not change outputs, validation, or meaningful side-effect ordering | Recording fakes, independent expected values |
+| **Validation** | No execution path calls dependencies on invalid input | Fake throws `AssertionError` if invoked |
+| **Failure path** | If persistence fails, no notification is sent per contract | Failing store and spy sender |
+| **Composition test** | Bindings/constructors still build the intended object graph | Manual bootstrap or DI container |
+| **Lifecycle test** | Resources are closed by exactly one owner after in-flight work completes | Fake `AutoCloseable`, integration tests |
+| **Concurrency/reentrancy test** | No state leakage and no call loops under concurrency/callbacks | Controlled scenarios, timeouts, and event observation |
 
-Trong `CircularDependencyDesignDemo.java`, test `testLazyCycleAndInitializationHazard` **chứng minh workaround có trạng thái chưa sẵn sàng**; ba test còn lại kiểm tra mã sau refactor, bao gồm thứ tự lưu–gửi và việc không gửi nếu lưu lỗi.
+In `CircularDependencyDesignDemo.java`, `testLazyCycleAndInitializationHazard` **demonstrates the unready state in the workaround**; the other three tests verify the post-refactor code, including save-before-send ordering and not sending when persistence fails.
 
-Khi kiểm thử code thật, cũng nên **kiểm tra dependency graph tĩnh hoặc cấu hình lắp ghép** để phát hiện chu trình. Một thuật toán DFS trên đồ thị có hướng có thể phát hiện cạnh quay về node đang được duyệt; một số container/build tool cũng có chức năng validate riêng. Tuy vậy, kiểm tra graph không thay thế test behavior khi chương trình có callback, sự kiện hoặc proxy runtime.
+When testing real codebases, also **inspect the static dependency graph or wiring configuration** to detect cycles. A DFS over the directed graph can find back-edges to nodes currently on the stack; some containers/build tools also provide built-in validation. Even so, graph inspection does not replace behavioral tests when a program involves callbacks, events, or runtime proxies.
 
-## 13. Quy trình refactor một vòng phụ thuộc
+## 13. Process for refactoring a circular dependency
 
-Có thể dùng quy trình sau để tránh đổi quá nhiều thứ cùng lúc:
+Use the following process to avoid changing too many things at once:
 
-1. **Vẽ graph hiện tại:** ghi A, B, constructor, setter, provider, callback và các lời gọi ngược. Đừng vẽ thiếu cạnh chỉ vì nó nằm sau `Supplier.get()`.
-2. **Ghi lý do cho từng cạnh:** A cần dữ liệu, cần chính sách, cần thực hiện side effect hay cần điều phối? Đặt câu hỏi tương tự cho B.
-3. **Bảo vệ hành vi đang dùng:** test thành công, lỗi, thứ tự tương tác và tác dụng phụ. Phân biệt hành vi cần giữ với bug muốn sửa riêng.
-4. **Chọn cách phá vòng nhỏ nhất:** thường là truyền dữ liệu, tách port đọc, tách chính sách chung hoặc đưa workflow lên một coordinator.
-5. **Chuyển về constructor injection:** để dependency bắt buộc được thể hiện rõ. Đưa lựa chọn implementation về composition root.
-6. **Gỡ lazy/setter chỉ dùng để vá vòng:** kiểm tra không còn back-edge qua container lookup, callback hoặc provider.
-7. **Kiểm tra scope và lifecycle:** không vô tình chia sẻ mutable state, không giữ resource request trong singleton, không double-close.
-8. **Chạy lại test và quan sát:** nếu hành vi thay đổi, xác định đây là regression hay thay đổi đã được phê duyệt.
+1. **Draw the current graph:** note A, B, constructors, setters, providers, callbacks, and reverse calls. Do not omit an edge just because it hides behind `Supplier.get()`.
+2. **Record the reason for each edge:** does A need data, a policy, a side effect, or orchestration? Ask the same for B.
+3. **Protect active behavior:** test success paths, failures, interaction ordering, and side effects. Distinguish behavior to preserve from bugs to fix separately.
+4. **Pick the smallest cycle breaker:** typically passing data, extracting a read port, extracting a shared policy, or lifting workflow to a coordinator.
+5. **Convert to constructor injection:** make required dependencies explicit. Move implementation selection to the composition root.
+6. **Remove lazy/setters used solely to patch the cycle:** verify no back-edges remain via container lookups, callbacks, or providers.
+7. **Review scope and lifecycle:** do not accidentally share mutable state, capture request resources in singletons, or double-close.
+8. **Re-run tests and observe:** if behavior changes, determine whether it is a regression or an approved change.
 
 ```mermaid
 flowchart TD
-    Start["Phát hiện A -> B -> A"]
-    Map["Vẽ đủ cạnh, kể cả lazy/setter/callback"]
-    Contract["Ghi nhận hành vi cần bảo vệ"]
-    Reason{"B cần A để làm gì?"}
-    Data["Chỉ cần dữ liệu:<br/>truyền snapshot/tham số"]
-    Common["Cần thao tác chung:<br/>tách port/collaborator C"]
-    Flow["Cần gọi để điều phối:<br/>tạo orchestrator"]
-    Verify["Constructor injection + graph không vòng"]
+    Start["Detect A -> B -> A"]
+    Map["Draw all edges, including lazy/setter/callback"]
+    Contract["Record behavior to protect"]
+    Reason{"Why does B need A?"}
+    Data["Only needs data:<br/>pass snapshot/parameter"]
+    Common["Needs shared operation:<br/>extract port/collaborator C"]
+    Flow["Needs to call for orchestration:<br/>introduce orchestrator"]
+    Verify["Constructor injection + acyclic graph"]
     Test["Unit / integration / lifecycle tests"]
     Start --> Map --> Contract --> Reason
-    Reason -->|Đọc dữ liệu| Data
-    Reason -->|Dùng chính sách/chức năng chung| Common
-    Reason -->|Điều phối workflow| Flow
+    Reason -->|Read data| Data
+    Reason -->|Use shared policy/function| Common
+    Reason -->|Coordinate workflow| Flow
     Data --> Verify
     Common --> Verify
     Flow --> Verify
     Verify --> Test
 ```
 
-Không cần chọn mô hình phức tạp nhất ngay từ đầu. Nếu chỉ thiếu một tham số `Booking` trong notification, việc truyền đúng `Booking` có thể **xóa cạnh quay ngược** với ít thay đổi hơn cả event bus hoặc framework proxy.
+You do not need the most complex pattern from the start. If a notification only lacks a `Booking` parameter, passing `Booking` directly can **remove the backward edge** with far fewer changes than an event bus or framework proxy.
 
-## 14. Những ngộ nhận phổ biến
+## 14. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Thêm `@Lazy` rồi ứng dụng chạy là đã sửa vòng.” | Chỉ có thể dời việc resolve; back-edge giữa trách nhiệm có thể còn nguyên. |
-| “Setter injection linh hoạt nên phù hợp cho mọi vòng phụ thuộc.” | Setter có thể để object ở trạng thái thiếu dependency bắt buộc; dùng khi ý nghĩa tùy chọn/hai pha thực sự phù hợp. |
-| “Vòng dependency luôn gây `StackOverflowError`.” | Vòng trong graph không đồng nghĩa vòng gọi vô hạn; vẫn có rủi ro thiết kế và lifecycle. |
-| “Không có vòng constructor nghĩa là không còn cycle.” | Provider, callback, proxy, event và service locator có thể tạo cạnh gián tiếp. |
-| “Provider luôn trả object mới.” | Tùy scope và hợp đồng; có thể trả cùng singleton hoặc một scoped proxy. |
-| “Đưa A và B vào interface là hết vòng.” | Đổi kiểu concrete thành interface không loại bỏ cạnh A→B→A nếu hai bên vẫn cần nhau. |
-| “Event bus luôn phá coupling.” | Có thể giảm phụ thuộc trực tiếp nhưng tạo cycle sự kiện, retry và consistency mới. |
-| “DI container sẽ tự xử lý mọi vòng hợp lệ.” | Khả năng hỗ trợ cycle/proxy phụ thuộc framework, version, cấu hình và kiểu injection. |
-| “Object tạo được thì dùng đồng thời và shutdown an toàn.” | Cần kiểm tra scope, thread-safety và ownership riêng. |
+| "Adding `@Lazy` and getting the app running fixed the cycle." | It may only defer resolution; the back-edge between responsibilities can remain intact. |
+| "Setter injection is flexible, so it fits every circular dependency." | Setters can leave objects missing required dependencies; use only when optionality or two-phase init genuinely fits. |
+| "Dependency cycles always cause `StackOverflowError`." | A graph cycle does not mean infinite call recursion; design and lifecycle risks still remain. |
+| "No constructor cycle means no cycles remain." | Providers, callbacks, proxies, events, and service locators can create indirect edges. |
+| "Providers always return a new object." | Depends on scope and contract; may return the same singleton or a scoped proxy. |
+| "Putting A and B behind interfaces removes the cycle." | Switching concrete types to interfaces does not remove `A→B→A` if both still depend on each other. |
+| "An event bus always breaks coupling." | It can reduce direct coupling while introducing event cycles, retry problems, and new consistency issues. |
+| "The DI container handles every valid cycle automatically." | Cycle/proxy support varies by framework, version, configuration, and injection style. |
+| "If objects can be constructed, concurrency and shutdown are safe." | Scope, thread safety, and ownership must be checked separately. |
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-### Bài tập 1 — Vẽ cả cạnh lazy
+### Exercise 1 — Draw lazy edges too
 
-Cho `ReportService -> AuditService` và `AuditService -> Supplier<ReportService>`. Vẽ **đồ thị phụ thuộc thiết kế** và **thứ tự tạo object** khác nhau. Giải thích vì sao không thể xem cạnh thông qua `Supplier.get()` là “đã biến mất”.
+Given `ReportService -> AuditService` and `AuditService -> Supplier<ReportService>`, draw both the **design dependency graph** and **object construction order** separately. Explain why the edge through `Supplier.get()` cannot be treated as "gone."
 
-### Bài tập 2 — Đối chiếu constructor và setter
+### Exercise 2 — Compare constructor and setter injection
 
-Thiết kế hai class `A` và `B` có setter hai chiều. Thử gọi một phương thức cần dependency ngay sau khi tạo `A` nhưng trước khi gọi setter. Nêu lỗi có thể xảy ra, rồi đề xuất constructor injection sau khi bỏ vòng trách nhiệm.
+Design two classes `A` and `B` with mutual setters. Try calling a method requiring the dependency right after instantiating `A` but before calling the setter. Identify the potential error, then propose constructor injection after removing the responsibility cycle.
 
-### Bài tập 3 — Bảo vệ hành vi khi phá vòng
+### Exercise 3 — Protect behavior when breaking a cycle
 
-Chạy `CircularDependencyDesignDemo.java`, sau đó bổ sung test kiểm tra email khác và booking ID khác. Đảm bảo bản mới vẫn tạo cùng chuỗi `save` rồi `notify` và không cần truy cập ngược vào `BookingService`.
+Run `CircularDependencyDesignDemo.java`, then add a test checking a different email and booking ID. Ensure the refactored version produces the exact same `save` then `notify` sequence without needing reverse access into `BookingService`.
 
-### Bài tập 4 — Phân biệt runtime recursion và graph cycle
+### Exercise 4 — Distinguish runtime recursion from graph cycles
 
-Trong thiết kế cũ, `LegacyConfirmationService.send` gọi `LegacyBookingService.find` và kết thúc. Giải thích vì sao không có đệ quy vô hạn. Sau đó mô tả điều gì xảy ra nếu `find` lại gọi `confirmations.send` trước khi trả về.
+In the legacy design, `LegacyConfirmationService.send` calls `LegacyBookingService.find` and ends. Explain why there is no infinite recursion. Then describe what happens if `find` calls `confirmations.send` before returning.
 
-### Bài tập 5 — Tách orchestrator
+### Exercise 5 — Extract an orchestrator
 
-Một `PaymentService` cần `OrderService` để kiểm tra trạng thái; `OrderService` cần `PaymentService` để thu tiền. Hãy đề xuất một `CheckoutWorkflow` nhận các port độc lập. Vẽ đồ thị trước/sau, chỉ ra test nào cần bảo vệ thứ tự thao tác và các trường hợp lỗi.
+A `PaymentService` needs `OrderService` to check order status; `OrderService` needs `PaymentService` to charge payment. Propose a `CheckoutWorkflow` accepting independent ports. Draw before/after graphs and specify which tests should protect operation order and error cases.
 
-### Bài tập 6 — Scope và request
+### Exercise 6 — Scope and requests
 
-Giả sử A là singleton còn B là request-scoped và được A lấy qua provider. Nếu A gọi provider từ một background worker không có HTTP request context, điều gì có thể xảy ra? Nếu A cache B vào field, vì sao có nguy cơ rò trạng thái? Đề xuất cách truyền context/khởi tạo job scope thích hợp.
+Suppose A is a singleton while B is request-scoped and acquired by A via a provider. If A invokes the provider from a background worker lacking an HTTP request context, what can happen? If A caches B in a field, why does state leakage occur? Propose how to pass context or initialize an appropriate job scope.
 
-### Bài tập 7 — Khi nào event thật sự cần thiết?
+### Exercise 7 — When are events genuinely needed?
 
-Thay `ConfirmationSender.send` trực tiếp bằng một sự kiện `BookingCreated`. Mô tả ràng buộc về thứ tự, retry, khả năng gửi trùng, lưu event cùng giao dịch và cơ chế chống event loop. So sánh với giải pháp chỉ truyền `Booking` vào sender và giải thích khi nào giải pháp đơn giản hơn đã đủ.
+Replace direct `ConfirmationSender.send` with a `BookingCreated` event. Describe constraints on ordering, retries, duplicate delivery, saving the event in the same transaction, and preventing event loops. Compare with simply passing `Booking` to the sender and explain when the simpler solution suffices.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao A(B) và B(A) là vấn đề với constructor injection của hai instance thông thường?
-2. `Supplier<B>` giúp trì hoãn điều gì và **không** giải quyết điều gì?
-3. Vì sao setter hai pha có thể tạo object ở trạng thái chưa sẵn sàng?
-4. Vòng phụ thuộc trong object graph có nhất thiết gây đệ quy vô hạn không?
-5. Khi B chỉ cần dữ liệu mà A đã tạo, cách phá vòng đơn giản nhất thường là gì?
-6. Khi A và B cùng muốn điều phối workflow, nên cân nhắc thành phần nào?
-7. Việc tạo interface cho A/B có tự xóa mối quan hệ hai chiều không?
-8. Nếu dùng event, những vòng gọi nào có thể chuyển thành vòng sự kiện?
-9. Vì sao phải kiểm tra scope, ownership và shutdown dù container đã tạo graph thành công?
-10. Loại kiểm thử nào cho thấy thiết kế mới thật sự dễ tạo SUT bằng Java thuần?
+1. Why are `A(B)` and `B(A)` a problem for constructor injection of two ordinary instances?
+2. What does `Supplier<B>` defer, and what does it **fail** to solve?
+3. Why can two-phase setters produce objects in an unready state?
+4. Does a dependency cycle in the object graph necessarily cause infinite recursion?
+5. When B only needs data that A already created, what is usually the simplest way to break the cycle?
+6. When both A and B try to orchestrate a workflow, what component should be considered?
+7. Does creating interfaces for A/B automatically eliminate a bidirectional relationship?
+8. If events are used, what kind of call loops can turn into event loops?
+9. Why must scope, ownership, and shutdown be checked even when the container constructs the graph successfully?
+10. Which kind of test shows the new design genuinely makes the SUT easy to construct in plain Java?
 
-**Kết luận:** Lazy/provider và setter có thể là công cụ phù hợp trong hoàn cảnh riêng, nhưng **không phải lời giải mặc định cho vòng phụ thuộc**. Khi chỉ dùng chúng để làm lỗi circular dependency biến mất, ta có thể đã đổi lỗi từ **khởi động** sang **thời điểm chạy**, đồng thời giữ nguyên quan hệ thiết kế khó kiểm soát. Cách sửa bền vững là tìm lý do thực sự của mỗi cạnh phụ thuộc, **tách trách nhiệm hoặc truyền đúng dữ liệu/port**, đưa phần điều phối lên thành phần thích hợp, rồi dùng constructor injection và composition root để lắp một graph rõ ràng. Kiểm chứng bằng Java thuần trước giúp phát hiện vấn đề mà việc container báo “startup thành công” không thể chứng minh.
+**Conclusion:** Lazy/providers and setters can be useful tools in specific circumstances, yet they are **not the default answer to circular dependencies**. When used solely to silence a circular dependency error, we may trade a **startup** failure for a **runtime** failure while keeping hard-to-manage design coupling intact. The durable fix is finding the true reason behind each dependency edge, **splitting responsibilities or passing the right data/ports**, moving orchestration to an appropriate component, and using constructor injection with a composition root to build a clear graph. Verifying in plain Java first uncovers problems that a container reporting "startup succeeded" cannot prove away.

@@ -1,30 +1,30 @@
-# JaCoCo: thu thập dữ liệu, tạo báo cáo và đặt ngưỡng coverage
+# JaCoCo: Collecting Execution Data, Generating Reports, and Setting Coverage Thresholds
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** Chất lượng mã
+**Topic:** Build Tool Gradle  
+**Knowledge Group:** Code Quality
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **code coverage** đo những phần mã đã được thực thi bởi bộ kiểm thử, không đo trực tiếp độ đúng đắn hay chất lượng của các assertions.
-2. Phân biệt ba giai đoạn độc lập nhưng liên quan: **thu thập JaCoCo execution data**, **tạo coverage report**, và **kiểm tra ngưỡng coverage** để quyết định build PASS/FAIL.
-3. Dùng core plugin **jacoco** của Gradle với **Java 17 + JUnit Jupiter**, hiểu agent instrumentation hoạt động trong test JVM và file **build/jacoco/test.exec** có ý nghĩa gì.
-4. Cấu hình đúng các task **test**, **jacocoTestReport**, **jacocoTestCoverageVerification** và **check**; biết các task nào **không tự có dependency** với nhau.
-5. Chọn định dạng báo cáo **HTML, XML, CSV**, hiểu đường dẫn, consumer của từng định dạng và cách đưa XML vào CI/SonarQube hoặc công cụ phân tích tương thích.
-6. Thiết lập rule theo **BUNDLE/CLASS/PACKAGE**, các bộ đếm **LINE, BRANCH, INSTRUCTION, METHOD, CLASS, COMPLEXITY**, và **COVEREDRATIO/MISSEDRATIO/MISSEDCOUNT**.
-7. Hiểu ý nghĩa giá trị ngưỡng: **minimum = 0.80** nghĩa là tỷ lệ tối thiểu 80%, không phải 0,80%; một rule được áp trên đúng **đối tượng và tập classDirectories**.
-8. Thực hành thay ngưỡng để tạo **coverage gate thất bại có chủ ý**, rồi bổ sung test cho nhánh chưa được kiểm thử để khôi phục PASS.
-9. Phân biệt **coverage của task test đang chạy** với report cũ/được cache, biết vì sao dữ liệu .exec có thể thiếu hoặc không khớp class files.
-10. Xử lý **multi-project build, custom Test task/integrationTest, exclusions có kiểm soát, aggregation, configuration cache, CI artifacts** và các lỗi coverage thường gặp.
+1. Explain that **code coverage** measures which parts of the code were executed by the test suite, not directly the correctness or quality of assertions.
+2. Distinguish three independent yet related stages: **collecting JaCoCo execution data**, **generating coverage reports**, and **verifying coverage thresholds** to decide build PASS/FAIL.
+3. Use Gradle's core **jacoco** plugin with **Java 17 + JUnit Jupiter**, understanding how agent instrumentation operates in the test JVM and what **`build/jacoco/test.exec`** represents.
+4. Properly configure **`test`**, **`jacocoTestReport`**, **`jacocoTestCoverageVerification`**, and **`check`**; and know which tasks **do not automatically depend** on one another.
+5. Select **HTML, XML, and CSV** report formats, understand their paths, consumers, and how to feed XML into CI/SonarQube or compatible analysis tools.
+6. Define rules by **BUNDLE/CLASS/PACKAGE**, counters **LINE, BRANCH, INSTRUCTION, METHOD, CLASS, COMPLEXITY**, and **COVEREDRATIO/MISSEDRATIO/MISSEDCOUNT**.
+7. Understand threshold values: **minimum = 0.80** means a minimum ratio of 80%, not 0.80%; a rule applies to the specified **target element and `classDirectories` set**.
+8. Practice adjusting thresholds to create an **intentional coverage gate failure**, then add tests for uncovered branches to restore PASS.
+9. Distinguish **coverage from a currently executed test task** from stale/cached reports, and understand why `.exec` data can be missing or mismatched with class files.
+10. Handle **multi-project builds, custom `Test` tasks/`integrationTest`, controlled exclusions, aggregation, configuration cache, CI artifacts**, and common coverage pitfalls.
 
-**Kết luận trước:** JaCoCo không chỉ là một số phần trăm. Gradle **test** chạy code có JaCoCo agent và ghi execution data; **jacocoTestReport** kết hợp dữ liệu đó với classes/sources để tạo HTML/XML/CSV; **jacocoTestCoverageVerification** so dữ liệu với các rules và có thể làm build thất bại. Nếu không kết nối task dependencies và thống nhất phạm vi đo, CI có thể báo test thành công nhưng không có báo cáo hoặc không kiểm tra ngưỡng.
+**Upfront takeaway:** JaCoCo is more than a percentage number. Gradle **`test`** runs code with the JaCoCo agent and writes execution data; **`jacocoTestReport`** combines that data with classes/sources to emit HTML/XML/CSV; **`jacocoTestCoverageVerification`** checks data against rules and can fail the build. Without wiring task dependencies and aligning measurement scopes, CI may report passing tests while lacking reports or never enforcing thresholds.
 
-## 1. JaCoCo là gì? Coverage nói được và không nói được điều gì?
+## 1. What is JaCoCo? What can and cannot coverage tell us?
 
-**JaCoCo** (Java Code Coverage) là công cụ phân tích coverage dựa trên việc instrument Java bytecode và ghi những điểm mã được thực thi. Gradle cung cấp **core plugin** có ID **jacoco**, tích hợp JaCoCo agent với các task JVM thích hợp và cung cấp task báo cáo/verification.
+**JaCoCo** (Java Code Coverage) is a coverage analysis tool that instruments Java bytecode and records which code points were executed. Gradle provides a **core plugin** with ID **`jacoco`**, integrating the JaCoCo agent with appropriate JVM tasks and providing report/verification tasks.
 
-Khái niệm đơn giản:
+Simple concept:
 
 ~~~text
 Java source -> javac -> .class
@@ -47,32 +47,32 @@ Test task + JaCoCo agent -> test JVM instrumented classes
                            v
              jacocoTestCoverageVerification
                            |
-                 PASS hoặc FAIL gate
+                 PASS or FAIL gate
 ~~~
 
-**Coverage đo việc thực thi**, ví dụ một câu lệnh if có được đi qua nhánh true/false chưa. Nó không cho biết:
+**Coverage measures execution**, such as whether an `if` statement traversed both true and false branches. It does not tell you:
 
-- Assertion có kiểm tra đúng yêu cầu nghiệp vụ hay không.
-- Đầu ra có đúng khi gặp dữ liệu hiếm, thời gian thực hoặc hệ thống ngoài hay không.
-- Test suite có ổn định, không flaky, đủ integration tests hay không.
-- Có lỗ hổng bảo mật, race condition hoặc deadlock hay không.
-- Dự án có đáp ứng performance, accessibility hay maintainability requirements hay không.
+- Whether assertions actually verify business requirements.
+- Whether outputs are correct under rare data, real-time conditions, or external systems.
+- Whether the test suite is stable, non-flaky, and includes sufficient integration tests.
+- Whether there are security vulnerabilities, race conditions, or deadlocks.
+- Whether the project meets performance, accessibility, or maintainability requirements.
 
-Một test gọi method nhưng **không assert gì** vẫn có thể nâng coverage. Vì vậy **coverage cao ≠ test tốt**, và **coverage 100% ≠ phần mềm không lỗi**.
+A test that calls a method yet **asserts nothing** still raises coverage. Therefore, **high coverage ≠ good tests**, and **100% coverage ≠ bug-free software**.
 
-### 1.1. Ba câu hỏi cần tách riêng
+### 1.1. Three questions to keep separate
 
-| Câu hỏi | Cơ chế trả lời | Kết quả điển hình |
+| Question | Answering Mechanism | Typical Result |
 |---|---|---|
-| Những bytecode points nào được chạy? | JaCoCo Java agent trong JVM kiểm thử | **build/jacoco/test.exec** |
-| Coverage của source/class/package là bao nhiêu? | JacocoReport so execution data với bytecode/sources | HTML, XML, CSV |
-| Coverage có vượt chính sách không? | JacocoCoverageVerification + violationRules | Task PASS hoặc FAILED |
+| Which bytecode points were executed? | JaCoCo Java agent inside the test JVM | **`build/jacoco/test.exec`** |
+| What is the coverage of sources/classes/packages? | `JacocoReport` matching execution data with bytecode/sources | HTML, XML, CSV |
+| Does coverage meet policy? | `JacocoCoverageVerification` + `violationRules` | Task PASS or FAILED |
 
-**Không thể suy ra báo cáo từ chỉ .exec** nếu không có class files tương ứng. Cũng **không thể suy ra ngưỡng đã được kiểm tra** chỉ vì HTML report tồn tại.
+**You cannot derive a report from `.exec` alone** without matching class files. Nor can you **assume thresholds were enforced** merely because an HTML report exists.
 
-### 1.2. JaCoCo là core Gradle plugin
+### 1.2. JaCoCo is a core Gradle plugin
 
-Trong Groovy DSL:
+In Groovy DSL:
 
 ~~~groovy
 plugins {
@@ -81,7 +81,7 @@ plugins {
 }
 ~~~
 
-**id 'jacoco' không cần version** trong plugins block vì nó đi kèm Gradle distribution. Khác với **JaCoCo tool version** được cấu hình qua extension:
+**`id 'jacoco'` requires no version** in the `plugins` block because it ships with the Gradle distribution. This differs from the **JaCoCo tool version** configured via the extension:
 
 ~~~groovy
 jacoco {
@@ -89,19 +89,19 @@ jacoco {
 }
 ~~~
 
-- **Gradle Wrapper version:** phiên bản Gradle đang chạy.
-- **JaCoCo Gradle core plugin:** code tích hợp được cung cấp cùng Gradle.
-- **JaCoCo toolVersion:** phiên bản agent/report libraries thực sự được tải để thu coverage.
-- **Java toolchain:** JDK dùng biên dịch/chạy test, ví dụ Java 17.
-- **JUnit version:** framework/engine cung cấp và thực thi test methods.
+- **Gradle Wrapper version:** the version of Gradle running.
+- **JaCoCo Gradle core plugin:** integration code shipped with Gradle.
+- **JaCoCo `toolVersion`:** version of the agent/report libraries actually downloaded to collect coverage.
+- **Java toolchain:** JDK used to compile/run tests, e.g., Java 17.
+- **JUnit version:** framework/engine providing and executing test methods.
 
-Đây là những số phiên bản **khác nhau**. Ví dụ chọn JaCoCo 0.8.14 là một bản tool được tài liệu Gradle sử dụng, đủ cho Java 17 trong bài thực hành; nó **không khẳng định đây là phiên bản mới nhất**. Khi nâng JDK hoặc sử dụng tính năng bytecode mới, hãy kiểm tra compatibility của phiên bản JaCoCo đã chọn.
+These are **distinct version numbers**. Choosing JaCoCo 0.8.14, for example, uses a tool version referenced in Gradle documentation and sufficient for Java 17 in the lab; it **does not claim to be the newest release**. When upgrading the JDK or using newer bytecode features, verify compatibility with your chosen JaCoCo version.
 
-## 2. Giai đoạn 1: thu thập execution data
+## 2. Stage 1: collecting execution data
 
-Khi Java Plugin và JaCoCo Plugin cùng áp dụng, Gradle thêm một **JacocoTaskExtension** cho các task kiểu **Test**. Khi task thực thi test JVM, Gradle dùng JaCoCo agent để ghi nhận bytecode instructions/branches được đi qua.
+When both the Java Plugin and JaCoCo Plugin are applied, Gradle adds a **`JacocoTaskExtension`** to tasks of type **`Test`**. When a task runs a test JVM, Gradle attaches the JaCoCo agent to record executed bytecode instructions and branches.
 
-Quy trình:
+Workflow:
 
 ~~~text
 ./gradlew test
@@ -109,21 +109,21 @@ Quy trình:
      v
 Gradle Test task
      |
-     +-- Compile test classes (khi cần)
-     +-- Fork test JVM (nếu test thật sự thực thi)
-     +-- Gắn JaCoCo Java agent
-     +-- JUnit Platform chạy @Test methods
-     +-- Java agent ghi probes đã thực thi
+     +-- Compile test classes (when needed)
+     +-- Fork test JVM (when tests actually execute)
+     +-- Attach JaCoCo Java agent
+     +-- JUnit Platform runs @Test methods
+     +-- Java agent writes executed probes
      |
      v
 build/jacoco/test.exec
 ~~~
 
-**File .exec là binary execution data**, không phải HTML report và không thể mở bằng trình duyệt để xem tỉ lệ ngay. Bạn cần JacocoReport với class files tương ứng để phân tích.
+**The `.exec` file is binary execution data**, not an HTML report, and cannot be opened in a browser to read percentages directly. You need `JacocoReport` alongside matching class files to analyze it.
 
-### 2.1. Dùng mặc định trước khi tùy chỉnh
+### 2.1. Use defaults before customizing
 
-Cấu hình cơ bản:
+Basic configuration:
 
 ~~~groovy
 plugins {
@@ -136,36 +136,36 @@ tasks.named('test') {
 }
 ~~~
 
-Khi tests **thực sự chạy**, file mặc định thường là:
+When tests **actually run**, the default file is typically:
 
 ~~~text
 build/jacoco/test.exec
 ~~~
 
-Nếu test task tên **integrationTest**, file execution data mặc định có thể là:
+If the test task is named **`integrationTest`**, the default execution data file may be:
 
 ~~~text
 build/jacoco/integrationTest.exec
 ~~~
 
-Đây là convention theo **tên task**. Một custom JavaExec có agent riêng cũng có destination khác. Không mặc định mọi task luôn ghi vào cùng test.exec.
+This convention follows the **task name**. A custom `JavaExec` with its own agent also has a different destination. Never assume every task always writes to `test.exec`.
 
-### 2.2. Khi test không thực thi, có data mới không?
+### 2.2. When tests do not execute, is there fresh data?
 
-Một task có thể:
+A task can be:
 
-- **UP-TO-DATE:** Gradle không gọi lại các test methods.
-- **FROM-CACHE:** Gradle có thể phục hồi outputs của Test task từ cache.
-- **SKIPPED/NO-SOURCE:** Không có bộ test được thực thi.
-- **Executed:** Tests thực sự chạy nếu được phát hiện/chọn và không ở dry-run mode.
+- **`UP-TO-DATE`:** Gradle does not re-invoke test methods.
+- **`FROM-CACHE`:** Gradle restores `Test` task outputs from cache.
+- **`SKIPPED`/`NO-SOURCE`:** No test suite executed.
+- **Executed:** Tests actually ran when discovered/selected and not in dry-run mode.
 
-Với **UP-TO-DATE/FROM-CACHE**, đừng nói file .exec là chứng cứ các tests vừa chạy trong invocation hiện tại. Nó có thể được giữ lại hoặc khôi phục từ build state/cache tương ứng.
+With **`UP-TO-DATE`/`FROM-CACHE`**, do not claim the `.exec` file proves tests just ran in the current invocation. It may have been retained or restored from build state/cache.
 
-**JaCoCo plugin xóa destination execution data file khi một task được instrument bắt đầu thực thi**, để tránh vô tình giữ dữ liệu cũ. Tuy nhiên nếu test không thật sự được thực thi, hoặc pipeline dùng file thủ công/đổi task graph, bạn vẫn phải xác minh provenance của .exec và phạm vi tests.
+**The JaCoCo plugin deletes the destination execution data file when an instrumented task starts executing**, preventing accidental retention of stale data. Still, if tests do not actually execute or a pipeline handles files manually/modifies the task graph, you must verify the provenance of `.exec` and test scope.
 
-### 2.3. Cấu hình JaCoCo agent cho test
+### 2.3. Configuring the JaCoCo agent for tests
 
-Ví dụ tùy chỉnh destination:
+Example customizing the destination:
 
 ~~~groovy
 tasks.named('test') {
@@ -179,49 +179,49 @@ tasks.named('test') {
 }
 ~~~
 
-Đây là **snippet thay thế** mặc định, không phải đoạn cần thêm vào lab chính. Nếu đổi destinationFile, phải bảo đảm JacocoReport/JacocoCoverageVerification đọc đúng execution data. Với build chuẩn, thường nên giữ convention **build/jacoco/test.exec** để giảm cấu hình.
+This is a **replacement snippet** for defaults, not something to add to the main lab. If changing `destinationFile`, ensure `JacocoReport`/`JacocoCoverageVerification` read the right execution data. In standard builds, keeping the **`build/jacoco/test.exec`** convention minimizes configuration.
 
-Agent extension còn hỗ trợ:
-- includes/excludes theo **class-name patterns** ở instrumented classes.
-- classDumpDir để debug class instrumentation.
-- dumpOnExit, output (FILE/TCP), sessionId.
-- excludeClassLoaders, includeNoLocationClasses trong tình huống đặc biệt.
+The agent extension also supports:
+- `includes`/`excludes` by **class-name patterns** on instrumented classes.
+- `classDumpDir` for debugging class instrumentation.
+- `dumpOnExit`, `output` (`FILE`/`TCP`), `sessionId`.
+- `excludeClassLoaders`, `includeNoLocationClasses` for special cases.
 
-**Lưu ý:** Agent excludes và **report classDirectories excludes** không phải một thao tác giống nhau. Agent excludes ngăn instrumentation một số classes; report exclusions thay **đối tượng được tính vào mẫu số** của coverage metrics.
+**Note:** Agent `excludes` and **report `classDirectories` exclusions** are not the same operation. Agent `excludes` prevent instrumenting certain classes; report exclusions change **which classes count in the denominator** of coverage metrics.
 
-### 2.4. Bên trong .exec là gì?
+### 2.4. What is inside `.exec`?
 
-Execution data lưu các thông tin phục vụ mapping những probes đã được thực thi về classes đúng phiên bản. Nó **không chứa source code hoàn chỉnh**, không phải một bản test report XML và không phải binary Java application.
+Execution data stores information for mapping executed probes back to the exact class versions. It **does not contain full source code**, is not an XML test report, and is not a runnable Java binary.
 
-Nếu cùng tên class nhưng bytecode thay đổi giữa lúc chạy tests và lúc tạo report, class IDs có thể không khớp. Khi đó JaCoCo có thể coi class chưa covered dù methods thực sự đã chạy. Cần đảm bảo **test execution và report analysis dùng cùng compiled class files**.
+If a class keeps the same name while its bytecode changes between running tests and generating reports, class IDs may mismatch. JaCoCo can then treat the class as uncovered even though methods actually ran. Ensure **test execution and report analysis use the exact same compiled class files**.
 
-### 2.5. Nhận diện dữ liệu cũ
+### 2.5. Identifying stale data
 
-Đừng chẩn đoán bằng timestamp duy nhất. Một file .exec có thể tồn tại từ lượt trước hoặc được cache phục hồi. Một cách quan sát chắc hơn khi cần kiểm tra **fresh execution**:
+Do not diagnose solely from timestamps. An `.exec` file may remain from an earlier run or be restored from cache. A more reliable check when verifying **fresh execution**:
 
 ~~~bash
 ./gradlew clean test --rerun-tasks --no-build-cache --console=plain
 ~~~
 
-Vẫn cần đảm bảo task test có test cases thực và không bị exclude/dry-run. Với Gradle version hỗ trợ task option --rerun, bạn có thể dùng:
+Still verify that the test task has real test cases and is not excluded/dry-run. With Gradle versions supporting the `--rerun` task option, you can use:
 
 ~~~bash
 ./gradlew test --rerun --no-build-cache --console=plain
 ~~~
 
-Cách thứ hai tránh rerun mọi task dependency khi không cần. Không ép fresh run ở mọi build nếu unit tests deterministic và caching là chính sách hợp lệ; sử dụng khi đánh giá độ tin cậy của dữ liệu hoặc integration tests phụ thuộc môi trường.
+The second form avoids re-running unrelated task dependencies unnecessarily. Do not force fresh runs on every build if unit tests are deterministic and caching is valid policy; use it when validating data trustworthiness or environment-dependent integration tests.
 
-## 3. Giai đoạn 2: tạo báo cáo coverage
+## 3. Stage 2: generating coverage reports
 
-Khi Java + JaCoCo plugins cùng áp dụng, Gradle cung cấp task **jacocoTestReport** loại **JacocoReport**.
+When Java + JaCoCo plugins are applied, Gradle provides the **`jacocoTestReport`** task of type **`JacocoReport`**.
 
-Chạy trực tiếp:
+Run directly:
 
 ~~~bash
 ./gradlew jacocoTestReport
 ~~~
 
-**Điểm rất dễ nhầm:** Theo tài liệu Gradle, **jacocoTestReport KHÔNG tự dependsOn test**. Nếu chưa có execution data, report có thể không có dữ liệu để tạo hoặc task không có việc cần thiết. Để đảm bảo test được yêu cầu trước report:
+**Very common pitfall:** Per Gradle documentation, **`jacocoTestReport` does NOT automatically `dependsOn test`**. If execution data does not exist yet, the report may lack data or do no useful work. To ensure `test` is requested before the report:
 
 ~~~groovy
 tasks.named('jacocoTestReport') {
@@ -229,7 +229,7 @@ tasks.named('jacocoTestReport') {
 }
 ~~~
 
-Có thể dùng:
+You can also use:
 
 ~~~groovy
 tasks.named('test') {
@@ -237,23 +237,23 @@ tasks.named('test') {
 }
 ~~~
 
-để report được lên lịch sau test. Nhưng **finalizedBy** và **dependsOn** có mục đích khác:
-- **dependsOn test**: yêu cầu test là prerequisite khi chạy report.
-- **finalizedBy report**: tự lập lịch report như finalizer sau khi test task hoàn thành, ngay cả khi bạn chỉ yêu cầu test (trong những điều kiện Gradle cho phép).
-- Nếu phải chọn thứ tự rõ ràng cho CI, có thể dùng **dependsOn** và gọi task report/verification qua pipeline.
-- Không cần dùng cả hai trong mọi project nếu nó làm task graph khó hiểu.
+to schedule the report after tests. However, **`finalizedBy`** and **`dependsOn`** have different purposes:
+- **`dependsOn test`**: requires `test` as a prerequisite when running the report.
+- **`finalizedBy report`**: schedules the report as a finalizer after the test task finishes, even when only `test` was invoked (under Gradle's rules).
+- If you want explicit ordering in CI, use **`dependsOn`** and invoke report/verification tasks in the pipeline.
+- There is no need to use both in every project if doing so complicates the task graph.
 
-**Quan trọng:** Việc task test là prerequisite không có nghĩa nó luôn **thực thi test methods mới**; task vẫn có thể UP-TO-DATE hoặc FROM-CACHE. Nếu CI cần fresh execution, phải xử lý cache/up-to-date riêng.
+**Important:** Making `test` a prerequisite does not mean it always **executes test methods afresh**; the task can still be `UP-TO-DATE` or `FROM-CACHE`. If CI requires fresh execution, handle caching/up-to-date state separately.
 
-### 3.1. Ba định dạng báo cáo
+### 3.1. Three report formats
 
-| Định dạng | Mục đích | Ai thường đọc? |
+| Format | Purpose | Typical Consumer |
 |---|---|---|
-| **HTML** | Trang trực quan theo package/class/line, màu covered/partly/missed | Developer, reviewer, QA |
-| **XML** | Dữ liệu có cấu trúc cho hệ thống CI/code quality | SonarQube, report parsers, dashboards |
-| **CSV** | Dữ liệu dạng bảng để nhập xử lý/thống kê | Scripts, spreadsheet, phân tích nội bộ |
+| **HTML** | Visual pages by package/class/line with covered/partly/missed colors | Developers, reviewers, QA |
+| **XML** | Structured data for CI/code quality systems | SonarQube, report parsers, dashboards |
+| **CSV** | Tabular data for scripts and statistics | Scripts, spreadsheets, internal analysis |
 
-Ví dụ bật HTML + XML và không tạo CSV:
+Example enabling HTML + XML and disabling CSV:
 
 ~~~groovy
 tasks.named('jacocoTestReport') {
@@ -265,35 +265,35 @@ tasks.named('jacocoTestReport') {
 }
 ~~~
 
-Theo convention trong Gradle Java project:
+By convention in a Gradle Java project:
 
 ~~~text
 build/reports/jacoco/test/html/index.html
 build/reports/jacoco/test/jacocoTestReport.xml
 ~~~
 
-Khi bật CSV, một file .csv được tạo trong report directory phù hợp. Nếu bạn **tùy chỉnh reportsDirectory hoặc outputLocation**, đường dẫn thực tế đổi; không hardcode path từ ví dụ khác để cấu hình CI mà chưa kiểm tra.
+When CSV is enabled, a `.csv` file is written inside the appropriate report directory. If you **customize `reportsDirectory` or `outputLocation`**, actual paths change; never hard-code paths copied from another example into CI without checking.
 
-### 3.2. HTML report có những gì?
+### 3.2. What is inside the HTML report?
 
-Một báo cáo HTML thường có:
-- Tổng coverage theo bundle/module.
-- Danh sách packages/classes.
-- Mức instruction/branch coverage.
-- Số missed/covered lines/methods/classes/complexity.
-- Source highlighting ở những nơi có source và class debug information tương ứng.
-- Sessions page để xem class IDs gắn với execution data.
+An HTML report typically includes:
+- Total coverage by bundle/module.
+- Package and class listings.
+- Instruction and branch coverage percentages.
+- Missed/covered line, method, class, and complexity counts.
+- Source highlighting where matching sources and class debug info exist.
+- A Sessions page listing class IDs associated with execution data.
 
-Màu nguồn thường:
-- **Đỏ:** chưa covered.
-- **Vàng:** partially covered.
-- **Xanh:** fully covered.
+Source line colors typically mean:
+- **Red:** uncovered.
+- **Yellow:** partially covered.
+- **Green:** fully covered.
 
-**Màu của một line không có nghĩa mọi tình huống nghiệp vụ của line ấy đã được kiểm thử**. Một line có thể chứa nhiều bytecode instructions và nhiều nhánh.
+**A line's color does not mean every business scenario on that line was tested.** A single line can contain multiple bytecode instructions and multiple branches.
 
-### 3.3. XML report phục vụ tooling
+### 3.3. XML reports for tooling
 
-Một XML report có thể chứa các elements như:
+An XML report may contain elements like:
 
 ~~~xml
 <report name="coverage-lab">
@@ -306,13 +306,13 @@ Một XML report có thể chứa các elements như:
 </report>
 ~~~
 
-Đây là **ví dụ cấu trúc rút gọn** với các con số **minh họa**, không phải output chính xác được bảo đảm của bài lab. XML thực tế có DOCTYPE, sourcefile elements và counters ở nhiều cấp. Để đọc coverage ratio từ XML, dùng **covered/(covered+missed)** của đúng counter và đúng cấp đối tượng.
+This is an **abbreviated structural example** with **illustrative** numbers, not guaranteed exact output from the lab. Actual XML includes a `DOCTYPE`, `sourcefile` elements, and counters at multiple levels. To compute a coverage ratio from XML, calculate **`covered/(covered+missed)`** for the right counter at the right element level.
 
-**Không lấy number of JUnit tests passed rồi gọi nó là percentage covered.** Hai chỉ số độc lập: số test cases và số bytecode/branches được thực thi.
+**Do not take the number of passing JUnit tests and call it the coverage percentage.** The two metrics are independent: test case count versus executed bytecode/branches.
 
-### 3.4. XML không phải ngưỡng
+### 3.4. XML is not a threshold
 
-Bật:
+Enabling:
 
 ~~~groovy
 reports {
@@ -320,11 +320,11 @@ reports {
 }
 ~~~
 
-chỉ tạo báo cáo dữ liệu. Nó **không** có nghĩa build tự FAIL khi coverage thấp hơn 80%. Muốn có coverage gate, phải cấu hình và chạy **jacocoTestCoverageVerification** với rules phù hợp.
+only generates a data report. It **does not** make the build fail when coverage drops below 80%. For a coverage gate, you must configure and run **`jacocoTestCoverageVerification`** with appropriate rules.
 
-### 3.5. Cấu hình thư mục report
+### 3.5. Configuring the report directory
 
-JaCoCo extension của project có thể đặt:
+The project's JaCoCo extension can set:
 
 ~~~groovy
 jacoco {
@@ -333,25 +333,25 @@ jacoco {
 }
 ~~~
 
-Đây là **phương án tùy chọn**. Khi đổi reportsDirectory, hãy cập nhật CI artifact paths. Trong bài lab chính, ta giữ **reportsDirectory mặc định** để đơn giản hóa các bước kiểm tra.
+This is an **optional configuration**. When changing `reportsDirectory`, update CI artifact paths. In the main lab, we keep the **default `reportsDirectory`** to keep verification steps simple.
 
-### 3.6. Vì sao report cần đúng classes và sources?
+### 3.6. Why do reports require matching classes and sources?
 
-JaCoCo report tiêu thụ ba nhóm đầu vào:
+JaCoCo reports consume three input groups:
 
-1. **executionData**: probes từ JaCoCo agent.
-2. **classDirectories**: bytecode tương ứng với những classes muốn đánh giá.
-3. **sourceDirectories**: mã nguồn để hiển thị source highlighting.
+1. **`executionData`**: probes from the JaCoCo agent.
+2. **`classDirectories`**: bytecode corresponding to the classes being evaluated.
+3. **`sourceDirectories`**: source code for rendering source highlighting.
 
-Nếu bytecode được compile lại sau test trước khi report, hoặc class files khác với những gì test JVM đã load, class IDs có thể không khớp. Nếu thiếu source hoặc source roots sai, HTML có thể chỉ hiển thị class-level metrics mà không tô màu source đúng.
+If bytecode is recompiled after tests before reporting, or class files differ from what the test JVM loaded, class IDs can mismatch. If sources are missing or source roots are wrong, HTML may show only class-level metrics without proper source highlighting.
 
-Hãy hạn chế thay đổi classes giữa bước test và report. Khi gặp 0% bất thường, kiểm tra Sessions trong HTML và class ID mismatches trước khi tự động tăng ngưỡng/đổi excludes.
+Avoid modifying classes between test execution and reporting. When encountering unexpected 0% coverage, check the Sessions page in HTML and class ID mismatches before blindly altering thresholds or excludes.
 
-## 4. Giai đoạn 3: đặt ngưỡng với JacocoCoverageVerification
+## 4. Stage 3: setting thresholds with `JacocoCoverageVerification`
 
-Gradle tạo task **jacocoTestCoverageVerification** loại **JacocoCoverageVerification**. Nó đọc execution data/classes và kiểm tra **violationRules**.
+Gradle creates the **`jacocoTestCoverageVerification`** task of type **`JacocoCoverageVerification`**. It reads execution data/classes and evaluates **`violationRules`**.
 
-Ví dụ ngưỡng 80% line coverage cho toàn project:
+Example 80% line coverage threshold for the entire project:
 
 ~~~groovy
 tasks.named('jacocoTestCoverageVerification') {
@@ -368,69 +368,69 @@ tasks.named('jacocoTestCoverageVerification') {
 }
 ~~~
 
-**Diễn giải đúng:**
-- **element = 'BUNDLE'**: đo tổng bundle/module được report.
-- **counter = 'LINE'**: quan sát line coverage.
-- **value = 'COVEREDRATIO'**: đo tỷ lệ covered trên covered + missed lines.
-- **minimum = 0.80**: đạt từ **80%** trở lên.
-- Nếu dưới ngưỡng, task **jacocoTestCoverageVerification FAILED**.
-- 0.80 là một số tỷ lệ từ 0 tới 1, **không phải 0.80%**.
+**Proper interpretation:**
+- **`element = 'BUNDLE'`**: measures the overall reported bundle/module.
+- **`counter = 'LINE'`**: inspects line coverage.
+- **`value = 'COVEREDRATIO'`**: measures `covered / (covered + missed)` lines.
+- **`minimum = 0.80`**: requires at least **80%**.
+- If below threshold, **`jacocoTestCoverageVerification` FAILS**.
+- `0.80` is a ratio from 0 to 1, **not 0.80%**.
 
-**Chưa có rule không có nghĩa mặc định kiểm 80%.** Task chỉ dùng các rules mà build định nghĩa.
+**Having no rules does not mean 80% is checked by default.** The task only evaluates rules defined by the build.
 
-### 4.1. Các cấp element
+### 4.1. Element levels
 
-| Element | Ý nghĩa | Dùng khi nào? |
+| Element | Meaning | When to Use |
 |---|---|---|
-| **BUNDLE** | Tổng module/bundle của report scope | Gate tổng coverage project |
-| **PACKAGE** | Từng package | Tránh để một package yếu bị che bằng package mạnh |
-| **CLASS** | Từng class | Gate lớp quan trọng hoặc phát hiện class hoàn toàn chưa test |
-| **SOURCEFILE** | Từng file nguồn | Chính sách source-level, chú ý nhiều classes trong một file |
-| **METHOD** | Từng method | Gate rất chi tiết; thường dễ gây nhiễu nếu áp toàn bộ |
+| **BUNDLE** | Total module/bundle in report scope | Overall project coverage gate |
+| **PACKAGE** | Each package | Prevents a weak package from hiding behind a strong one |
+| **CLASS** | Each class | Critical-class gate or catching completely untested classes |
+| **SOURCEFILE** | Each source file | Source-level policy; note multiple classes per file |
+| **METHOD** | Each method | Very granular gate; often noisy if applied universally |
 
-Bạn có thể dùng includes/excludes trong một rule để lọc **những elements được đánh giá**. Chọn element phù hợp với mục tiêu:
-- BUNDLE 80% là ngưỡng tổng.
-- CLASS 80% là **mỗi class** được chọn phải đạt.
-- METHOD 80% là **mỗi method** được chọn phải đạt, dễ quá chặt cho getters/constructors/edge cases.
+You can use `includes`/`excludes` inside a rule to filter **which elements are evaluated**. Pick the element matching your goal:
+- `BUNDLE` 80% is a total threshold.
+- `CLASS` 80% means **each selected class** must pass.
+- `METHOD` 80% means **each selected method** must pass, often overly strict for getters, constructors, or edge cases.
 
-**Không đồng nhất “80% tổng project” với “mọi class 80%”.** Hai rule có thể cho kết quả PASS/FAIL khác nhau trên cùng execution data.
+**Do not equate "80% overall project" with "every class at 80%".** The two rules can produce different PASS/FAIL outcomes on the exact same execution data.
 
-### 4.2. Các bộ đếm coverage
+### 4.2. Coverage counters
 
-Theo JaCoCo:
+Per JaCoCo:
 
-| Counter | Đếm gì? | Ghi chú |
+| Counter | What It Counts | Notes |
 |---|---|---|
-| **INSTRUCTION** | Java bytecode instructions | C0 coverage; không phụ thuộc source line format |
-| **BRANCH** | Các nhánh từ if/switch | C1 coverage; **exception handlers không được tính như branches** theo định nghĩa JaCoCo |
-| **LINE** | Những source lines có bytecode thực thi được | Cần debug line information để mapping |
-| **METHOD** | Methods/constructors/static initializers được thực thi | Một method covered nếu ít nhất một instruction thực thi |
-| **CLASS** | Classes có phương thức nào đó được thực thi | Constructors/static initializers có thể tính vào |
-| **COMPLEXITY** | Cyclomatic complexity có thể phân thành covered/missed | Không đồng nghĩa test cases |
-  
-**BRANCH COVEREDRATIO 80% không có nghĩa 80% dòng code**. Một line có thể chứa nhiều branches; các counters phải được nêu rõ trong tài liệu/CI policy.
+| **INSTRUCTION** | Java bytecode instructions | C0 coverage; independent of source line formatting |
+| **BRANCH** | Branches from `if`/`switch` | C1 coverage; **exception handlers are not counted as branches** per JaCoCo's definition |
+| **LINE** | Source lines containing executable bytecode | Requires debug line information for mapping |
+| **METHOD** | Executed methods/constructors/static initializers | A method is covered if at least one instruction executes |
+| **CLASS** | Classes with at least one executed method | Constructors/static initializers can count toward this |
+| **COMPLEXITY** | Cyclomatic complexity split into covered/missed | Suggests path complexity, not a test-case count or correctness score |
 
-### 4.3. Các giá trị rule
+**80% `BRANCH` `COVEREDRATIO` does not mean 80% of source lines.** One line can hold multiple branches; counters must be stated explicitly in docs/CI policies.
 
-Một JaCoCo rule có thể dùng:
+### 4.3. Rule values
 
-| Value | Ý nghĩa |
+A JaCoCo rule can use:
+
+| Value | Meaning |
 |---|---|
-| **COVEREDRATIO** | covered / (covered + missed), từ 0 tới 1 |
-| **MISSEDRATIO** | missed / (covered + missed), từ 0 tới 1 |
-| **COVEREDCOUNT** | Số đơn vị đã covered |
-| **MISSEDCOUNT** | Số đơn vị chưa covered |
-| **TOTALCOUNT** | Tổng số đơn vị |
+| **COVEREDRATIO** | `covered / (covered + missed)`, from 0 to 1 |
+| **MISSEDRATIO** | `missed / (covered + missed)`, from 0 to 1 |
+| **COVEREDCOUNT** | Number of covered units |
+| **MISSEDCOUNT** | Number of missed units |
+| **TOTALCOUNT** | Total number of units |
 
-Ví dụ:
-- **minimum 0.80** với COVEREDRATIO: phải đạt ít nhất 80%.
-- **maximum 0.20** với MISSEDRATIO: không được thiếu quá 20%.
-- **maximum 0** với MISSEDCOUNT: không được bỏ sót đơn vị nào theo counter.
-- **minimum 15** với COVEREDCOUNT: ít nhất 15 units covered (khác hoàn toàn 15%).
+Examples:
+- **`minimum 0.80`** with `COVEREDRATIO`: must reach at least 80%.
+- **`maximum 0.20`** with `MISSEDRATIO`: cannot miss more than 20%.
+- **`maximum 0`** with `MISSEDCOUNT`: zero units may be missed for that counter.
+- **`minimum 15`** with `COVEREDCOUNT`: at least 15 covered units (completely different from 15%).
 
-**Thận trọng:** Ratio coverage có vấn đề khi mẫu số là 0 (ví dụ class không có branch). JaCoCo/Gradle có semantics riêng cho counter không áp dụng; đừng đòi mọi class không có if phải đạt 100% branch theo cách thủ công. Hãy xem report và loại rule không hợp lý.
+**Caution:** Coverage ratios have edge cases when the denominator is 0 (e.g., a class with zero branches). JaCoCo/Gradle have specific semantics for non-applicable counters; do not demand 100% branch coverage on classes lacking `if` statements manually. Inspect reports and omit nonsensical rules.
 
-### 4.4. Nhiều rules có thể cùng áp dụng
+### 4.4. Multiple rules can apply together
 
 ~~~groovy
 tasks.named('jacocoTestCoverageVerification') {
@@ -456,9 +456,9 @@ tasks.named('jacocoTestCoverageVerification') {
 }
 ~~~
 
-Các limits/rules đều được đánh giá; **một violation đủ làm task FAILED**. Gradle JaCoCo plugin hiện mô tả rằng JaCoCo chỉ báo **violation đầu tiên**, nên đừng giả định log sẽ liệt kê tất cả ngưỡng vi phạm. Để phân tích toàn bộ chỗ thiếu, dùng HTML/XML report.
+All limits/rules are evaluated; **a single violation suffices to FAIL the task**. Current Gradle JaCoCo plugin docs note that JaCoCo may report only the **first violation**, so do not assume logs list every breached threshold. Use HTML/XML reports to diagnose all gaps.
 
-### 4.5. Rule CLASS và excludes
+### 4.5. `CLASS` rule and exclusions
 
 ~~~groovy
 tasks.named('jacocoTestCoverageVerification') {
@@ -477,13 +477,13 @@ tasks.named('jacocoTestCoverageVerification') {
 }
 ~~~
 
-Đây là **snippet minh họa**, không thuộc lab chạy độc lập nếu không có package demo.service. Nó đặt ngưỡng mỗi class trong nhóm được chọn. **Những pattern phải khớp qualified class names do JaCoCo dùng**; hãy xác nhận thực tế qua report và Gradle docs, không giả định package names của một project khác.
+This is an **illustrative snippet**, not part of the standalone lab unless package `demo.service` exists. It sets a per-class threshold for the selected group. **Patterns must match the qualified class names used by JaCoCo**; verify against actual reports and Gradle docs rather than guessing package names from another project.
 
-Việc đặt exclude giúp tránh tính lớp được sinh ra hoặc không thuộc phạm vi policy **chỉ khi có lý do hợp lệ**. Không dùng exclusions để xóa khỏi báo cáo những business classes khó kiểm thử nhằm làm đẹp KPI.
+Adding exclusions avoids counting generated or out-of-scope classes **only when justified**. Never use exclusions to strip hard-to-test business classes from reports to inflate KPIs.
 
-## 5. Task graph: vì sao một lệnh build có thể bỏ qua coverage gate?
+## 5. Task graph: why can a build command bypass the coverage gate?
 
-Một khi áp Java + JaCoCo plugins, các task quan trọng tồn tại:
+Once Java + JaCoCo plugins are applied, key tasks exist:
 
 ~~~text
 test
@@ -492,14 +492,14 @@ jacocoTestCoverageVerification
 check
 ~~~
 
-Nhưng **mối quan hệ mặc định không đồng nghĩa quy trình đầy đủ**:
+However, **default relationships do not equal a complete workflow**:
 
-- **jacocoTestReport** không tự dependsOn **test**.
-- **jacocoTestCoverageVerification** không tự nằm trong **check** của Java Plugin theo tài liệu Gradle.
-- **jacocoTestReport** sinh file, nhưng không tự verify threshold.
-- **check** mặc định có các kiểm tra Java như test, nhưng không có nghĩa đã kiểm JaCoCo gate.
+- **`jacocoTestReport`** does not automatically `dependsOn` **`test`**.
+- **`jacocoTestCoverageVerification`** is not automatically included in the Java Plugin's **`check`** per Gradle docs.
+- **`jacocoTestReport`** writes files, but does not verify thresholds.
+- **`check`** includes Java checks like `test` by default, but does not enforce a JaCoCo gate on its own.
 
-**Cấu hình workflow đề xuất:**
+**Recommended workflow configuration:**
 
 ~~~groovy
 tasks.named('jacocoTestReport') {
@@ -515,13 +515,13 @@ tasks.named('check') {
 }
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 ./gradlew check
 ~~~
 
-Gradle sẽ có quan hệ logic:
+Gradle establishes the logical flow:
 
 ~~~text
 check
@@ -536,14 +536,14 @@ jacocoTestReport
 test
   |
   v
-compileTestJava / testClasses / classes (các dependency cần thiết)
+compileTestJava / testClasses / classes (required dependencies)
 ~~~
 
-**Đây là trình tự dependency minh họa**, không phải danh sách task output duy nhất. Với mô hình này, nếu threshold fail, HTML/XML report có cơ hội được sinh ra **trước khi verification báo lỗi**, giúp developer điều tra ngay. Nếu test task fail thì quá trình có thể dừng trước report; dùng chính sách --continue/finalizer phù hợp khi bạn cần thu thập report ngay cả khi tests fail, nhưng không coi report sau test fail là bằng chứng build PASS.
+**This is an illustrative dependency sequence**, not a complete task list. With this model, if a threshold fails, the HTML/XML report gets generated **before verification fails**, allowing developers to investigate immediately. If `test` fails, execution may halt before reporting; use appropriate `--continue`/finalizer policies when reports are needed even on test failures, while never treating post-failure reports as a passing build.
 
-### 5.1. Vì sao không chỉ dùng finalizedBy?
+### 5.1. Why not rely solely on `finalizedBy`?
 
-Một số dự án cấu hình:
+Some projects configure:
 
 ~~~groovy
 tasks.named('test') {
@@ -551,62 +551,62 @@ tasks.named('test') {
 }
 ~~~
 
-Điều này tiện để sinh report sau test. Tuy nhiên:
-- Nó **không tự** ràng buộc gate vào check.
-- Nó không đảm bảo tất cả rules được kiểm.
-- Nó không kiểm tra tests thực sự chạy mới nếu test UP-TO-DATE/FROM-CACHE.
-- Một report task có thể phải chờ execution data có sẵn và source/class match.
+This conveniently generates reports after tests. However:
+- It **does not automatically** bind the gate into `check`.
+- It does not ensure all rules are verified.
+- It does not force tests to execute afresh if `test` is `UP-TO-DATE`/`FROM-CACHE`.
+- A report task still requires execution data and matching sources/classes.
 
-Có thể dùng finalizedBy cùng những task dependencies phù hợp, nhưng phải hiểu luồng và tránh tạo cycles. Với lab này ta chọn **check → verification → report → test**.
+You can combine `finalizedBy` with proper task dependencies if you understand the flow and avoid cycles. In this lab we choose **`check → verification → report → test`**.
 
-### 5.2. Cách chạy từng bước
+### 5.2. Running step by step
 
-| Lệnh | Tác dụng chính | Điều cần kiểm tra |
+| Command | Primary Effect | What to Check |
 |---|---|---|
-| **./gradlew test** | Compile/chạy test theo Gradle task state | Có .exec mới hay data từ lượt cũ/cache? |
-| **./gradlew jacocoTestReport** | Sinh HTML/XML/CSV khi có execution data | Có dependency tới test nếu build có cấu hình rõ? |
-| **./gradlew jacocoTestCoverageVerification** | Đánh giá rules | Có dữ liệu, class dirs đúng, verification task có chạy không? |
-| **./gradlew check** | Java lifecycle verification + JaCoCo gate nếu đã nối | Rule có thực sự là dependency của check? |
-| **./gradlew clean check** | Xóa outputs cũ rồi kiểm tra | Build cache có thể vẫn khôi phục results |
-| **./gradlew check --rerun-tasks --no-build-cache** | Buộc xử lý lại tasks, tránh reuse cache | Tests được chọn thật sự chạy? |
+| **./gradlew test** | Compiles/runs tests per Gradle task state | Is `.exec` fresh or from an old run/cache? |
+| **./gradlew jacocoTestReport** | Generates HTML/XML/CSV when execution data exists | Is `dependsOn test` configured explicitly? |
+| **./gradlew jacocoTestCoverageVerification** | Evaluates rules | Does data exist, are class dirs right, did verification run? |
+| **./gradlew check** | Java lifecycle verification + JaCoCo gate if wired | Is verification really a dependency of `check`? |
+| **./gradlew clean check** | Clears old outputs then checks | Build cache may still restore results |
+| **./gradlew check --rerun-tasks --no-build-cache** | Forces task re-execution, bypassing cache | Did selected tests actually execute? |
 
-**Đừng báo “coverage 80% PASS” chỉ vì lệnh test hoặc build thành công** khi chưa kiểm tra task verification có trong task graph.
+**Never report "80% coverage PASS" simply because `test` or `build` succeeded** without verifying that the verification task is in the task graph.
 
-## 6. Bài lab hoàn chỉnh: Java 17 + Gradle + JUnit 5 + JaCoCo
+## 6. Complete hands-on lab: Java 17 + Gradle + JUnit 5 + JaCoCo
 
-Bài lab này tạo một class **GradePolicy**, hai test cases kiểm tra score hợp lệ và một ngưỡng coverage vừa phải. Bạn sẽ cố tình đặt ngưỡng branch 100% để thấy verification **FAIL**, sau đó thêm hai tests cho dữ liệu không hợp lệ để đạt coverage tốt hơn.
+This lab creates a **`GradePolicy`** class, two test cases checking valid scores, and a modest coverage threshold. You will intentionally set the branch threshold to 100% to watch verification **FAIL**, then add two tests for invalid inputs to achieve better coverage.
 
-### 6.1. Yêu cầu
+### 6.1. Requirements
 
-- JDK 17 tương thích với Gradle Wrapper bạn dùng.
-- Một Gradle Wrapper version hỗ trợ Java 17; khuyến nghị dùng Wrapper được commit cùng project.
-- Kết nối Maven Central khi chưa có JaCoCo/JUnit trong dependency cache.
-- Không cần database, Docker hay web services.
+- JDK 17 compatible with your Gradle Wrapper.
+- A Gradle Wrapper version supporting Java 17; using a Wrapper committed with the project is recommended.
+- Access to Maven Central if JaCoCo/JUnit are not yet in the dependency cache.
+- No databases, Docker, or web services required.
 
-**Cấu trúc:**
+**Structure:**
 
 ~~~text
 jacoco-quality-lab/
 ├── settings.gradle
 ├── build.gradle
-├── gradlew                      # nếu đã tạo Wrapper
+├── gradlew                      # once Wrapper is generated
 ├── gradlew.bat
 ├── gradle/wrapper/...
 ├── src/
 │   ├── main/java/demo/GradePolicy.java
 │   └── test/java/demo/GradePolicyTest.java
-└── manual/demo/Main.java        # chương trình Java tùy chọn chạy ngoài Gradle tests
+└── manual/demo/Main.java        # optional Java program run outside Gradle tests
 ~~~
 
-Nếu chưa có Wrapper, tạo project files rồi dùng một Gradle đã cài chạy **gradle wrapper** từ root, sau đó sử dụng ./gradlew hoặc .\gradlew.bat. Wrapper distribution có thể cần network để tải lần đầu; đó không phải lỗi JaCoCo agent.
+If no Wrapper exists yet, create the project files, run **`gradle wrapper`** from the root with an installed Gradle, and then use `./gradlew` or `.\gradlew.bat`. Downloading the Wrapper distribution may require network access the first time; that is not a JaCoCo agent error.
 
-### 6.2. settings.gradle
+### 6.2. `settings.gradle`
 
 ~~~groovy
 rootProject.name = 'jacoco-quality-lab'
 ~~~
 
-### 6.3. build.gradle — ví dụ đầy đủ
+### 6.3. `build.gradle` — complete example
 
 ~~~groovy
 plugins {
@@ -629,14 +629,14 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 dependencies {
-    // BOM giúp đồng bộ các thành phần JUnit.
+    // BOM aligns JUnit component versions.
     testImplementation platform('org.junit:junit-bom:5.10.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 jacoco {
-    // Pin version đã kiểm thử với Java/Gradle của dự án.
+    // Pin a version tested with the project's Java/Gradle.
     toolVersion = '0.8.14'
 }
 
@@ -648,7 +648,7 @@ tasks.named('test') {
     }
 }
 
-// Không phụ thuộc 'test' theo mặc định: khai báo rõ.
+// Does not depend on 'test' by default: declare explicitly.
 tasks.named('jacocoTestReport') {
     dependsOn tasks.named('test')
 
@@ -659,9 +659,9 @@ tasks.named('jacocoTestReport') {
     }
 }
 
-// Dùng cùng execution data/classDirs như standard test report.
+// Uses the same execution data/classDirs as the standard test report.
 tasks.named('jacocoTestCoverageVerification') {
-    // Tạo report trước để khi gate FAIL vẫn có HTML/XML để đọc.
+    // Generate reports first so HTML/XML are available if the gate fails.
     dependsOn tasks.named('jacocoTestReport')
 
     violationRules {
@@ -684,29 +684,29 @@ tasks.named('jacocoTestCoverageVerification') {
     }
 }
 
-// Gradle mặc định không tự đưa JaCoCo verification vào check.
+// Gradle does not automatically include JaCoCo verification in check.
 tasks.named('check') {
     dependsOn tasks.named('jacocoTestCoverageVerification')
 }
 ~~~
 
-**Ý nghĩa:**
-1. **java** và **jacoco** đều là core plugins, không cần plugin version riêng.
-2. Maven Central chỉ phục vụ library dependencies và JaCoCo/JUnit artifacts được resolve qua cấu hình cần thiết.
-3. Toolchain dùng Java 17, không sửa phiên bản JaCoCo.
-4. junit-bom 5.10.2 căn chỉnh JUnit Jupiter và Platform artifacts.
-5. test task bật useJUnitPlatform để chạy JUnit 5.
-6. JaCoCo agent được gắn vào Test task và ghi execution data khi tests thực thi.
-7. jacocoTestReport phụ thuộc test, tạo HTML và XML.
-8. jacocoTestCoverageVerification phụ thuộc report và kiểm tra **hai bundle-level rules**: line coverage ≥50%, branch coverage ≥50%.
-9. check phụ thuộc verification: đây là **coverage gate có thể làm CI fail**.
-10. Chưa khai báo custom reporting, exclusions hoặc external services nên scope nhỏ, dễ hiểu.
+**Meaning:**
+1. **`java`** and **`jacoco`** are both core plugins and require no separate plugin versions.
+2. Maven Central only serves library dependencies and JaCoCo/JUnit artifacts resolved through the necessary configurations.
+3. The toolchain specifies Java 17 and does not change the JaCoCo version.
+4. `junit-bom` 5.10.2 aligns JUnit Jupiter and Platform artifacts.
+5. The `test` task enables `useJUnitPlatform` to run JUnit 5.
+6. The JaCoCo agent attaches to the `Test` task and writes execution data when tests run.
+7. `jacocoTestReport` depends on `test` and generates HTML and XML.
+8. `jacocoTestCoverageVerification` depends on the report and enforces **two bundle-level rules**: line coverage ≥50%, branch coverage ≥50%.
+9. `check` depends on verification: this is a **coverage gate that can fail CI**.
+10. No custom reporting, exclusions, or external services are declared, keeping scope small and clear.
 
-**Vì sao chọn 50% ở baseline?** Đây là một **ngưỡng thử nghiệm thấp**, đủ để quan sát cấu hình và thấy PASS ở hai test cases ban đầu. Dự án thực tế cần ngưỡng có lý do (ví dụ theo module, loại code, trend và rủi ro), không sao chép 50% như chính sách chất lượng mặc định.
+**Why choose 50% as the baseline?** It is a **low experimental threshold**, sufficient to observe the configuration and pass with the initial two test cases. Real projects need justified thresholds (by module, code type, trend, and risk) rather than copying 50% as a default quality policy.
 
-### 6.4. GradePolicy.java
+### 6.4. `GradePolicy.java`
 
-**src/main/java/demo/GradePolicy.java**
+**`src/main/java/demo/GradePolicy.java`**
 
 ~~~java
 package demo;
@@ -730,17 +730,17 @@ public final class GradePolicy {
 }
 ~~~
 
-**Giải thích behavior:**
-- Score âm hoặc lớn hơn 100 → IllegalArgumentException.
-- 60 tới 100 → "PASS".
-- 0 tới 59 → "FAIL".
-- Thân method có các nhánh cần kiểm thử, bao gồm validation boundary và threshold boundary.
+**Behavior explanation:**
+- Negative score or greater than 100 → `IllegalArgumentException`.
+- 60 to 100 → `"PASS"`.
+- 0 to 59 → `"FAIL"`.
+- The method body contains branches to test, including validation boundaries and threshold boundaries.
 
-Khi chỉ test 80 và 20, hai đường trả PASS/FAIL được chạy, nhưng các nhánh ném lỗi validation **chưa được chạy**. Chính điều này tạo cơ sở cho bài tập tăng BRANCH threshold lên 100%.
+When testing only `80` and `20`, both `PASS`/`FAIL` return paths execute, yet the validation-error branches **remain unexecuted**. This sets up the exercise of raising the `BRANCH` threshold to 100%.
 
-### 6.5. GradePolicyTest.java — hai tests ban đầu
+### 6.5. `GradePolicyTest.java` — two initial tests
 
-**src/test/java/demo/GradePolicyTest.java**
+**`src/test/java/demo/GradePolicyTest.java`**
 
 ~~~java
 package demo;
@@ -765,18 +765,18 @@ class GradePolicyTest {
 }
 ~~~
 
-Cả hai methods là JUnit Jupiter tests hợp lệ. Khi được **thực thi thật**, assertions pass và in:
+Both methods are valid JUnit Jupiter tests. When **actually executed**, assertions pass and print:
 
 ~~~text
 TEST_EXECUTED=pass
 TEST_EXECUTED=fail
 ~~~
 
-Đây là **hai dòng marker**, nhưng thứ tự methods không được bảo đảm. Gradle có thể thêm tên test, nhãn PASSED và những thông điệp khác quanh stdout. Không dùng thứ tự console của hai markers làm tiêu chí QA.
+These are **two marker lines**, though method execution order is not guaranteed. Gradle may surround stdout with test names, `PASSED` labels, and other messages. Do not use the console ordering of these two markers as a QA criterion.
 
-**Chưa có test nào** gọi GradePolicy.classify(-1) hoặc GradePolicy.classify(101), nên validation error branches chưa được bao phủ. Điều này là chủ đích của lab.
+**No test yet** calls `GradePolicy.classify(-1)` or `GradePolicy.classify(101)`, leaving the validation error branches uncovered. That is intentional in this lab.
 
-### 6.6. Chạy và tạo dữ liệu JaCoCo
+### 6.6. Running and generating JaCoCo data
 
 Linux/macOS:
 
@@ -790,74 +790,74 @@ Windows PowerShell:
 .\gradlew.bat clean test --rerun-tasks --no-build-cache --console=plain
 ~~~
 
-Nếu JDK, dependencies và framework phù hợp:
-- test task chạy hai test methods.
+With compatible JDK, dependencies, and framework:
+- The `test` task runs two test methods.
 - JUnit assertions pass.
-- Test task với JaCoCo agent sinh execution data cho lượt test.
-- File thường được tạo tại **build/jacoco/test.exec**.
-- HTML/XML JaCoCo **chưa nhất thiết được tạo** chỉ vì bạn gọi test, do lab dùng report.dependsOn test chứ không dùng test.finalizedBy report.
+- The `Test` task with JaCoCo agent produces execution data for that run.
+- The file is typically created at **`build/jacoco/test.exec`**.
+- JaCoCo HTML/XML **are not necessarily generated** just by invoking `test`, because the lab uses `report.dependsOn test` rather than `test.finalizedBy report`.
 
-Chỉ định **test --rerun-tasks --no-build-cache** ở đây để dễ quan sát một lượt test thật; nếu cache/up-to-date vốn đã đáp ứng chính sách, không cần cờ này trong các build thường ngày.
+Using **`test --rerun-tasks --no-build-cache`** here makes a fresh test run easy to observe; where caching/up-to-date checks already satisfy policy, these flags are unnecessary in everyday builds.
 
-### 6.7. Sinh báo cáo
+### 6.7. Generating reports
 
 ~~~bash
 ./gradlew jacocoTestReport --console=plain
 ~~~
 
-Do ta đã cấu hình dependsOn(test), task test sẽ được yêu cầu trước report; trong lần chạy tiếp theo mà source/inputs không đổi, test **có thể UP-TO-DATE**. Report vẫn có thể dùng execution data hợp lệ từ lượt trước.
+Because we configured `dependsOn(test)`, the `test` task is requested before the report; on subsequent runs where sources/inputs have not changed, `test` **may be `UP-TO-DATE`**. The report can still use valid execution data from the prior run.
 
-Mở:
+Open:
 
 ~~~text
 build/reports/jacoco/test/html/index.html
 ~~~
 
-XML cho CI:
+XML for CI:
 
 ~~~text
 build/reports/jacoco/test/jacocoTestReport.xml
 ~~~
 
-Những đường dẫn trên giả định giữ reportsDirectory/outputLocation mặc định và JaCoCo task names chuẩn. Nếu file không có, xem task outcome, source sets, .exec, report settings và Gradle/JDK logs.
+These paths assume default `reportsDirectory`/`outputLocation` and standard JaCoCo task names. If the files are absent, check task outcomes, source sets, `.exec`, report settings, and Gradle/JDK logs.
 
-### 6.8. Kiểm tra ngưỡng ở baseline
+### 6.8. Checking the threshold on the baseline
 
 ~~~bash
 ./gradlew jacocoTestCoverageVerification --console=plain
 ~~~
 
-Hoặc chạy lifecycle gate:
+Or run the lifecycle gate:
 
 ~~~bash
 ./gradlew check --console=plain
 ~~~
 
-Với test class/production code như trên và coverage rules 50% LINE và BRANCH theo bundle, kỳ vọng gate **PASS**. Không cần biết chính xác tỷ lệ hiển thị đến bao nhiêu chữ số để hiểu việc thiết lập rules; JaCoCo tính dựa trên bytecode, debug info và method/constructor boundaries.
+With the test class and production code above and bundle coverage rules of 50% `LINE` and `BRANCH`, the gate is expected to **PASS**. You do not need to memorize exact decimal digits to understand rule configuration; JaCoCo computes counts from bytecode, debug info, and method/constructor boundaries.
 
-Trong bài lab này:
-- Các đường trả "PASS" và "FAIL" được thực thi.
-- Các nhánh ném IllegalArgumentException chưa được test.
-- Tỷ lệ line/branch coverage **chưa đạt 100%**.
-- Ngưỡng tối thiểu 50% được chọn để baseline có thể vượt qua với code như trên.
+In this lab:
+- Paths returning `"PASS"` and `"FAIL"` are executed.
+- Branches throwing `IllegalArgumentException` are not yet tested.
+- Line/branch coverage is **below 100%**.
+- The 50% minimum was chosen so the baseline passes with the code above.
 
-**Đừng biến giá trị 50% minh họa thành định nghĩa của “đủ kiểm thử”.** Chất lượng assertions và test boundaries mới là trọng tâm thực tế.
+**Do not treat the illustrative 50% value as a definition of "well tested".** Assertion quality and boundary tests are what matter in practice.
 
-### 6.9. Thí nghiệm A — đặt ngưỡng quá cao để thấy gate FAIL
+### 6.9. Experiment A — setting the threshold too high to observe the gate FAIL
 
-Trong **chỉ** rule BRANCH ở build.gradle, thay:
+In **only** the `BRANCH` rule in `build.gradle`, replace:
 
 ~~~groovy
 minimum = 0.50
 ~~~
 
-bằng:
+with:
 
 ~~~groovy
 minimum = 1.00
 ~~~
 
-Giữ rule LINE ở 0.50. Cấu hình BRANCH lúc này có dạng:
+Keep the `LINE` rule at `0.50`. The `BRANCH` rule now looks like:
 
 ~~~groovy
 rule {
@@ -870,29 +870,29 @@ rule {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew check --console=plain
 ~~~
 
-**Kết quả kỳ vọng:** jacocoTestCoverageVerification **FAILED** vì vẫn còn nhánh validation không được thực thi. Gradle có thể báo violation tương tự “covered ratio is ... but expected minimum is 1.00”; giá trị thực tế và format lỗi phụ thuộc JaCoCo/Gradle version.
+**Expected outcome:** `jacocoTestCoverageVerification` **FAILED** because validation branches remain unexecuted. Gradle may report a violation such as `"covered ratio is ... but expected minimum is 1.00"`; exact values and message formatting depend on JaCoCo/Gradle version.
 
-Điểm quan trọng:
-- Hai JUnit tests **vẫn có thể PASS**.
-- Report HTML vẫn được tạo nhờ dependencies đã cấu hình.
-- **Coverage gate FAIL** vì chưa đạt yêu cầu BRANCH 100%.
-- Đây không phải lỗi Gradle, cũng không có nghĩa assertEquals bị sai; nó là quyết định chất lượng của build.
+Key points:
+- Both JUnit tests **still PASS**.
+- The HTML report is still generated thanks to configured dependencies.
+- **The coverage gate FAILS** because 100% `BRANCH` coverage was not met.
+- This is not a Gradle bug, nor does it mean `assertEquals` failed; it is the build enforcing a quality decision.
 
-### 6.10. Thí nghiệm B — thêm tests cho nhánh chưa covered
+### 6.10. Experiment B — adding tests for uncovered branches
 
-Bổ sung import:
+Add the import:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
 ~~~
 
-Và **thêm hai test methods** trong class GradePolicyTest:
+And **add two test methods** inside class `GradePolicyTest`:
 
 ~~~java
 @Test
@@ -914,31 +914,31 @@ void rejectsScoreAboveMaximum() {
 }
 ~~~
 
-Đây là **đoạn bổ sung vào file GradePolicyTest.java**, không phải file standalone thứ hai. Sau khi thêm, có tổng cộng **4 test methods**.
+This is an **addition to `GradePolicyTest.java`**, not a second standalone file. Afterward, there are **4 test methods** in total.
 
-**Vì sao cần hai case?**
-- -1 làm nhánh **score < 0** true.
-- 101 làm score < 0 false nhưng **score > 100** true.
-- 80 và 20 đi qua hai kết quả score >= 60 true/false.
-- Với class GradePolicy như trong lab, các nhánh điều kiện chính đều được thực thi.
+**Why two cases?**
+- `-1` makes branch **`score < 0`** true.
+- `101` makes `score < 0` false and **`score > 100`** true.
+- `80` and `20` exercise both true/false outcomes of `score >= 60`.
+- For `GradePolicy` in this lab, all primary conditional branches are now executed.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew check --rerun-tasks --no-build-cache --console=plain
 ~~~
 
-Nếu bạn chỉ thay ngưỡng BRANCH lên 1.00 và thêm hai tests nêu trên, kỳ vọng:
+If you only raised the `BRANCH` threshold to 1.00 and added the two tests above, expected outcome:
 - 4 JUnit methods PASS.
-- JacocoTestReport cập nhật từ execution data mới.
-- JacocoTestCoverageVerification **PASS** với branch coverage đạt 100% cho class chính theo nhánh if/short-circuit đang đo.
-- HTML/XML phản ánh source/bytecode/test version hiện tại.
+- `JacocoTestReport` updates from the fresh execution data.
+- `JacocoTestCoverageVerification` **PASSES** with 100% branch coverage on the main class for the measured `if`/short-circuit branches.
+- HTML/XML reflect the current source/bytecode/test versions.
 
-**Lưu ý:** Không cố ấn định những giá trị covered lines/instructions/complexity phải giống hệt mọi JDK/JaCoCo version. Bài lab cố định **logic nhánh cần chạy**, còn metrics chi tiết do JaCoCo tính từ bytecode phát sinh.
+**Note:** Do not hard-code exact covered line/instruction/complexity counts across every JDK/JaCoCo version. The lab fixes the **branch logic to execute**, while detailed counts are calculated by JaCoCo from emitted bytecode.
 
-### 6.11. Thí nghiệm C — đổi counter để hiểu ngưỡng
+### 6.11. Experiment C — switching counters to understand thresholds
 
-Giữ 4 tests và thay BRANCH bằng INSTRUCTION:
+Keep the 4 tests and replace `BRANCH` with `INSTRUCTION`:
 
 ~~~groovy
 rule {
@@ -951,15 +951,15 @@ rule {
 }
 ~~~
 
-Cách hiểu: ít nhất 80% bytecode instructions đã được thực thi. Điều này **không tương đương** tối thiểu 80% branches hay 80% source lines. Hãy đọc HTML/XML để quan sát các counters khác nhau; đừng kỳ vọng tỉ lệ giống hệt.
+Interpretation: at least 80% of bytecode instructions were executed. This is **not equivalent** to at least 80% branches or 80% source lines. Inspect HTML/XML to compare the different counters; do not expect identical ratios.
 
-Nếu muốn kiểm tra **mỗi class riêng**, đặt element='CLASS'. Nhưng class chỉ có private constructor chưa được gọi hoặc compiler-generated code có thể làm class-level instruction/line coverage khác với branch coverage. Hãy chọn rule theo ý nghĩa thực tế.
+To check **each class individually**, set `element = 'CLASS'`. However, classes with an uncalled private constructor or compiler-generated code may yield different class-level instruction/line coverage than branch coverage. Choose rules based on practical meaning.
 
-### 6.12. Java 17 demo không phụ thuộc JUnit
+### 6.12. Java 17 demo without JUnit
 
-Để kiểm tra business behavior bằng javac/java ngoài Gradle test, tạo file:
+To verify business behavior with plain `javac`/`java` outside Gradle tests, create:
 
-**manual/demo/Main.java**
+**`manual/demo/Main.java`**
 
 ~~~java
 package demo;
@@ -975,9 +975,9 @@ public final class Main {
 }
 ~~~
 
-Vì thư mục **manual** không thuộc main source set mặc định, file này **không được tính vào coverage denominator của :test**. Nó chỉ là chương trình demo.
+Because the **`manual`** directory is not in the default `main` source set, this file **is not included in the `:test` coverage denominator**. It is solely a demo program.
 
-Biên dịch source main của Gradle:
+Compile Gradle's main sources:
 
 ~~~bash
 ./gradlew classes
@@ -1000,46 +1000,46 @@ javac -encoding UTF-8 -cp build\classes\java\main -d build\manual-classes manual
 java -cp "build\classes\java\main;build\manual-classes" demo.Main
 ~~~
 
-**Stdout chính xác từ Main.main:**
+**Exact stdout from `Main.main`:**
 
 ~~~text
 PASS
 FAIL
 ~~~
 
-**Quan trọng:** Chạy demo bằng java trực tiếp **không tự dùng JaCoCo agent**, nên lệnh trên **không bổ sung coverage vào test.exec**. Nếu muốn đo coverage của chương trình không phải Test task, hãy instrument JVM bằng JaCoCo hoặc dùng Gradle jacoco.applyTo trên một JavaForkOptions task đúng cách.
+**Important:** Running the demo directly with `java` **does not attach the JaCoCo agent**, so the command above **adds no coverage to `test.exec`**. To measure coverage for a non-`Test` program, instrument the JVM with JaCoCo or properly apply Gradle's `jacoco.applyTo` to a `JavaForkOptions` task.
 
-## 7. Phân biệt test report và JaCoCo report
+## 7. Distinguishing test reports from JaCoCo reports
 
-| Nguồn báo cáo | Ví dụ đường dẫn | Trả lời câu hỏi gì? |
+| Report Source | Example Path | What Question Does It Answer? |
 |---|---|---|
-| **JUnit/Gradle test XML** | build/test-results/test/TEST-demo.GradePolicyTest.xml | Bao nhiêu test methods chạy/pass/fail/skip? |
-| **Gradle test HTML** | build/reports/tests/test/index.html | Kết quả từng test và exceptions |
-| **JaCoCo execution data** | build/jacoco/test.exec | Những code probes được đánh dấu trong lúc thực thi |
-| **JaCoCo HTML** | build/reports/jacoco/test/html/index.html | Những packages/classes/lines/branches nào covered? |
-| **JaCoCo XML** | build/reports/jacoco/test/jacocoTestReport.xml | Coverage counters ở dạng structured data cho CI |
-| **Verification result** | Task :jacocoTestCoverageVerification | Coverage có đạt violationRules đã cấu hình? |
+| **JUnit/Gradle test XML** | `build/test-results/test/TEST-demo.GradePolicyTest.xml` | How many test methods ran/passed/failed/skipped? |
+| **Gradle test HTML** | `build/reports/tests/test/index.html` | Individual test outcomes and exceptions |
+| **JaCoCo execution data** | `build/jacoco/test.exec` | Which code probes were triggered during execution |
+| **JaCoCo HTML** | `build/reports/jacoco/test/html/index.html` | Which packages/classes/lines/branches are covered? |
+| **JaCoCo XML** | `build/reports/jacoco/test/jacocoTestReport.xml` | Coverage counters in structured form for CI |
+| **Verification result** | Task `:jacocoTestCoverageVerification` | Does coverage satisfy configured `violationRules`? |
 
-**Hai JUnit tests pass** có thể đi kèm **coverage 60%** hoặc **coverage 100%**, tùy chúng đi qua bytecode nào. Ngược lại, coverage 100% có thể đạt bằng tests không assert bất kỳ điều kiện nghiệp vụ quan trọng nào. Vì vậy cần ít nhất **test results + coverage metrics + review assertions**.
+**Two passing JUnit tests** can correspond to **60% coverage** or **100% coverage**, depending on which bytecode paths they traverse. Conversely, 100% coverage can be achieved by tests that assert no critical business conditions. Therefore, combine at least **test results + coverage metrics + assertion review**.
 
-### 7.1. Vì sao test task FROM-CACHE khiến QA khó kết luận?
+### 7.1. Why does a `FROM-CACHE` test task complicate QA conclusions?
 
-Nếu Test task bị FROM-CACHE, bộ kết quả và .exec tương ứng có thể được tái sử dụng. JaCoCo report có thể hợp lệ với inputs đã khóa, nhưng **nó không chứng minh tests được thực thi lại trong CI job hiện tại**.
+If the `Test` task is `FROM-CACHE`, its test results and `.exec` file may be reused. The JaCoCo report may be valid for locked inputs, yet **it does not prove tests re-executed inside the current CI job**.
 
-Khi yêu cầu **fresh test execution**, dùng --rerun/--rerun-tasks cùng --no-build-cache và xác minh test methods thực sự được chọn/không bị skip. Khi mục tiêu chỉ là **đánh giá coverage của code có inputs không đổi**, reuse có thể phù hợp và tiết kiệm thời gian.
+When requiring **fresh test execution**, pass `--rerun`/`--rerun-tasks` with `--no-build-cache` and verify test methods were actually selected and not skipped. When the goal is simply **evaluating coverage of code with unchanged inputs**, cache reuse can be appropriate and save time.
 
-**Không dùng timestamps của HTML/XML như chứng cứ duy nhất** về fresh execution; các file có thể được tạo lại/restore từ cache mà không có test methods mới.
+**Do not use HTML/XML timestamps as sole proof** of fresh execution; files can be regenerated or restored from cache without running new test methods.
 
-### 7.2. Khi test FAIL, report có được sinh không?
+### 7.2. When tests FAIL, is the report generated?
 
-Với graph **verification → report → test**, nếu test task FAIL, Gradle có thể dừng trước khi chạy report. Nếu dự án cần coverage report **ngay cả khi tests fail**, có thể:
-- Dùng task finalizer hợp lý như test.finalizedBy jacocoTestReport.
-- Chạy Gradle với --continue để các task độc lập tiếp tục khi dependencies cho phép.
-- Thiết kế pipeline thu artifacts và giữ exit status lỗi thật.
+With the **`verification → report → test`** graph, if `test` fails, Gradle may halt before running the report. If a project needs coverage reports **even when tests fail**, you can:
+- Use a suitable task finalizer such as `test.finalizedBy jacocoTestReport`.
+- Run Gradle with `--continue` so independent tasks proceed when dependencies allow.
+- Design the pipeline to collect artifacts while preserving the real non-zero exit status.
 
-**Không bật test.ignoreFailures = true chỉ để tạo report rồi tuyên bố build chất lượng PASS.** Nếu quyết định cho phép test task không fail build trong một diagnostic workflow, báo cáo phải chỉ rõ sự thật.
+**Never set `test.ignoreFailures = true` solely to generate reports and then claim quality passed.** If a diagnostic workflow allows the test task not to fail immediately, the report must clearly reflect the truth.
 
-## 8. Tách coverage theo class, package và module
+## 8. Splitting coverage by class, package, and module
 
 ### 8.1. Bundle-level thresholds
 
@@ -1056,7 +1056,7 @@ violationRules {
 }
 ~~~
 
-Ưu điểm: dễ duy trì, tính tổng. Nhược: một package rất nhiều dòng được test tốt có thể **che** một package quan trọng ít dòng không được test.
+Pros: easy to maintain, measures aggregate. Cons: a large, well-tested package can **mask** a small, critical untested package.
 
 ### 8.2. Class-level thresholds
 
@@ -1074,7 +1074,7 @@ violationRules {
 }
 ~~~
 
-Đây là snippet **minh họa** với package khác lab, dùng khi thật sự muốn mỗi class trong một nhóm đạt ngưỡng. Những utility classes không có branches có thể có counter semantics đặc biệt; không nên áp một ngưỡng branch cứng cho toàn bộ classes mà chưa xem report.
+This is an **illustrative snippet** for a package outside the lab, useful when you genuinely want every class in a group to pass a threshold. Utility classes without branches can exhibit special counter semantics; do not apply a strict branch threshold across all classes without reviewing the report first.
 
 ### 8.3. Package-level thresholds
 
@@ -1092,11 +1092,11 @@ violationRules {
 }
 ~~~
 
-Dùng khi tổ chức muốn tất cả packages có coverage cơ bản. Khi một package là generated code hoặc chỉ chứa models, cần phân tích tính hợp lý trước khi đặt ngưỡng.
+Used when an organization wants all packages to maintain baseline coverage. Where a package contains generated code or simple data models, evaluate whether the threshold makes sense first.
 
-### 8.4. Ngưỡng theo module trong multi-project
+### 8.4. Per-module thresholds in multi-project builds
 
-Một Gradle multi-project build:
+A Gradle multi-project build:
 
 ~~~text
 root
@@ -1105,20 +1105,20 @@ root
 └── app/
 ~~~
 
-Nếu mỗi subproject Java áp jacoco, mỗi project thường có:
-- **:core:test**, **:core:jacocoTestReport**, **:core:jacocoTestCoverageVerification**,
-- **:service:test**, **:service:jacocoTestReport**, **:service:jacocoTestCoverageVerification**,
-- **:app:test**, **:app:jacocoTestReport**, **:app:jacocoTestCoverageVerification**.
+If each Java subproject applies `jacoco`, each typically has:
+- **`:core:test`**, **`:core:jacocoTestReport`**, **`:core:jacocoTestCoverageVerification`**,
+- **`:service:test`**, **`:service:jacocoTestReport`**, **`:service:jacocoTestCoverageVerification`**,
+- **`:app:test`**, **`:app:jacocoTestReport`**, **`:app:jacocoTestCoverageVerification`**.
 
-**Root project không tự có coverage cho tất cả subprojects** chỉ vì root áp jacoco. Tương tự, một report ở :app không mặc nhiên gom mọi JaCoCo execution data của các tests tại :core/:service.
+**The root project does not automatically collect coverage across all subprojects** merely by applying `jacoco` at root. Similarly, a report in `:app` does not automatically merge all JaCoCo execution data from tests run in `:core`/`:service`.
 
-Có thể áp một **convention plugin** để thiết lập common rules theo nhóm module; mỗi subproject áp plugin phù hợp theo policy. Nhưng module thực thi ít logic (DTOs) và module nghiệp vụ nhiều nhánh có thể cần ngưỡng khác nhau.
+You can apply a **convention plugin** to define shared rules per module group; each subproject applies the appropriate plugin per policy. Modules with minimal logic (DTOs) and branch-heavy business modules may require different thresholds.
 
-### 8.5. Aggregated coverage không tự có từ root task
+### 8.5. Aggregated coverage does not happen automatically from a root task
 
-Gradle cung cấp core plugin **jacoco-report-aggregation** để tạo báo cáo tổng cho JVM test suites theo mô hình variant-aware/aggregation. Nó là bài toán khác với jacocoTestReport đơn dự án.
+Gradle provides the **`jacoco-report-aggregation`** core plugin to generate aggregate reports for JVM test suites using variant-aware/aggregation models. That is a different setup from single-project `jacocoTestReport`.
 
-Snippet minh họa trong project cần aggregate:
+Illustrative snippet in the project performing aggregation:
 
 ~~~groovy
 plugins {
@@ -1126,13 +1126,13 @@ plugins {
 }
 ~~~
 
-Plugin này cần được dùng đúng với JVM Test Suite/Java models và khai báo **jacocoAggregation** hoặc project dependencies thích hợp. Một số aggregations có thể tự lấy dependencies khi áp trong distribution/application project. Nó **không phải** lệnh “quét mọi build/jacoco/*.exec của mọi project”.
+This plugin must be used properly with JVM Test Suite/Java models and declare **`jacocoAggregation`** or appropriate project dependencies. Some aggregations automatically pull dependencies when applied in a distribution/application project. It is **not** a command to "scan every `build/jacoco/*.exec` across all projects".
 
-Tài liệu Gradle hiện hành nói aggregation tạo **một report cho từng test suite name** (test, integrationTest...), không tự gộp tất cả suites thành một báo cáo duy nhất. Hãy thiết kế đúng module/test suite coverage scope trước khi đặt ngưỡng tổng.
+Current Gradle documentation notes that aggregation produces **one report per test suite name** (`test`, `integrationTest`, etc.), rather than automatically merging all suites into a single report. Design the module/test-suite coverage scope carefully before setting overall thresholds.
 
-## 9. Integration test và JaCoCo data của nhiều task
+## 9. Integration tests and JaCoCo data from multiple tasks
 
-Nếu bạn có **integrationTest** kiểu Test, JaCoCo plugin có thể instrument nó như test:
+If you have an **`integrationTest`** task of type `Test`, the JaCoCo plugin can instrument it just like `test`:
 
 ~~~groovy
 tasks.named('integrationTest') {
@@ -1140,24 +1140,24 @@ tasks.named('integrationTest') {
 }
 ~~~
 
-**Snippet yêu cầu project đã có task integrationTest đăng ký đúng.** Một dự án chỉ có Java Plugin thông thường không tự có integrationTest task. Bạn phải đăng ký source set/JVM test suite/task tương ứng trước.
+**This snippet requires the project to already have an `integrationTest` task registered properly.** A project with only the plain Java Plugin does not have an `integrationTest` task by default. You must register the corresponding source set/JVM test suite/task first.
 
-Trong build có hai Test tasks:
+In a build with two `Test` tasks:
 
 ~~~text
 test            -> build/jacoco/test.exec
 integrationTest -> build/jacoco/integrationTest.exec
 ~~~
 
-Default **jacocoTestReport chỉ xử lý test suite test**, không tự gộp mọi integrationTest.exec. Nếu muốn report tổng cả hai suites **trong một project**, bạn có thể tạo custom JacocoReport task, chỉ định:
-- executionData từ **cả hai Test tasks**,
-- sourceSets main,
-- dependencies đúng với cả hai Test tasks,
-- reporting locations riêng.
+The default **`jacocoTestReport` only processes the `test` suite** and does not automatically merge `integrationTest.exec`. To create a combined report for both suites **within a single project**, register a custom `JacocoReport` task specifying:
+- `executionData` from **both `Test` tasks**,
+- `sourceSets sourceSets.main`,
+- dependencies on both `Test` tasks,
+- separate reporting output locations.
 
-### 9.1. Custom report minh họa
+### 9.1. Illustrative custom report
 
-Với task integrationTest đã tồn tại:
+Assuming an `integrationTest` task already exists:
 
 ~~~groovy
 tasks.register('combinedCoverageReport', JacocoReport) {
@@ -1173,51 +1173,51 @@ tasks.register('combinedCoverageReport', JacocoReport) {
 }
 ~~~
 
-Đây là **snippet tùy chọn**; đừng chèn vào lab một-project chỉ có test task, vì integrationTest chưa tồn tại. Hình thức executionData task collection được JaCoCoReport API hỗ trợ với các Test/JaCoCo instrumented tasks. Nếu cấu trúc project phức tạp, hãy kiểm tra file paths và execute task dependencies trước khi kết luận đã merge đúng.
+This is an **optional snippet**; do not insert it into a single-project lab that only has `test`, because `integrationTest` does not exist there. Passing task collections to `executionData` is supported by the `JacocoReport` API for `Test`/JaCoCo-instrumented tasks. In complex projects, verify file paths and task dependencies before assuming data merged properly.
 
-### 9.2. Verification phải đo cùng scope với report
+### 9.2. Verification must measure the same scope as the report
 
-Nếu combinedCoverageReport lấy test + integrationTest, nhưng jacocoTestCoverageVerification mặc định chỉ dùng **test.exec**, bạn có thể thấy:
-- Combined HTML report đạt 85%.
-- Verification trên test-only data báo 65% hoặc FAIL.
+If `combinedCoverageReport` reads `test + integrationTest` while default `jacocoTestCoverageVerification` only reads **`test.exec`**, you may see:
+- Combined HTML report shows 85%.
+- Verification on test-only data reports 65% or FAILS.
 
-Đây là **khác scope**, không phải JaCoCo tính sai. Muốn gate tổng, tạo custom JacocoCoverageVerification task dùng cùng executionData/classDirectories/sourceDirectories theo chính sách đó. Không chỉ nhìn file HTML tổng rồi cho rằng task verification mặc định áp ngưỡng cho tổng.
+This is a **scope mismatch**, not a JaCoCo calculation error. For an overall gate, create a custom `JacocoCoverageVerification` task using the same `executionData`/`classDirectories`/`sourceDirectories` per policy. Do not look at a combined HTML report and assume the default verification task enforces thresholds on the combined total.
 
-### 9.3. Dữ liệu execution của project khác
+### 9.3. Execution data from other projects
 
-Không gộp mọi .exec vào một report nếu:
-- Class files được compile từ commits khác nhau.
-- Các modules có duplicate class names/class IDs khác nhau.
-- Cùng Java class xuất hiện với versions khác nhau.
-- Tests dùng bytecode khác với classDirectories đưa vào report.
+Do not merge arbitrary `.exec` files into one report if:
+- Class files were compiled from different commits.
+- Modules have duplicate class names with different class IDs.
+- The same Java class exists in different versions.
+- Tests ran against different bytecode than the `classDirectories` passed to the report.
 
-JaCoCo cần mapping execution data với **đúng class identities**. Nếu đưa dữ liệu không tương thích, report có thể cảnh báo hoặc đánh dấu missed mặc dù các tests thực tế đã chạy.
+JaCoCo must map execution data to **exact class identities**. Incompatible data can trigger warnings or mark classes as missed even when tests actually ran.
 
-### 9.4. Chỉ muốn coverage từ unit tests?
+### 9.4. Want coverage from unit tests only?
 
-Hãy giữ **jacocoTestReport** với test task, và mô tả policy rõ ràng:
-- Unit coverage dùng làm regression signal.
-- Integration coverage là một pipeline riêng.
-- Nếu yêu cầu “tổng coverage”, cung cấp report aggregation/combined semantics đúng.
+Keep **`jacocoTestReport`** paired with `test`, and document the policy clearly:
+- Unit coverage serves as a regression signal.
+- Integration coverage runs in a separate pipeline.
+- If "total coverage" is requested, provide proper report aggregation/combined semantics.
 
-Tránh một con số không nói rõ suites mà người đọc tưởng nó đã bao gồm end-to-end tests.
+Avoid quoting a single number without naming the suites so readers do not assume it includes end-to-end tests.
 
-## 10. Exclusions: tránh làm đẹp số liệu bằng cách loại mã khó test
+## 10. Exclusions: avoid inflating numbers by dropping hard-to-test code
 
-### 10.1. Hai kiểu exclude khác nhau
+### 10.1. Different types of exclusions
 
-| Cách exclude | Tầng tác động | Hậu quả |
+| Exclusion Type | Layer Affected | Consequence |
 |---|---|---|
-| **Agent excludes** | JaCoCo Java agent không instrument classes khớp pattern | Không thu probes cho classes ấy |
-| **Report classDirectories exclusions** | Không đưa classes vào dữ liệu phân tích/report | Classes ấy không ở denominator của report/verification nếu áp giống nhau |
-| **Rule includes/excludes** | Chỉ lọc elements nào chịu rule | Report có thể vẫn hiển thị class ấy, nhưng threshold rule không đánh giá nó |
-| **Test filtering** | Chọn test cases nào chạy | Thay lượng code được thực thi, không trực tiếp lọc classes khỏi denominator |
+| **Agent `excludes`** | JaCoCo Java agent skips instrumenting matching classes | No probes collected for those classes |
+| **Report `classDirectories` exclusions** | Excludes classes from analysis/report inputs | Those classes leave the report/verification denominator if applied consistently |
+| **Rule `includes`/`excludes`** | Filters which elements a rule checks | Report may still display the class, while the threshold rule skips evaluating it |
+| **Test filtering** | Selects which test cases run | Changes how much code executes, without directly excluding classes from denominator |
 
-Nếu yêu cầu “không tính generated code vào KPI”, thường cần lọc **classDirectories** của **cả report và verification**, thay vì chỉ set agent excludes.
+If the goal is "exclude generated code from KPIs", you normally filter **`classDirectories`** on **both report and verification**, rather than setting only agent `excludes`.
 
-### 10.2. Một ví dụ report exclusion có kiểm soát
+### 10.2. Example of a controlled report exclusion
 
-Giả sử code generator sinh classes dưới package demo.generated và tổ chức quyết định không tính chúng. Mẫu minh họa (không thuộc lab gốc):
+Suppose a code generator emits classes under package `demo.generated` and the organization decides not to count them. Illustrative example (not in the original lab):
 
 ~~~groovy
 def qualityClasses = sourceSets.main.output.classesDirs
@@ -1235,304 +1235,304 @@ tasks.named('jacocoTestCoverageVerification') {
 }
 ~~~
 
-Ý nghĩa: cả report và verification dùng **cùng tập class files đã lọc**, tránh chênh lệch số liệu. Path pattern phải khớp thực tế **compiled classes directories**, không phải chỉ path của source .java.
+Meaning: both report and verification use the **exact same filtered set of class files**, avoiding metric discrepancies. Path patterns must match actual **compiled classes directories**, not just `.java` source paths.
 
-**Cẩn thận:** Quy tắc exclude ở đây có thể phải thay theo source sets, Kotlin/Android output paths hoặc generated class naming conventions. Không copy một pattern mà chưa xem các class có thật.
+**Caution:** Exclusion patterns may need adjustment for source sets, Kotlin/Android output paths, or generated class naming conventions. Never copy a pattern without inspecting the actual compiled classes.
 
-### 10.3. Chính sách exclude nên minh bạch
+### 10.3. Exclusion policies should be transparent
 
-Hợp lý để cân nhắc exclude:
-- Boilerplate/generated files mà tổ chức không kiểm soát behavior.
-- Generated API clients do tool tái sinh và được test theo một chiến lược khác.
-- Những adapter/framework glue classes thực sự không phù hợp gate riêng, có lý do review.
+Reasonable candidates for exclusion:
+- Boilerplate/generated files whose behavior the organization does not control.
+- Generated API clients regenerated by tools and tested via another strategy.
+- Specific adapter/framework glue classes unsuited for unit gates, with reviewed rationale.
 
-Không hợp lý:
-- Exclude service xử lý thanh toán vì hiện chỉ có 20% coverage.
-- Exclude toàn bộ nhánh exception vì khó test.
-- Loại riêng class bị fail khi muốn tăng KPI ngay trước release.
-- Đổi denominator mà không thông báo cho người so sánh trends.
+Unreasonable exclusions:
+- Excluding a payment-processing service because it currently has 20% coverage.
+- Excluding all exception branches because they are inconvenient to test.
+- Dropping a failing class right before release to boost KPIs.
+- Changing the denominator without notifying readers comparing historical trends.
 
-Coverage trend chỉ có ý nghĩa khi **phạm vi đo** tương đối ổn định. Một dự án nâng từ 55% lên 90% sau khi exclude 40% classes không chứng minh tăng chất lượng kiểm thử.
+Coverage trends are only meaningful when the **measurement scope** stays relatively stable. A project jumping from 55% to 90% after excluding 40% of its classes proves nothing about improved test quality.
 
-## 11. Report XML trong CI và code quality platforms
+## 11. XML reports in CI and code quality platforms
 
-### 11.1. Thu HTML và XML như build artifacts
+### 11.1. Collecting HTML and XML as build artifacts
 
-Một CI job có thể chạy:
+A CI job can run:
 
 ~~~bash
 ./gradlew clean check --console=plain
 ~~~
 
-Khi cấu hình check → coverage verification → report → test:
-- Nếu pass, có test results và coverage outputs.
-- Nếu coverage threshold fail, report được sinh trước để lưu artifact, miễn tests thành công.
-- CI phải lưu **exit code của check**, không chỉ upload HTML.
-- CI nên archive **build/reports/jacoco/test/html/** và **build/reports/jacoco/test/jacocoTestReport.xml** cùng unit test reports.
+With `check → coverage verification → report → test`:
+- On pass, test results and coverage outputs are produced.
+- On coverage threshold failure, the report is generated beforehand for archiving, provided tests passed.
+- CI must preserve **`check`'s exit code**, not just upload HTML.
+- CI should archive **`build/reports/jacoco/test/html/`** and **`build/reports/jacoco/test/jacocoTestReport.xml`** alongside unit test reports.
 
-**Đừng cấu hình CI chỉ chạy ./gradlew test rồi kết luận ngưỡng đã được áp**. Với mẫu bài lab, test không tự gọi report/verification.
+**Do not configure CI to run only `./gradlew test` and conclude thresholds were enforced.** In the lab configuration, `test` does not automatically trigger reporting or verification.
 
-### 11.2. SonarQube và XML ingestion
+### 11.2. SonarQube and XML ingestion
 
-Các nền tảng như SonarQube/quality dashboards có thể nhập **JaCoCo XML**. Ví dụ thuộc tính thường dùng của SonarQube:
+Platforms like SonarQube/quality dashboards can ingest **JaCoCo XML**. Typical SonarQube property example:
 
 ~~~properties
 sonar.coverage.jacoco.xmlReportPaths=build/reports/jacoco/test/jacocoTestReport.xml
 ~~~
 
-Đây là **snippet cấu hình công cụ phân tích**, không phải một trường cấu hình bắt buộc trong build.gradle của lab. Tên thuộc tính/đường dẫn cần đối chiếu với phiên bản tool đang sử dụng. **JaCoCo .exec không phải XML**; các integration hiện đại thường cần XML.
+This is an **analysis tool configuration snippet**, not a mandatory setting inside the lab's `build.gradle`. Verify exact property names and paths against the version of the tool in use. **JaCoCo `.exec` is not XML**; modern integrations generally require XML.
 
-Nếu project là multi-module:
-- Có thể cần nhiều XML paths hoặc một aggregate XML phù hợp.
-- Report của mỗi module phải khớp compiled class/source files của module.
-- Không cho cùng một XML vào nhiều module rồi mong công cụ hiểu scope tự động.
+For multi-module projects:
+- Multiple XML paths or an appropriate aggregate XML may be needed.
+- Each module's report must match that module's compiled classes and source files.
+- Do not feed the same XML into multiple modules expecting the tool to infer scopes automatically.
 
-### 11.3. Coverage gate Gradle khác quality gate của dịch vụ ngoài
+### 11.3. Gradle coverage gates differ from external service quality gates
 
-**jacocoTestCoverageVerification**: Gradle kiểm ngưỡng trực tiếp bằng JaCoCo rule trong build.
+**`jacocoTestCoverageVerification`**: Gradle checks thresholds directly using JaCoCo rules inside the build.
 
-**SonarQube quality gate hoặc CI dashboard**: hệ thống bên ngoài có thể áp chính sách riêng, bao gồm coverage trên **new code**, code smells, duplication, security, tests hoặc metrics khác.
+**SonarQube quality gate or CI dashboard**: external systems may enforce their own policies, including coverage on **new code**, code smells, duplication, security, tests, or other metrics.
 
-Hai gate này có thể đặt thresholds khác nhau và báo kết quả khác nhau. Chọn một **nguồn chính sách rõ ràng**, tránh bắt developer debug hai số 80% với denominators/scope không giống nhau mà không giải thích.
+These two gates can set different thresholds and produce different results. Establish one **clear policy source**, avoiding forcing developers to debug two "80%" figures computed over different denominators/scopes without explanation.
 
-### 11.4. Cần test report và coverage report song song
+### 11.4. Test reports and coverage reports are both needed
 
-Một release gate có thể yêu cầu:
-- 100% unit test cases được chọn chạy thành công.
-- BUNDLE line coverage ≥80%.
-- BRANCH coverage ≥70%.
-- Không có critical quality violations.
-- Integration tests quan trọng pass trên môi trường phù hợp.
+A release gate may require:
+- 100% of selected unit test cases passing.
+- `BUNDLE` line coverage ≥80%.
+- `BRANCH` coverage ≥70%.
+- Zero critical quality violations.
+- Critical integration tests passing in an appropriate environment.
 
-Đừng lấy line coverage 80% thay tiêu chí “unit tests phải pass”. Coverage là **một tín hiệu bổ sung**, không thay assertion correctness.
+Do not substitute 80% line coverage for "unit tests must pass". Coverage is a **complementary signal**, not a replacement for assertion correctness.
 
-### 11.5. Khi report FAIL nhưng vẫn muốn giữ artifact
+### 11.5. Preserving artifacts when verification fails
 
-Nếu task verification FAIL sau khi report được sinh, CI nên thu thập report trong bước **always** hoặc tương đương theo CI platform. Không xóa build outputs trước khi archive. Bạn có thể đẩy artifact lưu tạm, nhưng giữ job status **FAILED**. Report dùng để điều tra, không phải lý do bỏ qua gate.
+If the verification task fails after generating the report, CI should collect the report in an **`always`** step (or platform equivalent). Never delete build outputs before archiving. You can upload temporary artifacts while keeping the job status **`FAILED`**. Reports exist for investigation, not as an excuse to bypass the gate.
 
-## 12. Những lỗi JaCoCo thường gặp và cách xử lý
+## 12. Common JaCoCo issues and how to fix them
 
-### Lỗi 1 — Chạy test thành công nhưng không có HTML coverage
+### Issue 1 — Tests pass yet no HTML coverage exists
 
-**Nguyên nhân:** Chỉ chạy test; jacocoTestReport không tự được lên lịch. Hoặc report task chưa có execution data.
+**Cause:** Only `test` was run; `jacocoTestReport` was not scheduled automatically. Or the report task lacked execution data.
 
-**Cách sửa:** Chạy ./gradlew jacocoTestReport, thiết lập dependsOn test, kiểm tra build/jacoco/test.exec và task outcomes. Bật html.required nếu dự án đã tắt HTML.
+**Fix:** Run `./gradlew jacocoTestReport`, set `dependsOn test`, and inspect `build/jacoco/test.exec` and task outcomes. Enable `html.required` if HTML was disabled.
 
-### Lỗi 2 — Chạy check không kiểm tra ngưỡng
+### Issue 2 — Running `check` does not check thresholds
 
-**Nguyên nhân:** Mặc định jacocoTestCoverageVerification không tự là dependency của check.
+**Cause:** By default `jacocoTestCoverageVerification` is not a dependency of `check`.
 
-**Cách sửa:** Cấu hình check.dependsOn jacocoTestCoverageVerification; đồng thời bảo đảm verification có execution data và rules thực sự được định nghĩa.
+**Fix:** Configure `check.dependsOn jacocoTestCoverageVerification`; also ensure verification has execution data and rules are actually defined.
 
-### Lỗi 3 — Có HTML/XML nhưng gate không FAIL khi coverage thấp
+### Issue 3 — HTML/XML exist yet the gate never fails on low coverage
 
-**Nguyên nhân:** Report không phải verification; chưa có violationRules hoặc verification task không chạy.
+**Cause:** Reporting is not verification; `violationRules` are missing or the verification task did not run.
 
-**Cách sửa:** Thiết lập counter/value/minimum đúng, chạy jacocoTestCoverageVerification hoặc check được nối task graph. Kiểm tra selected rule element và classDirectories.
+**Fix:** Configure `counter`/`value`/`minimum` properly and run `jacocoTestCoverageVerification` or a wired `check`. Inspect rule elements and `classDirectories`.
 
-### Lỗi 4 — Đặt minimum = 80 thay vì 0.80
+### Issue 4 — Setting `minimum = 80` instead of `0.80`
 
-**Nguyên nhân:** COVEREDRATIO là tỷ lệ từ 0.0 đến 1.0, không phải số phần trăm 0–100.
+**Cause:** `COVEREDRATIO` is a ratio from `0.0` to `1.0`, not a percentage from `0`–`100`.
 
-**Cách sửa:** Dùng minimum = 0.80 cho 80%. Không dùng 80 trừ khi cấu hình kiểu/giá trị thực sự hỗ trợ notation khác và đã xác minh.
+**Fix:** Use `minimum = 0.80` for 80%. Do not use `80` unless the property type/configuration actually supports another notation and has been verified.
 
-### Lỗi 5 — Nhầm LINE coverage và BRANCH coverage
+### Issue 5 — Confusing `LINE` coverage with `BRANCH` coverage
 
-**Nguyên nhân:** Một dòng if có thể được thực thi, nhưng chưa chạy cả true và false branches.
+**Cause:** An `if` line may execute without running both true and false branches.
 
-**Cách sửa:** Xem hai counters độc lập; viết test cho case boundary/invalid/else chứ không chỉ gọi method một lần.
+**Fix:** Track both counters independently; write boundary/invalid/else test cases instead of calling the method once.
 
-### Lỗi 6 — File test.exec thiếu hoặc kích thước 0
+### Issue 6 — `test.exec` missing or 0 bytes
 
-**Nguyên nhân có thể:** Test không được chạy, không có test classes, JaCoCo agent bị disabled, test worker crash trước khi dump data, sai destination path hoặc report đọc sai file.
+**Possible causes:** Tests did not run, no test classes exist, JaCoCo agent disabled, test worker crashed before dumping data, wrong destination path, or report reading the wrong file.
 
-**Cách sửa:** Xem task :test outcome, test reports, JacocoTaskExtension.enabled/destinationFile, Gradle logs. Khi cần xác nhận fresh run, dùng --rerun-tasks --no-build-cache.
+**Fix:** Inspect `:test` outcome, test reports, `JacocoTaskExtension.enabled`/`destinationFile`, and Gradle logs. To confirm a fresh run, use `--rerun-tasks --no-build-cache`.
 
-### Lỗi 7 — Coverage 0% mặc dù test methods đã chạy
+### Issue 7 — 0% coverage despite test methods running
 
-**Nguyên nhân có thể:** execution data và class files không khớp; class loaders/proxies thay đổi bytecode; report trỏ nhầm classDirectories; test thực thi một phiên bản library khác.
+**Possible causes:** Execution data and class files mismatch; classloaders/proxies altered bytecode; report points to wrong `classDirectories`; tests executed a different library version.
 
-**Cách sửa:** Mở HTML Sessions page kiểm tra class IDs; xác nhận Gradle Test task và JacocoReport đọc đúng outputs từ cùng build/source commit.
+**Fix:** Open the HTML Sessions page to inspect class IDs; ensure Gradle `Test` and `JacocoReport` read outputs from the same build/source commit.
 
-### Lỗi 8 — Source HTML không được tô màu
+### Issue 8 — HTML source is not highlighted
 
-**Nguyên nhân:** Thiếu Java line debug information hoặc sourceDirectories không khớp đường dẫn class/package.
+**Cause:** Missing Java line debug information or `sourceDirectories` mismatch with class/package paths.
 
-**Cách sửa:** Compile class files với debug info, cấu hình source root đúng, kiểm tra JaCoCo FAQ và report. Không tự thay phần trăm để che vấn đề hiển thị.
+**Fix:** Compile classes with debug info, configure proper source roots, and check the JaCoCo FAQ and report. Never alter percentages to hide display issues.
 
-### Lỗi 9 — Ngưỡng CLASS fail nhưng BUNDLE pass
+### Issue 9 — `CLASS` threshold fails while `BUNDLE` passes
 
-**Nguyên nhân:** BUNDLE là tỷ lệ tổng còn CLASS được áp cho từng class. Một class yếu có thể bị các classes tốt che trong tổng.
+**Cause:** `BUNDLE` measures the aggregate ratio while `CLASS` applies per class. A weak class can be masked by strong classes in the bundle total.
 
-**Cách sửa:** Chọn policy đúng mức rủi ro, review excludes/included elements. Không coi kết quả khác nhau là lỗi của JaCoCo.
+**Fix:** Select policy appropriate to risk and review `excludes`/included elements. Do not treat the difference as a JaCoCo bug.
 
-### Lỗi 10 — Chỉ thấy violation đầu tiên
+### Issue 10 — Only the first violation is shown
 
-**Nguyên nhân:** JaCoCo violation reporting có thể chỉ báo lỗi đầu tiên.
+**Cause:** JaCoCo violation reporting may halt at and report only the first violation.
 
-**Cách sửa:** Dùng HTML/XML để xem các class/branch chưa covered, tách rules hoặc nâng test quality rồi chạy lại verification.
+**Fix:** Use HTML/XML to view all uncovered classes/branches, refine rules or improve test quality, and re-run verification.
 
-### Lỗi 11 — Task FROM-CACHE nhưng team bảo tests mới chạy
+### Issue 11 — Task is `FROM-CACHE` yet team believes tests just ran
 
-**Nguyên nhân:** Gradle reused task outputs. .exec và coverage report có thể hợp lệ nhưng không chứng minh có fresh JUnit execution.
+**Cause:** Gradle reused task outputs. `.exec` and coverage reports may be valid, yet do not prove fresh JUnit execution.
 
-**Cách sửa:** Ghi nhận task outcomes rõ ràng; khi cần kiểm tra thời điểm hiện tại, rerun task thật và xác minh test events mới.
+**Fix:** Report task outcomes clearly; when current-time verification is needed, force a real re-run and verify fresh test events.
 
-### Lỗi 12 — integrationTest không xuất hiện trong report
+### Issue 12 — `integrationTest` missing from reports
 
-**Nguyên nhân:** Mặc định jacocoTestReport gắn với test suite test, không tự gộp integrationTest.exec.
+**Cause:** Default `jacocoTestReport` binds to the `test` suite and does not automatically merge `integrationTest.exec`.
 
-**Cách sửa:** Tạo combined JacocoReport/JacocoCoverageVerification có cùng executionData/scope hoặc dùng aggregation plugin theo suite names.
+**Fix:** Create a combined `JacocoReport`/`JacocoCoverageVerification` sharing `executionData`/scope or use the aggregation plugin per suite name.
 
-### Lỗi 13 — Multi-project root báo coverage thấp bất thường
+### Issue 13 — Multi-project root reports unusually low coverage
 
-**Nguyên nhân:** Root report chỉ đo một project, thiếu data các modules, class directories sai hoặc có duplicate versions.
+**Cause:** Root report measures only one project, lacks module data, uses wrong class directories, or has duplicate versions.
 
-**Cách sửa:** Dùng jacoco-report-aggregation đúng variant/project dependencies, hoặc generate reports từng module rồi tổng hợp bằng công cụ phù hợp; xác định scope trước khi so metrics.
+**Fix:** Use `jacoco-report-aggregation` with proper variant/project dependencies, or generate per-module reports and aggregate with an appropriate tool; verify scope before comparing metrics.
 
-### Lỗi 14 — Report và verification có % khác nhau
+### Issue 14 — Report and verification show different percentages
 
-**Nguyên nhân:** Hai task dùng khác executionData/classDirectories, exclusions, filtered elements hoặc thresholds đo counters khác nhau.
+**Cause:** The two tasks use different `executionData`/`classDirectories`, exclusions, filtered elements, or thresholds over different counters.
 
-**Cách sửa:** Đối chiếu cả ba input groups và rule element/counter; bảo đảm policy đo đúng cùng tập mã.
+**Fix:** Align all three input groups and rule elements/counters; ensure policy measures the exact same code set.
 
-### Lỗi 15 — Exclude generated code mà coverage tăng đột ngột
+### Issue 15 — Coverage jumps suddenly after excluding generated code
 
-**Nguyên nhân:** Mẫu số coverage giảm; đây là thay đổi phạm vi tính, không phải nhất thiết viết thêm tests.
+**Cause:** Coverage denominator shrank; this is a scope change, not necessarily new tests written.
 
-**Cách sửa:** Công bố policy excludes, giữ các rules đồng bộ và chú thích khi so sánh trends.
+**Fix:** Publish exclusion policies, keep rules synchronized, and annotate trend comparisons.
 
-### Lỗi 16 — JaCoCo instrumentation lỗi sau khi nâng JDK
+### Issue 16 — JaCoCo instrumentation fails after upgrading JDK
 
-**Nguyên nhân:** JaCoCo version cũ có thể chưa hỗ trợ bytecode class-file format hoặc các tính năng Java mới.
+**Cause:** An older JaCoCo version may not yet support the newer bytecode class-file format or Java features.
 
-**Cách sửa:** Kiểm tra JaCoCo changelog/compatibility, nâng toolVersion tương thích rồi chạy lại; đừng thay plugin ID core tùy tiện bằng một external version.
+**Fix:** Check the JaCoCo changelog/compatibility matrix, upgrade `toolVersion` accordingly, and re-run; do not arbitrarily replace the core plugin ID with an external version.
 
-### Lỗi 17 — Report sinh nhưng Gradle task được đánh dấu NO-SOURCE/SKIPPED
+### Issue 17 — Report exists yet Gradle marks the task `NO-SOURCE`/`SKIPPED`
 
-**Nguyên nhân:** Không có execution data, test classes hoặc inputs phù hợp, task condition không được thỏa.
+**Cause:** Missing execution data, test classes, or valid inputs, or a task condition evaluated false.
 
-**Cách sửa:** Kiểm tra task graph và trạng thái ở từng giai đoạn test → report → verification; không công bố quality gate PASS nếu verification chưa thực thi.
+**Fix:** Inspect the task graph and status at each stage `test → report → verification`; never claim the quality gate passed if verification did not execute.
 
-### Lỗi 18 — Coverage data bị trộn giữa các commits
+### Issue 18 — Coverage data mixed across commits
 
-**Nguyên nhân:** Dùng .exec từ test run khác với compiled classes hiện tại; class IDs mismatch.
+**Cause:** Using `.exec` from one test run against compiled classes from another commit; class IDs mismatch.
 
-**Cách sửa:** Sinh test data và report từ cùng source/compiled artifacts trong pipeline có kiểm soát; bỏ data cũ không tương thích, tránh copy .exec tùy tiện.
+**Fix:** Generate test data and reports from the same sources/compiled artifacts inside a controlled pipeline; discard incompatible stale data and avoid copying `.exec` arbitrarily.
 
-### Lỗi 19 — Không có branch coverage trong class không chứa if/switch
+### Issue 19 — No branch coverage in a class without `if`/`switch`
 
-**Nguyên nhân:** BRANCH counter đo những quyết định bytecode cụ thể, không có nghĩa mỗi class luôn có branches.
+**Cause:** The `BRANCH` counter measures specific bytecode decisions; not every class contains branches.
 
-**Cách sửa:** Không ép branch ratio của class không có branches theo cách thiếu ý nghĩa; chọn BUNDLE/PACKAGE policies hoặc phân loại classes.
+**Fix:** Do not enforce meaningless branch ratios on branchless classes; use `BUNDLE`/`PACKAGE` policies or categorize classes.
 
-### Lỗi 20 — Thay ngưỡng 100% rồi thêm test nhưng gate vẫn fail
+### Issue 20 — Raised threshold to 100%, added tests, yet gate still fails
 
-**Nguyên nhân có thể:** Còn branch chưa covered, generated class trong scope, compiler bytecode có nhánh bổ sung, test filter không chọn case mới, .exec/cache cũ, hoặc verification đang đọc khác classDirectories.
+**Possible causes:** Another uncovered branch remains, a generated class is in scope, compiler bytecode emitted an extra branch, test filters excluded the new case, stale `.exec`/cache was reused, or verification reads different `classDirectories`.
 
-**Cách sửa:** Đọc HTML/XML theo class/counter, chạy tests mới thật, xác nhận report regenerated và điều chỉnh **đúng tests**. Không giảm ngưỡng mù chỉ để build xanh.
+**Fix:** Inspect HTML/XML by class/counter, run the new tests genuinely, confirm reports regenerated, and fix **the tests themselves**. Never lower thresholds blindly just for a green build.
 
-## 13. Checklist triển khai trong dự án thật
+## 13. Production implementation checklist
 
-1. Đã áp **java/java-library** và **jacoco** vào đúng subproject?
-2. JaCoCo **toolVersion** có phù hợp JDK/Gradle của CI?
-3. Test framework dependencies/JUnit Platform có cấu hình đúng không?
-4. Task **test** có thực thi thật khi cần fresh data không?
-5. JaCoCo execution data file có đúng path và gắn với test task tương ứng?
-6. Report task có **dependsOn test** hoặc task ordering hợp lệ?
-7. HTML/XML required flags có đúng và file được sinh trong CI?
-8. classDirectories/sourceDirectories có khớp compiled classes và sources được test?
-9. Verification task có rules và đọc đúng executionData?
-10. **check** đã dependsOn verification khi coverage là bắt buộc?
-11. Ngưỡng dùng COVEREDRATIO từ 0 đến 1, không nhầm %?
-12. Counter LINE/BRANCH/INSTRUCTION đúng theo KPI cần đo?
-13. Element BUNDLE/CLASS/PACKAGE đúng phạm vi tổ chức?
-14. Exclusions có lý do review, không cố giấu business logic chưa test?
-15. Report và verification có thống nhất scope/exclusions không?
-16. Multi-project/tests suites đã được aggregate theo mô hình phù hợp?
-17. CI có archive HTML/XML/test report khi gate FAIL không?
-18. Có ghi rõ task cache hits/UP-TO-DATE vs fresh tests không?
-19. Tests có assertions tốt và edge cases quan trọng, không chỉ coverage 100%?
-20. Team có xem biến động coverage theo **cùng denominator** và giữ gate trong version control không?
+1. Applied **`java`/`java-library`** and **`jacoco`** to the appropriate subprojects?
+2. Is JaCoCo **`toolVersion`** compatible with CI's JDK and Gradle?
+3. Are test framework dependencies and JUnit Platform configured properly?
+4. Does **`test`** actually execute when fresh data is required?
+5. Is the JaCoCo execution data file at the right path and tied to the right test task?
+6. Does the report task have **`dependsOn test`** or valid task ordering?
+7. Are HTML/XML `required` flags set properly and files generated in CI?
+8. Do `classDirectories`/`sourceDirectories` match compiled classes and tested sources?
+9. Does the verification task define rules and read the right `executionData`?
+10. Does **`check`** `dependsOn` verification when coverage is mandatory?
+11. Do thresholds use `COVEREDRATIO` from 0 to 1, rather than percentages?
+12. Do counters (`LINE`/`BRANCH`/`INSTRUCTION`) match the intended KPI?
+13. Does element (`BUNDLE`/`CLASS`/`PACKAGE`) match organizational scope?
+14. Are exclusions reviewed with rationale rather than hiding untested business logic?
+15. Do report and verification share identical scope and exclusions?
+16. Are multi-project builds and test suites aggregated using the appropriate model?
+17. Does CI archive HTML/XML/test reports when the gate FAILS?
+18. Are task cache hits/`UP-TO-DATE` distinguished from fresh test executions?
+19. Do tests have strong assertions and critical edge cases rather than merely chasing 100% coverage?
+20. Does the team track coverage trends over **a consistent denominator** and keep gates under version control?
 
-## 14. Bài tập và câu hỏi tự kiểm tra
+## 14. Exercises and self-check questions
 
-**Bài 1.** Có thể tạo HTML coverage chỉ bằng execution data .exec, không có .class files không?
+**Exercise 1.** Can an HTML coverage report be generated from `.exec` execution data alone, without `.class` files?
 
-**Bài 2.** Khi chỉ chạy ./gradlew test, Gradle có bắt buộc tạo HTML JacocoTestReport không?
+**Exercise 2.** When running only `./gradlew test`, is Gradle guaranteed to generate the `JacocoTestReport` HTML?
 
-**Bài 3.** Tại sao report.dependsOn(test) không đồng nghĩa tests luôn chạy mới trong CI job?
+**Exercise 3.** Why does `report.dependsOn(test)` not mean tests always execute afresh in a CI job?
 
-**Bài 4.** jacocoTestCoverageVerification có tự chạy khi gọi check theo mặc định không? Phải làm gì nếu muốn bắt buộc?
+**Exercise 4.** Does `jacocoTestCoverageVerification` run automatically when invoking `check` by default? What must be done to enforce it?
 
-**Bài 5.** Rule minimum = 0.80 với LINE COVEREDRATIO nghĩa là bao nhiêu phần trăm?
+**Exercise 5.** What percentage does `minimum = 0.80` with `LINE` `COVEREDRATIO` represent?
 
-**Bài 6.** BUNDLE LINE 80% có bảo đảm mỗi class đều LINE 80% không?
+**Exercise 6.** Does 80% `BUNDLE` `LINE` guarantee every individual class reaches 80% `LINE`?
 
-**Bài 7.** LINE và BRANCH coverage khác nhau thế nào với if/else?
+**Exercise 7.** How do `LINE` and `BRANCH` coverage differ for an `if/else` statement?
 
-**Bài 8.** Vì sao một test không có assertion vẫn có thể làm JaCoCo coverage tăng?
+**Exercise 8.** Why can a test with zero assertions still increase JaCoCo coverage?
 
-**Bài 9.** File build/jacoco/test.exec có thể chứng minh tests chạy hôm nay khi :test FROM-CACHE không?
+**Exercise 9.** Can `build/jacoco/test.exec` prove tests ran today when `:test` was `FROM-CACHE`?
 
-**Bài 10.** Trong bài lab, hai tests 80 và 20 đã cover cả hai kết quả PASS/FAIL. Vì sao BRANCH 100% chưa chắc đạt?
+**Exercise 10.** In the lab, two tests (`80` and `20`) already cover both `PASS` and `FAIL` results. Why is 100% `BRANCH` not yet reached?
 
-**Bài 11.** Hai test cases nào cần thêm trong lab để cover input validation score <0 và score >100?
+**Exercise 11.** Which two test cases must be added in the lab to cover `score < 0` and `score > 100` validation?
 
-**Bài 12.** Trường hợp JacocoTestReport HTML đạt 90% nhưng JacocoCoverageVerification báo FAIL 75%, bạn sẽ kiểm tra điều gì trước?
+**Exercise 12.** If `JacocoTestReport` HTML shows 90% while `JacocoCoverageVerification` fails reporting 75%, what should you inspect first?
 
-**Bài 13.** Custom integrationTest task có data integrationTest.exec. Default jacocoTestReport có tự gộp file ấy không?
+**Exercise 13.** A custom `integrationTest` task produces `integrationTest.exec`. Does default `jacocoTestReport` automatically merge that file?
 
-**Bài 14.** Nếu report classDirectories exclude generated code nhưng verification không exclude, hai kết quả có thể khác nhau không?
+**Exercise 14.** If report `classDirectories` exclude generated code while verification does not exclude it, can the two results diverge?
 
-**Bài 15.** Một project không có branch nào. Có phù hợp bắt mọi class BRANCH 100% không?
+**Exercise 15.** A project has no branches at all. Is it appropriate to require 100% `BRANCH` on every class?
 
-**Bài 16.** JaCoCo count constructors và static initializers trong những counters nào?
+**Exercise 16.** In which counters can JaCoCo count constructors and static initializers?
 
-**Bài 17.** Vì sao thay JDK/JaCoCo version có thể làm tỉ lệ lines/instructions thay đổi dù source giống nhau?
+**Exercise 17.** Why can changing JDK or JaCoCo versions alter line/instruction percentages even for identical source code?
 
-**Bài 18.** Muốn công cụ CI phân tích code quality đọc report, HTML hay XML thường là lựa chọn phù hợp hơn?
+**Exercise 18.** When a CI code quality analyzer needs to ingest coverage reports, is HTML or XML typically the right choice?
 
-**Bài 19.** Nếu muốn kiểm tra ngưỡng cho **mỗi class**, element phải đặt thế nào?
+**Exercise 19.** To enforce a threshold for **every individual class**, how should `element` be set?
 
-**Bài 20.** Tại sao một rule có minimum=0.50 không có nghĩa project có chất lượng 50%?
+**Exercise 20.** Why does a rule with `minimum = 0.50` not mean the project has "50% quality"?
 
-### Gợi ý đáp án
+### Suggested answers
 
-1. **Không.** Cần .class bytecode phù hợp; sources giúp map/tô màu lines.
-2. **Không.** Mặc định jacocoTestReport không phải phần bắt buộc của test.
-3. Test task vẫn có thể UP-TO-DATE/FROM-CACHE, không gọi JUnit mới.
-4. **Không tự động**; thêm check.dependsOn jacocoTestCoverageVerification.
+1. **No.** Matching `.class` bytecode is required; sources enable line mapping and highlighting.
+2. **No.** By default `jacocoTestReport` is not automatically triggered by `test`.
+3. The `test` task can still be `UP-TO-DATE`/`FROM-CACHE` without invoking JUnit afresh.
+4. **Not automatically**; add `check.dependsOn jacocoTestCoverageVerification`.
 5. **80%**.
-6. **Không.** BUNDLE tính tổng; từng class có thể thấp hơn.
-7. LINE quan sát source lines có instructions được chạy; BRANCH quan sát đường true/false/switch, một line có thể chỉ covered một nhánh.
-8. JaCoCo đo execution, không đánh giá độ mạnh của assertion.
-9. **Không.** .exec có thể là output cũ hoặc được cache phục hồi.
-10. Validation cho -1 và 101 chưa được thực thi, còn branches chưa covered.
-11. Thêm assertThrows cho classify(-1) và classify(101).
-12. Kiểm tra **counter, element, executionData, classDirectories, exclusions và test suite scope** có giống nhau không.
-13. **Không**; cần combined report hoặc aggregation đúng suite.
-14. **Có**; denominator khác, policy khác.
-15. **Thường không**; branch counter có thể không áp dụng cho class ấy.
-16. Chúng có thể được tính trong **METHOD/CLASS** và INSTRUCTION/LINE nếu có bytecode tương ứng.
-17. Bytecode/line mapping khác nhau, JaCoCo instrumentation/counters có thể thay đổi theo JDK/compiler version.
-18. **XML** cho machine ingestion; HTML để người đọc xem.
-19. **element = 'CLASS'**.
-20. Coverage chỉ phản ánh phần code được thực thi dưới những test inputs, không đo mức độ đúng đắn, assertions, security, concurrency hoặc behavior coverage.
+6. **No.** `BUNDLE` calculates the overall aggregate; individual classes may be lower.
+7. `LINE` tracks source lines with executed instructions; `BRANCH` tracks true/false/`switch` paths, so a line may cover only one branch.
+8. JaCoCo measures execution, not assertion strength.
+9. **No.** `.exec` can be a leftover output or restored from cache.
+10. Validation for `-1` and `101` was not executed, leaving branches uncovered.
+11. Add `assertThrows` tests for `classify(-1)` and `classify(101)`.
+12. Check whether **`counter`, `element`, `executionData`, `classDirectories`, exclusions, and test suite scope** match.
+13. **No**; a combined report or suite-aware aggregation is required.
+14. **Yes**; different denominators yield different policies.
+15. **Usually no**; the branch counter may not apply to those classes.
+16. They can be counted in **`METHOD`/`CLASS`** as well as `INSTRUCTION`/`LINE` where corresponding bytecode exists.
+17. Bytecode/line mappings and JaCoCo instrumentation/counters can shift across JDK/compiler versions.
+18. **XML** for machine ingestion; HTML for human readers.
+19. **`element = 'CLASS'`**.
+20. Coverage only reflects code executed under given test inputs; it does not measure correctness, assertions, security, concurrency, or behavioral completeness.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Gradle User Manual — The JaCoCo Plugin](https://docs.gradle.org/current/userguide/jacoco_plugin.html): plugin, agent, jacocoTestReport, jacocoTestCoverageVerification, default wiring và violationRules.
-- [Gradle DSL — JacocoReport](https://docs.gradle.org/current/dsl/org.gradle.testing.jacoco.tasks.JacocoReport.html): executionData, classDirectories, sourceDirectories và reports.
-- [Gradle DSL — JacocoCoverageVerification](https://docs.gradle.org/current/dsl/org.gradle.testing.jacoco.tasks.JacocoCoverageVerification.html): violationRules và ngưỡng kiểm tra.
-- [Gradle API — JacocoTaskExtension](https://docs.gradle.org/current/javadoc/org/gradle/testing/jacoco/plugins/JacocoTaskExtension.html): agent destinationFile, includes/excludes, dumpOnExit.
-- [Gradle User Manual — JaCoCo Report Aggregation](https://docs.gradle.org/current/userguide/jacoco_report_aggregation_plugin.html): aggregation theo JVM test suite và project variants.
-- [Gradle User Manual — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): Java Test task, JUnit Platform, test results, rerun/skip semantics.
-- [Gradle User Manual — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): UP-TO-DATE/FROM-CACHE, cacheable Test/JacocoReport tasks.
-- [JaCoCo Official Documentation — Coverage Counters](https://www.jacoco.org/jacoco/trunk/doc/counters.html): LINE/BRANCH/INSTRUCTION/METHOD/CLASS/COMPLEXITY definitions.
-- [JaCoCo Official Documentation — Report Checks](https://www.jacoco.org/jacoco/trunk/doc/ant.html): rule elements, counters, ratio/count values và thresholds.
+- [Gradle User Manual — The JaCoCo Plugin](https://docs.gradle.org/current/userguide/jacoco_plugin.html): plugin, agent, `jacocoTestReport`, `jacocoTestCoverageVerification`, default wiring, and `violationRules`.
+- [Gradle DSL — JacocoReport](https://docs.gradle.org/current/dsl/org.gradle.testing.jacoco.tasks.JacocoReport.html): `executionData`, `classDirectories`, `sourceDirectories`, and reports.
+- [Gradle DSL — JacocoCoverageVerification](https://docs.gradle.org/current/dsl/org.gradle.testing.jacoco.tasks.JacocoCoverageVerification.html): `violationRules` and threshold checks.
+- [Gradle API — JacocoTaskExtension](https://docs.gradle.org/current/javadoc/org/gradle/testing/jacoco/plugins/JacocoTaskExtension.html): agent `destinationFile`, `includes`/`excludes`, `dumpOnExit`.
+- [Gradle User Manual — JaCoCo Report Aggregation](https://docs.gradle.org/current/userguide/jacoco_report_aggregation_plugin.html): aggregation by JVM test suite and project variants.
+- [Gradle User Manual — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): Java `Test` task, JUnit Platform, test results, rerun/skip semantics.
+- [Gradle User Manual — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): `UP-TO-DATE`/`FROM-CACHE`, cacheable `Test`/`JacocoReport` tasks.
+- [JaCoCo Official Documentation — Coverage Counters](https://www.jacoco.org/jacoco/trunk/doc/counters.html): `LINE`/`BRANCH`/`INSTRUCTION`/`METHOD`/`CLASS`/`COMPLEXITY` definitions.
+- [JaCoCo Official Documentation — Report Checks](https://www.jacoco.org/jacoco/trunk/doc/ant.html): rule elements, counters, ratio/count values, and thresholds.
 - [JaCoCo Official Documentation — FAQ](https://www.jacoco.org/jacoco/trunk/doc/faq.html): debug symbols, matching classes, source highlighting.
-- [JaCoCo Official Documentation — Class IDs](https://www.jacoco.org/jacoco/trunk/doc/classids.html): class-file mismatch và coverage 0% bất thường.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): JUnit Jupiter @Test, assertEquals, assertThrows.
+- [JaCoCo Official Documentation — Class IDs](https://www.jacoco.org/jacoco/trunk/doc/classids.html): class-file mismatch and unexpected 0% coverage.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): JUnit Jupiter `@Test`, `assertEquals`, `assertThrows`.
 
-**Ghi nhớ:** **test** chạy Java/JUnit với JaCoCo agent và tạo **.exec**; **jacocoTestReport** phân tích data/classes/sources thành HTML/XML/CSV; **jacocoTestCoverageVerification** thực thi ngưỡng coverage. **Report không tự chạy test; verification không tự nằm trong check** — hãy nối task graph rõ ràng. Dùng đúng **counter, element, minimum và class scope**, test các nhánh quan trọng, tránh exclusions làm sai mẫu số, và không đánh đồng coverage cao với assertions đúng hoặc chất lượng phần mềm đã được bảo đảm.
+**Takeaway:** **`test`** runs Java/JUnit with the JaCoCo agent and writes **`.exec`**; **`jacocoTestReport`** analyzes data/classes/sources into HTML/XML/CSV; **`jacocoTestCoverageVerification`** enforces coverage thresholds. **Reports do not run tests automatically; verification is not included in `check` automatically** — wire the task graph explicitly. Use the right **counter, element, minimum, and class scope**, test critical branches, avoid denominator-skewing exclusions, and never equate high coverage with accurate assertions or guaranteed software quality.

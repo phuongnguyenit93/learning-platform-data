@@ -1,23 +1,23 @@
-# Khi nào cần chia một dự án thành nhiều mô-đun build
+# When to Split a Project into Multiple Build Modules
 
-Một dự án Java có thể bắt đầu với một mô-đun duy nhất: mã nguồn, tài nguyên, kiểm thử và cấu hình build cùng nằm trong một project. Khi dự án lớn dần, nhiều phần của hệ thống có thể có trách nhiệm, dependency, nhịp thay đổi và cách kiểm thử khác nhau. Khi đó, chia dự án thành nhiều mô-đun build có thể giúp kiểm soát phụ thuộc, tái sử dụng thành phần và tổ chức quy trình phát triển tốt hơn.
+A Java project can start with a single module: source code, resources, tests, and build configuration all live in one project. As the project grows, different parts of the system may take on different responsibilities, dependencies, rates of change, and testing approaches. At that point, splitting the project into multiple build modules can help control dependencies, reuse components, and organize the development workflow more effectively.
 
-Tuy nhiên, nhiều mô-đun không tự động làm dự án tốt hơn. Mỗi mô-đun mới tạo thêm cấu hình, ranh giới dependency, quy tắc version, bước build và chi phí phối hợp. Nếu chỉ chia theo số lượng package hoặc theo cảm giác rằng dự án đã lớn, hệ thống có thể trở nên khó hiểu hơn mà không có lợi ích thực tế.
+However, more modules do not automatically make a project better. Every new module adds configuration, dependency boundaries, versioning rules, build steps, and coordination overhead. If you split purely by package count or based on a vague feeling that the project has become large, the system can become harder to understand without delivering real benefits.
 
-Quyết định nên dựa trên những vấn đề mà cấu trúc hiện tại đang gây ra: các phần có cần được build và kiểm thử độc lập không, có ranh giới trách nhiệm rõ ràng không, có thể tái sử dụng hoặc phát hành riêng không, và chi phí phối hợp giữa các phần có đáng kể không. Bài học này trình bày các dấu hiệu, lợi ích, đánh đổi và cách chuyển từ một mô-đun sang nhiều mô-đun với Maven hoặc Gradle.
+The decision should be based on concrete problems caused by the current structure: whether parts need to be built and tested independently, whether they have clear responsibility boundaries, whether they can be reused or released separately, and whether coordination overhead between parts is significant. This lesson covers the signs, benefits, trade-offs, and how to transition from a single module to multiple modules with Maven or Gradle.
 
-## 1. Mô-đun build là gì?
+## 1. What Is a Build Module?
 
-Mô-đun build là một đơn vị được công cụ build nhận diện và quản lý riêng. Tùy công cụ, nó có thể có:
+A build module is a unit recognized and managed separately by the build tool. Depending on the tool, it can have:
 
-- Mã nguồn và tài nguyên riêng.
-- Dependency trực tiếp và bắc cầu riêng.
-- Cấu hình compiler, test và đóng gói riêng.
-- Tập tác vụ build riêng.
-- Artifact đầu ra riêng, chẳng hạn JAR.
-- Các mô-đun khác phụ thuộc vào nó.
+- Its own source code and resources.
+- Its own direct and transitive dependencies.
+- Its own compiler, test, and packaging configuration.
+- Its own set of build tasks.
+- Its own output artifact, such as a JAR.
+- Other modules depending on it.
 
-Ví dụ một ứng dụng có thể được chia thành:
+For example, an application can be split into:
 
     product-system/
       domain/
@@ -25,36 +25,36 @@ Ví dụ một ứng dụng có thể được chia thành:
       web/
       infrastructure/
 
-Mỗi thư mục có thể là một mô-đun build. Mô-đun domain chứa các quy tắc nghiệp vụ cốt lõi; application điều phối use case; web cung cấp HTTP API; infrastructure triển khai truy cập cơ sở dữ liệu hoặc dịch vụ ngoài.
+Each directory can be a build module. The `domain` module contains core business rules; `application` orchestrates use cases; `web` provides the HTTP API; `infrastructure` implements database or external service access.
 
-Mô-đun build có ranh giới rõ ràng về mã nguồn và dependency. Nó không chỉ là một thư mục con hoặc package Java.
+A build module has explicit boundaries for source code and dependencies. It is not merely a subdirectory or a Java package.
 
-### Phân biệt package, mô-đun build và Java module
+### Distinguishing Packages, Build Modules, and Java Modules
 
-Ba khái niệm thường bị nhầm lẫn:
+Three concepts are often confused:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| Package Java | Nhóm lớp và kiểu theo namespace, ví dụ com.example.domain. |
-| Mô-đun build | Đơn vị Maven/Gradle có cấu hình, dependency và đầu ra build riêng. |
-| Java Platform Module System (JPMS) | Hệ thống module ở cấp ngôn ngữ/runtime, thường khai báo bằng module-info.java. |
+| Java package | Groups classes and types by namespace, e.g., `com.example.domain`. |
+| Build module | A Maven/Gradle unit with its own configuration, dependencies, and build outputs. |
+| Java Platform Module System (JPMS) | A language/runtime-level module system, typically declared using `module-info.java`. |
 
-Một mô-đun Maven hoặc Gradle không bắt buộc phải là một JPMS module. Có thể chia build thành nhiều mô-đun mà vẫn đóng gói các lớp theo package truyền thống trên classpath. Ngược lại, một mô-đun build có thể chứa nhiều package Java.
+A Maven or Gradle module does not have to be a JPMS module. You can split a build into multiple modules while still packaging classes in traditional packages on the classpath. Conversely, a single build module can contain many Java packages.
 
-Việc chia mô-đun build là quyết định về cấu trúc phát triển và build. Việc dùng JPMS là quyết định bổ sung về module system, khả năng đọc (readability), exports và encapsulation ở runtime/compile time.
+Splitting build modules is a decision about development and build structure. Using JPMS is an additional decision about the module system, readability, exports, and encapsulation at runtime/compile time.
 
-## 2. Khi một mô-đun duy nhất vẫn là lựa chọn tốt
+## 2. When a Single Module Is Still a Good Choice
 
-Một mô-đun đơn giản thường là lựa chọn phù hợp khi:
+A single module is usually the right choice when:
 
-- Dự án còn nhỏ hoặc có một nhóm chức năng liên kết chặt chẽ.
-- Các phần luôn được thay đổi, build và phát hành cùng nhau.
-- Dependency giữa các phần đơn giản và dễ hiểu.
-- Thời gian build vẫn đáp ứng nhu cầu của nhóm.
-- Một bộ kiểm thử chung đủ để xác nhận hành vi.
-- Chưa có nhu cầu tái sử dụng một phần của dự án ở ứng dụng khác.
+- The project is still small or consists of a tightly coupled set of features.
+- The parts are always changed, built, and released together.
+- Dependencies between parts are simple and easy to understand.
+- Build time still meets the team's needs.
+- A single shared test suite is sufficient to verify behavior.
+- There is no need yet to reuse part of the project in another application.
 
-Ví dụ một ứng dụng nội bộ có vài màn hình, một lớp service, một lớp repository và một database có thể được tổ chức tốt bằng package:
+For example, an internal application with a few screens, one service layer, one repository layer, and one database can be well organized using packages:
 
     src/main/java/
       com/example/controller/
@@ -62,61 +62,61 @@ Ví dụ một ứng dụng nội bộ có vài màn hình, một lớp service,
       com/example/repository/
       com/example/model/
 
-Việc tách thành bốn mô-đun build chỉ để mỗi package có một thư mục riêng có thể làm tăng cấu hình mà không tạo ra ranh giới có ý nghĩa. Các phần vẫn cần thay đổi cùng nhau, phụ thuộc qua lại và được triển khai như một ứng dụng duy nhất.
+Splitting into four build modules just so each package gets its own directory can increase configuration without creating meaningful boundaries. The parts still need to change together, depend on one another, and be deployed as a single application.
 
-Không cần đặt mục tiêu có nhiều mô-đun. Cấu trúc build nên phản ánh nhu cầu thực tế của dự án.
+There is no need to aim for having many modules. The build structure should reflect the actual needs of the project.
 
-## 3. Những dấu hiệu cho thấy nên cân nhắc tách mô-đun
+## 3. Signs That You Should Consider Splitting Modules
 
-Không có một ngưỡng cố định về số dòng mã, số lớp hoặc thời gian build để quyết định. Nên xem xét nhiều dấu hiệu cùng lúc.
+There is no fixed threshold for lines of code, number of classes, or build duration to make the decision. You should look at multiple signs together.
 
-### Các phần có trách nhiệm khác nhau và ranh giới ổn định
+### Parts Have Different Responsibilities and Stable Boundaries
 
-Một phần có thể đại diện cho một năng lực nghiệp vụ hoặc một lớp kiến trúc có API tương đối rõ. Ví dụ:
+A part may represent a business capability or an architectural layer with a relatively clear API. For example:
 
-- domain model và quy tắc nghiệp vụ;
-- ứng dụng hoặc use case;
-- adapter HTTP hoặc giao diện người dùng;
-- adapter cơ sở dữ liệu;
-- thư viện dùng chung cho nhiều ứng dụng.
+- Domain model and business rules;
+- Application or use cases;
+- HTTP adapter or user interface;
+- Database adapter;
+- A library shared across multiple applications.
 
-Nếu các phần có thể được mô tả bằng một hợp đồng dependency rõ ràng, chúng có tiềm năng trở thành mô-đun.
+If the parts can be described by a clear dependency contract, they are strong candidates to become modules.
 
-### Nhiều thành phần cần dùng chung một thư viện nội bộ
+### Multiple Components Need to Share an Internal Library
 
-Giả sử hai ứng dụng cùng sử dụng quy tắc tính giá. Nếu mã nguồn quy tắc nằm bên trong một ứng dụng, ứng dụng còn lại có thể phải sao chép mã hoặc phụ thuộc vào cấu trúc không phù hợp. Tách phần quy tắc thành một thư viện riêng cho phép cả hai phụ thuộc vào cùng một artifact.
+Suppose two applications both use pricing rules. If the rule code lives inside one application, the other application may have to duplicate the code or depend on an inappropriate structure. Extracting the rules into a separate library allows both to depend on the same artifact.
 
-Điều này chỉ có lợi khi thư viện có API ổn định và thật sự được tái sử dụng. Không nên tạo một mô-đun chỉ để chứa vài hàm tiện ích chưa có ranh giới rõ ràng.
+This is only beneficial when the library has a stable API and is genuinely reused. Do not create a module just to hold a few utility functions that lack a clear boundary.
 
-### Build hoặc kiểm thử toàn bộ dự án quá tốn thời gian
+### Building or Testing the Entire Project Takes Too Long
 
-Trong dự án lớn, một thay đổi nhỏ có thể kích hoạt biên dịch và kiểm thử rất nhiều phần không liên quan. Mô-đun có dependency được mô tả chính xác có thể giúp build chỉ thực hiện những tác vụ cần thiết.
+In a large project, a small change can trigger compilation and testing of many unrelated parts. Modules with accurately modeled dependencies can help the build execute only the necessary tasks.
 
-Tách mô-đun không tự động bảo đảm build nhanh hơn. Nếu mọi mô-đun đều phụ thuộc lẫn nhau, một thay đổi nhỏ vẫn lan tới gần như toàn bộ đồ thị. Lợi ích xuất hiện khi ranh giới dependency cho phép cô lập công việc.
+Splitting modules does not automatically guarantee faster builds. If every module depends on every other module, a small change still propagates across nearly the entire graph. The benefit appears when dependency boundaries allow work to be isolated.
 
-### Các phần có nhịp thay đổi hoặc người sở hữu khác nhau
+### Parts Have Different Rates of Change or Owners
 
-Một nhóm có thể sở hữu thư viện domain, nhóm khác sở hữu adapter tích hợp. Nếu các phần có API rõ và ít thay đổi chéo, mô-đun riêng có thể giúp review, kiểm thử và kiểm soát thay đổi.
+One team may own the domain library, while another owns integration adapters. If the parts have clear APIs and few cross-cutting changes, separate modules can help with review, testing, and change control.
 
-Sự khác biệt về người sở hữu chỉ là một tín hiệu. Nếu hai nhóm vẫn phải chỉnh sửa cùng một tập lớp trong mỗi thay đổi, việc tách build có thể không giải quyết được sự phụ thuộc tổ chức.
+Differences in ownership are only one signal. If two teams still have to edit the same set of classes for every change, splitting the build may not solve the organizational coupling.
 
-### Cần phát hành hoặc triển khai một phần riêng
+### Need to Release or Deploy a Part Separately
 
-Một thư viện có thể có vòng đời version và phát hành riêng với ứng dụng sử dụng nó. Mô-đun riêng giúp tạo artifact độc lập, khai báo dependency và xuất bản lên repository.
+A library may have its own version and release lifecycle separate from the application that uses it. A separate module helps produce an independent artifact, declare dependencies, and publish to a repository.
 
-Nếu toàn bộ hệ thống luôn được triển khai cùng nhau, không cần phát hành độc lập và không có nhu cầu tái sử dụng, một build nhiều mô-đun nội bộ có thể đủ; không nhất thiết phải chia thành nhiều repository hoặc nhiều pipeline.
+If the entire system is always deployed together, does not need independent releases, and has no reuse requirements, an internal multi-module build may be sufficient; it is not necessarily required to split into multiple repositories or multiple pipelines.
 
-### Cần cô lập dependency hoặc môi trường
+### Need to Isolate Dependencies or Environments
 
-Một adapter có thể cần thư viện JDBC, client cloud hoặc SDK đặc thù. Mã domain không cần những thư viện đó. Tách mô-đun giúp giữ dependency ở đúng khu vực và giảm nguy cơ các thư viện hạ tầng lan vào classpath của phần nghiệp vụ.
+An adapter may require a JDBC library, cloud client, or specialized SDK. Domain code does not need those libraries. Splitting modules helps keep dependencies in their proper area and reduces the risk of infrastructure libraries leaking into the business logic classpath.
 
-Đây là lợi ích đáng kể khi muốn giữ API cốt lõi nhỏ, giảm coupling và làm cho các lớp dễ kiểm thử hơn.
+This is a significant benefit when you want to keep the core API small, reduce coupling, and make classes easier to test.
 
-## 4. Lợi ích thực tế của nhiều mô-đun
+## 4. Practical Benefits of Multiple Modules
 
-### Ranh giới dependency rõ hơn
+### Clearer Dependency Boundaries
 
-Khi một mô-đun chỉ khai báo dependency cần thiết, build có thể thể hiện phần nào được phép sử dụng phần nào. Ví dụ:
+When a module declares only the dependencies it needs, the build can express which part is allowed to use which other part. For example:
 
     web
       |
@@ -131,48 +131,48 @@ Khi một mô-đun chỉ khai báo dependency cần thiết, build có thể th�
       v
     application / domain API
 
-Hướng phụ thuộc cần được thiết kế theo kiến trúc. Nếu domain không cần biết web framework hoặc database driver, domain không nên phụ thuộc vào mô-đun web hay infrastructure.
+Dependency direction should be designed according to the architecture. If `domain` does not need to know about the web framework or database driver, `domain` should not depend on the `web` or `infrastructure` modules.
 
-### Tái sử dụng artifact
+### Artifact Reuse
 
-Một mô-đun thư viện có thể được sử dụng từ nhiều ứng dụng trong cùng build hoặc được publish để dự án khác tiêu thụ. Các ứng dụng dùng cùng artifact thay vì sao chép mã nguồn.
+A library module can be used by multiple applications in the same build or published for other projects to consume. Applications use the same artifact instead of copying source code.
 
-### Kiểm thử và build theo phạm vi
+### Scoped Testing and Building
 
-Có thể chạy test của một mô-đun hoặc build một mô-đun cùng các dependency cần thiết. Điều này hữu ích khi phát triển một phần độc lập.
+You can run tests for a single module or build a module along with its required dependencies. This is useful when developing a part independently.
 
-### Tách cấu hình và dependency
+### Separating Configuration and Dependencies
 
-Mô-đun web có thể khai báo framework HTTP; mô-đun infrastructure khai báo driver database; mô-đun domain chỉ phụ thuộc vào những thư viện thực sự cần. Điều này giúp classpath gọn và làm rõ dependency nào thuộc trách nhiệm nào.
+The `web` module can declare the HTTP framework; the `infrastructure` module declares the database driver; the `domain` module depends only on the libraries it actually needs. This keeps the classpath lean and clarifies which dependency belongs to which responsibility.
 
-### Tổ chức phát hành
+### Release Organization
 
-Một thư viện có thể có version, changelog và artifact riêng. Các ứng dụng có thể nâng cấp thư viện theo lịch phù hợp thay vì phải lấy toàn bộ repository.
+A library can have its own version, changelog, and artifact. Applications can upgrade the library on an appropriate schedule instead of having to pull the entire repository.
 
-## 5. Những chi phí và rủi ro khi tách mô-đun
+## 5. Costs and Risks of Splitting Modules
 
-Mỗi mô-đun mới tạo ra một ranh giới cần duy trì. Các chi phí thường gặp:
+Every new module creates a boundary that must be maintained. Common costs include:
 
-- Thêm cấu hình Maven POM hoặc Gradle build script.
-- Quản lý version plugin, compiler và dependency dùng chung.
-- Thiết kế API công khai giữa các mô-đun.
-- Tổ chức kiểm thử tích hợp qua ranh giới mô-đun.
-- Quản lý artifact, repository và quy trình publish nếu phát hành riêng.
-- Điều tra lỗi dependency và thứ tự build phức tạp hơn.
-- Phối hợp thay đổi khi API giữa các mô-đun thay đổi.
-- Cấu hình IDE, CI và công cụ phân tích cho nhiều project.
+- More Maven POM or Gradle build script configuration.
+- Managing shared plugin, compiler, and dependency versions.
+- Designing public APIs between modules.
+- Organizing integration tests across module boundaries.
+- Managing artifacts, repositories, and publishing workflows if released separately.
+- Investigating dependency errors and more complex build ordering.
+- Coordinating changes when APIs between modules change.
+- Configuring IDEs, CI, and analysis tools for multiple projects.
 
-Nếu mô-đun quá nhỏ, người phát triển phải chuyển qua lại nhiều build file, nhưng không đạt được khả năng cô lập thực sự. Nếu mô-đun quá lớn, ranh giới vẫn mờ và lợi ích tách biệt không rõ.
+If modules are too small, developers have to jump back and forth across many build files without achieving real isolation. If modules are too large, boundaries remain blurry and the benefits of separation are unclear.
 
-Một dấu hiệu của thiết kế chưa tốt là các mô-đun phụ thuộc vòng, phải truy cập lớp nội bộ của nhau hoặc thường xuyên sửa đồng thời nhiều mô-đun chỉ để hoàn thành một thay đổi nhỏ.
+A sign of poor design is modules having circular dependencies, accessing each other's internal classes, or frequently requiring simultaneous edits across many modules just to complete a small change.
 
-## 6. Chọn ranh giới mô-đun theo trách nhiệm và dependency
+## 6. Choosing Module Boundaries by Responsibility and Dependencies
 
-Ranh giới tốt thường xuất phát từ một trách nhiệm hoặc năng lực có thể mô tả rõ, thay vì một quy tắc chia đều số lượng lớp.
+Good boundaries usually come from a clearly describable responsibility or capability, rather than a rule about dividing the number of classes evenly.
 
-### Tách theo lớp kiến trúc
+### Splitting by Architectural Layer
 
-Ví dụ:
+For example:
 
     shop/
       domain/
@@ -180,16 +180,16 @@ Ví dụ:
       infrastructure/
       web/
 
-- domain chứa entity, value object và quy tắc nghiệp vụ.
-- application chứa use case và điều phối nghiệp vụ.
-- infrastructure triển khai lưu trữ, messaging và kết nối hệ thống ngoài.
-- web chứa controller, request/response model và cấu hình HTTP.
+- `domain` contains entities, value objects, and business rules.
+- `application` contains use cases and business orchestration.
+- `infrastructure` implements persistence, messaging, and external system connections.
+- `web` contains controllers, request/response models, and HTTP configuration.
 
-Cấu trúc này có thể phù hợp khi các lớp kiến trúc có dependency và kiểm thử riêng. Tuy nhiên, nếu mỗi lớp chỉ có một vài lớp mỏng và luôn thay đổi cùng nhau, việc tách thành mô-đun riêng có thể chưa cần thiết.
+This structure can work well when architectural layers have distinct dependencies and tests. However, if each layer has only a few thin classes and always changes together, splitting into separate modules may not be necessary yet.
 
-### Tách theo năng lực nghiệp vụ
+### Splitting by Business Capability
 
-Với hệ thống lớn, có thể tách theo business capability:
+For large systems, you can split by business capability:
 
     commerce/
       catalog/
@@ -197,70 +197,70 @@ Với hệ thống lớn, có thể tách theo business capability:
       payment/
       shipping/
 
-Mỗi năng lực có thể chứa các package hoặc mô-đun con theo nhu cầu. Cách này giúp ranh giới phản ánh ngôn ngữ và quy tắc nghiệp vụ.
+Each capability can contain packages or submodules as needed. This approach helps boundaries reflect business language and rules.
 
-Không nên tách quá sớm thành hàng chục mô-đun chỉ vì sơ đồ kiến trúc có nhiều ô. Hãy bắt đầu từ các ranh giới có API rõ và có nhu cầu build/reuse/test độc lập.
+Do not split prematurely into dozens of modules just because an architecture diagram has many boxes. Start with boundaries that have clear APIs and a need for independent building, reuse, or testing.
 
-### Tách thư viện dùng chung
+### Splitting Shared Libraries
 
-Một thư viện nội bộ có thể được tách khi:
+An internal library can be split out when:
 
-- Có nhiều consumer thực sự.
-- API ổn định và có thể được version hóa.
-- Có thể kiểm thử độc lập.
-- Không phụ thuộc vào ứng dụng cụ thể đang sử dụng nó.
+- It has multiple real consumers.
+- Its API is stable and can be versioned.
+- It can be tested independently.
+- It does not depend on a specific application using it.
 
-Tránh tạo một mô-đun common hoặc utils chứa mọi thứ không biết đặt ở đâu. Mô-đun dùng chung quá rộng thường trở thành điểm phụ thuộc của toàn bộ hệ thống và khó thay đổi.
+Avoid creating a `common` or `utils` module that holds everything you do not know where else to put. An overly broad shared module often becomes a dependency bottleneck for the entire system and is hard to change.
 
-## 7. Thiết kế hướng phụ thuộc và tránh chu trình
+## 7. Designing Dependency Direction and Avoiding Cycles
 
-Một build nhiều mô-đun nên tạo thành đồ thị dependency có hướng và không có chu trình. Nếu A phụ thuộc B, B không nên phụ thuộc ngược lại A.
+A multi-module build should form a directed acyclic dependency graph. If A depends on B, B should not depend back on A.
 
-Ví dụ hợp lý:
+A sensible example:
 
     web -----> application -----> domain
                   ^
                   |
     infrastructure
 
-Ví dụ có chu trình:
+Example with a cycle:
 
     module-a -----> module-b
        ^               |
        |_______________|
 
-Chu trình làm cho thứ tự build không thể xác định theo cách thông thường và thường cho thấy trách nhiệm hoặc API chưa được phân chia hợp lý.
+Cycles make it impossible to determine build order in the normal way and usually indicate that responsibilities or APIs have not been partitioned properly.
 
-Khi hai mô-đun cần dùng chung một kiểu dữ liệu, có thể:
+When two modules need to share a data type, you can:
 
-- Đưa hợp đồng ổn định vào mô-đun API nhỏ hơn.
-- Chuyển kiểu dữ liệu về mô-đun domain phù hợp.
-- Đảo hướng dependency thông qua interface.
-- Gộp hai mô-đun nếu chúng thực sự không thể thay đổi độc lập.
+- Move the stable contract into a smaller API module.
+- Move the data type to the appropriate domain module.
+- Invert the dependency direction through an interface.
+- Merge the two modules if they truly cannot change independently.
 
-Không nên tạo mô-đun API chỉ để phá chu trình nếu nó chỉ chuyển tiếp mọi lớp nội bộ. Mô-đun đó cần thể hiện hợp đồng có ý nghĩa.
+Do not create an API module just to break a cycle if it merely forwards every internal class. That module needs to represent a meaningful contract.
 
-## 8. Khi nào cần mô-đun build độc lập và khi nào chỉ cần package?
+## 8. When Do You Need an Independent Build Module vs. Just a Package?
 
-Một số câu hỏi giúp phân biệt:
+Several questions help distinguish them:
 
-| Nhu cầu | Package có thể đủ? | Mô-đun build có lợi ích rõ? |
+| Need | Is a package enough? | Does a build module have clear benefits? |
 | --- | --- | --- |
-| Chỉ muốn nhóm lớp theo chức năng | Có | Thường chưa cần |
-| Muốn ẩn package và tổ chức namespace | Có | Có thể, nhưng không bắt buộc |
-| Cần dependency riêng và classpath riêng | Không đủ | Có |
-| Cần build/test một phần cùng dependency của nó | Không đủ | Có |
-| Cần tạo JAR riêng để nhiều ứng dụng dùng | Không đủ | Có |
-| Cần version và publish độc lập | Không đủ | Có |
-| Các phần luôn thay đổi và phát hành cùng nhau | Thường đủ | Chỉ khi có lý do khác |
+| Only want to group classes by feature | Yes | Usually not needed yet |
+| Want to hide packages and organize namespaces | Yes | Possible, but not required |
+| Need separate dependencies and a separate classpath | Not enough | Yes |
+| Need to build/test one part with its dependencies | Not enough | Yes |
+| Need to produce a separate JAR for multiple applications | Not enough | Yes |
+| Need independent versioning and publishing | Not enough | Yes |
+| Parts always change and release together | Usually enough | Only if there is another reason |
 
-Package là công cụ tổ chức mã nguồn bên trong mô-đun. Mô-đun build tạo ranh giới cho cấu hình và dependency. Có thể dùng cả hai cùng lúc.
+A package is a tool for organizing source code inside a module. A build module creates boundaries for configuration and dependencies. You can use both at the same time.
 
-## 9. Cấu trúc nhiều mô-đun với Maven
+## 9. Multi-Module Structure with Maven
 
-Maven hỗ trợ multi-module build bằng một POM cha có packaging **pom** và phần **modules**.
+Maven supports multi-module builds using a parent POM with `pom` packaging and a `modules` section.
 
-Ví dụ:
+For example:
 
     shop/
       pom.xml
@@ -274,7 +274,7 @@ Ví dụ:
         pom.xml
         src/main/java/
 
-POM gốc:
+Root POM:
 
     <project>
         <modelVersion>4.0.0</modelVersion>
@@ -290,7 +290,7 @@ POM gốc:
         </modules>
     </project>
 
-Mỗi mô-đun con có POM riêng và có thể kế thừa parent:
+Each child module has its own POM and can inherit from the parent:
 
     <parent>
         <groupId>com.example.shop</groupId>
@@ -301,7 +301,7 @@ Mỗi mô-đun con có POM riêng và có thể kế thừa parent:
 
     <artifactId>application</artifactId>
 
-Nếu application phụ thuộc domain:
+If `application` depends on `domain`:
 
     <dependencies>
         <dependency>
@@ -311,25 +311,25 @@ Nếu application phụ thuộc domain:
         </dependency>
     </dependencies>
 
-Trong Maven reactor, các mô-đun được xây dựng theo thứ tự phụ thuộc. Khi gọi build ở root, Maven có thể xác định thứ tự phù hợp thay vì chỉ theo thứ tự thư mục.
+In the Maven reactor, modules are built in dependency order. When invoking a build at the root, Maven can determine the appropriate order rather than just following directory order.
 
-Một số lệnh hữu ích:
+Some useful commands:
 
     mvn clean verify
     mvn -pl application -am test
     mvn -pl web -am package
 
-- **-pl** chọn một hoặc nhiều project.
-- **-am** build thêm các project mà project được chọn phụ thuộc.
-- **clean verify** chạy lifecycle phù hợp cho toàn bộ reactor.
+- **-pl** selects one or more projects.
+- **-am** also builds the projects that the selected project depends on.
+- **clean verify** runs the appropriate lifecycle for the entire reactor.
 
-Parent POM và aggregator POM có thể là cùng một tệp, nhưng hai vai trò này khác nhau: aggregator tập hợp mô-đun để build; parent cung cấp cấu hình được kế thừa. Một dự án có thể dùng cùng một POM cho cả hai hoặc tách vai trò khi cấu trúc phức tạp.
+A parent POM and an aggregator POM can be the same file, but these two roles are different: an aggregator groups modules to build together; a parent provides inherited configuration. A project can use the same POM for both or separate the roles when the structure becomes complex.
 
-## 10. Cấu trúc nhiều mô-đun với Gradle
+## 10. Multi-Module Structure with Gradle
 
-Gradle multi-project build xác định các project trong settings.gradle hoặc settings.gradle.kts.
+A Gradle multi-project build defines projects in `settings.gradle` or `settings.gradle.kts`.
 
-Ví dụ cấu trúc:
+Example structure:
 
     shop/
       settings.gradle
@@ -344,12 +344,12 @@ Ví dụ cấu trúc:
         build.gradle
         src/main/java/
 
-Tệp settings.gradle:
+The `settings.gradle` file:
 
     rootProject.name = 'shop'
     include 'domain', 'application', 'web'
 
-Tệp build.gradle ở root có thể khai báo plugin hoặc cấu hình dùng chung:
+The root `build.gradle` file can declare shared plugins or configuration:
 
     plugins {
         id 'base'
@@ -361,7 +361,7 @@ Tệp build.gradle ở root có thể khai báo plugin hoặc cấu hình dùng 
         }
     }
 
-Mô-đun application khai báo dependency tới domain:
+The `application` module declares a dependency on `domain`:
 
     plugins {
         id 'java-library'
@@ -371,7 +371,7 @@ Mô-đun application khai báo dependency tới domain:
         implementation project(':domain')
     }
 
-Mô-đun web có thể phụ thuộc application:
+The `web` module can depend on `application`:
 
     plugins {
         id 'application'
@@ -381,28 +381,28 @@ Mô-đun web có thể phụ thuộc application:
         implementation project(':application')
     }
 
-Gradle tạo project dependency và task graph tương ứng. Khi chạy:
+Gradle creates the corresponding project dependencies and task graph. When running:
 
     ./gradlew :application:test
 
-Gradle có thể build các project dependency cần thiết trước khi thực hiện test của application.
+Gradle can build the necessary project dependencies before running the tests for `application`.
 
-Một số lệnh hữu ích:
+Some useful commands:
 
     ./gradlew projects
     ./gradlew :domain:build
     ./gradlew :web:build
     ./gradlew build
 
-Task path đầy đủ giúp xác định project cụ thể. Trên Windows có thể dùng gradlew.bat.
+Full task paths help specify an exact project. On Windows, you can use `gradlew.bat`.
 
-## 11. Dùng java-library hay application cho mô-đun?
+## 11. Using java-library or application for a Module?
 
-Trong Gradle, plugin **java-library** phù hợp với mô-đun tạo thư viện Java. Plugin này cung cấp cấu hình API và implementation để thể hiện dependency được công khai cho consumer hay chỉ dùng nội bộ.
+In Gradle, the **java-library** plugin is suited for modules that produce a Java library. This plugin provides `api` and `implementation` configurations to express whether a dependency is exposed to consumers or used only internally.
 
-Plugin **application** phù hợp với mô-đun ứng dụng có entry point và có thể chạy bằng task run. Nó áp dụng các khả năng của Java plugin và bổ sung cấu hình ứng dụng.
+The **application** plugin is suited for an application module that has an entry point and can be run with the `run` task. It applies the capabilities of the Java plugin and adds application configuration.
 
-Ví dụ:
+For example:
 
     plugins {
         id 'java-library'
@@ -413,156 +413,156 @@ Ví dụ:
         implementation 'com.example:internal-helper:2.0'
     }
 
-Dependency **api** có thể được đưa vào compile classpath của consumer thông qua API công khai; **implementation** được giữ nội bộ hơn và không tự lan vào compile classpath của consumer theo cùng cách. Chọn đúng cấu hình giúp giảm dependency bị lộ và giảm recompilation không cần thiết ở consumer.
+An **api** dependency can be placed on the consumer's compile classpath through the public API; **implementation** is kept more internal and does not propagate onto the consumer's compile classpath in the same way. Choosing the right configuration helps reduce exposed dependencies and avoid unnecessary recompilation in consumers.
 
-Với Maven, dependency scope và cấu trúc POM quyết định dependency được truyền tiếp như thế nào. Cần xác định thư viện nào là một phần của API công khai và thư viện nào chỉ là implementation detail.
+With Maven, dependency scopes and POM structure determine how dependencies are propagated transitively. You need to identify which libraries are part of the public API and which are merely implementation details.
 
-## 12. Chia mô-đun để tăng tốc build: điều kiện cần
+## 12. Splitting Modules to Speed Up Builds: Necessary Conditions
 
-Nhiều mô-đun có thể hỗ trợ incremental build và chạy song song, nhưng không phải cứ chia nhỏ là build nhanh hơn.
+Multiple modules can support incremental builds and parallel execution, but splitting smaller does not always make builds faster.
 
-Lợi ích có thể xuất hiện khi:
+Benefits can appear when:
 
-- Thay đổi trong một mô-đun không làm thay đổi API mà nhiều mô-đun khác dùng.
-- Dependency graph chính xác, không có phụ thuộc không cần thiết.
-- Mô-đun có đầu vào và đầu ra được khai báo tốt.
-- Có thể chạy task độc lập song song.
-- Các kiểm thử nặng được tách theo phạm vi phù hợp.
-- Build cache có thể tái sử dụng kết quả của các mô-đun không đổi.
+- Changes in one module do not alter an API used by many other modules.
+- The dependency graph is accurate, without unnecessary dependencies.
+- Modules have well-declared inputs and outputs.
+- Independent tasks can run in parallel.
+- Heavy tests are isolated to appropriate scopes.
+- The build cache can reuse results from unchanged modules.
 
-Ngược lại, nếu một mô-đun common bị thay đổi liên tục và mọi mô-đun đều phụ thuộc vào nó, mỗi thay đổi có thể làm phần lớn build chạy lại. Nếu các mô-đun phụ thuộc chéo, khả năng chạy song song giảm và đồ thị khó hiểu hơn.
+Conversely, if a `common` module changes constantly and every module depends on it, each change can cause most of the build to re-run. If modules cross-depend on each other, parallelism decreases and the graph becomes harder to understand.
 
-Hãy đo thời gian build trước và sau khi tách. So sánh các kịch bản:
+Measure build times before and after splitting. Compare scenarios:
 
-- Build sạch toàn bộ.
-- Build tăng dần sau một thay đổi nhỏ.
-- Chỉ chạy test của mô-đun đang phát triển.
-- Build CI trên máy sạch.
-- Build khi có cache và khi không có cache.
+- Full clean build.
+- Incremental build after a small change.
+- Running tests only for the module under development.
+- CI build on a clean machine.
+- Build with cache vs. without cache.
 
-Số liệu này cho biết việc tách mô-đun có giải quyết đúng nút thắt hay không.
+These metrics show whether splitting modules actually addresses the bottleneck.
 
-## 13. Tách mô-đun có giúp triển khai độc lập không?
+## 13. Does Splitting Modules Enable Independent Deployment?
 
-Một mô-đun build riêng không đồng nghĩa với một dịch vụ triển khai độc lập.
+A separate build module does not automatically mean an independently deployable service.
 
-Ví dụ, domain, application, web và infrastructure có thể được đóng gói vào cùng một ứng dụng web. Chúng là các mô-đun build riêng nhưng được phát hành như một artifact hoặc một container duy nhất.
+For example, `domain`, `application`, `web`, and `infrastructure` can be packaged into the same web application. They are separate build modules but are released as a single artifact or container.
 
-Ngược lại, nếu một thành phần được triển khai như một dịch vụ riêng, nó có thể cần:
+Conversely, if a component is deployed as a separate service, it may need:
 
-- Artifact và version riêng.
-- API giao tiếp rõ ràng.
-- Cấu hình runtime riêng.
-- Pipeline kiểm thử và phát hành riêng.
-- Quản lý tương thích giữa consumer và provider.
+- Its own artifact and version.
+- A clear communication API.
+- Its own runtime configuration.
+- Its own testing and release pipeline.
+- Compatibility management between consumer and provider.
 
-Chia mô-đun build có thể là bước hỗ trợ, nhưng không tự tạo ra ranh giới dịch vụ. Một ứng dụng modular monolith có thể có nhiều mô-đun nhưng vẫn triển khai thành một tiến trình. Đây là lựa chọn hợp lý khi muốn giữ ranh giới mã nguồn rõ mà chưa cần phân tán hệ thống.
+Splitting build modules can be a supporting step, but it does not by itself create service boundaries. A modular monolith application can have multiple modules while still deploying as a single process. This is a sensible choice when you want to keep source code boundaries clear without needing to distribute the system yet.
 
-## 14. Quản lý version và phát hành mô-đun
+## 14. Managing Module Versions and Releases
 
-Trong một multi-module build, có hai mô hình phổ biến:
+In a multi-module build, there are two common models:
 
-### Cùng version
+### Shared Version
 
-Các mô-đun nội bộ dùng chung một version. Ví dụ:
+Internal modules share a single version. For example:
 
     domain:1.4.0
     application:1.4.0
     web:1.4.0
 
-Mô hình này đơn giản khi các mô-đun thường được thay đổi và phát hành cùng nhau.
+This model is simple when modules are typically changed and released together.
 
-### Version độc lập
+### Independent Versions
 
-Các thư viện có thể có version riêng:
+Libraries can have their own versions:
 
     domain-model:2.3.0
     payment-client:1.8.2
     web-app:5.1.0
 
-Mô hình này phù hợp khi các mô-đun có consumer và vòng đời phát hành khác nhau. Tuy nhiên, nó cần quản lý tương thích, dependency constraints, changelog và quy trình publish chặt chẽ hơn.
+This model fits when modules have different consumers and release lifecycles. However, it requires stricter compatibility management, dependency constraints, changelogs, and publishing processes.
 
-Đừng chọn version độc lập chỉ vì công cụ cho phép. Nếu mọi mô-đun luôn được phát hành cùng nhau, version chung thường dễ vận hành hơn.
+Do not choose independent versioning just because the tool allows it. If all modules are always released together, a shared version is usually easier to operate.
 
-## 15. Kiểm thử ở cấp mô-đun và kiểm thử tích hợp
+## 15. Module-Level Testing and Integration Testing
 
-Mỗi mô-đun nên có các kiểm thử xác nhận trách nhiệm của nó. Ví dụ:
+Each module should have tests that verify its responsibilities. For example:
 
-- domain test quy tắc nghiệp vụ mà không cần database thật.
-- application test luồng use case với dependency được thay thế hoặc mô phỏng.
-- infrastructure test truy cập database hoặc message broker.
-- web test controller, routing và serialization.
+- `domain` tests business rules without needing a real database.
+- `application` tests use case flows with substituted or mocked dependencies.
+- `infrastructure` tests database or message broker access.
+- `web` tests controllers, routing, and serialization.
 
-Kiểm thử mô-đun không thay thế kiểm thử tích hợp. Khi các mô-đun được ghép lại, vẫn cần xác nhận:
+Module tests do not replace integration tests. When modules are wired together, you still need to verify:
 
-- API giữa các mô-đun tương thích.
-- Dependency runtime có đầy đủ.
-- Cấu hình ứng dụng hoạt động.
-- Tài nguyên và service provider được đóng gói đúng.
-- Giao tiếp với database hoặc hệ thống ngoài hoạt động.
+- APIs between modules are compatible.
+- Runtime dependencies are complete.
+- Application configuration works.
+- Resources and service providers are packaged properly.
+- Communication with the database or external systems works.
 
-Một cấu trúc nhiều mô-đun tốt thường có cả test phạm vi nhỏ và test xác nhận tích hợp ở mức ứng dụng.
+A good multi-module structure typically has both narrow-scoped tests and application-level integration verification tests.
 
-## 16. Khi nào không nên tách mô-đun?
+## 16. When Not to Split Modules
 
-Giữ một mô-đun có thể là lựa chọn tốt hơn trong những tình huống sau:
+Keeping a single module can be a better choice in the following situations:
 
-- Dự án còn nhỏ, cấu trúc package đã đủ rõ.
-- Các phần thay đổi cùng nhau và không có API ổn định giữa chúng.
-- Dependency giữa các phần còn biến động, chưa xác định được ranh giới.
-- Build chưa phải nút thắt; tách mô-đun không giải quyết vấn đề đo được.
-- Không có nhu cầu tái sử dụng, phát hành hoặc kiểm thử độc lập.
-- Nhóm chưa có khả năng duy trì thêm cấu hình và quy trình.
+- The project is still small, and the package structure is already clear enough.
+- Parts change together and have no stable API between them.
+- Dependencies between parts are still fluctuating, and boundaries are not yet clear.
+- The build is not yet a bottleneck; splitting modules does not solve a measurable problem.
+- There is no need for reuse, independent release, or independent testing.
+- The team does not yet have the capacity to maintain extra configuration and processes.
 
-Không nên tách mô-đun chỉ vì:
+Do not split modules just because:
 
-- Muốn mỗi package có một build.gradle hoặc pom.xml.
-- Muốn sơ đồ kiến trúc có nhiều khối hơn.
-- Muốn tránh một vài dòng dependency.
-- Muốn chia mã nguồn thành các thư mục có kích thước bằng nhau.
-- Dự đoán rằng nhiều mô-đun luôn nhanh hơn.
+- You want every package to have its own `build.gradle` or `pom.xml`.
+- You want the architecture diagram to have more blocks.
+- You want to avoid a few lines of dependencies.
+- You want to divide source code into equal-sized directories.
+- You assume more modules are always faster.
 
-Nếu ranh giới chưa rõ, hãy tổ chức package, interface và dependency trong một mô-đun trước. Khi trách nhiệm và hướng phụ thuộc ổn định, việc tách build sẽ dễ hơn.
+If boundaries are not yet clear, organize packages, interfaces, and dependencies within one module first. Once responsibilities and dependency directions stabilize, splitting the build will be easier.
 
-## 17. Những dấu hiệu cho thấy ranh giới mô-đun đang sai
+## 17. Signs That Module Boundaries Are Wrong
 
-Sau khi tách, cần quan sát xem cấu trúc có thực sự giúp ích không. Các dấu hiệu cảnh báo:
+After splitting, observe whether the structure is actually helping. Warning signs include:
 
-- Dependency vòng giữa các mô-đun.
-- Mô-đun chỉ chứa một hoặc hai lớp và không có API có ý nghĩa.
-- Nhiều mô-đun phải sửa đồng thời cho hầu hết thay đổi.
-- Mô-đun common chứa quá nhiều trách nhiệm không liên quan.
-- Consumer phải truy cập lớp implementation nội bộ của mô-đun khác.
-- Một mô-đun có dependency vào framework của tầng khác mà không cần thiết.
-- Cấu hình build bị sao chép và lệch phiên bản giữa các mô-đun.
-- Build tổng thể vẫn phải chạy lại gần như mọi task sau mỗi thay đổi.
+- Circular dependencies between modules.
+- A module containing only one or two classes with no meaningful API.
+- Multiple modules having to be edited simultaneously for almost every change.
+- A `common` module containing too many unrelated responsibilities.
+- Consumers having to access internal implementation classes of another module.
+- A module unnecessarily depending on frameworks from another layer.
+- Build configuration being copied and drifting out of sync across modules.
+- The overall build still having to re-run nearly every task after each change.
 
-Khi gặp các dấu hiệu này, hãy xem lại ranh giới và dependency graph. Có thể cần gộp mô-đun, tách API, chuyển trách nhiệm hoặc loại dependency không cần thiết. Không phải mọi mô-đun đều phải tồn tại mãi.
+When encountering these signs, review the boundaries and dependency graph. You may need to merge modules, extract an API, move responsibilities, or remove unnecessary dependencies. Not every module has to exist forever.
 
-## 18. Quy trình chuyển từ một mô-đun sang nhiều mô-đun
+## 18. Process for Transitioning from One Module to Multiple Modules
 
-Không cần tách toàn bộ dự án trong một lần. Có thể chuyển từng bước:
+You do not need to split the entire project at once. You can transition step by step:
 
-1. **Đo hiện trạng:** ghi nhận thời gian build, phạm vi test, dependency và những điểm gây khó khăn.
-2. **Xác định một ranh giới có giá trị:** chọn thư viện dùng chung hoặc phần có trách nhiệm rõ, ít phụ thuộc ngược.
-3. **Xác định API:** quyết định lớp, interface và kiểu dữ liệu nào được phép công khai.
-4. **Di chuyển mã nguồn và tài nguyên:** giữ package hợp lý, cập nhật đường dẫn và source set.
-5. **Khai báo dependency:** để mô-đun consumer phụ thuộc vào mô-đun provider theo một hướng.
-6. **Cập nhật build:** thêm module vào Maven reactor hoặc Gradle settings.
-7. **Chạy test riêng và build tổng thể:** xác nhận cả mô-đun và ứng dụng tích hợp đều hoạt động.
-8. **Loại bỏ cấu hình trùng:** chuyển version/plugin dùng chung về nơi quản lý tập trung nếu phù hợp.
-9. **Đo lại:** so sánh build sạch, build tăng dần và phạm vi kiểm thử.
-10. **Lặp lại nếu có lợi ích rõ:** chỉ tách tiếp khi ranh giới mới giải quyết một nhu cầu thực tế.
+1. **Measure the current state:** record build times, test scope, dependencies, and pain points.
+2. **Identify one valuable boundary:** pick a shared library or a part with clear responsibilities and few reverse dependencies.
+3. **Define the API:** decide which classes, interfaces, and data types are allowed to be public.
+4. **Move source code and resources:** keep packages sensible, update paths and source sets.
+5. **Declare dependencies:** have the consumer module depend on the provider module in one direction.
+6. **Update the build:** add the module to the Maven reactor or Gradle settings.
+7. **Run isolated tests and the full build:** verify that both the module and the integrated application work.
+8. **Remove duplicate configuration:** move shared versions/plugins to a centralized place where appropriate.
+9. **Re-measure:** compare clean builds, incremental builds, and test scopes.
+10. **Iterate if there is clear benefit:** only split further when a new boundary solves a real need.
 
-### Ví dụ chuyển thư viện domain ra riêng
+### Example: Extracting the Domain Library
 
-Ban đầu:
+Initially:
 
     src/main/java/com/example/domain/
     src/main/java/com/example/web/
     src/main/java/com/example/persistence/
 
-Sau khi tách:
+After splitting:
 
     shop/
       domain/
@@ -571,95 +571,95 @@ Sau khi tách:
         src/main/java/com/example/web/
         src/main/java/com/example/persistence/
 
-Mô-đun app khai báo dependency tới domain. Mô-đun domain không phụ thuộc ngược vào app. Các test domain chuyển theo mã nguồn domain và chạy trong task test của mô-đun đó.
+The `app` module declares a dependency on `domain`. The `domain` module does not depend back on `app`. Domain tests move with the domain source code and run in that module's test task.
 
-Khi di chuyển, cần tìm những lớp ở domain đang import framework web hoặc persistence. Nếu có, có thể đó là dấu hiệu ranh giới trách nhiệm chưa đúng; hãy quyết định chuyển interface hoặc thay đổi hướng dependency trước khi tách.
+When moving code, look for classes in `domain` that import web or persistence frameworks. If any exist, that may indicate the responsibility boundary is not right yet; decide to extract an interface or change the dependency direction before splitting.
 
-## 19. Tổ chức cấu hình dùng chung
+## 19. Organizing Shared Configuration
 
-Khi số mô-đun tăng, việc lặp cấu hình plugin, compiler, test framework và repository có thể gây lệch phiên bản.
+As the number of modules grows, duplicating plugin, compiler, test framework, and repository configuration can cause version drift.
 
-Với Maven, parent POM có thể quản lý:
+With Maven, a parent POM can manage:
 
-- dependencyManagement.
-- pluginManagement.
-- properties dùng chung.
-- cấu hình compiler và encoding.
-- quy tắc kiểm tra chất lượng.
+- `dependencyManagement`.
+- `pluginManagement`.
+- Shared properties.
+- Compiler and encoding configuration.
+- Quality check rules.
 
-Với Gradle, root build hoặc convention plugins có thể quản lý:
+With Gradle, a root build or convention plugins can manage:
 
-- phiên bản plugin.
+- Plugin versions.
 - Java toolchain.
-- compiler options.
-- test framework.
-- repository policy.
-- quy ước cấu hình cho từng loại mô-đun.
+- Compiler options.
+- Test framework.
+- Repository policies.
+- Configuration conventions for each module type.
 
-Không nên đưa mọi cấu hình của mọi mô-đun vào một khối root quá lớn. Convention plugin hoặc parent POM có thể giúp chia cấu hình theo loại project, ví dụ library, service hoặc application.
+Do not put all configuration for every module into one oversized root block. Convention plugins or parent POMs can help divide configuration by project type, such as library, service, or application.
 
-## 20. Dự án nhiều mô-đun và repository nhiều mô-đun khác nhau
+## 20. Multi-Module Projects vs. Multi-Module Repositories
 
-Multi-module build có thể nằm trong một repository mã nguồn duy nhất (monorepo). Các mô-đun được build cùng một cấu hình và có thể dùng dependency project nội bộ.
+A multi-module build can reside in a single source repository (monorepo). Modules are built with one configuration and can use internal project dependencies.
 
-Một mô-đun cũng có thể được tách ra repository riêng nếu cần vòng đời phát triển, quyền truy cập hoặc phát hành độc lập. Tuy nhiên, nhiều repository tạo thêm công việc quản lý version, CI, thay đổi API và đồng bộ dependency.
+A module can also be split into its own repository if it needs an independent development lifecycle, access permissions, or release cadence. However, multiple repositories add work for managing versions, CI, API changes, and dependency synchronization.
 
-Hai quyết định này độc lập:
+These two decisions are independent:
 
-| Quyết định | Câu hỏi |
+| Decision | Question |
 | --- | --- |
-| Tách mô-đun build | Các phần có cần dependency, build và test riêng không? |
-| Tách repository Git | Các phần có cần quyền truy cập, nhịp phát hành và quy trình thay đổi độc lập không? |
+| Splitting build modules | Do the parts need separate dependencies, builds, and tests? |
+| Splitting Git repositories | Do the parts need independent access permissions, release cadences, and change workflows? |
 
-Có thể bắt đầu bằng một monorepo nhiều mô-đun. Đây thường là cách đơn giản để tạo ranh giới build mà vẫn giữ việc thay đổi API giữa các mô-đun trong cùng một pull request.
+You can start with a multi-module monorepo. This is often a simple way to establish build boundaries while keeping cross-module API changes within a single pull request.
 
-## 21. Ví dụ quyết định cho một dự án cụ thể
+## 21. Decision Example for a Specific Project
 
-Giả sử một nhóm phát triển hệ thống bán hàng gồm API web, quy tắc đơn hàng và truy cập database. Hiện tại toàn bộ mã nguồn nằm trong một mô-đun.
+Suppose a team is developing a sales system consisting of a web API, order rules, and database access. Currently, all source code resides in one module.
 
-Các vấn đề:
+The issues:
 
-- Domain test phải kéo theo nhiều dependency web và database.
-- Hai ứng dụng khác cũng cần dùng quy tắc tính giá.
-- Mã domain thường xuyên bị sửa cùng mã controller.
-- Build vẫn nhanh và cả hệ thống luôn được phát hành cùng nhau.
+- Domain tests have to pull in many web and database dependencies.
+- Two other applications also need to use the pricing rules.
+- Domain code is frequently edited alongside controller code.
+- The build is still fast, and the entire system is always released together.
 
-Có thể tách domain thành mô-đun thư viện nếu API quy tắc giá đã ổn định và có consumer thứ hai. Việc tách có thể giảm dependency không cần thiết và cho phép test domain độc lập.
+The team can extract `domain` into a library module if the pricing rules API is already stable and there is a second consumer. Splitting can reduce unnecessary dependencies and allow domain tests to run independently.
 
-Nhưng chưa chắc cần tách web và infrastructure thành hai mô-đun ngay. Nếu chúng luôn được triển khai cùng nhau, thay đổi cùng nhau và không có nhu cầu kiểm thử/build độc lập, có thể giữ chúng trong mô-đun ứng dụng cho đến khi xuất hiện nhu cầu rõ hơn.
+However, it may not be necessary to split `web` and `infrastructure` into two modules right away. If they are always deployed together, change together, and have no need for independent testing/building, they can stay in the application module until a clearer need arises.
 
-Quyết định hợp lý có thể là:
+A sensible decision might be:
 
     shop/
       domain/
       application/
 
-Trong đó application vẫn chứa web và infrastructure. Sau khi đo hiệu quả và ổn định API, nhóm có thể cân nhắc tách tiếp.
+Where `application` still contains `web` and `infrastructure`. After measuring effectiveness and stabilizing the API, the team can consider splitting further.
 
-## 22. Bảng quyết định nhanh
+## 22. Quick Decision Table
 
-| Câu hỏi | Nếu câu trả lời là Có | Hướng cân nhắc |
+| Question | If Yes | Consideration |
 | --- | --- | --- |
-| Một phần được nhiều ứng dụng dùng chung? | Có consumer độc lập. | Tách thành library module. |
-| Phần đó có API và trách nhiệm ổn định? | Có ranh giới rõ. | Mô-đun riêng có thể phù hợp. |
-| Cần build/test phần đó độc lập? | Có nhu cầu thường xuyên. | Tách build module. |
-| Cần version/publish riêng? | Có vòng đời artifact riêng. | Tách mô-đun có artifact riêng. |
-| Dependency giữa hai phần có hướng rõ? | Có thể tạo DAG. | Có cơ sở để tách. |
-| Hai phần luôn thay đổi và phát hành cùng nhau? | Ít lợi ích độc lập. | Có thể giữ chung. |
-| Có dependency vòng hoặc truy cập nội bộ chéo? | Ranh giới chưa ổn định. | Thiết kế lại trước khi tách. |
-| Build đang chậm nhưng mọi phần phụ thuộc lẫn nhau? | Tách đơn thuần chưa chắc giúp. | Đo và sửa dependency graph trước. |
+| Is a part shared by multiple applications? | There are independent consumers. | Extract into a library module. |
+| Does the part have a stable API and responsibility? | There is a clear boundary. | A separate module may fit. |
+| Need to build/test that part independently? | There is a frequent need. | Split into a build module. |
+| Need separate versioning/publishing? | There is a separate artifact lifecycle. | Split into a module with its own artifact. |
+| Do dependencies between two parts have a clear direction? | Can form a DAG. | There is a basis for splitting. |
+| Do two parts always change and release together? | Little benefit from independence. | Can keep them together. |
+| Are there circular dependencies or cross-internal access? | Boundaries are not yet stable. | Redesign before splitting. |
+| Is the build slow while everything depends on everything? | Mere splitting may not help. | Measure and fix the dependency graph first. |
 
-## 23. Nguyên tắc thực hành
+## 23. Practical Principles
 
-- Bắt đầu từ trách nhiệm và dependency, không bắt đầu từ số lượng thư mục.
-- Tách mô-đun khi có lợi ích đo được về build, test, tái sử dụng, dependency hoặc phát hành.
-- Giữ hướng phụ thuộc rõ ràng và tránh chu trình.
-- Công khai API tối thiểu; giữ implementation detail bên trong mô-đun.
-- Không biến mô-đun common thành nơi chứa mọi lớp chưa phân loại.
-- Quản lý version plugin và dependency dùng chung tập trung.
-- Có test ở cấp mô-đun và test tích hợp ở cấp ứng dụng.
-- Đo thời gian build trước và sau khi tách.
-- Phân biệt mô-đun build với package Java, JPMS module và dịch vụ triển khai.
-- Không tách repository Git nếu nhu cầu quyền truy cập hoặc vòng đời phát hành chưa đòi hỏi.
+- Start from responsibilities and dependencies, not from directory count.
+- Split modules when there are measurable benefits for builds, tests, reuse, dependencies, or releases.
+- Keep dependency direction clear and avoid cycles.
+- Expose a minimal API; keep implementation details inside the module.
+- Do not turn a `common` module into a dumping ground for uncategorized classes.
+- Manage shared plugin and dependency versions centrally.
+- Maintain both module-level tests and application-level integration tests.
+- Measure build times before and after splitting.
+- Distinguish build modules from Java packages, JPMS modules, and deployment services.
+- Do not split Git repositories unless access control or release lifecycle demands it.
 
-Chia một dự án thành nhiều mô-đun build là cách tạo ranh giới có thể được công cụ build thực thi: dependency nào được phép, task nào cần chạy, test nào thuộc phần nào và artifact nào được tạo. Quyết định có giá trị khi ranh giới đó phản ánh trách nhiệm ổn định và giải quyết một nhu cầu thực tế. Nếu không có lợi ích rõ ràng, một mô-đun với package được tổ chức tốt vẫn là cấu trúc đơn giản và hiệu quả.
+Splitting a project into multiple build modules is a way to create boundaries that the build tool can enforce: which dependencies are allowed, which tasks need to run, which tests belong to which part, and which artifacts are produced. The decision is valuable when those boundaries reflect stable responsibilities and solve a real need. Without clear benefits, a single module with well-organized packages remains a simple and effective structure.

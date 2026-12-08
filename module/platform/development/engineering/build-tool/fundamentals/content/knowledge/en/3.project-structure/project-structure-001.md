@@ -1,16 +1,16 @@
-# Thư mục gốc dự án, gốc kho mã và thư mục làm việc hiện tại
+# Project Root, Repository Root, and Current Working Directory
 
-Khi làm việc với một dự án Java, ta thường nghe các cụm từ *project root*, *repository root* và *current working directory*. Cả ba đều có thể được gọi ngắn gọn là “thư mục gốc” trong giao tiếp hằng ngày, nhưng chúng đại diện cho ba mốc khác nhau. Nhầm lẫn giữa chúng có thể khiến Git không tìm thấy repository, Gradle hoặc Maven chọn nhầm build, script đọc sai file cấu hình hoặc ứng dụng chạy được trong IDE nhưng thất bại ở terminal/CI.
+When working with a Java project, we often hear the terms *project root*, *repository root*, and *current working directory*. All three can be referred to simply as the "root directory" in everyday conversation, yet they represent three different reference points. Confusing them can prevent Git from finding the repository, cause Gradle or Maven to pick the wrong build, make scripts read the wrong configuration file, or cause an application to run inside an IDE but fail in the terminal/CI.
 
-Muốn xác định đúng một đường dẫn, trước tiên cần hỏi: đường dẫn đó được tính từ mốc nào? Mốc ấy thuộc Git, thuộc cấu trúc build hay thuộc tiến trình đang chạy? Khi trả lời được câu hỏi này, ta có thể chọn đúng lệnh và cấu hình cho từng công cụ.
+To determine a path correctly, first ask: which reference point is that path resolved from? Does that reference point belong to Git, the build structure, or the running process? Once you answer this question, you can choose the right command and configuration for each tool.
 
-## 1. Ba khái niệm cần phân biệt
+## 1. Three Concepts to Distinguish
 
-### 1.1. Gốc kho mã (repository root)
+### 1.1. Repository Root
 
-**Repository root** là thư mục gốc của một kho mã được quản lý bởi hệ thống version control. Trong Git, đó là gốc của working tree. Thư mục này thường chứa thư mục hoặc dấu hiệu quản lý `.git`, cùng với những thư mục, file và tài liệu được quản lý trong cùng repository.
+The **repository root** is the root directory of a code repository managed by a version control system. In Git, it is the root of the working tree. This directory typically contains the `.git` directory or marker, along with the directories, files, and documentation tracked within the same repository.
 
-Ví dụ một repository có thể chứa nhiều dự án hoặc nhiều build độc lập:
+For example, a repository can contain multiple projects or multiple independent builds:
 
 ```text
 company-workspace/             # Git repository root
@@ -27,23 +27,23 @@ company-workspace/             # Git repository root
 └── scripts/
 ```
 
-Trong ví dụ này, `company-workspace/` là gốc repository Git. Nó là mốc mà Git dùng để quản lý các file trong working tree. Thư mục `java-learning/` vẫn có thể là gốc của một Gradle build nằm bên trong repository đó.
+In this example, `company-workspace/` is the Git repository root. It is the reference point Git uses to manage files in the working tree. The `java-learning/` directory can still be the root of a Gradle build located inside that repository.
 
-Repository root không nhất thiết phải chứa `build.gradle`, `settings.gradle` hoặc `pom.xml`. Một repository có thể là monorepo, chứa nhiều ứng dụng, thư viện, tài liệu và công cụ. Cũng có thể có một repository chỉ chứa đúng một dự án, khi ấy repository root và thư mục gốc dự án tình cờ trùng nhau.
+The repository root does not necessarily have to contain `build.gradle`, `settings.gradle`, or `pom.xml`. A repository can be a monorepo containing multiple applications, libraries, documentation, and tools. It is also possible for a repository to contain only a single project, in which case the repository root and the project root directory happen to coincide.
 
-Trong Git, có thể hỏi vị trí gốc working tree bằng:
+In Git, you can query the location of the working tree root with:
 
 ```bash
 git rev-parse --show-toplevel
 ```
 
-Trên PowerShell cũng chạy cùng lệnh Git:
+On PowerShell, you run the same Git command:
 
 ```powershell
 git rev-parse --show-toplevel
 ```
 
-Lệnh này phải được gọi bên trong working tree của repository. Nếu thư mục hiện tại không thuộc repository nào, Git sẽ báo lỗi. Tùy chọn `-C` cho phép chỉ định thư mục để Git thực hiện lệnh mà không cần chuyển thư mục terminal:
+This command must be invoked inside the repository's working tree. If the current directory does not belong to any repository, Git reports an error. The `-C` option allows you to specify a directory for Git to execute the command without changing the terminal's working directory:
 
 ```bash
 git -C /work/company-workspace/java-learning status
@@ -53,15 +53,15 @@ git -C /work/company-workspace/java-learning status
 git -C 'D:\work\company-workspace\java-learning' status
 ```
 
-Git tìm repository từ vị trí được chỉ định và các thư mục cha theo quy tắc của nó. Vì vậy, chạy `git status` ở một thư mục con vẫn có thể thao tác với repository cha. Kết quả đường dẫn có thể được trình bày tương đối với thư mục hiện tại hoặc theo cách Git chọn, nhưng repository được nhận diện vẫn là cùng một working tree.
+Git searches for the repository starting from the specified location and its parent directories according to its rules. Therefore, running `git status` in a subdirectory can still operate on the parent repository. Path output may be presented relative to the current directory or as Git chooses, but the identified repository remains the same working tree.
 
-### 1.2. Gốc dự án hoặc gốc build (project/build root)
+### 1.2. Project Root or Build Root (project/build root)
 
-Trong giao tiếp thông thường, **project root** thường là thư mục chứa cấu hình chính và cấu trúc của một dự án. Với dự án Gradle hoặc Maven, đây thường là nơi có build descriptor hoặc file settings tương ứng. Tuy nhiên, cần xem công cụ đang dùng và cấu hình thực tế để xác định chính xác mốc đó.
+In general conversation, the **project root** is usually the directory containing a project's main configuration and structure. For a Gradle or Maven project, this is often where the corresponding build descriptor or settings file resides. However, you need to check the tool in use and the actual configuration to determine that reference point accurately.
 
-Với Gradle, có một khái niệm cụ thể hơn là **root project** của một build. Trong build nhiều project, root project là project cấp cao nhất; các project con được khai báo qua `settings.gradle` hoặc `settings.gradle.kts`. Thư mục của build thường được gọi là `rootDir`, còn thư mục của từng project được biểu diễn bằng `projectDir`.
+With Gradle, there is a more specific concept: the **root project** of a build. In a multi-project build, the root project is the top-level project; subprojects are declared via `settings.gradle` or `settings.gradle.kts`. The build directory is commonly referred to as `rootDir`, while each individual project's directory is represented by `projectDir`.
 
-Ví dụ:
+Example:
 
 ```text
 java-learning/                    # Gradle build root / root project directory
@@ -75,14 +75,14 @@ java-learning/                    # Gradle build root / root project directory
     └── build.gradle              # subproject :domain
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `java-learning/` là thư mục gốc của Gradle build và thư mục của root project.
-- `app/` là thư mục của subproject `:app`.
-- `domain/` là thư mục của subproject `:domain`.
-- `settings.gradle` mô tả tên root project và những project tham gia build.
+- `java-learning/` is the root directory of the Gradle build and the directory of the root project.
+- `app/` is the directory of the `:app` subproject.
+- `domain/` is the directory of the `:domain` subproject.
+- `settings.gradle` describes the root project name and the projects participating in the build.
 
-Nội dung `settings.gradle` có thể là:
+The contents of `settings.gradle` might be:
 
 ```groovy
 rootProject.name = 'java-learning'
@@ -90,12 +90,12 @@ rootProject.name = 'java-learning'
 include 'app', 'domain'
 ```
 
-Tên root project (`rootProject.name`) và đường dẫn thư mục root (`rootDir`) có liên quan nhưng không phải cùng một thứ. Đổi tên project không đồng nghĩa với việc chuyển thư mục trên ổ đĩa. Tương tự, tên thư mục `java-learning` không tự quyết định tên project nếu settings đặt một tên khác.
+The root project name (`rootProject.name`) and the root directory path (`rootDir`) are related, but they are not the same thing. Renaming a project does not mean moving the directory on disk. Similarly, the directory name `java-learning` does not automatically determine the project name if settings specify a different name.
 
-Với Maven, thư mục dự án thường là thư mục chứa `pom.xml`. Trong mô hình multi-module, một POM cha có thể đóng vai trò aggregator, khai báo các module con:
+With Maven, the project directory is usually the directory containing `pom.xml`. In a multi-module model, a parent POM can act as an aggregator, declaring child modules:
 
 ```text
-shop-system/                      # thư mục aggregator (có thể đồng thời là parent POM)
+shop-system/                      # aggregator directory (may also be the parent POM)
 ├── pom.xml
 ├── shop-api/
 │   └── pom.xml
@@ -105,7 +105,7 @@ shop-system/                      # thư mục aggregator (có thể đồng th�
     └── pom.xml
 ```
 
-POM ở `shop-system/` có thể khai báo:
+The POM in `shop-system/` may declare:
 
 ```xml
 <project>
@@ -123,29 +123,29 @@ POM ở `shop-system/` có thể khai báo:
 </project>
 ```
 
-Trong Maven, cần phân biệt POM đang được chọn, thư mục base của project tương ứng và các module mà aggregator đưa vào reactor. Không phải cứ có nhiều `pom.xml` trong repository thì tất cả đều thuộc cùng một lần build; quan hệ module phải được cấu hình hoặc được chọn rõ ràng.
+In Maven, you must distinguish between the currently selected POM, the base directory of the corresponding project, and the modules that an aggregator brings into the reactor. Having multiple `pom.xml` files in a repository does not mean they all belong to the same build; module relationships must be explicitly configured or selected.
 
-Do đó, khi nói “gốc dự án”, hãy nêu cụ thể hơn nếu có thể: thư mục chứa `settings.gradle`, thư mục chứa POM aggregator, thư mục của module `:app`, hay thư mục source của ứng dụng. Những mốc này có thể khác nhau trong một repository lớn.
+Therefore, when saying "project root", be more specific whenever possible: the directory containing `settings.gradle`, the directory containing the aggregator POM, the directory of module `:app`, or the application's source directory. These reference points can differ in a large repository.
 
-### 1.3. Thư mục làm việc hiện tại (current working directory)
+### 1.3. Current Working Directory
 
-**Current working directory (CWD)** là thư mục mà một tiến trình đang coi là vị trí làm việc hiện tại. Đây là trạng thái của tiến trình, không phải thuộc tính cố định của repository hay dự án.
+The **Current Working Directory (CWD)** is the directory that a process currently considers its active working location. This is a property of the process's state, not a fixed attribute of a repository or project.
 
-Khi mở terminal, shell có một thư mục hiện tại. Khi shell khởi chạy Java, Gradle, Maven hoặc một script, tiến trình con thường nhận thư mục hiện tại từ tiến trình cha, trừ khi lệnh khởi chạy hoặc cấu hình thay đổi nó. Một đường dẫn tương đối như `./config/application.yml` thường được diễn giải từ CWD của tiến trình đang mở file.
+When opening a terminal, the shell has a current directory. When the shell launches Java, Gradle, Maven, or a script, the child process typically inherits the current directory from its parent process, unless the launch command or configuration changes it. A relative path such as `./config/application.yml` is usually interpreted relative to the CWD of the process opening the file.
 
-Kiểm tra CWD trong shell:
+Check the CWD in a shell:
 
 ```bash
 pwd
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 Get-Location
 ```
 
-Trong Java, có thể quan sát thư mục làm việc của JVM:
+In Java, you can observe the JVM's working directory:
 
 ```java
 public class WorkingDirectoryExample {
@@ -155,9 +155,9 @@ public class WorkingDirectoryExample {
 }
 ```
 
-`user.dir` thường phản ánh working directory mà JVM nhận khi khởi chạy. Nó không nhất thiết là nơi chứa file `.java`, file `.class`, file JAR hoặc file cấu hình của build.
+`user.dir` typically reflects the working directory the JVM received at startup. It is not necessarily the location containing `.java` files, `.class` files, JAR files, or build configuration files.
 
-Ví dụ, cùng một chương trình có thể được chạy từ hai vị trí:
+For example, the same program might be run from two locations:
 
 ```text
 /work/shop-system
@@ -166,11 +166,11 @@ Ví dụ, cùng một chương trình có thể được chạy từ hai vị tr
 /work
 ```
 
-Nếu CWD là `/work/shop-system`, đường dẫn tương đối `config/application.yml` trỏ đến `/work/shop-system/config/application.yml`. Nếu CWD là `/work`, cùng chuỗi đường dẫn trỏ đến `/work/config/application.yml`. Chương trình không tự biết người viết muốn lấy file cạnh JAR hay cạnh source; điều đó phải được quy định trong ứng dụng hoặc trong cách khởi chạy.
+If the CWD is `/work/shop-system`, the relative path `config/application.yml` points to `/work/shop-system/config/application.yml`. If the CWD is `/work`, the exact same path string points to `/work/config/application.yml`. The program does not automatically know whether the author intended to read a file next to the JAR or next to the source; that must be defined in the application or in how it is launched.
 
-## 2. Quan hệ giữa ba mốc trong cùng một workspace
+## 2. Relationships Among the Three Reference Points in the Same Workspace
 
-Một cấu trúc thực tế có thể đặt build ở sâu bên trong repository:
+A real-world structure might place the build deep inside a repository:
 
 ```text
 workspace/                              # repository root
@@ -187,21 +187,21 @@ workspace/                              # repository root
     └── local-check.ps1
 ```
 
-Giả sử terminal đang đứng tại `workspace/tools/`. Khi ấy:
+Suppose the terminal is currently in `workspace/tools/`. Then:
 
-| Khái niệm | Vị trí | Công cụ/ý nghĩa |
+| Concept | Location | Tool / Meaning |
 |---|---|---|
-| Repository root | `workspace/` | Git quản lý working tree |
-| Gradle build root | `workspace/java-learning/` | Gradle tìm settings và cấu hình root build |
-| Subproject directory | `workspace/java-learning/module/sample-app/` | Thư mục của project `:sample-app` |
-| Current working directory | `workspace/tools/` | Mốc mặc định cho đường dẫn tương đối của shell và tiến trình hiện tại |
+| Repository root | `workspace/` | Git manages the working tree |
+| Gradle build root | `workspace/java-learning/` | Gradle looks for settings and root build configuration |
+| Subproject directory | `workspace/java-learning/module/sample-app/` | Directory of project `:sample-app` |
+| Current working directory | `workspace/tools/` | Default base for relative paths in the current shell and process |
 
-Không có gì sai khi bốn mốc này khác nhau. Vấn đề chỉ xuất hiện khi một lệnh hoặc một file cấu hình được viết với giả định về mốc không đúng.
+There is nothing wrong with these four reference points being different. Problems only arise when a command or configuration file is written with an incorrect assumption about the reference point.
 
-Một repository có thể chứa nhiều build độc lập:
+A repository can contain multiple independent builds:
 
 ```text
-workspace/                         # một Git repository
+workspace/                         # one Git repository
 ├── .git/
 ├── backend/
 │   ├── settings.gradle            # Gradle build A
@@ -210,41 +210,41 @@ workspace/                         # một Git repository
 │   ├── settings.gradle            # Gradle build B
 │   └── gradlew
 └── documentation-site/
-    └── package.json               # một dự án frontend
+    └── package.json               # a frontend project
 ```
 
-Trong trường hợp này, Git có một repository root, nhưng có nhiều project/build root. Không thể suy ra build nào cần chạy chỉ từ vị trí repository root; cần chọn đúng thư mục build hoặc chỉ định rõ cho công cụ.
+In this case, Git has one repository root, but there are multiple project/build roots. You cannot infer which build to run solely from the repository root location; you must select the right build directory or specify it explicitly to the tool.
 
-## 3. Đường dẫn tuyệt đối và đường dẫn tương đối
+## 3. Absolute Paths and Relative Paths
 
-Ba khái niệm trên thường gây nhầm lẫn khi kết hợp với đường dẫn. Một đường dẫn có thể là tuyệt đối hoặc tương đối.
+The three concepts above often cause confusion when combined with paths. A path can be absolute or relative.
 
-### 3.1. Đường dẫn tuyệt đối
+### 3.1. Absolute Paths
 
-Đường dẫn tuyệt đối mô tả vị trí bắt đầu từ gốc của hệ thống file hoặc một volume/ổ đĩa. Ví dụ:
+An absolute path describes a location starting from the root of the file system or a volume/drive. For example:
 
 ```text
 /work/company-workspace/java-learning/settings.gradle
 ```
 
-Trên Windows:
+On Windows:
 
 ```text
 D:\work\company-workspace\java-learning\settings.gradle
 ```
 
-Đường dẫn tuyệt đối không phụ thuộc CWD của shell. Tuy nhiên, nó phụ thuộc hệ điều hành, ổ đĩa, mount point và cấu trúc máy. Đường dẫn tuyệt đối trên máy lập trình viên có thể không tồn tại trong CI hoặc trên máy đồng đội.
+An absolute path does not depend on the shell's CWD. However, it depends on the operating system, drive letter, mount point, and machine directory layout. An absolute path on a developer's machine may not exist in CI or on a teammate's machine.
 
-### 3.2. Đường dẫn tương đối
+### 3.2. Relative Paths
 
-Đường dẫn tương đối mô tả vị trí tính từ một thư mục cơ sở. Trong shell, thư mục cơ sở thông thường là CWD.
+A relative path describes a location calculated from a base directory. In a shell, the base directory is typically the CWD.
 
-Hai ký hiệu cơ bản:
+Two basic symbols:
 
-- `.` đại diện cho thư mục hiện tại.
-- `..` đại diện cho thư mục cha.
+- `.` represents the current directory.
+- `..` represents the parent directory.
 
-Ví dụ, nếu CWD là `/work/company-workspace/tools/`:
+For example, if the CWD is `/work/company-workspace/tools/`:
 
 ```bash
 cd ..
@@ -252,9 +252,9 @@ cd ../java-learning
 ls ./module
 ```
 
-Lệnh `cd ..` chuyển shell lên thư mục cha. `cd ../java-learning` chuyển sang thư mục `java-learning` nằm cạnh thư mục `tools`. `ls ./module` liệt kê `module` bên trong CWD hiện tại.
+The `cd ..` command moves the shell up to the parent directory. `cd ../java-learning` switches to the `java-learning` directory next to `tools`. `ls ./module` lists `module` inside the current CWD.
 
-PowerShell sử dụng các khái niệm tương tự:
+PowerShell uses similar concepts:
 
 ```powershell
 Set-Location ..
@@ -262,11 +262,11 @@ Set-Location ..\java-learning
 Get-ChildItem .\module
 ```
 
-Một điểm cần nhớ: ý nghĩa của đường dẫn tương đối phụ thuộc API hoặc công cụ đang xử lý nó. Đối với shell, đường dẫn tương đối thường tính từ CWD. Nhưng Gradle `Project.file(...)` thường giải quyết đường dẫn tương đối theo thư mục của project tương ứng; Maven cũng có nhiều biểu thức và cấu hình được giải quyết theo `project.basedir`/POM base directory. Vì vậy, không nên mặc định mọi chuỗi đường dẫn trong mọi file cấu hình đều tính từ CWD.
+One point to remember: the meaning of a relative path depends on the API or tool processing it. For a shell, relative paths are usually resolved from the CWD. However, Gradle's `Project.file(...)` usually resolves relative paths against the corresponding project's directory; Maven also has many expressions and configurations resolved against `project.basedir`/the POM base directory. Therefore, do not assume every path string in every configuration file is resolved from the CWD.
 
-### 3.3. Chuẩn hóa và kiểm tra đường dẫn
+### 3.3. Normalizing and Inspecting Paths
 
-Khi debug, hãy biến một đường dẫn tương đối thành đường dẫn tuyệt đối để biết chương trình thực sự đang tìm ở đâu. Trong Java NIO:
+When debugging, convert a relative path into an absolute path to see where the program is actually looking. In Java NIO:
 
 ```java
 import java.nio.file.Path;
@@ -283,19 +283,19 @@ public class PathExample {
 }
 ```
 
-`toAbsolutePath()` bổ sung CWD hiện tại để tạo đường dẫn tuyệt đối. `normalize()` loại bỏ các thành phần dư thừa như `.` hoặc cặp `folder/..` ở mức cú pháp. Nó không đảm bảo file tồn tại và cũng không nhất thiết giải quyết symbolic link thành đường dẫn vật lý thực tế. Muốn kiểm tra file, có thể dùng `Files.exists(...)` hoặc các API kiểm tra phù hợp.
+`toAbsolutePath()` prepends the current CWD to create an absolute path. `normalize()` removes redundant components such as `.` or `folder/..` pairs at the syntactic level. It does not guarantee that the file exists, nor does it necessarily resolve symbolic links to their real physical path. To check for a file, use `Files.exists(...)` or appropriate verification APIs.
 
-Trên Windows, dấu phân cách thường là `\`; trên Linux/macOS thường là `/`. Java `Path.of(...)` và `Paths.get(...)` giúp xử lý đường dẫn theo hệ điều hành đang chạy. Tránh ghép chuỗi đường dẫn bằng cách tự chèn dấu `/` hoặc `\` khi có thể dùng API `Path.resolve(...)`.
+On Windows, the path separator is usually `\`; on Linux/macOS, it is usually `/`. Java's `Path.of(...)` and `Paths.get(...)` help handle paths according to the running operating system. Avoid concatenating path strings by manually inserting `/` or `\` when you can use the `Path.resolve(...)` API.
 
-## 4. Công cụ build xác định project root như thế nào?
+## 4. How Build Tools Determine the Project Root
 
-Shell, Git, Gradle và Maven có mục tiêu khác nhau, nên cách chúng chọn thư mục gốc cũng khác nhau. Không nên lấy kết quả của một công cụ làm bằng chứng duy nhất cho mốc của công cụ khác.
+The shell, Git, Gradle, and Maven have different goals, so the ways they choose their root directory also differ. You should not treat the output of one tool as sole proof of another tool's reference point.
 
-### 4.1. Gradle: settings, root project và project directory
+### 4.1. Gradle: Settings, Root Project, and Project Directory
 
-Gradle sử dụng file settings (`settings.gradle` hoặc `settings.gradle.kts`) để xác định cấu trúc build nhiều project. Thư mục chứa settings được dùng làm thư mục gốc của build trong cấu hình thông thường. Từ đó Gradle biết root project và các subproject.
+Gradle uses a settings file (`settings.gradle` or `settings.gradle.kts`) to define the structure of a multi-project build. In typical configurations, the directory containing the settings file is used as the build's root directory. From there, Gradle knows the root project and the subprojects.
 
-Ví dụ:
+Example:
 
 ```groovy
 // settings.gradle
@@ -303,7 +303,7 @@ rootProject.name = 'shop-system'
 include 'app', 'domain'
 ```
 
-Với cấu trúc:
+With the structure:
 
 ```text
 shop-system/
@@ -315,27 +315,27 @@ shop-system/
     └── build.gradle
 ```
 
-Gradle có thể hiển thị cấu trúc project bằng:
+Gradle can display the project structure with:
 
 ```bash
 ./gradlew projects
 ```
 
-Để chọn thư mục build rõ ràng từ bất kỳ CWD nào, dùng `-p` hoặc `--project-dir`:
+To explicitly select a build directory from any CWD, use `-p` or `--project-dir`:
 
 ```bash
 gradle -p /work/company-workspace/java-learning projects
 ```
 
-Nếu đang dùng Wrapper, có thể gọi file Wrapper bằng đường dẫn phù hợp và truyền project directory:
+If using the Wrapper, you can invoke the Wrapper file using an appropriate path and pass the project directory:
 
 ```bash
 ../gradlew -p .. projects
 ```
 
-Ví dụ trên giả định CWD là thư mục con nằm ngay bên trong Gradle build root và Wrapper nằm ở thư mục cha. `-p ..` chỉ định Gradle build root là thư mục cha; đường dẫn tới `../gradlew` là cách shell tìm script Wrapper. Hai đường dẫn này phục vụ hai mục đích khác nhau.
+The example above assumes the CWD is an immediate subdirectory inside the Gradle build root and the Wrapper is in the parent directory. `-p ..` specifies the parent directory as the Gradle build root; the path to `../gradlew` is how the shell locates the Wrapper script. These two paths serve two different purposes.
 
-Các giá trị trong Gradle có thể được in ra từ build script để kiểm tra:
+Values in Gradle can be printed from a build script for inspection:
 
 ```groovy
 tasks.register('showProjectLocations') {
@@ -348,41 +348,41 @@ tasks.register('showProjectLocations') {
 }
 ```
 
-Khi chạy task ở root project, `rootDir` là thư mục gốc build và `projectDir` là thư mục project hiện tại. Nếu task được đăng ký trong subproject, `projectDir` sẽ là thư mục subproject đó; `rootDir` vẫn trỏ đến gốc build chung.
+When running the task on the root project, `rootDir` is the build root directory and `projectDir` is the current project directory. If the task is registered in a subproject, `projectDir` will be that subproject's directory; `rootDir` still points to the shared build root.
 
-Gradle Wrapper và Gradle build root cũng là hai điều khác nhau. Wrapper là script cùng cấu hình phân phối Gradle, thường nằm trong repository/build root. Shell cần tìm được script đó để khởi chạy. Sau khi chạy, Gradle xác định build cần xử lý dựa trên thư mục được chọn, settings và các tham số như `-p`. Có thể gọi một Wrapper bằng đường dẫn tuyệt đối khi CWD nằm ở nơi khác.
+The Gradle Wrapper and the Gradle build root are also two different things. The Wrapper is the script and Gradle distribution configuration, usually located in the repository/build root. The shell needs to find that script to launch it. Once launched, Gradle determines which build to process based on the selected directory, settings, and options like `-p`. You can invoke a Wrapper using an absolute path when the CWD is elsewhere.
 
-### 4.2. Maven: POM được chọn và project base directory
+### 4.2. Maven: Selected POM and Project Base Directory
 
-Maven thường tìm `pom.xml` trong CWD nếu người dùng không chỉ định file khác. Vì thế, chạy:
+Maven usually looks for `pom.xml` in the CWD if the user does not specify another file. Thus, running:
 
 ```bash
 mvn package
 ```
 
-ở thư mục nào sẽ khiến Maven mặc định tìm POM tại thư mục đó. Nếu thư mục hiện tại không có `pom.xml`, lệnh có thể thất bại với thông báo không tìm thấy POM.
+in a given directory causes Maven to look for a POM in that directory by default. If the current directory does not contain `pom.xml`, the command may fail with a message stating that no POM was found.
 
-Có thể chỉ định POM bằng `-f` hoặc `--file`:
+You can specify a POM with `-f` or `--file`:
 
 ```bash
 mvn -f /work/company-workspace/shop-system/pom.xml package
 ```
 
-Hoặc từ một thư mục con:
+Or from a subdirectory:
 
 ```bash
 mvn -f ../pom.xml package
 ```
 
-Lúc này Maven sử dụng POM được chỉ định làm project đầu vào. Trong multi-module build, POM aggregator có thể đưa các module con vào reactor theo phần `<modules>`. Nếu chỉ gọi POM của một module con, phạm vi build có thể khác với việc gọi POM aggregator.
+In this case, Maven uses the specified POM as the entry project. In a multi-module build, an aggregator POM can bring child modules into the reactor according to the `<modules>` section. If you invoke only a child module's POM, the build scope may differ from invoking the aggregator POM.
 
-Maven cung cấp thuộc tính `${project.basedir}` để tham chiếu thư mục của project hiện tại. Trong POM aggregator, nó tương ứng thư mục chứa POM aggregator; trong POM module, nó tương ứng thư mục của module đó. Khi viết cấu hình Maven, dùng các thuộc tính theo ngữ nghĩa của Maven thường ổn định hơn việc giả định CWD của tiến trình luôn trùng thư mục chứa POM.
+Maven provides the `${project.basedir}` property to reference the current project's directory. In an aggregator POM, it corresponds to the directory containing the aggregator POM; in a module POM, it corresponds to that module's directory. When writing Maven configuration, using Maven-semantic properties is usually more reliable than assuming the process CWD always matches the directory containing the POM.
 
-### 4.3. Build root không được suy ra chỉ từ repository root
+### 4.3. Build Root Is Not Inferred Solely from Repository Root
 
-Một Git repository có thể chứa nhiều `settings.gradle`, nhiều `pom.xml` hoặc nhiều công cụ build. Việc Git tìm thấy `.git` ở thư mục cha không có nghĩa Gradle/Maven phải chọn build ở chính thư mục đó.
+A Git repository can contain multiple `settings.gradle` files, multiple `pom.xml` files, or multiple build tools. The fact that Git finds `.git` in a parent directory does not mean Gradle/Maven must select a build in that exact directory.
 
-Ví dụ:
+Example:
 
 ```text
 monorepo/
@@ -396,39 +396,39 @@ monorepo/
 └── shared-docs/
 ```
 
-Ở đây Git root là `monorepo/`; Gradle build root là `service-a/`; Maven project root được chọn là `service-b/`. Đây là cấu trúc hợp lệ và phổ biến trong repository chứa nhiều thành phần.
+Here, the Git root is `monorepo/`; the Gradle build root is `service-a/`; the selected Maven project root is `service-b/`. This is a valid and common structure in repositories containing multiple components.
 
-## 5. CWD ảnh hưởng đến lệnh, script và ứng dụng ra sao?
+## 5. How Does CWD Affect Commands, Scripts, and Applications?
 
-### 5.1. Shell giải quyết đường dẫn trước khi chạy chương trình
+### 5.1. The Shell Resolves Paths Before Running the Program
 
-Khi gõ:
+When you type:
 
 ```bash
 ./gradlew build
 ```
 
-shell tìm file `gradlew` tương đối với CWD hiện tại, rồi khởi chạy script. Nếu script không tồn tại tại vị trí đó, shell báo lỗi trước khi Gradle có cơ hội xử lý build.
+the shell looks for the `gradlew` file relative to the current CWD, then launches the script. If the script does not exist at that location, the shell reports an error before Gradle has a chance to process the build.
 
-Tương tự, lệnh:
+Similarly, the command:
 
 ```bash
 ./scripts/build.sh
 ```
 
-đòi hỏi đường dẫn `scripts/build.sh` tồn tại tương đối với CWD. Đường dẫn đến script và CWD sau khi script bắt đầu là hai khái niệm riêng. Script có thể tự `cd` sang thư mục khác, hoặc gọi một tiến trình con với working directory được thiết lập riêng.
+requires the path `scripts/build.sh` to exist relative to the CWD. The path to the script and the CWD after the script starts are two separate concepts. The script itself can `cd` to another directory, or spawn a child process with a separately configured working directory.
 
-Để gọi script bằng đường dẫn tuyệt đối:
+To invoke the script using an absolute path:
 
 ```bash
 /work/company-workspace/java-learning/gradlew -p /work/company-workspace/java-learning build
 ```
 
-Việc gọi Wrapper bằng đường dẫn tuyệt đối giúp shell tìm đúng file; tham số `-p` giúp Gradle chọn đúng build root. Khi cần thao tác từ một script chạy ở nhiều nơi, có thể xác định thư mục của chính script rồi truyền đường dẫn đó thay vì giả định CWD.
+Invoking the Wrapper by an absolute path helps the shell find the right file; the `-p` option helps Gradle select the right build root. When needing to operate from a script that may be run from anywhere, you can determine the directory of the script itself and pass that path rather than assuming the CWD.
 
-### 5.2. Ứng dụng Java đọc file theo working directory
+### 5.2. Java Applications Reading Files Relative to Working Directory
 
-Ví dụ:
+Example:
 
 ```java
 String configPath = "config/application.yml";
@@ -436,38 +436,38 @@ Path path = Path.of(configPath);
 System.out.println(path.toAbsolutePath());
 ```
 
-Nếu chương trình đọc file bằng đường dẫn tương đối, file được tìm theo quy tắc của API và working directory của tiến trình. Khi chạy từ IDE, working directory thường được lưu trong Run Configuration. Khi chạy bằng `java -jar`, working directory thường là thư mục terminal đang đứng tại thời điểm gọi lệnh, trừ khi cách khởi chạy thiết lập khác.
+If the program reads a file using a relative path, the file is resolved according to the API's rules and the process's working directory. When run from an IDE, the working directory is usually stored in the Run Configuration. When run via `java -jar`, the working directory is usually the directory the terminal is in when the command is invoked, unless the launch setup specifies otherwise.
 
-Ví dụ:
+Example:
 
 ```bash
 cd /opt/shop
 java -jar shop-service.jar
 ```
 
-Nếu ứng dụng đọc `./config/application.yml`, nó sẽ tìm dưới `/opt/shop/config/application.yml`. Nếu gọi JAR bằng đường dẫn tuyệt đối nhưng CWD là `/tmp`, file tương đối sẽ được tìm dưới `/tmp/config/application.yml`, không tự động chuyển sang thư mục chứa JAR.
+If the application reads `./config/application.yml`, it will look under `/opt/shop/config/application.yml`. If you invoke the JAR using an absolute path while the CWD is `/tmp`, the relative file will be looked up under `/tmp/config/application.yml`, not automatically shifted to the directory containing the JAR.
 
-Trong ứng dụng Spring Boot, vị trí cấu hình còn chịu ảnh hưởng của cơ chế cấu hình Spring Boot, tham số dòng lệnh, biến môi trường và các thuộc tính cấu hình. Vì vậy, khi một file cấu hình không được tìm thấy, cần kiểm tra cả working directory, đường dẫn cấu hình đã khai báo và cách Spring Boot được khởi chạy.
+In a Spring Boot application, configuration location is also affected by Spring Boot's configuration loading mechanism, command-line arguments, environment variables, and configuration properties. Therefore, when a configuration file is not found, check the working directory, the declared configuration path, and how Spring Boot is launched.
 
-### 5.3. IDE có thể đặt CWD riêng
+### 5.3. IDEs Can Set Their Own CWD
 
-IDE thường lưu Run Configuration cho từng ứng dụng hoặc task. Một cấu hình có thể chỉ rõ:
+IDEs typically store a Run Configuration for each application or task. A configuration can specify:
 
-- Main class hoặc module classpath.
-- JDK dùng để chạy.
-- Program arguments và VM options.
+- Main class or module classpath.
+- JDK used to run.
+- Program arguments and VM options.
 - Environment variables.
 - Working directory.
 
-Vì thế, việc bấm Run trong IDE không đảm bảo dùng cùng CWD với terminal. Hai cách chạy có thể cùng dùng một class và một JDK nhưng đọc file cấu hình khác nhau vì working directory khác nhau.
+Therefore, clicking Run in an IDE does not guarantee the same CWD as the terminal. Both runs might use the same class and the same JDK yet read different configuration files because their working directories differ.
 
-Khi ứng dụng chạy trong IDE nhưng lỗi khi chạy từ terminal, hãy in `System.getProperty("user.dir")` ở cả hai cách chạy để so sánh. Sau đó kiểm tra đường dẫn tương đối mà ứng dụng đang mở. Nếu đường dẫn đó là dữ liệu cần thiết khi triển khai, nên thiết kế cách cấu hình rõ ràng thay vì phụ thuộc vào vị trí terminal tình cờ.
+When an application runs in the IDE but fails when run from the terminal, print `System.getProperty("user.dir")` in both runs to compare. Then inspect the relative path the application is opening. If that path represents data needed during deployment, design an explicit configuration mechanism rather than relying on an accidental terminal location.
 
-### 5.4. CI/CD cũng có working directory
+### 5.4. CI/CD Also Has a Working Directory
 
-CI runner thường checkout repository vào một thư mục do hệ thống quản lý. Job có thể chạy ở repository root theo mặc định, hoặc đặt `working-directory` cho một bước. Nếu build nằm trong subdirectory, pipeline cần chuyển đến đúng thư mục hoặc truyền tham số chọn build root.
+A CI runner typically checks out the repository into a system-managed directory. A job may run at the repository root by default, or set `working-directory` for a step. If the build resides in a subdirectory, the pipeline must change into the right directory or pass options to select the build root.
 
-Ví dụ về ý tưởng cấu hình trong workflow:
+Example of the configuration concept in a workflow:
 
 ```yaml
 steps:
@@ -476,9 +476,9 @@ steps:
     run: ./gradlew build
 ```
 
-Ở bước này, shell chạy trong `java-learning/`. Git vẫn quản lý repository root ở thư mục checkout bên ngoài. Việc `working-directory` chỉ thay đổi CWD cho bước đó; nó không chuyển repository root hay thay đổi nội dung cấu hình Gradle.
+In this step, the shell runs inside `java-learning/`. Git still manages the repository root at the outer checkout directory. Setting `working-directory` only changes the CWD for that step; it does not move the repository root or alter Gradle's configuration contents.
 
-Với PowerShell script, có thể chủ động chuyển thư mục trước khi chạy:
+With a PowerShell script, you can explicitly change directories before running:
 
 ```powershell
 Push-Location 'D:\work\company-workspace\java-learning'
@@ -490,13 +490,13 @@ finally {
 }
 ```
 
-`Push-Location` lưu vị trí trước đó và chuyển đến thư mục build; `Pop-Location` khôi phục vị trí cũ kể cả khi khối lệnh kết thúc qua lỗi. Điều này hữu ích khi script cần chạy nhiều công cụ ở các thư mục khác nhau.
+`Push-Location` saves the previous location and switches to the build directory; `Pop-Location` restores the old location even if the block exits due to an error. This is useful when a script needs to run multiple tools in different directories.
 
-## 6. Cách xác định đúng thư mục khi bắt đầu làm việc
+## 6. How to Identify the Right Directories When Starting Work
 
-Thay vì đoán từ tên folder, hãy xác định từng mốc bằng công cụ sở hữu nó.
+Instead of guessing from folder names, identify each reference point using the tool that owns it.
 
-### Bước 1: Xác định CWD của terminal
+### Step 1: Identify the Terminal's CWD
 
 Linux/macOS:
 
@@ -510,19 +510,19 @@ PowerShell:
 Get-Location
 ```
 
-Đây là vị trí mà các đường dẫn tương đối của shell sẽ bắt đầu.
+This is where the shell's relative paths will start from.
 
-### Bước 2: Xác định Git repository root
+### Step 2: Identify the Git Repository Root
 
 ```bash
 git rev-parse --show-toplevel
 ```
 
-Nếu lệnh thất bại, có thể terminal không nằm trong Git working tree, repository chưa được clone/khởi tạo hoặc đang ở một vị trí khác. Không tự kết luận rằng thư mục hiện tại là project root chỉ vì nó có mã nguồn.
+If the command fails, the terminal may not be inside a Git working tree, the repository may not have been cloned/initialized yet, or you may be in a different location. Do not assume the current directory is the project root just because it contains source code.
 
-### Bước 3: Tìm build descriptor/settings
+### Step 3: Locate Build Descriptors/Settings
 
-Từ cấu trúc dự án, tìm các file như:
+From the project structure, look for files such as:
 
 ```text
 settings.gradle
@@ -534,9 +534,9 @@ gradlew
 mvnw
 ```
 
-Một repository có thể có nhiều file cùng tên ở các thư mục con. Hãy xác định file nào thuộc build đang cần chạy, và đọc quan hệ module/settings liên quan nếu cần.
+A repository may contain multiple files with the same name in subdirectories. Identify which file belongs to the build you want to run, and read the relevant module/settings relationships if needed.
 
-### Bước 4: Chọn build root một cách tường minh
+### Step 4: Select the Build Root Explicitly
 
 Gradle:
 
@@ -552,32 +552,32 @@ mvn -f /path/to/shop-system/pom.xml validate
 mvn -f /path/to/shop-system/pom.xml package
 ```
 
-`projects` là task Gradle hữu ích để xem các project trong build. Maven không có goal `projects` mặc định tương đương; ví dụ Maven ở trên dùng phase `validate` để minh họa việc chỉ định POM. Nếu cần xem reactor/module của Maven, có thể dùng log của Maven hoặc plugin phù hợp với môi trường dự án.
+`projects` is a useful Gradle task for viewing the projects in a build. Maven has no equivalent default `projects` goal; the Maven example above uses the `validate` phase to illustrate specifying a POM. If you need to view Maven's reactor/modules, you can inspect Maven's logs or use a plugin suitable for the project environment.
 
-### Bước 5: Kiểm tra working directory của tiến trình
+### Step 5: Check the Process's Working Directory
 
-Nếu lỗi liên quan đến file không tìm thấy, in CWD hoặc đường dẫn tuyệt đối trước khi đọc file. Với Java, kiểm tra `user.dir`; với shell, dùng `pwd`/`Get-Location`; với IDE, xem trường Working directory trong Run Configuration.
+If an error involves a file not found, print the CWD or the absolute path before reading the file. In Java, check `user.dir`; in a shell, use `pwd`/`Get-Location`; in an IDE, check the Working directory field in the Run Configuration.
 
-## 7. Những nhầm lẫn thường gặp và cách xử lý
+## 7. Common Misunderstandings and How to Handle Them
 
-| Triệu chứng | Nhầm lẫn có thể xảy ra | Cách kiểm tra hoặc sửa |
+| Symptom | Possible Misunderstanding | How to Check or Fix |
 |---|---|---|
-| `git status` hoạt động nhưng `./gradlew` không tìm thấy | Đang ở repository root nhưng Wrapper nằm trong thư mục build con | Chuyển vào thư mục có Wrapper hoặc gọi Wrapper bằng đường dẫn tương đối/tuyệt đối phù hợp |
-| Gradle báo không tìm thấy build/settings | CWD hoặc `-p` trỏ đến sai build root | Xác định thư mục chứa settings rồi truyền `-p` |
-| Maven báo không có POM | CWD không chứa `pom.xml` được chọn | Chuyển thư mục hoặc dùng `mvn -f path/to/pom.xml ...` |
-| Ứng dụng không đọc được file cấu hình | Đường dẫn tương đối được tính từ CWD khác dự kiến | In `user.dir`, chuẩn hóa đường dẫn và kiểm tra Run Configuration |
-| Chạy được trong IDE nhưng thất bại trong CI | IDE và CI dùng CWD, biến môi trường hoặc JDK khác nhau | So sánh working directory, JDK, arguments và file có trong checkout |
-| Script hoạt động khi gọi từ một thư mục nhưng lỗi ở nơi khác | Script giả định CWD luôn là thư mục chứa script | Xác định thư mục script hoặc truyền đường dẫn đầu vào rõ ràng |
-| Git root và Gradle root khác nhau | Repository chứa build trong thư mục con hoặc nhiều build | Xem đây là hai mốc độc lập và chọn đúng mốc cho từng lệnh |
+| `git status` works, but `./gradlew` is not found | Currently at the repository root while the Wrapper is in a subdirectory build | Change into the directory containing the Wrapper or invoke the Wrapper via an appropriate relative/absolute path |
+| Gradle reports build/settings not found | CWD or `-p` points to the wrong build root | Locate the directory containing settings and pass `-p` |
+| Maven reports no POM | CWD does not contain the selected `pom.xml` | Change directories or use `mvn -f path/to/pom.xml ...` |
+| Application cannot read a configuration file | Relative path is resolved from a different CWD than expected | Print `user.dir`, normalize the path, and check Run Configuration |
+| Runs in IDE but fails in CI | IDE and CI use different CWD, environment variables, or JDK | Compare working directory, JDK, arguments, and files present in the checkout |
+| Script works when called from one directory but fails elsewhere | Script assumes CWD is always the directory containing the script | Determine the script's directory or pass input paths explicitly |
+| Git root and Gradle root are different | Repository contains the build in a subdirectory or has multiple builds | Treat them as two independent reference points and use the right one for each command |
 
-Một lỗi phổ biến là viết script như sau:
+A common mistake is writing a script like this:
 
 ```bash
 #!/usr/bin/env bash
 ./gradlew build
 ```
 
-Script này giả định CWD lúc gọi script là thư mục chứa `gradlew`. Nếu người dùng gọi script từ nơi khác, `./gradlew` có thể không tồn tại. Một cách chắc chắn hơn là xác định thư mục của script rồi dùng nó để tìm Wrapper. Trên Bash:
+This script assumes the CWD when the script is invoked is the directory containing `gradlew`. If a user invokes the script from somewhere else, `./gradlew` may not exist. A more reliable approach is to determine the script's directory and use it to locate the Wrapper. In Bash:
 
 ```bash
 #!/usr/bin/env bash
@@ -587,37 +587,37 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 "${SCRIPT_DIR}/gradlew" -p "${SCRIPT_DIR}" build
 ```
 
-Ví dụ này giả định script được đặt cạnh `gradlew` và settings của build. Nếu script nằm trong `scripts/` còn build root ở thư mục cha, cần điều chỉnh `SCRIPT_DIR/..` theo cấu trúc thực tế. Ý chính là lấy vị trí của script làm mốc có chủ đích thay vì ngầm dựa vào CWD.
+This example assumes the script is placed alongside `gradlew` and the build's settings. If the script resides in `scripts/` while the build root is in the parent directory, adjust `SCRIPT_DIR/..` according to the actual structure. The main idea is to use the script's location as a deliberate reference point rather than implicitly relying on the CWD.
 
-## 8. Một số lưu ý về cấu trúc repository và build
+## 8. Notes on Repository and Build Structure
 
-### 8.1. Monorepo và nhiều build độc lập
+### 8.1. Monorepos and Multiple Independent Builds
 
-Monorepo là một repository chứa nhiều thành phần có thể được phát triển hoặc build độc lập. Vì vậy, repository root thường là mốc chung cho quản lý mã nguồn, script dùng chung, CI path filters và tài liệu; mỗi ứng dụng/module có thể có project root hoặc build root riêng.
+A monorepo is a single repository containing multiple components that can be developed or built independently. Therefore, the repository root is usually the shared reference point for source control, shared scripts, CI path filters, and documentation; each application/module may have its own project root or build root.
 
-Khi viết CI, hãy xác định pipeline đang cần build thành phần nào. Một bước có thể chạy `git diff` từ repository root nhưng chạy Gradle ở `backend/`. Đây là hai thao tác hợp lệ với hai working directory hoặc hai cách chỉ định đường dẫn khác nhau.
+When writing CI, identify which component the pipeline needs to build. One step might run `git diff` from the repository root while running Gradle in `backend/`. These are two valid operations with two different working directories or two different ways of specifying paths.
 
-### 8.2. Multi-project build và project con
+### 8.2. Multi-Project Builds and Subprojects
 
-Trong một Gradle multi-project build, root project điều phối các subproject. Mỗi subproject có thể có `projectDir` riêng và build script riêng. Không nên nhầm thư mục con của project với một Gradle build độc lập: một thư mục có `build.gradle` không tự động là build độc lập nếu settings của build cha đã đưa nó vào như subproject.
+In a Gradle multi-project build, the root project coordinates the subprojects. Each subproject can have its own `projectDir` and its own build script. Do not confuse a project subdirectory with an independent Gradle build: a directory containing `build.gradle` is not automatically an independent build if the parent build's settings already include it as a subproject.
 
-Tương tự, Maven aggregator có thể điều phối module con. Một module con có POM riêng, nhưng khi được gọi từ aggregator, nó tham gia Maven reactor của lần build cha. Gọi POM con trực tiếp có thể tạo ra phạm vi và thứ tự thực thi khác.
+Similarly, a Maven aggregator can coordinate child modules. A child module has its own POM, but when invoked from the aggregator, it participates in the parent build's Maven reactor. Invoking the child POM directly can produce a different scope and execution order.
 
-### 8.3. Thư mục nguồn không phải project root
+### 8.3. Source Directories Are Not the Project Root
 
-Trong Java, `src/main/java` thường là source directory/source root theo quy ước build. Đây là nơi đặt package và mã nguồn, không phải thư mục gốc repository hay build. `src/test/java` là source root cho test. Thư mục `build/` của Gradle hoặc `target/` của Maven là thư mục đầu ra được tạo bởi build, cũng không phải build root.
+In Java, `src/main/java` is typically the source directory/source root by build convention. This is where packages and source code are placed, not the repository root or build root. `src/test/java` is the source root for tests. Gradle's `build/` directory or Maven's `target/` directory is the output directory generated by the build, and is also not the build root.
 
-Phân biệt các mốc này giúp tránh đặt file cấu hình ở sai chỗ hoặc dùng đường dẫn tương đối sai. Ví dụ, `src/main/resources/application.yml` là resource thuộc source set; `build/resources/main/application.yml` là bản đã được xử lý/copy vào output; vị trí ứng dụng đọc file khi chạy còn tùy classpath và cấu hình runtime.
+Distinguishing these reference points helps avoid placing configuration files in the wrong place or using incorrect relative paths. For example, `src/main/resources/application.yml` is a resource belonging to a source set; `build/resources/main/application.yml` is the processed/copied version in the output; where the application reads the file at runtime also depends on the classpath and runtime configuration.
 
-### 8.4. Thư mục `.git` có thể không phải thư mục thông thường
+### 8.4. `.git` May Not Be a Regular Directory
 
-Trong Git worktree hoặc submodule, `.git` có thể là một file trỏ đến metadata ở vị trí khác thay vì một thư mục chứa toàn bộ dữ liệu Git. Vì thế, không nên xác định repository root bằng cách chỉ tìm một thư mục tên `.git` ở cấp hiện tại. Hãy dùng `git rev-parse --show-toplevel` để hỏi Git.
+In a Git worktree or submodule, `.git` may be a file pointing to metadata in another location rather than a directory containing all Git data. Therefore, do not identify the repository root merely by looking for a directory named `.git` at the current level. Use `git rev-parse --show-toplevel` to ask Git.
 
-Ngoài ra, một thư mục con có thể là repository lồng nhau hoặc submodule với metadata riêng. Khi đó, Git root của thư mục con có thể khác Git root của workspace bên ngoài. Dùng lệnh Git tại đúng vị trí sẽ cho biết repository nào đang được nhận diện.
+In addition, a subdirectory can be a nested repository or a submodule with its own metadata. In that case, the subdirectory's Git root may differ from the outer workspace's Git root. Running the Git command at the appropriate location tells you which repository is being recognized.
 
-## 9. Ví dụ thực hành: chạy đúng build từ nhiều vị trí
+## 9. Practical Example: Running the Right Build from Multiple Locations
 
-Giả sử workspace có cấu trúc:
+Suppose the workspace has the following structure:
 
 ```text
 workspace/
@@ -632,7 +632,7 @@ workspace/
     └── inspect.ps1
 ```
 
-### Trường hợp A: terminal đang ở repository root
+### Case A: Terminal Is at the Repository Root
 
 PowerShell:
 
@@ -643,9 +643,9 @@ Set-Location .\backend
 .\gradlew.bat projects
 ```
 
-Sau `Set-Location`, CWD là `workspace/backend/`, tức Gradle build root. Git vẫn nhận diện repository root là `workspace/`.
+After `Set-Location`, the CWD is `workspace/backend/`, which is the Gradle build root. Git still identifies the repository root as `workspace/`.
 
-### Trường hợp B: terminal đang ở thư mục scripts
+### Case B: Terminal Is in the `scripts` Directory
 
 ```powershell
 Get-Location
@@ -653,31 +653,31 @@ git rev-parse --show-toplevel
 ..\backend\gradlew.bat -p ..\backend projects
 ```
 
-Ở đây shell dùng đường dẫn `..\backend\gradlew.bat` để tìm Wrapper. Gradle nhận `..\backend` làm build root qua `-p`. CWD vẫn là `workspace/scripts/` trong suốt lệnh, trừ khi script hoặc tiến trình thay đổi working directory.
+Here the shell uses the path `..\backend\gradlew.bat` to locate the Wrapper. Gradle receives `..\backend` as the build root via `-p`. The CWD remains `workspace/scripts/` throughout the command, unless the script or process changes the working directory.
 
-### Trường hợp C: build một subproject cụ thể
+### Case C: Building a Specific Subproject
 
-Từ `workspace/backend/`:
+From `workspace/backend/`:
 
 ```powershell
 .\gradlew.bat :app:build
 ```
 
-`:app` là project path trong Gradle build, không phải đường dẫn tương đối của shell. Gradle tìm project `:app` theo cấu hình settings. Có thể project path và thư mục vật lý trùng cấu trúc tên, nhưng chúng là hai loại định danh khác nhau.
+`:app` is a project path within the Gradle build, not a shell relative path. Gradle locates the `:app` project according to the settings configuration. The project path and the physical directory may share a naming structure, but they are two different kinds of identifiers.
 
-### Trường hợp D: ứng dụng cần đọc file tương đối
+### Case D: Application Needs to Read a Relative File
 
-Nếu ứng dụng có file `backend/app/config/local.yml` và đọc đường dẫn `config/local.yml`, việc chạy từ `workspace/backend/app/` có thể tìm đúng file. Nhưng chạy cùng JAR từ `workspace/` sẽ khiến CWD khác và có thể không tìm thấy file đó. Hãy quyết định rõ file này là cấu hình triển khai bên ngoài, tài nguyên classpath hay dữ liệu nằm cạnh một thư mục triển khai, rồi chọn cơ chế nạp phù hợp.
+If the application has the file `backend/app/config/local.yml` and reads the path `config/local.yml`, running from `workspace/backend/app/` may find the right file. However, running the same JAR from `workspace/` changes the CWD and may fail to find that file. Decide explicitly whether this file is external deployment configuration, a classpath resource, or data located next to a deployment directory, and choose the appropriate loading mechanism.
 
-## 10. Quy tắc thực hành để tránh nhầm lẫn
+## 10. Practical Rules to Avoid Confusion
 
-- Khi cần biết Git đang quản lý repository nào, dùng `git rev-parse --show-toplevel`.
-- Khi cần biết shell đang đứng ở đâu, dùng `pwd` hoặc `Get-Location`.
-- Khi cần biết Gradle build root, kiểm tra `settings.gradle` và dùng `-p/--project-dir` nếu muốn chỉ định rõ.
-- Khi cần chọn Maven project, xác định POM và dùng `-f/--file` khi CWD không nằm ở thư mục chứa POM cần chạy.
-- Khi cần biết ứng dụng Java đang phân giải đường dẫn tương đối từ đâu, in `System.getProperty("user.dir")` và đường dẫn tuyệt đối sau khi resolve.
-- Khi cấu hình IDE hoặc CI, kiểm tra working directory riêng của từng Run Configuration/job step.
-- Khi viết script, xác định rõ đường dẫn được tính từ CWD, từ vị trí script hay từ một tham số đầu vào; đừng trộn các mốc này.
-- Khi repository chứa nhiều dự án, luôn chỉ rõ build/module cần thao tác thay vì mặc định repository root chính là build root.
+- When you need to know which repository Git is managing, use `git rev-parse --show-toplevel`.
+- When you need to know where the shell is currently located, use `pwd` or `Get-Location`.
+- When you need to know the Gradle build root, inspect `settings.gradle` and use `-p/--project-dir` if you want to specify it explicitly.
+- When you need to select a Maven project, identify the POM and use `-f/--file` when the CWD is not the directory containing the POM to run.
+- When you need to know where a Java application is resolving relative paths from, print `System.getProperty("user.dir")` and the absolute path after resolution.
+- When configuring an IDE or CI, check the dedicated working directory of each Run Configuration/job step.
+- When writing scripts, explicitly define whether paths are resolved from the CWD, from the script's location, or from an input argument; do not mix these reference points.
+- When a repository contains multiple projects, always explicitly specify the build/module to operate on instead of assuming the repository root is the build root.
 
-Repository root trả lời câu hỏi “Git đang quản lý kho mã nào?”. Project/build root trả lời “công cụ build đang xử lý dự án hoặc build nào?”. Current working directory trả lời “tiến trình hiện tại đang đứng ở đâu để phân giải đường dẫn tương đối?”. Ba câu hỏi khác nhau nên có thể có ba câu trả lời khác nhau. Xác định đúng mốc trước khi chạy lệnh hoặc mở file sẽ giúp quy trình build, script, IDE và CI hoạt động nhất quán hơn.
+The repository root answers the question "Which code repository is Git managing?". The project/build root answers "Which project or build is the build tool processing?". The current working directory answers "Where is the current process standing to resolve relative paths?". Because these are three different questions, they can have three different answers. Identifying the right reference point before running a command or opening a file makes your build workflow, scripts, IDE, and CI behave consistently.

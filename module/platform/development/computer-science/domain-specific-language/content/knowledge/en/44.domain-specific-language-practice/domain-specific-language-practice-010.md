@@ -1,12 +1,12 @@
-# Viết bộ kiểm thử
+# Writing a Test Suite
 
-## Mục tiêu của dự án
+## Project objective
 
-Một DSL (domain-specific language) chỉ đáng tin cậy khi người dùng có thể viết source, nhận diagnostics, thực thi và tích hợp nó vào ứng dụng mà không tạo ra hành vi bất ngờ. Parser chạy được với vài ví dụ chưa đủ để chứng minh ngôn ngữ đúng. Cần một bộ kiểm thử bao phủ grammar, semantics, runtime, host integration, compatibility và các điều kiện vận hành.
+A DSL (domain-specific language) is trustworthy only when users can write source, receive diagnostics, execute it, and integrate it into an application without producing unexpected behavior. A parser that runs on a few examples is not enough to prove the language is right. A test suite is needed covering grammar, semantics, runtime, host integration, compatibility, and operational conditions.
 
-Trong dự án thực hành này, chúng ta xây dựng **bộ kiểm thử cho một DSL rule nhỏ** dùng để tính mức giảm giá đơn hàng. Cách tổ chức có thể áp dụng cho query DSL, workflow DSL, configuration DSL hoặc policy DSL.
+In this practice project, we build a **test suite for a small rule DSL** used to compute order discounts. The organization can be applied to a query DSL, workflow DSL, configuration DSL, or policy DSL.
 
-DSL mẫu:
+Sample DSL:
 
 ~~~text
 RULE vipDiscount {
@@ -21,23 +21,23 @@ RULE standardDiscount {
 }
 ~~~
 
-Ứng dụng host cung cấp context gồm customer và order. Runtime parse rule, đánh giá điều kiện và trả về giá trị giảm giá. Bộ test cần xác nhận:
+The host application supplies a context containing customer and order. The runtime parses rules, evaluates conditions, and returns the discount amount. The test suite must confirm:
 
-- Tokenizer nhận diện đúng keyword, identifier, literal và operator.
-- Parser tạo AST đúng cấu trúc.
-- Semantic analyzer phát hiện tên và kiểu không hợp lệ.
-- Evaluator tính đúng biểu thức.
-- Diagnostics có code và source location ổn định.
-- Host truyền context và type mapping đúng.
-- Runtime không làm rò rỉ state giữa các lần chạy.
-- Input không hợp lệ hoặc không tin cậy không gây crash hay vượt resource limit.
-- Thay đổi grammar hoặc runtime không làm hỏng source đã được hỗ trợ.
+- The tokenizer correctly recognizes keywords, identifiers, literals, and operators.
+- The parser produces an AST with the right structure.
+- The semantic analyzer catches invalid names and types.
+- The evaluator computes expressions accurately.
+- Diagnostics carry stable codes and source locations.
+- The host passes context and type mappings accurately.
+- The runtime does not leak state across runs.
+- Invalid or untrusted inputs do not crash or exceed resource limits.
+- Grammar or runtime changes do not break supported source.
 
-Dự án sẽ đi từ test đơn vị đến test tích hợp, sau đó thêm property-based testing, golden tests, security tests và CI. Các ví dụ Java dùng phong cách JUnit 5 để minh họa; có thể điều chỉnh cho test framework của project.
+The project progresses from unit tests to integration tests, then adds property-based testing, golden tests, security tests, and CI. Java examples follow JUnit 5 style for illustration and can be adapted to the project's test framework.
 
-## Kiến trúc tối thiểu cần kiểm thử
+## Minimal architecture under test
 
-Một DSL rule engine có thể có pipeline:
+A DSL rule engine can follow a pipeline:
 
 ~~~text
 Source text
@@ -67,11 +67,11 @@ Host context and functions
 Rule result
 ~~~
 
-Mỗi tầng có contract riêng. Nếu chỉ viết end-to-end test, khi test fail sẽ khó xác định lỗi nằm ở lexer, parser, type checker hay evaluator. Nếu chỉ viết unit test, các thành phần có thể hoạt động riêng lẻ nhưng tích hợp sai.
+Each layer has its own contract. With only end-to-end tests, when a test fails it is hard to tell whether the bug sits in the lexer, parser, type checker, or evaluator. With only unit tests, components may work in isolation yet integrate incorrectly.
 
 ### Lexer
 
-Chuyển source thành token. Ví dụ token stream:
+Converts source into tokens. Example token stream:
 
 ~~~text
 RULE vipDiscount {
@@ -102,27 +102,27 @@ EOF
 
 ### Parser
 
-Chuyển token thành AST. Parser cần xác định precedence, associativity, block structure và source span.
+Converts tokens into an AST. The parser must resolve precedence, associativity, block structure, and source spans.
 
 ### Semantic analyzer
 
-Resolve identifier, function, type, nullability và các ràng buộc theo schema. Parser có thể chấp nhận cú pháp nhưng semantic analyzer vẫn có thể từ chối source.
+Resolves identifiers, functions, types, nullability, and schema constraints. The parser may accept syntax yet the semantic analyzer can still reject the source.
 
 ### Evaluator
 
-Đánh giá AST hoặc resolved expression với context cụ thể. Cần giữ đúng semantics của Boolean, Decimal, null và error.
+Evaluates the AST or resolved expression against a specific context. Preserves semantics of Booleans, Decimals, nulls, and errors.
 
 ### Host integration
 
-Host tạo context, cung cấp domain object, function, permission và mapping result. Đây là boundary cần integration test riêng.
+The host builds the context, supplies domain objects, functions, permissions, and maps results. This is a boundary needing dedicated integration tests.
 
 ### Diagnostics
 
-Mọi tầng có thể tạo diagnostic. Một diagnostic nên có code, severity, message, source span và related information nếu cần.
+Every layer can emit diagnostics. A diagnostic should include code, severity, message, source span, and related information if needed.
 
-## Cấu trúc project kiểm thử
+## Test project structure
 
-Có thể tổ chức test theo component và mục đích:
+Tests can be organized by component and purpose:
 
 ~~~text
 dsl-project/
@@ -162,37 +162,37 @@ dsl-project/
           order.json
 ~~~
 
-Nếu build system dùng convention khác, có thể đặt các folder tương ứng. Điều quan trọng là test fixture được quản lý cùng source và có thể chạy tự động.
+If the build system uses different conventions, place them in corresponding folders. What matters is managing test fixtures alongside source and running them automatically.
 
 ### Unit tests
 
-Kiểm tra một component với input nhỏ, độc lập và deterministic.
+Test one component with small, isolated, deterministic inputs.
 
 ### Component tests
 
-Kiểm tra nhiều lớp nội bộ phối hợp, ví dụ lexer + parser hoặc parser + semantic analyzer.
+Test multiple internal layers working together, such as lexer + parser or parser + semantic analyzer.
 
 ### Host integration tests
 
-Khởi tạo integration layer thật, truyền context và gọi host binding. Dependency ngoài có thể được thay bằng test server có contract rõ.
+Initialize the real integration layer, pass contexts, and invoke host bindings. External dependencies can be replaced by test servers with clear contracts.
 
 ### Compatibility tests
 
-Dùng corpus source từ các language version được hỗ trợ.
+Run a source corpus across supported language versions.
 
 ### Security tests
 
-Kiểm tra unauthorized call, resource limit, input quá lớn và sandbox boundary.
+Test unauthorized calls, resource limits, oversized inputs, and sandbox boundaries.
 
 ### Performance tests
 
-Đo parse/evaluation với workload đại diện. Không nên trộn benchmark dài vào test suite nhanh nếu làm CI chậm và thiếu ổn định.
+Measure parse/evaluation on representative workloads. Do not mix long benchmarks into fast test suites if they slow CI down or cause flakiness.
 
-## Xây dựng test harness
+## Building a test harness
 
-Test harness tạo các thành phần cần thiết để test không phải lặp lại setup.
+A test harness sets up required components so tests do not repeat boilerplate.
 
-Ví dụ API minh họa:
+Illustrative API example:
 
 ~~~java
 final class DslTestHarness {
@@ -227,25 +227,25 @@ final class DslTestHarness {
 }
 ~~~
 
-Đây là skeleton để minh họa boundary. Implementation thực tế có thể dùng dependency injection hoặc compiler service.
+This is a skeleton illustrating boundaries. A real implementation can use dependency injection or a compiler service.
 
-### Harness cần deterministic
+### The harness must be deterministic
 
-Harness nên inject:
+The harness should inject:
 - Clock.
 - Random source.
 - Host function registry.
 - Schema.
-- Locale và timezone.
+- Locale and timezone.
 - Execution limits.
 - Cancellation token.
 - Diagnostic collector.
 
-Không dùng system clock hoặc random global trong test nếu kết quả phụ thuộc chúng.
+Never use the system clock or global randomness in tests when results depend on them.
 
-### Test fixture builder
+### Test fixture builders
 
-Tạo helper cho domain data:
+Create helpers for domain data:
 
 ~~~java
 Customer customer(String level) {
@@ -257,19 +257,19 @@ Order order(BigDecimal total) {
 }
 ~~~
 
-Fixture nên tạo dữ liệu hợp lệ theo domain invariant. Test có thể tạo fixture invalid riêng khi mục tiêu là kiểm tra validation.
+Fixtures should create data valid under domain invariants. Tests can construct invalid fixtures intentionally when testing validation.
 
-### Không dùng một harness quá giả lập
+### Do not use an overly mocked harness
 
-Nếu mục tiêu là test host integration, phải dùng host binding và configuration thực. Harness chỉ nên thay dependency ngoài khi cần kiểm soát response; không được thay chính boundary đang kiểm tra.
+When testing host integration, use real host bindings and configurations. The harness should only substitute external dependencies when controlling responses; never mock away the very boundary under test.
 
-## Kiểm thử lexer
+## Testing the lexer
 
-Lexer cần test từng loại token và các boundary.
+The lexer needs tests for every token type and boundary.
 
-### Token hợp lệ
+### Valid tokens
 
-Ví dụ JUnit:
+JUnit example:
 
 ~~~java
 @Test
@@ -293,50 +293,50 @@ void scansKeywordsIdentifiersAndOperators() {
 }
 ~~~
 
-Các test nên bao phủ:
-- Keyword và identifier.
-- Integer và decimal literal.
-- String literal.
-- Escape sequence.
-- Comment.
+Tests should cover:
+- Keywords and identifiers.
+- Integer and decimal literals.
+- String literals.
+- Escape sequences.
+- Comments.
 - Punctuation.
-- Operator một và hai ký tự.
+- One- and two-character operators.
 - Whitespace.
-- Unicode identifier nếu được hỗ trợ.
+- Unicode identifiers if supported.
 - EOF.
 
-### Keyword boundary
+### Keyword boundaries
 
-Tên như ruleName hoặc whenValue không được bị cắt thành keyword RULE hoặc WHEN nếu grammar yêu cầu identifier đầy đủ.
+Names like `ruleName` or `whenValue` must not split into keyword `RULE` or `WHEN` if the grammar requires full identifiers.
 
-### Number literal
+### Number literals
 
-Kiểm tra:
+Test:
 - 0.
-- Số âm nếu dấu trừ là unary operator.
-- Decimal.
-- Exponent nếu hỗ trợ.
-- Leading zero.
-- Overflow hoặc literal quá lớn.
-- Dấu chấm không có chữ số theo grammar.
+- Negative numbers if minus is a unary operator.
+- Decimals.
+- Exponents if supported.
+- Leading zeros.
+- Overflow or oversized literals.
+- Decimal points without digits per grammar.
 
-### String và escape
+### Strings and escapes
 
-Test quote, backslash, newline escape, Unicode escape, string rỗng và unterminated string. Lexer cần tạo diagnostic với source span phù hợp.
+Test quotes, backslashes, newline escapes, Unicode escapes, empty strings, and unterminated strings. The lexer must emit diagnostics with proper source spans.
 
-### Source location
+### Source locations
 
-Với input nhiều dòng, xác nhận line/column và offset đúng. Cần xác định offset tính theo byte, Unicode code point hay UTF-16 code unit để IDE và compiler thống nhất.
+On multi-line inputs, verify line/column and offsets are accurate. Define whether offsets measure bytes, Unicode code points, or UTF-16 code units so the IDE and compiler agree.
 
-### Invalid character
+### Invalid characters
 
-Ký tự không được hỗ trợ cần tạo diagnostic rõ và lexer phải có chiến lược recovery. Một ký tự lỗi không nên khiến parser rơi vào vòng lặp vô hạn.
+Unsupported characters must emit clear diagnostics and the lexer must recover cleanly. A bad character must never send the parser into an infinite loop.
 
-## Kiểm thử parser
+## Testing the parser
 
-Parser test xác nhận grammar và AST shape.
+Parser tests verify grammar and AST shape.
 
-### Parse thành công
+### Successful parses
 
 ~~~java
 @Test
@@ -355,34 +355,34 @@ void parsesSimpleRule() {
 }
 ~~~
 
-Nếu project target Java chưa có getFirst(), dùng get(0).
+If the target Java version lacks `getFirst()`, use `get(0)`.
 
 ### AST shape
 
-Không chỉ kiểm tra parse success. Cần xác nhận node tree:
-- RuleDeclaration có tên và body.
-- Condition có LogicalAnd.
-- Equality có PropertyAccess và StringLiteral.
-- Result expression có Multiply.
-- Source span bao phủ đúng construct.
+Do not merely assert parse success. Verify tree nodes:
+- RuleDeclaration has name and body.
+- Condition has LogicalAnd.
+- Equality has PropertyAccess and StringLiteral.
+- Result expression has Multiply.
+- Source spans cover exact constructs.
 
-Có thể dùng AST visitor hoặc canonical tree printer để assertion dễ đọc.
+An AST visitor or canonical tree printer keeps assertions readable.
 
 ### Operator precedence
 
-Ví dụ:
+Example:
 
 ~~~text
 a + b * c
 ~~~
 
-Parser cần tạo Add ở root, Multiply là right child. Kiểm tra cả associativity:
+The parser must create Add at the root with Multiply as the right child. Also verify associativity:
 
 ~~~text
 a - b - c
 ~~~
 
-Nếu left-associative, AST tương đương (a - b) - c.
+If left-associative, the AST corresponds to `(a - b) - c`.
 
 ### Parentheses
 
@@ -390,26 +390,26 @@ Nếu left-associative, AST tương đương (a - b) - c.
 (a + b) * c
 ~~~
 
-AST phải giữ grouping theo ngoặc. Nếu AST loại bỏ node ParenthesizedExpression, cấu trúc vẫn phải phản ánh grouping đúng.
+The AST must preserve grouping from parentheses. Even if the AST omits `ParenthesizedExpression` nodes, tree structure must still reflect correct grouping.
 
 ### Grammar negative tests
 
-Kiểm tra:
-- Thiếu closing brace.
-- Thiếu expression sau THEN.
-- Operator thiếu operand.
-- Keyword sai vị trí.
-- Duplicate declaration nếu grammar cấm.
-- Token dư sau EOF.
-- Nested block không hợp lệ.
+Test:
+- Missing closing brace.
+- Missing expression after THEN.
+- Operator missing operand.
+- Misplaced keyword.
+- Duplicate declaration if forbidden by grammar.
+- Trailing tokens after EOF.
+- Invalid nested blocks.
 
 ### Error recovery
 
-Nếu DSL phục vụ IDE, parser cần tạo diagnostics và tiếp tục phân tích phần sau. Test nên xác nhận lỗi trong rule thứ nhất không làm mất rule thứ hai nếu recovery contract hỗ trợ.
+If the DSL targets an IDE, the parser must emit diagnostics and continue parsing subsequent code. Tests should confirm an error in the first rule does not discard the second rule if the recovery contract supports it.
 
-### Snapshot AST
+### AST snapshots
 
-Có thể chuẩn hóa AST thành text:
+The AST can be normalized to text:
 
 ~~~text
 Rule(name=vipDiscount)
@@ -427,13 +427,13 @@ Rule(name=vipDiscount)
       Decimal(0.10)
 ~~~
 
-Lưu snapshot giúp phát hiện grammar drift. Snapshot chỉ nên chứa thông tin ổn định, không gồm object address hoặc ID ngẫu nhiên.
+Saving snapshots catches grammar drift. Snapshots should contain only stable information, omitting object addresses or random IDs.
 
-## Kiểm thử semantic analysis và type system
+## Testing semantic analysis and the type system
 
-Một source có thể đúng grammar nhưng sai nghĩa. Semantic test cần dùng schema rõ ràng.
+A source may be grammatically valid yet semantically wrong. Semantic tests need an explicit schema.
 
-Ví dụ schema:
+Schema example:
 
 ~~~java
 DslSchema schema = DslSchema.builder()
@@ -449,51 +449,51 @@ DslSchema schema = DslSchema.builder()
 
 ### Name resolution
 
-Kiểm tra:
-- Property tồn tại.
-- Identifier không tồn tại.
-- Scope và shadowing.
-- Module import.
+Test:
+- Existing properties.
+- Non-existent identifiers.
+- Scopes and shadowing.
+- Module imports.
 - Function resolution.
-- Ambiguous symbol.
+- Ambiguous symbols.
 - Case sensitivity.
 
-Ví dụ source customer.levle phải phát diagnostic UNKNOWN_PROPERTY, không được âm thầm trả null.
+For instance, source `customer.levle` must emit diagnostic `UNKNOWN_PROPERTY`, never silently return null.
 
 ### Type checking
 
-Các test:
-- String so sánh với String.
-- Decimal so sánh với Decimal.
-- Boolean dùng trong AND.
-- Arithmetic trên kiểu hỗ trợ.
-- Function arguments đúng kiểu.
-- Return type phù hợp.
-- Invalid implicit conversion.
-- Nullable value.
+Tests:
+- Comparing String with String.
+- Comparing Decimal with Decimal.
+- Using Boolean inside AND.
+- Arithmetic on supported types.
+- Valid function argument types.
+- Matching return types.
+- Invalid implicit conversions.
+- Nullable values.
 
 ### Numeric semantics
 
-Với tiền tệ, dùng Decimal/BigDecimal. Test precision, scale, rounding và boundary. Không so sánh floating-point bằng equality tuyệt đối nếu DSL semantics cho phép sai số.
+For currency, use Decimal/BigDecimal. Test precision, scale, rounding, and boundaries. Do not compare floating-point values with exact equality if DSL semantics permit tolerance.
 
-### Null và missing
+### Null and missing
 
-Phân biệt:
-- Field tồn tại và có null.
-- Field không tồn tại.
-- Optional value chưa có.
+Distinguish:
+- Field present with null.
+- Field absent.
+- Unpopulated optional value.
 - Empty string.
 - Empty collection.
 
-Test truth table cho comparison, AND, OR, NOT và equality theo semantics DSL.
+Test truth tables for comparison, AND, OR, NOT, and equality under DSL semantics.
 
 ### Static validation
 
-Nếu rule cần trả Decimal, source trả String phải tạo diagnostic trước runtime. Nếu function yêu cầu permission, analyzer hoặc policy checker cần phát hiện thiếu quyền theo contract.
+If a rule must return Decimal, source returning String must emit a diagnostic before runtime. If a function requires a permission, the analyzer or policy checker must flag missing permissions per contract.
 
 ### Diagnostics
 
-Assert code và source span thay vì chỉ so sánh message text:
+Assert codes and source spans rather than matching message text alone:
 
 ~~~java
 assertThat(result.diagnostics())
@@ -501,11 +501,11 @@ assertThat(result.diagnostics())
     .contains("UNKNOWN_PROPERTY");
 ~~~
 
-Message có thể được chỉnh câu chữ, còn diagnostic code nên ổn định cho tooling.
+Wording of messages may change, whereas diagnostic codes should remain stable for tooling.
 
-## Kiểm thử evaluator
+## Testing the evaluator
 
-Evaluator chạy resolved program với context. Test cần bao phủ kết quả và lỗi.
+The evaluator executes resolved programs against a context. Tests must cover both results and errors.
 
 ### Happy path
 
@@ -525,43 +525,43 @@ void evaluatesVipDiscount() {
 }
 ~~~
 
-Expected scale phụ thuộc arithmetic policy của DSL; test phải phản ánh contract đã định nghĩa.
+Expected scale depends on the DSL's arithmetic policy; tests must reflect the defined contract.
 
 ### Boundary values
 
-Với điều kiện total >= 1,000,000, test:
+For condition `total >= 1,000,000`, test:
 - 999,999.99.
 - 1,000,000.00.
 - 1,000,000.01.
 - Zero.
-- Negative value nếu domain cho phép.
-- Null hoặc missing total.
+- Negative values if permitted by the domain.
+- Null or missing total.
 
 ### Boolean evaluation
 
-Kiểm tra short-circuit nếu DSL cam kết:
-- false AND expression không được đánh giá.
-- true OR expression không được đánh giá.
+Test short-circuiting if promised by the DSL:
+- `false AND expression` must not evaluate `expression`.
+- `true OR expression` must not evaluate `expression`.
 
-Nếu expression có side effect, cần test rằng evaluation order đúng semantics. Nếu DSL yêu cầu guard pure, analyzer nên từ chối side-effecting function trong condition.
+If expressions can have side effects, test that evaluation order matches semantics. If the DSL requires guards to be pure, the analyzer should reject side-effecting functions in conditions.
 
-### Evaluation error
+### Evaluation errors
 
-Test chia cho zero, missing function, invalid cast, recursion limit và host exception. Runtime cần trả structured error, không làm crash host process.
+Test division by zero, missing functions, invalid casts, recursion limits, and host exceptions. The runtime must return structured errors without crashing the host process.
 
-### Isolation giữa execution
+### Isolation between executions
 
-Chạy cùng compiled rule với hai context khác nhau. Kết quả không được chia sẻ biến hoặc state giữa invocation. Nếu evaluator cache mutable frame trong compiled program, test concurrency sẽ phát hiện lỗi.
+Run the same compiled rule against two different contexts. Results must not share variables or state across invocations. If the evaluator caches mutable frames on the compiled program, concurrency tests will catch the bug.
 
-### Cancellation và timeout
+### Cancellation and timeouts
 
-Inject cancellation token và deterministic clock. Xác nhận evaluator dừng theo policy, giải phóng resource và trả đúng status.
+Inject a cancellation token and deterministic clock. Confirm the evaluator halts per policy, frees resources, and returns the right status.
 
-## Kiểm thử diagnostics
+## Testing diagnostics
 
-Diagnostics là một phần API của DSL. Chúng được dùng bởi CLI, IDE, CI và host application.
+Diagnostics are part of the DSL's API. They are consumed by the CLI, IDE, CI, and host application.
 
-Một diagnostic model có thể gồm:
+A diagnostic model may include:
 
 ~~~text
 Diagnostic
@@ -575,42 +575,42 @@ Diagnostic
   suggestedFix
 ~~~
 
-### Stable code
+### Stable codes
 
-Test code như SYNTAX001, UNKNOWN_SYMBOL, TYPE_MISMATCH hoặc RUNTIME_TIMEOUT. Không nên để test phụ thuộc hoàn toàn vào câu message.
+Test codes such as `SYNTAX001`, `UNKNOWN_SYMBOL`, `TYPE_MISMATCH`, or `RUNTIME_TIMEOUT`. Avoid making tests depend wholly on message wording.
 
-### Source span
+### Source spans
 
-Kiểm tra start/end offset cho:
-- Token lỗi.
-- Identifier không resolve.
-- Function call sai argument.
-- Expression có type mismatch.
-- Runtime error gắn với call site.
+Verify start/end offsets for:
+- Erroneous tokens.
+- Unresolved identifiers.
+- Function calls with wrong arguments.
+- Type-mismatched expressions.
+- Runtime errors tied to call sites.
 
 ### Related information
 
-Với duplicate declaration, diagnostic có thể chỉ ra cả vị trí khai báo đầu và khai báo sau. Test xác nhận related location.
+For duplicate declarations, a diagnostic can point to both the first and second declarations. Tests verify related locations.
 
 ### Severity
 
-Warning, error và fatal cần được phân biệt. CI có thể dùng severity threshold nên thay đổi severity cũng là behavior cần test.
+Warning, error, and fatal must be distinguished. CI may enforce severity thresholds, so severity changes are also behavior to test.
 
 ### Serialization
 
-Nếu diagnostics được trả qua JSON hoặc LSP, test schema và field compatibility. Không serialize internal exception hoặc secret.
+If diagnostics are returned over JSON or LSP, test schema and field compatibility. Never serialize internal exceptions or secrets.
 
-## Kiểm thử host integration
+## Testing host integration
 
-Host integration xác nhận DSL kết nối đúng với application services.
+Host integration verifies the DSL connects properly to application services.
 
 ### Context mapping
 
-Tạo authenticated principal, tenant và domain object qua host fixture. Chạy DSL rồi xác nhận context được map đúng. Không cho source DSL tự giả mạo principal hoặc tenant.
+Construct authenticated principals, tenants, and domain objects via host fixtures. Run the DSL and confirm context maps accurately. Never let DSL source spoof principals or tenants.
 
-### Function binding
+### Function bindings
 
-Đăng ký host function:
+Register host functions:
 
 ~~~java
 registry.register(
@@ -619,37 +619,37 @@ registry.register(
 );
 ~~~
 
-Test signature, overload, null handling, exception mapping và permission. Nếu function có side effect, cần metadata và test idempotency/transaction.
+Test signatures, overloads, null handling, exception mapping, and permissions. If a function has side effects, include metadata and test idempotency/transactions.
 
 ### Repository integration
 
-Nếu DSL đọc database, test trên database engine phù hợp để xác nhận query, transaction, type mapping và tenant filter. In-memory database chỉ phù hợp khi behavior cần test không phụ thuộc khác biệt engine.
+If the DSL reads databases, test against a matching database engine to verify queries, transactions, type mappings, and tenant filters. In-memory databases fit only when tested behavior does not depend on engine differences.
 
-### Transaction
+### Transactions
 
-Nếu DSL gọi nhiều host action trong transaction, kiểm tra commit và rollback. Nếu action gọi external service, kiểm tra compensation hoặc outbox thay vì giả định rollback database sẽ hoàn tác side effect bên ngoài.
+If the DSL invokes multiple host actions in a transaction, test commit and rollback. If actions call external services, test compensation or outbox patterns rather than assuming database rollback reverts external side effects.
 
 ### Event integration
 
-Kiểm tra outgoing event chỉ được publish theo commit policy, payload đúng schema và duplicate event được xử lý theo idempotency contract.
+Verify outgoing events are published only per commit policy, payloads match schemas, and duplicate events follow the idempotency contract.
 
 ### Authorization
 
-Test principal có quyền và không có quyền. Unauthorized action không được gọi host service. Nếu policy service unavailable, action nhạy cảm cần fail closed theo contract.
+Test both authorized and unauthorized principals. Unauthorized actions must never invoke host services. If the policy service is unavailable, sensitive actions must fail closed per contract.
 
 ### Error mapping
 
-Host cần ánh xạ DSL diagnostic sang API response hoặc domain error. Không trả raw stack trace hoặc secret.
+The host must map DSL diagnostics into API responses or domain errors. Never return raw stack traces or secrets.
 
-## Kiểm thử property-based
+## Property-based testing
 
-Unit test truyền thống dùng một số input cụ thể. Property-based testing sinh nhiều input để kiểm tra tính chất tổng quát.
+Traditional unit tests use a handful of concrete inputs. Property-based testing generates many inputs to verify general properties.
 
-Một số property hữu ích:
+Useful properties include:
 
 ### Parse-print-parse
 
-Nếu DSL có formatter:
+If the DSL has a formatter:
 
 ~~~text
 parse(source) -> AST
@@ -657,27 +657,27 @@ format(AST) -> normalizedSource
 parse(normalizedSource) -> AST2
 ~~~
 
-AST và AST2 cần tương đương theo canonical representation.
+`AST` and `AST2` must be equivalent under canonical representation.
 
 ### Deterministic evaluation
 
-Với pure expression và cùng context, evaluation lặp lại phải cho cùng kết quả.
+For pure expressions and identical context, repeated evaluations must yield identical results.
 
 ### Constant folding equivalence
 
-Nếu optimizer fold expression hằng, kết quả trước và sau optimization phải tương đương.
+If an optimizer folds constant expressions, results before and after optimization must match.
 
 ### Numeric invariants
 
-Với domain money, có thể kiểm tra rounding và precision theo rule. Tránh property quá rộng nếu semantics không bảo đảm phép toán có tính kết hợp.
+For money domains, check rounding and precision rules. Avoid overly broad properties if semantics do not guarantee associativity of operations.
 
-### No crash
+### No crashes
 
-Với source ngẫu nhiên trong giới hạn, lexer/parser phải trả token/AST/diagnostic hoặc resource-limit result, không crash hoặc treo vô hạn.
+For arbitrary bounded inputs, lexer/parser must return tokens/AST/diagnostics or a resource-limit result, never crash or hang indefinitely.
 
-### Generator có giới hạn
+### Bounded generators
 
-Generator nên giới hạn:
+Generators should bound:
 - Expression depth.
 - Token count.
 - String length.
@@ -686,11 +686,11 @@ Generator nên giới hạn:
 - Recursion.
 - Execution budget.
 
-Property-based test cần seed được lưu khi fail để tái hiện.
+Property-based tests must save the seed upon failure for reproducibility.
 
-## Golden tests và regression corpus
+## Golden tests and regression corpus
 
-Golden tests lưu kết quả kỳ vọng cho source hoặc behavior đại diện.
+Golden tests store expected outputs for representative sources or behaviors.
 
 ### Fixture organization
 
@@ -713,171 +713,171 @@ golden/
 
 ### Golden AST
 
-Lưu canonical AST để phát hiện parser thay đổi. Không snapshot internal object serialization nếu format không ổn định.
+Save canonical ASTs to detect parser changes. Do not snapshot internal object serialization if the format is unstable.
 
 ### Golden diagnostics
 
-Lưu code, severity, span và message template. Nếu message được localization, snapshot nên dùng locale cố định hoặc chỉ assert các field contract.
+Save codes, severities, spans, and message templates. If messages are localized, snapshots should use a fixed locale or assert only contract fields.
 
 ### Golden execution
 
-Lưu input context và expected result. Với action, lưu expected side effect record trong fake host service hoặc database fixture.
+Save input contexts and expected results. For actions, save expected side-effect records in a fake host service or database fixture.
 
 ### Regression from bug reports
 
-Mỗi bug được sửa nên có test tái hiện. Fixture nên mô tả bug và expected behavior để tránh lỗi quay lại.
+Every fixed bug should have a reproducing test. Fixtures should describe the bug and expected behavior to prevent regressions.
 
-### Review snapshot
+### Reviewing snapshots
 
-Không tự động cập nhật golden output khi test fail. Review cần xác định khác biệt là intended behavior change hay regression.
+Never auto-update golden outputs when tests fail. Reviewers must determine whether a difference is an intended behavior change or a regression.
 
-## Kiểm thử compatibility
+## Compatibility testing
 
-Khi DSL có nhiều language/runtime version, test suite cần chạy corpus cũ trên candidate runtime.
+When the DSL supports multiple language/runtime versions, the test suite must run legacy corpora on candidate runtimes.
 
 ### Source compatibility
 
-Lưu source fixtures theo version và kiểm tra parse/compile.
+Store source fixtures by version and verify parsing/compilation.
 
 ### Semantic compatibility
 
-Chạy cùng source và input trên runtime cũ và mới, so sánh result, error category và side effect theo contract.
+Run identical sources and inputs on old and new runtimes, comparing results, error categories, and side effects against the contract.
 
 ### Host API compatibility
 
-Kiểm tra function signature, return type, permission và transaction behavior.
+Verify function signatures, return types, permissions, and transaction behavior.
 
 ### Artifact compatibility
 
-Nạp AST/bytecode/plan cũ nếu format được hỗ trợ; nếu không, xác nhận runtime từ chối với diagnostic rõ hoặc rebuild từ source.
+Load old AST/bytecode/plan formats if supported; otherwise confirm the runtime rejects them with a clear diagnostic or rebuilds from source.
 
-### Migration test
+### Migration tests
 
-Chạy migration tool, parse source sau migration, so sánh semantics và chạy tool lần hai để xác nhận idempotency.
+Run migration tools, parse migrated source, compare semantics, and run the tool a second time to verify idempotency.
 
-## Kiểm thử security và resource limits
+## Testing security and resource limits
 
-DSL có thể nhận source từ user hoặc tenant. Test cần xem source như input không tin cậy.
+A DSL may receive source from users or tenants. Tests must treat source as untrusted input.
 
 ### Input abuse
 
-Thử:
-- Source quá lớn.
-- Expression lồng quá sâu.
-- String literal rất dài.
-- Nhiều identifier.
-- Import cycle.
-- Regex tốn CPU nếu hỗ trợ regex.
-- Recursive function.
-- Collection quá lớn.
+Test:
+- Oversized source.
+- Deeply nested expressions.
+- Very long string literals.
+- Excessive identifiers.
+- Import cycles.
+- CPU-heavy regexes if regexes are supported.
+- Recursive functions.
+- Oversized collections.
 
-Runtime cần giới hạn parse depth, execution time, memory và recursion.
+The runtime must bound parse depth, execution time, memory, and recursion.
 
-### Permission boundary
+### Permission boundaries
 
-Kiểm tra user không có quyền không thể gọi host action, đọc secret hoặc truy cập tenant khác.
+Verify unauthorized users cannot invoke host actions, read secrets, or access other tenants.
 
 ### Sandbox
 
-Nếu DSL có command/plugin/script, kiểm tra filesystem, network và process isolation trong môi trường test an toàn.
+If the DSL has commands/plugins/scripts, verify filesystem, network, and process isolation in a safe test environment.
 
 ### Injection
 
-Không nối string từ input user vào shell, SQL hoặc query text tùy tiện. Dùng parameter binding hoặc API cấu trúc. Test payload có quote, delimiter và metacharacter.
+Never concatenate user-supplied strings directly into shell commands, SQL, or query text. Use parameter binding or structured APIs. Test payloads containing quotes, delimiters, and metacharacters.
 
 ### Secret redaction
 
-Dùng fake secret marker để xác nhận secret không xuất hiện trong diagnostic, log, trace, result hoặc cache không bảo vệ.
+Use fake secret markers to confirm secrets never appear in diagnostics, logs, traces, results, or unprotected caches.
 
 ### Denial of service
 
-Kiểm tra resource budget, cancellation và concurrency limit. Một source độc hại không được chiếm hết worker pool.
+Test resource budgets, cancellation, and concurrency limits. One malicious source must not starve the worker pool.
 
-## Kiểm thử concurrency và lifecycle
+## Testing concurrency and lifecycle
 
-Runtime thường được chia sẻ giữa nhiều request.
+Runtimes are typically shared across multiple requests.
 
 ### Concurrent evaluation
 
-Chạy cùng compiled program với nhiều context đồng thời. Kết quả phải độc lập và deterministic nếu expression pure.
+Execute the same compiled program across multiple concurrent contexts. Results must remain independent and deterministic for pure expressions.
 
 ### Concurrent compilation
 
-Nhiều request cùng compile một module. Cache/single-flight không được trả AST hoặc artifact chưa hoàn chỉnh.
+Multiple requests compiling the same module concurrently. Caches/single-flight mechanisms must never return incomplete ASTs or artifacts.
 
 ### Reload
 
-Khi source mới được publish, request mới dùng revision mới; request đang chạy dùng snapshot đã pin theo contract. Không có trạng thái registry nửa cũ nửa mới.
+When new source is published, new requests use the new revision; in-flight requests use pinned snapshots per contract. Never expose half-old, half-new registry state.
 
 ### Shutdown
 
-Host shutdown cần ngừng nhận execution mới, chờ hoặc cancel execution đang chạy, đóng thread pool và giải phóng resource.
+Host shutdown must stop accepting new executions, wait for or cancel running executions, shut down thread pools, and release resources.
 
-### Stress test
+### Stress tests
 
-Chạy mixed workload gồm parse, compile, evaluate, reload và host calls. Theo dõi memory, thread, connection và latency. Stress test dài có thể chạy riêng khỏi suite nhanh.
+Run mixed workloads combining parsing, compilation, evaluation, reloads, and host calls. Monitor memory, threads, connections, and latencies. Long stress tests can run separately from fast suites.
 
-## Kiểm thử performance
+## Testing performance
 
-Performance test xác nhận các giới hạn thực tế, không chỉ kết quả đúng.
+Performance tests verify real-world bounds, not just functional correctness.
 
-### Parse benchmark
+### Parse benchmarks
 
-Đo:
-- Source nhỏ/lớn.
-- AST node count.
-- Cold parse và warm cache.
+Measure:
+- Small/large sources.
+- AST node counts.
+- Cold parses and warm caches.
 - Error recovery.
-- Import graph.
-- Incremental parse nếu có.
+- Import graphs.
+- Incremental parsing if supported.
 
-### Evaluation benchmark
+### Evaluation benchmarks
 
-Đo expression đơn giản, nested expression, function call và nhiều rule. Tách thời gian DSL runtime khỏi thời gian host service.
+Measure simple expressions, nested expressions, function calls, and multi-rule sets. Separate DSL runtime duration from host service duration.
 
-### Allocation và memory
+### Allocation and memory
 
-Theo dõi allocation rate, retained AST, cache size và GC. Cache có thể tăng memory dù giảm parse CPU.
+Track allocation rates, retained ASTs, cache sizes, and GC. Caching can raise memory usage even while lowering parse CPU.
 
-### Throughput và tail latency
+### Throughput and tail latency
 
-Đo concurrency và p50/p95/p99 latency. Không chỉ báo average vì request chậm có thể bị che khuất.
+Measure concurrency and p50/p95/p99 latencies. Never report only averages, which mask slow tail requests.
 
-### Performance regression threshold
+### Performance regression thresholds
 
-Ngưỡng CI cần đủ rộng để tránh flaky do máy build. Benchmark nghiêm túc nên chạy trên môi trường kiểm soát và lưu baseline theo runtime version.
+CI thresholds must be wide enough to avoid flakiness on shared build machines. Serious benchmarks should run in controlled environments with baselines tracked per runtime version.
 
-## Test data và tính xác định
+## Test data and determinism
 
-Một bộ test đáng tin cậy cần tái lập kết quả.
+A reliable test suite must produce reproducible results.
 
-### Fake clock
+### Fake clocks
 
-Inject clock thay vì gọi system time trực tiếp. Test có thể đặt thời điểm cố định và tiến clock để kiểm tra deadline.
+Inject a clock rather than calling system time directly. Tests can fix timestamps and advance clocks to test deadlines.
 
 ### Stable IDs
 
-Dùng ID fixture cố định hoặc deterministic generator. Không phụ thuộc database auto-increment nếu không cần.
+Use fixed fixture IDs or deterministic generators. Avoid relying on database auto-increment where unnecessary.
 
-### Locale và timezone
+### Locale and timezone
 
-Đặt locale/timezone rõ ràng. Không để test phụ thuộc cấu hình máy developer hoặc CI runner.
+Set locale/timezone explicitly. Never let tests depend on developer machine or CI runner settings.
 
 ### Database isolation
 
-Mỗi test cần transaction rollback, schema riêng hoặc unique namespace. Nếu test kiểm tra commit/outbox, cần quan sát dữ liệu sau commit thay vì rollback fixture quá sớm.
+Each test needs transaction rollbacks, isolated schemas, or unique namespaces. When testing commits/outboxes, observe committed data rather than rolling back fixtures prematurely.
 
-### External service
+### External services
 
-Dùng fake server hoặc test double có contract rõ cho success, timeout, retryable error và malformed response. Không gọi production service trong test suite.
+Use fake servers or test doubles with clear contracts for success, timeouts, retryable errors, and malformed responses. Never call production services in tests.
 
 ### Test order independence
 
-Chạy test theo thứ tự khác nhau hoặc song song để phát hiện shared mutable state. Một test không được phụ thuộc cache hoặc registry do test trước tạo ra.
+Run tests in varied orders or in parallel to uncover shared mutable state. One test must never rely on caches or registries populated by an earlier test.
 
-## CI pipeline cho bộ kiểm thử DSL
+## CI pipeline for the DSL test suite
 
-Một pipeline cơ bản:
+A basic pipeline:
 
 ~~~text
 Checkout
@@ -904,38 +904,38 @@ Run performance smoke
 Publish test reports
 ~~~
 
-### Phân tầng suite
+### Tiered suites
 
-- Fast: unit và component tests chạy ở mỗi commit.
-- Integration: host/database/broker tests chạy trên pull request hoặc merge.
-- Compatibility: version matrix chạy theo release candidate hoặc thay đổi language core.
-- Security: negative tests và fuzz corpus theo lịch hoặc khi thay đổi boundary.
-- Performance: benchmark trên runner ổn định.
+- Fast: unit and component tests on every commit.
+- Integration: host/database/broker tests on pull requests or merges.
+- Compatibility: version matrix on release candidates or language core changes.
+- Security: negative tests and fuzz corpora on schedule or boundary changes.
+- Performance: benchmarks on stable runners.
 
-### Test report
+### Test reports
 
-Report nên phân biệt:
-- Assertion failure.
-- Test setup failure.
-- Dependency unavailable.
-- Timeout.
-- Infrastructure failure.
-- Skipped test.
-- Flaky retry.
+Reports should distinguish:
+- Assertion failures.
+- Test setup failures.
+- Unavailable dependencies.
+- Timeouts.
+- Infrastructure failures.
+- Skipped tests.
+- Flaky retries.
 
-Không nên tự động retry mọi failure rồi coi build thành công. Retry có thể che race condition.
+Do not blindly auto-retry every failure and mark the build green. Retries can mask race conditions.
 
 ### Coverage
 
-Line coverage giúp phát hiện code chưa chạy, nhưng không chứng minh semantics đúng. Cần kết hợp branch coverage, decision table, mutation testing hoặc property tests cho logic quan trọng.
+Line coverage reveals unexecuted code yet does not prove semantic correctness. Combine branch coverage, decision tables, mutation testing, or property tests for critical logic.
 
 ### Mutation testing
 
-Mutation testing cố ý thay đổi một biểu thức hoặc điều kiện để kiểm tra test có phát hiện không. Nếu đổi >= thành > mà test vẫn pass, có thể thiếu boundary test. Mutation testing có chi phí runtime nên thường chạy chọn lọc.
+Mutation testing deliberately alters an expression or condition to see if tests catch it. If changing `>=` to `>` still passes, boundary tests are missing. Because mutation testing has high runtime cost, run it selectively.
 
-## Ví dụ test end-to-end cho DSL rule
+## End-to-end test example for a DSL rule
 
-Một test integration có thể đi qua toàn pipeline:
+An integration test can traverse the full pipeline:
 
 ~~~java
 @Test
@@ -957,7 +957,7 @@ void vipOrderReceivesDiscountThroughHostApplication() {
 }
 ~~~
 
-Test này cần khởi tạo host integration thực tế để xác nhận module được resolve, function registry được đăng ký, context mapping đúng và result được trả về. Nếu host service ghi dữ liệu hoặc tạo event, test cần kiểm tra cả side effect đó.
+This test must initialize real host integration to verify module resolution, function registry registration, context mapping, and result return. If the host service persists data or emits events, the test must verify those side effects too.
 
 ### Negative end-to-end test
 
@@ -980,120 +980,120 @@ void unknownCustomerFieldReturnsDiagnostic() {
 }
 ~~~
 
-Test cần xác nhận host trả diagnostic có cấu trúc, không ném exception nội bộ ra API.
+Tests must verify the host returns structured diagnostics rather than leaking internal exceptions through the API.
 
-### Test unauthorized action
+### Testing unauthorized actions
 
-Nếu DSL có host action, tạo principal không có permission và xác nhận action không được gọi. Chỉ assert response là DENIED là chưa đủ; cần kiểm tra không có side effect.
+If the DSL has host actions, construct a principal lacking permission and verify the action is never called. Asserting only a `DENIED` response is insufficient; check that no side effects occurred.
 
-## Checklist deliverables của dự án thực hành
+## Practice project deliverables checklist
 
-Kết quả dự án nên có:
+Project deliverables should include:
 
-| Deliverable | Nội dung |
+| Deliverable | Contents |
 |---|---|
-| Test harness | Cách khởi tạo lexer/parser/runtime/host |
-| Lexer tests | Token, literal, operator, source location |
+| Test harness | Setup for lexer/parser/runtime/host |
+| Lexer tests | Tokens, literals, operators, source locations |
 | Parser tests | Grammar, precedence, AST, recovery |
-| Semantic tests | Name resolution, type, null, diagnostics |
-| Evaluator tests | Result, error, boundary, determinism |
-| Host integration tests | Context, function, persistence, transaction |
-| Golden corpus | AST, diagnostics, expected evaluation |
-| Property tests | Invariants và generated input |
+| Semantic tests | Name resolution, types, nulls, diagnostics |
+| Evaluator tests | Results, errors, boundaries, determinism |
+| Host integration tests | Context, functions, persistence, transactions |
+| Golden corpus | ASTs, diagnostics, expected evaluations |
+| Property tests | Invariants and generated inputs |
 | Compatibility suite | Source/runtime version matrix |
-| Security suite | Permission, resource limit, injection |
-| Performance suite | Parse/evaluate latency và memory |
-| CI workflow | Chạy suite và lưu report |
-| Documentation | Cách chạy test và thêm fixture |
+| Security suite | Permissions, resource limits, injection |
+| Performance suite | Parse/evaluate latency and memory |
+| CI workflow | Runs suites and publishes reports |
+| Documentation | How to run tests and add fixtures |
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-Một bộ test có thể được coi là sẵn sàng cho pilot khi:
-- Các grammar construct được hỗ trợ có positive và negative test.
-- Operator precedence và type behavior được kiểm tra.
-- Diagnostics có code và source span.
-- Evaluator có boundary và null tests.
-- Host context và permission được kiểm tra.
-- Test chạy lặp lại với kết quả deterministic.
-- Có ít nhất một compatibility corpus.
-- Có resource limit và security test cho input không tin cậy.
-- CI chạy được suite phù hợp và tạo report.
-- Mỗi bug được sửa có regression test.
+A test suite can be considered pilot-ready when:
+- Supported grammar constructs have positive and negative tests.
+- Operator precedence and type behaviors are tested.
+- Diagnostics carry codes and source spans.
+- The evaluator has boundary and null tests.
+- Host context and permissions are tested.
+- Tests repeat with deterministic results.
+- At least one compatibility corpus exists.
+- Resource limit and security tests exist for untrusted input.
+- CI runs appropriate suites and generates reports.
+- Every fixed bug has a regression test.
 
-## Những lỗi thường gặp khi viết bộ kiểm thử DSL
+## Common mistakes when writing a DSL test suite
 
-### Chỉ test happy path
+### Testing only the happy path
 
-Source hợp lệ đơn giản không bao phủ malformed input, null, boundary và concurrency. Cần cả positive lẫn negative test.
+Simple valid sources miss malformed input, nulls, boundaries, and concurrency. Include both positive and negative tests.
 
-### Chỉ assert parse success
+### Asserting only parse success
 
-AST có thể sai cấu trúc nhưng parser vẫn trả success. Assert node shape hoặc canonical representation.
+The AST may have the wrong structure while the parser still returns success. Assert node shapes or canonical representations.
 
-### Test phụ thuộc message text
+### Tests coupled to message text
 
-Message có thể được sửa hoặc dịch. Dùng diagnostic code, severity và source span làm contract chính.
+Messages may be edited or translated. Use diagnostic codes, severities, and source spans as the primary contract.
 
-### Dùng mock cho boundary cần kiểm tra
+### Mocking the boundary under test
 
-Mock toàn bộ host adapter không kiểm tra transaction, type mapping hoặc dependency injection. Giữ implementation thật tại boundary đang được test.
+Mocking the entire host adapter skips verifying transactions, type mapping, or dependency injection. Keep real implementations at the tested boundary.
 
-### Dùng sleep trong async test
+### Using sleep in async tests
 
-Sleep làm test chậm và flaky. Dùng future, latch, deterministic scheduler hoặc fake clock.
+Sleeps make tests slow and flaky. Use futures, latches, deterministic schedulers, or fake clocks.
 
-### Không test null và precision
+### Not testing nulls and precision
 
-Đây là các nguồn regression phổ biến của DSL nghiệp vụ. Định nghĩa semantics và tạo fixture boundary.
+These are frequent sources of regressions in business DSLs. Define semantics and build boundary fixtures.
 
-### Dùng test fixture không hợp lệ ngoài ý muốn
+### Unintentionally invalid test fixtures
 
-Domain object sai invariant có thể làm test fail trước khi DSL chạy. Dùng fixture builder và tạo invalid case có chủ đích.
+Domain objects violating invariants can fail tests before the DSL runs. Use fixture builders and construct invalid cases deliberately.
 
-### Golden snapshot quá chi tiết
+### Overly detailed golden snapshots
 
-Snapshot internal ID hoặc timestamp tạo diff nhiễu. Chỉ snapshot phần representation ổn định.
+Snapshotting internal IDs or timestamps produces noisy diffs. Snapshot only stable representations.
 
-### Không cô lập cache và registry
+### Failing to isolate caches and registries
 
-State còn lại từ test trước làm kết quả phụ thuộc thứ tự. Dùng namespace riêng hoặc reset có kiểm soát.
+Leftover state from earlier tests creates order-dependent results. Use isolated namespaces or controlled resets.
 
-### Không kiểm tra side effect
+### Ignoring side effects
 
-Result đúng không chứng minh database/event đúng. Assert host state và external boundary.
+A right return value does not prove database or event behavior is right. Assert host state and external boundaries.
 
-### Không lưu seed của property test
+### Not saving property test seeds
 
-Lỗi ngẫu nhiên không thể tái hiện làm giảm giá trị property testing. Ghi seed và input khi fail.
+Unreproducible random failures reduce the value of property testing. Log seeds and inputs on failure.
 
-### Không có owner cho fixture
+### No owner for fixtures
 
-Khi grammar thay đổi, fixture cần được cập nhật có review. Không tự động xóa test cũ để build pass.
+When the grammar changes, fixtures need reviewed updates. Never blindly delete old tests just to pass the build.
 
-## Quy trình thực hiện dự án
+## Project execution workflow
 
-Có thể triển khai theo các bước:
+Can be implemented in steps:
 
-1. **Định nghĩa contract:** ghi rõ grammar, type, null, error, evaluation và host behavior cần hỗ trợ.
-2. **Chọn DSL mẫu:** tạo một số rule đại diện cho success, boundary và invalid case.
-3. **Thiết lập test harness:** inject schema, clock, registry, context và resource limits.
-4. **Viết lexer tests:** token, literal, escape, comment, Unicode và source location.
-5. **Viết parser tests:** AST shape, precedence, syntax error và recovery.
-6. **Viết semantic tests:** name resolution, type, overload, nullability và diagnostics.
-7. **Viết evaluator tests:** arithmetic, Boolean, boundary, exception và isolation.
-8. **Viết host integration tests:** context, function binding, database, transaction và authorization.
-9. **Tạo golden corpus:** AST, diagnostics, result và regression fixtures.
-10. **Bổ sung property/fuzz tests:** invariants, malformed source và resource limit.
-11. **Bổ sung compatibility tests:** source version, host API và artifact.
-12. **Bổ sung security/performance tests:** permission, injection, memory, latency và concurrency.
-13. **Tích hợp CI:** phân tầng suite, report, timeout và environment pinning.
-14. **Thiết lập quy trình regression:** mỗi bug có test tái hiện; mọi golden update cần review.
-15. **Đánh giá pilot:** theo dõi flaky rate, test duration, defect escape và chi phí bảo trì suite.
+1. **Define contracts:** document grammar, types, nulls, errors, evaluation, and host behaviors to support.
+2. **Choose sample DSL:** create representative rules for success, boundary, and invalid cases.
+3. **Set up the test harness:** inject schemas, clocks, registries, contexts, and resource limits.
+4. **Write lexer tests:** tokens, literals, escapes, comments, Unicode, and source locations.
+5. **Write parser tests:** AST shape, precedence, syntax errors, and recovery.
+6. **Write semantic tests:** name resolution, types, overloads, nullability, and diagnostics.
+7. **Write evaluator tests:** arithmetic, Booleans, boundaries, exceptions, and isolation.
+8. **Write host integration tests:** context, function bindings, databases, transactions, and authorization.
+9. **Build the golden corpus:** ASTs, diagnostics, results, and regression fixtures.
+10. **Add property/fuzz tests:** invariants, malformed source, and resource limits.
+11. **Add compatibility tests:** source versions, host APIs, and artifacts.
+12. **Add security/performance tests:** permissions, injection, memory, latency, and concurrency.
+13. **Integrate CI:** tiered suites, reporting, timeouts, and environment pinning.
+14. **Establish regression workflow:** every bug gets a reproducing test; every golden update requires review.
+15. **Evaluate pilot:** monitor flaky rates, test duration, defect escapes, and suite maintenance cost.
 
-## Kết luận
+## Conclusion
 
-Viết bộ kiểm thử cho DSL cần kiểm tra toàn bộ hành trình từ source text đến kết quả trong host application. Lexer và parser cần positive/negative fixtures; semantic analyzer cần kiểm tra type, name resolution và diagnostics; evaluator cần boundary, null, precision, determinism và error tests. Host integration cần xác nhận context, permission, transaction, persistence và side effect.
+Writing a test suite for a DSL requires testing the entire journey from source text to results inside the host application. The lexer and parser need positive/negative fixtures; the semantic analyzer needs tests for types, name resolution, and diagnostics; the evaluator needs boundary, null, precision, determinism, and error tests. Host integration must verify context, permissions, transactions, persistence, and side effects.
 
-Một suite bền vững kết hợp unit/component tests, golden corpus, property-based testing, compatibility tests, security tests và performance tests. Test harness phải deterministic, fixture cần được cô lập và diagnostics nên có code ổn định. CI nên phân tầng test theo thời gian và rủi ro, đồng thời giữ regression test cho mỗi lỗi đã sửa.
+A sustainable suite combines unit/component tests, a golden corpus, property-based testing, compatibility tests, security tests, and performance tests. The test harness must be deterministic, fixtures isolated, and diagnostics backed by stable codes. CI should tier tests by duration and risk while preserving regression tests for every fixed bug.
 
-Khi bộ test được xem như một phần của language contract, nhóm có thể thay đổi parser, runtime và host integration với bằng chứng rõ ràng rằng behavior được hỗ trợ vẫn đúng. Đây là nền tảng để DSL phát triển qua nhiều phiên bản mà không phụ thuộc vào kiểm tra thủ công hoặc một vài ví dụ happy path.
+When the test suite is treated as part of the language contract, the team can evolve the parser, runtime, and host integration with clear evidence that supported behavior stays intact. This is the foundation for evolving a DSL across versions without relying on manual checks or a handful of happy-path examples.

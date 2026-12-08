@@ -1,27 +1,27 @@
-# Dữ liệu và giao dịch
+# Data and Transactions
 
-## Quản lý nhóm kết nối và giới hạn số truy vấn đồng thời
+## Managing Connection Pools and Limiting Concurrent Queries
 
-Một ứng dụng reactive có thể tiếp nhận nhiều yêu cầu cùng lúc mà không cần giữ một thread riêng cho mỗi lần chờ cơ sở dữ liệu. Tuy vậy, cơ sở dữ liệu vẫn có giới hạn về số kết nối, số truy vấn đang chạy và tài nguyên dùng để thực thi truy vấn. Nếu ứng dụng mở quá nhiều kết nối hoặc gửi truy vấn đồng thời vượt khả năng của database, độ trễ sẽ tăng, hàng đợi phình to và các request có thể hết thời gian chờ.
+A reactive application can accept many requests concurrently without dedicating a thread to each database wait. However, the database still has limits on connections, running queries, and execution resources. If an application opens too many connections or sends concurrent queries beyond database capacity, latency spikes, queues grow, and requests can time out.
 
-Trong Java reactive, nhóm kết nối (connection pool) và giới hạn truy vấn đồng thời giải quyết hai phần liên quan nhưng khác nhau. Pool giới hạn số kết nối database mà ứng dụng mượn cùng lúc, đồng thời quản lý việc tạo, tái sử dụng và trả kết nối. Các toán tử như **flatMap** giới hạn số thao tác truy vấn mà một pipeline khởi chạy đồng thời. Kết hợp hai cơ chế giúp điều tiết tải từ ứng dụng đến database.
+In reactive Java, connection pools and query concurrency limits solve two related but distinct concerns. The pool bounds how many database connections the application borrows simultaneously, while managing connection creation, reuse, and return. Operators like **flatMap** bound how many query operations a single pipeline initiates concurrently. Combining both mechanisms throttles load from the application down to the database.
 
-### 1. Vì sao ứng dụng reactive vẫn cần giới hạn kết nối?
+### 1. Why Do Reactive Applications Still Need Connection Limits?
 
-I/O non-blocking giúp thread không phải đứng chờ trong lúc database xử lý. Nó không làm cho database có khả năng xử lý vô hạn. Mỗi kết nối vẫn tiêu thụ tài nguyên ở database và ở ứng dụng; mỗi truy vấn vẫn dùng CPU, bộ nhớ, khóa, buffer và I/O của database.
+Non-blocking I/O keeps threads from sitting idle while waiting for the database. It does not give the database infinite processing capacity. Every connection still consumes resources in both the database and the application; every query still uses database CPU, memory, locks, buffers, and I/O.
 
-Nếu một endpoint nhận hàng nghìn yêu cầu và mỗi yêu cầu mở một kết nối mới, số kết nối có thể vượt giới hạn database. Nếu tất cả request cùng phát nhiều truy vấn, database có thể bị quá tải dù server web vẫn tiếp nhận request bình thường.
+If an endpoint receives thousands of requests and each request opens a new connection, the connection count can exceed database limits. If all requests simultaneously fire multiple queries, the database can become overloaded even while the web server accepts requests smoothly.
 
-Pool cung cấp một giới hạn hữu hình cho số kết nối được cấp phát. Khi tất cả kết nối đang được sử dụng, yêu cầu mượn kết nối mới phải chờ một kết nối được trả lại, hoặc thất bại khi vượt thời gian chờ. Việc chờ được quản lý ở tầng pool; nó vẫn cần giới hạn để tránh tích tụ vô hạn.
+A pool provides a tangible bound on allocated connections. When all connections are in use, new acquisition requests must wait for a connection to be returned or fail on timeout. Waiting is managed at the pool layer; it still needs bounds to avoid unbounded accumulation.
 
 ~~~text
-Nhiều HTTP request
+Multiple HTTP requests
         |
         v
-Các pipeline Mono / Flux
+Mono / Flux pipelines
         |
         v
-Giới hạn truy vấn đồng thời
+Concurrent query limits
         |
         v
 R2DBC Connection Pool
@@ -35,20 +35,20 @@ R2DBC Connection Pool
         Database
 ~~~
 
-### 2. Pool quản lý vòng đời kết nối như thế nào?
+### 2. How Does a Pool Manage Connection Lifecycles?
 
-Một R2DBC connection pool thường quản lý các bước:
+An R2DBC connection pool typically manages these steps:
 
-1. Tạo một số kết nối ban đầu theo cấu hình.
-2. Cấp kết nối đang rảnh khi một Publisher cần truy cập database.
-3. Tạo kết nối mới nếu chưa đạt giới hạn và có nhu cầu.
-4. Đưa yêu cầu mượn kết nối vào hàng đợi khi mọi kết nối đều đang được sử dụng.
-5. Thu hồi kết nối không còn phù hợp hoặc đã vượt thời gian sống.
-6. Trả kết nối về pool khi thao tác hoặc transaction kết thúc.
+1. Create an initial number of connections as configured.
+2. Lease an idle connection when a Publisher needs database access.
+3. Create a new connection if under the limit and demand requires it.
+4. Enqueue connection acquisition requests when all connections are in use.
+5. Evict connections that are no longer healthy or have exceeded their lifetime.
+6. Return the connection to the pool when the operation or transaction completes.
 
-Pool tái sử dụng kết nối để tránh chi phí mở và đóng kết nối liên tục. Một kết nối được trả về pool không đồng nghĩa socket vật lý luôn bị đóng; pool có thể giữ nó ở trạng thái idle để request tiếp theo sử dụng.
+Pools reuse connections to avoid the cost of repeatedly opening and closing connections. Returning a connection to the pool does not necessarily mean the physical socket is closed; the pool can keep it idle for the next request to reuse.
 
-Với R2DBC, có thể dùng thư viện **r2dbc-pool** để bọc một **ConnectionFactory** do driver cung cấp. **ConnectionPool** đóng vai trò **ConnectionFactory** ở phía ứng dụng:
+With R2DBC, you can use the **r2dbc-pool** library to wrap a **ConnectionFactory** provided by the driver. **ConnectionPool** acts as the **ConnectionFactory** on the application side:
 
 ~~~java
 import java.time.Duration;
@@ -70,56 +70,56 @@ ConnectionPoolConfiguration configuration =
 ConnectionPool pool = new ConnectionPool(configuration);
 ~~~
 
-Ví dụ cấu hình tạo ban đầu năm kết nối và cho phép tối đa hai mươi kết nối. Một yêu cầu mượn kết nối chỉ được chờ tối đa năm giây; thời gian tạo kết nối mới cũng có giới hạn. Các giá trị này chỉ là điểm bắt đầu để minh họa. Cần chọn theo driver, phiên bản r2dbc-pool, giới hạn database và tải thực tế.
+The example configures five initial connections and allows a maximum of twenty connections. A connection acquisition request waits at most five seconds; creating a new connection is also bounded. These values are only starting points for illustration. Choose them based on the driver, r2dbc-pool version, database limits, and actual workload.
 
-Trong ứng dụng Spring, nên đăng ký pool như một bean **ConnectionFactory** và để Spring quản lý vòng đời của nó. Khi ứng dụng dừng, pool cần được dispose/đóng đúng cách để giải phóng kết nối và tài nguyên.
+In a Spring application, register the pool as a **ConnectionFactory** bean and let Spring manage its lifecycle. When the application shuts down, the pool must be disposed/closed properly to release connections and resources.
 
-### 3. Ý nghĩa các giới hạn của pool
+### 3. Meaning of Pool Limits
 
-Các thuộc tính cấu hình thường có vai trò khác nhau:
+Configuration properties serve distinct roles:
 
-| Thuộc tính | Ý nghĩa | Khi điều chỉnh |
+| Property | Meaning | When to Adjust |
 | --- | --- | --- |
-| **initialSize** | Số kết nối tạo sẵn khi pool khởi tạo | Tăng nếu cần sẵn sàng phục vụ ngay, nhưng tránh tạo kết nối không cần thiết |
-| **maxSize** | Số kết nối tối đa pool có thể cấp phát | Đặt theo ngân sách kết nối của database và số instance ứng dụng |
-| **maxIdleTime** | Thời gian một kết nối có thể ở trạng thái idle | Giảm kết nối rảnh khi tải thấp |
-| **maxLifeTime** | Thời gian sống tối đa của một kết nối | Làm mới kết nối lâu năm theo chính sách hạ tầng |
-| **maxAcquireTime** | Thời gian tối đa chờ mượn kết nối | Ngăn request chờ pool vô hạn |
-| **maxCreateConnectionTime** | Thời gian tối đa để tạo kết nối mới | Giới hạn thời gian chờ khi database hoặc mạng gặp vấn đề |
+| **initialSize** | Number of connections pre-created when the pool initializes | Increase if immediate readiness is needed, but avoid creating unnecessary connections |
+| **maxSize** | Maximum connections the pool can allocate | Set according to the database connection budget and application instance count |
+| **maxIdleTime** | Duration a connection can stay idle | Reduce idle connections during low traffic |
+| **maxLifeTime** | Maximum lifetime of a connection | Refresh long-lived connections per infrastructure policy |
+| **maxAcquireTime** | Maximum wait time to borrow a connection | Prevent requests from waiting on the pool indefinitely |
+| **maxCreateConnectionTime** | Maximum time to establish a new connection | Bound wait time when the database or network has issues |
 
-Một số phiên bản và cấu hình pool còn hỗ trợ giới hạn số yêu cầu đang chờ mượn kết nối, kiểm tra tính hợp lệ của kết nối và thu thập metrics. Tên thuộc tính hoặc overload có thể thay đổi theo phiên bản. Hãy kiểm tra API đúng với dependency của dự án thay vì sao chép cấu hình từ một phiên bản khác.
+Some pool versions and configurations also support bounding pending acquire requests, validating connection health, and collecting metrics. Property names or overloads may vary by version. Check the exact API for your project's dependencies instead of copying configuration from another version.
 
-**maxAcquireTime** khác với timeout của truy vấn. Acquire timeout giới hạn thời gian chờ lấy connection từ pool; query timeout giới hạn thời gian thực thi thao tác database sau khi đã có connection. HTTP timeout lại giới hạn thời gian request ở tầng web. Cần phân biệt ba mốc này để xác định đúng nơi gây chậm.
+**maxAcquireTime** differs from query timeout. Acquire timeout bounds how long to wait for a connection from the pool; query timeout bounds how long a database operation executes after a connection is acquired. HTTP timeout bounds the entire request at the web layer. Distinguish these three thresholds to pinpoint where slowness occurs.
 
-### 4. Tính ngân sách kết nối trên toàn hệ thống
+### 4. Calculating System-Wide Connection Budgets
 
-**maxSize** áp dụng cho một pool trong một tiến trình. Nếu ứng dụng chạy nhiều replica, tổng số kết nối tối đa có thể tăng theo số instance:
+**maxSize** applies to a single pool in a single process. If the application runs multiple replicas, total maximum connections scale with instance count:
 
 \[
-\text{Tổng kết nối tối đa}
+\text{Total max connections}
 =
-\text{maxSize mỗi instance}
+\text{maxSize per instance}
 \times
-\text{số instance}
+\text{number of instances}
 \]
 
-Ví dụ, nếu có bốn replica và mỗi replica cho phép tối đa hai mươi kết nối, riêng dịch vụ này có thể mở tới tám mươi kết nối. Database còn phải dành chỗ cho các dịch vụ khác, tác vụ nền, migration, quản trị và kết nối dự phòng.
+For example, if there are four replicas and each allows up to twenty connections, this service alone can open up to eighty connections. The database must also reserve capacity for other services, background jobs, migrations, administration, and headroom.
 
-Không đặt **maxSize** bằng toàn bộ giới hạn connection của database. Hãy lập ngân sách cho tất cả client cùng truy cập database, dành một phần cho hoạt động vận hành và tránh để các service tranh hết kết nối của nhau.
+Never set **maxSize** equal to the database's entire connection limit. Budget across all clients accessing the database, reserve headroom for operations, and prevent services from starving each other of connections.
 
-| Thông số minh họa | Giá trị |
+| Illustrative Parameter | Value |
 | --- | ---: |
-| Giới hạn kết nối database | 120 |
-| Dự phòng cho quản trị, migration và tác vụ khác | 20 |
-| Ngân sách cho ứng dụng | 100 |
-| Số replica ứng dụng | 5 |
-| **maxSize** đề xuất ban đầu mỗi replica | 20 |
+| Database connection limit | 120 |
+| Reserved for admin, migrations, and other tasks | 20 |
+| Application budget | 100 |
+| Number of application replicas | 5 |
+| Initial recommended **maxSize** per replica | 20 |
 
-Các con số trên chỉ minh họa phép tính ngân sách. Giá trị triển khai cần xét số truy vấn thực tế, thời gian giữ connection, giới hạn database và tải cao điểm.
+These numbers only illustrate the budget calculation. Production values must account for actual queries, connection hold times, database limits, and peak load.
 
-### 5. Giới hạn truy vấn đồng thời bằng flatMap
+### 5. Limiting Concurrent Queries with flatMap
 
-Pool giới hạn số connection được mượn, còn **flatMap** giới hạn số Publisher con được đăng ký đồng thời trong một subscription. Khi xử lý một danh sách ID, có thể đặt concurrency tường minh:
+While the pool limits borrowed connections, **flatMap** limits how many inner Publishers are subscribed concurrently within a single subscription. When processing a list of IDs, you can specify concurrency explicitly:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -129,9 +129,9 @@ Flux<OrderSummary> summaries =
         .flatMap(this::findOrderSummary, 8);
 ~~~
 
-Với concurrency bằng tám, một subscription của pipeline chỉ đăng ký tối đa tám thao tác tra cứu con cùng lúc. Khi một thao tác hoàn tất, toán tử có thể đăng ký thao tác tiếp theo. Điều này tránh phát hàng trăm truy vấn đồng thời từ một lần xử lý batch.
+With concurrency set to eight, one subscription to the pipeline subscribes to at most eight inner lookup operations at a time. When one finishes, the operator subscribes to the next. This avoids firing hundreds of concurrent queries from a single batch operation.
 
-Ví dụ phương thức truy vấn dùng Spring **DatabaseClient**:
+Example query method using Spring **DatabaseClient**:
 
 ~~~java
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -154,26 +154,26 @@ Mono<OrderSummary> findOrderSummary(Long id) {
 }
 ~~~
 
-**DatabaseClient** làm việc với **ConnectionFactory** và quản lý việc lấy/trả connection cho thao tác. Trong pipeline batch, **flatMap** giới hạn số lời gọi **findOrderSummary** đang hoạt động từ subscription đó.
+**DatabaseClient** interacts with **ConnectionFactory** and manages acquiring/releasing the connection for the operation. In the batch pipeline, **flatMap** bounds how many **findOrderSummary** calls are active from that subscription.
 
-### 6. Concurrency của flatMap không phải giới hạn toàn ứng dụng
+### 6. flatMap Concurrency Is Not an Application-Wide Limit
 
-Một điểm dễ nhầm là concurrency của **flatMap** thường áp dụng cho từng subscription. Nếu một endpoint có ba mươi request đồng thời và mỗi request dùng **flatMap(..., 8)**, tổng số Publisher con có thể được đăng ký trên toàn ứng dụng lớn hơn tám rất nhiều.
+A common misconception is thinking **flatMap** concurrency applies globally. In reality, it typically applies per subscription. If an endpoint receives thirty concurrent requests and each uses **flatMap(..., 8)**, total concurrent inner Publishers subscribed across the application can be much greater than eight.
 
-Ví dụ, ba mươi request cùng xử lý batch có thể tạo nhu cầu lên đến 240 thao tác tra cứu. Pool **maxSize=20** vẫn chỉ cấp tối đa hai mươi connection tại một thời điểm; những yêu cầu còn lại có thể chờ pool. Vì vậy, hai giới hạn này giải quyết hai phạm vi khác nhau:
+For example, thirty requests processing batches simultaneously can generate demand for up to 240 lookups. A pool with **maxSize=20** still grants at most twenty connections at a time; the remaining requests wait on the pool. Thus, these two limits address different scopes:
 
-| Cơ chế | Phạm vi | Điều được giới hạn |
+| Mechanism | Scope | What Is Bounded |
 | --- | --- | --- |
-| **flatMap(mapper, concurrency)** | Một subscription | Số Publisher con đang được đăng ký đồng thời trong pipeline đó |
-| R2DBC pool **maxSize** | Một pool trong một tiến trình | Số connection được pool cấp phát đồng thời |
-| Giới hạn toàn ứng dụng/bulkhead | Phạm vi do ứng dụng thiết kế | Số tác vụ database đang hoạt động qua nhiều request |
-| Database connection limit | Toàn database hoặc user/database role | Số kết nối database chấp nhận |
+| **flatMap(mapper, concurrency)** | Single subscription | Number of inner Publishers concurrently subscribed in that pipeline |
+| R2DBC pool **maxSize** | Single pool in one process | Number of connections leased simultaneously by the pool |
+| Application-wide limit/bulkhead | Application-designed scope | Number of active database tasks across multiple requests |
+| Database connection limit | Entire database or user/database role | Number of accepted database connections |
 
-Pool là lớp bảo vệ cuối cùng cho số kết nối, nhưng nó không nhất thiết giới hạn số request đang chờ. Nếu lưu lượng đầu vào quá lớn, hàng đợi acquire có thể tăng và làm độ trễ cao. Khi cần giới hạn tải toàn ứng dụng, hãy bổ sung admission control hoặc bulkhead ở tầng service, đồng thời giới hạn hàng đợi chờ của pool theo khả năng phiên bản thư viện.
+The pool is the last line of defense for connection count, but it does not necessarily cap waiting requests. If incoming traffic is too high, the acquire queue can grow and drive latency up. When application-wide load limiting is needed, add admission control or a bulkhead at the service layer, and bound the pool's pending acquire queue if supported by your library version.
 
-### 7. Kết hợp backpressure với giới hạn truy vấn
+### 7. Combining Backpressure with Query Concurrency Limits
 
-Backpressure cho phép downstream yêu cầu số phần tử mà nó có thể xử lý. Với một nguồn hữu hạn, **flatMap** dùng demand và concurrency để điều phối việc tạo các Publisher con. Khi đạt giới hạn concurrency, các phần tử nguồn tiếp theo sẽ được giữ lại theo cơ chế prefetch của toán tử cho đến khi có chỗ trống.
+Backpressure lets downstream request the number of elements it can process. With a finite source, **flatMap** uses demand and concurrency to coordinate inner Publisher creation. Once concurrency is reached, subsequent source elements are held according to the operator's prefetch mechanism until a slot opens.
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -187,20 +187,20 @@ Flux<ImportResult> importOrders =
         );
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- **6** giới hạn số thao tác import đang hoạt động trong subscription.
-- **1** là prefetch của **flatMap**, tức lượng phần tử được yêu cầu trước từ mỗi Publisher con theo cấu hình của toán tử.
+- **6** bounds the number of active import operations in the subscription.
+- **1** is **flatMap**'s prefetch, i.e., the number of elements pre-requested from each inner Publisher as configured on the operator.
 
-Concurrency quyết định số nhánh con hoạt động; prefetch ảnh hưởng lượng phần tử được yêu cầu trước và có thể đang chờ. Tăng concurrency có thể cải thiện thông lượng khi database còn dư tài nguyên, nhưng cũng tăng số connection được yêu cầu và áp lực lên database.
+Concurrency determines how many inner branches are active; prefetch affects how many elements are pre-requested and potentially buffered. Increasing concurrency can improve throughput when the database has spare capacity, but also increases connection demand and pressure on the database.
 
-Backpressure không tự tạo giới hạn toàn cục nếu có nhiều subscription độc lập. Nó cũng không thể làm một database xử lý nhanh hơn. Hãy kết hợp demand, concurrency của pipeline và giới hạn connection để điều tiết tải ở nhiều lớp.
+Backpressure does not create a global limit across independent subscriptions. Nor can it make a database process faster. Combine demand, pipeline concurrency, and connection limits to throttle load across multiple layers.
 
-### 8. Tránh giữ connection lâu hơn cần thiết
+### 8. Avoid Holding Connections Longer Than Needed
 
-Connection nên được giữ trong khoảng thời gian thực hiện truy vấn hoặc transaction cần nó. Nếu ứng dụng lấy connection rồi thực hiện thêm công việc không liên quan như gọi HTTP bên ngoài, chờ người dùng hoặc tính toán dài, connection sẽ bị chiếm dụng trong khi database không được sử dụng.
+A connection should only be held for the duration of the query or transaction that needs it. If an application acquires a connection and then performs unrelated work such as external HTTP calls, waiting for user input, or long computations, the connection stays occupied while the database sits unused.
 
-Các API cấp cao như **DatabaseClient** và Spring Data R2DBC tự quản lý vòng đời connection cho từng thao tác. Khi cần thao tác trực tiếp với connection, hãy gắn cleanup với vòng đời Publisher, kể cả khi hoàn tất, lỗi hoặc cancellation:
+High-level APIs like **DatabaseClient** and Spring Data R2DBC manage the connection lifecycle per operation automatically. When working directly with connections, tie cleanup to the Publisher lifecycle across completion, error, and cancellation:
 
 ~~~java
 import io.r2dbc.spi.Connection;
@@ -218,13 +218,13 @@ Mono<ResultSummary> executeWithConnection(
 }
 ~~~
 
-**usingWhen** lấy tài nguyên khi có subscription và chạy cleanup khi Publisher kết thúc. Trong ví dụ, **executeQuery** đại diện cho hàm thực thi truy vấn và ánh xạ kết quả thành **Mono<ResultSummary>**. Nếu cần cleanup khác nhau cho hoàn tất, lỗi và cancellation, dùng overload **usingWhen** có các hàm cleanup tương ứng.
+**usingWhen** acquires the resource on subscription and runs cleanup when the Publisher terminates. In the example, **executeQuery** represents a function executing a query and mapping the result to **Mono<ResultSummary>**. If different cleanup logic is needed for completion, error, and cancellation, use the **usingWhen** overload providing separate cleanup handlers.
 
-Không lưu connection vào field dùng chung hoặc tự chia sẻ một connection cho nhiều request độc lập. Connection có trạng thái transaction và giao thức thực thi riêng; hãy để pool cấp connection theo từng phạm vi sử dụng phù hợp.
+Do not store a connection in a shared field or manually share one connection across multiple independent requests. Connections carry transaction state and protocol execution state; let the pool dispense connections per appropriate usage scope.
 
-### 9. Transaction giữ connection trong suốt phạm vi giao dịch
+### 9. Transactions Hold Connections Throughout the Transaction Scope
 
-Một reactive transaction thường gắn connection với Reactor Context trong phạm vi transaction. Các thao tác database tham gia cùng transaction có thể dùng connection đã được ràng buộc cho transaction đó. Connection chỉ được trả lại pool khi transaction kết thúc và cleanup hoàn tất.
+A reactive transaction typically binds a connection to the Reactor Context within the transaction scope. Database operations participating in the same transaction reuse that bound connection. The connection is only returned to the pool when the transaction finishes and cleanup completes.
 
 ~~~java
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -240,90 +240,90 @@ Mono<Void> createOrder =
         .as(tx::transactional);
 ~~~
 
-Ví dụ minh họa ba thao tác tham gia cùng một transaction. Trong thực tế, cần khai báo **transactionManager** phù hợp với **ConnectionFactory** và kiểm tra các repository cùng tham gia transaction đó.
+The example illustrates three operations participating in one transaction. In practice, configure **transactionManager** for the matching **ConnectionFactory** and verify that all repositories participate in that transaction.
 
-Transaction giữ connection lâu hơn một truy vấn đơn lẻ. Nếu bên trong transaction có gọi dịch vụ HTTP hoặc chờ một tác vụ không liên quan đến database, connection có thể bị giữ trong suốt thời gian chờ đó. Hãy giữ transaction ngắn, chỉ bao quanh các thao tác cần tính nguyên tử ở database.
+A transaction holds a connection longer than a single query. If an HTTP service call or unrelated wait happens inside a transaction, the connection can remain pinned for the entire wait duration. Keep transactions short, wrapping only operations requiring database atomicity.
 
-Không nên mặc định chạy nhiều truy vấn đồng thời trên cùng một transaction/connection bằng **flatMap**. Driver hoặc database có thể không hỗ trợ nhiều statement đồng thời trên một connection; thứ tự thực thi và tính nhất quán cũng có thể bị ảnh hưởng. Với các thao tác phụ thuộc trong cùng transaction, ưu tiên nối tuần tự bằng **then**, **concatMap** hoặc pipeline tuần tự tương đương.
+Do not default to running multiple queries concurrently inside the same transaction/connection using **flatMap**. The driver or database may not support concurrent statements on a single connection; execution order and consistency can also be affected. For dependent operations in the same transaction, prefer sequential chaining via **then**, **concatMap**, or an equivalent sequential pipeline.
 
-### 10. Chọn concurrency theo thời gian giữ connection
+### 10. Sizing Concurrency by Connection Hold Time
 
-Số kết nối cần thiết phụ thuộc vào số thao tác đồng thời và thời gian trung bình mỗi thao tác giữ connection. Một truy vấn rất nhanh có thể dùng chung pool nhỏ với nhiều request; một truy vấn chậm hoặc transaction kéo dài sẽ chiếm connection lâu hơn.
+The number of connections needed depends on concurrent operations and the average time each operation holds a connection. A very fast query can share a small pool across many requests; a slow query or long transaction occupies a connection much longer.
 
-Một ước lượng trực giác dựa trên thông lượng:
+An intuitive throughput-based estimate:
 
 \[
-\text{Số truy vấn đang hoạt động trung bình}
+\text{Average active queries}
 \approx
-\text{Tốc độ truy vấn mỗi giây}
+\text{Query rate per second}
 \times
-\text{Thời gian giữ connection tính bằng giây}
+\text{Connection hold time in seconds}
 \]
 
-Ví dụ, nếu hệ thống thực hiện trung bình 100 truy vấn mỗi giây và mỗi truy vấn giữ connection khoảng 0,1 giây, số truy vấn đang hoạt động trung bình vào khoảng 10. Đây là ước lượng theo tải trung bình; giờ cao điểm, phân bố độ trễ và transaction dài có thể cần thêm dung lượng dự phòng.
+For example, if the system executes an average of 100 queries per second and each query holds a connection for about 0.1 seconds, the average number of active queries is around 10. This is an average-load estimate; peak hours, latency distributions, and long transactions require additional headroom.
 
-Không nên tăng pool size để chữa mọi vấn đề hiệu năng. Nếu truy vấn chậm do thiếu index, khóa tranh chấp hoặc kế hoạch thực thi kém, thêm connection có thể làm database chịu tải lớn hơn và khiến độ trễ xấu đi. Hãy tối ưu truy vấn và transaction trước khi tăng giới hạn.
+Do not increase pool size to fix every performance issue. If queries are slow due to missing indexes, lock contention, or poor execution plans, adding connections can overload the database further and worsen latency. Optimize queries and transactions before raising limits.
 
-### 11. Timeout và hàng đợi chờ connection
+### 11. Timeouts and Connection Wait Queues
 
-Khi pool hết connection, các yêu cầu mới chờ một connection được trả lại. Một hàng đợi chờ quá dài có thể khiến request tích tụ, tiêu thụ bộ nhớ và cuối cùng hết timeout ở tầng HTTP.
+When the pool runs out of connections, new requests wait for one to be returned. An overly long wait queue can cause requests to pile up, consume memory, and eventually time out at the HTTP layer.
 
-Nên thiết lập các giới hạn có chủ đích:
+Establish deliberate bounds:
 
-- **Acquire timeout:** thời gian tối đa chờ lấy connection từ pool.
-- **Connection creation timeout:** thời gian tối đa để tạo connection mới.
-- **Query timeout:** thời gian tối đa chờ truy vấn hoàn tất nếu driver/API hỗ trợ.
-- **Request timeout:** thời gian tối đa dành cho toàn bộ request ở tầng web.
-- **Pending acquire limit:** giới hạn số yêu cầu đang chờ mượn connection nếu phiên bản pool hỗ trợ.
+- **Acquire timeout:** maximum time to wait for a connection from the pool.
+- **Connection creation timeout:** maximum time to establish a new connection.
+- **Query timeout:** maximum time to wait for a query to finish if supported by the driver/API.
+- **Request timeout:** maximum time allowed for the entire request at the web layer.
+- **Pending acquire limit:** limit on requests waiting to borrow a connection if supported by the pool version.
 
-Các timeout nên phối hợp theo thứ tự hợp lý. Ví dụ, acquire timeout cần ngắn hơn request timeout để ứng dụng có thể trả lỗi quá tải có kiểm soát trước khi request hết hạn. Query timeout cần phản ánh SLA và đặc tính truy vấn; đặt quá thấp có thể hủy các truy vấn hợp lệ.
+Timeouts should be ordered sensibly. For instance, acquire timeout should be shorter than request timeout so the application can return a controlled overload error before the request expires. Query timeout should reflect SLAs and query characteristics; setting it too low can abort valid queries.
 
-Khi acquire timeout xảy ra, cần phân biệt đó là pool cạn connection, database không phản hồi hay kết nối không thể tạo mới. Metrics và log có ngữ cảnh giúp xác định nguyên nhân thay vì chỉ ghi nhận một lỗi chung.
+When an acquire timeout occurs, distinguish whether the pool was exhausted, the database was unresponsive, or new connections could not be created. Contextual metrics and logs help identify the root cause instead of recording only a generic error.
 
-### 12. Giám sát sức khỏe của pool
+### 12. Monitoring Pool Health
 
-Một pool được cấu hình tốt cần được quan sát trong điều kiện tải thật. Những chỉ số hữu ích gồm:
+A well-configured pool must be observed under realistic load. Useful metrics include:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 | --- | --- |
-| Số connection đang được sử dụng (acquired/active) | Pool có thường xuyên chạm **maxSize** không? |
-| Số connection idle | Có quá nhiều connection rảnh hoặc pool không đủ connection sẵn sàng? |
-| Số connection đã tạo/allocated | Pool có liên tục mở và loại bỏ connection không? |
-| Số yêu cầu đang chờ acquire | Có hiện tượng pool saturation không? |
-| Thời gian acquire trung bình và phân vị cao | Request mất bao lâu để lấy được connection? |
-| Số acquire timeout | Có request bị từ chối do không lấy được connection không? |
-| Thời gian truy vấn và transaction | Connection bị giữ lâu ở thao tác nào? |
-| Lỗi tạo hoặc xác thực connection | Database, mạng hoặc credential có vấn đề không? |
+| Connections in use (acquired/active) | Is the pool frequently hitting **maxSize**? |
+| Idle connections | Are too many connections idle, or does the pool lack ready connections? |
+| Created/allocated connections | Is the pool continuously opening and destroying connections? |
+| Pending acquire requests | Is pool saturation occurring? |
+| Average and high-percentile acquire time | How long do requests wait to obtain a connection? |
+| Acquire timeout count | Are requests being rejected due to failing to acquire a connection? |
+| Query and transaction duration | Which operations are holding connections the longest? |
+| Connection creation or auth failures | Are there database, network, or credential issues? |
 
-Nếu pool thường xuyên đạt **maxSize** và acquire latency tăng, hãy xem xét truy vấn chậm, transaction dài, concurrency quá cao hoặc pool quá nhỏ. Nếu số connection idle luôn cao, có thể pool đang cấp phát nhiều hơn nhu cầu. Đừng chỉ nhìn số connection active; hãy đối chiếu với query latency, database CPU, lock wait và tỷ lệ timeout.
+If the pool frequently hits **maxSize** and acquire latency climbs, inspect slow queries, long transactions, excessive concurrency, or an undersized pool. If idle connections stay consistently high, the pool may be over-allocated relative to demand. Never look only at active connections; correlate with query latency, database CPU, lock waits, and timeout rates.
 
-Các phiên bản r2dbc-pool và tích hợp Spring có thể cung cấp metrics khác nhau. Bật metrics theo API thực tế của phiên bản đang dùng và đưa chúng vào hệ thống quan sát như Micrometer khi dự án đã tích hợp.
+Different r2dbc-pool versions and Spring integrations expose different metrics. Enable metrics according to your version's actual API and feed them into your observability system such as Micrometer when integrated in the project.
 
-### 13. Các lỗi thiết kế thường gặp
+### 13. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tạo một connection mới cho mỗi request mà không dùng pool | Tăng chi phí bắt tay, xác thực và áp lực database | Dùng R2DBC connection pool |
-| Đặt **maxSize** bằng toàn bộ giới hạn database | Các service khác không còn ngân sách kết nối | Tính tổng trên tất cả replica và client |
-| Dùng **flatMap** không giới hạn rõ trong batch lớn | Một subscription có thể tạo nhiều truy vấn cùng lúc | Đặt concurrency phù hợp |
-| Nghĩ concurrency của **flatMap** là giới hạn toàn ứng dụng | Nhiều request nhân số nhánh đồng thời | Dùng pool và bulkhead/admission control |
-| Chỉ tăng pool khi query chậm | Có thể làm database quá tải hơn | Kiểm tra query plan, index, lock và transaction |
-| Giữ connection khi gọi HTTP bên ngoài | Pool nhanh cạn dù database ít hoạt động | Tách công việc ngoài transaction/connection scope |
-| Dùng một connection cho nhiều request | Tranh chấp trạng thái và transaction | Để pool cấp connection theo phạm vi sử dụng |
-| Không đặt acquire timeout | Request có thể chờ pool quá lâu | Đặt timeout và theo dõi hàng đợi |
-| Chạy nhiều statement đồng thời trong cùng transaction mà không kiểm tra driver | Lỗi giao thức hoặc thứ tự khó dự đoán | Tuần tự hóa thao tác trên connection nếu cần |
+| Opening a new connection per request without pooling | Increases handshake, auth overhead, and database pressure | Use an R2DBC connection pool |
+| Setting **maxSize** equal to the entire database limit | Other services lose connection budget | Calculate totals across all replicas and clients |
+| Using unbounded **flatMap** in large batches | One subscription can launch too many concurrent queries | Set appropriate concurrency |
+| Treating **flatMap** concurrency as an app-wide limit | Multiple requests multiply concurrent branches | Use pools and bulkheads/admission control |
+| Increasing pool size whenever queries are slow | Can overload the database further | Inspect query plans, indexes, locks, and transactions |
+| Holding connections during external HTTP calls | Pool exhausts quickly even when DB is mostly idle | Move external work outside transaction/connection scope |
+| Sharing one connection across multiple requests | State and transaction contention | Let the pool lease connections per usage scope |
+| Omitting acquire timeouts | Requests may wait on the pool indefinitely | Set timeouts and monitor queues |
+| Running concurrent statements in one transaction without checking driver support | Protocol errors or unpredictable ordering | Serialize operations on the connection when needed |
 
-### 14. Quy trình chọn pool size và query concurrency
+### 14. Workflow for Sizing Pool Size and Query Concurrency
 
-Khi cấu hình một dịch vụ reactive truy cập database, hãy đi theo các bước:
+When configuring a reactive service accessing a database, follow these steps:
 
-1. Xác định giới hạn connection của database và phần ngân sách dành cho các ứng dụng khác.
-2. Nhân số replica với **maxSize** dự kiến để tính tổng kết nối có thể mở.
-3. Đo thời gian giữ connection, thời gian truy vấn và thời gian transaction.
-4. Chọn concurrency cho từng pipeline batch dựa trên tải database và kích thước batch.
-5. Đặt acquire timeout, query timeout và giới hạn hàng đợi chờ phù hợp.
-6. Giữ transaction ngắn và không thực hiện I/O ngoài database khi đang giữ connection nếu không cần thiết.
-7. Theo dõi active, idle, pending acquire, acquire latency, query latency và timeout dưới tải đại diện.
-8. Điều chỉnh từng giới hạn dựa trên số liệu, sau đó kiểm tra lại khi thay đổi số replica hoặc workload.
+1. Determine the database connection limit and the budget reserved for other applications.
+2. Multiply replica count by planned **maxSize** to compute total potential open connections.
+3. Measure connection hold times, query durations, and transaction durations.
+4. Choose concurrency per batch pipeline based on database load and batch size.
+5. Set appropriate acquire timeout, query timeout, and pending acquire queue limits.
+6. Keep transactions short and avoid non-database I/O while holding a connection unless necessary.
+7. Monitor active, idle, pending acquire, acquire latency, query latency, and timeouts under representative load.
+8. Tune each limit based on measurements, then re-verify whenever replica count or workload changes.
 
-Trong module REACTIVE_PROGRAMMING, quản lý pool và truy vấn đồng thời là cách nối backpressure của pipeline với giới hạn tài nguyên thật của database. Pool giới hạn số connection được mượn; concurrency giới hạn số Publisher con trong một subscription; admission control bảo vệ toàn ứng dụng khi có nhiều request. Kết hợp các giới hạn cùng timeout, transaction ngắn và metrics giúp hệ thống giữ thông lượng ổn định mà không đẩy áp lực quá mức xuống database.
+In the REACTIVE_PROGRAMMING module, managing pools and concurrent queries connects pipeline backpressure to real database resource limits. Pools limit borrowed connections; concurrency bounds inner Publishers per subscription; admission control protects the whole application under heavy request volume. Combining these bounds with timeouts, short transactions, and metrics keeps throughput stable without pushing excessive pressure onto the database.

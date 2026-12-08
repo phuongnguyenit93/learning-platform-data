@@ -1,28 +1,28 @@
-# Authentication, authorization và policy decision point
+# Authentication, authorization, and policy decision point
 
-Một kiến trúc API an toàn cần trả lời hai câu hỏi độc lập: **caller là ai và credential có hợp lệ không?**; **caller đó có được thực hiện hành động cụ thể trên tài nguyên cụ thể trong ngữ cảnh hiện tại không?** Câu hỏi đầu thuộc authentication (xác thực). Câu hỏi thứ hai thuộc authorization (phân quyền).
+A secure API architecture must answer two independent questions: **who is the caller, and is the credential valid?**; **is that caller allowed to perform the specific action on the specific resource in the current context?** The first question belongs to authentication. The second question belongs to authorization.
 
-Authentication thường dựa vào identity provider, access token, session hoặc workload identity. Authorization cần thêm action, resource, tenant, quan hệ giữa actor và object, trạng thái nghiệp vụ và các thuộc tính môi trường. Nếu chỉ kiểm tra JWT hợp lệ hoặc role ở gateway, API vẫn có thể mắc BOLA, function-level authorization lỗi hoặc cross-tenant data exposure.
+Authentication typically relies on an identity provider, access token, session, or workload identity. Authorization additionally requires the action, resource, tenant, relationship between actor and object, business state, and environmental attributes. If an API only checks a valid JWT or a role at the gateway, it can still suffer from BOLA, broken function-level authorization, or cross-tenant data exposure.
 
-Kiến trúc tham chiếu thường tách nơi thực thi quyết định khỏi nơi đưa ra quyết định. **Policy Enforcement Point (PEP)** chặn hoặc cho request đi tiếp; **Policy Decision Point (PDP)** đánh giá policy và trả kết quả; **Policy Information Point (PIP)** cung cấp thuộc tính đáng tin cậy; **Policy Administration Point (PAP)** quản lý và phát hành policy. Service sở hữu dữ liệu vẫn chịu trách nhiệm thực thi quyết định ngay trước khi đọc hoặc thay đổi object.
+Reference architectures commonly separate where decisions are enforced from where decisions are made. The **Policy Enforcement Point (PEP)** blocks or allows the request to proceed; the **Policy Decision Point (PDP)** evaluates policies and returns a decision; the **Policy Information Point (PIP)** supplies trustworthy attributes; and the **Policy Administration Point (PAP)** manages and publishes policies. The service that owns the data remains responsible for enforcing the decision immediately before reading or modifying objects.
 
-## 1. Authentication và authorization giải quyết hai vấn đề khác nhau
+## 1. Authentication and authorization solve two different problems
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Authentication | Caller là ai? | JWT có chữ ký hợp lệ, session còn hiệu lực, workload có mTLS identity |
-| Function authorization | Caller có được gọi chức năng này không? | Có permission `orders:refund` để gọi thao tác hoàn tiền |
-| Object authorization | Caller có quyền trên object này không? | User được đọc order `ORD-1001` vì là owner hoặc có grant READ |
-| Tenant isolation | Object và thao tác có nằm trong tenant được phép không? | Query chỉ trả order của tenant đang được xác minh |
-| Business authorization | Trạng thái nghiệp vụ có cho phép hành động không? | Chỉ hoàn tiền khi payment đã capture và chưa refund |
+| Authentication | Who is the caller? | JWT with a valid signature, active session, workload with mTLS identity |
+| Function authorization | Is the caller allowed to invoke this function? | Holding `orders:refund` permission to invoke the refund operation |
+| Object authorization | Does the caller have permission on this object? | User may read order `ORD-1001` as owner or via an active READ grant |
+| Tenant isolation | Are the object and operation within the permitted tenant? | Query returns only orders belonging to the verified tenant |
+| Business authorization | Does business state permit the action? | Refund only when payment has been captured and not yet refunded |
 
-Một JWT hợp lệ chỉ chứng minh token được phát hành bởi issuer tin cậy và còn hợp lệ theo các điều kiện xác minh. Nó không tự chứng minh user có quyền trên mọi object, tenant hoặc thao tác. Tương tự, một role như `FINANCE` không nhất thiết có nghĩa user được refund mọi payment.
+A valid JWT only proves the token was issued by a trusted issuer and meets verification conditions. It does not prove the user has access to every object, tenant, or operation. Likewise, a role such as `FINANCE` does not necessarily mean a user can refund every payment.
 
-Hãy giữ các quyết định này thành các bước rõ ràng trong flow xử lý. Không dùng một boolean `authenticated` để đại diện cho tất cả các quyền.
+Keep these decisions as explicit steps in the processing flow. Do not use a single `authenticated` boolean to represent all permissions.
 
-## 2. Kiến trúc tham chiếu tổng thể
+## 2. Overall reference architecture
 
-Một luồng API điển hình có thể được tổ chức như sau:
+A typical API flow can be organized as follows:
 
 ```mermaid
 flowchart LR
@@ -40,139 +40,139 @@ flowchart LR
     PEP --> LOG[Decision audit / telemetry]
 ```
 
-Các thành phần có thể triển khai thành service riêng, thư viện trong process, sidecar hoặc module của ứng dụng. Sơ đồ thể hiện trách nhiệm logic; không bắt buộc phải tạo một microservice cho từng điểm.
+Components can be deployed as separate services, in-process libraries, sidecars, or application modules. The diagram represents logical responsibilities; creating a separate microservice for every point is not mandatory.
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| Identity Provider (IdP) | Xác thực user/client và phát credential | OAuth 2.0/OIDC authorization server |
-| API Gateway / Edge PEP | Chặn credential sai, route, coarse scope, rate limit | Gateway kiểm tra `orders:read` trước khi forward |
-| Resource Server | Xác minh token hoặc identity assertion dành cho service | Spring Security OAuth2 Resource Server |
-| Service PEP | Gọi authorization policy và enforce kết quả gần dữ liệu | Controller/service authorization interceptor |
-| PDP | Đánh giá subject-action-resource-context theo policy | OPA, Cedar-compatible service hoặc policy module tự quản |
-| PIP | Cung cấp thuộc tính có nguồn tin cậy | Tenant membership, object owner, approval state |
-| PAP | Soạn, review, version và publish policy | Policy repository + approval pipeline |
-| Audit/Observability | Ghi decision, policy version và side effect | Authorization audit event, metrics và trace |
+| Identity Provider (IdP) | Authenticate users/clients and issue credentials | OAuth 2.0/OIDC authorization server |
+| API Gateway / Edge PEP | Reject invalid credentials, route, coarse scope, rate limit | Gateway checks `orders:read` before forwarding |
+| Resource Server | Verify tokens or identity assertions intended for the service | Spring Security OAuth2 Resource Server |
+| Service PEP | Invoke authorization policy and enforce results close to data | Controller/service authorization interceptor |
+| PDP | Evaluate subject-action-resource-context against policy | OPA, Cedar-compatible service, or self-managed policy module |
+| PIP | Supply attributes from trusted sources | Tenant membership, object owner, approval state |
+| PAP | Author, review, version, and publish policies | Policy repository + approval pipeline |
+| Audit/Observability | Record decisions, policy versions, and side effects | Authorization audit events, metrics, and traces |
 
-Gateway có thể là một PEP ở biên nhưng không thay thế PEP trong service. Service là nơi biết resource cụ thể và phải bảo vệ nó dù request đi từ gateway, internal service, GraphQL resolver hay worker.
+The gateway can act as an edge PEP, but it does not replace the PEP inside the service. The service knows the specific resource and must protect it whether the request arrives from the gateway, an internal service, a GraphQL resolver, or a worker.
 
-## 3. PEP, PDP, PIP và PAP
+## 3. PEP, PDP, PIP, and PAP
 
 ### Policy Enforcement Point (PEP)
 
-PEP nằm trên đường thực thi request. Nó thu thập context cần thiết, yêu cầu quyết định và enforce kết quả. PEP không nên tự viết lại toàn bộ policy nghiệp vụ theo từng controller vì các rule sẽ bị trùng lặp và lệch nhau.
+The PEP sits on the request execution path. It gathers required context, requests a decision, and enforces the outcome. The PEP should not duplicate full business policies across individual controllers, as rules will diverge and drift.
 
-PEP có thể:
+The PEP can:
 
-- Từ chối request thiếu identity hoặc permission chức năng.
-- Lấy resource từ nguồn authoritative và tạo authorization input.
-- Gọi PDP hoặc thư viện policy đã được nạp version.
-- Chặn request khi PDP trả DENY hoặc không có quyết định hợp lệ.
-- Thực hiện obligations như field masking, giới hạn export hoặc yêu cầu approval.
-- Ghi audit decision và correlation ID.
+- Reject requests missing an identity or function permission.
+- Load the resource from an authoritative source and build the authorization input.
+- Call the PDP or a versioned in-process policy library.
+- Block the request when the PDP returns DENY or fails to provide a valid decision.
+- Enforce obligations such as field masking, export limits, or approval requirements.
+- Log the audit decision and correlation ID.
 
 ### Policy Decision Point (PDP)
 
-PDP đánh giá policy và trả quyết định dựa trên input có cấu trúc. PDP không nên tự tin các thuộc tính do client khai báo. Nó chỉ có thể ra quyết định chính xác nếu subject, resource và context đến từ nguồn được xác minh.
+The PDP evaluates policies and returns decisions based on structured inputs. The PDP must not trust attributes asserted by the client. It can make accurate decisions only when subject, resource, and context come from verified sources.
 
-Quyết định cơ bản thường gồm:
+Basic decisions typically include:
 
-- `PERMIT`: cho phép action trong phạm vi và thời hạn xác định.
-- `DENY`: từ chối.
-- `NOT_APPLICABLE`: không có policy phù hợp; thường được xử lý như deny ở PEP.
-- `INDETERMINATE`: không thể đưa ra quyết định vì lỗi hoặc dữ liệu không xác định; thao tác nhạy cảm phải fail closed.
+- `PERMIT`: allow the action within a defined scope and validity period.
+- `DENY`: reject.
+- `NOT_APPLICABLE`: no matching policy applies; usually treated as deny by the PEP.
+- `INDETERMINATE`: unable to decide due to error or unknown data; sensitive operations must fail closed.
 
-PDP có thể trả thêm policy ID/version, reason code, obligations và thời hạn cache tối đa. Không trả chi tiết policy nội bộ cho client nếu có thể tiết lộ rule hoặc cấu trúc dữ liệu.
+The PDP may also return policy ID/version, reason code, obligations, and maximum cache validity. Do not return internal policy details to clients if doing so could reveal rules or data structures.
 
 ### Policy Information Point (PIP)
 
-PIP lấy thuộc tính từ các nguồn đáng tin cậy:
+The PIP retrieves attributes from trustworthy sources:
 
 - Identity/IdP: subject, client ID, authentication strength.
-- Membership service: user thuộc tenant/workspace nào và trạng thái membership.
+- Membership service: which tenant/workspace the user belongs to and membership status.
 - Relationship store: owner, member, delegated actor, share grant.
-- Domain service/database: trạng thái order/payment, classification, region.
-- Context provider: thời gian, network trust zone hoặc device posture đã được xác minh.
+- Domain service/database: order/payment state, classification, region.
+- Context provider: time, network trust zone, or verified device posture.
 
-PIP cần xác định nguồn authoritative và freshness cho từng attribute. Ví dụ `tenant_id` trong JWT có thể là snapshot lúc token phát hành; nếu user vừa bị remove khỏi tenant, claim cũ có thể không phản ánh membership hiện tại.
+The PIP must define the authoritative source and freshness requirements for each attribute. For instance, `tenant_id` inside a JWT is a snapshot from token issuance time; if a user was just removed from a tenant, the old claim may no longer reflect current membership.
 
 ### Policy Administration Point (PAP)
 
-PAP quản lý policy lifecycle:
+The PAP manages the policy lifecycle:
 
-- Soạn và review policy.
-- Version hóa và lưu lịch sử thay đổi.
-- Chạy static validation và test policy.
-- Yêu cầu approval phù hợp với policy nhạy cảm.
-- Phát hành policy bundle có chữ ký hoặc checksum.
-- Rollout, rollback và audit ai đã thay đổi gì.
+- Authoring and reviewing policies.
+- Versioning and maintaining change history.
+- Running static validation and policy tests.
+- Requiring appropriate approvals for sensitive policies.
+- Publishing signed or checksummed policy bundles.
+- Rolling out, rolling back, and auditing who changed what.
 
-Không cho client hoặc user thường tự sửa policy quyết định quyền của chính họ. Quản trị policy là một control plane riêng, cần authentication mạnh, separation of duties và audit.
+Never allow clients or regular users to modify the policies governing their own permissions. Policy administration is a separate control plane requiring strong authentication, separation of duties, and auditing.
 
-## 4. Authorization input phải được tạo từ dữ liệu đáng tin cậy
+## 4. Authorization input must be built from trustworthy data
 
-Một quyết định thường có dạng:
+A decision typically takes the form:
 
 ```text
 authorize(subject, action, resource, context) -> decision
 ```
 
-Trong đó:
+Where:
 
-| Input | Nguồn khuyến nghị | Ví dụ |
+| Input | Recommended source | Example |
 |---|---|---|
-| Subject | Principal đã xác minh hoặc workload identity | `user-123`, `billing-service` |
-| Action | Route/handler do server xác định | `orders:cancel` |
-| Resource | Object được tải từ repository theo ID và tenant context | Order `ORD-1001` |
+| Subject | Verified principal or workload identity | `user-123`, `billing-service` |
+| Action | Server-determined route/handler | `orders:cancel` |
+| Resource | Object loaded from repository by ID and tenant context | Order `ORD-1001` |
 | Tenant | Verified membership/tenant context | `tenant-A` |
 | Relationship | PIP/relationship store | owner, assigned agent, share grant |
-| Environment | Server/network/platform context đã xác minh | authentication assurance, trusted workload |
+| Environment | Verified server/network/platform context | authentication assurance, trusted workload |
 | Business state | Domain source of truth | `PAID`, `SHIPPED`, `REFUNDED` |
 
-Không dùng `ownerId`, `tenantId`, `role`, `isAdmin`, `approved` hoặc `status` trong request body làm thuộc tính quyết định nếu server mới là bên sở hữu các giá trị đó. Client có thể cung cấp object ID để yêu cầu thao tác; service phải tải object và lấy thuộc tính từ nguồn authoritative.
+Never use `ownerId`, `tenantId`, `role`, `isAdmin`, `approved`, or `status` from the request body as decision attributes when the server owns those values. The client may supply an object ID to request an operation; the service must load the object and obtain attributes from authoritative sources.
 
-## 5. RBAC, ABAC và ReBAC có thể phối hợp
+## 5. RBAC, ABAC, and ReBAC can work together
 
-Không nhất thiết chọn duy nhất một mô hình authorization. Hệ thống API thường kết hợp nhiều cách:
+Choosing a single authorization model is not necessary. API systems often combine multiple approaches:
 
-| Mô hình | Dựa trên | Phù hợp với |
+| Model | Based on | Best suited for |
 |---|---|---|
-| RBAC | Role gắn với user/service | Quyền chức năng tương đối ổn định như `SUPPORT_AGENT` |
-| ABAC | Attribute của subject, resource, action và environment | Điều kiện theo tenant, classification, amount, region hoặc trạng thái |
-| ReBAC | Relationship giữa subject và resource | Owner, member, assigned user, shared document, project collaborator |
-| ACL | Danh sách principal và permission trên object | Quyền chia sẻ cụ thể cho một file hoặc record |
+| RBAC | Roles assigned to users/services | Relatively stable functional permissions such as `SUPPORT_AGENT` |
+| ABAC | Attributes of subject, resource, action, and environment | Conditions based on tenant, classification, amount, region, or state |
+| ReBAC | Relationships between subject and resource | Owner, member, assigned user, shared document, project collaborator |
+| ACL | List of principals and permissions on an object | Specific sharing permissions on a file or record |
 
-Ví dụ chính sách đọc invoice:
+Example invoice read policy:
 
 ```text
-PERMIT invoices:read nếu:
-  subject có permission invoices:read
-  AND subject có membership active trong resource.tenant
-  AND (subject là owner OR có grant READ còn hiệu lực)
-  AND resource.classification không vượt mức được phép
+PERMIT invoices:read if:
+  subject has permission invoices:read
+  AND subject has active membership in resource.tenant
+  AND (subject is owner OR has valid READ grant)
+  AND resource.classification does not exceed permitted level
 ```
 
-RBAC giúp quản lý quyền chức năng; ABAC/ReBAC giới hạn object và ngữ cảnh. Chỉ kiểm tra role `FINANCE` không đủ nếu user chỉ được xem invoice trong tenant của họ hoặc invoice được chia sẻ.
+RBAC helps manage functional permissions; ABAC/ReBAC constrain objects and context. Checking only the `FINANCE` role is insufficient if a user may only view invoices in their own tenant or shared invoices.
 
-## 6. Decision flow cho một API request
+## 6. Decision flow for an API request
 
-Một luồng xử lý điển hình:
+A typical processing flow:
 
-1. Gateway áp dụng TLS, route, rate limit và kiểm tra credential ở biên.
-2. Resource service xác minh token/assertion/workload identity theo issuer, audience, signature và expiry.
-3. PEP xác định action từ endpoint/handler, không lấy action tùy ý từ body.
-4. Service tải resource theo ID và tenant context đáng tin cậy; không truy vấn toàn cục rồi trả object trước khi kiểm tra.
-5. PIP bổ sung membership, relationship và business attributes cần thiết.
-6. PDP đánh giá policy version đang có hiệu lực.
-7. PEP enforce decision; DENY, NOT_APPLICABLE hoặc INDETERMINATE không được coi là PERMIT.
-8. Nếu PERMIT có obligations, service thực hiện chúng, ví dụ field masking hoặc approval check.
-9. Service thực hiện side effect trong transaction/locking phù hợp và ghi audit.
-10. Response chỉ chứa dữ liệu được phép; cache và event propagation giữ đúng tenant/security context.
+1. The gateway applies TLS, routing, rate limits, and edge credential checks.
+2. The resource service verifies the token/assertion/workload identity against issuer, audience, signature, and expiry.
+3. The PEP determines the action from the endpoint/handler rather than taking an arbitrary action from the body.
+4. The service loads the resource by ID and trusted tenant context; do not query globally and return the object before checking permissions.
+5. The PIP supplies required membership, relationship, and business attributes.
+6. The PDP evaluates the active policy version.
+7. The PEP enforces the decision; DENY, NOT_APPLICABLE, or INDETERMINATE must never be treated as PERMIT.
+8. If PERMIT includes obligations, the service executes them, such as field masking or approval checks.
+9. The service performs side effects under appropriate transactions/locking and records audit logs.
+10. Responses contain only permitted data; caches and event propagation preserve the correct tenant/security context.
 
-Không để một khoảng thời gian dài giữa kiểm tra quyền và side effect nếu object state có thể thay đổi. Với refund, transfer hoặc role change, kiểm tra policy và business invariant gần thời điểm commit.
+Do not leave a wide gap between the permission check and the side effect if object state can change. For refunds, transfers, or role changes, re-verify policy and business invariants close to commit time.
 
-## 7. Ví dụ policy cho đọc và hủy order
+## 7. Example policies for reading and canceling orders
 
-Một policy minh họa:
+An illustrative policy:
 
 ```text
 POLICY order-read:
@@ -195,39 +195,39 @@ POLICY order-cancel:
     AND order.cancelDeadline > now
 ```
 
-Đây là pseudocode để thể hiện ý tưởng, không phải cú pháp trực tiếp của OPA, Cedar hoặc một policy engine cụ thể. Trong implementation, cần xác định rõ cách xử lý nhiều policy cùng áp dụng, deny precedence, missing attributes và policy version.
+This is pseudocode to illustrate the concept, not the exact syntax of OPA, Cedar, or any specific policy engine. In real implementations, explicitly define how multiple matching policies are combined, deny precedence, missing attributes, and policy versions.
 
-## 8. Fail-closed và cách kết hợp nhiều policy
+## 8. Fail-closed behavior and combining multiple policies
 
-Với API nhạy cảm, khi hệ thống không thể chứng minh caller được phép thì không thực hiện hành động. Một số trường hợp:
+For sensitive APIs, when the system cannot prove the caller is permitted, the action must not be performed. Common cases include:
 
-- PDP timeout hoặc không truy cập được.
-- PIP không lấy được membership/ACL cần thiết.
-- Resource attribute thiếu hoặc không xác định.
-- Policy bundle không hợp lệ hoặc version chưa được nạp.
-- Signature/checksum của policy bundle không hợp lệ.
-- Quyết định hết hạn trước khi service thực hiện side effect.
+- PDP timeout or unreachability.
+- PIP unable to fetch required membership/ACL data.
+- Missing or indeterminate resource attributes.
+- Invalid policy bundle or unloaded policy version.
+- Invalid policy bundle signature/checksum.
+- Decision expired before the service executes side effects.
 
-Các trạng thái `NOT_APPLICABLE` và `INDETERMINATE` không được tự chuyển thành allow. Có thể định nghĩa fallback riêng cho dữ liệu public hoặc thao tác ít rủi ro, nhưng không được fallback sang quyền rộng hơn. Đọc invoice, export, refund, admin action và cross-tenant operation nên fail closed nếu policy không thể xác minh.
+`NOT_APPLICABLE` and `INDETERMINATE` states must never automatically convert into allow. Separate fallbacks may be defined for public data or low-risk operations, but never fall back to broader permissions. Reading invoices, exports, refunds, admin actions, and cross-tenant operations should fail closed if policy cannot be verified.
 
-Nếu nhiều policy áp dụng, cần quy định combining algorithm. Ví dụ deny-overrides: chỉ cần một policy DENY hợp lệ là từ chối; chỉ PERMIT khi có ít nhất một policy allow và không có deny. Với policy phức tạp, ghi rõ precedence giữa explicit deny, grant, exception và obligations; không phụ thuộc thứ tự thực thi ngẫu nhiên.
+When multiple policies apply, define a combining algorithm. For example, deny-overrides: a single valid DENY rejects the request; PERMIT requires at least one allow and zero denies. For complex policies, document explicit precedence among explicit denies, grants, exceptions, and obligations; never rely on accidental evaluation order.
 
-## 9. Đặt PDP ở đâu: embedded, sidecar hay centralized service?
+## 9. Where to place the PDP: embedded, sidecar, or centralized service?
 
-Không có một cách triển khai phù hợp cho mọi hệ thống:
+No single deployment model fits every system:
 
-| Cách triển khai | Ưu điểm | Rủi ro/đổi lại |
+| Deployment model | Advantages | Risks / trade-offs |
 |---|---|---|
-| Embedded library trong service | Latency thấp, không cần network call mỗi request | Cần phân phối/version policy nhất quán; mỗi process có thể nạp policy khác nhau |
-| Sidecar/agent gần service | Tách policy runtime khỏi business code, local network hop | Thêm thành phần vận hành và đồng bộ bundle/cache |
-| Centralized PDP service | Một nơi đánh giá policy, dễ quản trị tập trung | Network latency, availability bottleneck và dependency khi PDP lỗi |
-| Hybrid | Policy bundle local cho rule ổn định, centralized lookup cho dữ liệu cần freshness cao | Cần quy định rõ rule nào local, rule nào online và cách xử lý consistency |
+| Embedded library in service | Low latency, no per-request network call | Requires consistent policy distribution/versioning; different processes may load different policy versions |
+| Sidecar/agent near service | Separates policy runtime from business code, local network hop | Extra operational component and bundle/cache synchronization |
+| Centralized PDP service | Single evaluation point, easy centralized governance | Network latency, availability bottleneck, and dependency when PDP fails |
+| Hybrid | Local policy bundle for stable rules, centralized lookup for high-freshness data | Must clearly define which rules are local vs. online and how consistency is handled |
 
-Với hệ thống nhiều request, gọi centralized PDP và nhiều PIP trên mọi API request có thể tạo latency và điểm lỗi mới. Có thể cache policy bundle tại service/sidecar, nhưng các thuộc tính quyền thay đổi nhanh như membership hoặc revocation cần freshness phù hợp. Không cache quyết định allow quá lâu chỉ để giảm latency.
+In high-throughput systems, calling a centralized PDP and multiple PIPs on every API request can introduce latency and new failure modes. Policy bundles can be cached at the service/sidecar, while rapidly changing authorization attributes such as membership or revocation need appropriate freshness. Do not cache allow decisions too long merely to reduce latency.
 
-## 10. Policy decision response và obligations
+## 10. Policy decision responses and obligations
 
-PDP nên trả kết quả có cấu trúc và có thể audit. Ví dụ:
+The PDP should return structured, auditable results. Example:
 
 ```json
 {
@@ -243,15 +243,15 @@ PDP nên trả kết quả có cấu trúc và có thể audit. Ví dụ:
 }
 ```
 
-PEP cần enforce obligations. Nếu PDP trả `MASK_FIELDS` nhưng service bỏ qua, quyết định allow chưa được thực thi đầy đủ. Không chấp nhận unknown obligation một cách im lặng; từ chối hoặc xử lý theo contract an toàn.
+The PEP must enforce obligations. If the PDP returns `MASK_FIELDS` and the service ignores it, the allow decision has not been fully enforced. Never silently ignore unknown obligations; deny or handle them according to a safe contract.
 
-`validUntil` là giới hạn hiệu lực tối đa của decision cache, không phải cam kết rằng mọi thuộc tính nghiệp vụ vẫn đúng đến thời điểm đó. Với side effect nhạy cảm, có thể phải kiểm tra lại trạng thái resource ngay trước commit.
+`validUntil` is the maximum validity limit for caching a decision, not a guarantee that all business attributes remain valid until that timestamp. For sensitive side effects, resource state may need to be rechecked immediately before commit.
 
-Không đưa reason nội bộ chi tiết vào response public. Client có thể nhận `403` hoặc `404` theo contract; audit nội bộ giữ policy ID/reason code để điều tra.
+Do not include detailed internal reasons in public responses. The client may receive `403` or `404` per contract; internal audits retain the policy ID/reason code for investigation.
 
-## 11. Ví dụ Spring: tách PEP và authorization service
+## 11. Spring example: separating PEP and authorization service
 
-Trong Spring, method security có thể là một PEP thuận tiện cho function-level permission. Object authorization nên gọi một component riêng nhận principal đã xác minh và resource được tải từ domain repository.
+In Spring, method security can serve as a convenient PEP for function-level permissions. Object authorization should invoke a dedicated component that receives the verified principal and the resource loaded from the domain repository.
 
 ```java
 @Service
@@ -306,15 +306,15 @@ class OrderController {
 }
 ```
 
-Đây là code khung để minh họa ranh giới trách nhiệm. `PolicyDecisionClient` cần có timeout, authentication tới PDP, schema validation, decision mapping và fail-closed behavior. `attributeProvider` phải lấy dữ liệu từ nguồn tin cậy, không copy attribute nhạy cảm từ request body. Repository nên ràng buộc tenant trong query để giảm khả năng tải nhầm object ngay từ đầu. `@PreAuthorize` yêu cầu method security được bật bằng `@EnableMethodSecurity`.
+This is skeleton code illustrating responsibility boundaries. `PolicyDecisionClient` must implement timeouts, authentication to the PDP, schema validation, decision mapping, and fail-closed behavior. `attributeProvider` must fetch data from trusted sources and never copy sensitive attributes from the request body. The repository should constrain queries by tenant to reduce the chance of loading the wrong object in the first place. `@PreAuthorize` requires method security enabled via `@EnableMethodSecurity`.
 
-Nếu PDP trả lỗi hoặc response không hợp lệ, `PolicyDecisionClient` phải ném lỗi được map thành deny/503 theo contract, không trả `granted=true` mặc định. Nếu endpoint thực hiện side effect, cần kiểm tra lại business state và quyền theo yêu cầu consistency trước transaction commit.
+If the PDP returns an error or an invalid response, `PolicyDecisionClient` must throw an exception mapped to deny/503 per contract, never defaulting to `granted=true`. If the endpoint performs side effects, recheck business state and permissions per consistency requirements before transaction commit.
 
-## 12. Spring AuthorizationManager và service-layer policy
+## 12. Spring AuthorizationManager and service-layer policy
 
-Spring Security cung cấp `AuthorizationManager` để đóng gói quyết định authorization trong filter/method security. Có thể dùng cho rule chức năng hoặc gọi policy service khi phù hợp.
+Spring Security provides `AuthorizationManager` to encapsulate authorization decisions in filters or method security. It can be used for functional rules or to call a policy service when appropriate.
 
-Ví dụ conceptual:
+Conceptual example:
 
 ```java
 @Bean
@@ -324,13 +324,13 @@ AuthorizationManager<RequestAuthorizationContext> orderReadPolicy(
 }
 ```
 
-Không cố nhét mọi object rule vào URL matcher nếu cần tải object và kiểm tra quan hệ. URL-level rule phù hợp với route/method/scope coarse-grained. Object-level policy nên được gọi ở application service nơi đã có resource context và transaction phù hợp.
+Do not try to cram every object rule into URL matchers if loading objects and checking relationships is required. URL-level rules fit coarse-grained route/method/scope checks. Object-level policies should be invoked in the application service where resource context and appropriate transactions are available.
 
-Tránh gọi PDP nhiều lần cho cùng một action trong một request nếu decision và input không đổi. Nhưng cũng không tái sử dụng decision của object A cho object B hoặc tenant khác. Decision cache key phải bao gồm mọi thuộc tính ảnh hưởng đến policy.
+Avoid calling the PDP multiple times for the same action within a single request when inputs and decisions do not change. At the same time, never reuse a decision for object A on object B or across tenants. Decision cache keys must include every attribute that affects the policy.
 
-## 13. Tenant isolation là một điều kiện bắt buộc trong resource lookup
+## 13. Tenant isolation is a mandatory condition in resource lookups
 
-Một lỗi phổ biến là tải object bằng ID toàn cục trước, sau đó hy vọng PDP sẽ lọc đúng. Hãy giới hạn query ngay từ đầu bằng tenant context đã xác minh:
+A common mistake is loading an object by global ID first and hoping the PDP will filter it properly afterward. Constrain the query from the start using the verified tenant context:
 
 ```sql
 SELECT o.*
@@ -339,148 +339,148 @@ WHERE o.tenant_id = :verified_tenant_id
   AND o.public_id = :requested_order_id;
 ```
 
-Sau đó mới đánh giá owner/grant/action. `verified_tenant_id` phải đến từ principal/membership context đáng tin cậy và có thể cần kiểm tra lại membership hiện tại. Không dùng `tenantId` do client gửi làm nguồn authoritative.
+Only then evaluate owner/grant/action. `verified_tenant_id` must come from a trusted principal/membership context and may require checking current membership. Never use a client-sent `tenantId` as an authoritative source.
 
-Với list/search/export, áp dụng tenant/object predicate trước pagination và aggregation. Không trả `totalCount`, facet hoặc autocomplete có thể tiết lộ object ngoài phạm vi. Với cache, queue, file storage và signed URL, giữ tenant namespace và policy context xuyên suốt.
+For list/search/export endpoints, apply tenant/object predicates before pagination and aggregation. Do not return `totalCount`, facets, or autocomplete values that could reveal out-of-scope objects. Across caches, queues, file storage, and signed URLs, preserve tenant namespaces and security context end-to-end.
 
-## 14. Authorization cho service-to-service và on-behalf-of
+## 14. Authorization for service-to-service and on-behalf-of
 
-Service identity và user identity là hai actor khác nhau. Khi Billing Service gọi Order Service, cần biết:
+Service identity and user identity are two different actors. When Billing Service calls Order Service, the system must know:
 
-- Workload nào đang gọi?
-- Service đó có permission gọi operation nào?
-- Có đang thay mặt user cuối không?
-- Delegation có audience, scope, tenant và thời hạn nào?
-- Resource có nằm trong phạm vi service/user được ủy quyền không?
+- Which workload is calling?
+- Which operations does that service have permission to call?
+- Is it acting on behalf of an end user?
+- What are the audience, scope, tenant, and lifetime of the delegation?
+- Is the resource within the scope authorized for the service/user?
 
-Dùng mTLS/workload identity hoặc short-lived service token để xác minh caller service. Nếu cần user context, dùng token exchange/delegation token có audience và scope riêng. Không tin `X-User-Id` hoặc `X-Tenant-Id` do service tự gửi nếu không được bảo vệ và xác minh.
+Use mTLS/workload identity or short-lived service tokens to verify the calling service. When user context is required, use token exchange/delegation tokens with dedicated audiences and scopes. Never trust self-asserted `X-User-Id` or `X-Tenant-Id` headers sent by a service unless protected and verified.
 
-Không cấp cho một service account quyền toàn hệ thống chỉ vì nó cần gọi một operation downstream. Giới hạn permission theo service, action, tenant/resource scope và môi trường.
+Do not grant a service account system-wide permissions simply because it needs to invoke one downstream operation. Scope permissions by service, action, tenant/resource scope, and environment.
 
-## 15. Authorization cho queue và background worker
+## 15. Authorization for queues and background workers
 
-Worker không đi qua API Gateway ở thời điểm thực thi. Nó cần trust context có nguồn gốc và policy riêng:
+A worker does not pass through the API Gateway at execution time. It needs a trust context with verifiable provenance and its own policies:
 
-- Xác minh workload identity của producer/broker và ACL topic/queue.
-- Validate message schema, version và event ID.
-- Xác định actor, tenant và delegation từ dữ liệu có nguồn tin cậy.
-- Quyết định quyền được snapshot lúc enqueue hay re-check lúc execute.
-- Với action nhạy cảm, ưu tiên kiểm tra entitlement hiện tại hoặc dùng authorization grant có chữ ký, scope và expiry rõ.
-- Idempotency và audit side effect.
+- Verify producer/broker workload identity and topic/queue ACLs.
+- Validate message schema, version, and event ID.
+- Derive actor, tenant, and delegation from trustworthy data.
+- Decide whether permissions are snapshotted at enqueue time or rechecked at execution time.
+- For sensitive actions, prefer checking current entitlements or using signed authorization grants with explicit scope and expiry.
+- Enforce idempotency and audit side effects.
 
-Không coi message nằm trong private queue là tự động đáng tin. Message có thể được tạo bởi producer bị xâm nhập hoặc replay từ dead-letter queue. Worker cần validate object/tenant và trạng thái nghiệp vụ trước side effect.
+Do not treat messages inside a private queue as automatically trustworthy. Messages can be produced by a compromised producer or replayed from a dead-letter queue. Workers must validate object/tenant scope and business state before side effects.
 
-## 16. Cache, revocation và freshness của policy
+## 16. Cache, revocation, and policy freshness
 
-Authorization decision có thể phụ thuộc vào dữ liệu thay đổi thường xuyên: user bị remove khỏi tenant, grant bị revoke, account bị khóa hoặc object đổi owner. Cache allow quá lâu có thể giữ quyền đã bị thu hồi.
+Authorization decisions may depend on frequently changing data: a user removed from a tenant, a grant revoked, an account locked, or an object changing owners. Caching allow decisions too long can preserve revoked permissions.
 
-Thiết kế cache cần xác định:
+Cache design must define:
 
-- Cache key gồm subject, action, resource, tenant, environment và policy version nào.
-- TTL tối đa theo mức rủi ro và freshness của PIP attributes.
-- Invalidation khi role, membership, grant, owner hoặc tenant state thay đổi.
-- Propagation SLA và cách xử lý event invalidation bị mất.
-- Worker/async job có dùng cache lâu hơn request không.
-- Quyết định nào cần online re-check trước side effect.
+- Which subject, action, resource, tenant, environment, and policy version form the cache key.
+- Maximum TTL aligned with risk and PIP attribute freshness.
+- Invalidation when roles, memberships, grants, owners, or tenant state change.
+- Propagation SLA and handling of lost invalidation events.
+- Whether workers/async jobs use longer cache lifetimes than synchronous requests.
+- Which decisions require online re-checks before side effects.
 
-Với refund, role management, secret access, export dữ liệu nhạy cảm và cross-tenant operation, không nên dựa vào cache allow dài hạn. Khi PIP/PDP không khả dụng, thao tác nhạy cảm phải fail closed. Có thể giữ local policy bundle để tránh phụ thuộc network cho rule ổn định, nhưng attribute động cần freshness riêng.
+For refunds, role management, secret access, sensitive data exports, and cross-tenant operations, do not rely on long-lived allow caches. When PIP/PDP is unavailable, sensitive operations must fail closed. Local policy bundles can avoid network dependency for stable rules, but dynamic attributes require separate freshness guarantees.
 
-## 17. Audit và observability cho authorization
+## 17. Audit and observability for authorization
 
-Authentication log cho biết credential được xác minh như thế nào. Authorization audit cần ghi quyết định truy cập và side effect.
+Authentication logs show how credentials were verified. Authorization audits must record access decisions and side effects.
 
-Trường hữu ích:
+Useful fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| decision ID | Liên kết PEP, PDP và audit event |
-| subject/service reference | Ai thực hiện hành động |
+| decision ID | Links PEP, PDP, and audit event |
+| subject/service reference | Who performed the action |
 | action | `orders:cancel`, `invoices:export` |
-| resource reference | Loại object và ID/reference phù hợp |
-| tenant reference | Phạm vi dữ liệu |
+| resource reference | Object type and appropriate ID/reference |
+| tenant reference | Data scope |
 | decision | PERMIT/DENY/INDETERMINATE |
-| policy ID/version | Rule nào đã được đánh giá |
-| reason code | Nhóm lý do để điều tra |
-| obligations applied | Masking, approval hoặc constraint đã thực thi |
-| correlation/trace ID | Nối các bước trong request |
-| outcome | Side effect thành công/thất bại |
+| policy ID/version | Which rule was evaluated |
+| reason code | Reason category for investigation |
+| obligations applied | Masking, approval, or constraints enforced |
+| correlation/trace ID | Connects steps within a request |
+| outcome | Success/failure of side effects |
 
-Không log access token, refresh token, cookie, secret hoặc toàn bộ payload. Hạn chế PII trong log và metric label; dùng reference hoặc pseudonymous identifier khi phù hợp. Audit store cần access control, integrity protection, retention và truy vấn có kiểm soát.
+Never log access tokens, refresh tokens, cookies, secrets, or full payloads. Minimize PII in logs and metric labels; use references or pseudonymous identifiers where appropriate. The audit store needs access control, integrity protection, retention, and controlled querying.
 
-Theo dõi các metric như authorization allow/deny rate theo policy version/action, PDP latency/error, PIP lookup latency, cache hit/invalidation lag, revocation propagation và số decision indeterminate. Không đưa raw user/object ID có cardinality lớn vào metric label.
+Monitor metrics such as authorization allow/deny rates by policy version/action, PDP latency/errors, PIP lookup latency, cache hit/invalidation lag, revocation propagation, and indeterminate decision counts. Do not put high-cardinality raw user/object IDs into metric labels.
 
-## 18. Test policy như code
+## 18. Testing policy as code
 
-Policy cần có test độc lập và integration test tại PEP:
+Policies require standalone unit tests and integration tests at the PEP:
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Owner đọc object trong tenant active | PERMIT |
-| User cùng tenant nhưng không owner/grant | DENY |
-| User tenant A đọc object tenant B | DENY |
-| User có `orders:read` gọi cancel | DENY function permission |
-| User có `orders:cancel` nhưng order đã shipped | DENY business state |
-| Grant đã revoked hoặc expired | DENY |
-| Membership bị inactive nhưng JWT claim cũ còn hạn | DENY theo freshness policy |
-| PDP timeout/invalid response | Fail closed với thao tác nhạy cảm |
-| Policy bundle signature sai | Không nạp policy bundle |
-| Unknown obligation | Không bỏ qua âm thầm |
-| Cache decision từ tenant A được hỏi cho tenant B | Cache miss/deny; không tái sử dụng |
-| Queue worker chạy sau khi entitlement bị revoke | Re-check hoặc dùng snapshot hợp lệ theo policy |
-| Service account sai audience | DENY |
-| Client gửi `tenantId`/`ownerId` giả | Không thay đổi authorization input authoritative |
+| Owner reads object in active tenant | PERMIT |
+| Same-tenant user without ownership/grant | DENY |
+| Tenant A user reads tenant B object | DENY |
+| User with `orders:read` calls cancel | DENY function permission |
+| User with `orders:cancel` but order already shipped | DENY business state |
+| Revoked or expired grant | DENY |
+| Inactive membership while old JWT claim still unexpired | DENY per freshness policy |
+| PDP timeout/invalid response | Fail closed for sensitive operations |
+| Invalid policy bundle signature | Refuse to load policy bundle |
+| Unknown obligation | Never silently ignore |
+| Cached decision from tenant A queried for tenant B | Cache miss/deny; never reuse |
+| Queue worker runs after entitlement revoked | Re-check or use valid snapshot per policy |
+| Service account with wrong audience | DENY |
+| Client sends fake `tenantId`/`ownerId` | Does not alter authoritative authorization input |
 
-Policy unit test nên có cả allow và deny matrix, boundary condition, missing attribute, expired grant và conflict. Integration test phải chứng minh PEP thật sự enforce decision, không chỉ test PDP trả đúng boolean.
+Policy unit tests should cover both allow and deny matrices, boundary conditions, missing attributes, expired grants, and conflicts. Integration tests must prove the PEP actually enforces the decision, not merely that the PDP returns the right boolean.
 
-## 19. Policy rollout và thay đổi có kiểm soát
+## 19. Policy rollout and controlled changes
 
-Policy mới có thể được chạy ở shadow mode trước khi enforce:
+New policies can be run in shadow mode before enforcement:
 
-1. Version hóa policy bundle.
-2. Chạy test matrix trên dữ liệu fixture.
-3. Shadow evaluate trên request có context đã xác minh; policy cũ vẫn quyết định response.
-4. Phân tích allow/deny delta và sửa dữ liệu/policy sai.
-5. Canary theo tenant/action/service có phạm vi nhỏ.
-6. Theo dõi decision, latency, revocation và audit.
-7. Enforce toàn bộ sau approval.
-8. Rollback chỉ về policy version đã review; không khôi phục grant đã bị revoke.
+1. Version the policy bundle.
+2. Run test matrices against fixture data.
+3. Shadow-evaluate requests with verified context; the old policy still governs the response.
+4. Analyze allow/deny deltas and fix incorrect data or policies.
+5. Canary on a narrow scope of tenants/actions/services.
+6. Monitor decisions, latency, revocation, and audits.
+7. Enforce broadly after approval.
+8. Roll back only to a reviewed policy version; never resurrect revoked grants.
 
-Không tự động biến kết quả shadow ALLOW thành quyền mới. Các khác biệt phải được owner/security review. Với lỗi cross-tenant allow, dừng rollout và containment ngay; không chờ hết thời gian canary.
+Do not automatically turn shadow ALLOW results into new permissions. Differences must undergo owner/security review. For cross-tenant allow bugs, halt rollout and contain immediately; do not wait for the canary window to finish.
 
-## 20. Những anti-pattern trong PDP architecture
+## 20. Anti-patterns in PDP architecture
 
-- **PDP chỉ nhận user ID và action:** thiếu resource/tenant/context nên không thể quyết định object permission.
-- **PIP tin request body:** attacker có thể tự khai owner, tenant hoặc classification.
-- **Gateway là PEP duy nhất:** service, worker hoặc direct path có thể bypass.
-- **PDP lỗi thì allow:** biến lỗi availability thành bypass authorization.
-- **Policy cache không có context:** decision của user/object/tenant này bị dùng cho đối tượng khác.
-- **Policy trùng lặp trong nhiều service:** các implementation lệch nhau và khó audit.
-- **Một role quá rộng:** permission chức năng bị nhầm với quyền trên mọi object.
-- **PDP thực hiện side effect:** trộn decision logic với business transaction, khó kiểm soát consistency.
-- **Policy không version hóa:** không thể xác định request đã được đánh giá bằng rule nào.
-- **Worker tin message:** queue metadata không được xác minh như identity/delegation.
+- **PDP only receives user ID and action:** lacks resource/tenant/context and therefore cannot decide object permissions.
+- **PIP trusts the request body:** attackers can assert arbitrary owners, tenants, or classifications.
+- **Gateway as the sole PEP:** services, workers, or direct paths can bypass it.
+- **Allow on PDP error:** turns an availability failure into an authorization bypass.
+- **Context-less policy cache:** decisions for one user/object/tenant get reused for another.
+- **Duplicated policy across multiple services:** implementations diverge and become hard to audit.
+- **One overly broad role:** functional permissions get confused with access to all objects.
+- **PDP performs side effects:** mixes decision logic with business transactions, making consistency hard to control.
+- **Unversioned policies:** impossible to determine which rules evaluated a historical request.
+- **Workers trust messages blindly:** unverified queue metadata treated as identity/delegation.
 
-PDP nên quyết định dựa trên input rõ ràng; PEP enforce; domain service thực hiện nghiệp vụ. Policy không nên tự gửi email, refund hoặc ghi database như một side effect ngoài transaction được kiểm soát.
+The PDP should decide based on clear inputs; the PEP enforces; the domain service executes business logic. Policies should not send emails, issue refunds, or write to databases as side effects outside controlled transactions.
 
-## 21. Checklist kiến trúc
+## 21. Architecture checklist
 
-- [ ] Authentication và authorization được mô hình hóa thành hai bước riêng.
-- [ ] Gateway có coarse-grained PEP; service có PEP gần dữ liệu và nghiệp vụ.
-- [ ] Service xác minh token/assertion/workload identity theo issuer, audience, expiry và trust contract.
-- [ ] Authorization input gồm subject, action, resource và context có nguồn đáng tin cậy.
-- [ ] PIP có nguồn authoritative và freshness policy cho membership, relationship và domain attributes.
-- [ ] PDP trả decision có policy ID/version, reason code và obligations rõ ràng.
-- [ ] PAP version hóa, review, test, ký và audit policy changes.
-- [ ] RBAC kết hợp ABAC/ReBAC/ACL khi cần object và tenant scope.
-- [ ] NOT_APPLICABLE/INDETERMINATE/PDP error không bị chuyển thành allow cho thao tác nhạy cảm.
-- [ ] Combining algorithm và deny precedence được định nghĩa.
-- [ ] Decision cache key bao gồm toàn bộ thuộc tính ảnh hưởng policy; TTL/invalidation phù hợp.
-- [ ] Revocation và membership change có propagation SLA; side effect nhạy cảm re-check khi cần.
-- [ ] Service-to-service và async worker xác minh workload/delegation context.
-- [ ] Audit ghi decision và policy version mà không lưu credential hoặc payload nhạy cảm.
-- [ ] Policy có allow/deny matrix, integration test tại PEP, shadow evaluation và canary rollout.
-- [ ] Rollback không làm sống lại grant hoặc token đã bị thu hồi.
+- [ ] Authentication and authorization are modeled as two distinct steps.
+- [ ] Gateway acts as a coarse-grained PEP; services have PEPs close to data and business logic.
+- [ ] Services verify tokens/assertions/workload identities against issuer, audience, expiry, and trust contracts.
+- [ ] Authorization inputs include subject, action, resource, and context from trustworthy sources.
+- [ ] PIP has authoritative sources and freshness policies for membership, relationships, and domain attributes.
+- [ ] PDP returns decisions with explicit policy ID/version, reason code, and obligations.
+- [ ] PAP versions, reviews, tests, signs, and audits policy changes.
+- [ ] RBAC is combined with ABAC/ReBAC/ACL when object and tenant scoping is required.
+- [ ] NOT_APPLICABLE/INDETERMINATE/PDP errors are never converted to allow for sensitive operations.
+- [ ] Combining algorithms and deny precedence are explicitly defined.
+- [ ] Decision cache keys include all policy-affecting attributes; TTL/invalidation is appropriate.
+- [ ] Revocations and membership changes have propagation SLAs; sensitive side effects re-check as needed.
+- [ ] Service-to-service calls and async workers verify workload/delegation context.
+- [ ] Audits log decisions and policy versions without storing credentials or sensitive payloads.
+- [ ] Policies have allow/deny matrices, PEP integration tests, shadow evaluation, and canary rollouts.
+- [ ] Rollbacks never revive revoked grants or tokens.
 
-## Kết luận
+## Conclusion
 
-Kiến trúc authentication, authorization và PDP cần tách rõ xác minh danh tính, quyết định policy và thực thi quyết định. Gateway là PEP ở biên; service phải có PEP gần resource và business logic. PDP đánh giá subject-action-resource-context, PIP cung cấp thuộc tính đáng tin cậy, còn PAP quản lý policy có version và audit. Kết hợp RBAC với ABAC/ReBAC, tenant-scoped lookup, fail-closed decision handling, cache/revocation có freshness và test policy như code giúp quyền truy cập được áp dụng nhất quán qua REST, service-to-service và worker. Quyết định PERMIT chỉ có ý nghĩa khi PEP thực thi đầy đủ obligations và service kiểm tra lại các invariant nghiệp vụ trước side effect.
+Authentication, authorization, and PDP architecture must cleanly separate identity verification, policy decision-making, and decision enforcement. The gateway serves as an edge PEP; each service must maintain a PEP close to its resources and business logic. The PDP evaluates subject-action-resource-context, the PIP supplies trustworthy attributes, and the PAP manages versioned, audited policies. Combining RBAC with ABAC/ReBAC, tenant-scoped lookups, fail-closed decision handling, freshness-aware caching/revocation, and policy-as-code testing ensures access control is enforced consistently across REST, service-to-service calls, and workers. A PERMIT decision is meaningful only when the PEP enforces all obligations and the service re-verifies business invariants before side effects.

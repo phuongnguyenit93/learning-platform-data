@@ -1,196 +1,196 @@
-# Kiểu dữ liệu trừu tượng LIFO và các phép push, pop, peek
+# The LIFO Abstract Data Type and Push, Pop, and Peek Operations
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Ngăn xếp
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Build a data structures foundation through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learn invariants, operations, and time and space complexity to choose the right structure for each problem.  
+> **Chapter:** Stacks
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **stack (ngăn xếp)** là một **kiểu dữ liệu trừu tượng (ADT)** hoạt động theo quy tắc **LIFO — Last In, First Out**.
-2. Viết đặc tả đầu vào, kết quả, thay đổi trạng thái và lỗi của **push**, **pop**, **peek**, **is_empty** và **size**.
-3. Theo dõi chính xác trạng thái stack sau một chuỗi thao tác; phân biệt **pop lấy và xóa** với **peek chỉ xem**.
-4. Cài đặt stack bằng **mảng động** hoặc **danh sách liên kết**, phát biểu được bất biến biểu diễn và độ phức tạp thời gian, bộ nhớ.
-5. Nhận diện những bài toán thích hợp cho LIFO như **kiểm tra ngoặc**, **hoàn tác**, **duyệt sâu (DFS)** và quản lý ngữ cảnh lời gọi.
+1. Explain a **stack** as an **Abstract Data Type (ADT)** operating under the **LIFO — Last In, First Out** rule.
+2. Specify the inputs, outputs, state transitions, and errors of **push**, **pop**, **peek**, **is_empty**, and **size**.
+3. Accurately trace the state of a stack after a sequence of operations; distinguish **pop (retrieve and remove)** from **peek (inspect only)**.
+4. Implement a stack using a **dynamic array** or a **linked list**, and state its representation invariants along with time and space complexity.
+5. Identify problems suited to LIFO, such as **bracket matching**, **undo**, **depth-first search (DFS)**, and call context management.
 
-## 1. Stack là gì? Vì sao gọi là LIFO?
+## 1. What Is a Stack? Why Is It Called LIFO?
 
-Hãy hình dung một chồng đĩa. Ta đặt một chiếc đĩa mới lên trên cùng; khi lấy đĩa ra, ta cũng lấy chiếc **trên cùng** trước. Chiếc đặt sau cùng là chiếc được lấy trước tiên.
+Imagine a stack of plates. You place a new plate on top; when taking a plate off, you also take the **top** one first. The plate placed last is the first one taken.
 
-Đó là quy tắc **LIFO (Last In, First Out — vào sau, ra trước)**. Trong khoa học máy tính, **stack** mô tả một dãy phần tử mà các thao tác thêm và lấy bỏ thông thường đều thực hiện ở **cùng một đầu**, gọi là **đỉnh (top)**.
+That is the **LIFO (Last In, First Out)** rule. In computer science, a **stack** describes a sequence of elements where ordinary insertion and removal operations both occur at the **same end**, called the **top**.
 
 ~~~text
-             ĐỈNH (top)
+               TOP
                  |
                  v
              +-------+
-             |   C   |  <- được thêm sau cùng
+             |   C   |  <- added last
              +-------+
              |   B   |
              +-------+
-             |   A   |  <- được thêm đầu tiên
+             |   A   |  <- added first
              +-------+
-                ĐÁY
+               BOTTOM
 
-pop() sẽ trả C, không phải A.
+pop() will return C, not A.
 ~~~
 
-Giả sử ban đầu stack rỗng. Ta lần lượt thêm A, B rồi C, sau đó lấy bỏ hai lần:
+Suppose the stack is initially empty. We push A, then B, then C, and then pop twice:
 
-| Bước | Thao tác | Trạng thái từ đáy đến đỉnh | Giá trị trả về |
+| Step | Operation | State from bottom to top | Return value |
 | ---: | --- | --- | --- |
-| 0 | Khởi tạo | [] | — |
-| 1 | push(A) | [A] | Không cần trả dữ liệu |
-| 2 | push(B) | [A, B] | Không cần trả dữ liệu |
-| 3 | push(C) | [A, B, C] | Không cần trả dữ liệu |
+| 0 | Initialize | [] | — |
+| 1 | push(A) | [A] | No data return needed |
+| 2 | push(B) | [A, B] | No data return needed |
+| 3 | push(C) | [A, B, C] | No data return needed |
 | 4 | pop() | [A, B] | C |
 | 5 | pop() | [A] | B |
 | 6 | peek() | [A] | A |
 
-Ở bước 6, **peek không xóa A**, vì nó chỉ quan sát phần tử ở đỉnh.
+At step 6, **peek does not remove A**, because it only inspects the top element.
 
-**Nhận xét quan trọng:** LIFO là quy tắc về **thứ tự thao tác**, không phải quy tắc sắp xếp theo giá trị. Stack không tự đưa số lớn nhất, nhỏ nhất hay phần tử có độ ưu tiên cao nhất lên đỉnh.
+**Important observation:** LIFO is a rule about **operation order**, not a rule about sorting by value. A stack does not automatically place the largest number, smallest number, or highest-priority element on top.
 
-## 2. Vì sao stack là kiểu dữ liệu trừu tượng (ADT)?
+## 2. Why Is a Stack an Abstract Data Type (ADT)?
 
-**Kiểu dữ liệu trừu tượng (Abstract Data Type — ADT)** xác định **trạng thái logic** và **ý nghĩa của các phép toán** mà mã sử dụng được phép dựa vào. ADT không bắt buộc một biểu diễn bộ nhớ duy nhất.
+An **Abstract Data Type (ADT)** defines the **logical state** and the **meaning of operations** that client code is allowed to rely on. An ADT does not mandate a single memory representation.
 
-Với stack, trạng thái logic có thể viết là một dãy:
+For a stack, the logical state can be written as a sequence:
 
 ~~~text
 S = [s0, s1, ..., s(n-1)]
 
-s0         là phần tử đáy.
-s(n-1)     là phần tử đỉnh, khi n > 0.
-n          là số phần tử logic.
+s0         is the bottom element.
+s(n-1)     is the top element, when n > 0.
+n          is the logical element count.
 ~~~
 
-Đây là **mô hình để đặc tả hành vi**, không có nghĩa mỗi stack bắt buộc phải lưu dữ liệu trong mảng. Hai cách cài đặt vẫn có thể đáp ứng cùng ADT:
+This is a **model for specifying behavior**, not a requirement that every stack store data in an array. Two implementations can satisfy the same ADT:
 
 ~~~text
-                MÃ SỬ DỤNG
+                CLIENT CODE
              push / pop / peek
                      |
                      v
-            HỢP ĐỒNG STACK (LIFO)
+            STACK CONTRACT (LIFO)
                  /       \
                 v         v
-         Mảng động      Nút liên kết
-         [A, B, C]      C -> B -> A -> None
+        Dynamic array   Linked nodes
+        [A, B, C]       C -> B -> A -> None
 ~~~
 
-Mã sử dụng không cần biết dữ liệu được cất ở các ô nhớ liên tiếp hay mỗi nút giữ một liên kết. Nó chỉ cần chắc chắn rằng **push**, **pop** và **peek** tuân thủ hợp đồng.
+Client code does not need to know whether data is stored in contiguous memory slots or whether each node holds a link. It only needs to be sure that **push**, **pop**, and **peek** obey the contract.
 
-### Stack không đồng nghĩa với một lớp hay một vùng nhớ cụ thể
+### A Stack Is Not Synonymous with a Specific Class or Memory Region
 
-Ta cần phân biệt:
+We need to distinguish:
 
-- **ADT stack:** Các quy tắc LIFO và thao tác công khai.
-- **Cài đặt stack:** Dùng mảng động, danh sách liên kết hoặc một vùng nhớ có sức chứa cố định.
-- **Call stack của chương trình:** Cơ chế runtime dùng để quản lý lời gọi hàm, địa chỉ trở về và các thông tin ngữ cảnh. Nó có tính chất vào sau ra trước, nhưng không đồng nhất với một đối tượng stack do người học tự cài đặt.
+- **Stack ADT:** The LIFO rules and public operations.
+- **Stack implementation:** Using a dynamic array, linked list, or fixed-capacity buffer.
+- **Program call stack:** The runtime mechanism used to manage function calls, return addresses, and context information. It has last-in, first-out behavior, but it is not identical to a stack object implemented by the programmer.
 
-Lợi ích của tính trừu tượng là có thể **thay cách lưu trữ mà không đổi ý nghĩa** các lệnh ở phía mã sử dụng, miễn hợp đồng hành vi vẫn được giữ.
+The benefit of abstraction is that you can **swap the storage representation without changing the meaning** of calls in client code, as long as the behavioral contract is preserved.
 
-## 3. Đặc tả các phép toán cơ bản
+## 3. Specification of Basic Operations
 
-Trong bài này, ta chọn hợp đồng sau. Các API thực tế có thể dùng tên hoặc cách xử lý lỗi khác nhau, nên cần đọc đặc tả của thư viện cụ thể.
+In this lesson, we adopt the following contract. Real-world APIs may use different names or error-handling approaches, so you should read the specification of the particular library you use.
 
-| Thao tác | Tiền điều kiện | Kết quả | Thay đổi trạng thái |
+| Operation | Precondition | Result | State change |
 | --- | --- | --- | --- |
-| **push(x)** | Stack còn khả năng nhận phần tử theo chính sách cấp phát | Thêm x tại đỉnh | Tăng size đúng 1 |
-| **pop()** | Stack không rỗng | Trả phần tử ở đỉnh cũ | Xóa phần tử ấy, giảm size 1 |
-| **peek()** | Stack không rỗng | Trả phần tử ở đỉnh | **Không** thay đổi stack |
-| **is_empty()** | Không có | True khi size = 0, ngược lại False | Không đổi |
-| **size / len(stack)** | Không có | Trả số phần tử hiện có | Không đổi |
+| **push(x)** | Stack can accept an element under the allocation policy | Adds x at the top | Increases size by exactly 1 |
+| **pop()** | Stack is not empty | Returns the former top element | Removes that element, decreases size by 1 |
+| **peek()** | Stack is not empty | Returns the top element | Does **not** modify the stack |
+| **is_empty()** | None | True when size = 0, otherwise False | Unchanged |
+| **size / len(stack)** | None | Returns the current element count | Unchanged |
 
-Với một stack **không giới hạn cố định**, push có thể thất bại nếu hệ thống không cấp phát đủ bộ nhớ. Với stack **có sức chứa giới hạn K**, push còn có thể bị từ chối nếu đã có K phần tử. Đây là vấn đề của hợp đồng sức chứa, không thay đổi quy tắc LIFO.
+For a stack with **no fixed limit**, push may fail if the system cannot allocate enough memory. For a **bounded stack with capacity K**, push may also be rejected if K elements are already present. This is a matter of the capacity contract and does not change the LIFO rule.
 
-### 3.1. push(x): đặt phần tử mới lên đỉnh
+### 3.1. push(x): Place a New Element on Top
 
-Giả sử **S = [A, B]**, theo thứ tự đáy đến đỉnh:
+Suppose **S = [A, B]**, ordered from bottom to top:
 
 ~~~text
-Trước: S = [A, B]
+Before: S = [A, B]
 push(C)
-Sau:   S = [A, B, C]
-                 ^ đỉnh mới
+After:  S = [A, B, C]
+                 ^ new top
 ~~~
 
-Ký hiệu nối dãy:
+In sequence notation:
 
 ~~~text
-push(x): S' = S nối thêm [x] ở cuối
+push(x): S' = S appended with [x] at the end
           size' = size + 1
 ~~~
 
-Các phần tử cũ không bị đảo thứ tự. Nếu có hai phần tử mang **cùng giá trị**, push vẫn thêm một **lần xuất hiện mới**, chứ không tự loại trùng như cấu trúc set.
+Existing elements do not change order. If two elements have the **same value**, push still adds a **new occurrence**, rather than deduplicating like a set.
 
-### 3.2. pop(): lấy rồi xóa phần tử ở đỉnh
+### 3.2. pop(): Retrieve and Remove the Top Element
 
-Với **S = [A, B, C]**:
-
-~~~text
-Trước: S = [A, B, C]
-pop()  -> trả C
-Sau:   S = [A, B]
-~~~
-
-**pop không nhận chỉ số** theo giao diện stack thuần túy. Nếu cần xóa phần tử ở vị trí bất kỳ, bài toán có thể cần một giao diện cấu trúc dữ liệu khác.
-
-### 3.3. peek(): xem đỉnh mà không xóa
+With **S = [A, B, C]**:
 
 ~~~text
-Trước: S = [A, B, C]
-peek() -> trả C
-Sau:   S = [A, B, C]  (không đổi)
+Before: S = [A, B, C]
+pop()  -> returns C
+After:  S = [A, B]
 ~~~
 
-Một chuỗi **peek, peek, peek** trên stack không bị sửa sẽ luôn trả cùng phần tử ở đỉnh. Điều này khác **pop**, vì pop làm đỉnh mới thay đổi.
+**pop does not take an index** under a pure stack interface. If you need to remove an element at an arbitrary position, the problem may call for a different data structure interface.
 
-### 3.4. is_empty() và size()
+### 3.3. peek(): Inspect the Top Without Removing It
 
-Hai phép này giúp mã sử dụng quyết định có thể gọi pop/peek hay không:
+~~~text
+Before: S = [A, B, C]
+peek() -> returns C
+After:  S = [A, B, C]  (unchanged)
+~~~
+
+A sequence of **peek, peek, peek** on an unmodified stack will always return the same top element. This differs from **pop**, because pop changes what the new top is.
+
+### 3.4. is_empty() and size()
+
+These two operations let client code decide whether calling pop/peek is valid:
 
 ~~~text
 is_empty() == (size() == 0)
 ~~~
 
-Nếu stack rỗng, **không có phần tử đỉnh** để trả về. Bài này quy định **pop()** và **peek()** sẽ phát sinh **IndexError** khi rỗng trong cài đặt Python. Đây là lựa chọn của API ví dụ; API khác có thể trả một kiểu kết quả tùy chọn hoặc một mã lỗi.
+If the stack is empty, there is **no top element** to return. This lesson specifies that **pop()** and **peek()** raise **IndexError** when empty in the Python implementation. This is a design choice for the example API; another API may return an optional result type or an error code.
 
-**Không nên mặc định trả None khi rỗng** nếu None cũng có thể được push như một giá trị hợp lệ, vì người gọi sẽ không phân biệt được “đỉnh chứa None” với “stack không có phần tử”.
+**Do not return None by default when empty** if None can also be pushed as a valid value, because the caller would not be able to distinguish "the top contains None" from "the stack has no elements".
 
-## 4. Đọc và dự đoán chuỗi thao tác
+## 4. Reading and Predicting Operation Sequences
 
-Để hiểu LIFO, hãy luôn ghi trạng thái **từ đáy đến đỉnh** sau từng lệnh:
+To understand LIFO, always write down the state **from bottom to top** after each command:
 
 ~~~text
 push(4)    -> [4]
 push(8)    -> [4, 8]
-peek()     -> trả 8; còn [4, 8]
+peek()     -> returns 8; remains [4, 8]
 push(2)    -> [4, 8, 2]
-pop()      -> trả 2; còn [4, 8]
-pop()      -> trả 8; còn [4]
+pop()      -> returns 2; remains [4, 8]
+pop()      -> returns 8; remains [4]
 push(6)    -> [4, 6]
-peek()     -> trả 6; còn [4, 6]
+peek()     -> returns 6; remains [4, 6]
 ~~~
 
-Với cùng trạng thái ban đầu, **hai lần pop liên tiếp** không nhất thiết trả cùng giá trị vì lần đầu đã xóa đỉnh. Ngược lại, **hai lần peek liên tiếp** sẽ trả cùng giá trị nếu không có thao tác thay đổi stack giữa chúng.
+Starting from the same state, **two consecutive pops** do not necessarily return the same value because the first one removed the top. Conversely, **two consecutive peeks** will return the same value if no mutating operation occurs between them.
 
-### Khi nhiều giá trị bằng nhau
+### When Multiple Values Are Equal
 
 ~~~text
 push(5) -> [5]
 push(5) -> [5, 5]
-pop()   -> 5, còn [5]
-pop()   -> 5, còn []
+pop()   -> 5, remains [5]
+pop()   -> 5, remains []
 ~~~
 
-Chỉ nhìn giá trị trả về không đủ để suy ra stack vẫn còn bao nhiêu phần tử. Để kiểm tra đặc tả, phải theo dõi cả **size** và **thứ tự các lần xuất hiện**.
+Looking at the return values alone is not enough to infer how many elements remain in the stack. To verify the specification, you must track both **size** and the **order of occurrences**.
 
-## 5. Cài đặt stack bằng mảng động trong Python
+## 5. Implementing a Stack with a Dynamic Array in Python
 
-Python **list** hỗ trợ thêm và lấy bỏ phần tử ở cuối, phù hợp cho stack. Ta dùng **phần tử cuối của list làm đỉnh**.
+A Python **list** supports adding and removing elements at the end, making it well suited for a stack. We use the **last element of the list as the top**.
 
 ~~~python
 class ArrayStack:
@@ -217,7 +217,7 @@ class ArrayStack:
         return len(self._items)
 ~~~
 
-### Cách sử dụng
+### Usage
 
 ~~~python
 stack = ArrayStack()
@@ -231,7 +231,7 @@ stack.push("C")
 
 assert len(stack) == 3
 assert stack.peek() == "C"
-assert len(stack) == 3       # peek không làm giảm size
+assert len(stack) == 3       # peek does not decrease size
 
 assert stack.pop() == "C"
 assert stack.pop() == "B"
@@ -242,18 +242,18 @@ assert stack.pop() == "A"
 assert stack.is_empty()
 ~~~
 
-### Bất biến biểu diễn của ArrayStack
+### Representation Invariants of ArrayStack
 
-Ở cách cài này:
+In this implementation:
 
-1. **_items** luôn là một list, lưu chính xác các phần tử đang thuộc stack.
-2. Nếu stack không rỗng, **_items[-1]** chính là đỉnh.
-3. **len(_items)** bằng số phần tử logic.
-4. **push** chỉ thêm vào cuối; **pop** chỉ bỏ cuối; **peek** không sửa list.
+1. **_items** is always a list storing the exact elements currently in the stack.
+2. If the stack is not empty, **_items[-1]** is the top.
+3. **len(_items)** equals the logical element count.
+4. **push** only appends to the end; **pop** only removes from the end; **peek** does not mutate the list.
 
-Các bất biến được duy trì bởi từng phương thức. Dấu gạch dưới trong **_items** là **quy ước thành phần nội bộ** ở Python, không phải cơ chế chặn truy cập tuyệt đối. Mã bên ngoài nên gọi các phương thức công khai thay vì tự sắp xếp hoặc sửa list này.
+These invariants are maintained by each method. The leading underscore in **_items** is a Python **internal member convention**, not an absolute access-control mechanism. External code should call the public methods rather than sorting or mutating this list directly.
 
-### Xử lý stack rỗng
+### Handling an Empty Stack
 
 ~~~python
 empty = ArrayStack()
@@ -261,24 +261,24 @@ empty = ArrayStack()
 try:
     empty.pop()
 except IndexError as exc:
-    print("Lỗi được xử lý:", exc)
+    print("Handled error:", exc)
 ~~~
 
-Tương tự, **empty.peek()** cũng phải báo lỗi theo hợp đồng đã định nghĩa. Thao tác thất bại vì stack rỗng **không được làm thay đổi trạng thái**.
+Similarly, **empty.peek()** must also report an error per the defined contract. An operation that fails due to an empty stack **must not modify the state**.
 
-## 6. Một biểu diễn khác: stack bằng danh sách liên kết
+## 6. Another Representation: Stack with a Linked List
 
-Ta cũng có thể để **đỉnh stack** là **nút đầu** của một danh sách liên kết đơn.
+We can also let the **stack top** be the **head node** of a singly linked list.
 
 ~~~text
                   top
                    |
                    v
                  [ C ] -> [ B ] -> [ A ] -> None
-                 mới nhất                  cũ nhất
+                 newest                    oldest
 ~~~
 
-Khi **push(C)**, tạo nút C có **next** trỏ tới đỉnh cũ rồi gán top = C. Khi **pop()**, đọc giá trị ở top rồi chuyển top sang **top.next**.
+On **push(C)**, create node C with **next** pointing to the old top, then set top = C. On **pop()**, read the value at top and advance top to **top.next**.
 
 ~~~python
 class _Node:
@@ -316,22 +316,22 @@ class LinkedStack:
         return self._size
 ~~~
 
-**Bất biến nội bộ** của LinkedStack:
+**Internal invariants** of LinkedStack:
 
-- Khi **_size = 0**, **_top is None**, và ngược lại.
-- Từ **_top**, đi theo **next** gặp đúng **_size** nút trước khi tới None; không có chu trình.
-- Nút ở _top là phần tử được push gần nhất nhưng chưa bị pop.
-- Sau push, size tăng một; sau pop, size giảm một; peek không thay đổi liên kết hay size.
+- When **_size = 0**, **_top is None**, and vice versa.
+- Starting from **_top**, following **next** visits exactly **_size** nodes before reaching None; there are no cycles.
+- The node at _top is the most recently pushed element that has not yet been popped.
+- After push, size increases by one; after pop, size decreases by one; peek alters neither links nor size.
 
-Trong Python, mỗi nút là một đối tượng có chi phí quản lý riêng; thực tế **LinkedStack** có thể tốn nhiều bộ nhớ và kém locality hơn list, dù phép gán liên kết chỉ có số bước hằng số.
+In Python, each node is an object with its own management overhead; in practice, **LinkedStack** may consume more memory and have worse locality than a list, even though pointer assignment takes a constant number of steps.
 
-### Kiểm tra hai cài đặt tuân cùng ADT
+### Verifying Both Implementations Obey the Same ADT
 
 ~~~python
 def demo(stack):
-    stack.push("đầu tiên")
-    stack.push("thứ hai")
-    stack.push("thứ ba")
+    stack.push("first")
+    stack.push("second")
+    stack.push("third")
     return (
         stack.peek(),
         stack.pop(),
@@ -341,66 +341,66 @@ def demo(stack):
     )
 
 
-expected = ("thứ ba", "thứ ba", "thứ hai", "đầu tiên", True)
+expected = ("third", "third", "second", "first", True)
 assert demo(ArrayStack()) == expected
 assert demo(LinkedStack()) == expected
 ~~~
 
-Hàm **demo** không cần biết về **_items**, **_top** hoặc **_Node**. Đây là lợi ích của việc định nghĩa **hợp đồng ADT trước, biểu diễn sau**.
+The **demo** function does not need to know about **_items**, **_top**, or **_Node**. This is the payoff of defining the **ADT contract first and the representation second**.
 
-## 7. Độ phức tạp thời gian và bộ nhớ
+## 7. Time and Space Complexity
 
-Gọi n là số phần tử đang thuộc stack:
+Let n be the number of elements currently in the stack:
 
-| Thao tác | Stack bằng mảng động | Stack bằng nút liên kết |
+| Operation | Dynamic array stack | Linked-node stack |
 | --- | --- | --- |
-| **push(x)** | **O(1) trung bình phân bổ**; có lần O(n) do mở rộng vùng lưu trữ | **O(1)** thao tác liên kết, theo mô hình cấp phát nút O(1) |
-| **pop()** | **O(1) trung bình phân bổ** với chính sách thay đổi dung lượng thông thường; một lần co có thể tốn O(n) | **O(1)** thao tác trên nút đỉnh |
+| **push(x)** | **O(1) amortized**; occasional O(n) due to storage expansion | **O(1)** link manipulation, under an O(1) node allocation model |
+| **pop()** | **O(1) amortized** under typical resizing policies; a shrink step may take O(n) | **O(1)** operation on the top node |
 | **peek()** | **O(1)** | **O(1)** |
 | **is_empty()** | **O(1)** | **O(1)** |
-| **size / len()** | **O(1)** | **O(1)** khi đã duy trì _size |
-| **Bộ nhớ tổng** | **O(n)** với chính sách capacity tăng hình học thông thường | **O(n)**, mỗi nút còn chứa liên kết và metadata |
-| **Đặc tính thực tế** | Thường có locality tốt, có thể có slot dự trữ | Cần cấp phát/quản lý từng nút, có chi phí con trỏ |
+| **size / len()** | **O(1)** | **O(1)** when _size is maintained |
+| **Total space** | **O(n)** under typical geometric capacity growth | **O(n)**, each node also stores a link and metadata |
+| **Practical characteristics** | Typically good locality, may have spare capacity slots | Requires per-node allocation/management, pointer overhead |
 
-### Vì sao push của mảng động không phải luôn O(1)?
+### Why Isn't Dynamic Array push Always O(1)?
 
-Khi vùng chứa còn chỗ, thêm một phần tử vào cuối chỉ tốn số thao tác hằng số. Khi **đầy**, mảng động có thể phải cấp phát vùng lớn hơn và sao chép/chuyển n phần tử: lần push đó có thể mất **O(n)**.
+When the backing buffer has spare room, appending an element to the end takes a constant number of operations. When **full**, the dynamic array may need to allocate a larger buffer and copy/move n elements: that particular push can take **O(n)**.
 
-Nếu capacity tăng theo tỷ lệ hình học thích hợp, tổng chi phí các lần mở rộng được phân bổ trên nhiều lần push; vì vậy **push có O(1) trung bình phân bổ**, không đồng nghĩa **mọi lần push có O(1) trong trường hợp xấu nhất**.
+If capacity grows by an appropriate geometric factor, the total cost of expansions is amortized across many pushes; thus **push is O(1) amortized**, which does not mean **every push is O(1) worst-case**.
 
-**pop ở cuối** không phải **pop(0)** của Python list. **list.pop(0)** phải dịch chuyển các phần tử còn lại, thường O(n), và làm stack lấy phần tử **đầu vào đầu tiên** thay vì phần tử mới nhất — phá quy tắc LIFO nếu đỉnh được quy ước ở cuối.
+**pop at the end** is not Python list **pop(0)**. **list.pop(0)** must shift the remaining elements, typically O(n), and causes the stack to return the **first-in element** instead of the newest one — breaking LIFO when the top is defined at the end.
 
-### Có nên luôn dùng linked list để bảo đảm O(1)?
+### Should You Always Use a Linked List to Guarantee O(1)?
 
-Không nhất thiết. Linked list có chi phí mỗi nút, cấp phát động, pointer chasing và locality thường kém hơn vùng dữ liệu liên tiếp. Hơn nữa, thao tác cấp phát bộ nhớ không luôn có độ trễ hằng số trong thực tế.
+Not necessarily. A linked list has per-node overhead, dynamic allocation, pointer chasing, and typically worse locality than contiguous storage. Moreover, memory allocation operations do not always have constant latency in practice.
 
-Với Python thông thường, **list.append** và **list.pop** ở cuối là cách đơn giản, phù hợp để cài stack. Linked list giúp minh họa cách thay thế biểu diễn và có thể hữu ích khi thiết kế cấu trúc liên kết riêng.
+In standard Python, **list.append** and **list.pop** at the end are a simple, suitable way to implement a stack. A linked list illustrates how representations can be swapped and can be useful when designing custom linked structures.
 
-## 8. Dùng stack để kiểm tra dấu ngoặc lồng nhau
+## 8. Using a Stack to Check Nested Brackets
 
-Khi phân tích một biểu thức như **([{}])**, mỗi dấu ngoặc đóng phải khớp với **dấu ngoặc mở gần nhất chưa được đóng**. Quy tắc này chính là LIFO.
+When parsing an expression like **([{}])**, each closing bracket must match the **most recent unclosed opening bracket**. This rule is precisely LIFO.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ký tự   Thao tác             Stack dấu mở
+Char    Operation             Open-bracket stack
 (       push('(')             [(]
 [       push('[')             [(, []
 {       push('{')             [(, [, {]
-}       pop() nhận '{'        [(, []
-]       pop() nhận '['        [(]
-)       pop() nhận '('        []
+}       pop() gets '{'        [(, []
+]       pop() gets '['        [(]
+)       pop() gets '('        []
 
-Kết thúc: stack rỗng -> cân bằng.
+End: stack is empty -> balanced.
 ~~~
 
-### Thuật toán
+### Algorithm
 
-1. Duyệt từng ký tự trong chuỗi.
-2. Nếu là dấu mở **(**, **[**, **{**, push nó.
-3. Nếu là dấu đóng **)**, **]**, **}**, cần có một dấu mở trên đỉnh; pop và kiểm tra hai dấu có khớp nhau không.
-4. Nếu không khớp hoặc gặp dấu đóng khi stack rỗng, kết luận không hợp lệ.
-5. Cuối chuỗi, chỉ hợp lệ khi **không còn dấu mở** chưa được đóng.
+1. Scan each character in the string.
+2. If it is an opening bracket **(**, **[**, **{**, push it.
+3. If it is a closing bracket **)**, **]**, **}**, there must be an opening bracket on top; pop it and check whether the two brackets match.
+4. If they do not match or a closing bracket appears when the stack is empty, conclude it is invalid.
+5. At the end of the string, it is valid only if **no unclosed opening brackets remain**.
 
 ~~~python
 def brackets_balanced(text):
@@ -428,28 +428,28 @@ assert not brackets_balanced("(()")
 assert not brackets_balanced(")(")
 ~~~
 
-**Giới hạn đặc tả:** Ví dụ này bỏ qua mọi ký tự không phải một trong sáu dấu ngoặc trên. Với mã nguồn thực tế, trình phân tích cú pháp còn phải xử lý chuỗi ký tự, chú thích và những ký hiệu có thể chứa dấu ngoặc nhưng **không được tính là cấu trúc lồng nhau**.
+**Specification limitation:** This example ignores all characters other than the six brackets above. For real source code, a parser must also handle string literals, comments, and tokens that may contain brackets that **must not count as nesting structure**.
 
-**Độ phức tạp:** Với chuỗi m ký tự, duyệt một lần mất **O(m)** thời gian. Stack chứa nhiều nhất d dấu mở chưa khớp tại một thời điểm, nên dùng **O(d)** bộ nhớ phụ, với **d ≤ m**; trường hợp xấu nhất là O(m).
+**Complexity:** For an m-character string, a single pass takes **O(m)** time. The stack holds at most d unmatched opening brackets at any moment, so it uses **O(d)** auxiliary space, where **d ≤ m**; worst-case space is O(m).
 
-### Vì sao không chỉ dùng một biến đếm?
+### Why Not Just Use a Counter Variable?
 
-Nếu chỉ đếm tổng số dấu mở và dấu đóng, chuỗi **([)]** có thể cho số lượng từng loại bằng nhau nhưng thứ tự lồng nhau lại sai. Stack nhớ **đúng loại dấu mở gần nhất**, nhờ đó phát hiện lỗi thứ tự.
+If you only count total opening and closing brackets, a string like **([)]** can have equal counts of each type while still having an invalid nesting order. A stack remembers the **exact most recent opening bracket type**, catching ordering errors.
 
-## 9. Ứng dụng: hoàn tác và làm lại
+## 9. Application: Undo and Redo
 
-Khi người dùng chỉnh sửa tài liệu, thao tác mới nhất thường là thao tác cần **hoàn tác trước**. Vì vậy, **Undo** có tính chất LIFO.
+When a user edits a document, the most recent action is typically the one to **undo first**. Therefore, **Undo** has LIFO behavior.
 
-Nếu muốn hỗ trợ cả **Undo** và **Redo**, một thiết kế đơn giản dùng **hai stack**:
+To support both **Undo** and **Redo**, a straightforward design uses **two stacks**:
 
-- **undo_stack** lưu thông tin đảo ngược những thay đổi đã áp dụng.
-- **redo_stack** lưu các thay đổi vừa được hoàn tác để có thể làm lại.
+- **undo_stack** stores information to reverse applied changes.
+- **redo_stack** stores changes that were just undone so they can be redone.
 
-Khi người dùng thực hiện **một chỉnh sửa mới**, các mục redo cũ thường phải bị xóa theo hợp đồng của lịch sử chỉnh sửa tuyến tính.
+When the user makes a **new edit**, old redo entries typically must be cleared under a linear editing history contract.
 
-### Ví dụ bộ đếm có Undo/Redo
+### Counter Example with Undo/Redo
 
-Mỗi bản ghi **(before, after)** mô tả giá trị trước và sau chỉnh sửa:
+Each record **(before, after)** describes the value before and after an edit:
 
 ~~~python
 class CounterHistory:
@@ -462,7 +462,7 @@ class CounterHistory:
         record = (self.value, new_value)
         self._undo.push(record)
         self.value = new_value
-        self._redo = ArrayStack()  # Sửa mới làm mất nhánh redo trước đó.
+        self._redo = ArrayStack()  # A new edit invalidates the prior redo branch.
 
     def undo(self):
         if self._undo.is_empty():
@@ -491,17 +491,17 @@ assert history.undo() and history.value == 10
 assert history.redo() and history.value == 20
 
 history.set_value(99)
-assert not history.redo()  # Nhánh redo cũ không còn.
+assert not history.redo()  # The old redo branch is gone.
 assert history.value == 99
 ~~~
 
-Ví dụ đơn giản này lưu bản ghi giá trị của bộ đếm. Với trình soạn thảo thực tế, mỗi bản ghi có thể chứa **lệnh đảo ngược**, phần dữ liệu thay đổi hoặc snapshot. Việc **push/pop lịch sử** có thể là O(1) trung bình phân bổ, nhưng **thực hiện đảo ngược một chỉnh sửa** có thể tốn thời gian và bộ nhớ riêng, tùy tác vụ.
+This simple example stores value records of a counter. In a real editor, each record might hold an **inverse command**, a diff of changed data, or a snapshot. **Pushing/popping history** may be O(1) amortized, but **actually reversing an edit** can incur its own time and space cost depending on the operation.
 
-## 10. Những bài toán khác dùng LIFO
+## 10. Other Problems Using LIFO
 
-### 10.1. Duyệt sâu đồ thị (DFS) lặp
+### 10.1. Iterative Depth-First Search (DFS)
 
-Trong **Depth-First Search**, ta có thể dùng stack để lưu các đỉnh sẽ khám phá. Đỉnh vừa được đưa vào sau cùng được lấy ra trước, từ đó quá trình tìm kiếm có xu hướng đi sâu theo nhánh đang xét.
+In **Depth-First Search**, you can use a stack to store vertices to explore. The most recently pushed vertex is popped first, causing the search to go deep along the current branch.
 
 ~~~python
 def dfs_reachable(graph, start):
@@ -529,95 +529,95 @@ graph = {
 assert dfs_reachable(graph, "A") == {"A", "B", "C", "D"}
 ~~~
 
-**Lưu ý:** Thứ tự thăm cụ thể phụ thuộc thứ tự thêm các đỉnh kề vào stack. Với ví dụ này, một đỉnh có thể được push nhiều lần trước khi bị đánh dấu visited; điều đó không làm thay đổi tập đỉnh cuối cùng. Duyệt qua danh sách kề vẫn mất **O(V + E)** thời gian với V đỉnh và E cạnh, nhưng số mục tạm trong pending có thể lên tới **O(E)** vì các đỉnh được thêm trùng. Nếu đánh dấu đỉnh ngay khi đưa vào pending để không thêm trùng, có thể khống chế bộ nhớ phụ cho visited và pending ở **O(V)**.
+**Note:** The exact traversal order depends on the order in which neighbors are pushed onto the stack. In this example, a vertex may be pushed multiple times before being marked visited; that does not change the final set of reachable vertices. Traversing adjacency lists still takes **O(V + E)** time for V vertices and E edges, though temporary entries in pending can reach **O(E)** due to duplicate pushes. If you mark a vertex as soon as it is pushed onto pending so duplicates are not added, auxiliary space for visited and pending can be bounded to **O(V)**.
 
-### 10.2. Backtracking và ngữ cảnh lồng nhau
+### 10.2. Backtracking and Nested Contexts
 
-Khi thử một lựa chọn mới, chương trình có thể **push** thông tin trạng thái; nếu thử nghiệm thất bại, **pop** để quay lại lựa chọn gần nhất. Đây là trực giác LIFO trong giải mê cung, duyệt cây, kiểm tra cấu trúc cú pháp và nhiều thuật toán quay lui.
+When trying a new choice, a program can **push** state information; if that trial fails, **pop** to revert to the most recent choice. This is the LIFO intuition behind maze solving, tree traversal, syntax checking, and many backtracking algorithms.
 
-### 10.3. Call stack của lời gọi hàm
+### 10.3. The Function Call Stack
 
-Khi một hàm gọi một hàm khác, thông tin lời gọi hiện tại cần được giữ để chương trình quay lại đúng nơi sau khi hàm con kết thúc. Các lời gọi lồng nhau có đặc điểm **gọi sau trở về trước**. Đệ quy sâu có thể làm đầy call stack của runtime, cho dù chương trình không tự tạo một đối tượng ArrayStack nào.
+When one function calls another, information about the current call must be retained so the program returns to the exact right place after the callee finishes. Nested calls have the property **last called, first returned**. Deep recursion can exhaust the runtime's call stack, even if the program never creates an ArrayStack object itself.
 
-## 11. Stack, queue và priority queue khác nhau ra sao?
+## 11. How Do Stacks, Queues, and Priority Queues Differ?
 
-Cho cùng ba phần tử được thêm theo thứ tự A, B, C:
+Given the same three elements added in the order A, B, C:
 
-| Cấu trúc | Quy tắc lấy phần tử | Phần tử được lấy trước |
+| Structure | Removal rule | Element removed first |
 | --- | --- | --- |
-| **Stack** | **LIFO:** thêm sau lấy trước | C |
-| **Queue** | **FIFO:** thêm trước lấy trước | A |
-| **Priority queue** | Lấy theo mức ưu tiên theo đặc tả | Tùy độ ưu tiên, không nhất thiết A hoặc C |
+| **Stack** | **LIFO:** last in, first out | C |
+| **Queue** | **FIFO:** first in, first out | A |
+| **Priority queue** | Removed by priority according to specification | Depends on priority, not necessarily A or C |
 
 ~~~text
-Stack:    push(A), push(B), push(C) -> pop() trả C
-Queue:    enqueue(A), enqueue(B), enqueue(C) -> dequeue() trả A
+Stack:    push(A), push(B), push(C) -> pop() returns C
+Queue:    enqueue(A), enqueue(B), enqueue(C) -> dequeue() returns A
 Priority: insert(A, p=1), insert(B, p=5), insert(C, p=2)
-          -> có thể lấy B trước nếu ưu tiên lớn hơn được xử lý trước
+          -> may return B first if higher priority is processed first
 ~~~
 
-Chọn cấu trúc dựa trên **bất biến thứ tự** mà bài toán cần, không dựa vào tên phương thức quen thuộc hay vì một cấu trúc “thường nhanh”.
+Choose a structure based on the **ordering invariant** your problem requires, not on familiar method names or because one structure is "usually fast".
 
-## 12. Những lỗi thường gặp khi cài đặt và sử dụng stack
+## 12. Common Mistakes When Implementing and Using Stacks
 
-### Lỗi 1 — Dùng sai đầu của mảng
+### Mistake 1 — Using the Wrong End of an Array
 
 ~~~python
-# Nếu push dùng append cuối, pop phải lấy ở cuối:
+# If push uses append at the end, pop must remove from the end:
 items.append("C")
-last = items.pop()       # Đúng: LIFO, pop cuối.
+last = items.pop()       # Correct: LIFO, pop from the end.
 
-# items.pop(0)           # Sai hợp đồng nếu đỉnh ở cuối.
+# items.pop(0)           # Violates the contract if the top is at the end.
 ~~~
 
-**list.pop(0)** không chỉ lấy sai thứ tự LIFO mà còn thường tốn O(n) do dịch chuyển phần tử còn lại.
+**list.pop(0)** not only retrieves elements in the wrong LIFO order, it also typically takes O(n) by shifting the remaining elements.
 
-### Lỗi 2 — Nhầm peek thành pop
+### Mistake 2 — Confusing peek with pop
 
 ~~~text
-Trạng thái ban đầu: [A, B, C]
-peek() phải trả C, còn [A, B, C]
-pop()  phải trả C, còn [A, B]
+Initial state: [A, B, C]
+peek() must return C, remaining [A, B, C]
+pop()  must return C, remaining [A, B]
 ~~~
 
-Nếu peek làm giảm size, các lần gọi sau sẽ cho hành vi sai. Khi viết kiểm thử, cần kiểm tra **cả giá trị trả về và size sau khi peek**.
+If peek decreases size, subsequent calls will behave incorrectly. When writing tests, verify **both the return value and size after peek**.
 
-### Lỗi 3 — Đọc đỉnh khi stack rỗng
+### Mistake 3 — Reading the Top When the Stack Is Empty
 
 ~~~python
 stack = ArrayStack()
 
-# stack.peek()     # IndexError theo hợp đồng ví dụ.
+# stack.peek()     # IndexError per the example contract.
 if not stack.is_empty():
     print(stack.peek())
 ~~~
 
-Nếu API có thể lưu **None**, đừng tự quy định “trả None nghĩa là rỗng” mà không ghi rõ hợp đồng và cách phân biệt.
+If an API can store **None**, do not silently define "returning None means empty" without clearly documenting the contract and a way to distinguish them.
 
-### Lỗi 4 — Tin rằng top là phần tử có giá trị lớn nhất
+### Mistake 4 — Believing the Top Is the Largest Element
 
 ~~~text
 push(100), push(1), push(50)
-top = 50, không phải 100.
+top = 50, not 100.
 ~~~
 
-Stack không tự sắp xếp. Cần tìm max thì phải dùng thuật toán thích hợp, hoặc một thiết kế **min/max stack** có thêm thông tin phụ và hợp đồng riêng.
+A stack does not sort itself. If you need the maximum, use an appropriate algorithm, or a **min/max stack** design with auxiliary metadata and its own contract.
 
-### Lỗi 5 — Lộ và cho sửa dữ liệu nội bộ
+### Mistake 5 — Exposing and Allowing Mutation of Internal Data
 
-Nếu mã ngoài có thể tự xóa phần tử giữa list bên trong, quy tắc “chỉ sửa ở đỉnh” bị vượt qua. Hãy đóng gói dữ liệu nội bộ và công bố đúng những thao tác mà ADT hỗ trợ.
+If external code can directly remove elements from the middle of the internal list, the "mutate only at the top" rule is bypassed. Encapsulate internal storage and expose only the operations the ADT supports.
 
-### Lỗi 6 — Quên cập nhật con trỏ hay biến đếm trong LinkedStack
+### Mistake 6 — Forgetting to Update the Pointer or Counter in LinkedStack
 
-Một lần pop phải thay **_top** bằng nút kế tiếp **và** giảm **_size**. Nếu chỉ thay một trong hai, các bất biến nội bộ có thể không còn đúng.
+A pop must replace **_top** with the next node **and** decrement **_size**. If you update only one of the two, the internal invariants may no longer hold.
 
-### Lỗi 7 — Lầm tưởng O(1) trung bình phân bổ là O(1) tuyệt đối
+### Mistake 7 — Mistaking O(1) Amortized for Strict Worst-Case O(1)
 
-Mảng động có thể phải sao chép nhiều phần tử khi đổi capacity. Nếu bài toán có ngân sách độ trễ chặt, cần đánh giá **lần thao tác đắt nhất** và chính sách cấp phát thay vì chỉ xem Big-O trung bình phân bổ.
+A dynamic array may have to copy many elements when resizing capacity. If the problem has tight latency budgets, evaluate the **most expensive single operation** and the allocation policy rather than looking only at amortized Big-O.
 
-## 13. Kiểm thử và chứng minh ngắn tính đúng
+## 13. Testing and a Brief Correctness Proof
 
-### 13.1. Bộ kiểm thử biên
+### 13.1. Boundary Test Suite
 
 ~~~python
 def verify_stack(factory):
@@ -635,7 +635,7 @@ def verify_stack(factory):
     assert s.is_empty()
 
     s.push(None)
-    assert not s.is_empty()      # None là giá trị hợp lệ.
+    assert not s.is_empty()      # None is a valid value.
     assert s.peek() is None
     assert len(s) == 1
     assert s.pop() is None
@@ -653,77 +653,77 @@ verify_stack(ArrayStack)
 verify_stack(LinkedStack)
 ~~~
 
-Những ca này kiểm tra **rỗng**, **một phần tử**, **giá trị None**, **giá trị lặp**, **peek không xóa** và **pop theo LIFO**. Trong dự án thực tế nên bổ sung chuỗi thao tác dài, trường hợp dung lượng tăng/giảm và yêu cầu phi chức năng của ứng dụng.
+These cases test **empty**, **single element**, **None value**, **duplicate values**, **non-destructive peek**, and **LIFO pop**. In real projects, add long operation sequences, capacity growth/shrinkage cases, and application non-functional requirements.
 
-### 13.2. Lập luận bảo toàn LIFO
+### 13.2. Argument for LIFO Preservation
 
-Giả sử trước thao tác, trạng thái trừu tượng của stack là dãy **S** từ đáy đến đỉnh:
+Suppose before an operation, the abstract state of the stack is the sequence **S** from bottom to top:
 
-- **Khởi tạo:** S = [] là một stack hợp lệ.
-- **push(x):** Thêm x vào cuối dãy; x trở thành phần tử được thêm gần nhất chưa bị lấy, nên phải là đỉnh.
-- **pop():** Khi S không rỗng, lấy và xóa phần tử cuối. Phần tử ngay trước nó, nếu có, trở thành đỉnh mới.
-- **peek():** Khi S không rỗng, trả phần tử cuối mà không sửa S.
+- **Initialization:** S = [] is a valid stack.
+- **push(x):** Appends x to the end of the sequence; x becomes the most recently added unpopped element, so it must be the top.
+- **pop():** When S is non-empty, retrieves and removes the last element. The element immediately before it, if any, becomes the new top.
+- **peek():** When S is non-empty, returns the last element without modifying S.
 
-Vì mỗi thao tác thành công duy trì quy tắc trên, một chuỗi bất kỳ các thao tác hợp lệ sẽ luôn lấy phần tử **được push gần nhất còn lại** trước. Cách cài đặt chỉ cần giữ tương ứng giữa trạng thái nội bộ và dãy trừu tượng ấy.
+Since each successful operation preserves this rule, any valid sequence of operations will always retrieve the **most recently pushed remaining element** first. An implementation only needs to maintain the correspondence between its internal state and this abstract sequence.
 
-## 14. Khi nào nên chọn stack?
+## 14. When Should You Choose a Stack?
 
-Hãy tự hỏi:
+Ask yourself:
 
-1. **Phần tử cần xử lý tiếp có phải phần tử vừa được thêm gần nhất không?** Nếu có, stack là ứng viên phù hợp.
-2. **Chỉ cần thao tác tại một đầu hay còn cần tìm/xóa ở giữa?** Stack chỉ công bố thao tác ở đỉnh; nếu cần truy cập ngẫu nhiên theo chỉ số, mảng động có thể phù hợp hơn.
-3. **Có cần thao tác đảo ngược thứ tự sự kiện không?** Undo, quay lui, xử lý dấu ngoặc lồng nhau thường là các ví dụ LIFO.
-4. **Giới hạn độ sâu/sức chứa là bao nhiêu?** Với stack cố định cần quy định xử lý tràn; với stack động cần xét chi phí cấp phát và khả năng hết bộ nhớ.
-5. **Tần suất push/pop và đặc tính bộ nhớ?** Mảng động thường gọn và thuận locality; nút liên kết có overhead con trỏ và cấp phát riêng.
+1. **Is the next item to process the one most recently added?** If yes, a stack is a strong candidate.
+2. **Do you only need operations at one end, or also search/removal in the middle?** A stack only exposes operations at the top; if you need random access by index, a dynamic array may fit better.
+3. **Do you need to reverse event order?** Undo, backtracking, and nested bracket processing are classic LIFO examples.
+4. **What is the depth/capacity limit?** For a fixed stack, specify overflow handling; for a dynamic stack, consider allocation overhead and out-of-memory risk.
+5. **What are the push/pop frequency and memory characteristics?** Dynamic arrays are usually compact and cache-friendly; linked nodes incur pointer and per-node allocation overhead.
 
-**Đề xuất thực hành:** Khi bài toán chỉ cần push/pop/peek thông thường trong Python, bắt đầu bằng **list** hoặc một lớp bao nó. Chỉ lựa chọn cách biểu diễn đặc biệt khi có nhu cầu về hợp đồng, giới hạn bộ nhớ, độ trễ, tính tương tranh hoặc cách quản lý đối tượng cụ thể.
+**Practical recommendation:** When a problem only needs ordinary push/pop/peek in Python, start with a **list** or a wrapper class around it. Choose a specialized representation only when required by specific contracts, memory limits, latency, concurrency, or object-management needs.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-**Câu 1.** LIFO là gì? Khi lần lượt push(A), push(B), push(C), ba lần pop thành công sẽ trả giá trị theo thứ tự nào?
+**Question 1.** What is LIFO? If you execute push(A), push(B), push(C) in order, in what order will three successful pops return values?
 
-**Câu 2.** Stack S = [4, 7] từ đáy đến đỉnh. Sau **peek()**, **push(9)**, **pop()**, **pop()**, trạng thái cuối và giá trị các lệnh trả về là gì?
+**Question 2.** Stack S = [4, 7] from bottom to top. After **peek()**, **push(9)**, **pop()**, **pop()**, what is the final state and what values do those calls return?
 
-**Câu 3.** Phân biệt **pop** với **peek** về kết quả và thay đổi trạng thái.
+**Question 3.** Distinguish **pop** from **peek** in terms of return value and state change.
 
-**Câu 4.** Tại sao pop/peek khi stack rỗng cần một hợp đồng lỗi rõ ràng? Trả None trong mọi trường hợp rỗng có thể gây mơ hồ nào?
+**Question 4.** Why do pop/peek on an empty stack need a clear error contract? What ambiguity can returning None on every empty case cause?
 
-**Câu 5.** Với cài đặt bằng Python list lấy cuối làm đỉnh, lệnh nào phù hợp cho push, pop và peek?
+**Question 5.** For a Python list implementation using the end as the top, which operations correspond to push, pop, and peek?
 
-**Câu 6.** Vì sao một lần push trên mảng động có thể O(n), dù chuỗi push vẫn có chi phí O(1) trung bình phân bổ?
+**Question 6.** Why can a single push on a dynamic array take O(n), even though a sequence of pushes still has O(1) amortized cost?
 
-**Câu 7.** LinkedStack có _top và _size. Khi pop thành công, cần cập nhật những gì để giữ bất biến?
+**Question 7.** LinkedStack has _top and _size. On a successful pop, what must be updated to preserve the invariants?
 
-**Câu 8.** Tại sao chỉ đếm số dấu ngoặc mở và đóng không đủ để xác minh biểu thức **([)]**?
+**Question 8.** Why is counting opening and closing brackets insufficient to verify the expression **([)]**?
 
-**Câu 9.** Undo và Redo có thể dùng mấy stack? Vì sao sau khi thực hiện chỉnh sửa mới thường cần xóa nhánh Redo cũ?
+**Question 9.** How many stacks can Undo and Redo use? Why is the old Redo branch usually cleared after performing a new edit?
 
-**Câu 10.** Queue khác stack thế nào khi cả hai lần lượt nhận A, B, C?
+**Question 10.** How does a queue differ from a stack when both receive A, B, C in order?
 
-**Câu 11.** Nếu đang có stack [2, 2] thì hai lần pop sẽ trả gì, và làm sao biết đã lấy hết?
+**Question 11.** If a stack currently holds [2, 2], what will two pops return, and how do you know it is exhausted?
 
-**Câu 12.** Một chương trình cần tìm phần tử lớn nhất bất kỳ nhưng không muốn duyệt toàn bộ stack. LIFO có tự cung cấp đáp án này không?
+**Question 12.** A program needs to find the maximum element at any time without scanning the entire stack. Does LIFO automatically provide this answer?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. **Vào sau ra trước**; pop trả **C, B, A**.
-2. peek trả **7**, stack vẫn [4, 7]; push(9) thành [4, 7, 9]; pop trả **9** rồi pop trả **7**; cuối còn **[4]**.
-3. Cả hai trả phần tử ở đỉnh khi không rỗng, nhưng **pop xóa đỉnh**, còn **peek giữ nguyên** stack.
-4. Khi rỗng không có đỉnh hợp lệ; nếu None cũng là dữ liệu có thể được push thì trả None không phân biệt được rỗng và giá trị thật.
-5. **append(x)** cho push, **pop()** ở cuối cho pop, **items[-1]** cho peek sau khi kiểm tra không rỗng.
-6. Có lần phải cấp phát lại và di chuyển n phần tử, nhưng khi tăng capacity hình học, các lần tốn O(n) đủ thưa để phân bổ tổng chi phí.
-7. Đọc giá trị đỉnh cũ, đặt **_top = _top.next**, giảm **_size** đúng một; trạng thái rỗng phải khớp với _top is None.
-8. Số lượng có thể cân bằng nhưng **thứ tự lồng nhau sai**; stack kiểm tra dấu đóng phải khớp với dấu mở gần nhất.
-9. Thường dùng **hai stack**. Chỉnh sửa mới tạo nhánh lịch sử mới nên redo các thao tác thuộc nhánh cũ không còn hợp lệ theo mô hình tuyến tính.
-10. Stack trả **C** trước (LIFO); queue trả **A** trước (FIFO).
-11. Cả hai lần đều trả **2**, nhưng **size giảm từ 2 về 0** và is_empty() trở thành True.
-12. Không. Stack chỉ cam kết lấy phần tử **mới nhất**, không cam kết phần tử có giá trị lớn nhất; muốn có max nhanh cần thiết kế bổ sung.
+1. **Last In, First Out**; pops return **C, B, A**.
+2. peek returns **7**, stack remains [4, 7]; push(9) gives [4, 7, 9]; pop returns **9** then pop returns **7**; finally **[4]** remains.
+3. Both return the top element when non-empty, but **pop removes the top**, whereas **peek leaves the stack unchanged**.
+4. When empty, there is no valid top; if None is also valid data that can be pushed, returning None cannot distinguish emptiness from a real value.
+5. **append(x)** for push, **pop()** at the end for pop, **items[-1]** for peek after checking non-empty.
+6. Occasionally it must reallocate and move n elements, but with geometric capacity growth, O(n) events are sparse enough to amortize total cost.
+7. Read the old top value, set **_top = _top.next**, decrement **_size** by one; empty state must match _top is None.
+8. Counts may balance while **nesting order is wrong**; a stack verifies that a closing bracket matches the most recent opening one.
+9. Typically **two stacks**. A new edit creates a new history branch, making redo of operations from the old branch invalid under a linear model.
+10. A stack returns **C** first (LIFO); a queue returns **A** first (FIFO).
+11. Both return **2**, but **size decreases from 2 to 0** and is_empty() becomes True.
+12. No. A stack only guarantees retrieving the **newest** element, not the maximum-valued element; fast max requires an augmented design.
 
 </details>
 
-## Ghi nhớ
+## Takeaways
 
-**Stack là ADT tuân theo LIFO:** phần tử được push gần nhất và chưa bị lấy sẽ nằm trên đỉnh. **push(x)** thêm vào đỉnh, **pop()** lấy rồi xóa đỉnh, **peek()** chỉ quan sát; **is_empty** và **size** giúp kiểm tra trạng thái. Mọi thao tác cần có quy tắc rõ ràng khi stack rỗng.
+**A stack is an ADT following LIFO:** the most recently pushed element that has not been popped sits on top. **push(x)** adds to the top, **pop()** retrieves and removes the top, **peek()** only inspects; **is_empty** and **size** check state. Every operation must have clear rules when the stack is empty.
 
-Stack có thể được cài bằng **mảng động** hoặc **danh sách liên kết** mà vẫn giữ cùng hành vi. Mảng động thường có push/pop ở cuối **O(1) trung bình phân bổ**, còn liên kết tại đỉnh có số bước **O(1)** theo mô hình thuật toán; chi phí bộ nhớ và locality có thể khác. Hãy chọn stack khi bài toán thật sự cần **vào sau, ra trước**, và luôn giữ bất biến đỉnh, số phần tử cùng các trường hợp biên.
+A stack can be implemented with a **dynamic array** or a **linked list** while preserving identical behavior. Dynamic arrays typically have **O(1) amortized** push/pop at the end, while linking at the top takes **O(1)** steps under the algorithmic model; memory overhead and locality differ. Choose a stack when the problem genuinely requires **last in, first out**, and always preserve the top invariant, element count, and boundary cases.

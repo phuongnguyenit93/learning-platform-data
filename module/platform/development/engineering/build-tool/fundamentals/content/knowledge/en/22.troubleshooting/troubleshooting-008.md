@@ -1,28 +1,28 @@
-# Build chạy được trong IDE nhưng lỗi ở terminal hoặc CI
+# Build Succeeds in IDE but Fails in Terminal or CI
 
-Một build chạy thành công trong IDE nhưng thất bại khi chạy từ terminal hoặc CI thường cho thấy hai môi trường đang thực hiện build với cấu hình hoặc điều kiện khác nhau. Source code có thể giống nhau, nhưng JVM, Gradle version, task được gọi, biến môi trường, working directory, dependency cache, quyền truy cập file và hệ điều hành có thể khác.
+A build that succeeds in the IDE yet fails when run from the terminal or CI usually indicates that the two environments are running the build with different configurations or conditions. The source code may be identical, yet the JVM, Gradle version, invoked tasks, environment variables, working directory, dependency cache, file permissions, and operating system can differ.
 
-Điều quan trọng đầu tiên là xác định IDE đang thực hiện **Gradle build thật** hay chỉ dùng compiler/build system riêng của IDE. Một lần IDE báo Build Successful chưa chắc tương đương với lệnh `./gradlew clean build`. IDE có thể chỉ compile module đang mở, chạy một test class, bỏ qua integration test hoặc dùng compiler nội bộ.
+The first critical thing is determining whether the IDE is running a **real Gradle build** or using the IDE's own internal compiler/build system. One IDE report of Build Successful is not necessarily equivalent to `./gradlew clean build`. The IDE might compile only the open module, run a single test class, skip integration tests, or use an internal compiler.
 
-Muốn tìm nguyên nhân, hãy tái hiện đúng task và cấu hình mà IDE đang chạy, sau đó so sánh từng lớp môi trường với terminal/CI. Đừng vội sửa source hoặc thêm dependency trước khi biết hai lần build thực sự khác nhau ở đâu.
+To find the cause, reproduce the exact task and configuration the IDE runs, then compare each environment layer with terminal/CI. Do not rush to edit sources or add dependencies before knowing where the two builds actually differ.
 
-## 1. Hiểu đúng “build chạy được trong IDE”
+## 1. Correctly Understanding "Build Works in IDE"
 
-IDE Java thường tích hợp nhiều chức năng: editor, compiler, test runner, debugger, Gradle/Maven integration và cấu hình chạy ứng dụng. Những chức năng này có thể dùng các runtime hoặc cách thực thi khác nhau.
+A Java IDE typically integrates multiple features: editor, compiler, test runner, debugger, Gradle/Maven integration, and application run configurations. These features may use different runtimes or execution paths.
 
-Ví dụ với IntelliJ IDEA:
+For example, with IntelliJ IDEA:
 
-- Build Project có thể dùng IntelliJ compiler nếu build actions chưa được delegate sang Gradle.
-- Gradle tool window có thể chạy task bằng Gradle Wrapper.
-- Run/Debug configuration có thể dùng module classpath do IDE quản lý.
-- Gradle sync chỉ cấu hình/import project; nó không nhất thiết chạy toàn bộ test hoặc task build.
-- Test runner có thể chạy test bằng IDE runner hoặc Gradle test task.
+- Build Project may use the IntelliJ compiler if build actions are not delegated to Gradle.
+- The Gradle tool window may run tasks using the Gradle Wrapper.
+- Run/Debug configurations may use an IDE-managed module classpath.
+- Gradle sync only configures/imports the project; it does not necessarily run all tests or build tasks.
+- The test runner may execute tests using the IDE runner or a Gradle test task.
 
-Với Eclipse hoặc IDE khác, tên và cách cấu hình khác nhau, nhưng nguyên tắc tương tự: cần biết build action nào đã chạy và công cụ nào thực hiện nó.
+In Eclipse or other IDEs, names and settings differ, yet the principle is the same: know which build action ran and which tool executed it.
 
-### 1.1. Phân biệt IDE compiler với Gradle build
+### 1.1. Distinguishing the IDE compiler from a Gradle build
 
-Một project có thể có hai đường build:
+A project can have two build paths:
 
 ~~~text
                     Source code
@@ -43,60 +43,60 @@ Một project có thể có hai đường build:
                   Runtime/application
 ~~~
 
-Hai đường này có thể cùng tạo class files nhưng không nhất thiết dùng cùng:
+These two paths can both produce class files yet do not necessarily share the same:
 
-- Compiler và compiler options.
+- Compiler and compiler options.
 - Annotation processors.
 - Generated source directories.
 - Dependency resolution.
 - Test framework/runner.
-- Java SDK hoặc toolchain.
-- Resource filtering và task ordering.
+- Java SDK or toolchain.
+- Resource filtering and task ordering.
 
-Vì vậy, IDE compile pass không chứng minh Gradle build pass. Ngược lại, Gradle build pass cũng không bảo đảm IDE đang dùng đúng project model để chạy/debug.
+Thus, IDE compilation passing does not prove a Gradle build passes. Conversely, a Gradle build passing does not guarantee the IDE is using the right project model to run/debug.
 
-### 1.2. Xác nhận IDE có delegate build sang Gradle không
+### 1.2. Confirm whether the IDE delegates builds to Gradle
 
-Nếu project dùng Gradle, kiểm tra cài đặt build/run của IDE để biết build actions được thực thi bởi Gradle hay IDE compiler. Với IntelliJ IDEA, có thể chọn delegate build and run actions to Gradle và chọn Gradle JVM riêng.
+If the project uses Gradle, inspect the IDE's build/run settings to check whether build actions are executed by Gradle or the IDE compiler. In IntelliJ IDEA, you can choose to delegate build and run actions to Gradle and configure a dedicated Gradle JVM.
 
-Nếu IDE dùng Gradle, mở Gradle tool window và chạy chính task đang lỗi ở terminal. Nếu IDE dùng compiler nội bộ, hãy chạy Gradle Wrapper từ terminal để kiểm tra build thật.
+If the IDE uses Gradle, open the Gradle tool window and run the exact task failing in the terminal. If the IDE uses an internal compiler, run the Gradle Wrapper from the terminal to verify the real build.
 
-| Thao tác | Điều nó chứng minh |
+| Action | What it proves |
 |---|---|
-| IDE Gradle sync thành công | Gradle có thể cấu hình/import build trong môi trường IDE |
-| IDE Build Project thành công | Build system được IDE chọn đã compile phần được yêu cầu |
-| IDE chạy một test thành công | Test runner và classpath của lần chạy đó hoạt động |
-| `./gradlew build` thành công | Gradle lifecycle task được gọi đã hoàn thành trong môi trường terminal |
-| CI pipeline thành công | Build thành công trong môi trường runner và các bước pipeline đã cấu hình |
+| IDE Gradle sync succeeds | Gradle can configure/import the build inside the IDE environment |
+| IDE Build Project succeeds | The build system chosen by the IDE compiled the requested scope |
+| IDE runs one test successfully | That run's test runner and classpath work |
+| `./gradlew build` succeeds | The invoked Gradle lifecycle task completed in the terminal environment |
+| CI pipeline succeeds | The build succeeded in the runner environment and configured pipeline steps |
 
-Hãy so sánh cùng một task, không so sánh IDE Build Project với CI clean build rồi kết luận rằng CI bị lỗi ngẫu nhiên.
+Compare the exact same task; do not compare IDE Build Project against a CI clean build and conclude CI is failing randomly.
 
-## 2. JVM và JDK được chọn khác nhau
+## 2. Different JVMs and JDKs Are Selected
 
-Đây là nguyên nhân phổ biến nhất. Một máy có thể cài nhiều JDK và mỗi công cụ có thể chọn một bản khác.
+This is the most common cause. A machine may have multiple JDKs installed and each tool may choose a different one.
 
-Các lớp Java cần phân biệt:
+Java layers to distinguish:
 
-1. **IDE runtime:** JVM chạy chính ứng dụng IDE.
-2. **Gradle JVM/daemon:** JVM chạy Gradle và nạp plugin/build logic.
-3. **Java toolchain:** JDK dùng để compile và có thể chạy test.
-4. **Test launcher:** JVM thực thi test worker.
-5. **Application runtime:** JVM chạy ứng dụng.
-6. **CI runtime:** JDK được runner hoặc container dùng để chạy Gradle.
-7. **Production runtime:** JDK/JRE trên server hoặc container triển khai.
+1. **IDE runtime:** JVM running the IDE application itself.
+2. **Gradle JVM/daemon:** JVM running Gradle and loading plugins/build logic.
+3. **Java toolchain:** JDK used to compile and optionally run tests.
+4. **Test launcher:** JVM executing test workers.
+5. **Application runtime:** JVM running the application.
+6. **CI runtime:** JDK used by the runner or container to run Gradle.
+7. **Production runtime:** JDK/JRE on the deployment server or container.
 
-IDE có thể chạy bằng JDK 21, Gradle JVM cũng được cấu hình là JDK 21, trong khi terminal lấy JAVA_HOME là JDK 17. Hoặc IDE dùng JDK 17 cho Gradle nhưng toolchain compile là JDK 21. CI lại dùng JDK 11. Cùng một source tree vì vậy có thể cho kết quả khác nhau.
+The IDE might run on JDK 21 with Gradle JVM also configured as JDK 21, while the terminal picks up `JAVA_HOME` as JDK 17. Or the IDE uses JDK 17 for Gradle while the compile toolchain is JDK 21. CI uses JDK 11. The exact same source tree can therefore yield different results.
 
-### 2.1. Thu thập Java version từ đúng môi trường
+### 2.1. Collecting Java versions from the right environment
 
-Trong terminal, chạy:
+In the terminal, run:
 
 ~~~bash
 java -version
 javac -version
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 java -version
@@ -106,31 +106,31 @@ Get-Command javac
 $env:JAVA_HOME
 ~~~
 
-Sau đó chạy Gradle Wrapper của project:
+Then run the project's Gradle Wrapper:
 
 ~~~bash
 ./gradlew --version
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\gradlew.bat --version
 ~~~
 
-Đọc phần JVM/Java home trong output của Gradle. Đừng chỉ dựa vào java -version: Gradle daemon có thể dùng JVM khác với lệnh java trong PATH.
+Read the JVM/Java home section in Gradle's output. Do not rely solely on `java -version`: the Gradle daemon can use a different JVM from the `java` command on `PATH`.
 
-Nếu Java plugin được áp dụng, có thể xem các JDK mà Gradle phát hiện:
+If the Java plugin is applied, you can view JDKs detected by Gradle:
 
 ~~~bash
 ./gradlew javaToolchains
 ~~~
 
-Trong IDE, kiểm tra Gradle JVM setting và Project SDK/Project Structure. Hai cài đặt này có thể khác nhau.
+In the IDE, inspect both the Gradle JVM setting and Project SDK/Project Structure. These two settings can differ.
 
-### 2.2. Java toolchain không phải Gradle JVM
+### 2.2. Java toolchain is not the Gradle JVM
 
-Ví dụ build dùng JDK 21 để compile nhưng Gradle daemon chạy bằng JDK 17:
+For example, the build uses JDK 21 to compile while the Gradle daemon runs on JDK 17:
 
 ~~~groovy
 plugins {
@@ -144,13 +144,13 @@ java {
 }
 ~~~
 
-Đây có thể là cấu hình hợp lệ nếu Gradle version và plugin hỗ trợ JVM 17, đồng thời toolchain JDK 21 có sẵn. Toolchain chọn compiler/test launcher theo cấu hình task; nó không tự đổi JVM chạy Gradle daemon.
+This can be a valid configuration if the Gradle version and plugins support JVM 17 and a JDK 21 toolchain is available. The toolchain selects the compiler/test launcher per task configuration; it does not automatically change the JVM running the Gradle daemon.
 
-Nếu plugin cần Java 21 nhưng daemon chỉ chạy Java 17, build có thể lỗi ngay ở giai đoạn configuration trước khi task compile được thực thi.
+If a plugin requires Java 21 while the daemon only runs Java 17, the build can fail during the configuration phase before compile tasks execute.
 
-### 2.3. Chuẩn hóa toolchain và Java release
+### 2.3. Standardize toolchain and Java release
 
-Nên ghi rõ JDK dùng cho Java task trong build script:
+Explicitly declare the JDK used for Java tasks in the build script:
 
 ~~~groovy
 java {
@@ -164,54 +164,54 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Toolchain chọn JDK compiler. `options.release` giới hạn source language, bytecode target và Java platform API ở release 17. Cách này giúp tránh việc developer compile bằng JDK mới hơn rồi vô tình sử dụng API không có trên runtime mục tiêu.
+The toolchain selects the compiler JDK. `options.release` constrains source language, bytecode target, and Java platform APIs to release 17. This prevents developers compiling with a newer JDK from accidentally calling APIs absent on the target runtime.
 
-Nếu project có Kotlin, Scala hoặc compiler plugin khác, cần cấu hình JVM target tương ứng. Java toolchain không tự động bảo đảm mọi language compiler tạo bytecode cùng baseline.
+If the project includes Kotlin, Scala, or other compiler plugins, configure corresponding JVM targets. A Java toolchain does not automatically ensure every language compiler produces bytecode for the same baseline.
 
-### 2.4. Gradle version cũng phải tương thích với JDK
+### 2.4. Gradle version must also be compatible with the JDK
 
-Gradle Wrapper khóa phiên bản Gradle distribution, nhưng JDK chạy Gradle vẫn được chọn từ môi trường hoặc cấu hình. Một Gradle release cũ có thể không hỗ trợ chạy trên JDK mới, hoặc plugin mới yêu cầu Gradle API/JDK mới hơn.
+The Gradle Wrapper locks the Gradle distribution version, yet the JVM running Gradle is still chosen from the environment or configuration. An old Gradle release may not support running on a newer JDK, or a new plugin may require a newer Gradle API/JDK.
 
-Kiểm tra ba yếu tố cùng lúc:
+Check three factors together:
 
-- Gradle distribution trong `gradle/wrapper/gradle-wrapper.properties`.
-- JVM chạy Gradle trong terminal/IDE/CI.
-- Phiên bản plugin và JDK tối thiểu plugin yêu cầu.
+- Gradle distribution in `gradle/wrapper/gradle-wrapper.properties`.
+- JVM running Gradle in terminal/IDE/CI.
+- Plugin versions and minimum JDK required by plugins.
 
-Không nên chỉ nâng JDK trên CI mà giữ nguyên wrapper và plugin mà chưa kiểm tra compatibility.
+Do not just upgrade the JDK on CI while keeping the wrapper and plugins without checking compatibility.
 
-## 3. Terminal đang dùng Gradle khác với IDE
+## 3. Terminal Uses a Different Gradle Version from the IDE
 
-Project có thể chạy Gradle Wrapper trong IDE nhưng dùng lệnh gradle cài global ở terminal. Hai lệnh có thể chạy hai Gradle version khác nhau.
+A project may run the Gradle Wrapper inside the IDE while running a globally installed `gradle` command in the terminal. Both commands can run different Gradle versions.
 
-### 3.1. Luôn xác định lệnh Gradle được gọi
+### 3.1. Always identify which Gradle command is invoked
 
-Trong project có Wrapper, dùng:
+In a project with a Wrapper, use:
 
 ~~~bash
 ./gradlew build
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\gradlew.bat build
 ~~~
 
-Lệnh gradle build sử dụng Gradle được cài và tìm thấy qua PATH. Nó có thể không giống Gradle version được khóa trong Wrapper.
+The `gradle build` command uses a Gradle installation found on `PATH`. It may not match the Gradle version locked in the Wrapper.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 gradle --version
 ./gradlew --version
 ~~~
 
-Nếu hai output khác nhau, hãy dùng Wrapper để tái hiện môi trường mà project mong đợi.
+If the two outputs differ, use the Wrapper to reproduce the environment expected by the project.
 
-### 3.2. Kiểm tra Wrapper và distribution URL
+### 3.2. Checking the Wrapper and distribution URL
 
-Wrapper configuration nằm trong:
+Wrapper configuration lives in:
 
 ~~~text
 gradle/
@@ -220,90 +220,90 @@ gradle/
     └── gradle-wrapper.properties
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-8.10.2-bin.zip
 ~~~
 
-`distributionUrl` xác định Gradle distribution mà Wrapper tải và chạy. Nếu file này thay đổi giữa local và CI, hai môi trường có thể chạy Gradle version khác nhau.
+`distributionUrl` specifies the Gradle distribution that the Wrapper downloads and executes. If this file differs between local and CI, the two environments can run different Gradle versions.
 
-Wrapper JAR và properties nên được quản lý trong source control. Nếu CI dùng cache wrapper, vẫn cần xác nhận distribution được tải đúng version và integrity policy của tổ chức.
+The Wrapper JAR and properties should be managed in source control. If CI caches the wrapper, verify the distribution is downloaded with the right version and matches organizational integrity policy.
 
-### 3.3. Dừng daemon cũ khi cần kiểm tra
+### 3.3. Stopping stale daemons when checking
 
-Gradle daemon được tái sử dụng để giảm thời gian khởi động. Khi đổi JDK, JVM arguments hoặc môi trường, daemon mới có thể được tạo; daemon cũ vẫn có thể tồn tại cho tới khi dừng.
+The Gradle daemon is reused to reduce startup time. When changing JDK, JVM arguments, or environment, a new daemon may be spawned; older daemons can stay alive until stopped.
 
-Có thể yêu cầu Gradle dừng daemon:
+You can ask Gradle to stop daemons:
 
 ~~~bash
 ./gradlew --stop
 ~~~
 
-Sau đó chạy lại đúng lệnh build và xem `./gradlew --version`. Lệnh này hữu ích để loại trừ daemon cũ trong quá trình chẩn đoán. Nó không sửa một JAVA_HOME, toolchain hoặc plugin configuration vốn sai.
+Then re-run the exact build command and inspect `./gradlew --version`. This command helps rule out stale daemons during diagnosis. It does not fix an already wrong `JAVA_HOME`, toolchain, or plugin configuration.
 
-Không cần dừng daemon sau mỗi lần build. Chỉ dùng khi đang điều tra khác biệt JVM hoặc trạng thái daemon.
+You do not need to stop daemons after every build. Use it only when investigating JVM or daemon state discrepancies.
 
-## 4. Task được IDE chạy khác task trong terminal/CI
+## 4. Tasks Run by IDE Differ from Terminal/CI Tasks
 
-Một trong những nguyên nhân dễ bị bỏ sót là hai bên không chạy cùng task.
+One of the most easily overlooked causes is that the two sides are not running the same tasks.
 
-Ví dụ:
+Examples:
 
-- IDE compile source nhưng không chạy test.
-- IDE chạy một test class, CI chạy toàn bộ test suite.
-- Terminal chạy build, kéo theo check/test và các task lifecycle khác.
-- CI chạy clean build publish, thêm task integration hoặc packaging.
-- IDE chỉ build một subproject, CI build từ root.
-- CI có task kiểm tra format, static analysis hoặc generated source mà IDE không chạy.
+- IDE compiles source yet does not run tests.
+- IDE runs one test class, CI runs the full test suite.
+- Terminal runs `build`, pulling in `check`/`test` and other lifecycle tasks.
+- CI runs `clean build publish`, adding integration or packaging tasks.
+- IDE builds only one subproject, CI builds from the root.
+- CI has formatting checks, static analysis, or code generation tasks that the IDE skips.
 
-### 4.1. Xác định task graph thực tế
+### 4.1. Identifying the actual task graph
 
-Chạy task cụ thể với thông tin chi tiết:
+Run the specific task with detailed output:
 
 ~~~bash
 ./gradlew build --info --stacktrace
 ~~~
 
-Nếu lỗi ở task khác, chạy đúng task đó:
+If the failure is in another task, run that exact task:
 
 ~~~bash
 ./gradlew :orders-service:test --info --stacktrace
 ~~~
 
-Có thể xem task có trong build:
+You can list tasks in the build:
 
 ~~~bash
 ./gradlew tasks
 ~~~
 
-Không nên dùng tasks để thay thế việc chạy task đang thất bại; nó chỉ giúp xác định task và cấu trúc build.
+Do not use `tasks` as a substitute for running the failing task; it only helps identify tasks and build structure.
 
-### 4.2. So sánh cùng một lệnh ở IDE và terminal
+### 4.2. Comparing the exact same command in IDE and terminal
 
-Trong Gradle tool window của IDE, chạy task đúng tên và xem command/task output. Sau đó chạy cùng task bằng Wrapper từ root project.
+In the IDE's Gradle tool window, run the task by exact name and inspect command/task output. Then run the exact same task using the Wrapper from the project root.
 
-Ví dụ:
+Example:
 
 ~~~bash
 ./gradlew :orders-service:check
 ~~~
 
-Nếu IDE dùng Gradle và task này pass, nhưng terminal chạy ./gradlew build fail, hãy xem các task được gọi thêm bởi lifecycle build. Có thể lỗi nằm ở test, checkstyle, integration test, packaging hoặc task custom chứ không nằm ở compile.
+If the IDE uses Gradle and this task passes while terminal `./gradlew build` fails, inspect the additional tasks invoked by the `build` lifecycle. The failure may sit in tests, checkstyle, integration tests, packaging, or a custom task rather than compilation.
 
-### 4.3. Gradle sync không phải build đầy đủ
+### 4.3. Gradle sync is not a full build
 
-Sync/import project thường resolve plugin, đọc settings và cấu hình project model. Nó có thể không thực thi các task compile/test/verification.
+Syncing/importing a project typically resolves plugins, reads settings, and builds the project model. It may not execute compile/test/verification tasks.
 
-Một project có thể sync thành công nhưng compile thất bại vì thiếu toolchain, generated sources hoặc dependency chỉ được resolve khi task chạy. Ngược lại, sync có thể fail vì IDE không truy cập được repository/plugin portal dù một terminal đã có cache.
+A project can sync cleanly yet fail compilation due to a missing toolchain, missing generated sources, or dependencies resolved only when tasks execute. Conversely, sync can fail because the IDE cannot reach a repository/plugin portal even though a terminal already has it cached.
 
-Hãy ghi rõ thao tác IDE nào thành công: Sync, Build Project, Run, Debug hay Gradle task. Tên “build thành công” quá chung để chẩn đoán.
+Record explicitly which IDE operation succeeded: Sync, Build Project, Run, Debug, or a Gradle task. Saying "build succeeded" is too vague for diagnosis.
 
-## 5. Working directory và project root khác nhau
+## 5. Working Directory and Project Root Differ
 
-Gradle có thể cho kết quả khác khi được gọi từ thư mục khác. Điều này đặc biệt quan trọng với multi-project build, composite build và script dùng relative path.
+Gradle can behave differently when invoked from a different directory. This matters especially for multi-project builds, composite builds, and scripts using relative paths.
 
-Ví dụ repository:
+Example repository:
 
 ~~~text
 commerce/
@@ -319,74 +319,74 @@ commerce/
         └── build.gradle
 ~~~
 
-IDE có thể mở root commerce/, nhưng terminal đang ở services/orders/. Nếu chạy lệnh từ thư mục không mong đợi, Gradle có thể chọn build root khác hoặc project context khác.
+The IDE may open the `commerce/` root, while the terminal is inside `services/orders/`. Running commands from an unexpected directory can cause Gradle to pick a different build root or project context.
 
-### 5.1. Chỉ định project directory rõ ràng
+### 5.1. Specifying the project directory explicitly
 
-Có thể dùng -p hoặc --project-dir:
+You can use `-p` or `--project-dir`:
 
 ~~~bash
 ./gradlew -p /workspace/commerce :services:orders:build
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\gradlew.bat -p C:\workspace\commerce :services:orders:build
 ~~~
 
-Dùng path tuyệt đối trong ví dụ để loại bỏ sự mơ hồ về working directory. Trong CI, cấu hình working directory của job/step cần trỏ tới đúng root.
+Absolute paths are used in the example to eliminate ambiguity about working directory. In CI, configure the job/step working directory to point to the right root.
 
-### 5.2. Relative paths trong build script
+### 5.2. Relative paths in build scripts
 
-Các path tương đối có thể được resolve theo project directory, settings directory hoặc thư mục làm việc tùy API đang sử dụng. Script tự gọi shell command hoặc đọc file bằng relative path càng dễ phụ thuộc current working directory.
+Relative paths may resolve against the project directory, settings directory, or current working directory depending on the API used. Scripts calling shell commands or reading files via relative paths are even more sensitive to the current working directory.
 
-Với task, nên dùng Gradle file properties/provider gắn với project hoặc task thay vì dựa vào process current directory. Ví dụ dùng `layout.projectDirectory.file(...)` để tham chiếu file thuộc project.
+For tasks, prefer Gradle file properties/providers tied to the project or task rather than relying on the process current directory. For instance, use `layout.projectDirectory.file(...)` to reference a file belonging to the project.
 
 ~~~groovy
 tasks.register('copyConfig') {
     def configFile = layout.projectDirectory.file('config/app.yml')
     inputs.file(configFile)
-    // Task action sử dụng configFile đã khai báo
+    // Task action uses the declared configFile
 }
 ~~~
 
-Điều này giúp đường dẫn có ý nghĩa rõ ràng và dễ tái sử dụng trong build khác.
+This keeps paths unambiguous and reusable across builds.
 
-### 5.3. Multi-project và composite build
+### 5.3. Multi-project and composite builds
 
-Với multi-project build, IDE có thể import root project trong khi terminal vô tình chạy Wrapper từ một thư mục con có settings riêng.
+In a multi-project build, the IDE may import the root project while the terminal accidentally runs a Wrapper from a subdirectory that has its own settings.
 
-Với composite build, `includeBuild('../shared-library')` được tính theo vị trí settings script chứa khai báo. Nếu checkout CI có cấu trúc thư mục khác với workspace IDE, included build có thể không tồn tại.
+In a composite build, `includeBuild('../shared-library')` is resolved relative to the settings script containing the declaration. If CI checkout has a different directory layout from the IDE workspace, the included build may not exist.
 
-Hãy kiểm tra đường dẫn và nội dung checkout thực tế trong CI, đặc biệt khi dùng submodule, sparse checkout hoặc checkout nhiều repository vào các thư mục khác nhau.
+Check paths and the actual checkout contents in CI, especially when using submodules, sparse checkouts, or checking out multiple repositories into different directories.
 
-## 6. Biến môi trường và cấu hình máy khác nhau
+## 6. Environment Variables and Machine Configurations Differ
 
-IDE thường kế thừa environment từ lúc IDE được khởi chạy, còn terminal kế thừa environment từ shell hiện tại. CI lại dùng environment do runner/pipeline định nghĩa.
+An IDE typically inherits the environment from when the IDE was launched, whereas a terminal inherits the environment from the current shell. CI uses the environment defined by the runner/pipeline.
 
-Các biến có thể ảnh hưởng build:
+Variables that can affect builds:
 
-- JAVA_HOME, PATH.
-- GRADLE_USER_HOME.
-- HTTP_PROXY, HTTPS_PROXY, NO_PROXY.
-- Biến chọn profile/configuration.
-- Token truy cập artifact repository.
-- Biến chỉ môi trường dev/test/prod.
-- Locale, timezone hoặc encoding.
-- Biến được task custom đọc trong action.
+- `JAVA_HOME`, `PATH`.
+- `GRADLE_USER_HOME`.
+- `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`.
+- Profile/configuration selector variables.
+- Artifact repository access tokens.
+- Dev/test/prod environment indicator variables.
+- Locale, timezone, or encoding.
+- Variables read inside custom task actions.
 
-### 6.1. IDE có thể không nhận biến môi trường mới
+### 6.1. The IDE may not pick up new environment variables
 
-Nếu thay đổi JAVA_HOME trong shell sau khi IDE đã mở, IDE đang chạy có thể vẫn giữ environment cũ. Tương tự, terminal tích hợp bên trong IDE có thể khởi tạo shell với environment khác terminal bên ngoài.
+If you change `JAVA_HOME` in a shell after the IDE is already open, the running IDE may still retain the old environment. Similarly, the integrated terminal inside an IDE may initialize shells with a different environment from an external terminal.
 
-Khi nghi ngờ, so sánh environment trong đúng process chạy Gradle. Đóng/mở lại IDE có thể cần thiết sau khi đổi biến môi trường hệ thống, nhưng trước tiên hãy xác nhận giá trị thực tế để tránh thay đổi không cần thiết.
+When in doubt, compare the environment inside the actual process running Gradle. Restarting the IDE may be necessary after changing system environment variables, though verify actual values first to avoid unnecessary changes.
 
-### 6.2. Không in toàn bộ environment trong CI
+### 6.2. Do not print the entire environment in CI
 
-Environment có thể chứa token, password, signing key hoặc credential. Không nên dùng env, printenv hay dump toàn bộ biến vào log CI.
+The environment can contain tokens, passwords, signing keys, or credentials. Do not run `env`, `printenv`, or dump all variables into CI logs.
 
-Chỉ in các giá trị không nhạy cảm cần chẩn đoán, ví dụ:
+Print only non-sensitive values needed for diagnosis, e.g.:
 
 ~~~bash
 printf 'JAVA_HOME=%s\n' "$JAVA_HOME"
@@ -395,129 +395,129 @@ java -version
 ./gradlew --version
 ~~~
 
-Nếu cần xác nhận credential có được cung cấp, chỉ kiểm tra biến có tồn tại hoặc kiểm tra quyền truy cập mà không in giá trị bí mật.
+If you need to confirm credentials were supplied, check only whether the variable is non-empty or test access permissions without printing secret values.
 
-### 6.3. Cấu hình externalized và file .env
+### 6.3. Externalized configuration and .env files
 
-Một IDE run configuration có thể tự nạp file .env hoặc định nghĩa environment variables thủ công. Terminal và CI không tự động nạp các giá trị đó nếu script không cấu hình.
+An IDE run configuration may automatically load a `.env` file or define environment variables manually. Terminal and CI do not load those values automatically unless configured by scripts.
 
-Nếu ứng dụng đọc APP_PROFILE, DATABASE_URL hoặc biến tương tự, hãy ghi rõ cách cung cấp trong README/pipeline. Không nên dựa vào biến chỉ tồn tại trên máy một developer.
+If the application reads `APP_PROFILE`, `DATABASE_URL`, or similar variables, document how to provide them in the README/pipeline. Do not rely on variables that exist only on one developer's machine.
 
-### 6.4. Gradle properties và init scripts
+### 6.4. Gradle properties and init scripts
 
-Gradle có thể đọc cấu hình từ nhiều nơi:
+Gradle can read configuration from multiple places:
 
-- gradle.properties trong project.
-- gradle.properties trong Gradle User Home.
-- System properties và command-line options.
-- Gradle init scripts trong Gradle User Home hoặc thư mục init script.
-- Settings/build scripts và plugin management.
+- `gradle.properties` in the project.
+- `gradle.properties` in Gradle User Home.
+- System properties and command-line options.
+- Gradle init scripts in Gradle User Home or the init script directory.
+- Settings/build scripts and plugin management.
 
-IDE có thể dùng Gradle User Home khác terminal hoặc cấu hình JVM/options khác. CI thường dùng home directory mới hoặc một Gradle User Home được cache riêng.
+The IDE may use a different Gradle User Home from the terminal or configure different JVM/options. CI usually uses a fresh home directory or a separately cached Gradle User Home.
 
-Điều này có thể làm thay đổi repository, proxy, credentials, plugin resolution, daemon JVM, parallelism hoặc build cache settings.
+This can change repositories, proxies, credentials, plugin resolution, daemon JVM, parallelism, or build cache settings.
 
-Khi so sánh, ghi nhận các file cấu hình liên quan và nguồn của chúng. Không copy toàn bộ ~/.gradle hoặc init script từ máy developer sang CI một cách mù quáng; chúng có thể chứa cấu hình cá nhân hoặc credential.
+When comparing, record the relevant configuration files and their locations. Do not blindly copy `~/.gradle` or init scripts from a developer machine to CI; they may hold personal settings or credentials.
 
-## 7. Dependency và plugin resolution khác nhau
+## 7. Dependency and Plugin Resolution Differ
 
-IDE có thể build thành công vì dependency đã được tải và cache từ trước. Terminal hoặc CI dùng Gradle User Home mới nên phải resolve lại từ repository. Nếu repository bị chặn, credential thiếu hoặc artifact đã bị xóa, build có thể fail.
+The IDE may build cleanly because dependencies were downloaded and cached earlier. Terminal or CI uses a fresh Gradle User Home and must resolve from repositories again. If a repository is blocked, credentials are missing, or an artifact was deleted, the build can fail.
 
-### 7.1. Kiểm tra dependency graph
+### 7.1. Checking the dependency graph
 
-Với dependency runtime:
+For runtime dependencies:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Để xem lý do Gradle chọn một version:
+To see why Gradle picked a version:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ~~~
 
-Thay tên module/configuration theo project. Với plugin, cần kiểm tra plugin management và plugin repositories; dependency runtime của ứng dụng không đại diện cho plugin classpath.
+Adjust module/configuration names per project. For plugins, inspect plugin management and plugin repositories; application runtime dependencies do not represent the plugin classpath.
 
-### 7.2. Repository credentials và plugin repositories
+### 7.2. Repository credentials and plugin repositories
 
-Dependency có thể được resolve từ Maven Central, repository nội bộ hoặc plugin portal. IDE có thể có credential helper, proxy hoặc init script mà CI không có.
+Dependencies may resolve from Maven Central, internal repositories, or the plugin portal. The IDE may have credential helpers, proxies, or init scripts that CI lacks.
 
-Kiểm tra:
+Check:
 
-- repositories trong project/settings.
-- pluginManagement.repositories trong settings.
-- Credential được cung cấp qua environment/secret store.
-- Proxy/firewall và certificate trust.
-- Repository URL có thể truy cập từ CI runner.
-- Dependency version có thực sự tồn tại ở repository được cấu hình.
+- `repositories` in project/settings.
+- `pluginManagement.repositories` in settings.
+- Credentials supplied via environment/secret stores.
+- Proxies/firewalls and certificate trust.
+- Whether repository URLs are reachable from the CI runner.
+- Whether the dependency version actually exists in configured repositories.
 
-Không đưa token vào source control hoặc log. Dùng CI secret variables và cấu hình credential theo cơ chế Gradle phù hợp.
+Never put tokens into source control or logs. Use CI secret variables and configure credentials via appropriate Gradle mechanisms.
 
-### 7.3. Cache dependency có thể che lỗi cấu hình
+### 7.3. Dependency caches can mask configuration bugs
 
-Một developer đã tải dependency từ trước có thể build offline hoặc qua cache, dù repository cấu hình hiện tại không còn truy cập được. CI agent mới không có cache đó nên lộ ra lỗi.
+A developer who already downloaded dependencies can build offline or from cache even if the currently configured repository is no longer reachable. A clean CI agent lacks that cache and exposes the failure.
 
-Có thể kiểm tra khả năng build khi không dùng cache dependency bằng cách dùng Gradle User Home sạch hoặc cache riêng cho job thử nghiệm. Làm việc này trong workspace tạm và không xóa Gradle cache cá nhân đang được dùng.
+You can test building without cached dependencies by using a clean Gradle User Home or a dedicated cache in a test job. Do this in a temporary workspace without deleting your active personal Gradle cache.
 
-Tùy chọn --refresh-dependencies yêu cầu Gradle kiểm tra lại dependency theo cache policy; nó không phải cách sửa credential hoặc repository URL sai.
+The `--refresh-dependencies` option tells Gradle to re-verify dependencies per cache policy; it does not fix wrong credentials or repository URLs.
 
-### 7.4. Plugin resolution xảy ra trước nhiều task
+### 7.4. Plugin resolution happens before many tasks
 
-Nếu lỗi xảy ra trong settings/configuration hoặc ngay khi áp dụng plugin, hãy kiểm tra plugin version, plugin repositories và Gradle compatibility. Task compile chưa chạy nên thay dependency runtime của application có thể không liên quan.
+If the failure occurs in settings/configuration or when applying a plugin, check plugin versions, plugin repositories, and Gradle compatibility. Compile tasks have not started yet, so changing application runtime dependencies is likely unrelated.
 
-## 8. Khác biệt hệ điều hành, filesystem và shell
+## 8. Operating System, Filesystem, and Shell Differences
 
-Build chạy trên Windows nhưng fail trên Linux CI là tình huống thường gặp. Các khác biệt không chỉ nằm ở Java version.
+Builds working on Windows yet failing on Linux CI are a frequent occurrence. Differences go beyond Java versions.
 
-### 8.1. Phân biệt chữ hoa/chữ thường trong đường dẫn
+### 8.1. Case sensitivity in paths
 
-Windows filesystem thường không phân biệt hoa thường theo mặc định, trong khi Linux thường phân biệt.
+Windows filesystems are typically case-insensitive by default, whereas Linux is usually case-sensitive.
 
-Ví dụ source import hoặc resource tham chiếu:
+For example, source imports or resource lookups:
 
 ~~~java
 getResource("/Config/application.yml");
 ~~~
 
-Nhưng file thật trong repository là:
+While the actual file in the repository is:
 
 ~~~text
 config/application.yml
 ~~~
 
-Trên một máy Windows, đường dẫn có thể vẫn hoạt động; trên Linux, nó có thể không tìm thấy resource.
+On a Windows machine, the path may still work; on Linux, it can fail to locate the resource.
 
-Kiểm tra chính tả, case của package, resource, thư mục và file được task tham chiếu. Git cũng có một số tình huống đổi tên chỉ khác chữ hoa/thường cần được xử lý cẩn thận trên filesystem không phân biệt case.
+Verify spelling and casing of packages, resources, directories, and files referenced by tasks. Git also has edge cases when renaming files with only casing changes that require care on case-insensitive filesystems.
 
-### 8.2. File permission và executable bit
+### 8.2. File permissions and executable bits
 
-CI Linux có thể chạy shell script cần executable permission. File có trên checkout nhưng không có executable bit có thể gây lỗi Permission denied.
+Linux CI may execute shell scripts requiring executable permissions. Files checked out without the executable bit can trigger `Permission denied`.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 git ls-files --stage
 ls -l ./gradlew
 ~~~
 
-Gradle Wrapper trên Unix cần executable bit. Nếu bit bị mất trong Git, có thể khôi phục bằng git update-index --chmod=+x gradlew rồi commit thay đổi metadata file phù hợp.
+The Gradle Wrapper on Unix needs the executable bit. If the bit was lost in Git, restore it with `git update-index --chmod=+x gradlew` and commit the file metadata change.
 
-Trên Windows, cách thực thi script và permission model khác Linux.
+On Windows, script execution and permission models differ from Linux.
 
-### 8.3. Path separator và path length
+### 8.3. Path separators and path lengths
 
-Windows dùng backslash trong native path, Unix-like dùng slash. Java thường hỗ trợ API path portable, nhưng script shell, command line và task custom có thể hard-code separator.
+Windows uses backslashes in native paths, while Unix-like systems use forward slashes. Java usually provides portable path APIs, yet shell scripts, command lines, and custom tasks may hard-code separators.
 
-Windows cũng có giới hạn path phụ thuộc phiên bản và cấu hình. CI checkout ở path sâu có thể làm một số tool fail trong khi IDE project nằm ở đường dẫn ngắn hơn.
+Windows also has path length limits depending on version and configuration. CI checkouts at deep paths can cause some tools to fail while an IDE project at a shorter path succeeds.
 
-Dùng Gradle/Java path APIs và tránh ghép path bằng chuỗi thủ công. Nếu lỗi chỉ xuất hiện ở CI với path dài, kiểm tra đường dẫn workspace và output directories.
+Use Gradle/Java path APIs and avoid concatenating paths manually as strings. If failures occur only in CI with deep paths, check workspace paths and output directories.
 
-### 8.4. Line endings và file encoding
+### 8.4. Line endings and file encodings
 
-Git có thể checkout file với CRLF trên Windows và LF trên Linux. Script shell có thể fail nếu shebang hoặc line ending không đúng. Properties, YAML, SQL, template và source file cũng có thể bị ảnh hưởng bởi encoding.
+Git may check out files with CRLF on Windows and LF on Linux. Shell scripts can fail if shebangs or line endings are wrong. Properties, YAML, SQL, templates, and source files can also be affected by encoding.
 
-Nên khai báo quy ước trong .gitattributes, ví dụ:
+Declare conventions in `.gitattributes`, e.g.:
 
 ~~~gitattributes
 *.sh text eol=lf
@@ -528,21 +528,21 @@ Nên khai báo quy ước trong .gitattributes, ví dụ:
 *.gradle.kts text
 ~~~
 
-Không phải mọi file đều nên bị ép cùng line ending. Chọn quy tắc phù hợp với loại file và tool sử dụng.
+Not every file should be forced to the same line ending. Choose rules matching each file type and the tools using it.
 
-### 8.5. Default charset, locale và timezone
+### 8.5. Default charset, locale, and timezone
 
-JDK, OS và environment có thể dùng default charset, locale hoặc timezone khác nhau. Điều này ảnh hưởng task đọc/ghi text nếu encoding không được chỉ định, format số/ngày, sort và test so sánh output.
+JDK, OS, and environment may use different default charsets, locales, or timezones. This affects tasks reading/writing text when encoding is unspecified, number/date formatting, sorting, and tests comparing outputs.
 
-Java 18 trở lên mặc định dùng UTF-8 cho nhiều API charset mặc định theo JEP 400, trong khi runtime cũ có thể phụ thuộc platform default. Nếu task cần UTF-8, hãy chỉ định encoding tường minh thay vì phụ thuộc default charset.
+Java 18 and newer default to UTF-8 across many standard charset APIs per JEP 400, whereas older runtimes may depend on platform defaults. If a task requires UTF-8, specify encoding explicitly instead of relying on the default charset.
 
-Nếu kết quả phụ thuộc timezone/locale, hãy cấu hình rõ hoặc đưa chúng thành input của task. Không để output cache thay đổi theo environment mà Gradle không biết.
+If results depend on timezone/locale, configure them explicitly or declare them as task inputs. Do not let cached outputs vary by environment without Gradle knowing.
 
-### 8.6. Shell và quoting khác nhau
+### 8.6. Shell and quoting differences
 
-Một lệnh chạy trong Bash không nhất thiết chạy giống PowerShell hoặc cmd.exe. Cách quote chuỗi, biến môi trường, wildcard, dấu hai chấm trong project path và cách truyền argument có thể khác.
+A command running in Bash does not necessarily run identically in PowerShell or cmd.exe. String quoting, environment variables, wildcards, colons in project paths, and argument passing can differ.
 
-Ví dụ Bash:
+Bash example:
 
 ~~~bash
 ./gradlew :orders-service:test --tests 'com.example.orders.OrderServiceTest'
@@ -554,99 +554,99 @@ PowerShell:
 .\gradlew.bat :orders-service:test --tests 'com.example.orders.OrderServiceTest'
 ~~~
 
-Nếu script build tự gọi shell command, hãy xác định shell thực tế trong CI. Tránh phụ thuộc alias, function hoặc command chỉ có trên máy developer.
+If build scripts invoke shell commands themselves, verify the actual shell used in CI. Avoid relying on aliases, functions, or commands existing only on developer machines.
 
-## 9. Generated sources và annotation processing
+## 9. Generated Sources and Annotation Processing
 
-IDE có thể tự đánh dấu thư mục generated source hoặc tự chạy annotation processor theo project model. Terminal/CI chỉ tạo generated sources khi Gradle task/plugin được cấu hình đúng.
+The IDE may automatically mark generated source directories or run annotation processors according to the project model. Terminal/CI only creates generated sources when Gradle tasks/plugins are properly configured.
 
-Các ví dụ thường gặp:
+Common examples:
 
-- Lombok hoặc annotation processor khác.
+- Lombok or other annotation processors.
 - MapStruct.
-- OpenAPI/Swagger generator.
+- OpenAPI/Swagger generators.
 - Protobuf/gRPC code generation.
-- Kotlin kapt hoặc KSP.
-- Code generator nội bộ.
+- Kotlin kapt or KSP.
+- Internal code generators.
 
-Nếu IDE build pass nhưng Gradle compile fail với cannot find symbol, hãy xem generated source có được tạo trước compile hay không.
+If the IDE build passes while Gradle compilation fails with `cannot find symbol`, check whether generated sources are produced before compilation.
 
-### 9.1. Không dựa vào generated files còn sót trên máy
+### 9.1. Do not rely on leftover generated files on the machine
 
-Một developer có thể đã chạy generator trước đó và IDE đang nhìn thấy output trong thư mục build. CI checkout sạch không có những file này.
+A developer may have run a generator earlier, and the IDE sees outputs sitting in the build directory. A clean CI checkout lacks those files.
 
-Generated source nên là output của Gradle task và được nối vào source set/task graph đúng cách. Không nên yêu cầu developer commit output build tạm nếu project convention không quy định như vậy.
+Generated sources should be outputs of Gradle tasks and properly wired into source sets and the task graph. Do not ask developers to commit temporary build outputs unless project convention dictates it.
 
-### 9.2. Khai báo task dependency rõ ràng
+### 9.2. Declare task dependencies explicitly
 
-Gradle cần biết task compile sử dụng output của generator. Dùng task provider/output property để nối producer-consumer thay vì chỉ dựa vào thứ tự chạy thủ công.
+Gradle needs to know that compile tasks consume generator outputs. Use task providers/output properties to wire producer-consumer relationships rather than relying on manual run order.
 
-Nếu generator tạo file nhưng không khai báo output, Gradle có thể không biết khi nào cần chạy lại hoặc khi nào output có thể được tái sử dụng.
+If a generator creates files without declaring outputs, Gradle may not know when to re-run it or when outputs can be reused.
 
-## 10. Cache và Gradle daemon có thể làm hai môi trường khác nhau
+## 10. Caches and the Gradle Daemon Can Make Environments Differ
 
-IDE thường chạy build nhiều lần trên cùng workspace và Gradle User Home. CI có thể chạy trong workspace sạch hoặc dùng cache được restore từ job trước.
+IDEs usually run repeated builds on the same workspace and Gradle User Home. CI may run in a clean workspace or use caches restored from an earlier job.
 
-Các cơ chế liên quan:
+Related mechanisms:
 
-- Up-to-date checking dựa trên output và execution history trong workspace.
-- Build cache khôi phục output task theo cache key.
-- Configuration cache tái sử dụng cấu hình/task graph.
-- Dependency cache lưu metadata và artifact đã resolve.
-- Gradle daemon tái sử dụng JVM process.
+- Up-to-date checking based on outputs and execution history in the workspace.
+- Build cache restoring task outputs by cache key.
+- Configuration cache reusing configuration/task graphs.
+- Dependency cache storing resolved metadata and artifacts.
+- Gradle daemon reusing JVM processes.
 
-### 10.1. Thử build sạch để khoanh vùng
+### 10.1. Testing a clean build to isolate
 
-Trong workspace thử nghiệm, có thể chạy:
+In a test workspace, you can run:
 
 ~~~bash
 ./gradlew clean build --no-build-cache --no-configuration-cache --stacktrace --info
 ~~~
 
-Các flag --no-configuration-cache và một số cache options phụ thuộc Gradle version. Nếu wrapper cũ không nhận flag, bỏ flag không được hỗ trợ và ghi nhận khác biệt.
+Flags like `--no-configuration-cache` and some cache options depend on the Gradle version. If an older wrapper rejects a flag, omit unsupported flags and note the difference.
 
-Lệnh này giúp loại trừ một số ảnh hưởng từ output hiện tại, build cache và configuration cache. Nó không xóa dependency cache, không đổi JVM và không sửa environment.
+This command rules out several effects from existing outputs, the build cache, and the configuration cache. It does not delete the dependency cache, switch the JVM, or fix the environment.
 
-Chỉ chạy clean trong workspace dành cho build đó. Không chạy nhiều invocation đồng thời trên cùng build directory vì một task clean có thể xóa output của invocation khác.
+Run `clean` only in a workspace dedicated to that build. Never run multiple concurrent invocations in the same build directory because one `clean` task can delete outputs of another invocation.
 
-### 10.2. So sánh khi bật lại cache
+### 10.2. Comparing when re-enabling caches
 
-Nếu build sạch pass nhưng build thường fail, hãy bật lại từng cơ chế một:
+If a clean build passes while regular builds fail, re-enable one mechanism at a time:
 
-1. Chạy lại với up-to-date checking bình thường.
-2. Bật build cache.
-3. Bật configuration cache nếu build hỗ trợ.
-4. Dùng Gradle User Home/cache giống CI để so sánh dependency resolution.
+1. Re-run with normal up-to-date checking.
+2. Enable build cache.
+3. Enable configuration cache if the build supports it.
+4. Use a Gradle User Home/cache matching CI to compare dependency resolution.
 
-Bật từng cơ chế giúp xác định phần nào làm thay đổi kết quả. Không nên xóa toàn bộ cache ngay từ đầu vì thao tác đó làm mất bằng chứng về cache entry hoặc dependency state đã gây ra khác biệt.
+Enabling one mechanism at a time identifies which layer alters the outcome. Do not delete all caches right at the start because that destroys evidence of the cache entry or dependency state that caused the difference.
 
-### 10.3. Remote build cache và CI
+### 10.3. Remote build cache and CI
 
-CI có thể đọc output từ remote cache được tạo bởi build khác. Chỉ task có inputs/outputs đầy đủ và cacheable mới nên dùng cache. Nếu custom task đọc environment hoặc file ẩn nhưng không khai báo input, cache hit có thể trả output không phù hợp.
+CI may read outputs from a remote cache populated by another build. Only tasks with complete inputs/outputs and proper cacheability should use the cache. If a custom task reads hidden environment variables or undeclared files, a cache hit can return unsuitable outputs.
 
-Nếu nghi ngờ cache poisoning hoặc cache entry sai, kiểm tra quyền push và trust boundary của remote cache. Pull request không tin cậy thường chỉ nên đọc cache; pipeline tin cậy mới được ghi theo policy của tổ chức.
+If cache poisoning or bad cache entries are suspected, check push permissions and trust boundaries of the remote cache. Untrusted pull requests should normally only read cache; trusted pipelines should write per organizational policy.
 
-## 11. Cấu hình Gradle khác nhau giữa local và CI
+## 11. Gradle Configuration Differences Between Local and CI
 
-Một build có thể bị ảnh hưởng bởi Gradle properties, init scripts, daemon settings và cấu hình project.
+A build can be affected by Gradle properties, init scripts, daemon settings, and project configuration.
 
-| Cấu hình | IDE/local | Terminal | CI |
+| Configuration | IDE/local | Terminal | CI |
 |---|---|---|---|
-| Gradle distribution | Có thể dùng Wrapper | Có thể vô tình dùng global Gradle | Thường nên dùng Wrapper |
+| Gradle distribution | Likely uses Wrapper | May accidentally use global Gradle | Should use Wrapper |
 | Gradle JVM | IDE Gradle JVM setting | JAVA_HOME/daemon criteria | Runner/container JDK |
-| Toolchain | JDK được Gradle phát hiện/provision | Cùng build config nhưng có thể thiếu JDK | Runner cần provision/cài JDK |
-| Gradle User Home | Home của user/IDE setting | Có thể khác shell | Home riêng của runner/cache |
-| Init scripts | Có thể có script cá nhân | Có thể khác | Thường ít hơn hoặc được tổ chức quản lý |
-| Credentials/proxy | IDE/helper có thể cung cấp | Shell environment | CI secrets/proxy |
-| Working directory | Root project trong IDE | Thư mục terminal hiện tại | Working directory của job |
-| Cache | Local/remote cache | Cache user | Cache restore/remote cache |
-| OS/filesystem | Máy developer | Máy developer | Runner image/OS |
+| Toolchain | Detected/provisioned JDK | Same build config, may lack JDK | Runner needs provisioned/installed JDK |
+| Gradle User Home | User home/IDE setting | May differ from shell | Dedicated runner/cached home |
+| Init scripts | May have personal scripts | May differ | Usually minimal or org-managed |
+| Credentials/proxy | IDE/helper may supply | Shell environment | CI secrets/proxy |
+| Working directory | Project root in IDE | Current terminal directory | Job working directory |
+| Cache | Local/remote cache | User cache | Restored cache/remote cache |
+| OS/filesystem | Developer machine | Developer machine | Runner image/OS |
 
 ### 11.1. GRADLE_USER_HOME
 
-Gradle User Home chứa nhiều dữ liệu và cấu hình theo user, bao gồm dependency cache, wrapper distributions, daemon state, init scripts và một số cấu hình global.
+Gradle User Home holds per-user data and settings, including the dependency cache, wrapper distributions, daemon state, init scripts, and global configurations.
 
-Có thể kiểm tra:
+You can check it:
 
 ~~~bash
 echo "$GRADLE_USER_HOME"
@@ -658,31 +658,31 @@ PowerShell:
 $env:GRADLE_USER_HOME
 ~~~
 
-Nếu biến không được đặt, Gradle dùng vị trí mặc định trong user home. CI có thể đặt một thư mục khác hoặc cache nó giữa các job.
+If unset, Gradle uses the default location inside the user's home directory. CI may set a different directory or cache it across jobs.
 
-Khác Gradle User Home có thể giải thích tại sao IDE tìm thấy plugin/dependency nhưng CI không tìm thấy, hoặc vì sao hai bên dùng init script khác nhau.
+A different Gradle User Home can explain why the IDE finds plugins/dependencies while CI cannot, or why both sides run different init scripts.
 
-### 11.2. Không sao chép cấu hình cá nhân sang repository
+### 11.2. Do not copy personal configs into the repository
 
-Một file ~/.gradle/init.gradle có thể cấu hình repository nội bộ hoặc plugin resolution trên máy developer. CI không có file đó nên build fail.
+A `~/.gradle/init.gradle` file can configure internal repositories or plugin resolution on a developer's machine. CI lacks that file, so the build fails.
 
-Giải pháp lâu dài là đưa cấu hình bắt buộc của project vào settings/build logic có kiểm soát, hoặc cung cấp init script chuẩn qua CI infrastructure. Credential vẫn phải lấy từ secret store.
+The long-term fix is placing mandatory project settings inside controlled settings/build logic, or supplying standard init scripts through CI infrastructure. Credentials must still come from a secret store.
 
-### 11.3. Offline mode và dependency freshness
+### 11.3. Offline mode and dependency freshness
 
-Nếu IDE chạy được khi offline do dependency đã cache nhưng CI cần tải dependency, build có thể fail vì repository/proxy. Ngược lại, local có thể resolve dynamic version khác CI do cache freshness khác nhau.
+If the IDE runs offline using cached dependencies while CI must download them, builds can fail due to repository/proxy issues. Conversely, local may resolve dynamic versions differently from CI due to cache freshness.
 
-Dùng dependency locking và version cố định khi cần build tái lập. Với dynamic/changing dependencies, hiểu cache policy và kiểm soát thời điểm refresh.
+Use dependency locking and pinned versions when reproducible builds are needed. For dynamic/changing dependencies, understand cache policies and control refresh timing.
 
-## 12. CI runner, checkout và pipeline khác local
+## 12. CI Runners, Checkouts, and Pipelines Differ from Local
 
-CI không chỉ là terminal ở một máy khác. Pipeline thường chạy trong môi trường tạm, có checkout riêng, user riêng, permission riêng và các bước trước/sau build.
+CI is not simply a terminal on another machine. Pipelines usually run in ephemeral environments with separate checkouts, users, permissions, and pre/post-build steps.
 
-### 12.1. Checkout không đầy đủ
+### 12.1. Incomplete checkouts
 
-CI có thể checkout source với shallow clone, sparse checkout hoặc không lấy Git submodules. Build script có thể đọc Git tags, commit history, submodule content hoặc file được tạo trong một bước pipeline trước đó.
+CI may check out sources with shallow clones, sparse checkouts, or skip Git submodules. Build scripts may read Git tags, commit history, submodule contents, or files produced by an earlier pipeline step.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 git status --short
@@ -691,81 +691,81 @@ git rev-parse HEAD
 git submodule status
 ~~~
 
-Nếu build dùng version từ Git tag/history, shallow checkout có thể làm version calculation thất bại hoặc tạo version khác local.
+If the build derives versions from Git tags/history, shallow checkouts can make version calculation fail or yield a different version from local.
 
-### 12.2. Build phụ thuộc file chưa được commit
+### 12.2. Build depends on uncommitted files
 
-Một file cấu hình, certificate test, generated source hoặc local properties có thể tồn tại trên máy developer nhưng không nằm trong repository. IDE dùng file đó và build pass; CI checkout sạch không có file.
+A config file, test certificate, generated source, or local properties file may exist on a developer machine without being committed to the repository. The IDE uses that file and passes; a clean CI checkout lacks it.
 
-Hãy xác định file có phải input chính thức của build không. Nếu có, quản lý file mẫu và cung cấp giá trị qua secret/config. Không commit credential hoặc private key để làm CI pass.
+Determine whether the file is an official build input. If so, track a template file and supply values via secrets/config. Never commit credentials or private keys just to make CI pass.
 
-### 12.3. Runner image và package hệ thống
+### 12.3. Runner images and system packages
 
-Một số task cần công cụ ngoài Java: Node, Python, Docker CLI, native compiler, database client, browser hoặc system library. IDE developer có thể có sẵn các tool này; CI runner image thì không.
+Some tasks require tools outside Java: Node, Python, Docker CLI, native compilers, database clients, browsers, or system libraries. Developer IDEs may already have these installed; CI runner images do not.
 
-Build script nên kiểm tra hoặc provision tool cần thiết một cách rõ ràng. Ghi lại version của tool ngoài nếu nó ảnh hưởng artifact.
+Build scripts should explicitly check or provision needed tools. Record external tool versions if they affect artifacts.
 
-### 12.4. Parallelism và resource limits
+### 12.4. Parallelism and resource limits
 
-CI có thể chạy với số worker, CPU, memory và file descriptor khác local. Build chỉ fail khi chạy song song có thể do task custom có race condition, dùng output chung hoặc phụ thuộc thứ tự task không được khai báo.
+CI can run with different worker counts, CPU, memory, and file descriptor limits than local. Builds failing only when running in parallel can indicate custom task race conditions, shared outputs, or undeclared task ordering dependencies.
 
-Có thể thử chẩn đoán bằng:
+You can test diagnosis with:
 
 ~~~bash
 ./gradlew build --no-parallel --max-workers=1 --stacktrace --info
 ~~~
 
-Nếu build pass khi tuần tự nhưng fail khi song song, điều tra shared mutable state, task output collision, generated files và external service. Không coi việc giảm worker là giải pháp cuối cùng nếu task vẫn có race.
+If the build passes sequentially yet fails in parallel, investigate shared mutable state, task output collisions, generated files, and external services. Do not treat reducing workers as the final fix if tasks still contain races.
 
-CI memory limit thấp cũng có thể gây OOM hoặc process bị kill. Phân biệt lỗi resource với lỗi compile/dependency.
+Low CI memory limits can also cause OOMs or killed processes. Distinguish resource failures from compile/dependency failures.
 
-## 13. Quy trình chẩn đoán có thể lặp lại
+## 13. Repeatable Diagnostic Workflow
 
-Khi IDE pass nhưng terminal/CI fail, hãy đi theo thứ tự dưới đây. Mỗi bước cần thu thập bằng chứng trước khi đổi cấu hình.
+When IDE passes yet terminal/CI fails, proceed in order. Each step gathers evidence before changing configuration.
 
-### Bước 1: Ghi lại lệnh thành công và lệnh thất bại
+### Step 1: Record the passing and failing commands
 
-Ghi chính xác:
+Record exactly:
 
-- IDE action đã chạy (Sync, Build, Run, test hay Gradle task).
-- Task Gradle cụ thể nếu có.
-- Command terminal/CI đầy đủ.
+- Which IDE action ran (Sync, Build, Run, test, or Gradle task).
+- Specific Gradle task if applicable.
+- Full terminal/CI command.
 - Working directory.
 - Commit/source revision.
-- Thời điểm và log lỗi đầu tiên.
+- Timestamp and first error log.
 
-Không chỉ ghi “IDE build pass” hoặc “CI fail”.
+Do not just write "IDE build passes" or "CI fails".
 
-### Bước 2: Xác nhận source revision giống nhau
+### Step 2: Confirm the source revision matches
 
-Kiểm tra commit, branch, uncommitted changes, submodules và generated files. CI phải build đúng commit mà bạn đang so sánh.
+Check commit, branch, uncommitted changes, submodules, and generated files. CI must be building the exact commit you are comparing against.
 
 ~~~bash
 git rev-parse HEAD
 git status --short
 ~~~
 
-Một file chưa commit trên developer machine có thể là khác biệt duy nhất.
+A single uncommitted file on a developer machine can be the sole difference.
 
-### Bước 3: Dùng Gradle Wrapper và cùng task
+### Step 3: Use the Gradle Wrapper and the same task
 
-Chạy từ đúng root:
+Run from the exact root:
 
 ~~~bash
 ./gradlew :orders-service:build --stacktrace --info
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\gradlew.bat :orders-service:build --stacktrace --info
 ~~~
 
-Nếu IDE đang chạy task khác, đổi phép so sánh để hai bên chạy cùng task graph.
+If the IDE ran a different task, adjust the comparison so both sides execute the same task graph.
 
-### Bước 4: So sánh Java và Gradle runtime
+### Step 4: Compare Java and Gradle runtimes
 
-Thu thập:
+Collect:
 
 ~~~bash
 java -version
@@ -774,44 +774,44 @@ javac -version
 ./gradlew javaToolchains
 ~~~
 
-Ghi lại Gradle JVM trong IDE và Java runtime của CI. Kiểm tra plugin/Gradle compatibility trước khi thay target bytecode.
+Record the IDE's Gradle JVM and CI's Java runtime. Check plugin/Gradle compatibility before changing bytecode targets.
 
-### Bước 5: So sánh working directory và environment
+### Step 5: Compare working directory and environment
 
-Xác nhận project root, JAVA_HOME, GRADLE_USER_HOME, proxy, profile và các biến cần thiết. Chỉ ghi log các giá trị không nhạy cảm.
+Confirm project root, `JAVA_HOME`, `GRADLE_USER_HOME`, proxy, profiles, and required variables. Log only non-sensitive values.
 
-Kiểm tra relative paths, case-sensitive file paths và file chỉ tồn tại local.
+Check relative paths, case-sensitive file paths, and local-only files.
 
-### Bước 6: Phân loại giai đoạn lỗi
+### Step 6: Classify the failing phase
 
-Xác định lỗi xảy ra ở:
+Determine whether the failure occurs at:
 
 - Wrapper/Gradle startup.
 - Settings/plugin resolution.
 - Project configuration.
 - Dependency resolution.
-- Compile/generated source.
-- Test.
+- Compilation/generated sources.
+- Tests.
 - Packaging/verification.
 - Application startup/deployment.
 
-Giai đoạn lỗi giúp chọn đúng configuration/classpath cần điều tra.
+The failing phase tells you which configuration/classpath to inspect.
 
-### Bước 7: Thử build sạch trong workspace riêng
+### Step 7: Try a clean build in a separate workspace
 
-Chạy clean build với cache được kiểm soát. Không dùng chung build directory với invocation khác. Nếu cần, dùng Gradle User Home riêng để kiểm tra dependency resolution sạch.
+Run a clean build with controlled caching. Do not share a build directory with another invocation. If needed, use a dedicated Gradle User Home to verify clean dependency resolution.
 
-### Bước 8: So sánh OS và tool ngoài
+### Step 8: Compare OS and external tools
 
-Nếu local Windows và CI Linux, kiểm tra case, permission, line endings, shell, path, encoding, locale và tool ngoài Java.
+If local is Windows and CI is Linux, check casing, permissions, line endings, shells, paths, encoding, locale, and non-Java tools.
 
-### Bước 9: Sửa nguyên nhân nhỏ nhất và chạy lại
+### Step 9: Fix the smallest root cause and re-run
 
-Sau khi xác định khác biệt, sửa đúng nguồn cấu hình: Wrapper, toolchain, environment, repository, task input, path hoặc CI image. Chạy lại task thất bại rồi chạy lifecycle task liên quan.
+Once the difference is identified, fix the right configuration source: Wrapper, toolchain, environment, repository, task inputs, paths, or CI image. Re-run the failing task and then the relevant lifecycle task.
 
-## 14. Mẫu lệnh thu thập thông tin cho terminal và CI
+## 14. Sample Commands to Collect Info for Terminal and CI
 
-Một bước diagnostic có thể in thông tin môi trường không nhạy cảm:
+A diagnostic step can print non-sensitive environment details:
 
 ~~~bash
 pwd
@@ -824,7 +824,7 @@ javac -version
 ./gradlew javaToolchains
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 Get-Location
@@ -837,17 +837,17 @@ javac -version
 .\gradlew.bat javaToolchains
 ~~~
 
-Sau đó chạy task gây lỗi:
+Then run the failing task:
 
 ~~~bash
 ./gradlew :orders-service:build --stacktrace --info
 ~~~
 
-Không nên mặc định bật --debug hoặc dump toàn bộ environment trong CI log; log mức quá chi tiết có thể chứa URL nội bộ, header hoặc thông tin nhạy cảm từ plugin. Nếu cần Build Scan hoặc log upload lên dịch vụ bên ngoài, hãy tuân theo chính sách dữ liệu của tổ chức.
+Do not enable `--debug` by default or dump the entire environment into CI logs; overly verbose logs can expose internal URLs, headers, or sensitive plugin data. If Build Scans or log uploads to external services are used, follow your organization's data policy.
 
-## 15. Ví dụ cấu hình CI tối thiểu
+## 15. Minimal CI Configuration Example
 
-Một job CI cần chọn rõ Java version và dùng Wrapper. Ví dụ shell step tổng quát:
+A CI job should select the Java version explicitly and use the Wrapper. General shell step example:
 
 ~~~bash
 java -version
@@ -855,129 +855,129 @@ java -version
 ./gradlew clean build --stacktrace
 ~~~
 
-Nếu build dùng toolchain, runner cần có JDK được yêu cầu hoặc có cơ chế provision được cấu hình. Nếu dependency nằm trong repository riêng, job cần credentials qua secrets.
+If the build uses toolchains, the runner must have the required JDK or a configured provisioning mechanism. If dependencies live in private repositories, the job needs credentials via secrets.
 
-Với pipeline nhiều bước, cần bảo đảm mỗi step dùng đúng working directory. Nếu build cần generated files hoặc database service, khai báo bước setup trước khi chạy task tương ứng.
+For multi-step pipelines, ensure each step uses the right working directory. If the build needs generated files or database services, declare setup steps before running corresponding tasks.
 
-Không nên viết pipeline dựa vào state ngầm của runner, ví dụ file được tạo thủ công trong lần chạy trước hoặc dependency cache không được bảo đảm.
+Do not write pipelines relying on implicit runner state, such as files manually created in an earlier run or unguaranteed dependency caches.
 
-### 15.1. Dùng cùng Wrapper và baseline Java
+### 15.1. Use the same Wrapper and Java baseline
 
-Repository nên ghi rõ:
+The repository should document:
 
 - Gradle Wrapper version.
-- JDK dùng chạy Gradle.
+- JDK used to run Gradle.
 - Java toolchain/compiler release.
-- Java runtime tối thiểu của artifact.
-- Các công cụ ngoài Java và version cần thiết.
+- Minimum Java runtime of the artifact.
+- Non-Java external tools and required versions.
 
-CI nên thực hiện build/test trên baseline đã cam kết. Nếu sản phẩm hỗ trợ nhiều Java runtime, có thể có test matrix riêng thay vì chỉ test trên JDK mới nhất.
+CI should build/test on the committed baseline. If the product supports multiple Java runtimes, maintain a separate test matrix rather than testing solely on the newest JDK.
 
-### 15.2. Cache CI phải được key theo môi trường phù hợp
+### 15.2. CI caches must be keyed appropriately by environment
 
-Nếu CI restore Gradle User Home hoặc cache task, key cache nên phản ánh những yếu tố phù hợp như Gradle wrapper version, OS/architecture và các file dependency/config quan trọng theo chiến lược cache của pipeline.
+If CI restores Gradle User Home or task caches, cache keys should reflect relevant factors such as Gradle wrapper version, OS/architecture, and key dependency/config files according to pipeline caching strategy.
 
-Không chia sẻ trực tiếp thư mục build/ giữa các job song song. Dùng Gradle build cache để chia sẻ task outputs; mỗi job vẫn có workspace riêng.
+Never directly share `build/` directories across parallel jobs. Use the Gradle build cache to share task outputs; each job still needs its own workspace.
 
-## 16. Các triệu chứng thường gặp và hướng điều tra
+## 16. Common Symptoms and Investigation Directions
 
-| Triệu chứng | Khác biệt có thể có | Hướng điều tra |
+| Symptom | Possible difference | Investigation direction |
 |---|---|---|
-| IDE compile pass, terminal compileJava fail | IDE compiler/JDK khác Gradle toolchain | Kiểm tra Gradle JVM, toolchain, compiler args |
-| IDE sync pass, CI fail ở plugin resolution | Plugin repository, credential hoặc Gradle version khác | Kiểm tra settings, Wrapper và plugin repositories |
-| IDE test pass, CI test fail | Test runner/JVM/classpath hoặc toàn bộ suite khác | Chạy cùng Gradle test task, kiểm tra test launcher |
-| Local pass, CI cannot find symbol | Generated source hoặc annotation processor thiếu | Kiểm tra generator task và source set wiring |
-| Windows pass, Linux fail | Path case, permission, line ending hoặc shell | Kiểm tra Git metadata và filesystem |
-| Local pass, CI không tải được dependency | Cache local, proxy hoặc credential khác | Kiểm tra repository access và secrets |
-| IDE pass, terminal fail khi chạy từ thư mục con | Working directory/build root khác | Dùng -p và project path rõ ràng |
-| Chỉ fail khi parallel | Task race hoặc output collision | Chạy tuần tự để khoanh vùng, sửa task dependency/output |
-| Build sạch fail nhưng build thường pass | File local/generated output hoặc cache che khác biệt | Kiểm tra untracked files và task inputs |
-| CI fail sau khi nâng dependency | Version được resolve khác hoặc JDK baseline cao hơn | Dùng dependencyInsight và kiểm tra runtime requirement |
-| App chạy local nhưng container fail | Runtime image/server JDK hoặc environment khác | Kiểm tra image cuối và java.home trong process |
-| Chỉ fail trên CI runner mới | Tool ngoài hoặc OS image thay đổi | So sánh runner image, tool versions và resource limits |
+| IDE compile passes, terminal `compileJava` fails | IDE compiler/JDK differs from Gradle toolchain | Check Gradle JVM, toolchain, compiler args |
+| IDE sync passes, CI fails at plugin resolution | Plugin repository, credentials, or Gradle version differs | Check settings, Wrapper, and plugin repositories |
+| IDE test passes, CI test fails | Test runner/JVM/classpath or full suite differs | Run same Gradle test task, check test launcher |
+| Local passes, CI `cannot find symbol` | Missing generated sources or annotation processor | Check generator tasks and source set wiring |
+| Windows passes, Linux fails | Path casing, permissions, line endings, or shell | Check Git metadata and filesystem |
+| Local passes, CI cannot download dependency | Local cache, proxy, or credentials differ | Check repository access and secrets |
+| IDE passes, terminal fails from subdirectory | Working directory/build root differs | Use `-p` and explicit project paths |
+| Fails only in parallel | Task race or output collision | Run sequentially to isolate, fix task dependencies/outputs |
+| Clean build fails yet regular build passes | Local/generated outputs or cache masks difference | Check untracked files and task inputs |
+| CI fails after upgrading dependency | Different resolved version or higher JDK baseline | Run `dependencyInsight` and check runtime requirements |
+| App runs locally yet fails in container | Runtime image/server JDK or environment differs | Check final image and `java.home` inside process |
+| Fails only on new CI runner | External tools or OS image changed | Compare runner images, tool versions, and resource limits |
 
-## 17. Thiết kế project để build nhất quán ở mọi nơi
+## 17. Designing Projects to Build Consistently Everywhere
 
-Một build đáng tin cậy không nên phụ thuộc vào trạng thái ngầm của IDE hoặc máy developer. Hãy làm cho mọi đầu vào cần thiết được thể hiện trong repository hoặc pipeline.
+A reliable build should not depend on hidden state in the IDE or developer machine. Express all required inputs inside the repository or pipeline.
 
-### 17.1. Dùng Gradle Wrapper
+### 17.1. Use the Gradle Wrapper
 
-Commit Wrapper files và hướng dẫn dùng `./gradlew` hoặc `gradlew.bat`. Tránh yêu cầu mọi developer cài đúng một Gradle global version.
+Commit Wrapper files and instruct contributors to use `./gradlew` or `gradlew.bat`. Avoid requiring every developer to install an exact global Gradle version.
 
-### 17.2. Khai báo toolchain và Java release
+### 17.2. Declare toolchains and Java release
 
-Dùng Java toolchain cho compiler/test launcher và `options.release` cho Java platform baseline. Ghi rõ JDK cần thiết để chạy Gradle và plugin.
+Use Java toolchains for compiler/test launchers and `options.release` for the Java platform baseline. Document the JDK needed to run Gradle and plugins.
 
-### 17.3. Khai báo dependency và repository rõ ràng
+### 17.3. Declare dependencies and repositories explicitly
 
-Dùng version có kiểm soát, dependency locking khi phù hợp và repository settings rõ. Không dựa vào artifact đã cache trên máy developer.
+Use controlled versions, dependency locking where appropriate, and explicit repository settings. Never rely on artifacts already cached on developer machines.
 
-### 17.4. Khai báo task inputs/outputs
+### 17.4. Declare task inputs/outputs
 
-Task custom phải khai báo inputs, outputs và task dependencies. Không đọc file hoặc environment ẩn rồi mong Gradle tự biết khi nào cần chạy lại.
+Custom tasks must declare inputs, outputs, and task dependencies. Never read hidden files or environment variables and expect Gradle to automatically know when to re-run.
 
-### 17.5. Chuẩn hóa file và tool
+### 17.5. Standardize files and tools
 
-Dùng `.gitattributes` cho line endings, encoding tường minh và path APIs portable. Ghi rõ tool ngoài Java cần cho build.
+Use `.gitattributes` for line endings, explicit encoding, and portable path APIs. Document external non-Java tools required by the build.
 
-### 17.6. Tạo một lệnh kiểm tra chuẩn
+### 17.6. Provide one standard verification command
 
-README hoặc contributor guide nên cung cấp một lệnh CI-equivalent, ví dụ:
+The README or contributor guide should provide a CI-equivalent command, such as:
 
 ~~~bash
 ./gradlew clean build
 ~~~
 
-Nếu CI có thêm task bắt buộc như integration test hoặc static analysis, hãy ghi rõ lệnh đó. Developer có thể chạy cùng command trước khi tạo pull request.
+If CI runs extra mandatory tasks like integration tests or static analysis, document that exact command. Developers can run the exact same command before opening a pull request.
 
-### 17.7. Kiểm thử trên môi trường tương tự production
+### 17.7. Test in a production-like environment
 
-Nếu production chạy Linux container với Java 17, cần có CI job chạy trên môi trường tương thích. Build trên Windows/JDK 21 không thay thế được kiểm thử runtime trên Linux/Java 17.
+If production runs a Linux container with Java 17, include a CI job running on a compatible environment. Building on Windows/JDK 21 is no substitute for runtime testing on Linux/Java 17.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| IDE Build Project pass nghĩa Gradle build pass | IDE có thể dùng compiler và task graph khác |
-| Gradle sync thành công nghĩa tất cả test đã chạy | Sync chủ yếu cấu hình/import project |
-| java -version cho biết JVM của Gradle | Phải kiểm tra ./gradlew --version và Gradle JVM setting |
-| Có JDK mới trên máy thì Gradle tự dùng nó | IDE, daemon criteria, JAVA_HOME hoặc org.gradle.java.home có thể chọn JDK khác |
-| Wrapper khóa cả Gradle và JDK | Wrapper khóa Gradle distribution; JVM chạy Gradle là cấu hình riêng |
-| Java toolchain thay đổi Gradle daemon JVM | Toolchain chọn compiler/test launcher cho task |
-| Local pass chứng minh source tree sạch | File untracked/generated hoặc cấu hình cá nhân có thể che lỗi |
-| CI fail luôn là lỗi của CI | CI có thể làm lộ dependency hoặc environment assumption vốn không được khai báo |
-| Xóa cache sẽ sửa mọi lỗi local/CI | Cache chỉ là một yếu tố; không sửa JDK, path, credentials hoặc task graph |
-| Giảm worker là cách sửa race lâu dài | Cần sửa shared state và output collision trong task |
-| Copy toàn bộ .gradle từ máy developer sang CI là tốt | Có thể mang theo init script, credential và state cá nhân |
-| Build pass trên JDK mới chứng minh tương thích JDK cũ | Cần compile release phù hợp và test trên runtime baseline |
+| IDE Build Project passing means Gradle build passes | The IDE may use a different compiler and task graph |
+| Gradle sync succeeding means all tests ran | Sync mainly configures/imports the project |
+| `java -version` shows Gradle's JVM | Must check `./gradlew --version` and Gradle JVM setting |
+| Having a newer JDK installed means Gradle uses it automatically | IDE, daemon criteria, `JAVA_HOME`, or `org.gradle.java.home` may select another JDK |
+| Wrapper locks both Gradle and JDK | Wrapper locks the Gradle distribution; the JVM running Gradle is configured separately |
+| Java toolchain changes Gradle daemon JVM | Toolchain selects compiler/test launcher for tasks |
+| Local pass proves the source tree is clean | Untracked/generated files or personal configs may mask errors |
+| CI failing is always CI's fault | CI often exposes undeclared dependencies or environment assumptions |
+| Deleting cache fixes every local/CI issue | Cache is just one factor; it does not fix JDKs, paths, credentials, or task graphs |
+| Reducing workers is a permanent fix for races | Fix shared state and output collisions inside tasks |
+| Copying `.gradle` from developer machine to CI is good | Can leak personal init scripts, credentials, and local state |
+| Build passing on newer JDK proves older JDK compatibility | Must compile with appropriate release and test on runtime baseline |
 
-## 19. Checklist khi build chỉ lỗi ở terminal hoặc CI
+## 19. Checklist When Build Fails Only in Terminal or CI
 
-Trước khi thay đổi cấu hình, hãy thu thập:
+Before changing configuration, collect:
 
-- [ ] IDE action nào đã thành công: Sync, Build, Run, test hay Gradle task?
-- [ ] IDE có delegate build/run sang Gradle không?
-- [ ] IDE và terminal có chạy cùng Gradle Wrapper version không?
-- [ ] Gradle JVM trong IDE và JVM trong terminal/CI có giống nhau không?
-- [ ] Java toolchain và options.release có được khai báo rõ không?
-- [ ] Test launcher có dùng đúng Java version không?
-- [ ] Cùng một commit và cùng source files được build ở hai môi trường không?
-- [ ] Task và project path có giống nhau không?
-- [ ] Working directory có đúng Gradle root không?
-- [ ] JAVA_HOME, GRADLE_USER_HOME, proxy và profile có phù hợp không?
-- [ ] CI có credential để truy cập dependency/plugin repository không?
-- [ ] Generated sources và annotation processors có được chạy qua Gradle không?
-- [ ] File paths có phân biệt case hoặc phụ thuộc Windows không?
-- [ ] Line endings, encoding, permission và shell có khác nhau không?
-- [ ] Có file untracked hoặc cấu hình cá nhân khiến local pass không?
-- [ ] CI runner có đủ JDK và tool ngoài Java không?
-- [ ] Build có race khi chạy parallel hoặc nhiều job dùng chung output không?
-- [ ] Cache có đang che thiếu dependency hoặc task input không?
-- [ ] Đã tái hiện bằng Wrapper trong workspace sạch chưa?
-- [ ] Đã chạy smoke test trên runtime gần production chưa?
+- [ ] Which IDE action succeeded: Sync, Build, Run, test, or Gradle task?
+- [ ] Does the IDE delegate build/run to Gradle?
+- [ ] Do the IDE and terminal run the same Gradle Wrapper version?
+- [ ] Are the IDE's Gradle JVM and terminal/CI JVM identical?
+- [ ] Are Java toolchain and `options.release` explicitly declared?
+- [ ] Does the test launcher use the right Java version?
+- [ ] Are both environments building the exact same commit and source files?
+- [ ] Are tasks and project paths identical?
+- [ ] Is the working directory the right Gradle root?
+- [ ] Are `JAVA_HOME`, `GRADLE_USER_HOME`, proxies, and profiles aligned?
+- [ ] Does CI have credentials to access dependency/plugin repositories?
+- [ ] Are generated sources and annotation processors invoked via Gradle?
+- [ ] Are file paths case-sensitive or Windows-dependent?
+- [ ] Do line endings, encoding, permissions, and shells differ?
+- [ ] Are untracked files or personal configs making local pass?
+- [ ] Does the CI runner have the required JDK and non-Java tools?
+- [ ] Does the build race when running in parallel or when multiple jobs share outputs?
+- [ ] Is caching masking missing dependencies or task inputs?
+- [ ] Has it been reproduced via the Wrapper in a clean workspace?
+- [ ] Has a smoke test been run on a production-like runtime?
 
-## Kết luận
+## Conclusion
 
-Build chạy được trong IDE nhưng lỗi ở terminal hoặc CI thường xuất phát từ sự khác biệt trong công cụ thực thi, JVM, task graph, working directory, environment, dependency resolution, filesystem hoặc trạng thái cache. Bước đầu tiên là xác định IDE đã chạy Gradle thật hay dùng compiler/test runner riêng, rồi chạy cùng Gradle Wrapper và cùng task để tạo phép so sánh có ý nghĩa.
+A build working in the IDE yet failing in the terminal or CI usually stems from differences in execution tools, JVMs, task graphs, working directories, environments, dependency resolution, filesystems, or cache states. The first step is determining whether the IDE actually ran Gradle or used its own compiler/test runner, then running the same Gradle Wrapper and task to establish a meaningful comparison.
 
-Hãy thu thập Java/Gradle version từ đúng process, xác nhận toolchain và runtime baseline, kiểm tra root directory và environment, sau đó phân loại lỗi theo giai đoạn configuration, dependency, compile, test hay deployment. CI nên dùng Wrapper, checkout sạch, JDK/toolchain rõ ràng, credentials qua secret store và workspace riêng cho từng job. Khi build không còn phụ thuộc vào cấu hình cá nhân hoặc file chỉ có trên máy developer, kết quả sẽ nhất quán hơn giữa IDE, terminal và CI.
+Collect Java/Gradle versions from the actual process, verify toolchains and runtime baselines, inspect the root directory and environment, and then categorize the failure under configuration, dependencies, compilation, testing, or deployment. CI should use the Wrapper, clean checkouts, explicit JDKs/toolchains, credentials from secret stores, and isolated workspaces per job. Once builds stop relying on personal configurations or local-only files, results will stay consistent across IDE, terminal, and CI.

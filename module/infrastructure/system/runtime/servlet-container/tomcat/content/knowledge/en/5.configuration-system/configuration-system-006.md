@@ -1,36 +1,36 @@
-# tomcat-users.xml và phạm vi sử dụng
+# tomcat-users.xml and Scope of Use
 
-`tomcat-users.xml` là file XML có thể dùng làm nguồn khai báo user và role cho cơ chế xác thực của Apache Tomcat. Trong cấu hình mặc định phổ biến, Tomcat công bố file này dưới dạng `UserDatabase` resource, sau đó `UserDatabaseRealm` đọc resource để xác thực danh tính và kiểm tra role. Các ứng dụng như Manager và Host Manager sử dụng role để giới hạn chức năng quản trị.
+`tomcat-users.xml` is an XML file that can be used as a source for declaring users and roles for Apache Tomcat's authentication mechanism. In common default configurations, Tomcat exposes this file as a `UserDatabase` resource, which `UserDatabaseRealm` then reads to authenticate identities and check roles. Applications such as Manager and Host Manager use roles to restrict administrative functions.
 
-File này chỉ có tác dụng khi cấu hình Realm và resource tương ứng tham chiếu đến nó. Việc tạo một user trong `tomcat-users.xml` không tự động cấp quyền cho mọi ứng dụng, cũng không biến file thành kho tài khoản nghiệp vụ của ứng dụng Java. Phạm vi áp dụng phụ thuộc vị trí gắn Realm trong cấu trúc Tomcat và các security constraint của web application.
+This file only takes effect when a Realm configuration and corresponding resource reference it. Creating a user in `tomcat-users.xml` does not automatically grant permissions to all applications, nor does it turn the file into a business user store for Java applications. Its effective scope depends on where the Realm is attached in Tomcat's structure and on the security constraints of web applications.
 
-## 1. `tomcat-users.xml` dùng để làm gì?
+## 1. What Is `tomcat-users.xml` Used For?
 
-Tomcat cần xác định hai thông tin khi một người dùng truy cập tài nguyên được bảo vệ:
+Tomcat needs to determine two pieces of information when a user accesses a protected resource:
 
-- **Authentication (xác thực):** người dùng là ai và thông tin xác thực có hợp lệ không?
-- **Authorization (phân quyền):** người dùng có role cần thiết để truy cập tài nguyên hoặc thực hiện thao tác đó không?
+- **Authentication:** who is the user and are their credentials valid?
+- **Authorization:** does the user have the required role to access the resource or perform that action?
 
-`tomcat-users.xml` có thể chứa các khai báo `<user>` và `<role>`. Realm sử dụng UserDatabase để tìm user, xác thực credential và trả về các role của user. Thành phần bảo mật của ứng dụng hoặc ứng dụng quản trị sau đó đối chiếu role với chính sách truy cập.
+`tomcat-users.xml` can contain `<user>` and `<role>` declarations. The Realm uses `UserDatabase` to look up users, verify credentials, and return the user's roles. The security component of the application or administrative app then matches those roles against its access policy.
 
-Các trường hợp sử dụng thường gặp:
+Common use cases:
 
-- Tạo tài khoản có quyền truy cập Tomcat Web Application Manager.
-- Tạo tài khoản cho Host Manager để quản lý virtual host.
-- Cấp role cho một ứng dụng Java web dùng container-managed security.
-- Dùng một nguồn user/role đơn giản trong môi trường phát triển hoặc một instance Tomcat có quy mô nhỏ.
+- Creating accounts with permission to access Tomcat Web Application Manager.
+- Creating accounts for Host Manager to manage virtual hosts.
+- Providing roles for a Java web application using container-managed security.
+- Using a simple file-based user/role source in development environments or a small-scale Tomcat instance.
 
-Đây là cơ chế user database dạng file, phù hợp với cấu hình đơn giản. Với hệ thống nhiều máy chủ, cần quản lý tập trung, vòng đời tài khoản, MFA, audit hoặc đồng bộ danh tính, nên cân nhắc LDAP, JDBC Realm, JAAS, SSO hoặc hệ thống IAM phù hợp.
+This is a file-based user database mechanism suited for simple setups. For multi-server systems requiring centralized management, account lifecycle, MFA, auditing, or identity synchronization, consider LDAP, JDBC Realm, JAAS, SSO, or an appropriate IAM system.
 
-## 2. Vị trí file và mối liên hệ với `CATALINA_BASE`
+## 2. File Location and Relationship to `CATALINA_BASE`
 
-Trong cấu hình Tomcat thông dụng, file nằm tại:
+In standard Tomcat installations, the file is located at:
 
 ```text
 $CATALINA_BASE/conf/tomcat-users.xml
 ```
 
-Ví dụ với một instance:
+Example for an instance:
 
 ```text
 /srv/tomcat/orders/
@@ -43,13 +43,13 @@ Ví dụ với một instance:
 └── ...
 ```
 
-Đường dẫn mặc định thường được khai báo trong `GlobalNamingResources` với `pathname="conf/tomcat-users.xml"`. Đường dẫn tương đối này được phân giải theo `CATALINA_BASE`. Vì thế, nếu nhiều instance dùng chung `CATALINA_HOME` nhưng có `CATALINA_BASE` riêng, mỗi instance có thể có file user database riêng.
+The default path is usually declared in `GlobalNamingResources` with `pathname="conf/tomcat-users.xml"`. This relative path is resolved against `CATALINA_BASE`. Consequently, if multiple instances share `CATALINA_HOME` while having separate `CATALINA_BASE` directories, each instance can have its own user database file.
 
-Không nên mặc định file nằm trong `CATALINA_HOME/conf`. Khi kiểm tra một instance đang chạy, hãy xác định đúng `CATALINA_BASE` và xem `pathname` trong cấu hình `UserDatabase` resource.
+Do not assume the file always resides in `CATALINA_HOME/conf`. When inspecting a running instance, identify the exact `CATALINA_BASE` and check `pathname` in the `UserDatabase` resource configuration.
 
-## 3. Cấu trúc XML: user và role
+## 3. XML Structure: Users and Roles
 
-Một file đơn giản có thể khai báo role trước rồi khai báo user:
+A simple file can declare roles first and then users:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -72,29 +72,29 @@ Một file đơn giản có thể khai báo role trước rồi khai báo user:
 </tomcat-users>
 ```
 
-Đây là ví dụ cấu trúc để học, không phải credential có thể dùng trong production. Hãy thay bằng credential được quản lý an toàn, hạn chế quyền đọc file và cấu hình cơ chế credential phù hợp. Không commit mật khẩu thật vào Git hoặc chia sẻ file này qua kênh không an toàn.
+This is a structural example for learning, not credentials suitable for production. Replace them with securely managed credentials, restrict file read permissions, and configure an appropriate credential mechanism. Do not commit real passwords to Git or share this file over insecure channels.
 
-Các phần tử chính:
+Key elements:
 
-| Phần tử / thuộc tính | Ý nghĩa |
+| Element / attribute | Meaning |
 |---|---|
-| `<tomcat-users>` | Phần tử gốc của file user database |
-| `<role rolename="..." />` | Khai báo một role có tên xác định |
-| `<user>` | Khai báo một tài khoản |
-| `username` | Tên đăng nhập |
-| `password` | Credential được lưu theo định dạng mà Realm/CredentialHandler cấu hình hỗ trợ |
-| `roles` | Danh sách role gán cho user, phân tách bằng dấu phẩy |
+| `<tomcat-users>` | Root element of the user database file |
+| `<role rolename="..." />` | Declares a role with a specific name |
+| `<user>` | Declares an account |
+| `username` | Login username |
+| `password` | Credential stored in a format supported by the configured Realm/CredentialHandler |
+| `roles` | Comma-separated list of roles assigned to the user |
 
-Role là chuỗi định danh. Tomcat không tự suy luận rằng `admin`, `operator` hay `readOnly` mang một quyền cố định nào. Quyền thực tế được quyết định bởi ứng dụng hoặc thành phần quản trị yêu cầu role nào trong security constraint của nó.
+A role is an identifier string. Tomcat does not automatically infer that `admin`, `operator`, or `readOnly` carries a fixed set of permissions. Actual permissions are determined by which role the application or administrative component requires in its security constraints.
 
-## 4. Tomcat đọc file qua `UserDatabase` và `UserDatabaseRealm` như thế nào?
+## 4. How Tomcat Reads the File via `UserDatabase` and `UserDatabaseRealm`
 
-Trong cấu hình phổ biến, có hai bước liên kết:
+In common configurations, there are two linked steps:
 
-1. `GlobalNamingResources` tạo một resource tên `UserDatabase`, dùng `MemoryUserDatabaseFactory` để đọc dữ liệu XML.
-2. `UserDatabaseRealm` tham chiếu resource đó qua thuộc tính `resourceName` và sử dụng user/role trong database khi xác thực.
+1. `GlobalNamingResources` creates a resource named `UserDatabase`, using `MemoryUserDatabaseFactory` to read the XML data.
+2. `UserDatabaseRealm` references that resource via the `resourceName` attribute and uses the users/roles in the database during authentication.
 
-Ví dụ cấu hình rút gọn trong `conf/server.xml`:
+Abbreviated configuration example in `conf/server.xml`:
 
 ```xml
 <Server port="8005" shutdown="SHUTDOWN">
@@ -122,47 +122,47 @@ Ví dụ cấu hình rút gọn trong `conf/server.xml`:
 </Server>
 ```
 
-Đây là ví dụ minh họa vị trí và quan hệ giữa các thành phần; hãy giữ các cấu hình Connector, Host, listener và thuộc tính khác phù hợp với instance thực tế khi áp dụng. Không thay toàn bộ `server.xml` production bằng đoạn rút gọn này.
+This example illustrates component placement and relationships; keep Connectors, Hosts, listeners, and other attributes appropriate for your actual instance when applying. Do not replace an entire production `server.xml` with this abbreviated snippet.
 
-Vai trò của từng thành phần:
+Role of each component:
 
-- `GlobalNamingResources` khai báo tài nguyên ở phạm vi Server.
-- `MemoryUserDatabaseFactory` tạo UserDatabase từ file XML được chỉ định.
-- `UserDatabaseRealm` dùng UserDatabase để tìm user và role.
-- `LockOutRealm` bao bọc Realm bên trong và có thể khóa tạm thời tài khoản sau nhiều lần xác thực thất bại theo cấu hình của nó.
+- `GlobalNamingResources` declares the resource at the Server scope.
+- `MemoryUserDatabaseFactory` creates the `UserDatabase` from the specified XML file.
+- `UserDatabaseRealm` uses `UserDatabase` to look up users and roles.
+- `LockOutRealm` wraps the inner Realm and can temporarily lock accounts after multiple failed authentication attempts per its configuration.
 
-Tên `UserDatabase` trong `resourceName` phải khớp với tên resource. Nếu resource bị đổi tên mà Realm vẫn tham chiếu tên cũ, Realm không thể khởi tạo đúng nguồn user database.
+The `UserDatabase` name in `resourceName` must match the resource name. If the resource is renamed while the Realm still references the old name, the Realm cannot initialize the user database source properly.
 
-`UserDatabaseRealm` là một loại Realm. Realm là thành phần xác thực và cung cấp role principal cho container; nó không trực tiếp quyết định toàn bộ giao diện hoặc chức năng mà user được nhìn thấy. Phần ứng dụng vẫn cần khai báo chính sách bảo vệ tài nguyên.
+`UserDatabaseRealm` is one type of Realm. A Realm is the component that authenticates and provides role principals to the container; it does not directly dictate the entire UI or feature set a user sees. The application itself still needs to declare resource protection policies.
 
-## 5. Phạm vi áp dụng của Realm
+## 5. Effective Scope of a Realm
 
-Một điểm quan trọng là vị trí gắn Realm quyết định phạm vi ứng dụng sử dụng nó. Trong cấu trúc Tomcat, Realm có thể được cấu hình ở các cấp Container như Engine, Host hoặc Context.
+An important point is that where a Realm is attached determines the scope of applications that use it. In Tomcat's architecture, a Realm can be configured at Container levels such as Engine, Host, or Context.
 
-| Vị trí gắn Realm | Phạm vi xác thực thường áp dụng |
+| Where Realm is attached | Typical effective authentication scope |
 |---|---|
-| `Engine` | Các Host và Context bên dưới Engine, trừ nơi có cấu hình Realm riêng ghi đè |
-| `Host` | Các Context bên dưới Host, trừ Context có Realm riêng |
-| `Context` | Chỉ web application tương ứng |
+| `Engine` | Hosts and Contexts under the Engine, except where overridden by a specific Realm |
+| `Host` | Contexts under the Host, except Contexts with their own Realm |
+| `Context` | Only the corresponding web application |
 
-Ví dụ, khi `UserDatabaseRealm` được gắn bên trong `Engine`, các ứng dụng trên những Host thuộc Engine có thể sử dụng cùng nguồn user database theo cơ chế kế thừa Realm. Nếu Realm chỉ gắn trong một Context, nó giới hạn ở ứng dụng đó.
+For example, when `UserDatabaseRealm` is attached inside `Engine`, applications on Hosts belonging to that Engine can use the same user database source via Realm inheritance. If a Realm is attached only inside a single Context, it is restricted to that application.
 
-Điều này giải thích vì sao một user có thể xác thực được ở nhiều ứng dụng nhưng chỉ được phép thực hiện một số chức năng nhất định. Realm cung cấp danh tính và role; từng ứng dụng quyết định role nào được chấp nhận cho URL hoặc thao tác của nó.
+This explains why a user may be able to authenticate across multiple applications yet only be allowed to perform specific functions. The Realm provides identity and roles; each application decides which roles are accepted for its URLs or operations.
 
-Một file `tomcat-users.xml` không tự động trở thành nguồn tài khoản cho toàn bộ JVM chỉ vì nó tồn tại trên đĩa. Phải có `UserDatabase` resource và Realm tham chiếu đúng file, đồng thời ứng dụng phải sử dụng container-managed security hoặc cơ chế tích hợp tương ứng.
+A `tomcat-users.xml` file does not automatically become the account store for the entire JVM simply by existing on disk. There must be a `UserDatabase` resource and a Realm referencing the right file, and the application must use container-managed security or a corresponding integration mechanism.
 
-## 6. Role dành cho Tomcat Manager
+## 6. Roles for Tomcat Manager
 
-Tomcat Web Application Manager là ứng dụng quản trị các web application được triển khai trên một instance. Các role thường gặp:
+Tomcat Web Application Manager is the administrative application for managing web applications deployed on an instance. Common roles:
 
-| Role | Quyền chính |
+| Role | Primary permission |
 |---|---|
-| `manager-gui` | Truy cập giao diện HTML của Manager |
-| `manager-script` | Sử dụng giao diện text/script của Manager |
-| `manager-jmx` | Sử dụng giao diện JMX proxy của Manager |
-| `manager-status` | Xem trang trạng thái của Manager |
+| `manager-gui` | Access the Manager HTML interface |
+| `manager-script` | Use the Manager text/script interface |
+| `manager-jmx` | Use the Manager JMX proxy interface |
+| `manager-status` | View the Manager status page |
 
-Ví dụ tạo tài khoản chỉ dùng giao diện GUI:
+Example creating a GUI-only account:
 
 ```xml
 <role rolename="manager-gui" />
@@ -171,7 +171,7 @@ Ví dụ tạo tài khoản chỉ dùng giao diện GUI:
       roles="manager-gui" />
 ```
 
-Tài khoản tự động hóa có thể cần `manager-script` để gọi endpoint text, nhưng nên dùng một tài khoản riêng:
+An automation account may need `manager-script` to call text endpoints, but a separate account should be used:
 
 ```xml
 <role rolename="manager-script" />
@@ -180,20 +180,20 @@ Tài khoản tự động hóa có thể cần `manager-script` để gọi endp
       roles="manager-script" />
 ```
 
-Không gán `manager-gui` và `manager-script` cho cùng một user. Giao diện GUI có cơ chế bảo vệ CSRF; cấp thêm role script cho cùng danh tính có thể làm suy yếu ranh giới bảo vệ đó. Tách tài khoản GUI và tài khoản tự động hóa giúp giới hạn quyền và audit rõ ràng hơn.
+Do not assign `manager-gui` and `manager-script` to the same user. The GUI interface has CSRF protection; granting the script role to the same identity can weaken that protective boundary. Separating GUI and automation accounts limits privileges and provides clearer auditing.
 
-`manager-status` phù hợp với tài khoản chỉ cần xem trạng thái. Không cấp `manager-script` hoặc `manager-jmx` nếu tác vụ không cần các giao diện đó. Quyền Manager rất nhạy cảm vì có thể triển khai, dừng, reload hoặc thao tác lên ứng dụng.
+`manager-status` is suitable for accounts that only need to view status. Do not grant `manager-script` or `manager-jmx` if the task does not require those interfaces. Manager permissions are highly sensitive because they can deploy, stop, reload, or manipulate applications.
 
-## 7. Role dành cho Host Manager
+## 7. Roles for Host Manager
 
-Host Manager là ứng dụng quản trị virtual host trong Tomcat. Các role phổ biến:
+Host Manager is the application for managing virtual hosts in Tomcat. Common roles:
 
-| Role | Quyền chính |
+| Role | Primary permission |
 |---|---|
-| `admin-gui` | Truy cập giao diện HTML của Host Manager |
-| `admin-script` | Sử dụng giao diện text/script của Host Manager |
+| `admin-gui` | Access the Host Manager HTML interface |
+| `admin-script` | Use the Host Manager text/script interface |
 
-Ví dụ:
+Example:
 
 ```xml
 <role rolename="admin-gui" />
@@ -202,15 +202,15 @@ Ví dụ:
       roles="admin-gui" />
 ```
 
-Nếu cần tự động hóa thao tác Host Manager, hãy tạo tài khoản riêng với `admin-script` và giới hạn nguồn gọi ở mạng quản trị hoặc hệ thống triển khai đáng tin cậy. Không gán đồng thời `admin-gui` và `admin-script` cho cùng tài khoản; giữ ranh giới GUI và script theo hướng dẫn bảo mật của Tomcat.
+If automating Host Manager operations, create a separate account with `admin-script` and restrict caller sources to an administrative network or trusted deployment system. Do not assign both `admin-gui` and `admin-script` to the same account; preserve the GUI/script separation per Tomcat's security guidelines.
 
-Các role Manager và Host Manager không thay thế nhau. `manager-gui` không tự cấp quyền quản lý Host Manager; `admin-gui` cũng không tự cấp quyền triển khai ứng dụng trong Manager.
+Manager and Host Manager roles do not substitute for one another. `manager-gui` does not automatically grant permission to manage Host Manager; `admin-gui` does not automatically grant permission to deploy applications in Manager.
 
-## 8. Sử dụng role trong ứng dụng Java web
+## 8. Using Roles in a Java Web Application
 
-Ứng dụng Java web có thể khai báo các role của mình trong `WEB-INF/web.xml` và dùng container-managed security. Realm xác thực user, sau đó container so sánh role của user với yêu cầu trong security constraint.
+A Java web application can declare its roles in `WEB-INF/web.xml` and use container-managed security. The Realm authenticates the user, and then the container compares the user's roles against requirements in security constraints.
 
-Ví dụ bảo vệ URL `/admin/*` bằng role `APP_ADMIN`:
+Example protecting the URL `/admin/*` with role `APP_ADMIN`:
 
 ```xml
 <security-constraint>
@@ -233,7 +233,7 @@ Ví dụ bảo vệ URL `/admin/*` bằng role `APP_ADMIN`:
 </security-role>
 ```
 
-User được khai báo role tương ứng trong `tomcat-users.xml`:
+The user is declared with the corresponding role in `tomcat-users.xml`:
 
 ```xml
 <role rolename="APP_ADMIN" />
@@ -242,17 +242,17 @@ User được khai báo role tương ứng trong `tomcat-users.xml`:
       roles="APP_ADMIN" />
 ```
 
-Tên role phải khớp chính xác giữa user database và ứng dụng. Nếu ứng dụng yêu cầu `APP_ADMIN` nhưng user chỉ có `ADMIN`, xác thực có thể thành công nhưng authorization vẫn bị từ chối.
+Role names must match exactly between the user database and the application. If the application requires `APP_ADMIN` while the user only has `ADMIN`, authentication may succeed while authorization is still denied.
 
-Ví dụ dùng BASIC để minh họa cấu hình. BASIC gửi credential trong header được mã hóa theo Base64, không phải mã hóa bảo mật. Chỉ sử dụng qua TLS và cân nhắc FORM hoặc cơ chế xác thực hiện đại theo yêu cầu ứng dụng. Nếu ứng dụng dùng Spring Security với user store riêng, `tomcat-users.xml` không tự động trở thành nguồn user của Spring Security; cần cấu hình tích hợp rõ ràng.
+The example uses `BASIC` to illustrate configuration. `BASIC` sends credentials in a Base64-encoded header, not encrypted securely. Only use it over TLS and consider `FORM` or modern authentication mechanisms according to application requirements. If the application uses Spring Security with its own user store, `tomcat-users.xml` does not automatically become Spring Security's user source; explicit integration must be configured.
 
-## 9. Credential và bảo vệ mật khẩu
+## 9. Credentials and Password Protection
 
-Trong ví dụ XML đơn giản, thuộc tính `password` có thể chứa chuỗi rõ. Đây là rủi ro nếu file bị đọc trái phép, bị đưa vào repository hoặc bị sao lưu không bảo vệ. Cần bảo vệ cả file, thư mục cha, bản sao lưu và quy trình cấp quyền truy cập.
+In simple XML examples, the `password` attribute may contain plaintext strings. This poses a risk if the file is read without authorization, committed to a repository, or stored in unprotected backups. Protect the file, parent directory, backups, and access-granting processes.
 
-Tomcat Realm hỗ trợ `CredentialHandler` để xác minh credential theo cơ chế được cấu hình, chẳng hạn `MessageDigestCredentialHandler`. Nếu dùng dạng hash, giá trị lưu trong user database phải được tạo theo đúng thuật toán, salt, số vòng lặp và định dạng mà handler yêu cầu. Không thể chỉ bật handler rồi giữ nguyên mật khẩu rõ mà mong Tomcat tự suy ra cách chuyển đổi.
+Tomcat Realms support `CredentialHandler` to verify credentials using a configured mechanism, such as `MessageDigestCredentialHandler`. If using hashed form, the value stored in the user database must be generated with the exact algorithm, salt, iteration count, and format required by the handler. You cannot simply enable the handler while keeping plaintext passwords and expect Tomcat to infer how to convert them.
 
-Ví dụ vị trí cấu hình handler trong Realm:
+Example handler placement inside Realm:
 
 ```xml
 <Realm className="org.apache.catalina.realm.UserDatabaseRealm"
@@ -263,89 +263,89 @@ Ví dụ vị trí cấu hình handler trong Realm:
 </Realm>
 ```
 
-Đây là ví dụ cấu hình khái niệm; cần kiểm tra thuộc tính và công cụ tạo credential theo phiên bản Tomcat đang chạy. Một hash nhanh không có salt phù hợp vẫn có thể dễ bị dò ngoại tuyến nếu file bị lộ. Với môi trường production, chọn cơ chế băm mật khẩu có salt và chi phí tính toán phù hợp theo khả năng hỗ trợ của phiên bản, hoặc dùng hệ thống danh tính chuyên dụng.
+This is a conceptual configuration example; verify properties and credential-generation tools for your running Tomcat version. A fast hash without proper salting can still be vulnerable to offline cracking if the file is leaked. For production, choose a password hashing mechanism with salt and appropriate computational cost supported by your version, or use a dedicated identity system.
 
-Không dùng các chuỗi ví dụ như `CHANGE_ME` hoặc `REPLACE_WITH...` làm mật khẩu thật. Không truyền mật khẩu trên command line nếu có thể bị ghi vào process list hoặc audit log. Ưu tiên secret manager, quyền file tối thiểu và quy trình xoay vòng credential.
+Do not use example strings like `CHANGE_ME` or `REPLACE_WITH...` as real passwords. Do not pass passwords on the command line where they can be captured in process lists or audit logs. Prefer secret managers, least-privilege file permissions, and credential rotation procedures.
 
-## 10. Quản lý file và cập nhật user/role
+## 10. File Management and Updating Users/Roles
 
-Khi cần thay đổi user hoặc role:
+When changing users or roles:
 
-1. Xác định instance và `CATALINA_BASE` thực sự đang chạy.
-2. Kiểm tra `UserDatabase` resource đang trỏ đến file nào.
-3. Kiểm tra Realm nào đang tham chiếu resource và Realm được gắn ở Engine, Host hay Context.
-4. Sao lưu file theo chính sách bảo mật, sau đó chỉnh XML hợp lệ và chỉ cấp role cần thiết.
-5. Kiểm tra quyền đọc file của tài khoản chạy Tomcat và quyền ghi nếu cấu hình database cho phép lưu thay đổi.
-6. Áp dụng thay đổi theo cơ chế reload/restart và phiên bản Tomcat đang sử dụng; đọc log để xác nhận UserDatabase/Realm đã nạp đúng.
-7. Kiểm tra đăng nhập bằng tài khoản được cấp và xác nhận tài khoản không có role ngoài dự kiến.
+1. Identify the actually running instance and `CATALINA_BASE`.
+2. Check which file the `UserDatabase` resource points to.
+3. Check which Realm references the resource and whether that Realm is attached at Engine, Host, or Context.
+4. Back up the file per security policy, then make valid XML edits granting only necessary roles.
+5. Check read permissions for the Tomcat service account and write permissions if the database configuration allows saving changes.
+6. Apply changes according to the reload/restart mechanism and Tomcat version in use; read logs to confirm `UserDatabase`/Realm loaded cleanly.
+7. Test logging in with the provisioned account and verify the account has no unintended roles.
 
-Không nên giả định mọi chỉnh sửa `tomcat-users.xml` đều được áp dụng ngay lập tức. Hành vi nạp lại và lưu file phụ thuộc loại database, thuộc tính resource, Realm và phiên bản. Nếu không chắc, hãy dùng quy trình reload/restart có kiểm soát trong môi trường phù hợp và xác minh bằng log cùng một bài kiểm tra xác thực thực tế.
+Do not assume every edit to `tomcat-users.xml` takes effect immediately. Reload and save behavior depends on the database type, resource attributes, Realm, and version. When uncertain, use a controlled reload/restart procedure in the appropriate environment and verify with logs plus an actual authentication test.
 
-Nếu `UserDatabase` được cấu hình ở chế độ có thể ghi, một số thao tác quản trị có thể cập nhật database và lưu lại file. Nếu file hoặc resource được cấu hình chỉ đọc, thao tác sửa user qua giao diện quản trị có thể bị từ chối. Không cấp quyền ghi cho file chỉ để làm cho một thao tác hoạt động mà chưa đánh giá nguy cơ thay đổi tài khoản.
+If `UserDatabase` is configured as writable, certain administrative operations may update the database and write back to the file. If the file or resource is configured as read-only, modifying users via administrative UIs may be rejected. Do not grant write permission to the file just to make an operation succeed without evaluating account-modification risks.
 
-## 11. Phân biệt `tomcat-users.xml` với các nguồn danh tính khác
+## 11. Distinguishing `tomcat-users.xml` from Other Identity Sources
 
-| Cơ chế | Nguồn danh tính | Phù hợp khi |
+| Mechanism | Identity source | Best suited when |
 |---|---|---|
-| `UserDatabaseRealm` | UserDatabase, thường lấy từ `tomcat-users.xml` | Instance đơn giản, số lượng user ít, cần cấu hình file |
-| `MemoryRealm` | File XML user được nạp vào bộ nhớ theo cấu hình Realm | Nhu cầu xác thực file đơn giản, không cần UserDatabase resource có thể quản lý |
-| `JDBCRealm` | Bảng user/role trong cơ sở dữ liệu quan hệ | Danh tính được quản lý trong database |
-| `JNDIRealm` | Directory service như LDAP qua JNDI | Tích hợp danh tính tập trung |
-| `JAASRealm` | Cơ chế login module của JAAS | Tổ chức đã có JAAS LoginModule |
-| `CombinedRealm` | Kết hợp nhiều Realm | Cần nhiều nguồn xác thực hoặc chính sách dự phòng |
+| `UserDatabaseRealm` | UserDatabase, usually from `tomcat-users.xml` | Simple instance, few users, file configuration needed |
+| `MemoryRealm` | XML user file loaded into memory per Realm config | Simple file auth need, no manageable UserDatabase resource required |
+| `JDBCRealm` | User/role tables in a relational database | Identities managed in a database |
+| `JNDIRealm` | Directory service such as LDAP via JNDI | Centralized identity integration |
+| `JAASRealm` | JAAS login module mechanism | Organization already has JAAS LoginModules |
+| `CombinedRealm` | Combines multiple Realms | Multiple authentication sources or fallback policy needed |
 
-Các Realm có cách cấu hình và khả năng khác nhau. Chọn Realm theo nguồn danh tính và mô hình quản trị; không dùng `tomcat-users.xml` làm giải pháp thay thế LDAP hoặc IAM khi tổ chức cần quản lý tập trung, đồng bộ tài khoản và audit trên nhiều hệ thống.
+Realms differ in configuration and capabilities. Choose a Realm based on identity source and governance model; do not use `tomcat-users.xml` as a substitute for LDAP or IAM when the organization needs centralized management, account synchronization, and auditing across multiple systems.
 
-## 12. Phạm vi và giới hạn khi chạy nhiều instance
+## 12. Scope and Limitations When Running Multiple Instances
 
-Nếu có ba Tomcat instance dùng chung `CATALINA_HOME` nhưng mỗi instance có `CATALINA_BASE` riêng, mỗi instance có thể trỏ tới một `tomcat-users.xml` khác nhau. User `ops-gui` ở instance A không tự xuất hiện ở instance B nếu B dùng file database khác.
+If three Tomcat instances share `CATALINA_HOME` while each has its own `CATALINA_BASE`, each instance can point to a different `tomcat-users.xml`. User `ops-gui` on instance A does not automatically exist on instance B if B uses a different database file.
 
-Điều này có một số hệ quả:
+This has several consequences:
 
-- Thêm hoặc thu hồi tài khoản phải được thực hiện trên từng nguồn database mà user sử dụng.
-- Mật khẩu và role có thể lệch nhau giữa các instance nếu không có quy trình đồng bộ.
-- Tài khoản quản trị trên một instance không mặc nhiên quản trị instance khác.
-- Nếu cần một danh tính thống nhất trên nhiều instance, nên chuyển sang nguồn xác thực tập trung thay vì sao chép file thủ công không kiểm soát.
+- Adding or revoking accounts must be performed on every database source the user accesses.
+- Passwords and roles can drift across instances without a synchronization process.
+- Administrative accounts on one instance do not implicitly administer other instances.
+- If unified identities across multiple instances are needed, switch to a centralized authentication source rather than uncontrolled manual file copying.
 
-Ngay cả khi các instance cùng đọc một file trên filesystem dùng chung, cần đánh giá cơ chế cache, đồng thời ghi, khóa file, quyền truy cập và hành vi lưu database. Không dùng một file chia sẻ làm kho danh tính phân tán nếu chưa có thiết kế và hỗ trợ rõ ràng.
+Even if instances read the same file on a shared filesystem, evaluate caching, concurrent writes, file locking, permissions, and database save behavior. Do not use a shared file as a distributed identity store without explicit design and support.
 
-## 13. Lỗi thường gặp và cách điều tra
+## 13. Common Errors and Investigation
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | Inspection step |
 |---|---|---|
-| Manager báo 403 sau khi đăng nhập | User thiếu role `manager-gui` hoặc đang truy cập sai giao diện | Kiểm tra role của user và role yêu cầu trong Manager |
-| Manager trả 401 hoặc trình duyệt hỏi mật khẩu liên tục | Sai credential, Realm không nạp user database hoặc request không tới đúng instance | Kiểm tra log Realm, resourceName, pathname, username và instance đích |
-| Host Manager báo 403 | Thiếu `admin-gui` hoặc `admin-script` tương ứng | Kiểm tra giao diện đang dùng và role được gán |
-| User xác thực được nhưng ứng dụng vẫn trả 403 | Role không khớp security constraint hoặc ứng dụng yêu cầu role khác | So sánh role name trong `web.xml`, user database và cấu hình bảo mật |
-| Thay đổi XML gây lỗi khởi động | XML sai cú pháp, sai namespace hoặc file không đọc được | Kiểm tra log parse, quyền file và cấu trúc XML |
-| User mới không có hiệu lực | Đang sửa nhầm `CATALINA_BASE`, Realm dùng resource khác hoặc database chưa được nạp lại | Kiểm tra pathname, resourceName, Realm scope và log khởi động |
-| Một instance có user nhưng instance khác không có | Mỗi instance dùng một UserDatabase khác nhau | Kiểm tra `CATALINA_BASE` và pathname của từng instance |
-| Không cập nhật được user qua công cụ quản trị | UserDatabase chỉ đọc hoặc file không có quyền ghi | Kiểm tra thuộc tính resource, readonly và quyền của service account |
+| Manager returns 403 after login | User lacks `manager-gui` role or is accessing the wrong interface | Check user roles and roles required by Manager |
+| Manager returns 401 or browser keeps prompting for password | Wrong credentials, Realm failed to load user database, or request didn't hit the right instance | Check Realm logs, `resourceName`, `pathname`, username, and target instance |
+| Host Manager returns 403 | Missing `admin-gui` or `admin-script` accordingly | Check which interface is used and assigned roles |
+| User authenticates but app still returns 403 | Role mismatches security constraint or app requires a different role | Compare role names in `web.xml`, user database, and security config |
+| XML edit causes startup failure | Malformed XML, wrong namespace, or unreadable file | Check parse logs, file permissions, and XML structure |
+| New user has no effect | Edited wrong `CATALINA_BASE`, Realm uses a different resource, or database not reloaded | Check `pathname`, `resourceName`, Realm scope, and startup logs |
+| One instance has the user but another does not | Each instance uses a different `UserDatabase` | Check `CATALINA_BASE` and `pathname` of each instance |
+| Cannot update user via admin tool | `UserDatabase` is read-only or file lacks write permission | Check resource attributes, `readonly`, and service account permissions |
 
-Khi điều tra, phân biệt lỗi xác thực với lỗi phân quyền. HTTP 401 thường liên quan đến danh tính hoặc credential chưa được chấp nhận; HTTP 403 thường cho biết request đã tới ứng dụng nhưng user không có quyền cần thiết hoặc bị một chính sách truy cập từ chối. Mã trạng thái không phải lúc nào cũng đủ để kết luận nguyên nhân; cần đọc log và kiểm tra cấu hình thực tế.
+During investigation, distinguish authentication errors from authorization errors. HTTP 401 typically relates to unaccepted identity or credentials; HTTP 403 typically indicates the request reached the application but the user lacks necessary permissions or was denied by an access policy. Status codes alone are not always sufficient to conclude the root cause; read logs and inspect actual configuration.
 
-## 14. Nguyên tắc bảo mật khi dùng `tomcat-users.xml`
+## 14. Security Principles When Using `tomcat-users.xml`
 
-- Xóa hoặc vô hiệu hóa tài khoản mẫu và credential mặc định trước khi đưa instance vào môi trường dùng thật.
-- Chỉ cấp role cụ thể cần thiết; không gán mọi role quản trị cho một tài khoản dùng chung.
-- Tách tài khoản GUI, script và giám sát; không dùng chung một credential cho người vận hành và pipeline tự động.
-- Giới hạn truy cập Manager và Host Manager bằng mạng quản trị, reverse proxy hoặc RemoteAddrValve/RemoteCIDRValve theo cấu hình phù hợp.
-- Dùng HTTPS/TLS cho giao diện quản trị và mọi luồng truyền credential.
-- Bảo vệ file XML và backup bằng quyền filesystem tối thiểu; không commit mật khẩu vào Git.
-- Cấu hình credential handler và định dạng hash đúng theo phiên bản; kiểm thử xác thực trước khi triển khai rộng.
-- Theo dõi log đăng nhập thất bại, khóa tài khoản và thao tác quản trị; xoay vòng credential khi có thay đổi nhân sự hoặc nghi ngờ lộ thông tin.
-- Không xem `tomcat-users.xml` là kho tài khoản nghiệp vụ hoặc cơ chế SSO cho toàn tổ chức.
+- Remove or disable sample accounts and default credentials before putting an instance into live use.
+- Grant only specific required roles; do not assign all administrative roles to one shared account.
+- Separate GUI, script, and monitoring accounts; do not share one credential between human operators and automated pipelines.
+- Restrict access to Manager and Host Manager via a management network, reverse proxy, or `RemoteAddrValve`/`RemoteCIDRValve` per appropriate configuration.
+- Use HTTPS/TLS for administrative interfaces and all credential transmission flows.
+- Protect the XML file and backups with least-privilege filesystem permissions; do not commit passwords to Git.
+- Configure `CredentialHandler` and hash formats according to the version; test authentication before broad rollout.
+- Monitor failed login logs, account lockouts, and administrative actions; rotate credentials upon personnel changes or suspected exposure.
+- Do not treat `tomcat-users.xml` as a business user store or organization-wide SSO mechanism.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge Self-Check
 
-1. File `tomcat-users.xml` có tồn tại thì Tomcat đã tự động sử dụng nó chưa? Cần những thành phần cấu hình nào để file trở thành nguồn xác thực?
-2. `GlobalNamingResources`, `UserDatabase` resource và `UserDatabaseRealm` liên kết với nhau như thế nào?
-3. Nếu Realm được gắn ở Engine, phạm vi sử dụng khác gì so với Realm được gắn tại một Context?
-4. Vì sao tài khoản dùng `manager-gui` nên tách khỏi tài khoản dùng `manager-script`?
-5. User đăng nhập thành công nhưng bị 403 khi vào `/admin/*`. Cần kiểm tra những role và security constraint nào?
-6. Ba instance Tomcat có `CATALINA_BASE` riêng. Làm thế nào để biết chúng đang sử dụng cùng hay khác user database?
-7. Vì sao lưu mật khẩu rõ trong file XML là rủi ro và cần điều kiện gì khi chuyển sang credential hash?
+1. If `tomcat-users.xml` exists, does Tomcat automatically use it? Which configuration components are needed for the file to become an authentication source?
+2. How are `GlobalNamingResources`, the `UserDatabase` resource, and `UserDatabaseRealm` linked together?
+3. If a Realm is attached at the Engine level, how does its effective scope differ from a Realm attached at a single Context?
+4. Why should an account using `manager-gui` be separated from an account using `manager-script`?
+5. A user logs in successfully but gets a 403 when accessing `/admin/*`. Which roles and security constraints should be checked?
+6. Three Tomcat instances have separate `CATALINA_BASE` directories. How can you determine whether they share the same or use different user databases?
+7. Why is storing plaintext passwords in the XML file risky, and what conditions are needed when switching to credential hashes?
 
-## 16. Kết luận
+## 16. Conclusion
 
-`tomcat-users.xml` cung cấp user và role cho UserDatabase được Realm sử dụng. `GlobalNamingResources` có thể công bố file qua resource `UserDatabase`; `UserDatabaseRealm` xác thực user và cung cấp role cho container. Vị trí gắn Realm tại Engine, Host hay Context quyết định phạm vi ứng dụng sử dụng nguồn danh tính. Manager và Host Manager yêu cầu các role quản trị riêng; ứng dụng Java web có thể khai báo role và security constraint riêng. Muốn vận hành an toàn, cần bảo vệ credential, giới hạn quyền, xác minh đúng instance và chuyển sang nguồn xác thực tập trung khi quy mô hoặc yêu cầu quản trị vượt quá khả năng của file XML.
+`tomcat-users.xml` supplies users and roles for a `UserDatabase` consumed by a Realm. `GlobalNamingResources` can publish the file via the `UserDatabase` resource; `UserDatabaseRealm` authenticates users and provides roles to the container. Attaching the Realm at Engine, Host, or Context determines the scope of applications using that identity source. Manager and Host Manager require dedicated administrative roles; Java web applications can declare their own roles and security constraints. For secure operation, protect credentials, restrict permissions, verify the target instance, and transition to centralized authentication sources when scale or governance requirements exceed what an XML file can provide.

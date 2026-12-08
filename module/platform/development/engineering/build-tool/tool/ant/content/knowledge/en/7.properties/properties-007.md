@@ -1,19 +1,19 @@
-# Property có sẵn: basedir, ant.file, ant.version và ant.java.version
+# Built-in Properties: `basedir`, `ant.file`, `ant.version`, and `ant.java.version`
 
-Apache Ant tự thiết lập một số property để build file có thể biết project đang nằm ở đâu, build file nào đang được sử dụng, phiên bản Ant nào đang chạy và JVM của Ant thuộc phiên bản Java nào. Bốn property thường gặp là `basedir`, `ant.file`, `ant.version` và `ant.java.version`.
+Apache Ant automatically sets several properties so that a buildfile can tell where the project is located, which buildfile is being used, which Ant version is running, and which Java version Ant's JVM belongs to. Four commonly encountered properties are `basedir`, `ant.file`, `ant.version`, and `ant.java.version`.
 
-Các property này có thể được tham chiếu bằng cú pháp `${property.name}` trong `build.xml`, giống property do dự án khai báo. Tuy nhiên, chúng mô tả môi trường và project context do Ant xác định; không nên tự gán lại tùy tiện hoặc dùng chúng thay cho cấu hình phiên bản Java đích của ứng dụng.
+These properties can be referenced with the `${property.name}` syntax in `build.xml`, just like properties declared by the project. However, they describe the environment and project context determined by Ant; you should not reassign them arbitrarily or use them in place of configuring your application's target Java version.
 
-## 1. Tổng quan bốn property có sẵn
+## 1. Overview of the four built-in properties
 
-| Property | Giá trị mô tả | Câu hỏi được trả lời |
+| Property | Value described | Question answered |
 |---|---|---|
-| `basedir` | Thư mục cơ sở của Ant project | Các đường dẫn tương đối trong project được tính từ đâu? |
-| `ant.file` | Vị trí build file mà project đang sử dụng | Ant đang đọc build file nào? |
-| `ant.version` | Phiên bản Apache Ant đang chạy | Công cụ build hiện tại là phiên bản nào? |
-| `ant.java.version` | Phiên bản Java mà Ant nhận diện cho JVM chạy Ant | Ant đang chạy trên thế hệ Java nào? |
+| `basedir` | Base directory of the Ant project | Where are relative paths in the project resolved from? |
+| `ant.file` | Location of the buildfile the project is using | Which buildfile is Ant reading? |
+| `ant.version` | Version of Apache Ant currently running | Which version is the current build tool? |
+| `ant.java.version` | Java version detected by Ant for the JVM running Ant | Which Java generation is Ant running on? |
 
-Ví dụ, một project có thể in các giá trị này:
+For example, a project can print these values:
 
 ~~~xml
 <project name="sample-app" default="show-environment">
@@ -28,19 +28,19 @@ Ví dụ, một project có thể in các giá trị này:
 </project>
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ant show-environment
 ~~~
 
-Ant thay thế các biểu thức `${...}` bằng giá trị property trước khi thực hiện task. Giá trị thực tế phụ thuộc vào nơi đặt build file, cách gọi Ant và phiên bản công cụ trên máy.
+Ant substitutes the `${...}` expressions with property values before executing the task. The actual values depend on where the buildfile is placed, how Ant is invoked, and the tool versions on the machine.
 
-## 2. `basedir`: thư mục cơ sở của project
+## 2. `basedir`: the project base directory
 
-`basedir` là thư mục gốc mà Ant dùng để phân giải các đường dẫn tương đối của project. Đây là property quan trọng nhất khi build file tham chiếu đến source, resource, thư viện hoặc thư mục đầu ra.
+`basedir` is the root directory Ant uses to resolve relative paths in the project. This is the most important property when a buildfile references sources, resources, libraries, or output directories.
 
-Có thể chỉ định thư mục cơ sở bằng thuộc tính `basedir` trên thẻ `<project>`:
+You can specify the base directory using the `basedir` attribute on the `<project>` tag:
 
 ~~~xml
 <project name="sample-app"
@@ -56,9 +56,9 @@ Có thể chỉ định thư mục cơ sở bằng thuộc tính `basedir` trên
 </project>
 ~~~
 
-Với `basedir="."`, thư mục hiện tại của project build file là cơ sở. Nếu không khai báo thuộc tính `basedir` trên `<project>`, Ant mặc định dùng thư mục chứa build file làm thư mục cơ sở.
+With `basedir="."`, the directory containing the project buildfile is the base. If the `basedir` attribute is not declared on `<project>`, Ant defaults to using the directory containing the buildfile as the base directory.
 
-Nếu `basedir` là đường dẫn tương đối, Ant phân giải nó tương đối với thư mục chứa build file. Ví dụ cấu trúc:
+If `basedir` is a relative path, Ant resolves it relative to the directory containing the buildfile. Example structure:
 
 ~~~text
 workspace/
@@ -69,7 +69,7 @@ workspace/
 └── shared/
 ~~~
 
-Build file có thể chọn `workspace` làm base directory bằng cách khai báo:
+The buildfile can choose `workspace` as the base directory by declaring:
 
 ~~~xml
 <project name="sample-app" default="show-paths" basedir="..">
@@ -81,11 +81,11 @@ Build file có thể chọn `workspace` làm base directory bằng cách khai b�
 </project>
 ~~~
 
-Trong trường hợp này, `basedir=".."` được tính từ thư mục chứa `project/build.xml`, nên base directory là `workspace`.
+In this case, `basedir=".."` is resolved from the directory containing `project/build.xml`, so the base directory is `workspace`.
 
-### 2.1. `basedir` ảnh hưởng đến đường dẫn tương đối
+### 2.1. How `basedir` affects relative paths
 
-Các thuộc tính và task dùng đường dẫn tương đối thường được phân giải theo project base directory. Ví dụ:
+Attributes and tasks using relative paths are typically resolved against the project base directory. Example:
 
 ~~~xml
 <property name="src.dir" location="src/main/java"/>
@@ -97,27 +97,27 @@ Các thuộc tính và task dùng đường dẫn tương đối thường đư�
 </target>
 ~~~
 
-Nếu base directory là `/workspace/project`, các đường dẫn trên được phân giải thành những vị trí nằm dưới `/workspace/project`, chẳng hạn `/workspace/project/src/main/java` và `/workspace/project/build/classes`.
+If the base directory is `/workspace/project`, the paths above are resolved to locations under `/workspace/project`, such as `/workspace/project/src/main/java` and `/workspace/project/build/classes`.
 
-Thuộc tính `location` của `<property>` phù hợp khi muốn biểu diễn một giá trị như đường dẫn đã được Ant phân giải. Khi dùng `value`, Ant lưu chuỗi giá trị theo cách khai báo; nếu giá trị đó là đường dẫn, việc chuẩn hóa và phân giải có thể không diễn ra như mong muốn. Vì vậy, hãy ưu tiên `location` cho property đại diện cho file hoặc directory.
+The `location` attribute of `<property>` is suitable when you want to represent a value as a path resolved by Ant. When using `value`, Ant stores the string literally as declared; if that value is a path, normalization and resolution may not occur as intended. Therefore, prefer `location` for properties representing files or directories.
 
-### 2.2. Ghi đè base directory khi gọi Ant
+### 2.2. Overriding the base directory when invoking Ant
 
-Project có thể cho phép người chạy cung cấp `basedir` từ command line:
+A project can allow the caller to supply `basedir` from the command line:
 
 ~~~bash
 ant -Dbasedir=/workspace/checkout show-paths
 ~~~
 
-Điều này hữu ích khi cùng một build file được chạy trong nhiều checkout hoặc workspace. Tuy nhiên, việc thay đổi base directory có thể làm mọi đường dẫn tương đối trong build trỏ sang vị trí khác. Chỉ ghi đè khi build file được thiết kế để hỗ trợ cách chạy đó; nếu không, có thể dẫn đến việc Ant đọc nhầm source, ghi output vào sai thư mục hoặc không tìm thấy tài nguyên.
+This is useful when the same buildfile is run across multiple checkouts or workspaces. However, changing the base directory can cause all relative paths in the build to point elsewhere. Only override it when the buildfile is designed to support that invocation style; otherwise, Ant may read the wrong sources, write output to the wrong directory, or fail to find resources.
 
-Không nên đồng nhất `basedir` với thư mục shell đang đứng. Hai thư mục này có thể khác nhau khi gọi Ant bằng `-f` từ một vị trí khác hoặc khi build file khai báo base directory riêng.
+Do not equate `basedir` with the current shell directory. These two directories can differ when invoking Ant with `-f` from another location or when the buildfile declares a custom base directory.
 
-## 3. `ant.file`: vị trí của build file
+## 3. `ant.file`: location of the buildfile
 
-`ant.file` cho biết vị trí của build file được Ant sử dụng cho project hiện tại. Property này hữu ích khi build cần tìm tài nguyên nằm cạnh `build.xml`, in đường dẫn build file trong log hoặc xác định cấu hình theo vị trí của project.
+`ant.file` indicates the location of the buildfile Ant is using for the current project. This property is useful when the build needs to locate resources next to `build.xml`, print the buildfile path in logs, or determine configuration relative to the project's location.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="sample-app" default="show-build-file">
@@ -129,20 +129,20 @@ Ví dụ:
 </project>
 ~~~
 
-Nếu build file nằm ở `/workspace/project/build.xml`, giá trị `ant.file` thường là đường dẫn đã được phân giải tới file đó.
+If the buildfile is at `/workspace/project/build.xml`, the value of `ant.file` is typically the resolved path to that file.
 
-### 3.1. `ant.file` khác `basedir`
+### 3.1. `ant.file` differs from `basedir`
 
-Hai property có liên quan nhưng không giống nhau:
+The two properties are related, but not identical:
 
-| Property | Ví dụ | Đại diện cho |
+| Property | Example | Represents |
 |---|---|---|
-| `ant.file` | `/workspace/project/build.xml` | Một tệp build |
-| `basedir` | `/workspace/project` | Thư mục cơ sở của project |
+| `ant.file` | `/workspace/project/build.xml` | A build file |
+| `basedir` | `/workspace/project` | The project's base directory |
 
-Một build file có thể nằm trong thư mục `build/` nhưng chọn thư mục cha làm `basedir`. Khi đó, `ant.file` trỏ tới tệp build còn `basedir` trỏ tới thư mục khác.
+A buildfile may reside inside a `build/` directory while choosing the parent directory as `basedir`. In that case, `ant.file` points to the build file while `basedir` points to a different directory.
 
-Ví dụ:
+Example:
 
 ~~~text
 workspace/
@@ -153,7 +153,7 @@ workspace/
     └── dist/
 ~~~
 
-Build file:
+Buildfile:
 
 ~~~xml
 <project name="sample-app" default="show-paths" basedir="..">
@@ -164,32 +164,32 @@ Build file:
 </project>
 ~~~
 
-Khi đó, `ant.file` xác định `project/build/build.xml`, còn `basedir` xác định thư mục `project`.
+Here, `ant.file` identifies `project/build/build.xml`, while `basedir` identifies the `project` directory.
 
-### 3.2. Gọi build file bằng `-f`
+### 3.2. Invoking a buildfile with `-f`
 
-Người dùng không cần đứng trong thư mục chứa build file để chạy Ant. Có thể chỉ định file trực tiếp:
+Users do not need to be inside the directory containing the buildfile to run Ant. You can specify the file directly:
 
 ~~~bash
 cd /tmp
 ant -f /workspace/project/build.xml show-build-file
 ~~~
 
-Ant đọc build file tại đường dẫn được truyền bằng `-f`. Nếu project không khai báo `basedir`, thư mục chứa build file là cơ sở mặc định; thư mục shell `/tmp` không tự động trở thành project base directory chỉ vì lệnh được chạy tại đó.
+Ant reads the buildfile at the path passed via `-f`. If the project does not declare `basedir`, the directory containing the buildfile is the default base; the shell directory `/tmp` does not automatically become the project base directory just because the command was run there.
 
-`ant.file` giúp ghi nhận file nào đang được sử dụng, còn `basedir` quyết định cách phân giải đường dẫn tương đối. Khi debug lỗi “không tìm thấy file”, hãy in cả hai thay vì chỉ kiểm tra thư mục hiện tại của terminal.
+`ant.file` records which file is being used, while `basedir` determines how relative paths are resolved. When debugging "file not found" errors, print both instead of checking only the terminal's current directory.
 
-### 3.3. Build nhiều project hoặc build lồng nhau
+### 3.3. Multi-project or nested builds
 
-Một quy trình có thể gọi nhiều build file thông qua task `<ant>` hoặc `<subant>`. Mỗi project có project context và build file riêng. Ant cung cấp các property có định danh project, chẳng hạn `ant.file.<project-name>`, trong ngữ cảnh nhiều project, để phân biệt vị trí build file theo tên project.
+A workflow may invoke multiple buildfiles through the `<ant>` or `<subant>` task. Each project has its own project context and buildfile. Ant provides project-qualified properties, such as `ant.file.<project-name>`, in multi-project contexts to distinguish buildfile locations by project name.
 
-Khi làm việc với build lồng nhau, không nên mặc định rằng một giá trị `ant.file` duy nhất luôn đại diện cho mọi build file trong toàn bộ quy trình. Hãy kiểm tra tên project, property có định danh project và log của từng invocation. Cũng cần phân biệt property được truyền từ project cha với property được Ant thiết lập trong project con.
+When working with nested builds, do not assume a single `ant.file` value always represents every buildfile in the entire workflow. Check the project name, project-qualified properties, and the logs of each invocation. Also distinguish properties passed from the parent project from properties set by Ant in the child project.
 
-## 4. `ant.version`: phiên bản Apache Ant
+## 4. `ant.version`: Apache Ant version
 
-`ant.version` chứa thông tin phiên bản của Apache Ant đang chạy. Nó cho biết công cụ build được cài đặt là bản nào, giúp ghi log môi trường, đối chiếu yêu cầu tương thích của task hoặc plugin, và điều tra khác biệt giữa máy phát triển với CI.
+`ant.version` holds version information for the running Apache Ant instance. It tells you which version of the build tool is installed, helping log the environment, verify task or plugin compatibility requirements, and investigate differences between developer machines and CI.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="show-tool-versions">
@@ -197,21 +197,21 @@ Ví dụ:
 </target>
 ~~~
 
-Giá trị cụ thể phụ thuộc bản Ant được cài trên máy. Có thể xem nhanh bằng:
+The exact value depends on the Ant version installed on the machine. You can quickly check with:
 
 ~~~bash
 ant -version
 ~~~
 
-`ant.version` mô tả phiên bản Ant, không phải phiên bản Java, phiên bản build file hay phiên bản ứng dụng. Nếu máy local dùng một bản Ant mới hơn CI, một task hoặc thuộc tính chỉ có trong bản mới có thể chạy local nhưng thất bại trên agent CI cũ.
+`ant.version` describes the Ant version, not the Java version, buildfile version, or application version. If a local machine uses a newer Ant release than CI, a task or attribute introduced in the newer release may run locally yet fail on an older CI agent.
 
-Khi dự án phụ thuộc vào một task được bổ sung ở một phiên bản Ant nhất định, cần quy định phiên bản Ant tối thiểu trong hướng dẫn phát triển và cấu hình CI. Không nên chỉ kiểm tra `ant.version` bằng so sánh chuỗi tùy tiện: so sánh từ điển có thể cho kết quả sai giữa các chuỗi số phiên bản. Nếu cần ràng buộc phiên bản, dùng cơ chế kiểm tra phiên bản phù hợp của Ant hoặc script kiểm tra version theo từng thành phần số.
+When a project depends on a task added in a specific Ant release, document the minimum Ant version in development guides and CI configuration. Do not check `ant.version` using arbitrary string comparisons alone: lexicographical comparison can produce wrong results across version number strings. If a version constraint is needed, use Ant's built-in version-checking mechanism or a script that compares version numbers component by component.
 
-## 5. `ant.java.version`: phiên bản Java chạy Ant
+## 5. `ant.java.version`: Java version running Ant
 
-`ant.java.version` là property do Ant thiết lập để phản ánh phiên bản Java runtime mà Ant nhận diện cho JVM đang chạy chính nó. Nó hữu ích khi muốn ghi nhận hoặc kiểm tra môi trường Java thực thi Ant.
+`ant.java.version` is a property set by Ant to reflect the Java runtime version Ant detects for the JVM running Ant itself. It is useful when you want to record or verify the Java environment executing Ant.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="show-tool-versions">
@@ -222,43 +222,43 @@ Ví dụ:
 </target>
 ~~~
 
-Trong ví dụ, `ant.java.version` là phiên bản Java theo cách Ant chuẩn hóa/nhận diện. `java.version` là system property của JVM và thường cung cấp chuỗi phiên bản chi tiết hơn, ví dụ có thể bao gồm số bản cập nhật. `java.home` cho biết thư mục runtime được JVM sử dụng.
+In this example, `ant.java.version` is the Java version as normalized/detected by Ant. `java.version` is a JVM system property and usually provides a more detailed version string, for instance including update numbers. `java.home` indicates the runtime directory used by the JVM.
 
-Cần hiểu rõ property này nói về JVM chạy Ant. Nó không trực tiếp cho biết:
+Keep in mind that this property refers to the JVM running Ant. It does not directly tell you:
 
-- JDK nào được gọi nếu task `<javac fork="true">` dùng `executable` riêng.
-- Phiên bản bytecode mà dự án tạo ra.
-- Java runtime mà ứng dụng sẽ dùng khi triển khai.
-- Phiên bản Java của mọi tiến trình con được Ant khởi chạy.
+- Which JDK is invoked if `<javac fork="true">` uses a separate `executable`.
+- Which bytecode version the project produces.
+- Which Java runtime the application will use when deployed.
+- The Java version of every child process launched by Ant.
 
-Ví dụ, Ant có thể chạy trên Java 21 (`ant.java.version` phản ánh Java 21), nhưng target compile fork `/opt/jdk-17/bin/javac`. Khi đó compiler là JDK 17, còn `ant.java.version` vẫn mô tả JVM của Ant. Nếu target test cũng fork một JVM khác, runtime test cần được kiểm tra riêng.
+For example, Ant might run on Java 21 (`ant.java.version` reflects Java 21), while the compile target forks `/opt/jdk-17/bin/javac`. In that case, the compiler is JDK 17, while `ant.java.version` still describes Ant's JVM. If the test target also forks a different JVM, the test runtime must be checked separately.
 
-## 6. Phân biệt property của Ant với system property và environment variable
+## 6. Distinguishing Ant properties from system properties and environment variables
 
-Ngoài bốn property trên, Ant còn có thể truy cập system property của JVM và biến môi trường khi nạp chúng. Không nên nhầm các nhóm này.
+In addition to the four properties above, Ant can access JVM system properties and environment variables when loaded. Do not confuse these groups.
 
-| Nhóm | Ví dụ | Nguồn giá trị |
+| Group | Example | Value source |
 |---|---|---|
-| Property Ant tự cung cấp | `basedir`, `ant.file`, `ant.version`, `ant.java.version` | Ant và project context |
-| System property của JVM | `java.version`, `java.home`, `os.name`, `user.dir` | JVM chạy Ant |
-| Environment variable | `JAVA_HOME`, `PATH`, `ANT_HOME` | Môi trường tiến trình của hệ điều hành |
-| Property dự án | `build.dir`, `release.version`, `src.dir` | `build.xml`, property file hoặc command line |
+| Ant-provided properties | `basedir`, `ant.file`, `ant.version`, `ant.java.version` | Ant and project context |
+| JVM system properties | `java.version`, `java.home`, `os.name`, `user.dir` | The JVM running Ant |
+| Environment variables | `JAVA_HOME`, `PATH`, `ANT_HOME` | Operating system process environment |
+| Project properties | `build.dir`, `release.version`, `src.dir` | `build.xml`, property files, or command line |
 
-Có thể nạp biến môi trường thành property bằng task:
+You can load environment variables into properties using the task:
 
 ~~~xml
 <property environment="env"/>
 ~~~
 
-Sau đó truy cập như `${env.JAVA_HOME}` hoặc `${env.PATH}`. Nếu không nạp environment vào prefix `env`, không nên mặc định rằng mọi biến môi trường đều có thể được tham chiếu dưới đúng tên biến trong build file.
+Then access them such as `${env.JAVA_HOME}` or `${env.PATH}`. Without loading the environment under the `env` prefix, do not assume every environment variable can be referenced directly by its exact variable name in the buildfile.
 
-System properties của JVM được Ant cung cấp như property, ví dụ `${java.version}`. Tuy vậy, `java.version` và `ant.java.version` có mục đích khác nhau: một bên là system property nguyên bản, bên kia là phiên bản Java mà Ant nhận diện.
+JVM system properties are exposed by Ant as properties, such as `${java.version}`. Even so, `java.version` and `ant.java.version` serve different purposes: one is the raw system property, while the other is the Java version detected by Ant.
 
-## 7. Property có sẵn được dùng ở thời điểm nào?
+## 7. When are built-in properties available?
 
-Ant thiết lập project context và các property môi trường trong quá trình khởi tạo project, trước khi thực hiện các top-level tasks và target. Vì vậy, có thể tham chiếu các property này ngay trong task `<echo>` ở cấp project hoặc bên trong target.
+Ant sets up the project context and environment properties during project initialization, before executing top-level tasks and targets. Therefore, you can reference these properties right inside a project-level `<echo>` task or inside targets.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="sample-app" default="compile">
@@ -274,28 +274,28 @@ Ví dụ:
 </project>
 ~~~
 
-Task cấp project trong ví dụ chạy trước target. Những giá trị này đã sẵn sàng để mở rộng khi Ant thực hiện task. Cách dùng này phù hợp để log thông tin môi trường ngay đầu build, giúp CI lưu dấu vết về công cụ và đường dẫn đang sử dụng.
+Project-level tasks in the example run before targets. These values are ready for expansion when Ant executes the tasks. This usage is suitable for logging environment information at the start of a build, helping CI keep a trace of the tools and paths in use.
 
-## 8. Quy tắc property của Ant và việc ghi đè
+## 8. Ant property rules and overriding
 
-Property của Ant có tính chất immutable theo cơ chế thông thường: sau khi một property đã được đặt, task `<property>` tiếp theo không ghi đè giá trị đó. Điều này giúp cấu hình có tính dự đoán, nhưng cũng khiến thứ tự nạp property quan trọng.
+Ant properties are immutable under standard mechanisms: once a property has been set, a subsequent `<property>` task does not overwrite that value. This makes configuration predictable, though it also makes property loading order important.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <property file="build.properties"/>
 <property name="build.dir" location="build"/>
 ~~~
 
-Property file được nạp trước; `build.dir` trong file có thể cung cấp giá trị. Giá trị khai báo sau chỉ đóng vai trò mặc định nếu property chưa tồn tại.
+The property file is loaded first; `build.dir` in the file can supply the value. The value declared afterward only acts as a default if the property does not already exist.
 
-Các property hệ thống do Ant/JVM cung cấp cũng không nên bị thay thế bằng một khai báo trùng tên. Đặc biệt, tránh khai báo property dự án có tên `ant.version`, `ant.file` hoặc `ant.java.version` để biểu diễn một ý nghĩa khác. Điều đó làm log và điều kiện build trở nên khó hiểu.
+System properties provided by Ant/JVM should likewise not be replaced with a same-named declaration. In particular, avoid declaring project properties named `ant.version`, `ant.file`, or `ant.java.version` to represent a different meaning. Doing so makes build logs and conditions confusing.
 
-`basedir` có cơ chế đặc biệt gắn với thuộc tính của `<project>` và có thể được truyền từ command line trong cấu hình Ant. Nếu muốn thay đổi base directory, hãy dùng cơ chế được hỗ trợ một cách tường minh và kiểm tra các đường dẫn được phân giải; không cố gắng ghi đè nó bằng một `<property>` thông thường ở giữa build.
+`basedir` has a special mechanism tied to the `<project>` attribute and can be passed from the command line in Ant configuration. If you want to change the base directory, use the supported mechanism explicitly and verify the resolved paths; do not attempt to overwrite it with a standard `<property>` mid-build.
 
-## 9. Ví dụ ghi nhận môi trường build
+## 9. Example of logging the build environment
 
-Một target `environment-info` có thể tổng hợp các property quan trọng:
+An `environment-info` target can summarize the key properties:
 
 ~~~xml
 <project name="sample-app" default="environment-info">
@@ -319,49 +319,49 @@ Một target `environment-info` có thể tổng hợp các property quan trọn
 </project>
 ~~~
 
-`ant.project.name` là một property có sẵn khác của Ant, được đưa vào ví dụ để log nhận diện project. Nếu môi trường không có `JAVA_HOME` hoặc `ANT_HOME`, giá trị tương ứng có thể rỗng; log cần được diễn giải theo cấu hình thực tế.
+`ant.project.name` is another built-in Ant property, included in the example to log project identification. If the environment does not define `JAVA_HOME` or `ANT_HOME`, the corresponding values may be empty; logs should be interpreted according to the actual configuration.
 
-Có thể gọi target này trong CI trước compile để log môi trường:
+You can invoke this target in CI before compiling to log the environment:
 
 ~~~bash
 ant environment-info
 ant clean compile
 ~~~
 
-Khi so sánh log giữa local và CI, hãy chú ý cả vị trí build file, base directory, phiên bản Ant và Java runtime. Hai agent có thể cùng dùng Ant version nhưng khác JDK, hoặc cùng dùng JDK nhưng build file được gọi từ workspace khác.
+When comparing logs between local and CI, pay attention to the buildfile location, base directory, Ant version, and Java runtime. Two agents may share the same Ant version yet use different JDKs, or share the same JDK yet invoke the buildfile from different workspaces.
 
-## 10. Các lỗi thường gặp khi dùng property có sẵn
+## 10. Common errors when using built-in properties
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Đường dẫn source bị lệch | Hiểu nhầm `basedir` là thư mục terminal hiện tại | In `${basedir}` và `${ant.file}`, kiểm tra `basedir` trên `<project>` |
-| Không tìm thấy build file phụ | Dựa vào `basedir` để tìm chính build file | Dùng `${ant.file}` để xác định file build, sau đó tính đường dẫn liên quan |
-| Local chạy nhưng CI báo thiếu task | Ant version khác nhau | In `${ant.version}` và thống nhất phiên bản Ant |
-| Điều kiện Java cho kết quả ngoài dự kiến | Dùng `ant.java.version` như chuỗi phiên bản đầy đủ hoặc nhầm với compiler JDK | In thêm `${java.version}` và xác định compiler riêng nếu có fork |
-| Compiler fork dùng JDK khác với Ant | `ant.java.version` chỉ mô tả JVM của Ant | Kiểm tra thuộc tính `executable` và chạy `javac -version` ở đúng đường dẫn |
-| Property không đổi dù khai báo lại | Property đã được thiết lập trước đó | Kiểm tra thứ tự nạp file, command line và quy tắc first value wins |
-| Build con tham chiếu nhầm build file | Giả định `ant.file` luôn là file của project mong muốn | Kiểm tra project context và property `ant.file.<project-name>` khi có nhiều project |
+| Source paths are skewed | Misunderstood `basedir` as the current terminal directory | Print `${basedir}` and `${ant.file}`, check `basedir` on `<project>` |
+| Auxiliary buildfile not found | Relied on `basedir` to locate the buildfile itself | Use `${ant.file}` to locate the build file, then compute relative paths from it |
+| Works locally, but CI reports missing task | Different Ant versions | Print `${ant.version}` and align Ant versions |
+| Java condition gives unexpected results | Treated `ant.java.version` as a full version string or confused it with compiler JDK | Also print `${java.version}` and inspect the compiler separately if forked |
+| Forked compiler uses a different JDK than Ant | `ant.java.version` only describes Ant's JVM | Check the `executable` attribute and run `javac -version` on that exact path |
+| Property does not change despite redeclaration | Property was already set earlier | Check file loading order, command line, and the first-value-wins rule |
+| Sub-build references wrong buildfile | Assumed `ant.file` is always the desired project's file | Check project context and `ant.file.<project-name>` properties when multiple projects exist |
 
-## 11. Cách kiểm tra nhanh khi debug
+## 11. Quick debugging checklist
 
-Khi gặp lỗi liên quan đến đường dẫn hoặc phiên bản công cụ, có thể thực hiện theo thứ tự:
+When encountering errors related to paths or tool versions, check in this order:
 
-1. In `${basedir}` để xác nhận base directory.
-2. In `${ant.file}` để xác nhận build file đang chạy.
-3. In `${ant.version}` để xác nhận phiên bản Ant.
-4. In `${ant.java.version}`, `${java.version}` và `${java.home}` để nhận diện JVM chạy Ant.
-5. Nếu có compiler fork, in property chứa đường dẫn `executable` và kiểm tra `javac -version` bằng chính executable đó.
-6. Nếu cần biết Ant nhận các property nào, chạy `ant -diagnostics` và xem log `-verbose` khi target thực thi.
+1. Print `${basedir}` to confirm the base directory.
+2. Print `${ant.file}` to confirm which buildfile is running.
+3. Print `${ant.version}` to confirm the Ant version.
+4. Print `${ant.java.version}`, `${java.version}`, and `${java.home}` to identify the JVM running Ant.
+5. If using a forked compiler, print the property holding the `executable` path and check `javac -version` using that exact executable.
+6. If you need to know which properties Ant received, run `ant -diagnostics` and check `-verbose` logs during target execution.
 
-Lệnh thường dùng:
+Commonly used commands:
 
 ~~~bash
 ant -diagnostics
 ant -verbose environment-info
 ~~~
 
-Các giá trị được in ra nên được xem là bằng chứng về project/runtime hiện tại. Không suy luận phiên bản compiler từ `ant.java.version` nếu build có fork compiler, và không suy luận base directory từ vị trí terminal.
+The printed values should be treated as evidence of the current project/runtime. Do not infer the compiler version from `ant.java.version` if the build forks the compiler, and do not infer the base directory from the terminal's working directory.
 
-## Kết luận
+## Conclusion
 
-`basedir` xác định thư mục cơ sở để Ant phân giải đường dẫn tương đối; `ant.file` xác định build file đang được sử dụng; `ant.version` nhận diện phiên bản Apache Ant; `ant.java.version` phản ánh phiên bản Java của JVM chạy Ant. Bốn property này giúp build file tự mô tả project và môi trường thực thi. Khi debug, hãy in chúng cùng `java.version` và `java.home`; nếu compiler được fork riêng, kiểm tra thêm executable của `javac` vì property runtime của Ant không đại diện cho mọi tiến trình Java trong build.
+`basedir` specifies the base directory Ant uses to resolve relative paths; `ant.file` identifies the buildfile being used; `ant.version` identifies the Apache Ant version; `ant.java.version` reflects the Java version of the JVM running Ant. These four properties allow a buildfile to describe its project and execution environment. When debugging, print them alongside `java.version` and `java.home`; if the compiler is forked separately, also inspect the `javac` executable because Ant's runtime properties do not represent every Java process in the build.

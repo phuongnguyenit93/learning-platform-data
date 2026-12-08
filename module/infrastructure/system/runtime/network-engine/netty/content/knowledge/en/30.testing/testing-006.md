@@ -1,46 +1,46 @@
-# Kiểm thử kết quả Future, lỗi ghi và đóng Channel
+# Testing Future Results, Write Failures, and Channel Close
 
-Trong Netty, các thao tác mạng như kết nối, ghi dữ liệu và đóng kết nối thường hoàn tất bất đồng bộ. Lệnh gọi trả về một ChannelFuture để ứng dụng biết thao tác đã hoàn tất hay chưa, thành công hay thất bại, và nguyên nhân lỗi là gì. Nếu chỉ gọi `writeAndFlush()` rồi bỏ qua Future, chương trình có thể âm thầm bỏ lỡ lỗi ghi, tiếp tục gửi dữ liệu trên một kết nối đã hỏng hoặc giải phóng tài nguyên sai thời điểm.
+In Netty, network operations such as connecting, writing data, and closing connections usually complete asynchronously. Calls return a ChannelFuture so the application knows whether the operation has finished, whether it succeeded or failed, and what caused an error. Simply calling `writeAndFlush()` and ignoring the Future can cause a program to silently miss write errors, continue sending data over a broken connection, or release resources at the wrong time.
 
-Bài học này tập trung vào ba việc: quan sát kết quả của thao tác ghi, kiểm thử nhánh lỗi và xác nhận vòng đời đóng Channel. Các ví dụ dùng Java, Netty và JUnit 5; phần kiểm thử pipeline dùng EmbeddedChannel để không cần mở socket thật.
+This lesson focuses on three tasks: observing write operation outcomes, testing failure branches, and verifying the Channel close lifecycle. The examples use Java, Netty, and JUnit 5; the pipeline tests use EmbeddedChannel so no real sockets need to be opened.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ChannelFuture, ChannelPromise, thao tác ghi và sự kiện đóng Channel.
-- Đăng ký listener để xử lý kết quả ghi thành công hoặc thất bại.
-- Đọc nguyên nhân lỗi qua `cause()` và chọn chính sách xử lý phù hợp.
-- Phân biệt Future của lệnh `close()` với `closeFuture()` theo dõi thời điểm Channel đóng.
-- Dùng EmbeddedChannel để kiểm thử ghi thành công, ghi thất bại và đóng Channel.
-- Tránh chặn EventLoop khi chờ Future, đồng thời kiểm tra việc giải phóng ByteBuf đúng cách.
+- Distinguish ChannelFuture, ChannelPromise, write operations, and Channel close events.
+- Register listeners to handle successful or failed write outcomes.
+- Inspect error causes via `cause()` and choose an appropriate handling policy.
+- Distinguish the Future returned by `close()` from `closeFuture()`, which tracks when the Channel actually closes.
+- Use EmbeddedChannel to test successful writes, failed writes, and Channel closing.
+- Avoid blocking the EventLoop when awaiting Futures, while verifying proper ByteBuf release.
 
-Chủ đề này nằm trong phần kiểm thử của module Netty. Nó bổ sung cho việc xây dựng client/server bất đồng bộ, tổ chức ChannelPipeline, xử lý ByteBuf và kiểm soát luồng ghi khi Channel không còn khả năng nhận thêm dữ liệu.
+This topic belongs to the testing section of the Netty module. It complements building asynchronous clients/servers, structuring ChannelPipelines, handling ByteBufs, and controlling write flow when a Channel is no longer able to accept more data.
 
-## 2. ChannelFuture biểu diễn điều gì?
+## 2. What does ChannelFuture represent?
 
-Một lời gọi như `connect()`, `writeAndFlush()` hoặc `close()` không nhất thiết hoàn tất ngay tại thời điểm phương thức trả về. Netty trả về ChannelFuture gắn với Channel để thông báo kết quả sau đó.
+Calls such as `connect()`, `writeAndFlush()`, or `close()` do not necessarily complete immediately when the method returns. Netty returns a ChannelFuture bound to the Channel to report the result later.
 
-Các trạng thái thường cần kiểm tra:
+Commonly checked states and methods:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `isDone()` | Thao tác đã kết thúc, dù thành công hay thất bại |
-| `isSuccess()` | Thao tác đã kết thúc thành công |
-| `cause()` | Nguyên nhân nếu thao tác thất bại; thường là `null` khi thành công hoặc chưa hoàn tất |
-| `addListener(...)` | Đăng ký callback để xử lý khi Future hoàn tất |
-| `await(...)` | Chờ có giới hạn thời gian; không tự ném nguyên nhân lỗi của Future |
-| `sync()` | Chờ hoàn tất và ném lại nguyên nhân nếu thao tác thất bại |
+| `isDone()` | The operation has finished, whether successfully or with failure |
+| `isSuccess()` | The operation finished successfully |
+| `cause()` | The failure cause if the operation failed; typically `null` if succeeded or incomplete |
+| `addListener(...)` | Registers a callback to run when the Future completes |
+| `await(...)` | Waits with a time limit; does not rethrow the Future's failure cause |
+| `sync()` | Waits for completion and rethrows the cause if the operation failed |
 
-Không nên suy luận thành công chỉ từ `isDone()`: một Future thất bại cũng đã hoàn tất. Mẫu kiểm tra cơ bản là chờ Future hoàn tất, sau đó phân nhánh theo `isSuccess()` và đọc `cause()` nếu cần.
+Do not infer success from `isDone()` alone: a failed Future is also done. The standard checking pattern is waiting for the Future to finish, then branching on `isSuccess()` and inspecting `cause()` if needed.
 
-### 2.1. ChannelFuture và ChannelPromise
+### 2.1. ChannelFuture and ChannelPromise
 
-**ChannelFuture** là giao diện quan sát kết quả của một thao tác bất đồng bộ. Phần lớn mã ứng dụng nhận Future từ các phương thức của Channel rồi đăng ký listener.
+**ChannelFuture** is the read-only interface for observing the result of an asynchronous operation. Most application code receives a Future from Channel methods and registers listeners.
 
-**ChannelPromise** là dạng Future có thể được hoàn tất bởi thành phần thực hiện thao tác. Nó thường xuất hiện trong các phương thức của handler, chẳng hạn phương thức `write(...)` của một ChannelOutboundHandler. Handler chuyển thông điệp tiếp xuống pipeline và chuyển tiếp Promise; hoặc nếu tự xử lý thông điệp, handler phải hoàn tất Promise thành công hay thất bại.
+**ChannelPromise** is a writable Future that can be completed by the component performing the operation. It commonly appears in handler methods such as `write(...)` on a ChannelOutboundHandler. The handler either forwards the message down the pipeline along with the Promise, or, if handling the message itself, completes the Promise with success or failure.
 
-Ví dụ một outbound handler chuyển tiếp thao tác:
+Example of an outbound handler forwarding the operation:
 
 ~~~java
 @Override
@@ -52,7 +52,7 @@ public void write(
 }
 ~~~
 
-Khi handler không chuyển tiếp thao tác mà tự quyết định thất bại, nó phải giải phóng thông điệp nếu đang sở hữu thông điệp đó và hoàn tất Promise:
+When a handler does not forward the operation and instead decides to fail it, it must release the message if it owns it and complete the Promise:
 
 ~~~java
 @Override
@@ -61,130 +61,130 @@ public void write(
         Object msg,
         ChannelPromise promise) {
     ReferenceCountUtil.release(msg);
-    promise.tryFailure(new IOException("Không thể ghi thông điệp"));
+    promise.tryFailure(new IOException("Unable to write message"));
 }
 ~~~
 
-`tryFailure(...)` hữu ích khi muốn thử hoàn tất Promise mà không ném lỗi nếu Promise đã được hoàn tất trước đó. Trong handler thực tế, cần bảo đảm mỗi đường xử lý đều chuyển tiếp hoặc kết thúc Promise, tránh để Future ở trạng thái chờ vô hạn.
+`tryFailure(...)` is useful when attempting to fail a Promise without throwing if it has already been completed. In real handlers, ensure every execution path forwards or completes the Promise so Futures never hang indefinitely.
 
-### 2.2. Ghi và flush
+### 2.2. Writing and flushing
 
-`write(msg)` đưa thông điệp vào luồng ghi outbound. Thao tác này có thể chưa được đẩy đi cho tới khi pipeline gọi `flush()`. `writeAndFlush(msg)` kết hợp hai bước, nên thường phù hợp với ví dụ gửi một thông điệp độc lập.
+`write(msg)` places a message into the outbound write stream. It may not be pushed out until the pipeline calls `flush()`. `writeAndFlush(msg)` combines both steps, making it convenient for sending standalone messages.
 
 ~~~java
 ChannelFuture future = channel.writeAndFlush(message);
 ~~~
 
-Future được trả về là kết quả của thao tác ghi ở phía local. Khi Future thành công, điều đó không chứng minh ứng dụng ở đầu bên kia đã nhận, giải mã hoặc xử lý thông điệp. Với TCP, dữ liệu có thể mới được hệ điều hành chấp nhận vào bộ đệm gửi. Với UDP, kết quả gửi local cũng không xác nhận datagram đã đến đích.
+The returned Future reflects the outcome of the local write operation. A successful Future does not prove that the remote application received, decoded, or processed the message. Over TCP, the data may have only been accepted into the OS send buffer. Over UDP, local send completion likewise does not confirm the datagram reached its destination.
 
-Nếu nghiệp vụ cần biết đầu bên kia đã xử lý thông điệp, giao thức ứng dụng phải có xác nhận riêng, chẳng hạn ACK mang message ID hoặc một phản hồi tương ứng. Không dùng trạng thái thành công của write Future làm xác nhận nghiệp vụ.
+If business logic needs confirmation that the remote peer processed the message, the application protocol must provide explicit acknowledgment—such as an ACK carrying a message ID or a matching response. Never treat a successful write Future as a business acknowledgment.
 
-## 3. Xử lý kết quả ghi trong ứng dụng
+## 3. Handling write results in applications
 
-Listener là cách phù hợp để xử lý thao tác bất đồng bộ. Đăng ký listener ngay sau khi gọi thao tác để cả trường hợp Future hoàn tất rất nhanh cũng được xử lý.
+Listeners are the right way to handle asynchronous operations. Register the listener immediately after calling the operation so even very fast completions are handled.
 
 ~~~java
 ChannelFuture future = channel.writeAndFlush(message);
 
 future.addListener((ChannelFutureListener) result -> {
     if (result.isSuccess()) {
-        log.debug("Ghi thành công trên channel {}", result.channel().id());
+        log.debug("Write succeeded on channel {}", result.channel().id());
         return;
     }
 
     Throwable cause = result.cause();
     log.warn(
-        "Ghi thất bại trên channel {}",
+        "Write failed on channel {}",
         result.channel().id(),
         cause
     );
 
-    // Áp dụng chính sách lỗi của ứng dụng tại đây.
+    // Apply the application's error policy here.
 });
 ~~~
 
-Đoạn mã giả định ứng dụng đã cấu hình logger. Trong listener, nên ghi lại thông tin đủ để truy vết như Channel ID, địa chỉ remote, message ID và nguyên nhân lỗi. Tránh ghi nội dung nhạy cảm của thông điệp vào log.
+The snippet assumes the application has a configured logger. In the listener, log enough context for tracing—such as Channel ID, remote address, message ID, and error cause. Avoid logging sensitive message contents.
 
-### 3.1. Các nguyên nhân ghi thất bại
+### 3.1. Causes of write failures
 
-Một số tình huống thường gặp:
+Common scenarios include:
 
-- Channel đã đóng trước khi thao tác ghi được thực hiện.
-- Kết nối TCP bị reset hoặc socket gặp lỗi I/O.
-- Handler trong pipeline từ chối thông điệp hoặc ném exception.
-- Lỗi mã hóa, kiểm tra dữ liệu hoặc chuyển đổi thông điệp trong outbound pipeline.
-- Transport không thể tiếp tục ghi dữ liệu.
+- The Channel was already closed before the write ran.
+- The TCP connection was reset or the socket encountered an I/O error.
+- A pipeline handler rejected the message or threw an exception.
+- An encoding, validation, or message transformation error occurred in the outbound pipeline.
+- The transport could no longer write data.
 
-Ứng dụng cần dựa vào nguyên nhân và trạng thái phiên để chọn hành động. Có thể loại bỏ thông điệp, đánh dấu phiên lỗi, thử lại theo chính sách có giới hạn hoặc đóng Channel. Không nên tự động retry mọi lỗi: retry có thể gửi trùng dữ liệu nếu giao thức không có cơ chế idempotency hoặc message ID.
+The application should decide what to do based on the cause and session state. It may drop the message, mark the session failed, retry under a bounded policy, or close the Channel. Never blindly retry every failure: retries can produce duplicate messages if the protocol lacks idempotency or message IDs.
 
-### 3.2. Khi nào nên đóng Channel?
+### 3.2. When should the Channel be closed?
 
-Netty cung cấp listener dựng sẵn để đóng Channel khi một Future thất bại:
+Netty provides a built-in listener to close the Channel when a Future fails:
 
 ~~~java
 channel.writeAndFlush(message)
        .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
 ~~~
 
-Đây là lựa chọn ngắn gọn khi chính sách của ứng dụng quy định rằng lỗi của thao tác này làm kết nối không còn sử dụng được. Nếu cần ghi log, cập nhật trạng thái phiên hoặc phân loại lỗi, hãy dùng listener riêng và thực hiện quyết định đóng Channel một cách tường minh.
+This is a concise option when application policy dictates that a failure on this operation renders the connection unusable. If you need to log, update session state, or classify errors, use a custom listener and close the Channel explicitly.
 
-Không phải mọi lỗi ghi đều bắt buộc phải đóng kết nối. Ví dụ, một handler có thể từ chối một thông điệp sai định dạng trước khi dữ liệu được đưa tới transport, trong khi Channel vẫn còn dùng được. Chính sách phải phù hợp với giao thức và vị trí phát sinh lỗi.
+Not every write failure requires closing the connection. For example, a handler may reject a malformed message before any bytes hit the transport while the Channel itself remains usable. The policy must match the protocol and the stage where the failure occurred.
 
-### 3.3. Listener chạy trên EventLoop
+### 3.3. Listeners execute on the EventLoop
 
-Listener của ChannelFuture thường được thực thi bởi EventExecutor gắn với Channel, thông thường là EventLoop của Channel đó. Vì vậy, callback cần ngắn và không chặn:
+ChannelFuture listeners are normally executed by the EventExecutor attached to the Channel, usually that Channel's EventLoop. Therefore, callbacks must be short and non-blocking:
 
-- Không gọi `sync()` hoặc `await()` để chờ một thao tác khác ngay trong EventLoop.
-- Không thực hiện truy cập mạng đồng bộ, đọc file lớn hoặc xử lý CPU nặng trong callback.
-- Không dùng `Thread.sleep()` để trì hoãn xử lý.
-- Nếu cần xử lý nặng, chuyển công việc sang executor phù hợp; khi quay lại ghi Channel, vẫn giữ thứ tự thông điệp và trạng thái phiên một cách có chủ đích.
+- Do not call `sync()` or `await()` to wait on another operation inside the EventLoop.
+- Do not perform synchronous network calls, large file reads, or heavy CPU processing inside the callback.
+- Do not use `Thread.sleep()` to delay processing.
+- If heavy work is needed, offload it to an appropriate executor; when returning to write to the Channel, intentionally preserve message ordering and session state.
 
-Việc chờ Future trên EventLoop có thể làm chính EventLoop không thể xử lý I/O cần thiết để Future hoàn tất. Kết quả có thể là deadlock hoặc làm chậm tất cả Channel đang dùng chung EventLoop.
+Waiting on a Future on the EventLoop can prevent that very EventLoop from performing the I/O required for the Future to complete. The result can be a deadlock or stalling every Channel sharing that EventLoop.
 
-## 4. Kiểm thử đóng Channel
+## 4. Testing Channel close
 
-Cần phân biệt hai API có tên gần giống nhau:
+Distinguish two similarly named APIs:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `channel.close()` | Yêu cầu đóng Channel và trả về Future của thao tác đóng |
-| `channel.closeFuture()` | Trả về Future được hoàn tất khi Channel thực sự đã đóng |
+| `channel.close()` | Requests closing the Channel and returns the Future for the close operation |
+| `channel.closeFuture()` | Returns the Future that completes when the Channel has actually closed |
 
-Có thể đăng ký listener trên `closeFuture()` ngay sau khi tạo Channel để theo dõi toàn bộ vòng đời của nó:
+You can register a listener on `closeFuture()` right after creating a Channel to track its entire lifecycle:
 
 ~~~java
 channel.closeFuture().addListener(closed -> {
-    log.info("Channel {} đã đóng", channel.id());
+    log.info("Channel {} closed", channel.id());
 });
 ~~~
 
-Để chủ động đóng và kiểm tra kết quả của lệnh đóng:
+To actively close and inspect the outcome of the close request:
 
 ~~~java
 ChannelFuture closeResult = channel.close();
 
 closeResult.addListener(result -> {
     if (result.isSuccess()) {
-        log.debug("Yêu cầu đóng Channel đã hoàn tất");
+        log.debug("Channel close request completed");
     } else {
-        log.warn("Đóng Channel thất bại", result.cause());
+        log.warn("Failed to close Channel", result.cause());
     }
 });
 ~~~
 
-`closeFuture()` hữu ích khi nhiều thành phần cần biết thời điểm kết nối kết thúc, ví dụ để dọn trạng thái phiên hoặc hủy công việc gắn với Channel. Listener có thể được đăng ký trước hoặc sau khi Channel đóng; nếu Future đã hoàn tất, listener vẫn được thông báo theo cơ chế của Netty.
+`closeFuture()` is useful when multiple components need to know when a connection ends—for example, to clean up session state or cancel work tied to the Channel. Listeners can be registered before or after the Channel closes; if the Future is already complete, Netty still notifies the listener.
 
-Không nên gọi `closeFuture().sync()` bên trong handler hoặc listener đang chạy trên EventLoop. Trong mã ứng dụng bất đồng bộ, hãy đăng ký listener. Trong test, chỉ chờ từ luồng test với thời hạn rõ ràng.
+Never call `closeFuture().sync()` inside a handler or listener running on the EventLoop. In asynchronous application code, register a listener. In tests, wait only from the test thread with an explicit timeout.
 
-## 5. Kiểm thử với EmbeddedChannel
+## 5. Testing with EmbeddedChannel
 
-`EmbeddedChannel` cung cấp một Channel chạy trong môi trường nhúng, cho phép đưa thông điệp qua pipeline và kiểm tra kết quả mà không cần dựng server hoặc mở cổng mạng thật. Nó phù hợp để kiểm thử logic handler, Future và quản lý tài nguyên ở mức pipeline.
+`EmbeddedChannel` provides an embedded in-memory Channel that lets you push messages through the pipeline and check outcomes without starting a server or opening real network ports. It is well-suited for testing handler logic, Futures, and resource management at the pipeline level.
 
-EmbeddedChannel không mô phỏng đầy đủ lỗi của hệ điều hành, TCP, UDP hoặc mạng thực. Các tình huống như reset kết nối từ peer, timeout trên mạng và hành vi TLS ở transport thật cần kiểm thử tích hợp bổ sung.
+`EmbeddedChannel` does not fully simulate OS, TCP, UDP, or real network errors. Scenarios such as peer connection resets, network timeouts, and TLS behavior over real transport require complementary integration tests.
 
-### 5.1. Kiểm thử ghi thành công
+### 5.1. Testing a successful write
 
-Khi ghi thành công, Future phải hoàn tất với `isSuccess() == true`. Thông điệp outbound có thể được lấy ra khỏi EmbeddedChannel để xác nhận nội dung.
+When a write succeeds, the Future must complete with `isSuccess() == true`. Outbound messages can be pulled from `EmbeddedChannel` to assert their contents.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -226,11 +226,11 @@ class ChannelFutureTest {
 }
 ~~~
 
-Test lấy ByteBuf ra khỏi outbound queue nên test chịu trách nhiệm giải phóng buffer đó. `finishAndReleaseAll()` dọn các thông điệp còn lại trong EmbeddedChannel và kết thúc Channel, giúp test không để sót tài nguyên tham chiếu.
+Because the test retrieves the `ByteBuf` from the outbound queue, the test is responsible for releasing that buffer. `finishAndReleaseAll()` cleans up remaining messages in `EmbeddedChannel` and closes the Channel so the test leaves no reference-counted leaks.
 
-### 5.2. Tạo outbound handler để mô phỏng lỗi ghi
+### 5.2. Creating an outbound handler to simulate write failures
 
-Muốn kiểm thử nhánh thất bại một cách ổn định, có thể đặt một outbound handler chủ động thất bại Promise. Handler dưới đây tiêu thụ thông điệp, giải phóng nó và đánh dấu Promise thất bại.
+To test failure paths deterministically, install an outbound handler that explicitly fails the Promise. The handler below consumes the message, releases it, and marks the Promise as failed.
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -248,14 +248,14 @@ final class FailingOutboundHandler extends ChannelOutboundHandlerAdapter {
             Object msg,
             ChannelPromise promise) {
         ReferenceCountUtil.release(msg);
-        promise.tryFailure(new IOException("Lỗi ghi được mô phỏng"));
+        promise.tryFailure(new IOException("Simulated write failure"));
     }
 }
 ~~~
 
-Handler này không gọi `ctx.write(...)`, vì nó chủ động kết thúc thao tác. Do đó, nó phải giải phóng thông điệp mà nó đã nhận quyền sở hữu. Nếu handler chuyển tiếp thông điệp bằng `ctx.write(msg, promise)`, nó không được giải phóng thông điệp đó tại chỗ.
+This handler does not call `ctx.write(...)` because it terminates the operation itself. Therefore, it must release the message it took ownership of. If a handler forwards the message via `ctx.write(msg, promise)`, it must not release that message locally.
 
-### 5.3. Kiểm thử Future thất bại và nguyên nhân
+### 5.3. Testing a failed Future and its cause
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -285,7 +285,7 @@ class FailedWriteTest {
             assertNotNull(future.cause());
             assertTrue(future.cause() instanceof IOException);
             assertEquals(
-                "Lỗi ghi được mô phỏng",
+                "Simulated write failure",
                 future.cause().getMessage()
             );
         } finally {
@@ -295,11 +295,11 @@ class FailedWriteTest {
 }
 ~~~
 
-Test này xác nhận ba điều riêng biệt: thao tác đã hoàn tất, thao tác thất bại và Future giữ nguyên nhân lỗi. Chỉ kiểm tra `isDone()` sẽ không phát hiện được khác biệt giữa thành công và thất bại.
+This test verifies three separate facts: the operation finished, it failed, and the Future preserved the failure cause. Checking `isDone()` alone would miss the difference between success and failure.
 
-### 5.4. Kiểm thử đóng Channel
+### 5.4. Testing Channel close
 
-Có thể theo dõi `closeFuture()` và kiểm tra Future của lệnh `close()`:
+You can observe `closeFuture()` and inspect the Future returned by `close()`:
 
 ~~~java
 import io.netty.channel.ChannelFuture;
@@ -337,11 +337,11 @@ class ChannelCloseTest {
 }
 ~~~
 
-Test xác nhận yêu cầu đóng đã hoàn tất, `closeFuture()` đã được thông báo và Channel không còn mở. Trong ứng dụng thật, có thể dùng listener trên `closeFuture()` để dọn tài nguyên phiên; test nhúng giúp xác minh logic đăng ký listener và phản ứng khi Channel kết thúc.
+The test verifies that the close request completed, `closeFuture()` was notified, and the Channel is no longer open. In real applications, `closeFuture()` listeners clean up session resources; embedded tests verify listener registration and reaction logic when the Channel terminates.
 
-### 5.5. Kiểm thử ghi sau khi Channel đã đóng
+### 5.5. Testing writing after the Channel has closed
 
-Một trường hợp cần kiểm tra khác là ứng dụng cố ghi sau khi Channel đóng. Future phải báo thất bại và thông điệp cần được giải phóng theo quy tắc sở hữu của Netty.
+Another essential test case is attempting to write after the Channel closes. The Future must report failure, and the message must be released according to Netty's ownership rules.
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -377,33 +377,33 @@ class WriteAfterCloseTest {
 }
 ~~~
 
-Không nên ràng buộc test này vào một chuỗi thông báo lỗi cụ thể nếu test không cần xác minh loại exception. Điều quan trọng là thao tác ghi sau khi đóng không được báo thành công. Nếu ứng dụng phụ thuộc vào một loại lỗi cụ thể như `ClosedChannelException`, hãy kiểm tra loại đó trong một test riêng và cố định phiên bản Netty dùng trong dự án.
+Do not couple this test to a specific error message string unless the test actually needs to verify the exception type. What matters is that writing after close does not report success. If the application relies on a specific exception type like `ClosedChannelException`, test that type in a dedicated test and pin the Netty version used in the project.
 
-## 6. Chờ Future trong kiểm thử tích hợp
+## 6. Waiting for Futures in integration tests
 
-Trong test với Bootstrap và socket thật, Future có thể chưa hoàn tất ngay khi phương thức trả về. Không đọc `isSuccess()` ngay lập tức rồi kết luận thao tác thất bại. Hãy chờ với timeout từ luồng test:
+In tests using Bootstrap and real sockets, a Future may not be done the instant the method returns. Do not immediately read `isSuccess()` and conclude the operation failed. Wait with a timeout from the test thread:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
 
 boolean completed = future.await(3, TimeUnit.SECONDS);
 
-assertTrue(completed, "Future không hoàn tất trong thời hạn kiểm thử");
+assertTrue(completed, "Future did not complete within test timeout");
 assertTrue(
     future.isSuccess(),
-    () -> "Thao tác thất bại: " + future.cause()
+    () -> "Operation failed: " + future.cause()
 );
 ~~~
 
-`await(timeout, unit)` trả về giá trị cho biết Future đã hoàn tất trong thời hạn hay chưa. Nó không ném nguyên nhân lỗi của Future. Nếu dùng `sync()` trong test, hãy chuẩn bị xử lý exception được ném ra khi Future thất bại.
+`await(timeout, unit)` returns a boolean indicating whether the Future finished within the time limit. It does not throw the Future's failure cause. If you use `sync()` in tests, be prepared to handle the exception thrown when a Future fails.
 
-Chỉ chờ từ luồng test hoặc một luồng điều phối không phải EventLoop của Channel. Không đưa cách chờ này vào `channelRead()`, `write()` hay listener chạy trên EventLoop. Với test dựa trên callback, có thể dùng `CountDownLatch` hoặc một cơ chế đồng bộ của test framework, nhưng luôn đặt timeout để test không treo vô hạn.
+Wait only from the test thread or a coordinator thread that is not the Channel's EventLoop. Never place such blocking waits inside `channelRead()`, `write()`, or listeners running on the EventLoop. For callback-based tests, you can use a `CountDownLatch` or a test framework synchronization primitive, always with a timeout so tests never hang forever.
 
-## 7. Future ghi và backpressure
+## 7. Write Futures and backpressure
 
-Future của từng lần ghi trả lời câu hỏi: thao tác ghi đó đã hoàn tất với kết quả nào? Nó không thay thế cơ chế backpressure của Netty.
+A single write's Future answers the question: what outcome did that write operation finish with? It does not replace Netty's backpressure mechanism.
 
-Khi lượng dữ liệu outbound tăng, Channel có thể trở nên không writable do vượt ngưỡng của `WriteBufferWaterMark`. Ứng dụng cần quan sát `channel.isWritable()` hoặc xử lý sự kiện `channelWritabilityChanged()` để tạm dừng và tiếp tục producer:
+As outbound data grows, a Channel may become unwritable upon crossing `WriteBufferWaterMark` thresholds. The application must observe `channel.isWritable()` or handle `channelWritabilityChanged()` to pause and resume producers:
 
 ~~~java
 @Override
@@ -418,63 +418,62 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx) {
 }
 ~~~
 
-Tên hai phương thức điều khiển producer trong ví dụ là logic của ứng dụng. Khi producer được tiếp tục, ứng dụng vẫn phải xử lý kết quả Future của các lần ghi và duy trì giới hạn hàng đợi. Nếu chỉ đăng ký listener cho mọi thông điệp nhưng tiếp tục tạo dữ liệu không giới hạn, bộ nhớ vẫn có thể tăng quá mức.
+The two producer control methods in the example represent application logic. When the producer resumes, the application must still handle write Future results and enforce queue bounds. Registering listeners on every message while continuing to produce unbounded data will still cause excessive memory growth.
 
-## 8. Các lỗi thiết kế thường gặp
+## 8. Common design mistakes
 
-| Cách làm sai | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gọi `writeAndFlush()` nhưng bỏ qua Future | Lỗi ghi không được xử lý hoặc ghi log | Đăng ký listener và đọc `cause()` |
-| Chỉ kiểm tra `isDone()` | Nhầm thao tác thất bại thành thành công | Kiểm tra `isSuccess()` sau khi hoàn tất |
-| Gọi `sync()` trong EventLoop | Chặn xử lý I/O, có thể deadlock | Dùng listener bất đồng bộ |
-| Cho rằng write thành công nghĩa là peer đã xử lý | Mất xác nhận ở mức nghiệp vụ | Dùng ACK hoặc phản hồi của giao thức |
-| Đóng Channel với mọi lỗi ghi | Có thể loại bỏ một kết nối vẫn còn dùng được | Phân loại nguyên nhân và áp dụng chính sách phù hợp |
-| Handler tiêu thụ ByteBuf nhưng không release | Rò rỉ bộ nhớ tham chiếu | Release khi handler kết thúc quyền sở hữu |
-| Release ByteBuf sau khi đã chuyển quyền cho pipeline | Có thể gây lỗi reference count | Tuân thủ quy tắc chuyển quyền sở hữu |
-| Dùng `Thread.sleep()` để chờ I/O trong test | Test chậm và dễ chập chờn | Chờ Future hoặc callback với timeout |
-| Chỉ dùng EmbeddedChannel để kết luận về mạng thật | Bỏ sót lỗi ở transport và hệ điều hành | Bổ sung kiểm thử tích hợp |
+| Calling `writeAndFlush()` and ignoring the Future | Write errors go unhandled and unlogged | Register a listener and inspect `cause()` |
+| Checking only `isDone()` | Confuses failed operations with successful ones | Check `isSuccess()` after completion |
+| Calling `sync()` on the EventLoop | Blocks I/O processing, risking deadlock | Use asynchronous listeners |
+| Assuming write success means peer processed data | Loses business-level confirmation | Use protocol-level ACKs or responses |
+| Closing the Channel on every write error | May drop a connection that is still usable | Classify the cause and apply an appropriate policy |
+| Handler consumes `ByteBuf` without releasing | Reference-counted memory leak | Release when the handler ends its ownership |
+| Releasing `ByteBuf` after handing ownership to pipeline | Can cause reference count errors | Follow ownership transfer rules |
+| Using `Thread.sleep()` to wait for I/O in tests | Slow and flaky tests | Wait on Futures or callbacks with timeouts |
+| Relying solely on `EmbeddedChannel` for real-network conclusions | Misses transport and OS-level bugs | Add integration tests |
 
-### 8.1. Quy tắc sở hữu ByteBuf khi ghi
+### 8.1. ByteBuf ownership rules during writes
 
-Khi truyền một thông điệp vào outbound pipeline, ứng dụng chuyển quyền xử lý thông điệp cho pipeline theo hợp đồng của Netty. Sau khi chuyển giao, không tự ý release cùng một tham chiếu ở phía gọi. Nếu một custom handler nhận thông điệp nhưng không chuyển tiếp, handler đó phải giải phóng thông điệp khi kết thúc xử lý.
+When passing a message into the outbound pipeline, the application transfers responsibility for that message to the pipeline per Netty's contract. After handing it over, never arbitrarily release the same reference on the caller side. If a custom handler receives a message and does not forward it, that handler must release the message when finished.
 
-Trong test, các thông điệp lấy ra từ `readOutbound()` hoặc `readInbound()` trở thành tài nguyên mà test cần quản lý. Giải phóng chúng sau khi kiểm tra, hoặc dùng `finishAndReleaseAll()` để dọn các thông điệp còn nằm trong EmbeddedChannel.
+In tests, messages retrieved via `readOutbound()` or `readInbound()` become resources the test must manage. Release them after assertions, or use `finishAndReleaseAll()` to clean up messages remaining inside `EmbeddedChannel`.
 
-## 9. Luồng xử lý tổng quát
+## 9. General processing flow
 
 ~~~mermaid
 flowchart TD
-    A["Gọi writeAndFlush(message)"] --> B["Nhận ChannelFuture"]
-    B --> C["Đăng ký listener"]
-    C --> D{"Future hoàn tất thành công?"}
-    D -->|Có| E["Ghi nhận thao tác local hoàn tất"]
-    D -->|Không| F["Đọc cause() và ghi log"]
-    F --> G{"Chính sách phiên"}
-    G -->|Có thể tiếp tục| H["Xử lý hoặc retry có kiểm soát"]
-    G -->|Kết nối không còn dùng được| I["Đóng Channel"]
-    I --> J["closeFuture() thông báo Channel đã đóng"]
-    E --> K["Chờ ACK nếu nghiệp vụ yêu cầu"]
+    A["Call writeAndFlush(message)"] --> B["Receive ChannelFuture"]
+    B --> C["Register listener"]
+    C --> D{"Future succeeded?"}
+    D -->|Yes| E["Record local operation completed"]
+    D -->|No| F["Read cause() and log"]
+    F --> G{"Session policy"}
+    G -->|Can continue| H["Handle or controlled retry"]
+    G -->|Connection unusable| I["Close Channel"]
+    I --> J["closeFuture() notifies Channel closed"]
+    E --> K["Wait for ACK if business requires"]
 ~~~
 
-Luồng này tách ba mức kết quả: Future của thao tác ghi, quyết định duy trì hay đóng kết nối, và xác nhận ở tầng giao thức ứng dụng. Nhờ vậy, code không nhầm việc ghi local hoàn tất với việc xử lý nghiệp vụ ở peer.
+This flow separates three levels of outcome: the write operation's Future, the decision to keep or close the connection, and confirmation at the application protocol layer. That prevents confusing local write completion with business processing at the peer.
 
-## 10. Checklist khi review và viết test
+## 10. Checklist for reviews and writing tests
 
-Trước khi hoàn tất phần xử lý Future, hãy xác nhận:
+Before finishing Future handling, verify:
 
-- [ ] Mỗi thao tác ghi quan trọng đều có đường xử lý khi thất bại.
-- [ ] Callback kiểm tra `isSuccess()` và đọc `cause()` khi cần.
-- [ ] Chính sách retry có giới hạn và không tạo thông điệp trùng ngoài ý muốn.
-- [ ] Việc đóng Channel phù hợp với loại lỗi và trạng thái phiên.
-- [ ] `closeFuture()` được dùng để theo dõi thời điểm Channel thực sự đóng.
-- [ ] Không chờ đồng bộ trên EventLoop.
-- [ ] Handler tuân thủ quyền sở hữu và reference counting của ByteBuf.
-- [ ] Test bao gồm ghi thành công, ghi thất bại, đóng Channel và ghi sau khi đóng.
-- [ ] Test bất đồng bộ có timeout và luôn dọn EmbeddedChannel.
-- [ ] Kiểm thử tích hợp xác minh các hành vi phụ thuộc transport thật.
-- [ ] Nếu nghiệp vụ cần xác nhận peer đã xử lý dữ liệu, giao thức có ACK hoặc phản hồi riêng.
+- [ ] Every critical write operation has a failure-handling path.
+- [ ] Callbacks check `isSuccess()` and read `cause()` when needed.
+- [ ] Retry policies are bounded and do not create unintended duplicate messages.
+- [ ] Closing the Channel matches the error type and session state.
+- [ ] `closeFuture()` is used to track when the Channel actually closes.
+- [ ] No synchronous waiting occurs on the EventLoop.
+- [ ] Handlers obey `ByteBuf` ownership and reference counting rules.
+- [ ] Tests cover successful writes, failed writes, Channel close, and writes after close.
+- [ ] Asynchronous tests have timeouts and always clean up `EmbeddedChannel`.
+- [ ] Integration tests verify behaviors that depend on real transport.
+- [ ] If business logic requires peer processing confirmation, the protocol has an explicit ACK or response.
 
-## 11. Kết luận
+## 11. Conclusion
 
-ChannelFuture là điểm quan sát kết quả của các thao tác bất đồng bộ trong Netty. Xử lý đầy đủ Future giúp ứng dụng phát hiện lỗi ghi, chọn chính sách retry hoặc đóng kết nối và dọn tài nguyên đúng lúc. Kết hợp listener không chặn, `closeFuture()` và EmbeddedChannel cho phép kiểm thử các nhánh quan trọng một cách rõ ràng. Với hành vi phụ thuộc mạng thật, hãy bổ sung kiểm thử tích hợp và xác nhận ở tầng giao thức ứng dụng.
-
+ChannelFuture is the observation point for asynchronous operation outcomes in Netty. Handling Futures thoroughly helps applications catch write errors, choose retry or connection-close policies, and clean up resources on time. Combining non-blocking listeners, `closeFuture()`, and `EmbeddedChannel` enables clear testing of critical branches. For behavior that depends on real networks, add integration tests and application-protocol confirmations.

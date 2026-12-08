@@ -1,75 +1,75 @@
-# RedisTemplate, StringRedisTemplate và bộ tuần tự hóa
+# RedisTemplate, StringRedisTemplate, and Serializers
 
-Redis nhận key, value và các thành phần dữ liệu dưới dạng byte. Trong ứng dụng Spring, các đối tượng như `String`, DTO hoặc số nguyên phải được chuyển sang byte trước khi gửi và được giải mã khi đọc về. Bộ tuần tự hóa, hay serializer, chính là hợp đồng ở ranh giới đó.
+Redis stores keys, values, and data components as raw bytes. In a Spring application, objects such as `String`, DTOs, or integers must be converted into bytes before sending and decoded when read back. The serializer is the contract at that boundary.
 
-`RedisTemplate<String, ProductSnapshot>` giúp biểu diễn ý định trong mã Java, nhưng generic type không tự chọn định dạng lưu trữ. Một key nhìn giống chuỗi trong code có thể trở thành byte của Java native serialization nếu cấu hình khác dự đoán. Một value JSON vẫn là Redis String nếu được ghi bằng `SET`, không tự trở thành Redis Hash.
+`RedisTemplate<String, ProductSnapshot>` expresses intent in Java code, but generic type arguments do not automatically choose the storage format. A key that looks like a string in code can become Java native serialization bytes if configured differently than assumed. A JSON value written with `SET` is still a Redis String—it does not automatically become a Redis Hash.
 
-Bài học giải thích cách chọn template, cấu hình từng serializer, lưu DTO có hợp đồng rõ và thay đổi định dạng mà không làm ứng dụng mất khả năng đọc dữ liệu cũ. Các API Jackson trong ví dụ lấy Spring Data Redis 3.2 với Jackson 2 làm mốc; dòng thư viện khác cần đối chiếu API tương ứng.
+This lesson explains how to choose templates, configure each serializer slot, store DTOs under explicit contracts, and evolve formats without breaking an application's ability to read existing data. The Jackson examples use Spring Data Redis 3.2 with Jackson 2 as a baseline; consult the corresponding APIs for other library versions.
 
-## 1. Từ đối tượng Java tới dữ liệu Redis
+## 1. From Java Objects to Redis Data
 
-Một lần ghi thường đi qua:
+A write operation typically flows through:
 
 ```mermaid
 flowchart LR
-    O[Đối tượng Java] --> S[Serializer]
-    S --> B[Byte gửi Redis]
-    B --> R[Kiểu dữ liệu Redis]
-    R --> RB[Byte đọc về]
+    O[Java Object] --> S[Serializer]
+    S --> B[Bytes sent to Redis]
+    B --> R[Redis Data Type]
+    R --> RB[Bytes read back]
     RB --> D[Deserializer]
-    D --> J[Đối tượng Java được khôi phục]
+    D --> J[Restored Java Object]
 ```
 
-Có hai hệ kiểu khác nhau:
+There are distinct type systems involved:
 
-| Hệ kiểu | Ví dụ | Ai quyết định? |
+| Type System | Examples | Who Decides? |
 |---|---|---|
-| Kiểu Java | String, ProductSnapshot, Long | Mã ứng dụng và deserializer |
-| Định dạng byte | UTF-8, JSON, Java native serialization | Serializer |
-| Kiểu dữ liệu Redis | String, Hash, List, Set, Sorted Set | Lệnh Redis được gọi |
+| Java type | String, ProductSnapshot, Long | Application code and deserializer |
+| Byte format | UTF-8, JSON, Java native serialization | Serializer |
+| Redis data type | String, Hash, List, Set, Sorted Set | Redis command executed |
 
-Ví dụ, `opsForValue().set(key, product)` dùng một Redis String để giữ byte của DTO. Nếu value serializer là JSON, byte đó là tài liệu JSON. Muốn có Redis Hash, cần gọi API Hash phù hợp; Redis không phân tích JSON rồi tự tách field.
+For example, `opsForValue().set(key, product)` uses a Redis String to hold the DTO's bytes. If the value serializer is JSON, those bytes are a JSON document. To create a Redis Hash, you must call the Hash API; Redis does not parse JSON and automatically split it into Hash fields.
 
-Một serializer cũng không tự tạo TTL, mã hóa dữ liệu bí mật, nén payload hoặc versioning nghiệp vụ. Các yêu cầu đó phải được thiết kế riêng nếu cần.
+A serializer also does not automatically provide TTLs, encryption for secrets, payload compression, or business schema versioning. Those requirements must be designed explicitly if needed.
 
-## 2. RedisTemplate và StringRedisTemplate khác nhau ở đâu?
+## 2. How Do RedisTemplate and StringRedisTemplate Differ?
 
-`RedisTemplate<K, V>` là template tổng quát, cung cấp các nhóm thao tác cho nhiều cấu trúc Redis. Nó cần serializer cho các loại thành phần sẽ được gửi đi.
+`RedisTemplate<K, V>` is the general-purpose template offering operation views for multiple Redis structures. It requires serializers for each kind of data component sent to Redis.
 
-`StringRedisTemplate` là lựa chọn thuận tiện cho key và dữ liệu dạng String. Các serializer của nó được cấu hình cho String, phù hợp khi muốn giữ byte UTF-8 dễ quan sát và có hợp đồng liên ngôn ngữ rõ ràng.
+`StringRedisTemplate` is a convenient choice for String keys and String data. Its serializers are preconfigured for Strings, making it well-suited for keeping UTF-8 bytes easy to inspect and maintaining clear cross-language contracts.
 
-| Nhu cầu | Lựa chọn khởi đầu |
+| Requirement | Starting Choice |
 |---|---|
-| Giá trị văn bản, token không bí mật, số nguyên dạng chuỗi | StringRedisTemplate |
-| JSON được ứng dụng tự encode/decode | StringRedisTemplate cùng ObjectMapper có hợp đồng rõ |
-| DTO có kiểu cụ thể trong một namespace | RedisTemplate có typed JSON serializer |
-| Nhiều loại object trong cùng một template | Chỉ dùng khi đã định nghĩa cách lưu và nhận diện kiểu |
-| Hash chứa field/value dạng chuỗi | StringRedisTemplate với opsForHash |
+| Plain text values, non-secret tokens, numeric strings | StringRedisTemplate |
+| JSON encoded/decoded explicitly by the application | StringRedisTemplate with an ObjectMapper under a clear contract |
+| Strongly typed DTO within a single namespace | RedisTemplate with a typed JSON serializer |
+| Multiple object types within one template | Only when storage format and type identification are explicitly defined |
+| Hashes with String fields and values | StringRedisTemplate with opsForHash |
 
-Trong cấu hình mặc định của RedisTemplate ở mốc thư viện nêu trên, Java native serialization có thể là serializer được dùng nếu không cấu hình khác. Generic `RedisTemplate<String, Object>` không làm key tự trở thành UTF-8 và value tự trở thành JSON.
+In the default `RedisTemplate` configuration at the library baseline above, Java native serialization may be used unless configured otherwise. Declaring `RedisTemplate<String, Object>` does not make keys UTF-8 or values JSON automatically.
 
-Với bean do ứng dụng hoặc framework tạo, cần xem cấu hình thực tế. Không suy luận định dạng chỉ từ tên biến `redisTemplate` hoặc từ việc một bean đã inject thành công.
+For framework- or application-created beans, inspect the actual configuration. Never infer the serialization format solely from a variable named `redisTemplate` or from the fact that a bean injected cleanly.
 
-## 3. Template có nhiều vị trí serializer
+## 3. A Template Has Multiple Serializer Positions
 
-Các vị trí thường cần thiết lập là:
+The positions that usually need configuration are:
 
-| Vị trí | Áp dụng cho | Ví dụ |
+| Position | Applies To | Example |
 |---|---|---|
-| Key serializer | Tên khóa Redis | `catalog:v1:product:815` |
-| Value serializer | Value hoặc phần tử theo loại thao tác | DTO trong String, phần tử List/Set, member Sorted Set |
-| Hash key serializer | Tên field trong Hash | `displayName` |
-| Hash value serializer | Value của từng field Hash | `Keyboard` hoặc một DTO theo hợp đồng |
+| Key serializer | Redis key name | `catalog:v1:product:815` |
+| Value serializer | Value or element depending on the operation | DTO in String, List/Set element, Sorted Set member |
+| Hash key serializer | Field name inside a Hash | `displayName` |
+| Hash value serializer | Value of each Hash field | `Keyboard` or a DTO per contract |
 
-Không chỉ đặt value serializer rồi bỏ qua key và Hash serializer. Một template có thể ghi value JSON nhưng key vẫn là byte Java serialization nếu key serializer chưa được thay.
+Do not set only the value serializer and neglect the key and Hash serializers. A template can end up writing JSON values while keys are still Java native serialized bytes if the key serializer was never changed.
 
-Kiểu generic của Hash operations cũng có thể khác kiểu value của template. Cần chọn serializer theo dữ liệu thực tế được truyền cho API, không dựa vào tên phương thức hoặc một giả định rằng mọi field đều cùng kiểu.
+Generic types of Hash operations may also differ from the template's value type. Choose serializers based on the actual data passed to the API, not on method names or an assumption that all fields share one type.
 
-Việc thay serializer sau khi template đã được dùng có thể làm một namespace chứa nhiều định dạng. Cấu hình template hoàn chỉnh trước khi công bố bean, rồi giữ hợp đồng ổn định trong thời gian phục vụ.
+Changing serializers on a template after it has served traffic can leave mixed formats in the same namespace. Configure the template completely before publishing the bean, and keep the contract stable while serving.
 
-## 4. StringRedisTemplate cho dữ liệu chuỗi và số
+## 4. StringRedisTemplate for String and Numeric Data
 
-Ví dụ service đơn giản:
+Example of a simple service:
 
 ```java
 import java.time.Duration;
@@ -101,37 +101,37 @@ public class LoginAttemptStore {
 }
 ```
 
-`increment` là một lệnh tăng số của Redis, không phải Java đọc chuỗi rồi tự cộng và ghi lại. Nếu khóa đang chứa dữ liệu không phải số nguyên hợp lệ cho lệnh, Redis trả lỗi.
+`increment` executes a Redis server-side increment command; Java does not read the string, add one, and write it back. If the key contains bytes that are not a valid integer representation for the command, Redis returns an error.
 
-Không đưa vào `increment` một khóa vốn được dùng lưu JSON object hoặc Java-serialized Long. Việc Java từng gọi nó là `Long` không làm byte trên Redis tự phù hợp với lệnh số học.
+Do not call `increment` on a key used to store a JSON object or a Java-serialized `Long`. Calling it a `Long` in Java does not make the stored Redis bytes compatible with arithmetic commands.
 
-Ví dụ `increment` chưa đặt TTL cho bộ đếm. Nếu yêu cầu là một cửa sổ đếm có thời hạn, cần thiết kế cả bước đặt hạn một cách phù hợp; serializer không tự bổ sung điều đó.
+The `increment` example does not set a TTL on the counter. If the requirement is a time-bounded counting window, design the expiration step properly; serializers do not add TTLs.
 
-## 5. Dữ liệu giống nhau về ý nghĩa có thể khác byte
+## 5. Semantically Identical Data Can Produce Different Bytes
 
-Giả sử muốn lưu chữ `Lan`:
+Suppose you want to store the text `Lan`:
 
-| Cách encode | Nội dung byte theo cách dễ hình dung |
+| Encoding | Conceptual Byte Content |
 |---|---|
 | String UTF-8 | `Lan` |
-| JSON String | `"Lan"` có dấu nháy trong dữ liệu |
-| Java native serialization | Header và mô tả kiểu cùng nội dung chuỗi |
+| JSON String | `"Lan"` with surrounding quotes in the stored data |
+| Java native serialization | Binary stream header, type descriptor, and string payload |
 
-Với số 42:
+For the number 42:
 
 ```text
-String serializer nhận chuỗi "42" -> byte 42
-JSON serializer nhận chuỗi "42"   -> byte "42", có dấu nháy JSON
-JSON serializer nhận số 42        -> có thể là byte 42 theo định dạng đã chọn
+String serializer given string "42" -> bytes 42
+JSON serializer given string "42"   -> bytes "42", with JSON quotes
+JSON serializer given number 42     -> may be bytes 42 depending on format settings
 ```
 
-Các định dạng cụ thể còn phụ thuộc serializer và metadata kiểu. Không phải mọi payload “trông như JSON” đều tương thích với `INCR`, và không phải mọi JSON serializer đều tạo cùng định dạng cho số hoặc object đa hình.
+Exact formats also depend on the serializer and type metadata. Not every payload that "looks like JSON" works with `INCR`, and not every JSON serializer produces identical formatting for numbers or polymorphic objects.
 
-Redis Set so sánh member theo byte. Hai tài liệu JSON có ý nghĩa giống nhau nhưng khác thứ tự field hoặc biểu diễn số có thể là hai member khác nhau. Nếu cần danh tính ổn định của phần tử, cân nhắc dùng ID làm member rồi lưu nội dung ở nơi khác, thay vì dựa vào việc mọi writer luôn tạo cùng JSON.
+Redis Sets compare members byte-for-byte. Two JSON documents with identical semantics but different field ordering or numeric representation are two distinct Set members. If you need stable element identity, consider storing an ID as the member and keeping the body elsewhere rather than relying on every writer emitting identical JSON bytes.
 
-## 6. Cấu hình template JSON có kiểu cụ thể
+## 6. Configuring a Typed JSON Template
 
-Giả sử cần cache ảnh chụp thông tin sản phẩm:
+Suppose you need to cache a product snapshot:
 
 ```java
 import java.time.Instant;
@@ -146,15 +146,15 @@ public record ProductSnapshot(
 }
 ```
 
-`priceMinor` là số tiền theo đơn vị nhỏ nhất đã quy định, chẳng hạn đồng hoặc cent tùy tiền tệ. Hợp đồng liên ngôn ngữ phải giữ được miền giá trị số nguyên; không chỉ dựa vào kiểu Java để suy ra mọi consumer đều có cùng độ chính xác.
+`priceMinor` represents currency in the agreed smallest minor unit (such as dong or cents depending on currency). Cross-language contracts must preserve the integer range; do not assume all consumers share Java's exact numeric precision.
 
-Nếu ứng dụng chưa có các dependency JSON cần thiết, có thể dùng starter JSON tương thích với BOM Boot:
+If the application lacks the required JSON dependencies, include the JSON starter compatible with Boot's BOM:
 
 ```kotlin
 implementation("org.springframework.boot:spring-boot-starter-json")
 ```
 
-Cấu hình một template riêng cho DTO:
+Configure a dedicated template for the DTO:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -194,22 +194,22 @@ public class ProductRedisConfiguration {
 }
 ```
 
-Spring thực hiện các callback khởi tạo của bean. Nếu tạo template ngoài container, ứng dụng phải thực hiện vòng đời khởi tạo theo hợp đồng API tương ứng.
+Spring executes the bean's initialization callbacks. If creating templates outside the container, the application must invoke the initialization lifecycle per the API contract.
 
-Trong cấu hình này:
+In this configuration:
 
-- Key Redis và field Hash dùng String UTF-8.
-- Value dùng JSON được đọc về `ProductSnapshot`.
-- Thời gian được viết theo cấu hình JSON thời gian đã chọn.
-- Hash value cũng dùng serializer DTO; mỗi field Hash, nếu sử dụng, phải chứa một `ProductSnapshot` theo hợp đồng đó.
+- Redis keys and Hash fields use UTF-8 Strings.
+- Values use JSON deserialized into `ProductSnapshot`.
+- Timestamps follow the configured JSON time representation.
+- Hash values also use the DTO serializer; each Hash field, if used, must contain a `ProductSnapshot` under that contract.
 
-Không dùng template này để tùy tiện ghi một Hash có `priceMinor` là số và `displayName` là chuỗi rồi mong serializer DTO tự hiểu. Với Hash chứa scalar field, dùng một template hoặc cơ chế mapping phù hợp khác.
+Do not use this template to arbitrarily write a Hash whose `priceMinor` is a number and `displayName` is a string and expect the DTO serializer to handle mixed scalar fields. For Hashes storing scalar fields, use a separate template or appropriate mapping mechanism.
 
-Tắt lỗi với field JSON chưa biết giúp hỗ trợ một số thay đổi bổ sung. Nó không giải quyết việc đổi nghĩa field, xóa field bắt buộc, đổi kiểu dữ liệu hoặc phiên bản payload không còn tương thích.
+Ignoring unknown JSON fields helps with certain additive changes. It does not solve changes to field semantics, removed required fields, type changes, or incompatible payload versions.
 
-## 7. Inject đúng template và quản lý schema
+## 7. Injecting the Right Template and Managing Schemas
 
-Khi có nhiều template, dùng qualifier để làm rõ bean được chọn:
+When multiple templates exist, use qualifiers to specify the target bean:
 
 ```java
 import java.time.Duration;
@@ -248,15 +248,15 @@ public class ProductSnapshotCache {
 }
 ```
 
-Đây là ví dụ tối thiểu về namespace, serializer và phiên bản. Sản phẩm thực tế còn cần kiểm tra các field bắt buộc, sự nhất quán giữa ID trong key và payload, miền giá trị và chính sách khi cache có dữ liệu không đọc được.
+This is a minimal example of namespacing, serialization, and versioning. Production code also needs validation of required fields, consistency between the key ID and payload ID, value bounds, and a policy for unreadable cache entries.
 
-Generic type không ngăn một ứng dụng khác ghi byte khác vào cùng key. Redis không giữ kiểu Java của template. Hợp đồng namespace phải được mọi writer tôn trọng.
+Generic types do not stop another application from writing incompatible bytes to the same key. Redis does not enforce Java template types. Namespace contracts must be respected by every writer.
 
-Không đóng connection factory hoặc template được inject ở cuối phương thức. Spring quản lý vòng đời những bean đó; thao tác dữ liệu dùng cơ chế cấp và giải phóng connection của framework.
+Do not close the injected connection factory or template at the end of a method. Spring manages those beans' lifecycles; data operations use the framework's connection acquisition and release mechanisms.
 
-## 8. Lưu JSON thủ công qua StringRedisTemplate
+## 8. Storing JSON Manually via StringRedisTemplate
 
-Một lựa chọn khác là tách JSON khỏi template:
+Another option is keeping JSON handling outside the template:
 
 ```java
 String json = objectMapper.writeValueAsString(snapshot);
@@ -269,34 +269,34 @@ ProductSnapshot value = stored == null
         : objectMapper.readValue(stored, ProductSnapshot.class);
 ```
 
-Các ngoại lệ JSON phải được xử lý theo hợp đồng của ứng dụng. Cách này tạo byte JSON thông thường và dễ dùng cùng một định dạng với dịch vụ ngôn ngữ khác.
+JSON exceptions must be handled per the application contract. This approach writes plain JSON bytes and makes it straightforward to share the exact format with services in other languages.
 
-Typed JSON template giúp caller không lặp encode/decode; String template với JSON thủ công giúp ranh giới JSON được nhìn thấy rõ. Cả hai đều có thể phù hợp nếu giữ một hợp đồng nhất quán.
+A typed JSON template saves callers from repeating encode/decode boilerplate; a String template with manual JSON makes the serialization boundary explicit. Both can work well as long as a consistent contract is kept.
 
-Không serialize JSON hai lần. Nếu đã có chuỗi `{"id":"815"}` rồi đưa chuỗi đó qua một JSON serializer cho String, dữ liệu có thể trở thành một JSON String với dấu nháy và escape, thay vì JSON object như reader mong đợi.
+Avoid double-serializing JSON. If you already have the string `{"id":"815"}` and pass it through a JSON serializer configured for Strings, the stored data can become a quoted, escaped JSON String rather than the JSON object readers expect.
 
-## 9. Typed JSON và generic JSON không cùng hợp đồng
+## 9. Typed JSON and Generic JSON Have Different Contracts
 
-Một serializer được cấu hình cho `ProductSnapshot.class` biết trước kiểu cần khôi phục. Nó phù hợp cho namespace chứa một loại DTO ổn định.
+A serializer configured for `ProductSnapshot.class` knows the target type up front. It works well for namespaces containing one stable DTO type.
 
-Một generic JSON serializer phải có cách xác định kiểu runtime hoặc chấp nhận cấu trúc tổng quát như Map/List. Tùy cấu hình, nó có thể lưu metadata kiểu, bao gồm tên class Java. Điều đó tiện cho một số ứng dụng Java nhưng làm dữ liệu phụ thuộc vào cấu trúc package, tên class và chính sách cho phép kiểu.
+A generic JSON serializer must either determine the runtime type or accept generic structures like `Map`/`List`. Depending on configuration, it may embed type metadata such as the Java class name. That is convenient for some Java-only systems, but couples stored data to package structures, class names, and type-allowlist policies.
 
-Các đánh đổi cần xem:
+Trade-offs to evaluate:
 
-| Cách dùng | Ưu điểm | Ràng buộc |
+| Approach | Advantages | Constraints |
 |---|---|---|
-| Typed DTO JSON | Reader biết kiểu, hợp đồng gọn | Mỗi namespace hoặc template cần kiểu phù hợp |
-| JSON Map/List rõ schema | Dễ liên ngôn ngữ | Cần validate và chuyển sang domain type có kiểm soát |
-| JSON có metadata kiểu Java | Hỗ trợ một số object đa hình | Phụ thuộc kiểu Java và cấu hình bảo mật |
-| Java native serialization | Thuận tiện trong một số hệ Java cũ | Khó quan sát, khó liên ngôn ngữ, nhạy với tương thích class |
+| Typed DTO JSON | Reader knows the exact type, clean contract | Each namespace or template needs a matching target type |
+| Schema-clear JSON Map/List | Easy cross-language compatibility | Requires controlled validation and conversion to domain types |
+| JSON with Java type metadata | Supports certain polymorphic objects | Coupled to Java types and security configuration |
+| Java native serialization | Convenient in some legacy Java systems | Hard to inspect, poor cross-language support, fragile across class changes |
 
-Không bật polymorphic deserialization rộng rãi cho mọi class chỉ để sửa một lỗi cast. Dữ liệu Redis có thể bị ghi bởi công cụ, dịch vụ khác hoặc tài khoản có quyền rộng; chính sách kiểu được phép là một phần của ranh giới tin cậy.
+Do not enable broad polymorphic deserialization for arbitrary classes just to fix a casting error. Redis data can be written by tools, other services, or over-privileged accounts; allowed type policies are part of your trust boundary.
 
-Tương tự, Java native deserialization không phù hợp với dữ liệu không đáng tin cậy nếu không có biện pháp kiểm soát tương ứng. Việc Redis ở trong mạng nội bộ không tự chứng minh mọi payload đều an toàn.
+Similarly, Java native deserialization is unsuitable for untrusted data without proper safeguards. Running Redis inside a private network does not automatically prove every payload is trustworthy.
 
-## 10. Hash không tự flatten DTO
+## 10. Hashes Do Not Automatically Flatten DTOs
 
-Ví dụ với StringRedisTemplate:
+Example using `StringRedisTemplate`:
 
 ```java
 var hashes = stringRedisTemplate.<String, String>opsForHash();
@@ -305,84 +305,84 @@ hashes.put("product:815", "currency", "VND");
 String name = hashes.get("product:815", "displayName");
 ```
 
-Đây là Redis Hash với field/value dạng String. Có thể cập nhật một field mà không ghi lại toàn bộ object JSON.
+This creates a Redis Hash with String fields and values. Individual fields can be updated without rewriting the entire JSON object.
 
-Ngược lại:
+Conversely:
 
 ```text
-SET product:815 <toàn bộ JSON>
+SET product:815 <entire JSON>
 ```
 
-là Redis String. Dùng `HGET` lên khóa đó sẽ gặp sai kiểu dữ liệu; đổi serializer không đổi kiểu key đang tồn tại.
+creates a Redis String. Calling `HGET` on that key returns a wrong-type error; changing the serializer does not convert the existing key's Redis data type.
 
-Nếu muốn chuyển DTO thành Hash, cần một hợp đồng mapping rõ: tên field, biểu diễn số, thời gian, object lồng nhau và danh sách. Các cơ chế mapping hoặc repository của Spring Data Redis có quy tắc riêng; không đồng nhất chúng với việc thay value serializer của một RedisTemplate.
+If you want to map DTOs to Hashes, define an explicit mapping contract: field names, numeric and timestamp representations, nested objects, and collections. Spring Data Redis mapping mechanisms and repositories have their own rules; do not equate them with swapping the value serializer on a `RedisTemplate`.
 
-Hash operations cũng không tự gắn TTL riêng cho từng field theo mọi mô hình triển khai. Cần dựa trên tính năng máy chủ và API thực sự đang dùng, thay vì suy từ TTL của khóa String trong một ví dụ khác.
+Hash operations also do not automatically apply per-field TTLs across all deployment models. Rely on the actual server features and APIs in use rather than generalizing from String key TTL examples.
 
-## 11. Null, cache miss và dữ liệu lỗi
+## 11. Nulls, Cache Misses, and Corrupted Data
 
-Có những trạng thái khác nhau cần phân biệt:
+Distinguish these separate states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| Key không tồn tại | Có thể là cache miss hoặc dữ liệu đã hết hạn |
-| Chuỗi rỗng | Một value tồn tại với nội dung rỗng |
-| JSON `null` | Một biểu diễn dữ liệu, không đồng nghĩa key không tồn tại |
-| Không giải mã được | Byte không phù hợp hợp đồng serializer |
-| Lỗi kết nối hoặc quyền | Chưa đọc được dữ liệu theo thao tác yêu cầu |
+| Key does not exist | Could be a cache miss or expired data |
+| Empty string | A value exists whose content is empty |
+| JSON `null` | A serialized representation, not equivalent to a missing key |
+| Undecodable payload | Bytes violate the serializer contract |
+| Connection or permission error | Unable to read data for the requested operation |
 
-Không coi mọi ngoại lệ deserialization hoặc Redis access là cache miss mà không có metric và chính sách. Cách đó che khuất triển khai sai định dạng hoặc sự cố diện rộng.
+Do not treat every deserialization or Redis access exception as a cache miss without metrics and an explicit policy. Doing so hides broken format rollouts or widespread outages.
 
-Với cache có nguồn sự thật bên ngoài, có thể chọn ghi nhận lỗi, loại entry không hợp lệ trong phạm vi được phép và nạp lại. Với dữ liệu Redis là nguồn trách nhiệm chính, xóa entry lỗi có thể làm mất dữ liệu cần phục hồi.
+For a cache backed by an authoritative source of truth, you might record the error, evict the invalid entry where permitted, and reload. Where Redis is the primary data store, deleting unreadable entries can destroy recoverable data.
 
-Không dùng `opsForValue().set(key, null)` như một quy ước negative cache tùy tiện. Có thể dùng envelope có trạng thái `FOUND` hoặc `NOT_FOUND` và TTL đã định nghĩa. Nếu dùng Spring Cache với marker null, đó là hợp đồng của cache manager và serializer tương ứng, không tự áp dụng cho mọi template.
+Do not call `opsForValue().set(key, null)` as an ad-hoc negative caching convention. Use an explicit envelope with `FOUND` or `NOT_FOUND` status and a defined TTL. If Spring Cache uses a null marker, that is a contract of the cache manager and its serializer—not a behavior shared across all templates.
 
-## 12. Các tích hợp khác có serializer riêng
+## 12. Other Integrations Have Their Own Serializers
 
-Cấu hình một RedisTemplate không tự thay định dạng của mọi phần Spring dùng Redis.
+Configuring one `RedisTemplate` does not change the serialization format for every Spring component using Redis.
 
-| Thành phần | Điều cần kiểm tra |
+| Component | What to Verify |
 |---|---|
-| RedisCacheManager và Spring Cache | Serialization pair và cấu hình cache của manager |
-| Redis repositories | Mapping, keyspace, index và metadata riêng |
-| Pub/Sub | Serializer của publisher và message listener |
-| Streams | Cách key, field, value và object được mapping |
-| Lua hoặc pipeline qua template | Serializer cho key, argument và kết quả theo API |
+| RedisCacheManager and Spring Cache | Manager's serialization pairs and cache configurations |
+| Redis repositories | Separate mapping, keyspace, indexes, and metadata |
+| Pub/Sub | Publisher and message listener serializers |
+| Streams | How keys, fields, values, and objects are mapped |
+| Lua or pipelining via template | Argument, key, and result serializers per API overload |
 
-Ví dụ, cấu hình template JSON không tự làm `@Cacheable` dùng chính serializer đó. Cache manager có thể tiếp tục dùng định dạng khác và namespace khác.
+For instance, configuring a JSON template does not automatically make `@Cacheable` use that serializer. The cache manager may continue using a different format and namespace.
 
-Với Lua, một argument là số lượng hoặc thời hạn không nhất thiết phù hợp với serializer DTO. Cần kiểm tra cách API script encode argument và decode kết quả, hoặc chỉ định serializer phù hợp ở overload được dùng.
+With Lua, an argument representing a count or expiration may not match a DTO serializer. Check how the script API encodes arguments and decodes results, or specify explicit serializers via the appropriate overload.
 
-Khi nhiều tích hợp cùng truy cập một key, phải thống nhất byte và kiểu dữ liệu Redis thật sự. Cùng tên Java là “product cache” chưa đủ để chứng minh chúng tương thích.
+When multiple integrations touch the same key, align on the actual byte format and Redis data type. Sharing the informal name "product cache" in Java does not prove compatibility.
 
-## 13. Thay đổi serializer là thay đổi hợp đồng dữ liệu
+## 13. Changing a Serializer Is a Data Contract Change
 
-Đổi value serializer trong cấu hình không chuyển đổi những byte đã lưu. Reader JSON mới không tự đọc được payload Java serialization cũ. Đổi key serializer còn có thể làm ứng dụng tạo một key vật lý khác dù chuỗi trong source code giống nhau.
+Changing the value serializer in configuration does not transform bytes already stored in Redis. A new JSON reader cannot read legacy Java-serialized payloads. Changing the key serializer can also cause the application to compute different physical keys from identical strings in source code.
 
-Một chiến lược an toàn cho cache thường là dùng namespace mới:
+A safe cache migration strategy typically introduces a new namespace:
 
 ```text
 catalog:v1:product:815
 catalog:v2:product:815
 ```
 
-Quy trình có thể là:
+A typical workflow:
 
-1. Định nghĩa schema và serializer `v2` cùng ví dụ byte/payload mong đợi.
-2. Triển khai reader/writer phù hợp với giai đoạn chuyển tiếp.
-3. Với cache, nạp lại `v2` từ nguồn sự thật hoặc đọc `v1` bằng serializer cũ đã xác định rồi chuyển đổi.
-4. Theo dõi tỷ lệ đọc lỗi, cache miss, payload và TTL.
-5. Ngừng sử dụng và dọn `v1` sau cửa sổ đã cam kết.
+1. Define the `v2` schema, serializer, and expected byte/payload examples.
+2. Deploy readers/writers suited to the transition phase.
+3. For caches, repopulate `v2` from the source of truth or decode `v1` using the known old serializer and convert.
+4. Monitor decode error rates, cache misses, payload sizes, and TTLs.
+5. Decommission and clean up `v1` after the agreed window.
 
-Nếu cần dual-read, reader phải biết chính xác định dạng cũ. Không thử hàng loạt deserializer tùy tiện trên cùng byte rồi chấp nhận bất kỳ object nào tạo ra được.
+If dual-read is necessary, the reader must know the exact legacy format. Never try an arbitrary list of deserializers against the same bytes and accept whichever one happens to return an object.
 
-Khi di chuyển dữ liệu có TTL, phải hiểu `PTTL`: key không tồn tại, key không có TTL và TTL còn lại là ba trạng thái khác nhau. Không chuyển giá trị âm thành Duration hết hạn một cách máy móc. Việc đọc rồi ghi còn có cạnh tranh và làm thời gian trôi qua; dữ liệu quan trọng có thể cần kiểm soát phiên bản hoặc thao tác nguyên tử thích hợp.
+When migrating data with TTLs, respect `PTTL` semantics: missing key, key without TTL, and remaining TTL are three distinct states. Do not blindly convert negative numbers into expiration `Duration`s. Read-then-write also races with concurrent updates and elapsing time; critical data may need version checks or atomic operations.
 
-Với dữ liệu có vai trò nguồn sự thật, cần kế hoạch migration và đối soát sâu hơn việc xóa cache. Không đổi serializer đồng thời với xóa namespace mà không có nguồn khôi phục.
+Where Redis serves as a primary source of truth, migration and reconciliation require deeper planning than clearing a cache. Never switch serializers while wiping a namespace unless a recovery source exists.
 
-## 14. Chẩn đoán byte và kiểu dữ liệu thực tế
+## 14. Diagnosing Actual Bytes and Data Types
 
-Với key ví dụ được phép kiểm tra:
+On an authorized example key:
 
 ```redis
 TYPE catalog:v1:product:815
@@ -390,44 +390,44 @@ PTTL catalog:v1:product:815
 GET catalog:v1:product:815
 ```
 
-Nếu là Hash:
+If it is a Hash:
 
 ```redis
 HGETALL product:815
 ```
 
-`TYPE` giúp xác định lệnh nào phù hợp, không cho biết class Java. Payload JSON hợp lệ cũng không chứng minh đúng schema nghiệp vụ.
+`TYPE` identifies which Redis commands apply, not the Java class. Valid JSON syntax likewise does not prove compliance with the business schema.
 
-Những dấu hiệu thường gặp:
+Common diagnostic indicators:
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Likely Cause to Inspect |
 |---|---|
-| Key xuất hiện với header nhị phân | Key serializer Java native thay vì String |
-| Java đọc được nhưng CLI GET tên key không thấy | Byte key, database hoặc namespace khác dự đoán |
-| JSON có nhiều escape và nháy bao ngoài | Đã serialize một chuỗi JSON thêm lần nữa |
-| LinkedHashMap không cast được sang DTO | Reader dùng kiểu tổng quát hoặc thiếu thông tin kiểu phù hợp |
-| InvalidClassException | Không tương thích Java native serialization |
-| Lỗi parse hoặc unknown type metadata | Writer và reader dùng hợp đồng JSON khác nhau |
-| WRONGTYPE | Lệnh không khớp cấu trúc Redis của key |
-| INCR báo dữ liệu không phải integer | Byte value không phải biểu diễn số Redis chấp nhận |
+| Keys appear with binary headers | Java native key serializer instead of String |
+| Java reads the key, but CLI `GET` misses it | Different key bytes, database, or namespace than assumed |
+| JSON contains heavy escaping and outer quotes | A JSON string was serialized a second time |
+| `LinkedHashMap` cannot cast to DTO | Reader used a generic type or lacked expected type metadata |
+| `InvalidClassException` | Incompatible Java native serialization |
+| Parse error or unknown type metadata | Writer and reader disagree on the JSON contract |
+| `WRONGTYPE` | Command does not match the key's Redis data type |
+| `INCR` reports value is not an integer | Stored value bytes are not a valid Redis integer representation |
 
-Không log toàn bộ payload có thông tin nhạy cảm để chẩn đoán. Có thể ghi schema version, kích thước byte, tên serializer, key namespace và một mã lỗi đã lọc. Khi cần xem byte, thực hiện trong phạm vi dữ liệu được phép và tránh quét toàn bộ Redis.
+Do not log full payloads containing sensitive data while diagnosing. Instead, log the schema version, byte size, serializer name, key namespace, and a sanitized error code. When inspecting raw bytes, stay within authorized keys and avoid scanning the entire Redis instance.
 
-## 15. Kiểm chứng hợp đồng serializer
+## 15. Verifying the Serializer Contract
 
-Round-trip cùng một serializer là bước cần thiết nhưng chưa đủ. Một writer và reader mới có thể cùng hiểu một định dạng mới trong khi vẫn không đọc được dữ liệu đang tồn tại.
+Round-tripping with the same serializer is necessary but insufficient. A new writer and new reader can agree on a new format while still failing on existing stored data.
 
-Các trường hợp nên kiểm tra:
+Cases worth testing:
 
-1. Key được encode thành byte đúng như quy ước tên khóa và hash tag.
-2. DTO hợp lệ round-trip giữ nguyên các field cần thiết.
-3. Timestamp và số có biểu diễn đúng hợp đồng liên ngôn ngữ.
-4. Payload mẫu từ phiên bản cũ còn được đọc theo chiến lược tương thích.
-5. Field mới, field thiếu và schema version không hỗ trợ có kết quả đã định nghĩa.
-6. JSON String và JSON object không bị nhầm hoặc serialize hai lần.
-7. Hash field/value dùng đúng serializer của vị trí đó.
-8. Dữ liệu hỏng, sai kiểu Redis và lỗi kết nối được phân loại riêng.
-9. Cache manager, template và consumer ngoài Java tương thích khi cùng chia sẻ dữ liệu.
-10. Chuyển namespace hoặc serializer không làm mất TTL và không áp dụng nhầm payload cũ.
+1. Keys encode to the exact bytes required by naming conventions and hash tags.
+2. Valid DTOs round-trip with all required fields preserved.
+3. Timestamps and numbers serialize according to the cross-language contract.
+4. Sample payloads from previous versions still decode under the compatibility strategy.
+5. New fields, missing fields, and unsupported schema versions yield defined behavior.
+6. JSON strings and JSON objects are neither confused nor double-serialized.
+7. Hash fields and values use the serializers assigned to those positions.
+8. Corrupted data, wrong Redis types, and connection errors are classified separately.
+9. Cache managers, templates, and non-Java consumers remain compatible when sharing data.
+10. Switching namespaces or serializers neither loses TTLs nor misapplies old payloads.
 
-Serializer là một phần của thiết kế dữ liệu Redis, không chỉ là tiện ích chuyển object. Khi chọn template đúng phạm vi, cấu hình từng vị trí byte rõ ràng và quản lý phiên bản có kế hoạch, ứng dụng Spring có thể giữ dữ liệu dễ quan sát, tương thích và ít bất ngờ khi triển khai thay đổi.
+Serializers are part of Redis data design, not mere object conversion utilities. By choosing templates scoped to each task, configuring every byte position explicitly, and planning schema changes deliberately, a Spring application keeps its Redis data observable, compatible, and predictable across deployments.

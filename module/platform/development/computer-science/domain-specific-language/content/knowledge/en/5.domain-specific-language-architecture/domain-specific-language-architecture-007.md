@@ -1,53 +1,53 @@
-# Lưu trữ và phân phối
+# Storage and Distribution
 
-## 1. Vai trò của lưu trữ và phân phối trong kiến trúc DSL
+## 1. Role of Storage and Distribution in DSL Architecture
 
-Một Domain-Specific Language (DSL) thường có nhiều thành phần cùng tồn tại: định nghĩa cú pháp, quy tắc ngữ nghĩa, trình phân tích (parser), bộ kiểm tra, trình thông dịch hoặc trình sinh mã, thư viện hỗ trợ và các chương trình được viết bằng DSL đó. Khi DSL được dùng trong một nhóm hoặc nhiều hệ thống, cần xác định cách lưu những thành phần này, cách quản lý phiên bản và cách đưa chúng đến đúng môi trường thực thi.
+A Domain-Specific Language (DSL) often has multiple coexisting artifacts: syntax definitions, semantic rules, parsers, validators, interpreters or code generators, supporting libraries, and programs written in that DSL. When a DSL is used across a team or multiple systems, it is necessary to determine how these artifacts are stored, versioned, and delivered to the right execution environments.
 
-**Lưu trữ** trả lời những câu hỏi như:
+**Storage** answers questions such as:
 
-- Mã DSL do người dùng viết được lưu ở đâu và theo định dạng nào?
-- Định nghĩa ngôn ngữ, schema, grammar và thư viện được quản lý ra sao?
-- Có lưu cây cú pháp hoặc kết quả biên dịch không, hay tạo lại từ mã nguồn khi cần?
-- Làm thế nào khôi phục một phiên bản cấu hình đã chạy trước đây?
+- Where is user-authored DSL code stored and in what format?
+- How are language definitions, schemas, grammars, and libraries managed?
+- Are syntax trees or compilation outputs stored, or regenerated from source when needed?
+- How can a previously executed configuration version be restored?
 
-**Phân phối** trả lời những câu hỏi như:
+**Distribution** answers questions such as:
 
-- Người viết DSL lấy compiler, runtime, plugin và thư viện ở đâu?
-- Ứng dụng nhận chương trình DSL bằng cách đóng gói cùng ứng dụng, tải từ registry hay nhận qua API?
-- Làm thế nào bảo đảm môi trường chạy dùng đúng phiên bản ngôn ngữ và phụ thuộc?
-- Làm thế nào phát hành bản cập nhật mà không làm hỏng các chương trình DSL hiện có?
+- Where do DSL authors obtain the compiler, runtime, plugins, and libraries?
+- Does an application obtain DSL programs by bundling them, downloading from a registry, or fetching via an API?
+- How do we ensure execution environments use the exact right language version and dependencies?
+- How are updates released without breaking existing DSL programs?
 
-Hai vấn đề này ảnh hưởng trực tiếp đến khả năng tái lập, bảo trì, mở rộng và vận hành DSL. Một ngôn ngữ có cú pháp tốt nhưng không có cơ chế lưu trữ, phát hành và nâng cấp rõ ràng sẽ khó được sử dụng ổn định trong môi trường thực tế.
+Both concerns directly affect reproducibility, maintainability, scalability, and DSL operations. A language with good syntax but no clear mechanism for storage, release, and upgrades is difficult to operate reliably in production.
 
-## 2. Những loại dữ liệu cần lưu
+## 2. Categories of Data to Store
 
-Không nên xem mọi thứ liên quan đến DSL là một loại tệp duy nhất. Một hệ thống thường có ít nhất bốn nhóm dữ liệu.
+Do not treat everything related to a DSL as a single file type. A system typically has at least four categories of data.
 
-| Nhóm dữ liệu | Nội dung | Ví dụ |
+| Data category | Contents | Examples |
 |---|---|---|
-| Định nghĩa DSL | Cú pháp, schema, kiểu dữ liệu, quy tắc ngữ nghĩa và phiên bản ngôn ngữ | Grammar ANTLR, JSON Schema, định nghĩa kiểu |
-| Chương trình DSL | Nội dung do người dùng hoặc nhóm phát triển viết bằng DSL | Tệp quy tắc, workflow, YAML, SQL |
-| Hiện vật được sinh ra | AST, bytecode, mã nguồn sinh tự động, gói đã biên dịch hoặc chỉ mục | AST cache, Java source sinh từ DSL, gói compiler |
-| Dữ liệu vận hành | Lịch sử phát hành, trạng thái thực thi, log, kết quả, thông tin kiểm toán | Execution record, audit log, deployment record |
+| DSL definition | Syntax, schemas, data types, semantic rules, and language version | ANTLR grammar, JSON Schema, type definitions |
+| DSL programs | Content authored by users or dev teams in the DSL | Rule files, workflows, YAML, SQL |
+| Generated artifacts | ASTs, bytecode, auto-generated source code, compiled packages, or indexes | AST cache, Java source generated from DSL, compiler package |
+| Operational data | Release history, execution state, logs, results, audit records | Execution records, audit logs, deployment records |
 
-Các nhóm này có vòng đời khác nhau. Định nghĩa DSL thay đổi khi nhà phát triển ngôn ngữ phát hành phiên bản mới. Chương trình DSL thay đổi theo yêu cầu nghiệp vụ. Hiện vật biên dịch có thể được tạo lại từ mã nguồn và đúng bộ công cụ. Dữ liệu vận hành cần được lưu theo chính sách kiểm toán, thời hạn lưu giữ và yêu cầu khôi phục.
+These categories have different lifecycles. DSL definitions change when language developers release a new version. DSL programs change with business requirements. Compiled artifacts can be regenerated from source and the right toolchain. Operational data must be stored per audit policies, retention periods, and recovery requirements.
 
-Ví dụ, một nền tảng tự động hóa có thể lưu:
+For example, an automation platform might store:
 
-- Định nghĩa workflow và phiên bản DSL trong Git.
-- Bản phát hành compiler trong artifact repository.
-- Workflow mà người dùng tạo trong cơ sở dữ liệu hoặc kho đối tượng.
-- AST đã phân tích trong cache để giảm thời gian tải.
-- Lịch sử chạy workflow trong cơ sở dữ liệu phục vụ tra cứu và kiểm toán.
+- Workflow definitions and DSL versions in Git.
+- Compiler releases in an artifact repository.
+- User-created workflows in a database or object storage.
+- Parsed ASTs in a cache to reduce load times.
+- Workflow execution history in a database for lookup and auditing.
 
-Phân tách các loại dữ liệu giúp chọn đúng công nghệ lưu trữ và tránh dùng một kho dữ liệu làm nơi chứa mọi thứ.
+Separating data categories helps choose the right storage technology and avoids turning one data store into a catch-all bucket.
 
-## 3. Lưu trữ mã nguồn DSL
+## 3. Storing DSL Source Code
 
-### 3.1. Mã nguồn thường là dữ liệu chuẩn
+### 3.1. Source Code Is Usually the Source of Truth
 
-Với DSL dạng văn bản, mã nguồn là biểu diễn dễ đọc, dễ xem xét và thuận tiện để quản lý phiên bản. Ví dụ:
+For textual DSLs, source code is the human-readable, reviewable, and version-control-friendly representation. Example:
 
 ~~~yaml
 languageVersion: "2.1"
@@ -62,126 +62,126 @@ workflow:
       destination: report-archive
 ~~~
 
-Tệp trên mô tả một workflow. Nó có thể được lưu cùng mã nguồn ứng dụng trong Git, lưu trong một kho cấu hình, hoặc được quản lý qua một dịch vụ chuyên lưu chương trình DSL. Lựa chọn phụ thuộc vào ai tạo nội dung, tần suất cập nhật, yêu cầu cộng tác và cách triển khai.
+The file above describes a workflow. It can be stored alongside application code in Git, in a configuration repository, or managed via a dedicated DSL storage service. The choice depends on who authors the content, update frequency, collaboration needs, and deployment style.
 
-Với chương trình DSL được quản lý trong Git, nhóm có thể:
+With DSL programs managed in Git, a team can:
 
-- Xem lịch sử thay đổi và xác định ai đã thay đổi quy tắc.
-- Review thay đổi qua pull request.
-- So sánh hai phiên bản trước khi phát hành.
-- Gắn tag hoặc commit cụ thể với một lần triển khai.
-- Khôi phục cấu hình đã biết là hoạt động tốt.
+- Inspect change history and see who modified a rule.
+- Review changes via pull requests.
+- Diff two versions before releasing.
+- Pin a specific tag or commit to a deployment.
+- Roll back to a known-good configuration.
 
-Nếu người dùng nghiệp vụ cần chỉnh sửa chương trình qua giao diện, hệ thống có thể lưu nội dung trong cơ sở dữ liệu hoặc object storage. Dù lưu ở đâu, nên giữ được lịch sử phiên bản và thông tin tác giả, thời điểm sửa, trạng thái phê duyệt và phiên bản ngôn ngữ.
+If business users need to edit programs through a UI, the system can store content in a database or object storage. Wherever it is stored, retain version history along with author info, modification timestamp, approval status, and language version.
 
-### 3.2. Chọn định dạng lưu trữ
+### 3.2. Choosing a Storage Format
 
-Định dạng lưu trữ cần phản ánh bản chất của DSL:
+Storage formats should reflect the nature of the DSL:
 
-- **Văn bản thuần hoặc cú pháp riêng:** phù hợp với DSL có grammar độc lập, cần comment, cấu trúc khối hoặc biểu thức.
-- **JSON hoặc YAML:** phù hợp với DSL khai báo có cấu trúc dữ liệu rõ ràng, cần trao đổi giữa nhiều hệ thống.
-- **Cơ sở dữ liệu quan hệ:** phù hợp khi chương trình DSL được quản lý như các bản ghi có quyền sở hữu, trạng thái phê duyệt, phiên bản và quan hệ với người dùng hoặc dự án.
-- **Object storage:** phù hợp với tệp lớn, gói phát hành, tệp đính kèm và bản lưu trữ bất biến.
-- **Git repository:** phù hợp với mã nguồn cần review, branching, merge và lịch sử thay đổi chi tiết.
+- **Plain text or custom syntax:** fits DSLs with an independent grammar requiring comments, block structures, or expressions.
+- **JSON or YAML:** fits declarative DSLs with clear data structures that need exchange across multiple systems.
+- **Relational database:** fits when DSL programs are managed as records with ownership, approval workflows, versioning, and links to users or projects.
+- **Object storage:** fits large files, release bundles, attachments, and immutable archives.
+- **Git repository:** fits source code requiring reviews, branching, merging, and detailed change history.
 
-Không có một định dạng tốt nhất cho mọi DSL. Một DSL dạng biểu thức có thể khó đọc nếu bị chuyển thành một cấu trúc JSON quá sâu. Ngược lại, DSL khai báo gồm nhiều trường và danh sách có thể dễ kiểm tra hơn khi được biểu diễn bằng YAML hoặc JSON.
+There is no single best format for every DSL. An expression-heavy DSL can become hard to read if forced into deeply nested JSON. Conversely, a declarative DSL with many fields and lists may be easier to validate when represented in YAML or JSON.
 
-### 3.3. Bảo toàn nội dung gốc
+### 3.3. Preserving Original Content
 
-Khi người dùng chỉnh sửa DSL, cần xác định hệ thống có phải giữ nguyên cách viết ban đầu hay chỉ cần giữ ý nghĩa của chương trình.
+When users edit a DSL, decide whether the system must preserve exact original formatting or only preserve program meaning.
 
-Parser thường chuyển văn bản thành Abstract Syntax Tree (AST). AST biểu diễn cấu trúc và ý nghĩa cú pháp, nhưng có thể bỏ qua comment, khoảng trắng, dấu ngoặc tùy chọn hoặc cách định dạng ban đầu. Nếu hệ thống dùng AST để ghi ngược ra tệp, kết quả có thể tương đương về ngữ nghĩa nhưng không giống văn bản mà người dùng đã nhập.
+A parser usually converts text into an Abstract Syntax Tree (AST). The AST captures syntactic structure and meaning, yet may omit comments, whitespace, optional parentheses, or original formatting. If the system serializes an AST back to a file, the result may be semantically equivalent without matching the exact text the user entered.
 
-Có hai cách lưu phổ biến:
+There are two common storage patterns:
 
-1. Giữ mã nguồn nguyên bản làm dữ liệu chuẩn, AST là dữ liệu dẫn xuất có thể tạo lại.
-2. Dùng mô hình cấu trúc làm dữ liệu chuẩn, đồng thời lưu thông tin vị trí, comment và định dạng nếu cần tái tạo nội dung gần với bản gốc.
+1. Keep the original source code as the canonical source of truth, treating the AST as derived, regenerable data.
+2. Use a structured model as the canonical source of truth while storing positions, comments, and formatting metadata if near-original text reconstruction is needed.
 
-Với công cụ lập trình và cấu hình được review trong Git, giữ mã nguồn nguyên bản thường phù hợp. Với trình biên tập trực quan, mô hình cấu trúc có thể là dữ liệu chuẩn; tuy vậy cần xác định rõ cách xử lý comment, thứ tự phần tử và các trường mở rộng chưa được phiên bản hiện tại hiểu.
+For developer tooling and configurations reviewed in Git, keeping original source code is usually best. For visual editors, a structured model may be canonical; however, rules must be defined for preserving comments, element ordering, and extension fields unknown to the current version.
 
-## 4. Lưu AST và hiện vật biên dịch
+## 4. Storing ASTs and Compiled Artifacts
 
-Quy trình xử lý DSL thường có thể biểu diễn như sau:
+The DSL processing pipeline can typically be represented as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Mã nguồn DSL"] --> B["Parser"]
+    A["DSL Source Code"] --> B["Parser"]
     B --> C["AST"]
-    C --> D["Kiểm tra ngữ nghĩa và kiểu"]
-    D --> E["IR hoặc kế hoạch thực thi"]
+    C --> D["Semantic and Type Checking"]
+    D --> E["IR or Execution Plan"]
     E --> F["Interpreter / Code Generator"]
-    F --> G["Thực thi hoặc chương trình đích"]
-    C -.-> H["AST cache"]
-    E -.-> I["Artifact cache"]
+    F --> G["Execution or Target Program"]
+    C -.-> H["AST Cache"]
+    E -.-> I["Artifact Cache"]
 ~~~
 
-AST (Abstract Syntax Tree) là cấu trúc cây mô tả các thành phần cú pháp sau khi phân tích. Intermediate Representation (IR) là biểu diễn trung gian thuận tiện cho các bước tối ưu hóa, kiểm tra hoặc sinh mã tiếp theo. Tùy kiến trúc, compiler có thể tạo bytecode, mã nguồn của ngôn ngữ khác hoặc một kế hoạch thực thi.
+An AST (Abstract Syntax Tree) is a tree structure describing parsed syntactic elements. An Intermediate Representation (IR) is a representation suited for subsequent optimization, checking, or code generation passes. Depending on architecture, a compiler may emit bytecode, code in another language, or an execution plan.
 
-### 4.1. Có nên lưu AST không?
+### 4.1. Should ASTs Be Persisted?
 
-Lưu AST có thể giảm thời gian phân tích lại một chương trình lớn hoặc cho phép nhiều dịch vụ cùng sử dụng một biểu diễn đã chuẩn hóa. Tuy nhiên, AST phụ thuộc vào phiên bản parser, grammar và đôi khi cả phiên bản compiler. Nếu grammar thay đổi, AST cũ có thể không còn tương thích.
+Storing ASTs can reduce re-parsing time for large programs or allow multiple services to share a normalized representation. However, an AST depends on parser version, grammar, and sometimes compiler version. If the grammar changes, old ASTs may become incompatible.
 
-Vì vậy, nếu lưu AST, metadata nên cho biết ít nhất:
+Therefore, if storing ASTs, metadata should state at least:
 
-- Định danh và phiên bản của DSL.
-- Phiên bản parser hoặc compiler đã tạo AST.
-- Phiên bản schema hay bộ quy tắc ngữ nghĩa liên quan.
-- Hash của mã nguồn đầu vào.
-- Phiên bản định dạng AST.
+- DSL identifier and version.
+- Parser or compiler version that generated the AST.
+- Relevant schema or semantic rule set version.
+- Hash of the input source code.
+- AST serialization format version.
 
-Khi một trong các yếu tố ảnh hưởng đến kết quả phân tích thay đổi, hệ thống cần xác định AST có còn dùng được không. Nếu không, hãy tạo lại từ mã nguồn.
+When any factor affecting parsing changes, the system must determine whether the cached AST is still valid. If not, regenerate it from source.
 
-### 4.2. Cache và dữ liệu chuẩn
+### 4.2. Caches vs. Canonical Data
 
-AST, IR và bytecode thường là dữ liệu dẫn xuất. Nếu có thể tạo lại một cách tin cậy từ mã nguồn và bộ công cụ xác định, chúng có thể được lưu trong cache hoặc artifact repository. Không nên để cache trở thành bản duy nhất của chương trình vì cache có thể bị xóa, hết hạn hoặc không tương thích.
+ASTs, IRs, and bytecode are usually derived data. If they can be reliably reproduced from source code and a deterministic toolchain, they can be stored in a cache or artifact repository. Never let a cache become the sole copy of a program, because caches can be evicted, expire, or become incompatible.
 
-Một cache key nên phụ thuộc vào các đầu vào thực sự ảnh hưởng kết quả, chẳng hạn:
+A cache key should depend on the inputs that genuinely affect the output, such as:
 
 ~~~text
 hash(source) + languageVersion + compilerVersion + dependencyLock
 ~~~
 
-Nếu chỉ dùng tên tệp hoặc thời điểm sửa, cache có thể trả về kết quả cũ sau khi grammar, thư viện hoặc compiler đã thay đổi.
+Using only filename or modification timestamp risks returning stale cache entries after the grammar, libraries, or compiler have changed.
 
-### 4.3. Lưu kết quả sinh mã
+### 4.3. Storing Code Generation Outputs
 
-Nếu DSL sinh Java, SQL hoặc cấu hình triển khai, nên phân biệt mã nguồn do con người quản lý với mã sinh tự động. Mã sinh có thể được lưu như một artifact để triển khai hoặc gỡ lỗi, nhưng cần truy ngược được về:
+If a DSL generates Java, SQL, or deployment configuration, distinguish human-maintained source code from auto-generated code. Generated code can be stored as an artifact for deployment or debugging, yet must remain traceable to:
 
-- Mã DSL nguồn.
-- Phiên bản compiler.
-- Phiên bản các thư viện hoặc plugin.
-- Tham số build.
-- Hash hoặc định danh của lần build.
+- Source DSL code.
+- Compiler version.
+- Versions of libraries or plugins.
+- Build parameters.
+- Build hash or identifier.
 
-Thông tin này giúp tái tạo kết quả và giải thích vì sao hai lần build có thể khác nhau.
+This information enables reproducible builds and explains why two builds might differ.
 
-## 5. Quản lý phiên bản DSL
+## 5. DSL Versioning
 
-Một hệ thống DSL có nhiều loại phiên bản và không nên gộp chúng thành một con số duy nhất:
+A DSL system has multiple types of versions that should not be collapsed into a single number:
 
-| Phiên bản | Ý nghĩa |
+| Version | Meaning |
 |---|---|
-| Language version | Phiên bản cú pháp và ngữ nghĩa mà chương trình DSL tuân theo |
-| Compiler/runtime version | Phiên bản công cụ phân tích, kiểm tra và thực thi DSL |
-| Package/library version | Phiên bản thư viện hoặc extension mà chương trình DSL sử dụng |
-| Program revision | Phiên bản của chính tài liệu hoặc chương trình DSL |
-| Artifact version | Phiên bản gói được build và phát hành |
+| Language version | Syntax and semantics version that a DSL program follows |
+| Compiler/runtime version | Version of the tool that parses, checks, and executes the DSL |
+| Package/library version | Version of libraries or extensions used by the DSL program |
+| Program revision | Revision of the DSL document or program itself |
+| Artifact version | Version of the built and published bundle |
 
-Ví dụ, một workflow có thể khai báo language version 2.1, được biên dịch bằng compiler 3.4.0, sử dụng thư viện sales-actions 1.8.2 và có revision 42. Những thông tin này trả lời các câu hỏi khác nhau khi cần tái lập hoặc điều tra một lần chạy.
+For example, a workflow might declare language version 2.1, be compiled with compiler 3.4.0, depend on library `sales-actions` 1.8.2, and have revision 42. These numbers answer different questions when reproducing or investigating a run.
 
-### 5.1. Phiên bản ngôn ngữ và tương thích
+### 5.1. Language Versions and Compatibility
 
-Khi DSL phát triển, thay đổi có thể thuộc một trong các loại:
+As a DSL evolves, changes generally fall into one of three categories:
 
-- **Tương thích ngược:** chương trình cũ vẫn có ý nghĩa và chạy được với compiler mới.
-- **Bổ sung tính năng:** thêm cú pháp hoặc hành vi mới nhưng không làm thay đổi chương trình cũ.
-- **Thay đổi có nguy cơ phá vỡ:** bỏ một cấu trúc, đổi ý nghĩa một biểu thức hoặc thay đổi quy tắc kiểm tra.
+- **Backward-compatible:** old programs keep their meaning and run on the new compiler.
+- **Feature additions:** new syntax or behavior is added without altering existing programs.
+- **Breaking changes:** removing a construct, altering expression meaning, or tightening validation rules.
 
-Một quy tắc quản lý phiên bản rõ ràng giúp người dùng biết chương trình nào cần sửa. Ví dụ, có thể dùng phiên bản ngôn ngữ dạng major.minor: thay đổi major có thể chứa thay đổi không tương thích; thay đổi minor bổ sung tính năng tương thích; patch sửa lỗi triển khai mà không thay đổi ngữ nghĩa công khai. Đây là chính sách do dự án DSL lựa chọn, không phải quy định bắt buộc cho mọi ngôn ngữ.
+Clear versioning rules help users know which programs require edits. For example, a `major.minor` language version might be used: major bumps may contain breaking changes; minor bumps add compatible features; patches fix implementation bugs without changing public semantics. This is a policy chosen by the DSL project, not a mandatory rule for all languages.
 
-### 5.2. Khai báo phiên bản trong chương trình
+### 5.2. Declaring Versions Inside Programs
 
-Một chương trình nên khai báo phiên bản ngôn ngữ mà nó sử dụng hoặc được gắn metadata tương đương:
+A program should declare the language version it uses or carry equivalent metadata:
 
 ~~~yaml
 languageVersion: "2.1"
@@ -193,76 +193,76 @@ steps:
     format: pdf
 ~~~
 
-Khi tải chương trình, runtime có thể kiểm tra phiên bản này và chọn parser, schema hoặc chế độ tương thích phù hợp. Nếu không hỗ trợ phiên bản yêu cầu, hệ thống nên báo lỗi rõ ràng thay vì âm thầm diễn giải bằng phiên bản khác.
+When loading a program, the runtime can check this version and choose the matching parser, schema, or compatibility mode. If the requested version is unsupported, the system should report a clear error rather than silently interpreting it under a different version.
 
-### 5.3. Migration và deprecation
+### 5.3. Migration and Deprecation
 
-Khi cấu trúc DSL cũ cần được thay thế, có thể cung cấp migration tool để chuyển đổi tự động hoặc bán tự động. Một lộ trình thường gồm:
+When legacy DSL constructs need replacement, a migration tool can convert them automatically or semi-automatically. A typical path includes:
 
-1. Đánh dấu cú pháp cũ là deprecated và đưa ra cảnh báo.
-2. Tài liệu hóa cú pháp mới và lý do thay đổi.
-3. Cung cấp công cụ kiểm tra chương trình hiện tại có bị ảnh hưởng không.
-4. Cung cấp migration tool nếu phép chuyển đổi đủ rõ ràng.
-5. Duy trì bộ kiểm thử tương thích cho chương trình cũ trong thời gian chuyển tiếp.
-6. Chỉ loại bỏ cú pháp cũ theo chính sách phiên bản đã công bố.
+1. Marking old syntax as deprecated and issuing warnings.
+2. Documenting the new syntax and rationale for change.
+3. Providing tooling to check whether existing programs are affected.
+4. Providing a migration tool if the transformation is unambiguous.
+5. Maintaining compatibility tests for legacy programs during the transition period.
+6. Removing old syntax only according to the published versioning policy.
 
-Migration cần có khả năng xem trước thay đổi và lưu bản gốc. Không nên tự động ghi đè hàng loạt chương trình đang chạy mà không có quy trình phê duyệt và khả năng rollback.
+Migrations should support previewing changes and preserving backups of originals. Never automatically overwrite production programs in bulk without an approval process and rollback capability.
 
-## 6. Đóng gói và phân phối DSL
+## 6. Packaging and Distributing a DSL
 
-Phân phối DSL có thể là phân phối bộ công cụ để phát triển ngôn ngữ, phân phối chương trình DSL đến runtime, hoặc cả hai. Cần phân biệt các mô hình sau.
+DSL distribution can mean distributing tooling to author the language, distributing DSL programs to the runtime, or both. Distinguish the following models.
 
-### 6.1. Đóng gói cùng ứng dụng
+### 6.1. Bundling with the Application
 
-Ứng dụng có thể đóng gói parser, compiler hoặc runtime cùng với chương trình DSL. Cách này giúp triển khai một đơn vị và bảo đảm phiên bản công cụ được kiểm soát cùng phiên bản ứng dụng.
+An application can bundle the parser, compiler, or runtime together with DSL programs. This produces a single deployable unit and guarantees tool versions stay synchronized with the application version.
 
-Phù hợp khi DSL chỉ được dùng nội bộ trong một ứng dụng, số lượng chương trình không lớn và vòng đời của DSL gắn chặt với vòng đời ứng dụng.
+This fits when the DSL is used internally by a single application, the number of programs is small, and the DSL lifecycle is tightly tied to the application lifecycle.
 
-Hạn chế là mỗi lần cập nhật compiler hoặc chương trình DSL có thể cần build và phát hành lại ứng dụng. Nếu có nhiều ứng dụng cùng dùng một DSL, việc đồng bộ phiên bản cũng có thể phức tạp.
+The limitation is that updating the compiler or a DSL program may require rebuilding and redeploying the application. If multiple applications share one DSL, keeping versions synchronized can also become complex.
 
-### 6.2. Phân phối qua package hoặc artifact repository
+### 6.2. Distribution via Package or Artifact Repository
 
-Compiler, runtime, plugin và thư viện DSL có thể được đóng gói thành artifact rồi phát hành qua package registry hoặc artifact repository. Ví dụ, thư viện Java có thể được phát hành dưới dạng Maven artifact; plugin Gradle có thể được phân phối qua plugin portal hoặc repository riêng.
+Compilers, runtimes, plugins, and DSL libraries can be packaged as artifacts and published through a package registry or artifact repository. For instance, Java libraries can be published as Maven artifacts; Gradle plugins can be distributed via a plugin portal or private repository.
 
-Một gói DSL nên có:
+A DSL package should include:
 
-- Tên và phiên bản duy nhất.
-- Metadata về phiên bản ngôn ngữ tương thích.
-- Danh sách phụ thuộc.
-- Tệp grammar, schema hoặc tài nguyên cần thiết.
-- Compiler, runtime hoặc plugin nếu gói có cung cấp chúng.
-- Tài liệu, ví dụ và ghi chú phát hành.
-- Hash hoặc chữ ký để kiểm tra tính toàn vẹn và nguồn gốc.
+- Unique name and version.
+- Compatible language version metadata.
+- Dependency list.
+- Required grammar, schema, or resource files.
+- Compiler, runtime, or plugin if provided by the package.
+- Documentation, examples, and release notes.
+- Hash or signature to verify integrity and provenance.
 
-Package manager giúp giải quyết phụ thuộc và tải đúng phiên bản. Với môi trường build có yêu cầu tái lập, nên khóa phiên bản phụ thuộc hoặc dùng dependency lock file thay vì luôn lấy phiên bản mới nhất.
+A package manager resolves dependencies and fetches exact versions. For environments requiring reproducible builds, pin dependency versions or use a dependency lock file rather than always pulling latest.
 
-### 6.3. Phân phối qua DSL registry
+### 6.3. Distribution via a DSL Registry
 
-Một DSL registry là dịch vụ lưu trữ và cung cấp các chương trình, module, schema hoặc package theo định danh và phiên bản. Registry có thể là một dịch vụ nội bộ hoặc một thành phần của nền tảng DSL.
+A DSL registry is a service that stores and serves programs, modules, schemas, or packages by identifier and version. The registry can be an internal service or a component of the DSL platform.
 
-Ví dụ, một hệ thống quy tắc có thể lưu các module:
+For example, a rules system might store modules:
 
-- pricing/discount-policy:2.3.0
-- shipping/zone-rules:1.4.1
-- fraud/transaction-checks:5.0.0
+- `pricing/discount-policy:2.3.0`
+- `shipping/zone-rules:1.4.1`
+- `fraud/transaction-checks:5.0.0`
 
-Ứng dụng yêu cầu một module theo định danh và phiên bản cụ thể. Registry trả về nội dung cùng metadata, chữ ký hoặc checksum. Nhờ đó nhiều dịch vụ có thể dùng chung quy tắc và nhóm vận hành có thể quản lý phát hành tập trung.
+Applications request a module by explicit identifier and version. The registry returns the content along with metadata, signatures, or checksums. Multiple services can thus share rules, and operations teams can manage releases centrally.
 
-Registry cần hỗ trợ phân quyền, lịch sử phiên bản, trạng thái phát hành, tìm kiếm và chính sách lưu giữ. Với các chương trình có ảnh hưởng lớn đến nghiệp vụ, nên có quy trình review và phê duyệt trước khi chuyển phiên bản sang trạng thái production.
+A registry must support access control, version history, release states, search, and retention policies. For business-critical programs, establish a review and approval workflow before promoting a version to production status.
 
-### 6.4. Phân phối qua API hoặc dịch vụ điều khiển
+### 6.4. Distribution via API or Control Plane
 
-Thay vì tải tệp trực tiếp, ứng dụng có thể lấy chương trình DSL qua API. Dịch vụ điều khiển (control plane) quản lý phiên bản, phân quyền và quyết định chương trình nào được dùng ở môi trường nào. Runtime (data plane) tải đúng phiên bản đã được phê duyệt và thực thi.
+Instead of fetching files directly, an application can pull DSL programs through an API. A control plane manages versions, permissions, and decides which program applies in each environment. The runtime (data plane) fetches the approved version and executes it.
 
-Mô hình này hữu ích khi có nhiều runtime, cần cập nhật cấu hình tập trung hoặc cần quản lý chính sách theo tenant. Tuy nhiên, nó làm tăng phụ thuộc vào mạng và dịch vụ trung tâm. Cần xác định runtime sẽ làm gì khi registry hoặc control plane tạm thời không truy cập được: tiếp tục dùng bản đã cache, từ chối khởi động hay chuyển sang trạng thái an toàn.
+This model fits when there are many runtimes, centralized configuration updates are required, or per-tenant policies are managed. However, it increases dependence on the network and central service. Define what the runtime does when the registry or control plane is temporarily unreachable: continue using a cached copy, refuse to start, or fall back to a safe state.
 
-## 7. Kiến trúc tham khảo cho một nền tảng DSL
+## 7. Reference Architecture for a DSL Platform
 
-Một nền tảng DSL dùng chung có thể được tổ chức thành các thành phần sau:
+A shared DSL platform can be organized into the following components:
 
 ~~~mermaid
 flowchart LR
-    U["Người viết DSL"] --> E["Editor / CLI / API"]
+    U["DSL Author"] --> E["Editor / CLI / API"]
     E --> S["Source Store"]
     S --> V["Version & Review"]
     V --> C["Compiler Service"]
@@ -275,96 +275,96 @@ flowchart LR
     M --- R
 ~~~
 
-Vai trò của từng thành phần:
+Component roles:
 
-- **Editor, CLI hoặc API:** giúp tạo, chỉnh sửa, kiểm tra và gửi chương trình DSL.
-- **Source Store:** lưu nội dung nguồn và lịch sử revision.
-- **Version & Review:** quản lý phiên bản, trạng thái phê duyệt và quyền phát hành.
-- **Compiler Service:** phân tích cú pháp, kiểm tra ngữ nghĩa, giải quyết phụ thuộc và tạo artifact.
-- **Artifact Repository:** lưu các artifact bất biến theo định danh, phiên bản và hash.
-- **Package Registry:** phân phối compiler, runtime, plugin và thư viện mở rộng.
-- **Runtime:** tải artifact đã được phê duyệt và thực thi theo chính sách.
-- **Execution Store và Logs:** lưu trạng thái, kết quả và thông tin phục vụ điều tra.
-- **Monitoring & Audit:** theo dõi thao tác quản trị, lần phát hành và hành vi thực thi.
+- **Editor, CLI, or API:** creates, edits, validates, and submits DSL programs.
+- **Source Store:** stores source content and revision history.
+- **Version & Review:** manages versions, approval state, and release permissions.
+- **Compiler Service:** parses syntax, checks semantics, resolves dependencies, and produces artifacts.
+- **Artifact Repository:** stores immutable artifacts by ID, version, and hash.
+- **Package Registry:** distributes compilers, runtimes, plugins, and extension libraries.
+- **Runtime:** loads approved artifacts and executes according to policy.
+- **Execution Store and Logs:** stores execution state, results, and investigation records.
+- **Monitoring & Audit:** tracks administrative actions, releases, and execution behavior.
 
-Không phải hệ thống nào cũng cần triển khai từng thành phần thành dịch vụ độc lập. Ở quy mô nhỏ, source store, compiler và registry có thể nằm trong cùng một ứng dụng. Khi tải và số nhóm sử dụng tăng, các ranh giới có thể được tách ra để mở rộng độc lập.
+Not every system needs to deploy each component as an independent service. At small scale, the source store, compiler, and registry can live in the same application. As traffic and team count grow, boundaries can be split out to scale independently.
 
-## 8. Quy trình từ viết DSL đến runtime
+## 8. Workflow from Authoring DSL to Runtime
 
-Một quy trình phát hành có kiểm soát có thể gồm các bước:
+A controlled release workflow can consist of:
 
-1. Người dùng tạo hoặc chỉnh sửa chương trình DSL trong editor, IDE hoặc repository.
-2. Hệ thống xác thực định dạng, kiểm tra phiên bản ngôn ngữ và các trường bắt buộc.
-3. Compiler phân tích cú pháp, kiểm tra kiểu và quy tắc ngữ nghĩa.
-4. Hệ thống giải quyết phụ thuộc, tạo artifact và ghi metadata về đầu vào build.
-5. Kiểm thử tự động chạy trên chương trình hoặc artifact.
-6. Người có thẩm quyền review và phê duyệt phiên bản.
-7. Artifact bất biến được phát hành vào registry hoặc repository.
-8. Runtime tải đúng artifact và cấu hình đã được phê duyệt.
-9. Lần thực thi ghi lại định danh phiên bản, kết quả và thông tin kiểm toán.
+1. User creates or edits a DSL program in an editor, IDE, or repository.
+2. System validates format, checks language version, and verifies required fields.
+3. Compiler parses syntax, checks types, and validates semantic rules.
+4. System resolves dependencies, builds the artifact, and records build input metadata.
+5. Automated tests run against the program or artifact.
+6. Authorized reviewers review and approve the version.
+7. Immutable artifact is published to the registry or repository.
+8. Runtime loads the exact approved artifact and configuration.
+9. Execution records version IDs, results, and audit information.
 
-Ví dụ pipeline CI/CD cho một DSL có thể được mô tả như sau:
+An example CI/CD pipeline for a DSL can be depicted as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Commit chương trình DSL"] --> B["Lint và validate"]
+    A["Commit DSL program"] --> B["Lint and validate"]
     B --> C["Compile"]
     C --> D["Unit / Integration tests"]
-    D --> E{"Review và approval"}
-    E -->|Đạt| F["Publish artifact"]
-    E -->|Không đạt| G["Sửa chương trình"]
+    D --> E{"Review and approval"}
+    E -->|Approved| F["Publish artifact"]
+    E -->|Rejected| G["Fix program"]
     G --> A
-    F --> H["Deploy hoặc cập nhật runtime"]
-    H --> I["Theo dõi và audit"]
+    F --> H["Deploy or update runtime"]
+    H --> I["Monitor and audit"]
 ~~~
 
-Điểm quan trọng là phiên bản được kiểm thử phải là phiên bản được phát hành. Nếu hệ thống biên dịch lại từ mã nguồn mới nhất tại thời điểm runtime khởi động, chương trình có thể khác với bản đã review. Phát hành artifact bất biến giúp tránh sự sai khác này.
+Crucially, the version that was tested must be the version that is released. If the system recompiles from latest source when the runtime starts up, the running program might differ from the reviewed version. Publishing immutable artifacts prevents this discrepancy.
 
-## 9. Quản lý phụ thuộc giữa các module DSL
+## 9. Managing Dependencies Between DSL Modules
 
-Một chương trình DSL có thể sử dụng module, hàm, schema hoặc plugin do nhóm khác phát hành. Ví dụ, workflow gọi sales-actions, còn module đó phụ thuộc common-types.
+A DSL program can use modules, functions, schemas, or plugins published by other teams. For example, a workflow calls `sales-actions`, which in turn depends on `common-types`.
 
-Khi phân phối, cần quản lý:
+During distribution, manage:
 
-- Định danh package và phiên bản chính xác.
-- Phạm vi phiên bản được chấp nhận.
-- Quan hệ phụ thuộc trực tiếp và gián tiếp.
-- Quy tắc xử lý khi hai package yêu cầu các phiên bản xung đột.
-- Hash của package đã tải.
-- Nguồn registry được phép sử dụng.
+- Exact package identifiers and versions.
+- Accepted version ranges.
+- Direct and transitive dependency relationships.
+- Conflict resolution rules when two packages require conflicting versions.
+- Hashes of downloaded packages.
+- Allowed registry sources.
 
-Với ứng dụng cần tái lập, nên tạo lock file hoặc manifest build ghi lại toàn bộ phiên bản phụ thuộc đã giải quyết. Runtime không nên tự động thay một thư viện bằng phiên bản mới chỉ vì phiên bản đó mới hơn.
+For applications needing reproducibility, generate a lock file or build manifest recording all resolved dependency versions. The runtime must not automatically swap in a newer library version just because one exists.
 
-Nếu DSL cho phép plugin do bên thứ ba cung cấp, cần xác định plugin chạy trong cùng tiến trình hay trong môi trường cách ly. Plugin chạy cùng tiến trình có thể có quyền truy cập rộng hơn, vì vậy cần kiểm soát nguồn phát hành, chữ ký, quyền được cấp và phiên bản tương thích.
+If the DSL allows third-party plugins, decide whether plugins run in-process or in an isolated environment. In-process plugins may have broader access, requiring strict checks on publisher source, signatures, granted permissions, and compatible versions.
 
-## 10. Bảo mật và tính toàn vẹn khi lưu trữ, phân phối
+## 10. Security and Integrity in Storage and Distribution
 
-Chương trình DSL có thể chứa logic ảnh hưởng đến tiền, dữ liệu khách hàng, hạ tầng hoặc quy trình sản xuất. Vì vậy, lưu trữ và phân phối phải có các biện pháp bảo vệ phù hợp.
+DSL programs may contain logic affecting money, customer data, infrastructure, or production workflows. Storage and distribution must therefore enforce appropriate safeguards.
 
-### 10.1. Xác thực và phân quyền
+### 10.1. Authentication and Authorization
 
-Không phải người dùng nào cũng được sửa hoặc phát hành mọi chương trình. Có thể phân quyền theo dự án, tenant, môi trường và hành động:
+Not every user should be allowed to edit or release every program. Permissions can be scoped by project, tenant, environment, and action:
 
-- Đọc chương trình.
-- Tạo revision hoặc sửa nội dung.
-- Review và phê duyệt.
-- Phát hành phiên bản.
-- Triển khai vào môi trường production.
-- Thu hồi hoặc ngừng sử dụng phiên bản.
+- Read programs.
+- Create revisions or edit content.
+- Review and approve.
+- Publish versions.
+- Deploy to production.
+- Revoke or deprecate versions.
 
-Nên áp dụng nguyên tắc quyền tối thiểu. Người có quyền chỉnh sửa nội dung không nhất thiết có quyền triển khai nội dung đó vào production.
+Apply the principle of least privilege. Someone authorized to edit content does not necessarily have permission to deploy that content to production.
 
-### 10.2. Kiểm tra tính toàn vẹn và nguồn gốc
+### 10.2. Integrity and Provenance Checks
 
-Artifact được tải từ registry cần được kiểm tra hash hoặc chữ ký. Metadata phát hành nên cho biết ai hoặc pipeline nào tạo artifact, từ commit nào, bằng compiler nào và khi nào. Điều này giúp phát hiện artifact bị thay đổi ngoài quy trình.
+Artifacts pulled from a registry must have their hash or signature verified. Release metadata should identify who or which pipeline built the artifact, from which commit, with which compiler, and when. This helps detect artifacts tampered with outside the standard pipeline.
 
-Package registry nên bảo vệ thông tin xác thực, giới hạn quyền ghi và ghi audit log. Không nên cho phép ghi đè một phiên bản đã phát hành nếu quy ước của hệ thống coi phiên bản là bất biến.
+Package registries must protect credentials, restrict write permissions, and record audit logs. Overwriting an already-published version must be disallowed if system convention treats versions as immutable.
 
-### 10.3. Không lưu bí mật trực tiếp trong DSL
+### 10.3. Never Store Secrets Directly in the DSL
 
-Chương trình DSL thường cần thông tin kết nối hoặc thông tin xác thực. Không nên nhúng mật khẩu, token hay private key trực tiếp vào tệp nguồn hoặc package. Thay vào đó, chương trình tham chiếu đến secret theo tên hoặc định danh; runtime lấy giá trị từ secret manager với quyền được giới hạn.
+DSL programs often need connection details or credentials. Never embed passwords, tokens, or private keys directly into source files or packages. Instead, reference secrets by name or identifier; the runtime fetches secret values from a secret manager with restricted permissions.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 connection:
@@ -372,49 +372,49 @@ connection:
   credentialRef: secrets/report-service-token
 ~~~
 
-Ở đây, DSL chỉ chứa tham chiếu. Giá trị bí mật được cấp tại thời điểm thực thi theo danh tính của runtime. Log và thông báo lỗi cũng cần tránh ghi lộ giá trị bí mật.
+Here, the DSL contains only a reference. The secret value is supplied at execution time under the runtime's identity. Logs and error messages must also avoid exposing secret values.
 
-### 10.4. Giới hạn khả năng thực thi
+### 10.4. Restricting Execution Capabilities
 
-Nếu DSL cho phép gọi hàm, plugin, truy cập tệp hoặc mạng, runtime cần áp dụng sandbox hoặc chính sách quyền phù hợp. Một chương trình DSL không nên tự động có toàn bộ quyền của tiến trình máy chủ chỉ vì nó được lưu trong registry đáng tin cậy.
+If a DSL permits calling functions, plugins, or accessing files or networks, the runtime must apply an appropriate sandbox or permission policy. A DSL program should not automatically inherit all permissions of the host server process simply because it is stored in a trusted registry.
 
-Có thể giới hạn:
+Restrictions can cover:
 
-- Các hàm và module được phép gọi.
-- Thư mục và tài nguyên được phép truy cập.
-- Kết nối mạng được phép tạo.
-- Thời gian chạy, bộ nhớ và số bước xử lý.
-- Số lượng tác vụ đồng thời.
+- Permitted functions and modules.
+- Accessible directories and resources.
+- Permitted network connections.
+- Execution time, memory, and processing step counts.
+- Concurrency limits.
 
-Định nghĩa DSL và chương trình DSL cũng cần được kiểm tra đầu vào. Không nên coi một chương trình hợp lệ về cú pháp là an toàn để thực thi.
+DSL definitions and programs must also undergo input validation. Do not treat a syntactically valid program as safe to execute.
 
-## 11. Tính tái lập, khôi phục và vận hành
+## 11. Reproducibility, Rollback, and Operations
 
-Một lần thực thi cần có đủ thông tin để xác định chính xác chương trình và môi trường đã tạo ra kết quả. Metadata thường gồm:
+An execution must record enough information to identify the exact program and environment that produced the result. Metadata typically includes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Program ID và revision | Xác định chương trình cụ thể |
-| Language version | Chọn đúng quy tắc cú pháp và ngữ nghĩa |
-| Compiler/runtime version | Xác định cách phân tích hoặc thực thi |
-| Dependency lock | Xác định các thư viện và plugin |
-| Artifact hash | Kiểm tra artifact có đúng bản đã phát hành |
-| Environment ID | Xác định môi trường thực thi |
-| Execution ID và timestamp | Tra cứu một lần chạy cụ thể |
+| Program ID and revision | Identifies the specific program |
+| Language version | Selects the right syntax and semantic rules |
+| Compiler/runtime version | Identifies how it was parsed or executed |
+| Dependency lock | Identifies libraries and plugins |
+| Artifact hash | Verifies the artifact matches the published release |
+| Environment ID | Identifies the execution environment |
+| Execution ID and timestamp | Looks up a specific run |
 
-Khi cần rollback, hệ thống nên có thể trỏ runtime về một artifact đã phát hành trước đó. Rollback cần bao gồm các phụ thuộc tương thích, cấu hình môi trường và chính sách dữ liệu liên quan. Chỉ đổi mã chương trình mà bỏ qua thay đổi schema hoặc dữ liệu có thể không đủ để khôi phục hành vi cũ.
+When rolling back, the system should be able to point the runtime back to a previously published artifact. Rollback must include compatible dependencies, environment configuration, and related data policies. Reverting program code while ignoring schema or data changes may not restore prior behavior.
 
-Với hệ thống có nhiều runtime, có thể dùng chiến lược triển khai theo từng nhóm:
+For systems with multiple runtimes, staged rollout strategies can be used:
 
-- Canary: phát hành cho một tỷ lệ nhỏ runtime hoặc người dùng trước.
-- Rolling update: cập nhật lần lượt các nhóm runtime.
-- Blue-green: duy trì hai môi trường và chuyển lưu lượng sau khi kiểm tra.
+- Canary: roll out to a small percentage of runtimes or users first.
+- Rolling update: update groups of runtimes sequentially.
+- Blue-green: maintain two environments and shift traffic after verification.
 
-Việc chọn chiến lược tùy mức ảnh hưởng của DSL, khả năng chạy song song nhiều phiên bản và yêu cầu gián đoạn dịch vụ.
+Strategy choice depends on DSL impact, ability to run multiple versions concurrently, and service interruption tolerances.
 
-## 12. Ví dụ cấu trúc một package DSL
+## 12. Example Structure of a DSL Package
 
-Một package phân phối ngôn ngữ hoặc module có thể có cấu trúc:
+A package distributing a language or module might have the layout:
 
 ~~~text
 monthly-report-dsl/
@@ -437,7 +437,7 @@ monthly-report-dsl/
     └── compiler-output/
 ~~~
 
-Ví dụ manifest:
+Example manifest:
 
 ~~~yaml
 package:
@@ -455,74 +455,74 @@ artifacts:
   schema: schema/report.schema.json
 ~~~
 
-Manifest giúp package manager hoặc compiler hiểu định danh package, phiên bản, tương thích và phụ thuộc. Đây là ví dụ minh họa; cấu trúc và tên trường thực tế phụ thuộc vào hệ sinh thái DSL được xây dựng.
+The manifest helps the package manager or compiler understand package identity, version, compatibility, and dependencies. This is an illustrative example; real structure and field names depend on the specific DSL ecosystem being built.
 
-Trong nhiều dự án, không nên đưa thư mục build tạm hoặc cache vào package nguồn. Chỉ phát hành các tệp cần thiết để sử dụng, kiểm tra hoặc tái tạo artifact. Nếu package chứa mã thực thi, cần kiểm tra nguồn gốc và quyền của mã trước khi cho phép cài đặt.
+In many projects, temporary build or cache directories should not be included in source packages. Publish only the files needed to use, verify, or reproduce artifacts. If a package contains executable code, verify its origin and permissions before allowing installation.
 
-## 13. Lựa chọn mô hình lưu trữ và phân phối
+## 13. Choosing a Storage and Distribution Model
 
-Không có một kiến trúc duy nhất phù hợp với mọi DSL. Có thể chọn theo quy mô và cách sử dụng:
+No single architecture fits every DSL. Choose based on scale and usage patterns:
 
-| Tình huống | Cách lưu trữ và phân phối phù hợp | Điểm cần quan tâm |
+| Scenario | Suitable storage and distribution approach | Key considerations |
 |---|---|---|
-| DSL chỉ dùng trong một ứng dụng | Lưu tệp cùng repository; đóng gói compiler/runtime cùng ứng dụng | Đồng bộ phiên bản với bản phát hành ứng dụng |
-| Nhiều nhóm cùng phát triển DSL | Git cho mã nguồn; package registry cho compiler và thư viện | Review, quyền truy cập và tương thích |
-| Người dùng nghiệp vụ chỉnh sửa quy tắc | Source store hoặc database có revision; registry phát hành bản đã duyệt | Phân quyền, audit và rollback |
-| Nhiều runtime cần dùng chung cấu hình | Registry hoặc API phân phối phiên bản bất biến | Cache, tính sẵn sàng và chính sách khi mất kết nối |
-| DSL tạo artifact lớn hoặc build tốn thời gian | Object storage hoặc artifact repository; cache theo hash đầu vào | Tái lập build và dọn dẹp artifact hết hạn |
-| Nhiều tenant hoặc môi trường | Kho dùng chung có phân vùng quyền, namespace và phiên bản theo tenant | Cách ly dữ liệu và kiểm soát phát hành |
+| DSL used inside a single application | Store files in the same repo; bundle compiler/runtime with the app | Version alignment with application releases |
+| Multiple teams developing the DSL | Git for source; package registry for compiler and libraries | Review, access control, and compatibility |
+| Business users editing rules | Source store or revisioned database; registry for approved releases | Authorization, audit, and rollback |
+| Multiple runtimes sharing config | Registry or API serving immutable versions | Caching, availability, and offline fallback policy |
+| DSL producing large or slow-to-build artifacts | Object storage or artifact repo; cache by input hash | Reproducible builds and artifact expiration cleanup |
+| Multi-tenant or multi-environment | Shared store with permission partitioning, namespaces, and per-tenant versions | Data isolation and release control |
 
-Một kiến trúc có thể kết hợp nhiều cách. Chẳng hạn, mã nguồn được quản lý trong Git, compiler được phát hành qua Maven repository, chương trình người dùng được lưu trong database, artifact được lưu trong object storage và runtime lấy phiên bản đã phê duyệt qua API.
+An architecture can combine multiple approaches. For example, source code managed in Git, compiler published to a Maven repository, user programs stored in a database, artifacts kept in object storage, and runtimes pulling approved versions via an API.
 
-## 14. Các lỗi thường gặp
+## 14. Common Pitfalls
 
-### Không ghi lại phiên bản ngôn ngữ
+### Failing to Record the Language Version
 
-Khi chương trình chỉ lưu nội dung mà không ghi phiên bản DSL, runtime có thể diễn giải cùng một tệp theo quy tắc mới và tạo ra hành vi khác. Hãy lưu language version hoặc metadata tương đương cùng revision.
+When programs store only content without recording the DSL version, a runtime may interpret the same file under newer rules and produce different behavior. Store the language version or equivalent metadata with every revision.
 
-### Dùng bản mới nhất trong production
+### Running `latest` in Production
 
-Nếu runtime luôn tải latest, một lần phát hành package có thể làm thay đổi hành vi mà không có lần review tương ứng. Hãy ghim phiên bản cụ thể và phát hành thay đổi qua quy trình có kiểm soát.
+If the runtime always pulls `latest`, a package release can alter behavior without a corresponding review. Pin concrete versions and roll out changes through a controlled process.
 
-### Chỉ lưu AST hoặc bytecode
+### Storing Only AST or Bytecode
 
-Nếu không giữ mã nguồn hoặc một biểu diễn chuẩn có thể chỉnh sửa, việc xem lại ý định ban đầu, diff và migration sẽ khó khăn. Hãy xác định rõ nguồn dữ liệu chuẩn và chính sách lưu giữ.
+Without keeping source code or an editable canonical representation, reviewing original intent, diffing, and migrating becomes difficult. Define the canonical source of truth and retention policy clearly.
 
-### Cache không gắn với phiên bản compiler
+### Caches Not Keyed by Compiler Version
 
-Cache được tạo bởi compiler cũ có thể không hợp lệ với compiler mới. Cache key cần bao gồm các phiên bản và phụ thuộc ảnh hưởng đến kết quả.
+Caches generated by an older compiler may be invalid for a newer compiler. Cache keys must include all versions and dependencies affecting the output.
 
-### Ghi đè artifact đã phát hành
+### Overwriting Published Artifacts
 
-Hai artifact cùng tên và phiên bản nhưng nội dung khác nhau làm mất khả năng tái lập. Nên coi artifact đã phát hành là bất biến; thay đổi nội dung phải tạo phiên bản mới.
+Two artifacts with the same name and version but different contents break reproducibility. Treat published artifacts as immutable; any content change must create a new version.
 
-### Không có lịch sử và audit
+### Missing History and Audit Trails
 
-Khi quy tắc thay đổi, nhóm vận hành cần biết ai sửa, ai duyệt, phiên bản nào được triển khai và lần chạy nào chịu ảnh hưởng. Hãy lưu revision và sự kiện quan trọng theo chính sách kiểm toán.
+When a rule changes, operations needs to know who edited it, who approved it, which version was deployed, and which runs were affected. Record revisions and key events according to audit policy.
 
-### Phân phối plugin mà không kiểm soát quyền
+### Distributing Plugins Without Permission Controls
 
-Plugin có thể chạy mã tùy ý trong tiến trình. Cần xác minh nguồn gốc, giới hạn quyền, kiểm tra tương thích và cách ly nếu plugin đến từ bên ngoài.
+Plugins can execute arbitrary code in-process. Verify provenance, restrict permissions, check compatibility, and isolate plugins from external sources.
 
-## 15. Hướng dẫn thiết kế theo từng bước
+## 15. Step-by-Step Design Guide
 
-Khi thiết kế cơ chế lưu trữ và phân phối cho một DSL mới, có thể đi theo trình tự:
+When designing storage and distribution for a new DSL, follow this sequence:
 
-1. **Liệt kê hiện vật.** Phân biệt định nghĩa ngôn ngữ, chương trình DSL, thư viện, artifact biên dịch và dữ liệu thực thi.
-2. **Chọn nguồn dữ liệu chuẩn.** Xác định mã nguồn, mô hình cấu trúc hay tài liệu có revision là dữ liệu gốc.
-3. **Chọn kho lưu trữ.** Cân nhắc Git, database, object storage hoặc package registry theo cách tạo và sử dụng dữ liệu.
-4. **Thiết kế định danh và phiên bản.** Ghi rõ language version, compiler version, package version và program revision.
-5. **Quyết định phần nào được cache.** Xác định AST hoặc artifact nào có thể tạo lại và điều kiện vô hiệu hóa cache.
-6. **Chọn kênh phân phối.** Đóng gói cùng ứng dụng, dùng package manager, registry hoặc API tùy số lượng runtime và nhóm sử dụng.
-7. **Thiết lập quy trình phát hành.** Kiểm tra, biên dịch, kiểm thử, review, phê duyệt rồi phát hành artifact bất biến.
-8. **Bảo vệ dữ liệu và thực thi.** Áp dụng xác thực, phân quyền, chữ ký, quản lý secret, sandbox và audit.
-9. **Thiết kế rollback và khôi phục.** Giữ phiên bản trước, metadata build và khả năng truy lại chương trình đã chạy.
-10. **Theo dõi vận hành.** Ghi nhận thời gian tải, lỗi tương thích, lỗi biên dịch, cache hit, lần chạy và trạng thái phát hành.
+1. **Inventory artifacts.** Distinguish language definitions, DSL programs, libraries, compiled artifacts, and execution data.
+2. **Choose the canonical source of truth.** Determine whether source code, a structured model, or a revisioned document is primary.
+3. **Select storage backends.** Evaluate Git, databases, object storage, or package registries based on how data is created and consumed.
+4. **Design identifiers and versions.** Explicitly track language version, compiler version, package version, and program revision.
+5. **Decide what is cached.** Identify which ASTs or artifacts can be regenerated and define cache invalidation rules.
+6. **Choose distribution channels.** Bundle with the app, use a package manager, registry, or API depending on runtime count and user groups.
+7. **Establish a release workflow.** Validate, compile, test, review, approve, and then publish immutable artifacts.
+8. **Secure data and execution.** Apply authentication, authorization, signatures, secret management, sandboxing, and auditing.
+9. **Design rollback and recovery.** Retain prior versions, build metadata, and traceability to executed programs.
+10. **Monitor operations.** Track load times, compatibility errors, compile errors, cache hits, execution counts, and release status.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Lưu trữ và phân phối là phần thiết yếu của kiến trúc DSL khi ngôn ngữ được sử dụng trong hệ thống thực tế. Cần phân biệt mã nguồn, định nghĩa ngôn ngữ, dữ liệu trung gian, artifact và dữ liệu vận hành; mỗi loại có vòng đời và yêu cầu lưu trữ riêng. Mã nguồn hoặc mô hình chuẩn phải được quản lý phiên bản, còn AST và artifact dẫn xuất cần gắn với compiler, grammar và phụ thuộc đã tạo ra chúng.
+Storage and distribution are essential parts of DSL architecture when a language is used in real systems. Distinguish source code, language definitions, intermediate representations, artifacts, and operational data; each has its own lifecycle and storage requirements. Source code or canonical models must be versioned, while derived ASTs and artifacts must be tied to the compiler, grammar, and dependencies that produced them.
 
-Một cơ chế phân phối tốt cung cấp đúng phiên bản compiler, runtime, thư viện và chương trình cho môi trường đích. Registry, package manager, API và pipeline CI/CD giúp phát hành có kiểm soát. Chữ ký, phân quyền, quản lý secret, sandbox, audit và khả năng rollback giúp bảo vệ tính toàn vẹn cũng như độ an toàn của hệ thống.
+A strong distribution mechanism delivers the exact right compiler, runtime, libraries, and programs to target environments. Registries, package managers, APIs, and CI/CD pipelines enable controlled releases. Signatures, authorization, secret management, sandboxing, auditing, and rollback capabilities protect both system integrity and safety.
 
-Khi thiết kế kiến trúc DSL, hãy xác định dữ liệu nào là nguồn chuẩn, phiên bản nào quyết định cách diễn giải, artifact được tạo và phân phối ra sao, và runtime sẽ làm gì khi phụ thuộc hoặc dịch vụ phân phối không sẵn sàng. Những quyết định này tạo nền tảng để DSL có thể được phát triển, triển khai và vận hành lâu dài.
+When designing a DSL architecture, establish which data is canonical, which version governs interpretation, how artifacts are produced and distributed, and how the runtime behaves when dependencies or distribution services are unavailable. These decisions provide the foundation for a DSL to evolve, deploy, and operate reliably over the long term.

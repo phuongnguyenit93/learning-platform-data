@@ -1,60 +1,60 @@
-# Đối tượng thay thế, stub và mock dùng đúng mục đích
+# Using Test Doubles, Stubs, and Mocks for Their Intended Purpose
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **test double** (đối tượng thay thế trong kiểm thử) giúp kiểm soát phụ thuộc và quan sát hành vi của đơn vị mã như thế nào.
-2. Phân biệt **dummy**, **stub**, **fake**, **spy** và **mock** theo **vai trò trong bài test**, thay vì chỉ dựa vào công cụ tạo đối tượng.
-3. Chọn kiểm tra **trạng thái/kết quả** hoặc **tương tác** theo hợp đồng cần bảo vệ.
-4. Viết unit test Java với JUnit Jupiter và Mockito mà không ràng buộc test quá chặt vào chi tiết triển khai.
-5. Nhận biết giới hạn của test double và lựa chọn integration test hoặc contract test khi cần xác nhận hành vi của hệ thống thật.
+1. Explain how **test doubles** (substitute objects in testing) help control dependencies and observe the behavior of a unit of code.
+2. Distinguish **dummy**, **stub**, **fake**, **spy**, and **mock** by their **role in a test**, rather than solely by the tool used to create them.
+3. Choose between verifying **state/outcomes** and **interactions** according to the contract being protected.
+4. Write Java unit tests with JUnit Jupiter and Mockito without tying tests too tightly to implementation details.
+5. Recognize the limits of test doubles and choose integration tests or contract tests when verifying real-system behavior.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chất lượng mã nguồn được xem xét qua những thuộc tính quyết định mã có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. **Khả năng kiểm thử (testability)** góp phần vào các thuộc tính đó: khi thay đổi quy tắc nghiệp vụ, nhóm cần nhanh chóng biết hành vi nào vẫn đúng, hành vi nào bị phá vỡ và lỗi nằm ở đâu.
+In the **CODE_QUALITY_FUNDAMENTALS** module, code quality is examined through the properties that determine whether code is **reliable, understandable, and easy to change**. **Testability** contributes to those properties: when changing business rules, teams need to quickly know which behaviors still hold, which broke, and where the defect lies.
 
-Một lớp gọi database, HTTP API, đồng hồ hệ thống và dịch vụ gửi thông báo thường khó kiểm thử nếu tất cả các phụ thuộc ấy được tạo trực tiếp bên trong phương thức. **Test double** cho phép thay một số cộng tác viên bằng đối tượng được kiểm soát trong test. Tuy nhiên, dùng càng nhiều mock không đồng nghĩa kiểm thử càng tốt. Chọn sai đối tượng thay thế có thể khiến test xanh dù hệ thống thật vẫn lỗi, hoặc khiến test vỡ vì refactor không thay đổi hành vi.
+A class calling a database, HTTP API, system clock, and notification service is hard to test if all those dependencies are instantiated directly inside its methods. **Test doubles** let us replace some collaborators with test-controlled objects. However, using more mocks does not automatically mean better testing. Choosing the wrong double can keep tests green while production fails, or break tests on behavior-preserving refactors.
 
-## 1. Test double là gì và giải quyết vấn đề nào?
+## 1. What Is a Test Double and What Problem Does It Solve?
 
-**Test double** là tên gọi chung cho một đối tượng được dùng thay cho cộng tác viên thật trong một tình huống kiểm thử. Tên gọi này tương tự “diễn viên đóng thế”: nó chỉ đảm nhận phần vai trò test cần để chạy và quan sát hành vi.
+**Test double** is an umbrella term for an object substituted for a real collaborator in a test scenario. The term mirrors a "stunt double": it plays just the part the test needs to execute and observe behavior.
 
-Ví dụ, một lớp **CheckoutService** tính thành tiền, lưu đơn hàng và gửi thông báo. Trong unit test về cách tính tổng, ta không cần thật sự ghi vào database hay gửi email. Ta có thể:
+For example, a **CheckoutService** calculates totals, saves an order, and sends a notification. In a unit test verifying total calculation, we do not need to actually write to a database or send an email. We can:
 
-- Cấp một bảng giá biết trước để kết quả tính toán **có tính xác định**.
-- Dùng kho lưu trữ trong bộ nhớ để quan sát đơn hàng được tạo.
-- Dùng một mock để kiểm tra có lệnh gửi thông báo đúng đối tượng.
+- Supply a known price table so calculations are **deterministic**.
+- Use an in-memory store to observe created orders.
+- Use a mock to verify a notification command was issued for the right order.
 
-Đây là các mục đích khác nhau. Mỗi loại test double có điểm mạnh riêng, dù cùng có thể được tạo bằng một framework mocking.
+These are distinct goals. Each type of test double has its own strengths, even if created by the same mocking framework.
 
-### Những lợi ích thực tế
+### Practical Benefits
 
-| Mục tiêu kiểm thử | Cách đối tượng thay thế hỗ trợ | Giới hạn cần nhớ |
+| Testing Goal | How Test Doubles Help | Limits to Remember |
 | --- | --- | --- |
-| **Tính xác định** | Trả cùng dữ liệu cho cùng tình huống, không phụ thuộc mạng hay thời gian thật | Không phản ánh hết biến động của dịch vụ thật |
-| **Phản hồi nhanh** | Không chờ database, API hoặc hệ thống thư bên ngoài | Test nhanh chưa chứng minh kết nối thật hoạt động |
-| **Cô lập nguyên nhân** | Khi unit test lỗi, phạm vi thường nằm ở logic được kiểm tra và hợp đồng của double | Double viết sai có thể che giấu lỗi thật |
-| **Mô phỏng tình huống khó** | Cho phụ thuộc trả lỗi, timeout giả lập hoặc dữ liệu biên | Thời gian, đồng thời và giao thức thật cần kiểm chứng riêng |
-| **Quan sát tác dụng phụ** | Ghi nhận lệnh gửi sự kiện, lưu dữ liệu hoặc gọi cổng ngoài | Quá nhiều kiểm tra tương tác làm test phụ thuộc vào cách viết bên trong |
+| **Determinism** | Return identical data for identical scenarios without network or real-time variance | Do not reflect every variation of real services |
+| **Fast feedback** | No waiting on databases, APIs, or external mail systems | Fast tests do not prove real connections work |
+| **Fault isolation** | When a unit test fails, scope narrows to the tested logic and double's contract | Incorrect doubles can mask real bugs |
+| **Simulating hard cases** | Force dependencies to return errors, simulated timeouts, or boundary data | Real timing, concurrency, and protocols require separate checks |
+| **Observing side effects** | Record commands to publish events, save data, or call external ports | Over-verifying interactions couples tests to internal code layout |
 
-**Quan trọng:** Test double không phải cơ chế thay thế mọi integration test. Nó hữu ích khi câu hỏi của test có thể trả lời bằng hợp đồng đã biết của cộng tác viên và không cần xác minh hoạt động thực của hệ thống ngoài.
+**Important:** Test doubles do not replace all integration tests. They are valuable when a test's question can be answered using a collaborator's known contract without verifying live external system behavior.
 
-## 2. Phân biệt dummy, stub, fake, spy và mock
+## 2. Distinguishing Dummy, Stub, Fake, Spy, and Mock
 
-Các thuật ngữ này thường được mô tả theo hệ phân loại test double của xUnit Patterns. Trong thực tế, nhiều người gọi mọi đối tượng do Mockito tạo ra là “mock”, dù nó chỉ cung cấp dữ liệu stub. Khi trao đổi thiết kế kiểm thử, nên gọi theo **vai trò mà đối tượng thực hiện trong test**.
+These terms follow the xUnit Patterns test double taxonomy. In practice, many people call any object created by Mockito a "mock," even when it only provides stubbed data. When discussing test design, name doubles by the **role the object plays in the test**.
 
-| Loại | Mục đích | Cách hoạt động | Ví dụ phù hợp |
+| Type | Purpose | How It Works | Suitable Example |
 | --- | --- | --- | --- |
-| **Dummy** | Điền vào tham số mà tình huống kiểm thử không sử dụng | Không cung cấp hành vi có ý nghĩa; nếu bị gọi ngoài dự kiến có thể báo lỗi | Một cộng tác viên không nằm trên nhánh logic đang kiểm tra |
-| **Stub** | Cung cấp dữ liệu hoặc phản hồi đã định trước | Trả giá trị, lỗi hoặc trạng thái đã cấu hình để kích hoạt kịch bản | Bảng giá trả giá 120.000 đồng cho SKU cụ thể |
-| **Fake** | Cung cấp một triển khai đơn giản nhưng có hành vi hoạt động được | Có logic gần với cộng tác viên, thường dùng bộ nhớ thay database hoặc mạng | Repository lưu và truy vấn đơn hàng trong Map |
-| **Spy** | Ghi lại tương tác để test quan sát sau khi chạy | Theo dõi lời gọi, tham số hoặc thứ tự theo nhu cầu | Bộ gửi sự kiện ghi danh sách những sự kiện đã nhận |
-| **Mock** | Kiểm tra kỳ vọng về một tương tác quan trọng | Test đặt expectation hoặc xác minh tương tác sau thực thi | Kiểm tra lệnh gửi xác nhận được phát đúng một lần |
+| **Dummy** | Fills a parameter unused by the test case | Provides no meaningful behavior; may fail if called unexpectedly | A collaborator outside the logic branch being tested |
+| **Stub** | Supplies predefined data or responses | Returns configured values, errors, or states to drive a scenario | Price catalog returning 120,000 VND for a specific SKU |
+| **Fake** | Provides a simplified working implementation | Has logic close to the real collaborator, often in memory instead of DB/network | Repository storing and querying orders in a `Map` |
+| **Spy** | Records interactions for post-execution inspection | Tracks calls, arguments, or order as needed | Event publisher recording received events in a list |
+| **Mock** | Verifies expectations about an important interaction | Test sets expectations or verifies interactions after execution | Checking confirmation send command was issued once |
 
-### 2.1. Dummy: chỉ cần hiện diện
+### 2.1. Dummy: Present Only to Satisfy Signatures
 
-Dummy thường là đối tượng được truyền vào vì chữ ký constructor hoặc phương thức yêu cầu, nhưng nhánh đang kiểm tra **không dùng đến**. Nếu người đọc không biết dummy có thể bị gọi, test trở nên dễ hiểu nhầm.
+A dummy is passed because a constructor or method signature requires it, yet the branch under test **does not use it**. If readers cannot tell whether it might be invoked, the test becomes misleading.
 
-Ví dụ, khi kiểm tra logic từ chối dữ liệu ngay từ đầu, dịch vụ gửi thông báo sẽ không được sử dụng. Có thể truyền một đối tượng thất bại ngay nếu ai đó vô tình gọi nó:
+For example, when testing early input rejection, the receipt-sending service will not be used. You can pass an object that fails immediately if accidentally called:
 
 ~~~java
 ReceiptSender unusedSender = order -> {
@@ -62,125 +62,125 @@ ReceiptSender unusedSender = order -> {
 };
 ~~~
 
-Đối tượng này vừa đóng vai trò dummy, vừa giúp chỉ ra một tương tác ngoài dự kiến. Tuy nhiên, nếu phải truyền hàng chục dummy mới kiểm tra được một điều kiện đơn giản, đó có thể là dấu hiệu đối tượng sản phẩm đang có quá nhiều phụ thuộc hoặc test đang chọn sai phạm vi.
+This object acts as a dummy while also catching unexpected interactions. However, if you need dozens of dummies just to test one simple condition, the production class likely has too many dependencies or the test is pitched at the wrong scope.
 
-### 2.2. Stub: điều khiển đầu vào gián tiếp
+### 2.2. Stub: Controlling Indirect Inputs
 
-Một stub trả lại phản hồi đã chọn:
+A stub returns a chosen response:
 
 ~~~java
 PriceCatalog priceCatalog = sku ->
         java.util.Optional.of(new java.math.BigDecimal("120000"));
 ~~~
 
-Khi logic được kiểm tra gọi **priceCatalog.findUnitPrice(...)**, giá đã xác định giúp tạo kết quả mong đợi. Stub phù hợp để đưa hệ thống vào một trạng thái cụ thể, ví dụ sản phẩm tồn tại, sản phẩm không tồn tại hoặc API trả lỗi.
+When the code under test calls **priceCatalog.findUnitPrice(...)**, the deterministic price produces the expected calculation. Stubs work well to put the system into a specific state—item exists, item missing, or API errors.
 
-Stub thường **không phải đối tượng cần xác minh có được gọi bao nhiêu lần**. Nếu hợp đồng chỉ yêu cầu tính ra số tiền đúng, test có thể kiểm tra số tiền, không cần kiểm tra mọi phương thức mà service đã gọi.
+Stubs are usually **not objects whose call counts you assert**. If the contract only requires computing the right amount, verify the amount—no need to assert every lookup method the service called.
 
-### 2.3. Fake: một triển khai đơn giản có trạng thái
+### 2.3. Fake: A Simplified Stateful Implementation
 
-Fake thường có hành vi gần với cộng tác viên thật nhưng giản lược hạ tầng. Ví dụ, **InMemoryOrderStore** lưu các đơn hàng trong **Map** và hỗ trợ tìm lại theo ID.
+A fake behaves closely like the real collaborator while omitting heavy infrastructure. For example, **InMemoryOrderStore** stores orders in a **Map** and supports lookup by ID.
 
-Fake có thể giúp test quan sát trạng thái sau thao tác mà không cần database. Tuy nhiên, một Map trong bộ nhớ không tự kiểm chứng **ràng buộc khóa của database, transaction, isolation, migration, mapping SQL, concurrency hoặc timeout**. Với các đặc tính đó, cần test adapter hoặc integration test dùng hệ thống thật hay môi trường đại diện.
+Fakes help tests observe post-operation state without a database. Still, an in-memory `Map` does not verify **database key constraints, transactions, isolation, migrations, SQL mapping, concurrency, or timeouts**. Those properties require adapter or integration tests against a real system or representative environment.
 
-### 2.4. Spy: ghi nhận điều đã xảy ra
+### 2.4. Spy: Recording What Happened
 
-Một spy là đối tượng ghi lại những lời gọi để test quan sát sau khi thực thi. Có thể tự viết một **RecordingReceiptSender** chứa danh sách đơn đã được yêu cầu gửi thông báo.
+A spy records calls so tests can inspect them afterward. You can write a **RecordingReceiptSender** holding a list of orders requested for receipt delivery.
 
-Trong Mockito, **spy(...)** còn có nghĩa là tạo một đối tượng gián điệp bao quanh **triển khai thực**, cho phép gọi phương thức thật trừ khi đã được cấu hình khác. Cần phân biệt **vai trò test spy** với **cơ chế partial mocking** của Mockito. Spy trên đối tượng thật có trạng thái hoặc I/O có thể gây tác dụng phụ không mong muốn; không nên dùng chỉ để né việc thiết kế ranh giới cộng tác viên rõ ràng.
+In Mockito, **spy(...)** also means wrapping a **real implementation** so real methods run unless explicitly stubbed. Distinguish the **test spy role** from Mockito's **partial mocking mechanism**. Spying on a real object that performs I/O or holds state can trigger unwanted side effects; never use it merely to avoid designing clear collaborator boundaries.
 
-### 2.5. Mock: kiểm tra một tương tác thuộc hợp đồng
+### 2.5. Mock: Verifying a Contracted Interaction
 
-Mock có giá trị khi **việc phát ra một lệnh** là đầu ra quan trọng và người kiểm thử không quan sát được nó qua kết quả trả về. Ví dụ, sau khi lưu đơn, dịch vụ cần gửi một lệnh xác nhận đúng đơn vừa tạo.
+A mock is valuable when **issuing a command** is an important output that the tester cannot observe through return values. For instance, after saving an order, the service must send a confirmation command for that order.
 
-Trong Mockito:
+In Mockito:
 
 ~~~java
 ReceiptSender receipts = org.mockito.Mockito.mock(ReceiptSender.class);
 
-// Thực thi nghiệp vụ ở lớp đang kiểm tra...
+// Execute business logic on the class under test...
 
 org.mockito.Mockito.verify(receipts).send(expectedOrder);
 ~~~
 
-Dòng **verify(...)** có ý nghĩa khi hợp đồng của dịch vụ yêu cầu gửi xác nhận. Nó ít giá trị hơn nếu chỉ xác minh service đã gọi một helper nội bộ để tính tổng, vì thứ tự hoặc cách gọi helper có thể thay đổi mà kết quả vẫn đúng.
+The **verify(...)** line is meaningful when the service's contract requires sending a receipt. It carries little value if it merely checks that the service called an internal helper to sum numbers, since helper structure or calls can change while results remain correct.
 
-**Kết luận về thuật ngữ:** Một đối tượng tạo bởi **Mockito.mock(...)** có thể chỉ đóng vai trò stub khi ta dùng **when(...).thenReturn(...)**. Tên framework không quyết định mục đích của test double.
+**Terminology takeaway:** An object created via **Mockito.mock(...)** may act purely as a stub when configured with **when(...).thenReturn(...)**. The framework API does not dictate the test double's role.
 
-## 3. Chọn kiểm tra trạng thái hay kiểm tra tương tác?
+## 3. Choosing State Verification vs. Interaction Verification
 
-Một test có thể kiểm tra nhiều loại đầu ra quan sát được:
+A test can inspect several kinds of observable outputs:
 
-- **Kết quả trả về:** giá tiền, trạng thái, lỗi hoặc thông tin đơn hàng.
-- **Trạng thái sau thực thi:** bản ghi được lưu, danh sách thay đổi, dữ liệu được tính.
-- **Tương tác với cộng tác viên:** lệnh gửi email, phát sự kiện, gọi cổng thanh toán hoặc yêu cầu ghi dữ liệu.
-- **Đặc tính phi chức năng đã cam kết:** giới hạn thời gian, tài nguyên, thứ tự, số lần thử lại, khả năng hủy.
+- **Return values:** price, status, error, or order details.
+- **Post-execution state:** saved records, mutated lists, computed data.
+- **Collaborator interactions:** email send commands, emitted events, payment gateway calls, or persistence requests.
+- **Committed non-functional properties:** time bounds, resource limits, ordering, retry counts, cancellation.
 
-### Kiểm tra trạng thái/kết quả
+### State/Outcome Verification
 
-Phù hợp khi kết quả là phần quan trọng nhất của hợp đồng. Ví dụ, nếu tính tổng đơn hàng từ hai dòng giá, hãy so sánh với số tiền mong đợi; không cần kiểm tra **multiply(...)** được gọi mấy lần.
+Suitable when the result itself is the primary part of the contract. For example, if summing an order from two line prices, compare against the expected total—do not assert how many times **multiply(...)** ran.
 
 ~~~java
 assertEquals(new java.math.BigDecimal("240000"), actual.total());
 ~~~
 
-Test theo kết quả thường bền vững trước refactor: có thể thay Stream bằng vòng lặp, đổi phương thức private hoặc di chuyển logic mà test vẫn đúng nếu hành vi không đổi.
+Outcome-based tests resist refactoring: you can replace a loop with a Stream, rename private methods, or reorganize internals and tests remain valid as long as behavior holds.
 
-### Kiểm tra tương tác
+### Interaction Verification
 
-Phù hợp khi hành động **gửi lệnh tới ranh giới khác** chính là điều nghiệp vụ cần bảo vệ. Ví dụ, thao tác đặt hàng đã thành công thì phải gửi yêu cầu xác nhận tương ứng.
+Suitable when **issuing a command across a boundary** is itself what business rules protect. For example, successful checkout must emit the corresponding confirmation request.
 
 ~~~java
 verify(receipts).send(actualOrder);
 ~~~
 
-Ở đây tương tác là quan sát được ở ranh giới của service. Nhưng nếu dùng mock để verify mọi lời gọi **priceCatalog.findUnitPrice**, **idGenerator.nextId**, **repository.save** cùng thứ tự chính xác, test có thể trở nên cứng nhắc nếu những thứ đó chỉ là chi tiết triển khai.
+Here the interaction is observable at the service boundary. Yet using mocks to verify every call to **priceCatalog.findUnitPrice**, **idGenerator.nextId**, and **repository.save** in exact order makes tests rigid when those are mere implementation details.
 
-### Tiêu chí chọn
+### Selection Criteria
 
-| Câu hỏi cần trả lời | Cách kiểm tra ưu tiên |
+| Question to Answer | Preferred Verification Style |
 | --- | --- |
-| Hàm tính đúng số tiền không? | Kết quả trả về, test điều kiện biên |
-| Đơn đã được lưu dưới ID đúng chưa? | Trạng thái của fake store hoặc integration test với database |
-| Yêu cầu gửi xác nhận có được phát không? | Mock/spy ở **ReceiptSender** |
-| Khi kiểm tra đầu vào thất bại, có tránh gửi giao dịch không? | Kiểm tra **không có tương tác** với cổng gây tác dụng phụ |
-| SQL có tôn trọng unique constraint không? | Integration test với database phù hợp |
-| Client HTTP có tạo request đúng schema và header không? | Test adapter/contract với server giả lập hoặc môi trường đại diện |
-| Đổi cách tổ chức phương thức private có phá kết quả không? | Test theo hành vi công khai thay vì verify chi tiết bên trong |
+| Does the function calculate the right amount? | Return value and boundary tests |
+| Was the order saved under the right ID? | State of fake store or database integration test |
+| Was a confirmation send request issued? | Mock/spy on **ReceiptSender** |
+| When input validation fails, are charges avoided? | Verify **no interactions** with the side-effecting port |
+| Does SQL enforce the unique constraint? | Integration test with an appropriate database |
+| Does the HTTP client build the right schema and headers? | Adapter/contract test with a mock server or representative environment |
+| Does reorganizing private methods break results? | Test via public behavior rather than verifying internals |
 
-Không có quy tắc “state testing luôn tốt hơn interaction testing” hoặc ngược lại. **Chọn theo hợp đồng và rủi ro cần xác nhận**.
+There is no rule that "state testing is always better than interaction testing" or vice versa. **Choose according to the contract and the risk being verified**.
 
-## 4. Thiết kế ranh giới kiểm thử trong Java
+## 4. Designing Testable Boundaries in Java
 
-Một nguyên nhân khiến phải mock quá nhiều là lớp nghiệp vụ tự tạo các phụ thuộc bên ngoài:
+One reason teams end up over-mocking is business classes instantiating external dependencies inline:
 
 ~~~java
-// Minh họa cấu trúc gây khó kiểm thử.
+// Illustrates a structure that makes testing hard.
 final class CheckoutService {
     Order place(String sku, int quantity) {
         // new JdbcOrderRepository(...)
         // new HttpPriceCatalog(...)
         // new SmtpReceiptSender(...)
-        // Đọc đồng hồ hoặc tạo ID ngẫu nhiên trực tiếp
-        // Sau đó tính tiền, lưu và gửi thông báo
+        // Read clock or generate random ID directly
+        // Then calculate price, save, and notify
         throw new UnsupportedOperationException("Example only");
     }
 }
 ~~~
 
-Khi logic tính tiền trộn với kết nối dữ liệu, HTTP, SMTP và việc tạo ID, test cần khởi động nhiều hạ tầng hoặc can thiệp sâu vào cấu trúc bên trong.
+When pricing logic is tangled with database connections, HTTP, SMTP, and ID generation, tests must boot heavy infrastructure or reach deep into internals.
 
-Một ranh giới dễ kiểm thử hơn là **tách hợp đồng cộng tác viên** và **truyền phụ thuộc qua constructor**. Tuy nhiên, chỉ tạo những giao diện có ý nghĩa thực tế; không cần bọc mọi phép cộng vào một interface.
+A more testable boundary **separates collaborator contracts** and **passes dependencies through the constructor**. Even so, create only meaningful interfaces; do not wrap every addition inside an interface.
 
-### 4.1. Mã nghiệp vụ minh họa
+### 4.1. Illustrative Business Code
 
-Trong ví dụ sau:
+In the following example:
 
-- **PriceCatalog** cung cấp đơn giá của SKU.
-- **OrderStore** lưu đơn và cho phép truy vấn lại.
-- **ReceiptSender** nhận lệnh gửi xác nhận.
-- **OrderIdSource** tạo mã đơn.
-- **CheckoutService** điều phối một đơn giản đặt hàng.
+- **PriceCatalog** supplies unit prices by SKU.
+- **OrderStore** saves orders and allows lookup.
+- **ReceiptSender** receives confirmation send commands.
+- **OrderIdSource** generates order IDs.
+- **CheckoutService** orchestrates a simple order placement.
 
 ~~~java
 import java.math.BigDecimal;
@@ -206,8 +206,8 @@ record Order(
 
 @FunctionalInterface
 interface PriceCatalog {
-    // Optional.empty() khi SKU không tồn tại;
-    // giá hợp lệ không âm, không null.
+    // Optional.empty() when SKU does not exist;
+    // valid price is non-negative, non-null.
     Optional<BigDecimal> findUnitPrice(String sku);
 }
 
@@ -268,31 +268,31 @@ final class CheckoutService {
 }
 ~~~
 
-Các kiểu trên được để **package-private** nhằm trình bày cùng một ví dụ. Mã minh họa có thể dùng với Java 17; test bên dưới sử dụng **JUnit Jupiter (JUnit 5)** và **Mockito**. Việc thêm các phụ thuộc kiểm thử cần thực hiện theo cấu hình build đang dùng của dự án.
+These types are **package-private** to keep the example self-contained. The code works with Java 17; the tests below use **JUnit Jupiter (JUnit 5)** and **Mockito**. Adding test dependencies should follow your project's build configuration.
 
-**Giới hạn quan trọng:** Quy trình **lưu đơn rồi gửi xác nhận** ở đây chỉ minh họa hợp đồng và test double. Trong hệ thống thật, nếu gửi thất bại sau khi lưu thành công, sẽ xảy ra trạng thái lưu đơn nhưng chưa gửi thông báo. Một workflow cần độ tin cậy cao có thể dùng **transactional outbox**, trạng thái gửi riêng, worker retry có kiểm soát hoặc cơ chế phù hợp khác. Mock không chứng minh được tính nguyên tử giữa database và hệ thống thông báo.
+**Important limitation:** The **save order then send confirmation** flow here only illustrates contracts and test doubles. In a real system, if sending fails after saving succeeds, the order ends up saved without a notification sent. A high-reliability workflow may use a **transactional outbox**, dedicated delivery state, controlled retry workers, or other suitable mechanisms. Mocks do not prove atomicity between a database and a notification system.
 
-### 4.2. Phân vai ba test double
+### 4.2. Assigning Roles to the Test Doubles
 
-Trong unit test cho **CheckoutService**, có thể chọn:
+In unit tests for **CheckoutService**, we can choose:
 
-- **Stub PriceCatalog:** trả giá đã biết, đưa service vào tình huống định trước.
-- **Fake OrderStore:** thực hiện lưu/tìm trong bộ nhớ, cho phép kiểm tra trạng thái sau khi đặt hàng.
-- **Mock ReceiptSender:** xác minh lệnh gửi xác nhận đúng đơn được tạo.
-- **Stub OrderIdSource:** trả ID cố định để test không phụ thuộc nguồn sinh ID ngẫu nhiên.
+- **Stub PriceCatalog:** returns a known price, driving the service into a predetermined scenario.
+- **Fake OrderStore:** saves/queries in memory, allowing post-checkout state inspection.
+- **Mock ReceiptSender:** verifies a confirmation command was sent for the created order.
+- **Stub OrderIdSource:** returns a fixed ID so tests do not depend on random ID generation.
 
 ~~~mermaid
 flowchart TB
     T[CheckoutServiceTest] --> S[CheckoutService]
     S --> P[PriceCatalog - stub]
-    S --> R[OrderStore - fake trong bộ nhớ]
+    S --> R[OrderStore - in-memory fake]
     S --> N[ReceiptSender - mock]
     S --> I[OrderIdSource - stub]
-    T --> A[Assert kết quả và trạng thái]
-    T --> V[Verify lệnh gửi xác nhận]
+    T --> A[Assert result and state]
+    T --> V[Verify confirmation send command]
 ~~~
 
-### 4.3. Unit test kết hợp stub, fake và mock
+### 4.3. Unit Test Combining Stub, Fake, and Mock
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -310,7 +310,7 @@ import org.junit.jupiter.api.Test;
 
 class CheckoutServiceTest {
 
-    // Fake: lưu và truy vấn đơn trong bộ nhớ, không có SQL/transaction.
+    // Fake: stores and queries orders in memory, without SQL/transactions.
     private static final class InMemoryOrderStore implements OrderStore {
         private final Map<String, Order> byId = new HashMap<>();
 
@@ -365,13 +365,13 @@ class CheckoutServiceTest {
 }
 ~~~
 
-Trong test đầu tiên, **assertEquals** bảo vệ kết quả và trạng thái; **verify** bảo vệ một tương tác thuộc hợp đồng. Test thứ hai xác nhận đường lỗi: sản phẩm không tồn tại thì **không lưu đơn và không gửi xác nhận**.
+In the first test, **assertEquals** protects outcomes and state; **verify** protects a contracted interaction. The second test verifies the failure path: when the product is unknown, **no order is saved and no receipt is sent**.
 
-**Lưu ý về lời gọi “đúng một lần”:** Với Mockito, **verify(mock).method(...)** mặc định xác minh đúng **một** lần gọi khớp. Nếu nghiệp vụ cho phép nhiều thông báo hoặc một hệ thống retry ở tầng khác, cần xác định lại expectation theo hợp đồng. Đừng tự động thêm **verifyNoMoreInteractions(...)** cho mọi cộng tác viên, vì nó có thể khiến test vỡ khi bổ sung một tương tác hợp lệ không liên quan đến hành vi đang kiểm tra.
+**Note on "exactly once" calls:** In Mockito, **verify(mock).method(...)** checks for **exactly one** matching invocation by default. If business rules allow multiple notifications or retries at another layer, adjust expectations to match the contract. Avoid adding **verifyNoMoreInteractions(...)** to every collaborator automatically, as it can break tests when unrelated valid interactions are added later.
 
-### 4.4. Một stub cũng có thể được tạo bằng Mockito
+### 4.4. A Stub Can Also Be Created with Mockito
 
-Ví dụ thay lambda PriceCatalog bằng:
+For example, replacing the `PriceCatalog` lambda with:
 
 ~~~java
 import static org.mockito.Mockito.mock;
@@ -384,13 +384,13 @@ when(catalog.findUnitPrice("SKU-01"))
                 new java.math.BigDecimal("120000")));
 ~~~
 
-Dù được tạo bằng **mock(...)**, trong test này đối tượng **đóng vai trò stub** vì nó cung cấp đầu vào gián tiếp cho CheckoutService. Không nên xác minh **findUnitPrice("SKU-01")** được gọi bao nhiêu lần nếu mục tiêu duy nhất là tính đúng tổng tiền và số lần tra cứu không nằm trong hợp đồng.
+Even though created with **mock(...)**, in this test the object **acts as a stub** because it supplies indirect inputs to `CheckoutService`. Avoid verifying how many times **findUnitPrice("SKU-01")** was called if the sole goal is computing the right total and lookup count is not part of the contract.
 
-Cần nhớ Mockito có giá trị mặc định cho các lời gọi chưa stub; test không nên phụ thuộc vào giá trị mặc định để suy ra hợp đồng nghiệp vụ. Nên cấu hình rõ những tình huống cần thử, nhất là khi **null**, **Optional.empty()** hoặc số 0 có ý nghĩa khác nhau.
+Remember that Mockito returns default values for unstubbed calls; tests must not rely on default return values to imply business contracts. Explicitly configure the scenarios under test, especially when **null**, **Optional.empty()**, or `0` carry distinct meanings.
 
-## 5. Spy dùng khi nào và những điều dễ nhầm
+## 5. When to Use a Spy and Common Confusions
 
-Nếu muốn quan sát các sự kiện được ghi nhận mà không dùng Mockito, có thể viết một recording spy đơn giản:
+If you want to observe recorded events without Mockito, you can write a simple recording spy:
 
 ~~~java
 import java.util.ArrayList;
@@ -410,31 +410,31 @@ final class RecordingReceiptSender implements ReceiptSender {
 }
 ~~~
 
-Trong test:
+In a test:
 
 ~~~java
 RecordingReceiptSender receipts = new RecordingReceiptSender();
 
-// Sau khi CheckoutService.place(...) được gọi:
+// After calling CheckoutService.place(...):
 assertEquals(List.of(expectedOrder), receipts.sentOrders());
 ~~~
 
-Đây là **spy theo vai trò**: nó ghi lại lệnh đã nhận để test kiểm tra. Cách này hữu ích khi các tương tác cần được xem như một tập sự kiện có thứ tự hoặc khi muốn tránh phụ thuộc vào framework mocking cho một ranh giới nhỏ.
+This is a **spy by role**: it records received commands for the test to inspect. This is useful when interactions are best inspected as an ordered list of events or when avoiding mocking framework dependencies on a small boundary.
 
-### Phân biệt với Mockito.spy
+### Distinguishing from Mockito.spy
 
-Mockito còn có API **spy(realObject)** cho phép giám sát hoặc stub một **đối tượng triển khai thật**. Khi stub spy bằng cú pháp **when(spy.method()).thenReturn(...)**, phương thức thật có thể chạy ngay trong lúc cấu hình. Nếu cần chặn lời gọi thật, cú pháp **doReturn(value).when(spy).method()** thường phù hợp hơn.
+Mockito also provides **spy(realObject)** to monitor or stub a **real implementation object**. When stubbing a spy with **when(spy.method()).thenReturn(...)**, the real method can execute during setup itself. To intercept the real call, **doReturn(value).when(spy).method()** is usually safer.
 
-Tuy nhiên, **partial mocking** có thể làm test khó suy luận: một số phương thức chạy logic thật, một số bị thay, trạng thái thay đổi của đối tượng có thể gây tác dụng phụ. Đặc biệt không spy một đối tượng đang truy cập database, network hoặc gửi thông báo chỉ vì tiện. Khi xuất hiện nhu cầu như vậy, nên xem lại liệu có thể tách phụ thuộc ở ranh giới rõ ràng không.
+However, **partial mocking** makes tests harder to reason about: some methods run real logic, others are stubbed, and mutable object state can trigger side effects. Especially avoid spying on objects accessing databases, networks, or sending notifications just for convenience. When that temptation arises, re-examine whether dependencies can be separated cleanly at explicit boundaries.
 
-## 6. Những dấu hiệu test đang dùng mock sai mục đích
+## 6. Signs Tests Are Misusing Mocks
 
-### 6.1. Kiểm tra chi tiết triển khai thay cho hành vi
+### 6.1. Verifying Implementation Details Instead of Behavior
 
-Ví dụ dễ bị ràng buộc quá mức:
+An overly coupled example:
 
 ~~~java
-// Ví dụ minh họa một test dễ vỡ.
+// Illustrates a brittle test.
 verify(priceCatalog).findUnitPrice("SKU-01");
 verify(orderIdSource).nextId();
 verify(orderStore).save(expectedOrder);
@@ -443,57 +443,57 @@ verifyNoMoreInteractions(
         priceCatalog, orderIdSource, orderStore, receiptSender);
 ~~~
 
-Nếu mục tiêu chỉ là “tạo đơn đúng giá, đã lưu và phát lệnh gửi xác nhận”, test trên kiểm tra cả **mọi bước nội bộ**. Khi triển khai bổ sung cache hoặc đổi cách sinh ID mà hợp đồng vẫn đúng, test có thể vỡ không cần thiết.
+If the goal is simply "create an order with the right price, save it, and request a receipt," this test checks **every internal step**. Adding a cache or changing ID generation while honoring the contract can break the test needlessly.
 
-Một cách tập trung hơn là kiểm tra **giá trị Order**, **trạng thái fake store** và **lệnh gửi xác nhận**. Chỉ kiểm tra thứ tự khi **thứ tự là một phần của hợp đồng**, chẳng hạn phải xác thực quyền trước khi thực hiện một tác dụng phụ nhạy cảm.
+A more focused approach verifies **the Order value**, **fake store state**, and **the receipt send command**. Only verify order when **order is part of the contract**, such as checking authorization before performing a sensitive side effect.
 
-### 6.2. Mock cả đối tượng giá trị và logic thuần
+### 6.2. Mocking Value Objects and Pure Logic
 
-Các kiểu như **Order**, **Money** hoặc một hàm tính toán thuần thường có thể được tạo thật với dữ liệu nhỏ. Mock chúng có thể làm giả chính logic cần kiểm tra.
+Types like **Order**, **Money**, or pure calculation functions can usually be constructed with real small data. Mocking them can fake out the very logic needing verification.
 
 ~~~java
-// Thay vì mock một giá trị tiền, tạo giá trị thật.
+// Instead of mocking a monetary value, create a real one.
 BigDecimal unitPrice = new BigDecimal("120000");
 ~~~
 
-Nếu test cần kiểm tra công thức nhân, hãy thực hiện công thức với giá trị thật. Fake hay mock chỉ thực sự giúp ích khi có **ranh giới phụ thuộc** cần kiểm soát.
+If a test needs to verify multiplication, run it on real values. Fakes or mocks help only when there is a **dependency boundary** to control.
 
-### 6.3. Dùng fake đơn giản làm bằng chứng cho database thật
+### 6.3. Treating a Simple Fake as Proof for a Real Database
 
-Một Map giả lập có thể ghi và đọc đúng dữ liệu, nhưng database thật còn có:
-- Khóa duy nhất, khóa ngoại, kiểu cột và ràng buộc độ dài.
-- Transaction, isolation, deadlock hoặc optimistic locking.
-- Mapping ORM/SQL, migration schema và quy ước null.
-- Đồng thời nhiều giao dịch, latency và lỗi kết nối.
+A fake `Map` can write and read data accurately, yet a real database also involves:
+- Unique keys, foreign keys, column types, and length constraints.
+- Transactions, isolation, deadlocks, or optimistic locking.
+- ORM/SQL mappings, schema migrations, and null conventions.
+- Concurrent transactions, latency, and connection failures.
 
-Nếu test về một trong những đặc tính này, fake không đủ. Cần integration test với database phù hợp hoặc test adapter được cấu hình đại diện.
+If a test targets any of these properties, a fake is insufficient. You need an integration test against an appropriate database or a representatively configured adapter test.
 
-### 6.4. Stub mọi lời gọi ngay cả khi không cần
+### 6.4. Stubbing Every Call Even When Unneeded
 
-Một test gồm hàng chục câu **when(...).thenReturn(...)** có thể đang phải biết quá nhiều về chi tiết của nhiều cộng tác viên. Những stub không được dùng khiến người đọc tưởng chúng quan trọng, còn cấu hình quá rộng che giấu đường chạy thật.
+A test filled with dozens of **when(...).thenReturn(...)** lines probably knows too much about many collaborators' internals. Unused stubs mislead readers into thinking they matter, while overly broad setup hides the real execution path.
 
-Để test dễ hiểu, nên chỉ stub những dữ liệu ảnh hưởng trực tiếp đến tình huống, dùng fixture có tên rõ ràng và để công cụ phát hiện cấu hình dư thừa khi có thể.
+To keep tests readable, stub only data that directly affects the scenario, use clearly named fixtures, and let tooling flag unused stubs when available.
 
-### 6.5. Dùng mock để né thiết kế hợp đồng
+### 6.5. Using Mocks to Dodge Designing Contracts
 
-Nếu không rõ “thế nào là một lần gửi thành công”, “trường hợp không tìm thấy trả null hay Optional”, hoặc “retry có thể gây ghi trùng không”, mock vẫn có thể được lập trình trả bất kỳ giá trị nào. Unit test xanh lúc ấy chứng minh một kịch bản tự đặt ra, chưa chắc chứng minh yêu cầu thật.
+If it is unclear "what counts as a successful send," "whether missing returns null or Optional," or "whether retries can cause duplicate writes," mocks can still be scripted to return anything. A green unit test then proves an invented scenario rather than real requirements.
 
-Cần làm rõ **hợp đồng của port** trước khi stub hoặc verify. Dữ liệu đầu vào hợp lệ, đầu ra, lỗi, tác dụng phụ và khả năng chạy đồng thời đều có thể là phần của hợp đồng.
+Clarify **the port contract** before stubbing or verifying. Valid inputs, outputs, errors, side effects, and concurrency behavior can all belong to the contract.
 
-## 7. Khi cần kiểm tra thứ tự, số lần gọi hoặc không có tương tác
+## 7. When Verifying Order, Call Count, or Zero Interactions Makes Sense
 
-Không phải mọi interaction test đều dễ vỡ. Một số tương tác là phần quan trọng của tính đúng đắn hoặc an toàn.
+Not every interaction test is brittle. Some interactions are essential to correctness or safety.
 
-| Hợp đồng | Nên xác minh gì? | Lý do |
+| Contract | What Should Be Verified? | Reason |
 | --- | --- | --- |
-| Không gửi thông báo khi request sai | **verifyNoInteractions(...)** đối với cổng gửi | Ngăn tác dụng phụ ngoài ý muốn |
-| Một lệnh thanh toán không được gửi hai lần | Số lần gọi hoặc idempotency ở ranh giới đúng | Tránh tác dụng phụ trùng lặp |
-| Không lưu dữ liệu trước khi kiểm tra quyền | Tác dụng phụ không xảy ra khi chưa được phép | Bảo vệ ranh giới bảo mật |
-| Sự kiện phải chứa mã đơn và số tiền đúng | Nội dung lệnh/sự kiện được phát | Đầu ra của service bao gồm một thông điệp |
-| Phải đóng tài nguyên sau sử dụng | Đối tượng được giải phóng theo hợp đồng | Tránh rò rỉ tài nguyên |
-| Chỉ hỏi bảng giá một lần vì giới hạn quota | Số lời gọi nếu quota là yêu cầu đã công bố | Tránh vượt giới hạn API |
+| Do not send notification on bad request | **verifyNoInteractions(...)** on sending port | Prevent unintended side effects |
+| Payment charge must not be sent twice | Call count or idempotency at the right boundary | Prevent duplicate side effects |
+| Do not persist data before authorization check | Side effect does not occur when unauthorized | Protect security boundary |
+| Event must contain right order ID and total | Payload of emitted command/event | Service output includes a message |
+| Must close resources after use | Resource released per contract | Prevent resource leaks |
+| Query price table only once due to quota limit | Call count if quota is a stated requirement | Avoid exceeding API limits |
 
-Trong Mockito, có thể dùng **ArgumentCaptor** để kiểm tra một đối tượng được truyền vào mà không cần biết trước toàn bộ đối tượng:
+In Mockito, **ArgumentCaptor** lets you inspect an argument passed to a mock without constructing the entire object upfront:
 
 ~~~java
 import org.mockito.ArgumentCaptor;
@@ -501,23 +501,23 @@ import org.mockito.ArgumentCaptor;
 ArgumentCaptor<Order> captured =
         ArgumentCaptor.forClass(Order.class);
 
-// Sau khi thực thi service:
+// After executing service:
 verify(receipts).send(captured.capture());
 assertEquals("SKU-01", captured.getValue().sku());
 assertEquals(new BigDecimal("240000"), captured.getValue().total());
 ~~~
 
-Chỉ dùng captor khi cần kiểm tra thuộc tính của lệnh đã phát. Nếu đã có **actualOrder** và hợp đồng yêu cầu gửi đúng giá trị ấy, **verify(receipts).send(actualOrder)** có thể đơn giản và dễ đọc hơn.
+Use a captor only when checking properties of an emitted command. If you already have **actualOrder** and the contract requires sending that exact value, **verify(receipts).send(actualOrder)** can be simpler and easier to read.
 
-Nếu thứ tự thực sự là yêu cầu, Mockito cung cấp **InOrder**; nhưng đừng biến thứ tự giữa các cộng tác viên độc lập thành giả định cứng. Một refactor có thể thay trình tự các thao tác **không quan sát được** mà không vi phạm nghiệp vụ.
+If order genuinely matters, Mockito offers **InOrder**; yet never turn call order between independent collaborators into a rigid assumption. A refactor may reorder **unobservable** operations without violating business rules.
 
-## 8. Làm cho thời gian, ngẫu nhiên và lỗi trở nên kiểm thử được
+## 8. Making Time, Randomness, and Failures Testable
 
-Không phải test double nào cũng là repository hoặc HTTP client. Một nguồn gây test không ổn định là phụ thuộc vào **thời gian hiện tại**, **ID ngẫu nhiên** hoặc **lịch chạy bất đồng bộ**.
+Not every test double is a repository or HTTP client. Another source of unstable tests is depending on **current time**, **random IDs**, or **asynchronous scheduling**.
 
-### 8.1. Truyền Clock thay vì gọi thời gian hệ thống khắp nơi
+### 8.1. Passing Clock Instead of Calling System Time Everywhere
 
-Ví dụ một mã giảm giá hết hạn vào thời điểm xác định:
+Example of a coupon expiring at a specific timestamp:
 
 ~~~java
 import java.time.Clock;
@@ -538,7 +538,7 @@ final class VoucherExpiry {
 }
 ~~~
 
-Test có thể tạo đồng hồ cố định:
+Tests can provide a fixed clock:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -564,217 +564,217 @@ class VoucherExpiryTest {
 }
 ~~~
 
-**Clock.fixed(...)** hoạt động như một nguồn thời gian được kiểm soát, giúp test không phải dùng **Thread.sleep(...)** để chờ đến giờ thật. Việc trừ một mili giây kiểm tra điều kiện biên: chính xác ở deadline thì voucher đã hết hạn theo hợp đồng minh họa.
+**Clock.fixed(...)** acts as a controlled time source, sparing tests from using **Thread.sleep(...)** to wait for real time. Subtracting one millisecond tests the boundary condition: at the exact deadline the voucher is expired per the illustrative contract.
 
-### 8.2. ID và số ngẫu nhiên
+### 8.2. IDs and Random Numbers
 
-Nếu mã tạo ID ngẫu nhiên hoặc dùng số ngẫu nhiên để lựa chọn nhánh, có thể truyền một nguồn sinh giá trị qua interface hoặc sử dụng nguồn có seed được kiểm soát trong những test phù hợp. **Không nên thay thế cơ chế sinh token bảo mật trong sản phẩm bằng bộ sinh dự đoán được** chỉ vì muốn test dễ hơn. Khi cần test bảo mật, phải kiểm tra tính chất của cơ chế thật bằng phương pháp phù hợp.
+If code generates random IDs or uses random numbers to select branches, pass a generator via an interface or use a controlled-seed source in appropriate tests. **Never replace production security token generation with a predictable generator** just to make testing easier. When security testing is needed, verify properties of the real mechanism using suitable methods.
 
-### 8.3. Scheduler và công việc bất đồng bộ
+### 8.3. Schedulers and Asynchronous Work
 
-Đối với retry, timeout hoặc xử lý theo lịch, tốt hơn hết là tách **quy tắc quyết định** khỏi **cơ chế chờ**. Test quy tắc có thể dùng clock/scheduler giả để tiến thời gian có kiểm soát, tránh những test ngủ thật dài và không ổn định.
+For retries, timeouts, or scheduled work, it is best to separate **decision rules** from **waiting mechanisms**. Rule tests can use a fake clock/scheduler to advance time deterministically, avoiding long, unstable real-time sleeps.
 
-Tuy nhiên, scheduler giả không xác nhận được mọi race condition hay vấn đề tài nguyên trong runtime. Cần thêm test tích hợp/đồng thời cho những rủi ro thực tế.
+However, a fake scheduler cannot catch every runtime race condition or resource issue. Add integration/concurrency tests for real runtime risks.
 
-## 9. Mock không thay thế integration test và contract test
+## 9. Mocks Do Not Replace Integration Tests and Contract Tests
 
-Một ứng dụng đáng tin cậy cần nhiều mức kiểm tra, vì mỗi mức trả lời một câu hỏi khác nhau.
+A reliable application requires multiple verification levels, because each answers a different question.
 
-| Mức kiểm tra | Câu hỏi | Phụ thuộc thường dùng |
+| Verification Level | Question | Dependencies Typically Used |
 | --- | --- | --- |
-| **Unit test với stub/fake/mock** | Logic của đơn vị có đúng với hợp đồng giả định của cộng tác viên không? | Test double tại ranh giới |
-| **Contract test** | Hai bên có thống nhất schema, kiểu giá trị, mã lỗi và ngữ nghĩa giao tiếp không? | Provider/consumer contract hoặc bộ test hợp đồng |
-| **Integration test** | Adapter thực có kết nối đúng database, HTTP, broker hoặc thư viện không? | Dịch vụ thật, container, server giả lập theo giao thức |
-| **End-to-end test** | Luồng người dùng quan trọng đi qua hệ thống và tạo kết quả phù hợp không? | Nhiều thành phần chạy chung |
-| **Resilience/load test** | Hệ thống phản ứng thế nào khi lỗi mạng, chậm, quá tải hoặc chạy đồng thời? | Môi trường và tải đại diện, fault injection khi thích hợp |
+| **Unit test with stub/fake/mock** | Does the unit's logic hold given collaborators' assumed contracts? | Boundary test doubles |
+| **Contract test** | Do both sides agree on schemas, value types, error codes, and semantics? | Provider/consumer contracts or contract suites |
+| **Integration test** | Does the real adapter work properly with database, HTTP, broker, or library? | Real services, containers, protocol-level mock servers |
+| **End-to-end test** | Do critical user flows traverse the system and yield expected outcomes? | Multiple live components together |
+| **Resilience/load test** | How does the system behave under network faults, latency, overload, or concurrency? | Representative environment and load, fault injection where suitable |
 
-### Lấy ví dụ với OrderStore
+### Example with OrderStore
 
-Một fake cho phép ta biết CheckoutService **đã yêu cầu lưu** đơn và có thể đọc lại trạng thái trong bộ nhớ. Nhưng để biết **JdbcOrderStore** viết SQL đúng, kiểu dữ liệu tiền chính xác, khóa chính được bảo vệ và transaction được xử lý phù hợp, cần kiểm thử adapter với database phù hợp.
+A fake tells us `CheckoutService` **requested saving** the order and lets us read state back in memory. Yet to confirm **JdbcOrderStore** writes valid SQL, uses accurate money column types, enforces primary keys, and handles transactions properly, test the adapter with an appropriate database.
 
-Nếu fake luôn nhận đơn trùng ID, còn database có unique constraint thì test có thể bỏ qua khác biệt quan trọng. Nên xác định **hợp đồng OrderStore** và đưa các tính chất chung quan trọng vào test cho cả fake lẫn adapter thật; sau đó kiểm thử những đặc tính riêng của database ở mức tích hợp.
+If the fake silently accepts duplicate IDs while the real database enforces a unique constraint, tests can miss an important difference. Define an **OrderStore contract** and run shared property tests on both the fake and real adapter; then test database-specific behaviors at the integration level.
 
-### Lấy ví dụ với PriceCatalog
+### Example with PriceCatalog
 
-Stub trả **Optional.of(120000)** không xác minh được server bảng giá thật có JSON đúng, đơn vị tiền đúng, header xác thực đúng hay xử lý HTTP 404 đúng. Cần test cho adapter HTTP và hợp đồng API.
+A stub returning **Optional.of(120000)** does not verify that the real pricing server returns valid JSON, right currency units, right auth headers, or handles HTTP 404 properly. Tests for the HTTP adapter and API contract are required.
 
-Điều cần tránh là khẳng định “đã mock thành công nên tích hợp chắc chắn hoạt động”. Test double là **một công cụ phân chia trách nhiệm kiểm tra**, không phải bằng chứng thay thế mọi tầng.
+Avoid claiming "mocks passed so integration definitely works." Test doubles are **a tool for dividing verification responsibilities**, not proof replacing every layer.
 
-## 10. Thiết kế test double sao cho gần hợp đồng mà vẫn đơn giản
+## 10. Designing Test Doubles Close to the Contract Yet Still Simple
 
-### 10.1. Không mô phỏng quá nhiều
+### 10.1. Do Not Over-Simulate
 
-Một fake database tự viết hỗ trợ transaction, SQL, isolation, lock và hàng chục trường hợp lỗi có thể trở thành một hệ thống phức tạp riêng, vẫn không giống database thật. Nếu cần kiểm chứng những đặc tính này, chạy test trên thành phần thật thường đáng tin cậy hơn.
+A homegrown fake database implementing transactions, SQL, isolation, locks, and dozens of error modes becomes a complex system of its own that still differs from the real database. If you need to verify those features, running tests against the real component is much more trustworthy.
 
-Với unit test, chỉ giữ những hành vi liên quan tới hợp đồng đang cần; các đặc tính khó mô phỏng nên được kiểm thử ở mức khác.
+In unit tests, keep only behaviors relevant to the contract at hand; hard-to-simulate properties belong at another test level.
 
-### 10.2. Không đơn giản hóa đến mức che lỗi
+### 10.2. Do Not Oversimplify to the Point of Hiding Bugs
 
-Một fake lưu đơn nhưng không bao giờ từ chối ID trùng có thể làm team quên xử lý lỗi trùng khóa. Một stub bảng giá trả giá cho mọi SKU có thể khiến đường lỗi “sản phẩm không tồn tại” không bao giờ được thử.
+A fake store that never rejects duplicate IDs can make a team forget duplicate-key error handling. A price catalog stub returning a price for every SKU can leave the "unknown SKU" error path untested.
 
-Cần chọn những **đặc tính thực sự quan trọng của hợp đồng** để thể hiện trong double, đồng thời ghi rõ phần nào không được mô phỏng.
+Choose the **truly important properties of the contract** to reflect in doubles, and document clearly what is not simulated.
 
-### 10.3. Không chia sẻ trạng thái mutable giữa các test
+### 10.3. Do Not Share Mutable State Across Tests
 
-Một fake repository được khai báo **static** và dùng chung giữa các test có thể khiến kết quả phụ thuộc thứ tự chạy. Nếu một test lưu đơn “O-001”, test khác có thể thất bại vì khóa trùng hoặc đọc thấy dữ liệu của test trước.
+A fake repository declared **static** and shared across tests can make outcomes depend on execution order. If one test saves order `"O-001"`, another test can fail on duplicate key or read leftover data from the prior test.
 
-Mỗi test nên có fixture độc lập hoặc một cơ chế reset có thể tin cậy. Mục tiêu là test chạy độc lập, có thể chạy riêng lẻ và lặp lại cho cùng kết quả.
+Each test should have independent fixtures or a reliable reset mechanism. The goal is tests running independently, runnable in isolation, and repeating identically.
 
-### 10.4. Không chỉ test trường hợp thành công
+### 10.4. Do Not Test Only Happy Paths
 
-Khi phụ thuộc có thể thất bại, cần thử cả:
-- Không tìm thấy dữ liệu.
-- Dữ liệu trả về không hợp lệ hoặc thiếu trường.
-- Phụ thuộc trả lỗi tạm thời và lỗi không thể retry.
-- Tác dụng phụ thất bại sau khi một bước trước đã thành công.
-- Timeout hoặc request bị hủy, khi thuộc hợp đồng.
-- Trùng lặp do request được gửi lại.
+When a dependency can fail, also exercise:
+- Missing data.
+- Invalid or incomplete response payloads.
+- Transient vs. non-retryable dependency errors.
+- Side-effect failure after an earlier step succeeded.
+- Timeouts or cancelled requests, when part of the contract.
+- Duplicates from retried requests.
 
-Với những kịch bản có I/O hoặc đồng thời, unit test bằng double chỉ xác nhận **quyết định xử lý**; cần thêm integration/resilience test để xác nhận cơ chế thật.
+For scenarios involving I/O or concurrency, unit tests with doubles verify only **handling decisions**; add integration/resilience tests to verify real mechanisms.
 
-## 11. Một quy trình chọn đối tượng thay thế
+## 11. A Workflow for Choosing a Test Double
 
-Khi viết bài test cho một lớp Java, hãy đi theo các câu hỏi:
+When writing tests for a Java class, walk through these questions:
 
-**Bước 1 — Xác định hợp đồng cần chứng minh.** Test này bảo vệ kết quả tính toán, việc thay đổi trạng thái, một lệnh gửi đi hay cách phản ứng khi phụ thuộc lỗi?
+**Step 1 — Identify the contract to prove.** Is this test guarding a calculation result, state change, outgoing command, or error-handling reaction?
 
-**Bước 2 — Tìm ranh giới phụ thuộc.** Thành phần nào là phép tính thuần, thành phần nào dùng network, database, thời gian, ngẫu nhiên hoặc I/O? Chỉ thay thế khi có lý do.
+**Step 2 — Locate dependency boundaries.** Which parts are pure calculations, and which use network, database, time, randomness, or I/O? Substitute only with good reason.
 
-**Bước 3 — Chọn loại double nhỏ nhất đủ phục vụ test.**
+**Step 3 — Choose the smallest double sufficient for the test.**
 
-| Nếu cần... | Thường chọn... |
+| If You Need... | Typically Choose... |
 | --- | --- |
-| Một giá trị cố định hoặc một lỗi đã định | **Stub** |
-| Cơ chế lưu/tìm đơn giản để kiểm tra trạng thái | **Fake** |
-| Kiểm tra lệnh gửi quan trọng đã xảy ra | **Mock** hoặc **recording spy** |
-| Tham số bắt buộc nhưng không chạy vào nhánh đó | **Dummy** có thể thất bại khi bị gọi |
-| Kiểm soát thời gian | **Clock.fixed** hoặc nguồn thời gian theo hợp đồng |
-| Kiểm tra giao thức và tích hợp thực | **Adapter/integration/contract test**, thay vì chỉ dùng double |
+| A fixed value or predefined error | **Stub** |
+| Simple store/lookup to inspect state | **Fake** |
+| Verification that an important outgoing command occurred | **Mock** or **recording spy** |
+| A required parameter unused by this branch | **Dummy** that may fail if called |
+| Controlled time | **Clock.fixed** or contracted time source |
+| Verification of protocols and real integration | **Adapter/integration/contract test**, rather than doubles alone |
 
-**Bước 4 — Viết assertion theo hành vi.** Ưu tiên kết quả, trạng thái và những tương tác thật sự có ý nghĩa nghiệp vụ. Tránh xác minh từng helper hoặc thứ tự không được hợp đồng yêu cầu.
+**Step 4 — Write behavior-focused assertions.** Prefer results, state, and business-meaningful interactions. Avoid asserting individual helpers or uncontracted call orders.
 
-**Bước 5 — Xác nhận phần double chưa kiểm tra.** Nếu test dùng fake database, cần biết ai sẽ kiểm tra SQL, transaction và migration. Nếu test dùng stub HTTP, cần biết ai sẽ kiểm tra serialization, mã lỗi và timeout.
+**Step 5 — Track what the double did not verify.** If tests use a fake database, identify who tests SQL, transactions, and migrations. If tests use an HTTP stub, identify who tests serialization, status codes, and timeouts.
 
-**Bước 6 — Thử refactor trong suy nghĩ.** Nếu thay thuật toán mà giữ nguyên đầu vào/đầu ra và tác dụng phụ được cam kết, test có còn xanh không? Nếu không, có thể test đã phụ thuộc quá chặt vào cấu trúc nội bộ.
+**Step 6 — Try a mental refactor.** If you change the algorithm while preserving inputs/outputs and promised side effects, will tests stay green? If not, the test may be too tightly coupled to internal structure.
 
-## 12. Tình huống thực hành: đặt hàng gặp lỗi gửi thông báo
+## 12. Practice Scenario: Order Placement Fails During Notification
 
-Giả sử CheckoutService đã lưu đơn **O-001**, nhưng dịch vụ gửi email bị timeout. Khách không nhận được phản hồi và gửi lại yêu cầu. Nhóm có hai unit test:
+Suppose `CheckoutService` already saved order **O-001**, yet the email service timed out. The customer gets no response and retries the request. The team has two unit tests:
 
-- **Test A:** Stub ReceiptSender để nó không làm gì, rồi assert đơn đã được lưu.
-- **Test B:** Mock ReceiptSender và verify nó đã được gọi một lần.
+- **Test A:** Stub `ReceiptSender` to do nothing, then assert the order was saved.
+- **Test B:** Mock `ReceiptSender` and verify it was called once.
 
-Cả hai có thể xanh nhưng chưa trả lời được những câu hỏi quan trọng:
-1. Đơn thứ nhất đã được lưu hay chưa khi gửi thông báo lỗi?
-2. Gửi lại có tạo đơn thứ hai không?
-3. Email có thể đã được gửi dù client thấy timeout không?
-4. Có cơ chế retry an toàn và theo dõi trạng thái gửi không?
+Both pass, yet neither answers critical questions:
+1. Was the first order already saved when notification failed?
+2. Does retrying create a second order?
+3. Might the email actually have been sent even though the client saw a timeout?
+4. Is there a safe retry mechanism and delivery status tracking?
 
-### Phân tích
+### Analysis
 
-**Test A** chứng minh một phần logic lưu đơn với dependency thay thế; **Test B** chứng minh service đã phát lệnh gửi. Không test nào chứng minh **hệ thống thực** hoàn thành một giao dịch duy nhất và gửi một xác nhận chính xác trong tình huống lỗi giữa chừng.
+**Test A** proves part of the order-saving logic under a substituted dependency; **Test B** proves the service issued a send call. Neither proves the **real system** completes a single transaction and sends one accurate confirmation during mid-flow failure.
 
-Cần xác định yêu cầu nghiệp vụ: đặt hàng thành công khi nào, phản hồi nào được trả khi thông báo lỗi, request lặp được nhận diện bằng gì. Một thiết kế có thể dùng **idempotency key** cho lệnh tạo đơn và **transactional outbox** cho lệnh gửi thông báo; worker gửi có thể retry theo chính sách, còn việc nhận hoặc phát lại sự kiện vẫn phải xem xét idempotency phía nhận.
+You must clarify business requirements: when an order counts as placed, what response returns on notification failure, and how duplicate requests are identified. A design might use an **idempotency key** for order creation and a **transactional outbox** for receipt commands; a delivery worker can retry per policy, while event consumption or redelivery still requires idempotency on the receiving side.
 
-Trong test, có thể dùng stub làm **ReceiptSender ném lỗi** để kiểm tra CheckoutService xử lý thế nào, nhưng hệ thống cần thêm integration test và kiểm thử lỗi trên ranh giới dữ liệu/sự kiện. Việc cần sửa có thể là **thiết kế luồng nghiệp vụ**, không phải tăng số lượng verify.
+In unit tests, you can stub **ReceiptSender to throw** to verify how `CheckoutService` reacts, yet the system still needs integration tests and fault tests at the persistence/event boundary. What needs fixing may be the **business flow design**, not adding more `verify` calls.
 
-### Một ví dụ nhận xét review
+### Example Code-Review Comment
 
-> “Test hiện kiểm tra rằng ReceiptSender được gọi, nhưng tình huống gửi thất bại sau khi lưu đơn chưa có hợp đồng rõ. Người gọi có thể gửi lại và tạo đơn trùng. Nên xác định trạng thái đơn sau lỗi gửi và cách chống trùng, rồi bổ sung test theo hợp đồng cùng kiểm thử tích hợp cho ranh giới lưu dữ liệu/phát thông báo.”
+> "The test currently verifies `ReceiptSender` was called, yet failure to send after saving the order lacks a clear contract. Callers may retry and create duplicate orders. Please define order state on send failure and deduplication behavior, then add contract tests plus integration tests at the persistence/notification boundary."
 
-Nhận xét này gắn test với rủi ro thực tế thay vì chỉ yêu cầu “mock thêm”.
+This comment ties testing directly to real risk rather than simply demanding "more mocks."
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-1. **Gọi mọi đối tượng thay thế là mock.** Dẫn đến chọn verify cho cả những đối tượng chỉ nên trả dữ liệu stub.
-2. **Mock chính đơn vị đang kiểm tra.** Test có thể chỉ xác nhận kịch bản đã cấu hình, bỏ qua logic thật cần kiểm chứng.
-3. **Mock đối tượng giá trị đơn giản.** Mất cơ hội kiểm tra tính đúng đắn của phép tính và bất biến.
-4. **Verify mọi lời gọi nội bộ.** Refactor nhỏ không đổi hành vi cũng làm test vỡ.
-5. **Dùng fake để kết luận SQL/HTTP thật chính xác.** Bỏ sót lỗi giao thức, mapping, transaction và cấu hình.
-6. **Spy đối tượng thật có I/O.** Một phương thức chưa stub có thể gọi mạng hoặc ghi dữ liệu ngoài ý muốn.
-7. **Bỏ qua lời gọi gây tác dụng phụ trong đường lỗi.** Dễ gửi thông báo hoặc thanh toán khi validation thất bại.
-8. **Dùng dữ liệu stub không hợp đồng.** Ví dụ stub trả giá âm dù API thật cam kết không âm, rồi test đi theo một trạng thái không hợp lệ mà không chỉ rõ mục đích.
-9. **Chia sẻ fake mutable qua nhiều test.** Test phụ thuộc thứ tự chạy và kết quả không ổn định.
-10. **Nhầm test xanh với đầy đủ bằng chứng.** Unit test tốt vẫn cần được bổ sung bằng integration/contract test ở những ranh giới quan trọng.
+1. **Calling every test double a mock.** Leads to adding `verify` calls on objects meant solely to stub return data.
+2. **Mocking the unit under test itself.** Tests end up verifying scripted behavior while bypassing real logic needing proof.
+3. **Mocking simple value objects.** Loses opportunities to verify calculation accuracy and invariants.
+4. **Verifying every internal call.** Small behavior-preserving refactors break tests.
+5. **Using fakes to conclude real SQL/HTTP works.** Misses protocol, mapping, transaction, and configuration bugs.
+6. **Spying on real objects performing I/O.** Unstubbed methods may hit the network or write data unexpectedly.
+7. **Overlooking side-effect calls on error paths.** Risks sending notifications or charging payments when validation fails.
+8. **Using contract-violating stub data.** E.g., stub returning a negative price when the real API guarantees non-negative values, sending tests down invalid states without noting intent.
+9. **Sharing mutable fakes across tests.** Makes tests order-dependent and unstable.
+10. **Mistaking green tests for complete evidence.** Good unit tests still need integration/contract tests at critical boundaries.
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-### Bài tập 1 — Phân loại test double
+### Exercise 1 — Classifying Test Doubles
 
-Với từng tình huống, hãy chọn một loại double và giải thích:
+For each scenario, pick a test double type and explain:
 
-1. Cần bảng giá trả cố định 50.000 đồng để test phép nhân với số lượng.
-2. Cần kiểm tra một lệnh xác nhận đã được gửi với đúng mã đơn.
-3. Cần lưu đơn và đọc lại bằng ID mà không chạy database.
-4. Một tham số dịch vụ thông báo bắt buộc trong constructor nhưng nhánh kiểm tra dữ liệu sai không sử dụng nó.
-5. Cần ghi lại danh sách sự kiện đã phát theo thứ tự để assert sau khi chạy.
+1. Need a price catalog returning a fixed 50,000 VND to test quantity multiplication.
+2. Need to verify a confirmation command was sent with the right order ID.
+3. Need to save an order and read it back by ID without running a database.
+4. A notification service parameter required in the constructor, unused in an invalid-input test branch.
+5. Need to record emitted events in order to assert after execution.
 
-*Gợi ý:* (1) stub; (2) mock hoặc spy; (3) fake; (4) dummy; (5) recording spy. Cùng một framework có thể tạo nhiều loại nhưng vai trò của chúng khác nhau.
+*Hint:* (1) stub; (2) mock or spy; (3) fake; (4) dummy; (5) recording spy. One framework can construct several types, yet their roles differ.
 
-### Bài tập 2 — Chọn assertion bền vững
+### Exercise 2 — Choosing Durable Assertions
 
-Một hàm **calculateTotal()** dùng hai helper **sumLines()** và **applyDiscount()**. Test hiện chỉ verify cả hai helper đã được gọi đúng một lần. Sau refactor, hai helper được hợp nhất, nhưng số tiền cuối cùng không đổi.
+A **calculateTotal()** method uses two helpers **sumLines()** and **applyDiscount()**. The existing test only verifies both helpers were called once. After refactoring, the two helpers are merged while final totals stay unchanged.
 
-Hãy trả lời:
-- Test cũ đang bảo vệ hợp đồng hay chi tiết triển khai?
-- Các trường hợp biên nào nên được assert bằng kết quả?
-- Khi nào việc verify một lời gọi là cần thiết?
+Answer:
+- Was the old test protecting the contract or implementation details?
+- Which boundary cases should be asserted via outcomes?
+- When is verifying a call necessary?
 
-*Gợi ý:* Kiểm tra kết quả tính tiền, đơn hàng rỗng, mức giảm bằng ngưỡng, giảm giá không hợp lệ nếu hợp đồng quy định. Verify có giá trị khi tác dụng phụ hoặc số lần gọi là cam kết thật.
+*Hint:* Assert computed totals, empty orders, discounts right at thresholds, and invalid discounts if defined by contract. Verify is valuable when a side effect or call count is a real commitment.
 
-### Bài tập 3 — Fake không tương đương database
+### Exercise 3 — A Fake Does Not Equal a Database
 
-Một fake repository cho phép lưu hai đơn cùng **orderId**. Khi chạy môi trường thật, database từ chối vì khóa chính trùng.
+A fake repository permits saving two orders with the same **orderId**. In the real environment, the database rejects the second due to primary key collision.
 
-Hãy đề xuất:
-- Bất biến nào phải có trong hợp đồng repository?
-- Fake cần mô phỏng điều gì trong unit test?
-- Integration test nào vẫn phải chạy với database thật?
+Propose:
+- What invariant belongs in the repository contract?
+- What should the fake simulate in unit tests?
+- What integration tests must still run against the real database?
 
-*Gợi ý:* Làm rõ hành vi khi khóa trùng; fake có thể từ chối trùng để test logic ứng dụng. Database integration test kiểm chứng ràng buộc SQL, transaction và mapping thực.
+*Hint:* Clarify behavior on duplicate keys; fakes can reject duplicates to test application logic. Database integration tests verify SQL constraints, transactions, and real mappings.
 
-### Bài tập 4 — Dùng mock ở ranh giới nghiệp vụ
+### Exercise 4 — Using a Mock at a Business Boundary
 
-Một phương thức kiểm tra quyền trước khi phát lệnh chuyển tiền. Khi người gọi không đủ quyền, yêu cầu phải bị từ chối và **không được gửi lệnh**.
+A method checks permissions before issuing a money-transfer command. When the caller lacks permission, the request must be rejected and **no command may be sent**.
 
-Hãy viết pseudocode hoặc JUnit/Mockito test có hai assertion:
-1. Phương thức trả lỗi từ chối phù hợp.
-2. Mock cổng chuyển tiền nhận **không có tương tác**.
+Write pseudocode or a JUnit/Mockito test with two assertions:
+1. The method returns the appropriate rejection error.
+2. The transfer-gateway mock receives **zero interactions**.
 
-*Gợi ý:* Khi lệnh chuyển tiền có tác dụng phụ, assertion về **không gọi** là một phần của hợp đồng bảo mật. Không cần verify mọi helper kiểm tra quyền bên trong.
+*Hint:* Because a transfer command has side effects, asserting **no calls** is part of the security contract. There is no need to verify every internal permission helper.
 
-### Bài tập 5 — Thời gian và độ ổn định của test
+### Exercise 5 — Time and Test Stability
 
-Một test voucher ngủ **2 giây** rồi xác nhận voucher đã hết hạn. Test thỉnh thoảng thất bại trong CI.
+A voucher test sleeps **2 seconds** and then asserts the voucher expired. The test occasionally fails in CI.
 
-Hãy giải thích vì sao nên truyền **Clock**, dùng **Clock.fixed** ở hai thời điểm trước và đúng deadline, và việc này chưa kiểm chứng điều gì về scheduler hoặc hệ thống phân tán thật.
+Explain why you should inject **Clock**, use **Clock.fixed** at two instants (before and right at the deadline), and what this still does not prove about real schedulers or distributed systems.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge Self-Check
 
-**Câu 1.** Sử dụng **Mockito.mock(...)** có nghĩa đối tượng luôn đóng vai trò mock theo thuật ngữ test double không?
+**Question 1.** Does using **Mockito.mock(...)** mean the object always plays the mock role in test double terminology?
 
-*Trả lời:* Không. Khi chỉ cấu hình dữ liệu trả về, đối tượng có thể đóng vai trò stub. Khi xác minh kỳ vọng về tương tác, nó đóng vai trò mock.
+*Answer:* No. When configured only to return data, the object acts as a stub. When verifying interaction expectations, it acts as a mock.
 
-**Câu 2.** Có nên verify repository.save(...) trong mọi unit test tạo đơn?
+**Question 2.** Should we verify `repository.save(...)` in every unit test that creates an order?
 
-*Trả lời:* Không bắt buộc. Nếu có thể quan sát đơn được lưu trong fake store, kiểm tra trạng thái thường diễn đạt mục tiêu rõ hơn. Verify có thể cần khi giao tiếp với repository là tác dụng phụ quan trọng và không có cách quan sát phù hợp khác.
+*Answer:* Not required. If you can observe the saved order in a fake store, state verification usually expresses intent more clearly. Verification may be needed when communicating with the repository is a critical side effect with no better way to observe.
 
-**Câu 3.** Một fake Map hoạt động hoàn hảo có chứng minh transaction trong PostgreSQL hoạt động đúng không?
+**Question 3.** Does a perfectly working `Map` fake prove PostgreSQL transactions work properly?
 
-*Trả lời:* Không. Map không phản ánh đầy đủ transaction, khóa, isolation, SQL mapping hay lỗi kết nối. Cần kiểm thử adapter/database.
+*Answer:* No. A `Map` does not faithfully reflect transactions, locks, isolation, SQL mappings, or connection errors. Adapter/database testing is needed.
 
-**Câu 4.** Vì sao **verifyNoInteractions(...)** đôi khi rất quan trọng?
+**Question 4.** Why is **verifyNoInteractions(...)** sometimes very important?
 
-*Trả lời:* Nó kiểm tra rằng một ranh giới có tác dụng phụ **không được gọi** trong tình huống bị từ chối, ví dụ dữ liệu sai hoặc thiếu quyền.
+*Answer:* It verifies that a side-effecting boundary **was not invoked** in rejected scenarios, such as invalid inputs or missing permissions.
 
-**Câu 5.** Có phải càng nhiều mock thì lớp càng dễ kiểm thử?
+**Question 5.** Does having more mocks mean a class is more testable?
 
-*Trả lời:* Không. Một lớp cần quá nhiều mock để chạy test có thể đang gánh quá nhiều trách nhiệm hoặc phụ thuộc quá rộng. Cần xem lại ranh giới và chọn test thích hợp.
+*Answer:* No. A class needing too many mocks to test may hold too many responsibilities or overly broad dependencies. Re-examine boundaries and pick appropriate test levels.
 
-**Câu 6.** Nếu một test fail sau khi chỉ đổi cách tổ chức phương thức private mà hành vi công khai không đổi, cần xem lại điều gì?
+**Question 6.** If a test fails after only reorganizing private methods while public behavior stays unchanged, what should be reviewed?
 
-*Trả lời:* Test có thể đã ràng buộc vào chi tiết triển khai như lời gọi helper hay thứ tự nội bộ. Cần kiểm tra assertion có xuất phát từ hợp đồng thật hay không.
+*Answer:* The test may be coupled to implementation details like helper calls or internal call order. Check whether assertions stem from a real contract.
 
-## Ghi nhớ
+## Takeaways
 
-**Test double** giúp kiểm soát phụ thuộc khi kiểm thử nhưng phải được chọn theo mục tiêu: **stub** cấp dữ liệu hoặc lỗi định trước, **fake** cung cấp hành vi đơn giản có thể quan sát trạng thái, **spy** ghi nhận tương tác, **mock** xác nhận kỳ vọng quan trọng và **dummy** chỉ hiện diện ở nhánh không sử dụng. Test nên bảo vệ **kết quả, trạng thái và tác dụng phụ có ý nghĩa trong hợp đồng**, tránh kiểm tra mọi chi tiết triển khai. Unit test với double cung cấp phản hồi nhanh và rõ; **contract test, integration test và kiểm thử tình huống lỗi** tiếp tục kiểm tra các ranh giới mà double không mô phỏng được. Sử dụng đúng đối tượng thay thế giúp mã đáng tin cậy, dễ đọc test và dễ thay đổi hơn.
+**Test doubles** help control dependencies during testing, yet must be chosen by purpose: **stubs** supply predefined data or errors, **fakes** provide simplified implementations allowing state observation, **spies** record interactions, **mocks** verify critical expectations, and **dummies** merely fill unused branches. Tests should protect **outcomes, state, and contract-meaningful side effects**, avoiding checks on every internal detail. Unit tests with doubles give fast, clear feedback; **contract tests, integration tests, and failure-scenario tests** verify boundaries that doubles cannot emulate. Using doubles properly makes code reliable, tests readable, and software easier to change.

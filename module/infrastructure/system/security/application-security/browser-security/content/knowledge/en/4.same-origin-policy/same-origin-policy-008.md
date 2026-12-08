@@ -1,95 +1,95 @@
-# Giới hạn của Same-Origin Policy (SOP)
+# Limitations of the Same-Origin Policy (SOP)
 
-## 1. Đặt vấn đề: SOP bảo vệ điều gì và dừng lại ở đâu?
+## 1. Problem statement: what does SOP protect and where does it stop?
 
-**Same-Origin Policy (SOP)** là một nền tảng cách ly của trình duyệt: mã chạy trong tài liệu thuộc một origin thường không được tùy ý đọc DOM hoặc dữ liệu được bảo vệ của tài liệu thuộc origin khác. Với URL HTTP(S) thông thường, origin được xác định bởi **scheme, host, port**.
+The **Same-Origin Policy (SOP)** is a foundational browser isolation boundary: code running inside a document belonging to one origin generally cannot arbitrarily read the DOM or protected data of a document belonging to another origin. For standard HTTP(S) URLs, an origin is defined by **scheme, host, port**.
 
-Ví dụ:
+For example:
 
-- `https://shop.example.test` và `https://shop.example.test/cart`: cùng origin.
-- `https://shop.example.test` và `https://api.example.test`: khác origin do khác host.
-- `http://localhost:3000` và `http://localhost:4000`: khác origin do khác port.
-- `http://shop.example.test` và `https://shop.example.test`: khác origin do khác scheme.
+- `https://shop.example.test` and `https://shop.example.test/cart`: same origin.
+- `https://shop.example.test` and `https://api.example.test`: cross-origin due to different host.
+- `http://localhost:3000` and `http://localhost:4000`: cross-origin due to different port.
+- `http://shop.example.test` and `https://shop.example.test`: cross-origin due to different scheme.
 
-Nếu chỉ nhớ “SOP cấm trang web này truy cập trang web khác”, ta sẽ hiểu sai nhiều hành vi bảo mật. SOP **không phải tường lửa mạng, cơ chế xác thực, kiểm soát phân quyền, bộ lọc XSS hay giải pháp chống CSRF**. Một số tương tác cross-origin được trình duyệt chủ động cho phép vì web cần liên kết, biểu mẫu, ảnh, stylesheet, script và iframe từ nhiều nguồn.
+If you only remember "SOP forbids one website from accessing another website", you will misunderstand many security behaviors. SOP **is not a network firewall, authentication mechanism, authorization control, XSS filter, or anti-CSRF solution**. Certain cross-origin interactions are intentionally allowed by browsers because the web needs links, forms, images, stylesheets, scripts, and iframes from multiple sources.
 
-Bài học **“Giới hạn của SOP”** thuộc chương **Same-origin policy** của module `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`. Trong phạm vi bảo mật ứng dụng web, việc hiểu đúng giới hạn giúp thiết kế CORS, cookie, CSP, Trusted Types, iframe sandbox và security headers một cách có chủ đích; đồng thời xác định việc nào **bắt buộc do backend quyết định**.
+The **"Limitations of SOP"** lesson belongs to the **Same-origin policy** chapter of module `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`. Within web application security, understanding exact limitations helps design CORS, cookies, CSP, Trusted Types, iframe sandboxes, and security headers deliberately, while identifying what **must be decided by the backend**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Phân biệt **gửi request**, **nhúng tài nguyên**, **đọc response**, **đọc DOM**, **thực thi script** và **thay đổi trạng thái máy chủ**.
-2. Chỉ ra ví dụ cụ thể chứng minh SOP không chặn mọi hoạt động cross-origin.
-3. Giải thích vì sao vẫn có thể xảy ra **CSRF**, **clickjacking**, **XSS** hoặc rò rỉ thông tin gián tiếp dù SOP đang hoạt động đúng.
-4. Hiểu những ngoại lệ có kiểm soát như **CORS** và **`postMessage`**, cùng trách nhiệm xác minh nguồn gửi.
-5. Phân tích các lớp bảo vệ bổ sung: cookie `SameSite`, CSRF token, CSP, Trusted Types, `frame-ancestors`, CORP, COOP, COEP và kiểm tra quyền backend.
-6. Quan sát thực tế bằng DevTools và thử nghiệm cục bộ, tránh kết luận chỉ từ một dòng lỗi trên Console.
+1. Distinguish **sending requests**, **embedding resources**, **reading responses**, **reading DOM**, **executing scripts**, and **mutating server state**.
+2. Point out concrete examples proving SOP does not block all cross-origin activity.
+3. Explain why **CSRF**, **clickjacking**, **XSS**, or indirect information leaks can still occur even when SOP is working properly.
+4. Understand controlled exceptions such as **CORS** and **`postMessage`**, along with sender verification responsibilities.
+5. Analyze complementary defense layers: `SameSite` cookies, CSRF tokens, CSP, Trusted Types, `frame-ancestors`, CORP, COOP, COEP, and backend permission checks.
+6. Observe real behavior using DevTools and local experiments, avoiding drawing conclusions from a single Console error line.
 
-## 2. Bản đồ ranh giới: SOP không phải câu trả lời cho mọi hành động
+## 2. Boundary map: SOP is not the answer to every action
 
-Sơ đồ sau minh họa luồng thường gặp trong một ứng dụng thương mại:
+The following diagram illustrates typical flows in an e-commerce application:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> A["Frontend<br/>https://shop.example.test"]
+    U["User"] --> A["Frontend<br/>https://shop.example.test"]
     A -->| "fetch()" | B["API<br/>https://api.example.test"]
-    X["Trang khác<br/>https://outside.test"] -->| "form / link / image" | B
-    A -->| "iframe" | P["Thanh toán<br/>https://pay.vendor.test"]
-    A -->| "script src" | S["Script bên thứ ba<br/>https://cdn.vendor.test"]
+    X["External page<br/>https://outside.test"] -->| "form / link / image" | B
+    A -->| "iframe" | P["Payment<br/>https://pay.vendor.test"]
+    A -->| "script src" | S["Third-party script<br/>https://cdn.vendor.test"]
     P <-->| "postMessage" | A
-    D["Dữ liệu người dùng<br/>review / URL / JSON"] --> A
+    D["User data<br/>review / URL / JSON"] --> A
 ~~~
 
-Trong sơ đồ có ít nhất **năm ranh giới khác nhau**:
+There are at least **five distinct boundaries** in the diagram:
 
-| Ranh giới | Câu hỏi bảo mật | Chủ thể kiểm soát chính |
+| Boundary | Security question | Primary controller |
 | --- | --- | --- |
-| Frontend ↔ response của API khác origin | JavaScript có đọc được response không? | SOP và CORS tại trình duyệt; backend cấu hình CORS. |
-| Trang bên ngoài → request đến API | Request có được gửi? Nếu đến nơi, có được thực hiện? | Trình duyệt có các hạn chế gửi nhất định; **backend** kiểm tra xác thực, CSRF, phân quyền. |
-| Frontend ↔ iframe | Có đọc được DOM của nhau? Có được nhúng? | SOP, iframe sandbox, CSP `frame-ancestors`, giao thức `postMessage`. |
-| Script CDN → môi trường thực thi frontend | Script được chạy với quyền nào? | Script truyền thống thường chạy trong origin **của trang nhúng**; CSP/SRI và quản lý dependency. |
-| Dữ liệu người dùng → DOM, HTML, JavaScript | Dữ liệu có bị biến thành mã thực thi không? | API DOM an toàn, encode/sanitize, CSP, Trusted Types. |
+| Frontend ↔ cross-origin API response | Can JavaScript read the response? | SOP and CORS in browser; backend configures CORS. |
+| External page → request to API | Is the request sent? If it arrives, is it executed? | Browser has certain sending limits; **backend** enforces auth, CSRF, authorization. |
+| Frontend ↔ iframe | Can they read each other's DOM? Can it be embedded? | SOP, iframe sandbox, CSP `frame-ancestors`, `postMessage` protocol. |
+| CDN script → frontend execution environment | With whose privileges does the script run? | Classic scripts usually run in **the embedding page's** origin; CSP/SRI and dependency management. |
+| User data → DOM, HTML, JavaScript | Is data turned into executable code? | Safe DOM APIs, encoding/sanitization, CSP, Trusted Types. |
 
-Nói “khác origin” mới là bước đầu phân tích. Cần hỏi rõ **hành động gì**, **tài nguyên gì**, **quyền nào** và **ai có trách nhiệm chặn**.
+Saying "cross-origin" is only the first step of analysis. You must ask specifically **what action**, **what resource**, **what permission**, and **who is responsible for blocking it**.
 
-### 2.1. Ma trận “SOP thường chặn được gì?”
+### 2.1. Matrix: "What does SOP normally block?"
 
-| Hành động từ trang `https://app.example.test` đến `https://other.test` | Kết quả điển hình | Giới hạn hoặc cơ chế khác |
+| Action from `https://app.example.test` to `https://other.test` | Typical outcome | Limitation or other mechanism |
 | --- | --- | --- |
-| Đọc `iframe.contentWindow.document` | **Bị chặn** nếu iframe khác origin | Một số thao tác cross-origin hẹp vẫn được phép trên `WindowProxy`. |
-| Đọc response JSON bằng `fetch` | **Bị giới hạn bởi CORS** | Request có thể đã gửi; CORS là giao thức cho phép đọc có điều kiện. |
-| Đọc `localStorage` của origin khác | **Không có quyền trực tiếp** | Chính sách lưu trữ/partitioning có thể áp dụng thêm. |
-| Gửi `<form>` cross-origin | **Thường được phép** | Dễ liên quan CSRF; máy chủ phải kiểm tra yêu cầu. |
-| Điều hướng bằng liên kết hoặc `location` | **Thường được phép**, tùy ngữ cảnh/chính sách | Điều hướng không đồng nghĩa được đọc tài liệu sau điều hướng. |
-| Tải ảnh, CSS, script, media cross-origin | **Thường được phép** | Có hạn chế riêng theo loại tài nguyên, CORS, CORP, CSP và MIME. |
-| Nhúng iframe cross-origin | **Thường được phép** | Bên được nhúng có thể từ chối qua `frame-ancestors` hoặc `X-Frame-Options`. |
-| Trao đổi thông điệp giữa hai cửa sổ | **Được phép qua `postMessage`** | Các bên phải kiểm tra origin, source và dữ liệu. |
-| Gửi dữ liệu đến URL ngoài bằng các cơ chế web | **Có thể** | SOP không phải hệ thống ngăn rò rỉ dữ liệu từ script đã chạy hợp lệ. |
-| Gọi API bằng một client không phải trình duyệt | **Không chịu SOP như browser script** | Phải bảo vệ API bằng authentication, authorization và kiểm soát server. |
+| Read `iframe.contentWindow.document` | **Blocked** if iframe is cross-origin | A few narrow cross-origin operations remain allowed on `WindowProxy`. |
+| Read JSON response via `fetch` | **Restricted by CORS** | Request may have been sent; CORS is the protocol for conditional reading. |
+| Read `localStorage` of another origin | **No direct access** | Storage/partitioning policies may apply additionally. |
+| Submit a cross-origin `<form>` | **Usually permitted** | Easily involves CSRF; server must validate requests. |
+| Navigate via link or `location` | **Usually permitted**, depending on context/policy | Navigation does not grant permission to read the target document afterward. |
+| Load cross-origin images, CSS, scripts, media | **Usually permitted** | Specific restrictions apply per resource type, CORS, CORP, CSP, and MIME. |
+| Embed a cross-origin iframe | **Usually permitted** | Embedded party may refuse via `frame-ancestors` or `X-Frame-Options`. |
+| Exchange messages between two windows | **Allowed via `postMessage`** | Parties must verify origin, source, and payload. |
+| Send data to external URLs via web mechanisms | **Possible** | SOP is not a system to stop data exfiltration by legitimately running scripts. |
+| Call API from a non-browser client | **Not bound by browser SOP** | Protect APIs with authentication, authorization, and server controls. |
 
-Các từ “thường” và “điển hình” rất quan trọng: CSP, Fetch Metadata, mixed content, sandbox, cookie policy, các cơ chế chặn theo trình duyệt hoặc mạng có thể bổ sung hạn chế. Không thể kết luận một loại request luôn thành công chỉ vì SOP không chặn nó.
+The words "usually" and "typical" matter greatly: CSP, Fetch Metadata, mixed content, sandboxing, cookie policies, and browser or network blocking mechanisms can add restrictions. You cannot conclude a request type always succeeds merely because SOP does not block it.
 
-## 3. Giới hạn thứ nhất: SOP không ngăn mọi request cross-origin
+## 3. Limitation one: SOP does not prevent all cross-origin requests
 
-Web cần khả năng liên kết tới trang khác, gửi biểu mẫu, tải ảnh và nhúng tài nguyên. Vì vậy trình duyệt có nhiều đường **khởi tạo request** không yêu cầu JavaScript được cấp quyền đọc response.
+The web needs the ability to link to other pages, submit forms, load images, and embed resources. Therefore, browsers provide many paths to **initiate requests** without requiring JavaScript to hold permission to read the response.
 
-Ví dụ trang ngoài có biểu mẫu:
+For example, an external page contains a form:
 
 ~~~html
 <form action="https://account.example.test/profile" method="POST">
   <input type="hidden" name="displayName" value="Changed">
-  <button type="submit">Gửi</button>
+  <button type="submit">Submit</button>
 </form>
 ~~~
 
-Nếu người dùng kích hoạt biểu mẫu, trình duyệt có thể gửi POST đến `account.example.test`. Kẻ tạo trang ngoài **không vì thế mà đọc được response**, nhưng nếu endpoint thiếu bảo vệ, request có thể làm thay đổi trạng thái trên máy chủ.
+If the user triggers the form, the browser can send a POST to `account.example.test`. The creator of the external page **cannot thereby read the response**, yet if the endpoint lacks protection, the request can mutate state on the server.
 
-Đây là lý do **SOP không phải cơ chế chống CSRF**.
+This is why **SOP is not an anti-CSRF mechanism**.
 
-### 3.1. Gửi request và đọc response là hai quyết định khác nhau
+### 3.1. Sending a request and reading a response are two separate decisions
 
-Giả sử trang `http://localhost:3000` chạy:
+Suppose page `http://localhost:3000` runs:
 
 ~~~js
 fetch("http://localhost:4000/status")
@@ -98,44 +98,44 @@ fetch("http://localhost:4000/status")
   .catch(console.error);
 ~~~
 
-Nếu API không cho phép origin 3000 qua CORS, trình duyệt thường báo lỗi đọc response. Nhưng với request GET thông thường, **máy chủ cổng 4000 vẫn có thể đã nhận và xử lý request**.
+If the API does not permit origin 3000 via CORS, the browser typically reports an error reading the response. However, for a standard GET request, **the port 4000 server may still have received and processed the request**.
 
-Không nên suy luận:
+Do not infer:
 
-> “Console báo CORS error, vậy máy chủ chưa thấy yêu cầu.”
+> "Console reports a CORS error, so the server never saw the request."
 
-Đó là kết luận không có đủ cơ sở. Phải xem tab **Network**, loại request, preflight và log backend.
+That conclusion lacks sufficient evidence. Inspect the **Network** tab, request type, preflight, and backend logs.
 
-### 3.2. Request “simple” và preflight
+### 3.2. "Simple" requests and preflight
 
-CORS sử dụng cơ chế **preflight** cho một số request cross-origin: trình duyệt gửi `OPTIONS` để hỏi máy chủ có chấp nhận method/header hay không. Tuy nhiên không phải mọi request đều preflight. Các request đáp ứng những điều kiện nhất định về method, headers và content type có thể đi ngay mà không cần preflight.
+CORS uses a **preflight** mechanism for certain cross-origin requests: the browser sends `OPTIONS` to ask the server whether the method/headers are accepted. However, not every request triggers a preflight. Requests meeting specific conditions on method, headers, and content type can proceed immediately without preflight.
 
-Ví dụ biểu mẫu HTML `application/x-www-form-urlencoded` hoặc `multipart/form-data` thường có thể khởi tạo POST cross-origin mà không cần yêu cầu CORS để được gửi.
+For instance, HTML forms with `application/x-www-form-urlencoded` or `multipart/form-data` can generally initiate cross-origin POSTs without requiring CORS to be sent.
 
-Vì vậy:
+Therefore:
 
-- **Có preflight** không phải bằng chứng request đã được xác thực.
-- **Không có preflight** không phải lỗ hổng tự thân; đó là hành vi thiết kế của web.
-- **Chặn response bằng CORS** không đồng nghĩa đã chặn thay đổi trạng thái.
-- **Backend** phải xác thực user, kiểm tra quyền và có biện pháp chống CSRF thích hợp với cơ chế phiên đang dùng.
+- **Having a preflight** is not proof the request is authenticated.
+- **Lacking a preflight** is not a vulnerability in itself; it is the web's intended design.
+- **Blocking a response via CORS** does not mean state mutation was blocked.
+- **Backend** must authenticate the user, verify permissions, and apply CSRF defenses suited to the session mechanism in use.
 
-### 3.3. CSRF: cookie được tự động gửi là phần của vấn đề
+### 3.3. CSRF: automatically sent cookies are part of the problem
 
-Nếu ứng dụng dùng cookie phiên, trình duyệt có thể tự đính kèm cookie khi gửi request đáp ứng chính sách cookie. Một trang bên ngoài có thể lợi dụng khả năng **khởi tạo request có thông tin phiên đi kèm** nếu endpoint thiếu phòng vệ.
+If an application uses session cookies, the browser can automatically attach cookies when sending requests that satisfy cookie policy. An external page can exploit the ability to **initiate requests accompanied by session credentials** if the endpoint lacks defenses.
 
-Các lớp bảo vệ thường dùng:
+Common defense layers:
 
-1. Endpoint đổi trạng thái sử dụng method phù hợp; **GET không được thực hiện thay đổi nghiệp vụ nhạy cảm**.
-2. Với phiên dựa trên cookie, dùng **CSRF token** hoặc mô hình phòng vệ tương đương và kiểm tra ở máy chủ.
-3. Kiểm tra `Origin`/`Referer` hoặc Fetch Metadata headers phù hợp với loại endpoint; xác định rõ chính sách khi header thiếu.
-4. Thiết lập cookie `SameSite`, `Secure`, `HttpOnly`, phạm vi `Domain`/`Path` phù hợp.
-5. Kiểm tra **authentication**, **authorization**, ownership và ràng buộc nghiệp vụ cho từng request.
+1. State-changing endpoints use appropriate methods; **GET must never perform sensitive business mutations**.
+2. For cookie-based sessions, use **CSRF tokens** or an equivalent defense model validated on the server.
+3. Validate `Origin`/`Referer` or Fetch Metadata headers suited to the endpoint type; define clear policy when headers are absent.
+4. Set appropriate `SameSite`, `Secure`, `HttpOnly`, and `Domain`/`Path` scopes on cookies.
+5. Enforce **authentication**, **authorization**, ownership, and business constraints on every request.
 
-**Ví dụ tình huống:** Endpoint `POST /change-email` chỉ kiểm tra cookie phiên và nhận email mới từ form. SOP không đủ để chứng minh người dùng muốn thay email. API cần kiểm tra CSRF và có thể yêu cầu xác thực lại cho hành động nhạy cảm.
+**Scenario example:** Endpoint `POST /change-email` only checks the session cookie and accepts the new email from a form. SOP is not enough to prove the user intended to change their email. The API needs CSRF checks and may require re-authentication for sensitive actions.
 
-## 4. Giới hạn thứ hai: SOP cho phép nhiều kiểu nhúng cross-origin
+## 4. Limitation two: SOP permits many forms of cross-origin embedding
 
-Một trang có thể hiển thị nội dung từ nguồn khác mà không được đọc dữ liệu nội bộ của nội dung đó.
+A page can display content from another source without being allowed to read the internal data of that content.
 
 ~~~html
 <img src="https://images.vendor.test/banner.png" alt="Banner">
@@ -144,44 +144,44 @@ Một trang có thể hiển thị nội dung từ nguồn khác mà không đư
 
 <iframe
   src="https://payment.vendor.test/checkout"
-  title="Thanh toán"
+  title="Checkout"
 ></iframe>
 ~~~
 
-Khả năng **hiển thị/nhúng** và quyền **đọc qua JavaScript** không đồng nghĩa nhau.
+The ability to **display/embed** and the permission to **read via JavaScript** are not synonymous.
 
-| Tài nguyên nhúng | Điều thường được phép | Điều vẫn bị giới hạn |
+| Embedded resource | What is usually allowed | What remains restricted |
 | --- | --- | --- |
-| Ảnh cross-origin | Hiển thị ảnh trên trang | Đọc pixel từ canvas nếu ảnh làm canvas `tainted` và chưa được cấp CORS phù hợp. |
-| Stylesheet cross-origin | Áp dụng style | Đọc trực tiếp `cssRules` của stylesheet cross-origin có thể bị chặn bởi bảo vệ CSSOM. |
-| Iframe cross-origin | Hiển thị tài liệu bên ngoài | Truy cập trực tiếp DOM, cookie, storage và nhiều thuộc tính của frame. |
-| Script qua `<script src>` truyền thống | Tải và thực thi script nếu chính sách cho phép | **Không** bị cách ly trong origin của host cung cấp script; đây là một rủi ro khác. |
+| Cross-origin image | Display image on page | Reading pixels from canvas if the image makes the canvas `tainted` and lacks valid CORS. |
+| Cross-origin stylesheet | Apply styles | Directly reading `cssRules` of a cross-origin stylesheet may be blocked by CSSOM protection. |
+| Cross-origin iframe | Display external document | Direct access to DOM, cookies, storage, and many frame properties. |
+| Classic `<script src>` | Load and execute script if policies permit | **Not** isolated to the origin of the host serving the script; this is a separate risk. |
 
-Các kiểu nhúng có thể còn bị kiểm soát bởi CSP, CORS theo yêu cầu từng loại tài nguyên, CORP, COEP, MIME type, `nosniff`, chính sách trình duyệt và server. Không thể dựa vào việc SOP chặn DOM để suy rằng mọi nội dung bên ngoài đều vô hại.
+Embedding types may also be governed by CSP, CORS per resource type, CORP, COEP, MIME type, `nosniff`, browser policies, and server policies. One cannot rely on SOP blocking DOM access to assume all external content is harmless.
 
-### 4.1. Iframe bị chặn đọc DOM vẫn có thể gây clickjacking
+### 4.1. An iframe blocked from DOM reading can still enable clickjacking
 
-Một trang tấn công có thể cố nhúng trang thanh toán hoặc trang quản trị vào iframe, rồi đặt lớp giao diện đánh lừa người dùng nhấp vào một nút thật bên trong. Kẻ tấn công **không cần đọc DOM iframe** để gây ra **clickjacking**; họ có thể khai thác bố cục giao diện, tương tác của người dùng và việc trang được phép nhúng.
+An attacking page can try embedding a payment or admin page inside an iframe, then overlay UI elements to trick the user into clicking a real button inside. The attacker **does not need to read the iframe's DOM** to cause **clickjacking**; they exploit UI layout, user interaction, and the fact that the page allows embedding.
 
-Bảo vệ nằm ở **response của trang cần bảo vệ**:
+Defense belongs on **the response of the page needing protection**:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'none'
 ~~~
 
-Hoặc cho phép một parent cụ thể:
+Or allow a specific parent:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'self' https://trusted-portal.example.test
 ~~~
 
-`frame-ancestors` giới hạn **ai được nhúng trang hiện tại**. Đừng nhầm với `frame-src`, chỉ thị giới hạn **trang hiện tại được nhúng nội dung từ đâu**.
+`frame-ancestors` restricts **who may embed the current page**. Do not confuse it with `frame-src`, which restricts **where the current page may embed content from**.
 
-`X-Frame-Options: DENY` hoặc `SAMEORIGIN` có thể bổ sung khả năng tương thích cho những trường hợp phù hợp. Việc kiểm soát hành động nghiệp vụ vẫn thuộc backend, dù trang đã được bảo vệ chống nhúng.
+`X-Frame-Options: DENY` or `SAMEORIGIN` can add compatibility for suitable cases. Business action controls still belong on the backend, even when a page is protected against framing.
 
-### 4.2. Iframe sandbox bổ sung ranh giới mà SOP chưa thể hiện
+### 4.2. Iframe sandbox adds boundaries SOP does not express
 
-Ví dụ một widget ít tin cậy:
+Example of a low-trust widget:
 
 ~~~html
 <iframe
@@ -192,85 +192,85 @@ Ví dụ một widget ít tin cậy:
 ></iframe>
 ~~~
 
-`sandbox` hạn chế các năng lực của iframe. Khi không có `allow-same-origin`, nội dung sandbox thường có **opaque origin**, giúp hạn chế hơn so với chỉ xét host URL.
+`sandbox` restricts an iframe's capabilities. Without `allow-same-origin`, sandboxed content usually has an **opaque origin**, providing stronger restriction than checking URL host alone.
 
-Chỉ cấp những token `allow-*` cần thiết. Đặc biệt, dùng `allow-scripts` cùng `allow-same-origin` cho nội dung **cùng origin** có thể làm mất tác dụng cách ly sandbox, vì nội dung có thể tìm cách gỡ sandbox và tải lại. Với nội dung không tin cậy, dùng origin riêng và giao thức `postMessage` hẹp, có kiểm tra.
+Grant only necessary `allow-*` tokens. In particular, using `allow-scripts` together with `allow-same-origin` for **same-origin** content can defeat sandbox isolation, because the content may find ways to remove the sandbox and reload. For untrusted content, use a separate origin and a narrow, validated `postMessage` protocol.
 
-### 4.3. Script bên thứ ba không được SOP sandbox
+### 4.3. Third-party scripts are not sandboxed by SOP
 
-Một nhầm lẫn nguy hiểm:
+A dangerous misconception:
 
 ~~~html
 <script src="https://cdn.vendor.test/analytics.js"></script>
 ~~~
 
-Script truyền thống tải từ CDN thường thực thi **trong origin và môi trường JavaScript của trang nhúng**. Nếu script bị thay thế bằng mã độc, nó có thể đọc/sửa DOM và thực hiện các hành động mà script của ứng dụng được phép. SOP không tạo một “vùng an toàn” chỉ vì `src` là URL khác origin.
+A classic script loaded from a CDN normally executes **in the origin and JavaScript environment of the embedding page**. If the script is replaced with malicious code, it can read/modify the DOM and perform actions permitted to the application's own scripts. SOP does not create a "safe zone" merely because `src` is a cross-origin URL.
 
-Biện pháp bổ sung:
+Complementary measures:
 
-- Chỉ tải script từ nguồn thực sự cần và có mức tin cậy phù hợp.
-- Dùng CSP `script-src` với chính sách chặt chẽ; cân nhắc nonce/hash nơi phù hợp.
-- Dùng **Subresource Integrity (SRI)** với tài nguyên tĩnh mà bạn cần xác minh đúng phiên bản; đồng thời xử lý yêu cầu CORS đối với nguồn cross-origin khi cần.
-- Giảm dependency, kiểm soát cập nhật và sử dụng iframe khác origin để cách ly widget ít tin cậy.
-- Đừng coi **Trusted Types** là biện pháp cô lập script ngoài: nó bảo vệ một số DOM sinks, không thay đổi origin của script đang chạy.
+- Load scripts only from sources that are genuinely needed and appropriately trusted.
+- Use CSP `script-src` with a strict policy; consider nonces/hashes where appropriate.
+- Use **Subresource Integrity (SRI)** for static resources whose exact version you need to verify; also handle CORS requirements for cross-origin sources when needed.
+- Minimize dependencies, control updates, and use cross-origin iframes to isolate low-trust widgets.
+- Do not treat **Trusted Types** as an isolation mechanism for external scripts: it protects certain DOM sinks, without changing the origin of running scripts.
 
-## 5. Giới hạn thứ ba: SOP không bảo vệ khi mã độc đã chạy cùng origin
+## 5. Limitation three: SOP offers no protection once malicious code runs in the same origin
 
-SOP coi script đang chạy trong tài liệu của `https://app.example.test` là mã có quyền của môi trường đó theo các chính sách hiện hành. Nếu ứng dụng đưa dữ liệu không tin cậy vào HTML hoặc script sink, **XSS** có thể khiến mã do kẻ tấn công điều khiển chạy **ngay trong origin hợp lệ**.
+SOP treats scripts running in a document of `https://app.example.test` as code holding that environment's privileges under active policies. If the application feeds untrusted data into HTML or script sinks, **XSS** can cause attacker-controlled code to run **right inside the legitimate origin**.
 
-Ví dụ lỗi:
+Buggy example:
 
 ~~~js
 const username = new URLSearchParams(location.search).get("name") ?? "";
 document.querySelector("#welcome").innerHTML =
-  "Xin chào, " + username;
+  "Hello, " + username;
 ~~~
 
-`innerHTML` diễn giải chuỗi thành HTML; dữ liệu đến từ query URL có thể tạo markup hoặc handler không mong muốn. SOP **không** giúp phân biệt “script do nhà phát triển viết” với “script do XSS tạo ra” khi cả hai đã nằm trong cùng môi trường thực thi.
+`innerHTML` parses the string as HTML; data from the URL query can create unintended markup or handlers. SOP **does not** help distinguish "developer-written script" from "XSS-injected script" once both reside inside the same execution environment.
 
-Cách xử lý an toàn nếu chỉ muốn hiển thị chữ:
+Safe handling when only displaying text:
 
 ~~~js
 const username = new URLSearchParams(location.search).get("name") ?? "";
 document.querySelector("#welcome").textContent =
-  "Xin chào, " + username;
+  "Hello, " + username;
 ~~~
 
-Các biện pháp cần thiết:
+Necessary measures:
 
-- Sử dụng API DOM nhận **text** như `textContent` khi không cần HTML.
-- Nếu thực sự cần HTML đầu vào, dùng giải pháp **sanitize** có duy trì và cấu hình chặt, cộng với encoding theo ngữ cảnh khi render.
-- Tránh các sink nguy hiểm như `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `eval` hoặc mã thực thi sinh từ chuỗi không tin cậy.
-- Dùng **CSP** làm lớp giảm tác động, ví dụ hạn chế nguồn script và inline execution.
-- Cân nhắc **Trusted Types** trên trình duyệt hỗ trợ để giảm việc truyền chuỗi chưa kiểm soát vào các DOM injection sinks.
+- Use **text**-accepting DOM APIs such as `textContent` when HTML is not needed.
+- If HTML input is truly required, use a maintained, strictly configured **sanitizer**, plus context-aware encoding when rendering.
+- Avoid dangerous sinks such as `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `eval`, or executable code constructed from untrusted strings.
+- Use **CSP** as an impact-reduction layer, e.g., restricting script sources and inline execution.
+- Consider **Trusted Types** on supporting browsers to curb passing unchecked strings into DOM injection sinks.
 
-Ví dụ cấu hình chính sách minh họa:
+Illustrative policy configuration example:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-{RANDOM_PER_RESPONSE}'; object-src 'none'; base-uri 'none'
 ~~~
 
-Nonce phải được sinh ngẫu nhiên, khó đoán cho **mỗi response HTML** và gắn vào những script được cấp phép. Cần thiết kế và kiểm thử chính sách phù hợp với tài nguyên thật của ứng dụng. Cấu hình CSP không thay thế sửa XSS ở nguồn.
+The nonce must be generated randomly and unpredictably for **each HTML response** and attached to authorized scripts. Policies must be designed and tested to match the application's actual resources. Configuring CSP does not replace fixing XSS at the source.
 
-Trusted Types có thể tăng cường ranh giới dữ liệu/HTML:
+Trusted Types can reinforce the data/HTML boundary:
 
 ~~~http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types appPolicy
 ~~~
 
-Đây chỉ là một minh họa chính sách: ứng dụng phải định nghĩa policy đáp ứng đúng chức năng và **thực sự sanitize dữ liệu** nếu chấp nhận HTML. Trusted Types không mặc định được hỗ trợ giống nhau trên mọi trình duyệt.
+This is merely a policy illustration: the application must define a policy matching required functionality and **actually sanitize data** if accepting HTML. Trusted Types is not supported identically by default across all browsers.
 
-### 5.1. Vì sao `HttpOnly` chưa đủ khi có XSS?
+### 5.1. Why is `HttpOnly` not enough when XSS exists?
 
-Cookie `HttpOnly` ngăn truy cập cookie qua `document.cookie`, nhưng XSS chạy trong origin hợp lệ vẫn có thể thực hiện những hành động mà frontend bình thường được phép, chẳng hạn gọi API trong phiên của người dùng, đọc dữ liệu DOM hoặc response cùng origin, hoặc thay đổi giao diện để lừa người dùng.
+`HttpOnly` cookies prevent cookie access via `document.cookie`, yet XSS running in the legitimate origin can still perform actions normally permitted to the frontend, such as calling APIs in the user's session, reading same-origin DOM or responses, or altering the UI to deceive users.
 
-Vì vậy “có `HttpOnly` và có SOP” không biến XSS thành vô hại. Phải chống đưa dữ liệu thành mã thực thi và kiểm tra quyền nghiệp vụ ở máy chủ.
+Therefore, "having `HttpOnly` and having SOP" does not render XSS harmless. You must prevent data from turning into executable code and enforce business permissions on the server.
 
-## 6. Giới hạn thứ tư: CORS mở quyền đọc có kiểm soát nhưng không là cơ chế phân quyền
+## 6. Limitation four: CORS opens controlled reads but is not an authorization mechanism
 
-CORS (**Cross-Origin Resource Sharing**) bổ sung cơ chế cho phép trình duyệt cung cấp response cross-origin cho JavaScript của những origin được máy chủ cho phép.
+CORS (**Cross-Origin Resource Sharing**) adds a mechanism allowing browsers to provide cross-origin responses to JavaScript of server-approved origins.
 
-Giả sử trang ở `https://app.example.test` muốn đọc API `https://api.example.test`:
+Suppose a page at `https://app.example.test` wants to read API `https://api.example.test`:
 
 ~~~http
 GET /v1/orders HTTP/1.1
@@ -278,14 +278,14 @@ Host: api.example.test
 Origin: https://app.example.test
 ~~~
 
-API có thể trả:
+The API may return:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
 Vary: Origin
 ~~~
 
-Khi thực sự dùng cookie/credentials cross-origin và cho phép chúng, phía client có thể viết:
+When genuinely using and allowing cross-origin cookies/credentials, the client can write:
 
 ~~~js
 fetch("https://api.example.test/v1/orders", {
@@ -293,7 +293,7 @@ fetch("https://api.example.test/v1/orders", {
 });
 ~~~
 
-Và API cần phản hồi có điều kiện phù hợp, ví dụ:
+And the API must respond under appropriate conditions, for example:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
@@ -301,38 +301,38 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Cookie có được gửi hay không còn phụ thuộc `Domain`/host, `SameSite`, `Secure` và chính sách cookie của trình duyệt. `credentials: "include"` không ép trình duyệt bỏ qua những quy tắc này.
+Whether cookies are sent still depends on `Domain`/host, `SameSite`, `Secure`, and browser cookie policies. `credentials: "include"` does not force the browser to bypass those rules.
 
-### 6.1. Những điều CORS không làm
+### 6.1. What CORS does not do
 
-1. **Không xác thực người gọi.** Một client ngoài trình duyệt có thể tự gửi header `Origin` hoặc không gửi; SOP/CORS không bảo vệ API khỏi client tự do gửi HTTP.
-2. **Không quyết định user có quyền đọc đơn hàng nào.** Quyền nghiệp vụ vẫn phải kiểm tra ở backend.
-3. **Không chống CSRF** cho mọi tình huống. Form hoặc một số request có thể được gửi cross-origin mà không cần đọc response.
-4. **Không tự động ngăn mọi request đến máy chủ** khi JavaScript gặp CORS error.
-5. **Không giới hạn việc thực thi script được nhúng** theo nguyên tắc origin của nguồn script.
-6. **Không bảo đảm rằng một origin được allowlist đáng tin trong mọi thời điểm**: origin có thể bị XSS hoặc bị chiếm quyền.
+1. **Does not authenticate the caller.** A non-browser client can forge an `Origin` header or omit it; SOP/CORS does not protect APIs from clients freely sending HTTP.
+2. **Does not decide which orders a user may read.** Business permissions must still be checked on the backend.
+3. **Does not prevent CSRF** in all scenarios. Forms or certain requests can be sent cross-origin without needing to read responses.
+4. **Does not automatically stop requests from reaching the server** when JavaScript encounters a CORS error.
+5. **Does not restrict execution of embedded scripts** by script-source origin rules.
+6. **Does not guarantee that an allowlisted origin remains trustworthy at all times**: the origin could suffer XSS or compromise.
 
-### 6.2. Cấu hình CORS sai có thể làm mất ranh giới đọc
+### 6.2. Misconfigured CORS can break the read boundary
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~http
 Access-Control-Allow-Origin: https://untrusted.test
 Access-Control-Allow-Credentials: true
 ~~~
 
-Nếu `untrusted.test` không phải origin đáng tin mà API trả dữ liệu nhạy cảm theo cookie, chính sách này có thể cho phép JavaScript từ origin đó đọc response bằng thông tin phiên trong những điều kiện cookie/trình duyệt cho phép. Tương tự, việc **phản chiếu bất kỳ header `Origin`** mà không có allowlist tạo cấu hình quá rộng.
+If `untrusted.test` is not a trusted origin and the API returns sensitive data via cookies, this policy can allow JavaScript from that origin to read responses using session credentials under permitting cookie/browser conditions. Likewise, **reflecting any `Origin` header** without an allowlist creates an overly permissive configuration.
 
-Tránh kiểm tra tùy tiện:
+Avoid naive checks:
 
 ~~~js
-// Không an toàn: đối tượng tấn công có thể dùng api.example.test.attacker.test
+// Unsafe: an attacker can use api.example.test.attacker.test
 if (origin.includes("example.test")) {
   allowCors(origin);
 }
 ~~~
 
-Thay bằng allowlist **origin đầy đủ**:
+Replace with an allowlist of **full origins**:
 
 ~~~js
 const allowedOrigins = new Set([
@@ -341,85 +341,85 @@ const allowedOrigins = new Set([
 ]);
 
 if (allowedOrigins.has(requestOrigin)) {
-  // Cấu hình CORS tương ứng với tài nguyên và cách xác thực.
+  // Configure CORS appropriately for the resource and authentication method.
 }
 ~~~
 
-Cần chú ý cả scheme lẫn port; `https://app.example.test:8443` là origin khác `https://app.example.test`.
+Pay attention to both scheme and port; `https://app.example.test:8443` is a different origin from `https://app.example.test`.
 
-### 6.3. `mode: "no-cors"` không phải “tắt bảo mật”
+### 6.3. `mode: "no-cors"` is not "disabling security"
 
-Một nhầm lẫn khác là cố sửa lỗi CORS bằng:
+Another misconception is trying to fix CORS errors with:
 
 ~~~js
 const response = await fetch("https://api.example.test/private", {
   mode: "no-cors"
 });
 
-console.log(response.type); // Thông thường: "opaque"
+console.log(response.type); // Typically: "opaque"
 ~~~
 
-Với request cross-origin `no-cors` thông thường, JavaScript chỉ nhận được **opaque response**, không đọc được body hoặc phần lớn thông tin response. `no-cors` còn giới hạn một số lựa chọn method/header mà mã có thể dùng; nó không phải đường tắt để đọc JSON bị SOP chặn.
+For standard cross-origin `no-cors` requests, JavaScript receives only an **opaque response**, unable to read the body or most response information. `no-cors` also restricts certain method/header choices code can use; it is not a shortcut to read SOP-blocked JSON.
 
-## 7. Giới hạn thứ năm: origin không đồng nghĩa với site hay phạm vi cookie
+## 7. Limitation five: origin is not synonymous with site or cookie scope
 
-Origin được xác định bằng `scheme + host + port`. Trong mô hình **schemeful same-site**, site của URL HTTP(S) thường dựa trên scheme và **registrable domain** theo Public Suffix List.
+Origin is defined by `scheme + host + port`. In the **schemeful same-site** model, a site for HTTP(S) URLs is typically based on the scheme and **registrable domain** according to the Public Suffix List.
 
-| Địa chỉ A ↔ B | Quan hệ origin | Quan hệ site |
+| Addresses A ↔ B | Origin relationship | Site relationship |
 | --- | --- | --- |
-| `https://app.example.test` ↔ `https://api.example.test` | Khác origin | Cùng site |
-| `https://app.example.test` ↔ `https://app.example.test:8443` | Khác origin | Cùng site |
-| `https://app.example.test` ↔ `http://app.example.test` | Khác origin | Khác site theo schemeful model |
-| `https://app.example.test` ↔ `https://other.test` | Khác origin | Khác site |
+| `https://app.example.test` ↔ `https://api.example.test` | Cross-origin | Same-site |
+| `https://app.example.test` ↔ `https://app.example.test:8443` | Cross-origin | Same-site |
+| `https://app.example.test` ↔ `http://app.example.test` | Cross-origin | Cross-site under schemeful model |
+| `https://app.example.test` ↔ `https://other.test` | Cross-origin | Cross-site |
 
-Cookie không được cách ly hoàn toàn bằng bộ ba origin:
+Cookies are not completely isolated by the origin tuple:
 
-- Cookie xét host/`Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite` và các chính sách khác.
-- **Port không phải ranh giới riêng của cookie**. Hai dịch vụ cùng host nhưng khác cổng có thể liên quan đến cùng cookie phù hợp.
-- `localStorage` và IndexedDB về nguyên tắc gắn với origin, dù các browser hiện đại còn có partitioning theo ngữ cảnh.
-- `SameSite` xét quan hệ **site**, không đơn giản là phép so origin.
+- Cookies evaluate host/`Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite`, and other policies.
+- **Port is not a separate boundary for cookies**. Two services on the same host on different ports can relate to the same matching cookie.
+- `localStorage` and IndexedDB are in principle bound to origins, though modern browsers also enforce context-based partitioning.
+- `SameSite` evaluates the **site** relationship, not simply origin comparison.
 
-Ví dụ session cookie:
+Session cookie example:
 
 ~~~http
 Set-Cookie: __Host-session=opaqueValue; Secure; HttpOnly; Path=/; SameSite=Lax
 ~~~
 
-Prefix `__Host-` trong trình duyệt hỗ trợ yêu cầu `Secure`, `Path=/` và không có `Domain`, giúp giữ cookie ở host gốc. Nó không thay thế xác thực hoặc chống CSRF.
+The `__Host-` prefix in supporting browsers requires `Secure`, `Path=/`, and no `Domain`, helping keep the cookie scoped to the originating host. It does not replace authentication or anti-CSRF controls.
 
-### 7.1. Subdomain khác origin vẫn có thể same-site
+### 7.1. Cross-origin subdomains can still be same-site
 
-Giả sử:
+Suppose:
 
-- Ứng dụng chính: `https://app.example.test`.
+- Main app: `https://app.example.test`.
 - API: `https://api.example.test`.
-- Subdomain cũ: `https://legacy.example.test`.
+- Legacy subdomain: `https://legacy.example.test`.
 
-Ba URL cross-origin với nhau nhưng có thể same-site. Nếu `legacy` bị chiếm quyền, chỉ dựa vào `SameSite=Lax` hoặc `SameSite=Strict` chưa chắc loại trừ các request từ subdomain đó tới API; chúng có thể được xem là same-site.
+All three URLs are cross-origin to one another yet may be same-site. If `legacy` is compromised, relying solely on `SameSite=Lax` or `SameSite=Strict` may not exclude requests from that subdomain to the API; they may be treated as same-site.
 
-Do vậy phải đánh giá mức tin cậy của các subdomain, host chứa nội dung do khách hàng kiểm soát, phạm vi cookie và quy tắc backend, ngoài phép so SOP.
+Consequently, you must evaluate trust levels across subdomains, hosts serving customer-controlled content, cookie scopes, and backend rules, beyond SOP comparisons.
 
-### 7.2. Đừng dựa vào `document.domain` để “nới” origin
+### 7.2. Do not rely on `document.domain` to "relax" origin
 
-`document.domain` là cơ chế cũ từng được dùng để làm giảm ràng buộc host giữa một số tài liệu cùng vùng tên miền. Cơ chế này đã **deprecated**, có hạn chế lớn và không tạo giải pháp chia sẻ quyền tổng quát cho `fetch`, storage hay các cơ chế cách ly hiện đại.
+`document.domain` is an old mechanism once used to relax host constraints between certain documents under the same domain zone. This mechanism is **deprecated**, has major limitations, and provides no general permission-sharing solution for `fetch`, storage, or modern isolation mechanisms.
 
-Thiết kế mới nên dùng origin rõ ràng, API có phân quyền và giao tiếp `postMessage` được kiểm soát. Khi buộc phải tích hợp legacy, phải kiểm chứng hành vi của trình duyệt mục tiêu thay vì xem `document.domain` là đường tắt bảo mật.
+New designs should use explicit origins, authorized APIs, and controlled `postMessage` communication. When forced to integrate with legacy systems, verify behavior on target browsers instead of treating `document.domain` as a security shortcut.
 
-## 8. Giới hạn thứ sáu: `postMessage` là ngoại lệ có chủ đích, bên nhận phải tự kiểm tra
+## 8. Limitation six: `postMessage` is an intentional exception; the receiver must validate
 
-SOP ngăn truy cập DOM trực tiếp giữa phần lớn các tài liệu cross-origin, nhưng cung cấp kênh giao tiếp qua `window.postMessage`. Đây là một **cơ chế trao đổi dữ liệu được phép**, không phải bằng chứng mọi thông điệp đều an toàn.
+SOP prevents direct DOM access between most cross-origin documents, yet provides a communication channel via `window.postMessage`. This is a **permitted data-exchange mechanism**, not a guarantee that every message is safe.
 
-Ví dụ trang cha có iframe thanh toán:
+For example, a parent page has a payment iframe:
 
 ~~~html
 <iframe
   id="checkout"
   src="https://pay.vendor.test/checkout"
-  title="Cổng thanh toán"
+  title="Payment gateway"
 ></iframe>
 ~~~
 
-Gửi thông điệp tới đích cụ thể:
+Send a message to a specific target:
 
 ~~~js
 const checkout = document.querySelector("#checkout");
@@ -430,7 +430,7 @@ checkout.contentWindow.postMessage(
 );
 ~~~
 
-Nhận thông điệp từ iframe:
+Receive messages from the iframe:
 
 ~~~js
 window.addEventListener("message", (event) => {
@@ -442,94 +442,94 @@ window.addEventListener("message", (event) => {
   if (data.type !== "checkout-status") return;
   if (typeof data.orderId !== "string") return;
 
-  // Đây chỉ là tín hiệu từ client.
-  // Server cần xác minh trạng thái thật với nhà cung cấp thanh toán.
+  // This is only a client-side signal.
+  // The server must verify real status with the payment provider.
   refreshOrderStatusFromBackend(data.orderId);
 });
 ~~~
 
-Bốn giới hạn phải nhớ:
+Four limitations to remember:
 
-1. **`postMessage` không tự xác thực bên gửi.** Phải kiểm tra `event.origin` và khi phù hợp, `event.source`.
-2. **`event.data` là dữ liệu không tin cậy.** Validate schema, kiểu, giới hạn độ dài và ý nghĩa nghiệp vụ.
-3. **`targetOrigin: "*"`** có thể làm lộ dữ liệu nếu cửa sổ đích bị điều hướng sang origin khác; chỉ dùng khi thật sự có cơ sở thiết kế cho phép.
-4. **`event.origin === "null"`** không chứng minh cùng một origin đặc biệt đáng tin: các opaque origin khác nhau có thể đều được serialize thành chuỗi `"null"`.
+1. **`postMessage` does not authenticate the sender automatically.** Check `event.origin` and, when appropriate, `event.source`.
+2. **`event.data` is untrusted data.** Validate schema, types, length bounds, and business meaning.
+3. **`targetOrigin: "*"`** can leak data if the target window navigates to another origin; use only when truly justified by design.
+4. **`event.origin === "null"`** does not prove the same trusted special origin: distinct opaque origins can all serialize to `"null"`.
 
-Mọi trạng thái liên quan đến thanh toán, phân quyền hoặc giao dịch quan trọng phải được backend xác minh. Thông điệp trình duyệt chỉ nên mang dữ liệu và tín hiệu cần thiết.
+Any state involving payments, authorization, or critical transactions must be verified by the backend. Browser messages should carry only necessary data and signals.
 
-### 8.1. Quyền rất hạn chế trên `WindowProxy` cross-origin
+### 8.1. Very limited rights on cross-origin `WindowProxy`
 
-Khi có tham chiếu đến cửa sổ hoặc iframe khác origin, JavaScript thường không đọc được `document`, nhưng có thể thực hiện một số thao tác hạn chế tùy chính sách như gửi message hoặc một số loại điều hướng. Đây là hành vi có chủ đích để hỗ trợ web, không phải bằng chứng DOM đã được mở.
+When holding a reference to a cross-origin window or iframe, JavaScript generally cannot read `document`, yet can perform certain limited operations depending on policy, such as sending messages or certain types of navigation. This is intentional behavior to support the web, not proof that the DOM has been exposed.
 
-Khi mở tab khác:
+When opening another tab:
 
 ~~~html
 <a
   href="https://external.example.test/"
   target="_blank"
   rel="noopener noreferrer"
->Trang ngoài</a>
+>External page</a>
 ~~~
 
-`noopener` giúp cắt quan hệ `window.opener` để giảm những kiểu tấn công như tabnabbing. `noreferrer` giảm việc gửi thông tin referrer; không bắt buộc phải dùng cả hai trong mọi luồng vì có thể ảnh hưởng nghiệp vụ tracking.
+`noopener` helps sever the `window.opener` relationship to reduce attacks like tabnabbing. `noreferrer` reduces sending referrer information; both are not mandatory in every flow if they impact business tracking.
 
-## 9. Giới hạn thứ bảy: còn có những kênh rò rỉ gián tiếp
+## 9. Limitation seven: indirect leak channels still exist
 
-SOP thường chặn JavaScript đọc trực tiếp body hoặc DOM của origin khác, nhưng **không bảo đảm tuyệt đối rằng mọi đặc tính của tài nguyên cross-origin đều bị che giấu**.
+SOP usually blocks JavaScript from directly reading the body or DOM of another origin, yet **does not absolutely guarantee that every characteristic of a cross-origin resource is hidden**.
 
-Các biến thể được nghiên cứu dưới tên **Cross-Site Leaks (XS-Leaks)** có thể khai thác những khác biệt quan sát được giữa các trường hợp: tài nguyên có tải được không, chuyển hướng ra sao, thời gian phản hồi, trạng thái tương tác hoặc hành vi nhúng trong một số trình duyệt/ngữ cảnh.
+Variants studied under **Cross-Site Leaks (XS-Leaks)** can exploit observable differences between cases: whether a resource loads, how redirects behave, response timing, interaction state, or embedding behavior in certain browsers/contexts.
 
-Ví dụ mô hình đe dọa:
+Threat model example:
 
-1. Một endpoint trả phản hồi khác nhau tùy người dùng có đang đăng nhập hoặc có một tài nguyên hay không.
-2. Trang ngoài không đọc được JSON vì SOP.
-3. Nhưng thông qua các hành vi mà trình duyệt cho phép quan sát, trang ngoài có thể suy luận **một bit thông tin** từ thành công/thất bại, timing hoặc hành vi tải/nhúng.
-4. Lặp lại quan sát có thể dẫn đến rò rỉ thông tin, dù chưa bao giờ đọc trực tiếp nội dung response.
+1. An endpoint returns different responses depending on whether the user is logged in or owns a resource.
+2. An external page cannot read the JSON due to SOP.
+3. Yet through behaviors browsers allow observing, the external page can infer **one bit of information** from success/failure, timing, or load/embed behavior.
+4. Repeating observations can lead to information leakage without ever directly reading response contents.
 
-Mức độ khả thi rất phụ thuộc API, browser và các chính sách khác. Không nên suy từ ví dụ khái niệm rằng mọi tín hiệu `load`/`error` đều cho phép đọc trạng thái HTTP hoặc nội dung cross-origin.
+Feasibility depends heavily on the API, browser, and other policies. One should not infer from a conceptual example that every `load`/`error` signal allows reading cross-origin HTTP status or content.
 
-### 9.1. Các lớp giảm rò rỉ bên cạnh SOP
+### 9.1. Leak-reduction layers alongside SOP
 
-| Biện pháp | Tác dụng chính | Giới hạn cần hiểu |
+| Measure | Primary effect | Limitation to understand |
 | --- | --- | --- |
-| `Cross-Origin-Resource-Policy` (CORP) | Để tài nguyên khai báo phạm vi có thể được nhúng/tải trong ngữ cảnh `no-cors` tương ứng | Không thay authentication và không phải bộ kiểm soát truy cập API tổng quát. |
-| `Cross-Origin-Opener-Policy` (COOP) | Kiểm soát quan hệ giữa tài liệu top-level và các cửa sổ khác trong browsing context group | Có thể ảnh hưởng popup/đăng nhập liên kết. |
-| `Cross-Origin-Embedder-Policy` (COEP) | Áp đặt điều kiện nghiêm ngặt hơn khi nhúng tài nguyên cross-origin, tùy chế độ | Có thể làm hỏng CDN, widget, iframe chưa tương thích. |
-| Fetch Metadata headers | Giúp backend phân biệt ngữ cảnh request như same-origin, same-site, cross-site | Cần xây chính sách server cho từng endpoint và xử lý client không gửi header. |
-| `Cache-Control`, thiết kế endpoint | Giảm rò rỉ qua cache và phản hồi nhạy cảm | Không tự loại trừ mọi XS-Leak. |
-| Tái thiết kế hành vi nhạy cảm | Tránh tiết lộ sự khác biệt trạng thái qua tài nguyên có thể nhúng hoặc request vô tình | Cần phân tích threat model và kiểm chứng thực tế. |
+| `Cross-Origin-Resource-Policy` (CORP) | Lets a resource declare the scope within which it may be embedded/loaded in corresponding `no-cors` contexts | Does not replace authentication and is not a general API access controller. |
+| `Cross-Origin-Opener-Policy` (COOP) | Controls relationships between top-level documents and other windows in a browsing context group | Can affect popups/federated login. |
+| `Cross-Origin-Embedder-Policy` (COEP) | Imposes stricter conditions when embedding cross-origin resources, depending on mode | Can break incompatible CDNs, widgets, and iframes. |
+| Fetch Metadata headers | Helps backend distinguish request contexts such as same-origin, same-site, cross-site | Requires server policies per endpoint and handling clients that omit headers. |
+| `Cache-Control`, endpoint design | Reduces leaks via caching and sensitive responses | Does not eliminate all XS-Leaks on its own. |
+| Redesigning sensitive behavior | Avoids exposing state differences via embeddable resources or incidental requests | Requires threat-model analysis and real-world verification. |
 
-Ví dụ resource chỉ cho phép một số tình huống nhúng:
+Example resource permitting only certain embedding scenarios:
 
 ~~~http
 Cross-Origin-Resource-Policy: same-origin
 ~~~
 
-Ví dụ trang cần cross-origin isolation có thể đánh giá:
+Example page requiring cross-origin isolation can evaluate:
 
 ~~~http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ~~~
 
-Những header trên cần thử tương thích với tài nguyên và luồng đăng nhập, popup, widget thực tế. Chúng **không** làm biến mất nhu cầu bảo vệ CSRF, XSS, clickjacking hay backend authorization.
+These headers must be compatibility-tested against real resources, login flows, popups, and widgets. They **do not** eliminate the need for CSRF, XSS, clickjacking defenses, or backend authorization.
 
-### 9.2. Browser không phải firewall chống truy cập API
+### 9.2. The browser is not a firewall against API access
 
-Một API có dữ liệu bí mật mà chỉ trông chờ CORS/SOP sẽ không được bảo vệ khi client là:
+An API with secret data that relies solely on CORS/SOP will be unprotected when the client is:
 
-- `curl` hoặc chương trình HTTP tùy ý;
-- ứng dụng native hoặc máy chủ khác;
-- mã script chạy trong origin đã được API cho phép nhưng bị XSS;
-- client truy cập từ công cụ kiểm thử hoặc dịch vụ không chịu chính sách trình duyệt.
+- `curl` or an arbitrary HTTP program;
+- a native application or another server;
+- script running inside an API-permitted origin that suffers XSS;
+- a client accessing from testing tools or services not bound by browser policies.
 
-CORS hữu ích để kiểm soát quyền đọc **trong môi trường trình duyệt**, không phải access control được tin cậy ở backend. API cần kiểm tra danh tính, phân quyền và tốc độ/truy cập theo yêu cầu.
+CORS is useful for controlling read permissions **inside a browser environment**, not trusted access control on the backend. APIs need identity verification, authorization, and rate/access limits as required.
 
-## 10. Giới hạn thứ tám: không phải kênh mạng nào cũng chịu cùng quy tắc CORS
+## 10. Limitation eight: not every network channel follows the same CORS rules
 
-Một số cơ chế giao tiếp trình duyệt có mô hình bảo vệ riêng. **WebSocket** là ví dụ quan trọng: kết nối WebSocket từ trình duyệt có thể gửi header `Origin` trong quá trình handshake nhưng không tuân theo cơ chế preflight/`Access-Control-Allow-Origin` giống `fetch` CORS thông thường.
+Some browser communication mechanisms have their own protection models. **WebSocket** is an important example: WebSocket connections from a browser can send an `Origin` header during the handshake, yet do not follow the preflight/`Access-Control-Allow-Origin` mechanism of standard CORS `fetch`.
 
-Ví dụ client:
+Client example:
 
 ~~~js
 const ws = new WebSocket("wss://realtime.example.test/socket");
@@ -539,118 +539,118 @@ ws.addEventListener("open", () => {
 });
 ~~~
 
-Nếu máy chủ WebSocket dùng cookie hoặc phương thức xác thực chịu các điều kiện cross-origin, cần **kiểm tra Origin theo allowlist** trong handshake khi thích hợp, xác thực phiên, phân quyền từng kênh và kiểm tra message. Không thể chỉ cấu hình CORS cho endpoint HTTP rồi giả định WebSocket được bảo vệ tương đương.
+If a WebSocket server uses cookies or authentication methods subject to cross-origin conditions, it must **check `Origin` against an allowlist** during the handshake where appropriate, authenticate the session, authorize each channel, and validate messages. You cannot simply configure CORS for HTTP endpoints and assume WebSockets are equivalently protected.
 
-Các API khác như WebRTC, BroadcastChannel, Service Worker, canvas hoặc Web Storage cũng có phạm vi và điều kiện truy cập riêng. Mỗi bề mặt cần đánh giá bằng chính sách áp dụng cho nó; không mặc định SOP có một “công tắc” chung cho mọi quyền.
+Other APIs such as WebRTC, BroadcastChannel, Service Workers, canvas, or Web Storage also have their own scopes and access conditions. Each surface must be evaluated under the policies that apply to it; do not assume SOP has a single global "switch" for all permissions.
 
-### 10.1. DNS và kết nối không là phép định danh origin
+### 10.1. DNS and connectivity do not define origin identity
 
-Origin xét **host trong URL** chứ không phải chỉ IP đích tại thời điểm kết nối. Hai tên host khác nhau có thể cùng trỏ đến một IP nhưng vẫn khác origin. Ngược lại, DNS có thể thay đổi đích kết nối của một hostname theo thời gian; bản thân SOP không được thiết kế làm chính sách firewall theo mạng nội bộ.
+Origin evaluates **the host in the URL**, not just the destination IP at connection time. Two different hostnames can point to the same IP yet remain cross-origin. Conversely, DNS can change a hostname's target IP over time; SOP itself is not designed as an internal network firewall policy.
 
-Khi thiết kế hệ thống local/admin, cần thêm kiểm soát ở server và mạng: xác thực, kiểm tra `Host` khi phù hợp, hạn chế truy cập dịch vụ quản trị và chính sách đối với các request hướng vào mạng riêng. Một số trình duyệt có cơ chế bảo vệ yêu cầu mạng riêng, nhưng không nên dựa vào một hành vi hỗ trợ cụ thể để bỏ bảo vệ backend.
+When designing local/admin systems, add server- and network-level controls: authentication, `Host` validation where appropriate, restricted access to admin services, and policies for requests targeting private networks. Some browsers have mechanisms protecting private network requests, yet one should not rely on a specific browser feature to omit backend defenses.
 
-## 11. Case study: cửa hàng điện tử có frontend, API và widget đối tác
+## 11. Case study: e-commerce store with frontend, API, and partner widget
 
-Giả sử hệ thống gồm:
+Suppose a system consists of:
 
-| Thành phần | Địa chỉ | Mong đợi bảo mật |
+| Component | Address | Security expectation |
 | --- | --- | --- |
-| Trang bán hàng | `https://shop.example.test` | Hiển thị catalog, đơn hàng của người dùng. |
-| API | `https://api.example.test` | Trả dữ liệu đúng quyền, xử lý đặt hàng. |
-| Trang quản trị | `https://admin.example.test` | Chỉ nhân viên có quyền mới được thao tác. |
-| Widget đánh giá | `https://reviews.vendor.test` | Hiển thị nội dung bên thứ ba, hạn chế quyền tác động trang chính. |
-| Cổng thanh toán | `https://pay.vendor.test` | Trao đổi thông điệp và xác minh giao dịch. |
-| Trang ngoài | `https://outside.test` | Không được đọc dữ liệu cá nhân hoặc kích hoạt thay đổi trái ý người dùng. |
+| Storefront | `https://shop.example.test` | Displays catalog and user orders. |
+| API | `https://api.example.test` | Returns authorized data, processes orders. |
+| Admin portal | `https://admin.example.test` | Only authorized staff may operate. |
+| Review widget | `https://reviews.vendor.test` | Displays third-party content, limiting impact on the main page. |
+| Payment gateway | `https://pay.vendor.test` | Exchanges messages and verifies transactions. |
+| External page | `https://outside.test` | Must not read personal data or trigger unintended changes. |
 
-### Tình huống A: Trang ngoài gửi form đổi địa chỉ
+### Scenario A: External page submits an address-change form
 
-SOP không cho `outside.test` đọc DOM `shop.example.test`, nhưng trang ngoài có thể tạo form POST tới API. Nếu request mang cookie phiên và API thiếu CSRF token/kiểm tra nguồn phù hợp, thay đổi vẫn có thể xảy ra.
+SOP prevents `outside.test` from reading `shop.example.test`'s DOM, yet the external page can submit a POST form to the API. If the request carries a session cookie and the API lacks CSRF tokens/appropriate origin checks, the change can still happen.
 
-**Cách khắc phục:** token hoặc cơ chế chống CSRF tương đương, kiểm tra quyền và ownership ở API, cấu hình cookie phù hợp. CORS không phải đáp án chính cho tình huống này.
+**Remediation:** CSRF token or equivalent defense, server-side permission and ownership checks, proper cookie configuration. CORS is not the primary answer for this scenario.
 
-### Tình huống B: Widget bên thứ ba bị thay đổi
+### Scenario B: Third-party widget is compromised
 
-Nếu `shop` nhúng widget bằng `<script src>` truyền thống, script chạy trong môi trường frontend. SOP không cách ly đoạn mã này.
+If `shop` embeds the widget using a classic `<script src>`, the script executes in the frontend environment. SOP does not isolate this code.
 
-**Cách khắc phục:** hạn chế dependency, kiểm soát tính toàn vẹn và nguồn tải, CSP phù hợp, hoặc dùng iframe có origin riêng và sandbox khi có thể. Kiểm soát nội dung dữ liệu vào DOM để chống XSS.
+**Remediation:** limit dependencies, enforce integrity and load sources, strict CSP, or use a cross-origin iframe with sandboxing where possible. Control data entering the DOM to prevent XSS.
 
-### Tình huống C: Trang quản trị bị lồng trong trang giả
+### Scenario C: Admin portal is framed inside a spoofed page
 
-Nếu `admin` cho phép nhúng, trang ngoài có thể cố gắng dựng clickjacking, dù không đọc được DOM iframe.
+If `admin` permits embedding, an external page can attempt clickjacking, even without reading the iframe's DOM.
 
-**Cách khắc phục:** `frame-ancestors` phù hợp, có thể bổ sung `X-Frame-Options`. Endpoint quản trị vẫn yêu cầu phân quyền server.
+**Remediation:** appropriate `frame-ancestors`, optionally supplemented by `X-Frame-Options`. Admin endpoints still require server-side authorization.
 
-### Tình huống D: API cấp CORS quá rộng
+### Scenario D: API grants overly permissive CORS
 
-Nếu API cho phép origin tùy ý và cho phép credentials, dữ liệu có thể bị script ở origin không đáng tin đọc trong các điều kiện cookie/trình duyệt phù hợp.
+If the API allows arbitrary origins and permits credentials, data can be read by scripts on untrusted origins under matching cookie/browser conditions.
 
-**Cách khắc phục:** allowlist origin chính xác, hạn chế credentials, không phản chiếu `Origin` không kiểm tra, phân quyền từng bản ghi và giám sát cấu hình.
+**Remediation:** exact origin allowlist, restrict credentials, never reflect unchecked `Origin`, authorize per record, and monitor configuration.
 
-### Tình huống E: Iframe gửi “đã thanh toán”
+### Scenario E: Iframe sends "payment completed"
 
-Thông điệp `postMessage` từ iframe có thể bị giả mạo hoặc chứa dữ liệu sai nếu trang cha không xác minh origin và schema. Ngay cả thông điệp đúng nguồn cũng không tự là bằng chứng giao dịch đã tất toán.
+A `postMessage` from an iframe can be spoofed or contain bad data if the parent page does not validate origin and schema. Even a message from the right source is not itself proof of transaction settlement.
 
-**Cách khắc phục:** kiểm tra `event.origin`, `event.source`, schema; để backend đối soát trạng thái từ nguồn đáng tin.
+**Remediation:** check `event.origin`, `event.source`, schema; have the backend reconcile status from a trusted source.
 
-## 12. Thực hành kiểm chứng hành vi thực tế
+## 12. Hands-on verification of real behavior
 
-Các thử nghiệm sau chỉ thực hiện trong môi trường **localhost hoặc staging do bạn kiểm soát**. Mục tiêu là quan sát giới hạn cơ chế, không gọi endpoint của hệ thống khác nếu chưa có quyền.
+Perform the following tests only in **localhost or staging environments you control**. The goal is to observe mechanism boundaries, not to call endpoints of other systems without authorization.
 
-### Bài thử A — Phân biệt “gửi” và “đọc”
+### Test A — Distinguish "send" and "read"
 
-Cần hai máy chủ đơn giản:
+Two simple servers are needed:
 
 - Frontend: `http://localhost:3000`.
 - API: `http://localhost:4000`.
 
-Cho API có `GET /hello` trả JSON nhưng **ban đầu không có** `Access-Control-Allow-Origin`.
+Have the API expose `GET /hello` returning JSON, **initially without** `Access-Control-Allow-Origin`.
 
-Tại Console trang frontend:
+In the frontend page's Console:
 
 ~~~js
 fetch("http://localhost:4000/hello")
   .then((r) => r.json())
   .then(console.log)
-  .catch((e) => console.error("Bị hạn chế đọc:", e));
+  .catch((e) => console.error("Read restricted:", e));
 ~~~
 
-Quan sát:
+Observations:
 
-1. Console có thể báo lỗi CORS.
-2. Tab **Network** và log API có thể cho thấy request GET vẫn được gửi đến API.
-3. Thêm header `Access-Control-Allow-Origin: http://localhost:3000` vào API rồi thử lại.
-4. Khi CORS hợp lệ và response không có lỗi khác, script có thể đọc JSON.
+1. Console may report a CORS error.
+2. The **Network** tab and API logs can show the GET request still reached the API.
+3. Add the header `Access-Control-Allow-Origin: http://localhost:3000` to the API and retry.
+4. When CORS is valid and the response has no other errors, the script can read the JSON.
 
-**Điều cần chứng minh:** SOP/CORS thường giới hạn quyền JavaScript **đọc response**, không phải cam kết rằng request chưa tới server.
+**What this proves:** SOP/CORS typically restricts JavaScript's permission to **read the response**, not a guarantee that the request never reached the server.
 
-### Bài thử B — `no-cors` và opaque response
+### Test B — `no-cors` and opaque response
 
-Với hai origin cục bộ trên, thực hiện:
+Using the two local origins above, run:
 
 ~~~js
 const result = await fetch("http://localhost:4000/hello", {
   mode: "no-cors"
 });
 
-console.log(result.type);   // Thường là "opaque"
-console.log(result.status); // Thường là 0 đối với opaque response
+console.log(result.type);   // Usually "opaque"
+console.log(result.status); // Usually 0 for an opaque response
 ~~~
 
-Không thể sử dụng `result.json()` để lấy JSON thực trong opaque response. Nếu thao tác đọc body thất bại, đây là giới hạn được thiết kế, **không** phải biện pháp “vượt CORS”.
+You cannot use `result.json()` to extract real JSON from an opaque response. If body reading fails, that is an intended limitation, **not** a "CORS bypass" measure.
 
-### Bài thử C — Iframe cross-origin và clickjacking defense
+### Test C — Cross-origin iframe and clickjacking defense
 
-Trên frontend `http://localhost:3000`, nhúng trang thử nghiệm `http://localhost:4000`:
+On frontend `http://localhost:3000`, embed test page `http://localhost:4000`:
 
 ~~~html
 <iframe
   id="target"
   src="http://localhost:4000/"
-  title="Trang demo"
+  title="Demo page"
 ></iframe>
 ~~~
 
-Trong Console của trang cha:
+In the parent page's Console:
 
 ~~~js
 const target = document.querySelector("#target");
@@ -658,25 +658,25 @@ const target = document.querySelector("#target");
 try {
   console.log(target.contentWindow.document.title);
 } catch (error) {
-  console.log("Không đọc được DOM khác origin:", error.name);
+  console.log("Cannot read cross-origin DOM:", error.name);
 }
 ~~~
 
-Dự kiến thao tác đọc bị từ chối do khác port.
+Reading is expected to be denied due to differing ports.
 
-Tiếp theo thêm header tại **response trang đang được nhúng**:
+Next, add this header on the **embedded page's response**:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'none'
 ~~~
 
-Tải lại và xem Console/Network. Trình duyệt hỗ trợ sẽ từ chối nhúng iframe.
+Reload and check Console/Network. Supporting browsers will refuse to embed the iframe.
 
-**Điều cần chứng minh:** Chặn đọc DOM theo SOP và chặn **nhúng trang** theo `frame-ancestors` là hai loại phòng vệ khác nhau.
+**What this proves:** Blocking DOM reading via SOP and blocking **page embedding** via `frame-ancestors` are two separate types of defense.
 
-### Bài thử D — Script bên ngoài có quyền của trang nhúng
+### Test D — External script holds the embedding page's privileges
 
-Tạo một script thử nghiệm vô hại do bạn kiểm soát và đưa vào trang thử:
+Create a harmless test script you control and include it in the test page:
 
 ~~~html
 <script src="http://localhost:4000/demo.js"></script>
@@ -685,75 +685,75 @@ Tạo một script thử nghiệm vô hại do bạn kiểm soát và đưa vào
 Script `demo.js`:
 
 ~~~js
-console.log("Script từ máy chủ cổng 4000");
-console.log("Origin môi trường thực thi:", location.origin);
+console.log("Script from port 4000 server");
+console.log("Execution environment origin:", location.origin);
 document.body.dataset.demoScriptExecuted = "true";
 ~~~
 
-Nếu trang ở cổng 3000 cho phép tải script theo CSP/chính sách hiện hành, log `location.origin` sẽ cho thấy **origin của trang nhúng** là `http://localhost:3000`. DOM ở cổng 3000 cũng bị thay đổi.
+If the page on port 3000 permits loading the script under active CSP/policies, the `location.origin` log will show **the embedding page's origin**, `http://localhost:3000`. The DOM on port 3000 is also modified.
 
-**Điều cần chứng minh:** Nguồn tải script khác origin không tự tạo một vùng chạy cách ly cho script truyền thống.
+**What this proves:** Loading a script from a cross-origin source does not automatically create an isolated execution sandbox for classic scripts.
 
-### Bài thử E — Bảo vệ thông điệp
+### Test E — Securing messages
 
-Tạo hai trang thử nghiệm có iframe và thực hiện một luồng `postMessage`. Ở phía nhận, bắt đầu bằng:
+Create two test pages with an iframe and implement a `postMessage` flow. On the receiver side, start with:
 
 ~~~js
 window.addEventListener("message", (event) => {
   if (event.origin !== "http://localhost:4000") return;
   if (event.data?.type !== "demo-ready") return;
 
-  console.log("Thông điệp hợp lệ từ iframe demo");
+  console.log("Valid message from demo iframe");
 });
 ~~~
 
-Sau đó:
+Then:
 
-1. Gửi một message từ đúng origin, đúng cấu trúc.
-2. Gửi message không có `type` phù hợp để kiểm tra nó bị bỏ qua.
-3. Kiểm tra thêm `event.source` đối với tham chiếu iframe dự kiến.
-4. Không dùng message để thực hiện thay đổi dữ liệu nhạy cảm khi chưa xác minh ở backend.
+1. Send a message from the right origin with the right structure.
+2. Send a message without a matching `type` to verify it is ignored.
+3. Also validate `event.source` against the expected iframe reference.
+4. Never use a message to perform sensitive data changes without backend verification.
 
-**Điều cần chứng minh:** Kênh giao tiếp cross-origin là ngoại lệ có chủ đích; việc tin hay bỏ qua một thông điệp là trách nhiệm của bên nhận.
+**What this proves:** Cross-origin communication channels are intentional exceptions; deciding to trust or ignore a message is the receiver's responsibility.
 
-### Ghi nhận kết quả
+### Recording results
 
-Với mỗi bài thử, lập bảng:
+For each test, build a table:
 
-| Thử nghiệm | Request có xuất hiện trong Network? | JavaScript đọc được dữ liệu? | Có security header liên quan? | Kết luận |
+| Test | Did request appear in Network? | Could JavaScript read data? | Any relevant security header? | Conclusion |
 | --- | --- | --- | --- | --- |
-| A: `fetch` không CORS | Tự quan sát | Tự quan sát | `Access-Control-Allow-Origin` | Gửi khác với đọc. |
-| B: `no-cors` | Tự quan sát | Tự quan sát | CORS mode | Opaque response. |
-| C: iframe | Tự quan sát | Tự quan sát DOM | `frame-ancestors` | Nhúng khác với đọc. |
-| D: script bên ngoài | Tự quan sát | Kiểm tra DOM trang nhúng | CSP `script-src` | Script không sandbox theo host nguồn. |
-| E: `postMessage` | Không phải HTTP request cho mỗi message | Chỉ nhận payload được kiểm tra | Không thay kiểm tra origin/source | Kênh message cần validate. |
+| A: `fetch` without CORS | Observe directly | Observe directly | `Access-Control-Allow-Origin` | Sending differs from reading. |
+| B: `no-cors` | Observe directly | Observe directly | CORS mode | Opaque response. |
+| C: iframe | Observe directly | Observe DOM directly | `frame-ancestors` | Embedding differs from reading. |
+| D: external script | Observe directly | Inspect embedding page DOM | CSP `script-src` | Script is not sandboxed by source host. |
+| E: `postMessage` | No HTTP request per message | Accepts only validated payloads | Does not replace origin/source check | Message channel requires validation. |
 
-## 13. Cách chọn biện pháp khi SOP không đủ
+## 13. Choosing controls when SOP is insufficient
 
-| Mối đe dọa hoặc yêu cầu | SOP hỗ trợ gì? | Lớp cần bổ sung |
+| Threat or requirement | How does SOP help? | Layer needed in addition |
 | --- | --- | --- |
-| Origin ngoài muốn đọc JSON của API | Thường chặn nếu không có CORS hợp lệ | CORS allowlist chính xác, authentication, authorization. |
-| Trang ngoài gửi form thay đổi dữ liệu | Không ngăn mọi form POST cross-origin | CSRF token/biện pháp tương đương, kiểm tra nguồn và quyền ở backend, `SameSite`. |
-| Trang ngoài nhúng giao diện quản trị | Ngăn đọc DOM cross-origin nhưng không nhất thiết ngăn nhúng | CSP `frame-ancestors`, có thể thêm `X-Frame-Options`. |
-| Dữ liệu người dùng biến thành script | Không phân biệt script độc khi đã chạy trong origin | API DOM an toàn, sanitize/encode, CSP, Trusted Types. |
-| CDN cung cấp script độc hại | Không cô lập script truyền thống | Kiểm soát dependency, CSP, SRI, origin riêng/iframe cho widget ít tin cậy. |
-| Parent/iframe trao đổi message | Cho phép kênh `postMessage` | Kiểm tra origin/source, schema, giới hạn tác động, xác minh server. |
-| Rò rỉ thông tin qua tín hiệu gián tiếp | Hạn chế nhiều dạng đọc trực tiếp | Phân tích XS-Leaks, CORP/COOP/COEP, Fetch Metadata, kiểm soát cache và endpoint. |
-| Truy cập API bằng client ngoài browser | Không áp dụng SOP như browser | Xác thực, phân quyền, giới hạn truy cập ở server/network. |
-| WebSocket được mở từ trang khác | Không áp dụng cơ chế CORS như `fetch` | Kiểm tra `Origin` phù hợp, authentication, authorization theo message/channel. |
+| External origin wants to read API JSON | Usually blocks without valid CORS | Exact CORS allowlist, authentication, authorization. |
+| External page submits data-changing form | Does not block all cross-origin form POSTs | CSRF token/equivalent defense, origin and permission checks on backend, `SameSite`. |
+| External page embeds admin UI | Prevents cross-origin DOM read but not necessarily embedding | CSP `frame-ancestors`, optionally add `X-Frame-Options`. |
+| User data turns into script | Does not distinguish malicious script once running inside origin | Safe DOM APIs, sanitize/encode, CSP, Trusted Types. |
+| CDN serves malicious script | Does not isolate classic scripts | Dependency control, CSP, SRI, separate origin/iframe for low-trust widgets. |
+| Parent/iframe exchange messages | Allows `postMessage` channel | Verify origin/source, schema, limit impact, server verification. |
+| Information leak via indirect signals | Restricts many forms of direct reading | XS-Leaks analysis, CORP/COOP/COEP, Fetch Metadata, cache and endpoint controls. |
+| API accessed by non-browser client | Does not enforce browser SOP | Authentication, authorization, rate/access limits on server/network. |
+| WebSocket opened from another page | Does not enforce CORS like `fetch` | Appropriate `Origin` check, authentication, per-message/channel authorization. |
 
-### 13.1. Quy trình suy luận nhanh
+### 13.1. Quick reasoning workflow
 
 ~~~mermaid
 flowchart TD
-    A["Có luồng cross-origin?"] --> B{"Hành động chính là gì?"}
-    B -->| "Đọc DOM / storage" | C["SOP và chính sách tài liệu"]
-    B -->| "Đọc API response" | D["CORS + auth/authorization server"]
-    B -->| "Gửi request đổi trạng thái" | E["CSRF + auth/authorization server"]
-    B -->| "Nhúng giao diện" | F["frame-ancestors / sandbox"]
-    B -->| "Nạp script / xử lý HTML" | G["CSP / SRI / encoding / Trusted Types"]
-    B -->| "Gửi message" | H["postMessage origin + source + schema"]
-    C --> I["Kiểm thử hành vi thực tế"]
+    A["Cross-origin flow present?"] --> B{"What is the primary action?"}
+    B -->| "Read DOM / storage" | C["SOP and document policies"]
+    B -->| "Read API response" | D["CORS + server auth/authorization"]
+    B -->| "Send state-changing request" | E["CSRF + server auth/authorization"]
+    B -->| "Embed UI" | F["frame-ancestors / sandbox"]
+    B -->| "Load script / handle HTML" | G["CSP / SRI / encoding / Trusted Types"]
+    B -->| "Send message" | H["postMessage origin + source + schema"]
+    C --> I["Test actual behavior"]
     D --> I
     E --> I
     F --> I
@@ -761,33 +761,33 @@ flowchart TD
     H --> I
 ~~~
 
-## 14. Những ngộ nhận thường gặp
+## 14. Common misconceptions
 
-1. **“SOP ngăn website A gửi request tới website B.”** Sai theo cách diễn đạt tuyệt đối: nhiều request được gửi, nhất là điều hướng, biểu mẫu và tài nguyên nhúng.
-2. **“Bị CORS error nghĩa là request chưa đến backend.”** Không nhất thiết; phải xem Network và log server.
-3. **“Bật CORS cho frontend là đã bảo vệ API.”** Không; API vẫn cần xác thực và phân quyền.
-4. **“Không đọc được iframe nên không thể clickjacking.”** Sai; clickjacking không cần đọc DOM của iframe.
-5. **“Mã từ CDN khác origin nên không có quyền của trang.”** Sai với script truyền thống nhúng vào document.
-6. **“XSS bị SOP chặn vì script độc đến từ nguồn khác.”** Sai; nếu script đã thực thi trong origin ứng dụng thì ranh giới đã bị xâm phạm.
-7. **“`mode: no-cors` giúp đọc API đang bị CORS chặn.”** Sai; response thường opaque.
-8. **“`SameSite` và `Same-Origin` là cùng một phép so.”** Sai; same-site xét một ranh giới khác, ảnh hưởng cách cookie được gửi.
-9. **“`postMessage` tự bảo đảm thông điệp đáng tin.”** Sai; phía nhận cần xác minh origin, source và payload.
-10. **“SOP chặn mọi rò rỉ thông tin giữa hai trang.”** Không tuyệt đối; XS-Leaks lợi dụng các tín hiệu gián tiếp trong những điều kiện nhất định.
-11. **“CORS đủ bảo vệ WebSocket.”** Sai; WebSocket có handshake và mô hình kiểm soát riêng.
-12. **“Chỉ cần security headers là khỏi kiểm tra quyền trên server.”** Sai; header chủ yếu là lớp kiểm soát hành vi trình duyệt.
+1. **"SOP stops website A from sending requests to website B."** False as an absolute statement: many requests are sent, especially navigation, forms, and embedded resources.
+2. **"Getting a CORS error means the request never reached the backend."** Not necessarily; check Network and server logs.
+3. **"Enabling CORS for the frontend secures the API."** No; the API still needs authentication and authorization.
+4. **"If you cannot read the iframe, clickjacking is impossible."** False; clickjacking does not require reading the iframe's DOM.
+5. **"Code from a cross-origin CDN lacks the page's privileges."** False for classic scripts embedded into a document.
+6. **"XSS is blocked by SOP because the malicious script came from another source."** False; once the script executes within the application's origin, the boundary has been breached.
+7. **"`mode: no-cors` helps read APIs blocked by CORS."** False; responses are normally opaque.
+8. **"`SameSite` and `Same-Origin` are the same comparison."** False; same-site evaluates a different boundary affecting how cookies are sent.
+9. **"`postMessage` automatically guarantees messages are trustworthy."** False; the receiver must validate origin, source, and payload.
+10. **"SOP blocks every information leak between two pages."** Not absolute; XS-Leaks exploit indirect signals under certain conditions.
+11. **"CORS is enough to protect WebSockets."** False; WebSockets have their own handshake and control model.
+12. **"Security headers alone remove the need for server-side permission checks."** False; headers primarily act as browser behavior controls.
 
-## 15. Checklist khi review một ứng dụng web
+## 15. Checklist when reviewing a web application
 
-- [ ] Liệt kê frontend, API, iframe, nguồn script, websocket, popup và origin của từng thành phần.
-- [ ] Phân biệt hành động **gửi request**, **đọc response**, **đọc DOM**, **nhúng trang**, **thực thi script**, **nhận message** và **thay đổi trạng thái backend**.
-- [ ] Với API, kiểm tra authentication/authorization độc lập với CORS.
-- [ ] Với request dùng cookie và làm thay đổi dữ liệu, kiểm tra CSRF, `Origin`/`Referer` hoặc Fetch Metadata theo thiết kế, và `SameSite`.
-- [ ] Với nội dung không tin cậy, kiểm tra DOM sinks, encoding/sanitization, CSP và Trusted Types nếu có hỗ trợ.
-- [ ] Với tài nguyên bên thứ ba, đánh giá script có quyền gì; áp dụng CSP, SRI hoặc cách ly iframe khi phù hợp.
-- [ ] Với iframe, phân biệt `frame-src`, `frame-ancestors`, `sandbox` và quyền DOM của từng origin.
-- [ ] Với `postMessage`, kiểm tra `event.origin`, `event.source` và cấu trúc dữ liệu; hạn chế dữ liệu nhạy cảm trong thông điệp.
-- [ ] Với kênh WebSocket, kiểm tra `Origin` và quyền ở server; không giả định CORS bảo vệ handshake.
-- [ ] Với endpoint nhạy cảm, cân nhắc XS-Leaks, CORP/COOP/COEP, cache và cơ chế hạn chế request ngoài ngữ cảnh.
-- [ ] Dùng DevTools và log máy chủ để xác minh kết luận; không suy từ một lỗi Console đơn lẻ.
+- [ ] List the frontend, API, iframes, script sources, WebSockets, popups, and the origin of each component.
+- [ ] Distinguish **sending requests**, **reading responses**, **reading DOM**, **embedding pages**, **executing scripts**, **receiving messages**, and **mutating backend state**.
+- [ ] For APIs, check authentication/authorization independently of CORS.
+- [ ] For cookie-authenticated requests that mutate data, check CSRF, `Origin`/`Referer` or Fetch Metadata per design, and `SameSite`.
+- [ ] For untrusted content, check DOM sinks, encoding/sanitization, CSP, and Trusted Types if supported.
+- [ ] For third-party resources, assess what privileges scripts hold; apply CSP, SRI, or iframe isolation where appropriate.
+- [ ] For iframes, distinguish `frame-src`, `frame-ancestors`, `sandbox`, and each origin's DOM rights.
+- [ ] For `postMessage`, check `event.origin`, `event.source`, and payload structure; minimize sensitive data in messages.
+- [ ] For WebSocket channels, check `Origin` and permissions on the server; do not assume CORS protects the handshake.
+- [ ] For sensitive endpoints, consider XS-Leaks, CORP/COOP/COEP, caching, and mechanisms restricting out-of-context requests.
+- [ ] Use DevTools and server logs to verify conclusions; do not infer from a single Console error.
 
-**Kết luận học thuật:** SOP là một **ranh giới quan trọng nhưng có phạm vi cụ thể**, chủ yếu hạn chế các quyền truy cập và đọc giữa những origin khác nhau. Nó không ngăn mọi request cross-origin, không tự cấm nhúng, không cô lập script truyền thống từ CDN, không kiểm tra quyền nghiệp vụ và không giải quyết toàn bộ rò rỉ gián tiếp. Thiết kế browser security đúng đắn là đặt từng mối đe dọa vào **đúng ranh giới và đúng cơ chế bảo vệ**: SOP/CORS cho quyền đọc, CSRF và backend authorization cho thay đổi dữ liệu, CSP/Trusted Types cho dữ liệu trở thành script, `frame-ancestors` cho clickjacking, `postMessage` có kiểm tra cho giao tiếp cross-origin, và các chính sách cách ly bổ sung khi threat model yêu cầu.
+**Academic conclusion:** SOP is an **important yet specifically scoped boundary**, primarily restricting access and read permissions across different origins. It does not block all cross-origin requests, does not prohibit embedding on its own, does not isolate classic scripts from CDNs, does not verify business permissions, and does not solve all indirect leaks. Proper browser security design places each threat at **its right boundary and with the right defense mechanism**: SOP/CORS for read access, CSRF and backend authorization for data mutation, CSP/Trusted Types for preventing data from becoming script, `frame-ancestors` for clickjacking, validated `postMessage` for cross-origin communication, and additional isolation policies when required by the threat model.

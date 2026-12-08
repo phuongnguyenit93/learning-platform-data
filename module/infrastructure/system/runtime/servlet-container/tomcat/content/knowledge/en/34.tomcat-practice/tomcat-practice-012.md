@@ -1,36 +1,36 @@
-# Thu thập access log, JMX và thread dump khi có tải
+# Collecting Access Logs, JMX Metrics, and Thread Dumps Under Load
 
-Khi một ứng dụng chạy trên Apache Tomcat chậm bất thường, tăng lỗi 5xx hoặc không còn phản hồi, cần thu thập bằng chứng trong đúng khoảng thời gian sự cố xảy ra. Ba nguồn dữ liệu bổ sung cho nhau:
+When an application running on Apache Tomcat becomes unusually slow, experiences elevated 5xx errors, or stops responding, you need to capture evidence during the exact window of the incident. Three data sources complement one another:
 
-- **Access log** cho biết request đã hoàn tất, status, thời gian xử lý và thread phục vụ.
-- **JMX** cho biết trạng thái hiện tại và bộ đếm tích lũy của connector, thread pool, JVM, bộ nhớ, garbage collector và session.
-- **Thread dump** ghi lại stack trace, trạng thái và quan hệ khóa của các thread tại thời điểm chụp.
+- **Access logs** record completed requests, status codes, processing durations, and serving threads.
+- **JMX** reports instantaneous gauges and cumulative counters for connectors, thread pools, the JVM, memory, garbage collectors, and sessions.
+- **Thread dumps** capture stack traces, thread states, and lock ownership at the moment of sampling.
 
-Không nguồn nào đủ để kết luận riêng lẻ. Access log chỉ ghi request sau khi xử lý xong; JMX thường cho số liệu tổng hợp; thread dump là ảnh chụp tức thời. Khi đặt chúng trên cùng trục thời gian, ta có thể lần theo request chậm đến thread đang xử lý, rồi xác định thread đó đang chạy CPU, chờ khóa, chờ database hay chờ dịch vụ bên ngoài.
+No single source suffices on its own. Access logs record requests only after completion; JMX mostly exposes aggregated counters; thread dumps are point-in-time snapshots. Plotting them along the same timeline lets you trace slow requests to the threads handling them and identify whether those threads are burning CPU, waiting on locks, waiting on a database, or blocked on external services.
 
-## 1. Chuẩn bị trước khi có tải
+## 1. Preparing Before Load Arrives
 
-Trước khi thử tải hoặc điều tra production, xác định đúng tiến trình Tomcat, instance, connector và thư mục log. Một máy có thể chạy nhiều Tomcat hoặc JVM Java; lấy nhầm PID sẽ tạo ra bằng chứng không liên quan.
+Before running load tests or investigating production issues, identify the exact Tomcat process, instance, connector, and log directories. One machine can run multiple Tomcat or Java JVMs; targeting the wrong PID yields irrelevant diagnostics.
 
-Ghi lại các thông tin sau:
+Record the following details:
 
-| Thông tin | Mục đích |
+| Item | Purpose |
 |---|---|
-| Tên instance, hostname và PID | Xác định đúng JVM cần quan sát |
-| Phiên bản Tomcat và Java | Đối chiếu tên MBean, thuộc tính và công cụ tương thích |
-| Connector và port đang phục vụ | Ghép số liệu JMX với access log |
-| Thời điểm bắt đầu, kết thúc tải và múi giờ | Đặt các nguồn dữ liệu trên cùng trục thời gian |
-| Đường dẫn access log, catalina log và GC log | Thu thập đủ dữ liệu liên quan |
-| Request ID hoặc correlation ID | Ghép request qua proxy, ứng dụng và log |
-| Giới hạn thread, connection và pool database | So sánh số liệu quan sát với cấu hình |
+| Instance name, hostname, and PID | Identify the exact JVM to observe |
+| Tomcat and Java versions | Match MBean names, attributes, and compatible tools |
+| Serving connector and port | Correlate JMX metrics with access logs |
+| Load start/end timestamps and timezone | Align all data sources on one timeline |
+| Paths to access logs, Catalina logs, and GC logs | Gather all relevant log sources |
+| Request ID or correlation ID | Trace requests across proxy, app, and logs |
+| Thread, connection, and DB pool limits | Compare observed metrics against configured bounds |
 
-Đồng bộ thời gian giữa máy Tomcat, reverse proxy, database và hệ thống giám sát bằng NTP hoặc cơ chế tương đương. Nếu các máy lệch đồng hồ, một request có thể xuất hiện sai thứ tự khi ghép log. Ghi rõ múi giờ khi lưu mốc thời gian.
+Synchronize clocks across the Tomcat host, reverse proxy, database, and monitoring systems using NTP or equivalent. Clock skew causes events across logs to appear out of order. Always record timezones when capturing timestamps.
 
-Chuẩn bị dung lượng cho log và thread dump. Đặt quyền đọc phù hợp vì log có thể chứa địa chỉ IP, URL nội bộ, tên người dùng hoặc thông tin nghiệp vụ. Không đưa token, mật khẩu, cookie phiên hay dữ liệu cá nhân vào access log chỉ để thuận tiện chẩn đoán.
+Ensure ample disk space for logs and thread dumps. Restrict read permissions because logs can contain IP addresses, internal URLs, usernames, or business metadata. Never log tokens, passwords, session cookies, or personal data in access logs merely for diagnostic convenience.
 
-## 2. Bật và thiết kế access log
+## 2. Enabling and Designing the Access Log
 
-Tomcat cung cấp **AccessLogValve** để ghi một bản ghi cho mỗi request. Có thể đặt valve bên trong phần tử Host trong file cấu hình server.xml. Ví dụ sau ghi địa chỉ client, thời điểm, tên thread, method, đường dẫn, giao thức, status, kích thước response, thời gian xử lý và request ID:
+Tomcat provides **AccessLogValve** to write one record per request. Place the valve inside `<Host>` in `server.xml`. The example below captures client address, timestamp, thread name, method, path, protocol, status, response size, processing time, and request ID:
 
 ~~~xml
 <Host name="localhost" appBase="webapps">
@@ -45,92 +45,92 @@ Tomcat cung cấp **AccessLogValve** để ghi một bản ghi cho mỗi request
 </Host>
 ~~~
 
-Đây là phần tử minh họa để tích hợp vào Host hiện có; không thay toàn bộ cấu hình Host đang chạy. Sau khi sửa cấu hình, kiểm tra XML và áp dụng theo quy trình triển khai của môi trường. Một số thay đổi valve có thể cần khởi động lại hoặc reload đúng thành phần; xác nhận bằng cách gửi request kiểm tra và đọc file log mới.
+This snippet illustrates adding the valve inside your existing Host; do not replace the rest of a running Host configuration. After editing, validate XML syntax and apply changes via your environment's deployment procedure. Valve changes generally require a restart or appropriate component reload; send a test request and verify the new log file afterward.
 
-Các token trong pattern:
+Pattern tokens:
 
-| Token | Ý nghĩa |
+| Token | Meaning |
 |---|---|
-| **%a** | Địa chỉ IP của peer mà Tomcat nhìn thấy |
-| **%t** | Thời điểm request được ghi log |
-| **%I** | Tên thread xử lý request |
+| **%a** | Peer IP address seen by Tomcat |
+| **%t** | Timestamp when the request was logged |
+| **%I** | Name of the thread that processed the request |
 | **%m** | HTTP method |
-| **%U** | Đường dẫn URL, không gồm query string |
-| **%H** | Phiên bản giao thức |
+| **%U** | URL path without query string |
+| **%H** | Protocol version |
 | **%s** | HTTP status |
-| **%b** | Số byte response body; giá trị dấu gạch biểu thị không có dữ liệu theo định dạng của valve |
-| **%D** | Thời gian xử lý request, tính bằng microsecond |
-| **%T** | Thời gian xử lý request, tính bằng giây |
-| **%{X-Request-ID}i** | Giá trị request ID nhận từ request header |
+| **%b** | Response body byte count; `-` indicates no bytes per valve format |
+| **%D** | Request processing time in microseconds |
+| **%T** | Request processing time in seconds |
+| **%{X-Request-ID}i** | Request ID received in the request header |
 
-Dùng **%U** thay cho **%r** khi không cần ghi toàn bộ request line. Request line thường chứa query string; query string có thể mang email, mã định danh, token hoặc dữ liệu nhạy cảm. Nếu hệ thống cần correlation ID, nên để reverse proxy đáng tin cậy tạo hoặc chuẩn hóa header đó. Không mặc định tin header do client gửi trực tiếp.
+Prefer `%U` over `%r` when the full request line is unnecessary. Request lines include query strings, which may carry emails, identifiers, tokens, or sensitive parameters. For correlation IDs, have a trusted reverse proxy generate or normalize the header rather than blindly trusting arbitrary client headers.
 
-Nếu Tomcat đứng sau load balancer hoặc reverse proxy, **%a** có thể là địa chỉ của proxy. Có thể cấu hình RemoteIpValve để Tomcat nhận diện địa chỉ client từ header chuyển tiếp, nhưng chỉ tin các proxy nằm trong danh sách tin cậy. Không bật cơ chế tin X-Forwarded-For từ mọi nguồn vì client có thể tự giả mạo địa chỉ.
+When Tomcat sits behind a load balancer or reverse proxy, `%a` reflects the proxy address. You can configure `RemoteIpValve` so Tomcat extracts client addresses from forwarded headers, provided you trust only explicitly listed proxies. Never trust `X-Forwarded-For` from untrusted sources because clients can spoof addresses.
 
-AccessLogValve ghi request sau khi request hoàn tất. Một request đang treo có thể chưa xuất hiện trong file, dù nó đang chiếm thread trong thread pool. Vì vậy, khi thấy một request không có dòng log, đừng kết luận rằng request chưa đến Tomcat; hãy kiểm tra thread dump và số liệu connector trong cùng khoảng thời gian.
+`AccessLogValve` writes entries after requests finish. A hung request may not appear in the access log yet even while tying up a pool thread. Never assume missing access log lines mean a request never arrived; check thread dumps and connector metrics over the same window.
 
-Cần quản lý vòng đời file log. Dùng cơ chế xoay file theo ngày hoặc chính sách log rotation của hệ điều hành, đặt thời hạn lưu giữ phù hợp, theo dõi dung lượng đĩa và kiểm tra quyền ghi của tiến trình Tomcat. Nếu bật ghi log đồng bộ hoặc tắt buffer, cân nhắc tác động I/O lên máy đang chịu tải. Sau khi cấu hình, kiểm tra tên file, múi giờ, trường dữ liệu và việc xoay file thực tế.
+Manage log file lifecycles. Enable daily rotation or OS log rotation, enforce retention periods, monitor disk space, and verify Tomcat process write permissions. Weigh I/O impact under load if disabling buffering or enabling synchronous writes. After configuring, check actual filenames, timezones, logged fields, and log rotation.
 
-## 3. Quan sát Tomcat và JVM bằng JMX
+## 3. Observing Tomcat and the JVM via JMX
 
-JMX cho phép đọc các MBean do JVM và Tomcat công bố. Có thể dùng JConsole hoặc công cụ giám sát JMX tương thích. Trên cùng máy, kết nối local thường đơn giản hơn: chạy công cụ bằng cùng tài khoản hệ điều hành với tiến trình Tomcat và chọn đúng JVM trong danh sách local process. Cách này không cần mở cổng JMX từ mạng bên ngoài.
+JMX exposes MBeans published by the JVM and Tomcat. Use JConsole or any compatible JMX monitoring tool. On the same host, local attachment is simplest: launch the tool under the same OS user as Tomcat and pick the target JVM from the local process list, avoiding exposing a network JMX port.
 
-Các MBean hữu ích thường gặp:
+Common useful MBeans:
 
-| MBean hoặc nhóm MBean | Thuộc tính cần quan sát | Cách diễn giải |
+| MBean or Group | Attributes to Watch | Interpretation |
 |---|---|---|
-| **Catalina:type=ThreadPool,name="http-nio-8080"** | currentThreadCount, currentThreadsBusy, maxThreads | Số thread hiện có, số thread đang bận và giới hạn thread của connector |
-| **Catalina:type=GlobalRequestProcessor,name="http-nio-8080"** | requestCount, errorCount, processingTime, maxTime, bytesReceived, bytesSent | Số request, lỗi, tổng thời gian xử lý, thời gian lớn nhất và lưu lượng |
-| **java.lang:type=Memory** | HeapMemoryUsage, NonHeapMemoryUsage | Mức sử dụng heap và non-heap |
-| **java.lang:type=GarbageCollector,\*** | Collection count và collection time | Tần suất và thời gian garbage collection |
-| **java.lang:type=Threading** | ThreadCount, PeakThreadCount, DaemonThreadCount | Số thread JVM và mức đỉnh |
-| MBean Manager của ứng dụng | activeSessions, sessionCounter, expiredSessions nếu được công bố | Tình hình session HTTP |
+| **Catalina:type=ThreadPool,name="http-nio-8080"** | `currentThreadCount`, `currentThreadsBusy`, `maxThreads` | Allocated threads, busy threads, and connector thread cap |
+| **Catalina:type=GlobalRequestProcessor,name="http-nio-8080"** | `requestCount`, `errorCount`, `processingTime`, `maxTime`, `bytesReceived`, `bytesSent` | Request volume, errors, cumulative processing time, peak time, and traffic |
+| **java.lang:type=Memory** | `HeapMemoryUsage`, `NonHeapMemoryUsage` | Heap and non-heap memory utilization |
+| **java.lang:type=GarbageCollector,\*** | Collection count and collection time | GC frequency and pause duration |
+| **java.lang:type=Threading** | `ThreadCount`, `PeakThreadCount`, `DaemonThreadCount` | JVM thread counts and peak |
+| Application Manager MBean | `activeSessions`, `sessionCounter`, `expiredSessions` where exposed | HTTP session activity |
 
-Tên MBean phụ thuộc phiên bản Tomcat, loại connector và tên connector được cấu hình. Hãy duyệt danh sách MBean trên chính instance đang điều tra thay vì giả định mọi môi trường đều có tên giống ví dụ. Với connector NIO, tên thường chứa **http-nio** và port tương ứng.
+Exact MBean names vary with Tomcat version, connector type, and connector naming. Browse the live MBean tree on your target instance rather than hardcoding names from examples. For NIO connectors, names usually include `http-nio` and the port number.
 
-Phân biệt **gauge** và **counter** khi đọc số liệu:
+Distinguish **gauges** from **counters** when reading metrics:
 
-- **currentThreadsBusy**, **currentThreadCount** và mức heap là giá trị tại thời điểm lấy mẫu.
-- **requestCount**, **errorCount**, **processingTime** và số lần GC thường là bộ đếm tích lũy từ lúc JVM hoặc thành phần khởi động.
+- `currentThreadsBusy`, `currentThreadCount`, and heap usage are point-in-time values at sample time.
+- `requestCount`, `errorCount`, `processingTime`, and GC counts are normally cumulative counters since JVM or component startup.
 
-Với bộ đếm tích lũy, lấy ít nhất hai mẫu và tính chênh lệch theo khoảng thời gian. Ví dụ, nếu requestCount tăng 12.000 trong 60 giây thì tốc độ trung bình trong khoảng đó là 200 request/giây. Nếu errorCount tăng 240 trong cùng khoảng, tỷ lệ lỗi xấp xỉ 2% trên số request mới, với điều kiện hai bộ đếm cùng phạm vi và không bị reset do restart. Không so sánh trực tiếp tổng processingTime giữa hai instance có thời gian chạy khác nhau.
+For cumulative counters, take at least two samples and compute deltas over the interval. For instance, if `requestCount` increases by 12,000 over 60 seconds, average throughput in that window is 200 requests/second. If `errorCount` increases by 240 in the same window, the error rate is roughly 2% over new requests, assuming consistent scope and no restarts. Never compare raw cumulative `processingTime` directly across instances with different uptimes.
 
-Nên ghi mẫu JMX mỗi 10–30 giây trong một đợt điều tra thông thường, tùy mức tải và khả năng giám sát. Lấy mẫu quá dày không làm kết luận chính xác hơn nếu không có câu hỏi cụ thể, đồng thời có thể tạo thêm tải cho hệ thống quản lý.
+Sampling JMX every 10–30 seconds works well for routine investigations depending on load and monitoring overhead. Overly aggressive polling rarely improves conclusions without a specific question and adds management overhead.
 
-### Kết nối JMX từ xa an toàn
+### Securing Remote JMX Connections
 
-Chỉ mở remote JMX khi thực sự cần kết nối từ máy quản trị. JMX có thể cho phép thao tác thay đổi trạng thái, vì vậy phải coi nó là giao diện quản trị có đặc quyền. Không phơi cổng JMX trực tiếp ra Internet hoặc mạng người dùng.
+Enable remote JMX only when remote management access is genuinely required. JMX can permit state-altering operations, so treat it as a privileged administrative interface. Never expose JMX ports directly to the Internet or user networks.
 
-Có thể cấu hình các thuộc tính JVM trong CATALINA_OPTS của setenv.sh. Ví dụ dưới đây dùng một cổng RMI cố định và minh họa kết nối qua SSH tunnel:
+Configure JVM properties via `CATALINA_OPTS` in `setenv.sh`. The example below pins the RMI port and demonstrates connecting via an SSH tunnel:
 
 ~~~sh
 CATALINA_OPTS="$CATALINA_OPTS -Dcom.sun.management.jmxremote -Dcom.sun.management.jmxremote.port=9010 -Dcom.sun.management.jmxremote.rmi.port=9010 -Djava.rmi.server.hostname=127.0.0.1 -Dcom.sun.management.jmxremote.authenticate=true -Dcom.sun.management.jmxremote.ssl=true -Dcom.sun.management.jmxremote.password.file=/etc/tomcat/jmxremote.password -Dcom.sun.management.jmxremote.access.file=/etc/tomcat/jmxremote.access"
 ~~~
 
-Trong ví dụ này, hostname loopback phù hợp khi client đi qua tunnel đến chính máy Tomcat. Nếu kết nối trực tiếp qua mạng quản trị, hostname RMI phải là địa chỉ mà client có thể truy cập; firewall chỉ cho phép máy quản trị cần thiết kết nối đến cổng đã chọn. RMI có thể trả địa chỉ và cổng cho client trong quá trình bắt tay, nên cấu hình hostname hoặc cổng không nhất quán thường khiến kết nối thất bại dù cổng đầu tiên đã mở.
+Loopback `hostname` fits SSH-tunneled clients connecting locally to the Tomcat host. For direct connections over a management network, set RMI hostname to an address reachable by clients and restrict access via firewalls. RMI returns an address and port during handshake, so mismatched hostname or port settings often break connections even when the primary port is reachable.
 
-Ví dụ file phân quyền:
+Example access file:
 
 ~~~text
 monitorRole readonly
 operatorRole readwrite
 ~~~
 
-File mật khẩu phải có một mật khẩu mạnh cho từng tài khoản tương ứng. Giới hạn quyền đọc file mật khẩu cho tài khoản chạy Tomcat và quản trị viên được phép. Trên Linux, thường đặt owner phù hợp và quyền chỉ owner đọc, chẳng hạn chmod 600. Không lưu mật khẩu thật trong repository, log, tài liệu dùng chung hoặc dòng lệnh có thể bị ghi lại.
+The password file must hold strong passwords for each account. Lock down permissions to the Tomcat user and authorized administrators (e.g., `chmod 600` on Linux). Never store real passwords in repositories, logs, shared docs, or visible command lines.
 
-Tạo SSH tunnel từ máy quản trị:
+Create an SSH tunnel from the admin workstation:
 
 ~~~sh
 ssh -L 9010:127.0.0.1:9010 ops@tomcat-host
 ~~~
 
-Sau đó cấu hình JConsole kết nối tới localhost:9010 và xác thực bằng tài khoản JMX. Cần chuẩn bị chứng thư và truststore phù hợp khi bật TLS; không tắt xác thực hoặc TLS để xử lý nhanh lỗi kết nối. Nếu tổ chức có hệ thống giám sát tập trung, ưu tiên dùng kênh quản trị và cơ chế quản lý bí mật đã được phê duyệt.
+Point JConsole to `localhost:9010` and authenticate with JMX credentials. Provision matching certificates and truststores when TLS is enabled; never disable authentication or TLS as a shortcut around connection errors. Where centralized monitoring exists, prefer approved agents and secret management channels.
 
-## 4. Thu thập thread dump khi hệ thống đang chịu tải
+## 4. Capturing Thread Dumps Under Load
 
-Thread dump là ảnh chụp các thread của JVM tại một thời điểm, gồm tên thread, trạng thái, stack trace và thông tin khóa khi có. Nó giúp xác định các thread đang thực thi, chờ monitor, chờ I/O hoặc mắc kẹt trong một lời gọi bên ngoài.
+A thread dump snapshots all JVM threads at a moment in time, including thread names, states, stack traces, and lock metadata when requested. It reveals threads executing code, waiting on monitors, waiting on I/O, or stuck in external calls.
 
-Tìm PID của đúng tiến trình Tomcat bằng công cụ quản lý tiến trình của hệ điều hành hoặc danh sách JVM. Sau đó dùng jcmd từ JDK tương thích, chạy dưới cùng tài khoản hệ điều hành với Tomcat:
+Locate the exact Tomcat PID via OS process tools or JVM listings. Run `jcmd` from the matching JDK under the same OS account as Tomcat:
 
 ~~~sh
 PID=12345
@@ -141,104 +141,104 @@ for i in 1 2 3; do
 done
 ~~~
 
-Thay 12345 bằng PID thực tế. Lệnh tạo ba snapshot cách nhau 10 giây. Có thể dùng jstack với tùy chọn khóa nếu jcmd không có sẵn:
+Replace `12345` with the real PID. This creates three snapshots spaced 10 seconds apart. Use `jstack -l <PID>` if `jcmd` is unavailable:
 
 ~~~sh
 jstack -l 12345 > /var/tmp/tomcat-thread-01.txt
 ~~~
 
-Trên Linux, gửi tín hiệu QUIT (kill -3) đến đúng PID JVM cũng yêu cầu JVM in thread dump ra standard output, thường được chuyển vào catalina.out hoặc journal tùy cách chạy service:
+On Linux, sending `QUIT` (`kill -3`) to the JVM PID also prints a thread dump to standard output, typically captured in `catalina.out` or the system journal depending on how the service runs:
 
 ~~~sh
 kill -3 12345
 ~~~
 
-Tín hiệu này yêu cầu JVM xuất dump, không phải lệnh kill cưỡng bức. Tuy vậy, hãy xác nhận đích standard output và dung lượng log trước khi dùng vì dump có thể lớn. Không dùng kill -9 để lấy thread dump; tín hiệu đó kết thúc tiến trình và không tạo snapshot hữu ích.
+This signal requests a dump rather than killing the process. Even so, verify where stdout goes and check disk space first because dumps can be large. Never run `kill -9` when trying to capture thread dumps; it terminates the process immediately without producing useful diagnostics.
 
-Chụp nhiều dump trong lúc tải vẫn đang ổn định có giá trị hơn một snapshot đơn lẻ. Một thread ở trạng thái WAITING có thể hoàn toàn bình thường nếu nó đang chờ công việc. Nếu cùng một nhóm thread giữ nguyên stack trace qua ba lần chụp, trong khi request backlog và độ trễ tiếp tục tăng, khả năng có điểm nghẽn sẽ cao hơn. Ghi timestamp bên ngoài mỗi lần chụp để ghép với access log và JMX.
+Taking a series of dumps while load persists is far more informative than a single snapshot. One thread in `WAITING` state may simply be idle. When the same group of threads holds identical stack traces across three snapshots while backlogs and latency climb, a bottleneck is far more likely. Record external timestamps for each dump to align with access logs and JMX.
 
-Lưu ý khi chạy trong container: PID nhìn thấy từ host có thể khác PID trong namespace của container. Chạy jcmd trong đúng container hoặc namespace, bảo đảm công cụ nhìn thấy JVM đích và có quyền attach. Nếu container chỉ chứa JRE tối giản, có thể cần dùng công cụ JDK từ môi trường chẩn đoán tương thích theo quy trình vận hành.
+Container note: host PIDs may differ from container-namespace PIDs. Run `jcmd` inside the target container or namespace with matching permissions and JDK tools. If a production container ships only a minimal JRE, use approved diagnostic tooling or sidecars per operational policy.
 
-## 5. Đọc thread dump và tìm điểm nghẽn
+## 5. Reading Thread Dumps and Locating Bottlenecks
 
-Không đánh giá thread chỉ bằng trạng thái. Hãy đọc trạng thái cùng stack trace, monitor đang chờ và các snapshot kế tiếp.
+Never judge a thread solely by its state name. Examine the state alongside its stack trace, locks held or awaited, and progression across consecutive snapshots.
 
-| Trạng thái | Ý nghĩa thường gặp | Cách kiểm tra |
+| State | Typical Meaning | How to Verify |
 |---|---|---|
-| **RUNNABLE** | Thread đang chạy hoặc đang ở trong lời gọi native/I/O | So sánh CPU của process, stack trace và các snapshot kế tiếp |
-| **BLOCKED** | Thread chờ lấy intrinsic monitor đang bị thread khác giữ | Tìm dòng waiting to lock và thread đang giữ monitor |
-| **WAITING** | Thread chờ vô thời hạn một điều kiện hoặc công việc | Xác định đây là worker rảnh bình thường hay chờ một thành phần không trả lời |
-| **TIMED_WAITING** | Thread chờ có thời hạn, ví dụ sleep, timeout hoặc hàng đợi | Đọc stack trace và kiểm tra thời gian chờ có lặp lại bất thường không |
+| **RUNNABLE** | Executing or inside a native/I/O call | Cross-check process CPU, stack trace, and follow-up snapshots |
+| **BLOCKED** | Waiting to acquire an intrinsic monitor held by another thread | Look for `waiting to lock` lines and locate the monitor holder |
+| **WAITING** | Waiting indefinitely for a condition or task | Distinguish idle pool workers from threads waiting on an unresponsive component |
+| **TIMED_WAITING** | Waiting with a timeout (e.g., sleep, wait timeout, or timed queue poll) | Inspect stack trace and check for recurring abnormal waits |
 
-Một số mẫu stack trace thường gợi ý hướng điều tra:
+Common diagnostic stack patterns:
 
-- Nhiều thread Tomcat có tên dạng **http-nio-8080-exec-*** cùng dừng tại lời gọi JDBC hoặc **DataSource.getConnection**: kiểm tra pool database, số connection đang hoạt động, thời gian chờ lấy connection và tình trạng database.
-- Nhiều thread dừng ở socket read hoặc HTTP client: kiểm tra dịch vụ đích, timeout, DNS, mạng và số kết nối đang chờ.
-- Nhiều thread ở **BLOCKED** cùng chờ một monitor: tìm thread giữ khóa và đoạn mã đang giữ khóa quá lâu. Kiểm tra phần output deadlock nếu JVM phát hiện khóa vòng.
-- Nhiều thread **RUNNABLE** có stack trace lặp lại trong cùng một vòng tính toán: đối chiếu CPU process và profile khi cần để xác định vòng lặp hoặc thao tác tốn CPU.
-- Thread pool gần chạm **maxThreads**, còn request vẫn đến nhưng thời gian phản hồi tăng: kiểm tra các thread đang bận trong dump để tìm nguyên nhân khiến chúng không hoàn tất request.
+- Many Tomcat threads named like `http-nio-8080-exec-*` paused inside JDBC calls or `DataSource.getConnection`: inspect the database pool, active connection counts, borrow wait times, and database health.
+- Many threads paused inside socket reads or HTTP clients: check target services, timeouts, DNS, network links, and pending connection counts.
+- Many `BLOCKED` threads awaiting the same monitor: find the thread holding the lock and examine code holding it too long. Check JVM deadlock sections if cycles appear.
+- Many `RUNNABLE` threads repeating identical compute stack traces: check process CPU and profile in an appropriate environment to locate hot loops or expensive methods.
+- Thread pool near `maxThreads` while requests pile up and latency rises: inspect busy worker threads in dumps to see why they are not finishing requests.
 
-**RUNNABLE** không đồng nghĩa chắc chắn đang tiêu thụ CPU; một số lời gọi native hoặc I/O có thể vẫn hiện trạng thái này. Ngược lại, **WAITING** không tự động là lỗi. Cần kiểm tra xu hướng qua nhiều snapshot và ghép với số liệu CPU, request rate, thread pool và thời gian xử lý.
+`RUNNABLE` does not guarantee active CPU consumption; native or socket I/O calls can display `RUNNABLE`. Conversely, `WAITING` is not automatically an error. Evaluate trends across multiple snapshots alongside CPU, request rate, thread pool, and latency data.
 
-Thread dump thường không chứa request ID của từng request. Tên thread trong access log nhờ token **%I** có thể giúp nối một request đã hoàn tất với tên thread trong dump. Với request còn treo, dòng access log có thể chưa được ghi; khi đó hãy dùng tên thread, stack trace, mốc thời gian và log ứng dụng để khoanh vùng. Không suy luận rằng một thread đang xử lý đúng một URL chỉ từ tên thread.
+Thread dumps rarely contain application request IDs. Logging the thread name in access logs via `%I` connects completed requests to thread names seen in dumps. For hung requests not yet written to access logs, combine thread names, stack traces, timestamps, and application logs to narrow down the activity. Never conclude a thread is handling one specific URL solely from its thread name.
 
-## 6. Ghép ba nguồn dữ liệu để chẩn đoán
+## 6. Correlating the Three Data Sources
 
-Dùng một khoảng thời gian đủ rõ, chẳng hạn 2 phút trước khi tăng tải, toàn bộ giai đoạn tải cao và 2 phút sau khi tải giảm. Lập bảng mốc thời gian:
+Pick a clear observation window—for example, 2 minutes before load ramps, the peak window, and 2 minutes after load drops. Build a timeline table:
 
-| Mốc | Access log | JMX | Thread dump |
+| Phase | Access Log | JMX | Thread Dump |
 |---|---|---|---|
-| Trước tải | Status và thời gian phản hồi bình thường | Thread bận, request rate và heap làm baseline | Snapshot baseline nếu cần |
-| Khi tải tăng | Request rate, status và thời gian xử lý thay đổi | currentThreadsBusy, request counter, lỗi và GC thay đổi | Chụp 3 snapshot cách nhau khoảng 10 giây |
-| Khi tải giảm | Request hoàn tất muộn có thể xuất hiện | Thread bận và queue có giảm không | Chụp thêm nếu sự cố còn tiếp diễn |
+| Before load | Normal statuses and response times | Baseline busy threads, request rate, and heap | Optional baseline snapshot |
+| Rising load | Request rate, status codes, and durations shift | `currentThreadsBusy`, counters, errors, and GC change | Capture 3 snapshots ~10 seconds apart |
+| Falling load | Late-finishing requests may appear | Check whether busy threads and queues drop | Capture extra dumps if symptoms persist |
 
-Một số tình huống minh họa:
+Illustrative scenarios:
 
-**Thread pool cạn:** access log cho thấy thời gian xử lý tăng mạnh; JMX cho thấy currentThreadsBusy duy trì sát maxThreads; thread dump cho thấy phần lớn thread đang chờ cùng một pool database hoặc một dịch vụ HTTP. Hướng xử lý là tìm nguyên nhân chờ ở pool hoặc dịch vụ đó, kiểm tra timeout và giới hạn kết nối. Tăng maxThreads ngay có thể chỉ chuyển áp lực sang database hoặc dịch vụ đích.
+**Thread pool exhaustion:** access logs show surging processing times; JMX shows `currentThreadsBusy` pinned near `maxThreads`; thread dumps show most workers waiting on the same database pool or HTTP dependency. Investigate waits in that pool or service, timeouts, and connection limits. Raising `maxThreads` blindly often pushes pressure onto the database or downstream service.
 
-**Ứng dụng tiêu thụ CPU:** CPU của JVM tăng cao, nhiều thread RUNNABLE có stack trace lặp lại ở cùng một đoạn xử lý; access log cho thấy một nhóm endpoint có thời gian xử lý dài. Khoanh vùng endpoint và luồng nghiệp vụ, sau đó dùng profiler trong môi trường phù hợp để tìm phương thức tốn CPU. Thread dump giúp định hướng nhưng không thay thế profiling.
+**Application CPU saturation:** JVM CPU climbs high while many `RUNNABLE` threads show matching stack traces in a compute path; access logs show elevated latency on specific endpoints. Isolate those endpoints and flows, then profile in an appropriate environment to find hot methods. Thread dumps point toward the region without replacing a profiler.
 
-**Chờ database:** số thread bận tăng, nhiều stack trace dừng ở thao tác lấy connection hoặc thực thi truy vấn; số connection đang dùng chạm giới hạn. Đối chiếu thời gian chờ pool, slow query, lock và tải database. Nếu chỉ tăng kích thước pool ứng dụng, database có thể nhận thêm truy vấn đồng thời và chậm hơn.
+**Database waiting:** busy threads rise while stack traces stall acquiring connections or running queries; active DB connections hit caps. Correlate pool wait times, slow queries, database locks, and DB load. Enlarging the app pool alone may send even more concurrent queries into an overloaded database.
 
-**GC gây gián đoạn:** JMX cho thấy thời gian GC tăng hoặc heap thường xuyên sát ngưỡng; access log xuất hiện các đợt latency tăng cùng thời điểm. Đối chiếu GC log để phân biệt pause dài, allocation pressure và rò rỉ bộ nhớ. Thread dump đơn lẻ không đủ để kết luận nguyên nhân là GC.
+**GC interference:** JMX shows rising GC time or heap hovering near capacity; access logs show periodic latency spikes across endpoints at the exact same timestamps. Inspect GC logs to separate long pauses, allocation pressure, and memory leaks. A thread dump alone cannot establish GC as the root cause.
 
-Khi phân tích access log, nhóm theo endpoint, status và khoảng thời gian xử lý. Không chỉ nhìn giá trị trung bình: một số ít request rất chậm có thể bị che khuất bởi nhiều request nhanh. Nếu pipeline log hỗ trợ, tính percentile như p50, p95 và p99 theo từng endpoint và theo cửa sổ thời gian. Khi dùng JMX, tính tốc độ tăng của counter theo cùng cửa sổ; khi dùng thread dump, so sánh stack trace giữa các snapshot.
+When analyzing access logs, group by endpoint, status code, and latency buckets. Avoid relying solely on averages: a handful of very slow requests hide behind fast ones. Where log pipelines support it, compute p50, p95, and p99 per endpoint and window. For JMX counters, compute rates over matching windows; for thread dumps, compare stack progression across snapshots.
 
-## 7. Quy trình thực hành có kiểm soát
+## 7. Controlled Lab Procedure
 
-Có thể thực hành trên một Tomcat thử nghiệm với một ứng dụng không chứa dữ liệu thật:
+Practice on a test Tomcat instance running non-production data:
 
-1. Bật AccessLogValve với pattern có **%I**, **%D** và đường dẫn **%U**; gửi một request kiểm tra và xác nhận file log có dòng mới.
-2. Kết nối JConsole local, tìm MBean ThreadPool và GlobalRequestProcessor của connector đang phục vụ ứng dụng. Ghi lại currentThreadsBusy, maxThreads, requestCount và errorCount.
-3. Dùng công cụ tạo tải đã được cài đặt trong môi trường thử nghiệm, bắt đầu với concurrency thấp rồi tăng dần trong giới hạn an toàn. Ghi lại chính xác thời điểm bắt đầu và kết thúc.
-4. Trong khi tải ổn định, lấy JMX theo chu kỳ và chụp ba thread dump cách nhau 10 giây. Không chụp liên tục trong thời gian dài.
-5. Đọc access log sau khi request hoàn tất, lọc các dòng có thời gian xử lý cao, đối chiếu tên thread và request ID nếu có.
-6. Tìm các thread lặp lại cùng stack trace, kiểm tra trạng thái khóa, pool database và lời gọi mạng. Ghi lại giả thuyết cùng bằng chứng hỗ trợ hoặc bác bỏ.
-7. Dừng tải, kiểm tra thread pool có trở về baseline không, lưu log và dump vào vị trí có quyền truy cập hạn chế, rồi xóa dữ liệu thử nghiệm theo chính sách lưu giữ.
+1. Enable `AccessLogValve` with `%I`, `%D`, and `%U`; send a test request and confirm the log line appears.
+2. Attach local JConsole and locate `ThreadPool` and `GlobalRequestProcessor` MBeans for the serving connector. Record `currentThreadsBusy`, `maxThreads`, `requestCount`, and `errorCount`.
+3. Use a test load generator at low concurrency first, ramping cautiously within safe limits. Record exact start and end timestamps.
+4. During steady load, sample JMX periodically and capture three thread dumps spaced 10 seconds apart. Avoid capturing dumps continuously for long durations.
+5. Inspect access logs once requests finish, filter high-duration entries, and match thread names and request IDs if present.
+6. Look for repeating stack traces across threads, checking lock ownership, DB pools, and network calls. Document hypotheses along with supporting or refuting evidence.
+7. Stop load, verify the thread pool returns to baseline, store logs and dumps in access-controlled locations, and purge test data per retention rules.
 
-Không chạy thử tải trên production nếu chưa có kế hoạch, giới hạn tải, cửa sổ thực hiện và người chịu trách nhiệm. Trong production, ưu tiên thu thập thụ động khi có sự cố; nếu cần tạo tải tái hiện, dùng môi trường staging có cấu hình gần tương đương.
+Never run ad-hoc load tests against production without an approved plan, load caps, maintenance window, and designated owner. In production incidents, prioritize passive telemetry collection; run load-reproduction tests in staging with matching configurations.
 
-## 8. Sai lầm thường gặp
+## 8. Common Mistakes
 
-- **Chỉ xem một thread dump:** một snapshot không cho biết thread đã mắc kẹt bao lâu. Lấy một chuỗi snapshot có timestamp để quan sát trạng thái lặp lại.
-- **Đọc counter như tốc độ tức thời:** counter JMX thường tích lũy từ lúc khởi động. Tính delta theo thời gian và ghi nhận nếu JVM restart.
-- **Mở JMX không xác thực:** cổng quản trị có thể cho phép truy cập thông tin và thao tác nhạy cảm. Dùng xác thực, TLS, firewall và tunnel hoặc mạng quản trị riêng.
-- **Ghi toàn bộ query string và header nhạy cảm:** access log có thể trở thành nơi lưu token hoặc dữ liệu cá nhân. Chỉ ghi trường thật sự cần cho điều tra.
-- **Tăng maxThreads khi chưa tìm nguyên nhân:** nhiều thread hơn có thể làm tăng số truy vấn đồng thời tới database hoặc dịch vụ ngoài và khiến điểm nghẽn nặng hơn.
-- **Dựa vào access log để tìm request còn treo:** valve thường ghi khi request kết thúc. Dùng JMX và thread dump để thấy tình trạng đang diễn ra.
-- **Không ghép múi giờ và request ID:** log từ nhiều máy có thể không khớp. Đồng bộ thời gian và chuẩn hóa correlation ID từ đầu.
-- **Để log đầy đĩa:** cấu hình xoay file, thời hạn lưu giữ, cảnh báo dung lượng và quyền ghi trước khi bật log chi tiết.
+- **Reading only one thread dump:** a single snapshot cannot show how long threads were stuck. Take a timestamped series to observe persistent patterns.
+- **Treating cumulative counters as instantaneous rates:** JMX counters normally accumulate from startup. Compute time-windowed deltas and account for JVM restarts.
+- **Exposing unauthenticated JMX:** management ports expose sensitive state and operations. Enforce authentication, TLS, firewalls, and SSH tunnels or dedicated management networks.
+- **Logging full query strings and sensitive headers:** access logs can inadvertently store tokens or personal data. Log only fields genuinely needed for diagnostics.
+- **Raising `maxThreads` before finding root cause:** extra threads can amplify concurrent load on databases or external services and worsen bottlenecks.
+- **Looking in access logs for hung requests:** the valve logs upon request completion. Use JMX and thread dumps to see active hangs.
+- **Ignoring timezone and request ID alignment:** logs across hosts will not line up. Synchronize clocks and standardize correlation IDs upfront.
+- **Letting logs fill disks:** configure rotation, retention, disk alerts, and write permissions before enabling detailed logs.
 
-## 9. Checklist thu thập sự cố
+## 9. Incident Collection Checklist
 
-Trước khi kết thúc một lần điều tra, xác nhận đã có:
+Before concluding an investigation, verify you have gathered:
 
-- Access log bao phủ đúng khoảng thời gian, có status, thời gian xử lý và tên thread.
-- Request ID được ghi nhận nếu hệ thống có cơ chế correlation.
-- JMX có ít nhất hai mẫu để tính delta cho counter và có số liệu gauge tại thời điểm tải cao.
-- Ba thread dump trở lên có timestamp, lấy trong cùng giai đoạn sự cố.
-- PID, phiên bản Java/Tomcat, connector, múi giờ và cấu hình giới hạn được ghi lại.
-- Các file được lưu ở vị trí hạn chế quyền truy cập, không lộ bí mật và có thời hạn lưu giữ.
-- Kết luận nêu rõ bằng chứng, giả thuyết còn mở và bước kiểm tra tiếp theo.
+- Access logs covering the exact time window with status codes, durations, and thread names.
+- Request IDs recorded if correlation instrumentation exists.
+- JMX samples including at least two points for counter deltas and gauges during peak load.
+- Three or more timestamped thread dumps taken during the incident window.
+- Recorded PID, Java/Tomcat versions, connector names, timezones, and configured limits.
+- Diagnostic files stored securely with restricted permissions, zero leaked secrets, and clear retention limits.
+- Findings clearly stating collected evidence, open hypotheses, and next verification steps.
 
-Khi báo cáo, mô tả sự cố bằng mốc thời gian và số liệu cụ thể: endpoint nào chậm, status nào tăng, thread pool bận đến mức nào, counter thay đổi ra sao và những stack trace nào lặp lại. Một kết luận tốt chỉ ra bằng chứng nối các hiện tượng với nhau, đồng thời phân biệt điều đã quan sát được với nguyên nhân vẫn cần xác minh.
+When reporting incidents, anchor descriptions with concrete timelines and numbers: which endpoints slowed down, which statuses spiked, how close the thread pool sat to capacity, how counters shifted, and which stack traces repeated. A strong analysis connects observations with evidence while separating verified facts from hypotheses needing further checks.

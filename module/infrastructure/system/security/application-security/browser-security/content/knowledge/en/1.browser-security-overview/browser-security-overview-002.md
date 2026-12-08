@@ -1,113 +1,113 @@
-# Vì sao trình duyệt cần sandbox
+# Why Browsers Need Sandboxing
 
-> **Chương:** Bức tranh tổng thể  
-> **Phạm vi:** Bảo mật ứng dụng web trong trình duyệt — ranh giới giữa hệ điều hành, tiến trình trình duyệt, origin và nội dung nhúng. Đây là nền tảng để hiểu Same-Origin Policy (SOP), CORS, cookie, XSS, CSRF, clickjacking, CSP, Trusted Types và các security header.
+> **Chapter:** The Big Picture  
+> **Scope:** Web application security in the browser — boundaries between the operating system, browser processes, origins, and embedded content. This forms the foundation for understanding Same-Origin Policy (SOP), CORS, cookies, XSS, CSRF, clickjacking, CSP, Trusted Types, and security headers.
 
-## 1. Một trang web thực chất đang được trao quyền gì?
+## 1. What Privileges Is a Web Page Actually Granted?
 
-Khi truy cập một trang web, ta cho phép trình duyệt tải HTML, CSS, JavaScript, hình ảnh và nhiều tài nguyên từ mạng rồi xử lý chúng trên máy của mình. Nội dung ấy có thể đến từ một nhà cung cấp đáng tin cậy, một quảng cáo bên thứ ba, một đường dẫn bị thay thế hoặc một trang do kẻ tấn công kiểm soát. Dù đến từ đâu, trình duyệt vẫn cần **hiển thị trang và thực thi những chức năng web hợp lệ** mà không cho nội dung đó mặc nhiên điều khiển máy tính hoặc đọc dữ liệu của website khác.
+When visiting a web page, we allow the browser to download HTML, CSS, JavaScript, images, and various resources from the network and process them on our machine. That content may come from a trusted provider, a third-party advertisement, a tampered link, or an attacker-controlled page. Regardless of where it comes from, the browser still needs to **render the page and run legitimate web functionality** without letting that content by default control the computer or read data from other websites.
 
-Hãy hình dung một trang giả mạo gửi JavaScript với các ý định sau:
+Imagine a spoofed page sending JavaScript with the following intentions:
 
-- Đọc mọi tệp trong thư mục cá nhân hoặc lấy mật khẩu đang lưu trong hệ điều hành.
-- Truy cập DOM và dữ liệu đăng nhập của một tab ngân hàng đang mở.
-- Âm thầm bật camera, microphone hoặc truy cập vị trí chính xác.
-- Tự điều khiển cửa sổ cha, chuyển hướng trang hay bật hàng loạt cửa sổ quảng cáo.
+- Reading every file in the home directory or stealing passwords stored in the operating system.
+- Accessing the DOM and login data of an open banking tab.
+- Silently turning on the camera, microphone, or accessing precise location.
+- Arbitrarily controlling the parent window, redirecting the page, or opening swarms of ad popups.
 
-Nếu tất cả những việc này đều được phép chỉ vì người dùng mở một URL, web sẽ không thể là nền tảng chạy nội dung từ nhiều bên. **Sandbox** là một phần cốt lõi của lời giải: đặt mã và tài liệu có độ tin cậy thấp vào một môi trường có giới hạn, chỉ cho phép vượt ranh giới thông qua các cơ chế được kiểm soát.
+If all of these were allowed simply because a user opened a URL, the web could not serve as a platform running content from multiple parties. **Sandboxing** is a core part of the solution: placing low-trust code and documents into a restricted environment, allowing boundary crossings only through controlled mechanisms.
 
-Điều quan trọng là có **nhiều ranh giới khác nhau**. Sandbox của tiến trình bảo vệ hệ điều hành; Same-Origin Policy bảo vệ dữ liệu giữa các origin; sandbox của `iframe` giới hạn một tài liệu được nhúng. Chúng bổ sung cho nhau nhưng không thay thế nhau.
+Importantly, there are **multiple distinct boundaries**. The process sandbox protects the operating system; the Same-Origin Policy protects data between origins; the `iframe` sandbox restricts an embedded document. They complement one another, rather than replacing each other.
 
-## 2. Sandbox là gì, và nó đang bảo vệ ai?
+## 2. What Is a Sandbox, and Who Does It Protect?
 
-Trong bảo mật, một *sandbox* là môi trường thực thi được cấp ít quyền hơn môi trường chủ. Nội dung bên trong có thể tính toán, vẽ giao diện và dùng những API được cho phép, nhưng không thể tự ý vượt qua giới hạn để thực hiện thao tác nhạy cảm.
+In security, a *sandbox* is an execution environment granted fewer privileges than the host environment. Content inside it can compute, render UI, and use permitted APIs, but cannot arbitrarily cross boundaries to perform sensitive operations.
 
-Mô hình đe dọa của trình duyệt bắt đầu từ giả định: **nội dung tải qua mạng có thể độc hại, kể cả khi trông giống một website bình thường**. Trình duyệt phải cân bằng hai mục tiêu: chạy đủ chức năng để ứng dụng web hoạt động và hạn chế hậu quả nếu HTML/JavaScript độc hại, hoặc thậm chí một lỗ hổng trong bộ máy xử lý web, được khai thác.
+The browser's threat model starts from the assumption: **content loaded over the network may be malicious, even when it looks like a normal website**. The browser must balance two goals: running enough functionality for web applications to work, and limiting the impact if malicious HTML/JavaScript—or even a vulnerability in the web engine itself—is exploited.
 
-Ví dụ, một bảng tính chạy trong web cần thao tác với ô dữ liệu, vẽ biểu đồ, gửi request đến máy chủ của ứng dụng. Nó không cần quyền đọc toàn bộ ổ đĩa hoặc điều khiển tiến trình khác. Nguyên tắc thiết kế tương ứng là **đặc quyền tối thiểu** (*least privilege*): chỉ cấp quyền thật sự cần và yêu cầu trung gian kiểm tra khi muốn làm việc nhạy cảm.
+For example, a web-based spreadsheet needs to manipulate data cells, draw charts, and send requests to the application's server. It does not need permission to read the entire disk or control other processes. The corresponding design principle is **least privilege**: grant only the permissions truly needed and require a checking intermediary when attempting sensitive operations.
 
-Một số thành phần cũng có khả năng *cách ly* dù không mang tên “sandbox”. Vì vậy, khi đọc tài liệu kỹ thuật, cần hỏi rõ: **đối tượng nào bị cô lập, khỏi tài nguyên nào, bằng ranh giới gì và ai quyết định ngoại lệ?**
+Some components also provide *isolation* even without carrying the name "sandbox." Therefore, when reading technical documentation, ask clearly: **what object is isolated, from which resources, by what boundary, and who decides exceptions?**
 
-## 3. Những ranh giới bảo mật thường gặp trong trình duyệt
+## 3. Common Security Boundaries in the Browser
 
-| Ranh giới | Đối tượng được giới hạn | Ngăn chặn điển hình | Không nên hiểu nhầm là |
+| Boundary | What is restricted | Typical prevention | Should not be misunderstood as |
 | --- | --- | --- | --- |
-| **Sandbox ở mức hệ điều hành/tiến trình** | Tiến trình xử lý nội dung web và những thao tác có đặc quyền | Mã trong renderer trực tiếp truy cập tài nguyên OS tùy ý | Một cơ chế phân quyền giữa mọi tài khoản web |
-| **Same-Origin Policy (SOP)** | Script/tài liệu từ origin này đối với dữ liệu của origin khác | Script ở trang A tự đọc DOM hoặc response được bảo vệ của trang B | Lệnh cấm gửi mọi request hoặc nhúng mọi tài nguyên chéo origin |
-| **Cách ly tiến trình/site (Site Isolation và cơ chế liên quan)** | Nội dung từ các site khác nhau trong bộ nhớ/tiến trình, tùy trình duyệt | Giảm phạm vi ảnh hưởng khi tiến trình xử lý nội dung bị xâm phạm | Cam kết mỗi iframe hay mỗi origin luôn có một tiến trình riêng |
-| **HTML `iframe sandbox`** | Một tài liệu nhúng cụ thể | Script, form, popup, quyền giữ nguyên origin, điều hướng cấp trên… nếu không được cấp | Chế độ bảo vệ tự động áp dụng cho mọi iframe |
-| **Quyền truy cập API và Permissions Policy** | API như camera, microphone, vị trí, tính năng trong iframe | Sử dụng tính năng nhạy cảm ngoài quyền do người dùng hoặc chính sách cho phép | Thay thế sandbox của tiến trình hoặc kiểm tra phân quyền máy chủ |
+| **OS/process-level sandbox** | Processes handling web content and privileged operations | Code inside the renderer directly accessing arbitrary OS resources | An authorization mechanism across all web accounts |
+| **Same-Origin Policy (SOP)** | Scripts/documents from one origin relative to data of another origin | A script on page A directly reading the DOM or protected responses of page B | A ban on sending all requests or embedding any cross-origin resources |
+| **Process/site isolation (Site Isolation and related mechanisms)** | Content from different sites in memory/processes, depending on the browser | Reducing blast radius when a content-handling process is compromised | A guarantee that every iframe or every origin always has its own process |
+| **HTML `iframe sandbox`** | A specific embedded document | Scripts, forms, popups, retaining origin, top-level navigation… unless granted | A protection mode automatically applied to every iframe |
+| **API permissions and Permissions Policy** | APIs such as camera, microphone, location, features inside iframes | Using sensitive features beyond permissions granted by the user or policy | A replacement for the process sandbox or server-side authorization checks |
 
-Các lớp này xuất hiện ở các vị trí khác nhau trên đường thực thi của một trang. Một request có thể được gửi qua mạng nhưng JavaScript vẫn không được đọc phản hồi; một iframe có thể chạy script nhưng bị ngăn mở popup; một renderer có thể vẽ giao diện nhưng không được trực tiếp đọc tập tin bất kỳ.
+These layers appear at different points along a page's execution path. A request may be sent over the network while JavaScript is still blocked from reading the response; an iframe may run scripts while being prevented from opening popups; a renderer may draw the UI while being blocked from directly reading arbitrary files.
 
-## 4. Sandbox của tiến trình: vì sao JavaScript không thành chương trình hệ điều hành?
+## 4. Process Sandbox: Why JavaScript Does Not Become an OS Program
 
-Các trình duyệt hiện đại dùng kiến trúc nhiều thành phần/tiến trình với những mức đặc quyền khác nhau. Một mô hình khái niệm thường gặp gồm:
+Modern browsers use a multi-component/multi-process architecture with different privilege levels. A common conceptual model includes:
 
-1. **Thành phần điều phối có quyền cao hơn** quản lý tab, điều hướng, quyền truy cập tài nguyên và những thao tác cần kiểm soát.
-2. **Renderer** phân tích nội dung và chạy JavaScript, bố cục trang, xử lý DOM. Đây là nơi thường xuyên tiếp xúc với dữ liệu web không đáng tin.
-3. **Cơ chế sandbox của hệ điều hành** giới hạn những syscall, tài nguyên và khả năng mà renderer có thể trực tiếp dùng.
-4. **Các kênh giao tiếp được kiểm soát** cho phép renderer yêu cầu những dịch vụ cần thiết. Bên cung cấp dịch vụ phải kiểm tra ngữ cảnh và quyền trước khi đáp ứng.
+1. **Higher-privilege coordinator component** managing tabs, navigation, resource access permissions, and operations requiring control.
+2. **Renderer** parsing content and executing JavaScript, laying out pages, and handling the DOM. This is where untrusted web data is routinely touched.
+3. **OS sandboxing mechanisms** restricting which syscalls, resources, and capabilities the renderer can use directly.
+4. **Controlled communication channels** allowing the renderer to request needed services. The service provider must check context and permissions before fulfilling requests.
 
 ```mermaid
 flowchart TB
-    Web["HTML, CSS, JavaScript từ mạng"] --> R["Renderer: xử lý nội dung không tin cậy"]
-    subgraph Boundary["Ranh giới sandbox của tiến trình"]
+    Web["HTML, CSS, JavaScript from network"] --> R["Renderer: processes untrusted content"]
+    subgraph Boundary["Process sandbox boundary"]
       R
     end
-    R -->|"Yêu cầu qua API/IPC được kiểm soát"| B["Thành phần trình duyệt có đặc quyền cao hơn"]
-    B -->|"Kiểm tra chính sách và quyền"| OS["Tài nguyên hệ điều hành, thiết bị, tệp"]
-    R -. "Không được truy cập OS tùy ý" .-> OS
+    R -->|"Requests via controlled API/IPC"| B["Higher-privilege browser component"]
+    B -->|"Checks policy and permissions"| OS["OS resources, devices, files"]
+    R -. "No arbitrary direct OS access" .-> OS
 ```
 
-Sơ đồ chỉ minh họa nguyên tắc; số lượng tiến trình, tên tiến trình, chính sách sandbox và mức tách biệt thay đổi theo trình duyệt, nền tảng và phiên bản. Không nên giả định mọi tab có đúng một renderer hoặc mọi origin có đúng một tiến trình.
+This diagram illustrates the principle only; process counts, process names, sandbox policies, and separation granularity vary across browsers, platforms, and versions. Do not assume every tab has exactly one renderer or every origin has exactly one process.
 
-**Điểm mấu chốt:** nếu một trang khai thác được lỗi trong mã xử lý nội dung web, mã độc vẫn phải vượt qua sandbox hoặc lạm dụng một giao diện được cấp quyền mới có thể chạm tới tài nguyên hệ điều hành bị bảo vệ. Sandbox giảm phạm vi thiệt hại; nó không bảo đảm mọi lỗi triển khai đều vô hại. Vì thế cập nhật trình duyệt và giảm bề mặt tấn công vẫn cần thiết.
+**The key takeaway:** if a page exploits a bug in web-content processing code, malicious code still has to escape the sandbox or abuse a privileged interface to reach protected OS resources. Sandboxing reduces blast radius; it does not guarantee every implementation bug is harmless. That is why keeping browsers updated and reducing attack surface remain essential.
 
-Site Isolation giải quyết một phần khác của cùng bài toán: cố gắng tách nội dung thuộc các site khác nhau ra khỏi những vùng thực thi/bộ nhớ chung ở nơi được hỗ trợ. Điều này giúp hạn chế hậu quả của lỗi trong renderer và hỗ trợ bảo vệ dữ liệu chéo site. **Sandbox tiến trình** hỏi “renderer có thể làm gì đối với OS?”, còn **cách ly site** hỏi “nội dung từ site khác nhau có thể chia sẻ môi trường thực thi nào?”.
+Site Isolation solves a different part of the same problem: attempting to keep content belonging to different sites out of shared execution/memory regions where supported. This helps limit the impact of renderer bugs and supports protecting cross-site data. The **process sandbox** asks "what can the renderer do to the OS?", whereas **site isolation** asks "what execution environment can content from different sites share?"
 
-## 5. Origin: vì sao hai trang web không được tự đọc dữ liệu của nhau?
+## 5. Origin: Why Two Web Pages Cannot Freely Read Each Other's Data
 
-Sandbox hệ điều hành chưa đủ. Nếu hai trang đều chạy hợp lệ trong trình duyệt nhưng một trang đọc được dữ liệu của trang kia, mật khẩu, email và hồ sơ người dùng vẫn có thể bị lộ mà không cần chạm tới hệ điều hành.
+An OS sandbox is not enough. If two pages both run validly in the browser yet one page reads the other's data, passwords, emails, and user profiles can still leak without touching the operating system.
 
-Trình duyệt dùng khái niệm **origin**, gồm bộ ba **scheme + hostname + port**. Những URL dưới đây minh họa cách xác định:
+The browser uses the concept of an **origin**, consisting of the triple **scheme + hostname + port**. The URLs below illustrate how it is determined:
 
-| URL | Quan hệ với `https://app.example.com/dashboard` | Lý do |
+| URL | Relationship to `https://app.example.com/dashboard` | Reason |
 | --- | --- | --- |
-| `https://app.example.com/profile` | Cùng origin | Cùng scheme, hostname, port hiệu lực |
-| `http://app.example.com/` | Khác origin | Khác scheme |
-| `https://api.example.com/` | Khác origin | Khác hostname |
-| `https://app.example.com:8443/` | Khác origin | Khác port |
+| `https://app.example.com/profile` | Same origin | Same scheme, hostname, effective port |
+| `http://app.example.com/` | Cross origin | Different scheme |
+| `https://api.example.com/` | Cross origin | Different hostname |
+| `https://app.example.com:8443/` | Cross origin | Different port |
 
-Port mặc định của HTTPS là `443`; viết hoặc không viết `:443` không làm thay đổi origin. **Site** là một khái niệm khác với origin, thường dựa trên scheme và tên miền có thể đăng ký (*registrable domain*). Chẳng hạn `https://app.example.com` và `https://api.example.com` khác origin nhưng có thể cùng site. Phân biệt này quan trọng khi học về cookie `SameSite` và cách ly site.
+The default port for HTTPS is `443`; writing `:443` or omitting it does not change the origin. **Site** is a different concept from origin, typically based on scheme and *registrable domain*. For instance, `https://app.example.com` and `https://api.example.com` are cross-origin yet can be same-site. This distinction matters when studying `SameSite` cookies and site isolation.
 
-### Same-Origin Policy cho phép và ngăn điều gì?
+### What Does Same-Origin Policy Allow and Prevent?
 
-Giả sử người dùng đang đăng nhập tại `https://bank.example.com`. Khi họ mở `https://news.example.net`:
+Suppose a user is logged into `https://bank.example.com`. When they open `https://news.example.net`:
 
-- JavaScript của trang tin **không thể trực tiếp đọc** DOM, biến JavaScript hoặc các phản hồi được bảo vệ của tab ngân hàng chỉ vì hai tab cùng mở trong một trình duyệt.
-- Trình duyệt vẫn có thể **gửi một số request chéo origin** hoặc tải một số tài nguyên nhúng, tùy loại request, chính sách và các biện pháp phòng vệ khác. Việc gửi request khác với việc cho script đọc nội dung phản hồi.
-- Nếu hai tài liệu thật sự cần trao đổi dữ liệu, chúng có thể dùng cơ chế được thiết kế cho giao tiếp chéo origin như `postMessage`, đi kèm kiểm tra origin, nguồn gửi và cấu trúc dữ liệu.
+- JavaScript on the news site **cannot directly read** the DOM, JavaScript variables, or protected responses of the banking tab merely because both tabs are open in the same browser.
+- The browser can still **send certain cross-origin requests** or load certain embedded resources, depending on request type, policy, and other defenses. Sending a request is different from letting scripts read the response body.
+- If two documents genuinely need to exchange data, they can use a mechanism designed for cross-origin communication such as `postMessage`, accompanied by checks on origin, source, and data structure.
 
-Ví dụ, script trong `https://app.example.com` thử gọi API tại `https://api.example.com`:
+For example, a script on `https://app.example.com` tries to call an API at `https://api.example.com`:
 
 ```js
 fetch("https://api.example.com/account")
   .then((response) => response.json())
   .then((data) => console.log(data))
-  .catch((error) => console.error("Không đọc được response:", error));
+  .catch((error) => console.error("Unable to read response:", error));
 ```
 
-Đây là request **chéo origin**. Theo cơ chế CORS, máy chủ API phải trả về header phù hợp, ví dụ `Access-Control-Allow-Origin: https://app.example.com`, để trình duyệt cho JavaScript của `app.example.com` đọc phản hồi. Tùy phương thức/header, trình duyệt có thể gửi thêm request kiểm tra trước (*preflight*). Với request mang credentials, còn có các điều kiện CORS riêng về credentials và origin được phép.
+This is a **cross-origin** request. Under CORS, the API server must return an appropriate header, such as `Access-Control-Allow-Origin: https://app.example.com`, for the browser to let `app.example.com`'s JavaScript read the response. Depending on the method/headers, the browser may send an extra *preflight* check request first. For requests carrying credentials, there are additional CORS conditions regarding credentials and allowed origins.
 
-CORS là chính sách **chia sẻ dữ liệu cho script trong trình duyệt**, không phải hệ thống xác thực người dùng. API vẫn phải kiểm tra phiên đăng nhập, quyền truy cập từng tài nguyên và dữ liệu đầu vào. Việc thấy lỗi CORS cũng không chứng minh request chưa từng rời trình duyệt; cần xem loại request và Network panel để đánh giá.
+CORS is a policy for **sharing data with scripts in the browser**, not a user authentication system. The API must still verify the login session, per-resource access permissions, and input data. Seeing a CORS error also does not prove the request never left the browser; you need to inspect the request type and the Network panel to evaluate it.
 
-### Giao tiếp chéo origin có chủ đích
+### Intentional Cross-Origin Communication
 
-Một ứng dụng có thể nhúng widget của đối tác rồi trao đổi thông điệp qua `postMessage`. Ví dụ sau **giả định iframe giữ origin thực của đối tác** (không bị chuyển thành origin mờ/opaque bởi `sandbox`):
+An application can embed a partner widget and exchange messages via `postMessage`. The following example **assumes the iframe retains the partner's real origin** (not turned into an opaque origin by `sandbox`):
 
 ```html
-<iframe id="partner" src="https://widget.partner.example.com/" title="Widget đối tác"></iframe>
+<iframe id="partner" src="https://widget.partner.example.com/" title="Partner widget"></iframe>
 <script>
   const frame = document.querySelector("#partner");
   const partnerOrigin = "https://widget.partner.example.com";
@@ -121,55 +121,55 @@ Một ứng dụng có thể nhúng widget của đối tác rồi trao đổi t
     if (event.source !== frame.contentWindow) return;
     if (!event.data || event.data.type !== "PONG") return;
 
-    console.log("Đã nhận phản hồi hợp lệ từ widget");
+    console.log("Received valid response from widget");
   });
 </script>
 ```
 
-Phía widget cũng cần kiểm tra `event.origin` trước khi xử lý. `targetOrigin` phải là origin dự kiến, không dùng `"*"` khi gửi dữ liệu nhạy cảm. Kiểm tra `event.source` giúp ràng buộc nguồn gửi với iframe mong đợi, nhưng không thay thế xác thực và kiểm tra cấu trúc nội dung thông điệp.
+The widget side must also verify `event.origin` before processing. `targetOrigin` must be the expected origin; never use `"*"` when sending sensitive data. Checking `event.source` helps bind the sender to the expected iframe, though it does not replace authentication and message payload validation.
 
-## 6. `iframe sandbox`: thu hẹp quyền cho một tài liệu được nhúng
+## 6. `iframe sandbox`: Narrowing Permissions for an Embedded Document
 
-`iframe` cho phép trang A hiển thị tài liệu B bên trong giao diện của mình. Một iframe thông thường **không tự động có bộ quyền hạn chế giống như khi thêm thuộc tính `sandbox`**. SOP vẫn hoạt động đối với iframe chéo origin, nhưng trang nhúng có thể thực hiện nhiều hành vi được trình duyệt hỗ trợ trong ngữ cảnh của nó.
+An `iframe` allows page A to display document B inside its UI. A regular iframe **does not automatically have the same restricted permission set as when the `sandbox` attribute is added**. SOP still applies to cross-origin iframes, but the embedded page can perform many browser-supported actions within its own context.
 
-Thuộc tính `sandbox` áp thêm tập hạn chế cho tài liệu được nhúng:
+The `sandbox` attribute applies an extra set of restrictions to the embedded document:
 
 ```html
 <iframe
   src="https://widget.partner.example.com/"
-  title="Nội dung bên thứ ba"
+  title="Third-party content"
   sandbox
 ></iframe>
 ```
 
-Với `sandbox` rỗng, các khả năng như chạy script, gửi form, mở popup và điều hướng trang cấp trên bị hạn chế theo các *sandbox flags* tương ứng. Nội dung cũng được đặt trong một **opaque origin** riêng trừ khi được cấp `allow-same-origin`. Opaque origin không có nghĩa là “origin thật của đối tác nhưng bị đổi tên”; nó có những hệ quả cụ thể đối với truy cập cùng origin, lưu trữ và thông điệp.
+With an empty `sandbox`, capabilities such as running scripts, submitting forms, opening popups, and navigating the top-level page are restricted according to the corresponding *sandbox flags*. The content is also placed into a separate **opaque origin** unless `allow-same-origin` is granted. An opaque origin does not mean "the partner's real origin renamed"; it has concrete consequences for same-origin access, storage, and messaging.
 
-Ta có thể cấp lại **từng khả năng cần thiết** bằng token:
+We can re-grant **only each needed capability** using tokens:
 
 ```html
-<!-- Cho phép chạy JS, vẫn giữ các hạn chế sandbox khác. -->
+<!-- Allow JS execution while keeping other sandbox restrictions. -->
 <iframe
   src="https://widget.partner.example.com/"
-  title="Widget cần JavaScript"
+  title="Widget requiring JavaScript"
   sandbox="allow-scripts"
 ></iframe>
 ```
 
-| Token | Tác dụng chính khi được thêm vào `sandbox` |
+| Token | Primary effect when added to `sandbox` |
 | --- | --- |
-| `allow-scripts` | Cho phép script thực thi trong iframe |
-| `allow-forms` | Cho phép gửi form |
-| `allow-popups` | Cho phép tạo popup, nhưng popup có thể vẫn kế thừa giới hạn nếu không có quyền phù hợp khác |
-| `allow-same-origin` | Không ép tài liệu vào opaque origin chỉ vì sandbox; quy tắc origin thông thường tiếp tục áp dụng |
-| `allow-top-navigation-by-user-activation` | Cho phép điều hướng top-level trong điều kiện có kích hoạt của người dùng |
+| `allow-scripts` | Allows scripts to execute inside the iframe |
+| `allow-forms` | Allows form submission |
+| `allow-popups` | Allows creating popups, though popups may still inherit restrictions unless other appropriate permissions are granted |
+| `allow-same-origin` | Does not force the document into an opaque origin solely due to sandboxing; normal origin rules continue to apply |
+| `allow-top-navigation-by-user-activation` | Allows top-level navigation conditioned on user activation |
 
-Không cấp token chỉ vì tính năng của iframe “không chạy”. Hãy tìm chính xác quyền cần thiết rồi cấp mức nhỏ nhất. Đặc biệt, **tránh kết hợp `allow-scripts` và `allow-same-origin` cho nội dung iframe cùng origin với trang cha**: tài liệu cùng origin có thể thao tác với phần tử iframe ở trang cha và vô hiệu hóa hiệu quả của sandbox khi tải lại. Đối với nội dung bên thứ ba, vẫn cần đánh giá mức tin cậy trước khi cấp quyền rộng.
+Do not grant tokens just because an iframe feature "doesn't work." Find the exact permission required and grant the minimal set. In particular, **avoid combining `allow-scripts` and `allow-same-origin` for iframe content that shares the parent page's origin**: a same-origin document can manipulate the iframe element in the parent page and effectively bypass the sandbox upon reload. For third-party content, you still need to assess trust level before granting broad permissions.
 
-`sandbox` và thuộc tính `allow` không đồng nghĩa. Ví dụ `allow="camera"` (Permissions Policy) điều phối khả năng sử dụng API camera trong iframe; nó không tự gỡ hạn chế script hoặc origin do `sandbox` đặt ra, và quyền của người dùng vẫn có thể cần được cấp riêng.
+`sandbox` and the `allow` attribute are not synonymous. For example, `allow="camera"` (Permissions Policy) governs the ability to use the camera API inside the iframe; it does not remove script or origin restrictions imposed by `sandbox`, and user permission may still need to be granted separately.
 
-### Thí nghiệm nhỏ: hai iframe, một khác biệt
+### Small Experiment: Two Iframes, One Difference
 
-Lưu đoạn sau vào **một tệp HTML riêng để thử trên môi trường học tập** rồi mở bằng trình duyệt. Cả hai iframe đều hiển thị nút giống nhau; chỉ iframe thứ hai được cấp `allow-scripts`:
+Save the following snippet to **a separate HTML file to test in a learning environment** and open it in a browser. Both iframes display the same button; only the second iframe is granted `allow-scripts`:
 
 ```html
 <!doctype html>
@@ -194,65 +194,65 @@ Lưu đoạn sau vào **một tệp HTML riêng để thử trên môi trường
 </html>
 ```
 
-**Kỳ vọng:** nút thứ nhất không thực thi handler JavaScript; nút thứ hai đổi nội dung iframe thành “Script đã chạy”. Trong DevTools Console, trình duyệt thường báo việc chặn script do sandbox flags. Ví dụ cố ý dùng `srcdoc` và không cấp `allow-same-origin`; không suy ra từ thí nghiệm này rằng iframe thứ hai được phép đọc DOM của trang cha.
+**Expected result:** the first button does not execute the JavaScript handler; the second button changes the iframe content to "Script đã chạy". In the DevTools Console, the browser typically reports script execution being blocked due to sandbox flags. The example intentionally uses `srcdoc` and omits `allow-same-origin`; do not conclude from this experiment that the second iframe is allowed to read the parent page's DOM.
 
-Khi nhúng tài liệu thật, cần cân nhắc nguồn nội dung và chính sách của ứng dụng. Không dùng sandbox của iframe để xem trực tiếp nội dung có thể gây hại cho máy chủ hoặc các tài khoản thật; thử nghiệm trên chỉ kiểm tra một giới hạn của trình duyệt.
+When embedding real documents, evaluate the content source and application policy. Do not use an iframe sandbox to directly view content that could harm servers or real accounts; the test above only checks a single browser boundary.
 
-## 7. Sandbox không thay thế các lớp phòng vệ ứng dụng
+## 7. Sandboxing Does Not Replace Application Defense Layers
 
-Một sandbox hoạt động đúng vẫn không ngăn mọi cuộc tấn công web. Từng lớp bảo mật cần giải quyết đúng loại rủi ro của mình.
+A properly functioning sandbox still does not stop all web attacks. Each security layer must address its own class of risk.
 
-| Rủi ro | Vì sao sandbox/SOP chưa giải quyết đủ | Phòng vệ thích hợp ở ứng dụng |
+| Risk | Why sandbox/SOP alone is insufficient | Appropriate application-level defenses |
 | --- | --- | --- |
-| **XSS** | Script do kẻ tấn công chèn vào **chính origin của ứng dụng** có thể chạy với quyền web của origin đó; SOP không phân biệt “script tốt” và “script xấu” cùng origin | Escape/encode theo ngữ cảnh, tránh DOM sink nguy hiểm, kiểm soát input, CSP, Trusted Types khi phù hợp |
-| **CSRF** | Trình duyệt có thể gửi một số request chéo origin kèm cookie phù hợp; SOP thường cấm đọc response chứ không mặc định cấm tác động của request | CSRF token, kiểm tra `Origin`/`Referer` khi thích hợp, `SameSite`, tránh thao tác thay đổi trạng thái qua GET |
-| **Clickjacking** | Website của bạn có thể bị bên khác nhúng vào iframe để đánh lừa thao tác; sandbox trên iframe do bạn tạo không quyết định ai được nhúng **trang của bạn** | CSP `frame-ancestors` và, khi cần tương thích, `X-Frame-Options` |
-| **Lộ cookie/session** | Cookie được trình duyệt tự gửi theo phạm vi domain/path và chính sách liên quan; SOP không phải một bộ kiểm soát phiên hoàn chỉnh | Cookie `HttpOnly`, `Secure`, `SameSite`, quản lý phiên và kiểm tra quyền ở server |
-| **Lạm dụng quyền API/phishing** | Trang có thể thuyết phục người dùng cấp quyền hoặc nhập bí mật; sandbox không thể tự xác định ý định người dùng | Chỉ xin quyền khi cần, Permissions Policy, UX rõ ràng, phòng vệ xác thực và nhận thức người dùng |
-| **Khai thác lỗ hổng trình duyệt** | Sandbox có thể có lỗi, hoặc code có thể khai thác dịch vụ trung gian được cấp quyền | Cập nhật trình duyệt, OS, giảm đặc quyền và duy trì nhiều lớp bảo vệ |
+| **XSS** | Scripts injected by an attacker into **the application's own origin** can run with that origin's web privileges; SOP does not distinguish "good scripts" from "bad scripts" in the same origin | Context-aware escaping/encoding, avoiding dangerous DOM sinks, input controls, CSP, Trusted Types when appropriate |
+| **CSRF** | The browser can send certain cross-origin requests with matching cookies; SOP generally blocks reading responses rather than blocking request side effects by default | CSRF tokens, `Origin`/`Referer` checks where appropriate, `SameSite`, avoiding state-changing operations via GET |
+| **Clickjacking** | Your website can be embedded by another party inside an iframe to deceive user clicks; a sandbox on an iframe you create does not decide who may embed **your page** | CSP `frame-ancestors` and, when compatibility requires, `X-Frame-Options` |
+| **Cookie/session exposure** | Cookies are automatically sent by the browser according to domain/path scope and related policies; SOP is not a complete session-control suite | `HttpOnly`, `Secure`, `SameSite` cookies, server-side session management and permission checks |
+| **API permission abuse / phishing** | A page can persuade users to grant permissions or enter secrets; a sandbox cannot determine user intent on its own | Request permissions only when needed, Permissions Policy, clear UX, authentication defenses, and user awareness |
+| **Browser vulnerability exploitation** | Sandboxes can have bugs, or code can exploit a privileged intermediary service | Keep browsers and OS updated, reduce privileges, and maintain defense in depth |
 
-Ví dụ một server có endpoint chuyển tiền nhận `POST` cùng cookie phiên. Trang ngoài có thể không đọc được response vì SOP/CORS, nhưng điều đó **không tự động chứng minh** request chuyển tiền không được gửi hoặc xử lý. Server phải xác thực ý định thay đổi trạng thái bằng CSRF protection và kiểm tra quyền. Ngược lại, nếu trang ứng dụng bị XSS, mã độc có thể gọi những API cùng origin bằng quyền của phiên người dùng; sandbox OS vẫn hoạt động nhưng dữ liệu ứng dụng vẫn có nguy cơ bị lạm dụng.
+For example, a server has a money-transfer endpoint accepting a `POST` along with a session cookie. An external page may be unable to read the response due to SOP/CORS, but that **does not automatically prove** the transfer request was not sent or processed. The server must verify state-changing intent with CSRF protection and check authorization. Conversely, if an application page suffers from XSS, malicious code can call same-origin APIs with the user's session privileges; the OS sandbox still works, yet application data remains at risk of abuse.
 
-Về clickjacking, phản hồi của trang cần chống bị nhúng có thể khai báo:
+Regarding clickjacking, the response of a page that needs to prevent embedding can declare:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Header này nói với trình duyệt rằng tài liệu không được đặt trong khung của trang khác. Nó khác bản chất với `iframe sandbox`, vốn do trang **đang nhúng** khai báo cho tài liệu con. `X-Frame-Options: DENY` là một header truyền thống có tác dụng tương tự trong phạm vi hỗ trợ của nó.
+This header tells the browser that the document must not be placed inside another page's frame. It differs fundamentally from `iframe sandbox`, which is declared by the **embedding** page for the child document. `X-Frame-Options: DENY` is a traditional header with a similar effect within its supported scope.
 
-## 8. Đọc lỗi trình duyệt để xác định đúng ranh giới
+## 8. Reading Browser Errors to Identify the Right Boundary
 
-Khi một tính năng không hoạt động, đừng gộp mọi lỗi thành “bị sandbox chặn”. Mỗi tín hiệu chỉ về một lớp khác nhau:
+When a feature does not work, do not lump every error together as "blocked by sandbox." Each signal points to a different layer:
 
-| Quan sát trong DevTools | Thường liên quan đến | Hướng điều tra |
+| Observation in DevTools | Typically relates to | Investigation direction |
 | --- | --- | --- |
-| “Blocked a frame with origin … from accessing a cross-origin frame” hoặc `SecurityError` khi truy cập `contentDocument` | SOP | Kiểm tra scheme/host/port, thiết kế `postMessage` nếu cần giao tiếp |
-| “Blocked script execution … sandboxed … 'allow-scripts' …” | HTML iframe sandbox | Kiểm tra token `sandbox` và nhu cầu thật sự của script |
-| “Blocked by CORS policy” | Chính sách đọc phản hồi chéo origin, đôi khi có preflight | Xem Network panel, request/response headers và cấu hình CORS phía server |
-| `getUserMedia()` bị từ chối | Quyền người dùng, secure context, Permissions Policy hoặc điều kiện API | Kiểm tra HTTPS, quyền trình duyệt, `allow` trong iframe và API cụ thể |
-| Trang từ chối hiển thị trong iframe do `frame-ancestors` | Chính sách của trang **bị nhúng** | Kiểm tra CSP response của trang đó; không cố “sửa” bằng cách nới iframe sandbox |
+| “Blocked a frame with origin … from accessing a cross-origin frame” or `SecurityError` when accessing `contentDocument` | SOP | Check scheme/host/port; design `postMessage` if communication is needed |
+| “Blocked script execution … sandboxed … 'allow-scripts' …” | HTML iframe sandbox | Check `sandbox` tokens and actual script requirements |
+| “Blocked by CORS policy” | Cross-origin response-reading policy, sometimes with preflight | Inspect Network panel, request/response headers, and server-side CORS configuration |
+| `getUserMedia()` denied | User permission, secure context, Permissions Policy, or API requirements | Check HTTPS, browser permissions, iframe `allow`, and the specific API |
+| Page refused to render in iframe due to `frame-ancestors` | Policy of the **embedded** page | Inspect that page's CSP response; do not try to "fix" it by loosening iframe sandbox |
 
-Thông báo cụ thể có thể khác theo engine và phiên bản. Để chẩn đoán đúng, hãy ghi lại origin của trang cha và iframe, các thuộc tính iframe, request/response headers, trạng thái quyền API và thông báo Console. Không nên bật CORS quá rộng, bỏ `sandbox` hoặc tắt bảo vệ của trình duyệt chỉ để làm biến mất lỗi.
+Exact messages vary across engines and versions. To diagnose accurately, record the parent and iframe origins, iframe attributes, request/response headers, API permission status, and Console messages. Do not enable overly broad CORS, remove `sandbox`, or disable browser protections just to make errors disappear.
 
-## 9. Cách suy luận khi thiết kế một tính năng web
+## 9. How to Reason When Designing a Web Feature
 
-Giả sử một sàn thương mại điện tử muốn đưa widget đánh giá sản phẩm của đối tác vào trang mua hàng:
+Suppose an e-commerce platform wants to put a partner's product review widget on its checkout/product page:
 
-1. **Xác định dữ liệu và độ tin cậy.** Widget là mã của bên thứ ba; dữ liệu tài khoản, giỏ hàng và token của ứng dụng chủ phải có ranh giới rõ ràng.
-2. **Xác định quyền tối thiểu.** Nếu widget chỉ cần hiển thị nội dung, có thể không cần JavaScript, popup, form hoặc quyền truy cập thiết bị. Nếu phải chạy script, cân nhắc `sandbox="allow-scripts"` và kiểm tra tính năng thực tế.
-3. **Xác định kênh trao đổi.** Nếu widget cần nhận mã sản phẩm từ trang cha, có thể truyền dữ liệu tối thiểu qua `postMessage`; nếu frame mang opaque origin, thiết kế giao thức xác thực cẩn thận vì `event.origin` có thể là `"null"`, không phải origin thật để đối chiếu một cách an toàn.
-4. **Bảo vệ phía máy chủ.** API của ứng dụng chủ cần kiểm tra phiên, quyền, CSRF protection và CORS phù hợp; không mặc định tin request chỉ vì nó đến từ trình duyệt.
-5. **Kiểm thử các trường hợp thất bại.** Thử widget lỗi, popup bị từ chối, truy cập DOM chéo origin, request chéo origin, người dùng từ chối quyền API và điều hướng bất thường.
+1. **Identify data and trust levels.** The widget is third-party code; account data, shopping cart, and host-application tokens must have clear boundaries.
+2. **Determine least privilege.** If the widget only needs to display content, it may not need JavaScript, popups, forms, or device permissions. If scripts must run, consider `sandbox="allow-scripts"` and test actual functionality.
+3. **Define the communication channel.** If the widget needs to receive a product ID from the parent page, pass minimal data via `postMessage`; if the frame has an opaque origin, design the verification protocol carefully because `event.origin` may be `"null"`, not a real origin to compare safely.
+4. **Protect the server side.** Host-application APIs must check session, authorization, CSRF protection, and proper CORS; never trust a request by default just because it came from a browser.
+5. **Test failure cases.** Test widget errors, denied popups, cross-origin DOM access, cross-origin requests, user denial of API permissions, and unexpected navigation.
 
-Quyết định cấp quyền cho một iframe phải dựa trên chức năng cụ thể và nguồn nội dung. Nếu cùng một tính năng có thể hoạt động với một tập quyền nhỏ hơn, tập quyền nhỏ hơn thường giúp giảm thiệt hại khi nội dung bị thay thế hoặc bị khai thác.
+Deciding which permissions to grant an iframe must be based on specific functionality and content source. If the same feature can work with a smaller permission set, the smaller set generally reduces damage when content is replaced or exploited.
 
-## 10. Ghi nhớ mô hình nhiều lớp
+## 10. Remembering the Layered Model
 
-- **Sandbox tiến trình** hạn chế khả năng mã xử lý web tác động trực tiếp tới hệ điều hành và tài nguyên có đặc quyền.
-- **Origin + SOP** hạn chế việc nội dung của một origin đọc dữ liệu được bảo vệ ở origin khác; **CORS** là cơ chế server cho phép chia sẻ một số phản hồi chéo origin với script.
-- **Site Isolation** và các hình thức phân tách nội dung giảm phạm vi ảnh hưởng giữa những site, nhưng cách thực thi không đồng nhất ở mọi trình duyệt.
-- **`iframe sandbox`** thu hẹp quyền của một tài liệu con; chỉ mở những token cần thiết, đặc biệt thận trọng với `allow-scripts` kết hợp `allow-same-origin`.
-- **Cookie, quyền API và phòng vệ ứng dụng** xử lý những rủi ro mà sandbox không thể tự giải quyết: XSS, CSRF, clickjacking, lạm dụng phiên và lừa người dùng cấp quyền.
+- **Process sandboxing** limits the ability of web-processing code to directly affect the operating system and privileged resources.
+- **Origin + SOP** limits content of one origin from reading protected data in another origin; **CORS** is the server mechanism for allowing cross-origin response sharing with scripts.
+- **Site Isolation** and content separation mechanisms reduce blast radius across sites, though enforcement is not uniform across all browsers.
+- **`iframe sandbox`** narrows the privileges of a child document; enable only needed tokens, and be especially cautious with combining `allow-scripts` and `allow-same-origin`.
+- **Cookies, API permissions, and application defenses** address risks that sandboxing cannot solve on its own: XSS, CSRF, clickjacking, session abuse, and tricking users into granting permissions.
 
-Một câu hỏi hữu ích mỗi khi gặp rủi ro bảo mật trong trình duyệt là: **“Ai đang muốn vượt qua ranh giới nào, và cơ chế nào thực sự có trách nhiệm kiểm soát bước vượt ranh giới đó?”** Trả lời được câu hỏi này sẽ giúp chọn chính xác SOP, CORS, CSP, Trusted Types, security headers, token chống CSRF hay `iframe sandbox` trong những bài tiếp theo.
+A useful question whenever encountering a browser security risk is: **“Who is trying to cross which boundary, and which mechanism is actually responsible for controlling that boundary crossing?”** Answering this question will help you choose SOP, CORS, CSP, Trusted Types, security headers, CSRF tokens, or `iframe sandbox` accurately in the upcoming lessons.

@@ -1,44 +1,44 @@
-# Kiểm thử thứ tự nhiều aspect và lời gọi lồng nhau
+# Testing Multi-Aspect Ordering and Nested Calls
 
-## 1. Vì sao kiểm thử thứ tự là cần thiết?
+## 1. Why is ordering testing necessary?
 
-Trong **Aspect-Oriented Programming (AOP)**, một thao tác nghiệp vụ có thể đồng thời thuộc pointcut của nhiều aspect: phân quyền, transaction, ghi audit, đo hiệu năng, retry hoặc quản lý ngữ cảnh. Mỗi advice có thể chạy trước, sau hay bao quanh lời gọi. Khi một phương thức còn gọi tiếp một phương thức khác cũng được instrument, quá trình thực thi tạo thành **nhiều lớp aspect lồng nhau**.
+In **Aspect-Oriented Programming (AOP)**, a single business operation can simultaneously match the pointcuts of multiple aspects: authorization, transaction, audit logging, performance measurement, retry, or context management. Each advice can run before, after, or around the call. When a method calls another instrumented method, execution forms **multiple nested layers of aspects**.
 
-Thứ tự không chỉ làm thay đổi log. Nó quyết định liệu kiểm tra quyền có xảy ra trước side effect, retry có tạo một transaction mới trên mỗi attempt hay không, metric có đo cả overhead của các advice khác, và liệu cleanup vẫn thực thi đúng khi có ngoại lệ. Một chương trình có thể trả kết quả nghiệp vụ đúng nhưng thứ tự aspect sai, gây lỗi khó phát hiện.
+Ordering does not just change log lines. It determines whether authorization checks happen before side effects, whether retry creates a fresh transaction per attempt, whether metrics include overhead from other advice, and whether cleanup still executes properly on exceptions. A program can return the right business result yet still have wrong aspect ordering, causing hard-to-detect bugs.
 
-Bài này cung cấp phương pháp **kiểm thử cụ thể** thay vì chỉ giải thích lý thuyết:
+This lesson provides **concrete testing methods** rather than mere theory:
 
-- Phân biệt thứ tự **entry**, **body** và **exit**, đặc biệt với `around`.
-- Xác định quan hệ ưu tiên của các aspect bằng một khai báo rõ ràng.
-- Xây dựng event trace để chứng minh cấu trúc `outer() -> inner()`.
-- Test cả nhánh trả về bình thường và nhánh ném ngoại lệ.
-- Phân biệt **join point khác nhau**, **aspect khác nhau** và **lời gọi trùng do cấu hình sai**.
-- Kiểm tra khác biệt giữa weaving tại execution join point và interception chỉ qua proxy.
-- Mở rộng sang recursion, retry, short-circuit, các tác vụ bất đồng bộ và concurrent.
-- Viết kiểm thử Java 17 bằng **AspectJ code-style**, biên dịch/weave/chạy được với output đã xác minh.
+- Distinguish **entry**, **body**, and **exit** ordering, especially with `around`.
+- Define aspect priority relationships using an explicit declaration.
+- Build event traces proving the `outer() -> inner()` structure.
+- Test both normal return and exception-throwing paths.
+- Distinguish **different join points**, **different aspects**, and **duplicate calls from misconfiguration**.
+- Test the difference between execution-join-point weaving and proxy-only interception.
+- Extend to recursion, retry, short-circuiting, asynchronous tasks, and concurrency.
+- Write Java 17 tests using **code-style AspectJ**, compilable, weavable, and runnable with verified output.
 
-Nội dung tập trung vào kiến thức AOP nói chung. AspectJ được dùng làm công cụ minh họa có weaving thực, không ngầm áp đặt các quy tắc của nó cho mọi công cụ AOP khác.
+The focus is general AOP knowledge. AspectJ serves as an illustrative tool with real weaving, without implicitly imposing its rules on all other AOP tools.
 
-## 2. Từ pointcut đến chuỗi thực thi
+## 2. From pointcuts to execution chains
 
-Những thành phần cần biết:
+Key elements to know:
 
-| Thành phần | Vai trò khi kiểm thử |
+| Element | Role in testing |
 |---|---|
-| **Join point** | Điểm thực thi có thể bị chặn; ví dụ việc thực thi `Business.outer(String)` |
-| **Pointcut** | Quy tắc chọn một hay nhiều join point |
-| **Advice** | Hành vi bổ sung chạy tại join point đã chọn |
-| **Aspect** | Đơn vị chứa pointcut, advice và state liên quan |
-| **Precedence** | Quan hệ ưu tiên khi nhiều aspect cùng áp dụng |
-| **Proceed** | Hành động gọi tiếp đoạn thực thi mà `around` bao quanh |
-| **Weaving** | Tích hợp advice vào bytecode để nó thật sự thực thi |
-| **Nested invocation** | Một method tạo join point mới trong body của method đang được chặn |
+| **Join point** | An interceptable execution point; e.g., execution of `Business.outer(String)` |
+| **Pointcut** | Rule selecting one or more join points |
+| **Advice** | Additional behavior running at selected join points |
+| **Aspect** | Unit containing pointcuts, advice, and related state |
+| **Precedence** | Priority relationship when multiple aspects apply together |
+| **Proceed** | Action continuing to the execution wrapped by `around` |
+| **Weaving** | Integrating advice into bytecode so it actually runs |
+| **Nested invocation** | A method creating a new join point inside the body of an already-intercepted method |
 
-Cần kiểm tra **hai điều khác nhau**: (1) pointcut chọn đúng method; (2) lời gọi thật thực sự đi qua advice đúng thứ tự. Một kiểm thử chỉ dùng reflection để khẳng định pointcut match không thay thế integration test trên bytecode đã weave.
+Two **different things** must be checked: (1) the pointcut selects the right methods; (2) real calls actually pass through advice in the right order. A test using only reflection to assert pointcut matching cannot replace integration tests on woven bytecode.
 
-## 3. Mô hình bao lồng của hai around advice
+## 3. Nesting model of two around advice
 
-Giả sử aspect A có precedence cao hơn B, cả hai cùng match execution của method `work()` và đều có cấu trúc:
+Suppose aspect A has higher precedence than B, both match execution of method `work()`, and both have the structure:
 
 ```text
 around:
@@ -49,7 +49,7 @@ around:
         record exit
 ```
 
-Khi đó chuỗi kỳ vọng:
+Then the expected sequence is:
 
 ```text
 A.enter
@@ -59,9 +59,9 @@ B.exit
 A.exit
 ```
 
-Lý do: A nằm **ngoài** B. A vào trước, gọi `proceed` để đi vào B; B gọi `proceed` để đến body. Khi body kết thúc, stack tháo từ trong ra ngoài: B thoát trước A.
+Reason: A wraps **outside** B. A enters first and calls `proceed` to enter B; B calls `proceed` to reach the body. When the body finishes, the stack unwinds from inside out: B exits before A.
 
-Sơ đồ:
+Diagram:
 
 ```text
 caller
@@ -70,9 +70,9 @@ caller
             └─ target method
 ```
 
-Vì vậy, diễn đạt “aspect ưu tiên cao chạy trước” chỉ chính xác cho phần **đi vào**; không có nghĩa toàn bộ phần sau `proceed()` của nó phải chạy trước phần sau `proceed()` của aspect ít ưu tiên hơn.
+Hence, phrasing "the higher-precedence aspect runs first" is accurate only for **entry**; it does not mean everything after `proceed()` runs before the lower-precedence aspect's post-`proceed()` code.
 
-Với exception, `finally` vẫn chạy:
+On exception, `finally` still executes:
 
 ```text
 A.enter
@@ -83,11 +83,11 @@ A.exit
 caller catches error
 ```
 
-Nếu advice ghi audit hoặc trả lại lock/scope trong `finally`, test thứ tự **exit** quan trọng không kém thứ tự **entry**.
+If advice writes audit logs or releases locks/scopes in `finally`, testing **exit** ordering is just as important as **entry** ordering.
 
-## 4. Lồng nhiều join point: outer gọi inner
+## 4. Nesting multiple join points: outer calls inner
 
-Giả sử `outer()` gọi `inner()`; **cả hai đều thuộc pointcut của A và B**. Chuỗi phải tạo thêm một cặp advice lồng bên trong body của outer:
+Suppose `outer()` calls `inner()`; **both match the pointcuts of A and B**. The sequence must produce another nested pair of advice inside outer's body:
 
 ```text
 A.enter outer
@@ -103,22 +103,22 @@ B.exit outer
 A.exit outer
 ```
 
-Đây là **hai execution join point khác nhau**, nên có hai lượt kích hoạt advice. Đừng kết luận advice bị chạy “hai lần sai” chỉ vì log chứa hai event cùng tên aspect.
+These are **two distinct execution join points**, producing two advice activations. Do not conclude advice ran "twice erroneously" just because logs show two events with the same aspect name.
 
-Ngược lại, nếu chỉ có event cho outer dù pointcut dự kiến chọn cả inner, cần điều tra:
+Conversely, if events appear only for outer even though pointcuts are expected to match inner as well, investigate:
 
-- Pointcut có thực sự match `inner` không?
-- Bytecode chứa **execution của inner** có được weave không?
-- Ứng dụng đang dùng proxy interception thay vì weaving execution?
-- Lời gọi nội bộ đi thẳng vào object gốc, bỏ qua proxy?
-- Method có modifier/overload/annotation khác với điều kiện chọn?
-- Dữ liệu quan sát có bị filter/drop ở collector không?
+- Does the pointcut actually match `inner`?
+- Was the bytecode containing **execution of inner** woven?
+- Is the app using proxy interception instead of execution weaving?
+- Does the internal call go directly to the raw object, bypassing the proxy?
+- Does the method have modifiers/overloads/annotations differing from selection criteria?
+- Was observed data filtered or dropped at the collector?
 
-Điểm mấu chốt: **thứ tự tại một join point** khác với **cấu trúc của những join point lồng nhau**. Bộ kiểm thử phải xác minh cả hai.
+Key takeaway: **ordering at one join point** differs from **the structure of nested join points**. Tests must verify both.
 
-## 5. Khai báo thứ tự rõ ràng
+## 5. Declaring ordering explicitly
 
-Trong ví dụ AspectJ code-style, khai báo:
+In code-style AspectJ, declare:
 
 ```java
 public aspect OrderPolicy {
@@ -126,57 +126,57 @@ public aspect OrderPolicy {
 }
 ```
 
-Điều này đặt `GuardAspect` ưu tiên cao hơn `TraceAspect`. Khi cùng match một method execution, `GuardAspect` là lớp bao phía ngoài `TraceAspect`. Các aspect vẫn cần được weave vào target phù hợp.
+This gives `GuardAspect` higher precedence than `TraceAspect`. When both match a method execution, `GuardAspect` wraps outside `TraceAspect`. Aspects must still be woven into the appropriate targets.
 
-Không nên dựa vào:
+Never rely on:
 
-- Tên file đứng trước theo alphabet.
-- Thứ tự file trong lệnh compiler.
-- Thứ tự import, thứ tự source code hoặc thứ tự load class.
-- Một kết quả vô tình ổn định của phiên bản runtime mà không có hợp đồng thứ tự.
-- Thứ tự callback từ logging backend có queue bất đồng bộ.
+- Alphabetical filenames.
+- File ordering in compiler commands.
+- Import order, source code order, or class-loading order.
+- An accidental stable behavior in one runtime version without an ordering contract.
+- Callback order from an async-queued logging backend.
 
-Nếu công cụ hỗ trợ quan hệ precedence riêng hoặc có precedence theo kế thừa, phải đọc và kiểm chứng semantics của chính cơ chế đó. Không phải mọi công cụ AOP có cú pháp `declare precedence` giống AspectJ.
+If a tool provides its own precedence mechanism or inheritance-based precedence, read and test that exact mechanism's semantics. Not all AOP tools share AspectJ's `declare precedence` syntax.
 
-Trước khi chọn thứ tự, hãy lập ma trận concern. Ví dụ một retry ở ngoài transaction thường có thể tạo transaction riêng cho mỗi attempt; transaction ở ngoài retry có thể giữ attempt sau trong cùng ranh giới đã hỏng. Phân quyền, timeout, audit và metric cần quyết định trước/sau theo yêu cầu nghiệp vụ, không theo sở thích đặt tên class.
+Before picking an order, draw a concern matrix. For instance, retry outside transaction typically creates a fresh transaction per attempt; transaction outside retry may keep subsequent attempts inside an already-broken boundary. Authorization, timeout, audit, and metrics must be ordered before/after per business requirements, not class-naming preferences.
 
-## 6. Thiết kế kiểm thử bằng event trace
+## 6. Designing tests with event traces
 
-Một kiểm thử đáng tin tạo **chuỗi sự kiện dự kiến** rồi assert **bằng nhau toàn bộ**, không chỉ kiểm tra một vài substring.
+Reliable tests build an **expected event sequence** and assert **full equality**, rather than checking a few substrings.
 
-Schema dùng trong test có thể gồm:
+A test schema may include:
 
-- Mã aspect hoặc loại advice: `guard`, `trace`.
-- Giai đoạn: enter, exit, error.
-- Tên semantic operation hoặc signature: outer/inner.
-- Invocation ID và parent ID nếu nhiều lời gọi cùng tên.
-- Thread/task correlation khi test concurrent/async.
+- Aspect ID or advice kind: `guard`, `trace`.
+- Phase: enter, exit, error.
+- Semantic operation name or signature: outer/inner.
+- Invocation ID and parent ID when multiple calls share a name.
+- Thread/task correlation for concurrent/async tests.
 
-Ở demo đơn luồng, string event ngắn là đủ: `guard+outer`, `trace+inner`, `trace-inner`. Ở hệ thống thật, không lấy raw argument để tạo log thử nghiệm, nhất là token/dữ liệu nhạy cảm.
+In single-threaded demos, short event strings suffice: `guard+outer`, `trace+inner`, `trace-inner`. In real systems, never build test logs from raw arguments, especially tokens or sensitive data.
 
-Những assertion quan trọng:
+Key assertions:
 
-1. **Coverage**: có event cho cả outer và inner.
-2. **Precedence**: `guard+` xảy ra trước `trace+` của **cùng** join point.
-3. **LIFO**: `trace-` xảy ra trước `guard-` của **cùng** join point.
-4. **Nested order**: mọi event inner nằm bên trong khoảng thời gian outer đang thực thi.
-5. **Target count**: body của từng method chạy đúng số lần cần thiết.
-6. **Outcome**: giá trị trả về và ngoại lệ không bị advice thay đổi ngoài hợp đồng.
-7. **Negative coverage**: method không thuộc pointcut không phát các event đó.
-8. **Cleanup**: dù exception, mọi scope đã mở vẫn được đóng theo thứ tự.
+1. **Coverage**: events exist for both outer and inner.
+2. **Precedence**: `guard+` happens before `trace+` for the **same** join point.
+3. **LIFO**: `trace-` happens before `guard-` for the **same** join point.
+4. **Nested order**: all inner events fall strictly within outer's active execution window.
+5. **Target count**: each method body executes the exact required number of times.
+6. **Outcome**: return values and exceptions are not altered by advice against contract.
+7. **Negative coverage**: methods outside the pointcut emit none of those events.
+8. **Cleanup**: even on exception, every opened scope closes in order.
 
-Test `equals(expected)` giúp phát hiện cả **thiếu**, **thừa**, **sai tên**, **đảo thứ tự** và **log đôi**.
+Testing `equals(expected)` catches **omissions**, **extras**, **wrong names**, **swapped ordering**, and **duplicate logs**.
 
-## 7. Ví dụ Java 17 + AspectJ chạy được
+## 7. Runnable Java 17 + AspectJ example
 
-Bộ ví dụ gồm bốn file. Kết quả đã được xác minh bằng **AspectJ 1.9.24**, compiler `ajc` với mức ngôn ngữ Java 17.
+The example comprises four files. Output has been verified with **AspectJ 1.9.24**, `ajc` compiler at Java 17 language level.
 
-- `Demo.java`: hai method lồng nhau, recorder và hai assertion thành công/lỗi.
-- `GuardAspect.aj`: around advice bao cả outer và inner.
-- `TraceAspect.aj`: around advice có cùng pointcut để kiểm thử thứ tự.
-- `OrderPolicy.aj`: khai báo precedence.
+- `Demo.java`: two nested methods, recorder, and success/error assertions.
+- `GuardAspect.aj`: around advice wrapping both outer and inner.
+- `TraceAspect.aj`: around advice with the same pointcut to test ordering.
+- `OrderPolicy.aj`: precedence declaration.
 
-Tên `Guard` chỉ biểu diễn thứ tự trong bài học, không thay thế một bộ kiểm tra quyền thật. Trong hệ thống production, logic guard phải tính allow/deny theo policy và bảo vệ side effect một cách độc lập.
+The name `Guard` only represents ordering in this lesson and does not replace a real permission checker. In production systems, guard logic must evaluate allow/deny per policy and protect side effects independently.
 
 ### 7.1. Demo.java
 
@@ -243,13 +243,13 @@ public class Demo {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `Demo.EVENTS` là `ArrayList` chỉ phù hợp cho bài test **đơn luồng tuần tự**. Nếu ứng dụng chạy song song, cần collector thread-safe và correlation per invocation.
-- `Business.outer` ghi `body outer:start`, gọi `inner`, rồi ghi `body outer:end` khi inner trả bình thường.
-- `inner("boom")` ném `IllegalStateException("planned")` sau event `body inner`.
-- `verify` so sánh **toàn bộ chuỗi event** với `List.of(...)`. Nếu sai, nó ném `AssertionError`; chỉ khi đúng mới in `PASS` và từng event.
-- Test chạy success trước, rồi exception. Không có `sleep` hoặc phụ thuộc đồng hồ để quyết định thứ tự.
+- `Demo.EVENTS` is an `ArrayList` suitable only for **sequential single-threaded** tests. Concurrent apps need thread-safe collectors and per-invocation correlation.
+- `Business.outer` records `body outer:start`, calls `inner`, and records `body outer:end` when inner returns normally.
+- `inner("boom")` throws `IllegalStateException("planned")` after recording `body inner`.
+- `verify` compares the **entire event sequence** against `List.of(...)`. On mismatch it throws `AssertionError`; only on match does it print `PASS` and each event.
+- The test runs success first, then exception. No `sleep` or clock dependency determines order.
 
 ### 7.2. GuardAspect.aj
 
@@ -271,9 +271,9 @@ public aspect GuardAspect {
 }
 ```
 
-Pointcut chọn execution của chính hai phương thức có signature `String outer(String)` và `String inner(String)`. `thisJoinPointStaticPart` cung cấp chữ ký join point, từ đó lấy tên method để gắn nhãn event.
+The pointcut selects executions of the exact two methods `String outer(String)` and `String inner(String)`. `thisJoinPointStaticPart` provides the join point signature to extract the method name for event labels.
 
-Advice có return type `String` phù hợp target, gọi `proceed()` đúng một lần, và ghi event thoát trong `finally`. Vì vậy event `guard-` xuất hiện cả khi body trả về lẫn khi ném lỗi.
+The advice has return type `String` matching the targets, calls `proceed()` once, and records exit events in `finally`. Thus `guard-` appears both on normal return and when throwing an error.
 
 ### 7.3. TraceAspect.aj
 
@@ -295,7 +295,7 @@ public aspect TraceAspect {
 }
 ```
 
-Cùng pointcut, chỉ khác nhãn sự kiện. Đây là cách cô lập nguyên nhân khi test: mọi khác biệt về order đến từ **precedence/weaving/nesting**, không do hai aspect có logic nghiệp vụ khác nhau.
+Same pointcut, differing only in event label. This isolates the variable under test: any ordering difference arises from **precedence/weaving/nesting**, not differing business logic between the two aspects.
 
 ### 7.4. OrderPolicy.aj
 
@@ -305,18 +305,18 @@ public aspect OrderPolicy {
 }
 ```
 
-File này làm **quan hệ ưu tiên thành một hợp đồng tường minh**. Nếu bỏ nó, test không còn được bảo đảm bởi khai báo precedence mà bài học muốn chứng minh.
+This file turns **the priority relationship into an explicit contract**. Removing it leaves the test without the guaranteed precedence declaration the lesson demonstrates.
 
-## 8. Biên dịch, weaving và stdout đã kiểm chứng
+## 8. Compilation, weaving, and verified stdout
 
-Có thể lấy bộ AspectJ compiler và runtime qua Maven:
+You can fetch the AspectJ compiler and runtime via Maven:
 
 ```bash
 mvn -B dependency:get -Dartifact=org.aspectj:aspectjtools:1.9.24 -Dtransitive=false
 mvn -B dependency:get -Dartifact=org.aspectj:aspectjrt:1.9.24 -Dtransitive=false
 ```
 
-Lưu bốn file trong cùng một thư mục. Trên **Windows PowerShell**:
+Save all four files in the same directory. On **Windows PowerShell**:
 
 ```powershell
 $repo = Join-Path $HOME ".m2/repository/org/aspectj"
@@ -331,7 +331,7 @@ java -cp "out;$rt" Demo
 if ($LASTEXITCODE -ne 0) { throw "Test failed" }
 ```
 
-Các câu lệnh dùng `-17` để chọn mức Java 17 và `-d out` để tạo bytecode đã weave. Trên Linux/macOS, dấu phân tách classpath khi chạy ứng dụng là `:`:
+The commands pass `-17` for Java 17 level and `-d out` to output woven bytecode. On Linux/macOS, the classpath separator when running the app is `:`:
 
 ```bash
 REPO="$HOME/.m2/repository/org/aspectj"
@@ -344,7 +344,7 @@ java -cp "$TOOLS" org.aspectj.tools.ajc.Main -17 -classpath "$RT" -d out \
 java -cp "out:$RT" Demo
 ```
 
-**Stdout chính xác đã chạy trên JVM sau weaving:**
+**Exact stdout verified on the JVM after weaving:**
 
 ```text
 success=PASS
@@ -374,22 +374,22 @@ guard-outer
 caller:caught
 ```
 
-Nếu test không được weave, không match pointcut hoặc precedence sai, `verify` sẽ báo lỗi; câu `success=PASS` hoặc `failure=PASS` sẽ không được in thành công tương ứng.
+If tests are not woven, pointcuts fail to match, or precedence is wrong, `verify` throws an error; `success=PASS` or `failure=PASS` will not print.
 
-## 9. Phân tích nhánh success: cấu trúc stack
+## 9. Analyzing the success path: stack structure
 
-`outer("A")` tạo trình tự:
+`outer("A")` produces this sequence:
 
-1. Guard ở outer ghi `guard+outer`.
-2. Guard gọi `proceed`, Trace ở outer ghi `trace+outer`.
-3. Trace gọi `proceed`, body outer ghi `body outer:start`.
-4. Outer gọi inner trên cùng object. Vì đây là **execution pointcut đã được weave**, inner lại tạo Guard → Trace.
-5. Body inner chạy và trả `inner:A`; Trace inner ghi `trace-inner`, Guard inner ghi `guard-inner`.
-6. Body outer tiếp tục, ghi `body outer:end`, trả `outer:inner:A`.
-7. Trace outer rời scope trước, Guard outer rời sau.
-8. Caller nhận return value và ghi `caller:outer:inner:A`.
+1. Guard at outer records `guard+outer`.
+2. Guard calls `proceed`; Trace at outer records `trace+outer`.
+3. Trace calls `proceed`; outer body records `body outer:start`.
+4. Outer calls inner on the same object. Because this is a **woven execution pointcut**, inner triggers Guard → Trace again.
+5. Inner body runs and returns `inner:A`; Trace inner records `trace-inner`, Guard inner records `guard-inner`.
+6. Outer body resumes, records `body outer:end`, and returns `outer:inner:A`.
+7. Trace outer exits scope first, Guard outer exits second.
+8. Caller receives return value and records `caller:outer:inner:A`.
 
-Chuỗi push/pop:
+Push/pop trace:
 
 ```text
 push Guard(outer)
@@ -406,74 +406,74 @@ pop Guard(outer)
 caller receives value
 ```
 
-Mỗi `pop` phải tương ứng một `push` **cùng invocation**. Với recursion, một method name có thể xuất hiện ở nhiều stack depth; nên gắn parent/child invocation ID khi cần kiểm tra chính xác.
+Every `pop` must pair with a `push` **of the same invocation**. Under recursion, the same method name appears at multiple stack depths; attach parent/child invocation IDs when verifying exact nesting.
 
-## 10. Phân tích nhánh failure: cleanup và propagate
+## 10. Analyzing the failure path: cleanup and propagation
 
-Với `outer("boom")`, body inner ghi event rồi ném `IllegalStateException`. Dòng `body outer:end` **không** được thực thi. Tuy vậy `finally` của Trace inner, Guard inner, Trace outer và Guard outer vẫn chạy theo LIFO; caller bắt được exception gốc và ghi `caller:caught`.
+With `outer("boom")`, inner body records its event and throws `IllegalStateException`. `body outer:end` **does not** run. Nevertheless, `finally` blocks of Trace inner, Guard inner, Trace outer, and Guard outer still execute in LIFO order; the caller catches the original exception and records `caller:caught`.
 
-Điều này chứng minh ba khía cạnh khác nhau:
+This proves three separate properties:
 
-- **Advice execution:** đúng các scope đã đi vào đều được rời.
-- **Business execution:** body outer không tiếp tục sau inner thất bại.
-- **Error semantics:** exception lan đến caller, không bị advice nuốt hoặc đổi thành kết quả thành công giả.
+- **Advice execution:** every entered scope exited properly.
+- **Business execution:** outer body did not continue after inner failed.
+- **Error semantics:** the exception propagated to the caller without being swallowed or turned into a fake success.
 
-Đừng chỉ assert `assertThrows` mà bỏ qua những event cleanup. Nếu advice quản lý resource, lock, trace span hoặc transaction scope, sai thứ tự cleanup có thể gây rò tài nguyên hoặc context của request trước.
+Do not merely call `assertThrows` and ignore cleanup events. When advice manages resources, locks, trace spans, or transaction scopes, wrong cleanup ordering can leak resources or pollute subsequent requests' contexts.
 
-Bản thân cleanup cũng có thể ném exception. Nếu một lời gọi logger trong `finally` ném lỗi, nó có nguy cơ che mất lỗi nghiệp vụ. Cơ chế telemetry cần có chính sách cô lập lỗi, nhưng không được che đậy lỗi bắt buộc của giao dịch nếu hợp đồng yêu cầu xử lý nghiêm ngặt.
+Cleanup itself can also throw. If a logger call inside `finally` throws, it risks masking the business error. Telemetry mechanisms need error-isolation policies, yet must not hide mandatory transaction failures if the contract demands strict handling.
 
-## 11. Before, after returning, after throwing và around
+## 11. Before, after returning, after throwing, and around
 
-Không nên coi các loại advice là những callback giống nhau chỉ khác tên.
+Do not treat advice types as identical callbacks with different names.
 
-| Kiểu advice | Thời điểm | Test phù hợp |
+| Advice type | Timing | Appropriate test |
 |---|---|---|
-| `before` | Trước khi join point tiếp tục | Có chạy đúng vị trí, không thực thi side effect khi policy deny? |
-| `after returning` | Chỉ sau kết thúc bình thường | Không chạy khi target ném exception |
-| `after throwing` | Khi ném exception phù hợp | Bắt đúng loại lỗi và giữ error contract |
-| `after` | Sau join point theo semantics của nó | Cleanup cả success và failure |
-| `around` | Bao lời gọi, có `proceed()` | Nesting entry/exit, short-circuit, retry, return value |
+| `before` | Before the join point proceeds | Does it run at the right point and prevent side effects when policy denies? |
+| `after returning` | Only after normal return | Does NOT run when target throws an exception |
+| `after throwing` | When a matching exception is thrown | Catches right error types and preserves error contract |
+| `after` | After join point per tool semantics | Cleanup on both success and failure |
+| `around` | Wraps call, controls `proceed()` | Nesting entry/exit, short-circuit, retry, return values |
 
-Ở các aspect khác nhau, precedence giúp quy định mô hình bao lồng. Với **nhiều advice bên trong cùng một aspect**, quy tắc ordering cụ thể còn phụ thuộc loại advice và cú pháp/công cụ; không suy ra máy móc từ thứ tự dòng source. Khi thứ tự có ý nghĩa, test phải dùng **đúng tổ hợp advice thực tế**.
+Across distinct aspects, precedence defines the wrapping model. For **multiple advice within a single aspect**, exact ordering rules depend on advice kind and tool syntax/semantics; never infer mechanically from source line order. When order matters, test using **the actual combination of advice**.
 
-Ví dụ chính dùng hai around advice vì rõ mô hình stack, không phải vì mọi concern nhất thiết cần around. Với logging đơn giản, before/after có thể đủ; với thay đổi luồng điều khiển như block/retry/cache hit, around có hợp đồng rộng hơn và rủi ro cao hơn.
+The main example uses two around advice because it demonstrates the stack model clearly, not because every concern requires around. Simple logging may need only before/after; altering control flow via blocking/retry/cache hits gives around a broader contract and higher risk.
 
-## 12. Execution weaving, call weaving và self-invocation
+## 12. Execution weaving, call weaving, and self-invocation
 
-Đây là khác biệt quan trọng nhất khi kiểm thử nested calls.
+This is the most critical distinction when testing nested calls.
 
-`outer` gọi `inner` trong cùng instance. **AspectJ execution weaving** sửa bytecode tại execution của inner, vì vậy inner vẫn được instrument mà không cần đi qua một proxy bên ngoài.
+`outer` calls `inner` on the same instance. **AspectJ execution weaving** modifies bytecode at `inner`'s execution, so `inner` stays instrumented without passing through an outer proxy.
 
-Các trường hợp khác:
+Other cases:
 
-- **Call join point:** được quan sát tại chỗ gọi method; phải weave caller phù hợp. Nếu caller chuyển module/classloader, pointcut `call` có thể bỏ sót.
-- **Execution join point:** được quan sát khi thân method được thực thi, miễn target class đã được weave.
-- **Proxy interception:** nhiều cơ chế chỉ chặn những lời gọi đi qua proxy. `this.inner()` gọi trực tiếp từ một method của target có thể bỏ qua proxy.
-- **Không được weave:** annotation/metadata có tồn tại cũng không biến thành interception tự động.
+- **Call join point:** observed at the method call site; the caller must be woven. If callers move across modules/classloaders, `call` pointcuts can miss them.
+- **Execution join point:** observed when the method body executes, provided the target class is woven.
+- **Proxy interception:** many mechanisms intercept only calls going through the proxy. `this.inner()` invoked directly from a target method can bypass the proxy.
+- **Unwoven code:** annotations/metadata present in source do not turn into interception automatically.
 
-Do đó, một test chỉ gọi `methodPointcut.matches(inner)` không đủ. Cần chạy thật `outer()` qua đường vào giống ứng dụng và xác nhận event inner.
+Therefore, calling `methodPointcut.matches(inner)` alone is insufficient. Actually execute `outer()` through an application-like entry path and assert `inner` events.
 
-Nếu dùng cả `call` và `execution` trên cùng logical operation, có thể thấy hai vòng advice do **hai join point khác loại**. Phân biệt chúng trong test bằng kind hoặc signature, đừng quy tất cả thành “aspect chạy trùng”.
+If both `call` and `execution` apply to the same logical operation, two advice layers may run because of **two distinct join point kinds**. Distinguish them in tests by kind or signature rather than blaming "duplicate aspect configuration".
 
-## 13. Negative test, refactoring và coverage
+## 13. Negative testing, refactoring, and coverage
 
-Ngoài test hai method được chọn, cần test method **không được chọn**. Ví dụ thêm `Business.health()` không thuộc pointcut và kiểm tra rằng lời gọi đó không sinh `guard+health` hoặc `trace+health`. Đó là một bước mở rộng test, không phải phần đã thêm trong chương trình mẫu.
+Beyond testing selected methods, test **unselected** methods. For instance, adding `Business.health()` outside the pointcut and checking that calling it emits neither `guard+health` nor `trace+health`. That is a test extension step, not included in the sample program above.
 
-Các trường hợp cần xem xét:
+Scenarios to cover:
 
-1. Đổi tên `inner` nhưng quên sửa pointcut.
-2. Chuyển `Business` sang package khác; selector gắn tên type cũ không match.
-3. Thêm overload cùng tên với ý nghĩa khác; wildcard `inner(..)` chặn thừa.
-4. Đổi implementation hoặc thay đường gọi; advice không còn được weave.
-5. Dùng interface/annotation metadata nhưng weaver đọc method implementation.
-6. Biên dịch đồng thời hai phiên bản aspect làm cùng một concern, gây event trùng.
-7. Một aspect tự gọi helper cũng thuộc pointcut rộng, tạo recursion ngoài ý muốn.
+1. Renaming `inner` while forgetting to update the pointcut.
+2. Moving `Business` to another package; old type pattern stops matching.
+3. Adding an overload with different semantics; wildcard `inner(..)` over-intercepts.
+4. Swapping implementations or changing call paths; advice is no longer woven.
+5. Reading interface/annotation metadata when the weaver inspects implementation methods.
+6. Compiling two versions of an aspect doing the same concern simultaneously, causing duplicate events.
+7. Advice calling a helper that matches a broad pointcut, causing unintended recursion.
 
-Kiểm thử coverage gồm **positive**, **negative** và **integration test trên đường gọi thật**. Khi thay đổi pointcut hoặc refactor cấu trúc code, bộ test phải phát hiện cả **false negative** lẫn **false positive**.
+Coverage testing spans **positive**, **negative**, and **integration tests on real call paths**. When pointcuts or code structure change, the suite must catch both **false negatives** and **false positives**.
 
-## 14. Short-circuit: around không gọi proceed
+## 14. Short-circuit: around advice skipping proceed
 
-Một around advice có thể trả kết quả trực tiếp hoặc ném lỗi mà không gọi `proceed()`:
+An around advice can return directly or throw without calling `proceed()`:
 
 ```text
 OuterAdvice enters
@@ -484,15 +484,15 @@ OuterAdvice enters
 <- OuterAdvice exits
 ```
 
-Khi một advice short-circuit, **những advice và body ở bên trong nó không được chạy**. Vì vậy kiểm thử order phải kiểm tra cả **số lần body được gọi** và side effects, không chỉ kiểm tra entry/exit.
+When an advice short-circuits, **advice and bodies inside it do not execute**. Hence ordering tests must verify **body invocation counts** and side effects, not just entry/exit traces.
 
-Ví dụ khi deny, yêu cầu cơ bản là target không thực thi; nếu cache hit, phải chứng minh dữ liệu trả lại thuộc đúng actor/tenant và hợp đồng cache. Một result từ cache mà đúng order nhưng sai quyền vẫn là lỗi nghiêm trọng.
+For denials, the basic requirement is zero target execution; for cache hits, prove returned data matches the right actor/tenant and cache contract. A cached result returned in the right order for the wrong user is still a critical flaw.
 
-Nếu advice chỉ log rồi vẫn gọi `proceed()` trên nhánh deny, test đếm số body invocation sẽ phát hiện vấn đề mà test dựa trên log có thể bỏ sót.
+If advice logs a message yet still calls `proceed()` on the deny path, body-invocation count assertions catch bugs that log-only tests miss.
 
-## 15. Retry và nhiều lượt thực thi
+## 15. Retry and multiple executions
 
-Một logical operation có thể tạo nhiều attempts nếu một aspect retry có quyền gọi tiếp nhiều lần:
+One logical operation can produce multiple attempts when a retry aspect calls proceed multiple times:
 
 ```text
 Retry -> Trace -> Transaction -> Business
@@ -500,22 +500,22 @@ Retry -> Trace -> Transaction -> Business
   attempt 2
 ```
 
-So với:
+Versus:
 
 ```text
 Trace -> Retry -> Transaction -> Business
-  Trace đo cả logical operation và các attempts bên trong
+  Trace measures the logical operation and inner attempts together
 ```
 
-Số event của Trace và Transaction thay đổi theo vị trí của chúng trong stack. Thử lại có thể làm `inner` chạy nhiều lần, nên việc thấy lặp nhiều event không luôn là cấu hình trùng.
+Event counts for Trace and Transaction shift depending on their stack position. Retrying can run `inner` multiple times, so seeing repeated events is not always duplicate configuration.
 
-Nhưng **retry không bảo đảm thao tác an toàn khi lặp**. Với lệnh ghi có side effect, cần idempotency key và cơ chế chống duplicate/đối soát. Một bài test đủ tốt kiểm tra cả logical operation ID, attempt number, số lượt body, trạng thái cuối và số hiệu ứng thực.
+However, **retry does not guarantee an operation is safe to repeat**. Write commands with side effects need idempotency keys and deduplication/reconciliation. Thorough tests verify logical operation ID, attempt number, body count, final state, and actual effect count.
 
-Tránh nested retries ở nhiều tầng vô tình nhân số attempts. Với lỗi sau commit hoặc timeout mơ hồ, không giả định rằng attempt trước chưa làm gì.
+Avoid nested retries across layers unintentionally multiplying attempts. On post-commit errors or ambiguous timeouts, never assume an earlier attempt had no effect.
 
-## 16. Lời gọi đệ quy: cùng method nhưng nhiều depth
+## 16. Recursive calls: same method at multiple depths
 
-Nếu `inner` gọi lại chính nó, mỗi execution phù hợp có thể tạo thêm cặp advice:
+If `inner` calls itself, each matching execution can produce another pair of advice frames:
 
 ```text
 A.enter depth1
@@ -529,27 +529,27 @@ A.enter depth1
 A.exit depth1
 ```
 
-Chỉ ghi tên method không đủ phân biệt các cấp. Khi kiểm thử recursion hoặc cây lời gọi lớn, bổ sung:
+Recording only method names cannot distinguish levels. When testing recursion or deep call trees, include:
 
 - `invocationId`, `parentInvocationId`.
-- `depth` được quản lý bằng push/pop và `try/finally`.
-- Giới hạn recursion và base case rõ.
-- Bộ lọc để aspect không tự instrument các helper ghi log của chính nó.
+- `depth` managed via push/pop and `try/finally`.
+- Clear recursion bounds and base cases.
+- Filters preventing aspects from instrumenting their own logging helpers.
 
-Aspect singleton có field mutable dùng chung không tự tạo isolation theo request. `ThreadLocal` có thể chứa state trong luồng đồng bộ nhưng cần restore khi rời scope; nó không tự lan qua executor và không thay thế parent/child IDs trong thực thi bất đồng bộ.
+Shared mutable fields on a singleton aspect provide no per-request isolation. `ThreadLocal` can hold state in synchronous single-thread execution if restored on scope exit; it does not cross executors automatically and cannot replace parent/child IDs in async execution.
 
-## 17. Async và concurrency: không thể dùng một global order
+## 17. Async and concurrency: no single global order
 
-Một method trả `CompletableFuture` có thể kết thúc **execution của method** khi trả handle, trong khi tác vụ nghiệp vụ chạy sau đó trên thread khác. Một around advice bao method có thể in `exit` trước lúc future hoàn thành. Vì vậy phải phân biệt:
+A method returning `CompletableFuture` can finish **method execution** when returning the handle while business work runs later on another thread. Around advice wrapping the method may print `exit` before the future completes. Distinguish:
 
 - `method_returned_handle`.
 - `async_job_started`.
-- `async_job_completed` hoặc `async_job_failed`.
-- Join point tại callback/worker nếu được instrument riêng.
+- `async_job_completed` or `async_job_failed`.
+- Join points on callbacks/workers if instrumented separately.
 
-Kiểm thử nên điều khiển completion bằng future/scheduler giả, không dùng `Thread.sleep` để hy vọng một thứ tự xảy ra. Context tracing/security cần được truyền và restore khi chuyển luồng, nếu có.
+Tests should control completion via test futures/schedulers rather than using `Thread.sleep` hoping for an order. Tracing/security context must be propagated and restored across thread boundaries where applicable.
 
-Với nhiều request concurrent, log toàn cục có thể xen kẽ:
+With concurrent requests, global logs interleave:
 
 ```text
 guard+outer requestA
@@ -559,65 +559,65 @@ trace+outer requestB
 ...
 ```
 
-Không assert một chuỗi global duy nhất nếu ứng dụng không bảo đảm thứ tự giữa các request. Thay vào đó:
+Do not assert a single global sequence if the app makes no cross-request ordering guarantees. Instead:
 
-1. Dùng event collector thread-safe hoặc buffer theo request.
-2. Gắn request ID/invocation ID cho mỗi event.
-3. Assert quan hệ **happens-before** hoặc stack nesting **trong cùng logical invocation**.
-4. Sử dụng latch/barrier để chủ động dựng interleaving cạnh tranh.
-5. Không suy ra thứ tự advice chỉ từ timestamp hoặc thứ tự flush trong logging queue.
+1. Use thread-safe event collectors or per-request buffers.
+2. Attach request ID/invocation ID to every event.
+3. Assert **happens-before** relationships or stack nesting **within the same logical invocation**.
+4. Use latches/barriers to actively construct competing interleavings.
+5. Never infer advice order solely from timestamps or async logging queue flush order.
 
-Ví dụ `ArrayList` của bài này **chỉ là test đơn luồng**; không sử dụng nó như một audit logger concurrent trong production.
+The `ArrayList` in this lesson's example is **strictly for single-threaded tests**; never use it as a concurrent production audit logger.
 
-## 18. Lỗi phổ biến và hướng kiểm tra
+## 18. Common bugs and diagnostic checks
 
-| Hiện tượng | Nguyên nhân có thể | Cách phát hiện hoặc sửa |
+| Symptom | Possible cause | How to detect or fix |
 |---|---|---|
-| Thiếu event inner | Pointcut không match, target chưa weave, self-invocation qua raw object | Integration test outer→inner |
-| Event exit ngược thứ tự mong đợi | Hiểu sai nesting/LIFO | Vẽ stack và test `finally` |
-| Cùng tên aspect xuất hiện hai lần | Hai join point lồng nhau, retry hoặc duplicate thật | Gắn joinPointId/attemptId để phân biệt |
-| `after returning` không chạy khi lỗi | Đó là semantics của after-returning | Test after-throwing/cleanup phù hợp |
-| Lỗi gốc bị thay bằng lỗi logger | Cleanup ném exception | Cách ly lỗi telemetry theo hợp đồng |
-| Aspect priority thay đổi bất ngờ | Không khai báo precedence rõ | Khai báo và test order |
-| Around không gọi target | Short-circuit hoặc quên `proceed` | Assert invocation count/side effect |
-| Retry tạo hiệu ứng lặp | Không có idempotency | Kiểm tra state và effect chứ không chỉ event |
-| Test flaky khi song song | So sánh log global không correlation | Per-invocation assertions |
-| Lồng quá sâu bị tràn stack | Đệ quy + advice quá rộng | Base case, depth limit và pointcut scope |
-| Future báo success sớm | Chỉ quan sát lúc trả handle | Hook completion và test scheduler |
-| Test pass nhưng production khác | Khác classloader, weaving/agent hoặc pointcut | Test trên build/deploy thực tế |
+| Missing inner event | Pointcut mismatch, unwoven target, self-invocation on raw object | Outer→inner integration test |
+| Exit events in unexpected reverse order | Misunderstood nesting/LIFO | Draw the stack and test `finally` |
+| Same aspect name appears twice | Two nested join points, retry, or real duplicate | Attach joinPointId/attemptId to distinguish |
+| `after returning` skipped on error | That is after-returning semantics | Test after-throwing/appropriate cleanup |
+| Original error replaced by logger error | Cleanup threw exception | Isolate telemetry errors per contract |
+| Aspect priority shifts unexpectedly | Precedence not declared explicitly | Declare and test ordering |
+| Around never calls target | Short-circuit or forgot `proceed` | Assert invocation count/side effects |
+| Retry multiplies effects | Missing idempotency | Inspect state and effects, not just events |
+| Flaky tests under concurrency | Comparing global logs without correlation | Per-invocation assertions |
+| Deep nesting causes stack overflow | Recursion + overly broad advice | Base cases, depth limits, tighter pointcut scope |
+| Future reports early success | Observing only handle return | Hook completion and test with controlled scheduler |
+| Tests pass yet production differs | Different classloader, weaving/agent, or pointcut | Test against real build/deployment |
 
-## 19. Quy trình kiểm thử trong một dự án AOP
+## 19. Testing workflow in an AOP project
 
-**Bước 1.** Liệt kê các aspect cùng bao một business operation và những method được gọi lồng nhau. Vẽ ma trận operation × aspect.
+**Step 1.** List aspects wrapping a business operation and methods called in nested chains. Build an operation × aspect matrix.
 
-**Bước 2.** Xác định hợp đồng precedence. Tại mỗi join point, aspect nào ở ngoài, aspect nào ở trong? Có trường hợp thứ tự không quan trọng hay không?
+**Step 2.** Define the precedence contract. At each join point, which aspect sits outside and which sits inside? Are there pairs where order does not matter?
 
-**Bước 3.** Dùng recorder thử nghiệm phát event khi vào, trước/ sau `proceed`, khi lỗi và khi dọn resource. Gắn invocation ID khi cần.
+**Step 3.** Use a test recorder emitting events on entry, before/after `proceed`, on error, and on resource cleanup. Attach invocation IDs where needed.
 
-**Bước 4.** Viết test một method đơn, assert toàn bộ chuỗi sự kiện và return value. Thêm test method không thuộc pointcut.
+**Step 4.** Write single-method tests asserting full event sequences and return values. Add tests for methods outside the pointcut.
 
-**Bước 5.** Thêm nested outer→inner, test thành công và exception; đếm body invocations.
+**Step 5.** Add nested outer→inner tests for both success and exception; count body invocations.
 
-**Bước 6.** Thêm các trường hợp đặc biệt: short-circuit, retry, recursion, overloaded method, execution-vs-call.
+**Step 6.** Add edge cases: short-circuit, retry, recursion, overloaded methods, execution-vs-call.
 
-**Bước 7.** Với async/concurrency, đo lifecycle theo correlation và thứ tự nhân quả, không cố ép global ordering.
+**Step 7.** For async/concurrency, measure lifecycles via correlation and causal ordering without forcing artificial global order.
 
-**Bước 8.** Chạy integration test bằng cùng cơ chế interception/weaving mà sản phẩm dùng, và lưu các assertion vào CI.
+**Step 8.** Run integration tests using the exact interception/weaving mechanism deployed in production, and gate CI on those assertions.
 
 ### Checklist
 
-- [ ] Pointcut match đúng cả outer và inner.
-- [ ] Precedence giữa các aspect có ảnh hưởng thực tế được khai báo rõ.
-- [ ] Entry và exit tuân thủ stack nesting.
-- [ ] Error path vẫn thực hiện cleanup và giữ exception.
-- [ ] Có assertion exact cho sự kiện, body count và kết quả.
-- [ ] Có negative test cho method ngoài scope.
-- [ ] Self-invocation và loại join point được hiểu theo cơ chế thật.
-- [ ] Retry/short-circuit không tạo side effect sai.
-- [ ] Async không bị nhầm handle return với job completion.
-- [ ] Concurrent test có correlation và event collector an toàn.
-- [ ] Toolchain build thực sự weave class cần thiết.
+- [ ] Pointcuts match both outer and inner accurately.
+- [ ] Precedence between aspects with real behavioral impact is explicitly declared.
+- [ ] Entry and exit obey stack nesting.
+- [ ] Error paths still perform cleanup and preserve exceptions.
+- [ ] Exact assertions cover events, body counts, and results.
+- [ ] Negative tests cover out-of-scope methods.
+- [ ] Self-invocation and join point kinds match the real mechanism.
+- [ ] Retry/short-circuiting do not create erroneous side effects.
+- [ ] Async does not confuse handle return with job completion.
+- [ ] Concurrent tests use correlation and thread-safe event collectors.
+- [ ] Build toolchain genuinely weaves required classes.
 
-## 20. Kết luận
+## 20. Conclusion
 
-**Kiểm thử thứ tự nhiều aspect là kiểm thử cấu trúc bao lồng và luồng điều khiển, không phải chỉ nhìn số dòng log.** Khi A ưu tiên cao hơn B, A thường bao ngoài B: vào trước và ra sau. Khi outer gọi inner và cả hai là execution join point được weave, mỗi lời gọi tạo một stack advice riêng nằm trong stack của lời gọi cha. Thực hành hiệu quả là khai báo precedence rõ, **assert toàn bộ event trace ở cả success và failure**, kiểm tra số lần body/side effect, rồi mở rộng sang recursion, retry, concurrency và asynchronous completion.
+**Testing multi-aspect ordering is testing nesting structure and control flow, not counting log lines.** When A has higher precedence than B, A normally wraps outside B: entering before and exiting after. When outer calls inner and both are woven execution join points, each call creates its own advice stack nested inside the parent call's stack. Effective practice means declaring precedence explicitly, **asserting full event traces for both success and failure**, checking body/side-effect counts, and extending coverage to recursion, retry, concurrency, and asynchronous completion.

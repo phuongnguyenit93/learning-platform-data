@@ -1,74 +1,74 @@
-# Đối soát, sửa sai và xử lý thủ công khi tự động phục hồi thất bại
+# Reconciliation, Remediation, and Manual Handling When Automated Recovery Fails
 
-> **Chủ đề:** Software Design Architecture System Architecture Microservices  
-> **Nhánh kiến thức:** Giao dịch phân tán  
-> **Trọng tâm:** Thiết kế cách phát hiện và khôi phục những sai lệch nghiệp vụ khi một giao dịch trải qua nhiều dịch vụ, message, cơ sở dữ liệu hoặc đối tác; đặc biệt là lúc retry, compensation, saga hoặc cơ chế phục hồi tự động không thể đưa hệ thống về trạng thái đúng.
+> **Topic:** Software Design Architecture System Architecture Microservices  
+> **Knowledge Branch:** Distributed Transactions  
+> **Focus:** Designing how to detect and recover business discrepancies when a transaction spans multiple services, messages, databases, or external partners—especially when retries, compensations, sagas, or automated recovery fail to return the system to a valid state.
 
-## 1. Bài toán cốt lõi: hệ thống phân tán không phải lúc nào cũng tự sửa xong
+## 1. Core problem: distributed systems do not always heal themselves
 
-Giả sử khách hàng đặt một đơn hàng. Quy trình liên quan đến:
+Suppose a customer places an order. The flow involves:
 
-1. Ordering tạo đơn và ghi trạng thái ban đầu.
-2. Inventory giữ hàng.
-3. Payments thu tiền hoặc xác nhận thanh toán.
-4. Fulfillment tạo vận đơn.
-5. Notifications gửi xác nhận.
+1. Ordering creates the order and records initial status.
+2. Inventory reserves stock.
+3. Payments captures or verifies payment.
+4. Fulfillment creates a shipment.
+5. Notifications sends confirmation.
 
-Mỗi dịch vụ có dữ liệu, giao dịch database và vòng đời xử lý riêng. Một sự cố xảy ra giữa các bước có thể để lại những trạng thái không đồng nhất:
+Each service has its own data, database transactions, and processing lifecycle. A fault between steps can leave inconsistent states:
 
-- Payments đã thu tiền, Ordering vẫn báo “Chưa thanh toán”.
-- Inventory đã giữ hàng, đơn bị hủy nhưng lệnh trả tồn không thành công.
-- Đối tác vận chuyển đã tạo vận đơn nhưng phản hồi HTTP bị mất; Fulfillment gửi lại và có hai vận đơn.
-- Sự kiện PaymentCaptured được phát hai lần; consumer chưa idempotent tạo hai yêu cầu xuất hàng.
-- Saga phát lệnh hoàn tiền nhưng bên thanh toán chưa xác nhận, trong khi UI đã hiển thị “Đã hoàn tiền”.
-- Một giao dịch đã qua thời điểm được phép hủy; hành động bù giờ không còn tương đương việc đảo ngược ban đầu.
+- Payments captured funds, while Ordering still shows "Unpaid."
+- Inventory reserved stock, the order was cancelled, yet the stock-release command failed.
+- The shipping carrier created a shipment, yet the HTTP response was lost; Fulfillment retried and created two shipments.
+- `PaymentCaptured` was emitted twice; a non-idempotent consumer generated two fulfillment requests.
+- The Saga sent a refund command, yet the payment provider has not confirmed it while the UI already displays "Refunded."
+- A transaction passed its cancellation cutoff; compensating now is no longer equivalent to reversing the original step.
 
-Hệ thống cần retry, timeout, idempotency, outbox và saga để phục hồi thông thường. Nhưng không có cơ chế tự động nào có thể xử lý mọi loại thất bại. Có lỗi **mơ hồ về kết quả**, có lỗi **dữ liệu mâu thuẫn**, có lỗi cần **quyết định nghiệp vụ** hoặc **phê duyệt của người có trách nhiệm**.
+Systems need retries, timeouts, idempotency, outboxes, and sagas for standard recovery. However, no automated mechanism handles every failure mode. Some failures have **ambiguous outcomes**, some involve **conflicting data**, and some require **business decisions** or **human approval**.
 
-Vì vậy, hệ thống production cần cả ba năng lực bổ sung cho nhau:
+Therefore, production systems need three complementary capabilities:
 
-- **Đối soát (reconciliation):** so sánh những bằng chứng từ các nguồn có thẩm quyền để phát hiện thiếu, trùng, lệch tiền, lệch trạng thái, xử lý chưa kết thúc hoặc dữ liệu đến trễ.
-- **Sửa sai (remediation/correction):** chọn và thực thi hành động được phép để đưa nghiệp vụ về trạng thái nhất quán/được chấp nhận, có thể bằng lệnh bù, điều chỉnh, tạo bổ sung hoặc điều tra.
-- **Xử lý thủ công (manual intervention):** chuyển ca cho người vận hành/nghiệp vụ có quyền, kèm toàn bộ bối cảnh, bằng chứng, công cụ thao tác an toàn, phân quyền, audit và xác nhận kết quả.
+- **Reconciliation:** comparing evidence across authoritative sources to detect missing records, duplicates, monetary mismatches, status drift, incomplete workflows, or delayed data.
+- **Remediation / correction:** selecting and executing authorized actions to bring the business to a consistent/acceptable state via compensations, adjustments, backfills, or investigations.
+- **Manual intervention:** routing cases to authorized operators/business staff with full context, evidence, safe tooling, access control, audits, and outcome verification.
 
-Mục tiêu không phải làm cho mọi service có cùng một giá trị status ngay tức thì; mục tiêu là **không để tiền, quyền lợi, hàng hóa, chứng từ hoặc cam kết khách hàng rơi vào trạng thái không có ai chịu trách nhiệm**.
+The goal is not forcing every service to display the exact same status string instantaneously; the goal is **never letting money, entitlements, inventory, documents, or customer commitments fall into an unowned limbo**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi kỹ thuật có thể retry, lỗi nghiệp vụ cần bù, và trạng thái không rõ kết quả phải đối soát trước.
-2. Giải thích vì sao saga compensation không tương đương rollback ACID toàn hệ thống.
-3. Thiết kế bộ phát hiện sai lệch dựa trên source of truth, transaction IDs, trạng thái và bằng chứng bên ngoài.
-4. Mô hình hóa một hồ sơ xử lý ngoại lệ có owner, SLA, quyết định, bằng chứng, lịch sử và trạng thái.
-5. Thiết kế cơ chế sửa sai idempotent, an toàn trước message duplicate, callback trễ và operator race.
-6. Xây dựng runbook/manual operation có kiểm soát quyền, phê duyệt theo rủi ro và audit trail.
-7. Định nghĩa metric, SLO, cảnh báo và bài kiểm thử cho năng lực đối soát–phục hồi–xử lý thủ công.
+1. Distinguish retryable technical errors, compensatable business failures, and undetermined outcomes that require reconciliation first.
+2. Explain why saga compensation is not equivalent to system-wide ACID rollback.
+3. Design discrepancy detectors anchored on sources of truth, transaction IDs, states, and external evidence.
+4. Model an exception case record with an owner, SLA, decisions, evidence, history, and lifecycle states.
+5. Design idempotent remediation safe against duplicate messages, late callbacks, and operator races.
+6. Build runbooks and manual operations with permission checks, risk-based approvals, and audit trails.
+7. Define metrics, SLOs, alerts, and tests for reconciliation–remediation–manual handling capabilities.
 
-## 2. Bối cảnh giao dịch phân tán
+## 2. Distributed transaction context
 
-### 2.1. Vì sao “commit ở từng service” không đủ?
+### 2.1. Why "commits in each service" are not enough
 
-Trong một database transaction, nhiều thay đổi có thể commit hoặc rollback cùng nhau. Trong kiến trúc phân tán, mỗi dịch vụ thường có transaction cục bộ:
+In one database transaction, multiple changes commit or roll back together. In distributed architectures, each service runs local transactions:
 
 ~~~text
 [Ordering DB]    [Inventory DB]     [Payments DB]
  COMMIT order     COMMIT reserve     COMMIT capture
       |                |                  |
       +----------------+------------------+
-              Không có rollback ACID
-              tự động xuyên tất cả
+              No automatic ACID rollback
+                  across all three
 ~~~
 
-Khi ba service cùng commit thành công, giao dịch nghiệp vụ có thể hoàn tất. Khi chỉ một hoặc hai service commit, hệ thống cần trạng thái trung gian, retry, bù trừ và/hoặc đối soát.
+When all three commit, the business transaction can complete. When only one or two commit, the system needs intermediate states, retries, compensation, and/or reconciliation.
 
-Các dịch vụ ngoài tổ chức càng khó: payment provider, hãng vận chuyển, hệ thống ngân hàng, email gateway, cơ quan cấp chứng từ... Có thể không cung cấp giao dịch chung, có rate limit, thay đổi API hoặc phản hồi không ổn định.
+External organizations add even more complexity: payment providers, shipping carriers, banks, email gateways, and document authorities. They rarely share a distributed transaction, enforce rate limits, change APIs, or respond unpredictably.
 
-### 2.2. Saga và compensation
+### 2.2. Sagas and compensation
 
-**Saga** chia một quy trình thành những transaction cục bộ, với các hành động bù được thiết kế theo nghiệp vụ.
+**Saga** splits a workflow into local transactions paired with business-defined compensating actions.
 
-Ví dụ:
+Example:
 
 ~~~text
 ReserveStock --> CapturePayment --> CreateShipment
@@ -76,207 +76,207 @@ ReserveStock --> CapturePayment --> CreateShipment
   releaseStock       refundPayment      cancelShipment
 ~~~
 
-Nếu CreateShipment thất bại sau CapturePayment, hệ thống có thể thử hoàn tiền và trả hàng. Tuy nhiên:
+If `CreateShipment` fails after `CapturePayment`, the system can attempt a refund and release stock. However:
 
-- Hoàn tiền là **giao dịch mới**, không xóa lịch sử đã thu tiền.
-- Đơn đã được vận chuyển thật có thể không thể “rollback” như một record.
-- Lệnh compensation cũng có thể timeout hoặc thất bại.
-- Chính sách refund, phí, tỷ giá, thời gian cut-off có thể làm compensation không tương đương hoàn toàn với hành động gốc.
-- Một đối tác có thể không hỗ trợ hủy, hoặc phải xử lý bằng yêu cầu thủ công.
+- A refund is **a new transaction** that does not erase the original capture history.
+- Physically shipped goods may not be "rolled back" like a database row.
+- Compensation commands can themselves time out or fail.
+- Refund policies, fees, FX rates, and cut-off times may prevent exact symmetry with the original action.
+- Partners may not support programmatic cancellation, requiring manual requests.
 
-Saga giúp điều phối phục hồi, nhưng **không bảo đảm luôn tự phục hồi thành công**.
+Sagas orchestrate recovery, yet **never guarantee automatic self-healing in every case**.
 
-### 2.3. Trạng thái “không rõ kết quả”
+### 2.3. "Outcome unknown" states
 
-Một caller gửi CapturePayment. Provider thực sự thu tiền, nhưng mạng mất kết nối trước khi trả response. Caller chỉ nhìn thấy timeout.
+A caller sends `CapturePayment`. The provider actually collects funds, yet the network drops before returning the response. The caller observes only a timeout.
 
 ~~~text
-Payments service --> Provider: capture 500.000 VND
+Payments service --> Provider: capture 500,000 VND
                          |
-                         +-- tiền được capture thành công
+                         +-- funds captured successfully
                          |
-                    response bị mất
+                    response lost
                          |
-Payments service <-- timeout (không biết kết quả)
+Payments service <-- timeout (outcome unknown)
 ~~~
 
-**Timeout không chứng minh thao tác chưa xảy ra.** Retry ngay bằng một idempotency key khác có thể thu tiền lần hai.
+**A timeout does not prove the operation never happened.** Retrying immediately with a new idempotency key risks charging the customer twice.
 
-Cách xử lý hợp lý là tra cứu trạng thái theo merchant reference, provider transaction ID hoặc idempotency key đã dùng; nếu provider còn bất định, lưu trạng thái UNKNOWN/PENDING_RECONCILIATION và chờ webhook/statement/đối soát định kỳ. Chỉ phát lệnh mới khi có đủ bằng chứng và chính sách cho phép.
+The proper response is querying status via merchant reference, provider transaction ID, or the original idempotency key; if the provider remains uncertain, store `UNKNOWN`/`PENDING_RECONCILIATION` and wait for webhooks, settlement files, or periodic reconciliation. Issue a new command only when evidence and policy permit.
 
-## 3. Các loại sai lệch cần phát hiện
+## 3. Types of discrepancies to detect
 
-| Loại | Ví dụ | Điều cần kiểm chứng |
+| Type | Example | What to Verify |
 | --- | --- | --- |
-| **Missing event** | Payment đã được thu nhưng không có PaymentCaptured trong Ordering | Có bản ghi nguồn? Outbox/consumer tiến đến đâu? |
-| **Duplicate processing** | Một order có hai vận đơn cho cùng lần gửi | Hai side effect thật hay hai callback của một lần? |
-| **State divergence** | Ordering CANCELLED, Shipping IN_TRANSIT | Trạng thái nào là sự thật ở mỗi miền? Có thể bù không? |
-| **Amount mismatch** | Payments capture 490.000, Order amount 500.000 | Thuế, coupon, phí, currency, rounding, partial capture? |
-| **Orphaned resource** | Giữ kho tồn tại nhưng order không còn hiệu lực | Reservation còn hợp lệ, cần release hay expire? |
-| **Stuck workflow** | Saga đang COMPENSATING hơn 24 giờ | Worker chết, callback trễ, lỗi provider hay dữ liệu bất hợp lệ? |
-| **Unknown external outcome** | Gửi lệnh refund timeout | Refund đã tạo? Có transaction ID hay bank statement? |
-| **Missed deadline** | Hết thời hạn giữ hàng, nhưng chưa hủy | Timer/job scheduler có chạy? Tác động đến tồn kho? |
-| **Projection lag** | Báo cáo thanh toán kém nguồn một giờ | Read model chậm hay mất event? |
-| **Cross-version conflict** | Callback cũ cập nhật lại trạng thái đã hoàn tất | Version/sequence và trạng thái chuyển tiếp có hợp lệ? |
-| **Authorization mismatch** | Quyền đã thu hồi nhưng projection chưa cập nhật | Nguồn quyền hiện tại là gì? Có rủi ro truy cập? |
-| **Partial business completion** | Khách đã thu tiền nhưng chưa được cấp dịch vụ | Cam kết phải cung cấp hay hoàn tiền? Ai quyết định? |
+| **Missing event** | Payment captured, yet no `PaymentCaptured` in Ordering | Does the source record exist? Where did outbox/consumer stop? |
+| **Duplicate processing** | One order has two shipments for one dispatch intent | Two real side effects or two callbacks for one shipment? |
+| **State divergence** | Ordering `CANCELLED`, Shipping `IN_TRANSIT` | What is the truth in each domain? Is compensation still possible? |
+| **Amount mismatch** | Payments captured 490,000, Order amount 500,000 | Taxes, coupons, fees, currency, rounding, or partial capture? |
+| **Orphaned resource** | Inventory hold exists for an invalid/expired order | Is the reservation still valid, or due for release/expiry? |
+| **Stuck workflow** | Saga stuck in `COMPENSATING` over 24 hours | Dead worker, delayed callback, provider failure, or bad data? |
+| **Unknown external outcome** | Refund command timed out | Was refund created? Check transaction ID or bank statement. |
+| **Missed deadline** | Hold window expired, yet never released | Did scheduler run? Impact on available stock? |
+| **Projection lag** | Payment report trails source by one hour | Slow read model or dropped event? |
+| **Cross-version conflict** | Stale callback reverts an already completed state | Are version/sequence and transition guards enforced? |
+| **Authorization mismatch** | Permissions revoked, yet projection lags | What is current auth source? Access risk? |
+| **Partial business completion** | Customer charged, yet entitlement never granted | Must we fulfill or refund? Who decides? |
 
-Sai lệch có thể là **lỗi thật** hoặc **khác biệt tạm thời hợp lệ** do eventual consistency. Bộ đối soát phải biết khoảng trễ được phép và không tự sửa những thứ đang đúng theo workflow.
+A discrepancy can be a **real bug** or a **valid temporary lag** from eventual consistency. Detectors must respect allowed propagation windows and never "fix" items still progressing normally.
 
-## 4. Định nghĩa “đúng” trước khi tự động sửa
+## 4. Define "correct" before automating fixes
 
-Một bộ đối soát không thể chỉ hỏi “hai cột status có bằng nhau không?”. Mỗi bounded context có định nghĩa và quyền sở hữu riêng.
+A reconciler cannot simply ask "do two status columns match?" Each bounded context owns distinct definitions and authority.
 
-Ví dụ:
+Examples:
 
-- **Payments** là nguồn có thẩm quyền về giao dịch capture/refund đã được ghi nhận qua provider và ledger nội bộ.
-- **Inventory** là nguồn có thẩm quyền về reservation, movement và available stock.
-- **Ordering** là nguồn có thẩm quyền về vòng đời đơn và trạng thái chấp nhận/hủy nghiệp vụ.
-- **Shipping** là nguồn có thẩm quyền về vận đơn, giao nhận và các sự kiện từ carrier.
-- **Accounting/Ledger** có thể là nguồn có thẩm quyền về số dư hạch toán, không thể suy diễn tùy ý từ order status.
+- **Payments** is authoritative for recorded captures/refunds with providers and internal ledgers.
+- **Inventory** is authoritative for reservations, movements, and available stock.
+- **Ordering** is authoritative for order lifecycle and business acceptance/cancellation.
+- **Shipping** is authoritative for shipments, dispatch, and carrier events.
+- **Accounting/Ledger** may be authoritative for accounting balances—never inferred loosely from order statuses.
 
-Một trạng thái ở Ordering có thể là **projection** được cập nhật từ Payments, không thể thay cho bằng chứng thanh toán tại provider.
+A status in Ordering is often a **projection** updated from Payments, never a substitute for provider payment evidence.
 
-### 4.1. Phân biệt source of truth và evidence source
+### 4.1. Distinguish source of truth from evidence sources
 
-Một nguồn có thẩm quyền cho một loại sự thật, nhưng để đối soát vẫn phải so sánh bằng chứng:
+One system owns authority for a class of truth, yet reconciliation compares evidence across multiple sources:
 
-- Transaction log nội bộ.
-- Provider API/webhook/báo cáo đối soát.
-- Bank statement hoặc settlement file.
+- Internal transaction logs.
+- Provider APIs, webhooks, and reconciliation reports.
+- Bank statements or settlement files.
 - Outbox/inbox event IDs.
 - Workflow history.
-- Audit log của operator.
-- Customer-facing artifact như hóa đơn hoặc shipping label.
+- Operator audit logs.
+- Customer-facing artifacts such as invoices or shipping labels.
 
-Sự khác nhau giữa nguồn nội bộ và nguồn ngoài không tự quyết định bên nào đúng. Đôi khi cần quy tắc precedence: ví dụ capture đã được provider xác nhận và sao kê settlement chứng minh tiền chuyển, nhưng bản ghi Payments nội bộ bị thiếu. Quy tắc này phải được domain owner và bộ phận liên quan phê duyệt.
+Disagreement between internal and external sources does not automatically pick a winner. Precedence rules are needed—for example, when provider confirmation and settlement files prove money moved while an internal Payments record is missing. Such rules require sign-off from domain owners and relevant stakeholders.
 
-### 4.2. Invariant có thể kiểm tra
+### 4.2. Testable invariants
 
-Một số ví dụ, tùy nghiệp vụ:
+Examples depending on business rules:
 
-1. Mỗi accepted order có một kết quả thanh toán cuối cùng được biết trong deadline đã cam kết, hoặc một hồ sơ ngoại lệ có owner.
-2. Không có hai lần charge cho **cùng một ý định thanh toán**, trừ trường hợp nghiệp vụ hỗ trợ nhiều capture với ID riêng.
-3. Một reservation đã hết hạn không tiếp tục làm giảm available inventory vô thời hạn.
-4. Mọi refund đã hứa với khách phải có trạng thái tracking đến khi provider/ledger xác nhận.
-5. Shipment chỉ được tạo theo điều kiện nghiệp vụ được phê duyệt.
-6. Mọi điều chỉnh tiền có ledger entry và audit liên kết; không âm thầm sửa số dư hiện tại.
+1. Every accepted order reaches a known final payment outcome within its committed deadline, or an exception case with an owner.
+2. Never two charges for **the same payment intent**, unless the domain supports multiple captures with distinct IDs.
+3. Expired reservations never indefinitely reduce available inventory.
+4. Every customer-promised refund stays tracked until confirmed by provider/ledger.
+5. Shipments are created only under approved business preconditions.
+6. Every monetary adjustment produces a linked ledger entry and audit record; never silently overwrite balances.
 
-Invariant nên có **định danh và định nghĩa kiểm chứng**, không chỉ là phát biểu “mọi service phải đồng bộ”. Các trường hợp “partial capture”, “split shipment”, “partial refund” hoặc “backorder” có thể hợp lệ và phải được đưa vào quy tắc.
+Invariants need **explicit identifiers and verification criteria**, not vague statements like "all services stay in sync." Valid edge cases such as partial captures, split shipments, partial refunds, and backorders must be encoded explicitly.
 
-## 5. Khi nào retry, khi nào đối soát, khi nào xử lý thủ công?
+## 5. When to retry, when to reconcile, and when to handle manually?
 
-### 5.1. Ba hướng xử lý khác nhau
+### 5.1. Three distinct paths
 
-**Retry**: thực hiện lại một thao tác có khả năng thành công sau lỗi tạm thời, an toàn trước trùng, còn trong deadline/retry budget.
+**Retry:** repeat an operation likely to succeed after a transient error, safely guarded against duplicates, within deadlines and retry budgets.
 
-**Reconciliation**: đọc bằng chứng và tính trạng thái cần có trước khi ra hành động. Thường cần khi kết quả trước đó **không rõ**, hoặc dữ liệu giữa các nguồn **mâu thuẫn**.
+**Reconciliation:** inspect evidence and compute the true state before acting. Needed when prior outcomes are **unknown** or sources **conflict**.
 
-**Manual intervention**: cần con người quyết định hoặc thực thi vì tự động không đủ bằng chứng, quá rủi ro, vượt ngưỡng số lần thử, quá thời hạn hoặc thiếu capability bù an toàn.
+**Manual intervention:** humans decide or act because automation lacks evidence, carries excessive risk, exceeded retry limits, missed deadlines, or lacks safe compensation APIs.
 
-| Tình huống | Đường ưu tiên | Lý do |
+| Scenario | Preferred Path | Rationale |
 | --- | --- | --- |
-| HTTP 503 trước khi command được chấp nhận; idempotency bảo vệ tốt | Retry có backoff | Lỗi tạm thời, đã biết cách chống trùng |
-| Provider capture timeout, không rõ tiền đã thu hay chưa | Query status/đối soát | Retry mù có thể thu tiền lần hai |
-| Compensating release stock lỗi do DB down 2 phút | Retry giới hạn, theo dõi | Có thể khôi phục tự động |
-| Release stock thất bại liên tục do dữ liệu đã bị điều chỉnh thủ công | Mở exception case | Cần phán đoán nghiệp vụ |
-| Refund được yêu cầu nhưng provider báo từ chối vĩnh viễn | Manual review | Có thể cần kênh hoàn khác hoặc liên hệ khách |
-| Read model lệch nhưng event log đầy đủ và có thể replay | Rebuild/replay an toàn | Sửa projection, không tạo side effect thật |
-| Đơn hàng đã giao và khách đã nhận, nhưng saga muốn cancel shipment | Manual resolution | Không thể đảo ngược vật lý bằng một API |
-| Khoản tiền có thể liên quan gian lận | Escalate theo quy trình rủi ro | Không tự động chuyển tiền tùy tiện |
+| HTTP 503 before command accepted; strong idempotency | Retry with backoff | Transient error, duplicate protection exists |
+| Provider capture timeout, uncertain if charged | Status query / reconcile | Blind retry risks double-charging |
+| Compensating stock release failed due to 2-minute DB outage | Bounded retry, monitor | Likely auto-recoverable |
+| Stock release fails repeatedly due to manual data edits | Open exception case | Needs business judgment |
+| Refund requested, provider permanently rejects | Manual review | May need alternate payout channel or customer outreach |
+| Read model drifted, yet event log is intact and replayable | Safe rebuild/replay | Repairs projection without external side effects |
+| Goods delivered and signed, yet saga wants to cancel shipment | Manual resolution | Cannot physically reverse via API |
+| Funds potentially tied to fraud | Escalate via risk workflow | Never move money blindly |
 
-### 5.2. Ma trận quyết định
+### 5.2. Decision matrix
 
 ~~~text
-Phát hiện bất thường
+Anomaly detected
       |
       v
-Có phải độ trễ tạm thời trong cửa sổ cho phép?
-  | Có --> Ghi nhận và theo dõi, không sửa sớm
-  | Không
+Temporary lag within allowed window?
+  | Yes --> Log and monitor; do not intervene early
+  | No
   v
-Có bằng chứng đủ để biết kết quả cuối?
-  | Không --> Query provider/ledger/status
+Sufficient evidence to know final outcome?
+  | No  --> Query provider/ledger/status
   |             |
-  |             +-- Vẫn mơ hồ --> PENDING_RECONCILIATION
-  |                                      |
-  |                                deadline/owner
+  |             +-- Still ambiguous --> PENDING_RECONCILIATION
+  |                                        |
+  |                                  deadline/owner
   v
-Có phương án sửa tự động an toàn và idempotent?
-  | Có --> Thực thi theo policy, xác minh kết quả
+Safe, idempotent auto-remediation available?
+  | Yes --> Execute per policy, verify outcome
   |                         |
-  |                         +-- lỗi kéo dài --> Manual case
-  | Không
+  |                         +-- persistent failure --> Manual case
+  | No
   v
-Hồ sơ xử lý thủ công + phân quyền + SLA + audit
+Manual case + RBAC + SLA + audit
       |
       v
-Quyết định --> Lệnh sửa được kiểm soát --> Đối soát lại
+Decision --> Controlled repair command --> Re-reconcile
 ~~~
 
-Không nên biến một state machine xử lý tiền thành “lỗi bất kỳ thì thử lại năm lần rồi đánh dấu thành công”. Mỗi nhánh phải gắn với bằng chứng và điều kiện kết thúc.
+Never turn a money-handling state machine into "on any error, retry five times and mark success." Every branch must require evidence and exit criteria.
 
-## 6. Đối soát chủ động và thụ động
+## 6. Active and passive reconciliation
 
-### 6.1. Đối soát dựa trên sự kiện
+### 6.1. Event-driven reconciliation
 
-Sau PaymentCaptured, một consumer cập nhật Order payment status và kiểm tra bất biến liên quan. Nếu phát hiện khác biệt (đơn không tồn tại, currency sai, version cũ), nó mở một exception case thay vì lặng lẽ bỏ qua.
+Upon `PaymentCaptured`, a consumer updates Order payment status and checks related invariants. Upon finding a mismatch (missing order, wrong currency, stale version), it opens an exception case instead of silently dropping the event.
 
-Ưu điểm: phát hiện tương đối nhanh, có bối cảnh event. Hạn chế: khi event bị mất hoàn toàn, chỉ dựa trên consumer sẽ không phát hiện được.
+Pros: fast detection with event context. Limitation: if an event is completely lost, event consumers alone will never notice.
 
-### 6.2. Đối soát định kỳ
+### 6.2. Scheduled reconciliation
 
-Một scheduled reconciliation job quét các giao dịch cần kiểm tra:
+A scheduled job scans transactions needing inspection:
 
-- Payment PENDING lâu hơn ngưỡng.
-- Refund REQUESTED nhưng chưa có final result.
-- Reservation hết hạn nhưng chưa RELEASED.
-- Shipment creation không có provider reference.
-- Saga không có bước tiến triển sau deadline.
-- Order và Payment settlement mismatch.
-- Event/outbox backlog quá tuổi cho phép.
+- Payments `PENDING` past threshold.
+- Refunds `REQUESTED` lacking final outcomes.
+- Expired reservations not yet `RELEASED`.
+- Shipment creations missing provider references.
+- Sagas with no progress past deadlines.
+- Order vs. Payment settlement mismatches.
+- Event/outbox backlogs past allowed age.
 
-Cần phân vùng, pagination, checkpoint và giới hạn tải để job đối soát không làm database sản xuất quá tải.
+Use partitioning, pagination, checkpoints, and rate limits so reconciliation jobs never overload production databases.
 
-### 6.3. Đối soát theo yêu cầu
+### 6.3. On-demand reconciliation
 
-Một nhân viên hỗ trợ có thể yêu cầu “Kiểm tra lại thanh toán” cho một order cụ thể. Hành động này nên tạo một **reconciliation job có định danh**, đi qua auth, quota, audit, chống trùng và logic tương tự đối soát định kỳ.
+A support agent can click "Recheck payment" for a specific order. This should trigger an **identified reconciliation job** passing through auth, quotas, audits, deduplication, and the same logic as scheduled jobs.
 
-Không nên cung cấp nút “Gọi lại webhook” cho mọi nhân viên như một shortcut: có thể làm trùng side effect nếu consumer không được thiết kế đúng.
+Never give every agent a raw "Replay webhook" shortcut: it can trigger duplicate side effects if consumers lack proper guards.
 
-### 6.4. Đối soát theo batch từ đối tác
+### 6.4. Partner batch reconciliation
 
-Ngân hàng/payment provider có thể cung cấp settlement file cuối ngày. Có thể cần:
+Banks/payment providers often deliver end-of-day settlement files. Processing typically needs:
 
-1. Nhận file an toàn, xác thực nguồn và checksum/signature.
-2. Parse schema/version, currency, amount, fee và thời điểm.
-3. Chuẩn hóa reference/transaction ID.
-4. So sánh tập nội bộ với tập bên ngoài.
-5. Ghi mismatch theo loại: missing internal, missing provider, amount mismatch, duplicate, late reversal, fee difference.
-6. Tạo case và đề xuất action; tự động sửa chỉ với policy cho phép.
-7. Lưu báo cáo, audit và checkpoint để chạy lại an toàn.
+1. Secure file ingestion, source authentication, and checksum/signature verification.
+2. Parsing schema/version, currency, amount, fee, and timestamps.
+3. Normalizing references and transaction IDs.
+4. Diffing internal records against external records.
+5. Classifying mismatches: missing internal, missing provider, amount mismatch, duplicate, late reversal, fee difference.
+6. Creating cases and proposing actions; auto-fixing only where policy permits.
+7. Persisting reports, audits, and checkpoints for safe reruns.
 
-Với tiền, cần tính theo đơn vị tiền tệ và độ chính xác đã định nghĩa; không dùng floating point nhị phân để kết luận các khoản tiền bằng nhau.
+For money, compute in exact minor currency units or fixed-point decimals—never use binary floating point to compare monetary equality.
 
-## 7. Thiết kế dữ liệu cho bộ đối soát
+## 7. Designing data for a reconciliation engine
 
-### 7.1. Các định danh không thể thiếu
+### 7.1. Essential identifiers
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| businessOperationId | Định danh ý định nghiệp vụ xuyên nhiều bước |
-| orderId / bookingId / paymentId | Định danh thực thể miền |
-| providerReference | Khóa tra cứu ở hệ ngoài |
-| idempotencyKey | Chống tạo lệnh có cùng ý định nhiều lần |
-| eventId | Nhận biết cùng một sự kiện được giao lại |
-| sagaId / workflowId | Nối các bước và compensation |
-| attemptId | Phân biệt một lần thử thực thi |
-| reconciliationCaseId | Định danh hồ sơ điều tra/sửa sai |
-| correlationId / traceId | Kết nối log, trace và case |
+| `businessOperationId` | Identifies business intent across multiple steps |
+| `orderId` / `bookingId` / `paymentId` | Domain entity identifiers |
+| `providerReference` | Lookup key in external partner systems |
+| `idempotencyKey` | Prevents executing the same intent multiple times |
+| `eventId` | Recognizes redeliveries of the same event |
+| `sagaId` / `workflowId` | Links steps and compensations |
+| `attemptId` | Distinguishes a specific execution attempt |
+| `reconciliationCaseId` | Identifies investigation/remediation cases |
+| `correlationId` / `traceId` | Connects logs, traces, and cases |
 
-Một đơn hàng có thể có nhiều payment attempts, partial captures và partial refunds. Không dùng orderId như khóa duy nhất để tuyên bố “đơn chỉ có thể có một giao dịch”. Cần định nghĩa identity theo **ý định và hành động thật**.
+One order can have multiple payment attempts, partial captures, and partial refunds. Never use `orderId` as a unique key asserting "an order has at most one transaction." Define identities around **real intents and actions**.
 
-### 7.2. Mẫu dữ liệu một reconciliation case
+### 7.2. Sample reconciliation case data model
 
 ~~~json
 {
@@ -310,73 +310,73 @@ Một đơn hàng có thể có nhiều payment attempts, partial captures và p
 }
 ~~~
 
-Đây là model minh họa, không phải schema bắt buộc. Bằng chứng phải có quyền truy cập thích hợp; không lưu raw card data, secrets, mã OTP hoặc thông tin cá nhân không cần thiết.
+This is an illustrative model, not a mandatory schema. Evidence requires proper access control; never store raw card numbers, secrets, OTP codes, or unnecessary PII.
 
-### 7.3. Dữ liệu phải được chuẩn hóa đủ để so sánh
+### 7.3. Data must be normalized before comparison
 
-Đối soát tiền cần hiểu:
+Monetary reconciliation requires understanding:
 
-- Currency, amount minor units/decimal precision.
-- Tỷ giá và effective time nếu có quy đổi.
-- Phí, thuế, surcharge, partial payment và fee reversal.
-- Kiểu transaction: authorization, capture, settlement, refund, chargeback.
-- Provider transaction IDs và merchant reference.
-- Event time, processing time và accounting date.
-- Timezone, cut-off và business day.
+- Currency, minor units / decimal precision.
+- Exchange rates and effective times when currency conversion applies.
+- Fees, taxes, surcharges, partial payments, and fee reversals.
+- Transaction types: authorization, capture, settlement, refund, chargeback.
+- Provider transaction IDs vs. merchant references.
+- Event time, processing time, and accounting date.
+- Timezones, cut-offs, and business days.
 
-Nếu một bên ghi 1.000.000 VND đã thu và bên kia ghi 995.000 VND chuyển ròng sau phí 5.000 VND, đó có thể là khác nhau hợp lệ về **ngữ nghĩa**. Bộ đối soát phải so sánh đúng loại giá trị.
+If one side records 1,000,000 VND captured and the other records 995,000 VND settled net of a 5,000 VND fee, that may be a valid **semantic difference**. Reconcilers must compare like with like.
 
-### 7.4. So sánh theo version và thời điểm
+### 7.4. Comparing with versions and timing in mind
 
-Một Order projection cập nhật chậm 5 giây chưa chắc sai. Quy tắc có thể yêu cầu chờ hết một **settling window** rồi mới mở case. Với giao dịch tài chính, một số bằng chứng hoàn tất chỉ xuất hiện sau kỳ settlement; cần phân biệt trạng thái tức thời và trạng thái đã đối soát cuối ngày.
+An Order projection lagging by 5 seconds is not necessarily broken. Rules can enforce a **settling window** before opening a case. In finance, final evidence often appears only after settlement batches; distinguish real-time provisional status from end-of-day settled status.
 
-Đừng dùng timestamp giữa các service làm một đồng hồ tuyệt đối nếu clock skew và event delay chưa được kiểm soát. Ưu tiên version/sequence theo aggregate khi cần bảo vệ ordering.
+Never rely on raw cross-service timestamps as a single global clock without accounting for clock skew and event delays. Prefer per-aggregate versions/sequences when enforcing order.
 
-## 8. Sửa sai là một giao dịch nghiệp vụ mới, không phải sửa bảng cho khớp
+## 8. Remediation is a new business transaction, not table editing
 
-Có hai nhóm hành động sửa sai:
+Remediation falls into two categories:
 
-1. **Sửa trạng thái biểu diễn:** cập nhật read model, phát lại integration event bị mất, dựng lại projection, sửa metadata không mang side effect.
-2. **Sửa tác dụng nghiệp vụ:** hoàn tiền, trả tồn, hủy vận đơn, cấp bù quyền lợi, phát hành chứng từ điều chỉnh, tạo ledger adjustment.
+1. **Fixing derived representations:** updating read models, replaying dropped integration events, rebuilding projections, fixing non-side-effect metadata.
+2. **Fixing business effects:** refunding, releasing stock, cancelling shipments, granting missed entitlements, issuing adjustment documents, posting ledger adjustments.
 
-Nhóm thứ hai phải có hợp đồng command, permission, idempotency, evidence và audit. Không tự SQL UPDATE một trạng thái được phân phối nếu hành động đó làm giả lịch sử hoặc bỏ qua domain rules.
+The second group requires explicit command contracts, permissions, idempotency, evidence, and audits. Never run ad-hoc SQL `UPDATE`s across distributed states if doing so falsifies history or bypasses domain rules.
 
-### 8.1. Ví dụ: thanh toán đã thành công, Order projection chưa cập nhật
+### 8.1. Example: payment succeeded, Order projection lags
 
-Nếu provider và Payments ledger xác nhận capture hợp lệ, nhưng Ordering vẫn PENDING:
+If provider and Payments ledger confirm a valid capture while Ordering remains `PENDING`:
 
-- Xác minh orderId, paymentId, amount và currency đúng.
-- Xem event PaymentCaptured có được phát trong outbox không.
-- Nếu event đã có nhưng projection chưa xử lý, có thể replay event vào consumer idempotent hoặc repair projection có kiểm soát.
-- Nếu outbox thiếu do bug, dùng một **recovery command/event** do Payments owner phát sau khi xác nhận sự thật.
-- Đối soát lại Order và Payments.
-- Lưu audit, root cause và biện pháp ngăn lặp.
+- Verify `orderId`, `paymentId`, amount, and currency match.
+- Check whether `PaymentCaptured` exists in the outbox.
+- If the event exists yet the projection missed it, replay into an idempotent consumer or run a controlled projection repair.
+- If missing from outbox due to a bug, emit an authoritative **recovery command/event** from the Payments owner after verifying truth.
+- Re-reconcile Order and Payments.
+- Log audit, root cause, and preventative fix.
 
-Không tự tạo thêm lệnh capture chỉ để “làm cho Ordering thấy thanh toán”.
+Never issue a second capture just to "make Ordering see a payment."
 
-### 8.2. Ví dụ: tồn kho bị giữ cho đơn đã hủy
+### 8.2. Example: inventory held for a cancelled order
 
-Inventory là nguồn có thẩm quyền cho reservation. Reconciliation xác minh order đã CANCELLED và reservation vẫn ACTIVE vượt grace period:
+Inventory is authoritative for reservations. Reconciliation verifies the order is `CANCELLED` while the reservation stayed `ACTIVE` past its grace period:
 
-- Kiểm tra reservation có được release/cancel trước đó chưa.
-- Nếu release idempotent và còn hợp lệ, gửi ReleaseReservation với unique operationId.
-- Nếu Inventory báo reservation đã CONSUMED do giao hàng, không cố force release; cần điều tra.
-- Nếu release đã chạy nhưng projection chậm, chờ/repair projection.
-- Xác nhận sau sửa, ghi case RESOLVED khi trạng thái nghiệp vụ thực sự hợp lệ.
+- Check whether a release/cancel already ran.
+- If idempotent release is still valid, send `ReleaseReservation` with a unique `operationId`.
+- If Inventory reports the reservation is already `CONSUMED` due to fulfillment, never force release; investigate.
+- If release ran yet the projection lagged, wait/repair the projection.
+- Verify post-fix and mark the case `RESOLVED` only when business state is truly valid.
 
-### 8.3. Ví dụ: bên vận chuyển đã tạo vận đơn nhưng callback mất
+### 8.3. Example: carrier created shipment, callback lost
 
-Tạo lại vận đơn ngay có thể gây trùng. Trước hết query theo **merchant shipment request ID** hoặc provider reference. Nếu có, ghi nhận vận đơn đã tồn tại vào Fulfillment. Nếu provider trả “không tìm thấy” nhưng có độ trễ indexing, cần chờ trong cửa sổ xác định trước khi quyết định retry. Nếu không có API tra cứu tin cậy, chuyển case cho nhân viên vận hành/đối tác.
+Creating a new shipment immediately risks duplicates. First query by **merchant shipment request ID** or provider reference. If found, update Fulfillment with the existing shipment. If the provider returns "not found" yet suffers indexing delays, wait a defined window before retrying. If no reliable lookup API exists, escalate to operations/partner support.
 
-### 8.4. Khi điều chỉnh tiền, dùng bút toán
+### 8.4. Use accounting entries for monetary fixes
 
-Trong một ledger có tính kiểm toán, không nên xóa/ghi đè entry đã phát sinh để làm cân số dư. Có thể cần bút toán điều chỉnh hoặc giao dịch bù có tham chiếu tới giao dịch gốc và lý do, theo nghiệp vụ/kế toán được phê duyệt.
+In auditable ledgers, never delete or overwrite posted entries to balance totals. Use approved adjustment entries or compensating transactions referencing the original transaction and reason per accounting policy.
 
-Hệ thống phải phân biệt “UI status đã sửa” với “tiền thực tế đã được hoàn/ghi nhận”. Việc đóng case chỉ hợp lệ khi những điều kiện cuối được xác minh.
+Distinguish "UI status fixed" from "money actually refunded/recorded." Closing a case is valid only once final conditions are verified.
 
-## 9. State machine cho việc phục hồi và xử lý thủ công
+## 9. State machine for remediation and manual handling
 
-Một state machine tham khảo:
+Reference state machine:
 
 ~~~text
 DETECTED
@@ -413,35 +413,35 @@ RECONCILING <----------------------------+
                           RESOLVED / ESCALATED
 ~~~
 
-Các trạng thái có thể được tinh chỉnh, nhưng cần bảo đảm:
+States may be tuned, yet must ensure:
 
-- Không đóng case khi thao tác đã **gửi** mà kết quả còn UNKNOWN.
-- Không thực thi hai remediation trái chiều cùng lúc.
-- Một case có owner và deadline khi chờ bằng chứng.
-- Việc bỏ qua/no-action phải có lý do và bằng chứng.
-- Trạng thái terminal có nghĩa rõ, không che unresolved side effect.
-- Có lịch sử transition, người/automation thực hiện, thời gian và version.
+- Never close a case when an action was **sent** whose outcome remains `UNKNOWN`.
+- Never execute two conflicting remediations concurrently.
+- Every case awaiting evidence has an owner and deadline.
+- Closing as no-action requires explicit rationale and evidence.
+- Terminal states have clear meaning without hiding unresolved side effects.
+- Full transition history: actor/automation, timestamp, and version.
 
-### 9.1. Case lifecycle khác saga lifecycle
+### 9.1. Case lifecycle differs from saga lifecycle
 
-**Saga** theo dõi quy trình nghiệp vụ gốc. **Reconciliation case** theo dõi sự bất thường và quyết định khôi phục. Một saga có thể phát sinh nhiều case, và một case có thể liên quan đến nhiều service hoặc provider references.
+**Saga** tracks the primary business workflow. **Reconciliation case** tracks anomalies and remediation decisions. One saga can spawn multiple cases, and one case can span multiple services or provider references.
 
-Không nên tái sử dụng duy nhất trạng thái ERROR trên saga để chứa mọi thông tin điều tra; thiếu owner, evidence, approval và audit rất khó vận hành.
+Do not overload a single `ERROR` status on the Saga to hold all investigation context; without owners, evidence, approvals, and audits, operations become unmanageable.
 
-### 9.2. Deadline và aging
+### 9.2. Deadlines and aging
 
-Case có thể được phân cấp:
+Cases can be tiered:
 
-- **Critical:** tiền/đặt hàng có ảnh hưởng tức thời, nghi vấn charge trùng, khóa tài khoản sai.
-- **High:** đơn đã thu tiền nhưng chưa thực hiện, refund pending lâu.
-- **Medium:** reservation mồ côi, shipment metadata lệch chưa gây tác động trực tiếp.
-- **Low:** projection/dashboard chỉ trễ hiển thị và có thể rebuild.
+- **Critical:** immediate monetary/order impact, suspected double charges, wrongful account locks.
+- **High:** paid orders unfulfilled, long-pending refunds.
+- **Medium:** orphaned holds, shipment metadata drift without direct customer harm.
+- **Low:** delayed dashboards/projections that can be rebuilt.
 
-Mức ưu tiên phụ thuộc giá trị tiền, số người bị ảnh hưởng, nghĩa vụ khách hàng, thời hạn provider và rủi ro pháp lý. SLA nên do nghiệp vụ/vận hành thống nhất; các mức trên chỉ để minh họa.
+Priority depends on monetary value, affected user count, customer commitments, provider deadlines, and legal risk. SLAs must be agreed by business/ops; tiers above are illustrative.
 
-## 10. Thiết kế một bộ reconciliation chạy nền
+## 10. Designing a background reconciliation engine
 
-### 10.1. Kiến trúc tổng quan
+### 10.1. High-level architecture
 
 ~~~text
   Domain Services / Provider APIs / Statements
@@ -472,30 +472,30 @@ Mức ưu tiên phụ thuộc giá trị tiền, số người bị ảnh hưở
                Metrics + Alerts
 ~~~
 
-Runner có thể do Payments, Inventory hoặc một team nghiệp vụ sở hữu, với hạ tầng scheduler/case platform dùng chung. Tránh tạo “global super-reconciliation service” có quyền đọc/ghi mọi database mà không có ranh giới bảo mật, ownership và hợp đồng rõ.
+Runners may be owned by Payments, Inventory, or a domain team over shared scheduler/case infrastructure. Avoid building a "global super-reconciliation service" with unrestricted read/write access across every database without security boundaries, ownership, and explicit contracts.
 
-### 10.2. Discover: tìm các bản ghi đáng kiểm tra
+### 10.2. Discover: finding candidate anomalies
 
-Có thể truy vấn theo:
+Query using targeted conditions:
 
-- status = PENDING và updated_at cũ hơn ngưỡng.
-- saga đang WAITING/COMPENSATING quá thời hạn.
-- reservation expires_at nhỏ hơn now nhưng chưa released.
-- outbox entry chưa publish quá SLA.
-- ledger entry có provider reference nhưng thiếu internal correlation.
-- callback message ở DLQ hoặc consumer lag kéo dài.
+- `status = PENDING` and `updated_at` older than threshold.
+- Sagas in `WAITING`/`COMPENSATING` past deadline.
+- Reservations with `expires_at < now` still unreleased.
+- Outbox entries unpublished past SLA.
+- Ledger entries carrying provider references without internal correlations.
+- Callback messages in DLQ or sustained consumer lag.
 
-Không quét toàn bộ bảng lớn mỗi phút. Dùng index theo trạng thái/thời gian, page/cursor, partition theo thời gian/tenant, watermark và rate limit.
+Never scan entire large tables every minute. Use status/time indexes, keyset/cursor pagination, time/tenant partitions, watermarks, and rate limits.
 
-### 10.3. Fetch evidence: lấy dữ liệu có thẩm quyền
+### 10.3. Fetch evidence: gathering authoritative facts
 
-Một case cần snapshot dữ liệu tại thời điểm điều tra cùng metadata nguồn và thời gian. Hạn chế query liên tục vào provider có quota. Cần timeout, retry có backoff và cache nếu bằng chứng bất biến hoặc có TTL được định nghĩa.
+A case needs point-in-time snapshots with source metadata and retrieval timestamps. Avoid hammering rate-limited provider APIs. Use timeouts, backoff retries, and caching for immutable evidence or well-defined TTLs.
 
-Bằng chứng có thể thay đổi (ví dụ pending refund chuyển sang succeeded). Lệnh sửa sai phải kiểm tra lại **precondition tại thời điểm thực thi**, không hành động mù theo snapshot cũ.
+Evidence can evolve (e.g., pending refund turns succeeded). Remediation commands must re-verify **preconditions at execution time**, never acting blindly on stale snapshots.
 
-### 10.4. Evaluate: phân loại, không sửa tùy tiện
+### 10.4. Evaluate: classify, never fix arbitrarily
 
-Một policy engine hoặc application logic có thể trả:
+A policy engine or application logic can output:
 
 ~~~json
 {
@@ -509,11 +509,11 @@ Một policy engine hoặc application logic có thể trả:
 }
 ~~~
 
-Một số sai lệch chỉ có thể được quyết định bởi con người hoặc rule nghiệp vụ bổ sung. Không cố “AI tự ra quyết định chuyển tiền” trên bằng chứng không đủ.
+Some discrepancies can only be resolved by humans or additional business rules. Never let "AI autonomously decide to move money" on insufficient evidence.
 
-### 10.5. Execute: gửi command qua owner
+### 10.5. Execute: issue commands through the owner
 
-Lệnh sửa sai nên đi qua **domain API/command handler được ủy quyền**, không trực tiếp cập nhật bảng nguồn của một context khác.
+Remediation commands must go through **authorized domain APIs/command handlers**, never directly mutating another context's source tables.
 
 ~~~text
 Reconciliation Worker -> Inventory.ReleaseReservation
@@ -524,38 +524,38 @@ Reconciliation Worker -> Inventory.ReleaseReservation
   caseId = rc-...
 ~~~
 
-Domain handler kiểm tra state/version/idempotency, thực thi giao dịch và phát event/ledger entry phù hợp. Caller nhận kết quả thật hoặc trạng thái PENDING; nếu timeout thì tiếp tục đối soát, không kết luận đã sửa.
+The domain handler validates state/version/idempotency, executes its local transaction, and emits appropriate events/ledger entries. The caller receives the real outcome or `PENDING`; if it times out, continue reconciling rather than assuming the fix succeeded.
 
-### 10.6. Verify: đối soát lại sau hành động
+### 10.6. Verify: re-reconcile after action
 
-Một lỗi thường gặp: đóng case ngay khi API trả 202 hoặc message đã publish. Cần phân biệt:
+A common mistake: closing a case as soon as an API returns 202 or a message publishes. Distinguish:
 
-- **Action accepted:** đã nhận yêu cầu sửa.
-- **Action executed:** domain owner đã xác nhận thao tác.
-- **External effect confirmed:** provider/ledger xác nhận khi cần.
-- **All invariants satisfied:** dữ liệu ở những nguồn liên quan đã ở trạng thái hợp lệ.
+- **Action accepted:** repair request received.
+- **Action executed:** domain owner confirmed the operation.
+- **External effect confirmed:** provider/ledger confirmed when required.
+- **All invariants satisfied:** data across related sources is valid.
 
-Case chỉ được RESOLVED theo policy sau khi có bằng chứng đủ cho mức xác nhận cần thiết. Nếu projection còn lag, có thể đóng phần side effect và mở/tracking một vấn đề projection riêng, thay vì giữ một case “thanh toán lỗi” mãi.
+A case transitions to `RESOLVED` per policy only with sufficient evidence at the required confirmation level. If only a projection lags, close the side-effect aspect and track the projection lag separately instead of leaving a "payment failure" case open indefinitely.
 
-## 11. At-least-once delivery và idempotency trong remediation
+## 11. At-least-once delivery and idempotency in remediation
 
-Các tiến trình đối soát thường chạy nền, có retry và có thể bị chạy trùng:
+Reconciliation processes run in the background, retry, and can overlap:
 
-- Scheduler có hai replica cùng kích hoạt.
-- Worker crash sau khi gửi command nhưng trước khi ghi trạng thái case.
-- Message được redeliver.
-- Operator nhấn lại vì trang không phản hồi.
-- Runbook được thực thi hai lần trong ca trực khác nhau.
+- Two scheduler replicas trigger simultaneously.
+- A worker crashes after sending a command and before updating case state.
+- A message redelivers.
+- An operator double-clicks because a page appears unresponsive.
+- A runbook is executed twice across shift handovers.
 
-Do đó **manual và automatic repair đều phải idempotent ở ranh giới tác dụng phụ**.
+Therefore, **both manual and automated repairs must be idempotent at side-effect boundaries**.
 
-### 11.1. Khóa idempotency theo ý định
+### 11.1. Intent-based idempotency keys
 
-Ví dụ “Release reservation R vì order O đã hủy” có thể dùng một operation key ổn định theo action + reservationId + cancellation eventId hoặc case quyết định. Retry giữ nguyên key. Nhưng nếu một reservation có hai lần giữ hàng hợp lệ trong các thời kỳ khác nhau, phải dùng version/attempt đúng để tránh nhầm.
+For "Release reservation R because order O was cancelled," derive a stable operation key from `action + reservationId + cancellationEventId` or case decision. Retries reuse the exact key. If a reservation ID can legitimately hold multiple eras, include version/attempt to avoid collisions.
 
-### 11.2. CAS/optimistic locking
+### 11.2. CAS / optimistic locking
 
-Lệnh sửa thường cần điều kiện:
+Repair commands typically require conditional updates:
 
 ~~~sql
 UPDATE reservations
@@ -565,34 +565,34 @@ WHERE reservation_id = :reservationId
   AND version = :expectedVersion;
 ~~~
 
-Nếu zero rows affected, không nhất thiết là lỗi: có thể reservation đã released, consumed hoặc version thay đổi. Handler phải đọc lại và quyết định **already done**, **conflict cần điều tra**, hay **precondition no longer valid**.
+Zero affected rows is not necessarily an error: the reservation may already be `RELEASED`, `CONSUMED`, or updated to another version. The handler must reload and classify **already done**, **conflict needing investigation**, or **precondition no longer valid**.
 
-### 11.3. Deduplication trong inbox
+### 11.3. Inbox deduplication
 
-Consumer event có thể dùng processed-event table với unique (consumer, eventId). Phải ghi nhận processed marker cùng thay đổi nghiệp vụ trong một transaction nếu cùng database. Không ack rồi mới commit thay đổi quan trọng.
+Event consumers can use a `processed_event` table with unique `(consumer, eventId)`. Commit the processed marker inside the same transaction as the business mutation when sharing a DB. Never ACK before committing critical state changes.
 
-### 11.4. Fencing token và lease
+### 11.4. Fencing tokens and leases
 
-Nếu hai worker cùng xử lý một case, lease đơn thuần có thể hết hạn khi worker A bị pause; B nhận lại. A tỉnh dậy và ghi đè kết quả B.
+If two workers process the same case, a simple lease can expire while worker A stalls; B picks up the case; A wakes up and overwrites B.
 
-Có thể dùng lease version/fencing token tăng dần. Mọi cập nhật case state phải kiểm tra token hiện hành. Với side effect ngoài database, vẫn phải có idempotency/precondition ở domain service hoặc provider.
+Use monotonically increasing lease versions/fencing tokens. Every case state update validates the active token. For external side effects, domain-service or provider idempotency/preconditions remain essential.
 
-### 11.5. Side effect ngoài hệ thống
+### 11.5. External side effects
 
-Nếu provider hỗ trợ idempotency key, lưu cùng key qua retry. Nếu không, phải sử dụng transaction lookup và một state machine chặt chẽ để tránh tạo yêu cầu mới trong khi kết quả cũ chưa xác định. Không coi exactly-once ở broker là bảo đảm đúng một khoản tiền được xử lý.
+If a provider supports idempotency keys, persist and reuse the same key across retries. If not, rely on transaction lookups and a strict state machine to avoid issuing new requests while earlier outcomes remain undetermined. Never treat broker "exactly-once" as a guarantee that external money movement ran once.
 
-## 12. Transactional outbox, inbox và dữ liệu lịch sử
+## 12. Transactional outbox, inbox, and historical data
 
 ### 12.1. Outbox
 
-Một lỗi dual-write điển hình:
+Classic dual-write bug:
 
 ~~~text
-1. COMMIT payment captured nội bộ
+1. COMMIT payment captured internally
 2. PUBLISH PaymentCaptured event
 ~~~
 
-Nếu bước 1 thành công nhưng bước 2 thất bại, downstream không biết trạng thái mới. Có thể dùng transactional outbox:
+If step 1 succeeds and step 2 fails, downstream stays unaware. Use a transactional outbox:
 
 ~~~text
 BEGIN;
@@ -603,64 +603,64 @@ COMMIT;
 Outbox relay -> event broker -> consumers
 ~~~
 
-Outbox relay có thể publish lại; consumer cần idempotency. Reconciliation phát hiện outbox tồn quá lâu hoặc payment captured nhưng projection chưa đồng bộ.
+The relay may publish duplicates; consumers require idempotency. Reconciliation detects stale unpublished outbox rows or captured payments whose projections lagged.
 
 ### 12.2. Inbox
 
-Consumer dùng inbox/processed messages để ghi nhận message đã xử lý và tránh side effect trùng. Nhưng replay một event sau khi consumer code thay đổi có thể cần **rebuild projection** dưới identity consumer khác; không tự xóa dedup marker trong production rồi phát lại tất cả.
+Consumers record processed messages in an inbox table to prevent duplicate side effects. Replaying events after a consumer code fix may require **rebuilding a projection** under a new consumer identity—never wipe production dedup markers and blindly replay everything.
 
-### 12.3. Event log và replay
+### 12.3. Event logs and replay
 
-Nếu lỗi chỉ ảnh hưởng read model, có thể rebuild từ event log/CDC khi:
+When an issue affects only read models, projections can be rebuilt from event logs/CDC provided:
 
-- Lịch sử còn đủ retention.
-- Event schema/version còn đọc được.
-- Consumer xử lý duplicate/out-of-order phù hợp.
-- Replay không vô tình phát lệnh thu tiền/giao hàng/email lại.
-- Có watermark/đối soát completeness và kế hoạch cutover.
+- Sufficient retention remains.
+- Event schemas/versions remain readable.
+- Consumers handle duplicates and out-of-order events.
+- Replay will not re-trigger charges, shipments, or emails.
+- Watermarks, completeness checks, and cutover plans exist.
 
-**Replay không phải công cụ sửa mọi lỗi.** Nếu sự kiện nguồn chưa từng được tạo, log không có thông tin để dựng lại. Nếu nguồn nghiệp vụ sai, replay có thể tái tạo sai sót.
+**Replay is not a cure-all.** If the source event was never emitted, the log lacks it. If the source mutation was wrong, replay reproduces the bug.
 
-## 13. Xử lý thủ công: một phần của kiến trúc, không phải phương án cuối cùng vô hình
+## 13. Manual handling: part of architecture, not an invisible last resort
 
-Một hệ thống chỉ có nút “Retry failed job” rồi hy vọng người trực sẽ biết cần làm gì là chưa hoàn chỉnh. Manual intervention phải có **giao diện, quyền, state, bằng chứng và công cụ an toàn**.
+A system offering only a "Retry failed job" button and hoping on-call staff figure out the rest is incomplete. Manual intervention needs **dedicated UI, permissions, states, evidence, and safe tools**.
 
-### 13.1. Khi nào bắt buộc chuyển cho con người?
+### 13.1. When is human escalation mandatory?
 
-- Tự động đã vượt retry/deadline và không có next safe action.
-- Kết quả từ provider vẫn UNKNOWN sau cửa sổ đối soát.
-- Bằng chứng mâu thuẫn, không đủ để chọn hành động.
-- Compensation có thể gây ảnh hưởng tài chính/vật lý lớn.
-- Quy tắc nghiệp vụ thay đổi sau khi workflow bắt đầu.
-- Có nghi vấn gian lận, vi phạm chính sách hoặc tranh chấp.
-- Đối tác không có API để sửa, phải qua cổng hỗ trợ/hợp đồng.
-- Điều chỉnh số dư/thuế/chứng từ cần phê duyệt.
-- Case có nguy cơ ảnh hưởng hàng loạt người dùng.
-- Một lệnh đã được operator khác thực hiện và cần đánh giá race.
+- Automation exhausted retries/deadlines with no safe next action.
+- Provider outcome remains `UNKNOWN` past the reconciliation window.
+- Evidence conflicts without enough certainty to choose an action.
+- Compensation carries major financial or physical impact.
+- Business rules changed after the workflow started.
+- Suspected fraud, policy violation, or dispute.
+- Partner lacks a programmatic remediation API, requiring support portals/contracts.
+- Monetary/tax/document adjustments require formal approval.
+- A case risks impacting large numbers of users.
+- Another operator already took action and race resolution is needed.
 
-### 13.2. Những thông tin phải có trong case
+### 13.2. Essential information in a case view
 
-Một màn hình Operations Console nên cho thấy:
+An Operations Console should display:
 
-1. Case ID, loại bất thường, severity, SLA và owner.
+1. Case ID, anomaly type, severity, SLA, and owner.
 2. Business operation, order/payment/reservation/shipment IDs.
-3. Timeline các bước saga, retry, compensation và callback.
-4. Evidence từ từng nguồn, trạng thái xác minh, độ mới và liên kết log có quyền.
-5. Các bất biến đang vi phạm và ảnh hưởng khách hàng.
-6. Phân loại có thể tự sửa hay bắt buộc phê duyệt.
-7. Action được phép và precondition, rủi ro của từng action.
-8. Người thao tác, người phê duyệt, reason code và audit trail.
-9. Kết quả thực thi và bằng chứng đối soát sau sửa.
-10. Đường escalation tới Payments/Inventory/Support/Compliance theo chủ sở hữu.
+3. Timeline of saga steps, retries, compensations, and callbacks.
+4. Evidence from each source, verification status, freshness, and authorized log links.
+5. Violated invariants and customer impact.
+6. Whether eligible for auto-fix or requiring approval.
+7. Permitted actions with preconditions and risks for each.
+8. Operator, approver, reason code, and audit trail.
+9. Execution outcomes and post-fix reconciliation verification.
+10. Escalation paths to Payments/Inventory/Support/Compliance by ownership.
 
-Không bắt nhân viên tự chắp nối log 20 service chỉ để biết vì sao một đơn lỗi, cũng không cấp quyền SQL toàn DB cho mọi ca trực.
+Never force operators to piece together logs from 20 services just to see why an order failed, and never grant raw read/write DB SQL access to every on-call shift.
 
-### 13.3. Mẫu màn hình
+### 13.3. Sample console layout
 
 ~~~text
 CASE rc-82017  | HIGH | AWAITING_EVIDENCE
 Order: ord-742        Payment: pay-391
-Customer impact: Có thể đã thu tiền, đơn chưa xác nhận
+Customer impact: May have been charged, order unconfirmed
 Deadline: 10:00     Owner: Payments Operations
 
 Timeline:
@@ -680,25 +680,25 @@ Forbidden until verified:
 [Capture again] [Mark refunded] [Close as success]
 ~~~
 
-Hiển thị lý do một nút không được phép giúp người trực hiểu hệ thống, không tìm cách bypass bằng thao tác ngoài luồng.
+Showing *why* a button is disabled helps operators understand system safety instead of seeking out-of-band workarounds.
 
-### 13.4. Phê duyệt theo rủi ro
+### 13.4. Risk-based approvals
 
-Không phải mọi case cần hai người duyệt. Nhưng với action có tiền, quyền hoặc hậu quả khó đảo ngược, có thể yêu cầu:
+Not every case needs two-person sign-off. For actions touching money, permissions, or hard-to-reverse effects, consider requiring:
 
-- Maker-checker/four-eyes approval.
-- Role-based hoặc attribute-based access control.
-- Transaction limit và kiểm tra ngân sách/hạn mức.
-- Reason code và mô tả tác động.
-- Separate duty: người đề nghị không tự phê duyệt khi chính sách cấm.
-- Step-up authentication cho thao tác nhạy cảm.
-- Chính sách thay người duyệt, hết hạn approval, và kiểm soát khi thay đổi dữ liệu giữa lúc duyệt và lúc thực thi.
+- Maker-checker / four-eyes approval.
+- Role-based or attribute-based access control (RBAC/ABAC).
+- Transaction limits and budget/threshold checks.
+- Reason codes and impact descriptions.
+- Separation of duties: requester cannot self-approve when policy forbids.
+- Step-up authentication for sensitive actions.
+- Rules for delegate approvers, approval expiration, and invalidation if underlying data changed between approval and execution.
 
-Phê duyệt phải dựa trên **snapshot quyết định** nhưng lúc chạy cần kiểm tra lại trạng thái thực. Một action được duyệt lúc 09:10 có thể không còn hợp lệ lúc 09:30 vì webhook đã đến.
+Approvals rely on a **decision snapshot**, yet execution must re-verify live state. An action approved at 09:10 may no longer be valid at 09:30 after a webhook arrived.
 
-## 14. Một lệnh sửa thủ công an toàn nên có gì?
+## 14. What makes a manual repair command safe?
 
-Ví dụ thao tác “Mark external refund confirmed” không nên chỉ là PATCH status=REFUNDED do operator nhập. Cần một domain operation có contract:
+For example, "Mark external refund confirmed" must not be a raw `PATCH status=REFUNDED` typed by an operator. Use a contracted domain operation:
 
 ~~~http
 POST /v1/refunds/ref-203/confirm-external-settlement
@@ -716,44 +716,44 @@ Content-Type: application/json
 }
 ~~~
 
-Hệ thống xử lý:
+Processing steps:
 
-1. Xác thực operator và scope.
-2. Kiểm tra approval còn hiệu lực và đúng action/amount.
-3. Kiểm tra evidence có nguồn tin cậy và không bị thay đổi ngoài quy trình.
-4. Kiểm tra refund hiện hành, version và trạng thái hợp lệ.
+1. Authenticate operator and tenant scope.
+2. Verify approval validity and matching action/amount.
+3. Verify evidence comes from a trusted source and was not tampered with.
+4. Verify current refund state, version, and transition eligibility.
 5. Deduplicate idempotency key.
-6. Ghi state/ledger/audit/outbox trong transaction phù hợp.
-7. Trả actionId và trạng thái; nếu cần thêm xác nhận, giữ PENDING.
-8. Chạy lại reconciliation, chỉ đóng case khi invariant đạt.
+6. Write state/ledger/audit/outbox in the appropriate transaction.
+7. Return `actionId` and status; if further confirmation is needed, keep `PENDING`.
+8. Re-run reconciliation; close the case only when invariants hold.
 
-**Đừng** tự tạo fake provider transaction ID hoặc ghi đè ledger để hợp với kỳ vọng. Nếu dữ liệu bên ngoài không xác minh được, case phải giữ trạng thái chưa rõ/được escalation.
+**Never** fabricate fake provider transaction IDs or overwrite ledger rows to match expectations. If external data cannot be verified, keep the case undetermined or escalate.
 
-### 14.1. Mọi action có precondition
+### 14.1. Every action has preconditions
 
-Một action hợp lệ thường cần:
+A valid action usually requires:
 
-- Source state thuộc tập cho phép.
-- Operation chưa được thực hiện trước đó, hoặc đã thực hiện với cùng kết quả.
-- Business deadline/cut-off chưa cấm thao tác.
-- Approval phù hợp với current amount/currency và tenant.
-- Không có case/action cạnh tranh đang giữ lock hợp lệ.
-- Downstream capability có thể nhận lệnh và xác thực identity.
-- Có kế hoạch xác minh và xử lý unknown outcome sau command.
+- Source state within the allowed set.
+- Operation not yet executed, or already executed with the same outcome.
+- Business deadline/cut-off has not forbidden the operation.
+- Approval matches current amount, currency, and tenant.
+- No competing case/action holds a valid lock.
+- Downstream capability is reachable and authenticates identity.
+- A verification and unknown-outcome plan exists post-command.
 
-### 14.2. Tương tác giữa auto-repair và operator
+### 14.2. Interaction between auto-repair and operators
 
-Khi case được operator claim, auto-repair không nhất thiết phải dừng mọi kiểm tra. Có thể tiếp tục **read-only reconciliation**, nhưng các action có side effect phải theo policy ownership/lease để không cùng lúc thực thi hai hướng.
+Once an operator claims a case, auto-repair does not necessarily have to halt all checks. **Read-only reconciliation** can continue, while side-effecting actions obey ownership/lease policies so two paths do not execute simultaneously.
 
-Nếu provider webhook tới giữa khi nhân viên đang điều tra, case cần refresh evidence và invalidate action không còn phù hợp. Thao tác sửa phải thực hiện kiểm tra version tại domain owner.
+If a provider webhook arrives while an agent investigates, the case must refresh evidence and invalidate stale proposed actions. Repairs enforce version checks at the domain owner.
 
-## 15. Quy tắc xử lý giao dịch tài chính
+## 15. Rules for financial transactions
 
-Các ví dụ thanh toán cần mức nghiêm ngặt cao hơn tác vụ thông thường.
+Payment examples require stricter rigor than ordinary tasks.
 
-### 15.1. Phân biệt authorization, capture, settlement và refund
+### 15.1. Distinguish authorization, capture, settlement, and refund
 
-Không nên dùng một cột boolean paid thay cho mọi quá trình. Một payment có thể AUTHORIZED nhưng chưa CAPTURED, đã CAPTURED nhưng chưa SETTLED, hoặc có PARTIAL_REFUND/CHARGEBACK.
+Never use one boolean `paid` column for the whole lifecycle. A payment may be `AUTHORIZED` yet uncaptured, `CAPTURED` yet unsettled, or in `PARTIAL_REFUND`/`CHARGEBACK`.
 
 ~~~text
 REQUESTED
@@ -766,163 +766,163 @@ SETTLEMENT_PENDING
    |
 SETTLED
 
-Từ CAPTURED/SETTLED có thể phát sinh:
+From CAPTURED/SETTLED may branch:
   REFUND_REQUESTED -> REFUND_PENDING -> REFUNDED
                               |
                          REFUND_UNKNOWN / REFUND_FAILED
 ~~~
 
-State machine thực phụ thuộc provider và sản phẩm. Reconciliation phải so sánh những trạng thái **cùng định nghĩa**, không yêu cầu “capture amount = settlement amount” nếu provider trừ phí và chuyển net settlement.
+Exact state machines depend on the provider and product. Reconciliation must compare **states with matching definitions**, never expecting `capture amount == settlement amount` if the provider deducts fees and transfers net settlement.
 
-### 15.2. Bút toán điều chỉnh
+### 15.2. Adjustment entries
 
-Một ledger có tính kiểm toán cần ghi nhận dòng tiền/chuyển trạng thái bằng entry mới hoặc reversal/adjustment phù hợp, không xóa bằng chứng gốc. Khi cần sửa:
+Auditable ledgers must record money flows and corrections via new entries or reversals/adjustments rather than erasing original evidence. When correcting:
 
-- Liên kết adjustment với giao dịch bị ảnh hưởng.
-- Ghi lý do, bằng chứng, người quyết định và approval.
-- Giữ tính cân bằng theo mô hình sổ.
-- Kiểm tra amount/currency/rounding.
-- Tránh ghi hai adjustment cùng lý do do retry.
-- Đối soát lại với provider và báo cáo kế toán.
+- Link the adjustment to the affected transaction.
+- Record reason, evidence, actor, and approval.
+- Preserve ledger balancing invariants.
+- Validate amounts, currencies, and rounding.
+- Prevent duplicate adjustments on retries.
+- Re-reconcile against the provider and accounting reports.
 
-### 15.3. Tình huống charge trùng
+### 15.3. Duplicate charges
 
-Một khách có hai capture cùng merchant intent. Không tự hoàn tiền một capture chỉ dựa trên việc “có hai record” vì có thể business support split payment, multiple partial captures hoặc authorization khác nhau. Cần xác minh provider IDs, amounts, original intent và điều kiện kinh doanh. Nếu xác định duplicate thật, refund có thể là action phù hợp; cũng có thể cần kênh giải quyết riêng theo chính sách.
+A customer shows two captures for one merchant intent. Do not automatically refund one capture solely because "two records exist"—the business might support split payments, multiple partial captures, or distinct authorizations. Verify provider IDs, amounts, original intents, and business rules. If confirmed as a true duplicate, refunding may apply, or a separate dispute channel per policy.
 
-### 15.4. Không phản hồi “đã hoàn tiền” trước bằng chứng cuối
+### 15.4. Never report "refunded" before final evidence
 
-Có thể hiển thị “Yêu cầu hoàn tiền đã được ghi nhận” sau khi hệ thống nhận command. Trạng thái “Đã hoàn tiền” nên theo nguồn có thẩm quyền và nghĩa đã thống nhất. Khi provider vẫn pending, UI phải thể hiện pending/estimated timeline thay vì kết luận thành công.
+You can display "Refund request recorded" after accepting the command. "Refunded" should follow authoritative sources and agreed definitions. While the provider remains pending, UI should communicate pending status and estimated timelines instead of premature completion.
 
-## 16. Quy tắc xử lý tồn kho, giao nhận và quyền lợi phi tiền tệ
+## 16. Rules for inventory, fulfillment, and non-monetary entitlements
 
-### 16.1. Inventory reservation
+### 16.1. Inventory reservations
 
-Reservation có thể ACTIVE, EXPIRED, RELEASED hoặc CONSUMED. Nếu workflow lỗi:
+Reservations may be `ACTIVE`, `EXPIRED`, `RELEASED`, or `CONSUMED`. When a workflow fails:
 
-- ACTIVE + order CANCELLED: có thể cần release.
-- CONSUMED + order CANCELLED: cần điều tra fulfillment, không force release.
-- EXPIRED rồi callback confirm tới muộn: kiểm tra version và không hồi sinh reservation cũ.
-- Partial shipment: chỉ điều chỉnh phần thật sự chưa thực hiện theo quy tắc.
+- `ACTIVE` + order `CANCELLED`: release may apply.
+- `CONSUMED` + order `CANCELLED`: investigate fulfillment; never force release.
+- `EXPIRED` followed by late confirm callback: check version and never revive old hold.
+- Partial shipment: adjust only the genuinely unfulfilled portion per rules.
 
 ### 16.2. Shipping
 
-Nếu tạo shipment timeout, phải query provider theo request reference trước. Khi vận đơn đã có, cập nhật record nội bộ thay vì tạo lại. Nếu shipment đã giao, không thể gọi cancel như một rollback vật lý; có thể cần quy trình return/refund hoặc xử lý khiếu nại.
+If shipment creation times out, query the carrier by request reference first. If the shipment exists, update internal records rather than creating a second one. If already delivered, you cannot cancel as a physical rollback; handle via return/refund or dispute processes.
 
-### 16.3. Cấp quyền/entitlement
+### 16.3. Entitlements / access grants
 
-Khách đã trả tiền nhưng chưa được cấp quyền truy cập:
+Customer paid yet still lacks course/service access:
 
-- Xác minh payment thật.
-- Kiểm tra entitlement có tồn tại hoặc đã cấp trùng không.
-- Nếu thiếu, cấp quyền bằng command idempotent có tham chiếu payment.
-- Nếu payment bị đảo/chargeback, xác định chính sách thu hồi quyền và grace period.
-- Audit thời điểm user được cấp hoặc bị thu hồi quyền.
+- Verify true payment status.
+- Check whether entitlement exists or was granted doubly.
+- If missing, grant access via an idempotent command referencing the payment.
+- If payment reverses/chargebacks, apply revocation and grace-period policies.
+- Audit timestamps of grants and revocations.
 
-### 16.4. Thông báo
+### 16.4. Notifications
 
-Email/SMS có thể được gửi trùng nếu hệ thống phát lại event. Việc không gửi được thường không yêu cầu rollback payment. Nhưng nếu một thông báo là nghĩa vụ pháp lý/contract, case phải theo dõi việc gửi hoặc kênh thay thế.
+Email/SMS may duplicate on event replay. A failed email usually does not justify rolling back a payment. However, when a notice is a legal/contractual obligation, cases must track delivery or fallback channels.
 
-## 17. Tránh sửa sai sai do dữ liệu đến trễ
+## 17. Preventing bad fixes caused by late data
 
-### 17.1. Race với webhook
+### 17.1. Races with webhooks
 
-Một refund đang UNKNOWN, reconciliation dự tính gửi refund mới. Ngay lúc đó webhook cho biết refund cũ SUCCEEDED. Nếu action được kích hoạt dựa trên snapshot đã cũ, có nguy cơ hoàn tiền hai lần.
+A refund is `UNKNOWN`, and reconciliation prepares to send a new refund. At that instant, a webhook arrives reporting the old refund `SUCCEEDED`. Acting on a stale snapshot risks double refunding.
 
-Phải:
+Ensure:
 
-- Dùng idempotency key ổn định.
-- Re-read status và version sát thời điểm thực thi.
-- Kiểm tra provider transaction reference.
-- Lock/serialize business action ở owner nếu cần.
-- Không tạo operation mới nếu kết quả cũ còn unknown.
-- Thiết lập event version/timestamp semantics để callback cũ không ghi đè state mới.
+- Stable idempotency keys.
+- Re-reading status and version right before execution.
+- Checking provider transaction references.
+- Locking/serializing business actions at the owner when needed.
+- Never creating a new operation while an earlier outcome stays unknown.
+- Enforcing event version/timestamp semantics so stale callbacks never overwrite newer states.
 
 ### 17.2. Out-of-order messages
 
-Một consumer có thể nhận RefundSucceeded trước RefundRequested từ các kênh khác nhau, hoặc nhận event retry sau vài giờ. Phải xác định **thứ tự nghiệp vụ**, monotonic state transitions và cách xử lý orphan event. Không chỉ sort theo timestamp từ hai máy khác nhau.
+A consumer may receive `RefundSucceeded` before `RefundRequested` from separate channels, or receive a retried event hours later. Define **business ordering**, monotonic state transitions, and orphan-event handling—never sort solely by timestamps from two different machines.
 
-### 17.3. Cửa sổ nhất quán
+### 17.3. Consistency windows
 
-Một mismatch xuất hiện trong vài giây có thể do eventual consistency bình thường. Bộ phát hiện nên có:
+A mismatch visible for a few seconds can just be normal eventual consistency. Detectors should apply:
 
-- Grace period cho propagation/event lag.
-- Watermark/sequence nếu đọc projection.
-- “Observed twice” hoặc xác minh qua nguồn gốc trước khi sửa, khi phù hợp.
-- SLA theo loại event và loại nghiệp vụ.
-- Không kéo dài grace period đến mức che vi phạm quan trọng.
+- Grace periods for propagation/event lag.
+- Watermarks/sequences when scanning projections.
+- "Observed twice" checks or source verification prior to fixing where appropriate.
+- Per-event and per-workflow SLAs.
+- Never stretching grace periods so wide that real violations hide.
 
-### 17.4. Phát hiện sự kiện mất thật
+### 17.4. Detecting genuinely dropped events
 
-Nếu lag đã hết mà một business event vẫn thiếu, đối soát nguồn gốc và outbox/inbox có thể chỉ ra event không được phát, consumer DLQ hoặc mapping lỗi. Khi sửa cần giữ event identity/contract đủ để tránh consumer khác hiểu đó là một nghiệp vụ mới.
+If the lag window expires and an event is still absent, comparing the source, outbox, and inbox reveals whether the event never published, landed in a DLQ, or failed mapping. When repairing, preserve event identity/contract so consumers do not interpret it as a brand-new business event.
 
-## 18. Dữ liệu và API của case cần bảo mật như dữ liệu nghiệp vụ
+## 18. Case data and APIs require business-grade security
 
-Một reconciliation case có thể chứa thông tin thanh toán, địa chỉ, chứng từ, lịch sử truy cập và các quyết định nhạy cảm.
+Reconciliation cases can hold payment details, addresses, documents, access logs, and sensitive decisions.
 
-Cần:
+Enforce:
 
-- Authorization theo team, role, tenant và mức độ nhạy cảm.
-- Mặt nạ thông tin và truy cập tối thiểu (least privilege).
-- Mã hóa phù hợp và kiểm soát nguồn chứng cứ.
-- Retention riêng cho case/evidence theo nghĩa vụ pháp lý và chính sách tổ chức.
-- Không đưa secret, raw payment card, password, private key vào case/log.
-- Audit bất biến hoặc chống sửa đổi trái phép cho quyết định/action quan trọng.
-- Phân biệt user identity và service identity trong mọi command.
-- Quy trình break-glass có giới hạn, lý do và rà soát sau khi dùng.
-- Rate limit và quyền re-drive/replay đặc biệt.
-- Ngăn SSRF/path injection nếu công cụ operator cho phép tra cứu URI/file từ đối tác.
+- Authorization by team, role, tenant, and sensitivity tier.
+- Data masking and least-privilege access.
+- Encryption and evidence provenance controls.
+- Retention policies aligned with legal obligations and company rules.
+- Never place secrets, raw payment cards, passwords, or private keys in cases/logs.
+- Immutable or tamper-evident audits for critical decisions/actions.
+- Distinguish user identity from service identity on every command.
+- Time-bounded break-glass procedures with justification and post-use review.
+- Rate limits and restricted permissions for re-drive/replay tools.
+- Prevent SSRF/path injection if operator tools fetch partner URIs/files.
 
-Một công cụ repair có quyền rộng có thể nguy hiểm hơn chính lỗi hệ thống ban đầu. Nên xây **domain-specific repair endpoints** chứ không cung cấp quyền UPDATE mọi bảng.
+An overly broad repair tool can be riskier than the original system bug. Build **domain-specific repair endpoints** instead of granting arbitrary table `UPDATE` privileges.
 
-## 19. Observability và SLO cho phục hồi thực tế
+## 19. Observability and SLOs for real-world recovery
 
-### 19.1. Chỉ số phát hiện
+### 19.1. Detection metrics
 
-- Số transaction stuck theo từng trạng thái và age.
-- Số mismatch mới/phút theo category và source.
-- Outbox backlog/oldest age, inbox pending, DLQ count.
+- Stuck transactions by state and age.
+- New mismatches per minute by category and source.
+- Outbox backlog/oldest age, inbox pendings, DLQ counts.
 - Provider unknown-outcome rate.
 - Saga compensation failure rate.
-- Tỷ lệ event/projection lag vượt ngưỡng.
-- Độ trễ từ business action đến khi kết quả được xác minh.
+- Rate of event/projection lag exceeding thresholds.
+- Latency from business action to verified outcome.
 
-### 19.2. Chỉ số giải quyết
+### 19.2. Resolution metrics
 
-- **Time to detect (TTD):** thời gian từ khi sai lệch xuất hiện đến khi được ghi nhận.
-- **Time to reconcile:** thời gian thu thập đủ bằng chứng.
-- **Time to resolve (TTR):** từ phát hiện đến kết quả nghiệp vụ đúng.
-- Tỷ lệ case auto-resolved, manually resolved, escalated, reopened.
-- Tỷ lệ case không có owner hoặc quá SLA.
-- Số action thủ công không thành công hoặc tạo side effect không mong muốn.
-- Tỷ lệ outcome UNKNOWN còn tồn.
-- Số tiền/đơn/hàng hóa chịu ảnh hưởng, không chỉ số lượng case.
-- Thời gian từ accepted correction đến provider confirmation.
-- Reconciliation false-positive rate nếu đo được.
+- **Time to detect (TTD):** duration from discrepancy onset to detection.
+- **Time to reconcile:** duration to gather sufficient evidence.
+- **Time to resolve (TTR):** duration from detection to valid business outcome.
+- Rates of auto-resolved, manually resolved, escalated, and reopened cases.
+- Percentage of unowned or SLA-breached cases.
+- Failed manual actions or unintended side effects caused.
+- Remaining `UNKNOWN` outcome rate.
+- Monetary value, orders, or units impacted—not just case counts.
+- Time from accepted correction to provider confirmation.
+- Reconciliation false-positive rate if measurable.
 
-### 19.3. Metric theo mức ảnh hưởng
+### 19.3. Impact-weighted metrics
 
-Một case thanh toán 100 triệu đồng có rủi ro khác một case notification trễ. Dashboard nên phân tầng theo:
+A 100-million-VND payment case carries different risk from a delayed notification. Segment dashboards by:
 
-- Giá trị tiền/hàng hóa hoặc số khách hàng bị ảnh hưởng.
-- Loại nghiệp vụ, tenant/product/region.
-- Mức ưu tiên/severity và deadline.
-- Trạng thái unknown, action pending, unresolved.
-- Kênh đối tác và nguyên nhân kỹ thuật.
+- Monetary/inventory value or affected customer count.
+- Business type, tenant/product/region.
+- Priority/severity and deadline.
+- Unknown status, pending action, unresolved status.
+- Partner channel and technical root cause.
 
-Tránh metric label có cardinality rất cao như caseId hay orderId; ID nên vào trace/log/searchable case store, metric tổng hợp theo loại.
+Avoid ultra-high-cardinality metric labels like `caseId` or `orderId`; keep IDs in traces/logs/searchable case stores, aggregating metrics by category.
 
-### 19.4. Ví dụ SLO
+### 19.4. Sample SLOs
 
-Đây là mục tiêu minh họa, không mặc định:
+Illustrative targets, not defaults:
 
-- 99,9% capture outcome được biết hoặc có case có owner trong 10 phút.
-- Không có refund case ưu tiên cao quá 1 giờ mà chưa được tiếp nhận.
-- 99% reservation hết hạn được release hoặc phát hiện bất thường trong 15 phút.
-- 100% manual money adjustment có evidence, reason và audit.
-- 99% outbox events được publish trong 30 giây bình thường.
-- Mọi case RESOLVED phải vượt bước post-action verification theo policy.
+- 99.9% of capture outcomes known or tracked by an owned case within 10 minutes.
+- Zero high-priority refund cases unclaimed past 1 hour.
+- 99% of expired reservations released or flagged within 15 minutes.
+- 100% of manual monetary adjustments carry evidence, reason, and audit.
+- 99% of outbox events published within 30 seconds under normal load.
+- Every `RESOLVED` case passes post-action verification per policy.
 
-Một hệ thống API 99,99% availability vẫn có thể có sự cố kinh doanh lớn nếu một khoản tiền bị treo không ai đối soát. Do đó SLO cần đo **kết quả nghiệp vụ**.
+An API with 99.99% availability can still suffer a major business incident if money stalls without reconciliation. Measure SLOs on **business outcomes**.
 
 ### 19.5. Tracing
 
@@ -943,62 +943,62 @@ OrderCreated --> ReserveStock --> CapturePayment
                               Post-fix verification
 ~~~
 
-Trace theo từng HTTP request có thể hết từ lâu khi manual case được giải quyết. Dùng correlation/business ID để nối log, event, workflow, case và action; không cần giữ một span sống hàng giờ.
+HTTP request traces expire long before manual cases close. Use correlation/business IDs to link logs, events, workflows, cases, and actions without keeping one span open for hours.
 
-## 20. Runbook xử lý một case thanh toán UNKNOWN
+## 20. Runbook for handling an `UNKNOWN` payment case
 
-### Giai đoạn 1 — Tiếp nhận và cô lập rủi ro
+### Phase 1 — Intake and risk containment
 
-1. Nhận case, kiểm tra severity và owner.
-2. Xác định customer/order/payment/provider references.
-3. Kiểm tra có request capture/refund mới đang chạy hay không.
-4. Ngăn **gửi command trùng không an toàn** nếu chưa biết outcome cũ.
-5. Đánh giá tác động khách hàng và các deadline đã cam kết.
-6. Không công bố “đã thành công/đã hoàn tiền” khi chưa có bằng chứng.
+1. Claim case; verify severity and owner.
+2. Identify customer/order/payment/provider references.
+3. Check whether any new capture/refund request is currently in flight.
+4. Block **unsafe duplicate commands** while prior outcome remains unknown.
+5. Assess customer impact and committed deadlines.
+6. Never announce "succeeded/refunded" without evidence.
 
-### Giai đoạn 2 — Thu thập bằng chứng
+### Phase 2 — Evidence collection
 
-1. Đọc payment attempt state, ledger entries và idempotency key.
-2. Tra provider status theo merchant/provider reference.
-3. Đọc webhook inbox, DLQ/outbox và delivery state.
-4. Kiểm tra settlement file hoặc reporting channel có thẩm quyền nếu cần.
-5. Chuẩn hóa amount, currency, transaction type và thời điểm.
-6. Lưu evidence có nguồn và thời gian truy xuất.
+1. Read payment attempt state, ledger entries, and idempotency key.
+2. Query provider status via merchant/provider reference.
+3. Inspect webhook inbox, DLQ/outbox, and delivery state.
+4. Check settlement files or authoritative reporting channels if needed.
+5. Normalize amount, currency, transaction type, and timestamps.
+6. Save evidence with source and retrieval timestamp.
 
-### Giai đoạn 3 — Quyết định
+### Phase 3 — Decision
 
-| Kết quả | Hành động có thể phù hợp |
+| Finding | Potentially Appropriate Action |
 | --- | --- |
-| Provider xác nhận capture SUCCEEDED, nội bộ PENDING | Repair internal state/event sau khi kiểm tra identity |
-| Provider xác nhận FAILED/NOT_EXECUTED có độ tin cậy theo contract | Có thể retry cùng ý định với idempotency phù hợp |
-| Provider vẫn UNKNOWN | Giữ pending, query lại theo lịch, escalate |
-| Provider có hai captures ngoài ý định | Điều tra duplicate, quyết định refund/adjustment theo policy |
-| Ledger và provider mâu thuẫn | Điều tra settlement, không tự tạo bút toán để làm đẹp UI |
-| Giao dịch có nghi vấn gian lận | Chuyển bộ phận rủi ro theo quy trình |
+| Provider confirms capture `SUCCEEDED`, internal `PENDING` | Repair internal state/event after verifying identities |
+| Provider reliably confirms `FAILED`/`NOT_EXECUTED` per contract | May retry same intent with proper idempotency |
+| Provider still `UNKNOWN` | Keep pending, schedule re-query, escalate |
+| Provider shows two unintended captures | Investigate duplicate; decide refund/adjustment per policy |
+| Ledger and provider conflict | Investigate settlement; never invent entries to pretty up UI |
+| Suspected fraud | Route to Risk team per procedure |
 
-### Giai đoạn 4 — Thực thi sửa
+### Phase 4 — Executing remediation
 
-1. Tạo proposed action và kiểm tra role/approval.
-2. Xác nhận version/precondition vẫn đúng.
-3. Gọi domain-specific action với idempotency key ổn định.
-4. Nhận actionId và theo dõi tới terminal result.
-5. Nếu response timeout, không retry bằng operation mới; tra cứu outcome.
-6. Ghi audit, reason, bằng chứng và liên kết provider/ledger.
+1. Create proposed action and verify role/approval.
+2. Confirm version/preconditions still hold.
+3. Invoke domain-specific action with a stable idempotency key.
+4. Track `actionId` to terminal outcome.
+5. If response times out, never retry with a new operation; query outcome.
+6. Record audit, reason, evidence, and provider/ledger links.
 
-### Giai đoạn 5 — Đối soát lại và đóng case
+### Phase 5 — Re-reconciliation and closure
 
-1. Đọc nguồn có thẩm quyền sau sửa.
-2. Kiểm tra invariant order/payment/ledger.
-3. Kiểm tra không tạo side effect trùng.
-4. Cập nhật kết quả cho user/support theo chính sách.
-5. Đóng case với resolution code và evidence.
-6. Tạo issue về root cause nếu sự cố có tính hệ thống.
+1. Query authoritative sources post-repair.
+2. Verify order/payment/ledger invariants.
+3. Verify no duplicate side effects occurred.
+4. Update customer/support per policy.
+5. Close case with resolution code and evidence.
+6. File root-cause issue if systemic.
 
-## 21. Ví dụ Java/Spring: job đối soát có trạng thái rõ
+## 21. Java/Spring example: stateful reconciliation job
 
-Đây là pseudo-code mô tả cấu trúc, không phải bộ mã chạy được độc lập. Trong production phải bổ sung transaction, repository, security, network client, metrics và kiểm thử.
+Structural pseudocode, not a standalone runnable package. Production requires transactions, repositories, security, network clients, metrics, and tests.
 
-### 21.1. Phân loại kết quả bằng kiểu dữ liệu
+### 21.1. Modeling evidence via algebraic types
 
 ~~~java
 sealed interface CaptureEvidence
@@ -1016,9 +1016,9 @@ record CaptureUnknown(String reason, Instant checkedAt)
         implements CaptureEvidence {}
 ~~~
 
-Không coi exception là “rejected” nếu thật ra chỉ mất kết nối. Với amount, dùng cấu trúc tiền có currency và quy tắc precision chuẩn của miền.
+Never treat an exception as "rejected" when it was merely a connection drop. For amounts, use domain monetary types with explicit currency and precision rules.
 
-### 21.2. Reconciler tra cứu trước khi quyết định
+### 21.2. Reconciler querying before deciding
 
 ~~~java
 public final class PaymentReconciler {
@@ -1058,9 +1058,9 @@ public final class PaymentReconciler {
 }
 ~~~
 
-Không phải mọi CaptureRejected đều cho phép tạo capture mới; cần biết business deadline và provider contract. Phần recordProposedCorrection **chưa ghi trạng thái payment thành công**: nó chỉ là dữ liệu để policy/handler quyết định và thực thi an toàn.
+Not every `CaptureRejected` permits creating a new capture; verify business deadlines and provider contracts. `recordProposedCorrection` **does not mark payment succeeded**: it records data for policies/handlers to decide and execute safely.
 
-### 21.3. Domain command kiểm tra tiền điều kiện
+### 21.3. Domain command validating preconditions
 
 ~~~java
 @Transactional
@@ -1073,7 +1073,7 @@ public RepairActionResult confirmCapture(
 
     Payment payment = payments.lockById(cmd.paymentId());
 
-    // Một request được retry cần trả cùng kết quả logic.
+    // A retried request must return the same logical outcome.
     RepairActionResult existing =
         actions.findByIdempotencyKey(cmd.idempotencyKey());
     if (existing != null) return existing;
@@ -1092,9 +1092,9 @@ public RepairActionResult confirmCapture(
 }
 ~~~
 
-Logic thực cần xử lý unique constraint/race khi hai request trùng key đến đồng thời; việc find trước rồi insert đơn thuần chưa đủ. Approval và evidence phải kiểm chứng chặt, các giao dịch/bút toán được cập nhật theo mô hình ledger chính thức.
+Production logic must guard against unique-constraint races when two requests with the same key arrive concurrently; checking `find` before `insert` alone is insufficient. Strictly verify approvals and evidence, updating transactions/entries per the formal ledger model.
 
-### 21.4. Scheduler theo lô và giới hạn tải
+### 21.4. Batched and rate-limited scheduler
 
 ~~~java
 public void scheduledPass() {
@@ -1105,24 +1105,24 @@ public void scheduledPass() {
 }
 ~~~
 
-Chỉ là phác thảo. Khi chạy nhiều replica, cần đảm bảo claim/lease, idempotent enqueue, pagination và checkpoint để không quét cùng tập vô hạn. Có thể dùng DB job table hoặc queue broker theo quy mô và năng lực vận hành.
+Sketch only. Across multiple replicas, enforce claiming/leases, idempotent enqueuing, pagination, and checkpoints to avoid scanning the same records infinitely. Use DB job tables or broker queues fitting scale and ops maturity.
 
-### 21.5. Hành động thủ công có event riêng
+### 21.5. Dedicated events for manual actions
 
-Có thể phát các sự kiện như:
+Emit operational/audit events such as:
 
-- ReconciliationCaseOpened
-- ReconciliationEvidenceUpdated
-- RepairActionApproved
-- RepairActionExecuted
-- RepairActionVerificationFailed
-- ReconciliationCaseResolved
+- `ReconciliationCaseOpened`
+- `ReconciliationEvidenceUpdated`
+- `RepairActionApproved`
+- `RepairActionExecuted`
+- `RepairActionVerificationFailed`
+- `ReconciliationCaseResolved`
 
-Đây là **audit/operational events** phục vụ theo dõi và tích hợp, không có nghĩa mỗi event phải được công bố ra toàn hệ thống. Phân biệt event “đã phê duyệt sửa” và “sửa có hiệu lực” để consumer không hiểu nhầm.
+These are **audit/operational events** for tracking and integration—not every event belongs on public topics. Distinguish "repair approved" from "repair took effect" so consumers do not misinterpret them.
 
-## 22. SQL minh họa cho tìm kiếm bất thường
+## 22. Illustrative SQL for anomaly discovery
 
-### 22.1. Tìm payment pending quá tuổi
+### 22.1. Finding overdue pending payments
 
 ~~~sql
 SELECT payment_id, merchant_reference, status, updated_at
@@ -1133,9 +1133,9 @@ ORDER BY updated_at
 LIMIT :batchSize;
 ~~~
 
-Trong DB lớn cần index theo status/updated_at, cursor/keyset pagination và kiểm soát số lần scan. Không dùng quét không giới hạn trên một bảng nóng.
+On large DBs, index `(status, updated_at)`, use cursor/keyset pagination, and limit scan frequency. Never run unbounded scans on hot tables.
 
-### 22.2. Tìm reservation hết hạn nhưng vẫn active
+### 22.2. Finding expired yet still active reservations
 
 ~~~sql
 SELECT reservation_id, order_id, expires_at, version
@@ -1146,9 +1146,9 @@ ORDER BY expires_at
 LIMIT :batchSize;
 ~~~
 
-Một reservation “ACTIVE sau expiresAt” có thể là ứng viên đối soát, nhưng trước khi release phải xác minh policy và trạng thái order/fulfillment theo hợp đồng.
+An "`ACTIVE` past `expiresAt`" reservation is a reconciliation candidate, yet before releasing, verify policy and order/fulfillment state per contract.
 
-### 22.3. Tìm outbox bị kẹt
+### 22.3. Finding stuck outbox entries
 
 ~~~sql
 SELECT event_id, aggregate_id, event_type, created_at
@@ -1159,137 +1159,137 @@ ORDER BY created_at
 LIMIT :batchSize;
 ~~~
 
-Không tự kết luận event chưa được broker nhận chỉ vì published_at NULL; relay có thể đã publish rồi crash trước khi đánh dấu. Khôi phục có khả năng publish duplicate nên consumer phải idempotent.
+Do not assume the broker never received an event solely because `published_at` is `NULL`; the relay may have published and crashed before marking it. Recovery may publish duplicates, so consumers must be idempotent.
 
-### 22.4. Không sửa trực tiếp bằng một UPDATE tùy tiện
+### 22.4. Never fix directly with arbitrary `UPDATE`s
 
 ~~~sql
--- Không nên dùng câu kiểu này như thao tác nghiệp vụ:
+-- Do not use statements like this as a business operation:
 UPDATE payments SET status = 'CAPTURED'
 WHERE payment_id = :paymentId;
 ~~~
 
-Lệnh trên bỏ qua evidence, ledger, version, idempotency, outbox, audit và business rules. Nếu một runbook buộc phải dùng data repair ở tầng DB vì sự cố nghiêm trọng, cần quy trình riêng có backup, review, phê duyệt, phạm vi rõ, log thao tác và bước hậu kiểm — không làm nó thành cơ chế sửa sai mặc định.
+This bypasses evidence, ledgers, versions, idempotency, outboxes, audits, and business rules. If a severe outage forces DB-level data repair, require a dedicated runbook with backups, peer review, approval, bounded scope, action logs, and post-verification—never make it the default repair method.
 
-## 23. Kiểm thử phục hồi: thử lỗi đúng ranh giới
+## 23. Testing recovery: injecting faults at exact boundaries
 
-Một bộ kiểm thử đủ tốt cần tiêm lỗi ở những điểm dễ để lại **trạng thái mơ hồ**, không chỉ mô phỏng 500 trước khi ghi dữ liệu.
+A thorough test suite injects faults where **ambiguous states** arise, not merely returning 500 before any write.
 
-### 23.1. Ma trận lỗi
+### 23.1. Fault matrix
 
-| Điểm tiêm lỗi | Nguy cơ | Điều cần xác minh |
+| Fault Injection Point | Risk | What to Verify |
 | --- | --- | --- |
-| Crash sau DB commit, trước publish event | Missing downstream signal | Outbox recover và consumer idempotent |
-| Crash sau publish, trước đánh dấu outbox | Duplicate event | Không tạo side effect trùng |
-| Provider xử lý thành công nhưng response timeout | Unknown outcome | Tra cứu trước retry, không charge lần hai |
-| Retry compensation khi bước cũ đang chạy | Race | State/lease/version bảo vệ |
-| Callback cũ đến sau khi state final | Regression | Monotonic transition/version check |
-| Operator nhấn nút hai lần | Duplicate manual action | Idempotency và single approval |
-| Auto-repair chạy đồng thời với manual action | Conflicting fixes | Precondition/lock/cancel policy |
-| Provider trả hai IDs cho một intent | Duplicate external operation | Phát hiện, điều tra và resolution an toàn |
-| Projection trễ một phút | False-positive | Grace window/watermark |
-| Event vào DLQ | Silent partial completion | Alert, owner, re-drive an toàn |
-| Ledger thiếu dòng adjustment | Accounting mismatch | Case chưa được đóng |
-| Đối tác mất API tra cứu | Evidence unavailable | Escalation với SLA |
-| Approval hết hạn trước khi action thực thi | Unauthorized action | Từ chối và refresh approval |
-| Operator không đủ scope của tenant | Unauthorized read/write | Không lộ dữ liệu, ghi audit |
-| Case đã RESOLVED nhưng event muộn xuất hiện | Reopened mismatch | Mở lại/khởi tạo case theo policy |
-| Retention event log hết | Không thể replay đầy đủ | Snapshot/backfill hoặc manual recovery |
+| Crash after DB commit, before event publish | Missing downstream signal | Outbox recovers and consumer is idempotent |
+| Crash after publish, before marking outbox | Duplicate event | No duplicate side effects |
+| Provider succeeds, response times out | Unknown outcome | Lookup before retry; no double charge |
+| Compensation retry while earlier step runs | Race | State/lease/version guards protect |
+| Stale callback arrives after terminal state | Regression | Monotonic transition/version checks |
+| Operator double-clicks action button | Duplicate manual action | Idempotency and single approval |
+| Auto-repair races with manual action | Conflicting fixes | Preconditions/locks/cancel policies |
+| Provider returns two IDs for one intent | Duplicate external operation | Detection, investigation, safe resolution |
+| Projection lags by one minute | False positive | Grace window / watermark |
+| Event lands in DLQ | Silent partial completion | Alerts, owner, safe re-drive |
+| Ledger missing adjustment entry | Accounting mismatch | Case stays open |
+| Partner lookup API down | Evidence unavailable | Escalation within SLA |
+| Approval expires prior to execution | Unauthorized action | Rejects and requires refreshed approval |
+| Operator lacks tenant scope | Unauthorized read/write | Data hidden, attempt audited |
+| Case `RESOLVED`, late event arrives | Reopened mismatch | Reopens or spawns new case per policy |
+| Event log retention expired | Incomplete replay | Snapshot/backfill or manual recovery |
 
-### 23.2. Bất biến kiểm thử
+### 23.2. Testing invariants
 
-- Không có hai capture thực cho cùng intent ngoài quy tắc nghiệp vụ.
-- Không có case được RESOLVED chỉ vì command đã được enqueue.
-- Lỗi timeout provider không tự biến thành REJECTED.
-- Nếu bằng chứng UNKNOWN, auto-repair không gửi một command tiền mới không an toàn.
-- Manual action luôn có operator, reason code, evidence và version.
-- Cùng idempotency key được retry không tạo hai adjustment.
-- Case mới phải có owner hoặc cơ chế auto assignment trong SLA.
-- Không dùng read model chưa xác minh để chứng minh provider đã xử lý tiền.
-- Reconciliation retry không thay đổi kết quả sau khi case đã có terminal resolution hợp lệ.
-- Khi auto và manual race, chỉ action qua precondition hiện hành được phép có hiệu lực.
+- Never two real captures for the same intent outside business rules.
+- No case marked `RESOLVED` simply because a command was enqueued.
+- Provider timeouts never automatically turn into `REJECTED`.
+- When evidence is `UNKNOWN`, auto-repair never sends an unsafe new monetary command.
+- Manual actions always carry operator, reason code, evidence, and version.
+- Retrying the same idempotency key never creates two adjustments.
+- New cases get an owner or auto-assignment within SLA.
+- Unverified read models never serve as proof a provider settled funds.
+- Reconciliation retries never alter outcomes after a valid terminal resolution.
+- When auto and manual race, only an action passing live preconditions takes effect.
 
-### 23.3. Contract tests với đối tác
+### 23.3. Partner contract tests
 
-Provider có thể thay đổi cách báo pending, cách trả NotFound, lịch settlement hoặc ID. Kiểm thử contract phải phân biệt:
+Providers can change how they report pending, `NotFound`, settlement schedules, or IDs. Contract tests must distinguish:
 
-- Transaction không tồn tại thật.
-- Transaction đang xử lý/chưa thể tra cứu.
-- Lỗi hệ thống tạm thời.
-- Kết quả cuối thành công.
-- Kết quả cuối bị từ chối.
-- Callback duplicate hoặc đến trễ.
+- Transaction truly does not exist.
+- Transaction is processing / not yet queryable.
+- Transient system error.
+- Final succeeded outcome.
+- Final declined outcome.
+- Duplicate or delayed callbacks.
 
-Đặc biệt, provider trả 404 trong thời gian eventual indexing chưa chắc chứng minh “capture chưa thực hiện”. Đây phải là kiến thức từ contract, không suy đoán.
+In particular, a provider returning 404 during eventual-indexing windows does not prove "capture never happened." Base this on verified contract behavior, never guesswork.
 
-### 23.4. Game days và diễn tập
+### 23.4. Game days and drills
 
-Trong môi trường an toàn, diễn tập:
+In safe isolated environments, rehearse:
 
-1. Cố ý làm một reconciliation job không hoàn tất.
-2. Để webhook tới muộn sau một phút.
-3. Kill worker giữa write DB và ack.
-4. Đóng giả provider lookup trong một khoảng.
-5. Cho hai operator cùng mở case.
-6. Thử auto-repair trước khi manual case claim.
-7. Thực thi một approval bị thay đổi dữ liệu.
-8. Re-drive DLQ vào consumer staging.
-9. Kiểm tra dashboard, alert, on-call và audit.
-10. Đối chiếu tổng số tiền/trạng thái cuối không bị trùng.
+1. Intentionally stalling a reconciliation job.
+2. Delaying webhooks by a minute.
+3. Killing a worker between DB write and ACK.
+4. Simulating partner lookup downtime.
+5. Having two operators open the same case concurrently.
+6. Racing auto-repair just before manual claim.
+7. Executing an approval whose underlying data mutated.
+8. Re-driving a DLQ into a staging consumer.
+9. Verifying dashboards, alerts, on-call routing, and audits.
+10. Reconciling final monetary totals and states for zero duplicates.
 
-Không thử tạo giao dịch tiền thật hoặc sửa dữ liệu khách hàng production khi chưa có phê duyệt và cô lập phù hợp.
+Never trigger real-money transactions or mutate production customer data without formal approval and isolation.
 
-## 24. Vận hành ở quy mô lớn: ưu tiên, công suất và backlog
+## 24. Operating at scale: priority, capacity, and backlogs
 
-### 24.1. Một backlog reconciliation cũng là hàng đợi nghiệp vụ
+### 24.1. A reconciliation backlog is a business queue
 
-Khi một payment provider outage kéo dài, có thể xuất hiện hàng trăm nghìn giao dịch pending. Không thể query provider cho tất cả mỗi giây. Cần:
+During an extended payment provider outage, hundreds of thousands of pending transactions can pile up. You cannot query the provider for all of them every second. Use:
 
-- Batch và rate limit theo provider.
-- Retry với exponential backoff và jitter.
-- Ưu tiên theo mức độ rủi ro/giá trị và deadline.
-- Fairness theo tenant/customer.
-- Admission control và worker concurrency cap.
-- Lịch query phù hợp chính sách provider.
-- Bulk reconciliation từ settlement file nếu đó là kênh tin cậy hơn.
-- Dự trù capacity sau sự cố để backlog giảm.
+- Batching and per-provider rate limits.
+- Retries with exponential backoff and jitter.
+- Priority by risk/value and deadlines.
+- Tenant/customer fairness.
+- Admission control and worker concurrency caps.
+- Query schedules aligned with provider policies.
+- Bulk reconciliation via settlement files when more reliable.
+- Post-incident surge capacity to drain backlogs.
 
-### 24.2. Ước lượng đơn giản
+### 24.2. Simple capacity estimation
 
-Giả sử mỗi lần đối soát cần trung bình 2 giây wall time và có 20 worker hiệu quả, năng lực lý thuyết khoảng 10 kiểm tra/giây (600/phút) khi không bị rate limit/lock. Nếu 30.000 case tồn, tối thiểu khoảng 50 phút để đi qua một lượt theo giả định lý tưởng, chưa tính case cần nhiều lần query và tải mới.
+Suppose each reconciliation takes 2 seconds wall-clock on average and 20 effective workers run: theoretical throughput is ~10 checks/sec (600/min) absent rate limits or lock contention. With 30,000 backlogged cases, one pass takes at least ~50 minutes ideally—excluding multi-attempt cases and incoming traffic.
 
-Đây là phép tính minh họa, không phải cam kết. Thông lượng thực thường bị giới hạn bởi API đối tác, database, số lần retry, phân bố thời gian xử lý và giới hạn tài chính/bảo mật.
+This is an illustrative calculation, not a guarantee. Real throughput is bounded by partner APIs, databases, retry counts, processing distributions, and financial/security limits.
 
-### 24.3. Chống starvation
+### 24.3. Preventing starvation
 
-Case giá trị nhỏ không nên bị bỏ quên vô hạn chỉ vì case lớn luôn ưu tiên. Có thể dùng priority với aging, quota theo class, deadline queue và escalation rules. Mỗi lớp cần SLO riêng.
+Low-value cases must not starve forever behind high-value cases. Use aging priorities, per-class quotas, deadline queues, and escalation rules, with explicit SLOs per tier.
 
-### 24.4. Dọn dẹp case và chứng cứ
+### 24.4. Case and evidence cleanup
 
-Đóng case không có nghĩa xóa ngay. Cần retention/audit theo chính sách. Khi đã quá thời hạn, có thể lưu snapshot tối thiểu hoặc xóa dữ liệu nhạy cảm theo quy định. Không để kho evidence thành điểm rò dữ liệu lâu dài.
+Closing a case does not mean deleting it immediately. Keep retention/audits per policy. Once past retention, retain minimal summaries or purge sensitive data per regulations so evidence stores do not become long-term breach targets.
 
-## 25. Một kịch bản chi tiết: đơn đã thu tiền nhưng giao hàng thất bại
+## 25. Detailed scenario: paid order, failed shipment
 
-### 25.1. Diễn biến
+### 25.1. Sequence of events
 
-1. Ordering tạo order-742 PENDING.
-2. Inventory giữ hàng thành công.
-3. Payments capture 500.000 VND thành công.
-4. Fulfillment gửi CreateShipment, provider tạo vận đơn ship-9.
-5. Response CreateShipment timeout.
-6. Saga cho rằng CreateShipment thất bại và thử hủy; provider trả “không tìm thấy” do indexing delay.
-7. Sau nhiều lần, compensation chưa rõ đã hủy hay chưa.
-8. Order vẫn ở trạng thái COMPENSATING, khách thấy tiền bị thu nhưng chưa có lịch giao.
+1. Ordering creates `order-742` `PENDING`.
+2. Inventory reserves stock successfully.
+3. Payments captures 500,000 VND successfully.
+4. Fulfillment sends `CreateShipment`; carrier creates `ship-9`.
+5. `CreateShipment` response times out.
+6. Saga assumes `CreateShipment` failed and tries to cancel; carrier returns "not found" due to indexing lag.
+7. After several attempts, compensation status remains unclear.
+8. Order stays `COMPENSATING`; customer sees money charged with no delivery schedule.
 
-### 25.2. Điều không được làm
+### 25.2. What NOT to do
 
-- Không tự động tạo shipment mới với request ID mới khi chưa biết ship-9 tồn tại hay không.
-- Không đánh dấu đơn “hủy xong” khi payment refund vẫn UNKNOWN.
-- Không giải phóng reservation nếu đã có bước fulfillment thực sự tiêu thụ hàng.
-- Không gửi email “đơn đã giao” dựa trên response timeout hoặc một projection sai.
-- Không yêu cầu khách thanh toán lại chỉ vì UI chưa nhận được PaymentCaptured.
+- Never auto-create a new shipment under a fresh request ID without knowing whether `ship-9` exists.
+- Never mark the order "cancelled" while payment refund remains `UNKNOWN`.
+- Never release inventory holds if fulfillment already consumed the stock.
+- Never send an "order delivered" email based on a timeout or stale projection.
+- Never tell the customer to pay again simply because the UI missed `PaymentCaptured`.
 
-### 25.3. Luồng đối soát
+### 25.3. Reconciliation flow
 
 ~~~text
 Stuck saga detector
@@ -1297,7 +1297,7 @@ Stuck saga detector
     v
 Case opened: SHIPMENT_OUTCOME_UNKNOWN
     |
-    +--> Query Payments: capture confirmed 500.000 VND
+    +--> Query Payments: capture confirmed 500,000 VND
     +--> Query Inventory: reservation active
     +--> Query carrier by merchant shipment key: ship-9 exists
     +--> Query carrier status: LABEL_CREATED, not dispatched
@@ -1315,258 +1315,258 @@ Ordering updates business state through valid events
 Reconcile invariant, close case after verification
 ~~~
 
-Nếu carrier thực sự không cho tra cứu hoặc trạng thái quá phức tạp, chuyển manual review để liên hệ đối tác. Nếu shipment đã giao hoặc không thể hủy, cần chọn con đường nghiệp vụ khác; không bắt hệ thống phải “quay về trước khi đặt hàng”.
+If the carrier lacks lookup APIs or states are too complex, route to manual review to contact the partner. If already dispatched or uncancellable, select an alternate business path instead of forcing the system back to pre-order state.
 
 ### 25.4. Manual decision tree
 
-Nếu provider xác nhận vận đơn tồn tại:
+If the carrier confirms the shipment exists:
 
-- Có thể gắn lại vận đơn cũ và tiếp tục?
-- Trạng thái thực tế của kiện hàng ra sao?
-- Có chứng từ phí/nhãn đã phát sinh?
-- Có thể hủy mà không tạo nghĩa vụ bổ sung?
-- Nếu khách đã yêu cầu hủy, ai phê duyệt phương án hoàn tiền/giao trả?
-- Có cần thông báo tình trạng trung thực cho khách?
+- Can we attach the existing shipment and continue?
+- What is the parcel's actual physical status?
+- Were label/carrier fees already incurred?
+- Can it be cancelled without additional obligations?
+- If the customer already requested cancellation, who approves refund vs. return?
+- Should we proactively send an honest status update to the customer?
 
-Nếu provider không xác nhận được:
+If the carrier cannot confirm:
 
-- Escalation tới carrier support.
-- Đặt case ở AWAITING_PROVIDER_EVIDENCE với deadline.
-- Giới hạn các thao tác có thể gây duplicate.
-- Thống nhất phương án dịch vụ khách hàng nếu kéo dài.
+- Escalate to carrier support.
+- Place case in `AWAITING_PROVIDER_EVIDENCE` with a deadline.
+- Restrict operations that could create duplicates.
+- Agree on customer-service remediation if delays persist.
 
-## 26. Kịch bản khác: cấp quyền chưa thực hiện sau khi thanh toán
+## 26. Another scenario: entitlement not granted after payment
 
-Một nền tảng học trực tuyến thu tiền thành công nhưng user chưa có quyền vào khóa học. Đây không nhất thiết là lỗi tiền, có thể là event mất hoặc entitlement consumer lỗi.
+An e-learning platform collects payment successfully, yet the user still cannot access the course. This may not be a payment error, but a dropped event or failing entitlement consumer.
 
-Phương pháp:
+Approach:
 
-1. Xác minh payment capture tại nguồn Payments/provider.
-2. Kiểm tra Entitlement DB theo userId/courseId/business purchase intent.
-3. Xem outbox PaymentCaptured và inbox của Entitlement.
-4. Nếu event thiếu, phát recovery event/command có ID ổn định qua domain owner.
-5. Nếu entitlement đã cấp nhưng projection chưa cập nhật, rebuild projection.
-6. Nếu course đã bị gỡ hoặc user không đủ điều kiện, cần business decision hoàn tiền hoặc chuyển khóa.
-7. Chỉ thông báo “đã cấp quyền” sau khi entitlement owner xác nhận.
-8. Audit thời gian khách bị mất quyền và chính sách bồi hoàn nếu có.
+1. Verify payment capture at Payments/provider.
+2. Check Entitlement DB by `userId`/`courseId`/purchase intent.
+3. Inspect `PaymentCaptured` outbox and Entitlement inbox.
+4. If the event was dropped, emit a recovery event/command with a stable ID via the domain owner.
+5. If entitlement was granted yet its projection lags, rebuild the projection.
+6. If the course was retired or the user is ineligible, decide on a refund or course transfer.
+7. Notify "access granted" only after the entitlement owner confirms.
+8. Audit lost-access duration and apply goodwill/compensation per policy if applicable.
 
-Có thể tự sửa nhanh nếu entitlement creation idempotent và điều kiện không đổi. Ngược lại, nếu khóa học đã bị hủy hoặc quyền truy cập có hạn định pháp lý, cần xử lý thủ công có chính sách.
+Fast self-healing is possible if entitlement granting is idempotent and conditions hold. Otherwise, manual policy handling is required.
 
-## 27. Khi nào không cần một hệ thống reconciliation riêng?
+## 27. When is a separate reconciliation platform unnecessary?
 
-Trong ứng dụng nhỏ, có thể có:
+In a small application, you may have:
 
-- Một database.
-- Ít hoặc không có hệ ngoài.
-- Công việc idempotent, rollback cục bộ đủ.
-- Số case ngoại lệ rất ít.
+- One database.
+- Few or no external systems.
+- Idempotent jobs where local rollbacks suffice.
+- Very rare exception cases.
 
-Khi đó, một scheduled query + bảng exception + dashboard đơn giản có thể đủ. Không nhất thiết mua workflow engine hoặc xây platform chung.
+A scheduled query, an exception table, and a simple dashboard may suffice—no need to buy a workflow engine or build a shared platform.
 
-Ngược lại, khi số lượng tiền/giao hàng, số đối tác, kỳ vọng kiểm toán và nhiều service tăng, nên có một **năng lực đối soát có owner**, có case store, policy, alert, công cụ thao tác và audit. Quyết định triển khai riêng hay nằm trong service không thay đổi yêu cầu tính đúng đắn.
+Conversely, as transaction values, shipment volumes, partners, audit demands, and services grow, invest in an **owned reconciliation capability** with a case store, policies, alerts, safe remediation tools, and audits. Whether hosted standalone or inside a service does not change correctness requirements.
 
-## 28. Thiết kế ranh giới tổ chức và trách nhiệm
+## 28. Organizational boundaries and responsibilities
 
-### 28.1. Ai sở hữu việc gì?
+### 28.1. Who owns what?
 
-| Năng lực | Owner nên xác định | Trách nhiệm |
+| Capability | Suggested Owner | Responsibility |
 | --- | --- | --- |
-| Payment outcome | Payments/domain team | Provider contract, ledger, idempotency |
-| Refund decision | Payments + business policy owner | Điều kiện refund, approval, nghĩa vụ |
-| Inventory reservation | Inventory team | Reservation state và release semantics |
-| Shipping state | Fulfillment team | Carrier API và vận đơn |
-| Case operations | Operations/support được phân quyền | Điều tra, phê duyệt và thao tác theo runbook |
-| Reconciliation platform | Platform hoặc domain owner | Scheduler, case store, audit, dashboard |
-| Incident response | On-call/Incident commander | Phối hợp, mức độ, thông tin khách hàng |
-| Accounting/compliance | Team có thẩm quyền | Đối soát sổ, điều chỉnh và lưu chứng cứ |
+| Payment outcomes | Payments/domain team | Provider contracts, ledger, idempotency |
+| Refund decisions | Payments + business policy owner | Refund eligibility, approvals, obligations |
+| Inventory holds | Inventory team | Reservation state and release semantics |
+| Shipping state | Fulfillment team | Carrier APIs and shipments |
+| Case operations | Authorized Operations/support | Investigation, approvals, runbook execution |
+| Reconciliation platform | Platform or domain owner | Scheduler, case store, audit, dashboards |
+| Incident response | On-call / Incident commander | Coordination, severity, customer comms |
+| Accounting/compliance | Authorized finance/compliance team | Ledger reconciliation, adjustments, evidence retention |
 
-Không để một team “đối soát” dùng quyền admin toàn hệ thống để tự quyết định mọi nghiệp vụ. Domain owners phải cung cấp các command sửa sai được kiểm soát; operational team thực thi trong phạm vi được ủy quyền.
+Never let a "reconciliation team" hold global admin privileges to override every business domain unilaterally. Domain owners expose controlled repair commands; operational teams execute within delegated authority.
 
-### 28.2. Escalation hữu ích
+### 28.2. Useful escalation paths
 
-- Case không có evidence đủ → domain owner/provider support.
-- Action tiền vượt hạn mức → approval của Payments/Finance.
-- Nghi vấn gian lận → Risk/Fraud team.
-- Dữ liệu cá nhân hoặc quyền truy cập sai → Security/Privacy.
-- Nhiều case cùng root cause → Incident response.
-- Vi phạm deadline khách hàng → Customer Support và policy owner.
+- Insufficient evidence → domain owner / provider support.
+- Monetary action above limits → Payments / Finance approval.
+- Suspected fraud → Risk / Fraud team.
+- Personal data or access issues → Security / Privacy.
+- Multiple cases sharing one root cause → Incident response.
+- Customer deadline breach → Customer Support and policy owner.
 
-Một escalation tốt xác định **người, quyền, SLA và đầu ra mong đợi**, thay vì chỉ gửi một email “nhờ kiểm tra”.
+Effective escalation specifies **person, permissions, SLA, and expected output**, rather than sending a vague "please check" email.
 
-## 29. Bài tập thực hành A — thanh toán có kết quả mơ hồ
+## 29. Practice exercise A — payment with ambiguous outcome
 
-**Bối cảnh:** ứng dụng du lịch đặt phòng. Booking tạo yêu cầu thanh toán 1.500.000 VND. Payment provider timeout. Sau đó webhook thông báo CAPTURED đến trễ 30 phút; trong lúc ấy saga cố cancel booking và tự phát lệnh refund, nhưng refund cũng timeout.
+**Context:** travel hotel-booking app. Booking initiates a 1,500,000 VND charge. Payment provider times out. A `CAPTURED` webhook arrives 30 minutes late; meanwhile, the saga attempted to cancel the booking and issued a refund, which also timed out.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Vẽ các state Booking, Payment, Refund và ReconciliationCase.
-2. Chỉ ra tại sao timeout không cho phép kết luận payment FAILED.
-3. Đề xuất những ID/idempotency key cần lưu.
-4. Thiết kế bộ đối soát trước khi quyết định retry capture/refund.
-5. Xác định khi nào được phép hoàn tiền tự động và khi nào cần operator.
-6. Với webhook CAPTURED đến sau khi booking CANCELLED, action nào còn hợp lệ?
-7. Nếu refund đã thực hiện nhưng callback mất, làm sao tránh hoàn tiền hai lần?
-8. Thiết kế response trung thực cho user trong khi kết quả UNKNOWN.
-9. Định nghĩa điều kiện RESOLVED của reconciliation case.
-10. Đề xuất 8 failure-injection tests tại các ranh giới commit, publish, ack, callback và manual action.
+1. Diagram states for `Booking`, `Payment`, `Refund`, and `ReconciliationCase`.
+2. Explain why the timeout does not permit concluding payment `FAILED`.
+3. Propose the IDs and idempotency keys that must be persisted.
+4. Design reconciliation checks before retrying capture or refund.
+5. Specify when automatic refund is permitted vs. requiring an operator.
+6. When `CAPTURED` arrives after `Booking` is `CANCELLED`, which actions remain valid?
+7. If the refund executed yet its callback dropped, how do you avoid double refunding?
+8. Design honest user messaging while outcomes remain `UNKNOWN`.
+9. Define `RESOLVED` criteria for the reconciliation case.
+10. Propose 8 fault-injection tests across commit, publish, ACK, callback, and manual action boundaries.
 
-### Hướng giải tham khảo
+### Reference solution hints
 
-Lưu payment intent và provider reference ổn định; query provider để xác minh capture, không tạo capture thứ hai khi còn UNKNOWN. Lệnh refund dùng idempotency key riêng cho cùng ý định hoàn tiền. Cả payment/refund có thể có nhiều attempts nhưng một kết quả nghiệp vụ. Case chỉ đóng khi booking/payment/refund thỏa chính sách cuối. Nếu booking đã hủy nhưng capture thành công, quy trình có thể cần refund xác nhận, tùy điều kiện dịch vụ/đối tác. Webhook trễ cần version/state preconditions để không hồi sinh booking.
+Persist stable payment intent and provider references; query provider to verify capture without creating a second capture while `UNKNOWN`. Refund commands use a dedicated idempotency key for the same refund intent. Payments/refunds can have multiple attempts yet one business outcome. Close the case only once booking/payment/refund satisfy final policy. If booking was cancelled while capture succeeded, confirmed refund may apply depending on service/partner terms. Late webhooks require version/state preconditions so bookings are never unintentionally resurrected.
 
-## 30. Bài tập thực hành B — tồn kho bị giữ sau khi hủy đơn
+## 30. Practice exercise B — inventory held after order cancellation
 
-**Bối cảnh:** hệ thống có 30.000 reservation mỗi ngày. Scheduler tự giải phóng reservation hết hạn. Một lần deploy làm job không chạy trong 2 giờ; khi chạy lại, nhiều reservation đã đổi trạng thái vì fulfillment đã thực thi.
+**Context:** system handles 30,000 reservations daily. A scheduler releases expired holds. A deployment halts the job for 2 hours; on restart, many reservations already changed state because fulfillment executed.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tìm các reservation ứng viên bằng truy vấn có index.
-2. Thiết kế grace window để tránh false-positive.
-3. Phân biệt ACTIVE, RELEASED, EXPIRED, CONSUMED và UNKNOWN.
-4. Đề xuất command ReleaseReservation với expectedVersion.
-5. Làm sao chạy nhiều reconciliation workers mà không release trùng?
-6. Có nên force release mọi reservation quá giờ không?
-7. Nếu Inventory và Fulfillment mâu thuẫn, bằng chứng nào cần thu thập?
-8. Mở case thủ công khi điều kiện nào xảy ra?
-9. Tạo metrics backlog, oldest age, auto-repair success, manual escalation.
-10. Thiết kế rollout xử lý backlog mà không làm quá tải Inventory DB.
+1. Query candidate holds using indexed lookups.
+2. Design a grace window to prevent false positives.
+3. Distinguish `ACTIVE`, `RELEASED`, `EXPIRED`, `CONSUMED`, and `UNKNOWN`.
+4. Propose `ReleaseReservation` with `expectedVersion`.
+5. Run multiple reconciliation workers without duplicate releases.
+6. Should all overdue reservations be force-released?
+7. When Inventory and Fulfillment disagree, what evidence must be gathered?
+8. Under what conditions should a manual case open?
+9. Define backlog, oldest age, auto-repair success, and manual escalation metrics.
+10. Design a backlog drain rollout that avoids overloading Inventory DB.
 
-### Hướng giải tham khảo
+### Reference solution hints
 
-Dùng quét theo status/expiry với batch/keyset pagination, worker concurrency cap và idempotent release. Kiểm tra reservation state/version và mối liên hệ với fulfillment. Không force release record đã CONSUMED hoặc có lệnh giao hàng đang thực thi. Khi không thể xác định, đưa vào case với owner và deadline; chỉ đóng sau verify.
+Scan by status/expiry using batched keyset pagination, worker concurrency caps, and idempotent releases. Check reservation state/version and link to fulfillment. Never force-release `CONSUMED` records or holds with active dispatch commands. When uncertain, open an owned case with a deadline and close only after verification.
 
-## 31. Bài tập thực hành C — sai lệch sổ thanh toán
+## 31. Practice exercise C — payment ledger discrepancy
 
-**Bối cảnh:** cuối ngày hệ thống nội bộ ghi 9.800 giao dịch capture, provider settlement file liệt kê 9.795 dòng. Một số giao dịch là partial capture và một số settlement trừ phí.
+**Context:** end-of-day internal records show 9,800 captures while the provider settlement file lists 9,795 rows. Some transactions are partial captures and some settlements deduct fees.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Giải thích vì sao không thể chỉ so sánh số dòng và tổng amount.
-2. Xác định những ID, currency, fee, transaction type và accounting date cần chuẩn hóa.
-3. Thiết kế các loại mismatch và quy tắc phân loại.
-4. Trình bày cách lưu evidence và không rò thông tin nhạy cảm.
-5. Một capture có provider reference nhưng không có ledger entry thì xử lý sao?
-6. Có nên sửa database nội bộ trực tiếp để khớp file không?
-7. Nêu vai trò của manual approval khi điều chỉnh sổ.
-8. Thiết kế báo cáo unresolved amount và độ tuổi case.
-9. Đề xuất cách chạy lại đối soát không nhân duplicate adjustments.
-10. Mô tả tiêu chí hoàn tất đợt đối soát cuối ngày.
+1. Explain why comparing row counts and raw sum totals fails.
+2. Identify IDs, currencies, fees, transaction types, and accounting dates to normalize.
+3. Design mismatch categories and classification rules.
+4. Describe storing evidence without leaking sensitive data.
+5. How do you handle a capture with a provider reference missing from the ledger?
+6. Should the internal database be edited directly to match the file?
+7. Explain the role of manual approvals in ledger adjustments.
+8. Design reports for unresolved amounts and case aging.
+9. Propose idempotent reconciliation reruns that never duplicate adjustments.
+10. Define completion criteria for end-of-day reconciliation.
 
-### Hướng giải tham khảo
+### Reference solution hints
 
-So sánh đúng loại giao dịch/giá trị trong cùng đơn vị tiền, xử lý partial transactions và phí theo contract. Ghi mismatch và triage. Với thay đổi tiền, dùng ledger adjustment/reversal được ủy quyền, đối chiếu lại và audit. Chạy lại phải idempotent theo batch ID, transaction ID và adjustment intent; không tự sửa status để biểu đồ “đẹp”.
+Compare matching transaction types and values in the same currency, accounting for partials and fees per contract. Log and triage mismatches. For monetary corrections, use authorized ledger adjustments/reversals, re-reconcile, and audit. Reruns must be idempotent by batch ID, transaction ID, and adjustment intent; never tweak statuses just to make charts look clean.
 
-## 32. ADR mẫu: cơ chế đối soát và can thiệp thủ công cho Saga thanh toán
+## 32. Sample ADR: reconciliation and manual intervention for payment Sagas
 
 ~~~markdown
-# ADR: Đối soát và xử lý ngoại lệ sau khi Saga tự phục hồi thất bại
+# ADR: Reconciliation and Exception Handling When Saga Auto-Recovery Fails
 
-## Bối cảnh
-Checkout thực thi Order, Inventory, Payments, Shipping.
-Compensation không phải luôn thành công và external timeout
-có thể để lại kết quả UNKNOWN. Hiện một số case PENDING
-không có owner, đối soát trễ và nhân viên phải can thiệp bằng SQL.
+## Context
+Checkout coordinates Order, Inventory, Payments, and Shipping.
+Compensations do not always succeed and external timeouts
+can leave UNKNOWN outcomes. Currently some PENDING cases
+lack owners, reconciliation lags, and staff intervene via SQL.
 
-## Quyết định
-- Các domain service giữ source of truth và sửa qua command API.
-- Mỗi workflow có correlation/business operation IDs ổn định.
-- Bổ sung scheduled reconciliation cho state quá hạn.
-- Trước khi retry external side effect, tra cứu outcome theo reference.
-- Dùng outbox/inbox/idempotency và version precondition.
-- Mở ReconciliationCase cho mismatch hoặc unknown chưa phục hồi.
-- Auto-repair chỉ theo policy xác định, có post-action verification.
-- Manual repair qua Ops Console có RBAC, evidence, reason và audit.
-- Money adjustments theo ledger/approval, không SQL update trực tiếp.
-- Theo dõi stuck age, unknown outcomes và unresolved cases.
+## Decision
+- Domain services retain sources of truth and repair via command APIs.
+- Every workflow keeps stable correlation/business operation IDs.
+- Add scheduled reconciliation for overdue states.
+- Before retrying external side effects, query outcome by reference.
+- Enforce outbox/inbox/idempotency and version preconditions.
+- Open ReconciliationCase for unrecovered mismatches or unknowns.
+- Auto-repair only per approved policy, with post-action verification.
+- Manual repair runs through Ops Console with RBAC, evidence, reason, and audit.
+- Monetary adjustments use ledger entries/approvals, never direct SQL updates.
+- Track stuck age, unknown outcomes, and unresolved cases.
 
-## Phương án cân nhắc
-A. Chỉ tăng retry/retry vô hạn.
-B. Thủ công bằng SQL và ticket tự do.
+## Options Considered
+A. Simply increase retries / retry infinitely.
+B. Ad-hoc SQL fixes and free-form tickets.
 C. Reconciliation jobs + case management + repair commands.
-D. Đổi toàn bộ workflow sang distributed transaction toàn cục.
+D. Switch entire workflow to global distributed transactions.
 
-## Lý do
-C bảo đảm đường phục hồi có chủ, quan sát và audit; không giả định
-external providers có transaction chung hoặc compensation luôn thành công.
+## Rationale
+Option C ensures owned, observable, audited recovery without assuming
+external providers share transactions or compensations always succeed.
 
-## Hệ quả
-- Tăng case store, scheduler, dashboard và runbook.
-- Cần phân quyền/approval cho manual actions.
-- Phải thiết kế key/version, producer/consumer idempotency.
-- Có chi phí đối soát provider và các dữ liệu cần lưu giữ.
+## Consequences
+- Adds case store, scheduler, dashboards, and runbooks.
+- Requires RBAC/approvals for manual actions.
+- Requires keys/versions and producer/consumer idempotency.
+- Incurs provider reconciliation and evidence retention costs.
 
-## Chỉ số và xác nhận
-- SLO biết outcome hoặc có owner cho transaction quá hạn.
-- Time to detect/time to resolve cho từng case type.
-- Tỷ lệ auto-fix và manual-escalation.
-- Test unknown outcome, callback muộn, duplicate, operator race.
-- Đối soát ledger/provider/Order sau mọi action tiền.
+## Metrics and Validation
+- SLO on knowing outcomes or assigning owners for overdue transactions.
+- Time to detect / time to resolve per case type.
+- Auto-fix vs. manual-escalation rates.
+- Tests for unknown outcomes, late callbacks, duplicates, and operator races.
+- Ledger/provider/Order reconciliation after every monetary action.
 
-## Điều kiện xem lại
-- Lượng case vượt capacity xử lý thủ công.
-- Provider cung cấp API lookup hoặc idempotency mới.
-- Có loại sai lệch mới hoặc yêu cầu tuân thủ thay đổi.
+## Review Triggers
+- Case volume exceeds manual handling capacity.
+- Provider introduces new lookup or idempotency APIs.
+- New discrepancy classes or compliance requirements emerge.
 ~~~
 
-## 33. Checklist trước khi triển khai production
+## 33. Pre-production checklist
 
-**Định nghĩa nghiệp vụ và nguồn bằng chứng**
+**Business definitions and evidence sources**
 
-- [ ] Mỗi loại giao dịch có source of truth và owner rõ.
-- [ ] Phân biệt outcome UNKNOWN với FAILED.
-- [ ] Có invariant kiểm tra được cho tiền/hàng/quyền lợi.
-- [ ] Xác định settling window, deadline và mức độ ưu tiên.
-- [ ] Nhận diện các trường hợp partial capture/refund/shipment hợp lệ.
+- [ ] Every transaction type has a clear source of truth and owner.
+- [ ] `UNKNOWN` outcomes are distinct from `FAILED`.
+- [ ] Testable invariants exist for money, stock, and entitlements.
+- [ ] Settling windows, deadlines, and priorities are defined.
+- [ ] Valid partial captures/refunds/shipments are accounted for.
 
-**Ghi nhận và phát hiện**
+**Detection and recording**
 
-- [ ] Có business operation ID, provider reference, event ID, saga ID.
-- [ ] Có outbox/inbox hoặc cơ chế chống mất/trùng phù hợp.
-- [ ] Scheduled reconciliation tìm stuck/expired/mismatch.
-- [ ] Event-based detection và batch settlement khi cần.
-- [ ] Có retry/backoff/quota/checkpoint cho reconciliation jobs.
-- [ ] Case store theo dõi evidence, owner, SLA và lifecycle.
+- [ ] Business operation IDs, provider references, event IDs, and saga IDs exist.
+- [ ] Outbox/inbox or equivalent loss/duplicate protections are in place.
+- [ ] Scheduled reconciliation detects stuck/expired/mismatched items.
+- [ ] Event-based detection and batch settlement checks exist where needed.
+- [ ] Reconciliation jobs have retries, backoff, quotas, and checkpoints.
+- [ ] Case store tracks evidence, owners, SLAs, and lifecycles.
 
-**Sửa sai an toàn**
+**Safe remediation**
 
-- [ ] Auto-repair chỉ với policy được phê duyệt và đủ evidence.
-- [ ] Command sửa qua domain owner, không SQL chéo database.
-- [ ] Có idempotency key và version/precondition tại thời điểm thực thi.
-- [ ] Có hành vi rõ khi action response timeout hoặc provider UNKNOWN.
-- [ ] Post-action verification trước khi RESOLVED.
-- [ ] Điều chỉnh tiền có ledger entry, reason và approval theo mức rủi ro.
-- [ ] Callback/event đến trễ không ghi đè trạng thái cuối sai cách.
+- [ ] Auto-repair runs only under approved policies with sufficient evidence.
+- [ ] Repair commands route through domain owners—no cross-database SQL.
+- [ ] Idempotency keys and version/preconditions are checked at execution time.
+- [ ] Clear behavior exists when repair responses time out or providers stay `UNKNOWN`.
+- [ ] Post-action verification runs before marking `RESOLVED`.
+- [ ] Monetary adjustments carry ledger entries, reasons, and risk-based approvals.
+- [ ] Late callbacks/events cannot improperly overwrite terminal states.
 
-**Can thiệp thủ công**
+**Manual intervention**
 
-- [ ] Ops Console có timeline, evidence, root cause và action được phép.
-- [ ] Có phân quyền, tenant isolation và audit đầy đủ.
-- [ ] Tác vụ nhạy cảm có maker-checker hoặc quy trình phê duyệt phù hợp.
-- [ ] Có cảnh báo khi case quá SLA hoặc chưa có owner.
-- [ ] Có escalation rõ tới domain/provider/risk/finance.
-- [ ] Manual action chịu được double-click, retry và race với automation.
-- [ ] Có quy trình break-glass khi cấp thiết, ghi lại và rà soát.
+- [ ] Ops Console shows timeline, evidence, root cause, and allowed actions.
+- [ ] RBAC, tenant isolation, and complete audits are enforced.
+- [ ] Sensitive actions enforce maker-checker or formal approval flows.
+- [ ] Alerts fire when cases breach SLAs or lack owners.
+- [ ] Clear escalation paths reach domain/provider/risk/finance teams.
+- [ ] Manual actions tolerate double-clicks, retries, and races with automation.
+- [ ] Break-glass procedures exist for emergencies, logged and reviewed.
 
-**Vận hành và kiểm chứng**
+**Operations and verification**
 
-- [ ] Theo dõi số lượng, tuổi, giá trị và severity của unresolved cases.
-- [ ] Có SLO cho detection/resolution và outcome UNKNOWN.
-- [ ] Thử crash giữa DB commit–publish, ack, external timeout, callback trễ.
-- [ ] Thử retry trùng, compensation thất bại, manual/auto race.
-- [ ] Có runbook khôi phục và phương án an toàn khi provider outage.
-- [ ] Định kỳ đối soát kết quả repair với nguồn có thẩm quyền.
-- [ ] Có postmortem và biện pháp phòng ngừa lỗi lặp lại.
+- [ ] Track count, age, value, and severity of unresolved cases.
+- [ ] SLOs cover detection/resolution and `UNKNOWN` outcomes.
+- [ ] Tested crashes between DB commit–publish, ACKs, external timeouts, and late callbacks.
+- [ ] Tested duplicate retries, compensation failures, and manual/auto races.
+- [ ] Recovery runbooks and safe procedures exist for provider outages.
+- [ ] Periodic reconciliation compares repair outcomes against authoritative sources.
+- [ ] Postmortems drive fixes preventing recurring anomalies.
 
-## 34. Tổng kết
+## 34. Summary
 
-Trong giao dịch phân tán, **retry, idempotency, saga và compensation là lớp phục hồi tự động đầu tiên**, không phải bảo đảm rằng mọi quy trình đều sẽ quay về trạng thái hoàn hảo. Khi kết quả bên ngoài mơ hồ, các nguồn mâu thuẫn hoặc bù trừ thất bại, hệ thống cần một luồng rõ ràng để **đối soát sự thật, quyết định cách sửa và bàn giao có kiểm soát cho con người**.
+In distributed transactions, **retries, idempotency, sagas, and compensations form the first automated layer of recovery**, not a guarantee that every workflow returns cleanly to perfection. When external outcomes are ambiguous, sources conflict, or compensations fail, systems need a clear workflow to **reconcile truth, choose safe repairs, and hand off cleanly to humans**.
 
-Năng lực này phải được thiết kế ngay từ đầu:
+This capability must be designed from the start:
 
-- **Phát hiện:** không để PENDING, UNKNOWN, COMPENSATING hoặc sai lệch tồn tại vô hạn không ai biết.
-- **Hiểu bằng chứng:** biết source of truth, định danh, trạng thái cuối, độ trễ và giới hạn của từng nguồn.
-- **Sửa an toàn:** sử dụng command theo miền, idempotency, precondition và xác minh lại, không chỉnh dữ liệu tùy tiện.
-- **Con người trong vòng lặp:** có case, quyền, phê duyệt, audit, SLA, escalation và giao diện hỗ trợ quyết định.
-- **Theo dõi kết quả nghiệp vụ:** không chỉ biết message đã ack hay API đã trả 200, mà biết tiền/hàng/quyền lợi thực sự đã ở trạng thái chấp nhận được hay chưa.
+- **Detection:** never let `PENDING`, `UNKNOWN`, `COMPENSATING`, or discrepancies linger unseen forever.
+- **Evidence literacy:** understand sources of truth, identifiers, terminal states, latencies, and limits of every system.
+- **Safe remediation:** use domain-owned commands, idempotency, preconditions, and re-verification instead of arbitrary data edits.
+- **Human in the loop:** provide cases, permissions, approvals, audits, SLAs, escalations, and decision-support UIs.
+- **Track business outcomes:** do not stop at message ACKs or HTTP 200—verify whether funds, goods, and entitlements actually reached acceptable states.
 
-Một kiến trúc đủ trưởng thành không đòi hỏi **mọi lỗi đều tự sửa được**. Nó bảo đảm rằng **khi tự động phục hồi thất bại, hệ thống vẫn có bằng chứng, người chịu trách nhiệm và con đường sửa sai an toàn, có thể kiểm chứng**.
+A mature architecture does not demand that **every failure heal automatically**. It guarantees that **when automated recovery fails, the system still preserves evidence, clear accountability, and a safe, verifiable path to remediation**.

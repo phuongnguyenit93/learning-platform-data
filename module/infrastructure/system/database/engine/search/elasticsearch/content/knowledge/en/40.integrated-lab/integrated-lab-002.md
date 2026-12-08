@@ -1,26 +1,26 @@
-# Xây tìm kiếm bài viết với highlight, gợi ý và phân trang ổn định
+# Building Article Search with Highlighting, Suggestions, and Stable Pagination
 
-Trong bài thực hành này, bạn sẽ xây một luồng tìm kiếm bài viết có đủ ba trải nghiệm thường gặp: tìm nội dung theo từ khóa, làm nổi bật đoạn văn bản khớp và gợi ý tiêu đề khi người dùng nhập. Kết quả được sắp xếp nhất quán và phân trang bằng Point in Time (PIT) kết hợp search_after, giúp người dùng chuyển trang trên cùng một ảnh chụp dữ liệu ngay cả khi bài viết tiếp tục được cập nhật.
+In this hands-on lab, you will build an article search flow featuring three common capabilities: keyword-based content search, highlighting matched text snippets, and title autocomplete suggestions as users type. Results are sorted consistently and paginated using Point in Time (PIT) combined with search_after, allowing users to page through the same data snapshot even as articles continue to be updated.
 
-Bài lab dùng một index bài viết với mapping rõ ràng, dữ liệu mẫu, Query DSL, completion suggester, highlight và API phân trang. Bạn sẽ kiểm tra cả kết quả đúng lẫn các trường hợp dễ gây lỗi như sort không duy nhất, PIT hết hạn, gợi ý trùng lặp và nội dung highlight không có fragment.
+The lab uses an article index with clear mapping, sample data, Query DSL, completion suggester, highlighting, and pagination APIs. You will verify both expected results and common error-prone cases such as non-unique sorting, expired PITs, duplicate suggestions, and highlighted content with missing fragments.
 
-Bài học này thuộc module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch. Trong chương **Bài thực hành tổng hợp**, lab này kết hợp mapping, analyzer, Query DSL, completion suggester, highlight và phân trang ổn định thành một luồng tìm kiếm bài viết hoàn chỉnh.
+This lesson belongs to the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document data analysis, from mapping, analyzers, Query DSL, and relevance scoring to aggregations and vector search; it also practices shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. In the **Integrated Labs** chapter, this lab combines mapping, analyzers, Query DSL, completion suggester, highlighting, and stable pagination into a complete article search workflow.
 
-## 1. Kết quả cần đạt và kiến trúc
+## 1. Desired Outcomes and Architecture
 
-Sau khi hoàn thành, API tìm kiếm cần:
+Upon completion, the search API must:
 
-- Tìm bài viết theo tiêu đề, tóm tắt và nội dung.
-- Ưu tiên kết quả khớp tiêu đề hơn nội dung.
-- Lọc theo trạng thái xuất bản và chuyên mục.
-- Trả highlight cho các field được tìm thấy.
-- Gợi ý tiêu đề khi người dùng nhập prefix.
-- Sắp xếp theo ngày xuất bản giảm dần, sau đó theo ID ổn định.
-- Phân trang sâu bằng PIT và search_after.
-- Giữ cùng một tập kết quả trong suốt phiên phân trang.
-- Đóng PIT khi người dùng kết thúc hoặc khi hết phiên.
+- Search articles by title, summary, and content.
+- Prioritize title matches over body content.
+- Filter by publication status and category.
+- Return highlights for matched fields.
+- Suggest titles as users type a prefix.
+- Sort by publication date descending, then by a stable ID.
+- Perform deep pagination with PIT and search_after.
+- Preserve the same result set throughout a pagination session.
+- Close the PIT when the user finishes or when the session expires.
 
-Kiến trúc đơn giản:
+Simple architecture:
 
 ~~~mermaid
 flowchart LR
@@ -33,28 +33,28 @@ flowchart LR
     API -->|PIT lifecycle| ES
 ~~~
 
-Ứng dụng chịu trách nhiệm xác thực người dùng, kiểm tra filter được phép, chuẩn hóa input, quản lý PIT và chuyển response Elasticsearch thành response ổn định cho giao diện. Elasticsearch thực hiện tìm kiếm, tính điểm, highlight, completion và giữ snapshot dữ liệu trong thời gian PIT còn hiệu lực.
+The application is responsible for authenticating users, validating allowed filters, normalizing input, managing the PIT, and transforming the Elasticsearch response into a stable response for the UI. Elasticsearch executes search, scoring, highlighting, completion, and maintains the data snapshot while the PIT remains valid.
 
-## 2. Thiết kế document và mapping
+## 2. Document Design and Mapping
 
-Mỗi bài viết có các trường:
+Each article has the following fields:
 
-| Field | Kiểu Elasticsearch | Mục đích |
+| Field | Elasticsearch Type | Purpose |
 |---|---|---|
-| post_id | keyword | ID nghiệp vụ duy nhất, dùng làm tie-breaker khi sort |
-| title | text | Tìm kiếm toàn văn tiêu đề |
-| summary | text | Tìm kiếm và highlight phần tóm tắt |
-| content | text | Tìm kiếm và highlight nội dung |
-| status | keyword | Lọc trạng thái PUBLISHED |
-| category | keyword | Lọc chuyên mục |
-| tags | keyword | Lọc hoặc phân loại theo tag |
-| author | keyword | Lọc hoặc hiển thị tác giả |
-| published_at | date | Sort theo thời điểm xuất bản |
-| suggest | completion | Gợi ý tiêu đề và cụm từ |
+| post_id | keyword | Unique business ID, used as a tie-breaker when sorting |
+| title | text | Full-text search on title |
+| summary | text | Search and highlight summary |
+| content | text | Search and highlight body content |
+| status | keyword | Filter PUBLISHED status |
+| category | keyword | Filter category |
+| tags | keyword | Filter or categorize by tag |
+| author | keyword | Filter or display author |
+| published_at | date | Sort by publication timestamp |
+| suggest | completion | Suggest titles and phrases |
 
-post_id phải duy nhất trong tập index được tìm kiếm. Nếu dùng alias trỏ tới nhiều index, cần bảo đảm ID không bị trùng giữa các index hoặc chọn một trường khóa duy nhất trên toàn bộ alias.
+post_id must be unique across the searched indices. If using an alias pointing to multiple indices, ensure IDs do not collide across indices or choose a globally unique key field across the entire alias.
 
-Tạo index:
+Create the index:
 
 ~~~json
 PUT posts-lab
@@ -127,24 +127,24 @@ PUT posts-lab
 }
 ~~~
 
-Analyzer mẫu dùng standard tokenizer và lowercase để giữ dấu của ngôn ngữ. Với dữ liệu tiếng Việt, không tự động thêm asciifolding cho mọi field vì bỏ dấu có thể gộp những từ khác nghĩa. Nếu sản phẩm cần tìm không dấu, hãy thiết kế subfield riêng và kiểm tra false positive trên corpus thực tế.
+The sample analyzer uses the standard tokenizer and lowercase to preserve language diacritics. For Vietnamese data, do not automatically add asciifolding to every field because stripping accents can merge words with different meanings. If the product requires accent-insensitive search, design a separate subfield and check false positives against a real corpus.
 
-Trường title.raw phục vụ exact match hoặc sort theo tiêu đề nếu cần. Lab dùng published_at và post_id cho thứ tự kết quả nên không sort trực tiếp trên field text.
+The title.raw field supports exact match or sorting by title if needed. The lab uses published_at and post_id for result ordering and thus avoids sorting directly on a text field.
 
-### Vì sao dùng completion field riêng?
+### Why Use a Separate Completion Field?
 
-Completion suggester dùng cấu trúc dữ liệu được tối ưu cho prefix suggestion. Nó không thay thế full-text search:
+The completion suggester uses a data structure optimized for prefix suggestions. It does not replace full-text search:
 
-- Search query tìm document dựa trên nội dung đã index.
-- Completion suggester trả các lựa chọn gợi ý dựa trên input prefix.
-- Gợi ý có thể dùng weight để ưu tiên tiêu đề quan trọng.
-- Có thể dùng context để giới hạn gợi ý theo category hoặc tenant khi cần.
+- Search queries find documents based on indexed content.
+- Completion suggester returns suggestion options based on an input prefix.
+- Suggestions can use weights to prioritize important titles.
+- Contexts can be used to restrict suggestions by category or tenant when needed.
 
-Không đưa dữ liệu riêng tư hoặc tiêu đề không được phép hiển thị vào completion field. Nếu hệ thống đa tenant, phải thiết kế context filtering hoặc tách index phù hợp để không gợi ý dữ liệu của tenant khác.
+Do not place private data or titles not permitted to be displayed into the completion field. In a multi-tenant system, design appropriate context filtering or separate indices so data from another tenant is never suggested.
 
-## 3. Nạp dữ liệu mẫu
+## 3. Loading Sample Data
 
-Dùng Bulk API để tạo bốn bài viết. Mỗi dòng JSON trong bulk request là một action hoặc một document; không bọc toàn bộ payload thành một JSON array.
+Use the Bulk API to create four articles. Each JSON line in a bulk request is either an action or a document; do not wrap the entire payload in a JSON array.
 
 ~~~json
 POST posts-lab/_bulk?refresh=wait_for
@@ -158,9 +158,9 @@ POST posts-lab/_bulk?refresh=wait_for
 {"post_id":"p-104","title":"Bản nháp về Elasticsearch","summary":"Nội dung chưa xuất bản.","content":"Bài viết này chỉ dùng để kiểm tra filter trạng thái.","status":"DRAFT","category":"engineering","tags":["draft"],"author":"minh","published_at":"2026-11-26T07:00:00Z","suggest":{"input":["Bản nháp Elasticsearch"],"weight":2,"contexts":{"status":["DRAFT"]}}}
 ~~~
 
-refresh=wait_for giúp test có thể tìm thấy document sau khi bulk hoàn tất và chờ refresh tiếp theo. Đây là lựa chọn thuận tiện cho lab; không bật refresh sau từng document trong luồng indexing có throughput cao.
+refresh=wait_for allows tests to find documents after the bulk request completes and waits for the next refresh. This is convenient for the lab; do not enable per-document refresh in high-throughput indexing pipelines.
 
-Kiểm tra mapping và dữ liệu:
+Check mapping and data:
 
 ~~~http
 GET posts-lab/_mapping
@@ -170,21 +170,21 @@ GET posts-lab/_mapping
 GET posts-lab/_count
 ~~~
 
-Kết quả count mong đợi là 4 document. Khi chạy lab nhiều lần, có thể xóa index test và tạo lại để số lượng không tăng ngoài dự kiến.
+The expected count is 4 documents. When running the lab multiple times, you can delete the test index and recreate it so the count does not grow unexpectedly.
 
-## 4. Xây dựng truy vấn tìm kiếm và highlight
+## 4. Building Search Queries and Highlighting
 
-Người dùng nhập Elasticsearch search. Hệ thống tìm trên ba field:
+The user types Elasticsearch search. The system searches across three fields:
 
-- title^3: tiêu đề có trọng số cao nhất.
-- summary^2: tóm tắt có trọng số trung bình.
-- content: nội dung có trọng số cơ bản.
+- title^3: title has the highest weight.
+- summary^2: summary has medium weight.
+- content: body content has the base weight.
 
-Dùng bool để tách điều kiện tính relevance và điều kiện lọc:
+Use bool to separate relevance-scoring clauses from filter clauses:
 
-- must chứa multi_match để tính score.
-- filter giới hạn bài đã xuất bản và chuyên mục được chọn.
-- highlight trả các đoạn văn bản chứa phần khớp.
+- must contains multi_match to calculate scores.
+- filter restricts to published articles and the selected category.
+- highlight returns text snippets containing the matched parts.
 
 Request:
 
@@ -258,38 +258,38 @@ POST posts-lab/_search
 }
 ~~~
 
-Với dữ liệu mẫu, bài p-101 và p-102 có thể match theo nội dung/tiêu đề; kết quả chính xác phụ thuộc analyzer và cách multi_match kết hợp các field. Filter bảo đảm bài DRAFT và bài ngoài category engineering không xuất hiện.
+With the sample data, articles p-101 and p-102 can match on content/title; exact results depend on the analyzer and how multi_match combines fields. The filters ensure DRAFT articles and articles outside the engineering category do not appear.
 
-### Đọc highlight trong response
+### Reading Highlights in the Response
 
-Response hit có các phần:
+Each response hit has the following parts:
 
-- _source: document gốc.
-- _score: điểm relevance.
-- highlight.title: tiêu đề đã chèn tag highlight nếu field có fragment phù hợp.
-- highlight.summary: các fragment của tóm tắt.
-- highlight.content: các fragment của nội dung.
+- _source: the original document.
+- _score: the relevance score.
+- highlight.title: title with highlight tags inserted if the field had a matching fragment.
+- highlight.summary: fragments from the summary.
+- highlight.content: fragments from the body content.
 
-Không giả định mọi field đều luôn có highlight. Nếu field không chứa token match hoặc highlighter không tạo được fragment, key có thể vắng mặt.
+Do not assume every field will always have highlights. If a field has no matching tokens or the highlighter cannot generate a fragment, its key may be absent.
 
-number_of_fragments: 0 trả toàn bộ field thay vì cắt fragment. Cách này phù hợp với tiêu đề ngắn; không nên dùng cho nội dung dài vì response có thể rất lớn.
+number_of_fragments: 0 returns the entire field instead of slicing fragments. This works well for short titles; do not use it for long body content because the response could become very large.
 
-Các tag <mark> chỉ là marker trong response. Khi render trên web, phải escape nội dung gốc và chỉ cho phép marker do ứng dụng kiểm soát; không đưa HTML tùy ý từ document hoặc user query vào DOM mà không sanitize.
+The `<mark>` tags are only markers in the response. When rendering on the web, escape the original content and allow only markers controlled by the application; never insert arbitrary HTML from documents or user queries into the DOM without sanitization.
 
-### Vì sao sort cần tie-breaker?
+### Why Does Sorting Need a Tie-Breaker?
 
-Sort chỉ theo published_at không xác định thứ tự giữa các bài có cùng thời điểm. Nếu hai document có cùng sort value, chúng có thể đổi vị trí giữa các request hoặc shard.
+Sorting only by published_at leaves the order indeterminate among articles sharing the same timestamp. If two documents have the same sort value, they can swap positions between requests or shards.
 
-Lab thêm post_id là keyword duy nhất để tạo thứ tự xác định:
+The lab adds post_id as a unique keyword field to guarantee deterministic ordering:
 
 1. published_at desc
 2. post_id asc
 
-Khi dùng PIT, Elasticsearch còn tự thêm _shard_doc làm tie-breaker nội bộ cho phân trang. Dù vậy, sort theo ID nghiệp vụ duy nhất giúp thứ tự dễ hiểu và ổn định hơn giữa các lần chạy ngoài PIT.
+When using PIT, Elasticsearch also automatically adds _shard_doc as an internal tie-breaker for pagination. Even so, sorting by a unique business ID makes ordering easier to reason about and more stable across runs outside PIT.
 
-## 5. Thêm completion suggester cho tiêu đề
+## 5. Adding Completion Suggester for Titles
 
-Completion suggester phù hợp với hộp gợi ý khi người dùng đang gõ. Nó trả về các option có prefix khớp với input.
+The completion suggester fits autocomplete boxes as users type. It returns options whose prefix matches the input.
 
 ~~~json
 POST posts-lab/_search
@@ -311,14 +311,14 @@ POST posts-lab/_search
 }
 ~~~
 
-Response gợi ý nằm trong suggest.title-suggest. Mỗi option có thể chứa:
+Suggestion results appear in suggest.title-suggest. Each option may contain:
 
-- text: chuỗi gợi ý.
-- _index, _id: document nguồn.
-- _score: điểm của gợi ý.
-- _source nếu request/configuration cho phép trả source.
+- text: the suggested string.
+- _index, _id: the source document.
+- _score: the suggestion score.
+- _source if the request/configuration allows returning source.
 
-skip_duplicates: true giúp loại các option trùng văn bản trong danh sách gợi ý. Nếu cần fuzzy suggestion để chịu lỗi gõ, có thể bật fuzzy:
+skip_duplicates: true removes options with duplicate text from the suggestion list. If fuzzy suggestions are needed for typo tolerance, you can enable fuzzy:
 
 ~~~json
 POST posts-lab/_search
@@ -343,11 +343,11 @@ POST posts-lab/_search
 }
 ~~~
 
-Fuzzy suggestion tốn tài nguyên hơn prefix thông thường. Chỉ bật khi trải nghiệm cần sửa lỗi chính tả; giới hạn độ dài prefix, số option và tần suất gọi từ giao diện.
+Fuzzy suggestions consume more resources than regular prefix matching. Enable them only when the experience requires typo correction; limit prefix length, option count, and UI call frequency.
 
-### Kết hợp suggest và search trong một request
+### Combining Suggest and Search in One Request
 
-Elasticsearch Search API có thể trả cả hits và suggest trong cùng response. Điều này giúp UI nhận danh sách kết quả cùng danh sách gợi ý qua một round trip:
+The Elasticsearch Search API can return both hits and suggestions in the same response. This lets the UI retrieve both search results and autocomplete options in a single round trip:
 
 ~~~json
 POST posts-lab/_search
@@ -403,38 +403,38 @@ POST posts-lab/_search
 }
 ~~~
 
-Trong ứng dụng, có thể debounce input khoảng vài trăm mili giây và hủy request cũ khi người dùng tiếp tục gõ. Không gửi request suggest cho từng phím ngay lập tức nếu lượng người dùng lớn.
+In the application, you can debounce input for a few hundred milliseconds and cancel stale requests as the user keeps typing. Do not send a suggest request immediately on every keystroke if user traffic is high.
 
-## 6. Vì sao phân trang from/size không ổn định ở độ sâu lớn?
+## 6. Why Is from/size Pagination Unstable at High Depth?
 
-from và size phù hợp với trang đầu và một số trang nông. Elasticsearch phải giữ và sắp xếp các kết quả trước offset, nên chi phí tăng khi from lớn. Mỗi shard cần trả về nhiều hit hơn số kết quả cuối cùng mà client nhận.
+from and size work well for the first page and a few shallow pages. Elasticsearch must hold and sort results preceding the offset, so cost grows as from increases. Each shard must return more hits than the final number of results the client receives.
 
-Ngoài chi phí, dữ liệu có thể thay đổi giữa các request:
+Beyond cost, data can change between requests:
 
-- Trang đầu được lấy lúc 10:00.
-- Một bài mới được xuất bản lúc 10:01 và có ngày xuất bản mới nhất.
-- Người dùng lấy trang tiếp theo lúc 10:02.
-- Vị trí các bài đã dịch chuyển; có thể xuất hiện lặp hoặc bỏ sót nếu phân trang dựa trên offset.
+- Page one is fetched at 10:00.
+- A new article is published at 10:01 with the newest publication timestamp.
+- The user fetches the next page at 10:02.
+- Article positions have shifted; duplicates or skipped items can appear with offset-based pagination.
 
-search_after dùng sort values của hit cuối trang trước làm điểm bắt đầu cho trang tiếp theo. PIT giữ một ảnh chụp dữ liệu nhất quán trong thời gian phân trang.
+search_after uses the sort values of the last hit from the previous page as the starting point for the next page. PIT maintains a consistent snapshot of the data during pagination.
 
-## 7. Mở Point in Time (PIT)
+## 7. Opening a Point in Time (PIT)
 
-Mở PIT trên index hoặc alias:
+Open a PIT on an index or alias:
 
 ~~~http
 POST posts-lab/_pit?keep_alive=1m
 ~~~
 
-Response trả về một PIT ID. PIT giữ trạng thái tìm kiếm của các shard tại thời điểm mở. Những thay đổi mới sau đó không làm thay đổi tập document mà PIT đang nhìn thấy.
+The response returns a PIT ID. The PIT preserves the search state of the shards at the moment it was opened. Subsequent changes do not alter the set of documents visible to the PIT.
 
-keep_alive là thời gian PIT cần được giữ thêm cho request tiếp theo. Mỗi lần search có thể gia hạn bằng cách gửi keep_alive mới. Chọn thời gian ngắn đủ cho thao tác của người dùng; không giữ PIT hàng giờ nếu không cần.
+keep_alive is how long the PIT should remain open for the next request. Each search request can extend it by sending a new keep_alive. Choose a short duration sufficient for the user operation; do not keep PITs open for hours unnecessarily.
 
-Trong ứng dụng thực tế, mở PIT khi người dùng bắt đầu một phiên tìm kiếm cần phân trang ổn định. Lưu PIT ID ở server-side session hoặc cursor được bảo vệ, gắn với user, query và filter để tránh người dùng sửa cursor truy cập phạm vi dữ liệu khác.
+In a real application, open a PIT when a user begins a search session requiring stable pagination. Store the PIT ID in a server-side session or protected cursor bound to the user, query, and filters so users cannot tamper with the cursor to access a different data scope.
 
-## 8. Lấy trang đầu với PIT và search_after
+## 8. Fetching the First Page with PIT and search_after
 
-Sau khi mở PIT, gửi Search API mà không chỉ định index trong path; request dùng PIT ID:
+After opening the PIT, send the Search API request without specifying an index in the path; the request uses the PIT ID:
 
 ~~~json
 POST /_search
@@ -494,21 +494,21 @@ POST /_search
 }
 ~~~
 
-Với size: 2, response trả tối đa hai hit. Mỗi hit có sort chứa giá trị sort của chính hit đó. Khi PIT được dùng, Elasticsearch thêm _shard_doc làm tie-breaker vào sort values; giá trị này cũng xuất hiện trong mảng sort của hit.
+With size: 2, the response returns at most two hits. Each hit includes sort containing that hit's sort values. When PIT is used, Elasticsearch appends _shard_doc as a tie-breaker to the sort values; this value also appears in each hit's sort array.
 
-Ứng dụng cần lưu:
+The application needs to store:
 
-- PIT ID mới nhất trong response nếu server trả PIT ID mới.
-- Mảng sort đầy đủ của hit cuối cùng.
-- Query và filter đã dùng.
-- Sort definition và kích thước trang.
-- Thời điểm hết hạn cursor.
+- The latest PIT ID from the response if the server returned a new PIT ID.
+- The full sort array of the last hit.
+- The query and filters used.
+- The sort definition and page size.
+- The cursor expiration timestamp.
 
-Không tự tạo lại search_after từ published_at và post_id nếu response còn chứa _shard_doc. Hãy copy toàn bộ mảng sort từ hit cuối cùng của trang trước.
+Do not reconstruct search_after manually from published_at and post_id if the response also contains _shard_doc. Copy the entire sort array from the last hit of the previous page.
 
-## 9. Lấy trang tiếp theo
+## 9. Fetching the Next Page
 
-Giả sử hit cuối cùng của trang trước trả về mảng sort minh họa gồm ba giá trị: thời điểm xuất bản, post ID và _shard_doc. Request tiếp theo gửi chính xác mảng đó trong search_after:
+Suppose the last hit of the previous page returned an illustrative sort array of three values: publication timestamp, post ID, and _shard_doc. The next request sends that exact array in search_after:
 
 ~~~json
 POST /_search
@@ -572,28 +572,28 @@ POST /_search
 }
 ~~~
 
-Các chuỗi COPY_... chỉ là placeholder giải thích vị trí. Khi chạy thật, thay toàn bộ mảng bằng giá trị nguyên gốc từ hits.hits[last].sort, giữ đúng kiểu JSON của từng phần tử (số vẫn là số, chuỗi vẫn là chuỗi).
+The COPY_... strings are merely placeholders illustrating positions. When actually running, replace the entire array with the verbatim values from hits.hits[last].sort, preserving the exact JSON type of each element (numbers remain numbers, strings remain strings).
 
-Các request trang tiếp theo phải giữ nguyên:
+Subsequent page requests must keep identical:
 
-- Query và filter.
-- Sort fields, thứ tự và chiều sort.
+- Query and filters.
+- Sort fields, order, and sort direction.
 - PIT snapshot.
-- Các tham số ảnh hưởng thứ tự hoặc tập kết quả.
+- Parameters affecting result order or result set.
 
-Có thể thay size nếu ứng dụng cho phép thay kích thước trang, nhưng thường nên giữ cố định để trải nghiệm dễ dự đoán.
+You may change size if the application allows changing page size, though keeping it fixed is usually best for predictable behavior.
 
-Nếu response trả PIT ID mới, sử dụng ID mới nhất ở request tiếp theo. Không tiếp tục dùng PIT ID cũ theo thói quen.
+If the response returns a new PIT ID, use the newest ID on the next request. Do not keep reusing the old PIT ID out of habit.
 
-### Điều gì làm phân trang ổn định?
+### What Makes Pagination Stable?
 
-PIT bảo đảm các trang đọc cùng một view dữ liệu. search_after tiếp tục từ sort values của hit cuối cùng. Sort phải xác định; lab dùng post_id duy nhất làm tie-breaker nghiệp vụ và PIT thêm _shard_doc cho thứ tự nội bộ.
+PIT ensures pages read the same view of data. search_after continues from the sort values of the last hit. The sort must be deterministic; the lab uses unique post_id as the business tie-breaker and PIT adds _shard_doc for internal ordering.
 
-Nếu chỉ dùng search_after mà không có PIT, các lần search có thể nhìn thấy dữ liệu mới hoặc thay đổi giữa trang. Ngay cả khi sort có tie-breaker duy nhất, kết quả vẫn có thể dịch chuyển do insert/update/delete.
+If you only use search_after without a PIT, subsequent searches may see new or modified data between pages. Even when sorting with a unique tie-breaker, results can still shift due to inserts/updates/deletes.
 
-## 10. Đóng PIT đúng vòng đời
+## 10. Closing the PIT Properly in Its Lifecycle
 
-Khi người dùng kết thúc tìm kiếm, không còn trang tiếp theo hoặc ứng dụng hủy phiên, đóng PIT:
+When the user finishes searching, there are no more pages, or the application cancels the session, close the PIT:
 
 ~~~json
 DELETE /_pit
@@ -602,35 +602,35 @@ DELETE /_pit
 }
 ~~~
 
-PIT cũng tự hết hạn sau keep_alive, nhưng ứng dụng nên chủ động đóng khi hoàn tất để giải phóng tài nguyên sớm.
+A PIT also expires automatically after keep_alive, but applications should proactively close it upon completion to release resources early.
 
-Quản lý vòng đời:
+Lifecycle management:
 
-1. Mở PIT khi bắt đầu phiên phân trang.
-2. Lưu PIT ID và sort cursor ở server-side.
-3. Gia hạn keep_alive trong mỗi request tiếp theo.
-4. Cập nhật PIT ID nếu response trả ID mới.
-5. Đóng PIT khi hết trang hoặc người dùng rời phiên.
-6. Dùng TTL để dọn phiên bị bỏ quên.
+1. Open a PIT when starting a pagination session.
+2. Store the PIT ID and sort cursor server-side.
+3. Renew keep_alive on each subsequent request.
+4. Update the PIT ID if the response returns a new ID.
+5. Close the PIT when pages are exhausted or the user leaves the session.
+6. Use a TTL to clean up abandoned sessions.
 
-PIT giữ tham chiếu tới các segment cũ. Giữ quá nhiều PIT lâu có thể làm tăng disk usage và chi phí tài nguyên. Giới hạn số phiên PIT theo user, thời gian sống và tải hệ thống.
+PITs retain references to old segments. Keeping too many PITs open for long periods can increase disk usage and resource consumption. Limit PIT sessions per user, lifetime, and under system load.
 
-### PIT hết hạn hoặc bị mất
+### Expired or Lost PIT
 
-Nếu PIT hết hạn, request có thể trả lỗi vì ID không còn hợp lệ. Không thể mở PIT mới rồi tiếp tục dùng search_after cũ như thể vẫn là cùng snapshot; snapshot mới có thể chứa dữ liệu khác.
+If a PIT expires, requests may fail because the ID is no longer valid. You cannot open a new PIT and continue using the old search_after as if it were the same snapshot; the new snapshot may contain different data.
 
-Cách xử lý:
+How to handle it:
 
-- Báo cho client phiên tìm kiếm đã hết hạn.
-- Mở PIT mới và bắt đầu lại từ trang đầu, hoặc dùng một chính sách sản phẩm khác đã được định nghĩa.
-- Không tự động trộn các trang từ hai PIT khác nhau.
-- Ghi metric PIT expiration và số phiên bị bỏ dở.
+- Inform the client that the search session has expired.
+- Open a new PIT and restart from the first page, or apply another defined product policy.
+- Do not automatically mix pages from two different PITs.
+- Record metrics for PIT expirations and abandoned sessions.
 
-## 11. Tích hợp với Java API Client
+## 11. Integrating with the Java API Client
 
-Java API Client cho phép xây request bằng builder và đọc typed document, highlight, sort values.
+The Java API Client lets you build requests with builders and read typed documents, highlights, and sort values.
 
-Ví dụ tìm kiếm với highlight:
+Example search with highlighting:
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -697,35 +697,35 @@ for (Hit<PostDocument> hit : response.hits().hits()) {
 }
 ~~~
 
-hit.highlight() trả map fragment theo field. hit.sort() trả các sort values để dùng cho search_after. Với PIT, giữ toàn bộ giá trị mà server trả, bao gồm _shard_doc nếu xuất hiện.
+hit.highlight() returns a map of fragments by field. hit.sort() returns the sort values for use with search_after. With PIT, keep all values returned by the server, including _shard_doc if present.
 
-Completion suggester có thể được thêm vào cùng SearchRequest hoặc gọi qua request suggest riêng. Khi dùng Java API Client, đọc options của completion suggestion để lấy text, score và metadata document.
+Completion suggester can be added to the same SearchRequest or invoked via a separate suggest request. When using the Java API Client, read the completion suggestion options to retrieve text, score, and document metadata.
 
-### Thiết kế cursor ở tầng ứng dụng
+### Designing Cursors at the Application Layer
 
-Không trả raw cursor không kiểm soát cho client. Có thể tạo một cursor token chứa hoặc tham chiếu tới:
+Do not return an unchecked raw cursor to the client. You can create a cursor token containing or referencing:
 
 - PIT ID.
 - Search-after values.
-- Hash của query/filter/sort.
-- User hoặc tenant ID.
+- Hash of query/filter/sort.
+- User or tenant ID.
 - Expiration time.
-- Phiên bản định dạng cursor.
+- Cursor format version.
 
-Ký hoặc mã hóa token, hoặc lưu state ở server và trả một ID ngẫu nhiên. Khi nhận cursor, xác thực user và bảo đảm query/filter không bị thay đổi ngoài phạm vi cho phép. Không để người dùng sửa PIT ID hoặc sort values để truy cập dữ liệu khác.
+Sign or encrypt the token, or store state on the server and return a random ID. Upon receiving a cursor, authenticate the user and ensure the query/filters have not been altered outside permitted bounds. Do not allow users to modify the PIT ID or sort values to access other data.
 
-## 12. Thiết kế API cho giao diện tìm kiếm
+## 12. Designing the API for the Search UI
 
-Có thể xây các endpoint ứng dụng:
+You can build the following application endpoints:
 
-| Endpoint | Mục đích |
+| Endpoint | Purpose |
 |---|---|
-| POST /api/posts/search | Mở PIT và trả trang đầu |
-| POST /api/posts/search/next | Nhận cursor và trả trang tiếp theo |
-| GET /api/posts/suggest?q=... | Trả completion suggestions |
-| DELETE /api/posts/search/{sessionId} | Đóng PIT và kết thúc phiên |
+| POST /api/posts/search | Open a PIT and return the first page |
+| POST /api/posts/search/next | Accept a cursor and return the next page |
+| GET /api/posts/suggest?q=... | Return completion suggestions |
+| DELETE /api/posts/search/{sessionId} | Close the PIT and end the session |
 
-Response trang đầu nên chứa:
+The first-page response should contain:
 
 ~~~json
 {
@@ -753,112 +753,111 @@ Response trang đầu nên chứa:
 }
 ~~~
 
-Đây là response DTO của ứng dụng, không phải response nguyên bản Elasticsearch. Ứng dụng nên chỉ trả những field giao diện cần và không để lộ thông tin nội bộ như PIT ID, raw query hoặc metadata không cần thiết.
+This is an application response DTO, not the raw Elasticsearch response. The application should return only the fields needed by the UI and avoid exposing internal information such as the PIT ID, raw query, or unnecessary metadata.
 
-Khi không còn hit tiếp theo, đặt hasMore thành false và đóng PIT. Nếu UI cho phép người dùng đổi query hoặc filter, mở một PIT mới cho tìm kiếm mới và đóng phiên cũ.
+When no more hits remain, set hasMore to false and close the PIT. If the UI allows users to change the query or filters, open a new PIT for the new search and close the old session.
 
-## 13. Kiểm thử kết quả tích hợp
+## 13. Testing the Integrated Results
 
-Kiểm thử từng tính năng riêng và cả luồng end-to-end.
+Test each feature individually as well as the end-to-end flow.
 
-### Test tìm kiếm và filter
+### Search and Filter Tests
 
-- Query Elasticsearch trả các bài có nội dung liên quan.
-- Query rỗng được xử lý theo chính sách API (không gửi match query rỗng ngoài ý muốn).
-- status=PUBLISHED loại bài draft.
-- Filter category chỉ trả bài thuộc chuyên mục được chọn.
-- Tiêu đề có boost cao hơn summary/content theo thiết kế.
-- Không có query match thì trả danh sách rỗng với response hợp lệ.
+- Querying Elasticsearch returns articles with relevant content.
+- Empty queries are handled per API policy (do not send unintended empty match queries).
+- status=PUBLISHED excludes draft articles.
+- Category filter returns only articles belonging to the selected category.
+- Title has a higher boost than summary/content as designed.
+- Queries with no matches return an empty list with a valid response.
 
-### Test highlight
+### Highlight Tests
 
-- Field có match trả fragment đúng.
-- Title ngắn trả toàn bộ field khi dùng number_of_fragments: 0.
-- Summary/content dài trả số fragment không vượt giới hạn.
-- Field không match có thể không có key highlight.
-- Marker được escape/sanitize đúng ở frontend.
-- Không render HTML tùy ý từ document.
+- Matching fields return proper fragments.
+- Short titles return the full field when number_of_fragments: 0 is used.
+- Long summary/content return no more fragments than the configured limit.
+- Non-matching fields may omit the highlight key.
+- Markers are properly escaped/sanitized on the frontend.
+- Arbitrary HTML from documents is not rendered.
 
-### Test completion suggestion
+### Completion Suggestion Tests
 
-- Prefix elastic trả gợi ý Elasticsearch.
-- Prefix kib trả gợi ý Kibana.
-- skip_duplicates loại các option trùng.
-- Fuzzy suggestion chỉ bật khi endpoint cho phép.
-- Giới hạn số option và độ dài prefix.
-- Không gợi ý document draft hoặc dữ liệu của tenant khác nếu nghiệp vụ yêu cầu giới hạn.
+- Prefix elastic returns Elasticsearch suggestions.
+- Prefix kib returns Kibana suggestions.
+- skip_duplicates removes duplicate options.
+- Fuzzy suggestions are enabled only when permitted by the endpoint.
+- Number of options and prefix length are limited.
+- Draft documents or another tenant's data are not suggested when business rules require restriction.
 
-Lưu ý: Completion suggester không tự động áp dụng filter status=PUBLISHED trong query phần hits. Lab khai báo category context tên status cho completion field và gắn context tương ứng vào từng document; request suggest phải truyền status=PUBLISHED để loại gợi ý từ bài draft. Nếu cần giới hạn theo tenant hoặc category, thêm context phù hợp và luôn gắn context từ dữ liệu đã được server xác thực. Không giả định filter trong query hits tự động lọc completion options.
+Note: The completion suggester does not automatically apply the status=PUBLISHED filter from the hits query. The lab declares a category context named status on the completion field and attaches the corresponding context to each document; suggest requests must pass status=PUBLISHED to exclude suggestions from draft articles. If you need to restrict by tenant or category, add appropriate contexts and always populate contexts from server-verified data. Do not assume filters in the hits query automatically filter completion options.
 
-### Test phân trang ổn định
+### Stable Pagination Tests
 
-1. Mở PIT.
-2. Lấy trang đầu với size nhỏ.
-3. Lưu sort của hit cuối và PIT ID mới nhất.
-4. Thêm hoặc cập nhật một document mới ngoài snapshot.
-5. Lấy trang tiếp theo bằng cùng PIT và search_after.
-6. Xác minh không có ID lặp và không bỏ sót hit thuộc snapshot.
-7. Đóng PIT.
-8. Mở PIT mới và xác nhận snapshot mới có thể nhìn thấy dữ liệu mới.
+1. Open a PIT.
+2. Fetch the first page with a small size.
+3. Save the last hit's sort array and the latest PIT ID.
+4. Insert or update a new document outside the snapshot.
+5. Fetch the next page using the same PIT and search_after.
+6. Verify there are no duplicate IDs and no skipped hits belonging to the snapshot.
+7. Close the PIT.
+8. Open a new PIT and confirm the new snapshot can see the new data.
 
-Test thêm các document có cùng published_at để chứng minh post_id tie-breaker tạo thứ tự xác định.
+Also test documents sharing the same published_at to prove the post_id tie-breaker produces deterministic ordering.
 
-## 14. Những lỗi thường gặp và cách xử lý
+## 14. Common Errors and Troubleshooting
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Highlight không có | Field không match hoặc highlighter không tạo fragment | Kiểm tra query, field và analyzer |
-| Highlight sai đoạn | Offset/tokenization hoặc mapping không phù hợp | Kiểm tra analyzer bằng Analyze API |
-| Gợi ý không xuất hiện | Field không phải completion hoặc prefix không match | Kiểm tra mapping và completion input |
-| Gợi ý trùng | Nhiều document có cùng input | Bật skip_duplicates hoặc xử lý ở ứng dụng |
-| Draft xuất hiện trong suggest | Completion không được lọc theo query hits | Dùng context hoặc index gợi ý riêng |
-| Kết quả lặp giữa trang | Sort không duy nhất hoặc không giữ cùng PIT | Dùng PIT, sort xác định và search_after |
-| Kết quả bị bỏ sót | Thay query/sort hoặc trộn PIT | Giữ nguyên query/sort và snapshot |
-| search_after lỗi kiểu | Giá trị không lấy nguyên từ hit.sort | Sao chép đầy đủ sort array và đúng kiểu JSON |
-| PIT expired | keep_alive quá ngắn hoặc phiên bị bỏ quên | Mở lại PIT và bắt đầu phiên mới |
-| PIT tăng tài nguyên | Giữ PIT quá lâu hoặc quá nhiều phiên | TTL, giới hạn session và đóng chủ động |
-| Trang đầu chậm | track_total_hits chính xác hoặc query quá rộng | Đo lại, giới hạn total hits và tối ưu filter/query |
-| Sort không đúng | Sort trên field text hoặc mapping sai | Dùng date/keyword có doc values |
+| Missing highlights | Field did not match or highlighter could not build a fragment | Check query, field, and analyzer |
+| Wrong highlighted snippet | Mismatched offsets/tokenization or mapping | Inspect analyzer with Analyze API |
+| Suggestions do not appear | Field is not completion or prefix does not match | Check mapping and completion input |
+| Duplicate suggestions | Multiple documents share the same input | Enable skip_duplicates or deduplicate in the app |
+| Drafts appear in suggest | Completion is not filtered by the hits query | Use contexts or a dedicated suggestion index |
+| Duplicate results across pages | Non-unique sort or not preserving the same PIT | Use PIT, deterministic sort, and search_after |
+| Missing results | Changed query/sort or mixed PITs | Keep query/sort and snapshot identical |
+| search_after type error | Values not copied verbatim from hit.sort | Copy the full sort array with exact JSON types |
+| PIT expired | keep_alive too short or session abandoned | Open a new PIT and start a new session |
+| PIT increases resource usage | PIT held too long or too many sessions | Enforce TTL, limit sessions, and close proactively |
+| Slow first page | Exact track_total_hits or overly broad query | Re-measure, bound total hits, and optimize filters/query |
+| Incorrect sort | Sorting on a text field or wrong mapping | Use date/keyword with doc values |
 
-## 15. Tối ưu và vận hành
+## 15. Optimization and Operations
 
-Một số quyết định giúp luồng tìm kiếm hoạt động ổn định khi tải tăng:
+Several decisions help the search flow stay stable under increasing load:
 
-- Giới hạn size của search và completion options.
-- Debounce request suggest ở frontend.
-- Không gọi refresh theo từng document trong production.
-- Chỉ dùng track_total_hits: true khi giao diện thực sự cần tổng chính xác; có thể dùng ngưỡng hoặc false để giảm chi phí.
-- Dùng filter cho điều kiện trạng thái, tenant và category.
-- Chọn field có doc values cho sort.
-- Giữ PIT keep_alive ngắn và giới hạn số phiên mỗi người dùng.
-- Đóng PIT khi kết thúc hoặc hủy tìm kiếm.
-- Theo dõi latency p50/p95/p99, timeout, số PIT mở, PIT expiration và số hit/fragment trả về.
-- Đo kích thước response vì highlight fragment và suggest có thể làm response lớn.
-- Nếu dùng alias nhiều index, đồng bộ mapping và analyzer giữa các index.
-- Nếu dữ liệu có tenant, bắt buộc đưa tenant filter vào server-side query và giới hạn suggest theo cùng phạm vi.
+- Limit search size and completion option counts.
+- Debounce suggest requests on the frontend.
+- Do not invoke per-document refresh in production.
+- Only use track_total_hits: true when the UI truly needs an exact total; use a threshold or false to reduce cost.
+- Use filters for status, tenant, and category conditions.
+- Choose fields with doc values for sorting.
+- Keep PIT keep_alive short and limit sessions per user.
+- Close PITs when searches finish or are canceled.
+- Monitor p50/p95/p99 latency, timeouts, open PIT count, PIT expirations, and returned hit/fragment counts.
+- Measure response sizes because highlight fragments and suggestions can inflate responses.
+- If using a multi-index alias, synchronize mappings and analyzers across indices.
+- If data is multi-tenant, enforce tenant filters in server-side queries and restrict suggestions to the same scope.
 
-Không log raw PIT ID, dữ liệu cá nhân hoặc toàn bộ nội dung document. Log correlation ID, query duration, filter class, page size, số hit và trạng thái cursor là đủ cho phần lớn chẩn đoán.
+Do not log raw PIT IDs, personal data, or full document bodies. Logging correlation ID, query duration, filter class, page size, hit count, and cursor state suffices for most diagnostics.
 
-## 16. Checklist hoàn thành lab
+## 16. Lab Completion Checklist
 
-- [ ] Tạo được index với mapping cho title, summary, content và completion field.
-- [ ] Nạp được dữ liệu mẫu bằng Bulk API.
-- [ ] Search query dùng multi_match và field boost.
-- [ ] Filter chỉ trả bài đã xuất bản và đúng category.
-- [ ] Highlight trả fragment cho title, summary hoặc content.
-- [ ] Completion suggester trả đúng prefix suggestions.
-- [ ] Kiểm tra được trường hợp suggestion trùng và fuzzy.
-- [ ] Hiểu rằng completion suggester cần cơ chế riêng để giới hạn status/tenant.
-- [ ] Sort có tie-breaker nghiệp vụ duy nhất.
-- [ ] Mở PIT và lấy được trang đầu.
-- [ ] Dùng nguyên mảng hit.sort làm search_after.
-- [ ] Giữ cùng query, filter, sort và PIT trong mọi trang.
-- [ ] Dùng PIT ID mới nhất nếu response cập nhật ID.
-- [ ] Đóng PIT khi kết thúc.
-- [ ] Kiểm thử thay đổi dữ liệu trong khi đang phân trang.
-- [ ] Xử lý PIT hết hạn bằng cách bắt đầu phiên snapshot mới.
-- [ ] Không để raw PIT ID hoặc cursor không bảo vệ cho người dùng.
-- [ ] Có metric và giới hạn tài nguyên cho suggest, highlight và PIT.
+- [ ] Created index with mappings for title, summary, content, and completion field.
+- [ ] Loaded sample data using the Bulk API.
+- [ ] Search query uses multi_match and field boosts.
+- [ ] Filters return only published articles in the right category.
+- [ ] Highlights return fragments for title, summary, or content.
+- [ ] Completion suggester returns expected prefix suggestions.
+- [ ] Tested duplicate suggestion and fuzzy cases.
+- [ ] Understand that completion suggester needs its own mechanism to restrict status/tenant.
+- [ ] Sort includes a unique business tie-breaker.
+- [ ] Opened a PIT and fetched the first page.
+- [ ] Used the verbatim hit.sort array as search_after.
+- [ ] Kept query, filters, sort, and PIT identical across all pages.
+- [ ] Used the latest PIT ID if the response updated the ID.
+- [ ] Closed the PIT when finished.
+- [ ] Tested data mutations occurring during active pagination.
+- [ ] Handled expired PITs by starting a new snapshot session.
+- [ ] Never exposed raw PIT IDs or unprotected cursors to users.
+- [ ] Set up metrics and resource limits for suggest, highlight, and PIT.
 
-Lab này kết hợp tìm kiếm toàn văn, highlight, completion suggester và phân trang ổn định thành một luồng có thể đưa vào ứng dụng. Highlight giúp người dùng hiểu vì sao document được tìm thấy; completion suggester hỗ trợ nhập truy vấn; PIT và search_after giữ các trang nhất quán trên cùng snapshot. Khi quản lý đúng filter, tie-breaker, cursor và vòng đời PIT, trải nghiệm tìm kiếm vẫn dự đoán được trong lúc dữ liệu tiếp tục thay đổi.
-
+This lab combines full-text search, highlighting, completion suggester, and stable pagination into an application-ready flow. Highlighting helps users see why a document matched; completion suggester assists query entry; PIT and search_after keep pages consistent over the same snapshot. When filters, tie-breakers, cursors, and PIT lifecycles are managed properly, the search experience remains predictable while data continues to change.

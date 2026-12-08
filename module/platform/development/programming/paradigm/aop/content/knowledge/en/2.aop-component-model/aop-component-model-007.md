@@ -1,142 +1,142 @@
-# Phân biệt chọn vị trí, truyền ngữ cảnh và thực hiện hành vi trong AOP
+# Distinguishing Location Selection, Context Passing, and Behavior Execution in AOP
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), muốn đưa ghi nhật ký, đo thời gian hoặc kiểm soát quyền ra khỏi mã nghiệp vụ, ta cần giải quyết ba câu hỏi khác nhau:
+In Aspect-Oriented Programming (**AOP**), to move logging, timing, or access control out of business code, we must solve three distinct questions:
 
-1. **Chọn vị trí:** những điểm nào trong quá trình chương trình chạy phải chịu tác động?
-2. **Truyền ngữ cảnh:** tại điểm đã chọn, hành vi bổ sung cần những thông tin gì của lần thực thi hiện tại?
-3. **Thực hiện hành vi:** sau khi có điểm và ngữ cảnh, mã bổ sung làm gì trước, sau hoặc bao quanh nghiệp vụ?
+1. **Location selection:** which points during program execution should be affected?
+2. **Context passing:** at the selected point, what information about the current execution does the additional behavior need?
+3. **Behavior execution:** once the point and context are known, what does the additional code do before, after, or around the business logic?
 
-Trong thuật ngữ AOP, việc chọn vị trí liên quan đến **join point** và **pointcut**; việc cung cấp dữ liệu cho mã bổ sung là **context exposure/binding**; còn mã thực hiện tác động là **advice**. Một **aspect** nhóm các quy tắc và hành vi cho cùng mối quan tâm cắt ngang. Đây là ba trách nhiệm có thể phối hợp, nhưng phải phân biệt rõ để thiết kế, kiểm thử và sửa lỗi.
+In AOP terminology, location selection relates to **join point** and **pointcut**; supplying data to additional code is **context exposure/binding**; and the code performing the action is **advice**. An **aspect** groups rules and behavior for the same cross-cutting concern. These are three responsibilities that can coordinate, yet must be clearly distinguished for design, testing, and debugging.
 
-## 1. Ví dụ dẫn nhập: cùng một lời gọi, ba câu hỏi
+## 1. Introductory Example: One Call, Three Questions
 
-Một hệ thống đặt chỗ có `reserve(user, seats)` và `status(id)`. Ta muốn ghi log cho mỗi lần đặt chỗ, nhưng không ghi cùng loại log cho thao tác xem trạng thái.
+A booking system has `reserve(user, seats)` and `status(id)`. We want to write logs for every reservation, without writing the same kind of log for status checks.
 
-| Trách nhiệm | Câu hỏi cụ thể | Cách trả lời trong ví dụ |
+| Responsibility | Concrete question | How answered in the example |
 | --- | --- | --- |
-| Chọn vị trí | Lời gọi nào kích hoạt chính sách? | Chỉ thao tác `reserve` |
-| Truyền ngữ cảnh | Mã log cần dữ liệu nào? | Tên thao tác, `user`, `seats`, kết quả hoặc ngoại lệ |
-| Thực hiện hành vi | Khi kích hoạt cần làm gì? | In `BEFORE`, gọi nghiệp vụ, in `AFTER` khi thành công hoặc `ERROR` khi lỗi |
+| Location selection | Which calls trigger the policy? | Only the `reserve` operation |
+| Context passing | What data does logging code need? | Operation name, `user`, `seats`, result, or exception |
+| Behavior execution | When triggered, what must be done? | Print `BEFORE`, invoke business logic, print `AFTER` on success or `ERROR` on failure |
 
-Điểm mấu chốt là: **bộ chọn không tự ghi log**, **context không tự quyết định quyền**, và **advice không tự biết mình nên áp dụng ở đâu** nếu không được kết hợp với cơ chế chọn điểm.
+The key point is: **a selector does not write logs itself**, **context does not decide permissions itself**, and **advice does not know where it applies** unless combined with a point-selection mechanism.
 
 ~~~text
-Một lời gọi phát sinh
+A call occurs
         |
         v
- [Các join point mà cơ chế hỗ trợ]
+ [Join points supported by the mechanism]
         |
         v
- [POINTCUT: có khớp điểm này?]
+ [POINTCUT: does it match this point?]
         |                         \
-      Có                          Không
+       Yes                         No
         |                           |
         v                           v
- [BINDING: tạo/lấy context]      Không chạy advice này
+ [BINDING: create/fetch context]  Do not run this advice
         |
         v
- [ADVICE: hành vi phụ trợ]
+ [ADVICE: auxiliary behavior]
         |
         +--> Before
-        +--> Gọi hoặc chặn nghiệp vụ
+        +--> Invoke or block business logic
         +--> After success / After error / Finally
 ~~~
 
-Đây là sơ đồ khái niệm. Danh sách join point, dữ liệu có thể ràng buộc và hình thức triển khai tùy thuộc kỹ thuật AOP đang dùng.
+This is a conceptual diagram. The list of join points, bindable data, and implementation form depend on the AOP technique in use.
 
-## 2. Chọn vị trí: phân biệt join point và pointcut
+## 2. Location Selection: Distinguishing Join Point and Pointcut
 
-### 2.1 Join point là vị trí có thể can thiệp
+### 2.1 Join Point Is an Interceptable Location
 
-**Join point (điểm nối)** là một điểm xác định trong quá trình chương trình thực thi, nơi một cơ chế AOP *có khả năng* gắn xử lý bổ sung. Chẳng hạn: lúc gọi một phương thức, lúc bắt đầu thực thi thân phương thức, hoặc một số sự kiện khác mà cơ chế có hỗ trợ.
+A **join point** is a defined point during program execution where an AOP mechanism *is capable of* attaching additional handling. For example: when calling a method, when entering a method body execution, or other events supported by the mechanism.
 
-Cần phân biệt hai trường hợp thường gặp:
+Distinguish two common cases:
 
-- **Method call:** điểm bên gọi phát sinh lời gọi đến một phương thức.
-- **Method execution:** điểm thực thi thân phương thức đích.
+- **Method call:** point on the caller side issuing a call to a method.
+- **Method execution:** point executing the target method body.
 
-Nếu phương thức A gọi B ba lần, ta có ba lần gọi và tương ứng ba lần B được thực thi. Tuy nhiên, một lớp bọc chặn lời gọi từ bên ngoài có thể nhìn thấy điểm gọi qua lớp bọc mà không nhìn thấy các lời gọi nội bộ bên trong B. Một cơ chế biến đổi mã có thể quan sát những điểm khác. Vì vậy, không được suy rằng hỗ trợ một loại join point đồng nghĩa hỗ trợ mọi loại khác.
+If method A calls B three times, we have three call points and correspondingly three executions of B. However, a wrapper intercepting external calls may see calls passing through the wrapper while not seeing internal calls inside B. A code-transforming mechanism may observe other points. Thus, do not assume supporting one join-point kind implies supporting all others.
 
-**Join point là ứng viên của một điểm tác động**, chưa đồng nghĩa advice nào đó đã chạy ở đây.
+**A join point is a candidate site for intervention**, not yet implying any advice ran there.
 
-### 2.2 Pointcut là quy tắc chọn
+### 2.2 Pointcut Is a Selection Rule
 
-**Pointcut** mô tả một tập các join point thỏa điều kiện. Điều kiện có thể dựa trên chữ ký phương thức, lớp, phạm vi mã hoặc dữ liệu runtime nếu cơ chế hỗ trợ.
+A **pointcut** describes a set of join points meeting conditions. Conditions can rely on method signature, class, code scope, or runtime data if supported by the mechanism.
 
-Mô tả bằng giả mã, không phụ thuộc cú pháp thư viện:
+Described in pseudocode, independent of library syntax:
 
 ~~~text
-pointcut: các lần thực thi reserve(user, seats)
-advice:   ghi thông tin trước và sau nghiệp vụ
+pointcut: executions of reserve(user, seats)
+advice:   record info before and after business logic
 ~~~
 
-Dòng thứ nhất là **vị trí chọn**; dòng thứ hai mới nói **hành vi cần thực hiện**. Có thể giữ cùng pointcut nhưng thay advice ghi log bằng advice đo thời gian. Ngược lại, có thể áp dụng cùng advice ở một tập điểm khác, miễn là dữ liệu và hợp đồng thực thi phù hợp.
+The first line is **location selection**; only the second line states **behavior to execute**. You can keep the same pointcut and swap logging advice for timing advice. Conversely, you can apply the same advice to another set of points, provided data and execution contracts align.
 
-Một số quy tắc chọn có thể được xác định nhờ cấu trúc tĩnh như tên phương thức và chữ ký. Một số khác phải đánh giá lúc chạy, ví dụ dựa vào kiểu thực của đối tượng hoặc giá trị tham số. Vì vậy, không phải mọi pointcut chỉ là một phép tìm kiếm tên phương thức.
+Some selection rules can be resolved via static structure like method name and signature. Others must be evaluated at runtime, such as checking the actual runtime object type or argument values. Thus, not every pointcut is merely a method-name search.
 
-**Chọn quá rộng** dễ làm log nhiễu, tốn tài nguyên hoặc can thiệp vào mã không liên quan. **Chọn quá hẹp** khiến một số đường gọi quan trọng không được quan sát hoặc bảo vệ. Bộ kiểm thử phải xác nhận cả vị trí *phải được chọn* và vị trí *không được chọn*.
+**Selecting too broadly** clutters logs, wastes resources, or interferes with unrelated code. **Selecting too narrowly** leaves important call paths unobserved or unprotected. Test suites must confirm both positions that *must be selected* and positions that *must not be selected*.
 
-### 2.3 Đừng lẫn điểm chọn với quyết định an ninh
+### 2.3 Do Not Confuse Selection Points with Security Decisions
 
-Giả sử mọi lần xóa dữ liệu phải được kiểm tra quyền. Nếu pointcut chỉ chọn các lời gọi “đã đủ quyền”, những lần gọi không đủ quyền có thể **không vào advice kiểm tra**, rồi vẫn đến nghiệp vụ nếu không có rào chắn khác. Cách tổ chức rõ ràng hơn là chọn **tất cả các điểm cần bảo vệ** và thực hiện đánh giá quyền trong một hành vi được áp dụng nhất quán.
+Suppose every data deletion must pass an authorization check. If the pointcut only selects calls that "already have sufficient permission," unauthorized calls might **never enter the checking advice** and still reach business logic if no other barrier exists. A cleaner organization is selecting **all points needing protection** and performing authorization evaluation inside consistently applied behavior.
 
-Kết luận: pointcut trả lời **“xét điểm nào?”**. Việc cho phép hay từ chối một tác động là trách nhiệm của chính sách thực thi tại ranh giới thích hợp.
+Conclusion: a pointcut answers **"which points to examine?"**. Allowing or denying an action is the responsibility of an enforcement policy at an appropriate boundary.
 
-## 3. Truyền ngữ cảnh: context binding giải quyết điều gì?
+## 3. Context Passing: What Does Context Binding Solve?
 
-Sau khi xác định một điểm, advice thường cần dữ liệu cụ thể của **lần gọi này**, chứ không chỉ biết tên phương thức. **Context exposure/binding** đưa các dữ liệu khả dụng vào phạm vi xử lý của advice.
+After identifying a point, advice usually needs concrete data for **this specific invocation**, not just the method name. **Context exposure/binding** brings available data into the advice's processing scope.
 
-Ví dụ:
+Example:
 
 ~~~text
 reserve("Lan", 2)
 ~~~
 
-Ngữ cảnh có thể bao gồm:
+Context can include:
 
-| Nhóm ngữ cảnh | Ví dụ | Mục đích |
+| Context group | Example | Purpose |
 | --- | --- | --- |
-| Thông tin join point | Tên, chữ ký `reserve` | Đặt tên thao tác, phân loại log/metrics |
-| Đối tượng liên quan | Đối tượng đích nhận thao tác | Hiểu thành phần đang bị tác động |
-| Tham số lúc chạy | `"Lan"`, `2` | Quan sát dữ liệu của lần gọi cụ thể |
-| Kết quả | Mã đặt chỗ trả về | Xác nhận thành công, ghi kết quả được phép |
-| Ngoại lệ | `IllegalArgumentException` | Phân loại và ghi nhận lỗi |
-| Ngữ cảnh nghiệp vụ/hạ tầng được cấp hợp lệ | Mã tương quan, danh tính đã xác thực | Liên kết sự kiện và kiểm tra chính sách |
+| Join-point info | Name, signature of `reserve` | Name operations, classify logs/metrics |
+| Related object | Target object receiving the operation | Identify the component being acted on |
+| Runtime arguments | `"Lan"`, `2` | Observe data of the specific call |
+| Result | Returned booking code | Confirm success, record permitted outcome |
+| Exception | `IllegalArgumentException` | Classify and record errors |
+| Validated business/infra context | Correlation ID, authenticated identity | Correlate events and check policies |
 
-Cần hiểu **thời điểm khả dụng** của dữ liệu. Trước khi nghiệp vụ chạy, ta có thể có chữ ký và tham số, nhưng chưa thể có kết quả của nghiệp vụ. Khi thực thi thành công mới có giá trị trả về; khi lỗi thì có ngoại lệ. Một số advice chỉ chạy trên nhánh thành công, một số chỉ trên nhánh lỗi. Việc ràng buộc dữ liệu phải phù hợp loại điểm và nhánh thực thi đó.
+Understand the **timing of data availability**. Before business logic runs, we may have the signature and arguments, yet cannot yet have the business result. Normal completion provides the return value; failure provides the exception. Some advice runs only on the success branch, some only on the error branch. Data binding must match the point kind and execution branch.
 
-Có hai khái niệm dễ nhầm:
+Two easily confused concepts:
 
-- **Thông tin mô tả điểm** tương đối ổn định, ví dụ chữ ký phương thức.
-- **Thông tin động** thay đổi theo từng lần chạy, ví dụ `seats=2` ở lần đầu và `seats=0` ở lần sau.
+- **Point-descriptive info** is relatively stable, such as method signature.
+- **Dynamic info** varies per run, such as `seats=2` the first time and `seats=0` the next time.
 
-Cùng một pointcut có thể chọn cả hai lần gọi; context binding làm cho advice phân biệt được dữ liệu của từng lần.
+The same pointcut can select both calls; context binding lets advice distinguish the data of each call.
 
-Trong một số mô hình AOP, biểu thức chọn vừa kiểm tra điều kiện vừa đặt tên tham số để truyền sang advice. Điều này không làm ba trách nhiệm trở thành một: **selection quyết định điểm nào**, **binding quyết định dữ liệu nào được cấp**, và **advice quyết định hành động nào xảy ra**.
+In some AOP models, a selection expression both checks a condition and binds parameter names to pass to advice. This does not collapse the three responsibilities into one: **selection decides which points**, **binding decides what data is supplied**, and **advice decides what action occurs**.
 
-### 3.1 Truyền ngữ cảnh không phải tự động lan truyền dữ liệu
+### 3.1 Context Passing Does Not Automatically Propagate Data
 
-Không nên suy rằng mọi thông tin của một luồng chạy đều có mặt trong tác vụ nền hay một luồng khác. Với thao tác bất đồng bộ, context có thể cần được truyền một cách tường minh qua ranh giới thread hoặc tác vụ. Nếu cơ chế dùng trạng thái gắn với luồng, phải cân nhắc vòng đời, tính cô lập giữa các lời gọi và dọn dẹp dữ liệu sau khi dùng.
+Do not assume information on one execution thread is present inside a background task or another thread. With asynchronous operations, context may need explicit propagation across thread or task boundaries. If a mechanism uses thread-bound state, consider lifecycle, isolation across calls, and cleanup after use.
 
-Context cũng không mặc nhiên là nguồn đáng tin. Chuỗi tên vai trò lấy từ tham số người dùng không đủ chứng minh quyền truy cập. Dữ liệu quan sát trong log phải được lọc, đặc biệt với mật khẩu, token, thông tin cá nhân và dữ liệu nhạy cảm.
+Context is also not automatically trustworthy. A role string taken from user input does not prove access permissions by itself. Observed log data must be filtered, especially for passwords, tokens, personal data, and sensitive payloads.
 
-## 4. Thực hiện hành vi: các dạng advice
+## 4. Behavior Execution: Forms of Advice
 
-**Advice** là đoạn mã bổ sung được kích hoạt tại những join point phù hợp. Nó có thể ghi log, đo thời gian, kiểm tra quyền, theo dõi lỗi hoặc thực hiện xử lý khác.
+**Advice** is additional code triggered at matching join points. It can log, measure timing, check permissions, track errors, or perform other processing.
 
-| Loại hành vi | Thời điểm | Ứng dụng |
+| Behavior type | Timing | Application |
 | --- | --- | --- |
-| Before | Trước phần nghiệp vụ | Ghi START, kiểm tra tiền điều kiện |
-| After returning / success | Sau khi nghiệp vụ kết thúc bình thường | Ghi kết quả, thống kê thành công |
-| After throwing / error | Khi nghiệp vụ ném lỗi | Ghi hoặc phân loại ngoại lệ |
-| After / finally | Khi rời phạm vi được bao quanh | Dừng đồng hồ, giải phóng tài nguyên |
-| Around | Bao quanh nghiệp vụ | Kiểm soát trước/sau, gọi tiếp, kết quả và ngoại lệ |
+| Before | Before business logic | Record START, check preconditions |
+| After returning / success | After business logic exits normally | Record result, success counters |
+| After throwing / error | When business logic throws an error | Log or classify exceptions |
+| After / finally | Upon leaving the wrapped scope | Stop timer, release resources |
+| Around | Wraps business logic | Control before/after, forwarding, result, and exceptions |
 
-Tên và khả năng chính xác phụ thuộc cơ chế triển khai. Không nên mặc định mọi loại advice có quyền ngăn lời gọi hoặc thay giá trị trả về.
+Exact names and capabilities depend on the implementation mechanism. Do not assume every advice type can block calls or alter return values.
 
-### 4.1 Around advice và cơ chế tiếp tục
+### 4.1 Around Advice and Continuation Mechanisms
 
-Một dạng around advice thường có khả năng gọi `proceed` hoặc continuation tương đương để thực hiện phần được bao quanh.
+Around advice typically has the ability to invoke `proceed` or an equivalent continuation to execute the wrapped target.
 
 ~~~text
 around(context, proceed):
@@ -153,13 +153,13 @@ around(context, proceed):
         recordDuration(monotonicTime() - started)
 ~~~
 
-Đoạn trên là **giả mã khái niệm**: `context.operation` do binding cung cấp, còn việc ghi log, gọi tiếp và đo thời gian là hành vi của advice. Nếu không gọi `proceed`, nghiệp vụ có thể bị chặn; nếu gọi hai lần, nó có thể chạy hai lần trong những cơ chế cho phép. Việc nuốt lỗi, thay kết quả hay gọi lại phải tuân thủ hợp đồng và tính an toàn của tác dụng phụ nghiệp vụ.
+The snippet above is **conceptual pseudocode**: `context.operation` is supplied by binding, while logging, forwarding, and timing are advice behavior. Omitting `proceed` can block business execution; calling it twice can execute it twice in mechanisms that allow it. Swallowing errors, altering results, or retrying must respect contracts and safety of business side effects.
 
-## 5. Ví dụ Java 17: mô hình hóa từng trách nhiệm
+## 5. Java 17 Example: Modeling Each Responsibility
 
-Ví dụ sau dùng **Java dynamic proxy** để minh họa việc bọc các lời gọi qua giao diện. Đây là một cách diễn giải tư duy AOP, không phải cơ chế AOP bao quát mọi loại join point.
+The following example uses a **Java dynamic proxy** to illustrate wrapping calls through an interface. This is an illustration of AOP thinking, not an AOP mechanism covering every join-point type.
 
-Lưu file `AopRolesDemo.java`:
+Save file `AopRolesDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -189,7 +189,7 @@ public class AopRolesDemo {
         }
     }
 
-    // Context của đúng một lần gọi.
+    // Context of a single invocation.
     record JoinContext(Booking target, Method method, Object[] arguments) {
     }
 
@@ -198,7 +198,7 @@ public class AopRolesDemo {
         Object call() throws Throwable;
     }
 
-    // 1. CHỌN VỊ TRÍ.
+    // 1. LOCATION SELECTION.
     static boolean pointcut(Method method) {
         return method.getDeclaringClass() == Booking.class
                 && method.getName().equals("reserve")
@@ -214,7 +214,7 @@ public class AopRolesDemo {
         }
     }
 
-    // 3. THỰC HIỆN HÀNH VI.
+    // 3. BEHAVIOR EXECUTION.
     static Object advice(JoinContext context, Proceed proceed)
             throws Throwable {
         System.out.println("BEFORE " + context.method().getName()
@@ -236,7 +236,7 @@ public class AopRolesDemo {
                 Booking.class.getClassLoader(),
                 new Class<?>[] { Booking.class },
                 (proxy, method, args) -> {
-                    // 2. TRUYỀN NGỮ CẢNH.
+                    // 2. CONTEXT PASSING.
                     Object[] callArgs =
                             args == null ? new Object[0] : args.clone();
                     JoinContext context =
@@ -262,7 +262,7 @@ public class AopRolesDemo {
 }
 ~~~
 
-Chạy bằng Java 17+:
+Run with Java 17+:
 
 ~~~bash
 javac AopRolesDemo.java
@@ -284,102 +284,102 @@ ERROR IllegalArgumentException
 CALLER seats must be positive
 ~~~
 
-**Đối chiếu với ba trách nhiệm:**
+**Mapping back to the three responsibilities:**
 
-1. `pointcut(Method)` chỉ chọn lời gọi `reserve` qua giao diện `Booking`, có hai tham số. `status` không khớp nên không có dòng `BEFORE` hay `AFTER`.
-2. `JoinContext` lưu đối tượng đích, `Method` và tham số của *lần gọi hiện tại*. Cả hai lần `reserve` cùng khớp pointcut, nhưng lần thứ nhất có `seats=2`, lần thứ hai có `seats=0`.
-3. `advice(...)` in `BEFORE`, gọi `proceed.call()`, rồi in `AFTER` hoặc `ERROR`. Nhánh lỗi được truyền tiếp; `invokeTarget` tháo `InvocationTargetException` của reflection để giữ ngoại lệ gốc cho bên gọi.
+1. `pointcut(Method)` selects only `reserve` calls through the `Booking` interface with two parameters. `status` does not match, so no `BEFORE` or `AFTER` lines appear.
+2. `JoinContext` stores the target object, `Method`, and arguments of the *current call*. Both `reserve` calls match the pointcut, yet the first has `seats=2` and the second has `seats=0`.
+3. `advice(...)` prints `BEFORE`, calls `proceed.call()`, and prints `AFTER` or `ERROR`. The error branch rethrows; `invokeTarget` unwraps reflection's `InvocationTargetException` to preserve the original exception for the caller.
 
-Tên `weave` trong ví dụ chỉ biểu thị thao tác **gắn lớp bọc khi tạo proxy**. Các hệ thống AOP khác có thể kết hợp mã bằng những kỹ thuật khác nhau; việc tạo proxy không phải là định nghĩa duy nhất của weaving.
+The name `weave` in the example only denotes **attaching a wrapper when creating a proxy**. Other AOP systems combine code using different techniques; creating a proxy is not the sole definition of weaving.
 
-**Giới hạn quan trọng:** proxy chỉ can thiệp các lời gọi đi **qua proxy**. Lời gọi trực tiếp `new BookingImpl().reserve(...)` không đi qua bộ chọn và advice này. Lời gọi nội bộ trên đối tượng gốc cũng không tự đi qua proxy. Ví dụ sử dụng tham số `actor` để trình bày binding, không đại diện cho cơ chế xác thực danh tính.
+**Important limitation:** the proxy only intercepts calls passing **through the proxy**. Calling `new BookingImpl().reserve(...)` directly does not go through this selector and advice. Internal calls on the target object also do not automatically pass through the proxy. The example uses the `actor` parameter to illustrate binding, not to represent an identity authentication mechanism.
 
-## 6. So sánh ba trách nhiệm qua các tình huống thực tế
+## 6. Comparing the Three Responsibilities Across Real Scenarios
 
-### 6.1 Ghi nhật ký
+### 6.1 Logging
 
-- **Chọn vị trí:** thao tác cần được ghi nhận; bao gồm cả các lần có thể thất bại nếu muốn quan sát lỗi.
-- **Truyền ngữ cảnh:** tên thao tác, mã tương quan, trạng thái và những trường đã được phép ghi.
-- **Thực hiện hành vi:** ghi sự kiện bắt đầu, thành công hoặc thất bại, che dữ liệu nhạy cảm.
+- **Location selection:** operations needing recording; include ones that may fail if errors must be observed.
+- **Context passing:** operation name, correlation ID, status, and permitted fields.
+- **Behavior execution:** log start, success, or failure events while masking sensitive data.
 
-Nếu advice chỉ chạy trên nhánh thành công, dù context xử lý lỗi được thiết kế tốt đến đâu, log lỗi vẫn không có cơ hội chạy. Đây là lỗi phối hợp **điểm chọn/kiểu advice** với mục tiêu ghi nhận.
+If advice only runs on the success branch, no matter how well error context is designed, error logs never get a chance to run. This is a mismatch between **point selection / advice type** and logging goals.
 
-### 6.2 Đo thời gian
+### 6.2 Timing
 
-- **Chọn vị trí:** các thao tác cần theo dõi độ trễ.
-- **Truyền ngữ cảnh:** tên phép đo, loại thao tác, trạng thái; tránh nhãn có số lượng giá trị quá lớn.
-- **Thực hiện hành vi:** lấy mốc thời gian bằng đồng hồ đo khoảng thời gian, gọi nghiệp vụ, ghi chênh lệch ở nhánh kết thúc.
+- **Location selection:** operations whose latency must be tracked.
+- **Context passing:** metric name, operation type, status; avoid high-cardinality labels.
+- **Behavior execution:** capture timestamps with an interval clock, invoke business logic, record delta on the exit branch.
 
-Phạm vi đo phụ thuộc vị trí advice được gắn: có tính kiểm tra quyền, thao tác mạng hay thời gian chờ không? Nếu lời gọi chỉ phát động một tác vụ bất đồng bộ và trả về ngay, đo quanh lời gọi chỉ phản ánh thời gian *khởi phát*, không phản ánh thời gian *hoàn tất*.
+Measurement scope depends on where advice attaches: does it include authorization checks, network calls, or wait time? If a call merely kicks off an async task and returns immediately, wrapping the call only reflects *dispatch* time, not *completion* time.
 
-### 6.3 Kiểm soát truy cập
+### 6.3 Access Control
 
-- **Chọn vị trí:** các điểm vào của những hành động cần bảo vệ.
-- **Truyền ngữ cảnh:** danh tính được xác thực, hành động, tài nguyên và thuộc tính chính sách.
-- **Thực hiện hành vi:** đánh giá quyền và chặn trước khi xảy ra tác dụng phụ cần bảo vệ.
+- **Location selection:** entry points of protected actions.
+- **Context passing:** authenticated identity, action, resource, and policy attributes.
+- **Behavior execution:** evaluate permissions and block before protected side effects occur.
 
-Một tham số `role` được truyền vào context không mặc nhiên đáng tin. Dữ liệu đầu vào chỉ là **dữ liệu**, còn việc xác minh nguồn và đánh giá quyền thuộc về chính sách an ninh. Cũng phải kiểm tra các đường gọi không đi qua proxy, lời gọi từ tác vụ nền và những ranh giới khác mà cơ chế can thiệp không bao phủ.
+A `role` argument passed into context is not inherently trustworthy. Input data is just **data**, whereas verifying provenance and evaluating permissions belong to security policy. You must also inspect call paths bypassing proxies, background tasks, and boundaries outside the interception mechanism's coverage.
 
-## 7. Các nhầm lẫn hay gặp
+## 7. Common Confusions
 
-**Nhầm join point với pointcut.** Join point là một điểm có thể tác động; pointcut là quy tắc chọn một tập các điểm như vậy. Phương thức tồn tại trong chương trình không có nghĩa mọi lần thực thi của nó chịu một advice.
+**Confusing join point with pointcut.** A join point is a point that can be affected; a pointcut is a rule selecting a set of such points. A method existing in a program does not mean all its executions carry advice.
 
-**Nhầm chọn điểm với thực thi.** Quy tắc `reserve` khớp không tự in log, không tự chặn người gọi hoặc tính thời gian. Advice và thứ tự áp dụng mới tạo ra hành vi thực tế.
+**Confusing point selection with execution.** Having a rule matching `reserve` does not itself print logs, block callers, or measure time. Advice and application order produce actual behavior.
 
-**Nhầm binding với điều kiện chọn.** Binding `seats=0` cung cấp dữ liệu cho advice; bản thân giá trị 0 không làm lời gọi bị chặn nếu không có quy tắc hoặc hành vi kiểm tra nó.
+**Confusing binding with selection conditions.** Binding `seats=0` supplies data to advice; the value 0 by itself does not block the call without a rule or behavior checking it.
 
-**Cho rằng mọi context có sẵn ở mọi thời điểm.** Kết quả chỉ có sau khi hoàn thành thành công; ngoại lệ xuất hiện ở nhánh lỗi. Context của thread không tự động lan truyền đến mọi tác vụ bất đồng bộ.
+**Assuming every piece of context is available at every moment.** Return values exist only after normal completion; exceptions appear on the error branch. Thread context does not automatically propagate to every asynchronous task.
 
-**Quên continuation trong around advice.** Nếu không gọi tiếp, nghiệp vụ có thể không chạy. Nếu gọi hai lần, nó có thể bị thực hiện hai lần. Nếu nuốt lỗi, bên gọi sẽ nhìn thấy hợp đồng khác.
+**Forgetting continuation in around advice.** Without forwarding, business logic may not run. Calling it twice may run it twice. Swallowing errors presents a different contract to callers.
 
-**Tin rằng chọn đúng tên phương thức là đủ cho bảo mật.** Phải kiểm tra mọi đường vào thực tế, nguồn danh tính được xác thực, tài nguyên chịu tác động và thời điểm kiểm tra. Các bất biến nghiệp vụ quan trọng có thể vẫn cần bảo vệ ở tầng dữ liệu hoặc miền thích hợp.
+**Believing selecting the right method name suffices for security.** You must verify all actual entry paths, authenticated identity source, affected resources, and check timing. Critical business invariants may still need protection at the data or domain layer.
 
-## 8. Khi nhiều advice cùng áp dụng
+## 8. When Multiple Advice Apply Together
 
-Giả sử một thao tác đặt chỗ cần kiểm tra quyền, ghi log và đo độ trễ:
+Suppose a booking operation requires authorization checks, logging, and latency measurement:
 
 ~~~text
-Bên gọi
+Caller
   |
-  +-- Bắt đầu đo thời gian
+  +-- Start timing
        |
-       +-- Kiểm tra quyền
-            |-- Từ chối --> Lỗi (có thể chưa ghi START)
+       +-- Check permission
+            |-- Denied --> Error (START may not have been logged)
             |
-            +-- Ghi log START
+            +-- Log START
                  |
-                 +-- Thực hiện nghiệp vụ
+                 +-- Execute business logic
                  |
-            +-- Ghi SUCCESS hoặc ERROR
+            +-- Log SUCCESS or ERROR
        |
-  +-- Dừng đồng hồ trong nhánh kết thúc
+  +-- Stop timer in exit branch
 ~~~
 
-Nếu đưa log ra ngoài kiểm tra quyền, các lần từ chối cũng có thể được ghi. Nếu đặt đồng hồ bên trong kiểm tra quyền, thời gian từ chối không được tính vào phép đo đó. Như vậy, cùng một **tập điểm được chọn**, cùng một **nguồn context**, nhưng thay đổi **thứ tự advice** đã thay đổi kết quả quan sát.
+If logging is placed outside the permission check, denied requests can also be logged. If the timer is placed inside the permission check, rejection time is excluded from that measurement. Thus, with the exact same **selected point set** and same **context source**, changing **advice ordering** changes observed results.
 
-Với nhiều aspect, cần có quy tắc thứ tự rõ ràng, kiểm thử cả thành công, thất bại và từ chối. Việc sắp xếp tác động trong advice cũng phải tránh vô tình ghi thành công cho một lần ném lỗi.
+With multiple aspects, define clear ordering rules and test success, failure, and rejection cases. Ordering actions inside advice must also avoid accidentally logging success on an invocation that throws an error.
 
-## 9. Bảng kiểm để thiết kế và kiểm thử
+## 9. Checklist for Design and Testing
 
-| Tình huống | Chọn vị trí | Truyền ngữ cảnh | Thực hiện hành vi |
+| Scenario | Location selection | Context passing | Behavior execution |
 | --- | --- | --- | --- |
-| `reserve("Lan", 2)` | Khớp | `actor=Lan`, `seats=2` | BEFORE → nghiệp vụ → AFTER |
-| `status(7)` | Không khớp | Không cần cấp context cho advice đó | Không chạy advice |
-| `reserve("Lan", 0)` | Vẫn khớp | `seats=0` | BEFORE → nghiệp vụ ném lỗi → ERROR; bên gọi nhận lỗi gốc |
-| Gọi trực tiếp `BookingImpl` | Không đi qua proxy minh họa | Không cấp qua proxy | Không có advice proxy |
-| Nhiều advice cùng khớp | Xác định được tập điểm từng chính sách | Mỗi advice nhận đúng dữ liệu được phép | Thứ tự và nhánh kết thúc đúng |
+| `reserve("Lan", 2)` | Matches | `actor=Lan`, `seats=2` | BEFORE → business → AFTER |
+| `status(7)` | Does not match | No context needed for that advice | Advice does not run |
+| `reserve("Lan", 0)` | Still matches | `seats=0` | BEFORE → business throws → ERROR; caller gets original error |
+| Direct call to `BookingImpl` | Bypasses illustrative proxy | Not passed via proxy | No proxy advice |
+| Multiple advice match together | Each policy's point set determined | Each advice gets permitted data | Right order and exit branches |
 
-Khi kiểm thử ngoài ví dụ, cần xét overload, các đường gọi nội bộ, phương thức kế thừa, tham số `null`, kết quả `void`, lỗi ngoài dự kiến, tác vụ bất đồng bộ và những trường hợp một điểm bị chọn nhiều lần. Mỗi nhóm kiểm thử phục vụ một trách nhiệm khác nhau; kiểm thử chỉ thấy dòng log xuất hiện chưa chứng minh mọi lời gọi cần bảo vệ đều được bao phủ.
+When testing beyond the example, examine overloads, internal call paths, inherited methods, `null` arguments, `void` returns, unexpected errors, asynchronous tasks, and cases where one point is selected multiple times. Each test group serves a different responsibility; seeing a log line appear does not prove every call needing protection is covered.
 
-## 10. Tự luyện phân tích
+## 10. Analysis Practice
 
-Giả sử mọi thao tác **cập nhật** hồ sơ đều phải kiểm tra quyền và ghi log, còn thao tác **đọc** hồ sơ chỉ cần đo độ trễ. Có người đề xuất “chọn mọi phương thức và ghi toàn bộ tham số”.
+Suppose every profile **update** operation must check permissions and log, whereas profile **read** operations only need latency measurement. Someone proposes "select all methods and log all arguments."
 
-Hãy phân tích:
+Analyze:
 
-- **Chọn vị trí:** chia đúng phạm vi cập nhật và đọc; tránh tự động gắn chính sách cập nhật cho các phương thức đọc.
-- **Truyền ngữ cảnh:** kiểm soát quyền cần danh tính đã xác thực và tài nguyên; log chỉ nhận thông tin được phép công bố; phép đo độ trễ cần tên phép đo và trạng thái, thường không cần toàn bộ hồ sơ.
-- **Thực hiện hành vi:** kiểm tra quyền trước khi cập nhật; ghi sự kiện phù hợp ở nhánh thành công/lỗi; đo thời gian ở nhánh kết thúc của thao tác đọc.
-- **Kiểm chứng:** thử người không có quyền, đường gọi trực tiếp, thất bại nghiệp vụ, dữ liệu nhạy cảm, kết quả và ngoại lệ trước/sau khi thêm aspect.
+- **Location selection:** cleanly split update vs. read scope; avoid automatically attaching update policies to read methods.
+- **Context passing:** access control needs authenticated identity and resource; logging receives only disclosable info; latency metrics need metric name and status, usually not the full profile.
+- **Behavior execution:** check permissions before updating; record appropriate events on success/error branches; measure duration on the exit branch of read operations.
+- **Verification:** test unauthorized users, direct call paths, business failures, sensitive data, and return values/exceptions before and after adding aspects.
 
-**Ghi nhớ:** **pointcut chọn “ở đâu/khi nào”**, **binding cấp “thông tin nào của lần thực thi”**, và **advice quyết định “làm gì với thông tin và luồng thực thi đó”**. Tách rạch ròi ba trách nhiệm giúp một aspect đúng phạm vi, truyền đúng dữ liệu và tạo đúng hành vi.
+**Remember:** **pointcut selects "where/when"**, **binding supplies "which info of the execution"**, and **advice decides "what to do with that info and execution flow"**. Keeping the three responsibilities distinct ensures an aspect stays properly scoped, passes the right data, and produces the right behavior.

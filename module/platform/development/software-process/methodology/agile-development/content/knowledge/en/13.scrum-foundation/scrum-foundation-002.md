@@ -1,542 +1,542 @@
-# Chủ nghĩa kinh nghiệm và tư duy tinh gọn trong Scrum
+# Empiricism and Lean Thinking in Scrum
 
-## 1. Vì sao Scrum dựa trên kinh nghiệm và tư duy tinh gọn?
+## 1. Why Is Scrum Founded on Empiricism and Lean Thinking?
 
-**Scrum** là một khung làm việc nhẹ giúp con người, nhóm và tổ chức tạo giá trị thông qua những giải pháp thích ứng cho các vấn đề phức tạp. Theo Scrum Guide, nền tảng lý thuyết của Scrum là **chủ nghĩa kinh nghiệm (empiricism)** và **tư duy tinh gọn (lean thinking)**.
+**Scrum** is a lightweight framework that helps people, teams, and organizations generate value through adaptive solutions for complex problems. According to the Scrum Guide, Scrum is founded on **empiricism** and **lean thinking**.
 
-Hai nền tảng này bổ sung cho nhau:
+These two foundations complement each other:
 
-- **Chủ nghĩa kinh nghiệm** nhấn mạnh rằng kiến thức đến từ trải nghiệm và quyết định cần dựa trên những điều thực sự quan sát được. Khi không thể dự đoán chắc chắn mọi yêu cầu hoặc kết quả, nhóm làm một phần nhỏ, kiểm tra rồi điều chỉnh.
-- **Tư duy tinh gọn** tập trung vào điều thiết yếu và giảm lãng phí. Nhóm hạn chế công việc không tạo giá trị, thời gian chờ, làm lại và những hoạt động khiến phản hồi đến muộn.
+- **Empiricism** asserts that knowledge comes from experience and making decisions is based on what is observed. When it is impossible to predict every requirement or outcome with certainty, the team builds a small piece, inspects it, and adapts.
+- **Lean thinking** reduces waste and focuses on the essentials. The team limits non-value-adding work, wait times, rework, and activities that delay feedback.
 
-Hãy hình dung một đội phát triển nền tảng học trực tuyến nhận yêu cầu: “Hãy tăng tỷ lệ học viên quay lại học”. Nhóm có thể lập kế hoạch xây hệ thống gợi ý khóa học phức tạp trong ba tháng. Nhưng chưa có bằng chứng người học bỏ dở vì không tìm thấy khóa học mới. Họ cũng có thể bỏ dở vì không nhớ mình học đến đâu hoặc phải làm lại nhiều bước.
+Imagine an online learning platform team receiving the request: “Increase learner return rate.” The team could plan to build a complex course recommendation engine over three months. Yet there is no evidence that learners drop off because they cannot find new courses. They might also drop off because they lose track of where they left off or have to repeat many steps.
 
-Với Scrum, nhóm có thể kiểm tra một giả thuyết quan trọng qua một **Increment** nhỏ, ví dụ cho học viên tiếp tục từ bài đang học. Sau khi đưa kết quả cho người dùng phù hợp trải nghiệm và xem phản hồi, nhóm mới quyết định có mở rộng hay thay đổi hướng. Đồng thời, tư duy tinh gọn giúp nhóm tránh xây cả hệ thống đề xuất khi chưa chứng minh rằng nó giải quyết trở ngại ưu tiên.
+With Scrum, the team can test a key hypothesis through a small **Increment**, such as letting learners resume from their current lesson. Only after giving relevant users a chance to try the result and reviewing feedback does the team decide whether to expand or change direction. At the same time, lean thinking helps the team avoid building an entire recommendation engine before proving it addresses the highest-priority obstacle.
 
-Điều đó gắn với mục tiêu của module **AGILE_DEVELOPMENT**: thích ứng nhờ phản hồi sớm, giao giá trị tăng dần, cải tiến liên tục; sử dụng user story, backlog, Scrum, Kanban, XP và các thước đo dòng công việc một cách phù hợp. Scrum không thay thế nhu cầu suy nghĩ về sản phẩm hay chất lượng kỹ thuật; nó tạo **khung kiểm tra và thích ứng** để những quyết định đó diễn ra minh bạch.
+This aligns with the goal of the **AGILE_DEVELOPMENT** module: adapting through early feedback, delivering incremental value, continuously improving, and appropriately using user stories, backlogs, Scrum, Kanban, XP, and workflow metrics. Scrum does not replace product thinking or technical quality; it creates an **inspect-and-adapt framework** so those decisions happen transparently.
 
-### Sau bài học, người học có thể
+### After This Lesson, Learners Can
 
-1. Giải thích empiricism và lean thinking, cùng sự khác biệt giữa ra quyết định dựa trên bằng chứng và lập kế hoạch theo giả định.
-2. Diễn giải ba trụ cột của Scrum: **Transparency, Inspection, Adaptation**.
-3. Liên hệ năm giá trị Scrum, ba trách nhiệm trong Scrum Team, ba artifact và ba commitment với hai nền tảng này.
-4. Chỉ ra cách Sprint và các sự kiện Scrum tạo vòng phản hồi có nhịp, không biến chúng thành nghi thức báo cáo hình thức.
-5. Áp dụng cách quan sát, giảm lãng phí, kiểm soát WIP và phản hồi để cải thiện kết quả sản phẩm và chất lượng làm việc.
+1. Explain empiricism and lean thinking, along with the difference between evidence-based decision making and assumption-driven planning.
+2. Interpret the three pillars of Scrum: **Transparency, Inspection, Adaptation**.
+3. Connect the five Scrum values, three Scrum Team accountabilities, three artifacts, and three commitments to these two foundations.
+4. Show how the Sprint and Scrum events create a rhythmic feedback loop without turning into formalistic status-reporting rituals.
+5. Apply observation, waste reduction, WIP control, and feedback to improve product outcomes and work quality.
 
-## 2. Chủ nghĩa kinh nghiệm (empiricism) là gì?
+## 2. What Is Empiricism?
 
-**Empiricism** cho rằng việc hiểu hệ thống cần dựa vào **trải nghiệm thực và những gì quan sát được**, thay vì mặc định rằng mọi yếu tố đều có thể được biết hoặc dự báo chính xác ngay từ đầu. Trong phát triển phần mềm, nhóm phải ra quyết định dưới sự bất định: nhu cầu người dùng có thể được hiểu chưa đầy đủ, tích hợp gặp trở ngại, công nghệ có giới hạn chưa biết, hoặc một tính năng được bàn giao nhưng ít người dùng.
+**Empiricism** holds that understanding a system must rely on **real experience and what is observable**, rather than assuming every factor can be known or accurately forecast upfront. In software development, teams must make decisions under uncertainty: user needs may be only partially understood, integrations encounter obstacles, technologies have unknown limits, or a delivered feature sees little use.
 
-Điều đó không có nghĩa **không lập kế hoạch** hoặc **không suy luận trước khi làm**. Nhóm vẫn cần xác định mục tiêu, giả thuyết, rủi ro, phương pháp kiểm tra và một kế hoạch khả thi với thông tin đang có. Phần khác biệt nằm ở việc **kế hoạch luôn có thể được kiểm tra và điều chỉnh dựa trên bằng chứng mới**.
+This does not mean **not planning** or **not reasoning before acting**. The team still needs to define goals, hypotheses, risks, verification methods, and a feasible plan with current information. The difference lies in that **plans can always be inspected and adapted based on new evidence**.
 
-### 2.1. Phân biệt giả định, quan sát, diễn giải và quyết định
+### 2.1. Distinguishing Assumptions, Observations, Interpretations, and Decisions
 
-| Loại thông tin | Ví dụ với nền tảng học trực tuyến | Cần lưu ý |
+| Information Type | Example on an Online Learning Platform | Caution |
 |---|---|---|
-| **Giả định** | “Học viên không quay lại vì khó tìm khóa học mới.” | Chưa phải sự thật; cần chỉ rõ cách kiểm tra. |
-| **Quan sát** | “Nhiều phiên học kết thúc trước khi hoàn thành bài; một số học viên vào lại trang danh sách từ đầu.” | Cần biết nguồn dữ liệu, phạm vi và định nghĩa sự kiện. |
-| **Diễn giải** | “Có thể người học gặp khó khi tiếp tục bài dang dở.” | Một quan sát có thể có nhiều nguyên nhân. |
-| **Giả thuyết thử nghiệm** | “Nếu cho tiếp tục bài dang dở, nhiều người sẽ quay lại học thuận tiện hơn.” | Phải có hành vi hoặc tín hiệu để đánh giá. |
-| **Quyết định tạm thời** | “Ưu tiên thử luồng ‘Tiếp tục học’ trước khi đầu tư vào gợi ý khóa học.” | Quyết định có căn cứ hiện tại và có thể xem xét lại. |
+| **Assumption** | “Learners don't return because it's hard to find new courses.” | Not yet a fact; must specify how to test it. |
+| **Observation** | “Many study sessions end before lesson completion; some learners re-enter the catalog page from the start.” | Need to know data source, scope, and event definition. |
+| **Interpretation** | “Learners may be struggling to resume an unfinished lesson.” | One observation can have multiple causes. |
+| **Testable hypothesis** | “If we let learners resume an unfinished lesson, more will return to study conveniently.” | Must have an observable behavior or signal to evaluate. |
+| **Provisional decision** | “Prioritize piloting the ‘Resume learning’ flow before investing in course recommendations.” | Decision grounded in current evidence and open to review. |
 
-Một nhóm làm việc theo kinh nghiệm không đơn giản là “cứ thử đại rồi xem”. Nhóm cần đặt câu hỏi **đang cố học điều gì**, dữ liệu nào có ý nghĩa và điều gì sẽ khiến nhóm tiếp tục, thay đổi hoặc dừng một cách làm.
+An empirical team does not simply “try random things and see.” The team must ask **what it is trying to learn**, what data is meaningful, and what would cause the team to continue, change, or stop an approach.
 
-### 2.2. Khi nào empiricism đặc biệt hữu ích?
+### 2.2. When Is Empiricism Especially Useful?
 
-- **Nhu cầu biến động:** người dùng, thị trường hoặc quy định thay đổi và khó đặc tả hoàn toàn từ trước.
-- **Giải pháp chưa rõ:** có nhiều phương án thiết kế, cần thử để biết cách nào giúp người dùng.
-- **Tích hợp phức tạp:** hành vi thực tế của các hệ thống liên quan chưa thể xác nhận chỉ qua tài liệu.
-- **Rủi ro chất lượng:** nhóm cần quan sát phần mềm chạy thật, lỗi, hiệu năng và tác động vận hành.
-- **Phản hồi có giá trị:** mỗi phần bàn giao có thể được người dùng hoặc bên liên quan đánh giá để định hướng bước tiếp.
+- **Volatile needs:** users, markets, or regulations change and are hard to specify completely upfront.
+- **Unclear solutions:** multiple design options exist, requiring experiments to learn what helps users.
+- **Complex integrations:** actual behavior of connected systems cannot be verified from documentation alone.
+- **Quality risks:** the team must observe running software, defects, performance, and operational impact.
+- **Valuable feedback:** each delivered increment can be evaluated by users or stakeholders to guide the next step.
 
-Với công việc có quy trình ổn định, yêu cầu được kiểm chứng tốt và ít bất định, dự báo chi tiết có thể hữu ích. Scrum không yêu cầu phủ nhận những tri thức đã đáng tin; nhóm chỉ không nên **đối xử với giả định chưa kiểm chứng như một sự thật cố định**.
+For work with stable processes, well-proven requirements, and low uncertainty, detailed forecasting can be useful. Scrum does not require rejecting reliable knowledge; teams simply should not **treat unverified assumptions as fixed facts**.
 
-### 2.3. Ra quyết định dựa trên kinh nghiệm không đồng nghĩa chạy theo số liệu
+### 2.3. Empirical Decision Making Is Not Chasing Metrics Blindly
 
-Một chỉ số thay đổi có thể do tính năng mới, mùa vụ, nhóm người dùng, nguồn truy cập hoặc sự cố thu thập dữ liệu. Ví dụ, số lượt nhấp nút “Tiếp tục học” tăng chưa chắc có nghĩa người học hiểu bài hơn hoặc hoàn thành khóa học nhiều hơn.
+A metric can change due to a new feature, seasonality, user segments, traffic sources, or data collection issues. For example, more clicks on a “Resume learning” button do not guarantee that learners understand lessons better or complete more courses.
 
-Vì thế, nhóm cần kết hợp **dữ liệu định lượng, phản hồi định tính và hiểu biết bối cảnh**, đồng thời nhận diện giới hạn của bằng chứng. Empiricism yêu cầu quyết định dựa trên điều quan sát được một cách có trách nhiệm, không biến bảng số liệu thành người ra quyết định tự động.
+Therefore, teams need to combine **quantitative data, qualitative feedback, and contextual understanding**, while recognizing the limits of evidence. Empiricism calls for responsible decisions grounded in observation, not turning a dashboard into an automated decision maker.
 
-## 3. Ba trụ cột thực nghiệm của Scrum
+## 3. The Three Empirical Pillars of Scrum
 
-Scrum triển khai empiricism qua ba trụ cột **Transparency (Minh bạch)**, **Inspection (Kiểm tra)** và **Adaptation (Thích ứng)**. Chúng hỗ trợ nhau theo một chu trình; thiếu một trụ cột, việc học hỏi dễ trở thành hình thức.
+Scrum operationalizes empiricism through three pillars: **Transparency**, **Inspection**, and **Adaptation**. They reinforce one another in a cycle; missing one pillar easily turns learning into a formality.
 
 ~~~mermaid
 flowchart LR
-    A["Minh bạch: trạng thái và mục tiêu dễ hiểu"] --> B["Kiểm tra: đối chiếu thực tế"]
-    B --> C["Thích ứng: điều chỉnh kế hoạch hoặc cách làm"]
-    C --> D["Increment và kết quả mới"]
+    A["Transparency: state and goals easily understood"] --> B["Inspection: compare against reality"]
+    B --> C["Adaptation: adjust plan or way of working"]
+    C --> D["New Increment and outcomes"]
     D --> A
 ~~~
 
-### 3.1. Transparency — minh bạch để cùng hiểu thực tế
+### 3.1. Transparency — Making Reality Shared and Understood
 
-Minh bạch không đơn giản là mọi người nhìn thấy một bảng tác vụ. **Thông tin quan trọng phải được hiển thị và được những người sử dụng nó hiểu theo cách nhất quán**.
+Transparency is not simply everyone seeing a task board. **Significant information must be visible and understood consistently by those who use it.**
 
-Ví dụ, một nhóm có bảng việc ghi “Done” cho chức năng đăng ký khóa học, nhưng “Done” chỉ có nghĩa lập trình viên đã viết xong mã. Người kiểm thử chưa kiểm tra thanh toán, đội triển khai chưa biết về cấu hình cần thay đổi, Product Owner lại nghĩ người dùng đã có thể sử dụng. Cả nhóm đang nhìn cùng một nhãn nhưng hiểu khác nhau; mức minh bạch thực chất rất thấp.
+For example, a team has a board marking “Done” for a course registration feature, yet “Done” only means a programmer finished writing code. Testers have not checked payments, the deployment team does not know about required config changes, and the Product Owner thinks users can already use it. Everyone is looking at the same label with different meanings; actual transparency is very low.
 
-Một số cách tăng minh bạch:
+Ways to improve transparency:
 
-- Thống nhất **Product Goal**, **Sprint Goal**, thứ tự Product Backlog và lý do ưu tiên.
-- Có **Definition of Done** rõ ràng để các bên hiểu khi nào Increment thực sự hoàn thành.
-- Cho thấy những hạng mục đang làm, đã hoàn thành, bị chặn, còn rủi ro và điểm chưa chắc chắn.
-- Phân biệt kết quả đã thử với người dùng thật, kết quả trong môi trường thử và những giả thuyết chưa kiểm chứng.
-- Ghi quyết định quan trọng, thay đổi phạm vi, phụ thuộc và nguyên nhân khi cần.
+- Align on the **Product Goal**, **Sprint Goal**, Product Backlog order, and rationale for priorities.
+- Have a clear **Definition of Done** so everyone understands when an Increment is truly complete.
+- Surface items in progress, completed, blocked, carrying risk, or uncertain.
+- Distinguish results tested with real users, results in test environments, and unverified hypotheses.
+- Record key decisions, scope changes, dependencies, and reasons when needed.
 
-**Minh bạch không phải giám sát cá nhân.** Mục đích là tạo cái nhìn đúng về sản phẩm và dòng công việc để cùng ra quyết định, không phải tăng số bảng theo dõi hoặc bắt thành viên báo cáo từng phút.
+**Transparency is not individual surveillance.** The goal is an accurate shared view of the product and workflow for joint decision making, not adding more tracking boards or requiring minute-by-minute status reports.
 
-### 3.2. Inspection — kiểm tra thường xuyên để phát hiện sai lệch
+### 3.2. Inspection — Inspecting Frequently to Detect Deviations
 
-**Inspection** là việc kiểm tra các artifact Scrum và tiến độ hướng tới những mục tiêu đã thống nhất nhằm phát hiện biến động hoặc vấn đề không mong muốn. Cần kiểm tra đủ thường xuyên để vấn đề không tích tụ, nhưng không nhiều đến mức cản trở công việc.
+**Inspection** means frequently checking Scrum artifacts and progress toward agreed goals to detect undesirable variances or problems. Inspection must happen often enough that issues do not accumulate, yet not so often that it gets in the way of the work.
 
-Trong một Sprint, nhóm có thể kiểm tra:
+During a Sprint, the team can inspect:
 
-- Tiến độ thực tế hướng tới **Sprint Goal**, không chỉ số giờ đã làm.
-- Increment có đáp ứng **Definition of Done** và hành vi người dùng mong đợi hay không.
-- Product Backlog còn phản ánh ưu tiên, phản hồi và rủi ro hiện tại không.
-- Những trở ngại như phụ thuộc, WIP cao, lỗi hồi quy hoặc chờ quyết định có đang gia tăng không.
-- Phản hồi của người dùng có ủng hộ giả thuyết giá trị ban đầu không.
+- Actual progress toward the **Sprint Goal**, not just hours logged.
+- Whether the Increment meets the **Definition of Done** and expected user behavior.
+- Whether the Product Backlog still reflects current priorities, feedback, and risks.
+- Whether impediments such as dependencies, high WIP, regressions, or pending decisions are growing.
+- Whether user feedback supports the initial value hypothesis.
 
-Kiểm tra phải đi đôi với khả năng nhìn thấy sự thật. Một cuộc họp mà thành viên chỉ dám báo “mọi việc ổn” để tránh bị trách phạt sẽ khó giúp nhóm phát hiện sai lệch.
+Inspection must go hand in hand with the ability to see the truth. A meeting where members only dare report “everything is fine” to avoid blame will rarely help the team detect variances.
 
-### 3.3. Adaptation — điều chỉnh khi học được điều mới
+### 3.3. Adaptation — Adjusting When Learning Something New
 
-Khi việc kiểm tra cho thấy kết quả hoặc cách làm không đạt kỳ vọng, nhóm cần **thích ứng sớm** để hạn chế sai lệch phát triển thêm.
+When inspection reveals that outcomes or practices fall outside acceptable limits, the team must **adapt promptly** to minimize further deviation.
 
-Ví dụ:
+Examples:
 
-- **Về sản phẩm:** phản hồi cho thấy học viên muốn tiếp tục bài dở hơn là nhận thêm gợi ý khóa học, nên Product Owner đổi thứ tự ưu tiên backlog.
-- **Về phạm vi:** tích hợp đăng nhập bên ngoài phức tạp hơn dự kiến; Developers và Product Owner làm rõ hoặc thương lượng phần việc Sprint trong khi bảo vệ Sprint Goal.
-- **Về chất lượng:** lỗi xác thực lặp lại; nhóm bổ sung kiểm thử thích hợp, sửa nguyên nhân và cập nhật Definition of Done khi cần.
-- **Về cách phối hợp:** nhiều hạng mục chờ kiểm thử; nhóm thử giảm WIP, hỗ trợ kiểm tra sớm và xem lại hiệu quả sau vài chu kỳ.
+- **Product:** feedback shows learners want to resume unfinished lessons more than receive extra course suggestions, so the Product Owner reorders the backlog.
+- **Scope:** external login integration proves more complex than expected; Developers and the Product Owner clarify or renegotiate Sprint work while protecting the Sprint Goal.
+- **Quality:** authentication bugs recur; the team adds appropriate tests, fixes root causes, and updates the Definition of Done if needed.
+- **Collaboration:** many items wait for testing; the team tries reducing WIP, supports early testing, and reviews the effect after a few cycles.
 
-**Kiểm tra mà không có thích ứng thường chỉ tạo ra báo cáo.** Ngược lại, thay đổi liên tục mà không kiểm tra kết quả cũng không phải empiricism: nhóm cần biết lý do đổi hướng và làm sao đánh giá quyết định mới.
+**Inspection without adaptation usually produces only reports.** Conversely, constantly changing direction without inspecting results is not empiricism either: the team must know why it is changing and how it will evaluate the new decision.
 
-### 3.4. Ví dụ ba trụ cột trên một hạng mục
+### 3.4. Example of the Three Pillars on One Item
 
-Giả sử nhóm phát triển tính năng “Tiếp tục học từ bài gần nhất”:
+Suppose the team develops a “Resume from latest lesson” feature:
 
-| Trụ cột | Hành động | Kết quả mong đợi |
+| Pillar | Action | Expected Outcome |
 |---|---|---|
-| Minh bạch | Story ghi rõ người dùng, tiêu chí chấp nhận; DoD gồm kiểm thử phục hồi tiến độ, đồng bộ và quyền truy cập. | Cả nhóm hiểu phần nào có thể xem là hoàn thành. |
-| Kiểm tra | Cho học viên thử Increment; quan sát khả năng tìm nút, mở đúng bài và tiếp tục khi đổi thiết bị. | Phát hiện giả định đúng/sai và lỗi hành vi. |
-| Thích ứng | Nếu nhiều học viên không nhận ra nút, thử cách hiển thị khác; nếu đồng bộ gây lỗi, xử lý trước khi mở rộng. | Quyết định tiếp theo dựa trên vấn đề đã quan sát. |
+| Transparency | Story clearly states user and acceptance criteria; DoD includes progress recovery, sync, and access-control tests. | Everyone understands what counts as complete. |
+| Inspection | Have learners try the Increment; observe if they find the button, open the right lesson, and resume across devices. | Uncover right/wrong assumptions and behavioral defects. |
+| Adaptation | If many learners miss the button, test a different presentation; if sync causes bugs, fix it before expanding. | Next decisions are grounded in observed issues. |
 
-Ba trụ cột liên tục lặp lại khi sản phẩm phát triển; chúng không phải ba giai đoạn chỉ thực hiện một lần.
+The three pillars repeat continuously as the product evolves; they are not three one-time phases.
 
-## 4. Tư duy tinh gọn (lean thinking) trong Scrum
+## 4. Lean Thinking in Scrum
 
-**Lean thinking** tập trung vào những điều thiết yếu để tạo giá trị và giảm **lãng phí (waste)**. Trong phát triển phần mềm, lãng phí không chỉ là những thao tác vật lý thừa, mà còn là công việc đã bắt đầu nhưng chưa hoàn thành, chức năng không được dùng, chờ đợi, chuyển giao thông tin gây hiểu nhầm, sửa lỗi lặp lại hoặc đầu tư quá sớm vào một phương án chưa chắc có giá trị.
+**Lean thinking** focuses on what is essential to create value and reduces **waste**. In software development, waste is not only unnecessary physical motion, but also work started but unfinished, unused features, waiting, handoffs that cause misunderstanding, repeated bug fixes, or investing too early in an option of unproven value.
 
-Lean **không có nghĩa cắt giảm con người, bỏ kiểm thử hay ép làm nhiều việc hơn trong một ngày**. Một hoạt động có vẻ không mang tính năng mới — như kiểm thử bảo mật, cải tiến hạ tầng hay trao đổi tiêu chí chấp nhận — vẫn có thể là thiết yếu để bảo vệ giá trị và giảm rủi ro lâu dài.
+Lean **does not mean cutting people, skipping testing, or forcing more tasks into a day**. An activity that looks like it adds no new visible feature — such as security testing, infrastructure improvements, or discussing acceptance criteria — can still be essential to protect value and reduce long-term risk.
 
-### 4.1. Nhận diện lãng phí trong dòng phát triển phần mềm
+### 4.1. Identifying Waste in Software Delivery
 
-| Dạng lãng phí có thể gặp | Biểu hiện | Câu hỏi cải tiến |
+| Potential Waste | Symptom | Improvement Question |
 |---|---|---|
-| **Xây vượt nhu cầu** | Tạo nhiều màn hình và tùy chọn trước khi xác minh người dùng cần. | Có phần nhỏ nào kiểm chứng giá trị sớm hơn không? |
-| **Chờ đợi** | Story chờ phê duyệt, môi trường, kiểm thử hoặc quyết định nghiệp vụ. | Đầu vào nào còn thiếu và có thể làm rõ sớm không? |
-| **Công việc dở dang quá nhiều** | Mười story “đang làm” nhưng không story nào đạt Done. | Có thể ngừng bắt việc mới để hoàn thành việc cũ không? |
-| **Bàn giao và chuyển ngữ cảnh** | Nhiều nhóm chuyển tài liệu qua lại, mỗi bên hiểu khác nhau. | Ai cần trao đổi trực tiếp và thống nhất ví dụ trước? |
-| **Lỗi và làm lại** | Tích hợp muộn làm lộ lỗi nghiệp vụ hoặc thiết kế sai. | Có thể tích hợp, kiểm tra hoặc nhận phản hồi sớm hơn không? |
-| **Xử lý không cần thiết** | Nghi thức, báo cáo hoặc tài liệu không hỗ trợ quyết định. | Hoạt động này giúp ai nhận biết hay thay đổi điều gì? |
-| **Tri thức không được chia sẻ** | Chỉ một người hiểu thành phần quan trọng, cả nhóm phải chờ. | Có thể làm cặp, rà soát mã hoặc chuẩn hóa thao tác cần thiết không? |
+| **Overbuilding** | Creating many screens and options before verifying users need them. | Is there a smaller slice that validates value sooner? |
+| **Waiting** | Stories waiting for approval, environments, testing, or business decisions. | What inputs are missing and can be clarified earlier? |
+| **Excessive work in progress** | Ten stories “in progress” yet none reach Done. | Can we stop starting new work to finish existing work? |
+| **Handoffs and context switching** | Multiple groups pass documents back and forth, each interpreting them differently. | Who needs to talk directly and agree on examples upfront? |
+| **Defects and rework** | Late integration exposes business errors or flawed designs. | Can we integrate, verify, or gather feedback earlier? |
+| **Unnecessary processing** | Ceremonies, reports, or documents that do not support decisions. | Who does this activity help understand or change something? |
+| **Unshared knowledge** | Only one person understands a key component, making the whole team wait. | Can we pair, review code, or standardize necessary operations? |
 
-Danh sách trên là các **biểu hiện thực hành**, không phải bộ quy tắc duy nhất để chấm điểm một nhóm. Lãng phí phụ thuộc bối cảnh: tài liệu cần cho vận hành an toàn không nên bị loại bỏ chỉ vì nhìn thấy như công việc gián tiếp.
+This list reflects **practical symptoms**, not a single rubric to score a team. Waste depends on context: documentation needed for safe operations should not be eliminated just because it looks like indirect work.
 
-### 4.2. Giảm kích thước lô công việc (batch size)
+### 4.2. Reducing Batch Size
 
-Giao một tính năng quá lớn có thể trì hoãn phản hồi nhiều tuần. **Phần tăng trưởng sản phẩm nhỏ nhưng dùng được** thường giúp:
+Delivering an overly large feature can delay feedback by weeks. **Small, usable product increments** typically help:
 
-- Kiểm tra hành vi và giá trị sớm hơn.
-- Giảm lượng mã phải tích hợp cùng lúc.
-- Giới hạn phạm vi lỗi khi một giả định sai.
-- Giữ nhiều lựa chọn khi ưu tiên thay đổi.
+- Verify behavior and value earlier.
+- Reduce the amount of code integrated at once.
+- Limit the blast radius when an assumption is wrong.
+- Keep more options open when priorities shift.
 
-Ví dụ, thay vì xây toàn bộ hệ thống “cá nhân hóa học tập”, nhóm có thể thử lần lượt: hiển thị bài học gần nhất, cho tiếp tục tiến độ, rồi xem phản hồi về gợi ý bài tiếp theo. Điều quan trọng là **chia theo kết quả có thể kiểm chứng**, không chỉ chia thành các tầng database, API và giao diện mà chưa có luồng người dùng hoàn chỉnh.
+For example, rather than building an entire “personalized learning” system, the team can test step by step: display the latest lesson, allow resuming progress, and then gather feedback on next-lesson suggestions. What matters is **slicing by verifiable outcome**, rather than slicing into database, API, and UI layers without a complete user flow.
 
-### 4.3. Hạn chế WIP và ưu tiên hoàn thành
+### 4.3. Limiting WIP and Prioritizing Finishing
 
-**Work in Progress (WIP)** là lượng công việc đang được xử lý nhưng chưa hoàn tất theo định nghĩa thống nhất. WIP lớn có thể khiến mọi người bận rộn nhưng công việc liên tục chuyển ngữ cảnh và đợi người khác.
+**Work in Progress (WIP)** is the amount of work currently underway but not yet complete under the agreed definition. High WIP can keep everyone busy while work constantly switches context and waits on others.
 
-Ví dụ:
+Example:
 
 ~~~text
-Sẵn sàng  ->  Đang phát triển  ->  Đang kiểm tra  ->  Hoàn thành
-                  WIP: 3              WIP: 2
+Ready  ->  In Development  ->  In Testing  ->  Done
+              WIP: 3             WIP: 2
 ~~~
 
-Các giới hạn minh họa không phải quy định của Scrum. Nhóm có thể sử dụng **thực hành quản lý luồng của Kanban cùng Scrum** khi thấy phù hợp. Nếu kiểm thử đang nghẽn, việc hỗ trợ đưa story qua Done thường có giá trị hơn mở thêm tính năng mới.
+Illustrative limits are not Scrum rules. Teams may use **Kanban flow management practices alongside Scrum** when useful. If testing is bottlenecked, helping move stories to Done usually creates more value than starting new features.
 
-Scrum không quy định WIP limit bắt buộc, nhưng việc chú ý công việc dở dang phù hợp với lean thinking và giúp nhóm duy trì nhịp phát triển bền vững.
+Scrum does not mandate a WIP limit, but paying attention to unfinished work aligns with lean thinking and helps teams maintain a sustainable pace.
 
-### 4.4. Chất lượng ngay trong quá trình làm việc
+### 4.4. Building Quality In
 
-“Giảm lãng phí” không nên dẫn tới loại bỏ kiểm thử hay bỏ qua nợ kỹ thuật. Khi lỗi được phát hiện muộn, nhóm phải tốn thêm thời gian tìm nguyên nhân, sửa và kiểm tra lại; đó có thể là nguồn lãng phí lớn.
+“Reducing waste” must not lead to dropping tests or ignoring technical debt. When defects are caught late, the team spends extra time finding root causes, fixing, and retesting; that can be a major source of waste.
 
-Các thực hành thường giúp giảm việc làm lại gồm kiểm thử tự động phù hợp, tích hợp liên tục, rà soát mã, thiết kế đơn giản, tái cấu trúc và kiểm tra tiêu chí chấp nhận từ sớm. Scrum không bắt buộc một bộ thực hành kỹ thuật cụ thể; nhóm có thể kết hợp các thực hành **XP** để giữ Increment có thể thay đổi an toàn.
+Practices that commonly reduce rework include appropriate automated testing, continuous integration, code review, simple design, refactoring, and checking acceptance criteria early. Scrum does not prescribe a specific set of engineering practices; teams may combine **XP** practices to keep the Increment safe to change.
 
-## 5. Empiricism và Lean hỗ trợ nhau như thế nào?
+## 5. How Empiricism and Lean Support Each Other
 
-Hai nền tảng trả lời những câu hỏi khác nhau nhưng cùng phục vụ giá trị.
+The two foundations answer different questions while jointly serving value.
 
-| Câu hỏi | Góc nhìn chủ nghĩa kinh nghiệm | Góc nhìn tinh gọn |
+| Question | Empirical Lens | Lean Lens |
 |---|---|---|
-| **Nên làm gì tiếp?** | Dựa vào giả thuyết, bằng chứng, phản hồi và ưu tiên hiện tại. | Tập trung phần giá trị quan trọng nhất; tránh mở rộng không cần thiết. |
-| **Làm ở quy mô nào?** | Chọn phần đủ nhỏ để học sớm và giảm rủi ro giả định sai. | Giảm batch size, WIP và thời gian chờ. |
-| **Khi nào biết mình sai?** | Kiểm tra Increment và kết quả thực tế thường xuyên. | Giảm thời gian từ phát hiện vấn đề đến khắc phục. |
-| **Đánh giá tiến bộ ra sao?** | Xem sản phẩm dùng được, outcome và bằng chứng. | Xem dòng công việc, chất lượng và phần lãng phí có thể giảm. |
-| **Nếu bối cảnh thay đổi?** | Điều chỉnh Product Backlog hoặc kế hoạch dựa trên điều học được. | Tránh đầu tư quá sớm vào khối lượng việc chưa cần, giữ khả năng đổi hướng. |
+| **What should we do next?** | Grounded in hypotheses, evidence, feedback, and current priorities. | Focus on the highest-value slice; avoid unnecessary expansion. |
+| **At what scale?** | Pick something small enough to learn early and reduce wrong-assumption risk. | Reduce batch size, WIP, and waiting time. |
+| **When do we know we are wrong?** | Frequently inspect the Increment and real outcomes. | Shorten the time from problem detection to resolution. |
+| **How is progress judged?** | Examine usable software, outcomes, and evidence. | Examine workflow, quality, and reducible waste. |
+| **What if context changes?** | Adapt the Product Backlog or plan based on what was learned. | Avoid over-investing early in unneeded work; preserve the ability to pivot. |
 
-Có thể hình dung một vòng lặp:
+This can be visualized as a loop:
 
 ~~~mermaid
 flowchart TD
-    A["Giả thuyết về giá trị"] --> B["Chọn phần cần thiết nhất"]
-    B --> C["Làm một Increment nhỏ, có chất lượng"]
-    C --> D["Kiểm tra sản phẩm và dòng công việc"]
-    D --> E{"Kết quả có ủng hộ giả thuyết?"}
-    E -->|Có| F["Mở rộng hoặc chọn vấn đề kế tiếp"]
-    E -->|Chưa hoặc không| G["Thay đổi phạm vi, giải pháp hoặc cách làm"]
+    A["Value hypothesis"] --> B["Select the most essential slice"]
+    B --> C["Build a small, quality Increment"]
+    C --> D["Inspect product and workflow"]
+    D --> E{"Do results support the hypothesis?"}
+    E -->|Yes| F["Expand or pick the next problem"]
+    E -->|Not yet or no| G["Change scope, solution, or approach"]
     F --> A
     G --> A
 ~~~
 
-**Lean giúp giảm chi phí của một vòng học hỏi; empiricism giúp xác định vòng học hỏi đó có dẫn tới quyết định đúng hơn không.** Nếu làm thật nhanh nhưng không học từ người dùng, nhóm có thể tạo nhiều sản phẩm sai. Nếu thu thập nhiều dữ liệu nhưng không hoàn thành phần mềm và không điều chỉnh quyết định, nhóm cũng không tạo ra giá trị tương xứng.
+**Lean reduces the cost of a learning loop; empiricism determines whether that loop leads to better decisions.** Moving very fast without learning from users can produce lots of the wrong product. Gathering lots of data without finishing software and adapting decisions also fails to create commensurate value.
 
-## 6. Năm giá trị Scrum tạo điều kiện cho empiricism
+## 6. Five Scrum Values Enable Empiricism
 
-Scrum có năm giá trị: **Commitment, Focus, Openness, Respect, Courage**. Đây không chỉ là khẩu hiệu văn hóa; chúng làm tăng khả năng ba trụ cột hoạt động thực chất.
+Scrum has five values: **Commitment, Focus, Openness, Respect, Courage**. They are not merely cultural slogans; they increase the likelihood that the three pillars work in substance.
 
-| Giá trị | Hành vi thường thấy | Liên hệ với nền tảng Scrum |
+| Value | Observable Behavior | Connection to Scrum Foundations |
 |---|---|---|
-| **Commitment — Cam kết** | Cùng theo đuổi mục tiêu, làm rõ chất lượng và chủ động hoàn thành công việc. | Giữ trọng tâm vào Product Goal/Sprint Goal thay vì bảo vệ danh sách tác vụ bất kể giá trị. |
-| **Focus — Tập trung** | Tập trung vào công việc cần thiết để đạt mục tiêu hiện tại. | Giảm WIP và chuyển ngữ cảnh không cần thiết. |
-| **Openness — Cởi mở** | Nêu tiến độ thật, trở ngại, lỗi và điều chưa biết. | Tạo minh bạch và dữ liệu đủ tin để kiểm tra. |
-| **Respect — Tôn trọng** | Lắng nghe các năng lực khác nhau và coi thành viên là người có trách nhiệm. | Hỗ trợ cộng tác, giảm đổ lỗi và tạo điều kiện học hỏi. |
-| **Courage — Can đảm** | Dám nêu rủi ro, thách thức giải pháp cũ và thử cách mới có kiểm soát. | Giúp nhóm thích ứng khi bằng chứng trái kỳ vọng. |
+| **Commitment** | Jointly pursuing goals, clarifying quality, and proactively finishing work. | Keeps focus on Product Goal/Sprint Goal instead of defending a task list regardless of value. |
+| **Focus** | Concentrating on the work needed to reach the current goal. | Reduces WIP and unnecessary context switching. |
+| **Openness** | Sharing true progress, impediments, defects, and unknowns. | Creates transparency and trustworthy data for inspection. |
+| **Respect** | Listening across capabilities and treating members as accountable professionals. | Supports collaboration, reduces blame, and enables learning. |
+| **Courage** | Daring to raise risks, challenge old solutions, and run controlled experiments. | Helps the team adapt when evidence contradicts expectations. |
 
-Ví dụ, nếu thử nghiệm cho thấy chức năng nhóm vừa xây chưa giúp học viên quay lại nhiều hơn, nhóm cần **cởi mở** báo điều đó, **can đảm** xem lại ý tưởng và **tập trung** vào outcome thay vì cố giữ kế hoạch để chứng minh mình luôn đúng.
+For example, if an experiment shows that a newly built feature has not helped more learners return, the team needs **openness** to report it, **courage** to reconsider the idea, and **focus** on outcomes instead of clinging to the plan to prove they were right.
 
-Khi các giá trị bị suy yếu, nhóm có thể chỉ báo tin tốt trong Daily Scrum, giấu lỗi trước Sprint Review hoặc biến Retrospective thành nơi quy trách nhiệm cá nhân. Các sự kiện vẫn diễn ra nhưng khả năng học hỏi bị hạn chế.
+When the values erode, a team may report only good news in the Daily Scrum, hide bugs before the Sprint Review, or turn the Retrospective into personal blame. The events still happen, but learning capacity is restricted.
 
-## 7. Các trách nhiệm trong Scrum Team hỗ trợ sự minh bạch và thích ứng
+## 7. Scrum Team Accountabilities Support Transparency and Adaptation
 
-Scrum Team gồm **Product Owner, Scrum Master và Developers**. Đây là các **accountabilities (trách nhiệm chịu trách nhiệm về kết quả)** trong một đội tự quản và liên chức năng; không nên hiểu thành ba phòng ban bàn giao công việc tuần tự.
+The Scrum Team consists of **Product Owner, Scrum Master, and Developers**. These are **accountabilities** within one self-managing, cross-functional team; they should not be interpreted as three departments handing off work sequentially.
 
-| Accountability | Trọng tâm | Cách hỗ trợ empiricism và lean |
+| Accountability | Focus | How It Supports Empiricism and Lean |
 |---|---|---|
-| **Product Owner** | Tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog. | Làm rõ Product Goal, ưu tiên theo phản hồi và giá trị, giải thích lý do đổi hướng, tránh đầu tư vào chức năng ít cần. |
-| **Developers** | Tạo các khía cạnh của Increment dùng được trong mỗi Sprint, lập kế hoạch và thích ứng công việc để đạt Sprint Goal, bảo đảm chất lượng. | Kiểm tra thực tế kỹ thuật, phối hợp để hoàn thành, phát hiện blocker sớm và đưa ra minh chứng về chất lượng. |
-| **Scrum Master** | Thiết lập Scrum theo Scrum Guide và chịu trách nhiệm về hiệu quả Scrum Team. | Hỗ trợ các sự kiện có tác dụng kiểm tra–thích ứng, giúp nhóm và tổ chức giải quyết trở ngại, nuôi dưỡng minh bạch. |
+| **Product Owner** | Maximizing product value and effective Product Backlog management. | Clarifies Product Goal, prioritizes by feedback and value, explains pivots, avoids investing in low-need features. |
+| **Developers** | Creating aspects of a usable Increment each Sprint, planning and adapting work toward the Sprint Goal, ensuring quality. | Checks technical reality, collaborates to finish, surfaces blockers early, and provides quality evidence. |
+| **Scrum Master** | Establishing Scrum per the Scrum Guide and accountability for the Scrum Team's effectiveness. | Supports events that genuinely inspect and adapt, helps team and organization remove impediments, nurtures transparency. |
 
-Product Owner không phải người duy nhất được phép đặt câu hỏi về giá trị; Developers cũng cần hiểu người dùng, và mọi thành viên đều cần quan tâm chất lượng. Scrum Master không phải thư ký cuộc họp hay người quản lý giao việc hằng ngày. Việc trao đổi giữa các trách nhiệm hướng tới một **Scrum Team chung trách nhiệm tạo Increment có giá trị**.
+The Product Owner is not the only person allowed to ask questions about value; Developers also need to understand users, and everyone must care about quality. The Scrum Master is not a meeting secretary or a manager assigning daily tasks. Communication across accountabilities serves one **Scrum Team jointly responsible for creating a valuable Increment**.
 
-### 7.1. Tự quản không có nghĩa thiếu cam kết
+### 7.1. Self-Management Does Not Mean Lack of Commitment
 
-**Self-management** cho phép Scrum Team quyết định nội bộ ai làm gì, khi nào và như thế nào trong phạm vi trách nhiệm, mục tiêu và ràng buộc đã thống nhất. Nhóm không cần chờ một người ngoài phân công từng tác vụ, nhưng vẫn phải minh bạch kết quả, chất lượng và tiến độ hướng tới mục tiêu.
+**Self-management** allows the Scrum Team to internally decide who does what, when, and how within agreed accountabilities, goals, and constraints. The team does not wait for an outsider to assign each task, yet it must still keep results, quality, and progress toward goals transparent.
 
-Một nhóm tự quản tốt có khả năng nói: “Với thông tin mới này, phạm vi dự kiến vượt năng lực; chúng ta đề xuất giữ Sprint Goal bằng cách đổi thứ tự hoặc loại bớt hạng mục ít quan trọng.” Đó là thích ứng có trách nhiệm, không phải né tránh nghĩa vụ bàn giao.
+A well-functioning self-managing team can say: “With this new information, the planned scope exceeds capacity; we propose preserving the Sprint Goal by reordering or dropping lower-priority items.” That is responsible adaptation, not shirking delivery responsibility.
 
-## 8. Artifact và commitment: khiến thực tế có thể kiểm tra
+## 8. Artifacts and Commitments: Making Reality Inspectable
 
-Scrum có ba artifact, mỗi artifact có một commitment tương ứng nhằm tăng minh bạch và tập trung vào điều cần kiểm tra.
+Scrum defines three artifacts, each with a corresponding commitment to increase transparency and focus inspection.
 
-| Artifact | Nội dung cốt lõi | Commitment đi kèm | Điều nhóm có thể kiểm tra |
+| Artifact | Core Content | Associated Commitment | What the Team Can Inspect |
 |---|---|---|---|
-| **Product Backlog** | Danh sách có thứ tự, liên tục được làm rõ, về những gì cần để cải thiện sản phẩm. | **Product Goal** | Công việc ưu tiên có còn hướng tới mục tiêu sản phẩm và giá trị mong muốn không? |
-| **Sprint Backlog** | Sprint Goal, những Product Backlog Item được chọn và kế hoạch để bàn giao Increment. | **Sprint Goal** | Nhóm có tiến tới mục tiêu Sprint không; kế hoạch ngày hôm nay cần điều chỉnh thế nào? |
-| **Increment** | Phần tăng trưởng sản phẩm cụ thể, dùng được và được tích hợp với các phần đã có. | **Definition of Done** | Công việc có thật sự hoàn thành theo tiêu chuẩn chất lượng chung không? |
+| **Product Backlog** | Ordered, continuously refined list of what is needed to improve the product. | **Product Goal** | Is prioritized work still moving toward the product goal and desired value? |
+| **Sprint Backlog** | Sprint Goal, selected Product Backlog Items, and plan to deliver the Increment. | **Sprint Goal** | Is the team progressing toward the Sprint objective; how should today's plan adapt? |
+| **Increment** | Concrete, usable product stepping stone integrated with existing parts. | **Definition of Done** | Is the work truly complete against the shared quality standard? |
 
-### 8.1. Product Backlog không phải hợp đồng phạm vi bất biến
+### 8.1. The Product Backlog Is Not an Immutable Scope Contract
 
-Product Backlog là một tập hợp **emergent** — có thể phát triển và được làm rõ khi nhóm hiểu thêm về sản phẩm và bối cảnh. Một yêu cầu được đưa vào backlog không đồng nghĩa chắc chắn sẽ được xây.
+The Product Backlog is **emergent** — it evolves and is refined as the team learns more about the product and context. Putting a request into the backlog does not mean it is guaranteed to be built.
 
-Ví dụ, sau khi quan sát người học sử dụng tính năng “Tiếp tục học”, Product Owner có thể đưa cải thiện đồng bộ tiến độ lên cao hơn một hệ thống huy hiệu thành tích chưa được kiểm chứng. Đó là thích ứng dựa trên giá trị, không phải thất bại của lập kế hoạch.
+For instance, after observing learners use “Resume learning,” the Product Owner may move progress-sync improvements higher than an unvalidated achievement-badge system. That is value-based adaptation, not a planning failure.
 
-### 8.2. Sprint Goal tạo trọng tâm khi công việc thay đổi
+### 8.2. The Sprint Goal Creates Focus When Work Changes
 
-Sprint Goal là mục tiêu duy nhất cho Sprint. Nó giúp Developers có sự linh hoạt về **công việc chính xác cần làm** trong khi vẫn theo đuổi một kết quả thống nhất.
+The Sprint Goal is the single objective for the Sprint. It gives Developers flexibility regarding the **exact work needed** while pursuing one unified outcome.
 
-Giả sử Sprint Goal là “Học viên có thể tiếp tục bài học dang dở một cách đáng tin cậy”. Nhóm dự kiến làm nút tiếp tục, đồng bộ tiến độ và thông báo hoàn thành. Nếu đồng bộ khó hơn dự kiến, nhóm có thể thương lượng phạm vi với Product Owner để bảo vệ mục tiêu cốt lõi. Không nên mặc định tăng ca hoặc xem một danh sách tác vụ bất biến là quan trọng hơn Sprint Goal.
+Suppose the Sprint Goal is “Learners can reliably resume an unfinished lesson.” The team plans a resume button, progress sync, and completion notice. If synchronization proves harder than expected, the team can renegotiate scope with the Product Owner to protect the core goal. Working overtime by default or treating an immutable task list as more important than the Sprint Goal should be avoided.
 
-Scrum không cổ vũ thay đổi tùy tiện làm nguy hiểm Sprint Goal trong Sprint. Khi học được điều mới, phạm vi có thể được làm rõ và thương lượng với Product Owner; chất lượng không được giảm để giữ tiến độ.
+Scrum does not encourage arbitrary changes that endanger the Sprint Goal during a Sprint. As more is learned, scope may be clarified and renegotiated with the Product Owner; quality does not decrease to keep a schedule.
 
-### 8.3. Definition of Done ngăn “hoàn thành trên giấy”
+### 8.3. Definition of Done Prevents “Done on Paper”
 
-**Definition of Done (DoD)** là mô tả chính thức về trạng thái của Increment khi đáp ứng các tiêu chuẩn chất lượng yêu cầu đối với sản phẩm. Nếu một Product Backlog Item chưa đáp ứng DoD, nó không được xem là một phần của Increment hoàn thành.
+The **Definition of Done (DoD)** is a formal description of the state of the Increment when it meets the quality measures required for the product. If a Product Backlog Item does not meet the DoD, it cannot be considered part of a completed Increment.
 
-Với luồng tiếp tục bài học, DoD có thể liên quan đến kiểm thử tích hợp, tính nhất quán tiến độ, quyền truy cập, kiểm tra lỗi quan trọng, khả năng triển khai và tài liệu vận hành phù hợp. Tiêu chí chấp nhận riêng của story (ví dụ “mở đúng bài đang học”) bổ sung cho DoD, nhưng không thay thế tiêu chuẩn chất lượng chung.
+For the resume-lesson flow, DoD may cover integration tests, progress consistency, access control, critical defect checks, deployability, and appropriate operational documentation. Story-specific acceptance criteria (e.g., “opens the exact in-progress lesson”) supplement DoD but do not replace shared quality standards.
 
-**Không nên giảm DoD để bảng công việc trông có nhiều item Done hơn.** Việc đó tạo ra minh bạch giả và có thể dồn lỗi về sau, đi ngược cả empiricism lẫn lean thinking.
+**Do not weaken DoD to make the board show more Done items.** That creates false transparency and pushes defects downstream, contradicting both empiricism and lean thinking.
 
-## 9. Các sự kiện Scrum tạo nhịp kiểm tra và thích ứng
+## 9. Scrum Events Create the Rhythm of Inspection and Adaptation
 
-Scrum có **Sprint** là sự kiện chứa các sự kiện còn lại: Sprint Planning, Daily Scrum, Sprint Review và Sprint Retrospective. Sprint có độ dài cố định tối đa một tháng; Sprint mới bắt đầu ngay sau khi Sprint trước kết thúc. Các sự kiện là cơ hội chính thức để kiểm tra và thích ứng, nhưng chúng **không cấm nhóm trao đổi hoặc giải quyết vấn đề ngay khi xuất hiện**.
+Scrum has the **Sprint** as a container for all other events: Sprint Planning, Daily Scrum, Sprint Review, and Sprint Retrospective. A Sprint has a fixed length of one month or less; a new Sprint starts immediately after the previous one concludes. Events provide formal opportunities to inspect and adapt, yet they **do not forbid the team from discussing or solving issues as soon as they arise**.
 
-| Sự kiện | Trọng tâm kiểm tra | Khả năng thích ứng |
+| Event | Inspection Focus | Adaptation Capability |
 |---|---|---|
-| **Sprint** | Tiến độ hướng tới Product Goal qua một nhịp phát triển ngắn, có mục tiêu. | Xây dựng một hoặc nhiều Increment dùng được, quản lý rủi ro trong khoảng thời gian giới hạn. |
-| **Sprint Planning** | Giá trị và ưu tiên hiện tại, năng lực, kết quả Sprint trước, điều kiện kỹ thuật. | Thống nhất **vì sao Sprint có giá trị**, chọn **làm gì**, và lập kế hoạch **làm như thế nào**. |
-| **Daily Scrum** | Tiến độ hướng tới **Sprint Goal** và khả năng hoàn thành kế hoạch của Developers. | Developers điều chỉnh Sprint Backlog/kế hoạch công việc hằng ngày. |
-| **Sprint Review** | Kết quả Sprint và thay đổi bối cảnh với các bên liên quan. | Hợp tác đánh giá Increment, thảo luận điều cần làm tiếp và điều chỉnh Product Backlog. |
-| **Sprint Retrospective** | Con người, tương tác, quy trình, công cụ và chất lượng trong Sprint vừa qua. | Chọn cải tiến thiết thực để tăng hiệu quả và chất lượng. |
+| **Sprint** | Progress toward the Product Goal through a short, focused cadence. | Build one or more usable Increments; manage risk within a bounded timeframe. |
+| **Sprint Planning** | Current value and priorities, capacity, past Sprint results, technical conditions. | Align on **why the Sprint is valuable**, select **what to do**, and plan **how to do it**. |
+| **Daily Scrum** | Progress toward the **Sprint Goal** and Developers' ability to finish the plan. | Developers adapt the Sprint Backlog / daily work plan. |
+| **Sprint Review** | Sprint outcomes and changing context with stakeholders. | Collaboratively evaluate the Increment, discuss next steps, and adjust the Product Backlog. |
+| **Sprint Retrospective** | Individuals, interactions, processes, tools, and quality in the past Sprint. | Select practical improvements to increase effectiveness and quality. |
 
-### 9.1. Sprint Planning: đưa giả định ra ánh sáng
+### 9.1. Sprint Planning: Bringing Assumptions to Light
 
-Ở Sprint Planning, Product Owner bảo đảm người tham gia sẵn sàng thảo luận những Product Backlog Item quan trọng và chúng liên hệ thế nào với Product Goal. Toàn Scrum Team cùng xem vì sao Sprint này có giá trị. Developers chọn các hạng mục và lập kế hoạch thực hiện, dựa trên năng lực, kết quả đã biết và Definition of Done.
+In Sprint Planning, the Product Owner ensures attendees are prepared to discuss the most important Product Backlog Items and how they map to the Product Goal. The entire Scrum Team collaborates on why this Sprint is valuable. Developers select items and plan execution based on capacity, past performance, and the Definition of Done.
 
-**Ví dụ:** thay vì nhận mục tiêu “hoàn thành sáu story”, nhóm thống nhất “người học có thể tìm thấy bài đang học và tiếp tục từ vị trí được lưu”. Mục tiêu giúp nhóm lựa chọn phạm vi, cân nhắc phụ thuộc và kiểm tra xem việc hoàn thành có thực sự tạo ra phần mềm hữu ích.
+**Example:** instead of accepting a goal to “complete six stories,” the team agrees on “learners can find their current lesson and resume from their saved position.” The goal helps the team choose scope, weigh dependencies, and inspect whether completion actually yields useful software.
 
-### 9.2. Daily Scrum: kiểm tra hướng tới mục tiêu, không đọc báo cáo cho quản lý
+### 9.2. Daily Scrum: Inspecting Toward the Goal, Not Reading Status Reports to Management
 
-Daily Scrum là sự kiện **15 phút dành cho Developers** trong mỗi ngày làm việc của Sprint. Nó nhằm kiểm tra tiến độ hướng tới Sprint Goal và điều chỉnh Sprint Backlog/kế hoạch sắp tới.
+The Daily Scrum is a **15-minute event for the Developers** on each working day of the Sprint. It inspects progress toward the Sprint Goal and adapts the Sprint Backlog/upcoming plan.
 
-Không có yêu cầu bắt buộc mỗi người phải trả lời đúng ba câu “hôm qua làm gì, hôm nay làm gì, vướng gì”. Các câu hỏi đó có thể hữu ích, nhưng nếu biến thành báo cáo thành tích cá nhân cho Scrum Master hoặc quản lý, nhóm dễ bỏ qua điều quan trọng: **cách phối hợp để đạt mục tiêu**.
+There is no rule forcing everyone to answer the three questions “what I did yesterday, what I'll do today, what's blocking me.” Those questions can help, but if turned into individual status reports for the Scrum Master or managers, the team easily misses what matters: **how to coordinate to achieve the goal**.
 
-Ví dụ, khi bộ kiểm thử phát hiện tiến độ học không đồng bộ giữa điện thoại và máy tính, Developers có thể cùng ưu tiên sửa rủi ro đó thay vì mỗi người tiếp tục một story mới.
+For example, when tests detect that learning progress fails to sync between mobile and desktop, Developers can team up to fix that risk instead of each person starting a separate new story.
 
-### 9.3. Sprint Review: xem sản phẩm, đối chiếu thị trường và cập nhật ưu tiên
+### 9.3. Sprint Review: Examining the Product, Market Reality, and Priorities
 
-Sprint Review là một **phiên làm việc để kiểm tra kết quả Sprint và quyết định sự điều chỉnh trong tương lai**. Việc trình diễn tính năng có thể hỗ trợ, nhưng đây không chỉ là buổi trình chiếu cho bên liên quan.
+The Sprint Review is a **working session to inspect the outcome of the Sprint and determine future adaptations**. Demonstrating features can support the discussion, but it is not merely a slide presentation for stakeholders.
 
-Nhóm có thể cùng thảo luận:
+The team can discuss together:
 
-- Increment hoàn thành đã tạo cơ hội sử dụng nào?
-- Người dùng phản hồi thế nào; điều gì còn chưa được kiểm chứng?
-- Bối cảnh kinh doanh, quy định hoặc hành vi người dùng có thay đổi không?
-- Product Goal còn phù hợp không; thứ tự backlog nên thay đổi ra sao?
+- What new usage capabilities has the finished Increment created?
+- How did users respond; what remains unverified?
+- Has business context, regulation, or user behavior changed?
+- Is the Product Goal still appropriate; how should the backlog order change?
 
-**Sprint Review không phải cổng phê duyệt bắt buộc trước khi phát hành.** Một Increment đủ điều kiện có thể được bàn giao cho bên liên quan trước khi Sprint kết thúc. Việc phát hành cần tuân theo rủi ro và quy trình sản phẩm, không bị buộc chờ buổi Review chỉ vì lịch nghi thức.
+**The Sprint Review is not a mandatory approval gate before release.** A qualifying Increment may be delivered to stakeholders before the Sprint ends. Releasing should follow product risk and operational readiness, rather than being forced to wait for the Review strictly out of ritual.
 
-### 9.4. Sprint Retrospective: áp dụng lean vào chính hệ thống làm việc
+### 9.4. Sprint Retrospective: Applying Lean to the Work System Itself
 
-Retrospective giúp Scrum Team kiểm tra các tương tác, quy trình, công cụ và Definition of Done đã hoạt động ra sao; chọn các thay đổi giúp nâng chất lượng và hiệu quả.
+The Retrospective helps the Scrum Team inspect how interactions, processes, tools, and Definition of Done performed, and select changes that raise quality and effectiveness.
 
-Ví dụ:
+Example:
 
-> “Ba story bị chặn ở khâu kiểm thử tích hợp vì dữ liệu thử chưa sẵn sàng; Sprint sau, nhóm sẽ chuẩn bị dữ liệu và kiểm thử API sớm hơn, đồng thời giảm số story đang mở.”
+> “Three stories were blocked at integration testing because test data wasn't ready; next Sprint, the team will prepare test data and run API tests earlier while reducing the number of open stories.”
 
-Đó là một **thử nghiệm cải tiến cụ thể**. Nhóm nên kiểm tra ở kỳ sau xem thời gian chờ có giảm và chất lượng có giữ được không. Nếu Retrospective chỉ tạo danh sách ý tưởng không ai thực hiện, nhóm có kiểm tra nhưng ít thích ứng.
+That is a **concrete improvement experiment**. The team should inspect in the next cycle whether wait time dropped and quality held. If the Retrospective only produces a list of ideas nobody acts on, the team has inspection with little adaptation.
 
-### 9.5. Sơ đồ vòng học hỏi của Sprint
+### 9.5. Sprint Learning Loop Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Product Goal và Product Backlog"] --> B["Sprint Planning: Sprint Goal, phạm vi, kế hoạch"]
-    B --> C["Developers tạo Increment; kiểm tra chất lượng liên tục"]
-    C --> D["Daily Scrum: kiểm tra và điều chỉnh kế hoạch"]
+    A["Product Goal and Product Backlog"] --> B["Sprint Planning: Sprint Goal, scope, plan"]
+    B --> C["Developers create Increment; inspect quality continuously"]
+    C --> D["Daily Scrum: inspect and adapt plan"]
     D --> C
-    C --> E["Sprint Review: kiểm tra kết quả và bối cảnh"]
-    E --> F["Product Backlog được điều chỉnh"]
-    C --> G["Sprint Retrospective: cải tiến cách làm"]
-    G --> H["Cải tiến được đưa vào nhịp làm việc"]
+    C --> E["Sprint Review: inspect outcome and context"]
+    E --> F["Product Backlog adjusted"]
+    C --> G["Sprint Retrospective: improve way of working"]
+    G --> H["Improvements integrated into workflow"]
     F --> A
     H --> B
 ~~~
 
-Sơ đồ đơn giản hóa các vòng phản hồi: trong thực tế, trao đổi với người dùng, kiểm thử và điều chỉnh có thể diễn ra **bất kỳ lúc nào trong Sprint** khi phù hợp. Sprint Review là sự kiện gần cuối; Retrospective kết thúc Sprint.
+The diagram simplifies the feedback loops: in reality, talking with users, testing, and adapting can happen **at any time during the Sprint** when appropriate. The Sprint Review happens near the end; the Retrospective concludes the Sprint.
 
-## 10. Ví dụ xuyên suốt: cải thiện trải nghiệm quay lại học
+## 10. End-to-End Example: Improving the Return-to-Learning Experience
 
-**Tình huống và số liệu sau đây hoàn toàn giả định, chỉ dùng để minh họa cách thực hành Scrum theo chủ nghĩa kinh nghiệm và Lean.**
+**The scenario and figures below are entirely hypothetical, used solely to illustrate practicing Scrum with empiricism and Lean.**
 
-### 10.1. Vấn đề và giả thuyết ban đầu
+### 10.1. Problem and Initial Hypothesis
 
-Một nhóm phát triển nền tảng học lập trình muốn tăng tỷ lệ học viên quay lại khóa học sau lần truy cập đầu tiên. Ban đầu, một đề xuất là xây “hệ thống AI gợi ý bài học cá nhân hóa”.
+A coding-platform team wants to increase the rate at which learners return to a course after their first visit. Initially, one proposal is to build an “AI personalized lesson recommendation system.”
 
-Nhóm có một số quan sát từ phản hồi hỗ trợ: học viên phải đi qua danh sách khóa học rồi tìm lại bài đang học, đôi khi trạng thái giữa các thiết bị không nhất quán. Nhóm **chưa biết** đây có phải nguyên nhân chính khiến học viên bỏ dở hay không.
+The team has some observations from support feedback: learners have to navigate through the course catalog and manually find the lesson they were taking, and state between devices is sometimes inconsistent. The team **does not yet know** whether this is the main reason learners drop off.
 
-Giả thuyết cần kiểm tra:
+Hypothesis to test:
 
-> Nếu học viên thấy rõ bài học đang học dở và có thể tiếp tục từ vị trí phù hợp, họ sẽ quay lại học thuận tiện hơn và hoàn thành nhiều phiên học hơn.
+> If learners clearly see their unfinished lesson and can resume from the right spot, they will return more conveniently and complete more study sessions.
 
-Nhóm chọn thử một phần nhỏ thay vì cam kết xây toàn bộ hệ thống gợi ý. Đây là **lean** ở quyết định phạm vi và **empiricism** ở cách định nghĩa điều cần học.
+The team chooses to test a small slice instead of committing to build the entire recommendation system. This is **lean** in scope selection and **empirical** in defining what needs to be learned.
 
-### 10.2. Product Goal, Sprint Goal và backlog
+### 10.2. Product Goal, Sprint Goal, and Backlog
 
-Ví dụ mục tiêu sản phẩm:
+Example Product Goal:
 
-> Giúp học viên theo đuổi lộ trình học và quay lại nội dung đang học một cách thuận tiện, đáng tin cậy.
+> Help learners stay on their learning path and return to in-progress content conveniently and reliably.
 
-Các Product Backlog Item có thể có:
+Possible Product Backlog Items:
 
-| Hạng mục | Lý do và giá trị | Cần kiểm chứng |
+| Item | Rationale and Value | Needs Validation |
 |---|---|---|
-| Hiển thị bài học đang dở trên trang khóa học | Giảm số bước tìm nội dung. | Người dùng có nhận ra và dùng điểm tiếp tục không? |
-| Lưu vị trí học an toàn theo tài khoản | Người học tiếp tục trên cùng thiết bị. | Vị trí có chính xác sau khi thoát bất ngờ không? |
-| Đồng bộ tiến độ giữa các thiết bị | Giữ trải nghiệm nhất quán. | Khi hai thiết bị cập nhật gần nhau, quy tắc nào thắng? |
-| Thông báo nhắc học | Có thể hỗ trợ quay lại, nhưng cũng gây phiền. | Người dùng có muốn nhận và có kiểm soát tần suất không? |
-| Gợi ý khóa học mới | Có thể có giá trị về sau. | Người dùng hiện thiếu gợi ý hay thiếu khả năng tiếp tục bài cũ? |
+| Display in-progress lesson on the course page | Reduces steps to find content. | Do users notice and use the resume entry point? |
+| Safely save learning position per account | Learners resume on the same device. | Is position accurate after unexpected exit? |
+| Sync progress across devices | Keeps experience consistent. | When two devices update close together, which rule wins? |
+| Study reminder notifications | Might encourage returning, but can also annoy. | Do users want them and have frequency controls? |
+| Recommend new courses | Potentially valuable later. | Do users currently lack suggestions or ability to resume old lessons? |
 
-Ở Sprint đầu, nhóm thống nhất **Sprint Goal**: “Học viên có thể tìm lại và mở bài học đang dở trên cùng thiết bị”. Những hạng mục không cần cho mục tiêu được giữ trong Product Backlog, không bị coi là cam kết phải hoàn thành ngay.
+In the first Sprint, the team agrees on the **Sprint Goal**: “Learners can find and open their unfinished lesson on the same device.” Items not needed for the goal stay in the Product Backlog and are not treated as an immediate commitment.
 
-### 10.3. Viết user story và tiêu chí chấp nhận
+### 10.3. Writing a User Story and Acceptance Criteria
 
-User story minh họa:
+Illustrative user story:
 
-> Với vai trò là học viên đang theo một khóa học, tôi muốn thấy bài học gần nhất chưa hoàn thành để có thể tiếp tục mà không phải tìm từ đầu.
+> As a learner taking a course, I want to see my most recent unfinished lesson so that I can resume without searching from the beginning.
 
-Ví dụ tiêu chí chấp nhận:
+Example acceptance criteria:
 
-1. Khi mở trang khóa học đã có tiến độ, học viên thấy bài học phù hợp để tiếp tục.
-2. Khi chọn “Tiếp tục”, học viên được chuyển đến đúng nội dung mà mình có quyền truy cập.
-3. Nếu chưa có tiến độ, hệ thống cung cấp cách bắt đầu học rõ ràng, không hiển thị vị trí giả.
-4. Khi tiến độ chưa lưu được, giao diện không đưa ra xác nhận sai và có cách xử lý phù hợp.
-5. Nếu tài khoản không có quyền truy cập bài học, hệ thống không tiết lộ nội dung bị hạn chế.
+1. When opening a course page with existing progress, the learner sees the appropriate lesson to resume.
+2. When selecting “Resume,” the learner is taken to the exact content they are authorized to access.
+3. If there is no progress yet, the system provides a clear way to start learning without showing a fake position.
+4. When progress fails to save, the UI does not give a false confirmation and handles it appropriately.
+5. If the account lacks access rights to the lesson, the system does not leak restricted content.
 
-Các tiêu chí phải được nghiệp vụ, phát triển và kiểm thử làm rõ thêm theo thiết kế và dữ liệu thực tế. Một story đủ đúng khuôn vẫn cần **Conversation và Confirmation** trước khi xem là hoàn thành.
+Criteria must be further clarified by business, development, and testing against actual design and data. A well-templated story still needs **Conversation and Confirmation** before being considered complete.
 
-### 10.4. Kiểm tra Increment rồi điều chỉnh
+### 10.4. Inspecting the Increment and Adapting
 
-Khi Increment đã đáp ứng Definition of Done, nhóm mời một nhóm người dùng phù hợp thử chức năng và xem dữ liệu sử dụng.
+Once the Increment meets the Definition of Done, the team invites an appropriate group of users to try the feature and examines usage data.
 
-| Tín hiệu giả định | Trước thay đổi | Sau thử nghiệm có giới hạn | Cần thận trọng |
+| Hypothetical Signal | Before Change | After Limited Trial | Caution |
 |---|---:|---:|---|
-| Tỷ lệ phiên quay lại mở tiếp bài học | 31% | 44% | Hai giai đoạn có thể khác nhau về nhóm người dùng hoặc thời điểm. |
-| Tỷ lệ phiên bắt đầu rồi hoàn thành một bài | 38% | 41% | Mức thay đổi nhỏ; cần xem định nghĩa và khoảng biến động. |
-| Phản hồi “không tìm lại được bài đang học” | Xuất hiện thường xuyên trong mẫu hỗ trợ | Ít được nhắc hơn trong mẫu thử | Số người phản hồi có thể khác; không tự suy rộng. |
-| Lỗi đồng bộ tiến độ giữa thiết bị | Chưa được đo đầy đủ | Có trường hợp phát hiện khi kiểm thử | Chưa thể coi luồng đa thiết bị là sẵn sàng. |
+| Share of returning sessions opening the in-progress lesson | 31% | 44% | The two periods may differ in user mix or timing. |
+| Share of started sessions completing a lesson | 38% | 41% | Small change; must inspect definitions and variance. |
+| Feedback “couldn't find my current lesson” | Appeared often in support sample | Mentioned less in trial sample | Respondent counts may differ; do not over-generalize. |
+| Cross-device progress sync bugs | Not yet thoroughly measured | Cases found during testing | Multi-device flow cannot yet be considered ready. |
 
-Những số liệu này **không chứng minh quan hệ nhân quả**; nhóm cần xem chất lượng đo, quy mô, sự khác biệt giữa các nhóm và các yếu tố đồng thời.
+These figures **do not prove causality**; the team must examine measurement quality, sample size, group differences, and concurrent factors.
 
-Từ kết quả, Product Owner có thể ưu tiên thêm việc cải thiện tính nhất quán tiến độ trước tính năng gợi ý nâng cao. Developers chuẩn bị những phần kỹ thuật cần thiết và kiểm thử theo rủi ro. Scrum Master hỗ trợ nhóm giải quyết nút thắt trong cách làm và bảo đảm các cuộc trao đổi tạo điều kiện kiểm tra–thích ứng.
+Based on the results, the Product Owner can prioritize improving progress consistency ahead of advanced recommendations. Developers prepare required technical work and risk-based tests. The Scrum Master helps resolve workflow bottlenecks and ensures discussions enable inspect-and-adapt cycles.
 
-### 10.5. Cải tiến lean sau Sprint
+### 10.5. Lean Improvement After the Sprint
 
-Retrospective ghi nhận hai chuyện:
+The Retrospective notes two observations:
 
-- Có nhiều hạng mục bị chờ ở bước kiểm thử tích hợp khi đồng bộ tiến độ.
-- Một số thành viên bắt đầu tính năng mới trong lúc lỗi hồi quy của phần đang làm còn tồn đọng.
+- Several items waited at integration testing during progress synchronization.
+- Some members started new features while regression bugs in current work remained open.
 
-Nhóm thử **giảm WIP**, chuẩn bị các trường hợp kiểm thử tích hợp sớm và hỗ trợ nhau hoàn thành trước khi kéo thêm story mới. Ở Sprint tiếp theo, nhóm kiểm tra số hạng mục bị chặn, cycle time, lỗi sau phát hành và mức đạt Sprint Goal. Việc cải tiến được giữ hoặc sửa tùy kết quả thực.
+The team tries **reducing WIP**, preparing integration test cases early, and helping one another finish before pulling new stories. In the next Sprint, the team inspects blocked item counts, cycle time, post-release defects, and Sprint Goal attainment. Improvements are kept or adjusted based on actual outcomes.
 
-Qua tình huống này, Scrum không chỉ giúp nhóm “giao một nút mới”, mà tạo cơ chế **chọn giả thuyết, bàn giao Increment, học từ dữ liệu rồi cải tiến cách làm**.
+Through this scenario, Scrum does not merely help the team “ship a new button”; it creates a mechanism to **pick hypotheses, deliver Increments, learn from data, and improve the way of working**.
 
-## 11. Đo lường phù hợp với empiricism và lean thinking
+## 11. Measuring in Alignment with Empiricism and Lean Thinking
 
-Chỉ số hữu ích khi chúng giúp đội trả lời câu hỏi và ra quyết định. Không nên dùng duy nhất story point, số commit, số giờ làm việc hay số story “đóng” để kết luận rằng giá trị đang tăng.
+Metrics are useful when they help a team answer questions and make decisions. Story points, commit counts, hours worked, or “closed” story counts alone should not be used to conclude that value is rising.
 
-### 11.1. Ba nhóm tín hiệu cần quan sát cùng nhau
+### 11.1. Three Signal Groups to Observe Together
 
-| Nhóm | Ví dụ | Câu hỏi hỗ trợ |
+| Group | Examples | Supporting Question |
 |---|---|---|
-| **Giá trị/outcome** | Tỷ lệ học viên tiếp tục học, khả năng hoàn thành tác vụ, phản hồi người dùng. | Phần mềm có giải quyết đúng vấn đề không? |
-| **Dòng công việc/flow** | WIP, cycle time, lead time, throughput, tuổi hạng mục đang mở. | Giá trị đi qua hệ thống với mức chờ và biến động nào? |
-| **Chất lượng và tính bền vững** | Lỗi hồi quy, sự cố, việc làm lại, thời gian khôi phục, quá tải kéo dài. | Nhóm có thể giữ khả năng bàn giao an toàn ở các Sprint tiếp theo không? |
+| **Value / outcome** | Learner continuation rate, task completion capability, user feedback. | Is the software solving the right problem? |
+| **Workflow / flow** | WIP, cycle time, lead time, throughput, work item age. | At what level of waiting and variability does value move through the system? |
+| **Quality and sustainability** | Regression bugs, incidents, rework, recovery time, sustained overload. | Can the team sustain safe delivery in upcoming Sprints? |
 
-Các nhóm tín hiệu bổ trợ nhau. Throughput tăng có thể do chia hạng mục nhỏ hơn chứ không nhất thiết tăng giá trị. Một chức năng được người dùng thích nhưng thường làm mất dữ liệu cũng không thể xem là thành công bền vững.
+The signal groups complement one another. Rising throughput might result from splitting items smaller rather than delivering more value. A feature users like that frequently loses data cannot be considered sustainable success either.
 
-### 11.2. Phân biệt những thước đo dòng công việc
+### 11.2. Distinguishing Workflow Metrics
 
-- **WIP:** số hạng mục đang được xử lý nhưng chưa hoàn thành theo chính sách nhóm.
-- **Cycle time:** thời gian từ khi hạng mục bắt đầu được xử lý đến khi hoàn thành theo định nghĩa.
-- **Lead time:** có thể đo từ lúc yêu cầu được tiếp nhận/cam kết đến khi hoàn thành; nhóm phải ghi rõ hai mốc.
-- **Throughput:** số hạng mục hoàn thành trong một khoảng thời gian.
-- **Work item age:** thời gian một hạng mục đang mở đã nằm trong luồng xử lý.
+- **WIP:** number of items currently being worked on but not yet finished per team policy.
+- **Cycle time:** time from when work begins on an item until it finishes by definition.
+- **Lead time:** can be measured from when a request is received/committed until completion; the team must record both endpoints clearly.
+- **Throughput:** number of items completed within a time period.
+- **Work item age:** how long an open item has been in the workflow.
 
-Ví dụ, nếu WIP tăng từ 5 lên 12, cycle time trung vị kéo dài trong khi throughput gần như không đổi, nhóm có thể đang bắt đầu nhiều việc hơn khả năng hoàn thành. Đó là **tín hiệu cần điều tra**, không phải bằng chứng đủ để quy trách nhiệm cho bất kỳ cá nhân nào.
+For example, if WIP rises from 5 to 12 and median cycle time lengthens while throughput stays nearly flat, the team may be starting more work than it can finish. That is a **signal to investigate**, not sufficient proof to blame any individual.
 
-### 11.3. Đo outcome và guardrail
+### 11.3. Measuring Outcomes and Guardrails
 
-Để đánh giá chức năng “Tiếp tục học”, nhóm có thể xác định:
+To evaluate “Resume learning,” a team might define:
 
 ~~~text
-Tỷ lệ tiếp tục bài học (%)
-  = Số phiên quay lại và mở được bài đang dở hợp lệ
-    / Số phiên quay lại có bài đang dở
+Lesson resume rate (%)
+  = Returning sessions that open a valid unfinished lesson
+    / Returning sessions with an unfinished lesson
     × 100
 ~~~
 
-Trước khi sử dụng, cần làm rõ:
+Before using it, clarify:
 
-- **Đơn vị**: theo phiên, người dùng hay khóa học?
-- **Baseline** và kỳ quan sát: dữ liệu trước thay đổi có cùng định nghĩa không?
-- **Phân đoạn**: người mới, người học thường xuyên, thiết bị hoặc nhóm khóa học.
-- **Guardrail**: lỗi mất tiến độ, hiển thị sai bài, truy cập trái quyền, trải nghiệm chậm.
-- **Giới hạn dữ liệu**: sự kiện có bị thu thập thiếu hoặc phân loại sai không?
+- **Unit:** per session, user, or course?
+- **Baseline** and observation window: did pre-change data use the same definition?
+- **Segments:** new learners, returning learners, device types, or course groups.
+- **Guardrails:** progress-loss bugs, wrong lesson displayed, unauthorized access, slow experience.
+- **Data limitations:** are events under-collected or misclassified?
 
-Nếu tăng tỷ lệ nhấp nút nhưng cũng tăng lỗi mất tiến độ, nhóm phải xem lại giải pháp. **Empiricism bao gồm cả bằng chứng bất lợi**, không chỉ chọn các con số đẹp để trình bày.
+If button clicks rise while progress-loss bugs also rise, the team must revisit the solution. **Empiricism includes unfavorable evidence**, not cherry-picking flattering numbers to present.
 
-### 11.4. Velocity có vai trò giới hạn
+### 11.4. The Limited Role of Velocity
 
-Một số nhóm sử dụng **velocity** như thông tin hỗ trợ dự báo trong bối cảnh riêng, nhưng Scrum không bắt buộc dùng velocity hoặc story point. Story point không có đơn vị chuẩn giữa các đội; dùng nó để xếp hạng thành viên, so sánh các đội hoặc ép tăng điểm dễ tạo động cơ làm méo ước lượng.
+Some teams use **velocity** as forecasting support within their own context, but Scrum does not require velocity or story points. Story points have no standardized unit across teams; using them to rank members, compare teams, or pressure higher point totals creates incentives to distort estimates.
 
-Một nhóm tăng velocity nhưng bỏ kiểm thử để “Done” nhiều hơn đang làm suy giảm minh bạch và chất lượng. Hãy ưu tiên sản phẩm dùng được, outcome và khả năng thích ứng qua thời gian.
+A team that boosts velocity by skipping tests so more items reach “Done” is eroding transparency and quality. Prioritize usable product, outcomes, and adaptability over time.
 
-## 12. Những ngộ nhận về Scrum, empiricism và lean
+## 12. Common Misconceptions About Scrum, Empiricism, and Lean
 
-| Ngộ nhận | Vì sao chưa đúng? | Cách hiểu hoặc thực hành phù hợp hơn |
+| Misconception | Why It Is Incorrect | Better Understanding or Practice |
 |---|---|---|
-| “Agile/Scrum không cần kế hoạch.” | Không có kế hoạch thì không có mục tiêu và giả thuyết để kiểm tra. | Lập kế hoạch với thông tin hiện có và cập nhật dựa trên bằng chứng. |
-| “Empiricism là cứ làm đại rồi tính.” | Thử nghiệm vô định khó tạo tri thức đáng tin. | Đặt câu hỏi, giả thuyết, cách đo và điều kiện ra quyết định. |
-| “Minh bạch là công khai từng giờ làm của mỗi người.” | Dễ tạo áp lực và che giấu vấn đề thực. | Minh bạch mục tiêu, chất lượng, tiến độ, rủi ro và trạng thái sản phẩm. |
-| “Daily Scrum là báo cáo cho Scrum Master.” | Làm mất mục đích kiểm tra và điều chỉnh của Developers. | Developers dùng 15 phút để phối hợp tiến tới Sprint Goal. |
-| “Review chỉ để Product Owner duyệt tính năng.” | Phản hồi bị giới hạn thành kiểm tra hình thức. | Kiểm tra Increment và bối cảnh, hợp tác điều chỉnh backlog. |
-| “Retro là lúc kể lỗi của từng người.” | Giảm sự cởi mở, làm vấn đề hệ thống bị che khuất. | Cùng nhìn lại quy trình, công cụ, tương tác và thử cải tiến cụ thể. |
-| “Lean là làm nhanh hơn bằng cách bỏ test.” | Lỗi và việc làm lại có thể tăng mạnh, giảm giá trị lâu dài. | Giảm lãng phí thật, giữ và cải thiện chất lượng tích hợp. |
-| “Scrum bắt buộc WIP limit và một bảng Kanban.” | Scrum không quy định công cụ hay giới hạn WIP cố định. | Có thể kết hợp thực hành Kanban nếu giúp quản lý flow. |
-| “Phải chờ Sprint Review mới được release.” | Review không phải cổng phát hành bắt buộc. | Có thể giao Increment đủ chất lượng trước thời điểm Review. |
-| “Đã xong code nghĩa là Increment đã Done.” | Chưa chắc đáp ứng tiêu chuẩn chất lượng chung. | Chỉ tính hoàn thành khi đáp ứng Definition of Done. |
-| “Sprint Goal là danh sách story bất biến.” | Mục tiêu và công việc dự kiến là hai thứ khác nhau. | Thương lượng phạm vi khi cần mà vẫn bảo vệ Sprint Goal. |
-| “Tăng story point là tăng giá trị.” | Điểm ước lượng không trực tiếp đo trải nghiệm người dùng. | Kết hợp outcome, flow, chất lượng và phản hồi thực tế. |
-| “Không được thay đổi trong Sprint vì Sprint cố định.” | Sprint cố định về thời lượng, không phải mọi chi tiết phạm vi. | Thích ứng có trách nhiệm; không gây nguy hiểm Sprint Goal và không giảm chất lượng. |
+| “Agile/Scrum doesn't need planning.” | Without a plan, there are no goals or hypotheses to inspect. | Plan with current information and adapt based on evidence. |
+| “Empiricism means just winging it.” | Aimless trial and error rarely produces reliable knowledge. | State questions, hypotheses, measures, and decision criteria. |
+| “Transparency means publishing everyone's hourly work.” | Creates pressure and hides real problems. | Make goals, quality, progress, risks, and product state transparent. |
+| “Daily Scrum is reporting to the Scrum Master.” | Loses Developers' inspect-and-adapt purpose. | Developers use 15 minutes to coordinate toward the Sprint Goal. |
+| “Review is just for the Product Owner to approve features.” | Shrinks feedback into a formal sign-off check. | Inspect Increment and context; collaborate to adapt the backlog. |
+| “Retro is for listing each person's mistakes.” | Reduces openness; hides systemic issues. | Jointly examine processes, tools, interactions, and try concrete improvements. |
+| “Lean means going faster by skipping tests.” | Defects and rework can spike, lowering long-term value. | Remove real waste while preserving and improving integrated quality. |
+| “Scrum mandates WIP limits and a Kanban board.” | Scrum prescribes neither tools nor fixed WIP limits. | Can combine Kanban practices if they help manage flow. |
+| “You must wait for Sprint Review to release.” | Review is not a mandatory release gate. | A qualifying Increment may be delivered prior to Review. |
+| “Code complete means the Increment is Done.” | May not meet shared quality standards. | Count complete only when meeting Definition of Done. |
+| “The Sprint Goal is an immutable list of stories.” | The goal and planned work are two different things. | Renegotiate scope when needed while protecting the Sprint Goal. |
+| “Increasing story points means increasing value.” | Estimation points do not directly measure user experience. | Combine outcomes, flow, quality, and actual feedback. |
+| “No changes in a Sprint because Sprints are fixed.” | Sprints are fixed in length, not in every scope detail. | Adapt responsibly without endangering the Sprint Goal or lowering quality. |
 
-## 13. Cách triển khai một vòng học hỏi Scrum có chất lượng
+## 13. How to Run a High-Quality Scrum Learning Loop
 
-Một nhóm có thể dùng tiến trình thực hành sau trong vài Sprint đầu; đây là **gợi ý tổ chức học tập**, không phải bộ sự kiện bổ sung bắt buộc của Scrum.
+A team can use the following practical sequence during its first few Sprints; this is a **suggested learning structure**, not a set of mandatory extra Scrum events.
 
-### Bước 1 — Chọn một vấn đề có ý nghĩa
+### Step 1 — Pick a Meaningful Problem
 
-Làm rõ nhóm người dùng, công việc họ muốn hoàn thành và giá trị cần tạo. Ghi **giả định** riêng với **bằng chứng**. Tránh bắt đầu bằng cam kết một công nghệ hoặc một danh sách tính năng chưa có căn cứ.
+Clarify the user group, the job they want to accomplish, and the value needed. Record **assumptions** separately from **evidence**. Avoid starting by committing to a technology or an unsubstantiated feature list.
 
-### Bước 2 — Nêu Product Goal và sắp Product Backlog
+### Step 2 — State the Product Goal and Order the Product Backlog
 
-Product Owner giúp nhóm hiểu mục tiêu dài hạn, giải thích thứ tự ưu tiên và những rủi ro cần giải quyết. Product Backlog có thể chứa tính năng, thử nghiệm, lỗi và công việc kỹ thuật cần thiết; Scrum không bắt buộc tất cả phải có khuôn user story.
+The Product Owner helps the team understand the long-term objective, priority rationale, and risks to resolve. The Product Backlog may contain features, experiments, defects, and needed technical work; Scrum does not require every item to follow the user story template.
 
-### Bước 3 — Lập Sprint Goal và chọn phần nhỏ, hoàn thành được
+### Step 3 — Craft a Sprint Goal and Select a Small, Completable Slice
 
-Tại Sprint Planning, nhóm dựa trên năng lực thật, tiêu chuẩn chất lượng, phụ thuộc và kết quả đã quan sát để lập kế hoạch. Nếu một story quá lớn, chia thành những phần có thể kiểm tra hoặc bàn giao giá trị.
+In Sprint Planning, the team plans based on real capacity, quality standards, dependencies, and observed results. If a story is too large, split it into pieces that can be verified or deliver value.
 
-### Bước 4 — Tạo Increment và kiểm tra liên tục
+### Step 4 — Build the Increment and Inspect Continuously
 
-Developers phối hợp làm việc, tích hợp và kiểm thử sớm. Daily Scrum giúp kiểm tra hướng tới Sprint Goal; những trao đổi kỹ thuật hoặc nghiệp vụ cần thiết có thể diễn ra ngay ngoài sự kiện.
+Developers collaborate, integrate, and test early. The Daily Scrum inspects progress toward the Sprint Goal; necessary technical or business discussions can happen right outside the event.
 
-### Bước 5 — Đánh giá kết quả với bên liên quan
+### Step 5 — Evaluate Outcomes with Stakeholders
 
-Ở Sprint Review, quan sát Increment và điều kiện kinh doanh mới, bàn về dữ liệu sử dụng hoặc thử nghiệm phù hợp. Không coi việc đã trình diễn là bằng chứng duy nhất rằng outcome đã đạt.
+In the Sprint Review, observe the Increment and new business conditions, discussing usage data or appropriate experiments. Do not treat having demoed a feature as sole proof that the outcome is achieved.
 
-### Bước 6 — Cải tiến chính cách nhóm làm việc
+### Step 6 — Improve How the Team Works
 
-Ở Retrospective, chọn một hoặc hai thay đổi có thể thử được: giảm WIP, chuẩn bị dữ liệu thử, làm rõ tiêu chí chấp nhận, tích hợp thường xuyên hơn. Thống nhất cách nhận biết chúng có giúp ích.
+In the Retrospective, select one or two testable changes: reduce WIP, prepare test data, clarify acceptance criteria, integrate more often. Agree on how to tell whether they helped.
 
-### Bước 7 — Lặp lại với bằng chứng mới
+### Step 7 — Repeat with New Evidence
 
-Điều chỉnh Product Backlog, cách dự báo hoặc thực hành kỹ thuật dựa trên điều học được. Nếu giả thuyết không được ủng hộ, thay đổi giải pháp hoặc mục tiêu khi có lý do rõ ràng; không cần bảo vệ một quyết định cũ chỉ vì đã đầu tư công sức.
+Adjust the Product Backlog, forecasting approach, or technical practices based on what was learned. If a hypothesis is not supported, change the solution or goal when justified; do not defend an old decision merely because effort was already invested.
 
-## 14. Tự kiểm tra cách nhóm đang dùng Scrum
+## 14. Self-Check on How Your Team Uses Scrum
 
-Nhóm có thể dùng những câu hỏi sau để thảo luận:
+The team can use these questions for discussion:
 
-- [ ] Chúng ta có phân biệt **giả thuyết, dữ liệu quan sát và kết luận** hay không?
-- [ ] Product Goal và Sprint Goal có được mọi người hiểu theo cùng một nghĩa không?
-- [ ] Backlog phản ánh thông tin và ưu tiên mới, hay chỉ giữ nguyên một kế hoạch cũ?
-- [ ] Definition of Done đủ rõ để phân biệt mã đã viết và Increment dùng được không?
-- [ ] Daily Scrum có giúp Developers điều chỉnh kế hoạch hướng tới Sprint Goal không?
-- [ ] Sprint Review có thực sự tạo trao đổi về kết quả và hướng sản phẩm tiếp theo không?
-- [ ] Retrospective có dẫn tới cải tiến đã thử và được kiểm tra lại không?
-- [ ] Có quá nhiều việc đang mở, thời gian chờ và chuyển ngữ cảnh không?
-- [ ] Các thực hành chất lượng có giúp nhận phản hồi và sửa lỗi sớm không?
-- [ ] Chúng ta có quan sát outcome người dùng cùng flow metrics và chất lượng không?
-- [ ] Mọi người có an toàn để nói về rủi ro, sai lầm và bằng chứng trái kỳ vọng không?
-- [ ] Khi thông tin đổi, nhóm có thật sự thay đổi ưu tiên hoặc cách làm không?
+- [ ] Do we distinguish **hypotheses, observed data, and conclusions**?
+- [ ] Are the Product Goal and Sprint Goal understood the same way by everyone?
+- [ ] Does the backlog reflect new information and priorities, or simply preserve an old plan?
+- [ ] Is the Definition of Done clear enough to distinguish written code from a usable Increment?
+- [ ] Does the Daily Scrum help Developers adapt their plan toward the Sprint Goal?
+- [ ] Does the Sprint Review genuinely create discussion about outcomes and next product direction?
+- [ ] Does the Retrospective lead to improvements that are tried and re-inspected?
+- [ ] Is there excessive open work, wait time, and context switching?
+- [ ] Do quality practices help us get feedback and fix defects early?
+- [ ] Do we observe user outcomes alongside flow metrics and quality?
+- [ ] Is it safe for anyone to raise risks, mistakes, and evidence contradicting expectations?
+- [ ] When information changes, does the team actually change priorities or ways of working?
 
-Nếu nhiều câu trả lời là “chưa”, nhóm nên chọn một vấn đề có ảnh hưởng lớn, thử thay đổi nhỏ và quan sát kết quả. **Tăng số lượng nghi thức mà không tăng minh bạch hoặc khả năng thích ứng thường không giải quyết nguyên nhân gốc.**
+If many answers are “no,” the team should choose one high-impact problem, test a small change, and observe the results. **Adding more ceremonies without increasing transparency or adaptability rarely solves root causes.**
 
-## 15. Kết luận
+## 15. Conclusion
 
-**Chủ nghĩa kinh nghiệm** giúp Scrum ra quyết định theo trải nghiệm và những điều quan sát được; **tư duy tinh gọn** giúp tập trung vào giá trị, giảm lãng phí và giảm chi phí của vòng phản hồi. Ba trụ cột **Minh bạch – Kiểm tra – Thích ứng** kết nối hai nền tảng này với công việc hằng ngày.
+**Empiricism** enables Scrum teams to make decisions from experience and observed reality; **lean thinking** focuses on value, reduces waste, and lowers the cost of feedback loops. The three pillars — **Transparency, Inspection, Adaptation** — connect these two foundations to daily work.
 
-Scrum Team sử dụng năm giá trị Scrum, ba artifact cùng các commitment và nhịp Sprint để làm rõ mục tiêu, tạo Increment có chất lượng, kiểm tra thực tế và điều chỉnh. Những thực hành như chia nhỏ theo lát giá trị, tích hợp sớm, kiểm thử tự động, giới hạn WIP khi phù hợp và đo lường outcome có thể giúp tăng hiệu quả; chúng không thay thế bản chất của Scrum hoặc trở thành công thức cứng cho mọi đội.
+The Scrum Team uses the five Scrum values, three artifacts with their commitments, and the Sprint cadence to clarify goals, build quality Increments, inspect reality, and adapt. Practices such as slicing by value, early integration, automated testing, limiting WIP when appropriate, and measuring outcomes can boost effectiveness; they do not replace the essence of Scrum or become a rigid formula for every team.
 
-Điểm cốt lõi không phải **giữ kế hoạch bằng mọi giá** hay **đóng nhiều story nhất**. Đó là tạo ra **phần mềm hữu ích, học sớm từ kết quả thực và liên tục cải tiến cách tạo giá trị** — đủ kỷ luật để đo được tiến bộ và đủ linh hoạt để đổi hướng khi bằng chứng thay đổi.
+The core point is not **sticking to the plan at all costs** or **closing the most stories**. It is building **useful software, learning early from real results, and continuously improving how value is created** — disciplined enough to measure progress and flexible enough to pivot when evidence changes.

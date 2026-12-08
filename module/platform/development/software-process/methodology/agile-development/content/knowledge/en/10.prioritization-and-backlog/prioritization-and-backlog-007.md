@@ -1,434 +1,434 @@
-# Phân biệt tiêu chí sẵn sàng do nhóm thống nhất với yêu cầu bắt buộc của khung làm việc
+# Distinguishing Team-Agreed Readiness Criteria from Mandatory Framework Rules
 
-## 1. Vì sao cần phân biệt?
+## 1. Why is this distinction needed?
 
-Trong một nhóm phát triển sản phẩm theo Agile, các thành viên thường thảo luận xem một hạng mục trong **product backlog** đã “sẵn sàng” để bắt đầu hay chưa. Người này muốn có user story và tiêu chí chấp nhận, người khác muốn có bản thiết kế, người khác nữa yêu cầu ước lượng hoặc kiểm thử được chuẩn bị trước. Sau một thời gian, danh sách kiểm tra nội bộ có thể bị coi là **quy định bắt buộc của Scrum**, dù nhóm tự tạo ra để giải quyết những khó khăn trước đây.
+In an Agile product development team, members often discuss whether an item in the **product backlog** is “ready” to begin. One person wants a user story and acceptance criteria, another wants a design mockup, and someone else asks for estimates or pre-written tests. Over time, an internal checklist can be mistaken for a **mandatory Scrum rule**, even though the team created it to solve past headaches.
 
-Ví dụ, nhóm phát triển nền tảng học trực tuyến có câu quy ước:
+For example, a team building an online learning platform agrees on this rule:
 
-> “Story phải được ước lượng, có bản thiết kế được phê duyệt và đầy đủ mọi tiêu chí chấp nhận trước khi được đưa vào Sprint.”
+> “A story must be estimated, have an approved design mockup, and contain complete acceptance criteria before entering a Sprint.”
 
-Quy ước này có thể hữu ích trong một hoàn cảnh nhất định, nhưng **không phải toàn bộ các điều kiện trên đều là yêu cầu bắt buộc của Scrum**. Nếu áp dụng cứng nhắc, nhóm có thể chờ đủ tài liệu mới bắt đầu học hỏi, trì hoãn xử lý một vấn đề giá trị cao hoặc biến Product Backlog thành hàng đợi phê duyệt.
+This rule may help in a given context, yet **not all of those conditions are mandatory Scrum requirements**. Applied rigidly, the team might wait for full documentation before starting to learn, delay a high-value fix, or turn the Product Backlog into an approval queue.
 
-Ngược lại, nếu viện lý do “Agile linh hoạt” để bỏ qua các yêu cầu cốt lõi của khung làm việc, nhóm có thể mất tính minh bạch, không còn mục tiêu chung, thiếu chuẩn chất lượng và không thực sự vận hành theo khung đã chọn.
+Conversely, using “Agile flexibility” as an excuse to ignore a framework's core requirements can destroy transparency, fragment shared goals, erode quality standards, and prevent the team from actually operating under its chosen framework.
 
-Vì vậy cần phân biệt:
+Therefore, distinguish three layers:
 
-1. **Quy tắc hoặc yêu cầu của khung làm việc:** Thành phần cần có khi nhóm tuyên bố áp dụng một framework cụ thể.
-2. **Tiêu chí hoặc thỏa thuận do nhóm tự chọn:** Cách nhóm thực hiện công việc để đạt mục tiêu, có thể điều chỉnh dựa trên kinh nghiệm và bằng chứng.
-3. **Ràng buộc tổ chức hoặc bên ngoài:** Pháp luật, hợp đồng, bảo mật, an toàn và tiêu chuẩn tổ chức, có thể bắt buộc dù framework Agile không trực tiếp quy định.
+1. **Framework rules or requirements:** Essential elements required when a team claims to use a specific framework.
+2. **Team-chosen criteria or working agreements:** How the team chooses to work toward goals, adjustable based on experience and evidence.
+3. **Organizational or external constraints:** Laws, contracts, security, safety, and company standards that may be mandatory even when an Agile framework does not specify them directly.
 
-Chủ đề thuộc chương **Ưu tiên và backlog** của module **AGILE_DEVELOPMENT**. Việc hiểu đúng giúp nhóm tạo các phần tăng dần có giá trị, cộng tác với khách hàng, duy trì phản hồi sớm và cải tiến cách làm, đồng thời phối hợp hợp lý các thực hành user story, Scrum, Kanban và XP.
+This topic sits in the **Prioritization and Backlog** chapter of the **AGILE_DEVELOPMENT** module. Understanding it properly helps teams build valuable Increments, collaborate with customers, preserve early feedback and continuous improvement, and combine user stories, Scrum, Kanban, and XP sensibly.
 
-## 2. Ba lớp quy định cần được đọc đúng
+## 2. Three layers of rules to read accurately
 
-| Lớp | Ai đưa ra? | Ví dụ | Có thể thay đổi như thế nào? |
+| Layer | Who Sets It? | Example | How Can It Change? |
 | --- | --- | --- | --- |
-| **Khung làm việc đã chọn** | Định nghĩa của framework | Trong Scrum: các accountabilities, events, artifacts và commitments được mô tả trong Scrum Guide | Muốn nói đang áp dụng Scrum cần giữ các yếu tố thiết yếu; thay đổi tùy ý một yếu tố cốt lõi làm sai lệch việc áp dụng khung |
-| **Thỏa thuận làm việc của nhóm** | Nhóm cùng thống nhất, thường có Product Owner và vai trò liên quan tham gia | “Hạng mục dự định kéo vào thực hiện nên có ví dụ luồng chính và người giải đáp câu hỏi nghiệp vụ” | Có thể thử, đánh giá và điều chỉnh khi không còn phục vụ dòng giá trị |
-| **Ràng buộc tổ chức/bên ngoài** | Tổ chức, khách hàng, cơ quan quản lý hoặc hợp đồng | Yêu cầu bảo vệ dữ liệu cá nhân, tiêu chuẩn kiểm toán, phê duyệt bảo mật bắt buộc | Chỉ được thay đổi theo đúng thẩm quyền và quy trình liên quan |
+| **Chosen framework** | Framework definition | In Scrum: the accountabilities, events, artifacts, and commitments described in the Scrum Guide | Claiming to use Scrum requires keeping core elements; changing a core element arbitrarily breaks the framework |
+| **Team working agreement** | Agreed by the team, usually with Product Owner and relevant peers | “Items intended for pull should include a main-flow example and a domain contact for questions” | Can be tested, evaluated, and adjusted when it stops serving value flow |
+| **Organizational / external constraint** | Organization, customers, regulators, or contracts | Privacy protection, audit standards, mandatory security approvals | Changed only through proper authority and governance |
 
-**Không được đồng nhất “tự chọn” với “không cần thực hiện”.** Khi nhóm đã đồng thuận một quy tắc hữu ích, mọi người nên thực hiện nhất quán cho đến khi cùng điều chỉnh. Nhưng cần gọi đúng tên và hiểu nguồn gốc để không xem một thói quen nội bộ là luật phổ quát của Scrum hay Agile.
+**Never equate “self-chosen” with “optional to follow.”** Once a team agrees on a helpful rule, everyone should uphold it consistently until the team revises it together. Yet name it accurately and know its origin so an internal habit isn't treated as a universal law of Scrum or Agile.
 
-Tương tự, **không phải mọi yêu cầu bắt buộc của tổ chức đều được Scrum yêu cầu**. Chẳng hạn, một hệ thống ngân hàng có thể cần bằng chứng rà soát bảo mật trước triển khai. Đây là ràng buộc quan trọng, nhưng không có nghĩa Scrum Guide tự quy định một loại biểu mẫu phê duyệt bảo mật cố định cho mọi sản phẩm.
+Similarly, **not every mandatory company policy is mandated by Scrum**. A banking system might require documented security sign-off before deployment. That is a critical constraint, yet it does not mean the Scrum Guide prescribes a universal security sign-off form for every product.
 
-## 3. Scrum thực sự yêu cầu những gì?
+## 3. What does Scrum actually require?
 
-Scrum là một **framework nhẹ** hướng đến giải quyết vấn đề phức tạp và tạo giá trị thông qua kiểm tra, thích ứng. Để phân biệt các “quy tắc bắt buộc”, cần hiểu những yếu tố chính của framework thay vì chỉ nhớ tên một buổi họp.
+Scrum is a **lightweight framework** focused on solving complex problems and generating value through inspection and adaptation. To distinguish “mandatory rules,” look at the framework's core elements rather than just memorizing meeting names.
 
-### 3.1. Những thành phần cốt lõi
+### 3.1. Core elements
 
-| Nhóm thành phần Scrum | Những thành phần cần nhận diện | Ý nghĩa đối với backlog và lựa chọn công việc |
+| Scrum Element Group | Elements to Recognize | Meaning for Backlog and Work Selection |
 | --- | --- | --- |
-| **Accountabilities** (trách nhiệm) | Product Owner, Scrum Master, Developers | Product Owner chịu trách nhiệm tối đa hóa giá trị và quản lý hiệu quả Product Backlog; Developers lập kế hoạch tạo Increment; Scrum Master chịu trách nhiệm thiết lập Scrum và hiệu quả Scrum Team |
-| **Events** (sự kiện) | Sprint, Sprint Planning, Daily Scrum, Sprint Review, Sprint Retrospective | Tạo các điểm kiểm tra, điều chỉnh mục tiêu, công việc, kết quả và cách làm |
-| **Artifacts** (tạo tác) | Product Backlog, Sprint Backlog, Increment | Làm minh bạch công việc hướng đến giá trị, kế hoạch Sprint và phần sản phẩm đã hoàn thành |
-| **Commitments** (cam kết tương ứng) | Product Goal, Sprint Goal, Definition of Done | Tạo đích đến, sự tập trung và chuẩn chất lượng minh bạch cho các artifact |
+| **Accountabilities** | Product Owner, Scrum Master, Developers | Product Owner is accountable for maximizing value and effective Product Backlog management; Developers plan the Increment; Scrum Master is accountable for establishing Scrum and Scrum Team effectiveness |
+| **Events** | Sprint, Sprint Planning, Daily Scrum, Sprint Review, Sprint Retrospective | Create inspection points to adapt goals, work, outcomes, and ways of working |
+| **Artifacts** | Product Backlog, Sprint Backlog, Increment | Provide transparency on value-seeking work, Sprint plan, and completed product |
+| **Commitments** | Product Goal, Sprint Goal, Definition of Done | Provide destination, focus, and transparent quality standards for each artifact |
 
-Một số điểm đặc biệt quan trọng:
+Particularly important points:
 
-- **Product Backlog** là danh sách có thứ tự, phát triển theo thời gian về những điều cần để cải thiện sản phẩm. Product Owner chịu trách nhiệm về việc quản lý hiệu quả Product Backlog, bao gồm sắp xếp thứ tự các Product Backlog Item (PBI).
-- **Product Goal** là cam kết của Product Backlog, giúp nhóm có mục tiêu sản phẩm dài hạn thay vì chỉ tối ưu việc đóng nhiều task.
-- **Sprint Planning** xác định vì sao Sprint có giá trị, có thể làm gì trong Sprint và cách thực hiện công việc đã chọn. Scrum Team cộng tác để xây dựng Sprint Goal; Developers lựa chọn PBI cho Sprint thông qua trao đổi với Product Owner.
-- **Sprint Backlog** gồm Sprint Goal, các PBI được chọn và kế hoạch hành động của Developers.
-- **Increment** phải đáp ứng **Definition of Done (DoD)**. Công việc chưa đáp ứng DoD không trở thành một phần của Increment.
-- **Sprint Review** và **Sprint Retrospective** tạo cơ hội kiểm tra, thích ứng kết quả sản phẩm và cách làm việc. Backlog có thể điều chỉnh theo điều được học.
+- **Product Backlog** is an emergent, ordered list of what is needed to improve the product. The Product Owner is accountable for effective Product Backlog management, including ordering Product Backlog Items (PBIs).
+- **Product Goal** is the Product Backlog commitment, giving the team a long-term product target rather than optimizing for closing tickets.
+- **Sprint Planning** addresses why the Sprint is valuable, what can be Done this Sprint, and how chosen work gets done. The Scrum Team collaborates on a Sprint Goal; Developers select PBIs for the Sprint in discussion with the Product Owner.
+- **Sprint Backlog** consists of the Sprint Goal, selected PBIs, and the Developers' actionable plan.
+- **Increment** must meet the **Definition of Done (DoD)**. Work failing DoD does not become part of an Increment.
+- **Sprint Review** and **Sprint Retrospective** enable inspecting and adapting product outcomes and team practices. The backlog adapts based on what is learned.
 
-Các thành phần này gắn với nhau. Ví dụ, nếu Product Owner tự quyết toàn bộ chi tiết kỹ thuật cho Developers, nhóm có thể làm sai tinh thần tự quản của Scrum; nếu nhóm tuyên bố “Done” nhưng chưa đạt Definition of Done, tính minh bạch về Increment bị phá vỡ.
+These pieces reinforce one another. If the Product Owner dictates every technical detail to Developers, self-management breaks; if the team calls work “Done” without meeting the Definition of Done, transparency over the Increment collapses.
 
-### 3.2. Những thứ Scrum không yêu cầu phải dùng như một mẫu duy nhất
+### 3.2. Things Scrum does NOT require as a single rigid template
 
-Scrum không bắt buộc mọi Product Backlog Item phải:
+Scrum does not require every Product Backlog Item to:
 
-- Được viết theo mẫu **“Là... tôi muốn... để...”** của user story.
-- Có số **story point**, dùng **Planning Poker** hoặc một thang ước lượng cố định.
-- Có một trường **Definition of Ready** chính thức hoặc được đánh dấu “READY” trước mọi Sprint.
-- Được thẩm định bởi một ban phê duyệt “ready gate” riêng.
-- Có tài liệu thiết kế chi tiết, wireframe hoặc bản đặc tả dài theo một mẫu chung.
-- Có các vai trò “Business Analyst”, “QA” hoặc “Tech Lead” như các accountability riêng của Scrum.
-- Được cố định toàn bộ yêu cầu từ đầu Sprint và không được làm rõ thêm trong quá trình làm.
+- Follow the user story template **“As a... I want... so that...”**
+- Carry **story points**, use **Planning Poker**, or adhere to a fixed estimation scale.
+- Have an official **Definition of Ready** field or a “READY” stamp before every Sprint.
+- Pass review by a separate “ready gate” approval board.
+- Include detailed design docs, wireframes, or lengthy specifications in a fixed template.
+- Maintain separate Scrum accountabilities called “Business Analyst,” “QA,” or “Tech Lead.”
+- Freeze all requirements at Sprint start without further clarification while building.
 
-Những thực hành trên **có thể hữu ích** tùy công việc. Ví dụ, ước lượng giúp nhóm trao đổi mức độ phức tạp, ví dụ kiểm thử giúp tránh hiểu sai, bản thiết kế giúp thống nhất trải nghiệm. Nhưng **hữu ích** khác với **Scrum bắt buộc**.
+Those practices **can be useful** depending on the work. Estimates aid complexity discussions, test examples prevent misunderstandings, and mockups align UX. Yet **useful** differs from **mandated by Scrum**.
 
-Trong Scrum, **Product Backlog refinement** là hoạt động liên tục nhằm chia nhỏ và làm rõ PBI; nó không được quy định là một event chính thức với thời lượng hay lịch họp cố định. Điều này cho phép nhóm chọn hình thức trao đổi phù hợp để PBI đủ minh bạch khi cần.
+In Scrum, **Product Backlog refinement** is the ongoing activity of breaking down and defining PBIs; it is not prescribed as an official event with a fixed duration or schedule. Teams choose whatever collaborative format gives PBIs enough transparency when needed.
 
-### 3.3. “Có thể Done trong một Sprint” không đồng nghĩa “đã biết hết mọi chi tiết”
+### 3.3. “Can be Done within a Sprint” does not mean “every detail known upfront”
 
-Trong hướng dẫn Scrum, PBI có thể được chọn tại Sprint Planning khi Developers đánh giá rằng có thể hoàn thành chúng trong một Sprint. Hoạt động refinement thường giúp PBI đạt mức minh bạch này.
+In Scrum guidance, PBIs are deemed ready for selection in Sprint Planning when Developers judge they can be completed within one Sprint. Refinement typically helps PBIs reach that transparency.
 
-Điều đó **không đòi hỏi** mọi tình huống biên, chi tiết giao diện hoặc từng dòng kiểm thử phải được viết ra trước. Nhóm vẫn học hỏi và làm rõ trong Sprint. Tuy nhiên, nếu một quy tắc pháp lý quan trọng, khả năng truy cập dữ liệu hay một phụ thuộc then chốt chưa thể giải quyết, Developers cần đánh giá thận trọng khả năng đạt DoD và Sprint Goal.
+That **does not require** every edge case, UI pixel, or line of test code to be written ahead of time. Teams still learn and clarify during the Sprint. However, if a major legal rule, data access right, or critical dependency remains unresolved, Developers must carefully assess whether DoD and the Sprint Goal are achievable.
 
-**Sẵn sàng tương đối** nghĩa là đã có đủ hiểu biết và điều kiện để bắt đầu công việc có trách nhiệm. Nó khác với lời hứa rằng không còn bất kỳ điều chưa chắc chắn nào.
+**Relative readiness** means having enough understanding and prerequisites to begin work responsibly—not promising zero remaining uncertainty.
 
-## 4. Definition of Ready là gì và vì sao là thỏa thuận tùy chọn?
+## 4. What is Definition of Ready and why is it an optional agreement?
 
-**Definition of Ready (DoR)** thường được dùng như một tên gọi cho **thỏa thuận của nhóm về những dấu hiệu cho thấy một hạng mục đủ rõ và đủ khả thi để đưa vào công việc tiếp theo**. Tùy tổ chức, DoR có thể là vài câu hỏi ngắn, một checklist hoặc chính sách rõ ràng của một trạng thái trên bảng công việc.
+**Definition of Ready (DoR)** is commonly used as a label for a **team agreement on signals showing an item is clear and feasible enough to enter upcoming work**. Depending on the organization, DoR may be a few short questions, a checklist, or an explicit column policy on a work board.
 
-Điểm quan trọng: **DoR không phải commitment chính thức của Scrum**. Scrum có **Definition of Done**, nhưng không đưa ra một Definition of Ready bắt buộc với danh sách điều kiện chung cho mọi đội.
+Crucial point: **DoR is not an official Scrum commitment**. Scrum defines **Definition of Done**, not a mandatory Definition of Ready with a universal checklist for every team.
 
-DoR có thể giúp:
+DoR can help:
 
-- Phát hiện hạng mục quá lớn hoặc thiếu mục đích người dùng.
-- Làm rõ câu hỏi nghiệp vụ quan trọng trước khi tiêu tốn nhiều công sức.
-- Nhận diện phụ thuộc, rủi ro, người ra quyết định và tài nguyên cần thiết.
-- Hỗ trợ Developers và Product Owner trao đổi có trách nhiệm về công việc có thể chọn.
-- Giảm chờ đợi, giảm làm lại và tăng khả năng giao Increment sớm.
+- Spot oversized items or missing user purpose.
+- Clarify critical business questions before spending heavy effort.
+- Surface dependencies, risks, decision-makers, and needed resources.
+- Support responsible conversation between Developers and Product Owner on selectable work.
+- Reduce waiting, rework, and speed up delivering Increments.
 
-Nhưng DoR sẽ gây hại nếu:
+Yet DoR causes harm if it:
 
-- Biến thành **cửa kiểm duyệt** ngăn công việc giá trị cao chỉ vì chưa điền đủ biểu mẫu.
-- Yêu cầu **mọi chi tiết phải được xác định trước**, dù công việc cần khám phá và thử nghiệm.
-- Tạo cảm giác Product Owner hoặc một nhóm chức năng có thể “ra lệnh cho Developers nhận việc” chỉ bằng cách đóng dấu READY.
-- Được dùng để chứng minh trách nhiệm thuộc về người viết yêu cầu, thay vì thúc đẩy cộng tác.
-- Luôn áp dụng một danh sách dài như nhau cho sửa lỗi khẩn, thăm dò rủi ro, nghiên cứu và tính năng người dùng.
+- Becomes a **gatekeeping barrier** blocking high-value work just because form fields are incomplete.
+- Demands **every detail be specified upfront**, even for work requiring discovery and experimentation.
+- Creates the impression that the Product Owner or another role can “force Developers to take work” merely by stamping READY.
+- Serves to shift blame onto requirement writers instead of fostering collaboration.
+- Applies the same long checklist blindly to urgent bug fixes, risk spikes, research, and user features.
 
-**Tên gọi không quan trọng bằng hành vi.** Nhóm có thể không dùng thuật ngữ DoR mà vẫn có câu hỏi sàng lọc hữu ích: “Ai cần điều này?”, “Giá trị là gì?”, “Chúng ta có biết cách kiểm chứng?”, “Điều gì đang chặn khả năng hoàn thành?”.
+**Labels matter less than behaviors.** A team need not use the term DoR to still ask helpful screening questions: “Who needs this?”, “What is the value?”, “How do we verify it?”, “What blocks finishing it?”
 
-## 5. Đừng nhầm DoR, acceptance criteria và DoD
+## 5. Do not confuse DoR, acceptance criteria, and DoD
 
-Ba khái niệm thường cùng xuất hiện trong thảo luận user story nhưng phục vụ mục tiêu khác nhau.
+All three often surface in user story conversations, yet they serve distinct purposes.
 
-| Khía cạnh | Definition of Ready (DoR) | Acceptance criteria (tiêu chí chấp nhận) | Definition of Done (DoD) |
+| Aspect | Definition of Ready (DoR) | Acceptance Criteria | Definition of Done (DoD) |
 | --- | --- | --- | --- |
-| **Mục đích** | Giúp nhóm quyết định PBI có đủ minh bạch/khả thi để xem xét bắt đầu không | Mô tả hành vi và điều kiện một hạng mục cần đáp ứng | Xác định chuẩn chất lượng để công việc trở thành một phần Increment |
-| **Trạng thái với Scrum** | Thực hành tùy chọn của nhóm, không phải commitment Scrum | Thực hành hữu ích, không có mẫu bắt buộc trong Scrum | Commitment chính thức gắn với Increment |
-| **Áp dụng lúc nào?** | Chủ yếu khi chuẩn bị chọn hoặc kéo công việc | Khi làm rõ, triển khai và kiểm chứng hành vi riêng | Khi đánh giá công việc đã đủ điều kiện thành Increment hay chưa |
-| **Phạm vi** | Mức sẵn sàng của công việc sắp làm | Yêu cầu đặc thù của story/PBI | Chuẩn chung theo phạm vi áp dụng của sản phẩm/Increment |
-| **Ví dụ** | “Hiểu mục tiêu; biết người giải đáp; rủi ro quan trọng được nêu” | “Khi lưu khóa lần hai, danh sách không tạo mục trùng” | “Được tích hợp; kiểm thử bắt buộc đạt; tiêu chuẩn bảo mật và chất lượng áp dụng được đáp ứng” |
-| **Nguy cơ khi dùng sai** | Quan liêu hóa và ngăn khám phá | Biến thành danh sách thiết kế bất biến hoặc quá mơ hồ | Gắn nhãn Done khi chất lượng chưa đủ, tạo tiến độ giả |
+| **Purpose** | Helps the team decide if a PBI is transparent/feasible enough to consider starting | Describes behaviors and conditions an individual item must satisfy | Defines quality standards for work to become part of an Increment |
+| **Status in Scrum** | Optional team practice, not a Scrum commitment | Helpful practice, no mandatory Scrum format | Official commitment attached to the Increment |
+| **When applied?** | Mainly when preparing to select or pull work | When clarifying, implementing, and verifying item-specific behavior | When evaluating whether work qualifies as an Increment |
+| **Scope** | Readiness of upcoming work | Specific requirements of a story/PBI | Shared standards across the applicable product/Increment |
+| **Example** | “Goal understood; domain contact known; key risks stated” | “Saving the same course twice does not create duplicate list entries” | “Integrated; required tests pass; applicable security and quality standards met” |
+| **Risk if misused** | Bureaucracy blocking discovery | Turned into rigid upfront design specs or left too vague | Calling work Done below quality standards, creating fake progress |
 
-**Ví dụ cụ thể:** Nhóm chuẩn bị story “Lưu khóa học yêu thích”.
+**Concrete example:** A team prepares the story “Save favorite courses.”
 
-- **DoR đề xuất:** Đã rõ người hưởng lợi, lợi ích mong muốn và luồng chính; có người giải đáp câu hỏi về tài khoản; story được chia đủ nhỏ để cân nhắc thực hiện.
-- **Acceptance criteria:** Một người học đã đăng nhập lưu được khóa; lưu lặp không tạo trùng; người khác không xem được danh sách riêng; lỗi lưu không bị báo thành công.
-- **DoD:** Phần mềm và kiểm thử liên quan được tích hợp, đáp ứng các chuẩn chất lượng chung mà nhóm/tổ chức đã xác lập.
+- **Proposed DoR:** Beneficiary, expected benefit, and main flow are clear; an account-rule contact is identified; story is split small enough to consider executing.
+- **Acceptance criteria:** Logged-in learner can save a course; repeated saves do not duplicate; others cannot view private lists; save errors do not report success.
+- **DoD:** Software and related tests are integrated, meeting shared quality standards established by the team/organization.
 
-Nếu story **đủ rõ để bắt đầu nhưng chưa đạt các tiêu chí hành vi**, nó chưa được hoàn thành. Nếu story **đạt hành vi nghiệp vụ nhưng chưa đạt DoD**, cũng không thể coi là một phần Increment đã Done. Ba khái niệm mô tả ba câu hỏi khác nhau.
+If a story **is clear enough to start yet fails behavioral criteria**, it is incomplete. If it **satisfies business behavior yet fails DoD**, it still cannot count as part of a Done Increment. The three concepts answer three different questions.
 
-### DoD và chuẩn tối thiểu của tổ chức
+### DoD and organizational minimum standards
 
-Khi tổ chức có tiêu chuẩn Definition of Done cho sản phẩm hoặc nhiều nhóm cùng phát triển sản phẩm, nhóm phải tôn trọng các chuẩn áp dụng. Trong Scrum, nếu không có chuẩn tổ chức, Scrum Team cần tạo Definition of Done phù hợp với sản phẩm; nếu có chuẩn tổ chức, DoD của nhóm ít nhất phải đáp ứng chuẩn đó.
+When an organization defines a Definition of Done for a product—or when multiple teams build one product—teams must honor applicable standards. In Scrum, if no organizational standard exists, the Scrum Team must create a Definition of Done appropriate for the product; if an organizational standard exists, the team's DoD must meet it as a minimum.
 
-Ngược lại, **DoR không tự động có địa vị tương đương DoD** chỉ vì cùng chứa chữ “Definition”. Đặt hai tên cạnh nhau trong công cụ quản lý backlog không biến chúng thành hai commitment Scrum ngang nhau.
+Conversely, **DoR does not automatically gain equal status with DoD** just because both begin with “Definition.” Placing them side by side in a backlog tool does not turn them into equal Scrum commitments.
 
-## 6. Thiết lập tiêu chí sẵn sàng hữu ích như thế nào?
+## 6. How to establish helpful readiness criteria
 
-Một DoR hoặc working agreement tốt bắt đầu từ **vấn đề thực tế của nhóm**, không phải từ một checklist sao chép nguyên mẫu.
+A good DoR or working agreement starts from **real team problems**, not a copy-pasted checklist.
 
-### Bước 1: Nhận diện việc gì khiến nhóm thường bị chặn
+### Step 1: Identify what frequently blocks the team
 
-Ví dụ, nhóm phát triển nền tảng học trực tuyến thấy nhiều hạng mục “đang làm” phải dừng vì chưa có người xác nhận chính sách hoàn tiền. Nhóm nên hỏi:
+For instance, an e-learning team finds many “in progress” items stalling while waiting for someone to confirm refund rules. The team should ask:
 
-- Story nào bị chặn vì thiếu thông tin?
-- Thiếu thông tin có thể được làm rõ sớm hơn không?
-- Có kiểu công việc nào cần khám phá trước khi ước lượng khả năng hoàn thành không?
-- Vấn đề có nằm ở khối lượng story quá lớn, phụ thuộc giữa nhóm hoặc chất lượng môi trường?
+- Which stories blocked due to missing information?
+- Could that missing information have been clarified earlier?
+- Which work types need discovery before estimating finishability?
+- Is the real issue oversized stories, cross-team dependencies, or unstable environments?
 
-Nếu nút nghẽn thật là hệ thống kiểm thử không ổn định, thêm điều kiện “mọi story phải có bản thiết kế giao diện” sẽ không giải quyết nguyên nhân.
+If the real bottleneck is an unstable test environment, adding a rule that “every story must have signed UI mockups” fixes nothing.
 
-### Bước 2: Viết tiêu chí thành câu hỏi thực dụng
+### Step 2: Phrase criteria as practical questions
 
-Một tập gợi ý ngắn:
+A short starter set:
 
-| Nhóm câu hỏi | Tiêu chí gợi ý | Vì sao có ích? |
+| Question Group | Suggested Criterion | Why It Helps |
 | --- | --- | --- |
-| **Giá trị** | Người dùng/bên hưởng lợi và kết quả mong đợi đã đủ rõ chưa? | Tránh làm tính năng chỉ vì có yêu cầu giải pháp |
-| **Phạm vi** | Story có đủ nhỏ để cân nhắc hoàn thành trong chu kỳ làm việc mục tiêu không? | Giảm dở dang và tích hợp muộn |
-| **Kiểm chứng** | Nhóm có thể nêu một hoặc vài ví dụ chứng minh hành vi mong muốn không? | Giảm tranh luận khi kiểm thử |
-| **Phụ thuộc** | Các phụ thuộc quyết định khả năng hoàn thành đã được nhận diện chưa? | Giúp đánh giá rủi ro lập kế hoạch |
-| **Quyết định** | Có người có thể trả lời các câu hỏi nghiệp vụ quan trọng không? | Tránh bị chặn kéo dài |
-| **Chất lượng/rủi ro** | Có yêu cầu bảo mật, dữ liệu, tuân thủ hoặc khả năng tiếp cận cần lưu ý không? | Không bỏ sót điều có thể gây hậu quả lớn |
+| **Value** | Are beneficiary and expected outcome clear enough? | Prevents building features solely from solution requests |
+| **Scope** | Is the story small enough to consider finishing within the target cycle? | Reduces unfinished work and late integration |
+| **Verification** | Can the team state one or more examples demonstrating expected behavior? | Reduces disputes during testing |
+| **Dependencies** | Are dependencies critical to finishing identified? | Supports realistic planning risk checks |
+| **Decisions** | Is someone available to answer key business questions? | Avoids prolonged blocks |
+| **Quality / risk** | Are security, data, compliance, or accessibility needs noted? | Prevents omitting high-impact obligations |
 
-Đây là **bộ câu hỏi tham khảo**, không phải danh mục “đúng chuẩn Scrum”. Nhóm nên chọn số ít tiêu chí giải quyết được vấn đề thật và để không gian cho việc học hỏi khi thực hiện.
+This is a **reference question set**, not a “Scrum-certified checklist.” Pick the few criteria solving real problems while leaving room to learn during execution.
 
-### Bước 3: Phân biệt ba trạng thái của thông tin
+### Step 3: Distinguish three states of information
 
-Không phải điều chưa được biết đều có cùng mức độ rủi ro:
+Not all unknowns carry the same risk:
 
-1. **Đã rõ:** Có quyết định và ví dụ đủ để thực hiện.
-2. **Chưa rõ nhưng có thể học trong khi làm:** Ví dụ cách bố trí tốt nhất của bộ lọc có thể được thử bằng bản mẫu hoặc phản hồi sớm.
-3. **Chưa rõ và có thể cản trở khả năng hoàn tất:** Ví dụ chưa được phép truy cập hệ thống thanh toán thử nghiệm, chưa biết luật hoàn tiền hoặc chưa có quyết định về quyền sử dụng dữ liệu.
+1. **Clear:** Decisions and examples suffice to execute.
+2. **Unclear yet learnable while building:** e.g., optimal filter layout can be tested with a prototype or early feedback.
+3. **Unclear and likely to block finishing:** e.g., missing payment sandbox access, unknown refund regulations, or undecided data permissions.
 
-Đối với trạng thái 2, có thể **chủ động bắt đầu một lát cắt học hỏi**. Đối với trạng thái 3, nhóm cần xử lý phụ thuộc, giảm phạm vi hoặc chọn một công việc khám phá phù hợp trước khi cam kết phần rủi ro cao.
+For state 2, teams can **proactively start a learning slice**. For state 3, resolve dependencies, shrink scope, or run suitable discovery before committing to high-risk delivery.
 
-### Bước 4: Thử thỏa thuận trong một khoảng thời gian
+### Step 4: Timebox the agreement as an experiment
 
-Ví dụ:
+Example:
 
-> “Trong hai Sprint tới, trước khi cân nhắc một Product Backlog Item cho Sprint, Product Owner và Developers cùng làm rõ giá trị, ví dụ luồng chính, người giải đáp câu hỏi nghiệp vụ và phụ thuộc có nguy cơ cản trở Done. Các câu hỏi còn mở được ghi lại cùng cách xử lý; không yêu cầu mọi chi tiết UI phải hoàn thành trước.”
+> “For the next two Sprints, before considering a Product Backlog Item for a Sprint, the Product Owner and Developers jointly clarify value, a main-flow example, a business contact, and dependencies risking DoD. Open questions are logged with handling plans; full UI details are not required upfront.”
 
-Nhóm có thể xem lại sau vài Sprint: thời gian chờ làm rõ đã giảm chưa, có tiêu chí nào khiến việc chuẩn bị kéo dài mà không cải thiện kết quả không?
+After a few Sprints, review: did clarification wait times drop, or did any rule lengthen prep without improving outcomes?
 
-### Bước 5: Chỉnh sửa bằng bằng chứng
+### Step 5: Adapt based on evidence
 
-Giữ quy tắc hữu ích, bỏ quy tắc hình thức, bổ sung điều kiện cho những rủi ro thực tế. Người điều phối có thể ghi rõ **tại sao nhóm đặt ra quy tắc** để thành viên mới hiểu mục đích và có thể chất vấn khi điều kiện thay đổi.
+Keep helpful rules, drop ceremonial ones, and add safeguards for real risks. Facilitators can briefly record **why a rule exists** so new members understand its intent and can challenge it when conditions change.
 
-## 7. Làm rõ Product Backlog Item mà không dựng “cửa khóa” cứng
+## 7. Clarifying Product Backlog Items without building rigid gates
 
-Một cách vận dụng là đặt câu hỏi khi chuyển PBI từ ý tưởng sang công việc chuẩn bị thực hiện:
+One approach is asking key questions as a PBI moves from idea toward execution:
 
 ~~~mermaid
 flowchart TD
-    A["Ý tưởng / nhu cầu trong Product Backlog"] --> B["Làm rõ giá trị và bối cảnh"]
-    B --> C{"Đủ minh bạch để Developers cân nhắc hoàn thành?"}
-    C -->|"Có"| D["Cân nhắc chọn khi lập kế hoạch phù hợp"]
-    C -->|"Còn điều quan trọng chưa rõ"| E["Trao đổi, chia nhỏ, giải quyết phụ thuộc hoặc khám phá"]
+    A["Idea / need in Product Backlog"] --> B["Clarify value and context"]
+    B --> C{"Transparent enough for Developers to consider finishing?"}
+    C -->|"Yes"| D["Consider selecting at appropriate planning"]
+    C -->|"Key points unclear"| E["Discuss, split, resolve dependencies, or discover"]
     E --> B
-    D --> F["Triển khai, tiếp tục làm rõ và kiểm thử"]
-    F --> G{"Đáp ứng tiêu chí liên quan và DoD?"}
-    G -->|"Chưa"| F
-    G -->|"Có"| H["Increment hoàn tất; kiểm tra giá trị"]
+    D --> F["Implement, keep clarifying, and test"]
+    F --> G{"Meets relevant criteria and DoD?"}
+    G -->|"Not yet"| F
+    G -->|"Yes"| H["Increment complete; inspect value"]
 ~~~
 
-Sơ đồ này **minh họa quá trình tư duy**, không phải workflow bắt buộc của Scrum. Trong Sprint Planning, Scrum Team cần trao đổi Sprint Goal, giá trị và khả năng giao hàng; Developers chọn PBI cho Sprint. Trong Kanban, nhóm có thể có chính sách rõ ràng về thời điểm kéo hạng mục mới mà không dùng Sprint.
+This diagram **illustrates thinking**, not a mandatory Scrum workflow. At Sprint Planning, the Scrum Team discusses the Sprint Goal, value, and delivery capability; Developers select PBIs for the Sprint. In Kanban, teams may set explicit pull policies without Sprints.
 
-### Khi nào có thể tiến hành dù còn điều chưa rõ?
+### When can work proceed despite unknowns?
 
-Có thể hợp lý khi:
+Reasonable when:
 
-- Chưa biết cách hiển thị bộ lọc tối ưu, nhưng có thể làm một phiên bản nhỏ và thử với người dùng.
-- Cần đo xem một khả năng có đáng xây tiếp không; công việc hiện tại là **thử nghiệm hoặc khám phá**, có mục tiêu học hỏi và giới hạn rõ.
-- Một tình huống biên ít rủi ro có thể được làm rõ trong lúc triển khai bởi người có thẩm quyền đang sẵn sàng trao đổi.
+- Optimal filter layout is unknown, yet a small version can be built and tested with users.
+- The team needs to test whether a capability is worth expanding; the current work is an **experiment or discovery** with clear learning goals and limits.
+- A low-risk edge case can be resolved mid-build by an accessible decision-maker.
 
-Nên tránh cam kết một hạng mục như thể có thể Done khi:
+Avoid committing to an item as finishable when:
 
-- Phụ thuộc bên ngoài chưa có phương án xử lý và ảnh hưởng trực tiếp tới luồng chính.
-- Chưa có quy tắc quyền truy cập hoặc bảo mật thiết yếu.
-- Mục tiêu sản phẩm chưa rõ đến mức không biết kết quả nào có giá trị.
-- Phạm vi lớn hơn nhiều so với năng lực và thời gian có thể dành cho Sprint.
+- An external dependency has no workaround and directly affects the main flow.
+- Essential access-control or security rules are missing.
+- The product goal is so vague nobody knows what outcome counts as valuable.
+- Scope far exceeds capacity and time available in the Sprint.
 
-Quyết định phụ thuộc **mức bất định, mức rủi ro và khả năng học trong chu kỳ**, không phụ thuộc việc biểu mẫu có đủ dấu tích xanh hay chưa.
+Decisions depend on **uncertainty, risk, and ability to learn within the cycle**, not whether a form has all green checkmarks.
 
-## 8. Ví dụ xuyên suốt: lựa chọn công việc cho nền tảng học trực tuyến
+## 8. End-to-end example: selecting work for an online learning platform
 
-Giả sử nhóm có Product Goal: **giúp người mới học lập trình lựa chọn và bắt đầu khóa học phù hợp với ít trở ngại hơn**.
+Suppose a team has the Product Goal: **help coding beginners choose and start fitting courses with less friction**.
 
-Product Backlog hiện có các hạng mục giả định:
+The Product Backlog holds hypothetical items:
 
-| PBI | Nhu cầu | Hiện trạng hiểu biết | Rủi ro/điều cần trao đổi |
+| PBI | Need | Current Understanding | Risks / Topics to Discuss |
 | --- | --- | --- | --- |
-| **A — Hiển thị trình độ khóa học** | Người mới nhận ra khóa phù hợp | Biết nguồn dữ liệu và luồng hiển thị chính | Cần thống nhất cách xử lý khóa thiếu thông tin |
-| **B — Đăng ký và thanh toán** | Người học mua được khóa trả phí | Luồng chính đã được mô tả | Chưa có môi trường thanh toán thử nghiệm; hoàn tiền chưa rõ |
-| **C — Lưu khóa yêu thích** | Người học quay lại khóa đang cân nhắc | Có user story và ví dụ lưu/xóa cơ bản | Cần xác định dữ liệu có đồng bộ đa thiết bị không |
-| **D — Gợi ý khóa bằng AI** | Người học nhận đề xuất phù hợp | Chưa biết nhóm người dùng cần và cách đánh giá | Nhiều giả thuyết; phù hợp nghiên cứu trước khi đầu tư lớn |
+| **A — Display course difficulty** | Beginners spot suitable courses | Data source and main display flow known | Need agreement on courses missing level data |
+| **B — Registration and payment** | Learners buy paid courses | Main flow described | No payment sandbox access yet; refund rules unclear |
+| **C — Save favorite courses** | Learners return to courses under consideration | User story and basic save/remove examples exist | Confirm whether data syncs across devices |
+| **D — AI course recommendations** | Learners receive tailored suggestions | Unclear which users need it and how to evaluate | Heavy assumptions; warrants research before big build |
 
-### 8.1. Vận dụng tiêu chí sẵn sàng do nhóm thống nhất
+### 8.1. Applying team-agreed readiness criteria
 
-Nhóm có thể chọn:
+The team might choose:
 
-- **A:** Cùng làm rõ quy tắc cho dữ liệu thiếu rồi chia phần tăng dần nhỏ; nếu Developers đánh giá khả thi, có thể cân nhắc đưa vào Sprint.
-- **B:** Không tự đánh dấu “ready” chỉ vì câu user story đã đẹp. Cần giải quyết môi trường thử nghiệm, quyền hạn và quy tắc quan trọng, hoặc chia thành một PBI khám phá tích hợp thanh toán có mục tiêu rõ trước.
-- **C:** Nếu đồng bộ đa thiết bị là giá trị cốt lõi, cần xác nhận phạm vi; nếu chưa cần, thỏa thuận một lát cắt nhỏ có thể dùng được và ghi rõ điều để sau.
-- **D:** Không bắt buộc phải viết đặc tả AI đầy đủ trước khi học. Có thể ưu tiên thử bản mẫu khuyến nghị thủ công và quan sát nhu cầu trước khi đầu tư hạ tầng.
+- **A:** Jointly clarify rules for missing data, split a small increment; if Developers judge it feasible, consider pulling into the Sprint.
+- **B:** Do not mark “ready” merely because the user story sounds nice. Resolve sandbox access, permissions, and key rules—or carve out a focused payment-integration discovery PBI first.
+- **C:** If cross-device sync is core value, confirm scope; if not yet needed, agree on a usable small slice and document deferrals clearly.
+- **D:** No need for a full AI spec before learning. Prioritize testing manual recommendations and observing demand before investing in infrastructure.
 
-Như vậy, **mức sẵn sàng là thông tin cho quyết định ưu tiên và lập kế hoạch**; nó không thay thế đánh giá giá trị, chi phí, rủi ro và khả năng nhận phản hồi.
+Thus, **readiness informs prioritization and planning decisions**; it never replaces evaluating value, cost, risk, and feedback potential.
 
-### 8.2. Minh họa một user story sau Conversation
+### 8.2. Illustrating a user story after Conversation
 
 **Card:**
 
-> **Là** người học mới, **tôi muốn** thấy trình độ và điều kiện tiên quyết của khóa học ngay ở danh sách kết quả, **để** nhận biết khóa nào phù hợp trước khi mở chi tiết.
+> **As a** new learner, **I want** to see course difficulty and prerequisites right in search results, **so that** I can spot fitting courses before opening detail pages.
 
-**Các câu hỏi cần trao đổi:**
+**Questions to discuss:**
 
-- “Cơ bản” và “Nâng cao” do ai định nghĩa?
-- Nếu khóa chưa có dữ liệu trình độ, hiển thị thế nào để tránh gây hiểu lầm?
-- Người dùng điện thoại hoặc sử dụng bàn phím có đọc được thông tin?
-- Chỉ hiển thị nhãn đã đủ, hay cần tóm tắt điều kiện tiên quyết?
-- Nguồn dữ liệu có đảm bảo nhất quán giữa danh sách và trang chi tiết?
+- Who defines “Beginner” and “Advanced”?
+- If a course lacks difficulty metadata, how should it display without misleading users?
+- Can mobile and keyboard users read the information easily?
+- Is a badge sufficient, or is a prerequisite summary needed?
+- Does the data source stay consistent between search cards and detail pages?
 
-**Ví dụ tiêu chí chấp nhận sau khi trao đổi:**
+**Illustrative acceptance criteria after conversation:**
 
 ~~~gherkin
-Tính năng: Hiển thị thông tin trình độ khóa học
+Feature: Display course difficulty information
 
-  Tình huống: Khóa có dữ liệu trình độ
-    Cho trước khóa "Java nhập môn" được xác nhận thuộc mức "Cơ bản"
-    Khi người học xem thẻ kết quả của khóa "Java nhập môn"
-    Thì thẻ hiển thị nhãn trình độ "Cơ bản"
-    Và thông tin này nhất quán với trang chi tiết của khóa
+  Scenario: Course has difficulty metadata
+    Given the course "Intro to Java" is confirmed as "Beginner"
+    When a learner views the search result card for "Intro to Java"
+    Then the card displays the "Beginner" level badge
+    And this matches the course detail page
 
-  Tình huống: Khóa chưa có dữ liệu trình độ
-    Cho trước khóa "Java thực hành" chưa được xác định trình độ
-    Khi người học xem thẻ kết quả của khóa "Java thực hành"
-    Thì giao diện không tự gán mức "Cơ bản" hoặc "Nâng cao"
-    Và hiển thị trạng thái thông tin theo quy tắc đã thống nhất
+  Scenario: Course lacks difficulty metadata
+    Given the course "Practical Java" has no assigned difficulty level
+    When a learner views the search result card for "Practical Java"
+    Then the UI does not guess "Beginner" or "Advanced"
+    And displays the informational state per agreed rules
 ~~~
 
-**DoR tùy chọn** có thể giúp cả nhóm xác nhận rằng nguồn dữ liệu, người quyết định nhãn và luồng chính đã rõ. Nhưng việc hiển thị đúng, tích hợp, kiểm thử và đáp ứng tiêu chuẩn chất lượng vẫn thuộc **việc hoàn tất**, được đánh giá qua acceptance criteria và DoD.
+An **optional DoR** helps the team confirm the data source, label owner, and main flow are clear. Yet accurate rendering, integration, testing, and quality standards still belong to **finishing work**, evaluated via acceptance criteria and DoD.
 
-### 8.3. Tránh biến DoR thành phương tiện ép nhận việc
+### 8.3. Avoid turning DoR into a weapon to force commitments
 
-Giả sử Product Owner gắn nhãn “Ready” cho PBI B vì đã có mockup và ước lượng. Developers vẫn nhận thấy môi trường thanh toán chưa sẵn sàng, khiến không thể kiểm thử hành vi quan trọng. Khi đó:
+Suppose the Product Owner marks PBI B “Ready” because mockups and estimates exist. Developers still see the payment sandbox is unavailable, blocking verification of critical behavior. In that case:
 
-1. Developers nêu rõ trở ngại và tác động tới Sprint Goal, Increment, DoD.
-2. Product Owner cùng nhóm trao đổi ưu tiên, phương án chia nhỏ hoặc xử lý phụ thuộc.
-3. Nhóm có thể chọn một PBI khám phá giao thức thanh toán hoặc ưu tiên PBI khác có giá trị, nếu phù hợp.
-4. Nhãn “Ready” được cập nhật để phản ánh thực tế; không dùng nó làm lý do ép Developers cam kết khả năng chưa có.
+1. Developers surface the impediment and impact on Sprint Goal, Increment, and DoD.
+2. Product Owner and team discuss priority, slicing options, or dependency resolution.
+3. The team might pull a payment-protocol discovery PBI or another valuable PBI instead.
+4. The “Ready” tag is updated to reflect reality rather than forcing Developers to commit to unachievable capacity.
 
-Việc này không làm Scrum “kém kỷ luật”. Ngược lại, nó giúp **dự báo dựa trên năng lực và rủi ro thực**, giữ mục tiêu và chất lượng minh bạch.
+This does not make Scrum “undisciplined.” On the contrary, it enables **forecasts grounded in real capacity and risk**, keeping goals and quality transparent.
 
-## 9. Ai có quyền quyết định và ai nên tham gia?
+## 9. Who holds decision authority and who participates?
 
-Vấn đề “ready” thường trở nên căng thẳng khi các bên không hiểu quyền quyết định.
+“Ready” debates often turn tense when decision rights are murky.
 
-| Câu hỏi | Trách nhiệm và cách cộng tác phù hợp |
+| Question | Appropriate Accountability and Collaboration |
 | --- | --- |
-| Ai quyết định thứ tự Product Backlog? | **Product Owner** chịu trách nhiệm quản lý hiệu quả và sắp xếp Product Backlog trong Scrum; có thể nhận góp ý và ủy quyền công việc nhưng vẫn chịu trách nhiệm cuối cùng |
-| Ai xác định PBI nào có thể hoàn tất trong Sprint? | **Developers** lựa chọn PBI trong Sprint Planning thông qua trao đổi với Product Owner và dựa trên năng lực, hiểu biết, DoD |
-| Ai làm rõ nghiệp vụ? | Product Owner cùng người có hiểu biết và thẩm quyền phù hợp; Developers cần chủ động đặt câu hỏi và tham gia xác nhận ví dụ |
-| Ai xác định cách triển khai kỹ thuật? | Developers tự quản cách tạo Increment, phối hợp với các vai trò liên quan theo tiêu chuẩn tổ chức |
-| Ai hỗ trợ cải tiến cách làm và loại bỏ trở ngại Scrum? | Scrum Master phục vụ hiệu quả Scrum Team và tổ chức, hỗ trợ kiểm tra và thích ứng |
-| Ai phê duyệt yêu cầu ngoài thẩm quyền nhóm? | Theo quy trình của tổ chức, hợp đồng và yêu cầu pháp lý; không tự suy từ nhãn DoR hoặc trách nhiệm Product Owner |
+| Who decides Product Backlog order? | **Product Owner** is accountable for effective Product Backlog management and ordering in Scrum; may gather input and delegate work while keeping final accountability |
+| Who decides which PBIs can finish in a Sprint? | **Developers** select PBIs in Sprint Planning in discussion with the Product Owner based on capacity, understanding, and DoD |
+| Who clarifies business rules? | Product Owner alongside knowledgeable, authorized peers; Developers proactively ask questions and verify examples |
+| Who decides technical implementation? | Developers self-manage how to build the Increment, collaborating with relevant specialists per organizational standards |
+| Who helps improve practices and remove Scrum impediments? | Scrum Master serves Scrum Team and organizational effectiveness, supporting inspection and adaptation |
+| Who approves requirements beyond team authority? | Follows organizational, contractual, and legal processes; never inferred from a DoR tag or Product Owner role |
 
-**Không nên tạo vai trò “người cấp phép Ready” có quyền phủ quyết mọi việc** nếu nhóm chưa có lý do rõ và cách kiểm soát tác động của cơ chế đó. Trong môi trường có yêu cầu an toàn hoặc tuân thủ, phê duyệt độc lập có thể thực sự cần thiết; khi đó hãy diễn đạt đúng nguồn ràng buộc thay vì gán nó thành quy định của Scrum.
+**Avoid creating a “Ready gatekeeper” role with veto power over everything** unless clear rationale and impact controls exist. In regulated or safety-critical settings, independent sign-offs may truly be mandatory; state the true constraint source instead of attributing it to Scrum rules.
 
-## 10. Tiêu chí sẵn sàng trong Scrum, Kanban và XP
+## 10. Readiness criteria across Scrum, Kanban, and XP
 
 ### Scrum
 
-Trong Scrum, Product Backlog và refinement giúp chuẩn bị cho Sprint Planning. Một working agreement về mức minh bạch của PBI có thể hỗ trợ Developers dự báo khả năng Done và tạo Sprint Goal. **Scrum không yêu cầu DoR chính thức**; nhóm cũng không được dùng DoR tùy chọn để thay cho Product Goal, Sprint Goal hoặc Definition of Done.
+In Scrum, the Product Backlog and refinement prepare for Sprint Planning. A working agreement on PBI transparency helps Developers forecast Done capability and craft a Sprint Goal. **Scrum prescribes no formal DoR**; teams must never let an optional DoR substitute for the Product Goal, Sprint Goal, or Definition of Done.
 
 ### Kanban
 
-Kanban thường khuyến khích nhóm **trực quan hóa công việc và làm rõ chính sách luồng**. Một chính sách cho cột “Ready to pull” có thể quy định loại công việc, thông tin tối thiểu, cách ưu tiên và điều kiện kéo việc. Chính sách này giúp dòng công việc được vận hành nhất quán, nhưng **không phải mẫu DoR giống hệt cho mọi hệ thống Kanban**.
+Kanban encourages teams to **visualize work and make workflow policies explicit**. A “Ready to pull” column policy may specify work types, minimal info, ordering rules, and pull conditions. Such policies keep flow consistent, yet **there is no single identical DoR template across all Kanban systems**.
 
-Ví dụ, nhóm hỗ trợ vận hành có thể cho phép kéo ngay sự cố nghiêm trọng theo chính sách khẩn cấp, trong khi yêu cầu phát triển thông thường cần được làm rõ và xếp thứ tự trước. Nếu “Ready” trở thành một hàng đợi chờ phê duyệt quá lâu, nhóm nên xem lại chính sách bằng cycle time, work item age và công việc bị chặn.
+For example, an operations team may allow pulling severe incidents immediately via an expedite policy, while normal feature requests require clarification and ordering first. If “Ready” turns into a bloated waiting queue, inspect the policy using cycle time, work item age, and blocked work.
 
 ### Extreme Programming (XP)
 
-XP nhấn mạnh user story, trao đổi thường xuyên với đại diện khách hàng, kiểm thử, tích hợp liên tục, thiết kế có thể thay đổi và giao các phần nhỏ. Một nhóm XP có thể thống nhất rằng story nên đủ nhỏ, có ví dụ chấp nhận rõ và khách hàng có thể giải đáp trong quá trình làm.
+XP stresses user stories, frequent customer conversation, testing, continuous integration, evolutionary design, and small releases. An XP team might agree that stories should be small, hold clear acceptance examples, and have customer access during work.
 
-Điểm nhấn là **conversation và feedback**, không phải hoàn tất một bản đặc tả bất biến trước khi lập trình. Thực hành kỹ thuật như TDD, CI hay refactoring hỗ trợ nhóm xử lý thay đổi khi học thêm.
+The emphasis sits on **conversation and feedback**, not freezing a full specification before coding. Engineering practices like TDD, CI, and refactoring help teams adapt smoothly as learning unfolds.
 
-| Vấn đề | Scrum | Kanban | XP |
+| Aspect | Scrum | Kanban | XP |
 | --- | --- | --- | --- |
-| Chọn/lấy việc | Sprint Planning và Product Backlog được sắp thứ tự | Chính sách kéo việc và quản lý dòng chảy | Câu chuyện giá trị nhỏ, trao đổi với khách hàng, lựa chọn phù hợp |
-| Tiêu chí “sẵn sàng” | DoR là thỏa thuận tùy chọn | Có thể là chính sách rõ ràng của luồng | Có thể là quy ước story đủ hiểu và kiểm chứng |
-| Chuẩn hoàn tất | Definition of Done là commitment của Increment | Chính sách hoàn tất/tiêu chuẩn chất lượng theo hệ thống | Kiểm thử chấp nhận và thực hành kỹ thuật chất lượng |
-| Phản hồi | Sprint Review và các trao đổi thường xuyên | Phản hồi và cải tiến luồng liên tục | Phát hành nhỏ, kiểm thử và phản hồi nhanh |
+| Selecting / pulling work | Sprint Planning and ordered Product Backlog | Pull policies and flow management | Small valuable stories, customer conversation, appropriate selection |
+| “Readiness” criteria | DoR is an optional agreement | Can be an explicit flow policy | Can be conventions for understood, testable stories |
+| Completion standard | Definition of Done is an Increment commitment | System completion policies / quality standards | Acceptance testing and quality engineering practices |
+| Feedback | Sprint Review and ongoing conversations | Continuous flow feedback and improvement | Small releases, tests, and rapid feedback |
 
-Đừng đánh đồng các cách tiếp cận này thành một bộ quy định bắt buộc duy nhất; nhóm có thể lựa chọn và phối hợp thực hành phù hợp, nhưng cần nói rõ mình đang áp dụng framework nào.
+Never mash these approaches into one rigid universal rulebook; teams can select and blend practices intentionally while staying honest about which framework they claim to use.
 
-## 11. Đo xem thỏa thuận sẵn sàng có giúp ích không
+## 11. Measuring whether readiness agreements actually help
 
-Thêm checklist không đồng nghĩa với cải thiện. Nhóm nên kiểm tra **tác động của thỏa thuận** sau một khoảng thời gian.
+Adding a checklist does not equal improvement. Teams should check the **agreement's impact** over time.
 
-| Tín hiệu | Cách đọc | Cảnh báo khi diễn giải |
+| Signal | How to Read It | Caution When Interpreting |
 | --- | --- | --- |
-| **Số PBI bị chặn vì thiếu quyết định nghiệp vụ** | Có giảm việc phải chờ khi đã bắt đầu không? | Cần phân biệt thiếu thông tin và thay đổi nhu cầu hợp lý |
-| **Thời gian từ lúc đề xuất đến lúc bắt đầu thực hiện** | DoR có tạo hàng đợi chuẩn bị kéo dài không? | Tăng thời gian có thể do ưu tiên thấp, không chỉ do checklist |
-| **Cycle time** | Hạng mục đã bắt đầu được hoàn tất nhanh và ổn định hơn không? | So sánh cùng loại, độ lớn hạng mục và định nghĩa luồng |
-| **Số lần làm lại do hiểu sai** | Conversation và ví dụ chấp nhận có hữu ích không? | Phân biệt làm lại do hiểu sai với điều chỉnh vì phản hồi mới |
-| **Tỷ lệ hạng mục đạt DoD** | Nhóm có giao phần sản phẩm hoàn chỉnh đúng chuẩn hơn không? | Không sử dụng để ép tăng sản lượng bằng cách hạ DoD |
-| **Thời gian chờ phê duyệt/giải đáp** | Có người hoặc bước quy trình nào là nút nghẽn? | Không tự quy trách nhiệm cho cá nhân nếu quyền hạn thiếu rõ |
-| **Phản hồi người dùng** | Hạng mục giao có tạo giá trị dự kiến không? | Hoàn tất theo checklist không chứng minh outcome |
+| **PBIs blocked waiting on business decisions** | Did mid-work waiting drop after starting? | Separate missing info from legitimate changing needs |
+| **Time from proposal to starting work** | Is DoR creating a slow prep queue? | Longer waits can stem from low priority, not just checklists |
+| **Cycle time** | Do started items finish faster and more predictably? | Compare items of similar type, size, and flow definitions |
+| **Rework from misunderstandings** | Are conversations and acceptance examples working? | Distinguish misunderstanding rework from fresh-feedback adjustments |
+| **Rate of items meeting DoD** | Is the team delivering complete product parts more reliably? | Never game output by lowering DoD |
+| **Wait time for approvals / answers** | Is a person or step acting as a bottleneck? | Avoid blaming individuals when authority is unclear |
+| **User feedback** | Do delivered items create expected value? | Checking off readiness does not prove outcomes |
 
-**Một thỏa thuận tốt có thể bị bỏ hoặc sửa** khi tác dụng phụ lớn hơn lợi ích. Ví dụ, nếu “phải có wireframe được ký duyệt” khiến mọi story chờ ba tuần dù câu hỏi chủ yếu về dữ liệu, nhóm nên trao đổi bỏ điều kiện chung hoặc giới hạn nó cho những loại giao diện có rủi ro cụ thể.
+**A good agreement can be dropped or modified** once side effects outweigh benefits. If “signed wireframes required” stalls every story for three weeks even when questions are purely data-related, discuss removing the blanket rule or scoping it strictly to high-risk UI work.
 
-Không nên biến “tỷ lệ story Ready” thành mục tiêu cá nhân hay áp dụng máy móc quy tắc “tất cả story phải Ready hai Sprint trước”. Điều đó dễ khuyến khích đánh dấu theo hình thức mà không cải thiện hiểu biết thực tế.
+Do not turn “% of Ready stories” into an individual target or enforce rigid rules like “every story must be Ready two Sprints ahead.” That encourages rubber-stamping without improving real understanding.
 
-## 12. Những ngộ nhận phổ biến
+## 12. Common misconceptions
 
-**Ngộ nhận 1: “Scrum bắt buộc có Definition of Ready.”** Scrum có Definition of Done là commitment của Increment; DoR là thực hành tùy chọn được nhiều nhóm sử dụng.
+**Misconception 1: “Scrum requires a Definition of Ready.”** Scrum defines Definition of Done as the commitment for the Increment; DoR is an optional practice used by many teams.
 
-**Ngộ nhận 2: “Không được bắt đầu bất cứ việc gì khi chưa đủ 100% acceptance criteria.”** Tùy rủi ro, nhóm có thể làm rõ dần khi triển khai. Một PBI chưa rõ mục tiêu hoặc có phụ thuộc chặn DoD cần được xử lý, nhưng không cần biết trước mọi chi tiết của mọi tác vụ.
+**Misconception 2: “Never start anything without 100% of acceptance criteria.”** Depending on risk, teams can clarify progressively while building. An unclear goal or DoD-blocking dependency needs resolution, yet every tiny detail need not be known upfront.
 
-**Ngộ nhận 3: “Story có story point thì đã Ready.”** Điểm ước lượng không chứng minh nhu cầu, quyền truy cập, phụ thuộc hoặc tiêu chí kiểm chứng đã được hiểu.
+**Misconception 3: “If a story has story points, it is Ready.”** An estimate does not prove user need, access rights, dependencies, or verification criteria are understood.
 
-**Ngộ nhận 4: “Càng nhiều tiêu chí Ready thì chất lượng càng cao.”** Checklist dài có thể tăng chờ đợi, tạo chuyển giao và khiến nhóm ưu tiên thủ tục hơn kết quả. Chỉ giữ những câu hỏi giải quyết rủi ro thực.
+**Misconception 4: “More Ready criteria mean higher quality.”** Long checklists increase wait times, handoffs, and procedural focus over outcomes. Keep only questions addressing real risks.
 
-**Ngộ nhận 5: “Product Owner đã đóng dấu Ready thì Developers phải nhận.”** Trong Scrum, Developers lựa chọn PBI cho Sprint khi lập kế hoạch, trao đổi với Product Owner về giá trị và khả năng Done.
+**Misconception 5: “Once the Product Owner stamps Ready, Developers must take it.”** In Scrum, Developers select PBIs for a Sprint during planning, discussing value and Done feasibility with the Product Owner.
 
-**Ngộ nhận 6: “Ready đồng nghĩa Done.”** Ready nói về khả năng bắt đầu có trách nhiệm; Done nói về chất lượng của phần sản phẩm đã hoàn tất. Acceptance criteria kiểm tra hành vi đặc thù của story.
+**Misconception 6: “Ready equals Done.”** Ready concerns responsible starting; Done concerns quality of completed product parts. Acceptance criteria test item-specific behavior.
 
-**Ngộ nhận 7: “Có DoR thì không cần trao đổi trong Sprint.”** Điều chưa biết vẫn xuất hiện khi làm việc. Agile đề cao phản hồi và cộng tác liên tục, không phải ký đóng băng một bộ yêu cầu từ đầu.
+**Misconception 7: “With DoR, no discussion is needed during the Sprint.”** Unknowns still emerge during work. Agile values continuous feedback and collaboration, not freezing requirements upfront.
 
-**Ngộ nhận 8: “Mọi quy định tổ chức đều là quy định Scrum.”** Bảo mật, tuân thủ và hợp đồng có thể bắt buộc theo nguồn riêng, cần thực hiện đúng nhưng phải được phân loại đúng.
+**Misconception 8: “Every company rule is a Scrum rule.”** Security, compliance, and contracts can be mandatory from their own sources; honor them while classifying their origin accurately.
 
-**Ngộ nhận 9: “Bỏ DoR là bỏ kỷ luật.”** Nhóm không dùng thuật ngữ DoR vẫn có thể làm rõ backlog, đánh giá rủi ro, tạo Sprint Goal và đạt DoD một cách kỷ luật.
+**Misconception 9: “Dropping DoR means dropping discipline.”** Teams not using the term DoR can still refine backlogs, assess risks, craft Sprint Goals, and achieve DoD rigorously.
 
-**Ngộ nhận 10: “Cần dùng cùng checklist cho tính năng, sự cố và nghiên cứu.”** Các loại công việc có mục tiêu, rủi ro và cách kiểm chứng khác nhau. Có thể chọn chính sách riêng phù hợp với từng loại.
+**Misconception 10: “Use the same checklist for features, incidents, and research.”** Work types differ in purpose, risk, and verification. Tailor policies appropriately to each work type.
 
-## 13. Bài tập tình huống: “Ready gate” đang chặn backlog
+## 13. Case exercise: a “Ready gate” blocking the backlog
 
-Một Scrum Team phát triển nền tảng thanh toán học phí có working agreement như sau:
+A Scrum Team building a tuition-payment platform has this working agreement:
 
-> “Mọi PBI phải có story point, bản thiết kế UI đã ký, đầy đủ acceptance criteria và chữ ký của hai bộ phận thì mới được đưa vào Sprint.”
+> “Every PBI must have story points, a signed UI design, complete acceptance criteria, and two department sign-offs before entering a Sprint.”
 
-Trong tuần này có ba hạng mục:
+This week brings three items:
 
-1. **A — Sửa lỗi hiển thị số tiền:** Một lỗi rõ ràng khiến người dùng hiểu nhầm phí; có thể mô tả ví dụ sai/đúng, ít phụ thuộc, nhưng không có thiết kế UI ký mới.
-2. **B — Tích hợp thanh toán mới:** Có đủ user story, mockup và story point, nhưng chưa cấp quyền vào môi trường thử nghiệm và chưa quyết định quy tắc hoàn tiền.
-3. **C — Tìm hiểu nguyên nhân đăng ký bỏ dở:** Chưa biết giải pháp, cần phân tích dữ liệu và quan sát người dùng trước khi tạo story chức năng.
+1. **A — Fix tuition amount display bug:** A clear defect causing users to misread fees; easy wrong/right examples, few dependencies, yet no newly signed UI design.
+2. **B — New payment gateway integration:** Has a user story, mockup, and story points, yet lacks sandbox access and decided refund rules.
+3. **C — Investigate checkout drop-off causes:** Solution unknown; needs data analysis and user observation before writing feature stories.
 
-### Câu hỏi
+### Questions
 
-1. Trong working agreement trên, điều gì **không phải yêu cầu bắt buộc của Scrum**?
-2. Vì sao chỉ dựa vào số dấu tích “Ready” có thể khiến nhóm chọn B thay vì A hoặc C?
-3. Developers và Product Owner cần trao đổi gì tại Sprint Planning để hướng tới Sprint Goal?
-4. Đề xuất một bộ **tối đa năm câu hỏi sẵn sàng**, đủ linh hoạt cho A, B và C.
-5. Làm sao kiểm chứng thỏa thuận mới có cải thiện dòng công việc mà vẫn duy trì chất lượng?
+1. Which parts of the working agreement above are **not mandatory Scrum rules**?
+2. Why might counting “Ready” checkmarks push the team to pick B over A or C?
+3. What should Developers and the Product Owner discuss at Sprint Planning toward a Sprint Goal?
+4. Propose a set of **up to five readiness questions** flexible enough for A, B, and C.
+5. How would you verify whether the new agreement improves workflow while keeping quality intact?
 
-### Gợi ý lời giải
+### Suggested answers
 
-**Câu 1:** Các yêu cầu về story point, chữ ký UI, đủ toàn bộ acceptance criteria và hai chữ ký trong *mọi trường hợp* không phải các điều kiện DoR bắt buộc được Scrum quy định. Nhưng nếu một yêu cầu ký duyệt đến từ quy định pháp lý hoặc tiêu chuẩn tổ chức áp dụng cho hạng mục cụ thể, nhóm vẫn phải tuân thủ nguồn ràng buộc đó.
+**Question 1:** Requiring story points, UI sign-offs, exhaustive acceptance criteria, and two department signatures in *all cases* are not Scrum-mandated DoR conditions. However, if a specific sign-off stems from legal or organizational standards for a particular item, the team still honors that constraint.
 
-**Câu 2:** B trông “đủ giấy tờ” nhưng có phụ thuộc có thể khiến nó không đạt DoD trong Sprint. A có thể mang giá trị và mức khẩn cao nhưng bị chặn bởi mẫu ký duyệt không phù hợp. C cần khám phá vì chưa thể dự đoán giải pháp; yêu cầu mockup đầy đủ cho C là không hợp lý. Cần ưu tiên dựa trên giá trị, rủi ro, khả năng hoàn tất và mục tiêu học hỏi, không phải vẻ hoàn chỉnh của biểu mẫu.
+**Question 2:** B looks “fully documented” yet hides dependencies that could prevent reaching DoD in the Sprint. A may carry high value and urgency yet gets blocked by an ill-fitting sign-off form. C requires discovery because the solution cannot yet be predicted; demanding full UI mockups for C makes no sense. Prioritize by value, risk, finishability, and learning goals—not form completeness.
 
-**Câu 3:** Product Owner trao đổi giá trị và thứ tự PBI; Developers đánh giá năng lực, phụ thuộc và khả năng Done, rồi cùng Scrum Team hình thành Sprint Goal. Nhóm có thể xem A là sửa lỗi ưu tiên, B là hạng mục cần gỡ phụ thuộc hoặc chia nhỏ, C là hoạt động khám phá với đầu ra học hỏi rõ nếu phù hợp Sprint Goal.
+**Question 3:** The Product Owner discusses value and PBI order; Developers assess capacity, dependencies, and Done feasibility, then the Scrum Team crafts a Sprint Goal. The team might treat A as a priority fix, B as an item needing dependency resolution or splitting, and C as discovery with explicit learning outputs if aligned with the Sprint Goal.
 
-**Câu 4:** Bộ câu hỏi gợi ý:
+**Question 4:** Suggested questions:
 
-- Mục tiêu của PBI là **tạo giá trị, khắc phục rủi ro hay học được điều gì**?
-- Kết quả có thể **quan sát hoặc kiểm chứng** là gì?
-- Công việc đã được chia đủ nhỏ để **cân nhắc hoàn thành** trong chu kỳ này chưa?
-- Có phụ thuộc, quyền truy cập hoặc quy định nào có thể **chặn việc đạt DoD/kết quả nghiên cứu** không?
-- Khi có câu hỏi quan trọng, **ai giúp giải đáp hoặc quyết định** và khi nào?
+- Is the PBI's goal to **create value, mitigate risk, or learn something specific**?
+- What is the **observable or verifiable result**?
+- Is the work split small enough to **consider finishing** this cycle?
+- Are there dependencies, permissions, or rules that could **block DoD or research outputs**?
+- When key questions arise, **who helps answer or decide**, and by when?
 
-**Câu 5:** Thử thỏa thuận trong một vài Sprint, theo dõi việc bị chặn do thiếu thông tin, thời gian chờ phê duyệt, tỷ lệ đạt DoD, lỗi sau phát hành và phản hồi thành viên; sau đó giữ, sửa hoặc bỏ những điều kiện không có ích. Không hạ chuẩn bảo mật hoặc Definition of Done để có vẻ “giao nhanh hơn”.
+**Question 5:** Trial the agreement for a few Sprints, tracking blocks from missing info, approval wait times, DoD completion rates, post-release bugs, and team feedback; then keep, revise, or drop unhelpful conditions. Never lower security standards or Definition of Done just to look “faster.”
 
-## 14. Mẫu thỏa thuận và hướng dẫn áp dụng
+## 14. Agreement template and usage guide
 
-Một nhóm có thể ghi quy ước đơn giản như sau:
+A team can record a lightweight convention like this:
 
-> **Mục đích:** Giúp Developers và Product Owner đánh giá PBI có đủ rõ và khả thi để trao đổi khi chọn công việc, giảm tình trạng bị chặn sau khi bắt đầu.  
-> **Phạm vi:** Hạng mục phát triển tính năng thông thường; sự cố khẩn, nghiên cứu và ràng buộc bắt buộc có chính sách phù hợp riêng.  
-> **Câu hỏi kiểm tra:** Giá trị/mục tiêu đã rõ? Có ví dụ hoặc kết quả kiểm chứng? Hạng mục có đủ nhỏ? Phụ thuộc quan trọng đã biết và có phương án? Người quyết định có thể tiếp cận?  
-> **Xử lý điều chưa rõ:** Ghi câu hỏi, mức rủi ro và phương án học hỏi; không bắt buộc mọi chi tiết được đóng băng.  
-> **Ra quyết định:** Product Owner quản lý thứ tự Product Backlog; Developers đánh giá khả năng hoàn tất và lựa chọn công việc trong Sprint Planning.  
-> **Không thay thế:** Definition of Done, yêu cầu pháp lý/tổ chức hoặc các thành phần thiết yếu của Scrum.  
-> **Xem lại:** Tại Sprint Retrospective sau vài lần áp dụng, dựa trên việc bị chặn, dòng công việc và chất lượng.
+> **Purpose:** Help Developers and Product Owner judge whether a PBI is clear and feasible enough to discuss for selection, reducing blocks after starting.  
+> **Scope:** Regular feature development; urgent incidents, research, and mandatory constraints follow tailored policies.  
+> **Screening questions:** Is value/goal clear? Are examples or verification outcomes defined? Is the item small enough? Are key dependencies known with a plan? Are decision-makers accessible?  
+> **Handling unknowns:** Record questions, risk level, and learning plans; freezing every detail is not required.  
+> **Decision rights:** Product Owner manages Product Backlog order; Developers assess finishability and select work in Sprint Planning.  
+> **Does not replace:** Definition of Done, legal/organizational rules, or essential Scrum elements.  
+> **Review:** At Sprint Retrospective after a few cycles, based on blockers, workflow, and quality.
 
-Đây là **mẫu tham khảo để cùng chỉnh sửa**, không phải quy định áp dụng cho mọi nhóm. Thỏa thuận có thể tồn tại dưới dạng câu hỏi trong backlog refinement, chính sách của bảng công việc hoặc ghi chú nhóm. Điều quan trọng là mọi người **biết tại sao thỏa thuận tồn tại và có thể cải tiến nó**.
+This is a **reference template to adapt together**, not a mandate for every team. Agreements can live as backlog refinement questions, board policies, or team notes. What matters is that everyone **knows why the agreement exists and can improve it**.
 
-### Danh sách kiểm tra khi nghe ai đó nói “Scrum bắt buộc phải...”
+### Checklist when someone says “Scrum requires...”
 
-1. **Nguồn nào quy định?** Scrum Guide, quy định tổ chức, hợp đồng hay một thói quen địa phương?
-2. **Đang nói đến điều gì?** Một accountability/event/artifact/commitment, một tiêu chí hành vi, hay công cụ hỗ trợ?
-3. **Nếu không làm, điều cốt lõi nào bị ảnh hưởng?** Scrum transparency, giá trị, khả năng giao Increment, tuân thủ hay chỉ thủ tục nội bộ?
-4. **Có cách nhẹ hơn để đạt cùng mục đích không?** Cuộc trao đổi ngắn, ví dụ kiểm chứng hoặc chính sách luồng thay cho thêm tầng phê duyệt?
-5. **Ai có quyền thay đổi?** Nhóm tự điều chỉnh được hay cần người có thẩm quyền tổ chức, pháp lý hoặc hợp đồng?
-6. **Đo tác dụng thế nào?** Giảm bị chặn, giao giá trị sớm hơn, ít lỗi hơn hoặc làm rõ quyết định tốt hơn?
+1. **Which source states it?** The Scrum Guide, organizational policy, contract, or local habit?
+2. **What kind of thing is it?** An accountability/event/artifact/commitment, a behavioral guideline, or a supporting tool?
+3. **If skipped, what core element suffers?** Scrum transparency, value, Increment delivery, compliance, or merely internal paperwork?
+4. **Is there a lighter way to reach the same end?** A quick conversation, verification example, or flow policy instead of extra approval layers?
+5. **Who has authority to change it?** Can the team adjust it, or does it require organizational, legal, or contractual authority?
+6. **How is effectiveness measured?** Fewer blockers, earlier value delivery, fewer bugs, or clearer decisions?
 
-**Ghi nhớ:** **Definition of Ready** và các tiêu chí “sẵn sàng” có thể giúp nhóm chuẩn bị Product Backlog Item tốt hơn, nhưng **không phải yêu cầu bắt buộc của Scrum**. **Definition of Done** là commitment chính thức của Increment; Product Goal và Sprint Goal cũng là các commitment của Scrum với mục đích khác nhau. Nhóm Agile hiệu quả biết phân biệt quy tắc của framework, thỏa thuận tự chọn và ràng buộc bên ngoài; từ đó sử dụng kỷ luật phù hợp để giao phần mềm có giá trị, nhận phản hồi sớm và cải tiến liên tục.
+**Remember:** **Definition of Ready** and “readiness” criteria can help teams prepare Product Backlog Items better, yet they **are not mandatory Scrum requirements**. **Definition of Done** is the formal Increment commitment; Product Goal and Sprint Goal are also Scrum commitments serving distinct roles. Effective Agile teams distinguish framework rules, self-chosen agreements, and external constraints—applying fitting discipline to deliver valuable software, gain early feedback, and continuously improve.

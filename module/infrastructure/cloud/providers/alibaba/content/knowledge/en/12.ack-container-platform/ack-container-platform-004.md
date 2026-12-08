@@ -1,37 +1,37 @@
-# Lựa chọn mạng container với Terway hoặc Flannel trên Alibaba Cloud ACK
+# Choosing Container Networking with Terway or Flannel on Alibaba Cloud ACK
 
-## 1. Bối cảnh và mục tiêu bài học
+## 1. Context and Learning Objectives
 
-Khi triển khai một hệ thống Java/Spring Boot từ ECS truyền thống sang **Container Service for Kubernetes (ACK)** của Alibaba Cloud, kiến trúc sư phải quyết định không chỉ số lượng node, CPU hay bộ nhớ mà cả **mô hình mạng cho Pod**. Quyết định này chi phối cách cấp địa chỉ IP, luồng đi qua VPC, khả năng áp dụng chính sách bảo mật, cân bằng tải, giới hạn mở rộng và việc tích hợp với RDS, OSS hoặc mạng on-premises.
+When migrating a Java/Spring Boot system from traditional ECS to Alibaba Cloud's **Container Service for Kubernetes (ACK)**, architects must decide not only node counts, CPU, and memory, but also the **Pod networking model**. This decision governs IP address allocation, VPC traffic flow, security policy enforcement, load balancing, scaling limits, and integration with RDS, OSS, or on-premises networks.
 
-ACK cung cấp hai lựa chọn Container Network Interface (**CNI**) phổ biến cho **ACK managed clusters**:
+ACK provides two common Container Network Interface (**CNI**) options for **ACK managed clusters**:
 
-- **Terway:** CNI do Alibaba Cloud phát triển, tích hợp **Elastic Network Interface (ENI)** của ECS và địa chỉ IP thuộc VPC cho Pod. Định hướng hiệu năng cao, khả năng quản lý IP và kiểm soát mạng chi tiết.
-- **Flannel:** CNI nguồn mở được ACK tích hợp theo mô hình **VPC routing** cho Pod CIDR riêng, thuận tiện với cluster nhỏ và nhu cầu kết nối đơn giản.
+- **Terway:** A CNI developed by Alibaba Cloud that integrates ECS **Elastic Network Interfaces (ENIs)** and VPC IP addresses for Pods. Built for high performance, IP management, and granular network control.
+- **Flannel:** An open-source CNI integrated by ACK using a **VPC routing** model for a separate Pod CIDR, convenient for small clusters and simple connectivity needs.
 
-**Quyết định quan trọng:** Trong ACK, **không thể đổi trực tiếp CNI plugin của một cluster sau khi tạo**. Muốn chuyển từ Flannel sang Terway hoặc ngược lại, thông thường cần tạo **cluster mới**, di chuyển workload và dữ liệu theo kế hoạch. Vì vậy, chọn CNI phải diễn ra **trước** khi triển khai môi trường production.
+**Critical decision:** In ACK, **you cannot directly switch a cluster's CNI plugin after creation**. Moving from Flannel to Terway or vice versa generally requires creating a **new cluster** and migrating workloads and data according to plan. Therefore, CNI selection must happen **before** deploying production.
 
-Bài học này nằm trong chương **Nền tảng container ACK** của module **CLOUD_PROVIDERS_ALIBABA**. Nó nối kiến thức VPC, vSwitch, ECS, RAM, OSS và database với bài toán vận hành container có tính sẵn sàng cao, giám sát và kiểm soát chi phí.
+This lesson sits in the **ACK Container Platform** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. It connects VPC, vSwitch, ECS, RAM, OSS, and database knowledge with operating highly available, observable, and cost-controlled container platforms.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **Pod network, Node network, Service CIDR, CNI, ENI và VPC route**.
-2. So sánh Terway và Flannel về IPAM, đường dữ liệu, bảo mật, khả năng mở rộng và tích hợp ALB.
-3. Phân biệt **Terway shared ENI**, **exclusive ENI**, **Trunk ENI** và **DataPath V2**.
-4. Xác định khi nào **Kubernetes NetworkPolicy** thực sự được thực thi.
-5. Quy hoạch VPC/vSwitch/CIDR đủ địa chỉ cho scale-out, không chồng lấn với hệ thống khác.
-6. Chọn CNI cho một ứng dụng Spring Boot kết nối RDS/OSS, kiểm tra connectivity và xử lý lỗi Pod không được cấp IP.
-7. Lập kế hoạch migration khi quyết định chọn plugin ban đầu không còn phù hợp.
+1. Explain **Pod network, Node network, Service CIDR, CNI, ENI, and VPC routes**.
+2. Compare Terway and Flannel across IPAM, data path, security, scalability, and ALB integration.
+3. Distinguish **Terway shared ENI**, **exclusive ENI**, **Trunk ENI**, and **DataPath V2**.
+4. Identify when **Kubernetes NetworkPolicy** is actually enforced.
+5. Plan VPCs/vSwitches/CIDRs with enough addresses for scale-out without overlapping other systems.
+6. Select a CNI for a Spring Boot application connecting to RDS/OSS, verify connectivity, and troubleshoot Pods failing to receive IPs.
+7. Design a migration plan when the initial plugin choice no longer fits.
 
-## 2. Những khái niệm mạng Kubernetes phải hiểu trước
+## 2. Kubernetes Networking Concepts to Understand First
 
-### 2.1. Node, Pod và Container Network Interface
+### 2.1. Nodes, Pods, and Container Network Interface
 
-**Node** là máy chạy workload Kubernetes; trên ACK managed cluster, node thường là ECS do một node pool quản lý. **Pod** chứa một hay nhiều container có chung network namespace và IP của Pod.
+A **Node** is a machine running Kubernetes workloads; in ACK managed clusters, nodes are typically ECS instances managed by a node pool. A **Pod** holds one or more containers sharing a network namespace and Pod IP.
 
-Kubernetes định nghĩa hành vi mạng: Pod cần có khả năng liên lạc theo mô hình cluster, còn **CNI plugin** chịu trách nhiệm tạo kết nối, cấp địa chỉ và lập trình đường chuyển tiếp phù hợp.
+Kubernetes defines the networking contract: Pods must be able to communicate across the cluster, while the **CNI plugin** handles creating interfaces, assigning addresses, and programming forwarding paths.
 
-Một ứng dụng gồm nhiều Pod Spring Boot có thể có địa chỉ khác nhau:
+An application with multiple Spring Boot Pods may have different addresses:
 
 ~~~text
 ACK cluster:
@@ -43,16 +43,16 @@ ACK cluster:
     Pod learning-api-3:  <pod-ip-3>
 ~~~
 
-Cách xác định `<pod-ip-n>` và việc IP đó thuộc VPC hay một dải Pod ảo là điểm khác biệt cốt lõi giữa Terway và Flannel.
+How `<pod-ip-n>` is allocated and whether it belongs to the VPC or a virtual Pod range is the core difference between Terway and Flannel.
 
-### 2.2. Service IP không phải Pod IP
+### 2.2. Service IP Is Not Pod IP
 
-- **Pod IP:** địa chỉ của một Pod cụ thể; có thể đổi khi Pod bị thay thế.
-- **ClusterIP:** địa chỉ ảo ổn định của **Kubernetes Service** dùng để phân phối đến các Pod được selector chọn.
-- **Node IP:** địa chỉ mạng của ECS/worker node.
-- **Ingress / load balancer endpoint:** điểm vào HTTP(S) hoặc TCP từ bên ngoài/ứng dụng khác.
+- **Pod IP:** Address of a specific Pod; can change when the Pod is replaced.
+- **ClusterIP:** Stable virtual IP of a **Kubernetes Service** used to distribute traffic to selector-matched Pods.
+- **Node IP:** Network address of the ECS/worker node.
+- **Ingress / load balancer endpoint:** HTTP(S) or TCP entrypoint from outside or other applications.
 
-Ví dụ:
+Example:
 
 ~~~text
 learning-api.learning.svc.cluster.local
@@ -64,23 +64,23 @@ ClusterIP: 172.21.0.30:80
         +--> Pod B: <pod-ip-b>:8080
 ~~~
 
-**Không hard-code Pod IP vào ứng dụng Spring Boot**. Nên gọi bằng Kubernetes Service DNS khi cần service discovery trong cluster. Tùy loại Service/Ingress và CNI, đường từ external load balancer tới backend có thể đi qua NodePort hoặc tới Pod trực tiếp.
+**Do not hardcode Pod IPs in Spring Boot applications.** Call via Kubernetes Service DNS for in-cluster service discovery. Depending on Service/Ingress type and CNI, traffic from an external load balancer to backends may traverse NodePort or reach Pods directly.
 
-### 2.3. Ba lớp quyền cần kiểm soát
+### 2.3. Three Permission Layers to Control
 
-| Lớp | Cơ chế | Đối tượng |
+| Layer | Mechanism | Target |
 | --- | --- | --- |
-| Mạng cloud | VPC, route table, vSwitch, Security Group, NACL | ENI/node/Pod theo chế độ CNI |
-| Mạng Kubernetes | NetworkPolicy khi CNI hỗ trợ | Traffic ingress/egress giữa các Pod/đích |
-| Quyền cloud API và ứng dụng | RAM role, RRSA/workload identity khi hỗ trợ, RDS user, Spring Security | Quyền gọi OSS/API, DB, dữ liệu học viên |
+| Cloud network | VPC, route table, vSwitch, Security Group, NACL | ENI/node/Pod per CNI mode |
+| Kubernetes network | NetworkPolicy when supported by CNI | Ingress/egress traffic between Pods/destinations |
+| Cloud API & app permissions | RAM role, RRSA/workload identity when supported, RDS user, Spring Security | OSS/API access, DB, student data permissions |
 
-**NetworkPolicy không thay RAM**; RAM role có quyền OSS không tự mở đường mạng; Security Group cho TCP 3306 không cấp quyền đăng nhập database.
+**NetworkPolicy does not replace RAM**; a RAM role with OSS access does not automatically open network paths; a Security Group allowing TCP 3306 does not grant database login rights.
 
-## 3. Mô hình mạng Terway: Pod dùng địa chỉ VPC
+## 3. Terway Network Model: Pods Use VPC Addresses
 
-### 3.1. Terway vận hành như thế nào?
+### 3.1. How Does Terway Work?
 
-**Terway** sử dụng tài nguyên **ENI** và các địa chỉ IP có thể cấp từ **vSwitch thuộc VPC** cho Pod. Cách tích hợp trực tiếp này tạo đường truyền VPC-native, tránh phải giả định một lớp tunnel VXLAN bắt buộc giữa các Pod.
+**Terway** uses **ENI** resources and IP addresses assignable from **VPC vSwitches** for Pods. This direct integration provides a VPC-native path, avoiding a mandatory VXLAN tunnel layer between Pods.
 
 ~~~mermaid
 flowchart LR
@@ -102,80 +102,80 @@ flowchart LR
     end
 ~~~
 
-Sơ đồ mô tả logic. IP cụ thể được cấp theo vSwitch/pool, không có bảo đảm Pod sẽ nhận chính các IP ví dụ. Các subnet cho node và Pod phải được quy hoạch theo điều kiện của region/cluster.
+The diagram is logical. Exact IPs are assigned from vSwitches/pools, with no guarantee a Pod gets these exact sample IPs. Node and Pod subnets must be planned according to region/cluster conditions.
 
-**Hệ quả thực tế:** trong các trường hợp truy cập VPC phù hợp, Pod có thể giữ **source IP của Pod**, giúp log và allowlist phân biệt workload tốt hơn so với phương án SNAT sang node IP. Tuy nhiên, muốn RDS/OSS cho phép truy cập vẫn phải xét đường mạng, Security Group, DNS và IAM.
+**Practical consequence:** in applicable VPC access scenarios, Pods can preserve their **Pod source IP**, helping logs and allowlists distinguish workloads better than SNATing to node IP. Still, allowing RDS/OSS access requires checking network paths, Security Groups, DNS, and IAM.
 
-### 3.2. Shared ENI: nhiều Pod dùng chung một ENI
+### 3.2. Shared ENI: Multiple Pods Share One ENI
 
-Trong **shared ENI mode**, nhiều Pod chia sẻ một ENI được Terway quản lý, mỗi Pod nhận một IP riêng phù hợp. Mục tiêu là **mật độ Pod cao** và sử dụng hiệu quả số lượng ENI.
+In **shared ENI mode**, multiple Pods share a Terway-managed ENI, each receiving its own dedicated IP. The goal is **high Pod density** and efficient ENI utilization.
 
-Đặc điểm:
+Characteristics:
 
-- Thường thích hợp cho **microservices thông thường**, Spring Boot APIs, worker và ứng dụng chạy nhiều replica.
-- Số Pod có thể cấp phụ thuộc số ENI có thể gắn, số private IP trên từng ENI, số IP vSwitch còn trống và giới hạn node/cluster.
-- Hỗ trợ **Kubernetes NetworkPolicy** khi tính năng được bật và tương thích theo phiên bản CNI/OS.
-- Có thể dùng **DataPath V2** với eBPF để tối ưu đường chuyển tiếp dữ liệu theo điều kiện hỗ trợ.
-- Nếu bật **Trunk ENI**, có thể sử dụng các khả năng mạng chi tiết như IP tĩnh, vSwitch riêng và Security Group riêng cho Pod theo quy trình hỗ trợ.
+- Typically suitable for **general microservices**, Spring Boot APIs, workers, and multi-replica apps.
+- Assignable Pod count depends on attachable ENIs, private IPs per ENI, free vSwitch IPs, and node/cluster limits.
+- Supports **Kubernetes NetworkPolicy** when the feature is enabled and compatible with CNI/OS versions.
+- Can use **DataPath V2** with eBPF to optimize data forwarding paths under supported conditions.
+- Enabling **Trunk ENI** enables granular Pod networking features such as fixed IPs, dedicated vSwitches, and dedicated Security Groups per supported workflow.
 
-**Không nhầm “Pod share ENI” với “Pod share IP”:** mỗi Pod vẫn cần một địa chỉ riêng; ENI chia sẻ là tài nguyên mạng ở node.
+**Do not confuse "Pods share ENI" with "Pods share IP":** each Pod still needs its own address; the shared ENI is the node-level network interface.
 
-### 3.3. Exclusive ENI: một Pod có ENI riêng
+### 3.3. Exclusive ENI: One Pod Gets Its Own ENI
 
-Trong **exclusive ENI mode**, mỗi Pod sử dụng một ENI chuyên biệt. Kiến trúc này có thể giảm overhead trong đường truyền và thích hợp cho những workload có yêu cầu đặc biệt về thông lượng/độ trễ.
+In **exclusive ENI mode**, each Pod uses a dedicated ENI. This architecture reduces forwarding overhead and suits workloads with special throughput/latency requirements.
 
-Đổi lại:
+Trade-offs:
 
-- Số Pod tối đa trên một node bị giới hạn mạnh bởi số ENI mà loại ECS cho phép.
-- ENI và IP tiêu thụ nhiều tài nguyên hơn trên mỗi Pod.
-- Mô hình ưu tiên hiệu năng và khả năng cô lập mạng ở cấp ENI, thay vì mật độ Pod tối đa.
-- Theo tài liệu Terway cập nhật **30/10/2026**, **exclusive ENI mode không hỗ trợ Kubernetes NetworkPolicy**; cần thiết kế kiểm soát bằng Security Group/ENI và các lớp khác.
+- Maximum Pods per node is tightly constrained by the number of ENIs allowed on the ECS instance type.
+- Consumes more ENI and IP resources per Pod.
+- Prioritizes performance and ENI-level network isolation over maximum Pod density.
+- According to Terway documentation updated **30/10/2026**, **exclusive ENI mode does not support Kubernetes NetworkPolicy**; design controls using Security Groups/ENIs and other layers.
 
-**Không kết luận “chọn Terway thì mọi Pod đều chạy NetworkPolicy”.** Điều này phụ thuộc **shared ENI và tùy chọn NetworkPolicy đã bật**, không phải chỉ tên plugin.
+**Do not conclude "picking Terway means every Pod supports NetworkPolicy."** It depends on **shared ENI and having the NetworkPolicy option enabled**, not just the plugin name.
 
-### 3.4. Trunk ENI và Pod networking policy
+### 3.4. Trunk ENI and Pod Networking Policy
 
-**Trunk ENI** là cơ chế mở rộng quản lý giao diện mạng cho Pod trên node theo khả năng sản phẩm. Với Terway shared ENI, tính năng này có thể cho workload:
+**Trunk ENI** is an extended mechanism for managing Pod network interfaces on nodes per product capabilities. With Terway shared ENI, it can allow workloads to:
 
-- Nhận **Pod IP cố định** trong những trường hợp được hỗ trợ.
-- Sử dụng **vSwitch dành riêng cho Pod**.
-- Sử dụng **Security Group riêng cho Pod**.
-- Phân biệt nhu cầu mạng của API, batch job và hệ thống có dữ liệu nhạy cảm.
+- Receive a **fixed Pod IP** in supported scenarios.
+- Use a **Pod-specific vSwitch**.
+- Use a **Pod-specific Security Group**.
+- Differentiate network requirements across APIs, batch jobs, and sensitive-data systems.
 
-Tài liệu Terway năm 2026 cho biết **ACK managed clusters chạy Kubernetes 1.31 trở lên** khi tạo mới có thể tự bật Trunk ENI theo quy tắc hiện hành. Tuy nhiên, điều kiện **instance type/region, network mode, quota và cấu hình node pool** vẫn cần được xác minh.
+2026 Terway docs state that newly created **ACK managed clusters running Kubernetes 1.31 or later** may enable Trunk ENI automatically per current rules. However, **instance type/region, network mode, quotas, and node pool configuration** must still be verified.
 
-Đừng sửa thủ công ENI do Terway quản lý tại ECS console để “giải phóng IP”: thay đổi ngoài luồng điều phối của plugin có thể làm Pod mất kết nối hoặc tạo Pod thất bại.
+Do not manually edit Terway-managed ENIs in the ECS console to "free IPs": changes outside the plugin's orchestration can break Pod connectivity or cause Pod creation failures.
 
-### 3.5. DataPath V2 và eBPF
+### 3.5. DataPath V2 and eBPF
 
-**DataPath V2** là lựa chọn tăng tốc trong **Terway shared ENI** theo khả năng hỗ trợ. Nó dùng eBPF để tối ưu một số luồng giao tiếp Pod/Service, giảm đường đi qua networking stack của node so với cơ chế cũ.
+**DataPath V2** is an acceleration option in **Terway shared ENI** under supported conditions. It uses eBPF to optimize certain Pod/Service traffic flows, shortening traversal through the node networking stack compared to legacy mechanisms.
 
-Lợi ích tiềm năng:
+Potential benefits:
 
-- Giảm overhead forwarding giữa các Pod/Service.
-- Cải thiện TCP request/response, UDP packets per second, latency hoặc bandwidth với workload phù hợp.
-- Hỗ trợ cơ chế NetworkPolicy dựa trên eBPF ở những phiên bản tương ứng.
+- Lower forwarding overhead between Pods/Services.
+- Improved TCP request/response, UDP packets per second, latency, or bandwidth for suitable workloads.
+- eBPF-based NetworkPolicy enforcement on corresponding versions.
 
-Nhưng cần kiểm tra:
+However, verify:
 
-- Phiên bản **Terway**, kernel và loại ECS.
-- Khả năng hỗ trợ DataPath V2 ở **node pool** hiện tại.
-- eBPF connection-tracking map và hành vi loại bỏ mục cũ kiểu **LRU** khi quá tải.
-- Kết quả p95/p99 API, packet drops và connection errors dưới tải thật.
+- **Terway** version, kernel, and ECS instance type.
+- DataPath V2 support on the current **node pool**.
+- eBPF connection-tracking maps and **LRU** eviction behavior under overload.
+- Measured API p95/p99, packet drops, and connection errors under real load.
 
-**Không dùng benchmark công bố của một dòng ECS làm SLA cho mọi cluster.** Độ trễ phụ thuộc vCPU, ENI capability, network, số kết nối, service mesh, TLS và ứng dụng.
+**Do not treat published benchmarks of one ECS family as an SLA for every cluster.** Latency depends on vCPU, ENI capability, network, connection count, service mesh, TLS, and the application itself.
 
-### 3.6. Phiên bản mới: mode có thể chọn theo node pool
+### 3.6. Newer Versions: Mode Selectable Per Node Pool
 
-Tài liệu Terway cập nhật 30/10/2026 ghi nhận **từ Terway v1.11.0, ENI mode được lựa chọn theo node pool thay vì chỉ ở cấp toàn cluster**.
+Terway docs updated 30/10/2026 note that **since Terway v1.11.0, ENI mode can be chosen per node pool rather than only cluster-wide**.
 
-Điều đó có nghĩa lựa chọn Terway ở cấp cluster **không đồng nghĩa** mọi node pool phải có cùng mô hình ENI trong các phiên bản hỗ trợ. Tuy vậy, **CNI plugin của cluster vẫn không được chuyển từ Terway sang Flannel sau khi tạo**. Trước khi cấu hình, xác nhận phiên bản component và giới hạn của managed/dedicated/virtual-node scenario.
+This means choosing Terway at the cluster level **does not force** every node pool to share the exact same ENI mode on supported versions. Even so, **the cluster's CNI plugin still cannot be switched from Terway to Flannel after creation**. Before configuring, confirm component versions and constraints across managed/dedicated/virtual-node scenarios.
 
-## 4. Mô hình mạng Flannel trong ACK: Pod CIDR và VPC route
+## 4. Flannel Network Model in ACK: Pod CIDR and VPC Routes
 
-### 4.1. Cách hoạt động
+### 4.1. How It Works
 
-**Flannel** là CNI đơn giản; phiên bản Alibaba Cloud tích hợp trong **ACK managed clusters** dùng mô hình **VPC routing** để chuyển tiếp traffic Pod theo các route liên quan. Pod nhận IP từ một **container/Pod CIDR ảo** được khai báo khi tạo cluster, không nhận trực tiếp IP của vSwitch như Terway.
+**Flannel** is a simpler CNI; Alibaba Cloud's integrated version for **ACK managed clusters** uses **VPC routing** mode to forward Pod traffic via corresponding routes. Pods receive IPs from a **virtual container/Pod CIDR** declared at cluster creation, rather than directly from VPC vSwitches like Terway.
 
 ~~~mermaid
 flowchart LR
@@ -188,171 +188,171 @@ flowchart LR
     end
 ~~~
 
-**Lưu ý về thuật ngữ:** tài liệu Flannel nguồn mở thường thảo luận **VXLAN overlay**. Nhưng **Flannel do ACK triển khai cho managed cluster sử dụng VPC route mode**, không nên mặc định mọi gói ACK Flannel đều đi qua VXLAN. Tương tự, mô hình của **ACK Edge** khác với ACK managed cluster; hãy đọc đúng tài liệu sản phẩm.
+**Terminology note:** open-source Flannel docs frequently discuss **VXLAN overlay**. However, **Flannel deployed by ACK for managed clusters uses VPC route mode**, so do not assume all ACK Flannel packets traverse VXLAN. Likewise, **ACK Edge** differs from ACK managed clusters; read the product-specific docs.
 
-### 4.2. Ưu điểm
+### 4.2. Advantages
 
-- Cấu hình và mô hình học tập đơn giản khi yêu cầu chỉ là Pod-to-Pod và Service connectivity.
-- Không cấp một địa chỉ IP VPC mới cho từng Pod; giảm áp lực trực tiếp lên vSwitch IP pool của node theo cơ chế cấp Pod IP.
-- Phù hợp cluster nhỏ hoặc workload không cần gắn Security Group/vSwitch riêng cho mỗi Pod.
-- Có thể dùng Kubernetes Deployment, Service, CoreDNS và Ingress trong phạm vi tính năng hỗ trợ.
+- Simple configuration and learning curve when requirements are just Pod-to-Pod and Service connectivity.
+- Does not allocate a new VPC IP address per Pod, reducing direct pressure on node vSwitch IP pools from Pod IP allocation.
+- Fits small clusters or workloads that do not require per-Pod Security Groups/vSwitches.
+- Supports Kubernetes Deployments, Services, CoreDNS, and Ingress within supported feature scope.
 
-### 4.3. Giới hạn quan trọng
+### 4.3. Key Limitations
 
-- **Không hỗ trợ Kubernetes NetworkPolicy** trong Flannel của ACK. Việc tạo YAML NetworkPolicy không có nghĩa traffic sẽ được chặn.
-- **Không hỗ trợ gắn Security Group riêng cho Pod** theo mô hình Pod networking của Terway.
-- **Không hỗ trợ static Pod IP** theo bảng so sánh hiện hành.
-- **Không hỗ trợ IPv4/IPv6 dual-stack** theo bảng so sánh CNI trong ACK managed cluster.
-- **Đường VPC route có quota:** số node và khả năng mở rộng chịu giới hạn các route entry/tài nguyên cloud, không chỉ số IP còn trống.
-- Khi Pod truy cập một số VPC endpoints, **source IP có thể bị SNAT thành IP node**, ảnh hưởng RDS allowlist và khả năng phân biệt workload theo IP.
-- Tài liệu so sánh CNI của ACK lưu ý với **ALB Ingress + Flannel**, backend chỉ hỗ trợ **NodePort/LoadBalancer Services**, không hỗ trợ **ClusterIP Service** theo đường tích hợp đó.
+- **Does not support Kubernetes NetworkPolicy** in ACK Flannel. Applying a NetworkPolicy YAML does not mean traffic will be blocked.
+- **Does not support attaching dedicated Security Groups per Pod** as in Terway Pod networking.
+- **Does not support static Pod IPs** per the current comparison table.
+- **Does not support IPv4/IPv6 dual-stack** per the ACK managed cluster CNI comparison table.
+- **VPC route limits apply:** node count and scalability are constrained by route entry quotas/cloud limits, not just available IPs.
+- When Pods access certain VPC endpoints, **source IP may be SNATed to the node IP**, affecting RDS allowlists and IP-based workload attribution.
+- ACK's CNI comparison docs note that with **ALB Ingress + Flannel**, backends only support **NodePort/LoadBalancer Services**, not **ClusterIP Services** along that integration path.
 
-Đây là **giới hạn của lựa chọn CNI trong ACK**, không phải tuyên bố mọi ứng dụng Flannel đều không dùng được Service loại ClusterIP trong nội bộ Kubernetes. **ClusterIP nội bộ vẫn là khái niệm Kubernetes cốt lõi**; hạn chế cụ thể nói đến đường backend của ALB Ingress.
+This is a **limitation of the CNI choice in ACK**, not a claim that Flannel apps cannot use ClusterIP Services inside Kubernetes. **Internal ClusterIP remains a core Kubernetes concept**; the specific restriction applies to ALB Ingress backends.
 
-### 4.4. Pod CIDR không phải dải IP “vô hạn”
+### 4.4. Pod CIDR Is Not an "Infinite" IP Range
 
-Ví dụ nếu chọn **172.20.0.0/16**, không gian lý thuyết chứa 65.536 địa chỉ IPv4. Nhưng số Pod triển khai thực tế còn phụ thuộc:
+For instance, choosing **172.20.0.0/16** provides 65,536 theoretical IPv4 addresses. However, actual deployable Pods also depend on:
 
-- Cách hệ thống phân bổ một **Pod CIDR riêng cho từng node**.
-- Giới hạn số Pod trên node khi tạo cluster.
-- Quota VPC routes và điều kiện node count.
-- Dải IP trùng với VPN, on-premises, các VPC khác hoặc service network.
-- CPU, RAM, kubelet và giới hạn tài nguyên của worker node.
+- How the system allocates a **dedicated Pod CIDR per node**.
+- The per-node Pod limit chosen at cluster creation.
+- VPC route quotas and node count limits.
+- Overlap with VPN, on-premises, other VPCs, or service networks.
+- CPU, RAM, kubelet, and worker node resource limits.
 
-**Không dùng /16 = 65.536 Pod có thể chạy đồng thời** như một kết luận về capacity thực tế.
+**Do not treat /16 = 65,536 simultaneously runnable Pods** as a real capacity conclusion.
 
-## 5. So sánh Terway và Flannel theo yêu cầu vận hành
+## 5. Comparing Terway and Flannel by Operational Requirements
 
-| Tiêu chí | Terway | Flannel trên ACK managed cluster |
+| Criterion | Terway | Flannel on ACK managed cluster |
 | --- | --- | --- |
-| Mô hình IP Pod | IP thuộc VPC/vSwitch qua ENI | IP thuộc container CIDR ảo |
-| Chuyển tiếp liên node | VPC-native qua ENI, tránh overlay bắt buộc | Định tuyến VPC cho subnet Pod |
-| Pod IP source trong VPC | Thường giữ IP Pod theo mô hình nguồn thực | Có trường hợp chuyển sang IP node |
-| NetworkPolicy | **Shared ENI** hỗ trợ nếu bật; **exclusive ENI không hỗ trợ** | Không hỗ trợ |
-| SG/vSwitch riêng cho Pod | Hỗ trợ theo ENI/Trunk ENI/mode | Không hỗ trợ trực tiếp |
-| Static Pod IP | Có chế độ hỗ trợ | Không hỗ trợ |
-| IPv4/IPv6 dual-stack | Có trong các cấu hình hỗ trợ | Không theo bảng so sánh ACK |
-| Multi-cluster Pod communication | Có thể khi route/SG và điều kiện hỗ trợ đúng | Không được liệt kê là hỗ trợ theo bảng so sánh |
-| Tích hợp ALB Ingress | Có thể dùng đường Pod backend trực tiếp khi mô hình hỗ trợ | Hạn chế tới backend NodePort/LoadBalancer |
-| Hạn chế IP | IP vSwitch, ENI/IP per ENI, quota | Pod CIDR, per-node allocation, route table quota |
-| Mật độ Pod | Shared ENI tương đối cao; exclusive ENI thấp | Theo Pod CIDR per node và limit |
-| Hiệu năng | Nhiều tính năng tối ưu; DataPath V2 trong shared ENI | Đơn giản, có overhead routing/SNAT tùy luồng |
-| Độ phức tạp vận hành | Cao hơn khi cần cấu hình Pod vSwitch, policy, ENI | Đơn giản hơn trong cluster nhỏ |
-| Đổi plugin sau tạo | Không thể đổi trực tiếp | Không thể đổi trực tiếp |
+| Pod IP model | VPC/vSwitch IPs via ENI | Virtual container CIDR IPs |
+| Cross-node forwarding | VPC-native via ENI, avoiding mandatory overlay | VPC routing for Pod subnets |
+| Pod source IP in VPC | Generally preserves Pod IP per real-source model | Cases exist where SNAT shifts to node IP |
+| NetworkPolicy | **Shared ENI** supported if enabled; **exclusive ENI unsupported** | Not supported |
+| Per-Pod SG/vSwitch | Supported per ENI/Trunk ENI/mode | Not directly supported |
+| Static Pod IP | Supported in specific modes | Not supported |
+| IPv4/IPv6 dual-stack | Available in supported configs | No per ACK comparison table |
+| Multi-cluster Pod communication | Possible when routes/SGs/conditions align | Not listed as supported in comparison table |
+| ALB Ingress integration | Can use direct Pod backend path when supported | Restricted to NodePort/LoadBalancer backends |
+| IP constraints | vSwitch IPs, ENIs/IPs per ENI, quotas | Pod CIDR, per-node allocation, route table quota |
+| Pod density | Shared ENI relatively high; exclusive ENI low | Per-node Pod CIDR and limits |
+| Performance | Multiple optimizations; DataPath V2 in shared ENI | Simple, possible routing/SNAT overhead depending on flow |
+| Operational complexity | Higher when configuring Pod vSwitches, policies, ENIs | Simpler in small clusters |
+| Post-creation plugin change | Cannot switch directly | Cannot switch directly |
 
-**Không có lựa chọn “luôn nhanh và rẻ hơn” trong mọi hoàn cảnh.** Terway phù hợp đa số nhu cầu production có bảo mật và network requirements cao; Flannel hợp lý khi kiến trúc đơn giản và đáp ứng các giới hạn nói trên.
+**Neither choice is "always faster and cheaper" in every situation.** Terway fits most production environments with strong security and network requirements; Flannel makes sense when architecture is simple and fits within the limits above.
 
-## 6. Quy hoạch VPC, CIDR và số lượng Pod trước khi tạo cluster
+## 6. Planning VPC, CIDRs, and Pod Counts Before Cluster Creation
 
-### 6.1. Thiết kế vùng địa chỉ
+### 6.1. Designing Address Spaces
 
-Giả sử tổ chức có:
+Suppose the organization plans:
 
 ~~~text
 VPC:                 10.20.0.0/16
 Node vSwitch Zone A: 10.20.10.0/24
 Node vSwitch Zone B: 10.20.20.0/24
 
-Nếu chọn Terway:
+If choosing Terway:
   Pod vSwitch Zone A: 10.20.100.0/22
   Pod vSwitch Zone B: 10.20.104.0/22
 
-Nếu chọn Flannel:
+If choosing Flannel:
   Pod CIDR:           172.20.0.0/16
   Service CIDR:       172.21.0.0/20
 ~~~
 
-Đây là **mô hình giả lập để so sánh**; không tạo Terway và Flannel đồng thời cho một cluster. CIDR phải được kiểm tra với những mạng VPC, CEN, VPN, on-premises và Kubernetes khác mà tổ chức thực sự kết nối.
+This is a **comparative mock model**; you do not create Terway and Flannel simultaneously in one cluster. CIDRs must be checked against all other VPCs, CEN, VPNs, on-premises, and Kubernetes clusters the organization actually connects to.
 
-Quy tắc:
+Rules:
 
-1. **Node vSwitch** phải thuộc đúng zone và đủ IP cho ECS node, auto scaling và các tài nguyên đi kèm.
-2. **Terway Pod vSwitch** phải còn đủ IP gán cho Pod; nên chuẩn bị nhiều vSwitch nếu tải lớn.
-3. **Flannel Pod CIDR** cần đủ địa chỉ cho các node/subnet Pod được phân bổ.
-4. **Service CIDR** phải tách biệt và không chồng lấn với dải Pod/VPC/on-premises.
-5. Kiểm tra route propagation, giới hạn VPC route và luồng truy cập mạng khác.
-6. Những CIDR và CNI quan trọng thường **không đổi được sau khi tạo cluster**; thiết kế dư địa tăng trưởng trước.
+1. **Node vSwitches** must be in the right zones with enough IPs for ECS nodes, autoscaling, and companion resources.
+2. **Terway Pod vSwitches** must have enough free IPs for Pods; prepare multiple vSwitches if load is large.
+3. **Flannel Pod CIDR** needs sufficient addresses for per-node allocated Pod subnets.
+4. **Service CIDR** must be separate and non-overlapping with Pod/VPC/on-premises ranges.
+5. Check route propagation, VPC route limits, and other network access flows.
+6. Key CIDRs and CNI generally **cannot be changed after cluster creation**; build growth headroom upfront.
 
-Không chỉ xét số **Pod hiện tại**. Phải cộng cả Pod được tạo tạm khi rolling update, scale-out, system pods, daemonsets và Pod chuyển node khi một zone bị sự cố.
+Do not count only **current Pods**. Include temporary Pods created during rolling updates, scale-out, system pods, daemonsets, and Pods rescheduled when a zone fails.
 
-### 6.2. Capacity theo ENI của Terway
+### 6.2. Terway ENI-Based Capacity
 
-Trong **shared ENI mode**, giới hạn Pod mạng theo loại ECS liên quan đến:
+In **shared ENI mode**, ECS-based Pod network limits relate to:
 
 ~~~text
-Pod IP capacity / node (khung tham khảo) =
-  (Số ENI tối đa hỗ trợ của instance - 1)
-  × (Số private IP tối đa trên mỗi ENI)
+Pod IP capacity / node (reference framework) =
+  (Max ENIs supported by instance - 1)
+  × (Max private IPs per ENI)
 ~~~
 
-Đây là công thức tham khảo được tài liệu ACK nêu cho giới hạn **container-network Pods** ở shared ENI. Kết quả còn chịu:
+This is the reference formula noted in ACK docs for **container-network Pods** in shared ENI. Actual outcomes also depend on:
 
-- Quota và khả năng **gắn ENI thực tế** của instance type.
-- Số IP trống trong **Pod vSwitch**.
-- Giới hạn **max pods / node** của kubelet/node pool.
-- Số IP/ENI được giữ làm dự phòng hoặc đã dùng bởi thành phần khác.
-- Những tính năng đặc biệt như trunk, exclusive ENI hoặc giới hạn của node pool.
+- Quotas and actual **ENI attachment capability** of the instance type.
+- Free IPs in the **Pod vSwitch**.
+- Kubelet/node pool **max pods / node** limits.
+- IPs/ENIs reserved or consumed by other components.
+- Special features like trunk, exclusive ENI, or node pool limits.
 
-Ví dụ **giả định**: một loại node hỗ trợ 4 ENI và 10 IP/ENI. Công thức cho **(4 − 1) × 10 = 30 Pod IP** theo tầng ENI. Không được kết luận chắc chắn node chạy 30 Pod: kubelet, daemonset, tài nguyên CPU/RAM và quota có thể giới hạn thấp hơn.
+**Hypothetical example:** a node type supports 4 ENIs and 10 IPs/ENI. The formula yields **(4 − 1) × 10 = 30 Pod IPs** at the ENI layer. Do not conclude the node is guaranteed to run 30 Pods: kubelet, daemonsets, CPU/RAM resources, and quotas may cap it lower.
 
-Với **exclusive ENI**, mỗi Pod cần ENI riêng; không dùng công thức shared ENI để dự báo mật độ Pod của chế độ này.
+With **exclusive ENI**, each Pod needs its own ENI; do not apply the shared ENI formula to estimate density for that mode.
 
-### 6.3. Capacity theo route và Pod CIDR của Flannel
+### 6.3. Flannel Route and Pod CIDR Capacity
 
-Flannel dùng Pod CIDR chia cho node. Việc mở rộng node pool có thể tạo thêm các đường route cần quản lý trong VPC. Vì vậy cần:
+Flannel splits Pod CIDR across nodes. Scaling a node pool creates additional managed routes in the VPC. Therefore:
 
-- Kiểm tra **max nodes** theo giới hạn VPC route table/quota của ACK.
-- Xác định **Pod CIDR per node** ngay từ lúc tạo cluster.
-- Dự toán số node khi scale-out và trong rolling upgrades.
-- Đảm bảo Pod CIDR không trùng hệ thống kết nối hybrid.
-- Không giả định còn nhiều IP trong container CIDR đồng nghĩa có thể thêm node vô hạn.
+- Check **max nodes** per VPC route table/ACK quotas.
+- Set **Pod CIDR per node** at cluster creation time.
+- Project node counts during scale-out and rolling upgrades.
+- Ensure Pod CIDR does not collide with hybrid networks.
+- Do not assume plenty of IPs in Container CIDR means unlimited nodes can be added.
 
-### 6.4. Bảng dự toán địa chỉ
+### 6.4. Address Consumption Comparison Table
 
-| Nguồn tiêu thụ | Terway | Flannel |
+| Consumption source | Terway | Flannel |
 | --- | --- | --- |
 | ECS node private IP | Node vSwitch | Node vSwitch |
 | Pod IP | Pod vSwitch/VPC pool | Container/Pod CIDR |
-| Khi thêm node | IP node + ENI/IP Pod theo cấu hình | IP node + subnet Pod và routes |
-| Khi thêm 100 Pods | Cần khoảng 100 IP Pod hợp lệ và năng lực ENI tương ứng | Cần Pod CIDR trên node và đủ resource; không đòi thêm 100 IP từ vSwitch node |
-| Scale khẩn cấp trong zone | Có thể nghẽn Pod vSwitch IP/ENI quota | Có thể nghẽn route/node quotas |
-| Rủi ro khi nối on-premises | IP Pod thuộc VPC cần route/allowlist hợp lệ | Pod CIDR ảo dễ chồng lấn mạng khác hoặc không định tuyến được |
+| Adding a node | Node IP + ENI/Pod IPs per configuration | Node IP + Pod subnet and routes |
+| Adding 100 Pods | Needs ~100 valid Pod IPs and corresponding ENI capacity | Needs Pod CIDR on nodes and resources; does not require 100 more node vSwitch IPs |
+| Emergency scale in a zone | May bottleneck on Pod vSwitch IPs/ENI quota | May bottleneck on route/node quotas |
+| Risk when connecting on-premises | VPC-native Pod IPs need valid routes/allowlists | Virtual Pod CIDR risks colliding or being unroutable |
 
-Các số lượng là **mô hình định tính**, không phải dự báo quota của tài khoản cụ thể.
+Quantities are a **qualitative model**, not a forecast of a specific account's quotas.
 
-## 7. Chọn CNI theo bảo mật và truy cập RDS/OSS
+## 7. Choosing CNI for Security and RDS/OSS Access
 
-### 7.1. Security Group khác NetworkPolicy
+### 7.1. Security Groups vs. NetworkPolicy
 
-**Security Group** là bộ lọc mạng của Alibaba Cloud đối với tài nguyên/ENI theo kiểu stateful. **Kubernetes NetworkPolicy** là đối tượng Kubernetes để mô tả Pod nào được nói chuyện với Pod nào, theo chiều ingress/egress và cổng.
+A **Security Group** is Alibaba Cloud's stateful network filter for resources/ENIs. A **Kubernetes NetworkPolicy** is a Kubernetes object specifying which Pods can communicate with which Pods by ingress/egress and port.
 
-| Bài toán | Cơ chế |
+| Problem | Mechanism |
 | --- | --- |
-| Chỉ cho ALB gửi HTTP 8080 tới backend | Load balancer networking + SG, có thể kết hợp NetworkPolicy |
-| Chỉ cho namespace `learning` gọi API nội bộ | NetworkPolicy trong Terway shared ENI |
-| Pod API truy cập RDS private 3306 | Route/VPC, SG/whitelist RDS, NetworkPolicy egress nếu áp dụng |
-| Pod upload lên OSS | Network/DNS/TLS + RAM/STS/RRSA phù hợp |
-| Phân quyền đọc tài liệu từng học viên | Spring Security và chính sách nghiệp vụ |
-| Cấm user tạo resource Kubernetes | Kubernetes RBAC/Admission policy |
-| Cấm workload dùng AccessKey admin | RAM identity và secret management |
+| Only allow ALB to send HTTP 8080 to backend | Load balancer networking + SG, optionally paired with NetworkPolicy |
+| Only allow namespace `learning` to call internal API | NetworkPolicy in Terway shared ENI |
+| API Pod accesses private RDS 3306 | Route/VPC, SG/RDS whitelist, egress NetworkPolicy if applied |
+| Pod uploads to OSS | Network/DNS/TLS + appropriate RAM/STS/RRSA |
+| Per-student document access control | Spring Security and business logic |
+| Prevent user from creating Kubernetes resources | Kubernetes RBAC/Admission policy |
+| Prevent workload from using admin AccessKey | RAM identity and secret management |
 
-**Terway có NetworkPolicy không đồng nghĩa chính sách đã bật hoặc đang bảo vệ namespace.** Cluster phải cài/configure Terway trong mode hỗ trợ; policy còn phải được tạo với đúng selector và port.
+**Having Terway NetworkPolicy support does not mean a policy is enabled or protecting a namespace.** The cluster must install/configure Terway in a supported mode, and policies must be created with exact selectors and ports.
 
-### 7.2. NetworkPolicy dùng được ở Terway shared ENI
+### 7.2. NetworkPolicy Works in Terway Shared ENI
 
-Tài liệu ACK về **Use network policies** cập nhật 20/08/2026 nêu:
+ACK documentation on **Use network policies** updated 20/08/2026 states:
 
-- Áp dụng cho node Terway **shared ENI** khi feature NetworkPolicy đã bật.
-- **Không áp dụng cho exclusive ENI** node pool.
-- Các phiên bản Terway hiện đại có thể dùng **eBPF** làm cơ chế thực thi.
-- Đối với eBPF NetworkPolicy, `ipBlock` có giới hạn khi muốn match Pod **bên trong cluster**; để match Pods hãy dùng **podSelector/namespaceSelector**.
-- Kernel và phiên bản component phải tương thích; đừng dùng YAML NetworkPolicy làm bằng chứng bảo mật khi dataplane không thực thi.
+- Applies to Terway **shared ENI** nodes when the NetworkPolicy feature is enabled.
+- **Does not apply to exclusive ENI** node pools.
+- Modern Terway versions can use **eBPF** as the enforcement mechanism.
+- For eBPF NetworkPolicy, `ipBlock` has limitations when matching Pods **inside the cluster**; match Pods using **podSelector/namespaceSelector**.
+- Kernel and component versions must be compatible; do not treat NetworkPolicy YAML as proof of security when the dataplane does not enforce it.
 
-Với **Flannel**, tạo NetworkPolicy bằng `kubectl apply` có thể thành công vì Kubernetes API nhận resource, nhưng **không có nghĩa network traffic bị chặn**. Cần chứng minh bằng test kết nối từ Pod được phép và Pod không được phép.
+With **Flannel**, `kubectl apply` on a NetworkPolicy may succeed because the Kubernetes API accepts the object, yet **network traffic is not blocked**. Verify with connectivity tests from both allowed and disallowed Pods.
 
-### 7.3. Ví dụ NetworkPolicy: chỉ cho frontend gọi Spring Boot
+### 7.3. NetworkPolicy Example: Allow Only Frontend to Call Spring Boot
 
-Giả sử trong namespace `learning`, frontend Pods có nhãn `app: learning-web`, backend Pods có nhãn `app: learning-api`, ứng dụng nhận TCP 8080:
+Suppose in namespace `learning`, frontend Pods carry label `app: learning-web`, backend Pods carry `app: learning-api`, listening on TCP 8080:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -376,20 +376,20 @@ spec:
           port: 8080
 ~~~
 
-Giải thích:
+Explanation:
 
-- Policy chọn các Pod có `app=learning-api` trong namespace `learning`.
-- Ingress TCP 8080 từ Pods `learning-web` **cùng namespace** được phép theo policy.
-- Những nguồn khác không được policy trên cho phép vào Pod đã chọn (trừ khi có NetworkPolicy khác cho phép, vì kết quả là tổng các quy tắc cho phép).
-- **Egress của Pod không bị policy này cô lập**, vì `policyTypes` chỉ có Ingress.
+- The policy selects Pods with `app=learning-api` in namespace `learning`.
+- TCP 8080 ingress from `learning-web` Pods in the **same namespace** is allowed by the policy.
+- Other sources not permitted by this policy to the selected Pods are blocked (unless allowed by another NetworkPolicy, since rules are additive).
+- **Pod egress is not isolated by this policy**, because `policyTypes` only lists Ingress.
 
-**Nếu muốn cho ingress từ load balancer, health checks hoặc một namespace khác**, cần mô hình hóa đúng nguồn traffic và bổ sung rule phù hợp. Đừng áp dụng policy minh họa lên production rồi phát hiện health check/Ingress đã bị chặn.
+**To allow ingress from load balancers, health checks, or another namespace**, model the exact traffic sources and add corresponding rules. Do not apply an illustrative policy to production only to discover health checks/Ingress are blocked.
 
-### 7.4. Default-deny egress và DNS
+### 7.4. Default-Deny Egress and DNS
 
-Một default-deny egress policy có thể ngăn Pod phân giải DNS hoặc gọi RDS/OSS. Khi xây dựng egress policy, phải cho phép **CoreDNS/kube-dns**, DNS cần thiết, đúng service ports và các endpoint nghiệp vụ. Điều kiện DNS/đường đi còn khác theo dataplane.
+A default-deny egress policy can stop Pods from resolving DNS or reaching RDS/OSS. When writing egress policies, allow **CoreDNS/kube-dns**, required DNS, specific service ports, and business endpoints. DNS/path details also vary by dataplane.
 
-Một ví dụ chính sách **chỉ mô tả ý định**, không áp dụng nguyên xi:
+An **intent-only** policy sketch (do not apply verbatim):
 
 ~~~text
 learning namespace:
@@ -400,35 +400,35 @@ learning namespace:
   deny all other flows where dataplane/policy supports enforcement
 ~~~
 
-Kubernetes NetworkPolicy chuẩn **không có rule tường minh Deny theo kiểu firewall**; nó định nghĩa danh sách **allow** với isolation dựa trên policy. Khi nói “deny others”, đó là kết quả của **default-deny + các allow rules** tương ứng, không phải một Action: Deny trực tiếp trong YAML Kubernetes chuẩn.
+Standard Kubernetes NetworkPolicy **has no explicit firewall-style Deny rule**; it defines **allow** lists with isolation triggered by selecting the Pod. Saying "deny others" describes the effect of **default-deny + explicit allow rules**, not a direct `Action: Deny` field in standard Kubernetes YAML.
 
-### 7.5. Source IP của Pod khi kết nối RDS
+### 7.5. Pod Source IP When Connecting to RDS
 
-Ví dụ hệ thống:
+Example scenario:
 
-- API Pod ở Terway có IP `10.20.100.21`.
-- API Pod ở Flannel có IP `172.20.1.10`, nhưng traffic tới RDS có thể được SNAT sang node IP `10.20.10.11`.
+- API Pod on Terway has IP `10.20.100.21`.
+- API Pod on Flannel has IP `172.20.1.10`, yet traffic to RDS may be SNATed to node IP `10.20.10.11`.
 
-Khi cấu hình **RDS IP whitelist**:
+When configuring an **RDS IP whitelist**:
 
-- Terway: cân nhắc dải Pod IP/vSwitch, SG và quy tắc network thực.
-- Flannel: có thể cần allowlist **node private IP/CIDR**, không nhất thiết Pod CIDR ảo.
-- Không copy nguyên mẫu allowlist Terway sang Flannel mà chưa quan sát source IP thật trên đường lưu lượng.
+- Terway: consider Pod IP/vSwitch ranges, SGs, and actual network rules.
+- Flannel: may need to allowlist **node private IPs/CIDR**, not necessarily the virtual Pod CIDR.
+- Do not copy a Terway allowlist template straight to Flannel without observing real source IPs on the wire.
 
-**IP không phải danh tính nghiệp vụ an toàn.** Vẫn cần database credentials, TLS và phân quyền dữ liệu. Nếu dùng nhiều namespace/tenant, cân nhắc isolate ở ứng dụng và quyền RDS, không chỉ bằng source CIDR.
+**IP is not a secure business identity.** Database credentials, TLS, and data permissions are still required. With multiple namespaces/tenants, isolate at the application and RDS privilege levels rather than relying solely on source CIDRs.
 
-## 8. Kết nối ngoài cluster: VPC, CEN, VPN, OSS và on-premises
+## 8. External Connectivity: VPC, CEN, VPN, OSS, and On-Premises
 
-### 8.1. Pod-to-Pod trong cluster
+### 8.1. Pod-to-Pod Within the Cluster
 
-- Với **Terway**, Pod IP là địa chỉ VPC-native theo mô hình được hỗ trợ; đường đi phụ thuộc ENI/SG/NetworkPolicy và các thành phần service forwarding.
-- Với **Flannel**, Pod có địa chỉ trong container CIDR và ACK thiết lập routing thông qua VPC route table để Pod trên nhiều node liên lạc.
+- With **Terway**, Pod IPs are VPC-native under supported modes; paths depend on ENIs/SGs/NetworkPolicies and service forwarding components.
+- With **Flannel**, Pods receive addresses from the container CIDR and ACK sets up VPC route table entries so Pods across nodes communicate.
 
-Trong cả hai trường hợp, **Kubernetes Service** cấp địa chỉ/tên dịch vụ ổn định cho client. Không dựa vào Pod IP cố định khi ứng dụng thường xuyên rolling update.
+In both cases, **Kubernetes Service** gives clients a stable address/DNS name. Do not rely on fixed Pod IPs when apps roll out frequently.
 
-### 8.2. Pod-to-VPC resources
+### 8.2. Pod-to-VPC Resources
 
-Ví dụ `learning-api` gọi RDS private endpoint:
+Example `learning-api` calling an RDS private endpoint:
 
 ~~~text
 Spring Boot Pod -> Service DNS / Private endpoint
@@ -437,56 +437,56 @@ Spring Boot Pod -> Service DNS / Private endpoint
  -> RDS authentication + TLS
 ~~~
 
-Nếu DNS thành công nhưng TCP timeout, hãy xem network route/SG/whitelist. Nếu TCP thông nhưng database trả Access denied, kiểm tra username/database privileges. Không sửa CNI để chữa lỗi IAM hoặc DB authentication.
+If DNS resolves yet TCP times out, inspect routes/SGs/whitelists. If TCP connects yet the database returns Access denied, check username/database privileges. Never tweak CNI to fix an IAM or DB auth error.
 
-### 8.3. Kết nối hybrid và liên vùng
+### 8.3. Hybrid and Cross-Region Connectivity
 
-- Với Terway, Pod IP thuộc VPC có thể đi qua các route phù hợp khi kết nối CEN, VPN hoặc Express Connect, nhưng cần kiểm tra **đường trả về** và chính sách an ninh.
-- Với Flannel, Pod CIDR ảo có thể không được mạng ngoài biết; có thể cần route được quảng bá hoặc SNAT/Service endpoint tùy kiến trúc. Không mặc định on-premises có thể gọi thẳng Pod IP.
-- Thiết kế **non-overlapping CIDRs** từ đầu; trùng dải Pod/Service và on-premises gây route ambiguous hoặc không thể liên lạc.
-- Với đa region, kiểm tra quota, sản phẩm hỗ trợ, bảo mật và chi phí truyền dữ liệu.
+- With Terway, VPC-native Pod IPs can traverse appropriate routes across CEN, VPN, or Express Connect, provided **return paths** and security policies are checked.
+- With Flannel, virtual Pod CIDRs may be unknown to external networks; advertised routes or SNAT/Service endpoints may be required depending on architecture. Do not assume on-premises hosts can call Pod IPs directly.
+- Design **non-overlapping CIDRs** upfront; overlapping Pod/Service and on-prem ranges cause ambiguous routes or unreachability.
+- Across regions, check quotas, product support, security, and data transfer fees.
 
-### 8.4. Truy cập OSS và các API Alibaba Cloud
+### 8.4. Accessing OSS and Alibaba Cloud APIs
 
-Dù Terway hay Flannel, gọi OSS cần:
+Whether using Terway or Flannel, calling OSS requires:
 
-1. **Endpoint đúng region** và DNS giải được.
-2. Đường network hợp lệ: NAT/EIP hoặc private endpoint theo dịch vụ/tính năng hỗ trợ.
-3. NetworkPolicy (nếu đang enforced) và Security Group không chặn flow.
-4. **RAM role/workload identity hoặc STS credentials** đủ quyền OSS Action/Resource.
-5. TLS, timeout, retry và quan sát HTTP error code.
+1. **Correct regional endpoint** and working DNS resolution.
+2. Valid network path: NAT/EIP or supported private endpoint.
+3. NetworkPolicy (if enforced) and Security Groups allowing the flow.
+4. **RAM role/workload identity or STS credentials** with needed OSS Action/Resource permissions.
+5. TLS, timeouts, retries, and HTTP error monitoring.
 
-CNI không cấp quyền `oss:GetObject`; thay đổi Terway/Flannel không làm AccessKey hết hạn trở nên hợp lệ.
+CNI does not grant `oss:GetObject`; switching between Terway and Flannel will not make an expired AccessKey valid.
 
-## 9. Tích hợp Service và ALB Ingress
+## 9. Service and ALB Ingress Integration
 
-### 9.1. Service types
+### 9.1. Service Types
 
-Kubernetes có một số Service types:
+Kubernetes defines several Service types:
 
-- **ClusterIP:** endpoint nội bộ cluster cho nhiều Pods.
-- **NodePort:** mở cổng trên worker nodes và chuyển vào backend.
-- **LoadBalancer:** liên kết hệ thống cân bằng tải được cloud provider hỗ trợ.
-- **Headless Service:** phục vụ discovery Pod/endpoints trực tiếp qua DNS.
-- **ExternalName:** ánh xạ DNS tới tên ngoài cluster.
+- **ClusterIP:** cluster-internal endpoint across Pods.
+- **NodePort:** opens a port on worker nodes forwarding to backends.
+- **LoadBalancer:** integrates with a cloud-provider load balancer.
+- **Headless Service:** direct Pod/endpoint discovery via DNS.
+- **ExternalName:** DNS CNAME mapping to an external hostname.
 
-Việc sử dụng một Service type **không tự đảm bảo** load balancer được cấu hình hay có thể reach backend. Cần xét ACK cloud controller/ALB Ingress controller, SG và khả năng kết nối CNI.
+Declaring a Service type **does not guarantee** the load balancer is provisioned or can reach backends. Check the ACK cloud controller/ALB Ingress controller, SGs, and CNI connectivity.
 
-### 9.2. CNI ảnh hưởng đường đi ALB Ingress
+### 9.2. How CNI Affects the ALB Ingress Path
 
-**Terway** có các mô hình kết nối tới backend Pod theo khả năng controller/network plugin, giảm một số bước forwarding qua node.
+**Terway** supports backend Pod connectivity models per controller/network plugin capabilities, reducing extra node-forwarding hops.
 
-**Flannel** trong bảng so sánh ACK hiện hành có giới hạn: **ALB Ingress chỉ có thể chuyển tiếp đến Service loại NodePort hoặc LoadBalancer, không hỗ trợ ClusterIP làm backend theo đường tích hợp đó**.
+**Flannel** in the current ACK comparison table has a restriction: **ALB Ingress can only forward to NodePort or LoadBalancer Services; ClusterIP is not supported as a backend along that integration path**.
 
-Không nhầm câu trên với việc ClusterIP hoàn toàn không hoạt động trên Flannel. Microservices **vẫn có thể gọi nhau bằng ClusterIP Service** trong cluster.
+Do not confuse that statement with ClusterIP failing completely on Flannel. Microservices **can still call one another via ClusterIP Services** inside the cluster.
 
-### 9.3. Sơ đồ lựa chọn ingress
+### 9.3. Ingress Selection Diagram
 
 ~~~mermaid
 flowchart TD
     CLIENT["HTTPS client"] --> ALB["Alibaba Cloud ALB Ingress"]
     ALB --> CHOICE{"ACK CNI?"}
-    CHOICE -->|"Terway theo mode hỗ trợ"| POD["Pod backend / traffic model phù hợp"]
+    CHOICE -->|"Terway per supported mode"| POD["Pod backend / applicable traffic model"]
     CHOICE -->|"Flannel"| NP["NodePort / LoadBalancer backend"]
     NP --> NODE["Worker node"]
     NODE --> FB["Pod backend"]
@@ -494,108 +494,108 @@ flowchart TD
     FB --> APP
 ~~~
 
-Cần xác nhận controller version, cấu hình Service, backend target type và SG/health checks trước khi áp dụng trên production.
+Verify controller version, Service config, backend target type, and SGs/health checks before production rollout.
 
-## 10. Ra quyết định: khi nào chọn Terway, khi nào chọn Flannel?
+## 10. Decision-Making: When to Choose Terway vs. Flannel?
 
-### 10.1. Bộ câu hỏi nhanh
+### 10.1. Quick Questionnaire
 
-1. Có cần **Kubernetes NetworkPolicy** để cô lập microservices/tenant không?
-2. Có cần **Pod IP thuộc VPC**, giữ source IP hoặc Pod-specific SG/vSwitch không?
-3. Có cần **static Pod IP**, dual-stack hay inter-cluster Pod communication theo tính năng hỗ trợ không?
-4. Có nhu cầu throughput/latency cao và dự định dùng DataPath V2 hoặc exclusive ENI không?
-5. Số node/Pod dự kiến có vượt giới hạn route table của Flannel không?
-6. VPC có đủ **Pod vSwitch IP và ENI quota** nếu dùng Terway không?
-7. ALB/Ingress sẽ kết nối **Service backend** nào?
-8. Nhóm vận hành có sẵn năng lực giám sát ENI/IPAM, policy và quota không?
-9. Có dự kiến kết nối mạng on-premises hoặc đa VPC/region không?
-10. Cluster cần khả năng mở rộng và bảo mật đến mức nào trong 12–24 tháng?
+1. Is **Kubernetes NetworkPolicy** needed to isolate microservices/tenants?
+2. Are **VPC-native Pod IPs**, source IP preservation, or Pod-specific SGs/vSwitches needed?
+3. Are **static Pod IPs**, dual-stack, or inter-cluster Pod communication required per supported features?
+4. Is there high throughput/low latency demand requiring DataPath V2 or exclusive ENI?
+5. Will projected node/Pod counts exceed Flannel's route table limits?
+6. Does the VPC have sufficient **Pod vSwitch IPs and ENI quotas** for Terway?
+7. Which **Service backend** type will ALB/Ingress target?
+8. Does the ops team have capacity to monitor ENIs/IPAM, policies, and quotas?
+9. Is on-premises or multi-VPC/multi-region connectivity planned?
+10. What level of scalability and security will the cluster need over 12–24 months?
 
-### 10.2. Ma trận chọn nhanh
+### 10.2. Quick Selection Matrix
 
-| Kịch bản | Ưu tiên xem xét | Lý do |
+| Scenario | Priority option | Reason |
 | --- | --- | --- |
-| Microservices Spring Boot production, nhiều namespace | **Terway shared ENI** | NetworkPolicy (khi bật), VPC IP và khả năng mở rộng |
-| Workload low-latency đặc biệt, ít Pod/node | **Terway exclusive ENI** | ENI riêng, hiệu năng cao; **không có NetworkPolicy** trong mode này |
-| Cluster nhỏ để học Kubernetes căn bản | **Flannel** có thể phù hợp | Cấu hình đơn giản, ít yêu cầu policy |
-| Nhiều API cần kiểm soát ingress/egress từng Pod | **Terway shared ENI** | NetworkPolicy và Pod network controls phù hợp |
-| Cần Pod-specific SG/vSwitch/static IP | **Terway** với mode/tính năng tương thích | Trunk/exclusive ENI, yêu cầu quota và IP |
-| Số node lớn, cần vượt giới hạn route table | **Terway** thường thích hợp hơn | Flannel chịu route-table constraint |
-| VPC còn rất ít IP Pod vSwitch | **Đánh giá capacity trước**, không chọn theo tên | Terway có thể kẹt Pod IP; Flannel chịu Pod CIDR/routes |
-| Chạy ALB Ingress backend ClusterIP | **Đối chiếu Terway controller mode** | Flannel có hạn chế trên đường tích hợp này |
-| Kết nối Pod trực tiếp qua nhiều VPC/cluster | **Terway** theo điều kiện route/SG | VPC-native Pod IP thuận lợi hơn |
-| Không có yêu cầu policy/Pod SG và traffic vừa phải | **Flannel** có thể đủ | Tránh complexity không cần thiết |
+| Production Spring Boot microservices, multiple namespaces | **Terway shared ENI** | NetworkPolicy (when enabled), VPC IPs, and scalability |
+| Special low-latency workload, few Pods/node | **Terway exclusive ENI** | Dedicated ENI, high performance; **no NetworkPolicy** in this mode |
+| Small cluster to learn basic Kubernetes | **Flannel** may fit | Simple config, minimal policy requirements |
+| Many APIs needing per-Pod ingress/egress control | **Terway shared ENI** | Suitable NetworkPolicy and Pod network controls |
+| Need Pod-specific SG/vSwitch/static IP | **Terway** with compatible mode/feature | Trunk/exclusive ENI, requires quotas and IPs |
+| Large node count exceeding route table limits | **Terway** usually better | Flannel hits route-table constraints |
+| VPC very low on Pod vSwitch IPs | **Evaluate capacity first**, don't pick by name | Terway can stall on Pod IPs; Flannel depends on Pod CIDR/routes |
+| Running ALB Ingress with ClusterIP backend | **Check Terway controller mode** | Flannel has limitations on this integration path |
+| Direct Pod connectivity across VPCs/clusters | **Terway** under valid route/SG conditions | VPC-native Pod IPs are more favorable |
+| No policy/Pod SG needs and moderate traffic | **Flannel** may suffice | Avoids unnecessary complexity |
 
-**Khuyến nghị thiết kế:** với môi trường production có yêu cầu segmentation, nhiều service, kết nối RDS và khả năng mở rộng cao, **Terway shared ENI** thường là ứng viên ưu tiên. Nhưng quyết định cuối phải dựa trên **Pod density, loại ECS, quota, region, chi phí, benchmark và cách vận hành**.
+**Design recommendation:** for production environments needing segmentation, many services, RDS connectivity, and high scalability, **Terway shared ENI** is typically the preferred candidate. Final choice must still rest on **Pod density, ECS type, quotas, region, cost, benchmarks, and operations**.
 
-### 10.3. Một sơ đồ quyết định
+### 10.3. Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    START["Thiết kế ACK cluster mới"] --> POLICY{"Cần NetworkPolicy chuẩn Kubernetes?"}
-    POLICY -->|"Có"| SHARED["Terway shared ENI<br/>Bật NetworkPolicy"]
-    POLICY -->|"Không"| PERF{"Cần ENI riêng/low latency đặc biệt?"}
-    PERF -->|"Có"| EXCL["Terway exclusive ENI<br/>Kiểm tra số ENI và SG"]
-    PERF -->|"Không"| SCALE{"Cluster lớn, Pod VPC IP hoặc ALB Pod backend?"}
-    SCALE -->|"Có"| GENERAL["Terway shared ENI"]
-    SCALE -->|"Không"| SIMPLE["Flannel có thể phù hợp"]
-    SHARED --> VERIFY["Kiểm tra IP, quotas, region, phiên bản"]
+    START["Design new ACK cluster"] --> POLICY{"Need standard Kubernetes NetworkPolicy?"}
+    POLICY -->|"Yes"| SHARED["Terway shared ENI<br/>Enable NetworkPolicy"]
+    POLICY -->|"No"| PERF{"Need dedicated ENI / ultra-low latency?"}
+    PERF -->|"Yes"| EXCL["Terway exclusive ENI<br/>Check ENI count and SGs"]
+    PERF -->|"No"| SCALE{"Large cluster, VPC Pod IP, or ALB Pod backend?"}
+    SCALE -->|"Yes"| GENERAL["Terway shared ENI"]
+    SCALE -->|"No"| SIMPLE["Flannel may fit"]
+    SHARED --> VERIFY["Verify IPs, quotas, region, versions"]
     EXCL --> VERIFY
     GENERAL --> VERIFY
     SIMPLE --> VERIFY
 ~~~
 
-Không chọn exclusive ENI chỉ vì “Terway mạnh hơn Flannel”: khi cần **Kubernetes NetworkPolicy**, exclusive ENI không đáp ứng yêu cầu đó theo tài liệu hiện hành.
+Do not pick exclusive ENI just thinking "Terway beats Flannel": when **Kubernetes NetworkPolicy** is required, exclusive ENI does not meet that requirement per current docs.
 
-## 11. Thực hành: triển khai Spring Boot trên ACK với Terway
+## 11. Practice: Deploying Spring Boot on ACK with Terway
 
-### 11.1. Yêu cầu hệ thống
+### 11.1. System Requirements
 
-Nền tảng học trực tuyến gồm:
+An online learning platform consists of:
 
-- **learning-web:** frontend hoặc web gateway.
-- **learning-api:** Spring Boot API, gọi RDS private và đọc OSS.
-- **learning-worker:** xử lý báo cáo bất đồng bộ.
-- **RDS:** dữ liệu khóa học/học viên.
-- **OSS:** tài liệu và báo cáo.
+- **learning-web:** frontend or web gateway.
+- **learning-api:** Spring Boot API calling private RDS and reading OSS.
+- **learning-worker:** asynchronous report processor.
+- **RDS:** course/student data.
+- **OSS:** documents and reports.
 
-Yêu cầu bảo mật: chỉ `learning-web` được gọi `learning-api` qua TCP 8080 trong namespace `learning`; backend phải có quyền OSS phù hợp; dữ liệu cá nhân không public.
+Security requirements: only `learning-web` may call `learning-api` over TCP 8080 inside namespace `learning`; backend must have proper OSS permissions; personal data is not public.
 
-Dự toán ban đầu **giả định**:
+**Hypothetical** initial sizing:
 
-| Tài nguyên | Giá trị mẫu |
+| Resource | Sample value |
 | --- | --- |
 | VPC | 10.20.0.0/16 |
 | Node vSwitch Zone A/B | 10.20.10.0/24, 10.20.20.0/24 |
 | Terway Pod vSwitch Zone A/B | 10.20.100.0/22, 10.20.104.0/22 |
 | Kubernetes Service CIDR | 172.21.0.0/20 |
-| API replicas | 3 lúc tải thường, scale tới 12 khi peak |
+| API replicas | 3 at normal load, scaling to 12 at peak |
 | API listener | TCP 8080 |
-| NetworkPolicy | Shared ENI mode, feature bật |
-| Database | RDS private, user/password hoặc cơ chế xác thực phù hợp |
-| OSS | Quyền GetObject chỉ một prefix, qua workload identity phù hợp |
+| NetworkPolicy | Shared ENI mode, feature enabled |
+| Database | Private RDS, username/password or appropriate auth mechanism |
+| OSS | GetObject permission on one prefix only, via appropriate workload identity |
 
-Các số liệu, IP và tên chỉ phục vụ bài tập, không phải tài nguyên đang tồn tại.
+Figures, IPs, and names are for exercise purposes only, not existing resources.
 
-### 11.2. Chọn CNI khi tạo cluster
+### 11.2. Choosing CNI When Creating the Cluster
 
-Trong **ACK Console**:
+In the **ACK Console**:
 
-1. Tạo **ACK managed cluster**, chọn region/zone và VPC phù hợp.
-2. Quy hoạch và chọn **node vSwitches** với IP còn trống ở ít nhất hai zone nếu thiết kế HA yêu cầu.
-3. Ở mục **Network Plug-in**, chọn **Terway**.
-4. Chọn **Pod vSwitches** đủ IP cho dự tính scale-out, phân bố đúng zone.
-5. Chọn **shared ENI** ở vị trí hỗ trợ tương ứng (với Terway mới có thể theo node pool).
-6. **Bật hỗ trợ NetworkPolicy** theo tài liệu/phiên bản.
-7. Xác nhận Service CIDR không chồng lấn với VPC/on-premises.
-8. Chọn loại ECS node có ENI/IP capacity phù hợp; kiểm tra quota và ngân sách.
-9. Tạo cluster và chờ node pool/terway components healthy trước khi triển khai app.
+1. Create an **ACK managed cluster**, selecting the region/zones and VPC.
+2. Plan and select **node vSwitches** with free IPs across at least two zones if HA requires it.
+3. Under **Network Plug-in**, choose **Terway**.
+4. Select **Pod vSwitches** with enough IPs for projected scale-out, distributed across matching zones.
+5. Select **shared ENI** in the corresponding supported option (newer Terway versions allow per-node-pool selection).
+6. **Enable NetworkPolicy support** per docs/version.
+7. Confirm Service CIDR does not overlap VPC/on-premises.
+8. Pick ECS node types with sufficient ENI/IP capacity; check quotas and budget.
+9. Create the cluster and wait for node pools/Terway components to become healthy before deploying apps.
 
-Giao diện và trường cụ thể có thể thay đổi theo phiên bản ACK. **Không chỉnh sửa thủ công các field hệ thống trong `eni-config` hoặc Terway CRDs** để sửa lỗi thiếu IP nếu chưa có hướng dẫn chính thức.
+UI fields may vary by ACK version. **Do not hand-edit system fields in `eni-config` or Terway CRDs** to work around IP exhaustion without official guidance.
 
-### 11.3. Tạo namespace và Deployment
+### 11.3. Creating Namespace and Deployment
 
-Một Deployment tối giản cho bài thực hành:
+Minimal Deployment for the lab:
 
 ~~~yaml
 apiVersion: v1
@@ -658,46 +658,46 @@ spec:
       protocol: TCP
 ~~~
 
-**Đây là file minh họa**, cần thay image registry thật và bổ sung ServiceAccount, quyền workload, ConfigMap/Secret, PodSecurityContext, probes phù hợp và kiểm tra quota. Không đặt database password trực tiếp trong YAML manifest lưu Git.
+**This is an illustrative file**; replace with a real image registry and add ServiceAccount, workload permissions, ConfigMap/Secret, PodSecurityContext, proper probes, and quota checks. Never store database passwords directly in Git-tracked YAML manifests.
 
-### 11.4. Áp dụng NetworkPolicy
+### 11.4. Applying NetworkPolicy
 
-Trong môi trường lab đã bật **Terway shared ENI NetworkPolicy**, áp dụng policy `learning-api-ingress` ở mục 7.3. Kiểm tra từ:
+In a lab environment with **Terway shared ENI NetworkPolicy** enabled, apply the `learning-api-ingress` policy from Section 7.3. Verify from:
 
-- Một `learning-web` Pod có label đúng: kết nối tới `learning-api:80` thành công nếu backend healthy.
-- Một Pod khác cùng namespace nhưng không có label `learning-web`: kết nối vào `learning-api` phải bị chặn theo policy.
-- Kiểm tra luồng từ ALB/healthcheck nếu có, vì policy ingress có thể chặn nguồn bên ngoài khi chưa được khai báo.
-- Kiểm tra egress RDS/OSS khi triển khai default-deny egress riêng.
+- A `learning-web` Pod with the matching label: connection to `learning-api:80` succeeds if backend is healthy.
+- Another Pod in the same namespace lacking the `learning-web` label: connection to `learning-api` must be blocked by the policy.
+- Verify paths from ALB/healthchecks if present, as ingress policies may block external sources if undeclared.
+- Verify egress to RDS/OSS when deploying a separate default-deny egress policy.
 
-**NetworkPolicy chỉ là tầng mạng.** Spring Security vẫn phải kiểm tra token và quyền nghiệp vụ.
+**NetworkPolicy is only at the network layer.** Spring Security must still validate tokens and business permissions.
 
-### 11.5. Quan sát Pod IP
+### 11.5. Observing Pod IPs
 
-Sau khi `kubectl` đã kết nối tới cluster được cấp phép:
+Once `kubectl` is connected to an authorized cluster:
 
 ~~~bash
-# Chỉ đọc trạng thái, không làm thay đổi workload.
+# Read-only status checks; makes no workload changes.
 kubectl get nodes -o wide
 kubectl get pods -n learning -o wide
 kubectl get svc -n learning -o wide
 kubectl get networkpolicy -n learning
 
-# Xem Pod được lên lịch node nào và có sự kiện cấp IP không.
+# Check which node scheduled the Pod and any IP allocation events.
 kubectl describe pod -n learning <pod-name>
 
-# Xem hệ thống CNI, tên DaemonSet/Pod thực tế tùy phiên bản ACK.
+# Inspect CNI system components; actual DaemonSet/Pod names depend on ACK version.
 kubectl get pods -n kube-system -o wide
 ~~~
 
-Trong Terway, đối chiếu Pod IP với **Pod vSwitch CIDR** đã cấu hình. Trong Flannel (ở cluster khác), đối chiếu IP với **Pod CIDR ảo**. Không tìm cách “sửa” IP của Pod bằng cách thay trực tiếp interface trong ECS.
+On Terway, match Pod IPs against the configured **Pod vSwitch CIDR**. On Flannel (in another cluster), match IPs against the **virtual Pod CIDR**. Do not attempt to "fix" a Pod IP by modifying interfaces directly inside ECS.
 
-### 11.6. Kiểm tra DNS, Service và mạng ra ngoài
+### 11.6. Testing DNS, Service, and Outbound Connectivity
 
-Kiểm thử từ một Pod được cấp quyền, có công cụ curl/dns tương ứng:
+Test from an authorized Pod equipped with curl/dns tools:
 
 ~~~bash
-# Ví dụ thực thi từ một Pod kiểm thử thuộc namespace learning.
-# Chỉ chạy nếu trong container có công cụ và chính sách cho phép.
+# Example executed from a test Pod in namespace learning.
+# Run only if the container has the tools and policies permit.
 kubectl exec -n learning <test-pod> -- \
   nslookup learning-api.learning.svc.cluster.local
 
@@ -706,109 +706,109 @@ kubectl exec -n learning <test-pod> -- \
   http://learning-api.learning.svc.cluster.local/actuator/health/readiness
 ~~~
 
-Nếu Pod gọi Service bằng port 80, đường tới backend được Kubernetes Service chuyển tới `targetPort: 8080`; NetworkPolicy cần xem **port và luồng tại điểm enforcement** theo chính sách được hỗ trợ. Không suy ra từ một lần curl thành công rằng mọi quy tắc mạng đều đã đúng; cần cả **negative tests**.
+When a Pod calls the Service on port 80, traffic is forwarded to `targetPort: 8080`; NetworkPolicy must check the **port and flow at the enforcement point** per supported policy rules. Do not infer from one successful curl that all network rules are right; **negative tests** are also essential.
 
-### 11.7. Theo dõi trong khi scale-out
+### 11.7. Observing During Scale-Out
 
-Thử tăng replicas từ 3 lên 12 chỉ trong môi trường có quota/budget:
+Try scaling replicas from 3 to 12 only in an environment with quota/budget:
 
 ~~~bash
-# Chỉ chạy trên cluster lab được cấp phép.
+# Run only on an authorized lab cluster.
 kubectl scale deployment learning-api -n learning --replicas=12
 
 kubectl rollout status deployment/learning-api -n learning
 kubectl get pods -n learning -o wide
 ~~~
 
-Quan sát:
+Observe:
 
-- Pod có chuyển từ Pending/ContainerCreating sang Running/Ready không?
-- Có đủ **Pod IP** trong vSwitch và đủ ENI/private IP trên node không?
-- Có cần autoscale node pool để tăng capacity CPU/RAM không?
-- API p95/p99 có cải thiện không, hay RDS/OSS là bottleneck?
-- Có lỗi `FailedCreatePodSandBox`, `failed to allocate IP` hoặc `CNI ADD` không?
-- Có thay đổi chi phí ECS, ENI liên quan, NAT hoặc truyền dữ liệu?
+- Do Pods transition from Pending/ContainerCreating to Running/Ready?
+- Are there enough **Pod IPs** in the vSwitch and ENIs/private IPs on nodes?
+- Does the node pool need to autoscale for CPU/RAM capacity?
+- Does API p95/p99 improve, or are RDS/OSS the bottleneck?
+- Are there `FailedCreatePodSandBox`, `failed to allocate IP`, or `CNI ADD` errors?
+- Do ECS, ENI-related, NAT, or data transfer costs change?
 
-Thử trả replicas về mức ban đầu sau khi đã thu thập bằng chứng; không để môi trường lab dùng capacity cao ngoài nhu cầu.
+Scale replicas back down once evidence is collected; avoid leaving lab environments consuming high capacity unnecessarily.
 
-## 12. Thực hành so sánh Flannel trong cluster thử nghiệm khác
+## 12. Practice Comparing Flannel in Another Test Cluster
 
-Vì không thể đổi plugin của cluster đang chạy, để so sánh cần **hai cluster lab riêng**, dùng cùng vùng và workload tương đương khi khả thi.
+Since a running cluster cannot switch plugins, comparison requires **two separate lab clusters**, in the same region with equivalent workloads where feasible.
 
-### 12.1. Mô hình Flannel
+### 12.1. Flannel Setup
 
-1. Tạo ACK managed cluster mới chọn **Flannel**.
-2. Chọn **Pod CIDR** và **Service CIDR** không chồng lấn.
-3. Kiểm tra quota VPC route table, số node và Pod limit.
-4. Triển khai cùng image Spring Boot, resource requests, replicas và database test.
-5. So sánh Pod IP thuộc container CIDR, node IP thuộc VPC.
-6. Kiểm tra Service-to-Service, Pod-to-RDS, DNS và đường đi load balancer.
-7. **Không dùng NetworkPolicy YAML làm một biện pháp kiểm soát có hiệu lực**; Flannel không enforce resource này trong ACK.
+1. Create a new ACK managed cluster choosing **Flannel**.
+2. Choose non-overlapping **Pod CIDR** and **Service CIDR**.
+3. Check VPC route table quotas, node count, and Pod limits.
+4. Deploy the same Spring Boot image, resource requests, replicas, and test database.
+5. Compare Pod IPs (in container CIDR) against node IPs (in VPC).
+6. Test Service-to-Service, Pod-to-RDS, DNS, and load balancer path.
+7. **Do not rely on NetworkPolicy YAML as an effective control**; Flannel does not enforce this resource in ACK.
 
-### 12.2. Ma trận đo so sánh
+### 12.2. Comparison Measurement Matrix
 
-| Phép đo | Terway | Flannel | Diễn giải |
+| Measurement | Terway | Flannel | Interpretation |
 | --- | --- | --- | --- |
-| Pod IP | VPC/vSwitch | Virtual Pod CIDR | Kiểm tra `kubectl get pods -o wide` |
-| Pod-to-Pod RTT | Đo bằng công cụ được phép | Đo cùng điều kiện | Không chỉ dựa benchmark nhà cung cấp |
-| Pod-to-RDS | Xem source IP và timeout | Xem source IP/SNAT | So sánh whitelist và audit |
-| NetworkPolicy deny | Có hiệu lực trong shared ENI đã bật | Không có enforcement | Không coi create resource là đủ |
-| ALB Ingress backend | Theo loại Service/mode hỗ trợ | NodePort/LoadBalancer | Kiểm tra controller và backend |
-| Pod density | Theo ENI/IP/instance | Theo Pod CIDR/node/route | Đo trước scale-out |
-| Node scale | Theo cluster limits | Theo route quotas | Kiểm tra từng bước mở rộng |
-| Cost | ECS, network, addon, LB | ECS, network, addon, LB | Theo billing thực tế |
+| Pod IP | VPC/vSwitch | Virtual Pod CIDR | Check `kubectl get pods -o wide` |
+| Pod-to-Pod RTT | Measure with approved tools | Measure under identical conditions | Do not rely solely on vendor benchmarks |
+| Pod-to-RDS | Inspect source IP and timeouts | Inspect source IP/SNAT | Compare whitelists and audits |
+| NetworkPolicy deny | Effective in enabled shared ENI | No enforcement | Creating the resource is not enough |
+| ALB Ingress backend | Per supported Service/mode | NodePort/LoadBalancer | Check controller and backend |
+| Pod density | By ENI/IP/instance | By Pod CIDR/node/route | Measure before scale-out |
+| Node scale | By cluster limits | By route quotas | Test each expansion step |
+| Cost | ECS, network, add-ons, LB | ECS, network, add-ons, LB | Per actual billing |
 
-**Không công bố một cặp số RTT hay throughput tự tạo như kết quả đo của Alibaba Cloud.** Muốn kết luận phải giữ cùng instance class, region/zone, CPU request/limit, app build, dữ liệu, concurrency và thời điểm.
+**Do not publish fabricated RTT or throughput pairs as official Alibaba Cloud measurements.** Valid comparisons require holding instance class, region/zone, CPU requests/limits, app build, data, concurrency, and timing constant.
 
-## 13. Xử lý sự cố mạng ACK theo từng tầng
+## 13. Troubleshooting ACK Networking Layer by Layer
 
-### 13.1. Quy trình chẩn đoán tổng quát
+### 13.1. General Diagnostic Flow
 
 ~~~mermaid
 flowchart TD
-    START["Pod không Ready hoặc request timeout"] --> POD{"Pod đã có IP và Running?"}
-    POD -->|"Không"| CNI["Xem Pod events, CNI, ENI/IP/route quotas"]
-    POD -->|"Có"| DNS{"DNS/Service name phân giải?"}
-    DNS -->|"Không"| CORE["CoreDNS, Service, DNS egress policy"]
-    DNS -->|"Có"| TCP{"TCP tới đích thành công?"}
-    TCP -->|"Không"| NET["Route, SG, NetworkPolicy, NACL, source IP"]
-    TCP -->|"Có"| APP["HTTP status, RDS auth, IAM, application logs"]
+    START["Pod not Ready or request timeout"] --> POD{"Does Pod have an IP and Running status?"}
+    POD -->|"No"| CNI["Check Pod events, CNI, ENI/IP/route quotas"]
+    POD -->|"Yes"| DNS{"Does DNS/Service name resolve?"}
+    DNS -->|"No"| CORE["CoreDNS, Service, DNS egress policy"]
+    DNS -->|"Yes"| TCP{"Does TCP to target succeed?"}
+    TCP -->|"No"| NET["Routes, SG, NetworkPolicy, NACL, source IP"]
+    TCP -->|"Yes"| APP["HTTP status, RDS auth, IAM, application logs"]
 ~~~
 
-Trước khi sửa một thành phần, xác định **source Pod, destination Pod/Service, protocol, port, namespace, node, thời gian và lỗi**.
+Before changing anything, identify **source Pod, destination Pod/Service, protocol, port, namespace, node, timestamp, and exact error**.
 
-### 13.2. Bảng sự cố phổ biến
+### 13.2. Common Issues Table
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra ưu tiên |
+| Symptom | Possible cause | Priority check |
 | --- | --- | --- |
-| Pod Pending lâu | Node thiếu CPU/RAM, taints, quota, IPAM | `kubectl describe pod`, scheduler events, node allocatable |
-| FailedCreatePodSandBox | CNI ADD lỗi, Terway thiếu IP/ENI, Flannel route/IP allocation | Pod events, CNI component logs, cloud quotas |
-| Terway Pod IP không cấp được | Pod vSwitch hết IP, instance hết ENI/private IP, ENI status | IP còn lại, instance ENI limits, Terway logs |
-| Flannel thêm node thất bại | VPC route quota, Pod CIDR per node, subnet conflict | VPC route table, ACK quotas, Pod CIDR |
-| Pod-to-Pod cùng node được, khác node lỗi | VPC routing, SG, ENI hoặc CNI forwarding | Node locations, routes, SG, dataplane |
-| DNS lookup timeout | CoreDNS unhealthy, policy egress chặn 53, UDP/TCP | `kubectl get pods -n kube-system`, NetworkPolicy, DNS Service |
-| Service ClusterIP timeout | Selector sai, EndpointSlice không có ready addresses | Service selector, EndpointSlices, probes |
-| RDS timeout từ Terway | SG, route, RDS whitelist chưa cho Pod IP | Pod IP/vSwitch CIDR, TCP port, private endpoint |
-| RDS timeout từ Flannel | SNAT/source node IP khác allowlist | Quan sát source IP thật, node subnet, route |
-| NetworkPolicy không chặn | Flannel, exclusive ENI hoặc Terway shared chưa bật support | CNI mode, component version, policy selector |
-| NetworkPolicy chặn cả frontend | Selector/namespace sai hoặc ALB healthchecks chưa được phép | Effective policy, negative/positive tests |
-| ALB không tới backend Flannel | Service type không phù hợp, health/NodePort/SG | ALB controller, NodePort/LoadBalancer config |
-| Có IP nhưng không ra Internet | Thiếu NAT/EIP, route, SG hoặc NetworkPolicy egress | VPC route, NAT, DNS, security |
-| OSS trả AccessDenied | RAM policy/workload credentials không đủ | Action/Resource/STS, bucket policy |
-| Pod đổi IP làm client lỗi | Client hard-code IP, thiếu Service/endpoint handling | Service DNS, retry, readiness và rolling deploy |
-| Hiệu năng giảm khi bật DataPath V2 | Kernel/conntrack limits, policy hoặc eBPF behavior | Compatibility, eBPF metrics, TCP retry, app SLO |
+| Pod Pending long | Node lacks CPU/RAM, taints, quota, IPAM | `kubectl describe pod`, scheduler events, node allocatable |
+| FailedCreatePodSandBox | CNI ADD error, Terway out of IP/ENI, Flannel route/IP allocation | Pod events, CNI component logs, cloud quotas |
+| Terway Pod IP fails to allocate | Pod vSwitch out of IPs, instance out of ENIs/private IPs, ENI status | Remaining IPs, instance ENI limits, Terway logs |
+| Flannel node addition fails | VPC route quota, Pod CIDR per node, subnet conflict | VPC route table, ACK quotas, Pod CIDR |
+| Same-node Pod-to-Pod works, cross-node fails | VPC routing, SG, ENI, or CNI forwarding | Node locations, routes, SG, dataplane |
+| DNS lookup timeout | CoreDNS unhealthy, egress policy blocks 53, UDP/TCP | `kubectl get pods -n kube-system`, NetworkPolicy, DNS Service |
+| Service ClusterIP timeout | Wrong selector, EndpointSlice has no ready addresses | Service selector, EndpointSlices, probes |
+| RDS timeout from Terway | SG, route, RDS whitelist missing Pod IP | Pod IP/vSwitch CIDR, TCP port, private endpoint |
+| RDS timeout from Flannel | SNAT/source node IP differs from allowlist | Observe real source IP, node subnet, route |
+| NetworkPolicy does not block | Flannel, exclusive ENI, or Terway shared feature disabled | CNI mode, component version, policy selector |
+| NetworkPolicy blocks frontend too | Wrong selector/namespace or ALB healthchecks unpermitted | Effective policy, negative/positive tests |
+| ALB fails to reach Flannel backend | Unsupported Service type, health/NodePort/SG | ALB controller, NodePort/LoadBalancer config |
+| Has IP but no Internet access | Missing NAT/EIP, route, SG, or egress NetworkPolicy | VPC route, NAT, DNS, security |
+| OSS returns AccessDenied | Insufficient RAM policy/workload credentials | Action/Resource/STS, bucket policy |
+| Pod IP change breaks clients | Clients hardcoded IP, missing Service/endpoint handling | Service DNS, retries, readiness, rolling deploy |
+| Performance drops with DataPath V2 | Kernel/conntrack limits, policies, or eBPF behavior | Compatibility, eBPF metrics, TCP retries, app SLO |
 
-### 13.3. Câu hỏi xác định lỗi ở lớp nào
+### 13.3. Questions to Isolate the Fault Layer
 
-**Lỗi `FailedCreatePodSandBox`:** trước hết kiểm tra **Pod events/CNI agent**. Không xử lý bằng cách mở tất cả Security Group hoặc tăng RAM role privilege.
+**`FailedCreatePodSandBox` error:** check **Pod events/CNI agent** first. Do not try to fix it by opening all Security Groups or escalating RAM role privileges.
 
-**Lỗi HTTP 403 OSS:** nếu DNS và TLS đã kết nối được đến OSS, hãy kiểm tra **STS/RAM/bucket policy**, không vội kết luận Terway/Flannel hỏng.
+**HTTP 403 from OSS:** if DNS and TLS already reach OSS, inspect **STS/RAM/bucket policy**—do not jump to blaming Terway/Flannel.
 
-**Lỗi NetworkPolicy không có hiệu lực:** kiểm tra **CNI hiện tại, shared/exclusive ENI, feature toggle, kernel/terway version**. Với Flannel, NetworkPolicy không được hỗ trợ.
+**NetworkPolicy not taking effect:** check **active CNI, shared/exclusive ENI, feature toggle, kernel/Terway version**. On Flannel, NetworkPolicy is unsupported.
 
-**Lỗi `CrashLoopBackOff` sau khi Pod có IP:** có thể ứng dụng lỗi cấu hình, JVM/heap, readiness hoặc dependency; dùng `kubectl logs` và application metrics, không chỉ xem CNI.
+**`CrashLoopBackOff` after Pod gets an IP:** likely app config, JVM/heap, readiness, or dependency errors; use `kubectl logs` and application metrics rather than focusing solely on CNI.
 
-### 13.4. Các lệnh an toàn để thu thập bằng chứng
+### 13.4. Safe Evidence-Collection Commands
 
 ~~~bash
 kubectl get pod -A -o wide
@@ -816,165 +816,165 @@ kubectl get nodes -o wide
 kubectl get svc -A
 kubectl get endpointslice -A
 
-# Chọn đúng Pod có lỗi:
+# Target the failing Pod specifically:
 kubectl describe pod -n learning <pod-name>
 kubectl logs -n learning <pod-name> --tail=100
 
-# Chỉ đọc tài nguyên policy và sự kiện:
+# Read-only policy and event checks:
 kubectl get networkpolicy -A
 kubectl get events -n learning --sort-by=.lastTimestamp
 ~~~
 
-Các lệnh ở trên phục vụ **quan sát**, không cần chạy `kubectl delete pod -n kube-system` để thử “sửa nhanh”. Tự xóa Terway/Flannel system pods hoặc sửa CRD có thể gây gián đoạn hàng loạt Pod.
+These commands are for **observation**; do not run `kubectl delete pod -n kube-system` as a "quick fix." Deleting Terway/Flannel system pods or editing CRDs can disrupt Pods cluster-wide.
 
-## 14. Đổi từ Flannel sang Terway khi cluster đang production
+## 14. Switching from Flannel to Terway in Production
 
-### 14.1. Không nâng cấp bằng cách sửa tham số CNI
+### 14.1. Do Not Upgrade by Hacking CNI Parameters
 
-ACK không hỗ trợ **in-place network plugin switch** giữa hai plugin sau tạo cluster. Không nên:
+ACK does not support an **in-place network plugin switch** between the two plugins after creation. Never:
 
-- Cài chồng Terway vào một Flannel cluster đang hoạt động để thử đổi dataplane.
-- Sửa trực tiếp CNI file trên ECS node hoặc ENI cấu hình do ACK quản lý.
-- Đổi Pod CIDR/Service CIDR bằng cách sửa ConfigMap mà không có workflow được hỗ trợ.
-- Di chuyển Pod IP bằng cách sửa network namespace trong container.
-- Xóa Flannel DaemonSet trên production và kỳ vọng các Pod tự chuyển sang Terway.
+- Install Terway on top of an active Flannel cluster to try swapping the dataplane.
+- Directly edit CNI files on ECS nodes or ACK-managed ENI configs.
+- Alter Pod CIDR/Service CIDR by editing ConfigMaps without a supported workflow.
+- Move Pod IPs by manipulating container network namespaces.
+- Delete the Flannel DaemonSet in production expecting Pods to automatically migrate to Terway.
 
-Phương án an toàn là **dựng ACK cluster mới dùng Terway**, sau đó chuyển workload có kiểm thử.
+The safe approach is **building a new ACK cluster with Terway**, then migrating workloads with thorough testing.
 
-### 14.2. Runbook migration blue/green
+### 14.2. Blue/Green Migration Runbook
 
-1. **Kiểm kê** deployments, services, ingress, ConfigMaps, Secrets, ServiceAccounts, volumes, autoscaling rules, network policies, monitoring và resource quotas.
-2. **Quy hoạch VPC/CIDR:** Pod vSwitch IP, zone, SG, route, kết nối RDS/OSS và mạng hybrid; kiểm tra chồng lấn.
-3. **Tạo cluster đích** với Terway shared ENI/NetworkPolicy nếu yêu cầu bảo mật.
-4. **Thiết lập IAM/workload identity:** RAM permission và ServiceAccounts đúng theo mô hình mới.
-5. **Triển khai ứng dụng staging** với cùng image, health checks, database/OSS endpoints và cấu hình bí mật.
-6. **Kiểm thử network:** ingress, Pod-to-Pod, DNS, RDS whitelist theo Pod IP, OSS, NetworkPolicy negative tests.
-7. **Kiểm thử tải/HA:** scale-out Pod và node, Pod IP pool, ENI quotas, một zone lỗi, p95/p99 API.
-8. **Chuẩn bị dữ liệu:** nếu workload stateful, định nghĩa DB migration/replication, storage class/PV và kế hoạch RPO/RTO.
-9. **Chuyển traffic có kiểm soát** bằng DNS/Ingress/load balancer theo khả năng của hệ thống; giám sát 4xx/5xx/p99 và connection draining.
-10. **Rollback:** giữ cluster cũ trong cửa sổ an toàn, đảm bảo phương án quay lại về dữ liệu và DNS.
-11. **Decommission:** chỉ xóa cluster cũ sau khi đối chiếu workload, dữ liệu, key, billing và backup.
+1. **Inventory** deployments, services, ingress, ConfigMaps, Secrets, ServiceAccounts, volumes, autoscaling rules, network policies, monitoring, and resource quotas.
+2. **Plan VPC/CIDRs:** Pod vSwitch IPs, zones, SGs, routes, RDS/OSS connections, and hybrid networks; check for overlap.
+3. **Create the target cluster** with Terway shared ENI/NetworkPolicy if security requires it.
+4. **Configure IAM/workload identity:** RAM permissions and ServiceAccounts matching the new model.
+5. **Deploy staging apps** with the same images, health checks, database/OSS endpoints, and secret configs.
+6. **Test networking:** ingress, Pod-to-Pod, DNS, Pod-IP-based RDS whitelists, OSS, negative NetworkPolicy tests.
+7. **Load/HA tests:** Pod and node scale-out, Pod IP pool, ENI quotas, single-zone outage, API p95/p99.
+8. **Prepare data:** for stateful workloads, define DB migration/replication, StorageClass/PV, and RPO/RTO plans.
+9. **Shift traffic gradually** via DNS/Ingress/load balancer per system capabilities; watch 4xx/5xx/p99 and connection draining.
+10. **Rollback:** retain the old cluster through a safety window, ensuring data and DNS fallback paths remain viable.
+11. **Decommission:** delete the old cluster only after reconciling workloads, data, keys, billing, and backups.
 
-**Đổi CNI không chỉ là đổi Pod IP.** Các allowlist RDS, các firewall rule hybrid, log audit source IP và loại backend của ALB có thể phải cập nhật cùng lúc.
+**Switching CNI changes more than Pod IPs.** RDS allowlists, hybrid firewall rules, audit source IP logs, and ALB backend types may all need updating together.
 
-## 15. Bảo mật, tính sẵn sàng và chi phí vận hành
+## 15. Security, Availability, and Operational Cost
 
-### 15.1. Thiết kế HA qua nhiều zone
+### 15.1. Multi-Zone HA Design
 
-- Phân bố node pools qua các vSwitch ở ít nhất hai zone nếu kiến trúc và sản phẩm hỗ trợ.
-- Với Terway, **Pod vSwitches** phải có IP còn trống ở những zone mà scheduler có thể đặt Pod.
-- Dùng pod anti-affinity hoặc topology spread constraints để tránh mọi replica Spring Boot tập trung vào một node/zone.
-- Kiểm tra RDS, ALB, OSS endpoints và đường mạng dự phòng, không chỉ số Pod replicas.
-- Có PodDisruptionBudget cho workload quan trọng và rollout strategy phù hợp.
-- Theo dõi IPAM dưới tải cao và khi thay node hàng loạt trong node pool upgrades.
+- Distribute node pools across vSwitches in at least two zones when architecture and product support it.
+- With Terway, **Pod vSwitches** must have free IPs in every zone where the scheduler can place Pods.
+- Use pod anti-affinity or topology spread constraints so Spring Boot replicas do not pack onto one node/zone.
+- Verify RDS, ALB, OSS endpoints, and redundant network paths, not just Pod replica counts.
+- Define PodDisruptionBudgets for critical workloads and appropriate rollout strategies.
+- Monitor IPAM under heavy load and during bulk node replacements in node pool upgrades.
 
-### 15.2. Chi phí nào liên quan đến CNI?
+### 15.2. Which Costs Relate to CNI?
 
-| Khoản mục | Terway | Flannel |
+| Item | Terway | Flannel |
 | --- | --- | --- |
-| CNI plugin | Theo tài liệu Terway, plugin không thu phí riêng | Plugin nguồn mở; không mặc định có phí license |
-| Tài nguyên node | CPU/memory cho plugin/agent và workload | CPU/memory cho plugin/agent và workload |
-| IP/ENI/network capacity | Phải tính IP/ENI quotas, node instance classes | Phải tính VPC route quotas, node size |
-| ECS instances / node pools | Phí compute, disk, bandwidth theo lựa chọn | Tương tự |
-| ALB/CLB, NAT, EIP | Phí theo sản phẩm/traffic thực | Tương tự |
-| Cross-zone / cross-region traffic | Có thể phát sinh theo đường lưu lượng | Có thể phát sinh theo đường lưu lượng |
-| Metrics, logs, tracing | Chi phí thu thập/lưu trữ | Tương tự |
-| Migration giữa CNI | Có thể cần chạy hai cluster song song tạm thời | Tương tự |
+| CNI plugin | Per Terway docs, the plugin charges no separate fee | Open-source plugin; no default license fee |
+| Node resources | CPU/memory for plugin/agent and workloads | CPU/memory for plugin/agent and workloads |
+| IP/ENI/network capacity | Must account for IP/ENI quotas, node instance classes | Must account for VPC route quotas, node sizing |
+| ECS instances / node pools | Compute, disk, bandwidth fees per selection | Similar |
+| ALB/CLB, NAT, EIP | Per product and actual traffic | Similar |
+| Cross-zone / cross-region traffic | May apply depending on traffic paths | May apply depending on traffic paths |
+| Metrics, logs, tracing | Collection/storage costs | Similar |
+| Migration between CNIs | May require running two clusters in parallel temporarily | Similar |
 
-**Không suy luận “Terway miễn phí” có nghĩa sử dụng ACK cluster/network không có chi phí.** Cần xét toàn bộ hóa đơn ECS, ACK control plane theo gói, data transfer, NAT, LB, giám sát và vận hành.
+**Do not infer that "Terway is free" means operating an ACK cluster/network has no cost.** Account for the full bill: ECS, ACK control plane plan, data transfer, NAT, LBs, monitoring, and operations.
 
-### 15.3. Bảo mật theo nhiều lớp
+### 15.3. Defense in Depth
 
-- **Kubernetes RBAC**: ai được tạo/sửa deployments, secrets, network policies và namespaces.
-- **RAM**: ai được quản lý ACK, ECS, VPC, ENI, OSS, RDS; workload nhận identity ngắn hạn phù hợp.
-- **Security Group**: chỉ cho những đường kết nối cần thiết giữa node/Pod/ALB/RDS.
-- **NetworkPolicy**: cô lập ingress/egress giữa Pods khi dùng Terway shared ENI và feature được bật.
-- **TLS và application authorization**: bảo vệ dữ liệu học viên trên đường truyền và trong nghiệp vụ.
-- **Audit**: thay SG, CNI addon, network policy, role, VPC routes và scaling operations.
-- **Secrets**: không nhúng AccessKey hoặc database password vào image/manifest công cộng.
+- **Kubernetes RBAC**: who can create/edit deployments, secrets, network policies, and namespaces.
+- **RAM**: who can manage ACK, ECS, VPC, ENI, OSS, RDS; workloads receive short-lived identities.
+- **Security Groups**: allow only necessary paths between nodes/Pods/ALB/RDS.
+- **NetworkPolicy**: isolate ingress/egress between Pods when using Terway shared ENI with the feature enabled.
+- **TLS and application authorization**: protect student data in transit and in business logic.
+- **Audit**: track changes to SGs, CNI add-ons, network policies, roles, VPC routes, and scaling operations.
+- **Secrets**: never embed AccessKeys or database passwords in public images/manifests.
 
-Khi network policy của một namespace có hiệu lực, hãy kiểm thử cả **positive path và negative path**. Một namespace “default deny” nhưng mở nhầm rule rộng có thể làm mất giá trị segmentation.
+When a namespace NetworkPolicy is active, test both **positive and negative paths**. A "default deny" namespace with an overly broad allow rule can silently defeat segmentation.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Misconceptions
 
-**“Flannel trên ACK lúc nào cũng là VXLAN.”** Không chính xác cho managed cluster theo tài liệu lựa chọn CNI: ACK sử dụng **VPC route mode**. Cần phân biệt với upstream Flannel và ACK Edge.
+**"Flannel on ACK is always VXLAN."** Incorrect for managed clusters per CNI selection docs: ACK uses **VPC route mode**. Distinguish it from upstream Flannel and ACK Edge.
 
-**“Terway luôn hỗ trợ NetworkPolicy trong mọi mode.”** Sai. **Shared ENI** hỗ trợ khi được bật; **exclusive ENI không hỗ trợ** NetworkPolicy theo tài liệu Terway hiện hành.
+**"Terway supports NetworkPolicy in every mode."** False. **Shared ENI** supports it when enabled; **exclusive ENI does not support** NetworkPolicy per current Terway docs.
 
-**“Tạo đối tượng NetworkPolicy thì chắc chắn Pod đã được cách ly.”** Sai. Nếu CNI không enforce policy, YAML được lưu nhưng không chặn traffic.
+**"Creating a NetworkPolicy object guarantees Pods are isolated."** False. If the CNI does not enforce policies, YAML is stored without blocking traffic.
 
-**“Pod IP luôn nằm trong VPC.”** Chỉ phù hợp với Terway VPC-native; Flannel dùng Pod CIDR ảo.
+**"Pod IPs are always inside the VPC."** True only for VPC-native Terway; Flannel uses a virtual Pod CIDR.
 
-**“Thêm node là tăng số Pod vô hạn.”** Sai. Terway có quota vSwitch IP/ENI, Flannel có Pod CIDR/node route quotas, cả hai có CPU/RAM và giới hạn cluster.
+**"Adding nodes increases Pod capacity infinitely."** False. Terway has vSwitch IP/ENI quotas, Flannel has Pod CIDR/node route quotas, and both are bound by CPU/RAM and cluster limits.
 
-**“Có 1.024 IP trong /22 nghĩa là có thể chạy đúng 1.024 Pods.”** Sai. Phải trừ IP dành riêng, hạn mức ENI/node và Pod system/rollout.
+**"Having 1,024 IPs in a /22 means you can run exactly 1,024 Pods."** False. Subtract reserved IPs, per-node ENI limits, system Pods, and rollout surge.
 
-**“RDS whitelist của Flannel và Terway giống nhau.”** Không mặc định. Source IP Pod hoặc node có thể khác theo đường egress.
+**"RDS whitelists are identical for Flannel and Terway."** Not by default. Source IP may be Pod IP or SNATed node IP depending on egress path.
 
-**“ClusterIP không dùng được ở Flannel.”** Sai khi nói chung: ClusterIP hoạt động nội bộ; hạn chế cụ thể liên quan **ALB Ingress backend** trong bảng so sánh ACK.
+**"ClusterIP doesn't work on Flannel."** False as a general statement: ClusterIP works internally; the specific limit applies to **ALB Ingress backends** in the ACK comparison table.
 
-**“Sau khi tạo cluster có thể chuyển Flannel sang Terway bằng một cú click.”** Không hỗ trợ đổi trực tiếp CNI. Cần migration sang cluster mới.
+**"After cluster creation, you can switch Flannel to Terway with one click."** Direct CNI switching is unsupported. Migration to a new cluster is required.
 
-**“Pod có IP là đã gọi OSS được.”** Chưa đủ: DNS, route, SG, TLS, RAM role, bucket policy và endpoint đều quan trọng.
+**"Once a Pod has an IP, it can call OSS."** Not enough: DNS, routes, SGs, TLS, RAM roles, bucket policies, and endpoints all matter.
 
-**“Muốn sửa lỗi cấp IP, xóa Terway CRD hoặc sửa ENI thủ công.”** Nguy hiểm; có thể làm hỏng mạng cluster.
+**"To fix IP allocation errors, delete Terway CRDs or edit ENIs manually."** Dangerous; can break cluster networking.
 
-**“DataPath V2 chắc chắn giải quyết mọi vấn đề latency.”** Không đúng: Java GC, RDS queries, connection pool và TLS có thể là nút thắt lớn hơn dataplane.
+**"DataPath V2 guarantees fixing every latency issue."** Incorrect: Java GC, RDS queries, connection pools, and TLS can be bigger bottlenecks than the dataplane.
 
-## 17. Checklist thiết kế và câu hỏi ôn tập
+## 17. Design Checklist and Review Questions
 
-### 17.1. Checklist trước khi tạo cluster production
+### 17.1. Pre-Creation Checklist for Production Clusters
 
-- [ ] Xác định cluster type, region, Kubernetes/ACK version và CNI được hỗ trợ.
-- [ ] Chọn **Terway hoặc Flannel trước khi tạo cluster**; đã ghi lý do và giới hạn.
-- [ ] VPC CIDR, node vSwitch, Pod CIDR/Pod vSwitch và Service CIDR không chồng lấn.
-- [ ] Có đủ IP node, Pod IP, ENI/private IP và route quotas cho dự báo tăng trưởng.
-- [ ] Với Terway, xác định **shared/exclusive ENI** và version/node pool mode.
-- [ ] Nếu cần NetworkPolicy, đã chọn **Terway shared ENI**, bật feature và có negative test.
-- [ ] Nếu cần Trunk ENI/pod SG/vSwitch/static IP, đã xác nhận điều kiện hỗ trợ.
-- [ ] DataPath V2 chỉ bật khi kernel, version và monitoring phù hợp.
-- [ ] Nếu dùng Flannel, đã chấp nhận không hỗ trợ NetworkPolicy và giới hạn ALB Ingress backend.
-- [ ] Đã kiểm tra ingress/egress source IP thật tới RDS/OSS/on-premises.
-- [ ] Đã thử CoreDNS, ClusterIP, cross-node Pod networking và external endpoints.
-- [ ] Có Security Group, RAM identity, TLS và application authorization độc lập.
-- [ ] Có health checks, logs, alerts cho CNI/IPAM/ENI, Pod scheduling và application SLO.
-- [ ] Đã thử scale-out pod/node và rolling upgrade không làm cạn IP pool.
-- [ ] HA across zones và chi phí dự phòng được đánh giá.
-- [ ] Có runbook xử lý Pod IP exhaustion, CNI errors và migration sang cluster mới.
+- [ ] Identified cluster type, region, Kubernetes/ACK version, and supported CNI.
+- [ ] Selected **Terway or Flannel before cluster creation**; documented rationale and limits.
+- [ ] VPC CIDR, node vSwitches, Pod CIDR/Pod vSwitches, and Service CIDR are non-overlapping.
+- [ ] Sufficient node IPs, Pod IPs, ENIs/private IPs, and route quotas for projected growth.
+- [ ] For Terway, determined **shared/exclusive ENI** and version/node-pool modes.
+- [ ] If NetworkPolicy is required, selected **Terway shared ENI**, enabled the feature, and planned negative tests.
+- [ ] If Trunk ENI/pod SG/vSwitch/static IP is needed, confirmed support conditions.
+- [ ] Enable DataPath V2 only when kernel, version, and monitoring align.
+- [ ] If using Flannel, accepted lack of NetworkPolicy support and ALB Ingress backend limitations.
+- [ ] Verified actual ingress/egress source IPs to RDS/OSS/on-premises.
+- [ ] Tested CoreDNS, ClusterIP, cross-node Pod networking, and external endpoints.
+- [ ] Configured Security Groups, RAM identities, TLS, and application authorization independently.
+- [ ] Added health checks, logs, and alerts for CNI/IPAM/ENI, Pod scheduling, and application SLOs.
+- [ ] Tested pod/node scale-out and rolling upgrades without exhausting IP pools.
+- [ ] Evaluated multi-AZ HA and headroom costs.
+- [ ] Prepared runbooks for Pod IP exhaustion, CNI errors, and migrating to a new cluster.
 
-### 17.2. Câu hỏi tự đánh giá
+### 17.2. Self-Assessment Questions
 
-1. CNI khác với Kubernetes Service ở nhiệm vụ nào?
-2. Pod IP trong Terway lấy từ đâu? Trong Flannel lấy từ đâu?
-3. Vì sao một cluster ACK không thể đổi thẳng từ Flannel sang Terway sau tạo?
-4. Shared ENI và exclusive ENI khác nhau về Pod density và NetworkPolicy thế nào?
-5. DataPath V2 dùng cơ chế gì và có trong mode nào?
-6. Vì sao Trunk ENI hữu ích khi một Pod cần SG hoặc vSwitch riêng?
-7. Tại sao cần quy hoạch IP của cả node và Pod ở Terway?
-8. Tại sao Flannel có thể bị giới hạn bởi VPC route table dù Pod CIDR còn nhiều IP?
-9. NetworkPolicy YAML có thể được Kubernetes chấp nhận nhưng không có tác dụng khi nào?
-10. Tại sao default-deny egress thường làm DNS của ứng dụng lỗi nếu không có ngoại lệ?
-11. Vì sao RDS whitelist có thể phải khác nhau giữa Terway và Flannel?
-12. Câu “Flannel không hỗ trợ ClusterIP” đúng hay sai và cần giới hạn ngữ cảnh nào?
-13. Khi Pod Pending, tại sao không nên kết luận ngay do CNI thiếu IP?
-14. Nếu Terway không cấp được IP cho Pod, cần kiểm tra những quota/tài nguyên nào?
-15. Khi muốn chuyển CNI trên production, bạn sẽ thiết kế cutover/rollback như thế nào?
-16. Những metric nào cho thấy lựa chọn CNI đáp ứng mục tiêu hiệu năng và chi phí?
+1. How does CNI differ in responsibility from a Kubernetes Service?
+2. Where do Pod IPs come from in Terway vs. Flannel?
+3. Why can't an ACK cluster switch directly from Flannel to Terway after creation?
+4. How do shared ENI and exclusive ENI differ in Pod density and NetworkPolicy?
+5. What mechanism does DataPath V2 use and in which mode is it available?
+6. Why is Trunk ENI useful when a Pod needs its own SG or vSwitch?
+7. Why must both node IPs and Pod IPs be planned in Terway?
+8. Why can Flannel hit VPC route table limits even when Pod CIDR has plenty of IPs left?
+9. When can a NetworkPolicy YAML be accepted by Kubernetes yet have no effect?
+10. Why does default-deny egress often break application DNS if no exception is added?
+11. Why might RDS whitelists differ between Terway and Flannel?
+12. Is "Flannel doesn't support ClusterIP" true or false, and what context qualifies it?
+13. When a Pod is Pending, why shouldn't you immediately blame CNI IP exhaustion?
+14. If Terway fails to allocate an IP for a Pod, which quotas/resources should be inspected?
+15. When changing CNI in production, how would you design cutover and rollback?
+16. Which metrics demonstrate that the chosen CNI meets performance and cost targets?
 
-**Gợi ý trả lời:** (1) CNI thiết lập mạng Pod, Service cung cấp endpoint/discovery ổn định. (2) Terway: VPC/vSwitch qua ENI; Flannel: container Pod CIDR. (3) Plugin chọn khi tạo và không đổi trực tiếp; cần cluster mới. (4) Shared ENI mật độ cao và hỗ trợ NetworkPolicy; exclusive ENI mỗi Pod một ENI, không hỗ trợ NetworkPolicy theo tài liệu. (5) eBPF, trong shared ENI khi hỗ trợ. (6) Để cô lập mạng theo Pod. (7) IP cấp cho Pod tiêu thụ vSwitch pool và quota ENI. (8) Định tuyến Pod subnets tiêu thụ route quota. (9) Khi dùng Flannel hoặc chế độ Terway không enforce. (10) DNS UDP/TCP 53 bị chặn. (11) Source có thể là Pod IP hoặc node IP do SNAT. (12) Sai nếu nói nội bộ; đúng giới hạn backend ALB Ingress trên Flannel theo tài liệu. (13) Thiếu CPU/RAM, taints, quotas hoặc image cũng gây Pending. (14) Pod vSwitch IP, số ENI và private IP trên ENI, kubelet/node constraints. (15) New cluster, test, chuyển traffic, giữ rollback. (16) RTT, throughput, p95/p99, IPAM errors, Pod startup time, node/ENI utilization, billing.
+**Suggested answers:** (1) CNI sets up Pod networking, Service provides stable endpoints/discovery. (2) Terway: VPC/vSwitch via ENI; Flannel: container Pod CIDR. (3) Plugin is chosen at creation and immutable; requires a new cluster. (4) Shared ENI gives high density and supports NetworkPolicy; exclusive ENI gives one ENI per Pod without NetworkPolicy per docs. (5) eBPF, in shared ENI when supported. (6) To isolate networking per Pod. (7) Pod IPs consume vSwitch pools and ENI quotas. (8) Routing Pod subnets consumes route quotas. (9) On Flannel or non-enforcing Terway modes. (10) DNS UDP/TCP 53 is blocked. (11) Source can be Pod IP or SNATed node IP. (12) False internally; true specifically for ALB Ingress backends on Flannel per docs. (13) Insufficient CPU/RAM, taints, quotas, or image issues also cause Pending. (14) Pod vSwitch IPs, ENI count and private IPs per ENI, kubelet/node limits. (15) New cluster, test, shift traffic, keep rollback window. (16) RTT, throughput, p95/p99, IPAM errors, Pod startup time, node/ENI utilization, billing.
 
-## 18. Tài liệu Alibaba Cloud tham khảo
+## 18. Alibaba Cloud Reference Documentation
 
-Thông tin chức năng và giới hạn được tóm lược theo tài liệu chính thức ACK năm **2026**. Trước khi triển khai, kiểm tra đúng **ACK managed/dedicated/edge**, CNI version, Kubernetes version và region:
+Features and limits are summarized from official **2026** ACK documentation. Before deploying, verify the exact **ACK managed/dedicated/edge**, CNI version, Kubernetes version, and region:
 
-- [ACK: Terway vs. Flannel CNI plugins](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/comparison-between-terway-and-flannel) — bảng so sánh chính thức, cập nhật 14/07/2026; lưu ý mode, policy, ALB backend và source IP.
-- [ACK: Plan the network for managed clusters](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/kubernetes-cluster-network-planning) — CIDR, node/pod subnets, quota và plugin selection.
-- [ACK: Cluster network overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/network/) — CNI, Services, Ingress và DNS.
-- [ACK: Terway network plugin](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/work-with-terway) — shared/exclusive ENI, Trunk ENI, DataPath V2 và NetworkPolicy; cập nhật 30/10/2026.
-- [ACK: Use Kubernetes NetworkPolicy](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-network-policies) — điều kiện enforcement, kernel, shared ENI và policy examples; cập nhật 20/08/2026.
-- [ACK: Adjust number of available Pods per node](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/adjusting-the-number-of-node-pods) — giới hạn ENI/IP và Pod CIDR.
-- [ACK: Container networking FAQ](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-container-networks) — lỗi Pod networking và các tình huống thực tế.
-- [ACK: Network management FAQ](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-network-management) — câu hỏi về IPAM, ENI, networking mode và Service.
-- [ACK: Terway release notes](https://www.alibabacloud.com/help/en/ack/product-overview/terway) — thay đổi tính năng theo phiên bản CNI.
+- [ACK: Terway vs. Flannel CNI plugins](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/comparison-between-terway-and-flannel) — official comparison table, updated 14/07/2026; note modes, policies, ALB backends, and source IPs.
+- [ACK: Plan the network for managed clusters](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/kubernetes-cluster-network-planning) — CIDRs, node/pod subnets, quotas, and plugin selection.
+- [ACK: Cluster network overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/network/) — CNI, Services, Ingress, and DNS.
+- [ACK: Terway network plugin](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/work-with-terway) — shared/exclusive ENI, Trunk ENI, DataPath V2, and NetworkPolicy; updated 30/10/2026.
+- [ACK: Use Kubernetes NetworkPolicy](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-network-policies) — enforcement conditions, kernel, shared ENI, and policy examples; updated 20/08/2026.
+- [ACK: Adjust number of available Pods per node](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/adjusting-the-number-of-node-pods) — ENI/IP limits and Pod CIDR.
+- [ACK: Container networking FAQ](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-container-networks) — Pod networking errors and practical scenarios.
+- [ACK: Network management FAQ](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-network-management) — questions on IPAM, ENIs, networking modes, and Services.
+- [ACK: Terway release notes](https://www.alibabacloud.com/help/en/ack/product-overview/terway) — feature changes by CNI version.
 
-**Kết luận:** chọn **Terway hay Flannel** là quyết định kiến trúc ảnh hưởng lâu dài đến địa chỉ Pod, bảo mật, định tuyến và quy mô cluster. Với microservices production cần NetworkPolicy, kiểm soát network theo Pod và khả năng mở rộng, **Terway shared ENI** thường đáp ứng tốt hơn. Với cluster nhỏ, mạng đơn giản và không có yêu cầu cô lập theo NetworkPolicy, **Flannel** vẫn là lựa chọn hợp lý nếu đáp ứng quota route. Dù chọn phương án nào, phải thử thực tế các luồng Service, RDS, OSS, scaling và khả năng phục hồi trước khi đưa hệ thống lên Alibaba Cloud.
+**Conclusion:** choosing **Terway or Flannel** is a long-term architectural decision affecting Pod addressing, security, routing, and cluster scale. For production microservices needing NetworkPolicy, Pod-level network control, and scalability, **Terway shared ENI** is usually a better fit. For small clusters with simple networking and no NetworkPolicy isolation needs, **Flannel** remains reasonable if route quotas suffice. Whichever you choose, test Service, RDS, OSS, scaling, and recovery flows end-to-end before going live on Alibaba Cloud.

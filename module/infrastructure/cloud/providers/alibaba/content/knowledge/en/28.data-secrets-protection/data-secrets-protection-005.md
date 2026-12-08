@@ -1,43 +1,43 @@
-# TLS nội bộ, TLS công cộng và xác thực đầu cuối
+# Internal TLS, Public TLS, and End-to-End Authentication
 
-Một người dùng truy cập API Spring Boot qua `https://api.example.com` có thể nhìn thấy biểu tượng ổ khóa trên trình duyệt. Nhưng liệu dữ liệu có còn được mã hóa từ Alibaba Cloud Application Load Balancer (ALB) tới container Java không? Khi Java gọi RDS qua địa chỉ private, kết nối có thực sự xác minh danh tính máy chủ hay chỉ nằm trong VPC? Nếu hai Pod ACK kết nối bằng mTLS, ứng dụng có thể bỏ qua kiểm tra quyền người dùng không? Những câu hỏi này quyết định liệu hệ thống thực sự bảo vệ được **dữ liệu trên đường truyền và danh tính các đầu giao tiếp** hay chỉ có HTTPS trên một đoạn mạng.
+A user visiting a Spring Boot API at `https://api.example.com` sees a padlock icon in the browser. But is data still encrypted between the Alibaba Cloud Application Load Balancer (ALB) and the Java container? When Java calls RDS over a private address, does the connection actually verify the server's identity or merely sit inside a VPC? If two ACK Pods connect via mTLS, can the application skip user authorization checks? These questions determine whether a system genuinely protects **data in transit and endpoint identities** or merely has HTTPS on one network hop.
 
-Bài thuộc chương **Bảo vệ dữ liệu và bí mật** của module **CLOUD_PROVIDERS_ALIBABA**, nằm trong lộ trình xây dựng và vận hành hệ thống Alibaba Cloud từ RAM, VPC, ECS, OSS, RDS đến container, serverless, sự kiện, giám sát và kiểm soát chi phí. Trọng tâm là **TLS công cộng cho người dùng Internet, TLS nội bộ giữa các workload và cơ chế xác thực đầu cuối (server authentication, mTLS, identity/authorization)**. Bài dùng Java 17+, Spring Boot 3.x, ALB, ACK/Alibaba Cloud Service Mesh (ASM), Certificate Management Service/Private CA, OSS và RDS làm ví dụ.
+This lesson belongs to the **Data and Secrets Protection** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, part of the path for building and operating Alibaba Cloud systems from RAM, VPC, ECS, OSS, and RDS through containers, serverless, events, monitoring, and cost control. The focus is **public TLS for Internet users, internal TLS between workloads, and end-to-end authentication mechanisms (server authentication, mTLS, identity/authorization)**. Examples use Java 17+, Spring Boot 3.x, ALB, ACK/Alibaba Cloud Service Mesh (ASM), Certificate Management Service/Private CA, OSS, and RDS.
 
-> **Cảnh báo về thuật ngữ:** Alibaba Cloud gọi cấu hình **HTTPS client → ALB và HTTPS ALB → backend** là “end-to-end HTTPS encryption”. Hai đoạn đó có TLS riêng, nhưng ALB **vẫn giải mã và có thể đọc request** ở giữa; điều này **không** giống một phiên TLS mật mã liên tục từ client tới tiến trình Spring Boot. Trong kiến trúc và báo cáo bảo mật, phải nói chính xác “mã hóa từng chặng” hay “TLS passthrough thực sự”, đồng thời chỉ ra nơi plaintext có thể xuất hiện.
+> **Terminology warning:** Alibaba Cloud refers to **HTTPS client → ALB and HTTPS ALB → backend** as "end-to-end HTTPS encryption". Those two segments have separate TLS sessions, and the ALB **still decrypts and can inspect requests** in the middle; this is **not** identical to an unbroken cryptographic TLS session from client to Spring Boot process. In architecture documents and security reports, state precisely "hop-by-hop encryption" versus "true TLS passthrough", and explicitly mark where plaintext can appear.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích TLS 1.2/1.3, xác thực certificate chain, SAN/hostname, SNI, truststore/keystore, mTLS và giới hạn của mã hóa đường truyền.
-2. Lập **sơ đồ tất cả TLS hops**: client ↔ CDN/WAF/ALB ↔ ECS/ACK ↔ RDS/OSS/Redis/Tair/API khác.
-3. So sánh TLS termination, re-encryption/two-hop HTTPS và TLS passthrough; xác định trường hợp nào bảo vệ dữ liệu tại từng biên.
-4. Chọn public CA cho tên miền Internet và private CA cho tên miền/danh tính nội bộ; tổ chức cấp phát, phân phối, rotation và thu hồi certificate.
-5. Thiết lập ALB HTTPS listener, TLS policy, CA client-auth khi được hỗ trợ, HTTPS backend server group và hiểu giới hạn edition.
-6. Cấu hình HTTPS/mTLS trên Spring Boot và Java HttpClient; giữ bật certificate/hostname verification, tránh `trust-all`.
-7. Triển khai mTLS east–west trong ACK/ASM và bổ sung AuthorizationPolicy/JWT/RBAC chứ không coi mTLS là quyền nghiệp vụ.
-8. Bảo đảm RDS MySQL sử dụng `VERIFY_IDENTITY`, OSS sử dụng HTTPS-only bucket policy và các client cloud xác thực đúng endpoint.
-9. Kiểm chứng bằng `openssl`, `curl`, logs/traces/metrics, negative tests, canary rollout và runbook sự cố.
-10. Đánh giá tác động hiệu năng/chi phí, quản lý secrets và chứng minh chính sách TLS vẫn hiệu lực sau certificate renewal, autoscaling, failover.
+1. Explain TLS 1.2/1.3, certificate chain validation, SAN/hostname matching, SNI, truststores/keystores, mTLS, and the limits of transport encryption.
+2. Map **every TLS hop**: client ↔ CDN/WAF/ALB ↔ ECS/ACK ↔ RDS/OSS/Redis/Tair/external APIs.
+3. Compare TLS termination, re-encryption/two-hop HTTPS, and TLS passthrough; identify which boundary each protects.
+4. Select public CAs for Internet domains and private CAs for internal domains/identities; organize issuance, distribution, rotation, and certificate revocation.
+5. Configure ALB HTTPS listeners, TLS policies, CA client-auth where supported, HTTPS backend server groups, and understand edition limitations.
+6. Configure HTTPS/mTLS on Spring Boot and Java HttpClient; keep certificate/hostname verification enabled and avoid `trust-all`.
+7. Deploy east–west mTLS in ACK/ASM and layer AuthorizationPolicy/JWT/RBAC rather than treating mTLS as business authorization.
+8. Ensure RDS MySQL uses `VERIFY_IDENTITY`, OSS enforces an HTTPS-only bucket policy, and cloud clients validate endpoints properly.
+9. Verify using `openssl`, `curl`, logs/traces/metrics, negative tests, canary rollouts, and incident runbooks.
+10. Evaluate performance/cost impacts, manage secrets, and prove TLS policies stay intact across certificate renewal, autoscaling, and failover.
 
-## 2. Tư duy zero trust: mạng riêng chưa đủ, TLS chưa phải authorization
+## 2. Zero-Trust Mindset: Private Networks Are Not Enough, TLS Is Not Authorization
 
-Có ba câu hỏi độc lập:
+There are three independent questions:
 
-| Câu hỏi | Kiểm soát | Ví dụ |
+| Question | Control | Example |
 |---|---|---|
-| **Ai đang kết nối?** | Xác thực server certificate; client certificate trong mTLS; OIDC/JWT hoặc STS/AccessKey khi thích hợp | Java biết endpoint thật là `db-internal.example`; ALB biết client sở hữu certificate do CA tin cậy cấp |
-| **Dữ liệu có được mã hóa và bảo toàn khi truyền?** | TLS versions/cipher, validation, hop coverage | Browser → ALB TLS; ALB → Spring Boot cũng TLS |
-| **Danh tính đó được phép làm gì?** | RAM, service policy, JWT scopes, RBAC/ABAC, database privileges, OSS bucket policy | Certificate “payment-client” không tự cho phép đọc hóa đơn của tenant khác |
+| **Who is connecting?** | Server certificate verification; client certificate in mTLS; OIDC/JWT or STS/AccessKey as appropriate | Java knows the real endpoint is `db-internal.example`; ALB knows the client holds a cert issued by a trusted CA |
+| **Is data encrypted and integrity-protected in transit?** | TLS versions/ciphers, validation, hop coverage | Browser → ALB TLS; ALB → Spring Boot also TLS |
+| **What is that identity permitted to do?** | RAM, service policies, JWT scopes, RBAC/ABAC, database privileges, OSS bucket policies | Certificate "payment-client" does not automatically permit reading another tenant's invoices |
 
-TLS chủ yếu bảo vệ **confidentiality/integrity của data in transit và xác thực một hoặc hai đầu của mỗi phiên**. Nó không tự phân quyền ở mức document, SQL row hay nghiệp vụ. Cũng không bảo vệ dữ liệu khi đã được ALB, Pod, proxy, sidecar hoặc server giải mã, lưu trên disk, ghi vào log hoặc truyền tiếp qua chặng HTTP không mã hóa.
+TLS primarily protects **confidentiality/integrity of data in transit and authenticates one or both ends of a session**. It does not enforce document-level, SQL-row-level, or business authorization. Nor does it protect data once decrypted by an ALB, Pod, proxy, sidecar, or server, written to disk, logged, or forwarded over an unencrypted HTTP hop.
 
-**Private VPC address không đồng nghĩa TLS.** Routing trong VPC giảm lộ diện so với Internet, nhưng người vận hành/attacker chiếm được node, service proxy bị cấu hình sai hoặc traffic chuyển qua VPC khác vẫn có thể tạo rủi ro. Cần mã hóa khi chính sách dữ liệu và threat model yêu cầu.
+**A private VPC address does not mean TLS.** VPC routing reduces exposure compared to the Internet, yet a compromised node, misconfigured service proxy, or traffic crossing VPC boundaries still poses risk. Encrypt whenever data classification and threat models require it.
 
-## 3. TLS handshake, certificate chain và các điều kiện xác minh
+## 3. TLS Handshake, Certificate Chains, and Verification Conditions
 
-### 3.1. Cơ chế khái quát của TLS 1.3
+### 3.1. Overview of TLS 1.3
 
 ~~~mermaid
 sequenceDiagram
@@ -51,134 +51,134 @@ sequenceDiagram
     S-->>C: Encrypted application data
 ~~~
 
-Sơ đồ giản lược: TLS 1.2 và TLS 1.3 có thứ tự/loại handshake messages khác nhau, phiên có thể resumption và các extensions khác. Những phần quan trọng cho vận hành:
+Simplified diagram: TLS 1.2 and TLS 1.3 differ in handshake message ordering/types, session resumption, and extensions. Operational essentials:
 
-- Client chỉ tin server khi **chuỗi chứng chỉ** dẫn về trust anchor tin cậy, certificate còn hạn, hợp lệ với mục đích TLS server và **DNS name/IP phù hợp SAN** của certificate.
-- Server chứng minh nắm private key tương ứng certificate. Không bao giờ gửi private key cho client.
-- Sau handshake, record TLS mã hóa và kiểm tra tính toàn vẹn các application bytes trên **phiên TLS đó**.
-- Với **mTLS**, server còn yêu cầu và xác minh **client certificate**; cần phân quyền danh tính client sau authentication.
-- Không tin certificate chỉ vì phần “CN đẹp” hoặc vì `openssl s_client` đã kết nối TCP: phải xác minh kết quả **chain và hostname**.
-- SNI cho phép ALB/nginx chọn certificate theo hostname client gửi; SNI không phải bằng chứng user được cấp quyền.
+- A client trusts a server only when the **certificate chain** leads to a trusted trust anchor, the certificate is within its validity period, valid for TLS server authentication, and its **SAN matches the DNS name/IP**.
+- The server proves possession of the private key matching the certificate. Never send a private key to a client.
+- After the handshake, TLS records encrypt and integrity-check application bytes on **that specific TLS session**.
+- With **mTLS**, the server also requests and verifies a **client certificate**; client identity must still be authorized post-authentication.
+- Never trust a certificate merely because it has a "nice CN" or because `openssl s_client` opened a TCP socket: verify **chain and hostname** results.
+- SNI lets ALB/nginx choose a certificate matching the client's requested hostname; SNI is not proof of user authorization.
 
-### 3.2. Các khái niệm về chứng chỉ
+### 3.2. Certificate Concepts
 
-| Thuật ngữ | Ý nghĩa | Lỗi vận hành thường gặp |
+| Term | Meaning | Common Operational Mistakes |
 |---|---|---|
-| Public key / private key | Certificate chứa public key; private key nằm ở endpoint/secure key storage | Commit private key vào Git hoặc share qua chat |
-| Root CA / intermediate CA | Xây certificate chain đến trust anchor | Server không trả intermediate khiến client báo chain incomplete |
-| SAN | Danh sách DNS/IP identities certificate bảo vệ | Dùng private IP hoặc alias không nằm trong SAN |
-| EKU: serverAuth / clientAuth | Loại sử dụng chứng chỉ | Dùng server cert như client cert khi policy không cho |
-| SNI | Server Name Indication trong TLS ClientHello | Thiếu SNI nhận default certificate sai hostname |
-| Truststore | Danh sách CA/certificate client tin cậy | Import CA sai hoặc dùng `trustAll` |
-| Keystore | Key pair và chain thuộc về endpoint | Nhầm chỉ import public cert mà không có private key |
-| OCSP/CRL | Thông tin trạng thái thu hồi certificate | Coi certificate chưa hết hạn là chắc chắn còn hợp lệ |
-| TLS termination | Nơi TLS được giải mã | Nghĩ request tiếp tục mã hóa tự động ở chặng sau |
+| Public key / private key | Certificate holds public key; private key lives at endpoint/secure key storage | Committing private keys to Git or sharing over chat |
+| Root CA / intermediate CA | Builds certificate chain back to a trust anchor | Server omits intermediate certs, causing incomplete chain errors |
+| SAN | List of DNS/IP identities covered by the certificate | Using a private IP or alias absent from SAN |
+| EKU: serverAuth / clientAuth | Permitted certificate usage | Using a server cert as a client cert when policy forbids it |
+| SNI | Server Name Indication in TLS ClientHello | Missing SNI returns default certificate with wrong hostname |
+| Truststore | List of CAs/certificates the client trusts | Importing wrong CA or using `trustAll` |
+| Keystore | Key pair and chain owned by the endpoint | Importing only the public cert without its private key |
+| OCSP/CRL | Certificate revocation status | Assuming an unexpired certificate is definitely still valid |
+| TLS termination | Where TLS is decrypted | Assuming requests stay encrypted automatically on subsequent hops |
 
-Xác minh OCSP/CRL/certificate revocation có thể **phụ thuộc client, provider, proxy và cấu hình thực**; không coi việc có CRL endpoint trong certificate là bằng chứng mọi client đang kiểm tra revocation. Với hệ nội bộ mTLS, nên kết hợp **short-lived certificates, identity policy, key rotation và cơ chế thu hồi/mất hiệu lực** được nền tảng hỗ trợ.
+OCSP/CRL/revocation checking **depends on client, provider, proxy, and actual configuration**; do not treat the presence of a CRL URL in a certificate as proof every client checks revocation. For internal mTLS, combine **short-lived certificates, identity policies, key rotation, and platform-supported revocation/invalidation mechanisms**.
 
-### 3.3. Public CA và private CA
+### 3.3. Public CA vs. Private CA
 
-| Tiêu chí | Public CA | Private CA |
+| Criterion | Public CA | Private CA |
 |---|---|---|
-| Trust mặc định | Trình duyệt và nhiều Java truststores thường có các root phổ biến | Chỉ client đã cài/trust root nội bộ |
-| Phù hợp | `api.example.com`, web/app Internet | `order.svc.internal`, service identity, internal database/proxy, mTLS workload |
-| Xác thực sở hữu | Domain validation / organization validation theo CA | Theo chính sách doanh nghiệp và mối quan hệ với hệ danh tính |
-| Quản lý | Certificate Management Service, nhà cung cấp CA, hosting/renewal | Alibaba Cloud Private CA (PCA) hoặc PKI doanh nghiệp |
-| Rủi ro | Certificate/supply-chain compromise, deploy sai | CA root bị lộ sẽ ảnh hưởng toàn bộ trust domain |
+| Default trust | Browsers and most Java truststores include major public roots | Only clients that explicitly installed/trust the internal root |
+| Best suited for | `api.example.com`, public web/apps | `order.svc.internal`, service identities, internal databases/proxies, mTLS workloads |
+| Ownership validation | Domain validation / organization validation per CA rules | Per enterprise policy and identity-system bindings |
+| Management | Certificate Management Service, CA vendors, hosting/renewal | Alibaba Cloud Private CA (PCA) or enterprise PKI |
+| Risk | CA/supply-chain compromise, misdeployment | Compromised CA root undermines the entire trust domain |
 
-Chứng chỉ **tự ký** có thể đủ cho sandbox khi root được cài có kiểm soát, nhưng không phải phương án public Internet chuẩn. Đặc biệt, không giải quyết lỗi `PKIX path building failed` bằng cách tắt certificate validation toàn cục.
+**Self-signed** certificates may suffice for sandboxes when the root is installed under control, but are not a standard public Internet solution. Above all, never solve `PKIX path building failed` by disabling certificate validation globally.
 
-## 4. Bản đồ luồng dữ liệu của hệ thống Java trên Alibaba Cloud
+## 4. Data Flow Map of a Java System on Alibaba Cloud
 
 ~~~mermaid
 flowchart LR
     B["Browser / Mobile / Partner"] -->|"TLS #1 public"| E["CDN / WAF / ALB"]
-    E -->|"TLS #2 hoặc HTTP"| J["Spring Boot ECS / ACK"]
+    E -->|"TLS #2 or HTTP"| J["Spring Boot ECS / ACK"]
     J -->|"TLS #3 MySQL"| R["RDS MySQL"]
     J -->|"HTTPS #4"| O["OSS"]
     J -->|"TLS #5"| T["Tair / Redis"]
-    J -->|"mTLS qua sidecar"| M["Dịch vụ nội bộ khác"]
+    J -->|"mTLS via sidecar"| M["Other internal services"]
     J -->|"HTTPS"| P["Alibaba Cloud OpenAPI / SaaS"]
-    C["Certificate Management / PCA / ASM"] -. "Cấp, phân phối và xoay cert" .-> E
+    C["Certificate Management / PCA / ASM"] -. "Issue, distribute, and rotate certs" .-> E
     C -. "Private trust & workload identity" .-> M
 ~~~
 
-Mỗi mũi tên **cần được kiểm tra độc lập**. Khi dựng threat model hãy ghi:
+Every arrow **must be verified independently**. When threat modeling, document:
 
-1. **Nguồn/đích và chủ sở hữu:** browser/ALB/Pod/RDS/OSS.
-2. **Protocol thật:** HTTPS 443, TLS JDBC 3306, TLS Redis 6379 theo instance, HTTP nội bộ hay gRPC.
-3. **Nơi TLS kết thúc:** CDN, WAF, ALB, Nginx, ASM sidecar, Java process hoặc RDS server.
+1. **Source/destination and owner:** browser/ALB/Pod/RDS/OSS.
+2. **Actual protocol:** HTTPS 443, TLS JDBC 3306, TLS Redis 6379 per instance, internal HTTP, or gRPC.
+3. **Where TLS terminates:** CDN, WAF, ALB, Nginx, ASM sidecar, Java process, or RDS server.
 4. **Credential/identity:** public cert, private CA client cert, JWT, RAM role/STS, DB account.
-5. **Trust boundary:** Internet, VPC, giữa namespace, giữa tenant, giữa account.
-6. **Evidence:** certificate fingerprint/expiry, validation mode, synthetic probe, network logs, traces và cấu hình.
-7. **Owner/rotation:** team bảo mật, platform, app hay nhà cung cấp managed service.
+5. **Trust boundary:** Internet, VPC, cross-namespace, cross-tenant, cross-account.
+6. **Evidence:** certificate fingerprint/expiry, validation mode, synthetic probes, network logs, traces, and configs.
+7. **Owner/rotation:** security team, platform, app team, or managed service provider.
 
-Nếu một chặng còn HTTP và data classification yêu cầu encryption in transit, công việc chưa hoàn thành dù đoạn client–ALB có khóa HTTPS.
+If even one hop remains plaintext HTTP while data classification requires encryption in transit, the work is incomplete regardless of the client–ALB HTTPS lock.
 
-## 5. Ba cách triển khai TLS qua load balancer
+## 5. Three Ways to Deploy TLS Across Load Balancers
 
-### 5.1. TLS termination: chặng phía sau có thể là HTTP
+### 5.1. TLS Termination: The Backend Hop May Be HTTP
 
 ~~~text
 Browser -- HTTPS/TLS --> ALB -- HTTP --> Spring Boot :8080
            encrypted        unencrypted backend hop
 ~~~
 
-ALB kiểm tra TLS ở frontend và giải mã HTTP; backend nhận plaintext HTTP. Cách này dễ vận hành và có thể được chấp nhận trong một trust zone riêng theo policy, nhưng **không thể tuyên bố data được mã hóa trên chặng ALB → Java**. Security groups/VPC không làm dữ liệu của chặng HTTP tự thành TLS.
+ALB terminates TLS at the frontend and decrypts HTTP; the backend receives plaintext HTTP. This is easy to operate and may be acceptable inside a dedicated trust zone per policy, but **you cannot claim data is encrypted across ALB → Java**. Security groups/VPCs do not turn an HTTP hop into TLS.
 
-### 5.2. TLS re-encryption / hai chặng HTTPS
+### 5.2. TLS Re-Encryption / Two-Hop HTTPS
 
 ~~~text
 Browser -- HTTPS/TLS A --> ALB -- HTTPS/TLS B --> Spring Boot :8443
          client↔ALB             ALB↔backend
 ~~~
 
-Alibaba Cloud gọi đây là **end-to-end HTTPS encryption** cho ALB. Chọn **HTTPS listener** và **HTTPS backend server group** trên ALB edition có hỗ trợ; backend Spring Boot phải thực sự phục vụ TLS và được cấp certificate phù hợp. Khi ALB terminate frontend rồi tạo phiên TLS backend, ALB **vẫn có khả năng xem/chỉnh HTTP nội dung** giữa hai phiên. Cần tìm hiểu liệu ALB **xác minh certificate/hostname backend** theo cơ chế cụ thể và edition đang dùng; **mã hóa traffic tới backend** không tự chứng minh ALB đã xác thực đúng danh tính backend bằng CA/hostname validation.
+Alibaba Cloud calls this **end-to-end HTTPS encryption** for ALB. Choose an **HTTPS listener** and **HTTPS backend server group** on a supported ALB edition; the Spring Boot backend must actually serve TLS with an appropriate certificate. Because ALB terminates the frontend session and opens a new backend TLS session, ALB **can still read/modify HTTP content** between the two sessions. Check whether ALB **validates the backend certificate/hostname** under your specific mechanism and edition; **encrypting traffic to the backend** does not prove ALB validates backend identity via CA/hostname checks.
 
-ALB Basic Edition có những hạn chế HTTPS backend và tính năng mTLS; kiểm tra **loại instance** trước khi thiết kế. Backend protocol chọn HTTPS nhưng server thực tế chỉ lắng nghe HTTP có thể làm health check hoặc request lỗi **502 Bad Gateway**.
+ALB Basic Edition has restrictions on HTTPS backends and mTLS features; check the **instance edition** before designing. Selecting HTTPS backend protocol while the server listens only on HTTP can cause health check failures or **502 Bad Gateway** errors.
 
-### 5.3. TLS passthrough: endpoint cuối tự terminate
+### 5.3. TLS Passthrough: Final Endpoint Terminates
 
 ~~~text
 Browser -- TLS bytes --> L4 TCP forwarding -- TLS bytes --> Java :8443
-    ^ cert của Java được client kiểm tra; proxy L4 không terminate TLS ^
+    ^ Java's cert is verified by client; L4 proxy does not terminate TLS ^
 ~~~
 
-Một lớp cân bằng tải **TCP passthrough** thích hợp có thể chuyển tiếp TLS bytes tới Java mà không giải mã HTTP, tùy listener/network path và sản phẩm. Cần kiểm tra loại NLB/CLB listener/feature có hỗ trợ L4 TCP thực sự, health check, routing, SNI và client IP. Nếu cần WAF L7, rewrite HTTP header hoặc routing theo URL thì pure passthrough có hạn chế đáng kể.
+A compatible **TCP passthrough** load balancer forwards raw TLS bytes to Java without decrypting HTTP, depending on listener/network path and product. Verify whether your NLB/CLB listener supports true L4 TCP forwarding, health checks, routing, SNI, and client IP preservation. If you need L7 WAF, HTTP header rewriting, or URL-based routing, pure passthrough has significant limitations.
 
-**Tách hai khái niệm**: “mã hóa đầy đủ mọi chặng” và “mật mã đầu cuối mà proxy không đọc nội dung”. Không tự quảng cáo tính chất thứ hai khi kiến trúc chỉ có re-encryption.
+**Keep two concepts distinct**: "every hop encrypted" versus "end-to-end cryptography where no proxy can read content". Never advertise the second property when the architecture actually uses re-encryption.
 
-## 6. HTTPS công cộng qua ALB và Certificate Management Service
+## 6. Public HTTPS via ALB and Certificate Management Service
 
-Ví dụ ứng dụng công khai `https://api.example.com`:
+Example public application `https://api.example.com`:
 
-1. Sở hữu và quản lý tên miền qua DNS có quyền kiểm soát rõ.
-2. Mua/cấp phát public TLS certificate từ CA được tin cậy qua **Alibaba Cloud Certificate Management Service (CAS)** hoặc CA bên thứ ba, upload/import khi được hỗ trợ.
-3. Đảm bảo certificate SAN bao gồm `api.example.com`, private key được bảo vệ.
-4. Tạo **ALB HTTPS listener** port 443, chọn server certificate đã phát hành, cấu hình TLS Security Policy và SNI cho hostname bổ sung.
-5. Chọn backend server group với HTTP hoặc HTTPS theo threat model, không mặc định HTTPS frontend bảo đảm backend.
-6. Giới hạn backend ECS/ACK security group chỉ cho phép traffic từ ALB/service cần thiết.
-7. Kiểm chứng bằng client thật, `openssl s_client` và synthetic monitor từ mạng ngoài.
-8. Kết hợp WAF/Anti-DDoS/rate limits/authentication khi API public cần bảo vệ L7 và availability.
+1. Own and manage the domain via DNS with clear administrative control.
+2. Purchase/issue a public TLS certificate from a trusted CA via **Alibaba Cloud Certificate Management Service (CAS)** or a third-party CA, uploading/importing where supported.
+3. Ensure the certificate SAN covers `api.example.com` and protect the private key.
+4. Create an **ALB HTTPS listener** on port 443, bind the server certificate, configure the TLS Security Policy, and attach SNI certificates for additional hostnames.
+5. Configure the backend server group as HTTP or HTTPS according to your threat model—never assume frontend HTTPS secures the backend.
+6. Restrict backend ECS/ACK security groups to allow traffic only from ALB/authorized services.
+7. Verify with real clients, `openssl s_client`, and external synthetic monitors.
+8. Pair with WAF/Anti-DDoS/rate limits/authentication when public APIs need L7 and availability protection.
 
-**TLS policy** của ALB quy định phiên bản TLS và cipher suites được listener chấp nhận. ALB hỗ trợ quản lý server certificate, CA certificate cho mTLS và additional certs theo SNI. Khả năng mTLS **chỉ trên HTTPS listener của ALB Standard hoặc WAF-enabled Edition** theo tài liệu 2026; Basic/Extensible, QUIC listener và HTTP listener không có mTLS tương đương. Không suy ra tất cả loại ALB có cùng giới hạn.
+An ALB **TLS policy** defines allowed TLS versions and cipher suites on the listener. ALB manages server certificates, CA certificates for mTLS, and additional SNI certificates. Per 2026 documentation, mTLS is **supported only on HTTPS listeners of ALB Standard or WAF-enabled Edition**; Basic/Extensible editions, QUIC listeners, and HTTP listeners lack equivalent mTLS support. Do not assume all ALB types share identical limits.
 
-### 6.1. Certificate có SAN nhiều domain
+### 6.1. Multi-Domain SAN Certificates
 
-Dịch vụ có `api.example.com`, `admin.example.com` và `partner.example.com` không nên dùng một wildcard quá rộng nếu quyền quản lý/rotation khác nhau. Có thể dùng certificate riêng, additional certificates và SNI trên ALB. Certificate được trust chỉ khi **tên đích khớp SAN**; đổi DNS CNAME không tự đổi SAN của cert.
+Services hosting `api.example.com`, `admin.example.com`, and `partner.example.com` should not share one overly broad wildcard if management/rotation owners differ. Use separate certificates, additional certificates, and SNI on ALB. A certificate is trusted only when the **target hostname matches the SAN**; changing a DNS CNAME does not update a certificate's SAN.
 
-**Đừng** đặt internal DNS name tùy ý dưới public CA nếu tên không đủ điều kiện xác minh; private CA thường phù hợp nội bộ.
+**Do not** place arbitrary internal DNS names under public CAs if they fail validation rules; private CAs fit internal names.
 
-### 6.2. Redirect, HSTS và cookies
+### 6.2. Redirects, HSTS, and Cookies
 
-- Tạo redirect HTTP → HTTPS ở ALB/WAF/ingress nếu nhu cầu chấp nhận, nhưng hiểu rằng **request HTTP đầu tiên chưa được mã hóa**.
-- Có thể bật HSTS `Strict-Transport-Security` trên tên miền public khi toàn bộ subdomain/paths đã được kiểm tra; cẩn thận `includeSubDomains` và `preload` vì rollback có thể khó.
-- Cookies xác thực cần `Secure`, `HttpOnly` và `SameSite` phù hợp; không gửi session token qua URL/query.
-- Không tắt hostname validation trên client để “xử lý domain alias”; sửa certificate hoặc tên endpoint.
+- Configure HTTP → HTTPS redirects at ALB/WAF/ingress if acceptable, remembering **the first HTTP request is sent unencrypted**.
+- Enable HSTS `Strict-Transport-Security` on public domains once all subdomains/paths are verified; be cautious with `includeSubDomains` and `preload` since rollbacks are hard.
+- Authentication cookies need `Secure`, `HttpOnly`, and appropriate `SameSite` flags; never send session tokens in URLs/query strings.
+- Never disable client hostname validation to "work around a domain alias"; fix the certificate or endpoint name.
 
-## 7. mTLS trên ALB: xác thực client certificate
+## 7. mTLS on ALB: Authenticating Client Certificates
 
-**Mutual TLS (mTLS)** bổ sung xác thực client ở handshake. Ví dụ partner hệ thống thanh toán truy cập API nội bộ doanh nghiệp qua Internet:
+**Mutual TLS (mTLS)** adds client authentication during the handshake. Example: a payment partner accessing an enterprise API over the Internet:
 
 ~~~mermaid
 sequenceDiagram
@@ -196,43 +196,43 @@ sequenceDiagram
     J-->>P: Response through ALB
 ~~~
 
-Với **Standard/WAF-enabled ALB HTTPS listener** có mTLS:
+On a **Standard/WAF-enabled ALB HTTPS listener** with mTLS:
 
-- Chọn server cert và cấu hình **trusted CA certificate** để kiểm tra client cert.
-- Client cần private key + client certificate chain tương ứng, certificate có usage phù hợp.
-- ALB xác thực client **ở chặng client ↔ ALB**. Nếu backend kết nối qua HTTP/HTTPS khác, ứng dụng Java **không trực tiếp nhận TLS peer certificate gốc** từ phiên frontend.
-- Nếu ứng dụng cần biết identity ở layer 7, thiết kế cơ chế truyền **trusted, integrity-protected identity** từ gateway/ingress đã cấu hình; không tin header client tự gửi như `X-Client-Cert` hay `X-User`.
-- Với quyền nghiệp vụ, phải mapping certificate identity với partner/service account, kiểm tra revoked/disabled identity, scopes và tenant ACL.
-- Khả năng truy xuất certificate details/header từ ALB cần được đối chiếu docs/edition; **không tự giả định ALB luôn gửi một header chứa client DN**.
+- Select the server cert and configure a **trusted CA certificate** to validate client certs.
+- Clients need the matching private key + client certificate chain with appropriate usage.
+- ALB authenticates the client **on the client ↔ ALB hop**. If the backend uses a separate HTTP/HTTPS connection, the Java app **does not directly receive the frontend peer TLS certificate**.
+- If the app needs layer-7 identity, pass **trusted, integrity-protected identity** from a configured gateway/ingress; never trust client-supplied headers like `X-Client-Cert` or `X-User`.
+- For business authorization, map the certificate identity to a partner/service account, check revoked/disabled status, scopes, and tenant ACLs.
+- Check docs/edition for forwarding certificate details/headers from ALB; **never assume ALB automatically injects a client DN header**.
 
-Client certificate chỉ xác nhận sở hữu private key được CA tin cậy cấp, không chứng minh cá nhân phía sau còn được phép làm nghiệp vụ. Khi partner mất quyền, thu hồi/mất hiệu lực quyền tại gateway/backend ngay cả khi cert còn hạn.
+A client certificate proves only possession of a private key signed by a trusted CA, not that the caller still holds business authorization. When a partner loses access, revoke/disable their permissions at the gateway/backend immediately even if the certificate has not expired.
 
-### 7.1. Kiểm thử mTLS của client
+### 7.1. Testing Client mTLS
 
 ~~~bash
-# Chỉ với endpoint thử nghiệm thực sự đã cấu hình mTLS.
+# Only against an authorized test endpoint actually configured for mTLS.
 curl --verbose \
   --cacert ./trusted-server-ca.pem \
   --cert ./partner-client.crt \
   --key ./partner-client.key \
   https://partner-api.example.com/health
 
-# Không có --cert phải bị từ chối tại TLS layer/gateway
-# khi listener cấu hình client certificate bắt buộc.
+# Without --cert, must be rejected at TLS layer/gateway
+# when the listener requires client certificates.
 curl --verbose --cacert ./trusted-server-ca.pem \
   https://partner-api.example.com/health
 ~~~
 
-Dùng private key sandbox có quyền file hạn chế. Không đưa key/cert cá nhân thật lên chat, repository hoặc CI logs. Nếu dùng client auth tại ALB, khi request tới Spring Boot đi qua HTTPS re-encryption, xác minh lại rằng **app chưa coi TLS backend là chứng nhận user cuối**.
+Use sandbox private keys with restricted file permissions. Never paste real keys/certs into chat, repositories, or CI logs. If using client auth on ALB with HTTPS re-encryption to Spring Boot, verify **the app does not mistake backend TLS for end-user authentication**.
 
-## 8. TLS nội bộ và Private Certificate Authority (PCA)
+## 8. Internal TLS and Private Certificate Authority (PCA)
 
-Khi hai dịch vụ Java kết nối qua internal DNS, public CA không nhất thiết được sử dụng. **Private Certificate Authority (PCA)** trong Certificate Management Service cung cấp CA root/intermediate và phát hành **private certificates** cho server/client; các certificate này chỉ được tin sau khi trust root/intermediate được phân phối hợp lệ.
+When two Java services connect over internal DNS, a public CA is not always required. **Private Certificate Authority (PCA)** in Certificate Management Service provides root/intermediate CAs and issues **private certificates** for servers/clients; these certificates are trusted only after the private root/intermediate trust anchor is properly distributed.
 
-Thiết kế mẫu:
+Sample hierarchy:
 
 ~~~text
-Enterprise Offline Root CA (bảo vệ nghiêm ngặt)
+Enterprise Offline Root CA (strictly protected)
   |
   +-- Intermediate CA: prod-services
   |      +-- server: order-api.prod.svc.internal
@@ -243,32 +243,32 @@ Enterprise Offline Root CA (bảo vệ nghiêm ngặt)
          +-- client: test-runner.dev
 ~~~
 
-Đây là cách tổ chức **gợi ý**; khi dùng PCA được quản lý, việc cấp phát root/intermediate và mức kiểm soát private key phụ thuộc sản phẩm/edition. Mục đích là cô lập trust domain và giới hạn phạm vi ảnh hưởng nếu một intermediate CA hoặc workload certificate bị lộ.
+This is a **suggested** layout; with managed PCA, root/intermediate issuance and private key control depend on product/edition. The goal is isolating trust domains and limiting blast radius if an intermediate CA or workload certificate is compromised.
 
-### 8.1. Quy tắc phát hành
+### 8.1. Issuance Rules
 
-1. Server certificate có `SAN DNS:order-api.prod.svc.internal`, EKU `serverAuth` và key pair phù hợp policy.
-2. Client certificate có danh tính service ổn định trong SAN (URI hoặc DNS theo PKI policy), EKU `clientAuth`.
-3. Certificate ngắn hạn khi cơ chế rotation tự động hỗ trợ; đặt alert trước ngày hết hạn.
-4. Không chia sẻ **một private key cho tất cả Pods/tenant** khi cần định danh khác nhau.
-5. Không copy private root CA key vào Kubernetes Secret dùng chung.
-6. Phân phối trust anchors qua kênh được quản lý và xác thực nguồn; không lấy CA từ response network không được tin.
-7. Giữ overlap hai CA/chain khi rotation, kiểm thử trust transition trước khi thu hồi chain cũ.
-8. Thu hồi certificate bị lộ và **vô hiệu hóa identity** ở authorization policy; không chỉ chờ cert hết hạn.
+1. Server certificates include `SAN DNS:order-api.prod.svc.internal`, EKU `serverAuth`, and policy-compliant key pairs.
+2. Client certificates carry stable service identities in SAN (URI or DNS per PKI policy) and EKU `clientAuth`.
+3. Issue short-lived certificates when automated rotation is supported; alert before expiry.
+4. Never share **one private key across all Pods/tenants** when distinct identities are needed.
+5. Never copy a private root CA key into a shared Kubernetes Secret.
+6. Distribute trust anchors through managed, authenticated channels; never fetch CAs from untrusted network responses.
+7. Maintain a dual-CA/chain overlap during rotation, testing trust transition before revoking the old chain.
+8. Revoke compromised certificates and **disable the identity** in authorization policies—never just wait for expiry.
 
-Private CA không làm bỏ qua kiểm soát egress hoặc RAM: client mTLS trong cùng mesh vẫn cần giới hạn quyền truy cập OSS, RDS, KMS và dịch vụ khác.
+Private CAs do not bypass egress or RAM controls: mTLS clients inside a mesh still require least-privilege limits for OSS, RDS, KMS, and other services.
 
-## 9. TLS phía Spring Boot server: direct HTTPS
+## 9. TLS on Spring Boot Servers: Direct HTTPS
 
-Trường hợp **Java trực tiếp terminate HTTPS** (ECS private service hoặc backend HTTPS của ALB), Spring Boot 3.x hỗ trợ Java keystore, và các phiên bản mới hỗ trợ **SSL bundles**.
+When **Java terminates HTTPS directly** (private ECS services or ALB HTTPS backends), Spring Boot 3.x supports Java keystores, and recent versions support **SSL bundles**.
 
-### 9.1. Chuẩn bị keystore/truststore
+### 9.1. Preparing Keystores and Truststores
 
-Ví dụ server certificate, chain và private key đã được cấp **trong sandbox**; đóng thành PKCS#12 bằng lệnh OpenSSL tương tác:
+Suppose server certificate, chain, and private key have been issued **in a sandbox**; package into PKCS#12 using an interactive OpenSSL command:
 
 ~~~bash
-# Chạy trên máy xây dựng/secret management được phép.
-# Không in passphrase vào shell history hoặc CI logs.
+# Run on an authorized build/secret-management machine.
+# Never expose passphrases in shell history or CI logs.
 openssl pkcs12 -export \
   -inkey server.key \
   -in server.crt \
@@ -277,11 +277,11 @@ openssl pkcs12 -export \
   -out server.p12
 ~~~
 
-Lệnh hỏi mật khẩu khi tạo `server.p12`. Không nhúng private key/password vào Docker image hoặc `application.yml`. Dùng secret volume/secret store với quyền file tối thiểu và cơ chế rotation.
+The command prompts for a password when creating `server.p12`. Never embed private keys/passwords in Docker images or `application.yml`. Use secret volumes/secret stores with minimal file permissions and rotation support.
 
-Trong truststore của server mTLS, chỉ import **CA có quyền cấp client certificates**, không import mọi public CA vì việc đó sẽ khiến bất kỳ client certificate công khai đủ điều kiện đều có thể vượt qua bước xác minh CA nếu thiếu authorization khác.
+In an mTLS server truststore, import **only CAs authorized to issue client certificates**—do not import every public CA, which would let any publicly valid client certificate pass CA verification if additional authorization were missing.
 
-### 9.2. Spring Boot SSL bundle (JKS/PKCS12)
+### 9.2. Spring Boot SSL Bundle (JKS/PKCS12)
 
 ~~~yaml
 server:
@@ -308,23 +308,23 @@ spring:
             type: PKCS12
 ~~~
 
-Đây là cấu hình **mTLS bắt buộc client certificate** dành cho Spring Boot phiên bản có hỗ trợ SSL bundle và embedded server tương ứng. `server.ssl.client-auth: need` yêu cầu cert của client. Nếu chỉ cần **server-only TLS**, có thể bỏ `client-auth` và client truststore; nếu yêu cầu “có cert thì kiểm tra” nhưng không bắt buộc, semantics `want` khác `need` và có thể gây bypass khi app lầm tưởng mọi kết nối đều được xác thực client.
+This configures **mandatory client-certificate mTLS** for Spring Boot versions supporting SSL bundles and compatible embedded servers. `server.ssl.client-auth: need` requires a client cert. For **server-only TLS**, omit `client-auth` and the client truststore; `want` ("verify if provided, but optional") differs semantically from `need` and can cause bypasses if the app assumes all connections are client-authenticated.
 
-**Điều kiện quan trọng:** muốn cấu hình trên hoạt động, phải có `server.p12` chứa private key+chain, `trusted-client-ca.p12` chứa trust anchors phù hợp, secrets/password được inject vào environment theo cách an toàn, và endpoint/ingress/network thực sự trỏ tới port 8443. Cấu hình SSL bundle không tự làm ALB chọn HTTPS backend hoặc enable TLS phía public listener.
+**Important prerequisites:** `server.p12` containing private key+chain and `trusted-client-ca.p12` containing valid trust anchors must exist, passwords must be injected securely, and endpoints/ingress/networking must actually route to port 8443. Configuring an SSL bundle does not automatically switch ALB to an HTTPS backend or enable TLS on public listeners.
 
-### 9.3. Nếu Spring Boot đứng sau ALB
+### 9.3. When Spring Boot Sits Behind ALB
 
-- ALB frontend HTTPS + backend **HTTP**: cấu hình TLS trong Spring Boot không cần cho đường ALB→backend nếu backend thực dùng 8080 plaintext; hãy mô tả điều đó trong risk register.
-- ALB frontend HTTPS + backend **HTTPS**: group chọn HTTPS, port map tới 8443, health checks và certificate/trust phù hợp. Không trộn HTTP health check và HTTPS backend khi server chỉ phục vụ một trong hai.
-- Java server mTLS behind ALB: server sẽ yêu cầu client cert **từ ALB ở chặng thứ hai**, không phải cert của browser trên chặng đầu. Đây là thiết kế khác với mTLS frontend. Phải xem **ALB có thể xuất trình client cert tới backend hay không**, không tự bật `client-auth: need` trên Java khi ALB không có identity tương ứng.
+- ALB frontend HTTPS + backend **HTTP**: Spring Boot TLS config is unused on ALB→backend if traffic hits 8080 plaintext; document that in the risk register.
+- ALB frontend HTTPS + backend **HTTPS**: server group uses HTTPS, maps to port 8443, with matching health checks and certificates/trust. Never mix HTTP health checks with an HTTPS-only backend.
+- Java server mTLS behind ALB: the server demands a client cert **from ALB on the second hop**, not the browser's cert from the first hop. That differs from frontend mTLS. Verify **whether ALB can present client certs to backends** before enabling `client-auth: need` on Java when ALB lacks a corresponding identity.
 
-Nếu cần **TLS passthrough và Java trực tiếp nhận browser client cert**, dùng cân bằng tải L4 TCP tương thích, thiết kế routing và chứng chỉ đúng theo khả năng sản phẩm; không nhầm với HTTP layer proxy.
+If you need **TLS passthrough so Java receives the browser's client cert directly**, use a compatible L4 TCP load balancer with product-appropriate routing and certificates; do not confuse it with an HTTP-layer proxy.
 
-## 10. Java 17 HttpClient: xác minh server và mTLS client
+## 10. Java 17 HttpClient: Server Verification and mTLS Clients
 
-JDK `java.net.http.HttpClient` xác minh server certificate và hostname theo hệ thống trust mặc định khi gọi HTTPS chuẩn. Với private CA, phải thêm truststore. Với mTLS, cần cả **truststore của CA server** và **keystore có certificate + private key client**.
+JDK `java.net.http.HttpClient` verifies server certificates and hostnames against the default system truststore for standard HTTPS calls. For a private CA, provide a truststore. For mTLS, provide both a **server CA truststore** and a **keystore with the client certificate + private key**.
 
-### 10.1. Code mẫu với PKCS12 được quản lý riêng
+### 10.1. Sample Code with Managed PKCS12 Stores
 
 ~~~java
 package example.security.tls;
@@ -383,7 +383,7 @@ public final class MutualTlsClient {
     }
 
     public static void main(String[] args) throws Exception {
-        // Ví dụ sandbox: secret files đã được mount từ secret manager.
+        // Sandbox example: secret files mounted from secret manager.
         char[] clientPassword =
                 System.getenv("TLS_CLIENT_STORE_PASSWORD").toCharArray();
         char[] trustPassword =
@@ -414,47 +414,47 @@ public final class MutualTlsClient {
 }
 ~~~
 
-Điểm bảo mật:
+Security highlights:
 
-- Không có `TrustManager` chấp nhận tất cả cert, `HostnameVerifier` luôn true hoặc `-Dcom.sun.net.ssl.checkRevocation=false` chỉ để vượt lỗi.
-- Dùng hostname **nằm trong SAN** của certificate. `.internal` ở ví dụ chỉ có khi DNS/route được cấu hình thật.
-- Keystore chứa **client private key**, truststore chứa **CA của server**; không hoán đổi.
-- Password lấy qua environment để minh họa; production có thể dùng secret volume/secret API, tránh dump environment và không gửi password qua CLI arguments.
-- `main` giả định biến môi trường tồn tại; bản production cần validate missing secret trước khi gọi `toCharArray()` để tránh NullPointerException.
-- Java 17 `HttpClient` không triển khai `AutoCloseable`; không viết `try (HttpClient ...)` trên Java 17.
-- `HttpClient` có thể tái sử dụng; khi thay client cert/truststore, cần thiết kế **recreate client/SSLContext** hoặc framework reload được hỗ trợ, không giả định đổi file dưới `/run/secrets` sẽ cập nhật TLS context của client đang sống.
-- Đoạn code chỉ kiểm chứng lớp TLS/HTTP, chưa có authorization token hoặc retry budget; ứng dụng nghiệp vụ cần bổ sung.
+- No accept-all `TrustManager`, no always-true `HostnameVerifier`, and no `-Dcom.sun.net.ssl.checkRevocation=false` to silence errors.
+- Use a hostname **present in the certificate SAN**. `.internal` in the example works only when DNS/routing are actually configured.
+- Keystore holds **client private key**; truststore holds **server CA**; never swap them.
+- Passwords come from environment variables for illustration; production can use secret volumes/secret APIs, avoiding environment dumps and CLI arguments.
+- `main` assumes environment variables exist; production code must validate missing secrets before calling `toCharArray()` to avoid NullPointerExceptions.
+- Java 17 `HttpClient` does not implement `AutoCloseable`; do not write `try (HttpClient ...)` on Java 17.
+- `HttpClient` can be reused; upon client cert/truststore rotation, design **recreating the client/SSLContext** or using supported framework reload—do not assume swapping files under `/run/secrets` updates a live client's TLS context.
+- This snippet verifies only the TLS/HTTP layer, without authorization tokens or retry budgets; business apps must add those.
 
-### 10.2. Server certificate validation và auth ở client
+### 10.2. Server Certificate Validation and Client Auth
 
-**mTLS không thay thế application auth.** Ngay cả khi server xác thực client certificate, API vẫn phải kiểm tra JWT/service identity, scopes, user/tenant authorization và rate limit. Với API có cả mTLS và bearer token, hãy xác định rõ policy: xác thực cả hai, mapping giữa cert subject/SPIFFE identity và JWT subject hay chỉ một loại phù hợp.
+**mTLS does not replace application auth.** Even when a server authenticates client certificates, APIs must still validate JWT/service identities, scopes, user/tenant authorization, and rate limits. When an API uses both mTLS and bearer tokens, specify the policy clearly: validate both, correlate cert subject/SPIFFE identity with JWT subject, or require whichever fits.
 
-## 11. ACK và Alibaba Cloud Service Mesh (ASM): mTLS east–west
+## 11. ACK and Alibaba Cloud Service Mesh (ASM): East–West mTLS
 
-ASM cung cấp cơ chế mTLS cho traffic giữa các workload có sidecar proxy (tùy mesh mode/phiên bản) mà không buộc Spring Boot phải tự cấp certificate mỗi Pod. Control plane quản lý identity theo Kubernetes ServiceAccount, certificate issuance và rotation.
+ASM provides mTLS for traffic between workloads with sidecar proxies (depending on mesh mode/version) without forcing Spring Boot to issue per-Pod certificates itself. The control plane manages identities by Kubernetes ServiceAccount, certificate issuance, and rotation.
 
 ~~~mermaid
 flowchart LR
     JA["Spring Boot Pod A"] --> SA["Envoy sidecar A"]
-    SA -->|"mTLS giữa proxies"| SB["Envoy sidecar B"]
+    SA -->|"mTLS between proxies"| SB["Envoy sidecar B"]
     SB --> JB["Spring Boot Pod B"]
     CA["ASM control plane/CA"] -. "Workload cert rotation" .-> SA
     CA -. "Workload cert rotation" .-> SB
 ~~~
 
-**Ranh giới:** Proxy A → Proxy B được bảo vệ bằng mTLS; **Java process → sidecar trong cùng Pod** và **sidecar → Java process** có thể là plaintext trên loopback/local interface. Đây là kiến trúc **workload-to-workload mTLS**, không phải một phiên TLS kết thúc trực tiếp trong Java process. Nếu requirement bắt buộc app tự giữ private key/terminate TLS, cần thiết kế khác hoặc bổ sung app-level TLS.
+**Boundary:** Proxy A → Proxy B is protected by mTLS; **Java process → sidecar inside the same Pod** and **sidecar → Java process** may be plaintext over loopback/local interfaces. This is **workload-to-workload mTLS**, not a TLS session terminating inside the Java process itself. If compliance mandates that the app itself hold private keys and terminate TLS, a different design or layered app-level TLS is required.
 
-### 11.1. PERMISSIVE và STRICT
+### 11.1. PERMISSIVE and STRICT
 
-| Chế độ | Hành vi | Khi sử dụng |
+| Mode | Behavior | When Used |
 |---|---|---|
-| `PERMISSIVE` | Workload có thể chấp nhận plaintext và mTLS tùy policy | Giai đoạn chuyển đổi khi vẫn có client chưa vào mesh |
-| `STRICT` | Chỉ chấp nhận mTLS đối với phạm vi policy áp dụng | Production đã xác minh tất cả clients được mesh hỗ trợ |
-| `DISABLE` | Tắt mTLS theo nơi hỗ trợ | Chỉ khi có lý do đặc biệt; không dùng để khắc phục nhanh sự cố không rõ nguyên nhân |
+| `PERMISSIVE` | Workload accepts both plaintext and mTLS per policy | Transition phase while some clients are not yet in the mesh |
+| `STRICT` | Accepts only mTLS within the policy scope | Production once all clients are verified mesh-capable |
+| `DISABLE` | Disables mTLS where supported | Special cases only; never use as a blind workaround for unknown errors |
 
-Với sidecar hai phía được inject đúng, ASM có thể tự thiết lập mTLS. Nhưng **không kết luận toàn namespace đang STRICT chỉ vì thấy một vài connections có mTLS**. Trong giai đoạn PERMISSIVE, plaintext clients vẫn có thể kết nối. Muốn chứng minh bắt buộc, phải kiểm tra policy và negative test một client ngoài mesh.
+With properly injected sidecars on both ends, ASM can establish mTLS automatically. Never **conclude an entire namespace is STRICT simply because a few connections show mTLS**. Under PERMISSIVE mode, plaintext clients can still connect. To prove enforcement, inspect policies and run a negative test from an out-of-mesh client.
 
-### 11.2. PeerAuthentication trong ASM/Istio
+### 11.2. PeerAuthentication in ASM/Istio
 
 ~~~yaml
 apiVersion: security.istio.io/v1
@@ -467,9 +467,9 @@ spec:
     mode: STRICT
 ~~~
 
-YAML là chính sách mẫu cho môi trường ASM/Istio có hỗ trợ CRD `security.istio.io/v1`; một số phiên bản sử dụng `v1beta1`. Phải kiểm tra `kubectl api-resources` và docs đúng version. `STRICT` trên namespace `order-prod` có thể khiến các clients **không có sidecar, legacy agents, startup probes hoặc một số gateway hops** thất bại; chuyển đổi bằng PERMISSIVE/canary trước và test đầy đủ.
+This YAML is an example policy for ASM/Istio environments supporting CRD `security.istio.io/v1`; some versions use `v1beta1`. Check `kubectl api-resources` and version-specific docs. Applying `STRICT` on `order-prod` can break clients **without sidecars, legacy agents, startup probes, or certain gateway hops**; migrate via PERMISSIVE/canary first and test thoroughly.
 
-### 11.3. AuthorizationPolicy giới hạn service identity
+### 11.3. AuthorizationPolicy Restricting Service Identity
 
 ~~~yaml
 apiVersion: security.istio.io/v1
@@ -493,57 +493,57 @@ spec:
             paths: ["/internal/orders/*"]
 ~~~
 
-**Chỉ là policy mẫu**: tên namespace/service account, trust domain, HTTP path và port phải khớp workload thực, các policies khác cũng có thể ảnh hưởng. Trong Istio/ASM, khi một workload có ít nhất một ALLOW policy áp dụng, requests không match sẽ bị từ chối theo logic authorization của mesh; cần benchmark/test mọi routes, health endpoints và cách xử lý gRPC. Dùng `PeerAuthentication` (xác thực peer) **cùng** `AuthorizationPolicy` (quyền truy cập), không dùng policy sau khi chưa chắc identity được xác thực.
+**Sample policy only**: namespace/service account names, trust domain, HTTP paths, and ports must match real workloads, and other policies may interact. In Istio/ASM, once at least one ALLOW policy applies to a workload, non-matching requests are denied per mesh authorization logic; test all routes, health endpoints, and gRPC handling. Pair `PeerAuthentication` (peer authentication) **with** `AuthorizationPolicy` (access control)—never rely on authorization rules without ensuring peer identity is authenticated.
 
-### 11.4. Ingress và egress trong mesh
+### 11.4. Ingress and Egress in the Mesh
 
-- **ASM ingress gateway mTLS:** client bên ngoài trình cert, ingress xác minh bằng CA; authorization theo client principal/SPIFFE khi có cấu hình phù hợp.
-- **East–west:** sidecar↔sidecar dùng mTLS khi cả hai thuộc mesh/correct policy.
-- **ASM egress gateway:** có thể nâng cấp kết nối ra ngoài thành mTLS tới đối tác, theo cấu hình. App có thể gửi plaintext tới local proxy rồi egress gateway thiết lập mTLS ra ngoài — **phải ghi rõ plaintext tồn tại trước gateway**.
-- Mesh không tự quản toàn bộ RDS/OSS traffic: external services, direct IP, DNS exceptions và bypass routes cần được kiểm tra, không giả định tất cả network flows đều nằm trong proxy path.
+- **ASM ingress gateway mTLS:** external clients present certs, ingress verifies against CA; authorize by client principal/SPIFFE when configured.
+- **East–west:** sidecar↔sidecar uses mTLS when both belong to the mesh with matching policies.
+- **ASM egress gateway:** can upgrade outbound connections to mTLS toward partners when configured. Apps may send plaintext to local proxies before the egress gateway initiates outbound mTLS—**explicitly document that plaintext exists before the gateway**.
+- The mesh does not automatically govern all RDS/OSS traffic: inspect external services, direct IPs, DNS exclusions, and bypass routes rather than assuming every network flow traverses a proxy.
 
-## 12. ACK Ingress, certificate secrets và tránh rò private key
+## 12. ACK Ingress, Certificate Secrets, and Preventing Private Key Leaks
 
-Không có ASM, ACK thường dùng ALB Ingress Controller, Nginx ingress controller hoặc gateway. Từng loại có cách quản lý TLS khác nhau:
+Without ASM, ACK typically uses the ALB Ingress Controller, Nginx ingress controller, or gateways. Each manages TLS differently:
 
-| Lớp | Certificate đặt ở đâu | Cần kiểm chứng |
+| Layer | Where Certificate Resides | What to Verify |
 |---|---|---|
 | ALB HTTPS listener | Certificate Management Service/ALB binding | Certificate, SNI, TLS policy, mTLS edition, backend protocol |
-| Nginx Ingress TLS | Kubernetes TLS Secret hoặc secret integration | `tls.crt`/`tls.key`, namespace, RBAC, ingress host và rotation |
-| Spring Boot TLS | Java keystore/secret mount | SAN/chain, password, listener port và keystore reload |
+| Nginx Ingress TLS | Kubernetes TLS Secret or secret integration | `tls.crt`/`tls.key`, namespace, RBAC, ingress host, and rotation |
+| Spring Boot TLS | Java keystore/secret mount | SAN/chain, password, listener port, and keystore reload |
 | ASM ingress gateway | Mesh gateway secret/certificate management | Client CA, SDS/rotation, AuthorizationPolicy |
-| L4 passthrough | TLS keys ở backend app | Backend identity, SNI/routing, L4 listener và certificate rotation |
+| L4 passthrough | TLS keys on backend app | Backend identity, SNI/routing, L4 listener, and certificate rotation |
 
-Trong Kubernetes, `Secret` không tự động là kho an toàn nếu RBAC quá rộng, mã hóa at rest không được bật phù hợp hoặc key bị in trong pod spec/log. Dùng secret management/CSI driver theo policy, giới hạn người có quyền `get/list/watch secrets`, audit truy cập và bảo vệ etcd/KMS encryption.
+In Kubernetes, a `Secret` is not automatically a secure vault if RBAC is overly broad, encryption at rest is misconfigured, or keys are printed in pod specs/logs. Use policy-compliant secret management/CSI drivers, restrict `get/list/watch secrets`, audit access, and protect etcd/KMS encryption.
 
-Dùng `kubectl describe pod` hoặc dump deployment khi debug có thể lộ secret values qua biến môi trường/args nếu cấu hình sai; tránh chia sẻ output nguyên văn. **Không commit `tls.key` vào Git** chỉ vì manifest `Ingress` cần `secretName`.
+Running `kubectl describe pod` or dumping deployments during debugging can expose secret values in environment variables/args if misconfigured; avoid sharing raw outputs verbatim. **Never commit `tls.key` to Git** merely because an `Ingress` manifest references `secretName`.
 
-## 13. TLS tới RDS MySQL: cần xác thực hostname, không chỉ bật SSL
+## 13. TLS to RDS MySQL: Verify Hostnames, Don't Just Enable SSL
 
-Alibaba Cloud **RDS for MySQL** có tính năng **SSL encryption** theo version/edition. Theo tài liệu cập nhật tháng 10/2026:
+Alibaba Cloud **RDS for MySQL** provides **SSL encryption** depending on version/edition. Per documentation updated October 2026:
 
-- SSL encryption **có thể đang tắt mặc định**, không nên suy ra từ việc endpoint private.
-- Có thể bật cho **internal endpoint hoặc public endpoint** theo điều kiện service; tài liệu có cảnh báo **chỉ một endpoint được bảo vệ tại một thời điểm** ở chế độ được mô tả.
-- Bật/tắt SSL có thể làm instance restart và primary/secondary switchover tùy engine/version; lên lịch và kiểm tra kết nối lại.
-- **Forceful SSL** chỉ hỗ trợ các engine/minor versions nhất định; khi bật sẽ từ chối clients plaintext.
-- Read-only instances và proxy/read-write splitting endpoint có thể cần cấu hình TLS riêng.
-- RDS MySQL trong tài liệu này **không hỗ trợ xác thực client identity bằng client TLS certificate**, nên không gọi đó là mutual TLS RDS; dùng DB account/privileges, network allowlist và SSL server auth.
+- SSL encryption **may be disabled by default**—never infer it from a private endpoint.
+- Can be enabled for **internal or public endpoints** per service conditions; documentation warns **only one endpoint is protected at a time** in the described mode.
+- Enabling/disabling SSL may trigger instance restarts and primary/secondary switchovers depending on engine/version; schedule and test reconnection.
+- **Forceful SSL** supports only specific engine/minor versions; when enabled, it rejects plaintext clients.
+- Read-only instances and proxy/read-write splitting endpoints may require separate TLS configuration.
+- RDS MySQL in this documentation **does not support authenticating client identity via client TLS certificates**, so do not call it mutual TLS RDS; use DB accounts/privileges, network allowlists, and SSL server authentication.
 
-### 13.1. Năm mức `sslMode` của MySQL Connector/J
+### 13.1. Five `sslMode` Levels of MySQL Connector/J
 
-| Mode | Mã hóa? | Kiểm tra CA? | Kiểm tra hostname? | Khuyến nghị |
+| Mode | Encrypted? | Checks CA? | Checks Hostname? | Recommendation |
 |---|---|---|---|---|
-| `DISABLED` | Không | Không | Không | Tránh trên đường có yêu cầu encryption |
-| `PREFERRED` | Thử TLS nhưng có thể fallback | Không đảm bảo | Không | Không đạt tiêu chí bắt buộc TLS |
-| `REQUIRED` | Có, không fallback plaintext | Không bảo đảm đủ | Không | Chỉ bắt buộc encryption; không chống MITM đủ |
-| `VERIFY_CA` | Có | Có | Không | Tốt hơn REQUIRED nhưng chưa xác minh tên endpoint |
-| **`VERIFY_IDENTITY`** | Có | Có | **Có** | Ưu tiên khi endpoint/SAN hợp lệ và certificate chain được trust |
+| `DISABLED` | No | No | No | Avoid on paths requiring encryption |
+| `PREFERRED` | Attempts TLS but can fall back | Not guaranteed | No | Fails mandatory TLS requirements |
+| `REQUIRED` | Yes, no plaintext fallback | Not adequately guaranteed | No | Enforces encryption only; insufficient against MITM |
+| `VERIFY_CA` | Yes | Yes | No | Better than REQUIRED, still does not verify endpoint name |
+| **`VERIFY_IDENTITY`** | Yes | Yes | **Yes** | Preferred when endpoint/SAN is valid and certificate chain is trusted |
 
-`VERIFY_IDENTITY` là lựa chọn bảo vệ mạnh khi có **CA hợp lệ và hostname của endpoint đúng certificate**. Nếu server certificate không chứa hostname alias đang dùng, hãy sửa endpoint/certificate theo quy định, **không** tự hạ xuống `REQUIRED` rồi tuyên bố hoàn thành bảo mật.
+`VERIFY_IDENTITY` gives strong protection when you have a **valid CA and an endpoint hostname matching the certificate**. If the server certificate lacks your hostname alias, fix the endpoint/certificate properly—**never** downgrade to `REQUIRED` and declare security complete.
 
-### 13.2. Spring Boot và MySQL Connector/J
+### 13.2. Spring Boot and MySQL Connector/J
 
-Một cấu hình minh họa khi RDS SSL đã bật và CA/truststore đã được cấp:
+Illustrative configuration once RDS SSL is enabled and the CA/truststore is provisioned:
 
 ~~~yaml
 spring:
@@ -556,25 +556,25 @@ spring:
       connection-timeout: 2000
 ~~~
 
-**Điều kiện**: URL hostname, RDS edition, truststore JKS, driver version và method load truststore phải phù hợp với tài liệu MySQL Connector/J đang dùng. Nếu truststore cần password, cấu hình qua properties/secret injection an toàn, không đưa vào JDBC URL trong log hoặc Git. Bản production nên đưa JDBC URL và truststore path qua config server/secret store, kiểm tra cách Spring/Hikari escape URL/secret.
+**Conditions**: URL hostname, RDS edition, JKS truststore, driver version, and truststore loading method must align with the MySQL Connector/J documentation in use. If the truststore requires a password, inject it via secure properties/secret injection rather than embedding it in JDBC URLs in logs or Git. In production, supply JDBC URLs and truststore paths via config servers/secret stores and verify how Spring/Hikari escapes URLs/secrets.
 
-Tài liệu RDS cung cấp `ApsaraDB-CA-Chain.pem` và có thể cung cấp JKS truststore; phải kiểm tra trust anchor đang dùng và chính sách thay CA/rotation. Không import tất cả certificate vô tội vạ vào JVM default truststore.
+RDS docs provide `ApsaraDB-CA-Chain.pem` and may provide JKS truststores; verify the active trust anchor and CA rotation policy. Never import arbitrary certificates into the JVM default truststore.
 
-### 13.3. Xác minh bằng MySQL session
+### 13.3. Verifying via MySQL Session
 
 ~~~sql
--- Chạy trong connection của ứng dụng hoặc phiên kiểm thử:
+-- Run inside an application connection or test session:
 SHOW STATUS LIKE 'Ssl_cipher';
 SHOW STATUS LIKE 'Ssl_version';
 ~~~
 
-`Ssl_cipher` không rỗng cho biết session đó đang mã hóa; để xác nhận **server identity validation** vẫn cần kiểm tra cấu hình client `VERIFY_IDENTITY` và negative tests với CA/hostname sai. Kết quả `Ssl_cipher` không chứng minh client đã kiểm tra hostname.
+A non-empty `Ssl_cipher` shows that session is encrypted; confirming **server identity validation** still requires checking client `VERIFY_IDENTITY` config and running negative tests with wrong CAs/hostnames. `Ssl_cipher` alone does not prove the client checked the hostname.
 
-## 14. TLS tới OSS: HTTPS và bucket policy bắt buộc
+## 14. TLS to OSS: HTTPS and Mandatory Bucket Policies
 
-Alibaba Cloud Object Storage Service hỗ trợ HTTP và HTTPS. **Chỉ sử dụng URL `https://` trong code chưa đủ** nếu một client hoặc presigned URL khác vẫn có thể gọi bucket qua HTTP. Dùng **OSS bucket policy** để từ chối requests không có secure transport.
+Alibaba Cloud Object Storage Service supports both HTTP and HTTPS. **Simply using `https://` URLs in code is insufficient** if another client or presigned URL can still call the bucket over HTTP. Use an **OSS bucket policy** to deny requests lacking secure transport.
 
-Ví dụ bucket policy theo tài liệu OSS, thay tên bucket bằng giá trị thực trước khi deploy:
+Example bucket policy per OSS docs—replace the bucket name before deploying:
 
 ~~~json
 {
@@ -598,64 +598,64 @@ Ví dụ bucket policy theo tài liệu OSS, thay tên bucket bằng giá trị 
 }
 ~~~
 
-**Cảnh báo:** policy có hiệu lực đối với bucket thật, gồm cả tác vụ quản trị/data clients theo điều kiện policy. Chỉ áp trong sandbox sau khi backup policy hiện tại và test các clients hợp lệ. Phạm vi syntax/ARN/account placeholder phải được kiểm tra trong OSS console trước khi publish; cách nhập từ console **Access Method = HTTP → Deny** cũng được tài liệu OSS mô tả.
+**Warning:** policies apply to real buckets, including admin/data clients matching the condition. Apply first in a sandbox after backing up current policies and testing valid clients. Verify syntax/ARN/account placeholders in the OSS console before publishing; the console's **Access Method = HTTP → Deny** option is also documented by OSS.
 
-| Biện pháp | Mục tiêu |
+| Measure | Goal |
 |---|---|
-| HTTPS endpoint + Java SDK verify CA/hostname | Bảo vệ kết nối ứng dụng → OSS |
-| Bucket policy deny HTTP | Không cho clients bypass bằng HTTP |
-| RAM/STS least privilege | Giới hạn ai được GET/PUT/LIST/DELETE object |
-| Bucket ACL = private và object ACL policy | Ngăn public exposure ngoài ý muốn |
-| SSE-KMS/SSE-OSS | Mã hóa object at rest; **khác với TLS in transit** |
-| PrivateLink/internal endpoint khi phù hợp | Network isolation; **không thay thế xác thực TLS** |
-| Presigned URL thời hạn ngắn | Giới hạn phạm vi/thời gian quyền tạm; URL vẫn là bearer capability |
-| Log redaction | Không ghi signature/query/token vào access logs ứng dụng |
+| HTTPS endpoint + Java SDK CA/hostname validation | Protects app → OSS connection |
+| Bucket policy denying HTTP | Prevents clients from bypassing via HTTP |
+| RAM/STS least privilege | Restricts who can GET/PUT/LIST/DELETE objects |
+| Bucket ACL = private and object ACL policies | Prevents unintended public exposure |
+| SSE-KMS/SSE-OSS | Encrypts objects at rest; **distinct from TLS in transit** |
+| PrivateLink/internal endpoint where suitable | Network isolation; **does not replace TLS validation** |
+| Short-lived Presigned URLs | Limits temporary access scope/time; URLs remain bearer capabilities |
+| Log redaction | Never write signatures/queries/tokens into app access logs |
 
-Nếu dùng **custom domain** cho OSS hoặc dùng **CDN**, phải cấu hình certificate cho **domain thực mà client truy cập** trên OSS/CDN; certificate mặc định của endpoint Alibaba không tự bao phủ `files.example.com`.
+When using a **custom domain** for OSS or **CDN**, configure certificates for the **exact domain clients visit** on OSS/CDN; Alibaba's default endpoint certificate does not automatically cover `files.example.com`.
 
-## 15. TLS tới Tair/Redis và các API cloud khác
+## 15. TLS to Tair/Redis and Other Cloud APIs
 
-Tair (Redis OSS-compatible) hỗ trợ TLS tùy edition/engine/minor version. Alibaba Cloud có chính sách nâng cấp từ SSL cũ sang TLS từ 2023; không mặc định mọi instance đều có cùng port/protocol. Với Java Lettuce/Redisson/Jedis, cần:
+Tair (Redis OSS-compatible) supports TLS depending on edition/engine/minor version. Alibaba Cloud introduced upgrades from legacy SSL to TLS starting in 2023; do not assume all instances share ports/protocols. With Java Lettuce/Redisson/Jedis:
 
-1. Bật TLS trên instance/endpoint theo edition được hỗ trợ.
-2. Kết nối bằng URI/protocol/config TLS tương thích, ví dụ `rediss://...` khi client hỗ trợ.
-3. Trust đúng CA và xác minh hostname/peer nếu client có cấu hình.
-4. Sử dụng Redis ACL/password/identity phù hợp và network allowlist; TLS **không thay thế Redis authentication**.
-5. Đo connection handshakes, throughput và CPU/latency; không mở plaintext fallback vì kết nối lỗi.
-6. Tách TLS failover/rotation test khỏi lỗi protocol/Redis command.
+1. Enable TLS on the instance/endpoint per supported edition.
+2. Connect using compatible TLS URIs/configs, e.g., `rediss://...` when client-supported.
+3. Trust the right CA and verify hostname/peer if configurable in the client.
+4. Use Redis ACLs/passwords/identities and network allowlists; TLS **does not replace Redis authentication**.
+5. Measure connection handshakes, throughput, and CPU/latency; never fall back to plaintext on failure.
+6. Separate TLS failover/rotation tests from protocol/Redis command errors.
 
-Alibaba Cloud OpenAPI/STS/KMS, Model Studio, OSS và đối tác SaaS thường có HTTPS endpoints; ứng dụng Java/SDK cần đúng **Region, hostname, TLS validation và signing/token authorization**. **TLS chỉ xác thực server**, còn request tới OSS/OpenAPI vẫn cần RAM/STS/AccessKey signing hoặc API key theo sản phẩm.
+Alibaba Cloud OpenAPI/STS/KMS, Model Studio, OSS, and SaaS partners typically expose HTTPS endpoints; Java/SDK apps need accurate **Region, hostname, TLS validation, and signing/token authorization**. **TLS authenticates only the server**, while requests to OSS/OpenAPI still require RAM/STS/AccessKey signing or product-specific API keys.
 
-## 16. Xác thực “đầu cuối” có nhiều tầng
+## 16. "End-to-End" Authentication Has Multiple Layers
 
-Trong tài liệu thiết kế, **end-to-end authentication** nên được phát biểu cụ thể:
+In design docs, **end-to-end authentication** should be stated concretely:
 
-| Tầng | Ví dụ danh tính | Cơ chế xác thực | Quyền cần kiểm tra tiếp |
+| Layer | Identity Example | Auth Mechanism | Subsequent Authorization Needed |
 |---|---|---|---|
-| Public client → ALB | Browser nhận biết `api.example.com` | Public server certificate / hostname verification | Chưa chứng minh người dùng đã đăng nhập |
-| Partner → ALB | Partner client certificate | ALB listener mTLS với trusted CA | Partner có quyền API nào? |
-| ALB → Spring Boot | ALB/network identity hoặc HTTPS backend | Backend TLS/mTLS khi topology hỗ trợ | App cần tin identity forwarding thế nào? |
-| Workload A → B trong ASM | SPIFFE/service account principal | Sidecar mTLS | AuthorizationPolicy; business tenant ACL |
+| Public client → ALB | Browser recognizes `api.example.com` | Public server cert / hostname verification | Has not proved the user is logged in |
+| Partner → ALB | Partner client certificate | ALB mTLS listener with trusted CA | Which APIs can this partner access? |
+| ALB → Spring Boot | ALB/network identity or backend HTTPS | Backend TLS/mTLS where topology supports | How should the app trust forwarded identity? |
+| Workload A → B in ASM | SPIFFE/service account principal | Sidecar mTLS | AuthorizationPolicy; business tenant ACL |
 | Spring Boot → RDS | RDS endpoint hostname | JDBC `VERIFY_IDENTITY` | DB user/privileges; SQL/table/row auth |
 | Spring Boot → OSS | Bucket endpoint hostname | HTTPS + TLS validation | RAM/STS + bucket/object policy |
-| Spring Boot → OpenAPI | API endpoint hostname | HTTPS + TLS validation | Signed request/API key permission |
+| Spring Boot → OpenAPI | API endpoint hostname | HTTPS + TLS validation | Signed request/API key permissions |
 | User → application | OIDC/JWT/session | Signature, issuer, audience, expiration | RBAC/ABAC, resource owner, authorization |
 
-**mTLS khẳng định workload/certificate identity, không xác nhận quyền nghiệp vụ của mọi người dùng đứng sau workload đó.** Với một backend đại diện nhiều tenants, không gắn mọi requests vào một client cert rồi bỏ `tenantId`/ACL.
+**mTLS proves workload/certificate identity, not the business permissions of every user behind that workload.** For a multi-tenant backend, never lump all requests under one client cert and drop `tenantId`/ACLs.
 
-### 16.1. Bảo vệ header identity được forward
+### 16.1. Protecting Forwarded Identity Headers
 
-Gateway TLS-terminating có thể thêm metadata như `X-Forwarded-Proto`, `X-Forwarded-For` hoặc client identity header. Những header này **phải được chuẩn hóa tại trusted proxy**:
+TLS-terminating gateways may attach metadata like `X-Forwarded-Proto`, `X-Forwarded-For`, or client identity headers. These headers **must be sanitized at trusted proxies**:
 
-- Proxy xóa hoặc ghi đè các header cùng tên do client gửi.
-- Backend chỉ chấp nhận traffic từ proxy/ingress tin cậy, bảo vệ bằng SG/NetworkPolicy/mTLS hoặc signed header.
-- Nếu cần client identity, dùng format được gateway hỗ trợ và verify provenance; không parse một header do browser tự khai.
-- App dùng authorization sau authentication, tránh cho client tự đưa `tenant_id`, `role=admin` hoặc certificate DN.
-- Phải nhận biết `https` ở frontend thông qua trusted forwarded headers để tạo đúng redirect/secure cookies, không tin `X-Forwarded-Proto` từ bất kỳ IP nào.
+- Proxies strip or overwrite same-named headers sent by clients.
+- Backends accept traffic only from trusted proxies/ingresses, enforced via SGs/NetworkPolicies/mTLS or signed headers.
+- When client identity is needed, use gateway-supported formats and verify provenance; never parse raw headers declared by browsers.
+- Apps enforce authorization after authentication, preventing clients from supplying `tenant_id`, `role=admin`, or certificate DNs.
+- Detect frontend `https` via trusted forwarded headers to issue correct redirects/secure cookies—never trust `X-Forwarded-Proto` from arbitrary IPs.
 
-## 17. Truststore, keystore và quản lý secrets
+## 17. Truststores, Keystores, and Secret Management
 
-### 17.1. Phân biệt các kho
+### 17.1. Distinguishing Stores
 
 ~~~text
 server-keystore.p12
@@ -664,56 +664,56 @@ server-keystore.p12
   - intermediate certificate chain
 
 server-truststore.p12
-  - trusted CA để xác minh client cert (nếu mTLS)
+  - trusted CAs to verify client certs (if mTLS)
 
 client-keystore.p12
   - client private key
   - client certificate chain
 
 client-truststore.p12
-  - trusted CA để xác minh server certificate
+  - trusted CAs to verify server certificates
 ~~~
 
-**Keystore và truststore không phải đồng nghĩa.** Có thể cùng format JKS/PKCS12, nhưng nội dung và quyền cần cấp khác nhau. Root CA **private key** không được đưa vào một workload keystore thông thường.
+**Keystore and truststore are not synonyms.** They may share JKS/PKCS12 formats, yet their contents and access controls differ. Root CA **private keys** must never be placed in ordinary workload keystores.
 
-### 17.2. Kênh lưu trữ an toàn
+### 17.2. Secure Storage Channels
 
-- Dùng Certificate Management Service/Private CA cho phát hành; dùng Alibaba Cloud KMS/Secrets Manager hoặc hệ quản lý secret được phê duyệt để phân phối key/passphrase.
-- Trong ACK, dùng RBAC/Secret/CSI secret mounts phù hợp; giới hạn Pod ServiceAccount, có encryption at rest và audit.
-- Trong ECS, chạy Java bằng service account, file owner/permissions đủ chặt (ví dụ `chmod 600` và group đúng), không để key trong shared world-readable path.
-- Không lưu secrets trong Docker image, Git repo, chat, Terraform state không được mã hóa, debug log, systemd command-line arguments hoặc CI artifact.
-- Rotations cần xem xét **process reload/certificate reload**; thay file keystore không có nghĩa JVM tự sử dụng certificate mới ngay.
-- Khi bí mật bị lộ, không chỉ thay password của keystore: cần **revoke/replace certificate và rotate private key** nếu key bị lộ.
+- Use Certificate Management Service/Private CA for issuance; use Alibaba Cloud KMS/Secrets Manager or approved secret managers to distribute keys/passphrases.
+- In ACK, use RBAC/Secrets/CSI secret mounts properly; scope Pod ServiceAccounts, enforce encryption at rest, and enable auditing.
+- On ECS, run Java under a service account with strict file ownership/permissions (e.g., `chmod 600` and proper group), never in shared world-readable paths.
+- Never store secrets in Docker images, Git repos, chat, unencrypted Terraform state, debug logs, systemd command-line arguments, or CI artifacts.
+- Rotations must account for **process reload/certificate reload**; swapping a keystore file on disk does not mean the JVM immediately uses the new cert.
+- When secrets leak, do not just change the keystore password: **revoke/replace the certificate and rotate the private key** if the key leaked.
 
-### 17.3. KMS và TLS là hai việc khác nhau
+### 17.3. KMS and TLS Are Two Separate Concerns
 
-KMS quản lý encryption keys và secrets, **không tự bật TLS** cho mọi connection. Một object OSS dùng SSE-KMS được mã hóa khi lưu, nhưng download qua HTTP vẫn có nguy cơ bị nghe lén; ngược lại HTTPS bảo vệ đường truyền nhưng không bảo đảm dữ liệu sau khi lưu được mã hóa. Hai lớp phải được cấu hình và đánh giá độc lập.
+KMS manages encryption keys and secrets; it **does not automatically enable TLS** on every connection. An OSS object with SSE-KMS is encrypted at rest, yet downloading over HTTP still exposes it to eavesdropping; conversely, HTTPS protects transit without guaranteeing storage encryption at rest. Configure and evaluate both layers independently.
 
-## 18. TLS security policy: phiên bản, thuật toán và compatibility
+## 18. TLS Security Policies: Versions, Algorithms, and Compatibility
 
-| Lựa chọn | Mục tiêu | Lưu ý |
+| Choice | Goal | Notes |
 |---|---|---|
-| TLS 1.3 | Giao thức hiện đại, cipher suites tốt | Client cũ hoặc proxy cũ có thể không hỗ trợ |
-| TLS 1.2 | Độ tương thích cao với Java hiện đại và backend services | Chọn cipher suites mạnh, tránh algorithms yếu |
-| TLS 1.0/1.1 | Legacy | Đã bị loại khỏi khuyến nghị hiện đại; không bật chỉ để tránh nâng cấp client |
-| Cipher suites | Ưu tiên AEAD, ECDHE/FWD secrecy ở chế độ phù hợp | Policy trên ALB/CLB khác JVM; kiểm thử client thật |
-| Certificate RSA/ECDSA | Chọn phù hợp compatibility và hiệu năng | ALB có lựa chọn theo SNI/cipher/cert type |
-| HSTS | Giảm downgrade ở browser sau khi policy được biết | Chỉ cho public HTTPS domain; đánh giá subdomains/preload |
-| Client authentication | mTLS tùy trust domain | Không thể áp mọi browser/user thông thường |
-| Certificate chain | Đúng leaf/intermediates/root trust | Không phát root private key ra client |
+| TLS 1.3 | Modern protocol, strong cipher suites | Legacy clients or old proxies may lack support |
+| TLS 1.2 | Broad compatibility with modern Java and backend services | Select strong cipher suites, avoid weak algorithms |
+| TLS 1.0/1.1 | Legacy | Deprecated from modern guidance; do not enable merely to avoid client upgrades |
+| Cipher suites | Prefer AEAD, ECDHE/forward secrecy where supported | ALB/CLB policies differ from JVM; test real clients |
+| RSA/ECDSA certs | Balance compatibility and performance | ALB has options by SNI/cipher/cert type |
+| HSTS | Reduce browser downgrade risk once policy is proven | Public HTTPS domains only; assess subdomains/preload |
+| Client authentication | mTLS per trust domain | Impractical for arbitrary general browsers/users |
+| Certificate chain | Complete leaf/intermediate/root trust | Never distribute root private keys to clients |
 
-Không nên cố viết một cipher list duy nhất cho ALB, nginx, JVM và RDS. Chúng có **supported policies và certificate formats khác nhau**. Lựa chọn chuẩn là dùng policy mạnh nhất có thể mà vẫn đáp ứng client compatibility có kiểm chứng, theo chuẩn bảo mật của tổ chức. Kiểm thử Java 17, browser hiện đại, mobile SDK và những partner integration thực.
+Do not try to force one identical cipher list across ALB, nginx, JVM, and RDS. They have **different supported policies and certificate formats**. Choose the strongest policy compatible with verified clients under organizational security standards. Test Java 17, modern browsers, mobile SDKs, and actual partner integrations.
 
-### 18.1. Khi client cũ chỉ hỗ trợ TLS 1.0
+### 18.1. When a Legacy Client Supports Only TLS 1.0
 
-Không hạ chính sách toàn hệ thống xuống TLS 1.0 để phục vụ một partner cũ. Phương án an toàn hơn:
+Never downgrade system-wide policy to TLS 1.0 to accommodate one legacy partner. Safer approach:
 
-1. Đánh giá phạm vi bắt buộc và deadline nâng cấp phía partner.
-2. Nếu buộc duy trì tạm, cô lập một endpoint/segment cụ thể và có monitoring, exception approval, expiry date.
-3. Không cho endpoint legacy truy cập cùng tài nguyên nhạy cảm nếu không có tầng bảo vệ bổ sung.
-4. Loại bỏ exception theo lịch đã duyệt.
+1. Assess mandatory scope and set a partner upgrade deadline.
+2. If temporary continuity is unavoidable, isolate a dedicated endpoint/segment with monitoring, exception approval, and an expiry date.
+3. Prevent the legacy endpoint from accessing the same sensitive resources without compensating controls.
+4. Retire the exception on the approved schedule.
 
-## 19. Vòng đời certificate: cấp → triển khai → giám sát → đổi → thu hồi
+## 19. Certificate Lifecycle: Issue → Deploy → Monitor → Rotate → Revoke
 
 ~~~mermaid
 flowchart LR
@@ -728,39 +728,39 @@ flowchart LR
     RETIRE --> MON
 ~~~
 
-### 19.1. Đừng nhầm subscription renewal với certificate replacement
+### 19.1. Do Not Confuse Subscription Renewal with Certificate Replacement
 
-Tài liệu Certificate Management Service 2026 phân biệt:
+2026 Certificate Management Service docs distinguish:
 
-- **Renew subscription**: gia hạn quyền sử dụng dịch vụ/plan theo hợp đồng.
-- **Issue new certificate**: CA cấp một certificate có hiệu lực cụ thể.
-- **Deploy new certificate**: cập nhật listener/ingress/server thực tế.
-- **Managed/hosted service**: một số loại certificate có thể tự động apply/deploy theo điều kiện tính năng và cấu hình; không áp cho mọi uploaded cert/server/Region.
-- **Certificate expiry**: certificate cũ không tự kéo dài hạn chỉ vì subscription đã được gia hạn.
+- **Renew subscription**: renewing contractual service/plan entitlement.
+- **Issue new certificate**: CA issuing a certificate with a specific validity window.
+- **Deploy new certificate**: updating the live listener/ingress/server.
+- **Managed/hosted service**: some certificate types can auto-apply/auto-deploy under feature/config conditions; does not apply to all uploaded certs/servers/Regions.
+- **Certificate expiry**: an existing certificate does not extend its validity merely because the subscription renewed.
 
-Trong Certificate Management Service V2.0, có khác biệt với V1.0 cũ; tài liệu 2026 mô tả **automatic hosting không đồng nghĩa tự động mua gia hạn subscription** và một số deployment tự quản cần cơ chế riêng. Do đó phải kiểm chứng **certificate đang được server/ALB thật sự trình ra**, không chỉ nhìn trạng thái “Renewed” ở console.
+In Certificate Management Service V2.0, behavior differs from legacy V1.0; 2026 documentation notes **automatic hosting does not equal automatic subscription renewal**, and certain self-managed deployments require separate mechanisms. Always probe **what certificate the server/ALB actually presents**, not just a "Renewed" status in the console.
 
-### 19.2. Xoay vòng tránh downtime
+### 19.2. Zero-Downtime Rotation
 
-1. Inventory certificate ID, SANs, chủ sở hữu, đích deployment, hạn hết hạn và trust anchors của clients.
-2. Tạo certificate/key mới; nếu đổi CA root/intermediate, **phân phối trust mới đến client trước**.
-3. Deploy canary trên một listener/Pod/endpoint; kiểm tra handshake với truststore cũ và mới khi cần.
-4. Với ALB, cập nhật listener certificate/CA trust settings theo cơ chế sản phẩm; với Java/Pod, xác định cách reload/restart êm.
-5. Theo dõi TLS handshake failures, 4xx/5xx, latency, RDS/OSS connection errors và user impact.
-6. Rollout toàn bộ, giữ overlap đủ lâu cho clients/connection pools cũ đổi cert.
-7. Xác minh thumbprint và expiry trên mọi public/private endpoint; không chỉ tin deployment job thành công.
-8. Thu hồi/disable old identity/key và xóa secret bản cũ theo policy, nhưng **không phá trust của clients chưa di chuyển** trước khi xác nhận.
+1. Inventory certificate IDs, SANs, owners, deployment targets, expiry dates, and client trust anchors.
+2. Issue new certificate/key; if changing root/intermediate CAs, **distribute new trust to clients first**.
+3. Canary-deploy on one listener/Pod/endpoint; test handshakes against old and new truststores as needed.
+4. For ALB, update listener certificates/CA trust settings via product mechanisms; for Java/Pods, define smooth reload/restart.
+5. Monitor TLS handshake failures, 4xx/5xx, latency, RDS/OSS connection errors, and user impact.
+6. Roll out completely, keeping overlap long enough for clients/connection pools to switch certs.
+7. Verify thumbprints and expiry on every public/private endpoint; never rely solely on deployment job success.
+8. Revoke/disable old identities/keys and purge old secret copies per policy, **without breaking trust for unmigrated clients** before verification.
 
-**Cert rotation mTLS** có thể làm mất kết nối nếu server truststore chỉ tin một root và client/server được rollout lệch thời điểm. Plan tốt nhất có **dual-trust overlap** và negative tests sau khi old root bị thu hồi.
+**mTLS cert rotation** can sever connections if server truststores trust only one root while clients and servers roll out at different times. The best plan uses **dual-trust overlap** and negative tests once the old root is revoked.
 
-## 20. Lệnh kiểm tra certificate, TLS phiên bản và hostname
+## 20. Commands to Inspect Certificates, TLS Versions, and Hostnames
 
-Chỉ kiểm thử các domain/endpoint của sandbox hoặc hệ thống đã cho phép.
+Test only sandbox or explicitly authorized domains/endpoints.
 
-### 20.1. Kiểm tra public HTTPS
+### 20.1. Checking Public HTTPS
 
 ~~~bash
-# Kiểm tra hostname, chain và thời gian trên endpoint public.
+# Check hostname, chain, and validity on a public endpoint.
 openssl s_client \
   -connect api.example.com:443 \
   -servername api.example.com \
@@ -769,9 +769,9 @@ openssl s_client \
   -showcerts </dev/null
 ~~~
 
-Cần xem `Verify return code: 0 (ok)`, chain, SAN/hostname, TLS version, cipher và chứng chỉ thực được server gửi. Dùng `-servername` để gửi SNI. Nếu server sử dụng private CA, thêm `-CAfile private-root-ca.pem` đã được tin cậy và tải qua kênh xác thực. **Không dùng `curl -k` hoặc `openssl s_client` không có bước verify rồi coi đó là bằng chứng an toàn.**
+Inspect `Verify return code: 0 (ok)`, chain, SAN/hostname, TLS version, cipher, and the actual certificate sent by the server. Use `-servername` to send SNI. If the server uses a private CA, add `-CAfile private-root-ca.pem` trusted and fetched over an authenticated channel. **Never use `curl -k` or unverified `openssl s_client` as proof of security.**
 
-### 20.2. Xem hạn và SAN certificate được lưu cục bộ
+### 20.2. Viewing Expiry and SAN of a Local Certificate
 
 ~~~bash
 openssl x509 \
@@ -780,7 +780,7 @@ openssl x509 \
   -ext subjectAltName
 ~~~
 
-### 20.3. Kiểm tra endpoint private HTTPS
+### 20.3. Checking a Private HTTPS Endpoint
 
 ~~~bash
 curl --verbose \
@@ -789,22 +789,22 @@ curl --verbose \
   https://order-api.prod.svc.internal:8443/health
 ~~~
 
-### 20.4. Positive và negative mTLS
+### 20.4. Positive and Negative mTLS Tests
 
 ~~~bash
-# Positive: client cert/key được CA tin cậy cấp.
+# Positive: client cert/key issued by trusted CA.
 curl --verbose \
   --cacert ./server-ca.pem \
   --cert ./authorized-client.crt \
   --key ./authorized-client.key \
   https://secure-api.example.com/health
 
-# Negative: không đưa client cert.
+# Negative: omit client cert.
 curl --verbose \
   --cacert ./server-ca.pem \
   https://secure-api.example.com/health
 
-# Negative: dùng client certificate từ CA không được tin.
+# Negative: present client certificate from untrusted CA.
 curl --verbose \
   --cacert ./server-ca.pem \
   --cert ./wrong-client.crt \
@@ -812,321 +812,321 @@ curl --verbose \
   https://secure-api.example.com/health
 ~~~
 
-Với `curl`, có thể handshake lỗi/connection reset hoặc gateway HTTP error tùy stack; test nên dựa trên **việc access bị từ chối và log xác thực**, không chỉ một mã HTTP cố định. Không dùng certificate/key khách hàng thật trong lab.
+With `curl`, failures may appear as handshake errors, connection resets, or gateway HTTP errors depending on the stack; base tests on **access denial and auth logs**, not one fixed HTTP code. Never use real customer certificates/keys in labs.
 
-### 20.5. Java TLS debug khi thật sự cần
+### 20.5. Java TLS Debugging When Truly Needed
 
 ~~~bash
-# Bật tạm trên sandbox; output có thể rất chi tiết và nhạy cảm.
+# Enable temporarily in sandbox; output can be verbose and sensitive.
 java -Djavax.net.debug=ssl:handshake \
   -jar order-api.jar
 ~~~
 
-Java debug TLS có thể in handshake metadata, certificate details, endpoints và cấu trúc phiên, gây log volume lớn. Không bật thường trực trên production hoặc gửi raw debug logs ra ticket/chat. Nếu cần production, kích hoạt có thời hạn, giới hạn quyền truy cập và thu hồi log theo policy.
+Java TLS debug logs print handshake metadata, certificate details, endpoints, and session structures, generating large log volumes. Never leave enabled permanently in production or paste raw debug logs into tickets/chat. If needed in production, enable time-boundedly, restrict access, and purge logs per policy.
 
-## 21. Troubleshooting: TLS handshake, hostname và route
+## 21. Troubleshooting: TLS Handshakes, Hostnames, and Routes
 
-| Triệu chứng | Khả năng nguyên nhân | Bước xác minh |
+| Symptom | Possible Cause | Verification Steps |
 |---|---|---|
-| `PKIX path building failed` | CA không nằm trong truststore, thiếu intermediate, truststore sai | Xem chain qua `openssl`, xác nhận CA đã được phê duyệt |
-| `No subject alternative DNS name matching` | Endpoint hostname không nằm trong SAN | Sửa endpoint hoặc cấp cert có SAN phù hợp |
-| `certificate_unknown` | CA bị từ chối, client cert không hợp lệ hoặc thiếu trust | Xem server/client truststore và mTLS peer logs |
-| `bad_certificate` / `certificate_required` | Client certificate sai/hết hạn/không gửi | Kiểm tra client PKCS12 và ALB/Java mTLS config |
-| `handshake_failure` | Cipher suites/TLS version hoặc client-auth không tương thích | So TLS policy và versions của JDK/ALB |
-| `protocol_version` | Client TLS cũ, server tắt TLS 1.0/1.1 | Nâng cấp client; chỉ ngoại lệ có đánh giá |
-| `502 Bad Gateway` sau ALB đổi HTTPS backend | Backend đang listen HTTP hoặc TLS/health check sai | Kiểm tra server group HTTPS, port, cert, health checks |
-| RDS `SSL connection error` | SSL feature chưa bật, endpoint khác, trust/hostname không đúng | RDS SSL tab, JDBC mode, truststore, session cipher |
-| Java gọi OSS bị `SSLHandshakeException` | URL endpoint alias/certificate hoặc proxy TLS sai | Kiểm tra hostname, CA, Region, custom domain |
-| Một số Pod lỗi sau rotation | Chưa reload truststore/cert, secret chưa sync | So fingerprint trong từng Pod, rollout/canary |
-| mTLS ASM `PERMISSIVE` nhưng test plaintext vẫn được | Chính sách chưa STRICT hoặc traffic bypass mesh | Xem policy, sidecars, scope/namespace, gateway path |
-| mTLS ASM STRICT chặn một service cũ | Service chưa inject sidecar, trust domain mismatch | Migrate canary, inject/authorize service trước |
-| `curl -k` chạy được nhưng curl chuẩn không | Validation chain/hostname thất bại | Không dùng `-k` production; sửa PKI |
-| TLS đạt nhưng HTTP 403 | Authz/JWT/RAM/OSS policy/DB permissions sai | Phân biệt TLS layer với app authorization |
+| `PKIX path building failed` | CA missing from truststore, missing intermediate, wrong truststore | Inspect chain via `openssl`, confirm approved CA |
+| `No subject alternative DNS name matching` | Endpoint hostname absent from SAN | Fix endpoint or issue cert with matching SAN |
+| `certificate_unknown` | CA rejected, invalid client cert, or missing trust | Inspect server/client truststores and mTLS peer logs |
+| `bad_certificate` / `certificate_required` | Wrong/expired/missing client certificate | Check client PKCS12 and ALB/Java mTLS config |
+| `handshake_failure` | Incompatible cipher suites/TLS version or client-auth | Compare TLS policies and JDK/ALB versions |
+| `protocol_version` | Legacy TLS client, server disabled TLS 1.0/1.1 | Upgrade client; grant only reviewed exceptions |
+| `502 Bad Gateway` after ALB switches to HTTPS backend | Backend listening on HTTP or bad TLS/health check | Check server group HTTPS, port, cert, health checks |
+| RDS `SSL connection error` | SSL disabled, wrong endpoint, invalid trust/hostname | Check RDS SSL tab, JDBC mode, truststore, session cipher |
+| Java calls OSS and hits `SSLHandshakeException` | Bad URL endpoint alias/cert or proxy TLS | Check hostname, CA, Region, custom domain |
+| Some Pods fail after rotation | Truststore/cert not reloaded, secret not synced | Compare fingerprints across Pods, check rollout/canary |
+| ASM mTLS `PERMISSIVE` still accepts plaintext | Policy not STRICT yet or traffic bypasses mesh | Inspect policies, sidecars, scope/namespace, gateway path |
+| ASM mTLS `STRICT` blocks a legacy service | Sidecar not injected, trust domain mismatch | Canary migrate, inject/authorize service first |
+| `curl -k` succeeds while normal curl fails | Chain/hostname validation failed | Never use `-k` in production; fix PKI |
+| TLS passes yet HTTP 403 | Wrong authz/JWT/RAM/OSS policy/DB privileges | Separate TLS layer from app authorization |
 
-### 21.1. Điều tra theo từng chặng
+### 21.1. Hop-by-Hop Investigation
 
-Với client → ALB → Java → RDS:
+For client → ALB → Java → RDS:
 
-1. Client có thể resolve hostname và mở TCP 443 tới đúng public endpoint không?
-2. Browser/OpenSSL xác minh được **ALB certificate + SAN** không?
-3. ALB có trả lỗi TLS handshake/mTLS authentication không?
-4. Backend server group là HTTP hay HTTPS? Nếu HTTPS, port 8443 và backend listener/health checks hợp lệ chưa?
-5. Spring Boot log cho thấy request vào controller chưa? Có trusted forwarded headers/secure cookies phù hợp không?
-6. Java JDBC kết nối RDS qua endpoint nào, `sslMode` nào, có CA và hostname validation chưa?
-7. RDS `Ssl_cipher` của chính session đang kiểm tra có giá trị không?
-8. Vấn đề kết nối là TLS hay security group, NACL, VPC route, DB credentials, IAM, CPU/connection pool?
-9. Sau thay certificate, tất cả Pods/clients đã nhận truststore mới chưa?
-10. Có incident/alert về expiry, handshake errors hoặc cert rotation trong cùng thời điểm không?
+1. Can the client resolve the hostname and open TCP 443 to the right public endpoint?
+2. Can Browser/OpenSSL verify the **ALB certificate + SAN**?
+3. Did ALB log a TLS handshake/mTLS authentication failure?
+4. Is the backend server group HTTP or HTTPS? If HTTPS, are port 8443 and backend listener/health checks valid?
+5. Do Spring Boot logs show the request reaching the controller? Are trusted forwarded headers/secure cookies right?
+6. Which endpoint, `sslMode`, CA, and hostname validation is Java JDBC using for RDS?
+7. Does RDS `Ssl_cipher` show a non-empty value for that exact test session?
+8. Is the connection issue TLS, or security groups, NACLs, VPC routes, DB credentials, IAM, or CPU/connection pools?
+9. After certificate rotation, did all Pods/clients receive the new truststore?
+10. Were there expiry, handshake error, or cert rotation incidents/alerts around the same timestamp?
 
-**Một error `SSLHandshakeException` không phải lý do hợp lệ để disable TLS verification.** Tìm đúng chặng và đúng nguyên nhân.
+**An `SSLHandshakeException` is never a valid reason to disable TLS verification.** Isolate the exact hop and root cause.
 
-## 22. Logging, metric và audit mà không lộ secrets
+## 22. Logging, Metrics, and Auditing Without Leaking Secrets
 
-TLS cần có telemetry nhưng không được biến telemetry thành kênh rò rỉ thông tin.
+TLS needs telemetry, but telemetry must not become a leak channel.
 
-| Tín hiệu | Ví dụ field an toàn | Không nên log |
+| Signal | Safe Example Fields | Never Log |
 |---|---|---|
-| TLS handshake failure count | endpointAlias, environment, exceptionType, tlsVersion | Private key, password, full header |
+| TLS handshake failure count | endpointAlias, environment, exceptionType, tlsVersion | Private key, password, full headers |
 | Certificate expiry | certID, SAN alias, notAfter, owner | Keystore password, private key bytes |
-| ALB frontend metrics | TLS policy, 4xx/5xx, handshake/SSL error count khi có | Client credential hoặc raw JWT |
+| ALB frontend metrics | TLS policy, 4xx/5xx, handshake/SSL error count if available | Client credentials or raw JWTs |
 | ASM mTLS | workload principal alias, policy decision, connection error | Raw certificate/private key, user PII |
-| Java outbound | partnerAlias, durationMs, error category, traceId | Full signed OSS URL, DB credential |
-| RDS | sslMode configured, connection failures, session cipher probe | Full JDBC URL có password |
-| Certificate change audit | actor role, change ticket, time, deployment status | Secret payload trong audit |
+| Java outbound | partnerAlias, durationMs, error category, traceId | Full signed OSS URLs, DB credentials |
+| RDS | configured sslMode, connection failures, session cipher probe | Full JDBC URL with password |
+| Certificate change audit | actor role, change ticket, timestamp, deployment status | Secret payloads in audit logs |
 | Billing | cert renew count, PCA quota, ALB/ASM resources | Customer personal data |
 
-- Dùng **Alibaba Cloud CloudMonitor, ARMS, SLS/Log Service và service dashboards** theo edition hỗ trợ để theo dõi cả app và TLS endpoint.
-- Xây alert certificate gần hết hạn, certificate deployment failure, handshake error rate, ALB 502, RDS SSL session fail và ASM authorization denials.
-- Không coi “SSL handshake error = 0” là bằng chứng mọi chặng đã được mã hóa. Một **plaintext backend** vẫn có thể chạy khỏe mạnh và không phát sinh TLS error nào!
-- Kiểm tra certificate **đang được trình ra qua SNI của endpoint thực**, cả khi console báo đã gia hạn.
-- Với các probes tự động, không tắt validation và không dùng self-signed root không xác minh nguồn.
-- Đặt retention/permissions hợp lý cho TLS debug logs và certificate inventory.
+- Use **Alibaba Cloud CloudMonitor, ARMS, SLS/Log Service, and service dashboards** per supported edition to observe both apps and TLS endpoints.
+- Alert on nearing certificate expiry, certificate deployment failures, handshake error rates, ALB 502s, RDS SSL session failures, and ASM authorization denials.
+- Never treat "SSL handshake errors = 0" as proof every hop is encrypted. A **plaintext backend** runs healthily with zero TLS errors!
+- Probe the certificate **actually presented via SNI on the real endpoint**, even when the console shows renewed.
+- Never disable validation or trust unverified self-signed roots in automated probes.
+- Set appropriate retention/permissions for TLS debug logs and certificate inventories.
 
-## 23. Chi phí và hiệu năng của TLS
+## 23. Cost and Performance of TLS
 
-TLS tạo CPU/latency ở handshake và mã hóa/giải mã, nhưng điều này thường là cái giá cần thiết để bảo vệ dữ liệu. Cần đo thay vì suy đoán:
+TLS adds CPU/latency during handshakes and encryption/decryption, which is generally a necessary cost to protect data. Measure instead of guessing:
 
-- **Handshake** tốn thêm round trips và CPU; connection reuse, TLS session resumption và HTTP/2 có thể giảm chi phí trên request.
-- **mTLS** yêu cầu client certificate và CA/trust policy, ảnh hưởng interoperability hơn là chỉ thêm một bước mã hóa payload.
-- **Hai chặng HTTPS** tăng số phiên TLS và chỗ terminate, nhưng đáp ứng yêu cầu encrypt giữa ALB và backend.
-- **ASM sidecars/ingress/egress** dùng CPU/memory và có thể thay đổi latency; phải sizing ACK requests/limits và theo dõi throughput.
-- **PCA** và public certificates có phí/quota và chi phí vận hành; certificate hosting/deployment và KMS/Secrets Manager có thể có phí riêng.
-- **Log retention/monitoring** cũng ảnh hưởng chi phí SLS/ARMS.
-- **RDS SSL enable/disable** có thể làm restart/switchover và tăng CPU. Benchmark trên workload thật, không chỉ test một query.
-- **Certificate rotation** cần automation và canary để giảm downtime; rủi ro service outage do cert hết hạn thường lớn hơn chi phí quản lý vòng đời.
+- **Handshakes** add round trips and CPU; connection reuse, TLS session resumption, and HTTP/2 reduce per-request overhead.
+- **mTLS** requires client certificates and CA/trust policies, affecting interoperability more than raw payload encryption CPU.
+- **Two-hop HTTPS** increases TLS sessions and termination points, but satisfies ALB-to-backend encryption requirements.
+- **ASM sidecars/ingress/egress** consume CPU/memory and can affect latency; size ACK requests/limits and monitor throughput.
+- **PCA** and public certificates incur fees/quotas and operational cost; certificate hosting/deployment and KMS/Secrets Manager may incur separate charges.
+- **Log retention/monitoring** also affects SLS/ARMS costs.
+- **RDS SSL enable/disable** can trigger restarts/switchovers and add CPU load. Benchmark on realistic workloads, not a single query.
+- **Certificate rotation** needs automation and canaries to avoid downtime; outage risk from expired certs usually outweighs lifecycle costs.
 
-Đừng tối ưu latency bằng cách chuyển `VERIFY_IDENTITY` xuống `REQUIRED` hoặc tắt TLS cho RDS/OSS khi policy yêu cầu xác thực đích. Tối ưu bằng giữ kết nối, pool phù hợp, session reuse, sizing gateway và cải thiện traffic path.
+Never optimize latency by downgrading `VERIFY_IDENTITY` to `REQUIRED` or turning off TLS for RDS/OSS when policy requires endpoint verification. Optimize via persistent connections, proper pooling, session reuse, gateway sizing, and cleaner traffic paths.
 
-## 24. Quy trình triển khai production từng bước
+## 24. Step-by-Step Production Deployment Process
 
-### Giai đoạn 1: Inventory và threat model
+### Phase 1: Inventory and Threat Model
 
-- Vẽ các TLS hops: browser ↔ ALB/CDN/WAF ↔ Java ↔ RDS/OSS/Tair/microservices.
-- Với mỗi hop, ghi hostname, port, client, server, CA/trust, TLS version, owner và nơi terminate.
-- Phân loại dữ liệu và yêu cầu tuân thủ; xác định có cần **two-hop HTTPS, mTLS workload** hay **true passthrough**.
-- Xác định identity mapping: certificate principal, service account, JWT scopes, RAM/STS/DB user.
-- Kiểm kê CA root/intermediate, certificate expiry và quy trình rotation.
+- Map TLS hops: browser ↔ ALB/CDN/WAF ↔ Java ↔ RDS/OSS/Tair/microservices.
+- For each hop, record hostname, port, client, server, CA/trust, TLS version, owner, and termination point.
+- Classify data and compliance obligations; decide where **two-hop HTTPS, workload mTLS**, or **true passthrough** is required.
+- Define identity mappings: certificate principals, service accounts, JWT scopes, RAM/STS/DB users.
+- Inventory root/intermediate CAs, certificate expiry dates, and rotation workflows.
 
-### Giai đoạn 2: Thiết kế cơ chế trust
+### Phase 2: Trust Design
 
-- Public domain qua public CA và ALB listener thích hợp.
-- Internal services qua PCA hoặc ASM certificate authority theo trust domain.
-- Hạn truy cập private key, định nghĩa SAN/EKU và certificate lifetime theo policy.
-- Thiết lập truststore riêng cho internal CA; không thay đổi global JVM truststore nếu không cần.
-- Gắn authorization policy sau peer authentication; không bỏ business ACL.
+- Public domains via public CAs and appropriate ALB listeners.
+- Internal services via PCA or ASM CAs scoped by trust domain.
+- Restrict private key access; define SAN/EKU and certificate lifetimes per policy.
+- Establish dedicated truststores for internal CAs; avoid mutating global JVM truststores unnecessarily.
+- Enforce authorization policies after peer authentication; never omit business ACLs.
 
-### Giai đoạn 3: Triển khai sandbox/canary
+### Phase 3: Sandbox / Canary Deployment
 
-- Tạo listener/secret/certificate cho sandbox, không reuse production keys.
-- Bật HTTPS backend khi cần, xác minh ALB edition/backend protocol.
-- Cấu hình RDS SSL, Connector/J `VERIFY_IDENTITY`, OSS bucket HTTPS-only policy.
-- Với ASM, thử `PERMISSIVE` trong giai đoạn migrate, sau đó `STRICT` khi mọi clients đã tương thích.
-- Chạy positive và negative TLS/mTLS/hostname/expired certificate tests.
+- Provision sandbox listeners/secrets/certificates without reusing production keys.
+- Enable backend HTTPS where needed; verify ALB edition/backend protocol.
+- Configure RDS SSL, Connector/J `VERIFY_IDENTITY`, and OSS HTTPS-only bucket policies.
+- For ASM, test `PERMISSIVE` during migration, then move to `STRICT` once all clients are compatible.
+- Run positive and negative TLS/mTLS/hostname/expired-certificate tests.
 
-### Giai đoạn 4: Bảo vệ vận hành
+### Phase 4: Operational Hardening
 
-- Kiểm tra SG/NetworkPolicy/private routing, không chỉ TLS.
-- Bật cert expiry/handshake failure alerts, SLS/ARMS traces và operation audit.
-- Thử rolling update và cert rotation không mất service identity/authorization.
-- Có plan revoke/rotate khi private key lộ và kiểm tra dữ liệu đã log/cache.
-- Có rollback **không làm tắt xác minh CA hoặc dùng plaintext fallback**. Khi lỗi cert, rollback về một cert/trust policy đã được phê duyệt còn hạn.
+- Verify SGs/NetworkPolicies/private routing, not just TLS.
+- Enable cert expiry/handshake failure alerts, SLS/ARMS traces, and operation audits.
+- Test rolling updates and cert rotation without losing service identity/authorization.
+- Maintain a revoke/rotate plan for compromised private keys and inspect logged/cached data.
+- Maintain rollback plans **that never disable CA verification or fall back to plaintext**. On bad certs, roll back to a valid, approved cert/trust policy.
 
-### Giai đoạn 5: Phê duyệt và mở rộng
+### Phase 5: Approval and Scaling
 
-- Lập báo cáo theo từng hop, evidence, owner, tính phí, downtime window và exceptions.
-- Dùng IaC/versioned config cho listeners, TLS policies, ASM PeerAuthentication/AuthorizationPolicy và secret references.
-- Đánh giá performance p95/p99, handshake errors, CPU và cert rotation.
-- Định kỳ rà soát CA trust, unused certs, exception expiry và compromised workload identities.
+- Produce a per-hop report with evidence, owners, cost, downtime windows, and exceptions.
+- Use IaC/versioned configs for listeners, TLS policies, ASM PeerAuthentication/AuthorizationPolicy, and secret references.
+- Review p95/p99 performance, handshake errors, CPU, and cert rotation.
+- Periodically review CA trust, unused certs, exception expirations, and compromised workload identities.
 
-## 25. Bài thực hành: bảo vệ ứng dụng đặt hàng Java trên ACK
+## 25. Hands-on Lab: Securing a Java Ordering App on ACK
 
-**Bối cảnh:** ứng dụng `order-api` chạy trong ACK, public ALB phục vụ `api.example.com`; backend Java truy cập RDS MySQL, OSS để lưu hóa đơn, một dịch vụ `billing-worker` trong cùng cluster. Mục tiêu là **bảo đảm traffic đã mã hóa trên mọi chặng được lựa chọn, định danh service và user được xác minh đúng**.
+**Context:** `order-api` runs in ACK behind a public ALB serving `api.example.com`; the Java backend accesses RDS MySQL, OSS for storing invoices, and a `billing-worker` service in the same cluster. The goal is **ensuring traffic is encrypted on every chosen hop, with service and user identities properly verified**.
 
-### Phần A: TLS công cộng và backend
+### Part A: Public and Backend TLS
 
-1. Dùng domain sandbox hợp lệ do tổ chức kiểm soát, cấp một certificate public qua Certificate Management Service.
-2. Tạo ALB HTTPS listener 443, gắn certificate và TLS security policy phù hợp client test.
-3. Kiểm tra `openssl s_client` với hostname/SNI và certificate chain.
-4. Triển khai Spring Boot HTTPS port 8443 bằng SSL bundle với server certificate private.
-5. Tạo backend server group **HTTPS** theo edition hỗ trợ và kiểm tra không còn HTTP plaintext ở chặng ALB→app theo cấu hình/packet capture được cho phép.
-6. Ghi rõ ALB vẫn terminate frontend, không gọi đó là cryptographic TLS passthrough.
-7. Tạo một probe dùng hostname sai và xác minh client certificate validation thất bại.
+1. Using a valid organization-controlled sandbox domain, issue a public certificate via Certificate Management Service.
+2. Create an ALB HTTPS listener on 443, attach the certificate and a TLS security policy suited to test clients.
+3. Verify with `openssl s_client` for hostname/SNI and certificate chain.
+4. Deploy Spring Boot HTTPS on port 8443 using an SSL bundle with a private server certificate.
+5. Create an **HTTPS** backend server group per supported edition and verify no plaintext HTTP remains on ALB→app via permitted config/packet inspection.
+6. Explicitly note ALB still terminates frontend TLS—do not call it cryptographic TLS passthrough.
+7. Test a probe using a wrong hostname and confirm client certificate validation fails.
 
-### Phần B: Internal workload mTLS
+### Part B: Internal Workload mTLS
 
-1. Tạo namespace `order-dev` và `billing-dev` trong ASM-enabled ACK sandbox.
-2. Inject sidecar cho `order-api` và `billing-worker`, xác minh mTLS traffic.
-3. Ban đầu dùng PERMISSIVE để đo traffic legacy, sau đó áp `PeerAuthentication STRICT` vào namespace được thử.
-4. Tạo `AuthorizationPolicy` chỉ cho service account `billing-worker` gọi `/internal/orders/*`.
-5. Thử một Pod không được phép gọi endpoint: request phải thất bại do policy, dù network route thông.
-6. Thử non-mesh plaintext client: STRICT phải từ chối theo phạm vi policy.
-7. Kiểm tra danh tính SPIFFE/service account, không giả định pod label là cryptographic identity.
+1. Create `order-dev` and `billing-dev` namespaces in an ASM-enabled ACK sandbox.
+2. Inject sidecars for `order-api` and `billing-worker` and verify mTLS traffic.
+3. Start with PERMISSIVE to inspect legacy traffic, then apply `PeerAuthentication STRICT` to the test namespace.
+4. Create an `AuthorizationPolicy` allowing only the `billing-worker` service account to call `/internal/orders/*`.
+5. Test an unauthorized Pod calling the endpoint: requests must be denied by policy even though networking allows reachability.
+6. Test a non-mesh plaintext client: STRICT must reject it within policy scope.
+7. Verify SPIFFE/service account identities rather than assuming Pod labels are cryptographic identities.
 
-### Phần C: TLS tới data services
+### Part C: TLS to Data Services
 
-1. Trên RDS sandbox tương thích, bật SSL, lấy CA bundle và cấu hình Java Connector/J `VERIFY_IDENTITY`.
-2. Truy vấn `Ssl_cipher` và `Ssl_version` trong session, kiểm tra fail khi dùng CA/hostname không hợp lệ.
-3. Tạo OSS bucket sandbox, đặt bucket policy **deny HTTP** và xác minh HTTPS hoạt động, HTTP bị từ chối.
-4. Với Tair/Redis sandbox có TLS hỗ trợ, dùng client protocol TLS và xác minh server trust; không tự đoán mọi Redis instance có port/CA như nhau.
-5. Dùng RAM/STS và DB account riêng, không coi TLS là cơ chế cấp quyền dữ liệu.
+1. On a compatible RDS sandbox, enable SSL, retrieve the CA bundle, and configure Java Connector/J `VERIFY_IDENTITY`.
+2. Query `Ssl_cipher` and `Ssl_version` in the session, and verify failure with invalid CAs/hostnames.
+3. Create a sandbox OSS bucket, apply a **deny HTTP** bucket policy, and verify HTTPS works while HTTP is denied.
+4. For a TLS-enabled Tair/Redis sandbox, use a TLS client protocol and verify server trust; do not assume all Redis instances share ports/CAs.
+5. Use dedicated RAM/STS and DB accounts; never treat TLS as data authorization.
 
-### Phần D: Rotation, negative tests và audit
+### Part D: Rotation, Negative Tests, and Auditing
 
-1. Cấp cert mới bằng PCA sandbox, thêm trust root/intermediate mới vào client trước.
-2. Rolling reload một Pod/sidecar, xác minh các Pod còn lại vẫn kết nối.
-3. Thử cert hết hạn/sai SAN/sai client identity; ghi error category và không tắt validation.
-4. Alert khi cert gần hết hạn và khi TLS handshake failures tăng; xem ALB/Java/ASM/RDS logs.
-5. Báo cáo trước/sau: TLS hops, verification mode, server/client identity, p95/p99, CPU, renewal/rotation evidence và chi phí.
-6. Dọn secret, certificate và resources **sandbox** theo owner/ID; không thu hồi root CA hoặc xóa certificate production.
+1. Issue a new cert via sandbox PCA, adding the new root/intermediate trust to clients first.
+2. Rolling-reload one Pod/sidecar and verify remaining Pods stay connected.
+3. Test expired cert / wrong SAN / wrong client identity; log error categories without disabling validation.
+4. Alert on nearing cert expiry and rising TLS handshake failures; inspect ALB/Java/ASM/RDS logs.
+5. Report before/after: TLS hops, verification modes, server/client identities, p95/p99, CPU, renewal/rotation evidence, and costs.
+6. Clean up **sandbox** secrets, certificates, and resources by owner/ID; never revoke root CAs or delete production certificates.
 
-**Tiêu chí đạt:** có bằng chứng cho từng TLS hop, đúng SAN/chain/hostname, ALB re-encryption được mô tả chính xác, RDS dùng `VERIFY_IDENTITY`, OSS deny HTTP, mTLS bảo vệ liên workload và AuthorizationPolicy chặn service không có quyền; rotation có thể thực hiện mà không làm client dùng plaintext fallback.
+**Passing criteria:** evidence exists for each TLS hop, accurate SAN/chain/hostname, ALB re-encryption described accurately, RDS uses `VERIFY_IDENTITY`, OSS denies HTTP, mTLS protects inter-workload calls, and AuthorizationPolicy blocks unauthorized services; rotation succeeds without forcing clients onto plaintext fallbacks.
 
-## 26. Ma trận kiểm thử
+## 26. Test Matrix
 
-| ID | Tình huống | Kết quả cần chứng minh |
+| ID | Scenario | Result to Prove |
 |---|---|---|
-| T01 | Client truy cập HTTPS public với hostname đúng | Handshake và chain verification thành công |
-| T02 | Client dùng hostname không nằm trong SAN | Certificate verification thất bại |
-| T03 | Certificate hết hạn | Client từ chối hoặc gateway báo lỗi phù hợp |
-| T04 | Certificate thiếu intermediate | Xử lý đúng theo trust chain, không disable validation |
-| T05 | Server chỉ hỗ trợ TLS 1.0, client áp TLS 1.2+ | Handshake thất bại đúng policy |
-| T06 | ALB frontend HTTPS nhưng backend group HTTP | Xác định vẫn còn plaintext backend hop |
-| T07 | ALB backend group HTTPS và Java phục vụ HTTPS | Backend TLS hoạt động, không 502 do protocol mismatch |
-| T08 | ALB HTTPS listener cần mTLS nhưng client không có cert | Bị từ chối |
-| T09 | ALB mTLS với client cert sai CA | Bị từ chối |
-| T10 | Java client TLS private CA trust đúng | HTTPS thành công |
-| T11 | Java client truststore sai CA | `PKIX/SSLHandshakeException` đúng mong đợi |
-| T12 | Java keystore thiếu client private key | mTLS không thành công |
-| T13 | ASM PERMISSIVE nhận plaintext ở scope tương ứng | Ghi nhận còn gap để chuyển đổi |
-| T14 | ASM STRICT từ chối non-mesh/plaintext client | Đúng policy, không fallback |
-| T15 | mTLS hợp lệ nhưng AuthorizationPolicy không cho phép | Bị từ chối ở authorization |
-| T16 | RAM/JWT không có quyền nhưng TLS hợp lệ | Business API/OSS vẫn từ chối |
-| T17 | RDS `sslMode=PREFERRED` với server không hỗ trợ TLS | Có thể fallback; **không** đạt yêu cầu bắt buộc |
-| T18 | RDS `VERIFY_IDENTITY` đúng CA và hostname | JDBC thành công và `Ssl_cipher` không rỗng |
-| T19 | RDS `VERIFY_IDENTITY` hostname alias sai | JDBC thất bại; không hạ mode xuống REQUIRED |
-| T20 | OSS HTTPS-only bucket policy, thử HTTP | HTTP bị Deny ngay cả khi client có key |
-| T21 | OSS HTTPS và RAM policy thiếu quyền | TLS OK nhưng OSS API bị từ chối |
-| T22 | Client cert sau rotation nhưng server chưa trust root mới | Fail có kiểm soát; fix bằng dual-trust overlap |
-| T23 | Thay cert file nhưng JVM chưa reload | Kiểm tra cert thực, restart/reload an toàn |
-| T24 | ALB cert renewal hoàn thành nhưng listener còn old cert | Probe phát hiện khác biệt bằng fingerprint/expiry |
-| T25 | TLS handshake failure tăng sau rollout | Alert và rollback theo policy, không mở plaintext |
-| T26 | Truy vấn logs/debug | Không lộ private key, keystore password hoặc authorization headers |
-| T27 | Browser dùng HTTP đầu tiên khi chưa HSTS | Xác nhận chưa bảo vệ request đầu; redirect không mã hóa request cũ |
-| T28 | Cross-region/egress endpoint đổi DNS | Validate hostname, CA, VPC routing và Region |
-| T29 | Client certificate còn hạn nhưng identity đã bị thu hồi quyền | Authorization chặn dù TLS có thể hoàn tất |
-| T30 | Giảm CPU/replicas với mTLS bật | P95/p99, connection count và gateway capacity trong budget |
+| T01 | Client accesses public HTTPS with valid hostname | Handshake and chain verification succeed |
+| T02 | Client uses hostname absent from SAN | Certificate verification fails |
+| T03 | Expired certificate | Client rejects or gateway reports appropriate error |
+| T04 | Certificate missing intermediate | Handled per trust chain, validation not disabled |
+| T05 | Server supports only TLS 1.0, client enforces TLS 1.2+ | Handshake fails per policy |
+| T06 | ALB frontend HTTPS with HTTP backend group | Flagged as remaining plaintext backend hop |
+| T07 | ALB backend group HTTPS and Java serves HTTPS | Backend TLS works, no 502 from protocol mismatch |
+| T08 | ALB HTTPS listener requires mTLS, client omits cert | Rejected |
+| T09 | ALB mTLS with client cert from wrong CA | Rejected |
+| T10 | Java client TLS with valid private CA trust | HTTPS succeeds |
+| T11 | Java client truststore has wrong CA | Expected `PKIX/SSLHandshakeException` |
+| T12 | Java keystore lacks client private key | mTLS fails |
+| T13 | ASM PERMISSIVE receives plaintext in scope | Gap recorded for migration |
+| T14 | ASM STRICT rejects non-mesh/plaintext client | Policy enforced, no fallback |
+| T15 | Valid mTLS yet AuthorizationPolicy forbids | Denied at authorization |
+| T16 | Missing RAM/JWT permissions despite valid TLS | Business API/OSS still denies |
+| T17 | RDS `sslMode=PREFERRED` with non-TLS server | May fall back; **fails** mandatory requirement |
+| T18 | RDS `VERIFY_IDENTITY` with valid CA and hostname | JDBC succeeds and `Ssl_cipher` non-empty |
+| T19 | RDS `VERIFY_IDENTITY` with wrong hostname alias | JDBC fails; never downgraded to REQUIRED |
+| T20 | OSS HTTPS-only bucket policy, attempt HTTP | HTTP denied even if client has valid keys |
+| T21 | OSS HTTPS with missing RAM permissions | TLS OK but OSS API denied |
+| T22 | Client cert rotated before server trusts new root | Controlled failure; resolved via dual-trust overlap |
+| T23 | Cert file replaced without reloading JVM | Probe detects old cert, safe restart/reload applied |
+| T24 | ALB cert renewal completes while listener keeps old cert | Probe detects mismatch by fingerprint/expiry |
+| T25 | TLS handshake failures spike post-rollout | Alert fires and policy rollback runs, never plaintext |
+| T26 | Inspect logs/debug output | No private keys, keystore passwords, or authorization headers leaked |
+| T27 | Browser starts on HTTP before HSTS | Flagged as unprotected first request; redirect cannot encrypt prior request |
+| T28 | Cross-region/egress endpoint changes DNS | Hostname, CA, VPC routing, and Region validated |
+| T29 | Valid client cert whose identity permissions were revoked | Authorization blocks despite completed TLS |
+| T30 | Reduce CPU/replicas with mTLS enabled | P95/p99, connection count, and gateway capacity within budget |
 
-Tất cả bài test failure injection, invalid certificates, network probing và thay policies phải thực hiện trong **sandbox có quyền**, không làm ảnh hưởng khách hàng hoặc cơ sở dữ liệu production.
+All failure injection, invalid certificate tests, network probing, and policy changes must run inside an **authorized sandbox**, without affecting customers or production databases.
 
-## 27. Các sai lầm thường gặp
+## 27. Common Pitfalls
 
-1. **Coi HTTPS ở ALB đồng nghĩa TLS tới Spring Boot.** Backend có thể vẫn HTTP.
-2. **Coi two-hop HTTPS đồng nghĩa proxy không đọc dữ liệu.** ALB terminate/giải mã ở giữa.
-3. **Bật mTLS trên ALB và nghĩ Spring Boot thấy certificate của browser.** Backend ở TLS session khác.
-4. **Bật TLS nhưng không verify hostname/SAN.** Mã hóa nhưng có nguy cơ MITM.
-5. **Dùng `sslMode=REQUIRED` cho RDS rồi tuyên bố đã xác minh server identity.** Cần `VERIFY_IDENTITY` và CA đúng.
-6. **Cho rằng private endpoint/VPC chắc chắn mã hóa.** Mạng riêng không tự là TLS.
-7. **Dùng một private root CA/key cho mọi môi trường mà không cô lập.** Mất key ảnh hưởng rộng.
-8. **Đưa private key vào container image hoặc repo.** Bị phát tán qua registry/backups.
-9. **Sửa PKIX lỗi bằng `trustAll` hoặc `curl -k`.** Vô hiệu hóa xác thực đích.
-10. **Sử dụng client cert không có clientAuth EKU hoặc SAN identity sai.** mTLS failure.
-11. **Chỉ cho CA trust nhưng không giới hạn principal/AuthorizationPolicy.** Mọi client có cert hợp lệ có thể bị cấp quyền quá rộng.
-12. **Nhầm mTLS workload với user authorization.** Người dùng vẫn cần JWT/session/ACL.
-13. **Bật ASM STRICT trước khi mọi service có sidecar/trust.** Gây gián đoạn đường legacy.
-14. **Không kiểm chứng đường bypass sidecar hoặc outbound direct IP.** Có plaintext gap.
-15. **Coi ALB backend HTTPS là chứng minh backend certificate được xác minh mạnh.** Phải xem behavior sản phẩm thật.
-16. **Cho rằng certificate “renewed” là certificate mới đã deploy.** Cần probe endpoint thực.
-17. **Xoay CA mà không có giai đoạn dual-trust.** Làm đứt toàn bộ client cũ.
-18. **Cấp certificate public cho hostname nội bộ không đủ điều kiện.** Sai trust model.
-19. **Để HTTP OSS bucket vẫn truy cập được.** Một SDK khác có thể bypass HTTPS.
-20. **Chỉ xem `Ssl_cipher` rồi nghĩ JDBC đã verify hostname.** Session cipher không chứng minh verification mode.
-21. **Cho phép mọi forwarded header do client gửi.** Dễ giả mạo identity/protocol.
-22. **Bật TLS 1.0 để hỗ trợ một partner cũ trên mọi endpoint.** Tăng rủi ro toàn dịch vụ.
-23. **Ghi TLS debug log dài hạn với secrets/metadata.** Tạo rò rỉ và chi phí.
-24. **Không tính CPU/latency và chứng chỉ rotation trong capacity planning.** Dễ outage khi traffic tăng.
+1. **Equating HTTPS on ALB with TLS to Spring Boot.** Backends may still run HTTP.
+2. **Equating two-hop HTTPS with proxy blindness.** ALB terminates and decrypts in between.
+3. **Enabling mTLS on ALB and expecting Spring Boot to see browser certs.** Backends see a separate TLS session.
+4. **Enabling TLS without verifying hostname/SAN.** Encrypted, yet exposed to MITM.
+5. **Using RDS `sslMode=REQUIRED` and claiming server identity verification.** Requires `VERIFY_IDENTITY` and the proper CA.
+6. **Assuming private endpoints/VPCs are automatically encrypted.** Private networks are not TLS.
+7. **Using one private root CA/key across all environments without isolation.** Key compromise impacts everything.
+8. **Putting private keys in container images or repos.** Leaks via registries and backups.
+9. **Fixing PKIX errors with `trustAll` or `curl -k`.** Disables target authentication.
+10. **Using client certs lacking `clientAuth` EKU or with wrong SAN identity.** Causes mTLS failures.
+11. **Trusting a CA without restricting principals/AuthorizationPolicies.** Any valid cert holder could gain overly broad access.
+12. **Confusing workload mTLS with user authorization.** Users still need JWTs/sessions/ACLs.
+13. **Enabling ASM STRICT before all services have sidecars/trust.** Breaks legacy paths.
+14. **Ignoring sidecar-bypass paths or direct outbound IPs.** Leaves plaintext gaps.
+15. **Assuming ALB backend HTTPS proves strict backend cert validation.** Check actual product behavior.
+16. **Assuming certificate "renewed" means the new cert is deployed.** Probe real endpoints.
+17. **Rotating CAs without dual-trust overlap.** Breaks all legacy clients simultaneously.
+18. **Issuing public certs for ineligible internal hostnames.** Wrong trust model.
+19. **Leaving HTTP OSS bucket access open.** Another SDK can bypass HTTPS.
+20. **Checking only `Ssl_cipher` and assuming JDBC verified hostnames.** Session cipher does not prove verification mode.
+21. **Trusting arbitrary client-sent forwarded headers.** Easy identity/protocol spoofing.
+22. **Enabling TLS 1.0 globally for one legacy partner.** Weakens the entire service.
+23. **Keeping long-term TLS debug logs with secrets/metadata.** Causes leaks and unnecessary costs.
+24. **Omitting TLS CPU/latency and cert rotation from capacity planning.** Causes outages under traffic growth.
 
-## 28. Checklist trước khi đưa vào production
+## 28. Pre-Production Checklist
 
-- [ ] Đã có sơ đồ từng TLS hop và vị trí plaintext/termination.
-- [ ] Public domain dùng cert hợp lệ, SAN đúng, CA được trust và TLS policy có kiểm chứng.
-- [ ] Xác định rõ ALB dùng HTTPS frontend, HTTP/HTTPS backend hay L4 passthrough; không nhầm các tính chất.
-- [ ] Nếu cần mTLS trên ALB, đã xác minh edition, HTTPS listener, trusted CA và client certificates.
-- [ ] App biết chính xác cơ chế forwarded identity đáng tin; không tin header do client tự khai.
-- [ ] Internal services có private CA/ASM identity phù hợp, không chia sẻ root private key.
-- [ ] Spring Boot keystore/truststore được mount an toàn, TLS listener và client-auth mode phù hợp.
-- [ ] Không tồn tại `trust-all`, `HostnameVerifier=true`, `curl -k`, JDBC `sslMode=PREFERRED` trên critical path được yêu cầu TLS.
-- [ ] ACK/ASM sidecars và PeerAuthentication đã được kiểm tra; STRICT chỉ bật khi migration sẵn sàng.
-- [ ] ASM AuthorizationPolicy/RBAC/ABAC triển khai cùng mTLS, không bỏ quyền user/tenant.
-- [ ] RDS SSL hỗ trợ và đã bật đúng endpoint; client dùng `VERIFY_IDENTITY`, CA và SAN hợp lệ.
-- [ ] RDS read replicas/proxy có TLS riêng khi cần; đã tính restart/switchover risk.
-- [ ] OSS bucket policy từ chối HTTP, HTTPS endpoints và custom domain cert đúng.
-- [ ] Redis/Tair/OSS/OpenAPI clients xác minh certificate/hostname theo phiên bản SDK.
-- [ ] Certificate private keys không ở Git/image/log; secrets được cấp quyền tối thiểu và có audit.
-- [ ] Certificate expiry/rotation/revocation có owner, alert, dual-trust overlap và rollback an toàn.
-- [ ] Positive/negative TLS/mTLS/hostname/authorization tests đã chạy trên sandbox.
-- [ ] ALB/Java/ASM/RDS logs/metrics theo dõi handshake errors, 502, p95/p99, CPU và latency.
-- [ ] Đã tính chi phí public CA/PCA/CAS, KMS/Secrets Manager, ALB/ASM resources, logging.
-- [ ] Có tài liệu ngoại lệ cho legacy clients, deadline loại bỏ và người phê duyệt.
+- [ ] Mapped every TLS hop and all plaintext/termination boundaries.
+- [ ] Public domains use valid certs, matching SANs, trusted CAs, and verified TLS policies.
+- [ ] Clearly specified whether ALB uses frontend HTTPS, HTTP/HTTPS backend, or L4 passthrough without conflating properties.
+- [ ] For ALB mTLS, verified edition, HTTPS listener, trusted CA, and client certificates.
+- [ ] App knows the exact trusted forwarded-identity mechanism; never trusts raw client headers.
+- [ ] Internal services have proper private CA/ASM identities without sharing root private keys.
+- [ ] Spring Boot keystores/truststores mounted securely with appropriate TLS listeners and client-auth modes.
+- [ ] Zero `trust-all`, `HostnameVerifier=true`, `curl -k`, or JDBC `sslMode=PREFERRED` on critical paths requiring TLS.
+- [ ] ACK/ASM sidecars and PeerAuthentication verified; STRICT enabled only when migration is ready.
+- [ ] ASM AuthorizationPolicy/RBAC/ABAC deployed alongside mTLS without dropping user/tenant checks.
+- [ ] RDS SSL supported and enabled on the right endpoint; clients use `VERIFY_IDENTITY`, valid CA, and SAN.
+- [ ] RDS read replicas/proxies have dedicated TLS as needed; restart/switchover risks accounted for.
+- [ ] OSS bucket policy denies HTTP; HTTPS endpoints and custom domain certs are valid.
+- [ ] Redis/Tair/OSS/OpenAPI clients verify certificates/hostnames per SDK version.
+- [ ] Certificate private keys absent from Git/images/logs; secrets follow least privilege and are audited.
+- [ ] Certificate expiry/rotation/revocation have owners, alerts, dual-trust overlap, and safe rollbacks.
+- [ ] Positive/negative TLS/mTLS/hostname/authorization tests executed in sandbox.
+- [ ] ALB/Java/ASM/RDS logs/metrics track handshake errors, 502s, p95/p99, CPU, and latency.
+- [ ] Budgeted costs for public CA/PCA/CAS, KMS/Secrets Manager, ALB/ASM resources, and logging.
+- [ ] Documented exceptions for legacy clients with retirement deadlines and approvers.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-1. Một website dùng HTTPS trên ALB nhưng backend dùng HTTP có được coi là mã hóa trên mọi chặng không?
-2. HTTPS client → ALB → HTTPS Java khác thế nào với TLS passthrough?
-3. Vì sao private IP bên trong VPC không chứng minh payload được mã hóa?
-4. Public CA và private CA khác nhau ở trust distribution và use case?
-5. SAN và SNI có vai trò khác nhau như thế nào?
-6. Vì sao một certificate hợp lệ về thời gian vẫn có thể bị client từ chối?
-7. Truststore khác keystore ở những dữ liệu nào?
-8. ALB mTLS xác thực người dùng nghiệp vụ hay chỉ client TLS peer?
-9. Điều kiện edition/listener nào của ALB hỗ trợ client certificate authentication?
-10. Nếu Spring Boot đứng sau ALB có `client-auth: need`, certificate Java nhận được thuộc phiên nào?
-11. Trong ASM, PERMISSIVE và STRICT khác nhau ở điều gì?
-12. mTLS có thể thay thế AuthorizationPolicy/JWT/RAM không?
-13. Tại sao certificate rotation cần dual-trust overlap?
-14. RDS MySQL `REQUIRED` khác `VERIFY_IDENTITY` ở mức bảo vệ nào?
-15. Câu SQL `SHOW STATUS LIKE 'Ssl_cipher'` xác nhận điều gì, và không xác nhận điều gì?
-16. Vì sao nên dùng OSS bucket policy từ chối HTTP thay vì chỉ sử dụng SDK URL HTTPS?
-17. Certificate Management Service auto-renew subscription có tự bảo đảm listener dùng certificate mới?
-18. Những sự cố nào gây ra `PKIX path building failed` và cách sửa nào không an toàn?
-19. Khi Java HTTPS client gọi host qua IP thay vì DNS trong SAN, điều gì xảy ra?
-20. Những field log/metric nào nên thu để theo dõi mTLS failures mà không lộ key?
-21. Với gRPC/mTLS qua ALB/ASM, cần kiểm tra gì ngoài việc port 443 mở?
-22. Nêu cách xác nhận traffic RDS private thực sự đang mã hóa và xác thực server hostname.
-23. Vì sao WAF, SG, JWT và TLS bảo vệ những rủi ro khác nhau?
-24. Nếu một partner mất quyền nhưng client cert chưa hết hạn, hệ thống nên xử lý thế nào?
+1. Can a website using HTTPS on ALB and HTTP to the backend be considered encrypted across all hops?
+2. How does HTTPS client → ALB → HTTPS Java differ from TLS passthrough?
+3. Why doesn't a private IP inside a VPC prove payloads are encrypted?
+4. How do public CAs and private CAs differ in trust distribution and use cases?
+5. What distinct roles do SAN and SNI play?
+6. Why might an unexpired certificate still be rejected by a client?
+7. What different contents do a truststore and a keystore hold?
+8. Does ALB mTLS authenticate business end-users or only the TLS client peer?
+9. Which ALB edition/listener conditions support client certificate authentication?
+10. If Spring Boot behind ALB sets `client-auth: need`, which session's certificate does Java receive?
+11. In ASM, how do PERMISSIVE and STRICT differ?
+12. Can mTLS replace AuthorizationPolicy/JWT/RAM?
+13. Why does certificate rotation require dual-trust overlap?
+14. What protection gap separates RDS MySQL `REQUIRED` from `VERIFY_IDENTITY`?
+15. What does `SHOW STATUS LIKE 'Ssl_cipher'` confirm, and what does it not confirm?
+16. Why enforce an OSS bucket policy denying HTTP instead of only using HTTPS URLs in SDKs?
+17. Does Certificate Management Service subscription auto-renewal ensure listeners use a new certificate?
+18. What causes `PKIX path building failed`, and what fixes are unsafe?
+19. When a Java HTTPS client calls a host by IP instead of a DNS name in the SAN, what happens?
+20. Which log/metric fields should be collected to monitor mTLS failures without leaking keys?
+21. For gRPC/mTLS via ALB/ASM, what must be checked beyond port 443 being open?
+22. How do you confirm private RDS traffic is genuinely encrypted and verifying server hostnames?
+23. Why do WAF, SG, JWT, and TLS mitigate different risks?
+24. If a partner loses business authorization while their client cert has not expired, how should the system respond?
 
-## 30. Tài liệu tham khảo chính thức
+## 30. Official References
 
-Các tài liệu Alibaba Cloud dưới đây được đối chiếu theo phiên bản sản phẩm công bố trong năm 2026. Tính năng, tên console, Region, edition, SSL/TLS policy và API có thể thay đổi; phải kiểm tra môi trường thật trước khi triển khai.
+The Alibaba Cloud documents below were cross-checked against 2026 product releases. Features, console labels, Regions, editions, SSL/TLS policies, and APIs may change; always check your real environment before deploying.
 
-**Public TLS, ALB và certificate lifecycle**
+**Public TLS, ALB, and certificate lifecycle**
 
-- [Alibaba Cloud ALB — Manage certificates](https://www.alibabacloud.com/help/en/slb/application-load-balancer/manage-certificates) — server certificate, SNI, CA cho mTLS, edition và listener restrictions.
-- [Alibaba Cloud ALB — HTTPS Mutual Authentication](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-mutual-authentication-on-an-https-listener) — client certificate, trust chain và cấu hình ALB listener mTLS.
-- [Alibaba Cloud ALB — End-to-end HTTPS encryption](https://www.alibabacloud.com/help/en/slb/application-load-balancer/end-to-end-data-transfer-over-https) — HTTPS frontend và HTTPS backend group.
-- [Alibaba Cloud ALB — Create and manage server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group) — backend protocol HTTP/HTTPS/gRPC, edition và health checks.
-- [Certificate Management Service — SSL Certificates V2.0](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-certificate-management-v2-operation-guide) — phát hành, triển khai và quản lý chứng chỉ public.
-- [Certificate Management Service — Enable certificate hosting](https://www.alibabacloud.com/help/en/ssl-certificate/enable-certificate-hosting) — phân biệt auto-management với auto-renew subscription.
-- [Certificate Management Service — Certificate renewal/expiration](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-official-certificate-renewal) — phát hành certificate mới và deploy để tránh hết hạn.
-- [Certificate Management Service — Deploy certificates to cloud services](https://www.alibabacloud.com/help/en/ssl-certificate/deploy-ssl-certificates-to-alibaba-cloud-services) — cập nhật SLB, WAF, CDN và các dịch vụ được hỗ trợ.
-- [Private CA — Purchase and enable private CA](https://www.alibabacloud.com/help/en/ssl-certificate/purchase-and-enable-a-private-ca) — root/intermediate PKI cho dịch vụ nội bộ.
-- [Private CA — Manage private certificates](https://www.alibabacloud.com/help/en/ssl-certificate/manage-private-certificates) — cấp server/client cert, revoke và trust management.
+- [Alibaba Cloud ALB — Manage certificates](https://www.alibabacloud.com/help/en/slb/application-load-balancer/manage-certificates) — server certificates, SNI, mTLS CAs, edition and listener restrictions.
+- [Alibaba Cloud ALB — HTTPS Mutual Authentication](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-mutual-authentication-on-an-https-listener) — client certificates, trust chains, and ALB mTLS listener setup.
+- [Alibaba Cloud ALB — End-to-end HTTPS encryption](https://www.alibabacloud.com/help/en/slb/application-load-balancer/end-to-end-data-transfer-over-https) — HTTPS frontends and HTTPS backend groups.
+- [Alibaba Cloud ALB — Create and manage server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group) — HTTP/HTTPS/gRPC backend protocols, editions, and health checks.
+- [Certificate Management Service — SSL Certificates V2.0](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-certificate-management-v2-operation-guide) — issuing, deploying, and managing public certificates.
+- [Certificate Management Service — Enable certificate hosting](https://www.alibabacloud.com/help/en/ssl-certificate/enable-certificate-hosting) — distinguishing auto-management from subscription auto-renewal.
+- [Certificate Management Service — Certificate renewal/expiration](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-official-certificate-renewal) — issuing and deploying new certificates to avoid expiration.
+- [Certificate Management Service — Deploy certificates to cloud services](https://www.alibabacloud.com/help/en/ssl-certificate/deploy-ssl-certificates-to-alibaba-cloud-services) — updating SLB, WAF, CDN, and supported services.
+- [Private CA — Purchase and enable private CA](https://www.alibabacloud.com/help/en/ssl-certificate/purchase-and-enable-a-private-ca) — root/intermediate PKI for internal services.
+- [Private CA — Manage private certificates](https://www.alibabacloud.com/help/en/ssl-certificate/manage-private-certificates) — issuing server/client certs, revocation, and trust management.
 
-**ACK/ASM và xác thực dịch vụ**
+**ACK/ASM and service authentication**
 
 - [Alibaba Cloud ASM — End-to-end mTLS encryption](https://www.alibabacloud.com/help/en/asm/sidecar/use-asm-to-implement-application-end-to-end-mtls-encryption) — ingress, east–west, egress, workload identity, certificate rotation, PERMISSIVE/STRICT.
-- [Alibaba Cloud ASM — Zero Trust security overview](https://www.alibabacloud.com/help/en/asm/sidecar/overview-of-zero-trust-security) — peer authentication và request authentication.
+- [Alibaba Cloud ASM — Zero Trust security overview](https://www.alibabacloud.com/help/en/asm/sidecar/overview-of-zero-trust-security) — peer authentication and request authentication.
 - [Alibaba Cloud ASM — mTLS ingress and authorization](https://www.alibabacloud.com/help/en/asm/sidecar/use-cases/configure-mtls-service-on-asm-ingress-gateway-and-restrict-specific-client-access) — client cert/SPIFFE, AuthorizationPolicy.
-- [Alibaba Cloud ASM — Manage TLS certificates](https://www.alibabacloud.com/help/en/asm/sidecar/use-the-certificate-management-feature-of-asm) — certificate lifecycle đa cluster.
+- [Alibaba Cloud ASM — Manage TLS certificates](https://www.alibabacloud.com/help/en/asm/sidecar/use-the-certificate-management-feature-of-asm) — multi-cluster certificate lifecycle.
 
-**RDS, OSS và data services**
+**RDS, OSS, and data services**
 
-- [Alibaba Cloud RDS MySQL — Configure SSL encryption](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-a-cloud-certificate-to-enable-ssl-encryption) — bật TLS, force SSL, CA, certificate rotation, modes và session validation.
+- [Alibaba Cloud RDS MySQL — Configure SSL encryption](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-a-cloud-certificate-to-enable-ssl-encryption) — enabling TLS, force SSL, CA, certificate rotation, modes, and session validation.
 - [Alibaba Cloud RDS MySQL — Connect using SSL](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/ssl-connect-to-the-rds-mysql-database) — JDBC modes `VERIFY_CA`/`VERIFY_IDENTITY`.
-- [Alibaba Cloud OSS — HTTPS-only bucket policy](https://www.alibabacloud.com/help/en/oss/tutorial-example-using-the-bucket-policy-to-access-oss-resources) — từ chối HTTP requests.
-- [Alibaba Cloud OSS — Access over HTTPS](https://www.alibabacloud.com/help/en/oss/user-guide/access-oss-by-https-protocol) — endpoints, certificate cho custom domain và enforce HTTPS.
-- [Alibaba Cloud Tair/Redis — TLS upgrade](https://www.alibabacloud.com/help/en/redis/product-overview/encryption-upgrade-from-ssl-to-tls) — SSL/TLS theo phiên bản và thay đổi hỗ trợ.
+- [Alibaba Cloud OSS — HTTPS-only bucket policy](https://www.alibabacloud.com/help/en/oss/tutorial-example-using-the-bucket-policy-to-access-oss-resources) — denying HTTP requests.
+- [Alibaba Cloud OSS — Access over HTTPS](https://www.alibabacloud.com/help/en/oss/user-guide/access-oss-by-https-protocol) — endpoints, custom domain certificates, and enforcing HTTPS.
+- [Alibaba Cloud Tair/Redis — TLS upgrade](https://www.alibabacloud.com/help/en/redis/product-overview/encryption-upgrade-from-ssl-to-tls) — SSL/TLS by version and support changes.
 - [Spring Boot — SSL bundles](https://docs.spring.io/spring-boot/reference/features/ssl.html) — reusable JKS/PKCS12/PEM SSL configuration.
-- [Oracle Java 17 — HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html) — SSLContext, HTTPS client và authentication.
+- [Oracle Java 17 — HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html) — SSLContext, HTTPS client, and authentication.
 
-**Kết luận:** **TLS công cộng** bảo vệ danh tính domain và dữ liệu ở biên Internet; **TLS nội bộ** bảo vệ đường truyền giữa các workloads/dịch vụ cloud; **mTLS** bổ sung xác thực hai chiều; **authorization** quyết định danh tính đó được phép thực hiện gì. Muốn nói hệ thống “mã hóa đầu cuối”, phải chỉ ra **từng TLS hop và nơi giải mã**, xác minh certificate chain/hostname thật, kiểm soát khóa bí mật và chứng minh quyền user/service bằng policies độc lập.
+**Conclusion:** **Public TLS** protects domain identity and data at the Internet edge; **internal TLS** protects transit between workloads/cloud services; **mTLS** adds mutual authentication; **authorization** governs what that identity may do. To claim a system is "end-to-end encrypted", specify **every TLS hop and decryption point**, verify real certificate chains and hostnames, safeguard private keys, and prove user/service permissions through independent policies.

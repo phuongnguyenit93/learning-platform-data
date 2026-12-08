@@ -1,56 +1,56 @@
-# Áp lực ngược và kiểm soát hàng đợi khi hệ thống quá tải
+# Backpressure and Queue Control Under System Overload
 
-> **Phạm vi:** Software Design Architecture → System Architecture → Microservices → Khả năng chịu lỗi. Tài liệu giải thích cách nhận biết, thiết kế và vận hành **backpressure** cùng **bounded queue** để hệ thống duy trì ổn định khi lưu lượng đến lớn hơn năng lực xử lý.
+> **Scope:** Software Design Architecture → System Architecture → Microservices → Fault Tolerance. This document explains how to recognize, design, and operate **backpressure** together with **bounded queues** so a system stays stable when arrival rates exceed processing capacity.
 
-## 1. Vì sao quá tải có thể làm sập cả chuỗi microservices?
+## 1. Why Can Overload Crash an Entire Microservices Chain?
 
-Một yêu cầu đi qua API Gateway → Order Service → Payment Service → cơ sở dữ liệu thường tiêu thụ kết nối, luồng xử lý, bộ nhớ, CPU và thời gian chờ ở nhiều tầng. Khi tốc độ yêu cầu đến lớn hơn tốc độ hoàn thành, các yêu cầu bị dồn vào hàng đợi hoặc tiếp tục chiếm tài nguyên trong trạng thái chờ.
+A request flowing through API Gateway → Order Service → Payment Service → database consumes connections, threads, memory, CPU, and wait time across multiple layers. When the incoming request rate exceeds the completion rate, requests pile up in queues or keep holding resources while waiting.
 
-Nếu không có cơ chế kiểm soát, thường xảy ra vòng xoáy:
+Without controls, a downward spiral typically occurs:
 
-1. Dịch vụ đích chậm khiến request đang xử lý kéo dài.
-2. Số request đồng thời và hàng đợi tăng; bộ nhớ, thread pool, connection pool cạn dần.
-3. Độ trễ p95/p99 vượt timeout của dịch vụ gọi.
-4. Client hoặc dịch vụ upstream retry, tạo thêm tải đúng lúc downstream yếu nhất.
-5. Lỗi lan qua nhiều dịch vụ, dù nguyên nhân ban đầu chỉ ở một dependency.
+1. A target service slows down, stretching in-flight request durations.
+2. Concurrency and queues grow; memory, thread pools, and connection pools gradually exhaust.
+3. p95/p99 latency exceeds caller timeouts.
+4. Clients or upstream services retry, injecting extra load right when the downstream is weakest.
+5. Failures spread across multiple services even though the initial cause lay in a single dependency.
 
-**Backpressure (áp lực ngược)** là cơ chế để bên tiêu thụ báo hoặc thể hiện giới hạn năng lực cho bên tạo tải, buộc tốc độ gửi/nhận dữ liệu giảm xuống, tạm dừng hoặc bị từ chối. **Queue control (kiểm soát hàng đợi)** giới hạn số phần việc đang chờ, cách xếp lịch, thời gian được phép chờ và hành vi khi đầy. Hai cơ chế phối hợp với kiểm soát concurrency, timeout và load shedding.
+**Backpressure** is a mechanism allowing a consumer to signal or enforce capacity limits back to the producer, forcing send/intake rates to slow down, pause, or be rejected. **Queue control** bounds how many items may wait, how they are scheduled, how long they may wait, and what happens when full. Both work alongside concurrency caps, timeouts, and load shedding.
 
-Một hàng đợi chỉ **hấp thụ tải tăng đột biến trong thời gian ngắn**; nó không tạo thêm năng lực xử lý. Nếu đầu vào liên tục vượt đầu ra, hàng đợi hữu hạn cuối cùng sẽ đầy, còn hàng đợi vô hạn sẽ làm độ trễ và mức sử dụng bộ nhớ tăng không giới hạn.
+A queue only **absorbs short-term traffic spikes**; it creates no extra processing capacity. If inflow persistently exceeds outflow, a bounded queue eventually fills, while an unbounded queue drives latency and memory consumption upward without bound.
 
-## 2. Mô hình tải và những đại lượng cần hiểu
+## 2. Load Model and Key Quantities to Understand
 
-Ký hiệu:
+Notation:
 
-- **λ (lambda):** tốc độ phần việc đến, đơn vị request/giây hoặc message/giây.
-- **μ (mu):** tốc độ xử lý trung bình của một worker, đơn vị phần việc/giây.
-- **k:** số worker có thể chạy đồng thời; năng lực xấp xỉ **C = k × μ** trong điều kiện ổn định.
-- **Q:** số phần việc chờ trong hàng đợi; **I:** số phần việc đang thực thi (in-flight).
-- **Wq:** thời gian chờ trong queue; **Ws:** thời gian xử lý; **W:** thời gian từ lúc nhận đến lúc trả kết quả.
-- **D:** deadline hoặc ngân sách độ trễ của request.
+- **λ (lambda):** arrival rate of work items, in requests/second or messages/second.
+- **μ (mu):** average processing rate of one worker, in items/second.
+- **k:** number of concurrent workers; steady-state capacity is roughly **C = k × μ**.
+- **Q:** items waiting in the queue; **I:** items currently executing (in-flight).
+- **Wq:** queue wait time; **Ws:** service execution time; **W:** total time from intake to response.
+- **D:** request deadline or latency budget.
 
-Trong một hệ thống ổn định, **Little's Law: L = λhiệu_dụng × W**, trong đó L là số phần việc trung bình đang ở trong hệ thống; với riêng hàng đợi có **Lq = λhiệu_dụng × Wq**. Đây là quan hệ trung bình dài hạn, **không đảm bảo p99** cho những đợt burst hoặc phân phối thời gian xử lý nhiều biến động.
+In a steady-state system, **Little's Law: L = λ_effective × W**, where `L` is the average number of items in the system; for the queue alone, **Lq = λ_effective × Wq**. This is a long-run average relationship and **does not guarantee p99** under bursts or highly variable processing times.
 
-Ví dụ: 8 worker, mỗi worker xử lý trung bình 10 request/giây → C ≈ 80 request/giây. Nếu nhận liên tục 120 request/giây, chênh lệch 40 request/giây sẽ tạo thêm khoảng 2.400 yêu cầu chờ trong một phút nếu không từ chối hoặc điều tiết đầu vào. Hàng đợi 24 request chỉ hấp thụ được khoảng **24 / 40 = 0,6 giây** chênh lệch trước khi đầy. Muốn giữ hệ thống sống sót dưới tải kéo dài, phải **giới hạn request được nhận**, giảm công việc hoặc tăng năng lực thực tế của nút nghẽn.
+Example: 8 workers, each averaging 10 requests/second → `C ≈ 80` requests/second. If 120 requests/second arrive continuously, the 40 requests/second surplus adds roughly 2,400 queued requests per minute unless rejected or throttled at intake. A 24-request queue absorbs only about **24 / 40 = 0.6 seconds** of excess before filling. To keep the system alive under sustained overload, you must **limit admitted requests**, reduce work per request, or expand the real capacity of the bottleneck.
 
-Cần phân biệt **độ sâu hàng đợi** với **tuổi phần việc cũ nhất**. Queue có 50 mục nhưng xử lý mỗi giây 500 mục có thể bình thường; queue có 5 mục nhưng oldest age 40 giây trong nghiệp vụ yêu cầu phản hồi 1 giây có thể là sự cố nghiêm trọng.
+Distinguish **queue depth** from **oldest item age**. A queue with 50 items draining at 500 items/second can be healthy; a queue with 5 items whose oldest item is 40 seconds old in a 1-second SLA flow can be a severe incident.
 
-## 3. Các cơ chế liên quan và phạm vi tác dụng
+## 3. Related Mechanisms and Their Scope
 
-| Cơ chế | Mục tiêu trực tiếp | Hành vi tiêu biểu |
-| --- | --- | --- |
-| Backpressure | Làm tốc độ upstream phù hợp downstream | Giảm demand, pause consumer, trả tín hiệu cần giảm tải |
-| Bounded queue | Giới hạn công việc chờ và bộ nhớ | Queue đầy thì từ chối, tạm ngừng nhận hoặc điều tiết |
-| Concurrency limit / bulkhead | Giữ số tác vụ cùng lúc trong ngân sách | Semaphore 32 permit cho một dependency; quá giới hạn thì reject |
-| Rate limiting | Khống chế tốc độ theo thời gian, người dùng hoặc tenant | Token bucket, quota 100 request/giây |
-| Load shedding | Chủ động bỏ bớt công việc khi quá tải | Ưu tiên traffic quan trọng; trả 503 sớm |
-| Circuit breaker | Ngừng gọi dependency đang lỗi hoặc chậm bất thường | Open circuit, fail fast trong khoảng phục hồi |
-| Timeout / deadline | Giới hạn thời gian một request được giữ tài nguyên | Hủy hoặc ngừng chờ khi hết ngân sách |
-| Autoscaling | Tăng số worker/instance khi còn dư năng lực nền tảng | Scale consumer theo backlog, có giới hạn để bảo vệ DB |
+| Mechanism | Direct Goal | Typical Behavior |
+|---|---|---|
+| Backpressure | Match upstream speed to downstream capacity | Reduce demand, pause consumers, signal callers to back off |
+| Bounded queue | Cap queued work and memory | When full, reject, pause intake, or throttle |
+| Concurrency limit / bulkhead | Keep parallel tasks within budget | 32-permit semaphore per dependency; reject when exceeded |
+| Rate limiting | Cap rate over time, user, or tenant | Token bucket, quota of 100 requests/second |
+| Load shedding | Proactively drop work under overload | Prioritize critical traffic; return 503 early |
+| Circuit breaker | Stop calling failing or abnormally slow dependencies | Open circuit, fail fast during recovery cooldown |
+| Timeout / deadline | Cap how long a request holds resources | Cancel or stop waiting when budget expires |
+| Autoscaling | Add workers/instances when platform headroom exists | Scale consumers by backlog, capped to protect the DB |
 
-Các cơ chế **bổ sung cho nhau**. Rate limit không bảo đảm queue không đầy khi service time bất ngờ tăng. Circuit breaker không thay thế việc giới hạn số request đang chạy. Autoscaling không giải quyết được nút nghẽn là một cơ sở dữ liệu có số connection hữu hạn.
+These mechanisms **complement one another**. Rate limits do not stop queues from filling if service times suddenly spike. Circuit breakers do not replace capping active concurrent requests. Autoscaling cannot fix a bottleneck caused by a database with finite connection limits.
 
-## 4. Đặt backpressure ở đâu trong kiến trúc?
+## 4. Where to Place Backpressure in the Architecture
 
 ~~~text
 Client / Mobile
@@ -61,11 +61,11 @@ API Gateway  -- rate limit, request deadline, 429/503
     v
 Order Service -- admission control, concurrency limit
     |                      |
-    | queue chờ có giới hạn| queue đầy -> reject sớm
+    | bounded wait queue   | queue full -> reject early
     v                      v
 Payment Service -------> Database / external API
     |
-    +---- sự kiện ----> Broker (Kafka/RabbitMQ)
+    +---- events ----> Broker (Kafka/RabbitMQ)
                             |
                         Consumer Service
                         pause/prefetch + worker pool
@@ -73,81 +73,81 @@ Payment Service -------> Database / external API
                          Database
 ~~~
 
-Kiểm soát cần được đặt **ngay trước tài nguyên khan hiếm** (connection pool, worker pool, CPU-bound processor, API thứ ba) và ở **biên nhận tải** (gateway, queue ingress, event producer). Một tầng chỉ tự bảo vệ mình chưa đủ nếu nó vẫn gửi tải không giới hạn xuống tầng khác.
+Place controls **immediately ahead of scarce resources** (connection pools, worker pools, CPU-bound processors, third-party APIs) and at **intake boundaries** (gateways, queue ingresses, event producers). One layer protecting only itself is not enough if it still forwards unbounded load downstream.
 
-Với HTTP đồng bộ, tín hiệu thường là trả lời sớm **429 Too Many Requests** (vượt chính sách quota/rate limit) hoặc **503 Service Unavailable** (không còn năng lực phục vụ), kèm hướng dẫn retry khi phù hợp. Với xử lý bất đồng bộ, consumer có thể giảm số message nhận, tạm dừng partition hoặc kiểm soát số message chưa ack. Với Reactive Streams, consumer có thể yêu cầu đúng số phần tử có khả năng xử lý.
+For synchronous HTTP, the signal is usually an early **`429 Too Many Requests`** (quota/rate limit exceeded) or **`503 Service Unavailable`** (no remaining service capacity), with retry guidance when appropriate. For async processing, consumers can shrink batch fetch sizes, pause partitions, or limit unacknowledged messages. With Reactive Streams, subscribers request exact item counts they can process.
 
-**Điểm then chốt:** Một broker có queue dài không tự làm producer chậm lại. Nếu producer liên tục đẩy vào broker và chính broker đạt giới hạn lưu trữ, phải có quota, giới hạn producer, phản hồi lỗi có kiểm soát hoặc cơ chế giảm tải ở upstream.
+**Crucial insight:** A broker with a deep backlog does not automatically slow producers down. If producers keep pushing and the broker hits storage limits, you need producer quotas, rate caps, controlled error responses, or upstream load reduction.
 
-## 5. Nguyên tắc thiết kế queue hữu hạn
+## 5. Design Principles for Bounded Queues
 
-### 5.1. Quy định một ngân sách rõ ràng
+### 5.1. Specify an Explicit Budget
 
-Mỗi điểm đệm cần có ít nhất:
+Every buffer point needs at least:
 
-- **Capacity:** tối đa bao nhiêu message/request đang chờ; kiểm tra cả in-flight và queue.
-- **Wait budget:** phần việc có thể chờ tối đa bao lâu trước khi hết giá trị nghiệp vụ.
-- **Overflow policy:** khi đầy sẽ reject, shed, nén/gộp, bỏ phần việc cũ hay chuyển tuyến; không mặc định drop dữ liệu quan trọng.
-- **Ordering / fairness:** FIFO, theo key, ưu tiên hay công bằng theo tenant; có cho phép starvation không.
-- **Ownership / durability:** queue trong RAM có thể mất khi process chết; message broker bền vững vẫn cần acknowledgment và xử lý trùng.
-- **Observability:** đo queue length, oldest age, enqueue/reject rate, completion rate.
+- **Capacity:** max items/requests waiting; track both in-flight and queued work.
+- **Wait budget:** how long work may wait before losing business value.
+- **Overflow policy:** when full, reject, shed, coalesce, drop oldest, or reroute; never drop critical data by default.
+- **Ordering / fairness:** FIFO, keyed, priority, or tenant-fair; verify whether starvation is possible.
+- **Ownership / durability:** in-memory queues vanish on process crash; durable brokers still require proper acks and duplicate handling.
+- **Observability:** measure queue length, oldest age, enqueue/reject rates, and completion rate.
 
-Queue nên lưu **tham chiếu nhỏ, định danh công việc hoặc envelope có giới hạn kích thước**, thay vì chứa payload khổng lồ hoặc giữ toàn bộ HTTP request object. Một queue 5.000 mục × 200 KB payload chiếm xấp xỉ 1 GB chỉ tính payload; object graph và metadata làm thực tế cao hơn.
+Queues should store **compact references, job IDs, or bounded envelopes** rather than huge payloads or entire HTTP request objects. A queue of 5,000 items × 200 KB payload consumes roughly 1 GB for payload alone; object graphs and metadata push real usage higher.
 
-### 5.2. Chọn cách xử lý khi đầy theo ý nghĩa nghiệp vụ
+### 5.2. Choose Overflow Policies by Business Semantics
 
-| Loại công việc | Chính sách thường phù hợp | Điều cần bảo đảm |
-| --- | --- | --- |
-| HTTP đồng bộ cần phản hồi nhanh | Reject sớm với 429/503 | Giải phóng permit, không treo request |
-| Thanh toán / đơn hàng quan trọng | Bền vững hóa trước, giới hạn ingress, phản hồi có job ID | Idempotency, truy vết, không mất/nhân đôi giao dịch |
-| Cập nhật dashboard có thể gộp | Coalesce theo khóa, chỉ giữ trạng thái mới nhất | Không làm mất yêu cầu bắt buộc xử lý từng lần |
-| Telemetry ưu tiên thấp | Sample/drop có kiểm soát | Đếm số bản ghi bị bỏ, tránh che mất tín hiệu sự cố |
-| Công việc batch trì hoãn được | Queue bền vững + giới hạn throughput | Giám sát backlog age và thời hạn hoàn tất |
+| Work Type | Typical Appropriate Policy | What Must Be Guaranteed |
+|---|---|---|
+| Fast-response synchronous HTTP | Reject early with 429/503 | Release permits; do not hang requests |
+| Critical payments / orders | Persist durably first, cap ingress, return job ID | Idempotency, traceability, no lost/duplicated transactions |
+| Coalescible dashboard updates | Coalesce by key, keeping only latest state | Never lose items requiring per-event processing |
+| Low-priority telemetry | Sample/drop under control | Count dropped records so incident signals are not hidden |
+| Deferrable batch work | Durable queue + capped throughput | Monitor backlog age and completion deadlines |
 
-Không áp dụng một chính sách drop chung cho thanh toán, nhật ký kiểm toán và metrics. Nếu cần bảo toàn dữ liệu, việc **không nhận mới** phải được phản hồi rõ ràng để upstream có thể lưu bền vững và thử lại an toàn.
+Do not apply one blanket drop policy across payments, audit logs, and metrics. Where data must not be lost, **refusing new intake** must be communicated clearly so upstreams can persist safely and retry later.
 
-### 5.3. Bounded queue và admission control
+### 5.3. Bounded Queues and Admission Control
 
-Một request chỉ được nhận nếu còn năng lực đã phân bổ. Có thể giới hạn riêng:
+Admit a request only when allocated capacity remains. Bound separately:
 
-- **Max in-flight:** giới hạn số request đang thực thi, thường bằng semaphore hoặc bulkhead.
-- **Max waiting:** số request được phép chờ ngắn hạn, thường nhỏ hơn nhiều so với lượng traffic một phút.
-- **Max wait duration:** thời gian được phép nằm trong queue; quá deadline thì loại bỏ trước khi tiêu tốn công sức downstream.
+- **Max in-flight:** cap executing requests, typically via semaphores or bulkheads.
+- **Max waiting:** cap requests allowed to queue briefly—typically far smaller than one minute's traffic.
+- **Max wait duration:** cap time spent in queue; drop expired items before spending downstream effort.
 
-Không giữ hàng nghìn thread HTTP chỉ để chờ semaphore vô hạn. Trong hệ thống đồng bộ, **tryAcquire với timeout rất ngắn hoặc bằng 0** thường an toàn hơn một hàng chờ dài. Việc đứng chờ cũng cần tính vào thời gian phản hồi và số thread đang bị chiếm.
+Never park thousands of HTTP threads waiting indefinitely on a semaphore. In synchronous systems, **`tryAcquire` with a very short or zero timeout** is usually safer than a deep wait queue. Wait time also counts against response budgets and occupied threads.
 
-### 5.4. Dùng ngưỡng cao/thấp để tránh bật tắt liên tục
+### 5.4. Use High/Low Watermarks to Prevent Rapid Toggling
 
-Ví dụ queue capacity = 100; khi đạt **HIGH = 80** thì pause nhận thêm, khi giảm xuống **LOW = 30** mới resume. Khoảng cách giữa hai ngưỡng tạo **hysteresis**, giúp consumer không liên tục pause/resume ở đúng một ngưỡng. Ngưỡng phải đi kèm số in-flight và khả năng có thêm phần việc từ đợt poll hiện tại.
+For example, with queue capacity = 100, pause intake at **`HIGH = 80`** and resume only when depth drops to **`LOW = 30`**. The gap creates **hysteresis**, preventing consumers from oscillating between pause and resume at a single threshold. Watermarks must account for in-flight items plus any extra items arriving from the current poll batch.
 
-## 6. Tính kích thước và deadline theo năng lực thực tế
+## 6. Sizing Queues and Deadlines from Real Capacity
 
-Một quy trình sơ bộ:
+A preliminary workflow:
 
-1. Đo throughput hoàn thành bền vững **C**, service time p50/p95/p99, số connection và số worker trong điều kiện tải thật.
-2. Đặt **deadline D** từ SLO đầu cuối. Trừ thời gian mạng, downstream và xử lý để tìm **Wq tối đa** được phép.
-3. Ước tính queue ban đầu **Q ≈ C × Wq** (Little's Law cho trạng thái ổn định và tốc độ hoàn thành gần C); sau đó hiệu chỉnh bằng load test và tail latency.
-4. Đặt **max in-flight** theo CPU, DB connections và downstream quotas. Cần tính tổng của mọi replica, không chỉ một instance.
-5. Áp dụng bounded admission, timeout, overload response và retry budget trước khi mở rộng queue.
+1. Measure sustainable completion throughput **`C`**, service time p50/p95/p99, connection counts, and worker counts under realistic load.
+2. Derive **deadline `D`** from the end-to-end SLO. Subtract network, downstream, and processing times to find the max allowable **`Wq`**.
+3. Estimate initial queue size **`Q ≈ C × Wq`** (Little's Law at steady state near capacity `C`), then refine using load tests and tail latency.
+4. Set **max in-flight** from CPU, DB connections, and downstream quotas. Sum across all replicas, not just one instance.
+5. Enforce bounded admission, timeouts, overload responses, and retry budgets before considering larger queues.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Thông số | Giá trị giả định |
-| --- | ---: |
-| Worker đồng thời | 8 |
-| Throughput ổn định mỗi worker | 10 job/giây |
-| Năng lực C | 80 job/giây |
-| Ngân sách thời gian chờ Wq | 0,3 giây |
-| Q ước tính ban đầu | 80 × 0,3 ≈ 24 job |
-| Input đột biến | 120 job/giây |
-| Chênh lệch input − capacity | 40 job/giây |
+| Parameter | Assumed Value |
+|---|---:|
+| Concurrent workers | 8 |
+| Steady throughput per worker | 10 jobs/second |
+| Capacity `C` | 80 jobs/second |
+| Wait-time budget `Wq` | 0.3 seconds |
+| Initial estimated `Q` | 80 × 0.3 ≈ 24 jobs |
+| Spike arrival rate | 120 jobs/second |
+| Surplus (`input − capacity`) | 40 jobs/second |
 
-Có thể thử queue khoảng **20–24 mục**, thay vì 2.000 mục, nếu mục tiêu chính là trả lời HTTP nhanh. Với tải 120 job/giây kéo dài, vẫn cần điều tiết hoặc từ chối phần vượt quá ~80 job/giây. **Q = 24 không bảo đảm p99 queue wait = 300 ms**: service time dao động, scheduling, lock và head-of-line blocking phải được đo thực tế.
+Try a queue around **20–24 items** rather than 2,000 if fast HTTP responses are the main goal. Under sustained 120 jobs/second load, you still must throttle or reject the ~40 jobs/second surplus beyond ~80 jobs/second. **`Q = 24` does not guarantee p99 queue wait = 300 ms**: service-time variance, scheduling, locks, and head-of-line blocking must be measured directly.
 
-Một cấu hình ổn định phải xét **deadline theo chuỗi**, chẳng hạn:
+A stable configuration must respect **end-to-end deadlines**, e.g.:
 
 ~~~text
-Deadline end-to-end: 1.000 ms
+End-to-end deadline: 1,000 ms
   Gateway/network:      100 ms
   Queue/admission:      100 ms
   Service work:         450 ms
@@ -155,11 +155,11 @@ Deadline end-to-end: 1.000 ms
   Safety margin:        100 ms
 ~~~
 
-Các con số chỉ là ví dụ phân bổ. Khi phần deadline còn lại quá ít, nên từ chối hoặc hủy sớm thay vì gọi downstream để rồi trả timeout muộn. Nếu request đã hết hạn trong queue, phải loại khỏi queue; nếu task đã chạy, cần truyền tín hiệu hủy nơi thư viện và nghiệp vụ hỗ trợ.
+These numbers are allocation examples only. When remaining deadline is too tight, reject or abort early rather than calling downstream only to time out late. Evict expired items waiting in queues; if already executing, propagate cancellation where libraries and business logic support it.
 
-## 7. Triển khai HTTP đồng bộ: giới hạn tài nguyên và fail fast
+## 7. Synchronous HTTP Implementation: Bounding Resources and Failing Fast
 
-Ví dụ Java 17 dưới đây minh họa một **bounded worker pool** có 8 tác vụ chạy và tối đa 24 tác vụ chờ. Các kiểu Command, Result, OverloadedException và process là thành phần nghiệp vụ cần định nghĩa trong ứng dụng.
+The Java 17 snippet below shows a **bounded worker pool** with 8 active tasks and at most 24 queued tasks. `Command`, `Result`, `OverloadedException`, and `process` represent application domain types to define in your project.
 
 ~~~java
 import java.util.concurrent.*;
@@ -203,9 +203,9 @@ public final class BoundedJobService {
 }
 ~~~
 
-Tại HTTP adapter, ánh xạ OverloadedException thành **503** khi hết năng lực phục vụ; nếu nguyên nhân là vượt quota theo client, trả **429**. Không mặc định trả **202 Accepted** khi chưa lưu bền vững job: HTTP 202 ngụ ý công việc đã được chấp nhận để tiếp tục xử lý. Với thao tác đã hoàn tất, dùng 2xx phù hợp; với job bất đồng bộ đã nhận bền vững, dùng 202 kèm job ID và API tra trạng thái.
+At the HTTP adapter, map `OverloadedException` to **503** when out of serving capacity; if the cause is a client quota breach, return **429**. Do not return **202 Accepted** by default unless the job has been durably persisted: HTTP 202 implies the work was durably accepted for deferred execution. Use 2xx for completed operations, and 202 with a job ID and status API only for durably persisted async jobs.
 
-Ví dụ phản hồi quá tải:
+Example overload response:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -215,38 +215,38 @@ Retry-After: 2
 {"error":"temporarily_overloaded","retryable":true}
 ~~~
 
-**Retry-After** chỉ nên gửi khi có ước lượng hợp lý về thời điểm thử lại; giá trị 2 giây ở trên là minh họa. Client phải có giới hạn số lần và tổng thời gian retry, exponential backoff với jitter, đồng thời chỉ tự động retry thao tác an toàn hoặc đã có **idempotency key**. Nếu 1.000 client đều retry tức thì sau 1 giây, server có thể nhận một đợt sóng quá tải mới.
+Only send **`Retry-After`** when a sensible retry estimate exists; the 2-second value above is illustrative. Clients must bound retry attempts and total duration, use exponential backoff with jitter, and only automatically retry safe or **`idempotency key`**-protected operations. If 1,000 clients all retry immediately after 1 second, the server faces another overload wave.
 
-Hạn chế của ví dụ worker pool: queue nhận task vẫn giữ dữ liệu trong bộ nhớ; CompletableFuture timeout không tự động hủy tác vụ đã được đưa vào executor. Trong sản phẩm thật, bổ sung deadline ở lúc enqueue, chính sách hủy task, instrumentation, shutdown graceful và giới hạn pool theo downstream capacity. Đừng mở 100 thread nếu connection pool hoặc dependency chỉ xử lý an toàn 20 request song song.
+Limitations of this worker-pool example: queued tasks still occupy memory; `CompletableFuture` timeouts do not automatically cancel tasks already submitted to the executor. In production, add enqueue-time deadline checks, task cancellation policies, instrumentation, graceful shutdown, and size pools to downstream capacity. Never spin up 100 threads if the connection pool or dependency safely handles only 20 concurrent requests.
 
-## 8. Backpressure trong pipeline bất đồng bộ và message broker
+## 8. Backpressure in Async Pipelines and Message Brokers
 
-### 8.1. Kafka: pause/resume phải đi cùng bounded processing
+### 8.1. Kafka: Pause/Resume Must Pair with Bounded Processing
 
-Consumer Kafka cần kiểm soát **số record được poll**, **số task đang chạy**, **số record đệm cục bộ** và thời điểm **commit offset**. Một sơ đồ xử lý:
+Kafka consumers must bound **polled record count**, **in-flight tasks**, **locally buffered records**, and **offset commits**. A processing outline:
 
 ~~~text
-poll -> nhận batch có giới hạn -> enqueue bounded -> xử lý -> commit sau thành công
+poll -> receive bounded batch -> enqueue bounded -> process -> commit after success
             |
          high watermark
             v
-       pause(partitions) -- vẫn poll định kỳ cho heartbeat
+       pause(partitions) -- keep polling periodically for heartbeats
             |
        in-flight <= low watermark
             v
        resume(partitions)
 ~~~
 
-Các nguyên tắc thực thi:
+Execution rules:
 
-1. Cấu hình **max.poll.records** phù hợp với phần chỗ trống trong local queue và giới hạn concurrency. Một lần poll vẫn có thể trả về nhiều record trước khi pause có hiệu lực; phải có phương án giữ an toàn toàn bộ batch vừa nhận.
-2. Khi đầy, dùng **consumer.pause(assignment)** để ngừng fetch thêm từ partition đang quá tải; **vẫn poll định kỳ** để duy trì group membership và xử lý rebalance. Không chỉ ngừng vòng poll đến khi worker xử lý xong.
-3. **Chỉ commit offset sau khi xử lý thành công** theo bảo đảm giao nhận mong muốn. Khi xử lý song song cùng partition, phải theo dõi các offset đã hoàn thành liên tục; không commit qua record còn đang xử lý.
-4. Thiết kế idempotent consumer vì replay sau crash hoặc rebalance có thể khiến message được xử lý lại. Mở rộng consumer không tự tạo thêm partition.
-5. Dùng retry topic/DLQ cho poison message sau số lần thử có giới hạn; phân biệt lỗi tạm thời với dữ liệu không hợp lệ. Đo DLQ rate và nguyên nhân.
-6. Khi consumer pause lâu, theo dõi consumer lag, lag age, **max.poll.interval.ms**, thời gian rebalance và thời hạn nghiệp vụ. Việc pause là tín hiệu bảo vệ bộ nhớ local, không giải quyết backlog tích tụ mãi ở broker.
+1. Tune **`max.poll.records`** to fit available local queue room and concurrency limits. A single poll can still deliver multiple records before pause takes effect; ensure capacity to safely hold the entire batch.
+2. When full, call **`consumer.pause(assignment)`** to stop fetching from overloaded partitions; **keep polling periodically** to maintain group membership and handle rebalances. Never freeze the poll loop waiting for workers to drain.
+3. **Commit offsets only after successful processing** matching your delivery guarantee. When processing concurrently within a partition, track contiguously completed offsets; never commit past records still in flight.
+4. Make consumers idempotent because crash or rebalance replays can redeliver messages. Scaling consumers does not automatically add partitions.
+5. Route poison messages to retry topics/DLQs after bounded attempts; distinguish transient errors from invalid payloads. Track DLQ rate and causes.
+6. During prolonged pauses, monitor consumer lag, lag age, **`max.poll.interval.ms`**, rebalance frequency, and business deadlines. Pausing protects local memory—it does not drain broker backlogs.
 
-Ví dụ logic điều khiển (pseudocode, không phải mã Kafka đầy đủ):
+Control logic sketch (pseudocode, not full Kafka code):
 
 ~~~text
 HIGH = 80; LOW = 30
@@ -262,15 +262,15 @@ loop:
     commit only offsets whose processing is durably complete
 ~~~
 
-Logic thật phải xử lý các record vừa poll trước khi pause, backpressure per partition, rebalance callback và giới hạn thứ tự; **không được làm mất record** bằng cách bỏ qua khi queue đầy.
+Production logic must safely handle records returned by the poll right before pausing, per-partition backpressure, rebalance callbacks, and ordering constraints; **never drop records** by discarding them when a local queue is full.
 
-### 8.2. RabbitMQ: prefetch, manual ack và requeue
+### 8.2. RabbitMQ: Prefetch, Manual Ack, and Requeue
 
-Với RabbitMQ, đặt **basic.qos(prefetchCount)** để giới hạn số delivery chưa ack mà consumer giữ, ví dụ prefetch = 16 khi worker pool thực sự chỉ xử lý được 16 tác vụ đồng thời. Dùng manual ack **sau khi nghiệp vụ thành công**. Khi lỗi có thể retry, dùng chính sách redelivery/backoff có giới hạn; không tạo vòng **nack → requeue ngay → nack** vô hạn. Có thể đưa message không xử lý được sang DLQ với thông tin lỗi, đồng thời theo dõi unacked, ready queue, redelivery rate và tuổi message.
+With RabbitMQ, set **`basic.qos(prefetchCount)`** to cap unacknowledged deliveries held by a consumer—e.g., `prefetch = 16` when the worker pool handles 16 concurrent tasks. Use manual acks **only after business work succeeds**. On retryable failures, use bounded delayed redelivery/backoff; never create an infinite **`nack → immediate requeue → nack`** loop. Route unprocessable messages to a DLQ with error context while monitoring unacked counts, ready queue depth, redelivery rates, and message age.
 
-### 8.3. Backpressure trong Reactive Streams
+### 8.3. Backpressure in Reactive Streams
 
-Trong một pipeline hỗ trợ demand, subscriber thông báo số phần tử có thể nhận bằng **request(n)**; publisher không nên phát vượt số demand còn lại. Khi kết hợp các operator, phải giới hạn concurrency và prefetch:
+In demand-driven pipelines, subscribers signal how many items they can accept via **`request(n)`**; publishers must not emit beyond outstanding demand. When composing operators, cap concurrency and prefetch:
 
 ~~~java
 Flux.fromIterable(commands)
@@ -278,123 +278,123 @@ Flux.fromIterable(commands)
     .flatMap(command -> callDownstream(command), 8, 16);
 ~~~
 
-Ở ví dụ Reactor này, **8** là số inner publisher có thể đang hoạt động; **16** là tham số prefetch của flatMap. Các giới hạn này cần được đặt theo tài nguyên downstream. Backpressure nội bộ của stream **không tự lan qua HTTP endpoint, broker hoặc một API khác** nếu adapter ở biên không chuyển tín hiệu demand thành giới hạn nhận tải.
+In this Reactor snippet, **8** caps concurrent active inner publishers and **16** sets `flatMap` prefetch. Size these limits to downstream capacity. Internal stream backpressure **does not automatically cross HTTP endpoints, brokers, or external APIs** unless boundary adapters translate demand into intake limits.
 
-Nếu gọi downstream blocking trên thread event loop, backpressure không cứu được event loop bị chặn. Phải dùng client bất đồng bộ thích hợp hoặc scheduler dành riêng cho blocking work, có giới hạn queue và số thread.
+If you invoke blocking downstream calls on an event-loop thread, backpressure cannot rescue a blocked event loop. Use proper non-blocking clients or offload blocking work to a dedicated bounded scheduler.
 
-## 9. Load shedding, công bằng và ưu tiên
+## 9. Load Shedding, Fairness, and Prioritization
 
-Khi đã quá giới hạn, việc **reject sớm** có thể giúp throughput thành công cao hơn việc cố nhận mọi yêu cầu rồi tất cả cùng timeout. Nên ưu tiên công việc theo SLA nhưng tránh làm nhóm traffic ít ưu tiên bị đói vô hạn.
+Once over limits, **early rejection** yields higher successful throughput than accepting everything and letting all requests time out. Prioritize work by SLA while preventing low-priority traffic from starving indefinitely.
 
-Ví dụ chia admission budget cho một API quan trọng:
+Example admission budget split for a critical API:
 
-- 60% capacity dành cho interactive requests có deadline ngắn.
-- 30% capacity dành cho nghiệp vụ nền cần độ tin cậy cao.
-- 10% capacity cho tác vụ maintenance hoặc best effort; có thể tạm giảm trong sự cố.
+- 60% capacity reserved for low-deadline interactive requests.
+- 30% capacity for high-reliability background business flows.
+- 10% capacity for maintenance or best-effort tasks; can be throttled temporarily during incidents.
 
-Các tỷ lệ chỉ là cấu hình minh họa. Có thể dùng **per-tenant concurrency budget**, weighted fair queue và một phần capacity dự phòng dùng chung. Nếu tenant A phát 10.000 request, không để một FIFO queue duy nhất khiến tenant B chỉ có 10 request cũng chờ hết deadline. Nếu có priority queue, phải có aging hoặc quota để tránh starvation.
+These ratios are illustrative only. Combine **per-tenant concurrency budgets**, weighted fair queues, and a shared reserve pool. If tenant A sends 10,000 requests, do not let a single FIFO queue force tenant B with 10 requests to miss its deadline. When using priority queues, add aging or quotas to avoid starvation.
 
-Các chiến lược giảm tải an toàn gồm trả dữ liệu cache đã được chấp thuận, bỏ phần enrich không thiết yếu, giới hạn kích thước batch, giảm tần suất refresh và hoãn công việc không gấp. Không bỏ bước xác thực, ủy quyền, ghi sổ thanh toán hoặc audit bắt buộc chỉ để giảm độ trễ.
+Safe shedding tactics include serving approved cached responses, skipping non-essential enrichment, shrinking batch sizes, lowering refresh frequencies, and deferring non-urgent jobs. Never skip authentication, authorization, payment ledger writes, or mandatory audits just to shave latency.
 
-## 10. Quan sát hệ thống: đo cả áp lực lẫn kết quả
+## 10. Observability: Measuring Both Pressure and Outcomes
 
-Bộ metric tối thiểu cho mỗi hàng đợi, dependency và instance:
+Minimal metrics per queue, dependency, and instance:
 
-| Metric | Diễn giải | Dấu hiệu cần điều tra |
-| --- | --- | --- |
-| queue_depth | Số mục đang chờ | Tăng liên tục dù incoming rate không đổi |
-| queue_oldest_age_seconds | Thời gian chờ của mục cũ nhất | Gần hoặc vượt SLA/deadline |
-| in_flight | Số công việc đang chạy | Sát ngưỡng bulkhead trong thời gian dài |
-| worker_utilization | Mức sử dụng worker | Luôn 100% hoặc dao động bất thường |
-| accepted_total / rejected_total | Tỷ lệ nhận và từ chối | Rejection tăng mạnh, đặc biệt theo tenant |
-| dequeue_rate / completion_rate | Năng lực xử lý và hoàn tất | Completion giảm dù traffic chưa đổi |
-| queue_wait_seconds p95/p99 | Tail latency trong queue | Gần hết budget trước khi chạy |
-| request_latency_seconds p95/p99 | Latency đầu cuối | Vượt SLO khi backlog tăng |
-| timeout_total / retry_total | Timeout và retry amplification | Retry tăng nhanh hơn request gốc |
-| downstream_pool_active / pending | Connection hoặc client pool pressure | Pool cạn; nhiều thao tác chờ connection |
-| consumer_lag / lag_age | Backlog của Kafka consumer | Tuổi lag tăng nhanh hơn tốc độ drain |
-| messages_unacked / DLQ | RabbitMQ hoặc job reliability | Unacked cao, poison message lặp lại |
+| Metric | Interpretation | Signal to Investigate |
+|---|---|---|
+| `queue_depth` | Waiting items | Climbing steadily despite constant arrival rate |
+| `queue_oldest_age_seconds` | Wait time of the oldest item | Approaching or breaching SLA/deadline |
+| `in_flight` | Currently executing work | Pinned near bulkhead limit for extended periods |
+| `worker_utilization` | Worker busy ratio | Stuck at 100% or oscillating abnormally |
+| `accepted_total` / `rejected_total` | Intake and rejection rates | Sharp jump in rejections, especially per tenant |
+| `dequeue_rate` / `completion_rate` | Processing and completion capacity | Completion drops while traffic stays unchanged |
+| `queue_wait_seconds` p95/p99 | Queue tail latency | Exhausting budget before execution even begins |
+| `request_latency_seconds` p95/p99 | End-to-end latency | Breaching SLO as backlog grows |
+| `timeout_total` / `retry_total` | Timeouts and retry amplification | Retries growing faster than original requests |
+| `downstream_pool_active` / `pending` | Connection or client pool pressure | Pool saturated; operations waiting on connections |
+| `consumer_lag` / `lag_age` | Kafka consumer backlog | Lag age rising faster than drain speed |
+| `messages_unacked` / `DLQ` | RabbitMQ or job reliability | High unacked counts, recurring poison messages |
 
-**Phân tách theo service, endpoint, queue và kết quả** nhưng tránh gắn trực tiếp request ID, user ID hoặc key duy nhất vào nhãn metric để không làm nổ cardinality. Dùng trace/log có sampling cho từng request cụ thể. Dashboard hữu ích nên đặt **incoming rate, accepted rate, completed rate, rejection rate, queue age và p99 latency** cùng một mốc thời gian.
+**Break down by service, endpoint, queue, and outcome**, avoiding raw request IDs, user IDs, or unique keys in metric labels to prevent cardinality explosions. Use sampled traces/logs for individual request debugging. Useful dashboards plot **incoming rate, accepted rate, completed rate, rejection rate, queue age, and p99 latency** on a shared timeline.
 
-Alert nên dựa vào hậu quả thay vì chỉ một ngưỡng queue cố định. Ví dụ: oldest age vượt 50% budget trong 5 phút **và** completion rate thấp hơn ingress; hoặc error budget/SLO đang bị tiêu thụ nhanh. Với hệ thống batch, alert vào nguy cơ không kịp deadline hoặc thời gian dự kiến để drain backlog; với API đồng bộ, theo dõi p99 latency và tỷ lệ 503/429 song song.
+Alert on impact rather than a single arbitrary queue depth. For instance: oldest age exceeds 50% of budget for 5 minutes **and** completion rate lags ingress; or error budget/SLO burn is accelerating. For batch systems, alert on deadline risk or estimated backlog drain time; for sync APIs, monitor p99 latency alongside 503/429 rates.
 
-## 11. Thiết kế retry và timeout để không khuếch đại tải
+## 11. Designing Retries and Timeouts Without Amplifying Load
 
-Một lời gọi có 3 tầng, mỗi tầng retry 3 lần, trong trường hợp xấu có thể tạo **3 × 3 × 3 = 27 lần gọi** xuống dependency cuối. Hãy chỉ định nơi sở hữu retry, tránh mỗi lớp đều tự retry. Áp dụng:
+A 3-layer call chain where each layer retries 3 times can generate **3 × 3 × 3 = 27 calls** to the leaf dependency in the worst case. Designate one retry owner instead of letting every layer retry independently. Apply:
 
-1. **Bounded retries:** giới hạn số lần, tổng thời gian và ngân sách retry trên toàn hệ thống.
-2. **Exponential backoff + full jitter:** tránh retry đồng pha.
-3. **Deadline propagation:** request con không được phép chạy lâu hơn thời gian còn lại của request cha.
-4. **Idempotency:** POST thanh toán/đơn hàng phải có key hoặc cơ chế chống ghi trùng nếu có retry; lỗi timeout không chứng minh phía server chưa thực hiện giao dịch.
-5. **Circuit breaker + admission:** dependency lỗi thì fail fast; khi phục hồi cho thử lại có kiểm soát thay vì xả toàn bộ queue tức thì.
-6. **Retry-After / server hint:** tuân thủ khi phù hợp, nhưng không dùng một thời điểm cố định khiến mọi client cùng dồn lại.
+1. **Bounded retries:** cap attempt count, total time, and system-wide retry budgets.
+2. **Exponential backoff + full jitter:** avoid synchronized retry waves.
+3. **Deadline propagation:** child requests must never run past the parent's remaining time.
+4. **Idempotency:** payment/order `POST`s require keys or deduplication if retried; timeouts do not prove the server did not execute the transaction.
+5. **Circuit breaker + admission:** fail fast on broken dependencies; when recovering, ramp retries gradually instead of draining the entire queue instantaneously.
+6. **`Retry-After` / server hints:** honor where appropriate, without creating a fixed wake-up timestamp that synchronizes every client.
 
-Timeout ở client đơn thuần có thể chỉ chấm dứt chờ phản hồi; tác vụ server vẫn chạy. Cần hỗ trợ hủy ở tầng application, query timeout của DB hoặc cơ chế kiểm tra deadline để thật sự thu hồi tài nguyên.
+A client-side timeout alone may only stop waiting for the reply while server work continues. Enforce application-level cancellation, DB query timeouts, and deadline checks to genuinely reclaim resources.
 
-## 12. Autoscaling và khôi phục sau quá tải
+## 12. Autoscaling and Recovering from Overload
 
-Autoscaling nên xem **queue age, backlog drain time, CPU, memory và dependency saturation** thay vì chỉ tăng replica theo queue depth. Với backlog B và năng lực xử lý ròng (completion − incoming) dương, thời gian drain gần đúng **B / (completion − incoming)**. Nếu ròng không dương, backlog không thể tự hết.
+Autoscaling should consider **queue age, backlog drain time, CPU, memory, and dependency saturation** rather than scaling solely on queue depth. Given backlog `B` and positive net drain rate (`completion − incoming`), approximate drain time is **`B / (completion − incoming)`**. If net drain is zero or negative, the backlog will never clear on its own.
 
-Khi scale consumer từ 4 lên 20 instance, cần xét số Kafka partition, connection tổng đến DB, quota API đối tác, cold start và thời gian rebalance. Nếu DB chịu tối đa 200 concurrent query, tăng consumer vô hạn chỉ chuyển nút nghẽn sang DB. Giới hạn tổng concurrency ở tầng dùng DB và cân nhắc một số worker dự phòng nhưng không vượt ngân sách dependency.
+When scaling consumers from 4 to 20 instances, account for Kafka partition count, aggregate DB connections, partner API quotas, cold starts, and rebalance pauses. If the DB supports at most 200 concurrent queries, scaling consumers endlessly just shifts the bottleneck to the DB. Cap aggregate concurrency at the DB tier while keeping sensible worker headroom within dependency limits.
 
-Trình tự phục hồi nên là: ổn định dependency → duy trì shed/limit → khôi phục dần admission → theo dõi oldest age và p99 → cho backlog drain có kiểm soát. Không mở toàn bộ cổng nhận tải ngay khi CPU vừa giảm; có thể gây đợt quá tải thứ hai.
+Recovery sequence: stabilize the dependency → keep shedding/limits active → gradually restore admission → monitor oldest age and p99 → drain backlogs under control. Never throw open all intake gates the instant CPU dips; doing so can trigger a secondary overload wave.
 
-## 13. Các lỗi thiết kế phổ biến
+## 13. Common Design Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
-| --- | --- | --- |
-| Dùng unbounded queue vì sợ mất request | OOM, latency tăng vô hạn | Giới hạn queue; có đường trả lỗi hoặc ghi bền vững |
-| Queue quá lớn so với deadline | Request hết hạn trước khi được xử lý | Sizing theo wait budget và oldest age |
-| Retry ngay khi nhận 503 | Retry storm khuếch đại tải | Backoff, jitter, retry budget, idempotency |
-| Mọi tầng cùng retry | Số call nhân lên theo số tầng | Chỉ định một tầng sở hữu retry |
-| Pool xử lý lớn hơn downstream connection capacity | Chờ connection, timeout dây chuyền | Bulkhead theo dependency thực tế |
-| Kafka pause rồi ngừng poll hoàn toàn | Mất group membership hoặc rebalance | Vẫn poll định kỳ và quản lý interval |
-| Commit offset khi mới enqueue | Crash gây mất công việc chưa xử lý | Commit sau completion bền vững |
-| RabbitMQ requeue ngay vô hạn | Poison-message loop | Retry có trì hoãn, giới hạn, DLQ |
-| Chỉ đo queue depth | Bỏ sót các message chờ quá lâu | Đo oldest age, throughput và p99 |
-| Autoscale không xét database | Dồn tải nhiều hơn vào nút nghẽn | Cap concurrency toàn cụm và test |
-| Bỏ task không có thống kê | Không biết dữ liệu đã bị mất | Đo dropped/rejected và phân loại nghiệp vụ |
-| Dùng Reactive Streams nhưng chặn event loop | Tắc toàn bộ pipeline | I/O bất đồng bộ hoặc bounded blocking scheduler |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Unbounded queues for fear of losing requests | OOM, unbounded latency growth | Bound queues; use explicit errors or durable storage |
+| Queues oversized relative to deadlines | Requests expire before execution | Size by wait budget and oldest age |
+| Immediate retry on 503 | Retry storm amplifies load | Backoff, jitter, retry budget, idempotency |
+| Retrying at every layer | Call counts multiply exponentially | Assign a single retry owner |
+| Worker pool larger than downstream connection capacity | Connection waits, cascading timeouts | Size bulkheads to actual dependency capacity |
+| Stopping Kafka `poll` completely after `pause` | Lost group membership or rebalances | Keep polling periodically and manage poll intervals |
+| Committing offsets right on enqueue | Crashes lose unfinished work | Commit only after durable completion |
+| Infinite immediate RabbitMQ requeue | Poison-message loop | Delayed bounded retries and DLQ |
+| Measuring only queue depth | Misses stalled old messages | Measure oldest age, throughput, and p99 |
+| Autoscaling without checking the database | Drives heavier load onto the bottleneck | Cap cluster-wide concurrency and load-test |
+| Dropping tasks with zero metrics | Silent data loss | Count dropped/rejected tasks by business class |
+| Blocking an event loop in Reactive Streams | Stalls entire pipeline | Non-blocking I/O or bounded blocking schedulers |
 
-## 14. Kịch bản kiểm thử tải và sự cố
+## 14. Load and Failure Test Scenarios
 
-Thử tải phải tạo được **overload thật** và kiểm tra hành vi khi quá tải, thay vì chỉ xác nhận throughput cực đại:
+Load tests must create **real overload** and verify overload behavior rather than only measuring peak throughput:
 
-1. **Baseline:** chạy dưới capacity (ví dụ 40 request/giây với C ≈ 80), đo p50/p95/p99, queue wait và resource usage.
-2. **Near saturation:** tăng đến khoảng 80 request/giây, theo dõi hàng đợi và thời gian hoàn thành; ghi nhận năng lực bền vững thật, không mặc định bằng tính toán.
-3. **Sustained overload:** giữ 120 request/giây đủ lâu; queue phải **có trần**, rejected rate tăng có kiểm soát, process không OOM, phần request được nhận vẫn đạt mục tiêu trong khả năng.
-4. **Burst:** đẩy tải cao trong 1–2 giây rồi hạ về baseline; xác nhận queue hấp thụ burst trong ngân sách latency và drain được.
-5. **Slow dependency:** cố ý tăng độ trễ DB/API thứ ba; xác nhận bulkhead, circuit breaker và deadline ngăn lỗi lan sang API không phụ thuộc.
-6. **Retry storm:** tạo nhiều client cùng gặp 503; kiểm tra backoff/jitter và ngân sách retry, bảo đảm không khuếch đại traffic quá mức.
-7. **Worker crash / rebalance:** kill consumer khi đang xử lý; xác nhận ack/commit và idempotency ngăn mất dữ liệu hoặc tác động trùng.
-8. **Recovery:** trả dependency về bình thường, kiểm tra tốc độ drain backlog, p99, oldest age và giới hạn concurrency khi mở nhận tải.
+1. **Baseline:** run below capacity (e.g., 40 requests/second with `C ≈ 80`), recording p50/p95/p99, queue waits, and resource usage.
+2. **Near saturation:** ramp to ~80 requests/second, watching queues and completion times; verify true sustainable capacity rather than relying on formulas.
+3. **Sustained overload:** hold 120 requests/second long enough to confirm queues stay **bounded**, rejections rise cleanly, no OOM occurs, and admitted requests meet targets where possible.
+4. **Burst:** inject high load for 1–2 seconds then drop to baseline; verify queues absorb the burst within latency budget and drain cleanly.
+5. **Slow dependency:** deliberately inject DB/external API latency; confirm bulkheads, breakers, and deadlines isolate unrelated APIs.
+6. **Retry storm:** have many clients hit 503 simultaneously; verify backoff/jitter and retry budgets prevent excessive traffic amplification.
+7. **Worker crash / rebalance:** kill a consumer mid-flight; verify ack/commit and idempotency prevent data loss or duplicate effects.
+8. **Recovery:** restore dependency health; verify backlog drain rate, p99, oldest age, and concurrency caps while reopening intake.
 
-Tiêu chí hệ thống đạt mục tiêu phụ thuộc SLO cụ thể, nhưng tối thiểu cần chứng minh: **tài nguyên nằm trong giới hạn, không tích tụ vô hạn, lỗi quá tải rõ ràng, tác vụ quan trọng không mất âm thầm, và hệ thống tự phục hồi khi tải giảm**. Phân biệt lỗi dự kiến do shed có kiểm soát với lỗi timeout/OOM không kiểm soát.
+Exact pass criteria depend on SLOs, but at minimum prove: **resources stay bounded, nothing accumulates indefinitely, overload errors are explicit, critical tasks are not silently lost, and the system self-recovers as load drops**. Distinguish expected controlled shedding errors from uncontrolled timeouts or OOM crashes.
 
-## 15. Hướng dẫn chọn chiến lược nhanh
+## 15. Quick Strategy Selection Guide
 
-**Nếu là API đồng bộ:** ưu tiên giới hạn in-flight gần dependency, queue rất ngắn hoặc bằng 0, deadline rõ ràng và HTTP 429/503 sớm. Đừng cố lưu request trong RAM lâu hơn thời gian client chấp nhận.
+**For synchronous APIs:** prefer tight in-flight caps near dependencies, zero or tiny queues, explicit deadlines, and early HTTP 429/503 responses. Avoid holding requests in RAM longer than clients are willing to wait.
 
-**Nếu là job bắt buộc xử lý:** chấp nhận vào hệ thống **sau khi đã ghi bền vững**; trả job ID, giới hạn producer/consumer throughput, bảo đảm ack/commit và idempotency. Theo dõi queue age thay cho chỉ số message count đơn lẻ.
+**For mandatory jobs:** accept work **only after durable persistence**; return a job ID, cap producer/consumer throughput, enforce proper acks/commits and idempotency. Track queue age rather than message counts alone.
 
-**Nếu là stream dữ liệu:** dùng demand/request(n), giới hạn prefetch/concurrency ở mỗi operator, và chuyển tín hiệu áp lực qua các biên HTTP/broker. Quy định chính sách overflow theo loại dữ liệu.
+**For data streams:** use demand/`request(n)`, cap per-operator prefetch and concurrency, and translate pressure across HTTP/broker boundaries. Define overflow policies per data type.
 
-**Nếu là hệ thống multi-tenant:** thêm quota và fairness theo tenant, phân bổ capacity quan trọng, bảo vệ dependency chung. Tính giới hạn ở toàn cụm.
+**For multi-tenant systems:** add per-tenant quotas and fairness, reserve critical capacity, and guard shared dependencies. Compute limits cluster-wide.
 
-**Nếu thường xuyên quá tải:** trước khi tăng queue, tìm nút nghẽn bằng số liệu; giảm việc không thiết yếu, tối ưu critical path, tăng capacity trong giới hạn downstream, đồng thời thiết kế cơ chế từ chối/hoãn tải rõ ràng.
+**If frequently overloaded:** before enlarging queues, profile the bottleneck with data; trim non-essential work, optimize the critical path, scale capacity within downstream limits, and implement explicit rejection/deferral policies.
 
-## 16. Checklist triển khai cho một microservice
+## 16. Microservice Implementation Checklist
 
-- [ ] Xác định dependency khan hiếm nhất, throughput bền vững, max in-flight và deadline end-to-end.
-- [ ] Đặt capacity hữu hạn cho từng queue và giới hạn riêng số task đang chạy; kiểm tra tổng trên mọi replica.
-- [ ] Định nghĩa overflow policy theo nghiệp vụ; chọn 429/503, durable job hoặc shed có kiểm soát.
-- [ ] Có timeout, cancellation và deadline propagation; không để tác vụ hết hạn tiêu tốn thêm tài nguyên.
-- [ ] Tách retry policy, thêm backoff/jitter, retry budget và idempotency.
-- [ ] Với broker, thiết kế prefetch/pause/resume, manual ack/commit, replay, retry có giới hạn và DLQ.
-- [ ] Có metric queue depth, oldest age, accepted/completed/rejected, in-flight, p99, lag và dependency pool.
-- [ ] Test burst, sustained overload, slow downstream, crash/rebalance và hồi phục backlog.
-- [ ] Viết runbook: khi nào giảm ingress, khi nào scale, khi nào mở lại, ai chịu trách nhiệm backlog.
-- [ ] Xác nhận giới hạn không làm mất dữ liệu bắt buộc và vẫn giữ dịch vụ quan trọng phục vụ được.
+- [ ] Identified the scarcest dependency, sustainable throughput, max in-flight, and end-to-end deadline.
+- [ ] Set finite capacity per queue and separate caps on active tasks; verified aggregate across all replicas.
+- [ ] Defined business-aligned overflow policies; chose 429/503, durable jobs, or controlled shedding.
+- [ ] Implemented timeouts, cancellation, and deadline propagation so expired work stops consuming resources.
+- [ ] Isolated retry policies with backoff/jitter, retry budgets, and idempotency.
+- [ ] For brokers, designed prefetch/pause/resume, manual ack/commit, replays, bounded retries, and DLQs.
+- [ ] Added metrics for queue depth, oldest age, accepted/completed/rejected, in-flight, p99, lag, and dependency pools.
+- [ ] Tested bursts, sustained overload, slow downstreams, crashes/rebalances, and backlog recovery.
+- [ ] Wrote runbooks: when to shed ingress, when to scale, when to reopen, and who owns backlogs.
+- [ ] Confirmed limits never silently drop mandatory data and keep critical services available.
 
-**Nguyên lý cần ghi nhớ:** Chỉ nhận lượng công việc mà hệ thống có thể hoàn thành trong **ngân sách thời gian và tài nguyên đã cam kết**. Khi quá tải kéo dài, phản hồi giới hạn hoặc hoãn công việc có chủ đích sẽ bảo vệ toàn bộ chuỗi microservices tốt hơn việc cho hàng đợi phát triển không kiểm soát.
+**Principle to remember:** Accept only as much work as the system can complete within its **committed time and resource budgets**. During prolonged overload, bounded rejection or deliberate deferral protects the entire microservices chain far better than letting queues grow unchecked.

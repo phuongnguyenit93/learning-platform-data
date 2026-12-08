@@ -1,8 +1,8 @@
-# Đọc stacktrace từ nguyên nhân gốc thay vì thông báo tổng quát trong Gradle
+# Reading Stacktraces from Root Cause Instead of Generic Failure Messages in Gradle
 
-## 1. Vấn đề: dòng “BUILD FAILED” không phải nguyên nhân gốc
+## 1. The Problem: The "BUILD FAILED" Line Is Not the Root Cause
 
-Khi một Gradle build thất bại, console thường kết thúc bằng những dòng như:
+When a Gradle build fails, the console usually ends with lines like:
 
 ```text
 FAILURE: Build failed with an exception.
@@ -13,47 +13,47 @@ Execution failed for task ':app:compileJava'.
 BUILD FAILED in 4s
 ```
 
-Nếu chỉ đọc `BUILD FAILED` hoặc `Execution failed for task`, ta mới biết **điều gì không hoàn tất**, chưa biết **vì sao nó xảy ra**. Nguyên nhân có thể là import Java sai, dependency không tải được, plugin không tương thích, lỗi JVM, một bài test không đạt, task custom code ném exception hoặc một dịch vụ ngoài từ chối kết nối.
+Reading only `BUILD FAILED` or `Execution failed for task` tells us **what did not finish**, not **why it happened**. The cause could be a wrong Java import, an undownloadable dependency, an incompatible plugin, a JVM error, a failing test, custom task code throwing an exception, or an external service refusing a connection.
 
-Một Gradle invocation có thể chứa nhiều lớp lỗi:
+A Gradle invocation can involve multiple layers of error:
 
-1. **Gradle build-level message**: build fail, lỗi ở cấu hình hay thực thi.
-2. **Task/plugin wrapper**: ví dụ `TaskExecutionException` hoặc `GradleException` do Gradle/plugin ném hoặc bọc.
-3. **Domain-specific exception**: ví dụ `IllegalArgumentException` kèm thông điệp từ plugin.
-4. **Underlying cause**: ví dụ `NumberFormatException` vì cấu hình port không phải số.
-5. **Điểm bắt đầu trong code của bạn**: file, method và line gây lỗi thực tế.
-6. **Bằng chứng bổ trợ**: compiler diagnostic, test XML/HTML, dependency graph, JVM/daemon log.
+1. **Gradle build-level message**: build failed, error during configuration or execution.
+2. **Task/plugin wrapper**: e.g., `TaskExecutionException` or `GradleException` thrown or wrapped by Gradle/plugin.
+3. **Domain-specific exception**: e.g., `IllegalArgumentException` with a plugin-provided message.
+4. **Underlying cause**: e.g., `NumberFormatException` because a port setting is non-numeric.
+5. **Origin point in your code**: the actual file, method, and line that triggered the failure.
+6. **Supporting evidence**: compiler diagnostics, test XML/HTML, dependency graphs, JVM/daemon logs.
 
-**Mục tiêu bài học:** đọc báo lỗi theo các lớp này, lần theo `Caused by` có ý nghĩa, phân biệt lỗi gốc với triệu chứng, tái hiện tối thiểu, sau đó sửa **đúng vị trí**. Không “chữa” bằng những flags khiến task bị bỏ qua hoặc exception không còn hiển thị.
+**Lesson goal:** read failure reports across these layers, trace meaningful `Caused by` chains, distinguish root causes from symptoms, create a minimal reproduction, and then fix **the exact right location**. Do not "fix" failures with flags that skip tasks or hide exceptions.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `Where`, `What went wrong`, `Try` và `Exception is` trong Gradle failure report.
-- Dùng đúng `--stacktrace`/`-s`, `--full-stacktrace`/`-S`, `--info` và `--scan`.
-- Đọc các tầng `Caused by:`, `Suppressed:` và `... N more` trong Java stacktrace.
-- Xác định task path, phase, file, line, plugin hoặc external tool gây lỗi.
-- Không nhầm lỗi `JavaExec`/JUnit/`javac` với lỗi nội bộ của Gradle.
-- Tái hiện và xử lý các lỗi dependency/plugin/JDK/daemon/configuration cache.
-- Viết bug report có dữ liệu đủ để đồng đội tái hiện mà không lộ credentials.
+- Distinguish `Where`, `What went wrong`, `Try`, and `Exception is` in a Gradle failure report.
+- Properly use `--stacktrace`/`-s`, `--full-stacktrace`/`-S`, `--info`, and `--scan`.
+- Read `Caused by:`, `Suppressed:`, and `... N more` layers in a Java stacktrace.
+- Identify the failing task path, phase, file, line, plugin, or external tool.
+- Avoid confusing `JavaExec`/JUnit/`javac` errors with internal Gradle bugs.
+- Reproduce and resolve dependency, plugin, JDK, daemon, and configuration cache failures.
+- Write bug reports containing enough data for teammates to reproduce issues without exposing credentials.
 
-## 2. Cấu trúc chính thức của Gradle failure report
+## 2. Official Structure of a Gradle Failure Report
 
-Một báo lỗi Gradle có thể gồm những phần sau; **không phải mọi lỗi đều hiển thị đủ cả bốn**.
+A Gradle failure report may contain the following sections; **not every failure displays all four**.
 
-| Phần | Cần đọc để trả lời | Lưu ý |
+| Section | Read to Answer | Note |
 | --- | --- | --- |
-| `* Where:` | File/script và line liên quan đến lỗi là gì? | Có thể vắng mặt, nhất là với lỗi runtime/task |
-| `* What went wrong:` | Task/plugin/build operation nào thất bại, thông điệp nào được báo? | Thường chứa wrapper message, có thể có nguyên nhân bên dưới bằng các dấu `>` |
-| `* Try:` | Gradle/plugin gợi ý bước chẩn đoán nào? | Là gợi ý chung hoặc theo loại lỗi, không tự chứng minh nguyên nhân |
-| `* Exception is:` | Chuỗi exception và các stack frames là gì? | Thường có khi dùng `--stacktrace` |
+| `* Where:` | Which file/script and line relate to the failure? | May be omitted, especially for runtime/task errors |
+| `* What went wrong:` | Which task/plugin/build operation failed, and what message was reported? | Usually contains a wrapper message, possibly with underlying reasons indented via `>` |
+| `* Try:` | Which diagnostic steps does Gradle/the plugin suggest? | General or category-based hints; does not prove the cause by itself |
+| `* Exception is:` | What are the exception chain and stack frames? | Typically shown when using `--stacktrace` |
 
-Theo tài liệu Gradle hiện hành, `Execution failed for task` cho biết lỗi phát sinh **khi thực thi task**, chứ không phải trong lúc cấu hình build. Nếu lỗi ở cấu hình, có thể thấy `A problem occurred configuring project`, `Could not compile build file` hoặc thông điệp khác tùy tình huống.
+Per current Gradle documentation, `Execution failed for task` indicates the error occurred **during task execution**, rather than during build configuration. If an error occurs during configuration, you may see `A problem occurred configuring project`, `Could not compile build file`, or other messages depending on the case.
 
-### 2.1. Đọc từ trên xuống để định vị, rồi đi vào nguyên nhân
+### 2.1. Read Top-Down to Locate, Then Drill Into the Cause
 
-Một báo lỗi giả lập có kiểm soát:
+A controlled simulated error report:
 
 ```text
 FAILURE: Build failed with an exception.
@@ -68,13 +68,13 @@ Execution failed for task ':validatePort'.
 BUILD FAILED in 2s
 ```
 
-Thông điệp `Execution failed for task ':validatePort'` cho biết **task nào** gặp sự cố; `demoPort must be an integer` cung cấp **dấu hiệu miền nghiệp vụ**. Khi chạy lại với `--stacktrace`, sẽ thấy các frames và các exception lớp dưới. Đó là cách biết lỗi đến từ chuỗi input, mapping của Provider hay code Gradle plugin.
+The message `Execution failed for task ':validatePort'` tells you **which task** ran into trouble; `demoPort must be an integer` provides the **domain-level clue**. Re-running with `--stacktrace` reveals the frames and underlying exceptions. That is how you learn whether the error comes from an input string, a `Provider` mapping, or Gradle plugin code.
 
-Các dòng trong khối trên là **minh họa cấu trúc**, không phải transcript bảo đảm đúng từng ký tự trên mọi Gradle version.
+The lines in the block above are **structural illustrations**, not guaranteed character-for-character transcripts on every Gradle version.
 
-### 2.2. Không coi `Try` là bản sửa lỗi
+### 2.2. Do Not Mistake `Try` for the Fix
 
-Gradle có thể đề xuất:
+Gradle may suggest:
 
 ```text
 > Run with --stacktrace option to get the stack trace.
@@ -82,21 +82,21 @@ Gradle có thể đề xuất:
 > Run with --scan to get full insights from a Build Scan.
 ```
 
-Những lựa chọn này **tăng thông tin quan sát**. Chúng không sửa dependency missing, không làm compiler code hợp lệ, không nâng JVM và không khắc phục test assertion.
+These options **increase observability**. They do not supply missing dependencies, make compiler code valid, upgrade the JVM, or fix test assertions.
 
-### 2.3. Một build có nhiều failures
+### 2.3. A Build With Multiple Failures
 
-Nếu dùng `--continue`, Gradle cố tiếp tục các task độc lập có thể chạy được và có thể báo:
+If `--continue` is used, Gradle attempts to continue independent tasks that can still run and may report:
 
 ```text
 Build completed with 2 failures.
 ```
 
-Khi đó cần phân tích **mỗi failure riêng**, tìm lỗi có thể gây ra lỗi khác theo dependency chain. Không chỉ chọn stacktrace cuối cùng. Tuy nhiên `--continue` không có nghĩa Gradle sẽ chạy các tasks phụ thuộc một task đã fail như thể nó thành công.
+In that case, analyze **each failure individually** and spot failures that cascade from another via task dependencies. Do not examine only the final stacktrace. Note, however, that `--continue` does not make Gradle run tasks that depend on a failed task as if it had succeeded.
 
-## 3. Stacktrace Java: lớp bọc, nguyên nhân và call frames
+## 3. Java Stacktraces: Wrappers, Causes, and Call Frames
 
-Một exception có thể được ném, bắt rồi bọc lại nhiều lần:
+An exception may be thrown, caught, and re-wrapped multiple times:
 
 ```text
 Gradle task wrapper
@@ -111,7 +111,7 @@ GradleException("demoPort must be an integer")
            +-- first relevant parser/config line
 ```
 
-Trong Java:
+In Java:
 
 ```java
 try {
@@ -124,11 +124,11 @@ try {
 }
 ```
 
-Đây là **mảnh code**, không phải một file Java hoàn chỉnh. Exception ngoài cho biết ngữ cảnh mà ứng dụng muốn báo; exception trong giữ lại lý do kỹ thuật cụ thể. Mọi công cụ có thể bọc thêm exception mà không làm nguyên nhân trong `cause` biến mất.
+This is a **code fragment**, not a complete Java file. The outer exception conveys the context the application wants to report; the inner exception preserves the specific technical reason. Any tool can wrap additional exceptions without losing the inner cause in `cause`.
 
-### 3.1. `Caused by` nghĩa là gì?
+### 3.1. What Does `Caused by` Mean?
 
-Một stacktrace minh họa rút gọn:
+An abbreviated illustrative stacktrace:
 
 ```text
 java.lang.IllegalArgumentException: Invalid port configuration: abc
@@ -140,19 +140,19 @@ Caused by: java.lang.NumberFormatException: For input string: "abc"
     ... 1 more
 ```
 
-Cách đọc:
+How to read it:
 
-1. Exception ngoài là `IllegalArgumentException`: API đã diễn giải lỗi cho người gọi.
-2. `Caused by` trỏ tới `NumberFormatException`: Java không chuyển `abc` thành số.
-3. Frame `PortParser.java:12` cho biết **chỗ parse input**.
-4. Frame `Main.java:8` cho biết đường đi gọi đến parser.
-5. `... 1 more` là cách Java **rút gọn những frames chung với exception bao ngoài**; không phải mất một lỗi khác.
+1. The outer exception is `IllegalArgumentException`: the API's interpretation of the failure for its caller.
+2. `Caused by` points to `NumberFormatException`: Java could not parse `abc` into an integer.
+3. Frame `PortParser.java:12` identifies **where the input was parsed**.
+4. Frame `Main.java:8` shows the call path leading to the parser.
+5. `... 1 more` is Java's way of **abbreviating frames shared with the enclosing exception**; it does not mean another error was hidden.
 
-**Không luôn luôn chọn exception cuối cùng là “thủ phạm duy nhất”.** Exception cuối sâu nhất thường là nguyên nhân trực tiếp, nhưng cách sửa cần xét context phía trên. Ví dụ `UnknownHostException` là lỗi kỹ thuật dưới cùng, còn wrapper chỉ ra chính **repository URL bị cấu hình sai**, đó mới là nơi nên sửa.
+**Do not always treat the deepest exception as the "sole culprit".** The deepest exception is usually the immediate trigger, yet the fix depends on upper context. For instance, `UnknownHostException` may be the technical bottom error, while the wrapper points to a **misconfigured repository URL**, which is what actually needs fixing.
 
-### 3.2. First useful frame quan trọng hơn nhiều frames `org.gradle`
+### 3.2. First Useful Frame Matters More Than Dozens of `org.gradle` Frames
 
-Trong stacktrace dài, các package:
+In long stacktraces, packages like:
 
 ```text
 org.gradle.api.internal.*
@@ -163,29 +163,29 @@ jdk.internal.*
 org.codehaus.groovy.*
 ```
 
-thường xuất hiện vì Gradle điều phối task, Java reflection hoặc Groovy/Kotlin DSL runtime. Chúng có ích để biết đường đi, nhưng **không nhất thiết là nơi cần sửa**.
+frequently appear because Gradle orchestrates tasks, Java reflection, or the Groovy/Kotlin DSL runtime. They are useful for seeing the call path, but are **not necessarily where you need to make a fix**.
 
-Nên tìm frame đầu tiên có ý nghĩa thuộc:
+Look for the first meaningful frame belonging to:
 
 - `dev.company.buildlogic.*` — custom Gradle plugin.
-- `build.gradle.kts` hoặc `settings.gradle.kts` — script DSL.
+- `build.gradle.kts` or `settings.gradle.kts` — DSL script.
 - `demo.PortParser.*` — Java application logic.
-- `org.junit.jupiter.*`/test class source — test thực thi.
-- Package của third-party plugin mà bạn đang áp dụng.
-- `javax.net.ssl.*`, `java.net.*` — dấu hiệu TLS/network.
+- `org.junit.jupiter.*`/test class source — executing tests.
+- Package of a third-party plugin you are applying.
+- `javax.net.ssl.*`, `java.net.*` — TLS/network indicators.
 - `org.gradle.api.artifacts.*` — dependency resolution context.
 
-Một frame của Gradle chỉ là **điểm phát hiện hoặc đóng gói lỗi**; xác định nguyên nhân cần kết hợp message và frames của code tương ứng.
+A Gradle frame is merely the **detection or wrapping point**; pinning down the cause requires combining the message with the frames from the relevant code.
 
-### 3.3. `Suppressed` khác `Caused by`
+### 3.3. `Suppressed` Differs from `Caused by`
 
-Trong Java:
+In Java:
 
-- `Caused by:` thể hiện chuỗi nguyên nhân chính qua `Throwable.getCause()`.
-- `Suppressed:` thể hiện exception bổ sung, thường do `try-with-resources` khi đóng tài nguyên bị lỗi trong lúc một exception khác đã xảy ra.
-- `... N more` là rút gọn những frames trùng, không phải một lỗi mới.
+- `Caused by:` represents the primary cause chain via `Throwable.getCause()`.
+- `Suppressed:` represents an additional exception, commonly from `try-with-resources` when closing a resource fails while another exception is already active.
+- `... N more` elides repeated frames, not a new error.
 
-Ví dụ:
+Example:
 
 ```text
 java.io.IOException: Failed while processing input
@@ -196,128 +196,128 @@ Caused by: java.nio.file.NoSuchFileException: config/input.json
     at java.base/...
 ```
 
-Đây là **sơ đồ minh họa**, không phải log chạy từ lab. Có thể lỗi đóng stream đáng chú ý, nhưng `NoSuchFileException` thường là điểm nên kiểm tra đầu tiên trong trường hợp này.
+This is an **illustrative diagram**, not a lab run log. While the stream-closing failure is notable, `NoSuchFileException` is usually the first point to inspect in this scenario.
 
-### 3.4. Khi nào không có `Caused by`?
+### 3.4. When There Is No `Caused by`
 
-Có những lỗi nguyên thủy không được bọc, ví dụ `IllegalArgumentException` được ném trực tiếp. Nếu stacktrace không có `Caused by`, hãy xem message, frames đầu tiên của code đang được sửa và input thực tế. Đừng đi tìm `Caused by` bằng mọi giá.
+Some root errors are thrown directly without wrapping, such as a standalone `IllegalArgumentException`. If a stacktrace has no `Caused by`, check the message, the first frames in the code under change, and the actual input. Do not hunt for a `Caused by` that isn't there.
 
-## 4. Chọn cấp độ log theo nhu cầu
+## 4. Choosing Log Verbosity According to Need
 
-| Tùy chọn | Thể hiện thêm gì? | Khi dùng |
+| Option | What Extra Detail It Shows | When to Use |
 | --- | --- | --- |
-| `--stacktrace` / `-s` | Stacktrace có rút gọn cho exceptions | **Ưu tiên đầu tiên** khi lỗi chưa rõ |
-| `--full-stacktrace` / `-S` | Full stacktrace rất dài | Khi rút gọn che khuất quan hệ classloader/plugin |
-| `--info` / `-i` | Sự kiện lifecycle/resolution/task chi tiết hơn | Khi cần biết Gradle làm gì **trước khi lỗi** |
-| `--debug` / `-d` | Logging rất chi tiết | Chỉ khi cần, có khả năng lộ dữ liệu nhạy cảm |
-| `--console=plain` | Log không có rich progress redraw | CI/ticket/logs dễ đọc |
-| `--warning-mode all` | Hiện mọi deprecation warnings | Kiểm tra plugin/script compatibility |
-| `--scan` | Build Scan/timeline/env/test/failures | Khi chính sách bảo mật cho phép |
-| `--continue` | Cố chạy những tasks độc lập sau lỗi | Thu nhiều lỗi trong một invocation |
-| `--rerun-tasks` | Không dựa vào task up-to-date | Tái hiện lỗi task đang bị skip |
-| `--no-build-cache` | Không restore outputs từ Build Cache | Phân biệt stale cache và task execution |
-| `--no-configuration-cache` | Không reuse configuration state | Cô lập lỗi liên quan configuration cache |
+| `--stacktrace` / `-s` | Truncated stacktrace for exceptions | **First choice** when the failure is unclear |
+| `--full-stacktrace` / `-S` | Very long full stacktrace | When truncation hides classloader/plugin relationships |
+| `--info` / `-i` | More detailed lifecycle/resolution/task events | When you need to see what Gradle did **before the error** |
+| `--debug` / `-d` | Extremely detailed logging | Only when needed; may expose sensitive data |
+| `--console=plain` | Logs without rich progress redraws | Readable CI/ticket/log output |
+| `--warning-mode all` | Shows all deprecation warnings | Checking plugin/script compatibility |
+| `--scan` | Build Scan/timeline/env/test/failures | When security policy permits |
+| `--continue` | Attempts independent tasks after an error | Gathering multiple failures in one invocation |
+| `--rerun-tasks` | Ignores task up-to-date status | Reproducing an error on a task being skipped |
+| `--no-build-cache` | Does not restore outputs from Build Cache | Distinguishing stale cache from task execution |
+| `--no-configuration-cache` | Does not reuse configuration state | Isolating configuration cache issues |
 
-Lệnh tối thiểu nên thử với một task đã biết:
+Minimal command to try on a known task:
 
 ```bash
 ./gradlew :app:compileJava --stacktrace --console=plain
 ```
 
-Nếu không có subproject `:app`, dùng task path đúng trong build, ví dụ `./gradlew compileJava ...`.
+If there is no `:app` subproject, use the proper task path in your build, e.g., `./gradlew compileJava ...`.
 
-### 4.1. `--stacktrace` khác `--full-stacktrace`
+### 4.1. `--stacktrace` vs. `--full-stacktrace`
 
-Theo Gradle Logging Guide, `--stacktrace` đã in stacktrace đủ hữu ích cho nhiều trường hợp và rút gọn bớt frames lặp; `--full-stacktrace` in rất nhiều frames của Groovy/reflection/Gradle internals. Không cần dùng full trace mặc định chỉ vì log dài trông “chuyên nghiệp” hơn.
+Per the Gradle Logging Guide, `--stacktrace` already prints a stacktrace detailed enough for most cases while trimming repetitive frames; `--full-stacktrace` prints huge numbers of Groovy/reflection/Gradle internal frames. Avoid using the full trace by default just because long logs look "more thorough".
 
-### 4.2. `--info` bổ sung ngữ cảnh trước lỗi, không thay `--stacktrace`
+### 4.2. `--info` Adds Context Before the Error; It Does Not Replace `--stacktrace`
 
-Ví dụ:
+Example:
 
 ```bash
 ./gradlew :app:compileJava --info --stacktrace --console=plain
 ```
 
-Thông tin bổ sung có thể cho biết `javac` command/options, compile inputs, repository request hoặc task execution status. Với lỗi network hoặc dependency resolution, log trước khi exception có thể quan trọng hơn hàng trăm stack frames.
+Additional output can reveal `javac` command/options, compile inputs, repository requests, or task execution status. For network or dependency resolution failures, the logs right before the exception can matter more than hundreds of stack frames.
 
-### 4.3. Cảnh báo khi bật `--debug` và `--scan`
+### 4.3. Warnings When Enabling `--debug` and `--scan`
 
-- `--debug` có thể ghi URLs, environment, task inputs hoặc dữ liệu nhạy cảm; không chia sẻ raw logs từ CI có secrets.
-- Build Scan có thể bao gồm console log, build environment, dependency versions và đường dẫn source. Chỉ tạo/chia sẻ nếu tổ chức cho phép.
-- Không paste access tokens, private repo credentials hoặc customer data vào issue công khai.
-- Redact bằng quy trình có kiểm soát, đừng xóa những dòng cần thiết để xác định nguyên nhân.
+- `--debug` can record URLs, environment variables, task inputs, or sensitive data; never share raw CI logs containing secrets.
+- Build Scans can include console logs, build environment, dependency versions, and source paths. Create/share them only if your organization permits.
+- Never paste access tokens, private repo credentials, or customer data into public issues.
+- Redact via a controlled process without stripping the lines needed to diagnose the root cause.
 
-### 4.4. Gradle properties cho stacktrace
+### 4.4. Gradle Properties for Stacktraces
 
-Có thể cấu hình mặc định:
+You can configure a default:
 
 ```properties
 org.gradle.logging.stacktrace=all
 ```
 
-theo Logging Guide, nhưng với team không nên bật logs verbose cho mọi job nếu chúng làm log quá dài hoặc lộ dữ liệu. Trong điều tra lỗi cụ thể, CLI `--stacktrace` rõ ràng hơn và dễ thu hồi khi hoàn tất.
+per the Logging Guide, though teams should avoid enabling verbose logs on every job if they bloat logs or risk exposing data. During targeted troubleshooting, CLI `--stacktrace` is clearer and easily omitted afterward.
 
-## 5. Quy trình tìm nguyên nhân gốc trong 8 bước
+## 5. Eight-Step Root Cause Analysis Workflow
 
-**Bước 1 — Giữ lại câu lệnh thực sự đã lỗi.** Ví dụ `./gradlew :app:test --stacktrace`. Nếu chỉ có ảnh chụp đoạn `BUILD FAILED`, thông tin thường không đủ.
+**Step 1 — Preserve the exact command that failed.** For example `./gradlew :app:test --stacktrace`. A screenshot of just `BUILD FAILED` is usually insufficient.
 
-**Bước 2 — Chọn failure block đầu tiên có nghĩa.** Nếu dùng `--continue`, có nhiều blocks. Phân biệt lỗi chính với lỗi lan truyền.
+**Step 2 — Pick the first meaningful failure block.** With `--continue`, multiple blocks appear. Separate primary failures from cascading failures.
 
-**Bước 3 — Ghi task path/phase.** `:compileJava` là compilation, `:test` là test, `:run` là JavaExec, `:jar` là packaging, `:help`/settings fail là configuration/plugin resolution. Không sửa class Java nếu Gradle chưa biên dịch đến nó.
+**Step 3 — Record the task path/phase.** `:compileJava` is compilation, `:test` is testing, `:run` is JavaExec, `:jar` is packaging, and `:help`/settings failures are configuration or plugin resolution. Do not edit Java classes if Gradle has not even reached compilation.
 
-**Bước 4 — Đọc `What went wrong` và `Where`.** Nếu có file/line, đến chính file đó. Nếu chỉ có generic wrapper, bật `--stacktrace`.
+**Step 4 — Read `What went wrong` and `Where`.** If a file/line is given, inspect that exact file. If only a generic wrapper appears, enable `--stacktrace`.
 
-**Bước 5 — Dò chuỗi `Caused by` và các diagnostic quan trọng.** Tìm nguyên nhân cụ thể như `NumberFormatException`, `cannot find symbol`, `SSLHandshakeException` hoặc `No matching toolchains found`. Đọc các messages trong context; một frame sâu không thay thế được message của task bên ngoài.
+**Step 5 — Trace the `Caused by` chain and key diagnostics.** Look for concrete causes such as `NumberFormatException`, `cannot find symbol`, `SSLHandshakeException`, or `No matching toolchains found`. Read messages in context; a deep frame does not replace the outer task message.
 
-**Bước 6 — Xác định lớp chịu trách nhiệm.** Build script, plugin, Java compiler, test framework, Gradle JVM, external repository, cache, IDE hay CI environment?
+**Step 6 — Identify the responsible layer.** Build script, plugin, Java compiler, test framework, Gradle JVM, external repository, cache, IDE, or CI environment?
 
-**Bước 7 — Tái hiện tối thiểu và thay đúng một thứ.** Cố định Gradle Wrapper, JDK, task command và dữ liệu; tránh vừa xóa caches vừa đổi plugin versions vừa sửa code. Với lỗi test, chạy lại test cụ thể sau khi sửa.
+**Step 7 — Reproduce minimally and change one thing at a time.** Hold the Gradle Wrapper, JDK, task command, and inputs steady; avoid deleting caches, bumping plugin versions, and editing source code simultaneously. For test failures, re-run the specific test after fixing.
 
-**Bước 8 — Xác nhận sửa lỗi qua build đầy đủ.** Sau khi chứng minh fix với task nhỏ, chạy quality gate như `./gradlew clean check`. Không dùng `-x test`, `ignoreFailures=true` hoặc `--continue` để che lỗi.
+**Step 8 — Verify the fix with a full build.** After proving the fix on a targeted task, run the quality gate such as `./gradlew clean check`. Never use `-x test`, `ignoreFailures=true`, or `--continue` to mask failures.
 
-### 5.1. Cây quyết định nhanh
+### 5.1. Quick Decision Tree
 
 ```text
 Build failed
    |
-   +-- Trước khi tasks chạy?
+   +-- Before tasks run?
    |      |
    |      +-- settings/plugins DSL → plugin ID/version/repositories
    |      +-- build script compilation → file/line/DSL syntax
    |      +-- project configuration → extension/property/provider
    |
-   +-- Task execution thất bại?
+   +-- Task execution failed?
    |      |
-   |      +-- compileJava → javac error đầu tiên / compileClasspath
+   |      +-- compileJava → first javac error / compileClasspath
    |      +-- test → test report + assertion exception
    |      +-- run/JavaExec → spawned JVM stderr + exit code
-   |      +-- custom task → exception của plugin/task và @TaskAction
+   |      +-- custom task → plugin/task exception and @TaskAction
    |      +-- dependency resolve → module/repository/auth/SSL
    |      +-- packaging → output paths / duplicate resources
    |
-   +-- Daemon mất kết nối?
+   +-- Daemon disconnected?
           |
           +-- daemon log, JVM crash, OOM, runner termination
 ```
 
-Không có một “nguyên nhân gốc” giống nhau cho mọi failure. Chọn nguồn bằng chứng theo **phase và tool thực thi**.
+There is no single "root cause" template for every failure. Choose your evidence source based on **the phase and executing tool**.
 
-## 6. Lab Java 17: nhìn thấy wrapper và nguyên nhân sâu
+## 6. Java 17 Lab: Seeing the Wrapper and the Deep Cause
 
-Bài thực hành có hai đường lỗi chủ động:
+This hands-on lab provides two deliberate failure paths:
 
-1. Một **custom Gradle task** `validatePort` nhận `-PdemoPort=...`, bọc `NumberFormatException` trong `GradleException`.
-2. Một **Java application** parse port và có thể fail trong JVM con được Gradle `run` khởi động; Gradle nhìn thấy `JavaExec` exit code 1, còn Java stderr ghi exception của ứng dụng.
+1. A **custom Gradle task** `validatePort` taking `-PdemoPort=...`, wrapping `NumberFormatException` in `GradleException`.
+2. A **Java application** parsing a port that can fail inside the child JVM started by Gradle `run`; Gradle sees `JavaExec` exit code 1, while Java stderr prints the application's exception.
 
-Ngoài ra có JUnit 5 tests hợp lệ để học cách phân biệt Gradle test wrapper với assertion failure.
+It also includes valid JUnit 5 tests to practice distinguishing Gradle test wrappers from assertion failures.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ```text
 gradle-root-cause-lab/
 ├── settings.gradle.kts
 ├── build.gradle.kts
-├── gradlew                       (sinh từ Gradle Wrapper nếu chưa có)
+├── gradlew                       (generated via Gradle Wrapper if missing)
 ├── gradlew.bat
 ├── gradle/wrapper/
 │   ├── gradle-wrapper.jar
@@ -330,7 +330,7 @@ gradle-root-cause-lab/
         └── PortParserTest.java
 ```
 
-Yêu cầu JDK 17 và Gradle Wrapper version tương thích. JUnit libraries cần được tải từ Maven Central hoặc cache phù hợp. Không cần Docker, database hoặc network API ngoài dependencies của JUnit.
+Requires JDK 17 and a compatible Gradle Wrapper version. JUnit libraries need to be downloaded from Maven Central or an appropriate cache. No Docker, database, or network APIs beyond JUnit dependencies are needed.
 
 ### 6.2. `settings.gradle.kts`
 
@@ -338,7 +338,7 @@ Yêu cầu JDK 17 và Gradle Wrapper version tương thích. JUnit libraries c�
 rootProject.name = "gradle-root-cause-lab"
 ```
 
-### 6.3. `build.gradle.kts`: custom task có chain `Caused by`
+### 6.3. `build.gradle.kts`: Custom Task with a `Caused by` Chain
 
 ```kotlin
 import org.gradle.api.DefaultTask
@@ -407,19 +407,19 @@ tasks.register<ValidatePort>("validatePort") {
 }
 ```
 
-**Điểm đọc lỗi:**
+**Reading the error points:**
 
-- `providers.gradleProperty("demoPort")` lấy Gradle project property dạng String.
-- Default `not-a-number` cố ý không chuyển được thành `Int`, nên task fail.
-- `catch (NumberFormatException)` giữ nguyên root exception làm `cause`.
-- `GradleException` thêm message có ý nghĩa cho người học/build.
-- `@get:Input` mô tả input; task chỉ log, không khai báo output file và không phải task cacheable.
-- Với port hợp lệ 1–65535, task in một dòng lifecycle và thành công.
-- Lỗi xảy ra **khi task action chạy**, nên wrapper `Execution failed for task ':validatePort'` là phù hợp.
+- `providers.gradleProperty("demoPort")` fetches a String Gradle project property.
+- The default `not-a-number` intentionally fails `Int` conversion, causing the task to fail.
+- `catch (NumberFormatException)` preserves the root exception as `cause`.
+- `GradleException` adds a meaningful message for the learner/build.
+- `@get:Input` declares the input; the task only logs, declares no output file, and is not cacheable.
+- With a valid port 1–65535, the task logs one lifecycle line and succeeds.
+- The error occurs **while the task action runs**, so the `Execution failed for task ':validatePort'` wrapper is expected.
 
-**Vì sao không bắt mọi `Exception`?** Catch quá rộng dễ che lỗi thật. Chỉ bắt lỗi mà mã có thể thêm context hữu ích; với `GradleException` trong nhánh range validation, giữ message tường minh.
+**Why not catch `Exception` broadly?** Broad catches easily hide real bugs. Only catch exceptions where your code adds useful context; for `GradleException` in the range-validation branch, provide an explicit message.
 
-### 6.4. `PortParser.java`: source Java có context riêng
+### 6.4. `PortParser.java`: Java Source with Its Own Context
 
 **File `src/main/java/demo/PortParser.java`:**
 
@@ -453,14 +453,14 @@ public final class PortParser {
 }
 ```
 
-Phương thức này làm hai việc riêng:
+This method performs two separate checks:
 
-1. Kiểm tra **định dạng**: không chuyển được thành số → ném `IllegalArgumentException` với `NumberFormatException` làm cause.
-2. Kiểm tra **khoảng hợp lệ**: số nằm ngoài 1..65535 → ném `IllegalArgumentException` trực tiếp, không có NumberFormatException bên dưới.
+1. **Format check**: cannot parse as an integer → throws `IllegalArgumentException` with `NumberFormatException` as its cause.
+2. **Range check**: number outside 1..65535 → throws `IllegalArgumentException` directly, with no underlying `NumberFormatException`.
 
-Điều này giúp thấy: không phải mọi failure đều có nested cause. Nếu port là `70000`, lỗi xuất phát từ business validation, không phải integer parsing.
+This illustrates that not every failure has a nested cause. If the port is `70000`, the failure stems from business validation rather than integer parsing.
 
-### 6.5. `Main.java`: entrypoint Java 17
+### 6.5. `Main.java`: Java 17 Entrypoint
 
 **File `src/main/java/demo/Main.java`:**
 
@@ -480,15 +480,15 @@ public final class Main {
 }
 ```
 
-Với tham số hợp lệ, stdout chính xác:
+With a valid argument, exact stdout:
 
 ```text
 ready on port 8080
 ```
 
-Không dùng Gradle `JavaExec` chỉ để xuất stdout này; Java program có thể chạy độc lập bằng `javac` và `java` như phần sau.
+Gradle `JavaExec` is not strictly required just to produce this stdout; the Java program can run standalone via `javac` and `java` as shown below.
 
-### 6.6. `PortParserTest.java`: JUnit 5 tests hợp lệ
+### 6.6. `PortParserTest.java`: Valid JUnit 5 Tests
 
 **File `src/test/java/demo/PortParserTest.java`:**
 
@@ -535,21 +535,21 @@ final class PortParserTest {
 }
 ```
 
-Ba tests này **đều có chủ đích pass**, không cần sửa code rồi xóa test chỉ để CI xanh. Test thứ hai khẳng định `getCause()` giữ `NumberFormatException` — đây là một contract hữu ích trong ứng dụng cần error reporting chất lượng.
+All three tests **are intended to pass**; there is no need to alter code or delete tests to make CI green. The second test asserts `getCause()` retains `NumberFormatException` — a useful contract in applications requiring quality error reporting.
 
 ### 6.7. Gradle Wrapper
 
-Nếu repository chưa có Wrapper, dùng bản Gradle tương thích đã cài một lần tại root:
+If the repository does not yet have a Wrapper, run a compatible installed Gradle once at the root:
 
 ```bash
 gradle wrapper
 ```
 
-Sau đó dùng `./gradlew` (Linux/macOS) hoặc `.\gradlew.bat` (PowerShell/Windows). Đừng tải Wrapper JAR từ nguồn ngẫu nhiên hoặc bỏ `gradle-wrapper.jar` khỏi repo nhưng vẫn kỳ vọng `./gradlew` hoạt động.
+Then use `./gradlew` (Linux/macOS) or `.\gradlew.bat` (PowerShell/Windows). Do not download a Wrapper JAR from random sources or omit `gradle-wrapper.jar` from the repo while expecting `./gradlew` to work.
 
-### 6.8. Chạy baseline thành công
+### 6.8. Running the Passing Baseline
 
-Từ root của lab trên Linux/macOS:
+From the lab root on Linux/macOS:
 
 ```bash
 ./gradlew clean test classes --console=plain
@@ -565,23 +565,23 @@ Windows PowerShell:
 .\gradlew.bat run --quiet
 ```
 
-Dòng do custom task in:
+Line printed by the custom task:
 
 ```text
 validated demoPort=8080
 ```
 
-Stdout của `Main.main` khi chạy `run --quiet`:
+Stdout of `Main.main` when running `run --quiet`:
 
 ```text
 ready on port 8080
 ```
 
-Gradle có thể in thêm tên task, BUILD SUCCESSFUL và status. Những khối trên chỉ là **dòng chính xác từ mã demo**, không phải toàn bộ transcript Gradle.
+Gradle may also print task names, `BUILD SUCCESSFUL`, and status lines. The blocks above show only **the exact lines from the demo code**, not the full Gradle transcript.
 
-### 6.9. Chạy Java độc lập với `javac`/`java`
+### 6.9. Running Java Standalone with `javac`/`java`
 
-Không phụ thuộc JUnit/Gradle application task:
+Independent of JUnit and the Gradle application task:
 
 Linux/macOS:
 
@@ -605,21 +605,21 @@ Stdout:
 ready on port 8080
 ```
 
-Đây là bằng chứng source Java đúng trong trường hợp happy path. Lỗi của custom Gradle task `validatePort` và lỗi Java application parse port **không phải cùng một exception object**, dù cùng bắt nguồn từ ý tưởng “port không hợp lệ”.
+This proves the Java sources are valid for the happy path. Errors in the custom Gradle task `validatePort` and errors in the Java application's port parser **are not the same exception object**, even though both stem from the concept of an "invalid port".
 
-## 7. Thí nghiệm có chủ đích: Gradle task thất bại vì nested cause
+## 7. Deliberate Experiment: Gradle Task Fails Due to a Nested Cause
 
-### 7.1. Kích hoạt lỗi
+### 7.1. Triggering the Failure
 
-Từ root:
+From root:
 
 ```bash
 ./gradlew validatePort --stacktrace --console=plain
 ```
 
-Vì `demoPort` chưa được cấp, Provider trả `not-a-number`. Task gọi `String.toInt()` rồi ném `NumberFormatException`; `GradleException` bọc nó với message giải thích đúng cấu hình.
+Because `demoPort` is not provided, the Provider yields `not-a-number`. The task calls `String.toInt()` and throws `NumberFormatException`; `GradleException` wraps it with a message explaining the exact configuration issue.
 
-Trong log, tìm **những thành phần chính**:
+In the log, look for **these key parts**:
 
 ```text
 * What went wrong:
@@ -636,60 +636,60 @@ Caused by: java.lang.NumberFormatException:
 ...
 ```
 
-Đây là **minh họa rút gọn**; số lượng `Caused by`, frames và indentation có thể khác theo Gradle/JDK version. Không dựa vào việc transcript phải trùng tuyệt đối; hãy nhận diện **exception types**, message do mình viết và chain `cause`.
+This is an **abbreviated illustration**; the count of `Caused by` entries, frames, and indentation can vary by Gradle/JDK version. Do not rely on an exact character match in transcripts; recognize the **exception types**, the message you wrote, and the `cause` chain.
 
-### 7.2. Phân tích tầng lỗi
+### 7.2. Analyzing the Error Layers
 
-1. `Execution failed for task ':validatePort'` là **wrapper Gradle task**.
-2. `demoPort must be an integer` là **domain message** của custom task.
-3. `NumberFormatException` là **kỹ thuật parse root cause**.
-4. `ValidatePort.validate()` (cùng line tương ứng) là **first useful code frame**.
-5. `providers.gradleProperty("demoPort")` cho biết **nguồn input** là Gradle property.
-6. Cách sửa: truyền một số hợp lệ hoặc sửa nguồn cấu hình, **không cần thay JDK hoặc xóa Gradle caches**.
+1. `Execution failed for task ':validatePort'` is the **Gradle task wrapper**.
+2. `demoPort must be an integer` is the **domain message** of the custom task.
+3. `NumberFormatException` is the **technical parsing root cause**.
+4. `ValidatePort.validate()` (with its line number) is the **first useful code frame**.
+5. `providers.gradleProperty("demoPort")` reveals the **input source** is a Gradle property.
+6. The fix: pass a valid integer or fix the configuration source — **no need to change JDK or delete Gradle caches**.
 
-### 7.3. Sửa lỗi đúng cách
+### 7.3. Fixing It Properly
 
 ```bash
 ./gradlew validatePort -PdemoPort=8080 --console=plain
 ```
 
-Dòng Gradle task in chính xác:
+Exact line printed by the Gradle task:
 
 ```text
 validated demoPort=8080
 ```
 
-Có thể thử:
+You can also try:
 
 ```bash
 ./gradlew validatePort -PdemoPort=70000 --stacktrace
 ```
 
-Trường hợp này **không còn NumberFormatException** vì `70000` parse thành Int được. Task ném `GradleException` ở range validation; thông điệp:
+Here there is **no `NumberFormatException`** because `70000` parses as an `Int`. The task throws `GradleException` during range validation; message:
 
 ```text
 demoPort must be between 1 and 65535: 70000
 ```
 
-Điều đó chứng minh cách đọc nguyên nhân: cùng task, nhưng tùy input sẽ có **những lỗi thuộc lớp khác nhau**.
+This demonstrates root-cause reading: the same task produces **errors at different layers** depending on the input.
 
-### 7.4. Tránh overfitting vào một stacktrace
+### 7.4. Avoid Overfitting to One Stacktrace
 
-Nếu môi trường đã khai báo `demoPort` mặc định từ `gradle.properties` hoặc command line, lab có thể không fail với input vắng mặt. Để chắc chắn tạo lỗi có chủ đích:
+If the environment already sets a default `demoPort` in `gradle.properties` or on the command line, the lab may not fail when the input is omitted. To reliably trigger the deliberate failure:
 
 ```bash
 ./gradlew validatePort -PdemoPort=abc --stacktrace --console=plain
 ```
 
-Thí nghiệm cần diễn ra trong lab/bản sao của dự án; không chỉnh property production để tạo lỗi.
+Perform experiments in the lab or a copy of the project; do not modify production properties to force errors.
 
-## 8. Lỗi của JavaExec khác lỗi Gradle task code
+## 8. `JavaExec` Errors Differ from Gradle Task Code Errors
 
-Custom task `validatePort` chạy trong Gradle task action. Nhưng `run` của Application plugin là `JavaExec`: nó khởi động **một JVM con** để thực thi `demo.Main`.
+The custom task `validatePort` runs inside a Gradle task action. By contrast, `run` from the Application plugin is a `JavaExec` task: it spawns **a child JVM** to execute `demo.Main`.
 
-### 8.1. Kích hoạt lỗi Java app
+### 8.1. Triggering the Java App Error
 
-Trong lab, cấu hình `run` nhận args qua CLI:
+In the lab, `run` accepts CLI arguments:
 
 ```bash
 ./gradlew run --args="abc" --stacktrace --console=plain
@@ -701,11 +701,11 @@ PowerShell:
 .\gradlew.bat run --args="abc" --stacktrace --console=plain
 ```
 
-`Main` nhận `abc`, gọi `PortParser.parse` rồi exit do uncaught `IllegalArgumentException`.
+`Main` receives `abc`, calls `PortParser.parse`, and exits due to an uncaught `IllegalArgumentException`.
 
-Ở console có thể thấy **hai cụm khác nhau**:
+The console shows **two distinct clusters**:
 
-**JVM con in stderr đại diện cho nguyên nhân ứng dụng:**
+**The child JVM prints stderr representing the application cause:**
 
 ```text
 Exception in thread "main" java.lang.IllegalArgumentException:
@@ -718,7 +718,7 @@ Caused by: java.lang.NumberFormatException:
     at demo.PortParser.parse(PortParser.java:...)
 ```
 
-**Gradle báo task JavaExec thất bại ở lớp ngoài:**
+**Gradle reports the `JavaExec` task failure at the outer layer:**
 
 ```text
 * What went wrong:
@@ -726,54 +726,54 @@ Execution failed for task ':run'.
 > Process 'command ...java...' finished with non-zero exit value 1
 ```
 
-Các khối trên được **rút gọn và diễn giải**, không phải transcript nguyên văn đầy đủ. Giá trị path/JDK/line phụ thuộc môi trường.
+The blocks above are **abbreviated and paraphrased**, not a full verbatim transcript. Paths, JDKs, and line numbers depend on your environment.
 
-### 8.2. Vì sao root cause không nhất thiết nằm cuối Gradle `Exception is`?
+### 8.2. Why Doesn't the Root Cause Always Sit at the End of Gradle `Exception is`?
 
-Gradle nhìn thấy process `java` kết thúc với exit code 1 và có thể ném `ExecException`/`ProcessExecutionException` liên quan. **Java application exception được JVM con ghi trên stderr**, không phải một `Throwable` Gradle có thể traverse qua `getCause()`.
+Gradle sees the `java` process exit with code 1 and throws an `ExecException`/`ProcessExecutionException`. **The Java application exception is written to stderr by the child JVM**, not thrown as a `Throwable` that Gradle can traverse via `getCause()`.
 
-Do đó chỉ kéo xuống cuối Gradle `--full-stacktrace` có thể bỏ qua lỗi thực tế từ `PortParser.parse` đã xuất hiện **phía trên** trong output của process con.
+Consequently, scrolling straight to the bottom of Gradle `--full-stacktrace` can miss the real error from `PortParser.parse` printed **earlier** in the child process output.
 
-**Quy tắc:** đối với `JavaExec`, `Exec`, Docker, Maven hoặc bất kỳ tool subprocess nào, đọc **stderr/stdout của tiến trình con trước generic process exit wrapper**.
+**Rule:** for `JavaExec`, `Exec`, Docker, Maven, or any subprocess tool, read **the child process's stderr/stdout before the generic process exit wrapper**.
 
-### 8.3. Tái hiện riêng mà không chạy Gradle `run`
+### 8.3. Reproducing Independently Without Gradle `run`
 
-Sau `./gradlew classes`:
+After `./gradlew classes`:
 
 ```bash
 java -cp build/classes/java/main demo.Main abc
 ```
 
-Đây là Java process độc lập; terminal sẽ hiển thị `IllegalArgumentException` và `NumberFormatException` mà không có Gradle task wrapper. Command trả non-zero exit code khi exception không được bắt.
+This is a standalone Java process; the terminal shows `IllegalArgumentException` and `NumberFormatException` without any Gradle task wrapper. The command returns a non-zero exit code due to the uncaught exception.
 
-Sửa:
+Fix:
 
 ```bash
 java -cp build/classes/java/main demo.Main 8080
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 ready on port 8080
 ```
 
-Kỹ thuật này hữu ích khi cần biết lỗi ở **app runtime** hay **Gradle task orchestration**.
+This technique is useful when separating an **app runtime bug** from **Gradle task orchestration**.
 
-## 9. Thí nghiệm JUnit: generic `test` failure và assertion gốc
+## 9. JUnit Experiment: Generic `test` Failure vs. Root Assertion
 
-JUnit failures là loại phổ biến khiến developer chỉ thấy:
+JUnit failures are a common case where developers only see:
 
 ```text
 Execution failed for task ':test'.
 > There were failing tests. See the report at: ...
 ```
 
-Đó là wrapper hợp lệ. Root cause thường nằm trong **test report hoặc test JVM output**, không phải trong các frames của Gradle Test task.
+That is a valid wrapper. The root cause normally resides in the **test report or test JVM output**, not in the Gradle Test task stack frames.
 
-### 9.1. Tạo một test thất bại có chủ đích
+### 9.1. Creating a Deliberate Test Failure
 
-Trên **bản sao của lab**, thêm **mảnh method sau vào `PortParserTest`**:
+On **a copy of the lab**, add the following **method fragment to `PortParserTest`**:
 
 ```java
 @Test
@@ -782,39 +782,39 @@ void intentionallyFailsForDiagnosisOnly() {
 }
 ```
 
-Đây là **mảnh code đặt bên trong class đã có imports**, không phải một Java source file độc lập. Nó cố tình yêu cầu 9000 trong khi parser trả 8080.
+This is a **code fragment placed inside a class that already has imports**, not a standalone Java source file. It intentionally asserts 9000 while the parser returns 8080.
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew test --tests "demo.PortParserTest.intentionallyFailsForDiagnosisOnly" --rerun-tasks --stacktrace --console=plain
 ```
 
-`--rerun-tasks` dùng ở đây để chắc chắn task test được thực thi lại trong lab; nó không phải fix cho assertion sai.
+`--rerun-tasks` is used here to ensure the test task re-executes in the lab; it is not a fix for a wrong assertion.
 
-### 9.2. Tìm nguyên nhân trong test report
+### 9.2. Finding the Cause in the Test Report
 
-Sau lỗi, xem:
+After the failure, inspect:
 
 ```text
 build/reports/tests/test/index.html
 build/test-results/test/TEST-demo.PortParserTest.xml
 ```
 
-JUnit assertion thường chỉ ra dạng:
+The JUnit assertion usually indicates something like:
 
 ```text
 org.opentest4j.AssertionFailedError:
 expected: <9000> but was: <8080>
 ```
 
-Các ký tự định dạng có thể khác theo JUnit version, nhưng **mâu thuẫn expected 9000 vs actual 8080** là điều cần sửa hoặc lý giải.
+Formatting characters may vary by JUnit version, but the **expected 9000 vs. actual 8080 mismatch** is what needs fixing or explaining.
 
-`--stacktrace` của Gradle chủ yếu giải thích Gradle Test task thất bại. Để tìm test method và assertion line, **test report/stacktrace của JUnit** thường là nguồn tốt hơn.
+Gradle's `--stacktrace` primarily explains why the Gradle Test task failed. To find the test method and assertion line, **JUnit's test report/stacktrace** is usually the better source.
 
-### 9.3. Cấu hình test logging chi tiết hơn
+### 9.3. Configuring More Detailed Test Logging
 
-Mảnh tùy chọn để thêm vào `build.gradle.kts` của lab:
+Optional fragment to add to the lab's `build.gradle.kts`:
 
 ```kotlin
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
@@ -829,11 +829,11 @@ tasks.test {
 }
 ```
 
-**Không** xem đoạn này là bắt buộc để Gradle test pass. Nó tăng log khi test fail; với CI công khai, cân nhắc dữ liệu nhạy cảm trong exception messages của tests.
+**Do not** treat this snippet as mandatory for Gradle tests to pass. It increases log output on test failures; on public CI, consider whether test exception messages could expose sensitive data.
 
-### 9.4. Đảm bảo test failure vẫn là failure
+### 9.4. Ensuring Test Failures Stay Failures
 
-Không sửa bằng:
+Do not "fix" failures via:
 
 ```kotlin
 tasks.test {
@@ -841,27 +841,27 @@ tasks.test {
 }
 ```
 
-hoặc:
+or:
 
 ```bash
 ./gradlew build -x test
 ```
 
-Các cách này chỉ **bỏ hoặc che tín hiệu lỗi**, không sửa expected/actual. Sau thí nghiệm, **xóa method cố tình fail**, rồi chạy lại:
+These approaches merely **skip or mask the failure signal** rather than fixing expected vs. actual behavior. After the experiment, **remove the intentionally failing method**, then re-run:
 
 ```bash
 ./gradlew clean check --console=plain
 ```
 
-Ba tests hợp lệ ban đầu phải pass. Nếu `test` báo `NO-SOURCE` dù đã có source, phải điều tra source set/test engine thay vì coi là thành công.
+The three original valid tests must pass. If `test` reports `NO-SOURCE` despite having test sources, investigate the source set / test engine instead of treating it as success.
 
-## 10. Kotlin DSL / Groovy DSL lỗi ở cấu hình thay vì task execution
+## 10. Kotlin DSL / Groovy DSL Configuration Failures vs. Task Execution
 
-Không phải lỗi Gradle nào cũng cần đợi đến task action.
+Not every Gradle failure waits until a task action runs.
 
-### 10.1. Kotlin DSL syntax và unresolved reference
+### 10.1. Kotlin DSL Syntax and Unresolved Reference
 
-Ví dụ đoạn lỗi cố ý trong `build.gradle.kts`:
+Example of a deliberately broken snippet in `build.gradle.kts`:
 
 ```kotlin
 tasks.register("badConfig") {
@@ -869,19 +869,19 @@ tasks.register("badConfig") {
 }
 ```
 
-Khi Gradle biên dịch Kotlin DSL script, có thể thấy diagnostic:
+When Gradle compiles the Kotlin DSL script, you may see the diagnostic:
 
 ```text
 e: .../build.gradle.kts:...: Unresolved reference: unknownMethodName
 ```
 
-Đây là **mảnh code cố tình sai và diagnostic minh họa**, không thêm vào lab chạy bình thường. Nguyên nhân ở **Kotlin script compilation**, không phải task `badConfig` được chạy rồi fail.
+This is a **deliberately invalid code fragment and illustrative diagnostic**—do not add it to a normal runnable lab. The failure occurs in **Kotlin script compilation**, not because task `badConfig` ran and failed.
 
-Nên sửa identifier/import/API theo đúng Gradle Kotlin DSL. `--stacktrace` thêm call frames compiler/runtime, nhưng **dòng diagnostic có file:line và `Unresolved reference`** thường chỉ ra lỗi chính xác hơn.
+Fix the identifier, import, or API per the Gradle Kotlin DSL. `--stacktrace` adds compiler/runtime call frames, yet **the diagnostic line with `file:line` and `Unresolved reference`** usually pinpoints the error more directly.
 
-### 10.2. Missing plugin trong `plugins` DSL
+### 10.2. Missing Plugin in the `plugins` DSL
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```kotlin
 plugins {
@@ -889,49 +889,49 @@ plugins {
 }
 ```
 
-Nếu plugin chưa được publish, plugin repo không chứa marker hoặc ID/version sai, Gradle có thể fail trong plugin resolution trước khi project tasks chạy. Cần kiểm tra:
+If the plugin is unpublished, the plugin repo lacks the marker, or the ID/version is wrong, Gradle fails during plugin resolution before project tasks run. Check:
 
 - `settings.gradle.kts` → `pluginManagement.repositories`.
-- Plugin ID và version.
-- Plugin marker artifact/implementation repository.
+- Plugin ID and version.
+- Plugin marker artifact / implementation repository.
 - Authentication, VPN/proxy/offline mode.
-- Plugin-producing included build nếu plugin đang phát triển local.
+- The plugin-producing included build if the plugin is developed locally.
 
-**Không** cố sửa bằng cách thêm plugin implementation module vào `app.dependencies.implementation`. Project application dependencies không thay `plugins` DSL resolution.
+**Do not** try to fix this by adding the plugin implementation module to `app.dependencies.implementation`. Application project dependencies do not govern `plugins` DSL resolution.
 
-### 10.3. Groovy DSL property errors
+### 10.3. Groovy DSL Property Errors
 
-Trong Groovy DSL, một property hoặc method không tồn tại có thể gây:
+In Groovy DSL, a nonexistent property or method can trigger:
 
 ```text
 Could not get unknown property 'someProperty' for project ...
 ```
 
-hoặc:
+or:
 
 ```text
 Could not find method someMethod() for arguments ...
 ```
 
-Nên xem `Where` và frame script DSL đầu tiên. Một stacktrace có nhiều Groovy meta-class frames là bình thường; **đừng sửa Groovy internals** khi lỗi là property sai tên ở build script.
+Inspect `Where` and the first DSL script frame. Seeing many Groovy meta-class frames in the stacktrace is normal; **do not try to debug Groovy internals** when the bug is a misspelled property in your build script.
 
-### 10.4. Configuration vs execution
+### 10.4. Configuration vs. Execution
 
-| Dấu hiệu | Phase đáng nghi | Cách kiểm |
+| Signal | Suspected Phase | How to Check |
 | --- | --- | --- |
 | `Could not compile build file` | Script compilation | File + line, Kotlin/Groovy DSL API |
 | `A problem occurred configuring project` | Configuration | `plugins`, extensions, task configuration |
 | `Plugin [id: ...] was not found` | Plugin resolution | Settings plugin repositories |
 | `Execution failed for task ':x'` | Task execution | Task action, tool output, inputs |
 | `Process ... finished with non-zero exit value 1` | External/Java process | Child stderr/stdout |
-| `There were failing tests` | Test execution/reporting | JUnit XML/HTML và test frames |
+| `There were failing tests` | Test execution/reporting | JUnit XML/HTML and test frames |
 | `Gradle build daemon disappeared unexpectedly` | Daemon/process | Daemon logs, memory/crash |
 
-Phase xác định nơi debug: một lỗi Gradle Kotlin DSL compiler không được giải quyết bằng cách chỉnh Java source `src/main/java`, và một assertion failure không được giải quyết bằng cách đổi repository.
+The phase determines where to debug: a Gradle Kotlin DSL compiler error is not solved by editing Java sources under `src/main/java`, and an assertion failure is not solved by changing repositories.
 
-## 11. Compilation errors: tìm dòng `javac` báo lỗi, không chỉ task wrapper
+## 11. Compilation Errors: Find the `javac` Error Line, Not Just the Task Wrapper
 
-Ví dụ bạn sửa `Main.java`, dùng một class chưa import hoặc class không có trên compile classpath:
+Suppose you edit `Main.java` to reference an unimported class or a class missing from the compile classpath:
 
 ```java
 package demo;
@@ -943,9 +943,9 @@ public final class BrokenMain {
 }
 ```
 
-Đây là **file Java minh họa cố tình không biên dịch**, không được thêm vào lab nếu muốn clean build pass.
+This is an **illustrative Java file that intentionally fails to compile**; do not add it to the lab if you want a passing clean build.
 
-`javac` thường báo:
+`javac` normally reports:
 
 ```text
 .../BrokenMain.java:5: error: cannot find symbol
@@ -955,44 +955,44 @@ public final class BrokenMain {
   location: class BrokenMain
 ```
 
-Gradle chỉ bao ngoài:
+Gradle only wraps it with:
 
 ```text
 Execution failed for task ':compileJava'.
 > Compilation failed; see the compiler output ...
 ```
 
-**Root cause để sửa nằm trong compiler diagnostic**, không phải một frame nội bộ của Gradle JavaCompile.
+**The root cause to fix sits inside the compiler diagnostic**, not in an internal frame of Gradle `JavaCompile`.
 
-### 11.1. Nếu thiếu library
+### 11.1. If a Library Is Missing
 
-Nếu code import `org.apache.commons.lang3.StringUtils` nhưng project chưa khai báo dependency, hãy xem:
+If code imports `org.apache.commons.lang3.StringUtils` but the project has not declared the dependency, inspect:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencyInsight --dependency commons-lang3 --configuration compileClasspath
 ```
 
-Lệnh thứ hai chỉ hữu ích khi module xuất hiện trong dependency graph được resolve; nếu project không yêu cầu module, cần xem `dependencies { implementation(...) }` và repositories đúng project.
+The second command is only useful if the module appears in the resolved dependency graph; if the project does not request the module, check `dependencies { implementation(...) }` and repositories in the proper project.
 
-### 11.2. Lỗi bytecode/JDK
+### 11.2. Bytecode / JDK Errors
 
-Nếu có:
+If you encounter:
 
 ```text
 UnsupportedClassVersionError:
   ... has been compiled by a more recent version of the Java Runtime
 ```
 
-thì class được compile cho Java version cao hơn JVM đang load nó. Cần xác định **JVM nào**:
+then a class was compiled for a newer Java version than the JVM loading it. Determine **which JVM**:
 
-- Gradle daemon JVM đang load plugin/build logic?
+- Gradle daemon JVM loading plugins/build logic?
 - Java compiler/toolchain?
 - Test JVM?
-- JavaExec child process?
+- `JavaExec` child process?
 - Production runtime?
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew --version
@@ -1000,31 +1000,31 @@ Chạy:
 java -version
 ```
 
-Gradle JVM và Java toolchain không đồng nhất. Không tự đổi `java.toolchain` ở app khi lỗi thực sự do Gradle plugin code load trên daemon JVM.
+The Gradle JVM and Java toolchain are not identical. Do not arbitrarily change the app's `java.toolchain` when the error actually occurs in Gradle plugin code loaded on the daemon JVM.
 
-## 12. Dependency resolution: đọc tọa độ, repository và nguyên nhân network
+## 12. Dependency Resolution: Reading Coordinates, Repositories, and Network Causes
 
-Với lỗi dạng:
+For an error like:
 
 ```text
 Could not resolve all files for configuration ':runtimeClasspath'
 > Could not find org.example:missing-library:1.0.0.
 ```
 
-đây là **tọa độ minh họa**, không khẳng định artifact tồn tại. Cần hỏi:
+these are **illustrative coordinates**, not claiming the artifact exists. Ask:
 
-1. Module `group:artifact:version` chính xác không?
-2. Repository đã cấu hình ở đúng scope chưa?
-3. Đây là project dependency repository hay plugin repository?
-4. Có credential/token phù hợp không?
-5. Server trả 404, 401, 403 hay timeout/SSL error?
-6. Build có bật `--offline` nhưng cache chưa có artifact không?
-7. Dependency constraints, version catalogs/locks có đang yêu cầu version không tồn tại?
-8. Proxy/mirror có bỏ POM/module metadata hoặc bị network chặn không?
+1. Is `group:artifact:version` exact?
+2. Is the repository configured in the right scope?
+3. Is this a project dependency repository or a plugin repository?
+4. Are credentials/tokens properly configured?
+5. Did the server return 404, 401, 403, or a timeout/SSL error?
+6. Is `--offline` enabled while the cache lacks the artifact?
+7. Are dependency constraints, version catalogs, or locks requesting a nonexistent version?
+8. Is a proxy/mirror stripping POM/module metadata or blocked by the network?
 
-### 12.1. Phân biệt thông điệp bọc và nguyên nhân
+### 12.1. Distinguishing Wrapper Messages from Causes
 
-Ví dụ:
+Example:
 
 ```text
 Could not resolve all files for configuration ':compileClasspath'
@@ -1033,11 +1033,11 @@ Could not resolve all files for configuration ':compileClasspath'
       > PKIX path building failed
 ```
 
-Nguyên nhân kỹ thuật có thể là **TLS trust chain**/certificate, không phải `implementation` thiếu. Nếu là 401/403 thì là quyền truy cập, nếu 404 là artifact/path không có ở repository đã hỏi.
+The technical root cause here is likely the **TLS trust chain**/certificate, not a missing `implementation` declaration. A 401/403 indicates access permissions; a 404 means the artifact/path is absent at the queried repository.
 
-Đây là mẫu diagnostic **minh họa**; không dùng URL `example.org` làm repository thật. Đừng tắt SSL verification hoặc in credentials để “xác minh” lỗi.
+This is an **illustrative diagnostic sample**; do not use `example.org` as a real repository. Never disable SSL verification or print credentials to "verify" an error.
 
-### 12.2. Lệnh chẩn đoán đúng graph
+### 12.2. Diagnostic Commands on the Right Graph
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -1045,21 +1045,21 @@ Nguyên nhân kỹ thuật có thể là **TLS trust chain**/certificate, không
 ./gradlew help --stacktrace --info
 ```
 
-Chọn configuration và project đúng lỗi. Nếu lỗi ở `:app:compileClasspath`, lệnh ở root `runtimeClasspath` có thể trả graph khác hoặc không có configuration đó.
+Choose the configuration and project matching the error. If the failure is in `:app:compileClasspath`, running on root `runtimeClasspath` may yield a different graph or fail to find the configuration.
 
-### 12.3. `--refresh-dependencies` không chữa sai coordinates
+### 12.3. `--refresh-dependencies` Does Not Fix Wrong Coordinates
 
 ```bash
 ./gradlew build --refresh-dependencies --stacktrace
 ```
 
-chỉ có ích nếu metadata/cache state nghi vấn; Gradle sẽ kiểm tra lại dependencies theo policy. Nó không làm một module không tồn tại xuất hiện trong repository và không sửa credential bị từ chối.
+only helps when metadata/cache state is suspect; Gradle rechecks dependencies per policy. It will not materialize a nonexistent module in a repository or fix rejected credentials.
 
-Không bắt đầu bằng xóa toàn bộ `~/.gradle` vì việc đó có thể làm mất cache, ảnh hưởng các project khác và che dấu nguyên nhân gốc.
+Do not start by wiping all of `~/.gradle`, as that discards caches, impacts other projects, and obscures the root cause.
 
-## 13. Plugin và classpath errors: tìm đúng nơi plugin chạy
+## 13. Plugin and Classpath Errors: Locating Where the Plugin Executes
 
-Gradle plugin là code thực thi **trong build process**, không phải Java application runtime library. Khi xảy ra:
+Gradle plugins are code running **inside the build process**, not Java application runtime libraries. When you see:
 
 ```text
 java.lang.NoSuchMethodError: ...
@@ -1067,94 +1067,94 @@ java.lang.NoClassDefFoundError: ...
 java.lang.ClassCastException: ...
 ```
 
-hãy tìm:
+look for:
 
-- Class/method nào thiếu hoặc không còn tương thích.
-- Tên plugin và version thực tế được áp dụng.
-- Plugin đã biên dịch cho Gradle/JDK version nào.
-- Xung đột giữa plugin classpaths, `buildscript` và included build `build-logic`.
-- Version của transitive dependency trên plugin classpath.
-- Gradle Wrapper version thay đổi gần nhất.
-- Frame đầu tiên thuộc implementation package của plugin.
+- Which class or method is missing or incompatible.
+- The exact plugin name and applied version.
+- Which Gradle/JDK version the plugin was compiled against.
+- Conflicts between plugin classpaths, `buildscript`, and included build `build-logic`.
+- Transitive dependency versions on the plugin classpath.
+- The most recent Gradle Wrapper version change.
+- The first frame inside the plugin's implementation package.
 
-### 13.1. `NoSuchMethodError` có thể do binary incompatibility
+### 13.1. `NoSuchMethodError` Can Stem from Binary Incompatibility
 
-Một plugin được compile khi method có tồn tại nhưng chạy với version của API/library không còn cùng chữ ký có thể ném `NoSuchMethodError`. Lỗi không nhất thiết ở Java source của ứng dụng.
+A plugin compiled against an API/library version where a method existed, then executed against a version lacking the same signature, throws `NoSuchMethodError`. The bug is not necessarily in the application's Java source code.
 
-Cần đối chiếu plugin changelog/compatibility matrix, Gradle runtime version và dependency tree của **build logic**, không ngẫu nhiên thêm library vào `app:implementation`.
+Check the plugin changelog/compatibility matrix, the Gradle runtime version, and the dependency tree of the **build logic**, rather than randomly adding libraries to `app:implementation`.
 
-### 13.2. `NoClassDefFoundError` không phải lúc nào là thiếu direct dependency
+### 13.2. `NoClassDefFoundError` Is Not Always a Missing Direct Dependency
 
-Class có thể không có trên runtime classpath, bị exclude sai, được compile cho JVM không hợp hoặc fail initialization trong trường hợp cụ thể. Đọc full exception message, chain `Caused by` và những frames liên quan.
+A class might be missing from the runtime classpath, wrongly excluded, compiled for an incompatible JVM, or have failed static initialization earlier. Read the full exception message, `Caused by` chain, and surrounding frames.
 
-Với class initialization failure, exception như `ExceptionInInitializerError` hoặc `NoClassDefFoundError: Could not initialize class...` có thể chỉ vào static initializer đã fail trước đó. Cần tìm **lần lỗi đầu tiên trong cùng process**, không chỉ hiện tượng ở lần load lại sau đó.
+For class initialization failures, exceptions like `ExceptionInInitializerError` or `NoClassDefFoundError: Could not initialize class...` point to an earlier static initializer failure. Find the **first failure in the same process**, not just the secondary symptom when the class is referenced again later.
 
-### 13.3. Lỗi ở included build `build-logic`
+### 13.3. Errors in Included Build `build-logic`
 
-Nếu stacktrace trỏ đến `:build-logic:compileJava` hoặc task/plugin của build logic, hãy xem dependencies của included build đó, không chỉ project app. Với một included build có settings riêng, có thể xem:
+If the stacktrace points to `:build-logic:compileJava` or a build-logic task/plugin, inspect the dependencies of that included build rather than only the app project. For an included build with its own settings, you can inspect:
 
 ```bash
 ./gradlew -p build-logic dependencies --configuration runtimeClasspath
 ```
 
-Lệnh này áp dụng nếu repository thực sự có thư mục `build-logic` là một Gradle build độc lập. Nó **không** phải lệnh của lab `gradle-root-cause-lab` (lab không có included build).
+This command applies only if the repository actually contains a standalone `build-logic` Gradle build. It is **not** a command for the `gradle-root-cause-lab` (which has no included build).
 
-## 14. Test task thất bại: phân biệt assertion, test engine và worker process
+## 14. Test Task Failures: Distinguishing Assertions, Test Engines, and Worker Processes
 
-Một `:test` failure có thể thuộc những nhóm khác nhau.
+A `:test` failure can fall into different categories.
 
-| Dấu hiệu | Nguyên nhân gợi ý | Bằng chứng đúng |
+| Signal | Suggested Cause | Proper Evidence |
 | --- | --- | --- |
-| `expected X but was Y` | Assertion không đạt | JUnit XML/HTML và test method |
-| `No tests found for given includes` | Filter `--tests` không khớp | Test class/method/package và test engine |
-| `Test worker failed to start` | JVM/process args, path, môi trường | Test worker stderr, JDK, Gradle test logs |
-| `ClassNotFoundException` ở test JVM | Test runtime dependency thiếu | `testRuntimeClasspath` |
-| `NO-SOURCE` | Không có test source theo Gradle model | Source sets và test detection |
-| `OutOfMemoryError` | Heap của test worker thiếu hoặc test leak | Worker JVM args/heap dumps |
-| `Test task failed` nhưng report còn 0 tests | Test engine/configuration không đúng | Test framework/dependencies, JUnit Platform |
+| `expected X but was Y` | Failed assertion | JUnit XML/HTML and test method |
+| `No tests found for given includes` | `--tests` filter did not match | Test class/method/package and test engine |
+| `Test worker failed to start` | JVM/process args, paths, environment | Test worker stderr, JDK, Gradle test logs |
+| `ClassNotFoundException` in test JVM | Missing test runtime dependency | `testRuntimeClasspath` |
+| `NO-SOURCE` | No test sources per Gradle model | Source sets and test discovery |
+| `OutOfMemoryError` | Insufficient test worker heap or test leak | Worker JVM args / heap dumps |
+| `Test task failed` yet report has 0 tests | Misconfigured test engine/dependencies | Test framework/dependencies, JUnit Platform |
 
-Gradle Java Test task có `testClassesDirs` và `classpath` riêng. Khi gặp lỗi JUnit, phải chọn **test runtime classpath**, không nhầm với main runtime.
+The Gradle Java Test task has its own `testClassesDirs` and `classpath`. When troubleshooting JUnit errors, check the **test runtime classpath**, not main runtime.
 
-### 14.1. Chạy một test hoặc method cụ thể
+### 14.1. Running a Specific Test or Method
 
 ```bash
 ./gradlew test --tests "demo.PortParserTest"
 ./gradlew test --tests "demo.PortParserTest.acceptsValidPort"
 ```
 
-Nếu lỗi liên quan timing/concurrency, việc chạy một test riêng có thể làm nó biến mất do isolation khác. Khi đó vẫn cần tái hiện trong full suite và xem shared state/order dependencies, không tuyên bố bug đã hết.
+If a failure involves timing or concurrency, running one test alone can make it vanish due to changed isolation. In that case, reproduce within the full suite and inspect shared state or ordering dependencies rather than declaring the bug gone.
 
-### 14.2. Đọc XML trước khi chỉnh `--stacktrace` lần thứ năm
+### 14.2. Read the XML Before Tweaking `--stacktrace` a Fifth Time
 
 ```text
 build/test-results/test/TEST-demo.PortParserTest.xml
 build/reports/tests/test/index.html
 ```
 
-Các file này chứa test name, assertions, stacktrace và output theo Gradle/JUnit reporting. Gradle wrapper `There were failing tests` chỉ tổng hợp kết quả.
+These files contain test names, assertions, stacktraces, and outputs per Gradle/JUnit reporting. The Gradle wrapper `There were failing tests` only summarizes the outcome.
 
-Nếu project có nhiều custom `Test` tasks, đường dẫn report khác có thể dùng tên task; không giả định tất cả dưới `test`.
+If a project defines multiple custom `Test` tasks, report paths can use those task names; do not assume everything lives under `test`.
 
-## 15. Gradle daemon biến mất: stacktrace có thể không chứa nguyên nhân
+## 15. Gradle Daemon Disappeared: The Stacktrace May Lack the Cause
 
-Một tình huống đặc biệt:
+A special case:
 
 ```text
 Gradle build daemon disappeared unexpectedly
 ```
 
-Nghĩa là Gradle client không còn giao tiếp được với daemon. Nếu process bị OS kill do memory pressure, JVM crash hoặc CI runner bị hủy, daemon có thể không kịp ghi một Java stacktrace bình thường vào console.
+This means the Gradle client lost communication with the daemon. If the process was killed by the OS due to memory pressure, a JVM crash, or CI runner termination, the daemon may not have been able to write a normal Java stacktrace to the console.
 
-Nguồn cần xem:
+Sources to check:
 
-- Daemon log trong `GRADLE_USER_HOME/daemon/<gradle-version>/daemon-<pid>.out.log`.
-- OS/CI OOM kill event và resource charts.
-- JVM crash logs `hs_err_pid*.log` hoặc heap dumps nếu có.
-- Gradle JVM flags, `org.gradle.jvmargs`, worker count.
-- Antivirus/security tools hoặc filesystem permissions.
-- Runner timeout, container memory limits hoặc disk full.
+- Daemon logs in `GRADLE_USER_HOME/daemon/<gradle-version>/daemon-<pid>.out.log`.
+- OS/CI OOM kill events and resource charts.
+- JVM crash logs `hs_err_pid*.log` or heap dumps if generated.
+- Gradle JVM flags, `org.gradle.jvmargs`, and worker count.
+- Antivirus/security tools or filesystem permissions.
+- Runner timeouts, container memory limits, or full disks.
 
-### 15.1. Thí nghiệm chẩn đoán ít thay đổi nhất
+### 15.1. Minimal-Change Diagnostic Experiment
 
 ```bash
 ./gradlew --version
@@ -1162,76 +1162,76 @@ Nguồn cần xem:
 ./gradlew check --max-workers=1 --stacktrace --console=plain
 ```
 
-`--max-workers=1` là **thí nghiệm giảm concurrency** để cô lập resource/race; nó không phải fix tổng quát. Nếu chạy được với một worker nhưng fail ở bốn workers, cần xem memory/parallel state. Không giữ flag giới hạn workers mãi mà không giải thích hậu quả hiệu năng.
+`--max-workers=1` is a **concurrency-reduction experiment** to isolate resource/race issues; it is not a general fix. If it passes with one worker yet fails with four, investigate memory and parallel state. Do not leave worker-limiting flags in place permanently without understanding the performance impact.
 
-### 15.2. `--no-daemon` không hoàn toàn tương đương “không bao giờ fork JVM”
+### 15.2. `--no-daemon` Does Not Strictly Mean "Never Fork a JVM"
 
-Gradle có thể khởi chạy một **single-use daemon** ngay cả với `--no-daemon` trong một số điều kiện JVM args khác nhau. Vì vậy khi debug JDK/daemon issue, kiểm tra chính Gradle runtime JVM và daemon logs, không chỉ sự hiện diện của CLI flag.
+Gradle may still launch a **single-use daemon** even with `--no-daemon` under certain mismatched JVM args conditions. So when debugging JDK/daemon issues, check the actual Gradle runtime JVM and daemon logs rather than relying solely on the CLI flag.
 
-## 16. Configuration Cache và lỗi state của plugin
+## 16. Configuration Cache and Plugin State Errors
 
-Gradle Configuration Cache có thể tái sử dụng configuration state. Nếu custom task/plugin giữ `Project` hoặc sử dụng services không đúng thời điểm, Gradle có thể báo lỗi khi lưu hoặc dùng lại cache.
+The Gradle Configuration Cache reuses configuration state. If a custom task or plugin retains a `Project` reference or uses services at the wrong time, Gradle may fail when storing or reusing the cache.
 
-Thử:
+Try:
 
 ```bash
 ./gradlew check --configuration-cache --stacktrace --console=plain
 ```
 
-Khi fail, ngoài `--stacktrace` hãy tìm Configuration Cache problems report mà Gradle in path trong log (thường dưới `build/reports/configuration-cache/` hoặc theo layout do Gradle tạo). Nó có thể chỉ ra **task property, object reference và lý do không serialize được**.
+On failure, besides `--stacktrace`, check the Configuration Cache problems report whose path Gradle prints in the log (typically under `build/reports/configuration-cache/` or per Gradle's layout). It highlights **the task property, object reference, and reason it cannot be serialized**.
 
-Đối chứng để cô lập:
+Control test to isolate:
 
 ```bash
 ./gradlew check --no-configuration-cache --stacktrace --console=plain
 ```
 
-Nếu không lỗi khi tắt cache, đó là **bằng chứng định hướng** đến compatibility/state vấn đề; không phải lý do để luôn tắt cache mà không điều tra.
+If disabling the cache removes the error, that is **directional evidence** pointing to a compatibility/state problem—not a reason to disable caching permanently without investigating.
 
-### 16.1. Một anti-pattern task action
+### 16.1. A Task Action Anti-Pattern
 
-Mảnh minh họa trong `build.gradle.kts`:
+Illustrative snippet in `build.gradle.kts`:
 
 ```kotlin
 tasks.register("badTask") {
     doLast {
-        // Đọc Project model tại execution phase có thể làm task không
-        // tương thích với Configuration Cache.
+        // Reading the Project model during execution phase makes the task
+        // incompatible with the Configuration Cache.
         println(project.name)
     }
 }
 ```
 
-Đây là **mảnh minh họa** chứ không nằm trong lab runnable. Với task thật, truyền dữ liệu từ configuration phase qua `Property`/`Provider` vào typed task, tránh capture `Project` trong task action. Đọc problems report rồi sửa đúng code/path.
+This is an **illustrative fragment**, not part of the runnable lab. In real tasks, pass values from the configuration phase via `Property`/`Provider` into a typed task, avoiding capturing `Project` inside task actions. Read the problems report and fix the offending code/path.
 
-### 16.2. Không coi `problems=warn` là “fix”
+### 16.2. Do Not Treat `problems=warn` as a "Fix"
 
 ```bash
 ./gradlew check --configuration-cache --configuration-cache-problems=warn
 ```
 
-Chế độ warning có thể hữu ích trong giai đoạn migration, nhưng không làm plugin tự tương thích. Với release/quality gate, cần xử lý violations thật trước khi tin vào cache reuse.
+Warning mode can help during migration, but it does not make a plugin compatible. For releases and quality gates, resolve actual violations before relying on cache reuse.
 
-## 17. IDE: chẩn đoán qua Gradle invocation thực tế
+## 17. IDE: Diagnosing Through the Actual Gradle Invocation
 
-Khi IntelliJ IDEA, Android Studio hoặc VS Code hiển thị một banner như “Gradle sync failed”, UI có thể rút gọn exception chain. Nên xem cửa sổ Gradle Build/Sync output hoặc chạy command tương đương qua Wrapper để lấy failure blocks đầy đủ.
+When IntelliJ IDEA, Android Studio, or VS Code displays a banner like "Gradle sync failed", the UI may collapse the exception chain. Inspect the Gradle Build/Sync output window or run the equivalent command via the Wrapper to obtain full failure blocks.
 
-### 17.1. Các yếu tố IDE dễ khác terminal
+### 17.1. IDE Factors That Easily Differ from the Terminal
 
-| Khác biệt | Triệu chứng |
+| Difference | Symptom |
 | --- | --- |
-| IDE Gradle JVM khác terminal JAVA_HOME | `UnsupportedClassVersionError`, incompatible Gradle |
-| IDE chạy task `idea`/sync thay vì `build` | Lỗi configuration/plugin xuất hiện sớm |
-| IDE bật Configuration Cache khác CLI | Lỗi serialize/reuse state |
-| IDE dùng Offline Work | Dependency/plugin không tải được |
-| IDE import composite/included builds khác | Plugin/build-logic resolution sai |
-| IDE thêm VM options/properties | Behavior khác shell |
-| IDE dùng test runner riêng | Test output và filtering khác |
-| IDE cache/index chưa cập nhật | Unresolved symbols trên IDE dù CLI compile pass |
+| IDE Gradle JVM differs from terminal `JAVA_HOME` | `UnsupportedClassVersionError`, incompatible Gradle |
+| IDE runs `idea`/sync tasks instead of `build` | Configuration/plugin errors surface early |
+| IDE toggles Configuration Cache differently than CLI | State serialization/reuse errors |
+| IDE uses Offline Work | Dependencies/plugins fail to download |
+| IDE imports composite/included builds differently | Plugin/`build-logic` resolution mismatches |
+| IDE injects VM options/properties | Behavior differs from shell |
+| IDE uses its own test runner | Different test output and filtering |
+| IDE cache/index is stale | Unresolved symbols in IDE even though CLI compiles |
 
-### 17.2. So sánh environment có cấu trúc
+### 17.2. Structured Environment Comparison
 
-Chạy từ terminal tại root:
+Run from a terminal at root:
 
 ```bash
 ./gradlew --version
@@ -1239,42 +1239,42 @@ Chạy từ terminal tại root:
 ./gradlew tasks --all --console=plain
 ```
 
-Sau đó đối chiếu IDE Gradle JVM setting, Gradle distribution/Wrapper setting, environment/properties và task targets. Không xóa IDE caches như phản xạ đầu tiên khi logs đã chỉ ra một lỗi thiếu dependency/JDK rõ ràng.
+Then compare the IDE Gradle JVM setting, Gradle distribution/Wrapper setting, environment/properties, and task targets. Do not wipe IDE caches as a first reflex when logs already show a clear missing dependency or JDK error.
 
-### 17.3. Khi CLI pass nhưng IDE fail
+### 17.3. When CLI Passes but IDE Fails
 
-Cần biết IDE đang gọi **đúng command và JVM** nào. Gradle sync có thể thực hiện thêm model queries hoặc áp dụng init scripts. CLI `build` pass không tự chứng minh tất cả IDE tooling APIs ổn, nhưng là bằng chứng để khoanh vùng khác biệt.
+Determine **which exact command and JVM** the IDE is invoking. Gradle sync may execute additional model queries or apply init scripts. Passing CLI `build` does not automatically prove all IDE tooling APIs are healthy, but it provides strong evidence for narrowing down differences.
 
-### 17.4. Khi CLI fail nhưng IDE run pass
+### 17.4. When CLI Fails but IDE Run Passes
 
-IDE có thể chạy compiled classes bằng build system riêng, hoặc đang dùng cached build outputs. Đừng coi việc nút Run hoạt động là bằng chứng `./gradlew clean check` phải pass. Với CI, Wrapper build mới là chuẩn được xác nhận.
+The IDE may be running compiled classes via its own build system or using cached build outputs. Do not treat a working Run button as proof that `./gradlew clean check` will pass. For CI, the Wrapper build is the verified standard.
 
-## 18. CI: ghi log đủ để tái hiện nhưng không làm lộ secret
+## 18. CI: Logging Enough to Reproduce Without Exposing Secrets
 
-Một báo lỗi CI có ích cần ghi:
+A useful CI failure report should record:
 
-- Gradle command chính xác, task targets và flags.
-- Commit SHA và branch/ref (không chỉ “latest”).
-- Gradle Wrapper version, Gradle runtime JVM, Java toolchain.
-- OS/runner image và architecture.
-- Output của `What went wrong`, `Where` và stacktrace đã redact.
-- Test report link/attachment được phân quyền phù hợp.
-- Dependency/plugin ID/version liên quan nếu đang là nguyên nhân.
-- Task outcomes và việc cache được bật/tắt.
-- Bước tái hiện tối thiểu và trạng thái sau sửa.
+- Exact Gradle command, task targets, and flags.
+- Commit SHA and branch/ref (not just "latest").
+- Gradle Wrapper version, Gradle runtime JVM, and Java toolchain.
+- OS/runner image and architecture.
+- Redacted `What went wrong`, `Where`, and stacktrace output.
+- Properly permission-scoped links/attachments to test reports.
+- Relevant dependency/plugin ID and version if implicated.
+- Task outcomes and whether caches were enabled or disabled.
+- Minimal reproduction steps and post-fix status.
 
-### 18.1. Mẫu lệnh chẩn đoán CI
+### 18.1. Sample CI Diagnostic Commands
 
-Trên runner đáng tin và log storage phù hợp:
+On a trusted runner with properly secured log storage:
 
 ```bash
 ./gradlew --version
 ./gradlew check --stacktrace --info --console=plain
 ```
 
-Với GitHub Actions/GitLab/Jenkins, hệ thống CI sẽ capture exit status và logs. Bảo đảm pipeline fail khi Gradle trả nonzero; không thêm `|| true` vô điều kiện để cho job xanh.
+In GitHub Actions, GitLab, or Jenkins, the CI system captures exit status and logs. Ensure the pipeline fails when Gradle returns non-zero; never add unconditional `|| true` to keep jobs green.
 
-### 18.2. Không in credentials/URL có token
+### 18.2. Do Not Print Credentials or Token-Bearing URLs
 
 **Anti-pattern:**
 
@@ -1282,19 +1282,19 @@ Với GitHub Actions/GitLab/Jenkins, hệ thống CI sẽ capture exit status v�
 println(System.getenv("INTERNAL_MAVEN_TOKEN"))
 ```
 
-Không làm như vậy. Khi cần điều tra auth, chỉ kiểm tra identity/role, endpoint không chứa secret và error status, không in token thật vào issue hoặc Build Scan.
+Never do this. When investigating auth issues, inspect only the identity/role, secret-free endpoint, and HTTP error status—never print actual tokens into issues or Build Scans.
 
-### 18.3. Log chưa được redact không nên gửi lên public tracker
+### 18.3. Unredacted Logs Should Not Be Posted to Public Trackers
 
-- Loại bỏ password, bearer token, client secret, private endpoint không được chia sẻ.
-- Giữ phần error type/task/path, nhưng thay nhãn bảo mật bằng placeholder trong **bug report**, không thay raw logs trong production environment.
-- Nếu cần stacktrace đầy đủ, gửi qua kênh nội bộ được bảo vệ.
-- Đọc Điều khoản/chính sách Build Scan trước khi tạo `--scan`.
-- Đừng đính kèm toàn bộ Gradle User Home/cache directory; có thể chứa credentials hoặc artifact nội bộ.
+- Strip passwords, bearer tokens, client secrets, and non-public private endpoints.
+- Keep exception types, tasks, and paths, replacing sensitive values with placeholders in **bug reports**, without altering raw logs in production environments.
+- If a full stacktrace is required, send it over a protected internal channel.
+- Review Build Scan terms/policies before generating `--scan`.
+- Never attach the entire Gradle User Home or cache directory; it may contain credentials or internal artifacts.
 
-## 19. Groovy DSL tương đương cho lab task
+## 19. Groovy DSL Equivalent for the Lab Task
 
-Nếu dự án dùng `build.gradle` Groovy, dưới đây là **phương án thay thế** cho Kotlin DSL `validatePort`. Java source và JUnit tests ở mục 6 không đổi.
+If the project uses Groovy `build.gradle`, here is the **alternative** to the Kotlin DSL `validatePort`. The Java sources and JUnit tests in Section 6 remain unchanged.
 
 **File `build.gradle`:**
 
@@ -1374,79 +1374,79 @@ tasks.register('validatePort', ValidatePort) {
 rootProject.name = 'gradle-root-cause-lab'
 ```
 
-Chọn **một DSL** cho project tương ứng; không đặt cả `build.gradle` và `build.gradle.kts` đồng thời rồi kỳ vọng Gradle gộp hai scripts.
+Pick **one DSL** for the project; do not place both `build.gradle` and `build.gradle.kts` together expecting Gradle to merge the two scripts.
 
-### 19.1. Vẫn giữ được nested exception
+### 19.1. Preserves the Nested Exception
 
-Java `Integer.parseInt` ném `NumberFormatException`, Groovy task catch và bọc bằng `GradleException`. Vì vậy thao tác:
+Java `Integer.parseInt` throws `NumberFormatException`, and the Groovy task catches and wraps it in `GradleException`. Therefore, running:
 
 ```bash
 ./gradlew validatePort -PdemoPort=abc --stacktrace
 ```
 
-vẫn có lớp nguyên nhân tương tự Kotlin DSL. Các dòng source/line/stack frames có thể khác vì DSL khác.
+still exhibits the same cause hierarchy as Kotlin DSL. Source lines and stack frames will differ due to the different DSL.
 
-## 20. Những thói quen chẩn đoán sai nên tránh
+## 20. Diagnostic Bad Habits to Avoid
 
-**Sai lầm 1 — Chỉ đọc dòng cuối `BUILD FAILED`.** Kết luận thiếu căn cứ vì chưa biết task/exception nào.
+**Mistake 1 — Reading only the last `BUILD FAILED` line.** Unfounded conclusions because you don't know which task or exception failed.
 
-**Sai lầm 2 — Chỉ xem `Execution failed for task`.** Đó là lớp wrapper; phải xem cause, compiler/test/subprocess diagnostics.
+**Mistake 2 — Looking only at `Execution failed for task`.** That is the wrapper layer; inspect the cause and compiler/test/subprocess diagnostics.
 
-**Sai lầm 3 — Luôn sửa exception sâu nhất mà không xem context.** `UnknownHostException` có thể do URL cấu hình sai; `NumberFormatException` có thể do property được cấp sai ở CI.
+**Mistake 3 — Always fixing the deepest exception without checking context.** `UnknownHostException` may come from a misconfigured URL; `NumberFormatException` may come from a bad CI property.
 
-**Sai lầm 4 — Cho rằng mọi `org.gradle.internal` frame là bug Gradle.** Thường Gradle chỉ điều phối và bọc lỗi từ custom plugin/application.
+**Mistake 4 — Assuming every `org.gradle.internal` frame is a Gradle bug.** Usually Gradle is just orchestrating and wrapping an error from a custom plugin or application.
 
-**Sai lầm 5 — Bật `--debug` vô điều kiện và đưa log lên public issue.** Có thể lộ secrets/metadata nội bộ.
+**Mistake 5 — Enabling `--debug` unconditionally and pasting logs onto public issues.** Can expose internal secrets and metadata.
 
-**Sai lầm 6 — Tắt tests vì `:test` fail.** Là che lỗi, không phải fix.
+**Mistake 6 — Disabling tests because `:test` failed.** Hides the failure instead of fixing it.
 
-**Sai lầm 7 — Xóa toàn bộ Gradle caches trước khi đọc lỗi.** Che đi evidence và tốn thời gian nếu lỗi là API/config sai.
+**Mistake 7 — Wiping all Gradle caches before reading the error.** Destroys evidence and wastes time when the bug is a bad API or config.
 
-**Sai lầm 8 — Nhầm child JVM stderr với Gradle exception chain.** Với `JavaExec`, lỗi app có thể nằm ngoài `Exception is`.
+**Mistake 8 — Confusing child JVM stderr with the Gradle exception chain.** For `JavaExec`, the app error often sits outside `Exception is`.
 
-**Sai lầm 9 — Sửa dependency runtime của app khi lỗi ở plugin classpath.** Phải chọn đúng project/configuration.
+**Mistake 9 — Editing app runtime dependencies when the failure is on the plugin classpath.** Target the right project and configuration.
 
-**Sai lầm 10 — Đổi Gradle, JDK, plugin versions cùng một lần.** Không biết thay đổi nào thực sự sửa lỗi.
+**Mistake 10 — Changing Gradle, JDK, and plugin versions all at once.** You won't know which change actually fixed the problem.
 
-**Sai lầm 11 — Dùng `--continue` như giải pháp.** Nó có thể thu thêm failures, nhưng không loại bỏ root cause.
+**Mistake 11 — Treating `--continue` as a solution.** It can collect additional failures, but never eliminates the root cause.
 
-**Sai lầm 12 — Dùng `ignoreFailures=true` hoặc `-x test` để build xanh.** Không còn cùng quality gate.
+**Mistake 12 — Using `ignoreFailures=true` or `-x test` to turn the build green.** No longer the same quality gate.
 
-**Sai lầm 13 — Cho rằng `--full-stacktrace` càng dài càng tốt.** Nhiều frames nội bộ làm khó nhìn frame quan trọng.
+**Mistake 13 — Thinking the longest `--full-stacktrace` is always better.** Numerous internal frames bury the important frame.
 
-**Sai lầm 14 — Đọc Gradle IDE banner mà bỏ Build/Sync output.** UI rút gọn có thể ẩn chỗ có nguyên nhân thực.
+**Mistake 14 — Reading only the IDE Gradle banner while ignoring Build/Sync output.** The summary UI often hides the actual cause.
 
-**Sai lầm 15 — Thấy daemon biến mất là “lỗi Java code trong app”.** Có thể là OOM, JVM crash hoặc CI runner terminated.
+**Mistake 15 — Assuming a vanished daemon is an "app Java code bug".** It can be an OOM, JVM crash, or terminated CI runner.
 
-**Sai lầm 16 — Khi Configuration Cache lỗi, tắt feature mãi mãi mà không kiểm code.** Cần đọc problems report và sửa plugin/task state.
+**Mistake 16 — Permanently turning off Configuration Cache when it fails without checking the code.** Read the problems report and fix the plugin/task state.
 
-## 21. Bảng chẩn đoán theo thông điệp thường gặp
+## 21. Diagnostic Lookup Table by Common Message
 
-| Thông điệp chính | Không kết luận vội | Nơi tìm root cause |
+| Main Message | Do Not Jump to Conclusion | Where to Find Root Cause |
 | --- | --- | --- |
-| `BUILD FAILED` | Không biết lỗi gì | `What went wrong`/`Exception is` |
-| `Execution failed for task ':x'` | Không đồng nghĩa Gradle core bug | Task action/tool diagnostics |
-| `Process ... non-zero exit value 1` | Không đồng nghĩa JVM config sai | Child process stderr và exit reason |
-| `Compilation failed` | Không nhất thiết dependency thiếu | `javac`/Kotlin compiler diagnostic đầu tiên |
-| `There were failing tests` | Không nhất thiết test task implementation lỗi | JUnit HTML/XML/test method |
-| `Plugin not found` | Không sửa bằng app `implementation` | Settings pluginManagement/marker/versions |
-| `Could not resolve ...` | Không tự giả định artifact không có | Repository/auth/metadata/SSL/offline |
-| `Could not compile build file` | Không sửa Java `src/main` | DSL script line và compile errors |
-| `Unknown property/method` | Không chỉnh Gradle internals | Build script/extension/task API |
-| `NoClassDefFoundError` | Không mặc định JVM quá cũ | Runtime classpath/class initialization |
-| `NoSuchMethodError` | Không mặc định source compile lỗi | Plugin/library binary compatibility |
-| `UnsupportedClassVersionError` | Không sửa bằng cache wipe | JVM loading class vs compiled bytecode |
-| `SSLHandshakeException` | Không tắt TLS verification | Certificate/truststore/proxy |
-| `Connection refused` | Không mặc định Gradle bug | Host/port/server/network |
-| `Gradle daemon disappeared` | Không thể đòi Java stacktrace trong mọi trường hợp | Daemon/OS/CI crash logs |
-| `Configuration cache problems` | Không chỉ dùng `problems=warn` | Cache problems report và plugin state |
-| `NO-SOURCE` ở test | Không mặc định tests pass | Source sets/test discovery |
-| `UP-TO-DATE` dù đã thay input | Không mặc định mọi việc đều đúng | Task declared inputs/outputs |
-| `FROM-CACHE` nhưng output sai | Không mặc định compiler bug | Cache key/input tracking/trust |
+| `BUILD FAILED` | Does not say what broke | `What went wrong`/`Exception is` |
+| `Execution failed for task ':x'` | Does not mean a Gradle core bug | Task action / tool diagnostics |
+| `Process ... non-zero exit value 1` | Does not mean JVM config is wrong | Child process stderr and exit reason |
+| `Compilation failed` | Not necessarily a missing dependency | First `javac` / Kotlin compiler diagnostic |
+| `There were failing tests` | Not necessarily a `Test` task implementation bug | JUnit HTML/XML/test method |
+| `Plugin not found` | Do not fix via app `implementation` | Settings `pluginManagement`/marker/versions |
+| `Could not resolve ...` | Do not assume the artifact does not exist | Repository/auth/metadata/SSL/offline |
+| `Could not compile build file` | Do not edit Java `src/main` | DSL script line and compile errors |
+| `Unknown property/method` | Do not tweak Gradle internals | Build script/extension/task API |
+| `NoClassDefFoundError` | Do not assume JVM is too old | Runtime classpath/class initialization |
+| `NoSuchMethodError` | Do not assume source compile failed | Plugin/library binary compatibility |
+| `UnsupportedClassVersionError` | Do not fix via cache wipe | JVM loading class vs. compiled bytecode |
+| `SSLHandshakeException` | Do not disable TLS verification | Certificate/truststore/proxy |
+| `Connection refused` | Do not assume a Gradle bug | Host/port/server/network |
+| `Gradle daemon disappeared` | Cannot always demand a Java stacktrace | Daemon/OS/CI crash logs |
+| `Configuration cache problems` | Do not stop at `problems=warn` | Cache problems report and plugin state |
+| `NO-SOURCE` on `test` | Does not mean tests pass | Source sets / test discovery |
+| `UP-TO-DATE` despite changed input | Do not assume everything is right | Task declared inputs/outputs |
+| `FROM-CACHE` with wrong output | Do not assume a compiler bug | Cache key / input tracking / trust |
 
-## 22. Viết một bug report có thể tái hiện
+## 22. Writing a Reproducible Bug Report
 
-Một báo lỗi chất lượng không chỉ đính kèm “Build failed”. Mẫu:
+A high-quality bug report does not simply attach "Build failed". Template:
 
 ```text
 Title:
@@ -1484,103 +1484,103 @@ Fix and verification:
   Re-run same task; then ./gradlew clean check
 ```
 
-Dấu ngoặc mô tả các thông tin phải điền bằng **dữ liệu môi trường thật**, không giả định version/commit của người học. Với lỗi phức tạp, thêm minimal reproducer repo hoặc log đã được redact để người khác có thể xác minh.
+Brackets indicate fields to fill with **real environment data**, never guessing learner versions or commits. For complex failures, attach a minimal reproducer repo or redacted logs so others can verify.
 
-### 22.1. Nhận diện correlation với thay đổi gần nhất
+### 22.1. Identifying Correlation with Recent Changes
 
-Nếu lỗi xuất hiện sau nâng plugin/Gradle/JDK, so:
+If an error appears after upgrading a plugin, Gradle, or JDK, compare:
 
 - Last known-good commit/version.
 - First failing commit/version.
-- Có dependency lock/verification metadata thay đổi không?
-- Có source file/generated task input mới không?
-- IDE Gradle JVM và CI JDK còn như trước không?
-- Có remote repository/cache outage vào thời điểm lỗi không?
+- Any changes in dependency locks or verification metadata?
+- Any new source files or generated task inputs?
+- Are IDE Gradle JVM and CI JDK still what they were before?
+- Was there a remote repository or cache outage at the time of failure?
 
-Bisect hữu ích nhưng phải kiểm test có tính lặp lại. Nếu lỗi intermittent, có thể cần nhiều lượt chạy và environmental diagnostics để tránh kết luận sai.
+Bisecting helps, provided the test is reproducible. If the failure is intermittent, multiple runs and environmental diagnostics may be needed to avoid false conclusions.
 
-### 22.2. Khi nên báo lỗi Gradle hay third-party plugin
+### 22.2. When to File a Bug Against Gradle vs. a Third-Party Plugin
 
-Chỉ nghi ngờ bug Gradle core khi có minimal reproduction, plugin/application code đã được loại trừ hợp lý, và version compatibility được xác nhận. Nếu stacktrace chủ yếu nằm ở third-party plugin, hãy kiểm plugin documentation/issues và compatibility matrix trước. Báo với Gradle khi có bằng chứng bug ở Gradle public behavior; kèm version, reproducer và sanitized stacktrace.
+Suspect a Gradle core bug only with a minimal reproduction, plugin/application code reasonably ruled out, and version compatibility verified. If the stacktrace lies primarily inside a third-party plugin, check that plugin's documentation/issues and compatibility matrix first. Report to Gradle when there is evidence of a bug in Gradle's public behavior; include version, reproducer, and sanitized stacktrace.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-**Bài tập A — nhận diện wrapper.** Một log có `Execution failed for task ':validatePort'` và `NumberFormatException`. Hãy viết ba câu: task nào fail, context lỗi là gì và input nào sai.
+**Exercise A — Identify the wrapper.** A log shows `Execution failed for task ':validatePort'` and `NumberFormatException`. Write three sentences: which task failed, what the error context is, and which input was wrong.
 
-**Bài tập B — dựng lab.** Tạo `gradle-root-cause-lab` theo mục 6, chạy `clean test classes`, `validatePort -PdemoPort=8080` và `run --quiet`. Xác nhận stdout `ready on port 8080`.
+**Exercise B — Build the lab.** Create `gradle-root-cause-lab` per Section 6, run `clean test classes`, `validatePort -PdemoPort=8080`, and `run --quiet`. Confirm stdout `ready on port 8080`.
 
-**Bài tập C — nested cause.** Chạy `validatePort -PdemoPort=abc --stacktrace`. Tìm `GradleException` và `NumberFormatException` trong output, ghi lại frame đầu tiên thuộc custom task.
+**Exercise C — Nested cause.** Run `validatePort -PdemoPort=abc --stacktrace`. Locate `GradleException` and `NumberFormatException` in the output, and note the first frame belonging to the custom task.
 
-**Bài tập D — direct validation.** Chạy `validatePort -PdemoPort=70000 --stacktrace`. Vì sao lỗi range không có nested `NumberFormatException`?
+**Exercise D — Direct validation.** Run `validatePort -PdemoPort=70000 --stacktrace`. Why does the range error have no nested `NumberFormatException`?
 
-**Bài tập E — child JVM.** Chạy `run --args=abc --stacktrace`. Phân biệt stderr của `demo.Main` với Gradle `JavaExec` exit-code wrapper.
+**Exercise E — Child JVM.** Run `run --args=abc --stacktrace`. Distinguish `demo.Main`'s stderr from Gradle's `JavaExec` exit-code wrapper.
 
-**Bài tập F — Java độc lập.** Biên dịch `PortParser` và `Main` bằng `javac`, chạy `java ... demo.Main abc` và `java ... demo.Main 8080`. Vì sao command thứ nhất không chứa Gradle task wrapper?
+**Exercise F — Standalone Java.** Compile `PortParser` and `Main` with `javac`, and run `java ... demo.Main abc` and `java ... demo.Main 8080`. Why does the first command contain no Gradle task wrapper?
 
-**Bài tập G — JUnit.** Thêm method `intentionallyFailsForDiagnosisOnly` ở bản sao, chạy test filter, xem `build/test-results/test` và xác định expected/actual.
+**Exercise G — JUnit.** Add `intentionallyFailsForDiagnosisOnly` in a copy, run the test filter, inspect `build/test-results/test`, and identify expected vs. actual.
 
-**Bài tập H — Kotlin DSL compilation.** Thử sai identifier `unknownMethodName` trên bản sao build script. Tìm file/line `Unresolved reference`. Vì sao stacktrace dài không giúp bằng compiler diagnostic?
+**Exercise H — Kotlin DSL compilation.** Introduce an invalid identifier `unknownMethodName` in a copy of the build script. Locate the file/line of `Unresolved reference`. Why is a long stacktrace less helpful than the compiler diagnostic?
 
-**Bài tập I — missing plugin.** Dùng một plugin ID không tồn tại trên bản sao, so `pluginManagement.repositories` với project `repositories`. Cách khắc phục đúng nằm ở đâu?
+**Exercise I — Missing plugin.** Use a nonexistent plugin ID in a copy, and compare `pluginManagement.repositories` with project `repositories`. Where does the proper fix belong?
 
-**Bài tập J — dependency failure.** Giả lập một library không tồn tại bằng coordinates thử nghiệm, tìm `Could not find ...` trong failure report. Tại sao xóa cache không tạo artifact được?
+**Exercise J — Dependency failure.** Simulate a nonexistent library using test coordinates, and find `Could not find ...` in the failure report. Why won't wiping the cache create the artifact?
 
-**Bài tập K — 401/403/SSL.** Với một repository private trong môi trường thử nghiệm có quyền, phân loại lỗi authentication, authorization, certificate trust và network; không in credentials.
+**Exercise K — 401/403/SSL.** Against an authorized test private repository, classify authentication, authorization, certificate trust, and network failures; never print credentials.
 
-**Bài tập L — JDK compatibility.** So `./gradlew --version`, `java -version`, `javaToolchains`. Nêu trường hợp plugin Java 21 chạy trên daemon Java 17 sẽ fail ở đâu.
+**Exercise L — JDK compatibility.** Compare `./gradlew --version`, `java -version`, and `javaToolchains`. State where a Java 21 plugin running on a Java 17 daemon will fail.
 
-**Bài tập M — IDE vs CLI.** Khi IDE sync fail nhưng Wrapper help pass, ghi lại task, Gradle JVM và settings khác nhau. Chỉ ra đâu là chứng cứ gợi ý bug IDE integration.
+**Exercise M — IDE vs. CLI.** When IDE sync fails while Wrapper `help` passes, record differing tasks, Gradle JVM, and settings. Point out what evidence suggests an IDE integration bug.
 
-**Bài tập N — daemon crash.** Tìm daemon log khi daemon disappeared; kể ba nguyên nhân mà Java stacktrace không nhất thiết xuất hiện trong console.
+**Exercise N — Daemon crash.** Locate daemon logs when the daemon disappears; list three reasons why a Java stacktrace may not appear in the console.
 
-**Bài tập O — Configuration Cache.** Viết một custom task cố đọc `project.name` ở execution phase trên bản sao, bật Configuration Cache, đọc problems report và đề xuất typed task input.
+**Exercise O — Configuration Cache.** Write a custom task attempting to read `project.name` during execution in a copy, enable Configuration Cache, read the problems report, and propose a typed task input.
 
-**Bài tập P — full stacktrace.** So output của `--stacktrace` và `--full-stacktrace` trên cùng lỗi. Vì sao không nên coi frame `org.gradle.internal` đầu tiên là root cause?
+**Exercise P — Full stacktrace.** Compare `--stacktrace` and `--full-stacktrace` output on the same error. Why should the first `org.gradle.internal` frame not be treated as the root cause?
 
-**Bài tập Q — failures độc lập.** Dùng `--continue` trên project có hai tasks độc lập cố ý fail. Phân tích mỗi failure block và không gộp nguyên nhân.
+**Exercise Q — Independent failures.** Use `--continue` on a project with two independent tasks designed to fail. Analyze each failure block without merging their causes.
 
-**Bài tập R — bảo mật log.** Tạo bug report từ CI logs có URL private và token giả lập. Redact thông tin nhạy cảm nhưng giữ exception class/task/file:line hữu ích.
+**Exercise R — Log security.** Draft a bug report from CI logs containing a private URL and dummy token. Redact sensitive info while preserving useful exception class/task/file:line details.
 
-**Bài tập S — không che lỗi.** Một người sửa `:test` failure bằng `ignoreFailures=true`. Giải thích vì sao fix không hợp lệ, rồi khôi phục test gate.
+**Exercise S — Do not mask errors.** Someone "fixed" a `:test` failure with `ignoreFailures=true`. Explain why the fix is invalid and restore the test gate.
 
-**Bài tập T — regression test.** Sau sửa property `demoPort`, chạy task đơn và `clean check`. Khi nào còn cần integration test cho configuration từ CI?
+**Exercise T — Regression testing.** After fixing the `demoPort` property, run the single task and `clean check`. When is an integration test for configuration from CI still needed?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `BUILD FAILED` không phải root cause?
-2. `Where` và `What went wrong` trả lời những câu hỏi nào?
-3. `Exception is` xuất hiện khi nào?
-4. `--stacktrace` khác `--full-stacktrace` ở đâu?
-5. `--info` giúp gì bên cạnh `--stacktrace`?
-6. Tại sao `--debug` có thể nguy hiểm trong CI?
-7. `Caused by` mô tả điều gì trong Java Throwable?
-8. `Suppressed` khác `Caused by` thế nào?
-9. `... N more` có phải N exception mới không?
-10. Vì sao không luôn sửa deepest cause mà bỏ context?
-11. Task path `:compileJava` gợi ý đọc thông tin ở đâu?
-12. Lỗi Kotlin DSL unresolved reference là configuration hay task execution?
-13. Vì sao plugin not found phải xem `pluginManagement`?
-14. Lỗi `JavaExec` có thể cần đọc stderr ở đâu?
-15. Process exit code 1 có chứng minh Gradle bug không?
-16. Khi `:test` fail, test HTML/XML giúp gì?
-17. `--tests` giúp khoanh vùng như thế nào?
-18. Vì sao `NO-SOURCE` không chứng minh tests pass?
-19. `UnsupportedClassVersionError` liên quan hai JVM/bytecode contexts nào?
-20. `NoSuchMethodError` có thể xuất hiện do điều gì?
-21. Vì sao lỗi dependency SSL không được chữa bằng tắt TLS?
-22. `--refresh-dependencies` có tạo module chưa publish không?
-23. Khi daemon biến mất, cần đọc những logs ngoài console nào?
-24. Configuration Cache problems report gợi ý root cause ở đâu?
-25. Vì sao xóa cache ngay có thể làm mất dấu vết chẩn đoán?
-26. `--continue` có sửa lỗi đang xảy ra không?
-27. Khi IDE khác CLI, nên đối chiếu các biến môi trường nào?
-28. Vì sao bug report cần exact Gradle command/commit/JDK?
-29. Khi nào cần rerun task thay vì tin UP-TO-DATE?
-30. Thế nào là dấu hiệu fix đúng: task pass riêng nhưng release gates còn fail?
-31. Vì sao không nên đăng đầy đủ Build Scan nội bộ lên public tracker?
-32. Khi nào nên nghi bug Gradle core thay vì plugin/build logic?
+1. Why is `BUILD FAILED` not the root cause?
+2. What questions do `Where` and `What went wrong` answer?
+3. When does `Exception is` appear?
+4. How does `--stacktrace` differ from `--full-stacktrace`?
+5. How does `--info` help alongside `--stacktrace`?
+6. Why can `--debug` be dangerous in CI?
+7. What does `Caused by` describe in a Java `Throwable`?
+8. How does `Suppressed` differ from `Caused by`?
+9. Does `... N more` indicate N new exceptions?
+10. Why shouldn't you always fix the deepest cause while ignoring context?
+11. Where does task path `:compileJava` suggest reading information?
+12. Is a Kotlin DSL unresolved reference error configuration or task execution?
+13. Why check `pluginManagement` for plugin not found?
+14. Where should you read stderr for a `JavaExec` failure?
+15. Does process exit code 1 prove a Gradle bug?
+16. When `:test` fails, how do test HTML/XML reports help?
+17. How does `--tests` help narrow down failures?
+18. Why does `NO-SOURCE` not prove tests pass?
+19. Which two JVM/bytecode contexts does `UnsupportedClassVersionError` relate to?
+20. What can cause `NoSuchMethodError`?
+21. Why shouldn't an SSL dependency failure be fixed by disabling TLS?
+22. Does `--refresh-dependencies` create an unpublished module?
+23. When the daemon disappears, which logs beyond the console should you read?
+24. Where does the Configuration Cache problems report point for root cause?
+25. Why can deleting caches immediately destroy diagnostic evidence?
+26. Does `--continue` fix an active error?
+27. When IDE differs from CLI, which environment variables/settings should be compared?
+28. Why does a bug report need the exact Gradle command, commit, and JDK?
+29. When should you rerun a task instead of trusting `UP-TO-DATE`?
+30. What indicates a faulty fix: a single task passing while release gates still fail?
+31. Why shouldn't full internal Build Scans be posted to public trackers?
+32. When should you suspect a Gradle core bug rather than plugin/build logic?
 
-## 24. Tài liệu chính thức
+## 24. Official Documentation
 
 - [Gradle — Troubleshooting Builds](https://docs.gradle.org/current/userguide/troubleshooting.html)
 - [Gradle — Logging and Output](https://docs.gradle.org/current/userguide/logging.html)
@@ -1594,4 +1594,4 @@ Chỉ nghi ngờ bug Gradle core khi có minimal reproduction, plugin/applicatio
 - [Gradle — Build Scans](https://docs.gradle.org/current/userguide/inspect.html)
 - [Oracle Java — Throwable API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html)
 
-**Ghi nhớ:** Gradle failure report có thể bọc nhiều tầng lỗi. Dùng `Where`/`What went wrong` để định vị phase và task, `--stacktrace` để lần theo exception/cause, `--info` để xem bối cảnh trước lỗi, và compiler/test/subprocess reports để tìm **nguyên nhân ở đúng công cụ thực thi**. `Caused by` và frame thuộc mã của bạn thường hữu ích hơn generic `BUILD FAILED`, nhưng không bỏ qua contextual wrapper. Sửa một nguyên nhân có bằng chứng, tái hiện và chạy lại quality gate; đừng che lỗi bằng skip tasks, xóa cache hoặc tăng verbosity vô hạn.
+**Remember:** A Gradle failure report can wrap multiple layers of error. Use `Where`/`What went wrong` to pinpoint the phase and task, `--stacktrace` to trace exceptions and causes, `--info` to inspect pre-failure context, and compiler/test/subprocess reports to locate **the cause in the exact executing tool**. `Caused by` and frames belonging to your own code are usually more informative than a generic `BUILD FAILED`, though do not overlook the contextual wrapper. Fix an evidence-backed root cause, reproduce, and re-run the quality gate; never mask failures by skipping tasks, wiping caches, or cranking up verbosity blindly.

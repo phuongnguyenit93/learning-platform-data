@@ -1,118 +1,118 @@
-# Kết nối IPv6 và triển khai dual stack
+# IPv6 Connectivity and Dual-Stack Deployment
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-IPv4 vẫn được sử dụng rộng rãi trong mạng doanh nghiệp và các ứng dụng, nhưng không gian địa chỉ IPv4 hữu hạn, trong khi nhiều mạng truy nhập và thiết bị hiện đại đã hỗ trợ IPv6. Một hệ thống chỉ phục vụ IPv4 có thể gặp hạn chế về phạm vi kết nối, mở rộng địa chỉ hoặc tối ưu đường đi của người dùng. **Dual stack** là mô hình cho phép thành phần mạng và ứng dụng sử dụng cả **IPv4 lẫn IPv6** trong cùng giai đoạn chuyển đổi.
+IPv4 remains widely used in enterprise networks and applications, yet IPv4 address space is finite while many modern access networks and devices already support IPv6. An IPv4-only system can face limitations in reachability, address scaling, or user path optimization. **Dual stack** is a model allowing network components and applications to use both **IPv4 and IPv6** during transition phases.
 
-Trong **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản, phân quyền, VPC, ECS, OSS, cơ sở dữ liệu tới container, serverless, sự kiện, giám sát và quản trị chi phí. Bài thuộc chương **Nền tảng mạng VPC** này tập trung vào cách thiết kế và vận hành **kết nối IPv6 trong Alibaba Cloud VPC**, đồng thời duy trì khả năng phục vụ các client IPv4. Mục tiêu là triển khai có kiểm soát, kiểm thử được cả hai họ địa chỉ và tránh vô tình mở thêm bề mặt tấn công.
+In **CLOUD_PROVIDERS_ALIBABA**, learners build and operate applications on Alibaba Cloud—from accounts, authorization, VPC, ECS, OSS, and databases to containers, serverless, events, monitoring, and cost governance. This lesson in the **VPC Networking Fundamentals** chapter focuses on designing and operating **IPv6 connectivity in Alibaba Cloud VPC** while preserving service for IPv4 clients. The goal is controlled deployment, independent testing of both address families, and avoiding accidental exposure of extra attack surfaces.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt IPv4, IPv6, dual stack, IPv6-only và các kiểu triển khai dual stack ở biên hoặc xuyên suốt.
-- Mô tả quan hệ giữa **VPC IPv6 CIDR**, **vSwitch IPv6 CIDR**, **ENI/ECS**, **route table**, **IPv6 Gateway** và **IPv6 Internet bandwidth**.
-- Thiết kế đường đi của lưu lượng IPv6 nội bộ, Internet inbound và Internet outbound.
-- Phân biệt bản ghi DNS `A` và `AAAA`, khả năng IPv6 ở load balancer với khả năng IPv6 ở backend.
-- Bổ sung chính sách truy cập, kiểm thử, giám sát, rollback và tối ưu chi phí cho từng họ địa chỉ.
-- Thực hành chuyển một dịch vụ web/API từ IPv4 sang dual stack trên Alibaba Cloud mà vẫn bảo toàn đường truy cập IPv4.
+- Distinguish IPv4, IPv6, dual stack, IPv6-only, and edge vs. end-to-end dual-stack models.
+- Describe relationships among **VPC IPv6 CIDR**, **vSwitch IPv6 CIDR**, **ENI/ECS**, **route tables**, **IPv6 Gateway**, and **IPv6 Internet bandwidth**.
+- Design paths for internal IPv6 traffic, Internet inbound, and Internet outbound.
+- Distinguish DNS `A` and `AAAA` records, and IPv6 support at the load balancer vs. at the backend.
+- Add access policies, testing, monitoring, rollback, and cost optimization per address family.
+- Practice transitioning a web/API service from IPv4 to dual stack on Alibaba Cloud while preserving IPv4 paths.
 
-> **Phạm vi kỹ thuật:** Cấu hình và khả năng IPv6 phụ thuộc region, loại instance, dịch vụ, endpoint và phiên bản runtime. Với VPC Alibaba Cloud tại thời điểm tài liệu tham chiếu, mô hình là **IPv4-only hoặc IPv4/IPv6 dual stack**, chưa phải VPC IPv6-only thuần túy. Các bước thực hành phải xác minh hỗ trợ tại region/account đang dùng và biểu phí hiện hành.
+> **Technical scope:** IPv6 settings and capabilities depend on region, instance type, service, endpoint, and runtime version. For Alibaba Cloud VPCs as of the reference documentation, the model is **IPv4-only or IPv4/IPv6 dual stack**, not yet pure IPv6-only VPCs. Hands-on steps must verify support in the active region/account and current pricing schedules.
 
-## 2. Nền tảng IPv6 đủ dùng cho kiến trúc cloud
+## 2. Sufficient IPv6 Foundations for Cloud Architecture
 
-### 2.1. IPv4 và IPv6 khác nhau ở điểm nào?
+### 2.1. How Do IPv4 and IPv6 Differ?
 
-| Đặc điểm | IPv4 | IPv6 |
+| Characteristic | IPv4 | IPv6 |
 |---|---|---|
-Độ dài địa chỉ | 32 bit | 128 bit |
-Cách viết | Bốn số thập phân, ví dụ `10.20.1.10` | Tám nhóm hex có thể rút gọn, ví dụ `2001:db8:20:1::10` |
-CIDR | Ví dụ `10.20.0.0/16` | Ví dụ `2001:db8:20::/48` |
-Địa chỉ trong VPC | Thường dùng dải private IPv4 | VPC được cấp một IPv6 prefix; địa chỉ có phạm vi duy nhất toàn cầu nhưng chỉ kết nối nội bộ theo cấu hình mặc định |
-Internet | Có thể cần public IPv4/EIP, NAT Gateway tùy đường kết nối | Cần cấu hình IPv6 Gateway và quyền/băng thông Internet phù hợp, không mặc định đi qua IPv4 NAT |
-Phân giải tên | DNS `A` | DNS `AAAA` |
-Chẩn đoán | `ping -4`, `curl -4` | `ping -6`, `curl -6` |
+| Address length | 32 bits | 128 bits |
+| Notation | Four decimal octets, e.g., `10.20.1.10` | Eight hexadecimal groups (compressible), e.g., `2001:db8:20:1::10` |
+| CIDR | e.g., `10.20.0.0/16` | e.g., `2001:db8:20::/48` |
+| Addressing in VPC | Usually private IPv4 ranges | VPC receives an IPv6 prefix; addresses are globally unique yet internal-only by default |
+| Internet | May require public IPv4/EIP, NAT Gateway depending on path | Requires IPv6 Gateway and Internet permissions/bandwidth; does not traverse IPv4 NAT by default |
+| Name resolution | DNS `A` | DNS `AAAA` |
+| Diagnostics | `ping -4`, `curl -4` | `ping -6`, `curl -6` |
 
-Các địa chỉ dạng `2001:db8::/32` trong bài là **dải dành riêng cho tài liệu theo RFC 3849**, không phải địa chỉ để cấp phát thật cho tài nguyên. Trong thực tế, dùng IPv6 prefix do Alibaba Cloud cấp từ hệ thống hoặc pool được hỗ trợ.
+Addresses like `2001:db8::/32` in this lesson belong to the **documentation-reserved range per RFC 3849**, not addresses to allocate to real resources. In practice, use IPv6 prefixes assigned by Alibaba Cloud from the system or supported pools.
 
-### 2.2. Thuật ngữ cần nắm
+### 2.2. Terminology to Know
 
-- **CIDR/prefix:** `/64` nói về số bit mạng; một prefix IPv6 `/64` có không gian địa chỉ rất lớn. Không suy ra mô hình “/24 để có 254 host” của IPv4.
-- **Dual stack host:** hệ điều hành hoặc network interface có cả IPv4 và IPv6, đồng thời dịch vụ mạng có thể dùng cả hai.
-- **Dual stack service:** client có thể kết nối bằng hai họ địa chỉ. Điều này **không nhất thiết** yêu cầu mọi kết nối bên trong cũng là IPv6.
-- **Link-local address:** địa chỉ `fe80::/10` phục vụ trao đổi trong một link; không dùng nó như địa chỉ public Internet hoặc endpoint ứng dụng ổn định.
-- **Neighbor Discovery/ICMPv6:** các thành phần cốt lõi của IPv6, bao gồm tìm láng giềng và một số thông báo phục vụ Path MTU Discovery. Chặn toàn bộ ICMPv6 có thể gây lỗi kết nối khó chẩn đoán.
-- **NAT64/DNS64:** kỹ thuật kết nối giữa mạng chỉ có IPv6 và đích IPv4; không mặc định xuất hiện khi bật dual stack trên Alibaba Cloud.
-- **Happy Eyeballs:** cơ chế một số client dùng để chọn đường kết nối IPv4/IPv6 phù hợp khi hostname có cả A và AAAA. Không nên phụ thuộc vào cơ chế này để che giấu cấu hình IPv6 hỏng.
+- **CIDR/prefix:** `/64` specifies network bit length; an IPv6 `/64` prefix has an enormous address space. Do not transfer IPv4's "/24 for 254 hosts" mental model.
+- **Dual-stack host:** an OS or network interface possessing both IPv4 and IPv6, where network services can use both.
+- **Dual-stack service:** clients can connect over both address families. This does **not necessarily** require every internal connection to also use IPv6.
+- **Link-local address:** `fe80::/10` addresses used for communication on a single link; never use them as public Internet addresses or stable app endpoints.
+- **Neighbor Discovery / ICMPv6:** core IPv6 mechanisms including neighbor resolution and Path MTU Discovery messages. Blocking all ICMPv6 can cause hard-to-diagnose connectivity failures.
+- **NAT64 / DNS64:** techniques bridging IPv6-only networks to IPv4 destinations; not enabled automatically when turning on dual stack in Alibaba Cloud.
+- **Happy Eyeballs:** mechanism some clients use to pick between IPv4 and IPv6 paths when a hostname has both `A` and `AAAA`. Never rely on it to mask a broken IPv6 setup.
 
-### 2.3. Ba mức hỗ trợ dual stack
+### 2.3. Three Levels of Dual-Stack Support
 
-| Mức | Đường từ client | Đường tới backend | Khi nào phù hợp |
+| Level | Path from Client | Path to Backend | When Suitable |
 |---|---|---|---|
-**Dual stack ở biên (edge)** | Client IPv4 hoặc IPv6 → load balancer/edge hỗ trợ hai họ | Có thể vẫn là IPv4 | Bắt đầu phục vụ người dùng IPv6 với thay đổi backend ít nhất |
-**Dual stack end-to-end** | Client và load balancer hỗ trợ hai họ | ECS/ứng dụng, luồng nội bộ cũng có IPv6 | Khi workload nội bộ có nhu cầu IPv6 hoặc yêu cầu chuyển đổi sâu |
-**IPv6-only workload** | Chỉ có IPv6 | Chỉ có IPv6 | Một mô hình chuyển đổi chuyên biệt; **không giả định** Alibaba Cloud VPC hiện cho phép IPv6-only natively |
+| **Edge dual stack** | IPv4 or IPv6 clients → dual-stack load balancer/edge | Can remain IPv4 | Starting to serve IPv6 users with minimal backend changes |
+| **End-to-end dual stack** | Dual-stack clients and load balancer | ECS/apps and internal flows also have IPv6 | When internal workloads need IPv6 or deep migration is required |
+| **IPv6-only workload** | IPv6 only | IPv6 only | Specialized transition model; **do not assume** Alibaba Cloud VPC natively allows IPv6-only |
 
-Với phần lớn ứng dụng đã chạy ổn định trên IPv4, **bắt đầu từ edge dual stack**, quan sát lưu lượng rồi mở rộng vào backend khi có nhu cầu là hướng chuyển đổi dễ kiểm soát.
+For most applications already stable on IPv4, **starting with edge dual stack**, observing traffic, and expanding to backends when needed is the most controllable rollout strategy.
 
-## 3. Các thành phần Alibaba Cloud tham gia kết nối IPv6
+## 3. Alibaba Cloud Components Involved in IPv6 Connectivity
 
-### 3.1. VPC, vSwitch và địa chỉ IPv6
+### 3.1. VPC, vSwitch, and IPv6 Addressing
 
-Để một ECS instance có thể giao tiếp IPv6 trên VPC, cần cấu hình theo nhiều lớp:
+For an ECS instance to communicate over IPv6 in a VPC, configuration spans multiple layers:
 
-1. **Region hỗ trợ IPv6 dual stack.** Không mặc định mọi region và mọi dịch vụ đều có cùng tính năng.
-2. **VPC được bật IPv6.** Với hình thức cấp phát theo hệ thống, VPC thường nhận một IPv6 CIDR **/56**; Alibaba Cloud còn cung cấp phương án quản lý địa chỉ qua IPAM tại những nơi hỗ trợ.
-3. **vSwitch được bật IPv6.** Một vSwitch nhận prefix IPv6 **/64** thuộc phạm vi VPC tương ứng. Việc bật IPv6 ở VPC không thay thế kiểm tra prefix ở từng vSwitch.
-4. **ENI/ECS có địa chỉ IPv6.** Kiểm tra instance family, hạn mức IPv6 per ENI và địa chỉ đã được cấp.
-5. **Hệ điều hành có cấu hình IPv6 đúng.** Tùy image hoặc cách cấp địa chỉ, cần xác minh địa chỉ/route/IPv6 stack trong OS.
-6. **Security group và network path cho phép.** Quy tắc IPv4 không tự trở thành quy tắc IPv6.
+1. **Region supports IPv6 dual stack.** Do not assume every region and service offers identical features.
+2. **VPC has IPv6 enabled.** With system allocation, a VPC typically receives a **/56** IPv6 CIDR; Alibaba Cloud also offers IPAM-based address management where supported.
+3. **vSwitch has IPv6 enabled.** A vSwitch receives a **/64** IPv6 prefix within its VPC's scope. Enabling IPv6 on the VPC does not replace checking prefixes on each vSwitch.
+4. **ENI/ECS has an IPv6 address.** Check instance family support, IPv6-per-ENI quotas, and assigned addresses.
+5. **OS has valid IPv6 configuration.** Depending on image or allocation mode, verify OS-level IPv6 addresses, routes, and stack settings.
+6. **Security groups and network paths permit traffic.** IPv4 rules do not automatically become IPv6 rules.
 
-Ví dụ tổ chức địa chỉ minh họa:
+Illustrative addressing table:
 
-| Tài nguyên | IPv4 minh họa | IPv6 minh họa | Ghi chú |
+| Resource | Illustrative IPv4 | Illustrative IPv6 | Notes |
 |---|---|---|---|
-VPC `commerce-prod` | `10.20.0.0/16` | Prefix /56 do hệ thống/IPAM cấp | Prefix IPv6 thật phải lấy từ console/API |
-vSwitch ứng dụng zone A | `10.20.1.0/24` | Một prefix /64 thuộc VPC | Nằm trong một zone |
-vSwitch ứng dụng zone B | `10.20.2.0/24` | Một prefix /64 khác | Tách vùng khả dụng |
-ECS API A | `10.20.1.10` | Một IPv6 thuộc /64 của zone A | Địa chỉ trên ENI |
-ECS API B | `10.20.2.10` | Một IPv6 thuộc /64 của zone B | Giữ đường IPv4 song song |
+| VPC `commerce-prod` | `10.20.0.0/16` | /56 prefix assigned by system/IPAM | Obtain real IPv6 prefix from console/API |
+| App vSwitch zone A | `10.20.1.0/24` | One /64 prefix inside VPC | Resides in one zone |
+| App vSwitch zone B | `10.20.2.0/24` | Another /64 prefix | Fault-domain separation |
+| ECS API A | `10.20.1.10` | One IPv6 from zone A's /64 | Address on ENI |
+| ECS API B | `10.20.2.10` | One IPv6 from zone B's /64 | Keeps IPv4 path in parallel |
 
-Địa chỉ IPv6 có thể được hệ thống cấp và quản lý; ví dụ trên cố ý không tự gán một IPv6 thực. Cần lập kế hoạch sớm: theo tài liệu giới hạn của IPv6 Gateway, **IPv6 CIDR đã bật cho VPC/vSwitch không thể gỡ riêng theo cách thông thường**. Đây là một ràng buộc quan trọng khi muốn rollback hoặc thay đổi tổ chức địa chỉ.
+IPv6 addresses can be allocated and managed by the platform; the examples above intentionally avoid inventing real IPv6 addresses. Plan early: per IPv6 Gateway limit docs, **an IPv6 CIDR enabled on a VPC/vSwitch cannot normally be removed individually**. This is a critical constraint when considering rollback or renumbering.
 
-### 3.2. Route table và IPv6 Gateway
+### 3.2. Route Tables and IPv6 Gateway
 
-Một VPC có route table để điều hướng lưu lượng. Khi bật IPv6, các route cho prefix vSwitch nội bộ cho phép giao tiếp IPv6 trong phạm vi mạng; để đi Internet IPv6 cần có đường mặc định đúng và quyền/băng thông thích hợp.
+A VPC uses route tables to steer traffic. When IPv6 is enabled, internal vSwitch prefix routes enable IPv6 communication within the network; reaching the IPv6 Internet requires an appropriate default route plus Internet permissions/bandwidth.
 
-- **Đường nội bộ:** địa chỉ đích thuộc prefix vSwitch trong VPC, đi theo route IPv6 nội bộ của VPC.
-- **Đường Internet:** route đích `::/0` thường trỏ tới **IPv6 Gateway** trên các route table có cấu hình phù hợp.
-- **Bảng route tùy chỉnh:** nếu vSwitch dùng custom route table, phải kiểm tra route `::/0` tới IPv6 Gateway có tồn tại hay không; không dựa vào giả định route của system table áp dụng cho mọi custom table.
-- **Kết nối VPC/hybrid:** IPv6 qua peering, Transit Router, Express Connect hoặc thành phần kết nối khác phụ thuộc chức năng hỗ trợ, CIDR và route ở từng đầu. Bật IPv6 trong một VPC không tự quảng bá route tới mọi mạng khác.
+- **Internal path:** destinations inside VPC vSwitch prefixes follow the VPC's internal IPv6 routes.
+- **Internet path:** destination `::/0` typically points to the **IPv6 Gateway** on properly configured route tables.
+- **Custom route tables:** if a vSwitch uses a custom route table, verify whether a `::/0` route to the IPv6 Gateway exists; do not assume system-table routes automatically apply to every custom table.
+- **VPC/hybrid interconnects:** IPv6 over peering, Transit Router, Express Connect, or other links depends on feature support, CIDRs, and routes on each end. Enabling IPv6 in one VPC does not automatically advertise routes to every other network.
 
-**IPv6 Gateway** quản lý kết nối IPv6 Internet cho tài nguyên VPC theo cấu hình. Tài liệu Alibaba Cloud quy định một gateway IPv6 cho mỗi VPC trong các phạm vi được hỗ trợ. Gateway **không có nghĩa** mọi instance đã được mở Internet.
+The **IPv6 Gateway** manages IPv6 Internet connectivity for VPC resources per configuration. Alibaba Cloud documentation specifies one IPv6 gateway per VPC in supported scopes. Having a gateway **does not mean** all instances are open to the Internet.
 
-### 3.3. IPv6 Internet bandwidth và egress-only rule
+### 3.3. IPv6 Internet Bandwidth and Egress-Only Rules
 
-Alibaba Cloud mặc định để IPv6 của tài nguyên **giao tiếp nội bộ** sau khi bật IPv6 cho VPC/vSwitch. Để ECS có thể giao tiếp qua IPv6 Internet, cần kích hoạt **IPv6 Internet bandwidth** cho địa chỉ IPv6 tương ứng và cấu hình route, security group, host firewall thích hợp.
+Alibaba Cloud defaults resource IPv6 addresses to **internal communication** after enabling IPv6 on a VPC/vSwitch. For an ECS to communicate over the IPv6 Internet, you must enable **IPv6 Internet bandwidth** for that IPv6 address and configure appropriate routes, security groups, and host firewalls.
 
-Nếu workload chỉ cần **khởi tạo kết nối ra Internet** (ví dụ gọi một dịch vụ đối tác IPv6), có thể sử dụng **egress-only rule** trên IPv6 Gateway theo điều kiện sản phẩm, để chặn kết nối từ Internet chủ động đi vào. Đây không phải tính năng tương đương NAT66; một instance vẫn có IPv6 riêng, còn gateway áp chính sách hướng kết nối.
+If a workload only needs to **initiate outbound connections to the Internet** (e.g., calling an IPv6 partner service), you can use an **egress-only rule** on the IPv6 Gateway per product conditions to block Internet-initiated inbound connections. This is not equivalent to NAT66; the instance retains its own IPv6 address while the gateway enforces connection-direction policy.
 
-| Mục đích | Cách tiếp cận | Chú ý |
+| Purpose | Approach | Notes |
 |---|---|---|
-Giao tiếp ECS ↔ ECS qua IPv6 trong VPC | IPv6 VPC/vSwitch, ENI và route nội bộ | Mặc định không cần mua băng thông IPv6 Internet |
-ECS gọi đích IPv6 công khai | IPv6 Gateway, bật Internet bandwidth cho IPv6, `::/0`, egress rule phù hợp | Dùng egress-only nếu không muốn Internet chủ động kết nối vào |
-Internet truy cập trực tiếp IPv6 ECS | Bật Internet bandwidth, `::/0`, SG/host firewall inbound, dịch vụ lắng nghe IPv6 | Chỉ nên cho phép với endpoint thật sự công khai |
-Internet truy cập website qua ALB dual stack | Tạo/cấu hình **dual-stack ALB** và bật Internet IPv6 của ALB theo kiểu instance | Quy trình Internet IPv6 của ALB có thể **khác** ECS qua IPv6 Gateway |
-Ứng dụng chỉ cần client IPv6 tới API | Edge dual stack, backend có thể vẫn IPv4 | Xác minh đường backend được load balancer và sản phẩm hỗ trợ |
+| ECS ↔ ECS IPv6 within VPC | VPC/vSwitch IPv6, ENI, and internal routes | Does not require purchasing IPv6 Internet bandwidth by default |
+| ECS calling public IPv6 target | IPv6 Gateway, enable Internet bandwidth for IPv6, `::/0`, proper egress rules | Use egress-only if Internet-initiated inbound should be blocked |
+| Internet directly hitting ECS IPv6 | Enable Internet bandwidth, `::/0`, inbound SG/host firewall, app listening on IPv6 | Enable only for genuinely public endpoints |
+| Internet reaching website via dual-stack ALB | Provision/configure **dual-stack ALB** and enable ALB IPv6 Internet per instance type | ALB's IPv6 Internet workflow can **differ** from ECS via IPv6 Gateway |
+| App only needs IPv6 clients to reach API | Edge dual stack; backend can remain IPv4 | Verify backend path supported by load balancer and product |
 
-## 4. Thiết kế kiến trúc dual stack cho ứng dụng
+## 4. Designing Dual-Stack Architecture for Applications
 
-Giả sử một backend Spring Boot trên ECS phục vụ API thương mại điện tử, sử dụng RDS và OSS, có yêu cầu cho phép cả client IPv4 và IPv6. Một sơ đồ khái niệm:
+Suppose a Spring Boot backend on ECS serves an e-commerce API using RDS and OSS, and must accept both IPv4 and IPv6 clients. Conceptual diagram:
 
 ```mermaid
 flowchart TB
-    V4["Client IPv4"]
-    V6["Client IPv6"]
-    DNS["DNS: A và AAAA hoặc CNAME theo endpoint"]
-    ALB["ALB dual stack: HTTPS 443"]
+    V4["IPv4 Client"]
+    V6["IPv6 Client"]
+    DNS["DNS: A and AAAA or CNAME per endpoint"]
+    ALB["Dual-stack ALB: HTTPS 443"]
     V4 --> DNS
     V6 --> DNS
     DNS --> ALB
@@ -124,7 +124,7 @@ flowchart TB
         subgraph ZB["vSwitch Zone B"]
             APP2["Spring Boot ECS B - IPv4 + IPv6"]
         end
-        DB[("RDS - endpoint theo hỗ trợ thực tế")]
+        DB[("RDS - endpoint per actual support")]
         GATE["IPv6 Gateway"]
     end
 
@@ -132,177 +132,177 @@ flowchart TB
     ALB --> APP2
     APP1 --> DB
     APP2 --> DB
-    APP1 -. "IPv6 outbound khi được phép" .-> GATE
-    APP2 -. "IPv6 outbound khi được phép" .-> GATE
-    GATE --> OUT["Dịch vụ ngoài VPC hỗ trợ IPv6"]
+    APP1 -. "IPv6 outbound when permitted" .-> GATE
+    APP2 -. "IPv6 outbound when permitted" .-> GATE
+    GATE --> OUT["External IPv6-capable services"]
 ```
 
-Sơ đồ có ba đường đi cần phân biệt:
+Three distinct paths appear in this diagram:
 
-1. **Client → ALB:** ALB tiếp nhận IPv4 hoặc IPv6 tùy cấu hình phiên bản địa chỉ, listener và Internet accessibility. Đây là việc **publish dịch vụ**.
-2. **ALB → ECS:** có thể đi qua IPv4 hoặc cơ chế được sản phẩm hỗ trợ; **không được suy ra** backend bắt buộc phải nhận IPv6 chỉ vì ALB tiếp nhận IPv6 ở phía client.
-3. **ECS → Internet IPv6:** là kết nối outbound riêng, có route `::/0`, IPv6 Internet bandwidth và chính sách gateway/security group phù hợp. Không phụ thuộc việc backend đang được publish qua ALB.
+1. **Client → ALB:** ALB accepts IPv4 or IPv6 depending on IP version config, listeners, and Internet accessibility. This is **publishing the service**.
+2. **ALB → ECS:** may traverse IPv4 or a product-supported mechanism; **do not infer** that backends must accept IPv6 solely because ALB accepts client IPv6.
+3. **ECS → IPv6 Internet:** a separate outbound connection requiring `::/0` routing, IPv6 Internet bandwidth, and matching gateway/security group policies. Independent of whether the backend is published via ALB.
 
-Ứng dụng kết nối RDS, OSS, cache, queue hoặc API của Alibaba Cloud phải xem **từng endpoint** có hỗ trợ IPv6 trong region và hình thức kết nối đã chọn hay không. Giữ IPv4 cho những phụ thuộc chưa hỗ trợ hoặc không có lý do chuyển đổi. Chuyển sang dual stack không bắt buộc phải đổi toàn bộ kết nối cơ sở dữ liệu sang IPv6 trong một lần phát hành.
+When connecting to RDS, OSS, caches, queues, or Alibaba Cloud APIs, check whether **each individual endpoint** supports IPv6 in the selected region and connection mode. Keep IPv4 for dependencies that lack IPv6 support or have no reason to switch. Moving to dual stack does not force migrating every database link to IPv6 in a single release.
 
-### 4.1. Hai phương án triển khai
+### 4.1. Two Deployment Options
 
-**Phương án A — dual stack tại lớp public entry:**
+**Option A — Dual stack at the public entry tier:**
 
-- Dùng ALB hoặc dịch vụ biên có IPv4/IPv6 được hỗ trợ.
-- Client IPv6 kết nối lớp biên; backend/DB vẫn dùng private IPv4 như hiện tại.
-- Ít thay đổi ứng dụng, phù hợp lần triển khai đầu tiên.
-- Cần phân tích log để biết IP gốc của client và áp dụng rate limit/WAF cho IPv6 đúng cách.
+- Use an ALB or edge product supporting IPv4/IPv6.
+- IPv6 clients connect to the edge; backends/DB stay on private IPv4 as before.
+- Minimal application changes; ideal for initial rollout.
+- Parse logs to capture real client IPs and enforce IPv6 rate limiting/WAF properly.
 
-**Phương án B — dual stack thêm ở tầng backend:**
+**Option B — Dual stack extended to the backend tier:**
 
-- Bật IPv6 cho VPC, vSwitch, ENI/ECS; mở rule và OS theo nhu cầu.
-- Ứng dụng có thể lắng nghe IPv4 + IPv6; service discovery và health check phải tương thích.
-- Kiểm thử riêng các kết nối tới cache, message broker, database, hệ thống quan sát và partner.
-- Phức tạp hơn về network policy, firewall, dependency và giám sát.
+- Enable IPv6 on VPC, vSwitches, and ENIs/ECS; update security rules and OS settings as needed.
+- Applications can listen on IPv4 + IPv6; service discovery and health checks must be compatible.
+- Independently test connections to caches, message brokers, databases, observability systems, and partners.
+- Higher complexity across network policies, firewalls, dependencies, and monitoring.
 
-Chọn A nếu mục tiêu chỉ là mở kết nối cho người dùng cuối IPv6. Chọn B khi có yêu cầu giao tiếp IPv6 nội bộ, hệ thống đối tác IPv6 hoặc chiến lược chuyển đổi mạng dài hạn.
+Choose Option A if the sole goal is opening connectivity for IPv6 end users. Choose Option B when internal IPv6 communication, IPv6 partner systems, or a long-term network transition strategy requires it.
 
-## 5. DNS: xuất bản A/AAAA mà không phá đường IPv4
+## 5. DNS: Publishing A/AAAA Without Breaking IPv4
 
-DNS là bước quyết định **client có thử kết nối bằng IPv6 hay không**. Có địa chỉ IPv6 trên ECS nhưng không công bố hostname không tạo ra một dịch vụ Internet IPv6; ngược lại, thêm AAAA quá sớm có thể khiến client gặp lỗi nếu đường IPv6 chưa hoàn chỉnh.
+DNS determines **whether clients attempt to connect over IPv6**. Having an IPv6 address on ECS without publishing a hostname does not expose an IPv6 Internet service; conversely, adding `AAAA` too early can break clients if the IPv6 path is incomplete.
 
-| Loại bản ghi | Kết quả | Ví dụ minh họa |
+| Record Type | Result | Illustrative Example |
 |---|---|---|
-`A` | Hostname → IPv4 | `api.example.com → 203.0.113.10` |
-`AAAA` | Hostname → IPv6 | `api.example.com → 2001:db8::10` |
-`CNAME` | Hostname → hostname đích | `api.example.com → my-alb.example.net` |
+| `A` | Hostname → IPv4 | `api.example.com → 203.0.113.10` |
+| `AAAA` | Hostname → IPv6 | `api.example.com → 2001:db8::10` |
+| `CNAME` | Hostname → target hostname | `api.example.com → my-alb.example.net` |
 
-Các IP ở bảng thuộc dải tài liệu; tên `example.com` dùng cho minh họa. Với ALB và dịch vụ biên có **DNS name do Alibaba Cloud cung cấp**, ưu tiên cách trỏ DNS theo tài liệu sản phẩm, thường là CNAME hoặc cơ chế alias tương đương, thay vì giả định một IP tĩnh sẽ không đổi. Tránh cố đặt đồng thời A/AAAA và CNAME tại cùng hostname khi vi phạm quy tắc DNS.
+IPs in the table belong to documentation ranges; `example.com` is illustrative. For ALBs and edge services with an **Alibaba Cloud-provided DNS name**, follow product DNS guidance—typically `CNAME` or an equivalent alias mechanism—instead of assuming a static IP will never change. Avoid putting `A`/`AAAA` and `CNAME` on the same hostname where DNS rules forbid it.
 
-Một quy trình publish tốt:
+A solid publishing workflow:
 
-1. Chuẩn bị hostname kiểm thử, ví dụ `ipv6-test.example.com`, không ảnh hưởng hostname production.
-2. Kiểm tra IPv4/IPv6 từ client thực tế bằng `curl -4` và `curl -6`.
-3. Đo handshake TLS, HTTP status, độ trễ và log cho từng họ địa chỉ.
-4. Xác minh certificate TLS khớp hostname, listener thực sự nhận IPv6 và backend health check bình thường.
-5. Publish bản ghi tương thích cho hostname production sau khi kiểm thử; theo dõi tỷ lệ request và lỗi theo `ip_family`.
-6. Khi rollback DNS, xóa/điều chỉnh AAAA hoặc cấu hình public IPv6 theo kế hoạch; dự kiến thời gian cache DNS theo TTL và kiểm chứng cả client cache/recursive resolver.
+1. Prepare a test hostname, e.g., `ipv6-test.example.com`, without touching the production hostname.
+2. Test IPv4/IPv6 from real clients using `curl -4` and `curl -6`.
+3. Measure TLS handshake, HTTP status, latency, and logs for each address family.
+4. Confirm the TLS certificate matches the hostname, the listener receives IPv6, and backend health checks stay green.
+5. Publish compatible records for the production hostname after verification; track request rates and errors by `ip_family`.
+6. To roll back DNS, remove/adjust `AAAA` or public IPv6 settings per plan; account for DNS TTL caching and check both client caches and recursive resolvers.
 
-**Lưu ý:** AAAA chỉ cung cấp dữ liệu phân giải tên, không thay security group, Internet bandwidth, listener hoặc route.
+**Note:** `AAAA` provides only name resolution; it does not replace security groups, Internet bandwidth, listeners, or routes.
 
-## 6. Mạng bảo mật: đánh giá IPv4 và IPv6 song song
+## 6. Network Security: Evaluating IPv4 and IPv6 in Parallel
 
-Chuyển sang dual stack mở thêm một đường đi tới hệ thống. Một quy tắc IPv4 như `0.0.0.0/0` không đồng nghĩa đã cấu hình tương ứng cho IPv6, và `::/0` có nghĩa là **mọi nguồn IPv6** — cần thận trọng khi đưa vào inbound rule.
+Enabling dual stack adds a second path into the system. An IPv4 rule like `0.0.0.0/0` does not create an equivalent IPv6 rule, and `::/0` means **all IPv6 sources**—exercise caution before putting it into inbound rules.
 
-### 6.1. Ma trận rule gợi ý
+### 6.1. Suggested Rule Matrix
 
-| Vị trí | IPv4 | IPv6 | Mục đích |
+| Location | IPv4 | IPv6 | Purpose |
 |---|---|---|---|
-Public ALB inbound HTTPS | Cho phép TCP/443 từ nguồn được yêu cầu | Cho phép TCP/443 từ nguồn IPv6 được yêu cầu | Phục vụ web; áp WAF/rate limiting theo sản phẩm |
-ECS API phía sau ALB | Giới hạn nguồn/backend service | Chỉ mở IPv6 khi ALB hoặc dịch vụ thực sự dùng IPv6 tới backend | Không để ECS API trực tiếp public nếu không cần |
-SSH/RDP/bastion | Chỉ nguồn quản trị cụ thể | Chỉ nguồn quản trị IPv6 cụ thể hoặc không mở | Tránh cổng quản trị public đại trà |
-RDS/cache | Chỉ private CIDR/SG của app | Chỉ IPv6 private path nếu service hỗ trợ và có yêu cầu | Không mở dữ liệu ra Internet |
-ECS outbound Internet | Theo use case | IPv6 Internet bandwidth, route và egress-only nếu cần | Chặn inbound không mong muốn, giới hạn egress |
+| Public ALB inbound HTTPS | Allow TCP/443 from required sources | Allow TCP/443 from required IPv6 sources | Web serving; apply WAF/rate limiting per product |
+| Backend API ECS behind ALB | Restrict to LB/backend sources | Open IPv6 only if ALB/service actually sends IPv6 to backends | Avoid direct public exposure of API ECS unnecessarily |
+| SSH/RDP/bastion | Specific admin sources only | Specific IPv6 admin sources only, or keep closed | Avoid wide-open public management ports |
+| RDS/cache | App private CIDRs/SGs only | Private IPv6 path only if service supports and requires it | Never expose data stores to the Internet |
+| ECS outbound Internet | Per use case | IPv6 Internet bandwidth, routes, and egress-only if needed | Block unsolicited inbound, scope egress |
 
-Security group ECS có thể quản lý `ICMPv4` và `ICMPv6` riêng. Không chặn mù quáng mọi ICMPv6 vì có loại message phục vụ Neighbor Discovery/Path MTU Discovery và vận hành mạng. Thiết kế rule theo loại message và nhu cầu kiểm thử; host firewall trong Linux/Windows là một lớp khác nữa.
+ECS security groups manage `ICMPv4` and `ICMPv6` separately. Never blindly block all ICMPv6, since certain message types handle Neighbor Discovery, Path MTU Discovery, and network operation. Design rules by message type and testing needs; Linux/Windows host firewalls represent yet another layer.
 
-Kiểm tra cả **network ACL** (nếu triển khai), route, security group, OS firewall và rule ở load balancer/WAF. Cấu hình bảo mật ở một lớp đúng vẫn có thể bị chặn ở lớp khác. Khi có kết nối VPC peering hoặc kết nối hybrid, phải xét quyền và route ở **cả hai chiều**.
+Check **network ACLs** (if deployed), routes, security groups, OS firewalls, and load balancer/WAF rules. Valid security at one layer can still be blocked at another. For VPC peering or hybrid links, check permissions and routes in **both directions**.
 
-### 6.2. Lỗi điển hình khi chuyển đổi
+### 6.2. Typical Migration Mistakes
 
-- Cho phép IPv4 `443` nhưng bỏ qua IPv6 `443`; client IPv6 timeout.
-- Mở `::/0` cho SSH chỉ để “thử nhanh”, rồi quên thu hồi.
-- Đóng toàn bộ ICMPv6 làm lỗi MTU lớn hoặc mất kết nối trong một số đường mạng.
-- Ghi nhận IP client trong ứng dụng mà không xử lý IPv6 hoặc proxy header; hệ thống anti-abuse hoạt động sai.
-- Mở trực tiếp Internet IPv6 ở ECS dù kiến trúc yêu cầu mọi inbound phải đi qua ALB/WAF.
-- Cho rằng “địa chỉ IPv6 là global nên mặc định public”; trong VPC Alibaba Cloud, **public Internet access cần bật và kiểm soát riêng**.
+- Allowing IPv4 `443` while forgetting IPv6 `443`; IPv6 clients time out.
+- Opening `::/0` for SSH just to "test quickly" and forgetting to revoke it.
+- Blocking all ICMPv6, causing large-MTU drops or broken connectivity on some paths.
+- Logging client IPs in app code without handling IPv6 or proxy headers; anti-abuse systems break.
+- Opening direct IPv6 Internet on ECS even though architecture requires all inbound via ALB/WAF.
+- Assuming "IPv6 addresses are global so they are public by default"; in Alibaba Cloud VPC, **public Internet access must be enabled and controlled separately**.
 
-## 7. Các bước triển khai ECS dual stack trên Alibaba Cloud
+## 7. Steps to Deploy Dual-Stack ECS on Alibaba Cloud
 
-Quy trình bên dưới mang tính thực hành theo thứ tự phụ thuộc. Tên màn hình/thao tác có thể thay đổi; chỉ áp dụng tại region, image và instance family hỗ trợ.
+The procedure below follows dependency order. Screen/action names may vary; apply only in supported regions, images, and instance families.
 
-### Bước 1 — Kiểm kê và lên kế hoạch
+### Step 1 — Inventory and Plan
 
-Xác định VPC/region, tất cả vSwitch, route table (system hay custom), ECS/ENI, security group, ALB, public DNS, service dependencies. Chọn rõ yêu cầu: kết nối nội bộ IPv6, outbound IPv6 hay inbound IPv6. Ước tính chi phí Internet bandwidth, các quota IP/ENI và độ phức tạp quan sát.
+Identify VPC/region, all vSwitches, route tables (system or custom), ECS/ENIs, security groups, ALBs, public DNS, and service dependencies. Clarify requirements: internal IPv6, outbound IPv6, or inbound IPv6. Estimate Internet bandwidth fees, IP/ENI quotas, and observability complexity.
 
-### Bước 2 — Bật IPv6 cho VPC và vSwitch
+### Step 2 — Enable IPv6 on VPC and vSwitches
 
-Trên VPC console, chọn hình thức cấp IPv6 theo hệ thống hoặc IPAM khi được hỗ trợ; xác nhận prefix VPC. Tiếp tục bật IPv6 cho vSwitch liên quan, kiểm tra prefix /64 và khả năng chia địa chỉ hợp lý giữa các zone. Ghi lại VPC ID, vSwitch ID, CIDR và người sở hữu cấu hình. **Không xem việc bật prefix là thao tác dễ hoàn tác**, do ràng buộc không thể gỡ CIDR sau khi kích hoạt trong các tình huống được tài liệu sản phẩm nêu.
+In the VPC console, select system or IPAM IPv6 allocation where supported and confirm the VPC prefix. Enable IPv6 on relevant vSwitches, checking `/64` prefixes and clean allocation across zones. Record VPC ID, vSwitch ID, CIDRs, and owner. **Do not treat enabling the prefix as easily reversible**, given the constraint against removing CIDRs once activated described in product docs.
 
-### Bước 3 — Cấp IPv6 cho ECS/ENI
+### Step 3 — Assign IPv6 to ECS/ENIs
 
-Trong ECS console, gán địa chỉ IPv6 vào ENI/instance được hỗ trợ; kiểm tra giới hạn số IPv6 trên ENI và bản ghi địa chỉ trong console. Sau đó đăng nhập hệ điều hành qua kênh quản trị an toàn và xác minh `ip -6 addr` hoặc công cụ tương ứng. Nếu OS chưa nhận địa chỉ, áp dụng hướng dẫn theo image/distribution và cách cấp phát của Alibaba Cloud.
+In the ECS console, assign IPv6 addresses to supported ENIs/instances; check IPv6-per-ENI limits and assigned records in the console. Log into the OS over a secure admin channel and verify `ip -6 addr` or equivalent tools. If the OS has not acquired the address yet, follow Alibaba Cloud documentation for your image/distribution and allocation mode.
 
-### Bước 4 — Kiểm tra route nội bộ
+### Step 4 — Test Internal Routes
 
-Kiểm tra route IPv6 cho các prefix vSwitch. Từ ECS A, thử giao tiếp IPv6 tới ECS B trong cùng VPC theo security group được cấp phép. Nếu lỗi, phân biệt **không có địa chỉ**, **không có route**, **bị chặn bởi policy** và **ứng dụng không lắng nghe IPv6** trước khi chỉnh Internet Gateway.
+Inspect IPv6 routes for vSwitch prefixes. From ECS A, test IPv6 connectivity to ECS B in the same VPC per permitted security groups. If it fails, distinguish **missing address**, **missing route**, **blocked by policy**, and **app not listening on IPv6** before touching the Internet Gateway.
 
-### Bước 5 — Chỉ khi cần, bật IPv6 Internet
+### Step 5 — Enable IPv6 Internet Only When Needed
 
-Với ECS cần truy cập Internet IPv6, xác nhận IPv6 Gateway, route `::/0` (đặc biệt nếu vSwitch gắn custom route table), kích hoạt IPv6 Internet bandwidth cho địa chỉ đích và cấu hình rule. Nếu chỉ cần outbound, xem xét **egress-only rule**. Tránh bật public IPv6 cho database, máy quản trị hoặc máy không cần Internet.
+For ECS instances requiring IPv6 Internet access, verify the IPv6 Gateway, `::/0` route (especially if the vSwitch uses a custom route table), enable IPv6 Internet bandwidth for target addresses, and configure rules. If outbound-only, evaluate **egress-only rules**. Avoid enabling public IPv6 on databases, admin hosts, or instances that do not need Internet access.
 
-### Bước 6 — Cấu hình ứng dụng và public entry
+### Step 6 — Configure Application and Public Entry
 
-Xác định ứng dụng có cần listener IPv6 trên ECS hay không; nếu có, cấu hình bind address, TLS, host firewall. Nếu dùng ALB dual stack, kiểm tra riêng chế độ IPv6 của ALB: một ALB có kiểu `DualStack` chưa chắc đã cung cấp **public IPv6** khi chế độ IPv6 vẫn private; tùy loại ALB cần bật Internet IPv6 của ALB. Không mặc định trạng thái public IPv4 kéo theo public IPv6.
+Determine whether the app needs an IPv6 listener on ECS; if so, configure bind address, TLS, and host firewall. If using a dual-stack ALB, separately inspect the ALB's IPv6 mode: a `DualStack` ALB may not yet expose **public IPv6** if its IPv6 network mode remains private; enable ALB IPv6 Internet per ALB type as needed. Never assume public IPv4 automatically implies public IPv6.
 
-### Bước 7 — Kiểm thử theo họ địa chỉ rồi mới bật DNS production
+### Step 7 — Test Per Address Family Before Enabling Production DNS
 
-Chạy `curl -4` và `curl -6` tới hostname thử nghiệm, kiểm tra TLS/health, log, metric và timeout. Bổ sung DNS public khi đường IPv6 đã hoạt động. Giữ IPv4 trong suốt quá trình dual stack, điều chỉnh có kiểm soát qua IaC/change request.
+Run `curl -4` and `curl -6` against the test hostname, checking TLS/health, logs, metrics, and timeouts. Add public DNS only once the IPv6 path works. Keep IPv4 active throughout dual-stack operation, managing changes via IaC/change requests.
 
-## 8. Lệnh chẩn đoán trên Linux và từ client
+## 8. Diagnostic Commands on Linux and from Clients
 
-Các ví dụ sau dành cho môi trường thử nghiệm có quyền phù hợp. Interface có thể là `eth0`, `ens*` hoặc tên khác tùy OS; không hard-code interface trong tài liệu tự động hóa khi chưa kiểm tra.
+The examples below are for authorized test environments. Interfaces may be `eth0`, `ens*`, or other OS-specific names; never hardcode interface names in automation scripts without checking.
 
 ```bash
-# 1. Kiểm tra IPv4 và IPv6 trên instance Linux
+# 1. Inspect IPv4 and IPv6 on a Linux instance
 ip -4 address show
 ip -6 address show
 
-# 2. Kiểm tra bảng định tuyến hai họ địa chỉ
+# 2. Inspect routing tables for both address families
 ip -4 route show
 ip -6 route show
 
-# 3. Kiểm tra service đang lắng nghe TCP
+# 3. Inspect TCP listening services
 ss -lnt
 
-# 4. Xem khả năng phân giải DNS
+# 4. Check DNS resolution
 dig A api.example.com +short
 dig AAAA api.example.com +short
 
-# 5. Buộc kết nối HTTPS qua từng họ địa chỉ
+# 5. Force HTTPS connections over each address family
 curl -4 -I --connect-timeout 5 https://api.example.com/health
 curl -6 -I --connect-timeout 5 https://api.example.com/health
 
-# 6. Thử đường ICMPv6 (chỉ có ý nghĩa khi đối tác/rule cho phép)
+# 6. Test ICMPv6 path (meaningful only when peer/rules permit)
 ping -6 -c 3 2001:db8::10
 ```
 
-**Chú ý:** địa chỉ `2001:db8::10` chỉ là ví dụ RFC 3849, không thể kỳ vọng `ping` thành công ngoài lab giả lập. `/health` và hostname chỉ là ví dụ; thay bằng endpoint thử nghiệm hợp lệ. Một số hệ thống không cài sẵn `dig` hoặc công cụ ping/curl có tùy chọn khác, cần điều chỉnh theo OS.
+**Note:** `2001:db8::10` is an RFC 3849 documentation example; do not expect `ping` to succeed outside a simulated lab. `/health` and hostnames are placeholders; replace with valid test endpoints. Some hosts lack `dig` pre-installed or have different `ping`/`curl` flags; adjust per OS.
 
-### 8.1. Đọc kết quả theo lớp
+### 8.1. Layer-by-Layer Result Interpretation
 
-| Kết quả | Điều biết được | Hướng kiểm tra tiếp |
+| Observation | What It Tells You | Next Check |
 |---|---|---|
-Không thấy địa chỉ IPv6 global trên ENI/OS | Vấn đề cấp phát hoặc cấu hình host | Kiểm tra VPC/vSwitch IPv6, gán ENI, image, giới hạn instance |
-Có IPv6 nhưng `ip -6 route` thiếu đường đích | Lỗi định tuyến/route table | Xem prefix vSwitch, `::/0`, custom table, IPv6 Gateway |
-`dig AAAA` rỗng | Hostname không công bố IPv6 | Kiểm tra DNS record/ALB DNS; chưa suy ra server IPv6 hỏng |
-`curl -4` thành công, `curl -6` timeout | Đường IPv6 không tới được endpoint | Xem ALB public IPv6, security group, bandwidth, route, listener |
-`curl -6` kết nối được nhưng HTTP 5xx | Hạ tầng IPv6 tới ứng dụng; lỗi có thể ở backend | Kiểm tra trace, database/downstream, app log |
-TLS thất bại trên IPv6, IPv4 thành công | Có thể cấu hình TLS/SNI/listener khác nhau | So sánh hostname, certificate, listener, termination |
-Internal IPv6 OK, public IPv6 lỗi | Vấn đề Internet path hoặc quyền inbound/outbound | Xem Internet bandwidth, gateway/route/egress-only, SG |
-Chỉ một ISP/thiết bị client thất bại | Có thể do đường mạng ngoài cloud, MTU hoặc resolver | So sánh mạng truy cập và packet/metric; tránh đổ lỗi cho DNS ngay |
+| No global IPv6 address visible on ENI/OS | Allocation or host config issue | Check VPC/vSwitch IPv6, ENI assignment, image, instance limits |
+| IPv6 exists yet `ip -6 route` lacks destination path | Routing / route table issue | Check vSwitch prefix, `::/0`, custom table, IPv6 Gateway |
+| `dig AAAA` is empty | Hostname does not publish IPv6 | Check DNS record / ALB DNS; do not yet blame server IPv6 |
+| `curl -4` succeeds, `curl -6` times out | IPv6 path does not reach endpoint | Check ALB public IPv6, security group, bandwidth, route, listener |
+| `curl -6` connects yet returns HTTP 5xx | IPv6 infra reaches app; error likely in backend | Check traces, database/downstream, app logs |
+| TLS fails on IPv6 while IPv4 succeeds | TLS/SNI/listener configuration may differ | Compare hostnames, certificates, listeners, termination |
+| Internal IPv6 OK, public IPv6 fails | Internet path or inbound/outbound permission issue | Check Internet bandwidth, gateway/route/egress-only, SG |
+| Fails only for one ISP/client device | External network path, MTU, or resolver issue | Compare access networks and packets/metrics; avoid blaming DNS prematurely |
 
-**Mẹo kiểm thử:** nếu chỉ kiểm tra `curl https://api.example.com` không ép họ địa chỉ, client có thể tự chọn IPv4 nên bài kiểm tra **không chứng minh** IPv6 hoạt động. Phải kiểm tra độc lập cả hai, và ghi dấu family trong log.
+**Testing tip:** running plain `curl https://api.example.com` without forcing an address family lets the client fall back to IPv4, so the test **does not prove** IPv6 works. Always test both explicitly and record the family in logs.
 
-## 9. Spring Boot và dịch vụ ứng dụng trong dual stack
+## 9. Spring Boot and Application Services in Dual Stack
 
-Để ứng dụng Java nhận request IPv6, các yếu tố sau cần đồng thời đúng:
+For a Java app to accept IPv6 requests, all of these must hold simultaneously:
 
-- Hệ điều hành có IPv6 và network interface/route phù hợp.
-- Listener thực sự bind được trên IPv6 (thường là `::` hoặc cấu hình không hạn chế họ địa chỉ tùy Java/OS/server).
-- ECS security group, host firewall và load balancer có đường tới listener.
-- Ứng dụng không ép tất cả kết nối ra thành IPv4.
-- Các dependency như RDS/Redis/OSS được truy cập qua endpoint hỗ trợ họ địa chỉ cần dùng.
+- The OS has IPv6 enabled and valid interfaces/routes.
+- The listener binds to IPv6 (often `::` or an unrestricted address family depending on Java/OS/server).
+- ECS security groups, host firewalls, and load balancers reach the listener.
+- The application does not force all outbound connections to IPv4.
+- Dependencies such as RDS/Redis/OSS are reached via endpoints supporting the intended address family.
 
-**Không mặc định `0.0.0.0` và `::` là đồng nghĩa.** Binding tới `0.0.0.0` có ý nghĩa IPv4 wildcard; `::` là IPv6 wildcard và khả năng nhận IPv4-mapped socket có thể phụ thuộc OS/JVM. Hãy xác minh bằng `ss` và phép thử kết nối thật thay vì dựa vào mỗi cấu hình.
+**Do not assume `0.0.0.0` and `::` are identical.** Binding to `0.0.0.0` is an IPv4 wildcard; `::` is an IPv6 wildcard whose ability to accept IPv4-mapped sockets depends on OS/JVM settings. Verify using `ss` and real connection tests rather than guessing from config files alone.
 
-Ví dụ cấu hình port và actuator của Spring Boot, **không tự đảm bảo dual stack**:
+Example Spring Boot port and actuator config—**does not guarantee dual stack on its own**:
 
 ```yaml
 # application.yml
@@ -316,200 +316,200 @@ management:
         include: health,info
 ```
 
-Kiểm tra ứng dụng đang lắng nghe ở đâu bằng `ss -lnt`; nếu thiết lập bind address riêng, phải thử lại IPv4 và IPv6. Không tự mở cổng actuator ra Internet chỉ để health check. Đối với Java HTTP client, cần dùng hostname/URL hợp lệ, để resolver và thư viện thực hiện lựa chọn family phù hợp và đặt timeout rõ ràng.
+Check where the app is listening with `ss -lnt`; if setting a custom bind address, re-test both IPv4 and IPv6. Never expose actuator ports to the Internet solely for health checks. For Java HTTP clients, use valid hostnames/URLs so resolvers and libraries select families naturally, and configure explicit timeouts.
 
-### 9.1. Các vấn đề ứng dụng cần sửa khi xuất hiện IPv6
+### 9.1. Application Issues to Fix When IPv6 Appears
 
-| Vấn đề | Biểu hiện | Cách xử lý |
+| Issue | Symptom | Fix |
 |---|---|---|
-Code regex chỉ chấp nhận `x.x.x.x` | Từ chối IP IPv6 của người dùng | Dùng thư viện parser IP chuẩn, lưu dạng nhị phân/canonical đúng kiểu |
-Lưu IP vào cột quá ngắn | Bị cắt địa chỉ và hỏng audit | Thiết kế schema chứa cả IPv4/IPv6 (ví dụ đủ cho địa chỉ IPv6 dạng chuỗi) |
-Ghép IP và port bằng dấu `:` | URL sai với IPv6 | Dùng cú pháp `[2001:db8::1]:443` trong URL và URI builder |
-Rate limiting theo IP chuỗi | Bị bypass do nhiều biểu diễn IPv6 | Chuẩn hóa địa chỉ, cân nhắc phân nhóm prefix theo chính sách nghiệp vụ |
-Whitelist chỉ có IPv4 | Client IPv6 hoặc đối tác bị chặn | Tách danh sách IPv4/IPv6 và review chính sách |
-Đọc IP gốc sai qua proxy | Log chỉ thấy IP ALB hoặc tin header giả | Cấu hình trusted proxy/header theo tài liệu ALB và framework |
-Health check chỉ qua IPv4 | Bỏ sót sự cố IPv6 | Health/check synthetic ở cả hai họ |
+| Regex validating only `x.x.x.x` | Rejects users' IPv6 addresses | Use a standard IP parser library; store in proper binary/canonical form |
+| IP column too short | Truncates addresses and breaks audits | Design schema to hold both IPv4/IPv6 (e.g., wide enough for canonical IPv6 strings) |
+| Concatenating IP and port with `:` | Malformed URLs with IPv6 | Use `[2001:db8::1]:443` syntax in URLs and URI builders |
+| String-based IP rate limiting | Bypassed via alternate IPv6 notations | Canonicalize addresses; consider prefix grouping per business policy |
+| IPv4-only whitelists | IPv6 clients or partners blocked | Separate IPv4/IPv6 lists and review policy |
+| Misreading client IP behind proxy | Logs show ALB IP or trust spoofed headers | Configure trusted proxy/headers per ALB and framework docs |
+| IPv4-only health checks | Misses IPv6-only outages | Run synthetic health checks on both families |
 
-Việc chọn IPv4 hay IPv6 trên đường outbound phải tuân theo DNS và đặc tính thư viện. Không ép `java.net.preferIPv4Stack=true` một cách vô thức rồi cho rằng ứng dụng đã sẵn sàng nhận IPv6; kiểm tra các tham số JVM và stack mạng khi chẩn đoán.
+Choosing IPv4 vs. IPv6 on outbound calls depends on DNS and library behavior. Do not blindly set `java.net.preferIPv4Stack=true` and assume the app is ready for IPv6; inspect JVM flags and network stack settings when troubleshooting.
 
-## 10. Container, ACK và serverless: lưu ý riêng
+## 10. Containers, ACK, and Serverless: Specific Notes
 
-Khi workload chạy trên ACK hoặc nền tảng quản lý container, có thêm lớp network: địa chỉ node, Pod, Service, CNI, Ingress và LoadBalancer. **ECS node có IPv6** không tự chứng minh **Pod và Service hỗ trợ dual stack**. Phải kiểm tra phiên bản Kubernetes, CNI, loại cluster, region và tính năng cụ thể của Alibaba Cloud ACK.
+When workloads run on ACK or managed container platforms, extra network layers apply: node addresses, Pods, Services, CNI, Ingress, and LoadBalancers. **An ECS node having IPv6** does not prove **Pods and Services support dual stack**. Verify Kubernetes version, CNI, cluster type, region, and exact Alibaba Cloud ACK capabilities.
 
-Với SAE, Function Compute, API Gateway hoặc các dịch vụ serverless:
+For SAE, Function Compute, API Gateway, or serverless services:
 
-1. Xác minh liệu endpoint công khai hỗ trợ inbound IPv6 hay không.
-2. Xác minh luồng tới VPC và các dependency có IPv6 hay chỉ IPv4.
-3. Đảm bảo subnet/vSwitch, security policy và DNS phù hợp với runtime thật.
-4. Kiểm tra quota, runtime lifecycle, log và cách roll back trước khi bật production.
+1. Verify whether public endpoints support inbound IPv6.
+2. Verify whether VPC paths and dependencies support IPv6 or are IPv4-only.
+3. Ensure subnets/vSwitches, security policies, and DNS match the actual runtime.
+4. Check quotas, runtime lifecycle, logs, and rollback steps before enabling in production.
 
-Tương tự, OSS, RDS, Redis/cache, message queue và event bus có phạm vi hỗ trợ IPv6 **khác nhau theo sản phẩm/endpoint**. Không đưa ra kết luận “đã bật IPv6 cho VPC thì tất cả endpoint dịch vụ Alibaba Cloud nhận IPv6”. Nên giữ đường IPv4 với dependency chưa xác minh được.
+Likewise, OSS, RDS, Redis/caches, message queues, and event buses vary in IPv6 support **by product and endpoint**. Never conclude "since the VPC has IPv6, every Alibaba Cloud service endpoint accepts IPv6." Keep IPv4 paths for unverified dependencies.
 
-## 11. Quy trình chuyển đổi production theo pha
+## 11. Phased Production Rollout Process
 
-Thay đổi mạng production cần chia nhỏ để có thể xác định lỗi và khôi phục trong giới hạn thay đổi.
+Production network changes should be staged so faults can be isolated and rolled back within the change window.
 
 ```mermaid
 flowchart LR
-    AUDIT["Kiểm kê và điều kiện hỗ trợ"]
+    AUDIT["Inventory & support checks"]
     LAB["Lab VPC / IPv6 test"]
-    EDGE["Bật dual stack tại biên"]
+    EDGE["Enable dual stack at edge"]
     PROBE["Synthetic IPv4 & IPv6"]
-    DNS["Mở DNS/traffic production theo kế hoạch"]
-    OBS["Theo dõi metric theo ip_family"]
-    BACK["Rollback và điều tra"]
-    DONE["Ổn định rồi mở rộng nội bộ"]
+    DNS["Roll out production DNS/traffic per plan"]
+    OBS["Monitor metrics by ip_family"]
+    BACK["Rollback & investigate"]
+    DONE["Stabilize then expand internally"]
     AUDIT --> LAB --> EDGE --> PROBE
-    PROBE -->|"Đạt"| DNS --> OBS
-    PROBE -->|"Không đạt"| BACK
-    OBS -->|"Có lỗi"| BACK
-    OBS -->|"Đạt SLO"| DONE
+    PROBE -->|"Pass"| DNS --> OBS
+    PROBE -->|"Fail"| BACK
+    OBS -->|"Errors"| BACK
+    OBS -->|"Meets SLO"| DONE
 ```
 
-### Pha 0 — Xác định tiêu chí thành công
+### Phase 0 — Define Success Criteria
 
-Chọn SLO và điều kiện rõ ràng, ví dụ **giả định cho bài tập**: `p95 HTTPS < 500 ms`, tỷ lệ lỗi HTTP `< 1%` trên cả IPv4/IPv6, thời gian khôi phục trong phạm vi change window. Các số này **không phải** cam kết mặc định của Alibaba Cloud, phải đo bằng tải và vùng truy cập cụ thể. Lập ma trận thiết bị/ISP/region/client, bao gồm mạng IPv4-only, dual stack và IPv6-preferred.
+Pick clear SLOs and criteria—for example, **exercise assumptions**: `p95 HTTPS < 500 ms`, HTTP error rate `< 1%` across both IPv4/IPv6, recovery within the change window. These numbers are **not** default Alibaba Cloud guarantees; measure against your load and client regions. Build a test matrix of devices/ISPs/regions/clients covering IPv4-only, dual-stack, and IPv6-preferred networks.
 
-### Pha 1 — Xây thử trên non-production
+### Phase 1 — Build and Test in Non-Production
 
-Tạo/bật VPC dual stack ở region hỗ trợ; cấp prefix cho vSwitch, IPv6 cho ENI, kiểm thử security group, route nội bộ và Internet nếu cần. Dùng endpoint thử nghiệm, không lấy log chứa dữ liệu khách hàng thật. Kiểm thử DNS `AAAA`, TLS, host routing, Java outbound, ICMPv6/path MTU.
+Create/enable a dual-stack VPC in a supported region; allocate prefixes to vSwitches and IPv6 to ENIs, and test security groups, internal routes, and Internet access if needed. Use test endpoints without pulling logs containing real customer data. Test DNS `AAAA`, TLS, host routing, Java outbound, and ICMPv6/path MTU.
 
-### Pha 2 — Bật IPv6 ở entry point
+### Phase 2 — Enable IPv6 at the Entry Point
 
-Cấu hình ALB dual stack hoặc sản phẩm entry hỗ trợ. Kiểm tra đúng cách bật IPv6 Internet cho **ALB**. Duy trì backend qua IPv4 nếu mục tiêu chỉ là client IPv6. Cấu hình WAF, logging, IP allowlist/rate limiting theo hai họ địa chỉ. Đo riêng `curl -4`, `curl -6` và synthetic probe theo vị trí.
+Configure a dual-stack ALB or supported edge product. Check exact steps to enable public IPv6 for **ALB**. Keep backends on IPv4 if the goal is solely serving IPv6 clients. Configure WAF, logging, IP allowlists, and rate limiting for both address families. Measure `curl -4`, `curl -6`, and distributed synthetic probes separately.
 
-### Pha 3 — Chuyển DNS production
+### Phase 3 — Roll Out Production DNS
 
-Chọn thời điểm phù hợp, kiểm tra trạng thái public IPv6, cấp phát certificate/TLS và log. Publish record theo cách được sản phẩm hỗ trợ. Giữ `A`/đường IPv4 đang hoạt động và theo dõi cả lượng truy cập từ client IPv4 lẫn IPv6. Lưu trạng thái DNS và tham số hạ tầng đã deploy để rollback.
+Pick an appropriate change window; verify public IPv6 status, TLS certificates, and logging. Publish records using product-supported DNS methods. Keep `A`/IPv4 active and monitor traffic from both IPv4 and IPv6 clients. Save pre-change DNS states and deployed infra parameters for rollback.
 
-### Pha 4 — Mở rộng vào backend (nếu cần)
+### Phase 4 — Expand into the Backend (If Needed)
 
-Chỉ khi có yêu cầu: cấu hình ECS/ACK/ứng dụng nhận IPv6, cập nhật dependency, test chức năng/hiệu năng/security. Xử lý từng thành phần theo thứ tự phụ thuộc, không chuyển mọi service cùng lúc.
+Only when required: configure ECS/ACK/apps to receive IPv6, update dependencies, and test functionality, performance, and security. Migrate components in dependency order rather than flipping every service at once.
 
-### Pha 5 — Đánh giá sau rollout
+### Phase 5 — Post-Rollout Review
 
-Tổng hợp tỷ lệ truy cập qua hai family, lỗi theo ISP/region, độ trễ, log network, chi phí băng thông IPv6, rule đang mở và tài nguyên phát sinh. Chốt tài liệu vận hành, dashboard, runbook và lịch rà soát.
+Summarize traffic split across both families, errors by ISP/region, latency, network logs, IPv6 bandwidth charges, open rules, and newly created resources. Finalize ops docs, dashboards, runbooks, and review schedules.
 
-## 12. Rollback và những thay đổi khó đảo ngược
+## 12. Rollback and Hard-to-Reverse Changes
 
-Rollback phải phân biệt **đường phục vụ công khai** và **cấu hình địa chỉ ở VPC**:
+Rollback plans must distinguish **public serving paths** from **VPC addressing configurations**:
 
-- Nếu lỗi chỉ ở public IPv6, có thể **ngừng công bố hostname IPv6**, đổi cấu hình public IPv6/ALB hoặc hạn chế truy cập theo quy trình được phê duyệt; IPv4 vẫn phục vụ. Cần tính TTL DNS, cache resolver và các kết nối đang tồn tại.
-- Nếu lỗi ở ứng dụng, rollback bản deploy, rule hoặc listener theo cấu hình đã biết hoạt động; dùng metric/trace để xác nhận hồi phục.
-- Nếu lỗi ở custom route table, kiểm tra đường `::/0`, các route nội bộ và dependency trước khi chỉnh. Sửa route có thể ảnh hưởng nhiều instance trong cùng vSwitch.
-- **Không coi việc tắt IPv6 VPC/vSwitch là nút rollback đơn giản.** Prefix IPv6 đã kích hoạt có ràng buộc không thể gỡ như tài liệu giới hạn sản phẩm nêu; thay đổi kiến trúc địa chỉ có thể đòi hỏi kế hoạch thay thế tài nguyên.
-- Trước mọi sửa đổi lớn, lưu IaC plan, ảnh chụp cấu hình, dữ liệu liên quan và đường truy cập quản trị dự phòng.
+- If errors occur only on public IPv6, you can **withdraw public IPv6 hostname records**, adjust ALB/public IPv6 config, or restrict access per approved procedures while IPv4 continues serving. Account for DNS TTLs, resolver caches, and active connections.
+- If errors lie in the application, roll back the deployment, rules, or listeners to a known-good state; verify recovery with metrics/traces.
+- If errors lie in custom route tables, check `::/0`, internal routes, and dependencies before editing. Route changes can affect many instances in the same vSwitch.
+- **Do not treat disabling VPC/vSwitch IPv6 as a simple rollback button.** Once activated, IPv6 prefixes carry removal constraints noted in product limit docs; changing addressing architecture may require resource-replacement plans.
+- Before major edits, save IaC plans, config snapshots, related data, and backup management access paths.
 
-Rollback thành công khi thử lại **IPv4 health, IPv6 health theo mục tiêu mới, tỷ lệ lỗi, độ trễ và nghiệp vụ thực tế**; không chỉ khi màn hình console hiển thị xanh.
+A rollback is complete only after re-verifying **IPv4 health, updated IPv6 target state, error rates, latency, and real business flows**—not merely seeing green icons in the console.
 
-## 13. Quan sát hệ thống theo `ip_family`
+## 13. System Observability by `ip_family`
 
-Nếu gom cả IPv4 và IPv6 vào một số tổng, sự cố chỉ ảnh hưởng IPv6 dễ bị che khuất. Nên bổ sung nhãn `ip_family=4|6` cho các phép đo ở lớp entry; chỉ thêm nhãn nếu dữ liệu/nguồn log đủ để xác định đúng family.
+Lumping IPv4 and IPv6 into one aggregate metric hides IPv6-only outages. Add an `ip_family=4|6` label to edge measurements, only where log/metric fields reliably identify the family.
 
-| Tín hiệu | Cần theo dõi | Cách phát hiện bất thường |
+| Signal | What to Monitor | How Anomalies Appear |
 |---|---|---|
-Traffic | Request/giây và băng thông theo IPv4/IPv6 | IPv6 đột ngột bằng 0 sau cập nhật DNS |
-Availability | Kết quả synthetic `curl -4` và `curl -6` | IPv4 OK nhưng IPv6 timeout |
-Latency | p50/p95/p99 TLS+HTTP theo family và region | IPv6 p95 tăng riêng tại một ISP |
-HTTP errors | 4xx/5xx theo family | 403 do IPv6 allowlist, 5xx do backend |
-Connection errors | DNS, TCP timeout, TLS, retransmission | Phân biệt DNS và routing/listener |
-Security events | Rule change, deny logs, WAF/rate limit | Mở `::/0` ngoài ý muốn |
-Infrastructure | IPv6 Gateway Internet bandwidth, quota, ALB metrics | Băng thông gần giới hạn hoặc phát sinh chi phí |
-Dependencies | Lỗi tới RDS/OSS/queue theo endpoint và family được dùng | API tốt nhưng downstream thiếu hỗ trợ IPv6 |
+| Traffic | Requests/sec and bandwidth split by IPv4/IPv6 | IPv6 suddenly drops to 0 after DNS update |
+| Availability | Synthetic `curl -4` and `curl -6` results | IPv4 OK while IPv6 times out |
+| Latency | p50/p95/p99 TLS+HTTP by family and region | IPv6 p95 spikes for one specific ISP |
+| HTTP errors | 4xx/5xx by family | 403 from IPv6 allowlist, 5xx from backend |
+| Connection errors | DNS, TCP timeout, TLS, retransmissions | Distinguishes DNS from routing/listener issues |
+| Security events | Rule edits, deny logs, WAF/rate limits | Unintended `::/0` exposure |
+| Infrastructure | IPv6 Gateway Internet bandwidth, quotas, ALB metrics | Bandwidth nearing cap or cost spikes |
+| Dependencies | Errors to RDS/OSS/queues by endpoint and family | API healthy yet downstream lacks IPv6 support |
 
-Tận dụng **CloudMonitor**, **Simple Log Service (SLS)**, **ARMS** và log load balancer theo khả năng thực tế. Không giả định mọi metric của mọi dịch vụ tự có nhãn IPv4/IPv6; khi thiếu, cần chủ động tạo synthetic check hoặc ghi log ứng dụng/proxy với trường family được chuẩn hóa. Không log token, cookie hoặc dữ liệu cá nhân chỉ để phục vụ phân tích network.
+Leverage **CloudMonitor**, **Simple Log Service (SLS)**, **ARMS**, and load balancer logs as supported. Never assume every service metric automatically labels IPv4 vs. IPv6; where missing, run separate synthetic checks or log a normalized family field in app/proxy logs. Never log tokens, cookies, or personal data solely for network debugging.
 
-## 14. Chi phí và năng lực khi dùng IPv6
+## 14. Cost and Capacity When Using IPv6
 
-IPv6 giúp mở rộng kết nối nhưng không đồng nghĩa giảm toàn bộ chi phí Internet. Với Alibaba Cloud, một số hoạt động cần **kích hoạt IPv6 Internet bandwidth** theo địa chỉ/tài nguyên; có thể phát sinh phí theo băng thông hoặc lưu lượng tùy lựa chọn, cộng với chi phí ALB, log, giám sát và lưu lượng qua các dịch vụ khác.
+IPv6 expands reachability, yet does not eliminate Internet charges. In Alibaba Cloud, certain capabilities require **enabling IPv6 Internet bandwidth** per address/resource; charges may accrue by bandwidth or data transfer depending on option, alongside ALB, logging, monitoring, and cross-service traffic fees.
 
-| Hạng mục | Câu hỏi chi phí | Gợi ý |
+| Item | Cost Question | Guidance |
 |---|---|---|
-IPv6 Internet bandwidth | Địa chỉ nào thật sự cần Internet IPv6? Phương thức tính phí nào? | Chỉ bật cho tài nguyên cần và đo egress |
-IPv6 Gateway | Cấu hình nào thuộc phạm vi tính phí? | Xem biểu phí/quota theo region |
-Public ALB dual stack | Public IPv6 của ALB được tính phí/giới hạn ra sao? | So sánh với giải pháp edge đang dùng |
-Traffic & data transfer | Tăng/giảm outbound và cross-region khi chuyển đường đi? | Xem hóa đơn theo tài nguyên/loại traffic |
-Observability | Log, metric, trace có tăng số lượng trường/bản ghi? | Chọn retention và sampling phù hợp |
-Tính sẵn sàng | Có phát sinh bản sao, endpoint test, kiểm thử từ nhiều region? | Gắn với SLO và kế hoạch rollout |
+| IPv6 Internet bandwidth | Which addresses genuinely need IPv6 Internet? Which billing mode? | Enable only where needed and measure egress |
+| IPv6 Gateway | Which configurations fall under billing scope? | Check regional pricing/quotas |
+| Public dual-stack ALB | How is ALB public IPv6 billed/limited? | Compare against current edge setup |
+| Traffic & data transfer | Did outbound or cross-region volume shift? | Review billing per resource/traffic type |
+| Observability | Did log, metric, or trace volume grow? | Tune retention and sampling |
+| Availability | Are extra replicas, test endpoints, or multi-region probes needed? | Tie to SLOs and rollout plan |
 
-Không đưa một con số giá cố định vào thiết kế nếu chưa xác nhận ngày, region, phương án thanh toán và tài nguyên. Theo dõi ngân sách/cảnh báo cho môi trường thử nghiệm; tránh để tài nguyên public bandwidth test chạy vô hạn sau khi hoàn tất.
+Never put a fixed price figure into long-term design without confirming date, region, payment method, and resource type. Set budget alerts for test environments and avoid leaving test public-bandwidth allocations running indefinitely.
 
-## 15. Tình huống thực hành: bật IPv6 cho API Java
+## 15. Hands-On Scenario: Enabling IPv6 for a Java API
 
-**Bối cảnh:** ứng dụng thương mại điện tử có Spring Boot API, hai ECS ở hai zone sau một ALB, RDS làm cơ sở dữ liệu, OSS lưu ảnh. Hiện tại khách hàng chỉ truy cập IPv4. Nhóm muốn phục vụ người dùng IPv6 mà không thay đổi kết nối RDS trong đợt đầu.
+**Context:** an e-commerce app has a Spring Boot API, two ECS instances across two zones behind an ALB, RDS as database, and OSS for images. Currently customers access via IPv4 only. The team wants to serve IPv6 users without altering RDS connectivity in the first phase.
 
-### 15.1. Yêu cầu thiết kế
+### 15.1. Design Requirements
 
-- Giữ nguyên đường API IPv4 đã chạy ổn định.
-- Khách hàng có thể truy cập HTTPS qua IPv6 nếu mạng của họ hỗ trợ.
-- Không public IPv6 trực tiếp cho RDS, cache hoặc ECS backend.
-- Có dashboard tách tỷ lệ lỗi và độ trễ IPv4/IPv6.
-- Có cách rollback nếu lượng lỗi IPv6 vượt ngưỡng thí điểm.
-- Mọi chi phí IPv6 phát sinh có owner và cảnh báo.
+- Preserve existing stable IPv4 API paths.
+- Customers can connect over HTTPS via IPv6 if their network supports it.
+- Do not expose direct public IPv6 on RDS, caches, or backend ECS instances.
+- Provide dashboards separating IPv4 and IPv6 error rates and latency.
+- Have a rollback path if IPv6 errors exceed pilot thresholds.
+- Every new IPv6 charge has an owner and budget alert.
 
-### 15.2. Thiết kế đề xuất
+### 15.2. Proposed Design
 
-**Giai đoạn đầu:** cấu hình **ALB dual stack ở biên**, bật khả năng Internet IPv6 cho ALB theo hướng dẫn của sản phẩm, cấu hình HTTPS/listener và mạng liên quan. Giữ ALB → ECS, ECS → RDS/OSS ở đường kết nối hiện có nếu hỗ trợ. Dùng tên miền thử nghiệm để kiểm tra IPv6 thật, sau đó chuyển public DNS theo change window. Vì không cần ECS gọi Internet IPv6 trực tiếp, **không bật IPv6 Internet bandwidth cho mọi ECS** một cách máy móc.
+**Initial phase:** configure a **dual-stack ALB at the edge**, enable ALB IPv6 Internet per product guide, and configure HTTPS listeners and networking. Keep ALB → ECS and ECS → RDS/OSS on existing supported paths. Use a test domain to verify real IPv6 traffic, then switch production DNS in a change window. Because ECS instances do not need to initiate direct IPv6 Internet calls, **do not mechanically enable IPv6 Internet bandwidth on every ECS**.
 
-**Giai đoạn sau (nếu có nhu cầu nội bộ):** bật IPv6 tại VPC/vSwitch, gán địa chỉ cho ECS, bổ sung SG/OS/firewall và kiểm thử kết nối giữa các zone. Chỉ thêm IPv6 outbound/egress-only khi API thực sự cần gọi partner IPv6 qua Internet.
+**Later phase (if internal needs arise):** enable IPv6 on VPC/vSwitches, assign addresses to ECS, add SG/OS/firewall rules, and test cross-zone connectivity. Enable IPv6 outbound/egress-only only if the API genuinely needs to call IPv6 partners over the Internet.
 
-### 15.3. Checklist triển khai
+### 15.3. Deployment Checklist
 
-- [ ] Region và sản phẩm ALB/ECS có hỗ trợ IPv6 yêu cầu.
-- [ ] Có tài liệu VPC/vSwitch, IPv4 CIDR, IPv6 CIDR, route table và owner.
-- [ ] Đã xác minh loại ALB và trạng thái public IPv6 riêng, listener HTTPS hoạt động.
-- [ ] Backend và database chỉ nhận các đường kết nối cần thiết.
-- [ ] DNS thử nghiệm giải quyết đúng `A`/`AAAA` hoặc CNAME theo ALB.
-- [ ] Chạy thành công `curl -4` và `curl -6` từ mạng thử nghiệm tương ứng.
-- [ ] Security group/WAF/host firewall và ICMPv6 được đánh giá phù hợp.
-- [ ] Có synthetic probe, dashboard, alert cho traffic/error/p95 theo family.
-- [ ] Có rollback DNS/cấu hình entry, người thực hiện và ngưỡng kích hoạt.
-- [ ] Đã ghi nhận chi phí và dọn tài nguyên lab sau kiểm thử.
+- [ ] Region and ALB/ECS products support required IPv6 capabilities.
+- [ ] Documented VPC/vSwitch, IPv4 CIDR, IPv6 CIDR, route tables, and owners.
+- [ ] Verified ALB type and separate public IPv6 status; HTTPS listener operational.
+- [ ] Backends and databases accept only required paths.
+- [ ] Test DNS resolves `A`/`AAAA` or `CNAME` properly per ALB.
+- [ ] `curl -4` and `curl -6` both succeed from matching test networks.
+- [ ] Security groups/WAF/host firewalls and ICMPv6 reviewed appropriately.
+- [ ] Synthetic probes, dashboards, and alerts active for traffic/errors/p95 by family.
+- [ ] DNS/entry-point rollback plan, executor, and trigger thresholds documented.
+- [ ] Costs recorded and lab resources cleaned up after testing.
 
-### 15.4. Bảng phép thử mẫu
+### 15.4. Sample Test Matrix
 
-| Phép thử | Kết quả mong đợi |
+| Test | Expected Result |
 |---|---|
-IPv4-only client gọi API | Vẫn thành công |
-IPv6-capable client ép `curl -6` | HTTPS và business response thành công |
-`dig A` và `dig AAAA` | Phản ánh thiết kế DNS/ALB đang được dùng |
-IPv6 client gọi endpoint không được phép | Bị chặn theo chính sách |
-ECS backend không public IPv6 | Không thể khởi tạo kết nối từ Internet trực tiếp vào backend |
-Lỗi public IPv6 được mô phỏng | Cảnh báo IPv6, đường IPv4 tiếp tục đáp ứng |
-Rollback record/cấu hình ALB | Khôi phục trải nghiệm đã định sau TTL, được đo bởi probe |
+| IPv4-only client calls API | Continues succeeding |
+| IPv6-capable client forces `curl -6` | HTTPS and business response succeed |
+| `dig A` and `dig AAAA` | Reflects active DNS/ALB design |
+| IPv6 client calls disallowed endpoint | Blocked per policy |
+| Backend ECS without public IPv6 | Cannot receive Internet-initiated direct connections |
+| Simulated public IPv6 outage | IPv6 alert fires; IPv4 path continues serving |
+| Rollback DNS record / ALB config | Restores baseline behavior after TTL, confirmed by probes |
 
-## 16. Các sai lầm phổ biến
+## 16. Common Misconceptions
 
-| Nhận định sai | Hướng hiểu và sửa |
+| Misconception | Accurate Understanding & Fix |
 |---|---|
-“Bật IPv6 ở VPC là ECS đã ra Internet IPv6.” | Cần cấp IPv6 cho ENI, cấu hình OS, route, Internet bandwidth và security theo loại kết nối |
-“IPv6 global address nghĩa là máy đã public.” | Trên Alibaba Cloud VPC, IPv6 mặc định chỉ phục vụ giao tiếp nội bộ khi chưa bật Internet bandwidth |
-“Security group IPv4 tự áp dụng IPv6.” | Phải kiểm tra các rule IPv6 riêng, nhất là nguồn `::/0` |
-“ALB dual stack có nghĩa mọi backend đã dual stack.” | Client-facing protocol family và đường tới backend là hai phạm vi riêng |
-“ALB dual stack đã public IPv6 khi IPv4 public.” | Cần kiểm tra trạng thái public IPv6 của ALB theo tính năng sản phẩm |
-“Cứ thêm AAAA trước rồi kiểm tra sau.” | DNS AAAA khiến client thử IPv6; phải kiểm thử network, TLS và health trước khi publish |
-“Dùng IPv6 là không cần firewall.” | Cần giới hạn inbound/outbound, audit và bảo vệ host như IPv4 |
-“Chặn toàn bộ ICMPv6 cho an toàn.” | Có thể làm hỏng cơ chế thiết yếu và MTU; lọc đúng loại thông điệp |
-“VPC có IPv6 thì OSS/RDS/ACK mặc nhiên hỗ trợ IPv6.” | Khả năng của từng endpoint/service và region phải kiểm chứng |
-“Rollback chỉ cần tắt IPv6 ở mọi chỗ.” | Prefix IPv6 VPC/vSwitch có ràng buộc khó đảo ngược; ưu tiên rollback public path |
-“Curl bình thường thành công là chứng minh dual stack.” | Cần kiểm tra ép cả `curl -4` lẫn `curl -6` |
+| "Enabling IPv6 on the VPC gives ECS IPv6 Internet access." | Must assign IPv6 to ENIs, configure OS, routes, Internet bandwidth, and security per flow type |
+| "An IPv6 global address means the host is already public." | In Alibaba Cloud VPC, IPv6 defaults to internal-only until Internet bandwidth is enabled |
+| "IPv4 security groups apply automatically to IPv6." | Must review separate IPv6 rules, especially `::/0` sources |
+| "Dual-stack ALB means all backends are dual-stack." | Client-facing protocol family and backend path are two separate scopes |
+| "Dual-stack ALB already has public IPv6 when IPv4 is public." | Must check ALB public IPv6 status per product feature |
+| "Just add AAAA first and verify later." | DNS `AAAA` makes clients try IPv6; test networking, TLS, and health before publishing |
+| "IPv6 doesn't need firewalls." | Requires inbound/outbound restrictions, auditing, and host protection just like IPv4 |
+| "Block all ICMPv6 to be safe." | Can break neighbor discovery and MTU; filter by exact message type |
+| "If VPC has IPv6, OSS/RDS/ACK automatically support IPv6." | Support per endpoint/service and region must be verified individually |
+| "Rollback just means turning off IPv6 everywhere." | VPC/vSwitch IPv6 prefixes have hard-to-reverse removal limits; prioritize rolling back public paths |
+| "Plain curl succeeding proves dual stack works." | Must explicitly test both `curl -4` and `curl -6` |
 
-## 17. Câu hỏi ôn tập
+## 17. Review Questions
 
-1. Dual stack khác IPv6-only như thế nào? Vì sao một ứng dụng có thể hỗ trợ client IPv6 dù backend còn dùng IPv4?
-2. Điều kiện tối thiểu để hai ECS liên lạc với nhau bằng IPv6 trong cùng VPC Alibaba Cloud là gì?
-3. IPv6 Gateway, route `::/0` và IPv6 Internet bandwidth giữ những vai trò khác nhau ra sao?
-4. Vì sao cần kiểm tra custom route table khi bật Internet IPv6 cho ECS?
-5. Sự khác biệt giữa egress-only rule và việc mở Internet inbound trực tiếp đến ECS là gì?
-6. Tại sao thêm AAAA cho một hostname trước khi cấu hình ALB/public path có thể khiến một phần người dùng bị lỗi?
-7. Có cần bật IPv6 cho RDS ngay khi triển khai dual stack ở ALB không? Hãy giải thích.
-8. Một ứng dụng Java lưu log IP client vào cột chỉ dài 15 ký tự sẽ có vấn đề gì khi chuyển dual stack?
-9. Tại sao health check và alert cần phân tách IPv4/IPv6 thay vì chỉ đo tổng request?
-10. Với sự cố IPv6 production, bạn sẽ rollback thành phần nào trước và xác nhận hồi phục bằng tín hiệu nào?
+1. How does dual stack differ from IPv6-only? Why can an application support IPv6 clients while backends still run IPv4?
+2. What are the minimum conditions for two ECS instances to communicate over IPv6 in the same Alibaba Cloud VPC?
+3. What distinct roles do IPv6 Gateway, the `::/0` route, and IPv6 Internet bandwidth play?
+4. Why should you check custom route tables when enabling IPv6 Internet on ECS?
+5. What is the difference between an egress-only rule and opening direct inbound IPv6 Internet to ECS?
+6. Why can adding `AAAA` to a hostname before configuring ALB/public paths break a subset of users?
+7. Does RDS need IPv6 enabled immediately when deploying edge dual stack on ALB? Explain.
+8. What happens in a Java app logging client IPs into a 15-character column after switching to dual stack?
+9. Why should health checks and alerts separate IPv4 and IPv6 instead of measuring only total requests?
+10. During a production IPv6 incident, which component would you roll back first and which signals confirm recovery?
 
-## 18. Tài liệu tham khảo và giới hạn áp dụng
+## 18. References and Applicability Limits
 
-Các nguồn chính thức sau giúp đối chiếu thao tác, hỗ trợ theo region, hạn mức và biểu phí hiện hành:
+The official sources below help verify procedures, regional support, quotas, and current billing schedules:
 
 - [Alibaba Cloud VPC — Enable IPv6 for a VPC](https://www.alibabacloud.com/help/en/ipv6-gateway/user-guide/enable-ipv6-for-a-vpc)
 - [Alibaba Cloud ECS — Enable IPv6 for ECS instances](https://www.alibabacloud.com/help/en/ecs/user-guide/step-1-create-a-vpc-that-supports-ipv6-addressing-step-1-create-a-vpc-that-supports-ipv6-addressing)
@@ -522,6 +522,6 @@ Các nguồn chính thức sau giúp đối chiếu thao tác, hỗ trợ theo r
 - [Alibaba Cloud ALB — EnableLoadBalancerIpv6Internet](https://www.alibabacloud.com/help/en/slb/application-load-balancer/developer-reference/api-alb-2020-06-16-enableloadbalanceripv6internet)
 - [Alibaba Cloud DNS — Add DNS records](https://www.alibabacloud.com/help/en/dns/pubz-add-parsing-record)
 
-**Thời điểm đối chiếu:** tháng 11/2026. Tài liệu sản phẩm thay đổi theo thời gian; trước triển khai production cần kiểm tra lại tính khả dụng ở region, phiên bản, hạn mức và cấu hình đang sử dụng.
+**Reference date:** November 2026. Product documentation evolves over time; before production deployment, verify availability in your active region, version, quotas, and configuration.
 
-Kết nối IPv6 thành công là kết quả của **đúng địa chỉ + đúng route + đúng chính sách + đúng listener + đúng DNS + kiểm thử độc lập hai họ địa chỉ**. Thiết kế dual stack trên Alibaba Cloud nên bắt đầu từ yêu cầu của client và workload, mở rộng theo pha, bảo vệ Internet path, đo cả IPv4 lẫn IPv6 và có phương án rollback phù hợp với các ràng buộc của VPC.
+Successful IPv6 connectivity is the result of **right addressing + right routes + right policies + right listeners + right DNS + independent testing of both address families**. Dual-stack design on Alibaba Cloud should start from client and workload requirements, expand in phases, protect Internet paths, measure both IPv4 and IPv6, and prepare rollback plans suited to VPC constraints.

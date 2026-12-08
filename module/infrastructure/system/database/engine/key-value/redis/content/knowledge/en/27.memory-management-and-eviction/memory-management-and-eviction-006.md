@@ -1,87 +1,87 @@
-# Chọn chính sách theo tỷ lệ truy cập và yêu cầu dữ liệu trong Redis
+# Choosing Policies by Access Ratio and Data Requirements in Redis
 
-## 1. Vấn đề: cache được phép mất và dữ liệu nghiệp vụ không được phép mất
+## 1. Problem: Evictable Cache vs. Business Data That Must Not Be Lost
 
-Redis lưu phần lớn các cấu trúc String, Hash, Set, Sorted Set và Streams trong RAM. Khi dữ liệu tăng gần giới hạn `maxmemory`, Redis có thể thu hồi key (*eviction*) để nhường bộ nhớ hoặc từ chối một số thao tác tăng bộ nhớ, tùy `maxmemory-policy`.
+Redis stores most String, Hash, Set, Sorted Set, and Stream structures in RAM. When data grows near the `maxmemory` limit, Redis can evict keys (*eviction*) to free memory or reject certain memory-increasing operations, depending on `maxmemory-policy`.
 
-Trong một hệ thống học trực tuyến, các key có yêu cầu rất khác nhau:
+In an online learning system, keys have vastly different requirements:
 
-| Dữ liệu | Key minh họa | Tính chất truy cập | Mất do eviction có được không? |
+| Data | Illustrative key | Access pattern | Safe to lose due to eviction? |
 |---|---|---|---|
-| Cache nội dung bài học | `cache:lesson:101` | Đọc nhiều, có database nguồn | Thường được nếu có fallback |
-| Cache trang tìm kiếm | `cache:search:{qhash}` | Nhiều query chỉ đọc một lần | Được, cần TTL |
-| Danh sách bài học phổ biến | `cache:popular:week42` | Truy cập lặp lại, nhóm hot | Được nhưng miss có thể đắt |
-| Phiên đăng nhập | `session:user:42` | Có TTL nhưng quan trọng | Có thể **không** được mất sớm |
-| Tiến độ học | `progress:course:42` | Thay đổi quan trọng | Không nếu Redis là nguồn duy nhất |
-| Redis Stream công việc | `stream:certificate-events` | Mỗi event có thể phải xử lý | Không nếu chưa có nguồn phục hồi |
-| Lock/lease | `lock:issue:certificate:42` | TTL, yêu cầu đồng thời | Không được mất tùy tiện |
-| Bảng xếp hạng có nguồn dữ liệu | `rank:weekly:42` | Đọc/ghi nhiều, có thể tái tính | Tùy chi phí phục hồi |
+| Lesson content cache | `cache:lesson:101` | Read-heavy, has database source | Usually yes, if fallback exists |
+| Search results cache | `cache:search:{qhash}` | Many read-once queries | Yes, needs TTL |
+| Popular lessons list | `cache:popular:week42` | Repeated access, hot set | Yes, though misses can be costly |
+| Login session | `session:user:42` | Has TTL yet important | May **not** tolerate early loss |
+| Learning progress | `progress:course:42` | Critical state mutations | No if Redis is the sole source |
+| Job Redis Stream | `stream:certificate-events` | Every event may require processing | No unless a recovery source exists |
+| Lock/lease | `lock:issue:certificate:42` | TTL, concurrency requirement | Must not be arbitrarily lost |
+| Leaderboard with source data | `rank:weekly:42` | Read/write heavy, recomputable | Depends on recovery cost |
 
-Nếu dùng `allkeys-lru` cho mọi key, **state quan trọng cũng có thể bị evict**. Nếu dùng `volatile-lru`, Redis chỉ thu hồi key **được gắn expire**, nhưng session hay lock có TTL cũng nằm trong nhóm đó. Không có policy đơn lẻ nào tự hiểu một key có giá trị nghiệp vụ cao hơn key khác.
+If `allkeys-lru` is used for every key, **critical state can also be evicted**. If `volatile-lru` is used, Redis only evicts keys **with expiration set**, yet sessions or locks with TTL also fall into that group. No single policy automatically understands that one key holds higher business value than another.
 
-Bài thuộc chương **Bộ nhớ và thu hồi**, dịch vụ `DATABASE_ENGINE_KEY_VALUE_REDIS`: học cách quản lý Redis qua kiểu dữ liệu, TTL, persistence, replication, clustering, Java client và hiệu năng. Chủ đề trực tiếp là **chọn chính sách dựa trên tỷ lệ truy cập và yêu cầu dữ liệu**, không chỉ thuộc tên các policy.
+This lesson belongs to the **Memory Management and Eviction** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` service: learning how to manage Redis across data types, TTL, persistence, replication, clustering, Java clients, and performance. The direct topic is **choosing policies based on access ratios and data requirements**, not merely memorizing policy names.
 
-### Kết quả mong đợi
+### Expected Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **eviction**, **expiration**, invalidation và overwrite.
-2. Hiểu 8 policy phổ biến: `noeviction`; nhóm `allkeys-*`; nhóm `volatile-*`.
-3. Chọn giữa LRU, LFU, random và TTL theo temporal locality, access skew, thời gian sống và chi phí cache miss.
-4. Tính hit/miss ratio và diễn giải các chỉ số `keyspace_hits`, `keyspace_misses`, `evicted_keys`.
-5. Xác định khi nào cần **tách cache khỏi session, counter, Stream** thay vì đổi policy.
-6. Phân biệt `maxmemory` với RSS và bộ nhớ thực của container/host.
-7. Đánh giá tác động tới p95/p99 latency, database backend, replication và AOF/RDB.
-8. Thiết kế benchmark workload có hot keys, one-hit queries, burst, session churn và mixed key sizes.
-9. Áp dụng chính sách theo **mỗi node Redis Cluster**, nhận diện slot/node hotspot.
-10. Viết kế hoạch điều chỉnh policy có rollback và bài test Java/Jedis.
+1. Distinguish **eviction**, **expiration**, invalidation, and overwrite.
+2. Understand 8 common policies: `noeviction`; the `allkeys-*` group; the `volatile-*` group.
+3. Choose among LRU, LFU, random, and TTL based on temporal locality, access skew, lifetime, and cache miss cost.
+4. Calculate hit/miss ratio and interpret `keyspace_hits`, `keyspace_misses`, and `evicted_keys`.
+5. Identify when to **separate caches from sessions, counters, and Streams** rather than changing policies.
+6. Distinguish `maxmemory` from RSS and physical container/host memory.
+7. Evaluate impacts on p95/p99 latency, backend databases, replication, and AOF/RDB.
+8. Design benchmark workloads featuring hot keys, one-hit queries, bursts, session churn, and mixed key sizes.
+9. Apply policies per **Redis Cluster node** and identify slot/node hotspots.
+10. Write a policy adjustment plan with rollback and Java/Jedis tests.
 
-## 2. Eviction khác expiration, overwrite và invalidation
+## 2. Eviction Differs from Expiration, Overwrite, and Invalidation
 
-| Cơ chế | Nguyên nhân key biến mất/đổi giá trị | Do maxmemory-policy quyết định? |
+| Mechanism | Cause of key disappearance/value change | Governed by `maxmemory-policy`? |
 |---|---|---|
-| Eviction | Redis loại key khi cần giải phóng bộ nhớ | **Có** |
-| Expiration | TTL hoặc thời điểm EXPIREAT đã qua | Không trực tiếp |
-| Delete/invalidation | Ứng dụng gọi `DEL`/`UNLINK` hoặc thay thế cache | Không |
-| Overwrite | `SET` hoặc lệnh tương ứng thay dữ liệu | Không phải eviction |
-| Restart/restore cũ | Persistence/failover chỉ giữ state tới một mốc | Không thể quy mọi key miss thành eviction |
+| Eviction | Redis removes key when needing to free memory | **Yes** |
+| Expiration | TTL or `EXPIREAT` deadline has passed | Not directly |
+| Delete/invalidation | Application calls `DEL`/`UNLINK` or replaces cache | No |
+| Overwrite | `SET` or equivalent command replaces data | Not eviction |
+| Old restart/restore | Persistence/failover only retains state up to a point | Cannot blame every key miss on eviction |
 
-### 2.1. TTL không phải thời gian lưu giữ tối thiểu
+### 2.1. TTL Is Not a Minimum Retention Time
 
 ~~~redis
 SET cache:lesson:101 "cached" EX 3600
 TTL cache:lesson:101
 ~~~
 
-TTL một giờ nghĩa là key sẽ hết hạn theo thời điểm được Redis quản lý, **không bảo đảm tồn tại đủ một giờ**. Với eviction policy có thể chọn key đó, Redis có thể thu hồi nó sớm hơn rất nhiều nếu thiếu RAM.
+A one-hour TTL means the key expires at a time managed by Redis, **not a guarantee it survives a full hour**. Under an eviction policy able to select that key, Redis can evict it far sooner if RAM runs short.
 
-Điều này đặc biệt quan trọng đối với session, lock có TTL và idempotency key. Nếu business contract yêu cầu “key tồn tại cho tới hết TTL trừ khi chủ động xóa”, đừng đặt nó trong cache instance dễ evict.
+This is especially important for sessions, locks with TTL, and idempotency keys. If a business contract requires "key survives until TTL expires unless explicitly deleted", do not place it in an easily evicted cache instance.
 
-### 2.2. noeviction vẫn cho key hết hạn
+### 2.2. noeviction Still Allows Keys to Expire
 
-`noeviction` chỉ từ chối chọn key theo sức ép bộ nhớ. Key có TTL vẫn hết hạn bình thường. Do đó `noeviction` không biến mọi key thành vĩnh viễn, cũng không tự bảo đảm thao tác ghi mới có chỗ.
+`noeviction` only refuses to choose keys under memory pressure. Keys with TTL still expire normally. Therefore, `noeviction` neither makes every key permanent nor automatically guarantees room for new writes.
 
-### 2.3. Eviction được phản ánh trong trạng thái dữ liệu
+### 2.3. Eviction Is Reflected in Data State
 
-Key bị evict thực sự không còn trong dataset của node. Khi replication/AOF được bật, các thay đổi tương ứng cũng được xử lý theo cơ chế Redis; **không có quyền kỳ vọng key evicted sẽ tự xuất hiện lại từ RDB/AOF** sau restart.
+An evicted key truly leaves the node's dataset. When replication/AOF is enabled, corresponding mutations are processed per Redis mechanics; **you have no right to expect evicted keys to reappear from RDB/AOF** after a restart.
 
-Nếu cache có nguồn sự thật ở database, việc miss có thể tải lại. Nếu Stream là nguồn duy nhất của công việc, eviction có thể gây mất event nghiêm trọng.
+If a cache has a database source of truth, a miss can reload it. If a Stream is the sole source of jobs, eviction can cause severe event loss.
 
-## 3. maxmemory không phải hard cap của RAM
+## 3. maxmemory Is Not a Hard RAM Cap
 
-### 3.1. Hai tham số trọng tâm
+### 3.1. Two Core Parameters
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~text
 maxmemory 2gb
 maxmemory-policy allkeys-lfu
 ~~~
 
-- `maxmemory`: ngưỡng Redis dùng cho việc xét giới hạn bộ nhớ/eviction.
-- `maxmemory-policy`: cách chọn key được loại hoặc cơ chế từ chối một số thao tác ghi.
+- `maxmemory`: the threshold Redis uses to evaluate memory limits/eviction.
+- `maxmemory-policy`: how keys are selected for removal or how certain write operations are rejected.
 
-Đọc cấu hình và thống kê trên Redis được phép:
+Read configuration and stats on an authorized Redis instance:
 
 ~~~redis
 CONFIG GET maxmemory
@@ -90,74 +90,74 @@ INFO memory
 INFO stats
 ~~~
 
-Đây là lệnh **đọc**. Không dùng `CONFIG SET` trên production chỉ để xem policy nào tốt hơn; một thay đổi policy có thể ảnh hưởng cả key không TTL và gây mất dữ liệu.
+These are **read** commands. Do not run `CONFIG SET` on production just to see which policy performs better; a policy change can affect non-TTL keys and cause data loss.
 
-### 3.2. RSS có thể vượt maxmemory
+### 3.2. RSS Can Exceed maxmemory
 
-Các thành phần bộ nhớ khái niệm:
+Conceptual memory components:
 
 ~~~text
 Container/host memory
-  ├── Redis dataset và allocator metadata
+  ├── Redis dataset and allocator metadata
   ├── Client input/output buffers
-  ├── Replication, AOF và các buffer liên quan
-  ├── Fragmentation và allocator overhead
-  ├── Copy-on-write khi BGSAVE/BGREWRITEAOF
-  └── Các phần khác của Redis process, OS
+  ├── Replication, AOF, and related buffers
+  ├── Fragmentation and allocator overhead
+  ├── Copy-on-write during BGSAVE/BGREWRITEAOF
+  └── Other parts of the Redis process, OS
 ~~~
 
-Những chỉ số cần phân biệt:
+Metrics to distinguish:
 
-| Chỉ số trong INFO memory | Diễn giải | Không nên hiểu là |
+| Metric in `INFO memory` | Interpretation | Should not be misunderstood as |
 |---|---|---|
-| `used_memory` | Bộ nhớ allocator Redis báo | Tổng resident RAM |
-| `used_memory_rss` | RSS theo hệ điều hành | Chỉ dung lượng key data |
-| `used_memory_dataset` | Ước lượng dataset | Tất cả bộ nhớ Redis |
-| `used_memory_peak` | Đỉnh allocator memory từng ghi nhận | Mức tối đa tương lai |
-| `mem_fragmentation_ratio` | Thông tin tương quan fragmentation/RSS | Chẩn đoán nguyên nhân duy nhất |
-| `mem_not_counted_for_evict` | Bộ nhớ được loại khỏi ngân sách eviction theo cơ chế Redis | Bộ nhớ OS không cần cấp |
-| `maxmemory` | Giới hạn cấu hình | Hard cap của process RSS |
+| `used_memory` | Allocator memory reported by Redis | Total resident RAM |
+| `used_memory_rss` | OS-reported RSS | Key data size alone |
+| `used_memory_dataset` | Dataset estimate | All Redis memory |
+| `used_memory_peak` | Peak allocator memory ever recorded | Future maximum ceiling |
+| `mem_fragmentation_ratio` | Fragmentation/RSS correlation info | Sole root-cause diagnosis |
+| `mem_not_counted_for_evict` | Memory excluded from eviction budget per Redis mechanics | Memory the OS does not need to allocate |
+| `maxmemory` | Configured limit | Hard cap on process RSS |
 
-`maxmemory` bằng đúng container memory limit có thể khiến container bị OOM killer do buffers, fragmentation, fork/COW, tải tăng và các thành phần không nằm trong phép tính eviction.
+Setting `maxmemory` equal to the container memory limit can cause the container to be killed by the OOM killer due to buffers, fragmentation, fork/COW, load spikes, and components outside eviction accounting.
 
-### 3.3. Chừa headroom dựa trên đo đạc
+### 3.3. Reserve Headroom Based on Measurement
 
-Một mô hình hoạch định:
+A planning model:
 
 \[
 M_{\text{host}} \ge M_{\text{dataset/evict budget}} + M_{\text{buffers}} + M_{\text{fragmentation}} + M_{\text{COW}} + M_{\text{other}}.
 \]
 
-Đây là cách **dự trù**, không phải công thức nội bộ chính xác của Redis. Dùng `used_memory_rss`, trạng thái persistence, số client, peak workload và hạn mức container để xác định headroom, không chọn ngưỡng theo phần trăm cố định cho mọi hệ thống.
+This is a **budgeting approach**, not Redis's exact internal formula. Use `used_memory_rss`, persistence state, client count, peak workload, and container limits to determine headroom, rather than picking a fixed percentage threshold for every system.
 
-### 3.4. Cluster: bộ nhớ được quản lý theo node
+### 3.4. Cluster: Memory Is Managed Per Node
 
-Redis Cluster phân bố hash slots giữa các primary. `maxmemory`, eviction rate và memory usage là vấn đề của **từng node**, không phải một giới hạn RAM chia chung toàn cluster.
+Redis Cluster distributes hash slots across primaries. `maxmemory`, eviction rate, and memory usage are **per-node** concerns, not a single cluster-wide shared RAM limit.
 
-Một hash tag lớn tập trung key vào một slot có thể làm primary sở hữu slot đó thiếu RAM trong khi các primary khác còn trống. Cần kiểm tra phân bố key/slot, hot shards, dùng đúng client topology-aware và cân bằng lại theo quy trình nếu cần.
+A large hash tag concentrating keys into one slot can starve that slot's primary of RAM while other primaries sit idle. Inspect key/slot distribution and hot shards, use topology-aware clients, and rebalance procedurally if needed.
 
-## 4. So sánh các chính sách Redis phổ biến
+## 4. Comparing Common Redis Policies
 
-| Chính sách | Những key có thể bị evict | Tiêu chí chọn | Mục đích thường gặp |
+| Policy | Keys eligible to evict | Selection criterion | Common purpose |
 |---|---|---|---|
-| `noeviction` | Không chủ động chọn key | Từ chối write cần thêm bộ nhớ khi không đủ | State không chấp nhận mất do eviction |
-| `allkeys-lru` | Tất cả key | Ít truy cập gần đây, **xấp xỉ** | Cache có temporal locality |
-| `allkeys-lfu` | Tất cả key | Tần suất ước lượng, có decay | Cache có hot set ổn định |
-| `allkeys-random` | Tất cả key | Chọn ngẫu nhiên | Key tương đương, access gần uniform |
-| `volatile-lru` | **Chỉ key có expire/TTL** | Recency xấp xỉ | Cache TTL, một số key không TTL được giữ |
-| `volatile-lfu` | Chỉ key có expire/TTL | Frequency xấp xỉ | Cache TTL có hot keys |
-| `volatile-random` | Chỉ key có expire/TTL | Ngẫu nhiên | Tập TTL có giá trị tương đương |
-| `volatile-ttl` | Chỉ key có expire/TTL | Ưu tiên TTL còn lại ngắn | Muốn bỏ các key sắp hết hạn |
+| `noeviction` | Does not proactively pick keys | Rejects memory-increasing writes when insufficient | State that cannot tolerate eviction loss |
+| `allkeys-lru` | All keys | Least recently accessed, **approximate** | Caches with temporal locality |
+| `allkeys-lfu` | All keys | Estimated frequency, with decay | Caches with stable hot sets |
+| `allkeys-random` | All keys | Random selection | Equivalent keys, near-uniform access |
+| `volatile-lru` | **Only keys with expire/TTL** | Approximate recency | TTL caches where some non-TTL keys are retained |
+| `volatile-lfu` | Only keys with expire/TTL | Approximate frequency | TTL caches with hot keys |
+| `volatile-random` | Only keys with expire/TTL | Random | Equivalent-value TTL sets |
+| `volatile-ttl` | Only keys with expire/TTL | Prioritizes shorter remaining TTL | Wanting to drop soon-to-expire keys first |
 
-Các chính sách và option có thể thay đổi giữa Redis version/distribution; kiểm tra `CONFIG GET maxmemory-policy` và tài liệu build đang sử dụng. Bảng này mô tả các policy nền tảng phổ biến, không tuyên bố mọi version mới nhất chỉ có đúng 8 policy.
+Policies and options can vary across Redis versions/distributions; check `CONFIG GET maxmemory-policy` and docs for your build. This table describes foundational common policies and does not claim every newest version has strictly 8 policies.
 
-### 4.1. allkeys không hiểu prefix hay mức độ quan trọng
+### 4.1. allkeys Does Not Understand Prefixes or Importance
 
-Với `allkeys-lru`, cả `cache:lesson:101` và `progress:course:42` đều có thể là ứng viên, kể cả khi progress không có TTL. Redis không tự nhận diện prefix `progress:` để bảo vệ.
+With `allkeys-lru`, both `cache:lesson:101` and `progress:course:42` can be candidates, even if `progress` has no TTL. Redis does not automatically recognize the `progress:` prefix to protect it.
 
-Nếu cùng instance chứa data phải giữ và cache có thể xóa, giải pháp thường là **tách workload** sang Redis deployment/instance phù hợp, không phải hy vọng policy allkeys chỉ chọn cache.
+If the same instance holds must-keep data and evictable cache, the usual solution is **separating workloads** onto appropriate Redis deployments/instances, rather than hoping an `allkeys` policy picks only caches.
 
-### 4.2. volatile dựa vào expire metadata, không dựa vào tên
+### 4.2. volatile Relies on Expire Metadata, Not Names
 
 ~~~redis
 SET cache:lesson:101 abc EX 600
@@ -165,29 +165,29 @@ SET cache:lesson:102 xyz
 SET session:user:42 token EX 1800
 ~~~
 
-Với nhóm `volatile-*`, key bài học 101 và **session:user:42** đủ điều kiện, còn bài học 102 không có expire thì không. Vì vậy `volatile-lru` **không phải** “chỉ xóa những key tên cache”.
+With `volatile-*`, lesson 101 and **`session:user:42`** are eligible, whereas lesson 102 without expire is not. Thus `volatile-lru` **does not** mean "only delete keys named cache".
 
-Nếu không còn key đủ điều kiện, volatile policy có thể hoạt động tương tự `noeviction` khi áp lực RAM tăng, khiến các lệnh cần thêm bộ nhớ bị từ chối.
+If no eligible keys remain, a `volatile` policy can behave similarly to `noeviction` under RAM pressure, rejecting commands that require additional memory.
 
-### 4.3. noeviction ưu tiên giữ dữ liệu nhưng có thể gây lỗi ghi
+### 4.3. noeviction Prioritizes Retaining Data Yet Can Cause Write Errors
 
-Khi vượt ngưỡng bộ nhớ và không có eviction, Redis có thể trả:
+When exceeding the memory threshold without eviction, Redis may return:
 
 ~~~text
 OOM command not allowed when used memory > 'maxmemory'.
 ~~~
 
-Không phải mọi lệnh đều nhất thiết thất bại như nhau; phụ thuộc command/version/khả năng tăng bộ nhớ. Nhưng client Java phải xử lý OOM và degraded state, không mặc định Redis vẫn nhận write vô hạn.
+Not every command necessarily fails identically; it depends on command/version/memory-growth potential. However, Java clients must handle OOM and degraded states rather than assuming Redis accepts infinite writes.
 
-### 4.4. TTL ngắn không tự bảo đảm volatile-ttl là tối ưu
+### 4.4. Short TTL Does Not Automatically Make volatile-ttl Optimal
 
-`volatile-ttl` ưu tiên những key có TTL còn lại ngắn, **không** chọn theo tần suất hoặc miss cost. Một key được truy cập 10.000 lần nhưng gần hết hạn có thể bị evict trước key ít được truy cập với TTL dài hơn. Chỉ chọn policy này nếu semantics của hạn hết hạn là tín hiệu tốt để quyết định giữ key.
+`volatile-ttl` prioritizes keys with short remaining TTLs, **not** choosing by frequency or miss cost. A key accessed 10,000 times yet close to expiry can be evicted before a rarely accessed key with a longer TTL. Pick this policy only when expiration deadline is a good signal for retaining a key.
 
-## 5. LRU: ưu tiên key mới được truy cập
+## 5. LRU: Prioritizing Recently Accessed Keys
 
-### 5.1. Temporal locality
+### 5.1. Temporal Locality
 
-Nếu người học vừa mở một bài và có xu hướng truy cập lại tài liệu vài lần trong cùng buổi, key vừa dùng thường có xác suất được dùng lại cao. Đó là **temporal locality**, phù hợp với LRU (*Least Recently Used*).
+If a learner just opened a lesson and tends to revisit the material several times within the same session, recently used keys typically have a high reuse probability. That is **temporal locality**, well suited to LRU (*Least Recently Used*).
 
 ~~~text
 t1: lesson:A
@@ -196,46 +196,46 @@ t3: lesson:C
 t4: lesson:A
 t5: lesson:D
 
-Trực giác LRU: lesson:B có thể đáng bị thu hồi hơn lesson:A.
+LRU intuition: lesson:B may deserve eviction more than lesson:A.
 ~~~
 
-### 5.2. Redis LRU là xấp xỉ, không đảm bảo thứ tự tuyệt đối
+### 5.2. Redis LRU Is Approximate, Not Guaranteed Exact Ordering
 
-Redis sử dụng metadata/sampling để lựa chọn ứng viên, tránh chi phí duy trì một danh sách LRU chính xác cho mọi key. Do đó một key được truy cập gần đây vẫn **có thể bị evict** trong một lần quyết định cụ thể.
+Redis uses metadata/sampling to select candidates, avoiding the cost of maintaining an exact LRU list across all keys. Consequently, a recently accessed key can **still be evicted** in a specific decision step.
 
-Tham số `maxmemory-samples` có thể thay đổi chất lượng xấp xỉ và chi phí CPU trong những version phù hợp. Không chỉnh trực tiếp production mà chưa benchmark.
+The `maxmemory-samples` parameter can adjust approximation quality and CPU cost in applicable versions. Do not tune production directly without benchmarking.
 
-### 5.3. Workload thường hợp với LRU
+### 5.3. Workloads Usually Suited to LRU
 
-- Cache nội dung khóa học, trang chi tiết hoặc metadata được truy cập lặp trong một phiên ngắn.
-- Hot set thay đổi nhanh theo ngày/giờ học, mức gần đây là tín hiệu tốt.
-- Dữ liệu có nguồn database và cache miss chấp nhận được.
-- Truy cập có locality nhưng không quá skew theo tần suất dài hạn.
+- Course content caches, detail pages, or metadata read repeatedly within a short session.
+- Hot sets shifting quickly by hour/day of study, where recency is a strong signal.
+- Data backed by a database where cache misses are acceptable.
+- Accesses with locality that are not overly skewed toward long-term frequency.
 
-### 5.4. Workload có thể khiến LRU kém
+### 5.4. Workloads That Can Degrade LRU
 
-Một **scan một lần** qua rất nhiều key có thể đẩy hot keys ra ngoài dù chúng còn được đọc lặp lại sau đó. Nếu xuất hiện nhiều query độc nhất chỉ được đọc một lần, LRU có thể dành RAM cho dữ liệu ngắn hạn thay vì nhóm hot.
+A **single-pass scan** across many keys can push hot keys out even though they will be read repeatedly afterward. If many unique queries are read only once, LRU can spend RAM on short-lived data instead of the hot group.
 
-Nếu cache hit ratio chỉ tăng nhưng p99 hay DB traffic vẫn xấu, cần kiểm tra **miss cost và key size**, không chỉ nhìn sự đúng/sai của chiến lược gần đây.
+If cache hit ratio rises yet p99 or DB traffic stays poor, inspect **miss cost and key size**, not just whether the recency strategy is "right or wrong".
 
-## 6. LFU: ưu tiên key được truy cập thường xuyên
+## 6. LFU: Prioritizing Frequently Accessed Keys
 
-### 6.1. Frequency khác recency
+### 6.1. Frequency Differs from Recency
 
-LFU (*Least Frequently Used*) hướng đến việc giữ key có tần suất sử dụng cao. Một key phổ biến được đọc thường xuyên có thể đáng giữ hơn key chỉ được truy cập một lần rất gần đây.
+LFU (*Least Frequently Used*) aims to keep keys with high usage frequency. A popular key read frequently may deserve retention more than a key accessed only once very recently.
 
 ~~~text
-lesson:popular:1 -> được truy cập 10.000 lần trong một giờ
-lesson:rare:9    -> mới được truy cập 1 lần
+lesson:popular:1 -> accessed 10,000 times in an hour
+lesson:rare:9    -> accessed 1 time just now
 ~~~
 
-LFU có thể bảo vệ nhóm hot khỏi một đợt truy cập đơn lẻ tốt hơn LRU trong một số workload.
+LFU can shield the hot group from a burst of one-off accesses better than LRU in some workloads.
 
-### 6.2. Redis LFU cũng chỉ là xấp xỉ
+### 6.2. Redis LFU Is Also Approximate
 
-Redis lưu metadata tần suất xấp xỉ, có cơ chế tăng theo xác suất/logarithmic counter và giảm ảnh hưởng của lịch sử theo thời gian (*decay*) trong các phiên bản hỗ trợ. Counter này **không phải số lượt truy cập chính xác**.
+Redis stores approximate frequency metadata with a probabilistic/logarithmic incrementing counter and reduces historical weight over time (*decay*) in supported versions. This counter is **not an exact access count**.
 
-Các tham số liên quan thường gặp:
+Commonly encountered parameters:
 
 ~~~redis
 CONFIG GET lfu-log-factor
@@ -243,127 +243,126 @@ CONFIG GET lfu-decay-time
 CONFIG GET maxmemory-samples
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `lfu-log-factor` ảnh hưởng cách counter tăng và phân biệt hot keys.
-- `lfu-decay-time` ảnh hưởng tốc độ giảm độ nóng theo thời gian.
-- `maxmemory-samples` liên quan quá trình chọn ứng viên eviction.
+- `lfu-log-factor` influences how the counter increments and differentiates hot keys.
+- `lfu-decay-time` influences how quickly hotness decays over time.
+- `maxmemory-samples` relates to eviction candidate selection.
 
-Không suy diễn “counter 200 = key đã được đọc 200 lần” hoặc dùng một bộ tham số cho mọi traffic.
+Do not assume "counter 200 = key read 200 times" or apply one parameter set to every traffic pattern.
 
-### 6.3. Khi LFU phù hợp
+### 6.3. When LFU Fits Well
 
-- Truy cập theo phân bố lệch mạnh: một số bài học có tỷ lệ request rất cao.
-- Có nhiều key chỉ truy cập một lần từ search/crawler.
-- Nhóm hot tương đối ổn định theo giờ hoặc ngày.
-- Cache miss của nhóm hot gây tốn DB/network.
+- Heavily skewed access distribution: a small subset of lessons receives very high request shares.
+- Many one-hit keys from search/crawlers.
+- A relatively stable hot set across hours or days.
+- Cache misses on the hot set impose heavy DB/network cost.
 
-### 6.4. Khi cần cân nhắc LRU thay cho LFU
+### 6.4. When to Consider LRU Instead of LFU
 
-- Popularity đổi nhanh sau sự kiện mới, hot keys thay liên tục.
-- Đọc tuần tự nhiều item mới hơn là truy cập lặp lại.
-- Object sizes và miss costs quá khác nhau so với lựa chọn chỉ dựa frequency.
-- LFU decay được tune chưa phù hợp với thời gian sống thực của nhu cầu.
+- Popularity shifts fast after new events, with hot keys changing constantly.
+- Sequential reads of many new items outweigh repeated reads.
+- Object sizes and miss costs vary too widely compared to frequency-only selection.
+- LFU decay is not yet tuned to the real lifetime of demand.
 
-Cần so sánh `allkeys-lru` và `allkeys-lfu` bằng **trace thực có các giai đoạn chuyển hot set**. Hit ratio cao không có nghĩa chi phí tổng thấp nếu vài cache misses rất đắt.
+Compare `allkeys-lru` and `allkeys-lfu` using **real traces that include hot-set transition phases**. A high hit ratio does not mean low total cost if a few cache misses are very expensive.
 
+## 7. Random and volatile-ttl: Policies with Specific Scopes
 
-## 7. Random và volatile-ttl: chính sách có phạm vi sử dụng riêng
+### 7.1. Random Selection Within the Eligible Key Set
 
-### 7.1. Chọn ngẫu nhiên trong tập key đủ điều kiện
+`allkeys-random` picks a random key from the entire keyspace, whereas `volatile-random` picks only among keys with expire/TTL.
 
-`allkeys-random` chọn một key ngẫu nhiên từ toàn bộ keyspace, còn `volatile-random` chỉ chọn trong những key có expire/TTL.
+Strengths:
 
-Điểm mạnh:
+- Simple and independent of recency/frequency estimation.
+- If all keys have near-uniform access and similar miss cost, smarter algorithms may add little gain.
+- Useful as a benchmark baseline to see how much value LRU/LFU actually delivers.
 
-- Đơn giản và không phụ thuộc khả năng ước lượng recency/frequency.
-- Nếu mọi key được truy cập gần đồng đều và miss cost tương tự, thuật toán thông minh hơn có thể không cải thiện nhiều.
-- Hữu ích làm baseline trong benchmark để thấy LRU/LFU thực sự đem lại bao nhiêu lợi ích.
+Weaknesses:
 
-Điểm yếu:
+- Hot keys can still be picked just like barely accessed keys.
+- Does not protect caches with keys that are very costly to rebuild.
+- `volatile-random` still suffers from too small an eligible subset when many keys lack TTL.
 
-- Key hot vẫn có thể bị chọn như key hầu như chưa được truy cập.
-- Không bảo vệ cache có nhiều key rất đắt để tái tạo.
-- `volatile-random` vẫn có vấn đề eligible subset quá nhỏ khi nhiều key không có TTL.
+An access pattern with hot keys usually does not suit random if the goal is cutting backend traffic.
 
-Một access pattern có hot keys thường không phù hợp random nếu mục tiêu là giảm backend traffic.
+### 7.2. volatile-ttl: Keys About to Expire Are Prioritized
 
-### 7.2. volatile-ttl: key sắp hết hạn được ưu tiên
+`volatile-ttl` tends to prioritize keys with **shorter remaining TTL** within keys that already have expiration.
 
-`volatile-ttl` có xu hướng ưu tiên key có **TTL còn lại ngắn hơn** trong nhóm key đã có expire.
-
-| Key | TTL còn lại | Truy cập trong 10 phút |
+| Key | Remaining TTL | Accesses in 10 minutes |
 |---|---:|---:|
-| `cache:lesson:A` | 15 giây | 5.000 lần |
-| `cache:lesson:B` | 2 giờ | 2 lần |
-| `cache:lesson:C` | Không expire | Không được đọc |
+| `cache:lesson:A` | 15 seconds | 5,000 times |
+| `cache:lesson:B` | 2 hours | 2 times |
+| `cache:lesson:C` | No expire | Unread |
 
-Theo mục tiêu volatile-ttl, A có thể bị chọn trước B dù A rất hot. C không đủ điều kiện vì không có expire.
+Under `volatile-ttl`'s objective, A may be picked before B even though A is very hot. C is ineligible because it has no expiration.
 
-Policy này phù hợp khi thời gian còn sống phản ánh **giá trị còn lại** của cache. Nó không phù hợp nếu key gần hết hạn vẫn có chi phí miss lớn hoặc TTL mang ý nghĩa giữ session/lock đến một mốc chính xác.
+This policy fits when remaining lifetime reflects **remaining value** of the cache. It is unsuitable when near-expiry keys still have high miss cost or when TTL means keeping a session/lock until an exact deadline.
 
-### 7.3. Bảng gợi ý candidate
+### 7.3. Candidate Suggestion Table
 
-| Dấu hiệu workload | Thử nghiệm chính sách | Lý do |
+| Workload symptom | Policy to test | Reason |
 |---|---|---|
-| Tập key hot đổi nhanh; nhiều truy cập lại trong một phiên | `allkeys-lru` | Recency có giá trị |
-| Ít key được đọc liên tục, nhiều key chỉ đọc một lần | `allkeys-lfu` | Frequency giúp tránh scan pollution |
-| Key tương đương, gần uniform | `allkeys-random` | So sánh baseline |
-| TTL sắp hết có ít giá trị còn lại | `volatile-ttl` | Hạn dùng là tín hiệu phù hợp |
-| Mọi key đều là cache tái dựng được | Nhóm `allkeys-*` | Không phụ thuộc tất cả key đều có TTL |
-| Muốn ưu tiên giữ key không có expire | Nhóm `volatile-*` | Phải kiểm tra TTL coverage |
-| Dữ liệu không được mất vì memory pressure | `noeviction` trên deployment riêng | Bảo vệ khỏi eviction, đổi lại có OOM write error |
+| Hot set shifts rapidly; frequent repeat reads within a session | `allkeys-lru` | Recency carries signal |
+| Few keys read continuously, many read-once keys | `allkeys-lfu` | Frequency helps prevent scan pollution |
+| Equivalent keys, near-uniform access | `allkeys-random` | Baseline comparison |
+| Near-expiry TTLs carry little remaining value | `volatile-ttl` | Expiration deadline is a fitting signal |
+| All keys are rebuildable caches | `allkeys-*` group | Does not depend on every key having TTL |
+| Want to favor keeping non-expire keys | `volatile-*` group | Must verify TTL coverage |
+| Data must not be lost under memory pressure | `noeviction` on separate deployment | Protects from eviction, at the cost of write OOM errors |
 
-Bảng là **candidate để benchmark**, không phải lời khẳng định luôn có một policy tối ưu cho mọi trường hợp.
+This table lists **candidates for benchmarking**, not claims that a single policy is always optimal in every case.
 
-## 8. Phân loại dữ liệu theo điều kiện được phép mất
+## 8. Classifying Data by Allowed Loss Conditions
 
-### 8.1. Nhóm A: cache hoàn toàn có thể tái dựng
+### 8.1. Group A: Fully Rebuildable Cache
 
-Ví dụ cache bài học, metadata API, danh sách tìm kiếm với nguồn PostgreSQL.
+Examples: lesson caches, API metadata, search listings backed by PostgreSQL.
 
-- Key bị evict không làm dữ liệu nguồn mất.
-- Ứng dụng phải xử lý cache miss với fallback.
-- Có thể benchmark `allkeys-lru` và `allkeys-lfu` trên Redis cache chuyên dụng.
-- Cần kiểm soát backend overload khi hit ratio giảm.
+- Evicting a key does not lose source data.
+- Application must handle cache misses with fallback.
+- Can benchmark `allkeys-lru` and `allkeys-lfu` on dedicated cache Redis.
+- Must control backend overload when hit ratio drops.
 
-### 8.2. Nhóm B: dữ liệu có TTL nhưng không được mất sớm
+### 8.2. Group B: Data with TTL That Must Not Be Lost Early
 
-Ví dụ session, one-time token, idempotency record hoặc lock có contract mạnh.
+Examples: sessions, one-time tokens, idempotency records, or locks with strict contracts.
 
-- TTL **không phải** cam kết key sẽ tồn tại đủ lâu nếu nó eligible cho eviction.
-- `volatile-lru` có thể evict session vì session có TTL.
-- Nếu không chấp nhận mất sớm, tách workload và xem xét `noeviction`, capacity planning, replication/persistence và một nguồn có thẩm quyền phù hợp.
-- Với security-critical token/lock, còn phải đánh giá ảnh hưởng mất key đến authorization và concurrent execution.
+- TTL is **not** a guarantee a key survives long enough if eligible for eviction.
+- `volatile-lru` can evict a session because the session has a TTL.
+- If early loss is unacceptable, separate workloads and consider `noeviction`, capacity planning, replication/persistence, and an appropriate authoritative source.
+- For security-critical tokens/locks, also evaluate the impact of key loss on authorization and concurrent execution.
 
-### 8.3. Nhóm C: trạng thái nghiệp vụ khó phục hồi
+### 8.3. Group C: Hard-to-Recover Business State
 
-Ví dụ Redis Stream chứa công việc chưa xử lý, counter chưa ghi database, inventory, progress quan trọng.
+Examples: Redis Streams holding unprocessed jobs, counters not yet persisted to DB, inventory, critical progress.
 
-- Không sử dụng `allkeys-*` để “làm chỗ trống” cho chúng.
-- Kiểm soát dung lượng qua retention/trim có thiết kế, backup và scaling.
-- `noeviction` có thể bảo vệ khỏi eviction nhưng write mới vẫn có thể fail; cần backpressure, queue và alert.
-- Persistence/replication không thay thế idempotency hay transaction xuyên nguồn dữ liệu ngoài.
+- Do not use `allkeys-*` to "free space" for them.
+- Control size via designed retention/trimming, backups, and scaling.
+- `noeviction` can shield against eviction yet new writes can still fail; requires backpressure, queues, and alerts.
+- Persistence/replication do not replace idempotency or cross-store transactions.
 
-### 8.4. Nhóm D: cache được phép xóa nhưng xây lại rất tốn kém
+### 8.4. Group D: Evictable Cache That Is Very Expensive to Rebuild
 
-Ví dụ báo cáo tổng hợp nặng, dữ liệu gợi ý có cost tính toán lớn.
+Examples: heavy aggregation reports, recommendation data with high compute cost.
 
-- Tính đúng cho phép eviction, nhưng cache miss hàng loạt có thể làm quá tải database.
-- Theo dõi **chi phí miss**, kích thước key, hit ratio theo lớp.
-- Xem xét tách cache quan trọng, prewarming, request coalescing và admissions ở ứng dụng.
-- LRU/LFU không mặc định đánh giá “chi phí tải lại trên mỗi byte”.
+- Correctness allows eviction, yet mass cache misses can overload the database.
+- Monitor **miss cost**, key size, and hit ratio by tier.
+- Consider isolating critical caches, prewarming, request coalescing, and application-side admission.
+- LRU/LFU do not natively optimize "rebuild cost per byte".
 
-### 8.5. Không nên trộn cache với state không được mất trong cùng miền eviction
+### 8.5. Do Not Mix Cache with Non-Losable State in the Same Eviction Domain
 
 ~~~text
-Redis cache chuyên dụng:
+Dedicated cache Redis:
   maxmemory-policy allkeys-lfu
   cache:lesson:*
   cache:search:*
   cache:recommendation:*
 
-Redis state chuyên dụng:
+Dedicated state Redis:
   maxmemory-policy noeviction
   session:*
   idempotency:*
@@ -371,44 +370,44 @@ Redis state chuyên dụng:
   progress:*
 ~~~
 
-Sơ đồ là gợi ý phân chia **instance/deployment**. Hệ thống thực có thể cần session store, database hoặc broker chuyên biệt. Điểm mấu chốt là policy được áp dụng ở cấp Redis server, không theo prefix key.
+This diagram suggests **instance/deployment** separation. Real systems may need dedicated session stores, databases, or brokers. The crux is that policies apply at the Redis server level, not per key prefix.
 
-Nếu state không TTL chiếm 75% RAM, cache TTL chiếm 25%, `volatile-lru` chỉ có thể chọn key trong nhóm 25% đó. Khi nhóm đủ điều kiện gần hết, Redis có thể báo OOM; đổi sang `allkeys-lru` sẽ làm state critical rủi ro mất. **Cả hai không giải quyết được kiến trúc trộn dữ liệu**.
+If non-TTL state occupies 75% of RAM and TTL cache occupies 25%, `volatile-lru` can only pick keys from that 25% slice. Once eligible keys run low, Redis can report OOM; switching to `allkeys-lru` puts critical state at risk of loss. **Neither fixes a mixed-data architecture**.
 
-## 9. Hit ratio: đo trên cửa sổ, theo từng loại cache
+## 9. Hit Ratio: Measuring Over Windows, Per Cache Class
 
-### 9.1. Định nghĩa cơ bản
+### 9.1. Basic Definition
 
 \[
 H = \frac{\text{cache hits}}{\text{cache hits}+\text{cache misses}}, \qquad
 R_{\text{miss}} = 1-H.
 \]
 
-Ví dụ một cửa sổ 10 phút:
+Example 10-minute window:
 
 ~~~text
-Hits   = 90.000
-Misses = 10.000
-Requests xét hit/miss = 100.000
+Hits   = 90,000
+Misses = 10,000
+Hit/miss-evaluated requests = 100,000
 Hit ratio = 90%
 Miss ratio = 10%
 ~~~
 
-Redis cung cấp các counter qua:
+Redis exposes counters via:
 
 ~~~redis
 INFO stats
 ~~~
 
-Trong đó thường có `keyspace_hits`, `keyspace_misses`, `evicted_keys` và `expired_keys`. Các counter là **tích lũy** theo quá trình Redis ghi nhận, nên để đo một cửa sổ thời gian cần lấy **delta**.
+Typically including `keyspace_hits`, `keyspace_misses`, `evicted_keys`, and `expired_keys`. Counters are **cumulative** over Redis's tracking uptime, so measuring a window requires taking **deltas**.
 
-### 9.2. Ví dụ tính delta trong 5 phút
+### 9.2. 5-Minute Delta Calculation Example
 
-| Counter | Thời điểm t0 | Thời điểm t1 | Delta |
+| Counter | Time t0 | Time t1 | Delta |
 |---|---:|---:|---:|
-| `keyspace_hits` | 1.000.000 | 1.180.000 | 180.000 |
-| `keyspace_misses` | 200.000 | 220.000 | 20.000 |
-| `evicted_keys` | 8.000 | 12.000 | 4.000 |
+| `keyspace_hits` | 1,000,000 | 1,180,000 | 180,000 |
+| `keyspace_misses` | 200,000 | 220,000 | 20,000 |
+| `evicted_keys` | 8,000 | 12,000 | 4,000 |
 
 Hit ratio:
 
@@ -422,109 +421,110 @@ Eviction rate:
 E_{5m}=\frac{4000}{300}\approx13.3\ \text{keys/s}.
 \]
 
-Nếu Redis restart khiến counter reset, phải xử lý time series/reset đúng cách; không tính delta âm thành tỷ lệ hit kỳ lạ.
+If Redis restarts and resets counters, handle time-series resets properly; never compute negative deltas into bizarre hit ratios.
 
-### 9.3. INFO stats không phải “cache hit hữu ích” của ứng dụng
+### 9.3. INFO stats Is Not the Application's "Useful Cache Hit"
 
-Các counter Redis không luôn tương đương cache hit ratio của mỗi API:
+Redis counters do not always equal each API's cache hit ratio:
 
-- Một số request bypass cache hoàn toàn.
-- Redis còn phục vụ session/counter; các lookup này có thể trộn với cache.
-- Cache hit trả payload stale hoặc schema lỗi, app vẫn phải tải lại.
-- Các command khác nhau có semantics lookup khác nhau.
-- Cluster có shard rất hot và shard ít traffic, trung bình tổng có thể che nghẽn cục bộ.
+- Some requests bypass the cache entirely.
+- Redis also serves sessions/counters; those lookups mix with caches.
+- A cache hit returning stale payloads or broken schemas still forces the app to reload.
+- Different commands have different lookup semantics.
+- A Cluster may have one super-hot shard and low-traffic shards, with overall averages masking local bottlenecks.
 
-Nên đo riêng `cache_lookup_total{result=hit/miss,domain=lesson}` và latency backend, số lần fallbacks, errors/staleness bằng instrumentation Java.
+Track dedicated metrics like `cache_lookup_total{result=hit/miss,domain=lesson}` alongside backend latency, fallback counts, and errors/staleness via Java instrumentation.
 
-### 9.4. Miss cost quan trọng hơn hit ratio đơn độc
+### 9.4. Miss Cost Matters More Than Hit Ratio Alone
 
-| Cache | Chi phí một miss (giả định) | 10.000 miss cần lượng xử lý |
+| Cache | Cost per miss (hypothetical) | Processing needed for 10,000 misses |
 |---|---:|---:|
-| Metadata bài học | 2 ms | Tổng 20 giây công việc DB |
-| Báo cáo tổng hợp | 200 ms | Tổng 2.000 giây công việc DB |
+| Lesson metadata | 2 ms | 20 seconds total DB work |
+| Aggregation report | 200 ms | 2,000 seconds total DB work |
 
-Đây là **tổng lượng công việc cộng dồn**, không phải độ trễ một request. Hai cache cùng hit ratio 90% vẫn có nguy cơ backend overload khác nhau đáng kể.
+This represents **cumulative total work**, not single-request latency. Two caches with the same 90% hit ratio can still pose vastly different backend overload risks.
 
-Khi chọn policy, theo dõi thêm:
+When choosing a policy, also watch:
 
 - p50/p95/p99 response latency.
 - DB QPS, CPU, connection pool saturation.
-- Bytes phục vụ từ cache và kích thước payload.
-- Eviction rate, expired rate và warm-up time.
-- Tỷ lệ 5xx/timeout do cache stampede.
-- Dữ liệu business được phép mất hay không.
+- Bytes served from cache and payload size.
+- Eviction rate, expiration rate, and warm-up time.
+- 5xx/timeout rate from cache stampedes.
+- Whether business data is allowed to be lost.
 
-### 9.5. Byte hit ratio và weighted hit
+### 9.5. Byte Hit Ratio and Weighted Hit
 
-Nếu cache chứa object kích thước khác nhau, hit ratio theo số request chưa phản ánh lượng traffic tiết kiệm. Có thể đo thêm byte hit ratio hoặc chi phí miss có trọng số ở application:
+If a cache stores objects of varying sizes, request-based hit ratio does not reflect saved network traffic. You can also track byte hit ratio or weighted miss cost in the application:
 
 \[
 H_{\text{bytes}} =
-\frac{\text{bytes do cache phục vụ}}{\text{bytes của toàn bộ dữ liệu được yêu cầu}}.
+\frac{\text{bytes served by cache}}{\text{bytes of all requested data}}.
 \]
 
-Định nghĩa mẫu số phải nhất quán với cách ứng dụng đo payload. Không coi Redis đã tính sẵn chỉ số này theo namespace cache nếu chưa có instrumentation.
+The denominator definition must stay consistent with how the app measures payloads. Do not assume Redis precomputes this per cache namespace without instrumentation.
 
+## 10. Process for Choosing a Policy by Access Pattern and Data Requirements
 
-## 10. Quy trình chọn policy theo mẫu truy cập và yêu cầu dữ liệu
+### 10.1. Ten Questions Before Enabling Eviction
 
-### 10.1. Mười câu hỏi trước khi bật eviction
+1. **Does losing a key break a business invariant?** If yes, do not use `allkeys`/`volatile` on the same instance just for hit ratio.
+2. **Is there a rebuild source?** If not, cache eviction equals real data loss.
+3. **Is TTL a maximum lifetime limit or a rule that the key must not be lost early?** Redis only enforces expiration in the first sense, not keeping keys until TTL expiry.
+4. **Do accesses exhibit high temporal locality?** If yes, benchmark LRU.
+5. **Do a few keys account for most requests?** If yes, benchmark LFU.
+6. **How fast does the hot set shift?** If very fast, LRU may adapt better than an LFU with untuned decay.
+7. **Do cache miss costs and key sizes differ?** If yes, measure cost/byte and consider splitting caches.
+8. **How much memory do keys with TTL occupy?** Volatile policies can run out of eligible keys.
+9. **Are OOM write errors handled by the application?** `noeviction` requires backpressure/capacity and alerts.
+10. **Does Cluster have dedicated shards/hot slots?** Policies act per node; there is no global RAM pool.
 
-1. **Mất key có phá invariant nghiệp vụ không?** Nếu có, không dùng allkeys/volatile trên cùng instance chỉ vì hit ratio.
-2. **Có nguồn dựng lại không?** Nếu không, cache eviction có thể là mất dữ liệu thực.
-3. **TTL là giới hạn tồn tại tối đa hay ràng buộc key không được mất sớm?** Redis chỉ bảo đảm cơ chế expire theo nghĩa thứ nhất, không hứa giữ key đến hết TTL.
-4. **Truy cập có temporal locality cao không?** Nếu có, benchmark LRU.
-5. **Một số ít key chiếm phần lớn request không?** Nếu có, benchmark LFU.
-6. **Hot set thay nhanh đến đâu?** Nếu thay rất nhanh, LRU có thể thích nghi tốt hơn một LFU chưa tune decay.
-7. **Chi phí cache miss và kích thước key có khác nhau không?** Nếu có, đo cost/byte, xem xét chia cache.
-8. **Tập key có TTL chiếm bao nhiêu bộ nhớ?** Volatile policy có thể không còn key eligible.
-9. **OOM write errors có được ứng dụng xử lý không?** Noeviction cần backpressure/capacity và cảnh báo.
-10. **Cluster có shard/hot slot riêng không?** Chính sách hoạt động theo node, không có pool RAM toàn cục.
+If data is missing for these questions, prioritize **inventory and load testing** before tweaking production.
 
-Nếu thiếu số liệu cho các câu hỏi, ưu tiên **inventory và load test** trước khi chỉnh production.
+### 10.2. Decision Matrix for Typical Redis Workloads
 
-### 10.2. Ma trận quyết định cho Redis workload điển hình
-
-| Loại tải | Mất key do eviction | Mẫu truy cập | Ứng viên thử nghiệm | Rủi ro cần kiểm soát |
+| Load type | Loss due to eviction | Access pattern | Candidate to test | Risk to control |
 |---|---|---|---|---|
-| Cache nội dung bài học | Được | Recency rõ, hot set thay theo giờ | `allkeys-lru` | DB burst khi miss |
-| Cache bài học hot ổn định | Được | Zipf/skew cao, one-hit traffic nhiều | `allkeys-lfu` | Decay không kịp biến động |
-| Cache query uniform | Được | Gần ngẫu nhiên, key giá trị tương đương | `allkeys-random` | Có thể evict hot key bất ngờ |
-| Cache có expire, key không TTL muốn giữ | Chỉ một phần được | TTL subset đủ lớn | `volatile-lru` hoặc `volatile-lfu` | Key quan trọng có TTL cũng bị chọn |
-| Cache TTL gần hết ít giá trị | Được | Thời gian còn sống là tín hiệu tốt | `volatile-ttl` | Hot key hết hạn sớm |
-| Session đăng nhập | Tùy hợp đồng; thường không | TTL, nhiều session ít được đọc | Không eviction trên store riêng | Evict trước TTL gây logout |
-| Rate limit, quota | Không được reset tùy tiện | Counter hot, TTL | Store/thiết kế riêng | Eviction có thể bypass giới hạn |
-| Idempotency key | Không được mất trong retention | Ghi rồi ít đọc | `noeviction` / durable design | Eviction tạo duplicate |
-| Redis Stream công việc | Không được mất event | Append/consume | `noeviction` trên store thích hợp | Write OOM cần backpressure |
-| Leaderboard tái tính được | Có thể nhưng rebuild đắt | Hot keys và cập nhật nhiều | So `allkeys-lru`/`lfu` | Chi phí rebuild, stale |
-| Redis vừa cache vừa state critical | Không thống nhất | Mixed | **Tách instance/deployment** | Không policy đơn lẻ nào bảo vệ theo prefix |
+| Lesson content cache | Allowed | Clear recency, hot set shifts hourly | `allkeys-lru` | DB burst on miss |
+| Stable hot-lesson cache | Allowed | High Zipf/skew, heavy one-hit traffic | `allkeys-lfu` | Decay lagging behind shifts |
+| Uniform query cache | Allowed | Near-random, equivalent key value | `allkeys-random` | Unexpected hot-key eviction |
+| Expiring cache, non-TTL keys to keep | Partially allowed | Sufficiently large TTL subset | `volatile-lru` or `volatile-lfu` | Critical TTL keys also get picked |
+| Near-expiry TTL holds little value | Allowed | Remaining lifetime is a good signal | `volatile-ttl` | Hot keys expiring early |
+| Login sessions | Per contract; usually no | TTL, many sessions rarely read | No eviction on separate store | Early eviction causing logouts |
+| Rate limits, quotas | Must not reset arbitrarily | Hot counters, TTL | Separate store/design | Eviction bypassing limits |
+| Idempotency keys | Must not be lost during retention | Written once, rarely read | `noeviction` / durable design | Eviction causing duplicates |
+| Job Redis Streams | Must not lose events | Append/consume | `noeviction` on suitable store | Write OOM needs backpressure |
+| Recomputable leaderboard | Possible, yet costly rebuild | Hot keys and heavy updates | Compare `allkeys-lru`/`lfu` | Rebuild cost, staleness |
+| Mixed cache and critical state | Inconsistent | Mixed | **Separate instances/deployments** | No single policy protects by prefix |
 
-### 10.3. Ba tình huống lựa chọn
+This table provides **candidates to benchmark**, not an assertion that one optimal policy exists for all cases.
 
-**Tình huống A — Ứng dụng học bài:** 95% key là cache, nguồn PostgreSQL có thể tái dựng; người học đọc lặp lại trong phiên 10–30 phút. Bắt đầu thử `allkeys-lru`, so với `allkeys-lfu` khi có nhiều bài hot ổn định. Đo hit ratio theo lesson, DB QPS và p99.
+### 10.3. Three Selection Scenarios
 
-**Tình huống B — Cache tìm kiếm:** 80% request tập trung vào một số query phổ biến, còn lại là nhiều query mới chỉ đọc một lần. Thử `allkeys-lfu` và cơ chế **chặn đưa quá nhiều one-hit query vào cache** ở application. Lưu ý Redis LFU không phải admission policy hoàn chỉnh theo chi phí backend.
+**Scenario A — Lesson learning app:** 95% of keys are caches backed by PostgreSQL; learners re-read within 10–30 minute sessions. Start testing `allkeys-lru`, comparing against `allkeys-lfu` if many lessons stay stably hot. Measure per-lesson hit ratio, DB QPS, and p99.
 
-**Tình huống C — Redis giữ sessions và Stream:** không chấp nhận mất key sớm. Không dùng `allkeys-lru` chỉ để tăng hit ratio. Tách cache ra deployment khác; state có `noeviction`, capacity alarms, persistence, replication và backup phù hợp. Nếu không thể tách, phải chấp nhận một tradeoff rõ ràng về độ an toàn dữ liệu hoặc tính sẵn sàng, không che nó bằng tên policy.
+**Scenario B — Search cache:** 80% of requests concentrate on popular queries, while the rest are novel one-hit queries. Test `allkeys-lfu` plus an application mechanism **blocking excessive one-hit queries from entering cache**. Note Redis LFU is not a complete backend-cost-aware admission policy.
 
-## 11. Kích thước key: lựa chọn theo số lần truy cập chưa đủ
+**Scenario C — Redis holding sessions and Streams:** cannot tolerate early key loss. Do not use `allkeys-lru` just to raise hit ratio. Split caches to another deployment; give state `noeviction`, capacity alarms, persistence, replication, and proper backups. If separation is impossible, accept an explicit trade-off between data safety and availability rather than hiding behind a policy name.
 
-### 11.1. Một số key lớn có thể chiếm phần lớn RAM
+## 11. Key Size: Choosing by Access Count Alone Is Not Enough
 
-Giả sử có:
+### 11.1. A Few Large Keys Can Consume Most of RAM
+
+Suppose we have:
 
 ~~~text
-10.000 key nhỏ, payload 1 KiB/key
-50 key lớn, payload 1 MiB/key
+10,000 small keys, 1 KiB payload/key
+50 large keys, 1 MiB payload/key
 ~~~
 
-Dù chỉ có 50 key lớn, chúng có tổng payload lớn hơn nhiều nhóm key nhỏ. Redis còn dùng memory overhead cho key name, metadata, encoding, hash tables, allocator và các cấu trúc dữ liệu phức tạp.
+Though there are only 50 large keys, their total payload far exceeds the small keys. Redis also uses memory overhead for key names, metadata, encodings, hash tables, allocator, and complex data structures.
 
-LRU/LFU chủ yếu dựa tín hiệu truy cập; **không trực tiếp tối ưu chi phí miss trên mỗi MiB** theo mục tiêu sản phẩm. Nếu giữ một key lớn ít giá trị buộc evict rất nhiều key nhỏ, hit ratio tổng có thể giảm.
+LRU/LFU mainly rely on access signals; they **do not directly optimize miss cost per MiB** for product goals. If keeping one low-value large key forces evicting many small keys, total hit ratio can drop.
 
-### 11.2. Quan sát memory usage của một key
+### 11.2. Observing Memory Usage of a Key
 
-Chỉ trên môi trường được phép và chọn key mẫu:
+Only in authorized environments and on sampled keys:
 
 ~~~redis
 MEMORY USAGE cache:lesson:101
@@ -532,27 +532,27 @@ TYPE cache:lesson:101
 TTL cache:lesson:101
 ~~~
 
-`MEMORY USAGE` cung cấp ước lượng bộ nhớ cho key/value theo cách Redis đo. Không chạy millions of `MEMORY USAGE`/`TYPE` toàn keyspace production chỉ để tạo báo cáo; scanning nhiều key có thể gây load đáng kể. Dùng sampling hoặc telemetry theo namespace.
+`MEMORY USAGE` estimates memory for the key/value as measured by Redis. Do not run millions of `MEMORY USAGE`/`TYPE` calls across the entire production keyspace just for reporting; scanning many keys creates heavy load. Use sampling or namespace-level telemetry.
 
-### 11.3. Một mô hình đánh giá theo chi phí
+### 11.3. A Cost-Based Evaluation Model
 
-Với nhóm key i:
+For key group $i$:
 
 \[
 C_i \approx P(\text{miss}_i)\times \text{cost of rebuilding}_i.
 \]
 
-Đây là công cụ phân tích ở lớp ứng dụng, **không phải điểm số trực tiếp Redis đưa vào allkeys-lfu/lru**. Cần cân nhắc thêm size, freshness, TTL và backend capacity. Đối với cache rất đắt, có thể tách Redis instance hoặc dùng cơ chế giữ nóng theo business thay vì để nó cạnh tranh ngẫu nhiên với bulk results.
+This is an application-layer analytical tool, **not a score Redis feeds directly into `allkeys-lfu`/`lru`**. Also consider size, freshness, TTL, and backend capacity. For ultra-expensive caches, isolate a dedicated Redis instance or use business-driven warming rather than letting them compete blindly with bulk results.
 
-### 11.4. Hot key và hot slot trong Cluster
+### 11.4. Hot Keys and Hot Slots in Cluster
 
-Tên key như `cache:{giantTenant}:*` có thể gom quá nhiều dữ liệu vào cùng một slot. Một shard có thể evict liên tục trong khi các shard khác dư RAM.
+Key names like `cache:{giantTenant}:*` can funnel excessive data into a single slot. One shard can evict nonstop while other shards have spare RAM.
 
-Không cố giải quyết mọi hotspot bằng cách đổi policy. Xem xét hash tag theo aggregate thật sự cần multi-key atomicity, phân bố tải, memory per primary, topology và chiến lược thêm shard/cân bằng slot. Không phá ràng buộc transaction cùng slot một cách tùy tiện.
+Do not try to solve every hotspot by swapping policies. Evaluate hash tags strictly for aggregates truly needing multi-key atomicity, load distribution, memory per primary, topology, and sharding/slot-rebalancing strategies. Never break same-slot transaction constraints arbitrarily.
 
-## 12. TTL và eviction phải được thiết kế cùng nhau
+## 12. TTL and Eviction Must Be Designed Together
 
-### 12.1. TTL tối đa khác cam kết giữ key
+### 12.1. Maximum TTL Differs from a Retention Guarantee
 
 ~~~redis
 SET cache:lesson:101 "payload-v1" EX 300
@@ -560,22 +560,22 @@ GET cache:lesson:101
 TTL cache:lesson:101
 ~~~
 
-Key có thể mất vì **TTL hết hạn** hoặc vì **eviction trước TTL**. Cả hai đều phải đi qua cache-miss fallback. Đừng dùng TTL để cam kết người dùng sẽ giữ session, khóa hay idempotency record đủ lâu nếu policy còn cho phép evict nó.
+A key can vanish due to **TTL expiration** or **eviction before TTL**. Both must go through cache-miss fallback. Do not use TTL to promise users a session, lock, or idempotency record stays alive long enough if the policy allows evicting it.
 
-### 12.2. Volatile policy phụ thuộc kỷ luật gắn TTL
+### 12.2. Volatile Policies Depend on TTL Discipline
 
-So sánh:
+Compare:
 
 ~~~redis
 SET cache:lesson:102 "payload" EX 300
 SET cache:lesson:103 "payload"
 ~~~
 
-Với `volatile-lfu`, key 102 eligible còn key 103 **không**. Nếu code tạo cache quên `EX`, nhiều key không TTL có thể chiếm hết bộ nhớ mà policy volatile không chọn được, gây lỗi ghi.
+With `volatile-lfu`, key 102 is eligible while key 103 is **not**. If cache-writing code forgets `EX`, many non-TTL keys can fill memory where the volatile policy cannot pick them, causing write errors.
 
-### 12.3. SET có thể xóa TTL cũ
+### 12.3. SET Can Erase an Existing TTL
 
-Redis `SET key value` thông thường thay value và **bỏ thời gian hết hạn** đang có nếu không dùng tùy chọn giữ TTL thích hợp.
+Standard Redis `SET key value` replaces the value and **drops the existing expiration** unless an appropriate TTL-preserving option is used.
 
 ~~~redis
 SET lab:cache:item "one" EX 300
@@ -584,120 +584,119 @@ SET lab:cache:item "two"
 TTL lab:cache:item
 ~~~
 
-Sau lần `SET` thứ hai, `TTL` có thể trả `-1`: key không còn expiration. Nếu dùng volatile policy, nó vừa thoát khỏi tập eligible.
+After the second `SET`, `TTL` may return `-1`: the key no longer has expiration. Under a volatile policy, it just escaped the eligible set.
 
-Ở Redis hỗ trợ `SET ... KEEPTTL`, ứng dụng có thể giữ TTL theo contract. Nhưng phải phân biệt trường hợp **muốn gia hạn TTL** với **giữ thời điểm hết hạn hiện tại**; chúng không tương đương.
+On Redis versions supporting `SET ... KEEPTTL`, applications can retain TTL per contract. Yet distinguish between **wanting to extend TTL** and **keeping the current expiration deadline**; they are not equivalent.
 
-### 12.4. TTL quá đồng đều gây stampede
+### 12.4. Overly Uniform TTLs Cause Stampedes
 
-Nếu hàng chục nghìn key cùng được tạo với TTL 5 phút, chúng có thể hết hạn gần nhau, tạo nhiều cache misses đồng thời và làm nghẽn database. Eviction hàng loạt trên nhóm hot cũng có thể gây thundering herd.
+If tens of thousands of keys are created together with a 5-minute TTL, they can expire simultaneously, causing concurrent cache misses and saturating the database. Mass eviction of a hot set can likewise cause a thundering herd.
 
-Biện pháp ở ứng dụng:
+Application-side defenses:
 
-- TTL jitter có kiểm soát và phù hợp freshness SLA.
-- Single-flight/request coalescing theo cache key.
-- Cache warming cho các dữ liệu hot.
-- Rate limiting và circuit breaker của backend.
-- Soft TTL / stale-while-revalidate **chỉ khi dữ liệu được phép stale**.
-- Đo số query DB, p99 và số lần backend tải lại cùng key.
+- Controlled TTL jitter aligned with freshness SLAs.
+- Per-cache-key single-flight/request coalescing.
+- Cache warming for hot data.
+- Backend rate limiting and circuit breakers.
+- Soft TTL / stale-while-revalidate **only when stale data is acceptable**.
+- Measuring DB query counts, p99, and duplicate backend reloads for the same key.
 
-Không dùng stale data cho authorization, tồn kho/tiền tệ hoặc quy trình có yêu cầu tính mới mạnh nếu chưa có cơ chế correctness riêng.
+Never serve stale data for authorization, inventory/currency, or workflows needing strong freshness without dedicated correctness guarantees.
 
-### 12.5. expired_keys khác evicted_keys
+### 12.5. expired_keys Differs from evicted_keys
 
-`INFO stats` có thể hiển thị:
+`INFO stats` can display:
 
-- `expired_keys`: key bị xóa bởi expiration.
-- `evicted_keys`: key bị thu hồi do sức ép memory theo policy.
+- `expired_keys`: keys deleted by expiration.
+- `evicted_keys`: keys reclaimed due to memory pressure per policy.
 
-Một `GET` trả nil **không** chứng minh đó là eviction. Cần xem delta của counters, TTL policy, log ứng dụng và sự kiện deployment/restore.
+A `GET` returning nil **does not** prove eviction. Inspect counter deltas, TTL policies, application logs, and deployment/restore events.
 
-## 13. Quan sát bộ nhớ và chi phí thực thi
+## 13. Observing Memory and Execution Cost
 
-### 13.1. Bảng metric theo mục tiêu
+### 13.1. Metric Table by Goal
 
-| Nhóm metric | Lệnh hoặc nguồn | Dùng để |
+| Metric group | Command or source | Used for |
 |---|---|---|
-| Cấu hình | `CONFIG GET maxmemory` | Xác minh ngân sách |
-| Chính sách | `CONFIG GET maxmemory-policy` | Xác minh policy |
-| Bộ nhớ allocator | `INFO memory` / `used_memory` | Theo dõi tăng data |
-| RSS / fragmentation | `used_memory_rss`, `mem_fragmentation_ratio` | Chừa headroom |
-| Dataset/overhead | `used_memory_dataset` | Ước lượng tính chất memory |
-| Memory không tính eviction | `mem_not_counted_for_evict` | Hiểu buffer và ngân sách |
-| Lookup | `keyspace_hits`, `keyspace_misses` | Tính hit ratio theo delta |
-| Eviction | `evicted_keys` | Xác định pressure |
+| Configuration | `CONFIG GET maxmemory` | Verifying budget |
+| Policy | `CONFIG GET maxmemory-policy` | Verifying policy |
+| Allocator memory | `INFO memory` / `used_memory` | Tracking data growth |
+| RSS / fragmentation | `used_memory_rss`, `mem_fragmentation_ratio` | Reserving headroom |
+| Dataset/overhead | `used_memory_dataset` | Estimating memory profile |
+| Uncounted eviction memory | `mem_not_counted_for_evict` | Understanding buffers and budget |
+| Lookups | `keyspace_hits`, `keyspace_misses` | Computing delta hit ratio |
+| Eviction | `evicted_keys` | Identifying pressure |
 | Expiration | `expired_keys` | TTL churn |
-| Tỷ lệ lỗi ghi | Application error metrics | Nhận diện noeviction/OOM |
-| Latency | `SLOWLOG`, `LATENCY`, app p99 | Phân biệt server và client |
-| Backend load | DB QPS/CPU/pool wait | Chi phí cache miss |
-| Cluster per-node | `INFO memory` từng primary | Phát hiện hot shard |
+| Write error rate | Application error metrics | Spotting noeviction/OOM |
+| Latency | `SLOWLOG`, `LATENCY`, app p99 | Separating server vs. client |
+| Backend load | DB QPS/CPU/pool wait | Cache miss cost |
+| Cluster per-node | `INFO memory` per primary | Detecting hot shards |
 
-### 13.2. Không đọc một metric để kết luận policy sai
+### 13.2. Do Not Judge a Policy Wrong from One Metric Alone
 
-**Evicted_keys tăng** có thể là điều bình thường của một cache được thiết kế để vận hành sát ngân sách RAM. Điều đáng quan tâm là nó khiến hit ratio giảm, backend overload, latency tăng hoặc làm rơi dữ liệu quan trọng hay không.
+**Rising `evicted_keys`** can be normal for a cache designed to run right up against its RAM budget. What matters is whether it lowers hit ratio, overloads the backend, raises latency, or drops critical data.
 
-**Evicted_keys bằng 0** không tự chứng minh cấu hình tốt: có thể RAM đang dư, `noeviction` gây OOM errors, hoặc policy volatile không tìm được key eligible.
+**Zero `evicted_keys`** does not automatically prove a healthy config: RAM might simply have slack, `noeviction` might be throwing OOM errors, or a volatile policy might find zero eligible keys.
 
-**Hit ratio 99%** không chứng minh mọi thứ ổn: có thể 1% miss rất đắt, key session bị mất sớm hoặc một shard hot đang gây p99 cao.
+**A 99% hit ratio** does not prove everything is fine: the 1% misses might be super expensive, sessions might be getting evicted early, or one hot shard might be spiking p99.
 
-### 13.3. RSS cao sau khi key đã xóa
+### 13.3. High RSS After Keys Are Deleted
 
-Redis allocator/OS có thể không trả ngay mọi trang đã cấp phát về hệ điều hành sau eviction hoặc expiration. Do đó `used_memory` giảm nhưng `used_memory_rss` chưa giảm tương ứng là tình huống có thể gặp.
+The Redis allocator/OS may not return all allocated pages to the OS right after eviction or expiration. Thus `used_memory` dropping while `used_memory_rss` has not dropped correspondingly is an expected possibility.
 
-Không tự dùng `MEMORY PURGE`, restart hoặc thay allocator settings trên production mà chưa phân tích tác động; cần theo dõi fragmentation/allocator, workload và peak memory.
+Do not run `MEMORY PURGE`, restart, or change allocator settings in production without impact analysis; monitor fragmentation/allocator metrics, workload, and peak memory.
 
-### 13.4. Chi phí của BGSAVE/BGREWRITEAOF
+### 13.4. Cost of BGSAVE/BGREWRITEAOF
 
-Khi Redis fork để thực hiện một số tác vụ persistence như `BGSAVE` hay AOF rewrite, copy-on-write có thể làm tăng RSS nếu dữ liệu thay đổi mạnh. Một cache đang write churn cao có thể vượt container memory dù `used_memory` gần `maxmemory` hợp lệ.
+When Redis forks for persistence tasks such as `BGSAVE` or AOF rewrite, copy-on-write can raise RSS if data mutates heavily. A high-write-churn cache can exceed container memory even when `used_memory` sits validly near `maxmemory`.
 
-Vì vậy policy selection phải kết hợp **persistence và memory headroom**, không chỉ policy logic.
+Thus policy selection must combine **persistence and memory headroom**, not policy logic alone.
 
+## 14. Designing Fair Experiments Between Policies
 
-## 14. Thiết kế thử nghiệm công bằng giữa các policy
+### 14.1. Do Not Benchmark One Policy in Production and Guess the Other
 
-### 14.1. Đừng benchmark một policy trên production rồi đoán policy còn lại
+To compare `allkeys-lru` against `allkeys-lfu`, keep key variables **identical**:
 
-Muốn so sánh `allkeys-lru` với `allkeys-lfu`, cần giữ các biến quan trọng **giống nhau**:
+- Same Redis version and hardware/container specs.
+- Same `maxmemory`, connection count, and background load.
+- Same key set, object size distribution, and TTLs.
+- Same read/write request trace; same warm-up duration.
+- Same CPU/RAM limits and AOF/RDB settings if enabled.
+- Observe hit ratio, p95/p99, backend requests, eviction rate, and OOM errors.
+- Repeat multiple runs to avoid concluding from a single short random run.
 
-- Cùng Redis version và cấu hình phần cứng/container.
-- Cùng `maxmemory`, số lượng connections và mức tải nền.
-- Cùng tập key, phân phối kích thước object và TTL.
-- Cùng trace request/ghi; cùng thời gian warm-up.
-- Cùng giới hạn CPU/RAM và điều kiện AOF/RDB nếu được bật.
-- Quan sát hit ratio, p95/p99, backend requests, eviction rate và OOM errors.
-- Lặp nhiều lần để tránh kết luận từ một lần ngắn mang tính ngẫu nhiên.
+Evaluate **steady-state** and **workload-shift** phases separately. A policy strong in steady state can perform poorly during a burst of random queries or rapid hot-set shifts.
 
-Đánh giá giai đoạn **steady state** và giai đoạn **workload shift** riêng. Policy tốt ở trạng thái ổn định có thể tệ khi có một đợt truy cập query ngẫu nhiên hoặc hot set đổi nhanh.
+### 14.2. Building Realistic Workloads
 
-### 14.2. Tạo workload gần thực tế
+Seven useful profiles:
 
-Bốn profile hữu ích:
-
-| Profile | Truy cập giả định | Để kiểm tra |
+| Profile | Assumed access | To test |
 |---|---|---|
-| Uniform | Gần như mọi key có xác suất ngang nhau | Random so với LRU/LFU |
-| Temporal locality | Người dùng truy cập lại những key vừa mở | LRU |
-| Heavy-tail/Zipf | 10–20% key nhận phần lớn request | LFU |
-| Hot-set shift | Mỗi vài phút tập key hot thay đổi | Tốc độ thích nghi LRU/LFU decay |
-| One-hit scan | Rất nhiều key được đọc đúng một lần | Chống cache pollution |
-| Mixed-size | Một số key rất lớn, còn lại nhỏ | Memory efficiency |
-| Expiration burst | Nhiều key TTL hết cùng lúc | Stampede/DB capacity |
+| Uniform | Nearly equal probability across keys | Random vs. LRU/LFU |
+| Temporal locality | Users revisit recently opened keys | LRU |
+| Heavy-tail/Zipf | 10–20% of keys receive most requests | LFU |
+| Hot-set shift | Hot keys rotate every few minutes | Adaptability of LRU/LFU decay |
+| One-hit scan | Many keys read strictly once | Cache pollution resistance |
+| Mixed-size | A few huge keys alongside small keys | Memory efficiency |
+| Expiration burst | Many TTL keys expire together | Stampede/DB capacity |
 
-Các tỷ lệ trong bảng là **ví dụ kịch bản**, không phải quy luật Redis. Tốt nhất lấy trace đã được ẩn danh từ ứng dụng thực, sau đó tái phát trong lab bằng dữ liệu mô phỏng không nhạy cảm.
+Percentages in this table are **scenario examples**, not Redis rules. Ideally capture anonymized traces from the real app and replay them in a lab using non-sensitive synthetic data.
 
-### 14.3. Kế hoạch đo theo 5 pha
+### 14.3. Five-Phase Measurement Plan
 
-1. **Baseline:** khởi tạo một Redis lab riêng với policy thử nghiệm, data set và ngân sách RAM đã xác định.
-2. **Warm-up:** phát traffic để cache đạt trạng thái đủ trưởng thành; loại thời gian khởi động khỏi metric steady state.
-3. **Steady state:** chạy workload chính, thu hits/misses, evictions, RSS và độ trễ.
-4. **Stress/shift:** thêm one-hit queries, đổi hot set, chạy burst TTL expiration để quan sát thay đổi.
-5. **Recovery:** đánh giá thời gian hit ratio/phản hồi hồi phục, DB backend và error rate sau burst.
+1. **Baseline:** initialize an isolated lab Redis with the candidate policy, dataset, and fixed RAM budget.
+2. **Warm-up:** drive traffic so the cache matures; exclude warm-up from steady-state metrics.
+3. **Steady state:** run the main workload, collecting hits/misses, evictions, RSS, and latency.
+4. **Stress/shift:** inject one-hit queries, shift the hot set, and trigger TTL expiration bursts to watch reactions.
+5. **Recovery:** measure how fast hit ratio/responses, backend DB, and error rate recover after bursts.
 
-Không thay đổi policy ở giữa một lượt rồi so sánh kết quả như hai hệ thống độc lập: cache metadata và tập key còn tồn tại có thể làm sai so sánh. Nên tái tạo môi trường kiểm thử giống nhau cho mỗi lượt.
+Do not change policies mid-run and compare results as if they were two independent systems: existing cache metadata and surviving keys skew comparisons. Recreate the test environment identically for each run.
 
-### 14.4. Ngân sách memory cho lab
+### 14.4. Memory Budget for Labs
 
-Trên Redis **lab chuyên dụng** (không chứa dữ liệu của người dùng), có thể đặt giới hạn nhỏ để quan sát eviction:
+On a **dedicated lab** Redis (containing zero user data), set a small limit to observe eviction:
 
 ~~~redis
 CONFIG SET maxmemory 64mb
@@ -707,56 +706,54 @@ INFO memory
 INFO stats
 ~~~
 
-Sau khi hoàn thành một bài test, tái tạo lại lab hoặc khôi phục cấu hình test đã ghi nhận, rồi thử policy khác. Không chuyển các lệnh `CONFIG SET` này sang Redis production; `64mb` chỉ là ví dụ lab.
+In many workloads, if not enough data is loaded to hit the limit, `evicted_keys` will not rise. That **does not mean the policy is better**, only that memory pressure has not started yet.
 
-Ở nhiều workload, nếu chưa nạp dữ liệu đủ để chạm ngưỡng, `evicted_keys` sẽ không tăng. Điều đó **không phải kết luận policy tốt hơn**, mà chỉ cho thấy chưa có áp lực bộ nhớ.
+### 14.5. Hypothetical Evaluation Results Table
 
-### 14.5. Bảng kết quả đánh giá giả định
-
-| Policy | Hit ratio | p99 app | Evictions/s | DB QPS | Ghi chú |
+| Policy | Hit ratio | App p99 | Evictions/s | DB QPS | Notes |
 |---|---:|---:|---:|---:|---|
-| allkeys-lru | 91% | 120 ms | 40 | 900 | Hot set đổi nhanh |
-| allkeys-lfu | 94% | 180 ms | 35 | 600 | Một số miss chi phí cao |
-| allkeys-random | 80% | 240 ms | 45 | 1.800 | Không giữ hot keys tốt |
+| allkeys-lru | 91% | 120 ms | 40 | 900 | Hot set shifts quickly |
+| allkeys-lfu | 94% | 180 ms | 35 | 600 | Some high-cost misses |
+| allkeys-random | 80% | 240 ms | 45 | 1,800 | Poor hot-key retention |
 
-**Tất cả số liệu là minh họa giả định**, không phải benchmark Redis thật. Ở ví dụ này LFU có hit ratio cao nhưng p99 **tệ hơn LRU**; cần tìm nguyên nhân, ví dụ LFU giữ key nhỏ hot nhưng evict object đắt. Không tự chọn LFU chỉ vì 94% lớn hơn 91%.
+**All figures are hypothetical illustrations**, not real Redis benchmarks. Here LFU has a higher hit ratio yet **worse p99 than LRU**; investigate why, e.g., LFU kept small hot keys while evicting costly objects. Do not blindly pick LFU just because 94% > 91%.
 
-### 14.6. Thử nghiệm có thể thất bại dù hit ratio tăng
+### 14.6. An Experiment Can Fail Even When Hit Ratio Rises
 
-Một policy khiến cache hits tăng nhưng gây:
+If a policy increases cache hits yet causes:
 
-- Redis CPU cao hơn, dẫn tới queueing latency;
-- RSS chạm container limit vì memory overhead;
-- Backend tải lại dữ liệu hiếm rất đắt;
-- Session bị evict sớm;
-- Một primary shard quá tải;
-- Redis Streams/locks mất dữ liệu;
+- Higher Redis CPU, leading to queueing latency;
+- RSS hitting the container limit due to memory overhead;
+- Backend reloading rare yet very expensive data;
+- Early session eviction;
+- One primary shard overloading;
+- Data loss in Redis Streams/locks;
 
-thì policy đó **không đạt yêu cầu tổng thể**. “Tối ưu” phải được đánh giá bằng mục tiêu kinh doanh và vận hành cụ thể.
+then that policy **fails overall requirements**. "Optimal" must be judged against concrete business and operational goals.
 
-## 15. Java/Jedis: thiết kế cache miss và bảo vệ backend
+## 15. Java/Jedis: Designing Cache Misses and Protecting the Backend
 
-### 15.1. Mẫu cache-aside cơ bản
+### 15.1. Basic Cache-Aside Pattern
 
-Redis đóng vai trò cache, database là nguồn sự thật:
+Redis serves as cache, database as source of truth:
 
 ~~~mermaid
 flowchart TD
     A["API GET lesson"] --> B["Redis GET cache key"]
-    B --> C{"Có payload hợp lệ?"}
-    C -- "Có" --> D["Trả response từ cache"]
-    C -- "Không" --> E["Đọc database nguồn"]
-    E --> F{"Có dữ liệu?"}
-    F -- "Không" --> G["Trả not found theo policy"]
-    F -- "Có" --> H["SET cache với TTL"]
-    H --> I["Trả response từ database"]
+    B --> C{"Valid payload present?"}
+    C -- "Yes" --> D["Return response from cache"]
+    C -- "No" --> E["Read source database"]
+    E --> F{"Data found?"}
+    F -- "No" --> G["Return not found per policy"]
+    F -- "Yes" --> H["SET cache with TTL"]
+    H --> I["Return response from database"]
 ~~~
 
-Điều này đảm bảo eviction không làm mất data source. Nhưng nếu Redis lỗi OOM/timeout, ứng dụng phải chọn rõ fallback hay fail, và ngăn database bị quá tải.
+This ensures eviction does not lose the data source. Yet if Redis fails with OOM/timeout, the application must explicitly choose fallback or fail, and prevent database overload.
 
-### 15.2. Ví dụ Jedis minh họa
+### 15.2. Illustrative Jedis Example
 
-Ví dụ một service đọc bài học, với fallback từ nguồn dữ liệu giả định. API cụ thể có thể thay đổi theo Jedis version, nhưng luồng cache-aside không phụ thuộc vào thư viện:
+Example service reading a lesson with fallback from a hypothetical data source. Exact APIs may vary by Jedis version, though the cache-aside flow is library-independent:
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -772,7 +769,7 @@ public final class LessonCache {
     }
 
     public String getLesson(String lessonId) {
-        // lessonId phải là ID nội bộ đã validate.
+        // lessonId must be a validated internal ID.
         String key = "cache:lesson:" + lessonId;
 
         String cached = jedis.get(key);
@@ -785,7 +782,7 @@ public final class LessonCache {
             return null;
         }
 
-        // Ở production cần bao lỗi Redis và chính sách fallback rõ.
+        // Production requires wrapping Redis errors and explicit fallback policy.
         jedis.set(key, fromDb, SetParams.setParams().ex(TTL_SECONDS));
         return fromDb;
     }
@@ -795,46 +792,46 @@ public final class LessonCache {
     }
 
     private String loadLessonFromAuthoritativeDatabase(String lessonId) {
-        // Chỉ minh họa: tích hợp repository/service thực tế ở đây.
+        // Illustrative only: integrate real repository/service here.
         return "{lessonId:" + lessonId + "}";
     }
 }
 ~~~
 
-**Giới hạn của ví dụ:**
+**Limitations of the example:**
 
-- `Jedis` connection không nên được chia sẻ đồng thời giữa nhiều thread. Production nên dùng pool/client thread-safe phù hợp.
-- `loadLessonFromAuthoritativeDatabase` chỉ là placeholder minh họa, **không phải truy vấn database thật**.
-- Bắt exception và điều phối timeout/fallback tùy SLA; không chặn API vô thời hạn.
-- `isValidPayload` trong ví dụ quá đơn giản; production cần schema version và dữ liệu hợp lệ.
-- Để tránh stampede, nên dùng per-key single-flight hoặc stale-while-revalidate nếu nghiệp vụ cho phép.
-- Không cache negative result vô hạn; nếu dùng negative caching cần TTL riêng để tránh dữ liệu sai kéo dài.
-- `SetParams` overload cần đối chiếu Jedis version của dự án.
+- A `Jedis` connection should not be shared concurrently across threads. Production should use an appropriate thread-safe pool/client.
+- `loadLessonFromAuthoritativeDatabase` is merely an illustrative placeholder, **not a real database query**.
+- Catch exceptions and govern timeouts/fallbacks per SLA; do not block APIs indefinitely.
+- `isValidPayload` here is overly simplistic; production needs schema versions and data validation.
+- To prevent stampedes, use per-key single-flight or stale-while-revalidate if business rules allow.
+- Do not cache negative results infinitely; if using negative caching, apply a separate TTL to avoid prolonged stale data.
+- `SetParams` overloads should be verified against your project's Jedis version.
 
-### 15.3. Xử lý lỗi OOM theo dữ liệu
+### 15.3. Handling OOM Errors by Data Class
 
-Với cache có nguồn sự thật, nếu `SET` cache bị từ chối do noeviction/OOM:
+For caches backed by a source of truth, if a cache `SET` is rejected due to `noeviction`/OOM:
 
-- Phải phân biệt **đọc database thành công** với **ghi cache thất bại**.
-- Có thể vẫn trả dữ liệu đúng từ DB nếu product SLO cho phép.
-- Ghi metric cache write failure để SRE biết cache đang mất chức năng.
-- Giới hạn request đến database để tránh stampede.
+- Distinguish **database read succeeded** from **cache write failed**.
+- Still return the valid DB data if product SLO allows.
+- Emit a cache write failure metric so SRE knows caching is degraded.
+- Rate-limit requests to the database to avoid stampedes.
 
-Với thao tác nghiệp vụ quan trọng, ví dụ cập nhật tiến độ học chỉ có ở Redis:
+For critical business mutations, such as updating learning progress stored solely in Redis:
 
-- Không được trả “lưu thành công” nếu Redis write thất bại.
-- Có thể phải trả lỗi rõ hoặc lưu vào transactional source khác theo thiết kế.
-- Không đổi policy sang allkeys để ép ghi mà làm mất data khác.
+- Never return "save succeeded" if the Redis write failed.
+- Return a clear error or write to another transactional source by design.
+- Never switch policy to `allkeys` to force writes at the expense of losing other data.
 
-### 15.4. Tránh retry mù đối với write
+### 15.4. Avoiding Blind Write Retries
 
-Nếu Java gửi `INCR` rồi mất reply, client không chắc server đã thực hiện chưa. Retrying không có idempotency có thể tăng lần hai.
+If Java sends `INCR` and loses the reply, the client is unsure whether the server executed it. Retrying without idempotency can increment twice.
 
-Eviction gây key miss **không phải** cơ chế xác nhận request ID đã xử lý. Khi cần exactly-once ở nghiệp vụ, giữ idempotency record trong nguồn durable/không bị eviction sớm và có hợp đồng retention rõ ràng.
+Key misses from eviction **are not** a mechanism for confirming whether a request ID was processed. When business requires exactly-once, keep idempotency records in a durable/non-evictable store with a clear retention contract.
 
-### 15.5. Nên instrument những chỉ số nào?
+### 15.5. Which Metrics Should Be Instrumented?
 
-Một API cache-aside nên thu:
+A cache-aside API should emit:
 
 ~~~text
 cache_read_total{domain="lesson",outcome="hit"}
@@ -847,123 +844,122 @@ backend_query_total{domain="lesson"}
 backend_query_errors_total{domain="lesson"}
 ~~~
 
-Các tên metric là đề xuất, không phải những trường Redis/Jedis tự cung cấp. Không đưa user ID/lesson payload vào metric labels với cardinality quá lớn.
+Metric names are suggestions, not built-in Redis/Jedis fields. Never place user IDs or lesson payloads into high-cardinality metric labels.
 
-## 16. Redis Cluster và replication: eviction không chia chung toàn hệ thống
+## 16. Redis Cluster and Replication: Eviction Is Not Shared System-Wide
 
-### 16.1. Mỗi primary có ngưỡng và hotspot riêng
+### 16.1. Each Primary Has Its Own Threshold and Hotspots
 
-Giả sử:
+Suppose:
 
 ~~~text
-Primary A: 1.9 / 2.0 GiB, evictions tăng
+Primary A: 1.9 / 2.0 GiB, evictions rising
 Primary B: 0.7 / 2.0 GiB, evictions 0
 Primary C: 1.1 / 2.0 GiB, evictions 0
 ~~~
 
-Các con số là ví dụ; không có chuyện Redis tự mượn RAM trống của B/C cho A. Ở một Cluster, cần xem memory/eviction theo **từng primary**, phân bố slot, hot keys và chi phí rebalancing.
+Numbers are illustrative; Redis never borrows spare RAM from B/C for A. In a Cluster, examine memory/eviction **per primary**, slot distribution, hot keys, and rebalancing cost.
 
-### 16.2. Replica không phải vùng bảo vệ dữ liệu bị evict
+### 16.2. Replicas Do Not Shield Evicted Data
 
-Primary thu hồi một key nghĩa là key đó bị loại khỏi dataset logic theo cơ chế Redis. Replica sao chép thay đổi từ primary theo replication; không nên kỳ vọng replica sẽ giữ một bản “backup” của key vừa bị eviction trên primary.
+Primary evicting a key means that key is removed from the logical dataset per Redis rules. Replicas replicate mutations from the primary; never expect a replica to retain a "backup" of a key just evicted on the primary.
 
-Replication thường bất đồng bộ, nên trong cửa sổ failover còn có nguy cơ mất write gần nhất. RDB/AOF và backup không biến allkeys eviction thành một cơ chế lưu trữ dữ liệu nguyên vẹn.
+Replication is typically asynchronous, so failover windows also risk losing recent writes. RDB/AOF and backups do not turn `allkeys` eviction into lossless data storage.
 
-### 16.3. Chọn policy trên các node cần nhất quán với mục đích vận hành
+### 16.3. Node Policies Must Align with Operational Intent
 
-Trong Cluster, khi slot được chuyển từ A sang B, những key đó chịu pressure và policy của node đích. Nếu A dùng policy cache-only, B lại `noeviction` và gần đầy, lệnh ghi có thể gặp OOM sau reshard dù trước đó hoạt động bình thường.
+In Cluster, when slots migrate from A to B, those keys experience the target node's pressure and policy. If A uses a cache-only policy while B uses `noeviction` and is nearly full, writes can fail with OOM after resharding even though they worked previously.
 
-Bảo đảm cấu hình policy/memory budget phù hợp trên những node cùng đảm nhận một miền dữ liệu và kiểm thử trước thay đổi topology. Không kết luận chỉ bằng việc `CLUSTER INFO` báo cluster_state:ok.
+Ensure aligned policy/memory budgets across nodes serving the same data domain and test before topology changes. Never conclude health solely because `CLUSTER INFO` reports `cluster_state:ok`.
 
-### 16.4. Dữ liệu có TTL trong Cluster
+### 16.4. TTL Data in Cluster
 
-Một key cache có thể hết TTL hoặc bị evict trước khi hoàn tất migration/resharding. Nếu ứng dụng thấy `GET` trả nil sau `MOVED`/`ASK`, không vội quy là Redis di chuyển dữ liệu sai; cần kiểm tra TTL, eviction metric tại node đích và trạng thái owner slot.
+A cache key can expire or get evicted before migration/resharding completes. If the application sees `GET` return nil after `MOVED`/`ASK`, do not rush to blame Redis for mis-migrating data; check TTL, eviction metrics on the target node, and slot ownership state.
 
-### 16.5. Khi nào thêm RAM, thêm shard hoặc đổi key design?
+### 16.5. When to Add RAM, Add Shards, or Redesign Keys?
 
-| Triệu chứng | Cần xem xét |
+| Symptom | What to consider |
 |---|---|
-| Mọi primary đều áp sát memory budget | Tăng RAM hoặc capacity, điều chỉnh retention |
-| Một primary hot, các node khác dư | Hot slot, key placement, rebalancing |
-| Một key đơn lẻ rất lớn | Data modeling, chunking/splitting hợp lý |
-| Eviction nhiều nhưng hit ratio tốt, backend ổn | Có thể là cache vận hành đúng trong budget |
-| OOM nhiều ở noeviction node | Thêm capacity, giảm data có kiểm soát, backpressure |
-| Session/stream bị evict | Sai failure domain/policy; tách critical state |
-| RSS vượt limit dù used_memory dưới maxmemory | Buffers, fragmentation, persistence COW, headroom |
+| All primaries approach memory budget | Add RAM or capacity, adjust retention |
+| One primary hot, other nodes idle | Hot slots, key placement, rebalancing |
+| One single key is huge | Data modeling, sensible chunking/splitting |
+| High eviction yet good hit ratio, stable backend | May be a cache running properly within budget |
+| Frequent OOM on `noeviction` nodes | Add capacity, trim data safely, backpressure |
+| Sessions/Streams getting evicted | Wrong failure domain/policy; isolate critical state |
+| RSS exceeds limit while `used_memory` below `maxmemory` | Buffers, fragmentation, persistence COW, headroom |
 
-Đổi từ `allkeys-lru` sang `allkeys-lfu` **không** giải quyết được mọi vấn đề capacity, nhất là keyspace quá lớn hoặc phân bố slot không đều.
+Switching `allkeys-lru` to `allkeys-lfu` **will not** solve every capacity issue, especially an oversized keyspace or skewed slot distribution.
 
-## 17. Runbook khi xảy ra OOM hoặc eviction storm
+## 17. Runbook When OOM or an Eviction Storm Occurs
 
-### 17.1. Những gì phải xác minh trước khi can thiệp
+### 17.1. What to Verify Before Intervening
 
-1. **Sự cố thuộc Redis node nào?** Trong Cluster, tìm đúng primary/shard.
-2. **Có thực sự bị eviction không?** Xem delta `evicted_keys`, `expired_keys` và lỗi OOM ở app.
-3. **Policy hiện tại là gì?** `CONFIG GET maxmemory-policy`; đối chiếu từ configuration management.
-4. **Key nào eligible?** Dùng inventory TTL coverage và lớp dữ liệu, tránh full scan gây tải.
-5. **Dataset có critical state không?** Không đổi sang allkeys trước khi xác nhận.
-6. **RSS/container còn headroom không?** Kiểm tra `used_memory_rss`, buffers, fork.
-7. **Tỷ lệ cache misses và backend tải thế nào?** Xem DB QPS, p99, errors.
-8. **Có spike TTL expiration/warm-up không?** Phân biệt expired và evicted.
-9. **Có sự kiện reshard/failover/deploy không?** Một slot vừa chuyển có thể làm node đích đầy.
-10. **Có đường rollback không?** Backup config, test plan và tiêu chí dừng.
+1. **Which Redis node is affected?** In Cluster, pinpoint the exact primary/shard.
+2. **Is eviction actually happening?** Check deltas of `evicted_keys`, `expired_keys`, and app OOM errors.
+3. **What is the current policy?** `CONFIG GET maxmemory-policy`; cross-check configuration management.
+4. **Which keys are eligible?** Use TTL coverage inventory and data classes; avoid load-inducing full scans.
+5. **Does the dataset hold critical state?** Never switch to `allkeys` before confirming.
+6. **Does RSS/container have headroom?** Inspect `used_memory_rss`, buffers, and forks.
+7. **How are cache miss rates and backend load?** Check DB QPS, p99, and errors.
+8. **Is there a TTL expiration/warm-up spike?** Separate expired from evicted.
+9. **Was there a reshard/failover/deploy?** Newly moved slots can fill the destination node.
+10. **Is there a rollback path?** Config backups, test plan, and stop criteria.
 
-### 17.2. Các can thiệp đúng lớp vấn đề
+### 17.2. Interventions Matched to the Right Problem Layer
 
-| Nguyên nhân | Hướng xử lý phù hợp | Không nên làm |
+| Root cause | Appropriate mitigation | What not to do |
 |---|---|---|
-| Cache-only, policy kém hit ratio | Benchmark policy khác, tune TTL/samples | Chỉnh trực tiếp trên production không đo |
-| Cache miss gây DB overload | Single-flight, rate limit, warming | Tăng retry vô hạn |
-| Volatile policy hết key eligible | Fix TTL coverage, tách instance/cache | Chỉ tăng `maxmemory-samples` |
-| State critical đang bị evict | Cô lập state, thiết kế lại store, restore/reconcile nếu cần | Dùng LRU/LFU rồi hy vọng giữ key |
-| OOM trên noeviction | Scale capacity, backpressure, controlled retention | Chuyển sang allkeys để xóa state |
-| RSS quá cao | Xem buffers, fragmentation, COW, host limit | Đặt maxmemory bằng hard memory limit |
-| Một shard nóng | Phân tích key/slot, reshard theo runbook | Tăng RAM ở các shard không bị áp lực |
-| Event stream lớn dần | Retention/trimming có xác nhận nghiệp vụ | Cho eviction xóa stream tùy tiện |
+| Cache-only, poor policy hit ratio | Benchmark another policy, tune TTL/samples | Edit production directly without measuring |
+| Cache misses overloading DB | Single-flight, rate limiting, warming | Increase retries infinitely |
+| Volatile policy out of eligible keys | Fix TTL coverage, isolate cache/instances | Only raise `maxmemory-samples` |
+| Critical state getting evicted | Isolate state, redesign store, restore/reconcile if needed | Use LRU/LFU hoping keys survive |
+| OOM on `noeviction` | Scale capacity, backpressure, controlled retention | Switch to `allkeys` and delete state |
+| Excessively high RSS | Check buffers, fragmentation, COW, host limits | Set `maxmemory` equal to hard memory limit |
+| One hot shard | Analyze keys/slots, reshard per runbook | Add RAM to unpressured shards |
+| Event stream growing steadily | Business-approved retention/trimming | Let eviction drop streams arbitrarily |
 
-### 17.3. Các bước rollout một policy mới
+### 17.3. Steps for Rolling Out a New Policy
 
-**Chuẩn bị:** inventory key classes, quyền dữ liệu, phân loại critical state, yêu cầu TTL và RPO. Đo baseline một cửa sổ đủ dài.
+**Prepare:** inventory key classes, data owners, critical state classification, TTLs, and RPO needs. Capture a sufficiently long baseline.
 
-**Lab:** tái hiện dữ liệu/trace đã ẩn danh, benchmark nhiều policy với maxmemory và workload như nhau; đo hit ratio, miss cost, p99, DB QPS và pressure.
+**Lab:** replay anonymized data/traces, benchmark policies under identical `maxmemory` and workload; measure hit ratio, miss cost, p99, DB QPS, and pressure.
 
-**Canary:** nếu kiến trúc hỗ trợ, thử trên một cache instance có thể tái dựng/traffic nhỏ. Không đưa state không thể mất vào canary eviction.
+**Canary:** if architecture allows, test on one rebuildable cache instance/small traffic slice. Never expose non-losable state to canary eviction.
 
-**Theo dõi:** giám sát metrics trước/sau và ngưỡng dừng: OOM tăng, session miss bất thường, DB quá tải, p99 xấu, dữ liệu sai.
+**Monitor:** track before/after metrics and abort thresholds: rising OOMs, abnormal session misses, DB overload, p99 regression, corrupted data.
 
-**Rollback:** đưa policy/config và traffic về kế hoạch trước, đồng thời đánh giá những key đã bị evict. **Rollback cấu hình không tự khôi phục những key đã bị xóa**; cần fallback/rebuild từ source và đối soát.
+**Rollback:** restore previous policy/config and traffic, while assessing evicted keys. **Rolling back config does not resurrect deleted keys**; rebuild from source and reconcile.
 
-### 17.4. Không dùng CONFIG SET như một công cụ chữa cháy thiếu kế hoạch
+### 17.4. Do Not Use CONFIG SET as an Unplanned Firefighting Tool
 
-`CONFIG SET maxmemory-policy allkeys-lru` có thể khiến Redis bắt đầu evict key thuộc mọi namespace ngay khi cần memory. Nó không chỉ ảnh hưởng request mới mà cả dataset đang tồn tại trong node. Một thao tác tức thời có thể tạo mất dữ liệu không thể khôi phục từ Redis.
+`CONFIG SET maxmemory-policy allkeys-lru` can make Redis start evicting keys from every namespace as soon as memory is needed. It impacts not only new requests but also the existing dataset on the node. One instant command can cause data loss unrecoverable from Redis.
 
-Nếu có state critical, **không được** đổi policy sang allkeys chỉ để loại bỏ lỗi OOM mà chưa có quyết định dữ liệu và recovery plan.
+If critical state exists, **never** switch policy to `allkeys` just to silence OOM errors without a data decision and recovery plan.
 
+## 18. Hands-On Exercises: Choosing Policies with Evidence
 
-## 18. Bài thực hành: chọn policy có bằng chứng
+**Scope:** all configuration-changing operations must run on a **dedicated lab/staging** Redis. Never run `CONFIG SET maxmemory`, switch policies, run `FLUSHALL`, or trigger eviction storms on user-facing instances. All data/TTL/key paths are illustrative; for important data maintain backups and isolated test environments.
 
-**Phạm vi:** tất cả thao tác thay đổi cấu hình phải chạy trên Redis **lab/staging dành riêng**. Không thực hiện `CONFIG SET maxmemory`, thay policy, `FLUSHALL` hoặc tạo eviction storm trên instance đang phục vụ người dùng. Mọi đường dẫn dữ liệu/TTL/key đều minh họa; với dữ liệu quan trọng phải có bản sao và môi trường thử nghiệm độc lập.
+### Exercise 1 — Classify Data Tiers
 
-### Bài 1 — Phân loại lớp dữ liệu
+Given 8 key groups: lesson cache, search cache, session, one-time token, rate limit, leaderboard, Stream job, and progress counter.
 
-Cho 8 nhóm key: cache lesson, cache search, session, one-time token, rate limit, leaderboard, Stream job và progress counter.
+**Requirement:** mark which keys can be evicted early; which have rebuild sources; which must survive until TTL expiry; which require durable state. Choose one or two suitable Redis deployments and explain why one global prefix-based policy does not work.
 
-**Yêu cầu:** đánh dấu key nào có thể evict sớm; key nào có nguồn tái dựng; key nào cần giữ đến hết TTL; key nào cần durable state. Chọn một hoặc hai Redis deployment phù hợp, giải thích tại sao không chọn một policy toàn cục theo prefix.
+### Exercise 2 — Compare Expiration and Eviction
 
-### Bài 2 — So sánh expiration với eviction
-
-Trên Redis lab:
+On a lab Redis:
 
 ~~~redis
 SET lab:temp:1 value EX 3
 TTL lab:temp:1
 ~~~
 
-Sau thời gian chờ phù hợp, kiểm tra `GET`/`TTL`. Đọc `INFO stats` trước và sau để quan sát expiration; sau đó trong test khác, tạo đủ pressure với cache data để đo eviction.
+After waiting appropriately, check `GET`/`TTL`. Read `INFO stats` before and after to observe expiration; then in another test, generate enough pressure with cache data to measure eviction.
 
-**Yêu cầu:** phân biệt `expired_keys` và `evicted_keys`; giải thích vì sao key có TTL có thể bị evict trước thời điểm expire.
+**Requirement:** distinguish `expired_keys` and `evicted_keys`; explain why a key with TTL can be evicted before its expiration time.
 
-### Bài 3 — TTL coverage và volatile policy
+### Exercise 3 — TTL Coverage and Volatile Policies
 
 ~~~redis
 SET lab:cache:with-ttl a EX 600
@@ -974,9 +970,9 @@ TTL lab:cache:no-ttl
 TTL lab:session:u42
 ~~~
 
-**Yêu cầu:** xác định key nào đủ điều kiện với `volatile-lru`/`volatile-lfu`/`volatile-ttl`. Vì sao session có TTL **không được bảo vệ** chỉ nhờ prefix `session:`?
+**Requirement:** determine which keys are eligible under `volatile-lru`/`volatile-lfu`/`volatile-ttl`. Why is the session with TTL **not protected** merely by its `session:` prefix?
 
-### Bài 4 — SET và KEEPTTL
+### Exercise 4 — SET and KEEPTTL
 
 ~~~redis
 SET lab:cache:keep one EX 300
@@ -985,53 +981,53 @@ SET lab:cache:keep two
 TTL lab:cache:keep
 ~~~
 
-**Yêu cầu:** giải thích vì sao lệnh SET thứ hai có thể xóa TTL. Thiết kế lại thao tác cập nhật với `SET ... KEEPTTL` nếu Redis version hỗ trợ hoặc dùng option expire phù hợp với contract.
+**Requirement:** explain why the second `SET` command clears the TTL. Redesign the update using `SET ... KEEPTTL` if supported by your Redis version, or use expire options fitting your contract.
 
-### Bài 5 — Tính hit ratio theo delta
+### Exercise 5 — Calculate Hit Ratio from Deltas
 
-Cho số liệu:
+Given metrics:
 
 ~~~text
-t0: hits=500.000, misses=100.000, evicted=2.000
-t1: hits=680.000, misses=120.000, evicted=6.500
-Cửa sổ đo: 10 phút
+t0: hits=500,000, misses=100,000, evicted=2,000
+t1: hits=680,000, misses=120,000, evicted=6,500
+Measurement window: 10 minutes
 ~~~
 
-**Yêu cầu:** tính hit ratio cửa sổ, miss ratio và evictions/s; phân biệt với hit ratio tích lũy từ thời điểm Redis khởi động. Tính lại nếu `keyspace_hits` bị reset do Redis restart và nêu cách nhận biết.
+**Requirement:** compute windowed hit ratio, miss ratio, and evictions/s; contrast with cumulative hit ratio since Redis startup. Recalculate if `keyspace_hits` reset due to a Redis restart and state how to detect resets.
 
-### Bài 6 — Temporal locality và LRU
+### Exercise 6 — Temporal Locality and LRU
 
-Tạo một trace truy cập trong lab với nhóm `lesson:A–D`: người học đọc lại A/B nhiều lần trong một session, sau đó lặp dữ liệu mới.
+Create an access trace in the lab with `lesson:A–D`: learners re-read A/B repeatedly in a session, then iterate new data.
 
-**Yêu cầu:** dự đoán khi nào `allkeys-lru` hữu ích; chạy thử dưới memory pressure, quan sát `evicted_keys` và hit ratio. Vì sao không thể đoán chính xác key bị evict mỗi lần do approximate LRU?
+**Requirement:** predict when `allkeys-lru` helps; test under memory pressure, observing `evicted_keys` and hit ratio. Why can you not predict the exact evicted key every time due to approximate LRU?
 
-### Bài 7 — LFU và one-hit scan
+### Exercise 7 — LFU and One-Hit Scans
 
-Tạo trace có 100 key hot lặp lại nhiều lần, cộng 10.000 key random được dùng một lần. So sánh `allkeys-lru` và `allkeys-lfu` trên Redis lab với memory/cấu hình tương đương.
+Create a trace with 100 hot keys repeated many times plus 10,000 random keys read once. Compare `allkeys-lru` and `allkeys-lfu` on lab Redis under identical memory/configs.
 
-**Yêu cầu:** đo hit ratio sau warm-up, khi scan diễn ra và khi scan kết thúc. Giải thích LFU decay và tại sao không xem LFU counter là số lần truy cập thực.
+**Requirement:** measure hit ratio after warm-up, during the scan, and after the scan ends. Explain LFU decay and why LFU counters are not treated as true access counts.
 
-### Bài 8 — Hot set dịch chuyển nhanh
+### Exercise 8 — Fast-Shifting Hot Sets
 
-Trong pha 1, key nhóm A được truy cập lặp lại; pha 2 nhóm B thay thành nhóm hot, A không được đọc nữa.
+In phase 1, keys in group A are accessed repeatedly; in phase 2, group B becomes the hot set while A stops being read.
 
-**Yêu cầu:** so sánh tốc độ thích nghi của LRU với LFU trên các cấu hình decay khác nhau. Policy nào phục hồi hit ratio nhanh hơn trong trace của bạn? Không trả lời dựa vào một tên thuật toán mà không đo.
+**Requirement:** compare adaptation speed of LRU vs. LFU across different decay settings. Which policy recovers hit ratio faster in your trace? Do not answer from an algorithm name alone without measuring.
 
-### Bài 9 — Random và volatile-ttl
+### Exercise 9 — Random and volatile-ttl
 
-Giả sử ba key có TTL còn lại 10 giây, 30 phút và không TTL; key 10 giây là key hot nhất.
+Suppose three keys have remaining TTLs of 10 seconds, 30 minutes, and no TTL; the 10-second key is the hottest.
 
-**Yêu cầu:** so sánh tập key eligible và thứ tự lựa chọn có thể xảy ra ở `volatile-ttl`, `volatile-random` và `allkeys-random`. Vì sao volatile-ttl không trực tiếp tối ưu hit ratio?
+**Requirement:** compare eligible key sets and possible selection orders under `volatile-ttl`, `volatile-random`, and `allkeys-random`. Why does `volatile-ttl` not directly optimize hit ratio?
 
-### Bài 10 — noeviction và OOM
+### Exercise 10 — noeviction and OOM
 
-Trên Redis lab riêng đã cấu hình ngân sách nhỏ và `noeviction`, ghi data cache với payload test cho tới khi vượt ngưỡng. Quan sát response và log client.
+On an isolated lab Redis configured with a small budget and `noeviction`, write cache data with test payloads until crossing the limit. Observe responses and client logs.
 
-**Yêu cầu:** phân biệt OOM write error với mất dữ liệu do eviction; thiết kế phản ứng của Java API khi database source có dữ liệu nhưng Redis cache write thất bại. Vì sao `noeviction` không đồng nghĩa Redis luôn ghi thành công?
+**Requirement:** distinguish an OOM write error from eviction data loss; design a Java API's reaction when the source database has data yet Redis cache writes fail. Why does `noeviction` not mean Redis writes always succeed?
 
-### Bài 11 — Memory overhead và RSS
+### Exercise 11 — Memory Overhead and RSS
 
-Đọc:
+Read:
 
 ~~~redis
 INFO memory
@@ -1039,116 +1035,116 @@ CONFIG GET maxmemory
 INFO stats
 ~~~
 
-**Yêu cầu:** phân biệt `used_memory`, `used_memory_rss`, `mem_fragmentation_ratio` và `mem_not_counted_for_evict`. Vẽ ngân sách memory của container, giải thích vì sao không nên đặt `maxmemory` đúng bằng host limit.
+**Requirement:** distinguish `used_memory`, `used_memory_rss`, `mem_fragmentation_ratio`, and `mem_not_counted_for_evict`. Sketch a container memory budget and explain why `maxmemory` should not be set equal to the host limit.
 
-### Bài 12 — Bài toán key lớn
+### Exercise 12 — The Large Key Problem
 
-Có 10.000 key nhỏ 1 KiB và 50 key lớn 1 MiB. Hệ thống có một số key lớn chỉ được đọc một lần nhưng dữ liệu nhỏ được đọc lặp lại.
+There are 10,000 small 1 KiB keys and 50 large 1 MiB keys. Some large keys are read only once, whereas small data is read repeatedly.
 
-**Yêu cầu:** giải thích tại sao hit ratio theo request và chi phí RAM không luôn tương quan. Đề xuất cách đo `MEMORY USAGE` theo mẫu, điều chỉnh admission hoặc tách cache.
+**Requirement:** explain why request-based hit ratio and RAM cost do not always correlate. Propose sampled `MEMORY USAGE` checks, admission tuning, or cache splitting.
 
-### Bài 13 — Cluster nóng một shard
+### Exercise 13 — Cluster with One Hot Shard
 
-Một Redis Cluster có ba primary, memory usage lần lượt 95%, 35% và 45% ngân sách; primary A evict liên tục, primary B/C không evict.
+A Redis Cluster has three primaries at 95%, 35%, and 45% memory budget respectively; primary A evicts continuously while primaries B/C do not evict.
 
-**Yêu cầu:** đo `INFO memory` từng node, xem phân bố slot/key, giải thích vì sao đổi `maxmemory-policy` trên toàn cluster có thể không giải quyết hotspot. Đề xuất phương án cân bằng/thiết kế lại hash tag.
+**Requirement:** measure `INFO memory` per node, inspect slot/key distribution, and explain why changing `maxmemory-policy` across the cluster may not resolve the hotspot. Propose rebalancing/redesigning hash tags.
 
-### Bài 14 — Session và idempotency
+### Exercise 14 — Sessions and Idempotency
 
-Một service lưu session có TTL 30 phút và idempotency record TTL 24 giờ chung với cache TTL. Product yêu cầu không logout ngẫu nhiên và không xử lý trùng payment.
+A service stores sessions with a 30-minute TTL and idempotency records with a 24-hour TTL alongside TTL caches. Product requires no random logouts and no duplicate payment processing.
 
-**Yêu cầu:** tại sao `volatile-lru` vẫn nguy hiểm? Hãy thiết kế failure-domain separation, noeviction/retention và nguồn giao dịch có thẩm quyền. Phân biệt hậu quả cache miss với idempotency record miss.
+**Requirement:** why is `volatile-lru` still dangerous? Design failure-domain separation, `noeviction`/retention, and an authoritative transaction source. Contrast the impact of a cache miss vs. an idempotency record miss.
 
-### Bài 15 — Benchmark có chi phí miss
+### Exercise 15 — Miss-Cost-Aware Benchmark
 
-Cho 2 workload đều hit ratio 90%: cache A có miss latency 2 ms, cache B có miss latency 200 ms.
+Given two workloads both at 90% hit ratio: cache A has 2 ms miss latency, cache B has 200 ms miss latency.
 
-**Yêu cầu:** so sánh backend cost, p99 và nguồn dữ liệu có thể quá tải. Xây báo cáo kết quả policy có hit ratio, eviction/s, p95/p99, DB QPS, error rate và memory headroom.
+**Requirement:** compare backend cost, p99, and potential data source overload. Build a policy evaluation report including hit ratio, evictions/s, p95/p99, DB QPS, error rate, and memory headroom.
 
-### Bài 16 — Diễn tập rollback policy
+### Exercise 16 — Policy Rollback Drill
 
-Trong Redis lab chỉ có cache, thử thay policy sau khi thu baseline; ghi lại config, state, các key bị evict và metric backend.
+In a cache-only Redis lab, test switching policies after capturing a baseline; record configs, state, evicted keys, and backend metrics.
 
-**Yêu cầu:** khi quay lại policy cũ, key đã bị evict có tự phục hồi không? Cần rebuild/warm cache và quan sát những gì trước khi tuyên bố rollback thành công?
+**Requirement:** when reverting to the old policy, do evicted keys automatically return? What needs cache rebuilding/warming and monitoring before declaring rollback successful?
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Eviction khác expiration như thế nào?
-2. Key có TTL 30 phút có bắt buộc tồn tại đủ 30 phút không nếu policy cho phép evict?
-3. `noeviction` ngăn điều gì và không ngăn điều gì?
-4. Những policy nào xét mọi key? Những policy nào chỉ xét key có expire?
-5. Tại sao prefix `cache:` không khiến key tự đủ điều kiện volatile eviction?
-6. `allkeys-lru` và `allkeys-lfu` khác nhau ở ý tưởng recency/frequency?
-7. Vì sao không thể dự đoán chính xác key bị evict qua một phép LRU Redis?
-8. LFU counter của Redis có phải số lượt truy cập chính xác không?
-9. Những tham số LFU nào liên quan đến tăng/decay tần suất?
-10. Truy cập kiểu Zipf và one-hit scan thường gợi ý candidate nào?
-11. Hot set thay đổi theo phút có thể khiến LFU bất lợi khi nào?
-12. `allkeys-random` thích hợp trong những trường hợp truy cập nào?
-13. `volatile-ttl` tối ưu tiêu chí nào? Có trực tiếp tối đa hit ratio không?
-14. Nếu Redis không có key có expire, `volatile-lru` có thể bị gì khi hết RAM?
-15. Vì sao session có TTL vẫn dễ bị evict khi dùng volatile policy?
-16. Có nên dùng `allkeys-lru` cho Redis Streams chứa công việc chưa xử lý không?
-17. Rate-limit key bị evict sớm có thể tạo rủi ro bảo mật/logic gì?
-18. Redis `SET key value` có thể làm thay đổi expire cũ như thế nào?
-19. Công thức hit ratio là gì? Vì sao phải tính theo delta?
-20. `keyspace_hits` và `keyspace_misses` có thể khác cache hit ratio nghiệp vụ ra sao?
-21. `expired_keys` và `evicted_keys` phân biệt những nguyên nhân nào?
-22. Eviction rate cao có luôn là lỗi của Redis cache không?
-23. Evicted_keys không tăng có chứng minh không có OOM/write failures không?
-24. Vì sao một cache hit ratio cao hơn có thể có p99 và DB cost tệ hơn?
-25. Kích thước key và overhead ảnh hưởng chọn policy thế nào?
-26. `used_memory` có bằng `used_memory_rss` không?
-27. `maxmemory` có phải hard limit RSS/container không?
-28. Vì sao cần headroom cho replication/AOF buffers và fork COW?
-29. Mỗi Redis Cluster primary có eviction budget riêng hay cluster tự chia toàn RAM?
-30. Một hot hash tag có thể làm một shard thiếu RAM dù các shard khác dư như thế nào?
-31. Redis replica có phải backup cho key đã bị evict trên primary không?
-32. Java cache-aside nên làm gì nếu Redis GET miss nhưng database vẫn khỏe?
-33. Java nên làm gì khi write progress quan trọng gặp OOM?
-34. Tại sao retry INCR sau timeout có thể không an toàn?
-35. Kết luận benchmark policy nên dựa vào những metric nào ngoài hit ratio?
-36. Khi thay policy production, vì sao rollback config không tự phục hồi key đã bị evict?
-37. Dấu hiệu nào yêu cầu tách cache và dữ liệu critical thành hai deployment?
-38. TTL jitter và request coalescing giúp giảm loại thảm họa nào khi misses tăng?
-39. Khi nào nên chọn `noeviction` nhưng vẫn phải đầu tư backpressure và capacity alert?
-40. Hãy nêu một quy trình bốn bước để đánh giá policy mới trước khi rollout.
+1. How does eviction differ from expiration?
+2. Must a key with a 30-minute TTL survive a full 30 minutes if the policy permits eviction?
+3. What does `noeviction` prevent and what does it not prevent?
+4. Which policies evaluate all keys? Which evaluate only keys with expire?
+5. Why does the `cache:` prefix not automatically make a key eligible for volatile eviction?
+6. How do `allkeys-lru` and `allkeys-lfu` differ in their recency/frequency concepts?
+7. Why can you not predict the exact key evicted by a Redis LRU pass?
+8. Is Redis's LFU counter an exact access count?
+9. Which LFU parameters govern frequency growth/decay?
+10. Zipfian access and one-hit scans typically suggest which candidate?
+11. When can hot sets shifting by the minute put LFU at a disadvantage?
+12. Under which access patterns is `allkeys-random` appropriate?
+13. Which criterion does `volatile-ttl` optimize? Does it directly maximize hit ratio?
+14. If Redis has no keys with expiration, what can happen to `volatile-lru` when RAM fills up?
+15. Why are sessions with TTL still prone to eviction under volatile policies?
+16. Should `allkeys-lru` be used for Redis Streams holding unprocessed jobs?
+17. What security/logic risks arise if rate-limit keys are evicted early?
+18. How can Redis `SET key value` alter an existing expiration?
+19. What is the hit ratio formula? Why must it be computed over deltas?
+20. How can `keyspace_hits` and `keyspace_misses` differ from business cache hit ratio?
+21. Which causes do `expired_keys` and `evicted_keys` distinguish?
+22. Is a high eviction rate always a Redis cache bug?
+23. Does flat `evicted_keys` prove there are no OOM/write failures?
+24. Why can a higher cache hit ratio yield worse p99 and DB cost?
+25. How do key sizes and overhead affect policy selection?
+26. Does `used_memory` equal `used_memory_rss`?
+27. Is `maxmemory` a hard RSS/container limit?
+28. Why is headroom needed for replication/AOF buffers and fork COW?
+29. Does each Redis Cluster primary have its own eviction budget, or does the cluster pool all RAM automatically?
+30. How can a hot hash tag starve one shard of RAM while other shards have slack?
+31. Is a Redis replica a backup for keys evicted on the primary?
+32. What should Java cache-aside do if Redis `GET` misses while the database is healthy?
+33. What should Java do when writing critical progress hits OOM?
+34. Why can retrying `INCR` after a timeout be unsafe?
+35. Which metrics besides hit ratio should policy benchmark conclusions rely on?
+36. When changing a production policy, why does rolling back config not restore evicted keys?
+37. What signs call for splitting caches and critical data into two deployments?
+38. What kind of disaster do TTL jitter and request coalescing help mitigate when misses spike?
+39. When should `noeviction` be chosen while still investing in backpressure and capacity alerts?
+40. State a four-step procedure for evaluating a new policy before rollout.
 
-## 20. Tổng kết và checklist lựa chọn
+## 20. Summary and Selection Checklist
 
-| Câu hỏi thực tế | Hướng quyết định |
+| Practical question | Decision direction |
 |---|---|
-| Tất cả key đều là cache có nguồn tái dựng? | Benchmark `allkeys-lru`/`allkeys-lfu` |
-| Hot set ổn định, phân phối rất lệch? | Thử `allkeys-lfu`, kiểm tra decay |
-| Người dùng thường truy cập lại dữ liệu vừa mở? | Thử `allkeys-lru` |
-| Access gần uniform, key giá trị tương đương? | Random có thể là baseline |
-| Có đủ key TTL được phép thu hồi? | Nhóm volatile chỉ khi hiểu eligible set |
-| TTL còn lại phản ánh giá trị cache? | Cân nhắc `volatile-ttl` |
-| Session, lock, quota, idempotency không được mất sớm? | Tách khỏi cache eviction domain |
-| Stream hoặc state khó tái dựng? | Store noeviction/durable + capacity/backpressure |
-| Một shard tăng memory rất nhanh? | Kiểm tra slot/key placement trước |
-| Hit ratio tăng nhưng p99 xấu? | Đo miss cost, DB saturation, key sizes |
-| RSS gần container limit? | Chừa headroom và phân tích buffers/fragmentation/COW |
-| Noeviction gặp OOM? | Không tự chuyển sang allkeys để xóa state |
-| Volatile policy không có key đủ điều kiện? | Kiểm tra TTL coverage và kiến trúc tách dữ liệu |
-| Đang thay policy? | Có baseline, lab, canary, rollback và data recovery |
+| Are all keys rebuildable caches? | Benchmark `allkeys-lru`/`allkeys-lfu` |
+| Stable hot set, heavily skewed distribution? | Try `allkeys-lfu`, inspect decay |
+| Users frequently revisit recently opened data? | Try `allkeys-lru` |
+| Near-uniform access, equivalent key values? | Random can serve as a baseline |
+| Enough evictable TTL keys? | Volatile group only when eligible set is understood |
+| Does remaining TTL reflect cache value? | Consider `volatile-ttl` |
+| Must sessions, locks, quotas, idempotency never be lost early? | Separate from cache eviction domain |
+| Streams or hard-to-rebuild state? | `noeviction`/durable store + capacity/backpressure |
+| One shard's memory growing very fast? | Inspect slot/key placement first |
+| Hit ratio rising yet p99 degrading? | Measure miss cost, DB saturation, key sizes |
+| RSS close to container limit? | Leave headroom and analyze buffers/fragmentation/COW |
+| `noeviction` hitting OOM? | Do not blindly switch to `allkeys` and delete state |
+| Volatile policy out of eligible keys? | Audit TTL coverage and data-separation architecture |
+| Changing policies? | Have baseline, lab, canary, rollback, and data recovery |
 
-### Checklist vận hành cho Redis cache
+### Operational Checklist for Redis Caches
 
-- [ ] Đã xác định Redis cache **không giữ dữ liệu nguồn duy nhất**.
-- [ ] Có nguồn đọc lại khi key bị evict/expire.
-- [ ] Chọn LRU/LFU theo trace và benchmark, không dựa tên policy.
-- [ ] Có báo cáo hit ratio theo cửa sổ và từng lớp cache.
-- [ ] Đo p95/p99, DB QPS, backend errors và chi phí miss.
-- [ ] TTL được đặt/giữ đúng khi `SET` cập nhật dữ liệu.
-- [ ] Tập volatile eligible được kiểm tra; không kỳ vọng prefix bảo vệ key.
-- [ ] `maxmemory` thấp hơn ngân sách RAM thực tế sau khi chừa headroom.
-- [ ] Đo `used_memory`, RSS, fragmentation, eviction và expiration.
-- [ ] Các shard trong Cluster được theo dõi độc lập.
-- [ ] Session, rate limit, idempotency, Stream được xử lý theo yêu cầu dữ liệu riêng.
-- [ ] Có kế hoạch xử lý OOM và backpressure trên client Java.
-- [ ] Có phép thử hot set dịch chuyển, one-hit scan và TTL burst.
-- [ ] Có rollback và cơ chế tái tạo cache nếu key đã bị xóa.
-- [ ] Không dùng eviction như phương án phục hồi dữ liệu từ backup.
+- [ ] Confirmed Redis cache **does not hold the sole source of truth**.
+- [ ] Have a reload source when keys are evicted/expired.
+- [ ] Picked LRU/LFU from traces and benchmarks, not policy names alone.
+- [ ] Report hit ratio by time window and cache tier.
+- [ ] Measure p95/p99, DB QPS, backend errors, and miss cost.
+- [ ] Set/preserve TTL properly when `SET` updates data.
+- [ ] Verified the volatile eligible set; do not expect prefixes to protect keys.
+- [ ] `maxmemory` sits below physical RAM budget after reserving headroom.
+- [ ] Monitor `used_memory`, RSS, fragmentation, eviction, and expiration.
+- [ ] Track Cluster shards independently.
+- [ ] Handle sessions, rate limits, idempotency, and Streams per their own data requirements.
+- [ ] Have OOM handling and backpressure in Java clients.
+- [ ] Tested hot-set shifts, one-hit scans, and TTL bursts.
+- [ ] Have rollback and cache rebuild procedures if keys are deleted.
+- [ ] Never use eviction as a mechanism to recover data from backups.
 
-**Ghi nhớ:** chọn `maxmemory-policy` là lựa chọn **về rủi ro dữ liệu và tính kinh tế của truy cập**, không chỉ về thuật toán. `allkeys-lru` phù hợp nhiều cache có temporal locality; `allkeys-lfu` đáng thử khi tần suất truy cập lệch mạnh và có hot keys; các policy `volatile-*` chỉ chọn key có expire chứ không biết key nào là session quan trọng; `noeviction` giữ key khỏi eviction nhưng có thể từ chối write khi hết ngân sách bộ nhớ. Để chọn đúng, hãy **phân loại dữ liệu → đo trace/hit ratio và miss cost → benchmark trên memory budget thật → kiểm chứng SLO và khả năng khôi phục**. Khi dữ liệu critical và cache có yêu cầu trái ngược, tách deployment thường an toàn hơn cố tìm một policy chung. Eviction, expiration, RSS, Redis Cluster hotspots và persistence phải được quan sát như những vấn đề có liên quan nhưng không đồng nhất.
+**Remember:** choosing `maxmemory-policy` is a choice **about data risk and access economics**, not merely algorithms. `allkeys-lru` fits many caches with temporal locality; `allkeys-lfu` is worth testing when access frequencies skew sharply with hot keys; `volatile-*` policies select only keys with expiration rather than knowing which keys are critical sessions; `noeviction` protects keys from eviction yet can reject writes when the memory budget is exhausted. To choose well, **classify data → measure traces/hit ratio and miss cost → benchmark under realistic memory budgets → verify SLOs and recovery**. When critical data and caches have conflicting needs, separating deployments is usually safer than forcing one shared policy. Eviction, expiration, RSS, Redis Cluster hotspots, and persistence must be observed as related yet distinct concerns.

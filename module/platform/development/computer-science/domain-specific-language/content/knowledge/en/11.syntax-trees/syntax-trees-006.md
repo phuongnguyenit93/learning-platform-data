@@ -1,16 +1,16 @@
-# Chuẩn hóa cây
+# Tree Normalization
 
-Khi parser chuyển mã nguồn DSL thành Abstract Syntax Tree (AST), cây thu được thường phản ánh cấu trúc mà người dùng đã viết. Cùng một ý định có thể được biểu diễn bằng nhiều cách cú pháp khác nhau: có cú pháp rút gọn và cú pháp đầy đủ, có biểu thức lồng nhau và biểu thức phẳng, hoặc có những node trung gian chỉ phục vụ việc phân tích cú pháp. Để các bước xử lý tiếp theo làm việc trên cấu trúc thống nhất, hệ thống có thể thực hiện **chuẩn hóa cây (AST normalization)**.
+When a parser converts DSL source code into an Abstract Syntax Tree (AST), the resulting tree typically reflects the structure the user wrote. The same intent can be expressed using multiple syntactic forms: shorthand syntax and full syntax, nested expressions and flat expressions, or intermediate nodes that serve only parsing purposes. To allow subsequent processing steps to work on a uniform structure, the system can perform **AST normalization**.
 
-Chuẩn hóa cây là quá trình biến đổi AST về một dạng biểu diễn quy ước theo các quy tắc đã định nghĩa. Mục tiêu thường là giảm khác biệt cú pháp không cần thiết, làm cấu trúc dễ phân tích, đơn giản hóa các node hoặc đưa những cách viết tương đương về cùng một dạng. Với một DSL, cây sau chuẩn hóa có thể thuận tiện hơn cho kiểm tra ngữ nghĩa, tối ưu hóa, thực thi, sinh mã, so sánh và lưu cache.
+Tree normalization is the process of transforming an AST into a canonical representation according to defined rules. The goal is usually to reduce unnecessary syntactic differences, make the structure easier to analyze, simplify nodes, or bring equivalent ways of writing into the same form. For a DSL, a normalized tree can be more convenient for semantic checking, optimization, execution, code generation, comparison, and caching.
 
-Chuẩn hóa không phải là thay đổi tùy ý để cây trông gọn hơn. Mỗi phép biến đổi phải bảo toàn ý nghĩa của chương trình trong phạm vi các giả định và quy tắc ngữ nghĩa của DSL. Một dạng chuẩn cũng chỉ có ý nghĩa khi ngôn ngữ định nghĩa rõ quy tắc nào được áp dụng và thứ tự thực hiện chúng.
+Normalization is not arbitrary modification just to make the tree look cleaner. Each transformation must preserve program meaning within the assumptions and semantic rules of the DSL. A normal form is also only meaningful when the language clearly defines which rules apply and the order in which they execute.
 
-## 1. Chuẩn hóa AST là gì?
+## 1. What Is AST Normalization?
 
-**Chuẩn hóa AST** là việc áp dụng một tập phép biến đổi có quy tắc lên cây cú pháp để tạo ra biểu diễn thống nhất hơn. Đầu vào và đầu ra thường là AST, dù một số hệ thống chuyển AST sang một dạng biểu diễn trung gian (IR) đã chuẩn hóa.
+**AST normalization** is applying a set of rule-based transformations to a syntax tree to produce a more uniform representation. The input and output are usually ASTs, though some systems transform the AST into a normalized Intermediate Representation (IR).
 
-Ví dụ, giả sử DSL cho phép hai cách viết điều kiện:
+For example, suppose a DSL allows two ways of writing a condition:
 
 ```text
 order.total >= 1_000_000
@@ -18,7 +18,7 @@ order.total >= 1_000_000
 order.total >= (1_000_000)
 ```
 
-Nếu dấu ngoặc chỉ dùng để nhóm biểu thức và không tạo ra cấu trúc có ý nghĩa riêng, cả hai cách viết có thể tạo ra cùng một AST:
+If parentheses are used only to group expressions and create no distinct meaningful structure, both ways of writing can produce the same AST:
 
 ```text
 GreaterEqual
@@ -26,73 +26,73 @@ GreaterEqual
 └── NumberLiteral(1000000)
 ```
 
-Trong trường hợp này, parser đã loại bỏ khác biệt cú pháp khi tạo AST. Các phép chuẩn hóa khác có thể được thực hiện ở những bước sau, chẳng hạn chuyển cú pháp rút gọn thành cấu trúc đầy đủ hoặc chuẩn hóa chuỗi biểu thức logic.
+In this case, the parser already eliminated syntactic differences when creating the AST. Other normalizations can be performed in later steps, such as converting shorthand syntax into a full structure or normalizing chains of logical expressions.
 
-### 1.1. Dạng chuẩn (normal form)
+### 1.1. Normal Form
 
-Dạng chuẩn là một hình thức biểu diễn được xác định bởi quy tắc của hệ thống. Nếu hai cây có cùng ý nghĩa theo một phạm vi xác định, mục tiêu của chuẩn hóa có thể là đưa chúng về cùng dạng cấu trúc.
+A normal form is a representation format defined by the rules of the system. If two trees have the same meaning within a defined scope, the goal of normalization can be to bring them into the same structural shape.
 
-Tuy nhiên, không có một dạng chuẩn duy nhất phù hợp cho mọi DSL. Một ngôn ngữ quy tắc, một DSL truy vấn và một DSL mô tả workflow có những cấu trúc và phép biến đổi khác nhau. Dạng chuẩn phải phục vụ các bước xử lý cụ thể.
+However, there is no single normal form suitable for every DSL. A rules language, a query DSL, and a workflow-description DSL have different constructs and transformations. The normal form must serve concrete processing steps.
 
-### 1.2. Chuẩn hóa có thể diễn ra ở nhiều cấp
+### 1.2. Normalization Can Happen at Multiple Levels
 
-Có thể chuẩn hóa:
+Normalization can occur at:
 
-- **Cấp cú pháp:** bỏ node trung gian, loại bỏ nhóm ngoặc không cần thiết, chuyển cú pháp viết tắt thành node đầy đủ.
-- **Cấp cấu trúc:** làm phẳng node lồng nhau, thống nhất cách biểu diễn danh sách hoặc chuỗi phép toán.
-- **Cấp tên và literal:** chuẩn hóa cách lưu tên đã phân giải, số, chuỗi hoặc giá trị enum theo quy tắc DSL.
-- **Cấp ngữ nghĩa:** thay biểu thức bằng biểu diễn tương đương khi đã biết kiểu và các thuộc tính cần thiết.
-- **Cấp IR:** đưa chương trình về các thao tác cơ bản mà backend dễ xử lý.
+- **Syntactic level:** dropping intermediate nodes, removing unnecessary parentheses, converting shorthand syntax into full nodes.
+- **Structural level:** flattening nested nodes, standardizing how lists or operator chains are represented.
+- **Name and literal level:** normalizing how resolved names, numbers, strings, or enum values are stored per DSL rules.
+- **Semantic level:** replacing expressions with equivalent representations once required types and properties are known.
+- **IR level:** reducing the program to primitive operations that the backend handles easily.
 
-Không phải mọi dự án đều cần tất cả các cấp này. Chỉ nên đưa vào những phép biến đổi giúp ích cho nhu cầu thật của compiler hoặc công cụ DSL.
+Not every project needs all these levels. Only transformations that serve real compiler or DSL tooling needs should be included.
 
-## 2. Vì sao cần chuẩn hóa cây?
+## 2. Why Is Tree Normalization Needed?
 
-### 2.1. Giảm số trường hợp mà các bước sau phải xử lý
+### 2.1. Reducing the Number of Cases Later Steps Must Handle
 
-Nếu một ý niệm có nhiều cách biểu diễn trong AST, semantic analyzer, interpreter hoặc code generator có thể phải xử lý mọi biến thể. Chuẩn hóa giúp đưa chúng về một cấu trúc chung để các bước sau đơn giản hơn.
+If a single concept has multiple representations in the AST, the semantic analyzer, interpreter, or code generator may have to handle every variant. Normalization unifies them into one common structure so later steps are simpler.
 
-Ví dụ, DSL có thể cho phép viết `unless condition { action }` như cú pháp rút gọn. Nếu hệ thống chuyển nó thành node `If` với điều kiện phủ định, interpreter chỉ cần xử lý một cấu trúc điều kiện.
+For example, a DSL might allow writing `unless condition { action }` as shorthand syntax. If the system converts it into an `If` node with a negated condition, the interpreter only needs to handle one conditional construct.
 
-### 2.2. Tạo cơ sở cho phân tích và tối ưu hóa
+### 2.2. Providing a Foundation for Analysis and Optimization
 
-Các phép tối ưu hóa thường dễ viết hơn trên cây có cấu trúc thống nhất. Khi biểu thức `A and (B and C)` và `(A and B) and C` được đưa về một node `And` có danh sách toán hạng, các phép phân tích điều kiện có thể làm việc trên cùng một dạng.
+Optimizations are usually easier to write on a tree with a uniform structure. When `A and (B and C)` and `(A and B) and C` are normalized into an `And` node with an operand list, condition analyses can operate on the exact same form.
 
-### 2.3. So sánh và phát hiện thay đổi
+### 2.3. Comparison and Change Detection
 
-Hai AST có thể khác nhau vì cách viết, dù ý nghĩa giống nhau. Nếu hệ thống chuẩn hóa trước khi so sánh, nó có thể phát hiện thay đổi thực sự của quy tắc dễ hơn. Điều này hữu ích cho review cấu hình, kiểm tra trùng lặp, tính hash hoặc quyết định có cần biên dịch lại hay không.
+Two ASTs may differ due to how they were written, even though their meanings are identical. If the system normalizes before comparing, it can detect actual changes in rules more easily. This is useful for configuration reviews, duplicate checks, hashing, or deciding whether recompilation is needed.
 
-### 2.4. Sinh mã nhất quán
+### 2.4. Consistent Code Generation
 
-Code generator có thể dựa vào một tập node chuẩn thay vì xử lý nhiều cú pháp bề mặt. Điều đó giảm logic đặc biệt trong backend và giúp nhiều backend sinh kết quả nhất quán từ cùng một mô hình.
+A code generator can rely on a canonical set of nodes instead of handling many surface syntaxes. That reduces special-case logic in the backend and helps multiple backends generate consistent results from the same model.
 
-### 2.5. Hỗ trợ công cụ và chẩn đoán
+### 2.5. Tooling and Diagnostics Support
 
-AST chuẩn hóa có thể giúp công cụ hiển thị cấu trúc quy tắc, tạo tài liệu, phân tích phụ thuộc hoặc tìm những biểu thức tương đương. Tuy nhiên, nếu cần giữ nguyên cách người dùng viết để formatter hoặc IDE hiển thị lại văn bản, hệ thống cần bảo toàn token, CST hoặc thông tin nguồn song song.
+A normalized AST can help tools display rule structure, generate documentation, analyze dependencies, or find equivalent expressions. However, if the original user writing needs to be preserved so a formatter or IDE can display the text again, the system must preserve tokens, a CST, or source info alongside it.
 
-## 3. Chuẩn hóa khác gì tối ưu hóa?
+## 3. How Does Normalization Differ from Optimization?
 
-Chuẩn hóa và tối ưu hóa thường được thực hiện gần nhau nhưng có mục đích khác nhau.
+Normalization and optimization are often performed close together, yet they have different purposes.
 
-| Khía cạnh | Chuẩn hóa | Tối ưu hóa |
+| Aspect | Normalization | Optimization |
 |---|---|---|
-| Mục tiêu chính | Đưa cây về dạng thống nhất, dễ xử lý | Cải thiện hiệu năng hoặc giảm công việc thực thi |
-| Động cơ | Giảm khác biệt biểu diễn và cú pháp | Giảm thời gian, bộ nhớ hoặc số thao tác |
-| Kết quả | Cấu trúc quy ước, ổn định hơn | Cấu trúc hoặc kế hoạch thực thi hiệu quả hơn |
-| Ví dụ | Desugar `unless` thành `if not` | Loại bỏ phép tính lặp hoặc chọn thứ tự lọc hiệu quả |
-| Bảo toàn ngữ nghĩa | Bắt buộc trong phạm vi ngôn ngữ | Bắt buộc trong phạm vi ngôn ngữ |
+| Primary goal | Bring the tree into a uniform, easy-to-process form | Improve performance or reduce execution work |
+| Motivation | Reduce representational and syntactic differences | Reduce time, memory, or number of operations |
+| Result | Canonical, more stable structure | More efficient structure or execution plan |
+| Example | Desugaring `unless` into `if not` | Eliminating repeated calculations or choosing an efficient filter order |
+| Semantic preservation | Mandatory within language scope | Mandatory within language scope |
 
-Có những phép biến đổi vừa chuẩn hóa vừa tối ưu, chẳng hạn constant folding. Việc phân loại phụ thuộc mục tiêu của pass. Điều quan trọng là không coi mọi phép biến đổi làm cây ngắn hơn đều là tối ưu an toàn.
+There are transformations that both normalize and optimize, such as constant folding. Classification depends on the pass's goal. What matters is not treating every transformation that shortens the tree as a safe optimization.
 
-Ví dụ, biến đổi `x * 1` thành `x` có thể là một quy tắc đơn giản hóa đại số. Nhưng nếu toán tử `*` được overload hoặc có tác dụng phụ, hoặc kiểu số có quy tắc đặc biệt, phép biến đổi cần được kiểm tra ngữ nghĩa trước khi áp dụng.
+For example, transforming `x * 1` into `x` may be an algebraic simplification rule. However, if the `*` operator is overloaded or has side effects, or if numeric types have special rules, the transformation must be semantically verified before applying.
 
-## 4. Các phép chuẩn hóa AST phổ biến
+## 4. Common AST Normalization Transformations
 
-### 4.1. Desugaring: chuyển cú pháp rút gọn thành cú pháp cơ bản
+### 4.1. Desugaring: Converting Shorthand Syntax into Core Syntax
 
-**Desugaring** là chuyển cú pháp tiện dụng (syntactic sugar) thành một cấu trúc cốt lõi mà hệ thống xử lý thống nhất.
+**Desugaring** is converting convenient syntax (syntactic sugar) into a core construct that the system handles uniformly.
 
-Giả sử DSL hỗ trợ:
+Suppose a DSL supports:
 
 ```text
 unless order.isCancelled {
@@ -100,7 +100,7 @@ unless order.isCancelled {
 }
 ```
 
-Ngôn ngữ có thể định nghĩa `unless C { A }` tương đương với `if not C { A }`. AST sau desugaring:
+The language may define `unless C { A }` as equivalent to `if not C { A }`. AST after desugaring:
 
 ```text
 IfStatement
@@ -110,19 +110,19 @@ IfStatement
     └── Call(notifyWarehouse, order)
 ```
 
-Nhờ vậy, interpreter chỉ cần hiểu `IfStatement` và `Not`; không cần triển khai riêng `UnlessStatement` ở mọi backend.
+As a result, the interpreter only needs to understand `IfStatement` and `Not`; there is no need to separately implement `UnlessStatement` across every backend.
 
-Desugaring cần giữ đúng phạm vi biến, thứ tự đánh giá và hành vi của nhánh. Nếu cú pháp rút gọn có semantics khác với cú pháp cơ bản, không thể chỉ thay node dựa trên hình thức.
+Desugaring must preserve variable scoping, evaluation order, and branch behavior. If shorthand syntax has different semantics from core syntax, one cannot simply swap nodes based on appearance.
 
-### 4.2. Làm phẳng biểu thức kết hợp (flattening)
+### 4.2. Flattening Associative Expressions
 
-Một biểu thức logic có thể tạo ra cây nhị phân lồng nhau:
+A logical expression can produce a nested binary tree:
 
 ```text
 A and (B and C)
 ```
 
-AST nhị phân:
+Binary AST:
 
 ```text
 And
@@ -132,7 +132,7 @@ And
     └── C
 ```
 
-Nếu DSL định nghĩa phép `and` có tính kết hợp và thứ tự đánh giá được bảo toàn, có thể chuẩn hóa thành node danh sách:
+If the DSL defines `and` as associative with evaluation order preserved, it can be normalized into a list node:
 
 ```text
 And
@@ -141,158 +141,158 @@ And
 └── C
 ```
 
-Biểu diễn phẳng giúp duyệt điều kiện, tạo mã hoặc áp dụng các phép phân tích trên nhiều toán hạng dễ hơn. Cần giữ nguyên thứ tự nếu phép đánh giá có short-circuit hoặc các biểu thức con có tác dụng phụ. Không được tự ý sắp xếp các toán hạng chỉ vì AND được xem là giao hoán trong logic Boolean thuần túy.
+A flat representation makes it easier to traverse conditions, generate code, or apply analyses across multiple operands. Ordering must be preserved if evaluation is short-circuiting or subexpressions have side effects. Operands must not be arbitrarily reordered just because AND is considered commutative in pure Boolean logic.
 
-### 4.3. Chuẩn hóa chuỗi phép truy cập
+### 4.3. Normalizing Access Chains
 
-Một DSL có thể cho phép nhiều hình thức tham chiếu thuộc tính. Chẳng hạn, cú pháp rút gọn `customerName` có thể được chuyển thành `customer.name` nếu ngữ nghĩa và phạm vi của DSL xác định rõ alias đó.
+A DSL may allow multiple forms of property references. For instance, shorthand syntax `customerName` might be converted to `customer.name` if the DSL's semantics and scope clearly define that alias.
 
 ```text
-// Cú pháp bề mặt
+// Surface syntax
 customerName == "Lan"
 
-// AST chuẩn hóa
+// Normalized AST
 Equal(
     MemberAccess(Identifier("customer"), "name"),
     StringLiteral("Lan")
 )
 ```
 
-Không nên suy diễn alias chỉ từ tên gần giống. Việc chuyển đổi phải dựa trên khai báo hoặc quy tắc ngôn ngữ rõ ràng, nếu không có thể trỏ nhầm thuộc tính.
+Aliases should not be guessed merely from similar names. Conversion must rely on explicit declarations or language rules; otherwise, it may point to the wrong property.
 
-### 4.4. Chuẩn hóa literal
+### 4.4. Normalizing Literals
 
-Literal có thể được viết theo nhiều dạng tương đương. Ví dụ, DSL có thể chấp nhận dấu phân cách chữ số `1_000_000` và `1000000`. AST có thể lưu giá trị số đã phân tích thành cùng một kiểu số, thay vì giữ nguyên hai chuỗi khác nhau.
+Literals can be written in multiple equivalent forms. For example, a DSL might accept digit separators `1_000_000` and `1000000`. The AST can store the parsed numeric value as the same numeric type rather than keeping two different strings.
 
-Với chuỗi, cần thận trọng hơn. Các escape khác nhau có thể tạo cùng giá trị chuỗi, nhưng không phải mọi chuỗi nhìn giống nhau đều tương đương Unicode. Nếu AST dùng giá trị chuỗi đã giải mã, cần giữ raw text hoặc source span nếu formatter và diagnostics cần cách viết gốc.
+For strings, extra care is needed. Different escapes can produce the same string value, yet not every string that looks alike is Unicode-equivalent. If the AST uses the decoded string value, raw text or source spans should be kept if formatters and diagnostics need the original spelling.
 
-### 4.5. Chuẩn hóa toán tử và biểu thức
+### 4.5. Normalizing Operators and Expressions
 
-Parser có thể chuyển cú pháp nhiều cách viết thành một tập node chuẩn. Ví dụ, nếu DSL hỗ trợ cả `and` và `&&` như hai cách viết đồng nghĩa, cả hai có thể tạo node `And`. Tuy nhiên, nếu hai cú pháp có semantics khác nhau, chúng cần node hoặc thông tin phân biệt riêng.
+The parser can convert multi-syntax constructs into a canonical set of nodes. For example, if a DSL supports both `and` and `&&` as synonymous spellings, both can produce an `And` node. However, if two syntaxes have different semantics, they need separate nodes or distinguishing info.
 
-Một ví dụ khác là phép so sánh phủ định:
+Another example is a negated comparison:
 
 ```text
 not (status == PAID)
 ```
 
-Có thể được biểu diễn thành:
+which can be represented as:
 
 ```text
 Not(Equal(status, PAID))
 ```
 
-Có thể chuyển tiếp thành `NotEqual(status, PAID)` nếu DSL bảo đảm hai dạng tương đương trên kiểu và giá trị thiếu đang xét. Nếu DSL dùng logic ba giá trị hoặc equality tùy biến, phải chứng minh điều kiện tương đương trước khi thay đổi.
+It can be converted further to `NotEqual(status, PAID)` if the DSL guarantees the two forms are equivalent across the types and missing values under consideration. If the DSL uses three-valued logic or custom equality, equivalence conditions must be proven before changing.
 
-### 4.6. Constant folding
+### 4.6. Constant Folding
 
-Constant folding tính trước các biểu thức chỉ phụ thuộc vào hằng số:
+Constant folding pre-computes expressions that depend solely on constants:
 
 ```text
 2 + 3 * 4
 ```
 
-có thể được chuyển thành:
+can be transformed into:
 
 ```text
 14
 ```
 
-Phép biến đổi này hữu ích khi kiểu và quy tắc số học đã rõ. Cần xét overflow, độ chính xác thập phân, làm tròn, đơn vị và phép toán có thể phát sinh lỗi. Ví dụ, phép chia cho 0 không được âm thầm biến thành một giá trị tùy ý.
+This transformation is useful once types and arithmetic rules are clear. Overflow, decimal precision, rounding, units, and error-producing operations must be considered. For instance, division by 0 must not silently turn into an arbitrary value.
 
-### 4.7. Chuẩn hóa cấu trúc khai báo
+### 4.7. Normalizing Declaration Structures
 
-DSL có thể cho phép khai báo thuộc tính theo nhiều hình thức, ví dụ dạng ngắn và dạng đầy đủ:
+A DSL might allow declaring attributes in multiple forms, such as a short form and a full form:
 
 ```text
-// Dạng ngắn
+// Short form
 name: String
 
-// Dạng đầy đủ
+// Full form
 attribute name: String required
 ```
 
-Nếu dạng ngắn có nghĩa là thuộc tính bắt buộc theo mặc định, parser hoặc một pass desugaring có thể chuyển cả hai về cùng một node `AttributeDeclaration` với giá trị `required = true`. Quy tắc mặc định phải được định nghĩa rõ; không được tự suy đoán.
+If the short form means the attribute is required by default, the parser or a desugaring pass can convert both into the same `AttributeDeclaration` node with `required = true`. Default rules must be explicitly defined; never guess them.
 
-## 5. Dạng chuẩn và tính tương đương ngữ nghĩa
+## 5. Normal Forms and Semantic Equivalence
 
-Điều kiện quan trọng nhất của phép chuẩn hóa là bảo toàn ngữ nghĩa. Hai cây có thể khác cấu trúc nhưng cho cùng kết quả trong mọi ngữ cảnh được phép. Khi đó, chúng có thể được xem là tương đương ngữ nghĩa theo định nghĩa của DSL.
+The most important condition of normalization is semantic preservation. Two trees may differ in structure yet produce the same result in every permitted context. In that case, they can be considered semantically equivalent under the DSL's definition.
 
-### 5.1. Tương đương không chỉ là giống kết quả ở một ví dụ
+### 5.1. Equivalence Is Not Just Matching Results in One Example
 
-Giả sử `A and B` và `B and A` cho cùng kết quả Boolean trong một trường hợp cụ thể. Điều đó chưa đủ để kết luận có thể hoán đổi hai nhánh trong mọi chương trình. Nếu `A` hoặc `B` có tác dụng phụ, ném lỗi hoặc phụ thuộc short-circuit, thứ tự đánh giá có thể ảnh hưởng hành vi.
+Suppose `A and B` and `B and A` yield the same Boolean result in a specific case. That is not enough to conclude the two branches can be swapped in every program. If `A` or `B` has side effects, throws an error, or depends on short-circuiting, evaluation order can affect behavior.
 
-Vì vậy, phép chuẩn hóa cần dựa trên semantics của toán tử, kiểu dữ liệu và các biểu thức con, không chỉ dựa vào một phép biến đổi đại số quen thuộc.
+Therefore, normalization must be based on operator semantics, data types, and subexpressions, not just a familiar algebraic rewrite.
 
-### 5.2. Một số phép biến đổi cần điều kiện
+### 5.2. Some Transformations Requiring Conditions
 
-| Phép biến đổi | Điều kiện cần xem xét |
+| Transformation | Conditions to examine |
 |---|---|
-| `x + 0` → `x` | Kiểu số và phép cộng phải bảo đảm đồng nhất; không có overload hay tác dụng phụ khác thường |
-| `A and (B and C)` → `And(A, B, C)` | Ngữ nghĩa kết hợp phù hợp và thứ tự đánh giá được giữ nguyên |
-| `not (A == B)` → `A != B` | Equality/inequality tương thích, kể cả cách xử lý null hoặc unknown |
-| `if true then X else Y` → `X` | Điều kiện là hằng số thuần túy và việc bỏ nhánh không làm mất tác dụng phụ cần thiết |
-| `1_000` → `1000` | Hai literal được phân tích thành cùng giá trị và định dạng gốc không cần bảo toàn ở node |
-| `unless C { A }` → `if not C { A }` | Cùng semantics về scope, thứ tự và nhánh thực thi |
+| `x + 0` -> `x` | Numeric type and addition must guarantee identity; no unusual overloads or side effects |
+| `A and (B and C)` -> `And(A, B, C)` | Associative semantics match and evaluation order is preserved |
+| `not (A == B)` -> `A != B` | Compatible equality/inequality, including handling of null or unknown |
+| `if true then X else Y` -> `X` | Condition is a pure constant and dropping the branch loses no required side effects |
+| `1_000` -> `1000` | Both literals parse to the same value and original formatting need not be preserved on the node |
+| `unless C { A }` -> `if not C { A }` | Same semantics for scope, ordering, and execution branches |
 
-### 5.3. Chuẩn hóa có thể phụ thuộc kiểu
+### 5.3. Normalization Can Depend on Types
 
-Một phép biến đổi có thể an toàn với số nguyên nhưng không an toàn với kiểu khác. Ví dụ, `x * 1 = x` là quy tắc quen thuộc với số học thông thường, nhưng DSL có thể overload `*` cho ma trận, đơn vị đo hoặc kiểu tùy biến. Phép biến đổi cần biết kiểu đã được phân giải.
+A transformation may be safe for integers yet unsafe for other types. For example, `x * 1 = x` is a familiar rule for ordinary arithmetic, but a DSL might overload `*` for matrices, measurement units, or custom types. The transformation needs to know the resolved type.
 
-Do đó, một số pass chỉ nên chạy sau name resolution và type checking. Không nên áp dụng các quy tắc dựa trên giả định kiểu khi hệ thống chưa biết kiểu của node.
+Consequently, some passes should only run after name resolution and type checking. Rules based on type assumptions should not be applied before the system knows node types.
 
-## 6. Thứ tự các bước chuẩn hóa
+## 6. Ordering of Normalization Steps
 
-Không phải mọi phép chuẩn hóa đều có thể chạy ngay sau parser. Một pipeline có thể được tổ chức như sau:
+Not every normalization can run immediately after the parser. A pipeline can be organized as follows:
 
 ```text
-Văn bản DSL
+DSL text
     |
     v
-Lexer và Parser
+Lexer and Parser
     |
     v
-AST cú pháp ban đầu
+Initial syntactic AST
     |
     v
-Desugaring cú pháp
+Syntactic desugaring
     |
     v
-Phân giải tên và kiểm tra ngữ nghĩa
+Name resolution and semantic checking
     |
     v
-Kiểm tra kiểu
+Type checking
     |
     v
-Chuẩn hóa phụ thuộc kiểu / hằng số
+Type-dependent / constant normalization
     |
     v
-AST chuẩn hóa hoặc IR
+Normalized AST or IR
     |
     v
 Interpreter / Code generator
 ```
 
-Đây là một pipeline tham khảo. Một số phép chuẩn hóa cú pháp có thể chạy trước semantic analysis; những phép cần biết kiểu hoặc hằng số chỉ có thể chạy sau khi có thông tin ngữ nghĩa. Một DSL đơn giản có thể gộp một vài bước vào cùng pass.
+This is a reference pipeline. Some syntactic normalizations can run before semantic analysis; those needing types or constants can only run after semantic info is available. A simple DSL might combine several steps into the same pass.
 
-### 6.1. Chia thành các pass nhỏ
+### 6.1. Splitting into Small Passes
 
-Thay vì viết một hàm lớn thực hiện mọi phép biến đổi, nên chia thành các pass có mục tiêu rõ:
+Instead of writing one large function performing every transformation, split into passes with clear goals:
 
-1. `DesugarPass`: chuyển cú pháp rút gọn về cấu trúc cốt lõi.
-2. `ResolveNamesPass`: liên kết identifier với khai báo tương ứng.
-3. `TypeCheckPass`: xác định kiểu và kiểm tra phép toán.
-4. `NormalizeExpressionsPass`: chuẩn hóa biểu thức theo semantics đã biết.
-5. `ConstantFoldPass`: tính trước biểu thức hằng số an toàn.
-6. `LowerToIRPass`: chuyển AST cấp cao thành IR phù hợp với backend.
+1. `DesugarPass`: convert shorthand syntax into core structures.
+2. `ResolveNamesPass`: bind identifiers to corresponding declarations.
+3. `TypeCheckPass`: determine types and check operations.
+4. `NormalizeExpressionsPass`: normalize expressions according to known semantics.
+5. `ConstantFoldPass`: pre-compute safe constant expressions.
+6. `LowerToIRPass`: convert high-level AST into IR suited for the backend.
 
-Không nhất thiết phải có một pass riêng cho từng mục. Việc tách pass nên giúp trách nhiệm rõ ràng, kiểm thử dễ và tránh lặp lại traversal không cần thiết.
+There does not necessarily have to be a separate pass for each item. Splitting passes should keep responsibilities clear, make testing easy, and avoid unnecessary repeated traversals.
 
-### 6.2. Thứ tự pass và phụ thuộc
+### 6.2. Pass Ordering and Dependencies
 
-Ví dụ, constant folding cần biết kiểu số và quy tắc overflow. Desugaring một cú pháp alias có thể cần biết alias đó được khai báo trong scope nào. Một pass không nên chạy trước khi thông tin mà nó phụ thuộc đã sẵn sàng.
+For instance, constant folding needs to know numeric types and overflow rules. Desugaring an alias syntax may need to know which scope the alias is declared in. A pass should not run before the information it depends on is ready.
 
-Có thể mô tả phụ thuộc:
+Dependencies can be described as:
 
 ```text
 Parse
@@ -315,13 +315,13 @@ Type check
                Lower IR
 ```
 
-## 7. Cách triển khai một pass chuẩn hóa
+## 7. How to Implement a Normalization Pass
 
-Một pass thường duyệt cây, kiểm tra từng loại node và tạo node mới hoặc giữ nguyên node nếu không cần thay đổi.
+A pass typically traverses the tree, inspects each node kind, and creates a new node or keeps the existing node if no change is needed.
 
-### 7.1. Visitor hoặc recursive transformer
+### 7.1. Visitor or Recursive Transformer
 
-Ví dụ mã giả theo phong cách Kotlin:
+Kotlin-style pseudocode example:
 
 ```kotlin
 sealed interface Expr
@@ -354,119 +354,119 @@ fun normalize(expr: Expr): Expr = when (expr) {
 }
 ```
 
-Đây là ví dụ constant folding tối giản. Một compiler thực tế phải kiểm tra overflow và dùng đúng kiểu số học của DSL; ví dụ trên không nên được xem là quy tắc hoàn chỉnh cho mọi kiểu số.
+This is a minimal constant-folding example. A real compiler must check overflow and use the DSL's exact arithmetic types; the example above should not be treated as a complete rule set for all numeric types.
 
-### 7.2. Tạo node mới thay vì sửa tùy tiện
+### 7.2. Creating New Nodes Instead of Mutating Arbitrarily
 
-AST bất biến thường thuận tiện cho việc viết pass: mỗi phép biến đổi tạo node mới nếu có thay đổi và tái sử dụng node cũ nếu không đổi. Cách này giúp tránh việc một bước làm thay đổi cây mà bước khác đang tham chiếu.
+An immutable AST is usually convenient for writing passes: each transformation creates a new node if there is a change and reuses the old node if unchanged. This prevents one step from mutating a tree that another step is referencing.
 
-Với AST mutable, cần quy định rõ quyền sở hữu node, cách cập nhật cha-con và cách vô hiệu hóa cache hoặc semantic annotation sau khi thay đổi.
+With a mutable AST, node ownership, how parent-child links are updated, and how caches or semantic annotations are invalidated after changes must be clearly specified.
 
-### 7.3. Pass nên có đầu vào và đầu ra rõ
+### 7.3. Passes Should Have Clear Inputs and Outputs
 
-Mỗi pass nên mô tả:
+Each pass should document:
 
-- Loại AST mà nó nhận.
-- Các node hoặc cấu trúc mà nó có thể thay đổi.
-- Những giả định ngữ nghĩa cần có trước khi chạy.
-- Bất biến mà cây đầu ra phải thỏa mãn.
-- Thông tin nguồn và metadata nào được bảo toàn.
-- Cách báo lỗi nếu đầu vào không thỏa điều kiện.
+- The AST kind it accepts.
+- Nodes or structures it may modify.
+- Semantic assumptions required before running.
+- Invariants the output tree must satisfy.
+- Which source info and metadata are preserved.
+- How errors are reported if input does not satisfy conditions.
 
-Điều này giúp các pass có thể kết hợp mà không phải dựa vào những giả định ngầm.
+This enables passes to compose without relying on implicit assumptions.
 
-## 8. Tính kết thúc, tính lặp lại và tính ổn định
+## 8. Termination, Idempotence, and Stability
 
-Một hệ thống chuẩn hóa cần bảo đảm các pass không biến đổi qua lại vô hạn hoặc tạo ra kết quả không ổn định.
+A normalization system must ensure passes do not transform back and forth endlessly or produce unstable results.
 
-### 8.1. Tính kết thúc (termination)
+### 8.1. Termination
 
-Ví dụ, nếu một pass biến `A` thành `B`, còn pass khác biến `B` trở lại `A`, chạy lặp cho đến khi không còn thay đổi sẽ không bao giờ kết thúc.
+For example, if one pass turns `A` into `B` while another turns `B` back into `A`, iterating until no changes remain will never terminate.
 
-Để tránh điều này:
+To prevent this:
 
-- Định nghĩa hướng biến đổi rõ ràng, ví dụ từ cú pháp cấp cao sang cấu trúc cơ bản.
-- Không tạo lại cú pháp rút gọn sau khi đã desugar.
-- Dùng một độ đo giảm sau mỗi phép biến đổi nếu có thể.
-- Giới hạn hoặc phát hiện chu kỳ nếu thuật toán lặp đến điểm cố định.
+- Define a clear transformation direction, e.g., from high-level syntax to core structures.
+- Do not recreate shorthand syntax after desugaring it.
+- Use a decreasing metric after each transformation if possible.
+- Limit or detect cycles if iterating to a fixed point.
 
-### 8.2. Tính idempotent
+### 8.2. Idempotence
 
-Một phép chuẩn hóa thường nên có tính idempotent: chạy lại trên kết quả đã chuẩn hóa không làm thay đổi kết quả nữa.
+A normalization should generally be idempotent: running it again on an already-normalized result changes nothing further.
 
 ```text
 normalize(normalize(AST)) = normalize(AST)
 ```
 
-Tính chất này giúp pipeline dễ dự đoán và hỗ trợ cache. Không phải mọi pass đều cần idempotent độc lập, nhưng pass chuẩn hóa dạng canonical thường nên hướng đến tính chất này.
+This property makes the pipeline predictable and supports caching. Not every pass needs standalone idempotence, but a canonical normalization pass should generally aim for it.
 
-### 8.3. Tính xác định (determinism)
+### 8.3. Determinism
 
-Cùng một đầu vào và cùng một phiên bản quy tắc nên tạo cùng một AST chuẩn hóa. Không nên để thứ tự duyệt map, thứ tự thread hoặc dữ liệu thời gian ngẫu nhiên ảnh hưởng đến dạng cây.
+The same input and the same rule version should produce the exact same normalized AST. Map iteration order, thread scheduling, or random time data must not affect tree shape.
 
-Tính xác định hữu ích cho hash, cache, build lặp lại và so sánh thay đổi. Nếu DSL cố ý cho phép thứ tự khai báo mang ý nghĩa, chuẩn hóa phải giữ nguyên thứ tự đó.
+Determinism is helpful for hashing, caching, reproducible builds, and change comparison. If the DSL intentionally allows declaration order to carry meaning, normalization must preserve that order.
 
-## 9. Bảo toàn source location, comment và định dạng
+## 9. Preserving Source Locations, Comments, and Formatting
 
-AST chuẩn hóa có thể không còn giữ cấu trúc văn bản gốc. Điều này gây khó khăn cho diagnostics, formatter, refactoring và IDE nếu thông tin nguồn bị mất.
+A normalized AST may no longer retain the original text structure. This causes difficulties for diagnostics, formatters, refactoring, and IDEs if source info is lost.
 
-### 9.1. Source span
+### 9.1. Source Spans
 
-Mỗi node có thể lưu span trỏ đến đoạn nguồn tạo ra nó. Khi một node bị thay thế bằng nhiều node, hệ thống cần quy định span của node mới được kế thừa từ node cũ hay từ các node con.
+Each node can store a span pointing to the source segment that produced it. When a node is replaced by multiple nodes, the system must specify whether new nodes inherit spans from the old node or from child nodes.
 
-Ví dụ, `unless condition { action }` được chuyển thành `if not condition { action }`. Node `If` có thể giữ span của toàn bộ `unless`; node `Not` có thể giữ span của phần điều kiện hoặc được đánh dấu là node tổng hợp do compiler tạo ra.
+For example, `unless condition { action }` is transformed into `if not condition { action }`. The `If` node can keep the span of the entire `unless`; the `Not` node can keep the span of the condition or be marked as a compiler-generated synthetic node.
 
-### 9.2. Node tổng hợp (synthetic node)
+### 9.2. Synthetic Nodes
 
-Node được tạo trong quá trình chuẩn hóa có thể không tương ứng trực tiếp với văn bản do người dùng viết. Có thể đánh dấu chúng là synthetic và lưu nguồn gốc (origin) hoặc node gốc đã tạo ra chúng.
+Nodes created during normalization may not correspond directly to user-written text. They can be marked synthetic while storing the origin or original node that generated them.
 
-Điều này giúp compiler phân biệt lỗi phát sinh từ mã người dùng với lỗi do một phép biến đổi nội bộ. Khi cần, thông báo lỗi có thể trỏ về biểu thức gốc thay vì vị trí không tồn tại trong văn bản.
+This helps the compiler distinguish errors originating in user code from errors caused by an internal transformation. When needed, error messages can point back to the original expression rather than a nonexistent position in the text.
 
-### 9.3. Comment và trivia
+### 9.3. Comments and Trivia
 
-Comment, khoảng trắng và xuống dòng thường không ảnh hưởng semantics, nhưng quan trọng với công cụ chỉnh sửa mã. Nếu AST loại bỏ chúng, formatter hoặc refactoring có thể không tái tạo được văn bản gần với bản gốc.
+Comments, whitespace, and newlines usually do not affect semantics, yet matter to code-editing tools. If the AST discards them, formatters or refactoring tools may be unable to reconstruct text close to the original.
 
-Một giải pháp là lưu CST hoặc token stream song song với AST; một giải pháp khác là gắn trivia vào node/token. Lựa chọn phụ thuộc việc DSL có cần format-preserving transformation hay chỉ cần biên dịch và thực thi.
+One solution is keeping a CST or token stream alongside the AST; another is attaching trivia to nodes/tokens. The choice depends on whether the DSL needs format-preserving transformations or only compilation and execution.
 
-## 10. Chuẩn hóa tên và liên kết symbol
+## 10. Name Normalization and Symbol Binding
 
-AST ban đầu thường chứa tên ở dạng văn bản. Sau name resolution, identifier có thể được liên kết với một symbol duy nhất thay vì chỉ giữ chuỗi tên.
+An initial AST typically holds names in textual form. After name resolution, identifiers can be bound to a unique symbol instead of keeping only name strings.
 
-Ví dụ, hai tham chiếu `total` trong hai scope khác nhau có thể trỏ đến hai thuộc tính khác nhau. Sau phân giải tên, semantic model có thể gắn symbol ID cho mỗi node. Các bước sau làm việc với symbol ID sẽ tránh phải so sánh tên văn bản lặp lại.
+For instance, two references to `total` in different scopes may point to different properties. After name resolution, the semantic model can attach a symbol ID to each node. Later steps working with symbol IDs avoid repeatedly comparing text names.
 
-Với DSL hỗ trợ Unicode, việc chuẩn hóa tên cần theo chính sách đã công bố, chẳng hạn NFC và quy tắc phân biệt hoa thường. Khai báo và tham chiếu phải đi qua cùng quy trình. Không nên tự ý áp dụng case folding hoặc normalization cho string literal nghiệp vụ chỉ vì identifier có quy tắc riêng.
+For DSLs supporting Unicode, name normalization must follow published policies, such as NFC and case-sensitivity rules. Declarations and references must go through the same pipeline. Case folding or normalization should not be silently applied to business string literals just because identifiers have their own rules.
 
-## 11. Chuẩn hóa có thể ảnh hưởng đến thứ tự và tác dụng phụ
+## 11. Normalization Can Affect Ordering and Side Effects
 
-Đây là một trong những giới hạn quan trọng nhất của AST normalization. Một phép biến đổi trông hợp lý về đại số có thể làm thay đổi hành vi chương trình.
+This is one of the most important limits of AST normalization. A transformation that looks reasonable algebraically can alter program behavior.
 
-### 11.1. Short-circuit
+### 11.1. Short-Circuiting
 
-Giả sử DSL định nghĩa `and` theo short-circuit: nếu vế trái là false, vế phải không được đánh giá. Biểu thức:
+Suppose a DSL defines `and` with short-circuit semantics: if the left side is false, the right side is not evaluated. The expression:
 
 ```text
 A and B
 ```
 
-có thể không tương đương với một dạng đánh giá cả hai vế trước rồi kết hợp kết quả nếu `B` có tác dụng phụ hoặc có thể phát sinh lỗi.
+may not be equivalent to a form that evaluates both sides first and combines results if `B` has side effects or can raise an error.
 
-Khi làm phẳng cây `And`, cần giữ thứ tự toán hạng và semantics short-circuit.
+When flattening an `And` tree, operand order and short-circuit semantics must be preserved.
 
-### 11.2. Phép toán không giao hoán hoặc có overload
+### 11.2. Non-Commutative or Overloaded Operations
 
-Không được tự động đổi `A + B` thành `B + A` nếu phép cộng không giao hoán với kiểu dữ liệu đó, hoặc nếu một trong hai biểu thức có tác dụng phụ.
+One must not automatically turn `A + B` into `B + A` if addition is not commutative for that data type, or if either expression has side effects.
 
-### 11.3. Giá trị thiếu và logic ba giá trị
+### 11.3. Missing Values and Three-Valued Logic
 
-Với logic có `unknown` hoặc `null`, các luật Boolean quen thuộc có thể cần điều chỉnh. Ví dụ, `not (A == B)` không nhất thiết tương đương `A != B` nếu equality và inequality xử lý giá trị thiếu khác nhau.
+With logic having `unknown` or `null`, familiar Boolean laws may need adjustment. For example, `not (A == B)` is not necessarily equivalent to `A != B` if equality and inequality handle missing values differently.
 
-### 11.4. Ngoại lệ và lỗi runtime
+### 11.4. Exceptions and Runtime Errors
 
-Đưa một biểu thức hằng số ra tính trước có thể làm lỗi xảy ra ở thời điểm biên dịch thay vì thời điểm thực thi. Điều này có thể được chấp nhận hoặc không tùy semantics của DSL. Compiler cần quy định rõ lỗi constant expression được báo ở giai đoạn nào.
+Evaluating a constant expression ahead of time can cause an error to occur at compile time instead of runtime. This may or may not be acceptable depending on DSL semantics. The compiler must clearly specify at which stage constant expression errors are reported.
 
-## 12. So sánh AST trước và sau chuẩn hóa
+## 12. Comparing AST Before and After Normalization
 
-Ví dụ một DSL quy tắc có cú pháp rút gọn:
+Example of a rule DSL with shorthand syntax:
 
 ```text
 rule remoteShipping {
@@ -476,7 +476,7 @@ rule remoteShipping {
 }
 ```
 
-AST cú pháp ban đầu có thể là:
+Initial syntactic AST could be:
 
 ```text
 RuleDeclaration
@@ -490,7 +490,7 @@ RuleDeclaration
             └── NumberLiteral(15000)
 ```
 
-Sau desugaring:
+After desugaring:
 
 ```text
 RuleDeclaration
@@ -505,71 +505,71 @@ RuleDeclaration
             └── NumberLiteral(15000)
 ```
 
-Interpreter chỉ cần hỗ trợ `IfStatement` và `Not` nếu `UnlessStatement` không còn tồn tại sau pass. Source span của node mới cần liên kết với vị trí `unless` ban đầu để lỗi và công cụ IDE vẫn có thể trỏ về mã nguồn.
+The interpreter only needs to support `IfStatement` and `Not` if `UnlessStatement` no longer exists after the pass. Source spans of the new nodes should link to the original `unless` position so errors and IDE tools can still point back to source code.
 
-## 13. Chuẩn hóa và canonical representation
+## 13. Normalization and Canonical Representation
 
-Khi cần so sánh hai chương trình hoặc tạo hash, một hệ thống có thể sinh biểu diễn chuẩn (canonical representation) từ AST đã chuẩn hóa.
+When needing to compare two programs or compute a hash, a system can generate a canonical representation from the normalized AST.
 
-Ví dụ, các literal số có dấu phân cách khác nhau có thể cùng được lưu dưới giá trị nguyên `1000000`. Các biểu thức có ngoặc dư có thể tạo cùng cấu trúc. Một bộ serialize canonical có thể ghi node, kiểu và giá trị theo thứ tự xác định để tạo hash ổn định.
+For example, numeric literals with different digit separators can all be stored as the integer value `1000000`. Expressions with redundant parentheses can yield the same structure. A canonical serializer can write nodes, types, and values in a deterministic order to produce a stable hash.
 
-Ứng dụng:
+Applications:
 
-- **Caching:** dùng hash AST chuẩn hóa làm khóa cache cho kết quả phân tích hoặc sinh mã.
-- **Deduplication:** nhận diện các quy tắc có cấu trúc tương đương theo phạm vi được hỗ trợ.
-- **Diff:** tập trung vào thay đổi cấu trúc thay vì thay đổi khoảng trắng hoặc cách viết literal tương đương.
-- **Audit:** ghi nhận phiên bản quy tắc và dạng biểu diễn đã được xử lý.
-- **Reproducible builds:** bảo đảm cùng đầu vào và cùng phiên bản compiler tạo biểu diễn trung gian ổn định.
+- **Caching:** using the normalized AST hash as a cache key for analysis or code generation results.
+- **Deduplication:** identifying structurally equivalent rules within supported scope.
+- **Diff:** focusing on structural changes rather than whitespace changes or equivalent literal spellings.
+- **Audit:** recording rule versions and the processed representation.
+- **Reproducible builds:** ensuring the same input and same compiler version produce a stable intermediate representation.
 
-Canonical representation không nên loại bỏ thông tin có ý nghĩa. Nếu thứ tự khai báo ảnh hưởng đến ưu tiên thực thi, không được sắp xếp lại các khai báo chỉ để hash ổn định. Có thể tạo hai dạng: một dạng giữ semantics đầy đủ và một dạng phục vụ so sánh ở phạm vi hẹp đã định nghĩa.
+A canonical representation should not discard meaningful information. If declaration order affects execution priority, declarations must not be reordered merely to get a stable hash. Two forms can be generated: one keeping full semantics and one serving comparison in a narrowly defined scope.
 
-## 14. Kiểm thử các phép chuẩn hóa
+## 14. Testing Normalizations
 
-Kiểm thử pass không chỉ xác nhận cây đầu ra có hình dạng mong muốn. Cần kiểm tra cả điều kiện áp dụng, tính ổn định và việc bảo toàn semantics.
+Testing a pass does not just verify that the output tree has the desired shape. Applicability conditions, stability, and semantic preservation must also be tested.
 
-Các loại kiểm thử hữu ích:
+Useful test types:
 
-1. **Kiểm thử cấu trúc:** đầu vào cụ thể phải tạo đúng loại node và quan hệ cha-con sau pass.
-2. **Kiểm thử ngữ nghĩa:** đánh giá AST trước và sau trên cùng tập dữ liệu phải cho kết quả tương đương theo đặc tả.
-3. **Kiểm thử idempotence:** chuẩn hóa hai lần phải cho cùng kết quả như một lần.
-4. **Kiểm thử thứ tự pass:** xác nhận pass không chạy trước khi các phụ thuộc như type information đã có.
-5. **Kiểm thử source mapping:** lỗi trên node tổng hợp vẫn trỏ về vị trí nguồn hữu ích.
-6. **Kiểm thử trường hợp biên:** null/unknown, overflow, tác dụng phụ, short-circuit, Unicode và cấu trúc lồng sâu.
-7. **Kiểm thử không áp dụng:** nếu điều kiện biến đổi không thỏa, cây phải được giữ nguyên hoặc báo lỗi phù hợp.
+1. **Structural tests:** specific inputs must yield the exact node kinds and parent-child relationships after the pass.
+2. **Semantic tests:** evaluating the AST before and after on the same dataset must produce equivalent results per specification.
+3. **Idempotence tests:** normalizing twice must yield the same result as once.
+4. **Pass-ordering tests:** verify passes do not run before dependencies such as type info are available.
+5. **Source-mapping tests:** errors on synthetic nodes still point to useful source positions.
+6. **Edge-case tests:** null/unknown, overflow, side effects, short-circuiting, Unicode, and deeply nested structures.
+7. **Non-applicability tests:** if rewrite conditions are unmet, the tree must remain unchanged or report appropriate errors.
 
-Với các phép biến đổi phức tạp, có thể dùng property-based testing để sinh nhiều AST hợp lệ rồi so sánh kết quả thực thi trước và sau. Cách này hỗ trợ phát hiện trường hợp mà một số ví dụ thủ công bỏ sót.
+For complex transformations, property-based testing can generate many valid ASTs and compare execution results before and after. This helps catch cases missed by manual examples.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Coi mọi phép làm cây ngắn hơn là chuẩn hóa an toàn | Có thể thay đổi kết quả hoặc tác dụng phụ | Định nghĩa điều kiện ngữ nghĩa cho từng rewrite |
-| Chuẩn hóa trước khi biết kiểu | Áp dụng luật không đúng với kiểu thực tế | Chạy pass sau type checking khi cần |
-| Sắp xếp lại toán hạng tùy tiện | Làm thay đổi short-circuit hoặc thứ tự tác dụng phụ | Giữ thứ tự trừ khi chứng minh được phép hoán đổi |
-| Không giữ source span | Diagnostic trỏ sai hoặc không trỏ được về mã gốc | Bảo toàn origin và source mapping |
-| Gộp mọi pass thành một hàm lớn | Khó hiểu phụ thuộc và khó kiểm thử | Chia pass theo mục tiêu và hợp đồng |
-| Pass biến đổi qua lại | Pipeline không kết thúc hoặc kết quả không ổn định | Đặt hướng biến đổi, kiểm tra chu kỳ và idempotence |
-| Chuẩn hóa cả string literal một cách ngầm định | Thay đổi dữ liệu người dùng | Phân biệt chính sách identifier và nội dung chuỗi |
-| Dùng AST chuẩn hóa để tái tạo mã nguồn gốc | Mất comment, dấu ngoặc và định dạng | Giữ CST/token/trivia song song nếu cần |
+| Treating any pass that shrinks the tree as safe normalization | Can alter results or side effects | Define semantic conditions for each rewrite |
+| Normalizing before knowing types | Applies rules incompatible with actual types | Run passes after type checking when needed |
+| Arbitrarily reordering operands | Alters short-circuiting or side-effect order | Keep order unless commutativity is proven allowed |
+| Failing to keep source spans | Diagnostics point wrongly or cannot trace to original code | Preserve origin and source mapping |
+| Merging all passes into one big function | Hard to understand dependencies and hard to test | Split passes by purpose and contract |
+| Passes transforming back and forth | Pipeline never terminates or results are unstable | Set transformation direction, check cycles and idempotence |
+| Implicitly normalizing string literals as well | Alters user data | Distinguish identifier policy from string contents |
+| Using normalized AST to reconstruct original source | Loses comments, parentheses, and formatting | Keep CST/tokens/trivia alongside if needed |
 
-## 16. Nguyên tắc thiết kế thực tế
+## 16. Practical Design Principles
 
-Khi xây dựng chuẩn hóa cây cho DSL, có thể áp dụng các nguyên tắc sau:
+When building tree normalization for a DSL, the following principles can be applied:
 
-- Xác định mục đích cụ thể của dạng chuẩn: semantic analysis, execution, code generation, caching hay tooling.
-- Chỉ chuẩn hóa những khác biệt không có ý nghĩa hoặc đã chứng minh được tương đương theo semantics.
-- Chia phép biến đổi thành pass nhỏ, có đầu vào, đầu ra và điều kiện rõ ràng.
-- Chạy pass phụ thuộc kiểu sau khi đã có thông tin kiểu và symbol cần thiết.
-- Giữ thứ tự đánh giá và tác dụng phụ theo đúng semantics của DSL.
-- Bảo toàn source span, origin và trivia khi công cụ cần truy ngược về văn bản.
-- Đảm bảo pass kết thúc, có tính xác định và hướng đến idempotence.
-- Kiểm thử cả cấu trúc cây lẫn tương đương ngữ nghĩa.
-- Quản lý phiên bản của quy tắc chuẩn hóa vì thay đổi pass có thể ảnh hưởng cache và kết quả build.
+- Define the specific purpose of the normal form: semantic analysis, execution, code generation, caching, or tooling.
+- Only normalize meaningless differences or ones proven semantically equivalent.
+- Split transformations into small passes with clear inputs, outputs, and preconditions.
+- Run type-dependent passes after required type and symbol info are available.
+- Preserve evaluation order and side effects strictly according to DSL semantics.
+- Preserve source spans, origins, and trivia when tools need to trace back to text.
+- Ensure passes terminate, are deterministic, and aim for idempotence.
+- Test both tree structure and semantic equivalence.
+- Version normalization rules because pass changes can affect caches and build outputs.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Chuẩn hóa cây là quá trình đưa AST về một dạng biểu diễn có quy ước để các bước xử lý DSL làm việc đơn giản và nhất quán hơn. Các kỹ thuật thường gặp gồm desugaring, làm phẳng biểu thức, chuẩn hóa literal và tên, constant folding, cùng chuyển đổi sang IR.
+Tree normalization is the process of bringing an AST into a canonical representation so DSL processing steps operate more simply and consistently. Common techniques include desugaring, expression flattening, literal and name normalization, constant folding, and lowering to IR.
 
-Điều kiện cốt lõi là bảo toàn ngữ nghĩa. Mỗi phép biến đổi phải xét kiểu dữ liệu, thứ tự đánh giá, short-circuit, giá trị thiếu, tác dụng phụ và lỗi runtime. Pipeline cũng cần có thứ tự pass rõ, bảo đảm kết thúc và giữ đủ thông tin nguồn cho diagnostics hoặc IDE.
+The core requirement is semantic preservation. Each transformation must account for data types, evaluation order, short-circuiting, missing values, side effects, and runtime errors. The pipeline also needs clear pass ordering, termination guarantees, and sufficient source info for diagnostics or IDEs.
 
-Một AST chuẩn hóa tốt giúp kiểm tra ngữ nghĩa, thực thi, sinh mã, tối ưu, so sánh và cache dễ dàng hơn. Hãy chọn dạng chuẩn theo mục tiêu của DSL, chỉ áp dụng các phép biến đổi có cơ sở và kiểm thử để bảo đảm cây sau chuẩn hóa vẫn biểu đạt đúng ý định ban đầu của người viết.
+A well-normalized AST makes semantic checking, execution, code generation, optimization, comparison, and caching easier. Choose a normal form tailored to the DSL's goals, apply only well-founded transformations, and test to ensure the normalized tree still expresses the author's original intent.

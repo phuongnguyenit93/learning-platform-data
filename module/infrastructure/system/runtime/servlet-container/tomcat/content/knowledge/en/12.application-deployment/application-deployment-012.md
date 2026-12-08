@@ -1,74 +1,74 @@
-# Triển khai bất biến thay cho sửa trực tiếp ứng dụng đang chạy
+# Immutable Deployment Instead of Editing Running Applications Directly
 
-Triển khai bất biến (immutable deployment) là cách phát hành trong đó mỗi lần triển khai sử dụng một artifact đã được build, kiểm thử và định danh rõ ràng. Sau khi artifact được đưa vào môi trường, nội dung của nó không bị sửa trực tiếp trên máy chủ. Khi cần thay đổi mã nguồn hoặc tài nguyên ứng dụng, đội phát triển tạo một artifact mới và triển khai phiên bản mới theo quy trình có kiểm soát.
+Immutable deployment is a release approach in which every deployment uses an artifact that has been built, tested, and explicitly identified. Once the artifact enters an environment, its contents are never modified directly on the server. Whenever source code or application resources must change, the development team produces a new artifact and deploys the new version through a controlled workflow.
 
-Với Apache Tomcat, artifact thường là file WAR. Tomcat có thể giải nén WAR thành thư mục ứng dụng, nhưng thư mục được giải nén vẫn thuộc về một bản phát hành cụ thể và cần được xem như nội dung chỉ đọc. Cấu hình theo môi trường, secret, log, file tạm và dữ liệu người dùng phải có vị trí quản lý riêng. Cách làm này giúp biết chính xác instance đang chạy bản nào, triển khai lại được cùng một nội dung và rollback về artifact đã xác minh.
+With Apache Tomcat, the artifact is typically a WAR file. Tomcat may unpack a WAR into an application directory, yet that unpacked directory still belongs to a specific release and should be treated as read-only content. Environment-specific configurations, secrets, logs, temporary files, and user data must be managed in separate locations. This practice makes it possible to know exactly which build an instance is running, redeploy the exact same content, and roll back to a verified artifact.
 
-## 1. Vì sao không sửa trực tiếp ứng dụng đang chạy?
+## 1. Why avoid editing running applications directly?
 
-### 1.1. Những thay đổi thủ công thường gặp
+### 1.1. Common manual edits
 
-Khi vận hành Tomcat, đôi khi người quản trị đăng nhập vào máy chủ rồi:
+When operating Tomcat, administrators sometimes log onto a server and:
 
-- Sửa file `.class`, JSP, HTML, JavaScript hoặc CSS trong thư mục WAR đã giải nén.
-- Thay một file cấu hình bên trong `WEB-INF/classes`.
-- Chép đè một số file vào `webapps/orders` để sửa lỗi nóng.
-- Chỉnh file trong WAR bằng công cụ archive ngay trên production.
-- Thay thư viện JAR trong `WEB-INF/lib` mà không build lại ứng dụng.
-- Sửa nội dung ứng dụng đang được nhiều instance cùng phục vụ.
+- Edit `.class`, JSP, HTML, JavaScript, or CSS files inside the unpacked WAR directory.
+- Replace a configuration file inside `WEB-INF/classes`.
+- Copy a handful of files over `webapps/orders` to hotfix a bug.
+- Edit files inside the WAR using archive tools directly in production.
+- Swap JAR libraries in `WEB-INF/lib` without rebuilding the application.
+- Modify application contents on only one of several load-balanced instances.
 
-Những thao tác này có thể giải quyết một sự cố trước mắt, nhưng làm cho trạng thái thực tế của máy chủ khác với artifact đã được kiểm thử. Nếu có hai instance, một instance có thể chứa file mới trong khi instance còn lại vẫn chứa file cũ. Một lần redeploy hoặc restart có thể ghi đè thay đổi thủ công và làm lỗi xuất hiện trở lại.
+These actions may patch an immediate incident, yet cause actual server state to diverge from the tested artifact. With two instances, one may hold new files while the other still holds old ones. A subsequent redeploy or restart can overwrite manual edits and bring the bug back.
 
-### 1.2. Rủi ro của việc sửa tại chỗ
+### 1.2. Risks of in-place editing
 
-| Rủi ro | Hệ quả vận hành |
+| Risk | Operational consequence |
 |---|---|
-| Không biết chính xác file nào đã thay đổi | Khó tái hiện lỗi và khó xác định phiên bản thực tế |
-| Các instance không đồng nhất | Người dùng có thể nhận kết quả khác nhau tùy instance được định tuyến |
-| WAR và thư mục giải nén lệch nhau | Lần deploy sau có thể phục hồi nội dung cũ hoặc phát sinh hành vi khó đoán |
-| Không có artifact tái tạo được | Không thể dựng lại đúng môi trường khi máy chủ hỏng hoặc cần mở rộng |
-| Rollback không đầy đủ | Chỉ phục hồi một số file, bỏ sót thư viện hoặc cấu hình liên quan |
-| Thay đổi không qua kiểm thử | Lỗi cú pháp, tương thích, bảo mật hoặc hiệu năng có thể xuất hiện trực tiếp trên production |
-| Secret bị đặt trong ứng dụng | Credential có thể bị đóng gói, sao lưu hoặc chia sẻ cùng artifact |
-| Không có lịch sử và chủ sở hữu | Khó kiểm toán ai thay đổi gì, khi nào và vì sao |
+| Unclear which files changed | Hard to reproduce bugs and verify actual running version |
+| Inconsistent instances | Users get different results depending on which instance serves them |
+| WAR and unpacked directory diverge | Next deploy may revert to old content or behave unpredictably |
+| No reproducible artifact | Cannot rebuild the exact environment if a host fails or scales out |
+| Incomplete rollback | Restores only some files, missing related libraries or configs |
+| Untested changes | Syntax, compatibility, security, or performance bugs hit production directly |
+| Secrets embedded in app | Credentials get packaged, backed up, or shared alongside the artifact |
+| No history or ownership | Hard to audit who changed what, when, and why |
 
-### 1.3. Immutable deployment giải quyết điều gì?
+### 1.3. What does immutable deployment solve?
 
-Một bản phát hành bất biến có các đặc điểm:
+An immutable release exhibits these characteristics:
 
-1. Artifact được tạo từ một commit/build xác định.
-2. Artifact được kiểm thử trước khi phát hành.
-3. Artifact được lưu trong kho có version hoặc digest duy nhất.
-4. Cùng một artifact được promote qua staging và production, không build lại với nội dung khác.
-5. Runtime không chỉnh sửa mã nguồn, thư viện hoặc tài nguyên đóng gói.
-6. Cấu hình môi trường và secret được cấp riêng khi chạy.
-7. Mỗi instance ghi nhận phiên bản/digest đang chạy và có thể quay về artifact trước đó.
+1. The artifact is produced from an identified commit/build.
+2. The artifact is tested prior to release.
+3. The artifact is stored in a repository under a unique version or digest.
+4. The exact same artifact is promoted through staging and production without rebuilding with different contents.
+5. Runtime never modifies packaged source code, libraries, or resources.
+6. Environment configurations and secrets are supplied separately at runtime.
+7. Each instance reports the version/digest it runs and can revert to a previous artifact.
 
-“Bất biến” không có nghĩa ứng dụng không bao giờ được nâng cấp. Mỗi lần nâng cấp tạo một artifact mới; bản phát hành cũ được giữ lại để truy vết hoặc rollback theo chính sách.
+"Immutable" does not mean the application can never be upgraded. Each upgrade produces a new artifact; previous releases are retained for traceability or rollback per policy.
 
-## 2. Artifact bất biến trong mô hình Tomcat
+## 2. Immutable artifacts in the Tomcat model
 
-### 2.1. WAR là đơn vị phát hành
+### 2.1. WAR as the unit of release
 
-WAR là một archive chứa ứng dụng web Java, thông thường gồm:
+A WAR is an archive holding a Java web application, typically structured as:
 
 ```text
 orders.war
 ├── META-INF/
-│   └── context.xml             # Nếu ứng dụng đóng gói Context descriptor
+│   └── context.xml             # If the app packages a Context descriptor
 ├── WEB-INF/
-│   ├── classes/                # Class và tài nguyên ứng dụng
-│   ├── lib/                    # Dependency JAR
-│   └── web.xml                 # Deployment descriptor nếu có
+│   ├── classes/                # Application classes and resources
+│   ├── lib/                    # Dependency JARs
+│   └── web.xml                 # Deployment descriptor if present
 ├── index.jsp
 └── static/
 ```
 
-WAR cần được build từ source và dependency đã xác định. Không sửa nội dung WAR sau khi CI tạo artifact. Nếu cần thay đổi JSP, class, thư viện hoặc tài nguyên tĩnh, build một WAR mới.
+The WAR must be built from identified source and dependencies. Never alter WAR contents after CI produces the artifact. If a JSP, class, library, or static asset needs updating, build a new WAR.
 
-### 2.2. Thư mục giải nén không phải nơi chỉnh sửa production
+### 2.2. The unpacked directory is not a place for production edits
 
-Khi Host có `unpackWARs="true"`, Tomcat có thể giải nén WAR thành thư mục ứng dụng trong `appBase`, ví dụ:
+When a Host has `unpackWARs="true"`, Tomcat may unpack the WAR into an application directory inside `appBase`, e.g.:
 
 ```text
 $CATALINA_BASE/
@@ -80,22 +80,22 @@ $CATALINA_BASE/
         └── static/
 ```
 
-Thư mục `orders/` là nội dung triển khai được giải nén từ WAR. Dù file hệ thống có thể cho phép ghi, không nên chỉnh sửa nội dung tại đây như một cơ chế phát hành. Nếu sửa trực tiếp, nội dung thư mục có thể không còn khớp với WAR, gây khó xác định Tomcat đang phục vụ file nào và thay đổi có tồn tại sau redeploy hay không.
+The `orders/` directory holds deployed content unpacked from the WAR. Even if the filesystem permits writes, do not edit contents there as a release mechanism. Editing directly causes directory contents to drift from the WAR, obscuring which file Tomcat is serving and whether changes survive redeploy.
 
-Nếu muốn tránh giải nén WAR, có thể cấu hình `unpackWARs="false"` theo yêu cầu ứng dụng và phiên bản Tomcat. Quyết định này có tác động tới cách truy cập tài nguyên, JSP compilation và hiệu năng; hãy kiểm thử trước. Dù giải nén hay chạy trực tiếp từ WAR, nguyên tắc vẫn là artifact phát hành không bị chỉnh sửa tại runtime.
+If you want to avoid unpacking WARs, configure `unpackWARs="false"` per application requirements and Tomcat version. This decision impacts resource access, JSP compilation, and performance; test first. Whether unpacked or served directly from the WAR, the principle holds: released artifacts are never edited at runtime.
 
-### 2.3. Phân biệt `CATALINA_HOME`, `CATALINA_BASE` và `appBase`
+### 2.3. Distinguishing `CATALINA_HOME`, `CATALINA_BASE`, and `appBase`
 
-Tomcat hỗ trợ tách distribution cài đặt khỏi cấu hình/dữ liệu của từng instance:
+Tomcat supports separating installation distribution from per-instance configuration and data:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `CATALINA_HOME` | Thư mục chứa Tomcat binary, script và thư viện cài đặt |
-| `CATALINA_BASE` | Thư mục cấu hình, log, temp, work và ứng dụng của một instance |
-| `Host appBase` | Thư mục Host dùng để tìm WAR và ứng dụng được triển khai, thường là `webapps` |
-| `docBase` | Vị trí nội dung ứng dụng mà Context phục vụ; có thể là WAR hoặc thư mục ứng dụng |
+| `CATALINA_HOME` | Directory holding Tomcat binaries, scripts, and installation libraries |
+| `CATALINA_BASE` | Directory holding configuration, logs, temp, work, and applications of one instance |
+| `Host appBase` | Directory the Host scans for deployed WARs and applications, usually `webapps` |
+| `docBase` | Location of application content served by a Context; can be a WAR or directory |
 
-Ví dụ một instance:
+Example instance:
 
 ```text
 /opt/apache-tomcat-11/             # CATALINA_HOME
@@ -112,29 +112,29 @@ Ví dụ một instance:
     └── orders.war
 ```
 
-Có thể dùng chung một `CATALINA_HOME` cho nhiều instance nếu chúng được cấu hình và vận hành đúng cách, nhưng mỗi instance cần `CATALINA_BASE` riêng, cổng riêng, log riêng và quy trình phát hành riêng. Không dùng chung một thư mục `webapps` có thể ghi đồng thời cho nhiều instance nếu chưa thiết kế rõ quyền sở hữu và cơ chế đồng bộ.
+Multiple instances can share one `CATALINA_HOME` when configured and operated properly, yet each instance needs its own `CATALINA_BASE`, ports, logs, and release workflow. Never share a single writable `webapps` directory across multiple instances without explicitly designing ownership and synchronization.
 
-### 2.4. Nội dung nào được phép thay đổi khi runtime?
+### 2.4. What content is allowed to change at runtime?
 
-Một ứng dụng bất biến vẫn cần dữ liệu thay đổi trong quá trình hoạt động. Hãy tách các loại nội dung:
+An immutable application still requires mutable data during execution. Separate content types:
 
-| Nội dung | Nơi quản lý phù hợp | Có nên nằm trong WAR? |
+| Content | Suitable management location | Should it be in the WAR? |
 |---|---|---|
-| Class, JAR, JSP, static asset | WAR/artifact repository | Có |
-| Cấu hình không bí mật theo môi trường | Context descriptor ngoài WAR, environment, system property hoặc config store | Tùy thiết kế; thường không đóng giá trị riêng môi trường vào WAR |
-| Password, token, private key | Secret manager hoặc secret injection runtime | Không |
-| Log | `CATALINA_BASE/logs`, logging backend hoặc nền tảng thu thập log | Không |
-| File upload, báo cáo sinh ra, dữ liệu người dùng | Database, object storage hoặc volume dữ liệu riêng | Không |
-| File tạm và JSP compiled output | `CATALINA_BASE/temp` và `CATALINA_BASE/work` | Không |
-| Session runtime | Session manager, shared store hoặc cơ chế persistence/replication | Không đóng vào WAR |
+| Classes, JARs, JSPs, static assets | WAR/artifact repository | Yes |
+| Non-secret environment configuration | External Context descriptor, environment, system properties, or config store | Design-dependent; usually do not bake env-specific values into WAR |
+| Passwords, tokens, private keys | Secret manager or runtime secret injection | No |
+| Logs | `CATALINA_BASE/logs`, logging backend, or log collection platform | No |
+| Uploads, generated reports, user data | Database, object storage, or dedicated data volume | No |
+| Temporary files and compiled JSP output | `CATALINA_BASE/temp` and `CATALINA_BASE/work` | No |
+| Runtime sessions | Session manager, shared store, or persistence/replication | Do not package in WAR |
 
-Không để ứng dụng ghi file upload, log hoặc dữ liệu nghiệp vụ vào thư mục WAR đã giải nén. Khi thay artifact, các file đó có thể bị xóa hoặc không được mang sang bản mới.
+Never let the application write uploads, logs, or business data into the unpacked WAR directory. Replacing the artifact can delete those files or leave them behind across builds.
 
-## 3. Xây dựng artifact có thể tái tạo
+## 3. Building reproducible artifacts
 
-### 3.1. Build một lần, promote nhiều môi trường
+### 3.1. Build once, promote across environments
 
-Pipeline nên tạo artifact một lần từ source commit đã xác định, sau đó dùng đúng file đó cho các môi trường:
+Pipelines should build an artifact once from an identified source commit, then promote that exact file across environments:
 
 ```mermaid
 flowchart LR
@@ -149,82 +149,82 @@ flowchart LR
     I --> J[Verify health and version]
 ```
 
-Không build lại WAR riêng cho production chỉ để thay URL hoặc password. Nếu build output khác nhau giữa staging và production, việc so sánh kết quả kiểm thử không còn đáng tin cậy. Hãy để endpoint và secret được cung cấp khi chạy.
+Never rebuild a separate WAR for production merely to swap URLs or passwords. If build outputs differ between staging and production, test results cannot be trusted across promotion. Supply endpoints and secrets at runtime.
 
-### 3.2. Định danh artifact
+### 3.2. Identifying artifacts
 
-Mỗi artifact cần có định danh duy nhất và không bị tái sử dụng cho nội dung khác. Có thể dùng:
+Each artifact needs a unique identifier that is never reused for different contents. Use:
 
-- Version release, ví dụ `orders-2.8.4.war`.
-- Commit SHA hoặc build number trong metadata.
-- SHA-256 checksum của file WAR.
-- Build provenance, SBOM và chữ ký artifact nếu pipeline hỗ trợ.
+- Release version, e.g., `orders-2.8.4.war`.
+- Commit SHA or build number in metadata.
+- SHA-256 checksum of the WAR file.
+- Build provenance, SBOM, and artifact signatures if supported by the pipeline.
 
-Ví dụ tính SHA-256:
+Example computing SHA-256:
 
 ```bash
 sha256sum orders-2.8.4.war
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash .\orders-2.8.4.war -Algorithm SHA256
 ```
 
-Checksum giúp xác minh file đã nhận đúng nội dung đã publish. Checksum không thay thế chữ ký hoặc kiểm soát quyền truy cập artifact repository; người có thể thay cả WAR lẫn checksum vẫn có thể giả mạo cả hai.
+Checksums verify the received file matches published bytes. Checksums do not replace signatures or repository access controls; anyone able to alter both the WAR and its checksum can forge both.
 
-### 3.3. Không ghi đè cùng một version
+### 3.3. Never overwrite the same version
 
-Kho artifact nên coi version release là bất biến. Không upload nội dung mới lên cùng tọa độ `orders:2.8.4` hoặc cùng tên file `orders-2.8.4.war` sau khi đã phát hành. Nếu cần sửa lỗi, tạo `2.8.5` hoặc version mới theo quy tắc release.
+Artifact repositories should treat release versions as immutable. Never upload new contents to the same `orders:2.8.4` coordinates or filename `orders-2.8.4.war` after publishing. For bugfixes, create `2.8.5` or a new version per release rules.
 
-Quy tắc này giúp:
+This rule ensures:
 
-- Deployment record luôn chỉ ra đúng nội dung đã chạy.
-- Rollback có thể tải lại artifact cũ.
-- Các môi trường không vô tình nhận những bytes khác nhau dưới cùng tên version.
-- Điều tra sự cố và kiểm toán có bằng chứng nhất quán.
+- Deployment records always point to the exact running contents.
+- Rollbacks can reliably re-fetch older artifacts.
+- Environments never accidentally receive different bytes under the same version name.
+- Incident investigations and audits have consistent evidence.
 
-### 3.4. Khóa dependency và môi trường build
+### 3.4. Locking dependencies and the build environment
 
-Để tái tạo artifact, cần quản lý:
+To reproduce artifacts, control:
 
-- Phiên bản JDK và build tool.
-- Dependency trực tiếp và dependency bắc cầu.
-- Plugin build, compiler options và profile.
-- File lock/BOM hoặc dependency management phù hợp.
-- Biến đầu vào build và commit source.
-- Base image nếu build trong container.
+- JDK and build tool versions.
+- Direct and transitive dependencies.
+- Build plugins, compiler options, and profiles.
+- Lockfiles/BOMs or appropriate dependency management.
+- Build input variables and source commit.
+- Base images if building inside containers.
 
-Không dùng dependency version động như `LATEST`, wildcard hoặc snapshot không kiểm soát trong production build. Nếu dependency thay đổi mà không đổi source, WAR có thể khác dù commit giống nhau.
+Never use floating dependency versions such as `LATEST`, wildcards, or uncontrolled snapshots in production builds. If dependencies shift without source changes, the WAR can change even from the same commit.
 
-## 4. Tách cấu hình runtime khỏi artifact
+## 4. Decoupling runtime configuration from the artifact
 
-### 4.1. Một WAR cho nhiều môi trường
+### 4.1. One WAR for multiple environments
 
-Giả sử ứng dụng `orders` chạy ở development, staging và production. WAR nên giữ cùng một nội dung; endpoint database, mức log, hostname dịch vụ và credential được cung cấp theo môi trường.
+Suppose the `orders` app runs in development, staging, and production. The WAR should keep identical content; database endpoints, log levels, service hostnames, and credentials are supplied per environment.
 
-| Cấu hình | Development | Staging | Production |
+| Configuration | Development | Staging | Production |
 |---|---|---|---|
 | Database URL | `jdbc:postgresql://db-dev/orders` | `jdbc:postgresql://db-stg/orders` | `jdbc:postgresql://db-prod/orders` |
 | External API | Sandbox | Pre-production | Production endpoint |
-| Log level | DEBUG có giới hạn | INFO | INFO/WARN theo chính sách |
-| Secret | Credential dev riêng | Credential staging riêng | Secret production riêng |
-| Upload storage | Local test hoặc bucket dev | Bucket staging | Bucket production |
+| Log level | Bounded DEBUG | INFO | INFO/WARN per policy |
+| Secrets | Dedicated dev credentials | Dedicated staging credentials | Dedicated production secrets |
+| Upload storage | Local test or dev bucket | Staging bucket | Production bucket |
 
-Không đóng password production vào WAR. Không sao chép secret production sang staging chỉ để làm môi trường thử nghiệm giống hơn.
+Never bake production passwords into the WAR. Never copy production secrets to staging just to make test environments look closer to production.
 
-### 4.2. Context descriptor bên ngoài WAR
+### 4.2. Context descriptor outside the WAR
 
-Tomcat cho phép cấu hình Context bằng descriptor bên ngoài ứng dụng, thường nằm dưới:
+Tomcat lets you configure a Context via an external descriptor outside the application, typically at:
 
 ```text
 $CATALINA_BASE/conf/Catalina/localhost/orders.xml
 ```
 
-File descriptor này có thể chứa Resource, Environment, Valve hoặc tham chiếu cấu hình riêng môi trường. Khi dùng descriptor ngoài, không đưa secret thật vào Git; dùng placeholder và nguồn cấp secret runtime đã được xác minh theo phiên bản Tomcat.
+This descriptor can hold `Resource`, `Environment`, `Valve`, or environment-specific config references. When using external descriptors, never put real secrets into Git; use placeholders and runtime secret providers verified for your Tomcat version.
 
-Ví dụ minh họa DataSource:
+Illustrative `DataSource` example:
 
 ```xml
 <Context>
@@ -240,188 +240,188 @@ Ví dụ minh họa DataSource:
 </Context>
 ```
 
-Placeholder cần có property source phù hợp trong phiên bản Tomcat đang chạy. Không giả định Tomcat tự đọc mọi environment variable nếu chưa bật nguồn thay thế thuộc tính. Secret phải được cấp cho đúng tiến trình và không được ghi vào file cấu hình version control.
+Placeholders require an active property source in the running Tomcat version. Do not assume Tomcat automatically reads every environment variable unless the property replacement source is enabled. Secrets must be injected into the process securely and omitted from version-controlled config files.
 
-### 4.3. Cấu hình ứng dụng trong WAR
+### 4.3. Application configuration inside the WAR
 
-Nếu framework đọc `application.properties`, YAML hoặc XML bên trong WAR, cơ chế placeholder có thể khác với cơ chế property replacement của Tomcat. Cần chọn một trong các cách được framework hỗ trợ:
+If a framework reads `application.properties`, YAML, or XML inside the WAR, its placeholder mechanics may differ from Tomcat's property replacement. Choose one of the framework-supported methods:
 
-- Environment variable được framework đọc khi khởi động.
-- System property không nhạy cảm.
-- Config file mount ngoài artifact.
-- Secret manager API hoặc integration do nền tảng cung cấp.
+- Environment variables read by the framework on startup.
+- Non-sensitive system properties.
+- External config files mounted outside the artifact.
+- Secret manager APIs or platform-provided integrations.
 
-Không cho rằng `${ORDERS_DB_PASSWORD}` trong mọi file đều được Tomcat thay thế giống `server.xml` hoặc Context descriptor. Xác định thành phần nào đọc file và kiểm thử cách nạp cấu hình trong đúng runtime.
+Do not assume `${ORDERS_DB_PASSWORD}` in arbitrary files is substituted by Tomcat like in `server.xml` or Context descriptors. Identify which component parses each file and test configuration loading in the target runtime.
 
-### 4.4. Externalize dữ liệu ghi được
+### 4.4. Externalizing writable data
 
-Nếu ứng dụng cần ghi upload hoặc báo cáo, cấu hình đường dẫn ra ngoài `webapps/orders`:
+If the application must write uploads or reports, configure paths outside `webapps/orders`:
 
 ```properties
 orders.upload.directory=/var/lib/orders/uploads
 orders.export.directory=/var/lib/orders/exports
 ```
 
-Đường dẫn ví dụ cần được cấp quyền phù hợp cho tài khoản chạy Tomcat. Trong môi trường container, dùng volume hoặc object storage thay cho việc ghi vào container filesystem nếu dữ liệu cần tồn tại qua lần thay image/container.
+Example paths must have appropriate permissions for the Tomcat service account. In container environments, use volumes or object storage instead of writing to container filesystems if data must survive image/container replacement.
 
-## 5. Quy trình triển khai WAR bất biến trên Tomcat
+## 5. Workflow for deploying immutable WARs on Tomcat
 
-### 5.1. Chuẩn bị trước khi triển khai
+### 5.1. Pre-deployment preparation
 
-Trước khi thay đổi production:
+Before altering production:
 
-1. Xác định instance, `CATALINA_BASE`, Host, `appBase`, Context path và phiên bản Tomcat.
-2. Lấy WAR từ artifact repository theo version/digest đã phê duyệt.
-3. Xác minh checksum/chữ ký và build metadata.
-4. Kiểm tra cấu hình runtime và secret reference đã sẵn sàng.
-5. Xác nhận database schema tương thích với bản ứng dụng mới.
-6. Chuẩn bị health check, smoke test và tiêu chí dừng rollout.
-7. Xác nhận artifact trước đó còn sẵn để rollback.
+1. Identify the instance, `CATALINA_BASE`, Host, `appBase`, Context path, and Tomcat version.
+2. Fetch the WAR from the artifact repository by approved version/digest.
+3. Verify checksum/signature and build metadata.
+4. Confirm runtime configuration and secret references are ready.
+5. Confirm database schema compatibility with the new build.
+6. Prepare health checks, smoke tests, and rollout halt criteria.
+7. Confirm the prior artifact remains available for rollback.
 
-Không build hoặc sửa WAR trên production server. Máy chủ triển khai chỉ nhận artifact đã được tạo và kiểm thử trong pipeline.
+Never build or edit WARs on production servers. Deployment servers should receive only artifacts produced and tested by the pipeline.
 
-### 5.2. Stop-and-redeploy cho một instance
+### 5.2. Stop-and-redeploy for a single instance
 
-Với một instance đơn giản, quy trình có thể gồm:
+For a simple standalone instance, a workflow may include:
 
-1. Đưa ứng dụng vào maintenance/drain nếu có reverse proxy.
-2. Dừng Context hoặc dừng Tomcat theo quy trình vận hành.
-3. Lưu lại version/digest hiện tại và bảo đảm dữ liệu ghi được nằm ngoài thư mục ứng dụng.
-4. Đưa WAR mới vào vị trí staging trên cùng filesystem.
-5. Xác minh checksum lần cuối.
-6. Triển khai artifact bằng cơ chế đã chọn: Tomcat Manager, deploy lúc startup hoặc cơ chế automation của tổ chức.
-7. Chờ Context khởi động và chạy health/smoke test.
-8. Chỉ mở traffic lại khi ứng dụng đạt tiêu chí sẵn sàng.
+1. Put the app into maintenance/drain if fronted by a reverse proxy.
+2. Stop the Context or stop Tomcat per operational procedure.
+3. Record the current version/digest and verify writable data resides outside the app directory.
+4. Deliver the new WAR to a staging path on the same filesystem.
+5. Verify checksum one last time.
+6. Deploy the artifact via the chosen mechanism: Tomcat Manager, startup deploy, or organizational automation.
+7. Wait for the Context to start and run health/smoke tests.
+8. Reopen traffic only after the application meets readiness criteria.
 
-Nếu dừng toàn bộ Tomcat, dùng service manager hoặc script phù hợp. Nếu chỉ stop Context, bảo đảm các request đang chạy và task nền được xử lý theo lifecycle của ứng dụng.
+When stopping all of Tomcat, use the service manager or proper scripts. When stopping only a Context, ensure in-flight requests and background tasks follow application lifecycle handling.
 
-### 5.3. Deploy có kiểm soát khi dùng `autoDeploy`
+### 5.3. Controlled deployment when using `autoDeploy`
 
-Tomcat Host có các thuộc tính như `deployOnStartup`, `autoDeploy` và `unpackWARs`:
+Tomcat `Host` has attributes such as `deployOnStartup`, `autoDeploy`, and `unpackWARs`:
 
-- `deployOnStartup` điều khiển việc triển khai ứng dụng trong `appBase` khi Host khởi động.
-- `autoDeploy` cho phép Host theo dõi thay đổi và triển khai/redeploy ứng dụng khi Tomcat đang chạy.
-- `unpackWARs` điều khiển việc giải nén WAR thành thư mục ứng dụng.
+- `deployOnStartup` governs deploying apps in `appBase` when the Host starts.
+- `autoDeploy` allows the Host to monitor changes and deploy/redeploy apps while Tomcat runs.
+- `unpackWARs` governs unpacking WARs into application directories.
 
-Nếu `autoDeploy=true`, việc chép file vào `appBase` có thể kích hoạt quá trình deploy/redeploy theo cơ chế Host. Không chép một WAR còn đang truyền dở vào tên file cuối cùng mà Tomcat đang theo dõi; có thể tạo trạng thái archive chưa hoàn chỉnh hoặc kích hoạt triển khai sai thời điểm.
+When `autoDeploy=true`, copying files into `appBase` can trigger deploy/redeploy via Host rules. Never copy a WAR mid-transfer directly to its final filename watched by Tomcat; doing so can create incomplete archives or trigger deployments prematurely.
 
-Một phương án là upload vào thư mục staging ngoài `appBase`, xác minh checksum rồi đưa file hoàn chỉnh vào vị trí deploy theo bước cuối có kiểm soát. Nếu tổ chức yêu cầu lịch triển khai rõ ràng, có thể tắt `autoDeploy` và dùng quy trình deploy tường minh. Cần đọc Host Configuration Reference và kiểm thử hành vi của đúng phiên bản Tomcat trước khi chọn cách triển khai.
+One approach is uploading to a staging directory outside `appBase`, verifying checksums, and moving the complete file into the deploy location in a controlled final step. If the organization enforces strict release windows, disable `autoDeploy` and use explicit deployment workflows. Consult the Host Configuration Reference and test behavior on your exact Tomcat version before choosing a method.
 
-### 5.4. Tránh ghi đè WAR khi Context đang sử dụng
+### 5.4. Avoid overwriting a WAR while the Context is active
 
-Không thay bytes của WAR hoặc file trong thư mục ứng dụng khi Context đang xử lý request. Việc thay file tại chỗ có thể tạo ra trạng thái hỗn hợp: class đã được nạp từ bản cũ, resource được đọc từ bản mới, JSP được compile từ thời điểm khác hoặc thư viện không còn nhất quán.
+Never replace WAR bytes or files inside an application directory while the Context is serving requests. In-place file swaps can produce mixed states: classes loaded from the old build, resources read from the new build, JSPs compiled at different times, or mismatched libraries.
 
-Hãy dùng quy trình deploy/redeploy có kiểm soát hoặc triển khai instance mới. Khi thay artifact, đảm bảo Tomcat nhận một bản hoàn chỉnh và chỉ khởi tạo Context sau khi nội dung đã sẵn sàng.
+Use controlled deploy/redeploy workflows or spin up new instances. When replacing artifacts, ensure Tomcat receives a complete package and initializes the Context only once contents are ready.
 
-## 6. Các chiến lược phát hành
+## 6. Release strategies
 
 ### 6.1. Stop-and-start
 
-Stop-and-start dừng ứng dụng/instance, thay artifact rồi khởi động lại. Đây là cách đơn giản, phù hợp hệ thống nhỏ hoặc có maintenance window.
+Stop-and-start stops the application/instance, swaps the artifact, and starts again. This is straightforward and suits small systems or scheduled maintenance windows.
 
-Ưu điểm:
+Advantages:
 
-- Quy trình dễ hiểu và dễ kiểm soát.
-- Chỉ có một phiên bản phục vụ tại một thời điểm.
-- Có thể phục hồi artifact cũ nếu startup mới thất bại.
+- Simple and easy to control.
+- Only one version serves at a time.
+- Easy to restore the old artifact if the new startup fails.
 
-Hạn chế:
+Limitations:
 
-- Có thời gian gián đoạn.
-- Request đang chạy cần drain hoặc có thể bị ngắt.
-- Session trong bộ nhớ có thể mất nếu không có persistence/replication.
+- Involves downtime.
+- In-flight requests must drain or risk interruption.
+- In-memory sessions may be lost without persistence/replication.
 
 ### 6.2. Rolling deployment
 
-Với nhiều Tomcat instance sau load balancer, có thể cập nhật từng instance:
+With multiple Tomcat instances behind a load balancer, update instances sequentially:
 
 ```mermaid
 flowchart TD
     A[Load balancer: Instance A + B + C] --> B[Drain A]
-    B --> C[Deploy artifact mới lên A]
+    B --> C[Deploy new artifact to A]
     C --> D[Health check A]
-    D --> E[Đưa A trở lại pool]
+    D --> E[Return A to pool]
     E --> F[Drain B]
-    F --> G[Deploy và kiểm tra B]
-    G --> H[Đưa B trở lại pool]
+    F --> G[Deploy and verify B]
+    G --> H[Return B to pool]
     H --> I[Drain C]
-    I --> J[Deploy và kiểm tra C]
-    J --> K[Hoàn tất rollout]
+    I --> J[Deploy and verify C]
+    J --> K[Complete rollout]
 ```
 
-Mỗi instance chỉ trở lại load balancer khi health check đạt. Nếu một instance thất bại, dừng rollout và đánh giá rollback trước khi cập nhật instance tiếp theo.
+Each instance rejoins the load balancer only after passing health checks. If an instance fails, halt rollout and evaluate rollback before updating subsequent instances.
 
-Rolling deployment yêu cầu:
+Rolling deployment requires:
 
-- Các instance cũ và mới có thể cùng phục vụ trong giai đoạn chuyển tiếp.
-- Database schema tương thích với cả hai phiên bản trong lúc rollout.
-- Session hoặc request routing được thiết kế phù hợp.
-- Load balancer có cơ chế drain/readiness.
-- Artifact và cấu hình mỗi instance được quản lý độc lập.
+- Old and new instances can serve concurrently during transition.
+- Database schemas remain compatible with both versions during rollout.
+- Session or request routing is properly designed.
+- Load balancers support draining/readiness.
+- Artifacts and configs per instance are managed independently.
 
 ### 6.3. Blue-green deployment
 
-Blue-green dùng hai nhóm môi trường:
+Blue-green uses two environment pools:
 
-- **Blue:** phiên bản hiện đang phục vụ.
-- **Green:** nhóm instance mới đã triển khai artifact mới và được kiểm tra.
+- **Blue:** the version currently serving live traffic.
+- **Green:** the new instance group deployed with the new artifact and tested.
 
-Khi Green sẵn sàng, thay đổi route/load balancer để chuyển traffic sang Green. Nếu phát hiện lỗi, chuyển traffic trở lại Blue trong giới hạn tương thích dữ liệu.
+Once Green is ready, switch the route/load balancer to direct traffic to Green. If issues emerge, shift traffic back to Blue within data compatibility bounds.
 
 ```mermaid
 flowchart LR
     U[Users] --> LB[Load balancer]
-    LB -->|Trước chuyển đổi| B[Blue: version N]
-    LB -.->|Sau chuyển đổi| G[Green: version N+1]
+    LB -->|Before cutover| B[Blue: version N]
+    LB -.->|After cutover| G[Green: version N+1]
     B --> DB[(Shared database)]
     G --> DB
 ```
 
-Blue-green giảm thời gian gián đoạn và tạo đường rollback traffic nhanh. Tuy nhiên, nó cần tài nguyên để chạy hai nhóm instance cùng lúc và yêu cầu database/schema, message format, cache và session tương thích trong giai đoạn song song.
+Blue-green minimizes downtime and offers rapid traffic rollback. However, it requires resources to run two instance groups simultaneously and requires database schemas, message formats, caches, and sessions to stay compatible during parallel operation.
 
 ### 6.4. Canary deployment
 
-Canary triển khai phiên bản mới tới một tỷ lệ traffic hoặc nhóm người dùng nhỏ trước. Theo dõi error rate, latency, saturation, business metric và log. Nếu các chỉ số nằm trong ngưỡng, tăng dần tỷ lệ traffic; nếu không, ngừng rollout và quay lại phiên bản ổn định.
+Canary deploys the new version to a small traffic share or user cohort first. Monitor error rate, latency, saturation, business metrics, and logs. If metrics stay within thresholds, ramp traffic up gradually; otherwise, halt rollout and revert to the stable build.
 
-Canary cần routing có thể phân nhóm ổn định. Không chỉ gửi một vài request ngẫu nhiên nếu session hoặc luồng nghiệp vụ cần giữ người dùng ở cùng một phiên bản.
+Canary requires routing capable of consistent grouping. Do not merely send random individual requests if sessions or user flows need to stay pinned to one version.
 
-### 6.5. So sánh chiến lược
+### 6.5. Strategy comparison
 
-| Chiến lược | Gián đoạn | Tài nguyên cần thêm | Khả năng rollback | Phù hợp |
+| Strategy | Disruption | Extra resources needed | Rollback capability | Suitable for |
 |---|---|---|---|---|
-| Stop-and-start | Có thể có | Thấp | Khôi phục artifact cũ và restart | Một instance, hệ thống nhỏ |
-| Rolling | Thấp nếu còn đủ replica | Vừa | Rollback từng instance hoặc toàn cụm | Cụm nhiều instance |
-| Blue-green | Thấp khi chuyển route tốt | Cao, thường cần hai môi trường | Chuyển route về nhóm cũ | Hệ thống cần release nhanh và rollback traffic |
-| Canary | Thấp, tăng theo tỷ lệ | Vừa đến cao tùy routing | Dừng tăng traffic và chuyển về bản cũ | Hệ thống có telemetry và traffic segmentation |
+| Stop-and-start | Possible downtime | Low | Restore old artifact and restart | Single instance, small systems |
+| Rolling | Low if enough replicas remain | Moderate | Roll back individual instances or cluster | Multi-instance clusters |
+| Blue-green | Low with clean route cutover | High; usually needs two environments | Switch route back to old group | Systems needing fast releases and traffic rollback |
+| Canary | Low, ramps by percentage | Moderate to high depending on routing | Stop ramping and shift back to old build | Systems with telemetry and traffic segmentation |
 
-Không có chiến lược nào tự động bảo đảm không mất dữ liệu. Cần phối hợp session, database migration, message processing và state bên ngoài.
+No strategy automatically guarantees zero data loss. You must coordinate sessions, database migrations, message processing, and external state.
 
-## 7. Parallel deployment theo version của Tomcat
+## 7. Tomcat version-based parallel deployment
 
-### 7.1. Cơ chế versioned Context
+### 7.1. Versioned Context mechanism
 
-Tomcat hỗ trợ parallel deployment cho cùng một Context path bằng cách đặt version suffix trong tên WAR hoặc thư mục ứng dụng theo định dạng:
+Tomcat supports parallel deployment for the same Context path by adding a version suffix to the WAR or directory name in the format:
 
 ```text
 orders##2026-11-28.war
 orders##2026-12-05.war
 ```
 
-Hai artifact cùng ánh xạ tới context path `/orders` nhưng có version khác nhau. Tomcat có thể giữ nhiều phiên bản Context cùng tồn tại để hỗ trợ session đang gắn với phiên bản cũ trong lúc người dùng mới được định tuyến tới phiên bản mới theo quy tắc parallel deployment.
+Both artifacts map to context path `/orders` with different versions. Tomcat can keep multiple Context versions coexisting to serve sessions bound to the older version while routing new users to the newer version per parallel deployment rules.
 
-Tên version là chuỗi định danh; cần tuân thủ quy tắc version ordering của Tomcat. Không dùng tên file có version suffix nếu tổ chức chưa kiểm thử cơ chế định tuyến/session trên đúng phiên bản Tomcat.
+The version name is an identifier string; follow Tomcat's version ordering rules. Do not use version-suffixed filenames unless your team has tested routing/session behavior on your exact Tomcat version.
 
 ### 7.2. Session-aware routing
 
-Parallel deployment có hành vi đặc biệt với session:
+Parallel deployment exhibits specific session behavior:
 
-- Request chưa có session có thể được chuyển tới phiên bản mới nhất.
-- Request có session được tạo bởi một phiên bản có thể tiếp tục được phục vụ bởi phiên bản đó trong thời gian phiên bản còn được triển khai.
-- Phiên bản cũ có thể được gỡ khi không còn session liên quan theo quy tắc và cấu hình của Tomcat.
+- Requests without a session can be routed to the latest version.
+- Requests carrying a session created by a version continue being served by that version while it remains deployed.
+- Older versions can be retired once no associated sessions remain per Tomcat rules and configuration.
 
-Điều này hữu ích khi triển khai ứng dụng có session, nhưng không thay thế hoàn toàn rolling hoặc blue-green. Cần kiểm tra session timeout, session persistence, serialization compatibility và hành vi khi client gửi cookie session cũ.
+This helps when deploying stateful session apps, yet does not fully replace rolling or blue-green deployments. Check session timeouts, session persistence, serialization compatibility, and behavior when clients present stale session cookies.
 
-### 7.3. Ví dụ triển khai hai version
+### 7.3. Example deploying two versions
 
 ```text
 $CATALINA_BASE/webapps/
@@ -429,232 +429,232 @@ $CATALINA_BASE/webapps/
 └── orders##2026-12-05.war
 ```
 
-Tomcat nhận diện cùng context path `/orders` và hai version riêng. Khi triển khai, cần kiểm tra log Host/Context, trạng thái ứng dụng, session routing và thời điểm version cũ được undeploy. Nếu cả hai WAR cùng khai báo cấu hình riêng hoặc dùng cùng external resource, phải bảo đảm chúng tương thích khi chạy song song.
+Tomcat recognizes the shared context path `/orders` and two distinct versions. On deploy, check Host/Context logs, application state, session routing, and when the old version gets undeployed. If both WARs declare configs or use shared external resources, ensure they coexist safely.
 
-### 7.4. Giới hạn cần lưu ý
+### 7.4. Limitations to note
 
-- Không phải mọi ứng dụng đều tương thích khi hai phiên bản cùng chạy trong một JVM.
-- Hai version có thể cùng kết nối database và message broker; schema/message contract phải tương thích.
-- Session object được serialize có thể không tương thích giữa hai version.
-- Static state, cache cục bộ hoặc file dùng chung có thể gây tương tác giữa các version.
-- Version cũ có thể tiếp tục tồn tại lâu nếu session chưa hết hạn.
-- Cần tính tài nguyên CPU, heap, thread và connection pool cho hai phiên bản đồng thời.
+- Not all applications are safe to run two versions inside one JVM.
+- Both versions may connect to the same database and message broker; schemas/contracts must remain compatible.
+- Serialized session objects may be incompatible across versions.
+- Static state, local caches, or shared files can cause cross-version interference.
+- Old versions can linger for a long time if sessions do not expire.
+- Account for CPU, heap, thread, and connection pool budgets for two concurrent builds.
 
-## 8. Database migration và dữ liệu bền vững
+## 8. Database migrations and persistent data
 
-### 8.1. Artifact bất biến không làm database bất biến
+### 8.1. Immutable artifacts do not make databases immutable
 
-Ứng dụng thường cần thay đổi schema database khi phát hành phiên bản mới. Tuy nhiên, rollback artifact không tự động rollback dữ liệu. Nếu phiên bản mới xóa cột hoặc đổi semantics dữ liệu, phiên bản cũ có thể không chạy được sau khi chuyển traffic trở lại.
+Applications often need database schema changes for new releases. However, rolling back an artifact does not automatically roll back data. If the new version dropped a column or altered data semantics, the old version may break once traffic shifts back.
 
-Do đó, database migration phải được thiết kế tương thích với giai đoạn rollout và rollback.
+Therefore, database migrations must be engineered for compatibility across rollout and rollback windows.
 
-### 8.2. Mô hình expand-and-contract
+### 8.2. Expand-and-contract pattern
 
-Một quy trình thường dùng:
+A standard sequence:
 
-1. **Expand:** thêm bảng/cột/index mới nhưng vẫn giữ cấu trúc cũ.
-2. **Deploy compatible app:** phát hành ứng dụng có thể đọc/ghi theo cách tương thích với schema cũ và mới.
-3. **Migrate data:** backfill hoặc chuyển đổi dữ liệu theo batch có kiểm soát.
-4. **Switch behavior:** chuyển ứng dụng sang cấu trúc mới sau khi xác minh.
-5. **Contract:** ở một release sau, khi không còn phiên bản cũ sử dụng schema cũ, mới loại bỏ cột/bảng cũ.
+1. **Expand:** add new tables/columns/indexes while retaining old structures.
+2. **Deploy compatible app:** release code capable of reading/writing compatibly with both old and new schemas.
+3. **Migrate data:** backfill or convert data in controlled batches.
+4. **Switch behavior:** transition the app to the new structures once verified.
+5. **Contract:** in a later release, once no old version uses the old structures, remove old columns/tables.
 
-Không xóa cột hoặc đổi kiểu dữ liệu ngay trong cùng release nếu phiên bản cũ vẫn có thể được khởi động lại khi rollback.
+Never drop columns or alter data types in the same release if an older build might still be started on rollback.
 
-### 8.3. Migration phải có version và audit
+### 8.3. Migrations must be versioned and audited
 
-Dùng công cụ migration như Flyway hoặc Liquibase nếu phù hợp. Migration cần được version hóa, review, chạy theo pipeline có kiểm soát và có bằng chứng trạng thái đã áp dụng.
+Use migration tools such as Flyway or Liquibase where appropriate. Migrations should be versioned, reviewed, executed via controlled pipelines, and leave verifiable applied-state records.
 
-Không để mỗi instance Tomcat tự chạy migration phá hủy hoặc chạy đồng thời không kiểm soát khi khởi động. Nếu migration cần lock hoặc chỉ được chạy một lần, thực hiện qua một job/release step chuyên biệt.
+Never let every Tomcat instance run destructive or uncoordinated migrations concurrently on startup. If migrations need locking or single execution, run them via a dedicated job/release step.
 
-### 8.4. Lưu dữ liệu ngoài thư mục ứng dụng
+### 8.4. Store data outside application directories
 
-Không đặt dữ liệu cần tồn tại qua redeploy trong:
+Do not store data meant to survive redeploy inside:
 
 - `webapps/orders/uploads`.
 - `webapps/orders/exports`.
-- `WEB-INF/classes` hoặc thư mục nằm trong WAR.
-- Thư mục giải nén mà Tomcat có thể xóa khi redeploy.
+- `WEB-INF/classes` or paths inside the WAR.
+- Unpacked directories that Tomcat can delete on redeploy.
 
-Ưu tiên database, object storage hoặc volume dữ liệu riêng. Cần backup, retention, quyền truy cập và quy trình phục hồi độc lập với WAR.
+Prefer databases, object storage, or dedicated data volumes. Backups, retention, access controls, and recovery workflows should be independent of the WAR.
 
-## 9. Session, cache và công việc nền khi rollout
+## 9. Sessions, caches, and background work during rollout
 
-### 9.1. Session
+### 9.1. Sessions
 
-Khi thay Context hoặc Tomcat instance, session trong bộ nhớ có thể mất. Nếu yêu cầu người dùng giữ phiên đăng nhập qua deploy, cân nhắc:
+When replacing a Context or Tomcat instance, in-memory sessions can be lost. If users must stay logged in across deployments, consider:
 
-- Session persistence phù hợp.
-- Session replication hoặc shared session store.
-- Sticky session trong thời gian chuyển đổi.
-- Parallel deployment nếu hành vi session-aware phù hợp.
-- Thiết kế ứng dụng để có thể yêu cầu người dùng đăng nhập lại khi cần.
+- Appropriate session persistence.
+- Session replication or a shared session store.
+- Sticky sessions during transition windows.
+- Parallel deployment if session-aware behavior fits.
+- Designing the app to prompt users to re-authenticate gracefully when needed.
 
-Không serialize session chứa object không tương thích giữa các version. Tránh đưa các service, JDBC Connection, thread hoặc object phụ thuộc classloader vào session.
+Never serialize sessions containing objects incompatible across versions. Avoid putting services, JDBC `Connection`s, threads, or classloader-bound objects into sessions.
 
-### 9.2. Cache
+### 9.2. Caches
 
-Cache cục bộ trong JVM không tự đồng bộ giữa instance hoặc version. Khi rollout, phiên bản cũ và mới có thể đọc/ghi cùng cache bên ngoài. Cần quản lý cache key, schema và invalidation sao cho hai phiên bản không diễn giải dữ liệu khác nhau.
+In-JVM local caches do not synchronize across instances or versions. During rollout, old and new versions may read/write the same external cache. Manage cache keys, schemas, and invalidation so the two versions do not misinterpret cached entries.
 
-Nếu cache key đổi cấu trúc, có thể version hóa key hoặc dùng chiến lược dual-read/dual-write trong giai đoạn chuyển tiếp. Không xóa toàn bộ cache production một cách tùy tiện vì có thể tạo tải đột biến lên database.
+If a cache key's payload changes, version keys or apply dual-read/dual-write during transition. Never flush the entire production cache arbitrarily, as doing so can trigger thundering-herd load spikes on the database.
 
-### 9.3. Message consumer và background jobs
+### 9.3. Message consumers and background jobs
 
-Rolling deployment có thể làm hai version cùng chạy consumer. Cần kiểm tra:
+Rolling deployments can cause two versions to run consumers concurrently. Check:
 
-- Có cơ chế leader/consumer group để tránh xử lý trùng không?
-- Message schema có tương thích giữa hai version không?
-- Shutdown có pause/stop consumer và hoàn tất message đang xử lý không?
-- Handler có idempotent khi message được gửi lại không?
-- Cron job có chạy đồng thời ở nhiều instance không?
+- Are leader election or consumer groups preventing duplicate processing?
+- Are message schemas compatible across both versions?
+- Does shutdown pause/stop consumers and drain in-flight messages?
+- Are handlers idempotent on message redelivery?
+- Can cron jobs fire simultaneously across multiple instances?
 
-Nếu một job chỉ được phép chạy một lần, dùng distributed lock, scheduler cluster hoặc job runner chuyên biệt thay vì dựa vào việc chỉ có một Tomcat instance.
+If a job must execute only once, use distributed locks, clustered schedulers, or dedicated job runners instead of assuming only one Tomcat instance exists.
 
-## 10. Rollback một bản phát hành bất biến
+## 10. Rolling back an immutable release
 
-### 10.1. Rollback ứng dụng
+### 10.1. Application rollback
 
-Rollback ứng dụng là triển khai lại artifact trước đó đã được lưu, cùng cấu hình runtime tương thích. Không khôi phục bằng cách chép một số file cũ vào thư mục hiện tại.
+Application rollback means redeploying the stored previous artifact together with its compatible runtime configuration. Never attempt recovery by copying a handful of old files into a running directory.
 
-Một quy trình rollback:
+A rollback workflow:
 
-1. Dừng rollout và xác định phạm vi instance bị ảnh hưởng.
-2. Drain instance lỗi hoặc chuyển traffic khỏi nhóm lỗi.
-3. Lấy artifact cũ theo version/digest đã ghi nhận.
-4. Khôi phục cấu hình runtime tương ứng nếu cấu hình cũng thay đổi.
-5. Triển khai artifact cũ bằng quy trình đầy đủ.
-6. Chạy health check, smoke test và kiểm tra metric.
-7. Chỉ mở traffic khi phiên bản cũ hoạt động ổn định.
-8. Ghi nhận nguyên nhân, thời điểm, artifact và kết quả rollback.
+1. Halt the rollout and scope affected instances.
+2. Drain faulty instances or shift traffic away from the failing pool.
+3. Retrieve the prior artifact by its recorded version/digest.
+4. Restore matching runtime configuration if config changed too.
+5. Deploy the old artifact via the complete workflow.
+6. Run health checks, smoke tests, and inspect metrics.
+7. Reopen traffic only once the old version stabilizes.
+8. Record root cause, timestamps, artifacts, and rollback outcome.
 
-### 10.2. Rollback không nhất thiết đảo ngược database
+### 10.2. Rollback does not necessarily revert the database
 
-Nếu database migration theo expand-and-contract, thường có thể rollback artifact mà không rollback schema ngay. Điều này an toàn hơn việc cố đảo ngược migration có thể đã làm mất dữ liệu.
+When database migrations follow expand-and-contract, you can usually roll back the artifact without immediately rolling back the schema. This is safer than reversing migrations that might destroy newly written data.
 
-Nếu migration có thay đổi phá hủy hoặc chuyển đổi dữ liệu không thể đảo ngược, cần có backup/restore và quyết định riêng. Không tuyên bố rollback thành công chỉ vì WAR cũ đã khởi động; phải kiểm tra dữ liệu và các luồng nghiệp vụ quan trọng.
+If a migration introduced destructive or irreversible data changes, rely on backups/restores and explicit operational decisions. Never declare rollback successful solely because the old WAR started; verify data integrity and critical business flows.
 
-### 10.3. Giữ lại artifact và cấu hình release
+### 10.3. Retaining release artifacts and configurations
 
-Mỗi release nên lưu:
+Each release should record:
 
-- WAR hoặc image digest chính xác.
-- Source commit và build ID.
-- Checksum/chữ ký/SBOM nếu có.
-- Cấu hình runtime hoặc version của config bundle.
-- Database migration đã áp dụng.
-- Thời gian deploy và danh sách instance.
-- Kết quả health/smoke test.
-- Người hoặc pipeline thực hiện.
-- Artifact trước đó dùng cho rollback.
+- Exact WAR or image digest.
+- Source commit and build ID.
+- Checksums/signatures/SBOM if available.
+- Runtime configuration or config bundle version.
+- Applied database migrations.
+- Deploy timestamp and instance list.
+- Health/smoke test results.
+- Operator or pipeline identity.
+- Previous artifact designated for rollback.
 
-Không lưu secret thật trong release manifest; chỉ lưu tên secret reference hoặc version của secret store nếu phù hợp.
+Never store plaintext secrets inside release manifests; record only secret reference names or secret store versions where applicable.
 
-## 11. Bảo mật và quyền filesystem
+## 11. Security and filesystem permissions
 
-### 11.1. Tài khoản Tomcat không nên có quyền sửa artifact
+### 11.1. Tomcat account should not have permission to edit artifacts
 
-Nếu mô hình triển khai cho phép, dùng tài khoản deploy để ghi artifact vào thư mục release, sau đó đặt quyền đọc cho tài khoản chạy Tomcat. Tài khoản Tomcat chỉ cần đọc nội dung ứng dụng và ghi vào các thư mục runtime được chỉ định như `logs`, `temp`, `work` và volume dữ liệu.
+Where the deployment model permits, use a deploy account to write artifacts into release directories, then grant read-only access to the Tomcat runtime account. The Tomcat account only needs to read application content and write to designated runtime directories such as `logs`, `temp`, `work`, and data volumes.
 
-Không cấp quyền ghi rộng trên toàn bộ `CATALINA_BASE` nếu không cần. Đặc biệt, tránh để ứng dụng web ghi vào `webapps` hoặc thư mục chứa WAR.
+Do not grant broad write access across all of `CATALINA_BASE` unnecessarily. In particular, prevent web applications from writing into `webapps` or WAR storage directories.
 
-### 11.2. Quyền tối thiểu cho từng thư mục
+### 11.2. Least privilege per directory
 
-Ví dụ phân chia quyền:
+Example permission split:
 
-| Thư mục | Quyền của deploy user | Quyền của Tomcat user |
+| Directory | Deploy user permission | Tomcat user permission |
 |---|---|---|
-| WAR/release artifact | Ghi khi phát hành | Đọc |
-| `conf` | Quản lý theo quy trình cấu hình | Đọc |
-| `logs` | Đọc/thu thập theo quyền | Ghi |
-| `temp`, `work` | Không cần ghi thường xuyên | Ghi |
-| Upload/data volume | Theo chính sách dữ liệu | Ghi đúng thư mục ứng dụng cần |
-| Secret mount | Quản lý bởi secret platform | Chỉ đọc nếu workload cần |
+| WAR/release artifact | Write during release | Read |
+| `conf` | Managed via config workflow | Read |
+| `logs` | Read/collect per policy | Write |
+| `temp`, `work` | Routine write not needed | Write |
+| Upload/data volume | Per data policy | Write only to app-required dirs |
+| Secret mount | Managed by secret platform | Read-only if workload requires |
 
-Đây là mô hình tham khảo; quyền chính xác tùy hệ điều hành, service account và công cụ triển khai. Không dùng `chmod 777` hoặc cấp quyền ghi cho mọi người dùng để khắc phục lỗi permission.
+This is a reference model; exact permissions depend on OS, service account, and deployment tooling. Never use `chmod 777` or grant world-writable access to bypass permission errors.
 
-### 11.3. Không dùng Tomcat Manager như một API công khai
+### 11.3. Do not expose Tomcat Manager as a public API
 
-Tomcat Manager có thể triển khai, reload và undeploy ứng dụng. Nếu dùng Manager trong pipeline:
+Tomcat Manager can deploy, reload, and undeploy applications. If using Manager in pipelines:
 
-- Chỉ bật ứng dụng Manager khi thật sự cần.
-- Hạn chế truy cập bằng network policy/IP allowlist.
-- Dùng tài khoản riêng, role tối thiểu và secret được quản lý an toàn.
-- Không đưa credential Manager vào source code hoặc script công khai.
-- Ghi audit log cho hoạt động deploy/undeploy.
-- Tắt endpoint quản trị không cần thiết trên production.
+- Enable the Manager app only when genuinely needed.
+- Restrict access via network policy/IP allowlists.
+- Use dedicated accounts, least-privilege roles, and securely managed secrets.
+- Never place Manager credentials in source code or public scripts.
+- Write audit logs for deploy/undeploy actions.
+- Disable unnecessary management endpoints in production.
 
-Không expose Manager qua Internet chỉ để pipeline có thể upload WAR. Có thể chạy deployment agent hoặc pipeline runner trong mạng quản trị riêng.
+Never expose Manager to the Internet just so pipelines can upload WARs. Run deployment agents or pipeline runners inside an isolated management network instead.
 
-## 12. Kiểm tra tính bất biến sau triển khai
+## 12. Verifying immutability after deployment
 
-### 12.1. Xác minh version và checksum
+### 12.1. Verifying version and checksum
 
-Sau deploy, ghi nhận:
+Post-deploy, record:
 
-- Version ứng dụng từ build metadata hoặc endpoint version nội bộ.
-- SHA-256 của WAR được triển khai.
-- Tomcat version và Java runtime.
+- Application version from build metadata or an internal version endpoint.
+- SHA-256 of the deployed WAR.
+- Tomcat version and Java runtime.
 - Instance/Host/Context path.
-- Config bundle version hoặc config revision.
+- Config bundle version or config revision.
 
-Nếu Tomcat giải nén WAR, checksum của thư mục không giống checksum WAR vì cách lưu trữ khác nhau. Vì vậy, lưu checksum artifact gốc trong deployment record và xác minh WAR nguồn trước khi triển khai. Nếu cần kiểm tra thư mục giải nén, dùng manifest/file hash được tạo từ pipeline và so sánh theo quy trình phù hợp.
+When Tomcat unpacks a WAR, the directory checksum will not match the WAR checksum because storage layouts differ. Therefore, record the original artifact checksum in deployment records and verify the source WAR before deploying. To verify unpacked directories, use pipeline-generated file hash manifests and compare accordingly.
 
-### 12.2. Kiểm tra file system
+### 12.2. Inspecting the filesystem
 
-Sau triển khai:
+Post-deploy:
 
-- Xác nhận WAR đúng version và không bị thay đổi.
-- Kiểm tra thư mục ứng dụng không có file lạ được sửa trực tiếp.
-- Xác nhận tài khoản Tomcat không có quyền ghi vào artifact nếu kiến trúc cho phép.
-- Kiểm tra log/temp/work và data volume ở đúng vị trí.
-- Kiểm tra secret không xuất hiện trong WAR, image, log hoặc release manifest.
+- Confirm the WAR matches the expected version and has not been altered.
+- Check the application directory for unexpected manually edited files.
+- Confirm the Tomcat account lacks write permission to artifacts where architecture allows.
+- Verify `logs`/`temp`/`work` and data volumes are in their designated locations.
+- Confirm no secrets appear inside WARs, images, logs, or release manifests.
 
-### 12.3. Health check và smoke test
+### 12.3. Health checks and smoke tests
 
-Health check nên phân biệt:
+Health checks should distinguish:
 
-- **Liveness:** tiến trình/ứng dụng còn sống và có thể tiếp tục hoạt động.
-- **Readiness:** ứng dụng đã sẵn sàng nhận traffic, dependency cần thiết đã hoạt động.
-- **Startup:** ứng dụng đã hoàn thành khởi tạo ban đầu.
+- **Liveness:** the process/app is alive and able to continue running.
+- **Readiness:** the app is ready for traffic and required dependencies work.
+- **Startup:** the app finished initial bootstrap.
 
-Không để liveness thất bại chỉ vì database tạm thời chậm nếu việc restart liên tục làm sự cố nặng hơn. Readiness có thể phản ánh dependency thiết yếu, nhưng cần tránh biến health endpoint thành một truy vấn nặng tới mọi hệ thống phụ thuộc.
+Do not fail liveness merely because a database is briefly slow if continuous restarts worsen the outage. Readiness can reflect essential dependencies, but avoid turning health endpoints into heavy queries across every downstream system.
 
-Smoke test nên kiểm tra các luồng quan trọng như đăng nhập, đọc dữ liệu, tạo giao dịch thử nghiệm an toàn, upload/download và kết nối dependency. Không chỉ kiểm tra HTTP 200 ở trang chủ.
+Smoke tests should verify critical flows such as login, data reads, safe test transactions, upload/download, and dependency connections—not merely HTTP 200 on the home page.
 
-### 12.4. Theo dõi sau rollout
+### 12.4. Post-rollout monitoring
 
-Theo dõi ít nhất:
+Monitor at minimum:
 
-- HTTP 4xx/5xx và exception rate.
+- HTTP 4xx/5xx and exception rates.
 - Latency p50/p95/p99.
-- Thread pool và connection pool saturation.
-- Heap, GC, CPU và số thread.
-- Database latency và lỗi downstream.
-- Queue lag, consumer errors và retry.
-- Business metric như tỷ lệ tạo đơn thành công.
+- Thread pool and connection pool saturation.
+- Heap, GC, CPU, and thread count.
+- Database latency and downstream errors.
+- Queue lag, consumer errors, and retries.
+- Business metrics such as order creation success rate.
 
-So sánh với baseline trước deploy. Nếu vượt ngưỡng, dừng rollout hoặc rollback theo tiêu chí đã định trước.
+Compare against pre-deploy baselines. If thresholds are breached, halt rollout or roll back according to predefined criteria.
 
-## 13. Ví dụ quy trình release từ CI tới Tomcat
+## 13. Example release workflow from CI to Tomcat
 
-Giả sử ứng dụng `orders` phát hành `2.8.5`.
+Suppose the `orders` application is releasing `2.8.5`.
 
-**Bước 1 — Build.** CI checkout commit đã xác định, dùng JDK/build tool và dependency đã khóa, tạo `orders-2.8.5.war`.
+**Step 1 — Build.** CI checks out an identified commit, uses pinned JDK/build tools and locked dependencies, and builds `orders-2.8.5.war`.
 
-**Bước 2 — Kiểm thử.** Chạy unit test, integration test, kiểm tra dependency, scan bảo mật và smoke test trong môi trường thử nghiệm.
+**Step 2 — Test.** Run unit tests, integration tests, dependency checks, security scans, and smoke tests in a test environment.
 
-**Bước 3 — Publish.** Tính SHA-256, lưu WAR và metadata vào artifact repository. Đánh dấu version không được ghi đè.
+**Step 3 — Publish.** Compute SHA-256 and publish the WAR and metadata to the artifact repository. Mark the version immutable against overwrites.
 
-**Bước 4 — Staging.** Pipeline tải artifact theo version/digest, cấp cấu hình và secret staging, triển khai lên Tomcat staging và chạy acceptance test.
+**Step 4 — Staging.** Pipeline fetches the artifact by version/digest, supplies staging config and secrets, deploys to staging Tomcat, and runs acceptance tests.
 
-**Bước 5 — Phê duyệt release.** Xác nhận database migration tương thích, kế hoạch rollout, health check, rollback artifact và cửa sổ triển khai.
+**Step 5 — Release approval.** Confirm compatible database migrations, rollout plan, health checks, rollback artifact, and release window.
 
-**Bước 6 — Production.** Pipeline tải đúng WAR đã dùng ở staging, xác minh checksum, drain từng instance và deploy theo rolling hoặc blue-green.
+**Step 6 — Production.** Pipeline fetches the exact WAR used in staging, verifies its checksum, drains each instance, and deploys via rolling or blue-green.
 
-**Bước 7 — Verify.** Kiểm tra version endpoint, Context readiness, access log, error rate, latency và business metric.
+**Step 7 — Verify.** Check version endpoint, Context readiness, access logs, error rates, latency, and business metrics.
 
-**Bước 8 — Complete.** Ghi release record gồm digest, config revision, migration, instance và kết quả. Giữ artifact `2.8.4` để rollback nếu cần.
+**Step 8 — Complete.** Write release records containing digest, config revision, migrations, instances, and outcome. Retain artifact `2.8.4` for rollback if needed.
 
-### 13.1. Ví dụ lệnh kiểm tra artifact
+### 13.1. Example artifact verification commands
 
 Linux:
 
@@ -669,9 +669,9 @@ Windows PowerShell:
 Get-FileHash .\orders-2.8.5.war -Algorithm SHA256
 ```
 
-`unzip -t` chỉ kiểm tra cấu trúc archive, không xác minh ứng dụng chạy đúng. Cần triển khai vào môi trường thử nghiệm và chạy test thực tế.
+`unzip -t` only verifies archive structure, not that the app runs properly. Deploy to a test environment and execute real tests.
 
-### 13.2. Ví dụ release manifest
+### 13.2. Example release manifest
 
 ```yaml
 application: orders
@@ -688,72 +688,72 @@ database_migrations:
 previous_release: "2.8.4"
 ```
 
-Manifest này chỉ lưu định danh và tham chiếu cấu hình; không lưu mật khẩu, token hoặc private key. Có thể bổ sung thông tin deploy time, instance và kết quả smoke test trong hệ thống release management.
+This manifest stores only identifiers and configuration references; it never stores passwords, tokens, or private keys. Deployment timestamps, instances, and smoke test results can be added in the release management system.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Sửa file trong `webapps/orders` | Runtime khác WAR đã phát hành | Build WAR mới và triển khai lại |
-| Chép WAR khi file còn đang upload vào `appBase` | Tomcat có thể thấy archive chưa hoàn chỉnh | Upload vào staging ngoài `appBase`, xác minh rồi triển khai |
-| Ghi đè artifact cùng version | Không biết môi trường nào chạy bytes nào | Version mới cho mọi nội dung mới, không overwrite release đã publish |
-| Build lại riêng cho production | WAR khác artifact đã kiểm thử | Promote đúng artifact/digest từ staging |
-| Đóng URL/password production vào WAR | Rò rỉ secret và mất khả năng promote cùng artifact | Externalize config và secret |
-| Ghi upload vào thư mục ứng dụng | Dữ liệu có thể mất khi redeploy | Dùng volume, database hoặc object storage |
-| Copy toàn bộ `conf` cũ sang instance mới | Mang theo cấu hình lỗi thời | Dùng stock config phiên bản đích và chuyển delta có chọn lọc |
-| Không drain traffic trước deploy | Request bị ngắt hoặc nhận lỗi | Dùng readiness và load balancer drain |
-| Rollback WAR nhưng schema đã phá tương thích | Phiên bản cũ không chạy với database mới | Dùng expand-and-contract và kiểm tra tương thích |
-| Dùng Manager mở ra Internet | Tăng nguy cơ bị chiếm quyền deploy | Hạn chế mạng, tài khoản và role tối thiểu |
-| Chỉ kiểm tra HTTP 200 | Dependency hoặc nghiệp vụ vẫn lỗi | Smoke test luồng thực tế và business metric |
-| Cho Tomcat user ghi toàn bộ `webapps` | Ứng dụng có thể tự sửa artifact | Tách deploy identity và runtime identity, giới hạn quyền |
+| Editing files in `webapps/orders` | Runtime diverges from released WAR | Build a new WAR and redeploy |
+| Copying WAR while still uploading into `appBase` | Tomcat may see an incomplete archive | Upload to staging outside `appBase`, verify, then deploy |
+| Overwriting artifact under same version | Unknown which bytes each environment runs | Issue a new version for any new content; never overwrite published releases |
+| Rebuilding separately for production | WAR differs from tested artifact | Promote exact artifact/digest from staging |
+| Baking production URLs/passwords into WAR | Secret leakage and inability to promote same artifact | Externalize configs and secrets |
+| Writing uploads into app directory | Data lost on redeploy | Use volumes, databases, or object storage |
+| Copying entire old `conf` to new instance | Carries over obsolete settings | Start from target version stock config and port selective deltas |
+| Not draining traffic before deploy | Requests interrupted or fail | Use readiness and load balancer draining |
+| Rolling back WAR after breaking schema change | Old build fails against new database | Use expand-and-contract and verify compatibility |
+| Exposing Manager to the Internet | High risk of unauthorized deployment | Restrict networks, accounts, and least-privilege roles |
+| Checking only HTTP 200 | Dependencies or business flows still broken | Smoke test real flows and business metrics |
+| Letting Tomcat user write all of `webapps` | App can alter its own artifacts | Separate deploy and runtime identities; restrict permissions |
 
-## 15. Checklist triển khai bất biến
+## 15. Immutable deployment checklist
 
-### Trước release
+### Before release
 
-- [ ] WAR được build từ commit xác định và dependency được khóa.
-- [ ] Unit/integration/security test đã chạy.
-- [ ] Artifact có version và checksum; repository không cho overwrite.
-- [ ] Artifact trước đó vẫn còn để rollback.
-- [ ] Cấu hình runtime và secret đã externalize.
-- [ ] Dữ liệu ghi được nằm ngoài WAR/thư mục ứng dụng.
-- [ ] Database migration tương thích với rollout và rollback.
-- [ ] Health check, smoke test và tiêu chí dừng rollout đã xác định.
+- [ ] WAR built from an identified commit with locked dependencies.
+- [ ] Unit/integration/security tests passed.
+- [ ] Artifact is versioned and checksummed; repository blocks overwrites.
+- [ ] Previous artifact remains available for rollback.
+- [ ] Runtime configs and secrets are externalized.
+- [ ] Writable data lives outside the WAR/app directory.
+- [ ] Database migrations are compatible with rollout and rollback.
+- [ ] Health checks, smoke tests, and rollout halt criteria are defined.
 
-### Khi triển khai
+### During deployment
 
-- [ ] Tải đúng artifact theo version/digest.
-- [ ] Xác minh checksum trước deploy.
-- [ ] Không sửa WAR hoặc thư mục giải nén đang chạy.
-- [ ] Kiểm soát `autoDeploy`/`deployOnStartup` theo kế hoạch.
-- [ ] Drain traffic trước khi dừng instance.
-- [ ] Triển khai theo stop-start, rolling, blue-green, canary hoặc parallel deployment đã chọn.
-- [ ] Chỉ đưa instance trở lại traffic sau readiness và smoke test.
+- [ ] Fetch the exact artifact by version/digest.
+- [ ] Verify checksum prior to deploy.
+- [ ] Never edit running WAR or unpacked directory.
+- [ ] Control `autoDeploy`/`deployOnStartup` per plan.
+- [ ] Drain traffic before stopping instances.
+- [ ] Deploy via chosen stop-start, rolling, blue-green, canary, or parallel deployment.
+- [ ] Return instances to traffic only after readiness and smoke tests.
 
-### Sau triển khai
+### After deployment
 
-- [ ] Version/digest thực tế được ghi nhận.
-- [ ] Log, metric và business flow đạt ngưỡng.
-- [ ] Không có file artifact bị chỉnh sửa tại runtime.
-- [ ] Không có secret trong artifact/log/manifest.
-- [ ] Thread, connection pool, session và background job ổn định.
-- [ ] Release record có config revision và migration đã áp dụng.
-- [ ] Artifact cũ và phương án rollback vẫn sẵn sàng.
+- [ ] Actual version/digest recorded.
+- [ ] Logs, metrics, and business flows within thresholds.
+- [ ] No artifact files edited at runtime.
+- [ ] No secrets in artifacts/logs/manifests.
+- [ ] Threads, connection pools, sessions, and background jobs stable.
+- [ ] Release record includes config revision and applied migrations.
+- [ ] Old artifact and rollback plan remain ready.
 
-## 16. Những điểm cần nhớ
+## 16. Key takeaways
 
-- Immutable deployment nghĩa là mỗi release là một artifact đã định danh; muốn thay đổi ứng dụng thì tạo artifact mới.
-- WAR và thư mục Tomcat giải nén từ WAR đều là nội dung phát hành; không chỉnh sửa trực tiếp khi ứng dụng đang chạy.
-- `CATALINA_HOME` chứa Tomcat distribution; `CATALINA_BASE` chứa cấu hình và dữ liệu instance; Host `appBase` chứa ứng dụng triển khai.
-- Externalize cấu hình theo môi trường, secret, log, file upload, dữ liệu và file tạm.
-- Build một lần, kiểm thử rồi promote cùng artifact qua staging và production; không build lại hoặc ghi đè version đã phát hành.
-- Kiểm soát `autoDeploy`, `deployOnStartup` và `unpackWARs`; không để Tomcat nhận một WAR đang được chép dở.
-- Rolling, blue-green, canary và parallel deployment có yêu cầu khác nhau về traffic, session và database compatibility.
-- Dùng expand-and-contract cho database để phiên bản cũ và mới có thể cùng hoạt động trong giai đoạn rollout.
-- Rollback bằng artifact cũ đã lưu và cấu hình tương thích; không sửa vài file để cố phục hồi trạng thái cũ.
-- Xác minh digest, readiness, smoke test, metric và business flow sau mỗi lần triển khai.
+- Immutable deployment means each release is a distinct identified artifact; changing the application means producing a new artifact.
+- Both the WAR and Tomcat's unpacked copy of the WAR are release contents; never edit them directly while running.
+- `CATALINA_HOME` holds the Tomcat distribution; `CATALINA_BASE` holds instance config and data; Host `appBase` holds deployed apps.
+- Externalize environment-specific configuration, secrets, logs, uploads, data, and temporary files.
+- Build once, test, and promote the exact same artifact through staging and production; never rebuild or overwrite published versions.
+- Control `autoDeploy`, `deployOnStartup`, and `unpackWARs`; never let Tomcat ingest a half-copied WAR.
+- Rolling, blue-green, canary, and parallel deployments have distinct requirements for traffic, sessions, and database compatibility.
+- Use expand-and-contract for databases so old and new versions can coexist during rollouts.
+- Roll back using stored old artifacts and compatible configs; never patch a few files to try restoring an old state.
+- Verify digests, readiness, smoke tests, metrics, and business flows after every deployment.
 
-## Tài liệu tham chiếu chính thức
+## Official references
 
 - [Apache Tomcat 11 — Deployment How-To](https://tomcat.apache.org/tomcat-11.0-doc/deployer-howto.html)
 - [Apache Tomcat 11 — Host Configuration Reference](https://tomcat.apache.org/tomcat-11.0-doc/config/host.html)

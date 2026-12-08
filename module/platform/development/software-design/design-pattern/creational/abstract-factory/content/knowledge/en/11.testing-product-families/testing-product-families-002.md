@@ -1,20 +1,20 @@
-# Viết unit test bằng JUnit cho từng ConcreteFactory và hợp đồng trả về
+# Writing JUnit Unit Tests for Each ConcreteFactory and Its Return Contract
 
-Trong mẫu thiết kế **Abstract Factory**, mỗi `ConcreteFactory` chịu trách nhiệm tạo **một họ sản phẩm có liên quan**. Kiểm thử từng factory không dừng ở việc xác nhận phương thức tạo có được gọi: cần chứng minh factory trả về sản phẩm **hợp lệ, thuộc đúng họ và sử dụng được qua các interface mà khách hàng phụ thuộc**.
+In the **Abstract Factory** design pattern, each `ConcreteFactory` is responsible for creating **a family of related products**. Testing each factory does not stop at verifying that a creation method was called: you must prove that the factory returns **valid products that belong to the right family and are usable through the interfaces the client depends on**.
 
-Bài thuộc phần **Kiểm thử** của module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY`, với mục tiêu **học về Abstract Factory trong design pattern**. Ta sẽ xây dựng một ví dụ Java nhỏ, viết unit test bằng **JUnit Jupiter (JUnit 5)** cho từng `ConcreteFactory`, tái sử dụng các phép kiểm tra hợp đồng và phân biệt những bảo đảm thực sự cần kiểm tra với các chi tiết triển khai không nên ràng buộc cứng.
+This lesson belongs to the **Testing** section of module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY`, with the goal of **learning about Abstract Factory in design patterns**. We will build a small Java example, write unit tests with **JUnit Jupiter (JUnit 5)** for each `ConcreteFactory`, reuse contract checks, and distinguish guarantees that genuinely need testing from implementation details that should not be tightly coupled.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định **hợp đồng trả về** của `AbstractFactory` và từng phương thức tạo sản phẩm.
-- Viết test xác minh giá trị trả về khác `null`, đúng loại sản phẩm và đúng biến thể.
-- Phát hiện lỗi một factory vô tình trộn sản phẩm từ các họ khác nhau.
-- Tổ chức bộ kiểm thử dùng chung để mọi `ConcreteFactory` đều chịu cùng bộ tiêu chí.
-- Quyết định khi nào cần kiểm tra lớp cụ thể, hành vi, vòng đời hoặc ngoại lệ.
+- Define the **return contract** of an `AbstractFactory` and each product-creation method.
+- Write tests verifying that return values are non-`null`, of the right product type, and of the right variant.
+- Catch bugs where a factory accidentally mixes products from different families.
+- Organize a shared test suite so every `ConcreteFactory` is held to the same criteria.
+- Decide when to test concrete classes, behavior, lifecycle, or exceptions.
 
-## 1. Xác định chính xác thứ cần kiểm thử
+## 1. Identify Exactly What Needs to Be Tested
 
-Ví dụ ứng dụng có hai giao diện: `LIGHT` và `DARK`. Mỗi giao diện cần một `Button` và một `Dialog`. Một `UiFactory` đóng vai trò Abstract Factory; `LightUiFactory` và `DarkUiFactory` là hai Concrete Factory.
+For example, an application has two themes: `LIGHT` and `DARK`. Each theme requires a `Button` and a `Dialog`. A `UiFactory` acts as the Abstract Factory; `LightUiFactory` and `DarkUiFactory` are the two Concrete Factories.
 
 ~~~mermaid
 classDiagram
@@ -41,23 +41,23 @@ classDiagram
     UiFactory ..> Dialog : creates
 ~~~
 
-Từ sơ đồ, hãy chuyển yêu cầu thiết kế thành **hợp đồng có thể kiểm chứng**:
+From the diagram, translate the design requirements into a **verifiable contract**:
 
-| Hợp đồng | Cần xác minh | Lỗi điển hình |
+| Contract | What to Verify | Typical Bug |
 | --- | --- | --- |
-| `createButton()` trả về `Button` hợp lệ | Kết quả khác `null`, sử dụng được qua interface `Button` | Factory trả `null` |
-| `createDialog()` trả về `Dialog` hợp lệ | Kết quả khác `null`, sử dụng được qua interface `Dialog` | Factory chưa xây dựng xong một sản phẩm |
-| Factory tạo **đúng họ** | Với `LightUiFactory`, cả hai sản phẩm có `theme() == LIGHT`; tương tự `DARK` | `DarkUiFactory` trả về `LightDialog` |
-| Các sản phẩm **nhất quán** | `button.theme() == dialog.theme()` | Hai sản phẩm không tương thích về giao diện |
-| Sản phẩm vận hành theo API chung | Gọi `render()` thành công và có đầu ra hợp lệ theo quy ước ví dụ | Đối tượng được tạo nhưng không dùng được |
+| `createButton()` returns a valid `Button` | Result is non-`null` and usable via the `Button` interface | Factory returns `null` |
+| `createDialog()` returns a valid `Dialog` | Result is non-`null` and usable via the `Dialog` interface | Factory has not finished implementing one product |
+| Factory creates the **right family** | For `LightUiFactory`, both products have `theme() == LIGHT`; similarly `DARK` | `DarkUiFactory` returns `LightDialog` |
+| Products are **consistent** | `button.theme() == dialog.theme()` | Two products are incompatible in theme |
+| Products operate via the common API | Calling `render()` succeeds and returns valid output per the example convention | Object is created but unusable |
 
-Ở đây, `theme()` là **một phần của hợp đồng công khai trong ví dụ** để quan sát họ sản phẩm. Trong hệ thống thực, có thể kiểm tra họ sản phẩm bằng thuộc tính có sẵn, hành vi mà người dùng nhìn thấy, cấu hình được công bố hoặc bằng kiểm thử tích hợp. Không cần bổ sung một getter chỉ phục vụ test nếu API vốn không đòi hỏi nó.
+Here, `theme()` is **part of the example's public contract** so that product family can be observed. In a real system, product family can be checked through existing attributes, user-visible behavior, exposed configuration, or integration tests. There is no need to add a getter solely for testing if the API does not require it.
 
-Chú ý: các interface đã quy định kiểu trả về của phương thức tại thời điểm biên dịch; unit test nhằm xác minh **kết quả runtime** và những bất biến mà hệ thống kiểu Java chưa bảo đảm, đặc biệt là khác `null` và cùng họ.
+Note: interfaces already enforce method return types at compile time; unit tests verify **runtime results** and invariants that Java's type system does not guarantee, especially non-`null` and same-family constraints.
 
-## 2. Mã Java để làm đối tượng kiểm thử
+## 2. Java Code as the Subject Under Test
 
-Để ví dụ có thể theo dõi độc lập, phần dưới sử dụng một file `src/main/java/example/abstractfactory/UiModel.java`. Tất cả các kiểu đều là *package-private* để có thể đặt cùng một file Java; trong dự án thật có thể tách interface và lớp triển khai thành những file riêng.
+To keep the example self-contained, the code below uses a single file `src/main/java/example/abstractfactory/UiModel.java`. All types are *package-private* so they can reside in the same Java file; in a real project, interfaces and implementation classes can be split into separate files.
 
 ~~~java
 package example.abstractfactory;
@@ -154,13 +154,13 @@ final class DarkUiFactory implements UiFactory {
 }
 ~~~
 
-Điểm thiết kế cần nhớ: `UiFactory` chỉ hứa cung cấp `Button` và `Dialog`; **mỗi concrete factory** quyết định bộ implementation tương ứng. Vì vậy test vừa cần xác minh hợp đồng chung của `UiFactory`, vừa cần xác minh factory cụ thể được nối với đúng họ sản phẩm.
+Design point to remember: `UiFactory` only promises to provide `Button` and `Dialog`; **each concrete factory** decides the corresponding set of implementations. Therefore, tests need to verify both the common contract of `UiFactory` and that a specific factory is wired to the right product family.
 
-Trong ví dụ, `render()` trả về chuỗi để minh họa một hành vi có thể quan sát mà không cần thư viện giao diện. Các ứng dụng Android, Swing, JavaFX hoặc ứng dụng web server-side sẽ có cách quan sát hành vi khác.
+In the example, `render()` returns a string to illustrate observable behavior without needing a UI library. Android, Swing, JavaFX, or server-side web applications will observe behavior differently.
 
-## 3. Viết test trực tiếp cho `LightUiFactory`
+## 3. Writing Direct Tests for `LightUiFactory`
 
-JUnit Jupiter dùng annotation `@Test` để nhận diện phương thức kiểm thử và cung cấp các assertion như `assertNotNull`, `assertEquals`, `assertInstanceOf`. Ví dụ sau đặt tại `src/test/java/example/abstractfactory/LightUiFactoryTest.java`, cùng package với mã sản phẩm:
+JUnit Jupiter uses the `@Test` annotation to identify test methods and provides assertions such as `assertNotNull`, `assertEquals`, and `assertInstanceOf`. The following example is placed at `src/test/java/example/abstractfactory/LightUiFactoryTest.java`, in the same package as the production code:
 
 ~~~java
 package example.abstractfactory;
@@ -212,15 +212,15 @@ class LightUiFactoryTest {
 }
 ~~~
 
-Ba test giải quyết ba câu hỏi khác nhau:
+The three tests answer three different questions:
 
-1. **Factory có trả về một bộ sản phẩm đầy đủ, cùng họ không?** Kiểm tra `null` trước khi gọi `theme()` để khi có lỗi, thông báo dễ hiểu và không biến việc thiếu sản phẩm thành `NullPointerException` khó đọc.
-2. **Factory cụ thể này có trả về đúng các lớp đã định không?** `assertInstanceOf` phát hiện trường hợp ánh xạ sai `LightButton` hoặc `LightDialog`. Chỉ giữ phép kiểm tra này khi mapping tới lớp cụ thể thực sự là yêu cầu được bảo đảm.
-3. **Sản phẩm có sử dụng được qua abstraction không?** `assertDoesNotThrow` và kiểm tra chuỗi không rỗng chứng minh luồng gọi cơ bản hoạt động. Trong sản phẩm thật, cần kiểm chứng hành vi có ý nghĩa hơn nếu `render()` có quy ước chặt chẽ.
+1. **Does the factory return a complete, same-family set of products?** Check for `null` before calling `theme()` so that when something fails, the message is clear rather than turning a missing product into a hard-to-read `NullPointerException`.
+2. **Does this specific factory return the designated classes?** `assertInstanceOf` catches incorrect mappings of `LightButton` or `LightDialog`. Only keep this check when mapping to specific concrete classes is actually a guaranteed requirement.
+3. **Are the products usable through their abstractions?** `assertDoesNotThrow` and checking for non-empty strings prove the basic call flow works. In real production code, verify more meaningful behavior if `render()` has a strict specification.
 
-`assertAll` gom các assertion cùng nhóm để báo nhiều sai lệch trong một lần chạy. Tuy nhiên, `assertAll` không thay thế kiểm tra `null` trước khi truy cập phương thức của kết quả.
+`assertAll` groups related assertions so multiple discrepancies are reported in a single run. However, `assertAll` does not replace checking for `null` before accessing methods on the result.
 
-## 4. Viết test tương ứng cho `DarkUiFactory`
+## 4. Writing Corresponding Tests for `DarkUiFactory`
 
 File `src/test/java/example/abstractfactory/DarkUiFactoryTest.java`:
 
@@ -274,13 +274,13 @@ class DarkUiFactoryTest {
 }
 ~~~
 
-Mặc dù test này gần giống test của `LightUiFactory`, việc gọi trực tiếp `new DarkUiFactory()` là cần thiết: không thể lấy kết quả kiểm thử của factory sáng làm bằng chứng cho factory tối. Nếu `DarkUiFactory.createDialog()` vô tình trả `new LightDialog()`, test này sẽ báo lỗi ngay.
+Even though this test closely resembles `LightUiFactory`'s test, instantiating `new DarkUiFactory()` directly is necessary: test results from the light factory cannot serve as proof for the dark factory. If `DarkUiFactory.createDialog()` accidentally returns `new LightDialog()`, this test catches it immediately.
 
-Khi số biến thể tăng, sao chép nhiều test giống nhau dễ dẫn đến bỏ quên một tiêu chí ở một factory. Phần tiếp theo tổ chức chúng thành một **bộ kiểm thử hợp đồng dùng chung**.
+As the number of variants grows, copying similar tests easily leads to overlooking a criterion in one of the factories. The next section organizes them into a **shared contract test suite**.
 
-## 5. Tái sử dụng cùng bộ kiểm thử hợp đồng cho mọi ConcreteFactory
+## 5. Reusing the Same Contract Test Suite for Every ConcreteFactory
 
-JUnit Jupiter hỗ trợ thừa kế các phương thức `@Test` từ một lớp cha trừu tượng. Ta tạo một lớp test chuẩn có hai thông tin tùy biến: **factory cần kiểm tra** và **biến thể kỳ vọng**.
+JUnit Jupiter supports inheriting `@Test` methods from an abstract superclass. We create a standard test class with two customizable inputs: **the factory under test** and **the expected variant**.
 
 File `src/test/java/example/abstractfactory/UiFactoryContractTest.java`:
 
@@ -334,9 +334,9 @@ abstract class UiFactoryContractTest {
 }
 ~~~
 
-Kế thừa bộ test chuẩn cho từng concrete factory, chỉ khai báo các đặc điểm riêng.
+Inherit the standard test suite for each concrete factory, declaring only its specific traits.
 
-File `LightUiFactoryTest.java` trong phương án **dùng lại hợp đồng**:
+File `LightUiFactoryTest.java` under the **reused contract** approach:
 
 ~~~java
 package example.abstractfactory;
@@ -365,7 +365,7 @@ class LightUiFactoryTest extends UiFactoryContractTest {
 }
 ~~~
 
-File `DarkUiFactoryTest.java` trong phương án **dùng lại hợp đồng**:
+File `DarkUiFactoryTest.java` under the **reused contract** approach:
 
 ~~~java
 package example.abstractfactory;
@@ -394,22 +394,22 @@ class DarkUiFactoryTest extends UiFactoryContractTest {
 }
 ~~~
 
-**Chọn một trong hai cách tổ chức:** dùng các lớp test trực tiếp ở mục 3–4 **hoặc thay chúng bằng** hai lớp test kế thừa ở mục này. Không đặt hai phiên bản trùng tên `LightUiFactoryTest` hay `DarkUiFactoryTest` trong cùng package.
+**Choose one of the two organizational styles:** use the direct test classes in sections 3–4 **or replace them with** the two inheriting test classes in this section. Do not place two duplicate versions named `LightUiFactoryTest` or `DarkUiFactoryTest` in the same package.
 
-Với phương án kế thừa, JUnit chạy **hai test hợp đồng thừa kế và một test mapping riêng** cho mỗi lớp concrete, tổng cộng sáu test từ hai lớp con; lớp `UiFactoryContractTest` là abstract nên không được chạy độc lập. Nếu sau này thêm `HighContrastUiFactory`, chỉ cần tạo lớp test con với `expectedTheme()` tương ứng và phép kiểm tra mapping thích hợp. Việc viết lớp test cho mỗi factory là một phần trách nhiệm khi bổ sung biến thể mới.
+With the inheritance approach, JUnit executes **two inherited contract tests and one dedicated mapping test** per concrete class, totaling six tests across the two subclasses; `UiFactoryContractTest` is abstract so it is not executed on its own. If `HighContrastUiFactory` is added later, you only need to create a subclass test with the matching `expectedTheme()` and appropriate mapping check. Writing a test class for each factory is part of the responsibility when adding a new variant.
 
-### Tại sao tách hợp đồng chung khỏi mapping cụ thể?
+### Why Separate the Common Contract from Specific Mapping?
 
-Hai mức kiểm tra trả lời hai loại câu hỏi khác nhau:
+The two test levels answer two different kinds of questions:
 
-- **Hợp đồng chung (ổn định):** mọi `UiFactory` phải trả về `Button`, `Dialog` hợp lệ và cùng biến thể; khách hàng dùng chúng qua interface.
-- **Mapping cụ thể (tùy yêu cầu):** `LightUiFactory` hiện tạo `LightButton`, `LightDialog`. Nếu kiến trúc cho phép thay bằng adapter hoặc decorator nhưng vẫn giữ hành vi và biến thể đúng, test ép kiểu lớp cụ thể có thể quá chặt.
+- **Common contract (stable):** every `UiFactory` must return valid, same-variant `Button` and `Dialog` instances; clients use them via interfaces.
+- **Concrete mapping (requirement-dependent):** `LightUiFactory` currently creates `LightButton` and `LightDialog`. If the architecture allows swapping in an adapter or decorator while preserving behavior and variant, tests asserting concrete classes may be overly strict.
 
-Vì vậy, không nhất thiết luôn cần `assertInstanceOf`. Nếu chỉ có cam kết qua interface và hành vi, kiểm tra hợp đồng và kết quả quan sát được có thể phù hợp hơn.
+Thus, `assertInstanceOf` is not always necessary. If the commitment is strictly through interfaces and behavior, checking the contract and observable output may be more appropriate.
 
-## 6. Đọc lỗi kiểm thử để tìm sai hợp đồng
+## 6. Reading Test Failures to Find Contract Violations
 
-Giả sử một lập trình viên vô tình sửa factory tối:
+Suppose a developer accidentally modifies the dark factory:
 
 ~~~java
 final class DarkUiFactory implements UiFactory {
@@ -420,29 +420,29 @@ final class DarkUiFactory implements UiFactory {
 
     @Override
     public Dialog createDialog() {
-        return new LightDialog(); // Sai họ sản phẩm
+        return new LightDialog(); // Wrong product family
     }
 }
 ~~~
 
-Mã vẫn **biên dịch thành công** vì `LightDialog` thực hiện `Dialog`. Nhưng test hợp đồng của `DarkUiFactoryTest` sẽ phát hiện `dialog.theme()` là `LIGHT` thay vì `DARK`; test mapping riêng cũng phát hiện trả về sai lớp.
+The code still **compiles successfully** because `LightDialog` implements `Dialog`. However, `DarkUiFactoryTest`'s contract test will detect that `dialog.theme()` is `LIGHT` instead of `DARK`; the dedicated mapping test will also detect that the wrong class was returned.
 
-| Đột biến lỗi được đưa vào factory | Phép kiểm tra kỳ vọng phát hiện |
+| Fault Mutation Introduced into Factory | Check Expected to Catch It |
 | --- | --- |
-| `createButton()` trả `null` | `assertNotNull(button)` |
-| `DarkUiFactory.createDialog()` trả `LightDialog` | `assertEquals(DARK, dialog.theme())` và có thể `assertInstanceOf(DarkDialog.class, ...)` |
-| Hai sản phẩm thuộc hai họ khác nhau | `assertEquals(button.theme(), dialog.theme())` |
-| Sản phẩm `render()` ném ngoại lệ | `assertDoesNotThrow` |
-| `render()` trả chuỗi rỗng | `assertFalse(markup.trim().isEmpty())` |
-| `render()` trả `null` | `assertNotNull(markup)` trước khi gọi `trim()` |
+| `createButton()` returns `null` | `assertNotNull(button)` |
+| `DarkUiFactory.createDialog()` returns `LightDialog` | `assertEquals(DARK, dialog.theme())` and possibly `assertInstanceOf(DarkDialog.class, ...)` |
+| Two products belong to two different families | `assertEquals(button.theme(), dialog.theme())` |
+| Product `render()` throws an exception | `assertDoesNotThrow` |
+| `render()` returns an empty string | `assertFalse(markup.trim().isEmpty())` |
+| `render()` returns `null` | `assertNotNull(markup)` before calling `trim()` |
 
-Chú ý một lỗi tinh tế trong cách viết test: nếu chỉ khẳng định `button.theme() == dialog.theme()`, factory có thể trả **cả hai sản phẩm sai nhưng cùng một họ** và test vẫn qua. Vì vậy phải kiểm tra **cả biến thể kỳ vọng của từng sản phẩm** lẫn quan hệ nhất quán giữa chúng.
+Watch out for a subtle test-writing mistake: if you only assert `button.theme() == dialog.theme()`, a factory could return **both wrong products from the same wrong family** and the test would still pass. Therefore, you must verify **both each product's expected variant** and the consistency relationship between them.
 
-## 7. Những hợp đồng bổ sung cần cân nhắc theo thiết kế thực tế
+## 7. Additional Contracts to Consider in Real Designs
 
-### 7.1. Vòng đời: tạo mới hay dùng chung?
+### 7.1. Lifecycle: Fresh Instance or Shared?
 
-Mẫu Abstract Factory tự nó **không quy định** mỗi lần gọi phương thức tạo phải trả về một instance mới. Nếu API của ứng dụng **cam kết** tạo mới, bạn có thể thêm:
+The Abstract Factory pattern itself **does not dictate** that every call to a creation method must return a new instance. If the application API **promises** fresh creation, you can add:
 
 ~~~java
 @Test
@@ -456,14 +456,14 @@ void createsDifferentButtonsOnSeparateCalls() {
 }
 ~~~
 
-Test này đúng với implementation minh họa ở trên, vì mỗi lần gọi đều sử dụng `new LightButton()`. Tuy nhiên, nếu yêu cầu cho phép cache hoặc chia sẻ instance bất biến, `assertNotSame` sẽ khóa một quyết định không thuộc hợp đồng và có thể làm test thất bại khi refactor hợp lệ. Tương tự, **không tự động kiểm tra `assertSame`** nếu thiết kế không cam kết singleton.
+This test passes for the illustrative implementation above because each call uses `new LightButton()`. However, if requirements allow caching or sharing immutable instances, `assertNotSame` locks in a decision that is not part of the contract and can break tests during valid refactorings. Similarly, **do not automatically assert `assertSame`** if the design does not guarantee a singleton.
 
-### 7.2. Tham số không hợp lệ và xử lý ngoại lệ
+### 7.2. Invalid Parameters and Exception Handling
 
-Một số factory có chữ ký như `createDialog(Locale locale)` hoặc `createButton(ButtonConfig config)`. Nếu hợp đồng quy định rõ điều gì xảy ra với `null`, thêm test cho trường hợp đó:
+Some factories have signatures like `createDialog(Locale locale)` or `createButton(ButtonConfig config)`. If the contract explicitly specifies what happens with `null`, add a test for that case:
 
 ~~~java
-// Ví dụ giả định cho một interface khác có tham số cấu hình.
+// Hypothetical example for a different interface accepting a configuration parameter.
 @Test
 void rejectsNullConfig() {
     ConfigurableUiFactory factory = new ConfigurableLightUiFactory();
@@ -475,21 +475,21 @@ void rejectsNullConfig() {
 }
 ~~~
 
-`ConfigurableUiFactory` và `ConfigurableLightUiFactory` chỉ là **tên giả định để minh họa một hợp đồng khác**, không thuộc `UiModel.java`. Test trên chỉ thích hợp **nếu yêu cầu đã quy định** factory ném `IllegalArgumentException` với cấu hình `null`. Không nên tự đặt quy tắc ngoại lệ rồi biến nó thành yêu cầu bằng test.
+`ConfigurableUiFactory` and `ConfigurableLightUiFactory` are purely **hypothetical names to illustrate another contract** and are not part of `UiModel.java`. The test above is only appropriate **if requirements specify** that the factory throws `IllegalArgumentException` on a `null` configuration. Do not invent exception rules and turn them into requirements through tests.
 
-### 7.3. Đối tượng phụ thuộc tài nguyên ngoài
+### 7.3. Objects Depending on External Resources
 
-Một factory sản xuất connection, client mạng, adapter cơ sở dữ liệu hoặc wrapper file có thể cần dependency bên ngoài. Khi viết **unit test cho chính factory**, hãy tiêm dependency giả hoặc stub ở ranh giới có thể kiểm soát để kiểm tra việc lắp ráp đúng; tránh buộc một unit test mở kết nối thật. Nếu mục tiêu là xác minh factory làm việc đúng với driver hoặc dịch vụ thật, đó là **kiểm thử tích hợp**, cần môi trường và vòng đời tài nguyên riêng.
+A factory producing connections, network clients, database adapters, or file wrappers may need external dependencies. When writing **unit tests for the factory itself**, inject fake dependencies or stubs at a controllable boundary to verify proper assembly; avoid forcing a unit test to open real connections. If the goal is to verify that the factory works with a real driver or service, that is an **integration test**, requiring its own environment and resource lifecycle.
 
-### 7.4. Bảo đảm tương thích vượt qua một thuộc tính
+### 7.4. Ensuring Compatibility Beyond a Single Attribute
 
-`theme()` chỉ là một bất biến đơn giản. Trong hệ thống thật, một họ sản phẩm có thể phải đồng bộ phiên bản giao thức, mã hóa dữ liệu, chuẩn truy cập, transaction hoặc ngữ cảnh bảo mật. Hãy mô tả bất biến ở mức **hành vi có thể quan sát** và kiểm tra cặp sản phẩm cùng nhau khi chúng tương tác, thay vì chỉ so tên lớp.
+`theme()` is just one simple invariant. In real systems, a product family may need to align on protocol version, data encoding, access standards, transactions, or security contexts. Describe invariants at the level of **observable behavior** and test pairs of products together when they interact, rather than just comparing class names.
 
-Ví dụ: factory cho một kho dữ liệu tạo `Encoder` và `Decoder` cùng định dạng. Test tốt phải chứng minh dữ liệu được encoder tạo ra có thể được decoder cùng họ đọc lại; kiểm tra cả hai có nhãn `"JSON"` là chưa đủ để chứng minh khả năng tương tác.
+For example: a factory for a data store creates an `Encoder` and a `Decoder` of the same format. A good test must prove that data produced by the encoder can be read back by the same-family decoder; checking that both carry a `"JSON"` label is not enough to prove interoperability.
 
-## 8. Chạy JUnit và tổ chức file
+## 8. Running JUnit and Organizing Files
 
-Các đoạn mã minh họa ở trên giả định JUnit **Jupiter 5.8 hoặc mới hơn** (vì dùng `assertInstanceOf`), chạy trên Java hỗ trợ phiên bản JUnit được chọn. Tối thiểu cần runtime JUnit Platform và cấu hình build tool để phát hiện test Jupiter. Nếu dùng Gradle Groovy DSL, cấu hình thường có dạng:
+The illustrative snippets above assume **JUnit Jupiter 5.8 or newer** (because `assertInstanceOf` is used), running on a Java version compatible with the chosen JUnit release. At minimum, you need the JUnit Platform runtime and build-tool configuration to discover Jupiter tests. With Gradle Groovy DSL, the configuration typically looks like:
 
 ~~~groovy
 dependencies {
@@ -502,7 +502,7 @@ tasks.named('test') {
 }
 ~~~
 
-Phiên bản `5.11.4` là **ví dụ cố định để minh họa cấu hình JUnit 5**, không phải khẳng định phiên bản mới nhất; với dự án thật hãy dùng phiên bản hoặc BOM phù hợp đang được quản lý. Sau khi đặt file vào đúng package và cấu hình phụ thuộc, có thể chạy bằng Gradle:
+Version `5.11.4` is a **fixed example to illustrate JUnit 5 configuration**, not a claim of the latest release; in a real project, use the appropriate managed version or BOM. After placing the files in the right packages and configuring dependencies, you can run them with Gradle:
 
 ~~~bash
 ./gradlew test --tests "example.abstractfactory.LightUiFactoryTest"
@@ -510,9 +510,9 @@ Phiên bản `5.11.4` là **ví dụ cố định để minh họa cấu hình J
 ./gradlew test
 ~~~
 
-Trên Windows có thể dùng `gradlew.bat` thay cho `./gradlew`. Các lệnh là hướng dẫn thực hành, **không phải kết quả đã thực thi trong bài học**.
+On Windows, use `gradlew.bat` instead of `./gradlew`. These commands are practical instructions, **not output executed within this lesson**.
 
-Cấu trúc nguồn tham khảo cho **phương án kiểm thử hợp đồng dùng chung**:
+Reference source structure for the **shared contract test approach**:
 
 ~~~text
 src/
@@ -524,35 +524,35 @@ src/
     DarkUiFactoryTest.java
 ~~~
 
-Khi kiểm tra kết quả, hãy xem từng lớp `ConcreteFactory` đều thực sự xuất hiện trong test report. Tổng số test chạy không tự bảo đảm độ bao phủ từng factory nếu một biến thể bị bỏ sót hoặc test vô tình khởi tạo cùng một factory ở nhiều lớp test.
+When reviewing results, check that every `ConcreteFactory` class actually appears in the test report. The total number of tests run does not guarantee per-factory coverage if a variant is omitted or if tests accidentally instantiate the same factory across multiple test classes.
 
-## 9. Bài tập tự luyện
+## 9. Practice Exercises
 
-**Bài tập 1 — Tìm sai hợp đồng.** Một `WindowsWidgetFactory` phải tạo `WindowsButton` và `WindowsMenu`, nhưng test chỉ viết:
+**Exercise 1 — Finding a contract flaw.** A `WindowsWidgetFactory` must create `WindowsButton` and `WindowsMenu`, yet the test only writes:
 
 ~~~java
 assertNotNull(factory.createButton());
 assertNotNull(factory.createMenu());
 ~~~
 
-Hai assertion này bỏ sót điều gì? Hãy bổ sung kiểm tra Windows family cho cả hai sản phẩm và một assertion xác minh hai sản phẩm cùng thuộc Windows.
+What do these two assertions miss? Add checks for the Windows family on both products and an assertion verifying that both products belong to Windows.
 
-**Bài tập 2 — Thêm ConcreteFactory.** Thêm `HighContrastUiFactory` với `HighContrastButton` và `HighContrastDialog` vào ví dụ. Viết lớp `HighContrastUiFactoryTest` thừa kế `UiFactoryContractTest`, triển khai `createFactory()` và `expectedTheme()`, rồi thêm test riêng khi mapping tới các lớp cụ thể là một yêu cầu.
+**Exercise 2 — Adding a ConcreteFactory.** Add `HighContrastUiFactory` with `HighContrastButton` and `HighContrastDialog` to the example. Write `HighContrastUiFactoryTest` extending `UiFactoryContractTest`, implement `createFactory()` and `expectedTheme()`, and add a dedicated test if mapping to concrete classes is required.
 
-**Bài tập 3 — Phát hiện test quá chặt.** Một nhóm thay `LightButton` bằng `InstrumentedLightButton` vẫn thực hiện `Button`, giữ `Theme.LIGHT` và hành vi đúng. Test nào có thể thất bại dù hợp đồng công khai không đổi? Khi nào nên bỏ hoặc điều chỉnh test mapping lớp cụ thể?
+**Exercise 3 — Spotting an overly tight test.** A team replaces `LightButton` with `InstrumentedLightButton`, which still implements `Button`, preserves `Theme.LIGHT`, and behaves correctly. Which test could fail even though the public contract did not change? When should concrete class mapping tests be removed or adjusted?
 
-**Bài tập 4 — Lỗi trộn họ.** Cố tình sửa `DarkUiFactory.createDialog()` để trả `LightDialog`, dự đoán chính xác những assertion nào thất bại trước khi chạy test. Sau đó trả mã về cấu trúc đúng.
+**Exercise 4 — Mixing-family bug.** Intentionally modify `DarkUiFactory.createDialog()` to return `LightDialog`, and predict exactly which assertions will fail before running the tests. Then restore the code to its correct structure.
 
-## 10. Checklist khi đánh giá unit test của một ConcreteFactory
+## 10. Checklist for Reviewing a ConcreteFactory Unit Test
 
-- [ ] Mỗi `ConcreteFactory` đều có lớp test hoặc một ca kiểm thử được gọi trực tiếp với chính factory đó.
-- [ ] Mọi phương thức tạo sản phẩm trong `AbstractFactory` đều được thực thi.
-- [ ] Kết quả được kiểm tra khác `null` trước khi truy cập phương thức.
-- [ ] Đã kiểm tra loại sản phẩm hoặc hành vi theo **hợp đồng công khai**.
-- [ ] Đã xác minh **biến thể kỳ vọng** cho từng sản phẩm và tính nhất quán trong cùng một họ.
-- [ ] Test không khóa cứng lớp implementation, vòng đời hoặc thứ tự khởi tạo nếu API không cam kết điều đó.
-- [ ] Nếu có tham số, lỗi hoặc tài nguyên, đã xác định hợp đồng tương ứng trước khi viết assertion.
-- [ ] Các test có khả năng làm lộ lỗi `ConcreteFactory` tạo nhầm sản phẩm của họ khác.
-- [ ] Đã phân biệt unit test của factory với kiểm thử tích hợp của các thành phần phụ thuộc.
+- [ ] Every `ConcreteFactory` has a test class or test case invoked directly with that factory.
+- [ ] Every product-creation method in `AbstractFactory` is exercised.
+- [ ] Results are checked for non-`null` before accessing methods.
+- [ ] Product type or behavior is verified against the **public contract**.
+- [ ] **Expected variant** for each product and consistency within the family are verified.
+- [ ] Tests do not hard-lock implementation classes, lifecycle, or initialization order unless promised by the API.
+- [ ] If parameters, errors, or resources exist, their corresponding contracts are defined before writing assertions.
+- [ ] Tests can expose bugs where a `ConcreteFactory` mistakenly creates a product from another family.
+- [ ] Factory unit tests are distinguished from integration tests of dependent components.
 
-**Kết luận:** Unit test có giá trị nhất cho Abstract Factory là phép kiểm tra rằng **mỗi ConcreteFactory thực hiện đầy đủ cùng một hợp đồng và luôn tạo một họ sản phẩm đúng, nhất quán**. Test riêng bảo vệ mapping của từng biến thể; test hợp đồng dùng chung giúp giữ tiêu chuẩn kiểm tra đồng nhất khi hệ thống có thêm factory mới.
+**Conclusion:** The most valuable unit test for Abstract Factory verifies that **each ConcreteFactory fully upholds the same contract and always creates a valid, consistent product family**. Dedicated tests protect each variant's mapping; shared contract tests keep verification standards uniform as new factories are added to the system.

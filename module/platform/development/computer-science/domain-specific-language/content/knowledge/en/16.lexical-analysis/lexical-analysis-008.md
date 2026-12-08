@@ -1,20 +1,20 @@
-# Lexer tăng dần
+# Incremental Lexers
 
-Trong một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL), lexer chuyển văn bản nguồn thành chuỗi token để parser có thể nhận diện khai báo, biểu thức, câu lệnh và cấu trúc của ngôn ngữ. Với một trình biên dịch chạy theo lô, lexer thường đọc toàn bộ tệp mỗi khi biên dịch. Nhưng trong IDE hoặc trình soạn thảo DSL, người dùng sửa văn bản liên tục: thêm một ký tự, xóa dấu ngoặc, đổi tên thuộc tính hoặc chèn một dòng. Nếu mỗi thay đổi đều khiến hệ thống phân tích từ đầu toàn bộ tài liệu, phản hồi có thể chậm khi tệp lớn hoặc khi có nhiều tài liệu đang mở.
+In a Domain-Specific Language (DSL), the lexer turns source text into a sequence of tokens so the parser can recognize declarations, expressions, statements, and language structures. In a batch compiler, the lexer typically reads the entire file on every compilation. In an IDE or DSL editor, however, users edit text continuously: inserting a character, deleting a brace, renaming a property, or adding a line. If every edit forces the system to re-analyze the entire document from scratch, responsiveness can lag for large files or when many documents are open.
 
-**Lexer tăng dần** (*incremental lexer* hoặc *incremental lexing*) là cơ chế cập nhật chuỗi token sau một thay đổi nhỏ của văn bản bằng cách tái phân tích phần có thể bị ảnh hưởng và tái sử dụng những token còn hợp lệ. Lexer tăng dần cần biết trạng thái từ vựng tại các điểm có thể bắt đầu lại, xác định phạm vi bị ảnh hưởng bởi chỉnh sửa, rồi tìm thời điểm kết quả mới hội tụ với kết quả cũ. Khi hội tụ, phần token phía sau có thể được dùng lại với vị trí đã điều chỉnh.
+An **incremental lexer** (*incremental lexing*) is a mechanism that updates a token sequence after a small text edit by re-analyzing the potentially affected region and reusing tokens that remain valid. An incremental lexer needs to know the lexical state at restartable points, determine the range affected by an edit, and identify when the new output converges back to the old output. Once converged, downstream tokens can be reused with adjusted positions.
 
-Ví dụ, một tệp DSL có hàng nghìn dòng và người dùng chỉ đổi `order.total` thành `order.grandTotal` ở dòng 120. Lexer tăng dần có thể bắt đầu lại từ một checkpoint gần trước vị trí sửa, phân tích phần bị ảnh hưởng, sau đó tái sử dụng token của các dòng phía sau khi trạng thái lexer và nội dung token đã trở lại tương đương. Nếu chỉnh sửa mở một chuỗi nhiều dòng hoặc comment kéo dài đến cuối tệp, phạm vi cần phân tích lại có thể lớn hơn nhiều, thậm chí phải đi đến cuối tài liệu.
+For example, suppose a DSL file has thousands of lines and the user simply changes `order.total` to `order.grandTotal` on line 120. The incremental lexer can restart from a checkpoint shortly before the edit, re-lex the affected part, and then reuse tokens from subsequent lines once the lexer state and token contents match again. If an edit opens a multiline string or comment extending to the end of the file, the region requiring re-analysis may be much larger, potentially reaching the end of the document.
 
-Mục tiêu của lexer tăng dần là duy trì kết quả tương đương với việc chạy lexer đầy đủ trên phiên bản văn bản mới, đồng thời giảm công việc trung bình cho các chỉnh sửa cục bộ. Nó là một kỹ thuật về hiệu năng và trải nghiệm công cụ; nó không được phép làm thay đổi cách token hóa mà đặc tả DSL quy định.
+The goal of an incremental lexer is to preserve results equivalent to running a full lexer on the new text version while reducing average work for localized edits. It is a performance and tooling-experience technique; it must never alter the tokenization rules defined by the DSL specification.
 
-## 1. Lexer tăng dần là gì?
+## 1. What is an Incremental Lexer?
 
-### Lexer thông thường
+### Standard lexer
 
-Lexer thông thường đọc văn bản theo thứ tự, nhận diện các lexeme và tạo token. Một token thường có loại, giá trị hoặc đoạn văn bản gốc, cùng vị trí nguồn.
+A standard lexer reads text sequentially, recognizes lexemes, and creates tokens. A token usually carries a kind, a value or original text slice, and a source location.
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 policy OrderPolicy {
@@ -22,9 +22,9 @@ policy OrderPolicy {
 }
 ~~~
 
-Lexer có thể tạo chuỗi token:
+The lexer can produce the token sequence:
 
-| Thứ tự | Loại token | Lexeme |
+| Order | Token kind | Lexeme |
 |---:|---|---|
 | 1 | `POLICY` | `policy` |
 | 2 | `IDENTIFIER` | `OrderPolicy` |
@@ -40,26 +40,26 @@ Lexer có thể tạo chuỗi token:
 | 12 | `SEMICOLON` | `;` |
 | 13 | `RBRACE` | `}` |
 
-Với cách làm toàn phần, lexer thường xóa hoặc thay thế danh sách token cũ rồi quét lại toàn bộ tài liệu sau mỗi lần người dùng sửa.
+With a full-scan approach, the lexer typically discards or replaces the old token list and re-scans the entire document after every user edit.
 
-### Lexer tăng dần
+### Incremental lexer
 
-Lexer tăng dần giữ lại kết quả của lần phân tích trước. Khi tài liệu thay đổi, nó:
+An incremental lexer retains results from the previous analysis. When the document changes, it:
 
-1. Nhận vùng văn bản bị sửa và phiên bản tài liệu mới.
-2. Xác định checkpoint an toàn trước vùng sửa.
-3. Khôi phục trạng thái từ vựng tại checkpoint đó.
-4. Quét văn bản mới từ checkpoint.
-5. So sánh token và trạng thái mới với phần token cũ đã được dịch vị trí.
-6. Dừng khi tìm được điểm hội tụ an toàn.
-7. Tái sử dụng phần token cũ còn hợp lệ phía sau điểm hội tụ.
-8. Cập nhật bảng vị trí, diagnostic và dữ liệu phụ trợ liên quan.
+1. Receives the edited text range and the new document version.
+2. Finds a safe checkpoint before the edited range.
+3. Restores the lexical state at that checkpoint.
+4. Scans the new text starting from the checkpoint.
+5. Compares newly produced tokens and state against the shifted old tokens.
+6. Stops when a safe convergence point is found.
+7. Reuses valid old tokens after the convergence point.
+8. Updates position tables, diagnostics, and related auxiliary data.
 
-Điểm quan trọng là lexer không chỉ quét lại các ký tự được chèn hoặc xóa. Một chỉnh sửa nhỏ có thể làm thay đổi cách diễn giải các ký tự ở phía sau. Chẳng hạn, thêm dấu nháy mở chuỗi có thể khiến dấu chấm phẩy và từ khóa trên nhiều dòng tiếp theo trở thành nội dung chuỗi thay vì token độc lập.
+Crucially, the lexer does not merely re-scan the inserted or deleted characters. A tiny edit can alter how downstream characters are interpreted. For instance, adding an opening quote can turn semicolons and keywords across many subsequent lines into string content instead of standalone tokens.
 
-### Ví dụ chỉnh sửa cục bộ
+### Local edit example
 
-Trước khi sửa:
+Before edit:
 
 ~~~text
 let total = 100;
@@ -67,7 +67,7 @@ let tax = 8;
 let payable = total + tax;
 ~~~
 
-Sau khi sửa `100` thành `150`:
+After changing `100` to `150`:
 
 ~~~text
 let total = 150;
@@ -75,52 +75,52 @@ let tax = 8;
 let payable = total + tax;
 ~~~
 
-Token của literal ở dòng đầu thay đổi. Nếu trạng thái từ vựng ở cuối dòng và các token sau đó không đổi, lexer có thể giữ nguyên token của hai dòng còn lại, chỉ cập nhật offset nếu độ dài văn bản thay đổi.
+The literal token on the first line changes. If the lexical state at the end of the line and subsequent tokens stay unchanged, the lexer can keep the tokens of the remaining two lines, updating only offsets if text length changed.
 
-## 2. Vì sao cần lexer tăng dần?
+## 2. Why Is an Incremental Lexer Needed?
 
-### Phản hồi nhanh trong IDE
+### Fast responsiveness in IDEs
 
-Người dùng mong muốn lỗi cú pháp, tô màu token, gợi ý mã và thông tin hover cập nhật gần như ngay sau khi gõ. Quét lại toàn bộ một tài liệu lớn sau từng phím có thể gây trễ, nhất là khi editor phải xử lý nhiều tệp hoặc các DSL có chuỗi, comment và biểu thức lồng nhau.
+Users expect syntax errors, token highlighting, code completion, and hover info to update almost immediately as they type. Re-scanning a large document after every keystroke can introduce lag, especially when the editor manages multiple files or DSLs with nested strings, comments, and expressions.
 
-### Tái sử dụng kết quả không bị ảnh hưởng
+### Reusing unaffected results
 
-Phần lớn thao tác chỉnh sửa trong editor là cục bộ. Khi người dùng sửa một định danh ở một dòng, nhiều token ở các vùng khác thường không thay đổi về ý nghĩa. Tái sử dụng token giúp giảm số lần quét, giảm cấp phát bộ nhớ và giảm công việc cho parser tăng dần.
+Most edits in an editor are local. When a user renames an identifier on one line, many tokens in other regions typically remain unchanged in meaning. Reusing tokens reduces scanning work, memory allocations, and downstream work for an incremental parser.
 
-### Hỗ trợ phân tích liên tục
+### Supporting continuous analysis
 
-Một IDE thường duy trì lexer, parser, bộ phân giải tên, kiểm tra kiểu và diagnostic cho tài liệu đang mở. Lexer tăng dần có thể cung cấp một chuỗi token cập nhật để parser chỉ xử lý các vùng cấu trúc bị ảnh hưởng.
+An IDE often maintains a lexer, parser, name resolver, type checker, and diagnostics for open documents. An incremental lexer can supply an updated token stream so the parser only reprocesses affected structural regions.
 
-### Cải thiện trải nghiệm với tài liệu lớn
+### Improving experience on large documents
 
-Các DSL mô tả workflow, mô hình miền, quy tắc hoặc cấu hình có thể chứa hàng nghìn đến hàng triệu ký tự. Incremental lexing giúp các chỉnh sửa nhỏ không phải chịu chi phí quét lại toàn bộ tài liệu trong trường hợp thông thường.
+DSLs describing workflows, domain models, rules, or configurations can span thousands to millions of characters. Incremental lexing keeps typical local edits from paying the cost of re-scanning the entire document.
 
-### Giảm công việc cho các dịch vụ phụ thuộc
+### Reducing work for dependent services
 
-Khi lexer xác định được vùng token thay đổi, hệ thống có thể truyền thông tin này cho parser, syntax highlighter và một số công cụ khác. Tuy nhiên, mỗi thành phần vẫn phải tự xác định phạm vi phụ thuộc của nó; token không đổi không có nghĩa AST hoặc ngữ nghĩa chắc chắn không đổi.
+When the lexer identifies which token range changed, the system can propagate that info to the parser, syntax highlighter, and other tools. Still, each component must determine its own dependency scope; unchanged tokens do not guarantee an unchanged AST or semantics.
 
-## 3. Đặc điểm quan trọng của lexer tăng dần
+## 3. Key Characteristics of an Incremental Lexer
 
-Một triển khai cần giải quyết các vấn đề sau:
+An implementation must address the following concerns:
 
-- **Vùng chỉnh sửa:** phần văn bản nào đã được chèn, xóa hoặc thay thế?
-- **Checkpoint:** tại vị trí nào lexer có thể khởi động lại với trạng thái đầy đủ?
-- **Trạng thái từ vựng:** lexer đang ở chế độ bình thường, trong chuỗi, comment, interpolation hay một chế độ đặc biệt khác?
-- **Phạm vi tái phân tích:** cần quét lại bao xa để bảo đảm các token mới đúng?
-- **Điểm hội tụ:** khi nào token và trạng thái mới đủ tương đương với kết quả cũ để tái sử dụng suffix?
-- **Dịch vị trí:** offset, dòng và cột của token cũ thay đổi thế nào sau chỉnh sửa?
-- **Phiên bản tài liệu:** kết quả của một lần phân tích có còn khớp với văn bản editor đang hiển thị không?
-- **Phục hồi lỗi:** lexer xử lý ra sao khi người dùng đang gõ một cấu trúc chưa hoàn chỉnh?
+- **Edited region:** which slice of text was inserted, deleted, or replaced?
+- **Checkpoints:** at which positions can the lexer restart with complete state?
+- **Lexical state:** is the lexer in normal mode, inside a string, comment, interpolation, or another special mode?
+- **Re-lexing scope:** how far must it re-scan to guarantee new tokens are accurate?
+- **Convergence point:** when are new tokens and state sufficiently equivalent to old results to reuse the suffix?
+- **Position shifting:** how do offsets, lines, and columns of old tokens change after an edit?
+- **Document version:** do results of an analysis pass still match the text currently displayed in the editor?
+- **Error recovery:** how does the lexer behave while the user is mid-way through typing an incomplete construct?
 
-Các vấn đề này phải được thiết kế cùng nhau. Chỉ lưu danh sách token mà không lưu trạng thái lexer hoặc phiên bản nguồn thường không đủ để tái phân tích an toàn.
+These concerns must be designed together. Storing only a list of tokens without storing lexer state or source versions is usually insufficient for safe re-lexing.
 
-## 4. Mô hình dữ liệu cho lexer tăng dần
+## 4. Data Models for an Incremental Lexer
 
-### Văn bản nguồn có phiên bản
+### Versioned source text
 
-Lexer tăng dần cần làm việc trên một snapshot văn bản nhất quán. Mỗi phiên bản tài liệu nên có ID hoặc số version tăng dần.
+An incremental lexer needs to operate on a consistent text snapshot. Every document version should carry an ID or monotonically increasing version number.
 
-Ví dụ mô hình khái niệm:
+Conceptual model example:
 
 ~~~text
 DocumentSnapshot
@@ -130,11 +130,11 @@ DocumentSnapshot
   lineIndex
 ~~~
 
-`textBuffer` có thể là chuỗi bất biến, rope hoặc piece table. `lineIndex` giúp chuyển đổi giữa offset và dòng/cột. Version giúp phân biệt token được tạo từ nội dung cũ với token thuộc nội dung mới.
+`textBuffer` can be an immutable string, rope, or piece table. `lineIndex` translates between offsets and lines/columns. `version` distinguishes tokens created from older content from tokens belonging to newer content.
 
-### Token
+### Tokens
 
-Một token có thể chứa:
+A token can contain:
 
 ~~~text
 Token
@@ -147,11 +147,11 @@ Token
   lexicalFlags
 ~~~
 
-Các trường cụ thể phụ thuộc lexer. Một số lexer gắn comment và khoảng trắng vào token dưới dạng trivia; một số giữ chúng thành token riêng. Token có thể lưu lexeme trực tiếp hoặc giữ span để truy xuất từ text buffer.
+Exact fields depend on the lexer. Some lexers attach comments and whitespace to tokens as trivia; others keep them as standalone tokens. A token can store the lexeme directly or keep a span referencing the text buffer.
 
 ### Lexical state
 
-Trạng thái từ vựng mô tả thông tin cần thiết để tiếp tục token hóa chính xác từ một vị trí. Ví dụ:
+Lexical state describes the information needed to resume tokenization accurately from a position. Example:
 
 ~~~text
 LexerState
@@ -164,11 +164,11 @@ LexerState
   pendingTokenContext
 ~~~
 
-Không phải DSL nào cũng cần mọi trường này. Một lexer đơn giản chỉ có trạng thái bình thường có thể dùng một giá trị state duy nhất. DSL có string interpolation, nested comment, heredoc, indentation-sensitive syntax hoặc nhiều chế độ có thể cần state phong phú hơn.
+Not every DSL needs all of these fields. A simple lexer with only a normal state can use a single state value. A DSL with string interpolation, nested comments, heredocs, indentation-sensitive syntax, or multiple modes may need richer state.
 
-### Checkpoint
+### Checkpoints
 
-Checkpoint là vị trí mà lexer đã lưu trạng thái để có thể tiếp tục quét từ đó:
+A checkpoint is a position where the lexer has saved state so scanning can resume from there:
 
 ~~~text
 LexerCheckpoint
@@ -178,15 +178,15 @@ LexerCheckpoint
   documentVersion
 ~~~
 
-Checkpoint thường được đặt tại đầu dòng hoặc ranh giới token thuận tiện. Nhưng checkpoint chỉ an toàn nếu state được lưu đủ để tái tạo chính xác cách lexer tiếp tục.
+Checkpoints are typically placed at line starts or convenient token boundaries. However, a checkpoint is safe only if the saved state suffices to reproduce exactly how the lexer continues.
 
-## 5. Trạng thái từ vựng và lý do phải lưu nó
+## 5. Lexical State and Why It Must Be Saved
 
-Lexer không phải lúc nào cũng ở cùng một chế độ. Các ký tự giống nhau có thể tạo token khác nhau tùy trạng thái hiện tại.
+A lexer is not always in the same mode. Identical characters can produce different tokens depending on the current state.
 
-### Chuỗi nhiều dòng
+### Multiline strings
 
-Ví dụ DSL cho phép chuỗi nhiều dòng:
+Example DSL allowing multiline strings:
 
 ~~~text
 let message = "Order is pending
@@ -194,9 +194,9 @@ and requires manual review";
 let status = PENDING;
 ~~~
 
-Nếu lexer đang ở trong chuỗi tại cuối dòng đầu, các ký tự ở dòng tiếp theo vẫn thuộc string token cho đến dấu nháy đóng. Checkpoint ở đầu dòng thứ hai phải ghi nhận `mode = STRING`; nếu chỉ lưu offset mà không lưu mode, lexer có thể nhầm `and`, `requires` hoặc `PENDING` thành từ khóa và định danh bình thường.
+If the lexer is inside a string at the end of the first line, characters on the next line remain part of the string token until the closing quote. A checkpoint at the start of the second line must record `mode = STRING`; saving only the offset without saving the mode could cause the lexer to misread `and`, `requires`, or `PENDING` as regular keywords and identifiers.
 
-### Comment nhiều dòng
+### Multiline comments
 
 ~~~text
 /*
@@ -206,11 +206,11 @@ Nếu lexer đang ở trong chuỗi tại cuối dòng đầu, các ký tự ở
 when order.isPaid then approveOrder;
 ~~~
 
-Nếu người dùng xóa dấu `*/`, phần còn lại của tài liệu có thể trở thành comment. Lexer phải tái phân tích cho đến khi trạng thái comment hội tụ, hoặc đến cuối tệp nếu comment không bao giờ đóng.
+If the user deletes `*/`, the remainder of the document can become a comment. The lexer must re-lex until comment state converges, or until end of file if the comment never closes.
 
-### Comment lồng nhau
+### Nested comments
 
-Nếu DSL cho phép comment lồng nhau:
+If the DSL allows nested comments:
 
 ~~~text
 /* outer
@@ -219,146 +219,146 @@ Nếu DSL cho phép comment lồng nhau:
 */
 ~~~
 
-Lexer cần lưu độ sâu comment, chẳng hạn `commentDepth = 1` ở cuối dòng có comment còn mở. Một cờ boolean `insideComment` không đủ nếu cần phân biệt nhiều cấp lồng.
+The lexer needs to store comment nesting depth, such as `commentDepth = 1` at the end of a line with an open comment. A boolean `insideComment` flag is insufficient when multiple nesting levels must be distinguished.
 
 ### String interpolation
 
-Một DSL có thể cho phép:
+A DSL may allow:
 
 ~~~text
 let message = "Order ${order.id} has total ${order.total}";
 ~~~
 
-Lexer có thể chuyển qua lại giữa chế độ string và expression khi gặp `${` và `}`. Nếu chỉnh sửa làm thay đổi dấu ngoặc trong interpolation, trạng thái ở phía sau có thể thay đổi. Checkpoint cần giữ mode stack hoặc thông tin tương đương.
+The lexer can switch back and forth between string mode and expression mode upon encountering `${` and `}`. If an edit changes braces inside interpolation, downstream state can change. Checkpoints need to retain the mode stack or equivalent state.
 
 ### Indentation-sensitive syntax
 
-Với DSL mà thụt lề có ý nghĩa, lexer có thể tạo token `INDENT` và `DEDENT`. Trạng thái cần lưu stack độ sâu thụt lề. Thay đổi khoảng trắng ở đầu một dòng có thể làm thay đổi token cấu trúc của các dòng sau nếu stack không trở lại trạng thái cũ.
+For DSLs where indentation is significant, the lexer can emit `INDENT` and `DEDENT` tokens. State must store the indentation depth stack. Changing leading whitespace on one line can change structural tokens on subsequent lines if the stack does not return to its prior state.
 
-### Lexer nhiều chế độ
+### Multi-mode lexers
 
-Một DSL có thể dùng các chế độ khác nhau cho phần văn bản, biểu thức, template, truy vấn hoặc khối mã nhúng. Trạng thái cần lưu chế độ hiện tại và ngữ cảnh chuyển đổi. Nếu mode được chọn bởi parser hoặc cấu trúc bên ngoài, ranh giới giữa lexer và parser cần được thiết kế rõ để lexer tăng dần biết đủ thông tin khi restart.
+A DSL can use distinct modes for text regions, expressions, templates, queries, or embedded code blocks. State needs to record the active mode and transition context. If modes are chosen by the parser or external constructs, the lexer-parser boundary must be clearly designed so the incremental lexer has enough state upon restart.
 
-## 6. Checkpoint an toàn
+## 6. Safe Checkpoints
 
-Checkpoint giúp lexer không phải quay lại đầu tệp sau mỗi chỉnh sửa. Tuy nhiên, chọn checkpoint quá gần mà không lưu đủ trạng thái có thể tạo token sai.
+Checkpoints prevent the lexer from rewinding to the beginning of the file after every edit. However, picking a checkpoint too close without saving complete state can produce wrong tokens.
 
-### Checkpoint tại đầu dòng
+### Checkpoints at line starts
 
-Một chiến lược phổ biến là lưu trạng thái tại đầu mỗi dòng. Khi có edit, lexer tìm checkpoint ở dòng chứa vị trí bắt đầu chỉnh sửa hoặc dòng trước đó, rồi khôi phục trạng thái và quét lại.
+A common strategy saves state at the beginning of each line. On an edit, the lexer locates the checkpoint on the line containing the edit start or an earlier line, restores state, and re-scans.
 
-Ưu điểm:
+Advantages:
 
-- Dễ ánh xạ với editor vì chỉnh sửa thường được báo theo range dòng/cột.
-- Giới hạn khoảng phải quay lại trong trường hợp cấu trúc từ vựng không kéo dài quá xa.
-- Dễ lưu state cho indentation, newline và chế độ string/comment.
+- Maps easily to editors because edits are typically reported by line/column range.
+- Limits rewind distance when lexical constructs do not span far.
+- Easy to store state for indentation, newlines, and string/comment modes.
 
-Nhược điểm:
+Disadvantages:
 
-- Tệp có dòng rất dài vẫn có thể cần quét nhiều ký tự.
-- Một cấu trúc nhiều dòng có thể khiến state lan truyền qua nhiều checkpoint.
-- Tạo checkpoint quá dày làm tăng bộ nhớ và chi phí cập nhật.
+- Files with very long lines may still require scanning many characters.
+- A multiline construct can propagate state across many checkpoints.
+- Creating checkpoints too densely increases memory and update overhead.
 
-### Checkpoint tại ranh giới token
+### Checkpoints at token boundaries
 
-Lexer có thể lưu checkpoint sau một số token hoặc tại ranh giới chắc chắn. Cách này giảm số checkpoint nhưng khi sửa có thể phải quay về token trước đó hoặc xa hơn để bảo đảm không có token bị ghép lại.
+The lexer can save checkpoints every few tokens or at reliable boundaries. This reduces checkpoint count, though edits may require rewinding to an earlier token or farther back to ensure no tokens merge across the edit.
 
-Ví dụ, trước khi sửa:
+For example, before an edit:
 
 ~~~text
 count + total
 ~~~
 
-Nếu chèn ký tự giữa `cou` và `nt`, token định danh thay đổi. Nếu chèn dấu `/` ngay trước `*`, hai ký tự có thể tạo delimiter comment `/*`. Do đó, lexer cần restart đủ sớm để nhận diện các delimiter nhiều ký tự và các token có thể hợp nhất qua vị trí edit.
+Inserting a character between `cou` and `nt` alters the identifier token. Inserting `/` right before `*` can join two characters into a `/*` comment delimiter. Hence, the lexer must restart early enough to catch multi-character delimiters and tokens that could merge across the edit position.
 
-### Checkpoint chỉ hợp lệ khi state đầy đủ
+### A checkpoint is valid only with complete state
 
-Checkpoint không chỉ là offset. Nó là cặp vị trí và trạng thái:
+A checkpoint is not merely an offset. It is a pair of position and state:
 
 ~~~text
 Checkpoint = (offset, lexicalState)
 ~~~
 
-Hai checkpoint ở cùng offset nhưng có state khác nhau không tương đương. Nếu lexer khởi động lại với state sai, token đầu tiên có thể khác và sai lệch tiếp tục lan truyền.
+Two checkpoints at the same offset with different states are not equivalent. Restarting the lexer with the wrong state can alter the very first token and propagate errors forward.
 
-### Chọn checkpoint trước vùng sửa
+### Choosing a checkpoint before the edited region
 
-Nếu edit bắt đầu ở offset `editStart`, một cách an toàn là chọn checkpoint gần nhất có offset không lớn hơn `editStart`. Với lexer có token cần lookahead hoặc delimiter nhiều ký tự, checkpoint cần nằm trước ranh giới có thể bị ảnh hưởng. Nếu checkpoint nằm ngay tại ranh giới token đã được xác nhận và state đầy đủ, có thể bắt đầu từ đó.
+If an edit begins at `editStart`, a safe approach chooses the nearest checkpoint whose offset is no greater than `editStart`. For lexers with lookahead or multi-character delimiters, the checkpoint must precede any boundary that could be affected. If the checkpoint sits directly on a confirmed token boundary with complete state, scanning can start from there.
 
-## 7. Thuật toán lexer tăng dần tổng quát
+## 7. General Incremental Lexing Algorithm
 
-Giả sử phiên bản cũ có văn bản `S_old`, token `T_old` và checkpoint `C_old`. Người dùng áp dụng một edit thay đoạn `[a, b)` bằng văn bản mới `inserted`. Phiên bản mới là `S_new`.
+Suppose the old version has text `S_old`, tokens `T_old`, and checkpoints `C_old`. The user applies an edit replacing `[a, b)` with new text `inserted`. The new version is `S_new`.
 
-Độ dịch offset sau edit đơn giản được tính:
+A simple post-edit offset shift is calculated as:
 
 ~~~text
 delta = length(inserted) - (b - a)
 ~~~
 
-Các vị trí trước `a` không đổi. Các vị trí sau `b` được dịch thêm `delta` theo cùng hệ tọa độ. Vùng nằm trong hoặc chồng lấn với `[a, b)` cần được tính lại.
+Positions before `a` are unchanged. Positions at or after `b` shift by `delta` in the same coordinate system. Anything inside or overlapping `[a, b)` must be recomputed.
 
-### Các bước xử lý
+### Processing steps
 
-1. Xác định edit range và snapshot văn bản mới.
-2. Tìm checkpoint cũ an toàn gần nhất trước `a`.
-3. Giữ lại các token hoàn toàn nằm trước checkpoint.
-4. Khởi tạo lexer mới tại checkpoint với lexical state đã lưu.
-5. Quét token từ vị trí restart trên văn bản mới.
-6. Sau vùng edit, so sánh chuỗi token mới với token cũ đã dịch offset.
-7. Chỉ công nhận hội tụ khi token và lexical state tương ứng giống nhau trong một ranh giới an toàn.
-8. Ghép token mới với prefix cũ và suffix cũ đã được dịch vị trí.
-9. Cập nhật checkpoint, line index và thông tin phiên bản.
+1. Identify the edit range and the new text snapshot.
+2. Locate the nearest safe old checkpoint before `a`.
+3. Retain tokens completely preceding the checkpoint.
+4. Initialize a new lexer at the checkpoint with its saved lexical state.
+5. Scan tokens from the restart position on the new text.
+6. Past the edit region, compare the new token sequence with shifted old tokens.
+7. Declare convergence only when matching tokens and corresponding lexical state align at a safe boundary.
+8. Combine new tokens with the old prefix and the position-shifted old suffix.
+9. Update checkpoints, line index, and version metadata.
 
-### Sơ đồ quy trình
+### Process flowchart
 
 ~~~mermaid
 flowchart TD
-    A[Nhận edit và snapshot mới] --> B[Tìm checkpoint trước edit]
-    B --> C[Khôi phục lexical state]
-    C --> D[Quét token mới]
-    D --> E{Đã qua edit và tìm được điểm hội tụ?}
-    E -- Chưa --> D
-    E -- Rồi --> F[Giữ token mới trong vùng ảnh hưởng]
-    F --> G[Tái sử dụng suffix token cũ đã dịch offset]
-    G --> H[Cập nhật checkpoint và token cache]
-    H --> I[Thông báo token delta cho parser/editor]
+    A[Receive edit and new snapshot] --> B[Find checkpoint before edit]
+    B --> C[Restore lexical state]
+    C --> D[Scan new token]
+    D --> E{Past edit and convergence point found?}
+    E -- No --> D
+    E -- Yes --> F[Keep new tokens in affected region]
+    F --> G[Reuse shifted old token suffix]
+    G --> H[Update checkpoints and token cache]
+    H --> I[Notify parser/editor of token delta]
 ~~~
 
-Điều kiện hội tụ cần được định nghĩa cẩn thận. Chỉ thấy một token giống nhau chưa đủ; lexer phải xác nhận trạng thái sau token cũng tương đương để các token tiếp theo được phân tích theo cùng quy tắc.
+The convergence condition must be defined carefully. Seeing one matching token is not enough; the lexer must verify that post-token state also matches so downstream tokens will be analyzed under the same rules.
 
-## 8. Điểm hội tụ (convergence point)
+## 8. Convergence Points
 
-**Điểm hội tụ** là vị trí sau vùng chỉnh sửa tại đó việc phân tích mới đã trở lại cùng trạng thái từ vựng và cùng chuỗi token như lần phân tích cũ, sau khi điều chỉnh vị trí do edit. Từ đó trở đi, phần suffix cũ có thể được tái sử dụng nếu không có phụ thuộc khác làm thay đổi cách token hóa.
+A **convergence point** is a position after the edited region where the new analysis has returned to the exact same lexical state and token sequence as the previous analysis, after adjusting positions for the edit. From there onward, the old suffix can be reused provided no other dependency alters tokenization.
 
-### Vì sao phải so sánh cả token lẫn state?
+### Why compare both tokens and state?
 
-Xét hai vị trí có cùng ký tự `abc`. Ở chế độ bình thường, lexer có thể tạo `IDENTIFIER("abc")`; ở trong chuỗi, nó chỉ là nội dung của `STRING_TEXT`. Lexeme giống nhau nhưng token kind hoặc mode khác nhau.
+Consider two positions with identical characters `abc`. In normal mode, the lexer may produce `IDENTIFIER("abc")`; inside a string, it is merely `STRING_TEXT` content. Same lexeme, different token kind or mode.
 
-Ngay cả khi token hiện tại giống nhau, state sau token có thể khác. Ví dụ, một token mở string hoặc delimiter interpolation có thể khiến các ký tự tiếp theo được đọc theo chế độ khác. Do đó, điều kiện hội tụ cần bao gồm:
+Even when the current token matches, state after the token may differ. For instance, a string opener or interpolation delimiter can cause subsequent characters to be read in another mode. Therefore, convergence conditions should include:
 
-- Token kind giống nhau.
-- Lexeme hoặc nội dung token tương đương.
-- Các thông tin từ vựng ảnh hưởng token hóa tiếp theo giống nhau.
-- Trạng thái lexer sau ranh giới so sánh giống nhau.
-- Các điều kiện phụ thuộc phiên bản hoặc cấu hình lexer không thay đổi.
+- Identical token kind.
+- Equivalent lexeme or token content.
+- Identical lexical flags affecting subsequent tokenization.
+- Identical lexer state after the comparison boundary.
+- Unchanged lexer version or configuration dependencies.
 
-### So sánh với token cũ đã dịch offset
+### Comparing against offset-shifted old tokens
 
-Sau khi edit, token phía sau thường đổi offset dù nội dung không đổi. Vì vậy, không thể so sánh span cũ và mới một cách trực tiếp. Lexer cần ánh xạ vị trí cũ sang vị trí mới bằng edit map hoặc `delta`.
+After an edit, downstream tokens usually change offsets even when their content does not. Hence, old and new spans cannot be compared directly. The lexer must map old positions to new positions using an edit map or `delta`.
 
-Ví dụ, nếu chèn thêm 4 ký tự trước token `approveOrder`, token cũ có start offset `100` có thể tương ứng với token mới ở offset `104`. So sánh phải dùng nội dung, loại token và state; span được kiểm tra sau khi đã dịch.
+For example, if 4 characters are inserted before `approveOrder`, an old token with start offset `100` corresponds to a new token at offset `104`. Comparison must compare content, token kind, and state; spans are checked after shifting.
 
-### Một token giống nhau có đủ không?
+### Is a single matching token enough?
 
-Không nhất thiết. Một lexer có thể dùng lookahead, chế độ hoặc trạng thái phụ thuộc dòng. Để an toàn, có thể yêu cầu một chuỗi token liên tiếp cùng state đầu/cuối, hoặc so sánh tại checkpoint nơi state đã được lưu đầy đủ. Số token cần so sánh phụ thuộc cách lexer hoạt động; không có con số cố định đúng cho mọi DSL.
+Not necessarily. A lexer may use lookahead, modes, or line-dependent state. To be safe, require a sequence of consecutive matching tokens with matching start/end states, or compare at a checkpoint where full state is recorded. How many tokens to compare depends on lexer mechanics; there is no fixed number true for all DSLs.
 
-### Hội tụ không xảy ra
+### When convergence does not occur
 
-Nếu một chỉnh sửa làm thay đổi trạng thái từ vựng đến cuối tệp, sẽ không có điểm hội tụ trước EOF. Ví dụ, xóa dấu đóng comment nhiều dòng có thể khiến toàn bộ suffix trở thành comment. Khi đó, lexer phải quét đến cuối tài liệu và tạo token mới cho toàn bộ phần bị ảnh hưởng. Đây là trường hợp xấu nhất hợp lệ, không phải lỗi của thuật toán.
+If an edit alters lexical state all the way to the end of the file, no convergence point exists before EOF. For instance, deleting a multiline comment closer can turn the entire suffix into a comment. In that case, the lexer must scan to the end of the document and produce fresh tokens for the whole affected tail. This is a valid worst case, not an algorithm bug.
 
-## 9. Ví dụ: sửa định danh và tái sử dụng suffix
+## 9. Example: Editing an Identifier and Reusing the Suffix
 
-Trước chỉnh sửa:
+Before edit:
 
 ~~~text
 let order = loadOrder();
@@ -367,7 +367,7 @@ let tax = calculateTax(total);
 return total + tax;
 ~~~
 
-Người dùng đổi `total` ở dòng hai thành `grandTotal`:
+The user changes `total` on line two to `grandTotal`:
 
 ~~~text
 let order = loadOrder();
@@ -376,18 +376,18 @@ let tax = calculateTax(grandTotal);
 return grandTotal + tax;
 ~~~
 
-Nếu lexer không có từ khóa ngữ cảnh phụ thuộc tên biến, việc đổi định danh chỉ ảnh hưởng token của tên đó và các offset phía sau. Lexer có thể:
+If the lexer has no contextual keywords dependent on variable names, renaming an identifier only affects that token and downstream offsets. The lexer can:
 
-- Giữ token của dòng đầu.
-- Token hóa lại vùng chứa định danh được đổi.
-- Cập nhật offset các token phía sau theo độ dài chênh lệch.
-- Tái sử dụng token suffix nếu state hội tụ.
+- Keep tokens from the first line.
+- Re-tokenize the region containing the renamed identifier.
+- Update offsets of subsequent tokens by the length difference.
+- Reuse suffix tokens once state converges.
 
-Parser và bộ phân giải tên vẫn phải xử lý các tham chiếu `grandTotal` ở những nơi liên quan. Việc token hóa không đổi ở một dòng không có nghĩa binding ngữ nghĩa của nó chắc chắn không đổi.
+The parser and name resolver still need to process `grandTotal` references wherever relevant. Unchanged tokenization on a line does not imply its semantic bindings remain unchanged.
 
-## 10. Ví dụ: chỉnh sửa làm thay đổi trạng thái nhiều dòng
+## 10. Example: An Edit Changing Multiline State
 
-Trước chỉnh sửa:
+Before edit:
 
 ~~~text
 let title = "Order summary";
@@ -395,7 +395,7 @@ when order.isPaid then approveOrder;
 let status = PENDING;
 ~~~
 
-Người dùng xóa dấu nháy đóng ở dòng đầu:
+The user deletes the closing quote on the first line:
 
 ~~~text
 let title = "Order summary;
@@ -403,78 +403,78 @@ when order.isPaid then approveOrder;
 let status = PENDING;
 ~~~
 
-Nếu chuỗi trong DSL kéo dài đến khi có dấu nháy đóng, các ký tự từ `when` đến cuối có thể trở thành nội dung chuỗi. Token hóa của nhiều dòng thay đổi. Lexer không thể chỉ quét lại dòng đầu rồi tái sử dụng suffix cũ. Nó phải tiếp tục quét cho đến khi tìm được dấu nháy đóng và state trở lại chế độ bình thường, hoặc đến EOF.
+If DSL strings run until a closing quote, characters from `when` onward can become string content. Tokenization across multiple lines changes. The lexer cannot simply re-scan the first line and reuse the old suffix. It must keep scanning until it finds a closing quote and state returns to normal mode, or until EOF.
 
-Trường hợp này cho thấy phạm vi lexing bị ảnh hưởng được xác định bởi ngữ nghĩa từ vựng, không chỉ bởi số ký tự đã chỉnh sửa.
+This case illustrates that the affected lexing scope is determined by lexical semantics, not merely by the count of edited characters.
 
-## 11. Xử lý token có thể ghép qua ranh giới edit
+## 11. Handling Tokens That Merge Across Edit Boundaries
 
-Một lỗi triển khai phổ biến là bắt đầu lexer đúng tại ký tự đầu tiên được chèn rồi chỉ quét phần văn bản mới. Token có thể được hình thành từ ký tự ở cả hai phía của vùng sửa.
+A common implementation bug is starting the lexer right at the first inserted character and scanning only the new text. Tokens can be formed from characters on both sides of an edit.
 
-Ví dụ trước chỉnh sửa:
+Example before edit:
 
 ~~~text
 count / value
 ~~~
 
-Nếu chèn `*` ngay sau `/`, kết quả có thể chứa delimiter comment `/*` tùy quy tắc DSL. Tương tự, ghép `=` với `=` có thể tạo toán tử `==`; ghép chữ cái và chữ số có thể tạo thành một định danh hoặc literal khác.
+Inserting `*` right after `/` can form a `/*` comment delimiter depending on DSL rules. Likewise, joining `=` with `=` can form `==`; joining letters and digits can form a different identifier or literal.
 
-Vì vậy:
+Therefore:
 
-- Bắt đầu từ checkpoint trước token hoặc ranh giới có thể bị ghép.
-- Để lexer xử lý lại token ở hai phía nếu edit chạm ranh giới token.
-- Không tái sử dụng token có span chồng lấn vùng sửa.
-- Dùng đúng quy tắc longest match và lookahead của lexer.
+- Start from a checkpoint before any token or boundary that could merge.
+- Let the lexer reprocess tokens on both sides if the edit touches a token boundary.
+- Never reuse a token whose span overlaps the edit region.
+- Apply the lexer's exact longest-match and lookahead rules.
 
-Một số lexer dùng maximal munch: chọn lexeme dài nhất phù hợp. Với lexer như vậy, việc chèn một ký tự có thể làm thay đổi token liền kề dù ký tự đó nằm ngoài đoạn chèn.
+Some lexers use maximal munch: choosing the longest matching lexeme. In such lexers, inserting a character can alter an adjacent token even if that token lies outside the inserted slice.
 
-## 12. Trivia, comment và khoảng trắng
+## 12. Trivia, Comments, and Whitespace
 
-Lexer thường phân biệt token có ý nghĩa cú pháp với **trivia** như khoảng trắng, tab, newline và comment. Cách lưu trivia ảnh hưởng đến incremental lexing và khả năng giữ nguyên văn bản trong editor.
+Lexers often distinguish syntactically significant tokens from **trivia** such as spaces, tabs, newlines, and comments. How trivia is stored affects incremental lexing and text preservation in editors.
 
-### Trivia gắn với token
+### Trivia attached to tokens
 
-Một chiến lược là gắn leading trivia vào token tiếp theo. Ví dụ:
+One strategy attaches leading trivia to the following token. Example:
 
 ~~~text
 Token: IDENTIFIER("order")
 Leading trivia: newline + spaces
 ~~~
 
-Nếu người dùng chỉ đổi comment hoặc khoảng trắng, token cú pháp có thể giữ nguyên nhưng trivia thay đổi. Lexer cần thông báo thay đổi trivia cho formatter hoặc công cụ hiển thị nếu chúng quan tâm.
+If a user edits only a comment or whitespace, the syntactic token may remain unchanged while its trivia changes. The lexer must report trivia changes to formatters or rendering tools if they care about them.
 
-### Comment có ảnh hưởng đến trạng thái
+### Comments affecting state
 
-Comment một dòng thường kết thúc tại newline; comment nhiều dòng có thể kéo dài qua nhiều dòng. Sửa delimiter comment có thể ảnh hưởng đến mọi token phía sau. Vì vậy, dù comment không được parser xem như token cú pháp, trạng thái comment vẫn là một phần của lexical state.
+Single-line comments usually end at a newline; multiline comments can span many lines. Editing a comment delimiter can affect every downstream token. Thus, even if the parser ignores comments as syntactic tokens, comment state remains part of lexical state.
 
-### Giữ comment khi tái sử dụng suffix
+### Preserving comments when reusing suffixes
 
-Nếu comment được lưu riêng, suffix chỉ có thể tái sử dụng khi cả token và trivia tương ứng vẫn giống nhau theo quy tắc của hệ thống. Không nên giữ token cũ nhưng vô tình làm mất comment mới hoặc gắn comment vào token sai sau khi chèn/xóa.
+If comments are stored separately, a suffix can be reused only when both tokens and corresponding trivia still match under the system's rules. Never keep old tokens while accidentally dropping new comments or attaching comments to the wrong token after insertions/deletions.
 
-## 13. Lexer tăng dần với newline và indentation
+## 13. Incremental Lexers with Newlines and Indentation
 
-DSL có thể dùng newline như dấu kết thúc câu lệnh hoặc dùng thụt lề để tạo cấu trúc. Khi đó, thay đổi một dòng có thể ảnh hưởng các token cấu trúc ở những dòng sau.
+A DSL may use newlines as statement terminators or use indentation to define block structure. In that case, editing one line can affect structural tokens on subsequent lines.
 
-### Newline có ý nghĩa cú pháp
+### Syntactically significant newlines
 
-Nếu newline tạo token `NEWLINE`, chèn hoặc xóa newline có thể thay đổi ranh giới câu lệnh. Lexer phải cập nhật token newline và có thể cả token nối dòng hoặc kết thúc câu lệnh tự động.
+If newlines produce `NEWLINE` tokens, inserting or deleting a newline can alter statement boundaries. The lexer must update newline tokens and potentially line-continuation or automatic statement-terminator tokens.
 
-### Indentation-sensitive lexer
+### Indentation-sensitive lexers
 
-Một lexer kiểu Python có thể duy trì stack độ sâu thụt lề:
+A Python-style lexer can maintain an indentation depth stack:
 
 ~~~text
 indentStack = [0]
 ~~~
 
-Khi bắt đầu một dòng mới:
+At the start of a new line:
 
-- Nếu độ thụt lề lớn hơn đỉnh stack, phát `INDENT` và đẩy mức mới.
-- Nếu bằng đỉnh stack, không phát token thay đổi mức.
-- Nếu nhỏ hơn, phát một hoặc nhiều `DEDENT` cho đến khi khớp mức đã có.
-- Nếu mức thụt lề không khớp bất kỳ mức nào hợp lệ, báo lỗi theo quy tắc DSL.
+- If indentation exceeds the top of the stack, emit `INDENT` and push the new level.
+- If equal to the top of the stack, emit no level-change token.
+- If smaller, emit one or more `DEDENT` tokens until matching an existing level.
+- If the indentation matches no valid level, report an error per DSL rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow Order {
@@ -485,42 +485,42 @@ workflow Order {
 }
 ~~~
 
-Nếu người dùng tăng thụt lề của `archive`, token `INDENT`/`DEDENT` có thể thay đổi và làm parser nhóm câu lệnh khác đi. Checkpoint cần giữ indentation stack, không chỉ mode bình thường.
+If the user increases the indentation of `archive`, `INDENT`/`DEDENT` tokens can change and alter how the parser groups statements. Checkpoints must store the indentation stack, not just normal mode.
 
-### Hội tụ của indentation state
+### Convergence of indentation state
 
-Ngay cả khi token văn bản ở một dòng giống cũ, indentation stack có thể khác do một dòng trước đó đã đổi. Lexer chỉ nên tái sử dụng suffix khi stack và mọi trạng thái ảnh hưởng token hóa đã trở lại giống trạng thái cũ.
+Even when text tokens on a line look identical to before, the indentation stack might differ because an earlier line changed. The lexer should reuse the suffix only when the stack and all state affecting tokenization return to the prior state.
 
-## 14. Tài liệu chưa hoàn chỉnh trong lúc người dùng gõ
+## 14. Incomplete Documents While the User Is Typing
 
-Trong editor, lexer thường phải xử lý chương trình đang ở trạng thái chưa hoàn chỉnh. Người dùng có thể vừa gõ dấu nháy mở, dấu ngoặc hoặc một từ khóa mà chưa gõ phần còn lại.
+In an editor, the lexer frequently has to handle programs in an incomplete state. The user may have just typed an opening quote, brace, or keyword without typing the rest yet.
 
-Ví dụ:
+Example:
 
 ~~~text
 let message = "Order
 ~~~
 
-Đây có thể là chuỗi chưa đóng tại thời điểm hiện tại. Lexer nên tạo trạng thái hoặc token lỗi có thể phục hồi, thay vì dừng toàn bộ dịch vụ ngôn ngữ. Khi người dùng gõ thêm dấu nháy ở lần sửa sau, lexer sẽ cập nhật vùng bị ảnh hưởng.
+At this moment, this may be an unclosed string. The lexer should create a recoverable state or error token rather than halting the entire language service. When the user types the closing quote on the next edit, the lexer updates the affected region.
 
-### Token lỗi và trạng thái phục hồi
+### Error tokens and recovery states
 
-Lexer có thể biểu diễn:
+The lexer can represent:
 
-- Token hợp lệ.
-- Token lỗi chứa đoạn văn bản không hợp lệ.
-- Trạng thái chưa hoàn chỉnh, chẳng hạn string chưa đóng.
-- Diagnostic gắn với vị trí hoặc span thích hợp.
+- Valid tokens.
+- Error tokens holding invalid text slices.
+- Incomplete states, such as an unclosed string.
+- Diagnostics attached to appropriate positions or spans.
 
-Chính sách cụ thể tùy lexer. Điều quan trọng là lexer phải tiếp tục được gọi sau lần sửa tiếp theo và không giữ state lỗi cũ khi nội dung đã được sửa.
+Exact policy depends on the lexer. What matters is that the lexer remains callable on the next edit and does not carry over stale error state once content is fixed.
 
 ### Error recovery
 
-Một lexer có thể phục hồi bằng cách tiêu thụ ký tự không hợp lệ, phát token lỗi và tiếp tục từ một ranh giới có thể nhận diện. Khi incremental lexing, vùng phục hồi cũng cần được tính lại nếu edit thay đổi delimiter hoặc ký tự gây lỗi.
+A lexer can recover by consuming invalid characters, emitting an error token, and continuing from a recognizable boundary. During incremental lexing, recovered regions must also be recomputed if an edit alters the delimiter or offending character.
 
-## 15. Cấu trúc dữ liệu lưu token và checkpoint
+## 15. Data Structures for Tokens and Checkpoints
 
-Một triển khai có thể dùng danh sách token cùng chỉ mục checkpoint. Ví dụ khái niệm:
+An implementation can use a token list paired with a checkpoint index. Conceptual example:
 
 ~~~java
 record Token(
@@ -544,19 +544,19 @@ record Checkpoint(
 ) {}
 ~~~
 
-Đây là mô hình minh họa. Trong hệ thống thực tế, `LexerState` có thể cần stack mode, delimiter chuỗi, trạng thái interpolation, trạng thái escape, thông tin dòng và các tham số khác. Cấu trúc state cần bất biến hoặc được sao chép an toàn khi tạo checkpoint; không nên để mọi checkpoint cùng tham chiếu đến một stack mutable đang tiếp tục thay đổi.
+This model is illustrative. In a production system, `LexerState` may need a mode stack, string delimiters, interpolation state, escape state, line info, and other fields. State structures must be immutable or safely copied when creating checkpoints; never let multiple checkpoints share references to a mutable stack that keeps changing.
 
-### Lưu state trước hay sau token?
+### Save state before or after a token?
 
-Checkpoint có thể lưu state ngay trước token kế tiếp hoặc ngay sau token vừa quét. Cả hai cách đều dùng được, miễn là hợp đồng nhất quán. Ví dụ, nếu checkpoint lưu `stateBeforeNextToken`, khi restart lexer phải bắt đầu tại `sourceOffset` và xử lý token kế tiếp từ state đó.
+Checkpoints can store state right before the next token or right after the just-scanned token. Both work, provided the contract is consistent. For instance, if a checkpoint stores `stateBeforeNextToken`, upon restart the lexer must begin at `sourceOffset` and scan the next token from that state.
 
-### Snapshot của trạng thái
+### State snapshots
 
-Nếu state chứa stack hoặc danh sách, checkpoint phải lưu snapshot độc lập hoặc một cấu trúc persistent. Nếu chỉ giữ tham chiếu đến stack mutable, các lần quét sau có thể làm thay đổi state của checkpoint cũ và khiến việc restart không còn đúng.
+If state contains stacks or lists, checkpoints must store independent snapshots or a persistent data structure. Holding references to a mutable stack lets later scans mutate older checkpoints and break restarts.
 
-## 16. Pseudocode cho incremental lexing
+## 16. Pseudocode for Incremental Lexing
 
-Pseudocode dưới đây mô tả một edit đơn giản trên tài liệu có một vùng thay thế. Nó tập trung vào nguyên tắc, không phải API của một thư viện cụ thể.
+The pseudocode below outlines a simple edit on a document with one replacement region. It focuses on principles rather than a specific library API.
 
 ~~~text
 applyEdit(oldDocument, oldTokens, oldCheckpoints, edit):
@@ -608,67 +608,67 @@ applyEdit(oldDocument, oldTokens, oldCheckpoints, edit):
     return TokenSnapshot(newDocument.version, newTokens, newCheckpoints)
 ~~~
 
-Trong triển khai thật, `mapNewOffsetToOldOffset`, `findComparableCheckpoint` và `recentTokensMatch` phải xử lý chính xác edit map, ranh giới token, state và nhiều edit. Không nên sao chép pseudocode thành thuật toán mà chưa xác định hợp đồng của các hàm này.
+In a real implementation, `mapNewOffsetToOldOffset`, `findComparableCheckpoint`, and `recentTokensMatch` must accurately handle edit maps, token boundaries, state, and multiple edits. Do not copy this pseudocode into an algorithm without first specifying the contracts of those helper functions.
 
-### Vì sao cần so sánh chuỗi token gần nhất?
+### Why compare a window of recent tokens?
 
-Một điểm trùng state tại một offset có thể chưa đủ nếu token vừa tạo ra đang thuộc một vùng bị thay đổi hoặc nếu lexer có lookahead chưa được phản ánh trong checkpoint. Một số triển khai so sánh một đoạn token liên tiếp cùng checkpoint state; số token hoặc chiều dài đoạn phụ thuộc thiết kế. Mục tiêu là chứng minh phần suffix cũ vẫn được token hóa theo đúng cùng trạng thái.
+Matching state at a single offset might not suffice if the token just created belongs to a modified region or if the lexer uses lookahead not yet reflected in the checkpoint. Some implementations compare a consecutive sequence of tokens along with checkpoint state; window count or length depends on design. The goal is proving the old suffix will still tokenize under the exact same state.
 
-## 17. Ánh xạ offset sau chỉnh sửa
+## 17. Mapping Offsets After Edits
 
-Khi nội dung thay đổi, offset của phần văn bản phía sau có thể dịch chuyển. Incremental lexer cần một edit map để so sánh token cũ và mới cũng như cập nhật span.
+When content changes, offsets of downstream text can shift. An incremental lexer needs an edit map to compare old and new tokens as well as update spans.
 
-### Một edit
+### Single edit
 
-Với edit thay đoạn cũ `[a, b)` bằng `inserted`, đặt:
+For an edit replacing old range `[a, b)` with `inserted`, let:
 
 ~~~text
 delta = insertedLength - (b - a)
 ~~~
 
-Ánh xạ vị trí cũ sang mới:
+Mapping old positions to new positions:
 
-- `p < a`: vị trí không đổi.
-- `p >= b`: vị trí mới là `p + delta`.
-- `a <= p < b`: vị trí nằm trong vùng bị thay; không thể ánh xạ trực tiếp nếu không có quy tắc riêng.
+- `p < a`: position unchanged.
+- `p >= b`: new position is `p + delta`.
+- `a <= p < b`: position lies inside the replaced region; cannot be mapped directly without special rules.
 
-Span nằm hoàn toàn trước edit có thể giữ nguyên. Span nằm hoàn toàn sau edit có thể dịch cả hai đầu. Span chồng lấn edit cần được tạo lại.
+Spans lying completely before the edit stay untouched. Spans lying completely after the edit shift both endpoints. Spans overlapping the edit must be recreated.
 
-### Nhiều edit
+### Multiple edits
 
-Editor có thể gửi một hoặc nhiều thay đổi trong cùng một phiên cập nhật. Nếu có nhiều edit, cần áp dụng theo thứ tự và hệ tọa độ được giao thức quy định. Một số giao thức gửi các range tính trên nội dung trước mọi thay đổi; một số cơ chế gửi từng thay đổi tuần tự trên snapshot mới nhất. Lexer phải tuân theo đúng hợp đồng đầu vào.
+Editors may submit one or multiple changes within a single update pass. With multiple edits, apply them in the order and coordinate system specified by the protocol. Some protocols send all ranges relative to the pre-edit text; others send sequential edits against the latest snapshot. The lexer must follow the exact input contract.
 
-### Không dùng offset cũ với văn bản mới
+### Do not apply old offsets to new text
 
-Token cũ thuộc version `v` không nên được cắt trực tiếp từ text buffer version `v+1` bằng offset cũ nếu edit đã làm dịch vị trí. Cần giữ snapshot cũ, ánh xạ offset hoặc dùng token slice gắn với phiên bản nguồn. Đây là một nguồn lỗi phổ biến khi tái sử dụng token.
+Old tokens belonging to version `v` must not be sliced directly from a version `v+1` text buffer using old offsets when edits have shifted positions. Keep the old snapshot, map offsets, or use token slices tied to the source version. This is a frequent source of bugs when reusing tokens.
 
-## 18. Tổ chức bộ đệm văn bản
+## 18. Text Buffer Organization
 
-Hiệu quả của incremental lexing phụ thuộc cả cấu trúc lưu văn bản. Nếu chèn một ký tự vào đầu chuỗi lớn khiến toàn bộ chuỗi phải sao chép, chi phí buffer có thể lấn át lợi ích của lexer.
+Incremental lexing efficiency also depends on the text storage structure. If inserting one character near the start of a huge string copies the entire string, buffer overhead can outweigh lexer savings.
 
-### String hoặc mảng ký tự liên tục
+### Strings or contiguous character arrays
 
-Ưu điểm là truy cập offset nhanh và đơn giản. Nhược điểm là chèn/xóa giữa tài liệu có thể phải sao chép phần lớn nội dung tùy runtime.
+Advantages are fast offset access and simplicity. The disadvantage is that mid-document insertions/deletions may copy large chunks of text depending on the runtime.
 
-### Piece table
+### Piece tables
 
-Piece table giữ nội dung gốc và nội dung chèn trong các buffer riêng, còn tài liệu hiện tại là danh sách các đoạn tham chiếu đến buffer. Chỉnh sửa có thể tạo hoặc tách piece thay vì sao chép toàn bộ văn bản.
+A piece table keeps original text and inserted text in separate buffers, while the current document is a list of spans referencing those buffers. Edits create or split pieces rather than copying the entire text.
 
-### Rope
+### Ropes
 
-Rope biểu diễn văn bản bằng cây các đoạn chuỗi. Chèn/xóa có thể thực hiện bằng cách thay đổi một số nút trong cây thay vì di chuyển toàn bộ ký tự. Rope phù hợp với tài liệu lớn và chỉnh sửa thường xuyên, nhưng việc ánh xạ offset, dòng và cột cần được triển khai cẩn thận.
+A rope represents text as a tree of string chunks. Insertions/deletions modify only a handful of tree nodes rather than moving all characters. Ropes suit large documents and frequent edits, though offset, line, and column mappings must be implemented carefully.
 
-### Chọn cấu trúc dữ liệu
+### Choosing a data structure
 
-Không phải DSL nào cũng cần rope hoặc piece table. Với tệp nhỏ và ít chỉnh sửa, chuỗi đơn giản có thể đủ. Với editor chuyên nghiệp và tài liệu lớn, cấu trúc dữ liệu hỗ trợ chỉnh sửa hiệu quả có thể đáng đầu tư. Cần đo thời gian cập nhật tổng thể gồm buffer, lexer, parser và diagnostic.
+Not every DSL needs a rope or piece table. For small files with infrequent edits, plain strings may suffice. For full-featured editors and large documents, edit-friendly data structures can be worthwhile. Measure end-to-end update latency across buffer, lexer, parser, and diagnostics.
 
-## 19. Kết hợp lexer tăng dần với parser tăng dần
+## 19. Combining Incremental Lexing with Incremental Parsing
 
-Lexer tăng dần chỉ cập nhật token. Parser cần nhận biết vùng token nào đã thay đổi để cập nhật cây cú pháp. Hai thành phần có thể được thiết kế độc lập nhưng phải thống nhất về version, token identity và phạm vi thay đổi.
+Incremental lexing updates only tokens. The parser needs to know which token range changed to update the syntax tree. Both components can be designed independently as long as they agree on versions, token identity, and change ranges.
 
-### Token delta
+### Token deltas
 
-Thay vì gửi lại toàn bộ danh sách token, lexer có thể cung cấp delta:
+Instead of returning the full token list, the lexer can supply a delta:
 
 ~~~text
 TokenDelta
@@ -677,283 +677,283 @@ TokenDelta
   documentVersion: 42
 ~~~
 
-Parser có thể dùng delta để xác định các node hoặc production có thể bị ảnh hưởng. Nếu parser không hỗ trợ cập nhật gia tăng, nó vẫn có thể phân tích lại toàn bộ token mới; lexer tăng dần vẫn có ích cho highlighting và các dịch vụ khác.
+The parser can use the delta to locate potentially affected nodes or productions. If the parser does not support incremental updates, it can still re-parse the updated token list; incremental lexing still benefits highlighting and other services.
 
-### Token không đổi không đồng nghĩa AST không đổi
+### Unchanged tokens do not mean an unchanged AST
 
-Một chỉnh sửa có thể không đổi token kind nhưng làm thay đổi vị trí hoặc binding. Ví dụ đổi tên một định danh từ `limit` thành `cap` vẫn tạo token `IDENTIFIER`, nhưng parser có thể tạo cùng cấu trúc AST trong khi name resolution phải cập nhật symbol reference. Vì vậy, các tầng sau cần nhận biết cả nội dung token và vị trí/phiên bản phù hợp.
+An edit may leave token kinds unchanged while changing positions or bindings. For example, renaming an identifier from `limit` to `cap` still yields an `IDENTIFIER` token, yet while the parser might build the same AST shape, name resolution must update symbol references. Hence, downstream layers need visibility into both token contents and appropriate positions/versions.
 
-### Contextual keyword
+### Contextual keywords
 
-Nếu một từ chỉ được xem là keyword trong một ngữ cảnh cú pháp cụ thể, lexer có thể phát token `IDENTIFIER` chung rồi parser diễn giải theo ngữ cảnh. Đây thường là cách giữ lexer đơn giản và giảm phụ thuộc ngữ nghĩa. Nếu lexer trực tiếp phân loại contextual keyword dựa trên parser state, incremental restart phải lưu hoặc khôi phục đủ context đó.
+If a word acts as a keyword only in a specific syntactic context, the lexer can emit a generic `IDENTIFIER` token and let the parser interpret it contextually. This generally keeps the lexer simple and lowers semantic coupling. If the lexer classifies contextual keywords directly based on parser state, incremental restarts must save or restore enough of that context.
 
-### Phạm vi invalidation
+### Invalidation scope
 
-Parser có thể cần tái phân tích xa hơn vùng token thay đổi do cấu trúc cú pháp lồng nhau. Ví dụ, thêm dấu ngoặc mở có thể làm thay đổi cách nhóm biểu thức đến dấu ngoặc đóng tương ứng. Do đó, phạm vi incremental parsing không nhất thiết bằng phạm vi incremental lexing.
+The parser may need to re-parse beyond the changed token range due to nested syntactic structures. For instance, inserting an opening parenthesis may leave most lexer tokens intact while forcing the parser to re-group expressions up to the matching closing parenthesis. Thus, incremental parsing scope does not necessarily equal incremental lexing scope.
 
-## 20. Lexer tăng dần và syntax highlighting
+## 20. Incremental Lexing and Syntax Highlighting
 
-Syntax highlighter cần phân loại token để tô màu. Khi lexer cập nhật token, highlighter có thể chỉ cập nhật các vùng bị ảnh hưởng.
+A syntax highlighter classifies tokens for coloring. When the lexer updates tokens, the highlighter can update only affected spans.
 
-### Tái sử dụng token để tô màu
+### Reusing tokens for highlighting
 
-Nếu token kind và lexical state không đổi, vùng highlight tương ứng thường có thể được giữ. Nếu token kind đổi từ `IDENTIFIER` sang `STRING_TEXT`, highlighter phải cập nhật màu cho vùng đó và mọi phần bị ảnh hưởng.
+If token kinds and lexical states remain unchanged, the corresponding highlight spans can normally be preserved. If a token kind switches from `IDENTIFIER` to `STRING_TEXT`, the highlighter must re-color that span and all affected portions.
 
 ### Semantic highlighting
 
-Một số màu phụ thuộc vào phân giải tên và kiểu, không chỉ token kind. Ví dụ, hai token đều là identifier nhưng một token là biến cục bộ, token kia là tên kiểu. Lexer tăng dần không tự quyết định semantic highlighting; bộ phân giải và type checker cần phát delta riêng.
+Some colors depend on name resolution and types rather than token kinds alone. For instance, two tokens are both identifiers, yet one is a local variable and the other is a type name. An incremental lexer does not compute semantic highlighting on its own; the name resolver and type checker emit separate deltas.
 
-### Tokenization trong tài liệu chưa hoàn chỉnh
+### Tokenization in incomplete documents
 
-Editor có thể tô màu chuỗi chưa đóng, comment chưa đóng hoặc token chưa hoàn chỉnh theo một kiểu riêng. Khi người dùng tiếp tục gõ, lexer cập nhật state và highlighter cập nhật lại phần bị ảnh hưởng. Không nên để lỗi chưa hoàn chỉnh khiến toàn bộ highlighting biến mất.
+An editor can style unclosed strings, unclosed comments, or partial tokens distinctly. As the user keeps typing, the lexer updates state and the highlighter updates affected regions. Incomplete errors should never make all highlighting vanish.
 
-## 21. Những cấu trúc làm phạm vi tái phân tích mở rộng
+## 21. Constructs That Expand Re-Lexing Scope
 
-Một số cấu trúc có thể khiến một chỉnh sửa nhỏ ảnh hưởng đến phần lớn tài liệu:
+Certain constructs can cause a small edit to affect a large portion of the document:
 
-| Cấu trúc | Chỉnh sửa | Phạm vi có thể bị ảnh hưởng |
+| Construct | Edit | Potentially affected range |
 |---|---|---|
-| Chuỗi nhiều dòng | Xóa dấu nháy đóng | Từ vị trí sửa đến dấu nháy đóng tiếp theo hoặc EOF. |
-| Comment nhiều dòng | Xóa `*/` | Có thể đến delimiter đóng tiếp theo hoặc EOF. |
-| Comment lồng nhau | Thay đổi delimiter ở một cấp | Đến khi comment depth trở lại giá trị cũ. |
-| String interpolation | Thay đổi `${`, `{` hoặc `}` | Có thể ảnh hưởng mode stack đến điểm cân bằng tiếp theo. |
-| Indentation-sensitive syntax | Thay đổi thụt lề | Đến khi indentation stack hội tụ lại. |
-| Heredoc/template | Thay đổi identifier delimiter | Đến delimiter kết thúc tương ứng. |
-| Escape sequence | Chèn/xóa dấu `\\` | Có thể làm thay đổi cách hiểu ký tự kế tiếp và phần sau. |
-| Multi-character operator | Chèn ký tự ở ranh giới | Các token lân cận có thể ghép hoặc tách. |
+| Multiline string | Deleting closing quote | From edit position to next closing quote or EOF. |
+| Multiline comment | Deleting `*/` | Potentially up to the next closing delimiter or EOF. |
+| Nested comments | Changing delimiter at one level | Until comment depth returns to its prior value. |
+| String interpolation | Changing `${`, `{`, or `}` | Can affect the mode stack until the next balanced point. |
+| Indentation-sensitive syntax | Changing indentation | Until the indentation stack converges again. |
+| Heredoc/template | Changing identifier delimiter | Up to the matching closing delimiter. |
+| Escape sequence | Inserting/deleting `\\` | Can alter how the next character and subsequent text are parsed. |
+| Multi-character operator | Inserting character at boundary | Adjacent tokens may merge or split. |
 
-Đây là lý do incremental lexer cần dựa vào state và convergence thay vì giới hạn cứng việc quét lại ở một số dòng cố định.
+This is why incremental lexers rely on state and convergence rather than hardcoding re-scans to a fixed number of lines.
 
-## 22. Tối ưu checkpoint và token reuse
+## 22. Optimizing Checkpoints and Token Reuse
 
-Checkpoint quá dày làm tăng bộ nhớ; checkpoint quá thưa làm tăng khoảng phải quét lại. Thiết kế cần cân bằng giữa chi phí lưu state và chi phí restart.
+Too many checkpoints increase memory usage; too few increase re-scan distance. Designs must balance state storage cost against restart cost.
 
-### Checkpoint theo dòng
+### Line-based checkpoints
 
-Phù hợp với DSL có newline rõ ràng và state nhỏ. Có thể lưu ở mọi dòng hoặc mỗi một số dòng, tùy kích thước tài liệu và tần suất edit.
+Suited for DSLs with clear newlines and small state. Can be stored on every line or every N lines depending on document size and edit frequency.
 
-### Checkpoint theo token
+### Token-based checkpoints
 
-Phù hợp khi dòng rất dài hoặc cấu trúc token hóa có nhiều điểm restart an toàn. Cần bảo đảm checkpoint không nằm giữa một token hoặc giữa một chuỗi escape chưa hoàn chỉnh.
+Suited when lines are very long or tokenization offers frequent safe restart points. Ensure checkpoints never fall mid-token or mid-escape sequence.
 
-### Checkpoint thích ứng
+### Adaptive checkpoints
 
-Hệ thống có thể tăng mật độ checkpoint quanh vùng thường xuyên chỉnh sửa hoặc trong vùng có cấu trúc nhiều dòng, nhưng phải bảo đảm state snapshot chính xác. Tối ưu thích ứng chỉ nên triển khai khi số liệu đo cho thấy lợi ích.
+The system can increase checkpoint density around frequently edited areas or multiline regions, provided state snapshots remain accurate. Implement adaptive optimizations only when benchmarks demonstrate a clear benefit.
 
 ### Structural reuse
 
-Khi suffix token được tái sử dụng, có thể dùng lại đối tượng token cũ nếu:
+When a token suffix is reused, old token objects can be reused if:
 
-- Nội dung và loại token không đổi.
-- State đầu vào tương ứng giống nhau.
-- Token không phụ thuộc vào phiên bản nguồn theo cách không thể cập nhật.
-- Span và trivia có thể được dịch hoặc biểu diễn qua source slice hợp lệ.
-- Metadata gắn với token vẫn còn hiệu lực.
+- Token content and kind are unchanged.
+- Corresponding input state is identical.
+- Tokens do not depend on source version in an un-updatable way.
+- Spans and trivia can be shifted or expressed via valid source slices.
+- Token-attached metadata remains valid.
 
-Nếu token giữ offset tuyệt đối bên trong đối tượng bất biến, việc dịch vị trí có thể yêu cầu tạo wrapper hoặc token mới. Một cách khác là lưu token theo offset tương đối trong segment, rồi đặt segment vào vị trí mới.
+If tokens store absolute offsets inside immutable objects, shifting positions may require wrappers or new token instances. Another option is storing tokens with relative offsets inside segments and relocating segments to new base offsets.
 
-## 23. Nhiều chỉnh sửa và cập nhật liên tục
+## 23. Multiple Edits and Continuous Updates
 
-Trong khi lexer đang xử lý một snapshot, người dùng có thể tiếp tục sửa tài liệu. Hệ thống cần tránh để kết quả cũ ghi đè kết quả mới.
+While the lexer is processing one snapshot, the user may keep editing the document. The system must prevent stale results from overwriting newer ones.
 
 ### Versioning
 
-Mỗi lần thay đổi tài liệu tăng version. Kết quả lexer phải gắn với version đầu vào. Trước khi công bố kết quả, hệ thống kiểm tra version đó còn là version hiện hành hay không.
+Every document change increments the version. Lexer results must be tagged with the input version. Before publishing results, verify that the version is still current.
 
-### Hủy tác vụ cũ
+### Canceling stale tasks
 
-Nếu lexing trên tài liệu lớn mất nhiều thời gian và có edit mới, có thể hủy hoặc bỏ qua tác vụ cũ để ưu tiên snapshot mới nhất. Tuy nhiên, tác vụ bị hủy không được để lại token cache ở trạng thái nửa cũ nửa mới.
+If lexing a huge document takes noticeable time and a new edit arrives, cancel or discard the stale task to prioritize the latest snapshot. However, a canceled task must never leave the token cache in a half-old, half-new state.
 
-### Gộp chỉnh sửa
+### Coalescing edits
 
-Khi có nhiều edit liên tiếp, hệ thống có thể gộp chúng thành một vùng thay đổi lớn hơn để giảm số lần restart. Việc gộp phải giữ đúng thứ tự và mapping offset. Không nên gộp các edit từ những version khác nhau nếu không có phép biến đổi range tương ứng.
+When multiple rapid edits occur consecutively, the system can merge them into a larger changed range to reduce restarts. Merging must preserve order and offset mappings. Never merge edits from different versions without applying corresponding range transformations.
 
-### Kết quả lỗi thời
+### Stale results
 
-Diagnostic hoặc token delta thuộc version cũ phải được bỏ qua hoặc được đánh dấu rõ. Nếu không, editor có thể hiển thị lỗi ở vị trí không còn liên quan đến nội dung hiện tại.
+Diagnostics or token deltas belonging to older versions must be ignored or explicitly tagged. Otherwise, the editor might display errors at locations no longer matching current content.
 
-## 24. Unicode và hệ tọa độ trong incremental lexing
+## 24. Unicode and Coordinate Systems in Incremental Lexing
 
-Lexer có thể dùng byte offset, Unicode code point hoặc UTF-16 code unit. Edit range từ editor có thể dùng hệ tọa độ khác với lexer. Cần chuyển đổi chính xác trước khi tính restart, delta và span.
+Lexers may use byte offsets, Unicode code points, or UTF-16 code units. Edit ranges from the editor may use a different coordinate system from the lexer. Convert accurately before computing restarts, deltas, and spans.
 
-### Chỉnh sửa ký tự nhiều byte
+### Editing multi-byte characters
 
-Với UTF-8, một code point có thể chiếm nhiều byte. Không được đặt checkpoint ở giữa chuỗi byte của một code point. Nếu editor gửi UTF-16 position, cần ánh xạ sang byte boundary hợp lệ.
+In UTF-8, a single code point can occupy multiple bytes. Never place a checkpoint inside the byte sequence of a single code point. If the editor sends UTF-16 positions, map them to valid byte boundaries.
 
-### Surrogate pair
+### Surrogate pairs
 
-Trong UTF-16, một code point ngoài BMP chiếm hai code unit. Nếu edit chỉ thay một nửa surrogate pair, văn bản có thể ở trạng thái Unicode không hợp lệ theo cách biểu diễn chuỗi của hệ thống. Lớp text buffer và giao thức editor cần xác định cách xử lý.
+In UTF-16, a non-BMP code point takes two code units. If an edit replaces only half of a surrogate pair, text can enter an invalid Unicode state under the system's string representation. The text buffer and editor protocol must define how to handle this.
 
 ### Combining marks
 
-Một ký tự hiển thị có thể gồm nhiều code point. Offset logic của lexer vẫn phải dựa trên đơn vị đã chọn, không dựa vào số ô hiển thị. Khi hiển thị lỗi, editor tự ánh xạ span sang vị trí hiển thị.
+One displayed character can span multiple code points. Logical lexer offsets must still rely on the chosen code unit/point unit, not visual cell counts. When rendering errors, the editor maps spans to display columns itself.
 
-### Newline và tab
+### Newlines and tabs
 
-CRLF có hai code unit hoặc byte nhưng thường là một newline logic. Tab có thể chiếm nhiều ô hiển thị. Edit mapping và line index cần dùng cùng một quy ước để không làm lệch checkpoint hoặc diagnostic.
+CRLF has two code units or bytes yet normally acts as one logical newline. Tabs can span multiple display columns. Edit mappings and line indices must follow the same convention so checkpoints and diagnostics do not drift.
 
-## 25. Lexer tăng dần trong DSL có nhiều nguồn
+## 25. Incremental Lexers in Multi-Source DSLs
 
-Một chương trình DSL có thể được tạo từ nhiều tệp, import hoặc include. Mỗi tài liệu nên có lexer state, token cache và version riêng.
+A DSL program can span multiple files, imports, or includes. Each document should maintain its own lexer state, token cache, and version.
 
-Nếu một tệp được sửa:
+When one file is edited:
 
-- Lexer của tệp đó cập nhật token theo snapshot mới.
-- Các tệp khác không cần tái phân tích từ vựng nếu nội dung không đổi.
-- Parser hoặc name resolver có thể cần cập nhật các module phụ thuộc nếu khai báo hoặc interface thay đổi.
-- Nếu lexer có directive làm thay đổi cách token hóa của tệp khác, hệ thống cần mô hình hóa phụ thuộc đó rõ ràng.
+- That file's lexer updates tokens for the new snapshot.
+- Other files do not need lexical re-analysis if their content is unchanged.
+- The parser or name resolver may need to update dependent modules if declarations or interfaces changed.
+- If the lexer supports directives altering how other files tokenize, model that dependency explicitly.
 
-Ví dụ, một DSL có directive cấu hình chế độ từ vựng cho toàn module. Nếu thay đổi directive làm đổi quy tắc token hóa ở nhiều tệp, chỉ lex lại tệp chứa directive là chưa đủ. Thiết kế tốt thường cố gắng giữ cấu hình lexer ở cấp tài liệu hoặc module rõ ràng, tránh phụ thuộc ẩn.
+For example, a DSL might have a directive configuring lexical mode for an entire module. If changing that directive alters tokenization rules across multiple files, re-lexing only the file containing the directive is insufficient. Good designs keep lexer configuration explicitly per document or module, avoiding hidden cross-file dependencies.
 
-## 26. Phân biệt incremental lexing với incremental parsing
+## 26. Distinguishing Incremental Lexing from Incremental Parsing
 
-Hai kỹ thuật thường đi cùng nhau nhưng giải quyết các bài toán khác nhau.
+Both techniques frequently work together, yet they solve different problems.
 
-| Tiêu chí | Incremental lexing | Incremental parsing |
+| Criterion | Incremental lexing | Incremental parsing |
 |---|---|---|
-| Đầu vào | Văn bản nguồn và lexical state. | Chuỗi token và trạng thái/cấu trúc parser. |
-| Đầu ra | Token mới và token được tái sử dụng. | CST/AST mới và các nút cú pháp được tái sử dụng. |
-| Phụ thuộc chính | Delimiter, mode, escape, comment, indentation và ranh giới token. | Grammar, cấu trúc lồng nhau, precedence và trạng thái parser. |
-| Phạm vi ảnh hưởng | Có thể kéo dài đến khi lexical state hội tụ. | Có thể kéo dài đến khi cấu trúc cú pháp hội tụ hoặc đến ranh giới production an toàn. |
-| Lỗi thường gặp | Token kind hoặc span sai sau edit. | Cây cú pháp sai hoặc tái sử dụng node không hợp lệ. |
+| Input | Source text and lexical state. | Token sequence and parser state/structure. |
+| Output | New tokens and reused tokens. | New CST/AST and reused syntax nodes. |
+| Primary dependencies | Delimiters, modes, escapes, comments, indentation, and token boundaries. | Grammar, nested structure, precedence, and parser state. |
+| Impact scope | Can extend until lexical state converges. | Can extend until syntactic structure converges or to a safe production boundary. |
+| Common bugs | Wrong token kind or span after an edit. | Wrong syntax tree or invalid node reuse. |
 
-Ví dụ, đổi tên `total` thành `grandTotal` có thể chỉ thay token identifier ở lexer, nhưng parser có thể tái sử dụng gần như toàn bộ cấu trúc biểu thức. Name resolver vẫn cần cập nhật symbol references. Ngược lại, thêm một dấu ngoặc mở có thể khiến lexer không thay đổi nhiều token, nhưng parser phải tái phân tích một biểu thức hoặc block lớn hơn.
+For instance, renaming `total` to `grandTotal` may only change an identifier token in the lexer while the parser reuses nearly the entire expression structure. Name resolution still updates symbol references. Conversely, inserting an opening brace may leave most lexer tokens unchanged while forcing the parser to re-parse a larger expression or block.
 
-## 27. Độ phức tạp và hiệu năng
+## 27. Complexity and Performance
 
-Với lexer toàn phần, chi phí một lần quét thường là (O(n)), trong đó `n` là độ dài văn bản. Với lexer tăng dần, chi phí một edit lý tưởng gần với kích thước vùng bị ảnh hưởng cộng khoảng tìm hội tụ:
+For a full lexer, the cost of one scan is typically (O(n)), where `n` is the text length. For an incremental lexer, the cost of an edit is ideally close to the size of the affected region plus the convergence search window:
 
 ~~~text
 incremental cost ≈ restart distance + relexed region + convergence check
 ~~~
 
-Nếu edit cục bộ và state nhanh chóng hội tụ, lượng công việc có thể nhỏ hơn đáng kể so với `O(n)`. Tuy nhiên, trường hợp xấu nhất vẫn là `O(n)` khi chỉnh sửa làm thay đổi lexical state đến cuối tệp.
+When edits are local and state converges rapidly, work can be significantly less than `O(n)`. Still, the worst case remains `O(n)` when an edit alters lexical state all the way to the end of the file.
 
-### Các yếu tố ảnh hưởng hiệu năng
+### Factors affecting performance
 
-- Khoảng cách từ edit đến checkpoint gần nhất.
-- Kích thước vùng cần lex lại trước khi hội tụ.
-- Chi phí snapshot và so sánh lexical state.
-- Cách lưu token và trivia.
-- Cấu trúc text buffer và edit mapping.
-- Mật độ checkpoint.
-- Số lượng tài liệu và version đang được giữ.
-- Chi phí thông báo token delta cho parser/editor.
+- Distance from the edit to the nearest checkpoint.
+- Size of the region needing re-lexing before convergence.
+- Cost of snapshotting and comparing lexical state.
+- How tokens and trivia are stored.
+- Text buffer structure and edit mapping.
+- Checkpoint density.
+- Number of documents and versions retained.
+- Cost of emitting token deltas to the parser/editor.
 
-### Đo lường đúng
+### Measuring properly
 
-Không nên chỉ đo thời gian `nextToken()`. Cần đo toàn bộ đường đi từ nhận edit đến khi token delta và diagnostic có thể được hiển thị. Các chỉ số hữu ích gồm:
+Do not measure `nextToken()` alone. Measure the entire path from receiving an edit until token deltas and diagnostics can be displayed. Useful metrics include:
 
-- Số ký tự được quét lại.
-- Số token được tạo mới.
-- Số token được tái sử dụng.
-- Số checkpoint được truy vấn hoặc tạo lại.
-- Thời gian trung bình và percentile cao của cập nhật.
-- Bộ nhớ token cache và checkpoint.
-- Tỷ lệ edit phải quét đến EOF.
+- Characters re-scanned.
+- Newly created tokens.
+- Reused tokens.
+- Checkpoints queried or rebuilt.
+- Mean and high-percentile update latencies.
+- Memory footprint of token caches and checkpoints.
+- Rate of edits scanning all the way to EOF.
 
-Đo trên các tài liệu thực tế và các kiểu chỉnh sửa phổ biến giúp quyết định có cần tối ưu phức tạp hơn hay không.
+Benchmark on realistic documents and common edit patterns before deciding whether complex optimizations are worthwhile.
 
-## 28. Kiểm thử tính đúng đắn
+## 28. Correctness Testing
 
-Lexer tăng dần cần được kiểm thử để bảo đảm kết quả luôn tương đương với lexer toàn phần trên cùng snapshot mới. Đây là cách kiểm chứng quan trọng nhất vì thuật toán tái sử dụng token có thể tạo lỗi khó nhận ra.
+An incremental lexer must be tested to guarantee results always match a full lexer on the same new snapshot. This is the most important verification because token-reuse bugs can be subtle.
 
-### Differential testing với full lexer
+### Differential testing against a full lexer
 
-Quy trình:
+Process:
 
-1. Tạo văn bản ban đầu và chạy full lexer để có token chuẩn.
-2. Áp dụng một edit bất kỳ lên văn bản.
-3. Chạy incremental lexer với token cache và checkpoint cũ.
-4. Chạy full lexer độc lập trên toàn bộ văn bản mới.
-5. So sánh chuỗi token, lexeme, span, trivia, lexical state và diagnostic liên quan.
-6. Lặp lại với nhiều edit và nhiều loại cấu trúc.
+1. Create initial text and run the full lexer to get golden tokens.
+2. Apply an arbitrary edit to the text.
+3. Run the incremental lexer using the old token cache and checkpoints.
+4. Independently run the full lexer on the entire new text.
+5. Compare token sequences, lexemes, spans, trivia, lexical state, and related diagnostics.
+6. Repeat across many edits and many constructs.
 
-Kết quả incremental phải tương đương với full lexer theo hợp đồng đã chọn. Nếu token ID khác nhau do tái sử dụng hoặc cấp phát mới, so sánh nên tập trung vào nội dung và ngữ nghĩa token, không bắt buộc ID nội bộ giống nhau.
+Incremental output must match full lexer output under the chosen contract. If internal token IDs differ due to reuse versus fresh allocation, compare token content and semantics rather than requiring identical object IDs.
 
 ### Property-based testing
 
-Sinh văn bản DSL hợp lệ hoặc gần hợp lệ, sau đó sinh ngẫu nhiên các thao tác chèn, xóa và thay thế. Sau mỗi edit, so sánh kết quả incremental với full lexing. Cách này có thể tìm được các trường hợp ranh giới khó như delimiter nhiều ký tự, escape và Unicode.
+Generate valid or near-valid DSL text, then randomly generate insertions, deletions, and replacements. After each edit, compare incremental results with full lexing. This uncovers tricky boundary cases such as multi-character delimiters, escapes, and Unicode.
 
-### Các nhóm ca kiểm thử
+### Test case categories
 
-| Nhóm | Ví dụ |
+| Category | Examples |
 |---|---|
-| Chỉnh sửa trong token | Đổi một ký tự của identifier hoặc number. |
-| Ranh giới token | Chèn/xóa ký tự làm ghép `=`, `==`, `/*`, `*/`. |
-| Chuỗi | Thêm/xóa dấu nháy, escape, string nhiều dòng. |
-| Comment | Mở/đóng comment, comment lồng nhau. |
-| Interpolation | Thêm/xóa `${`, `{` hoặc `}`. |
-| Indentation | Thay tab, spaces hoặc mức thụt lề. |
-| Newline | LF, CRLF, CR, chèn/xóa newline cuối tệp. |
-| Unicode | UTF-8 nhiều byte, surrogate pair, combining marks. |
-| EOF | Xóa token cuối, thêm delimiter chưa đóng, thêm whitespace cuối. |
-| Nhiều edit | Chèn và xóa ở nhiều vị trí trong cùng version update. |
-| Versioning | Bỏ kết quả cũ khi snapshot mới đã được tạo. |
-| Error recovery | Sửa dần token lỗi thành token hợp lệ. |
+| Intra-token edits | Changing one character inside an identifier or number. |
+| Token boundaries | Inserting/deleting characters that form/split `=`, `==`, `/*`, `*/`. |
+| Strings | Adding/removing quotes, escapes, multiline strings. |
+| Comments | Opening/closing comments, nested comments. |
+| Interpolation | Adding/removing `${`, `{`, or `}`. |
+| Indentation | Changing tabs, spaces, or indentation levels. |
+| Newlines | LF, CRLF, CR, inserting/deleting trailing EOF newline. |
+| Unicode | Multi-byte UTF-8, surrogate pairs, combining marks. |
+| EOF | Deleting last token, adding unclosed delimiter, adding trailing whitespace. |
+| Multiple edits | Inserting and deleting at multiple positions within one version update. |
+| Versioning | Discarding stale results when a newer snapshot already exists. |
+| Error recovery | Incrementally fixing an error token into a valid token. |
 
-### Kiểm thử state và checkpoint
+### Testing state and checkpoints
 
-Ngoài so sánh token cuối, nên kiểm tra state tại các checkpoint tương ứng. Một lỗi state có thể chưa biểu hiện ngay ở token kế tiếp nhưng làm sai token ở các dòng xa hơn.
+Beyond comparing final tokens, verify state at corresponding checkpoints. A state bug might not manifest in the immediate next token yet break tokens many lines later.
 
-## 29. Kiểm thử hiệu năng và trường hợp xấu
+## 29. Performance Testing and Worst-Case Scenarios
 
-Một lexer tăng dần có thể đúng nhưng không đem lại lợi ích nếu luôn quét lại phần lớn tài liệu. Cần đo các trường hợp đại diện:
+An incremental lexer can be correct yet deliver little benefit if it routinely re-scans most of the document. Benchmark representative cases:
 
-- Đổi một ký tự trong identifier ngắn.
-- Chèn một dòng ở đầu, giữa và cuối tệp.
-- Thay đổi delimiter của string nhiều dòng.
-- Xóa delimiter comment gần đầu tệp.
-- Chỉnh sửa trong tệp có indentation-sensitive syntax.
-- Thay đổi nhiều vùng trong một lần đồng bộ editor.
-- Gõ liên tục với tốc độ cao khi tác vụ lex trước chưa hoàn tất.
+- Changing one character in a short identifier.
+- Inserting a line at the beginning, middle, and end of a file.
+- Changing the delimiter of a multiline string.
+- Deleting a comment delimiter near the top of a file.
+- Edits inside files with indentation-sensitive syntax.
+- Editing multiple regions in a single editor sync batch.
+- Rapid continuous typing while a prior lexing task is still running.
 
-Đặc biệt, cần kiểm tra trường hợp không hội tụ đến EOF. Hệ thống nên vẫn đúng và không rơi vào vòng lặp hoặc giữ token cache hỏng, dù hiệu năng không thể tốt như edit cục bộ.
+In particular, test non-converging cases that scan to EOF. The system must remain correct without hanging or leaving a corrupted token cache, even though latency cannot match a purely local edit.
 
-## 30. Những lỗi thiết kế thường gặp
+## 30. Common Design Mistakes
 
-**Chỉ lex lại đoạn văn bản được chèn.** Token có thể ghép qua ranh giới edit, và state có thể ảnh hưởng đến phần suffix. Cần restart từ checkpoint an toàn.
+**Re-lexing only the inserted text slice.** Tokens can merge across edit boundaries, and state can affect the suffix. Restart from a safe checkpoint.
 
-**Không lưu lexical state trong checkpoint.** Lexer có thể khởi động lại trong chế độ bình thường dù thực tế đang ở trong string hoặc comment.
+**Omitting lexical state from checkpoints.** The lexer could restart in normal mode even when actually inside a string or comment.
 
-**Dùng checkpoint giữa token hoặc giữa một đơn vị mã Unicode.** Việc restart có thể tạo lexeme sai hoặc chuỗi byte không hợp lệ.
+**Placing checkpoints mid-token or mid-Unicode code unit.** Restarting can produce corrupt lexemes or invalid byte sequences.
 
-**Dừng khi gặp một token giống token cũ.** Cần so sánh cả state và đủ ngữ cảnh để chứng minh suffix cũ còn hợp lệ.
+**Stopping upon seeing a single matching token.** Compare state and enough context to prove the old suffix remains valid.
 
-**So sánh offset cũ và mới trực tiếp.** Edit có thể dịch vị trí của toàn bộ suffix. Cần edit map hoặc ánh xạ offset.
+**Comparing old and new offsets directly.** Edits shift downstream positions. Use an edit map or offset mapping.
 
-**Tái sử dụng token có span lỗi thời.** Token cũ có thể trỏ đến văn bản khác sau khi buffer thay đổi. Cần cập nhật span hoặc dùng source slice gắn với snapshot.
+**Reusing tokens with stale spans.** Old tokens can point to different text after buffer updates. Shift spans or use source slices tied to snapshots.
 
-**Không xử lý multi-line constructs.** Xóa dấu nháy hoặc comment delimiter có thể làm thay đổi token đến cuối tệp.
+**Mishandling multiline constructs.** Deleting a quote or comment delimiter can change tokens all the way to EOF.
 
-**Bỏ qua trivia.** Comment và whitespace có thể cần cho formatter, editor hoặc quy tắc newline; token cache phải cập nhật chúng đúng cách.
+**Ignoring trivia.** Comments and whitespace may be needed by formatters, editors, or newline rules; the token cache must update them accurately.
 
-**Trộn lexical state với ngữ nghĩa parser mà không có hợp đồng.** Nếu lexer phụ thuộc parser context, checkpoint phải lưu đủ trạng thái hoặc kiến trúc cần tách contextual interpretation sang parser.
+**Mixing lexical state with parser semantics without a contract.** If the lexer relies on parser context, checkpoints must save enough state—or the architecture should move contextual interpretation to the parser.
 
-**Để kết quả cũ ghi đè kết quả mới.** Cần gắn version và bỏ kết quả lỗi thời.
+**Letting stale results overwrite newer results.** Tag snapshots with versions and discard outdated outputs.
 
-**Chỉ kiểm thử ASCII và edit đơn giản.** Unicode, CRLF, escape và delimiter lồng nhau thường là nơi phát sinh lỗi vị trí và state.
+**Testing only ASCII and simple edits.** Unicode, CRLF, escapes, and nested delimiters are where position and state bugs hide.
 
-## 31. Quy trình triển khai lexer tăng dần
+## 31. Process for Implementing an Incremental Lexer
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. **Đặc tả token và state:** liệt kê token, delimiter, chế độ lexer, comment, string, interpolation, indentation và quy tắc newline.
-2. **Xây dựng full lexer làm chuẩn:** bảo đảm lexer toàn phần có thể xử lý cả văn bản chưa hoàn chỉnh theo chính sách đã chọn.
-3. **Định nghĩa snapshot và version:** mỗi tài liệu có nội dung nhất quán, ID và version rõ ràng.
-4. **Định nghĩa edit model:** xác định range, thứ tự edit, hệ tọa độ và cách tính delta.
-5. **Thiết kế checkpoint:** chọn vị trí checkpoint và cấu trúc lexical state snapshot đầy đủ.
-6. **Triển khai restart:** tìm checkpoint an toàn trước edit và khởi động lexer với state tương ứng.
-7. **Triển khai convergence:** so sánh token và state mới với token cũ đã ánh xạ vị trí.
-8. **Tái sử dụng suffix:** chỉ ghép lại phần cũ sau khi chứng minh hội tụ; cập nhật span, trivia và metadata.
-9. **Tích hợp token delta:** thông báo vùng token thay đổi cho parser, highlighter và các dịch vụ phụ thuộc.
-10. **Kiểm thử đối chiếu:** so sánh incremental với full lexer sau các edit đơn và chuỗi edit ngẫu nhiên.
-11. **Đo hiệu năng:** đo thời gian, số ký tự quét lại, token reuse, bộ nhớ và trường hợp đến EOF.
-12. **Xử lý version và hủy tác vụ:** bảo đảm kết quả chỉ được công bố cho snapshot còn hiện hành.
+1. **Specify tokens and state:** list tokens, delimiters, lexer modes, comments, strings, interpolation, indentation, and newline rules.
+2. **Build a full lexer as ground truth:** ensure the full lexer handles incomplete text per your chosen policy.
+3. **Define snapshots and versions:** every document has consistent content, an ID, and an explicit version.
+4. **Define the edit model:** specify ranges, edit ordering, coordinate systems, and delta calculation.
+5. **Design checkpoints:** choose checkpoint placement and complete lexical state snapshots.
+6. **Implement restart:** find a safe checkpoint before the edit and initialize the lexer with its state.
+7. **Implement convergence:** compare new tokens and state against position-mapped old tokens.
+8. **Reuse the suffix:** re-attach the old tail only after proving convergence; update spans, trivia, and metadata.
+9. **Integrate token deltas:** emit changed token ranges to the parser, highlighter, and dependent services.
+10. **Differential test:** compare incremental vs. full lexing after single edits and random edit sequences.
+11. **Benchmark:** measure latency, characters re-scanned, token reuse, memory, and EOF worst cases.
+12. **Handle versioning and cancellation:** ensure results are published only for the still-current snapshot.
 
-## 32. Ví dụ kiến trúc lexer tăng dần cho DSL chính sách
+## 32. Example Incremental Lexer Architecture for a Policy DSL
 
-Giả sử DSL có các cấu trúc:
+Suppose a DSL has the constructs:
 
 ~~~text
 policy OrderPolicy {
@@ -962,7 +962,7 @@ policy OrderPolicy {
 }
 ~~~
 
-Lexer hỗ trợ identifier, keyword, toán tử, comment một dòng, string và block. Kiến trúc có thể gồm:
+The lexer supports identifiers, keywords, operators, single-line comments, strings, and blocks. The architecture can look like:
 
 ~~~text
 TextBuffer
@@ -982,31 +982,31 @@ Output
   └── LexicalDiagnostics
 ~~~
 
-Khi người dùng đổi `ACCEPTED` thành `DECLINED`, lexer nhận edit, tìm checkpoint trước token, quét lại và xác nhận state bình thường ở cuối token. Nếu các token tiếp theo và state tương ứng khớp với suffix cũ, nó tái sử dụng phần còn lại. Parser sau đó cập nhật cây cú pháp; name resolver và semantic analyzer cập nhật các thông tin phụ thuộc.
+When the user changes `ACCEPTED` to `DECLINED`, the lexer receives the edit, locates the checkpoint before the token, re-scans, and confirms normal state at the end of the token. If subsequent tokens and corresponding states match the old suffix, it reuses the rest. The parser then updates the syntax tree; the name resolver and semantic analyzer update dependent bindings.
 
-Nếu người dùng xóa `//` trước `rule comment`, phần văn bản sau đó có thể trở thành token thay vì comment. Lexer phải quét lại đến newline để xác định trạng thái và token mới. Nếu DSL dùng comment block kéo dài nhiều dòng, phạm vi có thể dài hơn.
+If the user deletes `//` before `rule comment`, the following text can become regular tokens instead of a comment. The lexer must re-scan until the newline to determine the new state and tokens. If the DSL uses multiline block comments, the affected scope can span much farther.
 
-## 33. Ranh giới giữa lexer tăng dần và phân tích ngữ nghĩa
+## 33. Boundary Between Incremental Lexing and Semantic Analysis
 
-Lexer nên chịu trách nhiệm nhận diện token dựa trên quy tắc từ vựng và trạng thái từ vựng. Một số DSL có contextual keyword hoặc token phụ thuộc kiểu dữ liệu, nhưng đưa quá nhiều logic ngữ nghĩa vào lexer sẽ làm incremental lexing phức tạp.
+The lexer should remain responsible for recognizing tokens based on lexical rules and lexical state. Some DSLs have contextual keywords or type-dependent tokens, yet putting too much semantic logic into the lexer complicates incremental lexing.
 
-Ví dụ, từ `order` có thể là identifier ở mọi vị trí, còn việc nó đại diện cho biến, kiểu hay tên thực thể được quyết định trong bước phân giải tên. Cách tách này cho phép lexer tái sử dụng token khi chỉ có thay đổi khai báo ở một scope, trong khi name resolver cập nhật binding.
+For instance, the word `order` can be an identifier everywhere, while whether it represents a variable, type, or entity name is decided during name resolution. This separation lets the lexer reuse tokens when only declarations in a scope change, while the name resolver updates bindings.
 
-Nếu từ khóa chỉ có ý nghĩa đặc biệt trong một production, có thể lexer phát token identifier và parser diễn giải nó theo ngữ cảnh. Nếu lexer thực sự cần context từ parser, context đó phải là một phần của trạng thái restart và convergence. Thiết kế cần tránh trạng thái ẩn khiến cùng văn bản và cùng lexical state tạo token khác nhau.
+If a keyword carries special meaning only in one production, the lexer can emit an identifier token and let the parser interpret it contextually. If the lexer genuinely requires context from the parser, that context must become part of restart and convergence state. Avoid hidden state that causes identical text and identical lexical state to yield different tokens.
 
-## 34. Kết quả cần có khi thiết kế lexer tăng dần
+## 34. Deliverables When Designing an Incremental Lexer
 
-Một thiết kế incremental lexer đầy đủ thường cần các đầu ra sau:
+A complete incremental lexer design typically produces:
 
-- **Đặc tả từ vựng:** token, longest-match, comment, string, escape, interpolation, newline và indentation.
-- **Mô hình lexical state:** các mode và stack cần thiết để restart chính xác.
-- **Mô hình checkpoint:** vị trí, token index, state snapshot và version.
-- **Mô hình edit:** range, offset mapping, thứ tự cập nhật và quy tắc Unicode.
-- **Thuật toán convergence:** điều kiện so sánh token, state và suffix để tái sử dụng.
-- **Token cache:** cách lưu lexeme, span, trivia, metadata và identity.
-- **Cơ chế versioning:** bỏ kết quả cũ và xử lý các chỉnh sửa liên tiếp.
-- **Giao diện token delta:** cách thông báo thay đổi cho parser và editor.
-- **Bộ kiểm thử:** differential, property-based, Unicode, multi-line, error recovery và trường hợp xấu.
-- **Chỉ số hiệu năng:** lượng văn bản quét lại, token reuse, latency và bộ nhớ.
+- **Lexical specification:** tokens, longest-match, comments, strings, escapes, interpolation, newlines, and indentation.
+- **Lexical state model:** modes and stacks needed to restart accurately.
+- **Checkpoint model:** positions, token indices, state snapshots, and versions.
+- **Edit model:** ranges, offset mapping, update ordering, and Unicode rules.
+- **Convergence algorithm:** conditions comparing tokens, state, and suffix reuse.
+- **Token cache:** how lexemes, spans, trivia, metadata, and identity are stored.
+- **Versioning mechanism:** discarding stale results and handling rapid consecutive edits.
+- **Token delta interface:** how changes are reported to the parser and editor.
+- **Test suite:** differential, property-based, Unicode, multiline, error recovery, and worst-case tests.
+- **Performance metrics:** re-scanned text volume, token reuse, latency, and memory usage.
 
-Lexer tăng dần giúp DSL phản hồi nhanh trong editor bằng cách tái phân tích phần thực sự bị ảnh hưởng và tái sử dụng kết quả còn hợp lệ. Để làm được điều đó, lexer phải lưu trạng thái đầy đủ tại checkpoint, xử lý chính xác vị trí sau edit và chỉ dừng khi trạng thái mới hội tụ với trạng thái cũ. Các cấu trúc nhiều dòng, comment, string interpolation, indentation và Unicode có thể khiến phạm vi tái phân tích mở rộng; đây là hệ quả của ngữ nghĩa từ vựng cần được bảo toàn. Khi incremental lexer luôn cho kết quả tương đương với full lexer trên cùng snapshot, đồng thời được kiểm thử bằng các chuỗi chỉnh sửa thực tế, nó trở thành nền tảng đáng tin cậy cho parser tăng dần, syntax highlighting và các dịch vụ ngôn ngữ trong IDE.
+Incremental lexers keep DSLs responsive in editors by re-analyzing only what is genuinely affected and reusing results that remain valid. To achieve this, the lexer must save complete state at checkpoints, track post-edit positions accurately, and stop only once the new state converges with the old state. Multiline constructs, comments, string interpolation, indentation, and Unicode can expand the re-analysis range; that is an inherent consequence of preserving lexical semantics. When an incremental lexer always matches a full lexer on the same snapshot and is verified against realistic edit sequences, it becomes a reliable foundation for incremental parsers, syntax highlighting, and IDE language services.

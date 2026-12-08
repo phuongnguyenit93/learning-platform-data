@@ -1,65 +1,65 @@
-# Tiêu chí về gắn kết bên trong và liên kết bên ngoài khi xác định ranh giới Microservices
+# Criteria for Internal Cohesion and External Coupling When Defining Microservice Boundaries
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Ranh giới dịch vụ.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Service Boundaries.
 >
-> **Mục tiêu học tập:** nhận diện tính gắn kết bên trong (cohesion) và mức liên kết bên ngoài (coupling); dùng các tiêu chí nghiệp vụ, dữ liệu, giao tiếp, thay đổi và vận hành để lựa chọn ranh giới service; giải thích khi nào nên gộp, khi nào nên tách; kiểm chứng lựa chọn bằng một luồng nghiệp vụ thực tế.
+> **Learning Objectives:** identify internal cohesion and external coupling; use business, data, communication, change, and operational criteria to choose service boundaries; explain when to merge and when to split; validate choices using a realistic business flow.
 
-## 1. Vì sao phải đánh giá cohesion và coupling?
+## 1. Why Must Cohesion and Coupling Be Evaluated?
 
-Một hệ thống có thể được chia thành nhiều service theo tên bảng dữ liệu, tầng kỹ thuật, nhóm phát triển hoặc danh sách endpoint. Chia như vậy thường rất nhanh ở giai đoạn vẽ sơ đồ, nhưng có thể dẫn đến hàng loạt request đi qua nhiều service, mỗi thay đổi phải cập nhật nhiều kho mã và việc triển khai cần đồng bộ. Khi đó ta có nhiều tiến trình chạy riêng nhưng **chưa đạt độc lập thay đổi**.
+A system can be split into multiple services based on database table names, technical layers, development teams, or endpoint lists. Splitting this way is often very fast at the diagramming stage, but it can lead to chains of requests traversing many services, every change requiring updates across multiple repositories, and deployments requiring synchronization. In that case, we have multiple independently running processes but **have not yet achieved independent change**.
 
-Hai tiêu chí nền tảng để thiết kế ranh giới là:
+The two foundational criteria for designing boundaries are:
 
-- **Cohesion — gắn kết bên trong:** các chức năng, dữ liệu, quy tắc và trách nhiệm bên trong một service liên quan chặt chẽ với **một năng lực nghiệp vụ rõ ràng** tới đâu.
-- **Coupling — liên kết bên ngoài:** service phụ thuộc vào service khác tới mức nào để **thực thi, thay đổi, kiểm thử, phát hành và phục hồi**.
+- **Cohesion — internal cohesion:** how closely the functions, data, rules, and responsibilities inside a service relate to **a clear business capability**.
+- **Coupling — external coupling:** how much a service depends on other services to **execute, change, test, release, and recover**.
 
-Mục tiêu thông thường là **cohesion cao, coupling được kiểm soát và đủ thấp**. Nhưng đó không phải một công thức máy móc: hai thao tác vốn phải đảm bảo một bất biến giao dịch chung có thể cần ở cùng một ranh giới, dù sơ đồ nghiệp vụ cho thấy hai khái niệm khác nhau. Ngược lại, hai chức năng dùng cùng một framework không vì vậy mà thuộc cùng service.
+The typical goal is **high cohesion, with coupling controlled and sufficiently low**. However, this is not a mechanical formula: two operations that must guarantee a shared transactional invariant may belong within the same boundary, even if the business diagram shows two distinct concepts. Conversely, two functions that use the same framework do not belong in the same service because of that alone.
 
-### 1.1. Mục tiêu thực tế của ranh giới tốt
+### 1.1. Practical Goals of Good Boundaries
 
-Một service có ranh giới hợp lý thường có thể:
+A service with well-chosen boundaries can typically:
 
-1. Giải thích trách nhiệm chính của mình bằng một câu nghiệp vụ, chẳng hạn “quản lý vòng đời reservation của hàng tồn”.
-2. Sở hữu các quy tắc và dữ liệu cần để đưa ra quyết định trong phạm vi đó.
-3. Thay đổi một quy tắc thông thường mà không bắt buộc nhiều service khác phải sửa và triển khai đồng loạt.
-4. Đưa ra contract rõ ràng cho bên ngoài và bảo vệ invariant nội bộ.
-5. Hoạt động, kiểm thử và xử lý lỗi trong phạm vi trách nhiệm đã công bố.
-6. Có owner cụ thể chịu trách nhiệm chất lượng, bảo mật, latency và sự cố.
+1. Explain its primary responsibility in a single business sentence, such as “manage the lifecycle of inventory reservations.”
+2. Own the rules and data needed to make decisions within that scope.
+3. Change a typical rule without forcing multiple other services to be modified and deployed simultaneously.
+4. Expose an explicit contract to the outside and protect internal invariants.
+5. Operate, be tested, and handle failures within its published scope of responsibility.
+6. Have a specific owner accountable for quality, security, latency, and incidents.
 
-Điều này **không đòi mỗi service phải hoàn toàn độc lập với tất cả service khác**. Các luồng thanh toán, đặt hàng và giao nhận buộc phải phối hợp. Chất lượng ranh giới thể hiện ở chỗ sự phối hợp đó **có chủ đích, có hợp đồng ổn định và không lan trách nhiệm tùy tiện**.
+This **does not require every service to be completely independent of all other services**. Payment, ordering, and delivery flows must coordinate. Boundary quality is shown in whether that coordination is **intentional, backed by stable contracts, and free from arbitrary responsibility spillover**.
 
-## 2. Cohesion: thế nào là gắn kết bên trong tốt?
+## 2. Cohesion: What Is Good Internal Cohesion?
 
-Cohesion cao không đơn giản là “các lớp gọi nhau nhiều” hoặc “các lớp đều làm việc với một database”. Đó là mức các thành phần cùng hướng tới một mục đích nghiệp vụ và thường cần thay đổi cùng nhau để giữ đúng các quy tắc của mục đích đó.
+High cohesion is not simply “classes call each other frequently” or “classes all work with the same database.” It is the degree to which components serve a single business purpose and typically need to change together to preserve the rules of that purpose.
 
-### 2.1. Gắn kết theo năng lực nghiệp vụ
+### 2.1. Cohesion by Business Capability
 
-Câu hỏi đầu tiên: **service tạo ra kết quả nghiệp vụ nào?** 
+The first question: **what business outcome does the service produce?**
 
-Ví dụ với hệ thống thương mại điện tử:
+For example, in an e-commerce system:
 
-- **Catalog** quản lý thông tin hiển thị của sản phẩm, phân loại, mô tả và thuộc tính được công bố.
-- **Inventory** quản lý tồn có thể bán, reservation, xuất/nhập và giải phóng lượng giữ.
-- **Order** quản lý trạng thái đơn và lịch sử thay đổi vòng đời đặt hàng.
-- **Payment** quản lý yêu cầu thanh toán, giao dịch với nhà cung cấp thanh toán và đối soát.
-- **Notification** xử lý chính sách tạo/gửi thông báo qua các kênh.
+- **Catalog** manages product display information, categorization, descriptions, and published attributes.
+- **Inventory** manages sellable stock, reservations, stock receipts/issues, and reservation releases.
+- **Order** manages order states and the change history of the ordering lifecycle.
+- **Payment** manages payment requests, transactions with payment providers, and reconciliation.
+- **Notification** handles policies for creating and sending notifications across channels.
 
-Các chức năng “tạo reservation”, “giữ hạn mức tồn” và “hủy reservation” có cohesion cao trong Inventory, vì chúng cùng bảo vệ số lượng có thể bán. “Render HTML cho email” dù được kích hoạt sau khi đặt hàng không nhất thiết là trách nhiệm của Order.
+The functions “create reservation,” “hold stock quota,” and “cancel reservation” have high cohesion within Inventory because together they protect sellable quantity. “Render HTML for email,” even though triggered after placing an order, is not necessarily Order's responsibility.
 
-**Dấu hiệu yếu:** đặt tất cả controller có tên Customer, Product, Order vào một service vì chúng cùng là REST API; hoặc đặt tất cả tác vụ gửi email, tính giá, cập nhật tồn và ghi thanh toán trong một “Utility Service”.
+**Weak signs:** placing all controllers named Customer, Product, and Order into one service because they are all REST APIs; or placing all tasks for sending emails, calculating prices, updating stock, and recording payments into a single “Utility Service.”
 
-### 2.2. Gắn kết theo quy tắc và bất biến nghiệp vụ
+### 2.2. Cohesion by Business Rules and Invariants
 
-**Invariant** là điều kiện phải luôn đúng ở điểm hệ thống cam kết một trạng thái; ví dụ:
+An **invariant** is a condition that must always hold true at the point the system commits a state; for example:
 
-- Không xác nhận hai reservation chiếm cùng một đơn vị tồn kho nếu tổng quyền giữ không đủ.
-- Không áp dụng cùng một yêu cầu hoàn tiền hai lần.
-- Không chuyển đơn hàng từ trạng thái CANCELLED về PAID bằng một event đến trễ mà không theo chính sách chuyển trạng thái.
-- Không cho phép tài khoản vượt hạn mức đã được giữ trong giao dịch có thẩm quyền.
+- Never confirm two reservations claiming the same unit of inventory if the total hold allowance is insufficient.
+- Never apply the same refund request twice.
+- Never transition an order from CANCELLED back to PAID due to a late-arriving event without following state-transition policies.
+- Never allow an account to exceed the limit reserved in an authoritative transaction.
 
-Nếu nhiều thao tác cần được kiểm tra và commit **nguyên tử** để bảo vệ cùng một invariant, đó là tín hiệu mạnh để chúng ở **cùng transactional boundary** hoặc có một owner chịu quyết định. Phân tách chúng chỉ vì có hai danh từ khác nhau có thể biến một transaction cục bộ thành giao thức phân tán phức tạp.
+If multiple operations must be checked and committed **atomically** to protect the same invariant, that is a strong signal to keep them in the **same transactional boundary** or under a single decision-making owner. Splitting them solely because there are two different nouns can turn a local transaction into a complex distributed protocol.
 
-Ví dụ:
+Example:
 
 ~~~text
 Inventory Service
@@ -69,83 +69,83 @@ Inventory Service
   - getAvailableToPromise(sku)
   - InventoryBalance
   - Reservation
-  - Quy tắc: không xác nhận vượt lượng được phép giữ
+  - Rule: do not confirm beyond the allowed reserved quantity
 ~~~
 
-Các thành phần này cùng thay đổi khi chính sách giữ hàng, thời hạn reservation hay cách tính tồn thay đổi. Gắn kết theo invariant thường đáng tin hơn việc chia một service cho “bảng inventory” và một service cho “bảng reservation” rồi buộc chúng gọi nhau cho mọi cập nhật.
+These components change together when stock-holding policies, reservation expiration times, or stock calculation rules change. Grouping by invariants is usually more reliable than splitting one service for the “inventory table” and another for the “reservation table” and forcing them to call each other for every update.
 
-### 2.3. Gắn kết theo lý do thay đổi
+### 2.3. Cohesion by Reason to Change
 
-Một tiêu chí hữu ích là **“các chức năng này thường thay đổi cùng nhau vì cùng một nguyên nhân nghiệp vụ không?”**.
+A useful criterion is **“do these functions usually change together for the same business reason?”**
 
-Ví dụ:
+For example:
 
-- Luật tính hạn dùng của reservation thay đổi → các nghiệp vụ reserve, expire và release phải được xem xét chung.
-- Nhà cung cấp cổng thanh toán thay đổi → adapter thanh toán, đối soát và xử lý callback của Payment thay đổi; cấu trúc tổng tiền của Order không nhất thiết thay đổi.
-- Cách hiển thị hình ảnh Catalog thay đổi → Inventory và Payment không cần deploy.
+- Reservation expiration rules change → reserve, expire, and release operations must be reviewed together.
+- Payment gateway provider changes → Payment's payment adapter, reconciliation, and callback handling change; Order's total amount structure does not necessarily change.
+- Catalog image display changes → Inventory and Payment do not need to deploy.
 
-Nếu hai tập chức năng liên tục thay đổi cùng nhau vì *một chính sách chung*, việc đặt chung ranh giới có thể giảm chi phí phối hợp. Nếu thay đổi của một nhóm thường không liên quan tới nhóm kia nhưng lại buộc kiểm thử, phát hành hoặc sửa code của nhau, có thể đang gộp quá nhiều trách nhiệm.
+If two sets of functions repeatedly change together because of *a single shared policy*, placing them in the same boundary can reduce coordination costs. If changes in one group are usually unrelated to the other yet force testing, releasing, or modifying each other's code, too many responsibilities may have been bundled together.
 
-Cần cẩn trọng: **hai file thường xuất hiện cùng một pull request** không chứng minh chúng thuộc cùng service. Có thể đó là hệ quả của cách chia đội, framework, migration hàng loạt hoặc một thiết kế coupling vốn đã sai. Phải đọc *nguyên nhân thay đổi*, không chỉ đếm file.
+Be careful: **two files frequently appearing in the same pull request** does not prove they belong to the same service. That can be a consequence of team structure, frameworks, bulk migrations, or a coupling design that is already flawed. You must read the *reason for change*, not merely count files.
 
-### 2.4. Gắn kết của mô hình dữ liệu
+### 2.4. Cohesion of the Data Model
 
-Một service nên quản lý mô hình dữ liệu có ngữ nghĩa và vòng đời gắn với trách nhiệm chính. Các trường hợp như reservation và available quantity có thể cần được cập nhật bằng một transaction cục bộ.
+A service should manage a data model whose semantics and lifecycle are tied to its primary responsibility. Cases such as reservations and available quantities may need to be updated in a single local transaction.
 
-Tuy nhiên, việc hai chức năng cùng dùng một database không chứng minh cohesion cao. Cũng không phải mỗi bảng là một bounded context. Phân ranh giới theo bảng dẫn tới các dịch vụ CRUD quá nhỏ: service A chỉ giữ Order, service B chỉ giữ OrderLine, service C chỉ giữ OrderStatus. Mọi thao tác tạo đơn phải phối hợp ba nơi, làm tăng coupling và chi phí lỗi mạng.
+However, two functions sharing a database does not prove high cohesion. Nor is every table a bounded context. Drawing boundaries by table leads to overly granular CRUD services: service A only holds Order, service B only holds OrderLine, service C only holds OrderStatus. Every order-creation operation must coordinate three places, increasing coupling and network failure overhead.
 
-**Data ownership** cần trả lời:
+**Data ownership** must answer:
 
-- Dịch vụ nào được phép tạo, sửa, xóa dữ liệu có thẩm quyền?
-- Dịch vụ nào định nghĩa ý nghĩa và invariant của dữ liệu đó?
-- Dịch vụ khác đọc dữ liệu bằng contract nào?
-- Nếu một service ngừng hoạt động, ai vẫn được phép ra quyết định dựa trên bản dữ liệu đã sao chép?
+- Which service is permitted to create, modify, and delete authoritative data?
+- Which service defines the meaning and invariants of that data?
+- Through what contract do other services read the data?
+- If a service goes down, who is still authorized to make decisions based on replicated data?
 
-Cùng dùng một cụm database về mặt hạ tầng không nhất thiết sai, nhưng các service không nên tùy tiện truy cập và sửa trực tiếp bảng riêng của nhau; nếu không, tính tự chủ chỉ tồn tại trên sơ đồ triển khai.
+Sharing a database cluster at the infrastructure level is not necessarily wrong, but services must not arbitrarily access and directly modify each other's private tables; otherwise, autonomy exists only on the deployment diagram.
 
-### 2.5. Gắn kết theo vòng đời và quyền sở hữu
+### 2.5. Cohesion by Lifecycle and Ownership
 
-Hai chức năng có cùng ownership, quy trình release, bảo mật và yêu cầu vận hành có thể hưởng lợi khi ở chung service. Một nhóm sở hữu toàn bộ reservation workflow thường xử lý sự cố thuận lợi hơn mô hình phân tán trách nhiệm giữa nhiều nhóm mà không có giao thức phối hợp rõ.
+Two functions with the same ownership, release process, security, and operational requirements may benefit from residing in the same service. A team owning the entire reservation workflow typically handles incidents more smoothly than a model where responsibilities are scattered across multiple teams without a clear coordination protocol.
 
-Dù vậy, “cùng một team” **không phải căn cứ duy nhất** để gộp. Cấu trúc đội nhóm có thể thay đổi; service nên có ranh giới nghiệp vụ đủ bền để không phải chia lại mỗi lần sơ đồ tổ chức thay đổi.
+Even so, “same team” is **not the sole basis** for merging. Team structures can change; a service should have a business boundary durable enough not to require re-splitting every time the org chart changes.
 
-## 3. Coupling: thế nào là phụ thuộc bên ngoài?
+## 3. Coupling: What Is External Dependency?
 
-Một dependency đơn lẻ chưa phải vấn đề. Mục tiêu là đánh giá **mức độ thay đổi hoặc sự cố của một service có thể buộc service khác thay đổi hoặc ngừng phục vụ**.
+A single dependency is not yet a problem. The goal is to assess **the degree to which a change or failure in one service can force another service to change or stop serving**.
 
-Có nhiều dạng coupling khác nhau. Một hệ thống có thể ít phụ thuộc ở mức code nhưng vẫn phụ thuộc rất chặt ở mức dữ liệu và vận hành.
+There are many different forms of coupling. A system may have low code-level dependencies yet still be tightly coupled at the data and operational levels.
 
-### 3.1. Coupling về hợp đồng và cấu trúc mã
+### 3.1. Contract and Code Structure Coupling
 
-Service A phụ thuộc trực tiếp vào chi tiết nội bộ của Service B khi:
+Service A depends directly on the internal details of Service B when:
 
-- A import entity/domain model nội bộ của B, rồi tự suy ra các quy tắc của B.
-- A phải sửa khi B đổi tên cột database hoặc thêm một thuộc tính không liên quan tới API công bố.
-- A phụ thuộc vào lớp nội bộ, shared library mang toàn bộ domain objects của B.
-- Mỗi thay đổi API của B đều làm A không build hoặc chạy được.
+- A imports B's internal entities/domain models and infers B's rules on its own.
+- A must be modified when B renames a database column or adds an attribute unrelated to the published API.
+- A depends on internal classes or a shared library carrying all of B's domain objects.
+- Every API change in B causes A to fail to build or run.
 
-**Coupling thấp hơn** khi A chỉ hiểu một contract ổn định: một lệnh theo mục đích nghiệp vụ hoặc một sự kiện công khai, có version/schema và hành vi lỗi được xác định.
+**Coupling is lower** when A only understands a stable contract: a business-intent command or a public event, with defined version/schema and error behavior.
 
-So sánh:
+Comparison:
 
 ~~~text
-Phụ thuộc vào cấu trúc nội bộ:
-Order -> đọc bảng stock_balance, stock_reservation của Inventory
-      -> tự tính available = balance - reserved
-      -> tự UPDATE reserved
+Depending on internal structure:
+Order -> reads Inventory's stock_balance, stock_reservation tables
+      -> calculates available = balance - reserved itself
+      -> executes UPDATE reserved itself
 
-Phụ thuộc vào hành vi được công bố:
+Depending on published behavior:
 Order -> Inventory.reserve(sku, quantity, reservationId)
       <- RESERVED | INSUFFICIENT_STOCK | UNKNOWN/PENDING
 ~~~
 
-Ở cách thứ hai, Inventory được quyền thay đổi mô hình lưu trữ, thuật toán reservation và chiến lược cache, miễn giữ được ý nghĩa contract.
+In the second approach, Inventory retains the right to change its storage model, reservation algorithm, and caching strategy, as long as contract semantics are preserved.
 
-### 3.2. Coupling về thời gian chạy (temporal coupling)
+### 3.2. Temporal Coupling
 
-Hai service bị **temporal coupling** khi một bên bắt buộc bên kia phải hoạt động và phản hồi ngay tại thời điểm xử lý.
+Two services have **temporal coupling** when one requires the other to be up and respond immediately at processing time.
 
-Ví dụ một endpoint checkout gọi tuần tự:
+For example, a checkout endpoint calling sequentially:
 
 ~~~text
 POST /checkout
@@ -156,141 +156,141 @@ POST /checkout
    -> Payment Service
    -> Shipping Service
    -> Notification Service
-   -> trả kết quả
+   -> return result
 ~~~
 
-Nếu mọi lời gọi là bắt buộc, sự cố hoặc độ trễ của bất kỳ phụ thuộc nào có thể làm cả request thất bại. Số dependency trên critical path càng nhiều, càng khó cam kết latency và availability đầu cuối.
+If every call is mandatory, a failure or latency spike in any dependency can cause the entire request to fail. The more dependencies on the critical path, the harder it becomes to guarantee end-to-end latency and availability.
 
-Temporal coupling có thể giảm bằng cách:
+Temporal coupling can be reduced by:
 
-- Tránh gọi service từ xa cho những dữ liệu sẵn có và đã được phép sao chép.
-- Gộp thao tác nhỏ thành API theo mục đích nghiệp vụ để tránh chatty request.
-- Chuyển tác vụ không cần phản hồi ngay sang event/queue: gửi email hoặc cập nhật analytics.
-- Dùng cache/read model có chính sách freshness rõ ràng.
-- Tách trạng thái **ACCEPTED/PENDING** khỏi **CONFIRMED/SUCCESS**, khi nghiệp vụ cho phép xử lý sau.
+- Avoiding remote service calls for data that is already available and permitted to be replicated.
+- Consolidating fine-grained operations into business-intent APIs to avoid chatty requests.
+- Moving tasks that do not require an immediate response to events/queues: sending emails or updating analytics.
+- Using caches/read models with explicit freshness policies.
+- Separating **ACCEPTED/PENDING** states from **CONFIRMED/SUCCESS** when the business allows deferred processing.
 
-**Bất đồng bộ không tự động làm biến mất coupling**: nó chuyển coupling từ “phải hoạt động cùng lúc” sang phụ thuộc vào contract sự kiện, khả năng giao hàng, thứ tự message và eventual consistency.
+**Asynchrony does not automatically eliminate coupling**: it shifts coupling from “must be up at the same time” to dependence on event contracts, delivery guarantees, message ordering, and eventual consistency.
 
-### 3.3. Coupling về dữ liệu
+### 3.3. Data Coupling
 
-Dạng coupling thường nguy hiểm nhất là nhiều service cùng phụ thuộc một mô hình dữ liệu chi tiết.
+Often the most dangerous form of coupling occurs when multiple services depend on a detailed data model.
 
-Ví dụ Order truy vấn trực tiếp bảng PaymentTransaction để xem đã thanh toán chưa. Payment đổi schema, định nghĩa “đã settle” hoặc cách lưu nhiều giao dịch thử lại → Order có thể sai dù API Payment không đổi. Nếu Order còn cập nhật bảng của Payment, hai bên không thể thay đổi độc lập và khó phân định trách nhiệm dữ liệu.
+For example, Order directly queries the `PaymentTransaction` table to check whether payment has been made. When Payment changes its schema, its definition of “settled,” or how it stores multiple retry transactions → Order can break even if Payment's API did not change. If Order also updates Payment's table, neither can evolve independently and data accountability becomes unclear.
 
-Giải pháp:
+Solutions:
 
-- Một service là **source of truth** cho từng quyết định.
-- Service khác dùng API/query/event đã công bố; chỉ giữ bản sao phục vụ nhu cầu của mình.
-- Read model được cập nhật bằng event phải có quy tắc replay, khôi phục, đối chiếu và freshness.
-- Không dùng database integration hay shared entity model như API ngầm định.
-- Khi cần một transaction mạnh trên cùng invariant, xem xét lại ranh giới thay vì mặc định phải dùng Saga cho mọi thứ.
+- One service is the **source of truth** for each decision.
+- Other services use published APIs/queries/events; they only keep replicas serving their own needs.
+- Event-updated read models must have rules for replay, recovery, reconciliation, and freshness.
+- Do not use database integration or shared entity models as an implicit API.
+- When a strong transaction across the same invariant is needed, reconsider the boundary instead of defaulting to a Saga for everything.
 
-### 3.4. Coupling về phiên bản và triển khai
+### 3.4. Version and Deployment Coupling
 
-Một trong các dấu hiệu microservice không đạt mục tiêu là **coordinated deployment**: mỗi khi đổi Payment, Order, Gateway và Notification đều phải deploy đúng cùng phiên bản trong một cửa sổ ngắn.
+One sign that microservices are missing their goal is **coordinated deployment**: every change to Payment requires Order, Gateway, and Notification to deploy the exact matching versions within a tight window.
 
-Nguyên nhân có thể là API thay đổi không tương thích, shared dependency bị nâng cấp đồng thời, database migration phá vỡ bản cũ, hoặc workflow lẫn lộn ownership.
+Causes may include backward-incompatible API changes, simultaneously upgraded shared dependencies, database migrations breaking old versions, or workflows with mixed ownership.
 
-Cách giảm:
+Ways to reduce this:
 
-- Thiết kế contract **tương thích lùi** trong thời gian rollout, thêm field tùy chọn trước khi gỡ field cũ.
-- Dùng bước **expand → migrate → contract** cho schema và event.
-- Chạy consumer-driven contract tests tại ranh giới khi phù hợp.
-- Duy trì khả năng chạy song song phiên bản cũ/mới trong rolling hoặc canary deployment.
-- Đưa dữ liệu version/semantics vào event, có quy tắc xử lý message không hỗ trợ.
-- Tránh shared domain libraries khiến nhiều service phải nâng cấp cùng lúc chỉ vì một model thay đổi.
+- Design **backward-compatible** contracts during rollout; add optional fields before removing old ones.
+- Use **expand → migrate → contract** steps for schemas and events.
+- Run consumer-driven contract tests at boundaries where appropriate.
+- Maintain the ability to run old and new versions side by side during rolling or canary deployments.
+- Include version/semantics metadata in events, with rules for handling unsupported messages.
+- Avoid shared domain libraries that force multiple services to upgrade together just because one model changed.
 
-Không phải “deploy độc lập” nghĩa là mọi phiên bản tùy ý đều tương thích mãi mãi; tổ chức cần một **cửa sổ tương thích được công bố và kiểm thử**.
+“Independent deployment” does not mean arbitrary versions remain compatible forever; the organization needs a **published and tested compatibility window**.
 
-### 3.5. Coupling về giao dịch và nhất quán
+### 3.5. Transaction and Consistency Coupling
 
-Một workflow có nhiều service nhưng mọi bước phải “cùng thành công hoặc cùng rollback tức thời” có **transactional coupling** rất cao.
+A workflow spanning multiple services where every step must “all succeed or all roll back immediately” has very high **transactional coupling**.
 
-Ví dụ tạo đơn, giữ kho, xác nhận thanh toán, tạo vận đơn là các công việc thuộc nhiều owner khác nhau. Nếu cần kết quả nguyên tử trên toàn hệ, sẽ phát sinh distributed transaction hoặc cơ chế phối hợp, compensation và reconciliation phức tạp.
+For example, creating an order, reserving stock, confirming payment, and creating a shipment are tasks belonging to different owners. Requiring an atomic outcome across the entire system introduces distributed transactions or complex coordination, compensation, and reconciliation mechanisms.
 
-Giảm coupling bằng cách phân biệt:
+Reduce coupling by distinguishing:
 
-1. **Invariant cục bộ phải giữ ngay**: xử lý trong cùng owner/transaction khi có thể.
-2. **Quy trình liên miền**: mô hình hóa dưới dạng state machine/Saga với các bước và trạng thái có thể quan sát.
-3. **Tác dụng phụ có thể trễ**: phát event hoặc queue sau khi commit; consumer xử lý idempotent.
-4. **Lỗi không chắc chắn**: có trạng thái UNKNOWN/PENDING và truy vấn/đối soát, không phán đoán từ timeout.
-5. **Compensation có ngữ nghĩa nghiệp vụ**: hủy giữ kho hoặc hoàn tiền không tương đương rollback giao dịch cơ sở dữ liệu.
+1. **Local invariants that must hold immediately:** handle within the same owner/transaction when possible.
+2. **Cross-domain processes:** model as a state machine/Saga with observable steps and states.
+3. **Deferrable side effects:** publish events or enqueue tasks after commit; consumers process idempotently.
+4. **Uncertain failures:** represent UNKNOWN/PENDING states and query/reconcile rather than guessing from timeouts.
+5. **Business-semantic compensation:** releasing a stock reservation or issuing a refund is not equivalent to a database transaction rollback.
 
-### 3.6. Coupling về sự cố, tài nguyên và vận hành
+### 3.6. Failure, Resource, and Operational Coupling
 
-Hai service có thể có source code độc lập nhưng cùng phụ thuộc một broker, cụm database, network gateway hoặc quota tài nguyên. Một sự cố tài nguyên chung kéo cả hai xuống.
+Two services may have independent source code yet depend on the same broker, database cluster, network gateway, or resource quota. A shared resource outage brings both down.
 
-Các hình thức khác gồm:
+Other forms include:
 
-- A retry vô hạn khi B chậm, gây quá tải thêm cho B.
-- A giữ thread/connection trong lúc đợi B, cạn tài nguyên rồi kéo C bị ảnh hưởng theo.
-- Một schema/event sai ở B làm consumer A liên tục crash hoặc kẹt queue.
-- Hai service dùng chung credentials với quyền rộng và chung lịch rotation secrets.
-- Một deployment thay đổi network policy hoặc shared infrastructure làm nhiều service lỗi cùng lúc.
+- A retries infinitely when B is slow, further overloading B.
+- A holds threads/connections while waiting for B, exhausting resources and dragging C down with it.
+- A malformed schema/event from B causes consumer A to crash repeatedly or stall its queue.
+- Two services share overly broad credentials and a common secret rotation schedule.
+- A deployment changing a network policy or shared infrastructure breaks multiple services simultaneously.
 
-Cần theo dõi dependency graph, đặt timeout/deadline, giới hạn retry, bulkhead, circuit breaker, backpressure, rate limit và policy graceful degradation. Các cơ chế này **không sửa được ranh giới nghiệp vụ sai**, nhưng giảm mức độ lan truyền sự cố từ những dependency không thể tránh.
+Track the dependency graph, set timeouts/deadlines, limit retries, and apply bulkheads, circuit breakers, backpressure, rate limits, and graceful degradation policies. These mechanisms **do not fix flawed business boundaries**, but they reduce failure propagation from unavoidable dependencies.
 
-### 3.7. Coupling về tổ chức và cách phối hợp
+### 3.7. Organizational and Coordination Coupling
 
-Một thay đổi nhỏ ở Pricing mà phải xin phê duyệt, chỉnh code và deploy qua bốn team cho thấy coupling về tổ chức. Điều này có thể do ranh giới nghiệp vụ không rõ hoặc do một service “chia sẻ” không có owner.
+A small change in Pricing requiring approvals, code edits, and deployments across four teams indicates organizational coupling. This may stem from unclear business boundaries or a “shared” service with no clear owner.
 
-Ngược lại, một team quản lý quá nhiều domain không liên quan có thể trở thành điểm nghẽn dù code ít phụ thuộc. Ranh giới nên hỗ trợ nhóm **sở hữu một luồng giá trị hay năng lực nghiệp vụ**, với quyền thay đổi trong vùng trách nhiệm và hợp đồng phối hợp rõ.
+Conversely, one team managing too many unrelated domains can become a bottleneck even with low code dependencies. Boundaries should support teams **owning a value stream or business capability**, with autonomy to make changes within their scope and clear coordination contracts.
 
-Đó là mối liên hệ với **Conway’s Law**: cấu trúc giao tiếp của tổ chức thường phản ánh vào kiến trúc hệ thống. Đây là tín hiệu cần xem xét, không phải lý do tự động biến sơ đồ nhân sự thành sơ đồ microservices.
+This relates to **Conway’s Law**: an organization's communication structure tends to be reflected in its system architecture. This is a signal to examine, not a reason to mechanically turn an org chart into a microservices diagram.
 
-## 4. Đọc cohesion và coupling cùng nhau
+## 4. Reading Cohesion and Coupling Together
 
-Hai tiêu chí phải được xem trên cùng một bản thiết kế. Chỉ tối đa hóa cohesion mà bỏ qua external coupling có thể tạo service quá nhỏ; chỉ giảm số lời gọi bằng cách dồn toàn bộ nghiệp vụ vào một service có thể tạo service quá lớn.
+Both criteria must be examined on the same design. Maximizing cohesion alone while ignoring external coupling can produce overly tiny services; minimizing call counts by stuffing all business logic into one service can create an overly large service.
 
-| Trường hợp | Cohesion nội bộ | Coupling bên ngoài | Gợi ý đọc dấu hiệu |
+| Case | Internal Cohesion | External Coupling | How to Read the Signal |
 | --- | --- | --- | --- |
-| Inventory sở hữu reserve, confirm, release và invariant tồn kho | Cao | Hợp đồng nghiệp vụ rõ với Order | Ranh giới có ý nghĩa |
-| Một service chỉ xử lý CRUD cho bảng OrderLine | Thấp hoặc quá hẹp | Gọi Order liên tục, dùng chung schema | Nguy cơ “nano service” |
-| Service “Common” chứa email, thuế, giá, tồn kho, tài khoản | Thấp | Rất nhiều consumer trực tiếp | Có thể là điểm nghẽn thay đổi |
-| Order tự sửa bảng Payment | Có thể trông gọn trong code Order | Data coupling rất cao | Ranh giới owner bị vi phạm |
-| Notification tiêu thụ OrderConfirmed event | Cao cho trách nhiệm thông báo | Event contract, queue, delivery semantics | Coupling được điều phối |
-| Order, Inventory, Payment phải deploy cùng lúc mỗi tuần | Dù service nhỏ | Version/change coupling rất cao | Dấu hiệu distributed monolith |
+| Inventory owns reserve, confirm, release, and stock invariants | High | Clear business contract with Order | Meaningful boundary |
+| A service only handles CRUD for the OrderLine table | Low or overly narrow | Calls Order constantly, shares schema | Risk of “nano service” |
+| A “Common” service containing email, tax, pricing, stock, accounts | Low | Many direct consumers | Likely a change bottleneck |
+| Order directly modifies the Payment table | May look tidy in Order code | Very high data coupling | Ownership boundary violated |
+| Notification consumes the OrderConfirmed event | High for notification responsibility | Event contract, queue, delivery semantics | Coordinated coupling |
+| Order, Inventory, and Payment must deploy together every week | Even if services are small | Very high version/change coupling | Sign of a distributed monolith |
 
-Câu hỏi quan trọng là **“phụ thuộc này tồn tại vì một nhu cầu nghiệp vụ thật hay vì cách chia ranh giới hiện tại?”**. Một request cần xác nhận thanh toán từ Payment là dependency nghiệp vụ tự nhiên. Order phải gọi ProductEntityService chỉ để lấy tên sản phẩm rồi mới tạo một dòng đơn hàng có thể là dấu hiệu chia đối tượng quá vụn hoặc thiếu read model.
+The key question is **“does this dependency exist because of a real business need or because of the current boundary split?”** A request needing payment confirmation from Payment is a natural business dependency. Order having to call ProductEntityService just to fetch a product name before creating an order line may signal overly fragmented objects or a missing read model.
 
-## 5. Đánh giá bằng dấu hiệu thực tế
+## 5. Evaluating with Practical Signals
 
-Không có một con số duy nhất chứng minh ranh giới tốt. Nên phối hợp **bằng chứng định tính từ domain** và **dữ liệu đo từ hệ thống**.
+No single number proves a boundary is good. Combine **qualitative evidence from the domain** with **measured system data**.
 
-### 5.1. Dấu hiệu cohesion cao
+### 5.1. Signs of High Cohesion
 
-Hãy kiểm tra mỗi service:
+Check each service:
 
-- Có một nhiệm vụ nghiệp vụ chính dễ mô tả hay không?
-- Các lệnh cốt lõi cùng bảo vệ một hoặc vài invariant liên quan hay không?
-- Các dữ liệu có cùng owner, ngữ nghĩa và vòng đời hay không?
-- Khi chính sách nghiệp vụ thay đổi, phần lớn thay đổi có nằm trong service không?
-- Service có thể kiểm thử quy tắc chính mà không cần dựng hầu hết các service khác không?
-- Các API public có cùng ngôn ngữ miền nghiệp vụ hay chỉ là phép CRUD của các bảng tùy ý?
-- Có thể chỉ ra phần nào rõ ràng không thuộc trách nhiệm service không?
+- Does it have a primary business mission that is easy to describe?
+- Do its core commands jointly protect one or a few related invariants?
+- Do its data share the same owner, semantics, and lifecycle?
+- When a business policy changes, is most of the change contained within the service?
+- Can the service test its core rules without spinning up most other services?
+- Do its public APIs speak the same business domain language rather than being arbitrary table CRUD operations?
+- Can you point out what clearly does not belong to the service's responsibility?
 
-Cần tránh dùng “ít class”, “ít dòng code” hoặc “ít bảng” làm thước đo chính. Một service có nhiều class nhưng cùng phục vụ một năng lực có thể cohesion rất cao; một service có hai class nhưng hai trách nhiệm không liên quan vẫn có cohesion thấp.
+Avoid using “few classes,” “few lines of code,” or “few tables” as primary metrics. A service with many classes all serving one capability can have very high cohesion; a service with two classes and two unrelated responsibilities still has low cohesion.
 
-### 5.2. Dấu hiệu coupling cao
+### 5.2. Signs of High Coupling
 
-Quan sát trong thay đổi và runtime:
+Observe during changes and at runtime:
 
-- Một user story đơn giản cần sửa đồng thời nhiều service.
-- Thường xuyên phải phát hành nhóm phiên bản cùng lúc.
-- Sửa một cột database làm test nhiều service khác thất bại.
-- Có các chuỗi HTTP/gRPC đồng bộ dài hoặc vòng gọi A → B → A.
-- Mỗi request từ người dùng tạo nhiều remote calls chỉ để tính một quy tắc.
-- Service phải biết state machine hoặc loại exception nội bộ của service khác.
-- Test component của service A chỉ chạy được khi dựng môi trường gần như production.
-- Có nhiều shared libraries chứa domain entities giữa các service.
-- Lỗi hoặc quá tải một service không quan trọng làm dừng critical path.
-- Các thay đổi cross-team tốn nhiều cuộc họp hơn bản thân phần triển khai.
+- A simple user story requires modifying multiple services simultaneously.
+- Groups of versions frequently must be released together.
+- Modifying a database column breaks tests in multiple other services.
+- Long synchronous HTTP/gRPC chains or call cycles A → B → A exist.
+- Each user request triggers many remote calls just to compute a single rule.
+- A service must know another service's internal state machine or exception types.
+- Component tests for service A can only run when standing up an environment close to production.
+- Many shared libraries containing domain entities exist across services.
+- Failure or overload of a non-critical service halts the critical path.
+- Cross-team changes spend more time in meetings than in implementation.
 
-Một tín hiệu riêng lẻ không đủ để kết luận. Ví dụ Payment có thể bắt buộc đồng bộ trong một loại checkout; vấn đề là **hệ thống có tách được các tác vụ không cần đồng bộ và xử lý khi Payment không phản hồi hay không**.
+A single signal alone is insufficient to conclude. For example, Payment may be mandatory and synchronous in one type of checkout; the question is **whether the system can separate non-synchronous tasks and handle situations when Payment does not respond**.
 
-### 5.3. Ma trận phụ thuộc (dependency matrix)
+### 5.3. Dependency Matrix
 
-Có thể lập ma trận các service theo tương tác:
+You can build a matrix of services by interaction:
 
 ~~~text
                    Catalog   Pricing   Inventory   Payment   Notification
@@ -300,89 +300,89 @@ Pricing               R          -         -          -           -
 Inventory             -          -         -          -           -
 Payment               -          -         -          -           E
 
-Ký hiệu:
-R = đọc/tra cứu qua contract
-W = yêu cầu thao tác nghiệp vụ
-E = publish/consume event theo contract
-- = không có dependency trực tiếp
+Legend:
+R = read/lookup via contract
+W = request business operation
+E = publish/consume event via contract
+- = no direct dependency
 ~~~
 
-Không phải mọi cạnh trên đồ thị đều “xấu”. Cần bổ sung:
+Not every edge on the graph is “bad.” Add context:
 
-- **Đồng bộ hay bất đồng bộ?** Endpoint có nằm trên critical path không?
-- **Chiều sở hữu:** ai sở hữu dữ liệu, ai chỉ tiêu thụ bản sao?
-- **Mức cần thiết:** có thể cắt cạnh bằng đổi flow hoặc local read model không?
-- **Độ ổn định:** hai bên thường đổi cùng nhau không?
-- **Mức lan truyền sự cố:** B chậm có làm A ngừng hay chỉ làm trễ một tác vụ nền?
-- **Trạng thái dữ liệu:** có vòng phụ thuộc gây xung đột hay transaction kéo dài không?
+- **Synchronous or asynchronous?** Is the endpoint on the critical path?
+- **Ownership direction:** who owns the data, and who only consumes a copy?
+- **Necessity:** can the edge be removed by changing the flow or using a local read model?
+- **Stability:** do both sides frequently change together?
+- **Failure propagation:** does B being slow stop A, or merely delay a background task?
+- **Data state:** are there dependency cycles causing contention or long-lived transactions?
 
-Cấu trúc ma trận giúp đội nhìn thấy vòng coupling A ↔ B, các “hub” quá nhiều consumer và điểm nghẽn trong một request dài.
+The matrix structure helps teams spot A ↔ B coupling cycles, “hubs” with too many consumers, and bottlenecks within a long request.
 
-### 5.4. Dữ liệu thay đổi, không chỉ phụ thuộc mã nguồn
+### 5.4. Change Data, Not Just Source Code Dependencies
 
-Nếu có lịch sử triển khai, lấy mẫu các thay đổi nghiệp vụ gần đây và ghi lại:
+If deployment history is available, sample recent business changes and record:
 
-| Câu hỏi | Dấu hiệu tốt | Dấu hiệu đáng điều tra |
+| Question | Good Sign | Sign Worth Investigating |
 | --- | --- | --- |
-| Một tính năng có thể hoàn thành trong mấy service? | Phần lớn logic trong service owner, các contract ổn định | Nhiều service cùng sửa vì một quy tắc |
-| Một migration có cần deploy đồng loạt không? | Expand/contract, bản cũ/mới chạy cùng | Bắt buộc downtime hoặc release cùng lúc |
-| Một service lỗi có ảnh hưởng bao nhiêu luồng? | Chỉ các khả năng phụ thuộc thực sự | Lan sang nghiệp vụ không liên quan |
-| Có bao nhiêu remote hop trong critical path? | Số hop có lý do nghiệp vụ rõ | Nhiều lời gọi nhỏ, nối tiếp, lặp lại |
-| Tính đúng đắn phụ thuộc đâu? | Invariant có owner/transaction boundary | Bất biến trải trên nhiều service mà không có giao thức |
-| Test và release có cần dựng toàn hệ thống? | Component/contract test độc lập tương đối | E2E là cách duy nhất biết thay đổi an toàn |
+| How many services are needed to complete a feature? | Most logic stays in the owner service, contracts stay stable | Multiple services modified for a single rule |
+| Does a migration require simultaneous deployment? | Expand/contract, old and new versions run together | Downtime or simultaneous release required |
+| How many flows are affected if a service fails? | Only truly dependent capabilities | Spreads to unrelated business capabilities |
+| How many remote hops are on the critical path? | Hop count has a clear business reason | Many small, sequential, repetitive calls |
+| Where does correctness depend? | Invariants have an owner/transaction boundary | Invariants span multiple services without a protocol |
+| Do tests and releases require standing up the whole system? | Relatively independent component/contract tests | E2E is the only way to know a change is safe |
 
-Có thể theo dõi **change coupling ratio**: trong một tập thay đổi nghiệp vụ được phân loại thủ công, bao nhiêu thay đổi bắt buộc chỉnh cả hai service A/B. Đây là chỉ dấu để hỏi “có nên gộp hoặc sửa contract?”, không phải điểm số tuyệt đối: dữ liệu lịch sử bị ảnh hưởng bởi cách tổ chức repo và cách nhóm gộp pull request.
+You can track the **change coupling ratio**: in a manually classified set of business changes, how many force edits to both service A and B. This is a pointer to ask “should we merge or revise the contract?”, not an absolute score: historical data is influenced by repository organization and how teams group pull requests.
 
-### 5.5. Đo runtime coupling
+### 5.5. Measuring Runtime Coupling
 
-Từ distributed tracing và metrics, nên xem:
+From distributed tracing and metrics, inspect:
 
-- Số remote calls trên một request quan trọng.
-- Độ sâu chuỗi gọi đồng bộ.
-- Latency p50/p95/p99 của request đầu cuối và từng dependency.
-- Tỷ lệ timeout/retry, số lần circuit breaker mở, queue depth/consumer lag.
-- Phần trăm request bị lỗi theo dependency; thời gian phục hồi sau khi một service mất.
-- Số sự cố cross-service và thời gian xác định owner.
+- Number of remote calls per critical request.
+- Depth of synchronous call chains.
+- End-to-end and per-dependency p50/p95/p99 latency.
+- Timeout/retry rates, circuit breaker open counts, queue depth/consumer lag.
+- Percentage of failed requests by dependency; recovery time after a service outage.
+- Number of cross-service incidents and time to identify the owner.
 
-Ví dụ, nếu checkout p95 = 850 ms, Order xử lý logic chỉ 30 ms nhưng chờ bốn cuộc gọi tuần tự chiếm phần lớn thời gian, đó là dữ liệu để xem lại cách chia API, caching, song song hóa hoặc ranh giới đồng bộ. Không nên cộng trực tiếp p95 của từng hop để khẳng định p95 toàn tuyến; cần đo phân phối thực tế của cả flow.
+For example, if checkout p95 = 850 ms, where Order logic takes only 30 ms while waiting on four sequential calls accounts for most of the time, that is data to revisit API granularity, caching, parallelization, or synchronous boundaries. Never sum individual hop p95s directly to claim end-to-end p95; measure the actual distribution of the entire flow.
 
-## 6. Kết hợp với Domain-Driven Design
+## 6. Combining with Domain-Driven Design
 
-### 6.1. Business capability và bounded context
+### 6.1. Business Capability and Bounded Context
 
-Trong Domain-Driven Design (DDD), **bounded context** là ranh giới mà một mô hình và ngôn ngữ nghiệp vụ có ý nghĩa nhất quán. Đây là công cụ rất hữu ích để nghĩ về service boundaries.
+In Domain-Driven Design (DDD), a **bounded context** is the boundary within which a model and business language have consistent meaning. It is a very useful tool for reasoning about service boundaries.
 
-Một từ như “Customer” có thể mang nghĩa khác nhau:
+A word like “Customer” can carry different meanings:
 
-- Với CRM: thông tin liên hệ và hoạt động chăm sóc.
-- Với Billing: pháp nhân chịu trách nhiệm thanh toán.
-- Với Delivery: địa chỉ giao nhận và người nhận thực tế.
+- To CRM: contact details and customer care activities.
+- To Billing: the legal entity responsible for payment.
+- To Delivery: the delivery address and actual recipient.
 
-Ép ba nhóm dùng một Customer entity khổng lồ có thể gây coupling dù tên đối tượng giống nhau. Tốt hơn là phân định owner và dùng **published language / contract** để ánh xạ các khái niệm liên quan.
+Forcing three groups to use one giant Customer entity can cause coupling even though the object name is the same. It is better to assign owners and use a **published language / contract** to map related concepts.
 
-**Không có quy tắc bắt buộc 1 bounded context = 1 microservice.** Một bounded context có thể gồm nhiều module được triển khai chung; một service ban đầu có thể chứa nhiều bounded context được tách mã và quyền sở hữu nội bộ rõ ràng. Hãy dựa vào nhu cầu deploy, scale, team và data consistency để quyết định đơn vị vận hành.
+**There is no mandatory rule that 1 bounded context = 1 microservice.** One bounded context may comprise multiple modules deployed together; initially, one service may contain multiple bounded contexts with clear code separation and internal ownership. Rely on deployment, scaling, team, and data consistency needs to decide operational units.
 
-### 6.2. Tìm invariant và transaction boundary trước khi tách
+### 6.2. Finding Invariants and Transaction Boundaries Before Splitting
 
-Khi vẽ một luồng nghiệp vụ, đánh dấu:
+When mapping a business flow, mark:
 
-1. Trạng thái nào phải luôn đúng tức thì?
-2. Quyết định ghi nào cần atomic commit?
-3. Ai là nơi có đủ thông tin và quyền để xác nhận?
-4. Bên nào được phép tiêu thụ trạng thái cũ hoặc chờ event?
-5. Bước nào là tác dụng phụ có thể retry?
-6. Nếu một bước thành công còn bước sau lỗi, quy tắc bù hoặc đối soát là gì?
+1. Which state must always be immediately consistent?
+2. Which write decisions require an atomic commit?
+3. Who has sufficient information and authority to confirm?
+4. Who is allowed to consume stale state or wait for events?
+5. Which steps are retryable side effects?
+6. If one step succeeds and a later step fails, what is the compensation or reconciliation rule?
 
-Từ đó hình thành **aggregate** hoặc transactional unit trong một owner. Các aggregate khác nhau có thể cùng service nếu gắn kết nghiệp vụ cao và cần phối hợp thường xuyên, nhưng không có nghĩa tất cả thay đổi trong service đều phải nằm trong cùng một transaction khổng lồ.
+From there, form an **aggregate** or transactional unit under a single owner. Different aggregates can reside in the same service if business cohesion is high and they must coordinate frequently, though this does not mean every change in the service must sit inside one giant transaction.
 
-### 6.3. Sơ đồ context mapping
+### 6.3. Context Mapping Diagram
 
-Ví dụ:
+Example:
 
 ~~~text
           +--------------------+
           | Catalog Context    |
-          | Mô tả và công bố   |
+          | Description & Pub. |
           +----------+---------+
                      |
             Published Product Snapshot
@@ -406,58 +406,58 @@ Payment -> Order: PaymentAuthorized / PaymentFailed
 Order -> Notification: OrderConfirmed event
 ~~~
 
-Order cần một snapshot tên/giá sản phẩm tại lúc tạo đơn nhưng không cần đọc trực tiếp bảng hiện tại của Catalog mọi khi hiển thị đơn cũ. Inventory sở hữu quyền giữ và không để Order tự sửa số tồn.
+Order needs a snapshot of product name/price at order creation time, but does not need to read Catalog's live tables every time an old order is displayed. Inventory owns reservation rights and does not let Order modify stock counts directly.
 
-Mỗi mũi tên là một quan hệ cần mô tả rõ: sync hay async, lỗi, độ trễ chấp nhận, version contract, idempotency và data freshness.
+Every arrow is a relationship that must be explicitly specified: sync or async, failures, acceptable latency, contract versioning, idempotency, and data freshness.
 
-## 7. Ví dụ phân tích ba phương án ranh giới
+## 7. Example Analyzing Three Boundary Options
 
-Giả sử một sản phẩm có các hành động: tạo đơn hàng, giữ tồn kho, tính giá, thu tiền và gửi xác nhận.
+Suppose a product has the following actions: create order, reserve inventory, calculate price, collect payment, and send confirmation.
 
-### 7.1. Phương án A — chia theo entity CRUD
+### 7.1. Option A — Split by CRUD Entities
 
 ~~~text
-OrderService       -> quản lý bảng orders
-OrderLineService   -> quản lý bảng order_lines
-StockService       -> quản lý stock
-ReservationService -> quản lý reservations
-PriceService       -> quản lý bảng prices
-PaymentService     -> quản lý giao dịch thanh toán
+OrderService       -> manages orders table
+OrderLineService   -> manages order_lines table
+StockService       -> manages stock
+ReservationService -> manages reservations
+PriceService       -> manages prices table
+PaymentService     -> manages payment transactions
 ~~~
 
-Mỗi thao tác thêm một dòng đơn phải gọi nhiều service. Một thay đổi chính sách đặt hàng có thể đòi sửa Order, OrderLine, Stock và Reservation. Bất biến tồn kho bị chia giữa Stock và Reservation; mỗi service hiểu chi tiết dữ liệu của service khác.
+Every operation to add an order line must call multiple services. A change in ordering policy may require editing Order, OrderLine, Stock, and Reservation. Inventory invariants are split across Stock and Reservation; each service understands the internal data details of the others.
 
-**Vấn đề chính:** service quá nhỏ so với invariant và năng lực nghiệp vụ. Dù code mỗi service ngắn, cohesion theo nghiệp vụ không cao và coupling về thời gian chạy, giao dịch, thay đổi đều lớn. Đây là nguy cơ **nano services / distributed monolith**.
+**Main problem:** services are too small relative to invariants and business capabilities. Even though each service has little code, business cohesion is not high and runtime, transactional, and change coupling are all large. This risks creating **nano services / a distributed monolith**.
 
-### 7.2. Phương án B — chia theo năng lực nghiệp vụ
+### 7.2. Option B — Split by Business Capability
 
 ~~~text
 Order
   - createOrder, changeOrderState, order history
-  - Order + OrderLine theo aggregate phù hợp
+  - Order + OrderLine in an appropriate aggregate
 
 Inventory
   - reserve, confirm, release
-  - Stock + Reservation cùng invariant
+  - Stock + Reservation sharing invariants
 
 Pricing
-  - tính báo giá, quy tắc khuyến mãi và điều kiện áp dụng
+  - quote calculation, promotion rules, and applicability conditions
 
 Payment
   - authorize, capture, refund, reconcile
 
 Notification
-  - chọn template/kênh, gửi và retry thông báo
+  - template/channel selection, sending and retrying notifications
 ~~~
 
-Order gửi lệnh reserve qua contract rõ, Inventory quyết định số lượng có thể giữ. Payment xử lý riêng yêu cầu ủy quyền thanh toán. Notification tiêu thụ sự kiện sau khi Order đã có kết quả đủ chắc chắn.
+Order sends a reserve command through an explicit contract, and Inventory decides how much can be held. Payment handles payment authorization requests separately. Notification consumes events after Order reaches a sufficiently certain outcome.
 
-Ưu điểm: mỗi service có một vai trò giải thích được, dữ liệu và invariant có owner, tốc độ phát hành có thể độc lập hơn. Chi phí còn lại là Saga/state machine, contract tests, tracing và khả năng xử lý partial failure.
+Advantages: each service has an explainable role, data and invariants have owners, and release cadence can be more independent. Remaining costs are Saga/state machine management, contract tests, tracing, and handling partial failures.
 
-### 7.3. Phương án C — giữ module trong modular monolith
+### 7.3. Option C — Keep Modules in a Modular Monolith
 
 ~~~text
-Application chung
+Shared application
   - order module
   - inventory module
   - pricing module
@@ -465,28 +465,28 @@ Application chung
   - notification module
 ~~~
 
-Các module có API nội bộ rõ, chỉ owner được sửa dữ liệu và có thể dùng cùng deployment. Đây có thể là lựa chọn phù hợp nếu đội nhỏ, hệ thống chưa đòi scale/triển khai riêng hoặc invariants còn thay đổi nhanh.
+Modules have explicit internal APIs, only owners can modify their data, and they share a deployment. This can be the right choice if the team is small, the system does not yet require separate scaling/deployment, or invariants are still evolving rapidly.
 
-Phương án này **không đồng nghĩa thiết kế thiếu ranh giới**. Nó vẫn có thể giữ cohesion cao và coupling giữa module thấp; việc triển khai chung làm giảm overhead mạng, bảo mật, tracing và CI/CD. Sau khi có bằng chứng, đội có thể tách module thành service bằng contract đã định nghĩa từ trước.
+This option **does not mean the design lacks boundaries**. It can still maintain high cohesion and low inter-module coupling; shared deployment reduces network, security, tracing, and CI/CD overhead. Once evidence exists, the team can extract modules into services using the pre-defined contracts.
 
-### 7.4. Chọn phương án bằng tiêu chí nào?
+### 7.4. Which Criteria Decide the Option?
 
-Không có kết luận rằng microservices luôn tốt hơn modular monolith. Nên chọn theo khả năng đạt mục tiêu cụ thể:
+There is no conclusion that microservices are always better than a modular monolith. Choose based on the ability to achieve specific goals:
 
-| Tiêu chí | Entity CRUD services | Business capability services | Modular monolith có ranh giới |
+| Criterion | Entity CRUD Services | Business Capability Services | Modular Monolith with Boundaries |
 | --- | --- | --- | --- |
-| Cohesion theo nghiệp vụ | Thường thấp/quá vụn | Có thể cao nếu phân miền đúng | Có thể cao ở mức module |
-| Giao dịch cục bộ | Bị chia nhỏ | Trong từng owner, liên miền phối hợp rõ | Thường dễ xử lý nếu chung database |
-| Network coupling | Rất nhiều hop | Những hop có ý nghĩa nghiệp vụ | Ít hoặc không có hop nội bộ |
-| Deploy độc lập | Nhiều deployment nhưng thường phụ thuộc | Có giá trị khi contract ổn định | Deploy chung toàn ứng dụng |
-| Chi phí vận hành | Cao so với giá trị mang lại | Có thể đáng trả nếu scale/team cần | Thường thấp hơn khi quy mô nhỏ |
-| Dễ tách thêm về sau | Khó nếu coupling dữ liệu lớn | Ranh giới đã thiết kế để độc lập | Cần kỷ luật module và data ownership |
+| Business cohesion | Usually low / overly fragmented | Can be high if domain-aligned | Can be high at the module level |
+| Local transactions | Fragmented | Within each owner; cross-domain coordinated explicitly | Usually easy if sharing a database |
+| Network coupling | Very many hops | Hops with business meaning | Few or no internal hops |
+| Independent deploy | Many deployments yet often coupled | Valuable when contracts are stable | Whole application deployed together |
+| Operational cost | High relative to value delivered | Worth paying if scale/teams require it | Usually lower at small scale |
+| Ease of later extraction | Hard if data coupling is high | Boundaries already designed for independence | Requires module discipline and data ownership |
 
-## 8. Thiết kế contract để giảm coupling mà không làm loãng cohesion
+## 8. Designing Contracts to Reduce Coupling Without Diluting Cohesion
 
-### 8.1. API theo ý định nghiệp vụ
+### 8.1. Business-Intent APIs
 
-Thay vì cho bên ngoài đọc/ghi mô hình lưu trữ:
+Instead of letting external callers read/write storage models:
 
 ~~~text
 POST /inventory-table/{sku}/increment-reserved
@@ -494,7 +494,7 @@ PATCH /reservation-row/{id}
 GET  /warehouse-table/{id}
 ~~~
 
-Có thể công bố lệnh có ý nghĩa:
+Publish meaningful commands:
 
 ~~~http
 POST /inventory/reservations
@@ -508,7 +508,7 @@ Content-Type: application/json
 }
 ~~~
 
-Phản hồi có thể mô tả kết quả:
+The response can describe the outcome:
 
 ~~~json
 {
@@ -518,250 +518,250 @@ Phản hồi có thể mô tả kết quả:
 }
 ~~~
 
-Các mã trạng thái cần công bố, chẳng hạn RESERVED, OUT_OF_STOCK, PENDING hoặc UNKNOWN, cùng quy tắc khi timeout. Client không tự cập nhật “reservedQuantity” trong database Inventory.
+State codes must be published, such as `RESERVED`, `OUT_OF_STOCK`, `PENDING`, or `UNKNOWN`, along with timeout rules. Clients never directly update `reservedQuantity` in Inventory's database.
 
-Một contract tốt cho phép service thay đổi cách cài đặt bên trong mà consumer vẫn dùng đúng thao tác.
+A good contract lets a service change its internal implementation while consumers keep using the exact same operation.
 
-### 8.2. Giảm coupling bằng event
+### 8.2. Reducing Coupling with Events
 
-Ví dụ Notification không cần Order gọi đồng bộ “gửi email và chờ kết quả” trong critical path. Order có thể phát sự kiện **OrderConfirmed** sau khi commit trạng thái đơn.
+For example, Notification does not need Order to synchronously call “send email and wait for result” on the critical path. Order can publish an **OrderConfirmed** event after committing the order state.
 
 ~~~text
 Order Service
-  -> ghi CONFIRMED và outbox event trong cùng transaction cục bộ
-  -> dispatcher gửi OrderConfirmed
+  -> writes CONFIRMED and outbox event in the same local transaction
+  -> dispatcher sends OrderConfirmed
   -> Notification Consumer
-       -> chọn template
-       -> gửi email
-       -> ghi nhận event đã xử lý
+       -> selects template
+       -> sends email
+       -> records event as processed
 ~~~
 
-Ở đây Order chỉ cần biết ngữ nghĩa sự kiện đã xác nhận, không cần biết email provider, template hay lịch retry. Notification chịu trách nhiệm những chi tiết đó.
+Here Order only needs to know the semantics of a confirmed event, without knowing the email provider, template, or retry schedule. Notification owns those details.
 
-Nhưng event cũng tạo hợp đồng: tên sự kiện, field, semantics, version, thứ tự và chính sách gửi lặp. Không được “giảm coupling” bằng cách phát các sự kiện mơ hồ kiểu **EntityUpdated** rồi buộc mọi consumer khôi phục toàn bộ dữ liệu nội bộ để hiểu chuyện gì xảy ra.
+However, events also create contracts: event name, fields, semantics, version, ordering, and duplicate delivery policy. Do not “reduce coupling” by publishing vague events like **EntityUpdated** and forcing every consumer to reconstruct all internal data to figure out what happened.
 
-### 8.3. Không chia sẻ domain model bằng thư viện chung một cách tùy tiện
+### 8.3. Do Not Arbitrarily Share Domain Models via Common Libraries
 
-Một shared package chứa toàn bộ entity JPA, enum nội bộ, repository và exception nghiệp vụ của nhiều service có thể khiến mọi phiên bản dính chặt. Shared code có thể hữu ích cho phần kỹ thuật ổn định (telemetry, authentication primitives, API contract generated từ schema) nhưng phải tránh biến nó thành cơ sở dữ liệu đối tượng toàn công ty.
+A shared package containing all JPA entities, internal enums, repositories, and business exceptions across multiple services can lock all versions together. Shared code can be useful for stable technical concerns (telemetry, authentication primitives, API contracts generated from schemas), but must avoid becoming an enterprise-wide object database.
 
-Nếu consumer cần dữ liệu của service khác, nên có DTO/event contract rõ và **anti-corruption layer** để ánh xạ về ngôn ngữ nội bộ của consumer, thay vì kéo entity của provider vào làm entity của mình.
+If a consumer needs data from another service, use explicit DTO/event contracts and an **anti-corruption layer** to map into the consumer's internal language, rather than pulling the provider's entities in as its own.
 
-### 8.4. Tách command và query theo nhu cầu
+### 8.4. Separating Commands and Queries as Needed
 
-Đôi khi Order cần hiển thị tên hàng, ảnh và giá snapshot nhưng không cần truy vấn Catalog trực tiếp cho từng dòng đơn. Có thể lưu snapshot immutable tại thời điểm đặt hàng hoặc read model cập nhật theo event.
+Sometimes Order needs to display item names, images, and snapshot prices without querying Catalog directly for every order line. You can store an immutable snapshot at order placement time or a read model updated via events.
 
-Cần ghi rõ snapshot dùng để **hiển thị lịch sử**, không đương nhiên là giá/tồn kho có hiệu lực cho đơn mới. Nếu một quyết định cần giá chính thức hiện tại, phải dùng nguồn được phép quyết định. Đọc dữ liệu bản sao để giảm temporal coupling phải đi kèm policy consistency/freshness tương ứng.
+Clarify that the snapshot is for **historical display**, not necessarily the valid price/stock for new orders. If a decision needs the current official price, an authoritative source must be used. Reading replicated data to reduce temporal coupling must be paired with a corresponding consistency/freshness policy.
 
-## 9. Cân nhắc coupling đồng bộ và bất đồng bộ
+## 9. Weighing Synchronous vs. Asynchronous Coupling
 
-Đối với mỗi dependency, đánh giá:
+For each dependency, evaluate:
 
-**Có cần kết quả tức thì không?** Nếu người dùng phải biết ngay thanh toán đã được chấp nhận, API có thể phải đợi Payment với deadline rõ. Nếu chỉ gửi email hoặc cập nhật dashboard thì thường không cần đợi.
+**Is an immediate result required?** If the user must know immediately whether payment was accepted, the API may need to wait on Payment with an explicit deadline. For sending emails or updating dashboards, waiting is usually unnecessary.
 
-**Có thể trả trạng thái chờ không?** Nếu workflow dài, có thể trả ACCEPTED rồi theo dõi PENDING → CONFIRMED/FAILED. API cần định nghĩa ý nghĩa của “thành công” để không làm người dùng hiểu sai.
+**Can a pending state be returned?** If the workflow is long, return ACCEPTED and track PENDING → CONFIRMED/FAILED. The API must define what “success” means so users are not misled.
 
-**Cập nhật có hội tụ được không?** Sự kiện giá/địa chỉ/permission có semantics khác nhau; mỗi loại cần quy tắc event order, version, deduplication và xử lý replay.
+**Can updates converge?** Events for prices, addresses, and permissions have different semantics; each type needs rules for event ordering, versioning, deduplication, and replay handling.
 
-**Nếu mất kết nối, ai giữ invariant?** Async không giải quyết bài toán hai service cần cùng commit invariant mạnh. Nên xác định một owner hoặc dùng cơ chế phối hợp có lý do rõ.
+**If connectivity drops, who preserves the invariant?** Async does not solve the problem of two services needing to co-commit a strong invariant. Identify a single owner or use a coordination mechanism with a clear rationale.
 
-**Chi phí debug thế nào?** Với async flow, trace ID/correlation ID, state machine, outbox/consumer lag, dead-letter queue và reconciliation là nhu cầu thật. Không nên chuyển mọi thứ sang event chỉ để “ít gọi REST”.
+**What is the debugging cost?** With async flows, trace IDs/correlation IDs, state machines, outbox/consumer lag monitoring, dead-letter queues, and reconciliation are real necessities. Do not move everything to events just to “make fewer REST calls.”
 
-## 10. Khi nào nên gộp hai service?
+## 10. When Should Two Services Be Merged?
 
-Hai service A và B là ứng viên để gộp khi nhiều tín hiệu cùng xuất hiện:
+Two services A and B are merge candidates when multiple signals appear together:
 
-1. Cùng thực thi một invariant transaction mà không có ranh giới sở hữu rõ.
-2. Hầu hết lệnh nghiệp vụ của A đều phải gọi B ngay lập tức, và ngược lại.
-3. Các thay đổi chính sách luôn cần sửa và deploy cả A lẫn B.
-4. A và B cùng sở hữu hoặc truy cập trực tiếp những bảng dữ liệu nội bộ.
-5. Test độc lập của A/B khó có ý nghĩa vì quy tắc bị chia giữa hai nơi.
-6. Hai service có nhu cầu scale, bảo mật và owner gần như trùng nhau.
-7. Việc gộp giảm đáng kể chi phí lỗi mạng/transaction mà không làm service mới chứa nhiều năng lực không liên quan.
+1. They jointly enforce a transactional invariant without a clear ownership boundary.
+2. Most business commands of A must call B immediately, and vice versa.
+3. Policy changes consistently require modifying and deploying both A and B.
+4. A and B co-own or directly access internal data tables.
+5. Independent testing of A/B has little meaning because rules are split between the two places.
+6. Both services have nearly identical scaling, security, and ownership needs.
+7. Merging significantly reduces network/transaction failure costs without packing unrelated capabilities into the new service.
 
-Ví dụ “InventoryQuantityService” và “ReservationService” có thể nên ở cùng Inventory Service nếu mọi reservation phải cập nhật số lượng cục bộ theo invariant chung.
+For example, “InventoryQuantityService” and “ReservationService” likely belong together in Inventory Service if every reservation must locally update stock counts under a shared invariant.
 
-**Trước khi gộp**, cần kiểm tra lý do tách ban đầu: yêu cầu pháp lý, isolate sự cố, quyền truy cập riêng hoặc khả năng scale cực khác nhau. Nếu một constraint thực sự tồn tại, có thể giữ tách và cải thiện contract thay vì gộp hoàn toàn.
+**Before merging**, verify the original reason for splitting: regulatory requirements, failure isolation, separate access permissions, or vastly different scaling profiles. If a real constraint exists, keep them separate and improve the contracts instead of merging completely.
 
-## 11. Khi nào nên tách một service?
+## 11. When Should a Service Be Split?
 
-Một service lớn có thể nên tách khi:
+A large service may warrant splitting when:
 
-- Chứa nhiều năng lực nghiệp vụ ít liên quan, có ngôn ngữ và quy tắc thay đổi khác nhau.
-- Hai nhóm cần ownership rõ và độc lập phát hành, nhưng hiện liên tục xung đột trong cùng codebase/release.
-- Một chức năng có tải khác biệt lớn và cần scale độc lập để kiểm soát chi phí.
-- Có yêu cầu cô lập bảo mật hoặc vận hành rõ ràng.
-- Dữ liệu có owner và transactional boundary độc lập, không cần transaction mạnh chung.
-- Hợp đồng giữa các phần đủ ổn định, cho phép chuyển thành API/event mà không làm critical path phân mảnh.
-- Nhiều thay đổi của một phần buộc phần còn lại trải qua test/deploy dù không liên quan.
+- It contains multiple weakly related business capabilities with distinct languages and change rules.
+- Two teams need clear ownership and independent releases, yet constantly collide in the same codebase/release.
+- One function has a vastly different load profile and needs independent scaling to control costs.
+- There are clear security or operational isolation requirements.
+- Data have independent owners and transactional boundaries, with no need for a shared strong transaction.
+- Contracts between parts are stable enough to become APIs/events without fragmenting the critical path.
+- Frequent changes in one part force the rest through unrelated testing and deployment.
 
-Ví dụ Catalog có chức năng quản trị media và giao diện tìm kiếm. Hệ thống có thể cân nhắc tách Search Projection/Indexing khi lưu lượng truy vấn và mô hình index khác đáng kể mô hình quản lý sản phẩm gốc. Nhưng **Catalog vẫn sở hữu dữ liệu mô tả sản phẩm có thẩm quyền**, còn Search chỉ sở hữu bản chiếu/phục vụ truy vấn, với quy trình đồng bộ và rebuild rõ ràng.
+For example, Catalog handles media administration and search interfaces. The system may consider splitting out Search Projection/Indexing when query traffic and the indexing model differ significantly from the core product management model. However, **Catalog still owns authoritative product description data**, while Search owns only the query projection/serving view, with an explicit synchronization and rebuild process.
 
-**Không tách chỉ vì class vượt một ngưỡng số dòng, file quá lớn hoặc team muốn “đúng microservices”**. Có thể refactor module và interface trước, đo được nhu cầu thực rồi mới chịu chi phí phân tán.
+**Do not split just because a class exceeds a line-count threshold, a file is too big, or the team wants “proper microservices.”** Refactor modules and interfaces first, measure real demand, and only then pay the distributed systems tax.
 
-## 12. Phương pháp xác định ranh giới từng bước
+## 12. Step-by-Step Method for Defining Boundaries
 
-### Bước 1 — Liệt kê năng lực và lời hứa nghiệp vụ
+### Step 1 — List Capabilities and Business Promises
 
-Dùng ngôn ngữ của domain experts: “giữ hàng”, “đặt đơn”, “thanh toán”, “xuất hóa đơn”, “giao hàng”, không bắt đầu từ “API Service”, “Database Service”, “Common Utility”.
+Use the language of domain experts: “reserve stock,” “place order,” “process payment,” “issue invoice,” “deliver shipment”—do not start from “API Service,” “Database Service,” or “Common Utility.”
 
-Định nghĩa cụ thể đầu vào, kết quả thành công, kết quả thất bại và điều người dùng được quyền tin sau khi nhận phản hồi.
+Specify concrete inputs, success outcomes, failure outcomes, and what callers are entitled to rely on after receiving a response.
 
-### Bước 2 — Lập bản đồ thay đổi nghiệp vụ
+### Step 2 — Map Business Changes
 
-Với vài kịch bản quan trọng, xác định thay đổi chính sách sẽ tác động đến quy tắc nào. Nhóm các quy tắc có một lý do thay đổi chung, nhưng tách các quy tắc chỉ ngẫu nhiên nằm trên cùng một endpoint.
+For several key scenarios, identify which rules a policy change will affect. Group rules with a single shared reason to change, while separating rules that only happen to sit behind the same endpoint.
 
-Ví dụ “thay đổi thời hạn giữ tồn kho từ 15 thành 20 phút” nên chủ yếu nằm trong Inventory; không nên phải sửa Product và Payment.
+For instance, “changing inventory hold duration from 15 to 20 minutes” should live primarily inside Inventory; it should not require editing Product and Payment.
 
-### Bước 3 — Xác định owner, invariant và transaction
+### Step 3 — Identify Owners, Invariants, and Transactions
 
-Vẽ dữ liệu có thẩm quyền, người quyết định trạng thái, những thao tác phải atomic và những dữ liệu chỉ là bản sao đọc. Nếu một invariant trải qua nhiều proposed services, đánh giá lại cách đặt owner.
+Map authoritative data, who decides state transitions, which operations must be atomic, and which data are read-only copies. If an invariant spans multiple proposed services, re-evaluate ownership placement.
 
-### Bước 4 — Vẽ dependency graph theo từng use case
+### Step 4 — Draw the Dependency Graph per Use Case
 
-Đánh dấu cạnh command/query/event, synchronous/asynchronous, critical path hay background, loại lỗi và retry/timeout. Đánh dấu vòng A ↔ B và những endpoint quá chatty.
+Annotate command/query/event edges, synchronous/asynchronous calls, critical path vs. background work, failure modes, and retries/timeouts. Flag A ↔ B cycles and overly chatty endpoints.
 
-### Bước 5 — Xem các ranh giới thay thế
+### Step 5 — Consider Alternative Boundaries
 
-So sánh ít nhất hai phương án: giữ chung trong module/service; tách theo bounded contexts hoặc business capabilities. Chọn dựa trên nhu cầu deploy, tải, ownership, data consistency, failure isolation và chi phí.
+Compare at least two options: keeping together in a module/service vs. splitting by bounded contexts or business capabilities. Choose based on deployment, load, ownership, data consistency, failure isolation, and cost requirements.
 
-Không cần tối đa hóa số service; với một hệ đang nhỏ, lựa chọn tốt có thể là **chỉ một modular monolith** trong giai đoạn đầu.
+There is no need to maximize the number of services; for a small system, a good choice early on may be **just a modular monolith**.
 
-### Bước 6 — Thử một vertical slice
+### Step 6 — Trial a Vertical Slice
 
-Triển khai thử một luồng như “đặt hàng và giữ tồn”. Đo dependency runtime, latency, failure handling, số thay đổi cross-service, khả năng contract test và deploy. Đặc biệt kiểm tra trường hợp Payment đã xử lý nhưng response bị mất, hoặc event được gửi lại.
+Implement a trial flow such as “place order and reserve stock.” Measure runtime dependencies, latency, failure handling, cross-service changes, contract testing, and deployment. Especially test cases where Payment succeeded but the response was lost, or events are redelivered.
 
-### Bước 7 — Quy định contract và ownership
+### Step 7 — Specify Contracts and Ownership
 
-Viết ngắn gọn cho từng ranh giới: service chịu trách nhiệm gì, không chịu trách nhiệm gì, dữ liệu có thẩm quyền ở đâu, API/event nào được công bố, trạng thái lỗi và freshness được bảo đảm, cách thay đổi schema theo version, ai hỗ trợ incident.
+Document concisely for each boundary: what the service is responsible for, what it is not responsible for, where authoritative data reside, which APIs/events are published, guaranteed error states and freshness, versioned schema evolution rules, and who supports incidents.
 
-### Bước 8 — Đo sau khi vận hành
+### Step 8 — Measure After Operating
 
-Theo dõi số thay đổi cần deploy đồng thời, thời gian phát hành, số hop đồng bộ, retry/error p95/p99, số sự cố xuyên service, chi phí vận hành và khả năng truy vết trách nhiệm. Ranh giới là một giả thuyết thiết kế, cần điều chỉnh khi domain, đội nhóm và tải thay đổi.
+Track changes requiring simultaneous deployment, release lead time, synchronous hop counts, p95/p99 retries/errors, cross-service incidents, operational costs, and accountability traceability. Boundaries are design hypotheses that must adapt as the domain, teams, and load evolve.
 
-## 13. Một mẫu phiếu đánh giá ranh giới
+## 13. A Boundary Assessment Template
 
-Có thể dùng bảng sau trong buổi thiết kế với team. Đây là **khung trao đổi**, không phải công thức tự động tính điểm:
+Use the following table during team design sessions. This is a **discussion framework**, not an automated scoring formula:
 
-| Nhóm câu hỏi | Cần trả lời | Bằng chứng tốt |
+| Question Group | Needs Answering | Good Evidence |
 | --- | --- | --- |
-| Mục đích nghiệp vụ | Service có một năng lực chính và phạm vi không chồng lấn? | Mô tả bằng động từ nghiệp vụ, domain glossary |
-| Invariant | Điều gì phải đúng trong một commit? Ai quyết định? | Aggregate, transaction, state machine |
-| Data ownership | Ai có quyền ghi nguồn dữ liệu chuẩn? | Quyền schema/DB, contract reads/events |
-| Change cohesion | Những rule nào thay đổi cùng một lý do? | History của user stories và domain changes |
-| Runtime coupling | Có cần nhiều sync calls/hop ngay lúc request? | Trace, critical-path map, timeout budget |
-| Change/release coupling | Đổi một service có buộc nâng phiên bản service khác? | Release log, contract tests, rollout plan |
-| Failure coupling | Một service chết có làm hỏng chức năng không liên quan? | Fault injection, timeout, bulkhead, graceful degradation |
-| Operational ownership | Ai deploy, rollback, on-call và khôi phục dữ liệu? | Team ownership, runbook, SLO |
-| Lợi ích chia tách | Có cần scale, bảo mật hoặc phát hành riêng? | Workload, SLA, security requirement, delivery metrics |
-| Chi phí chia tách | Có phải thêm broker, Saga, tracing, test, CI/CD? | TCO/effort estimate theo workload và tổ chức |
+| Business purpose | Does the service have a primary capability and non-overlapping scope? | Description in business verbs, domain glossary |
+| Invariants | What must hold true in a single commit? Who decides? | Aggregates, transactions, state machines |
+| Data ownership | Who has write authority over the authoritative data source? | Schema/DB permissions, read/event contracts |
+| Change cohesion | Which rules change for the same reason? | History of user stories and domain changes |
+| Runtime coupling | Are multiple sync calls/hops needed at request time? | Traces, critical-path map, timeout budget |
+| Change/release coupling | Does changing one service force upgrading another? | Release logs, contract tests, rollout plans |
+| Failure coupling | Does one service dying break unrelated functionality? | Fault injection, timeouts, bulkheads, graceful degradation |
+| Operational ownership | Who deploys, rolls back, takes on-call, and recovers data? | Team ownership, runbooks, SLOs |
+| Benefits of splitting | Is independent scaling, security, or releasing needed? | Workload, SLAs, security requirements, delivery metrics |
+| Cost of splitting | Must we add brokers, Sagas, tracing, tests, CI/CD? | TCO/effort estimates by workload and organization |
 
-Cách sử dụng: lấy một proposal như “tách ReservationService khỏi InventoryService”, trả lời từng hàng rồi thảo luận tradeoff. Nếu không thể chỉ ra invariant nào sẽ an toàn hơn, nhóm nào được tự chủ hơn hoặc tải nào được tối ưu nhờ tách, đề xuất có thể đang tăng chi phí mà chưa có giá trị rõ.
+How to use: take a proposal like “split ReservationService from InventoryService,” answer each row, and discuss trade-offs. If you cannot point to an invariant that becomes safer, a team that gains autonomy, or a workload optimized by splitting, the proposal may be adding cost without clear value.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-### Sai lầm 1 — Một bảng dữ liệu tương ứng một service
+### Mistake 1 — One Data Table Equals One Service
 
-CRUD services cho Order, OrderLine và OrderStatus thường cần gọi nhau cho gần như mọi thao tác tạo đơn. Điều này tạo coupling cao và data consistency khó hơn. Nên thiết kế theo aggregate và business capability, không theo số bảng.
+CRUD services for Order, OrderLine, and OrderStatus typically must call each other for nearly every order creation. This creates high coupling and harder data consistency. Design by aggregates and business capabilities, not by table counts.
 
-### Sai lầm 2 — Service nhỏ nhất là service tốt nhất
+### Mistake 2 — The Smallest Service Is the Best Service
 
-Microservice không có nghĩa “càng ít class càng tốt”. Quá nhỏ sẽ tăng latency, chi phí triển khai, tracing và phối hợp nhóm; quá lớn sẽ mất độc lập thay đổi. Kích thước chỉ có ý nghĩa khi kết hợp cohesion, coupling và nhu cầu vận hành.
+Microservice does not mean “as few classes as possible.” Too small increases latency, deployment overhead, tracing, and team coordination; too large loses independent change. Size only makes sense when combined with cohesion, coupling, and operational needs.
 
-### Sai lầm 3 — Dùng chung database để dễ tích hợp
+### Mistake 3 — Sharing a Database for Easy Integration
 
-Cùng cluster hạ tầng có thể chấp nhận trong một số giai đoạn. Nhưng để Order sửa trực tiếp bảng Payment hoặc Inventory phá vỡ data ownership, khiến migration và release phải phối hợp ngầm. Tốt hơn là owner rõ, API/event contract và ranh giới quyền truy cập.
+Sharing an infrastructure cluster can be acceptable in certain stages. Allowing Order to directly modify Payment or Inventory tables breaks data ownership, causing implicit migration and release coordination. Clear owners, API/event contracts, and access boundaries are better.
 
-### Sai lầm 4 — Shared library domain để “không trùng lặp”
+### Mistake 4 — Shared Domain Libraries to “Avoid Duplication”
 
-Gộp mọi entity và enum nghiệp vụ vào một thư viện chung có thể khiến việc đổi schema nhỏ buộc nâng version nhiều service. Lặp lại một vài DTO/mapping ở consumer có thể ít rủi ro hơn shared internal model; contract schema mới là điểm tích hợp.
+Packing all business entities and enums into a common library can cause small schema changes to force version bumps across many services. Repeating a few DTOs/mappings in consumers can be less risky than sharing internal models; contract schemas are the integration point.
 
-### Sai lầm 5 — Mọi trao đổi đều đồng bộ
+### Mistake 5 — All Communication Is Synchronous
 
-Một request nhỏ có thể trở thành chuỗi gọi dài. Chỉ giữ lời gọi đồng bộ khi kết quả thực sự cần cho cam kết tức thì; công việc nền có thể tách qua event/queue kèm cơ chế vận hành phù hợp.
+A small request can become a long call chain. Keep synchronous calls only when the result is genuinely required for an immediate commitment; background work can be separated via events/queues with proper operational mechanisms.
 
-### Sai lầm 6 — Mọi trao đổi đều bất đồng bộ
+### Mistake 6 — All Communication Is Asynchronous
 
-Async thêm eventual consistency, duplicate/delayed events, state machine và khó quan sát. Một invariant bắt buộc commit mạnh vẫn cần owner/giao thức phù hợp. “Event-driven” là công cụ, không phải bằng chứng ranh giới tốt.
+Async introduces eventual consistency, duplicate/delayed events, state machines, and observability challenges. An invariant requiring a strong commit still needs an appropriate owner/protocol. “Event-driven” is a tool, not proof of good boundaries.
 
-### Sai lầm 7 — Team boundary = service boundary
+### Mistake 7 — Team Boundary = Service Boundary
 
-Đội nhóm là một yếu tố, nhưng nếu một nghiệp vụ duy nhất bị chia thành nhiều service chỉ để mỗi team sở hữu một phần, các team có thể càng phải phối hợp hơn. Nên tìm domain ownership và những giao diện tương đối ổn định.
+Teams are one factor, but if a single business capability is split into multiple services just so each team owns a piece, teams may end up coordinating even more. Seek domain ownership and relatively stable interfaces.
 
-### Sai lầm 8 — Chỉ xem coupling ở compile time
+### Mistake 8 — Looking Only at Compile-Time Coupling
 
-Hai service có thể không import bất kỳ class nào của nhau nhưng vẫn cùng query một bảng, phụ thuộc chung broker, yêu cầu deploy đồng thời hoặc cùng hỏng khi một service timeout. Phải đánh giá runtime, data, operations và release coupling.
+Two services may not import any of each other's classes yet still query the same table, rely on a shared broker, require simultaneous deployment, or fail together when one times out. Runtime, data, operational, and release coupling must all be evaluated.
 
-### Sai lầm 9 — Chia toàn bộ hệ thống trước khi hiểu domain
+### Mistake 9 — Splitting the Whole System Before Understanding the Domain
 
-Ở giai đoạn quy tắc nghiệp vụ chưa ổn định, nhiều service có thể phải thay đổi ranh giới liên tục. Một modular monolith có module boundaries rõ và event/contract nội bộ có thể là bước đi ít rủi ro trước khi tách phần cần độc lập thật sự.
+While business rules are still unstable, multiple services may have to shift boundaries constantly. A modular monolith with clear module boundaries and internal events/contracts can be a low-risk step before extracting parts that truly need independence.
 
-## 15. Bài tập thực hành: thiết kế ranh giới cho sàn bán vé
+## 15. Hands-On Exercise: Designing Boundaries for a Ticketing Platform
 
-Giả sử ứng dụng bán vé buổi hòa nhạc có các nhu cầu:
+Suppose a concert ticketing application has the following requirements:
 
-- Hiển thị thông tin buổi diễn và sơ đồ ghế.
-- Khóa tạm ghế trong 5 phút khi khách chọn.
-- Thanh toán với cổng bên thứ ba.
-- Phát hành vé có QR sau khi thanh toán được xác nhận.
-- Gửi email chứa vé và theo dõi lượt mở.
-- Thống kê số vé bán theo giờ.
+- Display show details and seat maps.
+- Temporarily lock seats for 5 minutes when a customer selects them.
+- Process payments with a third-party gateway.
+- Issue QR-coded tickets after payment is confirmed.
+- Send emails containing tickets and track open rates.
+- Aggregate hourly ticket sales statistics.
 
-### Bài tập 1 — Nhóm theo cohesion
+### Exercise 1 — Group by Cohesion
 
-Hãy đề xuất các bounded contexts/capabilities, ví dụ Show Catalog, Seat Inventory/Reservation, Payment, Ticket Issuance, Notification, Analytics. Với từng nhóm, ghi một câu trách nhiệm, dữ liệu có thẩm quyền và invariant chính.
+Propose bounded contexts/capabilities, such as Show Catalog, Seat Inventory/Reservation, Payment, Ticket Issuance, Notification, and Analytics. For each group, write one responsibility statement, authoritative data, and primary invariants.
 
-Gợi ý điểm cần tranh luận: Seat và SeatReservation nên chung owner để không bán một ghế hai lần; email mở hay không không nên quyết định vé đã phát hành; Ticket Issuance cần biết thanh toán có được xác nhận đáng tin cậy không.
+Discussion hints: Seat and SeatReservation should share an owner to prevent double-selling a seat; whether an email was opened should not decide whether a ticket was issued; Ticket Issuance needs to know reliably whether payment was confirmed.
 
-### Bài tập 2 — Vẽ coupling theo critical path
+### Exercise 2 — Map Coupling on the Critical Path
 
 ~~~text
-User chọn ghế
+User selects seat
     -> SeatReservation.reserve()
     -> Payment.authorize()
     -> TicketIssuance.issue()
     -> Notification.send()
 ~~~
 
-Hãy xác định bước nào phải có kết quả ngay; bước nào có thể PENDING; bước nào có thể xử lý nền. Đừng quên trường hợp cổng thanh toán thành công nhưng response bị mất.
+Determine which steps must have an immediate result, which can be PENDING, and which can run in the background. Do not forget the case where the payment gateway succeeds but the response is lost.
 
-### Bài tập 3 — Phân tích lỗi
+### Exercise 3 — Failure Analysis
 
-Thảo luận ba sự cố:
+Discuss three incidents:
 
-1. Seat Reservation trả timeout, nhưng ghế có thể đã được khóa.
-2. Payment xác nhận thành công nhưng event đến Ticket Issuance hai lần.
-3. Notification ngừng hoạt động trong hai giờ.
+1. Seat Reservation times out, though the seat may already have been locked.
+2. Payment confirms success, but the event arrives at Ticket Issuance twice.
+3. Notification goes down for two hours.
 
-Với mỗi trường hợp, định nghĩa idempotency key, source of truth, retry/backoff, trạng thái hiển thị và hành vi khôi phục.
+For each case, define the idempotency key, source of truth, retry/backoff, displayed state, and recovery behavior.
 
-### Bài tập 4 — Lựa chọn tách service
+### Exercise 4 — Choosing to Split Services
 
-Nếu nhóm chỉ có bốn lập trình viên và đang thử nhu cầu thị trường, hãy so sánh modular monolith có module Seat/Payment/Ticket với việc triển khai sáu microservices ngay. Nêu bằng chứng nào sẽ khiến bạn tách: tăng tải giữ ghế, thay đổi chính sách thanh toán liên tục, yêu cầu security riêng hoặc nhóm ownership độc lập.
+If the team has only four developers and is testing market demand, compare a modular monolith with Seat/Payment/Ticket modules against deploying six microservices immediately. State what evidence would prompt you to split: surging seat-reservation load, constantly changing payment policies, distinct security requirements, or independent team ownership.
 
-**Kết quả mong đợi:** một sơ đồ có ít nhất một owner rõ cho mỗi invariant, danh sách những dependency thiết yếu, những dependency có thể thay bằng event và lời giải thích vì sao ranh giới này giảm coupling mà vẫn giữ cohesion.
+**Expected outcome:** a diagram with at least one clear owner per invariant, a list of essential dependencies, dependencies replaceable with events, and an explanation of why these boundaries reduce coupling while preserving cohesion.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao hai class cùng dùng database không nhất thiết có cohesion cao?
-2. Khi nào “cùng thay đổi thường xuyên” là bằng chứng nên gộp, và khi nào chỉ là hệ quả của coupling hiện tại?
-3. Khác biệt giữa **data coupling**, **temporal coupling** và **deployment coupling** là gì? Hãy cho một ví dụ của mỗi loại.
-4. Một API có contract ổn định nhưng luôn yêu cầu bảy service khác online để trả lời. Nó còn loại coupling nào?
-5. Vì sao Order không nên sửa trực tiếp bảng Reservation dù việc đó có thể giảm một lời gọi HTTP?
-6. Nếu Reservation và Stock cần commit trong cùng transaction để tránh oversell, ranh giới nào hợp lý hơn việc tách mỗi bảng thành một service?
-7. Event-driven có loại bỏ toàn bộ coupling không? Event contract và retry/deduplication còn những phụ thuộc nào?
-8. Vì sao một shared library chứa toàn bộ domain entities có thể cản trở phát hành độc lập?
-9. Có phải mỗi bounded context luôn phải trở thành một microservice triển khai riêng? Vì sao?
-10. Nếu hai service phải deploy cùng lúc cho mọi thay đổi, bạn sẽ kiểm tra nguyên nhân từ đâu trước khi đề xuất gộp?
-11. Một service quá lớn nhưng có cohesion nghiệp vụ cao và nhu cầu scale đồng nhất, có bắt buộc phải tách chỉ vì số dòng code không?
-12. Với bài toán bán vé một ghế cuối cùng, phân tích gắn kết giữa thao tác reserve, expire và release; nêu cách xử lý khi Payment timeout.
+1. Why do two classes sharing a database not necessarily have high cohesion?
+2. When is “changing together frequently” evidence to merge, and when is it just a symptom of existing coupling?
+3. What is the difference between **data coupling**, **temporal coupling**, and **deployment coupling**? Give one example of each.
+4. An API has a stable contract but always requires seven other services to be online to respond. What type of coupling remains?
+5. Why should Order not directly modify the Reservation table even if doing so saves an HTTP call?
+6. If Reservation and Stock must commit in the same transaction to prevent overselling, what boundary makes more sense than making each table a service?
+7. Does event-driven architecture eliminate all coupling? What dependencies remain with event contracts and retry/deduplication?
+8. Why can a shared library containing all domain entities hinder independent releases?
+9. Must every bounded context always become a separately deployed microservice? Why?
+10. If two services must deploy together for every change, where would you investigate the root cause before proposing a merge?
+11. If a service is very large yet has high business cohesion and uniform scaling needs, must it be split just because of lines of code?
+12. In the problem of selling a ticket for the last seat, analyze the cohesion among reserve, expire, and release operations; explain how to handle Payment timeouts.
 
-## 17. Ghi nhớ để thiết kế ranh giới service
+## 17. Takeaways for Designing Service Boundaries
 
-- **High cohesion** nghĩa là một service tập trung vào một năng lực nghiệp vụ và các quy tắc/dữ liệu cần để thực hiện nó; tên class giống nhau hoặc cùng framework không đủ để chứng minh.
-- **Low coupling** nghĩa là thay đổi, sự cố và triển khai một service ít gây tác động không cần thiết tới service khác; coupling có nhiều chiều: API, runtime, data, transaction, release, operations và tổ chức.
-- Bắt đầu bằng **business capabilities, bounded contexts, invariants và data ownership**, sau đó mới xác định API, event và đơn vị triển khai.
-- Giữ thao tác cần transaction mạnh trong một owner khi phù hợp. Giao tiếp liên miền phải có contract rõ, idempotency, timeout, xử lý trạng thái không chắc chắn và phương thức reconciliation.
-- Một service có thể lớn về số class mà vẫn cohesion cao. Một hệ có nhiều service nhỏ có thể bị coupling rất chặt, trở thành distributed monolith.
-- Đánh giá các dấu hiệu bằng **thay đổi thật và trace thật**, thay vì chỉ đếm service hay vẽ mũi tên.
-- Chỉ tách khi lợi ích độc lập thay đổi, mở rộng, bảo mật hoặc vận hành lớn hơn chi phí mạng, dữ liệu, kiểm thử và điều phối. Giữ modular monolith là một lựa chọn hợp lệ khi chưa có lý do tách.
-- Câu hỏi cuối cùng để đánh giá một ranh giới: **“Một thay đổi nghiệp vụ thuộc trách nhiệm này có thể được hiểu, kiểm thử, phát hành và phục hồi chủ yếu trong chính ranh giới đó hay không?”**
+- **High cohesion** means a service focuses on one business capability and the rules/data needed to fulfill it; similar class names or a shared framework are not enough proof.
+- **Low coupling** means changes, failures, and deployments in one service cause minimal unnecessary impact on other services; coupling has many dimensions: API, runtime, data, transaction, release, operations, and organization.
+- Start with **business capabilities, bounded contexts, invariants, and data ownership**, then determine APIs, events, and deployment units.
+- Keep operations requiring strong transactions within a single owner when appropriate. Cross-domain communication must have explicit contracts, idempotency, timeouts, handling for uncertain states, and reconciliation methods.
+- A service can have many classes and still have high cohesion. A system with many small services can be tightly coupled, becoming a distributed monolith.
+- Evaluate signals using **real changes and real traces**, rather than just counting services or drawing arrows.
+- Split only when the benefits of independent change, scaling, security, or operations outweigh the costs of networking, data, testing, and coordination. Keeping a modular monolith is a valid choice when there is no reason to split yet.
+- The final question to evaluate a boundary: **“Can a business change within this responsibility be understood, tested, released, and recovered primarily within this boundary itself?”**

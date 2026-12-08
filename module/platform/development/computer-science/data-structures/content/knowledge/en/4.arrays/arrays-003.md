@@ -1,25 +1,25 @@
-# Cách tính địa chỉ phần tử trong bộ nhớ liên tiếp
+# How Element Addresses Are Computed in Contiguous Memory
 
-Mảng là cấu trúc dữ liệu nền tảng để hiểu cách máy tính lưu trữ và truy cập các phần tử. Với một **mảng thực sự lưu các phần tử cùng kích thước trong một vùng bộ nhớ liên tiếp**, máy tính có thể tính địa chỉ của phần tử bất kỳ chỉ từ **địa chỉ bắt đầu**, **chỉ số** và **kích thước mỗi phần tử**. Đó là cơ sở của thao tác truy cập theo chỉ số có độ phức tạp `O(1)`.
+An array is the foundational data structure for understanding how computers store and access elements. For an **actual array storing fixed-size elements in a contiguous region of memory**, the computer can compute the address of any element solely from its **starting address**, **index**, and **size per element**. That is the basis of `O(1)` indexed access.
 
-Bài học thuộc chương **Mảng** trong mô-đun cấu trúc dữ liệu. Khi hiểu cách bố trí địa chỉ, bạn sẽ dễ phân tích sự khác nhau giữa mảng và danh sách liên kết, nhận biết lợi ích của tính cục bộ bộ nhớ, cũng như đánh giá chi phí thời gian, bộ nhớ và các bất biến của những cấu trúc như stack, queue, heap, bảng băm, cây và đồ thị khi chúng được cài đặt trên mảng.
+This lesson belongs to the **Arrays** chapter in the data structures course. Understanding address layout makes it easier to analyze the difference between arrays and linked lists, recognize the benefits of memory locality, and evaluate the time costs, memory costs, and invariants of structures such as stacks, queues, heaps, hash tables, trees, and graphs when implemented on top of arrays.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tính địa chỉ phần tử trong mảng một chiều có chỉ số bắt đầu bằng `0` hoặc một cận dưới bất kỳ.
-2. Tính địa chỉ trong mảng hai chiều theo **row-major** và **column-major**, rồi mở rộng sang mảng nhiều chiều.
-3. Giải thích **stride**, **row pitch**, sự căn chỉnh và vùng đệm ảnh hưởng đến công thức địa chỉ ra sao.
-4. Liên hệ công thức với cú pháp truy cập mảng và số học con trỏ trong C, đồng thời phân biệt mảng giá trị với mảng tham chiếu.
-5. Phát hiện lỗi chỉ số, sai kích thước phần tử, nhầm kiểu bố trí và những giả định không đúng về bộ nhớ liên tiếp.
+1. Compute element addresses in a 1D array with indexing starting at `0` or an arbitrary lower bound.
+2. Compute addresses in a 2D array under **row-major** and **column-major** layouts, and extend to multidimensional arrays.
+3. Explain how **stride**, **row pitch**, alignment, and padding affect address formulas.
+4. Relate the formula to array access syntax and pointer arithmetic in C, while distinguishing value arrays from reference arrays.
+5. Detect indexing errors, wrong element sizes, layout mismatches, and false assumptions about contiguous memory.
 
-## 1. Mô hình bộ nhớ dùng để tính địa chỉ
+## 1. The Memory Model Used for Address Calculation
 
-Trong mô hình thường dùng để giải thích mảng, bộ nhớ là một dãy **byte có địa chỉ**. Một giá trị có thể chiếm nhiều byte liên tiếp; địa chỉ phần tử là địa chỉ byte đầu tiên của vùng chứa giá trị đó.
+In the model commonly used to explain arrays, memory is a sequence of **addressable bytes**. A value may occupy multiple contiguous bytes; the element's address is the address of the first byte of the region holding that value.
 
-Giả sử mảng `A` gồm `n` phần tử có cùng kích thước `w` byte, được lưu sát nhau. Gọi `B` là địa chỉ của phần tử đầu tiên, `A[0]`:
+Suppose array `A` consists of `n` elements of equal size `w` bytes, stored adjacently. Let `B` be the address of the first element, `A[0]`:
 
 ```text
-Địa chỉ tăng dần ──────────────────────────────────────────────→
+Increasing addresses ─────────────────────────────────────────→
 
  B            B+w          B+2w          B+3w
  │             │             │             │
@@ -27,46 +27,46 @@ Giả sử mảng `A` gồm `n` phần tử có cùng kích thước `w` byte, �
 ┌─────────────┬─────────────┬─────────────┬─────────────┬─────┐
 │    A[0]     │    A[1]     │    A[2]     │    A[3]     │ ... │
 └─────────────┴─────────────┴─────────────┴─────────────┴─────┘
-      w byte        w byte        w byte        w byte
+      w bytes       w bytes       w bytes       w bytes
 ```
 
-Ta có ba đại lượng cần phân biệt:
+There are three quantities (plus total count) to distinguish:
 
-| Ký hiệu | Ý nghĩa | Đơn vị |
+| Symbol | Meaning | Unit |
 | --- | --- | --- |
-| `B` | Địa chỉ byte đầu của `A[0]` (base address) | Địa chỉ |
-| `i` | Chỉ số logic của phần tử | Phần tử, không phải byte |
-| `w` | Số byte dành cho một phần tử | Byte/phần tử |
-| `n` | Tổng số phần tử của mảng | Phần tử |
+| `B` | First-byte address of `A[0]` (base address) | Address |
+| `i` | Logical index of the element | Elements, not bytes |
+| `w` | Number of bytes reserved for one element | Bytes/element |
+| `n` | Total number of elements in the array | Elements |
 
-Trong một mảng có `n` phần tử kích thước `w`, vùng chứa các phần tử chiếm `n × w` byte. Địa chỉ đầu vùng **ngay sau phần tử cuối** theo mô hình là `B + n × w`; địa chỉ đó không thuộc phần tử nào của mảng.
+In an array of `n` elements of size `w`, the region holding the elements occupies `n × w` bytes. The starting address **immediately after the last element** in the model is `B + n × w`; that address does not belong to any element of the array.
 
-**Phạm vi giả định:** công thức này áp dụng trực tiếp khi mỗi phần tử có kích thước cố định và được lưu liên tiếp. Trong ngôn ngữ có mảng chứa **tham chiếu tới đối tượng**, chỉ các ô tham chiếu có thể liên tiếp; bản thân đối tượng được tham chiếu có thể nằm ở nơi khác.
+**Scope of assumptions:** this formula applies directly when every element has a fixed size and is stored contiguously. In languages whose arrays store **references to objects**, only the reference slots may be contiguous; the referenced objects themselves can live elsewhere.
 
-## 2. Công thức cho mảng một chiều
+## 2. Formula for One-Dimensional Arrays
 
-Với chỉ số bắt đầu từ `0`, công thức địa chỉ là:
+With 0-based indexing, the address formula is:
 
 \[
 \boxed{\operatorname{ADDR}(A[i]) = B + i\times w}
 \]
 
-Lý do: trước `A[i]` có chính xác `i` phần tử, mỗi phần tử dài `w` byte, nên khoảng cách tính bằng byte từ `A[0]` tới `A[i]` là `i × w`.
+Reason: before `A[i]` there are exactly `i` elements, each `w` bytes long, so the byte distance from `A[0]` to `A[i]` is `i × w`.
 
-### Ví dụ: tính địa chỉ của `A[3]`
+### Example: Computing the Address of `A[3]`
 
-Một mảng gồm `6` số nguyên, giả sử mỗi số chiếm **4 byte** và `A[0]` có địa chỉ giả định `0x1000`:
+An array of `6` integers, assuming each occupies **4 bytes** and `A[0]` has hypothetical address `0x1000`:
 
 ```text
-n = 6             w = 4 byte
+n = 6             w = 4 bytes
 B = 0x1000       i = 3
 
 ADDR(A[3]) = 0x1000 + 3 × 4
-           = 0x1000 + 12 (hệ thập phân)
-           = 0x100C (hệ thập lục phân)
+           = 0x1000 + 12 (decimal)
+           = 0x100C (hexadecimal)
 ```
 
-| Phần tử | Offset từ `B` (byte) | Địa chỉ giả định |
+| Element | Offset from `B` (bytes) | Hypothetical Address |
 | --- | ---: | --- |
 | `A[0]` | `0` | `0x1000` |
 | `A[1]` | `4` | `0x1004` |
@@ -75,32 +75,32 @@ ADDR(A[3]) = 0x1000 + 3 × 4
 | `A[4]` | `16` | `0x1010` |
 | `A[5]` | `20` | `0x1014` |
 
-Vùng dữ liệu trải từ byte `0x1000` đến hết byte `0x1017`. `0x1018` là vị trí ngay sau vùng dữ liệu, không phải địa chỉ của `A[6]` hợp lệ để đọc hoặc ghi. Với mảng có `n = 6`, chỉ số hợp lệ chỉ là `0` đến `5`.
+The data region spans from byte `0x1000` through byte `0x1017`. `0x1018` is the position immediately past the data region, not a valid `A[6]` address for reading or writing. For an array with `n = 6`, valid indices are only `0` through `5`.
 
-**Không được mặc định mọi `int` luôn dài 4 byte.** Độ rộng của `int` phụ thuộc nền tảng và triển khai ngôn ngữ. Trong C, dùng `sizeof(int)` hoặc `sizeof A[0]` để lấy kích thước đúng trong môi trường đang chạy.
+**Never assume every `int` is always 4 bytes.** The width of `int` depends on the platform and language implementation. In C, use `sizeof(int)` or `sizeof A[0]` to get the exact size in the running environment.
 
-### Bất biến địa chỉ của mảng
+### Address Invariants of an Array
 
-Với mảng phần tử kích thước cố định, các tính chất cốt lõi là:
+For a fixed-size-element array, the core properties are:
 
 - `ADDR(A[0]) = B`.
-- `ADDR(A[i+1]) - ADDR(A[i]) = w` cho hai phần tử kề nhau hợp lệ.
-- `ADDR(A[j]) - ADDR(A[i]) = (j-i) × w` theo đơn vị byte, với `i`, `j` hợp lệ.
-- Các phần tử nằm theo thứ tự chỉ số trong một vùng liên tiếp, và không có phần tử ngoài khoảng `[0, n-1]`.
+- `ADDR(A[i+1]) - ADDR(A[i]) = w` for two valid adjacent elements.
+- `ADDR(A[j]) - ADDR(A[i]) = (j-i) × w` in bytes, for valid `i`, `j`.
+- Elements lie in index order within a contiguous region, and there are no elements outside `[0, n-1]`.
 
-Những tính chất này giải thích cả khả năng truy cập trực tiếp lẫn giới hạn: tính địa chỉ không cần đi qua các phần tử trước đó, nhưng chương trình **phải kiểm tra hoặc bảo đảm chỉ số hợp lệ** trước khi truy cập.
+These properties explain both direct access and its limits: computing the address does not require stepping through preceding elements, yet the program **must check or ensure valid indices** before accessing.
 
-## 3. Nếu chỉ số đầu tiên không phải `0`
+## 3. When the First Index Is Not `0`
 
-Một số ngôn ngữ hoặc mô hình thuật toán cho phép mảng có cận dưới `L`, ví dụ `A[-2]`, `A[-1]`, `A[0]`, `A[1]`, `A[2]`. Khi `B` là địa chỉ của phần tử có chỉ số `L`, ta có:
+Some languages or algorithmic models allow arrays with a lower bound `L`, such as `A[-2]`, `A[-1]`, `A[0]`, `A[1]`, `A[2]`. When `B` is the address of the element at index `L`, we have:
 
 \[
 \boxed{\operatorname{ADDR}(A[i])=B+(i-L)\times w}
 \]
 
-Trong đó `L ≤ i ≤ U`, và số phần tử `n = U-L+1`. Việc trừ `L` chuyển **chỉ số logic** sang **vị trí tính từ phần tử đầu**.
+where `L ≤ i ≤ U`, and the element count is `n = U-L+1`. Subtracting `L` converts the **logical index** into a **position relative to the first element**.
 
-Ví dụ: mảng `A[-2..2]` có `w = 8` byte, `ADDR(A[-2]) = 0x2000`:
+Example: array `A[-2..2]` with `w = 8` bytes, `ADDR(A[-2]) = 0x2000`:
 
 ```text
 ADDR(A[1]) = 0x2000 + (1 - (-2)) × 8
@@ -108,24 +108,24 @@ ADDR(A[1]) = 0x2000 + (1 - (-2)) × 8
            = 0x2018
 ```
 
-Nếu nhầm `B` là địa chỉ `A[0]`, kết quả sẽ sai. Vì vậy, khi giải bài toán địa chỉ, câu đầu tiên phải hỏi là **"`B` chỉ phần tử nào?"**. Trong mảng C thông thường, cận dưới luôn là `0`.
+If you mistakenly treat `B` as the address of `A[0]`, the result will be wrong. Therefore, when solving an address problem, the first question to ask is **"`B` points to which element?"**. In standard C arrays, the lower bound is always `0`.
 
-## 4. C liên hệ công thức với số học con trỏ như thế nào?
+## 4. How Does C Connect the Formula to Pointer Arithmetic?
 
-Trong C, với mảng `int a[N]`, biểu thức `a + i` dùng **số học con trỏ theo đơn vị phần tử**: C tự nhân `i` với `sizeof(int)` khi xác định địa chỉ. Chương trình không cần tự nhân `i` với số byte rồi ép về `int *` để đọc dữ liệu.
+In C, for an array `int a[N]`, the expression `a + i` uses **element-scaled pointer arithmetic**: C automatically multiplies `i` by `sizeof(int)` when computing the address. The program does not need to manually multiply `i` by the byte count and cast to `int *` to read data.
 
-Các biểu thức sau cùng trỏ tới một phần tử `a[i]` khi `i` hợp lệ:
+The following expressions point to the same element `a[i]` when `i` is valid:
 
 ```c
 &a[i]
 a + i
 
-/* Và giá trị của phần tử: */
+/* And the value of the element: */
 a[i]
 *(a + i)
 ```
 
-Chương trình C nhỏ có thể chạy để quan sát:
+A small C program you can run to observe this:
 
 ```c
 #include <stdio.h>
@@ -152,62 +152,62 @@ int main(void) {
 }
 ```
 
-Địa chỉ `%p` thực tế phụ thuộc cách chương trình được nạp, hệ điều hành và cơ chế phân bổ bộ nhớ; không cần trùng `0x1000` trong ví dụ minh họa. Điểm cần kiểm chứng là `&a[i]` và `a + i` cho cùng địa chỉ, còn `byte_offset` bằng `i × sizeof a[0]`.
+Actual `%p` addresses depend on how the program is loaded, the operating system, and memory allocation; they do not need to match `0x1000` in the illustrative example. What to verify is that `&a[i]` and `a + i` yield the same address, and `byte_offset` equals `i × sizeof a[0]`.
 
-**Phân biệt các biểu thức dễ nhầm:**
+**Distinguishing easily confused expressions:**
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 | --- | --- |
-| `a[i]` | Giá trị/phần tử thứ `i`. |
-| `&a[i]` | Địa chỉ phần tử thứ `i`. |
-| `a + i` | Con trỏ dịch `i` **phần tử**, không phải `i` byte. |
-| `sizeof a[0]` | Kích thước một phần tử, tính bằng byte. |
-| `sizeof a` | Tổng kích thước đối tượng mảng tại nơi `a` thực sự là mảng, không phải con trỏ. |
+| `a[i]` | Value/element at index `i`. |
+| `&a[i]` | Address of element at index `i`. |
+| `a + i` | Pointer shifted by `i` **elements**, not `i` bytes. |
+| `sizeof a[0]` | Size of one element, in bytes. |
+| `sizeof a` | Total size of the array object where `a` is genuinely an array, not a pointer. |
 
-Trong tham số hàm khai báo `void f(int a[])`, tham số `a` được điều chỉnh thành con trỏ `int *`; khi đó `sizeof a` là kích thước **con trỏ**, không còn là kích thước cả mảng. Muốn biết số phần tử, thường phải truyền riêng `n`.
+In a function parameter declared `void f(int a[])`, parameter `a` decays to a pointer `int *`; then `sizeof a` is the size of a **pointer**, no longer the size of the whole array. To know the element count, `n` usually must be passed separately.
 
-**Ranh giới truy cập:** có thể tạo con trỏ `a + n` tới vị trí ngay sau mảng, nhưng không được giải tham chiếu `*(a + n)`. Truy cập `a[-1]` hoặc `a[n]` trên mảng C là hành vi không xác định; phép tính địa chỉ trên giấy không biến truy cập ngoài biên thành hợp lệ.
+**Access boundaries:** you may form the pointer `a + n` to the position immediately past the array, but you must not dereference `*(a + n)`. Accessing `a[-1]` or `a[n]` on a C array is undefined behavior; computing an address on paper does not make an out-of-bounds access valid.
 
-## 5. Mảng hai chiều: bố trí theo hàng (row-major)
+## 5. Two-Dimensional Arrays: Row-Major Layout
 
-Mảng hai chiều có `R` hàng và `C` cột với phần tử kích thước `w` byte. Trong kiểu **row-major**, toàn bộ phần tử của hàng `0` được lưu trước, rồi đến hàng `1`, và cứ thế:
+A two-dimensional array has `R` rows and `C` columns with elements of size `w` bytes. In **row-major** order, all elements of row `0` are stored first, then row `1`, and so on:
 
 ```text
-A có 3 hàng × 4 cột (row-major)
+A has 3 rows × 4 columns (row-major)
 
-Chỉ số logic:
+Logical indices:
            c=0     c=1     c=2     c=3
    r=0    A[0,0]  A[0,1]  A[0,2]  A[0,3]
    r=1    A[1,0]  A[1,1]  A[1,2]  A[1,3]
    r=2    A[2,0]  A[2,1]  A[2,2]  A[2,3]
 
-Thứ tự lưu tuyến tính:
+Linear storage order:
 A[0,0], A[0,1], A[0,2], A[0,3],
 A[1,0], A[1,1], A[1,2], A[1,3],
 A[2,0], A[2,1], A[2,2], A[2,3]
 ```
 
-Muốn tới phần tử `A[r][c]` phải bỏ qua `r` hàng đầy đủ, mỗi hàng có `C` phần tử, rồi thêm `c` phần tử trong hàng hiện tại. Vì thế:
+To reach element `A[r][c]`, we must skip `r` full rows, each containing `C` elements, and then add `c` elements in the current row. Therefore:
 
 \[
 \boxed{\operatorname{ADDR}_{row}(A[r][c])=B+(r\times C+c)\times w}
 \]
 
-Trong đó `0 ≤ r < R`, `0 ≤ c < C`, `B` là địa chỉ `A[0][0]`. **Độ dài hàng là `C`**, vì `C` cho biết mỗi lần tăng `r` cần bỏ qua bao nhiêu phần tử; không được thay `C` bằng `R`.
+where `0 ≤ r < R`, `0 ≤ c < C`, and `B` is the address of `A[0][0]`. **The row length is `C`**, because `C` tells us how many elements to skip each time `r` increments; do not replace `C` with `R`.
 
-### Ví dụ tính địa chỉ trong ma trận 3 × 4
+### Example Address Calculation in a 3 × 4 Matrix
 
-Giả sử `R=3`, `C=4`, `w=4` byte, `B=0x2000`. Địa chỉ `A[1][2]`:
+Suppose `R=3`, `C=4`, `w=4` bytes, `B=0x2000`. Address of `A[1][2]`:
 
 ```text
-Vị trí tuyến tính = 1 × 4 + 2 = 6
-Offset           = 6 × 4 = 24 byte
-Địa chỉ          = 0x2000 + 24 = 0x2018
+Linear position = 1 × 4 + 2 = 6
+Offset          = 6 × 4 = 24 bytes
+Address         = 0x2000 + 24 = 0x2018
 ```
 
-Một số địa chỉ để đối chiếu:
+A few addresses for comparison:
 
-| Phần tử | Vị trí tuyến tính | Offset (byte) | Địa chỉ |
+| Element | Linear Position | Offset (bytes) | Address |
 | --- | ---: | ---: | --- |
 | `A[0][0]` | `0` | `0` | `0x2000` |
 | `A[0][3]` | `3` | `12` | `0x200C` |
@@ -215,7 +215,7 @@ Một số địa chỉ để đối chiếu:
 | `A[1][2]` | `6` | `24` | `0x2018` |
 | `A[2][3]` | `11` | `44` | `0x202C` |
 
-Trong C, `int a[3][4]` là **mảng gồm 3 phần tử, mỗi phần tử là một mảng 4 số `int`**. Các hàng được lưu nối tiếp, nên `sizeof a[0] == 4 * sizeof a[0][0]`. Địa chỉ `&a[r][c]` tuân theo thứ tự row-major; chương trình có thể sử dụng nó trực tiếp mà không cần biến đổi thủ công qua con trỏ byte.
+In C, `int a[3][4]` is an **array of 3 elements, each of which is an array of 4 `int`s**. Rows are stored consecutively, so `sizeof a[0] == 4 * sizeof a[0][0]`. The address `&a[r][c]` follows row-major order; programs can use it directly without manual byte-pointer arithmetic.
 
 ```c
 #include <stdio.h>
@@ -234,62 +234,62 @@ int main(void) {
     size_t offset_bytes = ordinal * sizeof a[0][0];
 
     printf("a[%zu][%zu] = %d\n", r, c, a[r][c]);
-    printf("Thu tu trong bo nho: %zu\n", ordinal);
-    printf("Offset: %zu byte\n", offset_bytes);
-    printf("Dia chi phan tu: %p\n", (void *)&a[r][c]);
+    printf("Memory ordinal: %zu\n", ordinal);
+    printf("Offset: %zu bytes\n", offset_bytes);
+    printf("Element address: %p\n", (void *)&a[r][c]);
 
-    /* Truy cập qua con trỏ tới một HÀNG 4 phần tử. */
+    /* Access via pointer to a ROW of 4 elements. */
     int (*rows)[4] = a;
-    printf("Gia tri qua rows: %d\n", rows[r][c]);
+    printf("Value via rows: %d\n", rows[r][c]);
     return 0;
 }
 ```
 
-`int (*rows)[4]` là con trỏ tới hàng có 4 số nguyên; nó khác hoàn toàn kiểu `int **`. Cả hai không thể được thay cho nhau để biểu diễn tùy ý một mảng C `int[3][4]`.
+`int (*rows)[4]` is a pointer to a row of 4 integers; it is completely different from `int **`. The two cannot be used interchangeably to arbitrarily represent a C `int[3][4]` array.
 
-## 6. Mảng hai chiều: bố trí theo cột (column-major)
+## 6. Two-Dimensional Arrays: Column-Major Layout
 
-Trong kiểu **column-major**, tất cả phần tử cột `0` được lưu trước, tiếp theo là cột `1`, rồi tới các cột khác:
+In **column-major** order, all elements of column `0` are stored first, followed by column `1`, and then the remaining columns:
 
 ```text
-A có 3 hàng × 4 cột (column-major)
+A has 3 rows × 4 columns (column-major)
 
-Thứ tự lưu tuyến tính:
+Linear storage order:
 A[0,0], A[1,0], A[2,0],
 A[0,1], A[1,1], A[2,1],
 A[0,2], A[1,2], A[2,2],
 A[0,3], A[1,3], A[2,3]
 ```
 
-Muốn tới `A[r][c]` phải bỏ qua `c` cột đầy đủ, mỗi cột có `R` phần tử, rồi thêm `r` phần tử:
+To reach `A[r][c]`, we must skip `c` full columns, each having `R` elements, and then add `r` elements:
 
 \[
 \boxed{\operatorname{ADDR}_{col}(A[r][c])=B+(c\times R+r)\times w}
 \]
 
-Với cùng `R=3`, `C=4`, `w=4`, `B=0x2000` và phần tử `A[1][2]`:
+With the same `R=3`, `C=4`, `w=4`, `B=0x2000` and element `A[1][2]`:
 
 ```text
-Vị trí tuyến tính = 2 × 3 + 1 = 7
-Offset           = 7 × 4 = 28 byte
-Địa chỉ          = 0x2000 + 28 = 0x201C
+Linear position = 2 × 3 + 1 = 7
+Offset          = 7 × 4 = 28 bytes
+Address         = 0x2000 + 28 = 0x201C
 ```
 
-Địa chỉ này **khác `0x2018` của row-major** dù ma trận logic giống hệt. Sự khác nhau không nằm ở giá trị phần tử mà nằm ở **quy tắc sắp các phần tử vào bộ nhớ**.
+This address **differs from row-major's `0x2018`** even though the logical matrix is identical. The difference lies not in element values but in the **rule placing elements into memory**.
 
-| Tiêu chí | Row-major | Column-major |
+| Criterion | Row-major | Column-major |
 | --- | --- | --- |
-| Đơn vị liên tiếp theo chiều nhỏ nhất | Các cột trong cùng hàng | Các hàng trong cùng cột |
-| Vị trí tuyến tính của `A[r][c]` | `r × C + c` | `c × R + r` |
-| Tăng `c` thêm 1 | Dịch `w` byte | Dịch `R × w` byte |
-| Tăng `r` thêm 1 | Dịch `C × w` byte | Dịch `w` byte |
-| Ví dụ thông dụng | Mảng nhiều chiều trong C | Mảng Fortran; một số cấu hình thư viện số |
+| Contiguous unit along fastest dimension | Columns within the same row | Rows within the same column |
+| Linear position of `A[r][c]` | `r × C + c` | `c × R + r` |
+| Incrementing `c` by 1 | Advances `w` bytes | Advances `R × w` bytes |
+| Incrementing `r` by 1 | Advances `C × w` bytes | Advances `w` bytes |
+| Common examples | Multidimensional arrays in C | Fortran arrays; some numerical library configurations |
 
-Các công thức trên mô tả **mảng phần tử cùng kích thước, được lưu sát nhau**, với cận chỉ số bằng `0`. Không nên suy ra thư viện hoặc ngôn ngữ bất kỳ luôn dùng một thứ tự cố định: cần kiểm tra quy ước lưu trữ của đối tượng cụ thể.
+The formulas above describe **contiguous arrays of equal-size elements** with 0-based lower bounds. Do not assume any arbitrary language or library always uses one fixed order: check the storage convention of the specific object.
 
-### Nếu hàng và cột có cận dưới khác `0`
+### When Rows and Columns Have Non-Zero Lower Bounds
 
-Giả sử hàng bắt đầu ở `L_r`, cột bắt đầu ở `L_c`, có `R` hàng và `C` cột, `B = ADDR(A[L_r][L_c])`. Khi đó:
+Suppose rows start at `L_r`, columns start at `L_c`, there are `R` rows and `C` columns, and `B = ADDR(A[L_r][L_c])`. Then:
 
 \[
 \operatorname{ADDR}_{row}(A[r][c])
@@ -301,80 +301,80 @@ Giả sử hàng bắt đầu ở `L_r`, cột bắt đầu ở `L_c`, có `R` h
 = B + \big((c-L_c)\times R+(r-L_r)\big)\times w
 \]
 
-Việc trừ cận dưới cần được thực hiện cho **cả hai chỉ số**. Chỉ một sai lệch ở cận dưới cũng khiến địa chỉ tính được đi sang phần tử khác.
+Subtracting the lower bound must be done for **both indices**. Even a single lower-bound mismatch will cause the computed address to land on a different element.
 
-## 7. Mảng ba chiều và tổng quát nhiều chiều
+## 7. Three-Dimensional and General Multidimensional Arrays
 
-Với mảng `A[D][R][C]` có ba chiều theo thứ tự **tầng – hàng – cột**, lưu row-major liên tiếp, phần tử `A[d][r][c]` có vị trí tuyến tính:
+For an array `A[D][R][C]` with three dimensions in **depth – row – column** order, stored contiguously in row-major order, element `A[d][r][c]` has linear position:
 
 \[
 k = d\times (R\times C)+r\times C+c
 \]
 
-Do đó:
+Hence:
 
 \[
 \boxed{\operatorname{ADDR}(A[d][r][c])=B+\big((d\times R+r)\times C+c\big)\times w}
 \]
 
-Ví dụ mảng `2 × 3 × 4`, `w = 2` byte. `A[1][2][3]` có vị trí `1×12 + 2×4 + 3 = 23`, nên cách `A[0][0][0]` đúng `46` byte. Đây là phần tử cuối của tổng cộng `2×3×4 = 24` phần tử.
+Example: `2 × 3 × 4` array, `w = 2` bytes. `A[1][2][3]` has position `1×12 + 2×4 + 3 = 23`, so it is `46` bytes past `A[0][0][0]`. This is the last element of the total `2×3×4 = 24` elements.
 
-Trong column-major với cùng thứ tự chiều `D, R, C`, chiều đầu tiên thay đổi nhanh nhất:
+In column-major with the same dimension order `D, R, C`, the first dimension varies fastest:
 
 \[
 \operatorname{ADDR}_{col}(A[d][r][c])
 =B+\big(d+D\times(r+R\times c)\big)\times w
 \]
 
-### Công thức row-major tổng quát cho `k` chiều
+### General Row-Major Formula for `k` Dimensions
 
-Với kích thước các chiều `n_0, n_1, ..., n_{k-1}` và các chỉ số `i_0, i_1, ..., i_{k-1}` đều bắt đầu từ `0`, vị trí tuyến tính là:
+With dimension sizes `n_0, n_1, ..., n_{k-1}` and 0-based indices `i_0, i_1, ..., i_{k-1}`, the linear position is:
 
 \[
 \operatorname{index} = \sum_{j=0}^{k-1}
 \left(i_j \prod_{t=j+1}^{k-1}n_t\right)
 \]
 
-Tích rỗng của chiều cuối được hiểu bằng `1`. Địa chỉ byte bằng `B + index × w`. Với các cận dưới khác `0`, thay từng `i_j` bằng `i_j - L_j`.
+The empty product for the last dimension is taken as `1`. The byte address is `B + index × w`. For non-zero lower bounds, replace each `i_j` with `i_j - L_j`.
 
-Trong thực hành, thay vì ghi một công thức tổng dài, ta thường dùng dạng **Horner** để tuyến tính hóa chỉ số và giảm lỗi:
+In practice, instead of writing a long summation formula, we often use **Horner's form** to linearize indices and reduce errors:
 
 ```text
-Mảng 3 chiều [D][R][C]:
+3D array [D][R][C]:
 index = ((d * R) + r) * C + c
 
-Mảng 4 chiều [A][B][C][D]:
+4D array [A][B][C][D]:
 index = (((i * B) + j) * C + k) * D + l
 ```
 
-Điểm quan trọng là chiều **thay đổi nhanh nhất trong bộ nhớ** có bước dịch nhỏ nhất.
+The key point is that the dimension **varying fastest in memory** has the smallest step.
 
-## 8. Stride: mô hình tổng quát hơn phép nhân với `w`
+## 8. Stride: A More General Model Than Multiplying by `w`
 
-**Stride** là số byte mà địa chỉ thay đổi khi một chỉ số tăng thêm `1` và các chỉ số khác giữ nguyên. Với mảng 2D, gọi `s_r` là stride theo hàng, `s_c` là stride theo cột:
+**Stride** is the number of bytes by which the address changes when one index increases by `1` while the other indices remain fixed. For a 2D array, let `s_r` be the row stride and `s_c` be the column stride:
 
 \[
 \boxed{\operatorname{ADDR}(A[r][c])=B+r\times s_r+c\times s_c}
 \]
 
-Đây là công thức **theo đơn vị byte** và giả định `B` trỏ tới phần tử logic `A[0][0]`. Với mảng lưu liên tiếp thông thường:
+This is a **byte-unit** formula assuming `B` points to logical element `A[0][0]`. For standard contiguous storage:
 
-| Kiểu bố trí | `s_r` | `s_c` |
+| Layout | `s_r` | `s_c` |
 | --- | --- | --- |
-| Row-major, `C` cột | `C × w` | `w` |
-| Column-major, `R` hàng | `w` | `R × w` |
+| Row-major, `C` columns | `C × w` | `w` |
+| Column-major, `R` rows | `w` | `R × w` |
 
-### Ví dụ có đệm cuối mỗi hàng (row pitch)
+### Example with End-of-Row Padding (Row Pitch)
 
-Giả sử mỗi hàng logic có `3` pixel, mỗi pixel dài `4` byte, nhưng một hệ thống ảnh yêu cầu **mỗi hàng vật lý dài 16 byte** vì có vùng đệm:
+Suppose each logical row has `3` pixels, each pixel is `4` bytes, yet an imaging system requires **each physical row to be 16 bytes long** due to padding:
 
 ```text
-Hàng 0: [p00:4 B][p01:4 B][p02:4 B][đệm:4 B]
-Hàng 1: [p10:4 B][p11:4 B][p12:4 B][đệm:4 B]
-                                  tổng 16 B/hàng
+Row 0: [p00:4 B][p01:4 B][p02:4 B][pad:4 B]
+Row 1: [p10:4 B][p11:4 B][p12:4 B][pad:4 B]
+                                  total 16 B/row
 ```
 
-Lúc này `s_r = 16`, `s_c = 4`. Với `B=0x3000`, địa chỉ pixel `A[1][2]`:
+Here `s_r = 16`, `s_c = 4`. With `B=0x3000`, the address of pixel `A[1][2]`:
 
 ```text
 ADDR(A[1][2]) = 0x3000 + 1×16 + 2×4
@@ -382,32 +382,32 @@ ADDR(A[1][2]) = 0x3000 + 1×16 + 2×4
               = 0x3018
 ```
 
-Nếu dùng công thức row-major không đệm `B + (1×3+2)×4`, kết quả sẽ là `0x3014` và **sai 4 byte**. Vì thế, với ảnh, tensor, vùng nhớ thiết bị hoặc cấu trúc dữ liệu có padding, cần dùng **stride thực tế** do API cung cấp.
+Using the unpadded row-major formula `B + (1×3+2)×4` would yield `0x3014`, **off by 4 bytes**. Therefore, for images, tensors, device memory, or padded data structures, use the **actual stride** provided by the API.
 
-**Cần phân biệt:** một mảng C khai báo `int a[R][C]` có các hàng mảng con nối tiếp với `sizeof a[0] = C × sizeof a[0][0]`; phần đệm giữa các hàng ở ví dụ ảnh xuất hiện vì **định dạng hoặc API biểu diễn riêng**, không phải vì C tự chèn một hàng đệm bí mật vào mảng thông thường.
+**Distinction to keep in mind:** a C array declared `int a[R][C]` has consecutive subarray rows with `sizeof a[0] = C × sizeof a[0][0]`; padding between rows in the image example arises from a **specific format or API representation**, not because C secretly inserts padding rows into ordinary arrays.
 
-### View, slice và bước nhảy lớn hơn 1
+### Views, Slices, and Steps Greater Than 1
 
-Một *view* có thể tham chiếu dữ liệu gốc mà không sao chép. Ví dụ, lấy mỗi cột thứ hai trong một ma trận row-major có 6 cột, `w=4` byte:
+A *view* can reference original data without copying. For example, selecting every second column in a 6-column row-major matrix with `w=4` bytes:
 
 ```text
-Ma trận gốc (stride hàng 24 B, stride cột 4 B)
-Chọn các cột gốc: 0, 2, 4
+Original matrix (row stride 24 B, column stride 4 B)
+Select original columns: 0, 2, 4
 
-View mới có:
-  stride hàng = 24 byte
-  stride cột  = 8 byte
+New view has:
+  row stride    = 24 bytes
+  column stride = 8 bytes
 ```
 
-Các phần tử của view không liên tiếp dù chúng có thể được truy cập bằng cú pháp hai chỉ số. Một số hệ thống còn hỗ trợ stride âm để duyệt đảo chiều; khi đó địa chỉ gốc của view phải được điều chỉnh phù hợp để mọi truy cập hợp lệ vẫn nằm trong vùng dữ liệu được cấp phát.
+The view's elements are not contiguous even though they can be accessed with two-index syntax. Some systems also support negative strides for reverse traversal; in that case the view's base address must be adjusted appropriately so every valid access stays within the allocated data region.
 
-**Không phải mọi lát cắt đều liên tiếp**, và không phải mọi tensor hỗ trợ chỉ số `A[r][c]` đều có địa chỉ `B+(r×C+c)×w`.
+**Not every slice is contiguous**, and not every tensor supporting `A[r][c]` indexing has address `B+(r×C+c)×w`.
 
-## 9. Kích thước phần tử, căn chỉnh và biểu diễn gián tiếp
+## 9. Element Size, Alignment, and Indirect Representations
 
-### Phần tử có kích thước cố định không nhất thiết bằng tổng kích thước trường
+### Fixed-Size Elements Do Not Necessarily Equal the Sum of Field Sizes
 
-Với một mảng các `struct` trong C, phần tử cũng được lưu liền nhau. Tuy nhiên, một `struct` có thể chứa **byte đệm (padding)** để bảo đảm căn chỉnh trường và phần tử kế tiếp.
+In a C array of `struct`s, elements are also stored adjacently. However, a `struct` may contain **padding bytes** to satisfy field alignment and alignment of the next element.
 
 ```c
 #include <stddef.h>
@@ -419,133 +419,133 @@ struct Record {
 
 struct Record data[10];
 
-/* Khoảng cách byte giữa data[i] và data[i+1]
-   chính là sizeof(struct Record), có thể lớn hơn
+/* The byte distance between data[i] and data[i+1]
+   is sizeof(struct Record), which can exceed
    sizeof(char) + sizeof(int). */
 
-/* offsetof(struct Record, value) cho offset của trường value. */
+/* offsetof(struct Record, value) gives the offset of the value field. */
 ```
 
-Do vậy, công thức đúng cho mảng bản ghi là:
+Hence, the right formula for an array of records is:
 
 \[
 \operatorname{ADDR}(data[i])=B+i\times\operatorname{sizeof}(\texttt{struct Record})
 \]
 
-Và địa chỉ trường `value` trong bản ghi thứ `i` là địa chỉ bản ghi cộng `offsetof(struct Record, value)` byte. Không tự đoán padding hay căn chỉnh từ một máy rồi áp dụng cho mọi nền tảng.
+And the address of field `value` in the `i`-th record is the record's address plus `offsetof(struct Record, value)` bytes. Never guess padding or alignment from one machine and apply it to all platforms.
 
-### Mảng con trỏ và mảng đối tượng
+### Pointer Arrays and Object Arrays
 
 ```c
-int values[3] = {10, 20, 30};  /* ba giá trị int liền nhau */
-int *ptrs[3];                  /* ba con trỏ liền nhau */
+int values[3] = {10, 20, 30};  /* three adjacent int values */
+int *ptrs[3];                  /* three adjacent pointers */
 ```
 
-Với `values`, `w = sizeof(int)`; còn với `ptrs`, `w = sizeof(int *)`. Việc `ptrs[i]` nằm kề `ptrs[i+1]` **không nói gì** về vị trí của `*ptrs[i]` và `*ptrs[i+1]`. Các con trỏ có thể trỏ tới những đối tượng hoàn toàn khác nhau, hoặc chưa được khởi tạo nếu chưa gán giá trị cho chúng.
+For `values`, `w = sizeof(int)`; for `ptrs`, `w = sizeof(int *)`. The fact that `ptrs[i]` is adjacent to `ptrs[i+1]` **says nothing** about the locations of `*ptrs[i]` and `*ptrs[i+1]`. The pointers may point to completely different objects, or be uninitialized if not yet assigned.
 
-Tương tự, `list` trong Python lưu một dãy **tham chiếu tới các đối tượng**. Truy cập phần tử theo chỉ số vẫn thường có thời gian `O(1)`, nhưng các đối tượng Python không bắt buộc nằm liên tiếp như các số nguyên trong mảng C. Một danh sách các chuỗi có độ dài khác nhau càng không thể tính địa chỉ ký tự của mọi chuỗi bằng một `w` cố định.
+Similarly, Python's `list` stores a sequence of **object references**. Indexed element access still typically takes `O(1)` time, yet Python objects are not required to sit contiguously like integers in a C array. Even more so, a list of strings of varying lengths cannot compute character addresses across all strings using a single fixed `w`.
 
-### Giá trị có độ dài biến đổi
+### Variable-Length Values
 
-Một vùng byte chứa các bản ghi độ dài khác nhau có thể vẫn liên tiếp, nhưng nếu bản ghi `i` dài `w_i` byte thì địa chỉ bắt đầu bản ghi thứ `k` là:
+A byte region holding variable-length records can still be contiguous, yet if record `i` is `w_i` bytes long, the starting address of the `k`-th record is:
 
 \[
 B+\sum_{i=0}^{k-1}w_i
 \]
 
-Không thể thay tổng đó bằng `k×w` nếu không có kích thước `w` chung. Muốn truy cập bản ghi bất kỳ nhanh, hệ thống thường lưu **bảng offset** hoặc chỉ mục phụ. Đây là ví dụ cho thấy bố trí byte liên tiếp **chưa đủ** để bảo đảm truy cập ngẫu nhiên `O(1)` nếu vị trí phần tử không tính được bằng công thức cố định.
+That sum cannot be replaced by `k×w` without a common size `w`. To access an arbitrary record quickly, systems typically store an **offset table** or auxiliary index. This example shows that contiguous byte layout alone is **not enough** to guarantee `O(1)` random access if element positions cannot be computed by a fixed formula.
 
-## 10. Công thức địa chỉ có liên quan gì tới độ phức tạp?
+## 10. How Does the Address Formula Relate to Complexity?
 
-Với mảng lưu phần tử kích thước cố định, để lấy `A[i]` chương trình chỉ cần một số hữu hạn phép cộng/nhân hoặc biến đổi địa chỉ, **không phải lần theo `i` phần tử trước đó**. Trong mô hình RAM với từ máy đủ lớn và phép tính địa chỉ chi phí hằng, truy cập theo chỉ số là `O(1)`.
+For an array storing fixed-size elements, retrieving `A[i]` requires only a finite number of additions/multiplications or address computations, **without following `i` preceding elements**. In the RAM model with sufficiently large machine words and constant-cost address arithmetic, indexed access is `O(1)`.
 
-Tuy nhiên, cần tách ba câu hỏi:
+However, three questions should be separated:
 
-| Câu hỏi | Kết luận |
+| Question | Conclusion |
 | --- | --- |
-| Tính offset của `A[i]` cần bao nhiêu thao tác theo `n`? | `O(1)` với phần tử cố định và số chiều cố định. |
-| Đọc byte tại địa chỉ đó mất bao lâu trên CPU thật? | Phụ thuộc cache hit/miss, TLB, bộ nhớ chính, tranh chấp và nhiều yếu tố phần cứng. |
-| Chèn phần tử vào giữa mảng có nhanh `O(1)` vì tính được địa chỉ không? | Không. Các phần tử phía sau thường phải dịch, nên mất `O(n)` trong trường hợp xấu. |
+| How many operations in terms of `n` are needed to compute the offset of `A[i]`? | `O(1)` for fixed-size elements and fixed dimension count. |
+| How long does reading the bytes at that address take on a real CPU? | Depends on cache hit/miss, TLB, main memory, contention, and many hardware factors. |
+| Is inserting an element into the middle `O(1)` just because its address can be computed? | No. Subsequent elements usually must be shifted, taking `O(n)` worst-case time. |
 
-### Tính cục bộ bộ nhớ
+### Memory Locality
 
-Khi duyệt `A[0]`, `A[1]`, `A[2]`, ... trên mảng chứa giá trị trực tiếp, các địa chỉ kề nhau. CPU có thể sử dụng nhiều phần tử trong cùng một **cache line** và dự đoán dữ liệu sắp đọc, nhờ vậy duyệt tuần tự thường hiệu quả.
+When traversing `A[0]`, `A[1]`, `A[2]`, ... on an array storing values directly, addresses are adjacent. The CPU can use multiple elements within the same **cache line** and prefetch upcoming data, making sequential traversal typically efficient.
 
-Với ma trận row-major, duyệt cột ở vòng trong thường thuận lợi:
+For a row-major matrix, iterating columns in the inner loop is usually favorable:
 
 ```c
 for (size_t r = 0; r < R; ++r) {
     for (size_t c = 0; c < C; ++c) {
-        use(a[r][c]);  /* Các cột kề nhau trong một hàng. */
+        use(a[r][c]);  /* Columns are adjacent within a row. */
     }
 }
 ```
 
-Nếu đảo vòng lặp thành cột ngoài, hàng trong, bước dịch giữa hai lần truy cập kế tiếp thường là `C × w` byte, có thể làm giảm tính cục bộ. Hai kiểu duyệt vẫn đọc `R×C` phần tử (`Θ(RC)`), nhưng thời gian thực tế có thể khác. `use` ở đây là hàm minh họa, không phải hàm có sẵn của C; cần định nghĩa khi đưa đoạn mã vào chương trình.
+Reversing the loops to column-outer, row-inner makes the stride between consecutive accesses typically `C × w` bytes, which can reduce locality. Both traversals still read `R×C` elements (`Θ(RC)`), yet real runtime can differ. Here `use` is an illustrative function, not a built-in C function; it must be defined when compiling the snippet in a program.
 
-### Mảng động có thể đổi địa chỉ gốc
+### Dynamic Arrays Can Change Their Base Address
 
-Một mảng động giữ hai số thường gặp: `size` (số phần tử đang dùng) và `capacity` (số phần tử có thể chứa trước khi phải mở rộng). Khi `size` đạt `capacity`, một thao tác thêm có thể phải cấp phát vùng lớn hơn và sao chép dữ liệu, khiến **địa chỉ gốc `B` thay đổi**. Công thức `B + i×w` vẫn đúng trong **vùng mảng hiện tại**, nhưng không được dùng địa chỉ cũ sau khi vùng cũ không còn hợp lệ.
+A dynamic array commonly maintains two counts: `size` (currently used elements) and `capacity` (elements it can hold before expanding). When `size` reaches `capacity`, an insertion may allocate a larger region and copy the data, causing **the base address `B` to change**. The formula `B + i×w` remains valid within the **current array region**, but old addresses must not be used once the old region is invalidated.
 
-Ví dụ, trong C, `realloc` thành công làm con trỏ cũ trở nên không hợp lệ để tiếp tục sử dụng, kể cả nếu giá trị địa chỉ mới trông giống trước. Trong các ngôn ngữ cấp cao, cơ chế quản lý vùng nhớ có thể khác; điều quan trọng là không suy ra tính ổn định của địa chỉ từ khả năng truy cập theo chỉ số.
+For example, in C, a successful `realloc` renders the old pointer invalid for further use, even if the new address value happens to look the same. In high-level languages, memory management mechanisms differ; the key point is never to infer address stability from indexed-access capability.
 
-### Lưu ý về địa chỉ ảo và số học vượt giới hạn
+### Note on Virtual Addresses and Overflow Arithmetic
 
-Các địa chỉ như `0x1000` hoặc `0x2000` trong bài chỉ là ví dụ mô hình. Chương trình người dùng thường thao tác trên **địa chỉ ảo**; cách ánh xạ sang RAM vật lý do hệ điều hành và phần cứng quản lý. Tính liên tiếp theo địa chỉ ảo không có nghĩa các trang RAM vật lý bắt buộc cũng nằm kề nhau.
+Addresses like `0x1000` or `0x2000` in this lesson are only model examples. User programs normally operate on **virtual addresses**; mapping to physical RAM is managed by the OS and hardware. Contiguity in virtual addresses does not imply physical RAM pages are necessarily adjacent either.
 
-Khi tính `n×w` hoặc `i×w`, cần tránh **tràn số nguyên**. Trong C, nếu dùng `size_t`, phép nhân có thể tràn theo modulo và tạo kích thước cấp phát nhỏ hơn dự kiến; các hệ thống cấp phát an toàn nên kiểm tra giới hạn trước phép nhân. Công thức toán học đúng không thay thế việc kiểm tra khả năng biểu diễn kết quả trong kiểu số của chương trình.
+When computing `n×w` or `i×w`, **integer overflow** must be avoided. In C, with `size_t`, multiplication can wrap modulo `SIZE_MAX+1` and produce a smaller allocation size than intended; safe allocators should check bounds before multiplying. A mathematically correct formula does not replace verifying that the result fits in the program's numeric type.
 
-## 11. Quy trình giải bài toán tính địa chỉ
+## 11. Workflow for Solving Address Calculation Problems
 
-Bạn có thể làm theo sáu bước sau:
+You can follow these six steps:
 
-1. **Xác định địa chỉ gốc `B`:** địa chỉ phần tử đầu tiên hay một phần tử khác? Đó là địa chỉ giả định hay địa chỉ thực do chương trình cung cấp?
-2. **Xác định đơn vị byte:** kích thước phần tử là `w` hay `sizeof` kiểu thực tế? Bài toán có padding, stride hay con trỏ gián tiếp không?
-3. **Xác định kích thước và cận:** một chiều `n`, hai chiều `R×C`, nhiều chiều `n_0×...×n_{k-1}`; các chỉ số bắt đầu bằng bao nhiêu?
-4. **Xác định kiểu bố trí:** row-major, column-major hoặc stride do hệ thống cung cấp.
-5. **Tính vị trí tuyến tính hoặc offset byte:** áp dụng đúng công thức, kiểm tra chỉ số trong phạm vi và kết quả số học không tràn.
-6. **Cộng vào địa chỉ gốc và đối chiếu:** kiểm tra địa chỉ tăng bao nhiêu giữa các phần tử liền kề, liệu địa chỉ có nằm trong vùng dữ liệu hợp lệ hay không.
+1. **Identify the base address `B`:** Is it the address of the first element or another element? Is it a hypothetical address or a real one provided by a program?
+2. **Identify the byte unit:** Is element size `w` or the actual type's `sizeof`? Does the problem involve padding, strides, or indirect pointers?
+3. **Identify dimensions and bounds:** 1D `n`, 2D `R×C`, multidimensional `n_0×...×n_{k-1}`; where do the indices start?
+4. **Identify the layout rule:** Row-major, column-major, or system-supplied strides.
+5. **Compute the linear position or byte offset:** Apply the right formula, verify indices are in range, and check arithmetic does not overflow.
+6. **Add to the base address and cross-check:** Check how much the address increases between adjacent elements and whether the address falls within the valid data region.
 
-Một lỗi phổ biến là dùng đúng phép nhân nhưng **sai đại lượng**: lấy số hàng `R` thay vì số cột `C` trong row-major, lấy chỉ số thay vì offset byte, hoặc coi `B` là địa chỉ của `A[0]` trong khi đề bài nói `B` thuộc phần tử có cận dưới khác `0`.
+A common mistake is performing the right multiplication with the **wrong quantity**: using row count `R` instead of column count `C` in row-major order, taking the element index instead of the byte offset, or treating `B` as `A[0]` when the problem states `B` belongs to an element with a non-zero lower bound.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-### Bài 1 — Mảng một chiều
+### Exercise 1 — One-Dimensional Array
 
-Mảng `A` có `10` phần tử, mỗi phần tử `8` byte, `ADDR(A[0])=0x4000`. Tính `ADDR(A[7])`. Chỉ số `10` có hợp lệ để đọc dữ liệu không?
+Array `A` has `10` elements, `8` bytes each, `ADDR(A[0])=0x4000`. Compute `ADDR(A[7])`. Is index `10` valid for reading data?
 
-**Đáp án:** offset `7×8=56` byte (`0x38`), nên địa chỉ `0x4038`. Chỉ số `10` không hợp lệ; chỉ số hợp lệ là `0..9`.
+**Answer:** Offset `7×8=56` bytes (`0x38`), so address `0x4038`. Index `10` is invalid; valid indices are `0..9`.
 
-### Bài 2 — Mảng có cận dưới khác `0`
+### Exercise 2 — Array with Non-Zero Lower Bound
 
-Mảng `A[5..12]` gồm các phần tử `2` byte. Địa chỉ `A[5]` là `1000` (hệ thập phân). Tính địa chỉ `A[9]`.
+Array `A[5..12]` consists of `2`-byte elements. The address of `A[5]` is `1000` (decimal). Compute the address of `A[9]`.
 
-**Đáp án:** `1000 + (9-5)×2 = 1008` (hệ thập phân).
+**Answer:** `1000 + (9-5)×2 = 1008` (decimal).
 
-### Bài 3 — Row-major và column-major
+### Exercise 3 — Row-Major and Column-Major
 
-Ma trận `A` có `4` hàng, `5` cột, mỗi phần tử `4` byte, `B=0x5000`. Tính offset byte của `A[2][3]` cho cả hai kiểu bố trí.
+Matrix `A` has `4` rows, `5` columns, `4` bytes per element, `B=0x5000`. Compute the byte offset of `A[2][3]` for both layouts.
 
-**Đáp án:** row-major: `(2×5+3)×4=52` byte. Column-major: `(3×4+2)×4=56` byte. Địa chỉ tương ứng là `0x5034` và `0x5038`.
+**Answer:** Row-major: `(2×5+3)×4=52` bytes. Column-major: `(3×4+2)×4=56` bytes. Corresponding addresses are `0x5034` and `0x5038`.
 
-### Bài 4 — Row pitch có padding
+### Exercise 4 — Padded Row Pitch
 
-Một ảnh có `5` pixel mỗi hàng, mỗi pixel dài `3` byte nhưng `row_pitch = 16` byte. `B=0x6000`. Tính địa chỉ pixel `(r=2, c=4)`.
+An image has `5` pixels per row, `3` bytes per pixel, and `row_pitch = 16` bytes. `B=0x6000`. Compute the address of pixel `(r=2, c=4)`.
 
-**Đáp án:** `0x6000 + 2×16 + 4×3 = 0x6000 + 44 = 0x602C`. Nếu dùng `5×3=15` làm stride hàng, địa chỉ sẽ sai vì đã bỏ qua byte đệm.
+**Answer:** `0x6000 + 2×16 + 4×3 = 0x6000 + 44 = 0x602C`. Using `5×3=15` as row stride would give the wrong address because it ignores padding bytes.
 
-### Bài 5 — Con trỏ và kích thước phần tử
+### Exercise 5 — Pointers and Element Size
 
-Trong C có `double a[20]`. Vì sao `a + 3` thường không tăng địa chỉ đúng `3` byte? Khi truyền `a` vào hàm nhận `double *p`, tại sao `sizeof p / sizeof p[0]` không phải cách xác định số phần tử của mảng gốc?
+In C we have `double a[20]`. Why does `a + 3` typically not advance the address by exactly `3` bytes? When passing `a` to a function taking `double *p`, why is `sizeof p / sizeof p[0]` not the way to determine the original array's element count?
 
-**Đáp án:** `a + 3` tăng theo **ba phần tử `double`**, tức `3×sizeof(double)` byte. Trong hàm, `p` chỉ là một con trỏ, nên `sizeof p` là kích thước con trỏ, không phải tổng số byte của mảng `a`; cần truyền độ dài riêng.
+**Answer:** `a + 3` advances by **three `double` elements**, i.e., `3×sizeof(double)` bytes. Inside the function, `p` is only a pointer, so `sizeof p` is the size of a pointer, not the total bytes of array `a`; the length must be passed separately.
 
-### Bài 6 — Ba chiều và phạm vi
+### Exercise 6 — Three Dimensions and Bounds
 
-Mảng row-major `A[2][3][4]`, mỗi phần tử `2` byte, địa chỉ gốc `B=10000` (hệ thập phân). Tính `ADDR(A[1][1][2])`.
+Row-major array `A[2][3][4]`, `2` bytes per element, base address `B=10000` (decimal). Compute `ADDR(A[1][1][2])`.
 
-**Đáp án:** `index = (1×3+1)×4+2 = 18`, offset `18×2=36`, địa chỉ `10036` (hệ thập phân). Có tổng cộng `24` phần tử, nên chỉ số `(1,1,2)` nằm trong phạm vi hợp lệ.
+**Answer:** `index = (1×3+1)×4+2 = 18`, offset `18×2=36`, address `10036` (decimal). There are `24` elements in total, so index `(1,1,2)` is within valid bounds.
 
 ---
 
-**Ghi nhớ:** Đối với mảng có các phần tử kích thước cố định được lưu liên tiếp, **địa chỉ = địa chỉ gốc + offset byte**. Mảng một chiều dùng `i×w`; mảng hai chiều row-major dùng `(r×C+c)×w`, column-major dùng `(c×R+r)×w`; biểu diễn tổng quát dùng **stride theo từng chiều**. Hãy luôn xác định đúng cận chỉ số, kích thước phần tử, quy tắc bố trí và vùng nhớ hợp lệ trước khi tính hoặc truy cập địa chỉ.
+**Takeaway:** For an array of fixed-size elements stored contiguously, **address = base address + byte offset**. One-dimensional arrays use `i×w`; 2D row-major uses `(r×C+c)×w`, column-major uses `(c×R+r)×w`; the general representation uses **per-dimension strides**. Always verify index bounds, element sizes, layout rules, and valid memory regions before computing or dereferencing addresses.

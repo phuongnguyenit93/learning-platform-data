@@ -1,121 +1,121 @@
-# Ghi nhớ trạng thái thất bại và giới hạn sử dụng
+# Failed-State Memoization and Usage Limits
 
-## 1. Từ quay lui thuần túy đến ghi nhớ nhánh không có nghiệm
+## 1. From Pure Backtracking to Remembering Unsolvable Branches
 
-Trong **quay lui (backtracking)**, ta xây dựng một lời giải từng bước, thử các lựa chọn, đi sâu vào một nhánh và quay về thử nhánh khác. Cây tìm kiếm có thể rất lớn: với n phần tử được chọn/bỏ độc lập, có thể có tới 2^n lá.
+In **backtracking**, we build a solution step by step, try choices, recurse into a branch, and return to try another branch. The search tree can be huge: with n independent take/skip elements, there can be up to 2^n leaves.
 
-Đôi khi **nhiều đường đi khác nhau** lại dẫn đến cùng một bài toán con. Nếu đã chứng minh từ một trạng thái nào đó **không thể hoàn tất thành nghiệm**, việc thử lại toàn bộ cây con tương đương là lãng phí. Ta có thể lưu trạng thái ấy vào một tập gọi là:
+Sometimes **multiple different paths** reach the exact same subproblem. If a state has already been proven **unable to complete into a solution**, re-exploring that entire equivalent subtree is wasteful. We can store that state in a set known as:
 
-- **Failed-state memoization:** ghi nhớ trạng thái đã được chứng minh là thất bại.
-- **Dead-state cache:** tập các trạng thái không có phần hoàn tất hợp lệ.
-- **Negative caching:** lưu kết quả “không” để dùng lại; không nhất thiết lưu kết quả “có”.
+- **Failed-state memoization:** remembering states proven to fail.
+- **Dead-state cache:** set of states with no valid completions.
+- **Negative caching:** storing "no" results for reuse; not necessarily storing "yes" results.
 
-Ví dụ bài **tổng tập con (subset sum)**: chọn một số phần tử của a sao cho tổng đúng bằng target, mỗi chỉ số được dùng tối đa một lần. Nếu đã xét i phần tử và còn thiếu r đơn vị tổng, trạng thái (i,r) hỏi:
+For example, **subset sum**: choose a subset of `a` summing to exact `target`, using each index at most once. Having considered `i` elements with `r` remaining sum needed, state `(i,r)` asks:
 
-> Có thể dùng một tập con của a[i],a[i+1],...,a[n-1] để tạo đúng tổng r không?
+> Can a subset of `a[i],a[i+1],...,a[n-1]` sum to exact `r`?
 
-Nếu đã duyệt hết các nhánh từ (i,r) mà không thành công, lưu (i,r) là thất bại. Khi một đường quyết định khác gặp lại chính (i,r), ta có thể trả false ngay mà không tìm lại.
+If every branch from `(i,r)` has been explored without success, save `(i,r)` as failed. When another decision path hits `(i,r)` again, we can return false immediately without re-searching.
 
-**Ý tưởng không phải “gặp một nút hai lần thì bỏ”.** Ta chỉ bỏ nhánh khi đã chứng minh **không có lời giải hợp lệ từ trạng thái ấy**, và khi khóa trạng thái mô tả đủ mọi yếu tố ảnh hưởng đến những lựa chọn sau này.
+**The idea is not "if visiting a node twice, skip it".** We skip a branch only when **proven no valid solution exists from that state**, and when the state key captures every factor affecting subsequent choices.
 
-Trong chủ đề **Quay lui**, kỹ thuật này giữ nguyên cách thử/hoàn tác của DFS, nhưng sử dụng một bộ nhớ để tránh lặp lại những cây con đã biết vô ích. Khi các trạng thái trùng nhau nhiều và có thể biểu diễn gọn, sự kết hợp này tiến gần đến **quy hoạch động có ghi nhớ**; nếu trạng thái không tương đương hoặc việc khôi phục lời giải phụ thuộc đường đi, cache đơn giản có thể làm sai đáp án.
+Within **Backtracking**, this technique keeps DFS's trial/undo mechanics while using memory to avoid repeating provably futile subtrees. When states overlap heavily and have a compact representation, this combination approaches **memoized dynamic programming**; when states are not equivalent or solution reconstruction depends on path history, naive caching can produce wrong answers.
 
-## 2. “Cùng trạng thái” phải có nghĩa là cùng bài toán còn lại
+## 2. "Same State" Must Mean Same Remaining Problem
 
-Điều kiện căn bản để dùng lại kết quả thất bại là **tính tương đương của hậu tố**:
+The fundamental condition for reusing a failed result is **suffix equivalence**:
 
-> Hai tiền tố có thể dùng chung thông tin thất bại nếu, từ thời điểm hiện tại, chúng có **chính xác cùng tập lựa chọn tiếp theo và cùng điều kiện chấp nhận** cho phần còn lại.
+> Two prefixes can share failure information if, from the current point onward, they have the **exact same set of next choices and exact same acceptance conditions** for the remainder.
 
-Ta không cần hai đường đi giống nhau. Ta cần chứng minh rằng **mọi cách hoàn tất từ một đường đi cũng hợp lệ từ đường kia**, và ngược lại, ít nhất đối với câu hỏi tồn tại nghiệm đang giải.
+We do not need two paths to look identical. We must prove that **every completion valid from one path is also valid from the other**, and vice versa, at least for the existence question being solved.
 
-### Khóa (index, remaining) trong tổng tập con
+### Key `(index, remaining)` in Subset Sum
 
-Giả sử mảng a **bất biến trong toàn bộ lần tìm kiếm**, các phần tử được dùng tối đa một lần và ta chỉ được chọn trong đoạn chỉ số i..n-1. Đặt:
+Suppose array `a` is **immutable throughout the search**, elements are used at most once, and we may choose only from indices `i..n-1`. Let:
 
 ~~~text
-remaining = target - tong cac phan tu da chon
+remaining = target - sum of already chosen elements
 
 state = (index, remaining)
 
 canFinish(index, remaining):
-    co tap con nao cua cac index tu index den n-1
-    co tong dung bang remaining khong?
+    does any subset of indices from index to n-1
+    have sum equal to remaining?
 ~~~
 
-Những gì đã chọn trước index không cần xuất hiện trong khóa, vì chúng chỉ ảnh hưởng đến bài toán tương lai qua **remaining**. Tất cả phần tử còn lại hoàn toàn giống nhau với cùng index. Ví dụ hai đường đi chọn các số 2 khác vị trí ở phần đầu có thể cùng dẫn đến (index=4,remaining=3). Từ đây, khả năng tạo tổng 3 bằng phần còn lại không phụ thuộc việc ta chọn số 2 ở vị trí nào trước đó.
+What was chosen before `index` does not need to appear in the key, because it affects the future problem solely through **remaining**. All remaining elements are identical for a given `index`. For example, two paths picking different-position `2`s early on can both arrive at `(index=4,remaining=3)`. From here, whether `3` can be formed from the remainder does not depend on which earlier position supplied `2`.
 
-Điều kiện này **không tự động đúng** nếu có các quy tắc khác như “không được chọn hai vị trí có cùng màu”, “các phần tử cùng nhóm phải đi cùng nhau” hoặc “không được chọn hai đỉnh kề nhau”. Khi đó, lịch sử chọn có thể ảnh hưởng trực tiếp đến tính hợp lệ của các lựa chọn tương lai; khóa (index,remaining) có thể thiếu thông tin.
+This condition **does not automatically hold** if other rules apply, such as "cannot pick two positions of the same color", "elements in the same group must go together", or "cannot pick two adjacent vertices". In those cases, choice history directly alters future validity; key `(index,remaining)` lacks sufficient information.
 
-### Một bảng kiểm trước khi chọn key
+### Checklist Before Selecting a Key
 
-- Còn những **đối tượng nào** có thể chọn? Index, bitmask, tập đã dùng hay cấu trúc lưới?
-- Có ràng buộc phụ thuộc **chữ số/ký tự/đỉnh ngay trước**, nhóm, màu, số lần sử dụng hoặc đường đi không?
-- Cùng một key có luôn cho **cùng câu trả lời** ở mọi thời điểm của lần chạy không?
-- Dữ liệu gốc có thay đổi trong lúc hoặc giữa những lần dùng cache không?
-- Ta muốn biết **tồn tại một nghiệm**, **số nghiệm**, **tất cả nghiệm** hay **nghiệm tốt nhất**?
+- Which **objects** remain eligible to be chosen? Index, bitmask, used set, or grid layout?
+- Are there constraints depending on the **immediately preceding digit/char/vertex**, group, color, usage count, or path?
+- Does the same key always have the **same answer** at every point during a single run?
+- Does the source data mutate during or between cache uses?
+- Do we want to know **existence of one solution**, **solution count**, **all solutions**, or **best solution**?
 
-Chỉ khi các câu trả lời dẫn đến một trạng thái đủ thông tin mới được gộp các cây con dưới cùng một khóa. Cắt nhánh trên một khóa thiếu thông tin có thể **bỏ hẳn lời giải tồn tại**.
+Only when the answers yield a fully informative state may subtrees be merged under one key. Pruning on an under-specified key can **drop existing solutions completely**.
 
-## 3. Vì sao có trạng thái lặp lại trong cây quay lui?
+## 3. Why Do States Repeat in a Backtracking Tree?
 
-Xét a=[2,2,2,2,2,2], target=7, tất cả phần tử dương. Vì mọi số đều chẵn, **không có tập con nào** có tổng 7.
+Consider `a=[2,2,2,2,2,2]`, `target=7`, all elements positive. Because every number is even, **no subset** sums to 7.
 
-Trong cây lấy/bỏ, nhiều tiền tố khác nhau vẫn có cùng số phần tử đã xét và cùng tổng đã lấy. Chẳng hạn sau khi xét bốn phần tử đầu:
+In a take/skip tree, different prefixes still share the same count of examined elements and same accumulated sum. For instance, after considering the first four elements:
 
 ~~~text
-Duong 1: lay index 0, bo 1,2,3 -> tong=2
-Duong 2: bo 0, lay index 1, bo 2,3 -> tong=2
-Duong 3: bo 0,1, lay index 2, bo 3 -> tong=2
+Path 1: take index 0, skip 1,2,3 -> sum=2
+Path 2: skip 0, take index 1, skip 2,3 -> sum=2
+Path 3: skip 0,1, take index 2, skip 3 -> sum=2
 
-Ca ba cung dan toi:
+All three lead to:
     index = 4
     remaining = 7 - 2 = 5
 ~~~
 
-Tại (4,5), chỉ còn hai phần tử giá trị 2; không có cách nào tạo 5. Nếu DFS từ đường 1 đã xét cả nhánh lấy/bỏ của hai phần tử còn lại và kết luận false, hai đường sau không cần lặp lại phép tìm kiếm ấy.
+At `(4,5)`, only two `2`s remain; there is no way to form 5. If DFS from Path 1 already checked both take/skip branches of the remaining two elements and returned false, the latter two paths need not repeat that search.
 
-Ta có thể xem cây chọn/bỏ được **gộp thành đồ thị trạng thái**:
+The take/skip tree can be viewed as **merging into a state DAG**:
 
 ~~~text
           (0,7)
           /   \
-      lay 2    bo 2
+      take 2   skip 2
        /          \
      (1,5)       (1,7)
         ...        ...
           \        /
-             (4,5)    <- nhieu duong di chung state
+             (4,5)    <- multiple paths share state
                |
-         da chung minh FALSE
+         proven FALSE
                |
              DEAD
 ~~~
 
-Hình là biểu diễn **khái niệm**, không khẳng định hai cạnh trực tiếp ở cùng mức từ (1,5) và (1,7) đều dẫn đến (4,5) trong một bước. Điều quan trọng là **nhiều chuỗi quyết định** có thể quy về một cặp (i,r). Nếu khóa đủ, kết quả của cây con ở đó được dùng chung.
+This diagram is **conceptual**, not claiming direct edges at the same level from `(1,5)` and `(1,7)` both reach `(4,5)` in one step. The point is that **many decision sequences** collapse onto one `(i,r)` pair. If the key is sufficient, the subtree result there can be shared.
 
-### Không được đồng nhất hai đường đi khi xuất nghiệm
+### Never Merge Two Paths When Emitting Solutions
 
-Hai tiền tố khác nhau có thể có **danh sách chỉ số đã chọn khác nhau** dù còn cùng (i,r). Nếu chỉ cần câu trả lời có tồn tại hay không, hai tiền tố ấy có tương lai Boolean giống nhau. Nếu cần **liệt kê các bộ chỉ số**, chúng có thể dẫn đến hai nghiệm khác nhau dù dùng chung cùng tập quyết định hậu tố. Khi ấy, việc đặt “đã thấy (i,r), bỏ qua toàn bộ lần thứ hai” không còn an toàn.
+Two prefixes can hold **different chosen index lists** even while sharing `(i,r)`. If only an existence boolean is needed, those two prefixes share the same Boolean future. If **enumerating index sets**, they can produce two distinct solutions even when sharing the exact same suffix decisions. Then "already saw `(i,r)`, skip entirely the second time" is unsafe.
 
-Ghi nhớ **thất bại thật sự** khác với đánh dấu **đã từng đi qua** một trạng thái; phần sau sẽ phân tích kỹ sự khác biệt này.
+Remembering **proven failure** differs from marking a state **visited**; Section 8 examines this difference closely.
 
-## 4. Quy trình DFS với tập trạng thái thất bại
+## 4. DFS Workflow with a Failed-State Set
 
-Ta dùng một tập failed chứa **chỉ những trạng thái đã chứng minh không có hậu tố thành công**. Không lưu một trạng thái vào failed khi mới bước vào nút.
+Maintain a `failed` set holding **only states proven to have no successful suffix**. Never insert a state into `failed` upon first entering the node.
 
-Mẫu thuật toán cho a[i]>0 và target≥0:
+Algorithm template for `a[i]>0` and `target≥0`:
 
 ~~~text
 dfs(i, remaining):
     if remaining == 0:
-        return true     // Da tim duoc mot tap con dat tong.
+        return true     // Found a subset reaching target.
 
     if i == n:
-        return false    // Het phan tu ma chua du tong.
+        return false    // Out of elements without reaching target.
 
     state = (i, remaining)
     if state in failed:
-        return false    // Da chung minh nhanh nay vo nghiem.
+        return false    // Already proven this branch unsolvable.
 
     if a[i] <= remaining:
         choose i
@@ -127,23 +127,23 @@ dfs(i, remaining):
     if dfs(i+1, remaining):
         return true
 
-    failed.add(state)  // CHI sau khi ca hai nhanh deu that bai.
+    failed.add(state)  // ONLY after both branches failed.
     return false
 ~~~
 
-**Thứ tự kiểm tra có ý nghĩa:**
+**Order of checks matters:**
 
-1. remaining==0 là thành công của bài **tìm một nghiệm** với giá trị dương; ghi/chụp path nếu cần.
-2. i==n mà remaining>0 là thất bại.
-3. Kiểm tra failed chỉ sau khi các điều kiện đích/cơ sở đã rõ.
-4. Thử lấy và bỏ; nếu một nhánh thành công, trả true mà **không** đánh dấu state thất bại.
-5. Chỉ khi mọi lựa chọn đã xét đều false mới thêm state vào failed.
+1. `remaining==0` succeeds for **finding one solution** with positive values; record/snapshot `path` if needed.
+2. `i==n` while `remaining>0` fails.
+3. Check `failed` only after goal/base conditions are clear.
+4. Try taking and skipping; if either branch succeeds, return true **without** marking state failed.
+5. Add `state` to `failed` only after every tried choice returns false.
 
-Với a[i]>0, nhánh lấy khi a[i]>remaining có thể bỏ qua: vì chỉ thêm số dương, tổng đã lấy không thể được giảm bởi phần còn lại. Nhưng **nhánh bỏ** vẫn phải xét nếu chưa chứng minh nó vô ích.
+With `a[i]>0`, the take branch when `a[i]>remaining` can be skipped: adding only positive numbers means excess sum cannot be reduced by remaining items. However, the **skip branch** must still be explored unless proven futile.
 
-### Hoàn tác không được làm rò rỉ path
+### Undo Must Not Leak `path`
 
-Nếu dùng ArrayList<Integer> path dùng chung giữa các lời gọi, vòng nhánh lấy phải có:
+When sharing `ArrayList<Integer> path` across calls, the take branch should look like:
 
 ~~~text
 path.add(i)
@@ -154,78 +154,78 @@ if found:
     return true
 ~~~
 
-Khi gặp nghiệm, nên chụp path vào một danh sách bất biến **trước** khi trả true. Cách viết này giữ trạng thái path ở cha sạch ngay cả khi tìm được nghiệm. Nếu trả true thẳng trước khi remove, có thể vẫn dùng kết quả đúng trong một triển khai cụ thể, nhưng cấu trúc dùng chung sẽ còn các thay đổi chưa hoàn tác, dễ gây lỗi nếu mã được mở rộng.
+Upon finding a solution, snapshot `path` into an immutable list **before** returning true. Writing it this way keeps the parent's `path` clean even upon success. Returning true straight before `remove` might still return a valid answer in one narrow case, yet leaves un-reverted mutations in the shared structure, easily causing bugs if the code grows.
 
-**Không đánh dấu thất bại trên đường thành công:** từ một state có nghiệm, việc một nhánh thử trước bị sai **không** biến cả state thành thất bại. Chỉ được thêm vào failed sau khi **tất cả ứng viên hợp lệ** đã được thử và đều thất bại.
+**Never mark failure along a successful path:** from a solvable state, one earlier choice failing **does not** turn the state itself into a failed state. Insert into `failed` only after **all valid candidates** have been tried and all failed.
 
-## 5. Ví dụ cầm tay: memo giúp tránh thử lại một cây con
+## 5. Hand-Traced Example: Memoization Avoids Re-Searching a Subtree
 
-Xét [2,2,2,2,2,2] và target=7. Nếu chọn **lấy trước, bỏ sau**:
+Consider `[2,2,2,2,2,2]` and `target=7`. Choosing **take-first, skip-second**:
 
-- Lần gặp đầu ở (0,7), thử lấy 2, tới (1,5), tiếp tục cho tới những trạng thái ở sâu.
-- Một state như (4,5) không thể hoàn tất vì chỉ có hai số 2 còn lại; sau khi xét hết nhánh, lưu failed.
-- Khi một tiền tố khác dẫn tới (4,5), kiểm tra failed thành công và trả false ngay, không mở rộng các con dưới (4,5).
-- Tất cả đường đi cuối cùng thất bại. Kết quả tìm một nghiệm là false, không có danh sách chỉ số.
+- First visit at `(0,7)` tries taking 2, reaching `(1,5)`, continuing to deeper states.
+- A state like `(4,5)` cannot complete with only two `2`s left; after exhausting branches, save in `failed`.
+- When another prefix reaches `(4,5)`, the `failed` lookup hits and returns false immediately without expanding children under `(4,5)`.
+- Every path eventually fails. Finding one solution returns false with no index list.
 
-Với a=[3,3,5,5], target=8, theo thứ tự **lấy trước, bỏ sau**:
+With `a=[3,3,5,5]`, `target=8`, in **take-first, skip-second** order:
 
-1. Lấy index 0 (giá trị 3), remaining=5.
-2. Thử lấy index 1 (3), remaining=2; các phần tử 5 còn lại quá lớn, nhánh thất bại.
-3. Hoàn tác index 1, bỏ index 1, thử lấy index 2 (5), remaining=0.
-4. Trả nghiệm [0,2], tổng 3+5=8.
+1. Take index 0 (value 3), `remaining=5`.
+2. Try taking index 1 (3), `remaining=2`; remaining `5`s are too big, branch fails.
+3. Undo index 1, skip index 1, try taking index 2 (5), `remaining=0`.
+4. Return solution `[0,2]`, sum `3+5=8`.
 
-Khi đã tìm một nghiệm, DFS dừng sớm. Tập failed có thể chỉ chứa một vài trạng thái thất bại đã duyệt trước đó; **không cần chứng minh mọi trạng thái còn lại**. Đó là lý do số state đã cache không thể hiện tổng số state có thể thất bại trên toàn không gian.
+Once a solution is found, DFS stops early. `failed` may hold only a few failed states visited beforehand; **there is no need to prove all remaining states**. Thus cached state counts do not reflect total possible failing states across the whole space.
 
-### Kết quả đếm thao tác của một cài đặt cụ thể
+### Operation Counts for a Concrete Implementation
 
-Với mã Java chạy độc lập ở phần 11, ta đếm một lần gọi dfs ngay khi vào hàm, một memo hit khi một cặp (index,remaining) đã thuộc failed, và một failed state khi thực sự thêm khóa mới vào tập.
+In the standalone Java code in Section 11, we count one `dfs` call upon entering the function, one `memoHit` when `(index,remaining)` is already in `failed`, and one `failedState` when actually adding a new key to the set.
 
-| Đầu vào | Kết quả | Số lời gọi DFS | Memo hits | State thất bại được lưu |
+| Input | Result | DFS calls | Memo hits | Failed states saved |
 | --- | --- | ---: | ---: | ---: |
-| [3,3,5,5], target=8 | Nghiệm [0,2] | 7 | 0 | 2 |
-| Sáu phần tử 2, target=7 | Không có nghiệm | 34 | 9 | 18 |
-| [], target=0 | Nghiệm rỗng | 1 | 0 | 0 |
+| `[3,3,5,5]`, target=8 | Solution `[0,2]` | 7 | 0 | 2 |
+| Six `2`s, target=7 | No solution | 34 | 9 | 18 |
+| `[]`, target=0 | Empty solution | 1 | 0 | 0 |
 
-Các số đếm này phụ thuộc **chính thứ tự duyệt và vị trí đặt bộ đếm trong mã**, không phải tính chất toán học cố định của bài toán. Đổi từ lấy trước sang bỏ trước có thể làm số lời gọi và hit khác đi nhưng không đổi tính đúng.
+These counts depend on the **exact traversal order and counter placement in code**, not fixed mathematical properties of the problem. Switching from take-first to skip-first changes call and hit counts without changing correctness.
 
-## 6. Điều kiện an toàn để lưu một thất bại
+## 6. Safety Conditions for Recording a Failure
 
-Để failed.add(state) có giá trị logic, cần ba điều kiện đồng thời.
+For `failed.add(state)` to be logically sound, three conditions must hold simultaneously.
 
-**A. Khóa chứa đủ thông tin ảnh hưởng đến tương lai.** Nếu hai nhánh có cùng key nhưng khác tập phần tử còn được phép dùng, khác điều kiện phụ, khác tiền tố cấm hoặc khác số lượt còn lại, ta không được suy từ thất bại của một nhánh sang nhánh kia.
+**A. Key captures all information affecting the future.** If two branches share a key yet differ in remaining permitted elements, side conditions, forbidden prefixes, or remaining turns, failure of one branch cannot be generalized to the other.
 
-**B. Trạng thái đã được giải trọn vẹn.** False phải có nghĩa “**mọi cách hoàn tất** đều thất bại”, không phải “ta vừa thử một ứng viên và ứng viên ấy sai”. Nếu dừng do giới hạn thời gian, bị ngắt, hết quota, hoặc một heuristic không bảo đảm, không thể tự coi đó là chứng minh vô nghiệm.
+**B. State was solved exhaustively.** False must mean "**every completion** fails", not "we tried one candidate and it failed". Stopping due to timeout, cancellation, exhausted quota, or an incomplete heuristic cannot serve as proof of unsolvability.
 
-**C. Bài toán không đổi trong suốt thời gian dùng cache.** Dữ liệu a, target, ràng buộc hợp lệ và mục tiêu phải giống nhau giữa lúc cache và lúc tra. Nếu chúng thay đổi, cần xóa/phiên bản hóa cache, hoặc mở rộng key để biểu diễn thay đổi đó.
+**C. The problem stays unchanged throughout cache lifetime.** Data `a`, `target`, validity constraints, and goal must match between cache write and lookup. If any change, clear/version the cache, or include those changes in the key.
 
-Có thể phát biểu bằng hàm:
+Expressed functionally:
 
 ~~~text
 feasible(state, problemVersion) in {true, false}
 
-failed co the ghi state neu:
+failed may record state if:
     feasible(state, problemVersion) = false
-    va ket qua do duoc chung minh tu toan bo cac nhanh hop le.
+    and that result was proven over all valid branches.
 ~~~
 
-Nếu chỉ lưu cặp (i,r) mà gọi lại với **mảng a khác**, chẳng hạn a=[2,4] rồi a=[3,3], cùng (0,6) có thể có kết quả khác nhau; cache xuyên bài phải gắn với mảng, mục tiêu và các tham số liên quan, hoặc tạo một cache mới cho mỗi lần tìm kiếm.
+Caching only `(i,r)` while calling again with a **different array `a`**, say `a=[2,4]` then `a=[3,3]`, gives different answers for the same `(0,6)`; a cross-run cache must bind to the array, target, and relevant parameters, or allocate a fresh cache per search.
 
-### Vì sao chỉ dùng index là sai?
+### Why Is Using Only `index` Wrong?
 
-Với a=[3,5] và target=5:
+With `a=[3,5]` and `target=5`:
 
-- Trạng thái (index=1,remaining=5) có nghiệm bằng cách lấy a[1]=5.
-- Trạng thái (index=1,remaining=2) thì không có nghiệm từ a[1]=5.
+- State `(index=1,remaining=5)` has a solution taking `a[1]=5`.
+- State `(index=1,remaining=2)` has no solution from `a[1]=5`.
 
-Nếu key chỉ là index=1, kết luận thất bại ở remaining=2 có thể làm ta bỏ nhầm state còn remaining=5. Tương tự, nếu key chỉ là remaining mà bỏ index, hai trạng thái có số phần tử còn lại khác nhau cũng có thể cho kết quả khác nhau.
+If the key were just `index=1`, caching failure at `remaining=2` would wrongly discard the state with `remaining=5`. Likewise, keying only by `remaining` while dropping `index` conflates states with different remaining elements.
 
-**Nguyên tắc:** chỉ bỏ một thành phần của key khi đã chứng minh nó không ảnh hưởng đến tập hậu tố có thể chọn hoặc điều kiện đích.
+**Principle:** omit a state component from the key only after proving it has no effect on selectable suffixes or goal conditions.
 
-## 7. Phản ví dụ quan trọng: cùng đỉnh nhưng tập visited khác nhau
+## 7. Critical Counterexample: Same Vertex, Different `visited` Sets
 
-Một lỗi khó nhận ra là lưu failed[vertex] trong bài tìm **đường đi đơn** (không được thăm lại đỉnh) với ràng buộc theo lịch sử. Tên đỉnh hiện tại thường **không đủ** để mô tả các đỉnh còn được dùng.
+A subtle bug is caching `failed[vertex]` in **simple path** search (no repeated vertices) with history-dependent constraints. Current vertex name is usually **insufficient** to describe remaining usable vertices.
 
-Xét đồ thị có hướng:
+Consider the directed graph:
 
 ~~~text
 S -> A
@@ -236,20 +236,20 @@ B -> X
 X -> A
 ~~~
 
-Ta tìm một đường đi từ S đến T **phải đi qua X**, không được lặp đỉnh nào.
+Find a path from S to T **that must pass through X**, without repeating any vertex.
 
-- Đường thử đầu **S → A → X** thất bại: từ X chỉ có cạnh đến A nhưng A đã được thăm; không được quay lại A. Nhánh A→T trước khi qua X cũng không đáp ứng điều kiện.
-- Đường khác **S → B → X → A → T** là hợp lệ: ở lần tới X thứ hai, A **chưa** nằm trong visited, nên có thể đi tiếp qua A rồi tới T.
+- First branch **S → A → X** fails: from X the only outgoing edge goes to A, which is already visited; cannot revisit A. Branch A→T before visiting X also fails the condition.
+- Alternate path **S → B → X → A → T** is valid: upon reaching X here, A is **not yet** in `visited`, so it can proceed through A to T.
 
-Cả hai nhánh đều từng ở vertex=X và đã đi qua X. Nếu sau nhánh đầu ta gán failed[X]=true rồi bỏ mọi lần đến X, ta sẽ **bỏ sót đường đi hợp lệ** của nhánh thứ hai.
+Both branches reached `vertex=X` after visiting X. Setting `failed[X]=true` after the first branch and skipping all future arrivals at X would **miss the valid solution** on the second branch.
 
-**State đủ thông tin** ít nhất phải có vertex hiện tại, tập visited và những điều kiện đường đi còn lại (ở đây điều kiện đã đi qua X). Trên đồ thị nhỏ, visited có thể được mã hóa bằng bitmask, còn trên đồ thị lớn có thể dùng BitSet hoặc cấu trúc khác; số trạng thái (vertex,visited) trong trường hợp xấu có thể **tăng theo cấp số mũ**.
+**Fully informative state** must include at least current vertex, `visited` set, and remaining path conditions (here whether X has been visited). On small graphs, `visited` can be bitmask-encoded; on large graphs, `BitSet` or another structure can be used; the number of `(vertex,visited)` states in the worst case can **grow exponentially**.
 
-Điểm chính không phải lúc nào cũng phải lưu cả path bằng danh sách vào key. Ta có thể lưu **phần thông tin lịch sử thực sự ảnh hưởng đến hậu tố**. Với một bài tìm đường đi khác chỉ cần reachability trên đồ thị tĩnh và không có ràng buộc path-sensitive, có thể tồn tại thuật toán BFS/DFS với visited theo đỉnh hoàn toàn đúng; không được suy rằng ví dụ trên bác bỏ mọi cách dùng visited theo đỉnh.
+The key point is not always storing the full path list in the key. One stores **the exact history slice affecting future choices**. For another path problem requiring only reachability on a static graph without path-sensitive rules, BFS/DFS with vertex-only `visited` is completely valid; never infer that this example invalidates all vertex-based `visited` sets.
 
-## 8. Một ví dụ sai khác: đếm/liệt kê nghiệm mà bỏ mọi state đã gặp
+## 8. Another Mistake: Counting/Enumerating by Skipping Every Seen State
 
-Giả sử a=[1,1,1], target=2. Có ba tập con theo chỉ số:
+Suppose `a=[1,1,1]`, `target=2`. There are three index subsets:
 
 ~~~text
 [0,1]
@@ -257,132 +257,132 @@ Giả sử a=[1,1,1], target=2. Có ba tập con theo chỉ số:
 [1,2]
 ~~~
 
-Hai đường tiền tố:
+Two prefix paths:
 
 ~~~text
-Lay index 0, bo index 1 -> state (index=2,remaining=1)
-Bo index 0, lay index 1 -> state (index=2,remaining=1)
+Take index 0, skip index 1 -> state (index=2,remaining=1)
+Skip index 0, take index 1 -> state (index=2,remaining=1)
 ~~~
 
-đều có một cách hoàn tất từ suffix: lấy index 2. Nhưng hai kết quả cuối **[0,2] và [1,2]** khác nhau về bộ chỉ số.
+both have one completion from the suffix: taking index 2. Yet the two final results **[0,2] and [1,2]** are distinct index sets.
 
-Nếu dùng một Set visited để nói “(2,1) đã thấy rồi, bỏ lần thứ hai”, chương trình có thể chỉ sinh một trong hai nghiệm; kết quả **liệt kê hoặc đếm sẽ thiếu**.
+Using a `visited` Set saying "`(2,1)` already seen, skip the second time" causes the program to emit only one of the two solutions; **enumeration or counting will undercount**.
 
-### Ghi nhớ thất bại vẫn có thể hỗ trợ liệt kê
+### Failed-State Memoization Can Still Assist Enumeration
 
-Nếu state thật sự có **0 cách hoàn tất** từ mọi đường đi tương đương, việc bỏ cây con ấy không làm mất nghiệm. Vì vậy, cache **chỉ các trạng thái chắc chắn thất bại** vẫn có thể là một pruning an toàn khi liệt kê, với điều kiện key đủ thông tin và không có nhánh nào bị kết luận false do dừng sớm.
+If a state genuinely has **0 completions** from all equivalent paths, pruning that subtree loses no solutions. Thus caching **only states proven to fail** remains safe pruning during enumeration, provided the key is fully informative and no branch was marked false due to early stopping.
 
-Điều **không** an toàn là dùng một bộ seen chung để bỏ mọi state đã từng duyệt, bao gồm state có một hoặc nhiều cách hoàn tất, vì các tiền tố khác nhau cần tạo ra **những lời giải đầy đủ khác nhau**.
+What is **unsafe** is using a shared `seen` set to skip any previously visited state, including states with one or more completions, since different prefixes must combine to produce **distinct complete solutions**.
 
-### Muốn đếm, hãy lưu số cách hoàn tất
+### To Count, Store the Number of Completions
 
-Thay vì chỉ lưu Boolean failed, ta có thể định nghĩa:
+Instead of storing only a boolean `failed`, define:
 
 ~~~text
 ways(i, remaining) =
-    so bo chi so trong suffix a[i..n)
-    co tong dung bang remaining
+    number of index sets in suffix a[i..n)
+    summing to exact remaining
 
 ways(i,r) =
     ways(i+1,r) +
     (r>=a[i] ? ways(i+1,r-a[i]) : 0)
 ~~~
 
-Mỗi lần một tiền tố mới tới cùng (i,r), ta **cộng** số cách hậu tố vào kết quả của tiền tố ấy; không bỏ lần thứ hai như khi dùng visited. Đây là quy hoạch động đếm với **memoization lưu giá trị**, không chỉ negative caching.
+Every time a new prefix reaches `(i,r)`, **add** the suffix count into that prefix's result; never skip the second arrival as with `visited`. This is counting DP with **value-storing memoization**, not merely negative caching.
 
-Trường hợp a[i]=0 rất đáng chú ý: với a=[0,0,2], target=2, có **4** tập chỉ số hợp lệ vì mỗi phần tử 0 có thể được chọn hoặc bỏ độc lập. Nếu hàm đếm trả 1 ngay khi remaining==0 dù chưa xét hết phần tử, sẽ **đếm thiếu** những bộ có thêm số 0. Đối với mục tiêu đếm, base case an toàn là đã xét hết n phần tử thì trả 1 nếu remaining==0, ngược lại 0.
+Zeros (`a[i]=0`) deserve special attention: for `a=[0,0,2]`, `target=2`, there are **4** valid index sets because each `0` can be independently taken or skipped. If a counting function returns 1 immediately when `remaining==0` before scanning all elements, it will **undercount** index sets containing extra zeros. For counting, the safe base case waits until all n elements are decided and returns 1 if `remaining==0`, else 0.
 
-Ví dụ Java ở phần 11 triển khai cả **tìm một nghiệm bằng failed states** và **đếm nghiệm bằng memo lưu BigInteger**, để không lẫn hai kiểu kết quả.
+The Java example in Section 11 implements both **finding one solution via failed states** and **counting solutions via `BigInteger` memoization** so the two result models are never confused.
 
-## 9. Các giới hạn khác khi áp dụng ghi nhớ thất bại
+## 9. Other Limitations of Failed-State Memoization
 
-### 9.1 Ràng buộc phụ thuộc vào đường đi
+### 9.1 Path-Dependent Constraints
 
-Các bài hoán vị có cấm hai giá trị kề nhau, đường đi không lặp đỉnh, N quân hậu với cờ cột/đường chéo, Sudoku với các giá trị đã điền, xếp lịch có tài nguyên đã dùng... thường cần **nhiều hơn một chỉ số độ sâu** để mô tả tương lai.
+Permutations forbidding adjacent equal values, simple paths, N-Queens with column/diagonal flags, Sudoku with filled digits, or scheduling with used resources typically require **more than depth** to describe the future.
 
-Ví dụ trong N quân hậu, lưu failed[row] là sai: cùng hàng row nhưng các cột và đường chéo đã bị chiếm khác nhau sẽ làm số cột hợp lệ ở hàng sau khác nhau. Khóa đúng cần bao gồm những tập cột/đường chéo ảnh hưởng phần còn lại, chẳng hạn các bitmask đã dùng khi n nhỏ.
+In N-Queens, caching `failed[row]` is wrong: the same `row` with different occupied columns and diagonals leaves different valid columns on later rows. A valid key must include occupied columns/diagonals affecting the remainder, e.g., bitmasks when n is small.
 
-Khi key phải chứa toàn bộ lịch sử, số trạng thái có thể gần bằng số nút đã thử; chi phí hash, lưu trữ và so sánh key khi ấy có thể lớn hơn lợi ích tránh tính lặp.
+When keys must carry full history, state count can approach tried node counts; hashing, allocation, and key comparison overhead can outweigh savings from avoiding recomputation.
 
-### 9.2 Cắt nhánh bằng nghiệm tốt nhất chưa chắc là “vô nghiệm”
+### 9.2 Pruning by Best Known Solution Does Not Equal "Unsolvable"
 
-Trong branch-and-bound cho tối ưu hóa, một nhánh có thể bị cắt vì **không thể cải thiện nghiệm tốt nhất hiện có**. Điều này khác với việc nhánh ấy **không chứa nghiệm hợp lệ nào**.
+In branch-and-bound optimization, a branch can be pruned because it **cannot beat the current best solution**. That differs from containing **no valid solution at all**.
 
-Nếu lưu cờ failed cho một state chỉ vì nó không tốt hơn best ở hoàn cảnh hiện tại, rồi dùng cờ ấy trong bài **tìm bất kỳ nghiệm** hoặc **liệt kê mọi nghiệm**, kết luận sẽ sai. Ngay cả khi chỉ tối ưu, cận còn phụ thuộc chi phí đã tích lũy, best, điều kiện phụ và quy tắc xử lý nghiệm đồng tối ưu. Cần định nghĩa rõ loại kết quả đang cache: “không có nghiệm”, “không có nghiệm đạt ngưỡng”, hay “giá trị tối ưu của hậu tố”.
+Caching `failed` for a state merely because it couldn't beat `best` under current context, then reusing that flag in **find any solution** or **enumerate all**, yields wrong conclusions. Even within optimization, bounds depend on accumulated cost, `best`, side constraints, and tie-handling rules. Clearly specify what is cached: "no solution", "no solution meeting threshold", or "optimal suffix value".
 
-Nếu tối ưu đường đi, hai lần tới cùng đỉnh với **chi phí tích lũy khác nhau** có thể yêu cầu phép so sánh dominance, chứ không thể đơn giản gán failed[vertex] sau lần đầu.
+In path optimization, arriving at the same vertex twice with **different accumulated costs** may require dominance comparison rather than blindly setting `failed[vertex]` on the first visit.
 
-### 9.3 Dữ liệu và ràng buộc bị sửa
+### 9.3 Mutating Data and Constraints
 
-Một state có thể vô nghiệm trước khi cập nhật nhưng có nghiệm sau khi thêm vật phẩm, sửa trọng số, bỏ ràng buộc hoặc đổi target. Cache không tự nhận ra thay đổi.
+A state unsolvable before an update can become solvable after adding items, editing weights, relaxing constraints, or changing target. Caches do not automatically detect mutations.
 
-Các cách an toàn:
+Safe practices:
 
-- Tạo cache mới cho **mỗi** lần gọi trên một dữ liệu bất biến.
-- Gắn mã phiên bản dữ liệu vào key hoặc cache namespace.
-- Xóa các entry liên quan khi có cập nhật, nếu chứng minh được phạm vi ảnh hưởng.
+- Create a fresh cache for **each** call on immutable data.
+- Include a data version ID in keys or cache namespace.
+- Evict affected entries on updates if impact scope is proven.
 
-Một Map nằm trong singleton mà dùng chung cho nhiều bài toán khác nhau **không an toàn** nếu khóa không mang theo ngữ cảnh bài.
+A `Map` inside a singleton shared across multiple problems is **unsafe** unless keys include problem context.
 
-### 9.4 Đường tìm kiếm có chu trình
+### 9.4 Search Graphs with Cycles
 
-Trong tìm kiếm trên đồ thị có chu trình, một state có thể được gặp lại khi **lời gọi đầu tiên chưa hoàn tất**. Không được đánh dấu nó là thất bại chỉ vì đang “in progress”. Nếu nhầm “đang xét” thành “đã chứng minh false”, có thể bỏ nhầm đường đi hợp lệ.
+When searching graphs with cycles, a state can be revisited while its **first call is still in progress**. Never mark it failed merely because it is "in progress". Confusing "currently exploring" with "proven false" can wrongly drop valid paths.
 
-Với đồ thị có chu trình, cần chọn thuật toán phù hợp: visited trên đồ thị cho bài reachability thông thường; DFS với trạng thái visiting/finished và quy tắc xử lý chu trình; DP trên DAG; hoặc các thuật toán đồ thị khác. Nếu số đường đi có thể vô hạn vì chu trình và được phép đi lặp, phải định nghĩa bài toán đếm rõ trước khi memoize.
+On cyclic graphs, pick a suitable algorithm: standard graph `visited` for plain reachability; DFS with `visiting`/`finished` states and cycle rules; DP on DAGs; or specialized graph algorithms. If paths can be infinite due to cycles with revisits allowed, define the counting problem clearly before memoizing.
 
-### 9.5 Heuristic, timeout và trạng thái không rõ
+### 9.5 Heuristics, Timeouts, and Unknown States
 
-Một nhánh chưa được khám phá hết do hết thời gian không phải bằng chứng thất bại. Tốt hơn nên có ba kết quả logic **TRUE, FALSE, UNKNOWN** khi giới hạn tài nguyên có thể ngắt quá trình tìm kiếm; chỉ lưu FALSE khi đã kiểm tra đủ và có chứng minh. Nếu dùng trạng thái “chưa xét” và “đang xét”, không được coi cả hai như FALSE.
+A branch cut short by timeout is not proof of failure. Prefer three-valued logic **TRUE, FALSE, UNKNOWN** when resource limits can interrupt search; store FALSE only when exhaustively checked and proven. If distinguishing "unvisited" and "exploring", never treat either as FALSE.
 
-### 9.6 Không có trạng thái lặp lại
+### 9.6 No Overlapping States
 
-Nếu mỗi đường quyết định có một state độc nhất, cache chỉ làm tăng thời gian tra cứu và dùng bộ nhớ nhưng không tạo memo hit. Trong một cây hoán vị mà key chứa chính xác toàn bộ chuỗi thứ tự đã chọn, hai đường khác nhau không gặp cùng key; lúc đó memoization hầu như không có tác dụng.
+If every decision path produces a unique state, caching only adds lookup time and memory with zero memo hits. In a permutation tree where keys encode the exact chosen sequence, two paths never share a key; memoization achieves virtually nothing there.
 
-Kỹ thuật chỉ hiệu quả khi có **trạng thái tương đương xuất hiện nhiều lần**, đặc biệt khi cây con sau chúng đủ đắt để chi phí tra cứu nhỏ hơn chi phí tính lại.
+The technique pays off only when **equivalent states recur frequently**, especially when their subtrees are costly enough that lookup costs less than recomputation.
 
-## 10. Thiết kế cache key, vòng đời và chính sách ghi
+## 10. Cache Key Design, Lifecycle, and Write Policy
 
-### Dùng record hoặc đối tượng bất biến làm key
+### Using Records or Immutable Objects as Keys
 
-Trong Java, record phù hợp với state nhỏ:
+In Java, `record` suits small states:
 
 ~~~java
 record State(int index, int remaining) {}
 ~~~
 
-Một record như vậy có equals/hashCode theo trường; HashSet<State> có thể tra cứu theo giá trị nội dung thay vì định danh đối tượng. Điều kiện là trạng thái thực sự chỉ phụ thuộc vào index và remaining.
+Such a record generates field-based `equals`/`hashCode`; `HashSet<State>` looks up by value content rather than object identity. The premise is that state genuinely depends only on `index` and `remaining`.
 
-**Tránh dùng mảng mutable trực tiếp làm key:** int[] dùng equals/hashCode theo định danh chứ không so các phần tử, và sửa một khóa mutable sau khi đưa vào HashMap có thể làm các lần tìm sau sai (với kiểu có hash phụ thuộc nội dung). Nếu state cần bitmask lớn, có thể dùng bản sao BitSet với chiến lược bất biến rõ ràng hoặc một lớp key bất biến.
+**Avoid using mutable arrays directly as keys:** `int[]` uses identity `equals`/`hashCode` rather than element equality, and mutating a key after inserting into a `HashMap` breaks subsequent lookups (for content-hashed types). For large bitmasks, copy `BitSet` with an immutable policy or wrap in an immutable key class.
 
-### Khi nào thêm một failed state?
+### When to Add a Failed State?
 
-Chỉ sau khi:
+Only after:
 
-1. Kiểm tra base case chưa đạt.
-2. Xét mọi ứng viên hợp lệ hoặc có một chứng minh cắt nhánh đủ mạnh.
-3. Tất cả cách hoàn tất đều không thành công.
-4. Khóa đã được tạo từ trạng thái **trước khi thao tác chọn tiếp**, không lấy từ các mảng cờ đã bị thay đổi tạm ở nhánh con.
+1. Checking base cases are not met.
+2. Examining all valid candidates or having a sufficiently strong pruning proof.
+3. All completions returned false.
+4. Constructing the key from state **before mutating for child choices**, not from flag arrays temporarily dirtied in child branches.
 
-Không cần thêm trạng thái **cơ sở chắc chắn thất bại** nếu chúng không lặp đủ nhiều để đáng lưu; đây là lựa chọn tối ưu hiệu năng, không thay đổi tính đúng. Trong ví dụ Java, state ở index==n trả false trực tiếp.
+Base-case states guaranteed to fail need not be inserted if they do not recur enough to matter; that is a performance choice without affecting correctness. In the Java example, `index==n` returns false directly.
 
-### Giới hạn cache và chính sách loại bỏ
+### Cache Limits and Eviction Policies
 
-Với một bài tồn tại nghiệm mà cache chỉ lưu false, xóa một phần entry khỏi cache **không làm câu trả lời sai**: lần gặp lại state chỉ phải tính lại từ đầu. Do đó có thể đặt hạn mức số entry hoặc cơ chế eviction để tiết kiệm RAM, miễn là các entry còn lại đúng với dữ liệu hiện hành.
+In a feasibility problem where the cache stores only false, evicting some cache entries **never breaks correctness**: revisiting an evicted state simply recomputes it. Thus bounding entry count or evicting to save RAM is safe, provided remaining entries match current data.
 
-Nhưng các entry **sai** (do key thiếu hoặc stale data) không được sửa bằng việc tăng kích thước cache. Kích thước cache lớn chỉ tăng khả năng các kết luận sai được tái sử dụng.
+Conversely, **wrong** entries (from incomplete keys or stale data) are never fixed by enlarging the cache. Larger caches only increase the chance of reusing wrong conclusions.
 
-Nếu giới hạn bộ nhớ, có thể quyết định chỉ cache state ở độ sâu nào đó, state có nhiều nhánh hoặc state được gặp nhiều lần; cần đo hiệu quả thực tế trên tải bài toán.
+Under tight memory, one can cache only states at certain depths, states with high branching, or frequently hit states; measure actual effectiveness on real workloads.
 
-## 11. Java 17 – tìm một nghiệm và đếm nghiệm bằng hai loại memo khác nhau
+## 11. Java 17 — Finding One Solution and Counting Solutions with Two Memo Types
 
-Chương trình sau minh họa hai API với hợp đồng rõ ràng:
+The program below demonstrates two APIs with clear contracts:
 
-1. **findOneSubset** chỉ nhận số nguyên dương và target≥0, trả có/không và **một bộ chỉ số** đạt tổng đích. Nó dùng HashSet<State> lưu **chỉ các trạng thái thất bại**.
-2. **countSubsets** nhận số nguyên **không âm** (bao gồm 0), dùng HashMap<State,BigInteger> lưu **số cách hoàn tất**, trả số tập chỉ số khác nhau có tổng đúng target.
+1. **`findOneSubset`** accepts only positive integers and `target≥0`, returning existence and **one index set** summing to target. It uses `HashSet<State>` storing **only failed states**.
+2. **`countSubsets`** accepts **non-negative** integers (including 0), uses `HashMap<State,BigInteger>` storing **completion counts**, and returns the count of distinct index sets summing to exact target.
 
-Việc cho phép 0 trong countSubsets là có chủ đích để chỉ ra vì sao base case của **đếm** khác với **tìm một nghiệm**. Cả hai hàm đều xét mỗi phần tử tối đa một lần, và dùng chỉ số gốc của mảng đầu vào.
+Allowing 0 in `countSubsets` intentionally highlights why **counting** base cases differ from **find-one** base cases. Both examine each element at most once and return original input array indices.
 
-Lưu toàn bộ mã vào tệp **FailedStateMemoDemo.java**:
+Save the full code to **FailedStateMemoDemo.java**:
 
 ~~~java
 import java.math.BigInteger;
@@ -430,29 +430,29 @@ public class FailedStateMemoDemo {
                 return false;
             }
 
-            // Nhanh lay: chi thu neu khong vuot target con thieu.
+            // Take branch: only try if not exceeding remaining target.
             if (a[index] <= remaining) {
                 path.add(index);
                 boolean found = dfs(index + 1, remaining - a[index]);
-                path.remove(path.size() - 1); // Undo ca khi tim thay.
+                path.remove(path.size() - 1); // Undo even when found.
 
                 if (found) {
                     return true;
                 }
             }
 
-            // Nhanh bo: khong thay doi path.
+            // Skip branch: leaves path unchanged.
             if (dfs(index + 1, remaining)) {
                 return true;
             }
 
-            // Tat ca nhanh deu FALSE: day moi la DEAD state.
+            // All branches returned FALSE: only now is this a DEAD state.
             failed.add(state);
             return false;
         }
     }
 
-    // Tim MOT nghiem, moi gia tri bat buoc duong.
+    // Find ONE solution; all values must be positive.
     static SearchResult findOneSubset(int[] values, int target) {
         Objects.requireNonNull(values, "values");
         if (target < 0) {
@@ -476,7 +476,7 @@ public class FailedStateMemoDemo {
                 search.failed.size());
     }
 
-    // Dem tat ca TAP CHI SO, cho phep so 0, tra BigInteger.
+    // Count all INDEX SETS, allowing 0, returning BigInteger.
     static BigInteger countSubsets(int[] values, int target) {
         Objects.requireNonNull(values, "values");
         if (target < 0) {
@@ -498,7 +498,7 @@ public class FailedStateMemoDemo {
             int[] values, int index, int remaining,
             Map<State, BigInteger> memo) {
 
-        // CHI khi da quyet dinh het, mot tap chi so moi day du.
+        // ONLY after deciding all elements is an index set complete.
         if (index == values.length) {
             return remaining == 0
                     ? BigInteger.ONE : BigInteger.ZERO;
@@ -510,12 +510,12 @@ public class FailedStateMemoDemo {
             return cached;
         }
 
-        // Bo gia tri hien tai.
+        // Skip current value.
         BigInteger ways = countDfs(
                 values, index + 1, remaining, memo);
 
-        // Lay gia tri hien tai; voi x=0, nhanh van la
-        // mot bo chi so KHAC nhanh bo.
+        // Take current value; with x=0, this branch still forms
+        // a DIFFERENT index set from the skip branch.
         if (values[index] <= remaining) {
             ways = ways.add(countDfs(
                     values, index + 1,
@@ -560,14 +560,14 @@ public class FailedStateMemoDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac FailedStateMemoDemo.java
 java FailedStateMemoDemo
 ~~~
 
-**Stdout chính xác** với thứ tự nhánh lấy trước, bỏ sau và vị trí đếm của mã:
+**Exact stdout** for take-first, skip-second branch order and counter placement in code:
 
 ~~~text
 found = true, indices = [0, 2]
@@ -580,182 +580,182 @@ count two zeros = 4
 invalid search: all values must be positive
 ~~~
 
-### Phân tích phương thức findOneSubset
+### Analyzing `findOneSubset`
 
-- Hàm nhận int[] và target; từ chối mảng null, target âm, giá trị bằng 0 hoặc âm. Đây là hợp đồng **tìm một nghiệm với số dương**; không cố xử lý mọi biến thể trong cùng một hàm.
-- Search sao chép mảng dữ liệu để state của một lần tìm không bị phụ thuộc vào việc người gọi sửa mảng sau khi bắt đầu. Cache là thuộc tính của **đúng một đối tượng Search** nên không rò rỉ từ một lần gọi sang lần khác.
-- Mỗi lời gọi dfs tăng calls; nếu remaining==0, chụp List.copyOf(path) và trả true.
-- Tại state chưa thành công, kiểm tra failed trước khi thử các nhánh. Nếu có trong cache, tăng memoHits rồi false.
-- Nhánh lấy thêm index vào path và **remove ngay sau khi con trả về**, kể cả con trả true. Khi thành công, bản chụp answer đã độc lập với path đang được hoàn tác.
-- Chỉ sau khi nhánh lấy (nếu hợp lệ) và nhánh bỏ đều false, state mới được thêm vào failed.
+- Accepts `int[]` and `target`; rejects null arrays, negative target, and zero or negative values. This is a **find-one-solution with positive numbers** contract, without trying to cram every variant into one function.
+- `Search` clones the input array so a search's state cannot depend on the caller mutating the array mid-search. The cache belongs to **one `Search` instance**, preventing cross-call leakage.
+- Each `dfs` call increments `calls`; if `remaining==0`, snapshots `List.copyOf(path)` and returns true.
+- At an unfinished state, checks `failed` before trying branches. On a cache hit, increments `memoHits` and returns false.
+- The take branch appends `index` to `path` and **removes it right after the child returns**, even when the child returns true. On success, the `answer` snapshot is already independent of the undone `path`.
+- Only after both the take branch (when eligible) and skip branch return false is `state` added to `failed`.
 
-Với target=7 và sáu số 2, mọi tổng tập con là số chẵn nên không có nghiệm. Bộ đếm memoHits=9 chứng tỏ một số state đã được dùng lại; calls vẫn tính các lần gọi tới state cached, nhưng những lần ấy không mở rộng cây con.
+With `target=7` and six `2`s, every subset sum is even so no solution exists. `memoHits=9` proves states were reused; `calls` still counts calls reaching cached states, though those calls expand no subtree.
 
-### Phân tích phương thức countSubsets
+### Analyzing `countSubsets`
 
-- Đếm theo **tập chỉ số**: chọn hoặc bỏ hai số 1 ở hai vị trí khác nhau là hai quyết định khác nhau, dù giá trị giống nhau.
-- Với a=[1,1,1], target=2, có ba bộ chỉ số (0,1), (0,2), (1,2), nên trả 3.
-- Với a=[0,0,2], target=2, chỉ số của số 2 phải được chọn, còn mỗi số 0 có hai lựa chọn độc lập; tổng 2×2=4 cách.
-- countDfs chỉ chốt kết quả khi index==n, vì dừng ở remaining==0 trước đó sẽ mất các cách còn chọn thêm 0.
-- HashMap lưu **số cách** kể cả BigInteger.ZERO, nên cùng một hậu tố được tính một lần và số cách có thể được cộng cho nhiều tiền tố khác nhau mà **không làm mất nghiệm**.
-- BigInteger tránh tràn số cách khi n lớn. Chương trình vẫn có độ sâu đệ quy O(n); nếu n cực lớn có thể cần thuật toán lặp.
+- Counts by **index sets**: picking or skipping two `1`s at different positions are distinct choices even though their values match.
+- For `a=[1,1,1]`, `target=2`, there are three index pairs `(0,1)`, `(0,2)`, `(1,2)`, returning 3.
+- For `a=[0,0,2]`, `target=2`, the index of `2` must be chosen while each `0` has two independent choices; totaling `2×2=4` ways.
+- `countDfs` finalizes only at `index==n`, since stopping at `remaining==0` earlier would miss ways picking extra `0`s.
+- `HashMap` caches **way counts** including `BigInteger.ZERO`, so each suffix is computed once and counts are summed across multiple prefixes **without losing solutions**.
+- `BigInteger` prevents count overflow for large `n`. The program still has `O(n)` recursion depth; extremely large `n` may need an iterative algorithm.
 
-### Vì sao không dùng chung một kiểu cache?
+### Why Not Share One Cache Type?
 
-HashSet<State> lưu “đã chứng minh vô nghiệm” là đủ để **tìm một nghiệm** và quay lui dừng sớm. HashMap<State,BigInteger> trả **số cách hoàn tất** là cần thiết để **đếm tất cả**. Thay mọi lần gặp key trùng bằng việc bỏ qua sẽ sai trong bài đếm.
+`HashSet<State>` storing "proven unsolvable" suffices to **find one solution** and backtrack early. `HashMap<State,BigInteger>` returning **completion counts** is needed to **count all**. Skipping every repeated key hit would be wrong in counting.
 
-**Một state có thể tồn tại nhiều lời giải:** nếu cache chứa true nhưng chỉ cần tìm một bộ chỉ số, còn cần lưu quyết định hoặc tái dựng đường đi. Nếu cache chứa một bộ chỉ số hoàn tất từ suffix thì cũng phải nối đúng với prefix hiện tại. Chỉ cache false đơn giản hơn, vì false không đòi khôi phục witness.
+**A state can have multiple solutions:** caching `true` when needing an index set still requires storing decisions or reconstructing the path. Caching a suffix index list requires stitching it properly onto the current prefix. Caching only `false` is simpler because `false` needs no witness reconstruction.
 
-## 12. Phân tích độ phức tạp và hiệu quả thực tế
+## 12. Complexity Analysis and Practical Efficiency
 
-Với bài subset sum a[i]>0, target nguyên không âm T, mỗi state hợp lệ có dạng (i,r) với 0≤i≤n, 0≤r≤T. Do đó **số state phân biệt tối đa O(nT)**. Khi dùng một bảng đã chứng minh thất bại và mỗi state không thành công chỉ mở rộng một lần, ta có:
+For subset sum with `a[i]>0` and non-negative integer `target` `T`, every valid state has form `(i,r)` with `0≤i≤n`, `0≤r≤T`. Hence **distinct states total at most O(nT)**. With a failed-state table where each unsolvable state is expanded at most once:
 
-| Hạng mục | Không ghi nhớ | Ghi nhớ failed states đầy đủ |
+| Metric | Without memoization | With full failed-state memoization |
 | --- | --- | --- |
-| Số đường quyết định tiềm năng | Tối đa 2^n lá | Tối đa O(nT) state phân biệt được xử lý đầy đủ |
-| Thời gian tìm kiếm trường hợp xấu | O(2^n) nút, chưa kể sao chép kết quả | O(nT) kỳ vọng với hash O(1), dưới giả thiết state/key của bài |
-| Bộ nhớ phụ ngoài đầu ra | O(n) stack + path | O(n) stack/path + O(nT) cache |
-| Khôi phục một nghiệm | Có thể giữ path | Có thể giữ path; cache false không phải nghiệm |
-| Lợi thế thực tế | Không có overhead hash | Giảm thử lại khi nhiều đường dẫn trùng state |
+| Potential decision paths | Up to 2^n leaves | Up to O(nT) distinct states fully processed |
+| Worst-case search time | O(2^n) nodes, excluding result copying | Expected O(nT) with O(1) hashing, under the problem's state/key assumptions |
+| Auxiliary space excluding output | O(n) stack + path | O(n) stack/path + O(nT) cache |
+| Witness reconstruction | Can maintain `path` | Can maintain `path`; false cache stores no witnesses |
+| Practical trade-off | Zero hash overhead | Cuts retries when many paths hit identical states |
 
-**O(nT) là giả đa thức:** T là giá trị số target, không phải số bit để biểu diễn nó. Nếu target rất lớn, số state có thể khổng lồ; một HashSet không tự biến bài toán tổ hợp thành dễ trong mọi trường hợp. Chi phí hashing, allocation, garbage collection và kích thước mỗi record cũng có thể lớn so với mảng boolean/bitset.
+**O(nT) is pseudo-polynomial:** `T` is the numeric value of target, not its bit length. If target is huge, state count can be enormous; a `HashSet` does not make every combinatorial problem easy. Hashing, allocation, garbage collection, and record object size can also outweigh boolean/bitset arrays.
 
-Trong ví dụ Java, a là int và target int, nên remaining nằm trong [0,T]. Độ sâu DFS O(n), bộ nhớ path O(n). Các nhánh dư có thể bị cắt sớm khi một phần tử lớn hơn remaining. Số lời gọi vẫn có thể nhỏ hơn O(nT) rất nhiều nếu gặp nghiệm nhanh.
+In the Java example, `a` and `target` are `int`, so `remaining` stays in `[0,T]`. DFS depth is `O(n)`, `path` memory `O(n)`. Excess branches are skipped early when an element exceeds `remaining`. Call count can still be far smaller than `O(nT)` if a solution is found early.
 
-**Khi chỉ cần câu trả lời tồn tại**, quy hoạch động bottom-up với boolean[T+1] và vòng tổng giảm có thể dùng O(T) bộ nhớ và O(nT) thời gian, thường ít overhead hơn HashSet<State>. Nhưng DFS có failed cache có thể thắng trong một số bài khi chỉ thăm một phần rất nhỏ không gian state hoặc gặp nghiệm sớm.
+**When only existence is needed**, bottom-up DP with `boolean[T+1]` and reverse sum loop uses `O(T)` space and `O(nT)` time, often with less overhead than `HashSet<State>`. Yet DFS with a failed cache can win when visiting only a tiny fraction of the state space or hitting a solution early.
 
-### Khi nào memo không đáng giá?
+### When Is Memoization Not Worth It?
 
-- n nhỏ, không gian thử đã rất ít.
-- Nhánh hầu như không lặp trạng thái, hoặc key phải mang cả path dài.
-- Các ràng buộc quá động, cache thường phải xóa.
-- Phép xử lý một state rất rẻ nhưng tạo key/hashing rất đắt.
-- Bộ nhớ bị giới hạn chặt và số state thất bại tăng nhanh.
-- Mục tiêu là **in mọi lời giải** và hầu hết các nhánh đều chứa nghiệm; failed cache sẽ ít hit.
+- `n` is small and the search space is already tiny.
+- Branches rarely repeat states, or keys must carry long paths.
+- Constraints change too dynamically, forcing frequent cache clears.
+- Processing a state is cheap while key creation/hashing is expensive.
+- Memory is tightly constrained and failed state counts grow fast.
+- Goal is **printing all solutions** and most branches yield solutions; failed cache gets few hits.
 
-Có thể đo **số lời gọi, số memo hit, số failed states được lưu, thời gian chạy và bộ nhớ** trên dữ liệu thực. Một tỷ lệ hit cao chưa đủ để chứng minh tổng thời gian thấp nếu bản thân HashMap/HashSet có chi phí lớn.
+Measure **call counts, memo hits, stored failed states, runtime, and memory** on real data. A high hit rate alone does not prove lower total runtime if `HashMap`/`HashSet` overhead is heavy.
 
-## 13. Chứng minh tính đúng của cache thất bại
+## 13. Correctness Proof of the Failed-State Cache
 
-Ta xét bài tìm một tập con đạt target với a[i]>0 và target≥0. Mệnh đề cần chứng minh:
+Consider finding one subset reaching target with `a[i]>0` and `target≥0`. Claim to prove:
 
-> Với mọi (i,r), dfs(i,r) trả true nếu và chỉ nếu có tập con của các phần tử từ i đến n-1 có tổng r; nếu (i,r) được thêm vào failed thì không có tập con như vậy.
+> For all `(i,r)`, `dfs(i,r)` returns true if and only if a subset of elements from `i` to `n-1` sums to `r`; if `(i,r)` is added to `failed`, no such subset exists.
 
-**Cơ sở:**
+**Base cases:**
 
-- Nếu r=0, tập con rỗng của suffix tạo đúng 0; dfs trả true. Trong bài tìm **một** nghiệm với mọi a[i]>0, không cần tiếp tục chọn phần tử nào.
-- Nếu i=n và r>0, không còn phần tử nào để tạo tổng dương; dfs trả false.
+- If `r=0`, the empty suffix subset sums to exact 0; `dfs` returns true. For finding **one** solution with all `a[i]>0`, no further elements need picking.
+- If `i=n` and `r>0`, no elements remain to form a positive sum; `dfs` returns false.
 
-**Bước quy nạp:** giả sử kết quả đúng với các trạng thái ở i+1. Với phần tử a[i], một tập con của suffix từ i hoặc:
+**Inductive step:** assume the claim holds for states at `i+1`. For element `a[i]`, any suffix subset starting at `i` either:
 
-1. **Có lấy i:** chỉ có thể đạt r nếu a[i]≤r, khi đó các phần tử sau phải tạo r-a[i].
-2. **Không lấy i:** các phần tử sau phải tạo r.
+1. **Takes `i`:** can reach `r` only if `a[i]≤r`, requiring subsequent elements to form `r-a[i]`.
+2. **Skips `i`:** subsequent elements must form `r`.
 
-Hai trường hợp bao phủ mọi tập con suffix hợp lệ. DFS thử cả hai trường hợp có thể, trừ khi đã có một nhánh trả true. Vì vậy DFS trả true khi có ít nhất một tập con đạt r; nếu cả hai trả false, không có tập con nào. Khi đó việc lưu failed.add(i,r) là chính xác.
+These two cases cover all valid suffix subsets. DFS tries both feasible cases unless one already returned true. Thus DFS returns true whenever at least one subset reaches `r`; if both return false, none exists. Hence recording `failed.add(i,r)` is sound.
 
-**Tính đúng của memo hit:** khóa (i,r) cùng với mảng a bất biến xác định cùng bài toán suffix; do failed chỉ chứa những trạng thái đã được chứng minh false, mọi lần tra lại key ấy đều có thể trả false mà không đổi kết quả. Điều này đúng dù tiền tố path trước i khác nhau, vì tương lai không bị ảnh hưởng bởi path ngoài phần tổng đã được biểu diễn trong r.
+**Soundness of memo hits:** key `(i,r)` together with immutable `a` specifies the same suffix problem; since `failed` holds only states proven false, every future lookup of that key can return false without altering outcomes. This holds regardless of differing `path` prefixes before `i`, because future choices are unaffected by path history apart from the sum already reflected in `r`.
 
-**Tính đúng của path:** mỗi lần nhánh lấy thêm một index i rồi chuyển sang i+1; do đó các chỉ số luôn tăng và không thể trùng. remaining giảm đúng a[i]. Khi remaining về 0, tổng các giá trị đã chọn đúng target; List.copyOf(path) chụp nghiệm trước hoàn tác, nên lời giải trả về là một witness hợp lệ.
+**Path soundness:** every take branch appends `i` and advances to `i+1`; hence indices strictly increase with no duplicates. `remaining` decreases by exact `a[i]`. When `remaining` hits 0, chosen values sum to exact target; `List.copyOf(path)` captures the solution before undo, so the returned solution is a valid witness.
 
-Chứng minh trên **không** còn áp dụng nguyên xi khi phần tử âm, khi có ràng buộc theo visited, khi phải dùng đúng k phần tử hoặc khi mục tiêu là mọi nghiệm mà điều kiện dừng/đếm khác đi. Các trường hợp ấy cần bổ sung state và chứng minh mới.
+The proof above **does not** carry over verbatim when elements can be negative, when `visited` constraints exist, when exactly k elements are required, or when finding all solutions changes stopping/counting conditions. Those cases need augmented state and fresh proofs.
 
-## 14. Kiểm thử theo thuộc tính và đối chứng brute force
+## 14. Property Testing and Brute-Force Cross-Verification
 
-Một thuật toán backtracking có cache dễ sai âm thầm: trả false trên cả những trường hợp thật sự có nghiệm. Vì vậy bộ kiểm thử cần đối chiếu kết quả với một cách giải đơn giản nhưng độc lập trên các bộ dữ liệu nhỏ.
+A backtracking algorithm with a cache can fail silently: returning false even on solvable cases. Test suites should therefore cross-verify against a simple independent solver on small datasets.
 
-### Với findOneSubset
+### For `findOneSubset`
 
-- Nếu found=true, indices là danh sách chỉ số hợp lệ, tăng nghiêm ngặt, không trùng và tổng các a[index] đúng bằng target.
-- Nếu found=false và n≤20, brute force trên 2^n tập con xác nhận không có bộ nào đạt target.
-- Với target=0 và mọi giá trị dương, phải trả found=true, indices=[].
-- Với mảng rỗng, target>0, trả found=false.
-- Hai giá trị bằng nhau ở hai vị trí khác nhau vẫn là hai đối tượng khác nhau.
-- Một lần gọi trên a khác không được chịu ảnh hưởng của cache từ lần gọi trước.
-- Mỗi state trong failed phải có lời giải suffix bằng 0 cách; có thể xác minh bằng brute force hậu tố trên n nhỏ.
-- Bật hoặc tắt cache phải trả **cùng found**, mặc dù số calls có thể khác.
-- Kết quả của SearchResult không phụ thuộc vào những thay đổi về sau ở mảng input hoặc path nội bộ.
+- If `found=true`, `indices` is a valid list of strictly increasing, non-duplicate indices whose `a[index]` values sum to exact target.
+- If `found=false` and `n≤20`, brute force over `2^n` subsets confirms none reaches target.
+- With `target=0` and positive values, returns `found=true, indices=[]`.
+- With empty array, `target>0`, returns `found=false`.
+- Equal values at two distinct positions remain two distinct items.
+- A call on a different array `a` must not be affected by caches from earlier calls.
+- Every state in `failed` must have 0 suffix completions; verify by suffix brute force for small `n`.
+- Toggling cache on/off must return the **same `found`**, even if call counts differ.
+- `SearchResult` stays unaffected by later caller mutations to input arrays or internal paths.
 
-### Với countSubsets
+### For `countSubsets`
 
-- Với n≤20, đếm tất cả bitmask có tổng target và so kết quả BigInteger.
-- count([1,1,1],2)=3; không gộp các phần tử trùng giá trị.
-- count([0,0,2],2)=4; mỗi số 0 nhân đôi số cách.
-- count([0,0],0)=4, không dừng sớm khi remaining=0.
-- count([],0)=1, vì có đúng một tập chỉ số rỗng.
-- count([],1)=0.
-- Với a[i]≥0, số cách không âm và không vượt 2^n.
-- Bảng memo có thể chứa BigInteger.ZERO để ghi nhớ trạng thái không có cách; 0 **không** được coi là “chưa tính”.
+- For `n≤20`, count all bitmasks summing to target and compare `BigInteger` totals.
+- `count([1,1,1],2)=3`; do not merge duplicate-value elements.
+- `count([0,0,2],2)=4`; each zero doubles the count.
+- `count([0,0],0)=4`; do not stop early at `remaining=0`.
+- `count([],0)=1`, as there is one empty index subset.
+- `count([],1)=0`.
+- With `a[i]≥0`, counts are non-negative and at most `2^n`.
+- Memo map may store `BigInteger.ZERO` for zero-way states; `0` must **not** be treated as "uncomputed".
 
-### Kiểm chứng phản ví dụ path-sensitive
+### Verifying the Path-Sensitive Counterexample
 
-Viết kiểm thử cho đồ thị S,A,B,X,T ở phần 7:
+Write a test for the `S,A,B,X,T` graph in Section 7:
 
-- Đường S→A→X phải thất bại trong mô hình đường đi đơn có yêu cầu qua X.
-- Đường S→B→X→A→T phải thành công.
-- Một cache chỉ theo vertex=X có thể bỏ đường hợp lệ và phải bị kiểm thử bác bỏ.
-- Cache theo trạng thái đủ thông tin (vertex,visited,đã qua X) không được bác bỏ đường hợp lệ ấy.
+- Path `S→A→X` must fail under the simple-path-via-X rule.
+- Path `S→B→X→A→T` must succeed.
+- A cache keyed solely by `vertex=X` drops the valid path and must be caught by tests.
+- A cache keyed by full state `(vertex,visited,passedX)` must not drop that valid path.
 
-### Các ca thử ngắn
+### Short Test Cases
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 | --- | --- |
-| [3,3,5,5], target=8 | found=true, chỉ số [0,2] theo lấy trước |
-| Sáu số 2, target=7 | found=false, cache có memo hits |
-| [], target=0 | found=true, indices=[] |
-| [], target=1 | found=false |
-| [4], target=4 | found=true, indices=[0] |
-| [1,1,1], target=2 (đếm) | BigInteger 3 |
-| [0,0,2], target=2 (đếm) | BigInteger 4 |
-| [0,0], target=0 (đếm) | BigInteger 4 |
-| [2,0], target=2 trong findOneSubset | Từ chối vì giá trị không dương |
-| [-1,2], target=1 trong countSubsets | Từ chối vì giá trị âm |
-| target âm | Từ chối theo hợp đồng |
-| Cùng state nhưng dữ liệu a khác | Không tái sử dụng cache cũ |
+| `[3,3,5,5]`, target=8 | `found=true`, indices `[0,2]` in take-first order |
+| Six `2`s, target=7 | `found=false`, cache records memo hits |
+| `[]`, target=0 | `found=true`, `indices=[]` |
+| `[]`, target=1 | `found=false` |
+| `[4]`, target=4 | `found=true`, `indices=[0]` |
+| `[1,1,1]`, target=2 (count) | `BigInteger` 3 |
+| `[0,0,2]`, target=2 (count) | `BigInteger` 4 |
+| `[0,0]`, target=0 (count) | `BigInteger` 4 |
+| `[2,0]`, target=2 in `findOneSubset` | Rejected due to non-positive value |
+| `[-1,2]`, target=1 in `countSubsets` | Rejected due to negative value |
+| Negative target | Rejected per contract |
+| Same state yet different `a` data | No reuse of old cache |
 
-**Đối chứng brute force:** với n nhỏ, một bitmask đại diện một tập chỉ số. Duyệt mask từ 0 tới 2^n-1, cộng các a[i] có bit i=1 và so với target. Để kiểm tra tìm một nghiệm, chỉ cần xác minh tồn tại ít nhất một mask; để kiểm tra đếm, cộng mọi mask phù hợp. Đây là oracle độc lập với thứ tự đệ quy và cơ chế memo.
+**Brute-force cross-check:** for small `n`, a bitmask represents an index subset. Iterate masks from 0 to `2^n-1`, sum `a[i]` for set bits, and compare against target. To test find-one, check whether at least one matching mask exists; to test counting, sum all matching masks. This oracle is independent of recursion order and memoization.
 
-## 15. Các lỗi phổ biến
+## 15. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đánh dấu failed ngay khi vào state | Bỏ cây con chưa được xét hết | Chỉ lưu sau khi mọi nhánh thất bại |
-| Cache false sau khi một ứng viên sai | Bỏ những ứng viên khác có nghiệm | Duyệt đủ các lựa chọn hợp lệ |
-| Key chỉ có index, bỏ remaining | Gộp các bài toán suffix khác tổng | Dùng state đủ như (index,remaining) |
-| Key chỉ có đỉnh, bỏ visited | Sai bài đường đi đơn/path-sensitive | Gắn tập visited hoặc cấu trúc tương đương |
-| Dùng cache giữa các dữ liệu đã thay đổi | Tái dùng kết luận không còn đúng | Reset/phiên bản hóa cache |
-| Đồng nhất “đã thăm” với “thất bại” | Bỏ nghiệm khi state có cách hoàn tất | Chỉ cache dead thật sự, không phải seen |
-| Dùng visited-state pruning khi liệt kê | Mất các nghiệm có prefix khác nhau | Chỉ prune state có 0 cách; hoặc lưu số cách |
-| Tính đếm bằng boolean false/true | Không phân biệt 1 và nhiều cách | Memo BigInteger số cách |
-| Dừng đếm tại remaining=0 dù còn số 0 | Đếm thiếu các tổ hợp chứa 0 | Với đếm, xử lý tới i=n |
-| Dùng kết luận “không cải thiện best” như vô nghiệm | Sai mục tiêu tìm/đếm khác | Phân biệt infeasible với non-improving |
-| Bị timeout nhưng lưu failed | Kết luận false không được chứng minh | Phân biệt FALSE và UNKNOWN |
-| Quên undo path hoặc cờ used | Nhánh kế tiếp bị nhiễm state | Hoàn tác đủ thay đổi |
-| Lưu tham chiếu ArrayList khi gặp nghiệm | Kết quả bị sửa sau khi quay lui | Dùng List.copyOf(path) |
-| Key mutable không có equality ổn định | HashSet/HashMap tra sai | Dùng record hoặc key bất biến |
-| Không đo chi phí cache | Dùng RAM nhiều hơn nhưng không nhanh | Đo hit rate, calls, memory và runtime |
-| Cache chỉ có kết quả true mà không có lựa chọn | Khó dựng một witness | Lưu parent/decision hoặc tái dựng |
-| Dùng memo trên chu trình như DAG | Sai khi state đang xử lý | Phân biệt in-progress/completed, xử lý chu trình |
-| Tin rằng memo luôn đa thức | Bỏ qua số trạng thái có thể hàm mũ | Phân tích state space và key size |
+| Marking `failed` immediately on entering state | Skips unexamined subtrees | Save only after all branches fail |
+| Caching false after one candidate fails | Drops other candidates that work | Explore all valid choices |
+| Key has only `index`, omitting `remaining` | Merges suffix problems with different targets | Use complete state like `(index,remaining)` |
+| Key has only `vertex`, omitting `visited` | Fails on simple/path-sensitive paths | Include `visited` set or equivalent |
+| Reusing cache across changed inputs | Reuses stale conclusions | Reset or version cache |
+| Equating "visited" with "failed" | Drops solutions on solvable states | Cache only genuinely dead states, not `seen` |
+| Using visited-state pruning in enumeration | Loses solutions with distinct prefixes | Prune only 0-way states; or store way counts |
+| Counting using boolean false/true | Fails to distinguish 1 from multiple ways | Memoize `BigInteger` way counts |
+| Stopping count at `remaining=0` with zeros left | Undercounts combinations containing zeros | For counting, process down to `i=n` |
+| Treating "fails to beat best" as unsolvable | Breaks find-any or count-all goals | Distinguish infeasible from non-improving |
+| Caching `failed` on timeout | Unproven false conclusion | Separate FALSE from UNKNOWN |
+| Forgetting to undo `path` or flags | Next branch sees dirty state | Undo all mutations |
+| Storing `ArrayList` reference on success | Saved result mutates during backtracking | Use `List.copyOf(path)` |
+| Mutable keys lacking stable equality | `HashSet`/`HashMap` lookups fail | Use records or immutable keys |
+| Not measuring cache cost | Higher RAM with no speedup | Measure hit rate, calls, memory, runtime |
+| Caching `true` without storing choices | Hard to reconstruct a witness | Store parent/decision or reconstruct |
+| Using DAG memo on cyclic graphs | Wrong while state is active | Separate in-progress/completed, handle cycles |
+| Assuming memo is always polynomial | Overlooks exponential state spaces | Analyze state space and key size |
 
-**Thử nghiệm đặc biệt hữu ích:** một phiên bản code cố ý thêm state vào failed **ngay trước khi thử nhánh lấy** có thể vẫn đúng ở vài dữ liệu nhỏ nhưng sẽ sai khi gặp cùng state trong lúc chưa duyệt xong. Không coi “chạy đúng một ví dụ” là chứng minh cache đúng.
+**Particularly useful test:** a deliberately buggy version adding state to `failed` **right before trying the take branch** can still pass tiny inputs yet fail when hitting the same state while still active. Never treat "passed one example" as proof the cache is sound.
 
-## 16. Bài tập tự luyện
+## 16. Self-Practice Exercises
 
-1. Vẽ cây lấy/bỏ cho a=[2,2,2,2], target=5. Ghi rõ mọi cặp (index,remaining) xuất hiện lặp và trạng thái nào có thể lưu failed sau khi xét xong nhánh.
-2. Dùng a=[3,3,5,5], target=8, mô phỏng thứ tự **lấy trước, bỏ sau**, ghi từng lần path.add, path.remove và thời điểm cache một state thất bại; giải thích vì sao nghiệm là [0,2].
-3. Viết phiên bản DFS **không có memo**, đối chiếu found và số calls với phiên bản có failed HashSet trên các đầu vào tất cả số chẵn, target lẻ.
-4. Đổi hàm findOneSubset sang cho phép giá trị 0 nhưng chỉ cần **một** nghiệm. Có cần thay base case remaining==0 không? Vì sao điều đó khác hàm **đếm mọi bộ chỉ số**?
-5. Cho a=[1,1,1], target=2, chứng minh hai prefix khác nhau có thể đến (index=2,remaining=1). Vì sao một Set visited sẽ đếm thiếu, trong khi HashMap<State,BigInteger> vẫn đếm được 3?
-6. Chuyển từ tìm một nghiệm sang **liệt kê tất cả bộ chỉ số** với target. Hãy nêu thời điểm an toàn để prune bằng failed-only và lý do không được bỏ state thành công đã gặp trước.
-7. Vẽ đồ thị S,A,B,X,T ở phần 7, liệt kê tập visited khi tới X từ hai tiền tố. Chỉ ra khóa state còn thiếu thành phần gì nếu chỉ dùng vertex.
-8. Một bài N quân hậu có state row=4 ở hai nhánh khác nhau. Hãy thiết kế cache key đủ để phản ánh cột và đường chéo đã dùng; đánh giá số state tiềm năng và liệu cache có đáng giá không.
-9. Trong branch-and-bound tối ưu, phân biệt ba thông điệp “không có nghiệm”, “có nghiệm nhưng không tốt hơn best” và “chưa biết vì timeout”. Những thông điệp nào có thể được lưu vào cùng một Set failed?
-10. Viết kiểm thử property-based sinh mảng dương độ dài tối đa 16, target ngẫu nhiên; so found của memo DFS với brute force 2^n và kiểm tra mọi indices được trả.
-11. Mở rộng countSubsets thành đếm modulo M dương. Bảo đảm cách cộng không tràn kiểu trung gian và không xem giá trị phần dư 0 như “chưa memo”.
-12. Thử thay HashSet<State> bằng bảng boolean failed[index][remaining] cho target nhỏ. So sánh bộ nhớ thực tế, chi phí tra cứu và nguy cơ cấp phát quá lớn khi target tăng.
-13. Giả sử mảng a thay đổi giữa hai truy vấn nhưng bạn muốn tái sử dụng một bộ nhớ. Hãy nêu cách mã hóa version vào key hoặc xóa cache, và tạo kiểm thử phát hiện stale result.
-14. Với một bài đường đi có chu trình, giải thích vì sao “đang xử lý” không đồng nghĩa “đã chứng minh false”. Đề xuất ba trạng thái UNVISITED, IN_PROGRESS, FINISHED khi cần.
-15. Phân tích trường hợp toàn các giá trị khác biệt rất lớn khiến hiếm khi có cùng (index,remaining). Khi nào HashSet thất bại tiêu tốn nhiều hơn việc tính lại?
-16. Cho một bài toán chỉ yêu cầu **một** nghiệm và một bài cần **mọi** nghiệm, trình bày khác biệt về điều kiện dừng, cách cache, chi phí đầu ra và cách kiểm thử tính đầy đủ.
+1. Draw the take/skip tree for `a=[2,2,2,2]`, `target=5`. Mark every repeated `(index,remaining)` pair and which states enter `failed` after their branches finish.
+2. Using `a=[3,3,5,5]`, `target=8`, trace **take-first, skip-second**, recording every `path.add`, `path.remove`, and failed-state insertion; explain why `[0,2]` is returned.
+3. Write a **non-memoized** DFS version, comparing `found` and `calls` against the failed-`HashSet` version on all-even inputs with odd targets.
+4. Modify `findOneSubset` to allow `0` while still needing **one** solution. Must the `remaining==0` base case change? Why does this differ from **counting all index sets**?
+5. For `a=[1,1,1]`, `target=2`, show two prefixes reaching `(index=2,remaining=1)`. Why does a `visited` Set undercount, while `HashMap<State,BigInteger>` counts 3?
+6. Switch from finding one solution to **enumerating all index sets** summing to target. State when failed-only pruning is safe and why previously seen solvable states cannot be skipped.
+7. Draw the `S,A,B,X,T` graph from Section 7, listing `visited` sets upon reaching X from both prefixes. Identify what the key misses if using only `vertex`.
+8. An N-Queens search reaches `row=4` in two different branches. Design a cache key capturing occupied columns and diagonals; assess potential state count and whether caching pays off.
+9. In branch-and-bound optimization, distinguish "no solution", "solution exists but worse than best", and "unknown due to timeout". Which can share one `failed` Set?
+10. Write a property-based test generating positive arrays up to length 16 with random targets; compare `found` from memo DFS against `2^n` brute force and verify all returned indices.
+11. Extend `countSubsets` to count modulo positive M. Ensure intermediate additions never overflow and remainder 0 is never mistaken for "not yet memoized".
+12. Replace `HashSet<State>` with `boolean failed[index][remaining]` for small targets. Compare actual memory, lookup cost, and allocation risk as target grows.
+13. Suppose `a` changes between queries yet you want to reuse one cache store. Show how to encode a version into keys or clear cache, and write a test catching stale results.
+14. For a cyclic path problem, explain why "currently exploring" does not mean "proven false". Propose three states `UNVISITED`, `IN_PROGRESS`, `FINISHED` where appropriate.
+15. Analyze an input of huge distinct values where `(index,remaining)` rarely repeats. When does a failed `HashSet` cost more than recomputing?
+16. Given a problem needing **one** solution and one needing **all** solutions, contrast stopping conditions, caching, output costs, and completeness testing.
 
-**Kết luận:** ghi nhớ trạng thái thất bại chỉ đúng khi **(1) state mô tả đủ mọi ảnh hưởng lên các bước tiếp theo, (2) toàn bộ lựa chọn từ state đã được giải để chứng minh không có nghiệm, và (3) dữ liệu cùng mục tiêu không thay đổi trong vòng đời cache**. Trong backtracking, cách này có thể tránh thử lại nhiều cây con, nhưng không nên biến nó thành một tập “visited” dùng cho mọi mục đích. Với bài cần đếm, liệt kê, đường đi phụ thuộc visited hoặc tối ưu có cận động, phải thiết kế trạng thái và loại thông tin memo phù hợp, nếu không chương trình có thể chạy nhanh hơn chỉ vì đã **bỏ sót lời giải**.
+**Conclusion:** failed-state memoization is sound only when **(1) state captures everything affecting future steps, (2) all choices from the state were solved to prove unsolvability, and (3) data and goal remain unchanged over cache lifetime**. In backtracking, it prevents re-searching dead subtrees, yet should never be turned into a catch-all "visited" set. For counting, enumerating, `visited`-dependent paths, or dynamic-bound optimization, design state and memo payloads accordingly — otherwise a program may run faster only because it **dropped valid solutions**.

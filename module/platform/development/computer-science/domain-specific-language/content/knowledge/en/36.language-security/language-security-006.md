@@ -1,27 +1,27 @@
-# Phòng chống injection runtime trong DSL
+# Preventing Runtime Injection in a DSL
 
-Ngôn ngữ đặc tả miền (Domain-Specific Language, DSL) thường cho phép người dùng mô tả truy vấn, quy tắc, biểu thức, workflow hoặc mẫu đầu ra. Khi chương trình DSL được thực thi, runtime có thể đọc dữ liệu từ request, database, message queue, file, plugin hoặc dịch vụ bên ngoài rồi chuyển dữ liệu đó đến interpreter và các API của hệ thống. Nếu runtime nhầm lẫn dữ liệu với cú pháp hoặc lệnh có thể thực thi, kẻ tấn công có thể đưa nội dung vào để thay đổi ý nghĩa của chương trình. Đây là nhóm lỗ hổng **injection**.
+A Domain-Specific Language (DSL) often allows users to describe queries, rules, expressions, workflows, or output templates. When a DSL program executes, the runtime may read data from requests, databases, message queues, files, plugins, or external services and pass that data to the interpreter and system APIs. If the runtime confuses data with syntax or executable commands, an attacker can inject content to alter the meaning of the program. This is the **injection** vulnerability class.
 
-**Phòng chống injection runtime** là thiết kế và triển khai các ranh giới an toàn để dữ liệu không đáng tin cậy không thể trở thành cú pháp, truy vấn, lệnh hệ điều hành, template directive hoặc lời gọi chức năng ngoài ý muốn. Với DSL, biện pháp quan trọng nhất là giữ riêng phần cấu trúc đã được parse và kiểm tra kiểu với dữ liệu runtime, sau đó thực thi qua API có tham số và quyền hạn rõ ràng.
+**Preventing runtime injection** means designing and implementing safe boundaries so untrusted data can never become unintended syntax, queries, OS commands, template directives, or function calls. For a DSL, the most important control is keeping the parsed and type-checked structure separate from runtime data, and executing via parameterized APIs with explicit permissions.
 
-Injection không chỉ xảy ra khi một ứng dụng nối chuỗi SQL. Một DSL có thể tạo query, gọi expression engine, dựng template, gọi plugin, khởi chạy process hoặc truy cập nguồn dữ liệu. Mỗi đích thực thi có cú pháp và quy tắc escape riêng. Vì vậy, một hàm escape dùng chung không thể bảo vệ mọi sink. Cần xác định dữ liệu đến từ đâu, đi qua những bước nào và cuối cùng được sử dụng trong ngữ cảnh nào.
+Injection does not occur only when an application concatenates SQL strings. A DSL can generate queries, invoke an expression engine, render templates, call plugins, launch processes, or access data sources. Each execution target has its own syntax and escaping rules. Therefore, a single generic escape function cannot protect every sink. You must trace where data originates, which steps it passes through, and the exact context in which it is finally used.
 
-## 1. Injection runtime là gì?
+## 1. What Is Runtime Injection?
 
-### 1.1. Khái niệm
+### 1.1. Concept
 
-Injection xảy ra khi dữ liệu do người dùng hoặc nguồn không tin cậy kiểm soát được diễn giải như một phần của ngôn ngữ điều khiển tại nơi thực thi. Kết quả có thể là thay đổi câu truy vấn, thêm điều kiện, gọi hàm ngoài ý muốn, đọc dữ liệu khác, thực thi lệnh hoặc truy cập tài nguyên không được phép.
+Injection occurs when data controlled by a user or untrusted source is interpreted as part of a control language at an execution point. The result can be an altered query, added conditions, unintended function calls, reading other data, executing commands, or accessing unauthorized resources.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
 String query = "SELECT * FROM Customer WHERE name = '" + inputName + "'";
 database.execute(query);
 ~~~
 
-Nếu inputName chứa ký tự đóng chuỗi và phần cú pháp tiếp theo, nội dung dữ liệu có thể thay đổi cấu trúc câu SQL. Vấn đề cốt lõi là ứng dụng đã ghép dữ liệu vào một chuỗi mà database sẽ phân tích lại như chương trình.
+If `inputName` contains a closing quote and subsequent syntax, data content can alter the SQL statement's structure. The root issue is that the application concatenated data into a string that the database re-parses as a program.
 
-Cách an toàn hơn là giữ query structure cố định và truyền giá trị qua parameter:
+A safer approach keeps the query structure fixed and passes values as parameters:
 
 ~~~java
 database.query(
@@ -30,80 +30,80 @@ database.query(
 );
 ~~~
 
-Database nhận câu lệnh và giá trị theo hai kênh riêng. Giá trị không được xem là SQL syntax.
+The database receives the statement and values through two separate channels. Values are never treated as SQL syntax.
 
-### 1.2. Runtime injection trong DSL
+### 1.2. Runtime Injection in a DSL
 
-Trong DSL, ranh giới dữ liệu và cú pháp có thể nằm ở nhiều nơi:
+In a DSL, the boundary between data and syntax can appear in many places:
 
-- DSL source được nạp từ file hoặc editor.
-- Biểu thức được tạo động từ request.
-- Giá trị được chèn vào query hoặc filter.
-- Rule gọi function provider hoặc plugin.
-- Template tạo SQL, HTML, shell command hoặc file.
-- Runtime đánh giá expression được lưu trong database.
-- Plugin chuyển dữ liệu thành lời gọi hệ thống.
-- API nhận payload rồi đưa trường dữ liệu vào interpreter.
+- DSL source loaded from files or editors.
+- Expressions dynamically built from requests.
+- Values inserted into queries or filters.
+- Rules invoking function providers or plugins.
+- Templates generating SQL, HTML, shell commands, or files.
+- Runtime evaluating expressions stored in a database.
+- Plugins turning data into system calls.
+- APIs accepting payloads and passing fields into an interpreter.
 
-Một DSL có thể an toàn ở compile time nhưng vẫn bị injection lúc chạy nếu runtime xây lại câu lệnh từ dữ liệu chưa được xử lý đúng.
+A DSL can be safe at compile time yet still suffer from injection at runtime if the runtime reconstructs statements from improperly handled data.
 
-### 1.3. Code và data
+### 1.3. Code vs. Data
 
-Nguyên tắc nền tảng là phân biệt:
+The foundational principle is distinguishing:
 
-- **Code:** cấu trúc đã được định nghĩa, parse, kiểm tra và cho phép thực thi.
-- **Data:** giá trị được đưa vào chương trình, không có quyền thay đổi cấu trúc chương trình.
+- **Code:** structure that has been defined, parsed, validated, and authorized for execution.
+- **Data:** values passed into the program, without authority to alter program structure.
 
-Ví dụ, biểu thức DSL sau là code:
+For example, the following DSL expression is code:
 
 ~~~text
 customer.age >= 18 and customer.status == ACTIVE
 ~~~
 
-Giá trị 21 là data. Nếu runtime nhận chuỗi người dùng nhập là biểu thức rồi parse và thực thi trực tiếp, data đã bị nâng thành code. Việc này chỉ an toàn khi sản phẩm chủ đích cung cấp tính năng authoring code, có xác thực, kiểm tra và sandbox thích hợp.
+The value `21` is data. If the runtime takes a user-entered string as an expression and directly parses and executes it, data has been elevated into code. This is only safe when the product intentionally provides a code-authoring feature with appropriate authentication, validation, and sandboxing.
 
-### 1.4. Compile-time và runtime
+### 1.4. Compile Time vs. Runtime
 
-Compile-time injection có thể xảy ra khi build pipeline xử lý source DSL không đáng tin hoặc plugin compile-time. Runtime injection xảy ra khi ứng dụng thực thi rule, query hoặc template với dữ liệu động.
+Compile-time injection can occur when the build pipeline processes untrusted DSL source or compile-time plugins. Runtime injection occurs when the application executes rules, queries, or templates with dynamic data.
 
-Hai giai đoạn liên quan nhưng có ranh giới kiểm soát khác nhau. Kiểm tra source lúc build không thay thế parameter binding và authorization ở runtime, vì dữ liệu đầu vào có thể thay đổi sau khi compile.
+The two phases are related but have different control boundaries. Checking source at build time does not replace parameter binding and authorization at runtime, because input data can change after compilation.
 
-### 1.5. Tác động
+### 1.5. Impact
 
-Injection có thể dẫn đến:
+Injection can lead to:
 
-- Đọc hoặc sửa dữ liệu ngoài phạm vi.
-- Bỏ qua điều kiện nghiệp vụ.
-- Thực hiện hành động trái phép.
-- Truy cập file hoặc network nội bộ.
-- Thực thi mã hoặc lệnh hệ điều hành.
-- Lộ dữ liệu nhạy cảm.
-- Tạo workload tiêu tốn tài nguyên.
-- Làm sai quyết định và audit trail.
+- Reading or modifying out-of-scope data.
+- Bypassing business conditions.
+- Performing unauthorized actions.
+- Accessing local files or internal networks.
+- Executing arbitrary code or OS commands.
+- Exposing sensitive data.
+- Generating resource-exhausting workloads.
+- Corrupting decisions and audit trails.
 
-Mức độ ảnh hưởng phụ thuộc quyền của runtime, phạm vi dữ liệu và những chức năng mà DSL được phép gọi.
+Severity depends on the runtime's privileges, data scope, and which capabilities the DSL is allowed to invoke.
 
-## 2. Mô hình đe dọa và ranh giới tin cậy
+## 2. Threat Model and Trust Boundaries
 
-### 2.1. Xác định nguồn dữ liệu
+### 2.1. Identifying Data Sources
 
-Mọi giá trị đi vào runtime cần có nguồn gốc rõ. Nguồn thường gặp:
+Every value entering the runtime must have a clear origin. Common sources:
 
-- HTTP request hoặc API payload.
-- Query parameter và header.
-- Message queue hoặc event.
-- File import.
-- Database record do người dùng có thể sửa.
-- Nội dung DSL do tenant hoặc khách hàng tạo.
-- Plugin và extension bên thứ ba.
-- Kết quả từ dịch vụ ngoài.
-- Environment variable hoặc cấu hình triển khai.
+- HTTP requests or API payloads.
+- Query parameters and headers.
+- Message queues or events.
+- File imports.
+- Database records editable by users.
+- DSL content authored by tenants or customers.
+- Third-party plugins and extensions.
+- Responses from external services.
+- Environment variables or deployment configurations.
 
-Dữ liệu nội bộ không mặc nhiên đáng tin. Một database field có thể chứa nội dung do người dùng gửi từ nhiều ngày trước; khi được đọc lại và dùng để tạo query, nó vẫn là dữ liệu không tin cậy.
+Internal data is not implicitly trustworthy. A database field might store content submitted by a user days earlier; when read back and used to build a query, it remains untrusted data.
 
-### 2.2. Trust boundary
+### 2.2. Trust Boundaries
 
-Trust boundary là điểm dữ liệu đi từ vùng có mức tin cậy này sang vùng có mức tin cậy khác. Ví dụ:
+A trust boundary is where data moves from one trust zone to another. For example:
 
 ~~~text
 HTTP Client
@@ -126,28 +126,28 @@ DSL Runtime
     +----> External Service
 ~~~
 
-Mỗi mũi tên cần xác định dữ liệu nào được truyền, kiểu nào được chấp nhận và quyền nào được sử dụng.
+Each arrow must define which data is passed, which types are accepted, and which permissions are used.
 
-### 2.3. Xác định sink
+### 2.3. Identifying Sinks
 
-Sink là điểm cuối nơi dữ liệu có thể ảnh hưởng đến hành vi thực thi. Ví dụ:
+A sink is an endpoint where data can influence execution behavior. Examples:
 
-- SQL executor.
-- NoSQL query builder.
-- Shell hoặc process API.
-- Expression evaluator.
-- Template renderer.
-- XPath hoặc LDAP query engine.
-- File system API.
-- URL fetcher hoặc HTTP client.
-- Plugin method.
-- Deserializer có thể tạo object hoặc kích hoạt callback.
+- SQL executors.
+- NoSQL query builders.
+- Shell or process APIs.
+- Expression evaluators.
+- Template renderers.
+- XPath or LDAP query engines.
+- Filesystem APIs.
+- URL fetchers or HTTP clients.
+- Plugin methods.
+- Deserializers capable of instantiating objects or triggering callbacks.
 
-Kiểm soát đầu vào mà không xác định sink có thể bỏ sót đường đi nguy hiểm.
+Validating inputs without identifying sinks can leave dangerous paths uncovered.
 
-### 2.4. Data flow
+### 2.4. Data Flow
 
-Một đường đi điển hình:
+A typical path:
 
 ~~~text
 Untrusted Input
@@ -165,70 +165,70 @@ Transform / Map
 Execution Sink
 ~~~
 
-Tại từng bước, cần giữ thông tin về nguồn và mức tin cậy. Một chuỗi đã được trim hoặc kiểm tra độ dài vẫn không tự động an toàn để chèn vào SQL hoặc shell.
+At each step, retain source and trust-level metadata. A string that has been trimmed or length-checked is not automatically safe to insert into SQL or a shell.
 
-### 2.5. Threat modeling
+### 2.5. Threat Modeling
 
-Với mỗi chức năng DSL, hãy hỏi:
+For each DSL feature, ask:
 
-1. Ai có thể cung cấp source hoặc input?
-2. Họ kiểm soát trường nào?
-3. Dữ liệu đi đến sink nào?
-4. Runtime thực thi với quyền gì?
-5. Có thể truy cập tenant hoặc tài nguyên nào?
-6. Có cách nào biến giá trị thành syntax?
-7. Nếu plugin hoặc service bị xâm phạm thì ảnh hưởng ra sao?
-8. Hành vi bất thường được phát hiện và audit như thế nào?
+1. Who can supply source or input?
+2. Which fields do they control?
+3. Which sinks does the data reach?
+4. Under what privileges does the runtime execute?
+5. Which tenants or resources can be accessed?
+6. Is there any way to turn values into syntax?
+7. If a plugin or service is compromised, what is the impact?
+8. How is anomalous behavior detected and audited?
 
-## 3. Các dạng injection thường gặp
+## 3. Common Types of Injection
 
-### 3.1. SQL injection
+### 3.1. SQL Injection
 
-Xảy ra khi dữ liệu được ghép trực tiếp vào SQL text. Kẻ tấn công có thể thay đổi điều kiện lọc, thêm biểu thức hoặc tác động đến câu lệnh.
+Occurs when data is concatenated directly into SQL text. Attackers can alter filter predicates, inject expressions, or manipulate statements.
 
-### 3.2. NoSQL injection
+### 3.2. NoSQL Injection
 
-Xảy ra khi dữ liệu đầu vào được ánh xạ trực tiếp thành operator hoặc cấu trúc query của document database. Ví dụ, một trường mong đợi string lại nhận object chứa operator đặc biệt.
+Occurs when input data is mapped directly into operators or query structures of a document database. For example, a field expecting a string receives an object containing special operators.
 
-### 3.3. Expression language injection
+### 3.3. Expression Language Injection
 
-Runtime nhận chuỗi từ người dùng rồi đưa vào expression evaluator. Nếu evaluator hỗ trợ truy cập object, gọi method hoặc reflection, người dùng có thể tạo biểu thức vượt khỏi phạm vi dự kiến.
+The runtime receives a string from a user and passes it to an expression evaluator. If the evaluator supports object access, method invocation, or reflection, users can craft expressions beyond the intended scope.
 
-### 3.4. Template injection
+### 3.4. Template Injection
 
-Dữ liệu không tin cậy được diễn giải như directive của template engine. Server-side template injection có thể cho phép truy cập object, gọi method hoặc thực thi mã tùy engine và cấu hình.
+Untrusted data is interpreted as template engine directives. Server-side template injection can allow object access, method invocation, or code execution depending on the engine and configuration.
 
-### 3.5. OS command injection
+### 3.5. OS Command Injection
 
-Dữ liệu được ghép vào command line hoặc shell script. Ký tự đặc biệt có thể làm thay đổi lệnh, thêm pipeline hoặc thực thi chương trình khác.
+Data is concatenated into a command line or shell script. Special characters can alter the command, add pipelines, or execute other programs.
 
-### 3.6. XPath và LDAP injection
+### 3.6. XPath and LDAP Injection
 
-Dữ liệu được nối vào XPath hoặc LDAP filter có thể thay đổi điều kiện tìm kiếm hoặc phạm vi kết quả.
+Data concatenated into XPath or LDAP filters can alter search predicates or result scope.
 
-### 3.7. HTML và JavaScript injection
+### 3.7. HTML and JavaScript Injection
 
-Nếu dữ liệu được đưa vào HTML, attribute, URL hoặc JavaScript context mà không encode đúng ngữ cảnh, trình duyệt có thể diễn giải dữ liệu thành markup hoặc script.
+If data enters HTML, attribute, URL, or JavaScript contexts without context-appropriate encoding, browsers can interpret the data as markup or script.
 
-### 3.8. Path và file name injection
+### 3.8. Path and Filename Injection
 
-Dữ liệu dùng làm đường dẫn có thể chứa thành phần điều hướng thư mục, separator hoặc tên thiết bị đặc biệt. Kết quả có thể là đọc, ghi hoặc ghi đè file ngoài vùng cho phép.
+Data used as a path can contain directory traversal segments, separators, or special device names. The outcome can be reading, writing, or overwriting files outside allowed regions.
 
-### 3.9. URL và header injection
+### 3.9. URL and Header Injection
 
-Dữ liệu được ghép vào URL hoặc HTTP header có thể làm thay đổi host, path, header boundary hoặc đích kết nối. Điều này cần được xử lý bằng URL builder và API header an toàn.
+Data concatenated into URLs or HTTP headers can alter host, path, header boundaries, or connection targets. This must be handled with URL builders and safe header APIs.
 
-### 3.10. Deserialization và object injection
+### 3.10. Deserialization and Object Injection
 
-Payload được deserialize thành kiểu tùy ý hoặc object có hành vi khởi tạo đặc biệt có thể kích hoạt logic không mong muốn. Chỉ deserialize kiểu đã cho phép và ưu tiên format dữ liệu đơn giản.
+Payloads deserialized into arbitrary types or objects with special constructor behaviors can trigger unwanted logic. Deserialize only allowlisted types and prefer simple data formats.
 
-## 4. Thiết kế DSL để giữ code tách khỏi data
+## 4. Designing a DSL to Keep Code Separate from Data
 
-### 4.1. Parse thành AST
+### 4.1. Parse into an AST
 
-DSL source nên được parse thành Abstract Syntax Tree (AST), thay vì được giữ như chuỗi rồi nối thêm dữ liệu vào cuối. AST biểu diễn cấu trúc chương trình bằng node có kiểu.
+DSL source should be parsed into an Abstract Syntax Tree (AST) rather than kept as a string with data appended to it. An AST represents program structure using typed nodes.
 
-Ví dụ:
+Example:
 
 ~~~text
 Filter(
@@ -238,17 +238,17 @@ Filter(
 )
 ~~~
 
-Giá trị minimumAge được lưu như parameter node. Nó không được parse lại thành toán tử hoặc biểu thức.
+The value `minimumAge` is stored as a parameter node. It is never re-parsed into operators or expressions.
 
 ### 4.2. Typed AST
 
-Typed AST gắn kiểu cho node và kiểm tra các phép toán hợp lệ trước khi thực thi. Ví dụ so sánh Integer với Date có thể bị từ chối, còn một parameter có kiểu Integer được bind vào vị trí mong đợi.
+A typed AST attaches types to nodes and verifies valid operations before execution. For instance, comparing an `Integer` to a `Date` can be rejected, whereas a `Parameter` typed as `Integer` is bound into the expected slot.
 
-Typed AST giúp giảm khả năng một chuỗi đầu vào thay đổi cấu trúc query, nhưng không tự bảo vệ mọi sink. Backend vẫn phải sinh câu lệnh an toàn.
+A typed AST reduces the chance of an input string altering query structure, yet does not protect every sink by itself. The backend must still emit safe statements.
 
-### 4.3. Không parse dữ liệu thành DSL source
+### 4.3. Do Not Parse Data as DSL Source
 
-Không làm theo kiểu:
+Avoid patterns like:
 
 ~~~java
 String expression = "customer.name == '" + input + "'";
@@ -256,7 +256,7 @@ DslProgram program = parser.parse(expression);
 runtime.evaluate(program);
 ~~~
 
-Đây là cách biến dữ liệu thành source. Thay vào đó, parse chương trình cố định một lần và truyền input qua context:
+This turns data into source. Instead, parse the fixed program once and pass input via context:
 
 ~~~java
 DslProgram program = parser.parse(
@@ -270,35 +270,35 @@ EvaluationContext context = EvaluationContext.builder()
 runtime.evaluate(program, context);
 ~~~
 
-### 4.4. Parameter node
+### 4.4. Parameter Nodes
 
-Parameter nên là node riêng với:
-- Tên hoặc ID ổn định.
-- Kiểu tĩnh hoặc schema.
-- Giá trị runtime.
+Parameters should be distinct nodes carrying:
+- Stable name or ID.
+- Static type or schema.
+- Runtime value.
 - Nullability.
-- Quyền truy cập.
-- Quy tắc chuyển đổi.
+- Access permissions.
+- Conversion rules.
 
-Không thay parameter bằng chuỗi đã format.
+Never substitute parameters with formatted strings.
 
-### 4.5. Allowlist cho cấu trúc
+### 4.5. Structural Allowlists
 
-Nếu người dùng được chọn field, operator hoặc function, chỉ cho phép các lựa chọn đã đăng ký. Ví dụ sort field có thể là name, createdAt hoặc total; không nhận tên cột SQL tùy ý từ client.
+If users can select fields, operators, or functions, allow only registered choices. For instance, sort fields might be `name`, `createdAt`, or `total`; never accept arbitrary SQL column names from clients.
 
-### 4.6. AST immutable
+### 4.6. Immutable ASTs
 
-Sau khi validate và compile, AST hoặc executable plan nên immutable nếu thiết kế cho phép. Điều này tránh một plugin hoặc request khác sửa cấu trúc đang được dùng chung.
+After validation and compilation, the AST or executable plan should be immutable if the design permits. This prevents another plugin or request from mutating a shared structure.
 
-### 4.7. Không dùng eval tùy tiện
+### 4.7. Avoid Arbitrary `eval`
 
-Không cung cấp hàm eval(string) có quyền truy cập toàn bộ host runtime cho mọi DSL user. Nếu cần biểu thức do người dùng tạo, hãy dùng grammar giới hạn, typed AST, function registry allowlist và sandbox riêng.
+Do not expose an `eval(string)` function with full host runtime access to every DSL user. If user-authored expressions are required, use a restricted grammar, typed AST, allowlisted function registry, and dedicated sandbox.
 
-## 5. SQL injection và query DSL
+## 5. SQL Injection and Query DSLs
 
-### 5.1. Parameterized query
+### 5.1. Parameterized Queries
 
-Biện pháp chính chống SQL injection là prepared statement hoặc parameter binding. SQL structure được cố định; giá trị truyền qua parameter:
+The primary defense against SQL injection is prepared statements or parameter binding. SQL structure is fixed; values pass through parameters:
 
 ~~~java
 String sql =
@@ -309,11 +309,11 @@ statement.setString(1, status);
 statement.setInt(2, minimumAge);
 ~~~
 
-Database hiểu status và minimumAge là dữ liệu, không phải SQL syntax.
+The database treats `status` and `minimumAge` as data, not SQL syntax.
 
-### 5.2. Query builder an toàn
+### 5.2. Safe Query Builders
 
-Query DSL nên tạo query object hoặc AST, sau đó backend sinh SQL cùng danh sách parameter. Ví dụ:
+A query DSL should build a query object or AST, after which the backend emits SQL plus a parameter list. Example:
 
 ~~~text
 query Customer {
@@ -323,7 +323,7 @@ query Customer {
 }
 ~~~
 
-Compiler có thể sinh SQL:
+The compiler can emit SQL:
 
 ~~~sql
 SELECT id, name
@@ -332,11 +332,11 @@ WHERE status = ?
   AND age >= ?
 ~~~
 
-Giá trị input được bind riêng khi thực thi.
+Input values are bound separately at execution time.
 
-### 5.3. Identifier không thể bind như value
+### 5.3. Identifiers Cannot Be Bound Like Values
 
-Parameter binding thường áp dụng cho giá trị, không áp dụng trực tiếp cho tên bảng, tên cột hoặc keyword. Nếu cần sort động, hãy ánh xạ lựa chọn từ allowlist:
+Parameter binding applies to values, not directly to table names, column names, or keywords. If dynamic sorting is needed, map selections from an allowlist:
 
 ~~~java
 Map<String, String> allowedSortColumns = Map.of(
@@ -351,37 +351,37 @@ if (column == null) {
 }
 ~~~
 
-Sau đó dùng query builder có hỗ trợ identifier quoting. Không nối trực tiếp request.sortField() vào SQL.
+Then use a query builder that supports identifier quoting. Never concatenate `request.sortField()` directly into SQL.
 
-### 5.4. Operator động
+### 5.4. Dynamic Operators
 
-Operator như =, <, >, IN hoặc LIKE cần được chọn từ enum nội bộ. Không nhận chuỗi operator bất kỳ rồi chèn vào query text.
+Operators like `=`, `<`, `>`, `IN`, or `LIKE` must be chosen from an internal enum. Never accept an arbitrary operator string and insert it into query text.
 
-### 5.5. LIKE pattern
+### 5.5. `LIKE` Patterns
 
-Parameter binding ngăn SQL syntax injection nhưng không loại bỏ semantics wildcard của LIKE. Nếu người dùng muốn tìm chuỗi literal, cần escape ký tự wildcard theo quy tắc database và chỉ rõ ESCAPE character.
+Parameter binding stops SQL syntax injection but does not remove `LIKE` wildcard semantics. If a user wants to search for a literal string, escape wildcard characters according to database rules and specify an `ESCAPE` character.
 
-### 5.6. IN list
+### 5.6. `IN` Lists
 
-Với danh sách giá trị, dùng API tạo đúng số placeholder hoặc cơ chế array parameter của database. Không ghép chuỗi các phần tử vào SQL. Giới hạn số lượng item để tránh query quá lớn.
+For lists of values, use APIs that generate the exact number of placeholders or the database's array parameter mechanism. Never concatenate list elements into SQL strings. Limit item counts to avoid oversized queries.
 
-### 5.7. Stored procedure
+### 5.7. Stored Procedures
 
-Stored procedure cũng cần parameter binding. Việc gọi procedure bằng chuỗi động hoặc để procedure tự ghép SQL vẫn có thể bị injection.
+Stored procedures also require parameter binding. Invoking procedures via dynamic strings or letting a procedure concatenate SQL internally remains vulnerable to injection.
 
-### 5.8. Multi-tenant query
+### 5.8. Multi-Tenant Queries
 
-Tenant ID phải được lấy từ identity context đã xác thực hoặc policy phía server. Không chỉ tin tenantId do client gửi trong payload. Query nên luôn áp dụng tenant scope ở lớp truy cập dữ liệu.
+Tenant ID must come from the authenticated identity context or server-side policy. Never trust `tenantId` sent by a client in the payload alone. Queries should always enforce tenant scope at the data access layer.
 
-## 6. NoSQL và document query injection
+## 6. NoSQL and Document Query Injection
 
-### 6.1. Rủi ro cấu trúc query
+### 6.1. Query Structure Risks
 
-Một document query có thể chứa operator như $eq, $ne, $gt hoặc $where. Nếu ứng dụng nhận nguyên object từ client và đưa trực tiếp vào query engine, client có thể tự cung cấp operator.
+A document query may contain operators such as `$eq`, `$ne`, `$gt`, or `$where`. If the application accepts a raw object from the client and passes it directly into the query engine, the client can supply operators itself.
 
-### 6.2. Bind giá trị và dựng cấu trúc có kiểm soát
+### 6.2. Bind Values and Construct Structures Under Control
 
-Không dùng payload làm query document hoàn chỉnh nếu client chỉ được phép cung cấp giá trị tìm kiếm. Hãy dựng query object ở server:
+Do not use the payload as a complete query document when the client is only allowed to provide search values. Construct the query object on the server:
 
 ~~~javascript
 const filter = {
@@ -391,122 +391,122 @@ const filter = {
 collection.find(filter);
 ~~~
 
-Ở đây cấu trúc operator do ứng dụng tạo, còn giá trị được validate và bind vào vị trí tương ứng.
+Here the operator structure is built by the application, while values are validated and bound into their respective positions.
 
-### 6.3. Strict schema
+### 6.3. Strict Schemas
 
-Nếu trường status yêu cầu string, từ chối object hoặc array. Không tự động chuyển mọi kiểu payload thành object query.
+If the `status` field requires a string, reject objects or arrays. Never implicitly coerce arbitrary payload types into query objects.
 
-### 6.4. Cấm operator không cần thiết
+### 6.4. Disable Unnecessary Operators
 
-Tắt các operator cho phép thực thi expression hoặc JavaScript nếu ứng dụng không cần chúng. Dùng allowlist cho operator được hỗ trợ.
+Disable operators that allow expression or JavaScript execution if the application does not need them. Use an allowlist for supported operators.
 
-### 6.5. Projection và update
+### 6.5. Projections and Updates
 
-Update payload cần chỉ rõ field được phép sửa. Không áp dụng trực tiếp object client gửi vào update document vì có thể cho phép thay đổi field nhạy cảm hoặc dùng operator không mong muốn.
+Update payloads must explicitly specify modifiable fields. Never apply a client-sent object directly as an update document, as this can modify sensitive fields or inject unwanted operators.
 
-## 7. Expression injection trong interpreter DSL
+## 7. Expression Injection in DSL Interpreters
 
-### 7.1. Rủi ro từ expression động
+### 7.1. Risks from Dynamic Expressions
 
-Một hệ thống rule có thể lưu biểu thức trong database rồi đánh giá lúc runtime. Nếu người dùng có thể sửa chuỗi biểu thức và runtime cấp quyền gọi mọi method, expression có thể vượt khỏi mục tiêu nghiệp vụ.
+A rule system may store expressions in a database and evaluate them at runtime. If a user can edit an expression string and the runtime allows calling any method, the expression can escape business boundaries.
 
-### 7.2. Grammar giới hạn
+### 7.2. Restricted Grammar
 
-Chỉ hỗ trợ các node cần thiết:
-- Literal.
-- Field reference.
+Support only necessary nodes:
+- Literals.
+- Field references.
 - Arithmetic.
-- Comparison.
+- Comparisons.
 - Boolean operators.
-- Conditional expression.
-- Function call từ registry.
-- Collection operation đã định nghĩa.
+- Conditional expressions.
+- Function calls from a registry.
+- Defined collection operations.
 
-Không thêm reflection, arbitrary class loading hoặc truy cập filesystem nếu use case không yêu cầu.
+Do not add reflection, arbitrary class loading, or filesystem access unless required by the use case.
 
-### 7.3. Function registry
+### 7.3. Function Registry
 
-Function DSL cần được đăng ký tường minh:
-- Tên function.
-- Chữ ký và kiểu.
-- Capability cần thiết.
-- Có side effect hay không.
-- Timeout và cancellation.
-- Quy tắc lỗi.
-- Tenant scope nếu liên quan.
+DSL functions must be explicitly registered:
+- Function name.
+- Signature and types.
+- Required capabilities.
+- Whether it has side effects.
+- Timeout and cancellation.
+- Error rules.
+- Tenant scope if relevant.
 
-Runtime chỉ resolve function trong registry đã cho phép.
+The runtime resolves only functions in the allowlisted registry.
 
-### 7.4. Cấm method invocation tùy ý
+### 7.4. Forbid Arbitrary Method Invocation
 
-Không cho phép expression gọi mọi method trên object host. Một đối tượng được đưa vào context không nên tự động phơi toàn bộ public method của nó cho DSL.
+Do not let expressions call arbitrary methods on host objects. An object placed into context should not automatically expose all of its public methods to the DSL.
 
-Thay vào đó, expose immutable data view hoặc facade có method giới hạn.
+Instead, expose immutable data views or facades with restricted methods.
 
-### 7.5. Reflection và class loading
+### 7.5. Reflection and Class Loading
 
-Reflection, dynamic class loading và native interop có thể mở rộng quyền của expression rất lớn. Nếu cần, chỉ cung cấp trong môi trường authoring hoặc plugin tin cậy, có policy và isolation rõ ràng.
+Reflection, dynamic class loading, and native interop can dramatically expand expression privileges. If needed, provide them only in trusted authoring or plugin environments with explicit policies and isolation.
 
-### 7.6. Compile expression một lần
+### 7.6. Compile Expressions Once
 
-Nếu expression là cấu hình được kiểm duyệt, parse và compile trước rồi cache executable plan theo version. Runtime chỉ bind data. Khi source thay đổi, tạo revision mới và validate trước khi activate.
+If expressions are vetted configurations, parse and compile them upfront and cache the executable plan by version. The runtime only binds data. When source changes, create a new revision and validate before activating.
 
-### 7.7. Không cache theo chuỗi chưa chuẩn hóa
+### 7.7. Do Not Cache by Unnormalized Strings
 
-Cache key cần bao gồm expression revision, schema version, compiler version và capability context phù hợp. Không để một executable plan có quyền cao được dùng nhầm trong tenant khác.
+Cache keys must include expression revision, schema version, compiler version, and appropriate capability context. Never allow a high-privilege executable plan to be mistakenly reused in another tenant.
 
-## 8. Template injection và output encoding
+## 8. Template Injection and Output Encoding
 
-### 8.1. Phân biệt template code và dữ liệu
+### 8.1. Separate Template Code and Data
 
-Template có thể chứa directive, expression và include. Dữ liệu người dùng phải được truyền dưới dạng biến, không nối trực tiếp vào template source.
+Templates can contain directives, expressions, and includes. User data must be passed as variables, never concatenated directly into template source.
 
 ~~~text
 Hello, {{ customerName }}
 ~~~
 
-Renderer cần coi customerName là giá trị, không phải template syntax.
+The renderer must treat `customerName` as a value, never as template syntax.
 
-### 8.2. Server-side template injection
+### 8.2. Server-Side Template Injection
 
-Nếu một trường do người dùng kiểm soát được dùng làm template source, người dùng có thể chèn directive hoặc expression. Chỉ cho phép template authoring ở nhóm có quyền và compile template theo sandbox policy.
+If a user-controlled field is used as template source, the user can inject directives or expressions. Restrict template authoring to authorized groups and compile templates under sandbox policies.
 
-### 8.3. Contextual output encoding
+### 8.3. Contextual Output Encoding
 
-Cách encode phụ thuộc vị trí đầu ra:
+How you encode depends on the output context:
 
 - HTML text context: HTML encode.
 - HTML attribute: attribute encode.
-- JavaScript string: JavaScript string encode hoặc tránh chèn vào script.
-- URL component: URL encode theo component.
-- CSS: dùng API/allowlist chuyên dụng.
-- SQL: parameter binding, không dùng HTML escaping.
-- Shell: tránh shell; nếu buộc phải dùng, xử lý theo API và platform cụ thể.
+- JavaScript string: JavaScript string encode or avoid injecting into scripts.
+- URL component: component-level URL encode.
+- CSS: use dedicated APIs/allowlists.
+- SQL: parameter binding, not HTML escaping.
+- Shell: avoid shells; if unavoidable, handle using platform-specific APIs.
 
-Một hàm escape chung không thể bảo vệ mọi context.
+One generic escaping function cannot protect every context.
 
-### 8.4. Auto-escaping
+### 8.4. Auto-Escaping
 
-Template engine có auto-escaping giúp giảm lỗi, nhưng phải hiểu chế độ và cách tắt. Không đánh dấu dữ liệu là safe HTML trừ khi đã được tạo bởi sanitizer đáng tin cậy cho đúng context.
+Template engines with auto-escaping reduce mistakes, but you must understand their modes and how disabling them works. Never mark data as safe HTML unless produced by a trusted sanitizer for that exact context.
 
-### 8.5. Include và template path
+### 8.5. Includes and Template Paths
 
-Không cho user cung cấp đường dẫn template tùy ý. Dùng template ID allowlist hoặc resolver giới hạn trong thư mục được phép.
+Do not let users supply arbitrary template paths. Use a template ID allowlist or a resolver restricted to an approved directory.
 
-### 8.6. Không dùng dữ liệu làm template name tùy tiện
+### 8.6. Do Not Use Arbitrary Data as Template Names
 
-Nếu cần chọn template theo loại nghiệp vụ, ánh xạ mã loại sang template đã đăng ký. Không ghép request value thành file path hoặc URL template.
+When choosing a template by business type, map the type code to a registered template. Never concatenate request values into template file paths or URLs.
 
-## 9. OS command injection
+## 9. OS Command Injection
 
-### 9.1. Nguyên nhân
+### 9.1. Root Cause
 
-Command injection thường xuất hiện khi ứng dụng ghép input vào một chuỗi lệnh rồi đưa chuỗi đó cho shell. Ký tự như dấu nháy, dấu chấm phẩy, pipe hoặc substitution có thể thay đổi cách shell phân tích.
+Command injection commonly arises when an application concatenates input into a command string and passes that string to a shell. Characters such as quotes, semicolons, pipes, or substitutions can alter how the shell parses it.
 
-### 9.2. Tránh shell khi có API tương đương
+### 9.2. Avoid Shells When Equivalent APIs Exist
 
-Dùng process API nhận executable và danh sách argument riêng, không dùng shell command string:
+Use process APIs that accept an executable and separate argument list instead of a shell command string:
 
 ~~~java
 ProcessBuilder builder = new ProcessBuilder(
@@ -518,394 +518,394 @@ ProcessBuilder builder = new ProcessBuilder(
 builder.start();
 ~~~
 
-Đường dẫn executable nên cố định hoặc lấy từ cấu hình tin cậy. Argument cần được validate theo contract của chương trình đích.
+The executable path should be fixed or taken from trusted configuration. Arguments must be validated against the target program's contract.
 
-### 9.3. Allowlist argument
+### 9.3. Argument Allowlists
 
-Nếu người dùng chọn format, chỉ chấp nhận giá trị như PDF hoặc PNG đã định nghĩa. Không cho phép truyền option tùy ý nếu option có thể mở rộng quyền của process.
+If a user chooses a format, accept only defined values like `PDF` or `PNG`. Never pass arbitrary options if flags can escalate the process's privileges.
 
-### 9.4. File path
+### 9.4. File Paths
 
-Resolve path dưới một base directory cố định, chuẩn hóa canonical path và xác minh kết quả vẫn nằm trong vùng cho phép. Kiểm tra symlink nếu threat model yêu cầu.
+Resolve paths under a fixed base directory, canonicalize them, and verify the result remains inside the allowed area. Check symlinks if required by the threat model.
 
-### 9.5. Quyền process
+### 9.5. Process Privileges
 
-Chạy process với user ít quyền nhất, environment tối thiểu, working directory giới hạn và resource quota. Không chạy runtime DSL bằng quyền quản trị nếu không cần.
+Run processes with a least-privileged user, minimal environment, restricted working directory, and resource quotas. Never run the DSL runtime with administrative privileges unnecessarily.
 
-### 9.6. Timeout và output limit
+### 9.6. Timeouts and Output Limits
 
-Process ngoài cần timeout, giới hạn stdout/stderr và khả năng terminate process tree. Nếu không, input có thể kích hoạt lệnh chạy lâu hoặc tạo output vô hạn.
+External processes need timeouts, stdout/stderr caps, and process-tree termination support. Otherwise, input can trigger long-running commands or infinite output.
 
-### 9.7. Không cho DSL tự tạo shell script tùy ý
+### 9.7. Never Let the DSL Generate Arbitrary Shell Scripts
 
-Nếu DSL có tính năng automation, hãy cung cấp các action được định nghĩa như convertFile, sendNotification hoặc invokeApprovedTool. Tránh expose shell tổng quát cho mọi người dùng.
+If the DSL offers automation features, expose well-defined actions like `convertFile`, `sendNotification`, or `invokeApprovedTool`. Avoid exposing a general-purpose shell to users.
 
-## 10. Path, URL và các interpreter khác
+## 10. Paths, URLs, and Other Interpreters
 
-### 10.1. Path traversal
+### 10.1. Path Traversal
 
-Đầu vào như tên file hoặc đường dẫn có thể cố thoát khỏi thư mục gốc bằng thành phần ../ hoặc biến thể encoding. Dùng API path, normalize và kiểm tra containment sau khi resolve.
+Inputs like filenames or paths can attempt to escape a root directory via `..` segments or encoding variants. Use path APIs, normalize, and check containment after resolution.
 
-### 10.2. Symbolic link
+### 10.2. Symbolic Links
 
-Chỉ kiểm tra chuỗi path chưa đủ nếu filesystem có symlink. Với thao tác nhạy cảm, cần kiểm soát symlink và quyền thư mục cha.
+Checking the path string alone is insufficient if the filesystem has symlinks. For sensitive operations, control symlinks and parent directory permissions.
 
-### 10.3. URL construction
+### 10.3. URL Construction
 
-Dùng URL builder để đặt scheme, host, path và query parameter riêng. Không ghép nguyên chuỗi người dùng vào URL có quyền truy cập nội bộ.
+Use a URL builder to set scheme, host, path, and query parameters separately. Never concatenate raw user strings into URLs with internal access privileges.
 
-### 10.4. SSRF liên quan đến URL sink
+### 10.4. SSRF Related to URL Sinks
 
-Nếu DSL có function fetchUrl, người dùng có thể khiến server gọi địa chỉ nội bộ hoặc metadata service. Đây không phải injection syntax thuần túy nhưng là rủi ro tại sink URL/network. Cần allowlist host, chặn địa chỉ private/link-local theo policy, kiểm tra redirect và giới hạn port/protocol.
+If a DSL provides a `fetchUrl` function, users can trick the server into calling internal addresses or metadata services. This is not pure syntax injection, yet it is a risk at URL/network sinks. Allowlist hosts, block private/link-local addresses per policy, inspect redirects, and restrict ports/protocols.
 
-### 10.5. LDAP và XPath
+### 10.5. LDAP and XPath
 
-Dùng API filter builder hoặc parameterization nếu thư viện hỗ trợ. Nếu phải encode literal, dùng encoder chuyên biệt cho đúng grammar LDAP/XPath, không dùng escape SQL hoặc HTML.
+Use filter builder APIs or parameterization when supported by the library. If literals must be encoded, use dedicated encoders for the exact LDAP/XPath grammar—never SQL or HTML escaping.
 
-### 10.6. HTTP header
+### 10.6. HTTP Headers
 
-Không đưa CR/LF từ input vào header. Dùng API header của HTTP client/server và từ chối ký tự điều khiển không hợp lệ.
+Never insert CR/LF from input into headers. Use the HTTP client/server's header APIs and reject invalid control characters.
 
-## 11. Validation, canonicalization và escaping
+## 11. Validation, Canonicalization, and Escaping
 
-### 11.1. Validation không phải là escaping
+### 11.1. Validation Is Not Escaping
 
-Validation xác định giá trị có thuộc miền hợp lệ hay không. Escaping biến đổi biểu diễn để an toàn trong một context cụ thể. Hai biện pháp có mục tiêu khác nhau.
+Validation determines whether a value belongs to a valid domain. Escaping transforms a representation to be safe in a specific context. The two controls serve different purposes.
 
-Ví dụ, tên người dùng có thể chứa dấu nháy hợp lệ. Từ chối mọi dấu nháy không phải cách sửa SQL injection; query phải bind parameter.
+For example, a person's name can legitimately contain an apostrophe. Rejecting all apostrophes is not the fix for SQL injection; queries must bind parameters.
 
-### 11.2. Allowlist validation
+### 11.2. Allowlist Validation
 
-Ưu tiên xác định tập giá trị hoặc cấu trúc được phép:
-- Enum code.
-- Sort field.
-- Function name.
-- Operator.
-- Template ID.
-- Output format.
-- Resource ID thuộc tenant.
+Prefer defining permitted sets of values or structures:
+- Enum codes.
+- Sort fields.
+- Function names.
+- Operators.
+- Template IDs.
+- Output formats.
+- Tenant-owned resource IDs.
 
-Allowlist rõ ràng hơn blacklist ký tự nguy hiểm.
+Allowlists are clearer and stronger than blocklists of dangerous characters.
 
-### 11.3. Type validation
+### 11.3. Type Validation
 
-Chuyển input thành kiểu có cấu trúc trước khi dùng. Nếu cần Integer, parse thành Integer và từ chối phần còn lại. Không giữ chuỗi rồi tự ghép vào lệnh.
+Convert input into structured types before use. If an `Integer` is needed, parse it into an `Integer` and reject anything else. Do not keep strings and splice them into commands.
 
-### 11.4. Range và length
+### 11.4. Ranges and Lengths
 
-Giới hạn giá trị số, độ dài chuỗi, số phần tử và độ sâu cấu trúc. Những giới hạn này giảm cả lỗi logic và khả năng gây cạn tài nguyên.
+Bound numeric values, string lengths, element counts, and structural depth. These limits reduce both logic bugs and resource exhaustion risks.
 
 ### 11.5. Canonicalization
 
-Một giá trị có thể có nhiều cách biểu diễn tương đương do percent encoding, Unicode normalization hoặc separator khác nhau. Chuẩn hóa trước khi kiểm tra policy, nhưng phải dùng đúng thứ tự theo giao thức và tránh decode lặp.
+A value can have multiple equivalent representations due to percent encoding, Unicode normalization, or differing separators. Normalize before policy checks, following exact protocol order and avoiding repeated decoding.
 
-### 11.6. Kiểm tra sau canonicalization
+### 11.6. Check After Canonicalization
 
-Nếu policy kiểm tra path hoặc URL, hãy kiểm tra giá trị đã được parse và normalize bởi thư viện chuẩn. Không tự xử lý bằng thay thế chuỗi đơn giản.
+If policy checks paths or URLs, check values parsed and normalized by standard libraries. Never roll your own simple string replacements.
 
-### 11.7. Không double encode hoặc double decode
+### 11.7. Never Double-Encode or Double-Decode
 
-Encode hai lần có thể tạo dữ liệu sai; decode nhiều lần có thể biến chuỗi tưởng an toàn thành cú pháp đặc biệt. Mỗi boundary cần quy định rõ ai chịu trách nhiệm decode/encode.
+Double-encoding produces corrupted data; repeated decoding can turn seemingly safe strings into special syntax. Each boundary must specify who is responsible for decoding/encoding.
 
-### 11.8. Escaping theo sink
+### 11.8. Sink-Specific Escaping
 
-Nếu một sink không hỗ trợ parameterization, dùng encoder chuyên biệt do thư viện tin cậy cung cấp. Tài liệu phải nêu chính xác context mà encoder hỗ trợ.
+If a sink does not support parameterization, use a dedicated encoder supplied by a trusted library. Documentation must specify the exact context the encoder supports.
 
-## 12. Taint tracking và provenance
+## 12. Taint Tracking and Provenance
 
-### 12.1. Taint là gì?
+### 12.1. What Is Taint?
 
-Taint tracking gắn nhãn dữ liệu có nguồn không tin cậy và theo dõi nhãn đó qua các phép biến đổi. Khi dữ liệu tainted đến một sink nhạy cảm, hệ thống có thể cảnh báo hoặc từ chối nếu chưa qua biện pháp phù hợp.
+Taint tracking labels data from untrusted sources and propagates that label across transformations. When tainted data reaches a sensitive sink, the system can warn or reject unless appropriate controls have been applied.
 
-### 12.2. Source và sink
+### 12.2. Sources and Sinks
 
-Ví dụ source:
-- Request field.
-- File upload.
-- Message body.
-- Database field có nguồn gốc người dùng.
+Example sources:
+- Request fields.
+- File uploads.
+- Message bodies.
+- User-originated database fields.
 
-Ví dụ sink:
-- SQL executor.
-- Shell process.
+Example sinks:
+- SQL executors.
+- Shell processes.
 - Template source.
-- Dynamic evaluator.
-- File path.
-- HTTP destination.
+- Dynamic evaluators.
+- File paths.
+- HTTP destinations.
 
-### 12.3. Sanitizer và validator
+### 12.3. Sanitizers and Validators
 
-Một bước validate có thể xác nhận giá trị là enum hợp lệ. Một bước encode HTML có thể làm dữ liệu an toàn trong HTML text context. Taint label chỉ nên được hạ hoặc thay đổi khi hệ thống biết rõ phép xử lý bảo vệ context nào.
+A validation step can confirm a value is a valid enum. An HTML-encoding step can make data safe in an HTML text context. Taint labels should only be downgraded or changed when the system knows precisely which context the transformation protects.
 
-### 12.4. Typed provenance
+### 12.4. Typed Provenance
 
-DSL có thể giữ metadata provenance trong evaluation context:
+A DSL can maintain provenance metadata in the evaluation context:
 - Source identifier.
 - Tenant.
 - Trust level.
 - Schema version.
 - Validation state.
-- Allowed use.
+- Allowed uses.
 
-Không cần phơi metadata này cho người dùng cuối, nhưng runtime có thể dùng nó để quyết định quyền truy cập.
+This metadata need not be exposed to end users, yet the runtime can use it to enforce access decisions.
 
-### 12.5. Giới hạn của taint tracking
+### 12.5. Limitations of Taint Tracking
 
-Taint tracking có thể bỏ sót flow qua native code, serialization hoặc plugin không instrument. Nó là lớp hỗ trợ phân tích, không thay thế API an toàn và least privilege.
+Taint tracking can miss flows through native code, serialization, or uninstrumented plugins. It is an analytical aid, not a substitute for safe APIs and least privilege.
 
-## 13. Capability security và sandbox runtime
+## 13. Capability Security and Runtime Sandboxing
 
-### 13.1. Least privilege
+### 13.1. Least Privilege
 
-Runtime chỉ nên có quyền tối thiểu cần thiết cho tác vụ. Một rule tính giá không cần quyền đọc filesystem hoặc gửi network request.
+The runtime should hold only the minimum privileges needed for the task. A pricing rule does not need filesystem reads or outbound network requests.
 
-### 13.2. Capability
+### 13.2. Capabilities
 
-Capability là quyền cụ thể được cấp dưới dạng handle hoặc interface:
-- Data.Read trên một tập dữ liệu.
-- Data.Write trên một resource.
-- Notification.Send tới một channel.
-- File.Read trong một directory.
-- Network.Connect tới một service allowlist.
+A capability is a specific permission granted as a handle or interface:
+- `Data.Read` on a dataset.
+- `Data.Write` on a resource.
+- `Notification.Send` to a channel.
+- `File.Read` within a directory.
+- `Network.Connect` to an allowlisted service.
 
-DSL chỉ gọi được chức năng mà evaluation context cung cấp.
+The DSL can invoke only functionality provided by the evaluation context.
 
-### 13.3. Không truyền host object toàn quyền
+### 13.3. Never Pass Full-Privilege Host Objects
 
-Tránh đưa database connection, application context hoặc service locator tổng quát vào expression. Cung cấp facade nhỏ, immutable và giới hạn method.
+Avoid passing database connections, application contexts, or general service locators into expressions. Provide small, immutable facades with restricted methods.
 
-### 13.4. Sandbox
+### 13.4. Sandboxing
 
-Sandbox có thể giới hạn:
-- File system.
+A sandbox can restrict:
+- Filesystem.
 - Network.
 - Environment variables.
 - Native calls.
 - Reflection.
 - Memory.
 - CPU time.
-- Thread hoặc task.
-- Số lượng function invocation.
+- Threads or tasks.
+- Function invocation counts.
 
-### 13.5. Process isolation
+### 13.5. Process Isolation
 
-Chạy plugin hoặc expression không tin cậy trong process riêng giúp cách ly crash và quyền. IPC vẫn cần xác thực, schema validation, giới hạn message và timeout.
+Running untrusted plugins or expressions in separate processes isolates crashes and privileges. IPC still needs authentication, schema validation, message limits, and timeouts.
 
-### 13.6. WebAssembly hoặc restricted VM
+### 13.6. WebAssembly or Restricted VMs
 
-Runtime sandbox như WebAssembly có thể giới hạn host imports và memory. Chỉ expose host function cần thiết; module không nên tự động có quyền truy cập mọi tài nguyên của host.
+Sandbox runtimes like WebAssembly can restrict host imports and memory. Expose only necessary host functions; modules should never automatically access all host resources.
 
-### 13.7. Sandbox không phải bảo đảm tuyệt đối
+### 13.7. Sandboxing Is Not an Absolute Guarantee
 
-Cần cập nhật runtime, kiểm tra cấu hình, giới hạn resource và đánh giá escape risk. Không chỉ dựa vào nhãn sandbox để coi plugin an toàn.
+Keep runtimes patched, verify configurations, enforce resource limits, and assess escape risks. Never deem a plugin safe merely because it carries a "sandboxed" label.
 
-## 14. Authorization và tenant isolation
+## 14. Authorization and Tenant Isolation
 
-### 14.1. Authentication khác authorization
+### 14.1. Authentication vs. Authorization
 
-Authentication xác định caller là ai. Authorization xác định caller được làm gì trên resource nào. Một payload hợp lệ vẫn có thể yêu cầu thao tác không được phép.
+Authentication establishes who the caller is. Authorization determines what the caller can do on which resource. A valid payload can still request an unauthorized operation.
 
-### 14.2. Kiểm tra quyền ở server
+### 14.2. Server-Side Permission Checks
 
-Không tin các field như role, isAdmin, tenantId hoặc ownerId do client gửi. Lấy principal từ authentication context và kiểm tra quyền trên từng resource.
+Never trust fields like `role`, `isAdmin`, `tenantId`, or `ownerId` sent by the client. Derive the principal from the authentication context and check permissions on every resource.
 
-### 14.3. Tenant scope
+### 14.3. Tenant Scope
 
-Query DSL nên tự động áp dụng tenant scope từ trusted context. Không dựa vào việc người dùng nhớ thêm điều kiện tenantId trong từng query.
+A query DSL should automatically apply tenant scope from the trusted context. Never rely on users remembering to add `tenantId` predicates to every query.
 
-### 14.4. Object-level authorization
+### 14.4. Object-Level Authorization
 
-Nếu request chứa orderId, server cần xác nhận caller có quyền truy cập đúng order đó. Biết một ID không có nghĩa là có quyền đọc hoặc sửa resource.
+If a request contains `orderId`, the server must verify the caller has access to that exact order. Knowing an ID does not imply permission to read or modify the resource.
 
-### 14.5. Function capability
+### 14.5. Function Capabilities
 
-Function provider có side effect cần kiểm tra capability trước khi thực hiện. Quyền không nên chỉ được kiểm tra ở UI hoặc editor.
+Function providers with side effects must check capabilities before execution. Permissions must not be checked solely in the UI or editor.
 
-### 14.6. Time-of-check to time-of-use
+### 14.6. Time-of-Check to Time-of-Use
 
-Quyền hoặc trạng thái có thể thay đổi sau lúc kiểm tra. Với thao tác nhạy cảm, kiểm tra quyền và thực hiện thay đổi trong cùng transaction hoặc dùng cơ chế đảm bảo nhất quán phù hợp.
+Permissions or state can change after a check. For sensitive operations, check permissions and perform mutations within the same transaction or use appropriate consistency controls.
 
-## 15. An toàn cho plugin và extension
+## 15. Plugin and Extension Safety
 
-### 15.1. Plugin là code có thể thực thi
+### 15.1. Plugins Are Executable Code
 
-Plugin có thể thực hiện logic tùy ý trong phạm vi runtime của nó. Chỉ cài plugin từ nguồn tin cậy và xác minh package, chữ ký, dependency.
+Plugins can run arbitrary logic within their runtime scope. Install plugins only from trusted sources and verify packages, signatures, and dependencies.
 
-### 15.2. Plugin API có phạm vi hẹp
+### 15.2. Narrow Plugin APIs
 
-Chỉ công bố extension point cần thiết. Plugin validator không cần quyền khởi chạy process; plugin formatter không cần quyền ghi dữ liệu nghiệp vụ.
+Expose only necessary extension points. A validator plugin does not need permission to spawn processes; a formatter plugin does not need permission to write business data.
 
-### 15.3. Kiểm tra input/output plugin
+### 15.3. Validate Plugin Inputs and Outputs
 
-Validate request và response theo schema. Không tin output plugin để bỏ qua kiểm tra invariant hoặc authorization.
+Validate requests and responses against schemas. Never trust plugin outputs to bypass invariant checks or authorization.
 
-### 15.4. Timeout và cancellation
+### 15.4. Timeouts and Cancellation
 
-Mọi extension point có thể chạy lâu cần timeout và cancellation. Plugin không được phép giữ request hoặc connection vô hạn.
+Every potentially long-running extension point requires timeouts and cancellation. Plugins must not hold requests or connections indefinitely.
 
-### 15.5. Version và trust policy
+### 15.5. Versions and Trust Policies
 
-Manifest cần khai báo plugin ID, version, API compatibility và capability yêu cầu. Host kiểm tra trước khi activate.
+Manifests must declare plugin ID, version, API compatibility, and required capabilities. The host verifies these before activation.
 
-### 15.6. Isolate plugin không tin cậy
+### 15.6. Isolate Untrusted Plugins
 
-Plugin bên thứ ba có thể chạy ở process riêng hoặc sandbox. Không dùng chung secret hoặc quyền rộng hơn mức cần thiết.
+Third-party plugins can run in separate processes or sandboxes. Do not share secrets or grant broader permissions than necessary.
 
-## 16. Error handling và logging an toàn
+## 16. Safe Error Handling and Logging
 
-### 16.1. Lỗi rõ nhưng không tiết lộ nội bộ
+### 16.1. Clear Errors Without Exposing Internals
 
-Khi input bị từ chối, trả error code và field path đủ để client sửa. Không trả stack trace, câu SQL, đường dẫn tuyệt đối hoặc tên class nội bộ.
+When input is rejected, return an error code and field path sufficient for the client to fix it. Never return stack traces, SQL statements, absolute paths, or internal class names.
 
-### 16.2. Không che giấu lỗi bảo mật
+### 16.2. Do Not Hide Security Errors
 
-Không biến injection attempt thành kết quả rỗng hoặc default success. Từ chối thao tác và ghi nhận sự kiện phù hợp.
+Never turn an injection attempt into an empty result or default success. Reject the operation and record an appropriate event.
 
-### 16.3. Logging có chọn lọc
+### 16.3. Selective Logging
 
-Log có thể ghi:
+Logs may record:
 - Request ID.
-- Rule hoặc query ID.
+- Rule or query ID.
 - Schema version.
-- Sink hoặc capability.
+- Sink or capability.
 - Error code.
-- Actor và tenant theo policy.
-- Kết quả validation.
+- Actor and tenant per policy.
+- Validation outcome.
 
-Tránh log secret, token, raw payload nhạy cảm hoặc dữ liệu cá nhân không cần thiết.
+Avoid logging secrets, tokens, sensitive raw payloads, or unnecessary personal data.
 
-### 16.4. Correlation ID
+### 16.4. Correlation IDs
 
-Correlation ID liên kết API request, runtime evaluation, query và plugin call. Nó giúp điều tra mà không cần ghi toàn bộ payload vào mọi log.
+Correlation IDs link API requests, runtime evaluations, queries, and plugin calls. They enable investigation without logging entire payloads everywhere.
 
-### 16.5. Audit trail
+### 16.5. Audit Trails
 
-Với hành động nhạy cảm, audit nên ghi actor, action, resource, decision, rule revision và thời điểm. Audit record cần bảo vệ khỏi sửa đổi trái phép.
+For sensitive actions, audits should record actor, action, resource, decision, rule revision, and timestamp. Audit records must be protected against unauthorized modification.
 
-### 16.6. Phân loại security event
+### 16.6. Security Event Classification
 
-Có thể phân biệt:
-- Input validation failure.
-- Forbidden function call.
+Distinguish:
+- Input validation failures.
+- Forbidden function calls.
 - Unauthorized resource access.
-- Suspicious query structure.
-- Sandbox violation.
+- Suspicious query structures.
+- Sandbox violations.
 - Resource limit exceeded.
-- Plugin integrity failure.
+- Plugin integrity failures.
 
-Không phải mọi lỗi validation đều là tấn công; cần tránh cảnh báo quá mức.
+Not every validation error is an attack; avoid excessive alerting.
 
-## 17. Giới hạn tài nguyên và chống abuse
+## 17. Resource Limits and Anti-Abuse
 
-### 17.1. Expression complexity
+### 17.1. Expression Complexity
 
-Giới hạn độ sâu AST, số node, số function call và kích thước expression. Một expression hợp lệ về cú pháp vẫn có thể gây tiêu tốn CPU quá lớn.
+Limit AST depth, node count, function call count, and expression size. A syntactically valid expression can still consume excessive CPU.
 
-### 17.2. Query limits
+### 17.2. Query Limits
 
-Giới hạn thời gian query, số row, độ sâu join, số subquery và kích thước kết quả. Không để DSL user tự bỏ mọi limit.
+Limit query duration, row count, join depth, subquery count, and result size. Never let DSL users disable all limits themselves.
 
-### 17.3. Regex complexity
+### 17.3. Regex Complexity
 
-Regex do người dùng cung cấp có thể gây catastrophic backtracking. Dùng engine có giới hạn thời gian hoặc grammar regex an toàn, giới hạn độ dài và tránh pattern nguy hiểm.
+User-supplied regexes can trigger catastrophic backtracking. Use time-bounded engines or safe regex grammars, limit lengths, and avoid dangerous patterns.
 
-### 17.4. Recursion và loops
+### 17.4. Recursion and Loops
 
-Giới hạn recursion depth, vòng lặp, số lần kích hoạt rule và thời gian evaluate. Runtime cần hỗ trợ cancellation.
+Limit recursion depth, loop iterations, rule trigger counts, and evaluation time. The runtime must support cancellation.
 
-### 17.5. Memory và payload size
+### 17.5. Memory and Payload Size
 
-Đặt giới hạn payload, collection, binary data và intermediate result. Streaming giúp giảm bộ nhớ nhưng vẫn cần quota.
+Set caps on payloads, collections, binary data, and intermediate results. Streaming reduces memory usage but still requires quotas.
 
-### 17.6. Rate limit
+### 17.6. Rate Limiting
 
-Giới hạn số request hoặc evaluation theo user, tenant và endpoint. Rate limit bổ sung cho resource quota, không thay thế kiểm soát chi phí từng query.
+Rate-limit requests or evaluations by user, tenant, and endpoint. Rate limits complement resource quotas; they do not replace per-query cost controls.
 
-## 18. Kiểm thử phòng chống injection
+## 18. Testing Injection Prevention
 
-### 18.1. Unit test parameter binding
+### 18.1. Parameter Binding Unit Tests
 
-Kiểm tra input chứa dấu nháy, comment marker hoặc ký tự đặc biệt vẫn được bind như dữ liệu và không làm thay đổi query structure.
+Verify inputs containing quotes, comment markers, or special characters are bound as data and never alter query structure.
 
-### 18.2. Test dynamic identifier
+### 18.2. Dynamic Identifier Tests
 
-Gửi tên field không nằm trong allowlist và xác nhận request bị từ chối. Kiểm tra cả tên gần giống, ký tự Unicode và biến thể chữ hoa/thường nếu policy phân biệt.
+Submit field names outside the allowlist and confirm rejection. Also test lookalike names, Unicode characters, and case variants if policy is case-sensitive.
 
-### 18.3. Test expression injection
+### 18.3. Expression Injection Tests
 
-Thử truyền chuỗi có toán tử, function call hoặc syntax bổ sung vào parameter. Xác nhận nó vẫn là literal data và không được parse lại.
+Try passing strings with operators, function calls, or extra syntax into parameters. Verify they remain literal data and are never re-parsed.
 
-### 18.4. Test template context
+### 18.4. Template Context Tests
 
-Kiểm tra dữ liệu hiển thị trong HTML text, attribute và URL context được encode đúng. Không dùng một assertion cho mọi context.
+Verify data rendered in HTML text, attributes, and URL contexts is properly encoded. Do not rely on a single assertion for every context.
 
-### 18.5. Test command invocation
+### 18.5. Command Invocation Tests
 
-Dùng fake executable hoặc process harness để xác nhận input chỉ trở thành một argument, không thể thêm argument hoặc lệnh ngoài dự kiến. Không chạy payload thử nghiệm trên host production.
+Use fake executables or process harnesses to confirm input becomes a single argument and cannot inject extra flags or commands. Never run test payloads against production hosts.
 
-### 18.6. Test path containment
+### 18.6. Path Containment Tests
 
-Thử path traversal, separator khác nhau, percent encoding, Unicode normalization và symlink. Xác nhận file cuối cùng vẫn nằm trong vùng cho phép.
+Test path traversal, alternative separators, percent encoding, Unicode normalization, and symlinks. Verify the final resolved file stays inside the allowed region.
 
-### 18.7. Test authorization
+### 18.7. Authorization Tests
 
-Dùng user và tenant khác nhau để kiểm tra truy cập chéo resource. Test cả trường hợp client tự sửa tenantId trong payload.
+Use different users and tenants to test cross-resource access. Include tests where the client alters `tenantId` in the payload.
 
 ### 18.8. Fuzzing
 
-Fuzz parser, serializer, query builder và deserializer với chuỗi bất thường, payload lồng sâu, ký tự điều khiển và encoding sai. Theo dõi crash, timeout và resource exhaustion.
+Fuzz parsers, serializers, query builders, and deserializers with malformed strings, deeply nested payloads, control characters, and invalid encodings. Monitor for crashes, timeouts, and resource exhaustion.
 
-### 18.9. Property-based tests
+### 18.9. Property-Based Tests
 
-Một property hữu ích là thay đổi giá trị parameter không được làm thay đổi số node hoặc cấu trúc query plan:
+A useful invariant is that changing parameter values must not change node counts or query plan structure:
 
 ~~~text
 structure(compile(query, parameter = valueA))
     == structure(compile(query, parameter = valueB))
 ~~~
 
-Giá trị có thể khác, nhưng query structure phải giữ nguyên khi chỉ parameter thay đổi.
+Values may differ, but query structure must remain identical when only parameters change.
 
-### 18.10. Regression tests
+### 18.10. Regression Tests
 
-Mỗi lỗi injection đã phát hiện cần có test tái hiện ở đúng sink. Khi nâng compiler, runtime, driver hoặc plugin, chạy lại bộ security regression.
+Every discovered injection bug needs a reproduction test at the exact sink. When upgrading compilers, runtimes, drivers, or plugins, re-run the security regression suite.
 
-### 18.11. Negative tests
+### 18.11. Negative Tests
 
-Xác nhận function không được cấp quyền bị từ chối, network host ngoài allowlist không được gọi, query quá lớn bị giới hạn và sandbox violation được xử lý đúng.
+Confirm unauthorized function calls are rejected, non-allowlisted network hosts are blocked, oversized queries are capped, and sandbox violations are handled properly.
 
-## 19. Static analysis và secure code review
+## 19. Static Analysis and Secure Code Review
 
-### 19.1. Tìm source-to-sink flow
+### 19.1. Finding Source-to-Sink Flows
 
-Static analysis có thể tìm luồng từ request, file hoặc database đến SQL, shell, template và evaluator. Đánh dấu các API nguy hiểm làm sink.
+Static analysis can trace flows from requests, files, or databases to SQL, shells, templates, and evaluators. Flag dangerous APIs as sinks.
 
-### 19.2. Phát hiện string concatenation
+### 19.2. Detecting String Concatenation
 
-Tìm nơi query hoặc command được tạo bằng nối chuỗi. Không phải mọi nối chuỗi đều nguy hiểm, nhưng những chuỗi đi đến interpreter hoặc process cần được xem xét.
+Locate where queries or commands are built via string concatenation. Not all concatenation is dangerous, yet strings reaching interpreters or processes must be inspected.
 
-### 19.3. API wrapper an toàn
+### 19.3. Safe API Wrappers
 
-Tạo wrapper cho query execution, process launch, template render và file access. Review có thể tập trung vào một số API wrapper thay vì từng chỗ sử dụng primitive nguy hiểm.
+Create wrappers for query execution, process launching, template rendering, and file access. Reviews can focus on a few wrapper APIs rather than every raw dangerous primitive call site.
 
-### 19.4. Code review checklist theo sink
+### 19.4. Per-Sink Code Review Checklist
 
-Với mỗi sink, reviewer cần xác nhận:
-- Cấu trúc có cố định không?
-- Giá trị có parameterized không?
-- Identifier có allowlist không?
-- Context encoder có đúng không?
-- Quyền có được kiểm tra không?
-- Resource có giới hạn không?
-- Lỗi và log có an toàn không?
+For each sink, reviewers must confirm:
+- Is structure fixed?
+- Are values parameterized?
+- Are identifiers allowlisted?
+- Is context encoding correct?
+- Are permissions checked?
+- Are resources bounded?
+- Are errors and logs safe?
 
-### 19.5. Dependency scanning
+### 19.5. Dependency Scanning
 
-Driver database, template engine, expression engine và plugin runtime cũng có thể có lỗ hổng. Theo dõi version, advisory và cập nhật bảo mật.
+Database drivers, template engines, expression engines, and plugin runtimes can also have vulnerabilities. Track versions, advisories, and security updates.
 
-## 20. Kiến trúc runtime an toàn
+## 20. Secure Runtime Architecture
 
-Một kiến trúc tham khảo:
+A reference architecture:
 
 ~~~mermaid
 flowchart TD
@@ -925,35 +925,35 @@ flowchart TD
     L --> M
 ~~~
 
-### 20.1. Ingress layer
+### 20.1. Ingress Layer
 
-Ingress layer kiểm tra kích thước, content type, encoding và cấu trúc payload trước khi tạo object miền.
+The ingress layer checks payload size, content type, encoding, and structure before constructing domain objects.
 
-### 20.2. Typed model
+### 20.2. Typed Model
 
-Payload được chuyển thành kiểu dữ liệu rõ ràng. Không giữ chuỗi thô làm đại diện cho mọi kiểu.
+Payloads are converted into explicit data types. Never keep raw strings representing every type.
 
-### 20.3. Authorization context
+### 20.3. Authorization Context
 
-Runtime nhận principal và capability đã xác thực từ server. Không lấy quyền trực tiếp từ field do client kiểm soát.
+The runtime receives verified principal and capabilities from the server. Never take permissions directly from client-controlled fields.
 
 ### 20.4. Evaluator
 
-Evaluator chỉ thực thi AST hoặc plan hợp lệ, dùng function registry và resource quota.
+The evaluator executes only valid ASTs or plans using the function registry and resource quotas.
 
-### 20.5. Safe sink adapters
+### 20.5. Safe Sink Adapters
 
-Query builder, template renderer, process adapter và file service cung cấp API riêng cho từng context. Không dùng một hàm execute(string) tổng quát.
+Query builders, template renderers, process adapters, and file services provide context-specific APIs. Never expose a generic `execute(string)` method.
 
-### 20.6. Result và audit
+### 20.6. Results and Auditing
 
-Kết quả được serialize theo schema, còn audit ghi nhận quyết định và nguồn gốc thực thi mà không làm lộ dữ liệu nhạy cảm.
+Results are serialized per schema, while auditing records decisions and execution provenance without leaking sensitive data.
 
-## 21. Ví dụ: query DSL an toàn
+## 21. Example: Safe Query DSL
 
-Giả sử API cho phép người dùng tìm khách hàng theo trạng thái, tuổi tối thiểu và trường sắp xếp.
+Suppose an API lets users search customers by status, minimum age, and sort field.
 
-### 21.1. Request schema
+### 21.1. Request Schema
 
 ~~~text
 type CustomerSearchRequest {
@@ -964,7 +964,7 @@ type CustomerSearchRequest {
 }
 ~~~
 
-### 21.2. DSL query cố định
+### 21.2. Fixed DSL Query
 
 ~~~text
 query searchCustomers(input: CustomerSearchRequest) {
@@ -980,9 +980,9 @@ query searchCustomers(input: CustomerSearchRequest) {
 }
 ~~~
 
-Trong DSL thực tế, sortField phải là một enum hoặc symbol được compiler ánh xạ sang identifier đã đăng ký. Không được xem nó là chuỗi SQL tùy ý.
+In a real DSL, `sortField` must be an enum or symbol mapped by the compiler to a registered identifier. Never treat it as an arbitrary SQL string.
 
-### 21.3. SQL backend
+### 21.3. SQL Backend
 
 ~~~sql
 SELECT id, name, age
@@ -992,20 +992,20 @@ WHERE status = ?
 ORDER BY customer_name ASC
 ~~~
 
-Giá trị status và minimumAge được bind. Tên cột được chọn từ mapping server-side của enum CustomerSortField.
+`status` and `minimumAge` values are bound. The column name is chosen from a server-side mapping of the `CustomerSortField` enum.
 
-### 21.4. Kết quả kiểm tra
+### 21.4. Verification Results
 
-- status sai enum bị từ chối ở validation.
-- minimumAge ngoài range bị từ chối.
-- sortField không được nhận diện không thể tạo identifier tùy ý.
-- Dữ liệu chứa ký tự quote vẫn là parameter value.
-- Tenant scope được lấy từ authenticated context.
-- Query timeout và row limit được áp dụng.
+- Invalid `status` enum is rejected during validation.
+- Out-of-range `minimumAge` is rejected.
+- Unrecognized `sortField` cannot produce arbitrary identifiers.
+- Data containing quote characters remains a parameter value.
+- Tenant scope is derived from authenticated context.
+- Query timeout and row limit are enforced.
 
-## 22. Ví dụ: expression runtime có giới hạn
+## 22. Example: Restricted Expression Runtime
 
-Một hệ thống cho phép người dùng cấu hình điều kiện giảm giá. Thay vì cho phép mã tùy ý, grammar chỉ hỗ trợ field reference, literal, comparison và Boolean operator.
+A system lets users configure discount conditions. Instead of arbitrary code, the grammar supports only field references, literals, comparisons, and Boolean operators.
 
 ~~~text
 rule DiscountEligible {
@@ -1015,33 +1015,33 @@ rule DiscountEligible {
 }
 ~~~
 
-### 22.1. Compile và validate
+### 22.1. Compile and Validate
 
-Khi lưu rule:
-1. Parse source thành AST.
-2. Kiểm tra field tồn tại trong schema.
-3. Kiểm tra kiểu hai vế so sánh.
-4. Kiểm tra function nếu có nằm trong registry.
-5. Kiểm tra capability yêu cầu.
-6. Lưu immutable rule revision.
+When saving the rule:
+1. Parse source into an AST.
+2. Verify fields exist in the schema.
+3. Verify types on both sides of comparisons.
+4. Verify any functions exist in the registry.
+5. Verify required capabilities.
+6. Save an immutable rule revision.
 
 ### 22.2. Evaluate
 
-Khi chạy:
-1. Nạp đúng revision đã duyệt.
-2. Validate input payload.
-3. Tạo evaluation context với typed values.
-4. Áp dụng tenant và capability.
-5. Evaluate AST.
-6. Thu trace và trả result.
+At runtime:
+1. Load the exact approved revision.
+2. Validate the input payload.
+3. Construct an evaluation context with typed values.
+4. Apply tenant and capabilities.
+5. Evaluate the AST.
+6. Capture traces and return the result.
 
-### 22.3. Giới hạn
+### 22.3. Restrictions
 
-Rule không được gọi reflection, đọc file hoặc truy cập network. Nếu cần dữ liệu ngoài, nó gọi một function provider đã được cấp quyền, có timeout và schema.
+The rule cannot invoke reflection, read files, or access the network. If external data is needed, it calls an authorized function provider with a timeout and schema.
 
-## 23. Ví dụ: gọi công cụ ngoài an toàn
+## 23. Example: Safely Invoking External Tools
 
-Nếu DSL cần chuyển đổi file, hãy expose một action có tham số rõ:
+If a DSL needs to convert files, expose an explicitly parameterized action:
 
 ~~~text
 action convertDocument {
@@ -1051,116 +1051,116 @@ action convertDocument {
 }
 ~~~
 
-Runtime resolve FileReference trong vùng lưu trữ được phép, ánh xạ OutputFormat sang option cố định và gọi process bằng argument list. Người dùng không được cung cấp executable path hoặc raw shell command.
+The runtime resolves `FileReference` within allowed storage, maps `OutputFormat` to fixed options, and spawns the process using an argument list. Users cannot supply executable paths or raw shell commands.
 
-### 23.1. Kiểm soát file
+### 23.1. File Controls
 
-- Xác minh file thuộc tenant hiện tại.
-- Kiểm tra MIME và kích thước.
-- Resolve file trong storage root.
-- Tạo output path do server quản lý.
-- Không tin tên file gốc.
-- Giới hạn thời gian và dung lượng output.
+- Verify the file belongs to the current tenant.
+- Check MIME type and size.
+- Resolve the file inside the storage root.
+- Generate a server-managed output path.
+- Never trust the original filename.
+- Limit duration and output size.
 
-### 23.2. Kiểm soát process
+### 23.2. Process Controls
 
-- Executable path cố định.
-- Argument được xây dựng từ enum và typed value.
-- Không dùng shell.
-- Process chạy với user ít quyền.
-- Có timeout và giới hạn output.
-- Ghi audit action và kết quả.
+- Fixed executable path.
+- Arguments built from enums and typed values.
+- No shell.
+- Process runs under a least-privileged user.
+- Timeouts and output caps enforced.
+- Audit the action and outcome.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-### 24.1. Chỉ lọc ký tự nguy hiểm
+### 24.1. Filtering Only Dangerous Characters
 
-Blacklist ký tự dễ bỏ sót encoding và cú pháp của từng ngôn ngữ. Hãy giữ cấu trúc riêng, bind value và dùng allowlist.
+Character blocklists easily miss encodings and language-specific syntax. Keep structure separate, bind values, and use allowlists.
 
-### 24.2. Nghĩ rằng validation đã ngăn injection
+### 24.2. Assuming Validation Alone Prevents Injection
 
-Một chuỗi hợp lệ về độ dài hoặc format vẫn có thể làm thay đổi cú pháp ở sink. Validation không thay parameterization.
+A string with valid length or format can still alter sink syntax. Validation does not replace parameterization.
 
-### 24.3. Dùng một hàm escape cho mọi nơi
+### 24.3. Using One Escape Function Everywhere
 
-SQL, HTML, JavaScript, URL, shell và LDAP có grammar khác nhau. Encoder cần đúng context.
+SQL, HTML, JavaScript, URLs, shells, and LDAP have different grammars. Encoders must match the exact context.
 
-### 24.4. Parse lại parameter như code
+### 24.4. Re-Parsing Parameters as Code
 
-Parameter string không được đưa trở lại parser hoặc evaluator. Nếu sản phẩm cho phép authoring expression, cần luồng riêng có quyền và sandbox.
+Parameter strings must never be fed back into parsers or evaluators. If the product allows expression authoring, provide a separate authorized, sandboxed flow.
 
-### 24.5. Dùng query builder nhưng nối identifier tùy ý
+### 24.5. Using a Query Builder While Concatenating Arbitrary Identifiers
 
-Parameter binding chỉ bảo vệ value. Tên cột, bảng, sort direction và operator cần allowlist hoặc API identifier an toàn.
+Parameter binding protects values only. Column names, tables, sort directions, and operators require allowlists or safe identifier APIs.
 
-### 24.6. Expose toàn bộ object cho DSL
+### 24.6. Exposing Whole Objects to the DSL
 
-Object host có thể chứa method nhạy cảm. Dùng immutable data view và service facade có capability.
+Host objects can carry sensitive methods. Use immutable data views and capability-scoped service facades.
 
-### 24.7. Tin dữ liệu trong database
+### 24.7. Trusting Data in the Database
 
-Dữ liệu từng được lưu không tự nhiên trở nên tin cậy. Khi được dùng lại ở sink, vẫn cần validate và encode theo context.
+Previously stored data does not automatically become trustworthy. When reused at a sink, validate and encode it for that context.
 
-### 24.8. Cấp quyền quá rộng cho runtime
+### 24.8. Granting Overly Broad Runtime Privileges
 
-Một lỗi injection chỉ gây tác động trong phạm vi quyền mà runtime có. Least privilege giúp giới hạn thiệt hại.
+An injection bug causes damage within the scope of permissions held by the runtime. Least privilege limits blast radius.
 
-### 24.9. Bỏ qua resource exhaustion
+### 24.9. Ignoring Resource Exhaustion
 
-Một expression không có injection syntax vẫn có thể tạo query cực lớn, regex tốn CPU hoặc recursion sâu. Cần quota, timeout và cancellation.
+An expression without injection syntax can still produce massive queries, CPU-heavy regexes, or deep recursion. Enforce quotas, timeouts, and cancellation.
 
-### 24.10. Log toàn bộ payload để điều tra
+### 24.10. Logging Full Payloads for Debugging
 
-Log raw input có thể làm lộ secret và dữ liệu cá nhân. Dùng structured event, masking và correlation ID.
+Logging raw inputs can leak secrets and personal data. Use structured events, masking, and correlation IDs.
 
-### 24.11. Không kiểm thử backend thật
+### 24.11. Skipping Tests Against Real Backends
 
-Một AST an toàn có thể bị backend adapter chuyển thành SQL không an toàn. Cần integration test trên đúng driver và engine được hỗ trợ.
+A safe AST can still be translated into unsafe SQL by a backend adapter. Run integration tests against the actual supported drivers and engines.
 
-### 24.12. Xem sandbox là đủ
+### 24.12. Treating a Sandbox as Sufficient
 
-Sandbox cần cấu hình capability, resource limit, isolation và cập nhật. Nó không thay thế parameter binding hoặc authorization.
+A sandbox requires capability configuration, resource limits, isolation, and updates. It does not replace parameter binding or authorization.
 
-## 25. Quy trình triển khai phòng chống injection
+## 25. Injection Prevention Implementation Process
 
-Một quy trình thực tế có thể gồm:
+A practical process may include:
 
-1. **Lập inventory nguồn dữ liệu:** request, event, file, database, DSL source và plugin.
-2. **Lập inventory sink:** SQL, NoSQL, expression, template, process, file, URL, LDAP và serializer.
-3. **Vẽ data flow:** xác định mọi đường đi từ source đến sink.
-4. **Tách code và data:** parse DSL thành AST/typed plan; không nối input vào source.
-5. **Dùng API an toàn:** parameterized query, process argument list, template variable và path API.
-6. **Áp dụng allowlist:** field, operator, function, template và resource.
-7. **Validate kiểu và miền:** schema, range, length, enum, nullability và canonical form.
-8. **Áp dụng authorization:** principal, tenant scope, object-level access và capability.
-9. **Giới hạn runtime:** timeout, memory, query cost, recursion, output và rate.
-10. **Cách ly plugin:** process hoặc sandbox khi trust level yêu cầu.
-11. **Xử lý lỗi và log:** error code ổn định, correlation ID, masking và audit.
-12. **Viết security tests:** injection payload, boundary, fuzz, authorization và regression.
-13. **Phân tích static:** tìm source-to-sink flow và API nguy hiểm.
-14. **Theo dõi dependency:** cập nhật database driver, interpreter, template engine và plugin runtime.
-15. **Đánh giá lại:** khi thêm sink, function provider hoặc capability mới, cập nhật threat model và test.
+1. **Inventory data sources:** requests, events, files, databases, DSL source, and plugins.
+2. **Inventory sinks:** SQL, NoSQL, expressions, templates, processes, files, URLs, LDAP, and serializers.
+3. **Map data flows:** trace every path from source to sink.
+4. **Separate code and data:** parse DSL into ASTs/typed plans; never concatenate input into source.
+5. **Use safe APIs:** parameterized queries, process argument lists, template variables, and path APIs.
+6. **Enforce allowlists:** fields, operators, functions, templates, and resources.
+7. **Validate types and domains:** schemas, ranges, lengths, enums, nullability, and canonical forms.
+8. **Enforce authorization:** principals, tenant scope, object-level access, and capabilities.
+9. **Bound the runtime:** timeouts, memory, query cost, recursion, output, and rates.
+10. **Isolate plugins:** processes or sandboxes when required by trust levels.
+11. **Handle errors and logs:** stable error codes, correlation IDs, masking, and auditing.
+12. **Write security tests:** injection payloads, boundaries, fuzzing, authorization, and regressions.
+13. **Run static analysis:** detect source-to-sink flows and dangerous APIs.
+14. **Monitor dependencies:** keep database drivers, interpreters, template engines, and plugin runtimes patched.
+15. **Re-evaluate:** when adding sinks, function providers, or capabilities, update the threat model and tests.
 
-## 26. Câu hỏi tự đánh giá
+## 26. Self-Assessment Questions
 
-1. Runtime injection là gì và vì sao nó khác lỗi cú pháp thông thường?
-2. Phân biệt source, transformation và sink trong data flow.
-3. Vì sao parameterized query an toàn hơn nối chuỗi SQL?
-4. Tại sao không thể bind tên cột như một giá trị thông thường?
-5. Typed AST giúp ngăn expression injection như thế nào?
-6. Vì sao không nên đưa host object toàn quyền vào DSL context?
-7. Escaping khác validation và canonicalization ra sao?
-8. Vì sao một encoder không thể dùng cho SQL, HTML và shell cùng lúc?
-9. Path traversal và URL injection cần những kiểm soát nào?
-10. Capability security giới hạn tác động của injection ra sao?
-11. Taint tracking giúp tìm source-to-sink flow như thế nào?
-12. Những resource limit nào cần áp dụng cho expression runtime?
-13. Làm thế nào kiểm thử dynamic identifier và parameter binding?
-14. Vì sao cần integration test trên backend thực tế?
-15. Log và audit cần ghi gì để điều tra mà không làm lộ payload nhạy cảm?
+1. What is runtime injection and how does it differ from ordinary syntax errors?
+2. Distinguish source, transformation, and sink in a data flow.
+3. Why are parameterized queries safer than concatenating SQL strings?
+4. Why cannot column names be bound like ordinary values?
+5. How does a typed AST help prevent expression injection?
+6. Why should full-privilege host objects not be placed into DSL context?
+7. How does escaping differ from validation and canonicalization?
+8. Why cannot one encoder serve SQL, HTML, and shell simultaneously?
+9. What controls are required for path traversal and URL injection?
+10. How does capability security limit the impact of injection?
+11. How does taint tracking help discover source-to-sink flows?
+12. Which resource limits should apply to an expression runtime?
+13. How do you test dynamic identifiers and parameter binding?
+14. Why are integration tests against real backends necessary?
+15. What should logs and audits capture for investigation without exposing sensitive payloads?
 
-## Kết luận
+## Conclusion
 
-Phòng chống injection runtime trong DSL bắt đầu bằng việc giữ code tách khỏi data. Source DSL cần được parse thành AST có kiểu; giá trị runtime được truyền qua parameter và evaluation context. Query engine cần parameterized statement, identifier phải được allowlist, template phải encode theo đúng output context, còn process và file access cần API an toàn với quyền và đường dẫn giới hạn.
+Preventing runtime injection in a DSL begins by keeping code separate from data. DSL source should be parsed into a typed AST; runtime values are passed through parameters and evaluation contexts. Query engines need parameterized statements, identifiers must be allowlisted, templates must encode for the exact output context, and process and file access require safe APIs with restricted permissions and paths.
 
-Bên cạnh việc xử lý đúng sink, runtime cần xác thực kiểu và miền giá trị, kiểm tra authorization ở server, cấp capability tối thiểu, cách ly plugin không tin cậy và giới hạn CPU, memory, thời gian cùng kích thước dữ liệu. Threat modeling, taint analysis, static analysis, fuzzing, security regression và integration test giúp xác minh các ranh giới này trong toàn bộ đường đi của dữ liệu. Khi những kiểm soát được xây dựng thành nguyên tắc của DSL và runtime, người dùng vẫn có thể mô tả nghiệp vụ linh hoạt mà dữ liệu đầu vào không thể tự biến thành lệnh thực thi ngoài ý muốn.
+Alongside proper sink handling, the runtime must validate types and value domains, check authorization on the server, grant minimal capabilities, isolate untrusted plugins, and limit CPU, memory, time, and data sizes. Threat modeling, taint analysis, static analysis, fuzzing, security regressions, and integration tests verify these boundaries across the entire data path. When these controls are built into the principles of the DSL and runtime, users retain expressive flexibility while input data cannot turn itself into unintended executable commands.

@@ -1,203 +1,203 @@
-# Diễn tập khôi phục và đo kết quả so với mục tiêu
+# Rehearsing Recovery and Measuring Results Against Objectives
 
-> **Ngữ cảnh:** Software Design Architecture → System Architecture → Microservices → Khôi phục thảm họa. Tài liệu trình bày cách thiết kế, tổ chức và đo lường diễn tập khôi phục thảm họa (disaster recovery drill/exercise) để chứng minh hệ thống có thể phục hồi đúng **thời gian, dữ liệu, tính nhất quán nghiệp vụ và mức dịch vụ** đã cam kết. Trọng tâm là RTO, RPO, quy trình game day, backup/PITR, chuyển vùng, dịch vụ phụ thuộc, recovery runbook, bằng chứng thực nghiệm và vòng cải tiến.
+> **Context:** Software Design Architecture → System Architecture → Microservices → Disaster Recovery. This document explains how to design, organize, and measure disaster recovery drills/exercises to prove a system can recover within committed **time, data, business consistency, and service levels**. It focuses on RTO, RPO, game-day procedures, backups/PITR, region switching, dependent services, recovery runbooks, empirical evidence, and improvement loops.
 
-## 1. Vì sao “có backup” chưa đồng nghĩa “khôi phục được”?
+## 1. Why "Having Backups" Does Not Mean "Recoverable"
 
-Một kiến trúc microservices có thể lưu bản sao database định kỳ, chạy nhiều Pod trên Kubernetes và nhân bản dữ liệu qua hai vùng, nhưng vẫn không thể phục hồi đúng lúc khi gặp sự cố nghiêm trọng. Một số tình huống điển hình:
+A microservices architecture may store periodic database backups, run multiple Pods on Kubernetes, and replicate data across two regions, yet still fail to recover on time during a major incident. Typical scenarios:
 
-- Backup tồn tại nhưng chưa ai thử restore; khi cần mới phát hiện thiếu extension, thiếu khóa mã hóa, sai phiên bản DB hoặc backup bị lỗi.
-- Database đã restore nhưng service chưa Ready vì secret/certificate, DNS, IAM hoặc network policy chưa được tạo ở vùng dự phòng.
-- Ứng dụng có thể khởi động nhưng hàng đợi message, outbox, idempotency record hoặc trạng thái thanh toán bị thiếu so với dữ liệu DB đã phục hồi.
-- Region failover hoạt động về mặt hạ tầng nhưng client/mobile vẫn dùng DNS cache, token issuer cũ hoặc endpoint bên thứ ba chưa whitelist IP vùng mới.
-- Sao chép dữ liệu bất đồng bộ tạo độ trễ replication; số liệu “replica healthy” không chứng minh điểm khôi phục (RPO) đáp ứng mục tiêu.
-- Đội vận hành không biết ai có quyền thực hiện failover, ai xác nhận dữ liệu nghiệp vụ và ai ra quyết định quay về vùng chính.
-- Việc khôi phục hoàn tất trên dashboard nhưng người dùng không thể tạo đơn, thanh toán hoặc truy xuất trạng thái đơn.
+- Backups exist yet no one ever tested restoring; during an emergency you discover missing extensions, missing encryption keys, wrong DB versions, or corrupted archives.
+- Databases restore cleanly, yet services stay unready because secrets/certificates, DNS, IAM, or network policies were never created in the standby region.
+- Applications boot up, yet message queues, outboxes, idempotency records, or payment states lag behind or mismatch restored DB data.
+- Regional failover works at the infrastructure layer, yet clients/mobile apps keep hitting stale DNS caches, old token issuers, or third-party endpoints that have not allowlisted the new region's IPs.
+- Asynchronous data replication introduces lag; "replica healthy" metrics do not prove the recovery point (RPO) meets targets.
+- Operations teams do not know who has authority to trigger failover, who signs off on business data, or who decides when to fail back.
+- Dashboards show recovery complete, yet users cannot place orders, pay, or check order status.
 
-**DR drill** là một thí nghiệm có kiểm soát nhằm kiểm chứng **khả năng phục hồi thực tế**, không chỉ kiểm tra sự tồn tại của kế hoạch. Nếu một bài diễn tập không ghi thời điểm, kết quả, bằng chứng và sai lệch so với mục tiêu thì rất khó chứng minh hệ thống sẵn sàng trước thảm họa.
+A **DR drill** is a controlled experiment verifying **actual recoverability**, not merely verifying that a plan document exists. If a drill fails to log timestamps, outcomes, evidence, and variances against targets, proving disaster readiness becomes very difficult.
 
-**Nguyên tắc:** Kiến trúc DR là một giả thuyết; diễn tập và phép đo biến giả thuyết thành bằng chứng.
+**Principle:** A DR architecture is a hypothesis; drills and measurements turn hypotheses into evidence.
 
-## 2. Phân biệt availability, resilience, disaster recovery và business continuity
+## 2. Distinguishing Availability, Resilience, Disaster Recovery, and Business Continuity
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core question | Example |
 | --- | --- | --- |
-| High availability (HA) | Thành phần lỗi nhỏ có được tự thay thế mà không làm gián đoạn đáng kể? | Một Pod hoặc node hỏng, traffic chuyển sang replica còn khỏe |
-| Resilience | Hệ thống chịu lỗi và giảm tác động thế nào? | Circuit breaker, retry budget, queueing, load shedding |
-| Disaster recovery (DR) | Khi mất một phần hạ tầng/trạng thái lớn, khôi phục ở đâu và bao lâu? | Khôi phục DB từ backup hoặc failover sang region dự phòng |
-| Business continuity (BC) | Doanh nghiệp tiếp tục hoạt động hoặc vận hành thủ công thế nào trong thời gian công nghệ gián đoạn? | Tiếp nhận đơn qua kênh dự phòng, đối soát sau |
-| Incident response | Ai nhận sự cố, điều phối, giảm tác động và thông báo? | On-call, incident commander, runbook, stakeholder updates |
-| Backup/restore | Có bản dữ liệu có thể dùng để khôi phục không? | Full backup + WAL/PITR + restore test |
-| Failover/failback | Đổi nơi phục vụ sang hệ dự phòng và quay lại an toàn? | Active-passive regional traffic switch |
+| High availability (HA) | Are minor component faults replaced automatically without major disruption? | One Pod or node fails; traffic shifts to healthy replicas |
+| Resilience | How does the system withstand faults and limit impact? | Circuit breakers, retry budgets, queueing, load shedding |
+| Disaster recovery (DR) | When losing major infrastructure/state, where and how long to recover? | Restoring DB from backups or failing over to a standby region |
+| Business continuity (BC) | How does the business keep running or operate manually during IT outages? | Taking orders via fallback channels, reconciling later |
+| Incident response | Who handles incidents, coordinates, mitigates, and communicates? | On-call, incident commander, runbooks, stakeholder updates |
+| Backup/restore | Do usable data copies exist for recovery? | Full backups + WAL/PITR + restore tests |
+| Failover/failback | Moving serving to standby and returning safely? | Active-passive regional traffic switch |
 
-Không phải mọi sự cố đều là thảm họa. Một lần Pod restart thường xử lý bằng HA, không cần kích hoạt DR. DR cần cho các tình huống vượt khả năng phục hồi tự động thông thường: mất toàn vùng, corruption lan sang replica, xóa dữ liệu quan trọng, ransomware, mất khả năng truy cập control plane hoặc lỗi dependency kéo dài.
+Not every incident is a disaster. A Pod restart is usually handled by HA without triggering DR. DR addresses events beyond ordinary automatic self-healing: full-region loss, corruption replicated to standbys, critical data deletion, ransomware, loss of control plane access, or prolonged dependency outages.
 
-**Diễn tập phải nêu chính xác phạm vi mất mát**. “Tắt một Pod và nó tự lên lại” là bài resilience/HA, không chứng minh khôi phục region hoặc restore từ backup sẽ đạt RTO/RPO.
+**Drills must state the exact scope of loss.** "Killing a Pod and watching it come back" is an HA/resilience test; it does not prove regional recovery or backup restores will meet RTO/RPO.
 
-## 3. Các mục tiêu phải định nghĩa trước: RTO, RPO và mức dịch vụ
+## 3. Pre-Defined Targets: RTO, RPO, and Service Levels
 
 ### 3.1. Recovery Time Objective (RTO)
 
-**RTO** là khoảng thời gian mục tiêu tối đa cho phép từ mốc gián đoạn được định nghĩa đến lúc **khả năng phục vụ tối thiểu đã cam kết** được khôi phục.
+**RTO** is the maximum allowed target duration from a defined disruption point until **minimum committed serving capability** is restored.
 
-Ví dụ: “Khi mất region chính, hành trình tạo đơn phải hoạt động trở lại trong 60 phút”. Cần ghi rõ:
-- Bắt đầu đo từ khi sự cố thực tế bắt đầu, khi phát hiện sự cố hay khi tuyên bố DR? Những mốc này khác nhau; nên giữ đầy đủ cả ba.
-- Điều gì được gọi là “hoạt động trở lại”: HTTP 200, tạo đơn bền vững, có thanh toán, hay số lượng lỗi đã trở về ngưỡng?
-- Tỷ lệ traffic, tenant, region, năng lực xử lý và SLO phục hồi tối thiểu là bao nhiêu?
+Example: "When the primary region is lost, the order-creation journey must resume within 60 minutes." Specify clearly:
+- Does measurement start at actual fault onset, fault detection, or DR declaration? These timestamps differ; record all three.
+- What defines "operating again": HTTP 200, durable order creation, working payments, or error rates back under thresholds?
+- What traffic ratio, tenants, regions, throughput, and minimum recovery SLO apply?
 
-Chỉ đo từ lúc người vận hành bấm nút restore sau 20 phút triage sẽ **không phản ánh toàn thời gian gián đoạn từ góc nhìn khách hàng**. Có thể đo cả “technical recovery duration” từ khi kích hoạt quy trình, nhưng khi đánh giá RTO phải dùng mốc đã chốt trước để tránh thay đổi định nghĩa sau diễn tập.
+Measuring only from when an operator clicks restore after 20 minutes of triage **understates total downtime from the customer's perspective**. You may also report "technical recovery duration" from procedure start, yet evaluate RTO against the pre-agreed baseline to avoid moving goalposts after a drill.
 
 ### 3.2. Recovery Point Objective (RPO)
 
-**RPO** là mức mất dữ liệu tối đa chấp nhận được tính theo thời gian tại thời điểm gián đoạn, không phải thời gian restore. Ví dụ RPO 5 phút có nghĩa trạng thái phục hồi không được bỏ sót các thay đổi bền vững quá 5 phút trước thời điểm sự cố theo định nghĩa dữ liệu liên quan.
+**RPO** is the maximum acceptable data loss measured in time back from the disruption timestamp, not restore duration. For example, a 5-minute RPO means restored state must miss no durable changes older than 5 minutes prior to the incident per the relevant data definition.
 
-Nếu database restore tới transaction cuối cùng ở 10:57 và thảm họa xảy ra lúc 11:00, thì **data recovery lag theo thời gian xấp xỉ 3 phút**. Nhưng nếu có một giao dịch thanh toán quan trọng lúc 10:58 bị thiếu, cần ghi nhận số bản ghi/tác động nghiệp vụ bị thiếu; “3 phút đạt RPO 5 phút” không có nghĩa đã đạt tính đúng đắn nghiệp vụ tuyệt đối.
+If the database restores to its last transaction at 10:57 and the disaster struck at 11:00, **time-based data recovery lag is roughly 3 minutes**. Yet if a critical payment transaction at 10:58 is missing, log the count of missing records/business impacts; "3 minutes beats a 5-minute RPO" does not automatically mean absolute business correctness was achieved.
 
-RPO không có nghĩa mất dữ liệu được phép tùy ý. Một số domain như sổ cái thanh toán có thể yêu cầu không mất giao dịch đã xác nhận, cần thiết kế journal, đối soát với provider và cơ chế phục hồi khác.
+RPO does not authorize arbitrary data loss. Certain domains like payment ledgers may require zero loss of confirmed transactions, requiring journals, provider reconciliation, and alternate recovery mechanisms.
 
-### 3.3. Những mục tiêu bổ sung
+### 3.3. Complementary Targets
 
-- **Maximum Tolerable Period of Disruption (MTPD/MAO):** thời gian gián đoạn tối đa doanh nghiệp chịu được trước hậu quả không thể chấp nhận.
-- **Work Recovery Time (WRT):** thời gian để hoàn tất việc phục hồi thao tác nghiệp vụ sau khi hệ công nghệ nền đã khả dụng, nếu tổ chức định nghĩa riêng.
-- **Minimum Business Continuity Objective (MBCO):** mức dịch vụ tối thiểu cần duy trì trong khủng hoảng.
-- **Recovery capacity:** phần trăm năng lực xử lý có thể phục vụ tại vùng phục hồi và thời gian đạt lại công suất đầy đủ.
-- **Consistency objective:** độ đúng của đơn hàng, thanh toán, sự kiện, số dư và trạng thái cross-service.
-- **Detection time:** khoảng thời gian từ khi gián đoạn đến lúc có tín hiệu và được xác nhận.
-- **Escalation/decision time:** thời gian chờ quyền và quyết định kích hoạt DR.
-- **Failback objective:** mức rủi ro và khoảng thời gian được phép khi quay về hệ chính.
+- **Maximum Tolerable Period of Disruption (MTPD/MAO):** longest outage a business can endure before unacceptable consequences occur.
+- **Work Recovery Time (WRT):** time to finish restoring business operations after underlying IT systems become available, if separately defined.
+- **Minimum Business Continuity Objective (MBCO):** minimum service level required during a crisis.
+- **Recovery capacity:** percentage of peak capacity servable in the recovery region and time to regain full capacity.
+- **Consistency objective:** accuracy of orders, payments, events, balances, and cross-service state.
+- **Detection time:** elapsed time from disruption until signaled and confirmed.
+- **Escalation/decision time:** time waiting for authorization and the DR activation decision.
+- **Failback objective:** acceptable risk and time window when returning to the primary system.
 
-RTO/RPO là hai trục khác nhau: restore nhanh từ một bản backup cũ có thể đạt RTO nhưng không đạt RPO; giữ dữ liệu rất mới trên một replica bị cô lập nhưng failover chậm cũng có thể đạt RPO mà trượt RTO.
+RTO and RPO are orthogonal axes: restoring fast from a stale backup may hit RTO while missing RPO; holding very fresh data on an isolated replica with slow failover may hit RPO while missing RTO.
 
-## 4. Ánh xạ mục tiêu theo hành trình người dùng và dữ liệu
+## 4. Mapping Targets to User Journeys and Data
 
-Không bắt đầu bằng “database của chúng ta RPO 15 phút”, mà hỏi **hành trình và dữ liệu nghiệp vụ nào cần được bảo vệ**.
+Never start with "our database has a 15-minute RPO"; ask **which business journeys and data require protection**.
 
-| Hành trình / tài sản | Mục tiêu minh họa | Mức ưu tiên | Điều kiện khôi phục |
+| Journey / asset | Illustrative target | Priority | Recovery criteria |
 | --- | --- | --- | --- |
-| Xác nhận thanh toán và đối soát | RTO 30 phút; không mất giao dịch đã ghi nhận | Rất cao | Ledger/transaction consistency, provider reconciliation |
-| Tạo và tra cứu đơn | RTO 60 phút; RPO 5 phút có cơ chế phục hồi chênh lệch | Cao | Order state, outbox, idempotency records |
-| Kiểm tra tồn kho | RTO 90 phút; dữ liệu nhất quán với reservation | Cao | Quantity/reservation được đối soát |
-| Xem sản phẩm | RTO 2 giờ; có thể dùng cache hợp lệ | Trung bình | Mở được danh mục và tìm kiếm cơ bản |
-| Recommendations | RTO 24 giờ hoặc degrade tạm | Thấp hơn | Ẩn/tải sau được mà không ảnh hưởng checkout |
-| Analytics batch | Có thể trì hoãn, cần replay đầy đủ | Theo nhu cầu | Dữ liệu có thể rebuild từ event source |
+| Payment confirmation & reconciliation | 30-min RTO; zero loss of recorded transactions | Very high | Ledger/transaction consistency, provider reconciliation |
+| Order creation & lookup | 60-min RTO; 5-min RPO with gap-recovery mechanics | High | Order state, outbox, idempotency records |
+| Inventory checks | 90-min RTO; data consistent with reservations | High | Reconciled quantities/reservations |
+| Product browsing | 2-hour RTO; valid caches acceptable | Medium | Catalog and basic search operational |
+| Recommendations | 24-hour RTO or temporary degrade | Lower | Can hide/defer without impacting checkout |
+| Batch analytics | Deferrable; requires full replay | As needed | Rebuildable from event sources |
 
-Các mục tiêu trên chỉ để giải thích, **không phải mặc định** cho doanh nghiệp cụ thể. Phải quyết định theo BIA (Business Impact Analysis), nghĩa vụ pháp lý, contractual SLA, dữ liệu và trade-off chi phí.
+These targets are explanatory only, **not defaults** for a real business. Set them via BIA (Business Impact Analysis), legal mandates, contractual SLAs, data traits, and cost trade-offs.
 
-Khi một hành trình phụ thuộc nhiều service, đặt RTO của hành trình dựa trên **đường găng phục hồi**, không phải lấy RTO của một service duy nhất. Payment đã hoạt động nhưng Order chưa restore thì checkout vẫn chưa đạt RTO.
+When a journey spans multiple services, base journey RTO on the **recovery critical path**, not a single service's RTO. Payment being up while Order has not restored still fails checkout RTO.
 
-## 5. Chuẩn bị Business Impact Analysis (BIA) cho bài diễn tập
+## 5. Preparing Business Impact Analysis (BIA) for Drills
 
-Trước khi chọn kịch bản, tập hợp:
+Before picking scenarios, gather:
 
-1. Hành trình nào tạo doanh thu, giao dịch hoặc nghĩa vụ pháp lý?
-2. Gián đoạn 5 phút, 1 giờ, 4 giờ, 24 giờ gây hậu quả gì?
-3. Dữ liệu nào có thể tái tạo, dữ liệu nào là authoritative, dữ liệu nào không thể mất?
-4. Dependency nội bộ/bên ngoài nào nằm trên critical path?
-5. Có cơ chế vận hành thủ công hoặc degraded mode nào chấp nhận được?
-6. Năng lực tối thiểu lúc khôi phục là bao nhiêu phần trăm tải đỉnh?
-7. Quy định retention, residency, privacy, contractual obligations?
-8. Ai chấp thuận mức mất dữ liệu và thời gian gián đoạn mục tiêu?
-9. Có đủ ngân sách cho warm standby, backup, cross-region replication không?
-10. Diễn tập có thể làm gián đoạn production hay không, quy trình phê duyệt là gì?
+1. Which journeys generate revenue, transactions, or legal obligations?
+2. What damage do 5-minute, 1-hour, 4-hour, and 24-hour outages cause?
+3. Which data is rebuildable, which is authoritative, and which cannot be lost?
+4. Which internal/external dependencies lie on the critical path?
+5. Are manual workarounds or degraded modes acceptable?
+6. What minimum recovery capacity is needed as a percentage of peak load?
+7. What retention, residency, privacy, and contractual rules apply?
+8. Who signs off on target data loss and downtime?
+9. Does budget cover warm standby, backups, and cross-region replication?
+10. Could drills disrupt production, and what is the approval workflow?
 
-BIA giúp tránh xây dựng kiến trúc active-active cực đắt cho một báo cáo nội bộ có thể chạy lại sau một ngày, trong khi bỏ qua luồng thanh toán có yêu cầu mất dữ liệu gần bằng không.
+BIA prevents spending heavily on expensive active-active setups for an internal report that can rerun a day later, while neglecting a payment flow needing near-zero loss.
 
-## 6. Các cấp diễn tập: từ tabletop đến full failover
+## 6. Drill Tiers: From Tabletop to Full Failover
 
-| Cấp | Bài diễn tập | Bằng chứng thu được | Điều chưa chứng minh |
+| Tier | Exercise type | Evidence gathered | What remains unproven |
 | --- | --- | --- | --- |
-| L0 – Documentation walk-through | Cùng đọc runbook, kiểm tra owner/link/permission | Kế hoạch có người hiểu, tài liệu không bị lạc | Không chứng minh restore thật |
-| L1 – Tabletop | Mô phỏng sự cố, ra quyết định trên giấy/bridge | Escalation, vai trò, timeline, giao tiếp | Không đo chính xác RTO kỹ thuật |
-| L2 – Restore isolated | Restore backup vào môi trường riêng | Backup dùng được, schema/data integrity, thời gian restore | Không chứng minh routing/capacity production |
-| L3 – Component or dependency failure | Ngắt một dependency test, test replay/failover | Resilience/restore theo phạm vi service | Không chứng minh mất toàn region |
-| L4 – Workflow/region rehearsal | Chạy các service và dependency thật trong môi trường tạm/dự phòng | End-to-end recovery, DNS/IAM/network, cross-service consistency | Có thể khác tải và quyền production |
-| L5 – Controlled production game day | Chuyển traffic/failover thật trong giới hạn được phê duyệt | Bằng chứng gần nhất với điều kiện thực | Rủi ro cao, không thay kiểm tra data corruption |
+| L0 – Documentation walk-through | Read runbooks together; check owners/links/permissions | Plan understood, docs not stale | Does not prove real restore |
+| L1 – Tabletop | Simulate incident and decisions on paper/bridge | Escalation, roles, timelines, comms | Does not measure technical RTO accurately |
+| L2 – Isolated restore | Restore backup into separate environment | Backup usability, schema/data integrity, restore time | Does not prove production routing/capacity |
+| L3 – Component or dependency failure | Disconnect a test dependency; test replay/failover | Service-scoped resilience/restore | Does not prove full-region loss |
+| L4 – Workflow/region rehearsal | Run real services and dependencies in staging/standby env | End-to-end recovery, DNS/IAM/network, cross-service consistency | May differ from production load and permissions |
+| L5 – Controlled production game day | Real traffic/failover shift within approved bounds | Closest evidence to real conditions | High risk; does not replace data-corruption checks |
 
-Có thể tổ chức **tabletop thường xuyên**, restore backup hàng tuần/tháng theo rủi ro, và full regional drill theo lịch ít hơn với sự chuẩn bị kỹ. Không có lịch chung cho mọi hệ thống; chọn theo độ quan trọng, thay đổi kiến trúc và yêu cầu kiểm toán.
+Run **tabletops frequently**, backup restores weekly/monthly by risk, and full regional drills on a curated cadence with thorough preparation. No universal schedule fits all systems; choose based on criticality, architectural churn, and audit mandates.
 
-**Không tuyên bố đạt regional RTO** chỉ dựa trên thời gian một database restore test trong lab. Báo cáo cần ghi rõ **cấp diễn tập và những thành phần bị loại khỏi phạm vi**.
+**Never claim regional RTO compliance** based solely on a lab database restore time. Reports must state the **drill tier and out-of-scope components**.
 
-## 7. Thư viện kịch bản thảm họa nên được ưu tiên theo rủi ro
+## 7. Disaster Scenario Library Prioritized by Risk
 
-Một số kịch bản:
+Examples:
 
-- **Mất toàn availability zone:** node/storage/network trong một zone không khả dụng.
-- **Mất region:** ingress, service, database, broker và tài nguyên quản lý trong region chính không dùng được.
-- **Lỗi control plane hoặc quyền quản trị:** không thể deploy/scale/xem trạng thái dù workload có thể còn chạy.
-- **Database corruption:** lỗi dữ liệu lan sang replica; failover sang replica không chữa được, phải PITR tới trước thời điểm corruption.
-- **Xóa dữ liệu nhầm:** bảng/object/topic bị xóa hoặc schema migration phá dữ liệu; backup/restore cần chứng minh.
-- **Ransomware/credential compromise:** phải bảo vệ backup bất biến và tách credential; ứng phó phải phối hợp security, không khôi phục ngay vào môi trường còn bị chiếm quyền.
-- **Object storage bucket bị lỗi/xóa:** app, media, artifact hoặc snapshot không truy cập được.
-- **Message broker mất dữ liệu:** event logs, consumer offsets, outbox và DLQ có thể không đồng bộ với DB.
-- **Secret/KMS outage:** có bản backup nhưng không giải mã được vì khóa hoặc access policy vắng mặt.
-- **DNS/traffic routing failure:** vùng dự phòng đã khỏe nhưng người dùng vẫn đi vào endpoint chết.
-- **Provider ngoài lỗi:** payment, email, identity provider hoặc DNS công cộng gián đoạn.
-- **Network partition/split-brain:** hai phía nghĩ mình là primary, gây ghi trùng hoặc bất nhất.
-- **Human error:** khôi phục nhầm version, chạy lệnh trên sai namespace, dùng sai runbook.
+- **Full availability-zone outage:** nodes/storage/networking in one AZ become unavailable.
+- **Region outage:** ingress, services, databases, brokers, and management resources in the primary region are unusable.
+- **Control plane or admin permission failure:** unable to deploy/scale/inspect state even if workloads keep running.
+- **Database corruption:** bad data replicates to standbys; failing over to replicas does not fix it—requires PITR before corruption.
+- **Accidental data deletion:** tables/objects/topics dropped or schema migration destroys data; backup/restore must prove recovery.
+- **Ransomware/credential compromise:** demands immutable backups and isolated credentials; response must coordinate with security without restoring directly into a still-compromised environment.
+- **Object storage bucket error/deletion:** apps, media, artifacts, or snapshots become inaccessible.
+- **Message broker data loss:** event logs, consumer offsets, outboxes, and DLQs fall out of sync with DBs.
+- **Secret/KMS outage:** backups exist yet cannot decrypt because keys or access policies are missing.
+- **DNS/traffic routing failure:** standby region is healthy yet users still hit dead endpoints.
+- **External provider outage:** payment, email, identity provider, or public DNS disrupted.
+- **Network partition/split-brain:** both sides believe they are primary, causing duplicate or conflicting writes.
+- **Human error:** restoring the wrong version, running commands in the wrong namespace, using an outdated runbook.
 
-Một bài diễn tập nên chỉ định rõ **failure injection**, duration, mức cô lập, dữ liệu nào bị ảnh hưởng và điều kiện được phép dừng.
+Each drill should explicitly specify **failure injection**, duration, isolation level, affected data, and stop conditions.
 
-## 8. Phạm vi kiểm soát: không biến diễn tập thành sự cố thật
+## 8. Scope Controls: Never Turn a Drill into a Real Incident
 
-Mọi DR drill có thể tác động tới dữ liệu và traffic. Trước khi thực hiện:
+Every DR drill risks impacting data and traffic. Before starting:
 
-- Có **owner, incident commander/drill lead, technical leads và observer** được chỉ định.
-- Đã chọn môi trường phù hợp (local/staging/isolated clone/pre-production/controlled production).
-- Có change approval theo rủi ro và thông tin tới stakeholder.
-- Có pre-flight backup/snapshot và xác nhận khôi phục được theo chính sách.
-- Có kill switch, rollback route, quỹ thời gian và ranh giới tài nguyên được phép tác động.
-- Có dữ liệu synthetic hoặc tenant canary có thể xóa an toàn; không “thử xóa bảng production”.
-- Có quyền hạn rõ ràng, MFA, break-glass có audit/TTL khi được phép.
-- Có tiêu chí **abort immediately**: tăng lỗi quá ngưỡng, nghi mất dữ liệu, security signal, không còn đường quay lại.
-- Có người theo dõi real-user SLO/capacity nếu thử trên production.
-- Có kế hoạch kết thúc diễn tập, dọn tài nguyên và xác minh không còn traffic đi vào môi trường test.
+- Assign **owners, incident commander/drill lead, technical leads, and observers**.
+- Select the proper environment (local/staging/isolated clone/pre-production/controlled production).
+- Obtain risk-matched change approvals and notify stakeholders.
+- Verify pre-flight backups/snapshots are recoverable per policy.
+- Prepare kill switches, rollback routes, timeboxes, and resource blast-radius limits.
+- Use synthetic data or safely deletable canary tenants; never "test-drop a production table".
+- Enforce explicit permissions, MFA, and audited/TTL-bound break-glass access where authorized.
+- Define **abort immediately** criteria: error spikes past thresholds, suspected data loss, security alerts, loss of rollback path.
+- Monitor real-user SLIs/capacity if testing in production.
+- Have teardown steps and verify zero lingering traffic hits test environments.
 
-**Diễn tập production có nguy cơ cao phải có sự cho phép và guardrail riêng.** Các ví dụ thao tác trong tài liệu nên được thử trên môi trường cô lập trước, không dùng làm lệnh phá hủy hạ tầng thật.
+**High-risk production drills require dedicated approvals and guardrails.** Command patterns in guides should always run in isolated environments first, never as live destructive commands.
 
-## 9. Xây dựng kế hoạch diễn tập một trang
+## 9. Writing a One-Page Drill Plan
 
-Một exercise charter ngắn giúp tất cả thành viên hiểu điều đang được kiểm chứng:
+A concise exercise charter aligns every participant on what is being tested:
 
 ~~~markdown
 # DR Drill Charter – Checkout regional recovery
 
 Exercise ID: DR-EXAMPLE-001
 System: checkout (Gateway, Order, Inventory, Payment, DB, Broker)
-Scenario: region chính không thể nhận traffic
+Scenario: primary region cannot accept traffic
 Exercise type: isolated-region rehearsal
-Environment: vùng thử nghiệm cô lập với dữ liệu tổng hợp
+Environment: isolated test region with synthetic data
 Business owner: Checkout Product
 Drill lead: SRE / Incident Commander
 Technical owners: Platform, Database, Messaging, Order, Payment
 Observers: Security, QA, Business Continuity
 
 Objective:
-- User journey restore RTO <= 60 phút (min. 50% baseline capacity)
-- Order data RPO <= 5 phút, kiểm tra bằng event/transaction markers
-- Không có double-charge/duplicate order business effect
-- Có bằng chứng end-to-end synthetic checkout hoàn tất
+- User journey restore RTO <= 60 minutes (min. 50% baseline capacity)
+- Order data RPO <= 5 minutes, verified by event/transaction markers
+- Zero double-charge/duplicate order business effects
+- Evidence of completed end-to-end synthetic checkout
 
 Start condition:
-- Health của recovery environment và quyền truy cập đã xác nhận
-- Bản backup/replica, test marker, dashboard sẵn sàng
-- Kill switch/rollback đã được kiểm tra
+- Health of recovery environment and permissions confirmed
+- Backups/replicas, test markers, and dashboards ready
+- Kill switch/rollback tested
 
 Abort condition:
-- Dữ liệu nằm ngoài phạm vi test bị tác động
-- Không thể cô lập traffic khỏi production
-- Có dấu hiệu mất toàn vẹn không thể khôi phục
-- Vượt timebox hoặc thiếu người quyết định
+- Data outside test scope affected
+- Unable to isolate traffic from production
+- Signs of unrecoverable integrity loss
+- Timebox exceeded or decision-maker unavailable
 
 Evidence:
 - Timeline, metrics, logs/traces, data checks, config revisions
-- Checklist pass/fail, action owner và kế hoạch cải tiến
+- Pass/fail checklist, action owners, and improvement plan
 ~~~
 
-Các mục tiêu và tên chỉ là minh họa. Kế hoạch nên lưu trong hệ thống quản lý thay đổi hoặc tài liệu phiên bản hóa, có review của những người chịu trách nhiệm.
+Targets and names are illustrative. Store charters in change management or versioned docs reviewed by accountable owners.
 
-## 10. Sơ đồ phụ thuộc và thứ tự phục hồi
+## 10. Dependency Diagram and Recovery Sequence
 
-Một hệ thống microservices hiếm khi có thứ tự restore đơn giản “start tất cả container”. Ví dụ:
+Microservices rarely recover by simply "starting all containers". Example:
 
 ~~~text
 Public DNS / Edge / Ingress
@@ -223,62 +223,62 @@ Public DNS / Edge / Ingress
                                 Downstream DB
 ~~~
 
-**Đường găng phục hồi** thường đi qua quyền truy cập/secret, data plane, DB, service bootstrap, traffic routing và nghiệp vụ validation. Một số thành phần có thể khôi phục song song nếu không phụ thuộc nhau:
+The **recovery critical path** typically runs through access/secrets, data plane, DBs, service bootstrap, traffic routing, and business validation. Independent components can recover in parallel:
 
-- Cluster/network/IAM cho vùng dự phòng.
-- Database restore/PITR và broker recovery.
-- Tái tạo application workloads bằng IaC/GitOps.
-- Thiết lập secrets/certificates và DNS/traffic controls.
-- Nạp cache có kiểm soát sau khi DB đã sẵn sàng.
-- Reconcile event/outbox và khởi động consumer.
-- Chạy synthetic business journeys cuối cùng.
+- Standby region cluster/networking/IAM.
+- Database restore/PITR and broker recovery.
+- Application workloads via IaC/GitOps.
+- Secrets/certificates and DNS/traffic controls.
+- Controlled cache warming once DBs are ready.
+- Event/outbox reconciliation and starting consumers.
+- End-to-end synthetic business journeys last.
 
-**Đừng bật consumer/publisher ghi dữ liệu trước khi xác định điểm phục hồi và fencing.** Nếu region cũ có thể vẫn nhận write, việc khởi động region mới có thể tạo split-brain. Cần một quyền primary rõ ràng (fencing, lease/epoch, writer routing) theo khả năng hạ tầng.
+**Never start write-capable consumers/publishers before locking down recovery points and fencing.** If the old region can still take writes, starting the new region risks split-brain. Enforce clear primary authority (fencing, lease/epoch, writer routing) per infrastructure capability.
 
-Đối với data corruption, restore cả broker và DB tới mốc không tương thích có thể làm phát lại hoặc làm mất sự kiện; phải thiết kế recovery boundary theo transaction/outbox/consumer offsets.
+For data corruption, restoring brokers and DBs to mismatched points replays or drops events; align recovery boundaries across transactions/outboxes/consumer offsets.
 
-## 11. Đo RTO bằng timeline có mốc định nghĩa trước
+## 11. Measuring RTO Using a Pre-Defined Milestone Timeline
 
-Một timeline minh họa:
+Illustrative timeline:
 
-| Mốc | Thời điểm | Ý nghĩa |
+| Milestone | Timestamp | Meaning |
 | --- | --- | --- |
-| T0 – fault begins | 10:00:00 | Region chính không còn phục vụ synthetic journey |
-| T1 – detected | 10:02:20 | Alert/SLO xác nhận lỗi |
-| T2 – declared | 10:05:00 | Incident commander kích hoạt DR |
-| T3 – action begins | 10:08:00 | Bắt đầu restore/failover |
-| T4 – infrastructure ready | 10:24:00 | Network, cluster, DB, broker đạt health cơ sở |
-| T5 – applications ready | 10:37:00 | Workloads Ready, ingress/identity hoạt động |
-| T6 – business verified | 10:48:00 | Synthetic checkout bền vững đạt điều kiện |
-| T7 – steady state | 10:55:00 | Latency/error/capacity ổn định theo acceptance window |
+| T0 – fault begins | 10:00:00 | Primary region stops serving synthetic journey |
+| T1 – detected | 10:02:20 | Alert/SLO confirms fault |
+| T2 – declared | 10:05:00 | Incident commander activates DR |
+| T3 – action begins | 10:08:00 | Restore/failover begins |
+| T4 – infrastructure ready | 10:24:00 | Network, cluster, DB, broker pass baseline health |
+| T5 – applications ready | 10:37:00 | Workloads Ready, ingress/identity live |
+| T6 – business verified | 10:48:00 | Durable synthetic checkout passes criteria |
+| T7 – steady state | 10:55:00 | Latency/error/capacity stabilize within acceptance window |
 
-Nếu RTO được định nghĩa T0 → T6, **observed RTO = 48 phút**. Nếu người báo cáo đo T3 → T5, chỉ là 29 phút kỹ thuật, không phải RTO user journey. Có thể công bố cả hai với nhãn chính xác.
+If RTO is defined T0 → T6, **observed RTO = 48 minutes**. Measuring T3 → T5 yields only 29 technical minutes, not user-journey RTO. Both may be published if accurately labeled.
 
-Các phần của RTO quan sát được:
+Observed RTO breakdown:
 
-- Detection: T1 − T0 = 2 phút 20 giây.
-- Decision/coordination: T3 − T1 = 5 phút 40 giây.
-- Infrastructure and data recovery: T4 − T3 = 16 phút.
-- Workload readiness: T5 − T4 = 13 phút.
-- Business validation: T6 − T5 = 11 phút.
-- Stabilization beyond minimal RTO: T7 − T6 = 7 phút.
+- Detection: T1 − T0 = 2 minutes 20 seconds.
+- Decision/coordination: T3 − T1 = 5 minutes 40 seconds.
+- Infrastructure and data recovery: T4 − T3 = 16 minutes.
+- Workload readiness: T5 − T4 = 13 minutes.
+- Business validation: T6 − T5 = 11 minutes.
+- Stabilization beyond minimal RTO: T7 − T6 = 7 minutes.
 
-Tổng của từng chặng chỉ đúng nếu mốc nối tiếp thực; khi hoạt động song song, phân tích bằng **critical path/DAG** thay vì cộng mọi task duration. Nếu các mốc không đo được, ghi rõ thời gian là ước tính và nguồn bằng chứng.
+Summing segments holds only when steps are strictly sequential; for concurrent tasks, analyze the **critical path/DAG** rather than summing all task durations. For unmeasured milestones, mark durations as estimates and cite evidence sources.
 
-### 11.1. Đồng hồ và nguồn thời gian
+### 11.1. Clocks and Time Sources
 
-- Dùng timestamp có timezone/UTC và đồng bộ đồng hồ của host.
-- Dùng hệ giám sát hoặc test harness độc lập ghi mốc bắt đầu/tác động.
-- Ghi cả **event time** và **ingestion time** nếu telemetry có delay.
-- Với cùng một process, dùng monotonic time cho elapsed duration.
-- Khi cross-region có clock skew, dùng common collector hoặc xác minh NTP/clock drift, không suy luận thứ tự chỉ từ log timestamp.
-- Ghi mốc **user journey actually succeeded** thay vì chỉ lần đầu Pod Ready.
+- Use timezone-aware/UTC timestamps and host clock synchronization.
+- Use independent monitoring or test harnesses to record fault/impact start times.
+- Record both **event time** and **ingestion time** when telemetry lags.
+- Within a single process, use monotonic clocks for elapsed durations.
+- Across regions with clock skew, use common collectors or verify NTP/drift rather than inferring event order solely from log timestamps.
+- Record **user journey actually succeeded**, not merely first Pod Ready.
 
-## 12. Đo RPO bằng marker dữ liệu và đối soát, không chỉ replication lag
+## 12. Measuring RPO via Data Markers and Reconciliation, Not Just Replication Lag
 
-RPO thường khó đo đúng hơn RTO. Một thiết kế phổ biến là đưa các **test markers** có timestamp/sequence vào authoritative store trước khi diễn tập, với tốc độ ghi đều và ID duy nhất.
+RPO is harder to measure accurately than RTO. A common technique writes **test markers** with timestamps/sequences into the authoritative store before a drill at a steady cadence and unique IDs.
 
-Ví dụ bảng test trong DB cô lập:
+Example test table in an isolated DB:
 
 ~~~sql
 CREATE TABLE recovery_probe_markers (
@@ -289,65 +289,65 @@ CREATE TABLE recovery_probe_markers (
 );
 ~~~
 
-Test writer định kỳ tạo record có sequence tăng, timestamp UTC và checksum của payload. Ghi **commit acknowledgement** bên ngoài vùng dự kiến gặp sự cố, ví dụ một controller/observer trong vùng độc lập. Sau restore, tìm **marker đã xác nhận commit cuối cùng còn hiện diện** và so sánh với tập marker đã xác nhận trước T0.
+A test writer periodically inserts incrementing sequences, UTC timestamps, and payload checksums. Persist **commit acknowledgments** outside the failing region—for example, in an independent controller/observer. Post-restore, find the **last acknowledged contiguous marker present** and compare against all markers acknowledged prior to T0.
 
-Cần cẩn trọng:
+Watch out for pitfalls:
 
-- Đừng lấy timestamp máy client chưa đồng bộ làm nguồn duy nhất.
-- Không chỉ kiểm tra `MAX(created_at)` trên restored DB nếu một số marker giữa chuỗi bị thiếu.
-- So sánh **tập marker/sequence contiguous**, checksum và số lượng bản ghi.
-- Phân biệt marker đã commit với marker được gửi nhưng chưa xác nhận commit.
-- Đo cả logical data validity: foreign keys, ledger balance, outbox/event state.
-- Nếu ghi ở nhiều shard/partition, cần marker riêng theo data domain; một marker toàn DB có thể không đại diện cho mọi partition.
-- Nếu sử dụng stream/CDC, kiểm tra đến log position/checkpoint cụ thể và khả năng replay.
+- Never rely solely on unsynchronized client machine clocks.
+- Never inspect only `MAX(created_at)` on the restored DB if intermediate markers are missing.
+- Verify **contiguous marker/sequence sets**, checksums, and record counts.
+- Separate committed markers from in-flight unacknowledged writes.
+- Check logical data validity too: foreign keys, ledger balances, outbox/event states.
+- Across shards/partitions, place markers per data domain; a single DB-wide marker may not represent every partition.
+- With streams/CDC, verify exact log positions/checkpoints and replayability.
 
-Ví dụ T0 lúc 11:00, các marker cuối cùng đã xác nhận trước sự cố gồm số 1000 ở 10:58, 1001 ở 10:59, 1002 ở 10:59:50; sau restore chỉ còn đến 1001. Nếu marker 1001 commit ở 10:59 và marker 1002 commit sau đó đã mất, tuổi điểm phục hồi cuối là khoảng 1 phút; **không được kết luận dữ liệu không mất**. Ghi rõ phần transaction mất, khoảng thời gian và danh sách có thể tái tạo.
+Example: T0 at 11:00; last acknowledged markers before failure were 1000 at 10:58, 1001 at 10:59, and 1002 at 10:59:50; post-restore only up to 1001 remains. Since 1001 committed at 10:59 and 1002 was lost, age of the last recovery point is roughly 1 minute; **never claim zero data loss**. Record lost transactions, the time window, and which items are regenerable.
 
-Nếu bất kỳ record nào bên trong khoảng đã phục hồi bị thiếu ngẫu nhiên, có thể có integrity issue dù `max timestamp` trông hợp lý.
+If any random record inside the recovered range is missing, an integrity issue exists even if `max timestamp` looks fine.
 
-## 13. Ghi nhận lượng dữ liệu mất và mức chênh lệch nghiệp vụ
+## 13. Recording Data Loss Volume and Business Discrepancies
 
-Bên cạnh observed RPO time, báo cáo cần:
+Alongside time-based observed RPO, reports need:
 
-| Thước đo | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Last durable commit before failure | Mốc/sequence xác nhận dữ liệu trước sự cố |
-| Last recovered contiguous commit | Mốc/sequence liên tục cuối cùng được tìm thấy sau restore |
-| RPO observed | Chênh lệch thời gian theo định nghĩa đã chốt |
-| Missing committed records | Số record đã commit nhưng không có trong restored store |
-| Unexpected extra records | Dữ liệu phát sinh ở vùng khác/chưa được hợp nhất |
-| Integrity validation errors | Checksum mismatch, referential integrity, balance mismatch |
-| Outbox events needing replay | Event durable chưa publish/consumer chưa xử lý |
-| Business transactions needing reconciliation | Thanh toán/đơn hàng/trả hàng kết quả chưa rõ |
-| Data reconstruction duration | Thời gian bổ sung để phục hồi dữ liệu có thể tái tạo |
-| Residual loss/exceptions | Tổn thất còn lại không thể tự khôi phục |
+| Last durable commit before failure | Commit milestone/sequence prior to incident |
+| Last recovered contiguous commit | Latest unbroken sequence found post-restore |
+| RPO observed | Time difference per agreed definition |
+| Missing committed records | Count of committed records absent from restored store |
+| Unexpected extra records | Data created in another region/unmerged |
+| Integrity validation errors | Checksum mismatches, referential integrity, balance errors |
+| Outbox events needing replay | Durable events unpublished/unconsumed |
+| Business transactions needing reconciliation | Payments/orders/returns with unclear outcomes |
+| Data reconstruction duration | Extra time to rebuild regenerable data |
+| Residual loss/exceptions | Remaining losses unrecoverable automatically |
 
-**RPO 5 phút không cho phép bỏ qua correctness:** Ví dụ một Order xác nhận thành công nhưng Payment Ledger bị mất hoặc Provider đã charge mà Order không biết. Cần có kế hoạch đối soát và quy định rõ dữ liệu nào **zero-loss** hoặc **recoverable via external source of truth**.
+**A 5-minute RPO never excuses sacrificing correctness:** e.g., a confirmed Order missing its Payment Ledger, or a Provider charge unknown to Order. Design reconciliation and designate which data is **zero-loss** vs. **recoverable via external sources of truth**.
 
-Với RPO theo thời gian, hãy ghi rõ đồng hồ, cách xác định commit và population. Không cộng các khoảng mất dữ liệu của nhiều database thành một số RPO tổng mà không giải thích consistency model.
+For time-based RPO, document clocks, commit determination, and population scope. Never add data-loss windows across multiple databases into a single number without explaining the consistency model.
 
-## 14. Thiết kế backup phù hợp với diễn tập
+## 14. Designing Backups Suited for Drills
 
-Để restore test thực sự hữu ích, inventory backup nên có:
+To make restore tests meaningful, backup inventories should track:
 
-- Loại backup: full, incremental/differential, snapshot, WAL/binlog, PITR.
-- Nguồn dữ liệu, phiên bản engine, schema và các extension.
-- Backup schedule, retention, replication region/account.
-- Độ trễ backup completion và verification.
-- Encryption, KMS key ID và khả năng giải mã trong recovery environment.
-- Access control, immutable storage/Object Lock nếu phù hợp chống ransomware.
-- Kiểm tra tính nhất quán snapshot cho nhiều volume/service.
-- Đường dẫn metadata/checksum và hướng dẫn tìm bản phù hợp.
-- Chính sách retention của backup và dữ liệu nhạy cảm.
-- Thời gian restore theo dung lượng và tốc độ storage thực tế.
+- Backup types: full, incremental/differential, snapshot, WAL/binlog, PITR.
+- Data sources, engine versions, schemas, and extensions.
+- Schedules, retention, replication regions/accounts.
+- Backup completion and verification latency.
+- Encryption, KMS key IDs, and decryptability in the recovery environment.
+- Access controls, immutable storage/Object Lock against ransomware.
+- Multi-volume/multi-service snapshot consistency checks.
+- Metadata/checksum paths and instructions to locate the right copy.
+- Retention rules for backups and sensitive data.
+- Restore times measured against real storage sizes and speeds.
 
-**Backup success job không phải restore proof.** Một job báo “Completed” chỉ chứng minh quá trình tạo bản sao kết thúc theo logic công cụ. Diễn tập cần restore sang instance riêng và chạy integrity checks; nếu restore volume mà ứng dụng không thể giải mã dữ liệu do thiếu KMS, kết quả vẫn thất bại.
+**A "Backup job succeeded" signal is not restore proof.** A "Completed" job only proves copy creation ended per tool logic. Drills must restore to an isolated instance and run integrity checks; if a volume restores yet apps cannot decrypt due to missing KMS, the drill still fails.
 
-Không thử cơ chế “restore” bằng cách chạy backup trực tiếp lên database production đang hoạt động. Cần dùng instance/schema/cluster khác với network và credentials riêng.
+Never test "restore" by running backups onto a live production database. Use a separate instance/schema/cluster with isolated networking and credentials.
 
-## 15. Point-in-time recovery (PITR) cho lỗi xóa/corruption
+## 15. Point-in-Time Recovery (PITR) for Deletion/Corruption
 
-Tình huống: một migration sai lúc 10:35 làm hỏng bảng Order. Standby replica đã nhận thay đổi xấu, nên failover replica không khắc phục được. Phải restore tới **mốc trước lỗi**, sau đó quyết định xử lý các giao dịch xảy ra giữa mốc restore và mốc hiện tại.
+Scenario: a bad migration at 10:35 corrupts the Order table. Standby replicas already applied the bad change, so replica failover cannot fix it. Restore to **before the error**, then decide how to handle valid transactions between the restore point and present.
 
 ~~~text
 10:00  Full backup / base snapshot
@@ -366,26 +366,26 @@ Validate schema/data
        |
        v
 Reconcile valid transactions after target
-```
+~~~
 
-Các bước phải được lập kế hoạch:
+Steps to plan:
 
-1. Xác định last known good recovery point bằng audit/change timeline.
-2. Xác minh backup và toàn bộ log segments cần cho PITR có thể truy cập.
-3. Khởi tạo DB restore **cô lập**, pin engine và extension.
-4. Replay logs đến target đã chọn, tránh lặp lại migration corrupt.
-5. Chạy integrity checks và test queries trên bản restore.
-6. Xác định giao dịch hợp lệ được commit sau target; có thể cần replay từ outbox/provider/journal.
-7. Phê duyệt cutover và fencing writer cũ.
-8. Mở traffic theo canary và quan sát dữ liệu nghiệp vụ.
+1. Identify the last known good recovery point via audit/change timelines.
+2. Confirm backups and all WAL/log segments needed for PITR are reachable.
+3. Spin up an **isolated** restore DB, pinning engine and extensions.
+4. Replay logs to the chosen target, stopping before the corrupting migration.
+5. Run integrity checks and validation queries on the restored DB.
+6. Identify valid commits after the target; replay from outbox/providers/journals if applicable.
+7. Approve cutover and fence the old writer.
+8. Reopen traffic via canary while monitoring business data.
 
-**PITR đạt RTO nhanh nhưng có thể tạo một khoảng mất logic lớn hơn RPO** nếu nhiều giao dịch xảy ra sau điểm target. Báo cáo phải phản ánh cả thời gian restore, dữ liệu không có trong bản restore và khả năng khôi phục bằng đối soát.
+**PITR can hit a fast RTO while creating a logical loss window exceeding RPO** if many transactions occurred after the target. Reports must reflect restore duration, excluded data, and reconcilability.
 
-## 16. Khôi phục multi-service state: database không phải nguồn trạng thái duy nhất
+## 16. Recovering Multi-Service State: Databases Are Not the Sole State Holder
 
-Trong microservices, transaction có thể trải rộng Order DB, Payment DB, Inventory DB, outbox, Kafka, cache và external provider. Restore từng thành phần tới thời điểm khác nhau dẫn tới trạng thái không đồng nhất.
+In microservices, transactions span Order DB, Payment DB, Inventory DB, outbox, Kafka, caches, and external providers. Restoring components to differing points yields inconsistent state.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order DB:    order=PAID
@@ -394,219 +394,219 @@ Provider:   payment=CAPTURED
 Outbox:     OrderPaid event not yet published
 Kafka:      consumer already processed OrderPaid once
 Inventory:  stock reserved
-```
+~~~
 
-Không thể sửa bằng cách “cho tất cả service restart”. Cần xác định:
+You cannot fix this by "restarting all services". Define:
 
-- Authoritative source of truth cho từng domain.
-- Khả năng replay event từ outbox hoặc immutable log.
-- Consumer idempotency và dedupe keys.
-- Sagas/compensations cho các bước đã hoàn tất một phần.
-- Reconciliation với payment provider và finance/ledger.
-- Snapshot/checkpoint consistency giữa các store nếu có.
-- Các side effect không thể đảo ngược (email, SMS, charge, shipping dispatch).
-- Quy trình đánh dấu “uncertain outcome” thay vì đoán thất bại.
+- Authoritative sources of truth per domain.
+- Event replayability from outboxes or immutable logs.
+- Consumer idempotency and dedupe keys.
+- Sagas/compensations for partially completed flows.
+- Reconciliation with payment providers and finance/ledgers.
+- Cross-store snapshot/checkpoint consistency where available.
+- Irreversible side effects (email, SMS, charges, shipping dispatches).
+- Workflows to flag "uncertain outcome" rather than guessing failure.
 
-Một DR drill có giá trị phải có **test giao dịch xuyên service** trước/sau failure, không chỉ đối chiếu số row của database. Ví dụ xác minh một command ID tạo đúng một order và một payment effect dù event delivery/replay xảy ra nhiều lần.
+A worthwhile DR drill includes **cross-service transaction tests** spanning before and after failure, not just DB row counts. For example, verify one command ID yields exactly one order and one payment effect across repeated event deliveries/replays.
 
-## 17. Broker recovery, offsets, outbox và DLQ
+## 17. Broker Recovery, Offsets, Outboxes, and DLQs
 
-Các vấn đề thường bị bỏ sót:
+Commonly overlooked issues:
 
-- Kafka topic có retention ngắn hơn thời gian outage, event cũ mất trước khi consumer phục hồi.
-- Consumer offsets được restore đến mốc khác so với DB consumer, gây skip hoặc replay message.
-- Event đã publish nhưng outbox vẫn đánh dấu chưa publish khi DB khôi phục; sẽ có duplicate.
-- Event đã được xử lý nhưng bảng idempotency/dedupe chưa khôi phục cùng trạng thái; redelivery sinh tác động trùng.
-- DLQ và retry topics không được đưa vào backup/replication; mất danh sách sự kiện lỗi cần xử lý.
-- RabbitMQ unacked deliveries được redeliver sau failover; consumer không chuẩn bị idempotency.
-- Schema registry/compatibility artifacts bị thiếu ở vùng DR, consumer không deserialize được event cũ.
+- Kafka topic retention shorter than outage duration purges old events before consumers recover.
+- Consumer offsets restored to a different point than the consumer DB skip or replay messages.
+- Events published yet outbox rows still marked unpublished upon DB restore create duplicates.
+- Events processed yet idempotency/dedupe tables restored older cause duplicate effects on redelivery.
+- DLQs and retry topics omitted from backups/replication lose failed events needing handling.
+- RabbitMQ unacked deliveries redeliver post-failover to consumers lacking idempotency.
+- Schema registry/compatibility artifacts missing in the DR region break deserialization of older events.
 
-**Quy tắc:** Khi restore broker hoặc offset, phải đối chiếu DB consumer/outbox và bảo đảm mỗi event có business effect phù hợp. Không reset offset về latest để “lag=0” nếu điều đó bỏ qua nghiệp vụ chưa xử lý.
+**Rule:** When restoring brokers or offsets, reconcile with consumer/outbox DBs and ensure each event triggers the right business effect. Never reset offsets to `latest` just to show `lag=0` if doing so drops unprocessed work.
 
-Diễn tập có thể tạo một tập message đánh dấu sequence, cố tình crash consumer ở điểm trước/sau commit/ack rồi khôi phục; assert dữ liệu bền vững cuối cùng và số side effects không trùng. Nếu không thể khôi phục broker đầy đủ, kế hoạch phải nêu rõ cơ chế tái tạo event từ nguồn khác.
+Drills can inject sequence-tagged messages, deliberately crash consumers before/after commit/ack, recover, and assert final durable state and zero duplicate side effects. If the broker cannot fully recover, plans must specify regenerating events from alternate sources.
 
-## 18. Chuyển vùng: active-passive, pilot light, warm standby, active-active
+## 18. Region Switching: Active-Passive, Pilot Light, Warm Standby, Active-Active
 
-| Chiến lược | Năng lực vùng dự phòng | Ưu điểm | Rủi ro chính |
+| Strategy | Standby region readiness | Pros | Main risks |
 | --- | --- | --- | --- |
-| Backup and restore | Hạ tầng/DB có thể chưa chạy, khởi tạo khi cần | Chi phí vận hành thấp hơn | RTO dài, phụ thuộc provisioning và restore |
-| Pilot light | Hạ tầng dữ liệu/cốt lõi duy trì ở mức tối thiểu | Phục hồi nhanh hơn cold restore | Khởi tạo app/capacity vẫn mất thời gian |
-| Warm standby | Một phần hệ thống luôn chạy và nhận replication | RTO thường ngắn hơn | Chi phí và rủi ro cấu hình drift |
-| Active-passive | Một site chính, site dự phòng theo chính sách | Đường đi write rõ nếu fencing tốt | Cutover, data lag, capacity và permission |
-| Active-active | Nhiều region cùng nhận traffic/write | Khả năng phục vụ cao khi lỗi vùng | Consistency, conflict resolution, split-brain rất phức tạp |
+| Backup and restore | Infra/DB idle or unprovisioned until needed | Lower operating cost | Long RTO; depends on provisioning and restore |
+| Pilot light | Core data/foundational infra kept minimal | Faster than cold restore | App/capacity spin-up still takes time |
+| Warm standby | Subset of system always running receiving replication | Typically shorter RTO | Cost and configuration drift risks |
+| Active-passive | One primary, standby switches per policy | Clear write path if fenced well | Cutover, data lag, capacity, permissions |
+| Active-active | Multiple regions accept traffic/writes | High availability under region outage | Consistency, conflict resolution, split-brain very complex |
 
-Không có một chiến lược tối ưu cho mọi domain. Đối với dữ liệu tài chính, multi-writer không có quy tắc conflict rõ có thể tệ hơn active-passive. Một hệ thống không cần RTO phút có thể chọn backup/restore để giảm chi phí và độ phức tạp.
+No single strategy fits every domain. For financial data, multi-writer lacking strict conflict rules can be worse than active-passive. Systems not needing minute-level RTO can choose backup/restore to save cost and complexity.
 
-**Diễn tập phải khớp strategy thật**. Chỉ khởi động một bản copy ứng dụng ở vùng thứ hai không chứng minh failover thành công nếu database, KMS, auth, DNS và provider integration vẫn trỏ về vùng chính.
+**Drills must match the real strategy.** Starting an app copy in a second region proves nothing about failover if databases, KMS, auth, DNS, and provider integrations still point to the primary region.
 
-## 19. Chuỗi thao tác regional failover
+## 19. Regional Failover Sequence
 
-Một quy trình tổng quát cho active-passive:
+General sequence for active-passive:
 
-1. Phát hiện và phân loại tình trạng mất vùng chính.
-2. Quyết định kích hoạt DR theo policy và business impact.
-3. **Fencing primary writer** hoặc chứng minh vùng chính không thể tiếp tục nhận write.
-4. Xác định replication position và dữ liệu có nguy cơ mất.
-5. Promote standby data store và bảo vệ khỏi split-brain.
-6. Kiểm tra broker/queue, schema registry, KMS, secrets và dependencies cần thiết.
-7. Khởi động hoặc scale workloads vùng dự phòng, chạy readiness thực.
-8. Chuyển routing (DNS/anycast/global LB/edge) theo thiết kế.
-9. Chạy synthetic test theo user journey và kiểm tra security/authorization.
-10. Quan sát error rate, p95/p99 latency, capacity, queue age và data reconciliation.
-11. Công bố trạng thái khôi phục **có điều kiện** khi đạt mức tối thiểu đã định.
-12. Tiếp tục đối soát, tăng capacity, xử lý backlog và chuẩn bị kế hoạch failback.
+1. Detect and classify primary region loss.
+2. Decide DR activation per policy and business impact.
+3. **Fence the primary writer** or prove the primary region cannot accept further writes.
+4. Determine replication positions and data-at-risk windows.
+5. Promote standby datastores and guard against split-brain.
+6. Verify brokers/queues, schema registry, KMS, secrets, and required dependencies.
+7. Boot or scale standby workloads and run real readiness checks.
+8. Switch routing (DNS/anycast/global LB/edge) as designed.
+9. Execute synthetic user-journey tests and verify security/authorization.
+10. Monitor error rates, p95/p99 latency, capacity, queue age, and data reconciliation.
+11. Declare **conditional** recovery once minimum targets are met.
+12. Continue reconciliation, scale capacity, drain backlogs, and prepare failback plans.
 
-**DNS TTL không phải công tắc tức thời.** Client có thể cache lâu hơn TTL, kết nối HTTP/2/WebSocket còn mở và các edge proxy có chu kỳ cập nhật riêng. Phải đo hiệu quả routing bằng synthetic probes từ nhiều điểm, không chỉ nhìn record DNS mới.
+**DNS TTL is not an instant switch.** Clients may cache longer than TTL, HTTP/2/WebSocket connections stay open, and edge proxies refresh on their own schedules. Measure routing effectiveness using synthetic probes from multiple locations, not just inspecting updated DNS records.
 
-Failover có thể tạo khả năng xử lý thấp hơn bình thường. Nếu mục tiêu RTO được tính ở 50% capacity, phải ghi rõ đó là **minimum recovered service**, không gọi là phục hồi full load.
+Failover may run at lower capacity than normal. If RTO targets 50% capacity, label it **minimum recovered service**, never full-load recovery.
 
-## 20. Bảo vệ chống split-brain và thay đổi primary
+## 20. Split-Brain Prevention and Primary Changes
 
-Trong network partition, site chính có thể vẫn chạy nhưng không còn nhìn thấy control plane. Nếu site DR cũng được bật nhận write, cùng một order có thể được cập nhật khác nhau ở hai nơi.
+During a network partition, the primary site may keep running while isolated from the control plane. If the DR site also opens for writes, the same order can diverge in two places.
 
-Biện pháp theo khả năng hạ tầng:
+Infrastructure controls:
 
-- Quorum/leader election với fencing token hoặc epoch đơn điệu.
-- Lease được kiểm soát và tính đến clock/network failure.
-- Chỉ một writer được traffic router và database chấp thuận.
-- Database promotion có thao tác bảo vệ/lock primary cũ.
-- Application kiểm tra epoch/fencing token trước mutation trọng yếu.
-- Idempotency keys và conflict detection giúp giảm side effects khi replay.
-- Quy trình “quarantine old primary” trước khi reconnect/failback.
+- Quorum/leader election with fencing tokens or monotonic epochs.
+- Controlled leases accounting for clock/network failures.
+- Traffic routers and databases accept only a single authorized writer.
+- Database promotion enforces locks/protection against the old primary.
+- Applications validate epoch/fencing tokens prior to critical mutations.
+- Idempotency keys and conflict detection curb replay side effects.
+- "Quarantine old primary" procedures prior to reconnect/failback.
 
-**Một diễn tập failover chỉ an toàn khi có thể xác định vùng nào được phép ghi**. Nếu không xác minh fencing, không nên mở traffic production ghi vào standby chỉ vì replica đã quảng cáo healthy.
+**A failover drill is safe only when write authority is determinable.** Without verified fencing, never open production write traffic to a standby merely because its replica reports healthy.
 
-## 21. Infrastructure as Code và configuration drift
+## 21. Infrastructure as Code and Configuration Drift
 
-DR chỉ có thể lặp lại nếu hạ tầng vùng dự phòng được tạo lại từ source of truth:
+DR is repeatable only when standby infrastructure builds cleanly from sources of truth:
 
-- Terraform/Pulumi/CloudFormation hoặc công cụ IaC tương đương.
-- Kubernetes manifests/Helm/Kustomize/GitOps với version đã kiểm chứng.
-- Secret references/identity roles/network policy được tái lập.
-- Ingress/domain/certificate/registry access có khả năng hoạt động khi primary outage.
-- Database engine/extensions/storage classes/backup repository có version phù hợp.
-- Application artifacts được pin bằng immutable digest, không lệ thuộc tag latest.
-- Feature flag, runtime config, migration và event schema versions tương thích.
-- External providers biết IP/region/callback URLs của vùng DR khi cần.
+- Terraform/Pulumi/CloudFormation or equivalent IaC.
+- Kubernetes manifests/Helm/Kustomize/GitOps at verified versions.
+- Reproducible secret references/identity roles/network policies.
+- Ingress/domains/certificates/registry access working during primary outages.
+- Matching database engines/extensions/storage classes/backup repositories.
+- Application artifacts pinned by immutable digests, never `latest` tags.
+- Compatible feature flags, runtime configs, migrations, and event schema versions.
+- External providers aware of DR region IPs/callback URLs where required.
 
-Một diễn tập nên đo **thời gian provisioning** riêng và phát hiện những thao tác thủ công chưa được mã hóa. Nếu chỉ một người biết cách tạo subnet hoặc cấp IAM, đó là single point of failure trong runbook.
+Drills should measure **provisioning time** separately and expose uncoded manual steps. If only one person knows how to build a subnet or grant IAM, that is a single point of failure in the runbook.
 
-**Không đưa bí mật vào code hoặc Markdown DR plan**. IAM/KMS/secret manager cần được kiểm tra bằng test principal được cấp quyền phù hợp, đồng thời đảm bảo khôi phục được khi chính account/region chính không truy cập được.
+**Never embed secrets in code or Markdown DR plans.** Test IAM/KMS/secret managers using appropriately scoped test principals while ensuring recoverability even when primary accounts/regions are unreachable.
 
-## 22. IAM, KMS và security trong khôi phục
+## 22. IAM, KMS, and Security in Recovery
 
-Restore thường đòi quyền cao. Các lỗi phổ biến:
+Restores often require elevated privileges. Common pitfalls:
 
-- Bản backup được mã hóa bằng key chỉ có trong region/account đã mất.
-- Recovery service account không có quyền đọc snapshot, tạo volume, promote DB hoặc cập nhật routing.
-- Chứng chỉ TLS đã hết hạn, trust chain/callback URL chưa cấu hình ở vùng phụ.
-- Secret được copy thủ công từ production, tạo nguy cơ rò rỉ.
-- Security team không có trong kế hoạch ransomware/credential compromise.
-- Cơ chế break-glass đòi vào SSO/identity provider đang outage.
+- Backups encrypted with keys existing only in the lost region/account.
+- Recovery service accounts lacking rights to read snapshots, create volumes, promote DBs, or update routing.
+- Expired TLS certificates or unconfigured trust chains/callback URLs in the standby region.
+- Secrets copied manually from production, risking leaks.
+- Security teams omitted from ransomware/credential-compromise plans.
+- Break-glass paths depending on an SSO/identity provider currently down.
 
-Runbook cần quy định:
+Runbooks must specify:
 
-1. Ai có quyền kích hoạt DR và quyền tối thiểu của từng action?
-2. Quyền break-glass được cấp, audit và thu hồi thế nào?
-3. Backup encryption keys có thể dùng tại vùng dự phòng không?
-4. Có cơ chế khôi phục identity/SSO/DNS khi dependency chính không khả dụng không?
-5. Dữ liệu khôi phục có tuân thủ residency và privacy policy không?
-6. Ai phê duyệt mở traffic sau khi xác minh security posture?
-7. Làm sao bảo toàn forensic evidence khi nghi ransomware?
-8. Khi nào cần cô lập backup immutable khỏi credential bị chiếm quyền?
+1. Who may trigger DR and least-privilege rights per action?
+2. How is break-glass access granted, audited, and revoked?
+3. Are backup encryption keys usable in the standby region?
+4. Can identity/SSO/DNS recover when primary dependencies fail?
+5. Does recovered data obey residency and privacy policies?
+6. Who approves reopening traffic after security posture verification?
+7. How is forensic evidence preserved if ransomware is suspected?
+8. When must immutable backups be isolated from compromised credentials?
 
-Diễn tập với dữ liệu synthetic và quyền hẹp có thể kiểm tra phần lớn routing và permission. Không sử dụng tài khoản admin production chỉ để “cho test chạy dễ”.
+Drills using synthetic data and scoped permissions test most routing and IAM paths. Never use production admin accounts just to "make the test pass easily".
 
-## 23. Diễn tập khôi phục từ backup: chuỗi bước thực tế
+## 23. Backup Recovery Drill: Practical Step Sequence
 
-Ví dụ bài isolated restore của Order Database:
+Example isolated restore of Order Database:
 
 ~~~text
 Pre-flight:
-  - Chốt backup ID, database version, recovery target và run ID
-  - Chuẩn bị VPC/namespace hoặc DB instance riêng
-  - Xác minh test KMS key/access và storage quota
-  - Ghi số rows/checksum/markers tại nguồn trước exercise
+  - Lock in backup ID, database version, recovery target, and run ID
+  - Prepare separate VPC/namespace or DB instance
+  - Verify test KMS key/access and storage quota
+  - Record row counts/checksums/markers at source before exercise
 
 Execute:
-  1. Bắt đầu đo thời gian từ mốc đã định
-  2. Tạo instance đích cô lập
+  1. Start timer from defined baseline
+  2. Provision isolated target instance
   3. Restore snapshot/base backup
-  4. Apply WAL/binlog/PITR đến recovery target
-  5. Start DB, kiểm tra schema/extensions
-  6. Chạy integrity probes, marker checks
-  7. Start Order Service với config test
-  8. Chạy synthetic create/read/order state
+  4. Apply WAL/binlog/PITR to recovery target
+  5. Start DB, verify schema/extensions
+  6. Run integrity probes, marker checks
+  7. Start Order Service with test config
+  8. Execute synthetic create/read/order state flows
   9. Verify outbox/idempotency/replay constraints
-  10. Ghi thời gian, trạng thái và evidence
+  10. Record timestamps, status, and evidence
 
 Teardown:
-  - Xác minh không có traffic production vào DB test
-  - Lưu evidence đã redact
-  - Xóa instance, volume, secret test theo policy
+  - Confirm zero production traffic hits test DB
+  - Archive redacted evidence
+  - Delete test instance, volumes, and test secrets per policy
 ~~~
 
-Đo riêng: thời gian truy cập backup, provisioning, restore bytes, WAL replay, schema validation, service startup, business verification. Nếu restore rất nhanh nhưng kiểm tra dữ liệu mất 40 phút, đó vẫn là phần của RTO tùy mốc định nghĩa.
+Measure separately: backup access time, provisioning, byte restore, WAL replay, schema validation, service startup, and business verification. If restoring is fast yet data validation takes 40 minutes, that still counts toward RTO depending on definitions.
 
-**Không dùng database production làm đích restore.** Việc overwrite có thể xóa dữ liệu sống và khiến “diễn tập” trở thành thảm họa thật.
+**Never target a live production database for restore tests.** Overwriting live data turns a "drill" into an actual disaster.
 
-## 24. Diễn tập mất broker: những điều cần xác minh
+## 24. Broker Outage Drill: What to Verify
 
-Giả sử Kafka primary không sẵn sàng, Order vẫn ghi outbox và publisher chờ. Một bài DR cần:
+Suppose primary Kafka goes down while Order keeps writing to the outbox and the publisher waits. A DR drill checks:
 
-- Producer không làm mất event đã commit trong outbox.
-- Khi broker phục hồi, publisher phát lại với message ID/idempotency key ổn định.
-- Consumer khôi phục offset/checkpoint tương thích với DB side effects.
-- Dedupe store đã được khôi phục để không tạo duplicate authorization/notification.
-- Các topic quan trọng, partitioning, ACL, schema registry và retention được tái tạo.
-- DLQ/retry topics có thể phục hồi hoặc có quy trình tái tạo.
-- `oldest_message_age` giảm và throughput xử lý đủ để drain backlog.
-- Không dùng “lag=0 sau reset latest” làm dấu hiệu thành công.
-- Xác minh trạng thái nghiệp vụ cuối của các Order test.
-- Đo thời gian từ khi broker outage đến khi workflow hoàn thành lại.
+- Producers lose zero committed outbox events.
+- Upon broker recovery, publishers re-emit with stable message IDs/idempotency keys.
+- Consumers restore offsets/checkpoints aligned with DB side effects.
+- Dedupe stores recovered so duplicate authorizations/notifications do not fire.
+- Critical topics, partitioning, ACLs, schema registry, and retention are recreated.
+- DLQ/retry topics recover or have regeneration procedures.
+- `oldest_message_age` drops and throughput drains the backlog.
+- Never treat `lag=0` after resetting to `latest` as success.
+- Final business states of test Orders are verified.
+- Elapsed time from broker outage to workflow completion is measured.
 
-Cần phân biệt **service recovered** (broker chấp nhận message) và **business recovered** (backlog đã xử lý hoặc được quản lý trong ngưỡng). Nếu RTO chỉ yêu cầu nhận đơn mới mà backlog được drain sau, phải nêu riêng mục tiêu backlog recovery và nguy cơ dữ liệu chậm.
+Distinguish **service recovered** (broker accepts messages) from **business recovered** (backlog processed or bounded). If RTO covers only accepting new orders while draining backlog later, state the backlog recovery goal and delayed-data risks separately.
 
-## 25. Kịch bản mất external provider và chế độ suy giảm
+## 25. External Provider Outages and Degraded Modes
 
-Không phải lỗi dependency bên ngoài nào cũng kích hoạt DR hạ tầng. Có thể cần business continuity:
+Not every third-party dependency failure requires infrastructure DR. Business continuity handles:
 
-- Payment provider chính lỗi, provider dự phòng được lựa chọn theo chính sách nếu cho phép.
-- Không có provider thay thế, Order chuyển PENDING_PAYMENT và không hiển thị thành công giả.
-- Thông báo email chậm nhưng checkout được commit; dùng outbox và retry.
-- Identity provider không truy cập được; session hiện hành có thể tiếp tục trong giới hạn chính sách hoặc ứng dụng từ chối thao tác nhạy cảm.
-- Search mất index; có thể dùng cache/catalog simplified theo dữ liệu được phép.
-- DNS ngoài lỗi; global edge failover có thể cần provider/zone riêng.
+- Primary payment provider down → failover to backup provider if policy permits.
+- No backup provider → Order transitions to `PENDING_PAYMENT` rather than faking success.
+- Slow email notifications → checkout commits; outbox and retries handle later.
+- Identity provider unreachable → active sessions continue within policy limits while sensitive actions block.
+- Search index lost → serve policy-compliant cached/simplified catalog.
+- External DNS failure → global edge failover may need alternate providers/zones.
 
-Diễn tập phải kiểm tra user journey và correctness. Một payment timeout sau khi provider đã charge là kết quả không rõ; cần reconciliation trước retry, không coi “timeout” là chắc chắn thất bại.
+Drills must verify user journeys and correctness. A payment timeout after the provider charged is an uncertain outcome; reconcile before retrying rather than assuming "timeout" means failed.
 
-Không bỏ authentication, authorization hoặc validation khi sang DR mode trừ khi có chính sách rủi ro cụ thể đã được phê duyệt; availability không được đánh đổi bằng vi phạm bảo mật.
+Never strip authentication, authorization, or validation in DR mode without explicit approved risk policies; never trade security breaches for availability.
 
-## 26. Tạo synthetic business transactions để đo phục hồi
+## 26. Creating Synthetic Business Transactions to Measure Recovery
 
-Chỉ probe GET /health/ready không đủ chứng minh hệ thống đã hoạt động. Tạo **synthetic journey** với dữ liệu an toàn:
+Probing `GET /health/ready` alone does not prove the system works. Build **synthetic journeys** with safe data:
 
-1. Tạo test customer/tenant riêng.
-2. Gửi một request đặt đơn với `commandId`/idempotency key duy nhất.
-3. Xác minh Order được ghi bền vững.
-4. Kiểm tra Inventory reservation và trạng thái thanh toán giả lập/sandbox.
-5. Xác minh outbox event và consumer effect tương ứng.
-6. Gọi read API để kiểm tra dữ liệu sau khôi phục.
-7. Ghi trace ID, event IDs, timestamps và consistency check.
-8. Cleanup theo chính sách, không xóa bản ghi cần làm bằng chứng trước khi lưu báo cáo.
+1. Create a dedicated test customer/tenant.
+2. Send an order placement request with a unique `commandId`/idempotency key.
+3. Verify Order is durably persisted.
+4. Check Inventory reservation and simulated/sandbox payment state.
+5. Confirm outbox events and downstream consumer effects.
+6. Call read APIs to validate post-recovery data.
+7. Record trace IDs, event IDs, timestamps, and consistency checks.
+8. Clean up per policy without deleting evidence records prior to archiving reports.
 
-Nên có probe chạy **trước khi kích hoạt failure, trong quá trình và sau khi recovery**. Dữ liệu probe phải đủ khả năng xác định:
-- Thời điểm cuối cùng nhận transaction thành công trước lỗi.
-- Thời điểm đầu tiên có transaction thành công bền vững sau lỗi.
-- Những command đã được nhận nhưng không có kết quả rõ.
-- Các event được phát/nhận trùng hoặc mất.
-- Thời gian hoàn tất một hành trình thực tế từ góc người dùng.
+Run probes **before failure injection, during outage, and post-recovery**. Probe data should identify:
+- Last successful pre-fault transaction timestamp.
+- First durably successful post-fault transaction timestamp.
+- Commands accepted with uncertain outcomes.
+- Duplicated or lost events.
+- Actual end-to-end user-journey completion time.
 
-Dùng test account sandbox/canary được tách khỏi khách hàng thật và giới hạn tác động. Một kết quả HTTP 200 kèm body hợp lệ vẫn chưa đủ nếu data write thực tế rollback hoặc một bước thanh toán chưa kết thúc.
+Use isolated sandbox/canary test accounts limiting blast radius. An HTTP 200 with a valid body still fails if underlying DB writes rolled back or payment steps hung.
 
-## 27. Mô hình trạng thái cho bài diễn tập
+## 27. State Machine Model for a Drill
 
-Một drill có thể theo state machine:
+A drill can follow a state machine:
 
 ~~~text
 PLANNED
@@ -638,83 +638,83 @@ BUSINESS_VERIFIED
    v
 STABILIZING
    |
-   +--> ABORTED (nếu đạt stop condition)
+   +--> ABORTED (if stop condition reached)
    |
    v
 COMPLETED
    |
    v
 EVIDENCE_REVIEWED / ACTIONS_ASSIGNED
-```
+~~~
 
-Mỗi transition nên có:
-- Timestamp và nguồn thời gian.
-- Actor/automation ID chịu trách nhiệm.
-- Sự kiện hoặc metric làm bằng chứng.
-- Target môi trường, artifact/config version.
-- Những rủi ro/thao tác còn mở.
-- Điều kiện chuyển bước hoặc dừng.
+Each transition records:
+- Timestamp and clock source.
+- Accountable actor/automation ID.
+- Evidence event or metric.
+- Target environment, artifact/config versions.
+- Open risks/actions.
+- Gate or abort criteria.
 
-Không bỏ trạng thái ABORTED khỏi báo cáo: nếu phải dừng vì nguy cơ mất dữ liệu, diễn tập chưa chứng minh được mục tiêu và vẫn tạo một phát hiện có giá trị về guardrail.
+Never omit `ABORTED` drills from reports: halting to prevent data loss means the target was not proven yet still yields valuable guardrail findings.
 
-## 28. Các vai trò trong buổi diễn tập
+## 28. Roles During a Drill
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Exercise sponsor/business owner | Phê duyệt mục tiêu RTO/RPO theo impact, chấp thuận phạm vi |
-| Drill lead / incident commander | Điều phối, quyết định nhánh hành động và dừng diễn tập |
-| Safety officer | Theo dõi blast radius, stop conditions và quyền production |
-| Database recovery lead | Backup/PITR/replica, consistency và replication checkpoints |
-| Platform/network lead | IaC, cluster, IAM, traffic routing, DNS, certificates |
-| Messaging lead | Broker, topics/queues, consumer offsets, outbox, DLQ |
-| Application/service owners | Khởi động, config, readiness, user journey correctness |
-| Business verifier | Xác nhận đơn hàng/thanh toán và quy trình nghiệp vụ |
-| Observer/timekeeper | Ghi mốc, evidence, sai lệch và các bước thủ công |
-| Communications lead | Thông báo stakeholder, status, next update theo scope |
+| Exercise sponsor/business owner | Approves RTO/RPO targets by impact; approves scope |
+| Drill lead / incident commander | Coordinates, decides action branches, and halts drills |
+| Safety officer | Watches blast radius, stop conditions, and production permissions |
+| Database recovery lead | Backups/PITR/replicas, consistency, and replication checkpoints |
+| Platform/network lead | IaC, clusters, IAM, traffic routing, DNS, certificates |
+| Messaging lead | Brokers, topics/queues, consumer offsets, outbox, DLQs |
+| Application/service owners | Boot, config, readiness, user-journey correctness |
+| Business verifier | Validates orders/payments and business workflows |
+| Observer/timekeeper | Records timestamps, evidence, variances, and manual steps |
+| Communications lead | Updates stakeholders, status, next update per scope |
 
-Một người có thể kiêm vai trò khi bài diễn tập nhỏ; với full failover không nên để cùng một người vừa thao tác nguy hiểm vừa làm timekeeper duy nhất. Người quan sát độc lập giúp đo mốc khách quan.
+In small drills one person may wear multiple hats; in full failovers never make the person running risky commands the sole timekeeper. Independent observers keep timing objective.
 
-**Primary và secondary on-call** phải hiện diện hoặc có đường escalation rõ; một DR plan phụ thuộc duy nhất vào một kỹ sư đang nghỉ sẽ khó đạt RTO dù kiến trúc kỹ thuật hoàn hảo.
+**Primary and secondary on-call** must participate or have clear escalation paths; a DR plan relying on one engineer who happens to be on leave misses RTO regardless of architectural perfection.
 
-## 29. Ngân sách thời gian RTO theo từng pha
+## 29. Phased RTO Time Budget
 
-Giả sử mục tiêu phục hồi hành trình checkout 60 phút:
+Suppose checkout recovery targets 60 minutes:
 
-| Pha | Budget hoạch định | Chỉ số |
+| Phase | Planned budget | Metric |
 | --- | ---: | --- |
-| Detection và alert acknowledgment | 5 phút | T0 → xác nhận |
-| Tuyên bố DR và quyết định failover | 5 phút | Xác nhận → approve |
-| Fencing + xác định recovery point | 5 phút | Quyết định → data plan |
-| DB/infra recovery, chạy song song phù hợp | 20 phút | Critical recovery path |
-| Khởi động app và route traffic | 10 phút | Readiness + synthetic ingress |
-| Business validation, canary và ổn định tối thiểu | 10 phút | Checkout success |
-| Dự phòng | 5 phút | Unknowns |
-| **Tổng** | **60 phút** | |
+| Detection and alert acknowledgment | 5 minutes | T0 → acknowledged |
+| DR declaration and failover decision | 5 minutes | Acknowledged → approved |
+| Fencing + recovery point selection | 5 minutes | Decision → data plan |
+| DB/infra recovery, parallelized appropriately | 20 minutes | Critical recovery path |
+| App startup and traffic routing | 10 minutes | Readiness + synthetic ingress |
+| Business validation, canary, and min stability | 10 minutes | Checkout success |
+| Contingency buffer | 5 minutes | Unknowns |
+| **Total** | **60 minutes** | |
 
-Con số trên là phân bổ minh họa. Không được cộng thời gian của các công việc song song như thể nối tiếp; dùng critical path. Nếu chỉ riêng restore backup chiếm 50 phút khi mục tiêu là 60 phút, còn 10 phút cho detection, decision và business verification là quá ít; kiến trúc backup/standby hoặc quy trình phải được cải tiến.
+This allocation is illustrative. Never sum concurrent work as though sequential; use the critical path. If backup restore alone takes 50 minutes against a 60-minute target, leaving 10 minutes for detection, decisions, and business validation is unrealistic—improve the backup/standby architecture or processes.
 
-**RTO target khác RTO observed.** Nếu bài diễn tập đạt 58 phút nhưng diễn ra trong giờ ít traffic với data set bằng 10% production, ghi rõ điều kiện; không suy rộng thành cam kết sẽ đạt 60 phút khi thảm họa thật xảy ra ở peak load.
+**Target RTO differs from observed RTO.** If a drill finishes in 58 minutes during off-peak hours on 10% production data volume, document the conditions; never extrapolate that as a guarantee during real peak disasters.
 
-## 30. Phương pháp thu bằng chứng đo lường
+## 30. Methods for Gathering Verifiable Evidence
 
-Bằng chứng nên có khả năng kiểm chứng độc lập:
+Evidence should be independently verifiable:
 
-- Alert event và SLI/RUM hoặc synthetic failure timestamps.
-- Timeline từ incident bridge/chat, người thực hiện và quyết định.
-- Cloud/Kubernetes events cho provisioning, scheduling, rollout và readiness.
+- Alert events and SLI/RUM or synthetic failure timestamps.
+- Timelines from incident bridges/chat, actors, and decisions.
+- Cloud/Kubernetes events for provisioning, scheduling, rollouts, and readiness.
 - Backup job IDs, snapshot metadata, restore job IDs, WAL positions/checksums.
-- Replication lag, last durable commit và marker sequence.
-- Database integrity query results, counts/checksums, reconciliation summary.
-- Logs/traces cho synthetic journeys, correlation/transaction IDs.
-- DNS/global LB routing changes, endpoint health theo nhiều vị trí.
-- Error rate, latency p95/p99, throughput, queue age và saturation trong recovery.
-- KMS/IAM access checks và audit events (không công bố secret).
-- Resource/cost footprint của DR environment, nếu quan trọng.
-- Post-exercise anomalies và cleanup evidence.
+- Replication lag, last durable commits, and marker sequences.
+- Database integrity query outputs, counts/checksums, reconciliation summaries.
+- Logs/traces for synthetic journeys, correlation/transaction IDs.
+- DNS/global LB routing updates and multi-vantage endpoint health.
+- Error rates, p95/p99 latencies, throughput, queue age, and saturation during recovery.
+- KMS/IAM access checks and audit events (without exposing secrets).
+- DR environment resource/cost footprint where relevant.
+- Post-exercise anomalies and teardown evidence.
 
-**Không lưu mật khẩu, token, full database dumps hoặc dữ liệu PII vào báo cáo.** Lưu tham chiếu có quyền đến nơi bảo quản evidence phù hợp. Một screenshot dashboard không có query/window/timestamp đủ rõ có thể khó so sánh qua những lần diễn tập.
+**Never store passwords, tokens, full database dumps, or PII inside reports.** Store scoped references to protected evidence repositories. Dashboard screenshots lacking clear queries/windows/timestamps are hard to compare across drills.
 
-## 31. Template báo cáo kết quả diễn tập
+## 31. Drill Results Report Template
 
 ~~~markdown
 # DR Exercise Report – <exercise-id>
@@ -758,424 +758,424 @@ Bằng chứng nên có khả năng kiểm chứng độc lập:
 ## Final decision
 - Meets objective / partially meets / does not meet
 - Conditions for next drill.
-```
+~~~
 
-Bảng trên chỉ minh họa: nếu RTO/RPO đạt nhưng capacity đạt 45% thay vì mục tiêu 50%, **bài diễn tập chưa đạt đầy đủ acceptance criteria**. Không báo “DR pass” chỉ dựa trên hai chỉ số đẹp nhất. Đối với chỉ số không đo được, ghi `NOT_MEASURED`, không tự suy đoán là đạt.
+This table is illustrative: if RTO/RPO pass yet capacity reaches 45% vs. a 50% target, **the drill has not met full acceptance criteria**. Never report "DR pass" off the two prettiest metrics. Mark unmeasured items `NOT_MEASURED` rather than guessing they passed.
 
-## 32. Đánh giá pass/fail theo tiêu chí định trước
+## 32. Evaluating Pass/Fail Against Pre-Defined Criteria
 
-Có thể đặt tiêu chí:
+Criteria can be structured as:
 
-**RTO – PASS** khi synthetic business journey đạt điều kiện trong ngưỡng từ mốc T0 đã định nghĩa, có bằng chứng và mức traffic tối thiểu.
+**RTO – PASS** when synthetic business journeys meet conditions within threshold from defined T0, backed by evidence and minimum traffic load.
 
-**RPO – PASS** khi last recovered committed state nằm trong khoảng mục tiêu và không có thiếu dữ liệu bất thường ngoài chênh lệch đã được chấp nhận theo business policy.
+**RPO – PASS** when the last recovered committed state falls within target and no unexpected missing data exists beyond business-accepted variance.
 
-**Integrity – PASS** khi critical ledger/order invariants, event/outbox và idempotency checks đạt; không có duplicate hoặc unexplained missing critical transaction.
+**Integrity – PASS** when critical ledger/order invariants, events/outbox, and idempotency checks pass; zero duplicates or unexplained missing critical transactions.
 
-**Security – PASS** khi region DR giữ authentication/authorization/encryption và quyền least privilege theo policy; không dùng bypass nguy hiểm để làm bài diễn tập xanh.
+**Security – PASS** when the DR region maintains authentication/authorization/encryption and least privilege per policy; zero dangerous bypasses used to force green results.
 
-**Operational readiness – PASS** khi runbook, on-call/escalation, provisioning, evidence và recovery actions có thể thực hiện bởi người được phân công chứ không chỉ một tác giả hệ thống.
+**Operational readiness – PASS** when runbooks, on-call/escalation, provisioning, evidence, and recovery steps can be executed by assigned staff rather than just one original author.
 
-**Capacity – PASS** khi phục vụ được mức tải tối thiểu đã cam kết với error/latency guardrails trong observation window.
+**Capacity – PASS** when minimum committed load serves within error/latency guardrails across the observation window.
 
-Nếu một tiêu chí chưa có bằng chứng, kết luận là **not verified**, không tự động pass. Nếu đã khôi phục dịch vụ nhưng còn payment reconciliation backlog không xác định, chưa thể kết luận phục hồi nghiệp vụ hoàn tất.
+If any criterion lacks evidence, classify it **not verified** rather than passing automatically. If service is back yet an indeterminate payment reconciliation backlog remains, business recovery is not yet complete.
 
-## 33. Ví dụ đo bằng bảng kết quả
+## 33. Example Measurement Comparison Table
 
-Giả sử hai cuộc diễn tập cùng kịch bản regional failover:
+Suppose two drills test the same regional failover scenario:
 
-| Chỉ số | Target | Drill 1 | Drill 2 |
+| Metric | Target | Drill 1 | Drill 2 |
 | --- | ---: | ---: | ---: |
-| Detect | ≤ 5 phút | 6 phút | 2 phút |
-| Decision/approval | ≤ 5 phút | 12 phút | 4 phút |
-| Data restore/promotion | ≤ 20 phút | 24 phút | 15 phút |
-| App + routing | ≤ 15 phút | 18 phút | 11 phút |
-| Business verification | ≤ 10 phút | 11 phút | 7 phút |
-| User-journey RTO | ≤ 60 phút | 71 phút | 39 phút |
-| Data RPO | ≤ 5 phút | 8 phút | 3 phút |
+| Detect | ≤ 5 min | 6 min | 2 min |
+| Decision/approval | ≤ 5 min | 12 min | 4 min |
+| Data restore/promotion | ≤ 20 min | 24 min | 15 min |
+| App + routing | ≤ 15 min | 18 min | 11 min |
+| Business verification | ≤ 10 min | 11 min | 7 min |
+| User-journey RTO | ≤ 60 min | 71 min | 39 min |
+| Data RPO | ≤ 5 min | 8 min | 3 min |
 | Minimum usable capacity | ≥ 50% | 35% | 65% |
-| Critical data integrity | Không lỗi | 1 inconsistency | Không lỗi |
+| Critical data integrity | Zero errors | 1 inconsistency | Zero errors |
 
-Dữ liệu chỉ minh họa. Khi các pha thực tế chạy song song, tổng RTO ở bảng **không nhất thiết** bằng tổng các dòng phụ; quan hệ này phải được giải thích trong timeline thật. Sau Drill 1, action items có thể là:
-- Tự động hóa quyền truy cập DR và giảm approval bottleneck.
-- Bật replication lag alert và kiểm tra backup log chain.
-- Pre-provision capacity ở vùng dự phòng.
-- Bổ sung reconciliation cho outbox/consumer offsets.
-- Đo synthetic checkout qua global LB, không chỉ gọi Pod IP.
+Data is illustrative. When phases overlap concurrently, total RTO in the table **does not necessarily** equal the sum of sub-rows; explain concurrency in the actual timeline. After Drill 1, action items might include:
+- Automate DR access provisioning and remove approval bottlenecks.
+- Enable replication lag alerts and audit backup log chains.
+- Pre-provision capacity in the standby region.
+- Add reconciliation for outbox/consumer offsets.
+- Measure synthetic checkout through the global LB, not Pod IPs.
 
-Drill 2 nên kiểm tra lại các lỗi cũ bằng scenario đủ tương đương, đồng thời ghi rõ thay đổi workload/dataset để tránh so sánh sai.
+Drill 2 should retest previous defects under a comparable scenario while noting workload/dataset changes to avoid invalid comparisons.
 
-## 34. Dashboard cho trạng thái khôi phục
+## 34. Recovery Status Dashboard
 
-Các tín hiệu nên đặt cùng nhau:
+Place these signals together:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| Journey success rate | Người dùng có hoàn tất tác vụ quan trọng được không |
-| User-journey p95/p99 | Trải nghiệm sau khi khôi phục có đủ tốt không |
-| API 5xx/timeouts | Phần lỗi kỹ thuật trên đường request |
-| Healthy/available replicas | Năng lực application |
-| Database replication lag | Rủi ro RPO trước failover |
-| Backup age / last successful restore verification | Mức độ tin cậy dữ liệu |
-| DB recovery progress / WAL replay | Tiến độ phục hồi |
-| Kafka consumer lag / oldest message age | Backlog nghiệp vụ sau outage |
-| Outbox pending count | Event đã commit nhưng chưa chuyển tiếp |
-| Pending payment reconciliation | Số giao dịch outcome chưa rõ |
-| Region traffic distribution | Routing/cutover đã chuyển đúng chưa |
-| CPU/memory/pool wait | Capacity và saturation trong vùng DR |
-| Synthetic business check | Bằng chứng end-to-end |
-| Active incident/runbook state | Đang ở bước nào, người quyết định |
+| Journey success rate | Can users complete critical tasks? |
+| User-journey p95/p99 | Is post-recovery experience acceptable? |
+| API 5xx/timeouts | Technical errors on request paths |
+| Healthy/available replicas | Application capacity |
+| Database replication lag | Pre-failover RPO risk |
+| Backup age / last verified restore | Data trustworthiness |
+| DB recovery progress / WAL replay | Restoration progress |
+| Kafka consumer lag / oldest message age | Post-outage business backlog |
+| Outbox pending count | Committed events awaiting relay |
+| Pending payment reconciliation | Transactions with unclear outcomes |
+| Region traffic distribution | Has routing/cutover shifted cleanly? |
+| CPU/memory/pool wait | Capacity and saturation in DR region |
+| Synthetic business check | End-to-end proof |
+| Active incident/runbook state | Current step and decision-maker |
 
-Một dashboard xanh ở mức CPU/Pod nhưng synthetic checkout vẫn thất bại là **chưa phục hồi user journey**. Ngược lại, synthetic test pass một lần chưa chứng minh đủ capacity/ổn định; cần observation window và traffic hợp lý.
+A dashboard showing green CPU/Pods while synthetic checkout fails means **user journeys have not recovered**. Conversely, a single passing synthetic check does not prove sustained capacity/stability; observe over a realistic window and load.
 
-## 35. So sánh việc phục hồi với SLO hoạt động thường ngày
+## 35. Comparing Recovery Against Everyday SLOs
 
-**RTO** là cam kết cho một tình huống khôi phục sau gián đoạn. **SLO** là mục tiêu chất lượng trong vận hành bình thường hoặc cửa sổ đã định. Hai mục tiêu liên quan nhưng không thay thế nhau.
+**RTO** commits to recovery after a disruption. **SLO** defines quality during normal operations or over a rolling window. They are related yet non-interchangeable.
 
-Ví dụ:
-- RTO 60 phút: checkout có thể hoạt động lại ở mức công suất tối thiểu.
-- SLO checkout bình thường: success rate và latency trong 28 ngày.
-- Sau RTO, có thể cần **recovery performance objective**: trong 2 giờ đạt 80% capacity, trong 6 giờ đạt 100%, nếu nghiệp vụ đòi hỏi.
-- Sự cố có thể tiêu thụ một lượng lớn error budget; “DR đạt RTO” không có nghĩa tháng đó SLO vẫn đạt.
+Example:
+- 60-minute RTO: checkout resumes at minimum capacity.
+- Normal checkout SLO: 28-day success rate and latency.
+- Post-RTO, a **recovery performance objective** may require 80% capacity within 2 hours and 100% within 6 hours if business demands it.
+- An incident can burn significant error budget; "DR met RTO" does not guarantee the monthly SLO survived.
 
-Khi làm báo cáo, phân biệt:
-1. RTO/RPO đạt hay không.
-2. User SLO trong giai đoạn và sau sự cố bị ảnh hưởng ra sao.
-3. Công việc tồn đọng được drain tới mức nào.
-4. Dữ liệu nghiệp vụ được đối soát và bảo vệ như thế nào.
-5. Các giới hạn giả định của bài diễn tập.
+When reporting, distinguish:
+1. Whether RTO/RPO were met.
+2. How user SLOs fared during and after the incident.
+3. How far backlogs have drained.
+4. How business data was reconciled and protected.
+5. Assumptions and limits of the drill.
 
-## 36. Kiểm thử khả năng phục hồi khi không có con người chủ chốt
+## 36. Testing Recoverability Without Key Personnel
 
-Một rủi ro khác là kiến thức và quyền nằm ở một người. Có thể thiết kế diễn tập:
+Another risk is knowledge and permissions concentrated in one person. Design drills where:
 
-- Một kỹ sư không tham gia viết runbook phải chạy isolated restore.
-- Primary on-call giả định vắng mặt; secondary thực hiện escalation.
-- Một bước tạo tài nguyên ở region DR không được phép dùng quyền admin cá nhân.
-- Người điều phối phải tìm dashboard/runbook qua service catalog, không hỏi tác giả.
-- Tài liệu chỉ chứa link source of truth, không chứa secret hard-code.
-- Có lịch bàn giao rõ khi diễn tập vượt một ca trực.
+- An engineer who did not write the runbook runs an isolated restore.
+- Primary on-call is assumed unavailable; secondary handles escalation.
+- Resource creation in the DR region forbids personal admin rights.
+- Coordinators locate dashboards/runbooks via the service catalog without asking authors.
+- Documentation links only to sources of truth, with zero hardcoded secrets.
+- Shift-handover rules are exercised if the drill exceeds one on-call shift.
 
-Đo thời gian tìm owner, thời gian xin quyền, số bước thủ công và thời gian đọc tài liệu. Nếu kỹ thuật restore chỉ mất 10 phút nhưng cần 40 phút để tìm người có quyền truy cập, đó là một phần quan trọng của RTO quan sát được.
+Time how long it takes to locate owners, obtain permissions, execute manual steps, and read docs. If technical restore takes 10 minutes yet finding someone with access takes 40 minutes, that 40 minutes belongs in observed RTO.
 
-## 37. Runbook khôi phục tốt cần gì?
+## 37. What Makes a Good Recovery Runbook?
 
-Một runbook nên có:
+A runbook should contain:
 
-1. **Trigger:** điều kiện kích hoạt, nguồn alert, business impact.
-2. **Scope:** service/region/dataset/tenant nào được xử lý.
-3. **Owner & permissions:** người thực hiện, người quyết định, escalation.
-4. **Preconditions:** backup, fencing, quota, IAM/KMS, traffic state.
-5. **Read-only checks:** trạng thái hệ thống và điểm phục hồi dữ liệu.
-6. **Decision tree:** failover, PITR, restore backup hay degraded operation.
-7. **Actions:** các bước có target chính xác, không dùng wildcard phá hủy.
-8. **Expected result:** tín hiệu thành công sau mỗi bước.
-9. **Abort & rollback:** khi nào dừng và quay lại.
-10. **Data reconciliation:** event, payment, orders, inventory, offsets.
-11. **Business validation:** synthetic journeys và capacity.
-12. **Evidence & timeline:** dữ liệu phải ghi cho báo cáo.
-13. **Communication:** cập nhật nội bộ/khách hàng và thời điểm tiếp theo.
-14. **Failback:** quay về vùng chính sau khi tình trạng ổn định.
-15. **Post-exercise:** cleanup, action items và lịch review.
+1. **Triggers:** activation criteria, alert sources, business impact.
+2. **Scope:** which services/regions/datasets/tenants are covered.
+3. **Owners & permissions:** executors, decision-makers, escalation.
+4. **Preconditions:** backups, fencing, quotas, IAM/KMS, traffic state.
+5. **Read-only checks:** system status and data recovery points.
+6. **Decision tree:** failover, PITR, backup restore, or degraded mode.
+7. **Actions:** steps with exact targets, never destructive wildcards.
+8. **Expected results:** success signal after each step.
+9. **Abort & rollback:** when to halt and revert.
+10. **Data reconciliation:** events, payments, orders, inventory, offsets.
+11. **Business validation:** synthetic journeys and capacity.
+12. **Evidence & timeline:** data required for reporting.
+13. **Communications:** internal/customer updates and next update cadence.
+14. **Failback:** returning to the primary region once stable.
+15. **Post-exercise:** cleanup, action items, review cadence.
 
-Runbook cần được lưu có version và kiểm tra khi thay đổi topology, cloud account, schema, KMS, IAM, provider integration hoặc incident policy. Một checklist mở được nhưng mọi link đều cũ không phải runbook có khả năng thực thi.
+Store runbooks under version control and re-verify whenever topology, cloud accounts, schemas, KMS, IAM, provider integrations, or incident policies change. A checklist that opens cleanly yet contains dead links is not an executable runbook.
 
-## 38. Failback và tránh thảm họa thứ hai
+## 38. Failback and Avoiding a Second Disaster
 
-Sau failover thành công sang region B, region A có thể phục hồi. Việc quay về không nên chỉ đảo DNS:
+After failing over cleanly to region B, region A may recover. Returning should never be a blind DNS flip:
 
-- Xác minh region A không còn writer cũ không được fence.
-- Xây dựng luồng đồng bộ dữ liệu B → A, kiểm tra log/replication position.
-- Đối soát các transaction phát sinh trong thời gian region B active.
-- Kiểm tra event/outbox/offset, idempotency và external callbacks.
-- Xác định cách tránh duplicate side effects trong giai đoạn chuyển hướng traffic.
-- Thực hiện canary read trước khi cho phép write.
-- Xác minh capacity, secret/permission, network và certificate.
-- Quyết định thời gian quay về theo business risk, không vì mong muốn trở lại trạng thái quen thuộc.
-- Có rollback nếu failback tạo lỗi.
-- Ghi failback RTO riêng khi doanh nghiệp có mục tiêu.
+- Verify region A has no unfenced old writers.
+- Establish B → A data synchronization and check log/replication positions.
+- Reconcile transactions created while region B was active.
+- Inspect events/outbox/offsets, idempotency, and external callbacks.
+- Prevent duplicate side effects while shifting traffic.
+- Run canary reads before enabling writes.
+- Verify capacity, secrets/permissions, networking, and certificates.
+- Schedule the return by business risk, not nostalgia for the familiar region.
+- Keep a rollback plan ready if failback introduces faults.
+- Track a separate failback RTO if the business sets one.
 
-**Có thể tiếp tục vận hành ở vùng DR trong thời gian dài** nếu nó an toàn và ổn định hơn việc failback ngay. DR drill nên tập làm failback trên môi trường tạm nếu quy trình này có nhiều rủi ro.
+**Continuing operations in the DR region long-term is valid** when safer and more stable than immediate failback. Rehearse failback in temporary environments if the process carries high risk.
 
-## 39. Mẫu kịch bản game day: mất region theo phạm vi cô lập
+## 39. Game-Day Scenario Template: Isolated Region Outage
 
 ~~~text
 Preconditions
-  - Dữ liệu synthetic và tài nguyên hoàn toàn tách production
-  - DB/broker ở vùng chính và dự phòng có monitoring
-  - Test writer đánh marker đều, record commit timestamps
-  - Test runner gọi synthetic checkout liên tục
-  - KMS/secrets, IAM và network DR đã được chuẩn bị
-  - Recovery owner và safety observer đã xác nhận
+  - Synthetic data and resources completely separated from production
+  - DBs/brokers in primary and standby monitored
+  - Test writer steadily emits markers, logging commit timestamps
+  - Test runner executes synthetic checkout continuously
+  - KMS/secrets, IAM, and DR networking prepared
+  - Recovery owners and safety observer confirmed
 
 Fault
-  - Cô lập kết nối đến mô phỏng region chính
-  - Không xóa tài nguyên hoặc backup thật
+  - Isolate connectivity to simulated primary region
+  - Do not delete real resources or real backups
 
 Observe
-  - Đo T0 detection/impact
-  - Primary on-call nhận page và phân loại
-  - Incident commander chọn activate DR
-  - Confirm writer fencing và replication position
-  - Promote/restore data và launch workloads DR
-  - Chuyển test traffic qua DR ingress
-  - Synthetic checkout thành công, dữ liệu bền vững
-  - Đối soát marker/order/payment/event, đo RPO
-  - Load test tối thiểu trong observation window
-  - Hoàn tất checklist và thu evidence
+  - Measure T0 detection/impact
+  - Primary on-call paged and triages
+  - Incident commander elects to activate DR
+  - Confirm writer fencing and replication position
+  - Promote/restore data and launch DR workloads
+  - Shift test traffic through DR ingress
+  - Synthetic checkout succeeds with durable data
+  - Reconcile markers/orders/payments/events; measure RPO
+  - Run minimum load test across observation window
+  - Complete checklists and gather evidence
 
 Abort
-  - Hạ tầng ngoài phạm vi bị tác động
-  - Phát hiện split-brain hoặc duplicate business effects
-  - Không xác minh được dữ liệu/identity an toàn
-  - Quá timebox hoặc mất khả năng rollback
+  - Out-of-scope infrastructure impacted
+  - Split-brain or duplicate business effects detected
+  - Unable to verify data/identity safely
+  - Timebox exceeded or rollback capability lost
 
 Finish
-  - Dừng fault injection, không mở writer cũ tùy tiện
-  - Kiểm tra failback plan
-  - Xóa test resources, hoàn tất báo cáo
-```
+  - End fault injection; do not re-enable old writers casually
+  - Review failback plan
+  - Tear down test resources, finalize report
+~~~
 
-Đây là khung thao tác mô phỏng, không phải chỉ dẫn tắt một region production. Trên production, mọi failure injection/failover cần được phê duyệt riêng và có policy an toàn phù hợp.
+This is a simulation outline, not instructions to shut down a live production region. In production, any failure injection/failover requires dedicated approvals and safety policies.
 
-## 40. Các yếu tố khiến RTO/RPO thực tế khác phòng lab
+## 40. Factors Making Real RTO/RPO Differ from Lab Results
 
-- Dataset test chỉ bằng 1% production; thời gian restore không đại diện.
-- Backup được restore từ storage cùng region, trong khi thảm họa yêu cầu cross-region transfer.
-- Thử lúc traffic thấp, không có hàng chờ và cache đã warm.
-- Người viết runbook tự thao tác nên không tính thời gian học quy trình.
-- Mock provider/SSO/DNS thay cho dependency thật, bỏ qua IAM và network.
-- Không đo time to detect hoặc decision, chỉ đo lệnh restore.
-- Sử dụng admin credentials được cấp sẵn, trong thực tế sẽ cần emergency access.
-- Hệ vùng DR có quota cao hơn hoặc thấp hơn cấu hình production.
-- Test chỉ kiểm tra 200 OK nhưng không đối soát data consistency.
-- Source database có write burst nên replication lag lớn hơn bài thử.
-- Diễn tập được báo trước, các nhóm và provider đều đã chuẩn bị đặc biệt.
-- Không thử trường hợp backup bị corruption hoặc KMS key không sẵn.
-- Chỉ đo một lần, bỏ qua phân bố và tính lặp lại.
-- Không kiểm tra long-lived connections, DNS caching hoặc consumers.
-- Recovery ở trạng thái degraded nhưng báo cáo như đã khôi phục full capacity.
+- Test dataset is 1% of production; restore durations are unrepresentative.
+- Backups restored from same-region storage while real disasters require cross-region transfer.
+- Tested off-peak with zero queues and warm caches.
+- Runbook author executed steps personally, hiding learning-curve time.
+- Mocked providers/SSO/DNS masked real IAM and networking hurdles.
+- Measured only the restore command, omitting detection and decision times.
+- Used pre-granted admin credentials rather than real emergency-access workflows.
+- DR region quotas differed from production specs.
+- Verified only 200 OK without reconciling data consistency.
+- Production write bursts cause higher replication lag than lab tests.
+- Pre-announced drills meant teams and providers stood ready beforehand.
+- Untested corrupted backups or missing KMS keys.
+- Single sample run ignored variance and repeatability.
+- Long-lived connections, DNS caching, or consumers left untested.
+- Degraded recovery reported as full-capacity restoration.
 
-Báo cáo nên có phần **“giới hạn khả năng suy rộng”** để chỉ ra kết quả áp dụng cho điều kiện nào. Một bài isolated restore đạt 20 phút không có nghĩa region failover chắc chắn 20 phút.
+Reports should include a **"generalizability limits"** section stating which conditions results apply to. A 20-minute isolated restore does not guarantee a 20-minute regional failover.
 
-## 41. Tối ưu thứ tự công việc dựa trên critical path
+## 41. Optimizing Work Order via the Critical Path
 
-Sau mỗi lần diễn tập, phân tích mốc và sơ đồ phụ thuộc để chọn nơi giảm RTO hiệu quả nhất.
+After each drill, analyze timestamps and dependency graphs to cut RTO where it matters most.
 
-Ví dụ:
-- KMS/secret readiness: 8 phút.
-- DB restore: 25 phút.
-- Broker restore: 18 phút (có thể song song DB nếu đủ prerequisites).
-- App startup: 10 phút sau DB/secret.
-- DNS/traffic cutover: 5 phút.
-- Business validation: 7 phút.
+Example:
+- KMS/secret readiness: 8 minutes.
+- DB restore: 25 minutes.
+- Broker restore: 18 minutes (parallelizable with DB if prerequisites hold).
+- App startup: 10 minutes after DB/secrets.
+- DNS/traffic cutover: 5 minutes.
+- Business validation: 7 minutes.
 
-Nếu DB và broker restore song song, critical path chủ yếu đi qua DB 25 phút; tối ưu broker từ 18 xuống 10 phút có thể **không giảm RTO** nếu nó vẫn kết thúc trước DB. Tối ưu thời gian xác nhận quyền, DB restore hoặc app readiness có thể có lợi hơn.
+When DB and broker restore concurrently, the critical path runs through the 25-minute DB step; cutting broker restore from 18 to 10 minutes **does not improve RTO** as long as it still finishes before the DB. Optimizing access approvals, DB restore, or app readiness yields better returns.
 
-Cần đo **wait time**: thời gian chờ người phê duyệt, chờ IP whitelist provider, chờ quota nâng, chờ IAM propagation. Những thành phần này thường chiếm RTO hơn bản thân lệnh kỹ thuật.
+Measure **wait time**: waiting for approvals, provider IP allowlisting, quota increases, or IAM propagation. Waits often consume more RTO than technical commands themselves.
 
-Đề xuất cải tiến nên ước lượng:
-- Thời gian tiết kiệm trên đường găng.
-- Chi phí hạ tầng và hoạt động.
-- Rủi ro consistency/security mới.
-- Độ tin cậy của automation.
-- Điều kiện phải thử lại sau thay đổi.
+Improvement proposals should estimate:
+- Critical-path time saved.
+- Infrastructure and operational cost.
+- New consistency/security risks.
+- Automation reliability.
+- Retesting conditions after changes.
 
-## 42. Cải thiện RPO: không chỉ tăng tần suất backup
+## 42. Improving RPO: Beyond Increasing Backup Frequency
 
-Nếu mục tiêu RPO nhỏ hơn backup interval hiện tại, cần xem xét:
+When target RPO is shorter than the current backup interval, consider:
 
-- Database WAL/binlog archiving/PITR liên tục.
-- Synchronous hoặc asynchronous replication phù hợp consistency/latency trade-off.
-- Cross-region replication lag alert và fencing.
-- Transactional outbox để tránh mất event giữa DB commit và broker publish.
-- External immutable journal hoặc append-only ledger cho giao dịch quan trọng.
-- CDC streams với checkpoint/log retention đủ.
-- Idempotency/reconciliation để tái dựng side effects.
-- Backup verification và immutability chống corruption/ransomware.
-- Chia các domain dữ liệu thành nhiều tier RPO khác nhau.
-- Đảm bảo encryption keys và metadata có thể phục hồi cùng dữ liệu.
+- Continuous DB WAL/binlog archiving and PITR.
+- Synchronous or asynchronous replication matching consistency/latency trade-offs.
+- Cross-region replication lag alerts and fencing.
+- Transactional outbox to close gaps between DB commits and broker publishes.
+- External immutable journals or append-only ledgers for critical transactions.
+- CDC streams with sufficient checkpoints/log retention.
+- Idempotency/reconciliation to reconstruct side effects.
+- Backup verification and immutability against corruption/ransomware.
+- Tiering data domains into distinct RPO levels.
+- Ensuring encryption keys and metadata recover alongside data.
 
-Synchronous replication có thể giảm mất dữ liệu nhưng tăng latency write và chịu rủi ro availability khi liên kết xa lỗi. Không mặc định mọi dữ liệu cần RPO 0 và không giải thích chi phí. Với các giao dịch không thể mất, cần xác định **nguồn sự thật về commit** ở nhiều failure domains và test network partition/split-brain thực tế.
+Synchronous replication cuts data loss yet raises write latency and availability risk across wide-area links. Never mandate RPO 0 everywhere without justifying cost. For zero-loss transactions, establish **commit truth** across multiple failure domains and test real network partitions/split-brain.
 
-## 43. Cải thiện RTO: giảm những điểm phục hồi chậm
+## 43. Improving RTO: Eliminating Slow Recovery Bottlenecks
 
-Những biện pháp:
+Measures:
 
-- Duy trì warm standby hoặc pilot light cho thành phần phục hồi chậm.
-- Pre-provision network, IAM, KMS, DNS và service accounts.
-- Sao lưu artifact/container image vào registry độc lập hoặc mirror.
-- Chuyển infrastructure và config sang IaC/GitOps.
-- Tự động hóa bước restore theo runbook có guardrail và approval.
-- Giảm kích thước backup/restore thời gian bằng incremental snapshots và log replay hiệu quả.
-- Kiểm thử khả năng restore song song nhiều data stores.
-- Chuẩn hóa health/readiness, graceful boot và cache warm-up.
-- Tạo synthetic transaction có thể chạy chỉ bằng một thao tác.
-- Giảm dependency không thiết yếu khỏi critical path của hành trình.
-- Đặt recovery quotas/capacity đủ cho region dự phòng.
-- Diễn tập on-call secondary để giảm thời gian tìm người.
-- Chuẩn hóa failover/failback decision tree.
+- Maintain warm standby or pilot light for slow-recovering components.
+- Pre-provision networking, IAM, KMS, DNS, and service accounts.
+- Mirror or replicate artifacts/container images into an independent registry.
+- Codify infrastructure and configs into IaC/GitOps.
+- Automate restore steps from runbooks with guardrails and approvals.
+- Shrink restore times using incremental snapshots and efficient log replay.
+- Test parallel restoration across multiple datastores.
+- Standardize health/readiness, graceful boot, and cache warm-up.
+- Provide single-action execution for synthetic transactions.
+- Remove non-essential dependencies from critical journey paths.
+- Pre-allocate sufficient recovery quotas/capacity in the standby region.
+- Drill secondary on-call staff to cut personnel lookup time.
+- Standardize failover/failback decision trees.
 
-**Cẩn trọng:** Tăng tự động hóa không có guardrail có thể kích hoạt failover sai khi alert nhiễu. Những bước như promote DB, mở writer và route traffic phải có điều kiện fencing/identity rõ ràng.
+**Caution:** Over-automating without guardrails can trigger false failovers on noisy alerts. DB promotion, opening writers, and traffic routing require unambiguous fencing/identity conditions.
 
-## 44. Kiểm tra checksum và tính toàn vẹn
+## 44. Checksum and Integrity Checks
 
-Một số kiểm tra kỹ thuật có thể tự động hóa:
+Automatable technical checks:
 
-| Kiểm tra | Mục đích |
+| Check | Purpose |
 | --- | --- |
-| Backup file/object checksum | Phát hiện bit rot, file hỏng, thiếu segment |
-| Restore application startup/migrations | Đảm bảo schema và extension sử dụng được |
-| DB constraints / referential integrity | Phát hiện quan hệ dữ liệu sai |
-| Row counts theo bảng/tier | Phát hiện thiếu dữ liệu lớn, không thay kiểm tra logic |
-| Marker sequence continuity | Đo điểm phục hồi và khoảng thiếu |
-| Event/outbox sequence | Kiểm tra continuity của pipeline |
-| Ledger balance invariants | Đảm bảo giao dịch tài chính cân đối |
-| Duplicate transaction detection | Phát hiện replay không idempotent |
-| Encryption/decryption test | Xác nhận khả năng dùng KMS/key |
-| Business synthetic transaction | Chứng minh end-to-end user journey |
-| Access control test | Đảm bảo DR không bỏ qua authentication/authorization |
+| Backup file/object checksums | Detect bit rot, file corruption, missing segments |
+| Restore app startup/migrations | Verify schemas and extensions remain usable |
+| DB constraints / referential integrity | Catch broken data relationships |
+| Per-table/tier row counts | Catch large omissions, though not a logic substitute |
+| Marker sequence continuity | Measure recovery points and missing gaps |
+| Event/outbox sequences | Verify pipeline continuity |
+| Ledger balance invariants | Ensure financial transactions balance |
+| Duplicate transaction detection | Catch non-idempotent replays |
+| Encryption/decryption tests | Confirm KMS/key usability |
+| Business synthetic transactions | Prove end-to-end user journeys |
+| Access control tests | Ensure DR does not bypass authentication/authorization |
 
-**Không lấy row count bằng nhau làm bằng chứng dữ liệu giống nhau.** Có thể một record bị sửa, một record mới thay thế hoặc dữ liệu thuộc khác tenant. Với dataset lớn, checksum theo partition và domain invariants có thể hiệu quả hơn full row-by-row compare; phải cân nhắc dữ liệu nhạy cảm và cost.
+**Never treat matching row counts as proof of identical data.** Rows may be modified, replaced, or belong to different tenants. For large datasets, partition checksums and domain invariants beat naive row-by-row scans; weigh PII sensitivity and cost.
 
-## 45. Ghi action items sau diễn tập
+## 45. Capturing Post-Drill Action Items
 
-Mỗi gap cần một đầu ra có thể kiểm chứng:
+Every gap needs a verifiable output:
 
-| Gap | Action rõ | Owner | Verification |
+| Gap | Concrete action | Owner | Verification |
 | --- | --- | --- | --- |
-| KMS permission thiếu | Bổ sung DR role với quyền tối thiểu | Security/Platform | Restore encrypted snapshot bằng DR role |
-| RTO trượt do manual DNS | Tự động hóa cutover có approval/rollback | Platform | Rehearsal đo thời gian DNS propagation |
-| RPO trượt khi backup lag | Bật WAL shipping và lag alert | Data Team | Marker drill chứng minh RPO target |
-| Consumer replay gây duplicate | Thêm idempotency bằng event ID | Messaging/Product | Redelivery integration test |
-| Không tìm thấy runbook | Link từ SLO alert/service catalog | SRE | Tabletop với người chưa biết hệ thống |
-| DR capacity quá thấp | Tăng reserved quota và warm capacity | Platform/Finance | Load test ở recovery environment |
-| Provider callback sai region | Cập nhật allowlist/callback strategy | Payment | Synthetic provider callback test |
-| Không đo T0 | Thêm independent synthetic failure sensor | Observability | Report có T0/T1 tự động |
+| Missing KMS permission | Add DR role with least privilege | Security/Platform | Restore encrypted snapshot as DR role |
+| RTO missed due to manual DNS | Automate cutover with approval/rollback | Platform | Rehearsal timing DNS propagation |
+| RPO missed during backup lag | Enable WAL shipping and lag alerts | Data Team | Marker drill proving RPO target |
+| Consumer replay duplicates | Add event-ID idempotency | Messaging/Product | Redelivery integration test |
+| Runbook hard to find | Link from SLO alerts/service catalog | SRE | Tabletop with unfamiliar engineer |
+| DR capacity too low | Raise reserved quotas and warm capacity | Platform/Finance | Load test in recovery environment |
+| Provider callback wrong region | Update allowlist/callback strategy | Payment | Synthetic provider callback test |
+| T0 unmeasured | Add independent synthetic failure sensor | Observability | Report auto-capturing T0/T1 |
 
-Action như “cần cẩn thận hơn” không đủ. Mỗi item nên có priority, owner, deadline, acceptance criteria và một diễn tập/test chứng minh sau khi sửa.
+Vague actions like "be more careful" accomplish nothing. Every item needs priority, owner, deadline, acceptance criteria, and a verification drill/test after fixing.
 
-## 46. Tần suất và phạm vi diễn tập theo thay đổi
+## 46. Drill Cadence and Scope Based on Change
 
-Không nên diễn tập mọi thứ cùng một cường độ. Có thể xác định lịch dựa trên:
+Not everything requires identical drill intensity. Base schedules on:
 
-- Data tier/criticality và mục tiêu RTO/RPO.
-- Thay đổi lớn về DB engine, schema, storage hoặc KMS.
-- Mở region mới, thay DNS/global load balancer.
-- Thêm broker, CDC, outbox hoặc thay event semantics.
-- Thay đổi IAM/network policy/secret manager.
-- Incident gần đây cho thấy recovery gap.
-- Phát hiện restore success giảm hoặc backup age vượt ngưỡng.
-- Số lượng người trực mới, thay đổi ownership.
-- Yêu cầu audit/compliance và giới hạn môi trường.
+- Data tier/criticality and RTO/RPO targets.
+- Major changes to DB engines, schemas, storage, or KMS.
+- New regions, DNS/global load balancer changes.
+- Adding brokers, CDC, outboxes, or altering event semantics.
+- IAM/network policy/secret manager changes.
+- Recent incidents exposing recovery gaps.
+- Drops in restore success rates or rising backup age.
+- New on-call engineers or ownership shifts.
+- Audit/compliance mandates and environment constraints.
 
-Ví dụ tổ chức có thể làm tabletop hàng quý, restore verification tự động hàng tuần và regional rehearsal định kỳ; đây chỉ là lựa chọn khởi đầu, không phải chu kỳ bắt buộc. Quan trọng hơn là có **lịch, scope, owner và bằng chứng** cho từng bài, không phải chỉ lịch trên giấy.
+For example, quarterly tabletops, weekly automated restore checks, and periodic regional rehearsals offer a starting point—not a mandatory schedule. What matters is having a **cadence, scope, owners, and evidence** per exercise rather than a paper-only calendar.
 
-## 47. Checklist chuẩn bị diễn tập
+## 47. Drill Preparation Checklist
 
-- [ ] Có BIA, journey priorities, RTO/RPO và acceptance criteria được phê duyệt.
-- [ ] Đã chọn failure scenario, exercise level và môi trường phù hợp.
-- [ ] Có role: drill lead, safety, database, platform, messaging, service owner, business verifier.
-- [ ] Có phân định quyền production, break-glass, escalation và stop conditions.
-- [ ] Test resources/data được cách ly; không nhầm môi trường hoặc account.
-- [ ] Backup/snapshot/log chain, KMS key và IAM có thể truy cập từ recovery environment.
-- [ ] Artifact, manifests và schema version có thể pin/tái triển khai.
-- [ ] Dependency graph, recovery sequence và writer fencing đã được xác định.
-- [ ] Có marker writer/commit log và synthetic journeys để đo RTO/RPO.
-- [ ] Có dashboard/tracing, đồng bộ thời gian và nơi lưu evidence an toàn.
-- [ ] Có phương án cancel/rollback/teardown và kiểm tra blast radius.
-- [ ] Kịch bản có thời gian và mức resource cap phù hợp.
-- [ ] Đã xác định khả năng routing/capacity tối thiểu khi phục hồi.
-- [ ] Có quy trình đối soát Order/Payment/Inventory/outbox/broker.
-- [ ] Các stakeholder biết scope và cơ chế thông tin khi xảy ra tác động không mong muốn.
+- [ ] BIA, journey priorities, RTO/RPO, and acceptance criteria approved.
+- [ ] Failure scenario, exercise tier, and suitable environment chosen.
+- [ ] Roles assigned: drill lead, safety, database, platform, messaging, service owners, business verifier.
+- [ ] Production permissions, break-glass, escalation, and stop conditions defined.
+- [ ] Test resources/data isolated; zero risk of hitting wrong environment or account.
+- [ ] Backup/snapshot/log chains, KMS keys, and IAM reachable from recovery environment.
+- [ ] Artifacts, manifests, and schema versions pinnable/redeployable.
+- [ ] Dependency graph, recovery order, and writer fencing defined.
+- [ ] Marker writers/commit logs and synthetic journeys ready to measure RTO/RPO.
+- [ ] Dashboards/tracing, clock sync, and secure evidence repository ready.
+- [ ] Cancel/rollback/teardown plans and blast-radius bounds checked.
+- [ ] Scenario has appropriate timebox and resource caps.
+- [ ] Minimum routing/capacity upon recovery established.
+- [ ] Reconciliation procedures ready for Order/Payment/Inventory/outbox/broker.
+- [ ] Stakeholders informed of scope and escalation comms on unexpected impact.
 
-## 48. Checklist thực hiện và đo kết quả
+## 48. Execution and Measurement Checklist
 
-- [ ] Ghi T0 theo nguồn bằng chứng được xác định trước.
-- [ ] Ghi T1 detection, T2 declaration và T3 action start.
-- [ ] Ghi mốc provisioning, restore, DB validation, service readiness.
-- [ ] Ghi mốc đầu tiên synthetic journey thành công bền vững.
-- [ ] Ghi thời điểm đạt capacity/latency/error acceptance trong observation window.
-- [ ] Tính observed RTO đúng start/end definition; không loại bỏ thời gian quyết định.
-- [ ] Đo RPO bằng commit markers/sequence, không chỉ replication dashboard.
-- [ ] Đối chiếu missing/extra records, checksums và domain invariants.
-- [ ] Kiểm tra outbox, broker, offsets, retries, DLQ và idempotency.
-- [ ] Xác minh identity, authorization, secrets, KMS và TLS ở vùng DR.
-- [ ] Xác nhận không có split-brain hoặc writer cũ nhận ghi sau cutover.
-- [ ] Chỉ công bố pass khi tất cả acceptance criteria có bằng chứng.
-- [ ] Ghi cả thất bại, giới hạn phạm vi và yếu tố không đo được.
-- [ ] Teardown tài nguyên và kết thúc fault injection an toàn.
-- [ ] Lưu report, action owner/deadline và kế hoạch diễn tập lại.
+- [ ] Record T0 from pre-defined evidence source.
+- [ ] Record T1 detection, T2 declaration, and T3 action start.
+- [ ] Record provisioning, restore, DB validation, and service readiness milestones.
+- [ ] Record first durably successful synthetic journey.
+- [ ] Record when capacity/latency/error acceptance holds within observation window.
+- [ ] Compute observed RTO per exact start/end definitions; never exclude decision time.
+- [ ] Measure RPO via commit markers/sequences, not merely replication dashboards.
+- [ ] Check missing/extra records, checksums, and domain invariants.
+- [ ] Verify outbox, broker, offsets, retries, DLQs, and idempotency.
+- [ ] Verify identity, authorization, secrets, KMS, and TLS in DR region.
+- [ ] Confirm zero split-brain or old writers mutating post-cutover.
+- [ ] Declare pass only when every acceptance criterion has evidence.
+- [ ] Document failures, scope limits, and unmeasured factors.
+- [ ] Tear down resources and stop fault injection safely.
+- [ ] Archive report, action owners/deadlines, and re-drill schedule.
 
-## 49. Các sai lầm phổ biến
+## 49. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ có backup job xanh | Không biết có restore được không | Restore verification định kỳ |
-| Chỉ đo từ lúc bấm restore | Che thời gian detect/escalate | Định nghĩa T0 → business recovery |
-| RPO dựa trên replica lag đơn thuần | Không phát hiện gap/commit mất | Durable markers và reconciliation |
-| Kiểm tra DB row count rồi gọi là thành công | Bỏ qua dữ liệu sai và cross-service consistency | Domain invariants + synthetic transactions |
-| Tắt một Pod rồi gọi là DR region | Không chứng minh thảm họa toàn vùng | Scope/level và target rõ |
-| Restore dữ liệu vào DB production | Tự gây mất dữ liệu | Isolated recovery environment |
-| Không fence writer cũ | Split-brain và ghi trùng | Quorum/fencing/cutover policy |
-| Reset Kafka offset về latest | Mất xử lý nghiệp vụ | Reconcile/checkpoint/replay an toàn |
-| Retry payment bằng key mới | Double charge | Idempotency và provider reconciliation |
-| Chỉ probe /health | Không biết checkout thật có hoạt động | End-to-end synthetic journey |
-| Test bằng dataset quá nhỏ | RTO đo không đại diện | Dữ liệu và tải sát cấu hình thực, nêu giới hạn |
-| Bỏ qua KMS/IAM | Có backup nhưng không giải mã được | Test restore với DR principal |
-| Không có abort condition | Diễn tập lan thành incident thật | Safety lead, kill switch, blast radius |
-| Không đo capacity sau failover | Service xanh nhưng không chịu được tải | Recovery load test và ngưỡng tối thiểu |
-| Chỉ có một người biết runbook | Chậm khi người đó vắng | Secondary on-call và tabletop |
-| Không tập failback | Lỗi lần thứ hai khi trở lại | Failback rehearsal có fencing/rollback |
-| Báo pass dù một metric not measured | Tạo cảm giác an toàn sai | Pass/Fail/Not verified theo từng tiêu chí |
-| Không gán owner cho gaps | Bài diễn tập không tạo cải tiến | Action items có deadline và verification |
+| Only backup jobs green | Unknown whether restore actually works | Periodic restore verification |
+| Timing only from clicking restore | Hides detect/escalate delays | Measure T0 → business recovery |
+| RPO based purely on replica lag | Misses gaps/lost commits | Durable markers and reconciliation |
+| Checking DB row counts and calling success | Misses bad data and cross-service consistency | Domain invariants + synthetic transactions |
+| Killing one Pod and calling it regional DR | Does not prove regional disaster recovery | Clear scope/tier and targets |
+| Restoring into production DB | Self-inflicted data loss | Isolated recovery environment |
+| Failing to fence old writer | Split-brain and duplicate writes | Quorum/fencing/cutover policy |
+| Resetting Kafka offsets to latest | Drops business processing | Safe reconcile/checkpoint/replay |
+| Retrying payment with a new key | Double charges | Idempotency and provider reconciliation |
+| Probing only `/health` | Unknown if real checkout works | End-to-end synthetic journeys |
+| Testing with tiny datasets | Unrepresentative RTO | Production-like data and load; state limits |
+| Ignoring KMS/IAM | Backups exist yet cannot decrypt | Test restores with DR principal |
+| No abort conditions | Drill escalates into real incident | Safety lead, kill switch, blast radius |
+| Not measuring post-failover capacity | Green services collapse under load | Recovery load test and min thresholds |
+| Only one person knows the runbook | Stalls when that person is absent | Secondary on-call and tabletops |
+| Never rehearsing failback | Second outage when returning | Failback rehearsals with fencing/rollback |
+| Declaring pass with unmeasured metrics | False sense of security | Pass/Fail/Not verified per criterion |
+| No owners assigned to gaps | Drills drive zero improvement | Action items with deadlines and verification |
 
-## 50. Câu hỏi thường gặp
+## 50. Frequently Asked Questions
 
-**RTO có bắt đầu từ lúc người trực nhấn nút kích hoạt DR không?**
+**Does RTO start when the on-call engineer clicks the DR activation button?**
 
-Tùy chính sách định nghĩa, nhưng đối với tác động người dùng, nên tính từ mốc gián đoạn có thể xác định đến khi dịch vụ nghiệp vụ đã phục hồi ở mức cam kết. Có thể đo thêm thời gian kỹ thuật từ lúc activate, nhưng phải gắn nhãn riêng và không thay thế user impact duration.
+It depends on policy definition, yet for user impact it should run from a verifiable disruption point until business service recovers to committed levels. You can additionally log technical duration from activation, provided it is labeled separately and never replaces user-impact duration.
 
-**RPO 5 phút có nghĩa được phép mất mọi transaction trong 5 phút đó?**
+**Does a 5-minute RPO mean losing all transactions in those 5 minutes is acceptable?**
 
-Không. RPO là một mục tiêu kỹ thuật về điểm dữ liệu có thể khôi phục; dữ liệu tài chính, giao dịch đã xác nhận hoặc yêu cầu pháp lý có thể phải phục hồi đầy đủ bằng journal/reconciliation. Cần quy tắc riêng về business correctness, không chỉ số phút.
+No. RPO is a technical objective for recoverable data points; financial data, confirmed transactions, or regulated records may require full recovery via journals/reconciliation. Establish explicit business correctness rules beyond minute counts.
 
-**Chỉ restore backup vào một DB test có được coi diễn tập DR thành công?**
+**Does restoring a backup into a test DB count as a successful DR drill?**
 
-Đó là bằng chứng quan trọng ở cấp isolated restore. Nó không chứng minh network, routing, identity, broker, cross-service consistency và business journey khi mất region. Hãy báo cấp bài diễn tập chính xác.
+It is vital evidence at the isolated-restore tier. It does not prove networking, routing, identity, brokers, cross-service consistency, or business journeys under regional outage. Report the exact drill tier accurately.
 
-**RPO nên đo theo thời điểm snapshot hay theo giao dịch commit?**
+**Should RPO be measured by snapshot timestamp or committed transactions?**
 
-Đối với correctness, nên căn cứ dữ liệu đã được xác nhận bền vững, recovery log position và marker sequence. Timestamp của snapshot hoặc lag dashboard chỉ là tín hiệu hỗ trợ; có thể bỏ qua gaps hoặc schema corruption.
+For correctness, anchor on durably confirmed data, recovery log positions, and marker sequences. Snapshot timestamps or lag dashboards are supporting signals only; they can overlook gaps or schema corruption.
 
-**Nếu Pod và database lên khỏe rồi, có cần synthetic business test không?**
+**If Pods and databases are healthy, are synthetic business tests still needed?**
 
-Có. Khả năng nhận HTTP health không chứng minh việc tạo đơn/thanhtoán/đọc dữ liệu đạt đúng ngữ nghĩa nghiệp vụ. Synthetic journey nên dùng dữ liệu an toàn, idempotency và xác minh durable state.
+Yes. Passing HTTP health checks does not prove order creation/payment/reads preserve business semantics. Synthetic journeys should use safe data, idempotency, and durable state verification.
 
-**Diễn tập trên production có bắt buộc không?**
+**Are production drills mandatory?**
 
-Không cho mọi trường hợp. Thử production có giá trị cho routing và các dependency không mô phỏng được nhưng có rủi ro lớn; phải được phê duyệt, có stop conditions và quan sát tác động. Bắt đầu bằng tabletop, isolated restore và rehearsal môi trường riêng trước.
+Not for every case. Production testing validates routing and unmockable dependencies yet carries high risk; require approvals, stop conditions, and impact monitoring. Start with tabletops, isolated restores, and staging rehearsals first.
 
-**Đã có multi-region replication thì còn cần backup không?**
+**With multi-region replication in place, are backups still needed?**
 
-Có. Replication có thể sao chép cả xóa nhầm, corruption hoặc ransomware; backup có retention/immutability và PITR phù hợp vẫn cần để khôi phục trạng thái trước lỗi. Kiểm tra cả key và quyền truy cập.
+Yes. Replication copies accidental deletes, corruption, and ransomware too; backups with appropriate retention/immutability and PITR remain essential to recover pre-fault state. Verify keys and access permissions as well.
 
-**Vì sao đạt RTO/RPO mà vẫn không nên tuyên bố DR hoàn toàn pass?**
+**Why shouldn't DR be declared a full pass just because RTO and RPO were met?**
 
-Có thể thiếu security, thiếu capacity, còn duplicate payment, backlog nghiêm trọng hoặc data inconsistency. Diễn tập nên dùng bộ acceptance criteria gồm RTO, RPO, business correctness, minimum capacity và operational readiness.
+Security gaps, insufficient capacity, duplicate payments, severe backlogs, or data inconsistencies may still exist. Drills must use a full acceptance suite covering RTO, RPO, business correctness, minimum capacity, and operational readiness.
 
-**Nên khôi phục database trước hay service trước?**
+**Should databases or services recover first?**
 
-Phụ thuộc dependency graph. Có thể dựng IAM/network/app infrastructure song song với restore, nhưng đừng bật writer/consumer trước khi dữ liệu, fencing và schema đủ an toàn. Phân tích critical path để sắp thứ tự.
+Depends on the dependency graph. IAM/networking/app infrastructure can spin up concurrently with restores, yet never enable writers/consumers before data, fencing, and schemas are safe. Analyze the critical path to sequence tasks.
 
-**Có cần diễn tập failback về region chính không?**
+**Should failback to the primary region be rehearsed?**
 
-Nên có nếu kế hoạch thực tế yêu cầu quay lại. Failback có thể tạo split-brain hoặc mất dữ liệu nếu không đồng bộ dữ liệu đã ghi ở vùng DR; cần runbook và rehearsal riêng.
+Yes if real operations plan to return. Failback risks split-brain or data loss if writes made in the DR region are not synced back; dedicate a runbook and rehearsal to it.
 
-**Một lần diễn tập đạt 48 phút có đảm bảo lần sau đạt RTO 60 phút không?**
+**If one drill took 48 minutes, does that guarantee the next one meets a 60-minute RTO?**
 
-Không. Dữ liệu, traffic, quyền, thời điểm, nhà cung cấp và failure mode có thể khác. Cần nhiều lần đo, ghi điều kiện và giới hạn, test biến thể/peak, đồng thời theo dõi các action items cải thiện.
+No. Data volume, traffic, permissions, timing, providers, and failure modes vary. Measure repeatedly, document conditions and limits, test variants/peak loads, and track improvement actions.
 
 ---
 
-**Nguyên lý ghi nhớ:** *Khả năng khôi phục thảm họa không được chứng minh bằng sơ đồ, backup job xanh hay Pod Ready. Nó được chứng minh bằng diễn tập an toàn có mục tiêu định nghĩa trước, timeline RTO đo từ tác động thật, RPO kiểm bằng dữ liệu commit và đối soát, synthetic business journeys, khả năng chịu tải, bảo mật, quyền thao tác và báo cáo sai lệch có người chịu trách nhiệm sửa.*
+**Guiding principle:** *Disaster recovery capability is never proven by diagrams, green backup jobs, or Ready Pods. It is proven through safe drills with pre-defined targets, RTO timelines measured from real impact, RPO verified via committed data and reconciliation, synthetic business journeys, load capacity checks, security, executable permissions, and discrepancy reports with accountable remediation owners.*

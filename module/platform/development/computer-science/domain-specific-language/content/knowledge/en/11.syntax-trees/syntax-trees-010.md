@@ -1,12 +1,12 @@
-# Truy vết về mã nguồn
+# Tracing Back to Source Code
 
-## 1. Vai trò của truy vết nguồn trong cây cú pháp
+## 1. The Role of Source Tracking in Syntax Trees
 
-Trong một công cụ ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL), parser chuyển văn bản nguồn thành cây cú pháp để các giai đoạn sau có thể kiểm tra, phân tích, chuyển đổi hoặc thực thi chương trình. Tuy nhiên, cây cú pháp chỉ hữu ích cho người dùng khi công cụ vẫn biết mỗi nút được tạo ra từ phần nào của văn bản ban đầu.
+In a Domain-Specific Language (DSL) tool, the parser converts source text into a syntax tree so later stages can validate, analyze, transform, or execute the program. However, a syntax tree is only useful to users if the tool still knows which part of the original text each node was created from.
 
-**Truy vết về mã nguồn (source tracking hoặc source mapping)** là việc duy trì mối liên hệ giữa cấu trúc nội bộ của chương trình và vị trí tương ứng trong tệp nguồn DSL. Nhờ liên kết này, công cụ có thể báo lỗi tại đúng biểu thức, hiển thị cảnh báo trong IDE, điều hướng từ một nút AST về văn bản, giải thích mã được sinh từ đâu và ánh xạ lỗi của runtime hoặc backend trở lại dòng DSL mà người dùng đã viết.
+**Tracing back to source code (source tracking or source mapping)** means maintaining the link between the internal program structure and the corresponding position in the DSL source file. Thanks to this link, the tool can report errors at the exact expression, display warnings in an IDE, navigate from an AST node back to the text, explain where generated code came from, and map runtime or backend errors back to the DSL line the user wrote.
 
-Ví dụ, xét DSL giả định:
+For example, consider a hypothetical DSL:
 
 ~~~text
 pipeline "daily-revenue" {
@@ -16,40 +16,40 @@ pipeline "daily-revenue" {
 }
 ~~~
 
-Parser có thể tạo một nút FilterStatement và bên trong là nút biểu thức so sánh. Nếu quá trình kiểm tra ngữ nghĩa phát hiện trường status không tồn tại, công cụ cần biết vị trí của tham chiếu trường đó trong tệp để báo lỗi có ích. Nếu chỉ giữ AST mà không lưu vị trí nguồn, công cụ có thể biết biểu thức sai nhưng không thể chỉ chính xác chỗ người dùng cần sửa.
+The parser might create a FilterStatement node containing a comparison expression node. If semantic checking discovers the status field does not exist, the tool needs to know the position of that field reference in the file to report a helpful error. If only the AST is kept without storing source locations, the tool can know the expression is wrong yet cannot point out exactly what the user needs to fix.
 
-Truy vết nguồn cũng quan trọng khi DSL được chuyển thành ngôn ngữ khác. Một câu lệnh DSL có thể sinh ra nhiều câu lệnh SQL hoặc Java. Khi backend báo lỗi, người dùng cần biết lỗi bắt nguồn từ câu lệnh DSL nào, thay vì phải đọc mã sinh tự động.
+Source tracking is also vital when a DSL is translated into another language. One DSL statement can generate multiple SQL or Java statements. When the backend reports an error, the user needs to know which DSL statement caused the error, rather than having to read auto-generated code.
 
-## 2. Những thông tin nguồn cần theo dõi
+## 2. Source Information That Needs Tracking
 
-Một công cụ DSL có thể cần giữ nhiều loại thông tin liên quan đến văn bản nguồn:
+A DSL tool may need to retain several kinds of information related to source text:
 
-| Thông tin | Ý nghĩa | Công dụng |
+| Information | Meaning | Use case |
 |---|---|---|
-| Source file / source ID | Tệp hoặc nguồn văn bản chứa đoạn mã | Phân biệt nhiều tệp, nội dung nhập từ chuỗi hoặc bộ nhớ |
-| Start position | Vị trí bắt đầu của cấu trúc | Đặt con trỏ lỗi hoặc đánh dấu đoạn mã |
-| End position | Vị trí kết thúc của cấu trúc | Xác định toàn bộ đoạn mã tương ứng |
-| Line và column | Vị trí theo dòng và cột | Hiển thị thông báo lỗi trong editor |
-| Character offset | Vị trí theo offset trong văn bản | Cắt đoạn nguồn, ánh xạ token và thao tác văn bản |
-| Token range | Khoảng token tạo nên nút | Liên kết CST, AST và token stream |
-| Origin / provenance | Nguồn gốc của nút sau biến đổi | Theo dõi macro, cú pháp đường tắt hoặc mã sinh |
-| Related locations | Những vị trí liên quan | Chỉ ra khai báo gốc, nơi tham chiếu hoặc vị trí mở khối |
+| Source file / source ID | File or text source containing the code snippet | Distinguishing multiple files, string inputs, or in-memory sources |
+| Start position | Starting position of the construct | Placing error cursor or highlighting code |
+| End position | Ending position of the construct | Identifying the entire corresponding snippet |
+| Line and column | Position by line and column | Displaying error messages in editors |
+| Character offset | Position by offset in the text | Slicing source snippets, mapping tokens, and text edits |
+| Token range | Range of tokens forming the node | Linking CST, AST, and token stream |
+| Origin / provenance | Origin of a node after transformation | Tracking macros, syntactic sugar, or generated code |
+| Related locations | Associated positions | Pointing to original declaration, reference site, or block opener |
 
-Không phải công cụ nào cũng cần lưu tất cả thông tin. Một interpreter nhỏ có thể chỉ cần tệp, dòng và cột. Một IDE hoặc compiler có refactoring, macro và nhiều giai đoạn sinh mã có thể cần offset, token range, nhiều vị trí nguồn và quan hệ nguồn gốc qua từng bước biến đổi.
+Not every tool needs to store all this information. A small interpreter may only need file, line, and column. An IDE or compiler with refactoring, macros, and multi-stage code generation may need offsets, token ranges, multiple source locations, and provenance relationships across transformation steps.
 
-## 3. Source span: đoạn nguồn của một nút
+## 3. Source Span: The Source Segment of a Node
 
-**Source span** là khoảng văn bản trong một nguồn được một token hoặc nút cú pháp đại diện. Thông thường, span có vị trí bắt đầu và kết thúc.
+A **source span** is the segment of text in a source represented by a token or syntax node. Typically, a span has a start position and an end position.
 
-Ví dụ:
+For example:
 
 ~~~text
 filter status == "PAID"
        ^^^^^^^^^^^^^^^^
-       source span của biểu thức điều kiện
+       source span of the condition expression
 ~~~
 
-Một biểu diễn khái quát:
+A conceptual representation:
 
 ~~~text
 SourceSpan
@@ -62,13 +62,13 @@ SourceSpan
     endColumn = 29
 ~~~
 
-Quy ước khoảng đóng/mở phải được xác định. Một lựa chọn phổ biến là khoảng nửa mở `[start, end)`: vị trí bắt đầu được tính vào span, vị trí kết thúc nằm ngay sau ký tự cuối cùng. Với quy ước này, độ dài span là `end - start` và có thể dùng trực tiếp để cắt chuỗi theo đơn vị offset tương ứng.
+The open/closed range convention must be defined. A common choice is the half-open range `[start, end)`: the start position is included in the span, and the end position sits right after the last character. With this convention, the span length is `end - start` and can be used directly to slice strings in the corresponding offset unit.
 
-### 3.1. Span của token và span của nút
+### 3.1. Token Spans and Node Spans
 
-Token thường có span nhỏ, tương ứng với một từ khóa, dấu ngoặc, định danh hoặc literal. Nút AST có thể bao phủ nhiều token.
+Tokens usually have small spans corresponding to a keyword, brace, identifier, or literal. An AST node can span multiple tokens.
 
-Ví dụ:
+For example:
 
 ~~~text
 filter status == "PAID"
@@ -80,65 +80,65 @@ filter status == "PAID"
        EqualExpression
 ~~~
 
-Nút FieldReference có span của tên trường. Nút StringLiteral có span của chuỗi. Nút EqualExpression có thể có span bao phủ cả toán hạng trái, toán tử và toán hạng phải. Nút FilterStatement có thể có span rộng hơn, bao gồm cả từ khóa filter.
+The FieldReference node has the span of the field name. The StringLiteral node has the span of the string. The EqualExpression node can have a span covering the left operand, operator, and right operand. The FilterStatement node can have a wider span, including the filter keyword.
 
-Span của nút cha thường bao phủ các nút con, nhưng không phải lúc nào cũng chỉ bằng hợp của chúng. Nó có thể bao gồm từ khóa, dấu phân cách hoặc phần cú pháp không được biểu diễn thành nút AST riêng.
+A parent node's span usually covers its child nodes, though it is not always simply their union. It may include keywords, delimiters, or syntactic parts not represented as separate AST nodes.
 
-### 3.2. Span chính xác và span bao phủ
+### 3.2. Exact Spans vs. Covering Spans
 
-Có thể phân biệt:
+One can distinguish:
 
-- **Span chính xác (exact span):** đoạn văn bản trực tiếp tạo ra nút.
-- **Span bao phủ (covering span):** khoảng nhỏ nhất bao trọn các thành phần liên quan, có thể gồm khoảng trắng hoặc dấu phân cách ở giữa.
+- **Exact span:** the text segment that directly produced the node.
+- **Covering span:** the smallest range enclosing all related components, potentially including intervening whitespace or delimiters.
 
-Ví dụ, một khai báo có thể có span bao phủ từ từ khóa mở đầu đến dấu kết thúc, còn span của tên định danh chỉ bao phủ phần tên. Nên giữ span đủ chi tiết cho nhu cầu chẩn đoán và điều hướng.
+For example, a declaration might have a covering span from its opening keyword to its closing delimiter, while the identifier name's span covers only the name part. Spans should be kept granular enough for diagnostic and navigation needs.
 
-### 3.3. Span không có hoặc không liên tục
+### 3.3. Absent or Discontiguous Spans
 
-Một nút được tạo tổng hợp có thể không tương ứng với một đoạn văn bản liên tục. Ví dụ, transformer tạo một nút mặc định từ cấu hình ngầm định hoặc ghép thông tin từ nhiều vị trí. Trong trường hợp này, không nên giả vờ nút có một span chính xác duy nhất.
+A synthetically created node might not correspond to a contiguous text segment. For instance, a transformer creates a default node from implicit configuration or merges info from multiple positions. In this case, one should not pretend the node has a single exact span.
 
-Có thể biểu diễn:
+One can represent:
 
-- Span không xác định cho nút do công cụ tạo.
-- Nhiều source span cho nút được tổng hợp từ nhiều đoạn.
-- Một vị trí nguồn chính cùng các vị trí liên quan.
-- Metadata nguồn gốc chỉ ra bước biến đổi đã tạo nút.
+- An unknown/absent span for tool-generated nodes.
+- Multiple source spans for nodes synthesized from multiple segments.
+- One primary source location along with related locations.
+- Provenance metadata indicating the transformation step that created the node.
 
-## 4. Offset, dòng và cột
+## 4. Offsets, Lines, and Columns
 
-Các hệ thống thường hiển thị lỗi theo dòng và cột, trong khi parser thường làm việc thuận tiện hơn với offset.
+Systems typically display errors by line and column, while parsers usually work more conveniently with offsets.
 
-### 4.1. Offset ký tự
+### 4.1. Character Offsets
 
-Offset là vị trí của ký tự trong văn bản tính từ đầu. Khi có offset bắt đầu và kết thúc, công cụ có thể lấy lại đoạn văn bản tương ứng.
+An offset is the character's position in text counted from the beginning. Given start and end offsets, tools can retrieve the corresponding text segment.
 
-Tuy nhiên, cần xác định đơn vị offset:
+However, the offset unit must be defined:
 
-- Byte trong mã hóa UTF-8.
-- Unicode code point.
-- UTF-16 code unit như cách đánh chỉ số chuỗi của Java.
+- Bytes in UTF-8 encoding.
+- Unicode code points.
+- UTF-16 code units, such as Java's string indexing.
 
-Ba cách đếm này không luôn giống nhau. Một ký tự ngoài Basic Multilingual Plane có thể chiếm nhiều byte UTF-8 và hai code unit UTF-16 nhưng chỉ là một Unicode code point. Nếu lexer dùng offset UTF-16 còn editor hoặc thư viện khác dùng code point, việc đánh dấu có thể lệch.
+These three ways of counting do not always agree. A character outside the Basic Multilingual Plane can occupy multiple UTF-8 bytes and two UTF-16 code units yet be a single Unicode code point. If the lexer uses UTF-16 offsets while an editor or another library uses code points, highlighting can drift.
 
-### 4.2. Dòng và cột
+### 4.2. Line and Column
 
-Dòng thường bắt đầu từ 1 trong thông báo cho người dùng. Cột có thể bắt đầu từ 1 hoặc 0 tùy giao thức và thư viện. Cần thống nhất khi chuyển giữa parser, diagnostic và IDE.
+Lines typically start at 1 in user-facing messages. Columns can start at 1 or 0 depending on protocols and libraries. Alignment is required when converting between parser, diagnostics, and IDEs.
 
-Ngoài ra, một số hệ thống tính cột theo code unit, Unicode code point hoặc số cột hiển thị trên màn hình. Tab có thể chiếm một ký tự nhưng hiển thị rộng nhiều cột; ký tự kết hợp Unicode có thể gồm nhiều code point nhưng hiển thị như một ký tự. Vì vậy, cột parser tính được chưa chắc trùng với cột trực quan trong editor. Công cụ tích hợp IDE nên chuyển đổi theo quy ước của giao thức editor.
+Additionally, some systems count columns by code units, Unicode code points, or visual display columns on screen. A tab may count as one character yet display several columns wide; a Unicode combining character may consist of multiple code points yet render as one character. Thus, the column computed by the parser may not match the visual column in an editor. IDE-integrated tools should convert according to the editor protocol's convention.
 
-### 4.3. Quy tắc xuống dòng
+### 4.3. Line-Ending Rules
 
-Tệp có thể dùng LF (`\n`), CRLF (`\r\n`) hoặc dạng xuống dòng khác. Bộ đọc nguồn cần chuẩn hóa hoặc lưu thông tin gốc theo một quy tắc nhất quán. Nếu chuẩn hóa xuống dòng trước khi parse, offset sau chuẩn hóa sẽ không còn tương ứng trực tiếp với byte offset trong tệp gốc.
+Files may use LF (`\n`), CRLF (`\r\n`), or other line endings. The source reader needs to normalize or store original info under a consistent rule. If line endings are normalized before parsing, post-normalization offsets will no longer map directly to byte offsets in the original file.
 
-Một cách đơn giản là parser làm việc trên chuỗi đã chuẩn hóa và mọi source span đều dùng offset trong chuỗi đó. Khi cần sửa tệp gốc, lớp quản lý nguồn phải biết cách chuyển đổi hoặc giữ ánh xạ giữa vị trí chuẩn hóa và vị trí ban đầu.
+A simple approach is having the parser operate on the normalized string and having all source spans use offsets in that string. When needing to edit the original file, the source manager must know how to convert or keep a mapping between normalized and original positions.
 
-## 5. Lưu vị trí nguồn trong mô hình AST
+## 5. Storing Source Locations in the AST Model
 
-Có nhiều cách gắn source span vào cây cú pháp.
+There are several ways to attach source spans to a syntax tree.
 
-### 5.1. Gắn span trực tiếp vào mỗi nút
+### 5.1. Attaching Spans Directly to Each Node
 
-Một cách đơn giản là mọi nút AST đều có trường vị trí:
+A straightforward way is giving every AST node a location field:
 
 ~~~java
 record SourceSpan(
@@ -156,7 +156,7 @@ interface AstNode {
 }
 ~~~
 
-Các record biểu diễn nút có thể lưu span:
+Records representing nodes can store the span:
 
 ~~~java
 record NameExpr(
@@ -172,11 +172,11 @@ record BinaryExpr(
 ) implements AstNode {}
 ~~~
 
-Ưu điểm là mỗi nút tự mang thông tin nguồn, dễ dùng trong visitor và diagnostic. Hạn chế là mọi nút phải mang metadata, kể cả khi một số nút tổng hợp không có vị trí nguồn tự nhiên.
+The advantage is each node carries its own source info, easy to use in visitors and diagnostics. The drawback is every node must carry metadata, even when some synthetic nodes have no natural source location.
 
-### 5.2. Dùng wrapper hoặc node metadata
+### 5.2. Using Wrappers or Node Metadata
 
-Một thiết kế khác tách nội dung nút khỏi thông tin nguồn:
+Another design separates node content from location info:
 
 ~~~java
 record LocatedNode<T extends AstNode>(
@@ -185,11 +185,11 @@ record LocatedNode<T extends AstNode>(
 ) {}
 ~~~
 
-Cách này hữu ích khi muốn tái sử dụng mô hình nút cho dữ liệu không có nguồn văn bản, hoặc khi một node có thể có nhiều nguồn gốc. Tuy nhiên, nó khiến code truy cập nút phải đi qua wrapper.
+This approach is useful when wanting to reuse node models for data without textual sources, or when a node can have multiple origins. However, it forces node-accessing code to go through wrappers.
 
-### 5.3. Lưu vị trí trong bảng phụ
+### 5.3. Storing Locations in a Side Table
 
-Nếu AST bất biến và muốn giảm metadata trên mỗi nút, công cụ có thể cấp node ID rồi lưu span trong bảng:
+If the AST is immutable and reducing per-node metadata is desired, tools can assign node IDs and store spans in a table:
 
 ~~~text
 Node ID       Source span
@@ -199,25 +199,25 @@ node-002      daily.pipe:2:5-2:24
 node-003      daily.pipe:3:12-3:28
 ~~~
 
-Cách này tách metadata khỏi cấu trúc cú pháp và có thể thuận tiện khi quản lý nhiều loại dữ liệu phân tích. Đổi lại, mọi truy cập cần tra bảng và node ID phải ổn định trong phạm vi mà bảng được dùng.
+This approach decouples metadata from syntactic structure and can be convenient when managing many kinds of analysis data. In exchange, every lookup requires querying the table and node IDs must stay stable within the scope where the table is used.
 
-### 5.4. Chọn cách biểu diễn
+### 5.4. Choosing a Representation
 
-| Cách | Lợi ích | Chi phí |
+| Approach | Benefits | Costs |
 |---|---|---|
-| Span trực tiếp trên node | Truy cập đơn giản, dễ truyền qua visitor | Tăng kích thước node, metadata gắn chặt với AST |
-| Wrapper | Tách nội dung và vị trí | Thêm lớp truy cập, cần quản lý wrapper qua biến đổi |
-| Bảng phụ theo node ID | AST gọn, metadata có thể thay đổi độc lập | Cần quản lý ID và tra cứu, dễ mất liên kết nếu node bị thay thế |
+| Span directly on node | Simple access, easy to pass through visitors | Increases node size, metadata tightly coupled to AST |
+| Wrapper | Separates content and location | Adds access layer, requires managing wrappers across transforms |
+| Side table by node ID | Compact AST, metadata can vary independently | Requires managing IDs and lookups, easy to lose links if nodes are replaced |
 
-Với DSL nhỏ, lưu span trực tiếp thường dễ hiểu. Với IDE hoặc compiler có nhiều dạng metadata, bảng phụ hoặc wrapper có thể phù hợp hơn. Dù chọn cách nào, cần bảo đảm span không bị mất khi AST được biến đổi.
+For small DSLs, storing spans directly is usually easy to understand. For IDEs or compilers with many metadata types, a side table or wrapper may be more suitable. Regardless of choice, ensure spans are not lost when the AST is transformed.
 
-## 6. Từ token đến AST: bảo toàn vị trí nguồn
+## 6. From Tokens to AST: Preserving Source Locations
 
-Để truy vết chính xác, vị trí cần được ghi nhận từ giai đoạn lexer và truyền qua parser đến AST builder.
+For accurate tracing, locations must be recorded starting from the lexer stage and propagated through the parser to the AST builder.
 
-### 6.1. Token giữ span
+### 6.1. Tokens Hold Spans
 
-Một token có thể chứa:
+A token can contain:
 
 ~~~text
 Token
@@ -229,11 +229,11 @@ Token
     column = 12
 ~~~
 
-Lexer biết chính xác vị trí bắt đầu và kết thúc khi nhận diện token. Đây là thời điểm thuận lợi để ghi lại source span vì sau đó AST có thể bỏ qua các chi tiết token.
+The lexer knows the exact start and end positions when recognizing a token. This is the right moment to record the source span because the AST may discard token details later.
 
-### 6.2. Parser kết hợp span cho nút cha
+### 6.2. Parser Combines Spans for Parent Nodes
 
-Khi parser tạo nút biểu thức từ nhiều token hoặc nút con, nó có thể kết hợp span:
+When the parser creates an expression node from multiple tokens or child nodes, it can combine spans:
 
 ~~~text
 FieldReference span: [37, 43)
@@ -243,47 +243,47 @@ StringLiteral span:  [47, 53)
 EqualExpression span: [37, 53)
 ~~~
 
-Span cha được tính từ điểm bắt đầu của thành phần đầu tiên đến điểm kết thúc của thành phần cuối cùng, theo quy tắc của grammar. Nếu cấu trúc có từ khóa mở đầu hoặc dấu kết thúc cần đưa vào span, parser phải lấy vị trí từ token tương ứng.
+The parent span is computed from the start of the first component to the end of the last component, per grammar rules. If a construct has an opening keyword or closing delimiter to include in the span, the parser must pull positions from the corresponding tokens.
 
-### 6.3. Không tính lại vị trí bằng cách tìm chuỗi
+### 6.3. Do Not Recompute Positions by String Searching
 
-Một cách làm không đáng tin cậy là parse AST xong rồi tìm tên hoặc literal trong văn bản để đoán vị trí. Một tên có thể xuất hiện nhiều lần:
+An unreliable approach is parsing the AST first and then searching for names or literals in text to guess positions. A name can appear multiple times:
 
 ~~~text
 filter status == "PAID" or previousStatus == "PAID"
 ~~~
 
-Tìm chuỗi PAID hoặc status có thể trả về lần xuất hiện đầu tiên thay vì vị trí của nút đang xử lý. Token và parser đã có thông tin chính xác, vì vậy hãy truyền vị trí theo luồng phân tích thay vì tìm lại bằng văn bản.
+Searching for the string PAID or status may return the first occurrence instead of the position of the node being processed. Tokens and the parser already have exact info, so pass locations along the parse flow rather than searching text afterward.
 
-## 7. Diagnostic và liên kết về nguồn
+## 7. Diagnostics and Linking Back to Source
 
-Diagnostic là thông tin về lỗi, cảnh báo hoặc ghi chú do công cụ phát hiện. Một diagnostic hữu ích cần liên kết với source span và có thể có thêm các vị trí liên quan.
+A diagnostic is information about an error, warning, or note detected by a tool. A helpful diagnostic needs to link to a source span and can include additional related locations.
 
-### 7.1. Cấu trúc diagnostic
+### 7.1. Diagnostic Structure
 
-Một mô hình khái quát:
+A general model:
 
 ~~~text
 Diagnostic
     severity = ERROR
     code = "UNKNOWN_FIELD"
-    message = "Trường 'status' không tồn tại trong nguồn orders.csv"
+    message = "Field 'status' does not exist in source orders.csv"
     primarySpan = daily.pipe:3:12-3:18
     relatedSpans = [...]
 ~~~
 
-Các trường thường có:
+Common fields:
 
-- Mức độ: error, warning, information hoặc hint.
-- Mã lỗi ổn định để IDE và công cụ tự động nhận diện.
-- Thông điệp hướng đến người dùng.
-- Vị trí chính cần đánh dấu.
-- Vị trí liên quan, ví dụ nơi khai báo hoặc nơi mở khối.
-- Gợi ý sửa nếu công cụ có thể xác định an toàn.
+- Severity: error, warning, information, or hint.
+- Stable error code for IDEs and automated tools to recognize.
+- User-facing message.
+- Primary location to highlight.
+- Related locations, e.g., declaration site or block-opening site.
+- Fix suggestion if the tool can determine one safely.
 
-### 7.2. Vị trí chính và vị trí liên quan
+### 7.2. Primary Location and Related Locations
 
-Ví dụ DSL tham chiếu biến chưa được khai báo:
+Example of a DSL referencing an undeclared variable:
 
 ~~~text
 pipeline "report" {
@@ -291,44 +291,44 @@ pipeline "report" {
 }
 ~~~
 
-Diagnostic có thể đánh dấu threshold là vị trí chính. Nếu có một khai báo gần đó nhưng không nằm trong scope, công cụ có thể đính kèm vị trí khai báo như một vị trí liên quan và giải thích vì sao không thể tham chiếu.
+The diagnostic can mark threshold as the primary location. If there is a nearby declaration that is out of scope, the tool can attach the declaration's location as a related location and explain why it cannot be referenced.
 
-Với lỗi thiếu dấu đóng, vị trí chính có thể là cuối tệp, trong khi vị trí liên quan là dấu mở khối:
+For a missing closing brace error, the primary location might be the end of the file, while the related location is the block-opening brace:
 
 ~~~text
-daily.pipe:8:1: error: thiếu '}' để đóng khối pipeline
-daily.pipe:1:24: khối được mở tại đây
+daily.pipe:8:1: error: missing '}' to close pipeline block
+daily.pipe:1:24: block opened here
 ~~~
 
-### 7.3. Chẩn đoán không nên phụ thuộc văn bản lỗi
+### 7.3. Diagnostics Should Not Depend on Error Text
 
-IDE và công cụ tự động nên dựa vào mã lỗi, severity và source span thay vì phân tích chuỗi thông báo. Văn bản có thể được dịch hoặc thay đổi; mã lỗi ổn định giúp giữ tương thích giữa các phiên bản công cụ.
+IDEs and automated tools should rely on error codes, severity, and source spans rather than parsing message strings. Message text can be translated or reworded; stable error codes maintain compatibility across tool versions.
 
-## 8. Truy vết khi biến đổi AST
+## 8. Tracing Through AST Transformations
 
-Sau khi parse, AST có thể được chuẩn hóa, mở rộng cú pháp đường tắt, tối ưu hóa hoặc chuyển thành IR. Mỗi lần biến đổi có thể tạo nút mới, gộp nút hoặc xóa nút. Nếu không quản lý nguồn gốc, thông tin vị trí sẽ bị mất hoặc trở nên sai lệch.
+After parsing, the AST can be normalized, desugared, optimized, or lowered into IR. Each transformation may create new nodes, merge nodes, or delete nodes. Without managing provenance, location info will be lost or become misleading.
 
-### 8.1. Nút giữ nguyên nguồn
+### 8.1. Nodes Preserving Original Source
 
-Nếu transformer chỉ tạo một wrapper hoặc thay đổi cấu trúc mà vẫn đại diện cho cùng đoạn DSL, nút mới có thể kế thừa span của nút gốc.
+If a transformer only creates a wrapper or alters structure while still representing the same DSL snippet, the new node can inherit the original node's span.
 
-Ví dụ, cú pháp đường tắt:
+For example, syntactic sugar:
 
 ~~~text
 is_paid(order)
 ~~~
 
-có thể được mở rộng thành:
+can be expanded into:
 
 ~~~text
 order.status == "PAID"
 ~~~
 
-Các nút được tạo ra từ việc mở rộng có thể cùng liên kết về span của lời gọi is_paid(order). Nhờ đó, lỗi trong biểu thức mở rộng vẫn có thể được báo tại lời gọi mà người dùng nhìn thấy.
+The nodes created by expansion can all link back to the span of the is_paid(order) call. Thus, errors in the expanded expression can still be reported at the call the user sees.
 
-### 8.2. Nút tổng hợp từ nhiều nguồn
+### 8.2. Nodes Synthesized from Multiple Sources
 
-Một nút có thể được tạo từ nhiều vị trí nguồn, ví dụ khi DSL hỗ trợ ghép cấu hình hoặc kế thừa:
+A node can be constructed from multiple source locations, such as when a DSL supports config merging or inheritance:
 
 ~~~text
 base_config "common"
@@ -337,29 +337,29 @@ service "billing" extends "common" {
 }
 ~~~
 
-Giá trị hiệu lực của cấu hình dịch vụ có thể kết hợp thuộc tính từ cấu hình gốc và phần ghi đè tại dịch vụ. Một nút kết quả có thể có:
+The effective value of the service config can combine attributes from the base config and overrides at the service. A resulting node can have:
 
-- Nguồn gốc chính là nơi khai báo dịch vụ.
-- Vị trí liên quan là thuộc tính được kế thừa.
-- Quy tắc hợp nhất xác định nguồn nào thắng khi có xung đột.
+- Primary origin at the service declaration.
+- Related location at the inherited attribute.
+- Merge rules determining which source wins on conflict.
 
-Không nên gộp mọi vị trí thành một span liên tục nếu chúng nằm ở các tệp hoặc đoạn văn bản khác nhau.
+Multiple locations should not be merged into one continuous span if they reside in different files or text segments.
 
-### 8.3. Nút không có nguồn trực tiếp
+### 8.3. Nodes Without a Direct Source
 
-Một số nút do compiler tạo ra như giá trị mặc định, lời gọi runtime ẩn hoặc lệnh chuyển đổi có thể không tương ứng với văn bản người dùng. Có thể gắn loại nguồn SYNTHETIC và lưu vị trí của cấu trúc đã kích hoạt việc tạo nút.
+Some compiler-generated nodes such as default values, hidden runtime calls, or conversion instructions may not correspond to user text. A SYNTHETIC origin kind can be attached while storing the location of the construct that triggered node creation.
 
-Khi báo lỗi, công cụ có thể:
+When reporting errors, the tool can:
 
-- Trỏ về cấu trúc DSL đã tạo ra nút tổng hợp.
-- Trỏ về vị trí cấu hình mặc định nếu có.
-- Báo lỗi ở mức hệ thống nếu không có vị trí người dùng phù hợp.
+- Point to the DSL construct that produced the synthetic node.
+- Point to the default config location if any.
+- Report a system-level error if no user location fits.
 
-Điều quan trọng là phân biệt vị trí thật với vị trí suy ra. Gắn một span bất kỳ cho nút tổng hợp có thể dẫn người dùng đến sai chỗ.
+What matters is distinguishing real positions from inferred positions. Assigning an arbitrary span to a synthetic node can send users to the wrong place.
 
-### 8.4. Source origin hoặc provenance
+### 8.4. Source Origin or Provenance
 
-Có thể biểu diễn nguồn gốc của một nút như:
+A node's origin can be represented as:
 
 ~~~text
 Origin
@@ -369,39 +369,39 @@ Origin
     transformation = "expand-is-paid"
 ~~~
 
-Provenance có thể là một cây hoặc đồ thị vì một nút kết quả có thể được tạo từ nhiều nút đầu vào, và một nút đầu vào có thể tạo ra nhiều nút kết quả. Cấu trúc provenance cần giữ đủ thông tin để truy vết nhưng tránh tạo liên kết vòng hoặc giữ toàn bộ lịch sử không cần thiết.
+Provenance can be a tree or graph because one result node can be created from multiple input nodes, and one input node can yield multiple result nodes. The provenance structure must hold enough info to trace back while avoiding circular links or retaining unnecessary full history.
 
-## 9. Source map khi sinh mã
+## 9. Source Maps in Code Generation
 
-Nhiều DSL không được thực thi trực tiếp. Công cụ có thể chuyển DSL thành SQL, Java, JavaScript, cấu hình hoặc một định dạng backend khác. Khi đó, **source map** liên kết vị trí trong mã đích với vị trí trong mã nguồn DSL.
+Many DSLs are not executed directly. Tools can translate a DSL into SQL, Java, JavaScript, configuration, or another backend format. In such cases, a **source map** links positions in the target code back to positions in the DSL source code.
 
-Ví dụ:
+For example:
 
 ~~~text
 DSL:
     filter amount > 100
 
-SQL sinh ra:
+Generated SQL:
     WHERE amount > 100
 ~~~
 
-Nếu backend báo lỗi ở đoạn amount > 100, compiler cần biết đoạn SQL đó được sinh từ câu lệnh filter nào trong DSL.
+If the backend reports an error on the segment amount > 100, the compiler needs to know which filter statement in the DSL generated that SQL segment.
 
-### 9.1. Ánh xạ theo đoạn mã
+### 9.1. Segment-Based Mapping
 
-Một source map có thể lưu nhiều bản ghi:
+A source map can store multiple entries:
 
-| Mã đích | Nguồn DSL | Ý nghĩa |
+| Target code | DSL source | Meaning |
 |---|---|---|
-| SQL dòng 4, cột 7-20 | daily.pipe dòng 3, cột 12-25 | Biểu thức lọc |
-| SQL dòng 5, cột 1-18 | daily.pipe dòng 4, cột 5-22 | Biểu thức tổng hợp |
-| SQL dòng 6, cột 1-35 | daily.pipe dòng 5, cột 5-29 | Khai báo đầu ra hoặc cấu hình đích |
+| SQL line 4, cols 7-20 | daily.pipe line 3, cols 12-25 | Filter expression |
+| SQL line 5, cols 1-18 | daily.pipe line 4, cols 5-22 | Aggregate expression |
+| SQL line 6, cols 1-35 | daily.pipe line 5, cols 5-29 | Output declaration or target config |
 
-Ánh xạ có thể dựa trên khoảng ký tự, token, node ID hoặc source span. Nếu một đoạn mã đích được ghép từ nhiều nguồn, source map cần biểu diễn nhiều nguồn hoặc chọn một vị trí chính kèm các vị trí liên quan.
+Mappings can be based on character ranges, tokens, node IDs, or source spans. If a target code segment is assembled from multiple sources, the source map needs to represent multiple origins or choose one primary location with related locations.
 
-### 9.2. Ánh xạ qua nhiều giai đoạn
+### 9.2. Multi-Stage Mapping
 
-Một pipeline compiler có thể gồm:
+A compiler pipeline might include:
 
 ~~~text
 DSL source
@@ -419,23 +419,23 @@ SQL IR
 Generated SQL
 ~~~
 
-Mỗi giai đoạn có thể thay đổi cấu trúc. Để lỗi backend quay về đúng dòng DSL, thông tin nguồn phải được truyền qua các giai đoạn hoặc được giữ trong bảng ánh xạ. Nếu một giai đoạn loại bỏ node ID và source span, các giai đoạn sau khó khôi phục mối liên hệ.
+Each stage can alter structure. For backend errors to return to the right DSL line, location info must be propagated through stages or kept in mapping tables. If a stage drops node IDs and source spans, later stages struggle to restore the link.
 
-### 9.3. Nguồn gốc một-nhiều và nhiều-một
+### 9.3. One-to-Many and Many-to-One Origins
 
-- **Một-nhiều:** một câu lệnh DSL sinh ra nhiều câu lệnh backend. Các đoạn mã đích đều có thể ánh xạ về cùng một source span.
-- **Nhiều-một:** nhiều cấu trúc DSL được gộp thành một biểu thức hoặc câu lệnh backend. Source map có thể lưu nhiều nguồn gốc.
-- **Không có nguồn:** mã đích được sinh từ giá trị mặc định hoặc cơ chế runtime. Có thể đánh dấu là synthetic.
+- **One-to-many:** one DSL statement generates multiple backend statements. All target snippets can map back to the same source span.
+- **Many-to-one:** multiple DSL constructs are merged into one backend expression or statement. The source map can store multiple origins.
+- **No origin:** target code is generated from defaults or runtime mechanisms. It can be marked synthetic.
 
-Source map không nhất thiết là phép ánh xạ một-một. Mô hình cần hỗ trợ các trường hợp biến đổi thực tế của compiler.
+A source map is not necessarily a one-to-one mapping. The model must support real-world compiler transformations.
 
-## 10. Truy vết qua macro, include và import
+## 10. Tracing Through Macros, Includes, and Imports
 
-Một số DSL hỗ trợ tái sử dụng cấu trúc qua macro, template, include hoặc import. Khi đó, một nút có thể xuất phát từ tệp được nhập hoặc từ nội dung được mở rộng.
+Some DSLs support structure reuse via macros, templates, includes, or imports. In those cases, a node can originate from an imported file or expanded content.
 
-### 10.1. Include hoặc import
+### 10.1. Include or Import
 
-Ví dụ:
+For example:
 
 ~~~text
 import "common/pipeline.rules"
@@ -445,19 +445,19 @@ pipeline "daily" {
 }
 ~~~
 
-Khi phân tích, công cụ có thể đọc nhiều tệp. Mỗi source span phải gắn với đúng source ID, không chỉ dòng và cột. Dòng 5 ở tệp hiện tại khác dòng 5 ở tệp được import.
+When analyzing, tools may read multiple files. Every source span must attach to the right source ID, not just line and column. Line 5 in the current file differs from line 5 in the imported file.
 
-Source manager thường quản lý:
+A source manager typically handles:
 
-- ID duy nhất cho mỗi nguồn.
-- Nội dung nguồn và đường dẫn hiển thị.
-- Phiên bản hoặc checksum của nội dung nếu cần cache.
-- Ánh xạ giữa source ID và văn bản.
-- Quan hệ include/import giữa các nguồn.
+- A unique ID for each source.
+- Source content and display path.
+- Content version or checksum if caching is needed.
+- Mapping between source ID and text.
+- Include/import relationships between sources.
 
-### 10.2. Macro hoặc template
+### 10.2. Macros or Templates
 
-Giả sử DSL có macro:
+Suppose a DSL has a macro:
 
 ~~~text
 macro paid(order) {
@@ -467,103 +467,103 @@ macro paid(order) {
 filter paid(currentOrder)
 ~~~
 
-Sau mở rộng, biểu thức so sánh được tạo từ thân macro nhưng được kích hoạt bởi lời gọi paid(currentOrder). Nếu lỗi phát sinh trong thân macro, người dùng có thể cần xem cả vị trí lời gọi lẫn vị trí định nghĩa macro.
+After expansion, the comparison expression comes from the macro body yet is triggered by the paid(currentOrder) call. If an error arises inside the macro body, users may need to see both the call site and the macro definition site.
 
-Một diagnostic tốt có thể cung cấp:
+A good diagnostic can provide:
 
-- Vị trí chính tại biểu thức lỗi trong thân macro.
-- Vị trí liên quan tại nơi macro được gọi.
-- Tên macro hoặc bước mở rộng.
+- Primary location at the erroneous expression inside the macro body.
+- Related location where the macro was invoked.
+- Macro name or expansion step.
 
-Nếu macro được mở rộng nhiều lần, một vị trí định nghĩa có thể liên quan đến nhiều vị trí gọi. Provenance cần giữ được chuỗi mở rộng để công cụ không nhầm lần gọi này với lần gọi khác.
+If a macro is expanded multiple times, one definition site can relate to multiple call sites. Provenance needs to keep the expansion chain so tools do not confuse one call with another.
 
-### 10.3. Chuỗi nguồn gốc
+### 10.3. Provenance Chains
 
-Một nút sau nhiều lần biến đổi có thể có lịch sử:
+A node after multiple transformations can have a history:
 
 ~~~text
-Nút IR
-  <- được tạo từ AST sau desugar
-  <- được mở rộng từ macro "paid"
-  <- lời gọi macro tại daily.pipe:8
-  <- định nghĩa macro tại common/rules.dsl:2
+IR node
+  <- created from desugared AST
+  <- expanded from macro "paid"
+  <- macro call at daily.pipe:8
+  <- macro definition at common/rules.dsl:2
 ~~~
 
-Không phải mọi lỗi đều cần hiển thị toàn bộ chuỗi này. Công cụ nên chọn vị trí hữu ích nhất làm vị trí chính và giữ các bước còn lại làm thông tin liên quan hoặc chi tiết gỡ lỗi.
+Not every error needs to display this entire chain. Tools should pick the most helpful position as the primary location and keep the remaining steps as related info or debug details.
 
-## 11. Truy vết trong IDE và công cụ phát triển
+## 11. Tracing in IDEs and Developer Tools
 
-Source tracking là nền tảng cho nhiều tính năng IDE:
+Source tracking is the foundation for many IDE features:
 
-### 11.1. Đánh dấu lỗi và cảnh báo
+### 11.1. Error and Warning Highlighting
 
-IDE nhận diagnostic cùng source range để gạch chân biểu thức hoặc hiển thị biểu tượng ở lề. Khi người dùng sửa văn bản, công cụ cần cập nhật range theo nội dung mới.
+The IDE receives diagnostics with source ranges to underline expressions or display gutter icons. When users edit text, tools need to update ranges against the new content.
 
-### 11.2. Go to definition
+### 11.2. Go to Definition
 
-Khi người dùng chọn một tham chiếu, semantic model xác định symbol mà nó trỏ đến. Source span của khai báo cho phép IDE mở đúng tệp và đặt con trỏ tại định nghĩa.
+When a user selects a reference, the semantic model determines which symbol it points to. The declaration's source span lets the IDE open the right file and place the cursor at the definition.
 
-### 11.3. Find references
+### 11.3. Find References
 
-Ngược lại, từ một khai báo, IDE có thể tìm các nút tham chiếu trong những AST hoặc module đã phân tích. Mỗi tham chiếu cần có source span để editor đánh dấu vị trí.
+Conversely, starting from a declaration, the IDE can locate referencing nodes across analyzed ASTs or modules. Every reference needs a source span for the editor to highlight the location.
 
-### 11.4. Hover và tài liệu ngữ cảnh
+### 11.4. Hover and Contextual Documentation
 
-Khi trỏ vào một nút hoặc tên, IDE có thể hiển thị kiểu dữ liệu, mô tả, nguồn khai báo hoặc kết quả phân tích. Việc này dựa trên liên kết giữa node, symbol và vị trí nguồn.
+When hovering over a node or name, the IDE can show data types, descriptions, declaration origins, or analysis results. This relies on links between nodes, symbols, and source locations.
 
-### 11.5. Quick fix và code action
+### 11.5. Quick Fixes and Code Actions
 
-Một diagnostic có thể đề xuất thay thế đoạn văn bản:
+A diagnostic can suggest replacing a text segment:
 
 ~~~text
 Unknown field "custmer_id".
 Suggested correction: "customer_id"
 ~~~
 
-Code action cần source range để thay đúng đoạn. Nếu công cụ chỉ lưu tên trường sai mà không lưu span, việc sửa tự động có thể thay nhầm một lần xuất hiện khác.
+A code action needs the source range to replace the exact segment. If a tool only stores the wrong field name without a span, an automated fix could mistakenly replace another occurrence.
 
 ### 11.6. Refactoring
 
-Đổi tên một biến hoặc trường miền cần cập nhật khai báo và tất cả tham chiếu hợp lệ. Semantic reference giúp xác định đúng symbol; source span giúp sửa từng đoạn trong tệp. Chỉ thay thế chuỗi theo tên có thể vô tình sửa chú thích, chuỗi literal hoặc một symbol khác trùng tên.
+Renaming a variable or domain field requires updating the declaration and all valid references. Semantic references identify the right symbol; source spans edit each segment in files. Blindly replacing strings by name can accidentally alter comments, string literals, or another symbol sharing the same name.
 
-## 12. Truy vết trong phân tích tăng dần
+## 12. Tracing in Incremental Analysis
 
-IDE thường không parse lại toàn bộ dự án sau mỗi lần gõ phím. Parser tăng dần (incremental parser) cố gắng tái sử dụng các phần cây không bị ảnh hưởng.
+IDEs typically do not re-parse an entire project on every keystroke. An incremental parser tries to reuse unaffected parts of the tree.
 
-Khi văn bản thay đổi:
+When text changes:
 
-1. Editor gửi vùng thay đổi hoặc nội dung mới.
-2. Source manager cập nhật phiên bản văn bản.
-3. Lexer/parser xác định vùng cấu trúc bị ảnh hưởng.
-4. Các nút cũ có thể được tái sử dụng nếu vẫn hợp lệ.
-5. Span của các nút sau vùng chỉnh sửa có thể cần dịch offset.
-6. Semantic analysis cập nhật các liên kết bị ảnh hưởng.
-7. Diagnostic và source map được làm mới theo phiên bản nguồn mới.
+1. The editor sends the edited region or new content.
+2. The source manager updates the document version.
+3. The lexer/parser identifies affected structural regions.
+4. Old nodes can be reused if still valid.
+5. Spans of nodes after the edited region may need offset shifting.
+6. Semantic analysis updates affected links.
+7. Diagnostics and source maps are refreshed for the new source version.
 
-### 12.1. Vì sao offset cũ có thể không còn đúng?
+### 12.1. Why Can Old Offsets Become Invalid?
 
-Nếu người dùng chèn 5 ký tự trước một nút, offset của nút đó trong văn bản mới tăng thêm 5 theo đơn vị offset đã chọn. Nếu chỉ tái sử dụng AST cũ mà không cập nhật span, diagnostic sẽ đánh dấu sai vị trí.
+If a user inserts 5 characters before a node, that node's offset in the new text increases by 5 in the chosen offset unit. Reusing an old AST without updating spans will cause diagnostics to highlight wrong positions.
 
-### 12.2. Phiên bản nguồn
+### 12.2. Source Versioning
 
-Một source span nên được hiểu trong ngữ cảnh phiên bản nội dung mà nó được tạo ra. Có thể gắn source ID cùng revision hoặc version. Nếu văn bản đã thay đổi, span cũ không nhất thiết còn hợp lệ.
+A source span should be interpreted within the context of the content version it was created from. A source ID can be paired with a revision or version. If text has changed, old spans are not necessarily valid anymore.
 
-Điều này đặc biệt quan trọng khi xử lý tác vụ bất đồng bộ: kết quả phân tích của phiên bản trước có thể trả về sau khi người dùng đã sửa tệp. IDE cần bỏ qua hoặc chuyển đổi kết quả cũ thay vì áp dụng range sai lên văn bản mới.
+This is especially important when handling asynchronous tasks: analysis results from a previous version may arrive after the user has edited the file. The IDE must discard or translate stale results instead of applying outdated ranges onto new text.
 
-## 13. Sửa mã nguồn dựa trên source span
+## 13. Editing Source Code Based on Source Spans
 
-Ngoài việc hiển thị vị trí, công cụ có thể dùng span để thay thế hoặc chèn văn bản.
+Beyond displaying locations, tools can use spans to replace or insert text.
 
-Ví dụ, một quick fix thay tên trường:
+For example, a quick fix renaming a field:
 
 ~~~text
 filter custmer_id == "C-01"
        ^^^^^^^^^^^
 ~~~
 
-Nếu span xác định chính xác tên sai, công cụ có thể thay đoạn đó bằng customer_id. Khi áp dụng nhiều chỉnh sửa cùng lúc, cần xử lý thứ tự offset. Thông thường, các chỉnh sửa được áp dụng từ cuối tệp về đầu tệp để việc thay đổi độ dài đoạn trước không làm lệch offset của đoạn sau.
+If the span pinpoints the misspelled name, the tool can replace that segment with customer_id. When applying multiple edits simultaneously, offset ordering must be handled. Typically, edits are applied from the end of the file toward the beginning so length changes in earlier segments do not shift offsets of later segments.
 
-Một mô hình chỉnh sửa có thể gồm:
+An edit model might include:
 
 ~~~text
 TextEdit
@@ -572,11 +572,11 @@ TextEdit
     replacementText
 ~~~
 
-Trước khi áp dụng, cần xác nhận edit vẫn gắn với phiên bản văn bản mà nó được tạo ra. Nếu tệp đã thay đổi, công cụ nên tính lại hoặc yêu cầu phân tích lại.
+Before applying, confirm the edit still corresponds to the text version it was generated for. If the file has changed, the tool should recompute or request re-analysis.
 
-## 14. Ví dụ Java: gắn span và tạo diagnostic
+## 14. Java Example: Attaching Spans and Creating Diagnostics
 
-Ví dụ sau minh họa một mô hình nhỏ để gắn vị trí nguồn cho nút và tạo diagnostic. Nó không phải parser hoàn chỉnh.
+The following example illustrates a small model for attaching source locations to nodes and producing diagnostics. It is not a complete parser.
 
 ~~~java
 record SourcePosition(int offset, int line, int column) {}
@@ -599,7 +599,7 @@ record FieldReference(
 ) {}
 ~~~
 
-Khi semantic analyzer kiểm tra trường:
+When the semantic analyzer validates a field:
 
 ~~~java
 void validateField(
@@ -610,96 +610,96 @@ void validateField(
     if (!knownFields.contains(field.name())) {
         diagnostics.add(new Diagnostic(
             "UNKNOWN_FIELD",
-            "Trường '" + field.name() + "' không tồn tại",
+            "Field '" + field.name() + "' does not exist",
             field.span()
         ));
     }
 }
 ~~~
 
-Nút FieldReference mang span từ parser. Semantic analyzer không cần tìm lại tên trường trong văn bản; nó chỉ tạo diagnostic dựa trên span đã được bảo toàn.
+The FieldReference node carries the span from the parser. The semantic analyzer does not need to search for the field name in text again; it simply creates the diagnostic based on the preserved span.
 
-Trong hệ thống thực tế, nên dùng một kiểu source ID ổn định, quy ước offset rõ ràng, mã lỗi có tài liệu và cơ chế gom nhiều vị trí liên quan.
+In a real system, one should use a stable source ID type, a clear offset convention, documented error codes, and a mechanism to group multiple related locations.
 
-## 15. Kiểm thử khả năng truy vết
+## 15. Testing Traceability
 
-Kiểm thử source tracking cần xác nhận cả giá trị span lẫn hành vi sử dụng span.
+Testing source tracking should verify both span values and span-usage behavior.
 
-| Trường hợp | Điều cần kiểm tra |
+| Case | What to verify |
 |---|---|
-| Token ASCII trên một dòng | Offset, dòng và cột đúng |
-| Nhiều dòng | Dòng/cột được tính chính xác sau newline |
-| CRLF và LF | Quy tắc chuẩn hóa hoặc ánh xạ nhất quán |
-| Ký tự Unicode ngoài BMP | Không lệch giữa UTF-16, code point và vị trí editor |
-| Chuỗi có dấu ngoặc | Lexer không tính nhầm ký tự trong chuỗi là cấu trúc |
-| Chú thích | Span và token tiếp theo không bị lệch |
-| Nút cha và nút con | Span cha bao phủ đúng cấu trúc theo quy ước |
-| Lỗi ngữ nghĩa | Diagnostic trỏ đúng tên hoặc biểu thức gây lỗi |
-| Macro hoặc include | Vị trí định nghĩa và lời gọi được phân biệt |
-| Sinh mã | Lỗi backend ánh xạ về đúng đoạn DSL |
-| Chỉnh sửa văn bản | Span được cập nhật hoặc vô hiệu hóa theo revision |
-| Quick fix | Chỉ thay đúng đoạn văn bản dự kiến |
+| ASCII tokens on one line | Offsets, lines, and columns are exact |
+| Multiple lines | Lines/columns are computed accurately after newlines |
+| CRLF and LF | Consistent normalization or mapping rules |
+| Unicode characters outside BMP | No drift between UTF-16, code points, and editor positions |
+| Strings containing quotes/braces | Lexer does not mistake characters inside strings for structure |
+| Comments | Spans and subsequent tokens do not drift |
+| Parent and child nodes | Parent span covers structure per convention |
+| Semantic errors | Diagnostic points to exact offending name or expression |
+| Macros or includes | Definition and call sites are distinguished |
+| Code generation | Backend errors map back to exact DSL segment |
+| Text edits | Spans are updated or invalidated by revision |
+| Quick fixes | Only intended text segment is replaced |
 
-Nên tạo các ví dụ nguồn nhỏ với vị trí mong đợi được xác định rõ. Có thể kiểm tra bằng snapshot diagnostic, nhưng cần bảo đảm snapshot phản ánh đúng quy ước offset và cột của công cụ.
+Small source examples with clearly defined expected positions should be constructed. Snapshot tests for diagnostics can be used, provided snapshots accurately reflect the tool's offset and column conventions.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-### 16.1. Chỉ lưu dòng và cột
+### 16.1. Storing Only Line and Column
 
-Dòng và cột hữu ích cho hiển thị nhưng không đủ cho cắt đoạn, thay thế văn bản hoặc ánh xạ qua biến đổi. Thường nên giữ offset hoặc token range cùng với vị trí hiển thị.
+Line and column are useful for display yet insufficient for slicing snippets, replacing text, or mapping across transformations. Offsets or token ranges should generally be kept alongside display positions.
 
-### 16.2. Không xác định đơn vị offset
+### 16.2. Failing to Define Offset Units
 
-Byte, code point và UTF-16 code unit có thể khác nhau. Nếu các thành phần trong hệ thống dùng quy ước khác nhau, vị trí lỗi sẽ lệch, đặc biệt với Unicode.
+Bytes, code points, and UTF-16 code units can differ. If components in the system use different conventions, error positions will drift, especially with Unicode.
 
-### 16.3. Tìm lại vị trí sau khi đã tạo AST
+### 16.3. Re-Searching Locations After Creating the AST
 
-Tìm tên hoặc literal trong văn bản có thể trả về lần xuất hiện sai. Vị trí nên được ghi nhận ngay trong lexer/parser và truyền theo các nút.
+Searching for names or literals in text can return the wrong occurrence. Locations should be recorded right in the lexer/parser and propagated along with nodes.
 
-### 16.4. Mất span khi biến đổi cây
+### 16.4. Losing Spans When Transforming Trees
 
-Transformer tạo nút mới nhưng không truyền nguồn gốc khiến lỗi ở giai đoạn sau không thể quay lại DSL. Mỗi phép biến đổi cần quy định cách kế thừa, kết hợp hoặc đánh dấu span.
+A transformer creating new nodes without propagating provenance prevents later-stage errors from tracing back to the DSL. Every transformation must define how spans are inherited, combined, or marked.
 
-### 16.5. Coi source map luôn là ánh xạ một-một
+### 16.5. Assuming Source Maps Are Always One-to-One
 
-Một nút có thể sinh nhiều đoạn mã; nhiều nút có thể được gộp thành một đoạn; một nút tổng hợp có thể không có nguồn trực tiếp. Mô hình ánh xạ cần hỗ trợ nhiều nguồn và nguồn synthetic.
+One node can generate many code segments; many nodes can merge into one segment; a synthetic node may have no direct source. The mapping model must support multiple origins and synthetic origins.
 
-### 16.6. Dùng span của cha cho mọi lỗi con
+### 16.6. Using the Parent Span for All Child Errors
 
-Nếu mọi diagnostic đều trỏ vào cả câu lệnh, người dùng khó biết phần nào sai. Hãy giữ span đủ nhỏ cho identifier, toán tử, literal và biểu thức khi parser có thể xác định.
+If every diagnostic points to an entire statement, users struggle to tell which part is wrong. Keep spans granular enough for identifiers, operators, literals, and expressions when the parser can determine them.
 
-### 16.7. Không gắn phiên bản nguồn
+### 16.7. Not Attaching Source Versions
 
-Trong IDE hoặc tác vụ bất đồng bộ, span được tạo từ nội dung cũ có thể bị áp dụng lên nội dung mới. Cần gắn revision hoặc kiểm tra phiên bản trước khi dùng span.
+In IDEs or async tasks, spans created from old content may be applied onto new content. Revisions must be attached or versions checked before using spans.
 
-## 17. Quy trình triển khai source tracking
+## 17. Workflow for Implementing Source Tracking
 
-Một quy trình có thể áp dụng cho DSL:
+A workflow applicable to a DSL:
 
-1. **Xác định nhu cầu truy vết.** Liệt kê các tính năng cần vị trí nguồn: diagnostic, IDE, refactoring, macro, code generation hay debugging.
-2. **Chọn mô hình source ID.** Quy định cách nhận diện tệp, chuỗi nhập trực tiếp và tài nguyên được import.
-3. **Chọn đơn vị vị trí.** Xác định offset, dòng, cột và quy ước khoảng nửa mở.
-4. **Ghi span trong lexer.** Mỗi token có vị trí bắt đầu và kết thúc.
-5. **Truyền span qua parser.** Nút AST lấy span từ token và các nút con theo grammar.
-6. **Giữ nguồn qua biến đổi.** Transformer xác định span kế thừa, nhiều nguồn hoặc nguồn synthetic.
-7. **Thiết kế diagnostic.** Dùng mã lỗi ổn định, vị trí chính và vị trí liên quan.
-8. **Tạo source map cho backend.** Liên kết đoạn mã đích với nguồn DSL qua các giai đoạn.
-9. **Tích hợp editor.** Chuyển đổi range đúng giao thức và cập nhật theo revision.
-10. **Kiểm thử bằng nguồn đại diện.** Bao gồm Unicode, nhiều tệp, macro, lỗi và chỉnh sửa tăng dần.
+1. **Identify tracking needs.** List features requiring source locations: diagnostics, IDE, refactoring, macros, code generation, or debugging.
+2. **Choose a source ID model.** Define how files, direct string inputs, and imported resources are identified.
+3. **Choose location units.** Define offsets, lines, columns, and half-open range conventions.
+4. **Record spans in the lexer.** Every token gets start and end positions.
+5. **Propagate spans through the parser.** AST nodes derive spans from tokens and child nodes per grammar.
+6. **Preserve provenance through transformations.** Transformers define inherited spans, multiple origins, or synthetic origins.
+7. **Design diagnostics.** Use stable error codes, primary locations, and related locations.
+8. **Create source maps for backends.** Link target code segments to DSL sources across stages.
+9. **Integrate with editors.** Convert ranges to protocol conventions and update per revision.
+10. **Test with representative sources.** Cover Unicode, multiple files, macros, errors, and incremental edits.
 
-Không phải DSL nhỏ nào cũng cần source map nhiều tầng. Có thể bắt đầu với source ID và span trên token/AST, sau đó mở rộng provenance khi xuất hiện nhu cầu macro, sinh mã hoặc IDE.
+Not every small DSL needs multi-layer source maps. One can start with source IDs and spans on tokens/AST, then expand provenance when macros, code generation, or IDE needs arise.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Truy vết về mã nguồn có vai trò gì trong một công cụ DSL?
-2. Source span là gì? Vì sao cần quy định rõ khoảng đóng/mở?
-3. Phân biệt span của token, span của nút AST và span bao phủ.
-4. Byte offset, Unicode code point và UTF-16 code unit khác nhau như thế nào?
-5. Vì sao nên ghi vị trí trong lexer/parser thay vì tìm lại chuỗi sau khi đã tạo AST?
-6. Diagnostic cần những thông tin nào để IDE đánh dấu lỗi và hiển thị vị trí liên quan?
-7. Một transformer tạo nút mới cần xử lý source span và provenance ra sao?
-8. Source map hỗ trợ ánh xạ lỗi từ SQL hoặc mã được sinh về DSL như thế nào?
-9. Vì sao source map có thể cần biểu diễn quan hệ một-nhiều hoặc nhiều-một?
-10. Trình bày cách source tracking hỗ trợ Go to definition, Find references và quick fix.
-11. Khi văn bản thay đổi trong IDE, vì sao span cũ có thể không còn hợp lệ?
-12. Hãy đề xuất mô hình source span và diagnostic cho một DSL bạn biết, nêu rõ quy ước offset và cách truy vết qua một bước biến đổi.
+1. What role does tracing back to source code play in a DSL tool?
+2. What is a source span? Why is it necessary to clearly define open/closed range conventions?
+3. Distinguish a token span, an AST node span, and a covering span.
+4. How do byte offsets, Unicode code points, and UTF-16 code units differ?
+5. Why should locations be recorded in the lexer/parser instead of searching for strings after building the AST?
+6. What information does a diagnostic need for an IDE to underline errors and display related locations?
+7. How must a transformer creating new nodes handle source spans and provenance?
+8. How do source maps help map errors from SQL or generated code back to a DSL?
+9. Why might a source map need to represent one-to-many or many-to-one relationships?
+10. Describe how source tracking supports Go to definition, Find references, and quick fixes.
+11. When text changes in an IDE, why might old spans no longer be valid?
+12. Propose a source span and diagnostic model for a DSL you know, stating the offset convention and how provenance is tracked across a transformation step.

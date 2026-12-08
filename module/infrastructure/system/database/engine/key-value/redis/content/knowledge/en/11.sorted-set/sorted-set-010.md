@@ -1,21 +1,21 @@
-# Độ chính xác điểm số và quy tắc xử lý các phần tử đồng điểm trong Redis Sorted Set
+# Score Precision and Tie-Breaking Rules in Redis Sorted Set
 
-Redis **Sorted Set (ZSet)** lưu những **member** duy nhất, mỗi member có một **score** để xếp thứ tự. Cấu trúc này thích hợp với leaderboard, bảng điểm, hàng đợi ưu tiên, lịch thực hiện tác vụ, truy vấn top-k và tìm theo khoảng điểm. Tuy vậy, khi ứng dụng cần thứ tự công bằng hoặc điểm có độ chính xác cao, có hai vấn đề cốt lõi:
+Redis **Sorted Set (ZSet)** stores unique **members**, each having a **score** for ordering. This structure fits leaderboards, scorecards, priority queues, task schedules, top-k queries, and score-range lookups. However, when an application requires fair ordering or high-precision scores, two core subtleties emerge:
 
-- **Score** được Redis lưu dưới dạng **IEEE 754 binary64 (double)**. Không phải mọi số thập phân hay mọi số nguyên 64 bit đều được biểu diễn chính xác.
-- Nếu hai member có **score bằng nhau**, Redis **sắp theo thứ tự từ điển nhị phân của member**, không theo thứ tự đưa vào và không theo thứ tự từ điển tiếng Việt.
+- **Scores** are stored by Redis as **IEEE 754 binary64 (double)**. Not every decimal fraction or every 64-bit integer has an exact representation.
+- When two members have **equal scores**, Redis **sorts by the binary lexicographical order of the member strings**, not by insertion order and not by Vietnamese dictionary collation.
 
-Bài thuộc chương **Sorted Set** trong module Redis. Nội dung giúp thiết kế điểm số và quy tắc đồng điểm đúng với yêu cầu nghiệp vụ, từ leaderboard và bộ lập lịch đến Java client, Redis Cluster, TTL, persistence và chẩn đoán hiệu năng.
+This lesson belongs to the **Sorted Set** chapter of the Redis module. It guides score and tie-breaking design aligned with business rules, covering leaderboards and schedulers through Java clients, Redis Cluster, TTL, persistence, and performance diagnostics.
 
-## 1. Mô hình dữ liệu và cách Redis sắp thứ tự
+## 1. Data Model and How Redis Orders Elements
 
-Cú pháp thường dùng:
+Common syntax:
 
 ~~~redis
 ZADD key [NX|XX] [GT|LT] [CH] [INCR] score member [score member ...]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli DEL lab:zset:basic
@@ -23,7 +23,7 @@ redis-cli ZADD lab:zset:basic 250 alice 180 bob 250 carol 300 dave
 redis-cli ZRANGE lab:zset:basic 0 -1 WITHSCORES
 ~~~
 
-Thứ tự tăng dần theo cặp **(score, member)**:
+Ascending order by **(score, member)** pair:
 
 ~~~text
 Member     Score
@@ -33,32 +33,32 @@ carol        250
 dave         300
 ~~~
 
-Điều cần phân biệt:
+Key distinctions:
 
-1. **Member là duy nhất** trong một Sorted Set; thêm lại cùng member sẽ cập nhật score (trừ khi dùng tùy chọn hạn chế), không tạo thêm bản sao.
-2. **Score không duy nhất**; nhiều member có thể có cùng score.
-3. Tiêu chí chính là **giá trị số của score**. Tiêu chí phụ là **chuỗi byte của member** khi score đồng nhất.
-4. **ZRANGE** thường trả thứ tự tăng, còn **ZRANGE ... REV** trả thứ tự giảm theo cả score lẫn member.
-5. Score không phải timestamp hoặc thứ tự thêm vào trừ khi ứng dụng chủ động mã hóa một giá trị như vậy.
+1. **Members are unique** inside a Sorted Set; re-adding the same member updates its score (unless restricted by options) rather than creating a duplicate.
+2. **Scores are not unique**; multiple members can share the same score.
+3. Primary sort key is the **numeric value of score**. Secondary sort key is the **member's byte sequence** on tied scores.
+4. **ZRANGE** defaults to ascending order, while **ZRANGE ... REV** reverses both score and member order.
+5. Score is not a timestamp or insertion sequence unless the application explicitly encodes such a value.
 
 ~~~mermaid
 flowchart TD
-    A["So sánh hai member A và B"] --> B{"Score có khác nhau?"}
-    B -->|Có| C["So sánh số thực score"]
-    B -->|Không| D["So sánh byte của member"]
-    C --> E["Tạo vị trí tăng hoặc giảm"]
+    A["Compare two members A and B"] --> B{"Do scores differ?"}
+    B -->|Yes| C["Compare floating-point scores"]
+    B -->|No| D["Compare member bytes"]
+    C --> E["Establish ascending or descending position"]
     D --> E
 ~~~
 
-**Không nhầm Sorted Set với danh sách giữ thứ tự insert.** Nếu alice được thêm sau carol nhưng cả hai cùng 250 điểm, Redis vẫn đặt alice trước carol trong thứ tự tăng.
+**Never confuse Sorted Set with an insertion-ordered list.** Even if alice is added after carol while both have 250 points, Redis still places alice before carol in ascending order.
 
-## 2. Độ chính xác của score: IEEE 754 binary64
+## 2. Score Precision: IEEE 754 binary64
 
-### 2.1. Số thập phân không luôn có biểu diễn nhị phân chính xác
+### 2.1. Decimal Numbers Do Not Always Have Exact Binary Representations
 
-Binary64 có độ chính xác hữu hạn. Một số như 0,5 hoặc 0,25 biểu diễn chính xác; số **0,1** và **0,2** nói chung không thể biểu diễn hoàn toàn chính xác dưới dạng nhị phân hữu hạn.
+Binary64 has finite precision. Numbers like 0.5 or 0.25 are exact; **0.1** and **0.2** generally cannot be represented with complete exactness in finite binary.
 
-Một ví dụ dễ gặp:
+A common pitfall:
 
 ~~~bash
 redis-cli DEL lab:zset:decimal
@@ -71,31 +71,31 @@ redis-cli ZSCORE lab:zset:decimal calculated
 redis-cli ZRANGE lab:zset:decimal 0 -1 WITHSCORES
 ~~~
 
-Điểm **calculated** được cộng từ hai giá trị số thực. Trong binary64, tổng 0,1 + 0,2 thường xấp xỉ **0,30000000000000004**, trong khi score được nhập trực tiếp từ **0.3** có giá trị double khác. Chúng có thể **không đồng điểm** ở Redis dù giao diện cùng định dạng thành **0,30**.
+The **calculated** score was summed from two floating-point values. In binary64, `0.1 + 0.2` is approximately **0.30000000000000004**, whereas the score entered directly as **0.3** has a different double representation. They may **fail to tie** in Redis even when the UI formats both as **0.30**.
 
 ~~~text
-Theo số học thập phân: 0.1 + 0.2 = 0.3
-Với binary64:         0.1 + 0.2 ≈ 0.30000000000000004
+In decimal arithmetic: 0.1 + 0.2 = 0.3
+In binary64:           0.1 + 0.2 ≈ 0.30000000000000004
 ~~~
 
-Redis không tự làm tròn theo hai chữ số thập phân và không áp dụng epsilon khi so sánh score. Nếu hai giá trị double khác nhau, chúng thuộc hai vị trí số khác nhau, dù chênh lệch rất nhỏ.
+Redis does not auto-round to two decimal places and applies no epsilon tolerance when comparing scores. Whenever two double values differ, they occupy distinct numeric values regardless of how tiny the difference is.
 
-### 2.2. Điều đó ảnh hưởng đến truy vấn như thế nào?
+### 2.2. How Does That Affect Queries?
 
-Giả sử member A có score bằng double của 0.3, còn B có score bằng double gần 0.30000000000000004. Khi gọi:
+Suppose member A has the double representation of 0.3, while B has the double value near 0.30000000000000004. Calling:
 
 ~~~redis
 ZRANGE key 0.3 0.3 BYSCORE
 ZCOUNT key 0.3 0.3
 ~~~
 
-Redis chỉ xét những member có score **chính xác nằm trong khoảng**. Nó không tự coi B tương đương 0.3 theo quy tắc làm tròn hiển thị.
+Redis checks only members whose stored score **falls strictly inside the range**. It does not treat B as equal to 0.3 based on display rounding rules.
 
-**Bài học:** khi điểm yêu cầu chính xác theo đơn vị nhỏ nhất, hãy chuẩn hóa trước khi ghi (ví dụ **1234** thay cho **12,34 điểm**) chứ không dựa vào cách hiển thị score.
+**Lesson:** when points require exactness to the smallest unit, normalize before writing (e.g., **1234** instead of **12.34 points**) rather than relying on formatted score display.
 
-### 2.3. Các giá trị đặc biệt
+### 2.3. Special Values
 
-Redis cho phép score **+inf** và **-inf** trong những ngữ cảnh hợp lệ. Giá trị **NaN** không phải score hợp lệ để lưu; những thao tác tạo NaN có thể báo lỗi.
+Redis permits **+inf** and **-inf** scores in valid contexts. **NaN** is not a valid storable score; operations producing NaN raise errors.
 
 ~~~redis
 ZADD lab:zset:infinity -inf lowest
@@ -103,31 +103,31 @@ ZADD lab:zset:infinity +inf highest
 ZRANGE lab:zset:infinity -inf +inf BYSCORE
 ~~~
 
-**-inf** và **+inf** cũng thường được dùng để chỉ ranh giới thấp nhất/cao nhất trong truy vấn theo score. Không dùng infinity như một mã trạng thái đặc biệt của nghiệp vụ nếu có cách biểu diễn rõ ràng hơn.
+**-inf** and **+inf** are also commonly used as lowest/highest bounds in score-range queries. Avoid using infinity as a special business status code when clearer representations exist.
 
-## 3. Miền số nguyên chính xác và giới hạn 2^53
+## 3. Exact Integer Domain and the 2^53 Limit
 
-Binary64 có **53 bit độ chính xác phần trị**. Redis có thể biểu diễn chính xác **mọi số nguyên** trong đoạn:
+Binary64 has **53 bits of significand precision**. Redis can represent **every integer** in the closed interval:
 
 \[
 [-2^{53},\;2^{53}]
 \]
 
-với:
+where:
 
 \[
 2^{53}=9\,007\,199\,254\,740\,992
 \]
 
-Bên ngoài khoảng đó, một số giá trị nguyên vẫn có biểu diễn chính xác, nhưng **không còn bảo đảm mọi số nguyên liền kề đều phân biệt được**.
+Outside that range, some integer values still have exact representations, yet **consecutive integers are no longer guaranteed to remain distinct**.
 
 ~~~text
-9007199254740992 = 2^53     -> biểu diễn chính xác
-9007199254740993 = 2^53 + 1 -> không biểu diễn chính xác bằng binary64
-9007199254740994 = 2^53 + 2 -> có thể biểu diễn chính xác
+9007199254740992 = 2^53     -> exact representation
+9007199254740993 = 2^53 + 1 -> cannot be represented distinctly in binary64
+9007199254740994 = 2^53 + 2 -> representable exactly
 ~~~
 
-Quan sát trên Redis local:
+Observe on local Redis:
 
 ~~~bash
 redis-cli DEL lab:zset:limit53
@@ -140,23 +140,23 @@ redis-cli ZSCORE lab:zset:limit53 member-b
 redis-cli ZRANGE lab:zset:limit53 0 -1 WITHSCORES
 ~~~
 
-Hai đầu vào khác nhau có thể cùng được lưu dưới score **9007199254740992** sau khi chuyển sang binary64, nên Redis áp dụng thứ tự **member-a** và **member-b** như một nhóm đồng điểm.
+Two distinct inputs can both be stored as **9007199254740992** after converting to binary64, causing Redis to sort **member-a** and **member-b** as tied scores.
 
-Phải phân biệt với Redis **String + INCR**, nơi thao tác bộ đếm dùng số nguyên có dấu 64 bit. Giới hạn **score của Sorted Set** không giống giới hạn **INCR của String**.
+Distinguish this from Redis **String + INCR**, where counter operations use 64-bit signed integers. The **Sorted Set score limit** is not the same as the **String INCR limit**.
 
-### 3.1. Timestamp và score tổng hợp
+### 3.1. Timestamps and Composite Scores
 
-Timestamp mili giây trong giai đoạn hiện nay thường nằm trong vùng nguyên chính xác của binary64. Tuy nhiên, phép nhân để ghép thêm yếu tố phụ có thể vượt giới hạn:
+Current millisecond timestamps fall well within binary64's exact integer range. However, multiplying to pack a secondary factor can exceed the limit:
 
 ~~~text
 compositeScore = timestampMilliseconds * 10000 + sequence
 ~~~
 
-Độ lớn thời gian nhân 10000 có thể vượt 2^53, gây mất khả năng phân biệt sequence liền nhau. Khi dùng công thức score tổng hợp, phải chứng minh ranh giới nhỏ nhất/lớn nhất và độ phân giải trong **toàn bộ vòng đời dự kiến**, không chỉ kiểm tra vài giá trị mẫu.
+Time magnitude multiplied by 10000 can exceed 2^53, losing the ability to distinguish adjacent sequence numbers. Whenever designing a composite score formula, prove minimum/maximum bounds and precision across the **entire expected lifetime**, rather than testing only a few sample values.
 
-## 4. Phần tử đồng điểm: thứ tự từ điển nhị phân của member
+## 4. Tied Elements: Binary Lexicographical Member Ordering
 
-Redis sử dụng so sánh từ điển **theo chuỗi byte**, không dùng locale của Java hay cơ chế collation tiếng Việt.
+Redis compares members **byte-by-byte lexicographically**, without Java locale rules or Vietnamese collation.
 
 ~~~bash
 redis-cli DEL lab:zset:ties
@@ -171,7 +171,7 @@ redis-cli ZADD lab:zset:ties \
 redis-cli ZRANGE lab:zset:ties 0 -1 WITHSCORES
 ~~~
 
-Thứ tự tăng mong đợi:
+Expected ascending order:
 
 ~~~text
 Zoe       90
@@ -181,13 +181,13 @@ bob      100
 carol    100
 ~~~
 
-Lấy theo thứ tự giảm:
+Fetching in descending order:
 
 ~~~bash
 redis-cli ZRANGE lab:zset:ties 0 -1 REV WITHSCORES
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 carol    100
@@ -197,20 +197,20 @@ Alice    100
 Zoe       90
 ~~~
 
-**REV đảo thứ tự đồng điểm**, không chỉ đảo thứ tự score.
+**REV reverses the tie order too**, not only the score order.
 
-### 4.1. Chữ hoa, chữ thường và số trong tên member
+### 4.1. Uppercase, Lowercase, and Digits in Member Names
 
-- **Alice** và **alice** là hai member khác nhau; byte ASCII của **A** nhỏ hơn **a**.
-- **item10** có thể đứng trước **item2** theo so sánh byte, dù thứ tự số tự nhiên thì 2 nhỏ hơn 10.
-- Các dạng mã hóa Unicode khác nhau có thể so sánh khác nhau dù cách hiển thị trông giống nhau.
-- Redis không tự bỏ dấu tiếng Việt, đổi chữ hoa thành thường hoặc sắp theo từ điển tiếng Việt.
+- **Alice** and **alice** are two distinct members; the ASCII byte of **A** is smaller than **a**.
+- **item10** comes before **item2** in byte comparison, even though numerically 2 is less than 10.
+- Different Unicode normalization forms compare differently even when visually identical.
+- Redis does not strip Vietnamese accents, fold case, or sort by Vietnamese dictionary order.
 
-Vì thế, nếu mục tiêu là **xếp tên hiển thị theo ngôn ngữ**, cần collation phù hợp ở tầng ứng dụng, database hoặc một sort key được chuẩn hóa. Đối với leaderboard nội bộ, thường nên dùng **ID ổn định** làm member.
+Therefore, if the goal is **linguistic sorting of display names**, apply proper collation in the application, database, or a normalized sort key. For internal leaderboards, prefer **stable IDs** as members.
 
-### 4.2. Không có quy tắc FIFO tự động
+### 4.2. No Automatic FIFO Rule
 
-Nếu cùng score, việc gọi:
+With equal scores, calling:
 
 ~~~text
 ZADD key 10 carol
@@ -218,24 +218,24 @@ ZADD key 10 bob
 ZADD key 10 alice
 ~~~
 
-không làm thứ tự tăng là carol, bob, alice. Redis đặt **alice, bob, carol** vì member, bất kể thứ tự ba lệnh trên.
+does not produce ascending order carol, bob, alice. Redis places **alice, bob, carol** by member bytes regardless of command order.
 
-Nếu cập nhật một member từ score 8 lên 10, nó được đặt theo cặp **(10, member)** trong nhóm đồng điểm, không đứng cuối nhóm theo thời gian cập nhật.
+Updating a member from score 8 to 10 places it at `(10, member)` within the tied group, not at the end of the group by update time.
 
-## 5. Rank Redis khác hạng đồng điểm của nghiệp vụ
+## 5. Redis Rank Differs from Business Tie-Ranking
 
-Các lệnh:
+The commands:
 
 ~~~redis
 ZRANK key member
 ZREVRANK key member
 ~~~
 
-trả vị trí **bắt đầu từ 0** theo thứ tự tăng hoặc giảm. Trong nhóm đồng điểm, member vẫn được phân biệt bằng tie-breaker, vì vậy **ZRANK/ZREVRANK không trả cùng một rank cho tất cả người có cùng score**.
+return **0-based** positions in ascending or descending order. Within a tied group, members are still separated by the tie-breaker, so **ZRANK/ZREVRANK do not return the same rank for all members sharing a score**.
 
-Với ví dụ ở phần 4:
+Using the Section 4 example:
 
-| Member | Score | ZRANK (tăng) | ZREVRANK (giảm) |
+| Member | Score | ZRANK (asc) | ZREVRANK (desc) |
 | --- | ---: | ---: | ---: |
 | Zoe | 90 | 0 | 4 |
 | Alice | 100 | 1 | 3 |
@@ -243,45 +243,45 @@ Với ví dụ ở phần 4:
 | bob | 100 | 3 | 1 |
 | carol | 100 | 4 | 0 |
 
-### 5.1. Ba quy tắc “hạng” không đồng nghĩa
+### 5.1. Three Non-Equivalent "Rank" Conventions
 
-Giả sử có bốn người, score theo thứ tự giảm là **100, 100, 100, 90**:
+Suppose four players have descending scores **100, 100, 100, 90**:
 
-| Quy tắc | Hạng hiển thị |
+| Rule | Display Rank |
 | --- | --- |
-| **Thứ tự vị trí Redis** | 1, 2, 3, 4 (tùy tie-break member) |
+| **Redis positional rank** | 1, 2, 3, 4 (depends on member tie-break) |
 | **Competition rank** | 1, 1, 1, 4 |
 | **Dense rank** | 1, 1, 1, 2 |
 
-Redis cung cấp thứ tự và vị trí, nhưng không trực tiếp áp dụng competition/dense rank cho giao diện. Khi luật cuộc thi yêu cầu cùng điểm cùng hạng, ứng dụng phải định nghĩa phép tính phù hợp.
+Redis gives ordering and position, not competition or dense rank directly for UI display. When contest rules require equal scores to share a rank, the application must define the appropriate calculation.
 
-Competition rank giảm dần với score \(s\):
+Descending competition rank for score \(s\):
 
 \[
 \operatorname{rank}(s)=1+\#\{m:\operatorname{score}(m)>s\}
 \]
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli ZCOUNT lab:zset:ties '(100' +inf
-# (integer) 0: không ai trên 100 điểm
+# (integer) 0: nobody above 100 points
 
 redis-cli ZCOUNT lab:zset:ties 100 100
-# (integer) 4: có bốn member bằng 100 điểm
+# (integer) 4: four members equal to 100 points
 ~~~
 
-Vậy bốn người cùng 100 điểm có competition rank **1**, Zoe 90 có rank **5**. Cần lưu ý nếu điểm đang thay đổi giữa lúc đọc ZSCORE và ZCOUNT, kết quả có thể không phải snapshot nhất quán.
+Thus all four players at 100 points have competition rank **1**, and Zoe at 90 has rank **5**. Note that if scores update between reading ZSCORE and ZCOUNT, results may not reflect a consistent snapshot.
 
-## 6. ZRANGE và ZCOUNT khi nhiều member cùng score
+## 6. ZRANGE and ZCOUNT When Multiple Members Tie
 
-### 6.1. Chọn theo thứ tự vị trí
+### 6.1. Selecting by Position
 
 ~~~redis
 ZRANGE key start stop [REV] [WITHSCORES]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli ZRANGE lab:zset:ties 0 2 WITHSCORES
@@ -291,47 +291,47 @@ redis-cli ZRANGE lab:zset:ties 0 2 REV WITHSCORES
 # carol, bob, alice
 ~~~
 
-Hai lệnh chọn **ba vị trí đầu** của mỗi hướng, không chọn “mọi member cùng điểm”.
+Both commands select the **first three positions** in their direction, not "all members up to the third score tier".
 
-### 6.2. Chọn theo score
+### 6.2. Selecting by Score
 
-Trên Redis 6.2 trở lên:
+On Redis 6.2 and newer:
 
 ~~~redis
 ZRANGE key min max BYSCORE [WITHSCORES]
 ZRANGE key max min BYSCORE REV [WITHSCORES]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli ZRANGE lab:zset:ties 100 100 BYSCORE WITHSCORES
-# Alice, alice, bob, carol; tất cả có score 100
+# Alice, alice, bob, carol; all with score 100
 
 redis-cli ZCOUNT lab:zset:ties 100 100
 # (integer) 4
 
 redis-cli ZRANGE lab:zset:ties 90 100 BYSCORE WITHSCORES
-# Zoe cùng nhóm score 100
+# Zoe together with score 100 group
 ~~~
 
-Khi có **BYSCORE**, hai đối số là **ranh giới score**, không còn là chỉ số rank. Đừng nhầm **ZRANGE key 0 10** với **ZRANGE key 0 10 BYSCORE**.
+With **BYSCORE**, the two arguments are **score bounds**, no longer rank indices. Never confuse **ZRANGE key 0 10** with **ZRANGE key 0 10 BYSCORE**.
 
-Redis hỗ trợ ranh giới loại trừ bằng dấu **(** trước số:
+Redis supports exclusive bounds by prefixing **(** before the number:
 
 ~~~bash
 redis-cli ZCOUNT lab:zset:ties '(90' 100
-# 4: chỉ score lớn hơn 90 và không vượt 100
+# 4: only scores greater than 90 and at most 100
 
 redis-cli ZCOUNT lab:zset:ties 90 '(100'
-# 1: score từ 90 đến dưới 100
+# 1: scores from 90 up to strictly under 100
 ~~~
 
-Nếu yêu cầu “bằng nhau đến 2 chữ số thập phân”, không thể suy ra từ **BYSCORE min=max** khi điểm đã bị làm tròn nhị phân không thống nhất.
+If the requirement is "equal to 2 decimal places", you cannot deduce that from **BYSCORE min=max** when scores suffered inconsistent binary rounding.
 
-### 6.3. ZRANGE BYLEX và ZSCAN
+### 6.3. ZRANGE BYLEX and ZSCAN
 
-Với một Sorted Set mà **mọi member có cùng score**, có thể tìm theo chuỗi byte:
+For a Sorted Set where **all members share the same score**, you can query by byte range:
 
 ~~~bash
 redis-cli DEL lab:zset:lex
@@ -345,13 +345,13 @@ redis-cli ZRANGE lab:zset:lex - + BYLEX
 # 000001:job-a, 000002:job-b, 000003:job-c
 ~~~
 
-**BYLEX** hữu ích cho khoảng member khi có cùng score. Với nhiều score khác nhau, không được diễn giải BYLEX thành một chỉ mục từ điển toàn cục độc lập với score.
+**BYLEX** is useful for member ranges under uniform scores. With varying scores, never interpret BYLEX as a global lexicographical index independent of scores.
 
-**ZSCAN** quét ZSet theo cursor để xử lý theo đợt nhưng **không bảo đảm thứ tự score/lex**. Muốn top-k hay xếp hạng cần dùng ZRANGE hoặc các lệnh rank phù hợp.
+**ZSCAN** scans a ZSet via cursor for batch processing, yet **gives no score/lex ordering guarantees**. For top-k or ranking, use ZRANGE or rank commands.
 
-## 7. Cập nhật score và hình thành nhóm đồng điểm mới
+## 7. Updating Scores and Forming New Tied Groups
 
-### 7.1. ZADD thay đổi score của member hiện có
+### 7.1. ZADD Modifies Existing Member Scores
 
 ~~~bash
 redis-cli DEL lab:zset:update
@@ -361,37 +361,37 @@ redis-cli ZRANGE lab:zset:update 0 -1 WITHSCORES
 # bob 10, alice 15
 ~~~
 
-Khi thêm lại alice vào cùng Sorted Set, Redis **cập nhật score**, không tạo bản alice thứ hai. Nếu đổi alice về score 10, thứ tự tie-break theo tên member lại được áp dụng.
+Re-adding alice to the same Sorted Set **updates the score** rather than creating a second alice. Returning alice to score 10 restores the member tie-break ordering.
 
-Thông thường ZADD trả số **member mới thêm**, không phải số score đã thay đổi. Tùy chọn **CH** thay đổi phép đếm để bao gồm member được thêm và cập nhật score.
+Normally ZADD returns the number of **newly added members**, not score-changed members. The **CH** option changes counting to include both added and score-updated members.
 
-### 7.2. NX, XX, GT và LT
+### 7.2. NX, XX, GT, and LT
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| **NX** | Chỉ thêm member mới; không cập nhật member hiện có |
-| **XX** | Chỉ cập nhật member đã có |
-| **GT** | Chỉ cập nhật member hiện có khi score mới lớn hơn score cũ |
-| **LT** | Chỉ cập nhật member hiện có khi score mới nhỏ hơn score cũ |
-| **CH** | Trả số member được thêm hoặc score bị thay đổi theo ngữ nghĩa của ZADD |
+| **NX** | Add new members only; do not update existing members |
+| **XX** | Update existing members only |
+| **GT** | Update existing member only when new score is greater than old score |
+| **LT** | Update existing member only when new score is less than old score |
+| **CH** | Return count of members added or score-changed under ZADD semantics |
 
-**GT/LT** có thể vẫn thêm member chưa tồn tại; không tự coi chúng là điều kiện chỉ cho update. Những tùy chọn này có giới hạn cách kết hợp theo cú pháp Redis, nên kiểm tra phiên bản đang dùng.
+**GT/LT** still add absent members; do not assume they restrict to updates only. These options also have combination rules in Redis syntax, so verify your server version.
 
 ~~~bash
 redis-cli ZADD lab:zset:update GT 12 alice
-# Không giảm alice từ 15 về 12
+# Does not lower alice from 15 to 12
 
 redis-cli ZADD lab:zset:update GT 20 alice
-# Cập nhật alice lên 20
+# Updates alice to 20
 ~~~
 
-### 7.3. ZINCRBY và sai số tích lũy
+### 7.3. ZINCRBY and Accumulated Precision Drift
 
 ~~~redis
 ZINCRBY key increment member
 ~~~
 
-Lệnh cộng số thực vào score, phù hợp cộng điểm tích lũy, nhưng vẫn dùng binary64.
+This command adds a floating-point increment to the score, suited for cumulative scoring, while still using binary64.
 
 ~~~bash
 redis-cli DEL lab:zset:incr
@@ -401,29 +401,29 @@ redis-cli ZINCRBY lab:zset:incr 0.2 calculated
 redis-cli ZRANGE lab:zset:incr 0 -1 WITHSCORES
 ~~~
 
-Kết quả có thể khiến hai người dùng hiển thị **0,30 điểm** nhưng đứng khác nhóm score. Không xem phép cộng nhiều số thực trong ZINCRBY là phép cộng thập phân chính xác tuyệt đối.
+The result can leave two users both displaying **0.30 points** yet sitting in different score tiers. Never treat repeated floating-point additions in ZINCRBY as exact decimal arithmetic.
 
-## 8. Thiết kế tie-breaker theo yêu cầu nghiệp vụ
+## 8. Designing Tie-Breakers for Business Requirements
 
-### 8.1. Chấp nhận thứ tự mặc định
+### 8.1. Accepting the Default Ordering
 
-Với leaderboard không có quy tắc phụ, score bằng nhau có thể hiển thị cùng hạng ở UI, còn thứ tự trong Redis được quyết định bởi member ID. Điều này đơn giản và xác định tại cùng một trạng thái dữ liệu.
+For leaderboards without secondary tie rules, equal scores can display shared ranks in the UI while Redis uses member IDs internally. This is simple and deterministic for any given state.
 
-### 8.2. Khi người đạt điểm trước phải đứng trước
+### 8.2. When Earlier Achievers Must Rank Higher
 
-Redis **không tự lưu thời điểm member đạt một mức score**. Thứ tự ZADD không trở thành tie-breaker thời gian.
+Redis **does not automatically store when a member reached a score**. `ZADD` order never becomes a time tie-breaker.
 
-Những lựa chọn khả thi:
+Viable approaches:
 
-1. Dùng **score là điểm chính**, member mã hóa **thời gian/sequence phụ và ID** theo một quy tắc từ điển có thể so sánh.
-2. Giữ member là user ID, lưu **thời điểm đạt điểm** ở Hash/database, sắp theo tiêu chí nghiệp vụ ngoài ZSet hoặc dùng một chỉ mục phụ.
-3. Mã hóa hai tiêu chí vào một **composite score** khi miền giá trị được chứng minh an toàn về độ chính xác và thứ tự.
+1. Use **score as primary points**, and encode **secondary timestamp/sequence and ID** inside the member string using a comparable lexicographical format.
+2. Keep member as user ID, store **achievement time** in a Hash/database, and sort by business rules outside ZSet or via a secondary index.
+3. Pack both criteria into a **composite score** when the numeric domain is proven safe for precision and ordering.
 
-Phải xác định **thời điểm đạt điểm** nghĩa là thời điểm nhận request, thời điểm Redis xử lý ZADD hay thời điểm trạng thái nghiệp vụ được xác nhận. Những mốc này có thể khác nhau.
+Clarify whether **achievement time** means request arrival time, Redis `ZADD` execution time, or business confirmation time, as those timestamps can differ.
 
-### 8.3. FIFO khi nhiều job cùng mức ưu tiên
+### 8.3. FIFO When Multiple Jobs Share Priority
 
-Giả sử score nhỏ hơn biểu thị ưu tiên cao hơn; dùng **ZPOPMIN** để nhận job. Để FIFO khi score bằng nhau, mã hóa member:
+Suppose lower score means higher priority and **ZPOPMIN** claims jobs. For FIFO among equal scores, encode members as:
 
 ~~~text
 000000000001:job-A
@@ -431,7 +431,7 @@ Giả sử score nhỏ hơn biểu thị ưu tiên cao hơn; dùng **ZPOPMIN** �
 000000000003:job-C
 ~~~
 
-Nếu sequence tăng dần, được zero-pad với cùng độ dài và cấp duy nhất, thứ tự từ điển của member sẽ trùng thứ tự sequence:
+If the sequence increases monotonically, is zero-padded to a fixed width, and is uniquely assigned, member lexicographical order matches sequence order:
 
 ~~~bash
 redis-cli DEL lab:zset:fifo
@@ -441,33 +441,33 @@ redis-cli ZADD lab:zset:fifo \
   10 000000000002:job-B
 
 redis-cli ZRANGE lab:zset:fifo 0 -1 WITHSCORES
-# job-A, job-B, job-C theo prefix 000...001, 000...002, 000...003
+# job-A, job-B, job-C ordered by prefix 000...001, 000...002, 000...003
 ~~~
 
-Nếu chuyển sang **ZPOPMAX**, các member đồng score được chọn **theo thứ tự giảm**, nghĩa là sequence lớn hơn được chọn trước. Không giữ nguyên cách mã hóa FIFO mà không xét hướng pop.
+If switching to **ZPOPMAX**, tied members are popped **in descending order**, meaning larger sequences pop first. Never reuse a FIFO encoding scheme without checking pop direction.
 
-**Đánh đổi:** member lúc này không còn chỉ là job ID. Để hủy/cập nhật job theo ID ban đầu, ứng dụng phải biết member đầy đủ hoặc duy trì ánh xạ. Hai member khác sequence nhưng cùng job ID vẫn là **hai phần tử riêng**; cần cơ chế idempotency nếu không cho phép enqueue trùng.
+**Trade-off:** the member is no longer just the job ID. To cancel or update a job by its original ID, the application must know the full encoded member or maintain a lookup map. Two entries with different sequences for the same job ID become **two distinct members**, requiring idempotency if duplicate enqueues are disallowed.
 
-## 9. Fixed-point: biểu diễn điểm có độ phân giải cố định
+## 9. Fixed-Point: Representing Fixed-Resolution Scores
 
-Với score nghiệp vụ có **hai chữ số thập phân**, có thể nhân 100 và lưu **số nguyên đơn vị nhỏ nhất**:
+For business scores with **two decimal places**, multiply by 100 and store **integers in the smallest unit**:
 
-| Điểm nghiệp vụ | Score Redis |
+| Business Score | Redis Score |
 | ---: | ---: |
-| 12,34 | 1234 |
-| 12,35 | 1235 |
-| -0,25 | -25 |
-| 100,00 | 10000 |
+| 12.34 | 1234 |
+| 12.35 | 1235 |
+| -0.25 | -25 |
+| 100.00 | 10000 |
 
-Quy tắc:
+Rule:
 
 \[
 \mathrm{storedScore}=\mathrm{round}(\mathrm{businessValue}\times 10^p)
 \]
 
-với \(p\) là số chữ số thập phân cố định.
+where \(p\) is the fixed number of decimal places.
 
-Nếu kết quả thuộc \([-2^{53}, 2^{53}]\), **các giá trị nguyên đã scale đều có biểu diễn chính xác** ở score double. Redis có thể so sánh đúng đơn vị nhỏ nhất, không phát sinh trạng thái 12,34 và 12,340000000000002 do các đường cộng thập phân khác nhau.
+As long as the result falls in \([-2^{53}, 2^{53}]\), **all scaled integer values have exact representations** in double scores. Redis compares exact smallest units, avoiding states like 12.34 vs. 12.340000000000002 arising from different decimal addition paths.
 
 ~~~bash
 redis-cli DEL lab:zset:fixed
@@ -475,41 +475,41 @@ redis-cli ZADD lab:zset:fixed 1234 Alice 1234 Bob 1235 Carol
 redis-cli ZRANGE lab:zset:fixed 0 -1 WITHSCORES
 ~~~
 
-Nhưng fixed-point có các ràng buộc:
+However, fixed-point carries constraints:
 
-- **Quy tắc làm tròn** phải thống nhất giữa các service: HALF_UP, HALF_EVEN, v.v.
-- **Scale** phải thống nhất. Điểm 12,34 với scale 100 không thể trộn cùng điểm 12,34 với scale 1000 trên cùng key.
-- Cần kiểm tra tràn số hoặc vượt 2^53 sau nhân scale.
-- Khi lấy dữ liệu về, chuyển score về đơn vị nghiệp vụ theo đúng scale.
+- **Rounding mode** must match across all services: HALF_UP, HALF_EVEN, etc.
+- **Scale** must be consistent. Scores of 12.34 at scale 100 cannot mix with 12.34 at scale 1000 in the same key.
+- Check for overflow or exceeding 2^53 after scaling.
+- When reading back, convert scores back to business units using the exact scale.
 
-Đối với sổ cái tiền tệ hoặc nghiệp vụ cần giao dịch và kiểm toán, chỉ dùng fixed-point trong Redis Sorted Set **không đủ** để đảm bảo độ bền, atomicity liên hệ với database và exactly-once. Hãy chọn nguồn sự thật với kiểu dữ liệu và giao dịch phù hợp.
+For monetary ledgers or audited transactional workflows, fixed-point in Redis Sorted Set **alone is insufficient** for durability, database atomicity, and exactly-once semantics. Choose a source of truth with suitable data types and transactions.
 
-## 10. Score tổng hợp: đừng đánh đổi thứ tự để lấy tiện lợi
+## 10. Composite Scores: Never Trade Correct Ordering for Convenience
 
-Một công thức quen thuộc:
+A familiar formula:
 
 ~~~text
 compositeScore = primary * SCALE + secondary
 ~~~
 
-Để thứ tự đúng, phải đảm bảo:
+To keep ordering valid, you must ensure:
 
-1. **secondary** nằm trong khoảng đã dự kiến; nếu SCALE = 1000, secondary không được vượt ranh giới làm chồng nhóm primary.
-2. Composite score là số hữu hạn và, nếu muốn chính xác từng đơn vị, vẫn nằm trong vùng số nguyên chính xác 2^53.
-3. Chiều sort đúng: ZRANGE/ZPOPMIN chọn score nhỏ; ZRANGE REV/ZPOPMAX chọn lớn.
-4. Biểu diễn số âm, dấu, cách giải mã và thay đổi phiên bản đều có quy tắc.
-5. Không có hai cặp primary/secondary khác nhau bị biến thành cùng double do làm tròn.
+1. **secondary** stays strictly within its planned bounds; if SCALE = 1000, secondary must never overflow into neighboring primary buckets.
+2. Composite score is finite and, if unit exactness is needed, remains inside binary64's exact 2^53 integer range.
+3. Sort direction matches: ZRANGE/ZPOPMIN selects small scores; ZRANGE REV/ZPOPMAX selects large scores.
+4. Negative values, signs, decoding, and versioning follow explicit rules.
+5. No two distinct primary/secondary pairs collapse into the same double via rounding.
 
-Ví dụ lỗi miền giá trị:
+Example of a range bug:
 
 ~~~text
 primary = 1, secondary = 1200, SCALE = 1000 -> 2200
 primary = 2, secondary = 0,    SCALE = 1000 -> 2000
 ~~~
 
-Nếu primary nhỏ hơn phải đứng trước, hai kết quả này đảo thứ tự mong muốn. Vì thế score tổng hợp cần được **chứng minh bằng ràng buộc toán học**, không chỉ được thử bằng một vài sample.
+If smaller primary should come first, these two values invert the intended order. Thus composite scores must be **proven by mathematical bounds**, not merely spot-checked on a few samples.
 
-## 11. Top-N và quy tắc mở rộng nhóm đồng điểm
+## 11. Top-N and Tie-Expansion Rules
 
 Leaderboard:
 
@@ -519,35 +519,35 @@ redis-cli ZADD lab:zset:leaderboard \
   150 alice 150 bob 150 carol 120 dave 100 erin
 ~~~
 
-Top 2 theo vị trí:
+Top 2 by position:
 
 ~~~bash
 redis-cli ZRANGE lab:zset:leaderboard 0 1 REV WITHSCORES
 # carol 150, bob 150
 ~~~
 
-**Alice** cũng có 150 điểm nhưng không xuất hiện vì ZRANGE trả đúng **hai vị trí**.
+**Alice** also has 150 points yet is omitted because ZRANGE returns **exactly two positions**.
 
-Nếu quy tắc là “top 2 nhưng lấy **tất cả** người đồng điểm với người đứng thứ hai”, ứng dụng cần:
+If the rule is "top 2, including **everyone** tied with the second-place score", the application should:
 
-1. Lấy top 2 và score biên từ member thứ hai.
-2. Lấy các member có score **lớn hơn hoặc bằng score biên**.
-3. Hiển thị cùng hạng hoặc thứ tự phụ đúng nghiệp vụ.
+1. Fetch top 2 and obtain the cutoff score from the second member.
+2. Fetch all members with score **greater than or equal to the cutoff score**.
+3. Display shared ranks or secondary order per business rules.
 
-Ví dụ biên là 150:
+Example with cutoff 150:
 
 ~~~bash
 redis-cli ZRANGE lab:zset:leaderboard +inf 150 BYSCORE REV WITHSCORES
-# carol, bob, alice (cùng score 150)
+# carol, bob, alice (all with score 150)
 ~~~
 
-Nếu có hàng triệu người ở cùng score biên, việc “bao gồm tất cả” có thể trả kết quả cực lớn; cần quy định giới hạn và phương thức phân trang hợp lý.
+If millions of users share the cutoff score, "include everyone" can return an enormous result; set sensible limits and pagination policies.
 
-**Tính nhất quán:** điểm có thể thay đổi giữa hai lần đọc. Tie-breaker theo member xác định thứ tự **tại một trạng thái cụ thể**, nhưng không đóng băng leaderboard khi các client đang cập nhật. Nếu cần snapshot nhất quán, xem xét đọc một lần bằng logic phía Redis và cơ chế version/snapshot phù hợp.
+**Consistency:** scores can change between the two reads. Member tie-breakers make ordering deterministic **for a fixed snapshot**, without freezing the leaderboard under concurrent writes. If consistent snapshots are needed, use a single server-side read with versioning/snapshot design.
 
-## 12. Sorted Set làm hàng đợi ưu tiên và lịch chạy
+## 12. Sorted Set as Priority Queue and Schedule
 
-Ví dụ:
+Example:
 
 ~~~text
 Score  = dueTimestampMillis
@@ -565,34 +565,34 @@ redis-cli ZRANGE lab:zset:scheduler 0 -1 WITHSCORES
 # job-A, job-B, job-C
 ~~~
 
-Hai job cùng thời điểm được phép chạy đứng theo **member**, không theo thứ tự enqueue. Nếu nghiệp vụ yêu cầu FIFO khi cùng thời điểm, dùng prefix sequence như phần 8.3.
+Two jobs due at the exact same timestamp sort by **member**, not enqueue order. If FIFO is needed at identical timestamps, use a sequence prefix as in Section 8.3.
 
-### 12.1. ZPOPMIN và ZPOPMAX
+### 12.1. ZPOPMIN and ZPOPMAX
 
 ~~~redis
 ZPOPMIN key [count]
 ZPOPMAX key [count]
 ~~~
 
-- **ZPOPMIN** lấy và xóa phần tử score nhỏ nhất, với tie-break member nhỏ nhất.
-- **ZPOPMAX** lấy và xóa phần tử score lớn nhất, với tie-break member lớn nhất.
-- Mỗi pop là thao tác nguyên tử ở Redis, nhưng **không có ACK xử lý công việc**.
+- **ZPOPMIN** pops the lowest-scoring element, tie-breaking by smallest member bytes.
+- **ZPOPMAX** pops the highest-scoring element, tie-breaking by largest member bytes.
+- Each pop is atomic in Redis, yet **has no job-completion ACK**.
 
-Nếu worker pop rồi crash, phần tử đã rời Sorted Set; Redis không tự đưa job trở lại vì chưa hoàn tất xử lý. Với công việc quan trọng, cần cơ chế pending/processing, xác nhận và requeue, hoặc cân nhắc Redis Streams và consumer groups.
+If a worker pops and crashes, the item has left the Sorted Set; Redis will not re-insert unfinished work automatically. For critical jobs, build pending/processing tracking, acknowledgment, and requeuing, or consider Redis Streams and consumer groups.
 
-### 12.2. Không pop job ở tương lai
+### 12.2. Do Not Pop Future Jobs
 
-Nếu score là **thời điểm chạy**, một lệnh ZPOPMIN đơn giản sẽ lấy phần tử nhỏ nhất **dù nó chưa đến hạn**. Worker nên kiểm tra score với thời gian hiện tại và chỉ lấy/xóa job khi đủ hạn.
+When scores are **execution timestamps**, a plain ZPOPMIN pops the smallest element **even if it is not due yet**. Workers should compare the score against current time and remove/claim only due jobs.
 
-Khi nhiều worker cùng chạy, thao tác **kiểm tra rồi xóa** cần nguyên tử, ví dụ một Lua script trên key Sorted Set đó. Hai lệnh **ZRANGE → ZREM** tách rời có thể tạo race: nhiều worker cùng thấy một job hoặc một worker xóa nhầm sau khi score đã đổi.
+When multiple workers run concurrently, **check-and-remove** must be atomic—such as a Lua script on that Sorted Set key. Two separate **ZRANGE → ZREM** commands introduce a race: multiple workers can observe the same job, or one worker can delete a job whose score just changed.
 
-Nếu script cần thêm key sequence/trạng thái, trên Redis Cluster phải bố trí các key cùng hash slot. Đồng thời cần xác định đơn vị thời gian, đồng hồ nguồn, retry/idempotency và độ bền dữ liệu.
+If the script needs additional sequence/state keys, in Redis Cluster all keys must map to the same hash slot. Also specify time units, clock sources, retries/idempotency, and durability.
 
-## 13. Java/Spring Data Redis: chuẩn hóa trước khi ghi score
+## 13. Java/Spring Data Redis: Normalizing Before Writing Scores
 
-### 13.1. Bảo vệ miền số nguyên chính xác
+### 13.1. Guarding the Exact Integer Range
 
-Ví dụ Java 17+ với **StringRedisTemplate**:
+Java 17+ example with **StringRedisTemplate**:
 
 ~~~java
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -615,16 +615,16 @@ public final class LeaderboardScoreService {
         Boolean created =
             redis.opsForZSet().add(key, member, (double) scaledScore);
 
-        // true ở đây thường thể hiện member mới được thêm.
-        // Không coi false là chắc chắn lệnh cập nhật điểm thất bại.
+        // true here typically means a new member was added.
+        // Do not treat false as meaning the score update failed.
         return Boolean.TRUE.equals(created);
     }
 }
 ~~~
 
-Nên so sánh trực tiếp biên dương và âm thay vì dùng **Math.abs(long)**, vì Math.abs(Long.MIN_VALUE) không thể trả một số long dương tương ứng.
+Compare directly against positive and negative bounds rather than calling **Math.abs(long)**, because `Math.abs(Long.MIN_VALUE)` cannot return a positive `long`.
 
-### 13.2. Tính điểm decimal bằng BigDecimal
+### 13.2. Computing Decimal Scores with BigDecimal
 
 ~~~java
 import java.math.BigDecimal;
@@ -641,9 +641,9 @@ long scaled = normalized
 // input 12.345 -> normalized 12.35 -> scaled 1235
 ~~~
 
-Sau đó kiểm tra scaled trong khoảng \([-2^{53},2^{53}]\) rồi ghi score bằng double. **BigDecimal → double trực tiếp** không giữ nguyên mọi chữ số thập phân; BigDecimal chỉ giúp khi ứng dụng thực hiện tính toán và chuẩn hóa **trước** khi chuyển sang kiểu score.
+Then validate `scaled` within \([-2^{53}, 2^{53}]\) before writing as a double score. Converting **BigDecimal → double directly** does not preserve arbitrary decimal digits; BigDecimal helps only when the application performs decimal math and normalizes **before** converting to the score type.
 
-### 13.3. Đọc top-k và tránh nhầm rank
+### 13.3. Reading Top-k Without Confusing Ranks
 
 ~~~java
 import java.util.ArrayList;
@@ -684,56 +684,56 @@ public final class LeaderboardQueryService {
 }
 ~~~
 
-API range trả dữ liệu theo quy tắc sắp xếp của Redis. **Đừng sắp lại chỉ bằng score** nếu muốn giữ tie-breaker mặc định. Nếu bảng xếp hạng yêu cầu competition rank, cần thêm cách tính hạng từ score và số người có điểm cao hơn; kết quả top-k này chưa làm việc đó.
+The range API returns rows in Redis's sort order. **Do not re-sort solely by score** if you want to preserve the default tie-breaker. If the leaderboard requires competition rank, add rank calculation using the score and the count of higher-scoring members; this top-k query does not do that automatically.
 
-## 14. Redis Cluster, tính bền và hiệu năng
+## 14. Redis Cluster, Durability, and Performance
 
-### 14.1. Hash slot
+### 14.1. Hash Slots
 
-Một Sorted Set key thuộc một hash slot trên Redis Cluster; lệnh ZADD, ZRANGE, ZSCORE thường làm việc trên một key. Một leaderboard nóng có thể dồn tải vào một primary.
+A Sorted Set key belongs to one hash slot in Redis Cluster; `ZADD`, `ZRANGE`, and `ZSCORE` normally target one key. A hot leaderboard concentrates load on one primary.
 
-Nếu script cần đồng thời **cấp sequence và thêm job**:
+If a script must both **assign a sequence and enqueue a job**:
 
 ~~~text
 queue:{tenant42}:seq
 queue:{tenant42}:priority
 ~~~
 
-Hai key dùng hash tag **{tenant42}** để cùng slot. Không dùng cùng hash tag cho tất cả tenant nếu điều đó tạo hot slot và làm mất khả năng phân phối tải.
+Both keys use hash tag **{tenant42}** to share a slot. Never assign the same hash tag across all tenants if that creates a hot slot and prevents load distribution.
 
-### 14.2. Replication và persistence
+### 14.2. Replication and Persistence
 
-Redis replication thường bất đồng bộ. Một cập nhật điểm, sequence hoặc pop có thể được primary xác nhận trước khi xuất hiện bền vững ở mọi replica. Sau failover, trạng thái Sorted Set có thể khác điều ứng dụng đã thấy.
+Redis replication is typically asynchronous. A score update, sequence increment, or pop can be acknowledged by the primary before becoming durable on every replica. After failover, Sorted Set state can differ from what the application saw.
 
-Do đó, điểm số quan trọng cần có nguồn sự thật, chiến lược AOF/RDB, backup, replication và đối soát phù hợp. Việc một lệnh ZADD/ZPOPMIN nguyên tử **không đảm bảo nghiệp vụ exactly-once** hay khả năng khôi phục trạng thái qua mọi sự cố.
+Therefore, critical scores need an authoritative source of truth, AOF/RDB configuration, backups, replication monitoring, and reconciliation. Atomicity of `ZADD`/`ZPOPMIN` **does not guarantee business exactly-once delivery** or full state survival across all failures.
 
-### 14.3. TTL và eviction
+### 14.3. TTL and Eviction
 
-TTL áp dụng cho **toàn bộ Sorted Set key**, không áp dụng riêng từng member:
+TTL applies to the **entire Sorted Set key**, not individually to members:
 
 ~~~bash
 redis-cli EXPIRE lab:zset:leaderboard 3600
 ~~~
 
-Key có thể bị xóa cả bảng sau 3600 giây; không chỉ một người chơi. Nếu cần từng phần tử hết hạn, có thể dùng timestamp làm score và tác vụ xóa theo range hoặc thiết kế metadata, không trông đợi Redis tự expire từng member.
+The whole key is deleted after 3600 seconds, not a single player. If individual entries must expire, store expiration timestamps as scores and run range cleanups or manage metadata rather than expecting Redis to expire individual members.
 
-Với chính sách **allkeys-lru**, Sorted Set có thể bị eviction ngay cả khi không có TTL. Không dùng một leaderboard/cache có thể bị evict làm nguồn sự thật duy nhất cho các dữ liệu yêu cầu tính chính xác dài hạn.
+Under an **allkeys-lru** policy, a Sorted Set can be evicted even with no TTL. Never treat an evictable leaderboard/cache as the sole source of truth for long-lived accurate data.
 
-### 14.4. Chọn lệnh đúng để giới hạn tải
+### 14.4. Choosing the Right Command to Bound Load
 
-| Nhu cầu | Lệnh phù hợp | Lưu ý |
+| Need | Suitable Command | Note |
 | --- | --- | --- |
-| Điểm của một member | **ZSCORE** | Tránh tải toàn bộ ZSet |
-| Số member | **ZCARD** | Không cho biết có bao nhiêu score khác nhau |
-| Top N | **ZRANGE ... REV WITHSCORES** | Có thể cắt giữa nhóm đồng điểm |
-| Số người trong một khoảng score | **ZCOUNT** | Biên mở/dóng cần chính xác |
-| Tất cả người đồng điểm | **ZRANGE s s BYSCORE** | Có thể trả tập rất lớn |
-| Duyệt xử lý batch | **ZSCAN** | Không có thứ tự ổn định theo score |
-| Lấy job nhỏ/lớn nhất | **ZPOPMIN/ZPOPMAX** | Không có ACK và chưa xét đến hạn |
+| One member's score | **ZSCORE** | Avoids loading entire ZSet |
+| Member count | **ZCARD** | Does not report number of distinct scores |
+| Top N | **ZRANGE ... REV WITHSCORES** | May slice through a tied group |
+| Count in score range | **ZCOUNT** | Verify open/closed bounds accurately |
+| All tied members | **ZRANGE s s BYSCORE** | Can return very large sets |
+| Batch iteration | **ZSCAN** | Gives no stable score ordering |
+| Pop min/max job | **ZPOPMIN/ZPOPMAX** | No ACK and no due-time check |
 
-Không trả hàng triệu member chỉ vì muốn tính một con số, và không dựa vào thứ tự kết quả ZSCAN để hiển thị thứ hạng.
+Never return millions of members just to compute a count, and never rely on `ZSCAN` order to display rankings.
 
-## 15. Chẩn đoán các lỗi điển hình
+## 15. Diagnosing Typical Pitfalls
 
 ~~~bash
 redis-cli TYPE lab:zset:ties
@@ -748,24 +748,24 @@ redis-cli INFO memory
 redis-cli SLOWLOG GET 10
 ~~~
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Hai điểm hiển thị 0,30 nhưng có thứ tự khác | Lỗi làm tròn binary64 | Dùng ZSCORE, chuẩn hóa fixed-point |
-| Hai score lớn khác nhau đầu vào trở thành bằng nhau | Vượt vùng nguyên chính xác 2^53 | Kiểm tra chuyển đổi double và miền điểm |
-| Member đồng điểm không theo thời gian thêm | Redis so member theo byte | Mã hóa tie-breaker hoặc metadata |
-| Chữ hoa, chữ thường sắp không theo người dùng | Không có locale-aware collation | Chuẩn hóa ID hoặc dùng sort key khác |
-| ZREVRANK của người đồng điểm khác nhau | Rank là vị trí riêng | Tính competition/dense rank nghiệp vụ |
-| Top N bỏ sót người đồng điểm ở ranh giới | Cắt theo vị trí, không theo nhóm score | Mở rộng theo score biên |
-| ZSCAN trả thứ tự bất thường | ZSCAN không cam kết thứ tự | Dùng ZRANGE |
-| ZPOPMAX lấy job với prefix mới nhất trước | Member đồng điểm so giảm dần | Xem lại hướng pop hoặc mã hóa prefix |
-| Rank chuyển giữa hai lần đọc | Điểm cập nhật đồng thời | Version/snapshot hoặc contract eventual consistency |
-| Mất cập nhật sau failover | Replication/persistence chưa đủ | Đối soát với nguồn sự thật, đánh giá độ bền |
+| Two scores display as 0.30 yet sort differently | Binary64 rounding drift | Inspect with `ZSCORE`, normalize via fixed-point |
+| Two distinct large input scores become equal | Exceeded 2^53 exact integer range | Check double conversion and score bounds |
+| Tied members not ordered by insertion time | Redis compares members byte-by-byte | Encode tie-breaker or metadata |
+| Uppercase/lowercase sorts unexpectedly for users | No locale-aware collation | Normalize IDs or use a separate sort key |
+| Tied players have different `ZREVRANK` | Rank is positional | Compute business competition/dense rank |
+| Top N omits tied players at cutoff | Sliced by position, not score tier | Expand query using boundary score |
+| `ZSCAN` returns unexpected order | `ZSCAN` makes no order guarantee | Use `ZRANGE` |
+| `ZPOPMAX` pops newest-prefix job first | Tied members compare descending | Check pop direction or prefix encoding |
+| Rank shifts between two reads | Concurrent score updates | Versioning/snapshot or eventual-consistency contract |
+| Updates lost after failover | Insufficient replication/persistence | Reconcile with source of truth, evaluate durability |
 
-## 16. Bài thực hành
+## 16. Practice Exercises
 
-Thực hành trên Redis local hoặc staging, dùng prefix **lab:**. Không sửa dữ liệu production.
+Practice on local or staging Redis using prefix **lab:**. Never modify production data.
 
-### Bài 1 — Thứ tự tăng/giảm khi đồng điểm
+### Exercise 1 — Ascending/Descending Order on Ties
 
 ~~~bash
 redis-cli DEL lab:zset:test-order
@@ -774,9 +774,9 @@ redis-cli ZRANGE lab:zset:test-order 0 -1 WITHSCORES
 redis-cli ZRANGE lab:zset:test-order 0 -1 REV WITHSCORES
 ~~~
 
-Dự đoán thứ tự của bốn member theo hai hướng, giải thích sự khác biệt giữa **Beta** và **alpha**.
+Predict the order of all four members in both directions, explaining the difference between **Beta** and **alpha**.
 
-### Bài 2 — Sai số 0,1 + 0,2
+### Exercise 2 — 0.1 + 0.2 Drift
 
 ~~~bash
 redis-cli DEL lab:zset:test-decimal
@@ -788,9 +788,9 @@ redis-cli ZSCORE lab:zset:test-decimal calculated
 redis-cli ZCOUNT lab:zset:test-decimal 0.3 0.3
 ~~~
 
-Quan sát ZSCORE và giải thích vì sao điểm thập phân hiển thị bằng nhau chưa chắc đồng điểm theo Redis.
+Observe `ZSCORE` and explain why decimal scores displaying identically may not tie in Redis.
 
-### Bài 3 — Ranh giới 2^53
+### Exercise 3 — The 2^53 Boundary
 
 ~~~bash
 redis-cli DEL lab:zset:test-integers
@@ -801,9 +801,9 @@ redis-cli ZSCORE lab:zset:test-integers alpha
 redis-cli ZSCORE lab:zset:test-integers beta
 ~~~
 
-Đề xuất cách lưu ID 64 bit chính xác mà không đưa toàn bộ giá trị ấy vào score Sorted Set.
+Propose how to store exact 64-bit IDs without putting the entire value into a Sorted Set score.
 
-### Bài 4 — Đồng điểm và FIFO
+### Exercise 4 — Tied Scores and FIFO
 
 ~~~bash
 redis-cli DEL lab:zset:test-fifo
@@ -816,42 +816,42 @@ redis-cli ZRANGE lab:zset:test-fifo 0 -1
 redis-cli ZPOPMIN lab:zset:test-fifo
 ~~~
 
-Giải thích vì sao job-a được chọn trước, và chuyện gì xảy ra với thứ tự đồng điểm nếu đổi sang ZPOPMAX.
+Explain why job-a is chosen first, and what happens to tie order if switching to `ZPOPMAX`.
 
-### Bài 5 — Xếp hạng thi đấu
+### Exercise 5 — Competition Ranking
 
 ~~~bash
 redis-cli DEL lab:zset:test-ranks
 redis-cli ZADD lab:zset:test-ranks 100 alice 100 bob 100 carol 90 dave
 ~~~
 
-Tính **ZREVRANK** cho từng người, competition rank, dense rank, và top 2 bao gồm mọi người đồng điểm với vị trí thứ hai.
+Compute **ZREVRANK** for each player, competition rank, dense rank, and top 2 including everyone tied with second place.
 
-### Bài 6 — Java fixed-point
+### Exercise 6 — Java Fixed-Point
 
-Một điểm đầu vào **12.345** cần làm tròn HALF_UP thành **12.35**. Hãy dùng BigDecimal chuyển thành scaled integer **1235**, xác minh biên 2^53, ghi score và hiển thị lại chính xác hai chữ số. Thử một đầu vào vượt giới hạn để bảo đảm ứng dụng báo lỗi thay vì âm thầm mất độ chính xác.
+An input score **12.345** needs HALF_UP rounding to **12.35**. Use `BigDecimal` to convert it to scaled integer **1235**, check the 2^53 boundary, store the score, and format it back to two decimal places accurately. Test an out-of-bounds input to verify the application throws an error instead of silently losing precision.
 
-### Bài 7 — Thiết kế lịch chạy cho nhiều worker
+### Exercise 7 — Designing a Multi-Worker Schedule
 
-Giả sử job có score là timestamp mili giây, hai job có thể cùng hạn và worker có thể crash sau khi pop. Hãy chọn cách mã hóa member cho FIFO, cách cấp sequence an toàn, cơ chế kiểm tra job đủ hạn, xử lý pending/ACK/retry và những vấn đề Redis Cluster/hash slot cần kiểm tra.
+Suppose jobs have millisecond timestamp scores, two jobs can share the same due time, and workers can crash after popping. Choose a FIFO member encoding, safe sequence generation, due-time check, pending/ACK/retry handling, and Redis Cluster/hash slot checks.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao Redis không thể lưu chính xác mọi số thập phân làm score?
-2. 2^53 có nghĩa mọi số nguyên lớn hơn đều mất chính xác hay chỉ không đảm bảo mọi số liền kề?
-3. Khi score bằng nhau, Redis so sánh thuộc tính nào của member?
-4. Vì sao thứ tự thêm member không bảo đảm FIFO trong Sorted Set?
-5. ZREVRANK có trả cùng rank cho hai người đồng điểm không?
-6. Phân biệt rank Redis, competition rank và dense rank.
-7. **ZRANGE key 0 10** khác **ZRANGE key 0 10 BYSCORE** thế nào?
-8. Vì sao ZSCAN không thể làm API top-k có thứ tự?
-9. Khi nào BYLEX phù hợp và khi nào không nên dùng?
-10. Có thể mã hóa tiêu chí phụ trong member như thế nào?
-11. Vì sao ZPOPMAX có thứ tự tie ngược với ZPOPMIN?
-12. Công thức score tổng hợp có những ràng buộc nào?
-13. Fixed-point giúp tránh loại sai số nào và vẫn không giải quyết loại lỗi nào?
-14. Vì sao top N có thể bỏ sót người đồng điểm ở ranh giới?
-15. Lệnh ZPOPMIN có tự xác nhận công việc xử lý thành công không?
-16. Redis Cluster yêu cầu gì khi Lua cần hai key sequence và priority?
+1. Why can Redis not store every decimal number accurately as a score?
+2. Does 2^53 mean every larger integer loses precision, or only that not all consecutive integers stay distinct?
+3. When scores are equal, what property of the member does Redis compare?
+4. Why does member insertion order not guarantee FIFO in a Sorted Set?
+5. Does `ZREVRANK` return the same rank for two tied players?
+6. Distinguish Redis rank, competition rank, and dense rank.
+7. How does **ZRANGE key 0 10** differ from **ZRANGE key 0 10 BYSCORE**?
+8. Why can `ZSCAN` not power an ordered top-k API?
+9. When is `BYLEX` suitable and when should it be avoided?
+10. How can a secondary criterion be encoded inside a member?
+11. Why does `ZPOPMAX` reverse tie order compared to `ZPOPMIN`?
+12. What constraints must a composite score formula satisfy?
+13. Which rounding error does fixed-point prevent, and which failures does it still not solve?
+14. Why can top N omit tied players at the boundary?
+15. Does `ZPOPMIN` acknowledge successful job completion?
+16. What does Redis Cluster require when Lua accesses both a sequence key and a priority key?
 
-**Điểm cần nhớ:** Sorted Set sử dụng **score binary64** và **member theo thứ tự byte** để phá hòa khi đồng điểm. Muốn hệ thống đúng, hãy xác định độ phân giải và miền score, chuẩn hóa các giá trị thập phân khi cần, không nhầm **thứ tự vị trí** với **hạng đồng điểm**, và chủ động thiết kế tie-breaker nếu yêu cầu khác thứ tự từ điển mặc định. Khi dùng trong Java, hàng đợi ưu tiên hoặc Redis Cluster, các quy tắc này phải được kết hợp với idempotency, persistence và cơ chế khôi phục phù hợp.
+**Key takeaway:** Sorted Set uses **binary64 scores** and **byte-ordered members** to break ties. To keep systems accurate, define score resolution and bounds, normalize decimals when required, never confuse **positional order** with **shared tie ranks**, and explicitly design tie-breakers whenever default lexicographical order is insufficient. When used in Java, priority queues, or Redis Cluster, pair these rules with idempotency, persistence, and proper recovery mechanisms.

@@ -1,140 +1,140 @@
-# Phân biệt cấu trúc cho khóa số nguyên với cây chỉ dựa vào phép so sánh
+# Distinguishing Integer-Key Structures from Comparison-Only Trees
 
-Khóa số nguyên có một đặc điểm mà khóa tổng quát như chuỗi hoặc đối tượng không nhất thiết có: ngoài quan hệ lớn hơn, nhỏ hơn, ta còn có thể khai thác biểu diễn nhị phân, độ rộng từ máy và các phép toán số học. Vì vậy, bên cạnh cây tìm kiếm cân bằng, có những cấu trúc chuyên cho khóa số nguyên như bảng địa chỉ trực tiếp, trie nhị phân, radix trie và van Emde Boas tree.
+Integer keys have a property that general keys such as strings or objects do not necessarily share: beyond less-than and greater-than relations, we can exploit binary representations, machine word width, and arithmetic operations. Consequently, alongside balanced search trees, there are structures specialized for integer keys such as direct-address tables, binary tries, radix tries, and van Emde Boas trees.
 
-Khác biệt này không có nghĩa mọi cấu trúc chuyên cho số nguyên đều nhanh hơn cây tìm kiếm. Lợi thế phụ thuộc vào miền khóa, độ rộng khóa, mật độ dữ liệu, thao tác cần hỗ trợ và mô hình tính toán. Một cây đỏ-đen hoặc AVL vẫn là lựa chọn tốt khi cần thứ tự tổng quát, còn trie hoặc bitmap có thể phù hợp hơn khi cần tận dụng các bit của khóa.
+This difference does not mean every integer-key structure is faster than a search tree. The advantage depends on key universe, key width, data density, required operations, and the computational model. A red-black tree or AVL tree remains a solid choice when general ordering is needed, whereas a trie or bitmap can fit better when leveraging key bits directly.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào cách kiểu khóa ảnh hưởng đến thiết kế cấu trúc, đặc biệt là sự khác nhau giữa mô hình chỉ so sánh và mô hình có thể thao tác trực tiếp trên từ nhị phân.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training how to read invariants and evaluate time and space complexity to choose suitable structures. This lesson focuses on how key types shape data structure design, especially the contrast between comparison-only models and models that operate directly on binary words.
 
-## 1. Hai cách khai thác khóa
+## 1. Two Ways of Exploiting Keys
 
-### 1.1. Cấu trúc chỉ dựa vào phép so sánh
+### 1.1. Comparison-Only Structures
 
-Cây tìm kiếm nhị phân và các biến thể cân bằng như AVL, cây đỏ-đen tổ chức khóa dựa trên phép so sánh:
+Binary search trees and balanced variants such as AVL and red-black trees organize keys based on comparisons:
 
-- Nếu khóa mới nhỏ hơn khóa ở nút hiện tại, đi sang cây con trái.
-- Nếu lớn hơn, đi sang cây con phải.
-- Nếu bằng, xử lý theo quy tắc khóa trùng của cấu trúc.
+- If the new key is less than the current node's key, go to the left subtree.
+- If greater, go to the right subtree.
+- If equal, handle according to the structure's duplicate-key rule.
 
-Để tìm một khóa, thuật toán chỉ cần biết kết quả so sánh giữa hai khóa. Nó không cần biết khóa được biểu diễn bằng bao nhiêu bit, có phải số nguyên hay không, hoặc các bit ở vị trí nào.
+To locate a key, the algorithm only needs the comparison outcome between two keys. It does not need to know how many bits represent the key, whether it is an integer, or where individual bits sit.
 
-Nếu cây cân bằng với n khóa, chiều cao là O(log n), nên tìm kiếm, chèn và xóa thường có thời gian O(log n). Cây còn duy trì thứ tự, vì vậy có thể hỗ trợ tìm phần tử nhỏ nhất/lớn nhất, tiền nhiệm, kế nhiệm và duyệt theo khoảng.
+If balanced over n keys, tree height is O(log n), so search, insertion, and deletion typically take O(log n) time. The tree also maintains order, enabling minimum/maximum, predecessor, successor, and range traversal.
 
-### 1.2. Cấu trúc khai thác biểu diễn số nguyên
+### 1.2. Structures Exploiting Integer Representation
 
-Với khóa là số nguyên không âm có độ rộng cố định w bit, ta có thể dùng trực tiếp:
+For non-negative integer keys of fixed width w bits, we can directly use:
 
-- Các bit của khóa để đi xuống nhánh 0 hoặc 1 trong trie.
-- Một nhóm bit để chọn nhánh trong radix trie.
-- Giá trị khóa làm chỉ số nếu miền đủ nhỏ.
-- Các phép chia, dịch bit và mặt nạ để tách phần cao và phần thấp.
+- Key bits to descend branch 0 or 1 in a trie.
+- Groups of bits to select branches in a radix trie.
+- The key value itself as an index when the universe is small enough.
+- Division, bit shifts, and masks to separate high and low parts.
 
-Mô hình thường dùng để phân tích là **word-RAM**: một từ máy chứa w bit và các phép toán cơ bản trên một từ như so sánh, cộng, dịch bit hoặc AND/OR có chi phí O(1). Trong mô hình này, một số nguyên w bit có thể được xử lý theo từng từ máy. Nếu khóa là số nguyên tùy ý có hàng nghìn bit và không vừa một từ, chi phí thao tác thực tế còn phụ thuộc w.
+The standard analysis model is **word-RAM**: a machine word holds w bits, and basic operations on one word—such as comparison, addition, bit shifting, or bitwise AND/OR—cost O(1). Under this model, a w-bit integer can be processed word by word. If keys are arbitrary-precision integers thousands of bits wide that do not fit in one word, actual operation costs also depend on w.
 
-Điểm khác biệt cốt lõi:
+Core distinction:
 
-| Mô hình | Thông tin được phép khai thác | Ví dụ |
+| Model | Information Allowed to Exploit | Examples |
 |---|---|---|
-| Chỉ so sánh | Thứ tự giữa hai khóa | AVL, cây đỏ-đen, B-tree |
-| Khai thác khóa nguyên | Thứ tự, bit, phép toán số học và độ rộng khóa | Direct-address table, bitmap, binary trie, radix trie, van Emde Boas tree |
+| Comparison-only | Ordering between two keys | AVL, red-black tree, B-tree |
+| Integer-key exploitation | Ordering, bits, arithmetic operations, and key width | Direct-address table, bitmap, binary trie, radix trie, van Emde Boas tree |
 
-Một cấu trúc vẫn có thể dùng phép so sánh dù khóa là số nguyên. Phân loại ở đây nói về cách thuật toán định vị và tổ chức khóa, không phải chỉ về kiểu dữ liệu của biến.
+A structure may still use comparisons even when keys are integers. The classification here describes how the algorithm locates and organizes keys, not merely the variable's data type.
 
-## 2. Cây tìm kiếm dựa trên so sánh
+## 2. Comparison-Based Search Trees
 
-Cây tìm kiếm nhị phân giữ bất biến:
+A binary search tree maintains the invariants:
 
-- Mọi khóa trong cây con trái nhỏ hơn khóa ở nút.
-- Mọi khóa trong cây con phải lớn hơn khóa ở nút.
-- Các cây con cũng phải thỏa cùng bất biến.
+- Every key in the left subtree is smaller than the node's key.
+- Every key in the right subtree is larger than the node's key.
+- Subtrees satisfy the same invariants recursively.
 
-Cây không cân bằng có thể cao O(n), khiến thao tác tìm kiếm, chèn và xóa suy giảm về O(n). AVL và cây đỏ-đen duy trì cân bằng để giới hạn chiều cao ở O(log n).
+An unbalanced tree can reach height O(n), degrading search, insertion, and deletion to O(n). AVL and red-black trees maintain balance to bound height at O(log n).
 
-Ưu điểm của cây so sánh:
+Advantages of comparison trees:
 
-- Không yêu cầu miền khóa nhỏ hoặc độ rộng bit cố định.
-- Hỗ trợ tìm tiền nhiệm, kế nhiệm và truy vấn theo khoảng một cách tự nhiên.
-- Có thể lưu khóa là số nguyên, chuỗi, ngày tháng hoặc đối tượng miễn là có quan hệ thứ tự nhất quán.
-- Cây cân bằng cho giới hạn O(log n) theo số phần tử, không phụ thuộc trực tiếp độ lớn của giá trị khóa.
+- Do not require a small key universe or fixed bit width.
+- Naturally support predecessor, successor, and range queries.
+- Can store integers, strings, dates, or objects as long as a consistent ordering relation exists.
+- Balanced trees give an O(log n) bound in element count, independent of key value magnitude.
 
-Hạn chế:
+Limitations:
 
-- Mỗi tầng thường cần một phép so sánh và một lần đi theo con trỏ.
-- Cấu trúc nút có chi phí con trỏ và metadata.
-- Trong mô hình chỉ so sánh, một số bài toán có giới hạn dưới không thể vượt qua chỉ bằng cách chọn cây khác. Chẳng hạn, sắp xếp tổng quát bằng so sánh cần Ω(n log n) phép so sánh trong trường hợp xấu.
+- Each level usually requires a comparison and pointer dereference.
+- Node structures incur pointer and metadata overhead.
+- In the comparison-only model, some problems have lower bounds that cannot be beaten simply by switching trees. For instance, general comparison-based sorting requires Ω(n log n) comparisons in the worst case.
 
-Ví dụ, cây đỏ-đen lưu một tỷ mã số nguyên vẫn có chiều cao tỷ lệ theo logarit của số khóa đang lưu. Giá trị khóa có thể là 7 hoặc 9.000.000.000; độ phức tạp tìm kiếm phụ thuộc số nút, không phụ thuộc khoảng cách giữa các giá trị.
+For example, a red-black tree storing one billion integer IDs still has height proportional to the logarithm of the stored key count. Key values might be 7 or 9,000,000,000; search complexity depends on node count, not the numerical gap between values.
 
-## 3. Bảng địa chỉ trực tiếp và bitmap
+## 3. Direct-Address Tables and Bitmaps
 
-Khi khóa nằm trong một miền nhỏ [L, H], bảng địa chỉ trực tiếp dùng chỉ số:
+When keys lie in a small range [L, H], a direct-address table uses the index:
 
 ~~~text
 U = H - L + 1
 index(x) = x - L
 ~~~
 
-Ô tại index(x) đại diện riêng cho khóa x. Tìm, thêm và xóa có thời gian O(1) worst-case trong mô hình truy cập mảng. Nếu chỉ cần lưu trạng thái có/không, có thể dùng một bit cho mỗi khóa và tạo bitmap.
+The slot at `index(x)` uniquely represents key x. Search, insert, and delete take O(1) worst-case time in the array-access model. If only presence/absence state is needed, one bit per key forms a bitmap.
 
-Ví dụ, nếu mã trạng thái nằm trong khoảng 0 đến 255, mảng 256 ô hoặc bitmap 256 bit cho phép truy cập trực tiếp. Không cần so sánh khóa với các nút của cây và cũng không có va chạm giữa các khóa khác nhau.
+For example, if status codes range from 0 to 255, a 256-slot array or 256-bit bitmap provides direct access. Neither tree comparisons nor collision handling between distinct keys is needed.
 
-Đổi lại, bộ nhớ là O(U), kể cả các khóa chưa xuất hiện. Nếu khóa là số nguyên 64 bit và miền hợp lệ có thể trải từ 0 đến 2^64 - 1, cấp phát toàn bộ bảng trực tiếp không thực tế. Bảng trực tiếp chỉ phù hợp khi miền đủ nhỏ hoặc khi có thể giới hạn một khoảng con hợp lý.
+In return, memory is O(U), even for keys that have not appeared. If keys are 64-bit integers and valid values can span from 0 to 2^64 - 1, allocating an entire direct table is infeasible. Direct tables fit only when the universe is sufficiently small or can be restricted to a reasonable subrange.
 
-Bitmap còn hỗ trợ hợp, giao và hiệu tập hợp bằng OR, AND và AND NOT trên các từ máy. Nếu cần biểu diễn miền lớn và thưa, có thể dùng bitmap nén như Roaring Bitmap, chia miền thành các vùng và chọn container theo mật độ cục bộ.
+Bitmaps also support union, intersection, and set difference via OR, AND, and AND NOT over machine words. To represent large sparse universes, compressed bitmaps like Roaring Bitmap split the universe into chunks and pick containers based on local density.
 
-## 4. Trie nhị phân cho khóa số nguyên
+## 4. Binary Tries for Integer Keys
 
-**Binary trie** tổ chức khóa theo từng bit từ bit quan trọng nhất đến bit ít quan trọng nhất. Mỗi nút trong có hai nhánh:
+A **binary trie** organizes keys bit by bit from most significant bit to least significant bit. Each internal node has two branches:
 
-- Nhánh 0 cho khóa có bit hiện tại bằng 0.
-- Nhánh 1 cho khóa có bit hiện tại bằng 1.
+- Branch 0 for keys whose current bit is 0.
+- Branch 1 for keys whose current bit is 1.
 
-Với khóa có độ rộng cố định w bit, đường đi của một khóa có tối đa w tầng. Tìm kiếm, chèn và xóa có thời gian O(w), không phụ thuộc trực tiếp số khóa n. Nếu w cố định theo kiểu số nguyên của máy, có thể xem đây là số bước bị chặn bởi độ rộng từ.
+For fixed-width w-bit keys, a key's path has at most w levels. Search, insertion, and deletion take O(w) time, independent of key count n. When w is fixed by machine integer types, this can be viewed as a step count bounded by word width.
 
-Ví dụ với khóa 4 bit:
+Example with 4-bit keys:
 
-| Khóa thập phân | Nhị phân |
+| Decimal Key | Binary |
 |---:|---|
 | 3 | 0011 |
 | 6 | 0110 |
 | 9 | 1001 |
 | 12 | 1100 |
 
-Khi tìm khóa 9, trie lần lượt đi theo đường 1 → 0 → 0 → 1. Các khóa có chung tiền tố bit sẽ dùng chung các nút trên phần đầu đường đi.
+When searching for key 9, the trie follows the path 1 → 0 → 0 → 1. Keys sharing a bit prefix share nodes along the initial portion of their paths.
 
-### 4.1. Bất biến và thao tác
+### 4.1. Invariants and Operations
 
-Mỗi nút ở độ sâu i đại diện cho một tiền tố gồm i bit. Mọi khóa trong cây con của nút phải có cùng tiền tố đó. Lá hoặc nút kết thúc khóa ghi nhận khóa đầy đủ đã tồn tại.
+Each node at depth i represents an i-bit prefix. Every key in its subtree shares that exact prefix. Leaves or terminal nodes mark full existing keys.
 
-Để chèn khóa:
+To insert a key:
 
-1. Đọc từng bit từ trái sang phải.
-2. Đi theo nhánh tương ứng; tạo nút nếu nhánh chưa tồn tại.
-3. Đánh dấu nút kết thúc khóa sau khi xử lý đủ w bit.
+1. Read bits from left to right.
+2. Follow the corresponding branch; create nodes if branches are missing.
+3. Mark the terminal node after processing all w bits.
 
-Để xóa, bỏ dấu kết thúc khóa rồi thu hồi các nút không còn hậu duệ hoặc khóa nào khác cần dùng. Không được xóa một nút tiền tố vẫn thuộc đường đi của khóa khác.
+To delete, clear the terminal mark and reclaim nodes no longer needed by any descendant or other key. Never remove a prefix node still lying on another key's path.
 
-### 4.2. Bộ nhớ và biến thể nén
+### 4.2. Space and Compressed Variants
 
-Trie nhị phân đơn giản có thể cần O(nw) nút trong trường hợp xấu, vì nhiều khóa có thể tạo các đường đi dài. Các nút đơn con liên tiếp có thể được nén bằng **Patricia trie** hoặc compressed radix trie. Cấu trúc nén lưu các tiền tố hoặc vị trí bit phân biệt, nhờ đó giảm số nút, thường về O(n), trong khi thao tác vẫn cần kiểm tra các bit liên quan và có thể tốn O(w) thời gian.
+A simple binary trie can take O(nw) nodes in the worst case because many keys can create long paths. Consecutive single-child nodes can be compressed using a **Patricia trie** or compressed radix trie. Compressed structures store prefixes or branching bit positions, reducing node count typically to O(n), while operations still inspect relevant bits and can cost O(w) time.
 
-Trie đặc biệt hữu ích khi cần truy vấn theo tiền tố bit, tìm khóa gần nhau theo cấu trúc bit hoặc hỗ trợ các phép tìm tiền nhiệm/kế nhiệm dựa trên thứ tự nhị phân. Tuy nhiên, cần cẩn thận với khóa có dấu và quy ước thứ tự.
+Tries are especially useful when bit-prefix queries, bit-proximity lookups, or binary-order predecessor/successor are needed. However, care is required with signed keys and ordering conventions.
 
-## 5. Radix trie và nhóm bit
+## 5. Radix Tries and Bit Grouping
 
-Radix trie tổng quát hóa binary trie bằng cách xử lý nhiều bit trong một tầng. Nếu mỗi tầng dùng r bit, một nút có thể có tối đa 2^r nhánh và chiều sâu khoảng:
+A radix trie generalizes a binary trie by processing multiple bits per level. If each level inspects r bits, a node can have up to 2^r branches and depth is roughly:
 
 ~~~text
 levels = ceil(w / r)
 ~~~
 
-Ví dụ, với khóa 32 bit và r = 8, mỗi tầng xử lý một byte và có tối đa 256 nhánh. Số tầng giảm từ 32 xuống 4, nhưng mỗi nút có thể cần mảng nhánh lớn hơn. Triển khai thực tế thường dùng bảng con, bitmap nhánh hoặc nén các nhánh để tránh cấp phát đủ 2^r con trỏ cho mọi nút.
+For example, with 32-bit keys and r = 8, each level handles one byte with up to 256 branches. Depth drops from 32 to 4, though each node may require a larger branch array. Practical implementations often use sub-tables, branch bitmaps, or compressed branches to avoid allocating 2^r pointers at every node.
 
-Radix trie có thể giảm số lần đi qua nút và tận dụng thao tác dịch bit, mặt nạ. Đổi lại, nút lớn hơn có thể tăng bộ nhớ và gây truy cập cache kém nếu nhánh thưa.
+Radix tries can reduce node traversals and exploit bit shifts and masks. In return, larger nodes can increase memory footprint and degrade cache locality when branches are sparse.
 
-### 5.1. Trie theo byte
+### 5.1. Byte-by-Byte Trie
 
-Giả sử khóa là số nguyên 32 bit không dấu, chia thành bốn byte:
+Suppose keys are 32-bit unsigned integers, split into four bytes:
 
 ~~~text
 b3 = (x >> 24) AND 255
@@ -143,51 +143,51 @@ b1 = (x >> 8)  AND 255
 b0 = x AND 255
 ~~~
 
-Có thể dùng từng byte làm chỉ số nhánh trong bốn tầng. Khóa có cùng byte cao sẽ chia sẻ các tầng đầu. Khi dữ liệu có tiền tố chung hoặc phân bố thuận lợi, cấu trúc này có thể giảm chi phí so với một cây so sánh.
+Each byte can serve as a branch index across four levels. Keys sharing high bytes share top levels. When data has common prefixes or favorable distributions, this can lower cost compared to a comparison tree.
 
-## 6. Cấu trúc tiền nhiệm và kế nhiệm cho miền số nguyên
+## 6. Predecessor and Successor Structures for Integer Universes
 
-Một bài toán quan trọng với khóa có thứ tự là **predecessor/successor**:
+An important problem on ordered keys is **predecessor/successor**:
 
-- Predecessor(x): khóa lớn nhất trong tập nhưng nhỏ hơn x.
-- Successor(x): khóa nhỏ nhất trong tập nhưng lớn hơn x.
+- `Predecessor(x)`: the largest key in the set strictly smaller than x.
+- `Successor(x)`: the smallest key in the set strictly larger than x.
 
-Cây tìm kiếm cân bằng trả lời hai truy vấn này trong O(log n). Với miền khóa nguyên có độ rộng w, có cấu trúc khai thác bit để đạt thời gian phụ thuộc w.
+Balanced search trees answer both queries in O(log n). For integer key universes of width w, bit-exploiting structures achieve time bounds dependent on w.
 
-### 6.1. Van Emde Boas tree
+### 6.1. van Emde Boas Tree
 
-Van Emde Boas tree (vEB) hỗ trợ thành viên, chèn, xóa, minimum, maximum, predecessor và successor trên miền nguyên có kích thước U. Với U là lũy thừa của 2 và khóa có w = log2(U) bit, các thao tác có thời gian O(log w), hay O(log log U), trong mô hình chuẩn.
+A van Emde Boas tree (vEB) supports membership, insertion, deletion, minimum, maximum, predecessor, and successor on an integer universe of size U. When U is a power of 2 and keys have w = log2(U) bits, operations take O(log w), or O(log log U), in the standard model.
 
-Ý tưởng là chia khóa thành hai phần:
+The idea is splitting keys into two parts:
 
 ~~~text
 high(x) = floor(x / sqrt(U))
 low(x)  = x mod sqrt(U)
 ~~~
 
-Một cấu trúc summary ghi nhận những cụm high nào đang có phần tử; mỗi cụm có một cấu trúc con lưu các giá trị low. Truy vấn predecessor có thể tìm trong cụm hiện tại, hoặc dùng summary để tìm cụm có phần tử gần nhất trước đó.
+A summary structure records which `high` clusters hold elements; each cluster is a sub-structure storing `low` values. Predecessor queries can look inside the current cluster or consult `summary` to locate the closest preceding populated cluster.
 
-vEB có thời gian rất nhanh theo độ rộng khóa nhưng phiên bản cổ điển có thể dùng O(U) bộ nhớ, kể cả khi chỉ lưu ít khóa. Vì vậy, nó không tự động phù hợp với miền 32 bit hoặc 64 bit rộng. Các biến thể tối ưu bộ nhớ có thể giảm lãng phí nhưng phức tạp hơn.
+vEB achieves very fast query time in key width, yet the classical version uses O(U) space even when storing few keys. Therefore, it is not automatically suitable for wide 32-bit or 64-bit universes. Space-optimized variants reduce waste at the cost of added complexity.
 
-### 6.2. X-fast và Y-fast trie
+### 6.2. X-Fast and Y-Fast Tries
 
-X-fast trie lưu các tiền tố xuất hiện ở nhiều độ dài và dùng bảng băm để tìm tiền tố dài nhất. Nó hỗ trợ predecessor trong O(log w) thời gian kỳ vọng, nhưng cần bộ nhớ O(nw) cho các tiền tố.
+An x-fast trie stores existing prefixes at multiple lengths and uses hash tables to locate the longest matching prefix. It supports predecessor in O(log w) expected time, but requires O(nw) space for prefixes.
 
-Y-fast trie kết hợp x-fast trie để định vị nhóm với các cây tìm kiếm nhỏ bên trong nhóm. Thiết kế này đạt thời gian predecessor O(log w) kỳ vọng và bộ nhớ O(n) theo mô hình chuẩn. Đây là lựa chọn nâng cao khi cần truy vấn thứ tự trên khóa nguyên có độ rộng cố định và muốn giảm bộ nhớ so với x-fast trie.
+A y-fast trie pairs an x-fast trie for locating groups with small search trees inside each group. This design achieves O(log w) expected predecessor time and O(n) space in the standard model. It is an advanced option when ordered queries on fixed-width integer keys are needed and space must be smaller than an x-fast trie.
 
-Các cấu trúc này phức tạp hơn cây AVL hoặc cây đỏ-đen. Chỉ nên chọn khi số lượng truy vấn tiền nhiệm/kế nhiệm lớn, giới hạn thời gian là quan trọng và miền khóa có độ rộng phù hợp.
+These structures are more complex than AVL or red-black trees. Choose them only when predecessor/successor query volume is high, latency limits matter, and the key universe has a suitable width.
 
-## 7. Sắp xếp số nguyên và giới hạn so sánh
+## 7. Integer Sorting and Comparison Lower Bounds
 
-Sắp xếp là ví dụ rõ ràng về lợi thế của việc khai thác khóa nguyên.
+Sorting clearly illustrates the advantage of exploiting integer keys.
 
-### 7.1. Sắp xếp bằng so sánh
+### 7.1. Comparison-Based Sorting
 
-Merge sort và heap sort có thời gian O(n log n); quicksort có thời gian trung bình O(n log n) nhưng trường hợp xấu O(n²) nếu không có cơ chế bảo vệ. Trong mô hình chỉ so sánh, sắp xếp tổng quát cần Ω(n log n) phép so sánh ở trường hợp xấu.
+Merge sort and heap sort take O(n log n) time; quicksort takes O(n log n) average time but O(n²) worst-case without safeguards. In the comparison-only model, general sorting requires Ω(n log n) comparisons in the worst case.
 
-### 7.2. Counting sort
+### 7.2. Counting Sort
 
-Nếu khóa nguyên nằm trong miền nhỏ [0, U - 1], counting sort đếm số lần xuất hiện của mỗi khóa:
+If integer keys lie in a small range [0, U - 1], counting sort counts occurrences of each key:
 
 ~~~text
 count = array_of_zero(U)
@@ -199,73 +199,73 @@ for key from 0 to U - 1:
         output key
 ~~~
 
-Thời gian O(n + U), bộ nhớ phụ O(U) nếu chỉ lưu bộ đếm và đầu ra được tính riêng. Khi U không lớn so với n, counting sort có thể nhanh hơn sắp xếp bằng so sánh. Khi U rất lớn và n nhỏ, chi phí cấp phát và quét U ô khiến nó kém phù hợp.
+Time is O(n + U), auxiliary space is O(U) if only counts are stored and output is accounted for separately. When U is not large compared to n, counting sort can beat comparison sorting. When U is huge and n is small, allocating and scanning U slots makes it unsuitable.
 
-### 7.3. Radix sort
+### 7.3. Radix Sort
 
-Radix sort sắp xếp theo từng chữ số hoặc nhóm bit. Nếu mỗi lượt xử lý r bit, có khoảng ceil(w / r) lượt. Dùng counting sort ổn định cho mỗi lượt, thời gian thường được mô tả là:
+Radix sort sorts digit by digit or bit group by bit group. Processing r bits per pass takes roughly `ceil(w / r)` passes. Using stable counting sort per pass gives time commonly expressed as:
 
 ~~~text
 O((n + 2^r) × ceil(w / r))
 ~~~
 
-Với w và r cố định theo kiểu khóa, số lượt và kích thước bảng đếm bị giới hạn, nên thời gian có thể gần tuyến tính theo n. Radix sort cần thuật toán sắp xếp từng lượt ổn định để bảo toàn thứ tự của các chữ số đã xử lý trước.
+With w and r fixed by key type, pass count and count-table size are bounded, so runtime can be nearly linear in n. Radix sort requires a stable per-pass sort to preserve the ordering established by earlier digits.
 
-### 7.4. Số nguyên có dấu
+### 7.4. Signed Integers
 
-Nếu sắp xếp số nguyên có dấu bằng các lượt radix theo biểu diễn hai's complement, thứ tự không dấu của bit thô không trùng thứ tự số học có dấu. Với từ w bit, có thể biến đổi khóa bằng cách đảo bit dấu:
+When sorting signed integers using radix passes over two's complement representations, raw unsigned bit order does not match signed arithmetic order. For a w-bit word, transform keys by flipping the sign bit:
 
 ~~~text
 ordered_key = unsigned_key XOR (1 << (w - 1))
 ~~~
 
-Phép biến đổi này đưa các số âm về trước số không và các số dương về sau theo thứ tự tăng dần của biểu diễn không dấu. Cần thực hiện bằng kiểu không dấu đủ w bit để tránh tràn hoặc hành vi dịch bit không xác định trong ngôn ngữ cụ thể.
+This transformation places negative numbers before zero and positive numbers after, in ascending unsigned order. Perform it using an unsigned type of sufficient w-bit width to avoid overflow or undefined shift behavior in specific languages.
 
-## 8. So sánh các lựa chọn
+## 8. Comparing the Alternatives
 
-Gọi n là số khóa đang lưu, U là kích thước miền khóa và w là số bit của khóa:
+Let n be the number of stored keys, U be the key universe size, and w be key bit width:
 
-| Cấu trúc | Tìm / thành viên | Tiền nhiệm / kế nhiệm | Bộ nhớ điển hình | Điểm mạnh |
+| Structure | Search / Membership | Predecessor / Successor | Typical Space | Strengths |
 |---|---:|---:|---:|---|
-| AVL / cây đỏ-đen | O(log n) | O(log n) | O(n) | Có thứ tự, hỗ trợ khóa tổng quát |
-| Bảng địa chỉ trực tiếp | O(1) worst-case | O(U) nếu quét; có thể bổ sung cấu trúc | O(U) | Rất nhanh khi miền nhỏ |
-| Hash map | O(1) kỳ vọng | Không hỗ trợ thứ tự tự nhiên | O(n) kỳ vọng | Thành viên nhanh, miền lớn và thưa |
-| Binary trie | O(w) | O(w) với cách duyệt phù hợp | O(nw) bản đơn giản | Khai thác bit khóa |
-| Patricia / compressed trie | O(w) | O(w) | Thường O(n) nút | Nén tiền tố chung |
-| Van Emde Boas | O(log w) | O(log w) | O(U) bản cổ điển | Truy vấn thứ tự rất nhanh trên miền nguyên |
-| Y-fast trie | O(log w) kỳ vọng | O(log w) kỳ vọng | O(n) | Tiền nhiệm nhanh với bộ nhớ tuyến tính |
+| AVL / Red-black tree | O(log n) | O(log n) | O(n) | Ordered, supports general keys |
+| Direct-address table | O(1) worst-case | O(U) by scanning; can add auxiliary structures | O(U) | Very fast on small universes |
+| Hash map | O(1) expected | No native ordering | O(n) expected | Fast membership, large and sparse universes |
+| Binary trie | O(w) | O(w) with appropriate traversal | O(nw) simple version | Exploits key bits |
+| Patricia / compressed trie | O(w) | O(w) | Typically O(n) nodes | Compresses shared prefixes |
+| Van Emde Boas | O(log w) | O(log w) | O(U) classical version | Very fast order queries on integer universes |
+| Y-fast trie | O(log w) expected | O(log w) expected | O(n) | Fast predecessor with linear space |
 
-Các mức độ phức tạp là mô hình chuẩn; chi phí thực tế phụ thuộc cách cài đặt, độ rộng khóa, truy cập cache, bộ nhớ và giả định về hàm băm. Không nên so sánh O(log w) với O(log n) mà bỏ qua việc w có thể là 32 hoặc 64 trong khi n thay đổi theo quy mô dữ liệu.
+Complexity bounds reflect standard models; real performance depends on implementation, key width, cache behavior, memory footprint, and hash assumptions. Do not compare O(log w) against O(log n) while forgetting that w may be 32 or 64 while n varies with data scale.
 
-## 9. Khóa có dấu, khóa trùng và quy tắc thứ tự
+## 9. Signed Keys, Duplicate Keys, and Ordering Rules
 
-### Khóa có dấu
+### Signed Keys
 
-Trie và radix trie cần một thứ tự bit thống nhất. Với số nguyên có dấu, phải quyết định thứ tự mong muốn là thứ tự không dấu của bit hay thứ tự số học. Nếu cần thứ tự số học tăng dần, hãy dùng phép biến đổi bit dấu phù hợp hoặc xử lý riêng nhánh âm và dương.
+Tries and radix tries require a uniform bit ordering. For signed integers, decide whether the desired order is unsigned bit order or signed arithmetic order. If ascending arithmetic order is needed, apply an appropriate sign-bit transformation or handle negative and non-negative branches separately.
 
-### Khóa trùng
+### Duplicate Keys
 
-Một tập hợp chỉ ghi nhận khóa có mặt hoặc vắng mặt. Nếu bài toán là multiset hoặc ánh xạ nhiều bản ghi vào cùng khóa, nút lá hoặc ô tương ứng cần lưu bộ đếm, danh sách giá trị hoặc tham chiếu tới các bản ghi. Khi xóa một bản ghi, chỉ xóa khóa khỏi cấu trúc khi không còn bản ghi nào mang khóa đó.
+A set only records presence or absence. If the problem is a multiset or maps multiple records to the same key, leaves or slots must store a counter, value list, or record references. When deleting a record, remove the key from the structure only when no records with that key remain.
 
-### Phép so sánh phải nhất quán
+### Consistent Comparisons
 
-Cây so sánh cần một quan hệ thứ tự toàn phần hoặc một quy tắc so sánh nhất quán. Nếu phép so sánh coi hai khóa khác nhau là bằng nhau, cây có thể ghi đè hoặc không tìm thấy phần tử theo mong đợi. Cấu trúc theo bit cũng cần quy ước độ rộng và chuẩn hóa khóa ổn định giữa lúc thêm, tìm và xóa.
+Comparison trees require a total order or a consistent comparator. If a comparator treats two distinct keys as equal, the tree can overwrite entries or fail to find elements as expected. Bit-based structures also need stable key width and normalization rules across insertion, lookup, and deletion.
 
-## 10. Chọn cấu trúc theo yêu cầu
+## 10. Choosing a Structure by Requirements
 
-Hãy bắt đầu từ thao tác chính và hình dạng miền khóa:
+Start from the primary operations and key universe shape:
 
-1. **Chỉ cần thành viên hoặc ánh xạ chính xác:** dùng hash map khi miền rộng và thưa; dùng bảng địa chỉ trực tiếp hoặc bitmap khi miền nhỏ.
-2. **Cần thứ tự, min/max, predecessor/successor và truy vấn khoảng:** dùng cây cân bằng nếu muốn cấu trúc đơn giản, linh hoạt; cân nhắc Y-fast hoặc vEB nếu miền nguyên cố định và tốc độ truy vấn thứ tự là yêu cầu trọng tâm.
-3. **Khóa có độ rộng cố định và có thể khai thác bit:** cân nhắc binary trie, Patricia trie hoặc radix trie.
-4. **Cần sắp xếp nhiều khóa nguyên trong miền nhỏ:** counting sort có thể đạt O(n + U).
-5. **Cần sắp xếp khóa nguyên độ rộng cố định:** radix sort có thể tận dụng các nhóm bit để tránh giới hạn Ω(n log n) của mô hình chỉ so sánh.
-6. **Dữ liệu nằm trên đĩa hoặc cần truy vấn theo trang:** B-tree hoặc biến thể vẫn có thể phù hợp hơn vì tối ưu số lần đọc/ghi khối dữ liệu.
+1. **Membership or exact mapping only:** use a hash map when the universe is wide and sparse; use a direct-address table or bitmap when the universe is small.
+2. **Ordering, min/max, predecessor/successor, and range queries:** use a balanced tree for simplicity and flexibility; consider Y-fast or vEB if the integer universe is fixed and order-query speed is critical.
+3. **Fixed-width keys where bit structure can be exploited:** consider a binary trie, Patricia trie, or radix trie.
+4. **Sorting many integer keys in a small universe:** counting sort can achieve O(n + U).
+5. **Sorting fixed-width integer keys:** radix sort can leverage bit groups to bypass the comparison-model Ω(n log n) bound.
+6. **Disk-resident data or page-oriented queries:** a B-tree or variant may still fit better because it optimizes block reads/writes.
 
-Không nên chọn cấu trúc chỉ vì khóa là số nguyên. Nếu U rất lớn, direct addressing và vEB cổ điển có thể tốn bộ nhớ quá mức. Nếu ứng dụng cần duyệt theo thứ tự và truy vấn khoảng, hash map dù nhanh cho thành viên vẫn không thay thế được cây có thứ tự.
+Do not choose a structure merely because keys are integers. If U is huge, direct addressing and classical vEB can consume excessive memory. If the application requires ordered traversal and range queries, a hash map—despite fast membership—cannot replace an ordered tree.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-Cây tìm kiếm dựa trên so sánh chỉ cần quan hệ thứ tự giữa các khóa và thường cho thao tác O(log n) khi cân bằng. Cấu trúc chuyên cho khóa số nguyên khai thác thêm bit, phép toán trên từ máy và miền giá trị: bảng trực tiếp có O(1) thao tác nhưng O(U) bộ nhớ; trie có thời gian theo độ rộng w; vEB và Y-fast trie hỗ trợ predecessor/successor nhanh theo w; counting sort và radix sort tận dụng miền hoặc biểu diễn số nguyên để sắp xếp.
+Comparison-based search trees require only an ordering relation between keys and typically yield O(log n) operations when balanced. Structures specialized for integer keys additionally exploit bits, machine-word operations, and value ranges: direct tables offer O(1) operations with O(U) space; tries scale with width w; vEB and Y-fast tries support fast predecessor/successor in w; counting sort and radix sort leverage value ranges or integer representations to sort.
 
-Lựa chọn đúng phụ thuộc vào n, U, w, mật độ khóa và loại truy vấn. Hãy xác định mô hình tính toán, bất biến cần giữ và chi phí bộ nhớ trước khi quyết định. Cấu trúc số nguyên có thể vượt giới hạn của mô hình chỉ so sánh trong những bài toán phù hợp, còn cây cân bằng vẫn là lựa chọn mạnh khi cần thứ tự tổng quát và hành vi dễ dự đoán.
+The right choice depends on n, U, w, key density, and query types. Clarify the computational model, invariants to preserve, and memory cost before deciding. Integer-key structures can beat comparison-model bounds on suitable problems, while balanced trees remain a strong choice when general ordering and predictable behavior are needed.

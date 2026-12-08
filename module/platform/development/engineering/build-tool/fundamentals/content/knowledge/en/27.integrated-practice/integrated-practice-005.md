@@ -1,71 +1,71 @@
-# Thêm kiểm thử và cổng chất lượng với điều kiện thất bại rõ ràng
+# Adding Tests and Quality Gates with Explicit Failure Conditions
 
-Một build đáng tin cậy cần trả lời được hai câu hỏi: **thay đổi này có hoạt động đúng không, và điều gì sẽ khiến pipeline từ chối nó?** Kiểm thử cung cấp bằng chứng về hành vi của phần mềm. Cổng chất lượng biến các tiêu chí đã thống nhất thành điều kiện pass/fail để lỗi được phát hiện trước khi merge hoặc phát hành.
+A reliable build must answer two questions: **does this change work properly, and what will cause the pipeline to reject it?** Testing provides evidence about software behavior. Quality gates turn agreed-upon criteria into pass/fail conditions so defects are caught before merging or releasing.
 
-Trong Gradle, không nên chỉ thêm một task test rồi coi như đã có quality gate. Cần tổ chức test theo phạm vi phù hợp, nối các bước kiểm tra vào lifecycle task, đặt ngưỡng rõ ràng cho coverage và static analysis, bảo đảm task thực sự chạy, đồng thời để build trả exit code khác 0 khi một điều kiện bắt buộc không đạt.
+In Gradle, you should not merely add a single `test` task and consider that a quality gate. You need to organize tests by appropriate scope, wire verification steps into lifecycle tasks, set clear thresholds for coverage and static analysis, ensure tasks actually run, and make the build return a non-zero exit code when a mandatory condition is not met.
 
-Ví dụ, một pipeline có thể yêu cầu:
+For example, a pipeline might require:
 
-- Unit tests phải pass.
-- Integration tests phải pass trong môi trường test đã chuẩn bị.
-- Coverage của phần code được đo phải đạt ngưỡng tối thiểu.
-- Static analysis không có lỗi vượt chính sách.
-- Formatting và cấu trúc source tuân thủ quy ước.
-- Những task bắt buộc không được âm thầm bị skip hoặc bỏ qua lỗi.
-- CI phải lưu báo cáo để người review biết test nào fail và vì sao.
+- Unit tests must pass.
+- Integration tests must pass in a prepared test environment.
+- Coverage of measured code must meet a minimum threshold.
+- Static analysis has no errors violating policy.
+- Formatting and source structure follow conventions.
+- Mandatory tasks must not be silently skipped or have errors ignored.
+- CI must retain reports so reviewers know which tests failed and why.
 
-Cổng chất lượng chỉ hữu ích khi tiêu chí có thể kiểm tra tự động, kết quả ổn định và thông báo thất bại đủ rõ để sửa.
+A quality gate is only useful when criteria can be checked automatically, results are deterministic, and failure messages are clear enough to fix.
 
-## 1. Kiểm thử và quality gate giải quyết hai vấn đề khác nhau
+## 1. Testing and Quality Gates Solve Two Different Problems
 
-Kiểm thử là hoạt động thực thi phần mềm với các tình huống đầu vào và xác nhận kết quả. Quality gate là tập điều kiện quyết định một thay đổi có được xem là đạt yêu cầu hay không.
+Testing is the activity of executing software against input scenarios and verifying outcomes. A quality gate is a set of conditions deciding whether a change is deemed acceptable.
 
-Ví dụ:
+Examples:
 
-- Unit test kiểm tra một hàm tính tổng trả về kết quả đúng.
-- Integration test kiểm tra repository truy vấn đúng dữ liệu qua database test.
-- Coverage verification kiểm tra tỷ lệ dòng được thực thi có đạt ngưỡng.
-- Checkstyle kiểm tra quy tắc source code.
-- Dependency/security scan kiểm tra dependency hoặc artifact theo policy.
+- A unit test verifies a sum function returns the right result.
+- An integration test verifies a repository queries the right data through a test database.
+- Coverage verification checks whether the ratio of executed lines meets a threshold.
+- Checkstyle checks source code rules.
+- Dependency/security scans check dependencies or artifacts against policy.
 
-Một test pass không đồng nghĩa code đã đủ chất lượng. Test có thể không bao phủ nhánh quan trọng, không kiểm tra trường hợp lỗi hoặc chỉ xác nhận rằng method không ném exception. Ngược lại, coverage cao không chứng minh assertion có ý nghĩa hoặc test đang kiểm tra hành vi đúng.
+A passing test does not mean the code is high enough quality. Tests might not cover critical branches, might not check error cases, or might only confirm a method throws no exception. Conversely, high coverage does not prove assertions are meaningful or that tests verify the right behavior.
 
-Quality gate cần kết hợp nhiều tín hiệu, mỗi tín hiệu trả lời một câu hỏi riêng. Tránh dùng một con số duy nhất như coverage để đại diện cho toàn bộ chất lượng.
+Quality gates need to combine multiple signals, each answering a specific question. Avoid using a single number like coverage to represent overall quality.
 
-### 1.1. Luồng tổng thể
+### 1.1. Overall Flow
 
 ~~~mermaid
 flowchart TD
-    A["Developer tạo thay đổi"] --> B["Compile và tạo artifact"]
+    A["Developer makes changes"] --> B["Compile and build artifacts"]
     B --> C["Unit tests"]
     C --> D["Integration tests"]
     D --> E["Coverage verification"]
-    E --> F["Static analysis và formatting"]
-    F --> G["Các quality checks khác"]
-    G --> H{"Tất cả gate bắt buộc đều đạt?"}
-    H -->|Có| I["check/build thành công"]
-    H -->|Không| J["Build thất bại, trả exit code khác 0"]
-    J --> K["Xem report và sửa nguyên nhân"]
+    E --> F["Static analysis and formatting"]
+    F --> G["Other quality checks"]
+    G --> H{"All mandatory gates pass?"}
+    H -->|Yes| I["check/build succeeds"]
+    H -->|No| J["Build fails, returns non-zero exit code"]
+    J --> K["Inspect reports and fix root cause"]
 ~~~
 
-Trong Gradle, lifecycle task `check` là điểm tập hợp tự nhiên cho các tác vụ verification. Task `build` của Java plugin phụ thuộc vào `check` và `assemble`, vì vậy pipeline có thể gọi `check` hoặc `build` tùy mục tiêu.
+In Gradle, the `check` lifecycle task is the natural aggregation point for verification tasks. The Java plugin's `build` task depends on `check` and `assemble`, so the pipeline can invoke `check` or `build` depending on the goal.
 
-## 2. Thiết kế test strategy trước khi thêm task
+## 2. Designing a Test Strategy Before Adding Tasks
 
-Test nên được chia theo phạm vi và chi phí thực thi. Tên gọi phổ biến là unit, integration, contract và end-to-end test. Không phải project nào cũng cần đủ bốn tầng, nhưng cần hiểu mỗi tầng kiểm tra điều gì.
+Tests should be divided by scope and execution cost. Common names are unit, integration, contract, and end-to-end tests. Not every project needs all four layers, but you need to understand what each layer verifies.
 
-| Loại test | Phạm vi | Phụ thuộc bên ngoài | Tốc độ tương đối |
+| Test Type | Scope | External Dependencies | Relative Speed |
 |---|---|---|---|
-| Unit test | Một class hoặc đơn vị logic nhỏ | Thường không | Nhanh |
-| Integration test | Nhiều thành phần phối hợp | Có thể cần database, queue hoặc service | Trung bình |
-| Contract test | Tương thích giữa provider và consumer | Có thể dùng stub/contract broker | Trung bình |
-| End-to-end test | Luồng người dùng qua hệ thống | Thường cần ứng dụng và hạ tầng đầy đủ | Chậm |
+| Unit test | A class or small unit of logic | Usually none | Fast |
+| Integration test | Multiple components collaborating | May need database, queue, or service | Medium |
+| Contract test | Compatibility between provider and consumer | May use stub/contract broker | Medium |
+| End-to-end test | User flows across the system | Usually needs full application and infrastructure | Slow |
 
-### 2.1. Unit test
+### 2.1. Unit Tests
 
-Unit test tập trung vào hành vi của một đơn vị code. Các dependency có thể được thay bằng fake hoặc mock khi mục tiêu là kiểm tra logic của class đang xét.
+Unit tests focus on the behavior of a single unit of code. Dependencies can be replaced with fakes or mocks when the goal is to test the logic of the class under test.
 
-Ví dụ:
+Example:
 
 ~~~java
 class PriceCalculatorTest {
@@ -83,43 +83,43 @@ class PriceCalculatorTest {
 }
 ~~~
 
-Một unit test tốt cần:
+A good unit test needs:
 
-- Có tên mô tả hành vi.
-- Chuẩn bị dữ liệu rõ ràng.
-- Thực hiện một hành động chính.
-- Kiểm tra kết quả hoặc side effect có ý nghĩa.
-- Không phụ thuộc thứ tự chạy với test khác.
-- Không dùng thời gian thực, random hoặc network không kiểm soát.
+- A name describing behavior.
+- Clear data preparation.
+- One main action performed.
+- Verification of meaningful results or side effects.
+- Independence from execution order with other tests.
+- No reliance on real time, uncontrolled randomness, or network.
 
-Đừng chỉ gọi method rồi để test pass mà không có assertion. Một test không kiểm tra điều gì có thể tạo cảm giác an toàn giả.
+Do not simply invoke a method and let the test pass without assertions. A test that verifies nothing can create a false sense of security.
 
-### 2.2. Integration test
+### 2.2. Integration Tests
 
-Integration test kiểm tra cách các thành phần phối hợp, ví dụ service với repository, HTTP client với server giả lập, hoặc ứng dụng với database test.
+Integration tests check how components collaborate, such as a service with a repository, an HTTP client with a mock server, or an application with a test database.
 
-Một integration test có thể kiểm tra:
+An integration test can check:
 
-1. Tạo dữ liệu test.
-2. Gọi service hoặc endpoint thật.
-3. Xác nhận dữ liệu được lưu/đọc đúng.
-4. Dọn trạng thái sau test hoặc dùng database cô lập.
+1. Creating test data.
+2. Calling the real service or endpoint.
+3. Confirming data is saved/read accurately.
+4. Cleaning up state after the test or using an isolated database.
 
-Nên dùng database/container riêng cho test hoặc schema tạm theo từng job. Tránh để integration test ghi vào database development hoặc production. Test phải có setup/teardown rõ ràng và có thể chạy lặp lại.
+Use a dedicated test database/container or temporary schema per job. Avoid letting integration tests write into development or production databases. Tests must have clear setup/teardown and be repeatable.
 
-### 2.3. Contract và end-to-end test
+### 2.3. Contract and End-to-End Tests
 
-Contract test xác nhận hai phía tuân thủ một giao ước API hoặc message. Nó hữu ích khi provider và consumer được phát triển hoặc triển khai độc lập.
+Contract tests confirm both sides conform to an API or message contract. They are useful when providers and consumers are developed or deployed independently.
 
-End-to-end test đi qua nhiều lớp của ứng dụng, thường kiểm tra một số luồng quan trọng như đăng nhập, tạo đơn hàng hoặc thanh toán giả lập. Vì chi phí cao, nên chọn các luồng có giá trị và giữ test ổn định.
+End-to-end tests traverse multiple application layers, usually testing critical flows such as login, order creation, or simulated checkout. Because cost is high, select high-value flows and keep tests stable.
 
-Không nên biến toàn bộ test suite thành end-to-end. Khi một test E2E fail, nhiều thành phần có thể là nguyên nhân và thời gian điều tra thường lớn hơn unit test.
+Do not turn the entire test suite into end-to-end tests. When an E2E test fails, many components can be the cause and investigation time is usually higher than for unit tests.
 
-## 3. Thiết lập JUnit 5 trong Gradle
+## 3. Setting Up JUnit 5 in Gradle
 
-Gradle Java plugin cung cấp task `test`, nhưng cần cấu hình test framework phù hợp. Với JUnit Jupiter (JUnit 5), khai báo dependency và yêu cầu Gradle dùng JUnit Platform.
+The Gradle Java plugin provides the `test` task, but an appropriate test framework must be configured. With JUnit Jupiter (JUnit 5), declare dependencies and tell Gradle to use the JUnit Platform.
 
-Ví dụ Groovy DSL trong `build.gradle`:
+Groovy DSL example in `build.gradle`:
 
 ~~~groovy
 plugins {
@@ -148,9 +148,9 @@ tasks.test {
 }
 ~~~
 
-Version trong ví dụ là một mốc minh họa; hãy chọn version JUnit tương thích với Java baseline và chính sách dependency của project. Dùng BOM giúp các module JUnit Jupiter có version nhất quán.
+The version in the example is an illustrative milestone; choose a JUnit version compatible with the project's Java baseline and dependency policy. Using a BOM keeps JUnit Jupiter modules at consistent versions.
 
-Với Kotlin DSL, cấu hình tương đương:
+With Kotlin DSL, the equivalent configuration is:
 
 ~~~kotlin
 plugins {
@@ -174,9 +174,9 @@ tasks.test {
 }
 ~~~
 
-### 3.1. Test source set mặc định
+### 3.1. Default Test Source Set
 
-Java plugin dùng cấu trúc thông thường:
+The Java plugin uses a standard structure:
 
 ~~~text
 src/
@@ -188,18 +188,18 @@ src/
     └── resources/
 ~~~
 
-- `src/main/java`: source production.
-- `src/main/resources`: resource production.
-- `src/test/java`: unit test.
-- `src/test/resources`: fixture/resource cho unit test.
+- `src/main/java`: production sources.
+- `src/main/resources`: production resources.
+- `src/test/java`: unit tests.
+- `src/test/resources`: fixtures/resources for unit tests.
 
-Gradle compile test source và chạy test thông qua task `test`. Test runtime classpath bao gồm output production và các dependency dành cho test.
+Gradle compiles test sources and runs tests via the `test` task. The test runtime classpath includes production outputs and test-specific dependencies.
 
-Đặt test đúng source set giúp Gradle và IDE hiểu rõ classpath, đồng thời tránh đưa test-only dependency vào artifact production.
+Placing tests in the right source set helps Gradle and the IDE clearly understand classpaths while avoiding putting test-only dependencies into production artifacts.
 
-### 3.2. Assertion phải thể hiện yêu cầu
+### 3.2. Assertions Must Express Requirements
 
-Ví dụ kiểm tra exception:
+Example checking an exception:
 
 ~~~java
 @Test
@@ -211,7 +211,7 @@ void rejectsNegativeQuantity() {
 }
 ~~~
 
-Ví dụ kiểm tra nhiều điều kiện:
+Example checking multiple conditions:
 
 ~~~java
 @Test
@@ -226,11 +226,11 @@ void createsOrderWithExpectedStatusAndTotal() {
 }
 ~~~
 
-Assertion nên kiểm tra kết quả nghiệp vụ quan trọng. Tránh kiểm tra chi tiết implementation không phải contract, vì thay đổi nội bộ vô hại có thể làm test fail.
+Assertions should check important business outcomes. Avoid asserting implementation details that are not part of the contract, as harmless internal changes can cause tests to fail.
 
-### 3.3. Tổ chức test bằng tags
+### 3.3. Organizing Tests with Tags
 
-JUnit 5 cho phép gắn tag để chọn nhóm test:
+JUnit 5 allows attaching tags to select test groups:
 
 ~~~java
 @Tag("integration")
@@ -239,15 +239,15 @@ class OrderRepositoryIT {
 }
 ~~~
 
-Có thể cấu hình test task để chạy hoặc loại trừ tag. Khi tách unit và integration tests, nên bảo đảm tag/filter không khiến một nhóm test vô tình không được chạy trong CI.
+Test tasks can be configured to run or exclude tags. When separating unit and integration tests, ensure tags/filters do not accidentally prevent a test group from running in CI.
 
-## 4. Cấu hình điều kiện thất bại của Test task
+## 4. Configuring Failure Conditions of the Test Task
 
-Gradle `Test` task có các thuộc tính điều khiển cách xử lý lỗi và lọc test. Những thuộc tính này cần được hiểu rõ vì cấu hình sai có thể làm pipeline pass dù một kiểm tra đáng lẽ phải fail.
+The Gradle `Test` task has properties controlling error handling and test filtering. These properties must be clearly understood because misconfiguration can make a pipeline pass even when a check ought to fail.
 
-### 4.1. Không bỏ qua test failures
+### 4.1. Do Not Ignore Test Failures
 
-`ignoreFailures` mặc định là false. Khi để false, test failure làm task `test` thất bại và Gradle trả exit code khác 0.
+`ignoreFailures` defaults to `false`. When `false`, test failures cause the `test` task to fail and Gradle returns a non-zero exit code.
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -255,13 +255,13 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Nếu đặt `ignoreFailures = true`, Gradle ghi nhận task có lỗi nhưng không làm build thất bại vì lỗi đó. Chỉ dùng khi có một quy trình báo cáo riêng và chính sách đã cho phép. Với quality gate bắt buộc, giữ false.
+If `ignoreFailures = true` is set, Gradle records task errors but does not fail the build because of those errors. Only use this when there is a separate reporting process and policy permits it. For mandatory quality gates, keep `false`.
 
-Không nên bắt exception trong test rồi chỉ log lỗi. Nếu test phát hiện hành vi sai, assertion phải fail hoặc exception phải thoát ra để test engine đánh dấu test thất bại.
+Do not catch exceptions inside a test and merely log errors. If a test detects incorrect behavior, an assertion must fail or an exception must escape so the test engine marks the test as failed.
 
-### 4.2. Dừng sớm khi test fail
+### 4.2. Stopping Early on Test Failure
 
-`failFast` cho phép dừng việc thực thi các test còn lại sau khi có test failure đầu tiên:
+`failFast` allows stopping execution of remaining tests after the first test failure:
 
 ~~~groovy
 tasks.test {
@@ -269,19 +269,19 @@ tasks.test {
 }
 ~~~
 
-Điều này có thể rút ngắn thời gian phản hồi khi một lỗi nền tảng làm nhiều test khác thất bại. Tuy nhiên, nếu mục tiêu là thu thập nhiều lỗi độc lập trong một lần chạy, có thể để `failFast = false` để test suite tiếp tục.
+This can shorten feedback time when a foundational error causes many other tests to fail. However, if the goal is to collect multiple independent failures in a single run, leave `failFast = false` so the test suite continues.
 
-Dù `failFast` bật hay tắt, task vẫn phải thất bại nếu có test fail. Nó thay đổi cách chạy test, không biến lỗi thành pass.
+Whether `failFast` is enabled or disabled, the task must still fail if any test fails. It changes how tests execute, not turning failures into passes.
 
-### 4.3. Test filter phải phát hiện selector sai
+### 4.3. Test Filters Must Detect Invalid Selectors
 
-Khi chạy một test cụ thể, có thể dùng:
+When running a specific test, you can use:
 
 ~~~bash
 ./gradlew test --tests "com.example.orders.OrderServiceTest"
 ~~~
 
-Hoặc trong build script:
+Or in the build script:
 
 ~~~groovy
 tasks.test {
@@ -292,19 +292,19 @@ tasks.test {
 }
 ~~~
 
-`failOnNoMatchingTests` giúp build thất bại khi filter đã chọn nhưng không có test nào khớp. Điều này tránh trường hợp typo tên test khiến lệnh test chạy mà không kiểm tra gì.
+`failOnNoMatchingTests` fails the build when a filter is selected yet no tests match. This prevents typos in test names from causing test commands to run without checking anything.
 
-Tùy Gradle version và cách filter được cấu hình, hãy xác nhận thuộc tính này được hỗ trợ. Nó không thay thế chính sách kiểm tra một test suite rỗng khi không có filter.
+Depending on Gradle version and how filters are configured, verify this property is supported. It does not replace a policy checking for an empty test suite when no filter is active.
 
-### 4.4. Không nhầm “0 tests” với “all tests passed”
+### 4.4. Do Not Confuse "0 tests" with "all tests passed"
 
-Một test task có thể không tìm thấy test nào do source set sai, engine thiếu, filter sai hoặc test bị exclude. Một task không có test được phát hiện có thể không tạo test failure thông thường.
+A test task might find zero tests due to a wrong source set, missing engine, wrong filter, or excluded tests. A task with no discovered tests might not generate a regular test failure.
 
-Với suite bắt buộc, hãy bảo đảm có test được phát hiện. Có thể kiểm tra XML test report trong CI hoặc thêm bước xác minh số lượng test theo quy ước của project. `failOnNoMatchingTests` hữu ích cho trường hợp filter không khớp, nhưng không tự đặt ngưỡng số test cho mọi lần chạy không filter.
+For mandatory suites, ensure tests are discovered. You can inspect XML test reports in CI or add a step verifying test counts per project convention. `failOnNoMatchingTests` is useful for unmatched filters, though it does not set a test count threshold for unfiltered runs.
 
-### 4.5. Timeout và test không kết thúc
+### 4.5. Timeouts and Non-Terminating Tests
 
-Test treo có thể khiến CI chiếm worker lâu hoặc bị runner kill. Có thể dùng timeout ở cấp task:
+Hanging tests can cause CI to occupy workers for a long time or get killed by the runner. Task-level timeouts can be used:
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -312,13 +312,13 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Timeout nên dựa trên đặc tính test suite và môi trường CI. Một timeout quá ngắn tạo false failure; timeout quá dài làm chậm feedback. Với test cần chờ service bên ngoài, ưu tiên timeout cụ thể ở HTTP/database client và polling có giới hạn thay vì chờ vô hạn.
+Timeouts should be based on test suite characteristics and the CI environment. Too short a timeout creates false failures; too long a timeout slows feedback. For tests waiting on external services, prefer specific HTTP/database client timeouts and bounded polling rather than waiting indefinitely.
 
-## 5. Tách integration test khỏi unit test
+## 5. Separating Integration Tests from Unit Tests
 
-Khi project cần integration test, có thể tạo source set và task riêng. Nhờ vậy, developer có thể chạy unit tests nhanh trong lúc phát triển, còn CI chạy cả hai tầng theo policy.
+When a project needs integration tests, a separate source set and task can be created. As a result, developers can run fast unit tests during development while CI runs both layers per policy.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ~~~groovy
 sourceSets {
@@ -350,9 +350,9 @@ tasks.named('check') {
 }
 ~~~
 
-Đây là một cách tổ chức source set phổ biến. Với project mới hoặc Gradle version hỗ trợ, có thể cân nhắc JVM Test Suites DSL để mô tả test suite theo model hiện đại hơn. Hãy chọn một cách nhất quán và kiểm tra dependency configuration của source set.
+This is a common way to organize source sets. For new projects or supported Gradle versions, the JVM Test Suites DSL can be considered to describe test suites using a more modern model. Choose one approach consistently and verify source set dependency configurations.
 
-Cấu trúc thư mục tương ứng:
+Corresponding directory structure:
 
 ~~~text
 src/
@@ -363,83 +363,83 @@ src/
     └── resources/
 ~~~
 
-### 5.1. Đảm bảo integration test có dependency riêng
+### 5.1. Ensuring Integration Tests Have Separate Dependencies
 
-Integration test có thể cần database driver, Testcontainers, HTTP mock server hoặc fixture. Đặt dependency trong `integrationTestImplementation`/`integrationTestRuntimeOnly` thay vì đưa tất cả vào production dependencies.
+Integration tests may need database drivers, Testcontainers, HTTP mock servers, or fixtures. Place dependencies in `integrationTestImplementation`/`integrationTestRuntimeOnly` rather than putting everything into production dependencies.
 
-Nếu integration test dùng chung thư viện test với unit test, có thể kế thừa configuration như ví dụ. Với test engine, cần bảo đảm runtime configuration chứa engine tương ứng.
+If integration tests share testing libraries with unit tests, they can extend configurations as shown in the example. For test engines, ensure the runtime configuration includes the corresponding engine.
 
-### 5.2. Gắn integration test vào lifecycle `check`
+### 5.2. Attaching Integration Tests to the check Lifecycle
 
-Task custom sẽ không tự chạy chỉ vì được khai báo. Nếu quality gate yêu cầu integration test luôn chạy khi gọi `check`, cần nối task vào `check` bằng `dependsOn`.
+A custom task will not run automatically just by being declared. If the quality gate requires integration tests to always run when calling `check`, wire the task to `check` using `dependsOn`.
 
-`shouldRunAfter` chỉ sắp xếp thứ tự khi cả hai task đã nằm trong task graph. Nó không tự đưa task vào graph. `dependsOn` mới là quan hệ đảm bảo integration test được gọi cùng `check`.
+`shouldRunAfter` only orders execution when both tasks are already in the task graph. It does not put a task into the graph by itself. `dependsOn` is the relationship that guarantees `integrationTest` is invoked alongside `check`.
 
-Đây là khác biệt quan trọng: tạo task thành công không có nghĩa pipeline đã thực thi task đó.
+This is an important distinction: creating a task successfully does not mean the pipeline executed that task.
 
-### 5.3. Điều kiện môi trường cho integration test
+### 5.3. Environment Conditions for Integration Tests
 
-Nếu integration test cần service, CI phải cung cấp service trước khi chạy task. Có thể dùng container, service container của CI hoặc test fixture cô lập.
+If integration tests need services, CI must provision services before running the task. Containers, CI service containers, or isolated test fixtures can be used.
 
-Nếu môi trường không được chuẩn bị, test cần fail với thông báo rõ như “database test endpoint is unavailable”, thay vì skip im lặng. Nếu có lý do hợp lệ để không chạy integration test ở một job cụ thể, policy cần ghi rõ job nào được miễn và job nào bắt buộc chạy.
+If the environment is unprepared, tests should fail with a clear message such as "database test endpoint is unavailable", rather than silently skipping. If there is a valid reason not to run integration tests in a specific job, policy must clearly state which jobs are exempt and which are required to run.
 
-## 6. Dùng lifecycle task làm quality gate
+## 6. Using Lifecycle Tasks as Quality Gates
 
-Java plugin tạo các lifecycle task chính:
+The Java plugin creates core lifecycle tasks:
 
-- `assemble`: tạo artifact.
-- `check`: chạy các verification tasks.
-- `build`: kết hợp `assemble` và `check`.
+- `assemble`: creates artifacts.
+- `check`: runs verification tasks.
+- `build`: combines `assemble` and `check`.
 
-Vì vậy, CI thường gọi:
+Therefore, CI often calls:
 
 ~~~bash
 ./gradlew clean check
 ~~~
 
-hoặc:
+or:
 
 ~~~bash
 ./gradlew clean build
 ~~~
 
-`check` phù hợp khi pipeline chỉ cần xác minh chất lượng. `build` phù hợp khi cần cả verification và artifact. Nếu pipeline có integration test hoặc coverage verification riêng, phải nối chúng vào `check` hoặc gọi trực tiếp trong command.
+`check` fits when the pipeline only needs quality verification. `build` fits when both verification and artifacts are needed. If the pipeline has separate integration tests or coverage verification, wire them into `check` or call them directly in the command.
 
-### 6.1. Kiểm tra task đã được nối vào graph chưa
+### 6.1. Checking Whether Tasks Are Wired into the Graph
 
-Có thể xem task graph hoặc log:
+You can inspect the task graph or logs:
 
 ~~~bash
 ./gradlew check --dry-run
 ~~~
 
-`--dry-run` hiển thị task sẽ được thực thi mà không chạy action. Dùng nó để xác nhận task custom như `integrationTest` hoặc `jacocoTestCoverageVerification` đã được đưa vào lifecycle.
+`--dry-run` displays the tasks that will execute without running actions. Use it to confirm custom tasks like `integrationTest` or `jacocoTestCoverageVerification` have been included in the lifecycle.
 
-Nếu task không xuất hiện, kiểm tra `dependsOn`, plugin và điều kiện task. Không chỉ nhìn vào file build script rồi giả định task đã được chạy.
+If a task does not appear, inspect `dependsOn`, plugins, and task conditions. Do not just look at the build script file and assume the task was run.
 
-### 6.2. Task phụ thuộc và task ordering
+### 6.2. Task Dependencies vs. Task Ordering
 
-Ba khái niệm dễ nhầm:
+Three easily confused concepts:
 
-| Cấu hình | Tác dụng |
+| Configuration | Effect |
 |---|---|
-| `dependsOn` | Đưa task dependency vào task graph và chạy trước task phụ thuộc |
-| `mustRunAfter` | Yêu cầu thứ tự nếu cả hai task đã có trong graph |
-| `shouldRunAfter` | Đề xuất thứ tự nếu cả hai task đã có trong graph; có thể bỏ qua để giải quyết constraint |
+| `dependsOn` | Brings the dependency task into the task graph and runs it before the dependent task |
+| `mustRunAfter` | Requires ordering if both tasks are already in the graph |
+| `shouldRunAfter` | Suggests ordering if both tasks are already in the graph; can be ignored to resolve constraints |
 
-Quality gate bắt buộc cần quan hệ dependency phù hợp. Chỉ dùng ordering rule sẽ không bảo đảm gate được chạy.
+Mandatory quality gates need appropriate dependency relationships. Using ordering rules alone will not guarantee the gate runs.
 
-### 6.3. Một task bị skip không nhất thiết là pass
+### 6.3. A Skipped Task Is Not Necessarily a Pass
 
-Task có thể bị skip do `onlyIf`, `enabled = false`, không có source hoặc điều kiện môi trường. Một số trường hợp skip là hợp lệ; một số trường hợp cho thấy pipeline thiếu kiểm tra.
+Tasks can be skipped due to `onlyIf`, `enabled = false`, missing sources, or environment conditions. Some skips are valid; others indicate missing pipeline checks.
 
-Nếu một gate là bắt buộc, hãy xem lý do task bị skip và xác định điều kiện miễn chạy có được policy cho phép hay không. Không dùng `onlyIf` để né một lỗi test hoặc lint.
+If a gate is mandatory, examine why the task was skipped and determine whether the exemption condition is allowed by policy. Do not use `onlyIf` to dodge a test or lint failure.
 
-## 7. Đặt ngưỡng coverage bằng JaCoCo
+## 7. Setting Coverage Thresholds with JaCoCo
 
-Coverage cho biết phần code được thực thi khi chạy test. JaCoCo có thể tạo report và kiểm tra ngưỡng coverage.
+Coverage indicates how much code was executed when running tests. JaCoCo can generate reports and enforce coverage thresholds.
 
-Áp dụng plugin:
+Apply the plugin:
 
 ~~~groovy
 plugins {
@@ -452,9 +452,9 @@ jacoco {
 }
 ~~~
 
-Version JaCoCo trong ví dụ là minh họa. Chọn version hỗ trợ class-file version của JDK dùng để compile và runtime Gradle của project.
+The JaCoCo version in the example is illustrative. Choose a version supporting the class-file version of the JDK used to compile and the project's Gradle runtime.
 
-Cấu hình report:
+Configure reporting:
 
 ~~~groovy
 tasks.test {
@@ -471,11 +471,11 @@ tasks.jacocoTestReport {
 }
 ~~~
 
-HTML report giúp developer xem class/method/line chưa được cover. XML report phù hợp với CI hoặc công cụ phân tích bên ngoài.
+HTML reports help developers see uncovered classes/methods/lines. XML reports fit CI or external analysis tools.
 
-### 7.1. Định nghĩa ngưỡng thất bại
+### 7.1. Defining Failure Thresholds
 
-Task `jacocoTestCoverageVerification` có thể fail nếu coverage thấp hơn giới hạn:
+The `jacocoTestCoverageVerification` task can fail if coverage falls below a limit:
 
 ~~~groovy
 tasks.jacocoTestCoverageVerification {
@@ -491,13 +491,13 @@ tasks.jacocoTestCoverageVerification {
 }
 ~~~
 
-Trong ví dụ, line coverage phải đạt tối thiểu 80%. Nếu tỷ lệ thấp hơn, task thất bại và build có exit code khác 0 khi task nằm trong graph.
+In the example, line coverage must reach at least 80%. If lower, the task fails and the build exits with a non-zero code when the task is in the graph.
 
-Ngưỡng cần được chọn theo baseline thực tế và rủi ro của project. Đặt ngưỡng rất cao cho code cũ có thể tạo áp lực viết test hời hợt; đặt quá thấp có thể không bảo vệ được các phần quan trọng.
+Thresholds should be chosen based on the project's actual baseline and risk. Setting very high thresholds on legacy code can create pressure to write superficial tests; setting too low may fail to protect critical areas.
 
-### 7.2. Nối coverage verification vào `check`
+### 7.2. Wiring Coverage Verification into check
 
-JaCoCo plugin tạo task verification nhưng không nên giả định nó tự tham gia lifecycle `check`. Hãy nối rõ:
+The JaCoCo plugin creates the verification task, but you should not assume it automatically joins the `check` lifecycle. Wire it explicitly:
 
 ~~~groovy
 tasks.named('check') {
@@ -509,20 +509,20 @@ tasks.named('jacocoTestCoverageVerification') {
 }
 ~~~
 
-Nhờ vậy, gọi `check` sẽ chạy test, tính coverage và kiểm tra ngưỡng. Nếu không có dependency này, pipeline có thể chạy `check` mà không thực hiện coverage gate.
+As a result, invoking `check` runs tests, computes coverage, and checks thresholds. Without this dependency, the pipeline might run `check` without executing the coverage gate.
 
-### 7.3. Chọn counter phù hợp
+### 7.3. Choosing Appropriate Counters
 
-JaCoCo hỗ trợ các counter như:
+JaCoCo supports counters such as:
 
-- INSTRUCTION: bytecode instructions.
-- LINE: source lines.
-- BRANCH: nhánh điều kiện.
-- COMPLEXITY: độ phức tạp.
-- METHOD: methods.
-- CLASS: classes.
+- `INSTRUCTION`: bytecode instructions.
+- `LINE`: source lines.
+- `BRANCH`: conditional branches.
+- `COMPLEXITY`: complexity.
+- `METHOD`: methods.
+- `CLASS`: classes.
 
-Ví dụ yêu cầu branch coverage:
+Example requiring branch coverage:
 
 ~~~groovy
 tasks.jacocoTestCoverageVerification {
@@ -538,34 +538,34 @@ tasks.jacocoTestCoverageVerification {
 }
 ~~~
 
-Line coverage 80% không có nghĩa 80% nhánh logic đã được kiểm tra. Với code nhiều điều kiện, branch coverage có thể cung cấp tín hiệu khác.
+80% line coverage does not mean 80% of logical branches were tested. For code with many conditionals, branch coverage can provide a different signal.
 
-### 7.4. Exclude code khỏi coverage có chủ đích
+### 7.4. Intentionally Excluding Code from Coverage
 
-Một số class sinh tự động, DTO đơn giản hoặc cấu hình không thuộc phạm vi coverage có thể được loại khỏi report. Việc exclude cần được thống nhất và áp dụng nhất quán giữa report và verification.
+Some auto-generated classes, simple DTOs, or configurations outside coverage scope can be excluded from reports. Exclusions must be agreed upon and applied consistently between reporting and verification.
 
-Không nên loại bỏ class khó test chỉ để làm tỷ lệ đẹp hơn. Hãy phân biệt code không cần kiểm thử trực tiếp với code quan trọng đang thiếu test.
+Do not exclude hard-to-test classes merely to make percentages look nicer. Distinguish code not needing direct testing from critical code currently lacking tests.
 
-### 7.5. Coverage không thay thế assertion và review
+### 7.5. Coverage Does Not Replace Assertions and Reviews
 
-Coverage chỉ ghi nhận code đã được thực thi. Một test có thể đi qua dòng code mà không xác nhận kết quả đúng. Vì vậy:
+Coverage only records that code was executed. A test can pass through a line of code without asserting the right outcome. Therefore:
 
-- Đọc assertion và dữ liệu test.
-- Bổ sung case biên và case lỗi.
-- Ưu tiên branch có rủi ro.
-- Kết hợp test với review, static analysis và kiểm tra thiết kế.
+- Read assertions and test data.
+- Add edge cases and error cases.
+- Prioritize risky branches.
+- Combine tests with code reviews, static analysis, and design checks.
 
-Coverage là một gate định lượng, không phải chứng nhận chất lượng hoàn chỉnh.
+Coverage is a quantitative gate, not a complete quality certification.
 
-## 8. Static analysis và quy tắc source code
+## 8. Static Analysis and Source Code Rules
 
-Static analysis kiểm tra source mà không cần chạy toàn bộ ứng dụng. Nó có thể phát hiện style violation, lỗi tiềm ẩn, code phức tạp, API nguy hiểm hoặc pattern không được phép.
+Static analysis inspects sources without running the entire application. It can detect style violations, potential bugs, complex code, dangerous APIs, or disallowed patterns.
 
-Gradle có các plugin như Checkstyle và PMD. Có thể thêm SpotBugs hoặc công cụ chuyên biệt theo nhu cầu.
+Gradle has plugins like Checkstyle and PMD. SpotBugs or specialized tools can be added as needed.
 
 ### 8.1. Checkstyle
 
-Checkstyle kiểm tra quy tắc format và style Java. Ví dụ:
+Checkstyle checks Java formatting and style rules. Example:
 
 ~~~groovy
 plugins {
@@ -583,13 +583,13 @@ tasks.withType(Checkstyle).configureEach {
 }
 ~~~
 
-Gradle Checkstyle plugin tạo task cho các source set và tích hợp các task verification vào lifecycle `check`. Nếu có custom source set, kiểm tra task tương ứng đã được cấu hình và chạy hay chưa.
+The Gradle Checkstyle plugin creates tasks for source sets and integrates verification tasks into the `check` lifecycle. If custom source sets exist, check whether corresponding tasks are configured and executed.
 
-`ignoreFailures = false` bảo đảm violation được xem là task failure. Cấu hình ruleset phải được commit cùng project để local và CI dùng cùng quy tắc.
+`ignoreFailures = false` ensures violations count as task failures. Ruleset configurations must be committed with the project so local builds and CI use the same rules.
 
 ### 8.2. PMD
 
-PMD kiểm tra các pattern có thể chỉ ra lỗi hoặc code khó bảo trì:
+PMD checks patterns that may indicate bugs or hard-to-maintain code:
 
 ~~~groovy
 plugins {
@@ -606,33 +606,33 @@ tasks.withType(Pmd).configureEach {
 }
 ~~~
 
-Version minh họa cần được chọn theo JDK, Gradle và ruleset của project. Với một số phiên bản PMD, hỗ trợ Java language level mới có thể khác nhau. Kiểm tra compatibility trước khi nâng compiler target.
+Illustrative versions should be chosen based on the project's JDK, Gradle, and rulesets. Across PMD versions, support for newer Java language levels may differ. Check compatibility before upgrading the compiler target.
 
-### 8.3. Formatting là gate riêng
+### 8.3. Formatting Is a Separate Gate
 
-Formatting tool như Spotless có thể kiểm tra code có đúng format hay không. Thường có hai thao tác:
+Formatting tools like Spotless can check whether code matches formatting rules. Typically there are two operations:
 
-- Check: xác định file có vi phạm format; nếu có thì fail.
-- Apply: tự động sửa format.
+- Check: determines whether files violate formatting; fails if so.
+- Apply: automatically fixes formatting.
 
-CI nên chạy check. Developer có thể chạy apply trước khi commit. Không nên để CI tự sửa file trong checkout rồi trả pass mà không đưa thay đổi đó về pull request.
+CI should run check. Developers can run apply before committing. Do not let CI automatically rewrite files in the checkout and return pass without bringing those changes back to the pull request.
 
-### 8.4. Static analysis cần policy rõ ràng
+### 8.4. Static Analysis Needs Clear Policy
 
-Một ruleset có thể tạo quá nhiều warning và làm developer bỏ qua report. Nên phân loại:
+A ruleset can produce too many warnings and cause developers to ignore reports. Categorize them:
 
-- Error nghiêm trọng: fail ngay.
-- Warning có rủi ro: fail theo ngưỡng hoặc policy.
-- Style preference: có thể dùng auto-format.
-- Finding cũ: quản lý baseline và giảm dần theo kế hoạch.
+- Severe errors: fail immediately.
+- Risky warnings: fail per threshold or policy.
+- Style preferences: can use auto-formatting.
+- Legacy findings: manage a baseline and gradually reduce on a schedule.
 
-Nếu cho phép warning cũ, nên đặt điều kiện không tạo thêm violation mới hoặc có issue theo dõi. Đừng đặt `ignoreFailures = true` cho mọi task rồi gọi pipeline đó là quality gate.
+If legacy warnings are allowed, set a condition forbidding new violations or track them with issues. Do not set `ignoreFailures = true` on every task and still call that pipeline a quality gate.
 
-## 9. Tổ chức nhiều quality gates trong một build
+## 9. Organizing Multiple Quality Gates in One Build
 
-Một project có thể có nhiều task verification. Mục tiêu là để một lệnh chuẩn chạy được toàn bộ gate bắt buộc.
+A project can have multiple verification tasks. The goal is for a single standard command to run all mandatory gates.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 tasks.named('check') {
@@ -641,121 +641,121 @@ tasks.named('check') {
 }
 ~~~
 
-Nếu Checkstyle plugin đã gắn task của nó vào `check`, không cần thêm dependency trùng lặp. Nếu có task custom hoặc plugin bên ngoài không tự nối vào lifecycle, thêm dependency rõ ràng.
+If the Checkstyle plugin already attaches its tasks to `check`, do not add duplicate dependencies. If there are custom tasks or external plugins that do not auto-wire into the lifecycle, add explicit dependencies.
 
-Có thể xem graph trước khi chạy:
+You can inspect the graph before running:
 
 ~~~bash
 ./gradlew check --dry-run
 ~~~
 
-Một lệnh CI thường dùng:
+A common CI command:
 
 ~~~bash
 ./gradlew clean check --stacktrace
 ~~~
 
-Nếu cần artifact:
+If artifacts are needed:
 
 ~~~bash
 ./gradlew clean build --stacktrace
 ~~~
 
-### 9.1. Chia gate theo pipeline stage
+### 9.1. Splitting Gates by Pipeline Stage
 
-Không nhất thiết mọi kiểm tra đều chạy ở mọi bước. Một cách tổ chức thường gặp:
+Not every check needs to run at every step. A common organization:
 
-| Stage | Gate | Mục tiêu |
+| Stage | Gate | Goal |
 |---|---|---|
-| Pull request | Compile, unit tests, formatting, static analysis | Feedback nhanh |
-| Main branch | Integration tests, coverage, dependency checks | Kiểm tra sâu hơn |
-| Release | Full test suite, artifact verification, security/license policy | Đủ điều kiện phát hành |
+| Pull request | Compile, unit tests, formatting, static analysis | Fast feedback |
+| Main branch | Integration tests, coverage, dependency checks | Deeper verification |
+| Release | Full test suite, artifact verification, security/license policy | Release readiness |
 
-Điều kiện miễn chạy phải rõ ràng. Nếu integration test chỉ chạy trên main branch, pull request vẫn cần có test phù hợp để không merge code chưa được kiểm tra. Quy tắc này phải được thể hiện trong pipeline configuration.
+Exemption conditions must be explicit. If integration tests run only on the main branch, pull requests still need suitable tests so untested code is not merged. This rule must be reflected in the pipeline configuration.
 
-### 9.2. Không để task bắt buộc chỉ chạy thủ công
+### 9.2. Do Not Leave Mandatory Tasks Manual-Only
 
-Nếu tài liệu nói phải chạy integration test nhưng CI chỉ gọi `assemble`, gate đó không bảo vệ được branch. Hãy gắn task vào `check` hoặc gọi trực tiếp trong pipeline.
+If documentation states integration tests must run, yet CI only invokes `assemble`, that gate does not protect the branch. Attach the task to `check` or invoke it directly in the pipeline.
 
-Tương tự, nếu coverage verification là bắt buộc, phải nối task verification vào task lifecycle được CI gọi. Việc report coverage tồn tại không chứng minh ngưỡng đã được kiểm tra.
+Similarly, if coverage verification is mandatory, the verification task must be wired into the lifecycle task CI invokes. The existence of a coverage report does not prove the threshold was checked.
 
-## 10. Failure semantics: điều kiện nào làm build thất bại?
+## 10. Failure Semantics: What Conditions Fail the Build?
 
-Một quality gate nên có điều kiện pass/fail cụ thể và dễ diễn giải.
+A quality gate should have concrete and easily interpretable pass/fail conditions.
 
-| Gate | Điều kiện pass | Điều kiện fail |
+| Gate | Pass Condition | Fail Condition |
 |---|---|---|
-| Compile | Source compile thành công | Compiler error |
-| Unit test | Tất cả test được chạy đều pass | Assertion/error/exception hoặc timeout |
-| Integration test | Tương tác với service test đúng yêu cầu | Service không sẵn sàng, assertion fail hoặc timeout |
-| Test filter | Có test khớp selector | Không có test khớp khi policy yêu cầu |
-| Coverage | Coverage đạt ngưỡng | Tỷ lệ thấp hơn ngưỡng |
-| Checkstyle/PMD | Không vượt policy | Violation theo ruleset |
-| Formatting | File đã đúng format | `spotlessCheck` hoặc formatter check fail |
-| Dependency policy | Dependency đạt policy | Version/license/vulnerability vi phạm ngưỡng |
-| Artifact verification | Artifact hợp lệ | Metadata, signature hoặc cấu trúc không đạt |
+| Compile | Sources compile successfully | Compiler error |
+| Unit tests | All executed tests pass | Assertion/error/exception or timeout |
+| Integration tests | Interactions with test services match expectations | Service unavailable, assertion failure, or timeout |
+| Test filter | Tests match selector | No matching tests when policy requires |
+| Coverage | Coverage meets threshold | Ratio below threshold |
+| Checkstyle/PMD | Within policy limits | Ruleset violations |
+| Formatting | Files properly formatted | `spotlessCheck` or formatter check fails |
+| Dependency policy | Dependencies meet policy | Version/license/vulnerability exceeds threshold |
+| Artifact verification | Artifact is valid | Metadata, signature, or structure fails |
 
-Điều kiện phải được ghi trong build script hoặc pipeline, không chỉ nằm trong tài liệu hướng dẫn.
+Conditions must be codified in build scripts or pipelines, not merely written in documentation guides.
 
-### 10.1. Tránh cấu hình bỏ qua lỗi
+### 10.1. Avoiding Error-Suppressing Configurations
 
-Các cấu hình sau có thể làm giảm độ nghiêm ngặt của gate:
+The following configurations can weaken gate strictness:
 
 - `ignoreFailures = true`.
 - `enabled = false`.
-- `onlyIf` luôn trả false do biến môi trường thiếu.
-- Exclude toàn bộ package/test quan trọng.
-- Test filter không khớp mà không fail.
-- Task verification không được nối vào lifecycle.
-- Script CI dùng `|| true` sau lệnh build.
-- Shell script không bật chế độ xử lý lỗi và vô tình trả exit code của lệnh cuối khác.
+- `onlyIf` always returning false due to missing environment variables.
+- Excluding entire important packages/tests.
+- Unmatched test filters without failing.
+- Verification tasks not wired into lifecycle.
+- CI scripts using `|| true` after build commands.
+- Shell scripts without error handling enabled that accidentally return the exit code of a different final command.
 
-Hãy xem xét mọi điều kiện skip như một policy: task có được phép bỏ qua trong job này không, và pipeline có kiểm tra điều đó không?
+Treat every skip condition as a policy question: is the task permitted to be skipped in this job, and does the pipeline verify that?
 
-### 10.2. Không nuốt exit code trong CI
+### 10.2. Do Not Swallow Exit Codes in CI
 
-Gradle trả exit code khác 0 khi build thất bại. CI runner dựa vào exit code đó để đánh dấu job fail.
+Gradle returns a non-zero exit code when a build fails. CI runners rely on that exit code to mark the job failed.
 
-Ví dụ shell:
+Shell example:
 
 ~~~bash
 set -e
 ./gradlew clean check --stacktrace
 ~~~
 
-Nếu gọi Gradle trong script rồi ghi log, hãy bảo đảm script vẫn trả về exit code của Gradle. Không dùng `|| true` để làm pipeline xanh sau một lỗi quality gate.
+If invoking Gradle inside a script and then logging, ensure the script still returns Gradle's exit code. Do not use `|| true` to make the pipeline green after a quality gate error.
 
-Trong PowerShell, kiểm tra `$LASTEXITCODE` sau khi gọi chương trình native nếu script tiếp tục chạy các lệnh khác. Không dựa vào `$?` sau một lệnh PowerShell khác để kết luận exit code Gradle.
+In PowerShell, check `$LASTEXITCODE` after calling native programs if the script continues running other commands. Do not rely on `$?` after another PowerShell command to determine Gradle's exit code.
 
-### 10.3. `--continue` để thu thập nhiều lỗi
+### 10.3. --continue to Collect Multiple Failures
 
-Có thể dùng:
+You can use:
 
 ~~~bash
 ./gradlew check --continue
 ~~~
 
-`--continue` yêu cầu Gradle tiếp tục các task độc lập có thể chạy sau khi một task thất bại. Build cuối cùng vẫn thất bại nếu có task failure. Task phụ thuộc vào task đã fail không thể chạy như thể prerequisite đã thành công.
+`--continue` tells Gradle to keep running remaining independent tasks after a task fails. The build still ultimately fails if there is any task failure. Tasks depending on a failed task cannot run as if their prerequisites succeeded.
 
-Tùy chọn này hữu ích khi muốn thu thập nhiều report trong một lượt CI. Nó không phải cách bỏ qua quality gate.
+This option is useful when wanting to collect multiple reports in a single CI run. It is not a way to bypass quality gates.
 
-### 10.4. Phân biệt FAILED, SKIPPED và UP-TO-DATE
+### 10.4. Distinguishing FAILED, SKIPPED, and UP-TO-DATE
 
-Trong output Gradle:
+In Gradle output:
 
-- `FAILED`: task thất bại.
-- `SKIPPED`: task không thực thi do điều kiện hoặc không có việc cần làm theo trạng thái skip.
-- `UP-TO-DATE`: task output hiện tại phù hợp execution history nên không cần chạy lại.
-- `FROM-CACHE`: output được khôi phục từ build cache.
-- `NO-SOURCE`: task không có source input phù hợp.
+- `FAILED`: task failed.
+- `SKIPPED`: task did not execute due to conditions or having nothing to do per skip state.
+- `UP-TO-DATE`: current task outputs match execution history so re-running is unnecessary.
+- `FROM-CACHE`: outputs restored from the build cache.
+- `NO-SOURCE`: task has no matching source inputs.
 
-Một gate `UP-TO-DATE` vẫn có thể hợp lệ nếu Gradle đã xác định inputs/outputs không đổi. Một gate `SKIPPED` cần được hiểu theo policy. Đừng xem mọi task không có chữ FAILED là đã thực hiện kiểm tra đầy đủ.
+An `UP-TO-DATE` gate can still be valid if Gradle determined inputs/outputs are unchanged. A `SKIPPED` gate must be understood according to policy. Do not treat every task lacking the word FAILED as having performed full verification.
 
-## 11. Test report và cách điều tra khi gate fail
+## 11. Test Reports and How to Investigate When a Gate Fails
 
-Khi test task thất bại, cần report có tên test, exception, stack trace và kết quả assertion.
+When a test task fails, reports must show test names, exceptions, stack traces, and assertion results.
 
-Gradle Java plugin thường tạo report:
+The Gradle Java plugin normally generates reports:
 
 ~~~text
 build/
@@ -768,73 +768,73 @@ build/
         └── TEST-*.xml
 ~~~
 
-HTML report phù hợp để developer đọc. XML report phù hợp để CI đọc và tích hợp với hệ thống test reporting.
+HTML reports fit human reading by developers. XML reports fit CI parsing and integration with test reporting systems.
 
-Với integration test, report nằm trong thư mục tương ứng với tên task, ví dụ `build/reports/tests/integrationTest`.
+For integration tests, reports reside in the directory matching the task name, such as `build/reports/tests/integrationTest`.
 
-### 11.1. Đọc failure theo nguyên nhân gốc
+### 11.1. Reading Failures by Root Cause
 
-Khi test fail:
+When a test fails:
 
-1. Xác định test class và test method.
-2. Đọc assertion message.
-3. Xem expected và actual.
-4. Đọc stack trace tới dòng code đầu tiên thuộc project.
-5. Kiểm tra fixture và external service.
-6. Chạy riêng test để tái hiện.
-7. Chạy lại suite sau khi sửa để phát hiện regression.
+1. Identify the test class and test method.
+2. Read the assertion message.
+3. Inspect expected vs. actual values.
+4. Read the stack trace down to the first line of project code.
+5. Inspect fixtures and external services.
+6. Run the individual test to reproduce.
+7. Re-run the suite after fixing to detect regressions.
 
-Không nên chỉ nhìn summary “1 test failed”. Chi tiết report thường cho biết dữ liệu đầu vào, exception và vị trí lỗi.
+Do not stop at the summary "1 test failed". Detailed reports usually reveal input data, exceptions, and failure locations.
 
-### 11.2. Chạy riêng test để điều tra
+### 11.2. Running Individual Tests to Investigate
 
-Ví dụ:
+Example:
 
 ~~~bash
 ./gradlew test --tests "com.example.orders.OrderServiceTest"
 ~~~
 
-Có thể chạy một method theo selector được Gradle/JUnit hỗ trợ:
+A single method can be run using selectors supported by Gradle/JUnit:
 
 ~~~bash
 ./gradlew test --tests "com.example.orders.OrderServiceTest.rejectsInvalidOrder"
 ~~~
 
-Khi điều tra, hãy giữ nguyên Java/toolchain và environment gần với CI. Nếu chỉ chạy bằng IDE runner, có thể vẫn chưa tái hiện được khác biệt đang cần tìm.
+When investigating, keep the Java/toolchain and environment close to CI. Running only via an IDE runner may fail to reproduce the difference being sought.
 
-### 11.3. Lưu report ngay cả khi job fail
+### 11.3. Retaining Reports Even When Jobs Fail
 
-CI nên cấu hình upload test reports như artifacts trong bước chạy sau build, với điều kiện luôn thực thi kể cả khi build step fail. Tên cú pháp phụ thuộc nền tảng CI.
+CI should be configured to upload test reports as artifacts in a post-build step, with a condition to always execute even if the build step fails. Exact syntax depends on the CI platform.
 
-Lưu HTML/XML report giúp reviewer xem failure sau khi job kết thúc. Nếu chỉ lưu report khi build pass, thông tin hữu ích nhất lại biến mất đúng lúc cần điều tra.
+Retaining HTML/XML reports lets reviewers inspect failures after the job finishes. If reports are only saved when the build passes, the most useful diagnostic information disappears right when investigation is needed.
 
-## 12. Làm cho test ổn định và có giá trị
+## 12. Making Tests Stable and Valuable
 
-Một quality gate tốt cần phản ánh lỗi sản phẩm, không tạo false failure do test phụ thuộc thời gian, thứ tự hoặc môi trường.
+A good quality gate reflects product defects, not false failures caused by tests depending on time, order, or environment.
 
-### 12.1. Không phụ thuộc thứ tự test
+### 12.1. Do Not Depend on Test Ordering
 
-Mỗi test nên tự chuẩn bị dữ liệu và dọn trạng thái của mình. Không để test A tạo record mà test B cần, vì CI có thể chạy test song song hoặc thứ tự khác IDE.
+Each test should prepare its own data and clean up its state. Do not let test A create a record that test B relies on, because CI may run tests in parallel or in a different order than the IDE.
 
-### 12.2. Kiểm soát thời gian và random
+### 12.2. Controlling Time and Randomness
 
-Dùng Clock có thể inject thay vì gọi trực tiếp thời gian hệ thống trong logic cần kiểm thử. Seed random rõ ràng nếu kết quả test phụ thuộc random. Với test dựa trên thời gian, dùng fixed clock hoặc time window có giới hạn.
+Use an injectable `Clock` instead of calling system time directly in logic under test. Seed randomness explicitly if test outcomes depend on random values. For time-based tests, use a fixed clock or bounded time windows.
 
-### 12.3. Không dùng service production
+### 12.3. Do Not Use Production Services
 
-Integration test phải dùng môi trường test riêng. Dữ liệu cần được cô lập theo job/test run, tránh xóa hoặc sửa dữ liệu thật.
+Integration tests must use dedicated test environments. Data should be isolated per job/test run, avoiding deleting or modifying real data.
 
-### 12.4. Quản lý flaky tests
+### 12.4. Managing Flaky Tests
 
-Flaky test có lúc pass, lúc fail với cùng code và input. Nguyên nhân thường là race, sleep tùy tiện, external service không ổn định, shared state hoặc resource contention.
+Flaky tests sometimes pass and sometimes fail given the same code and inputs. Causes are usually race conditions, arbitrary sleeps, unstable external services, shared state, or resource contention.
 
-Không nên chỉ thêm retry vô hạn hoặc đánh dấu test ignore. Hãy ghi nhận tần suất, xác định điều kiện tái hiện, sửa nguyên nhân và chỉ dùng retry có giới hạn như biện pháp tạm thời được theo dõi.
+Do not merely add infinite retries or mark tests ignored. Record frequency, identify reproduction conditions, fix the root cause, and only use bounded retries as a tracked temporary measure.
 
-### 12.5. Chạy song song có kiểm soát
+### 12.5. Controlled Parallel Execution
 
-Gradle có thể fork nhiều test worker. Nếu test chia sẻ database/schema/file hoặc port cố định, chạy song song có thể tạo xung đột.
+Gradle can fork multiple test workers. If tests share a database/schema/file or fixed port, parallel execution can create conflicts.
 
-Có thể giới hạn worker trong task:
+Workers can be capped in the task:
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -842,11 +842,11 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Giá trị phù hợp phụ thuộc CPU, memory và cách test cô lập state. Giảm parallelism có thể giúp chẩn đoán nhưng không thay thế việc sửa test phụ thuộc shared state.
+Appropriate values depend on CPU, memory, and how tests isolate state. Reducing parallelism can help diagnose issues but is no substitute for fixing tests that rely on shared state.
 
-## 13. Ví dụ build.gradle tổng hợp
+## 13. Combined build.gradle Example
 
-Ví dụ dưới đây tập hợp unit tests, integration tests, JaCoCo và Checkstyle vào quality gate `check`. Đây là cấu hình minh họa cho Groovy DSL; cần điều chỉnh version plugin, test dependencies và source set theo project.
+The example below brings unit tests, integration tests, JaCoCo, and Checkstyle together into the `check` quality gate. This is an illustrative configuration for Groovy DSL; plugin versions, test dependencies, and source sets must be adjusted per project.
 
 ~~~groovy
 plugins {
@@ -946,108 +946,108 @@ tasks.named('check') {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `test` chạy JUnit Platform và không bỏ qua test failures.
-- `integrationTest` có source set và classpath riêng.
-- `jacocoTestReport` tạo HTML/XML report.
-- `jacocoTestCoverageVerification` fail nếu line coverage thấp hơn 80%.
-- Checkstyle task không bỏ qua violations.
-- `check` gọi integration tests và coverage verification cùng các verification tasks mà plugin đã nối vào lifecycle.
+- `test` runs JUnit Platform and does not ignore test failures.
+- `integrationTest` has its own source set and classpath.
+- `jacocoTestReport` generates HTML/XML reports.
+- `jacocoTestCoverageVerification` fails if line coverage is below 80%.
+- The Checkstyle task does not ignore violations.
+- `check` invokes integration tests and coverage verification alongside verification tasks that plugins have already wired into the lifecycle.
 
-Khi áp dụng vào project thực tế, kiểm tra task graph bằng `./gradlew check --dry-run`. Nếu task custom có điều kiện môi trường, hãy xác nhận job CI đã cung cấp điều kiện đó và task không bị skip ngoài ý muốn.
+When applying to an actual project, verify the task graph using `./gradlew check --dry-run`. If custom tasks have environment conditions, confirm the CI job provisions those conditions and tasks are not skipped unintentionally.
 
-## 14. Cổng chất lượng trong CI
+## 14. Quality Gates in CI
 
-CI nên thực thi cùng một lệnh chuẩn mà developer có thể chạy local. Với Gradle Java project, một lựa chọn là:
+CI should execute the same standard command developers can run locally. For a Gradle Java project, one option is:
 
 ~~~bash
 ./gradlew clean check --stacktrace
 ~~~
 
-Nếu cần artifact:
+If artifacts are needed:
 
 ~~~bash
 ./gradlew clean build --stacktrace
 ~~~
 
-CI phải fail khi lệnh trả exit code khác 0. Cần tránh pipeline step tiếp tục và ghi đè trạng thái thất bại bằng một lệnh cuối cùng thành công.
+CI must fail when the command returns a non-zero exit code. Avoid pipeline steps continuing and overwriting a failed status with a final succeeding command.
 
-### 14.1. Phân biệt required checks và advisory checks
+### 14.1. Distinguishing Required Checks and Advisory Checks
 
-Không phải mọi công cụ đều cần chặn merge ngay từ đầu. Có thể phân chia:
+Not every tool needs to block merges right away. You can separate:
 
-- Required gate: compile, unit tests, security rule nghiêm trọng, coverage threshold đã thống nhất.
-- Advisory: metric hoặc report đang được theo dõi để xây dựng baseline.
-- Migration gate: cho phép legacy violations nhưng không cho tăng thêm vi phạm mới.
+- Required gate: compile, unit tests, critical security rules, agreed coverage thresholds.
+- Advisory: metrics or reports being monitored to establish a baseline.
+- Migration gate: allows legacy violations while forbidding adding new violations.
 
-Nếu một check chỉ mang tính advisory, hiển thị rõ trạng thái và không gọi nó là required quality gate. Khi nâng từ advisory thành required, thông báo policy và xử lý baseline trước.
+If a check is merely advisory, display its status clearly and do not call it a required quality gate. When promoting from advisory to required, announce the policy and address the baseline beforehand.
 
-### 14.2. Bảo vệ nhánh bằng required status checks
+### 14.2. Protecting Branches with Required Status Checks
 
-Cấu hình CI pass không tự ngăn merge nếu repository không yêu cầu status check đó. Branch protection/ruleset cần đánh dấu job quality gate là required theo chính sách nhóm.
+A passing CI configuration does not prevent merging if the repository does not require that status check. Branch protection/rulesets must mark the quality gate job as required per team policy.
 
-Đảm bảo job chạy trên đúng commit của pull request, không chỉ chạy trên nhánh mặc định. Nếu có nhiều workflow, chọn check đại diện cho toàn bộ gate bắt buộc.
+Ensure jobs run on the exact pull request commit, not just on the default branch. If there are multiple workflows, choose checks representing all mandatory gates.
 
-### 14.3. Tách report khỏi quyết định pass/fail
+### 14.3. Separating Reports from Pass/Fail Decisions
 
-Report giúp hiểu kết quả; gate quyết định pass/fail. Một report có thể được tạo thành công dù coverage dưới ngưỡng, nhưng task verification vẫn phải fail.
+Reports help understand outcomes; gates decide pass/fail. A report may be generated successfully even if coverage is below threshold, yet the verification task must still fail.
 
-Ngược lại, report không được tạo do test task fail không có nghĩa CI nên bỏ qua test failure. Cần upload report nào đã tồn tại và giữ nguyên exit code của build.
+Conversely, a report not being generated because a test task failed does not mean CI should ignore the test failure. Upload whatever reports exist and preserve the build's exit code.
 
-## 15. Tránh những quality gate gây hiểu nhầm
+## 15. Avoiding Misleading Quality Gates
 
-### 15.1. Không đặt coverage threshold tùy tiện
+### 15.1. Do Not Set Arbitrary Coverage Thresholds
 
-Nếu baseline hiện tại là 45%, đặt ngay 90% có thể làm cả nhóm tập trung viết test để tăng số thay vì kiểm tra hành vi rủi ro. Có thể bắt đầu bằng baseline, sau đó nâng ngưỡng có kế hoạch.
+If the current baseline is 45%, jumping immediately to 90% can push the team to write tests just to boost numbers rather than checking risky behavior. Start from the baseline, then raise thresholds on a planned schedule.
 
-Với code mới, có thể áp dụng ngưỡng cao hơn hoặc yêu cầu test cho module quan trọng. Nếu công cụ hỗ trợ diff coverage, đó có thể là cách tập trung vào phần thay đổi; vẫn cần test toàn suite cho regression.
+For new code, higher thresholds or test requirements for critical modules can be applied. If tools support diff coverage, that can focus on changed code; full suites are still needed for regression.
 
-### 15.2. Không loại bỏ test chỉ vì đang fail
+### 15.2. Do Not Remove Tests Just Because They Fail
 
-Một test fail có thể chỉ ra regression thật. Nếu test không còn đúng do requirement thay đổi, cập nhật test cùng với implementation và ghi rõ lý do. Không xóa test hoặc gắn ignore chỉ để pipeline pass.
+A failing test may indicate a genuine regression. If a test is no longer accurate due to changed requirements, update the test alongside the implementation and document why. Do not delete tests or mark them ignored just to make the pipeline pass.
 
-### 15.3. Không dùng `onlyIf` để giấu thiếu service
+### 15.3. Do Not Use onlyIf to Hide Missing Services
 
-Nếu integration test yêu cầu database nhưng CI không cung cấp, task bị skip có thể làm pipeline xanh giả. Hãy chuẩn bị service hoặc để task fail rõ ràng khi điều kiện bắt buộc không có.
+If integration tests require a database yet CI does not provide one, a skipped task can create a falsely green pipeline. Provision the service or let the task fail clearly when mandatory conditions are missing.
 
-Nếu có job lint-only không cần integration tests, hãy dùng task riêng và tên job phản ánh phạm vi; đừng gọi nó là full verification.
+If there is a lint-only job not needing integration tests, use a separate task and a job name reflecting its scope; do not call it full verification.
 
-### 15.4. Không để warning không có giới hạn
+### 15.4. Do Not Leave Warnings Unbounded
 
-Nếu static analysis tạo hàng nghìn warning, developer khó phân biệt lỗi mới. Có thể baseline các warning cũ, nhưng cần chính sách không tăng thêm hoặc một kế hoạch giảm nợ kỹ thuật. Quality gate cần có ngưỡng và owner.
+If static analysis generates thousands of warnings, developers struggle to spot new issues. Legacy warnings can be baselined, but a policy against increasing them or a tech-debt reduction plan is needed. Quality gates need thresholds and owners.
 
-### 15.5. Không để pipeline thành công khi task không được gọi
+### 15.5. Do Not Let Pipelines Succeed When Tasks Are Not Invoked
 
-Một task được định nghĩa nhưng không có trong graph không kiểm tra gì. Dùng `check --dry-run`, đọc CI command và xem log để xác nhận các gate bắt buộc đã thực thi.
+A task defined yet absent from the graph checks nothing. Use `check --dry-run`, read CI commands, and inspect logs to confirm mandatory gates executed.
 
-## 16. Checklist thiết kế quality gate
+## 16. Quality Gate Design Checklist
 
-Trước khi đưa gate vào CI, hãy xác định:
+Before putting a gate into CI, determine:
 
-- [ ] Mỗi test suite đang kiểm tra phạm vi nào?
-- [ ] Unit tests có chạy qua Gradle task `test` không?
-- [ ] Integration tests có task/source set riêng khi cần không?
-- [ ] Integration test service có được provision trong CI không?
-- [ ] Test failures có làm task thất bại không?
-- [ ] Có test filter nào cần `failOnNoMatchingTests` không?
-- [ ] Có policy phát hiện test suite rỗng không?
-- [ ] Timeout và parallelism có phù hợp không?
-- [ ] Coverage report có được tạo và lưu lại không?
-- [ ] Coverage verification có ngưỡng cụ thể không?
-- [ ] Coverage verification đã được nối vào `check` chưa?
-- [ ] Static analysis có ruleset/version được quản lý không?
-- [ ] `ignoreFailures` có đang bật ở task bắt buộc không?
-- [ ] Task custom đã được nối vào lifecycle chưa?
-- [ ] Task bắt buộc có bị skip bởi `onlyIf` hoặc `enabled` không?
-- [ ] CI có giữ exit code thất bại của Gradle không?
-- [ ] Test report được upload ngay cả khi job fail không?
-- [ ] Branch protection yêu cầu đúng CI status check không?
-- [ ] Developer có một lệnh local tương đương CI không?
-- [ ] Gate có ổn định, tái lập và có thông báo đủ rõ để xử lý không?
+- [ ] What scope is each test suite verifying?
+- [ ] Do unit tests run via the Gradle `test` task?
+- [ ] Do integration tests have a separate task/source set when needed?
+- [ ] Are integration test services provisioned in CI?
+- [ ] Do test failures fail the task?
+- [ ] Do any test filters need `failOnNoMatchingTests`?
+- [ ] Is there a policy detecting empty test suites?
+- [ ] Are timeouts and parallelism appropriate?
+- [ ] Are coverage reports generated and retained?
+- [ ] Does coverage verification have explicit thresholds?
+- [ ] Is coverage verification wired into `check`?
+- [ ] Are static analysis rulesets/versions managed?
+- [ ] Is `ignoreFailures` enabled on any mandatory task?
+- [ ] Are custom tasks wired into the lifecycle?
+- [ ] Are mandatory tasks skipped by `onlyIf` or `enabled`?
+- [ ] Does CI preserve Gradle's failure exit code?
+- [ ] Are test reports uploaded even when jobs fail?
+- [ ] Does branch protection require the right CI status checks?
+- [ ] Do developers have a local command equivalent to CI?
+- [ ] Are gates stable, reproducible, and equipped with clear actionable messages?
 
-## Kết luận
+## Conclusion
 
-Thêm kiểm thử và cổng chất lượng trong Gradle cần nhiều hơn việc tạo một task test. Hãy thiết kế test strategy theo phạm vi, cấu hình framework và assertion rõ ràng, tách integration tests khi cần, rồi tập hợp mọi verification task bắt buộc qua lifecycle `check`.
+Adding testing and quality gates in Gradle requires more than creating a `test` task. Design a test strategy by scope, configure frameworks and clear assertions, separate integration tests when needed, and aggregate all mandatory verification tasks via the `check` lifecycle.
 
-Đặt điều kiện thất bại cụ thể: test failure phải làm task fail, coverage dưới ngưỡng phải làm verification fail, static analysis phải tuân theo policy, và CI phải giữ nguyên exit code của Gradle. Kiểm tra task graph để chắc chắn gate thực sự chạy, lưu test reports kể cả khi pipeline thất bại, và yêu cầu status check tương ứng trước khi merge. Khi tiêu chí pass/fail được mã hóa rõ ràng và có thể tái hiện local, quality gate trở thành một phần đáng tin cậy của quy trình phát triển.
+Set explicit failure conditions: test failures must fail the task, coverage below threshold must fail verification, static analysis must follow policy, and CI must preserve Gradle's exit code. Inspect the task graph to be certain gates actually run, retain test reports even when pipelines fail, and require corresponding status checks before merging. When pass/fail criteria are explicitly codified and locally reproducible, quality gates become a trustworthy part of the development workflow.

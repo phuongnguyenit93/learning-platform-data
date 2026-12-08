@@ -1,10 +1,10 @@
-# API thông thạo (fluent API)
+# Fluent API
 
-## 1. Khái niệm và vai trò trong DSL nội bộ
+## 1. Concept and Role in Internal DSLs
 
-**API thông thạo (*fluent API*)** là phong cách thiết kế giao diện lập trình cho phép người dùng nối tiếp nhiều lời gọi phương thức thành một biểu thức có trình tự rõ ràng. Mỗi phương thức thường trả về chính đối tượng hiện tại hoặc một đối tượng tiếp theo có liên quan, để lời gọi sau tiếp tục trên kết quả đó.
+A **fluent API** is an interface design style that allows users to chain multiple method calls into an expression with a clear sequence. Each method typically returns the current object itself or a related next object so that the subsequent call continues on that result.
 
-Ví dụ:
+Example:
 
 ```java
 String result = Stream.of("An", "Binh", "Chi")
@@ -15,29 +15,29 @@ String result = Stream.of("An", "Binh", "Chi")
     .orElse("UNKNOWN");
 ```
 
-Đoạn mã thể hiện một chuỗi thao tác: tạo stream, lọc, chuyển đổi, sắp xếp rồi lấy kết quả. Các phương thức được đặt tên theo hành động nên người đọc có thể theo dõi ý định của chương trình từ trái sang phải.
+The snippet illustrates a sequence of operations: creating a stream, filtering, transforming, sorting, and then retrieving a result. The methods are named after actions so readers can follow the program's intent from left to right.
 
-Trong kiến trúc **DSL nội bộ (*internal DSL*)**, fluent API là một kỹ thuật quan trọng để làm cho mã nguồn trông giống một ngôn ngữ nhỏ dành cho miền nghiệp vụ. Thay vì viết một cấu hình dài bằng nhiều lời gọi hàm rời rạc, người dùng có thể ghép các thao tác theo trật tự tự nhiên của bài toán.
+In **internal DSL** architecture, a fluent API is an important technique for making source code look like a small language tailored to a business domain. Instead of writing a long configuration with many disjointed function calls, users can compose operations in the natural order of the problem.
 
-Ví dụ một API giả định để mô tả báo cáo:
+Example of a hypothetical API for describing a report:
 
 ```java
 Report report = ReportBuilder.create()
-    .title("Doanh thu quý")
-    .section("Tổng quan", "Doanh thu tăng 12%")
+    .title("Quarterly revenue")
+    .section("Overview", "Revenue grew 12%")
     .includeChart("monthly-revenue")
     .build();
 ```
 
-Các lời gọi trên vẫn là mã Java hợp lệ. Java xử lý cú pháp lời gọi phương thức; thư viện định nghĩa ý nghĩa của `title`, `section`, `includeChart` và `build`. Đây là đặc trưng của DSL nội bộ: ngôn ngữ chủ cung cấp cú pháp, còn API cung cấp từ vựng và ngữ nghĩa chuyên biệt.
+The calls above remain valid Java code. Java handles method call syntax; the library defines the meaning of `title`, `section`, `includeChart`, and `build`. This is the defining characteristic of an internal DSL: the host language provides the syntax, while the API provides specialized vocabulary and semantics.
 
-## 2. Thành phần cốt lõi của fluent API
+## 2. Core Components of a Fluent API
 
-### 2.1. Method chaining
+### 2.1. Method Chaining
 
-*Method chaining* (nối chuỗi phương thức) là cơ chế thường dùng để triển khai fluent API. Một phương thức trả về một đối tượng cho phép gọi phương thức tiếp theo ngay trên kết quả đó.
+*Method chaining* is the mechanism commonly used to implement a fluent API. A method returns an object that allows calling the next method directly on that result.
 
-Ví dụ với `StringBuilder` trong Java:
+Example using `StringBuilder` in Java:
 
 ```java
 String message = new StringBuilder()
@@ -48,9 +48,9 @@ String message = new StringBuilder()
     .toString();
 ```
 
-`append` trả về cùng một `StringBuilder`, vì vậy các lời gọi có thể nối tiếp nhau. `toString` là thao tác kết thúc chuỗi và trả về `String`, không còn trả về builder.
+`append` returns the same `StringBuilder`, so calls can be chained together. `toString` is the chain-terminating operation and returns a `String`, no longer returning the builder.
 
-Cơ chế chaining đơn giản có dạng:
+A simple chaining mechanism takes the form:
 
 ```java
 public class MessageBuilder {
@@ -67,7 +67,7 @@ public class MessageBuilder {
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 String message = new MessageBuilder()
@@ -77,16 +77,16 @@ String message = new MessageBuilder()
     .build();
 ```
 
-`return this` giữ cho chuỗi thao tác tiếp tục trên cùng một đối tượng. Đây là cách làm phổ biến khi builder có trạng thái thay đổi được.
+`return this` keeps the operation chain continuing on the same object. This is a common approach when a builder has mutable state.
 
-### 2.2. Tên phương thức diễn đạt ngôn ngữ miền
+### 2.2. Method Names Expressing Domain Language
 
-Fluent API có giá trị khi tên phương thức mô tả khái niệm hoặc hành động của miền nghiệp vụ. Một chuỗi lời gọi không tự động trở thành API thông thạo chỉ vì nó có nhiều dấu chấm.
+A fluent API is valuable when method names describe domain concepts or actions. A chain of calls does not automatically become a fluent API just because it has many dots.
 
-So sánh hai cách biểu đạt giả định:
+Compare two hypothetical expressions:
 
 ```java
-// API thiên về chi tiết kỹ thuật
+// API skewed toward technical details
 rule.setField("customer.tier");
 rule.setOperator("EQUALS");
 rule.setValue("GOLD");
@@ -95,45 +95,45 @@ rule.setAmount(10);
 ```
 
 ```java
-// API diễn đạt khái niệm của miền
+// API expressing domain concepts
 rule.whenCustomerTierIs("GOLD")
     .applyDiscountPercent(10);
 ```
 
-Cách thứ hai làm rõ ý định nghiệp vụ hơn. Người thiết kế cần chọn từ vựng mà người dùng DSL hiểu, thống nhất cách đặt tên và tránh trộn lẫn thuật ngữ kỹ thuật với thuật ngữ miền khi không cần thiết.
+The second approach makes business intent clearer. Designers need to choose vocabulary that DSL users understand, keep naming consistent, and avoid mixing technical terminology with domain terminology unnecessarily.
 
-### 2.3. Đối tượng trả về
+### 2.3. Returned Objects
 
-Phương thức trong một fluent API có thể trả về:
+A method in a fluent API can return:
 
-- **`this`:** tiếp tục thao tác trên cùng một đối tượng có trạng thái thay đổi được.
-- **Một builder mới:** tạo trạng thái mới và giữ đối tượng cũ không đổi, thường dùng cho thiết kế bất biến.
-- **Một kiểu chuyên biệt khác:** chuyển sang giai đoạn tiếp theo của quy trình hoặc mở ra một nhóm thao tác khác.
-- **Kết quả cuối cùng:** kết thúc chuỗi, chẳng hạn `build()`, `execute()`, `send()` hoặc `toList()`.
+- **`this`:** continues operations on the same mutable object.
+- **A new builder:** creates a new state while leaving the old object unchanged, commonly used in immutable designs.
+- **Another specialized type:** transitions to the next stage of a workflow or opens a different group of operations.
+- **A final result:** terminates the chain, such as `build()`, `execute()`, `send()`, or `toList()`.
 
-Việc chọn kiểu trả về quyết định người dùng có thể gọi thao tác nào tiếp theo. Vì vậy, chữ ký phương thức là một phần của thiết kế ngôn ngữ, không chỉ là chi tiết triển khai.
+Choosing the return type determines which operations the user can call next. Therefore, method signatures are part of language design, not merely an implementation detail.
 
-## 3. Fluent API và các khái niệm liên quan
+## 3. Fluent APIs and Related Concepts
 
-Các thuật ngữ dưới đây thường xuất hiện cùng nhau nhưng không đồng nghĩa.
+The terms below often appear together, yet they are not synonymous.
 
-| Khái niệm | Ý nghĩa | Quan hệ với fluent API |
+| Concept | Meaning | Relationship to Fluent API |
 |---|---|---|
-| Method chaining | Nối nhiều lời gọi phương thức thông qua giá trị trả về | Cơ chế kỹ thuật thường dùng |
-| Fluent interface / fluent API | Thiết kế API để chuỗi lời gọi dễ đọc và diễn đạt ý định | Phong cách thiết kế |
-| Builder pattern | Tạo đối tượng phức tạp qua các bước cấu hình rồi hoàn tất | Thường dùng fluent API để cấu hình builder |
-| Internal DSL | Ngôn ngữ chuyên biệt được nhúng trong cú pháp của ngôn ngữ chủ | Có thể dùng fluent API làm cú pháp biểu đạt |
-| Lambda / closure DSL | Dùng khối hàm để gom các thao tác hoặc biểu thức miền | Có thể kết hợp với fluent API |
+| Method chaining | Connecting multiple method calls via return values | Commonly used technical mechanism |
+| Fluent interface / fluent API | API design making call chains easy to read and expressive of intent | Design style |
+| Builder pattern | Constructing a complex object through configuration steps and then finalizing | Often uses a fluent API to configure the builder |
+| Internal DSL | Specialized language embedded within the syntax of a host language | Can use a fluent API as its expressive syntax |
+| Lambda / closure DSL | Using function blocks to group operations or domain expressions | Can be combined with a fluent API |
 
-Ví dụ, `StringBuilder.append(...).append(...)` có method chaining và API thông thạo, nhưng không nhất thiết là một DSL miền hoàn chỉnh. Một builder tạo truy vấn hoặc workflow với từ vựng chuyên biệt có thể trở thành một phần của internal DSL.
+For example, `StringBuilder.append(...).append(...)` uses method chaining and a fluent API, but is not necessarily a complete domain DSL. A builder that constructs queries or workflows with specialized vocabulary can become part of an internal DSL.
 
-Builder pattern tập trung vào quá trình tạo một đối tượng. Fluent API rộng hơn: nó có thể dùng để xây dựng cấu hình, truy vấn, pipeline, giao dịch, kịch bản kiểm thử hoặc chuỗi hành động. Một builder có thể không fluent; một fluent API cũng không nhất thiết là builder.
+The Builder pattern focuses on creating an object. A fluent API is broader: it can be used to build configurations, queries, pipelines, transactions, test scenarios, or action sequences. A builder does not have to be fluent; likewise, a fluent API does not have to be a builder.
 
-## 4. Các kiểu thiết kế fluent API
+## 4. Fluent API Design Styles
 
-### 4.1. API thay đổi trạng thái và trả về `this`
+### 4.1. Mutable API Returning `this`
 
-Đây là cách đơn giản nhất. Mỗi phương thức thay đổi trạng thái nội bộ rồi trả về cùng đối tượng.
+This is the simplest approach. Each method mutates internal state and returns the same object.
 
 ```java
 public final class ReportBuilder {
@@ -166,7 +166,7 @@ public final class ReportBuilder {
 }
 ```
 
-Một kiểu `Report` bất biến có thể được định nghĩa bằng record:
+An immutable `Report` type can be defined using a record:
 
 ```java
 public record Report(
@@ -176,22 +176,22 @@ public record Report(
 ) {}
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 Report report = new ReportBuilder()
-    .title("Doanh thu quý")
-    .section("Tổng quan", "Doanh thu tăng 12%")
-    .section("Chi phí", "Chi phí vận hành ổn định")
+    .title("Quarterly revenue")
+    .section("Overview", "Revenue grew 12%")
+    .section("Expenses", "Operating costs remained stable")
     .includeSummary()
     .build();
 ```
 
-Ưu điểm là dễ hiểu và dễ triển khai. Tuy nhiên, builder có trạng thái nên cần chú ý vòng đời đối tượng. Không nên chia sẻ một builder đang được cấu hình giữa nhiều luồng nếu chưa thiết kế đồng bộ. Sau `build()`, nhóm cần quyết định builder có được phép tiếp tục thay đổi và tạo kết quả mới hay không.
+The advantage is simplicity of understanding and implementation. However, because the builder is stateful, object lifecycle requires attention. A builder being configured should not be shared across multiple threads unless synchronization is designed in. After `build()`, the team must decide whether the builder is allowed to be mutated further to produce new results.
 
-### 4.2. API bất biến
+### 4.2. Immutable API
 
-Với API bất biến, mỗi thao tác trả về một đối tượng mới chứa cấu hình đã cập nhật. Đối tượng ban đầu không bị thay đổi.
+With an immutable API, each operation returns a new object containing the updated configuration. The original object is not modified.
 
 ```java
 public record QueryOptions(
@@ -212,22 +212,22 @@ public record QueryOptions(
 }
 ```
 
-Ví dụ trên chỉ minh họa ý tưởng; trong một API hoàn chỉnh, phương thức khởi tạo hoặc factory sẽ cung cấp giá trị `table` ban đầu và các phương thức cập nhật cần giữ nguyên mọi trường cấu hình khác.
+The example above only illustrates the idea; in a complete API, a constructor or factory provides the initial `table` value, and update methods must preserve all other configuration fields.
 
-API bất biến có các lợi ích:
+An immutable API offers several benefits:
 
-- Dễ suy luận vì lời gọi không sửa đối tượng cũ.
-- Ít rủi ro khi chia sẻ giữa nhiều luồng nếu toàn bộ trạng thái thành phần cũng bất biến.
-- Có thể lưu lại nhiều cấu hình trung gian để so sánh hoặc tái sử dụng.
-- Phù hợp với biểu thức hàm và pipeline.
+- Easy to reason about because calls do not mutate old objects.
+- Lower risk when shared across multiple threads if all component state is also immutable.
+- Intermediate configurations can be saved for comparison or reuse.
+- Fits naturally with functional expressions and pipelines.
 
-Đổi lại, việc tạo nhiều đối tượng có thể tăng chi phí cấp phát, dù JVM thường tối ưu được nhiều trường hợp. Cần đo hiệu năng thay vì mặc định rằng bất biến luôn chậm.
+In return, creating many objects can increase allocation overhead, although the JVM often optimizes many cases. Performance should be measured rather than assuming immutability is always slow.
 
-### 4.3. Chuyển trạng thái bằng kiểu trả về
+### 4.3. State Transitions via Return Types
 
-Một fluent API có thể trả về các kiểu khác nhau để thể hiện giai đoạn hiện tại. Cách này giúp ngăn một số thao tác không hợp lệ ngay khi biên dịch.
+A fluent API can return different types to represent the current stage. This approach prevents certain invalid operations at compile time.
 
-Ví dụ, một API tạo yêu cầu chỉ cho phép gửi sau khi đã đặt địa chỉ:
+For example, a request-building API that only allows sending after an address has been set:
 
 ```java
 public interface RequestStart {
@@ -245,15 +245,15 @@ public interface RequestReady {
 }
 ```
 
-Đây là phác thảo về *staged builder*. Trong triển khai thực tế, các interface cần được hỗ trợ bởi implementation và factory khởi tạo. Kiểu trả về giới hạn tập phương thức có thể gọi ở mỗi giai đoạn. Người dùng không thể gọi `send()` trước khi có một đối tượng `RequestReady`.
+This is an outline of a *staged builder*. In a real implementation, the interfaces must be backed by implementations and an entry factory. Return types restrict the set of methods callable at each stage. Users cannot call `send()` before obtaining a `RequestReady` instance.
 
-Thiết kế theo giai đoạn hữu ích khi thứ tự thao tác là yêu cầu cứng của miền, chẳng hạn phải chọn tài khoản trước khi chuyển tiền hoặc phải khai báo nguồn trước khi tạo pipeline. Không nên áp dụng cho mọi API vì quá nhiều kiểu trung gian có thể làm thư viện khó học và khó bảo trì.
+Staged design is useful when operation order is a hard domain requirement, such as selecting an account before transferring money or declaring a source before creating a pipeline. It should not be applied to every API because too many intermediate types can make a library hard to learn and maintain.
 
-### 4.4. Fluent API kết hợp lambda
+### 4.4. Fluent API Combined with Lambdas
 
-Một số ngôn ngữ hỗ trợ lambda, closure hoặc block syntax có thể tạo ra DSL nội bộ tự nhiên hơn. Fluent API mở đầu một cấu trúc, còn lambda gom nhóm các thao tác bên trong.
+Some languages that support lambdas, closures, or block syntax can produce more natural internal DSLs. The fluent API introduces a structure, while the lambda groups the operations inside it.
 
-Ví dụ Kotlin minh họa:
+Illustrative Kotlin example:
 
 ```kotlin
 workflow("nightly") {
@@ -265,15 +265,15 @@ workflow("nightly") {
 }
 ```
 
-Cú pháp block trong Kotlin được triển khai bằng lambda với receiver hoặc tham số hàm tùy API. Nó vẫn tuân theo cú pháp Kotlin, trong khi thư viện định nghĩa ý nghĩa của `workflow`, `schedule`, `task`, `runCommand` và `notify`.
+Block syntax in Kotlin is implemented using lambdas with receivers or function parameters depending on the API. It still follows Kotlin syntax, while the library defines the meaning of `workflow`, `schedule`, `task`, `runCommand`, and `notify`.
 
-Kết hợp fluent API với lambda thường phù hợp với cấu trúc phân cấp như workflow, form, route, test specification và cấu hình build.
+Combining a fluent API with lambdas often suits hierarchical structures such as workflows, forms, routes, test specifications, and build configurations.
 
-## 5. Ví dụ xây dựng một fluent API cho truy vấn
+## 5. Example: Building a Fluent API for Queries
 
-Giả sử cần một API nội bộ để mô tả truy vấn đối tượng `Person`. Mục tiêu là cho phép người dùng đọc được các thao tác theo thứ tự: chọn nguồn, lọc, sắp xếp và giới hạn kết quả.
+Suppose we need an internal API to describe queries over `Person` objects. The goal is to let users read operations in order: selecting a source, filtering, sorting, and limiting results.
 
-### 5.1. Cách sử dụng mong muốn
+### 5.1. Desired Usage
 
 ```java
 Query<Person> query = Query.from(Person.class)
@@ -282,9 +282,9 @@ Query<Person> query = Query.from(Person.class)
     .limit(20);
 ```
 
-Đây là ví dụ API giả định. `Query.from` tạo truy vấn; các phương thức trả về cấu hình truy vấn để nối tiếp; `where` nhận predicate; `orderBy` nhận comparator; `limit` đặt giới hạn.
+This is a hypothetical API example. `Query.from` creates the query; methods return the query configuration for chaining; `where` accepts a predicate; `orderBy` accepts a comparator; `limit` sets the cap.
 
-### 5.2. Thiết kế kiểu dữ liệu miền
+### 5.2. Domain Data Type Design
 
 ```java
 public record Person(
@@ -294,7 +294,7 @@ public record Person(
 ) {}
 ```
 
-### 5.3. Một implementation bất biến giản lược
+### 5.3. A Simplified Immutable Implementation
 
 ```java
 public final class Query<T> {
@@ -356,17 +356,17 @@ public final class Query<T> {
 }
 ```
 
-Implementation này minh họa các quyết định thiết kế quan trọng:
+This implementation illustrates key design decisions:
 
-- Các trường cấu hình là `final`.
-- Danh sách predicate được sao chép khi tạo đối tượng.
-- Mỗi thao tác trả về một `Query` mới.
-- `execute` là thao tác kết thúc, trả về dữ liệu thay vì tiếp tục chuỗi truy vấn.
-- `limit` kiểm tra dữ liệu đầu vào ngay tại ranh giới API.
+- Configuration fields are `final`.
+- The predicate list is copied when constructing the object.
+- Each operation returns a new `Query`.
+- `execute` is the terminal operation, returning data instead of continuing the query chain.
+- `limit` validates input right at the API boundary.
 
-Các import cần thiết trong một tệp Java gồm `ArrayList`, `Collection`, `Comparator`, `List`, `Objects`, `Predicate` và `Stream` từ các package tương ứng của Java. Một triển khai sản phẩm có thể cần thêm kiểm tra kiểu nguồn, hỗ trợ nhiều thứ tự sắp xếp, xử lý null, phân trang, projection và tối ưu thực thi.
+The required imports in a Java file include `ArrayList`, `Collection`, `Comparator`, `List`, `Objects`, `Predicate`, and `Stream` from their respective Java packages. A production implementation may also need source type checks, multiple sort orders, null handling, pagination, projection, and execution optimization.
 
-### 5.4. Sử dụng API
+### 5.4. Using the API
 
 ```java
 List<Person> adults = Query.from(Person.class)
@@ -377,59 +377,59 @@ List<Person> adults = Query.from(Person.class)
     .execute(people);
 ```
 
-Người dùng tập trung vào điều kiện truy vấn và không cần biết danh sách predicate được lưu hoặc stream được tạo như thế nào. Đây là mục tiêu của một fluent API tốt: che giấu chi tiết kỹ thuật, giữ cho biểu thức thể hiện ý định miền.
+Users focus on query conditions without needing to know how the predicate list is stored or how the stream is created. This is the goal of a good fluent API: hiding technical details while keeping expressions focused on domain intent.
 
-## 6. Thiết kế thứ tự và ngữ nghĩa của chuỗi lời gọi
+## 6. Designing Call Chain Order and Semantics
 
-### 6.1. Thứ tự có ý nghĩa hay không?
+### 6.1. Does Order Matter?
 
-Một fluent API có thể cho phép các thao tác theo bất kỳ thứ tự nào hoặc yêu cầu một trình tự nhất định.
+A fluent API may allow operations in any order or require a specific sequence.
 
-Ví dụ, `where(...).limit(10)` và `limit(10).where(...)` có thể mang cùng ý nghĩa nếu cả hai chỉ cấu hình một truy vấn rồi thực thi sau. Nhưng với API thao tác trực tiếp trên dữ liệu, thứ tự có thể làm thay đổi kết quả.
+For example, `where(...).limit(10)` and `limit(10).where(...)` may carry the same meaning if both merely configure a query and execute later. However, for APIs that operate directly on data, order can change the result.
 
-Nhóm thiết kế phải quyết định:
+The design team must decide:
 
-- Phương thức chỉ ghi nhận cấu hình hay thực hiện hành động ngay?
-- Hai thao tác có giao hoán được không?
-- Có cho phép gọi một phương thức nhiều lần không?
-- Gọi lại phương thức sẽ thay thế cấu hình trước hay bổ sung cấu hình?
-- Có thao tác nào kết thúc chuỗi hoặc làm đối tượng không còn sử dụng được không?
+- Does a method only record configuration or execute an action immediately?
+- Are two operations commutative?
+- Is calling the same method multiple times allowed?
+- Does calling a method again replace the previous configuration or append to it?
+- Does any operation terminate the chain or render the object unusable?
 
-Các quy tắc này cần thể hiện nhất quán trong tên phương thức, kiểu trả về và tài liệu.
+These rules should be expressed consistently in method names, return types, and documentation.
 
-### 6.2. Phương thức cấu hình và phương thức kết thúc
+### 6.2. Configuration Methods and Terminal Methods
 
-Một fluent API thường có hai nhóm phương thức:
+A fluent API typically has two groups of methods:
 
-| Nhóm | Ví dụ | Vai trò |
+| Group | Examples | Role |
 |---|---|---|
-| Intermediate/configuration | `where`, `header`, `timeout`, `section` | Cấu hình hoặc xây dựng thêm biểu thức |
-| Terminal | `build`, `execute`, `send`, `toList` | Tạo kết quả hoặc thực thi chuỗi thao tác |
+| Intermediate/configuration | `where`, `header`, `timeout`, `section` | Configures or further builds the expression |
+| Terminal | `build`, `execute`, `send`, `toList` | Produces the result or executes the operation chain |
 
-Tên gọi không phải quy tắc bắt buộc, nhưng phân biệt hai nhóm giúp người dùng biết khi nào chuỗi kết thúc. Phương thức terminal có thể trả về kết quả nghiệp vụ, một đối tượng đã hoàn chỉnh hoặc một kiểu bất đồng bộ như `CompletableFuture<T>`.
+Naming is not a rigid rule, but distinguishing the two groups helps users know when a chain ends. A terminal method may return a business result, a completed object, or an asynchronous type such as `CompletableFuture<T>`.
 
-### 6.3. Tác dụng phụ và thời điểm thực thi
+### 6.3. Side Effects and Execution Timing
 
-Có hai kiểu hành vi phổ biến:
+There are two common behavioral styles:
 
-- **Khai báo trì hoãn (*declarative/lazy*):** lời gọi chỉ xây dựng mô tả công việc. Hành động xảy ra khi gọi terminal method.
-- **Thực thi tức thời (*eager/imperative*):** mỗi lời gọi thực hiện ngay một phần công việc và trả về đối tượng để tiếp tục.
+- **Declarative/lazy:** calls only construct a description of the work. Action happens when the terminal method is called.
+- **Eager/imperative:** each call immediately performs part of the work and returns an object to continue.
 
-Ví dụ Java Stream dùng các intermediate operations như `filter` và `map` để xây dựng pipeline; việc xử lý thường chỉ bắt đầu khi có terminal operation như `toList` hoặc `count`. Trong khi đó, `StringBuilder.append` thay đổi nội dung ngay khi được gọi.
+For instance, Java Streams use intermediate operations like `filter` and `map` to build a pipeline; processing typically starts only when a terminal operation such as `toList` or `count` is invoked. Meanwhile, `StringBuilder.append` modifies its content as soon as it is called.
 
-Tài liệu API cần nói rõ thời điểm thực thi, bởi nó ảnh hưởng đến hiệu năng, lỗi, transaction, logging và việc sử dụng lại đối tượng.
+API documentation must state execution timing clearly, because it affects performance, error handling, transactions, logging, and object reuse.
 
-## 7. Quy tắc thiết kế fluent API dễ hiểu và an toàn
+## 7. Principles for Designing Clear and Safe Fluent APIs
 
-### 7.1. Dùng từ vựng nhất quán
+### 7.1. Use Consistent Vocabulary
 
-Tên phương thức nên phản ánh thuật ngữ miền. Nếu API sử dụng `customer`, `order` và `discount`, hãy tránh đổi sang các tên kỹ thuật như `entity1`, `node` hoặc `payload` ở những phần tương đương mà không có lý do.
+Method names should reflect domain terminology. If an API uses `customer`, `order`, and `discount`, avoid switching to technical names like `entity1`, `node`, or `payload` in equivalent places without good reason.
 
-Một phương thức nên biểu đạt một hành động rõ ràng. Tránh tên quá chung như `set`, `do`, `process` nếu có thể dùng `applyDiscount`, `scheduleAt` hoặc `assignOwner`.
+A method should express a clear action. Avoid overly generic names such as `set`, `do`, or `process` when `applyDiscount`, `scheduleAt`, or `assignOwner` can be used.
 
-### 7.2. Giữ chuỗi lời gọi có thể đọc được
+### 7.2. Keep Call Chains Readable
 
-Không nên ép mọi thứ vào một dòng. Xuống dòng theo từng thao tác giúp người đọc xem xét, review và debug dễ hơn.
+Do not force everything onto a single line. Breaking lines by operation makes it easier for readers to inspect, review, and debug.
 
 ```java
 Report report = ReportBuilder.create()
@@ -440,53 +440,53 @@ Report report = ReportBuilder.create()
     .build();
 ```
 
-Một chuỗi quá dài có thể là dấu hiệu API đang gánh nhiều trách nhiệm. Có thể tách thành biến trung gian, phương thức trợ giúp hoặc các cấu hình con có tên rõ ràng.
+An overly long chain may indicate the API is taking on too many responsibilities. It can be split into intermediate variables, helper methods, or clearly named sub-configurations.
 
-### 7.3. Xác thực đầu vào tại đúng thời điểm
+### 7.3. Validate Input at the Right Time
 
-Nếu giá trị không hợp lệ có thể phát hiện ngay, API nên báo lỗi tại phương thức nhận giá trị đó thay vì đợi đến lúc thực thi.
+If an invalid value can be detected immediately, the API should report the error in the method receiving that value rather than waiting until execution.
 
-Ví dụ, `limit(0)` có thể bị từ chối ngay. Tuy nhiên, một số quy tắc chỉ có thể kiểm tra khi đã có đầy đủ context; khi đó cần chỉ rõ lỗi xảy ra ở `build`, `validate` hay `execute`.
+For example, `limit(0)` can be rejected immediately. However, some rules can only be checked once full context is available; in such cases, specify clearly whether the error occurs in `build`, `validate`, or `execute`.
 
-### 7.4. Chọn mutable hay immutable có chủ đích
+### 7.4. Choose Mutable or Immutable Deliberately
 
-| Tiêu chí | Mutable fluent API | Immutable fluent API |
+| Criterion | Mutable Fluent API | Immutable Fluent API |
 |---|---|---|
-| Cách cập nhật | Sửa trạng thái rồi trả `this` | Tạo đối tượng mới |
-| Bộ nhớ | Có thể ít cấp phát hơn | Có thể tạo nhiều đối tượng trung gian |
-| Chia sẻ giữa luồng | Cần kiểm soát đồng bộ và vòng đời | Dễ chia sẻ hơn nếu toàn bộ trạng thái bất biến |
-| Sử dụng lại cấu hình cũ | Khó nếu đối tượng đã bị thay đổi | Thuận tiện vì bản cũ còn nguyên |
-| Triển khai | Đơn giản cho builder phổ biến | Cần sao chép trạng thái hoặc cấu trúc persistent |
-| Phù hợp | Cấu hình ngắn hạn, chỉ một nơi sở hữu | Giá trị cấu hình dùng chung, biểu thức hàm, truy vấn |
+| How updates work | Mutates state and returns `this` | Creates a new object |
+| Memory | May incur fewer allocations | May create many intermediate objects |
+| Thread sharing | Requires synchronization and lifecycle control | Easier to share if all state is immutable |
+| Reusing old configurations | Difficult once the object is mutated | Convenient because prior versions stay intact |
+| Implementation | Simple for common builders | Requires copying state or persistent structures |
+| Best suited for | Short-lived, single-owner configurations | Shared configuration values, functional expressions, queries |
 
-Không có lựa chọn đúng cho mọi trường hợp. Hãy quyết định dựa trên vòng đời, khả năng chia sẻ và chi phí thực tế.
+There is no single right choice for every case. Decide based on lifecycle, shareability, and actual cost.
 
-### 7.5. Giới hạn trạng thái không hợp lệ
+### 7.5. Restrict Invalid States
 
-Nếu một đối tượng cần có nhiều trường bắt buộc trước khi sử dụng, hãy kiểm tra tại `build()` hoặc biểu diễn giai đoạn bằng kiểu trả về. Không để một đối tượng cấu hình thiếu dữ liệu đi vào runtime rồi gây lỗi khó hiểu.
+If an object requires several mandatory fields before use, check them in `build()` or represent stages via return types. Do not allow an under-configured object to enter runtime and cause cryptic errors.
 
-### 7.6. Xác định hành vi khi gọi lặp
+### 7.6. Define Behavior for Repeated Calls
 
-Ví dụ, hai lần gọi `limit(10).limit(20)` có thể có nghĩa giới hạn cuối cùng là 20, hoặc giới hạn kết hợp là nhỏ hơn trong hai giá trị. Cả hai cách đều có thể hợp lý trong những miền khác nhau; API cần quy định rõ.
+For example, calling `limit(10).limit(20)` twice could mean the final limit is 20, or the combined limit is the smaller of the two values. Either approach can make sense in different domains; the API must specify it explicitly.
 
-Tương tự, `header("Accept", "a").header("Accept", "b")` có thể thay thế, bổ sung hoặc từ chối header trùng. Không nên để hành vi này phụ thuộc ngẫu nhiên vào implementation.
+Similarly, `header("Accept", "a").header("Accept", "b")` might replace, append, or reject duplicate headers. This behavior should not depend arbitrarily on implementation details.
 
-### 7.7. Tránh lạm dụng nạp chồng phương thức
+### 7.7. Avoid Overusing Method Overloading
 
-Overload có thể làm API tiện dụng nhưng quá nhiều biến thể dễ gây mơ hồ, đặc biệt với `null`, lambda và kiểu generic. Chỉ cung cấp các overload có ý nghĩa rõ ràng; dùng kiểu chuyên biệt hoặc tên phương thức khác nhau khi hành vi khác biệt đáng kể.
+Overloading can make an API convenient, but too many variants easily cause ambiguity, especially with `null`, lambdas, and generics. Provide only overloads with clear meaning; use specialized types or distinct method names when behavior differs significantly.
 
-## 8. Fluent API trong các hệ sinh thái lập trình
+## 8. Fluent APIs Across Programming Ecosystems
 
 ### 8.1. Java
 
-Java có nhiều API sử dụng phong cách fluent:
+Java has many APIs that use the fluent style:
 
-- `StringBuilder.append(...)` nối nội dung.
-- Java Stream nối các thao tác xử lý dữ liệu.
-- `HttpRequest.newBuilder(...)` cấu hình HTTP request.
-- Một số thư viện kiểm thử và mocking cung cấp chuỗi lời gọi để mô tả kỳ vọng.
+- `StringBuilder.append(...)` concatenates content.
+- Java Streams chain data-processing operations.
+- `HttpRequest.newBuilder(...)` configures HTTP requests.
+- Several testing and mocking libraries provide call chains to describe expectations.
 
-Ví dụ với HTTP request trong Java:
+Example with HTTP requests in Java:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder()
@@ -497,11 +497,11 @@ HttpRequest request = HttpRequest.newBuilder()
     .build();
 ```
 
-Builder gom các tùy chọn và `build()` tạo ra request hoàn chỉnh.
+The builder collects options and `build()` produces the completed request.
 
 ### 8.2. Kotlin
 
-Kotlin hỗ trợ lambda with receiver và extension functions, giúp xây dựng DSL nội bộ có cú pháp gọn. Một cấu hình có thể được viết bằng block thay vì nối tất cả phương thức trên một dòng.
+Kotlin supports lambdas with receivers and extension functions, enabling internal DSLs with concise syntax. A configuration can be written using blocks instead of chaining every method on one line.
 
 ```kotlin
 val config = server {
@@ -514,11 +514,11 @@ val config = server {
 }
 ```
 
-Đây là cú pháp minh họa theo phong cách Kotlin DSL. Các hàm `server`, `routing`, `get` và `respond` phải được thư viện định nghĩa.
+This is illustrative Kotlin DSL-style syntax. The functions `server`, `routing`, `get`, and `respond` must be defined by the library.
 
-### 8.3. JavaScript và TypeScript
+### 8.3. JavaScript and TypeScript
 
-JavaScript/TypeScript thường sử dụng chaining cho builder, query, test và promise. Ví dụ:
+JavaScript/TypeScript commonly uses chaining for builders, queries, tests, and promises. Example:
 
 ```typescript
 const result = await fetch("/api/users")
@@ -527,40 +527,40 @@ const result = await fetch("/api/users")
   .then(activeUsers => activeUsers.length);
 ```
 
-Chuỗi Promise thể hiện các bước xử lý bất đồng bộ. TypeScript còn có thể dùng generic và type inference để giữ kiểu dữ liệu qua từng bước.
+The Promise chain represents asynchronous processing steps. TypeScript can also use generics and type inference to preserve types across each step.
 
-### 8.4. Ruby và các ngôn ngữ có cú pháp biểu đạt cao
+### 8.4. Ruby and Languages with Expressive Syntax
 
-Một số ngôn ngữ cho phép DSL nội bộ trông gần với ngôn ngữ tự nhiên nhờ block, closure, keyword argument hoặc cú pháp linh hoạt. Tuy nhiên, fluent API vẫn phải tuân theo quy tắc parser và ngữ nghĩa của ngôn ngữ chủ.
+Some languages allow internal DSLs that resemble natural language through blocks, closures, keyword arguments, or flexible syntax. However, a fluent API must still obey the parser rules and semantics of the host language.
 
-## 9. Lợi ích và hạn chế
+## 9. Benefits and Limitations
 
-### 9.1. Lợi ích
+### 9.1. Benefits
 
-- **Dễ đọc ý định:** tên phương thức và thứ tự thao tác có thể mô tả quy trình nghiệp vụ.
-- **Giảm mã trung gian:** người dùng không cần tạo và cấu hình nhiều biến tạm cho từng bước.
-- **Hỗ trợ tự động hoàn thành:** IDE có thể gợi ý thao tác tiếp theo dựa trên kiểu trả về.
-- **Tăng tính nhất quán:** API giới hạn cách biểu đạt, tránh mỗi nơi tự xây dựng cấu hình khác nhau.
-- **Có thể kiểm tra ở thời điểm biên dịch:** generic, overload và kiểu trả về giúp phát hiện một số cách sử dụng không hợp lệ.
-- **Phù hợp với internal DSL:** có thể tạo cú pháp chuyên biệt mà không phải xây parser riêng.
+- **Clear expression of intent:** method names and operation order can describe a business workflow.
+- **Less boilerplate:** users do not need to create and configure many temporary variables for each step.
+- **Autocompletion support:** IDEs can suggest next operations based on return types.
+- **Improved consistency:** the API constrains how expressions are written, preventing each caller from building configurations differently.
+- **Compile-time checks:** generics, overloads, and return types help catch certain invalid usages.
+- **Well suited for internal DSLs:** enables specialized syntax without building a separate parser.
 
-### 9.2. Hạn chế
+### 9.2. Limitations
 
-- **Bị giới hạn bởi cú pháp ngôn ngữ chủ:** fluent API không thể tự tạo từ khóa hay grammar hoàn toàn mới.
-- **Chuỗi dài khó đọc:** nhiều phương thức liên tiếp có thể che khuất logic hoặc khiến lỗi khó xác định.
-- **Kiểu trả về phức tạp:** staged builder, generic lồng nhau hoặc overload quá nhiều làm API khó học.
-- **Tác dụng phụ khó nhận biết:** người dùng có thể không biết lời gọi chỉ cấu hình hay đã thực hiện hành động.
-- **Trạng thái mutable dễ gây lỗi:** dùng chung builder, gọi sai thứ tự hoặc tái sử dụng sau khi build có thể dẫn đến kết quả không mong muốn.
-- **Chi phí thiết kế và bảo trì:** API công khai cần giữ tính nhất quán, tương thích ngược và tài liệu đầy đủ.
-- **Không thay thế kiểm tra miền:** một chuỗi lời gọi đọc tốt vẫn có thể tạo ra cấu hình không hợp lệ nếu thiếu validation.
+- **Constrained by host language syntax:** a fluent API cannot invent entirely new keywords or grammars.
+- **Long chains can be hard to read:** many consecutive methods can obscure logic or make errors hard to pinpoint.
+- **Complex return types:** staged builders, nested generics, or excessive overloads make an API hard to learn.
+- **Hard-to-spot side effects:** users may not know whether a call merely configures or already executes an action.
+- **Mutable state is error-prone:** sharing a builder, calling out of order, or reusing after building can lead to unexpected results.
+- **Design and maintenance cost:** public APIs require consistency, backward compatibility, and thorough documentation.
+- **Does not replace domain validation:** a readable call chain can still produce an invalid configuration if validation is missing.
 
-## 10. Fluent API và khả năng kiểm thử
+## 10. Fluent APIs and Testability
 
-Fluent API nên được kiểm thử ở cả mức hành vi và trải nghiệm sử dụng.
+Fluent APIs should be tested at both the behavioral level and the usability level.
 
-### 10.1. Kiểm thử kết quả nghiệp vụ
+### 10.1. Testing Business Results
 
-Kiểm tra chuỗi lời gọi tạo ra cấu hình hoặc kết quả đúng:
+Verify that the call chain produces the expected configuration or result:
 
 ```java
 @Test
@@ -582,9 +582,9 @@ void queryFiltersAdultsAndLimitsResults() {
 }
 ```
 
-### 10.2. Kiểm thử đầu vào không hợp lệ
+### 10.2. Testing Invalid Input
 
-Kiểm tra các giới hạn và trạng thái:
+Verify boundaries and states:
 
 ```java
 @Test
@@ -596,68 +596,67 @@ void limitMustBePositive() {
 }
 ```
 
-### 10.3. Kiểm thử bất biến
+### 10.3. Testing Immutability
 
-Với API bất biến, cần xác nhận thao tác mới không làm thay đổi cấu hình cũ. Với API mutable, cần xác nhận builder không bị dùng sai sau khi hoàn tất hoặc khi chia sẻ.
+For immutable APIs, confirm that a new operation does not alter the old configuration. For mutable APIs, confirm that the builder cannot be misused after completion or when shared.
 
-### 10.4. Kiểm thử khả năng sử dụng
+### 10.4. Testing Usability
 
-Ví dụ trong tài liệu nên được biên dịch hoặc chạy trong test. Điều này giúp phát hiện API thay đổi nhưng README hoặc tutorial chưa cập nhật. Có thể dùng compile-time tests để xác nhận các chuỗi hợp lệ biên dịch và các trạng thái không hợp lệ bị từ chối khi thiết kế staged builder.
+Examples in documentation should be compiled or executed in tests. This helps catch cases where the API changed but the README or tutorial was not updated. Compile-time tests can be used to verify that valid chains compile and invalid states are rejected when designing a staged builder.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-1. **Trả về sai đối tượng:** phương thức cấu hình trả `void` hoặc trả kiểu không cho phép thao tác tiếp theo, làm chuỗi bị đứt.
-2. **Tên phương thức thiếu ngữ nghĩa:** API có chaining nhưng người dùng vẫn phải đọc implementation mới hiểu ý nghĩa.
-3. **Trộn cấu hình và thực thi:** một phương thức có tên như `withHeader` bất ngờ gửi request ngay lập tức.
-4. **Không quy định thứ tự:** các lời gọi phụ thuộc thứ tự nhưng API không thể hiện hoặc không kiểm tra.
-5. **Cho phép build nhiều lần không rõ hành vi:** builder có thể bị sửa sau khi tạo kết quả, khiến người dùng không biết kết quả có thay đổi hay không.
-6. **Không xác thực đầu vào:** giá trị sai chỉ gây lỗi sâu bên trong runtime.
-7. **Tạo quá nhiều kiểu trung gian:** API trở nên khó đọc và thông báo lỗi kiểu khó hiểu.
-8. **Dùng fluent API cho mọi cấu trúc:** một số thao tác có điều kiện hoặc nhánh phức tạp dễ biểu đạt hơn bằng câu lệnh thông thường.
-9. **Bỏ qua tài liệu và ví dụ:** người dùng không biết chuỗi gọi nào hợp lệ, phương thức nào kết thúc và trạng thái có thể tái sử dụng hay không.
+1. **Returning the wrong object:** configuration methods return `void` or a type that does not allow the next operation, breaking the chain.
+2. **Methods lacking semantic clarity:** the API supports chaining, yet users still have to read the implementation to understand what it means.
+3. **Mixing configuration and execution:** a method named something like `withHeader` unexpectedly sends the request immediately.
+4. **Unspecified ordering rules:** calls depend on order, yet the API neither expresses nor enforces it.
+5. **Allowing repeated builds with unclear behavior:** the builder can be modified after producing a result, leaving users unsure whether the result changes.
+6. **Missing input validation:** bad values only cause errors deep inside runtime.
+7. **Creating too many intermediate types:** the API becomes hard to read and type error messages become cryptic.
+8. **Forcing fluent APIs onto every construct:** some conditional logic or complex branching is easier to express using ordinary statements.
+9. **Neglecting documentation and examples:** users do not know which call sequences are valid, which methods terminate the chain, or whether state can be reused.
 
-## 12. Khi nào nên dùng fluent API?
+## 12. When Should You Use a Fluent API?
 
-Fluent API phù hợp khi các thao tác tạo thành một chuỗi có thứ tự, tên phương thức phản ánh rõ ý định và kiểu trả về có thể hướng người dùng đến bước tiếp theo.
+A fluent API fits well when operations form an ordered sequence, method names clearly reflect intent, and return types can guide users to the next step.
 
-Nên cân nhắc sử dụng khi:
+Consider using it when:
 
-- Xây dựng internal DSL cho truy vấn, cấu hình, workflow, quy tắc nghiệp vụ hoặc test.
-- Có nhiều bước tùy chọn nhưng một trình tự cấu hình dễ hiểu.
-- Muốn tận dụng type checking và IDE của ngôn ngữ chủ.
-- Người dùng chủ yếu là lập trình viên hoặc người có kiến thức về ngôn ngữ chủ.
-- Các thao tác có thể được biểu diễn thành những phương thức ngắn, nhất quán.
+- Building an internal DSL for queries, configurations, workflows, business rules, or tests.
+- There are many optional steps but an intuitive configuration sequence.
+- You want to leverage the host language's type checking and IDE support.
+- Primary users are programmers or people familiar with the host language.
+- Operations can be represented as short, consistent methods.
 
-Cần cân nhắc cách biểu đạt khác khi:
+Consider alternative expressions when:
 
-- Bài toán có nhiều nhánh điều kiện hoặc vòng lặp phức tạp.
-- Chuỗi lời gọi sẽ quá dài và khó theo dõi.
-- Thứ tự thao tác không rõ hoặc có nhiều tác dụng phụ.
-- Người dùng cần một ngôn ngữ có cú pháp độc lập với ngôn ngữ chủ.
-- Cấu hình cần được lưu và chỉnh sửa bởi người không lập trình; khi đó DSL bên ngoài hoặc định dạng khai báo có thể phù hợp hơn.
+- The problem involves complex conditional branching or loops.
+- Call chains would become overly long and hard to follow.
+- Operation order is unclear or involves many side effects.
+- Users need a language with syntax independent of the host language.
+- Configurations must be stored and edited by non-programmers; in that case, an external DSL or declarative format may be more suitable.
 
-Fluent API có thể kết hợp với builder, lambda và kiểu dữ liệu miền. Việc chọn kỹ thuật cần dựa trên cách người dùng suy nghĩ về nghiệp vụ và khả năng kiểm soát trạng thái của API.
+A fluent API can be combined with builders, lambdas, and domain data types. Selecting the technique should be based on how users think about the domain and how well the API controls state.
 
-## 13. Quy trình thiết kế một fluent API
+## 13. Process for Designing a Fluent API
 
-Có thể đi theo quy trình sau:
+You can follow this process:
 
-1. **Xác định người dùng:** ai sẽ gọi API, họ hiểu thuật ngữ nào và cần hoàn thành công việc gì?
-2. **Mô hình hóa miền:** xác định danh từ, hành động, điều kiện, trạng thái và giới hạn nghiệp vụ.
-3. **Viết ví dụ sử dụng trước:** phác thảo chuỗi lời gọi mong muốn trước khi triển khai class và method.
-4. **Xác định giai đoạn:** phân biệt thao tác cấu hình, thao tác chuyển trạng thái và thao tác kết thúc.
-5. **Chọn mô hình trạng thái:** mutable hay immutable; trả `this`, đối tượng mới hay kiểu chuyên biệt.
-6. **Thiết kế kiểm tra:** quyết định lỗi nào phát hiện ngay, lỗi nào cần đến `build`, `validate` hoặc `execute`.
-7. **Xác định quy tắc gọi lặp và thứ tự:** ghi rõ hành vi khi một phương thức được gọi nhiều lần hoặc gọi sai trình tự.
-8. **Tích hợp IDE:** tận dụng type inference, completion, documentation và diagnostics của ngôn ngữ chủ.
-9. **Viết test và ví dụ:** kiểm tra kết quả, lỗi, trạng thái và khả năng biên dịch của cách sử dụng.
-10. **Đánh giá với người dùng:** dùng thử trên tình huống nghiệp vụ thực tế, rồi điều chỉnh tên và cấu trúc API.
+1. **Identify the users:** who will call the API, what terminology do they understand, and what task do they need to accomplish?
+2. **Model the domain:** identify nouns, actions, conditions, states, and business constraints.
+3. **Write usage examples first:** sketch the desired call chains before implementing classes and methods.
+4. **Define stages:** distinguish configuration operations, state-transition operations, and terminal operations.
+5. **Choose a state model:** mutable or immutable; return `this`, a new object, or a specialized type.
+6. **Design validation:** decide which errors are caught immediately and which belong in `build`, `validate`, or `execute`.
+7. **Define repetition and ordering rules:** specify behavior when a method is called multiple times or out of sequence.
+8. **Integrate with IDEs:** leverage type inference, completion, documentation, and diagnostics of the host language.
+9. **Write tests and examples:** verify results, errors, state handling, and compilability of usage patterns.
+10. **Evaluate with users:** test against real business scenarios, then refine API names and structure.
 
-Một API tốt không cần có chuỗi dài. Mục tiêu là giảm khoảng cách giữa ý định nghiệp vụ và mã nguồn, đồng thời giữ cho hành vi có thể dự đoán.
+A good API does not need long chains. The goal is to narrow the gap between business intent and source code while keeping behavior predictable.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Fluent API là phong cách thiết kế API dùng các lời gọi phương thức nối tiếp để diễn đạt một chuỗi thao tác rõ ràng. Method chaining là cơ chế triển khai phổ biến; builder pattern, lambda và kiểu trả về theo giai đoạn có thể mở rộng cách biểu đạt đó.
+A fluent API is an API design style that uses chained method calls to express a clear sequence of operations. Method chaining is the common implementation mechanism; the Builder pattern, lambdas, and staged return types can extend that expressiveness.
 
-Trong DSL nội bộ, fluent API giúp tạo từ vựng gần với miền nghiệp vụ mà vẫn tận dụng parser, type system, IDE và công cụ của ngôn ngữ chủ. Để API thực sự hữu ích, cần chọn tên phương thức rõ nghĩa, quy định thứ tự và thời điểm thực thi, kiểm soát trạng thái, xác thực đầu vào và cung cấp test cùng tài liệu. Khi được thiết kế có chủ đích, fluent API làm cho mã nguồn dễ đọc, dễ khám phá và dễ sử dụng mà không phải xây dựng một ngôn ngữ bên ngoài hoàn chỉnh.
-
+In internal DSLs, fluent APIs help create vocabulary close to the business domain while still leveraging the parser, type system, IDE, and tooling of the host language. To make the API genuinely useful, choose clear method names, specify ordering and execution timing, control state, validate input, and provide tests alongside documentation. When designed deliberately, a fluent API makes code readable, discoverable, and easy to use without having to build a complete external language.

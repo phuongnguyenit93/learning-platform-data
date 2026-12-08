@@ -1,31 +1,31 @@
-# Ngẫu nhiên hóa hình dạng cấu trúc thay vì chỉ ngẫu nhiên hóa dữ liệu vào
+# Randomizing Structure Shape Rather Than Just Randomizing Input
 
-Trong chương **Cấu trúc ngẫu nhiên** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta tìm hiểu cách dùng ngẫu nhiên để điều khiển hình dạng bên trong của cấu trúc dữ liệu. Mục tiêu là tránh trường hợp thứ tự dữ liệu đầu vào khiến một cấu trúc vốn được kỳ vọng nhanh lại trở nên suy biến.
+In the **Randomized Structures** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course, we explore how to use randomness to control the internal shape of a data structure. The goal is to prevent input data ordering from causing a structure that is expected to be fast to degenerate.
 
-Một ví dụ quen thuộc là cây tìm kiếm nhị phân (BST). Nếu lần lượt chèn các khóa đã sắp tăng dần, cây có thể biến thành một danh sách liên kết: tìm kiếm và cập nhật đều có thể tốn O(n). Xáo trộn thứ tự đầu vào trước khi xây cây giúp cây có hình dạng ngẫu nhiên trong một lần xây dựng, nhưng không giải quyết trọn vẹn các cập nhật phát sinh sau đó.
+A familiar example is the binary search tree (BST). If keys are inserted sequentially in ascending order, the tree can degrade into a linked list: both search and updates can take O(n). Shuffling the input order before building the tree gives the tree a random shape in a one-time build, but it does not completely solve subsequent updates.
 
-**Treap** ngẫu nhiên hóa trực tiếp cấu trúc: mỗi khóa có một priority ngẫu nhiên độc lập. Cây đồng thời tuân theo:
+A **treap** randomizes the structure directly: each key has an independent random priority. The tree simultaneously obeys:
 
-- Thứ tự BST theo khóa: khóa ở cây con trái nhỏ hơn nút, khóa ở cây con phải lớn hơn nút.
-- Thứ tự heap theo priority: priority của cha được ưu tiên hơn priority của con.
+- BST order by key: keys in the left subtree are smaller than the node, and keys in the right subtree are larger than the node.
+- Heap order by priority: a parent's priority has higher precedence than its children's priorities.
 
-Với các priority phân biệt, tập cặp (khóa, priority) xác định duy nhất một treap, bất kể ta dựng cây bằng thứ tự chèn nào. Nếu priority là các giá trị ngẫu nhiên độc lập, hình dạng cây có tính chất của một BST ngẫu nhiên: chiều cao và các thao tác có chi phí kỳ vọng O(log n). Tuy nhiên, worst-case vẫn là O(n); ngẫu nhiên hóa đem lại bảo đảm theo xác suất, không biến cây thành cấu trúc cân bằng tuyệt đối.
+With distinct priorities, a set of `(key, priority)` pairs uniquely determines a treap, regardless of the insertion order used to build the tree. If priorities are independent random values, the tree's shape has the properties of a random BST: its height and operations have expected O(log n) cost. However, the worst-case is still O(n); randomization provides probabilistic guarantees, not a strictly balanced structure.
 
-Bài học phân biệt ngẫu nhiên hóa đầu vào với ngẫu nhiên hóa hình dạng, xây dựng invariant của treap, cài đặt split/merge/insert/delete và truy vấn phần tử theo thứ hạng, rồi xem skip list như một cấu trúc khác cũng ngẫu nhiên hóa hình dạng.
+This lesson distinguishes between randomizing input and randomizing structure, establishes treap invariants, implements split/merge/insert/delete and rank-based element queries, and then looks at skip lists as another structure that also randomizes its shape.
 
-Trong bức tranh cấu trúc dữ liệu rộng hơn, mảng và danh sách liên kết lưu phần tử; stack và queue quy định thứ tự truy cập; bảng băm tra cứu theo khóa; cây và heap tổ chức dữ liệu phân cấp hoặc theo độ ưu tiên; đồ thị biểu diễn quan hệ giữa các đỉnh. Treap và skip list là những cách duy trì thứ tự khóa bằng hình dạng được chọn ngẫu nhiên.
+In the broader landscape of data structures, arrays and linked lists store elements; stacks and queues govern access order; hash tables look up by key; trees and heaps organize data hierarchically or by priority; graphs represent relationships between vertices. Treaps and skip lists are ways to maintain key order using a randomly chosen shape.
 
-## 1. Vấn đề: đầu vào có thể làm cây suy biến
+## 1. The problem: input can cause a tree to degenerate
 
-BST lưu khóa theo thứ tự:
+A BST stores keys in order:
 
-- Mọi khóa trong cây con trái nhỏ hơn khóa tại nút.
-- Mọi khóa trong cây con phải lớn hơn khóa tại nút.
+- Every key in the left subtree is smaller than the key at the node.
+- Every key in the right subtree is larger than the key at the node.
 
-Khi các khóa được chèn theo thứ tự thuận lợi, cây có thể thấp:
+When keys are inserted in a favorable order, the tree can remain shallow:
 
 ~~~text
-Chèn: 4, 2, 6, 1, 3, 5, 7
+Insert: 4, 2, 6, 1, 3, 5, 7
 
           4
         /   \
@@ -34,10 +34,10 @@ Chèn: 4, 2, 6, 1, 3, 5, 7
      1   3 5   7
 ~~~
 
-Nhưng nếu chèn khóa theo thứ tự tăng dần:
+However, if keys are inserted in ascending order:
 
 ~~~text
-Chèn: 1, 2, 3, 4, 5, 6, 7
+Insert: 1, 2, 3, 4, 5, 6, 7
 
 1
  \
@@ -54,75 +54,75 @@ Chèn: 1, 2, 3, 4, 5, 6, 7
             7
 ~~~
 
-Cây trở thành một đường thẳng. Tìm kiếm khóa lớn nhất phải đi qua gần như mọi nút.
+The tree becomes a straight line. Searching for the largest key must traverse nearly every node.
 
-Với `n` nút:
+With `n` nodes:
 
-| Trạng thái cây | Chiều cao | Tìm kiếm |
+| Tree state | Height | Search |
 |---|---:|---:|
-| Cây cân bằng | O(log n) | O(log n) |
-| Cây suy biến thành đường thẳng | O(n) | O(n) |
+| Balanced tree | O(log n) | O(log n) |
+| Degenerate tree (straight line) | O(n) | O(n) |
 
-Một BST thông thường không tự bảo đảm chiều cao. Hiệu năng của nó phụ thuộc vào hình dạng được tạo ra bởi thứ tự chèn.
+An ordinary BST does not self-guarantee its height. Its performance depends on the shape created by the insertion order.
 
-## 2. Xáo trộn đầu vào và ngẫu nhiên hóa cấu trúc là hai cách khác nhau
+## 2. Shuffling input and randomizing structure are two different approaches
 
-Một cách giảm nguy cơ BST suy biến là xáo trộn danh sách khóa trước khi chèn.
+One way to reduce the risk of BST degeneration is to shuffle the list of keys before insertion.
 
-### 2.1. Randomize input: xáo trộn thứ tự chèn
+### 2.1. Randomize input: shuffling insertion order
 
-Giả sử tập khóa cố định là `{1,2,3,4,5,6,7}`. Ta xáo trộn thành một hoán vị ngẫu nhiên rồi chèn lần lượt vào BST thường.
+Suppose the fixed key set is `{1,2,3,4,5,6,7}`. We shuffle it into a random permutation and then insert them one by one into an ordinary BST.
 
-Nếu hoán vị là ngẫu nhiên đều, mỗi khóa có cơ hội xuất hiện ở các vị trí khác nhau. Cây tạo ra có phân phối giống BST được xây từ thứ tự ngẫu nhiên, nên chiều cao kỳ vọng là O(log n).
+If the permutation is uniformly random, each key has a chance to appear at different positions. The resulting tree has the same distribution as a BST built from a random order, so its expected height is O(log n).
 
-Nhưng cách này có giới hạn:
+However, this approach has limitations:
 
-- Nó chủ yếu giúp giai đoạn xây dựng ban đầu.
-- Các khóa được thêm sau đó không tự động được xáo trộn với những khóa cũ.
-- Nếu thứ tự cập nhật tương lai có tính đối kháng, cây có thể tiếp tục lệch.
-- Muốn xây lại bằng cách xáo trộn, ta phải thu thập và dựng lại toàn bộ cây.
+- It mainly helps during the initial construction phase.
+- Keys added later are not automatically shuffled with existing keys.
+- If future update order is adversarial, the tree can still become skewed.
+- To rebuild by shuffling, we must collect all keys and reconstruct the entire tree.
 
-Xáo trộn đầu vào là kỹ thuật ngẫu nhiên hóa **thứ tự dữ liệu đi vào thuật toán**.
+Input shuffling is a technique for randomizing **the order in which data enters the algorithm**.
 
-### 2.2. Randomize structure: gắn ngẫu nhiên vào mỗi nút
+### 2.2. Randomize structure: attaching randomness to each node
 
-Một cấu trúc ngẫu nhiên có thể tự đưa ra quyết định ngẫu nhiên khi tạo hoặc cập nhật nút:
+A randomized structure can make random decisions on its own when creating or updating nodes:
 
-- Treap gán priority ngẫu nhiên cho mỗi khóa và dùng nó để quyết định nút nào nằm cao hơn.
-- Skip list chọn chiều cao ngẫu nhiên cho mỗi nút, từ đó quyết định nút xuất hiện ở những tầng nào.
-- Một số heap hợp nhất ngẫu nhiên chọn nhánh hoặc thứ tự hợp nhất bằng phép tung đồng xu.
+- A treap assigns a random priority to each key and uses it to decide which node sits higher.
+- A skip list chooses a random height for each node, thereby deciding which levels the node appears in.
+- Some randomized mergeable heaps choose branches or merge order by coin flips.
 
-Ngẫu nhiên trở thành một phần của trạng thái cấu trúc. Khi chèn hoặc xóa, các invariant được duy trì bằng những quyết định đó.
+Randomness becomes part of the structure's state. When inserting or deleting, the invariants are maintained using those decisions.
 
-### 2.3. So sánh trực tiếp
+### 2.3. Direct comparison
 
-| Tiêu chí | BST sau khi xáo trộn đầu vào | Treap ngẫu nhiên hóa hình dạng |
+| Criterion | BST after shuffling input | Shape-randomized Treap |
 |---|---|---|
-| Quyết định ngẫu nhiên | Hoán vị khóa trước khi dựng | Priority gắn với từng nút |
-| Hình dạng sau khi xây | Ngẫu nhiên nếu thứ tự chèn ngẫu nhiên | Được quyết định bởi tập cặp khóa-priority |
-| Thêm khóa về sau | Chèn vào BST theo quy tắc thường | Gán priority mới và khôi phục invariant |
-| Phụ thuộc thứ tự chèn | Có | Phân phối hình dạng không phụ thuộc thứ tự chèn nếu priority được lấy độc lập; với cùng cặp khóa-priority, hình dạng cuối cùng là duy nhất |
-| Chi phí | Dựng O(n log n) kỳ vọng sau khi xáo trộn | Thao tác O(log n) kỳ vọng |
+| Random decision | Permuting keys before building | Priority attached to each node |
+| Shape after build | Random if insertion order is random | Determined by the set of key-priority pairs |
+| Adding keys later | Insert into BST using regular rules | Assign new priority and restore invariants |
+| Insertion order dependence | Yes | Shape distribution is independent of insertion order if priorities are sampled independently; for the same key-priority pairs, the final shape is unique |
+| Cost | Expected O(n log n) build after shuffling | Expected O(log n) per operation |
 | Worst-case | O(n) | O(n) |
 
-Cả hai cách đều có thể tạo cây cao trong một trường hợp cụ thể. Khác biệt là treap giữ cơ chế ngẫu nhiên trong suốt vòng đời cập nhật của cấu trúc.
+Both approaches can produce a tall tree in a specific run. The difference is that a treap retains the randomization mechanism throughout the structure's update lifecycle.
 
-## 3. Treap: kết hợp BST và heap
+## 3. Treap: combining BST and heap
 
-Tên **treap** ghép từ *tree* và *heap*. Mỗi nút lưu ít nhất:
+The name **treap** is a portmanteau of *tree* and *heap*. Each node stores at least:
 
-- `key`: khóa dùng để sắp thứ tự BST.
-- `priority`: giá trị ngẫu nhiên dùng để sắp thứ tự heap.
-- `left`, `right`: hai con.
-- `size`: số nút trong cây con gốc tại nút hiện tại, nếu cần truy vấn thứ hạng.
+- `key`: the key used for BST ordering.
+- `priority`: the random value used for heap ordering.
+- `left`, `right`: the two children.
+- `size`: the number of nodes in the subtree rooted at the current node, if rank queries are needed.
 
-Ta dùng **min-heap priority**: priority nhỏ hơn được đặt cao hơn.
+We use **min-heap priority**: a smaller priority is placed higher.
 
-### 3.1. Hai invariant
+### 3.1. Two invariants
 
-**Invariant BST**
+**BST invariant**
 
-Với mỗi nút `x`:
+For each node `x`:
 
 \[
 key(y)<key(x)\quad \forall y\in left(x)
@@ -132,19 +132,19 @@ key(y)<key(x)\quad \forall y\in left(x)
 key(z)>key(x)\quad \forall z\in right(x)
 \]
 
-**Invariant heap**
+**Heap invariant**
 
-Với mỗi nút cha `x` và con `c`:
+For each parent node `x` and child `c`:
 
 \[
 priority(x)\le priority(c)
 \]
 
-Để so sánh luôn xác định ngay cả khi hai số priority ngẫu nhiên trùng nhau, implementation dùng cặp `(priority, key)` làm thứ tự ưu tiên tổng. Khóa là duy nhất nên cặp này không trùng.
+To ensure comparisons are always deterministic even when two random priorities collide, the implementation uses the pair `(priority, key)` as the total priority order. Since keys are unique, these pairs never collide.
 
-### 3.2. Ví dụ một treap hợp lệ
+### 3.2. Example of a valid treap
 
-Giả sử các nút có cặp khóa-priority:
+Suppose the nodes have the following key-priority pairs:
 
 | Key | Priority |
 |---:|---:|
@@ -154,7 +154,7 @@ Giả sử các nút có cặp khóa-priority:
 | 30 | 12 |
 | 40 | 15 |
 
-Một treap thỏa cả hai invariant có dạng:
+A treap satisfying both invariants has the shape:
 
 ~~~text
              (10, p=3)
@@ -166,132 +166,132 @@ Một treap thỏa cả hai invariant có dạng:
                            (40, p=15)
 ~~~
 
-Duyệt inorder cho kết quả khóa tăng dần: 10, 20, 25, 30, 40. Đồng thời priority tăng dần từ cha xuống con. Nút 25 nằm trên 20 vì priority 5 được ưu tiên hơn priority 8, dù 20 nhỏ hơn 25 theo thứ tự khóa.
+An inorder traversal yields keys in ascending order: 10, 20, 25, 30, 40. At the same time, priorities increase from parent to child. Node 25 sits above 20 because priority 5 takes precedence over priority 8, even though 20 is smaller than 25 in key order.
 
-### 3.3. Vì sao priority ngẫu nhiên tạo cây có kỳ vọng cân bằng?
+### 3.3. Why do random priorities produce a tree balanced in expectation?
 
-Giả sử mỗi khóa có một priority độc lập, lấy từ cùng một phân phối liên tục. Khi đó thứ tự tương đối của các priority là một hoán vị ngẫu nhiên đều.
+Suppose each key has an independent priority drawn from the same continuous distribution. Then the relative order of priorities is a uniformly random permutation.
 
-Đây là mô hình phân tích lý thuyết. Code minh họa dùng số nguyên ngẫu nhiên 64 bit; miền hữu hạn có thể tạo va chạm, nên cặp `(priority, key)` được dùng để thiết lập thứ tự tổng ổn định.
+This is the theoretical analysis model. The sample code uses 64-bit random integers; a finite domain can produce collisions, so the pair `(priority, key)` is used to establish a stable total order.
 
-Trong treap:
+In a treap:
 
-- Nút có priority nhỏ nhất trong một đoạn khóa trở thành root của đoạn đó.
-- Những khóa nhỏ hơn root nằm trong cây con trái.
-- Những khóa lớn hơn root nằm trong cây con phải.
-- Quy tắc tiếp tục đệ quy trên hai đoạn con.
+- The node with the smallest priority in a range of keys becomes the root of that range.
+- Keys smaller than the root reside in the left subtree.
+- Keys larger than the root reside in the right subtree.
+- The rule continues recursively on the two subranges.
 
-Đây chính là cách một BST được tạo bởi hoán vị chèn ngẫu nhiên chọn root và chia các đoạn khóa. Vì vậy treap với priority độc lập có phân phối hình dạng như random BST.
+This is precisely how a BST built from a random insertion permutation selects roots and partitions key ranges. Therefore, a treap with independent priorities has the same shape distribution as a random BST.
 
-Kết quả:
+Result:
 
-- Chiều cao kỳ vọng O(log n).
-- Tìm kiếm, chèn và xóa có thời gian kỳ vọng O(log n).
-- Trường hợp xấu nhất vẫn có chiều cao n-1 và thao tác O(n).
+- Expected height O(log n).
+- Search, insert, and delete take O(log n) expected time.
+- The worst case still has height n-1 and O(n) operations.
 
-Đây là kỳ vọng theo phép chọn priority. Nó không phải cận worst-case cho mọi seed.
+This is an expectation over the priority choices. It is not a worst-case bound for every seed.
 
-## 4. Hình dạng được xác định bởi các cặp khóa-priority
+## 4. Shape is determined by key-priority pairs
 
-Một tính chất quan trọng của treap: nếu mọi khóa phân biệt và mọi priority được cố định, treap hợp lệ là duy nhất.
+An important property of a treap: if all keys are distinct and all priorities are fixed, the valid treap is unique.
 
-Có thể hiểu treap là **Cartesian tree** của các cặp:
+A treap can be understood as a **Cartesian tree** of the pairs:
 
-- Thứ tự inorder là thứ tự tăng dần của `key`.
-- Thứ tự heap là thứ tự tăng dần của `priority`.
+- Inorder sequence is the ascending order of `key`.
+- Heap order is the ascending order of `priority`.
 
-Do hai thứ tự này cùng xác định một cây Cartesian duy nhất, mọi cách chèn cùng một tập cặp khóa-priority sẽ tạo cùng hình dạng cuối cùng, nếu thuật toán duy trì đúng hai invariant.
+Because these two orders together determine a unique Cartesian tree, any way of inserting the same set of key-priority pairs produces the same final shape, provided the algorithm properly maintains both invariants.
 
-Lưu ý sự khác nhau giữa hai phát biểu:
+Note the difference between two statements:
 
-1. **Cố định cặp (key, priority):** kết quả cuối cùng không phụ thuộc thứ tự chèn.
-2. **Chỉ cố định seed của bộ sinh số ngẫu nhiên rồi chèn theo các thứ tự khác nhau:** nếu mỗi lần chèn lấy priority kế tiếp từ RNG, khóa nào nhận priority nào có thể thay đổi theo thứ tự chèn. Phân phối hình dạng vẫn là phân phối ngẫu nhiên mong muốn, nhưng cây cụ thể không nhất thiết giống nhau.
+1. **Fixing the `(key, priority)` pairs:** the final result does not depend on insertion order.
+2. **Only fixing the seed of the random number generator and then inserting in different orders:** if each insertion draws the next priority from the RNG, which key receives which priority can change with the insertion order. The shape distribution is still the desired random distribution, but the specific tree is not necessarily identical.
 
-Nếu ứng dụng cần cùng một khóa luôn nhận cùng priority trong nhiều lần dựng, cần một hàm priority giả ngẫu nhiên ổn định theo khóa và seed, hoặc lưu mapping priority riêng. Không nên nhầm khả năng tái lập của RNG tuần tự với tính độc lập thứ tự chèn của treap.
+If an application needs the same key to always receive the same priority across multiple builds, it needs a stable pseudorandom priority function based on key and seed, or must store a separate priority mapping. Do not confuse sequential RNG reproducibility with a treap's insertion-order independence.
 
-## 5. Các thao tác của treap
+## 5. Treap operations
 
-Ta có thể duy trì treap bằng hai phép toán nền tảng:
+We can maintain a treap using two fundamental operations:
 
-- `split(root, key)`: tách cây thành các khóa nhỏ hơn `key` và các khóa lớn hơn hoặc bằng `key`.
-- `merge(left, right)`: hợp nhất hai cây khi mọi khóa trong `left` nhỏ hơn mọi khóa trong `right`.
+- `split(root, key)`: splits the tree into keys smaller than `key` and keys greater than or equal to `key`.
+- `merge(left, right)`: merges two trees when every key in `left` is smaller than every key in `right`.
 
-Cả hai thao tác đều chọn lại root dựa trên invariant BST và heap.
+Both operations re-select roots based on the BST and heap invariants.
 
 ### 5.1. Split
 
-`split(root, key)` trả về `(left, right)`:
+`split(root, key)` returns `(left, right)`:
 
-- `left` chứa mọi khóa `< key`.
-- `right` chứa mọi khóa `>= key`.
+- `left` contains all keys `< key`.
+- `right` contains all keys `>= key`.
 
-Nếu khóa tại root nhỏ hơn `key`, root thuộc cây trái; ta tách tiếp cây con phải. Nếu không, root thuộc cây phải; ta tách tiếp cây con trái.
+If the key at the root is smaller than `key`, the root belongs to the left tree; we recursively split its right subtree. Otherwise, the root belongs to the right tree; we recursively split its left subtree.
 
 ~~~text
 split(T, key=25)
 
-Cây ban đầu T
+Initial tree T
        |
-       +----> left: mọi key < 25
+       +----> left: all keys < 25
        |
-       +----> right: mọi key >= 25
+       +----> right: all keys >= 25
 ~~~
 
-Sau khi thay đổi con, phải cập nhật `size` của nút để invariant kích thước cây con luôn đúng.
+After modifying children, we must update the node's `size` so the subtree size invariant remains accurate.
 
 ### 5.2. Merge
 
-`merge(left, right)` yêu cầu mọi khóa trong `left` nhỏ hơn mọi khóa trong `right`.
+`merge(left, right)` requires that every key in `left` is smaller than every key in `right`.
 
-- Nếu một cây rỗng, trả cây còn lại.
-- Nếu root trái có priority được ưu tiên hơn, root trái là root kết quả; hợp nhất cây con phải của nó với `right`.
-- Nếu root phải được ưu tiên hơn, root phải là root kết quả; hợp nhất `left` với cây con trái của nó.
+- If one tree is empty, return the other tree.
+- If the left root has higher-precedence priority, the left root becomes the resulting root; merge its right subtree with `right`.
+- If the right root has higher-precedence priority, the right root becomes the resulting root; merge `left` with its left subtree.
 
-Vì ta luôn chọn root có priority tốt hơn, invariant heap được bảo toàn. Vì mọi khóa trái nhỏ hơn mọi khóa phải, invariant BST cũng được bảo toàn.
+Because we always choose the root with better priority, the heap invariant is preserved. Because all left keys are smaller than all right keys, the BST invariant is also preserved.
 
 ### 5.3. Insert
 
-Để chèn khóa mới:
+To insert a new key:
 
-1. Tìm khóa trước; nếu đã tồn tại, cập nhật value theo chính sách của API.
-2. Tạo nút mới với priority ngẫu nhiên.
-3. `split(root, key)` thành cây khóa nhỏ hơn và lớn hơn.
+1. Search for the key first; if it already exists, update its value according to the API policy.
+2. Create a new node with a random priority.
+3. `split(root, key)` into trees of smaller and larger keys.
 4. `merge(left, new_node)`.
 5. `merge(result, right)`.
 
-Với khóa duy nhất, nút mới nằm đúng giữa hai phần theo thứ tự BST; merge đặt nó vào vị trí phù hợp theo priority.
+With unique keys, the new node sits right between the two parts in BST order; merge places it at the appropriate position according to priority.
 
 ### 5.4. Delete
 
-Để xóa khóa:
+To delete a key:
 
-1. Tìm nút có khóa cần xóa.
-2. Tại vị trí nút đó, hợp nhất cây con trái và phải bằng `merge`.
-3. Nối cây kết quả vào vị trí cũ của nút.
+1. Find the node with the key to delete.
+2. At that node's position, combine its left and right subtrees using `merge`.
+3. Attach the resulting tree back into the node's old position.
 
-Vì mọi khóa trái nhỏ hơn khóa bị xóa và mọi khóa phải lớn hơn nó, tiền điều kiện của `merge(left,right)` được thỏa.
+Because all left keys are smaller than the deleted key and all right keys are larger than it, the precondition of `merge(left,right)` is satisfied.
 
 ### 5.5. Search
 
-Tìm kiếm giống BST thông thường, chỉ so sánh khóa:
+Searching is identical to a regular BST, comparing only keys:
 
-- Nhỏ hơn: đi trái.
-- Lớn hơn: đi phải.
-- Bằng: tìm thấy.
+- Smaller: go left.
+- Larger: go right.
+- Equal: found.
 
-Priority không tham gia vào truy vấn tìm kiếm. Nó chỉ điều khiển hình dạng cây qua insert/delete.
+Priority does not participate in search queries. It only controls the tree shape via insert/delete.
 
-## 6. Cài đặt Treap bằng Python
+## 6. Implementing Treap in Python
 
-Implementation sau dùng:
+The following implementation uses:
 
-- Khóa số nguyên duy nhất.
-- `random.Random(seed)` để có thể tái lập chuỗi priority khi kiểm thử.
+- Unique integer keys.
+- `random.Random(seed)` so the priority sequence is reproducible during testing.
 - Min-heap priority.
-- Cặp `(priority, key)` để xử lý trường hợp priority trùng.
-- `size` tại mỗi nút để hỗ trợ `kth(k)` theo thứ tự tăng dần, với `k` bắt đầu từ 0.
+- The `(priority, key)` pair to handle duplicate priorities.
+- `size` at each node to support `kth(k)` in ascending order, with 0-based `k`.
 
-Mã dùng kiểu hợp nhất `A | B` và `dataclass(slots=True)`, cần Python 3.10 trở lên.
+The code uses union types `A | B` and `dataclass(slots=True)`, requiring Python 3.10 or higher.
 
 ~~~python
 from __future__ import annotations
@@ -318,7 +318,7 @@ class Treap:
     @staticmethod
     def _check_key(key):
         if not isinstance(key, int) or isinstance(key, bool):
-            raise TypeError("key phải là số nguyên")
+            raise TypeError("key must be an integer")
 
     @staticmethod
     def _size(node):
@@ -335,8 +335,8 @@ class Treap:
 
     @staticmethod
     def _priority_order(node):
-        # Min-heap: priority nhỏ hơn nằm cao hơn.
-        # key duy nhất là tie-breaker nếu priority bị trùng.
+        # Min-heap: smaller priority sits higher.
+        # Unique key serves as tie-breaker if priorities collide.
         return (node.priority, node.key)
 
     @classmethod
@@ -348,7 +348,7 @@ class Treap:
 
     @classmethod
     def _split(cls, root, key):
-        """Trả (left, right): left.key < key <= right.key."""
+        """Return (left, right): left.key < key <= right.key."""
         if root is None:
             return None, None
 
@@ -363,7 +363,7 @@ class Treap:
 
     @classmethod
     def _merge(cls, left, right):
-        """Hợp nhất khi mọi key bên trái nhỏ hơn mọi key bên phải."""
+        """Merge when every key on the left is smaller than every key on the right."""
         if left is None:
             return right
         if right is None:
@@ -403,9 +403,9 @@ class Treap:
         return node.value
 
     def insert(self, key, value):
-        """Thêm key mới; nếu đã có thì cập nhật value.
+        """Insert a new key; if it already exists, update value.
 
-        Trả True nếu thêm nút mới, False nếu cập nhật nút cũ.
+        Returns True if a new node was added, False if an existing node was updated.
         """
         self._check_key(key)
         existing = self._find_node(key)
@@ -442,7 +442,7 @@ class Treap:
             cls._pull(root)
             return root, removed
 
-        # Đã tìm đúng nút: nối hai cây con lại với nhau.
+        # Found the exact node: join its two subtrees together.
         return cls._merge(root.left, root.right), True
 
     def delete(self, key):
@@ -451,11 +451,11 @@ class Treap:
         return removed
 
     def kth(self, k):
-        """Lấy phần tử có thứ hạng k (0-based) theo key tăng dần."""
+        """Retrieve the element with rank k (0-based) in ascending key order."""
         if not isinstance(k, int) or isinstance(k, bool):
-            raise TypeError("k phải là số nguyên")
+            raise TypeError("k must be an integer")
         if k < 0 or k >= self._size(self.root):
-            raise IndexError("Thứ hạng nằm ngoài phạm vi")
+            raise IndexError("Rank out of range")
 
         node = self.root
 
@@ -470,10 +470,10 @@ class Treap:
                 k -= left_size + 1
                 node = node.right
 
-        raise RuntimeError("Invariant size của treap bị phá vỡ")
+        raise RuntimeError("Treap size invariant violated")
 
     def items(self):
-        """Duyệt inorder, trả các cặp theo key tăng dần."""
+        """Inorder traversal, returning pairs in ascending key order."""
         result = []
         stack = []
         node = self.root
@@ -493,7 +493,7 @@ class Treap:
         return self._size(self.root)
 
     def validate(self):
-        """Kiểm tra BST, heap priority, size và node không bị dùng lặp."""
+        """Verify BST, heap priority, size, and that no node is reused."""
         seen = set()
 
         def walk(node, lower, upper, parent_order):
@@ -536,7 +536,7 @@ class Treap:
         return valid and counted == len(self)
 ~~~
 
-## 7. Ví dụ thao tác và kiểm tra invariant
+## 7. Operation example and invariant verification
 
 ~~~python
 tree = Treap(seed=2026)
@@ -555,28 +555,28 @@ for key, value in [
 assert tree.validate()
 assert len(tree) == 7
 
-# Search theo key.
+# Search by key.
 assert tree.contains(30)
 assert tree.get(30) == "thirty"
 assert not tree.contains(99)
 
-# Inorder luôn trả key tăng dần dù hình dạng cây ngẫu nhiên.
+# Inorder always returns keys in ascending order despite random tree shape.
 assert [key for key, _ in tree.items()] == [
     10, 20, 30, 40, 50, 60, 70
 ]
 
-# kth dùng size của cây con.
+# kth uses subtree size.
 assert tree.kth(0) == (10, "ten")
 assert tree.kth(3) == (40, "forty")
 assert tree.kth(6) == (70, "seventy")
 
-# Chèn khóa trùng chỉ cập nhật value, không tạo node thứ hai.
+# Inserting a duplicate key only updates value without creating a second node.
 assert not tree.insert(30, "THIRTY")
 assert tree.get(30) == "THIRTY"
 assert len(tree) == 7
 assert tree.validate()
 
-# Xóa khóa có thật và khóa không tồn tại.
+# Deleting an existing key and a non-existent key.
 assert tree.delete(40)
 assert not tree.delete(99)
 assert tree.validate()
@@ -587,55 +587,55 @@ assert [key for key, _ in tree.items()] == [
 ]
 ~~~
 
-`validate()` kiểm tra ba invariant quan trọng:
+`validate()` checks three key invariants:
 
-- Thứ tự BST nghiêm ngặt.
-- Thứ tự min-heap của cặp `(priority, key)`.
-- `size = 1 + size(left) + size(right)` tại mọi nút.
+- Strict BST order.
+- Min-heap order of `(priority, key)` pairs.
+- `size = 1 + size(left) + size(right)` at every node.
 
-Hàm cũng phát hiện một node object bị nối vào nhiều vị trí. Validator duyệt toàn cây, tốn O(n); chỉ dùng trong kiểm thử hoặc debug.
+The function also detects if a node object is linked in multiple places. The validator traverses the entire tree, taking O(n); use it only during testing or debugging.
 
-## 8. Ngẫu nhiên hóa priority và tính độc lập thứ tự chèn
+## 8. Priority randomization and insertion-order independence
 
-### 8.1. Priority phải độc lập với khóa
+### 8.1. Priority must be independent of key
 
-Nếu gán priority theo chính khóa, ví dụ `priority = key`, thì các priority không còn ngẫu nhiên độc lập. Khóa tăng dần có thể tạo cấu trúc lệch có hệ thống.
+If priority is assigned directly from the key, such as `priority = key`, priorities are no longer independently random. Ascending keys can systematically produce a skewed structure.
 
-Ta cần một nguồn ngẫu nhiên tách biệt với thứ tự khóa. Trong ví dụ Python, `random.Random(seed).getrandbits(64)` tạo priority giả ngẫu nhiên 64 bit.
+We need a source of randomness separate from key order. In the Python example, `random.Random(seed).getrandbits(64)` generates 64-bit pseudorandom priorities.
 
-### 8.2. Priority trùng nhau
+### 8.2. Duplicate priorities
 
-Priority được lấy trong miền hữu hạn nên về lý thuyết có thể trùng. Nếu chỉ so sánh priority, thứ tự heap có thể không xác định khi hai priority bằng nhau.
+Priorities are drawn from a finite domain, so theoretically they can collide. If only priority is compared, the heap order can be indeterminate when two priorities are equal.
 
-Implementation dùng `(priority, key)` làm thứ tự tổng. Vì key duy nhất, hai cặp không trùng. Việc hòa priority được xử lý nhất quán; với miền 64 bit, xác suất va chạm nhỏ nhưng không cần dựa vào giả định xác suất bằng 0 để giữ invariant.
+The implementation uses `(priority, key)` as a total order. Because keys are unique, two pairs never collide. Priority ties are handled consistently; with a 64-bit domain, the collision probability is tiny, yet we do not rely on a zero-probability assumption to preserve the invariant.
 
-### 8.3. Tái lập kết quả bằng seed
+### 8.3. Reproducing results with a seed
 
-Dùng seed cố định giúp tái tạo cùng chuỗi priority khi chạy lại với cùng thứ tự chèn. Điều này hữu ích cho:
+Using a fixed seed reproduces the same priority sequence when rerun with the same insertion order. This is useful for:
 
-- Kiểm thử có thể lặp lại.
-- Tái tạo lỗi.
-- So sánh hai cách triển khai.
-- Minh họa một hình dạng treap cụ thể.
+- Repeatable testing.
+- Bug reproduction.
+- Comparing two implementations.
+- Illustrating a specific treap shape.
 
-Seed cố định không làm priority trở thành ngẫu nhiên mới ở mỗi lần chạy; nó chỉ làm chuỗi giả ngẫu nhiên có thể tái lập.
+A fixed seed does not make priorities newly random on each run; it simply makes the pseudorandom sequence reproducible.
 
-### 8.4. Randomness không phải bảo mật
+### 8.4. Randomness is not security
 
-`random.Random` phù hợp cho cấu trúc dữ liệu trong bài học và nhiều workload thông thường, nhưng không phải bộ sinh số ngẫu nhiên mật mã. Nếu cấu trúc được công khai cho người dùng đối kháng và priority có thể bị suy đoán, họ có thể tìm cách tạo workload bất lợi.
+`random.Random` is suitable for data structures in this lesson and many ordinary workloads, but it is not a cryptographic random number generator. If the structure is exposed to adversarial users and priorities can be inferred, they can craft unfavorable workloads.
 
-Khi cần chống dự đoán, dùng nguồn ngẫu nhiên mật mã như `secrets.randbits()` hoặc hàm giả ngẫu nhiên mật mã có khóa bí mật; `random.Random` với seed bí mật vẫn không phải bộ sinh mật mã. Dù vậy, treap vẫn có worst-case O(n); nếu hệ thống cần bảo đảm worst-case, cây cân bằng xác định như AVL hoặc red-black tree phù hợp hơn.
+When unpredictability is required, use a cryptographic source of randomness such as `secrets.randbits()` or a cryptographic pseudorandom function with a secret key; `random.Random` with a secret seed is still not a cryptographic generator. Even so, a treap still has O(n) worst-case; if a system requires worst-case guarantees, a deterministic balanced tree such as an AVL or red-black tree is more appropriate.
 
-## 9. Skip list: một cách ngẫu nhiên hóa hình dạng khác
+## 9. Skip list: another way to randomize shape
 
-Treap không phải cấu trúc duy nhất đưa ngẫu nhiên vào hình dạng. **Skip list** tổ chức các nút theo nhiều tầng:
+A treap is not the only structure that embeds randomness into its shape. A **skip list** organizes nodes into multiple levels:
 
-- Tầng 0 chứa mọi khóa theo thứ tự tăng dần.
-- Một nút có thể xuất hiện ở tầng cao hơn.
-- Chiều cao của nút được chọn ngẫu nhiên, thường theo phân phối hình học.
-- Khi tìm kiếm, ta đi ngang ở tầng hiện tại cho tới khi bước tiếp theo vượt khóa cần tìm, rồi đi xuống tầng thấp hơn.
+- Level 0 contains all keys in ascending order.
+- A node may also appear at higher levels.
+- A node's height is chosen randomly, typically following a geometric distribution.
+- When searching, we move horizontally on the current level until the next step would exceed the target key, then drop down to a lower level.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Level 2:  HEAD --------------------> 30 --------> NIL
@@ -643,144 +643,144 @@ Level 1:  HEAD ------> 10 ---------> 30 --------> 50 --> NIL
 Level 0:  HEAD --> 5 -> 10 -> 20 -> 30 -> 40 -> 50 --> NIL
 ~~~
 
-Các nút xuất hiện ở tầng cao đóng vai trò đường tắt. Chiều cao ngẫu nhiên giúp số bước tìm kiếm kỳ vọng là O(log n). Với xác suất nâng tầng cố định như 1/2, số tầng kỳ vọng tăng theo O(log n), và bộ nhớ kỳ vọng là O(n).
+Nodes appearing at higher levels act as shortcuts. Random heights make the expected number of search steps O(log n). With a fixed promotion probability such as 1/2, the expected number of levels grows as O(log n), and expected memory is O(n).
 
-| Tiêu chí | Treap | Skip list |
+| Criterion | Treap | Skip list |
 |---|---|---|
-| Cách ngẫu nhiên hóa | Priority ngẫu nhiên quyết định cha-con | Chiều cao ngẫu nhiên quyết định tầng |
-| Thứ tự dữ liệu | BST theo key | Danh sách có thứ tự ở mỗi tầng |
-| Tìm kiếm kỳ vọng | O(log n) | O(log n) |
-| Chèn/xóa kỳ vọng | O(log n) | O(log n) |
+| Randomization method | Random priority determines parent-child | Random height determines levels |
+| Data ordering | BST by key | Ordered list at each level |
+| Expected search | O(log n) | O(log n) |
+| Expected insert/delete | O(log n) | O(log n) |
 | Worst-case | O(n) | O(n) |
-| Metadata chính | Priority và con trái/phải | Chiều cao và các con trỏ tầng |
-| Truy vấn thứ hạng | Thuận tiện khi lưu subtree size | Cần lưu thêm span/độ dài liên kết |
+| Primary metadata | Priority and left/right children | Height and level pointers |
+| Rank queries | Convenient when storing subtree size | Requires storing additional span/link length |
 
-Skip list ngẫu nhiên hóa số tầng của mỗi nút, còn treap ngẫu nhiên hóa thứ tự ưu tiên để quyết định cấu trúc cây.
+A skip list randomizes the number of levels for each node, while a treap randomizes priority order to determine the tree structure.
 
-## 10. Kỳ vọng, worst-case và mô hình đối thủ
+## 10. Expected, worst-case, and adversary models
 
-Khi nói một thao tác có thời gian kỳ vọng O(log n), ta đang lấy kỳ vọng theo các quyết định ngẫu nhiên của cấu trúc.
+When saying an operation takes O(log n) expected time, we are taking the expectation over the structure's random decisions.
 
-Điều đó khác với ba khái niệm:
+This differs from three concepts:
 
-- **Worst-case:** chi phí lớn nhất trên mọi hình dạng có thể xảy ra.
-- **Expected:** trung bình theo phân phối ngẫu nhiên được giả định.
-- **Amortized:** trung bình chi phí trên một chuỗi thao tác, không nhất thiết dùng xác suất.
+- **Worst-case:** the maximum cost over all possible shapes.
+- **Expected:** the average over the assumed random distribution.
+- **Amortized:** the average cost over a sequence of operations, not necessarily involving probability.
 
-Với treap dùng priority ngẫu nhiên độc lập:
+For a treap using independent random priorities:
 
-| Thao tác | Expected | Worst-case |
+| Operation | Expected | Worst-case |
 |---|---:|---:|
 | Search | O(log n) | O(n) |
 | Insert | O(log n) | O(n) |
 | Delete | O(log n) | O(n) |
-| `kth` khi lưu subtree size | O(log n) | O(n) |
-| Bộ nhớ | O(n) | O(n) |
+| `kth` when storing subtree size | O(log n) | O(n) |
+| Memory | O(n) | O(n) |
 
-Một dãy priority có thể tình cờ tăng hoặc giảm theo thứ tự khóa, khiến treap gần như một đường thẳng. Xác suất hình dạng xấu rất thấp với priority ngẫu nhiên đủ tốt, nhưng không bằng 0.
+A sequence of priorities can happen to increase or decrease monotonically with key order, turning the treap into nearly a straight line. The probability of a bad shape is very low with sufficiently good random priorities, but it is not zero.
 
-Nếu một đối thủ có thể quan sát priority và chọn khóa hoặc thao tác thích nghi theo trạng thái cây, giả định độc lập giữa đầu vào và ngẫu nhiên có thể không còn phù hợp. Không nên quảng bá cận kỳ vọng như bảo đảm chống mọi đối thủ.
+If an adversary can observe priorities and choose keys or operations adaptively based on the tree state, the independence assumption between input and randomness may no longer hold. Expected bounds should not be advertised as guarantees against every adversary.
 
-## 11. Chọn cấu trúc nào?
+## 11. Which structure to choose?
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable choice |
 |---|---|
-| Cần bảo đảm worst-case O(log n) | AVL tree hoặc red-black tree |
-| Muốn BST đơn giản với chiều cao kỳ vọng thấp | Treap |
-| Muốn cấu trúc dạng danh sách nhiều tầng | Skip list |
-| Dữ liệu tĩnh, có thể xáo trộn trước khi xây BST | BST từ thứ tự chèn ngẫu nhiên |
-| Cần tìm kiếm theo khóa chính xác với trung bình tốt | Hash table |
-| Cần truy vấn min/max hoặc lấy phần tử ưu tiên | Heap |
-| Cần truy vấn đoạn trên mảng | Fenwick tree, segment tree hoặc phân rã khối tùy workload |
+| Need O(log n) worst-case guarantee | AVL tree or red-black tree |
+| Want a simple BST with low expected height | Treap |
+| Want a multi-level list-like structure | Skip list |
+| Static data, can shuffle before building BST | BST from random insertion order |
+| Need exact-key lookup with good average | Hash table |
+| Need min/max queries or extracting highest-priority element | Heap |
+| Need range queries on an array | Fenwick tree, segment tree, or block decomposition depending on workload |
 
-Treap là lựa chọn hữu ích khi cần thứ tự có thể duyệt, truy vấn predecessor/successor hoặc thống kê thứ hạng, đồng thời muốn cách triển khai ngắn hơn cây cân bằng xác định.
+A treap is a useful choice when you need traversable order, predecessor/successor queries, or order statistics, while wanting an implementation shorter than deterministic balanced trees.
 
-Nếu hệ thống cần giới hạn độ trễ nghiêm ngặt và không chấp nhận một lần thao tác O(n), treap thuần không đủ bảo đảm. Khi đó nên chọn cấu trúc có invariant cân bằng xác định.
+If a system requires strict latency bounds and cannot tolerate a single O(n) operation, a pure treap does not provide enough guarantee. In that case, choose a structure with a deterministic balancing invariant.
 
-## 12. Những lỗi thường gặp
+## 12. Common pitfalls
 
-1. **Chỉ xáo trộn đầu vào một lần rồi cho rằng mọi cập nhật tương lai cũng ngẫu nhiên.** BST thường vẫn có thể lệch sau các lần chèn tiếp theo.
-2. **Gán priority có quan hệ trực tiếp với key.** Priority phải độc lập với thứ tự khóa để tạo phân phối hình dạng mong muốn.
-3. **Chỉ duy trì invariant BST mà quên invariant heap.** Treap cần đồng thời thỏa cả hai.
-4. **Dùng max-heap ở một thao tác và min-heap ở thao tác khác.** Phải nhất quán quy ước priority.
-5. **Merge hai cây không thỏa điều kiện mọi khóa trái nhỏ hơn mọi khóa phải.** Điều này phá invariant BST.
-6. **Không cập nhật subtree size sau split/merge/insert/delete.** Kết quả `kth` sẽ sai.
-7. **Tạo node mới khi khóa đã tồn tại mà không định nghĩa chính sách duplicate.** Cần cập nhật value, lưu count hoặc dùng khóa ghép.
-8. **Cho rằng priority ngẫu nhiên không thể trùng.** Miền priority hữu hạn luôn có khả năng va chạm; cần tie-breaker.
-9. **Nhầm expected O(log n) với worst-case O(log n).** Treap vẫn có worst-case O(n).
-10. **Cho rằng cùng seed luôn cho cùng cây bất kể thứ tự chèn.** RNG tuần tự gán priority theo thứ tự gọi; muốn cùng cặp key-priority phải cố định mapping priority theo key.
-11. **Dùng RNG không phù hợp với mô hình đối thủ.** RNG giả ngẫu nhiên thông thường không phải nguồn mật mã.
-12. **Quên điều kiện của split.** Kết quả trái phải chứa đúng các khóa `< key` và `>= key`.
-13. **Quên điều kiện của merge.** Mọi khóa ở cây trái phải nhỏ hơn mọi khóa ở cây phải.
-14. **Dùng đệ quy mà bỏ qua trường hợp cây suy biến.** Dù kỳ vọng chiều cao log n, độ sâu đệ quy worst-case vẫn O(n).
-15. **Chọn treap khi cần bảo đảm worst-case nghiêm ngặt.** AVL hoặc red-black tree phù hợp hơn cho yêu cầu đó.
+1. **Shuffling the input only once and assuming all future updates remain random.** An ordinary BST can still become skewed after subsequent insertions.
+2. **Assigning priorities directly related to keys.** Priorities must be independent of key order to produce the desired shape distribution.
+3. **Maintaining only the BST invariant and forgetting the heap invariant.** A treap must satisfy both simultaneously.
+4. **Using max-heap in one operation and min-heap in another.** The priority convention must be consistent.
+5. **Merging two trees that do not satisfy the condition that all left keys are smaller than all right keys.** This breaks the BST invariant.
+6. **Failing to update subtree size after split/merge/insert/delete.** Results of `kth` will be incorrect.
+7. **Creating a new node when the key already exists without defining a duplicate policy.** You must update the value, store a count, or use composite keys.
+8. **Assuming random priorities cannot collide.** A finite priority domain always has collision potential; a tie-breaker is needed.
+9. **Confusing expected O(log n) with worst-case O(log n).** A treap still has O(n) worst-case.
+10. **Assuming the same seed always produces the same tree regardless of insertion order.** A sequential RNG assigns priorities in call order; to get the same key-priority pairs, you must fix the priority mapping per key.
+11. **Using an RNG unsuitable for an adversary model.** An ordinary PRNG is not a cryptographic source.
+12. **Forgetting the condition of split.** Left and right results must contain strictly `< key` and `>= key`, respectively.
+13. **Forgetting the condition of merge.** Every key in the left tree must be smaller than every key in the right tree.
+14. **Using recursion while ignoring the degenerate tree case.** Although expected height is log n, worst-case recursion depth is still O(n).
+15. **Choosing a treap when strict worst-case guarantees are needed.** AVL or red-black trees are more suitable for that requirement.
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-**Câu 1.** Vì sao BST thường có thể suy biến?
+**Question 1.** Why can an ordinary BST degenerate?
 
-**Đáp án:** Vì hình dạng phụ thuộc thứ tự chèn; chèn khóa đã sắp thứ tự có thể tạo cây thành một đường thẳng.
+**Answer:** Because its shape depends on insertion order; inserting sorted keys can turn the tree into a straight line.
 
-**Câu 2.** Xáo trộn đầu vào làm ngẫu nhiên hóa điều gì?
+**Question 2.** What does input shuffling randomize?
 
-**Đáp án:** Thứ tự các khóa được chèn trong giai đoạn dựng cây.
+**Answer:** The order in which keys are inserted during the tree construction phase.
 
-**Câu 3.** Treap ngẫu nhiên hóa điều gì?
+**Question 3.** What does a treap randomize?
 
-**Đáp án:** Priority của từng khóa; thứ tự heap theo priority quyết định hình dạng cha-con.
+**Answer:** Each key's priority; heap order by priority determines the parent-child shape.
 
-**Câu 4.** Hai invariant của treap là gì?
+**Question 4.** What are the two invariants of a treap?
 
-**Đáp án:** Thứ tự BST theo key và thứ tự heap theo priority.
+**Answer:** BST order by key and heap order by priority.
 
-**Câu 5.** Vì sao priority độc lập tạo hình dạng có phân phối như BST ngẫu nhiên?
+**Question 5.** Why do independent priorities produce a shape distributed like a random BST?
 
-**Đáp án:** Thứ tự tương đối của priority là hoán vị ngẫu nhiên; nút priority nhỏ nhất trong một đoạn khóa trở thành root của đoạn đó, giống root được chọn từ thứ tự chèn ngẫu nhiên.
+**Answer:** The relative order of priorities is a random permutation; the node with the smallest priority in a key range becomes the root of that range, just like the root chosen from a random insertion order.
 
-**Câu 6.** Với tập cặp key-priority cố định, hình dạng treap có phụ thuộc thứ tự chèn không?
+**Question 6.** For a fixed set of key-priority pairs, does the treap shape depend on insertion order?
 
-**Đáp án:** Không. Hai thứ tự inorder theo key và heap theo priority xác định duy nhất Cartesian tree.
+**Answer:** No. The two orders—inorder by key and heap by priority—uniquely determine the Cartesian tree.
 
-**Câu 7.** Nếu mỗi lần insert lấy priority kế tiếp từ RNG, cùng seed có bảo đảm cùng cây cho hai thứ tự chèn khác nhau không?
+**Question 7.** If each insert draws the next priority from the RNG, does the same seed guarantee the same tree for two different insertion orders?
 
-**Đáp án:** Không. Khóa nào nhận priority nào có thể đổi theo thứ tự gọi RNG; phân phối vẫn là ngẫu nhiên nếu các lần lấy độc lập.
+**Answer:** No. Which key receives which priority can change with the RNG call order; the distribution remains random if draws are independent.
 
-**Câu 8.** `split(root, key)` trả về hai cây có điều kiện gì?
+**Question 8.** What condition do the two trees returned by `split(root, key)` satisfy?
 
-**Đáp án:** Cây trái chứa mọi khóa nhỏ hơn `key`; cây phải chứa mọi khóa lớn hơn hoặc bằng `key`.
+**Answer:** The left tree contains all keys smaller than `key`; the right tree contains all keys greater than or equal to `key`.
 
-**Câu 9.** `merge(left,right)` yêu cầu điều kiện gì?
+**Question 9.** What precondition does `merge(left,right)` require?
 
-**Đáp án:** Mọi khóa trong cây trái phải nhỏ hơn mọi khóa trong cây phải.
+**Answer:** Every key in the left tree must be smaller than every key in the right tree.
 
-**Câu 10.** Vì sao delete có thể thay nút bị xóa bằng `merge(left,right)`?
+**Question 10.** Why can delete replace the deleted node with `merge(left,right)`?
 
-**Đáp án:** Hai cây con thỏa thứ tự khóa trái nhỏ hơn phải; merge chọn root theo priority và giữ cả hai invariant.
+**Answer:** The two subtrees satisfy the condition that left keys are smaller than right keys; merge selects roots by priority and preserves both invariants.
 
-**Câu 11.** Vì sao cần subtree size?
+**Question 11.** Why is subtree size needed?
 
-**Đáp án:** Để tính số khóa ở cây con trái và đi tới phần tử có thứ hạng k trong O(log n) kỳ vọng.
+**Answer:** To count the keys in the left subtree and navigate to the element of rank k in O(log n) expected time.
 
-**Câu 12.** Treap có worst-case O(log n) không?
+**Question 12.** Does a treap have O(log n) worst-case?
 
-**Đáp án:** Không. Chiều cao có thể là O(n), dù xác suất hình dạng xấu nhỏ dưới mô hình priority ngẫu nhiên phù hợp.
+**Answer:** No. Its height can be O(n), although the probability of a bad shape is small under a proper random priority model.
 
-**Câu 13.** Skip list ngẫu nhiên hóa phần nào của cấu trúc?
+**Question 13.** Which part of the structure does a skip list randomize?
 
-**Đáp án:** Chiều cao hoặc số tầng mà mỗi nút xuất hiện.
+**Answer:** The height or number of levels at which each node appears.
 
-**Câu 14.** Khi nào nên dùng AVL hoặc red-black tree thay treap?
+**Question 14.** When should an AVL or red-black tree be used instead of a treap?
 
-**Đáp án:** Khi cần bảo đảm worst-case O(log n) và không thể chấp nhận độ trễ tuyến tính trong một trường hợp hiếm.
+**Answer:** When an O(log n) worst-case guarantee is required and linear latency in a rare case cannot be tolerated.
 
-## Ghi nhớ
+## Key takeaways
 
-- Ngẫu nhiên hóa đầu vào thay đổi thứ tự dữ liệu được đưa vào; ngẫu nhiên hóa cấu trúc gắn quyết định ngẫu nhiên vào từng nút hoặc liên kết.
-- Treap duy trì invariant BST theo key và min-heap theo priority.
-- Priority ngẫu nhiên độc lập làm hình dạng có phân phối như BST từ hoán vị ngẫu nhiên.
-- Với cùng tập cặp key-priority phân biệt, treap là duy nhất và không phụ thuộc thứ tự chèn.
-- Split chia theo khóa; merge hợp nhất hai cây có miền khóa tách biệt; insert và delete được xây từ hai phép toán này.
-- Subtree size hỗ trợ truy vấn phần tử theo thứ hạng.
-- Treap có thao tác O(log n) kỳ vọng nhưng O(n) worst-case; không nhầm kỳ vọng với bảo đảm tuyệt đối.
-- Skip list cũng ngẫu nhiên hóa hình dạng, bằng cách chọn chiều cao ngẫu nhiên cho mỗi nút.
-- Nếu cần worst-case O(log n), chọn cây cân bằng xác định như AVL hoặc red-black tree.
+- Input randomization changes the order in which data is fed in; structure randomization attaches random decisions to individual nodes or links.
+- A treap maintains the BST invariant by key and the min-heap invariant by priority.
+- Independent random priorities give the shape the distribution of a BST built from a random permutation.
+- Given the same set of distinct key-priority pairs, the treap is unique and independent of insertion order.
+- Split partitions by key; merge combines two trees with disjoint key ranges; insert and delete are built from these two operations.
+- Subtree size supports rank-based element queries.
+- A treap has O(log n) expected operations but O(n) worst-case; do not confuse expectation with an absolute guarantee.
+- A skip list also randomizes its shape by choosing a random height for each node.
+- If O(log n) worst-case is required, choose a deterministic balanced tree such as an AVL or red-black tree.

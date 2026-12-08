@@ -1,159 +1,159 @@
-# Trường hợp phù hợp và trường hợp chưa cần MVC
+# Suitable Cases and Cases Not Yet Needing MVC
 
-MVC (Model–View–Controller) phù hợp khi ứng dụng có dữ liệu và nghiệp vụ cần được trình bày qua một hoặc nhiều giao diện, đồng thời người dùng thực hiện các thao tác làm thay đổi trạng thái. Mẫu này giúp tách phần quản lý dữ liệu và quy tắc nghiệp vụ khỏi phần hiển thị và phần tiếp nhận yêu cầu.
+MVC (Model–View–Controller) fits well when an application has data and business logic that must be presented through one or more interfaces while users perform actions that mutate state. This pattern separates data management and business rules from display and request reception.
 
-Tuy vậy, MVC không phải lựa chọn mặc định cho mọi chương trình. Một trang tĩnh, một tiện ích nhỏ hoặc một tác vụ chạy nền có thể hoạt động rõ ràng hơn với cấu trúc đơn giản. Quyết định nên dựa trên cách ứng dụng tương tác với người dùng, độ phức tạp của luồng xử lý và khả năng thay đổi trong tương lai.
+Nevertheless, MVC is not the default choice for every program. A static site, a small utility, or a background job may work more clearly with a simpler structure. The decision should be based on how the application interacts with users, the complexity of its processing flows, and the likelihood of future changes.
 
-## 1. Nhìn vào đặc điểm của ứng dụng trước khi chọn MVC
+## 1. Look at Application Characteristics Before Choosing MVC
 
-Ba thành phần của MVC có trách nhiệm khác nhau:
+The three components of MVC have distinct responsibilities:
 
-- **Model** biểu diễn trạng thái và dữ liệu mà ứng dụng làm việc, cùng các quy tắc liên quan đến dữ liệu đó. Trong ứng dụng web, phần này thường phối hợp với lớp dịch vụ và lớp truy cập dữ liệu.
-- **View** trình bày thông tin cho người dùng hoặc tạo biểu diễn đầu ra. View có thể là trang HTML, mẫu giao diện, hoặc một định dạng phản hồi như JSON khi kiến trúc áp dụng MVC cho API.
-- **Controller** tiếp nhận tương tác hoặc yêu cầu, kiểm tra dữ liệu đầu vào ở mức phù hợp, gọi phần xử lý nghiệp vụ và chọn kết quả cần trả về.
+- **Model** represents the state and data the application works with, along with rules associated with that data. In web applications, this part typically collaborates with service layers and data access layers.
+- **View** presents information to users or produces an output representation. A View can be an HTML page, a UI template, or a response format such as JSON when applying MVC to an API.
+- **Controller** receives interactions or requests, validates input data at an appropriate level, invokes business processing, and selects the result to return.
 
-MVC có ích khi ba trách nhiệm này có lý do để thay đổi độc lập. Ví dụ, cách hiển thị danh sách đơn hàng có thể thay đổi mà quy tắc tính tổng tiền vẫn giữ nguyên; hoặc một nghiệp vụ có thể được truy cập từ màn hình nhân viên và màn hình quản trị.
+MVC is useful when these three responsibilities have reasons to change independently. For example, how an order list is displayed can change while total-calculation rules stay the same; or a single business operation may be accessed from both an employee screen and an admin screen.
 
-Không nên quyết định chỉ dựa trên số lượng màn hình hay số dòng mã. Một ứng dụng nhỏ nhưng có nhiều trạng thái biểu mẫu, quyền truy cập và quy trình phê duyệt vẫn có thể hưởng lợi từ MVC. Ngược lại, một ứng dụng có nhiều trang nội dung tĩnh chưa chắc cần đầy đủ cấu trúc MVC.
+Decisions should not be based solely on screen count or lines of code. A small application with complex form states, access permissions, and approval workflows can still benefit from MVC. Conversely, an application with many static content pages may not need a full MVC structure.
 
-## 2. Những trường hợp MVC phù hợp
+## 2. Cases Where MVC Fits Well
 
-### 2.1. Ứng dụng web có nhiều luồng tương tác
+### 2.1. Web Applications with Multiple Interaction Flows
 
-MVC thường phù hợp với ứng dụng web nhận request, xử lý dữ liệu rồi trả về giao diện. Mỗi thao tác của người dùng có thể đi qua một luồng rõ ràng: Controller nhận request, phần nghiệp vụ xử lý dữ liệu trong Model hoặc service, sau đó View trình bày kết quả.
+MVC generally fits web applications that receive requests, process data, and return a UI. Each user action can follow a clear flow: the Controller receives the request, business logic processes data in the Model or service, and then the View presents the result.
 
-Ví dụ:
+Examples:
 
-- Cổng quản lý nhân sự có màn hình hồ sơ, nghỉ phép, chấm công và phê duyệt.
-- Hệ thống bán hàng có danh sách sản phẩm, giỏ hàng, đơn hàng và thanh toán.
-- Ứng dụng quản lý học tập có khóa học, bài học, bài nộp và kết quả đánh giá.
+- An HR portal with profile, leave, attendance, and approval screens.
+- A sales system with product listings, shopping cart, orders, and checkout.
+- A learning management application with courses, lessons, submissions, and grading results.
 
-Các ứng dụng này có nhiều loại dữ liệu, trạng thái và thao tác. Đặt phần tiếp nhận request, xử lý dữ liệu và trình bày vào những khu vực riêng giúp người phát triển tìm đúng nơi cần sửa.
+These applications have many kinds of data, states, and actions. Placing request reception, data processing, and presentation in separate areas helps developers find the exact place to edit.
 
-### 2.2. Một nguồn dữ liệu được trình bày theo nhiều cách
+### 2.2. One Data Source Presented in Multiple Ways
 
-Khi cùng một dữ liệu xuất hiện trong nhiều giao diện, MVC giúp tránh gắn quy tắc nghiệp vụ vào một màn hình cụ thể.
+When the same data appears across multiple interfaces, MVC helps avoid tying business rules to a specific screen.
 
-Chẳng hạn, thông tin đơn hàng có thể được trình bày trong:
+For instance, order information can be presented in:
 
-- Trang chi tiết dành cho khách hàng.
-- Bảng tổng hợp dành cho nhân viên vận hành.
-- Trang quản trị có thêm thao tác hủy hoặc hoàn tiền.
-- Báo cáo tóm tắt theo ngày hoặc theo trạng thái.
+- A detail page for customers.
+- A summary table for operations staff.
+- An admin page with additional cancel or refund actions.
+- Summary reports by day or by status.
 
-Các View có thể trình bày dữ liệu khác nhau, nhưng những quy tắc như kiểm tra trạng thái đơn hàng, tính phí hoặc xác định quyền thực hiện thao tác cần được xử lý ở phần nghiệp vụ dùng chung. Controller của từng luồng điều phối yêu cầu và chọn View phù hợp.
+Views may present data differently, but rules such as checking order status, calculating fees, or determining action permissions should be handled in a shared business layer. Each flow's Controller coordinates the request and selects the appropriate View.
 
-### 2.3. Biểu mẫu có xác thực và nhiều trạng thái
+### 2.3. Forms with Validation and Multiple States
 
-MVC đặc biệt hữu ích khi ứng dụng có biểu mẫu tạo, sửa hoặc gửi dữ liệu. Một biểu mẫu thường có nhiều nhánh xử lý:
+MVC is especially helpful when an application has forms for creating, editing, or submitting data. A form typically has multiple processing branches:
 
-1. Người dùng mở biểu mẫu.
-2. Controller cung cấp dữ liệu cần thiết cho View.
-3. Người dùng gửi biểu mẫu.
-4. Ứng dụng kiểm tra dữ liệu đầu vào và quy tắc nghiệp vụ.
-5. Nếu dữ liệu không hợp lệ, View hiển thị lỗi cùng các giá trị người dùng đã nhập.
-6. Nếu thành công, ứng dụng chuyển đến trang xác nhận hoặc trang chi tiết.
+1. The user opens the form.
+2. The Controller provides necessary data to the View.
+3. The user submits the form.
+4. The application checks input data and business rules.
+5. If data is invalid, the View displays errors alongside the values the user entered.
+6. If successful, the application transitions to a confirmation page or detail page.
 
-Khi các bước này được phân tách, View tập trung vào cách hiển thị trường nhập và thông báo; Controller điều phối request; Model hoặc service đảm nhiệm quy tắc như giới hạn số lượng, kiểm tra trạng thái và lưu dữ liệu.
+When these steps are separated, the View focuses on how input fields and messages are displayed; the Controller coordinates requests; the Model or service handles rules such as quantity limits, status checks, and data persistence.
 
-### 2.4. Nghiệp vụ có vòng đời và quy tắc thay đổi thường xuyên
+### 2.4. Business Logic with Lifecycles and Frequently Changing Rules
 
-Các quy trình như tạo đơn hàng, duyệt yêu cầu, xử lý hoàn tiền hoặc quản lý đăng ký thường có nhiều trạng thái và điều kiện chuyển trạng thái. MVC tạo ranh giới để phần giao diện không phải tự quyết định nghiệp vụ.
+Workflows such as placing orders, approving requests, processing refunds, or managing registrations often have multiple states and transition conditions. MVC creates a boundary so the UI does not have to decide business logic itself.
 
-Ví dụ, nút “Phê duyệt” có thể chỉ xuất hiện khi người dùng có quyền và hồ sơ đang ở trạng thái chờ duyệt. Tuy nhiên, việc kiểm tra quyền và tính hợp lệ của chuyển trạng thái vẫn phải được thực hiện ở phía máy chủ trong lớp phù hợp. Ẩn nút trên View chỉ cải thiện trải nghiệm, không thay thế kiểm soát truy cập.
+For example, an "Approve" button might only appear when the user has permission and the record is in a pending-approval state. However, permission checks and state-transition validity must still be enforced on the server side in the appropriate layer. Hiding a button in the View only improves UX; it does not replace access control.
 
-### 2.5. Nhiều người hoặc nhiều nhóm cùng phát triển
+### 2.5. Multiple People or Teams Developing Together
 
-MVC có thể giúp chia công việc theo trách nhiệm: một nhóm xây dựng giao diện, một nhóm xử lý request và một nhóm phát triển dữ liệu hoặc nghiệp vụ. Điều này hữu ích khi hợp đồng giữa các phần được thống nhất rõ ràng.
+MVC can help divide work by responsibility: one team builds UI, one team handles requests, and one team develops data or business logic. This is useful when contracts between parts are clearly agreed upon.
 
-Lợi ích chỉ xuất hiện khi ranh giới được giữ nhất quán. Nếu Controller chứa toàn bộ quy tắc nghiệp vụ hoặc View tự truy vấn cơ sở dữ liệu, cấu trúc MVC trên tên gọi sẽ không còn tạo ra sự phân tách thực chất.
+The benefit appears only when boundaries are kept consistent. If Controllers hold all business rules or Views query the database directly, an MVC structure in name alone will no longer provide real separation.
 
-## 3. Những trường hợp chưa cần MVC đầy đủ
+## 3. Cases Not Yet Needing Full MVC
 
-### 3.1. Trang tĩnh hoặc nội dung ít tương tác
+### 3.1. Static Sites or Low-Interaction Content
 
-Một trang giới thiệu, trang tài liệu, trang thông báo hoặc landing page chỉ hiển thị nội dung cố định thường không cần đủ ba lớp MVC. Một bộ tạo trang tĩnh hoặc một template đơn giản có thể đáp ứng tốt hơn.
+An informational site, documentation site, announcement page, or landing page that only displays fixed content usually does not need all three MVC layers. A static site generator or a simple template can serve it better.
 
-Nếu sau này trang có đăng nhập, biểu mẫu, nội dung cá nhân hóa hoặc dữ liệu động, có thể bổ sung cấu trúc xử lý cho đúng phần phát sinh tương tác.
+If the site later adds logins, forms, personalized content, or dynamic data, processing structure can be added for the parts that introduce interaction.
 
-### 3.2. Tiện ích nhỏ hoặc bản thử nghiệm có phạm vi hẹp
+### 3.2. Small Utilities or Narrow-Scope Prototypes
 
-Một công cụ nội bộ chỉ có một biểu mẫu và một thao tác đơn giản có thể dùng một route handler hoặc một thành phần xử lý gọn. Việc tạo nhiều lớp, interface và thư mục chỉ để tuân theo hình thức MVC có thể làm tăng số bước đọc hiểu mà chưa đem lại lợi ích tương xứng.
+An internal tool with only one form and one simple action can use a single route handler or a compact processing component. Creating multiple classes, interfaces, and directories just to follow MVC form can increase reading steps without delivering commensurate benefits.
 
-Khi chức năng tăng lên, chẳng hạn xuất hiện nhiều loại biểu mẫu, quyền người dùng, lịch sử thay đổi hoặc quy tắc nghiệp vụ dùng chung, đó là thời điểm xem xét tách Controller, Model và View rõ hơn.
+When functionality grows—such as introducing multiple form types, user permissions, change history, or shared business rules—that is the time to consider separating Controller, Model, and View more clearly.
 
-### 3.3. Chương trình chạy nền, batch hoặc xử lý dữ liệu
+### 3.3. Background Programs, Batch Jobs, or Data Processing
 
-Một tác vụ đọc tệp, chuyển đổi dữ liệu, tổng hợp báo cáo theo lịch hoặc đồng bộ dữ liệu giữa hai hệ thống thường không có View tương tác với người dùng. Luồng xử lý của nó có thể được tổ chức theo pipeline, bước xử lý hoặc kiến trúc hướng sự kiện.
+A job that reads files, transforms data, aggregates scheduled reports, or synchronizes data between two systems typically has no user-facing interactive View. Its processing flow can be organized as pipelines, processing steps, or an event-driven architecture.
 
-Vẫn cần phân tách dữ liệu, quy tắc và hạ tầng, nhưng không nhất thiết phải tạo Controller và View theo MVC. Ép một tác vụ batch vào MVC có thể tạo ra các thành phần không có trách nhiệm thực tế.
+Data, rules, and infrastructure still need separation, but there is no need to create Controllers and Views along MVC lines. Forcing a batch job into MVC can produce components with no real responsibilities.
 
-### 3.4. Hệ thống lấy sự kiện hoặc vòng lặp thời gian thực làm trung tâm
+### 3.4. Event-Centric or Real-Time Loop Systems
 
-Trong trò chơi, hệ thống điều khiển thiết bị, xử lý luồng sự kiện hoặc ứng dụng thời gian thực, luồng chính có thể xoay quanh event loop, trạng thái liên tục và các bộ xử lý sự kiện. Mô hình này thường phù hợp hơn với cách tổ chức dựa trên sự kiện hoặc thành phần.
+In games, device control systems, event-stream processing, or real-time applications, the main flow may revolve around an event loop, continuous state, and event handlers. This model often fits better with event-based or component-based organization.
 
-Một giao diện quản trị của hệ thống đó vẫn có thể dùng MVC. Cần chọn mẫu theo từng phần của ứng dụng thay vì buộc toàn bộ hệ thống dùng một mẫu duy nhất.
+An administrative UI for that system can still use MVC. Choose patterns per part of the application rather than forcing the entire system to use a single pattern.
 
-### 3.5. API thuần không dựng giao diện phía máy chủ
+### 3.5. Pure APIs Without Server-Side UI Rendering
 
-Một dịch vụ chỉ cung cấp API JSON cho ứng dụng di động hoặc frontend độc lập có thể không cần View HTML và cấu trúc MVC kiểu server-rendered. Handler hoặc Controller có thể nhận request, service xử lý nghiệp vụ, còn serializer tạo phản hồi JSON.
+A service providing only JSON APIs for mobile apps or standalone frontends may not need HTML Views and a server-rendered style of MVC. A Handler or Controller can receive requests, a service handles business logic, and a serializer builds the JSON response.
 
-Có thể xem phần biểu diễn JSON là một dạng View trong cách áp dụng MVC rộng hơn. Điều quan trọng là không tạo thêm lớp View chỉ để đủ tên gọi; hãy giữ ranh giới giữa request, nghiệp vụ và định dạng phản hồi rõ ràng.
+The JSON representation can be viewed as a form of View in a broader application of MVC. What matters is not creating extra View classes just to satisfy naming; keep the boundaries between request, business logic, and response format clear.
 
-## 4. Bảng gợi ý lựa chọn theo tình huống
+## 4. Suggestion Table by Situation
 
-| Tình huống | Hướng tổ chức thường hợp lý | Lý do |
+| Situation | Usually Reasonable Organization | Reason |
 |---|---|---|
-| Trang giới thiệu chỉ có nội dung tĩnh | Trang tĩnh hoặc template đơn giản | Hầu như không có luồng tương tác và trạng thái cần quản lý |
-| Công cụ nội bộ có một biểu mẫu và một thao tác | Route handler hoặc cấu trúc tối giản | Ít nhánh xử lý, chưa có nhu cầu tách nhiều trách nhiệm |
-| Ứng dụng quản lý đơn hàng có nhiều màn hình và trạng thái | MVC, thường kết hợp service layer | Có nhiều request, biểu mẫu, quy tắc và cách trình bày |
-| Cổng nhân sự có phân quyền và quy trình phê duyệt | MVC | Luồng tương tác và trạng thái nghiệp vụ cần ranh giới rõ |
-| API JSON cho frontend độc lập | Controller/handler + service + model; áp dụng MVC nếu phù hợp | Cần tách request và nghiệp vụ, nhưng không nhất thiết có View HTML |
-| Tác vụ nhập và chuẩn hóa dữ liệu theo lịch | Pipeline hoặc batch processing | Luồng xử lý không xoay quanh tương tác và View |
-| Giao diện quản trị cho một hệ thống thời gian thực | MVC ở phần giao diện quản trị; mẫu khác ở lõi xử lý | Mỗi phần có luồng và trách nhiệm riêng |
+| Informational site with only static content | Static site or simple template | Virtually no interaction flows or state to manage |
+| Internal tool with one form and one action | Route handler or minimal structure | Few processing branches, not yet needing to split many responsibilities |
+| Order management app with multiple screens and states | MVC, often combined with a service layer | Many requests, forms, rules, and presentation styles |
+| HR portal with authorization and approval workflows | MVC | Interaction flows and business states need clear boundaries |
+| JSON API for standalone frontend | Controller/handler + service + model; apply MVC if fitting | Needs separation of requests and business logic, without necessarily having HTML Views |
+| Scheduled data import and normalization job | Pipeline or batch processing | Flow does not revolve around interaction and Views |
+| Admin UI for a real-time system | MVC in the admin UI; another pattern in the core engine | Each part has its own flow and responsibilities |
 
-Bảng này là gợi ý ban đầu, không phải quy tắc cứng. Một ứng dụng có thể kết hợp nhiều cách tổ chức ở các khu vực khác nhau.
+This table is a starting suggestion, not a rigid rule. One application can combine different organizations across different areas.
 
-## 5. Ví dụ: ứng dụng quản lý công việc phát triển theo từng giai đoạn
+## 5. Example: Task Management App Evolving Over Stages
 
-Giả sử cần xây dựng một ứng dụng cho phép người dùng tạo và xem danh sách công việc.
+Suppose you need to build an application allowing users to create and view a task list.
 
-### Giai đoạn đầu: chức năng rất nhỏ
+### Initial Stage: Very Small Feature
 
-Ứng dụng chỉ có một màn hình, một danh sách và một thao tác thêm công việc. Một route handler đơn giản có thể nhận dữ liệu, lưu công việc và trả về trang danh sách. Nếu logic còn ngắn và chỉ có một luồng sử dụng, chưa cần tạo nhiều tầng MVC.
+The application has only one screen, one list, and one add-task action. A simple route handler can receive data, save the task, and return the list page. If the logic is still short and there is only one usage flow, there is no need yet to create multiple MVC layers.
 
-### Giai đoạn tiếp theo: xuất hiện nhiều trách nhiệm
+### Next Stage: Multiple Responsibilities Emerge
 
-Sau một thời gian, ứng dụng có thêm:
+After a while, the application adds:
 
-- Đăng nhập và quyền xem công việc.
-- Chỉnh sửa, hoàn thành và lưu trữ công việc.
-- Tìm kiếm, lọc theo người phụ trách và thời hạn.
-- Kiểm tra dữ liệu đầu vào và hiển thị lỗi.
-- Màn hình quản trị và màn hình cá nhân.
+- Login and task viewing permissions.
+- Editing, completing, and archiving tasks.
+- Searching and filtering by assignee and deadline.
+- Input data validation and error display.
+- Admin screens and personal screens.
 
-Lúc này, tách MVC giúp kiểm soát độ phức tạp. Một luồng tạo công việc có thể được mô tả như sau:
+At this point, splitting into MVC helps control complexity. A create-task flow can be described as follows:
 
 ```text
-Người dùng gửi biểu mẫu
+User submits form
         |
         v
-Controller nhận request
+Controller receives request
         |
         v
-Kiểm tra đầu vào và gọi service
+Validate input and call service
         |
         v
-Model / service áp dụng quy tắc, lưu dữ liệu
+Model / service applies rules, saves data
         |
         v
-Controller chọn kết quả phản hồi
+Controller selects response result
         |
         v
-View hiển thị lỗi hoặc trang công việc
+View displays errors or task page
 ```
 
-Một đoạn mã giả minh họa trách nhiệm của Controller:
+A pseudocode snippet illustrating the Controller's responsibility:
 
 ```text
 handleCreateTask(request):
@@ -169,46 +169,45 @@ handleCreateTask(request):
     return redirect("/tasks/" + result.taskId)
 ```
 
-Controller điều phối request và chọn phản hồi. Quy tắc như người dùng có được phép tạo công việc trong dự án hay không, thời hạn có hợp lệ không và trạng thái ban đầu là gì nên được xử lý trong service hoặc Model phù hợp. View chịu trách nhiệm trình bày biểu mẫu, lỗi và kết quả.
+The Controller coordinates the request and chooses the response. Rules such as whether the user is allowed to create a task in the project, whether the deadline is valid, and what the initial status is should be handled in the appropriate service or Model. The View is responsible for presenting the form, errors, and results.
 
-Ví dụ này cho thấy việc áp dụng MVC có thể diễn ra khi nhu cầu thực tế xuất hiện. Không cần thiết kế mọi lớp ngay từ bản thử nghiệm đầu tiên, nhưng cũng không nên giữ một handler duy nhất khi nhiều luồng bắt đầu dùng chung nghiệp vụ.
+This example shows that applying MVC can happen when real needs emerge. There is no need to design every class in the very first prototype, yet you should not keep a single handler once multiple flows begin sharing business logic.
 
-## 6. Dấu hiệu cho thấy ứng dụng đã cần tách MVC rõ hơn
+## 6. Signs That an Application Needs Clearer MVC Separation
 
-Có thể xem xét chuyển từ cấu trúc đơn giản sang MVC khi thường xuyên gặp một hoặc nhiều dấu hiệu sau:
+Consider moving from a simple structure to MVC when you frequently encounter one or more of the following signs:
 
-- Một hàm xử lý request vừa đọc dữ liệu, kiểm tra quyền, áp dụng quy tắc nghiệp vụ, truy vấn dữ liệu và tạo HTML.
-- Nhiều màn hình lặp lại cùng một quy tắc hoặc tự triển khai cùng một thao tác.
-- Thay đổi giao diện khiến phải sửa logic nghiệp vụ, hoặc thay đổi nghiệp vụ buộc phải sửa nhiều View.
-- Khó kiểm thử quy tắc nghiệp vụ vì logic bị trộn với HTTP, template hoặc thành phần giao diện.
-- Việc xử lý lỗi biểu mẫu, điều hướng và trạng thái ngày càng có nhiều nhánh.
-- Các thành viên trong nhóm thường xuyên sửa cùng một khu vực vì trách nhiệm chưa rõ.
+- A single request handler reads data, checks permissions, applies business rules, queries data, and generates HTML.
+- Multiple screens duplicate the same rule or implement the same operation independently.
+- UI changes force editing business logic, or business changes force editing many Views.
+- Business rules are hard to test because logic is mixed with HTTP, templates, or UI components.
+- Form error handling, navigation, and state handling grow more and more branches.
+- Team members frequently edit the same area because responsibilities are unclear.
 
-Khi gặp các dấu hiệu này, hãy tách theo trách nhiệm đang bị trộn lẫn. Có thể bắt đầu bằng việc đưa quy tắc nghiệp vụ dùng chung vào service, sau đó làm rõ Controller và View. Không cần tạo thêm lớp nếu chưa có trách nhiệm cụ thể để đặt vào đó.
+When you see these signs, separate along the responsibilities that are mixed together. You can start by moving shared business rules into a service, then clarifying Controllers and Views. There is no need to create extra classes if there is not yet a concrete responsibility to place in them.
 
-## 7. Những điều MVC không tự giải quyết
+## 7. Things MVC Does Not Solve on Its Own
 
-MVC giúp tổ chức mã nguồn, nhưng bản thân mẫu này không bảo đảm ứng dụng có thiết kế tốt hoặc an toàn.
+MVC helps organize source code, but the pattern itself does not guarantee a well-designed or secure application.
 
-- **Không thay thế phân tầng nghiệp vụ:** Controller nên điều phối. Quy tắc nghiệp vụ phức tạp thường cần service hoặc domain model phù hợp.
-- **Không tự bảo đảm bảo mật:** Máy chủ vẫn phải xác thực, phân quyền, kiểm tra dữ liệu và chống các kiểu tấn công phù hợp. Ẩn một nút trên View không phải là kiểm soát quyền.
-- **Không tự bảo đảm hiệu năng:** Truy vấn dữ liệu, cache, phân trang và xử lý đồng thời vẫn cần được thiết kế riêng.
-- **Không quy định một cấu trúc thư mục duy nhất:** Tên lớp và vị trí file phụ thuộc framework và quy ước dự án. Điều cốt lõi là trách nhiệm và hợp đồng giữa các thành phần.
-- **Không có nghĩa mọi dữ liệu đều là một đối tượng Model duy nhất:** Model có thể gồm domain model, dữ liệu đầu vào, dữ liệu trình bày và các thành phần truy cập dữ liệu; cần chọn đúng loại cho từng mục đích.
+- **Does not replace business layering:** Controllers should coordinate. Complex business rules usually require appropriate services or domain models.
+- **Does not guarantee security by itself:** The server must still authenticate, authorize, validate data, and defend against relevant attacks. Hiding a button in a View is not access control.
+- **Does not guarantee performance by itself:** Data queries, caching, pagination, and concurrency handling still need dedicated design.
+- **Does not dictate a single folder structure:** Class names and file locations depend on the framework and project conventions. What is essential is responsibilities and contracts between components.
+- **Does not mean all data is one single Model object:** The Model can include domain models, input data, presentation data, and data access components; choose the right kind for each purpose.
 
-## 8. Câu hỏi tự đánh giá trước khi chọn MVC
+## 8. Self-Assessment Questions Before Choosing MVC
 
-Trước khi áp dụng MVC đầy đủ, hãy tự trả lời:
+Before applying full MVC, ask yourself:
 
-1. Ứng dụng có nhiều tương tác hoặc nhiều luồng request cần điều phối không?
-2. Dữ liệu và quy tắc nghiệp vụ có được dùng ở nhiều màn hình hoặc nhiều cách trình bày không?
-3. Biểu mẫu có nhiều bước xác thực, trạng thái lỗi hoặc điều kiện nghiệp vụ không?
-4. Giao diện và nghiệp vụ có khả năng thay đổi độc lập không?
-5. Việc tách Controller, Model và View có giúp kiểm thử, bảo trì hoặc phối hợp nhóm dễ hơn không?
+1. Does the application have multiple interactions or request flows to coordinate?
+2. Are data and business rules used across multiple screens or presentation styles?
+3. Do forms have multiple validation steps, error states, or business conditions?
+4. Are the UI and business logic likely to change independently?
+5. Will separating Controller, Model, and View make testing, maintenance, or team collaboration easier?
 
-Nếu phần lớn câu trả lời là **có**, MVC thường là lựa chọn đáng cân nhắc. Nếu phần lớn là **không**, hãy bắt đầu bằng cấu trúc đơn giản nhất vẫn giữ được mã nguồn dễ đọc và dễ thay đổi. Khi yêu cầu phát triển, có thể tách dần theo trách nhiệm.
+If most answers are **yes**, MVC is usually worth considering. If most are **no**, start with the simplest structure that keeps the code readable and changeable. As requirements grow, you can gradually split along responsibilities.
 
-## Kết luận
+## Conclusion
 
-MVC phù hợp nhất với ứng dụng có tương tác, dữ liệu và nghiệp vụ cần được trình bày qua nhiều luồng hoặc nhiều giao diện. Với trang tĩnh, tiện ích nhỏ, tác vụ batch hay hệ thống lấy sự kiện làm trung tâm, cấu trúc nhẹ hơn hoặc mẫu kiến trúc khác có thể phù hợp hơn. Hãy chọn MVC khi ranh giới Model, View và Controller giải quyết được vấn đề cụ thể về tổ chức, kiểm thử và bảo trì của ứng dụng.
-
+MVC best fits applications with interactions, data, and business logic that need to be presented across multiple flows or interfaces. For static sites, small utilities, batch jobs, or event-centric systems, a lighter structure or a different architectural pattern may fit better. Choose MVC when Model, View, and Controller boundaries solve concrete organizational, testing, and maintenance problems in your application.

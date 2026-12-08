@@ -1,50 +1,50 @@
-# Giải hệ đồng dư bằng định lý phần dư Trung Hoa
+# Solving Systems of Congruences with the Chinese Remainder Theorem
 
-**Định lý phần dư Trung Hoa** (*Chinese Remainder Theorem*, viết tắt **CRT**) là công cụ số học để giải đồng thời nhiều điều kiện về số dư của **cùng một số nguyên x**. Thay vì thử từng x, ta dùng quan hệ giữa các môđun, **ước chung lớn nhất (gcd)**, **nghịch đảo môđun** và **thuật toán Euclid mở rộng** để xác định hệ có nghiệm hay không, rồi tính một nghiệm chuẩn và **chu kỳ của toàn bộ nghiệm**.
+The **Chinese Remainder Theorem** (**CRT**) is an arithmetic tool for simultaneously satisfying multiple remainder constraints on **the same integer `x`**. Instead of testing `x` one by one, we use the relationships between moduli, the **greatest common divisor (`gcd`)**, the **modular inverse**, and the **extended Euclidean algorithm** to determine whether a system is consistent, then compute a canonical solution and **the period of all solutions**.
 
-Bài này thuộc nhóm **Thuật toán số học**. Trọng tâm không chỉ là công thức CRT cho các môđun **đôi một nguyên tố cùng nhau** (*pairwise coprime*), mà còn là **CRT tổng quát**: các môđun có thể chia sẻ ước chung, khi đó một số hệ **vô nghiệm**, còn hệ có nghiệm thì mọi nghiệm tạo thành **một lớp đồng dư duy nhất modulo bội chung nhỏ nhất (lcm)**.
+This lesson belongs to **Number-Theoretic Algorithms**. The focus is not only the CRT formula for **pairwise coprime** moduli, but also **generalized CRT**: moduli may share common factors, in which case some systems have **no solution**, while consistent systems form **a single unique congruence class modulo the least common multiple (`lcm`)**.
 
-Sau bài học, bạn cần làm được bốn việc:
+After this lesson, you should be able to:
 
-1. Chuyển bài toán chia có dư thành hệ đồng dư, chuẩn hóa số dư âm đúng cách.
-2. Phân biệt CRT cổ điển cho môđun đôi một nguyên tố cùng nhau và **gộp từng cặp** để giải hệ tổng quát.
-3. Chứng minh chính xác điều kiện có nghiệm: `gcd(m,n)` phải chia hết `b−a` khi gộp hai phương trình.
-4. Cài đặt Java 17+ bằng **BigInteger** để tránh tràn số, dùng Euclid mở rộng tìm nghịch đảo, trả **vô nghiệm** hoặc `x ≡ r (mod M)`, và kiểm thử bằng vét cạn trên các môđun nhỏ.
+1. Translate remainder conditions into a system of congruences and properly normalize negative residues.
+2. Distinguish classical CRT for pairwise coprime moduli from **pairwise merging** for general systems.
+3. Prove the exact solvability condition: `gcd(m,n)` must divide `b−a` when merging two congruences.
+4. Implement it in Java 17+ using **`BigInteger`** to prevent overflow, using Extended Euclid for inverses, returning **no solution** or `x ≡ r (mod M)`, and testing by brute force on small moduli.
 
-**Giả thiết và quy ước của bài:** Các môđun `m_i` là **số nguyên dương**; số dư `a_i` có thể âm hoặc vượt môđun và luôn được chuẩn hóa về `[0,m_i)`. Môđun 1 hợp lệ, môđun 0 hoặc âm bị **từ chối ở API Java mẫu**. Chuỗi kết quả `x ≡ r (mod M)` nghĩa là **toàn bộ nghiệm nguyên** là `x=r+kM` với `k∈ℤ`, trong đó `0≤r<M` và `M>0`. Không bao giờ mặc định kết quả chỉ có một số nguyên duy nhất.
+**Assumptions and conventions:** Moduli `m_i` are **positive integers**; residues `a_i` may be negative or exceed the modulus and are always normalized into `[0,m_i)`. Modulus `1` is valid; modulus `0` or negative is **rejected by the sample Java API**. The output `x ≡ r (mod M)` means **all integer solutions** are `x=r+kM` for `k∈ℤ`, where `0≤r<M` and `M>0`. Never assume the answer is just a single integer.
 
-## 1. Đồng dư và phép chia có dư
+## 1. Congruences and Division with Remainder
 
-Với môđun dương m, ta định nghĩa:
+For a positive modulus `m`, we define:
 
 ```text
 a ≡ b (mod m)
-khi và chỉ khi m chia hết (a - b).
+if and only if m divides (a - b).
 
-Ký hiệu tương đương:
+Equivalent notation:
 m | (a - b)
 ```
 
-Ví dụ:
+Examples:
 
 ```text
-17 ≡ 2  (mod 5)     vì 17-2=15 chia hết cho 5
--1 ≡ 4  (mod 5)     vì -1-4=-5 chia hết cho 5
-23 ≡ 2  (mod 7)     vì 23-2=21 chia hết cho 7
+17 ≡ 2  (mod 5)     because 17-2=15 is divisible by 5
+-1 ≡ 4  (mod 5)     because -1-4=-5 is divisible by 5
+23 ≡ 2  (mod 7)     because 23-2=21 is divisible by 7
 ```
 
-Mỗi điều kiện `x ≡ a (mod m)` tương đương với:
+Each condition `x ≡ a (mod m)` is equivalent to:
 
 ```text
 x = a + k*m
-với k là một số nguyên tùy ý.
+where k is any integer.
 ```
 
-Nghĩa là một phương trình đồng dư riêng lẻ có **vô hạn nghiệm nguyên**, nhưng các nghiệm cùng thuộc một lớp theo modulo m.
+That is, a single congruence has **infinitely many integer solutions**, all belonging to one congruence class modulo `m`.
 
-### 1.1. Hệ đồng dư
+### 1.1. Systems of Congruences
 
-Một hệ k phương trình có dạng:
+A system of `k` congruences has the form:
 
 ```text
 x ≡ a1 (mod m1)
@@ -52,12 +52,12 @@ x ≡ a2 (mod m2)
 ...
 x ≡ ak (mod mk)
 
-với m1, m2, ..., mk > 0.
+with m1, m2, ..., mk > 0.
 ```
 
-Ta cần tìm **một số nguyên x thỏa mãn tất cả**, hoặc kết luận **không có x nào**; nếu có nghiệm thì mô tả **toàn bộ nghiệm** bằng một lớp đồng dư chuẩn.
+We want to find **an integer `x` satisfying all of them**, or conclude **no such `x` exists**; when solvable, describe **all solutions** as a single canonical congruence class.
 
-Ví dụ kinh điển:
+Classic example:
 
 ```text
 x ≡ 2 (mod 3)
@@ -65,7 +65,7 @@ x ≡ 3 (mod 5)
 x ≡ 2 (mod 7)
 ```
 
-Nghiệm không âm nhỏ nhất là **23**:
+The smallest nonnegative solution is **23**:
 
 ```text
 23 mod 3 = 2
@@ -73,54 +73,54 @@ Nghiệm không âm nhỏ nhất là **23**:
 23 mod 7 = 2
 ```
 
-Các nghiệm khác là 23+105k với k∈ℤ. Số **105** không phải ngẫu nhiên: đó là `lcm(3,5,7)=3×5×7`.
+All other solutions are `23+105k` for `k∈ℤ`. The number **105** is no accident: it is `lcm(3,5,7)=3×5×7`.
 
-### 1.2. Vì sao phải chuẩn hóa số dư?
+### 1.2. Why Normalize Residues?
 
-Một số dư được ghi `-1 (mod 5)` và số dư `4 (mod 5)` là **cùng một điều kiện**. Để tính toán và so sánh dễ hơn, dùng đại diện chuẩn:
+A condition written `-1 (mod 5)` and `4 (mod 5)` are **the exact same constraint**. To simplify arithmetic and comparison, use the canonical representative:
 
 ```text
 aNormalized = a mod m
 0 <= aNormalized < m
 ```
 
-Trong Java:
+In Java:
 
 ```java
-BigInteger normalized = a.mod(m); // yêu cầu m > 0
+BigInteger normalized = a.mod(m); // requires m > 0
 ```
 
-**Phân biệt `mod` với `remainder`:** Với số âm, toán tử `%` trên int/long và `BigInteger.remainder` có thể cho số dư âm. Ví dụ `-1 % 5 = -1` trong Java, trong khi `BigInteger.valueOf(-1).mod(BigInteger.valueOf(5)) = 4`.
+**Distinguishing `mod` from `remainder`:** For negative inputs, Java's `%` on `int/long` and `BigInteger.remainder` can return a negative remainder. For instance, `-1 % 5 = -1` in Java, whereas `BigInteger.valueOf(-1).mod(BigInteger.valueOf(5)) = 4`.
 
-Không được chỉ viết `a % m` rồi mặc định kết quả luôn ở khoảng [0,m).
+Never write `a % m` and assume the result always lies in `[0,m)`.
 
-## 2. CRT cổ điển: các môđun đôi một nguyên tố cùng nhau
+## 2. Classical CRT: Pairwise Coprime Moduli
 
-Hai số nguyên dương m,n **nguyên tố cùng nhau** khi:
+Two positive integers `m,n` are **coprime** when:
 
 ```text
 gcd(m,n) = 1
 ```
 
-Một danh sách môđun **đôi một nguyên tố cùng nhau** khi **mọi cặp chỉ số khác nhau** có gcd bằng 1:
+A list of moduli is **pairwise coprime** when **every pair of distinct indices** has `gcd` equal to `1`:
 
 ```text
-gcd(mi,mj) = 1 cho mọi i != j.
+gcd(mi,mj) = 1 for all i != j.
 ```
 
-Đây là giả thiết **mạnh hơn** điều kiện gcd của cả danh sách bằng 1. Ví dụ `gcd(6,10,15)=1` nhưng `gcd(6,10)=2`, nên 6,10,15 **không đôi một nguyên tố cùng nhau**.
+This is a **stronger** hypothesis than having the `gcd` of the entire list equal `1`. For instance, `gcd(6,10,15)=1`, yet `gcd(6,10)=2`, so `6,10,15` are **not pairwise coprime**.
 
-**Định lý CRT cổ điển:** Nếu các môđun `m1,...,mk` đôi một nguyên tố cùng nhau, hệ đồng dư **luôn có nghiệm với mọi bộ số dư**, và có **đúng một lớp nghiệm modulo**
+**Classical CRT:** If moduli `m1,...,mk` are pairwise coprime, the system **always has a solution for every tuple of residues**, and there is **a unique solution class modulo**:
 
 ```text
 M = m1 * m2 * ... * mk.
 ```
 
-Từ “duy nhất” ở đây nghĩa là một **đại diện chuẩn r trong [0,M)**, không phải một số nguyên x duy nhất trên ℤ.
+Here "unique" means a single **canonical representative `r` in `[0,M)`**, not a single integer `x` in `ℤ`.
 
-### 2.1. Công thức dựng nghiệm trực tiếp
+### 2.1. Direct Construction Formula
 
-Đặt:
+Let:
 
 ```text
 M  = product(mi)
@@ -130,30 +130,30 @@ yi = inverse(Mi modulo mi)
 x = (sum ai*Mi*yi) modulo M
 ```
 
-Vì các môđun đôi một nguyên tố cùng nhau:
+Because the moduli are pairwise coprime:
 
 ```text
 gcd(Mi, mi) = 1
 ```
 
-nên tồn tại nghịch đảo `yi` sao cho:
+so the inverse `yi` exists satisfying:
 
 ```text
 Mi * yi ≡ 1 (mod mi).
 ```
 
-Khi xét một môđun `mj` cố định:
+Examining a fixed modulus `mj`:
 
-- Hạng j đóng góp `aj*Mj*yj ≡ aj (mod mj)`.
-- Với mọi i≠j, `Mi` chứa thừa số `mj`, nên `ai*Mi*yi ≡ 0 (mod mj)`.
+- Term `j` contributes `aj*Mj*yj ≡ aj (mod mj)`.
+- For every `i≠j`, `Mi` contains the factor `mj`, so `ai*Mi*yi ≡ 0 (mod mj)`.
 
-Vì vậy tổng thỏa mãn chính xác mọi phương trình.
+Thus the sum satisfies every single congruence simultaneously.
 
-**Chú ý môđun bằng 1:** Hệ `x≡a (mod 1)` không ràng buộc x. Trong hiện thực công thức tích, bỏ qua phương trình mod1 hoặc coi đóng góp bằng 0; không yêu cầu tìm nghịch đảo trong modulo1 vì “nghịch đảo môđun 1” không phải thao tác chuẩn cần dùng. Thuật toán gộp cặp phần sau xử lý mod1 tự nhiên hơn.
+**Note on modulus 1:** The condition `x≡a (mod 1)` imposes no constraint on `x`. In implementations of the product formula, skip modulus-1 equations or treat their contribution as `0`; do not request a "modular inverse modulo 1," which is not a standard operation. Pairwise merging in later sections handles modulus `1` naturally.
 
-### 2.2. Ví dụ đầy đủ cho 3,5,7
+### 2.2. Full Worked Example for `3,5,7`
 
-Hệ:
+System:
 
 ```text
 x ≡ 2 (mod 3)
@@ -161,7 +161,7 @@ x ≡ 3 (mod 5)
 x ≡ 2 (mod 7)
 ```
 
-Ta có:
+We compute:
 
 ```text
 M = 3*5*7 = 105
@@ -189,34 +189,34 @@ sum = 140 + 63 + 30 = 233
 233 mod 105 = 23
 ```
 
-Kết luận:
+Conclusion:
 
 ```text
 x ≡ 23 (mod 105)
 
-Tập nghiệm:
-x = 23 + 105*k, k thuộc Z.
+Solution set:
+x = 23 + 105*k, k in Z.
 ```
 
-Phép kiểm tra độc lập là thay 23 vào cả ba phương trình. Với nghiệm chuẩn 23, mỗi phương trình đều đúng.
+An independent check substitutes `23` back into all three congruences. For canonical solution `23`, each congruence holds.
 
-### 2.3. Vì sao chu kỳ là tích các môđun?
+### 2.3. Why Is the Period the Product of Moduli?
 
-Nếu x và y cùng thỏa hệ, thì:
+If both `x` and `y` satisfy the system, then:
 
 ```text
-mi | (x - y) cho mọi i.
+mi | (x - y) for all i.
 ```
 
-Khi các mi **đôi một nguyên tố cùng nhau**, tích M cũng chia `x−y`. Vì vậy x≡y (mod M): tất cả nghiệm có cùng số dư modulo M.
+When the `mi` are **pairwise coprime**, their product `M` also divides `x−y`. Hence `x≡y (mod M)`: all solutions share the same remainder modulo `M`.
 
-Ngược lại, nếu x là một nghiệm, thì x+kM cũng là nghiệm vì M chia hết từng mi. Do đó tất cả nghiệm là một lớp modulo M.
+Conversely, if `x` is a solution, then `x+kM` is also a solution because `M` is divisible by every `mi`. Therefore all solutions form a single class modulo `M`.
 
-## 3. CRT tổng quát: các môđun có thể chung ước
+## 3. Generalized CRT: Moduli May Share Factors
 
-Khi hai môđun không nguyên tố cùng nhau, **không phải mọi cặp số dư đều tương thích**.
+When two moduli are not coprime, **not every pair of residues is compatible**.
 
-Xét hai phương trình:
+Consider two congruences:
 
 ```text
 x ≡ a (mod m)
@@ -225,44 +225,44 @@ x ≡ b (mod n)
 m > 0, n > 0.
 ```
 
-**Định lý gộp cặp tổng quát:**
+**Generalized Pairwise Merging Theorem:**
 
-Đặt `g=gcd(m,n)`. Hệ có nghiệm **khi và chỉ khi**
+Let `g=gcd(m,n)`. The system has a solution **if and only if**:
 
 ```text
 g | (b - a)
 ```
 
-hay tương đương:
+or equivalently:
 
 ```text
 a ≡ b (mod g).
 ```
 
-Nếu có nghiệm, tập nghiệm là **một lớp đồng dư duy nhất modulo**
+If solvable, the solution set is **a unique congruence class modulo**:
 
 ```text
 L = lcm(m,n) = m*(n/g).
 ```
 
-Nếu không thỏa điều kiện chia hết, hệ **vô nghiệm**.
+If the divisibility condition fails, the system has **no solution**.
 
-### 3.1. Ví dụ tương thích dù hai môđun chung ước
+### 3.1. Compatible Example Even with Shared Factors
 
 ```text
 x ≡ 2 (mod 6)
 x ≡ 8 (mod 14)
 ```
 
-Ta có `gcd(6,14)=2` và `8−2=6` chia hết cho 2, nên tồn tại nghiệm.
+We have `gcd(6,14)=2` and `8−2=6` is divisible by `2`, so a solution exists.
 
-Nghiệm chuẩn:
+Canonical solution:
 
 ```text
 x ≡ 8 (mod 42)
 ```
 
-Kiểm tra:
+Verification:
 
 ```text
 8 mod 6  = 2
@@ -271,44 +271,44 @@ Kiểm tra:
 lcm(6,14)=42.
 ```
 
-Các nghiệm: 8,50,92,134,... và 8−42=−34,... Đây là **một lớp modulo42**, không phải modulo84=6×14.
+The solutions are `8,50,92,134,...` and `8−42=−34,...` This is **a class modulo 42**, not modulo `84=6×14`.
 
-### 3.2. Ví dụ vô nghiệm
+### 3.2. Incompatible Example
 
 ```text
 x ≡ 1 (mod 6)
 x ≡ 2 (mod 14)
 ```
 
-Vì `g=2` nhưng `b−a=1` không chia hết 2, không thể có x nào thỏa đồng thời.
+Because `g=2` and `b−a=1` is not divisible by `2`, no `x` can satisfy both simultaneously.
 
-Có thể nhìn bằng tính chẵn lẻ:
+You can see this via parity:
 
-- x≡1(mod6) buộc x **lẻ**.
-- x≡2(mod14) buộc x **chẵn**.
+- `x≡1(mod 6)` forces `x` to be **odd**.
+- `x≡2(mod 14)` forces `x` to be **even**.
 
-Mâu thuẫn, nên hệ vô nghiệm.
+Contradiction, so the system is inconsistent.
 
-**Không được dùng công thức CRT tích các môđun và cố tính nghịch đảo trong trường hợp này.** Nghịch đảo không tồn tại sẽ là dấu hiệu giả thiết sai; vấn đề quan trọng là **kiểm tra tính tương thích trước**.
+**Never use the product-based CRT formula and try to force a modular inverse in this case.** A nonexistent inverse signals an invalid assumption; the key step is to **check compatibility first**.
 
-## 4. Suy ra công thức gộp cặp từng bước
+## 4. Deriving the Pairwise Merging Formula Step by Step
 
-Đây là thuật toán quan trọng nhất của bài, xử lý cả trường hợp đôi một nguyên tố cùng nhau lẫn trường hợp có chung ước.
+This is the most important algorithm in the lesson, handling both pairwise coprime moduli and moduli sharing common factors.
 
-Giả sử đang có:
+Suppose we have:
 
 ```text
 x ≡ a (mod m)
 x ≡ b (mod n)
 ```
 
-Bước 1. Từ phương trình đầu:
+Step 1. From the first congruence:
 
 ```text
-x = a + m*t, với t thuộc Z.
+x = a + m*t, with t in Z.
 ```
 
-Bước 2. Thay vào phương trình thứ hai:
+Step 2. Substitute into the second congruence:
 
 ```text
 a + m*t ≡ b (mod n)
@@ -316,16 +316,16 @@ a + m*t ≡ b (mod n)
 m*t ≡ b-a (mod n).
 ```
 
-Đặt:
+Let:
 
 ```text
 delta = b-a
 g = gcd(m,n).
 ```
 
-Bước 3. Điều kiện tồn tại t là `g|delta`. Nếu `delta mod g != 0`, kết luận **INCONSISTENT**.
+Step 3. The condition for `t` to exist is `g|delta`. If `delta mod g != 0`, return **INCONSISTENT**.
 
-Bước 4. Nếu chia hết, đặt:
+Step 4. If divisible, set:
 
 ```text
 m' = m/g
@@ -333,15 +333,15 @@ n' = n/g
 d' = delta/g
 ```
 
-Ta thu được:
+We obtain:
 
 ```text
 m' * t ≡ d' (mod n').
 ```
 
-Vì `gcd(m',n')=1`, số `m'` có nghịch đảo theo modulo n' khi n'>1.
+Because `gcd(m',n')=1`, `m'` has an inverse modulo `n'` whenever `n'>1`.
 
-Bước 5. Tìm nghịch đảo `inv` của m' theo modulo n':
+Step 5. Find the inverse `inv` of `m'` modulo `n'`:
 
 ```text
 m' * inv ≡ 1 (mod n').
@@ -349,9 +349,9 @@ m' * inv ≡ 1 (mod n').
 t ≡ d' * inv (mod n').
 ```
 
-Chọn đại diện `t0` trong [0,n').
+Pick canonical representative `t0` in `[0,n')`.
 
-Bước 6. Tính:
+Step 6. Compute:
 
 ```text
 L = lcm(m,n) = m*n'
@@ -359,15 +359,15 @@ L = lcm(m,n) = m*n'
 r = (a + m*t0) mod L
 ```
 
-Kết quả:
+Result:
 
 ```text
 x ≡ r (mod L), 0 <= r < L.
 ```
 
-**Trường hợp đặc biệt `n'=1`:** Phương trình rút gọn theo modulo1 luôn đúng, không cần tìm nghịch đảo. Chọn t0=0, rồi chuẩn hóa r=a mod L. Đây là cách xử lý tự nhiên khi môđun mới n đã là một ước của m và điều kiện tương thích.
+**Special case `n'=1`:** The reduced congruence modulo `1` always holds, requiring no inverse. Pick `t0=0`, then normalize `r=a mod L`. This naturally handles the case where the new modulus `n` already divides `m` and is compatible.
 
-### 4.1. Tính tay ví dụ môđun 6 và 14
+### 4.1. Hand Trace for Moduli 6 and 14
 
 ```text
 a=2, m=6
@@ -375,7 +375,7 @@ b=8, n=14
 
 g=gcd(6,14)=2
 delta=8-2=6
-6 chia hết cho 2 => tương thích.
+6 is divisible by 2 => compatible.
 
 m'=6/2=3
 n'=14/2=7
@@ -383,7 +383,7 @@ d'=6/2=3
 
 3*t ≡ 3 (mod 7)
 
-inverse(3 modulo 7)=5, vì 3*5=15≡1 mod7.
+inverse(3 modulo 7)=5, because 3*5=15≡1 mod 7.
 
 t ≡ 3*5 ≡ 15 ≡ 1 (mod 7)
 
@@ -391,18 +391,18 @@ L = 6*7=42
 
 r = 2 + 6*1 = 8
 
-Kết quả:
+Result:
 x ≡ 8 (mod 42).
 ```
 
-### 4.2. Tính tay ví dụ số dư âm
+### 4.2. Hand Trace with Negative Residue
 
 ```text
 x ≡ -1 (mod 5)
 x ≡  2 (mod 3)
 ```
 
-Chuẩn hóa:
+Normalize:
 
 ```text
 -1 (mod 5) = 4 (mod 5)
@@ -425,105 +425,105 @@ r = 4+5*2 = 14
 x ≡ 14 (mod 15).
 ```
 
-Trong Java, phải dùng phép `mod` của BigInteger để đưa kết quả âm như −4 về số dư không âm 2.
+In Java, use `BigInteger.mod` to map negative values like `−4` to the nonnegative residue `2`.
 
-### 4.3. Tại sao cần chia môđun trước khi lấy nghịch đảo?
+### 4.3. Why Divide Out `g` Before Taking the Inverse?
 
-Phương trình `m*t≡delta (mod n)` chỉ có thể giải bằng nghịch đảo của m modulo n khi `gcd(m,n)=1`. Khi g>1, nghịch đảo đó **không tồn tại**.
+`m*t≡delta (mod n)` can only be solved using the inverse of `m` modulo `n` when `gcd(m,n)=1`. When `g>1`, that inverse **does not exist**.
 
-Vì vậy ta kiểm tra `g|delta`, rồi chia cả m,n,delta cho g. Khi ấy m' và n' nguyên tố cùng nhau và có nghịch đảo hợp lệ. Không thể bỏ bước chia g và gọi modInverse trên m,n ban đầu.
+Therefore we check `g|delta`, then divide `m,n,delta` by `g`. Now `m'` and `n'` are coprime and have a valid inverse. You cannot skip dividing by `g` and call `modInverse` on the original `m,n`.
 
-## 5. Euclid mở rộng và nghịch đảo môđun
+## 5. Extended Euclid and Modular Inverse
 
-### 5.1. Nghịch đảo môđun là gì?
+### 5.1. What Is a Modular Inverse?
 
-Cho số nguyên a và môđun dương m>1. Một số nguyên inv là **nghịch đảo của a modulo m** nếu:
+Given an integer `a` and a positive modulus `m>1`, an integer `inv` is **an inverse of `a` modulo `m`** if:
 
 ```text
 a*inv ≡ 1 (mod m).
 ```
 
-Nghịch đảo tồn tại **khi và chỉ khi**:
+An inverse exists **if and only if**:
 
 ```text
 gcd(a,m)=1.
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 inverse(3 modulo 7)=5
-3*5=15≡1(mod7).
+3*5=15≡1(mod 7).
 
-inverse(2 modulo 4) KHÔNG TỒN TẠI
-vì gcd(2,4)=2.
+inverse(2 modulo 4) DOES NOT EXIST
+because gcd(2,4)=2.
 ```
 
-### 5.2. Đồng nhất thức Bézout
+### 5.2. Bézout's Identity
 
-**Thuật toán Euclid mở rộng** trả một bộ:
+The **extended Euclidean algorithm** returns:
 
 ```text
 g = gcd(a,b)
-x, y thuộc Z
+x, y in Z
 a*x + b*y = g.
 ```
 
-Nếu g=1:
+If `g=1`:
 
 ```text
 a*x + b*y = 1
 => a*x ≡ 1 (mod b)
-=> x là một nghịch đảo của a modulo b.
+=> x is an inverse of a modulo b.
 ```
 
-Lấy `x mod b` để được nghịch đảo chuẩn trong [0,b).
+Take `x mod b` to obtain the canonical inverse in `[0,b)`.
 
-Ví dụ:
+Example:
 
 ```text
 30*(-1)+18*(2)=6
 gcd(30,18)=6.
 ```
 
-Đối với hai môđun đã rút gọn m',n', ta biết gcd=1; nếu Euclid mở rộng trả hệ số x của m' thì `x mod n'` là nghịch đảo cần dùng.
+For the reduced moduli `m',n'`, we know `gcd=1`; if Extended Euclid returns coefficient `x` of `m'`, then `x mod n'` is the inverse needed.
 
-### 5.3. Vì sao mã dùng BigInteger thay vì long?
+### 5.3. Why Does the Code Use `BigInteger` Instead of `long`?
 
-CRT có thể tạo chu kỳ:
+CRT can produce a period:
 
 ```text
 M = lcm(m1,...,mk)
 ```
 
-lớn hơn nhiều mọi môđun riêng lẻ. Với môđun đôi một nguyên tố cùng nhau, chu kỳ là tích của chúng. Ngay cả khi từng môđun vừa kiểu long, tích nhiều môđun có thể tràn long.
+much larger than any individual modulus. With pairwise coprime moduli, the period is their product. Even if each modulus fits in `long`, their product can easily overflow `long`.
 
-BigInteger cho phép cộng/nhân/chia/gcd/mod chính xác trên số nguyên lớn, giới hạn thực tế bởi bộ nhớ và thời gian. Mã tránh dùng một sentinel số như −1 hoặc Long.MAX_VALUE để đánh dấu vô nghiệm: dùng **Optional.empty()** để biểu diễn không có lớp nghiệm.
+`BigInteger` supports exact addition, multiplication, division, `gcd`, and `mod` on arbitrarily large integers, bounded practically only by memory and time. The code avoids using a numeric sentinel such as `−1` or `Long.MAX_VALUE` to signal no solution: it uses **`Optional.empty()`** to represent an inconsistent system.
 
-**Nhớ rằng BigInteger bất biến.** Các hàm `add`, `multiply`, `divide`, `mod` trả về giá trị mới; chúng không sửa đối tượng cũ. BigInteger.mod yêu cầu môđun **dương**.
+**Remember that `BigInteger` is immutable.** Methods `add`, `multiply`, `divide`, and `mod` return new instances; they do not mutate the receiver. `BigInteger.mod` requires a **positive** modulus.
 
-## 6. Giải hệ nhiều phương trình bằng cách gộp liên tiếp
+## 6. Solving Multi-Equation Systems by Sequential Merging
 
-Với hệ nhiều điều kiện, thuật toán đơn giản và thống nhất nhất là **merge** từng phương trình vào một kết quả đang có.
+For a system of many congruences, the simplest and most uniform algorithm **merges** one equation at a time into the running result.
 
-Khởi đầu bằng hệ rỗng:
+Start with the empty system:
 
 ```text
 current: x ≡ 0 (mod 1)
 ```
 
-Vì mọi số nguyên đều đồng dư 0 modulo1, trạng thái này biểu diễn tập nghiệm của **không có ràng buộc nào**.
+Because every integer is congruent to `0` modulo `1`, this state represents **zero constraints**.
 
-Với từng phương trình `x≡ai (mod mi)`:
+For each congruence `x≡ai (mod mi)`:
 
-1. Chuẩn hóa `ai=ai mod mi`, xác nhận mi>0.
-2. Gộp `current` với phương trình mới bằng công thức ở phần 4.
-3. Nếu `gcd(current.modulus,mi)` không chia hiệu hai số dư, dừng: **INCONSISTENT**.
-4. Nếu tương thích, thay `current` bằng lớp nghiệm chuẩn modulo lcm hai môđun.
+1. Normalize `ai=ai mod mi`, verifying `mi>0`.
+2. Merge `current` with the new congruence using the formula from Section 4.
+3. If `gcd(current.modulus,mi)` does not divide the difference of residues, stop: **INCONSISTENT**.
+4. If compatible, replace `current` with the canonical class modulo the `lcm` of the two moduli.
 
-Sau khi hết phương trình, current biểu diễn **chính xác toàn bộ nghiệm hệ**.
+After all equations are processed, `current` represents **the exact set of all solutions**.
 
-### 6.1. Giả mã đầy đủ
+### 6.1. Full Pseudocode
 
 ```text
 CRT_GENERAL(equations):
@@ -557,11 +557,11 @@ CRT_GENERAL(equations):
     return current
 ```
 
-**Không cần kiểm tra tính nguyên tố của các môđun.** Điều kiện của CRT là gcd và tính tương thích, không phải tất cả môđun đều là số nguyên tố.
+**No primality check on the moduli is needed.** CRT relies on `gcd` and compatibility, not on all moduli being prime.
 
-### 6.2. Ví dụ gộp ba phương trình không đôi một coprime
+### 6.2. Example Merging Three Non-Pairwise-Coprime Equations
 
-Hệ:
+System:
 
 ```text
 x ≡ 2 (mod 6)
@@ -569,13 +569,13 @@ x ≡ 8 (mod 14)
 x ≡ 2 (mod 15)
 ```
 
-Sau hai phương trình đầu:
+After the first two congruences:
 
 ```text
 current: x ≡ 8 (mod 42)
 ```
 
-Gộp với x≡2(mod15):
+Merge with `x≡2(mod 15)`:
 
 ```text
 a=8,m=42
@@ -583,23 +583,23 @@ b=2,n=15
 
 g=gcd(42,15)=3
 delta=2-8=-6
--6 chia hết cho 3 => tương thích
+-6 is divisible by 3 => compatible
 
 mr=42/3=14
 nr=15/3=5
 d'=-6/3=-2
 
-14*t ≡ -2 (mod5)
-4*t ≡ 3 (mod5)
-inverse(4 modulo5)=4
+14*t ≡ -2 (mod 5)
+4*t ≡ 3 (mod 5)
+inverse(4 modulo 5)=4
 
-t ≡ (-2)*4 = -8 ≡ 2 (mod5)
+t ≡ (-2)*4 = -8 ≡ 2 (mod 5)
 
 L=42*5=210
 r=8+42*2=92
 ```
 
-Kết quả:
+Result:
 
 ```text
 x ≡ 92 (mod 210)
@@ -609,32 +609,32 @@ x ≡ 92 (mod 210)
 92 mod 15 = 2
 ```
 
-Ở bước cuối, môđun kết quả là **210=lcm(6,14,15)**, không phải `6×14×15=1260`.
+At the final step, the resulting modulus is **`210=lcm(6,14,15)`**, not `6×14×15=1260`.
 
-### 6.3. Tại sao gộp dần không làm mất nghiệm?
+### 6.3. Why Does Sequential Merging Never Lose Solutions?
 
-Giả sử current là **toàn bộ nghiệm** của các phương trình đã xử lý:
+Suppose `current` represents **all solutions** to the equations processed so far:
 
 ```text
 x ≡ a (mod m)
 ```
 
-Một số x thỏa toàn bộ hệ cũ **khi và chỉ khi** x thuộc lớp a mod m. Thêm một điều kiện `x≡b(mod n)` tương đương lấy **giao của hai lớp đồng dư**. Thuật toán merge tính chính xác giao ấy (rỗng nếu bất tương thích, hoặc một lớp modulo lcm nếu tương thích). Vì vậy current mới vẫn tương đương toàn bộ hệ đã xử lý.
+An integer `x` satisfies the prior system **if and only if** `x` lies in `a mod m`. Adding `x≡b(mod n)` corresponds to taking the **intersection of two congruence classes**. The merge step computes that exact intersection (empty if incompatible, or a single class modulo `lcm` if compatible). Thus the new `current` remains equivalent to the entire prefix of equations.
 
-Dùng quy nạp theo số phương trình, sau vòng cuối, kết quả là đúng cho cả hệ. **Đây là lý do có thể gộp bằng một vòng lặp mà không cần giải toàn hệ từ đầu mỗi lần.**
+By induction on the number of congruences, after the final iteration, the result is exact for the whole system. **This is why we can merge in a single pass without re-solving the system from scratch at each step.**
 
-## 7. Chứng minh điều kiện g|b−a là cần và đủ
+## 7. Proof That `g|b−a` Is Necessary and Sufficient
 
-Xét:
+Consider:
 
 ```text
 x ≡ a (mod m)
 x ≡ b (mod n).
 ```
 
-### 7.1. Tính cần thiết
+### 7.1. Necessity
 
-Nếu x là nghiệm thì tồn tại s,t∈ℤ:
+If `x` is a solution, then there exist `s,t∈ℤ` such that:
 
 ```text
 x=a+m*s=b+n*t
@@ -642,193 +642,193 @@ x=a+m*s=b+n*t
 b-a=m*s-n*t.
 ```
 
-Số g=gcd(m,n) chia m và n, nên chia cả vế phải `m*s−n*t`. Vậy:
+`g=gcd(m,n)` divides both `m` and `n`, so it divides the right-hand side `m*s−n*t`. Thus:
 
 ```text
 g | (b-a).
 ```
 
-Nếu điều này sai, hệ chắc chắn **không thể có nghiệm**.
+If this fails, the system **cannot possibly have a solution**.
 
-### 7.2. Tính đủ
+### 7.2. Sufficiency
 
-Giả sử g chia b−a. Đặt m'=m/g, n'=n/g, d'=(b−a)/g. Ta có gcd(m',n')=1.
+Suppose `g` divides `b−a`. Set `m'=m/g`, `n'=n/g`, `d'=(b−a)/g`. We have `gcd(m',n')=1`.
 
-Theo Bézout, tồn tại u,v∈ℤ:
+By Bézout's theorem, there exist `u,v∈ℤ`:
 
 ```text
 m'*u + n'*v = 1.
 ```
 
-Nhân hai vế với d':
+Multiply both sides by `d'`:
 
 ```text
 m'*(d'*u) + n'*(d'*v) = d'.
 ```
 
-Lấy modulo n':
+Take modulo `n'`:
 
 ```text
 m'*(d'*u) ≡ d' (mod n').
 ```
 
-Vì vậy t=d'*u là một nghiệm cho phương trình rút gọn. Thay x=a+m*t sẽ thỏa đồng thời x≡a(mod m) và x≡b(mod n). Hệ **có nghiệm**.
+Hence `t=d'*u` is a solution to the reduced congruence. Substituting `x=a+m*t` satisfies both `x≡a(mod m)` and `x≡b(mod n)`. The system **is solvable**.
 
-### 7.3. Tính duy nhất modulo lcm
+### 7.3. Uniqueness Modulo `lcm`
 
-Nếu x,y đều là nghiệm, m và n đều chia x−y. Do đó:
+If `x,y` are both solutions, both `m` and `n` divide `x−y`. Therefore:
 
 ```text
 lcm(m,n) | (x-y).
 ```
 
-Ngược lại, nếu x là nghiệm, mọi số x+k*lcm(m,n) cũng thỏa hai phương trình. Bởi vậy tất cả nghiệm là **một lớp modulo lcm**, và có đúng một đại diện chuẩn trong `[0,lcm)`.
+Conversely, if `x` is a solution, every `x+k*lcm(m,n)` also satisfies both congruences. Therefore all solutions form **one class modulo `lcm`**, with a unique canonical representative in `[0,lcm)`.
 
-### 7.4. Mở rộng cho toàn hệ
+### 7.4. Extension to the Entire System
 
-Một hệ nhiều phương trình có nghiệm **khi và chỉ khi** từng cặp số dư phù hợp modulo gcd của hai môđun:
+A multi-equation system has a solution **if and only if** every pair of residues agrees modulo the `gcd` of their moduli:
 
 ```text
 ai ≡ aj (mod gcd(mi,mj))
-cho mọi cặp i,j.
+for all pairs i,j.
 ```
 
-Thuật toán gộp dần tránh phải kiểm tra tất cả O(k²) cặp riêng rẽ: ở mỗi bước, nó kiểm tra tương thích giữa **lớp nghiệm đã gộp** và điều kiện mới, rồi cập nhật. Nếu hoàn tất, kết quả là một lớp modulo `lcm(m1,...,mk)`.
+Sequential merging avoids testing all `O(k²)` pairs explicitly: at each step, it checks compatibility between the **already-merged class** and the new condition, then updates. Upon completion, the result is a single class modulo `lcm(m1,...,mk)`.
 
-**Điều dễ nhầm:** `gcd(m1,...,mk)=1` **không đủ** để áp dụng công thức tích hay kết luận mọi bộ số dư đều có nghiệm. Phải là **đôi một nguyên tố cùng nhau** đối với CRT cổ điển, hoặc dùng điều kiện tương thích của CRT tổng quát.
+**Common misconception:** `gcd(m1,...,mk)=1` is **not sufficient** to apply the product formula or claim every residue tuple is solvable. You need **pairwise coprimality** for classical CRT, or the compatibility check of generalized CRT.
 
-## 8. Các trường hợp biên quan trọng
+## 8. Important Boundary Cases
 
-### 8.1. Môđun bằng 1
+### 8.1. Modulus 1
 
 ```text
 x ≡ 123 (mod 1)
 x ≡ -999 (mod 1)
 ```
 
-Mọi số nguyên đều thỏa vì mọi số dư đều chuẩn hóa thành 0 modulo1. Gộp hai điều kiện cho:
+Every integer satisfies these because every residue normalizes to `0` modulo `1`. Merging both yields:
 
 ```text
 x ≡ 0 (mod 1).
 ```
 
-Trong thuật toán merge, nếu n'=1, chọn t=0 vì phương trình rút gọn modulo1 luôn đúng.
+In the merge algorithm, when `n'=1`, pick `t=0` since the reduced congruence modulo `1` always holds.
 
-### 8.2. Hệ rỗng
+### 8.2. Empty System
 
-Không có phương trình nào thì **mọi số nguyên** đều hợp lệ. Để giữ cùng kiểu biểu diễn, ta trả:
+With no equations, **every integer** is valid. To preserve the same return type, we return:
 
 ```text
 x ≡ 0 (mod 1).
 ```
 
-Đây là một quy ước thuận tiện cho API. Nó không có nghĩa là hệ rỗng chỉ có nghiệm x=0.
+This is a clean API convention. It does not mean an empty system only has the single solution `x=0`.
 
-### 8.3. Hai môđun bằng nhau
+### 8.3. Equal Moduli
 
 ```text
 x ≡ 17 (mod 12)
 x ≡ -7 (mod 12)
 ```
 
-Hai số dư chuẩn đều bằng 5:
+Both canonical residues equal `5`:
 
 ```text
 17 mod 12 = 5
 -7 mod 12 = 5
 ```
 
-Nên hệ tương thích và kết quả:
+So the system is compatible and returns:
 
 ```text
 x ≡ 5 (mod 12).
 ```
 
-Ngược lại:
+Conversely:
 
 ```text
 x ≡ 1 (mod 4)
 x ≡ 2 (mod 4)
 ```
 
-không thể đồng thời đúng, nên vô nghiệm.
+cannot both hold, so there is no solution.
 
-### 8.4. Môđun này chia hết môđun kia
+### 8.4. One Modulus Divides Another
 
-Ví dụ:
+Example:
 
 ```text
 x ≡ 5 (mod 12)
 x ≡ 1 (mod 4)
 ```
 
-Vì 12 chia hết 4 và 5 mod4=1, điều kiện mod4 **không bổ sung ràng buộc mới**. Kết quả vẫn là x≡5(mod12).
+Since `12` is divisible by `4` and `5 mod 4=1`, the mod-4 condition **adds no new constraint**. The result remains `x≡5(mod 12)`.
 
-Nếu điều kiện thứ hai là x≡2(mod4), chúng mâu thuẫn: không tồn tại nghiệm.
+If the second condition were `x≡2(mod 4)`, they conflict: no solution exists.
 
-### 8.5. Số dư âm hoặc lớn hơn môđun
+### 8.5. Negative Residues or Residues Exceeding the Modulus
 
 ```text
-x ≡ -1 (mod 5)  tương đương x ≡ 4 (mod 5)
-x ≡ 17 (mod 12) tương đương x ≡ 5 (mod 12)
+x ≡ -1 (mod 5)  is equivalent to x ≡ 4 (mod 5)
+x ≡ 17 (mod 12) is equivalent to x ≡ 5 (mod 12)
 ```
 
-Việc chuẩn hóa không thay đổi tập nghiệm. **Không phải** phải thêm một phương trình x≥0 để số dư không âm; chuẩn hóa số dư chỉ là chọn đại diện thuận tiện cho cùng lớp đồng dư.
+Normalization does not alter the solution set. You **do not** add a constraint `x≥0` to keep residues nonnegative; residue normalization simply picks a convenient representative for the same congruence class.
 
-### 8.6. Môđun 0 hoặc âm
+### 8.6. Modulus 0 or Negative
 
-Trong toán học, có thể dùng cách nói khác cho “chia hết bởi 0” hoặc đưa môđun âm về trị tuyệt đối, nhưng trong **định nghĩa thuật toán và API này**, ta **chỉ nhận môđun dương**.
+In mathematics, one might interpret "divisible by 0" differently or replace a negative modulus by its absolute value, but in **this algorithm and API definition**, we **accept only positive moduli**.
 
-- m=0: từ chối, không tính BigInteger.mod(0).
-- m<0: từ chối ở đầu vào, không âm thầm đổi thành |m|.
+- `m=0`: rejected; never evaluate `BigInteger.mod(0)`.
+- `m<0`: rejected at input; never silently convert to `|m|`.
 
-Quy ước nhất quán giúp tránh các lỗi khó theo dõi trong modulo và nghịch đảo.
+Consistent conventions prevent subtle bugs in modulo and inverse calculations.
 
-### 8.7. Nhiều nghiệm trong một đoạn [L,R]
+### 8.7. Counting Solutions Inside an Interval `[L,R]`
 
-Sau khi tính được lớp `x≡r(mod M)`, toàn bộ nghiệm có dạng `r+kM`. Nếu cần chỉ những nghiệm nằm trong [L,R], tìm các số nguyên k sao cho:
+After obtaining `x≡r(mod M)`, all solutions have the form `r+kM`. To restrict to solutions inside `[L,R]`, find integers `k` such that:
 
 ```text
 L <= r+k*M <= R.
 ```
 
-Vì M>0:
+Since `M>0`:
 
 ```text
 ceil((L-r)/M) <= k <= floor((R-r)/M).
 ```
 
-Đếm số nguyên k trong đoạn trên; nếu cận dưới lớn hơn cận trên, không có nghiệm trong khoảng dù hệ tổng quát có nghiệm.
+Count integers `k` in that range; if the lower bound exceeds the upper bound, there are zero solutions in the interval even when the general system is solvable.
 
-**Khi lập trình:** Chú ý phép chia nguyên của Java đối với số âm là làm tròn **về 0**, không tự động là floor/ceil toán học. Với BigInteger, có thể viết floorDiv/ceilDiv đúng theo dấu và dùng chúng để tính cận; không lấy đơn giản `(L-r)/M` cho mọi số âm nếu cần kết quả chính xác.
+**When coding:** Watch out that Java's integer division on negative numbers truncates **toward 0**, not mathematical floor/ceil. With `BigInteger`, write sign-aware `floorDiv/ceilDiv` helpers to compute the bounds; never simply evaluate `(L-r)/M` for negative values if exact bounds are required.
 
-### 8.8. Tìm nghiệm dương nhỏ nhất
+### 8.8. Finding the Smallest Positive Solution
 
-Nếu kết quả chuẩn `r∈[0,M)`:
+Given canonical result `r∈[0,M)`:
 
-- Nếu r>0, nghiệm nguyên dương nhỏ nhất là **r**.
-- Nếu r=0, nghiệm nguyên dương nhỏ nhất là **M**, vì 0 không phải số dương.
+- If `r>0`, the smallest positive integer solution is **`r`**.
+- If `r=0`, the smallest positive integer solution is **`M`**, because `0` is not positive.
 
-Nếu đề yêu cầu **không âm**, nghiệm nhỏ nhất luôn là r. Phải đọc rõ định nghĩa “dương” hay “không âm” trước khi in.
+If the problem asks for **nonnegative**, the smallest solution is always `r`. Read carefully whether "positive" or "nonnegative" is required before printing.
 
-## 9. Chương trình Java 17+ hoàn chỉnh
+## 9. Complete Java 17+ Program
 
-Tên tệp: **`ChineseRemainderTheoremDemo.java`**.
+Filename: **`ChineseRemainderTheoremDemo.java`**.
 
-Bản cài đặt dùng:
+This implementation includes:
 
-- `record Congruence(BigInteger residue, BigInteger modulus)`: validate môđun dương, chuẩn hóa residue về [0,m).
-- `extendedGcd(a,b)`: Euclid mở rộng trả gcd không âm và các hệ số Bézout.
-- `merge(first,second)`: CRT tổng quát cho hai lớp; trả Optional.empty nếu điều kiện gcd không thỏa.
-- `solve(List<Congruence>)`: bắt đầu từ x≡0(mod1), gộp mọi phương trình; trả một lớp nghiệm chuẩn hoặc không có nghiệm.
-- `verify(solution,equations)`: tự kiểm tra rằng nghiệm chuẩn đúng với mọi phương trình.
-- `bruteSmall(equations)`: **oracle độc lập** cho hệ nhỏ, liệt kê mọi x trong [0,lcm) bằng toán tử trên long; chỉ dùng với môđun nhỏ bảo đảm không tràn.
-- `randomizedCrossCheck()`: sinh 800 hệ ngẫu nhiên, trong đó một phần **chắc chắn tương thích** từ một nghiệm ẩn, phần còn lại ngẫu nhiên không có bảo đảm; đối chiếu kết quả CRT với oracle vét cạn, gồm hệ rỗng, môđun1, môđun trùng, môđun chung ước, số dư âm.
-- Một ca BigInteger có **môđun kết quả 81 chữ số**, chứng minh tránh tràn long.
+- `record Congruence(BigInteger residue, BigInteger modulus)`: validates positive modulus, normalizes residue into `[0,m)`.
+- `extendedGcd(a,b)`: Extended Euclid returning nonnegative `gcd` and Bézout coefficients.
+- `merge(first,second)`: generalized CRT for two classes; returns `Optional.empty()` if the `gcd` condition fails.
+- `solve(List<Congruence>)`: starts from `x≡0(mod 1)`, merges all equations; returns one canonical class or empty.
+- `verify(solution,equations)`: self-checks that the canonical solution satisfies every equation.
+- `bruteSmall(equations)`: **independent oracle** for small systems, enumerating every `x` in `[0,lcm)` using `long` arithmetic; used only on small moduli guaranteed not to overflow.
+- `randomizedCrossCheck()`: generates 800 random systems—half **guaranteed compatible** from a hidden witness, half completely random—and compares CRT against the brute-force oracle, covering empty systems, modulus `1`, duplicate moduli, shared-factor moduli, and negative residues.
+- A `BigInteger` case with an **81-digit output modulus**, demonstrating avoidance of `long` overflow.
 
-Mã không dùng `BigInteger.modInverse` trực tiếp: nó tự xây nghịch đảo từ kết quả Euclid mở rộng để giải thích rõ cơ chế lý thuyết.
+The code does not call `BigInteger.modInverse` directly: it derives the inverse from Extended Euclid to make the theoretical mechanism transparent.
 
-### 9.1. Mã Java 17 độc lập
+### 9.1. Standalone Java 17 Code
 
 ```java
 import java.math.BigInteger;
@@ -1148,16 +1148,16 @@ public class ChineseRemainderTheoremDemo {
 }
 ```
 
-### 9.2. Biên dịch và chạy
+### 9.2. Compile and Run
 
-Lưu toàn bộ code vào **ChineseRemainderTheoremDemo.java**, dùng JDK 17 trở lên:
+Save all the code to **`ChineseRemainderTheoremDemo.java`**, using JDK 17 or later:
 
 ```bash
 javac ChineseRemainderTheoremDemo.java
 java ChineseRemainderTheoremDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Coprime: x = 23 (mod 105)
@@ -1177,343 +1177,343 @@ Negative modulus rejected: modulus must be positive
 Random brute-force cross-check: PASS (800 systems)
 ```
 
-### 9.3. Giải thích output và các kiểm thử
+### 9.3. Explanation of Output and Tests
 
-**Coprime:** Với các môđun 3,5,7 đôi một nguyên tố cùng nhau, kết quả 23 modulo105. Có thể kiểm tra bằng công thức tích ở phần 2 hoặc gộp liên tiếp ở phần 6.
+**Coprime:** With pairwise coprime moduli `3,5,7`, the result is `23` modulo `105`. Can be verified via the product formula in Section 2 or sequential merging in Section 6.
 
-**Noncoprime compatible:** Môđun 6 và14 có gcd2; hiệu số dư 8−2=6 chia hết2 nên có nghiệm; chuẩn là 8 modulo42.
+**Noncoprime compatible:** Moduli `6` and `14` have `gcd=2`; residue difference `8−2=6` is divisible by `2`, so a solution exists; canonical answer is `8` modulo `42`.
 
-**Noncoprime incompatible:** Môđun 6 và14 cũng có gcd2 nhưng hiệu 2−1=1 không chia hết2; chính xác trả INCONSISTENT.
+**Noncoprime incompatible:** Moduli `6` and `14` also have `gcd=2`, but `2−1=1` is not divisible by `2`; correctly returns `INCONSISTENT`.
 
-**Chained compatible:** Sau gộp hai phương trình đầu, thêm điều kiện modulo15 và nhận 92 modulo210; chứng minh rằng kết quả không chỉ đúng cho hai phương trình.
+**Chained compatible:** After merging the first two congruences, adding the mod-15 condition produces `92` modulo `210`, proving correctness beyond two equations.
 
-**Negative residue / Normalized:** Số dư −1 modulo5 được đưa về4. Hệ với x≡2(mod3) cho x≡14(mod15).
+**Negative residue / Normalized:** Residue `−1` modulo `5` normalizes to `4`. Combining with `x≡2(mod 3)` yields `x≡14(mod 15)`.
 
-**Duplicate compatible:** Điều kiện 17 mod12 và −7 mod12 là cùng một lớp5 modulo12; kết quả không nhân đôi chu kỳ.
+**Duplicate compatible:** Conditions `17 mod 12` and `−7 mod 12` represent the exact same class `5 mod 12`; the period is not doubled.
 
-**Duplicate incompatible:** Hai số dư khác nhau modulo4 không thể cùng đúng; báo vô nghiệm.
+**Duplicate incompatible:** Different residues modulo `4` cannot hold simultaneously; reports inconsistent.
 
-**Only modulus1 / No equations:** Hai trường hợp đều biểu diễn **toàn bộ số nguyên** bằng x≡0(mod1); trong API, đó là nghiệm hợp lệ chứ không phải INCONSISTENT.
+**Only modulus 1 / No equations:** Both represent **all integers** via `x≡0(mod 1)`; in the API, that is a valid solution rather than `INCONSISTENT`.
 
-**Extended GCD:** Chương trình xác nhận tồn tại hệ số x,y cho `30x+18y=6`, phù hợp `gcd(30,18)=6`.
+**Extended GCD:** Confirms coefficients `x,y` exist for `30x+18y=6`, matching `gcd(30,18)=6`.
 
-**BigInteger:** Dùng hai môđun khoảng 10⁴⁰ nguyên tố cùng nhau; lcm có **81 chữ số**, lớn hơn rất nhiều long. Kiểm tra nghiệm bằng cách thế lại vào hai phương trình, cho verified=true.
+**BigInteger:** Uses two coprime moduli around `10⁴⁰`; the `lcm` has **81 digits**, far exceeding `long`. Plugging the solution back into both equations gives `verified=true`.
 
-**Zero/Negative modulus rejected:** Chính sách input không nhận môđun không dương; lỗi thông báo rõ ràng.
+**Zero/Negative modulus rejected:** Input policy rejects non-positive moduli with an explicit error message.
 
-**Random brute-force cross-check:** Bộ sinh với seed cố định tạo **800 hệ nhỏ**, mỗi hệ có 0–5 phương trình, môđun từ1 đến9, số dư có thể âm. Một nửa trường hợp được tạo dựa trên một nghiệm ẩn để chắc chắn tương thích; phần còn lại là ngẫu nhiên. Oracle tự tính lcm của các môđun nhỏ rồi **duyệt mọi x từ 0 đến lcm−1**, kiểm tra trực tiếp toàn hệ. Nó còn xác nhận nghiệm chuẩn là **duy nhất modulo lcm**. Sau đó so Optional<Congruence> từ CRT với đáp án brute force, và xác minh nghiệm bằng phép mod đối với từng phương trình. Chỉ in PASS nếu mọi hệ đều khớp.
+**Random brute-force cross-check:** A seeded generator creates **800 small systems**, each with 0–5 equations, moduli `1` to `9`, and possibly negative residues. Half are constructed from a hidden witness to guarantee consistency; the other half are purely random. The oracle computes the small `lcm` independently and **iterates every `x` from `0` to `lcm−1`**, testing every congruence directly. It also asserts that the canonical solution is **unique modulo `lcm`**. It then compares CRT's `Optional<Congruence>` against the brute-force answer and verifies the solution via `mod` on each equation. `PASS` is printed only if all systems match.
 
-### 9.4. Tại sao kết quả dùng Optional?
+### 9.4. Why Does the Return Type Use `Optional`?
 
-Hệ có nghiệm nhưng r=0 là **khác** với hệ vô nghiệm. Nếu dùng một số như 0 để báo lỗi, kết quả có thể bị nhầm với nghiệm hợp lệ x≡0(mod M). Trong Java:
+A solvable system with `r=0` is **different** from an inconsistent system. Using a sentinel like `0` to report error could be confused with a valid `x≡0(mod M)` solution. In Java:
 
 ```java
 Optional<Congruence> result = solve(equations);
 ```
 
-- `Optional.empty()`: hệ không có nghiệm.
-- `Optional.of(Congruence(r,M))`: mọi x=r+kM, k∈ℤ đều là nghiệm.
+- `Optional.empty()`: the system has no solution.
+- `Optional.of(Congruence(r,M))`: every `x=r+kM`, `k∈ℤ` is a solution.
 
-Nếu trả cấu trúc tự định nghĩa có cờ `hasSolution` thì cũng hợp lệ. Quan trọng là **không trộn trạng thái vô nghiệm với một số dư hợp lệ**.
+Returning a custom struct with a `hasSolution` flag is also valid. The key is **never mixing an unsolvable state with a valid residue**.
 
-## 10. Phân tích độ phức tạp
+## 10. Complexity Analysis
 
-Gọi k là số phương trình, và B là **số bit tối đa của các số nguyên trung gian**, đặc biệt có thể đạt khoảng số bit của `lcm(m1,...,mk)`.
+Let `k` be the number of congruences and `B` be **the maximum bit length of intermediate integers**, which can reach roughly the bit length of `lcm(m1,...,mk)`.
 
-### 10.1. Không phải tìm nghiệm bằng thử từng số
+### 10.1. Not Searching One by One
 
-Brute force tìm một đại diện bằng cách thử x từ 0 đến L−1, L=lcm mọi môđun; thời gian ít nhất O(kL) phép so sánh môđun nếu kiểm tra tất cả phương trình cho từng x. L có thể cực lớn (ví dụ 81 chữ số), nên vét cạn **không phù hợp làm thuật toán chính**.
+Brute force finds a representative by scanning `x` from `0` to `L−1`, where `L=lcm` of all moduli; that takes at least `O(kL)` modular comparisons to test every congruence for each `x`. Since `L` can be enormous (e.g., 81 digits), brute force **is infeasible as a primary solver**.
 
-CRT gộp cặp dùng **k vòng**, mỗi vòng gồm:
+Pairwise-merging CRT runs **`k` iterations**, each performing:
 
-- Một phép gcd.
-- Một phép chia hết để kiểm tra tương thích.
-- Một phép Euclid mở rộng trên môđun đã rút gọn (trừ khi n'=1).
-- Một số phép cộng, trừ, nhân, chia, modulo BigInteger.
+- One `gcd`.
+- One divisibility check for compatibility.
+- One Extended Euclid on reduced moduli (unless `n'=1`).
+- A few `BigInteger` additions, subtractions, multiplications, divisions, and mods.
 
-Số vòng Euclid là O(log max(m,n)) theo số bước chia của thuật toán số học thông thường. Nhưng **không được** khẳng định mọi phép BigInteger tốn O(1): cộng, nhân, chia và gcd trên các số B bit có độ phức tạp bit phụ thuộc B, cũng như thuật toán nhân/chia lớn được sử dụng trong JDK.
+The number of Euclidean steps is `O(log max(m,n))` in standard arithmetic divisions. Yet we **must not** claim every `BigInteger` operation is `O(1)`: addition, multiplication, division, and `gcd` on `B`-bit integers have bit complexity depending on `B` and the JDK's multi-precision arithmetic algorithms.
 
-Nếu tạm dùng **mô hình số học đơn vị** coi phép toán trên số nguyên có chi phí O(1), có thể mô tả gộp k phương trình là khoảng:
+Under the **unit-cost arithmetic model** (treating integer operations as `O(1)`), merging `k` congruences can be summarized qualitatively as:
 
 ```text
 O(k * log M)
 ```
 
-với M là cận lớn cho môđun trung gian. Đây là cách mô tả định tính số bước Euclid, **không phải cận thời gian bit chặt cho BigInteger**.
+where `M` bounds the intermediate moduli. This describes Euclidean step counts, **not a tight bit-complexity bound for `BigInteger`**.
 
-Trong thực tế, chương trình hoạt động đa thức theo số bit đầu vào và tăng theo kích thước của lcm; không tăng tuyến tính theo **giá trị số** của lcm như brute force.
+In practice, the program runs in polynomial time in the bit length of the inputs and scales with the size of the `lcm`, not linearly in the **numerical value** of the `lcm` like brute force.
 
-### 10.2. Kích thước kết quả
+### 10.2. Output Size
 
-Nếu đôi một nguyên tố cùng nhau:
+If pairwise coprime:
 
 ```text
 M = product(mi)
 log2(M) = sum log2(mi).
 ```
 
-Vậy số chữ số/bits của môđun kết quả có thể xấp xỉ **tổng** kích thước các môđun ban đầu. Không thể giả định kết quả luôn vừa int/long.
+Thus the digits/bits of the output modulus can roughly equal the **sum** of the initial moduli sizes. You cannot assume the result always fits in `int/long`.
 
-Nếu không đôi một nguyên tố cùng nhau:
+If not pairwise coprime:
 
 ```text
 M = lcm(mi)
 ```
 
-thường **nhỏ hơn tích**, đôi khi nhỏ hơn rất nhiều khi các môđun trùng hoặc chia hết nhau.
+is often **smaller than the product**, sometimes drastically smaller when moduli repeat or divide one another.
 
-### 10.3. Bộ nhớ
+### 10.3. Memory
 
-Thuật toán gộp có thể chỉ giữ current, một phương trình mới và các biến trung gian nên ngoài danh sách đầu vào cần O(B) bit cho một số lượng hằng định các BigInteger lớn ở mỗi bước (tùy các giá trị trung gian). Nếu nạp sẵn toàn bộ k phương trình, bộ nhớ còn gồm tổng các BigInteger của input.
+The merge algorithm needs to hold only `current`, the incoming congruence, and intermediate variables, requiring `O(B)` bits beyond the input list for a constant number of large `BigInteger`s per step (depending on intermediate values). If storing all `k` input equations upfront, memory also includes the total bit size of the input `BigInteger`s.
 
-Mã kiểm thử bruteSmall không phải một phần cần thiết của solver sản xuất; nó chỉ phục vụ xác minh, và có thể tốn thời gian theo giá trị lcm.
+The `bruteSmall` test helper is not part of a production solver; it exists solely for verification and scales with the numerical value of `lcm`.
 
-## 11. Hai cách tiếp cận và khi nào dùng
+## 11. Two Approaches and When to Use Each
 
-| Trường hợp | Cách phù hợp |
+| Scenario | Recommended approach |
 | --- | --- |
-| Mọi môđun đôi một nguyên tố cùng nhau | CRT cổ điển bằng tích M và nghịch đảo `Mi⁻¹` hoặc gộp cặp |
-| Môđun có thể trùng/chung ước | **Gộp cặp tổng quát** với gcd và điều kiện tương thích |
-| Chỉ có hai phương trình | Công thức merge trực tiếp |
-| Hệ dài và không biết trước tất cả phương trình | Giữ current rồi merge thêm từng phương trình |
-| Có khả năng kết quả vượt long | BigInteger; không tự ép về long |
-| Chỉ cần kiểm tra hệ có nghiệm | Merge rồi dừng sớm ở bất tương thích |
-| Cần nghiệm trong đoạn [L,R] | Sau CRT, giải bất đẳng thức cho k trong `r+kM` |
-| Chỉ cần số lượng nghiệm trong đoạn | Đếm k nguyên thỏa cận ceil/floor |
-| Môđun rất nhỏ và muốn kiểm tra code | Brute force trong một chu kỳ làm oracle |
-| Nhiều hệ trên cùng bộ môđun | Có thể tiền xử lý một phần tùy ràng buộc; cần giữ tương thích ở trường hợp không coprime |
+| All moduli are pairwise coprime | Classical CRT via product `M` and `Mi⁻¹`, or pairwise merging |
+| Moduli may repeat or share factors | **Generalized pairwise merging** with `gcd` and compatibility check |
+| Only two congruences | Direct merge formula |
+| Long system or streaming equations | Maintain `current` and merge one equation at a time |
+| Result might overflow `long` | `BigInteger`; never cast to `long` blindly |
+| Only checking consistency | Merge and short-circuit on the first conflict |
+| Need solutions in `[L,R]` | After CRT, solve the inequalities for `k` in `r+kM` |
+| Only counting solutions in an interval | Count integers `k` within `ceil/floor` bounds |
+| Very small moduli for testing | Brute-force over one period as an oracle |
+| Many systems sharing the same moduli | Partial precomputation possible depending on constraints; preserve compatibility checks if non-coprime |
 
-### 11.1. Có nhất thiết sử dụng công thức tích M không?
+### 11.1. Must We Use the Product Formula `M`?
 
-Không. Công thức tích của CRT cổ điển rất đẹp và thuận tiện khi môđun đôi một coprime. Nhưng nếu bài có môđun chung ước, **gộp cặp tổng quát** là một lựa chọn an toàn hơn vì:
+No. The classical CRT product formula is clean and convenient when moduli are pairwise coprime. However, if a problem allows moduli with common factors, **generalized pairwise merging** is much safer because it:
 
-- Tự kiểm tra hệ có nghiệm hay không.
-- Không đòi có nghịch đảo giữa các môđun chưa rút gọn.
-- Tự tính lcm thay vì nhân môđun vô điều kiện.
-- Áp dụng được cho cả các môđun đôi một coprime (khi g=1 ở mỗi bước).
+- Automatically tests consistency.
+- Does not require inverses between unreduced moduli.
+- Automatically computes `lcm` instead of multiplying moduli blindly.
+- Works identically on pairwise coprime moduli (where `g=1` at every step).
 
-Một hệ có các môđun đôi một coprime thì cả hai phương pháp cho **cùng một lớp nghiệm**, có thể khác cách biểu diễn trung gian trước khi chuẩn hóa.
+For pairwise coprime systems, both methods yield **the exact same congruence class**, differing only in intermediate representations before normalization.
 
-### 11.2. Garner's algorithm có thay thế CRT tổng quát không?
+### 11.2. Does Garner's Algorithm Replace Generalized CRT?
 
-**Garner** là biến thể giải CRT bằng biểu diễn mixed-radix, thường được sử dụng khi các môđun đôi một nguyên tố cùng nhau và muốn tránh tính một tích khổng lồ trong một số bước hoặc xử lý nghiệm dưới một môđun đích khác. Nhưng phiên bản Garner cơ bản vẫn cần các nghịch đảo giữa các môđun, nên **không tự xử lý hệ bất tương thích với môđun chung ước**.
+**Garner's algorithm** solves CRT using a mixed-radix representation, often used when moduli are pairwise coprime and you want to avoid forming a giant product in intermediate steps or reduce the answer modulo another target modulus. However, basic Garner still relies on pairwise inverses among the moduli, so it **does not natively handle inconsistent systems with shared-factor moduli**.
 
-Trong bài tổng quát này, **gcd-aware merge** là phương pháp nền tảng; Garner là một hướng mở rộng khi giả thiết thích hợp đã được xác minh.
+In this general setting, **gcd-aware merging** is the foundational method; Garner is an extension when its coprime assumptions are already verified.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-1. **Tưởng rằng mọi hệ đồng dư đều có nghiệm.** Khi môđun chung ước, số dư có thể bất tương thích.
-2. **Chỉ kiểm tra gcd của toàn bộ danh sách bằng1 rồi áp CRT cổ điển.** Cần **đôi một** coprime, không chỉ gcd tổng bằng1.
-3. **Không kiểm tra `gcd(m,n)|(b−a)` khi gộp.** Có thể tự dựng nghiệm cho hệ vô nghiệm.
-4. **Dùng môđun kết quả là m*n trong trường hợp chung ước.** Chu kỳ đúng là lcm=m*(n/g).
-5. **Lấy nghịch đảo m mod n khi gcd(m,n)>1.** Nghịch đảo không tồn tại.
-6. **Quên chia m,n và b−a cho gcd trước khi lấy inverse.** Phương trình rút gọn bị sai.
-7. **Đặt `m'=m/g` nhưng vẫn dùng modulo n thay vì `n'=n/g`.** Công thức t sai.
-8. **Lấy nghịch đảo với n'=1.** Điều kiện modulo1 không cần nghịch đảo; chọn t0=0.
-9. **Không chuẩn hóa số dư âm.** Giá trị `-1%5` trong Java bằng−1, không phải4.
-10. **Dùng `BigInteger.remainder` nhưng mong kết quả luôn không âm.** Với đầu vào âm, cần `mod` của BigInteger với môđun dương.
-11. **Dùng BigInteger.mod với môđun≤0.** API yêu cầu số chia dương; phải validate đầu vào.
-12. **Ghi `x=23` như nghiệm duy nhất trên ℤ.** Toàn bộ nghiệm của hệ mod 105 là 23+105k.
-13. **Không phân biệt nghiệm dương nhỏ nhất và nghiệm không âm nhỏ nhất.** Nếu r=0, nghiệm dương nhỏ nhất là M.
-14. **Dùng 0 làm dấu vô nghiệm.** r=0 là kết quả CRT hợp lệ.
-15. **Dùng −1 làm dấu vô nghiệm nhưng không có lớp kết quả.** Có nghiệm nguyên âm; nên dùng Optional/cờ rõ.
-16. **Tự đổi môđun âm thành dương khi API quy định từ chối.** Phải tuân thủ hợp đồng đầu vào.
-17. **Quên trường hợp môđun1.** Điều kiện modulo1 là vô điều kiện, không tạo mâu thuẫn.
-18. **Quên trường hợp hệ rỗng.** Về mặt logic, không có ràng buộc nên mọi số nguyên hợp lệ.
-19. **Giả định hai môđun bằng nhau luôn mâu thuẫn.** Nếu số dư chuẩn giống nhau, chúng là cùng điều kiện.
-20. **Giả định hai môđun bằng nhau luôn tương thích.** Nếu số dư chuẩn khác, hệ vô nghiệm.
-21. **Quên modulo chuẩn hóa r cuối cùng.** Nên đưa r vào [0,L), không giữ giá trị trung gian âm/lớn tùy ý.
-22. **Dùng int hoặc long cho tích môđun lớn.** Có thể tràn dù từng mi vừa long.
-23. **Tính `m*n/g` bằng long và tràn trước khi chia g.** Nếu dùng long, nên giảm trước khi nhân và kiểm tra overflow; BigInteger an toàn hơn.
-24. **Bắt lỗi arithmetic rồi in INCONSISTENT.** Overflow là lỗi số học của cài đặt, không chứng minh hệ vô nghiệm.
-25. **Nghĩ rằng nghịch đảo modulo luôn tồn tại.** Điều kiện là gcd=1 (với môđun>1).
-26. **Nhầm hệ số Bézout x với nghiệm CRT cuối.** Hệ số inverse chỉ hỗ trợ giải biến t trong x=a+m*t.
-27. **Không kiểm tra nghiệm bằng thế lại từng phương trình.** Có thể bỏ qua lỗi dấu/gcd/chuẩn hóa.
-28. **Dùng vòng for x từ0 đến tích môđun để làm solver chính.** Không khả thi khi chu kỳ rất lớn.
-29. **Tin brute force với vài test nhỏ là chứng minh lý thuyết.** Nó là kiểm thử; tính đúng phải dựa trên điều kiện gcd và Bézout.
-30. **Không phân biệt `lcm` với `gcd`.** gcd kiểm tra tương thích; lcm là chu kỳ nghiệm.
-31. **Trừ hai số dư không đúng thứ tự rồi áp công thức t không tương ứng.** Nếu chọn x=a+m*t thì delta=b−a; dùng chiều ngược phải điều chỉnh toàn công thức.
-32. **Cho rằng CRT chỉ áp dụng khi các môđun là số nguyên tố.** Chỉ cần đôi một coprime cho cổ điển, tổng quát còn cho phép chung ước.
-33. **Dùng phép chia nguyên mặc định của Java để tính ceil/floor cho k âm.** Phải xử lý làm tròn đúng theo toán học.
-34. **Đếm số nghiệm trên ℤ là một số hữu hạn.** Nếu hệ có nghiệm và mọi môđun dương, có vô hạn nghiệm nguyên; trong một chu kỳ có đúng một đại diện chuẩn.
-35. **Kết luận lcm kết quả bằng tích của môđun dù có trùng môđun.** Với m=n, lcm=m, không phải m².
-36. **Quên điều kiện tương thích sau khi gộp hai phương trình khi thêm phương trình thứ ba.** Phải kiểm tra với current (modulus lcm cũ).
-37. **Giữ số dư raw không chuẩn hóa rồi so trực tiếp bằng `==`.** Hai đại diện khác nhau có thể cùng lớp mod m.
-38. **Không kiểm tra BigInteger bất biến.** `a.add(b)` không sửa a; cần lấy giá trị trả về.
-39. **Nhầm mọi phương trình modulo1 thành x=0.** Chúng không ràng buộc giá trị x; x≡0(mod1) biểu diễn mọi số nguyên.
-40. **Chỉ chạy kiểm thử hệ coprime.** Lỗi chính của generalized CRT thường nằm ở gcd>1, môđun trùng, dư âm và vô nghiệm.
+1. **Assuming every system of congruences has a solution.** When moduli share factors, residues can conflict.
+2. **Checking only that the overall `gcd` of all moduli is `1` and applying classical CRT.** Classical CRT requires **pairwise** coprimality, not just global `gcd=1`.
+3. **Forgetting to check `gcd(m,n)|(b−a)` when merging.** You can end up fabricating a bogus solution for an inconsistent system.
+4. **Using `m*n` as the resulting modulus when moduli share factors.** The true period is `lcm=m*(n/g)`.
+5. **Seeking the inverse of `m` mod `n` when `gcd(m,n)>1`.** That inverse does not exist.
+6. **Forgetting to divide `m,n`, and `b−a` by `gcd` before inverting.** The reduced equation is wrong.
+7. **Setting `m'=m/g` while still working modulo `n` instead of `n'=n/g`.** Produces the wrong `t`.
+8. **Taking an inverse with `n'=1`.** A mod-1 congruence needs no inverse; set `t0=0`.
+9. **Not normalizing negative residues.** In Java, `-1%5` evaluates to `−1`, not `4`.
+10. **Using `BigInteger.remainder` while expecting a nonnegative result.** With negative inputs, use `BigInteger.mod` with a positive modulus.
+11. **Calling `BigInteger.mod` with `modulus≤0`.** The API requires a positive divisor; validate inputs first.
+12. **Reporting `x=23` as the unique solution over `ℤ`.** All solutions mod `105` are `23+105k`.
+13. **Confusing smallest positive solution with smallest nonnegative solution.** If `r=0`, the smallest positive solution is `M`.
+14. **Using `0` as a "no solution" sentinel.** `r=0` is a valid CRT answer.
+15. **Using `−1` as a "no solution" sentinel when negative solutions exist.** Use `Optional` or an explicit flag.
+16. **Silently flipping negative moduli to positive when the API contract rejects them.** Follow the input contract.
+17. **Forgetting the modulus-1 edge case.** A mod-1 constraint holds unconditionally and creates no conflict.
+18. **Forgetting the empty-system case.** Logically, zero constraints allow every integer.
+19. **Assuming equal moduli always conflict.** If their normalized residues match, they represent the same constraint.
+20. **Assuming equal moduli are always compatible.** If normalized residues differ, the system has no solution.
+21. **Forgetting the final modulo normalization of `r`.** Always reduce `r` into `[0,L)` rather than leaving an arbitrary negative/large intermediate value.
+22. **Using `int` or `long` for large modulus products.** Can overflow even when each `mi` fits in `long`.
+23. **Computing `m*n/g` in `long` and overflowing before dividing by `g`.** In `long`, divide before multiplying and check overflow; `BigInteger` is safer.
+24. **Catching an arithmetic error and printing `INCONSISTENT`.** Implementation overflow does not prove the system has no solution.
+25. **Assuming modular inverses always exist.** They require `gcd=1` (for modulus `>1`).
+26. **Confusing Bézout coefficient `x` with the final CRT solution.** The inverse only solves for `t` in `x=a+m*t`.
+27. **Not verifying the solution against every original congruence.** Misses sign, `gcd`, and normalization bugs.
+28. **Using a `for x = 0..product` loop as the primary solver.** Infeasible when the period is large.
+29. **Treating brute force on small tests as a theoretical proof.** It is testing; correctness comes from `gcd` and Bézout proofs.
+30. **Confusing `lcm` with `gcd`.** `gcd` checks compatibility; `lcm` is the solution period.
+31. **Subtracting residues in the wrong order without adjusting the `t` formula.** With `x=a+m*t`, `delta=b−a`; reversing it requires adapting the entire formula.
+32. **Believing CRT only applies to prime moduli.** Pairwise coprime suffices for classical CRT, and generalized CRT even allows shared factors.
+33. **Using Java's default integer division for `ceil/floor` on negative `k`.** Handle rounding mathematically.
+34. **Counting solutions over `ℤ` as finite.** If solvable with positive moduli, there are infinitely many integer solutions, with one unique canonical representative per period.
+35. **Concluding the resulting `lcm` equals the product despite duplicate moduli.** For `m=n`, `lcm=m`, not `m²`.
+36. **Skipping compatibility checks after merging two equations when adding a third.** Always test against `current` (with the accumulated `lcm` modulus).
+37. **Comparing unnormalized raw residues with `==`.** Different integers can belong to the same congruence class mod `m`.
+38. **Forgetting `BigInteger` immutability.** `a.add(b)` does not modify `a`; capture the return value.
+39. **Misreading every mod-1 equation as `x=0`.** It imposes no constraint on `x`; `x≡0(mod 1)` represents all integers.
+40. **Testing only coprime systems.** Most generalized CRT bugs hide in `gcd>1`, duplicate moduli, negative residues, and unsolvable cases.
 
-## 13. Bài tập tự luyện có đáp án
+## 13. Practice Exercises with Answers
 
-**Bài 1.** `x≡a(mod m)` nghĩa là gì?
+**Exercise 1.** What does `x≡a(mod m)` mean?
 
-**Đáp án:** m chia hết x−a, hay tồn tại k∈ℤ sao cho x=a+k*m.
+**Answer:** `m` divides `x−a`, i.e., there exists `k∈ℤ` such that `x=a+k*m`.
 
-**Bài 2.** Chuẩn hóa số dư −1 modulo5 được bao nhiêu?
+**Exercise 2.** What does residue `−1` modulo `5` normalize to?
 
-**Đáp án:** 4, vì −1≡4(mod5).
+**Answer:** `4`, since `−1≡4(mod 5)`.
 
-**Bài 3.** Điều kiện nào để CRT cổ điển bảo đảm luôn có nghiệm với mọi bộ số dư?
+**Exercise 3.** What condition guarantees classical CRT always has a solution for any residues?
 
-**Đáp án:** Các môđun **đôi một nguyên tố cùng nhau**.
+**Answer:** The moduli are **pairwise coprime**.
 
-**Bài 4.** gcd(6,10,15)=1 có đủ để khẳng định môđun đôi một coprime không?
+**Exercise 4.** Does `gcd(6,10,15)=1` suffice to prove the moduli are pairwise coprime?
 
-**Đáp án:** Không; gcd(6,10)=2, nên tập không đôi một coprime.
+**Answer:** No; `gcd(6,10)=2`, so the set is not pairwise coprime.
 
-**Bài 5.** Giải x≡2(mod3), x≡3(mod5), x≡2(mod7).
+**Exercise 5.** Solve `x≡2(mod 3), x≡3(mod 5), x≡2(mod 7)`.
 
-**Đáp án:** x≡23(mod105).
+**Answer:** `x≡23(mod 105)`.
 
-**Bài 6.** Với hệ bài 5, liệt kê ba nghiệm không âm nhỏ nhất.
+**Exercise 6.** For Exercise 5, list the three smallest nonnegative solutions.
 
-**Đáp án:** 23,128,233.
+**Answer:** `23, 128, 233`.
 
-**Bài 7.** Điều kiện có nghiệm cho hai đồng dư x≡a(modm), x≡b(modn) là gì?
+**Exercise 7.** What is the solvability condition for two congruences `x≡a(mod m)`, `x≡b(mod n)`?
 
-**Đáp án:** `gcd(m,n)|(b−a)`.
+**Answer:** `gcd(m,n)|(b−a)`.
 
-**Bài 8.** Chu kỳ nghiệm hai đồng dư tương thích là gì?
+**Exercise 8.** What is the solution period of two compatible congruences?
 
-**Đáp án:** `lcm(m,n) = m*(n/gcd(m,n))`.
+**Answer:** `lcm(m,n) = m*(n/gcd(m,n))`.
 
-**Bài 9.** Giải x≡2(mod6), x≡8(mod14).
+**Exercise 9.** Solve `x≡2(mod 6), x≡8(mod 14)`.
 
-**Đáp án:** x≡8(mod42).
+**Answer:** `x≡8(mod 42)`.
 
-**Bài 10.** Vì sao x≡1(mod6), x≡2(mod14) vô nghiệm?
+**Exercise 10.** Why is `x≡1(mod 6), x≡2(mod 14)` unsolvable?
 
-**Đáp án:** gcd(6,14)=2 không chia 2−1=1.
+**Answer:** `gcd(6,14)=2` does not divide `2−1=1`.
 
-**Bài 11.** Với m=6,n=14, g=2, phương trình rút gọn cho biến t có môđun bao nhiêu?
+**Exercise 11.** With `m=6, n=14, g=2`, what is the modulus of the reduced congruence for `t`?
 
-**Đáp án:** n'=14/2=7; từ x=a+6t, ta giải (6/2)t≡(b−a)/2(mod7).
+**Answer:** `n'=14/2=7`; from `x=a+6t`, we solve `(6/2)t≡(b−a)/2(mod 7)`.
 
-**Bài 12.** Nghịch đảo của 3 modulo7 bằng bao nhiêu?
+**Exercise 12.** What is the inverse of `3` modulo `7`?
 
-**Đáp án:** 5 vì 3×5=15≡1(mod7).
+**Answer:** `5`, because `3×5=15≡1(mod 7)`.
 
-**Bài 13.** Nghịch đảo của 2 modulo4 có tồn tại không?
+**Exercise 13.** Does the inverse of `2` modulo `4` exist?
 
-**Đáp án:** Không, vì gcd(2,4)=2.
+**Answer:** No, because `gcd(2,4)=2`.
 
-**Bài 14.** Giải hệ x≡−1(mod5), x≡2(mod3).
+**Exercise 14.** Solve `x≡−1(mod 5), x≡2(mod 3)`.
 
-**Đáp án:** x≡14(mod15).
+**Answer:** `x≡14(mod 15)`.
 
-**Bài 15.** Giải hệ ba phương trình x≡2(mod6), x≡8(mod14), x≡2(mod15).
+**Exercise 15.** Solve the three-equation system `x≡2(mod 6), x≡8(mod 14), x≡2(mod 15)`.
 
-**Đáp án:** x≡92(mod210).
+**Answer:** `x≡92(mod 210)`.
 
-**Bài 16.** Với hai điều kiện x≡17(mod12) và x≡−7(mod12), hệ có nghiệm không?
+**Exercise 16.** Given `x≡17(mod 12)` and `x≡−7(mod 12)`, is the system solvable?
 
-**Đáp án:** Có, cả hai là x≡5(mod12).
+**Answer:** Yes, both reduce to `x≡5(mod 12)`.
 
-**Bài 17.** Với x≡1(mod4) và x≡2(mod4), hệ có nghiệm không?
+**Exercise 17.** Given `x≡1(mod 4)` and `x≡2(mod 4)`, is the system solvable?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-**Bài 18.** Tập nghiệm của x≡123(mod1) là gì?
+**Exercise 18.** What is the solution set of `x≡123(mod 1)`?
 
-**Đáp án:** Mọi số nguyên, có thể biểu diễn x≡0(mod1).
+**Answer:** All integers, representable as `x≡0(mod 1)`.
 
-**Bài 19.** Hệ không có phương trình được solver biểu diễn thế nào?
+**Exercise 19.** How does the solver represent an empty system?
 
-**Đáp án:** x≡0(mod1), nghĩa là mọi số nguyên được chấp nhận.
+**Answer:** `x≡0(mod 1)`, meaning every integer is accepted.
 
-**Bài 20.** Nếu hệ cho x≡0(mod18), nghiệm **nguyên dương nhỏ nhất** là gì?
+**Exercise 20.** If a system yields `x≡0(mod 18)`, what is the **smallest positive integer** solution?
 
-**Đáp án:** 18; nghiệm không âm nhỏ nhất là0.
+**Answer:** `18`; the smallest nonnegative solution is `0`.
 
-**Bài 21.** Nếu x≡5(mod12) và x≡1(mod4), kết quả?
+**Exercise 21.** Given `x≡5(mod 12)` and `x≡1(mod 4)`, what is the result?
 
-**Đáp án:** x≡5(mod12), vì điều kiện modulo4 là hệ quả của điều kiện modulo12.
+**Answer:** `x≡5(mod 12)`, because the mod-4 condition is already implied by the mod-12 condition.
 
-**Bài 22.** Nếu x≡5(mod12) và x≡2(mod4), kết quả?
+**Exercise 22.** Given `x≡5(mod 12)` and `x≡2(mod 4)`, what is the result?
 
-**Đáp án:** Vô nghiệm vì 5 mod4=1 khác2.
+**Answer:** No solution, since `5 mod 4=1` differs from `2`.
 
-**Bài 23.** Vì sao trong công thức tích CRT, Mi=M/mi có nghịch đảo theo modulo mi?
+**Exercise 23.** Why does `Mi=M/mi` have an inverse modulo `mi` in the classical CRT product formula?
 
-**Đáp án:** Vì các môđun đôi một coprime nên gcd(Mi,mi)=1.
+**Answer:** Because the moduli are pairwise coprime, so `gcd(Mi,mi)=1`.
 
-**Bài 24.** Viết công thức nghiệm CRT cổ điển.
+**Exercise 24.** Write the classical CRT solution formula.
 
-**Đáp án:** `x≡Σ ai*Mi*inv(Mi mod mi) (mod M)`, M=∏mi, Mi=M/mi; với mi=1 có thể bỏ điều kiện ấy.
+**Answer:** `x≡Σ ai*Mi*inv(Mi mod mi) (mod M)`, `M=∏mi`, `Mi=M/mi`; any `mi=1` equation can be skipped.
 
-**Bài 25.** Euclid mở rộng trả gì ngoài gcd?
+**Exercise 25.** What does Extended Euclid return besides `gcd`?
 
-**Đáp án:** Hai hệ số nguyên x,y thỏa ax+by=gcd(a,b).
+**Answer:** Two integer coefficients `x,y` satisfying `ax+by=gcd(a,b)`.
 
-**Bài 26.** Vì sao hệ số Bézout của a khi gcd(a,m)=1 dùng làm inverse modulo m?
+**Exercise 26.** Why does Bézout's coefficient of `a` serve as an inverse modulo `m` when `gcd(a,m)=1`?
 
-**Đáp án:** Từ ax+my=1 suy ra ax≡1(mod m).
+**Answer:** From `ax+my=1`, taking modulo `m` gives `ax≡1(mod m)`.
 
-**Bài 27.** Môđun 6 và 14 có tích84 nhưng lcm42; tại sao CRT trả modulo42?
+**Exercise 27.** Moduli `6` and `14` have product `84` but `lcm` `42`; why does CRT return modulo `42`?
 
-**Đáp án:** Hiệu của hai nghiệm phải chia hết cả 6 và14, tức chia hết lcm42; đây là chu kỳ nhỏ nhất, không phải tích84.
+**Answer:** The difference between any two solutions must be divisible by both `6` and `14`, hence by `lcm=42`; that is the smallest positive period, not the product `84`.
 
-**Bài 28.** Tại sao không dùng Long.MAX_VALUE làm sentinel “vô nghiệm”?
+**Exercise 28.** Why not use `Long.MAX_VALUE` as a "no solution" sentinel?
 
-**Đáp án:** Số dư/kết quả có thể nhận giá trị rất lớn; trạng thái vô nghiệm nên biểu diễn bằng Optional.empty hoặc cờ riêng.
+**Answer:** Valid residues/results can be very large; unsolvable states should be represented via `Optional.empty` or a dedicated flag.
 
-**Bài 29.** Vì sao Java BigInteger có lợi trong CRT?
+**Exercise 29.** Why is Java `BigInteger` helpful in CRT?
 
-**Đáp án:** Lcm/tích môđun có thể vượt 64 bit, BigInteger giữ phép toán nguyên chính xác.
+**Answer:** The `lcm` or product of moduli can exceed 64 bits, and `BigInteger` keeps integer arithmetic exact.
 
-**Bài 30.** Nếu hệ trả x≡7(mod20), có bao nhiêu nghiệm trong [0,100]?
+**Exercise 30.** If a system returns `x≡7(mod 20)`, how many solutions lie in `[0,100]`?
 
-**Đáp án:** 5 nghiệm: 7,27,47,67,87.
+**Answer:** 5 solutions: `7, 27, 47, 67, 87`.
 
-**Bài 31.** Nếu hệ trả x≡0(mod10), có bao nhiêu nghiệm nguyên dương không vượt50?
+**Exercise 31.** If a system returns `x≡0(mod 10)`, how many positive integer solutions are at most `50`?
 
-**Đáp án:** 5 nghiệm: 10,20,30,40,50.
+**Answer:** 5 solutions: `10, 20, 30, 40, 50`.
 
-**Bài 32.** Công thức chọn k cho nghiệm r+kM trong [L,R]?
+**Exercise 32.** Formula for selecting `k` so `r+kM` lies in `[L,R]`?
 
-**Đáp án:** `ceil((L−r)/M)≤k≤floor((R−r)/M)` với M>0; phải xử lý làm tròn số âm chính xác.
+**Answer:** `ceil((L−r)/M)≤k≤floor((R−r)/M)` for `M>0`; handle negative rounding accurately.
 
-**Bài 33.** Muốn kiểm thử solver trên môđun nhỏ mà không dùng lại công thức CRT, làm gì?
+**Exercise 33.** To test the solver on small moduli without reusing the CRT formula, what can you do?
 
-**Đáp án:** Tính lcm nhỏ rồi duyệt từng x trong [0,lcm), kiểm tra phép chia lấy dư của từng phương trình; so với kết quả solver.
+**Answer:** Compute the small `lcm` and test every `x` in `[0,lcm)` against each congruence's remainder; compare against the solver's output.
 
-**Bài 34.** Có thể kết luận hệ vô nghiệm khi `gcd(m1,...,mk)=1` không?
+**Exercise 34.** Can you conclude a system is unsolvable or always solvable just from `gcd(m1,...,mk)=1`?
 
-**Đáp án:** Không. gcd tổng bằng1 không bảo đảm mọi cặp môđun tương thích; phải kiểm tra ràng buộc số dư.
+**Answer:** No. Global `gcd=1` neither guarantees pairwise coprimality nor compatibility across all pairs; check residue compatibility directly.
 
-**Bài 35.** Khi gộp hai phương trình đã tương thích, vì sao không cần lưu cả hai phương trình ban đầu?
+**Exercise 35.** After merging two compatible congruences, why don't you need to keep both original congruences?
 
-**Đáp án:** Vì kết quả x≡r(mod lcm) mô tả **chính xác giao tập nghiệm** của cả hai; có thể dùng làm ràng buộc duy nhất cho bước tiếp theo.
+**Answer:** Because `x≡r(mod lcm)` describes **the exact intersection of both solution sets** and can act as a single constraint for subsequent steps.
 
-## 14. Checklist trước khi nộp lời giải
+## 14. Pre-Submission Checklist
 
-| Hạng mục | Câu hỏi tự kiểm |
+| Item | Self-check question |
 | --- | --- |
-| Miền đầu vào | Mọi môđun đã được xác thực dương chưa? |
-| Chuẩn hóa | Số dư âm đã được đưa về [0,m) chưa? |
-| Trường hợp cổ điển | Có thực sự **đôi một** coprime hay không? |
-| Gộp tổng quát | Đã tính g=gcd(m,n) đúng chưa? |
-| Tương thích | Đã kiểm tra g chia hết b−a chưa? |
-| Rút gọn | Đã dùng m'=m/g, n'=n/g, d'=(b−a)/g chưa? |
-| Nghịch đảo | Chỉ lấy inverse sau khi gcd(m',n')=1 và n'>1? |
-| Môđun1 | Có xử lý n'=1 mà không tính inverse? |
-| Chu kỳ | Đã dùng lcm=m*(n/g), không dùng m*n khi g>1? |
-| Nghiệm chuẩn | Đã đưa r về [0,lcm) chưa? |
-| Tràn số | Dùng BigInteger hoặc có chứng minh cận và kiểm tra overflow? |
-| Vô nghiệm | Kết quả lỗi tách biệt hẳn số dư0 hợp lệ? |
-| Hệ rỗng | Quy ước x≡0(mod1) đã được hiểu rõ? |
-| Kết luận | Đã mô tả mọi nghiệm x=r+kM, k∈ℤ? |
-| Kiểm tra | Đã thay r vào **tất cả** phương trình? |
-| Kiểm thử | Có test coprime, noncoprime, vô nghiệm, dư âm, mod1, mod trùng? |
-| Đoạn giá trị | Nếu cần [L,R], đã tính ceil/floor đúng cả với số âm? |
+| Input domain | Have all moduli been validated positive? |
+| Normalization | Are negative residues brought into `[0,m)`? |
+| Classical case | Are the moduli genuinely **pairwise** coprime? |
+| General merge | Is `g=gcd(m,n)` computed properly? |
+| Compatibility | Did you check whether `g` divides `b−a`? |
+| Reduction | Did you use `m'=m/g`, `n'=n/g`, `d'=(b−a)/g`? |
+| Inverse | Is the inverse taken only after `gcd(m',n')=1` and `n'>1`? |
+| Modulus 1 | Is `n'=1` handled without taking an inverse? |
+| Period | Did you use `lcm=m*(n/g)` rather than `m*n` when `g>1`? |
+| Canonical residue | Is `r` reduced into `[0,lcm)`? |
+| Overflow | Do you use `BigInteger` or proven bounds and overflow checks? |
+| No solution | Is the unsolvable state clearly separated from valid residue `0`? |
+| Empty system | Is the `x≡0(mod 1)` convention clearly understood? |
+| Solution set | Did you specify all solutions `x=r+kM`, `k∈ℤ`? |
+| Verification | Did you plug `r` back into **all** equations? |
+| Testing | Did you test coprime, noncoprime, inconsistent, negative residues, mod 1, duplicate moduli? |
+| Interval bounds | When restricting to `[L,R]`, are `ceil/floor` exact for negative values too? |
 
-## Kết luận
+## Conclusion
 
-**Định lý phần dư Trung Hoa** biến một hệ nhiều phương trình đồng dư thành **một lớp đồng dư duy nhất**, nếu các ràng buộc tương thích.
+The **Chinese Remainder Theorem** collapses a system of congruences into **a single congruence class**, provided the constraints are compatible.
 
-- Với **môđun đôi một nguyên tố cùng nhau**, hệ luôn có nghiệm với mọi số dư; chu kỳ kết quả là **tích các môđun**, và có công thức trực tiếp bằng nghịch đảo modulo.
-- Với **môđun có thể chung ước**, hai phương trình `x≡a(modm)` và `x≡b(modn)` gộp được **khi và chỉ khi `gcd(m,n) | (b−a)`**; nếu gộp được, chu kỳ là **lcm(m,n)**.
-- Giải hệ dài bằng cách **bắt đầu ở x≡0(mod1), rồi gộp từng phương trình**. Mỗi bước giữ chính xác giao tập nghiệm đã xử lý; nếu gặp một mâu thuẫn thì toàn hệ vô nghiệm.
-- Dùng **Euclid mở rộng** để tính nghịch đảo sau khi đã rút gọn theo gcd; dùng **BigInteger** để không làm sai kết quả vì tràn số.
+- With **pairwise coprime moduli**, a solution always exists for any residues; the resulting period is **the product of the moduli**, with a direct construction via modular inverses.
+- With **moduli that may share factors**, two congruences `x≡a(mod m)` and `x≡b(mod n)` merge **if and only if `gcd(m,n) | (b−a)`**; when compatible, the period is **`lcm(m,n)`**.
+- Solve multi-equation systems by **starting at `x≡0(mod 1)` and merging one equation at a time**. Each step maintains the exact intersection of the processed solution sets; any conflict means the whole system has no solution.
+- Use **Extended Euclid** to compute the inverse after `gcd` reduction, and use **`BigInteger`** to prevent overflow from corrupting results.
 
-Hãy luôn trình bày kết quả theo **`x≡r(modM)`, 0≤r<M**, hoặc **INCONSISTENT**, và nhớ rằng x=r+kM cho mọi k∈ℤ mới là **toàn bộ tập nghiệm**. Nắm vững điều kiện gcd và việc gộp hai lớp đồng dư là đủ để giải phần lớn bài CRT trong lập trình thuật toán, kể cả khi môđun trùng nhau, có chung ước hoặc rất lớn.
+Always present solutions as **`x≡r(mod M)`, `0≤r<M`**, or **INCONSISTENT**, and remember that `x=r+kM` for all `k∈ℤ` represents **the full solution set**. Mastering the `gcd` compatibility condition and pairwise merging suffices for nearly all CRT problems in algorithmic programming, even when moduli repeat, share common divisors, or grow very large.

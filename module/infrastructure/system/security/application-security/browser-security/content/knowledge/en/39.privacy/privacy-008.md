@@ -1,196 +1,196 @@
-# Privacy budget — giới hạn dữ liệu giúp nhận diện trình duyệt
+# Privacy budget — limiting data that helps identify browsers
 
-> **Chương:** Privacy  
-> **Mục tiêu:** Hiểu privacy budget trong bối cảnh browser fingerprinting; biết entropy là gì và vì sao nhiều thuộc tính nhỏ có thể kết hợp thành dấu vân tay nhận diện; phân biệt mô hình Privacy Budget từng được đề xuất với API web đã chuẩn hóa; nắm các kỹ thuật giảm entropy, giảm độ chính xác, partitioning và giới hạn truy cập; đánh giá trade-off giữa quyền riêng tư, chống gian lận và tính năng; xây dựng quy trình audit dữ liệu và kiểm thử bằng DevTools.
+> **Chapter:** Privacy  
+> **Objective:** Understand privacy budget in the context of browser fingerprinting; understand what entropy is and why many small attributes can combine into an identifying fingerprint; distinguish the proposed Privacy Budget model from standardized web APIs; grasp techniques for entropy reduction, precision reduction, partitioning, and access gating; evaluate trade-offs between privacy, fraud prevention, and functionality; build a data-auditing workflow and test with DevTools.
 
-## 1. Privacy budget là gì?
+## 1. What is a privacy budget?
 
-**Privacy budget** là một mô hình được đề xuất để giới hạn lượng thông tin có thể được suy ra từ các API và thuộc tính của browser. Mục tiêu là giảm khả năng một website thu thập nhiều tín hiệu nhỏ rồi kết hợp chúng thành browser fingerprint có tính phân biệt cao.
+**Privacy budget** is a proposed model for limiting the amount of information that can be inferred from browser APIs and attributes. The goal is to reduce the ability of a website to collect many small signals and combine them into a highly distinctive browser fingerprint.
 
-Một trang web có thể quan sát nhiều đặc điểm của môi trường người dùng, ví dụ:
+A web page can observe many characteristics of a user's environment, such as:
 
-- Kích thước màn hình, viewport và device pixel ratio.
-- Ngôn ngữ, locale, timezone và định dạng ngày giờ.
-- User-Agent hoặc User-Agent Client Hints.
-- Số logical processor, device memory và khả năng phần cứng.
-- Khả năng render canvas, WebGL, audio hoặc font.
-- Các API, codec, media capability và feature được hỗ trợ.
+- Screen dimensions, viewport, and device pixel ratio.
+- Language, locale, timezone, and date/time formatting.
+- `User-Agent` or User-Agent Client Hints.
+- Logical processor count, device memory, and hardware capabilities.
+- Canvas, WebGL, audio, or font rendering behavior.
+- Supported APIs, codecs, media capabilities, and features.
 
-Từng thuộc tính có thể không nhận diện được một người riêng lẻ. Nhưng khi kết hợp nhiều thuộc tính, website có thể tạo một dấu vân tay đủ khác biệt để liên kết các lần truy cập.
+Individual attributes may not identify a person on their own. Yet when combined, a website can construct a fingerprint distinctive enough to link visits.
 
-Ý tưởng privacy budget là đặt giới hạn cho lượng thông tin phân biệt mà một bên có thể lấy từ các tín hiệu browser trong một phạm vi xác định. Khi giới hạn bị tiêu thụ, browser có thể giảm độ chính xác, trả giá trị tổng quát hoặc hạn chế một số truy vấn tiếp theo.
+The privacy budget idea sets a limit on how much distinguishing information a party can obtain from browser signals within a defined scope. Once the limit is consumed, the browser can reduce precision, return generalized values, or restrict subsequent queries.
 
-Đây là **mô hình thiết kế quyền riêng tư**, không phải một API phổ quát mà website có thể gọi để đọc số dư ngân sách của người dùng. Không giả định tồn tại một thuộc tính chuẩn như `navigator.privacyBudget` trên mọi browser.
+This is a **privacy design model**, not a universal API a website can call to read a user's budget balance. Do not assume a standard property like `navigator.privacyBudget` exists across all browsers.
 
-## 2. Vì sao browser cần hạn chế fingerprinting?
+## 2. Why do browsers need to limit fingerprinting?
 
-Cookie có thể bị xóa, chặn hoặc partition. Tuy nhiên, website vẫn có thể nhận diện browser bằng cách kết hợp thuộc tính của thiết bị và môi trường chạy.
+Cookies can be deleted, blocked, or partitioned. However, websites can still identify browsers by combining attributes of the device and runtime environment.
 
-Ví dụ, một website thu thập:
+For example, a website collects:
 
-1. Kích thước màn hình và viewport.
-2. Ngôn ngữ, timezone.
-3. User-Agent và platform.
-4. WebGL renderer hoặc canvas output.
-5. Danh sách font hoặc codec hỗ trợ.
-6. Một số đặc điểm hiệu năng/phần cứng.
+1. Screen size and viewport.
+2. Language and timezone.
+3. `User-Agent` and platform.
+4. WebGL renderer or canvas output.
+5. Installed font list or supported codecs.
+6. Performance/hardware characteristics.
 
-Tập hợp này có thể hiếm trong một nhóm người dùng và giúp liên kết các phiên truy cập, kể cả khi cookie khác nhau.
+This combination can be rare within a user cohort and help link browsing sessions, even when cookies differ.
 
-Fingerprinting có thể được dùng cho mục đích hợp lệ như phát hiện bot hoặc bảo vệ tài khoản, nhưng cũng có thể tạo tracking khó nhận biết và khó kiểm soát hơn cookie thông thường.
+Fingerprinting can serve legitimate purposes such as bot detection or account protection, yet can also enable tracking that is harder to notice and harder to control than standard cookies.
 
-Browser privacy controls tìm cách giảm khả năng các website quan sát tín hiệu quá chi tiết hoặc liên kết tín hiệu qua nhiều ngữ cảnh.
+Browser privacy controls aim to reduce websites' ability to observe overly granular signals or correlate signals across multiple contexts.
 
-## 3. Fingerprinting khác cookie tracking như thế nào?
+## 3. How does fingerprinting differ from cookie tracking?
 
-| Đặc điểm | Cookie tracking | Browser fingerprinting |
+| Characteristic | Cookie tracking | Browser fingerprinting |
 | --- | --- | --- |
-| Cơ chế | Định danh được lưu trong cookie/storage | Suy ra định danh từ đặc điểm browser/thiết bị |
-| Người dùng có thể xóa | Thường có thể xóa cookie/site data | Không có một mục dữ liệu duy nhất để xóa |
-| Bị ảnh hưởng bởi partitioning | Có | Có thể vẫn tồn tại nếu tín hiệu quan sát được không được giới hạn |
-| Khả năng thay đổi | Cookie ID có thể được rotate | Fingerprint có thể thay đổi khi browser/OS cập nhật hoặc môi trường đổi |
-| Rủi ro | Liên kết session và hoạt động | Liên kết phiên ngay cả khi không có định danh lưu trữ |
+| Mechanism | Identifier stored in cookies/storage | Derives identifier from browser/device traits |
+| User can clear | Usually can clear cookies/site data | No single data item to delete |
+| Affected by partitioning | Yes | Can persist if observable signals are not constrained |
+| Mutability | Cookie IDs can be rotated | Fingerprints may change when browser/OS updates or environment shifts |
+| Risk | Links sessions and activity | Links sessions even without stored identifiers |
 
-Fingerprint không nhất thiết là một ID cố định. Một số hệ thống dùng xác suất hoặc kết hợp nhiều tín hiệu để nhận ra cùng browser qua thời gian.
+A fingerprint is not necessarily a fixed ID. Some systems use probabilities or combine multiple signals to recognize the same browser over time.
 
-Privacy budget nhắm vào lượng thông tin có thể quan sát được, thay vì chỉ kiểm soát một nơi lưu ID.
+Privacy budgets target the amount of observable information rather than controlling only a single ID storage location.
 
-## 4. Entropy là gì?
+## 4. What is entropy?
 
-Trong ngữ cảnh fingerprinting, **entropy** mô tả mức độ bất định hoặc khả năng phân biệt mà một thuộc tính cung cấp.
+In the context of fingerprinting, **entropy** describes the uncertainty or distinguishing power an attribute provides.
 
-Nếu một thuộc tính có rất ít giá trị phổ biến, nó thường mang ít thông tin phân biệt. Nếu có nhiều giá trị hiếm và phân bố đa dạng, nó có thể cung cấp nhiều thông tin hơn.
+If an attribute has few common values, it generally carries little distinguishing information. If it has many rare values with a wide distribution, it can provide much more information.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Thuộc tính | Giá trị quan sát | Khả năng phân biệt khái quát |
+| Attribute | Observed value | General distinguishing power |
 | --- | --- | --- |
-| Ngôn ngữ | vi-VN | Thấp đến vừa, tùy nhóm |
-| Múi giờ | UTC+7 | Thấp trong một nhóm địa lý |
-| Độ rộng màn hình | 1920 | Vừa, tùy cách đo và phân bố |
-| WebGL renderer cụ thể | Tên GPU/driver chi tiết | Có thể cao hơn |
-| Kết hợp nhiều thuộc tính | Locale + screen + renderer + fonts | Có thể tăng mạnh |
+| Language | vi-VN | Low to moderate, depending on cohort |
+| Timezone | UTC+7 | Low within a geographic cohort |
+| Screen width | 1920 | Moderate, depending on measurement and distribution |
+| Specific WebGL renderer | Detailed GPU/driver name | Potentially higher |
+| Combined attributes | Locale + screen + renderer + fonts | Can rise sharply |
 
-Entropy thường được biểu diễn bằng bit. Trong mô hình lý tưởng, một tín hiệu có 1 bit thông tin có thể phân biệt hai nhóm có xác suất cân bằng. Nhưng không nên cộng máy móc số bit của mọi thuộc tính: các tín hiệu có thể tương quan, phân bố không đều hoặc phụ thuộc vào những tín hiệu đã biết.
+Entropy is often expressed in bits. In an idealized model, a signal carrying 1 bit of information splits two equally probable groups. However, do not mechanically add bit counts across attributes: signals can be correlated, unevenly distributed, or conditional on already-known signals.
 
-## 5. Entropy đơn lẻ và entropy kết hợp
+## 5. Individual entropy and combined entropy
 
-Giả sử phần lớn người dùng trong một nhóm có ngôn ngữ vi-VN và timezone UTC+7. Hai thuộc tính đó ít giúp phân biệt một người cụ thể trong nhóm.
+Suppose most users in a group share the `vi-VN` language and `UTC+7` timezone. Those two attributes do little to distinguish one specific person in the group.
 
-Nếu kết hợp thêm:
+When combined further with:
 
-- Một kích thước màn hình hiếm.
-- Một renderer WebGL ít gặp.
-- Một tập codec hoặc font đặc thù.
+- A rare screen resolution.
+- An uncommon WebGL renderer.
+- A distinctive set of codecs or fonts.
 
-Tổ hợp có thể trở nên hiếm hơn nhiều.
+The combination can become far rarer.
 
 ```mermaid
 flowchart TD
-  A["Tín hiệu locale"] --> F["Tổ hợp fingerprint"]
-  B["Tín hiệu màn hình"] --> F
-  C["Tín hiệu phần cứng"] --> F
-  D["Tín hiệu đồ họa/media"] --> F
-  E["Tín hiệu browser"] --> F
-  F --> R["Khả năng liên kết các lần truy cập"]
+  A["Locale signals"] --> F["Fingerprint combination"]
+  B["Screen signals"] --> F
+  C["Hardware signals"] --> F
+  D["Graphics/media signals"] --> F
+  E["Browser signals"] --> F
+  F --> R["Ability to link visits"]
 ```
 
-Đây là lý do privacy review cần xem xét tổng thể dữ liệu mà một origin và các bên thứ ba có thể kết hợp, không chỉ đánh giá từng API riêng lẻ.
+This is why privacy reviews must inspect the overall data an origin and third parties can combine, rather than evaluating each API in isolation.
 
-## 6. Mô hình Privacy Budget từng được đề xuất
+## 6. The previously proposed Privacy Budget model
 
-Một số đề xuất Privacy Budget cho browser hình dung mỗi website hoặc một phạm vi tương tự có một giới hạn thông tin có thể lấy từ các API fingerprinting.
+Some Privacy Budget proposals for browsers envisioned each website or similar scope having a cap on the information retrievable from fingerprinting APIs.
 
-Mô hình khái quát:
+Conceptual model:
 
-1. Browser xác định một tập API/thuộc tính có thể làm lộ thông tin phân biệt.
-2. Mỗi truy vấn hoặc nhóm tín hiệu được gán một chi phí privacy ước tính.
-3. Browser theo dõi tổng mức thông tin đã cung cấp trong phạm vi được chọn.
-4. Khi giới hạn bị chạm, browser có thể giảm độ chi tiết hoặc hạn chế dữ liệu tiếp theo.
+1. The browser identifies a set of APIs/attributes that can expose distinguishing information.
+2. Each query or signal group is assigned an estimated privacy cost.
+3. The browser tracks total information disclosed within the selected scope.
+4. Upon reaching the cap, the browser reduces granularity or restricts further data.
 
-Đây là cách diễn đạt ý tưởng, không phải mô tả một thuật toán đang được mọi browser triển khai. Việc định nghĩa đơn vị ngân sách, phạm vi tính, chi phí của từng tín hiệu và hành vi khi hết ngân sách là những vấn đề thiết kế khó.
+This describes the concept, not an algorithm deployed across all browsers. Defining budget units, calculation scope, signal costs, and exhaustion behavior involves hard design challenges.
 
-Không nên viết ứng dụng phụ thuộc vào một số dư privacy budget hay một lời gọi API chưa được chuẩn hóa.
+Do not build applications depending on a privacy budget balance or an unstandardized API call.
 
-## 7. Privacy Budget không phải một chuẩn API phổ quát
+## 7. Privacy Budget is not a universal API standard
 
-Tên gọi Privacy Budget từng xuất hiện trong các đề xuất giảm fingerprinting của nền tảng web. Tuy nhiên, website không có một API chuẩn, liên trình duyệt để:
+The name Privacy Budget appeared in web-platform anti-fingerprinting proposals. However, websites do not have a standard cross-browser API to:
 
-- Đọc tổng ngân sách của user.
-- Kiểm tra còn bao nhiêu bit.
-- Yêu cầu browser trừ một khoản ngân sách.
-- Nhận cùng một lỗi hết ngân sách trên mọi browser.
+- Read a user's total budget.
+- Check how many bits remain.
+- Ask the browser to deduct budget.
+- Receive consistent budget-exhaustion errors across browsers.
 
-Không viết code giả định:
+Do not write code assuming:
 
 ```js
-// Không phải API web chuẩn phổ quát.
+// Not a universal standard web API.
 const remaining = navigator.privacyBudget.remaining();
 ```
 
-Các browser hiện có thể áp dụng những biện pháp khác nhau như giảm độ chi tiết của User-Agent, partition storage, giới hạn API, yêu cầu permission, giảm entropy của một số giá trị hoặc chống tracking theo danh sách/chính sách riêng.
+Existing browsers apply differing measures such as `User-Agent` reduction, storage partitioning, API restrictions, permission gating, reducing entropy of select values, or list/policy-based anti-tracking.
 
-Khi thiết kế ứng dụng, hãy feature-detect API thực sự tồn tại và dựa vào tiêu chuẩn/tài liệu của browser mục tiêu. Privacy Budget nên được hiểu là mô hình tư duy cho data minimization và fingerprinting resistance.
+When designing applications, feature-detect APIs that actually exist and consult target browser documentation. Treat Privacy Budget as a mental model for data minimization and fingerprinting resistance.
 
-## 8. Phân biệt browser privacy budget với differential privacy budget
+## 8. Distinguishing browser privacy budget from differential privacy budget
 
-Thuật ngữ “privacy budget” còn được dùng trong **differential privacy**. Hai ngữ cảnh có liên quan về mục tiêu nhưng không đồng nhất:
+The term "privacy budget" is also used in **differential privacy**. The two contexts share related goals yet are not identical:
 
-| Khái niệm | Privacy budget trong browser fingerprinting | Privacy budget trong differential privacy |
+| Concept | Privacy budget in browser fingerprinting | Privacy budget in differential privacy |
 | --- | --- | --- |
-| Mục tiêu | Hạn chế thông tin nhận diện suy ra từ API browser | Giới hạn mức rò rỉ thống kê qua các phép phân tích |
-| Đơn vị | Từng được đề xuất theo entropy/chi phí tín hiệu | Thường dùng tham số epsilon (và delta) |
-| Cơ chế | Giảm độ chi tiết, hạn chế hoặc phân vùng API | Thêm nhiễu và composition accounting theo cơ chế DP |
-| Đối tượng | Browser, origin/site và API surface theo thiết kế | Dataset, query hoặc pipeline phân tích |
+| Goal | Limit identifying info inferred from browser APIs | Bound statistical leakage across analyses |
+| Unit | Proposed in terms of entropy/signal cost | Typically uses epsilon (and delta) parameters |
+| Mechanism | Reducing granularity, restricting, or partitioning APIs | Adding noise and composition accounting per DP mechanism |
+| Subject | Browser, origin/site, and API surface by design | Dataset, queries, or analytics pipelines |
 
-Không lấy epsilon trong differential privacy để tính số bit fingerprint browser. Cũng không giả định browser Privacy Budget proposal cung cấp differential privacy guarantee.
+Do not use differential privacy's epsilon to compute browser fingerprint bits. Nor should you assume browser Privacy Budget proposals deliver differential privacy guarantees.
 
-## 9. Các nguồn entropy phổ biến
+## 9. Common sources of entropy
 
-Một privacy audit nên kiểm tra nhiều nhóm tín hiệu:
+A privacy audit should inspect multiple signal categories:
 
-| Nhóm | Ví dụ | Rủi ro |
+| Group | Examples | Risk |
 | --- | --- | --- |
-| Browser identity | User-Agent, platform, vendor, Client Hints | Phân loại browser/OS và liên kết phiên |
-| Display | Screen size, viewport, pixel ratio, color depth | Tạo tổ hợp hiếm |
-| Locale | Language, timezone, calendar, number format | Suy ra vùng và đặc điểm người dùng |
-| Hardware | Logical cores, memory, device capability | Phân biệt thiết bị |
-| Graphics | Canvas, WebGL renderer/extensions | Tạo tín hiệu đặc thù theo GPU/driver |
-| Audio | Audio processing/output characteristics | Tín hiệu bổ sung cho fingerprint |
-| Fonts | Font availability/metrics | Phân biệt cấu hình hệ thống |
-| Media | Codec, camera capability, supported constraints | Phân biệt browser/thiết bị |
-| Network | IP, connection hints, timing | Suy ra vùng và tương quan hoạt động |
-| Behavior | Timing, interaction pattern | Có thể hỗ trợ profiling |
+| Browser identity | `User-Agent`, platform, vendor, Client Hints | Classifies browser/OS and links sessions |
+| Display | Screen size, viewport, pixel ratio, color depth | Creates rare combinations |
+| Locale | Language, timezone, calendar, number format | Infers region and user traits |
+| Hardware | Logical cores, memory, device capabilities | Distinguishes devices |
+| Graphics | Canvas, WebGL renderer/extensions | Produces GPU/driver-specific signals |
+| Audio | Audio processing/output characteristics | Additional fingerprinting signal |
+| Fonts | Font availability/metrics | Distinguishes system configurations |
+| Media | Codecs, camera capabilities, supported constraints | Distinguishes browser/device |
+| Network | IP, connection hints, timing | Infers region and correlates activity |
+| Behavior | Timing, interaction patterns | Can aid profiling |
 
-Không phải mọi thuộc tính đều được browser cung cấp trực tiếp hoặc có độ ổn định giống nhau. Một số API yêu cầu secure context, permission, user activation hoặc bị giới hạn theo browser.
+Not every attribute is exposed directly by browsers or shares equal stability. Some APIs require a secure context, permissions, user activation, or are restricted by browser.
 
-## 10. User-Agent reduction và Client Hints
+## 10. User-Agent reduction and Client Hints
 
-User-Agent truyền thống có thể tiết lộ browser, phiên bản, hệ điều hành và platform dưới dạng chuỗi dài. Browser có thể giảm độ chi tiết của một số phần để hạn chế fingerprinting.
+Traditional `User-Agent` strings can reveal browser, version, OS, and platform in a long string. Browsers may reduce granularity of certain parts to limit fingerprinting.
 
-User-Agent Client Hints cung cấp một số thông tin browser/platform qua header hoặc API có kiểm soát. Một số hint có độ entropy cao hơn cần cơ chế yêu cầu phù hợp và có thể chịu browser policy.
+User-Agent Client Hints supply select browser/platform info via controlled headers or APIs. Higher-entropy hints require explicit request mechanisms and may be governed by browser policy.
 
-Ví dụ server yêu cầu một số hint:
+Example of a server requesting hints:
 
 ```http
 Accept-CH: Sec-CH-UA-Platform-Version, Sec-CH-UA-Model
 ```
 
-Header này chỉ minh họa cơ chế Client Hints; việc browser gửi hint nào phụ thuộc hỗ trợ, policy và ngữ cảnh. Không yêu cầu high-entropy hints nếu không có mục đích chức năng cụ thể.
+This header illustrates only the Client Hints mechanism; which hints a browser sends depends on support, policy, and context. Do not request high-entropy hints without a concrete functional purpose.
 
-Đừng dùng User-Agent hoặc Client Hints làm bằng chứng xác thực, authorization hoặc anti-fraud duy nhất. Các giá trị này có thể thiếu, bị giảm, thay đổi hoặc giả mạo ở client không phải browser.
+Never use `User-Agent` or Client Hints as sole proof of authentication, authorization, or anti-fraud. These values can be absent, reduced, altered, or spoofed by non-browser clients.
 
-## 11. Giảm độ chi tiết thay vì thu thập giá trị chính xác
+## 11. Reducing granularity instead of collecting exact values
 
-Một cách giảm entropy là chỉ dùng độ chính xác cần thiết:
+One way to reduce entropy is to use only the precision required:
 
-- Dùng nhóm kích thước thay vì pixel chính xác.
-- Dùng locale ở mức cần cho định dạng thay vì thu thập toàn bộ đặc điểm.
-- Không lấy GPU renderer nếu chỉ cần biết WebGL có hoạt động.
-- Không đọc số core hoặc memory nếu không ảnh hưởng tính năng.
-- Chỉ yêu cầu media capability khi người dùng bắt đầu cuộc gọi.
+- Use size buckets instead of exact pixels.
+- Use locale only at the level needed for formatting rather than collecting every trait.
+- Omit GPU renderer if you only need to know whether WebGL works.
+- Skip reading core count or memory if it does not affect functionality.
+- Request media capabilities only when the user starts a call.
 
-Ví dụ phân nhóm viewport để chọn layout:
+Example bucketing viewport size to select layout:
 
 ```js
 function getLayoutClass(width) {
@@ -202,152 +202,152 @@ function getLayoutClass(width) {
 const layoutClass = getLayoutClass(window.innerWidth);
 ```
 
-Ứng dụng chỉ cần ba nhóm layout thay vì lưu chiều rộng chính xác vào analytics. Hãy tránh gửi giá trị thô nếu kết quả nhóm đã đủ cho mục đích.
+The application needs only three layout buckets rather than storing exact widths in analytics. Avoid sending raw values when bucketed outputs suffice.
 
-## 12. Giới hạn API và permission gating
+## 12. API restrictions and permission gating
 
-Một số API nhạy cảm yêu cầu user permission hoặc user activation. Đây là lớp kiểm soát quyền truy cập, nhưng không phải mọi fingerprinting signal đều cần permission.
+Some sensitive APIs require user permission or user activation. This provides an access-control layer, though not every fingerprinting signal requires permission.
 
-Ví dụ:
+Examples:
 
-- Camera/microphone cần permission theo browser/OS.
-- Geolocation cần permission.
-- Một số device API yêu cầu secure context và user activation.
-- Một số thông tin phần cứng có thể được cung cấp mà không có prompt.
+- Camera/microphone require browser/OS permission.
+- Geolocation requires permission.
+- Some device APIs require a secure context and user activation.
+- Certain hardware details may be exposed without a prompt.
 
-Không giả định permission prompt là giải pháp cho toàn bộ fingerprinting. Người dùng có thể đã cấp permission cho một tính năng nhưng không mong muốn ứng dụng thu thập thêm metadata không cần thiết.
+Do not assume permission prompts solve all fingerprinting. Users may grant permission for a feature without intending for the app to collect extra unnecessary metadata.
 
-Thiết kế theo nguyên tắc:
+Design principles:
 
-1. Chỉ gọi API khi tính năng cần.
-2. Giải thích mục đích trước khi xin quyền.
-3. Chỉ lấy thuộc tính tối thiểu.
-4. Không lưu hoặc gửi dữ liệu ngoài mục đích.
-5. Dừng thu thập khi tính năng kết thúc.
+1. Invoke APIs only when the feature needs them.
+2. Explain the purpose before prompting.
+3. Read only minimal attributes.
+4. Do not store or transmit data outside the stated purpose.
+5. Stop collecting when the feature ends.
 
-## 13. Partitioning giảm khả năng liên kết xuyên site
+## 13. Partitioning reduces cross-site linkability
 
-Storage partitioning tách trạng thái của bên thứ ba theo top-level site. Điều này giảm khả năng một widget dùng chung storage identifier để nhận diện browser trên nhiều website.
+Storage partitioning isolates third-party state by top-level site. This reduces the ability of a widget to use a shared storage identifier to recognize browsers across multiple websites.
 
-Ví dụ:
+Example:
 
-- Widget `widget.partner.test` được nhúng trong `shop.example`.
-- Cùng widget được nhúng trong `news.example`.
-- Browser cấp partition riêng theo top-level site cho loại storage được hỗ trợ.
+- Widget `widget.partner.test` is embedded on `shop.example`.
+- The same widget is embedded on `news.example`.
+- The browser assigns separate per-top-level-site partitions for supported storage types.
 
-Partitioning làm giảm một số cách liên kết bằng storage, nhưng không loại bỏ mọi tín hiệu fingerprint. Nếu widget vẫn thu thập cùng một tổ hợp canvas, WebGL, locale và IP, nó có thể tìm cách tương quan phiên theo tín hiệu đó.
+Partitioning reduces storage-based linkage, yet does not eliminate all fingerprint signals. If the widget still collects the same combination of canvas, WebGL, locale, and IP, it may still attempt to correlate sessions using those signals.
 
-Vì vậy, partitioning nên kết hợp với data minimization, giới hạn API và giảm độ chính xác của tín hiệu.
+Therefore, combine partitioning with data minimization, API restrictions, and reduced signal precision.
 
-## 14. Noise và randomization
+## 14. Noise and randomization
 
-Một số kỹ thuật có thể giảm khả năng fingerprint ổn định bằng cách thêm noise hoặc randomization vào kết quả.
+Some techniques can reduce fingerprint stability by adding noise or randomization to outputs.
 
-Ví dụ khái quát:
+General examples:
 
-- Làm tròn hoặc phân nhóm giá trị.
-- Trả kết quả chuẩn hóa thay vì chi tiết phần cứng.
-- Thêm nhiễu vào thống kê tổng hợp.
-- Dùng giá trị nhất quán theo một partition/session thay vì một giá trị ngẫu nhiên mới ở mọi lần đọc.
+- Rounding or bucketing values.
+- Returning standardized results rather than hardware specifics.
+- Adding noise to aggregate statistics.
+- Using a value consistent within one partition/session instead of a fresh random value on every read.
 
-Randomization cần được thiết kế cẩn thận. Nếu mỗi lần gọi API trả kết quả hoàn toàn ngẫu nhiên, ứng dụng có thể bị lỗi và attacker vẫn có thể lấy trung bình nhiều lần gọi để giảm tác động của noise.
+Randomization must be designed carefully. If every API call returns an entirely random value, legitimate apps may break and attackers can still average across multiple reads to cancel out noise.
 
-Noise trong một API đơn lẻ không tự tạo differential privacy guarantee. Muốn có bảo đảm DP cần mô hình dữ liệu, cơ chế nhiễu, accounting và phân tích composition rõ ràng.
+Noise on a single API does not create a differential privacy guarantee. True DP guarantees require an explicit data model, noise mechanism, accounting, and composition analysis.
 
-## 15. Privacy budget và data minimization
+## 15. Privacy budget and data minimization
 
-Data minimization là nguyên tắc thu thập, xử lý và lưu giữ dữ liệu ở mức cần thiết cho mục đích đã xác định.
+Data minimization is the principle of collecting, processing, and retaining only the data necessary for a defined purpose.
 
-Một ứng dụng nên hỏi:
+An application should ask:
 
-- Tính năng thực sự cần biết điều gì?
-- Có thể dùng capability detection thay vì nhận diện thiết bị chi tiết không?
-- Có thể xử lý tại client thay vì gửi dữ liệu lên server không?
-- Có thể lưu kết quả tổng hợp thay vì raw attributes không?
-- Dữ liệu cần giữ trong bao lâu?
-- Có bên thứ ba nào nhận dữ liệu không?
-- Người dùng có thể từ chối mà vẫn dùng được phần cốt lõi không?
+- What does the feature actually need to know?
+- Can capability detection replace detailed device identification?
+- Can processing stay on the client instead of sending data to the server?
+- Can aggregated outcomes be stored instead of raw attributes?
+- How long must data be retained?
+- Do any third parties receive the data?
+- Can users decline while still using core functionality?
 
-Privacy budget là một mô hình giới hạn lượng thông tin. Data minimization là cách thiết kế cụ thể để giảm thông tin ngay từ đầu. Hai khái niệm hỗ trợ nhau nhưng không thay thế nhau.
+Privacy budget is a model for bounding information disclosure. Data minimization is the concrete design practice of reducing data upfront. Both concepts reinforce each other without replacing one another.
 
-## 16. Privacy budget không phải quota API thông thường
+## 16. Privacy budget is not a conventional API quota
 
-Rate limit hoặc quota API thường giới hạn số lần gọi, số request hoặc tài nguyên tiêu thụ. Privacy budget quan tâm đến lượng thông tin có thể suy ra.
+API rate limits or quotas typically cap call counts, request rates, or resource consumption. A privacy budget focuses on the amount of inferable information.
 
-| Cơ chế | Đơn vị thường quan tâm | Mục tiêu |
+| Mechanism | Typical unit tracked | Goal |
 | --- | --- | --- |
-| Rate limit | Request/giây, request/ngày | Chống abuse và bảo vệ hạ tầng |
-| Storage quota | Byte hoặc dung lượng | Quản lý tài nguyên lưu trữ |
-| Permission | Quyết định cho phép/từ chối | Kiểm soát truy cập capability |
-| Privacy budget concept | Entropy/chi phí thông tin theo mô hình | Giảm fingerprinting |
+| Rate limit | Requests/second, requests/day | Prevent abuse and protect infrastructure |
+| Storage quota | Bytes or capacity | Manage storage resources |
+| Permission | Allow/deny decision | Control capability access |
+| Privacy budget concept | Modeled entropy/information cost | Reduce fingerprinting |
 
-Một website có thể gọi một API ít lần nhưng thu được tín hiệu entropy cao. Ngược lại, nhiều lần đọc cùng một giá trị phổ biến có thể không tăng nhiều thông tin mới. Vì vậy, chỉ đếm số request là chưa đủ để đo rủi ro fingerprinting.
+A website can call an API very few times yet harvest a high-entropy signal. Conversely, reading the same common value repeatedly may add little new information. Thus, counting requests alone does not measure fingerprinting risk.
 
-## 17. Privacy budget và chống gian lận
+## 17. Privacy budget and fraud prevention
 
-Một số hệ thống cần tín hiệu thiết bị để phát hiện bot, chiếm tài khoản hoặc giao dịch bất thường. Nhưng thu thập quá nhiều đặc điểm thiết bị có thể gây rủi ro riêng tư.
+Some systems need device signals to detect bots, account takeovers, or anomalous transactions. Yet collecting excessive device traits creates privacy risk.
 
-Hãy phân biệt:
+Distinguish between:
 
-- Tín hiệu cần thiết để bảo vệ một giao dịch cụ thể.
-- Dữ liệu cần cho telemetry và độ tin cậy hệ thống.
-- Dữ liệu có thể dùng để liên kết người dùng xuyên site.
-- Thuộc tính chỉ được thu thập vì “có thể hữu ích sau này”.
+- Signals necessary to protect a specific transaction.
+- Data needed for telemetry and system reliability.
+- Data usable for cross-site user correlation.
+- Attributes collected merely because "they might be useful later."
 
-Biện pháp cân bằng:
+Balancing measures:
 
-- Ưu tiên server-side risk signal có mục đích rõ.
-- Giới hạn retention và quyền truy cập.
-- Không dùng fingerprint như yếu tố duy nhất để từ chối người dùng.
-- Cho phép quy trình review/appeal khi hệ thống phát hiện nhầm.
-- Dùng tín hiệu thô hoặc nhóm có độ chính xác thấp hơn nếu đủ cho use case.
-- Tách dữ liệu bảo mật khỏi dữ liệu quảng cáo/analytics.
+- Prefer server-side risk signals with clear purposes.
+- Limit retention and access controls.
+- Never use fingerprints as the sole factor to block users.
+- Provide review/appeal workflows when systems trigger false positives.
+- Use coarser or lower-precision signals when sufficient for the use case.
+- Separate security data from advertising/analytics data.
 
-Privacy budget không tự quyết định một giao dịch là gian lận. Nó là một cách suy nghĩ về giới hạn thông tin, cần kết hợp threat model và yêu cầu sản phẩm.
+A privacy budget does not decide whether a transaction is fraudulent. It is a framework for thinking about information bounds, paired with threat modeling and product requirements.
 
-## 18. Rủi ro của việc đo fingerprint ở client
+## 18. Risks of client-side fingerprint measurement
 
-Một script fingerprint có thể đọc nhiều thuộc tính và gửi kết quả tới server. Rủi ro tăng khi:
+A fingerprinting script can read numerous attributes and send the result to a server. Risk escalates when:
 
-- Thu thập không có mục đích rõ.
-- Gửi raw signal thay vì kết quả cần thiết.
-- Dùng cùng ID giữa nhiều domain.
-- Chia sẻ với analytics/ad network.
-- Giữ dữ liệu lâu hoặc liên kết với tài khoản.
-- Không cho người dùng biết hoặc không có lựa chọn phù hợp.
+- Collection lacks a clear purpose.
+- Raw signals are transmitted instead of needed outputs.
+- The same ID is used across multiple domains.
+- Data is shared with analytics/ad networks.
+- Data is retained long-term or linked to accounts.
+- Users are neither informed nor given appropriate choices.
 
-Không nên tạo fingerprint toàn diện chỉ để “phân tích người dùng”. Nếu cần chống gian lận, xác định rõ tín hiệu tối thiểu và đánh giá tác động sai lệch tới người dùng có thiết bị hiếm hoặc công nghệ hỗ trợ.
+Never build comprehensive fingerprints merely for "user analytics." When required for fraud prevention, define minimal signals and assess disparate impact on users with rare devices or assistive technologies.
 
-## 19. Cách audit privacy surface của ứng dụng
+## 19. How to audit an application's privacy surface
 
-Lập danh sách API và thuộc tính browser mà ứng dụng thực sự sử dụng:
+Inventory the browser APIs and attributes your application actually uses:
 
-| Nhóm | Câu hỏi audit |
+| Category | Audit questions |
 | --- | --- |
-| Navigator | Có đọc UA, platform, hardwareConcurrency, deviceMemory không? |
-| Screen/window | Có gửi screen dimensions, pixel ratio hoặc viewport chính xác không? |
-| Graphics | Có đọc canvas/WebGL renderer hoặc extension không? |
-| Audio | Có tạo audio fingerprint hoặc đo output không? |
-| Fonts | Có dò font availability không? |
-| Media | Có enumerateDevices trước khi người dùng bắt đầu tính năng không? |
-| Network | Có thu IP, connection type hoặc timing ngoài nhu cầu không? |
-| Third-party scripts | Script bên ngoài có tự thu thập tín hiệu không? |
-| Storage | Có dùng identifier liên kết giữa nhiều site/partition không? |
+| Navigator | Does it read UA, platform, `hardwareConcurrency`, `deviceMemory`? |
+| Screen/window | Does it transmit exact screen dimensions, pixel ratio, or viewport? |
+| Graphics | Does it read canvas/WebGL renderer or extensions? |
+| Audio | Does it generate an audio fingerprint or measure output? |
+| Fonts | Does it probe font availability? |
+| Media | Does it call `enumerateDevices` before the user initiates the feature? |
+| Network | Does it collect IP, connection type, or timing beyond operational needs? |
+| Third-party scripts | Do external scripts collect signals on their own? |
+| Storage | Does it use identifiers linking across multiple sites/partitions? |
 
-Sau audit, phân loại mỗi tín hiệu:
+After auditing, classify each signal:
 
-1. Bắt buộc cho tính năng.
-2. Hữu ích nhưng có thể giảm độ chính xác.
-3. Chỉ phục vụ phân tích phụ.
-4. Không có mục đích rõ và nên loại bỏ.
+1. Mandatory for the feature.
+2. Helpful, but precision can be reduced.
+3. Used only for secondary analytics.
+4. Lacks clear purpose and should be removed.
 
-Không chỉ audit code của ứng dụng chính. Third-party script, SDK analytics, tag manager và widget nhúng cũng có thể quan sát browser surface.
+Do not audit only first-party application code. Third-party scripts, analytics SDKs, tag managers, and embedded widgets can also observe the browser surface.
 
-Phân biệt cách nhúng rất quan trọng: một file JavaScript được tải bằng thẻ `<script src="https://vendor.test/sdk.js">` thường chạy trong execution context và origin của document nhúng nó. Script đó có thể truy cập DOM và các API mà trang chủ được phép truy cập. Ngược lại, nội dung trong iframe có document và origin riêng, chịu SOP và các cơ chế delegation tương ứng. Vì vậy, thêm script bên thứ ba trực tiếp vào trang đồng nghĩa trao cho code đó mức tin cậy rất lớn; dùng iframe cô lập khi sản phẩm cho phép, đồng thời cấu hình sandbox và Permissions Policy phù hợp.
+Distinguishing embedding methods is essential: a JavaScript file loaded via `<script src="https://vendor.test/sdk.js">` normally executes in the execution context and origin of the embedding document. That script can access the DOM and APIs permitted to the host page. Conversely, content inside an iframe has its own document and origin, subject to SOP and relevant delegation mechanisms. Adding a third-party script directly to the page therefore grants that code immense trust; use isolated iframes where the product allows, and configure appropriate `sandbox` and Permissions Policy.
 
-## 20. Ví dụ audit code: chỉ lấy capability cần thiết
+## 20. Code audit example: reading only necessary capabilities
 
-Thay vì thu thập nhiều thông số thiết bị, có thể chỉ kiểm tra capability cần cho chức năng:
+Instead of harvesting detailed device parameters, check only the capability needed for the feature:
 
 ```js
 function getMediaFeatureSupport() {
@@ -363,13 +363,13 @@ const capabilities = getMediaFeatureSupport();
 renderCallOptions(capabilities);
 ```
 
-Ví dụ này trả về hai boolean để quyết định hiển thị lựa chọn. Nó không thu thập model thiết bị, GPU hoặc số core nếu giao diện không cần.
+This example returns two booleans to decide which options to display. It does not harvest device model, GPU, or core count when the UI does not need them.
 
-Nếu cần telemetry, có thể gửi nhóm capability thay vì toàn bộ thông tin phần cứng. Chỉ gửi khi có mục đích và policy dữ liệu rõ ràng.
+If telemetry is required, send capability groups instead of full hardware details—and only with a clear purpose and data policy.
 
-## 21. Ví dụ audit và giảm độ chính xác cho analytics
+## 21. Code audit example: coarsening precision for analytics
 
-Giả sử analytics chỉ cần phân nhóm màn hình:
+Suppose analytics only needs screen bucketing:
 
 ```js
 function screenClass(width) {
@@ -386,134 +386,134 @@ const event = {
 sendAnalytics(event);
 ```
 
-Không gửi `screen.width`, `screen.height`, `devicePixelRatio` và toàn bộ navigator fields nếu mục đích chỉ là biết layout nào được hiển thị.
+Do not send `screen.width`, `screen.height`, `devicePixelRatio`, and all `navigator` fields if the goal is simply knowing which layout rendered.
 
-Đảm bảo analytics SDK không tự thêm những thuộc tính khác ngoài schema đã kiểm duyệt.
+Ensure the analytics SDK does not automatically append additional attributes beyond the approved schema.
 
-## 22. Quan sát browser privacy behavior
+## 22. Observing browser privacy behavior
 
-Browser có thể áp dụng nhiều biện pháp:
+Browsers can apply multiple measures:
 
-- User-Agent reduction hoặc giới hạn high-entropy hints.
-- Partition cookie/storage theo top-level site.
-- Chặn tracker theo danh sách hoặc heuristics.
-- Giới hạn quyền truy cập API nhạy cảm.
-- Chuẩn hóa hoặc giảm độ chính xác của một số giá trị.
-- Thay đổi hành vi trong private/incognito mode.
+- `User-Agent` reduction or limiting high-entropy hints.
+- Partitioning cookies/storage by top-level site.
+- Blocking trackers via lists or heuristics.
+- Restricting access to sensitive APIs.
+- Standardizing or coarsening select values.
+- Changing behavior in private/incognito mode.
 
-Không có một bảng hành vi chung bất biến cho mọi browser và phiên bản. Hãy ghi rõ browser, version, OS, profile mode và privacy settings khi kiểm thử.
+There is no immutable universal behavior table across all browsers and versions. Document the exact browser, version, OS, profile mode, and privacy settings during testing.
 
-Một ứng dụng không nên phụ thuộc vào một tín hiệu fingerprint có độ ổn định cao. Browser có thể giảm hoặc thay đổi giá trị mà không báo trước theo cách ứng dụng mong đợi.
+Applications should not depend on a high-stability fingerprint signal. Browsers can reduce or alter values without notice in ways the application does not anticipate.
 
-## 23. Kiểm thử privacy surface bằng DevTools
+## 23. Testing the privacy surface with DevTools
 
-Thực hiện trong môi trường lab/staging. Không thu thập fingerprint của người khác hoặc gửi dữ liệu thiết bị thật tới dịch vụ không được phép.
+Perform in a lab/staging environment. Never collect fingerprints of real users or send real device data to unauthorized services.
 
-### Bước 1 — Tìm nơi đọc thuộc tính browser
+### Step 1 — Locate where browser properties are read
 
-Mở DevTools → Sources và tìm các API/thuộc tính như:
+Open DevTools → Sources and search for APIs/properties such as:
 
 - `navigator.userAgent`.
 - `navigator.userAgentData`.
 - `navigator.hardwareConcurrency`.
 - `navigator.deviceMemory`.
-- `screen.width` và `screen.height`.
+- `screen.width` and `screen.height`.
 - `devicePixelRatio`.
-- Canvas/WebGL API.
-- Media capability và enumerateDevices.
+- Canvas/WebGL APIs.
+- Media capabilities and `enumerateDevices`.
 
-Ghi nhận nơi đọc, nơi lưu và nơi gửi dữ liệu.
+Note where data is read, stored, and transmitted.
 
-### Bước 2 — Kiểm tra Network
+### Step 2 — Inspect Network
 
-Mở DevTools → Network và lọc request tới analytics, advertising hoặc telemetry endpoint. Kiểm tra payload có chứa:
+Open DevTools → Network and filter requests to analytics, advertising, or telemetry endpoints. Check whether payloads contain:
 
 - Raw device attributes.
-- Fingerprint hash hoặc identifier.
-- URL/referrer và campaign ID.
-- Dữ liệu từ third-party script.
+- Fingerprint hashes or identifiers.
+- URLs/referrers and campaign IDs.
+- Data from third-party scripts.
 
-Không chỉ tìm tên field; fingerprint có thể được gửi dưới dạng hash hoặc blob.
+Do not look solely for literal field names; fingerprints may be sent as hashes or blobs.
 
-### Bước 3 — So sánh top-level và iframe
+### Step 3 — Compare top-level and iframe
 
-Mở cùng widget ở top-level và trong iframe của một site khác. Quan sát storage partition, cookie và khả năng đọc các thuộc tính browser. Ghi rõ khác biệt do origin, site, permission hoặc browser policy.
+Open the same widget at top level and inside an iframe on another site. Observe storage partitions, cookies, and readable browser attributes. Note differences caused by origin, site, permissions, or browser policies.
 
-### Bước 4 — Thử privacy settings
+### Step 4 — Test privacy settings
 
-So sánh profile thường và private mode, hoặc bật tracking protection/third-party cookie blocking trong browser lab. Xem giá trị API, request và storage thay đổi thế nào.
+Compare a standard profile and private mode, or enable tracking protection/third-party cookie blocking in the lab browser. Observe how API values, requests, and storage change.
 
-### Bước 5 — Giảm dữ liệu
+### Step 5 — Reduce data
 
-Thay việc gửi giá trị chính xác bằng nhóm/coarse capability trong bản lab. So sánh analytics vẫn đáp ứng được câu hỏi sản phẩm hay không.
+Replace exact values with buckets/coarse capabilities in the lab build. Compare whether analytics still answers the product questions.
 
-### Bước 6 — Audit third-party scripts
+### Step 6 — Audit third-party scripts
 
-Tắt từng SDK/third-party script trong lab và so sánh request/thuộc tính được đọc. Ghi rõ bên nào nhận dữ liệu và có cần thiết không.
+Disable each SDK/third-party script in the lab and compare requests and properties accessed. Document which parties receive data and whether they are necessary.
 
-## 24. Chẩn đoán vấn đề thường gặp
+## 24. Troubleshooting common issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Device property trả undefined | Browser không hỗ trợ hoặc cố ý giảm/ẩn thuộc tính | Feature-detect và không phụ thuộc property đó |
-| UA khác giữa browser version | UA reduction hoặc thay đổi format | Dùng capability detection và Client Hints khi có lý do |
-| WebGL renderer không đọc được | Browser privacy control, GPU context hoặc policy | Không coi renderer là bắt buộc; fallback theo capability |
-| Fingerprint thay đổi sau update | Browser/OS/driver thay đổi | Không dùng fingerprint làm định danh ổn định duy nhất |
-| Widget nhận state khác trong iframe | Storage partitioning hoặc third-party policy | Thiết kế state theo partition/top-level site |
-| Analytics gửi nhiều thuộc tính hơn dự kiến | SDK tự động thu thập hoặc tag manager | Kiểm tra cấu hình SDK, schema và network payload |
-| Một số người dùng bị đánh dấu bot | Thiết bị hiếm hoặc privacy tool làm tín hiệu khác thường | Dùng nhiều tín hiệu, review và cơ chế appeal |
-| Private mode hoạt động khác | Browser giới hạn storage/API hoặc tăng privacy | Cung cấp fallback và kiểm thử riêng |
+| Device property returns `undefined` | Browser unsupported or intentionally reduces/hides property | Feature-detect and avoid depending on that property |
+| `User-Agent` differs across browser versions | UA reduction or format changes | Use capability detection and Client Hints when justified |
+| WebGL renderer unreadable | Browser privacy controls, GPU context, or policy | Do not treat renderer as mandatory; fall back by capability |
+| Fingerprint changes after update | Browser/OS/driver changed | Never use fingerprints as sole stable identifiers |
+| Widget receives different state in iframe | Storage partitioning or third-party policy | Design state per partition/top-level site |
+| Analytics sends more attributes than expected | SDK auto-collection or tag manager | Review SDK config, schema, and network payloads |
+| Certain users flagged as bots | Rare device or privacy tool produces unusual signals | Combine signals, apply review, and offer appeal mechanisms |
+| Private mode behaves differently | Browser limits storage/APIs or increases privacy | Provide fallbacks and test explicitly |
 
-## 25. Những ngộ nhận thường gặp
+## 25. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Privacy Budget là API có sẵn trên mọi browser.” | Đây là mô hình/đề xuất; không có API số dư phổ quát cho website. |
-| “Một thuộc tính browser không nhạy cảm thì tổ hợp cũng không nhạy cảm.” | Nhiều tín hiệu nhỏ có thể tạo fingerprint có tính phân biệt cao. |
-| “Entropy của các field chỉ cần cộng lại.” | Tín hiệu có thể tương quan và phân bố không đều; cần đánh giá entropy có điều kiện. |
-| “Privacy budget giống rate limit.” | Rate limit đếm request; privacy budget concept quan tâm lượng thông tin. |
-| “Browser privacy budget giống epsilon của differential privacy.” | Hai mô hình khác mục tiêu, đơn vị và cơ chế. |
-| “Chặn cookie là hết fingerprinting.” | API/browser attributes, IP và behavior vẫn có thể tạo tín hiệu. |
-| “Permission prompt bảo vệ mọi API fingerprinting.” | Nhiều thuộc tính không cần prompt; cần data minimization và giảm entropy. |
-| “Randomize mọi giá trị là đủ.” | Noise có thể bị trung bình hóa và phá tính năng; cần thiết kế có phân tích. |
-| “Fingerprint là ID cố định.” | Nó có thể thay đổi theo browser, OS, driver và môi trường. |
-| “Dùng fingerprint để chống gian lận luôn chính đáng.” | Cần mục đích, giới hạn dữ liệu, đánh giá sai lệch và retention rõ ràng. |
+| "Privacy Budget is an API built into every browser." | It is a model/proposal; there is no universal balance API for websites. |
+| "If individual browser attributes are non-sensitive, combining them is also non-sensitive." | Many small signals can combine into a highly distinguishing fingerprint. |
+| "Field entropies can simply be summed." | Signals can be correlated and unevenly distributed; evaluate conditional entropy. |
+| "Privacy budget is the same as rate limiting." | Rate limits count requests; the privacy budget concept focuses on information volume. |
+| "Browser privacy budget is identical to differential privacy epsilon." | The two models differ in goals, units, and mechanisms. |
+| "Blocking cookies stops all fingerprinting." | Browser/API attributes, IPs, and behavior can still produce signals. |
+| "Permission prompts protect all fingerprinting APIs." | Many properties require no prompt; data minimization and entropy reduction are needed. |
+| "Randomizing every value is sufficient." | Noise can be averaged out and break features; principled analysis is required. |
+| "A fingerprint is a fixed ID." | It can change across browsers, OSes, drivers, and environments. |
+| "Using fingerprinting for fraud prevention is always justified." | Clear purpose, data limits, bias evaluation, and bounded retention remain necessary. |
 
-## 26. Checklist thiết kế privacy-aware browser feature
+## 26. Checklist for designing privacy-aware browser features
 
-- Liệt kê browser API và thuộc tính thực sự được sử dụng.
-- Xác định mục đích cụ thể cho từng tín hiệu.
-- Đánh giá khả năng kết hợp tín hiệu và entropy có điều kiện.
-- Ưu tiên capability detection thay vì fingerprint thiết bị.
-- Giảm độ chính xác bằng grouping/coarsening khi đủ dùng.
-- Tránh high-entropy API nếu không cần cho chức năng.
-- Không tạo identifier xuyên site từ thuộc tính browser.
-- Xem xét top-level site và storage partitioning cho nội dung nhúng.
-- Kiểm soát third-party script, SDK, analytics và tag manager.
-- Không xem privacy budget proposal là API phổ quát hoặc bảo đảm có sẵn.
-- Phân biệt privacy budget browser với differential privacy epsilon.
-- Không dùng fingerprint làm yếu tố duy nhất để xác thực hoặc chặn user.
-- Giới hạn retention, quyền truy cập và nơi chia sẻ dữ liệu.
-- Cung cấp fallback khi browser giảm/ẩn thuộc tính.
-- Kiểm thử browser/version/OS/privacy mode khác nhau.
-- Ghi nhận rõ trade-off giữa anti-fraud, chức năng và quyền riêng tư.
+- List browser APIs and attributes actually used.
+- Define a concrete purpose for every signal.
+- Assess signal combinability and conditional entropy.
+- Prefer capability detection over device fingerprinting.
+- Reduce precision via grouping/bucketing when sufficient.
+- Avoid high-entropy APIs unless required for functionality.
+- Do not build cross-site identifiers from browser attributes.
+- Account for top-level site and storage partitioning in embedded content.
+- Govern third-party scripts, SDKs, analytics, and tag managers.
+- Do not treat the privacy budget proposal as a universal or guaranteed API.
+- Distinguish browser privacy budget from differential privacy epsilon.
+- Never use fingerprints as the sole factor to authenticate or block users.
+- Bound retention, access privileges, and data sharing.
+- Provide fallbacks when browsers reduce/hide properties.
+- Test across differing browsers/versions/OSes/privacy modes.
+- Document trade-offs between anti-fraud, functionality, and privacy.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-check questions
 
-1. Privacy budget trong browser fingerprinting nhằm giải quyết vấn đề gì?
-2. Fingerprinting khác cookie tracking ở điểm nào?
-3. Entropy mô tả khả năng phân biệt của tín hiệu như thế nào?
-4. Vì sao nhiều thuộc tính nhỏ có thể tạo fingerprint mạnh?
-5. Mô hình Privacy Budget từng được đề xuất hoạt động khái quát ra sao?
-6. Vì sao website không nên giả định có navigator.privacyBudget?
-7. Privacy budget browser khác differential privacy budget thế nào?
-8. Những nhóm browser API nào có thể tạo entropy?
-9. User-Agent reduction và Client Hints giúp giảm lộ thông tin ra sao?
-10. Data minimization và coarse-graining giảm rủi ro như thế nào?
-11. Storage partitioning giúp hạn chế liên kết xuyên site ra sao?
-12. Vì sao randomization không tự tạo differential privacy guarantee?
-13. Rate limit khác privacy budget ở đơn vị và mục tiêu nào?
-14. Cần cân bằng anti-fraud với privacy và false positive ra sao?
-15. Những bước nào cần thực hiện khi audit privacy surface bằng DevTools?
+1. What problem does privacy budget in browser fingerprinting aim to solve?
+2. How does fingerprinting differ from cookie tracking?
+3. How does entropy describe a signal's distinguishing power?
+4. Why can many small attributes combine into a strong fingerprint?
+5. How does the proposed Privacy Budget model work at a high level?
+6. Why should websites not assume `navigator.privacyBudget` exists?
+7. How does a browser privacy budget differ from a differential privacy budget?
+8. Which groups of browser APIs can generate entropy?
+9. How do `User-Agent` reduction and Client Hints reduce information exposure?
+10. How do data minimization and coarse-graining reduce risk?
+11. How does storage partitioning limit cross-site correlation?
+12. Why does randomization alone not provide a differential privacy guarantee?
+13. How do rate limits differ from privacy budgets in units and goals?
+14. How should anti-fraud be balanced against privacy and false positives?
+15. What steps should be taken when auditing the privacy surface with DevTools?
 
-**Ghi nhớ:** Privacy budget là mô hình giới hạn lượng thông tin phân biệt mà browser API có thể tiết lộ, nhằm giảm khả năng kết hợp tín hiệu thành fingerprint. Nó không phải API phổ quát và không đồng nghĩa quota request hay epsilon của differential privacy. Cách triển khai privacy-aware là thu thập ít dữ liệu, ưu tiên capability detection, giảm độ chính xác, partition trạng thái, kiểm soát third-party script và kiểm thử trên browser thực tế. Hãy cân bằng nhu cầu bảo mật/chống gian lận với quyền riêng tư, retention và khả năng giải thích cho người dùng.
+**Remember:** Privacy budget is a model for limiting the distinguishing information browser APIs can expose, reducing the ability to combine signals into fingerprints. It is not a universal API and is not synonymous with request quotas or differential privacy epsilon. Privacy-aware engineering collects minimal data, favors capability detection, reduces precision, partitions state, governs third-party scripts, and tests on real browsers. Balance security/anti-fraud needs with privacy, bounded retention, and explainability to users.

@@ -1,323 +1,323 @@
-# Phân biệt mục tiêu kiểm thử với mục tiêu sửa lỗi hoặc cải tiến sản phẩm
+# Distinguishing Testing Objectives from Defect-Fixing or Product-Improvement Objectives
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chiến lược VALIDATION_TESTING_STRATEGY, một hoạt động có thể liên quan đến kiểm thử, sửa lỗi và cải tiến sản phẩm nhưng ba loại mục tiêu này trả lời ba câu hỏi khác nhau. Kiểm thử nhằm thu thập bằng chứng và cung cấp thông tin về chất lượng hoặc rủi ro. Sửa lỗi nhằm loại bỏ nguyên nhân khiến phần mềm không đáp ứng hành vi mong đợi. Cải tiến sản phẩm nhằm tăng giá trị hoặc khả năng sử dụng của sản phẩm theo nhu cầu đã xác định.
+In the VALIDATION_TESTING_STRATEGY, an activity may relate to testing, defect fixing, and product improvement, yet these three types of objectives answer three different questions. Testing aims to gather evidence and provide information about quality or risk. Defect fixing aims to eliminate the cause preventing software from meeting expected behavior. Product improvement aims to increase the value or usability of the product according to an identified need.
 
-Nếu không phân biệt rõ, nhóm có thể dùng số lượng test case làm thước đo thành công của việc sửa lỗi, coi một yêu cầu tính năng mới là lỗi, hoặc kết thúc kiểm thử mà chưa có quyết định về rủi ro còn lại. Bài học này giúp nhóm xác định đúng mục tiêu, chọn tiêu chí đánh giá phù hợp và phối hợp ba hoạt động thành một quy trình có thể truy vết.
+Without a clear distinction, a team might use test case counts as a measure of defect-fixing success, treat a new feature request as a bug, or end testing without a decision on residual risk. This lesson helps teams define the right objective, choose appropriate evaluation criteria, and coordinate the three activities into a traceable workflow.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt mục tiêu kiểm thử, mục tiêu sửa lỗi và mục tiêu cải tiến sản phẩm.
-- Chuyển một vấn đề hoặc yêu cầu thành mục tiêu có thể đánh giá.
-- Chọn bằng chứng và chỉ số phù hợp cho từng loại mục tiêu.
-- Phân loại kết quả kiểm thử thành lỗi, yêu cầu cải tiến hoặc rủi ro được chấp nhận.
-- Xác định cách kiểm thử lại, kiểm thử hồi quy và xác nhận thay đổi sau khi sửa hoặc cải tiến.
+- Distinguish testing objectives, defect-fixing objectives, and product-improvement objectives.
+- Turn an issue or request into an evaluable objective.
+- Select appropriate evidence and metrics for each type of objective.
+- Classify test findings as defects, improvement requests, or accepted risks.
+- Define how to perform retesting, regression testing, and change validation after a fix or improvement.
 
-## 1. Vì sao cần phân biệt ba loại mục tiêu?
+## 1. Why Distinguish the Three Types of Objectives?
 
-Trong một dự án, các hoạt động thường nối tiếp nhau. Người kiểm thử thực hiện một kịch bản, phát hiện kết quả sai, ghi nhận lỗi; nhà phát triển sửa mã; nhóm sản phẩm đề xuất một thay đổi để trải nghiệm tốt hơn; người kiểm thử xác nhận bản sửa và đánh giá ảnh hưởng của thay đổi. Vì cùng xuất hiện trong một luồng công việc, các mục tiêu dễ bị gộp thành một câu chung như “nâng cao chất lượng”.
+In a project, activities often follow one another in sequence. A tester executes a scenario, observes an incorrect result, and logs a defect; a developer fixes the code; the product team proposes a change for a better experience; the tester verifies the fix and evaluates the impact of the change. Because they appear in the same workflow, these objectives are easily lumped together into a generic phrase like "improve quality."
 
-Mục tiêu chung như vậy chưa đủ để điều hành công việc. Nó không cho biết:
+Such a generic objective is insufficient to manage work. It does not tell us:
 
-- Nhóm cần tìm hiểu điều gì và cần bằng chứng nào?
-- Hành vi nào đang sai so với yêu cầu hoặc hợp đồng đã thống nhất?
-- Người dùng cần giá trị mới nào ngoài hành vi hiện tại?
-- Ai quyết định mức rủi ro có thể chấp nhận?
-- Điều kiện nào cho phép đóng hoạt động hoặc đưa thay đổi đến người dùng?
+- What does the team need to learn, and what evidence is required?
+- Which behavior is wrong relative to agreed requirements or contracts?
+- What new value do users need beyond current behavior?
+- Who decides the acceptable level of risk?
+- What conditions allow closing the activity or shipping the change to users?
 
-Phân biệt mục tiêu giúp nhóm chọn đúng phương pháp và tiêu chí. Một kiểm thử có thể hoàn thành tốt mục tiêu cung cấp thông tin dù phát hiện nhiều lỗi. Một bản sửa có thể khắc phục đúng lỗi được báo cáo nhưng chưa chứng minh rằng chức năng không bị ảnh hưởng ở nơi khác. Một cải tiến có thể được triển khai thành công về kỹ thuật nhưng không tạo ra lợi ích mà người dùng cần. Vì vậy, mỗi loại mục tiêu cần được xác định và đánh giá riêng.
+Distinguishing objectives helps the team choose the right methods and criteria. A test run can successfully fulfill its objective of providing information even if it discovers many defects. A fix can resolve the reported defect without proving that functionality elsewhere is unaffected. An improvement can be technically deployed successfully yet fail to deliver the value users need. Therefore, each type of objective must be defined and evaluated separately.
 
-## 2. Mục tiêu kiểm thử là gì?
+## 2. What Is a Testing Objective?
 
-**Mục tiêu kiểm thử (testing objective)** mô tả điều nhóm muốn đạt được thông qua hoạt động kiểm thử: đánh giá một thuộc tính chất lượng, xác minh một yêu cầu, phát hiện rủi ro, cung cấp thông tin cho quyết định phát hành hoặc kiểm tra rằng các thành phần phối hợp đúng.
+A **testing objective** describes what the team wants to achieve through testing activities: evaluating a quality attribute, verifying a requirement, uncovering risks, informing a release decision, or checking that components work together properly.
 
-Kiểm thử tạo ra bằng chứng. Bằng chứng có thể là kết quả đạt/trượt, báo cáo lỗi, log, số liệu hiệu năng, kết quả phân tích bảo mật, ảnh chụp, bản ghi thao tác hoặc kết quả so sánh với tiêu chí chấp nhận. Nhóm dùng bằng chứng đó để hiểu trạng thái của sản phẩm và quyết định bước tiếp theo.
+Testing produces evidence. Evidence can be pass/fail results, defect reports, logs, performance metrics, security analysis results, screenshots, session recordings, or comparisons against acceptance criteria. The team uses that evidence to understand the product's state and decide the next step.
 
-Một mục tiêu kiểm thử tốt thường có các thành phần:
+A well-defined testing objective typically includes these components:
 
-1. **Đối tượng và phạm vi:** chức năng, thành phần, phiên bản, môi trường hoặc luồng nghiệp vụ cần kiểm tra.
-2. **Khẳng định cần đánh giá:** yêu cầu, quy tắc nghiệp vụ, thuộc tính chất lượng hoặc giả định nào cần được xác minh.
-3. **Rủi ro cần giảm:** điều gì có thể xảy ra nếu khẳng định đó không đúng.
-4. **Bằng chứng cần thu thập:** kiểm tra, dữ liệu, quan sát hoặc kết quả nào sẽ hỗ trợ đánh giá.
-5. **Tiêu chí hoàn thành:** mức độ bao phủ, điều kiện đạt/trượt hoặc ngưỡng chấp nhận để ra quyết định.
+1. **Subject and scope:** the feature, component, version, environment, or business flow to inspect.
+2. **Claim to evaluate:** which requirement, business rule, quality attribute, or assumption needs verification.
+3. **Risk to reduce:** what could happen if that claim does not hold.
+4. **Evidence to collect:** which checks, data, observations, or results will support the evaluation.
+5. **Completion criteria:** coverage level, pass/fail conditions, or acceptance thresholds for making a decision.
 
-Ví dụ, thay vì ghi “kiểm thử chức năng thanh toán”, nhóm có thể đặt mục tiêu cụ thể: “Xác minh rằng tổng tiền, thuế và phí được tính đúng theo quy tắc đã thống nhất cho các loại đơn hàng chính, đồng thời giao dịch không bị ghi nhận hai lần khi người dùng gửi yêu cầu lặp.” Mục tiêu này chỉ rõ phạm vi, khẳng định cần kiểm tra và rủi ro cần giảm.
+For example, instead of writing "test the payment feature," the team can set a specific objective: "Verify that totals, taxes, and fees are calculated accurately according to agreed rules for primary order types, and that transactions are not recorded twice when users submit duplicate requests." This objective specifies the scope, the claim to check, and the risk to mitigate.
 
-### 2.1. Các mục tiêu kiểm thử thường gặp
+### 2.1. Common Testing Objectives
 
-| Mục tiêu | Câu hỏi kiểm thử cần trả lời | Bằng chứng có thể dùng |
+| Objective | Testing Question to Answer | Usable Evidence |
 |---|---|---|
-| Xác minh yêu cầu (verification) | Sản phẩm hoặc thành phần có đáp ứng đặc tả, thiết kế và quy tắc đã định không? | Kết quả kiểm thử đơn vị, tích hợp, hợp đồng API và truy vết yêu cầu. |
-| Xác nhận nhu cầu sử dụng (validation) | Giải pháp có đáp ứng nhu cầu và cách sử dụng thực tế của người dùng không? | Nghiệm thu, thử nghiệm người dùng, đánh giá nghiệp vụ và phản hồi có cấu trúc. |
-| Đánh giá chức năng | Các luồng và quy tắc nghiệp vụ có cho kết quả đúng không? | Kết quả theo dữ liệu đầu vào, đầu ra mong đợi và các trường hợp biên. |
-| Đánh giá thuộc tính chất lượng | Hiệu năng, bảo mật, khả năng truy cập, độ tin cậy hoặc khả năng tương thích có đạt ngưỡng không? | Số đo, báo cáo chuyên biệt, kiểm tra trên môi trường và thiết bị đại diện. |
-| Phát hiện lỗi và rủi ro | Có hành vi không mong muốn hoặc điều kiện có thể gây thất bại không? | Lỗi tái hiện được, log, kết quả kiểm tra khám phá và phân tích nguyên nhân ban đầu. |
-| Kiểm tra thay đổi và hồi quy | Thay đổi mới có hoạt động đúng và có làm hỏng hành vi đã có không? | Kiểm thử lại lỗi, bộ kiểm thử hồi quy và so sánh kết quả trước/sau. |
-| Hỗ trợ quyết định phát hành | Bằng chứng hiện có có đủ để người có thẩm quyền chấp nhận phát hành không? | Báo cáo trạng thái kiểm thử, lỗi còn mở, rủi ro tồn dư và ngoại lệ được phê duyệt. |
+| Requirement verification | Does the product or component meet specified specs, designs, and defined rules? | Unit, integration, API contract test results, and requirement traceability. |
+| Usage validation | Does the solution meet real user needs and actual usage patterns? | Acceptance testing, user testing, business reviews, and structured feedback. |
+| Functional evaluation | Do business flows and rules produce correct results? | Results across input data, expected outputs, and boundary cases. |
+| Quality attribute evaluation | Do performance, security, accessibility, reliability, or compatibility meet thresholds? | Measurements, specialized reports, and checks on representative environments and devices. |
+| Defect and risk detection | Are there unwanted behaviors or conditions that could cause failure? | Reproducible defects, logs, exploratory testing results, and initial root-cause analysis. |
+| Change and regression checking | Does the new change work properly, and does it break existing behavior? | Defect retesting, regression test suites, and before/after result comparisons. |
+| Release decision support | Is the available evidence sufficient for authorized stakeholders to approve a release? | Test status reports, open defects, residual risks, and approved exceptions. |
 
-Những mục tiêu này có thể cùng tồn tại trong một kế hoạch kiểm thử. Tuy nhiên, cần ghi rõ mục tiêu chính của từng hoạt động để chọn mức kiểm tra và cách báo cáo phù hợp.
+These objectives can coexist within a test plan. However, the primary objective of each activity should be clearly stated to choose the right depth of testing and reporting format.
 
-### 2.2. Kiểm thử không đồng nghĩa với sửa lỗi
+### 2.2. Testing Is Not Defect Fixing
 
-Người kiểm thử có thể phát hiện và mô tả một lỗi, nhưng việc thực thi test case không tự sửa được nguyên nhân trong mã nguồn hoặc cấu hình. Kết quả kiểm thử thường cho biết một điều kiện không đạt, còn việc sửa lỗi cần phân tích vì sao điều kiện đó xảy ra và thay đổi thành phần phù hợp.
+Testers can detect and describe a defect, but executing test cases does not fix the root cause in source code or configuration by itself. Test results typically show that a condition failed, whereas fixing requires analyzing why that condition occurred and modifying the appropriate components.
 
-Kiểm thử cũng không chứng minh rằng phần mềm hoàn toàn không có lỗi. Kết quả đạt chỉ cho thấy các trường hợp đã kiểm tra đáp ứng tiêu chí trong phạm vi, dữ liệu và môi trường cụ thể. Nhóm cần kết hợp kiểm thử với phân tích rủi ro, rà soát, giám sát vận hành và phản hồi người dùng để có bức tranh đầy đủ hơn.
+Testing also does not prove that software is completely defect-free. Passing results only show that the tested cases met criteria within specific scope, data, and environments. Teams need to combine testing with risk analysis, reviews, operational monitoring, and user feedback for a more complete picture.
 
-## 3. Mục tiêu sửa lỗi là gì?
+## 3. What Is a Defect-Fixing Objective?
 
-**Mục tiêu sửa lỗi (defect-fixing objective)** mô tả kết quả cần đạt khi khắc phục một hành vi sai hoặc một nguyên nhân gây ra hành vi sai. Lỗi thường được xác định khi kết quả thực tế khác với yêu cầu, tiêu chí chấp nhận, hợp đồng giao tiếp, quy tắc nghiệp vụ hoặc hành vi đã được cam kết.
+A **defect-fixing objective** describes the desired outcome when resolving an incorrect behavior or a cause behind an incorrect behavior. A defect is typically identified when actual results differ from requirements, acceptance criteria, interface contracts, business rules, or committed behavior.
 
-Một mục tiêu sửa lỗi cần làm rõ:
+A defect-fixing objective needs to clarify:
 
-- Hành vi sai được quan sát là gì và xảy ra trong điều kiện nào?
-- Hành vi đúng cần đạt là gì, dựa trên nguồn yêu cầu hoặc quyết định nào?
-- Nguyên nhân gốc hoặc cơ chế gây lỗi đã được xác định đến mức nào?
-- Thay đổi nào sẽ khắc phục lỗi và có thể ảnh hưởng đến thành phần nào?
-- Bằng chứng nào xác nhận lỗi đã được khắc phục và không gây hồi quy nghiêm trọng?
+- What incorrect behavior was observed and under what conditions does it occur?
+- What is the required correct behavior, and based on which requirement source or decision?
+- To what extent has the root cause or failure mechanism been identified?
+- What change will fix the defect, and which components could be affected?
+- What evidence confirms the defect is resolved without introducing severe regressions?
 
-Ví dụ: “Khi khách hàng áp dụng mã giảm giá cho đơn hàng có sản phẩm được miễn thuế, hệ thống đang tính thuế trên phần giá đã được giảm sai quy tắc. Sửa phép tính để tuân thủ quy tắc thuế đã phê duyệt, đồng thời bảo đảm tổng tiền, hóa đơn và dữ liệu giao dịch nhất quán.” Mục tiêu sửa lỗi tập trung vào việc khôi phục hành vi đúng.
+Example: "When a customer applies a discount code to an order containing tax-exempt items, the system incorrectly calculates tax on the discounted portion against the rules. Fix the calculation to comply with approved tax rules while ensuring totals, invoices, and transaction data remain consistent." The defect-fixing objective focuses on restoring correct behavior.
 
-### 3.1. Các bước cơ bản trong sửa lỗi
+### 3.1. Basic Steps in Defect Fixing
 
-1. **Tiếp nhận và xác nhận:** kiểm tra báo cáo có đủ phiên bản, môi trường, dữ liệu, bước tái hiện, kết quả thực tế và kết quả mong đợi hay chưa.
-2. **Phân loại và ưu tiên:** đánh giá mức độ nghiêm trọng, phạm vi ảnh hưởng, khả năng xảy ra, tác động đến người dùng và mức khẩn cấp.
-3. **Điều tra nguyên nhân:** tái hiện lỗi, xem log, lần theo luồng dữ liệu, kiểm tra thay đổi liên quan và xác định điều kiện kích hoạt.
-4. **Sửa nguyên nhân:** cập nhật mã, cấu hình, dữ liệu hoặc quy trình có liên quan; tránh chỉ che biểu hiện nếu nguyên nhân vẫn tồn tại.
-5. **Kiểm thử lại (retesting):** chạy trường hợp đã thất bại trước đó để xác nhận hành vi sai không còn xảy ra trong điều kiện đã mô tả.
-6. **Kiểm thử hồi quy (regression testing):** kiểm tra các luồng liên quan để phát hiện tác động ngoài ý muốn của bản sửa.
-7. **Đóng lỗi có căn cứ:** lưu phiên bản đã sửa, kết quả kiểm thử, bằng chứng và quyết định đóng hoặc tiếp tục theo dõi.
+1. **Intake and confirmation:** check whether the report includes sufficient version, environment, data, reproduction steps, actual results, and expected results.
+2. **Triage and prioritization:** assess severity, scope of impact, likelihood, user impact, and urgency.
+3. **Root-cause investigation:** reproduce the defect, inspect logs, trace data flows, review related changes, and identify trigger conditions.
+4. **Fix the cause:** update relevant code, configuration, data, or processes; avoid merely masking symptoms while the underlying cause remains.
+5. **Retesting:** re-run the previously failed case to confirm the incorrect behavior no longer occurs under the described conditions.
+6. **Regression testing:** check related flows to detect unintended side effects of the fix.
+7. **Evidence-based closure:** record the fixed version, test results, evidence, and decision to close or continue monitoring.
 
-Sửa lỗi có thể bao gồm biện pháp phòng ngừa để tránh tái diễn, chẳng hạn bổ sung kiểm tra đầu vào, cải thiện xử lý ngoại lệ, thêm test tự động hoặc sửa quy tắc thiết kế. Nếu cần thay đổi cách sản phẩm hoạt động vượt ra ngoài yêu cầu đã cam kết, nhóm nên ghi nhận phần đó như một mục tiêu cải tiến riêng.
+Defect fixing may include preventive measures to avoid recurrence, such as adding input validation, improving exception handling, adding automated tests, or fixing design rules. If changing how the product behaves goes beyond committed requirements, the team should log that part as a separate improvement objective.
 
-### 3.2. Đo lường thành công của sửa lỗi
+### 3.2. Measuring Defect-Fixing Success
 
-Thành công của sửa lỗi được đánh giá qua hành vi được khôi phục và rủi ro phát sinh sau bản sửa. Một số bằng chứng phù hợp gồm:
+Defect-fixing success is evaluated by restored behavior and post-fix risk. Appropriate evidence includes:
 
-- Trường hợp tái hiện ban đầu hiện đạt theo kết quả mong đợi.
-- Nguyên nhân đã xác định được xử lý và có kiểm tra bảo vệ chống tái diễn.
-- Các luồng liên quan vượt qua kiểm thử hồi quy phù hợp.
-- Không xuất hiện lỗi nghiêm trọng mới trong phạm vi ảnh hưởng.
-- Tỷ lệ lỗi tái mở hoặc lỗi cùng nguyên nhân giảm theo thời gian.
+- The original reproduction case now passes according to expected results.
+- The identified cause is addressed and regression-guarding tests are in place.
+- Related flows pass appropriate regression testing.
+- No new severe defects appear within the affected scope.
+- The reopen rate or rate of defects sharing the same root cause decreases over time.
 
-Số lượng lỗi đóng trong một sprint không đủ để chứng minh chất lượng sửa lỗi. Một lỗi có thể được đóng do không tái hiện được, trùng lặp, không phải lỗi hoặc được chấp nhận như rủi ro; các trạng thái đó cần được phân biệt trong báo cáo.
+The number of defects closed in a sprint is not enough to prove fix quality. A defect might be closed as non-reproducible, duplicate, not a defect, or accepted as a risk; those statuses must be distinguished in reports.
 
-## 4. Mục tiêu cải tiến sản phẩm là gì?
+## 4. What Is a Product-Improvement Objective?
 
-**Mục tiêu cải tiến sản phẩm (product-improvement objective)** mô tả giá trị mới hoặc sự thay đổi tích cực mà sản phẩm cần mang lại cho người dùng, khách hàng hoặc tổ chức. Cải tiến có thể liên quan đến chức năng, trải nghiệm, hiệu năng, khả năng truy cập, khả năng cấu hình, độ tin cậy, chi phí vận hành hoặc quy trình hỗ trợ.
+A **product-improvement objective** describes new value or positive change that the product needs to deliver to users, customers, or the organization. Improvements can relate to functionality, user experience, performance, accessibility, configurability, reliability, operating costs, or support workflows.
 
-Khác với sửa lỗi, cải tiến không nhất thiết bắt nguồn từ một hành vi đang vi phạm yêu cầu hiện có. Sản phẩm có thể hoạt động đúng theo đặc tả nhưng người dùng vẫn cần cách làm nhanh hơn, dễ hiểu hơn hoặc phù hợp hơn với công việc mới.
+Unlike defect fixing, an improvement does not necessarily stem from behavior violating an existing requirement. A product may work strictly according to specification while users still need a faster, clearer, or better-suited way to accomplish new work.
 
-Ví dụ: “Giảm thời gian hoàn tất thanh toán cho khách hàng quay lại bằng cách cho phép lưu phương thức thanh toán an toàn và xác nhận đơn hàng trong ít bước hơn, đồng thời duy trì yêu cầu xác thực và bảo vệ dữ liệu.” Mục tiêu này hướng đến kết quả người dùng nhận được, kèm giới hạn chất lượng cần giữ.
+Example: "Reduce checkout completion time for returning customers by allowing saved payment methods to be stored securely and confirming orders in fewer steps, while maintaining authentication and data protection requirements." This objective targets the outcome received by users along with quality boundaries that must be preserved.
 
-### 4.1. Đặc điểm của mục tiêu cải tiến tốt
+### 4.1. Characteristics of a Good Improvement Objective
 
-- **Xuất phát từ nhu cầu:** có phản hồi người dùng, dữ liệu sử dụng, mục tiêu kinh doanh hoặc vấn đề vận hành làm căn cứ.
-- **Mô tả giá trị mong đợi:** nêu người dùng hoặc tổ chức sẽ làm được điều gì tốt hơn.
-- **Có chỉ số đánh giá:** xác định chỉ số đầu ra hoặc kết quả, giá trị hiện tại nếu biết và mục tiêu cần đạt.
-- **Nêu giới hạn chất lượng:** bảo mật, quyền riêng tư, khả năng truy cập, độ tin cậy và tương thích phải được duy trì.
-- **Có phạm vi và đối tượng:** chỉ rõ người dùng, nền tảng, luồng nghiệp vụ và phiên bản liên quan.
+- **Grounded in need:** backed by user feedback, usage data, business goals, or operational issues.
+- **Describes expected value:** states what users or the organization will be able to do better.
+- **Has evaluation metrics:** specifies output or outcome metrics, current baseline if known, and target to achieve.
+- **States quality boundaries:** security, privacy, accessibility, reliability, and compatibility must be maintained.
+- **Defines scope and audience:** specifies affected users, platforms, business flows, and versions.
 
-Ví dụ về một mục tiêu đo được: “Trong nhóm người dùng thử nghiệm, giảm trung vị thời gian hoàn thành biểu mẫu từ 4 phút xuống dưới 3 phút mà không làm giảm tỷ lệ gửi thành công hoặc tăng lỗi xác thực.” Chỉ số cần được đo trong điều kiện tương đương và có đủ dữ liệu để tránh kết luận từ một mẫu quá nhỏ.
+Example of a measurable objective: "Among pilot users, reduce median form completion time from 4 minutes to under 3 minutes without lowering the successful submission rate or increasing validation errors." Metrics must be measured under comparable conditions with sufficient data to avoid drawing conclusions from an overly small sample.
 
-### 4.2. Kiểm thử một cải tiến
+### 4.2. Testing an Improvement
 
-Một cải tiến vẫn cần được kiểm thử. Mục tiêu kiểm thử lúc này là cung cấp bằng chứng rằng chức năng mới đáp ứng yêu cầu, tạo ra kết quả mong đợi và không làm suy giảm chất lượng ở các phần liên quan.
+An improvement still needs testing. The testing objective here is to provide evidence that the new capability meets requirements, achieves the expected outcome, and does not degrade quality in related areas.
 
-Ví dụ, khi bổ sung tìm kiếm có gợi ý:
+For example, when adding search autocomplete:
 
-- Kiểm thử chức năng xác minh gợi ý phù hợp với từ khóa và dữ liệu được phép hiển thị.
-- Kiểm thử hiệu năng đánh giá thời gian phản hồi khi dữ liệu lớn hoặc nhiều người dùng đồng thời.
-- Kiểm thử bảo mật xác minh người dùng không nhìn thấy dữ liệu ngoài quyền truy cập.
-- Thử nghiệm người dùng đánh giá liệu gợi ý có giúp tìm nội dung nhanh hơn hay gây nhiễu.
-- Kiểm thử hồi quy xác nhận tìm kiếm hiện tại vẫn hoạt động đúng khi người dùng không bật hoặc không sử dụng gợi ý.
+- Functional testing verifies suggestions match keywords and authorized visible data.
+- Performance testing evaluates response times with large datasets or high concurrent users.
+- Security testing verifies users do not see data outside their access permissions.
+- User testing evaluates whether suggestions help find content faster or create noise.
+- Regression testing confirms existing search still works properly when users disable or do not use suggestions.
 
-Kết quả kiểm thử cho biết cải tiến đáp ứng các điều kiện đã đặt ra hay chưa. Chỉ số sử dụng sau phát hành mới cho biết lợi ích thực tế có xuất hiện trong môi trường vận hành hay không. Hai loại bằng chứng bổ sung cho nhau.
+Test results indicate whether the improvement satisfies the stated conditions. Post-release usage metrics reveal whether the actual benefit materializes in the operating environment. Both types of evidence complement each other.
 
-## 5. So sánh ba loại mục tiêu
+## 5. Comparing the Three Types of Objectives
 
-| Khía cạnh | Mục tiêu kiểm thử | Mục tiêu sửa lỗi | Mục tiêu cải tiến sản phẩm |
+| Dimension | Testing Objective | Defect-Fixing Objective | Product-Improvement Objective |
 |---|---|---|---|
-| Câu hỏi chính | Cần biết điều gì về chất lượng hoặc rủi ro? | Hành vi sai nào cần được khắc phục? | Giá trị hoặc trải nghiệm nào cần được nâng lên? |
-| Điểm xuất phát | Yêu cầu, rủi ro, thay đổi, giả định hoặc quyết định cần bằng chứng. | Sai khác giữa hành vi thực tế và hành vi đã cam kết. | Nhu cầu mới, phản hồi, dữ liệu sử dụng hoặc cơ hội sản phẩm. |
-| Kết quả trực tiếp | Bằng chứng và thông tin để ra quyết định. | Nguyên nhân được xử lý và hành vi đúng được khôi phục. | Khả năng hoặc trải nghiệm mới được cung cấp. |
-| Tiêu chí đánh giá | Phạm vi kiểm tra, độ tin cậy bằng chứng, điều kiện đạt/trượt và rủi ro còn lại. | Lỗi tái hiện đã được khắc phục, hồi quy được kiểm soát. | Giá trị người dùng, chỉ số sản phẩm và các giới hạn chất lượng. |
-| Vai trò kiểm thử | Thiết kế và thực hiện kiểm tra, phân tích kết quả, truyền đạt rủi ro. | Tái hiện, kiểm thử lại, hồi quy và cung cấp bằng chứng cho bản sửa. | Xác minh yêu cầu mới, đánh giá chất lượng và hỗ trợ đo lường tác động. |
-| Ví dụ | Xác minh tổng tiền đơn hàng được tính đúng theo quy tắc. | Sửa lỗi áp dụng thuế sai cho một loại đơn hàng. | Rút ngắn quy trình thanh toán cho khách hàng quay lại. |
+| Primary question | What do we need to know about quality or risk? | Which incorrect behavior needs to be resolved? | What value or experience needs to be elevated? |
+| Starting point | Requirements, risks, changes, assumptions, or decisions needing evidence. | Discrepancy between actual behavior and committed behavior. | New needs, feedback, usage data, or product opportunities. |
+| Direct output | Evidence and information for decision-making. | Root cause addressed and correct behavior restored. | New capability or experience delivered. |
+| Evaluation criteria | Test scope, evidence reliability, pass/fail conditions, and residual risk. | Reproducible defect resolved, regressions controlled. | User value, product metrics, and quality guardrails. |
+| Role of testing | Design and execute checks, analyze results, communicate risks. | Reproduce, retest, regression test, and provide evidence for the fix. | Verify new requirements, evaluate quality, and support impact measurement. |
+| Example | Verify order totals are calculated accurately per rules. | Fix incorrect tax application for a specific order type. | Streamline the checkout flow for returning customers. |
 
-Ba loại mục tiêu có liên hệ nhưng không thay thế cho nhau. Mục tiêu kiểm thử có thể dẫn đến việc tạo lỗi cần sửa hoặc cung cấp bằng chứng rằng một cải tiến đã đạt. Mục tiêu sửa lỗi và cải tiến đều có thể cần nhiều hoạt động kiểm thử để xác nhận kết quả.
+The three types of objectives are interrelated but do not replace one another. A testing objective can lead to logging a defect to fix or providing evidence that an improvement succeeded. Both defect-fixing and improvement objectives can require multiple testing activities to confirm results.
 
-## 6. Phân biệt lỗi, yêu cầu cải tiến và rủi ro được chấp nhận
+## 6. Distinguishing Defects, Improvement Requests, and Accepted Risks
 
-Không phải mọi phản hồi tiêu cực đều là lỗi phần mềm. Một yêu cầu có thể được phân loại khác nhau tùy theo hợp đồng, đặc tả, tiêu chí nghiệm thu và quyết định sản phẩm.
+Not all negative feedback is a software defect. A request may be classified differently depending on contracts, specifications, acceptance criteria, and product decisions.
 
-| Tình huống | Cách phân loại có thể phù hợp | Căn cứ cần kiểm tra |
+| Situation | Potentially Appropriate Classification | Basis to Check |
 |---|---|---|
-| Chức năng trả kết quả khác với yêu cầu đã được phê duyệt. | Lỗi cần điều tra và sửa. | Yêu cầu, tiêu chí nghiệm thu, phiên bản và bước tái hiện. |
-| Người dùng muốn thêm một bộ lọc chưa nằm trong phạm vi hiện tại. | Yêu cầu cải tiến hoặc chức năng mới. | Phạm vi sản phẩm, nhu cầu người dùng và ưu tiên roadmap. |
-| Hệ thống hoạt động đúng đặc tả nhưng thời gian phản hồi không đạt ngưỡng hiệu năng đã cam kết. | Lỗi chất lượng hoặc vấn đề hiệu năng cần khắc phục. | SLO/SLA, ngưỡng đã thống nhất, môi trường đo và tải đại diện. |
-| Hệ thống hoạt động đúng đặc tả nhưng người dùng thấy quy trình có quá nhiều bước. | Cơ hội cải tiến trải nghiệm. | Nghiên cứu người dùng, dữ liệu hành trình và mục tiêu trải nghiệm. |
-| Một trường hợp biên có xác suất thấp, tác động hạn chế và chưa có giải pháp kinh tế. | Rủi ro tồn dư có thể được chấp nhận có điều kiện. | Đánh giá rủi ro, người phê duyệt, biện pháp giảm thiểu và thời hạn xem xét. |
+| A feature returns results different from approved requirements. | Defect to investigate and fix. | Requirements, acceptance criteria, version, and reproduction steps. |
+| Users want an extra filter not included in the current scope. | Improvement request or new feature. | Product scope, user needs, and roadmap priority. |
+| The system works per functional spec, but response time fails the committed performance threshold. | Quality defect or performance issue to resolve. | SLO/SLA, agreed thresholds, measurement environment, and representative load. |
+| The system works per spec, but users find the workflow has too many steps. | Experience improvement opportunity. | User research, journey data, and experience goals. |
+| An edge case has low probability, limited impact, and no economical solution yet. | Residual risk that may be conditionally accepted. | Risk assessment, approver, mitigation measures, and review deadline. |
 
-Việc phân loại phải dựa trên bằng chứng và thỏa thuận, không dựa vào cách người báo cáo đặt tiêu đề. Nếu chưa rõ hành vi mong đợi, nhóm cần làm rõ yêu cầu với người có thẩm quyền trước khi kết luận đó là lỗi hay cải tiến.
+Classification must be based on evidence and agreements, not on how the reporter phrased the title. If expected behavior is unclear, the team must clarify requirements with authorized stakeholders before concluding whether it is a defect or an improvement.
 
-### 6.1. Câu hỏi hỗ trợ phân loại
+### 6.1. Questions to Support Classification
 
-1. Có yêu cầu, tiêu chí chấp nhận hoặc hợp đồng nào mô tả hành vi mong đợi không?
-2. Kết quả hiện tại có vi phạm điều đã cam kết không?
-3. Nếu không vi phạm, đề xuất có tạo ra giá trị mới hoặc cải thiện kết quả cho người dùng không?
-4. Có bằng chứng tái hiện, dữ liệu vận hành hoặc phản hồi người dùng nào hỗ trợ nhận định không?
-5. Ai có thẩm quyền xác nhận phạm vi, ưu tiên và mức rủi ro được chấp nhận?
+1. Is there a requirement, acceptance criterion, or contract describing expected behavior?
+2. Does the current result violate what was committed?
+3. If there is no violation, does the proposal create new value or improve outcomes for users?
+4. Is there reproduction evidence, operational data, or user feedback supporting the assessment?
+5. Who has the authority to confirm scope, priority, and acceptable risk levels?
 
-Nếu câu trả lời chưa đủ rõ, ghi nhận vấn đề ở trạng thái cần làm rõ. Không nên tự đổi một yêu cầu mới thành lỗi chỉ để tăng mức ưu tiên, cũng không nên đổi một lỗi đã vi phạm cam kết thành “cải tiến” để né trách nhiệm khắc phục.
+If answers are not clear enough, mark the item as needing clarification. Do not turn a new requirement into a defect just to boost priority, and do not reclassify a defect violating a commitment as an "improvement" to avoid fixing it.
 
-## 7. Liên kết ba mục tiêu trong một quy trình
+## 7. Linking the Three Objectives in a Workflow
 
-Một quy trình hiệu quả giúp bằng chứng kiểm thử dẫn đến quyết định phù hợp, rồi xác nhận kết quả của quyết định đó.
+An effective workflow ensures testing evidence leads to appropriate decisions and then confirms the outcomes of those decisions.
 
 ~~~mermaid
 flowchart TD
-    A[Đặt câu hỏi hoặc nhận phản hồi] --> B[Xác định yêu cầu và hành vi mong đợi]
-    B --> C[Kiểm thử và thu thập bằng chứng]
-    C --> D{Kết quả cho thấy điều gì?}
-    D -->|Vi phạm yêu cầu| E[Ghi nhận và ưu tiên lỗi]
-    D -->|Đáp ứng yêu cầu, có nhu cầu mới| F[Đánh giá yêu cầu cải tiến]
-    D -->|Chưa đủ bằng chứng| G[Làm rõ hoặc kiểm thử bổ sung]
-    E --> H[Điều tra và sửa nguyên nhân]
-    H --> I[Kiểm thử lại và hồi quy]
-    F --> J[Định nghĩa giá trị và tiêu chí cải tiến]
-    J --> K[Phát triển thay đổi]
-    K --> L[Kiểm thử chức năng và chất lượng]
-    I --> M[Đánh giá bằng chứng và rủi ro còn lại]
+    A[Ask question or receive feedback] --> B[Identify requirements and expected behavior]
+    B --> C[Test and collect evidence]
+    C --> D{What do results show?}
+    D -->|Violates requirement| E[Log and prioritize defect]
+    D -->|Meets requirement, new need exists| F[Evaluate improvement request]
+    D -->|Insufficient evidence| G[Clarify or run additional tests]
+    E --> H[Investigate and fix root cause]
+    H --> I[Retest and regression test]
+    F --> J[Define improvement value and criteria]
+    J --> K[Develop change]
+    K --> L[Test functionality and quality]
+    I --> M[Evaluate evidence and residual risk]
     L --> M
     G --> C
-    M --> N{Đủ điều kiện?}
-    N -->|Có| O[Quyết định phát hành hoặc đóng việc]
-    N -->|Chưa| P[Tiếp tục xử lý hoặc chấp nhận rủi ro có thẩm quyền]
+    M --> N{Conditions met?}
+    N -->|Yes| O[Decide to release or close work]
+    N -->|No| P[Continue work or accept risk with authority]
 ~~~
 
-Quy trình trên có thể được điều chỉnh theo mô hình phát triển. Trong quy trình Agile, việc phân loại, kiểm thử và phản hồi có thể diễn ra trong từng vòng lặp. Trong quy trình theo giai đoạn, các hoạt động có thể được gom theo mốc nhưng vẫn cần truy vết từ yêu cầu đến bằng chứng và quyết định.
+The workflow above can be adapted to the development model. In Agile workflows, triage, testing, and feedback can occur within each iteration. In phase-gated workflows, activities may be grouped by milestones while still maintaining traceability from requirements to evidence and decisions.
 
-### 7.1. Hồ sơ tối thiểu cần truy vết
+### 7.1. Minimum Records Needed for Traceability
 
-Để tránh nhầm lẫn, mỗi hạng mục nên có liên kết đến các thông tin phù hợp:
+To avoid confusion, each work item should link to appropriate information:
 
-- Yêu cầu hoặc nguồn phản hồi ban đầu.
-- Loại hạng mục: mục tiêu kiểm thử, lỗi, cải tiến hoặc rủi ro cần quyết định.
-- Phạm vi, phiên bản, môi trường và mức ưu tiên.
-- Tiêu chí mong đợi và bằng chứng hiện có.
-- Người chịu trách nhiệm và người ra quyết định khi cần.
-- Thay đổi mã nguồn hoặc cấu hình liên quan.
-- Kết quả kiểm thử lại, kiểm thử hồi quy hoặc xác nhận cải tiến.
-- Trạng thái cuối cùng, rủi ro còn lại và lý do đóng.
+- Original requirement or feedback source.
+- Item type: testing objective, defect, improvement, or risk requiring decision.
+- Scope, version, environment, and priority level.
+- Expected criteria and available evidence.
+- Accountable owner and decision maker when needed.
+- Related source code or configuration changes.
+- Retest, regression test, or improvement validation results.
+- Final status, residual risk, and closure rationale.
 
-Không phải mọi hạng mục đều cần cùng một bộ trường dữ liệu. Ví dụ, một mục tiêu kiểm thử có thể chưa gắn với thay đổi mã nguồn; một cải tiến có thể cần chỉ số sản phẩm sau phát hành; một lỗi cần bước tái hiện và phiên bản bị ảnh hưởng. Điều quan trọng là thông tin đủ để người khác hiểu quyết định và kiểm tra lại bằng chứng.
+Not every item needs the exact same set of fields. For example, a testing objective may not yet tie to a code change; an improvement may need post-release product metrics; a defect requires reproduction steps and affected versions. What matters is that the information is sufficient for others to understand the decision and re-verify the evidence.
 
-## 8. Viết mục tiêu rõ ràng và có thể đánh giá
+## 8. Writing Clear and Evaluable Objectives
 
-Một mục tiêu nên diễn đạt kết quả cần đạt, phạm vi và cách xác nhận. Tránh câu quá rộng như “kiểm thử kỹ hơn”, “sửa cho ổn định” hoặc “làm sản phẩm tốt hơn”. Các câu này không xác định được điều kiện hoàn thành.
+An objective should express the desired outcome, scope, and validation method. Avoid overly broad statements like "test more thoroughly," "fix to make it stable," or "make the product better." These statements do not establish completion conditions.
 
-### 8.1. Mẫu mục tiêu kiểm thử
+### 8.1. Testing Objective Template
 
 ~~~text
-[Mục tiêu kiểm thử]
-Đối tượng/phạm vi: ...
-Khẳng định hoặc thuộc tính cần đánh giá: ...
-Rủi ro cần giảm: ...
-Bằng chứng sẽ thu thập: ...
-Tiêu chí hoàn thành/đạt: ...
-Giới hạn và rủi ro còn lại: ...
+[Testing Objective]
+Subject/scope: ...
+Claim or attribute to evaluate: ...
+Risk to reduce: ...
+Evidence to collect: ...
+Completion/passing criteria: ...
+Limitations and residual risk: ...
 ~~~
 
-Ví dụ: “Đánh giá khả năng xử lý 500 yêu cầu đồng thời của API tra cứu đơn hàng trong môi trường đại diện. Thu thập độ trễ p95, tỷ lệ lỗi và mức sử dụng tài nguyên. Mục tiêu đạt khi độ trễ p95 dưới 800 ms và tỷ lệ lỗi dưới 0,5% trong kịch bản tải đã thống nhất.” Các ngưỡng trong ví dụ chỉ là giả định minh họa; dự án cần đặt ngưỡng theo nhu cầu và cam kết thực tế.
+Example: "Evaluate the order lookup API's ability to handle 500 concurrent requests in a representative environment. Collect p95 latency, error rate, and resource utilization. The objective passes when p95 latency is below 800 ms and error rate is under 0.5% in the agreed load scenario." Thresholds in the example are illustrative assumptions; projects must set thresholds based on actual needs and commitments.
 
-### 8.2. Mẫu mục tiêu sửa lỗi
+### 8.2. Defect-Fixing Objective Template
 
 ~~~text
-[Mục tiêu sửa lỗi]
-Hành vi sai và điều kiện tái hiện: ...
-Hành vi đúng theo căn cứ: ...
-Nguyên nhân hoặc giả thuyết nguyên nhân: ...
-Thay đổi dự kiến: ...
-Kiểm thử lại: ...
-Phạm vi hồi quy: ...
-Điều kiện đóng: ...
+[Defect-Fixing Objective]
+Incorrect behavior and reproduction conditions: ...
+Correct behavior per reference basis: ...
+Root cause or cause hypothesis: ...
+Planned change: ...
+Retesting: ...
+Regression scope: ...
+Closure conditions: ...
 ~~~
 
-Ví dụ: “Khi người dùng gửi biểu mẫu hai lần do kết nối chậm, hệ thống tạo hai yêu cầu trùng. Bảo đảm cùng một mã yêu cầu chỉ tạo một bản ghi nghiệp vụ, kiểm thử lại kịch bản gửi lặp và kiểm tra hồi quy các luồng gửi biểu mẫu bình thường.”
+Example: "When a user submits the form twice due to a slow connection, the system creates two duplicate requests. Ensure the same request ID creates only one business record, retest the duplicate submission scenario, and regression-test normal form submission flows."
 
-### 8.3. Mẫu mục tiêu cải tiến
+### 8.3. Improvement Objective Template
 
 ~~~text
-[Mục tiêu cải tiến sản phẩm]
-Người dùng/nhu cầu: ...
-Giá trị mong đợi: ...
-Phạm vi thay đổi: ...
-Chỉ số hiện tại và mục tiêu: ...
-Giới hạn chất lượng phải giữ: ...
-Cách xác nhận trước phát hành: ...
-Cách đánh giá sau phát hành: ...
+[Product-Improvement Objective]
+User/need: ...
+Expected value: ...
+Scope of change: ...
+Current baseline and target metrics: ...
+Quality boundaries to maintain: ...
+Pre-release validation method: ...
+Post-release evaluation method: ...
 ~~~
 
-Ví dụ: “Giúp nhân viên hỗ trợ tìm hồ sơ khách hàng nhanh hơn bằng bộ lọc theo trạng thái và ngày cập nhật. Mục tiêu là giảm thời gian tìm hồ sơ trung vị 20% trong thử nghiệm có kiểm soát, không làm lộ hồ sơ ngoài quyền truy cập và không làm tăng lỗi truy vấn.”
+Example: "Help support agents find customer records faster with filters by status and update date. The target is to reduce median record lookup time by 20% in a controlled trial, without exposing unauthorized records and without increasing query errors."
 
-## 9. Chọn chỉ số phù hợp với từng mục tiêu
+## 9. Selecting Metrics Appropriate to Each Objective
 
-Chỉ số phải phản ánh điều mà mục tiêu muốn đạt. Không dùng một chỉ số cho cả ba loại mục tiêu nếu ý nghĩa của nó khác nhau.
+Metrics must reflect what the objective intends to achieve. Do not use a single metric across all three types of objectives if its meaning differs.
 
-| Loại mục tiêu | Chỉ số hoặc bằng chứng phù hợp | Chỉ số dễ bị hiểu sai nếu dùng riêng lẻ |
+| Objective Type | Appropriate Metrics or Evidence | Metrics Easily Misinterpreted When Used Alone |
 |---|---|---|
-| Kiểm thử | Tỷ lệ yêu cầu/rủi ro có bằng chứng; kết quả đạt/trượt; độ ổn định của kiểm thử; thời gian phản hồi; lỗi phát hiện theo mức độ. | Tổng số test case hoặc tỷ lệ pass mà không xét phạm vi và chất lượng kiểm tra. |
-| Sửa lỗi | Tỷ lệ lỗi tái mở; thời gian khắc phục theo mức độ; lỗi tái diễn cùng nguyên nhân; kết quả retest và regression. | Số lỗi đóng hoặc số dòng mã thay đổi. |
-| Cải tiến sản phẩm | Tỷ lệ hoàn thành tác vụ; thời gian thực hiện; mức sử dụng; tỷ lệ chuyển đổi; phản hồi hài lòng; chi phí hoặc hiệu quả vận hành. | Số tính năng phát hành hoặc số người nhấp vào tính năng mà không đo giá trị thực tế. |
+| Testing | Percentage of requirements/risks with evidence; pass/fail results; test stability; response times; defects found by severity. | Total test cases or pass rate without considering scope and test quality. |
+| Defect fixing | Defect reopen rate; resolution time by severity; recurring defects with the same root cause; retest and regression results. | Closed defect count or lines of code changed. |
+| Product improvement | Task completion rate; execution time; adoption; conversion rate; satisfaction feedback; operational cost or efficiency. | Number of features released or feature clicks without measuring actual value. |
 
-Một số lưu ý khi đo lường:
+Key measurement considerations:
 
-- Xác định cách tính, nguồn dữ liệu, khoảng thời gian và nhóm người dùng trước khi so sánh.
-- Dùng đường cơ sở (baseline) khi cần đánh giá mức cải thiện.
-- Theo dõi chỉ số bảo vệ (guardrail), chẳng hạn tỷ lệ lỗi, khi tối ưu tốc độ hoặc chuyển đổi.
-- Phân tách số liệu theo phiên bản, nền tảng hoặc nhóm người dùng nếu tổng số che khuất vấn đề.
-- Không khuyến khích hành vi chạy theo chỉ số. Ví dụ, mục tiêu giảm số lỗi báo cáo có thể khiến nhóm đóng lỗi quá sớm hoặc không ghi nhận lỗi khó tái hiện.
+- Define calculation methods, data sources, time windows, and user segments before comparing.
+- Use a baseline when evaluating improvement levels.
+- Track guardrail metrics, such as error rates, when optimizing speed or conversion.
+- Segment data by version, platform, or user group if aggregates hide issues.
+- Avoid incentivizing metric gaming. For example, a goal to reduce reported defects can push teams to close bugs prematurely or avoid logging hard-to-reproduce defects.
 
-## 10. Ví dụ xuyên suốt: cải thiện quy trình thanh toán
+## 10. End-to-End Example: Improving the Checkout Flow
 
-Giả sử một cửa hàng trực tuyến nhận phản hồi rằng một số đơn hàng hiển thị tổng tiền không nhất quán sau khi áp dụng mã giảm giá.
+Suppose an online store receives feedback that some orders display inconsistent totals after applying a discount code.
 
-**Giai đoạn 1 — Mục tiêu kiểm thử:** Nhóm kiểm thử xác minh cách hệ thống tính giá sản phẩm, giảm giá, thuế, phí vận chuyển và tổng thanh toán theo các quy tắc nghiệp vụ đã phê duyệt. Bộ dữ liệu bao gồm đơn hàng thường, đơn có sản phẩm miễn thuế, mã giảm giá theo phần trăm, mã giảm giá cố định và trường hợp giá trị đơn hàng bằng ngưỡng áp dụng. Mục tiêu là xác định điều kiện nào tạo ra sai khác và cung cấp bằng chứng có thể tái hiện.
+**Phase 1 — Testing Objective:** The testing team verifies how the system calculates item prices, discounts, taxes, shipping fees, and checkout totals according to approved business rules. The dataset includes regular orders, orders with tax-exempt items, percentage discount codes, fixed-amount discount codes, and orders whose value equals the eligibility threshold. The objective is to determine which conditions produce discrepancies and provide reproducible evidence.
 
-**Giai đoạn 2 — Mục tiêu sửa lỗi:** Kết quả cho thấy hệ thống áp dụng thứ tự tính giảm giá và thuế không đúng với một loại đơn hàng. Nhóm sửa quy tắc tính, kiểm thử lại dữ liệu đã tái hiện lỗi và chạy hồi quy các trường hợp đơn hàng liên quan. Tiêu chí đóng là tổng tiền và dữ liệu hóa đơn nhất quán với quy tắc đã phê duyệt, không xuất hiện sai lệch ở các trường hợp hồi quy.
+**Phase 2 — Defect-Fixing Objective:** Results show that the system applies discount and tax calculation order incorrectly for one order type. The team fixes the calculation rule, retests the data that reproduced the defect, and runs regression tests on related order cases. Closure criteria are that order totals and invoice data align with approved rules, with no discrepancies appearing in regression cases.
 
-**Giai đoạn 3 — Mục tiêu cải tiến sản phẩm:** Qua phân tích hành trình, nhóm phát hiện người dùng thường phải quay lại trang giỏ hàng để kiểm tra tác động của mã giảm giá. Nhóm đề xuất cập nhật tổng tiền theo thời gian thực và giải thích rõ khoản giảm giá. Đây là cải tiến trải nghiệm nếu hành vi cũ vẫn đáp ứng yêu cầu đã cam kết. Mục tiêu cải tiến có thể là tăng tỷ lệ người dùng hiểu đúng tổng tiền trước khi xác nhận, đồng thời không làm tăng độ trễ hoặc giao dịch lỗi.
+**Phase 3 — Product-Improvement Objective:** Through journey analysis, the team finds users frequently navigate back to the cart page to verify the discount code's effect. The team proposes updating the total in real time and clearly explaining the discount breakdown. This is an experience improvement provided the old behavior already met committed requirements. The improvement objective could be increasing the rate of users accurately understanding their total before confirming, without increasing latency or failed transactions.
 
-**Giai đoạn 4 — Kiểm thử cải tiến:** Nhóm kiểm tra tính đúng của số tiền cập nhật, trạng thái khi mã không hợp lệ, khả năng đồng bộ giữa giỏ hàng và bước thanh toán, hiệu năng khi cập nhật nhiều lần, khả năng truy cập và các luồng hồi quy. Sau phát hành, nhóm theo dõi tỷ lệ hoàn tất thanh toán, tỷ lệ bỏ giỏ và phản hồi hỗ trợ để đánh giá lợi ích.
+**Phase 4 — Testing the Improvement:** The team checks the accuracy of updated amounts, invalid code states, synchronization between cart and checkout steps, performance during repeated updates, accessibility, and regression flows. Post-release, the team tracks checkout completion rates, cart abandonment rates, and support feedback to evaluate benefits.
 
-Ví dụ này cho thấy một phát hiện có thể mở ra nhiều loại công việc, nhưng mỗi công việc vẫn cần mục tiêu và tiêu chí riêng. Việc sửa phép tính là khôi phục cam kết; việc hiển thị thông tin rõ hơn là tạo giá trị mới; kiểm thử là cung cấp bằng chứng cho cả hai.
+This example shows how a single finding can branch into multiple types of work, yet each piece of work still needs its own objective and criteria. Fixing the calculation restores a commitment; displaying clearer information creates new value; testing provides evidence for both.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Confusions
 
-- **Coi “tìm được nhiều lỗi” là mục tiêu duy nhất của kiểm thử:** kiểm thử còn đánh giá yêu cầu, thuộc tính chất lượng và rủi ro để hỗ trợ quyết định. Một vòng kiểm thử không phát hiện lỗi vẫn có thể cung cấp bằng chứng hữu ích nếu phạm vi và phương pháp phù hợp.
-- **Cho rằng kiểm thử viên chịu trách nhiệm sửa mọi lỗi:** kiểm thử viên có trách nhiệm mô tả và cung cấp bằng chứng; việc điều tra, sửa và quyết định ưu tiên cần sự phối hợp của các vai trò liên quan.
-- **Đóng lỗi ngay khi mã đã thay đổi:** cần kiểm thử lại và hồi quy phù hợp trước khi kết luận hành vi đã được khôi phục.
-- **Gọi mọi mong muốn mới là lỗi:** phải so sánh với yêu cầu và phạm vi đã cam kết. Nhu cầu mới thường thuộc backlog cải tiến.
-- **Đồng nhất cải tiến với thêm chức năng:** cải tiến cũng có thể là giảm độ trễ, tăng khả năng truy cập, giảm bước thao tác hoặc giảm chi phí vận hành.
-- **Dùng tỷ lệ pass làm bằng chứng duy nhất:** tỷ lệ pass không cho biết trường hợp quan trọng nào chưa được kiểm tra, dữ liệu có đại diện không hoặc test có đáng tin cậy không.
-- **Đo cải tiến bằng số tính năng phát hành:** cần xem người dùng có đạt kết quả tốt hơn và các chỉ số bảo vệ có được duy trì không.
-- **Bỏ qua rủi ro tồn dư:** không phải mọi vấn đề đều được xử lý ngay; nếu chấp nhận rủi ro, cần người có thẩm quyền, căn cứ, biện pháp giảm thiểu và thời hạn xem xét.
+- **Treating "finding many bugs" as the sole objective of testing:** testing also evaluates requirements, quality attributes, and risks to support decisions. A test cycle finding zero bugs still provides useful evidence if the scope and methods are sound.
+- **Assuming testers are responsible for fixing every bug:** testers are responsible for describing and providing evidence; investigating, fixing, and prioritizing require collaboration across relevant roles.
+- **Closing a defect immediately when code changes:** proper retesting and regression testing are needed before concluding behavior is restored.
+- **Calling every new desire a bug:** compare against committed requirements and scope. New needs generally belong in the improvement backlog.
+- **Equating improvement with adding features:** improvements can also mean lowering latency, increasing accessibility, reducing steps, or cutting operational costs.
+- **Using pass rate as the sole evidence:** pass rate does not indicate which critical cases went untested, whether data was representative, or whether tests are reliable.
+- **Measuring improvements by released feature count:** check whether users achieve better outcomes and whether guardrail metrics are maintained.
+- **Ignoring residual risks:** not every issue can be resolved immediately; if accepting a risk, involve an authorized owner with rationale, mitigations, and a review deadline.
 
-## 12. Checklist rà soát mục tiêu
+## 12. Objective Review Checklist
 
-Trước khi bắt đầu công việc, hãy tự kiểm tra:
+Before starting work, verify:
 
-- [ ] Mục tiêu được xác định rõ là thu thập bằng chứng, khắc phục sai lệch hay tạo giá trị mới.
-- [ ] Yêu cầu, hành vi mong đợi hoặc nhu cầu người dùng có nguồn căn cứ rõ ràng.
-- [ ] Phạm vi, phiên bản, đối tượng và rủi ro liên quan đã được nêu.
-- [ ] Tiêu chí hoàn thành phù hợp với loại mục tiêu.
-- [ ] Bằng chứng và chỉ số cần thu thập đã được xác định trước.
-- [ ] Có người chịu trách nhiệm và người có thẩm quyền quyết định khi cần.
-- [ ] Với bản sửa, đã xác định trường hợp kiểm thử lại và phạm vi hồi quy.
-- [ ] Với cải tiến, đã xác định giá trị mong đợi, đường cơ sở và chỉ số bảo vệ.
-- [ ] Rủi ro còn lại và ngoại lệ được ghi nhận, phê duyệt và có kế hoạch xem xét.
+- [ ] The objective is clearly defined as gathering evidence, fixing a discrepancy, or creating new value.
+- [ ] Requirements, expected behavior, or user needs have a clear reference basis.
+- [ ] Scope, version, subjects, and related risks are stated.
+- [ ] Completion criteria fit the type of objective.
+- [ ] Evidence and metrics to collect are defined in advance.
+- [ ] There is an accountable owner and authorized decision maker when needed.
+- [ ] For a fix, retest cases and regression scope are defined.
+- [ ] For an improvement, expected value, baseline, and guardrail metrics are defined.
+- [ ] Residual risks and exceptions are documented, approved, and scheduled for review.
 
-## Kết luận
+## Conclusion
 
-Mục tiêu kiểm thử là tạo bằng chứng để hiểu chất lượng và rủi ro; mục tiêu sửa lỗi là khôi phục hành vi đúng theo cam kết; mục tiêu cải tiến sản phẩm là tạo thêm giá trị cho người dùng hoặc tổ chức. Ba mục tiêu hỗ trợ lẫn nhau nhưng cần tiêu chí hoàn thành riêng. Khi xác định đúng loại mục tiêu, nhóm có thể chọn hoạt động, bằng chứng, chỉ số và quyết định phù hợp, đồng thời truy vết rõ từ vấn đề ban đầu đến kết quả cuối cùng.
+Testing objectives produce evidence to understand quality and risk; defect-fixing objectives restore correct behavior per commitments; product-improvement objectives create additional value for users or the organization. The three objectives support each other but require separate completion criteria. By identifying the right type of objective, teams can select appropriate activities, evidence, metrics, and decisions while maintaining clear traceability from the initial issue to the final outcome.

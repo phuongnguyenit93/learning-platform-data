@@ -1,99 +1,99 @@
-# Quan hệ giữa Controller và Model khi thực hiện hành động
+# Relationship Between Controller and Model When Executing Actions
 
-Trong kiến trúc Model–View–Controller (MVC), một hành động của người dùng thường bắt đầu ở giao diện, đi qua Controller, làm thay đổi hoặc truy vấn Model, rồi kết quả được chuyển về View để hiển thị. Quan hệ giữa Controller và Model quyết định ứng dụng có giữ được ranh giới rõ ràng giữa việc tiếp nhận yêu cầu và việc thực hiện nghiệp vụ hay không.
+In the Model–View–Controller (MVC) architecture, a user action typically starts at the UI, passes through the Controller, modifies or queries the Model, and then the result is returned to the View for display. The relationship between Controller and Model determines whether the application maintains a clear boundary between receiving requests and executing business logic.
 
-Ví dụ, khi người dùng nhấn nút **Xác nhận đơn hàng**, ứng dụng cần nhận diện đơn hàng, kiểm tra yêu cầu, xác định người dùng có quyền thực hiện hành động, kiểm tra đơn hàng có đủ điều kiện xác nhận, cập nhật trạng thái và trả kết quả. Controller điều phối luồng xử lý của yêu cầu; Model chịu trách nhiệm về trạng thái và quy tắc nghiệp vụ của đơn hàng.
+For example, when a user clicks the **Confirm order** button, the application needs to identify the order, validate the request, verify that the user is authorized to perform the action, check whether the order meets confirmation conditions, update the status, and return a result. The Controller coordinates the request's processing flow; the Model is responsible for the order's state and business rules.
 
-## 1. Vai trò của Controller và Model
+## 1. Roles of Controller and Model
 
-### Controller tiếp nhận và điều phối hành động
+### Controller Receives and Coordinates Actions
 
-Controller là điểm tiếp nhận một hành động từ bên ngoài ứng dụng. Trong ứng dụng web, hành động đó thường được biểu diễn bằng một HTTP request. Controller có các trách nhiệm chính:
+The Controller is the entry point for an action from outside the application. In web applications, that action is usually represented by an HTTP request. The Controller's primary responsibilities are:
 
-- Nhận diện hành động thông qua route, HTTP method hoặc cơ chế điều hướng tương ứng.
-- Đọc dữ liệu đầu vào từ path parameter, query parameter, header hoặc request body.
-- Kiểm tra dữ liệu ở mức giao tiếp, chẳng hạn trường bắt buộc, kiểu dữ liệu và định dạng.
-- Lấy thông tin người dùng đã được xác thực và phối hợp với cơ chế kiểm tra quyền truy cập.
-- Chuyển dữ liệu nhận được thành một lời gọi có ý nghĩa đối với Model, sau đó gọi đúng thao tác.
-- Nhận kết quả hoặc lỗi từ Model và quyết định phản hồi phù hợp: trả JSON, hiển thị View, chuyển hướng hoặc trả mã trạng thái HTTP.
+- Identify the action through the route, HTTP method, or corresponding dispatch mechanism.
+- Read input data from path parameters, query parameters, headers, or the request body.
+- Validate data at the communication level, such as required fields, data types, and formats.
+- Obtain authenticated user details and coordinate with the access-control mechanism.
+- Convert received data into a meaningful call to the Model, then invoke the appropriate operation.
+- Receive results or errors from the Model and decide the appropriate response: return JSON, render a View, redirect, or return an HTTP status code.
 
-Controller nên hiểu **người dùng đang yêu cầu thực hiện thao tác nào** và **cần trao đổi với ứng dụng bằng giao thức nào**. Nó không nên tự quyết định các quy tắc cốt lõi như đơn hàng nào được xác nhận, số lượng tồn kho có đủ hay trạng thái nào được phép chuyển tiếp.
+The Controller should understand **which operation the user is requesting** and **which protocol is used to communicate with the application**. It should not decide core rules itself, such as which orders can be confirmed, whether inventory quantity is sufficient, or which states are allowed to transition.
 
-### Model quản lý dữ liệu và quy tắc nghiệp vụ
+### Model Manages Data and Business Rules
 
-Model đại diện cho dữ liệu và hành vi nghiệp vụ mà ứng dụng cần quản lý. Tùy cách tổ chức dự án, Model có thể bao gồm các đối tượng miền nghiệp vụ (domain objects), dịch vụ ứng dụng, các thành phần truy cập dữ liệu và những thành phần phối hợp để thực hiện một ca sử dụng.
+The Model represents the data and business behavior that the application must manage. Depending on project organization, the Model can include domain objects, application services, data access components, and components collaborating to fulfill a use case.
 
-Khi xử lý một hành động, Model có thể:
+When handling an action, the Model can:
 
-- Đọc trạng thái hiện tại từ nguồn dữ liệu.
-- Kiểm tra các điều kiện và bất biến nghiệp vụ.
-- Thực hiện phép chuyển trạng thái hoặc tính toán nghiệp vụ.
-- Phối hợp lưu dữ liệu và bảo đảm các thay đổi liên quan được thực hiện nhất quán.
-- Trả về kết quả có ý nghĩa với nghiệp vụ hoặc phát sinh lỗi nghiệp vụ khi hành động không hợp lệ.
+- Read current state from the data source.
+- Check business conditions and invariants.
+- Perform state transitions or business calculations.
+- Coordinate data persistence and ensure related changes are applied consistently.
+- Return business-meaningful results or raise business errors when an action is invalid.
 
-Model không cần biết request được gửi bằng HTTP, người dùng đã nhấn nút nào, Controller nào gọi nó hay kết quả sẽ được hiển thị bằng trang HTML nào. Nhờ vậy, cùng một thao tác nghiệp vụ có thể được sử dụng từ giao diện web, API, tác vụ nền hoặc một luồng xử lý khác.
+The Model does not need to know that the request arrived over HTTP, which button the user clicked, which Controller called it, or which HTML page will display the result. Thus, the same business operation can be reused from a web UI, an API, a background job, or another processing flow.
 
-### Quan hệ phụ thuộc giữa hai thành phần
+### Dependency Relationship Between the Two Components
 
-Trong một luồng xử lý MVC thông thường, Controller gọi Model và nhận kết quả từ Model. Model không gọi ngược Controller để yêu cầu hiển thị giao diện hoặc tạo phản hồi HTTP.
+In a typical MVC processing flow, the Controller calls the Model and receives results from the Model. The Model does not call back into the Controller to ask it to display a UI or build an HTTP response.
 
 ```mermaid
 flowchart TD
-    U[Người dùng thực hiện hành động] --> R[Request hoặc sự kiện giao diện]
-    R --> C[Controller tiếp nhận và kiểm tra đầu vào]
-    C -->|Lời gọi nghiệp vụ| M[Model thực hiện quy tắc và thay đổi trạng thái]
-    M -->|Kết quả hoặc lỗi nghiệp vụ| C
-    C -->|Dữ liệu phản hồi| V[View hoặc HTTP response]
+    U[User performs an action] --> R[Request or UI event]
+    R --> C[Controller receives and validates input]
+    C -->|Business call| M[Model enforces rules and updates state]
+    M -->|Business result or error| C
+    C -->|Response data| V[View or HTTP response]
     V --> U
 ```
 
-Mũi tên từ Controller đến Model biểu thị lời gọi xử lý. Chiều ngược lại biểu thị kết quả được trả về theo lời gọi đó, không có nghĩa Model phụ thuộc vào Controller. Đây là ranh giới quan trọng: Controller biết cách gọi nghiệp vụ; Model không biết chi tiết của lớp giao tiếp.
+The arrow from Controller to Model represents a processing call. The reverse arrow represents the result returned from that call; it does not mean the Model depends on the Controller. This is an essential boundary: the Controller knows how to invoke business logic; the Model does not know details of the communication layer.
 
-## 2. Luồng xử lý khi người dùng thực hiện một hành động
+## 2. Processing Flow When a User Performs an Action
 
-Hãy xét hành động xác nhận đơn hàng. Một luồng điển hình có thể diễn ra như sau:
+Consider the action of confirming an order. A typical flow may proceed as follows:
 
-1. **Người dùng gửi yêu cầu.** Trình duyệt gửi request đến endpoint xác nhận một đơn hàng, chẳng hạn `POST /orders/{id}/confirm`.
-2. **Controller nhận và chuyển đổi đầu vào.** Controller đọc mã đơn hàng, nội dung biểu mẫu và thông tin người dùng đã được xác thực. Nó kiểm tra các điều kiện về cấu trúc và định dạng của request.
-3. **Controller tạo lời gọi nghiệp vụ.** Controller chuyển các dữ liệu cần thiết thành tham số hoặc một đối tượng lệnh (command), rồi gọi thao tác tương ứng của Model.
-4. **Model lấy trạng thái cần thiết.** Thành phần nghiệp vụ tìm đơn hàng theo mã và đọc dữ liệu liên quan từ kho lưu trữ.
-5. **Model kiểm tra quy tắc.** Model xác định đơn hàng có tồn tại, người dùng có được phép thao tác theo chính sách nghiệp vụ và trạng thái hiện tại có cho phép xác nhận hay không.
-6. **Model thực hiện hành động.** Nếu các điều kiện hợp lệ, Model thay đổi trạng thái và lưu kết quả. Các thay đổi cần đi cùng nhau nên được xử lý trong một ranh giới giao dịch thích hợp.
-7. **Model trả kết quả.** Model trả về thông tin nghiệp vụ sau khi xử lý hoặc phát sinh lỗi có ý nghĩa, ví dụ đơn hàng không tồn tại hay không thể xác nhận ở trạng thái hiện tại.
-8. **Controller tạo phản hồi.** Controller chuyển kết quả thành dữ liệu phản hồi, chọn mã trạng thái hoặc View phù hợp và gửi về cho người dùng.
+1. **User sends a request.** The browser sends a request to an endpoint for confirming an order, such as `POST /orders/{id}/confirm`.
+2. **Controller receives and converts inputs.** The Controller reads the order ID, form content, and authenticated user information. It validates request structure and format conditions.
+3. **Controller constructs a business call.** The Controller turns the required data into parameters or a command object, and calls the corresponding Model operation.
+4. **Model fetches required state.** The business component looks up the order by ID and reads related data from the repository.
+5. **Model checks rules.** The Model verifies whether the order exists, whether the user is permitted to act per business policy, and whether the current status allows confirmation.
+6. **Model executes the action.** If conditions are valid, the Model updates the state and persists the result. Changes that must happen together should be handled within an appropriate transaction boundary.
+7. **Model returns result.** The Model returns business information after processing or raises a meaningful error, such as order not found or cannot be confirmed in its current state.
+8. **Controller builds response.** The Controller turns the result into response data, selects an appropriate status code or View, and sends it back to the user.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller
-    participant Model as Model / dịch vụ nghiệp vụ
-    participant Repo as Kho dữ liệu
+    participant Model as Model / business service
+    participant Repo as Repository
 
-    User->>Browser: Nhấn "Xác nhận đơn hàng"
+    User->>Browser: Click "Confirm order"
     Browser->>Controller: POST /orders/{id}/confirm
-    Controller->>Controller: Kiểm tra cấu trúc request
+    Controller->>Controller: Validate request structure
     Controller->>Model: confirmOrder(command)
-    Model->>Repo: Tìm đơn hàng theo id
-    Repo-->>Model: Đơn hàng hiện tại
-    Model->>Model: Kiểm tra quyền và quy tắc trạng thái
-    Model->>Model: Chuyển trạng thái sang CONFIRMED
-    Model->>Repo: Lưu thay đổi
-    Repo-->>Model: Kết quả lưu
-    Model-->>Controller: Kết quả nghiệp vụ
+    Model->>Repo: Find order by id
+    Repo-->>Model: Current order
+    Model->>Model: Check permissions and state rules
+    Model->>Model: Transition status to CONFIRMED
+    Model->>Repo: Save changes
+    Repo-->>Model: Save result
+    Model-->>Controller: Business result
     Controller-->>Browser: HTTP response
-    Browser-->>User: Hiển thị kết quả
+    Browser-->>User: Display result
 ```
 
-Sơ đồ mô tả một trường hợp thành công. Nếu dữ liệu đầu vào sai, Controller có thể từ chối request trước khi gọi Model. Nếu đơn hàng không tồn tại hoặc vi phạm quy tắc nghiệp vụ, Model trả lỗi; Controller chuyển lỗi đó thành phản hồi phù hợp.
+The diagram describes a success case. If input data is invalid, the Controller can reject the request before calling the Model. If the order does not exist or violates business rules, the Model returns an error; the Controller translates that error into an appropriate response.
 
-## 3. Hợp đồng dữ liệu giữa Controller và Model
+## 3. Data Contract Between Controller and Model
 
-Controller và Model cần thống nhất một hợp đồng rõ ràng: thao tác nào được gọi, cần những dữ liệu gì và kết quả được biểu diễn ra sao. Hợp đồng này giúp hai thành phần ít phụ thuộc vào chi tiết nội bộ của nhau.
+The Controller and Model must agree on a clear contract: which operation is called, what data is needed, and how results are represented. This contract keeps the two components loosely coupled to each other's internal details.
 
-### Truyền dữ liệu cần thiết, không truyền đối tượng HTTP
+### Pass Needed Data, Not HTTP Objects
 
-Giả sử Controller nhận được request xác nhận đơn hàng. Nó có thể chuyển dữ liệu thành một đối tượng lệnh như sau:
+Suppose the Controller receives an order confirmation request. It can convert the data into a command object as follows:
 
 ```java
 public record ConfirmOrderCommand(
@@ -103,7 +103,7 @@ public record ConfirmOrderCommand(
 ) {}
 ```
 
-Controller gọi Model bằng dữ liệu nghiệp vụ:
+The Controller calls the Model with business data:
 
 ```java
 orderApplicationService.confirmOrder(
@@ -111,39 +111,39 @@ orderApplicationService.confirmOrder(
 );
 ```
 
-Model nhận mã đơn hàng, người thực hiện và ghi chú cần thiết. Model không nhận `HttpServletRequest`, `HttpSession`, `HttpServletResponse`, `ModelAndView` hoặc một đối tượng phụ thuộc vào framework web. Nếu truyền những đối tượng này vào Model, logic nghiệp vụ sẽ bị gắn với cách ứng dụng tiếp nhận request.
+The Model receives the order ID, actor, and necessary note. The Model does not receive `HttpServletRequest`, `HttpSession`, `HttpServletResponse`, `ModelAndView`, or any web-framework-dependent object. Passing those objects into the Model ties business logic to how the application receives requests.
 
-### Phân biệt dữ liệu request, command và đối tượng miền
+### Distinguishing Request Data, Commands, and Domain Objects
 
-Các loại dữ liệu sau có mục đích khác nhau:
+The following data types serve different purposes:
 
-| Loại dữ liệu | Vai trò | Ví dụ |
+| Data type | Role | Example |
 |---|---|---|
-| Request DTO | Mô tả dữ liệu mà giao diện/API gửi lên | `ConfirmOrderRequest(note)` |
-| Command | Mô tả yêu cầu thực hiện một thao tác nghiệp vụ | `ConfirmOrderCommand(orderId, actorId, note)` |
-| Domain object | Biểu diễn trạng thái và hành vi của nghiệp vụ | `Order`, `OrderLine` |
-| Response DTO hoặc View model | Mô tả dữ liệu cần trả về cho giao diện | `OrderResponse(id, status)` |
+| Request DTO | Describes data sent by the UI/API | `ConfirmOrderRequest(note)` |
+| Command | Describes a request to perform a business operation | `ConfirmOrderCommand(orderId, actorId, note)` |
+| Domain object | Represents business state and behavior | `Order`, `OrderLine` |
+| Response DTO or View model | Describes data to return to the UI | `OrderResponse(id, status)` |
 
-Không phải dự án nào cũng cần đủ bốn loại đối tượng. Với ứng dụng nhỏ, một số loại có thể được gộp. Tuy nhiên, cần nhận biết mục đích của từng loại để tránh dùng trực tiếp cấu trúc request làm mô hình nghiệp vụ hoặc trả toàn bộ đối tượng miền ra API.
+Not every project needs all four object types. In small applications, some types may be combined. However, you must recognize the purpose of each type to avoid directly using request structures as domain models or returning entire domain objects to APIs.
 
-### Quy ước kết quả và lỗi
+### Result and Error Conventions
 
-Model nên trả về kết quả nghiệp vụ hoặc phát sinh lỗi nghiệp vụ. Ví dụ:
+The Model should return business results or raise business errors. For example:
 
-- Thành công: trả về đơn hàng đã xác nhận hoặc một kết quả xác nhận chứa mã đơn hàng và trạng thái mới.
-- Không tìm thấy dữ liệu: phát sinh lỗi `OrderNotFoundException`.
-- Hành động không hợp lệ: phát sinh lỗi `InvalidOrderStateException`.
-- Không được phép thực hiện: phát sinh lỗi quyền truy cập phù hợp với chính sách ứng dụng.
+- Success: return the confirmed order or a confirmation result containing the order ID and new status.
+- Data not found: raise `OrderNotFoundException`.
+- Invalid action: raise `InvalidOrderStateException`.
+- Not permitted: raise an access-denied error matching application policy.
 
-Model không nên trả về `ResponseEntity`, mã HTTP, trang HTML hoặc tên template. Những chi tiết đó thuộc lớp giao tiếp. Controller hoặc một thành phần xử lý lỗi tập trung sẽ ánh xạ kết quả và lỗi nghiệp vụ thành phản hồi của giao thức đang sử dụng.
+The Model should not return `ResponseEntity`, HTTP status codes, HTML pages, or template names. Those details belong to the communication layer. The Controller or a centralized error-handling component maps business results and errors into responses for the protocol in use.
 
-## 4. Ví dụ triển khai bằng Java với Spring MVC
+## 4. Java Implementation Example with Spring MVC
 
-Ví dụ dưới đây minh họa cách Controller tiếp nhận request, chuyển dữ liệu thành command và gọi dịch vụ nghiệp vụ. Dịch vụ phối hợp với đối tượng miền và kho dữ liệu để thực hiện hành động.
+The example below illustrates how a Controller receives a request, turns data into a command, and calls a business service. The service coordinates with the domain object and repository to execute the action.
 
-Các import, constructor, getter và định nghĩa kiểu hỗ trợ được lược bỏ để tập trung vào ranh giới trách nhiệm giữa các thành phần.
+Imports, constructors, getters, and supporting type definitions are omitted to focus on responsibility boundaries between components.
 
-### Request DTO và Controller
+### Request DTO and Controller
 
 ```java
 public record ConfirmOrderRequest(
@@ -177,9 +177,9 @@ public class OrderController {
 }
 ```
 
-Controller trong ví dụ này thực hiện các việc thuộc ranh giới HTTP: nhận `id`, kiểm tra request bằng `@Valid`, lấy người dùng đã xác thực, tạo command, gọi dịch vụ và chuyển kết quả thành response. Nó không tự thay đổi trạng thái của đơn hàng hoặc tự viết quy tắc xác nhận.
+The Controller in this example performs tasks belonging to the HTTP boundary: extracting `id`, validating the request with `@Valid`, obtaining the authenticated user, constructing the command, calling the service, and turning the result into a response. It does not mutate the order's state itself or write confirmation rules itself.
 
-### Dịch vụ nghiệp vụ và đối tượng miền
+### Business Service and Domain Object
 
 ```java
 @Service
@@ -217,7 +217,7 @@ public class Order {
     public void confirm() {
         if (status != OrderStatus.DRAFT) {
             throw new InvalidOrderStateException(
-                "Chỉ đơn hàng ở trạng thái DRAFT mới được xác nhận"
+                "Only an order in DRAFT status can be confirmed"
             );
         }
 
@@ -230,26 +230,26 @@ public class Order {
 }
 ```
 
-Trong ví dụ, `OrderApplicationService` điều phối ca sử dụng: tải đơn hàng, gọi hành vi miền và lưu thay đổi trong một giao dịch. Đối tượng `Order` bảo vệ quy tắc chuyển trạng thái. Controller chỉ biết hợp đồng `confirmOrder` và kết quả của nó.
+In this example, `OrderApplicationService` coordinates the use case: loading the order, calling domain behavior, and saving changes within a transaction. The `Order` object protects state transition rules. The Controller only knows the `confirmOrder` contract and its result.
 
-Trong ứng dụng thực tế, việc kiểm tra quyền của người thực hiện cũng phải được đặt ở một lớp có đủ thông tin và trách nhiệm phù hợp. Controller hoặc lớp bảo mật có thể chặn request ngay từ biên ứng dụng; dịch vụ nghiệp vụ có thể kiểm tra quyền theo tài nguyên; Model vẫn phải bảo vệ các bất biến cốt lõi của nó. Không nên dựa vào việc giao diện đã ẩn nút thao tác để bảo đảm an toàn.
+In a real application, checking the actor's permissions must also be placed in a layer with sufficient information and appropriate responsibility. The Controller or security layer can block requests right at the application boundary; the business service can check resource-level permissions; the Model must still protect its core invariants. Do not rely on the UI hiding an action button to guarantee security.
 
-## 5. Xử lý lỗi giữa Controller và Model
+## 5. Error Handling Between Controller and Model
 
-Một hành động có thể thất bại ở nhiều giai đoạn. Cần phân biệt lỗi của request với lỗi phát sinh từ nghiệp vụ:
+An action can fail at multiple stages. Request errors must be distinguished from errors arising from business logic:
 
-| Tình huống | Thành phần thường phát hiện | Cách phản hồi thường dùng trong API |
+| Scenario | Component typically detecting it | Common API response |
 |---|---|---|
-| Thiếu trường bắt buộc hoặc sai định dạng | Controller / bộ kiểm tra request | `400 Bad Request` |
-| Chưa đăng nhập hoặc thông tin xác thực không hợp lệ | Lớp bảo mật tại biên ứng dụng | `401 Unauthorized` |
-| Người dùng không có quyền truy cập tài nguyên | Lớp bảo mật hoặc dịch vụ nghiệp vụ | `403 Forbidden` |
-| Đơn hàng không tồn tại | Model / dịch vụ nghiệp vụ | `404 Not Found` |
-| Đơn hàng đang ở trạng thái không thể xác nhận | Model / dịch vụ nghiệp vụ | `409 Conflict` |
-| Lỗi hệ thống ngoài dự kiến | Hạ tầng hoặc lớp xử lý lỗi | `500 Internal Server Error` |
+| Missing required field or invalid format | Controller / request validator | `400 Bad Request` |
+| Not logged in or invalid credentials | Security layer at application boundary | `401 Unauthorized` |
+| User lacks permission to access resource | Security layer or business service | `403 Forbidden` |
+| Order does not exist | Model / business service | `404 Not Found` |
+| Order is in a state that cannot be confirmed | Model / business service | `409 Conflict` |
+| Unexpected system error | Infrastructure or error-handling layer | `500 Internal Server Error` |
 
-Các mã trên là cách ánh xạ phổ biến, không phải quy tắc bắt buộc cho mọi API. Hợp đồng API của dự án cần xác định nhất quán mã trạng thái và cấu trúc lỗi.
+These codes are common mappings, not mandatory rules for every API. Your project's API contract should consistently define status codes and error structures.
 
-Với Spring MVC, có thể dùng `@ControllerAdvice` và `@ExceptionHandler` để tập trung ánh xạ lỗi:
+With Spring MVC, `@ControllerAdvice` and `@ExceptionHandler` can centralize error mapping:
 
 ```java
 @RestControllerAdvice
@@ -271,71 +271,71 @@ public class ApiExceptionHandler {
 }
 ```
 
-Nhờ ánh xạ tập trung, Model có thể giữ nguyên ý nghĩa nghiệp vụ của lỗi trong khi API thống nhất cách trình bày lỗi. Controller không cần lặp lại cùng một khối `try/catch` cho mọi endpoint. Lỗi bất ngờ cũng cần được ghi log phù hợp và không làm lộ thông tin nội bộ trong phản hồi gửi cho người dùng.
+Through centralized mapping, the Model can preserve the business meaning of errors while the API standardizes how errors are presented. Controllers do not need to repeat the same `try/catch` block across every endpoint. Unexpected errors must also be logged appropriately without exposing internal details in user-facing responses.
 
-### Điều gì xảy ra khi lưu dữ liệu thất bại?
+### What Happens When Saving Data Fails?
 
-Nếu một hành động cập nhật nhiều dữ liệu liên quan, Model hoặc dịch vụ nghiệp vụ cần xác định ranh giới giao dịch. Ví dụ, xác nhận đơn hàng có thể đồng thời cập nhật trạng thái đơn hàng và ghi nhận việc giữ hàng. Nếu một bước bắt buộc thất bại, các thay đổi thuộc cùng giao dịch phải được hoàn tác để dữ liệu không rơi vào trạng thái dở dang.
+If an action updates multiple related pieces of data, the Model or business service must define a transaction boundary. For example, confirming an order might simultaneously update order status and record inventory reservation. If a required step fails, changes within the same transaction must be rolled back so data does not end up in a half-completed state.
 
-Controller chỉ nhận kết quả cuối cùng của thao tác. Nó không nên tự mở kết nối cơ sở dữ liệu để thử sửa trạng thái khi Model báo lỗi. Với các request có thể được gửi lại do mạng không ổn định, thiết kế nghiệp vụ cũng cần cân nhắc tính lặp an toàn (idempotency) hoặc cơ chế chống xử lý trùng nếu thao tác có tác động không thể lặp tùy ý.
+The Controller only receives the final outcome of the operation. It should not open a database connection itself to try fixing state when the Model reports an error. For requests that may be retried due to unstable networks, business design should also consider idempotency or duplicate-processing prevention if the operation has effects that cannot be repeated arbitrarily.
 
-## 6. Những cách kết hợp sai thường gặp
+## 6. Common Coupling Mistakes
 
-| Cách làm | Hệ quả | Cách tổ chức phù hợp hơn |
+| Practice | Consequence | Better organization |
 |---|---|---|
-| Controller tự kiểm tra toàn bộ quy tắc nghiệp vụ | Quy tắc bị phân tán giữa nhiều endpoint và dễ không nhất quán | Đưa quy tắc vào Model hoặc dịch vụ nghiệp vụ |
-| Controller truy cập bảng dữ liệu và tự cập nhật nhiều cột | Controller phụ thuộc vào cấu trúc lưu trữ và khó bảo đảm giao dịch | Gọi thao tác nghiệp vụ của Model; để Model phối hợp lưu dữ liệu |
-| Model nhận `HttpServletRequest` hoặc trả `ResponseEntity` | Model bị phụ thuộc vào HTTP và framework web | Dùng command, kiểu dữ liệu miền và kết quả nghiệp vụ |
-| Model gọi Controller để yêu cầu chuyển trang hoặc gửi response | Hai thành phần phụ thuộc vòng và khó kiểm thử độc lập | Model trả kết quả; Controller quyết định phản hồi |
-| Chỉ kiểm tra điều kiện ở giao diện hoặc Controller | Hành động có thể bị gọi trực tiếp qua API hoặc từ luồng khác mà không được bảo vệ | Bảo vệ bất biến tại Model và kiểm tra quyền ở lớp phù hợp |
-| Trả thẳng đối tượng miền ra API | Có thể vô tình công khai trường nội bộ hoặc làm hợp đồng API phụ thuộc cấu trúc miền | Chuyển kết quả thành Response DTO hoặc View model |
+| Controller checks all business rules itself | Rules scatter across endpoints and easily become inconsistent | Move rules into the Model or business service |
+| Controller accesses database tables and updates multiple columns itself | Controller depends on storage structure and struggles to guarantee transactions | Invoke Model business operations; let the Model coordinate persistence |
+| Model accepts `HttpServletRequest` or returns `ResponseEntity` | Model becomes coupled to HTTP and web framework | Use commands, domain data types, and business results |
+| Model calls Controller to request redirects or send responses | Circular dependency between components and hard to test independently | Model returns results; Controller decides the response |
+| Checking conditions only in the UI or Controller | Actions can be called directly via API or other flows without protection | Protect invariants in the Model and check permissions in the appropriate layer |
+| Returning domain objects directly to API | May accidentally expose internal fields or tie API contract to domain structure | Convert results into Response DTOs or View models |
 
-Một dấu hiệu dễ nhận thấy của ranh giới không rõ ràng là cùng một quy tắc được viết lại ở nhiều Controller. Ví dụ, nếu mọi endpoint đều tự kiểm tra `order.status == DRAFT` trước khi xác nhận, quy tắc đó có thể bị bỏ sót khi một tác vụ nền hoặc API khác thực hiện cùng hành động. Đặt quy tắc trong Model giúp mọi nơi gọi đều phải tuân theo cùng một điều kiện.
+An easily spotted sign of unclear boundaries is rewriting the same rule in multiple Controllers. For example, if every endpoint checks `order.status == DRAFT` itself before confirming, that rule might be missed when a background job or another API performs the same action. Placing the rule in the Model ensures every caller obeys the same condition.
 
-## 7. Kiểm thử quan hệ giữa Controller và Model
+## 7. Testing the Relationship Between Controller and Model
 
-Có thể kiểm thử từng thành phần theo trách nhiệm của nó, sau đó kiểm thử tích hợp toàn luồng.
+Each component can be tested according to its responsibility, followed by end-to-end integration tests for the full flow.
 
-### Kiểm thử Controller
+### Testing the Controller
 
-Kiểm thử Controller tập trung vào hợp đồng HTTP và cách điều phối:
+Controller tests focus on the HTTP contract and coordination:
 
-- Endpoint có nhận đúng HTTP method và tham số hay không.
-- Request thiếu hoặc sai dữ liệu có bị từ chối đúng cách hay không.
-- Thông tin người dùng đã xác thực có được chuyển vào command hay không.
-- Controller có gọi đúng thao tác nghiệp vụ với dữ liệu cần thiết hay không.
-- Kết quả thành công và lỗi nghiệp vụ có được ánh xạ thành response đúng hợp đồng hay không.
+- Does the endpoint accept the right HTTP method and parameters?
+- Are requests with missing or invalid data rejected properly?
+- Is authenticated user info passed into the command?
+- Does the Controller call the right business operation with the required data?
+- Are success results and business errors mapped to responses matching the contract?
 
-Trong kiểm thử đơn vị, có thể thay `OrderApplicationService` bằng mock để xác nhận Controller gọi đúng phương thức và tạo phản hồi phù hợp. Kiểm thử này không cần chứng minh quy tắc chuyển trạng thái của `Order` là đúng.
+In unit tests, `OrderApplicationService` can be replaced with a mock to verify that the Controller calls the right method and builds the appropriate response. This test does not need to prove that `Order`'s state transition rules are correct.
 
-### Kiểm thử Model và dịch vụ nghiệp vụ
+### Testing the Model and Business Services
 
-Kiểm thử Model tập trung vào hành vi và tính nhất quán của nghiệp vụ:
+Model tests focus on business behavior and consistency:
 
-- Đơn hàng ở trạng thái hợp lệ có được xác nhận hay không.
-- Đơn hàng ở trạng thái không hợp lệ có bị từ chối hay không.
-- Đơn hàng rỗng có bị từ chối hay không.
-- Các bất biến của đối tượng miền có luôn được giữ sau thao tác hay không.
-- Khi lưu thất bại, giao dịch có hoàn tác các thay đổi cần thiết hay không.
+- Is an order in a valid state confirmed?
+- Is an order in an invalid state rejected?
+- Is an empty order rejected?
+- Are domain object invariants always preserved after the operation?
+- When saving fails, does the transaction roll back the necessary changes?
 
-Những kiểm thử này nên gọi trực tiếp phương thức nghiệp vụ hoặc dịch vụ ứng dụng với dữ liệu đầu vào phù hợp. Không cần tạo HTTP request để kiểm tra một quy tắc thuần nghiệp vụ.
+These tests should call business methods or application services directly with appropriate input data. No HTTP request is needed to test a purely business rule.
 
-### Kiểm thử tích hợp
+### Integration Testing
 
-Kiểm thử tích hợp gửi request qua Spring MVC và sử dụng các thành phần nghiệp vụ cùng kho dữ liệu phù hợp. Nó giúp phát hiện lỗi kết nối giữa các lớp, chẳng hạn sai cấu hình route, sai chuyển đổi dữ liệu, ánh xạ lỗi không đúng hoặc thay đổi không được lưu như mong đợi. Với hành động nhạy cảm, cần có kiểm thử xác thực và phân quyền để xác minh request không hợp lệ hoặc không được phép không thể làm thay đổi dữ liệu.
+Integration tests send requests through Spring MVC using the real business components and an appropriate data store. They catch wiring bugs between layers, such as misconfigured routes, incorrect data conversions, wrong error mappings, or changes not persisting as expected. For sensitive actions, authentication and authorization tests are needed to verify that invalid or unauthorized requests cannot mutate data.
 
-## 8. Checklist khi thiết kế một hành động MVC
+## 8. Checklist When Designing an MVC Action
 
-Trước khi hoàn thành một endpoint hoặc một hành động giao diện, hãy kiểm tra:
+Before finalizing an endpoint or UI action, verify:
 
-- Controller có tiếp nhận request và chuyển dữ liệu sang một hợp đồng nghiệp vụ rõ ràng không?
-- Model có tự bảo vệ các quy tắc và bất biến cần thiết không?
-- Model có tránh phụ thuộc vào HTTP, View và Controller không?
-- Dữ liệu request, dữ liệu nghiệp vụ và dữ liệu response có được phân biệt khi cần thiết không?
-- Lỗi đầu vào, lỗi nghiệp vụ và lỗi hệ thống có cách xử lý nhất quán không?
-- Các thay đổi dữ liệu liên quan có được bảo vệ bằng giao dịch hoặc cơ chế nhất quán phù hợp không?
-- Controller, Model và luồng tích hợp có các kiểm thử đúng với trách nhiệm của từng lớp không?
+- Does the Controller receive the request and convert data into a clear business contract?
+- Does the Model protect the necessary rules and invariants itself?
+- Does the Model avoid depending on HTTP, View, and Controller?
+- Are request data, business data, and response data separated where necessary?
+- Do input errors, business errors, and system errors have consistent handling?
+- Are related data changes protected by an appropriate transaction or consistency mechanism?
+- Do Controller, Model, and integration flows have tests matching each layer's responsibility?
 
-## Kết luận
+## Conclusion
 
-Khi người dùng thực hiện một hành động, Controller tiếp nhận yêu cầu, kiểm tra dữ liệu ở ranh giới giao tiếp, gọi thao tác phù hợp của Model và chuyển kết quả thành phản hồi. Model quản lý trạng thái cùng quy tắc nghiệp vụ, quyết định hành động có hợp lệ hay không và phối hợp lưu thay đổi. Hợp đồng dữ liệu rõ ràng và hướng phụ thuộc từ Controller đến Model giúp mỗi thành phần có thể thay đổi, tái sử dụng và kiểm thử với ít ảnh hưởng lẫn nhau hơn.
+When a user performs an action, the Controller receives the request, validates data at the communication boundary, invokes the appropriate Model operation, and translates the result into a response. The Model manages state and business rules, decides whether the action is valid, and coordinates saving changes. Clear data contracts and a dependency direction from Controller to Model allow each component to be modified, reused, and tested with less mutual impact.

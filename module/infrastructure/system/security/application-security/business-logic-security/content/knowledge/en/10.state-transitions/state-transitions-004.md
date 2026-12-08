@@ -1,22 +1,22 @@
-# Transition postconditions: điều kiện phải đúng sau chuyển trạng thái
+# Transition postconditions: conditions that must hold after a state transition
 
-## 1. Mục tiêu bài học
+## 1. Learning objectives
 
-Trong chương **State Transitions** của module **Bảo mật logic nghiệp vụ** (mã dịch vụ: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), việc giới hạn các cạnh hợp lệ của state machine mới giải quyết một phần bài toán. Sau khi một chuyển trạng thái hoàn tất, dữ liệu, quyền sử dụng và nghĩa vụ phát sinh cũng phải nhất quán với trạng thái mới.
+In the **State Transitions** chapter of the **Business Logic Security** module (service code: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), restricting valid state machine edges only solves part of the problem. After a state transition completes, data, usage entitlements, and resulting obligations must also remain consistent with the new state.
 
-Bài học này tập trung vào **transition postconditions** — các điều kiện phải đúng sau khi chuyển trạng thái thành công. Chúng giúp bảo vệ quy tắc nghiệp vụ trước các cách lạm dụng như bỏ qua phê duyệt, thay số tiền đã duyệt, sử dụng quyền của đối tượng khác, gửi lặp yêu cầu hoặc khai thác xử lý đồng thời.
+This lesson focuses on **transition postconditions** — conditions that must hold after a state transition succeeds. They help protect business rules against abuse such as bypassing approvals, altering approved amounts, using another object's entitlements, sending duplicate requests, or exploiting concurrent execution.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tiền điều kiện, bất biến và hậu điều kiện của một chuyển trạng thái.
-- Viết hậu điều kiện kiểm tra được, bao gồm dữ liệu bắt buộc thay đổi và dữ liệu phải giữ nguyên.
-- Xác định điều gì phải đúng ngay khi commit và điều gì được hoàn tất bất đồng bộ.
-- Thiết kế transaction, kiểm soát phiên bản và idempotency để bảo vệ hậu điều kiện.
-- Xây dựng các tình huống kiểm thử có khả năng phát hiện tấn công logic.
+- Distinguish preconditions, invariants, and postconditions of a state transition.
+- Write verifiable postconditions, including data that must change and data that must stay unchanged.
+- Determine what must hold immediately at commit and what completes asynchronously.
+- Design transactions, version control, and idempotency to protect postconditions.
+- Build test cases capable of detecting business logic attacks.
 
-## 2. Vì sao đổi đúng trạng thái vẫn có thể sai nghiệp vụ?
+## 2. Why can changing to the right state still violate business logic?
 
-Xét quy trình hoàn tiền:
+Consider a refund workflow:
 
 ~~~text
 REQUESTED ──approve──> APPROVED ──schedule──> PAYOUT_PENDING
@@ -24,22 +24,22 @@ REQUESTED ──approve──> APPROVED ──schedule──> PAYOUT_PENDING
     └──reject──> REJECTED                      └──confirm──> PAID
 ~~~
 
-Hệ thống có thể chỉ cho phép cạnh REQUESTED → APPROVED nhưng vẫn gặp các lỗi sau:
+A system might allow only the REQUESTED → APPROVED edge yet still suffer from these flaws:
 
-- Đã ghi APPROVED nhưng không lưu ai duyệt hoặc số tiền nào được duyệt.
-- Người duyệt thay số tiền trong cùng request, khiến chứng cứ phê duyệt không còn gắn với đề nghị ban đầu.
-- Hai yêu cầu cùng được duyệt dựa trên một số dư hoàn tiền còn lại.
-- Có bản ghi APPROVED nhưng hạn mức chưa được giữ chỗ do một lệnh cập nhật thất bại.
-- Có bản ghi PAID chỉ vì đã đưa thông điệp vào hàng đợi, dù chưa nhận kết quả chi trả.
-- Request trả lỗi sau khi commit; client gửi lại và tạo thêm một lần giữ chỗ.
+- Recorded APPROVED without saving who approved or what amount was approved.
+- The approver altered the amount in the same request, detaching the approval evidence from the original request.
+- Two requests were both approved against the same remaining refundable balance.
+- An APPROVED record exists while quota has not been reserved because an update failed.
+- A PAID record exists simply because a message was queued, even though no payout confirmation was received.
+- The request returned an error after commit; the client retried and created another reservation.
 
-Câu hỏi cần trả lời không dừng ở “có được đi từ A sang B không?”, mà phải bao gồm:
+The question to answer does not stop at "is going from A to B allowed?", but must include:
 
-> Khi hệ thống công bố chuyển trạng thái đã thành công, những sự thật nào phải cùng tồn tại và điều gì tuyệt đối không được phát sinh?
+> When the system announces that a state transition has succeeded, which facts must coexist and what must never have occurred?
 
-## 3. Mô hình tư duy: tiền điều kiện, bất biến, hậu điều kiện
+## 3. Mental model: preconditions, invariants, postconditions
 
-Có thể mô tả một command theo dạng hợp đồng:
+A command can be described as a contract:
 
 ~~~text
 { I(S) ∧ Pre(S, actor, command) }
@@ -47,28 +47,28 @@ Có thể mô tả một command theo dạng hợp đồng:
 { I(S') ∧ Post(S, command, S', effects) }
 ~~~
 
-Trong đó:
+Where:
 
-- S là ảnh chụp trạng thái nghiệp vụ trước chuyển đổi.
-- S' là trạng thái đã được commit sau chuyển đổi.
-- I là tập bất biến phải đúng trong mọi trạng thái nghiệp vụ được công bố là hợp lệ.
-- Pre là các điều kiện phải đúng để thực hiện command tại thời điểm quyết định và ghi dữ liệu.
-- Post mô tả quan hệ giữa trước và sau, kèm các hiệu ứng bắt buộc hoặc bị cấm.
+- S is the snapshot of business state before the transition.
+- S' is the committed state after the transition.
+- I is the set of invariants that must hold in every published valid business state.
+- Pre represents the conditions that must hold to execute the command at decision and write time.
+- Post describes the relationship between before and after, along with required or forbidden effects.
 
-Đây là hợp đồng cho nhánh **thực hiện thành công**. Hợp đồng đầy đủ còn phải nói rõ lỗi nghiệp vụ, xung đột, retry và trường hợp client không biết transaction đã commit hay chưa.
+This is the contract for the **success** branch. A complete contract must also specify business errors, conflicts, retries, and cases where the client does not know whether the transaction committed.
 
-| Loại điều kiện | Câu hỏi | Ví dụ khi duyệt hoàn tiền |
+| Condition type | Question | Example when approving a refund |
 |---|---|---|
-| Tiền điều kiện | Có được phép thực hiện lúc này không? | Yêu cầu đang REQUESTED; actor có quyền với đúng tenant và đối tượng; actor khác người tạo |
-| Bất biến | Điều gì phải luôn đúng ở trạng thái đã commit? | Tổng tiền đã trả và đang giữ chỗ không vượt tổng tiền đã thu |
-| Hậu điều kiện | Sau thành công phải có những gì, và đã thay đổi ra sao? | Trạng thái APPROVED; lưu người duyệt; tăng tiền giữ chỗ đúng số đã duyệt |
-| Điều kiện giữ nguyên | Những gì command không được sửa? | Không thay paymentId, tenantId, người tạo và số tiền đề nghị |
+| Precondition | Is execution allowed right now? | Request is REQUESTED; actor has permission for the right tenant and object; actor differs from creator |
+| Invariant | What must always hold in committed states? | Total paid and reserved amounts do not exceed total captured amount |
+| Postcondition | What must exist after success, and how did it change? | Status is APPROVED; approver saved; reserved amount increased by exact approved amount |
+| Frame condition | What must the command not modify? | Do not change paymentId, tenantId, creator, or requested amount |
 
-Một quy tắc có thể xuất hiện ở nhiều vai trò. “Số tiền phải dương” có thể là tiền điều kiện để duyệt và cũng là bất biến của yêu cầu hoàn tiền. Điểm khác biệt nằm ở thời điểm kiểm tra và phạm vi bảo đảm.
+One rule can appear in multiple roles. "Amount must be positive" can be an approval precondition and also a refund request invariant. The difference lies in check timing and guarantee scope.
 
-### 3.1. Hậu điều kiện phải mô tả được sự thay đổi
+### 3.1. Postconditions must describe exact changes
 
-Câu “số dư hợp lệ sau khi xử lý” quá mơ hồ. Hãy mô tả bằng quan hệ cụ thể:
+Saying "balance is valid after processing" is too vague. Describe it with explicit relations:
 
 ~~~text
 reservedAfter = reservedBefore + approvedAmount
@@ -76,38 +76,38 @@ paidAfter     = paidBefore
 versionAfter  = versionBefore + 1
 ~~~
 
-“Không vượt hạn mức” bảo vệ một biên; “tăng đúng số tiền” bảo vệ ý nghĩa của thao tác. Cần cả hai, vì tăng nhầm ít hơn vẫn có thể chưa vượt hạn mức nhưng đã làm sai nghĩa vụ nghiệp vụ.
+"Does not exceed limit" protects a boundary; "increases by exact amount" protects the operation's meaning. Both are needed, because incrementing by too little might stay within the limit while still corrupting business obligations.
 
-### 3.2. Thành công, thất bại và kết quả chưa biết
+### 3.2. Success, failure, and unknown outcomes
 
-Ba kết quả sau cần được phân biệt:
+Three outcomes must be distinguished:
 
-1. **Commit thành công:** toàn bộ hậu điều kiện cục bộ của transition phải đúng.
-2. **Từ chối trước commit hoặc rollback:** không được để lại thay đổi nghiệp vụ một phần từ lần thực thi đó. Security log về lần thử có thể được ghi riêng.
-3. **Không xác định từ phía client:** mất kết nối hoặc timeout không chứng minh transaction đã rollback. Client phải có cách tra cứu hoặc retry an toàn bằng cùng khóa idempotency.
+1. **Commit succeeded:** all local postconditions of the transition must hold.
+2. **Rejected before commit or rolled back:** no partial business changes from that execution may remain. Security logs about the attempt may be written separately.
+3. **Unknown from the client's perspective:** a dropped connection or timeout does not prove the transaction rolled back. The client must have a way to look up or safely retry with the same idempotency key.
 
-Nếu chỉ nhìn HTTP 200 hoặc HTTP 500 để suy ra trạng thái cuối cùng, hệ thống dễ xử lý trùng khi mạng có sự cố.
+Relying solely on HTTP 200 or HTTP 500 to infer final state easily causes duplicate processing during network failures.
 
-## 4. Một hợp đồng cụ thể: duyệt yêu cầu hoàn tiền
+## 4. A concrete contract: approving a refund request
 
-Ví dụ dưới đây sử dụng một chính sách nghiệp vụ được chọn để minh họa:
+The example below uses a chosen business policy for illustration:
 
-- Một payment đã thu có thể có nhiều yêu cầu hoàn tiền.
-- Mỗi yêu cầu được duyệt toàn bộ số tiền đã đề nghị; muốn đổi số tiền phải tạo quy trình sửa đổi riêng.
-- Duyệt là giữ chỗ hạn mức. Nó chưa có nghĩa là tiền đã được chuyển về khách hàng.
-- Tất cả số tiền trong ví dụ là số nguyên theo đơn vị nhỏ nhất của **cùng một loại tiền tệ**.
-- Người tạo yêu cầu không được tự duyệt. Quyền duyệt còn phụ thuộc tenant, đối tượng và hạn mức của actor.
+- One captured payment can have multiple refund requests.
+- Each request is approved for its entire requested amount; changing the amount requires a separate revision workflow.
+- Approving reserves quota. It does not yet mean money has been transferred to the customer.
+- All amounts in the example are integers in minor units of **the same currency**.
+- The requester must not self-approve. Approval rights also depend on tenant, object, and the actor's approval limit.
 
-Gọi:
+Let:
 
 ~~~text
-C = capturedMinor          # Số tiền payment đã thu
-P = paidRefundMinor        # Số tiền đã hoàn thành chi trả
-R = reservedRefundMinor    # Số tiền đang giữ chỗ
-A = requestedAmountMinor   # Số tiền của yêu cầu đang xét
+C = capturedMinor          # Captured payment amount
+P = paidRefundMinor        # Amount already paid out
+R = reservedRefundMinor    # Amount currently reserved
+A = requestedAmountMinor   # Amount of the request under evaluation
 ~~~
 
-Trong mô hình đơn giản này, bất biến về hạn mức là:
+In this simplified model, the quota invariant is:
 
 ~~~text
 C ≥ 0, P ≥ 0, R ≥ 0
@@ -115,44 +115,44 @@ P + R ≤ C
 availableMinor = C - P - R
 ~~~
 
-C được coi là cố định trong ví dụ. Nếu hệ thống còn có chargeback, điều chỉnh số tiền đã thu hoặc nhiều loại giữ chỗ khác, mô hình phải bổ sung các khoản đó và các transition liên quan.
+C is treated as fixed in the example. If the system also has chargebacks, captured-amount adjustments, or other reservation types, the model must incorporate those amounts and related transitions.
 
-### 4.1. Tiền điều kiện của approve
+### 4.1. Preconditions of approve
 
-Tại thời điểm chấp nhận và ghi thay đổi:
+At the time of acceptance and persistence:
 
-- Yêu cầu tồn tại trong tenant mà actor đang thao tác.
-- Trạng thái hiện tại là REQUESTED.
-- Actor được phép duyệt chính yêu cầu này theo chính sách đang áp dụng.
-- Actor không phải người tạo yêu cầu.
-- A > 0 và A ≤ C - P - R.
-- Loại tiền của yêu cầu trùng với payment.
-- Phiên bản yêu cầu khớp phiên bản mà client đã xem, nếu API yêu cầu kiểm tra phiên bản.
-- Khóa idempotency chưa được dùng cho một payload khác trong cùng phạm vi.
+- The request exists in the tenant where the actor is operating.
+- Current state is REQUESTED.
+- Actor is authorized to approve this exact request under active policy.
+- Actor is not the request creator.
+- A > 0 and A ≤ C - P - R.
+- Request currency matches the payment currency.
+- Request version matches the version viewed by the client, if the API requires version checking.
+- The idempotency key has not been used for a different payload in the same scope.
 
-Đây là kiểm tra phía server. Việc giao diện ẩn nút duyệt hoặc JWT chứa một role phù hợp không đủ để xác nhận quyền đối với đối tượng cụ thể.
+These are server-side checks. Hiding an approve button in the UI or having a matching role in a JWT is insufficient to verify permission on a specific object.
 
-### 4.2. Hậu điều kiện của một lần approve mới
+### 4.2. Postconditions of a fresh approve
 
-| Nhóm | Điều kiện sau commit |
+| Group | Condition after commit |
 |---|---|
-| Trạng thái | refund.status = APPROVED |
-| Dấu vết phê duyệt | approvedBy là actor đã được xác thực; approvedAt do server xác lập |
-| Nội dung được duyệt | approvedAmountMinor = A tại thời điểm chuyển đổi; không lấy số tiền thay thế từ request approve |
-| Hạn mức | reservedAfter = reservedBefore + A; paidAfter = paidBefore |
-| Tính nhất quán | Hạn mức còn hợp lệ; mỗi yêu cầu APPROVED có phần giữ chỗ tương ứng |
-| Chống thực thi lại | Một lần chuyển hợp lệ chỉ làm tăng reservation một lần |
-| Audit nghiệp vụ | Có một bản ghi phê duyệt gắn refundId, actor, số tiền, phiên bản và transitionId |
-| Khôi phục kết quả | Có receipt để cùng khóa idempotency và cùng nội dung có thể nhận lại kết quả |
-| Phát sự kiện | Có ý định phát RefundApproved trong outbox cùng transaction, nếu thiết kế sử dụng sự kiện |
-| Giữ nguyên | tenantId, paymentId, requestedBy, requestedAmountMinor và currency không đổi |
-| Điều bị cấm | Không chi trả tiền và không ghi PAID chỉ vì thao tác duyệt đã thành công |
+| State | refund.status = APPROVED |
+| Approval trail | approvedBy is the authenticated actor; approvedAt is set by the server |
+| Approved content | approvedAmountMinor = A at transition time; do not take a replacement amount from the approve request |
+| Quota | reservedAfter = reservedBefore + A; paidAfter = paidBefore |
+| Consistency | Quota remains valid; every APPROVED request has a corresponding reservation |
+| Anti-reexecution | One valid transition increases the reservation only once |
+| Business audit | One approval record exists linking refundId, actor, amount, version, and transitionId |
+| Result recovery | A receipt exists so the same idempotency key and same content can retrieve the result |
+| Event emission | An intent to emit RefundApproved exists in the outbox in the same transaction, if the design uses events |
+| Unchanged | tenantId, paymentId, requestedBy, requestedAmountMinor, and currency remain unchanged |
+| Forbidden | Do not disburse money and do not mark PAID merely because approval succeeded |
 
-“Hạn mức còn hợp lệ” và “reservation tăng đúng A” cần được thực thi ở cùng một ranh giới nhất quán. Không thể bảo đảm chúng bằng hai lệnh ghi độc lập có thể thành công riêng lẻ.
+"Quota remains valid" and "reservation increases by exact A" must be enforced within the same consistency boundary. They cannot be guaranteed by two independent write commands that can succeed separately.
 
-### 4.3. Hậu điều kiện của replay
+### 4.3. Postconditions of a replay
 
-Retry bằng **cùng khóa và cùng nội dung** là một nhánh hợp đồng riêng:
+Retrying with **the same key and same content** is a separate contract branch:
 
 ~~~text
 responseReplay = storedReceipt
@@ -162,43 +162,43 @@ newApprovalTransitions = 0
 newApprovalOutboxRows = 0
 ~~~
 
-Nếu trạng thái hiện tại đã tiến tới PAYOUT_PENDING, receipt vẫn có thể mô tả kết quả approve trước đây. API cần ghi rõ đây là kết quả của command đã thực thi; muốn biết trạng thái mới nhất thì truy vấn resource hiện tại.
+If the current state has already moved to PAYOUT_PENDING, the receipt can still describe the earlier approve outcome. The API should clarify that this is the result of the executed command; to check the latest state, query the current resource.
 
-Không nên đặt hậu điều kiện replay là “resource hiện vẫn ở APPROVED”, vì một transition hợp lệ khác có thể đã xảy ra sau lần duyệt đầu tiên.
+Do not define the replay postcondition as "resource is still APPROVED," because another valid transition may have occurred after the first approval.
 
-## 5. Đặt hậu điều kiện vào đúng ranh giới transaction
+## 5. Placing postconditions inside the right transaction boundary
 
-Đối với ví dụ trên, một transaction cơ sở dữ liệu cần bao gồm:
+For the example above, a database transaction should encompass:
 
 ~~~text
-Khóa dữ liệu cần quyết định
-    → xác thực quyền và kiểm tra receipt
-    → kiểm tra trạng thái, phiên bản, số tiền
-    → ghi reservation và trạng thái APPROVED
-    → ghi audit, receipt và outbox
+Lock data needed for decision
+    → verify permissions and check receipt
+    → check state, version, amount
+    → write reservation and APPROVED state
+    → write audit, receipt, and outbox
     → commit
-    → trả kết quả thành công
+    → return success result
 ~~~
 
-Nếu một bước bắt buộc thất bại, toàn bộ thay đổi nghiệp vụ của lần approve đó phải rollback. Transaction wrapper chỉ được trả kết quả thành công ra ngoài sau khi commit thành công.
+If any mandatory step fails, all business changes from that approve attempt must roll back. The transaction wrapper must return a success result externally only after commit succeeds.
 
-### 5.1. Đừng kiểm tra hậu điều kiện khi transaction đã kết thúc
+### 5.1. Do not check postconditions after the transaction has ended
 
-Mẫu xử lý sau chỉ phát hiện lỗi sau khi dữ liệu sai đã trở nên quan sát được:
+The following pattern detects errors only after wrong data has already become observable:
 
 ~~~java
-refundRepository.markApproved(refundId); // Đã commit riêng.
-paymentRepository.reserve(paymentId, amount); // Có thể thất bại.
-checkReservation(refundId); // Quá muộn để rollback hai thao tác.
+refundRepository.markApproved(refundId); // Committed separately.
+paymentRepository.reserve(paymentId, amount); // May fail.
+checkReservation(refundId); // Too late to roll back both operations.
 ~~~
 
-Nếu kiểm tra là một phần của hợp đồng, hãy kiểm tra trên dữ liệu đã được bảo vệ khỏi cập nhật cạnh tranh và để vi phạm làm hủy transaction. Các constraint của cơ sở dữ liệu phải là lớp bảo vệ bổ sung ở thời điểm ghi/commit.
+If a check is part of the contract, evaluate it against data protected from concurrent updates and let violations abort the transaction. Database constraints should provide an additional safety layer at write/commit time.
 
-Một kiểm tra trong bộ nhớ không thay thế được cơ chế kiểm soát concurrency. Hai transaction đều có thể kiểm tra thành công trên cùng dữ liệu cũ.
+An in-memory check does not replace concurrency control. Two transactions can both check successfully against the same stale data.
 
-### 5.2. Phải bảo vệ tài nguyên dùng chung
+### 5.2. Shared resources must be protected
 
-Giả sử:
+Suppose:
 
 ~~~text
 captured = 100
@@ -208,30 +208,30 @@ request A = 40
 request B = 40
 ~~~
 
-Cả A và B cùng đọc thấy available = 60. Nếu chỉ khóa từng dòng refund, hai transaction vẫn có thể cùng duyệt.
+Both A and B read available = 60. If only individual refund rows are locked, both transactions can still approve simultaneously.
 
-Có hai dạng hỏng khác nhau:
+Two distinct failure modes exist:
 
-- Cập nhật kiểu đọc rồi gán có thể làm mất một lần tăng: reserved vẫn là 80, trong khi tổng reservation cần là 120.
-- Cập nhật cộng dồn có thể đưa reserved lên 120, vượt captured = 100.
+- A read-then-set update can lose an increment: reserved stays 80 while total reservations require 120.
+- An additive update can push reserved to 120, exceeding captured = 100.
 
-Cả hai đều vi phạm hậu điều kiện, theo hai cách khác nhau.
+Both violate postconditions, in two different ways.
 
-Một cách triển khai là khóa dòng payment dùng chung, sau đó khóa dòng refund. Tất cả transition tăng hoặc giảm phần tiền giữ chỗ, bao gồm approve, cancel và xử lý kết quả chi trả, phải tuân thủ cùng quy ước khóa. Với thao tác chạm nhiều payment, cần thêm thứ tự ổn định giữa các payment để giảm nguy cơ deadlock.
+One implementation locks the shared payment row first, then locks the refund row. All transitions increasing or decreasing reserved amounts—including approve, cancel, and payout result processing—must follow the same locking convention. For operations touching multiple payments, add a consistent ordering across payments to reduce deadlock risk.
 
-Chỉ dùng version trên từng refund không giải quyết được cạnh tranh giữa **hai refund khác nhau** cùng tiêu thụ một hạn mức.
+Using a version only on each refund does not resolve contention between **two different refunds** consuming a shared quota.
 
-### 5.3. Mã Java minh họa
+### 5.3. Illustrative Java code
 
-Mã dưới đây là phác thảo tầng ứng dụng, sử dụng repository và transaction wrapper giả định. Nó mô tả thứ tự bảo vệ hợp đồng, không phải chương trình độc lập có thể chép vào chạy ngay.
+The code below is an application-layer sketch using hypothetical repositories and a transaction wrapper. It illustrates contract enforcement order, not a standalone copy-pasteable program.
 
-Các giả định quan trọng:
+Key assumptions:
 
-- Route chỉ tra cứu quan hệ refund → payment trong đúng tenant; quan hệ này không thay đổi trong ví dụ.
-- Các hàm lockForUpdate giữ khóa đến hết transaction; mọi luồng ghi liên quan tuân thủ cùng giao thức.
-- Tất cả repository tham gia cùng một transaction và cùng cơ sở dữ liệu.
-- Phương thức approveWithoutChangingRequest giữ nguyên dữ liệu đề nghị và tăng version một lần.
-- require... ném exception nghiệp vụ làm rollback; không dùng Java assert cho kiểm soát bảo mật.
+- Route only looks up the refund → payment relation within the right tenant; this relation does not change in the example.
+- `lockForUpdate` methods hold row locks until transaction end; all related write paths follow the same protocol.
+- All repositories participate in the same transaction and same database.
+- `approveWithoutChangingRequest` preserves request fields and increments version once.
+- `require...` methods throw business exceptions causing rollback; never use Java `assert` for security checks.
 
 ~~~java
 ApprovalResult approve(Actor actor, ApproveCommand cmd) {
@@ -239,7 +239,7 @@ ApprovalResult approve(Actor actor, ApproveCommand cmd) {
         var route = refunds.findRoute(actor.tenantId(), cmd.refundId())
                 .orElseThrow(NotFound::new);
 
-        // Khóa tài nguyên chung trước, đối tượng chuyển trạng thái sau.
+        // Lock shared resource first, transitioning object second.
         var payment = payments.lockForUpdate(
                 actor.tenantId(), route.paymentId());
         var refund = refunds.lockForUpdate(
@@ -263,7 +263,7 @@ ApprovalResult approve(Actor actor, ApproveCommand cmd) {
         requireVersion(refund, cmd.expectedVersion());
         approvalPolicy.requireCanApprove(actor, refund, payment);
 
-        long amount = refund.requestedAmountMinor(); // Dữ liệu server.
+        long amount = refund.requestedAmountMinor(); // Server data.
         requireSameCurrency(refund, payment);
         requireNonNegativePaymentAmounts(payment);
         long available = Math.subtractExact(
@@ -293,26 +293,26 @@ ApprovalResult approve(Actor actor, ApproveCommand cmd) {
 }
 ~~~
 
-Trong ví dụ này, kiểm tra hậu điều kiện cuối cùng đối chiếu ảnh chụp trước với thực thể sau: số tiền giữ chỗ tăng đúng, số tiền đã trả giữ nguyên, chứng cứ phê duyệt đủ và các trường được bảo vệ không đổi. Việc insert audit, outbox và receipt phải báo lỗi nếu không thực hiện được; chúng không phải các thao tác “best effort”.
+In this example, the final postcondition check compares the before snapshot with the after entities: reserved amount increased accurately, paid amount remained unchanged, approval evidence is complete, and protected fields did not change. Inserts for audit, outbox, and receipt must fail loudly if unsuccessful; they are not "best effort" operations.
 
-Math.subtractExact làm lỗi số học bị lộ ra thay vì âm thầm tràn số. Phương thức reserveExact cũng cần kiểm tra tràn khi cộng. Trường hợp dữ liệu đầu vào đã hỏng hoặc số học thất bại phải dẫn tới rollback, không được biến thành một kết quả thành công mặc định.
+`Math.subtractExact` surfaces arithmetic overflow instead of silently wrapping. `reserveExact` must also check for overflow when adding. Corrupted input data or arithmetic failure must trigger rollback rather than turning into a default success result.
 
-Nếu cùng một khóa idempotency bị sử dụng đồng thời trên **hai refund khác nhau**, khóa payment có thể không tuần tự hóa được cả hai transaction. Vì vậy receipt vẫn phải có unique constraint theo scope và khóa. Transaction thua cuộc phải rollback; sau đó handler ở ngoài transaction đọc lại receipt trong một transaction mới, so fingerprint và trả replay hoặc báo xung đột. Không bắt lỗi unique rồi tiếp tục dùng transaction đã lỗi.
+If the same idempotency key is used concurrently on **two different refunds**, locking payment may not serialize both transactions. Therefore, `receipt` must still have a unique constraint on scope and key. The losing transaction must roll back; then an outer handler outside the transaction reads the receipt in a fresh transaction, compares fingerprints, and returns a replay or reports a conflict. Never catch a unique violation and continue using the failed transaction.
 
-### 5.4. Constraint và cập nhật có điều kiện
+### 5.4. Constraints and conditional updates
 
-Tùy mô hình lưu trữ, các lớp bảo vệ có thể gồm:
+Depending on the storage model, defense layers can include:
 
-| Cơ chế | Điều kiện được bảo vệ | Giới hạn |
+| Mechanism | Protected condition | Limitation |
 |---|---|---|
-| CHECK cho số tiền | Không âm; paid ≤ captured; reserved ≤ captured - paid | Không tự chứng minh tổng reservation của mọi refund khớp một bộ đếm |
-| NOT NULL hoặc CHECK có điều kiện theo state | APPROVED phải có approvedBy, approvedAt, approvedAmount | Các trạng thái về sau cũng có thể cần giữ chứng cứ này |
-| UNIQUE cho transitionId hoặc approval record | Không có hai bản ghi phê duyệt cho cùng một lần chuyển | Không tự bảo vệ hạn mức dùng chung |
-| UNIQUE cho receipt scope và key | Không chấp nhận hai kết quả độc lập cho cùng khóa | Cần so fingerprint để phát hiện khóa bị dùng cho payload khác |
-| Foreign key | Audit, reservation hoặc outbox tham chiếu đúng đối tượng theo thiết kế | Quyền nghiệp vụ vẫn phải được kiểm tra riêng |
-| Cập nhật theo state và version | Một ảnh chụp cũ không thể ghi đè trạng thái mới | Cần cơ chế riêng cho bất biến xuyên đối tượng |
+| CHECK on amounts | Non-negative; paid ≤ captured; reserved ≤ captured - paid | Does not automatically prove the sum of reservations across all refunds matches a counter |
+| NOT NULL or state-conditional CHECK | APPROVED must have approvedBy, approvedAt, approvedAmount | Subsequent states may also need to preserve this evidence |
+| UNIQUE on transitionId or approval record | No two approval records for the same transition | Does not protect shared quota on its own |
+| UNIQUE on receipt scope and key | Does not accept two independent results for the same key | Must compare fingerprints to detect key reuse for another payload |
+| Foreign keys | Audit, reservation, or outbox references valid objects by design | Business permissions must still be checked separately |
+| Update by state and version | A stale snapshot cannot overwrite a newer state | Needs a separate mechanism for cross-object invariants |
 
-Một cách khác với khóa tường minh là cập nhật có điều kiện:
+An alternative to explicit locking is a conditional update:
 
 ~~~sql
 UPDATE payment
@@ -326,37 +326,37 @@ WHERE tenant_id = :tenant_id
                  - reserved_refund_minor;
 ~~~
 
-Transaction phải kiểm tra **đúng một dòng** đã được cập nhật; không được tiếp tục ghi APPROVED khi số dòng là 0. Lệnh cập nhật refund theo state/version, audit, receipt và outbox vẫn phải nằm trong cùng transaction; lỗi ở bất kỳ bước bắt buộc nào phải rollback cả phần giữ chỗ.
+The transaction must verify **exactly one row** was updated; never proceed to write APPROVED when the row count is 0. Updating refund by state/version, audit, receipt, and outbox must still remain in the same transaction; failure in any mandatory step must roll back the reservation as well.
 
-Đây là phương án minh họa thay cho bước đọc rồi ghi không được bảo vệ. Cần xác nhận ngữ nghĩa cạnh tranh của hệ quản trị và isolation level đang sử dụng. Với bất biến phức tạp liên quan nhiều dòng, có thể cần khóa tập dữ liệu phù hợp hoặc mức cô lập mạnh hơn cùng cơ chế retry toàn bộ transaction.
+This is an illustrative option replacing unprotected read-then-write steps. You must verify the concurrency semantics of your DBMS and isolation level. For complex multi-row invariants, locking the appropriate dataset or a stronger isolation level with full transaction retry handling may be required.
 
-Không nên suy luận rằng “đã mở transaction” đồng nghĩa mọi bất biến tự được bảo đảm.
+Do not infer that "having opened a transaction" means every invariant is automatically guaranteed.
 
-## 6. Hậu điều kiện nào phải đúng ngay, điều nào có thể đến sau?
+## 6. Which postconditions must hold immediately, and which can arrive later?
 
-### 6.1. Phân tách trạng thái nội bộ và sự thật ở hệ thống ngoài
+### 6.1. Separating internal state from external-system reality
 
-Sau approve, hệ thống có thể cam kết:
+After approve, the system can commit to:
 
 ~~~text
 APPROVED
-+ hạn mức đã được giữ chỗ
-+ ý định gửi sự kiện đã được ghi bền vững
++ quota has been reserved
++ intent to emit event has been durably recorded
 ~~~
 
-Nó chưa thể cam kết:
+It cannot yet commit to:
 
 ~~~text
-khách hàng đã nhận tiền
-mọi consumer đã xử lý sự kiện
-email thông báo đã được giao thành công
+customer has received money
+all consumers have processed the event
+notification email was delivered successfully
 ~~~
 
-Cơ sở dữ liệu cục bộ không thể tự rollback một khoản chi trả đã xảy ra tại cổng thanh toán. Không đưa lời gọi cổng thanh toán vào transaction rồi mặc định hai hệ thống trở thành nguyên tử.
+A local database cannot automatically roll back a payout that already occurred at a payment gateway. Do not put payment gateway calls inside the transaction and assume the two systems become atomic.
 
-Để có trạng thái PAID, hợp đồng riêng phải yêu cầu bằng chứng hoàn tất chi trả được tin cậy: xác minh nguồn thông báo hoặc kết quả truy vấn, đối chiếu mã giao dịch, payment/refund, số tiền, currency và trạng thái nhà cung cấp. Thông báo trùng hoặc đến muộn không được làm tăng paidRefundMinor lần nữa.
+To reach PAID, a separate contract must require trusted payout completion evidence: verify notification source or query result, match transaction ID, payment/refund, amount, currency, and provider status. Duplicate or late notifications must not increment paidRefundMinor a second time.
 
-Trong mô hình này, khi xác nhận chi trả A đã thành công:
+In this model, upon confirming payout A succeeded:
 
 ~~~text
 reservedAfter = reservedBefore - A
@@ -364,45 +364,45 @@ paidAfter     = paidBefore + A
 refundAfter.status = PAID
 ~~~
 
-Các thay đổi nội bộ đó phải được commit cùng nhau. Mô hình nhiều bước chi trả có thể cần thêm trạng thái và chứng từ; không suy diễn rằng một boolean success đủ cho mọi tích hợp.
+Those internal changes must be committed together. Multi-step payout models may need additional states and artifacts; do not assume a single boolean success suffices for every integration.
 
-### 6.2. Outbox bảo vệ ý định, không bảo đảm giao đúng một lần
+### 6.2. Outbox protects intent, not exactly-once delivery
 
-Hậu điều kiện cục bộ phù hợp là “có một outbox row cho transitionId đã commit”. Nó không phải “broker đã nhận đúng một lần”.
+An appropriate local postcondition is "one outbox row exists for transitionId committed." It is not "the broker received it exactly once."
 
-Publisher có thể phát lại sau khi gửi thành công nhưng chưa kịp đánh dấu đã gửi. Vì vậy:
+The publisher may re-emit after sending successfully but before marking sent. Therefore:
 
-- Mỗi sự kiện có eventId ổn định, aggregateId và version/sequence phù hợp.
-- Consumer có cơ chế nhận biết sự kiện đã xử lý.
-- Hiệu ứng cục bộ và dấu đã xử lý của consumer cần được commit cùng transaction nếu cùng kho dữ liệu.
-- Nếu consumer gọi hệ thống ngoài, tiếp tục cần idempotency và đối soát tại ranh giới đó.
-- Consumer không suy ra thứ tự từ thời điểm nhận; sự kiện có thể bị trễ hoặc đảo thứ tự.
+- Each event has a stable eventId, aggregateId, and appropriate version/sequence.
+- Consumers have a mechanism to recognize already-processed events.
+- Local effects and the consumer's processed marker should commit in the same transaction if in the same data store.
+- If the consumer calls external systems, idempotency and reconciliation are again required at that boundary.
+- Consumers must not infer order from arrival time; events can be delayed or reordered.
 
-Nếu luồng bắt buộc có xử lý bất đồng bộ, đặc tả thêm thời hạn và hành động khi quá hạn, ví dụ: “outbox chưa được xử lý sau ngưỡng vận hành thì cảnh báo và retry”. Đây là yêu cầu về tiến triển, khác với điều kiện phải đúng ngay sau commit.
+If the flow requires asynchronous processing, also specify deadlines and timeout actions, such as: "unprocessed outbox after operational threshold triggers alerts and retries." That is a liveness requirement, distinct from conditions that must hold immediately after commit.
 
-### 6.3. Bù trừ cũng là một transition cần hợp đồng
+### 6.3. Compensation is also a transition needing a contract
 
-Nếu yêu cầu đã APPROVED nhưng chưa chi trả và nghiệp vụ cho phép hủy, cancellation có thể giải phóng reservation. Hợp đồng cần xác nhận chỉ giải phóng đúng một lần và không chạy đồng thời với bước khiến khoản chi trả trở nên không thể thu hồi.
+If a request is APPROVED but not yet paid and business rules allow cancellation, cancellation may release the reservation. The contract must verify it releases only once and does not run concurrently with the step making the payout irreversible.
 
-Nếu nhà cung cấp đã chuyển tiền, việc đổi lại trạng thái thành REQUESTED và giảm paid không hoàn tác được thế giới thực. Cần một quy trình nghiệp vụ phục hồi riêng với chứng cứ và hậu điều kiện riêng.
+If the provider has already transferred funds, flipping state back to REQUESTED and decrementing paid does not undo the real world. A separate business recovery workflow with its own evidence and postconditions is required.
 
-## 7. Bảo vệ dữ liệu và quyền gắn với transition
+## 7. Protecting data and permissions bound to transitions
 
-### 7.1. Command chỉ nhận dữ liệu mà người gọi được phép quyết định
+### 7.1. Commands accept only data the caller is allowed to decide
 
-Với approve trong ví dụ, API có thể chỉ cần refundId, expectedVersion và idempotency key. Những giá trị sau do server xác định:
+For approve in the example, the API may only need refundId, expectedVersion, and idempotency key. The following values are determined by the server:
 
-- actorId lấy từ danh tính đã xác thực.
-- tenantId lấy từ ngữ cảnh được kiểm chứng và phải được ràng buộc vào truy vấn.
-- approvedAmount lấy từ đề nghị đang được khóa.
-- approvedAt lấy từ đồng hồ phía server.
-- approvedBy, transitionId và các liên kết chứng từ được thiết lập bởi nghiệp vụ.
+- actorId from the authenticated identity.
+- tenantId from the verified context and bound into queries.
+- approvedAmount from the locked request.
+- approvedAt from the server clock.
+- approvedBy, transitionId, and document links set by business logic.
 
-Không bind toàn bộ JSON của client vào entity rồi lưu lại. Nếu client gửi thêm approvedAmount, paymentId, approvedBy hoặc status, hợp đồng API cần từ chối trường không được phép hoặc có chính sách bỏ qua rõ ràng; các trường đó không được tác động tới hiệu ứng nghiệp vụ.
+Do not bind full client JSON directly onto entities and save them. If the client sends extra approvedAmount, paymentId, approvedBy, or status fields, the API contract must reject disallowed fields or enforce an explicit ignore policy; those fields must never affect business outcomes.
 
-### 7.2. Hậu điều kiện có cả phần “không thay đổi”
+### 7.2. Postconditions include the "unchanged" part
 
-Một danh sách các trường bắt buộc có giá trị vẫn chưa ngăn được việc thao tác sai đối tượng. Có thể viết rõ:
+A list of fields required to have values still does not stop operating on the wrong object. You can explicitly write:
 
 ~~~text
 refundAfter.id                   = refundBefore.id
@@ -413,186 +413,186 @@ refundAfter.requestedAmountMinor = refundBefore.requestedAmountMinor
 refundAfter.currency             = refundBefore.currency
 ~~~
 
-Đối với dữ liệu bắt buộc bất biến sau phê duyệt, các transition về sau cũng phải bảo vệ nó. Nếu cho phép sửa số tiền sau APPROVED mà không vô hiệu hóa phê duyệt cũ và tính lại reservation, hậu điều kiện vừa được thiết lập sẽ mất ý nghĩa.
+For data required to be immutable after approval, subsequent transitions must protect it too. If editing the amount after APPROVED is permitted without invalidating the old approval and recalculating the reservation, the newly established postcondition loses its meaning.
 
-Một quy trình sửa đề nghị có thể tạo revision mới và đưa về bước chờ duyệt, nhưng phải có hợp đồng riêng về hủy phê duyệt cũ, giải phóng hạn mức và liên kết lịch sử.
+A request-editing workflow can create a new revision and move back to pending approval, but it needs a dedicated contract for cancelling the old approval, releasing quota, and linking history.
 
-### 7.3. Quyền phải gắn với đối tượng và thời điểm quyết định
+### 7.3. Permissions must bind to the object and decision time
 
-Điều kiện “actor có role APPROVER” chưa thể hiện:
+The condition "actor has role APPROVER" does not express:
 
-- Actor có được thao tác trong tenant này không?
-- Actor có được duyệt payment/refund này không?
-- Số tiền có vượt hạn mức phê duyệt của actor không?
-- Actor có phải người tạo hoặc bên hưởng lợi bị chính sách phân tách nhiệm vụ hạn chế không?
+- Is the actor allowed to operate in this tenant?
+- Is the actor allowed to approve this payment/refund?
+- Does the amount exceed the actor's approval limit?
+- Is the actor the creator or beneficiary restricted by segregation-of-duties policy?
 
-Kiểm tra quyền phải dùng dữ liệu có thẩm quyền tại điểm quyết định, trong ranh giới nhất quán đã chọn. Nếu yêu cầu nghiệp vụ là thu hồi quyền có hiệu lực tức thời kể cả khi đang có transaction cạnh tranh, dữ liệu phân quyền cũng cần cơ chế phối hợp phù hợp, chẳng hạn khóa hoặc kiểm tra policy version. Khóa dòng refund tự nó không giải quyết được cuộc đua thay đổi quyền.
+Permission checks must use authoritative data at the decision point, within the chosen consistency boundary. If the business requirement is that permission revocation takes effect immediately even against concurrent transactions, authorization data also needs appropriate coordination, such as locks or policy version checks. Locking only the refund row does not by itself resolve permission-change races.
 
-Với replay, cần kiểm tra người gọi hiện được xem kết quả tương ứng trước khi trả receipt. Biết một idempotency key không phải bằng chứng có quyền truy cập.
+For replays, verify the caller is currently allowed to view the corresponding result before returning the receipt. Knowing an idempotency key is not proof of access permission.
 
-## 8. Kiểm thử hậu điều kiện bằng các tình huống lạm dụng
+## 8. Testing postconditions with abuse scenarios
 
-Các tình huống dưới đây là nội dung hướng dẫn xây dựng kiểm thử. Khi áp dụng vào hệ thống thực, hãy kiểm tra trạng thái đã commit bằng một lượt đọc mới sau command, thay vì chỉ nhìn đối tượng Java còn trong bộ nhớ.
+The scenarios below guide test construction. When applying them to a real system, verify committed state using a fresh read after the command rather than inspecting in-memory Java objects alone.
 
-### 8.1. Ma trận kiểm thử
+### 8.1. Test matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to verify |
 |---|---|
-| Approve hợp lệ | APPROVED; đủ chứng cứ; reservation tăng đúng A; paid giữ nguyên; audit, receipt, outbox đúng hợp đồng |
-| Người tạo tự duyệt | Từ chối; trạng thái và reservation giữ nguyên |
-| Actor thuộc tenant khác biết refundId | Không truy cập được đối tượng; không phát sinh thay đổi nghiệp vụ |
-| Client gửi thêm số tiền, người duyệt hoặc status | Không thể thay đổi giá trị do server quyết định; nếu từ chối request thì không có hiệu ứng nghiệp vụ |
-| Phiên bản cũ | Từ chối hoặc trả xung đột theo API; không ghi đè dữ liệu mới |
-| Cùng key, cùng payload, gọi lại sau commit | Trả receipt cũ cho người có quyền; không tăng reservation hoặc thêm approval event |
-| Cùng key, khác refundId hoặc expectedVersion | Báo xung đột nội dung; không phát sinh thêm chuyển trạng thái |
-| Hai key khác nhau cùng approve một refund | Tối đa một lần approve mới; lần còn lại nhận xung đột hoặc kết quả đã tồn tại theo hợp đồng |
-| Hai refund tranh phần hạn mức chỉ đủ một yêu cầu | Tối đa một yêu cầu được giữ chỗ; tổng hạn mức vẫn hợp lệ |
-| Lỗi khi ghi audit, receipt hoặc outbox bắt buộc | Rollback cả trạng thái refund lẫn reservation |
-| Client timeout sau commit rồi retry | Nhận được kết quả đã lưu; không có hiệu ứng thêm |
-| Sự kiện phát hai lần | Consumer không tạo hai lần cùng một hiệu ứng nghiệp vụ |
-| Thông báo chi trả sai số tiền, currency hoặc liên kết | Không chuyển PAID; không cập nhật bộ đếm chi trả |
-| Kết quả chi trả thành công được gửi lại | Không tăng paid hoặc giảm reserved lần thứ hai |
-| Số tiền bằng 0, âm, vượt hạn mức hoặc gây tràn | Không chấp nhận; không có trạng thái đã commit bị hỏng |
+| Valid approve | APPROVED; complete evidence; reservation increases by exact A; paid unchanged; audit, receipt, outbox match contract |
+| Creator self-approves | Rejected; state and reservation unchanged |
+| Actor from another tenant knows refundId | Object inaccessible; no business changes occur |
+| Client sends extra amount, approver, or status | Cannot alter server-decided values; if request rejected, no business effects occur |
+| Stale version | Rejected or returns conflict per API; newer data not overwritten |
+| Same key, same payload, retried after commit | Returns old receipt to authorized caller; no reservation increase or extra approval event |
+| Same key, different refundId or expectedVersion | Reports content conflict; no additional state transition |
+| Two different keys concurrently approve one refund | At most one fresh approve; the other receives conflict or existing result per contract |
+| Two refunds compete for quota sufficient for only one | At most one request is reserved; total quota remains valid |
+| Error writing mandatory audit, receipt, or outbox | Rolls back both refund state and reservation |
+| Client times out after commit then retries | Receives stored result; no extra effects |
+| Event delivered twice | Consumer does not create the same business effect twice |
+| Payout notification with wrong amount, currency, or link | Does not transition to PAID; does not update payout counters |
+| Duplicate successful payout result | Does not increment paid or decrement reserved a second time |
+| Zero, negative, over-limit, or overflowing amount | Rejected; no corrupted committed state |
 
-Với request bị từ chối, “không có thay đổi nghiệp vụ” không có nghĩa là cấm ghi nhật ký an ninh về lần thử. Hãy tách audit của **phê duyệt thành công** khỏi log của một yêu cầu bị chặn.
+For rejected requests, "no business changes" does not prohibit writing security logs about the attempt. Separate **successful approval** audits from logs of a blocked request.
 
-### 8.2. Kiểm thử cạnh tranh phải tạo được sự chồng lấn
+### 8.2. Concurrency tests must create genuine overlap
 
-Gửi hai request nối tiếp không chứng minh được tính an toàn khi xử lý đồng thời. Một kiểm thử cạnh tranh có ý nghĩa nên:
+Sending two requests sequentially does not prove safety under concurrency. A meaningful concurrency test should:
 
-1. Tạo payment có available = 60 và hai refund REQUESTED, mỗi yêu cầu 40.
-2. Dùng hai transaction hoặc hai kết nối độc lập.
-3. Điều phối để hai command thực sự cạnh tranh tại điểm giữ chỗ.
-4. Chờ cả hai kết thúc, bao gồm nhánh retry nếu thiết kế có retry.
-5. Đọc lại bằng transaction mới.
-6. Kiểm tra chỉ có một yêu cầu được duyệt, reservation tăng đúng 40 và chứng từ chỉ xuất hiện cho lần thành công.
+1. Create a payment with available = 60 and two REQUESTED refunds of 40 each.
+2. Use two independent transactions or two connections.
+3. Coordinate so both commands genuinely contend at the reservation point.
+4. Wait for both to finish, including retry branches if the design retries.
+5. Re-read in a fresh transaction.
+6. Verify only one request is approved, reservation increased by exact 40, and artifacts appear only for the winning attempt.
 
-Không chỉ kiểm tra reserved ≤ captured. Trong một lỗi mất cập nhật, bộ đếm có thể vẫn dưới hạn mức trong khi hai refund đều APPROVED. Cần kiểm tra cả quan hệ giữa bộ đếm và các reservation được biểu diễn bởi trạng thái/chứng từ của từng refund.
+Do not check only `reserved ≤ captured`. In a lost-update bug, the counter can stay under the limit while both refunds are APPROVED. Verify also the relationship between the counter and reservations represented by each refund's state/records.
 
-### 8.3. Chèn lỗi vào các ranh giới bắt buộc
+### 8.3. Fault injection at mandatory boundaries
 
-Ví dụ một integration test đặt lỗi có kiểm soát khi insert outbox:
+Example integration test injecting a controlled fault when inserting outbox:
 
 ~~~text
-Trước:
+Before:
   refund.status = REQUESTED
   payment.reserved = 20
   refund.amount = 30
 
-Thực thi:
-  cập nhật reservation
-  cập nhật refund
+Execution:
+  update reservation
+  update refund
   insert audit
-  insert outbox → lỗi
+  insert outbox → error
 
-Sau khi transaction kết thúc:
+After transaction finishes:
   refund.status = REQUESTED
   payment.reserved = 20
-  không có approval audit mới
-  không có approval receipt mới
-  không có outbox row của lần thử
+  no new approval audit
+  no new approval receipt
+  no outbox row from this attempt
 ~~~
 
-Kiểm thử này chứng minh điều có giá trị hơn việc chỉ mock repository rồi xác nhận save được gọi: các thao tác thật sự cùng rollback tại kho dữ liệu.
+This test proves something more valuable than mocking a repository and asserting `save` was called: operations genuinely roll back together at the data store.
 
-Một ca khác cần mô phỏng mất response **sau commit**. Kết quả mong đợi khi retry là replay, không phải rollback. Hai vị trí gây lỗi này có thể cùng hiện ra dưới dạng timeout với client nhưng đòi hỏi hành vi phục hồi khác nhau.
+Another case should simulate losing the response **after commit**. The expected outcome on retry is replay, not rollback. These two failure points may appear identical as timeouts to the client yet require different recovery behavior.
 
-### 8.4. Kiểm thử theo chuỗi transition
+### 8.4. Transition-sequence testing
 
-Ngoài từng command riêng lẻ, có thể sinh các chuỗi như:
+Besides individual commands, generate sequences such as:
 
 ~~~text
-request → approve → approve lại → schedule → confirm → confirm lại
+request → approve → approve again → schedule → confirm → confirm again
 request → reject → approve
-request → approve → cancel → callback đến muộn
+request → approve → cancel → late callback
 ~~~
 
-Sau mỗi bước được chấp nhận, kiểm tra bất biến toàn cục và hậu điều kiện của đúng transition đó. Sau bước bị từ chối, kiểm tra phần trạng thái nghiệp vụ phải được giữ nguyên.
+After every accepted step, verify global invariants and that exact transition's postconditions. After a rejected step, verify business state parts remain unchanged.
 
-Chuỗi có callback đến muộn đặc biệt cần quy tắc rõ ràng: hệ thống không được hủy một khoản đã thực sự chi trả chỉ bằng trạng thái nội bộ, cũng không được tin callback không khớp chứng từ của lần chi trả đang theo dõi.
+Sequences with late callbacks especially need explicit rules: the system must not cancel an already disbursed payout solely via internal state, nor trust a callback that mismatches records of the tracked payout attempt.
 
-## 9. Những lỗi thiết kế thường làm hậu điều kiện mất hiệu lực
+## 9. Design flaws that commonly invalidate postconditions
 
-| Cách làm | Vì sao có thể bị lạm dụng | Hướng sửa |
+| Practice | Why it can be abused | Remediation |
 |---|---|---|
-| Chỉ kiểm tra enum đích | Thiếu reservation, chứng cứ hoặc dữ liệu liên quan | Định nghĩa hợp đồng cho từng command |
-| Kiểm tra trước transaction rồi ghi sau | Quyết định dựa trên trạng thái có thể đã thay đổi | Kiểm tra trong cơ chế khóa/version phù hợp |
-| Chỉ khóa refund | Các refund khác vẫn tiêu thụ chung hạn mức | Bảo vệ tài nguyên chung hoặc cập nhật có điều kiện |
-| Dùng assert cho quy tắc bảo mật | Assertion có thể không được bật khi chạy | Validation/exception bắt buộc và constraint |
-| Tin các trường do client gửi | Cho phép thay số tiền, actor hoặc đối tượng | Command hẹp; server suy ra dữ liệu có thẩm quyền |
-| Thấy APPROVED thì trả thành công cho mọi request | Che giấu payload khác hoặc replay sai phạm vi | Receipt có scope, fingerprint và kiểm tra quyền |
-| Chỉ tạo eventId ngẫu nhiên mỗi lần retry | Mỗi lần gọi vẫn có thể thành một hiệu ứng mới | Gắn hiệu ứng với transition hợp lệ và idempotency bền vững |
-| Kiểm tra số dòng update bằng 0 nhưng vẫn tiếp tục | Ghi APPROVED dù chưa giữ được tiền | Xung đột phải kết thúc hoặc rollback toàn bộ command |
-| Commit rồi mới kiểm tra hậu điều kiện | Dữ liệu sai đã được công bố | Đặt ràng buộc trước hoặc tại commit |
-| Gửi broker rồi coi như đã hoàn tiền | Đồng nhất “đã yêu cầu” với “đã hoàn tất” | Trạng thái trung gian và bằng chứng chi trả |
-| Retry tự động sau mọi exception | Có thể lặp hiệu ứng đã xảy ra ngoài hệ thống | Phân loại lỗi, giới hạn retry và bảo vệ idempotency |
+| Checking only target enum | Missing reservation, evidence, or related data | Define a contract for each command |
+| Checking before transaction then writing later | Decision based on state that may have changed | Check under appropriate locking/version mechanism |
+| Locking only refund | Other refunds still consume shared quota | Protect shared resource or use conditional updates |
+| Using `assert` for security rules | Assertions may be disabled at runtime | Mandatory validation/exceptions and constraints |
+| Trusting client-supplied fields | Allows changing amount, actor, or object | Narrow commands; server derives authoritative data |
+| Seeing APPROVED and returning success to every request | Masks different payloads or out-of-scope replays | Scoped receipts, fingerprints, and permission checks |
+| Generating random eventId on every retry | Each call can still become a new effect | Bind effects to valid transitions and durable idempotency |
+| Ignoring 0 updated rows and continuing | Marks APPROVED even when funds were not reserved | Conflicts must abort or roll back the whole command |
+| Checking postconditions after commit | Invalid data has already been published | Enforce constraints before or at commit |
+| Publishing to broker and assuming refunded | Equates "requested" with "completed" | Intermediate states and payout evidence |
+| Auto-retrying after every exception | Can repeat effects already executed externally | Classify errors, bound retries, and protect idempotency |
 
-Riêng UNIQUE(transitionId) chỉ chặn trùng **cùng giá trị ID**. Nếu mỗi lần thực thi sai lại sinh ID mới, constraint đó vẫn có thể cho qua. Tính “một phê duyệt cho một lần chuyển hợp lệ” cần được bảo vệ bằng state/version và khóa nghiệp vụ thích hợp, không dựa vào độ ngẫu nhiên của ID.
+Specifically, `UNIQUE(transitionId)` only blocks duplicates with **the same ID value**. If each erroneous execution generates a new ID, that constraint can still let it pass. "One approval per valid transition" must be protected by state/version and appropriate business locks, not by ID randomness.
 
-## 10. Áp dụng cùng cách nghĩ cho nghiệp vụ khác
+## 10. Applying the same mindset to other domains
 
-| Transition | Hậu điều kiện đáng chú ý |
+| Transition | Notable postconditions |
 |---|---|
-| Đơn hàng DRAFT → CONFIRMED | Chốt giá theo chính sách phía server; tổng tiền khớp dòng hàng; reservation tồn kho được ghi đúng |
-| Chứng từ PENDING → APPROVED | Chứng cứ phê duyệt gắn đúng revision; giữ phân tách nhiệm vụ; không sửa nội dung đã duyệt |
-| Mã giảm giá AVAILABLE → REDEEMED | Ghi người dùng và đơn hàng; hạn mức sử dụng giảm đúng một lần; retry không tiêu thụ thêm lượt |
-| Tài khoản ACTIVE → SUSPENDED | Các đường thao tác thuộc phạm vi đình chỉ phải thực thi chính sách thu hồi quyền đã công bố |
-| Lời mời PENDING → ACCEPTED | Tạo membership đúng tổ chức, đúng danh tính và quyền đã được phép; token không thể tạo thêm membership khi dùng lại |
+| Order DRAFT → CONFIRMED | Freeze price per server policy; total matches line items; inventory reservation recorded accurately |
+| Voucher PENDING → APPROVED | Approval evidence tied to exact revision; segregation of duties preserved; approved content not editable |
+| Promo code AVAILABLE → REDEEMED | Records user and order; usage quota decrements once; retries do not consume extra uses |
+| Account ACTIVE → SUSPENDED | Execution paths within suspension scope enforce the published permission revocation policy |
+| Invitation PENDING → ACCEPTED | Creates membership in exact organization, exact identity, and permitted role; token reuse cannot create extra memberships |
 
-Với tài khoản bị đình chỉ, nếu access token hoặc cache quyền còn hiệu lực, chỉ đổi một cột status có thể chưa đáp ứng hậu điều kiện mong muốn. Cần nêu rõ hiệu lực thu hồi quyền xảy ra ngay hay trong khoảng trễ được cho phép, và mọi đường thực thi phải phù hợp với cam kết đó.
+For a suspended account, if access tokens or permission caches remain valid, updating only a status column may not satisfy the desired postcondition. You must specify whether permission revocation takes effect immediately or within an allowed lag, and every execution path must align with that commitment.
 
-## 11. Mẫu đặc tả một transition
+## 11. Transition specification template
 
-Có thể dùng mẫu sau khi thiết kế hoặc review một command:
+Use this template when designing or reviewing a command:
 
 ~~~text
-Tên command:
-Đối tượng, tenant và tài nguyên dùng chung:
-Trạng thái nguồn → trạng thái đích:
+Command name:
+Object, tenant, and shared resources:
+Source state → target state:
 
-Tiền điều kiện:
-- Quyền theo đối tượng, phân tách nhiệm vụ, hạn mức
-- Trạng thái, version, dữ liệu có thẩm quyền
+Preconditions:
+- Object-level permissions, segregation of duties, limits
+- State, version, authoritative data
 
-Bất biến được bảo vệ:
-- Phạm vi một đối tượng và xuyên đối tượng
+Protected invariants:
+- Single-object and cross-object scope
 
-Hậu điều kiện của lần thực thi mới:
-- Trạng thái và dữ liệu bắt buộc thay đổi
-- Dữ liệu bắt buộc giữ nguyên
-- Chứng từ, audit, receipt, outbox
-- Hiệu ứng bị cấm tại bước này
+Postconditions of fresh execution:
+- State and data that must change
+- Data that must remain unchanged
+- Artifacts, audit, receipt, outbox
+- Effects forbidden at this step
 
-Hợp đồng replay:
-- Scope và fingerprint
-- Kết quả được lưu; kiểm tra quyền đọc lại
-- Không phát sinh thêm hiệu ứng
+Replay contract:
+- Scope and fingerprint
+- Stored result; permission check for re-reading
+- No additional effects generated
 
-Ranh giới nhất quán:
-- Những gì cùng commit
-- Khóa/version/conditional update/constraint
-- Chính sách xung đột và retry
+Consistency boundary:
+- What commits together
+- Locks/version/conditional update/constraints
+- Conflict and retry policy
 
-Hiệu ứng ngoài hệ thống:
-- Bằng chứng thành công
-- Idempotency, đối soát, trạng thái trung gian
-- Hành động khi thất bại hoặc quá hạn
+External system effects:
+- Success evidence
+- Idempotency, reconciliation, intermediate states
+- Actions on failure or timeout
 
-Kiểm thử:
-- Thành công, quyền sai, dữ liệu bị sửa
-- Gọi trùng, xử lý đồng thời, lỗi giữa chừng
-- Đọc lại dữ liệu sau commit/rollback
+Testing:
+- Success, wrong permission, altered data
+- Duplicate calls, concurrent execution, mid-flight failures
+- Re-reading data after commit/rollback
 ~~~
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Vì sao trạng thái APPROVED chưa đủ để kết luận quy trình phê duyệt hợp lệ?
-2. Hai refund khác nhau có version độc lập. Vì sao optimistic locking trên từng refund vẫn có thể để vượt hạn mức chung?
-3. Sau timeout, dựa vào bằng chứng nào để phân biệt retry một command cũ với yêu cầu mới?
-4. Hậu điều kiện của replay khác gì với hậu điều kiện của lần approve đầu tiên?
-5. Outbox đã commit chứng minh được điều gì, và chưa chứng minh được điều gì?
-6. Ngoài trạng thái và số tiền, những trường nào trong nghiệp vụ của bạn phải được giữ nguyên sau khi duyệt?
-7. Nếu một bước bắt buộc như ghi audit thất bại, dữ liệu nào phải được quan sát thấy sau rollback?
-8. Một consumer nhận lại cùng thông báo chi trả phải bảo vệ cả bộ đếm tiền và chứng từ bằng cách nào?
+1. Why is the APPROVED state alone insufficient to conclude an approval process is valid?
+2. Two different refunds have independent versions. Why can optimistic locking on each refund still allow exceeding shared quota?
+3. After a timeout, based on what evidence do you distinguish retrying an old command from a new request?
+4. How do replay postconditions differ from the postconditions of the first approve?
+5. What does a committed outbox prove, and what does it not yet prove?
+6. Besides state and amount, which fields in your domain must remain unchanged after approval?
+7. If a mandatory step such as writing an audit fails, what data must be observed after rollback?
+8. How must a consumer receiving duplicate payout notifications protect both monetary counters and records?
 
-Khi trả lời, hãy chỉ ra cụ thể **dữ liệu nào**, **thay đổi bao nhiêu**, **trong ranh giới nào** và **được kiểm chứng bằng cách nào**. Một hậu điều kiện hữu ích phải đủ rõ để người triển khai, người review và người kiểm thử cùng nhận ra trạng thái đúng sau mỗi chuyển đổi.
+When answering, specify concretely **which data**, **how much it changes**, **within what boundary**, and **how it is verified**. A useful postcondition must be clear enough for implementers, reviewers, and testers to agree on the exact right state after each transition.

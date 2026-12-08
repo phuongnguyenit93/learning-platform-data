@@ -1,97 +1,97 @@
-# Đánh giá chất lượng của kết quả thay vì chỉ đếm số bài kiểm thử
+# Evaluating Outcome Quality Instead of Just Counting Tests
 
-Một nhóm phát triển nền tảng học trực tuyến có bảng báo cáo trông rất ấn tượng: **1.250 automated tests**, **98% test pass** và số ca kiểm thử tăng đều mỗi Sprint. Trong Sprint Review, nhóm vui mừng nói rằng chất lượng đã cao hơn tháng trước. Nhưng khi người học thanh toán và chuyển sang bài đầu tiên, một số tài khoản vẫn không được cấp quyền; ở giờ cao điểm, trang đăng ký phản hồi chậm; khi nhà cung cấp gửi callback trùng, hệ thống đôi khi tạo hai ghi nhận giao dịch. Bộ test chủ yếu kiểm tra các hàm nhỏ với dữ liệu giả, nhiều test bỏ qua trường hợp lỗi, và các phép kiểm tra tích hợp có lúc bị tắt vì thường xuyên thất bại.
+An online learning platform team presents an impressive dashboard: **1,250 automated tests**, a **98% pass rate**, and steady test growth every Sprint. At Sprint Review, the team proudly claims quality improved since last month. Yet when learners pay and click into their first lesson, some accounts still lack access; during peak hours, enrollment lags; when providers resend callbacks, the system occasionally records duplicate transactions. Most tests mock data on small functions, skip failure cases, and flaky integration tests were quietly disabled.
 
-Ở tình huống này, **số test lớn không đủ để kết luận sản phẩm có chất lượng tốt**. Test là công cụ tạo **bằng chứng về một số đặc tính của phần mềm trong những điều kiện xác định**, không phải chính chất lượng người dùng nhận được. Ngược lại, một đội có ít test hơn nhưng kiểm tra đúng rủi ro, tích hợp thường xuyên và quan sát kết quả vận hành có thể hiểu rõ chất lượng hơn — dù vẫn cần thận trọng vì ít test cũng có thể là thiếu bảo vệ.
+Here, **high test counts fail to prove high product quality**. Tests produce **evidence about specific software traits under defined conditions**, not the quality users experience themselves. Conversely, a team with fewer tests targeted at real risks, frequent integration, and operational monitoring can understand quality far better—though care is still required since sparse tests can also leave gaps.
 
-Vấn đề của bài không phải **“đếm test là vô ích”**. Số test, tần suất chạy, tỷ lệ pass và độ bao phủ có thể giúp quản lý bộ kiểm thử. Nhưng cần phân biệt:
+The point is not **"counting tests is useless."** Test counts, run frequency, pass rates, and coverage aid test-suite management. Yet we must distinguish:
 
-- **Hoạt động và đầu ra của kiểm thử:** đã viết/chạy bao nhiêu test, chạy trong bao lâu?
-- **Bằng chứng kiểm chứng:** hành vi, rủi ro và điều kiện chất lượng nào thực sự được kiểm tra, trên phiên bản và môi trường nào?
-- **Chất lượng của kết quả:** người dùng có hoàn thành công việc **đúng, an toàn, tin cậy và thuận tiện** không?
-- **Khả năng duy trì chất lượng:** khi yêu cầu đổi, đội có phát hiện lỗi sớm và tiếp tục giao phần mềm tốt một cách bền vững không?
+- **Testing activity and output:** how many tests exist/ran, and how fast?
+- **Verification evidence:** which behaviors, risks, and quality bars were genuinely verified, on which build and environment?
+- **Outcome quality:** do users finish tasks **accurately, safely, reliably, and smoothly**?
+- **Quality sustainability:** as requirements shift, can the team catch bugs early and keep shipping solid software sustainably?
 
-Bài thuộc chương **Chất lượng liên tục** của module **AGILE_DEVELOPMENT**, gắn với việc hiểu giá trị và nguyên tắc Agile, nhận phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục. Các ví dụ kết nối user story, Product Backlog, Scrum, Kanban, XP và các phép đo dòng công việc để nhóm chọn cách xây dựng, kiểm chứng và theo dõi chất lượng phù hợp với rủi ro thật.
+This lesson belongs to the **Continuous Quality** chapter of **AGILE_DEVELOPMENT**, linking Agile values and principles, early feedback, incremental delivery, and continuous improvement. Examples weave user stories, Product Backlog, Scrum, Kanban, XP, and workflow metrics so teams build, verify, and monitor quality aligned with real risk.
 
-> **Thông điệp cốt lõi:** Đừng hỏi duy nhất “Có bao nhiêu test?”. Hãy hỏi **“Những điều quan trọng nào đã được kiểm chứng, rủi ro nào vẫn còn, người dùng có thực sự đạt mục tiêu và chúng ta có thể duy trì chất lượng khi tiếp tục thay đổi không?”**
+> **Core message:** Never ask solely "How many tests do we have?". Ask **"Which critical risks are verified, what remains open, are users succeeding at their goals, and can we sustain quality through ongoing change?"**
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **test count, test pass rate, test coverage** với bằng chứng về **tính đúng đắn, độ tin cậy, bảo mật, khả năng sử dụng, hiệu năng và kết quả người dùng**.
-2. Diễn giải giới hạn của các số đo phổ biến: nhiều test không đồng nghĩa đủ kịch bản; **100% code coverage** không đồng nghĩa không có lỗi; test pass trên mock không chứng minh tích hợp thật.
-3. Xây chiến lược kiểm thử theo **rủi ro và hành trình người dùng**, kết hợp static checks, unit tests, API/contract, integration, end-to-end, exploratory, bảo mật, accessibility và hiệu năng khi phù hợp.
-4. Liên kết **nhu cầu → acceptance criteria → kiểm thử → bằng chứng → Definition of Done → phản hồi/outcome**, không đồng nhất các khái niệm.
-5. Dùng các chỉ số như escaped defects, incident severity, reliability, user task success, flaky tests, thời gian phản hồi CI và flow metrics để phát hiện vấn đề thay vì xếp hạng cá nhân.
-6. Phân tích một báo cáo trước–sau khi số test tăng nhưng chất lượng sản phẩm không tăng; tránh kết luận sai do cách đếm, mẫu đo hoặc thay đổi đồng thời.
-7. Thiết kế một **quality scorecard có guardrails**, một kế hoạch cải tiến có giả thuyết và một mẫu quyết định phát hành dựa trên bằng chứng.
-8. Áp dụng các nguyên tắc với tình huống thanh toán–ghi danh khóa học và phối hợp thực hành Scrum, Kanban, XP.
+1. Distinguish **test count, pass rate, and code coverage** from evidence of **correctness, reliability, security, usability, performance, and user outcomes**.
+2. Explain limits of common numbers: many tests ≠ full scenarios; **100% code coverage** ≠ zero bugs; green mocks ≠ real integration.
+3. Build a **risk- and journey-aligned** testing strategy blending static checks, unit tests, API/contract, integration, end-to-end, exploratory, security, accessibility, and performance where fitting.
+4. Connect **needs → acceptance criteria → tests → evidence → Definition of Done → feedback/outcomes** without conflating distinct concepts.
+5. Use escaped defects, incident severity, reliability, task success, flaky rates, CI feedback latency, and flow metrics to spot issues instead of ranking individuals.
+6. Analyze before–after reports where test counts climbed without product quality improving; avoid misleading counts, denominators, or confounders.
+7. Design a **quality scorecard with guardrails**, a hypothesis-driven improvement plan, and an evidence-based release decision brief.
+8. Apply these principles to course payment–enrollment flows across Scrum, Kanban, and XP.
 
-## 1. Chất lượng là khả năng đáp ứng nhu cầu và rủi ro trong bối cảnh thật
+## 1. Quality Means Meeting Real Needs and Risks in Context
 
-Một phần mềm có chất lượng không chỉ “chạy không lỗi” ở một máy tính. Chất lượng phụ thuộc **người dùng nào**, **việc họ muốn làm**, **điều kiện sử dụng** và **những ràng buộc bắt buộc**.
+Quality software means more than "runs without errors" on one laptop. Quality depends on **which users**, **their tasks**, **operating conditions**, and **binding constraints**.
 
-Đối với nền tảng học trực tuyến, hãy xét hành trình:
+Consider this online learning journey:
 
 ~~~text
-Tìm khóa -> Xem thông tin -> Đăng ký/thanh toán
--> Nhận quyền hợp lệ -> Vào bài đầu -> Tiếp tục học
+Find course -> View info -> Enroll / pay
+-> Receive valid access -> Open first lesson -> Resume learning
 ~~~
 
-Nếu giao diện đẹp nhưng quyền truy cập bị cấp sai, hệ thống không đạt chất lượng cần thiết. Nếu bảo mật đúng nhưng người học không hiểu trạng thái giao dịch và bỏ dở đăng ký, vẫn có vấn đề chất lượng trải nghiệm. Nếu người học vào bài được ở môi trường thử nhưng dịch vụ lỗi dưới tải thực, chất lượng vận hành chưa đạt.
+A polished UI that grants wrong access fails essential quality. Tight security paired with confusing transaction statuses that make learners abandon enrollment fails experience quality. Clean staging behavior that crashes under real peak traffic fails operational quality.
 
-### 1.1. Các chiều chất lượng nên được xem
+### 1.1. Quality Dimensions Worth Examining
 
-| Chiều chất lượng | Câu hỏi thực tế | Ví dụ trên nền tảng học |
+| Quality Dimension | Practical Question | Learning Platform Example |
 |---|---|---|
-| **Đúng chức năng** | Hệ thống làm đúng điều đã cam kết và các ngoại lệ liên quan không? | Ghi danh đúng khóa, cấp quyền theo kết quả thanh toán hợp lệ |
-| **Độ tin cậy/khả dụng** | Người dùng có sử dụng được trong điều kiện đã công bố không? | Luồng vào bài không thường xuyên trả lỗi khi có nhiều người truy cập |
-| **Bảo mật và riêng tư** | Dữ liệu và quyền có được bảo vệ không? | Học viên B không đọc được đơn của A |
-| **Hiệu năng** | Phản hồi có phù hợp nhu cầu và điều kiện tải không? | Trang ghi danh tải trong ngưỡng đã thống nhất dưới tải đại diện |
-| **Khả năng sử dụng** | Người dùng có hiểu và hoàn tất tác vụ không? | Biết trạng thái thanh toán và bước tiếp theo |
-| **Khả năng truy cập (accessibility)** | Người có nhu cầu hỗ trợ có thể thực hiện tác vụ phù hợp không? | Nút đăng ký dùng được bằng bàn phím, trạng thái được truyền đạt đầy đủ |
-| **Tính tương thích** | Thành phần, trình duyệt, thiết bị và tích hợp có làm việc cùng nhau không? | Web/mobile sử dụng đúng API, callback đối tác được xử lý |
-| **Khả năng bảo trì/thay đổi** | Đội có sửa/tích hợp yêu cầu mới an toàn không? | Thêm phương thức thanh toán không làm sai logic cấp quyền |
-| **Khả năng vận hành và khôi phục** | Có nhận biết, điều tra và phục hồi sau lỗi không? | Phát hiện giao dịch kẹt, xử lý reconciliation đúng quyền |
+| **Functional correctness** | Does the system fulfill commitments and handle related exceptions? | Enrolls right course; grants access upon valid payment |
+| **Reliability / availability** | Can users rely on it under published operating conditions? | Lesson entry rarely errors under heavy concurrency |
+| **Security & privacy** | Are data and permissions protected? | Learner B cannot read A's order |
+| **Performance** | Does responsiveness fit user needs and load conditions? | Enrollment page loads within agreed thresholds at representative load |
+| **Usability** | Do users understand statuses and finish tasks? | Clear payment status and next steps |
+| **Accessibility** | Can users needing accommodations complete tasks? | Enrollment works via keyboard; states announce cleanly |
+| **Compatibility** | Do components, browsers, devices, and partners cooperate? | Web/mobile honor APIs; partner callbacks handled cleanly |
+| **Maintainability / changeability** | Can the team safely change or extend features? | Adding a payment method preserves access-grant rules |
+| **Operability & recovery** | Can failures be spotted, diagnosed, and recovered? | Stuck transactions surfaced and reconciled properly |
 
-Các nhãn trên là **cách nhóm hóa để học**, không phải tuyên bố mọi sản phẩm phải có cùng một bảng điểm. Với sản phẩm chứa dữ liệu nhạy cảm hoặc xử lý tiền, bảo mật và tính toàn vẹn là những ràng buộc quan trọng; với ứng dụng dùng ngoài trời hoặc thiết bị hỗ trợ, các thuộc tính khác có thể quyết định khả năng sử dụng.
+These labels are a **learning taxonomy**, not a claim every product scores identical grids. Systems handling sensitive data or money demand heavy security and integrity guarantees; field or assistive-focused apps lean heavily on other traits.
 
-### 1.2. Chất lượng của kết quả và chất lượng của quá trình có liên quan nhưng khác nhau
+### 1.2. Outcome Quality and Process Quality Relate Yet Differ
 
-- **Chất lượng kết quả:** phần mềm giúp người dùng hoàn tất tác vụ chính xác, an toàn và đáng tin trong phạm vi phù hợp.
-- **Chất lượng quá trình phát triển:** nhóm làm rõ yêu cầu, kiểm thử, tích hợp, review, khôi phục và học từ phản hồi đủ hiệu quả để tiếp tục tạo kết quả tốt.
+- **Outcome quality:** software enables users to finish tasks accurately, safely, and reliably in context.
+- **Process quality:** the team clarifies rules, tests, integrates, reviews, recovers, and learns well enough to keep producing strong outcomes.
 
-Quy trình có nhiều bước kiểm tra **không tự bảo đảm** sản phẩm tốt nếu các bước kiểm tra sai thứ cần kiểm tra. Ngược lại, một bản phát hành tình cờ không phát hiện lỗi lớn **không chứng minh** quy trình có khả năng duy trì chất lượng nhiều vòng.
+A process packed with checkpoints **never guarantees** good software if checks target the wrong things. Conversely, one lucky incident-free release **never proves** a process can sustain quality across future cycles.
 
-### 1.3. Chất lượng là khái niệm có điều kiện
+### 1.3. Quality Is Always Conditional
 
-Phát biểu “tính năng đã được kiểm tra toàn diện” rất dễ gây hiểu nhầm. Nên thay bằng phát biểu kiểm chứng được:
+Saying "this feature was thoroughly tested" misleads easily. Prefer verifiable phrasing:
 
-> “Trên build B, trong môi trường tích hợp E, chúng tôi đã chạy các test cho giao dịch thành công, chờ, thất bại, callback lặp và phân quyền; các test được chỉ định đều đạt. Chưa có bằng chứng đủ cho tải cao điểm của kỳ khai giảng và một trường hợp downtime của đối tác. Hai rủi ro này còn mở trước khi quyết định mở rộng.”
+> "On build B in integration environment E, we executed tests for succeeded, pending, failed, duplicate callbacks, and authorization; specified checks passed. We still lack sufficient evidence for launch-day peak traffic and a specific partner downtime case. Those two risks remain open prior to expansion decisions."
 
-Phát biểu này giúp người ra quyết định hiểu **phạm vi bằng chứng và khoảng trống**, thay vì nghe một tỷ lệ pass rồi mặc định không còn rủi ro.
+That statement arms decision-makers with **verified scope and open gaps**, instead of letting one pass percentage imply zero risk.
 
-## 2. Vì sao đếm số test dễ tạo cảm giác an toàn giả?
+## 2. Why Counting Tests Creates a False Sense of Security
 
-**Test count** là số ca kiểm thử được lưu, chạy hoặc báo cáo theo định nghĩa nhất quán. Nó có thể hữu ích cho quản trị công cụ và bộ test. Tuy nhiên, mỗi test có thể khác nhau rất lớn về **mục tiêu, độ sâu, mức độc lập, khả năng phát hiện lỗi và mức liên quan tới rủi ro**.
+**Test count** tallies stored, executed, or reported checks under consistent rules. It aids suite administration. Yet individual tests vary wildly in **purpose, depth, independence, fault-detection power, and relevance to risk**.
 
-### 2.1. Một nghìn test có thể kiểm tra cùng một điều
+### 2.1. A Thousand Tests Can Test the Exact Same Thing
 
-Giả sử bộ kiểm thử có:
+Suppose a suite holds:
 
-- 700 test kiểm tra định dạng chuỗi và các hàm mapping.
-- 250 test với cùng luồng giả lập thanh toán thành công.
-- 40 test đọc/ghi cơ sở dữ liệu bằng dữ liệu đơn giản.
-- 10 test API trường hợp thành công, không có kiểm tra tài khoản khác hoặc callback lặp.
+- 700 tests checking string formatting and simple mappers.
+- 250 tests mocking the identical payment-success path.
+- 40 tests reading/writing simple rows in a database.
+- 10 happy-path API tests omitting cross-account access or duplicate callbacks.
 
-Tổng cộng là **1.000 test**, nhưng không thể kết luận đã kiểm chứng rủi ro chính của luồng cấp quyền. Nếu một lỗi xảy ra khi callback gửi hai lần hoặc hai request đồng thời, nhiều test trong danh sách có thể **không phát hiện được**.
+Total: **1,000 tests**, yet zero basis to trust core authorization safety. When callbacks arrive twice or concurrently, hundreds of unit checks **remain completely blind**.
 
-Một bộ test có giá trị cần nhìn **những hành vi và rủi ro khác nhau được kiểm chứng**, không chỉ số lượng phương thức \`@Test\`.
+A valuable suite inspects **which distinct behaviors and risks are verified**, not how many `@Test` methods exist.
 
-### 2.2. Thêm test không bảo đảm tăng khả năng phát hiện lỗi
+### 2.2. Adding Tests Does Not Guarantee Higher Fault Detection
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -100,7 +100,7 @@ void statusIsSuccess() {
 }
 ~~~
 
-Đây là một test pass nhưng hầu như **không kiểm tra sản phẩm**. Ngược lại:
+This passes while testing **nothing in the product**. Contrast:
 
 ~~~java
 @Test
@@ -113,617 +113,617 @@ void pendingPaymentMustNotGrantAccess() {
 }
 ~~~
 
-Test thứ hai có ý nghĩa hơn nếu \`paymentService\` là implementation thật hoặc một đơn vị được cấu hình đúng, test thực sự thực thi quy tắc liên quan và assertion có khả năng thất bại khi triển khai sai. Tuy nhiên, **chỉ một unit test cũng không đủ chứng minh hệ thống thanh toán an toàn**, vì xác thực callback, database, phân quyền và trạng thái đồng thời còn cần kiểm tra ở lớp phù hợp.
+The second test carries value if `paymentService` uses real or faithfully configured logic, executes the actual rule, and fails when implementation breaks. Even then, **one unit test alone never proves payment safety**, since callback verification, DB constraints, authz, and concurrency belong in deeper layers.
 
-### 2.3. Test pass rate đo điều gì?
+### 2.3. What Does Pass Rate Measure?
 
-Một cách tính:
+One formula:
 
 \[
 \text{Pass rate} =
-\frac{\text{Số test báo đạt}}{\text{Số test được tính là đã thực thi}}
+\frac{\text{Tests reported passed}}{\text{Tests counted as executed}}
 \times 100\%
 \]
 
-Giả sử 990 test đạt trong số 1.000 test được tính là thực thi:
+Suppose 990 pass out of 1,000 executed tests:
 
 \[
 \text{Pass rate} = \frac{990}{1000}\times100\% = 99\%
 \]
 
-**99% không có nghĩa sản phẩm đúng 99%.** Chỉ số chưa nói:
+**99% does not mean the product is 99% right.** It hides:
 
-- Có bao nhiêu test bị **skip, quarantine hoặc không được chọn chạy**?
-- Mười test thất bại liên quan tới hành vi nào và mức nghiêm trọng ra sao?
-- Những rủi ro quan trọng chưa có test nào?
-- Test chạy trên build, dữ liệu, cấu hình và môi trường nào?
-- Test pass vì behavior đúng hay vì assertion yếu/mock sai?
-- Test có ổn định đủ để tin một lần pass không?
+- How many tests were **skipped, quarantined, or excluded**?
+- Which behaviors did the 10 failures hit, and how severe?
+- Which critical risks have zero tests?
+- Which build, data, config, and environment ran?
+- Did tests pass due to accurate behavior or weak assertions/bad mocks?
+- Are tests stable enough to trust a single green run?
 
-**Một test phân quyền quan trọng thất bại có thể là lý do chặn phát hành**, dù 999 test còn lại đạt. Không được lấy trung bình số test để làm “phiếu bầu” vượt qua rủi ro không chấp nhận.
+**One failing authorization check can block release**, even if 999 others pass. Never let averages outvote unacceptable risk.
 
-### 2.4. Tỷ lệ pass có thể tăng theo những cách không làm chất lượng tăng
+### 2.4. Pass Rates Can Climb Without Quality Improving
 
-| Cách “cải thiện” con số | Tác hại có thể có |
+| How Numbers "Improve" | Potential Harm |
 |---|---|
-| Loại khỏi suite các test thường thất bại nhưng chưa điều tra | Chỉ số đẹp hơn, rủi ro bị che |
-| Chỉ chạy unit tests mà ngừng integration tests | Pass nhanh hơn, phát hiện lỗi liên hệ thành phần kém hơn |
-| Chia một test thành nhiều test tương tự | Test count tăng, nội dung kiểm chứng không tăng tương ứng |
-| Dùng mock trả kết quả cố định cho mọi trường hợp | Test dễ pass nhưng ít phản ánh tích hợp hoặc điều kiện lỗi |
-| Sửa assertion cho phù hợp hành vi sai | Test pass nhưng hợp đồng nghiệp vụ bị vi phạm |
-| Đánh dấu test quan trọng \`@Disabled\` rồi quên mở lại | Dashboard không phản ánh vùng thiếu kiểm chứng |
-| Chỉ báo test pass của lần chạy thành công cuối | Che các lần thất bại không được giải thích |
+| Remove chronically failing tests without debugging | Prettier dashboard, masked risk |
+| Run unit tests only and drop integration suites | Faster green runs, blind to wiring bugs |
+| Split one test into five near-identical tests | Test count climbs without broader verification |
+| Stub mocks to return fixed happy outputs | Easy greens ungrounded in real errors |
+| Relax assertions to match buggy behavior | Tests pass while business contracts break |
+| Tag critical tests `@Disabled` and forget them | Dashboards hide unverified gaps |
+| Report pass rate from the final successful rerun | Conceals unexplained flaky failures |
 
-Đây là những **cơ chế tạo động lực sai** khi tổ chức dùng số test hoặc pass rate làm KPI thưởng/phạt.
+These **perverse incentives** emerge whenever test counts or pass rates become reward/punishment KPIs.
 
-### 2.5. Số test có ích ở đâu?
+### 2.5. Where Are Test Counts Useful?
 
-Không cần cấm đếm test. Nó có thể giúp:
+Counting tests need not be banned. It helps:
 
-- Ước lượng thời gian chạy của một suite.
-- Phát hiện một nhóm test bị mất do cấu hình.
-- Phân bố đầu tư giữa các lớp test.
-- Theo dõi mức bảo trì và các test bị skip/quarantine.
-- Kiểm tra liệu một change có bổ sung regression test sau khi tìm được bug không.
+- Estimate suite execution runtime.
+- Spot an entire test group dropped via misconfiguration.
+- Balance investment across test layers.
+- Track suite maintenance and skipped/quarantined volume.
+- Check whether bug fixes add fitting regression tests.
 
-Nhưng cần **gắn số đếm với mục tiêu quản trị suite**, không dùng làm kết luận trực tiếp về chất lượng sản phẩm.
+Keep counts tied to **suite administration**, never as direct verdicts on product quality.
 
-## 3. Phân biệt test coverage với sự đầy đủ của bằng chứng
+## 3. Distinguishing Test Coverage From Evidence Sufficiency
 
-Từ **“coverage”** có thể chỉ nhiều loại:
+The word **"coverage"** spans distinct dimensions:
 
-- **Code coverage:** phần code hoặc nhánh code được thực thi trong một lần chạy test.
-- **Requirement/acceptance coverage:** điều kiện nghiệp vụ hoặc ví dụ quan trọng được liên kết với test nào.
-- **Risk coverage:** những nguy cơ có ảnh hưởng lớn được kiểm chứng bằng phương pháp nào.
-- **Configuration/platform coverage:** các trình duyệt, thiết bị, hệ điều hành, môi trường hoặc tổ hợp cấu hình nào được kiểm tra.
-- **Data/behavior coverage:** những loại đầu vào, trạng thái, biên, lỗi và cách tương tác nào đã được xem xét.
+- **Code coverage:** lines or branches executed during a test run.
+- **Requirement/acceptance coverage:** which business rules or examples tie to which tests.
+- **Risk coverage:** how high-impact hazards are verified across methods.
+- **Configuration/platform coverage:** which browsers, devices, OSes, environments, or configs ran.
+- **Data/behavior coverage:** which inputs, states, boundaries, faults, and sequences were probed.
 
-Những khái niệm này không thể thay thế cho nhau.
+These concepts never substitute for one another.
 
-### 3.1. Code coverage không phải correctness
+### 3.1. Code Coverage Is Not Correctness
 
-Một cách diễn giải **line coverage**:
+One definition of **line coverage**:
 
 \[
 \text{Line coverage} =
-\frac{\text{Số dòng có thể thực thi đã được chạy qua}}
-{\text{Tổng dòng có thể thực thi trong phạm vi đo}}
+\frac{\text{Executable lines executed}}
+{\text{Total executable lines in scope}}
 \times 100\%
 \]
 
-**Branch coverage** xét các nhánh điều khiển đã được thực thi; nó thường bộc lộ một số khoảng trống mà line coverage không thấy. Tuy nhiên, dù chỉ số cao, test có thể vẫn thiếu assertion hoặc thiếu điều kiện đầu vào có ý nghĩa.
+**Branch coverage** tracks executed control branches, exposing gaps line coverage misses. Yet even high scores can lack meaningful assertions or test inputs.
 
-Ví dụ:
+Example:
 
 ~~~java
 public boolean canAccessCourse(boolean paymentConfirmed,
                                boolean accountSuspended) {
-    return paymentConfirmed || !accountSuspended; // Quy tắc giả định sai.
+    return paymentConfirmed || !accountSuspended; // Flawed hypothetical rule.
 }
 ~~~
 
-Nếu yêu cầu nghiệp vụ là **chỉ cấp quyền khi giao dịch hợp lệ và tài khoản không bị đình chỉ**, biểu thức đúng trong mô hình đơn giản này phải là:
+If business rules require **confirmed payment AND unsuspended account**, the right logic in this toy model is:
 
 ~~~java
 return paymentConfirmed && !accountSuspended;
 ~~~
 
-Một test chỉ thực thi hàm mà **không so sánh với kết quả mong đợi đúng** vẫn có thể làm dòng code được bao phủ. Do đó **coverage đo phần được chạy qua, không bảo đảm hành vi đã được kiểm chứng đúng**.
+A test invoking the function **without asserting the right expected result** still covers the line. Thus **coverage tracks execution, never proving behavior was verified correctly**.
 
-Hàm trên còn là mô hình minh họa, **không phải thuật toán phân quyền production**: hệ thống thật cần xét chủ sở hữu, quyền theo khóa, nguồn trạng thái đáng tin, lỗi/đơn trùng và các quy tắc khác.
+Moreover, this snippet is an illustrative toy, **not a production authorization algorithm**: real systems check ownership, course scope, trusted state sources, refunds/duplicates, and more.
 
-### 3.2. 100% coverage vẫn có thể bỏ sót gì?
+### 3.2. What Can 100% Coverage Still Miss?
 
-Ngay cả khi toàn bộ dòng hoặc nhánh trong một hàm đã được chạy, có thể còn:
+Even with every line and branch executed:
 
-1. **Sai yêu cầu:** test xác nhận một hành vi sai nhưng cả team đều tưởng đúng.
-2. **Thiếu assertion:** test gọi phương thức rồi chỉ kiểm tra không ném exception.
-3. **Thiếu trạng thái/dữ liệu:** tài khoản B, callback lặp, dữ liệu cũ, giao dịch lỗi.
-4. **Thiếu cạnh tranh đồng thời:** hai request cấp quyền cùng lúc.
-5. **Thiếu tích hợp:** database, message broker, dịch vụ ngoài, transaction.
-6. **Thiếu điều kiện vận hành:** timeout, mất mạng, tải cao, rollback.
-7. **Thiếu phi chức năng:** bảo mật, accessibility, hiệu năng.
-8. **Thiếu outcome:** người dùng không hiểu chức năng dù code đúng AC.
+1. **Wrong requirements:** tests verify wrong behavior everyone mistakenly assumed right.
+2. **Weak assertions:** tests invoke methods checking only that no exception threw.
+3. **Missing states/data:** cross-account B, duplicate callbacks, legacy rows, fault states.
+4. **Missing concurrency:** parallel access-grant requests.
+5. **Missing integration:** databases, brokers, external services, transactions.
+6. **Missing operational realities:** timeouts, disconnects, heavy load, rollbacks.
+7. **Missing non-functional traits:** security, accessibility, performance.
+8. **Missing outcomes:** users fail to understand the UI despite AC accuracy.
 
-Vì vậy **coverage cao có thể là tín hiệu hữu ích để tìm chỗ chưa chạy**, nhưng không phải giấy chứng nhận không có lỗi.
+Thus **high coverage helps locate unexecuted code**, never certifying bug-free software.
 
-### 3.3. Requirement và risk coverage có thể hữu ích hơn một tỷ lệ tổng
+### 3.3. Requirement and Risk Coverage Outperform Blanket Ratios
 
-Giả sử luồng đăng ký khóa trả phí có các điều kiện:
+Consider paid course enrollment criteria:
 
-| Rủi ro hoặc hành vi | Mức tác động | Cách kiểm chứng phù hợp | Tình trạng bằng chứng |
+| Risk or Behavior | Impact | Fitting Verification | Evidence Status |
 |---|---|---|---|
-| Giao dịch chờ không cấp quyền học | Cao | Unit/API và integration test với trạng thái chờ | Đã chạy trên build B |
-| Callback thành công hợp lệ cấp quyền đúng một lần | Cao | API/integration, thử gửi lặp và kiểm tra database | Đã chạy, còn cần kiểm tra cạnh tranh |
-| Học viên B không đọc được đơn của A | Rất cao | Security/API test với nhiều identity | Chưa có kết quả trên build B |
-| Giao dịch thất bại hiển thị đúng bước tiếp | Trung bình–cao | Acceptance + exploratory test | Đã thử, thông điệp gây hiểu nhầm |
-| Trang ghi danh đạt ngưỡng tải đã thống nhất | Cao vào kỳ khai giảng | Performance test với dữ liệu và tải đại diện | Chưa chạy ở mức tải mục tiêu |
-| Người học hiểu trạng thái và tự vào bài | Cao cho outcome | Usability observation + product analytics | Chỉ có dữ liệu nhóm thử nhỏ |
+| Pending order never grants access | High | Unit/API and integration tests on pending state | Executed on build B |
+| Valid success callback grants access once | High | API/integration, replay test, DB invariant check | Passed; concurrency pending |
+| Learner B cannot read A's order | Very high | Multi-identity security/API tests | Missing on build B |
+| Failed payment displays clear next step | Medium–high | Acceptance + exploratory testing | Tested; copy confusing |
+| Enrollment meets launch load threshold | High at launch | Performance test with representative data/load | Not yet run at target load |
+| Learners understand state and enter lesson | High for outcome | Usability observation + product analytics | Small pilot sample only |
 
-Bảng này **không cố gắng cộng một phần trăm “chất lượng tổng”**. Nó làm rõ **điều gì đã có bằng chứng và rủi ro nào còn mở** để đưa ra quyết định phù hợp.
+This table **never attempts to sum a single "% overall quality."** It clarifies **what holds proof and which risks stay open** to guide decisions.
 
-### 3.4. Mutation testing là một tín hiệu bổ sung, không phải lời phán quyết
+### 3.4. Mutation Testing Is a Supplemental Signal, Not a Verdict
 
-**Mutation testing** tạo những thay đổi nhỏ có chủ đích trong code (ví dụ đổi \`&&\` thành \`||\`, hoặc đổi toán tử so sánh) rồi kiểm tra test suite có phát hiện được hay không. Nếu test fail khi code bị đổi sai, mutation đó được xem là bị “kill”. Chỉ số có thể gợi ý **khả năng phát hiện một số loại sai lệch logic** của test suite.
+**Mutation testing** injects small deliberate faults into code (e.g., flipping `&&` to `||` or altering comparators) and checks whether tests fail. Failing tests "kill" the mutant, hinting at **fault-detection strength across certain logic bugs**.
 
-Ví dụ:
+Example:
 
-- Chuyển \`paymentConfirmed && !accountSuspended\` thành \`paymentConfirmed || !accountSuspended\`.
-- Nếu test không thất bại, có thể suite chưa kiểm tra trường hợp cần phân biệt.
+- Mutate `paymentConfirmed && !accountSuspended` to `paymentConfirmed || !accountSuspended`.
+- If tests stay green, the suite failed to distinguish vital cases.
 
-Nhưng không nên dùng mutation score như **tỷ lệ chất lượng sản phẩm**:
+Yet never treat mutation score as **% product quality**:
 
-- Có mutation tương đương không làm đổi hành vi.
-- Công cụ chỉ tạo một số loại lỗi giả.
-- Test có thể phát hiện mutation nhưng vẫn bỏ sót tích hợp/bảo mật.
-- Chạy mutation toàn hệ thống có chi phí lớn.
-- Điểm số có thể bị tối ưu để đạt “mục tiêu” thay vì bảo vệ rủi ro.
+- Equivalent mutants change zero observable behavior.
+- Tools inject only limited synthetic fault classes.
+- Killing mutants still misses integration/security bugs.
+- Full-system mutation runs cost heavy compute.
+- Teams can game the score rather than guard real risk.
 
-Hãy dùng nó chọn lọc cho **vùng logic quan trọng** khi chi phí hợp lý.
+Apply selectively to **critical logic modules** where cost makes sense.
 
-## 4. Chất lượng kết quả: từ yêu cầu đến bằng chứng và kết quả người dùng
+## 4. Outcome Quality: From Needs to Evidence and User Results
 
-Một cách tổ chức thông tin hữu ích:
+A clean flow linking artifacts:
 
 ~~~mermaid
 flowchart LR
-    A["Vấn đề và mục tiêu người dùng"] --> B["User story / PBI"]
-    B --> C["Acceptance criteria + thuộc tính chất lượng"]
-    C --> D["Test và hoạt động kiểm chứng"]
-    D --> E["Bằng chứng trên build/môi trường cụ thể"]
-    E --> F["Increment đáp ứng DoD và điều kiện phát hành"]
-    F --> G["Người dùng thực hiện tác vụ"]
-    G --> H["Outcome, lỗi, phản hồi và quan sát"]
-    H -. "Học và đổi ưu tiên" .-> A
+    A["User problem and goals"] --> B["User story / PBI"]
+    B --> C["Acceptance criteria + quality attributes"]
+    C --> D["Tests and verification activities"]
+    D --> E["Evidence on specific build/environment"]
+    E --> F["Increment meets DoD and release criteria"]
+    F --> G["Users execute tasks"]
+    G --> H["Outcomes, errors, feedback, observation"]
+    H -. "Learn and re-order" .-> A
 ~~~
 
-Không có mũi tên nào tự động chứng minh mũi tên kế tiếp:
+No arrow automatically proves the next arrow:
 
-- Có **acceptance criteria** chưa có nghĩa đã viết/chạy test.
-- Test pass chưa chứng minh **Definition of Done**.
-- Increment đạt DoD chưa chứng minh người dùng **hiểu và thích** sản phẩm.
-- Người dùng hoàn tất một tác vụ trong nhóm thử chưa bảo đảm cả sản phẩm hoạt động tốt dưới mọi điều kiện.
+- Writing **acceptance criteria** does not mean tests ran.
+- Passing tests does not guarantee **Definition of Done**.
+- Meeting DoD does not guarantee users **understand or value** the feature.
+- Pilot success does not guarantee universal production stability.
 
-### 4.1. Phân biệt các khái niệm
+### 4.1. Distinguishing Key Concepts
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| **User need / Product Goal** | Người dùng cần đạt gì và vì sao? | Học viên mua khóa và vào bài đầu mà không cần liên hệ hỗ trợ |
-| **User story/PBI** | Năng lực nhỏ nào tạo tiến triển tới mục tiêu? | Hiển thị trạng thái đơn và cấp quyền theo xác nhận hợp lệ |
-| **Acceptance criteria (AC)** | Những điều kiện nghiệp vụ nào phải đúng? | Trạng thái PENDING không được cấp quyền |
-| **Acceptance test** | Tình huống nào kiểm chứng AC, kết quả mong đợi ra sao? | Giả lập PENDING, đọc API và kiểm tra quyền |
-| **Kết quả test/evidence** | Test đã chạy trên bản nào, thực tế ra sao? | Run #42, build B, trạng thái pass/fail và log đã xử lý an toàn |
-| **Definition of Done (DoD)** | Khi nào Increment được xem là hoàn tất theo tiêu chuẩn chất lượng? | Tích hợp, test áp dụng, phân quyền, khả năng truy cập và các điều kiện chung |
-| **Release decision** | Có đủ điều kiện cung cấp cho đối tượng sử dụng nào chưa? | Phát hành giới hạn sau kiểm tra an toàn và vận hành |
-| **Outcome** | Người dùng có đạt mục tiêu sau khi sử dụng không? | Tỷ lệ học viên hợp lệ vào bài đầu tăng mà không tăng sự cố |
+| **User need / Product Goal** | What must users achieve and why? | Learners buy a course and enter lesson 1 without calling support |
+| **User story / PBI** | What small slice advances that goal? | Display order status and grant access upon valid confirmation |
+| **Acceptance criteria (AC)** | Which business rules must hold? | PENDING status grants zero access |
+| **Acceptance test** | Which scenario proves AC and expected output? | Simulate PENDING, query API, assert denied access |
+| **Test results / evidence** | Which build ran, with what real verdict? | Run #42, build B, pass/fail status, safely scrubbed logs |
+| **Definition of Done (DoD)** | When is an Increment complete under quality bars? | Integrated, applicable tests, authz, a11y, shared criteria |
+| **Release decision** | Ready to open to which user cohort? | Restricted rollout post-safety and ops checks |
+| **Outcome** | Did users achieve goals in live use? | Eligible learners entering lesson 1 climbs without incident spikes |
 
-Trong Scrum, **Definition of Done là commitment gắn với Increment**. Increment phải đáp ứng DoD để được xem là Done; không dùng Sprint Review làm cổng nghiệm thu bắt buộc mới được phát hành. **Acceptance criteria và DoD không đồng nghĩa nhau**: AC thường cụ thể cho một PBI; DoD bảo vệ những tiêu chuẩn chất lượng chung của Increment.
+In Scrum, **Definition of Done is the commitment bound to the Increment**. Increments must satisfy DoD to count as Done; Sprint Review is not a mandatory release gate. **Acceptance criteria and DoD are distinct**: AC targets one PBI; DoD protects shared Increment quality standards.
 
-### 4.2. Verification và validation khác nhau
+### 4.2. Verification vs. Validation
 
-**Verification** quan tâm giải pháp có đáp ứng yêu cầu/đặc tả đã thống nhất không. **Validation** quan tâm giải pháp có đáp ứng nhu cầu trong bối cảnh sử dụng không.
+**Verification** asks whether the solution matches agreed specifications. **Validation** asks whether it solves user needs in real usage.
 
-Ví dụ:
+Example:
 
-- Verification: trang đơn hàng hiện chính xác nhãn “Đang xử lý” khi trạng thái từ nguồn tin cậy là PENDING.
-- Validation: người học có hiểu “Đang xử lý” là cần làm gì tiếp theo, có quay lại đúng nơi và không bỏ dở hành trình không?
+- Verification: order screen displays "Processing" whenever trusted status equals PENDING.
+- Validation: do learners grasp what "Processing" means to do next, return cleanly, and complete the journey?
 
-Hai câu hỏi đều cần thiết. Một UI có thể đúng theo AC nhưng vẫn gây nhầm lẫn; ngược lại, người dùng thích một flow không có nghĩa flow đó an toàn với dữ liệu tài chính.
+Both matter. A UI matching AC can still baffle users; conversely, users loving a slick flow never excuses unsafe handling of financial data.
 
-### 4.3. Kiểm thử không tự phát hiện yêu cầu sai
+### 4.3. Testing Alone Never Catches Wrong Requirements
 
-Nếu Product Owner và nhóm thống nhất nhầm rằng **chỉ cần nhấn nút Pay là giao dịch thành công**, test suite có thể pass hoàn hảo cho hành vi sai. Chất lượng liên tục cần **trao đổi sớm với người hiểu nghiệp vụ, ví dụ thực tế và phản hồi người dùng** để tránh tự động hóa những giả định lỗi.
+If Product Owner and team mistakenly agree **clicking Pay immediately marks success**, a test suite can pass 100% while automating broken behavior. Continuous quality needs **early domain conversations, real examples, and user feedback** to avoid automating faulty assumptions.
 
-XP và các thực hành như **Three Amigos**, **Specification by Example** hoặc **BDD** có thể giúp điều này. Nhưng một kịch bản Given–When–Then mới được viết vẫn là **đặc tả bằng ví dụ**, không phải bằng chứng test đã thực thi.
+XP and practices like **Three Amigos**, **Specification by Example**, or **BDD** help here. Yet a freshly written Given–When–Then file remains a **specification by example**, not executed test evidence.
 
-## 5. Kiểm thử theo rủi ro: đặt nỗ lực vào chỗ ảnh hưởng lớn
+## 5. Risk-Based Testing: Focus Effort Where Harm Is Highest
 
-Một đội không có vô hạn nhân lực, dữ liệu và thời gian. **Risk-based testing** giúp chọn những hoạt động kiểm chứng có lợi nhất đối với tác động người dùng và khả năng lỗi, thay vì chia đều nỗ lực theo số dòng code hoặc bắt mọi chức năng có cùng số test.
+No team has infinite people, data, or time. **Risk-based testing** allocates verification toward user impact and failure likelihood, rather than spreading tests evenly per line of code or forcing identical counts everywhere.
 
-### 5.1. Hiểu rủi ro trước khi đếm test
+### 5.1. Understanding Risk Before Counting Tests
 
-Một cách tư duy đơn giản:
+A simple mental framing:
 
 \[
-\text{Rủi ro dự kiến}\approx
-\text{Khả năng xảy ra}\times
-\text{Mức tác động}
+\text{Expected risk}\approx
+\text{Likelihood}\times
+\text{Impact}
 \]
 
-Đây là **heuristic để so sánh**, không phải công thức định lượng đầy đủ. Khả năng xảy ra thường khó ước lượng chính xác; một số tác động như vi phạm an toàn, lộ dữ liệu hoặc nghĩa vụ pháp lý **không được xem là có thể chấp nhận chỉ vì xác suất thấp**.
+This is a **comparison heuristic**, not an exact quantitative formula. Likelihood is often hard to pin down; impacts like safety harm, data leaks, or legal breaches **are never acceptable simply because probability feels low**.
 
-Đánh giá rủi ro nên xem thêm:
+Risk evaluation also inspects:
 
-- **Mức tiếp xúc:** bao nhiêu người dùng hoặc dữ liệu bị ảnh hưởng?
-- **Khả năng phát hiện:** nếu lỗi xảy ra, hệ thống có biết sớm không?
-- **Khả năng khôi phục:** có rollback hoặc sửa dữ liệu an toàn không?
-- **Tính khó đảo ngược:** có lan sang đối tác hoặc dữ liệu đã phát hành không?
-- **Chi phí chậm trễ:** nếu chưa kiểm chứng, sản phẩm có thể giao an toàn không?
+- **Exposure:** how many users or records stand in harm's way?
+- **Detectability:** if it fails, will the system spot it quickly?
+- **Recoverability:** can data be rolled back or repaired cleanly?
+- **Irreversibility:** do effects spill onto partners or irreversible outputs?
+- **Cost of delay:** can the product ship safely while unverified?
 
-### 5.2. Ví dụ bản đồ rủi ro cho đăng ký khóa
+### 5.2. Illustrative Risk Map for Course Enrollment
 
-| Khu vực | Sai hỏng có thể có | Tác động | Chiến lược kiểm chứng ưu tiên |
+| Area | Potential Failure | Impact | Priority Verification Strategy |
 |---|---|---|---|
-| **Phân quyền** | B xem được đơn hoặc khóa trả phí của A | Rất cao | API/security tests nhiều identity, kiểm tra server-side, review rủi ro |
-| **Thanh toán** | Callback trùng tạo quyền/hóa đơn sai | Rất cao | Unit/integration/concurrency tests, ràng buộc dữ liệu, thử sự kiện lỗi |
-| **Trạng thái giao dịch** | PENDING bị gọi SUCCESS | Cao | AC, API/integration tests, exploratory UI |
-| **Hiệu năng giờ khai giảng** | API đăng ký timeout dưới tải | Cao | Test tải đại diện, SLI latency/error, kế hoạch phục hồi |
-| **Khả năng truy cập** | Không thể đăng ký chỉ bằng bàn phím | Cao với người cần hỗ trợ | Automated accessibility checks và manual assistive-technology testing phù hợp |
-| **Bố cục phụ** | Khoảng cách chữ hơi lệch | Thường thấp hơn, tùy ngữ cảnh | Visual review/exploratory test theo tiêu chuẩn thương hiệu |
-| **Tài liệu hỗ trợ** | Thông báo không rõ bước tiếp theo | Trung bình–cao tùy mức bỏ dở | Usability observation, hỗ trợ và thử nghiệm nội dung |
+| **Authorization** | B views A's order or paid course | Very high | Multi-identity API/security tests, server-side checks, risk review |
+| **Payments** | Duplicate callbacks corrupt access/invoices | Very high | Unit/integration/concurrency tests, DB constraints, fault events |
+| **Transaction state** | PENDING shown as SUCCESS | High | AC, API/integration tests, exploratory UI |
+| **Launch-day load** | Enrollment API times out under peak traffic | High | Representative load tests, latency/error SLIs, recovery plan |
+| **Accessibility** | Keyboard-only users cannot enroll | High for assistive users | Automated a11y checks plus manual assistive-tech testing |
+| **Minor layout** | Slight text spacing offset | Typically lower, context-dependent | Visual review / exploratory pass per brand standards |
+| **Help copy** | Message omits clear next step | Medium–high depending on drop-off | Usability observation, support feedback, copy trials |
 
-Không xem bảng là quy định rằng lỗi UI luôn ít quan trọng: trong sản phẩm hỗ trợ người khiếm thị, một lỗi khả năng truy cập có thể **ngăn hoàn toàn tác vụ trọng yếu**. Tác động phải theo người dùng và bối cảnh thực.
+Never treat this table as claiming UI bugs are always trivial: in assistive-focused software, an accessibility flaw can **completely block core tasks**. Impact always depends on real users and context.
 
-### 5.3. Kiểm tra “đường hạnh phúc” và “đường thất bại”
+### 5.3. Checking Both "Happy Paths" and "Failure Paths"
 
-Một hành trình đăng ký thường có:
+A typical enrollment journey covers:
 
-1. Thành công: yêu cầu hợp lệ, trạng thái đáng tin, cấp quyền đúng.
-2. Không thành công: thiếu thông tin, từ chối thanh toán, quyền không hợp lệ.
-3. Đang chờ: trạng thái chưa xác nhận; không báo thành công giả.
-4. Gửi lại: người dùng bấm hai lần hoặc đối tác gửi callback trùng.
-5. Đồng thời: hai request hoặc hai sự kiện cùng cập nhật một đơn.
-6. Phụ thuộc lỗi: timeout, mất kết nối, trạng thái không nhất quán.
-7. Dữ liệu cũ: bản ghi từ phiên bản trước hoặc migration.
-8. Người dùng khác: truy cập trái quyền, session hết hạn.
-9. Điều kiện tải: nhiều học viên đăng ký gần cùng lúc.
-10. Khả năng dùng được: thông báo, điều hướng, hỗ trợ bàn phím và thiết bị phù hợp.
+1. Success: valid request, reliable status, right access granted.
+2. Rejection: missing info, declined payment, invalid eligibility.
+3. Pending: unconfirmed state; zero false confirmation.
+4. Resubmit: double-click or provider resending callbacks.
+5. Concurrency: two requests or events mutating one order simultaneously.
+6. Dependency failure: timeouts, disconnects, inconsistent states.
+7. Legacy data: prior-version rows or migrations.
+8. Other users: unauthorized probes, expired sessions.
+9. Load conditions: surges of concurrent learners.
+10. Usability: clear messaging, navigation, keyboard and device fit.
 
-Số lượng test nên là **hệ quả của chiến lược kiểm chứng những rủi ro này**, không phải mục tiêu đặt trước kiểu “mỗi PBI phải có đúng 20 test”.
+Test counts should be a **byproduct of covering these risks**, never a quota like "every PBI needs 20 tests."
 
-## 6. Chọn lớp kiểm chứng phù hợp: không phải test nào cũng làm cùng một việc
+## 6. Picking Fitting Verification Layers: Different Tests Do Different Jobs
 
-Một chiến lược chất lượng tốt phối hợp nhiều nguồn bằng chứng. Không có một “kim tự tháp test chuẩn” áp dụng giống nhau cho mọi sản phẩm; tỷ lệ unit/API/E2E tùy kiến trúc, độ ổn định và rủi ro.
+Strong quality strategies blend multiple evidence sources. No single "standard test pyramid" fits every architecture; unit/API/E2E proportions shift with architecture, stability, and risk.
 
-| Hoạt động | Điều kiểm chứng tốt | Những điều nó **không** đủ chứng minh |
+| Activity | What It Verifies Well | What It Cannot Prove Alone |
 |---|---|---|
-| **Static analysis, type/lint/dependency checks** | Một số lỗi cú pháp, cấu trúc, phụ thuộc hoặc quy tắc coding/security | Hành vi nghiệp vụ và kết quả người dùng |
-| **Unit tests** | Logic nhỏ, quy tắc biên, xử lý trạng thái dễ cô lập | Tích hợp database, mạng, quyền và cấu hình production |
-| **API/contract tests** | Hợp đồng đầu vào/đầu ra, auth, mã lỗi, tương thích consumer/provider | Luồng người dùng hoặc nhất quán đa hệ thống trọn vẹn |
-| **Integration tests** | Thành phần thực tương tác, DB/queue/transaction hoặc service giả lập có chủ đích | Mọi tình huống của đối tác/production nếu môi trường khác nhiều |
-| **End-to-end tests** | Hành trình quan trọng qua UI/API/data | Mọi lỗi biên, hiệu năng, bảo mật hoặc điều kiện hiếm |
-| **Exploratory testing** | Ngộ nhận, hành vi bất ngờ, sai UX và lỗ hổng giữa test script | Không phải bằng chứng hoàn tất thống kê; cần ghi lại quan sát |
-| **Security testing/review** | Các nguy cơ xác thực, phân quyền, dữ liệu, cấu hình | Không chỉ dựa vào quét tự động để khẳng định an toàn |
-| **Performance/load/resilience testing** | Latency, thông lượng, hành vi dưới tải/failure theo kịch bản | Người dùng thấy giao diện dễ hiểu hay mục tiêu có giá trị |
-| **Accessibility testing** | Khả năng dùng bằng bàn phím, nhãn, trạng thái và công nghệ hỗ trợ | Một điểm số automated scan không bao phủ mọi trở ngại |
-| **Production observability/feedback** | Hành vi thật, sự cố, độ trễ, tỷ lệ thành công, phản hồi người dùng | Không thay thế pre-release tests và trách nhiệm an toàn |
+| **Static analysis, type/lint/dependency checks** | Syntax, structural patterns, vulnerable libs, style/security rules | Business behavior and user outcomes |
+| **Unit tests** | Small logic, boundaries, isolated state rules | Database, network, permissions, production configs |
+| **API/contract tests** | Payload schemas, auth, error codes, consumer/provider fit | Full user flows or multi-system consistency |
+| **Integration tests** | Real cooperating parts, DB/queues/transactions or targeted stubs | Partner/production quirks if environments diverge sharply |
+| **End-to-end tests** | Critical UI/API/data journeys | Exhaustive edge cases, load, security, rare faults |
+| **Exploratory testing** | Blind spots, surprises, UX friction, gaps between scripts | Statistical proof; requires logged observations |
+| **Security testing/review** | Authn, authz, data protection, configs | Automated scans never certify total safety |
+| **Performance/load/resilience** | Latency, throughput, load/failure survival under scripted profiles | Whether UI is understandable or goals add value |
+| **Accessibility testing** | Keyboard operation, labels, states, assistive tech | Zero scanner warnings never catch every barrier |
+| **Production observability/feedback** | Live behavior, incidents, real latency, completion, user feedback | Never replaces pre-release checks or safety duties |
 
-### 6.1. “Shift left” không có nghĩa chuyển toàn bộ kiểm thử cho Developers
+### 6.1. "Shift Left" Does Not Mean Dumping All Testing on Developers
 
-**Shift left** là đưa hoạt động làm rõ và phát hiện lỗi đến sớm hơn: hỏi ví dụ nghiệp vụ trước khi viết code, kiểm tra rủi ro ngay ở refinement, chạy test từ lúc commit và tích hợp thường xuyên.
+**Shift left** brings clarification and defect detection earlier: asking business examples pre-coding, inspecting risks in refinement, running commit-level checks, and integrating continuously.
 
-Điều này có thể làm nhiều người cùng chịu trách nhiệm **tạo chất lượng**. Nhưng không có nghĩa loại bỏ chuyên môn kiểm thử, bảo mật, accessibility hoặc review độc lập khi cần.
+This promotes shared responsibility for **building quality in**. It never means eliminating testing, security, accessibility, or independent review specialists where needed.
 
-### 6.2. “Shift right” không có nghĩa bỏ test trước release
+### 6.2. "Shift Right" Does Not Mean Dropping Pre-Release Tests
 
-Quan sát production, feature flags, canary rollout hoặc telemetry có thể giúp nhìn hành vi thực sau phát hành. Tuy nhiên:
+Production monitoring, feature flags, canary rollouts, and telemetry reveal real post-release behavior. Yet:
 
-- Không thử nghiệm rủi ro chưa kiểm soát trực tiếp trên người dùng thật khi có thể gây hại.
-- Không coi production monitoring là cách thay cho kiểm tra phân quyền hoặc tính toàn vẹn dữ liệu.
-- Cần có cơ chế giảm ảnh hưởng, phát hiện và khôi phục thích hợp.
-- Theo dõi outcome cần tôn trọng chính sách dữ liệu và quyền riêng tư.
+- Never run unmitigated risky experiments on live users when harm is preventable.
+- Never treat production monitoring as a substitute for authorization or data-integrity checks.
+- Maintain blast-radius containment, detection, and recovery mechanisms.
+- Respect data-governance and privacy policies when tracking outcomes.
 
-**Chất lượng liên tục bao gồm cả trước và sau phát hành**, với điều kiện bảo vệ phù hợp.
+**Continuous quality spans both pre- and post-release**, protected by proper safeguards.
 
-### 6.3. Chất lượng test quan trọng hơn việc test ở lớp nào nổi bật
+### 6.3. Test Quality Matters More Than Which Layer Looks Flashy
 
-Một unit test mạnh có thể ngăn lỗi tính lãi/thanh toán sai; một E2E test yếu chỉ bấm qua màn hình mà không xác minh quyền có thể tạo cảm giác an toàn giả.
+One sharp unit test can prevent miscalculated tuition/billing; a weak E2E test clicking through screens without asserting permissions creates false security.
 
-Hãy hỏi với mỗi test quan trọng:
+Ask for every important test:
 
-1. Nó bảo vệ **quy tắc hoặc rủi ro** nào?
-2. Nếu code sai, test có **thật sự thất bại** không?
-3. Nó có chạy trên **dữ liệu và môi trường** đủ đại diện cho kết luận không?
-4. Khi fail, có chỉ rõ lỗi hay tạo nhiều tín hiệu nhiễu?
-5. Khi hành vi đổi hợp lệ, có dễ cập nhật mà không xóa bảo vệ quan trọng không?
+1. Which **rule or risk** does it guard?
+2. If code breaks, does the test **reliably fail**?
+3. Does it run on **representative data and environments** for the claim made?
+4. When failing, does it pinpoint cause or emit noise?
+5. When behavior legitimately evolves, is it maintainable without stripping vital guards?
 
-### 6.4. Test suite có thời gian chạy nhanh không phải bằng chứng mạnh hay yếu tự thân
+### 6.4. Fast Suites Alone Neither Prove Strength Nor Weakness
 
-Một pipeline nhanh và tin cậy giúp phản hồi sớm, nhưng nếu nó chỉ kiểm tra format code, nó chưa bảo vệ hành trình người dùng. Một pipeline rất chậm có thể chứa nhiều test trùng lặp hoặc flaky, làm giảm khả năng sử dụng kết quả.
+A fast, reliable pipeline speeds feedback, yet formatting checks alone leave user journeys unguarded. A slow suite bloated with duplicates or flakes erodes practical value.
 
-Nhóm có thể tổ chức:
+Teams can layer runs:
 
-- Các kiểm tra nhanh thường xuyên ở commit/pull request.
-- Các kiểm tra tích hợp theo build hoặc điểm thay đổi phù hợp.
-- Các kiểm tra tải/bảo mật/accessibility chuyên biệt theo rủi ro hoặc mốc phát hành.
-- Quan sát vận hành và kiểm tra sau deploy khi có điều kiện.
+- Fast frequent checks on commits / pull requests.
+- Integration checks per build or relevant change.
+- Specialized load/security/a11y checks per risk or release milestone.
+- Operational monitoring and post-deploy checks where fitting.
 
-**Phải công bố điều kiện nào là gate bắt buộc**, điều nào là kiểm tra bổ sung và cách xử lý khi thiếu bằng chứng; đừng để test bị bỏ qua âm thầm nhưng báo release đã “full pass”.
+**Explicitly publish which checks are mandatory gates**, which are supplemental, and how missing evidence is handled—never skip checks silently while announcing "all passed."
 
-## 7. Khi test suite chính nó không đáng tin: flaky, skipped và dữ liệu giả
+## 7. When the Test Suite Turns Unreliable: Flakes, Skips, and Toy Data
 
-Một bộ test thất bại ngẫu nhiên có thể khiến nhóm:
+An erratic suite drives teams to:
 
-- Chạy lại nhiều lần cho tới lúc xanh.
-- Bỏ qua lỗi thật vì “chắc lại flaky”.
-- Tắt test tích hợp để pipeline nhanh.
-- Mất thời gian điều tra tín hiệu nhiễu, khiến phát hiện lỗi thật chậm hơn.
+- Rerun repeatedly until green.
+- Dismiss real defects as "probably flaky again."
+- Disable integration suites for speed.
+- Burn hours chasing noisy failures, delaying real bug detection.
 
-### 7.1. Flaky test là gì?
+### 7.1. What Is a Flaky Test?
 
-Một **flaky test** cho kết quả khác nhau trong những điều kiện được kỳ vọng tương đương, không phải vì có thay đổi hợp lệ của hành vi. Nguyên nhân có thể gồm:
+A **flaky test** produces inconsistent verdicts under equivalent conditions without intentional behavior changes. Causes include:
 
-- Phụ thuộc thời gian hoặc thứ tự chạy.
-- Dữ liệu dùng chung chưa reset.
-- Race condition trong test/implementation.
-- Môi trường hoặc service giả lập không ổn định.
-- Chờ bằng thời gian cố định thay vì chờ điều kiện.
-- Network, resource hoặc cấu hình khác biệt không được quản lý.
+- Time or run-order dependencies.
+- Uncleaned shared test data.
+- Race conditions in tests or code.
+- Unstable environments or stubs.
+- Hardcoded sleeps instead of condition waits.
+- Unmanaged network, resource, or config differences.
 
-Lưu ý: một test chạy không ổn định cũng có thể đang **phát hiện race condition thật của sản phẩm**. Không nên gắn nhãn flaky rồi bỏ nếu chưa điều tra.
+Caution: erratic failures can also **expose genuine product race conditions**. Never slap "flaky" on a test and skip it before investigating.
 
-### 7.2. Một số phép đo để quản lý suite
+### 7.2. Suite-Health Metrics
 
-| Tín hiệu | Cách hiểu | Cảnh báo |
+| Signal | Interpretation | Caution |
 |---|---|---|
-| **Số test bị skip/quarantine** | Mức kiểm chứng bị tạm loại khỏi đường chạy | Đặc biệt quan trọng nếu test bảo vệ hành vi có rủi ro cao |
-| **Tần suất test không ổn định** | Những test nào thường fail rồi pass lại không rõ nguyên nhân | Phải giữ điều kiện chạy và nguyên nhân, không chỉ “retry thành công” |
-| **Thời gian phản hồi CI** | Developer nhận tín hiệu sau commit trong bao lâu? | Nhanh nhưng thiếu rủi ro hoặc chậm nhưng trùng lặp đều cần cải tiến |
-| **Tỷ lệ run không đạt vì môi trường** | Tính đáng tin của hạ tầng test | Phân biệt lỗi môi trường với lỗi sản phẩm dựa trên bằng chứng |
-| **Thời gian sửa test hỏng** | Suite có được duy trì như tài sản kỹ thuật không? | Không tối ưu bằng cách xóa test quan trọng |
-| **Tình trạng dữ liệu test** | Có đủ tình huống, tách tài khoản, migration và concurrency không? | Nhiều dữ liệu giả lý tưởng có thể bỏ sót production reality |
+| **Skipped / quarantined test count** | Verification temporarily removed from active gates | Critical if guarding high-risk behavior |
+| **Flakiness frequency** | Tests flipping pass/fail without code edits | Track conditions and causes, not just "retry passed" |
+| **CI feedback time** | Wait from commit to developer signal | Fast yet blind or slow yet duplicated both need work |
+| **Infra/environment failure rate** | Trustworthiness of test infrastructure | Separate infra failures from product bugs via evidence |
+| **Broken-test fix time** | Is the suite maintained as an engineering asset? | Never "fix" by deleting important checks |
+| **Test data health** | Covers multi-account, migrations, concurrency, edge cases? | Clean toy fixtures miss production messiness |
 
-### 7.3. Chính sách khi test quan trọng fail
+### 7.3. Policy When Key Tests Fail
 
-Một quy trình minh họa:
+An illustrative flow:
 
-1. Lưu **build, run, test, môi trường, dữ liệu và log cần thiết** (không để lộ bí mật).
-2. Kiểm tra fail có tái hiện được không và có thay đổi liên quan.
-3. Phân loại sơ bộ **lỗi sản phẩm, test, môi trường hay chưa rõ**; đừng vội mặc định flaky.
-4. Nếu test là **quality gate** liên quan rủi ro quan trọng, không bypass chỉ để ra release.
-5. Nếu phải quarantine, ghi rủi ro, người phụ trách, phương án kiểm chứng thay thế, mốc sửa và phạm vi release bị ảnh hưởng.
-6. Sửa nguyên nhân, thêm bảo vệ thích hợp và xem lại tính đáng tin của suite.
+1. Save **build, run, test, environment, data, and safe logs**.
+2. Check reproducibility and recent related changes.
+3. Triage preliminarily as **product bug, test bug, environment fault, or unknown**—never default to flaky.
+4. If the test is a **mandatory quality gate**, never bypass it just to ship.
+5. If quarantine is unavoidable, log risk, owner, alternate check, fix deadline, and impacted release scope.
+6. Fix root cause, harden protection, and audit suite reliability.
 
-Đây là chính sách ví dụ, không phải tiêu chuẩn bắt buộc cho mọi đội. Nếu có sự cố nghiêm trọng và cần hotfix, cần xử lý theo cơ chế có thẩm quyền, giữ các điều kiện an toàn cần thiết và công bố giới hạn chứng cứ.
+This is an example policy, not a universal mandate. True emergencies follow authorized hotfix governance keeping essential safeguards and disclosing evidence limits.
 
-## 8. Đo chất lượng sản phẩm từ kết quả, sự cố và trải nghiệm thực
+## 8. Measuring Product Quality From Outcomes, Incidents, and Real Experience
 
-Để không lẫn giữa **“đã kiểm tra nhiều”** và **“sản phẩm đủ tốt”**, đội cần nhìn những tín hiệu ngoài test suite. Một chỉ số tốt phải có **định nghĩa, ranh giới, nguồn dữ liệu, cách phân tích và hành động tiếp theo**.
+To avoid confusing **"tested a lot"** with **"product works well"**, watch signals beyond the test suite. Good metrics specify **definition, boundaries, data source, interpretation, and next action**.
 
-### 8.1. Chọn chỉ số gắn với hành trình người dùng
+### 8.1. Selecting Metrics Anchored to the User Journey
 
-Đối với luồng ghi danh khóa học, các tín hiệu có thể gồm:
+For enrollment, useful signals include:
 
-| Chỉ số | Cách hiểu minh họa | Điều kiện cần nói rõ |
+| Metric | Illustrative Meaning | Conditions to Specify |
 |---|---|---|
-| **Tỷ lệ hoàn tất đăng ký hợp lệ** | Số phiên/học viên hợp lệ hoàn tất đăng ký chia cho tổng số bắt đầu đủ điều kiện | Định nghĩa bắt đầu/hoàn tất; loại giao dịch không đủ điều kiện; thiết bị/kênh |
-| **Tỷ lệ truy cập bài đầu thành công** | Người học đủ điều kiện vào được bài đầu theo trạng thái quyền thực | Cửa sổ thời gian tính sau ghi danh, nguồn kiểm chứng quyền |
-| **Tỷ lệ lỗi API quan trọng** | Tỷ lệ request thất bại theo quy tắc kỹ thuật/dịch vụ | Không gộp 4xx hợp lệ với lỗi server/logic; xét endpoint và tải |
-| **Độ trễ tác vụ quan trọng** | Thời gian để nhận phản hồi phù hợp khi đăng ký/vào bài | Xem phân phối (ví dụ p95), không chỉ trung bình |
-| **Sự cố người dùng chịu ảnh hưởng** | Số hoặc tỷ lệ người dùng gặp gián đoạn đã xác nhận | Mức độ nghiêm trọng, thời gian, số người bị ảnh hưởng |
-| **Lỗi thoát ra production** | Defects được xác nhận sau phát hành | Chất lượng phát hiện, mức độ sử dụng, thời gian quan sát |
-| **Khả năng phục hồi** | Mất bao lâu để khôi phục sau sự cố | Điểm bắt đầu/kết thúc sự cố; mức độ và trách nhiệm |
-| **Yêu cầu hỗ trợ theo chủ đề** | Người dùng vẫn gặp trở ngại gì sau khi phát hành? | Số người dùng, cách phân loại và kênh hỗ trợ |
-| **Khả năng truy cập/khả năng dùng được** | Người dùng mục tiêu có hoàn tất tác vụ với nhu cầu hỗ trợ phù hợp không? | Cách thử, đối tượng thử, hạn chế của kiểm tra tự động |
+| **Valid enrollment completion rate** | Eligible sessions/learners finishing enrollment divided by eligible starts | Start/end events; ineligible exclusions; device/channel |
+| **First-lesson access success rate** | Eligible learners entering lesson 1 per real permission state | Post-enrollment time window; authoritative permission source |
+| **Critical API error rate** | Failed requests per technical/service rules | Exclude valid 4xx rejections; slice by endpoint and load |
+| **Key task latency** | Time to receive usable response on enroll/open lesson | Inspect distribution (e.g., p95), not average alone |
+| **User-impacting incidents** | Count or share of users hit by confirmed disruptions | Severity, duration, impacted user count |
+| **Escaped production defects** | Confirmed defects post-release | Detection quality, usage volume, observation window |
+| **Recoverability** | Elapsed time to restore service post-incident | Clear start/end clocks; severity and ownership |
+| **Support tickets by topic** | Friction users hit post-release | User base scale, categorization, support channels |
+| **Accessibility / usability** | Target users completing tasks with needed aids | Test method, participant profile, limits of scans |
 
-Không phải mọi đội cần theo dõi tất cả các số liệu mỗi ngày. Hãy chọn **điều có thể giúp ra quyết định** tương ứng với rủi ro và mục tiêu sản phẩm.
+Teams need not check every number daily. Pick **metrics driving real decisions** tied to product goals and risks.
 
-### 8.2. Định nghĩa mẫu số để không hiểu sai tỷ lệ
+### 8.2. Lock Down Denominators to Avoid Misreading Ratios
 
-Giả sử hệ thống ghi nhận:
+Suppose telemetry records:
 
-- 1.000 phiên bắt đầu quy trình thanh toán.
-- 100 phiên của người dùng không đủ điều kiện hoặc dữ liệu thử nội bộ.
-- 810 phiên đủ điều kiện hoàn tất tới bước quyền học được cấp đúng.
+- 1,000 sessions starting checkout.
+- 100 sessions from ineligible accounts or internal test traffic.
+- 810 eligible sessions completing through valid access grant.
 
-Nếu mục tiêu là **tỷ lệ hoàn tất trong các phiên đủ điều kiện**, phép tính minh họa là:
+If targeting **completion rate among eligible sessions**, illustrative calculation:
 
 \[
 \text{Completion rate}
 = \frac{810}{1000-100}\times100\% = 90\%
 \]
 
-Nhưng cần làm rõ:
+Still clarify:
 
-- Một người thử ba lần có được tính ba phiên không?
-- Trạng thái “đã thanh toán” có đồng nghĩa “đã được cấp quyền đúng” không?
-- Có loại các lần mất kết nối khỏi mẫu số một cách có lý do không?
-- Người dùng di chuyển qua web/mobile có làm sự kiện bị đếm hai lần không?
-- Dữ liệu có đủ quyền sử dụng và bảo vệ riêng tư không?
+- Does one person retrying three times count as three sessions?
+- Does "paid" automatically equal "access granted properly"?
+- Were network-dropped sessions validly excluded or silently swept away?
+- Does switching web/mobile double-count users?
+- Do data collection and retention honor privacy policies?
 
-**Thay cách xác định mẫu số giữa hai Sprint có thể làm tỷ lệ tăng mà không có cải thiện nào trong sản phẩm.** Vì vậy cần công bố metric contract trước khi so sánh.
+**Changing denominators across Sprints inflates rates with zero product improvement.** Publish a metric contract before comparing periods.
 
-### 8.3. Đo lỗi production với mức độ ảnh hưởng
+### 8.3. Measure Production Bugs by Impact Severity
 
-“Có 12 bug sau release” không đủ cho quyết định. Có thể gồm mười lỗi hiển thị ít ảnh hưởng, một lỗi đăng nhập khiến mọi học viên ngừng học và một lỗi phân quyền làm lộ dữ liệu. Gộp tất cả thành một số dễ che rủi ro.
+"12 bugs post-release" tells decision-makers too little. That could mean ten minor visual glitches, one login outage blocking every learner, and one authorization leak exposing personal data. Lumping them into one count masks danger.
 
-Một bản ghi sự cố chất lượng nên gồm:
+A high-quality incident record captures:
 
-1. **Hành vi sai thực tế** và điều kiện xảy ra.
-2. **Nhóm người dùng/dữ liệu chịu ảnh hưởng**.
-3. **Mức nghiêm trọng theo chính sách tổ chức**.
-4. **Thời điểm bắt đầu, phát hiện, giảm ảnh hưởng, khôi phục**.
-5. **Bằng chứng và giới hạn điều tra**.
-6. **Nguyên nhân hệ thống có thể cải tiến**: thiếu AC, thiếu test, môi trường khác, thiết kế dữ liệu, monitoring hoặc phối hợp.
-7. **Hành động phòng ngừa có thể kiểm chứng**, không chỉ “nhắc Developers cẩn thận”.
+1. **Actual wrong behavior** and trigger conditions.
+2. **Impacted users/data scope**.
+3. **Severity per organizational policy**.
+4. **Start, detection, containment, and recovery timestamps**.
+5. **Evidence and investigation limits**.
+6. **Improvable systemic causes**: missing AC, missing tests, environment drift, data design, monitoring, or coordination.
+7. **Verifiable preventive actions**, not "remind Developers to be careful."
 
-Không có hệ thống phân loại Severity P0–P3 chung bắt buộc cho mọi đội. Nếu dùng các nhãn ấy, cần định nghĩa nội bộ, không tự suy luận mức độ chỉ từ số ký tự trong bug title.
+No single P0–P3 severity taxonomy binds every team. If using those labels, define them explicitly internally rather than guessing severity from ticket title length.
 
-### 8.4. Escaped defects và giới hạn của “defect escape rate”
+### 8.4. Escaped Defects and Limits of "Defect Escape Rate"
 
-**Escaped defect** là lỗi lọt qua những hoạt động phát hiện/kiểm chứng trước đó và được xác nhận sau khi sản phẩm được cung cấp tới phạm vi sử dụng tương ứng. Có thể theo dõi số lỗi theo mức độ nghiêm trọng hoặc một tỷ lệ như:
+An **escaped defect** bypassed earlier checks and was confirmed after delivery to target usage. Track counts by severity or ratios such as:
 
 \[
 \text{Defect escape ratio}
-= \frac{\text{Lỗi được phát hiện sau release}}
-{\text{Lỗi phát hiện trước release + lỗi sau release}}
+= \frac{\text{Defects found post-release}}
+{\text{Defects found pre-release + defects post-release}}
 \times100\%
 \]
 
-Ví dụ giả định: 24 lỗi được xác nhận trước release và 6 lỗi được xác nhận trong cửa sổ theo dõi sau release:
+Hypothetical example: 24 confirmed pre-release and 6 confirmed within the post-release window:
 
 \[
 \frac{6}{24+6}\times100\%=20\%
 \]
 
-**20% không phải “sản phẩm sai 20%”.** Chỉ số phụ thuộc cường độ kiểm thử, cách định nghĩa bug, cửa sổ thời gian, mức sử dụng thật, độ nghiêm trọng, bản phát hành được theo dõi và khả năng phát hiện. Một đội có nhiều người dùng hơn có thể phát hiện nhiều lỗi hơn dù chất lượng không nhất thiết thấp hơn.
+**20% does not mean "product is 20% buggy."** Ratios hinge on test intensity, bug definitions, window length, real traffic, severity, tracked releases, and detection power. More active users often uncover more bugs without product quality necessarily being worse.
 
-Đặc biệt, **không nên giảm escaped defects bằng cách gây khó cho việc báo lỗi**. Hãy khuyến khích ghi nhận trung thực, sửa nguyên nhân và đánh giá tỷ lệ cùng mức nghiêm trọng/tác động.
+Crucially, **never shrink escaped defects by making bug reporting harder**. Reward honest logging, fix root causes, and weigh ratios alongside severity and impact.
 
-### 8.5. SLI, SLO và error budget
+### 8.5. SLIs, SLOs, and Error Budgets
 
-Trong vận hành dịch vụ, có thể định nghĩa:
+In service operations, teams may define:
 
-- **SLI (Service Level Indicator):** phép đo mức dịch vụ thật, ví dụ tỷ lệ request xem bài được xử lý thành công theo định nghĩa rõ.
-- **SLO (Service Level Objective):** mức mục tiêu của SLI trong một cửa sổ thời gian.
-- **Error budget:** phần không đạt được phép trong mục tiêu SLO, dùng để cân bằng thay đổi và độ tin cậy theo chính sách.
+- **SLI (Service Level Indicator):** live measurement of service quality, e.g., ratio of valid lesson-view requests succeeding per clear definition.
+- **SLO (Service Level Objective):** target threshold for that SLI over a time window.
+- **Error budget:** permissible failure margin within the SLO, balancing velocity and reliability per policy.
 
-**Ví dụ minh họa, không phải chuẩn phổ quát:** mục tiêu có ít nhất **99,9% request xem bài hợp lệ được phục vụ thành công trong 30 ngày**, theo một phép đo xác định. Nếu có 100.000 request hợp lệ trong cửa sổ đó, ngân sách tương ứng là tối đa **100 request không đạt**, theo định nghĩa phép đo và không xét những phức tạp khác.
+**Illustrative example, not a universal rule:** target at least **99.9% of valid lesson-view requests served cleanly over 30 days** under defined measurement. Across 100,000 valid requests in that window, the budget permits at most **100 failing requests**, under stated measurement rules ignoring extra complexities:
 
 \[
 100\,000\times(1-0{,}999)=100
 \]
 
-Đây chỉ là cách tính một tỷ lệ minh họa. Một request có thể ảnh hưởng nhiều người hoặc một sự cố bảo mật có thể không được giải thích thỏa đáng bằng error budget. **Không lấy error budget để cho phép vi phạm pháp lý hoặc rủi ro an toàn không chấp nhận được.**
+This merely shows the ratio math. One failed request can harm multiple users, and security breaches are never excused by leftover error budget. **Never invoke error budgets to permit legal violations or unacceptable safety risks.**
 
-### 8.6. Độ trễ: đừng chỉ nhìn trung bình
+### 8.6. Latency: Look Beyond Averages
 
-Giả sử thời gian phản hồi API ghi danh (mili giây) trong một nhóm nhỏ là:
+Suppose enrollment API response times (milliseconds) across a tiny sample are:
 
 ~~~text
 180, 210, 190, 220, 195, 205, 200, 230, 240, 2100
 ~~~
 
-Chín request đầu khá nhanh, nhưng request cuối mất hơn hai giây. Trung bình:
+Nine calls are fast while the tenth takes over two seconds. Mean:
 
 \[
 \overline{T}=\frac{180+210+190+220+195+205+200+230+240+2100}{10}
 =397\text{ ms}
 \]
 
-**397 ms không diễn tả tốt trải nghiệm của nhóm request chậm**. Với dữ liệu đủ đại diện, đội có thể xem p95/p99 và phân tích điều kiện tải, endpoint, môi trường và người dùng bị ảnh hưởng. Với mẫu chỉ 10 giá trị, suy luận percentile dài hạn chưa đáng tin; mục đích ví dụ là nhắc rằng **phân phối quan trọng hơn một số trung bình**.
+**397 ms hides the slow user's pain.** On sufficiently large datasets, inspect p95/p99 alongside load, endpoint, environment, and affected users. Ten samples cannot reliably estimate long-term percentiles; this example simply underscores that **distributions matter far more than averages**.
 
-### 8.7. Outcome không được thay bằng output
+### 8.7. Never Substitute Output for Outcome
 
-Tạo được một màn hình thông báo lỗi là **output**. Người học hiểu nguyên nhân, không nhập lại thông tin sai nhiều lần và có thể hoàn tất ghi danh là **outcome**.
+Building an error screen is **output**. Learners grasping what went wrong, avoiding repeated failed inputs, and completing enrollment is **outcome**.
 
-Những chỉ số outcome có thể gồm:
+Outcome signals may include:
 
-- Tỷ lệ người học tự hoàn tất một hành trình hợp lệ.
-- Tỷ lệ học viên vào bài đầu trong một khoảng thời gian phù hợp sau khi được cấp quyền.
-- Số người cần hỗ trợ vì trạng thái mơ hồ, xét cùng lượng người dùng và cách phân loại.
-- Thời gian người học mất để thực hiện tác vụ trong nghiên cứu usability.
-- Tỷ lệ người dùng gặp lỗi ảnh hưởng tới khả năng tiếp tục học.
+- Share of eligible learners finishing valid journeys independently.
+- Share entering lesson 1 within a fitting window post-access grant.
+- Support volume from confusing states, normalized by user base and taxonomy.
+- Task completion duration during usability studies.
+- Share of users encountering study-blocking errors.
 
-Các chỉ số này có yếu tố sản phẩm, nghiệp vụ, thiết kế và bối cảnh; **không phải tất cả cải thiện đều do kiểm thử**. Kiểm thử là một phần của hệ thống bảo đảm chất lượng.
+These reflect product, business, UX, and context; **testing alone drives only part of improvement**, forming one pillar of quality assurance.
 
-## 9. Bộ chỉ số chất lượng cân bằng: không biến thành một “điểm số tổng”
+## 9. Balanced Quality Scorecards: Never Collapse Into One "Total Score"
 
-Một cách dễ áp dụng là duy trì **quality scorecard** với ít chỉ số theo các nhóm:
+A practical **quality scorecard** tracks a handful of signals across groups:
 
-| Nhóm | Tín hiệu ví dụ | Mục đích quyết định |
+| Group | Example Signals | Decision Purpose |
 |---|---|---|
-| **Outcome** | Tỷ lệ ghi danh và vào bài đầu đúng quyền | Người dùng có đạt mục tiêu sản phẩm không? |
-| **Correctness và risk coverage** | Những AC/luồng rủi ro cao có test và bằng chứng trên build hiện tại | Điều kiện quan trọng nào chưa được kiểm chứng? |
-| **Reliability/operations** | SLI/SLO, sự cố theo severity, thời gian khôi phục | Có cần dừng mở rộng hoặc cải thiện khả năng vận hành không? |
-| **Suite health** | Test bị skip/quarantine, flaky, thời gian CI | Bằng chứng từ test có đáng tin và đủ nhanh không? |
-| **Flow và khả năng sửa** | WIP, work item age, cycle time, lỗi hồi quy | Đội có hoàn tất thay đổi an toàn và đều không? |
-| **Uncertainty/decision** | Các rủi ro chưa xác minh, phụ thuộc và người có quyền quyết định | Việc gì phải kiểm tra hoặc xử lý trước release? |
+| **Outcome** | Enrollment and authorized lesson-1 entry rate | Are users achieving the product goal? |
+| **Correctness & risk coverage** | High-risk ACs/flows backed by current-build evidence | Which critical conditions lack verification? |
+| **Reliability / operations** | SLIs/SLOs, incidents by severity, recovery time | Halt expansion or harden operations? |
+| **Suite health** | Skipped/quarantined tests, flakiness, CI duration | Are test signals reliable and fast enough? |
+| **Flow & fixability** | WIP, work item age, cycle time, regressions | Is the team finishing safe changes steadily? |
+| **Uncertainty / decisions** | Unverified risks, dependencies, authorized owners | What must be verified or mitigated pre-release? |
 
-### 9.1. Vì sao không chỉ cộng điểm?
+### 9.1. Why Summing Scores Fails
 
-Giả sử tạo thang điểm:
+Suppose someone builds a weighted score:
 
 ~~~text
 Coverage 90/100
 Test pass 99/100
 Velocity 85/100
-Bao mat 20/100
-Trung binh: 73,5/100
+Security 20/100
+Average: 73.5/100
 ~~~
 
-Kết luận “chất lượng 73,5% nên phát hành được” là **không có cơ sở**. Bảo mật nghiêm trọng không thể bù bằng nhiều test pass, và velocity cũng không đo chất lượng trực tiếp.
+Concluding "73.5% quality, good to ship" is **baseless**. Critical security failures cannot be offset by passing unit tests, and velocity never directly measures quality.
 
-Thay vì một tổng điểm:
+Instead of one composite score:
 
-1. **Guardrails:** điều nào không được vi phạm, ví dụ lỗi phân quyền đã xác nhận phải được xử lý trước phạm vi phát hành tương ứng.
-2. **Readiness evidence:** những vùng rủi ro quan trọng đã được kiểm chứng ở mức nào?
-3. **Trend:** độ tin cậy, thời gian phản hồi, lỗi và outcome thay đổi ra sao qua các giai đoạn so sánh được?
-4. **Trade-off có thẩm quyền:** còn bất định nào có thể chấp nhận, cần giảm phạm vi hay dời mốc?
+1. **Guardrails:** non-negotiables that cannot break, e.g., confirmed authz bugs block matching release scope.
+2. **Readiness evidence:** how thoroughly top risk areas stand verified.
+3. **Trends:** how reliability, feedback time, bugs, and outcomes shift across comparable windows.
+4. **Authorized trade-offs:** which uncertainties stay acceptable versus requiring scope trims or delays?
 
-Một scorecard nên làm **lộ rủi ro**, không trộn rủi ro lớn với hoạt động ít quan trọng thành một con số đẹp.
+A scorecard must **expose risk**, never blend huge hazards with minor activities into a comforting number.
 
-### 9.2. Guardrail khác mục tiêu cải tiến
+### 9.2. Guardrails Differ From Improvement Goals
 
-**Guardrail:** “Không phát hành một luồng thanh toán có lỗi cấp quyền trái phép đã được xác nhận.” Đây không phải mục tiêu tối ưu từng Sprint.
+**Guardrail:** "Never release payment flows with confirmed unmitigated unauthorized access-grant bugs." Not something to optimize up/down each Sprint.
 
-**Mục tiêu cải tiến:** “Giảm thời gian đến khi biết một thay đổi tích hợp gây hồi quy.” Có thể thử CI, test data và phối hợp sớm, rồi đo.
+**Improvement goal:** "Cut time to detect integration regressions." Test CI, data, and early pairing, then measure.
 
-**Kỳ vọng dịch vụ:** “Phần lớn request hợp lệ phục vụ trong ngưỡng chất lượng đã công bố.” Cần dữ liệu tải và mức ưu tiên.
+**Service expectation:** "Serve most valid requests within published quality bounds." Requires load data and prioritization.
 
-Sự phân biệt này ngăn việc giảm chất lượng bắt buộc để tối ưu chỉ số khác.
+Separating these prevents trading mandatory safety to game optimization targets.
 
-### 9.3. Một scorecard minh họa
+### 9.3. Illustrative Scorecard
 
-| Tín hiệu | Trạng thái giả định | Điều cần làm |
+| Signal | Hypothetical Status | Action Needed |
 |---|---|---|
-| Unit/API checks | Hầu hết đạt, hai integration tests đang bị quarantine | Điều tra nguyên nhân; công bố rủi ro bao phủ bị mất |
-| Phân quyền đơn hàng | Chưa có evidence trên build mới nhất | Chặn/giới hạn phạm vi liên quan theo chính sách; chạy kiểm tra phù hợp |
-| Giao dịch lặp | Test API pass, concurrency chưa kiểm tra | Bổ sung kịch bản và kiểm tra ràng buộc dữ liệu |
-| Luồng ghi danh | Có test end-to-end trên staging | Kiểm tra chênh lệch staging–production và trường hợp tải |
-| Reliability | Tỷ lệ lỗi tăng ở thời điểm cao điểm | Phân tích nguyên nhân và khả năng phục hồi |
-| Outcome | Người học còn cần hỗ trợ vì trạng thái không rõ | Khảo sát/quan sát, làm rõ thông điệp |
+| Unit/API checks | Most pass; two integration tests quarantined | Investigate root causes; disclose coverage gap |
+| Order authorization | Missing evidence on newest build | Hold/restrict affected scope per policy; run fitting checks |
+| Duplicate transactions | API test passes; concurrency unchecked | Add scenario and verify DB constraints |
+| Enrollment flow | E2E passes on staging | Inspect staging–production gaps and load edge cases |
+| Reliability | Error rates climb at peak hours | Diagnose root causes and recovery paths |
+| Outcome | Learners ping support due to unclear status | Observe/survey users, sharpen copy |
 
-**Đọc bảng từ hàng rủi ro nghiêm trọng**, không từ số test nhiều nhất.
+**Read scorecards from the highest-risk row**, never from whichever row boasts the largest test count.
 
-## 10. Ví dụ hành vi thanh toán: ít kịch bản có ý nghĩa hơn hàng trăm test giống nhau
+## 10. Payment Behavior Example: Few Meaningful Scenarios Beat Hundreds of Redundant Tests
 
-Một user story:
+User story:
 
-> **Là học viên thanh toán khóa học, tôi muốn hệ thống xác nhận đúng trạng thái và chỉ cấp quyền khi giao dịch hợp lệ, để không mất tiền hoặc bị chặn học sai.**
+> **As a learner paying for a course, I want accurate status confirmation and access granted only upon valid transaction, so I neither lose money nor get wrongly locked out.**
 
-Product Owner, Developers và người có chuyên môn kiểm thử thảo luận những điều kiện cần đúng trước khi code.
+Product Owner, Developers, and test specialists align on invariants before coding.
 
-### 10.1. Acceptance criteria minh họa
+### 10.1. Illustrative Acceptance Criteria
 
-| Mã | Điều kiện chấp nhận |
+| ID | Acceptance Criterion |
 |---|---|
-| AC-01 | Giao dịch chưa được xác nhận thành công từ nguồn tin cậy không được xem là hoàn tất và không cấp quyền sai. |
-| AC-02 | Giao dịch hợp lệ được gắn đúng đơn/người dùng/khóa và cấp quyền theo quy tắc đã thống nhất. |
-| AC-03 | Callback lặp không tạo giao dịch, quyền học hoặc tác dụng phụ trùng sai. |
-| AC-04 | Giao dịch thất bại/hết hạn có trạng thái rõ, không báo thành công giả. |
-| AC-05 | Người dùng khác không thể truy cập hoặc sửa đơn của học viên. |
-| AC-06 | Khi đối tác timeout hoặc sự kiện đến muộn, trạng thái được xử lý an toàn theo chính sách. |
-| AC-07 | Bằng chứng kiểm chứng gắn đúng build và điều kiện chạy. |
+| AC-01 | Transactions lacking trusted success confirmation never count as completed and never grant false access. |
+| AC-02 | Valid transactions bind to exact order/user/course and grant access per agreed rules. |
+| AC-03 | Duplicate callbacks never create duplicate transactions, access grants, or wrongful side effects. |
+| AC-04 | Failed/expired transactions show clear status without false success messages. |
+| AC-05 | Other users cannot view or modify a learner's order. |
+| AC-06 | Partner timeouts or late events resolve safely per policy. |
+| AC-07 | Verification evidence binds to exact build and execution conditions. |
 
-Lưu ý AC-07 gần với **chính sách bằng chứng/DoD** hơn là hành vi người dùng; trong một Product Backlog thật có thể để nó trong điều kiện kiểm tra chung thay vì viết như AC của từng story. Việc đặt nó ở bảng giúp nhấn mạnh **không được nhầm kịch bản viết ra với test đã chạy**.
+Note AC-07 leans closer to **evidence policy / DoD** than user behavior; real backlogs typically place it in shared completion rules rather than per-story ACs. Including it here highlights **never mistaking written scenarios for executed tests**.
 
-### 10.2. Gherkin giúp làm rõ trường hợp quan trọng
+### 10.2. Gherkin Clarifies Critical Edge Cases
 
 ~~~gherkin
-Feature: Xac nhan giao dich va cap quyen hoc
+Feature: Confirm transaction and grant learning access
 
-  Scenario: Giao dich dang cho khong cap quyen som
-    Given don D cua hoc vien A dang cho thanh toan
-    And nguon trang thai dang tin chua xac nhan thanh cong
-    When A xem trang thai don D
-    Then he thong hien thi trang thai dang xu ly
-    And A chua duoc cap quyen hoc theo don D
+  Scenario: Pending transaction grants no premature access
+    Given order D of learner A is pending payment
+    And trusted status source has not confirmed success
+    When A views status of order D
+    Then the system displays processing status
+    And A has not yet received learning access for order D
 
-  Scenario: Callback hop le duoc gui lai
-    Given don D da duoc xac nhan thanh cong
-    And quyen hoc da duoc cap dung mot lan
-    When doi tac gui lai su kien thanh cong cho cung giao dich
-    Then he thong khong tao quyen hoc trung sai
-    And khong tao giao dich trung sai
+  Scenario: Valid callback resent
+    Given order D is already confirmed successful
+    And learning access was granted exactly once
+    When partner resends success event for the same transaction
+    Then the system creates no duplicate learning access
+    And creates no duplicate transaction
 
-  Scenario: Tai khoan khac khong doc duoc don
-    Given don D thuoc tai khoan A
-    And hoc vien B da dang nhap
-    When B yeu cau xem chi tiet don D
-    Then he thong tu choi theo chinh sach phan quyen
-    And khong tiet lo du lieu rieng cua A
+  Scenario: Another account cannot read order
+    Given order D belongs to account A
+    And learner B is logged in
+    When B requests order D details
+    Then the system denies per authorization policy
+    And leaks no private data of A
 
-  Scenario: Timeout khong duoc thong bao thanh cong gia
-    Given yeu cau xac nhan giao dich dang cho ket qua
-    When dich vu doi tac het thoi gian phan hoi
-    Then he thong khong bao da thanh toan neu chua co xac nhan hop le
-    And trang thai duoc xu ly theo quy tac da thong nhat
+  Scenario: Timeout never triggers false success notice
+    Given transaction confirmation request awaits outcome
+    When partner service times out
+    Then the system never reports paid without valid confirmation
+    And handles status per agreed policy
 ~~~
 
-Đây là **đặc tả bằng ví dụ**. Để trở thành evidence cần triển khai bước test, nguồn dữ liệu, xác thực sự kiện và assertion trên thành phần thật phù hợp. Gherkin không tự kiểm chứng transaction, race condition, security hoặc khả năng phục hồi.
+These are **specifications by example**. Turning them into evidence requires implementing test steps, data sources, event verification, and assertions against real components. Gherkin alone never verifies transactions, race conditions, security, or resilience.
 
-### 10.3. Một unit test giúp bảo vệ một quy tắc, nhưng còn giới hạn
+### 10.3. One Unit Test Guards One Rule, With Limits
 
 ~~~java
 @Test
@@ -737,972 +737,972 @@ void pendingPaymentDoesNotGrantAccess() {
 }
 ~~~
 
-Test này có thể bảo vệ logic của \`policy\` nếu dữ liệu, setup và assertion hợp lệ. Nhưng cần kiểm tra thêm:
+This protects `policy` logic given valid data, setup, and assertions. Yet we still must verify:
 
-- Dữ liệu trạng thái đến từ nguồn đáng tin.
-- Event thuộc đúng đơn/người dùng.
-- Cập nhật trạng thái và quyền học có tính nguyên tử/nhất quán cần thiết.
-- Callback bị gửi lặp hoặc đồng thời không tạo dữ liệu sai.
-- Quyền đọc API được thực thi server-side.
-- Khi mạng/DB/đối tác lỗi, hệ thống không báo kết quả giả.
+- Status arrives from a trusted source.
+- Events match the exact order and user.
+- Status and access updates maintain required atomicity/consistency.
+- Repeated or concurrent callbacks corrupt nothing.
+- Read API permissions enforce server-side.
+- Network/DB/partner faults emit zero false confirmations.
 
-Tăng số unit test quanh \`policy\` từ 40 lên 100 **không tự thay thế** kiểm tra những rủi ro tích hợp đó.
+Expanding unit tests around `policy` from 40 to 100 **never substitutes** for testing those integration risks.
 
-### 10.4. Test concurrency cần xác minh trạng thái bền vững
+### 10.4. Concurrency Tests Must Verify Durable State
 
-Ví dụ hành vi giả định:
+Hypothetical behavior:
 
 ~~~text
-GIVEN don D chua cap quyen
-WHEN hai callback thanh cong hop le cua cung mot giao dich
-     duoc xu ly gan nhu dong thoi
-THEN du lieu don va quyen hoc chi chuyen mot lan theo quy tac
-AND khong tao ban ghi trung sai
-AND cac tac dung phu quan trong phu hop chinh sach
+GIVEN order D has not granted access
+WHEN two valid success callbacks for the same transaction
+     execute near-simultaneously
+THEN order and access transition once per rules
+AND no duplicate erroneous records are written
+AND key side effects comply with policy
 ~~~
 
-Đây là kịch bản khó được bảo vệ chỉ bằng mock trả SUCCESS. Đội có thể cần test với database, unique constraints, transaction và cơ chế xử lý idempotency thực. Nếu có hệ thống nhắn tin hoặc đối tác, cần xem retry, sự kiện lặp và mất kết nối.
+Mocks returning SUCCESS struggle to guard this. Teams need real databases, unique constraints, transactions, and idempotency mechanics. With message brokers or partners, test retries, duplicates, and dropped links.
 
-**Đừng chuyển mọi trường hợp vào E2E UI test**: xác minh dữ liệu và cạnh tranh đồng thời ở lớp API/integration phù hợp thường đáng tin hơn; giữ một số E2E quan trọng để kiểm tra hành trình.
+**Never push every case into browser E2E tests**: verifying data and concurrency at API/integration layers stays far more reliable, keeping selective E2E for the core user journey.
 
-### 10.5. Kiểm chứng trải nghiệm không thay bằng integration test
+### 10.5. Integration Tests Never Replace Experience Validation
 
-Học viên có thể thấy nhãn **“Đang xử lý”** chính xác về kỹ thuật nhưng vẫn không biết:
+A learner might see **"Processing"** accurately per spec yet still wonder:
 
-- Có cần thanh toán lại không?
-- Bao lâu nên kiểm tra lại?
-- Làm sao nhận trợ giúp?
-- Nếu giao dịch đã trừ tiền nhưng chưa hiện quyền thì làm gì?
+- Should I pay again?
+- How long until I check back?
+- How do I get help?
+- What if my card was charged yet access isn't visible?
 
-Những câu hỏi cần **trao đổi nghiệp vụ, thử nội dung thông báo và quan sát người dùng**, ngoài logic trạng thái. Đây là nơi validation bổ sung cho verification.
+These questions demand **business alignment, copy trials, and user observation** beyond state-machine logic. Here validation supplements verification.
 
-### 10.6. Đo chất lượng của bản giao
+### 10.6. Measuring Delivery Quality
 
-Sau khi xây lát cắt:
+After building the slice:
 
-| Câu hỏi | Bằng chứng muốn có |
+| Question | Desired Evidence |
 |---|---|
-| AC quan trọng có đúng không? | Test run và review kết quả trên build cụ thể |
-| Phân quyền có an toàn trong phạm vi kiểm tra không? | Security/API tests nhiều tài khoản, kết quả rà soát phù hợp |
-| Callback lặp có gây dữ liệu sai không? | Integration/concurrency tests và ràng buộc database |
-| Cần kiểm tra hiệu năng mức nào? | Ngưỡng và tải đại diện theo mục tiêu đã thống nhất |
-| Test suite có đáng tin không? | Không bỏ ngầm các gate quan trọng, xử lý flaky có chứng cứ |
-| Increment đã Done theo Scrum chưa? | Đủ toàn bộ DoD áp dụng |
-| Người dùng đã nhận được kết quả chưa? | Phản hồi thử nghiệm/production phù hợp; outcome và sự cố |
+| Do core ACs work? | Test runs and result reviews on exact build |
+| Is authz safe in tested scope? | Multi-account security/API tests and fitting reviews |
+| Do duplicate callbacks corrupt data? | Integration/concurrency tests and DB constraints |
+| What performance level is verified? | Agreed thresholds under representative workload |
+| Is the suite trustworthy? | No silently skipped critical gates; flakiness tracked |
+| Is the Increment Done per Scrum? | All applicable DoD criteria met |
+| Did users receive value? | Pilot/production feedback; outcomes and incidents |
 
-Một bộ evidence tốt nói **đã xác minh điều gì và còn điều gì chưa biết**. Nó không cần tuyên bố rằng “mọi trường hợp đều hoàn hảo”.
+Strong evidence states **what was verified and what stays unknown**. It never claims "every single scenario is perfect."
 
-## 11. Tình huống xuyên suốt: nhóm có 1.250 test nhưng học viên vẫn không vào được bài
+## 11. End-to-End Case: 1,250 Tests Yet Learners Still Blocked From Lessons
 
-> **Toàn bộ số liệu dưới đây là giả định để học cách phân tích**, không phải dữ liệu của một đội thực tế hay ngưỡng đánh giá chuẩn.
+> **All numbers below are hypothetical for analytical learning**, not real team data or universal benchmarks.
 
-Một nhóm gồm Product Owner, năm Developers, một chuyên gia QA và người phụ trách vận hành phát triển luồng **thanh toán → ghi danh → cấp quyền → xem bài đầu**. Nhóm dùng Sprint hai tuần và Scrum Guide 2020, có Product Goal về tỷ lệ học viên hoàn tất hành trình đăng ký.
+A team of Product Owner, five Developers, one QA specialist, and an operations partner builds **payment → enrollment → access grant → first lesson**. Running two-week Sprints under Scrum Guide 2020, their Product Goal tracks learner journey completion rates.
 
-Trước đây, nhóm bị đánh giá theo “test count tăng mỗi Sprint”. Nhiều test được tạo ở mức unit, kiểm tra mapping và trạng thái giả; rủi ro DB concurrency và xác thực callback chưa được kiểm tra. Một số integration tests thất bại ngẫu nhiên nên bị quarantine mà chưa có kế hoạch sửa.
+Previously, the team was judged on "growing test count every Sprint." Hundreds of unit tests checked mocked mappers; DB concurrency and callback verification went untested. Flaky integration tests sat quarantined with no fix plan.
 
-### 11.1. Bảng số liệu trước thay đổi
+### 11.1. Pre-Change Metrics Table
 
-| Chỉ số giả định | Giá trị báo cáo | Điều còn thiếu |
+| Hypothetical Metric | Reported Value | What Is Missing |
 |---|---:|---|
-| Test được lưu trong suite | 1.250 | Những test nào thực sự kiểm tra hành vi quan trọng? |
-| Test được chọn chạy trong CI chính | 1.150 | 100 test còn lại ở đâu, vì sao không chạy? |
-| Test pass trong lượt chạy cuối | 1.138 | 12 fail liên quan gì, có bị bỏ qua/quarantine không? |
-| Line coverage | 91% | Kiểm tra assertion, nhánh và rủi ro tích hợp thế nào? |
-| Lỗi nghiêm trọng sau release gần nhất | 2 | Ảnh hưởng người dùng, mức nghiêm trọng và cách xử lý? |
-| Tỷ lệ học viên đủ điều kiện vào bài đầu thành công | 88% | Định nghĩa, mẫu số, phân đoạn và điều kiện đo? |
-| Thời gian trả lời API ghi danh | Chỉ có trung bình | Độ trễ tail và giờ cao điểm thế nào? |
+| Tests stored in suite | 1,250 | Which tests genuinely guard key behavior? |
+| Tests run in main CI | 1,150 | Where are the remaining 100 and why skipped? |
+| Tests passing in latest run | 1,138 | What did the 12 failures hit; any ignored/quarantined? |
+| Line coverage | 91% | How strong are assertions, branches, integration? |
+| Severe post-release bugs | 2 | User blast radius, severity, resolution? |
+| Eligible learners entering lesson 1 | 88% | Exact definition, denominator, segments, window? |
+| Enrollment API latency | Average only | What about tail latency and peak load? |
 
-Tỷ lệ pass của những test **được chọn chạy** là:
+Pass rate of **executed** tests:
 
 \[
 \frac{1138}{1150}\times100\%\approx98{,}96\%
 \]
 
-Đây **không phải 98,96% của tất cả 1.250 test**, càng không phải 98,96% chất lượng phần mềm. Việc 100 test không tham gia lượt CI chính cần được làm rõ thay vì giấu trong mẫu số.
+This is **not 98.96% of all 1,250 tests**, let alone 98.96% software quality. Those 100 excluded tests must be surfaced rather than hidden from the denominator.
 
-### 11.2. Nhóm đi từ đếm test sang bản đồ rủi ro
+### 11.2. Moving From Test Counting to a Risk Map
 
-Trong phiên cùng Product Owner, Developers, QA và vận hành, nhóm liệt kê các rủi ro:
+Together, PO, Developers, QA, and operations map risks:
 
-| Hành vi/rủi ro | Test hiện có | Khoảng trống |
+| Behavior / Risk | Existing Tests | Gap |
 |---|---|---|
-| Giao dịch thành công | Nhiều unit tests với mock | Chưa kiểm tra đầy đủ nguồn xác thực/đối chiếu giao dịch thật |
-| Giao dịch đang chờ | Một số test mapping | Chưa kiểm tra cấp quyền end-to-end |
-| Callback lặp và đồng thời | Hầu như không có | Thiếu integration/concurrency tests và kiểm tra dữ liệu |
-| Tài khoản B xem đơn của A | Có test ẩn nút trên UI | Chưa có API authz tests server-side |
-| Giờ khai giảng tải cao | Chưa có kịch bản đại diện | Không biết p95/p99 và điểm nghẽn |
-| Người học hiểu trạng thái | Có test chuỗi thông báo | Chưa có quan sát người dùng và outcome |
-| Khi đối tác ngừng trả lời | Một test timeout giả lập | Chưa kiểm tra reconciliation/khôi phục theo chính sách |
+| Successful transaction | Many mocked unit tests | Lacks verification of trusted callback/reconciliation |
+| Pending transaction | Some mapping checks | Missing end-to-end access-blocking verification |
+| Duplicate & concurrent callbacks | Almost none | Lacks integration/concurrency tests and DB constraints |
+| Account B views A's order | UI button-hide tests | Lacks server-side API authz tests |
+| Launch-hour high traffic | No representative scenario | Blind to p95/p99 and bottlenecks |
+| Learner understands status | String-matching checks | Lacks user observation and outcomes |
+| Partner stops responding | One mocked timeout test | Lacks reconciliation/recovery per policy |
 
-Không cần đặt mục tiêu “thêm 500 test”. Nhóm chọn **kiểm tra rủi ro có ảnh hưởng lớn nhất** và xác định gate nào cần bảo vệ Increment.
+No goal to "write 500 more tests." They pick **highest-impact risks** and align Increment gates.
 
-### 11.3. Quyết định cải tiến theo từng lát cắt
+### 11.3. Slice-by-Slice Improvement Choices
 
-1. **Làm rõ quy tắc:** Product Owner xác nhận khi nào đơn được xem là thành công và học viên được cấp quyền.
-2. **Bảo vệ API:** Developers và QA tạo test nhiều identity, xác minh quyền truy cập ở server.
-3. **Sửa tính đúng đắn giao dịch:** kiểm tra idempotency, transaction và ràng buộc dữ liệu trên callback lặp.
-4. **Tăng tin cậy CI:** điều tra các test flaky; không tắt test quan trọng mà không ghi rủi ro và điều kiện thay thế.
-5. **Kiểm tra tải:** chọn ngưỡng phù hợp với kỳ khai giảng và chạy test representative workload.
-6. **Quan sát hành trình:** đo tỷ lệ người học đủ điều kiện vào bài, phân đoạn theo thiết bị/trạng thái và nhận phản hồi.
-7. **Bảo vệ DoD:** không gọi PBI Done khi thiếu kiểm chứng bắt buộc, kể cả khi test count đạt mục tiêu.
+1. **Clarify rules:** Product Owner confirms when an order counts paid and grants access.
+2. **Harden API:** Developers and QA add multi-identity tests verifying server-side authz.
+3. **Fix transaction integrity:** test idempotency, transactions, and DB constraints under duplicate callbacks.
+4. **Restore CI trust:** debug flaky suites; never mute critical checks without logging risk and alternate checks.
+5. **Load test:** set launch-appropriate targets and test representative workloads.
+6. **Watch the journey:** track eligible learner entry rates across devices/states and collect feedback.
+7. **Guard DoD:** never call PBIs Done when mandatory verification is absent, even if test counts hit targets.
 
-### 11.4. So sánh hai Sprint theo cách có bối cảnh
+### 11.4. Comparing Two Sprints With Context
 
-Giả sử sau một thời gian thử nghiệm, nhóm ghi nhận:
+After an experiment period, the team logs:
 
-| Chỉ số giả định | Giai đoạn trước | Giai đoạn sau |
+| Hypothetical Metric | Before | After |
 |---|---:|---:|
-| Test được lưu trong suite | 1.250 | 1.180 |
-| Test đang bị quarantine | 24 | 4 |
-| Luồng rủi ro cao có test và evidence phù hợp | 4/8 | 7/8 |
-| Lỗi nghiêm trọng sau release trong cửa sổ so sánh | 2 | 0 |
-| Tỷ lệ học viên đủ điều kiện vào bài đầu | 88% | 94% |
-| Cycle time trung vị của những item tương đồng | 8 ngày | 6 ngày |
-| Rủi ro chưa kiểm chứng | Phân quyền API, callback đồng thời, tải cao | Tải cao ở cấu hình triển khai mở rộng |
+| Tests stored in suite | 1,250 | 1,180 |
+| Quarantined tests | 24 | 4 |
+| High-risk flows with fitting tests & evidence | 4/8 | 7/8 |
+| Severe post-release bugs in comparison window | 2 | 0 |
+| Eligible learners entering lesson 1 | 88% | 94% |
+| Median cycle time of comparable items | 8 days | 6 days |
+| Unverified risks | API authz, concurrent callbacks, high load | High load under scaled deployment config |
 
-Không nên tuyên bố rằng **việc giảm 70 test đã gây ra cải thiện**. Nhóm đồng thời sửa logic, môi trường, cách đo và thông điệp; dữ liệu có thể chưa đủ để khẳng định quan hệ nhân quả. Kết luận đáng tin hơn là **nhóm có bằng chứng chất lượng hữu ích hơn**, một số tín hiệu sản phẩm tốt lên và vẫn còn rủi ro cần xử lý trước mở rộng.
+Never claim **dropping 70 tests caused the improvement**. The team fixed logic, environments, instrumentation, and UI copy simultaneously; observational data rarely proves single-variable causation. The honest conclusion is **more useful quality evidence**, healthier product signals, and clear open risks before scaling up.
 
-Điểm quan trọng: **test count giảm không tự động là xấu**, cũng như tăng không tự động là tốt. Đội đã loại bớt trùng lặp hoặc sửa suite yếu, nhưng phải chứng minh những bảo vệ quan trọng vẫn còn.
+Crucially: **fewer tests is not automatically bad**, just as more tests is not automatically good. Pruning duplicates or weak tests helps only when critical protections remain verified.
 
-### 11.5. Quyết định phát hành theo phạm vi
+### 11.5. Scoped Release Decisions
 
-Giả sử bản đang chuẩn bị mở rộng cho toàn bộ học viên nhưng bài kiểm tra tải cao điểm chưa đạt điều kiện chất lượng đã thống nhất. Các bên có thể:
+Suppose wide launch approaches yet peak load checks failed agreed targets. Options:
 
-- Hoãn mở rộng cho tới khi kiểm tra và xử lý điểm nghẽn.
-- Phát hành cho nhóm nhỏ đã được phê duyệt, với monitoring và ngưỡng ngừng phù hợp nếu rủi ro chấp nhận được.
-- Điều chỉnh phạm vi hoặc hạ tầng thay vì hạ chuẩn an toàn.
-- Cập nhật dự báo và người có quyền quyết định nếu rủi ro vượt thẩm quyền đội.
+- Hold wide rollout until bottlenecks are fixed and retested.
+- Release to an approved small cohort with active monitoring and stop thresholds if risk stays acceptable.
+- Adjust scope or infrastructure rather than lowering safety bars.
+- Update forecasts and escalate if risk exceeds team authority.
 
-Không thể chỉ nói **“1.180 tests pass nên cứ mở cho tất cả”** khi điều kiện quan trọng chưa được chứng minh. Ngược lại, nếu còn một test thẩm mỹ không ảnh hưởng phạm vi sản phẩm đang release, đội nên đánh giá theo rủi ro và chính sách chứ không nhất thiết coi mọi fail là có mức tác động giống nhau.
+Never argue **"1,180 tests pass so open to everyone"** when critical gates stay unproven. Conversely, a cosmetic defect outside release scope merits proportional risk evaluation rather than blind identical blocking.
 
-### 11.6. Khi Product Owner hỏi “vậy còn KPI của QA?”
+### 11.6. When the Product Owner Asks "What About QA KPIs?"
 
-Nhóm có thể chuyển cuộc trao đổi:
+Shift the conversation:
 
-> **Không tối ưu:** “QA đã tạo bao nhiêu test mỗi Sprint?”
+> **Suboptimal:** "How many tests did QA write this Sprint?"
 >
-> **Có ý nghĩa hơn:** “Những rủi ro có tác động lớn được phát hiện hoặc ngăn sớm đến mức nào? Test/evidence có đáng tin không? Các Increment có đạt DoD không? Người dùng có ít gặp lỗi nghiêm trọng và hoàn thành tác vụ tốt hơn không? Những trở ngại nào cần đội hoặc tổ chức hỗ trợ?”
+> **Meaningful:** "How early were high-impact risks prevented or caught? Are test/evidence signals trustworthy? Did Increments meet DoD? Are users hitting fewer severe bugs and finishing tasks smoothly? Which impediments need team or organizational help?"
 
-QA không phải người duy nhất chịu trách nhiệm chất lượng. **Product Owner làm rõ giá trị và ưu tiên; Developers tạo Increment đáp ứng DoD; người có chuyên môn kiểm thử, bảo mật, vận hành và người dùng cùng đóng góp bằng chứng.**
+QA is never solely accountable for quality. **Product Owner clarifies value and priorities; Developers build DoD-compliant Increments; testing, security, ops, and users jointly supply evidence.**
 
-Đánh giá chất lượng theo kết quả của **hệ thống cộng tác**, không biến mọi defect sau release thành lỗi cá nhân của tester cuối cùng chạm vào thẻ.
+Evaluate quality across the **collaborative system**, never pinning post-release defects onto whichever tester touched the card last.
 
-## 12. Scrum, Kanban và XP: cơ chế hỗ trợ chất lượng liên tục
+## 12. Scrum, Kanban, and XP Mechanisms Supporting Continuous Quality
 
-### 12.1. Scrum: Increment đạt DoD thay vì “đã viết nhiều test”
+### 12.1. Scrum: DoD-Compliant Increments Over "Lots of Tests Written"
 
-Scrum dựa trên **minh bạch, kiểm tra và thích ứng**. Theo Scrum Guide 2020:
+Scrum runs on **transparency, inspection, and adaptation**. Per Scrum Guide 2020:
 
-- **Developers** chịu trách nhiệm tạo mọi khía cạnh của Increment có thể sử dụng và đáp ứng DoD, điều chỉnh kế hoạch để đạt Sprint Goal.
-- **Product Owner** chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý Product Backlog hiệu quả.
-- **Scrum Master** chịu trách nhiệm về hiệu quả Scrum Team và giúp Scrum được hiểu, áp dụng.
-- **Product Goal, Sprint Goal và Definition of Done** là các commitments của ba artifacts.
-- **Sprint Review** là dịp kiểm tra kết quả Sprint cùng stakeholders và thích ứng, không phải chỉ lễ báo cáo % test.
-- **Sprint Retrospective** là dịp cải thiện chất lượng và hiệu quả, không phải chỉ đếm lỗi.
+- **Developers** create all aspects of usable Increments adhering to DoD, adapting plans toward the Sprint Goal.
+- **Product Owner** maximizes product value and manages the Product Backlog effectively.
+- **Scrum Master** accounts for Scrum Team effectiveness and helps Scrum be understood and applied.
+- **Product Goal, Sprint Goal, and Definition of Done** are the commitments of the three artifacts.
+- **Sprint Review** inspects Sprint outcomes with stakeholders to adapt, not just reciting % pass charts.
+- **Sprint Retrospective** improves quality and effectiveness, not merely tallying bugs.
 
-Nếu có một PBI với 80 tests pass nhưng chưa đáp ứng DoD, **nó không thuộc Increment Done**. Nếu một PBI ít test nhưng đã được kiểm chứng đủ các điều kiện/rủi ro áp dụng, nó có thể Done theo chính sách; vẫn cần xem người dùng có nhận giá trị và có nên phát hành hay không.
+A PBI with 80 passing tests failing DoD **is not a Done Increment**. A PBI with fewer targeted tests satisfying all applicable criteria and risks can be Done per policy—while still validating user value and release readiness.
 
-### 12.2. Kanban: dòng công việc kiểm chứng không được trở thành hàng chờ vô hình
+### 12.2. Kanban: Verification Must Not Become an Invisible Queue
 
-Một đội có 20 ticket “Dev Complete” và 15 ticket “Waiting for QA” có thể báo nhiều output, nhưng ít item thực sự hoàn tất. Theo tư duy Kanban:
+Reporting 20 "Dev Complete" cards and 15 "Waiting for QA" cards shows busy output, little finished value. In Kanban:
 
-- **Definition of Workflow** nêu điểm bắt đầu, kết thúc, trạng thái và chính sách di chuyển.
-- **WIP control** giúp không bắt đầu quá nhiều khi kiểm chứng/tích hợp đang nghẽn.
-- Item bị blocked vẫn được tính WIP trong ranh giới đã xác định.
-- **WIP, throughput, work item age, cycle time** cho thấy luồng đang chuyển đến Done như thế nào.
-- **SLE** mô tả kỳ vọng thời gian hoàn tất với thời gian và xác suất; nó không phải bảo đảm mỗi item đúng hạn.
+- **Definition of Workflow** defines start, end, states, and pull policies.
+- **WIP control** prevents over-starting when verification/integration bottlenecks.
+- Blocked items stay counted inside WIP boundaries.
+- **WIP, throughput, work item age, cycle time** expose how cleanly items reach Done.
+- **SLE** expresses probabilistic completion expectations, never a per-item deadline guarantee.
 
-Kanban không tự bảo đảm sản phẩm đúng; nó giúp nhìn thấy **công việc kiểm chứng chưa xong** để nhóm hỗ trợ hoàn tất thay vì đẩy việc sang hàng đợi khác rồi báo thành công.
+Kanban does not guarantee right software on its own; it surfaces **unverified work** so teams finish items instead of shoving them into queues and claiming progress.
 
-### 12.3. XP: kiểm thử và refactoring để chất lượng không bị hoãn cuối
+### 12.3. XP: Testing and Refactoring Prevent Quality Delays
 
-Những thực hành thường gắn với Extreme Programming như **TDD, continuous integration, refactoring, pair programming, simple design, small releases và khách hàng tham gia thường xuyên** giúp:
+Extreme Programming disciplines—**TDD, continuous integration, refactoring, pair programming, simple design, small releases, and whole-team customer collaboration**—help teams:
 
-- Làm rõ yêu cầu qua ví dụ trước khi triển khai.
-- Bảo vệ hành vi khi refactor và thay đổi code.
-- Phát hiện lỗi tích hợp sớm, khi phạm vi thay đổi còn nhỏ.
-- Chia phần mềm thành lát cắt có thể kiểm chứng, tránh batch lớn.
-- Nhận phản hồi nghiệp vụ nhanh và đổi ưu tiên dựa trên học tập.
+- Clarify rules with examples upfront.
+- Protect behavior during refactoring and edits.
+- Spot integration drift early while diffs are small.
+- Build thin verifiable slices avoiding giant batches.
+- Gather fast business feedback and re-prioritize from learning.
 
-**TDD không thay thế integration, security, usability hoặc operations testing.** Nhưng một vòng kiểm thử tốt cho từng hành vi có thể là nền tảng giúp Developers thay đổi an toàn và giữ nhịp giao hàng bền vững.
+**TDD never replaces integration, security, usability, or ops testing.** Yet fast behavioral loops give Developers confidence to evolve code safely and sustainably.
 
-### 12.4. Chất lượng và khả năng giao hàng không phải hai mục tiêu hoàn toàn tách rời
+### 12.4. Quality and Delivery Capability Are Not Mutually Exclusive
 
-Khi thiếu chất lượng liên tục:
+Without continuous quality:
 
 ~~~text
-Code nhiều -> chờ kiểm thử -> phát hiện lỗi lớn
--> làm lại -> trễ release -> thêm WIP -> tiếp tục lỗi
+Code lots -> queue for test -> catch big bugs
+-> rework -> missed release -> raise WIP -> repeat bugs
 ~~~
 
-Khi đầu tư có chủ đích:
+With purposeful quality investment:
 
 ~~~text
-Làm rõ rủi ro -> chia lát cắt -> test/tích hợp sớm
--> kiểm chứng chất lượng -> Increment Done
--> phản hồi người dùng -> cải tiến
+Clarify risks -> vertical slices -> early tests/integration
+-> verify quality -> Done Increment
+-> user feedback -> improve
 ~~~
 
-Không phải lúc nào thêm kiểm thử cũng **ngay lập tức** tăng throughput. Đầu tư chất lượng có thể làm một Sprint gần hoàn tất ít item hơn, nhưng giảm rủi ro và chi phí làm lại ở các chu kỳ sau. Cần đánh giá trên **cửa sổ phù hợp** với loại công việc và so cùng outcome/chất lượng.
+Adding tests does not **instantly** raise throughput every Sprint. Building solid foundations can reduce items finished in the short term while slashing future rework and risk. Evaluate across **fitting multi-cycle windows** alongside outcomes and quality.
 
-## 13. Một quy trình chín bước để đánh giá chất lượng theo kết quả
+## 13. A Nine-Step Process for Outcome-Driven Quality Evaluation
 
-Đội có thể bắt đầu với **một hành trình hoặc luồng có rủi ro rõ**, không cần xây dashboard chất lượng lớn trước khi hiểu mục tiêu sản phẩm. Quy trình dưới đây là gợi ý thực hành, không phải framework bắt buộc của Scrum, Kanban hoặc XP.
+Start with **one high-risk journey or flow**, without constructing giant dashboards first. This sequence is practical guidance, not a mandatory Scrum, Kanban, or XP framework rule.
 
-### Bước 1 — Chọn kết quả quan trọng với người dùng
+### Step 1 — Pick a Meaningful User Outcome
 
-Thay vì “tăng 20% số test”, hãy nêu:
+Instead of "boost test count 20%", state:
 
-> “Học viên đủ điều kiện đăng ký thành công và vào bài đầu đúng quyền, với trạng thái rõ ràng và ít gặp sự cố trong kỳ khai giảng.”
+> "Eligible learners enroll cleanly and enter lesson 1 with proper permissions, clear status, and low outage rates during launch."
 
-Làm rõ:
+Clarify:
 
-- Người dùng mục tiêu là ai?
-- Khi nào coi tác vụ thành công?
-- Hành vi nào có thể gây hại hoặc vi phạm nghĩa vụ?
-- Có điều kiện tải, thiết bị, trợ năng và kênh nào quan trọng?
+- Who are target users?
+- What defines task success?
+- Which failures cause real harm or break obligations?
+- Which load, device, accessibility, and channel conditions apply?
 
-### Bước 2 — Liệt kê điều kiện chất lượng và rủi ro
+### Step 2 — List Quality Conditions and Risks
 
-Chọn cả **hành vi đúng** và **hậu quả nếu sai**. Đối với thanh toán: trạng thái giao dịch, cấp quyền, idempotency, phân quyền, timeout, tải và UX. Với khóa học miễn phí: ghi danh trùng, quyền truy cập và tính bền vững của dữ liệu.
+Capture both **required behavior** and **harm if broken**. For payments: transaction states, access grant, idempotency, permissions, timeouts, load, and UX. For free courses: duplicate signups, access permissions, and data durability.
 
-Không cần ghi “kiểm tra mọi thứ”. Hãy ưu tiên dựa trên tác động, mức tiếp xúc, tính dễ phát hiện/khôi phục và điều kiện bắt buộc.
+Skip "test everything." Prioritize by impact, exposure, detectability/recoverability, and mandatory obligations.
 
-### Bước 3 — Viết acceptance examples và guardrails
+### Step 3 — Draft Acceptance Examples and Guardrails
 
-Trao đổi giữa người chịu trách nhiệm sản phẩm, Developers, người có chuyên môn kiểm thử và vai trò cần thiết (bảo mật, accessibility, vận hành):
+Collaborate across product owner, Developers, test specialists, and needed advisors (security, a11y, ops):
 
 ~~~text
-CASE: Giao dich dang cho
-GIVEN trang thai chua duoc xac nhan hop le
-WHEN hoc vien mo chi tiet don hang
-THEN khong hien thanh cong gia
-AND khong cap quyen hoc sai
+CASE: Pending transaction
+GIVEN status lacks valid confirmation
+WHEN learner opens order details
+THEN never show false success
+AND never grant wrong learning access
 
 GUARDRAIL:
-  Khong release luong thanh toan voi loi cap quyen trai phep
-  da duoc xac nhan va chua duoc kiem soat theo chinh sach.
+  Never release payment flows with confirmed
+  unmitigated unauthorized access-grant defects.
 ~~~
 
-Tách **những điều nghiệp vụ cụ thể** khỏi **chất lượng chung của Increment** và những quy định không được hạ.
+Separate **story-specific rules** from **shared Increment quality** and non-negotiable guardrails.
 
-### Bước 4 — Chọn hoạt động kiểm chứng phù hợp
+### Step 4 — Select Fitting Verification Activities
 
-Với mỗi rủi ro, hỏi: cần kiểm tra ở **logic**, **API**, **database**, **hệ thống tích hợp**, **UI**, **môi trường tải**, **trợ năng** hay **production**?
+For each risk, ask: verify at **logic, API, database, integration, UI, load, assistive-tech**, or **production**?
 
-Ưu tiên kiểm tra tại mức **đáng tin và hiệu quả nhất để phát hiện sai lệch**, rồi dùng một số test xuyên suốt để bảo vệ luồng thật. Đừng chuyển tất cả vào E2E nếu có thể kiểm tra rõ hơn ở API/integration; cũng đừng chỉ dựa unit tests khi rủi ro nằm ở giao tiếp giữa thành phần.
+Verify at the **most reliable, cost-effective layer** catching that defect mode, using targeted E2E tests to guard live journeys. Never cram everything into E2E if API/integration proves it cleaner; never rely solely on unit tests when risk sits across component boundaries.
 
-### Bước 5 — Xác lập DoD và điều kiện release
+### Step 5 — Establish DoD and Release Criteria
 
-Ghi rõ:
+Specify:
 
-- Khi nào PBI/Increment được xem Done theo tiêu chuẩn chung?
-- Những bằng chứng nào phải có trên build hiện tại?
-- Những rủi ro nào cần phê duyệt hoặc kiểm soát trước khi cung cấp?
-- Có thể phát hành từng nhóm người dùng trong điều kiện nào?
-- Ai có quyền quyết định trường hợp ngoại lệ?
+- Shared quality criteria defining PBI/Increment Done?
+- Evidence required on current build?
+- Risks demanding explicit approval or containment pre-release?
+- Conditions permitting staged cohort rollouts?
+- Who holds authority for exceptions?
 
-Không lấy việc **đủ 100 test** thay cho kiểm chứng đúng các điều kiện ấy.
+Never substitute **100 passing tests** for verifying these exact conditions.
 
-### Bước 6 — Đo một đường cơ sở có định nghĩa nhất quán
+### Step 6 — Measure a Consistently Defined Baseline
 
-Trước khi cải tiến, ghi:
+Before changing workflows, record:
 
-- Tỷ lệ tác vụ hoàn tất và cách tính mẫu số.
-- Lỗi/sự cố đã xác nhận theo mức độ và cửa sổ thời gian.
-- Trạng thái các vùng rủi ro chưa được kiểm chứng.
-- Chất lượng test suite: skipped, flaky, quarantine.
-- Cycle time/WIP hoặc thời gian từ thay đổi tới bằng chứng tích hợp.
-- Điều kiện môi trường và quy mô sử dụng.
+- Task completion rate and exact denominator rules.
+- Confirmed bugs/incidents by severity and window.
+- Status of unverified risk areas.
+- Suite health: skipped, flaky, quarantined.
+- Cycle time/WIP or lead time to integration evidence.
+- Environment conditions and traffic scale.
 
-Nếu chưa có dữ liệu đủ tin cậy, ghi **“chưa đo được”** và cải thiện khả năng thu thập, không tạo số ước đoán như dữ liệu thật.
+When reliable metrics lack instrumentation, record **"unmeasured"** and fix tracking instead of faking numbers.
 
-### Bước 7 — Thử một thay đổi có giả thuyết
+### Step 7 — Run a Hypothesis-Driven Experiment
 
-Ví dụ:
+Example:
 
-> “Chúng tôi cho rằng bổ sung integration/concurrency tests cho callback và sửa cơ chế idempotency sẽ giảm lỗi cấp quyền trùng sau release, đồng thời giúp phát hiện sai lệch trước khi mở rộng.”
+> "Adding integration/concurrency tests for callbacks and fixing idempotency will cut post-release duplicate-access bugs while catching drift before scale-up."
 
-Để kiểm tra, cần nêu:
+Specify:
 
-1. Hành động cụ thể và phạm vi nhỏ.
-2. Những rủi ro hoặc item chịu tác động.
-3. Bằng chứng test và chất lượng vận hành được xem.
-4. Guardrails không hạ.
-5. Thời điểm hoặc điều kiện xem lại.
+1. Concrete, small-scope action.
+2. Impacted items or risks.
+3. Observed test evidence and ops quality.
+4. Uncompromised guardrails.
+5. Review milestone or trigger.
 
-### Bước 8 — Quan sát cả trong và sau release
+### Step 8 — Observe Both Pre- and Post-Release
 
-Trước release: test đúng build, test environment, integration, security, performance và DoD áp dụng.
+Pre-release: exact build, test environment, integration, security, performance, and applicable DoD.
 
-Sau release: SLI, sự cố, hỗ trợ, người dùng hoàn tất tác vụ, regression, mức sử dụng theo cohort và hành vi chưa dự đoán. Chỉ mở rộng theo cách có kiểm soát và với quyền quyết định phù hợp.
+Post-release: SLIs, incidents, support load, task completion, regressions, cohort usage, and surprises. Expand reach only under controlled authority.
 
-**Không thử một khả năng có rủi ro chưa kiểm soát lên người dùng thật chỉ để thu dữ liệu nhanh.**
+**Never ship unmitigated dangerous capabilities to live users merely to collect quick data.**
 
-### Bước 9 — Quyết định giữ, sửa, dừng hoặc mở rộng
+### Step 9 — Decide to Keep, Adjust, Stop, or Expand
 
-Đội hỏi:
+Ask:
 
-- Kết quả nào tốt lên, kết quả nào không?
-- Có thay đổi đồng thời nào khiến kết luận nhân quả chưa chắc?
-- Các bài kiểm thử có đáng tin hơn không?
-- Số lượng hoặc severity của sự cố có thay đổi?
-- Người dùng có hoàn thành tác vụ tốt hơn không?
-- Có nợ kỹ thuật hoặc công việc bị chặn cần tháo gỡ?
+- Which outcomes improved, and which stalled?
+- Did concurrent changes muddy causal proof?
+- Did tests become more trustworthy?
+- Did incident count or severity shift?
+- Are users finishing tasks better?
+- Which technical debt or blocks need clearing?
 
-Từ đó quyết định tiếp tục đầu tư, thay phương pháp kiểm chứng, sửa workflow hoặc điều chỉnh ưu tiên sản phẩm. **Chất lượng liên tục là chu kỳ ra quyết định, không phải một báo cáo số test cuối Sprint.**
+Use answers to steer investments, testing layers, workflows, or backlog priorities. **Continuous quality is a decision loop, not an end-of-Sprint test tally.**
 
-## 14. Những phản mẫu cần tránh khi đo chất lượng
+## 14. Twenty Anti-Patterns to Avoid When Measuring Quality
 
-### Phản mẫu 1 — Đặt KPI số lượng test cho mỗi Developer hoặc tester
+### Anti-Pattern 1 — Setting Test-Count KPIs per Developer or Tester
 
-**Dấu hiệu:** ai tạo nhiều test hơn được coi là làm chất lượng tốt hơn.
+**Symptom:** Whoever writes more tests is rated higher quality.
 
-**Nguy cơ:** chia nhỏ test vô nghĩa, ưu tiên dễ đếm thay vì rủi ro, che chất lượng assertion.
+**Hazard:** Trivial test splitting, counting easy tests over high risks, shallow assertions.
 
-**Thay thế:** đánh giá khả năng phát hiện/ngăn sai lệch ở vùng rủi ro, độ tin cậy của suite, sự cộng tác và kết quả người dùng ở mức đội.
+**Remedy:** Evaluate risk-area detection/prevention, suite reliability, collaboration, and team-level user outcomes.
 
-### Phản mẫu 2 — Xem pass rate là tỷ lệ sản phẩm đúng
+### Anti-Pattern 2 — Treating Pass Rate as Product Correctness
 
-**Dấu hiệu:** “98% test pass nghĩa là chất lượng 98%”.
+**Symptom:** "98% test pass means 98% quality."
 
-**Nguy cơ:** test không bao phủ yêu cầu, skipped/quarantine bị bỏ ngoài mẫu số.
+**Hazard:** Tests miss real requirements; skipped/quarantined checks drop out of denominators.
 
-**Thay thế:** nêu phạm vi test, build/môi trường, vùng chưa kiểm chứng và mức nghiêm trọng của fail.
+**Remedy:** Disclose scope, build/environment, unverified zones, and failure severity.
 
-### Phản mẫu 3 — 100% code coverage là mục tiêu tuyệt đối
+### Anti-Pattern 3 — Making 100% Code Coverage an Absolute Target
 
-**Dấu hiệu:** thêm test không có assertion có nghĩa chỉ để lấp coverage.
+**Symptom:** Adding assertion-free tests solely to hit coverage bars.
 
-**Nguy cơ:** tối ưu chỉ số nhưng thiếu các điều kiện nghiệp vụ và tích hợp.
+**Hazard:** Optimizes metrics while missing business rules and integration flaws.
 
-**Thay thế:** dùng coverage tìm khoảng trống, xem risk/requirement coverage, test quality và kiểm chứng ở các lớp phù hợp.
+**Remedy:** Use coverage to spot gaps; pair with risk/requirement coverage, test quality, and multi-layer checks.
 
-### Phản mẫu 4 — Bỏ test đỏ khỏi CI rồi báo toàn bộ đã xanh
+### Anti-Pattern 4 — Dropping Failing Tests From CI and Reporting Green
 
-**Dấu hiệu:** integration tests bị disable nhiều tháng nhưng Release Notes nói “all checks passed”.
+**Symptom:** Integration tests disabled for months while release notes claim "all checks passed."
 
-**Nguy cơ:** sự cố bị che; người có thẩm quyền ra quyết định trên bằng chứng sai.
+**Hazard:** Hides outages; leaders decide on false evidence.
 
-**Thay thế:** công bố skipped/quarantine, ghi rủi ro, kế hoạch sửa và chính sách gate.
+**Remedy:** Expose skipped/quarantined checks, log risks, fix plans, and gate policies.
 
-### Phản mẫu 5 — Mọi lỗi đều có cùng trọng số
+### Anti-Pattern 5 — Weighing Every Bug Identically
 
-**Dấu hiệu:** sửa ba lỗi căn lề được xem “năng suất” cao hơn sửa một lỗ hổng quyền truy cập.
+**Symptom:** Fixing three CSS alignment bugs scores higher productivity than fixing one authz leak.
 
-**Nguy cơ:** rủi ro nghiêm trọng không được ưu tiên đúng.
+**Hazard:** Severe risks lose priority.
 
-**Thay thế:** phân loại theo ảnh hưởng người dùng, mức độ, khả năng phát hiện/khôi phục và nghĩa vụ.
+**Remedy:** Classify by user impact, severity, detectability/recoverability, and obligations.
 
-### Phản mẫu 6 — Chỉ kiểm thử “happy path”
+### Anti-Pattern 6 — Testing Only the "Happy Path"
 
-**Dấu hiệu:** thanh toán thành công hoạt động nhưng timeout, PENDING, callback lặp và tài khoản khác chưa được thử.
+**Symptom:** Successful checkout works while timeouts, PENDING, duplicate callbacks, and cross-accounts go untested.
 
-**Nguy cơ:** sản phẩm lỗi khi gặp điều kiện thông thường của thế giới thật.
+**Hazard:** Breaks under everyday real-world conditions.
 
-**Thay thế:** tạo ví dụ cho trạng thái lỗi, biên, quyền, đồng thời và phụ thuộc theo rủi ro.
+**Remedy:** Build examples for errors, boundaries, permissions, concurrency, and dependencies per risk.
 
-### Phản mẫu 7 — Viết Given–When–Then rồi xem như đã có bằng chứng
+### Anti-Pattern 7 — Writing Given–When–Then and Calling It Evidence
 
-**Dấu hiệu:** nhiều file Gherkin nhưng chưa có kết quả chạy trên build tích hợp.
+**Symptom:** Dozens of Gherkin files never executed against an integrated build.
 
-**Nguy cơ:** nhầm đặc tả với kiểm chứng.
+**Hazard:** Confuses specification with verification.
 
-**Thay thế:** liên kết test execution, dữ liệu, môi trường, kết quả và rủi ro còn mở.
+**Remedy:** Link test runs, data, environments, verdicts, and open risks.
 
-### Phản mẫu 8 — Đồng nhất acceptance test pass với DoD
+### Anti-Pattern 8 — Equating Passing Acceptance Tests With DoD
 
-**Dấu hiệu:** UI đúng một ví dụ nhưng chưa được tích hợp an toàn vẫn chuyển Done.
+**Symptom:** UI matches one example yet lacks safe integration, still marked Done.
 
-**Nguy cơ:** Increment chưa dùng được, lỗi phát hiện cuối Sprint.
+**Hazard:** Unusable Increments, late-Sprint surprises.
 
-**Thay thế:** phân biệt AC, tests và DoD; không gọi PBI chưa đạt DoD là phần Increment Done trong Scrum.
+**Remedy:** Separate AC, tests, and DoD; exclude non-DoD PBIs from Done Increments in Scrum.
 
-### Phản mẫu 9 — Chỉ giao trách nhiệm chất lượng cho QA
+### Anti-Pattern 9 — Dumping Quality Solely on QA
 
-**Dấu hiệu:** Developers chuyển “code complete”, QA cuối Sprint phải bắt mọi lỗi.
+**Symptom:** Developers toss "code complete" over the wall to QA at Sprint end.
 
-**Nguy cơ:** hàng chờ dài, phát hiện muộn, đổ lỗi cá nhân.
+**Hazard:** Long queues, late discovery, personal blame.
 
-**Thay thế:** Product Owner làm rõ giá trị, Developers tạo chất lượng trong Increment, chuyên gia kiểm thử/bảo mật/vận hành cùng hỗ trợ từ sớm.
+**Remedy:** Product Owner clarifies value, Developers build quality into Increments, and test/security/ops specialists collaborate early.
 
-### Phản mẫu 10 — Giảm test suite để chạy nhanh mà không phân tích rủi ro
+### Anti-Pattern 10 — Cutting Suites for Speed Without Risk Analysis
 
-**Dấu hiệu:** xóa toàn bộ test tích hợp vì pipeline chậm.
+**Symptom:** Deleting integration suites because CI feels slow.
 
-**Nguy cơ:** latency CI giảm nhưng lỗi production tăng.
+**Hazard:** CI speeds up while production incidents spike.
 
-**Thay thế:** tối ưu test data, hạ tầng, phân tầng chạy, loại trùng lặp không cần; giữ các gate có rủi ro cao.
+**Remedy:** Tune test data, infra, execution tiers, and duplicate removal while guarding high-risk gates.
 
-### Phản mẫu 11 — Đo defect escape bằng cách hạn chế báo lỗi
+### Anti-Pattern 11 — Lowering Defect Escape by Blocking Bug Reports
 
-**Dấu hiệu:** yêu cầu hỗ trợ khó mở ticket, lỗi được gọi là “feature request” để thống kê đẹp.
+**Symptom:** Making support jump hoops to log tickets, or relabeling bugs "feature requests" to polish stats.
 
-**Nguy cơ:** mất tín hiệu người dùng và cơ hội học.
+**Hazard:** Blinds user signals and blocks learning.
 
-**Thay thế:** định nghĩa bug, cửa sổ đo và severity nhất quán; khuyến khích báo lỗi trung thực.
+**Remedy:** Keep bug definitions, windows, and severity consistent; reward honest reporting.
 
-### Phản mẫu 12 — Dùng production làm nơi thử lỗi an toàn quan trọng
+### Anti-Pattern 12 — Using Production to Test Critical Safety
 
-**Dấu hiệu:** “Có monitoring rồi, không cần kiểm tra phân quyền trước”.
+**Symptom:** "We have monitoring, so skip pre-release permission tests."
 
-**Nguy cơ:** lỗi gây hậu quả thực trước khi bị phát hiện.
+**Hazard:** Real harm hits users before alerts fire.
 
-**Thay thế:** kiểm tra rủi ro phù hợp trước release, triển khai có kiểm soát, quan sát và khôi phục đúng chính sách.
+**Remedy:** Verify fitting risks pre-release, deploy safely, monitor, and recover per policy.
 
-### Phản mẫu 13 — Tất cả test phải tự động hóa
+### Anti-Pattern 13 — Insisting Every Check Must Be Automated
 
-**Dấu hiệu:** bỏ thử nghiệm khả năng dùng/accessibility vì không thể biến thành một assertion đơn giản.
+**Symptom:** Skipping usability/accessibility checks because they resist single assertions.
 
-**Nguy cơ:** bỏ sót vấn đề trải nghiệm và tác vụ người dùng.
+**Hazard:** Misses real UX and task-completion barriers.
 
-**Thay thế:** tự động hóa những phần lặp lại, có logic rõ; bổ sung exploratory, usability, security/manual testing nơi cần.
+**Remedy:** Automate repeatable rule checks; pair with exploratory, usability, and manual security testing where needed.
 
-### Phản mẫu 14 — Chỉ nhìn trung bình latency
+### Anti-Pattern 14 — Watching Only Average Latency
 
-**Dấu hiệu:** latency trung bình đẹp dù một nhóm người dùng chờ rất lâu.
+**Symptom:** Mean latency looks healthy while segments wait painfully long.
 
-**Nguy cơ:** không phát hiện tail latency, phân đoạn hoặc giờ cao điểm.
+**Hazard:** Blind to tail latency, cohorts, and peak spikes.
 
-**Thay thế:** xem phân phối, cohort, tải, lỗi và mục tiêu dịch vụ theo bối cảnh.
+**Remedy:** Track percentiles, cohorts, loads, errors, and contextual service targets.
 
-### Phản mẫu 15 — Trộn nhiều metric thành điểm chất lượng duy nhất
+### Anti-Pattern 15 — Blending Disparate Metrics Into One Quality Score
 
-**Dấu hiệu:** cộng test pass, coverage và velocity để cho “85% quality”.
+**Symptom:** Averaging test pass, coverage, and velocity into "85% quality."
 
-**Nguy cơ:** rủi ro không chấp nhận được bị bù bằng hoạt động ít ảnh hưởng.
+**Hazard:** Unacceptable hazards get masked by low-stakes counts.
 
-**Thay thế:** dùng guardrails, bảng evidence và xu hướng theo chiều chất lượng; quyết định trong thẩm quyền phù hợp.
+**Remedy:** Use guardrails, evidence tables, and per-dimension trends under clear decision authority.
 
-### Phản mẫu 16 — Coi nhiều test sau sửa bug là đủ ngăn tái diễn
+### Anti-Pattern 16 — Thinking One Regression Test Prevents Recurrence Alone
 
-**Dấu hiệu:** thêm một regression test nhưng không tìm nguyên nhân dữ liệu, quy trình, thiết kế hoặc môi trường.
+**Symptom:** Adding a test without addressing bad data design, process, or blind telemetry.
 
-**Nguy cơ:** cùng loại lỗi tiếp tục xuất hiện ở nơi khác.
+**Hazard:** Sibling bugs surface elsewhere.
 
-**Thay thế:** kết hợp test phòng ngừa với cải thiện code, hợp đồng, observability và workflow theo kết quả điều tra.
+**Remedy:** Pair regression tests with code, contract, observability, and workflow fixes.
 
-### Phản mẫu 17 — Không định nghĩa mẫu số trước khi so sánh
+### Anti-Pattern 17 — Changing Denominators Mid-Comparison
 
-**Dấu hiệu:** báo conversion tăng nhưng giai đoạn mới đã loại các phiên lỗi khỏi mẫu số.
+**Symptom:** Reporting higher conversion after excluding error sessions from the denominator.
 
-**Nguy cơ:** nhầm thay đổi cách đo với cải thiện sản phẩm.
+**Hazard:** Mistakes measurement shifts for product gains.
 
-**Thay thế:** có metric contract về tập đối tượng, sự kiện, loại trừ và cửa sổ thời gian.
+**Remedy:** Publish metric contracts locking target cohorts, events, exclusions, and windows.
 
-### Phản mẫu 18 — Dùng một kỳ không có lỗi để khẳng định chất lượng hoàn hảo
+### Anti-Pattern 18 — Calling a Bug-Free Window "Perfect Quality"
 
-**Dấu hiệu:** hai tuần không có incident được coi là bằng chứng “không còn bug”.
+**Symptom:** Two incident-free weeks declared proof of "zero bugs."
 
-**Nguy cơ:** người dùng ít, chức năng chưa được dùng hoặc monitoring thiếu cũng có thể khiến lỗi không được phát hiện.
+**Hazard:** Low traffic, unused features, or blind telemetry can hide bugs silently.
 
-**Thay thế:** đọc độ tin cậy cùng mức sử dụng, các vùng chưa kiểm chứng, rủi ro tiềm tàng và dữ liệu trong nhiều điều kiện.
+**Remedy:** Read reliability alongside usage scale, untested zones, latent risks, and multi-condition evidence.
 
-### Phản mẫu 19 — Thưởng cho việc “không phát hiện lỗi”
+### Anti-Pattern 19 — Rewarding "Zero Bugs Found"
 
-**Dấu hiệu:** đội bị đánh giá kém nếu tìm nhiều bug trong Sprint.
+**Symptom:** Teams penalized when Sprint bug counts rise.
 
-**Nguy cơ:** ngại báo lỗi sớm, cuối cùng bug lọt production.
+**Hazard:** Discourages early reporting until bugs explode in production.
 
-**Thay thế:** khuyến khích minh bạch, phát hiện và sửa nguyên nhân sớm; đánh giá mức độ rủi ro và kết quả sản phẩm thay vì số lỗi gắn với cá nhân.
+**Remedy:** Encourage transparency, early detection, and root-cause fixes; judge product outcomes and risk control over personal bug counts.
 
-### Phản mẫu 20 — Chỉ cải tiến test mà không cải tiến cách hiểu yêu cầu
+### Anti-Pattern 20 — Improving Tests Without Improving Requirements Understanding
 
-**Dấu hiệu:** test suite chạy ổn nhưng chức năng vẫn giải quyết sai nhu cầu.
+**Symptom:** Green suites while features solve the wrong user problem.
 
-**Nguy cơ:** tự động hóa việc làm đúng một sản phẩm sai.
+**Hazard:** Automating building the wrong product efficiently.
 
-**Thay thế:** Product Owner, Developers và testers trao đổi ví dụ nghiệp vụ; kiểm tra outcome qua người dùng, điều chỉnh backlog theo học tập.
+**Remedy:** Product Owner, Developers, and testers align business examples, measure user outcomes, and adapt backlogs from learning.
 
-## 15. Mẫu thực hành: từ rủi ro tới bằng chứng
+## 15. Practical Templates: From Risk to Evidence
 
-### 15.1. Mẫu quality risk card
+### 15.1. Quality Risk Card Template
 
 ~~~text
-TEN LUONG / PBI:
-  [Vi du: Thanh toan khoa hoc va vao bai dau]
+FLOW / PBI NAME:
+  [Example: Course payment and entering lesson 1]
 
-NGUOI DUNG / MUC TIEU:
-  [Ai can lam duoc gi?]
+USER / GOAL:
+  [Who needs to accomplish what?]
 
-RUI RO CAN KIEM CHUNG:
-  [Sai giao dich, cap quyen, timeout, performance, usability...]
+RISKS TO VERIFY:
+  [Transaction failure, access grant, timeout, performance, usability...]
 
-MUC TAC DONG / NHOM BI ANH HUONG:
-  [Khong chi la muc severity; ghi pham vi va dieu kien]
+IMPACT / AFFECTED COHORT:
+  [Beyond severity label; record scope and conditions]
 
-AC / HANH VI CAN DUNG:
+AC / REQUIRED BEHAVIORS:
   AC-01:
   AC-02:
   AC-03:
 
-PHUONG PHAP KIEM CHUNG:
+VERIFICATION METHODS:
   [Unit, API, contract, integration, E2E, manual, security, performance...]
 
-BUILD / MOI TRUONG / DU LIEU:
-  [Phien ban, config, tai, data set, co che ghi bang chung]
+BUILD / ENVIRONMENT / DATA:
+  [Version, config, load, dataset, evidence capture mechanism]
 
-KET QUA DA CO:
-  [Run, log da bao ve du lieu, ket qua, nguoi kiem chung]
+OBSERVED RESULTS:
+  [Run, scrubbed logs, verdicts, verifier]
 
-CHUA CO BANG CHUNG:
-  [Rui ro con mo va anh huong]
+MISSING EVIDENCE:
+  [Open risks and impact]
 
-DOD / DIEU KIEN RELEASE:
-  [Phan biet Increment Done va phat hanh cho ai]
+DOD / RELEASE CRITERIA:
+  [Separate Increment Done from target audience release]
 
-NGUOI CO QUYEN QUYET DINH:
-  [San pham, ky thuat, bao mat, van hanh neu can]
+DECISION AUTHORITY:
+  [Product, technical, security, operations if needed]
 
-TRIGGER XEM LAI:
-  [Khi co data/load/bug/release moi]
+REVIEW TRIGGERS:
+  [When new data/load/bug/release arrives]
 ~~~
 
-Không cần mở một biểu mẫu đầy đủ cho mọi bug nhỏ. Mục đích là tránh việc **bằng chứng tồn tại rải rác mà không ai biết có kiểm tra đúng rủi ro chưa**.
+Skip full cards on minor bug fixes. This simply keeps **scattered evidence tied to real risks**.
 
-### 15.2. Mẫu metric contract để so sánh kết quả
+### 15.2. Metric Contract Template for Outcome Comparisons
 
 ~~~text
-TEN CHI SO:
-  Ty le hoc vien du dieu kien vao bai dau thanh cong
+METRIC NAME:
+  Eligible learners successfully entering lesson 1
 
-MUC DICH:
-  Danh gia luong dang ky va quyen hoc co tao ket qua nguoi dung khong
+PURPOSE:
+  Evaluate whether enrollment and access grant yield intended user outcomes
 
-DINH NGHIA TU SO:
-  So hoc vien/phien hop le da vao duoc bai dau trong cua so duoc chon
+NUMERATOR DEFINITION:
+  Valid eligible learners/sessions entering lesson 1 within chosen window
 
-DINH NGHIA MAU SO:
-  So hoc vien/phien hop le da bat dau luong theo dinh nghia
+DENOMINATOR DEFINITION:
+  Valid eligible learners/sessions starting the flow per definition
 
-LOAI TRU:
-  Tai khoan noi bo, data test, truong hop khong du dieu kien
-  [Neu loai tru, phai co ly do va nhat quan]
+EXCLUSIONS:
+  Internal accounts, test data, ineligible users
+  [Every exclusion needs rationale and consistency]
 
-CUA SO THOI GIAN:
-  [Sau ghi danh bao lau? Khoang ngay nao?]
+TIME WINDOW:
+  [How long post-enrollment? Which date range?]
 
-PHAN DOAN:
-  [Khoa mien phi/tra phi, web/mobile, trinh duyet, khu vuc neu phu hop]
+SEGMENTS:
+  [Free/paid courses, web/mobile, browser, region if fitting]
 
-NGUON DU LIEU:
-  [Event/DB/log/data collection; chinh sach bao ve du lieu]
+DATA SOURCE:
+  [Events/DB/logs/analytics; data-protection policies]
 
-GIOI HAN:
-  [Mat event, nhieu phien mot nguoi, bieu do khong phan anh feedback dinh tinh]
+LIMITATIONS:
+  [Dropped events, multi-session users, charts omit qualitative feedback]
 
 GUARDRAILS:
-  [Khong duoc tang ti le bang cach an loi, loai nhom nguoi dung kho]
+  [Never inflate rates by hiding errors or excluding harder cohorts]
 
-MOC XEM LAI:
-  [Sau ban phat hanh/du lieu/cohort moi]
+REVIEW MILESTONE:
+  [After release/new data/cohort]
 ~~~
 
-Khi định nghĩa thay đổi, ghi **phiên bản metric** hoặc chú thích rõ để tránh so sánh các số không cùng nghĩa.
+Whenever definitions shift, record a **metric version** or annotation to avoid invalid comparisons.
 
-### 15.3. Mẫu release evidence brief
+### 15.3. Release Evidence Brief Template
 
 ~~~text
-PHAM VI RELEASE:
-  [Luon/nhom tinh nang, doi tuong nguoi dung]
+RELEASE SCOPE:
+  [Flow/feature set, target users]
 
-BUILD VA MOI TRUONG:
-  [Commit/tag, config, mo truong test, du lieu dung]
+BUILD AND ENVIRONMENT:
+  [Commit/tag, config, test environment, data used]
 
-TINH NANG DA HOAN TAT:
-  [Increment dat DoD, hanh vi AC co bang chung]
+COMPLETED CAPABILITIES:
+  [DoD-compliant Increments, verified ACs]
 
-BANG CHUNG CHAT LUONG:
+QUALITY EVIDENCE:
   [Test runs, security, performance, accessibility, operational checks]
 
-TINH TRANG TEST SUITE:
-  [Pass/fail, skipped/quarantine, flaky, gate bi anh huong]
+TEST SUITE HEALTH:
+  [Pass/fail, skipped/quarantined, flaky, impacted gates]
 
-RUI RO CON MO:
-  [Tiep xuc, muc tac dong, kha nang phat hien/khac phuc]
+OPEN RISKS:
+  [Exposure, impact, detectability/mitigation]
 
-GUARDRAILS / PHE DUYET:
-  [Dieu kien khong duoc vuot, nguoi co tham quyen]
+GUARDRAILS / APPROVALS:
+  [Non-negotiable bounds, rightful authorities]
 
-KE HOACH PHAT HANH:
-  [Pham vi dau, monitoring, nguong dung, recovery]
+ROLLOUT PLAN:
+  [Initial cohort, monitoring, halt thresholds, recovery]
 
-TIN HIEU SAU RELEASE:
-  [SLI, loi, outcome, ho tro, thoi diem danh gia]
+POST-RELEASE SIGNALS:
+  [SLIs, errors, outcomes, support, evaluation time]
 
-QUYET DINH:
-  [Phat hanh / gioi han / hoan lai / can bang chung bo sung]
+DECISION:
+  [Release / restrict / hold / gather extra evidence]
 ~~~
 
-Mẫu không biến mọi Sprint Review thành cuộc họp phê duyệt kỹ thuật. Nó chỉ làm rõ **điều gì thực sự được biết** khi có quyết định cung cấp phần mềm, nhất là với thay đổi nhiều rủi ro.
+This never turns Sprint Review into a bureaucratic approval meeting. It clarifies **what is actually known** for high-risk delivery decisions.
 
-### 15.4. Mẫu retrospective cho chất lượng
+### 15.4. Quality Retrospective Template
 
-Một Sprint Retrospective có thể chọn **một điểm yếu lặp lại**, ví dụ:
+Sprint Retrospectives can tackle **one recurring weakness**, such as:
 
-> “Ba PBI liên tiếp có logic đúng ở unit tests nhưng lỗi khi dùng database thật. Chúng ta sẽ bổ sung integration test fixture đáng tin cho một luồng thay đổi thường xuyên, đo thời gian phát hiện hồi quy và số defect ở vùng đó qua hai hoặc ba Sprint. Không đặt mục tiêu tổng số test tăng.”
+> "Three consecutive PBIs passed unit logic yet failed against real databases. We will add reliable integration fixtures for one high-churn flow, measuring regression detection latency and defects in that area over two to three Sprints—with zero target to inflate total test count."
 
-Mẫu quyết định:
+Decision card:
 
 ~~~text
-HIEU TUONG:
-  [Loi nao xuat hien lap? Tai diem nao trong workflow?]
+OBSERVED PATTERN:
+  [Which failures repeat? Where in workflow?]
 
-BANG CHUNG:
-  [Su co, item age, test run, release, feedback]
+EVIDENCE:
+  [Incidents, item age, test runs, releases, feedback]
 
-GIA THUYET NGUYEN NHAN:
-  [Yeu cau mo ho / test data / CI / design / phu thuoc...]
+ROOT-CAUSE HYPOTHESIS:
+  [Vague specs / test data / CI / design / dependencies...]
 
-THAY DOI NHO:
-  [Mot viec co the thu va đo duoc]
+SMALL EXPERIMENT:
+  [One concrete testable and measurable change]
 
-DIEU KHONG DUOC DANH DOI:
-  [DoD, an toan, du lieu, chat luong thiet yeu]
+NON-NEGOTIABLE GUARDRAILS:
+  [DoD, safety, data, essential quality]
 
-TIN HIEU XEM LAI:
-  [Thoi gian phat hien loi, do on dinh CI, defect escape, outcome]
+REVIEW SIGNALS:
+  [Detection speed, CI stability, defect escapes, outcomes]
 
-NGUOI PHU TRACH / MOC:
-  [Vai tro, su kien, khoang thoi gian de danh gia]
+OWNER / MILESTONE:
+  [Accountable role, event, evaluation window]
 
-QUYET DINH SAU THU:
-  [Giu, sua, mo rong, dung]
+POST-TRIAL DECISION:
+  [Keep, adjust, expand, stop]
 ~~~
 
-Đây là cải tiến **hệ thống**, không phải cuộc họp để hỏi “ai đã viết lỗi đó?”.
+This improves **the system**, not hunting "who wrote that bug?"
 
-## 16. Workshop 90 phút: chuyển từ “thêm test” sang “đúng rủi ro”
+## 16. 90-Minute Workshop: Shifting From "Add Tests" to "Target Risks"
 
-Nhóm có thể làm workshop với Product Owner, Developers, tester, người phụ trách vận hành và chuyên gia cần thiết. Thời lượng chỉ minh họa; không phải Scrum event hoặc nghi thức XP bắt buộc.
+Run with Product Owner, Developers, testers, operations, and fitting specialists. Timings are illustrative, not mandatory Scrum events or XP rituals.
 
-| Thời lượng | Hoạt động | Sản phẩm đầu ra |
+| Duration | Activity | Deliverable |
 |---|---|---|
-| **0–10 phút** | Chọn một hành trình có giá trị và vấn đề đã quan sát | Phát biểu outcome và nhóm người dùng |
-| **10–25 phút** | Liệt kê các tình huống thành công, lỗi, quyền, tải, khả năng dùng được | Bản đồ rủi ro và mức tác động |
-| **25–40 phút** | Đối chiếu test hiện có, môi trường và bằng chứng | Các khoảng trống; không chỉ số lượng test |
-| **40–55 phút** | Chọn kiểm chứng ở từng lớp và xác định guardrails | Chiến lược kiểm thử theo rủi ro |
-| **55–70 phút** | Xử lý tình huống “pipeline xanh nhưng lỗi production” | Phương án điều tra, release decision và ưu tiên |
-| **70–80 phút** | Thiết kế scorecard với metric contract | Ít chỉ số có định nghĩa và người dùng |
-| **80–90 phút** | Thống nhất một thử nghiệm nhỏ và mốc xem lại | Giả thuyết, trách nhiệm và cách kiểm tra kết quả |
+| **0–10 min** | Pick one valuable journey and observed problem | Outcome statement and user cohort |
+| **10–25 min** | List success, failure, permission, load, usability cases | Risk map and impact levels |
+| **25–40 min** | Audit current tests, environments, and evidence | Gap list beyond raw test counts |
+| **40–55 min** | Assign layered verification and define guardrails | Risk-based testing strategy |
+| **55–70 min** | Handle "green pipeline yet production bug" scenario | Investigation, release decision, priorities |
+| **70–80 min** | Design scorecard with metric contracts | Focused defined metrics with owners |
+| **80–90 min** | Agree one small experiment and review checkpoint | Hypothesis, ownership, evaluation plan |
 
-### 16.1. Các thẻ vai trò
+### 16.1. Role Cards
 
-**Product Owner:** “Học viên đã thanh toán đôi khi không vào được bài, nhưng đội báo 99% test pass. Tôi muốn biết có nên mở rộng cho đợt khai giảng không. Hãy cho tôi rủi ro và lựa chọn, không chỉ số test.”
+**Product Owner:** "Paying learners sometimes can't enter lessons, yet reports show 99% test pass. Should we open wide for launch? Give me risks and options, not test counts."
 
-**Developer:** “Bộ unit tests chạy nhanh nhưng mock luôn trả SUCCESS. Có dấu hiệu callback lặp và tranh chấp ghi dữ liệu. Tôi có thể đưa ra kế hoạch kiểm chứng/ràng buộc dữ liệu.”
+**Developer:** "Unit suites fly because mocks always return SUCCESS. Signs point to duplicate callbacks and write races. I can propose data constraints and verification plans."
 
-**Tester:** “Hai test security quan trọng chưa có bằng chứng trên build hiện tại; bộ E2E bị flaky. Tôi cần phân biệt lỗi hệ thống với lỗi test và đề xuất gate phù hợp.”
+**Tester:** "Two key security checks lack current-build evidence; E2E is flaky. I must separate app bugs from test faults and propose fitting gates."
 
-**Vận hành:** “Tải giờ cao điểm khác staging; cần định nghĩa SLI, monitoring và phương án giảm ảnh hưởng/khôi phục.”
+**Operations:** "Launch traffic differs from staging; we need SLIs, monitoring, and containment/recovery plans."
 
-**Người học/người dùng:** “Trang đơn hiển thị ‘Đang xử lý’ nhưng tôi không biết khi nào được vào bài hoặc có cần thanh toán lại không.”
+**Learner / User:** "Order page says 'Processing' yet I have no idea when I can study or if I should pay again."
 
-### 16.2. Tình huống bổ sung giữa workshop
+### 16.2. Mid-Workshop Twist
 
-Người hướng dẫn đưa thông tin mới:
+Facilitator injects:
 
-> “Có một test truy cập trái quyền thất bại trên build mới. Nhưng 1.249 test khác pass, nhóm marketing muốn phát hành ngay.”
+> "One unauthorized-access test failed on the new build. Yet 1,249 others passed, and marketing wants to ship immediately."
 
-Người tham gia cần làm rõ:
+Participants clarify:
 
-- Test thất bại có thể là lỗi sản phẩm hay test/môi trường? Cần bằng chứng gì?
-- Tác động nếu quyền truy cập sai là gì? Ai có thẩm quyền quyết định?
-- Có thể cô lập/hoãn phạm vi mà vẫn bảo đảm an toàn không?
-- Kết quả test suite có được báo trung thực không?
-- Khi nào quyết định phát hành có thể được xem lại?
+- Does the failure reflect a real product bug or test/env fault? What evidence proves it?
+- What is the blast radius of wrong access? Who owns the decision?
+- Can affected scope be isolated/deferred safely?
+- Are suite results reported truthfully?
+- When can release readiness be re-evaluated?
 
-**Đáp án không thể đơn giản là “99,9% pass nên cho qua”.** Cũng không phải mọi fail đều có mức nguy hiểm giống nhau. Phải xét bản chất rủi ro, trạng thái chứng cứ và guardrails.
+**The answer cannot simply be "99.9% passed so ship."** Nor do all failures carry identical weight. Weigh risk nature, evidence state, and guardrails.
 
-### 16.3. Tiêu chí quan sát workshop
+### 16.3. Workshop Quality Criteria
 
-Đội làm tốt khi:
+A team succeeds when it:
 
-1. Nêu rõ **người dùng cần hoàn tất việc gì**.
-2. Ưu tiên những rủi ro **có tác động thật**, không chỉ vùng code dễ test.
-3. Nêu test nào phù hợp ở **lớp kiểm chứng nào** và vì sao.
-4. Có bằng chứng theo build và môi trường thay vì chỉ bảng số lượng.
-5. Phân biệt DoD, acceptance và release decision.
-6. Nêu rủi ro còn mở trung thực.
-7. Có ít chỉ số outcome/quality/flow với định nghĩa rõ.
-8. Chọn một thay đổi có thể thử và xem lại thay vì thêm mục tiêu test count tùy ý.
+1. States clearly **what users must finish**.
+2. Prioritizes **high-impact risks**, not just easy-to-test code.
+3. Matches each test to the **right verification layer** with rationale.
+4. Ties evidence to build and environment beyond raw tally tables.
+5. Separates DoD, acceptance, and release decisions.
+6. Exposes open risks honestly.
+7. Tracks focused outcome/quality/flow metrics with clear contracts.
+8. Chooses one testable experiment rather than arbitrary test-count quotas.
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercises
 
-### Bài tập A — Bộ test lớn nhưng sai chỗ
+### Exercise A — Huge Suite Targeting Wrong Risks
 
-Một nhóm có **2.000 unit tests** kiểm tra validation và mapping. Họ chưa có test kiểm tra phân quyền API, callback thanh toán lặp hay timeout của nhà cung cấp. Lãnh đạo nói “đã có hai nghìn test nên không cần kiểm tra thêm”.
+A team maintains **2,000 unit tests** for validation and mapping. They lack tests for API authorization, duplicate payment callbacks, or vendor timeouts. Leadership says "we have two thousand tests, no extra testing needed."
 
-**Yêu cầu:** Phản biện lập luận; nêu ba rủi ro cần ưu tiên và một chiến lược kiểm chứng cụ thể.
+**Task:** Critique this reasoning; identify three priority risks and a concrete verification strategy.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Test count cho biết số ca test, không nói những rủi ro quan trọng được bao phủ. Nhóm cần kiểm tra server-side authorization bằng các tài khoản khác nhau; dùng integration/concurrency tests với DB để xác minh callback lặp và cấp quyền đúng một lần; thử timeout, trạng thái PENDING và khả năng phục hồi theo chính sách. Có thể bổ sung acceptance examples và E2E cho hành trình đầu-cuối. Cần xem build/môi trường, kết quả thực, DoD và outcome người học thay vì chỉ đếm test.
+Test count reflects quantity of checks, not coverage of critical risks. The team needs server-side authorization tests across distinct accounts; DB integration/concurrency checks proving single access grant on duplicate callbacks; and failure/timeout checks covering PENDING states and recovery per policy. Add acceptance examples and selective E2E for the core end-to-end journey. Evaluate build/environment evidence, DoD, and learner outcomes rather than counting tests.
 
 </details>
 
-### Bài tập B — Tính pass rate và tìm điểm mù
+### Exercise B — Calculating Pass Rate and Finding Blind Spots
 
-Báo cáo cho biết:
+Report states:
 
-- Có **1.200 test** trong repository.
-- CI chọn chạy **1.080 test**.
-- Trong đó **1.058 pass**, **22 fail**.
-- Một số test không chạy là kiểm tra bảo mật ở môi trường chuyên biệt.
+- **1,200 tests** in repository.
+- CI executes **1,080 tests**.
+- **1,058 pass**, **22 fail**.
+- Excluded tests include security checks in a specialized environment.
 
-**Yêu cầu:** Tính pass rate của lượt CI đã chọn, giải thích vì sao không được nói “sản phẩm đúng X%”, và nêu bốn thông tin cần bổ sung.
+**Task:** Compute the executed pass rate, explain why you cannot say "product is X% right", and list four missing details needed.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Pass rate của lượt chạy là \(1058/1080\times100\%\approx97{,}96\%\). Nó không phải tỷ lệ sản phẩm đúng vì suite có phạm vi giới hạn, 120 test không được chạy trong lượt này và 22 fail có thể thuộc các mức tác động rất khác nhau. Cần biết test nào không chạy và lý do; nội dung/mức nghiêm trọng của fail; build/môi trường/data; các hành vi quan trọng chưa kiểm chứng; độ tin cậy suite; kết quả rủi ro sản phẩm và DoD.
+Executed pass rate is \(1058/1080\times100\%\approx97{,}96\%\). It never equals product correctness because the suite has limited scope, 120 tests stayed unrun, and the 22 failures may carry severe impact. Missing info includes: which tests skipped and why; exact nature and severity of failures; build/environment/data details; unverified critical behaviors; suite reliability; product risk state and DoD status.
 
 </details>
 
-### Bài tập C — Coverage 100% nhưng một quy tắc sai
+### Exercise C — 100% Coverage Yet Broken Rule
 
-Đội có **100% line coverage** cho hàm xét quyền vào khóa. Tuy nhiên, logic dùng:
+A team hits **100% line coverage** on the course-access function. Logic reads:
 
 ~~~java
 return paymentConfirmed || !accountSuspended;
 ~~~
 
-Trong khi yêu cầu là phải **có xác nhận thanh toán hợp lệ và tài khoản không bị đình chỉ**.
+Business rules require **confirmed valid payment and unsuspended account**.
 
-**Yêu cầu:** Vì sao line coverage không phát hiện sai? Hãy viết bảng tối thiểu ba trường hợp đầu vào và đầu ra đúng.
+**Task:** Why did line coverage miss the bug? Write a minimum table of three input/output cases.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Coverage chỉ cho biết dòng được chạy qua, không bảo đảm assertion về kết quả mong đợi. Với mô hình đơn giản, logic đúng là \`paymentConfirmed && !accountSuspended\`. Các trường hợp cần kiểm tra:
+Line coverage proves code ran, not that assertions verified expected outputs. In this simple model, right logic is `paymentConfirmed && !accountSuspended`. Cases to test:
 
-| paymentConfirmed | accountSuspended | Quyền mong đợi |
+| paymentConfirmed | accountSuspended | Expected Access |
 |---|---|---|
-| true | false | Cho phép |
-| true | true | Từ chối |
-| false | false | Từ chối |
-| false | true | Từ chối |
+| true | false | Allow |
+| true | true | Deny |
+| false | false | Deny |
+| false | true | Deny |
 
-Trong sản phẩm thật phải kiểm tra thêm quyền sở hữu, khóa học, nguồn xác nhận và điều kiện nghiệp vụ khác. Một unit test của hàm trên chưa thể thay thế kiểm tra phân quyền API và dữ liệu.
+Real systems must also verify ownership, course scope, trusted confirmation sources, and business rules. Unit tests on this helper never replace API and data authorization checks.
 
 </details>
 
-### Bài tập D — Một test bảo mật fail giữa 999 test pass
+### Exercise D — One Security Failure Among 999 Passes
 
-Lượt CI cuối có 999 test pass và 1 test thất bại: tài khoản B có thể truy cập chi tiết đơn hàng của A. Product Owner hỏi có thể phát hành vì tỷ lệ pass là 99,9% không.
+Final CI run shows 999 passes and 1 failure: account B reads A's order details. The Product Owner asks if they can release at 99.9% pass.
 
-**Yêu cầu:** Bạn đề xuất quyết định nào và cần xác minh gì trước khi kết luận?
+**Task:** Propose a decision and what must be verified before concluding.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Không dùng trung bình pass rate để bù một lỗi phân quyền nghiêm trọng. Trước hết xác minh test có phản ánh lỗi sản phẩm thật, môi trường, tài khoản và quyền dữ liệu; nếu lỗi đã xác nhận, xử lý theo guardrail và chính sách release, không phát hành phạm vi có rủi ro chưa được kiểm soát. Đội có thể sửa lỗi, kiểm tra regression hoặc giới hạn/hoãn phạm vi có thẩm quyền nếu an toàn và quy định cho phép. Báo cáo trung thực những test đã chạy và rủi ro còn mở.
+Never let average pass rates excuse a critical authorization flaw. First verify whether the test reveals a real product bug, environment glitch, or data setup issue; once confirmed, enforce guardrails and release policy—never ship scope carrying unmitigated risk. Fix, run regression checks, or safely isolate/defer affected scope under proper authority and policy. Report executed tests and open risks truthfully.
 
 </details>
 
-### Bài tập E — Tính defect escape ratio
+### Exercise E — Computing Defect Escape Ratio
 
-Một release có **27 lỗi được xác nhận trước release** và **3 lỗi được xác nhận sau release** trong cửa sổ theo dõi nhất quán. Release tiếp theo có 42 lỗi trước và 2 lỗi sau.
+Release 1 logs **27 defects confirmed pre-release** and **3 confirmed post-release** within a consistent tracking window. Release 2 logs 42 pre-release and 2 post-release.
 
-**Yêu cầu:** Tính tỷ lệ theo công thức trong bài. Có thể kết luận release thứ hai tốt hơn chỉ từ tỷ lệ này không?
+**Task:** Compute ratios per the lesson formula. Can you conclude Release 2 was better solely from these ratios?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Release 1: \(3/(27+3)\times100\%=10\%\). Release 2: \(2/(42+2)\times100\%\approx4{,}55\%\). Tỷ lệ release 2 thấp hơn trong định nghĩa này, nhưng không đủ kết luận chất lượng tổng tốt hơn. Cần xem mức nghiêm trọng, lượng người dùng, mức sử dụng, loại công việc, năng lực phát hiện trước release, mức tin cậy của báo lỗi và cửa sổ thời gian. Một lỗi sau release liên quan lộ dữ liệu có thể quan trọng hơn nhiều lỗi UI.
+Release 1: \(3/(27+3)\times100\%=10\%\). Release 2: \(2/(42+2)\times100\%\approx4{,}55\%\). Release 2 shows a lower ratio under this definition, yet cannot alone prove superior overall quality. Weigh severity, user count, traffic, work type, pre-release detection rigor, bug-reporting honesty, and window lengths. One post-release data leak outweighs numerous minor UI glitches.
 
 </details>
 
-### Bài tập F — Tỷ lệ hoàn tất tăng vì thay mẫu số
+### Exercise F — Completion Rate Climbs via Denominator Shift
 
-Giai đoạn trước:
+Prior period:
 
-- 1.000 phiên bắt đầu ghi danh.
-- 850 phiên hoàn tất.
+- 1,000 sessions started enrollment.
+- 850 completed.
 
-Giai đoạn sau:
+Later period:
 
-- 1.000 phiên bắt đầu.
-- 100 phiên gặp lỗi bị loại khỏi báo cáo.
-- 810 phiên hoàn tất.
+- 1,000 sessions started.
+- 100 failing sessions excluded from report.
+- 810 completed.
 
-Báo cáo mới công bố **90%** so với **85%** trước đó.
+New report announces **90%** versus **85%** earlier.
 
-**Yêu cầu:** Phân tích cách thay mẫu số làm kết quả trông tốt lên và đề xuất metric contract.
+**Task:** Analyze how shifting the denominator inflated results and propose a metric contract.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Giai đoạn trước \(850/1000=85\%\). Giai đoạn sau báo \(810/900=90\%\) vì loại 100 phiên lỗi; nếu các phiên đó vẫn thuộc đối tượng đủ điều kiện và là trải nghiệm lỗi thật, phép so sánh đồng nhất sẽ là \(810/1000=81\%\). Không được loại chúng chỉ để làm số đẹp. Cần thống nhất sự kiện bắt đầu/kết thúc, tập người dùng đủ điều kiện, trường hợp loại trừ hợp lý, cửa sổ và cách đếm trùng, đồng thời ghi khi định nghĩa thay đổi. Cần điều tra nguyên nhân 100 phiên lỗi trước khi kết luận.
+Prior period \(850/1000=85\%\). Later period reports \(810/900=90\%\) by dropping 100 failed sessions; if those belonged to eligible users experiencing real errors, consistent comparison yields \(810/1000=81\%\). Never exclude failures just to pretty numbers. Lock start/end events, eligible populations, valid exclusions, windows, deduplication, and versioned annotations whenever definitions change—and investigate the 100 failing sessions first.
 
 </details>
 
-### Bài tập G — Test flaky hay bug cạnh tranh?
+### Exercise G — Flaky Test or Concurrency Bug?
 
-Một integration test kiểm tra cấp quyền đúng một lần khi nhận hai callback đồng thời. Test fail khoảng một trong mười lần trên CI, pass trên máy Developers. Nhóm muốn gắn \`@Disabled\` và chạy lại cho tới lúc pipeline xanh.
+An integration test checking single access grant on concurrent callbacks fails roughly 1 in 10 CI runs while passing locally. The team wants to add `@Disabled` and rerun until CI turns green.
 
-**Yêu cầu:** Tại sao hành động đó rủi ro? Đề xuất kế hoạch điều tra.
+**Task:** Why is that risky? Propose an investigation plan.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Test không ổn định có thể là race condition thật trong code hoặc dữ liệu, không chỉ lỗi suite. Cần lưu kết quả, cấu hình, timing, transaction, dữ liệu và concurrency; thử tái hiện có kiểm soát, kiểm tra idempotency, khóa/ràng buộc DB, tính nguyên tử và setup/cleanup của test. Nếu phải quarantine tạm, ghi rủi ro và phương án kiểm chứng thay thế với người có thẩm quyền, không âm thầm bỏ quality gate. Pipeline xanh sau retry không chứng minh không có bug.
+Intermittent failures often reveal real race conditions in code or data, not harmless suite noise. Save run logs, configs, timing, transactions, data, and concurrency details; reproduce under controlled runs checking idempotency, DB locks/constraints, atomicity, and test isolation/cleanup. If temporary quarantine is truly necessary, record risk and alternate checks with proper owners—never silently drop quality gates. Green builds via reruns never prove absence of bugs.
 
 </details>
 
-### Bài tập H — Chọn bộ kiểm thử theo rủi ro
+### Exercise H — Choosing Tests by Risk
 
-Đội chỉ có nguồn lực để bổ sung **ba hoạt động kiểm chứng** trong Sprint. Backlog có: thay biểu tượng khóa, sửa luật phân quyền, thêm phương thức thanh toán mới, đổi cỡ chữ trang chủ, thay retry khi nhà cung cấp timeout.
+Team capacity supports **three verification investments** this Sprint. Backlog items: swap course icon, update authorization rules, add new payment method, adjust homepage font size, update timeout retries.
 
-**Yêu cầu:** Đề xuất ba hoạt động được ưu tiên, giải thích rủi ro và lý do không chỉ chọn những test dễ viết.
+**Task:** Pick three priorities, explain risks, and explain why not to pick whichever tests are easiest to write.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Một lựa chọn hợp lý: (1) API/security tests phân quyền với nhiều tài khoản; (2) contract/integration tests cho phương thức thanh toán mới, gồm trạng thái và nguồn xác thực; (3) failure/retry/idempotency integration tests cho timeout và callback lặp. Cần xem tính bắt buộc của từng phạm vi và ràng buộc release; các thay đổi UI vẫn phải được kiểm tra theo DoD nhưng không nên ưu tiên số lượng test dễ viết khi rủi ro giao dịch và dữ liệu lớn hơn.
+Sound prioritization: (1) multi-account API/security authorization tests; (2) contract/integration checks for the new payment method including status validation; (3) failure/retry/idempotency integration tests for timeouts and duplicate callbacks. Check mandatory obligations and release constraints; UI tweaks still follow DoD checks, yet scarce effort targets higher transaction and data risks rather than easy-to-count unit tests.
 
 </details>
 
-### Bài tập I — Đánh giá scorecard trước release
+### Exercise I — Evaluating a Pre-Release Scorecard
 
-Một bản phát hành có:
+Release snapshot:
 
-| Tín hiệu | Kết quả |
+| Signal | Result |
 |---|---|
-| 1.400 test pass | Có |
-| Một security test phân quyền chưa chạy trên build mới | Có |
-| Trạng thái PENDING đạt AC trên staging | Có |
-| Test tải kỳ khai giảng | Chưa có |
-| Môi trường vận hành có cảnh báo | Có |
-| Đã thử với một nhóm học viên nhỏ | Có |
+| 1,400 tests pass | Yes |
+| One authz security test unrun on new build | Yes |
+| PENDING state meets AC on staging | Yes |
+| Launch-day load test | Missing |
+| Operations alerts configured | Yes |
+| Small learner pilot completed | Yes |
 
-**Yêu cầu:** Có thể phê duyệt mở rộng ngay cho toàn bộ học viên chỉ từ bảng này không? Cần hành động nào?
+**Task:** Can broad rollout to all learners be approved solely from this table? What actions are needed?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Không đủ. Cần xác định rủi ro phân quyền và điều kiện tải nào là guardrails của phạm vi dự kiến; chạy/đánh giá kiểm tra chưa có, công bố điều kiện môi trường và dữ liệu thực. Nếu cần, hoãn hoặc giới hạn rollout có kiểm soát theo chính sách và thẩm quyền, không để số test pass bù các khoảng trống. Đội cũng cần đánh giá DoD, khả năng khôi phục, sự cố và kết quả thử người dùng. Có thể phát hành các phần không chịu rủi ro theo phê duyệt phù hợp, nhưng không mặc định mở rộng toàn bộ.
+Insufficient. Confirm which authz risks and load targets act as guardrails for broad scope; run or evaluate missing checks and disclose environment/data conditions. If needed, hold or restrict rollout per policy and authority rather than letting 1,400 passes mask open gaps. Also check DoD, recovery readiness, incidents, and pilot feedback. Safe unimpacted parts may release with proper sign-off, yet broad expansion is unverified.
 
 </details>
 
-### Bài tập J — Scrum, Kanban và XP cùng bảo vệ chất lượng
+### Exercise J — Scrum, Kanban, and XP Together
 
-Một Scrum Team có Sprint Goal rõ nhưng cuối mỗi Sprint luôn có bảy PBI “Dev Complete” chờ QA. Đội có TDD cho code mới, nhưng integration tests chỉ được chạy trước release một lần. Người quản lý đề nghị thêm mục tiêu “mỗi Developer viết 30 unit tests”.
+A Scrum Team holds a crisp Sprint Goal yet finishes every Sprint with seven "Dev Complete" PBIs awaiting QA. They practice TDD on new code, yet integration tests run only once pre-release. A manager suggests requiring "every Developer writes 30 unit tests."
 
-**Yêu cầu:** Hãy đề xuất thay đổi có căn cứ từ ba cách tiếp cận.
+**Task:** Propose grounded changes from all three lenses.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Scrum: làm rõ DoD, không tính PBI chưa đạt DoD là Increment; dùng Daily Scrum và Retrospective để điều chỉnh kế hoạch/quy trình theo Sprint Goal, phối hợp test sớm. Kanban: trực quan hóa bước verification, kiểm soát WIP, xem work item age và kéo việc theo năng lực hạ nguồn. XP: duy trì TDD và thêm CI/integration tests phù hợp, làm thay đổi nhỏ và refactor có test bảo vệ. Đo Increment Done, lỗi, thời gian chờ và outcome chứ không giao KPI test count theo người.
+Scrum: enforce DoD strictly, excluding non-DoD PBIs from Increments; use Daily Scrum and Retrospective to adapt plans around the Sprint Goal and verify early. Kanban: visualize verification steps, cap WIP, watch work item age, and pull by downstream capacity. XP: keep TDD while adding CI/integration suites, small diffs, and test-protected refactoring. Track Done Increments, bugs, wait times, and outcomes—never individual unit-test quotas.
 
 </details>
 
-### Bài tập K — Acceptance test xanh nhưng người học vẫn cần hỗ trợ
+### Exercise K — Green Acceptance Tests Yet Support Spikes
 
-Tất cả tests về nhãn trạng thái thanh toán đạt: khi PENDING hiện “Đang xử lý”. Nhưng số người học liên hệ hỗ trợ về việc “khi nào được vào khóa?” vẫn cao.
+All payment-status label tests pass: PENDING shows "Processing." Yet learners flood support asking "when do I get into my course?"
 
-**Yêu cầu:** Phân biệt verification và validation, đề xuất một thí nghiệm và cách đo.
+**Task:** Distinguish verification from validation, propose an experiment, and state how to measure it.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Verification xác nhận UI hiển thị nhãn đúng theo AC trong điều kiện test; validation cho thấy thông điệp có thể chưa giúp người học hiểu bước tiếp theo. Có thể thử nội dung bổ sung về thời điểm kiểm tra và cách liên hệ hỗ trợ với nhóm người dùng phù hợp, quan sát khả năng hoàn tất tác vụ và tỷ lệ yêu cầu hỗ trợ theo mẫu số người dùng. Giữ nguyên tính đúng đắn trạng thái và quyền học; không sử dụng UX experiment để bỏ kiểm tra thanh toán.
+Verification confirms UI renders the exact AC label under test; validation shows users still lack clarity on next steps. Experiment with clearer copy explaining check timing and support paths on an appropriate cohort, tracking task completion and support rate per active user denominator. Preserve status accuracy and access controls; never use UX tests to weaken payment verification.
 
 </details>
 
-### Bài tập L — Quan hệ nhân quả khi nhiều thứ đổi cùng lúc
+### Exercise L — Causality When Multiple Things Change Simultaneously
 
-Sau khi đội bổ sung integration tests, họ đồng thời nâng database, thay cách đo conversion và triển khai lại UX. Lỗi production giảm và conversion tăng trong hai tuần.
+Alongside adding integration tests, the team upgraded their database, altered conversion tracking, and redesigned UX. Production bugs dropped and conversion climbed over two weeks.
 
-**Yêu cầu:** Có thể tuyên bố “integration tests đã làm conversion tăng” không? Nêu cách diễn giải thận trọng và bước tiếp theo.
+**Task:** Can we declare "integration tests raised conversion"? State a cautious interpretation and next steps.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Chưa thể kết luận quan hệ nhân quả vì nhiều biến đổi xảy ra cùng lúc, cách đo conversion cũng thay đổi và thời gian quan sát ngắn. Có thể nói “gói thay đổi cho tín hiệu tích cực trong giai đoạn này; chúng ta cần xác minh metric contract và theo dõi thêm”. Tiếp tục xem sự cố theo mức độ, outcome theo cohort, rủi ro được kiểm chứng và chất lượng test; nếu cần, thiết kế thí nghiệm/so sánh phù hợp với an toàn và khả năng phân đoạn, không suy luận từ hai điểm dữ liệu.
+Causality cannot be proven since multiple variables shifted simultaneously, conversion metrics changed, and observation spanned just two weeks. State instead: "the combined changes show positive signals over this window; we must audit the metric contract and continue observing." Keep tracking incident severity, cohort outcomes, risk verification, and test reliability; design controlled comparisons where safe rather than leaping from two data points.
 
 </details>
 
-## 18. Checklist tự đánh giá chất lượng kết quả
+## 18. Self-Assessment Checklist for Outcome Quality
 
-Hãy chọn một **hành trình người dùng thực tế** và trả lời bằng bằng chứng thay vì cảm giác “đã có nhiều test”:
+Pick one **real user journey** and answer with evidence instead of "we have lots of tests":
 
-1. Đội có biết **người dùng cần đạt kết quả gì** và tại sao quan trọng không?
-2. Có định nghĩa tác vụ **thành công/thất bại** theo nguồn dữ liệu đáng tin không?
-3. Test suite hiện kiểm tra những **hành vi và rủi ro cụ thể nào**?
-4. Có phân biệt số test được lưu, được chọn chạy, bị skip/quarantine và thực sự pass không?
-5. Test quan trọng có assertion có khả năng thất bại khi implementation sai không?
-6. Coverage có được dùng để tìm khoảng trống thay vì làm tỷ lệ chất lượng tổng không?
-7. Có những AC quan trọng chưa có test hoặc bằng chứng phù hợp không?
-8. Các trường hợp lỗi, biên, lặp, đồng thời và tài khoản khác đã được xem xét theo rủi ro chưa?
-9. Test trên mock có được bổ sung bằng integration/contract tests khi cần không?
-10. Hệ thống có kiểm chứng quyền ở server-side, không chỉ ẩn UI không?
-11. Test data và môi trường có đủ đại diện cho phạm vi kết luận không?
-12. Có quản lý phiên bản build, môi trường, kết quả chạy và giới hạn test evidence không?
-13. Test thất bại có được điều tra và công bố thay vì chạy lại cho tới lúc xanh không?
-14. Các test bị quarantine có người chịu trách nhiệm, rủi ro và mốc sửa không?
-15. Chất lượng pipeline được xem qua tính ổn định, độ nhanh và khả năng phát hiện hồi quy không?
-16. Có phân biệt acceptance criteria/test với Definition of Done không?
-17. Một PBI chưa đạt DoD có được giữ ngoài Increment Done trong Scrum không?
-18. Đội có kiểm tra khả năng dùng được, accessibility, hiệu năng và bảo mật theo điều kiện sản phẩm không?
-19. Có đo độ tin cậy/sự cố production theo mức ảnh hưởng thật không?
-20. Chỉ số lỗi sau release có nêu định nghĩa, cửa sổ, mức sử dụng và severity không?
-21. Có một hoặc vài chỉ số outcome người dùng đi cùng metric kỹ thuật không?
-22. Các tỷ lệ có cùng tử số/mẫu số, điều kiện loại trừ và cửa sổ khi so sánh không?
-23. Độ trễ có được nhìn qua phân phối và tải thay vì chỉ trung bình không?
-24. Những rủi ro không chấp nhận được có guardrails rõ không?
-25. Nếu chất lượng chưa đủ, có thể chọn giảm phạm vi hoặc thay đổi cách triển khai thay vì hạ chuẩn không?
-26. Người có thẩm quyền có đủ thông tin để quyết định release theo phạm vi không?
-27. Kanban/WIP có giúp tránh hàng chờ “Dev Complete chờ QA” vô hạn không?
-28. TDD, CI, refactoring có được chọn để bảo vệ thay đổi hay chỉ để đạt điểm số công cụ không?
-29. Sprint Review/feedback có dùng Increment thật và dữ liệu người dùng không?
-30. Retrospective có đưa ra một cải tiến chất lượng nhỏ có thể đo/quan sát không?
-31. Nhóm có khuyến khích báo lỗi sớm và trung thực thay vì thưởng cho số lỗi bằng không không?
-32. Nếu số test giảm nhưng bằng chứng quan trọng tốt hơn, nhóm có biết đánh giá đúng không?
-33. Nếu số test tăng nhưng lỗi người dùng vẫn tăng, nhóm có điều tra rủi ro và nguyên nhân không?
-34. Có đang nhầm một giai đoạn chưa thấy lỗi với bằng chứng mọi trường hợp đều đúng không?
-35. Những thay đổi quy trình có được xem lại theo outcome, rủi ro, chất lượng và khả năng giao hàng bền vững không?
+1. Does the team know **what outcome users need** and why it matters?
+2. Are task **success/failure** definitions grounded in reliable data sources?
+3. Which **specific behaviors and risks** does the current suite test?
+4. Do reports distinguish stored, executed, skipped/quarantined, and truly passing tests?
+5. Do key assertions reliably fail when implementations break?
+6. Is coverage used to find blind spots rather than serving as a total quality score?
+7. Do any critical ACs lack fitting tests or evidence?
+8. Are errors, boundaries, retries, concurrency, and cross-account risks checked proportionally?
+9. Are mocked tests backed by integration/contract checks where real boundaries matter?
+10. Are permissions enforced and tested server-side, beyond hiding UI controls?
+11. Do test data and environments sufficiently represent claimed conclusions?
+12. Are build versions, environments, run outcomes, and evidence limits tracked?
+13. Are test failures investigated and disclosed rather than retried until green?
+14. Do quarantined tests carry explicit owners, risks, and fix deadlines?
+15. Is pipeline quality judged by stability, speed, and regression-detection power?
+16. Are acceptance criteria/tests separated cleanly from Definition of Done?
+17. Are non-DoD PBIs excluded from Done Increments in Scrum?
+18. Are usability, accessibility, performance, and security verified per product needs?
+19. Are production reliability and incidents measured by real impact?
+20. Do post-release defect metrics specify definitions, windows, traffic scale, and severity?
+21. Do user outcome metrics accompany technical metrics?
+22. Do compared ratios lock identical numerators, denominators, exclusions, and windows?
+23. Is latency inspected across distributions and load rather than averages alone?
+24. Are unacceptable risks protected by crisp guardrails?
+25. When quality falls short, can scope shrink or deployment adapt instead of lowering standards?
+26. Do authorized decision-makers have enough evidence for scoped release calls?
+27. Do Kanban/WIP practices prevent endless "Dev Complete awaiting QA" queues?
+28. Are TDD, CI, and refactoring chosen to protect change rather than chasing tool scores?
+29. Do Sprint Reviews and feedback rely on real Increments and user data?
+30. Do Retrospectives yield small, measurable/observable quality improvements?
+31. Does the team reward early, honest bug reporting instead of zero-bug targets?
+32. If test counts drop while key risk evidence improves, does the team recognize the gain?
+33. If test counts climb while user bugs rise, does the team investigate risks and root causes?
+34. Does the team avoid mistaking a quiet period without incidents for proof zero bugs exist?
+35. Are process changes judged by outcomes, risk, quality, and sustainable delivery?
 
-Nếu nhiều câu trả lời chưa rõ, hãy bắt đầu từ **một luồng có rủi ro hoặc đau đớn rõ nhất**. Liệt kê ba điều có thể đi sai và hậu quả, tìm test/evidence hiện có, bổ sung một cách kiểm chứng phù hợp, rồi xem thay đổi có cải thiện chất lượng thực hay không. **Không cần bắt đầu bằng mục tiêu thêm hàng trăm test.**
+If many answers stay unclear, start with **one clearly risky or painful flow**. List three ways it can fail and their consequences, audit current tests/evidence, add one fitting verification, and observe whether real quality moves. **Never begin with a goal to write hundreds of random tests.**
 
-## 19. Tổng kết
+## 19. Summary
 
-- **Test count đo số test, không đo trực tiếp chất lượng sản phẩm.** Mỗi test có độ sâu, phạm vi, assertion và khả năng phát hiện lỗi khác nhau.
-- **Pass rate cần đúng mẫu số và bối cảnh.** Một test bảo mật thất bại có thể quan trọng hơn hàng nghìn test thành công; test bị skip, quarantine hoặc không chạy phải được công bố.
-- **Code coverage không đồng nghĩa correctness.** Ngay cả 100% line/branch coverage cũng có thể bỏ sót yêu cầu sai, lỗi tích hợp, quyền, cạnh tranh, hiệu năng hoặc trải nghiệm.
-- **Đánh giá chất lượng theo nhiều chiều:** tính đúng đắn, tin cậy, bảo mật, khả năng truy cập, hiệu năng, khả năng sử dụng và vận hành tùy bối cảnh.
-- **Liên kết nhu cầu → AC → kiểm thử → evidence → DoD → outcome.** Các mắt xích hỗ trợ nhau nhưng không thể đánh đồng.
-- **Kiểm thử theo rủi ro** để đặt công sức vào hành vi và hậu quả quan trọng, không phân bổ chỉ dựa trên số dòng code hoặc mục tiêu test count.
-- **Dùng nhiều lớp bằng chứng**: unit, API, integration, E2E, exploratory, security, accessibility, performance và production observation khi phù hợp.
-- **Bộ test phải đáng tin.** Flaky, skipped, test data yếu hoặc mock không thực tế có thể làm tín hiệu sai; CI nhanh chỉ có giá trị khi kiểm tra đúng điều cần kiểm tra.
-- **Quality scorecard nên có guardrails.** Không cộng coverage, test pass và velocity thành một “tỷ lệ chất lượng” có thể bù một lỗ hổng nghiêm trọng.
-- **Scrum bảo vệ Increment và DoD; Kanban làm rõ dòng công việc chưa hoàn tất; XP giúp tạo kiểm thử và tích hợp thường xuyên.** Các cơ chế đều hướng tới phản hồi sớm và chất lượng bền vững.
-- **Đo kết quả người dùng và vận hành**, đồng thời cẩn trọng với mẫu số, cohort, severity, điều kiện môi trường và những thay đổi đồng thời khi so sánh trước–sau.
-- **Chất lượng liên tục là học và cải tiến theo bằng chứng**, không phải một cuộc thi số test mỗi Sprint.
+- **Test count measures quantity of tests, not product quality directly.** Tests vary hugely in depth, scope, assertions, and fault-detection power.
+- **Pass rates require strict denominators and context.** One failing security check outweighs a thousand green unit checks; skipped, quarantined, and unexecuted tests must stay transparent.
+- **Code coverage never guarantees correctness.** Even 100% line/branch coverage misses wrong requirements, integration gaps, authz flaws, races, performance, and UX.
+- **Evaluate quality across dimensions:** correctness, reliability, security, accessibility, performance, usability, and operability by context.
+- **Connect needs → AC → tests → evidence → DoD → outcomes.** Links reinforce one another without becoming synonyms.
+- **Risk-based testing** steers effort toward high-stakes behaviors and consequences, never splitting effort by lines of code or arbitrary test quotas.
+- **Combine multiple evidence layers:** unit, API, integration, E2E, exploratory, security, accessibility, performance, and production observation where fitting.
+- **Suites must stay trustworthy.** Flakiness, silent skips, toy data, and unrealistic mocks distort signals; fast CI holds value only when checking the right things.
+- **Scorecards need guardrails.** Never average coverage, pass rate, and velocity into a single "quality %" that masks severe vulnerabilities.
+- **Scrum protects Increments and DoD; Kanban exposes unfinished verification queues; XP enables frequent testing and integration.** All aim at early feedback and sustainable quality.
+- **Measure user and operational outcomes**, guarding denominators, cohorts, severity, environments, and confounders in before–after comparisons.
+- **Continuous quality means evidence-based learning and improvement**, never a Sprint test-counting contest.
 
-Trước một lần phát hành, câu hỏi tốt không phải:
+Before releasing, the sharpest question is not:
 
-> “Chúng ta đã viết thêm được bao nhiêu bài kiểm thử?”
+> "How many more tests did we write?"
 
-Mà là:
+It is:
 
-> **“Người dùng cần hoàn thành điều gì, những rủi ro có tác động lớn đã được kiểm chứng trên phiên bản nào, điều gì còn chưa biết, chất lượng tối thiểu đã được giữ và kết quả sử dụng thực tế cho thấy chúng ta nên cải tiến điều gì tiếp?”**
+> **"What must users accomplish, which high-impact risks are verified on which build, what remains unknown, were minimum quality bars upheld, and what does real usage tell us to improve next?"**
 
-Khi trả lời được những câu hỏi ấy với bằng chứng cụ thể, đội đã chuyển từ **đếm hoạt động kiểm thử** sang **đánh giá chất lượng của kết quả**.
+Answering those questions with concrete evidence marks the shift from **counting testing activity** to **evaluating outcome quality**.
 
-## Tài liệu tham khảo định hướng
+## Guiding References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/): giá trị phần mềm hoạt động được, hợp tác khách hàng và phản hồi thay đổi.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html): chú trọng chất lượng kỹ thuật và thiết kế tốt, giao sản phẩm thường xuyên và cải tiến liên tục.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Scrum accountabilities, Increment và Definition of Done; Sprint Review, Sprint Retrospective và minh bạch–kiểm tra–thích ứng.
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): Definition of Workflow, kiểm soát WIP, SLE, throughput, cycle time và work item age.
-- **Kent Beck — _Test-Driven Development: By Example_**: vòng Red–Green–Refactor và cách dùng test làm phản hồi cho thiết kế.
-- **Lisa Crispin & Janet Gregory — _Agile Testing: A Practical Guide for Testers and Agile Teams_**: cộng tác chất lượng, kiểm thử trong Agile và những chiến lược kiểm chứng nhiều góc nhìn.
-- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/): ví dụ Given–When–Then trong specification by example/BDD; cần có thực thi và bằng chứng riêng.
-- [Google SRE Book — Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): SLI, SLO và thực hành quản lý độ tin cậy dịch vụ.
-- [DORA](https://dora.dev/): nghiên cứu và hướng dẫn về năng lực giao phần mềm, chất lượng thay đổi và vận hành tin cậy.
-- [W3C Web Accessibility Initiative (WAI)](https://www.w3.org/WAI/): hướng dẫn thiết kế và kiểm tra khả năng truy cập của ứng dụng web.
-- [OWASP Web Security Testing Guide](https://owasp.org/www-project-web-security-testing-guide/): các lĩnh vực và kỹ thuật kiểm tra bảo mật ứng dụng web theo rủi ro.
-- [ISTQB](https://www.istqb.org/): thuật ngữ và kiến thức nền về kiểm thử, cách thiết kế hoạt động kiểm chứng và quản lý chất lượng.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/): valuing working software, customer collaboration, and responding to change.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html): focus on technical excellence and good design, frequent delivery, and continuous improvement.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Scrum accountabilities, Increment and Definition of Done; Sprint Review, Sprint Retrospective, and transparency–inspection–adaptation.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): Definition of Workflow, WIP control, SLE, throughput, cycle time, and work item age.
+- **Kent Beck — _Test-Driven Development: By Example_**: Red–Green–Refactor loop and using tests as design feedback.
+- **Lisa Crispin & Janet Gregory — _Agile Testing: A Practical Guide for Testers and Agile Teams_**: quality collaboration, Agile testing, and multi-perspective verification strategies.
+- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/): Given–When–Then examples in specification by example/BDD; requires separate execution and evidence.
+- [Google SRE Book — Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): SLIs, SLOs, and service reliability practices.
+- [DORA](https://dora.dev/): research and guidance on software delivery performance, change quality, and reliable operations.
+- [W3C Web Accessibility Initiative (WAI)](https://www.w3.org/WAI/): guidance for designing and testing web accessibility.
+- [OWASP Web Security Testing Guide](https://owasp.org/www-project-web-security-testing-guide/): risk-based web application security testing domains and techniques.
+- [ISTQB](https://www.istqb.org/): foundational testing terminology, verification design, and quality management.

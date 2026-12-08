@@ -1,460 +1,460 @@
-# Cơ chế, chính sách và các đánh đổi khi thiết kế hệ điều hành
+# Mechanisms, Policies, and Trade-Offs in Operating System Design
 
-Một hệ điều hành phải chia sẻ CPU, bộ nhớ, thiết bị lưu trữ và thiết bị vào/ra cho nhiều chương trình cùng lúc. Nó cần cho phép ứng dụng sử dụng tài nguyên thuận tiện, đồng thời ngăn một chương trình làm hỏng dữ liệu của chương trình khác hoặc chiếm dụng toàn bộ máy. Để thực hiện điều đó, hệ điều hành cung cấp các **cơ chế (mechanisms)**: những công cụ nền tảng để thực hiện một chức năng. Trên các cơ chế ấy, hệ điều hành áp dụng **chính sách (policies)**: các quy tắc quyết định ai được dùng tài nguyên, dùng khi nào và dùng bao nhiêu.
+An operating system must share CPU, memory, storage devices, and I/O devices among many programs simultaneously. It needs to give applications convenient access to resources while preventing one program from corrupting another's data or monopolizing the entire machine. To achieve this, the operating system provides **mechanisms**: the foundational tools for carrying out a function. On top of those mechanisms, the operating system applies **policies**: the rules that decide who gets to use a resource, when, and how much.
 
-Ví dụ, bộ lập lịch có cơ chế chuyển ngữ cảnh, timer interrupt và hàng đợi runnable. Chính sách lập lịch quyết định luồng nào chạy tiếp theo, theo độ ưu tiên, thời hạn hay mức công bằng. Cơ chế và chính sách thường được tách riêng để có thể thay đổi cách phân bổ tài nguyên mà không phải viết lại phần thực thi cơ bản.
+For example, a scheduler has context-switching mechanisms, timer interrupts, and runnable queues. Scheduling policy decides which thread runs next based on priority, deadlines, or fairness. Mechanisms and policies are typically separated so resource allocation behavior can change without rewriting the underlying execution machinery.
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, bài học này kết nối tiến trình, luồng, CPU, bộ nhớ, hệ thống tệp, thiết bị, mạng và bảo vệ tài nguyên. Ta sẽ xem cách các quyết định thiết kế tạo ra những đánh đổi giữa hiệu năng, công bằng, độ trễ, độ tin cậy, bảo mật, tính linh hoạt và chi phí triển khai.
+Within the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this lesson connects processes, threads, CPU, memory, file systems, devices, networking, and resource protection. We examine how design choices create trade-offs across performance, fairness, latency, reliability, security, flexibility, and implementation cost.
 
-## 1. Cơ chế và chính sách: hai câu hỏi khác nhau
+## 1. Mechanisms and Policies: Two Different Questions
 
-**Cơ chế** trả lời câu hỏi: *Hệ điều hành có khả năng thực hiện điều gì và thực hiện bằng cách nào?* Cơ chế gồm các thao tác và cấu trúc dữ liệu cho phép kernel kiểm soát tài nguyên.
+**Mechanisms** answer the question: *What is the operating system capable of doing, and how does it do it?* Mechanisms comprise the operations and data structures that let the kernel control resources.
 
-**Chính sách** trả lời câu hỏi: *Hệ điều hành nên chọn phương án nào trong những phương án có thể thực hiện?* Chính sách thể hiện mục tiêu và quy tắc phân bổ.
+**Policies** answer the question: *Which option should the operating system choose among what is possible?* Policies express objectives and allocation rules.
 
-| Thành phần | Cơ chế | Chính sách |
+| Component | Mechanism | Policy |
 |---|---|---|
-| CPU | Timer interrupt, context switch, run queue | Round-robin, ưu tiên, fair scheduling, deadline |
-| Bộ nhớ | Page table, TLB, page fault handler, allocator | Trang nào được giữ, trang nào bị thay thế, mức overcommit |
-| Lưu trữ | Block I/O, cache, queue, filesystem interface | Thứ tự I/O, cache eviction, quota và cách phân bổ dung lượng |
-| Bảo vệ | User/kernel mode, privilege check, page permission | Ai được đọc, ghi, thực thi hoặc quản trị tài nguyên nào |
-| Mạng | Socket, packet queue, routing hook | Chính sách firewall, QoS, giới hạn tốc độ và ưu tiên traffic |
+| CPU | Timer interrupt, context switch, run queue | Round-robin, priority, fair scheduling, deadline |
+| Memory | Page table, TLB, page fault handler, allocator | Which pages are kept, which are replaced, overcommit level |
+| Storage | Block I/O, cache, queue, filesystem interface | I/O ordering, cache eviction, quotas, and space allocation strategy |
+| Protection | User/kernel mode, privilege check, page permissions | Who can read, write, execute, or administer which resource |
+| Networking | Socket, packet queue, routing hook | Firewall rules, QoS, rate limiting, and traffic prioritization |
 
-Ví dụ: timer interrupt cho phép kernel lấy lại quyền điều khiển CPU sau một khoảng thời gian. Đó là cơ chế. Chọn luồng nào được chạy tiếp theo là chính sách. Nếu thay Round-robin bằng một chính sách ưu tiên, cơ chế timer và context switch vẫn có thể được tái sử dụng.
+For example: a timer interrupt lets the kernel regain CPU control after an interval. That is a mechanism. Choosing which thread runs next is a policy. Replacing Round-robin with a priority policy can reuse the same timer and context-switch mechanisms.
 
-### Vì sao cần tách hai phần?
+### Why Separate the Two?
 
-- **Dễ thay đổi:** có thể thử chính sách mới mà không viết lại cơ chế quản lý ngắt hoặc chuyển ngữ cảnh.
-- **Dễ kiểm chứng:** cơ chế có thể được kiểm tra về tính đúng đắn và an toàn; chính sách được đánh giá theo mục tiêu như công bằng hoặc độ trễ.
-- **Tái sử dụng:** cùng một cơ chế có thể hỗ trợ nhiều chính sách hoặc nhiều lớp ứng dụng.
-- **Dễ mở rộng:** hệ điều hành có thể bổ sung chính sách theo loại workload, phần cứng hoặc yêu cầu triển khai.
+- **Easier to change:** new policies can be tried without rewriting interrupt handling or context switching.
+- **Easier to verify:** mechanisms can be verified for correctness and safety; policies can be evaluated against goals like fairness or latency.
+- **Reusability:** the same mechanism can support multiple policies or application classes.
+- **Extensibility:** the operating system can add policies tailored to workload type, hardware, or deployment requirements.
 
-Tuy vậy, ranh giới không phải lúc nào cũng tuyệt đối. Một chính sách có thể cần hỗ trợ từ cơ chế mới; một cơ chế được thiết kế với giả định nhất định có thể giới hạn các chính sách có thể triển khai. Tách lớp là nguyên tắc thiết kế để quản lý sự phụ thuộc, không phải quy tắc rằng hai phần không bao giờ ảnh hưởng nhau.
+Still, the boundary is not always absolute. A new policy may require support from a new mechanism; a mechanism designed with certain assumptions can constrain which policies are feasible. Layer separation is a design principle for managing dependencies, not a rule that the two parts never influence each other.
 
-## 2. Các mục tiêu nền tảng của hệ điều hành
+## 2. Foundational Goals of an Operating System
 
-Thiết kế hệ điều hành thường phải cân bằng nhiều mục tiêu:
+Operating system design usually balances several competing objectives:
 
-1. **Trừu tượng hóa (abstraction):** cung cấp giao diện thống nhất để ứng dụng không cần điều khiển trực tiếp từng chi tiết phần cứng.
-2. **Quản lý tài nguyên:** phân bổ và thu hồi CPU, RAM, thiết bị và dung lượng lưu trữ.
-3. **Bảo vệ và cô lập:** ngăn tiến trình truy cập trái phép hoặc ảnh hưởng ngoài phạm vi được phép.
-4. **Chia sẻ có kiểm soát:** cho phép các tiến trình trao đổi dữ liệu và dùng chung tài nguyên khi có quyền.
-5. **Hiệu năng:** giảm chi phí hệ thống, tận dụng phần cứng và giữ thông lượng cao.
-6. **Khả năng đáp ứng:** giới hạn thời gian chờ và giữ độ trễ trong phạm vi chấp nhận được.
-7. **Độ tin cậy và khả năng phục hồi:** xử lý lỗi thiết bị, lỗi tiến trình và lỗi phần mềm mà không làm hỏng toàn bộ hệ thống.
-8. **Tính di động và tương thích:** hỗ trợ nhiều nền tảng, ứng dụng và giao diện đã tồn tại.
-9. **Khả năng quản trị:** cho phép quan sát, cấu hình, cập nhật và chẩn đoán hệ thống.
+1. **Abstraction:** providing uniform interfaces so applications do not control individual hardware details directly.
+2. **Resource management:** allocating and reclaiming CPU, RAM, devices, and storage space.
+3. **Protection and isolation:** preventing processes from unauthorized access or interfering outside permitted bounds.
+4. **Controlled sharing:** allowing processes to exchange data and share resources when authorized.
+5. **Performance:** reducing system overhead, utilizing hardware well, and maintaining high throughput.
+6. **Responsiveness:** bounding wait times and keeping latency within acceptable limits.
+7. **Reliability and recoverability:** handling device errors, process crashes, and software bugs without bringing down the whole system.
+8. **Portability and compatibility:** supporting diverse platforms, applications, and legacy interfaces.
+9. **Manageability:** enabling observation, configuration, updates, and diagnostics.
 
-Không có một thiết kế tối ưu cho mọi workload. Hệ điều hành máy chủ ưu tiên thông lượng và khả năng phục vụ nhiều kết nối; hệ điều hành nhúng có thể ưu tiên kích thước nhỏ và thời gian đáp ứng xác định; hệ điều hành desktop cần phản hồi tốt cho tương tác người dùng; hệ điều hành thời gian thực chú trọng deadline.
+No single design is optimal for every workload. Server operating systems prioritize throughput and handling many concurrent connections; embedded operating systems may prioritize small footprint and deterministic response times; desktop operating systems need snappy interaction for user responsiveness; real-time operating systems focus on meeting deadlines.
 
-## 3. Abstraction và ranh giới giữa ứng dụng với kernel
+## 3. Abstraction and the Boundary Between Applications and the Kernel
 
-Hệ điều hành che giấu nhiều chi tiết phần cứng sau các đối tượng và giao diện ổn định:
+The operating system hides many hardware details behind stable objects and interfaces:
 
-- Tiến trình và luồng đại diện cho đơn vị thực thi.
-- Không gian địa chỉ ảo đại diện cho bộ nhớ mà chương trình có thể sử dụng.
-- File và file descriptor đại diện cho dữ liệu và nhiều loại tài nguyên vào/ra.
-- Socket đại diện cho endpoint giao tiếp mạng.
-- System call cung cấp điểm vào kernel để yêu cầu dịch vụ đặc quyền.
+- Processes and threads represent units of execution.
+- Virtual address spaces represent the memory a program can use.
+- Files and file descriptors represent data and many kinds of I/O resources.
+- Sockets represent network communication endpoints.
+- System calls provide entry points into the kernel to request privileged services.
 
-Ứng dụng thường chạy ở **user mode** với quyền hạn hạn chế. Kernel chạy ở **kernel mode** với quyền truy cập đặc quyền hơn. Khi ứng dụng cần thao tác như tạo tiến trình, đọc file hoặc gửi dữ liệu qua socket, nó gọi API thư viện; thư viện có thể thực hiện một system call để chuyển quyền điều khiển vào kernel.
+Applications typically run in **user mode** with restricted privileges. The kernel runs in **kernel mode** with higher privileges. When an application needs an operation such as creating a process, reading a file, or sending data over a socket, it calls a library API; the library may issue a system call to transfer control into the kernel.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng: user mode"] --> B["API thư viện / runtime"]
+    A["Application: user mode"] --> B["Library API / runtime"]
     B --> C["System call instruction"]
-    C --> D["Kernel entry: kiểm tra tham số và quyền"]
+    C --> D["Kernel entry: validate arguments and permissions"]
     D --> E["Kernel subsystem / driver"]
-    E --> F["Thiết bị hoặc tài nguyên hệ thống"]
-    F --> G["Kết quả / trạng thái lỗi"]
-    G --> H["Trả về user mode"]
+    E --> F["Device or system resource"]
+    F --> G["Result / error status"]
+    G --> H["Return to user mode"]
 ```
 
-System call là ranh giới bảo vệ và dịch vụ. Kernel phải kiểm tra con trỏ, kích thước, quyền truy cập và trạng thái tài nguyên trước khi thao tác. Không thể tin rằng tham số do ứng dụng gửi luôn hợp lệ, vì ứng dụng có thể có lỗi hoặc cố ý gửi dữ liệu độc hại.
+System calls are both a service boundary and a security boundary. The kernel must validate pointers, sizes, permissions, and resource state before acting. It cannot assume arguments sent by an application are always valid, as applications may have bugs or deliberately pass malicious data.
 
-### Đánh đổi của abstraction
+### Trade-offs of Abstraction
 
-Abstraction giúp ứng dụng dễ viết và dễ chuyển giữa phần cứng, nhưng lớp trừu tượng có thể che mất đặc tính hiệu năng hoặc giới hạn của thiết bị. Ví dụ, `read()` cung cấp giao diện đọc file thống nhất, nhưng thời gian thực hiện có thể khác rất nhiều giữa dữ liệu đã có trong page cache, dữ liệu trên SSD và dữ liệu từ filesystem mạng.
+Abstraction makes applications easier to write and port across hardware, but abstraction layers can obscure performance characteristics or device limits. For instance, `read()` exposes a uniform file-reading interface, yet execution time can differ dramatically between data already in the page cache, data on an SSD, and data on a network filesystem.
 
-Thiết kế tốt cần giao diện đủ ổn định để ứng dụng dùng được, đồng thời cung cấp công cụ quan sát hoặc API chuyên biệt khi ứng dụng cần kiểm soát hiệu năng sâu hơn.
+Good design provides interfaces stable enough for general application use while offering observability tools or specialized APIs when applications need finer control over performance.
 
-## 4. Bảo vệ, đặc quyền và cô lập
+## 4. Protection, Privileges, and Isolation
 
-Một hệ điều hành đa nhiệm cần bảo vệ tiến trình khỏi nhau và bảo vệ kernel khỏi mã ứng dụng. Một số cơ chế cốt lõi:
+A multitasking operating system must protect processes from one another and protect the kernel from application code. Key mechanisms include:
 
-- **Privilege levels:** phân biệt chế độ thực thi user và kernel; một số kiến trúc có nhiều mức đặc quyền hơn.
-- **Memory protection:** page table và quyền trang giới hạn vùng nhớ tiến trình có thể đọc, ghi hoặc thực thi.
-- **Process isolation:** mỗi tiến trình có không gian địa chỉ riêng; việc chia sẻ phải thông qua cơ chế được kiểm soát.
-- **Access control:** kiểm tra danh tính, quyền sở hữu, nhóm, ACL hoặc capability trước khi cấp quyền.
-- **Privilege separation:** chia thành phần đặc quyền và không đặc quyền để giảm tác động khi một thành phần bị xâm nhập.
+- **Privilege levels:** distinguishing user and kernel execution modes; some architectures provide more than two privilege levels.
+- **Memory protection:** page tables and page permissions restrict which memory regions a process can read, write, or execute.
+- **Process isolation:** each process has its own address space; sharing must go through controlled mechanisms.
+- **Access control:** checking identity, ownership, groups, ACLs, or capabilities before granting access.
+- **Privilege separation:** separating privileged and unprivileged components to limit the blast radius if a component is compromised.
 
-### Cơ chế kiểm tra quyền và chính sách cấp quyền
+### Permission-Checking Mechanisms and Granting Policies
 
-Kernel có thể cung cấp cơ chế kiểm tra quyền đọc/ghi file. Chính sách xác định người dùng hoặc nhóm nào được đọc, ghi, thực thi file đó. Trong mô hình capability, tiến trình nhận một capability đại diện quyền trên một đối tượng; quyền được giới hạn bởi capability mà tiến trình đang sở hữu.
+The kernel can provide the mechanism to check file read/write permissions. Policy determines which users or groups are allowed to read, write, or execute that file. In a capability model, a process holds a capability representing authority over an object; permissions are bounded by the capabilities the process possesses.
 
-Một thiết kế bảo vệ cần xét cả tính đúng đắn lẫn khả năng sử dụng. Kiểm tra quyền quá lỏng tạo lỗ hổng; kiểm tra quá phức tạp có thể tăng chi phí, gây khó cấu hình hoặc làm ứng dụng khó vận hành. Nguyên tắc **least privilege** (đặc quyền tối thiểu) giảm quyền được cấp xuống mức cần thiết cho nhiệm vụ.
+Protection design must weigh both correctness and usability. Overly lax checks create vulnerabilities; overly complex checks can add overhead, complicate configuration, or hinder operations. The **least privilege** principle minimizes granted permissions down to what is necessary for the task.
 
-## 5. CPU scheduling: cơ chế lập lịch và chính sách phân bổ
+## 5. CPU Scheduling: Scheduling Mechanisms and Allocation Policies
 
-Scheduler chọn task runnable tiếp theo để chạy trên CPU. Cơ chế thường gồm run queue, timer interrupt, context switch, trạng thái task, đồng hồ và bộ theo dõi CPU affinity. Chính sách quyết định thứ tự và thời lượng CPU dành cho từng task.
+The scheduler chooses the next runnable task to run on the CPU. Mechanisms typically include run queues, timer interrupts, context switches, task states, clocks, and CPU affinity tracking. Policy determines the order and CPU time allocated to each task.
 
-Các mục tiêu lập lịch có thể xung đột:
+Scheduling goals can conflict:
 
-- **Throughput:** số công việc hoàn thành trong một đơn vị thời gian.
-- **Turnaround time:** thời gian từ lúc công việc được nhận đến khi hoàn thành.
-- **Response time:** thời gian từ lúc có yêu cầu đến khi có phản hồi đầu tiên.
-- **Waiting time:** tổng thời gian task chờ trong hàng đợi runnable.
-- **Fairness:** mức công bằng khi chia CPU giữa các task.
-- **Deadline:** thời điểm công việc cần hoàn thành.
+- **Throughput:** number of jobs completed per unit time.
+- **Turnaround time:** time from job submission to completion.
+- **Response time:** time from request arrival to the first response.
+- **Waiting time:** total time a task waits in the runnable queue.
+- **Fairness:** how equitably CPU time is divided among tasks.
+- **Deadline:** the time by which a job must complete.
 
-### Một số chính sách lập lịch
+### Common Scheduling Policies
 
-| Chính sách | Cách hoạt động | Ưu điểm | Hạn chế |
+| Policy | How it works | Advantages | Limitations |
 |---|---|---|---|
-| First-Come, First-Served (FCFS) | Chạy theo thứ tự đến, thường đến khi hoàn tất hoặc chờ I/O | Đơn giản, ít overhead | Công việc dài có thể làm công việc ngắn phải chờ lâu |
-| Shortest Job First (SJF) | Chọn công việc có burst CPU dự kiến ngắn nhất | Tối ưu waiting time trung bình trong mô hình lý tưởng không preemptive khi các job cùng sẵn sàng và thời gian burst đã biết | Khó biết trước burst; có thể gây starvation cho job dài |
-| Round-Robin (RR) | Mỗi task nhận một time quantum rồi nhường lượt nếu chưa xong | Phản hồi tốt cho chia sẻ thời gian | Quantum quá ngắn tăng context switch; quá dài gần FCFS |
-| Priority scheduling | Chọn task theo mức ưu tiên | Phù hợp phân biệt mức quan trọng | Task ưu tiên thấp có thể starvation |
-| Multilevel feedback queue | Task di chuyển giữa các queue theo hành vi và lịch sử CPU | Linh hoạt cho workload hỗn hợp | Nhiều tham số, khó dự đoán và tinh chỉnh |
-| Fair scheduling | Phân chia CPU theo trọng số và mức sử dụng tích lũy | Cân bằng tài nguyên giữa nhóm/task | Không tự bảo đảm deadline cứng |
-| Real-time scheduling | Lập lịch theo deadline hoặc mức ưu tiên thời gian thực | Hỗ trợ yêu cầu thời gian xác định | Cần admission control và phân tích khả năng đáp ứng |
+| First-Come, First-Served (FCFS) | Runs in arrival order, usually until completion or I/O wait | Simple, low overhead | Long jobs can force short jobs to wait a long time |
+| Shortest Job First (SJF) | Picks the job with the shortest predicted CPU burst | Optimal average waiting time in an ideal non-preemptive model when jobs arrive together and burst lengths are known | Hard to know bursts in advance; can cause starvation for long jobs |
+| Round-Robin (RR) | Each task gets a time quantum, then yields if unfinished | Good responsiveness for time-sharing | Too short a quantum increases context switches; too long approaches FCFS |
+| Priority scheduling | Selects tasks by priority level | Good for distinguishing importance | Low-priority tasks can suffer starvation |
+| Multilevel feedback queue | Tasks move between queues based on behavior and CPU history | Flexible for mixed workloads | Many parameters; harder to predict and tune |
+| Fair scheduling | Distributes CPU according to weights and accumulated usage | Balances resources across groups/tasks | Does not automatically guarantee hard deadlines |
+| Real-time scheduling | Schedules by deadlines or real-time priorities | Supports deterministic timing requirements | Requires admission control and schedulability analysis |
 
-### Time quantum và overhead
+### Time Quantum and Overhead
 
-Round-Robin minh họa một đánh đổi rõ ràng. Quantum ngắn giúp task tương tác được phục vụ thường xuyên, nhưng làm tăng số lần context switch. Quantum dài giảm overhead nhưng task mới có thể chờ lâu hơn.
+Round-Robin illustrates a clear trade-off. A short quantum ensures interactive tasks are served frequently, but increases context switches. A long quantum lowers overhead, but newly arriving tasks may wait longer.
 
-Nếu quantum là \(q\), thời gian context switch là \(c\), tỷ lệ thời gian overhead do chuyển ngữ cảnh trong một chu kỳ chạy gần đúng có thể được hình dung là:
+If the quantum is \(q\) and context switch duration is \(c\), the approximate overhead fraction in one run cycle can be modeled as:
 
 \[
 Overhead\ ratio \approx \frac{c}{q+c}
 \]
 
-Đây là mô hình đơn giản, không tính các yếu tố khác như cache miss sau chuyển ngữ cảnh hoặc chi phí scheduler. Nó cho thấy khi \(q\) quá nhỏ so với \(c\), phần thời gian dành cho công việc hữu ích giảm.
+This is a simplified model that ignores factors like post-switch cache misses or scheduler cost. It shows that when \(q\) becomes too small relative to \(c\), the share of time spent on useful work drops.
 
-### Starvation và priority inversion
+### Starvation and Priority Inversion
 
-**Starvation** xảy ra khi task liên tục không được cấp tài nguyên vì các task khác luôn được ưu tiên. Một cách giảm starvation là aging: tăng dần ưu tiên của task chờ lâu.
+**Starvation** occurs when a task is repeatedly denied resources because other tasks always take precedence. One way to mitigate starvation is aging: gradually increasing the priority of tasks that have waited a long time.
 
-**Priority inversion** xảy ra khi task ưu tiên cao phải chờ khóa do task ưu tiên thấp đang giữ, trong khi task ưu tiên trung bình liên tục chiếm CPU khiến task thấp không thể chạy để nhả khóa. Priority inheritance cho phép tạm nâng ưu tiên của task đang giữ khóa để nó hoàn thành critical section và giải phóng khóa.
+**Priority inversion** happens when a high-priority task must wait for a lock held by a low-priority task while a medium-priority task continuously occupies the CPU, preventing the low-priority task from running to release the lock. Priority inheritance temporarily boosts the priority of the lock holder so it can finish its critical section and release the lock.
 
-## 6. Quản lý bộ nhớ: cơ chế ánh xạ và chính sách sử dụng
+## 6. Memory Management: Mapping Mechanisms and Usage Policies
 
-Memory management cung cấp không gian địa chỉ ảo, cấp phát trang, ánh xạ đến RAM hoặc storage, bảo vệ quyền truy cập và thu hồi bộ nhớ.
+Memory management provides virtual address spaces, page allocation, mappings to RAM or storage, access protection, and memory reclamation.
 
-### Cơ chế
+### Mechanisms
 
-- Page table ánh xạ địa chỉ ảo sang địa chỉ vật lý và lưu quyền truy cập.
-- TLB cache các bản dịch gần đây để giảm chi phí page-table walk.
-- Page fault đưa quyền điều khiển vào kernel khi mapping không thể đáp ứng ngay.
-- Allocator quản lý vùng nhớ và cấp phát/thu hồi các block hoặc page.
-- Copy-on-write trì hoãn sao chép trang cho đến khi có thao tác ghi cần bản sao riêng.
+- Page tables map virtual addresses to physical addresses and store access permissions.
+- The TLB caches recent translations to reduce page-table walk overhead.
+- Page faults transfer control to the kernel when a mapping cannot be satisfied immediately.
+- Allocators manage memory regions and allocate/free blocks or pages.
+- Copy-on-write defers copying pages until a write requires a private copy.
 
-### Chính sách
+### Policies
 
-- Quyết định trang nào được giữ trong RAM và trang nào bị reclaim.
-- Chọn trang thay thế khi thiếu khung trang.
-- Điều chỉnh mức overcommit và giới hạn bộ nhớ.
-- Cân bằng bộ nhớ giữa NUMA nodes hoặc giữa các nhóm cgroup.
-- Chọn hành vi khi áp lực bộ nhớ tăng: reclaim, swap, throttling hoặc OOM handling.
+- Deciding which pages remain in RAM and which are reclaimed.
+- Choosing victim pages for replacement when page frames are scarce.
+- Tuning overcommit levels and memory limits.
+- Balancing memory across NUMA nodes or cgroups.
+- Choosing behavior under rising memory pressure: reclaim, swap, throttling, or OOM handling.
 
-Ví dụ, page fault handler là cơ chế. Chọn trang nào bị đẩy khỏi RAM theo một chính sách gần LRU là quyết định chính sách. Cùng cơ chế page table có thể hỗ trợ nhiều chiến lược reclaim khác nhau.
+For example, the page fault handler is a mechanism. Choosing which page to evict from RAM using an LRU-like heuristic is a policy decision. The same page table mechanism can support many different reclaim strategies.
 
-### Đánh đổi khi quản lý bộ nhớ
+### Memory Management Trade-offs
 
-- Cấp phát nhanh có thể làm phân mảnh hoặc tăng bộ nhớ dư thừa.
-- Giữ nhiều trang trong RAM cải thiện cache hit nhưng làm giảm phần RAM còn lại cho workload khác.
-- Swap giúp duy trì hệ thống khi thiếu RAM nhưng có thể tăng độ trễ rất lớn.
-- Overcommit tăng khả năng tận dụng bộ nhớ nhưng có rủi ro OOM khi nhiều tiến trình cùng chạm đến vùng đã cấp phát ảo.
-- NUMA locality cải thiện độ trễ nếu task truy cập bộ nhớ gần CPU, nhưng cân bằng bộ nhớ có thể làm phức tạp chính sách phân bổ.
+- Fast allocation may increase fragmentation or unused slack memory.
+- Keeping more pages in RAM improves cache hit rates but leaves less RAM for other workloads.
+- Swapping keeps the system running under RAM shortage, but can drastically increase latency.
+- Overcommit increases memory utilization efficiency, yet risks OOM kills if many processes touch their virtual allocations simultaneously.
+- NUMA locality reduces latency when tasks access memory near their CPU, though memory balancing can complicate allocation policies.
 
-## 7. File system và lưu trữ: tính nhất quán so với hiệu năng
+## 7. File Systems and Storage: Consistency vs. Performance
 
-Hệ điều hành cung cấp file, directory, permission, file descriptor và thao tác đọc/ghi như một abstraction cho nhiều loại thiết bị lưu trữ. Filesystem quản lý metadata, block dữ liệu, cấp phát không gian và phục hồi sau crash.
+The operating system exposes files, directories, permissions, file descriptors, and read/write operations as an abstraction over diverse storage hardware. File systems manage metadata, data blocks, space allocation, and crash recovery.
 
-### Cơ chế
+### Mechanisms
 
-- VFS cung cấp giao diện thống nhất cho nhiều filesystem.
-- Inode hoặc cấu trúc tương đương lưu metadata của file.
-- Buffer/page cache giữ dữ liệu gần CPU để giảm truy cập thiết bị.
-- I/O scheduler và block layer xếp hàng yêu cầu đọc/ghi.
-- Journal hoặc copy-on-write metadata hỗ trợ phục hồi sau crash theo thiết kế filesystem.
-- `fsync()` và các API liên quan cho phép ứng dụng yêu cầu đồng bộ dữ liệu/metadata theo hợp đồng hệ thống.
+- VFS provides a unified interface across multiple file systems.
+- Inodes or equivalent structures store file metadata.
+- Buffer/page caches keep data close to the CPU to cut device accesses.
+- I/O schedulers and the block layer queue read/write requests.
+- Journals or copy-on-write metadata assist crash recovery per filesystem design.
+- `fsync()` and related APIs let applications request data/metadata synchronization per system contracts.
 
-### Chính sách
+### Policies
 
-- Cách phân bổ block và inode.
-- Cách chọn dữ liệu cache và thời điểm ghi xuống thiết bị.
-- Thứ tự hoặc mức ưu tiên của các yêu cầu I/O.
-- Quota dung lượng và inode cho người dùng hoặc nhóm.
-- Mức độ đồng bộ và bảo đảm durability mà ứng dụng yêu cầu.
+- How blocks and inodes are allocated.
+- Which data is cached and when dirty pages are flushed to the device.
+- Ordering or priority of I/O requests.
+- Space and inode quotas for users or groups.
+- Levels of synchronization and durability required by applications.
 
-### Write-back và durability
+### Write-Back and Durability
 
-Cache write-back có thể tăng hiệu năng bằng cách gom nhiều lần ghi và trì hoãn flush. Tuy nhiên, nếu mất điện hoặc hệ thống crash trước khi dữ liệu được ghi bền vững, dữ liệu mới có thể mất. Ứng dụng cần hiểu sự khác nhau giữa “lệnh ghi đã trả về” và “dữ liệu đã được bảo đảm bền vững theo hợp đồng lưu trữ”.
+Write-back caching can improve performance by coalescing multiple writes and deferring flushes. However, if power fails or the system crashes before data is durably persisted, recent writes may be lost. Applications must understand the difference between "a write call has returned" and "data is durably committed per the storage contract."
 
-`fsync()` thường được dùng để yêu cầu đồng bộ dữ liệu file và metadata cần thiết; việc tạo hoặc đổi tên file có thể còn cần đồng bộ thư mục để bảo đảm cập nhật tên được lưu bền vững trên một số hệ thống. Chi tiết phụ thuộc filesystem, thiết bị, mount option và hợp đồng API. Không nên giả định mọi lần `write()` thành công đều đồng nghĩa dữ liệu đã nằm bền vững trên media.
+`fsync()` is commonly used to request synchronization of file data and essential metadata; creating or renaming a file may also require syncing the parent directory to ensure name updates persist on some systems. Exact details depend on the filesystem, device, mount options, and API guarantees. Never assume every successful `write()` means data is safely durable on the media.
 
-## 8. I/O và driver: giao diện thống nhất, thiết bị khác nhau
+## 8. I/O and Drivers: Uniform Interfaces, Diverse Devices
 
-Thiết bị có tốc độ, giao thức và khả năng khác nhau. Driver che giấu chi tiết thiết bị, còn kernel cung cấp giao diện chung để ứng dụng dùng file, socket hoặc device interface.
+Devices differ in speed, protocols, and capabilities. Drivers hide device specifics while the kernel offers uniform interfaces so applications use files, sockets, or device interfaces.
 
-Một luồng I/O điển hình:
+A typical I/O flow:
 
-1. Ứng dụng gọi API như `read()`, `write()` hoặc gửi request qua socket.
-2. Kernel kiểm tra tham số và quyền.
-3. Subsystem tương ứng tạo request và đưa vào hàng đợi.
-4. Driver lập trình thiết bị hoặc gửi lệnh qua bus.
-5. Thiết bị hoàn tất và phát interrupt hoặc được polling.
-6. Kernel cập nhật trạng thái, đánh thức task hoặc hoàn tất I/O bất đồng bộ.
+1. Application calls an API such as `read()`, `write()`, or sends a request via a socket.
+2. Kernel validates arguments and permissions.
+3. Corresponding subsystem constructs a request and places it in a queue.
+4. Driver programs the device or sends commands over a bus.
+5. Device finishes and raises an interrupt or is polled.
+6. Kernel updates state, wakes up the task, or completes the asynchronous I/O.
 
-### Đánh đổi đồng bộ và bất đồng bộ
+### Synchronous vs. Asynchronous Trade-offs
 
-- **Synchronous I/O:** thread chờ kết quả trước khi tiếp tục; mô hình dễ hiểu nhưng có thể giữ thread ở trạng thái chờ.
-- **Asynchronous I/O:** ứng dụng gửi yêu cầu rồi tiếp tục làm việc khác; khi hoàn tất, hệ thống thông báo qua completion queue, callback hoặc cơ chế tương ứng.
-- **Polling:** ứng dụng hoặc kernel kiểm tra trạng thái định kỳ; có thể giảm độ trễ nhưng tiêu tốn CPU nếu polling quá thường xuyên.
-- **Interrupt-driven I/O:** thiết bị báo khi có sự kiện; tiết kiệm CPU khi sự kiện thưa nhưng có chi phí xử lý ngắt và có thể tạo overhead khi sự kiện dày đặc.
+- **Synchronous I/O:** the thread waits for the result before proceeding; the model is straightforward to reason about, though it keeps the thread waiting.
+- **Asynchronous I/O:** the application submits a request and continues doing other work; upon completion, the system notifies it via a completion queue, callback, or equivalent mechanism.
+- **Polling:** the application or kernel checks status periodically; this can lower latency, yet consumes CPU cycles if polled too frequently.
+- **Interrupt-driven I/O:** the device signals when an event occurs; saves CPU when events are sparse, yet incurs interrupt-handling overhead and can bottleneck under dense event rates.
 
-Không có một mô hình tốt nhất cho mọi thiết bị. Workload thông lượng cao có thể hưởng lợi từ batching hoặc polling; workload tương tác thường cần độ trễ thấp và tài nguyên CPU hợp lý.
+No single model is best for all devices. High-throughput workloads can benefit from batching or polling; interactive workloads generally need low latency with reasonable CPU usage.
 
-## 9. IPC và đồng bộ: chia sẻ dữ liệu có kiểm soát
+## 9. IPC and Synchronization: Controlled Data Sharing
 
-Các tiến trình cần trao đổi dữ liệu qua IPC (Inter-Process Communication). Hệ điều hành có thể cung cấp pipe, socket, message queue, shared memory, signal và synchronization primitive.
+Processes need to exchange data through IPC (Inter-Process Communication). Operating systems can offer pipes, sockets, message queues, shared memory, signals, and synchronization primitives.
 
-| Cơ chế IPC | Đặc điểm | Đánh đổi |
+| IPC mechanism | Characteristics | Trade-offs |
 |---|---|---|
-| Pipe | Luồng byte giữa các tiến trình có quan hệ hoặc được nối qua file descriptor | Đơn giản, thường phù hợp pipeline; không giữ ranh giới message |
-| Unix domain socket | Giao tiếp cục bộ theo socket API | Hỗ trợ giao tiếp hai chiều và truyền file descriptor; có overhead kernel copy tùy đường đi |
-| TCP/UDP socket | Giao tiếp qua mạng hoặc loopback | Phù hợp client-server; cần xử lý framing, lỗi mạng và bảo mật |
-| Message queue | Trao đổi thông điệp có ranh giới | Tách rời thời gian hoạt động; cần quản lý queue capacity và thứ tự |
-| Shared memory | Nhiều tiến trình truy cập vùng nhớ chung | Tốc độ cao, ít copy; cần đồng bộ và bảo vệ truy cập |
-| Signal | Thông báo sự kiện bất đồng bộ | Gọn cho sự kiện đơn giản; payload và khả năng xếp hàng có giới hạn tùy loại |
+| Pipe | Byte stream between related processes or connected via file descriptors | Simple, well suited for pipelines; does not preserve message boundaries |
+| Unix domain socket | Local communication using socket APIs | Supports bidirectional communication and file descriptor passing; kernel copy overhead depending on path |
+| TCP/UDP socket | Communication over network or loopback | Suits client-server models; requires framing, network error handling, and security |
+| Message queue | Exchanges bounded messages | Decouples execution timing; requires managing queue capacity and ordering |
+| Shared memory | Multiple processes access a shared memory region | High speed, minimal copying; requires explicit synchronization and access protection |
+| Signal | Asynchronous event notification | Compact for simple events; limited payload and queuing semantics depending on type |
 
-Shared memory giảm chi phí sao chép nhưng tăng trách nhiệm đồng bộ. Mutex, semaphore, condition variable và atomic operation là các cơ chế phối hợp truy cập. Chính sách đồng bộ quyết định khóa nào bảo vệ dữ liệu, thứ tự truy cập và cách xử lý khi tranh chấp.
+Shared memory cuts copy overhead while increasing synchronization responsibility. Mutexes, semaphores, condition variables, and atomic operations coordinate access. Synchronization policy dictates which locks guard which data, acquisition ordering, and contention handling.
 
-Đánh đổi thường gặp:
+Common trade-offs:
 
-- Khóa lớn dễ thiết kế nhưng làm giảm song song.
-- Khóa nhỏ tăng song song nhưng làm tăng độ phức tạp và nguy cơ deadlock.
-- Lock-free có thể giảm một số dạng blocking nhưng khó chứng minh đúng và vẫn có thể gặp contention trên cache line.
-- Message passing tăng ranh giới cô lập và dễ phân tán nhưng có chi phí serialize, queue và truyền dữ liệu.
+- Coarse-grained locks are simpler to design but restrict parallelism.
+- Fine-grained locks increase parallelism at the cost of complexity and deadlock risk.
+- Lock-free designs can avoid some forms of blocking, yet are hard to prove correct and can still suffer cache-line contention.
+- Message passing reinforces isolation boundaries and eases distribution, while adding serialization, queuing, and copy costs.
 
-### Deadlock và cách hệ điều hành xử lý
+### Deadlock and How the OS Handles It
 
-Deadlock xảy ra khi một nhóm task chờ tài nguyên do các task khác trong cùng nhóm đang giữ, khiến không task nào có thể tiếp tục. Mô hình kinh điển nêu bốn điều kiện cần cùng tồn tại:
+Deadlock occurs when a group of tasks wait for resources held by other tasks in the same group, preventing any task from proceeding. The classic model states four necessary conditions holding simultaneously:
 
-1. **Mutual exclusion:** ít nhất một tài nguyên chỉ có thể được một task sử dụng tại một thời điểm.
-2. **Hold and wait:** task đang giữ tài nguyên tiếp tục chờ thêm tài nguyên khác.
-3. **No preemption:** tài nguyên không thể bị thu hồi tùy ý; task phải tự nhả.
-4. **Circular wait:** tồn tại chu trình task, mỗi task chờ tài nguyên do task kế tiếp giữ.
+1. **Mutual exclusion:** at least one resource can only be used by one task at a time.
+2. **Hold and wait:** a task holding a resource waits for additional resources.
+3. **No preemption:** resources cannot be forcibly reclaimed arbitrarily; tasks must release them voluntarily.
+4. **Circular wait:** a cycle of tasks exists, each waiting for a resource held by the next.
 
-Các chiến lược xử lý gồm:
+Handling strategies include:
 
-- **Prevention:** thiết kế để ít nhất một điều kiện cần không thể xảy ra, ví dụ áp dụng thứ tự khóa toàn cục để tránh circular wait.
-- **Avoidance:** chỉ cấp tài nguyên nếu trạng thái sau cấp phát vẫn an toàn; cần biết hoặc ước lượng nhu cầu tối đa của task.
-- **Detection and recovery:** cho phép deadlock xảy ra, phát hiện chu trình rồi hủy task hoặc thu hồi tài nguyên theo chính sách.
-- **Ignore:** với một số hệ thống mục đích chung, chi phí phòng tránh/kiểm tra liên tục có thể lớn hơn xác suất xảy ra; ứng dụng và quản trị viên chịu trách nhiệm xử lý một số tình huống treo.
+- **Prevention:** designing so at least one necessary condition cannot hold, e.g., enforcing a global lock ordering to prevent circular wait.
+- **Avoidance:** granting resources only if the resulting state remains safe; requires knowing or estimating tasks' maximum resource demands.
+- **Detection and recovery:** allowing deadlocks to occur, detecting cycles, and aborting tasks or reclaiming resources per policy.
+- **Ignore:** in some general-purpose systems, the cost of continuous avoidance/checking outweighs the probability of occurrence; applications and administrators handle hung situations.
 
-Mỗi chiến lược có chi phí và mức đảm bảo khác nhau. Thứ tự khóa có thể làm thiết kế khó mở rộng; avoidance đòi hỏi thông tin trước; detection cần cấu trúc theo dõi; bỏ qua deadlock giữ cơ chế đơn giản nhưng có thể để ứng dụng bị treo.
+Each strategy has different costs and guarantees. Global lock ordering can limit extensibility; avoidance demands advance knowledge; detection requires tracking structures; ignoring deadlocks keeps mechanisms simple while leaving applications vulnerable to hangs.
 
-## 10. Kiến trúc kernel: monolithic, microkernel và hybrid
+## 10. Kernel Architectures: Monolithic, Microkernel, and Hybrid
 
-Kernel có thể tổ chức các thành phần theo nhiều kiến trúc. Đây là một quyết định thiết kế ảnh hưởng đến hiệu năng, độ tin cậy, tính mô-đun và khả năng bảo trì.
+Kernels can organize their components under various architectures. This design decision affects performance, reliability, modularity, and maintainability.
 
-### Monolithic kernel
+### Monolithic Kernel
 
-Nhiều dịch vụ hệ điều hành như scheduler, memory management, filesystem, network stack và driver chạy trong không gian kernel. Giao tiếp nội bộ thường trực tiếp và ít chuyển miền hơn.
+Many operating system services—such as scheduler, memory management, file systems, network stack, and drivers—run inside kernel space. Internal communication is typically direct with fewer domain crossings.
 
-Ưu điểm:
+Advantages:
 
-- Hiệu năng cao trong nhiều đường gọi nội bộ.
-- Giao tiếp giữa subsystem nhanh và linh hoạt.
-- Có thể tối ưu sâu cho phần cứng và workload.
+- High performance across many internal call paths.
+- Fast, flexible communication between subsystems.
+- Deep optimization across hardware and workloads.
 
-Hạn chế:
+Limitations:
 
-- Lỗi trong driver hoặc subsystem có thể làm sập toàn kernel.
-- Cơ sở mã lớn, phụ thuộc giữa các thành phần phức tạp.
-- Ranh giới bảo vệ giữa các module trong kernel ít hơn so với dịch vụ user space.
+- A bug in a driver or subsystem can crash the entire kernel.
+- Large codebase with complex internal dependencies.
+- Fewer isolation boundaries between kernel modules compared to user-space services.
 
 ### Microkernel
 
-Microkernel giữ một tập chức năng tối thiểu trong kernel, thường gồm lập lịch cơ bản, quản lý địa chỉ và IPC nền tảng. Driver, filesystem hoặc dịch vụ khác có thể chạy ở user space và giao tiếp qua message passing.
+A microkernel keeps a minimal set of functionality in the kernel, typically basic scheduling, address-space management, and foundational IPC. Drivers, file systems, or other services can run in user space and communicate via message passing.
 
-Ưu điểm:
+Advantages:
 
-- Cô lập lỗi tốt hơn giữa các dịch vụ.
-- Thành phần có ranh giới rõ và có thể khởi động lại riêng.
-- Kernel nhỏ hơn, có thể giảm bề mặt mã đặc quyền.
+- Better fault isolation between services.
+- Components have clear boundaries and can be restarted independently.
+- Smaller kernel, potentially shrinking the privileged codebase.
 
-Hạn chế:
+Limitations:
 
-- Giao tiếp qua IPC và chuyển miền có thể tăng chi phí.
-- Thiết kế giao thức nội bộ phức tạp hơn.
-- Cần xử lý lỗi dịch vụ và đồng bộ giữa nhiều thành phần.
+- IPC and domain crossings can increase overhead.
+- More complex internal protocol design.
+- Must handle service failures and synchronization across multiple components.
 
-### Hybrid kernel
+### Hybrid Kernel
 
-Hybrid kết hợp ý tưởng từ hai hướng: giữ nhiều subsystem trong kernel để đạt hiệu năng, nhưng tổ chức module và giao diện theo cách có cấu trúc hơn. Ranh giới “hybrid” thay đổi theo hệ điều hành; đây không phải một định nghĩa kỹ thuật duy nhất.
+A hybrid kernel combines ideas from both directions: keeping many subsystems inside the kernel for performance while organizing modules and interfaces in a more structured way. What "hybrid" encompasses varies by OS; it is not a single strict technical definition.
 
-| Tiêu chí | Monolithic | Microkernel | Hybrid |
+| Criterion | Monolithic | Microkernel | Hybrid |
 |---|---|---|---|
-| Phần chạy kernel mode | Nhiều subsystem | Tập tối thiểu | Tùy thiết kế, thường nhiều subsystem |
-| Giao tiếp nội bộ | Gọi trực tiếp trong kernel | IPC qua ranh giới dịch vụ | Kết hợp |
-| Cô lập lỗi driver | Thường thấp hơn | Có thể cao hơn nếu driver ở user space | Tùy vị trí driver |
-| Overhead giao tiếp | Thường thấp | Có thể cao hơn | Trung gian hoặc tùy đường đi |
-| Độ phức tạp | Phụ thuộc mức tích hợp | Phức tạp về IPC và phân tán dịch vụ | Phức tạp do kết hợp nhiều mô hình |
+| Code in kernel mode | Many subsystems | Minimal set | Varies by design, often many subsystems |
+| Internal communication | Direct calls inside kernel | IPC across service boundaries | Mixed |
+| Driver fault isolation | Generally lower | Potentially higher if drivers are in user space | Depends on driver placement |
+| Communication overhead | Generally lower | Potentially higher | Intermediate or path-dependent |
+| Complexity | Depends on integration level | Complex in IPC and service distribution | Complex due to combining multiple models |
 
-Không thể kết luận kiến trúc nào luôn nhanh hoặc an toàn hơn. Hiệu quả phụ thuộc cách triển khai, driver, phần cứng, workload và chất lượng thiết kế giao diện.
+No architecture can be declared universally faster or safer. Effectiveness depends on implementation, drivers, hardware, workloads, and interface design quality.
 
-## 11. Phân bổ tài nguyên và công bằng
+## 11. Resource Allocation and Fairness
 
-Hệ điều hành thường phục vụ nhiều người dùng, tiến trình và nhóm workload. Nếu chỉ tối đa hóa throughput tổng thể, một workload tương tác có thể bị chậm vì một batch job chiếm CPU hoặc I/O. Nếu ưu tiên tuyệt đối độ trễ tương tác, throughput batch có thể giảm.
+An operating system typically serves multiple users, processes, and workload groups. Simply maximizing overall throughput can slow down an interactive workload because a batch job saturates CPU or I/O. Strictly prioritizing interactive latency can reduce batch throughput.
 
-Các chính sách phân bổ thường gồm:
+Common allocation policies include:
 
-- **Priority:** phân biệt mức quan trọng của task.
-- **Quota:** giới hạn tổng CPU, RAM, I/O hoặc dung lượng của nhóm.
-- **Reservation:** dành trước một phần năng lực cho workload quan trọng.
-- **Fair sharing:** phân bổ theo trọng số hoặc mức sử dụng tích lũy.
-- **Admission control:** từ chối hoặc trì hoãn công việc mới khi không còn đủ năng lực đáp ứng mục tiêu.
-- **Isolation:** giới hạn tác động của workload này lên workload khác.
+- **Priority:** distinguishing the importance of tasks.
+- **Quota:** capping total CPU, RAM, I/O, or storage for a group.
+- **Reservation:** setting aside capacity ahead of time for critical workloads.
+- **Fair sharing:** distributing resources by weights or accumulated consumption.
+- **Admission control:** rejecting or deferring new work when capacity is insufficient to meet targets.
+- **Isolation:** limiting one workload's impact on another.
 
-### Công bằng không đồng nghĩa chia đều
+### Fairness Does Not Mean Equal Division
 
-Một dịch vụ quan trọng có thể được cấp trọng số CPU cao hơn batch job. Một nhóm người dùng có thể được cấp quota riêng. Chính sách hợp lý cần minh bạch về mục tiêu: công bằng giữa người dùng, giữa container, giữa tiến trình hay giữa loại dịch vụ. Những cách định nghĩa công bằng khác nhau có thể tạo kết quả khác nhau.
+A critical service may be assigned higher CPU weight than a batch job. A user group may be given its own quota. A sensible policy must be clear about its target: fairness across users, across containers, across processes, or across service classes. Different definitions of fairness produce different outcomes.
 
-## 12. Độ tin cậy, phục hồi và xử lý lỗi
+## 12. Reliability, Recovery, and Error Handling
 
-Hệ điều hành phải đối mặt với lỗi phần cứng, driver, tiến trình, bộ nhớ và thiết bị. Cơ chế phát hiện và cô lập lỗi giúp giới hạn phạm vi ảnh hưởng; chính sách quyết định phản ứng khi lỗi xuất hiện.
+Operating systems must contend with hardware, driver, process, memory, and device failures. Fault detection and isolation mechanisms contain the blast radius; policies decide how to respond when an error occurs.
 
-| Tình huống | Cơ chế | Chính sách hoặc quyết định |
+| Situation | Mechanism | Policy or decision |
 |---|---|---|
-| Tiến trình truy cập vùng nhớ không hợp lệ | MMU phát hiện vi phạm quyền, kernel nhận exception | Gửi signal, kết thúc tiến trình hoặc xử lý theo cơ chế bảo vệ |
-| Thiếu bộ nhớ | Page reclaim, swap, OOM notification/handler | Thu hồi cache, giới hạn nhóm hoặc chọn tiến trình bị kết thúc |
-| Thiết bị I/O không phản hồi | Timeout, interrupt/error status, reset path | Retry, reset thiết bị, đánh dấu lỗi hoặc chuyển sang degraded mode |
-| Filesystem crash | Journal hoặc cơ chế phục hồi metadata | Replay journal, kiểm tra filesystem hoặc mount chế độ hạn chế |
-| Driver lỗi | Exception, watchdog hoặc cơ chế phát hiện treo | Restart driver nếu kiến trúc hỗ trợ, reset thiết bị hoặc khởi động lại hệ thống |
+| Process accesses invalid memory | MMU detects permission violation, kernel receives exception | Send signal, terminate process, or handle per protection policy |
+| Memory shortage | Page reclaim, swap, OOM notification/handler | Reclaim caches, throttle group, or select a process to terminate |
+| Unresponsive I/O device | Timeout, interrupt/error status, reset path | Retry, reset device, mark failed, or enter degraded mode |
+| Filesystem crash | Journal or metadata recovery mechanism | Replay journal, check filesystem, or mount read-only/restricted |
+| Faulty driver | Exception, watchdog, or hang detector | Restart driver if architecture permits, reset device, or reboot system |
 
-Retry có thể khôi phục một lỗi tạm thời nhưng cũng có thể làm tình trạng quá tải nặng hơn. Restart có thể phục hồi dịch vụ nhưng làm mất trạng thái chưa ghi bền vững. Hệ thống cần xác định điều gì được bảo đảm trước khi thực hiện hành động phục hồi.
+Retrying can recover from transient errors but can also worsen overload. Restarting can restore a service while losing unpersisted state. Systems must define what guarantees hold before taking recovery actions.
 
-### Fail-closed và fail-open
+### Fail-Closed and Fail-Open
 
-Trong một số tình huống bảo mật, hệ thống phải chọn phản ứng khi không thể kiểm tra quyền hoặc chính sách:
+In certain security situations, a system must choose how to respond when it cannot verify permissions or policies:
 
-- **Fail-closed:** từ chối truy cập khi không thể xác minh; ưu tiên bảo mật.
-- **Fail-open:** cho phép hoạt động để duy trì khả năng phục vụ; có thể giảm bảo vệ.
+- **Fail-closed:** deny access when verification fails; prioritizes security.
+- **Fail-open:** allow operation to maintain availability; may weaken protection.
 
-Ví dụ, nếu dịch vụ kiểm tra quyền không phản hồi, một hệ thống lưu trữ nhạy cảm thường nên từ chối thao tác ghi. Một dịch vụ công cộng ít nhạy cảm có thể chọn cơ chế suy giảm khác. Lựa chọn phải dựa trên mức độ rủi ro và yêu cầu nghiệp vụ.
+For example, if an authorization service fails to respond, a sensitive storage system should typically deny write operations. A less sensitive public service might choose a different degradation mode. The choice must reflect risk severity and business requirements.
 
-## 13. Bảo mật và nguyên tắc thiết kế đặc quyền tối thiểu
+## 13. Security and the Principle of Least Privilege
 
-Một kernel có quyền kiểm soát toàn bộ máy, nên lỗi bảo mật trong kernel có phạm vi ảnh hưởng lớn. Thiết kế bảo vệ cần giảm lượng mã chạy với quyền cao và giới hạn quyền của từng thành phần.
+Because a kernel controls the whole machine, kernel security flaws have wide-reaching impact. Defensive design needs to minimize code running at high privilege and restrict each component's permissions.
 
-Một số nguyên tắc:
+Key principles:
 
-- **Least privilege:** chỉ cấp quyền cần thiết cho nhiệm vụ.
-- **Complete mediation:** kiểm tra quyền tại các điểm truy cập cần thiết, không dựa vào một lần kiểm tra cũ nếu trạng thái có thể thay đổi.
-- **Defense in depth:** dùng nhiều lớp bảo vệ độc lập, chẳng hạn user/kernel isolation, permissions, sandbox và firewall.
-- **Secure defaults:** cấu hình mặc định nên hạn chế quyền và bề mặt tấn công.
-- **Fail securely:** lỗi kiểm tra quyền không được âm thầm biến thành cho phép truy cập.
-- **Small trusted computing base:** giảm thành phần phải tin cậy tuyệt đối.
+- **Least privilege:** grant only the permissions needed for the task.
+- **Complete mediation:** validate permissions at all required access points rather than relying on stale checks if state can change.
+- **Defense in depth:** apply multiple independent protection layers, such as user/kernel isolation, permissions, sandboxes, and firewalls.
+- **Secure defaults:** default configurations should limit privileges and attack surface.
+- **Fail securely:** permission-check failures must never silently turn into granted access.
+- **Small trusted computing base:** reduce the components that must be trusted unconditionally.
 
-Các cơ chế như system call validation, page permission, privilege separation và sandbox tạo nền tảng thực thi. Chính sách quyền người dùng, capability, namespace và security module xác định cách các cơ chế đó được áp dụng.
+Mechanisms like system call validation, page permissions, privilege separation, and sandboxing form the enforcement foundation. User permission policies, capabilities, namespaces, and security modules define how those mechanisms are applied.
 
-## 14. Tính di động, tương thích và khả năng bảo trì
+## 14. Portability, Compatibility, and Maintainability
 
-Hệ điều hành phải hỗ trợ nhiều thế hệ phần cứng, driver và ứng dụng. Một API ổn định giúp ứng dụng chạy qua nhiều phiên bản, nhưng duy trì tương thích có thể buộc kernel giữ hành vi cũ hoặc mang theo nhiều nhánh xử lý.
+Operating systems must support multiple generations of hardware, drivers, and applications. A stable API lets applications run across versions, though maintaining compatibility can force the kernel to preserve legacy behaviors or carry extra branches.
 
-Các đánh đổi:
+Trade-offs:
 
-- **Tương thích ngược:** bảo vệ ứng dụng cũ nhưng tăng chi phí bảo trì và giới hạn thay đổi thiết kế.
-- **API nhỏ và ổn định:** dễ học, dễ triển khai; có thể thiếu chức năng đặc thù của phần cứng mới.
-- **Module hóa:** giảm phụ thuộc và hỗ trợ thay thế thành phần; cần quản lý giao diện và phiên bản.
-- **Portability:** trừu tượng hóa phần cứng giúp chuyển hệ điều hành sang nền tảng khác; lớp trừu tượng có thể làm mất cơ hội tối ưu riêng.
-- **Observability:** log, trace và metric hỗ trợ chẩn đoán; thu thập quá nhiều có thể tốn CPU, bộ nhớ và lưu trữ.
+- **Backward compatibility:** protects existing applications while increasing maintenance costs and constraining design changes.
+- **Small, stable APIs:** easier to learn and implement; may lack specialized features of newer hardware.
+- **Modularity:** reduces coupling and supports replacing components; requires managing interfaces and versioning.
+- **Portability:** abstracting hardware helps port the OS to new architectures; abstraction layers can forfeit hardware-specific optimization opportunities.
+- **Observability:** logs, traces, and metrics aid diagnostics; excessive collection consumes CPU, memory, and storage.
 
-Thiết kế dễ bảo trì cần phân định rõ API công khai, API nội bộ, quyền sở hữu tài nguyên và vòng đời thành phần. Một giao diện nội bộ thay đổi thường xuyên không nên vô tình trở thành hợp đồng mà ứng dụng bên ngoài phụ thuộc.
+Maintainable design clearly separates public APIs, internal APIs, resource ownership, and component lifecycles. An internal interface that changes frequently should not accidentally become a contract external applications depend on.
 
-## 15. Các đánh đổi theo loại workload
+## 15. Trade-Offs by Workload Type
 
-Không có một chính sách duy nhất phù hợp cho mọi hệ thống. Bảng sau minh họa mục tiêu khác nhau:
+No single policy fits every system. The table below illustrates differing priorities:
 
-| Loại hệ thống | Ưu tiên thường gặp | Đánh đổi chấp nhận được |
+| System type | Typical priorities | Acceptable trade-offs |
 |---|---|---|
-| Desktop tương tác | Response time, trải nghiệm người dùng | Dành CPU cho tác vụ foreground dù throughput batch giảm |
-| Máy chủ web | Throughput, tail latency, isolation | Giới hạn từng request hoặc tenant để bảo vệ toàn hệ thống |
-| Database | Durability, I/O latency, cache locality | Dùng bộ nhớ và write-ahead log để bảo đảm nhất quán |
-| Batch/HPC | Throughput, hiệu quả CPU và memory bandwidth | Có thể chấp nhận thời gian chờ dài hơn cho tác vụ đơn lẻ |
-| Hệ thống nhúng | Kích thước nhỏ, tiêu thụ điện, hành vi dự đoán được | Hạn chế tính năng động hoặc giao diện tổng quát |
-| Real-time control | Deadline và worst-case response time | Giảm tính linh hoạt để dễ phân tích thời gian đáp ứng |
+| Interactive desktop | Response time, user experience | Give CPU to foreground tasks even if batch throughput drops |
+| Web server | Throughput, tail latency, isolation | Rate-limit individual requests or tenants to protect the whole system |
+| Database | Durability, I/O latency, cache locality | Use memory and write-ahead logs to guarantee consistency |
+| Batch/HPC | Throughput, CPU efficiency, memory bandwidth | Longer wait times for individual jobs are acceptable |
+| Embedded systems | Small footprint, power consumption, predictable behavior | Limit dynamic features or general-purpose interfaces |
+| Real-time control | Deadlines and worst-case response time | Sacrifice flexibility to simplify timing analysis |
 
-Ví dụ, hệ điều hành desktop thường ưu tiên task tương tác để giao diện phản hồi nhanh. Máy chủ batch có thể ưu tiên tận dụng CPU liên tục để hoàn thành nhiều công việc. Một bộ điều khiển công nghiệp cần bảo đảm task quan trọng chạy trước deadline; chỉ tối đa hóa CPU utilization là chưa đủ.
+For example, desktop operating systems generally prioritize interactive tasks so the UI stays responsive. Batch servers may prioritize keeping CPUs continuously busy to finish more jobs. An industrial controller must guarantee critical tasks complete before their deadlines; merely maximizing average CPU utilization is insufficient.
 
-## 16. Ví dụ thiết kế: chọn chính sách cho một máy chủ nhiều tenant
+## 16. Design Example: Choosing Policies for a Multi-Tenant Server
 
-Giả sử một máy chủ chạy nhiều container của các nhóm khách hàng. Một tenant có workload tính toán nặng có thể chiếm CPU và làm tăng latency của tenant khác. Ta cần chọn cơ chế và chính sách phù hợp.
+Suppose a server hosts containers belonging to multiple customer groups. One tenant with a compute-heavy workload could saturate the CPU and increase latency for other tenants. We need appropriate mechanisms and policies.
 
-**Cơ chế có thể dùng:**
+**Available mechanisms:**
 
-- Scheduler và run queue của kernel.
-- Cgroup CPU controller để đặt quota và weight.
-- Memory controller để giới hạn và thống kê RAM.
-- I/O controller để giới hạn hoặc phân bổ băng thông I/O khi được hỗ trợ.
-- Namespace và permission để cô lập tiến trình và tài nguyên nhìn thấy.
-- Metric và trace để quan sát mức sử dụng, throttling và latency.
+- Kernel scheduler and run queues.
+- Cgroup CPU controller to set quotas and weights.
+- Memory controller to limit and track RAM.
+- I/O controller to limit or allocate I/O bandwidth where supported.
+- Namespaces and permissions to isolate processes and visible resources.
+- Metrics and traces to observe usage, throttling, and latency.
 
-**Chính sách có thể chọn:**
+**Selectable policies:**
 
-- Đặt quota tối đa cho tenant để tránh một nhóm chiếm toàn bộ CPU.
-- Dùng weight để chia phần CPU còn lại theo tỷ trọng.
-- Dành capacity dự phòng cho dịch vụ điều khiển và tác vụ hệ thống.
-- Đặt giới hạn bộ nhớ và quy tắc phản ứng khi chạm giới hạn.
-- Theo dõi tail latency và throttling để điều chỉnh quota.
+- Set a maximum quota per tenant to keep one group from consuming all CPU capacity.
+- Use weights to share remaining CPU capacity proportionally.
+- Reserve headroom capacity for control-plane services and system tasks.
+- Set memory limits and rules for behavior when hitting limits.
+- Monitor tail latency and throttling to tune quotas.
 
 ```mermaid
 flowchart TD
-    A["Nhiều tenant gửi workload"] --> B["Kernel scheduler"]
+    A["Multiple tenants submit workloads"] --> B["Kernel scheduler"]
     B --> C["Cgroup CPU weight / quota"]
-    C --> D["Phân bổ thời gian CPU"]
+    C --> D["Allocate CPU time"]
     A --> E["Memory controller"]
-    E --> F["Giới hạn và thống kê RAM"]
-    D --> G["Metric: utilization, throttling, latency"]
+    E --> F["Limit and track RAM"]
+    D --> G["Metrics: utilization, throttling, latency"]
     F --> G
-    G --> H["Điều chỉnh policy theo SLO và tải"]
+    G --> H["Adjust policies per SLOs and load"]
 ```
 
-Quota quá thấp bảo vệ tenant khác nhưng làm giảm throughput của tenant bị giới hạn. Quota quá cao có thể khiến một tenant gây tranh chấp. Weight giúp chia CPU tương đối khi có cạnh tranh nhưng không phải giới hạn cứng. Vì vậy, nên kết hợp quota, weight, reservation và giám sát theo mục tiêu dịch vụ.
+An overly low quota protects other tenants while hurting the throttled tenant's throughput. An overly high quota lets one tenant cause contention. Weights share CPU relatively under contention but impose no hard cap. Therefore, combine quotas, weights, reservations, and monitoring tied to service objectives.
 
-## 17. Quy trình đánh giá một quyết định thiết kế hệ điều hành
+## 17. Process for Evaluating an Operating System Design Decision
 
-Khi chọn một cơ chế hoặc chính sách, hãy đi theo trình tự:
+When choosing a mechanism or policy, follow this sequence:
 
-1. **Xác định workload:** interactive, batch, I/O-bound, CPU-bound, real-time hay đa tenant.
-2. **Xác định mục tiêu:** throughput, response time, deadline, fairness, isolation, durability hay mức tiêu thụ điện.
-3. **Tách cơ chế và chính sách:** cơ chế nào cần có; chính sách nào có thể thay đổi độc lập.
-4. **Xác định ràng buộc:** phần cứng, quyền, tương thích, dung lượng, giới hạn thời gian và yêu cầu bảo mật.
-5. **Liệt kê đánh đổi:** overhead, độ phức tạp, khả năng mở rộng, rủi ro lỗi và chi phí vận hành.
-6. **Đặt chỉ số đo:** latency trung vị và tail, throughput, CPU time, memory pressure, I/O latency, lỗi và số lần context switch.
-7. **Thử nghiệm có kiểm soát:** giữ workload và cấu hình so sánh tương đương, thay đổi từng yếu tố khi có thể.
-8. **Kiểm tra tình huống lỗi:** crash, quá tải, thiếu bộ nhớ, thiết bị chậm, quyền bị từ chối và cập nhật cấu hình.
-9. **Đánh giá khả năng phục hồi:** trạng thái nào được giữ, thành phần nào có thể restart và dữ liệu nào cần đồng bộ bền vững.
-10. **Ghi rõ hợp đồng:** mô tả hành vi được bảo đảm, giới hạn và cách quan sát khi hệ thống vận hành.
+1. **Identify the workload:** interactive, batch, I/O-bound, CPU-bound, real-time, or multi-tenant.
+2. **Identify the goals:** throughput, response time, deadlines, fairness, isolation, durability, or power consumption.
+3. **Separate mechanism and policy:** which mechanisms are required; which policies can change independently.
+4. **Identify constraints:** hardware, permissions, compatibility, capacity, time limits, and security requirements.
+5. **List trade-offs:** overhead, complexity, scalability, failure risks, and operational cost.
+6. **Define metrics:** median and tail latency, throughput, CPU time, memory pressure, I/O latency, error counts, and context switch rates.
+7. **Run controlled experiments:** keep comparison workloads and configurations equivalent, varying one factor at a time where possible.
+8. **Test failure scenarios:** crashes, overload, memory exhaustion, slow devices, permission denials, and config updates.
+9. **Evaluate recoverability:** what state is preserved, which components can restart, and which data must be durably synced.
+10. **Document the contract:** specify guaranteed behaviors, limits, and how to observe the system in operation.
 
-## 18. Checklist phân biệt cơ chế, chính sách và đánh đổi
+## 18. Checklist for Distinguishing Mechanisms, Policies, and Trade-Offs
 
-- [ ] Cơ chế nào thực hiện việc phân bổ hoặc bảo vệ tài nguyên?
-- [ ] Chính sách nào quyết định ai được dùng tài nguyên và theo thứ tự nào?
-- [ ] Có thể thay đổi chính sách mà không sửa cơ chế hay không?
-- [ ] Cơ chế có kiểm tra đầu vào và quyền truy cập ở ranh giới tin cậy không?
-- [ ] Chính sách có mục tiêu đo được như latency, fairness, throughput hoặc deadline không?
-- [ ] Có tình huống starvation, priority inversion hoặc resource exhaustion không?
-- [ ] Lỗi ở một thành phần có thể lan sang kernel hoặc workload khác không?
-- [ ] Có cơ chế phục hồi và bảo đảm durability phù hợp không?
-- [ ] Công cụ quan sát có đủ để kiểm chứng quyết định thiết kế không?
-- [ ] Các đánh đổi có được ghi rõ cho đúng loại workload không?
+- [ ] Which mechanism performs the resource allocation or protection?
+- [ ] Which policy decides who gets the resource and in what order?
+- [ ] Can the policy be changed without modifying the mechanism?
+- [ ] Does the mechanism validate inputs and access rights at trust boundaries?
+- [ ] Does the policy have measurable objectives such as latency, fairness, throughput, or deadlines?
+- [ ] Are there scenarios of starvation, priority inversion, or resource exhaustion?
+- [ ] Can a failure in one component propagate to the kernel or other workloads?
+- [ ] Are suitable recovery and durability mechanisms in place?
+- [ ] Is observability sufficient to verify the design decision?
+- [ ] Are the trade-offs clearly documented for the specific workload?
 
-## 19. Kết nối với kiến trúc hệ thống máy tính
+## 19. Connecting to Computer System Architecture
 
-Hệ điều hành nằm giữa ứng dụng và phần cứng. Cơ chế của kernel dùng timer, ngắt, thanh ghi, MMU, page table, bus, driver và bộ điều khiển thiết bị để quản lý tài nguyên. Chính sách quyết định cách chia CPU, giữ hoặc thu hồi trang nhớ, sắp xếp I/O, cấp quyền và phản ứng khi lỗi xảy ra.
+The operating system sits between applications and hardware. Kernel mechanisms use timers, interrupts, registers, the MMU, page tables, buses, drivers, and device controllers to manage resources. Policies govern how CPU time is divided, which memory pages are kept or reclaimed, how I/O is ordered, how permissions are granted, and how errors are handled.
 
-Tách cơ chế khỏi chính sách giúp hệ điều hành có thể thích ứng với workload và yêu cầu mới. Nhưng mỗi lựa chọn đều tạo ra đánh đổi: tối ưu throughput có thể làm tăng response time; tăng cô lập có thể tăng overhead; cache và write-back cải thiện hiệu năng nhưng cần quy tắc durability; chia sẻ linh hoạt có thể làm tăng độ phức tạp bảo vệ. Khi phân tích một thiết kế, hãy hỏi **cơ chế nào làm cho hành vi có thể xảy ra, chính sách nào chọn hành vi cụ thể, và mục tiêu nào đang được ưu tiên**. Ba câu hỏi này giúp giải thích cách hệ điều hành cân bằng hiệu năng, an toàn, công bằng và độ tin cậy.
+Separating mechanisms from policies helps the operating system adapt to new workloads and requirements. Every choice introduces trade-offs: optimizing throughput can raise response time; stronger isolation can raise overhead; caching and write-back boost performance yet require durability rules; flexible sharing can complicate protection. When analyzing a design, ask **which mechanism makes the behavior possible, which policy picks the specific behavior, and which goal is being prioritized**. These three questions explain how an operating system balances performance, safety, fairness, and reliability.

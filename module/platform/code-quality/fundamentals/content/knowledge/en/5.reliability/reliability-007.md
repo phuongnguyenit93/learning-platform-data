@@ -1,61 +1,61 @@
-# Thực hiện lặp an toàn và kiểm soát tác dụng phụ
+# Safe Retries and Controlling Side Effects
 
-Trong hệ thống thực tế, một yêu cầu có thể thất bại vì mạng bị ngắt, máy chủ quá tải hoặc kết nối đến cơ sở dữ liệu hết thời gian chờ. Thử lại (*retry*) thường giúp hệ thống phục hồi sau lỗi tạm thời, nhưng chính thao tác thử lại cũng có thể gây lỗi nghiêm trọng: trừ tiền hai lần, giữ hàng hai lần, gửi hai email xác nhận hoặc tạo hai đơn hàng từ cùng một ý định của người dùng.
+In real-world systems, a request can fail because a network connection drops, a server is overloaded, or a database connection times out. Retries often help a system recover from transient failures, yet retrying itself can cause severe bugs: double-charging money, reserving inventory twice, sending duplicate confirmation emails, or creating two orders from a single user intent.
 
-Trong chương **Độ tin cậy** của **CODE_QUALITY_FUNDAMENTALS**, việc thực hiện lặp an toàn và kiểm soát tác dụng phụ trả lời câu hỏi: **Khi cùng một yêu cầu được thực thi nhiều lần, hệ thống có tiếp tục duy trì kết quả nghiệp vụ đúng và trạng thái nhất quán không?** Đây là một khía cạnh của mục tiêu học phần: hiểu những thuộc tính khiến mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi.
+In the **Reliability** chapter of **CODE_QUALITY_FUNDAMENTALS**, safe retries and side-effect control answer the question: **When the same request executes multiple times, does the system still preserve the right business outcome and a consistent state?** This is one aspect of the module's goal: understanding the properties that make source code reliable, understandable, and easy to change.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **retry**, **idempotency** và **tác dụng phụ** (*side effect*).
-2. Giải thích vì sao timeout không cho biết chắc yêu cầu trước đó đã được thực hiện hay chưa.
-3. Xác định những thao tác có thể lặp an toàn, những thao tác cần khóa idempotency và những lỗi không nên tự động thử lại.
-4. Thiết kế điểm kiểm soát tác dụng phụ bằng giao dịch, ràng buộc duy nhất, *transactional outbox* và xử lý sự kiện trùng lặp.
-5. Viết chiến lược retry có giới hạn, *backoff*, *jitter* và bộ kiểm thử tập trung vào kết quả nghiệp vụ.
+1. Distinguish **retry**, **idempotency**, and **side effects**.
+2. Explain why a timeout does not tell you for sure whether the prior request executed.
+3. Identify operations safe to repeat, operations needing idempotency keys, and errors that should never be automatically retried.
+4. Design side-effect control points using transactions, unique constraints, *transactional outbox*, and duplicate-event handling.
+5. Write a bounded retry strategy with *backoff*, *jitter*, and tests focused on business outcomes.
 
-## 1. Vấn đề cốt lõi: một ý định, nhiều lần thực thi
+## 1. The Core Problem: One Intent, Multiple Executions
 
-Giả sử người dùng bấm **Đặt hàng** đúng một lần. Máy khách gửi yêu cầu đến dịch vụ, dịch vụ đã ghi đơn hàng thành công, nhưng phản hồi bị mất trên đường truyền:
+Suppose a user clicks **Place Order** once. The client sends the request to the service, the service commits the order successfully, and the response is lost on the network:
 
 ```text
-Khách hàng                 Dịch vụ đặt hàng               Cơ sở dữ liệu
-    | POST đặt hàng               |                             |
-    |---------------------------->|                             |
-    |                             | INSERT đơn hàng             |
-    |                             |---------------------------->|
-    |                             |<----------------------------|
-    |                             | COMMIT thành công           |
-    |        X phản hồi bị mất     |                             |
-    |                             |                             |
-    | POST đặt hàng lần nữa       |                             |
-    |---------------------------->|    Có tạo thêm đơn không?   |
+Client                     Order Service                 Database
+  | POST place order            |                             |
+  |---------------------------->|                             |
+  |                             | INSERT order                |
+  |                             |---------------------------->|
+  |                             |<----------------------------|
+  |                             | COMMIT succeeded            |
+  |        X response lost      |                             |
+  |                             |                             |
+  | POST place order again      |                             |
+  |---------------------------->|    Create another order?    |
 ```
 
-Đối với máy khách, timeout chỉ nói rằng **chưa nhận được câu trả lời trong thời gian cho phép**. Nó **không chứng minh** thao tác phía máy chủ đã thất bại. Nếu máy khách tạo một yêu cầu mới mỗi lần thử lại, cùng một ý định có thể tạo nhiều đơn hàng.
+To the client, a timeout only says that **no answer arrived within the allowed time**. It **does not prove** the server-side operation failed. If the client generates a fresh request for each retry, one intent can create multiple orders.
 
-Có ba kết quả có thể xảy ra trước khi máy khách nhận timeout:
+Three outcomes could have occurred before the client timed out:
 
-| Tình huống thực tế | Máy khách nhìn thấy | Rủi ro khi thử lại |
+| Actual situation | What the client sees | Risk on retry |
 | --- | --- | --- |
-| Yêu cầu chưa tới máy chủ. | Timeout. | Cần gửi lại để hoàn thành. |
-| Máy chủ nhận yêu cầu nhưng giao dịch chưa commit hoặc đã rollback. | Timeout. | Gửi lại thường cần thiết; trạng thái chưa chắc rõ từ phía khách. |
-| Máy chủ đã commit nhưng phản hồi bị mất. | Timeout. | Gửi lại không an toàn có thể tạo thêm tác dụng phụ. |
+| Request never reached the server. | Timeout. | Needs resend to complete. |
+| Server received request, but transaction did not commit or rolled back. | Timeout. | Resending is usually needed; state is unclear from client side. |
+| Server committed, yet response was lost. | Timeout. | Unsafe resend can create extra side effects. |
 
-Một chiến lược đáng tin cậy phải xử lý được cả ba tình huống **với cùng một hợp đồng**.
+A reliable strategy must handle all three cases **under the same contract**.
 
-## 2. Phân biệt tính lặp an toàn và tác dụng phụ
+## 2. Distinguishing Idempotency and Side Effects
 
-### 2.1. Tác dụng phụ là gì?
+### 2.1. What is a side effect?
 
-Một hàm có **tác dụng phụ** khi thực thi của nó thay đổi trạng thái có thể quan sát bên ngoài kết quả trả về, chẳng hạn:
+A function has a **side effect** when its execution modifies observable state outside its return value, for example:
 
-- Ghi cơ sở dữ liệu, thay đổi số dư hoặc số lượng hàng.
-- Gửi email, thông báo, tin nhắn hoặc yêu cầu đến dịch vụ bên ngoài.
-- Ghi tệp, phát sự kiện, gửi lệnh thanh toán.
-- Thay đổi trạng thái bộ nhớ dùng chung hoặc một bộ đếm.
+- Writing to a database, changing a balance or stock count.
+- Sending an email, notification, message, or request to an external service.
+- Writing files, publishing events, submitting payment commands.
+- Mutating shared memory state or a counter.
 
-Hàm thuần (*pure function*) chỉ tính giá trị dựa trên đầu vào, không tạo tác dụng phụ có thể quan sát:
+A *pure function* only computes a value from its inputs, producing no observable side effects:
 
 ```java
 static long remainingStock(long available, long quantity) {
@@ -66,47 +66,47 @@ static long remainingStock(long available, long quantity) {
 }
 ```
 
-Gọi nhiều lần `remainingStock(10, 2)` đều cho kết quả `8`, vì hàm không tự thay đổi tồn kho. Ngược lại, nếu mỗi lần gọi `reserveStock("SKU-42", 2)` đều ghi giảm tồn kho đi 2 đơn vị, thì gọi hai lần có thể trừ tổng cộng 4 đơn vị.
+Calling `remainingStock(10, 2)` repeatedly always returns `8`, because the function does not mutate inventory itself. Conversely, if each call to `reserveStock("SKU-42", 2)` persists a deduction of 2 units, calling it twice deducts 4 units total.
 
-Lưu ý: **hàm thuần không đương nhiên là hàm idempotent theo định nghĩa toán học**. Ví dụ `f(x) = x - 2` thuần nhưng `f(f(10)) = 6` khác `f(10) = 8`. Hai khái niệm trả lời hai câu hỏi khác nhau: *hàm có tác dụng phụ hay không?* và *áp dụng thao tác lặp có giữ cùng kết quả/trạng thái theo hợp đồng hay không?*
+Note: **a pure function is not automatically idempotent in the mathematical sense**. For example, `f(x) = x - 2` is pure, yet `f(f(10)) = 6` differs from `f(10) = 8`. The two concepts answer different questions: *does the function have side effects?* versus *does applying the operation repeatedly preserve the same contract outcome/state?*
 
-### 2.2. Idempotency là gì?
+### 2.2. What is idempotency?
 
-Một thao tác được gọi là **idempotent** khi thực hiện lại thao tác đó với cùng ngữ nghĩa yêu cầu không làm thay đổi thêm **kết quả/trạng thái nghiệp vụ mà hợp đồng quan tâm**, so với thực hiện một lần.
+An operation is **idempotent** when repeating it with the same request semantics causes no additional change to **the business outcome/state covered by the contract**, compared to executing it once.
 
-Theo cách nhìn toán học về phép biến đổi trạng thái `f`, điều kiện là:
+From a mathematical view of state transformation `f`, the condition is:
 
 ```text
 f(f(state)) = f(state)
 ```
 
-Ví dụ:
+Examples:
 
-| Thao tác | Có idempotent theo ngữ nghĩa nêu ra? | Lý do |
+| Operation | Idempotent under stated semantics? | Reason |
 | --- | --- | --- |
-| Đặt trạng thái đơn hàng thành `CANCELLED`. | Có thể có. | Đặt lại cùng trạng thái không làm đổi thêm trạng thái đích, nếu tác dụng phụ đi kèm được kiểm soát. |
-| Gán tồn kho bằng một giá trị cụ thể `setStock(8)`. | Có thể có. | Gán lặp cùng giá trị không làm thay đổi tiếp tồn kho, nếu không có các cập nhật xen giữa và hợp đồng cho phép ghi đè. |
-| Giảm tồn kho bằng `decreaseStock(2)`. | Không. | Mỗi lần thực thi tiếp tục trừ 2. |
-| Gửi email xác nhận. | Không mặc nhiên. | Gọi lại có thể tạo một email thứ hai. |
-| Tạo đơn hàng mới. | Không mặc nhiên. | Mỗi lần có thể tạo đơn hàng khác. |
-| Tạo đơn hàng với **khóa idempotency** và cơ chế khử trùng lặp. | Có thể đạt tính lặp an toàn. | Các yêu cầu cùng khóa và cùng nội dung được quy về một kết quả nghiệp vụ. |
+| Set order status to `CANCELLED`. | Potentially yes. | Setting the same target state again causes no further state change if companion side effects are controlled. |
+| Set stock to an explicit value `setStock(8)`. | Potentially yes. | Repeatedly setting the same value makes no further stock change, assuming no interleaved updates and overwrites are permitted. |
+| Decrement stock via `decreaseStock(2)`. | No. | Each execution subtracts another 2. |
+| Send confirmation email. | Not by default. | Retrying can send a second email. |
+| Create a new order. | Not by default. | Each call can create another order. |
+| Create order with an **idempotency key** and deduplication. | Can achieve safe repeatability. | Requests sharing key and payload resolve to a single business result. |
 
-**Idempotency không có nghĩa là mọi thứ đều y hệt qua các lần gọi.** Mã HTTP, thời gian phản hồi hoặc log kỹ thuật có thể khác nhau. Điều cần bảo đảm là **những tác dụng phụ nghiệp vụ được nêu trong hợp đồng** chỉ xảy ra theo ngữ nghĩa đã định. Nếu hợp đồng yêu cầu trả lại đúng kết quả gốc, máy chủ cần lưu hoặc tái tạo kết quả đó một cách nhất quán.
+**Idempotency does not mean every detail is identical across calls.** HTTP codes, response times, or technical logs may differ. What must be guaranteed is that **the business side effects specified in the contract** occur only according to the defined semantics. If the contract requires returning the exact original response, the server must store or reconstruct it consistently.
 
-### 2.3. Các phương thức HTTP không thay thế thiết kế nghiệp vụ
+### 2.3. HTTP methods do not replace business design
 
-Theo ngữ nghĩa HTTP, các phương thức như `GET`, `PUT` và `DELETE` được định nghĩa có tính idempotent đối với **tác động dự định lên tài nguyên**; `POST` không được bảo đảm như vậy. Tuy nhiên:
+By HTTP semantics, methods like `GET`, `PUT`, and `DELETE` are defined as idempotent with respect to their **intended effect on the resource**; `POST` carries no such guarantee. However:
 
-- `GET` nên an toàn đối với trạng thái nghiệp vụ; dùng `GET` để trừ tiền là sai ngữ nghĩa.
-- `PUT /profiles/123` đặt tài nguyên về biểu diễn mong muốn có thể lặp an toàn, nhưng yêu cầu đồng thời vẫn có thể cần `ETag` và `If-Match` để tránh ghi đè bản cập nhật mới.
-- `DELETE` lặp lại có thể trả mã khác (ví dụ lần đầu thành công, lần sau không tìm thấy); điều đó không tự làm mất tính idempotent của tác động dự định.
-- `POST /orders` có thể **được thiết kế lặp an toàn** bằng khóa idempotency, dù bản thân phương thức `POST` không mặc nhiên bảo đảm điều này.
+- `GET` should be safe for business state; using `GET` to debit money violates semantics.
+- `PUT /profiles/123` sets a resource to a desired representation and can be safely repeated, yet concurrent requests may still need `ETag` and `If-Match` to avoid overwriting newer updates.
+- Repeated `DELETE` calls can return different status codes (e.g., first succeeds, second returns not found); that does not negate the idempotency of its intended effect.
+- `POST /orders` can **be designed for safe replay** using an idempotency key, even though `POST` itself does not imply idempotency.
 
-Tên phương thức, retry ở thư viện HTTP hoặc nút bấm bị vô hiệu hóa trên giao diện đều **không thay thế** ràng buộc bảo vệ tác dụng phụ trong hệ thống.
+Method names, HTTP library retries, or disabled UI buttons **do not replace** server-side safeguards for side effects.
 
-## 3. Khóa idempotency: nhận diện một ý định nghiệp vụ
+## 3. Idempotency Keys: Identifying One Business Intent
 
-**Idempotency key** là một định danh ổn định mà máy khách gửi cùng một **ý định nghiệp vụ** qua tất cả lần thử lại. Ví dụ:
+An **idempotency key** is a stable identifier sent by the client for a single **business intent** across all retry attempts. Example:
 
 ```http
 POST /stock-reservations HTTP/1.1
@@ -116,40 +116,40 @@ Idempotency-Key: 5d6a6308-0f3a-45cf-a605-c87093065234
 {"sku":"SKU-42","quantity":2}
 ```
 
-Nếu không nhận phản hồi, máy khách gửi **đúng khóa trên** với **cùng payload**. Khi người dùng chủ động tạo một yêu cầu giữ hàng mới, máy khách phải sinh khóa mới.
+If no response arrives, the client resends **the exact same key** with **the same payload**. When the user intentionally starts a new reservation request, the client must generate a new key.
 
-Hợp đồng máy chủ có thể quy định:
+The server contract can specify:
 
-1. **Khóa chưa tồn tại:** kiểm tra đầu vào, thực hiện yêu cầu và lưu kết quả gắn với khóa.
-2. **Khóa đã tồn tại, payload trùng khớp, đã hoàn tất:** trả lại kết quả nghiệp vụ đã ghi nhận, không lặp tác dụng phụ.
-3. **Khóa đã tồn tại, payload khác:** từ chối, ví dụ `409 Conflict`, để không dùng một định danh cho hai ý định khác nhau.
-4. **Khóa đang được xử lý:** chờ kết quả trong giới hạn hợp lý hoặc thông báo đang xử lý (ví dụ `202 Accepted` cùng điểm tra cứu trạng thái), theo hợp đồng API.
-5. **Yêu cầu trước bị rollback hoàn toàn:** cho phép một lần thử thực hiện lại theo hợp đồng xử lý lỗi và trạng thái khóa.
+1. **Key does not exist:** validate input, execute the request, and store the outcome bound to the key.
+2. **Key exists, payload matches, completed:** return the recorded business outcome without repeating side effects.
+3. **Key exists, payload differs:** reject, e.g., `409 Conflict`, to prevent reusing one identifier for two different intents.
+4. **Key is currently in progress:** wait within a reasonable bound or report in-progress (e.g., `202 Accepted` with a status endpoint), per the API contract.
+5. **Prior request rolled back completely:** allow a retry attempt according to the error and key-state contract.
 
-Trạng thái, mã HTTP và thời hạn giữ khóa là **quyết định thiết kế API**, không có một quy tắc mặc định phù hợp cho mọi nghiệp vụ.
+States, HTTP codes, and key retention lifetimes are **API design decisions**; no single default fits every business flow.
 
-### Phạm vi và vòng đời của khóa
+### Key scope and lifecycle
 
-Khóa phải được xét trong đúng **phạm vi sở hữu**, chẳng hạn cặp `(tenantId, idempotencyKey)`, để hai khách hàng độc lập có thể dùng cùng một chuỗi khóa mà không ảnh hưởng nhau. Cần chuẩn hóa hoặc tạo dấu vân tay (*fingerprint*) cho những trường quyết định ý nghĩa thao tác, ví dụ `sku` và `quantity`. Việc băm một JSON thô có thứ tự khóa khác nhau có thể dẫn đến khác biệt không cần thiết; nên xác định rõ cách biểu diễn chuẩn trước khi băm.
+Keys must be evaluated within the proper **ownership scope**, such as `(tenantId, idempotencyKey)`, so two independent customers can use the same key string without colliding. Normalize or compute a *fingerprint* over fields that define operation semantics, e.g., `sku` and `quantity`. Hashing raw JSON with differing key orders can cause false mismatches; define canonical representation before hashing.
 
-Khóa không phải bằng chứng xác thực và không thay thế phân quyền. Thời gian lưu khóa cũng phải **dài hơn cửa sổ retry có thể xảy ra**, kể cả retry trễ từ hàng đợi hay máy khách ngoại tuyến. Nếu xóa khóa quá sớm, yêu cầu cũ tới muộn có thể bị coi là yêu cầu mới và gây tác dụng phụ lần hai.
+A key is not authentication proof and does not replace authorization. Key retention duration must also **exceed the possible retry window**, including delayed retries from queues or offline clients. Expiring keys too soon lets late arrivals be treated as brand-new requests, causing duplicate side effects.
 
-## 4. Kiểm soát tác dụng phụ tại ranh giới cơ sở dữ liệu
+## 4. Controlling Side Effects at the Database Boundary
 
-Xét yêu cầu **giữ 2 sản phẩm SKU-42**. Hợp đồng minh họa:
+Consider a request to **reserve 2 units of SKU-42**. Illustrative contract:
 
-- `quantity > 0`; sản phẩm phải tồn tại và đủ tồn kho.
-- Một ý định giữ hàng, được nhận diện bởi `tenantId + idempotencyKey`, chỉ tạo **một lượt giữ hàng**.
-- Tồn kho không âm sau mỗi giao dịch đã commit.
-- Cùng khóa nhưng khác SKU hoặc số lượng phải bị từ chối.
-- Khi giữ hàng được ghi nhận thành công, hệ thống phát sinh **một sự kiện nghiệp vụ có định danh** để xử lý tiếp; quá trình vận chuyển sự kiện có thể phát lại.
+- `quantity > 0`; product must exist with sufficient stock.
+- One reservation intent, identified by `tenantId + idempotencyKey`, creates **at most one reservation**.
+- Stock remains non-negative after every committed transaction.
+- Same key with a different SKU or quantity must be rejected.
+- Upon successful reservation, the system records **one identified business event** for downstream processing; event transport may redeliver.
 
-### 4.1. Giao dịch nguyên tử và ràng buộc duy nhất
+### 4.1. Atomic transactions and unique constraints
 
-Một thiết kế quan hệ có thể dùng:
+A relational design might use:
 
 ```sql
--- Cú pháp mang tính minh họa theo PostgreSQL.
+-- Syntax shown is illustrative for PostgreSQL.
 CREATE TABLE reservation_requests (
     tenant_id BIGINT NOT NULL,
     idempotency_key VARCHAR(120) NOT NULL,
@@ -178,10 +178,10 @@ CREATE TABLE outbox (
 );
 ```
 
-Trong **một transaction**, dịch vụ thực hiện:
+Within **a single transaction**, the service executes:
 
-1. Thử chèn `(tenant_id, idempotency_key, payload_hash)`. Ràng buộc `PRIMARY KEY` quyết định ai được nhận khóa; nếu có xung đột, đọc bản ghi hiện có, kiểm tra `payload_hash`, rồi xử lý như yêu cầu lặp.
-2. Nếu nhận khóa mới, **cập nhật tồn kho có điều kiện** và kiểm tra số dòng bị ảnh hưởng:
+1. Attempt to insert `(tenant_id, idempotency_key, payload_hash)`. The `PRIMARY KEY` constraint arbitrates who claims the key; on conflict, read the existing row, verify `payload_hash`, and handle as a duplicate request.
+2. If the new key is claimed, execute a **conditional stock update** and check affected row count:
 
 ```sql
 UPDATE inventory
@@ -190,10 +190,10 @@ WHERE sku = :sku
   AND available >= :quantity;
 ```
 
-3. Nếu cập nhật thành công đúng một dòng, tạo `reservations`, tạo bản ghi `outbox` cho sự kiện `StockReserved`, và lưu `response_body` chứa mã giữ hàng.
-4. `COMMIT` tất cả thay đổi. Nếu lỗi trước commit, rollback cả bản ghi khóa, tồn kho, lượt giữ hàng và outbox.
+3. If exactly one row updated, insert into `reservations`, insert the `StockReserved` event into `outbox`, and save `response_body` containing the reservation ID.
+4. `COMMIT` all changes. If an error occurs before commit, roll back the key row, inventory deduction, reservation, and outbox row together.
 
-Với PostgreSQL, một cách nhận khóa thường gặp là:
+In PostgreSQL, a common way to claim the key is:
 
 ```sql
 INSERT INTO reservation_requests
@@ -202,44 +202,44 @@ VALUES (:tenant_id, :key, :hash)
 ON CONFLICT (tenant_id, idempotency_key) DO NOTHING;
 ```
 
-Ứng dụng phải kiểm tra **số dòng được chèn**. Khi số dòng bằng 0, không thực hiện giữ hàng lần nữa; thay vào đó truy vấn bản ghi tương ứng và đối chiếu payload. Nếu có yêu cầu đồng thời cùng khóa, ràng buộc duy nhất của cơ sở dữ liệu mới là cơ chế phân xử, không phải câu lệnh `SELECT` kiểm tra trước ở ứng dụng. Cần chọn mức cô lập, xử lý lỗi khóa và các lần thử lại giao dịch phù hợp với hệ quản trị sử dụng.
+The application must check **the inserted row count**. When zero rows are inserted, do not reserve stock again; instead query the existing row and compare payloads. Under concurrent requests with the same key, the database unique constraint arbitrates—not an application-side `SELECT` check beforehand. Choose appropriate isolation levels, lock error handling, and transaction retries for your DBMS.
 
-Nếu không đủ tồn kho hoặc SKU không tồn tại, hệ thống phải xác định rõ **có lưu kết quả từ chối hay không**. Lưu một kết quả thất bại nghiệp vụ có thể giúp cùng khóa luôn nhận cùng phản hồi. Ngược lại, rollback và cho phép thử lại sau khi nhập thêm hàng tạo ra hợp đồng khác. Hai cách đều có thể hợp lý, nhưng phải thống nhất với yêu cầu và được kiểm thử.
+If stock is insufficient or the SKU is missing, clearly decide **whether to persist the rejection result**. Storing a business failure lets repeated calls with the same key consistently receive the same error. Conversely, rolling back allows retrying after restocking, forming a different contract. Either can be valid, as long as it matches requirements and is tested.
 
-### 4.2. Vì sao không được gọi dịch vụ ngoài tùy tiện trong transaction?
+### 4.2. Why not call external services freely inside a transaction?
 
-Giả sử dịch vụ gọi API gửi email **trước khi commit**. Email đã gửi thành công, nhưng lệnh ghi dữ liệu cuối cùng lỗi và transaction rollback. Khi yêu cầu được thử lại, email có thể được gửi lần nữa dù bản ghi trước chưa tồn tại.
+Suppose a service calls an email API **before commit**. The email succeeds, yet the final database write fails and rolls back. When the request retries, the email may be sent again even though the prior record never existed.
 
-Chiều ngược lại cũng nguy hiểm: cơ sở dữ liệu commit xong nhưng tiến trình chết **trước khi** gọi dịch vụ phát sự kiện. Khi đó trạng thái nghiệp vụ đã đổi nhưng không có thông báo cho hệ thống kế tiếp.
+The reverse is also risky: the database commits, then the process crashes **before** publishing the event. Business state changed, yet downstream systems never learn about it.
 
-Một transaction SQL thông thường **không tự rollback được email, HTTP request hay sự kiện đã phát ra ngoài**. Các hiệu ứng này phải có cơ chế riêng để hòa giải khi thành công, lỗi và thử lại.
+An ordinary SQL transaction **cannot automatically roll back sent emails, HTTP requests, or emitted events**. These external effects require dedicated mechanisms to reconcile success, failure, and retries.
 
-## 5. Transactional outbox và người tiêu thụ sự kiện
+## 5. Transactional Outbox and Event Consumers
 
-**Transactional outbox** lưu sự kiện dự định phát vào cùng cơ sở dữ liệu và cùng transaction với thay đổi nghiệp vụ. Một tiến trình khác đọc bản ghi outbox và gửi thông điệp ra broker.
+A **transactional outbox** stores pending events in the same database and the same transaction as the business update. A separate process reads outbox rows and publishes messages to the broker.
 
 ```mermaid
 flowchart LR
-    A[API nhận yêu cầu] --> B[Giao dịch DB]
-    B --> C[Cập nhật tồn kho]
-    B --> D[Ghi yêu cầu idempotency]
-    B --> E[Ghi outbox]
+    A[API receives request] --> B[DB transaction]
+    B --> C[Update inventory]
+    B --> D[Record idempotency request]
+    B --> E[Write outbox]
     E --> F[Outbox publisher]
     F --> G[Message broker]
     G --> H[Consumer]
-    H --> I[Khử trùng lặp và cập nhật]
+    H --> I[Deduplicate and update]
 ```
 
-Nếu transaction rollback, sự kiện outbox cũng không tồn tại. Nếu commit thành công, publisher có thể đọc và gửi sự kiện sau đó, kể cả khi tiến trình API chết ngay sau commit.
+If the transaction rolls back, the outbox row does not exist either. Once committed, the publisher can read and send the event later, even if the API process crashed right after commit.
 
-**Outbox không tự bảo đảm giao hàng đúng một lần.** Publisher có thể gửi sự kiện thành công rồi chết trước khi đánh dấu `published_at`. Khi chạy lại, nó gửi cùng sự kiện thêm lần nữa. Vì vậy:
+**Outbox alone does not guarantee exactly-once delivery.** The publisher can publish an event and crash before updating `published_at`. On restart, it sends the same event again. Therefore:
 
-- Mỗi sự kiện cần `event_id` ổn định.
-- Consumer cần xử lý trùng lặp bằng `event_id` hoặc khóa nghiệp vụ thích hợp.
-- Tác dụng phụ nội bộ của consumer và việc đánh dấu `event_id` đã xử lý nên được commit **trong cùng transaction** khi cùng sử dụng một cơ sở dữ liệu.
-- Nếu consumer phải gọi dịch vụ bên ngoài, cần cơ chế idempotency hoặc điều phối và đối soát với dịch vụ đó; ghi `event_id` ở DB nội bộ không thể tự biến lời gọi ngoài thành nguyên tử.
+- Every event needs a stable `event_id`.
+- Consumers must deduplicate using `event_id` or an appropriate business key.
+- Consumer internal side effects and marking `event_id` processed should commit **in the same transaction** when sharing one database.
+- If a consumer calls external services, use idempotency or coordination/reconciliation with that service; recording `event_id` in a local DB cannot make an external call atomic.
 
-### Ví dụ inbox khử trùng lặp
+### Inbox deduplication example
 
 ```sql
 CREATE TABLE processed_events (
@@ -249,50 +249,50 @@ CREATE TABLE processed_events (
 );
 ```
 
-Khi nhận sự kiện `StockReserved`, consumer thực hiện trong transaction:
+Upon receiving `StockReserved`, the consumer executes within a transaction:
 
-1. Thử ghi `(consumer_name, event_id)` vào `processed_events`.
-2. Nếu bản ghi đã tồn tại, bỏ qua **tác động nghiệp vụ** của sự kiện trùng lặp và xác nhận thông điệp theo giao thức broker.
-3. Nếu ghi thành công, thực hiện cập nhật nghiệp vụ và commit **cùng bản ghi đánh dấu sự kiện**.
-4. Chỉ xác nhận thông điệp sau khi transaction hoàn tất theo chính sách của broker/consumer.
+1. Attempt to insert `(consumer_name, event_id)` into `processed_events`.
+2. If the row already exists, skip the duplicate event's **business effect** and acknowledge the message per broker protocol.
+3. If the insert succeeds, apply business updates and commit **together with the event-tracking row**.
+4. Acknowledge the message only after the transaction completes, per broker/consumer policy.
 
-Nếu transaction rollback, dấu vết đã xử lý cũng rollback, nên lần nhận tiếp theo vẫn có thể thực hiện lại. Nếu commit thành công nhưng xác nhận thông điệp bị mất, broker có thể phát lại, song consumer sẽ nhận ra `event_id` cũ.
+If the transaction rolls back, the processed marker rolls back too, so redelivery can reprocess it. If commit succeeds yet acknowledgement is lost, the broker may redeliver, and the consumer recognizes the old `event_id`.
 
-Giải pháp này hướng tới **một tác dụng nghiệp vụ được ghi nhận hiệu quả đúng một lần**, trong khi việc truyền thông điệp vẫn có thể theo mô hình *at-least-once*. Không nên tuyên bố “exactly once end-to-end” nếu không có bảo đảm cụ thể cho toàn bộ ranh giới, nhất là khi liên quan hệ thống bên ngoài.
+This approach aims for **effectively-once business effects**, while message transport remains *at-least-once*. Avoid claiming "end-to-end exactly once" without concrete guarantees across every boundary, especially when external systems are involved.
 
-## 6. Chính sách retry: khi nào, bao nhiêu lần và với độ trễ nào?
+## 6. Retry Policy: When, How Many Times, and With What Delay?
 
-Retry phải bắt đầu từ phân loại lỗi. Không phải lỗi nào cũng là lỗi tạm thời:
+Retries must start with error classification. Not every error is transient:
 
-| Tình huống | Hướng xử lý thông thường | Lý do |
+| Scenario | Typical handling | Reason |
 | --- | --- | --- |
-| Mất kết nối, timeout, lỗi mạng tạm thời. | Có thể thử lại **nếu thao tác có cơ chế lặp an toàn**. | Kết quả xử lý trước đó có thể không rõ. |
-| HTTP `429` hoặc `503`. | Cân nhắc retry có giới hạn và tôn trọng `Retry-After` khi có. | Hệ thống đang giới hạn hoặc thiếu khả năng phục vụ. |
-| HTTP `400` do dữ liệu sai. | Không retry nguyên payload. | Gửi lại vẫn vi phạm yêu cầu. |
-| HTTP `401` / `403`. | Sửa thông tin xác thực hoặc quyền trước. | Retry không giải quyết nguyên nhân. |
-| HTTP `409` do cùng khóa, khác payload. | Sửa lỗi sử dụng khóa; không tự động thử lại cùng payload sai. | Đây là xung đột ý định, không phải lỗi mạng. |
-| Deadlock/giao dịch bị hủy do tranh chấp. | Có thể retry **toàn bộ transaction** trong giới hạn. | Kết quả chưa commit, nhưng phải xét ngữ nghĩa và tính an toàn. |
-| Thao tác đã commit nhưng phản hồi bị mất. | Gửi lại với cùng khóa idempotency hoặc truy vấn trạng thái. | Mục tiêu là lấy lại kết quả, không tạo hiệu ứng mới. |
+| Connection drop, timeout, transient network error. | Can retry **if the operation is safe to repeat**. | Previous processing outcome may be unknown. |
+| HTTP `429` or `503`. | Consider bounded retries and honor `Retry-After` when present. | System is rate-limiting or temporarily lacking capacity. |
+| HTTP `400` due to invalid data. | Do not retry the same payload. | Resending still violates requirements. |
+| HTTP `401` / `403`. | Fix credentials or permissions first. | Retrying does not resolve the cause. |
+| HTTP `409` due to same key, different payload. | Fix key usage; do not automatically retry conflicting payload. | This is an intent conflict, not a network error. |
+| Deadlock / transaction aborted due to contention. | Can retry the **entire transaction** within limits. | Result is uncommitted, though semantics and safety still apply. |
+| Operation committed, response lost. | Resend with same idempotency key or query status. | Goal is retrieving the outcome, not creating a new effect. |
 
-Các mã HTTP là hướng dẫn tổng quát; quy tắc chính xác phải dựa vào **hợp đồng của API đang gọi**. Đặc biệt, không nên coi mọi lỗi `5xx` là bằng chứng “chưa làm gì”.
+HTTP codes are general guidelines; exact rules depend on the **called API's contract**. In particular, do not treat every `5xx` error as proof that "nothing happened."
 
-### Backoff, jitter, số lần thử và deadline
+### Backoff, jitter, attempt limits, and deadlines
 
-Nếu hàng nghìn máy khách cùng retry ngay lập tức, chúng có thể làm dịch vụ đang quá tải nặng hơn. Một chính sách phổ biến dùng **exponential backoff** và **jitter**:
+If thousands of clients retry immediately, they can worsen load on an already strained service. A common policy uses **exponential backoff** and **jitter**:
 
 ```text
-attempt 1: gửi yêu cầu
-attempt 2: chờ một khoảng ngẫu nhiên trong [0, 200 ms]
-attempt 3: chờ một khoảng ngẫu nhiên trong [0, 400 ms]
-attempt 4: chờ một khoảng ngẫu nhiên trong [0, 800 ms]
+attempt 1: send request
+attempt 2: wait a random duration in [0, 200 ms]
+attempt 3: wait a random duration in [0, 400 ms]
+attempt 4: wait a random duration in [0, 800 ms]
 ...
 ```
 
-Các con số chỉ để minh họa; giá trị thực tế cần phù hợp độ trễ mạng, tải hệ thống, quy định `Retry-After`, ngân sách độ trễ và giới hạn tổng số lần thử. Cần phân biệt **timeout mỗi lần gọi** với **deadline tổng**; nếu mỗi lần gọi có timeout dài và số lần thử quá nhiều, một yêu cầu đã hết giá trị vẫn có thể tiếp tục gây tải.
+These numbers are illustrative; real values should match network latency, system load, `Retry-After` guidance, latency budgets, and total attempt caps. Distinguish **per-attempt timeout** from **overall deadline**; long per-attempt timeouts combined with many retries allow an expired request to keep generating load.
 
-### Ví dụ Java: retry có giới hạn
+### Java example: bounded retries
 
-Đây là một tiện ích đơn giản chỉ minh họa *retry policy*, không tự cung cấp idempotency cho thao tác được gọi:
+This simple utility illustrates a *retry policy*; it does not itself make the called operation idempotent:
 
 ```java
 import java.io.IOException;
@@ -337,16 +337,16 @@ public final class RetryPolicy {
 }
 ```
 
-Tiện ích này thử tối đa `maxAttempts`, chỉ lặp khi bộ phân loại lỗi cho phép, đồng thời giới hạn thời gian chờ mỗi lần. Nó **chưa có deadline tổng** và không cấu hình timeout của thao tác `operation`; ứng dụng thực tế cần bổ sung ở lớp gọi dịch vụ. Trường hợp luồng bị ngắt khi `Thread.sleep`, ngoại lệ được chuyển cho phía gọi xử lý thay vì tiếp tục retry.
+This utility tries up to `maxAttempts`, retries only when the error predicate permits, and caps each backoff delay. It **lacks an overall deadline** and does not configure timeouts for `operation`; production applications must enforce those in the calling service layer. If the thread is interrupted during `Thread.sleep`, the exception propagates to the caller instead of continuing retries.
 
-Trong đoạn gọi dưới đây, `stockApi` được hiểu là một client có phương thức `reserve(request)`, và máy chủ phải thực thi hợp đồng idempotency đã mô tả:
+In the call snippet below, `stockApi` represents a client with a `reserve(request)` method, and the server must enforce the idempotency contract described earlier:
 
 ```java
-// Sinh khóa một lần cho một ý định giữ hàng.
+// Generate the key once for a single reservation intent.
 String key = java.util.UUID.randomUUID().toString();
 ReserveRequest request = new ReserveRequest(key, "SKU-42", 2);
 
-// Mọi lần thử đều dùng cùng request và cùng key.
+// Every attempt uses the same request and same key.
 ReserveResult result = RetryPolicy.execute(
         () -> stockApi.reserve(request),
         error -> error instanceof IOException,
@@ -354,21 +354,21 @@ ReserveResult result = RetryPolicy.execute(
         Duration.ofMillis(200));
 ```
 
-`ReserveRequest`, `ReserveResult` và `stockApi` là các thành phần API minh họa; đoạn gọi cho thấy cách sử dụng chính sách, không phải một chương trình hoàn chỉnh. Với lỗi HTTP được ánh xạ thành ngoại lệ riêng, phải phân loại chính xác mã lỗi và chính sách của API; chỉ retry `IOException` là một lựa chọn đơn giản để học.
+`ReserveRequest`, `ReserveResult`, and `stockApi` are illustrative API types; the snippet shows how to apply the policy, not a complete program. When HTTP errors map to custom exceptions, classify status codes and API rules accurately; retrying only `IOException` is a simplified learning choice.
 
-Điểm quyết định là **khóa và payload được tạo trước vòng retry**. Nếu mỗi lần thử lại gọi `UUID.randomUUID()`, phía máy chủ sẽ nhìn thấy nhiều ý định khác nhau.
+The crucial point is that **the key and payload are created before the retry loop**. Calling `UUID.randomUUID()` on every attempt makes the server see distinct intents.
 
-## 7. Phân chia rõ bước tính toán và bước tạo tác dụng phụ
+## 7. Clearly Separating Computation from Side Effects
 
-Một cách giúp mã dễ hiểu, dễ kiểm chứng là tách:
+One way to keep code understandable and testable is separating:
 
-1. **Kiểm tra và tính toán:** dữ liệu nào hợp lệ, số lượng cần giữ, chuyển trạng thái mong muốn.
-2. **Quyết định nghiệp vụ:** thao tác có được phép với trạng thái hiện tại hay không.
-3. **Ghi thay đổi nguyên tử:** áp dụng thay đổi qua transaction hoặc cơ chế đồng bộ phù hợp.
-4. **Ghi nhận tác dụng phụ sẽ thực hiện:** outbox, job hoặc bản ghi lệnh có định danh.
-5. **Thực hiện tác dụng phụ bên ngoài:** xử lý retry, khử trùng lặp và đối soát riêng.
+1. **Validation and calculation:** which inputs are valid, quantity to reserve, desired state transition.
+2. **Business decision:** whether the operation is permitted under current state.
+3. **Atomic state write:** applying changes via transactions or appropriate synchronization.
+4. **Recording intended side effects:** outbox, job, or identified command records.
+5. **Executing external side effects:** handling retries, deduplication, and reconciliation separately.
 
-Ví dụ, hàm kiểm tra số lượng:
+For example, a quantity-check helper:
 
 ```java
 static long stockAfterReservation(long available, long requested) {
@@ -379,29 +379,29 @@ static long stockAfterReservation(long available, long requested) {
 }
 ```
 
-Hàm này giúp kiểm thử quy tắc miền nhưng **không đủ** để bảo đảm tồn kho không âm khi hai yêu cầu chạy đồng thời. Hai luồng có thể cùng đọc `available = 3`, cùng tính `3 - 2 = 1` và cùng chấp nhận. Ràng buộc `UPDATE ... WHERE available >= :quantity` trong transaction bảo vệ bất biến tại nơi cập nhật trạng thái thật.
+This function makes domain rules easy to unit test, yet **is not enough** to keep stock non-negative when two requests run concurrently. Two threads can both read `available = 3`, both compute `3 - 2 = 1`, and both approve. The `UPDATE ... WHERE available >= :quantity` condition inside a transaction protects the invariant where true state changes occur.
 
-Việc đặt tên thao tác cũng giúp phát hiện tác dụng phụ: `calculateTotal()` nên tập trung tính toán; `chargePayment()`, `publishEvent()` hoặc `reserveStock()` nói rõ đó là thao tác làm thay đổi hệ thống. Nếu một hàm tưởng như chỉ đọc lại gửi email hoặc trừ điểm, người gọi rất dễ retry sai.
+Operation naming also helps surface side effects: `calculateTotal()` should focus on computation; `chargePayment()`, `publishEvent()`, or `reserveStock()` signals state mutation. If a seemingly read-only function silently sends emails or deducts points, callers can easily retry it unsafely.
 
-## 8. Kiểm thử: chứng minh một ý định không bị áp dụng hai lần
+## 8. Testing: Proving One Intent Is Never Applied Twice
 
-Không chỉ kiểm tra kết quả trả về: hãy kiểm tra **số tác dụng phụ nghiệp vụ thực sự được ghi nhận**. Với hệ thống giữ hàng, các trường hợp quan trọng gồm:
+Do not test only return values: verify **the actual count of recorded business side effects**. For stock reservation, key cases include:
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Khóa mới, hàng đủ. | Ghi một lượt giữ hàng, giảm tồn kho một lần, ghi một sự kiện outbox. |
-| Gửi lại cùng khóa và cùng payload sau commit. | Trả kết quả trước đó; không giảm thêm tồn kho, không tạo lượt giữ hàng/sự kiện mới. |
-| Gửi lại cùng khóa nhưng khác số lượng. | Trả lỗi xung đột; không ghi tác dụng phụ mới. |
-| Hai yêu cầu cùng khóa chạy đồng thời. | Ràng buộc duy nhất phân xử; kết quả nghiệp vụ chỉ được áp dụng một lần. |
-| Lỗi ngay trước commit. | Transaction rollback đầy đủ; retry có thể thực hiện lại theo hợp đồng. |
-| Phản hồi mất ngay sau commit. | Retry lấy lại kết quả đã commit; không tạo bản ghi thứ hai. |
-| Publisher gửi xong rồi chết trước khi đánh dấu đã gửi. | Sự kiện có thể phát lại; consumer không cập nhật nghiệp vụ thêm lần nữa. |
-| Hai khóa khác nhau cùng giữ số hàng cuối cùng. | Không vượt quá tồn kho nhờ cập nhật có điều kiện và giao dịch. |
-| Thông điệp tới muộn sau khi khóa hết hạn lưu. | Chính sách lưu khóa/đối soát bảo vệ cửa sổ retry đã cam kết. |
+| New key, sufficient stock. | Record one reservation, deduct stock once, record one outbox event. |
+| Resend same key and payload after commit. | Return previous result; no further stock deduction, no new reservation/event. |
+| Resend same key with different quantity. | Return conflict error; record no new side effects. |
+| Two concurrent requests with the same key. | Unique constraint arbitrates; business outcome applied once. |
+| Failure right before commit. | Transaction rolls back fully; retry can re-execute per contract. |
+| Response lost right after commit. | Retry retrieves committed result; no second record created. |
+| Publisher sends event then crashes before marking sent. | Event may redeliver; consumer does not reapply business updates. |
+| Two different keys competing for last units of stock. | Never oversells stock thanks to conditional updates and transactions. |
+| Late message arrives after key retention expires. | Key retention/reconciliation policy covers the committed retry window. |
 
-### Kiểm thử đơn vị cho retry policy
+### Unit testing the retry policy
 
-JUnit 5 có thể kiểm tra số lần thử và phân loại lỗi mà không cần kết nối mạng:
+JUnit 5 can verify attempt counts and error classification without real network calls:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -451,71 +451,71 @@ class RetryPolicyTest {
 }
 ```
 
-Hai kiểm thử này chỉ chứng minh **tiện ích retry** áp dụng số lần và bộ phân loại lỗi như mong muốn; chúng **không chứng minh** dịch vụ giữ hàng idempotent. Với tính lặp an toàn của tác dụng phụ, cần kiểm thử tích hợp với cơ sở dữ liệu thật hoặc môi trường đủ sát thực tế, bao gồm cả **lỗi giữa commit và phản hồi**, **truy cập đồng thời**, và **gửi sự kiện trùng**.
+These two tests only prove the **retry utility** honors attempt limits and the error predicate; they **do not prove** the reservation service is idempotent. To verify side-effect idempotency, run integration tests against a real database or realistic environment, including **failures between commit and response**, **concurrent access**, and **duplicate event delivery**.
 
-### Quan sát khi vận hành
+### Operational observability
 
-Các tín hiệu thường hữu ích là tỷ lệ retry theo loại lỗi, số yêu cầu trùng khóa, số xung đột payload, độ trễ xử lý, hàng đợi outbox tồn đọng, số lần giao lại sự kiện và số sai lệch khi đối soát trạng thái nghiệp vụ.
+Useful signals include retry rate by error type, duplicate-key request count, payload conflict count, processing latency, outbox backlog, event redelivery count, and discrepancies found during business state reconciliation.
 
-Đừng dùng số lần log hoặc số lần gửi HTTP như thước đo “số thao tác đã xảy ra”: retry được thiết kế để có thể phát sinh nhiều lần gửi. Chỉ số chính nên bám theo **định danh nghiệp vụ** và trạng thái đã commit. Log cần mang `requestId`, `idempotencyKey` hay `eventId` ở mức phù hợp, đồng thời tránh ghi dữ liệu nhạy cảm.
+Never use log counts or HTTP attempt counts as a proxy for "how many operations happened": retries intentionally generate multiple attempts. Primary counts must track **business identifiers** and committed state. Logs should include `requestId`, `idempotencyKey`, or `eventId` at appropriate levels while avoiding sensitive data.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-**“Timeout nghĩa là máy chủ chưa xử lý.”** Timeout chỉ nói máy khách không nhận kết quả đúng hạn; server có thể đã commit. Giải pháp là truy vấn trạng thái hoặc gửi lại với cùng định danh và cơ chế khử trùng lặp.
+**"Timeout means the server didn't process it."** Timeout only means the client did not receive a result on time; the server may have committed. Query status or retry with the same identifier and deduplication.
 
-**“Retry ba lần thì xác suất thành công cao hơn mà không có rủi ro.”** Với thao tác tăng bộ đếm, thanh toán hoặc gửi tin nhắn, retry thiếu idempotency có thể nhân tác dụng phụ lên ba lần.
+**"Retrying three times improves success rate without risk."** For incrementing counters, payments, or sending messages, retrying without idempotency can triple side effects.
 
-**“Chỉ cần kiểm tra khóa tồn tại bằng SELECT trước khi INSERT.”** Hai yêu cầu song song có thể cùng thấy khóa chưa tồn tại rồi cùng xử lý. Cần ràng buộc duy nhất và thao tác nguyên tử phù hợp.
+**"Just check key existence with SELECT before INSERT."** Two parallel requests can both observe no key and both proceed. Unique constraints and atomic operations are required.
 
-**“Đã ghi outbox thì broker sẽ gửi đúng một lần.”** Publisher có thể gửi lặp sau khi mất xác nhận; consumer phải xử lý trùng lặp và tác dụng phụ đằng sau.
+**"Writing to the outbox means the broker delivers exactly once."** Publishers can resend after losing acknowledgements; consumers must handle duplicates and downstream side effects.
 
-**“Đã lưu eventId là đủ để chống trùng.”** Nếu dấu `processed_events` được commit riêng, sự cố ở giữa có thể để lại trạng thái ghi dấu mà tác dụng phụ chưa hoàn tất, hoặc ngược lại. Các thay đổi thuộc cùng cơ sở dữ liệu cần được commit trong một giao dịch.
+**"Saving eventId alone stops duplicates."** If `processed_events` commits separately, a crash in between can leave the marker saved without the business effect, or vice versa. Changes in the same database must commit in one transaction.
 
-**“Mọi lỗi 5xx đều nên retry ngay.”** Có lỗi kéo dài và lỗi đã làm xong nghiệp vụ nhưng thất bại ở bước phản hồi. Cần phân loại lỗi, giới hạn retry, backoff và bảo đảm lặp an toàn.
+**"Every 5xx should be retried immediately."** Some errors persist, and others completed the business work yet failed on response. Classify errors, bound retries, use backoff, and ensure safe replay.
 
-**“Dùng cùng khóa với payload mới cũng được.”** Một khóa biểu diễn một ý định; đổi số lượng hoặc người thụ hưởng dưới cùng khóa phải được phát hiện để tránh trả một kết quả không tương ứng.
+**"Reusing the same key with a new payload is fine."** One key represents one intent; changing quantity or recipient under the same key must be caught to avoid returning mismatched results.
 
-**“Lưu khóa mãi mãi hoặc xóa ngay đều ổn.”** Lưu khóa có chi phí và yêu cầu bảo vệ dữ liệu; xóa quá sớm có thể tái thực hiện tác dụng phụ. Chọn thời hạn theo hợp đồng nghiệp vụ, cửa sổ retry và quy tắc lưu trữ.
+**"Keeping keys forever or deleting immediately are both fine."** Retaining keys has storage and privacy costs; deleting too soon risks re-executing side effects. Pick retention based on business contracts, retry windows, and storage policies.
 
-## 10. Quy trình thiết kế một thao tác có thể retry
+## 10. Design Process for a Retryable Operation
 
-1. **Xác định ý định nghiệp vụ.** Một lần bấm nút, một lần đặt hàng hay một lần xử lý sự kiện được nhận diện bằng gì?
-2. **Liệt kê tất cả tác dụng phụ.** Những gì thay đổi trong cơ sở dữ liệu, hệ thống ngoài, email, broker và tệp? Điều gì có thể xảy ra nhiều lần?
-3. **Làm rõ hợp đồng lặp.** Lần gửi lại cùng ý định cần trả kết quả nào? Khóa tồn tại bao lâu? Cùng khóa khác payload bị xử lý ra sao?
-4. **Đặt cơ chế bảo vệ tại nơi ghi trạng thái.** Dùng unique constraint, transaction, cập nhật có điều kiện, phiên bản dữ liệu hoặc khóa phù hợp; tránh chỉ kiểm tra ở frontend.
-5. **Tách tác dụng phụ bên ngoài khỏi transaction nội bộ.** Cân nhắc outbox/inbox, idempotency của nhà cung cấp hoặc quy trình đối soát khi không thể dùng chung transaction.
-6. **Đặt chính sách retry có giới hạn.** Chỉ retry lỗi phù hợp; dùng backoff, jitter, giới hạn số lần, timeout mỗi lần và deadline tổng.
-7. **Kiểm thử đúng các thời điểm lỗi.** Trước commit, sau commit nhưng mất phản hồi, xử lý đồng thời, giao trùng sự kiện, retry đến muộn.
-8. **Theo dõi và đối soát ở vận hành.** Đo số lần retry, duplicate, dead letter, giao dịch treo và hiệu ứng nghiệp vụ; xử lý được các trạng thái không chắc chắn.
+1. **Identify the business intent.** What identifies one button click, one order placement, or one event processing step?
+2. **List all side effects.** What changes in the database, external systems, email, broker, and files? What could happen multiple times?
+3. **Clarify the repeat contract.** What should resending the same intent return? How long do keys live? How are mismatched payloads with the same key handled?
+4. **Place safeguards at the state write boundary.** Use unique constraints, transactions, conditional updates, versioning, or proper locks; never rely solely on frontend checks.
+5. **Decouple external side effects from local transactions.** Consider outbox/inbox, provider idempotency, or reconciliation when a single transaction cannot cover everything.
+6. **Define a bounded retry policy.** Retry only eligible errors; apply backoff, jitter, attempt limits, per-call timeouts, and overall deadlines.
+7. **Test exact failure points.** Before commit, after commit with lost response, concurrent requests, duplicate events, and late retries.
+8. **Monitor and reconcile in operations.** Track retries, duplicates, dead letters, stuck transactions, and business effects; resolve uncertain states.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Một API trừ 100.000 đồng khỏi số dư, đã commit nhưng phản hồi timeout. Máy khách gửi lại nguyên POST không có khóa idempotency. Lỗi gì có thể xảy ra?
+**Question 1.** An API deducts 100,000 VND from a balance, commits, and the response times out. The client resends the raw POST without an idempotency key. What bug can occur?
 
-*Gợi ý:* Có thể trừ tiền lần hai. Timeout không nói được lần đầu có commit chưa. Cần định danh một ý định chuyển tiền, cơ chế idempotency ở máy chủ và khả năng tra cứu/đối soát trạng thái.
+*Hint:* It can deduct money a second time. Timeout does not show whether the first attempt committed. You need an identifier for the transfer intent, server-side idempotency, and status lookup/reconciliation.
 
-**Câu 2.** Vì sao một hàm `return amount * 2` có thể thuần nhưng không idempotent theo nghĩa toán học?
+**Question 2.** Why can a function `return amount * 2` be pure yet not mathematically idempotent?
 
-*Gợi ý:* Hàm không có tác dụng phụ, nhưng `f(f(3)) = 12` khác `f(3) = 6`. Tính thuần và idempotency là hai thuộc tính khác nhau.
+*Hint:* The function has no side effects, yet `f(f(3)) = 12` differs from `f(3) = 6`. Purity and idempotency are distinct properties.
 
-**Câu 3.** Hai yêu cầu cùng khóa idempotency được xử lý đồng thời. Vì sao lệnh `SELECT` kiểm tra khóa trước khi ghi chưa đủ?
+**Question 3.** Two requests with the same idempotency key run concurrently. Why is a `SELECT` check before writing insufficient?
 
-*Gợi ý:* Cả hai có thể đọc thấy chưa có khóa. Ràng buộc duy nhất và transaction mới phân xử được quyền xử lý đúng một lần trên trạng thái chung.
+*Hint:* Both may read that no key exists yet. Unique constraints and transactions arbitrate single-execution ownership on shared state.
 
-**Câu 4.** Publisher đã đưa thông điệp ra broker nhưng chưa đánh dấu outbox đã gửi thì bị dừng. Khi chạy lại, hệ thống nên xử lý thế nào?
+**Question 4.** The publisher sent a message to the broker, then crashed before marking the outbox row sent. On restart, how should the system handle this?
 
-*Gợi ý:* Chấp nhận khả năng gửi trùng cùng `eventId`; consumer cần khử trùng lặp hiệu ứng bằng định danh ổn định và transaction phù hợp.
+*Hint:* Accept potential duplicate delivery with the same `eventId`; consumers must deduplicate effects using stable identifiers and appropriate transactions.
 
-**Câu 5.** Một thao tác chỉ đọc giá nhưng tự động gửi email marketing trong lúc chạy. Có nên retry nó như một phép đọc vô hại không?
+**Question 5.** A price-lookup operation silently sends a marketing email during execution. Should it be retried like a harmless read?
 
-*Gợi ý:* Không nên mặc định. Dù kết quả trả về là giá, email là tác dụng phụ; cần tách hoặc kiểm soát hành vi này trước khi thiết kế retry.
+*Hint:* Not by default. Even though the return value is a price, sending email is a side effect; isolate or control that behavior before designing retries.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Retry** là cách gọi lại; **idempotency** là bảo đảm các lần gọi tương đương không làm phát sinh thêm hiệu ứng nghiệp vụ ngoài hợp đồng; **tác dụng phụ** là thay đổi có thể quan sát bên ngoài giá trị trả về.
-- Sau timeout, kết quả ở máy chủ có thể **chưa thực hiện, đã rollback hoặc đã commit**. Một yêu cầu thử lại cần dùng định danh ổn định và được xử lý an toàn trong cả ba tình huống.
-- Bảo vệ tác dụng phụ trong cơ sở dữ liệu bằng **ràng buộc duy nhất, giao dịch và cập nhật nguyên tử**; bảo vệ các bước phát sự kiện bằng **outbox**, và bảo vệ người nhận bằng **khử trùng lặp**.
-- Retry cần **phân loại lỗi, backoff, jitter, giới hạn số lần và deadline**. Không có tiện ích retry chung nào tự khiến thao tác nghiệp vụ không idempotent trở nên an toàn.
-- Kiểm thử và theo dõi phải chứng minh **một ý định nghiệp vụ chỉ dẫn đến số tác dụng phụ hợp lệ**, kể cả khi có lỗi mạng, trễ phản hồi, chạy đồng thời hoặc nhận trùng thông điệp.
+- **Retry** is the act of calling again; **idempotency** guarantees equivalent repeated calls produce no extra business effects beyond the contract; **side effects** are observable changes outside the return value.
+- After a timeout, server state may be **unexecuted, rolled back, or committed**. A retried request must carry a stable identifier and be handled safely across all three cases.
+- Protect database side effects with **unique constraints, transactions, and atomic updates**; protect event emission with **outbox**, and protect consumers with **deduplication**.
+- Retries need **error classification, backoff, jitter, attempt caps, and deadlines**. No generic retry helper automatically makes a non-idempotent business operation safe.
+- Testing and monitoring must prove **one business intent yields only the valid number of side effects**, even under network drops, response delays, concurrency, or duplicate message delivery.
 
-**Câu hỏi cần đặt trước khi thêm retry:** “Nếu lời gọi trước đã thực hiện thành công nhưng tôi chưa nhận được phản hồi, lời gọi tiếp theo sẽ gây ra điều gì?” Câu trả lời quyết định hệ thống có thực sự đáng tin cậy khi gặp lỗi hay không.
+**Question to ask before adding a retry:** "If the previous call already succeeded yet I never received the response, what will the next call do?" That answer determines whether the system is truly reliable when failures happen.

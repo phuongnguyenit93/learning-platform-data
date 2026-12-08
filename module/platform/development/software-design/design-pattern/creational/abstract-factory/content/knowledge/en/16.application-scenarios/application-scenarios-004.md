@@ -1,25 +1,25 @@
-# Bộ parser, validator và serializer dùng chung phiên bản định dạng dữ liệu
+# Parser, Validator, and Serializer Suites Sharing a Data Format Version
 
-> **Chương:** Tình huống ứng dụng  
-> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về abstract factory trong design pattern.
+> **Chapter:** Application Scenarios  
+> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning about Abstract Factory in design patterns.
 
-## 1. Mục tiêu của tình huống
+## 1. Goal of the Scenario
 
-Trong một ứng dụng trao đổi dữ liệu, một định dạng thường thay đổi theo phiên bản: tên trường, cấu trúc, giá trị mặc định và những quy tắc hợp lệ có thể khác nhau. Nếu **parser**, **validator** và **serializer** được lựa chọn độc lập, chương trình dễ đọc theo phiên bản này nhưng kiểm tra hoặc ghi lại theo phiên bản khác.
+In a data exchange application, a format often evolves across versions: field names, structure, default values, and validation rules may differ. If the **parser**, **validator**, and **serializer** are selected independently, the program can easily read under one version while validating or writing under another.
 
-Bài học áp dụng **Abstract Factory** để tạo **một bộ ba thành phần cùng phiên bản định dạng dữ liệu**:
+This lesson applies **Abstract Factory** to create **a trio of components sharing the same data format version**:
 
-- **Parser**: diễn giải dữ liệu đầu vào theo cấu trúc của phiên bản đã chọn và chuyển thành mô hình nội bộ.
-- **Validator**: kiểm tra các điều kiện hợp lệ mà phiên bản đó yêu cầu đối với dữ liệu đã được diễn giải.
-- **Serializer**: chuyển mô hình nội bộ thành cấu trúc dữ liệu đầu ra của cùng phiên bản.
+- **Parser**: interprets input data according to the chosen version's structure and converts it into an internal model.
+- **Validator**: checks the validity rules required by that version for the parsed data.
+- **Serializer**: converts the internal model into the output data structure of the same version.
 
-Sau bài này, bạn có thể xác định trục **họ sản phẩm = phiên bản định dạng**, thiết kế các interface chung, chọn factory tại đúng ranh giới, kiểm tra tính nhất quán của bộ xử lý và phân biệt **round-trip trong cùng phiên bản** với **chuyển đổi có chủ đích giữa hai phiên bản**.
+After this lesson, you will be able to identify the **product family = format version** axis, design shared interfaces, select the factory at the right boundary, verify suite consistency, and distinguish **same-version round-trip** from **intentional migration between two versions**.
 
-## 2. Bối cảnh nghiệp vụ: dữ liệu hồ sơ có hai phiên bản
+## 2. Business Context: Profile Data With Two Versions
 
-Giả sử hệ thống nhận và phát hành bản ghi tài khoản người dùng. Hai phiên bản của định dạng trao đổi có cấu trúc minh họa như sau.
+Suppose a system ingests and emits user account records. Two versions of the exchange format have the following illustrative structures.
 
-**Phiên bản V1:**
+**Version V1:**
 
 ```json
 {
@@ -29,7 +29,7 @@ Giả sử hệ thống nhận và phát hành bản ghi tài khoản người d
 }
 ```
 
-**Phiên bản V2:**
+**Version V2:**
 
 ```json
 {
@@ -40,56 +40,56 @@ Giả sử hệ thống nhận và phát hành bản ghi tài khoản người d
 }
 ```
 
-Đây là **quy ước giả định của bài học**, không phải một chuẩn định dạng có sẵn.
+These are **hypothetical conventions for this lesson**, not an existing format standard.
 
-| Đặc điểm | V1 | V2 |
+| Characteristic | V1 | V2 |
 | --- | --- | --- |
-| Trường nhận diện phiên bản | `version: "v1"` | `version: "v2"` |
-| Định danh người dùng | `id` | `user_id` |
-| Tên hiển thị | `name` | `display_name` |
-| Trạng thái hoạt động | Không có trường riêng; mặc định `true` khi đọc | Trường `enabled` kiểu boolean |
-| Điều kiện dữ liệu nội bộ để ghi ra phiên bản | Chỉ ghi được tài khoản có `enabled = true` mà không mất ý nghĩa | Ghi được cả `true` và `false` |
+| Version identifier field | `version: "v1"` | `version: "v2"` |
+| User identifier | `id` | `user_id` |
+| Display name | `name` | `display_name` |
+| Active status | No dedicated field; defaults to `true` when reading | Boolean `enabled` field |
+| Internal data condition to write to version | Can only serialize accounts with `enabled = true` without losing meaning | Can serialize both `true` and `false` |
 
-Ứng dụng sử dụng một mô hình nội bộ chung:
+The application uses a single shared internal model:
 
 ```java
 record UserData(String id, String displayName, boolean enabled) {}
 ```
 
-Dù V1 và V2 có **hình dạng dữ liệu bên ngoài khác nhau**, client nghiệp vụ có thể làm việc với `UserData`. Tuy nhiên, quá trình đi từ định dạng ngoài vào `UserData` rồi trở lại phải tuân theo quy tắc của **đúng phiên bản**.
+Although V1 and V2 have **different external data shapes**, business clients can work with `UserData`. However, the path from external format into `UserData` and back must follow the rules of the **right version**.
 
-### Lỗi khi trộn các phiên bản
+### Bugs from mixing versions
 
-Giả sử chương trình:
+Suppose the program:
 
-1. Đọc đầu vào V1 bằng `V1Parser`; bộ đọc hiểu `id` và `name`.
-2. Chạy `V2Validator`; bộ kiểm tra cho rằng trạng thái `enabled = false` có thể biểu diễn được.
-3. Ghi bằng `V1Serializer`; V1 không có chỗ biểu diễn `enabled = false`.
+1. Reads V1 input with `V1Parser`; the reader understands `id` and `name`.
+2. Runs `V2Validator`; the validator assumes `enabled = false` is representable.
+3. Writes with `V1Serializer`; V1 has no place to represent `enabled = false`.
 
-Nếu quá trình ghi bỏ qua trạng thái `false` và xuất ra V1, người đọc V1 sẽ suy ra `enabled = true`. Dữ liệu bị **thay đổi ý nghĩa âm thầm**. Một serializer đúng phải **từ chối** trạng thái không thể biểu diễn hoặc yêu cầu một quy tắc chuyển đổi được xác định rõ.
+If serialization drops the `false` state and emits V1, a V1 reader will infer `enabled = true`. The data has **its meaning silently altered**. A proper serializer must **reject** unrepresentable states or require an explicitly defined conversion rule.
 
-Abstract Factory giúp gắn việc tạo ba thành phần với một quyết định phiên bản; kiểm tra dữ liệu ở runtime vẫn cần được triển khai riêng.
+Abstract Factory helps bind the creation of all three components to a single version decision; runtime data checks still need to be implemented separately.
 
-## 3. Nhận diện họ sản phẩm từ yêu cầu
+## 3. Identifying Product Families From Requirements
 
-Trong bài này:
+In this lesson:
 
-- **Trục họ sản phẩm**: phiên bản định dạng `v1` hoặc `v2`.
-- **Loại sản phẩm thứ nhất**: `DataParser`, diễn giải cấu trúc phiên bản.
-- **Loại sản phẩm thứ hai**: `DataValidator`, kiểm tra ràng buộc phiên bản.
-- **Loại sản phẩm thứ ba**: `DataSerializer`, tạo cấu trúc dữ liệu phiên bản.
-- **Bất biến cần giữ**: trong một luồng đọc, kiểm tra và ghi lại **cùng phiên bản**, cả ba thành phần phải thuộc **cùng một họ**.
+- **Product family axis**: format version `v1` or `v2`.
+- **First product type**: `DataParser`, interprets the version's structure.
+- **Second product type**: `DataValidator`, checks version constraints.
+- **Third product type**: `DataSerializer`, produces the version's data structure.
+- **Invariant to preserve**: within a **same-version** read, validate, and write flow, all three components must belong to the **same family**.
 
-Ma trận họ sản phẩm:
+Product family matrix:
 
-| Loại sản phẩm | Họ định dạng V1 | Họ định dạng V2 |
+| Product Type | V1 Format Family | V2 Format Family |
 | --- | --- | --- |
 | Parser | `V1Parser` | `V2Parser` |
 | Validator | `V1Validator` | `V2Validator` |
 | Serializer | `V1Serializer` | `V2Serializer` |
 | Concrete factory | `V1FormatFactory` | `V2FormatFactory` |
 
-Một `FormatFactory` trừu tượng khai báo ba phương thức tạo:
+An abstract `FormatFactory` declares three creation methods:
 
 ```java
 interface FormatFactory {
@@ -99,73 +99,73 @@ interface FormatFactory {
 }
 ```
 
-`V1FormatFactory` tạo **trọn bộ V1**; `V2FormatFactory` tạo **trọn bộ V2**. Client nhận `FormatFactory`, yêu cầu ba thành phần rồi thực thi theo thứ tự.
+`V1FormatFactory` creates the **full V1 suite**; `V2FormatFactory` creates the **full V2 suite**. The client receives a `FormatFactory`, requests the three components, and executes them in sequence.
 
-**Lý do chọn Abstract Factory:** đây là **ba loại đối tượng khác nhau** cùng biến thiên theo phiên bản định dạng và cần tương thích. Nếu chỉ có một parser với hai biến thể mà không có validator/serializer phụ thuộc phiên bản, factory đơn giản có thể đủ.
+**Reason for choosing Abstract Factory:** these are **three different object types** that vary together by format version and must be compatible. If there were only one parser with two variants and no version-dependent validator/serializer, a simple factory might suffice.
 
-## 4. Vị trí chọn factory và trình tự xử lý
+## 4. Factory Selection Point and Processing Sequence
 
 ```mermaid
 flowchart TD
-    A["Đầu vào có metadata phiên bản"] --> B{"Phiên bản có được hỗ trợ?"}
-    B -- "Không" --> X["Từ chối phiên bản không biết"]
+    A["Input with version metadata"] --> B{"Is version supported?"}
+    B -- "No" --> X["Reject unknown version"]
     B -- "v1" --> C["V1FormatFactory"]
     B -- "v2" --> D["V2FormatFactory"]
-    C --> E["Tạo parser, validator và serializer từ cùng factory"]
+    C --> E["Create parser, validator, and serializer from same factory"]
     D --> E
-    E --> F["Parser diễn giải cấu trúc dữ liệu"]
-    F --> G["Validator kiểm tra mô hình nội bộ"]
-    G --> H{"Hợp lệ?"}
-    H -- "Không" --> Y["Trả lỗi xác thực rõ ràng"]
-    H -- "Có" --> I["Serializer ghi cùng phiên bản"]
-    I --> J["Kết quả đúng schema được chọn"]
+    E --> F["Parser interprets data structure"]
+    F --> G["Validator checks internal model"]
+    G --> H{"Valid?"}
+    H -- "No" --> Y["Return clear validation error"]
+    H -- "Yes" --> I["Serializer writes same version"]
+    I --> J["Output matches selected schema"]
 ```
 
-Quy trình gồm ba ranh giới:
+The workflow has three boundaries:
 
-1. **Ranh giới lựa chọn phiên bản:** điểm nhận dữ liệu đọc phiên bản từ metadata/envelope, đối chiếu với danh sách hỗ trợ rồi tạo `FormatFactory` tương ứng.
-2. **Ranh giới tạo sản phẩm:** một concrete factory tạo ba thành phần phù hợp với phiên bản đã chọn. Client không tự `new V1Parser()` rồi `new V2Serializer()`.
-3. **Ranh giới sử dụng:** client gọi phương thức trên các abstraction như `DataParser`, `DataValidator`, `DataSerializer`.
+1. **Version selection boundary:** the ingress reads the version from metadata/envelope, checks against the supported list, and instantiates the matching `FormatFactory`.
+2. **Product creation boundary:** one concrete factory creates three components matching the selected version. The client does not call `new V1Parser()` and then `new V2Serializer()`.
+3. **Usage boundary:** the client calls methods on abstractions such as `DataParser`, `DataValidator`, `DataSerializer`.
 
-### Phiên bản từ dữ liệu chưa xác thực có đáng tin không?
+### Is the version from untrusted data trustworthy?
 
-Trường `version` trong dữ liệu nhận từ bên ngoài là **đầu vào chưa đáng tin**. Nó có thể được dùng như **gợi ý định tuyến**, nhưng không được coi là bằng chứng rằng dữ liệu đã hợp lệ hoặc có quyền được xử lý.
+The `version` field in externally received data is **untrusted input**. It can be used as a **routing hint**, but must not be treated as proof that the payload is valid or authorized for processing.
 
-Một bộ xử lý thực tế cần giới hạn **các phiên bản được hỗ trợ**, độ dài/số trường, kiểm tra cú pháp, kiểm tra schema và các ràng buộc bảo mật thích hợp. Với dữ liệu có chữ ký hoặc mã hóa, việc xác thực nguồn gốc và phạm vi chữ ký phải tuân theo giao thức; riêng việc nhìn thấy `"version": "v2"` không chứng minh payload là V2 hợp lệ.
+A real processor needs to restrict **supported versions**, field sizes/counts, syntax checks, schema validation, and appropriate security constraints. For signed or encrypted payloads, origin verification and signature scope must follow the protocol; merely seeing `"version": "v2"` does not prove the payload is valid V2.
 
-Trong ví dụ dưới đây, factory sẽ được chọn **theo danh sách cho phép** và parser tiếp tục kiểm tra schema của chính phiên bản đó. Việc chọn factory không thay thế kiểm tra dữ liệu.
+In the example below, the factory is selected **against an allowlist** and the parser continues validating that version's schema. Selecting a factory does not replace data validation.
 
-## 5. Mỗi thành phần chịu trách nhiệm gì?
+## 5. What Is Each Component Responsible For?
 
-Để tránh các nhiệm vụ chồng chéo, có thể phân biệt ba trách nhiệm:
+To prevent overlapping duties, three responsibilities can be separated:
 
-| Thành phần | Đầu vào | Đầu ra | Trách nhiệm chính |
+| Component | Input | Output | Primary Responsibility |
 | --- | --- | --- | --- |
-| `DataParser` | Dữ liệu đã được tách thành trường (decoded fields) | `UserData` | Hiểu tên trường, cấu trúc và cách ánh xạ phiên bản |
-| `DataValidator` | `UserData` | Thành công hoặc lỗi | Kiểm tra ràng buộc của mô hình đối với phiên bản sẽ xử lý |
-| `DataSerializer` | `UserData` | Các trường theo schema đầu ra | Ánh xạ về đúng tên trường và biểu diễn dữ liệu của phiên bản |
+| `DataParser` | Already split fields (decoded fields) | `UserData` | Understand field names, structure, and version mapping |
+| `DataValidator` | `UserData` | Success or error | Check model constraints for the target version being processed |
+| `DataSerializer` | `UserData` | Fields matching output schema | Map back to the version's exact field names and data representation |
 
-Trong hệ thống có JSON thực, thường còn một **tầng giải mã cú pháp** từ bytes/text JSON thành cấu trúc object. Để mã mẫu chạy bằng Java chuẩn mà không cần thư viện JSON, bài học bắt đầu sau bước này, bằng `Map<String, String>`. Vì vậy `DataParser` ở đây là **parser logic/schema theo phiên bản**; trong sản phẩm thật nó có thể nhận `JsonNode` hoặc một đối tượng tương tự.
+In systems with real JSON, there is usually also a **syntax decoding layer** from JSON bytes/text into an object structure. So the sample code runs with standard Java without JSON libraries, this lesson starts after that step using `Map<String, String>`. Thus `DataParser` here is a **versioned logical/schema parser**; in production it might accept `JsonNode` or a similar object.
 
-Việc tách tầng cú pháp khỏi logic phiên bản giúp tập trung vào cách Abstract Factory phối hợp **parser, validator và serializer**. Mã mẫu chỉ minh họa trường chuỗi; JSON thật còn cần phân biệt kiểu boolean với chuỗi, số và `null`.
+Separating the syntax layer from version logic keeps the focus on how Abstract Factory coordinates **parser, validator, and serializer**. The sample only illustrates string fields; real JSON also needs to distinguish booleans from strings, numbers, and `null`.
 
-### Hai loại kiểm tra có thể cùng tồn tại
+### Two kinds of checks can coexist
 
-- **Kiểm tra cấu trúc (parser/schema):** trường bắt buộc có đủ không, tên trường đúng không, giá trị `enabled` có cú pháp hợp lệ không?
-- **Kiểm tra ràng buộc (validator):** `id`/`displayName` có hợp lệ không, phiên bản đích có biểu diễn được trạng thái `enabled = false` không?
+- **Structural checks (parser/schema):** are required fields present, are field names exact, is `enabled` syntactically valid?
+- **Constraint checks (validator):** are `id`/`displayName` valid, can the target version represent `enabled = false`?
 
-Mặc dù parser và validator đôi khi có thể gộp trong ứng dụng nhỏ, bài học cố ý tách chúng thành hai loại sản phẩm vì đây là các trách nhiệm cần thay đổi đồng bộ theo phiên bản.
+Although parser and validator can sometimes be merged in small apps, this lesson deliberately separates them into two product types because they are responsibilities that must evolve synchronously per version.
 
-## 6. Ví dụ Java hoàn chỉnh
+## 6. Complete Java Example
 
-Ví dụ hoạt động với **Java 17+**, dùng `Map<String, String>` làm dữ liệu đã được giải mã sơ bộ. Chúng ta xây dựng:
+The example works with **Java 17+**, using `Map<String, String>` as pre-decoded data. We build:
 
-- Một interface cho từng loại sản phẩm.
-- Hai concrete factory tạo đúng ba implementation của V1 hoặc V2.
-- Một client `FormatService` dùng các abstraction.
-- Một điểm chọn factory theo phiên bản và một luồng chuyển đổi V1 → V2 được chỉ định tường minh.
+- One interface for each product type.
+- Two concrete factories creating the exact three implementations for V1 or V2.
+- A client `FormatService` using the abstractions.
+- A version-based factory selection point and an explicitly specified V1 → V2 migration flow.
 
-Lưu thành file `VersionedFormatDemo.java`:
+Save as `VersionedFormatDemo.java`:
 
 ```java
 import java.util.Map;
@@ -173,10 +173,10 @@ import java.util.Objects;
 import java.util.Set;
 
 public class VersionedFormatDemo {
-    // Mô hình nội bộ chung, không phụ thuộc tên trường V1/V2.
+    // Shared internal model, independent of V1/V2 field names.
     record UserData(String id, String displayName, boolean enabled) {}
 
-    // Các abstract products.
+    // Abstract products.
     interface DataParser {
         UserData parse(Map<String, String> fields);
     }
@@ -189,7 +189,7 @@ public class VersionedFormatDemo {
         Map<String, String> serialize(UserData user);
     }
 
-    // Abstract Factory: tạo cả bộ thuộc một phiên bản.
+    // Abstract Factory: creates the entire suite for one version.
     interface FormatFactory {
         DataParser createParser();
         DataValidator createValidator();
@@ -200,7 +200,7 @@ public class VersionedFormatDemo {
         Objects.requireNonNull(fields, "fields");
         String value = fields.get(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Thiếu hoặc rỗng: " + key);
+            throw new IllegalArgumentException("Missing or blank: " + key);
         }
         return value;
     }
@@ -209,7 +209,7 @@ public class VersionedFormatDemo {
         Objects.requireNonNull(fields, "fields");
         if (!fields.keySet().equals(keys)) {
             throw new IllegalArgumentException(
-                    "Schema không đúng. Mong đợi các trường: " + keys);
+                    "Invalid schema. Expected fields: " + keys);
         }
     }
 
@@ -217,19 +217,19 @@ public class VersionedFormatDemo {
         Objects.requireNonNull(user, "user");
         if (user.id() == null || user.id().isBlank()
                 || user.displayName() == null || user.displayName().isBlank()) {
-            throw new IllegalArgumentException("id và displayName không được rỗng");
+            throw new IllegalArgumentException("id and displayName must not be blank");
         }
     }
 
-    // Họ sản phẩm V1.
+    // V1 Product Family.
     static final class V1Parser implements DataParser {
         @Override
         public UserData parse(Map<String, String> fields) {
             requireKeys(fields, Set.of("version", "id", "name"));
             if (!"v1".equals(required(fields, "version"))) {
-                throw new IllegalArgumentException("Không phải dữ liệu V1");
+                throw new IllegalArgumentException("Not V1 data");
             }
-            // V1 không có trường enabled; mặc định là true.
+            // V1 has no enabled field; defaults to true.
             return new UserData(
                     required(fields, "id"),
                     required(fields, "name"),
@@ -243,7 +243,7 @@ public class VersionedFormatDemo {
             validateCommon(user);
             if (!user.enabled()) {
                 throw new IllegalArgumentException(
-                        "V1 không biểu diễn được enabled=false");
+                        "V1 cannot represent enabled=false");
             }
         }
     }
@@ -276,20 +276,20 @@ public class VersionedFormatDemo {
         }
     }
 
-    // Họ sản phẩm V2.
+    // V2 Product Family.
     static final class V2Parser implements DataParser {
         @Override
         public UserData parse(Map<String, String> fields) {
             requireKeys(fields, Set.of(
                     "version", "user_id", "display_name", "enabled"));
             if (!"v2".equals(required(fields, "version"))) {
-                throw new IllegalArgumentException("Không phải dữ liệu V2");
+                throw new IllegalArgumentException("Not V2 data");
             }
 
             String enabledText = required(fields, "enabled");
             if (!"true".equals(enabledText) && !"false".equals(enabledText)) {
                 throw new IllegalArgumentException(
-                        "enabled phải là true hoặc false");
+                        "enabled must be true or false");
             }
 
             return new UserData(
@@ -303,7 +303,7 @@ public class VersionedFormatDemo {
         @Override
         public void validate(UserData user) {
             validateCommon(user);
-            // V2 cho phép enabled=true hoặc enabled=false.
+            // V2 allows enabled=true or enabled=false.
         }
     }
 
@@ -336,7 +336,7 @@ public class VersionedFormatDemo {
         }
     }
 
-    // Client: chỉ biết abstract factory và abstract products.
+    // Client: knows only abstract factory and abstract products.
     static final class FormatService {
         private final DataParser parser;
         private final DataValidator validator;
@@ -355,13 +355,13 @@ public class VersionedFormatDemo {
         }
     }
 
-    // Điểm chọn factory: chỉ đây cần biết V1/V2FormatFactory.
+    // Factory selection point: only here needs to know V1/V2FormatFactory.
     static FormatFactory factoryFor(String version) {
         return switch (version) {
             case "v1" -> new V1FormatFactory();
             case "v2" -> new V2FormatFactory();
             default -> throw new IllegalArgumentException(
-                    "Phiên bản không hỗ trợ: " + version);
+                    "Unsupported version: " + version);
         };
     }
 
@@ -386,7 +386,7 @@ public class VersionedFormatDemo {
         System.out.println("Round-trip V2: " + out2.get("version"));
         System.out.println("V2 enabled: " + out2.get("enabled"));
 
-        // Chuyển đổi có chủ đích: nguồn V1, đích V2.
+        // Intentional migration: source V1, target V2.
         FormatFactory sourceFactory = factoryFor("v1");
         UserData user = sourceFactory.createParser().parse(v1);
         sourceFactory.createValidator().validate(user);
@@ -401,14 +401,14 @@ public class VersionedFormatDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac VersionedFormatDemo.java
 java VersionedFormatDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Round-trip V1: v1
@@ -417,13 +417,13 @@ V2 enabled: false
 Migrated: v2, enabled=true
 ```
 
-Luồng `roundTrip` chọn **một factory** và tạo cả ba thành phần cùng phiên bản. Mã client `FormatService` không cần biết các class `V1Parser`, `V2Validator` hoặc `V1Serializer`.
+The `roundTrip` flow selects **one factory** and creates all three components of the same version. The client code `FormatService` does not need to know classes `V1Parser`, `V2Validator`, or `V1Serializer`.
 
-**Giới hạn của ví dụ:** `Map<String, String>` đã đơn giản hóa cú pháp và kiểu dữ liệu của JSON. Trong hệ thống thật, cần decoder JSON, kiểm soát kích thước, đối chiếu kiểu dữ liệu, schema và xử lý lỗi đầu vào. Yêu cầu `requireKeys` ở ví dụ cũng **từ chối mọi trường không biết**; chiến lược cho phép trường mở rộng hay không phải được xác định theo hợp đồng của sản phẩm thật.
+**Limitations of the example:** `Map<String, String>` simplifies JSON syntax and data types. In a real system, you need a JSON decoder, size limits, type matching, schema checks, and input error handling. The `requireKeys` requirement in the example also **rejects all unknown fields**; whether extension fields are allowed must be defined by the real product's contract.
 
-## 7. Đọc, xác thực và ghi: vì sao từng bước phải cùng phiên bản?
+## 7. Parse, Validate, and Serialize: Why Must Every Step Share the Same Version?
 
-Giả sử người dùng cung cấp dữ liệu V2 với `enabled=false`:
+Suppose a user supplies V2 data with `enabled=false`:
 
 ```json
 {
@@ -434,114 +434,114 @@ Giả sử người dùng cung cấp dữ liệu V2 với `enabled=false`:
 }
 ```
 
-**Luồng đúng cho round-trip cùng phiên bản:**
+**Correct flow for a same-version round-trip:**
 
-1. `factoryFor("v2")` chọn `V2FormatFactory`.
-2. `createParser()` tạo `V2Parser` để đọc tên trường `user_id`, `display_name`, `enabled`.
-3. `createValidator()` tạo `V2Validator`, cho phép tài khoản bị vô hiệu hóa.
-4. `createSerializer()` tạo `V2Serializer`, ghi lại trường `enabled=false`.
+1. `factoryFor("v2")` selects `V2FormatFactory`.
+2. `createParser()` creates `V2Parser` to read field names `user_id`, `display_name`, `enabled`.
+3. `createValidator()` creates `V2Validator`, allowing disabled accounts.
+4. `createSerializer()` creates `V2Serializer`, writing back the `enabled=false` field.
 
-**Luồng sai nếu tạo thành phần độc lập:**
+**Wrong flow if components are instantiated independently:**
 
 ```java
 DataParser parser = new V2Parser();
 DataValidator validator = new V2Validator();
-DataSerializer serializer = new V1Serializer(); // Trộn phiên bản
+DataSerializer serializer = new V1Serializer(); // Mixed version
 ```
 
-Trộn kiểu này có thể bị phát hiện khi `V1Serializer` từ chối `enabled=false`. Nhưng nếu serializer không tự kiểm tra khả năng biểu diễn và bỏ qua trường, lỗi có thể thành **mất thông tin âm thầm**. Đó là lý do nên bảo vệ ràng buộc cả ở **cấu trúc tạo bộ xử lý** lẫn **kiểm tra hành vi khi ghi**.
+This mix may be caught when `V1Serializer` rejects `enabled=false`. However, if the serializer did not verify representability and dropped the field, the bug would become **silent information loss**. That is why the constraint should be enforced both in the **processor suite creation structure** and in **write-time behavior checks**.
 
-Không có gì trong Java type system tự động bảo đảm rằng một `DataParser` và một `DataSerializer` trả về từ bất kỳ implementation `FormatFactory` nào đều cùng họ. **Concrete factory có thể viết sai**. Vì vậy ngoài việc dùng pattern, cần kiểm tra ma trận và thử từng concrete factory.
+Nothing in the Java type system automatically guarantees that a `DataParser` and a `DataSerializer` returned by any `FormatFactory` implementation belong to the same family. **A concrete factory can be written incorrectly**. Therefore, beyond applying the pattern, you must check the matrix and test each concrete factory.
 
-## 8. Round-trip cùng phiên bản khác với migration có chủ đích
+## 8. Same-Version Round-Trip vs. Intentional Migration
 
-Hai nghiệp vụ có mục tiêu khác nhau:
+Two business operations have different goals:
 
-| Luồng | Phiên bản đầu vào | Phiên bản đầu ra | Cách lựa chọn thành phần |
+| Flow | Input Version | Output Version | Component Selection |
 | --- | --- | --- | --- |
-| Round-trip V1 | V1 | V1 | Chỉ dùng `V1FormatFactory` |
-| Round-trip V2 | V2 | V2 | Chỉ dùng `V2FormatFactory` |
-| Migration V1 → V2 | V1 | V2 | Đọc/kiểm tra bằng họ V1; **chuyển đổi có chủ đích** rồi kiểm tra/ghi bằng họ V2 |
-| Migration V2 → V1 | V2 | V1 | Chỉ được thực hiện nếu dữ liệu có thể biểu diễn bằng V1 hoặc có quy tắc mất mát thông tin được chấp thuận rõ |
+| V1 round-trip | V1 | V1 | Use only `V1FormatFactory` |
+| V2 round-trip | V2 | V2 | Use only `V2FormatFactory` |
+| V1 → V2 migration | V1 | V2 | Parse/validate with V1 family; **intentionally transform** then validate/serialize with V2 family |
+| V2 → V1 migration | V2 | V1 | Perform only if data is representable in V1 or there is an explicitly approved lossy rule |
 
-Ví dụ chuyển đổi V1 → V2 trong `main` dùng hai factory **có chủ đích** vì đó là **hai giai đoạn khác nhau**: đọc nguồn và xuất đích. Điều này không vi phạm yêu cầu dùng chung phiên bản trong **một bộ xử lý round-trip**.
+The V1 → V2 migration example in `main` uses two factories **intentionally** because those are **two distinct phases**: reading the source and emitting the target. This does not violate the requirement to share a single version within **one round-trip processor suite**.
 
-Trường hợp V2 → V1 với `enabled=false` cần được từ chối bởi `V1Validator` và `V1Serializer`. Không nên âm thầm bỏ `enabled=false` để tạo bản ghi V1, vì người đọc V1 sẽ hiểu nó thành `true`.
+The V2 → V1 case with `enabled=false` must be rejected by `V1Validator` and `V1Serializer`. You should not silently drop `enabled=false` to emit a V1 record, because V1 readers will interpret it as `true`.
 
-Quy tắc tổng quát là:
+The general rule is:
 
-- **Cùng phiên bản, cùng một round-trip:** parser, validator, serializer phải từ **cùng một factory**.
-- **Chuyển đổi giữa hai phiên bản:** có **factory nguồn** và **factory đích** với điểm chuyển đổi rõ ràng; mỗi giai đoạn phải thực thi hợp đồng riêng.
-- **Nhiều bước biến đổi nghiệp vụ:** không giả định serialize(parse(x)) giữ nguyên từng byte; hãy định nghĩa rõ tính tương đương của dữ liệu. Ví dụ thứ tự trường JSON có thể khác mà ý nghĩa vẫn giống nhau.
+- **Same version, single round-trip:** parser, validator, and serializer must come from **the same factory**.
+- **Converting between two versions:** use a **source factory** and a **target factory** with an explicit conversion step; each phase must enforce its own contract.
+- **Multi-step business transformations:** do not assume `serialize(parse(x))` is byte-for-byte identical; clearly define data equivalence. For instance, JSON field order may differ while meaning stays identical.
 
-## 9. Kiểm tra ma trận khi có thêm phiên bản mới
+## 9. Checking the Matrix When Adding a New Version
 
-Giả sử hệ thống phải hỗ trợ định dạng V3 có cấu trúc account mới và một trường `locale`.
+Suppose the system must support a V3 format with a new account structure and a `locale` field.
 
-Khi đó ma trận cần thêm **một cột**:
+The matrix then needs **one new column**:
 
-| Loại sản phẩm | V1 | V2 | V3 |
+| Product Type | V1 | V2 | V3 |
 | --- | --- | --- | --- |
 | Parser | `V1Parser` | `V2Parser` | `V3Parser` |
 | Validator | `V1Validator` | `V2Validator` | `V3Validator` |
 | Serializer | `V1Serializer` | `V2Serializer` | `V3Serializer` |
 | Concrete factory | `V1FormatFactory` | `V2FormatFactory` | `V3FormatFactory` |
 
-Thông thường, việc thêm V3 sẽ gồm:
+Typically, adding V3 involves:
 
-1. Định nghĩa schema và quy tắc chuyển đổi giữa V3 với mô hình nội bộ.
-2. Triển khai `V3Parser`, `V3Validator`, `V3Serializer`.
-3. Triển khai `V3FormatFactory` tạo đủ ba thành phần.
-4. Cập nhật **điểm chọn factory** để hỗ trợ `v3`.
-5. Bổ sung kiểm thử round-trip, schema âm/dương, chuyển đổi giữa phiên bản cần hỗ trợ và bất biến về thông tin dữ liệu.
+1. Defining the schema and conversion rules between V3 and the internal model.
+2. Implementing `V3Parser`, `V3Validator`, and `V3Serializer`.
+3. Implementing `V3FormatFactory` creating all three components.
+4. Updating the **factory selection point** to support `v3`.
+5. Adding round-trip tests, positive/negative schema tests, migration tests between supported versions, and data preservation invariants.
 
-`FormatService` vẫn giữ nguyên nếu các abstract product interface không thay đổi. Đây là lợi thế của Abstract Factory khi **thêm họ (phiên bản)**.
+`FormatService` remains untouched if the abstract product interfaces do not change. This is Abstract Factory's advantage when **adding families (versions)**.
 
-Ngược lại, nếu yêu cầu thêm **loại sản phẩm** `DataNormalizer` vào cùng bộ xử lý, cần thêm `createNormalizer()` vào `FormatFactory` và cập nhật **mọi concrete factory**. Đây là chi phí mở rộng theo **loại sản phẩm** trong Abstract Factory.
+Conversely, if requirements add a **product type** `DataNormalizer` to the same suite, you must add `createNormalizer()` to `FormatFactory` and update **every concrete factory**. This is the cost of extending by **product type** in Abstract Factory.
 
-## 10. Kiểm thử tính đúng đắn theo hai tầng
+## 10. Two-Layer Correctness Testing
 
-### 10.1. Kiểm thử cấu trúc và hợp đồng factory
+### 10.1. Testing factory structure and contracts
 
-Với từng họ được hỗ trợ, cần kiểm tra:
+For each supported family, verify:
 
-- Factory tạo đủ cả ba interface `DataParser`, `DataValidator`, `DataSerializer`.
-- Từng sản phẩm xử lý đúng cấu trúc của **phiên bản factory đó**.
-- Parser từ chối version sai; validator áp dụng đúng quy tắc của phiên bản; serializer xuất đúng schema.
-- Thêm factory mới không đòi hỏi thêm nhánh điều kiện vào `FormatService`.
+- The factory creates all three interfaces `DataParser`, `DataValidator`, `DataSerializer`.
+- Each product handles the exact structure of **that factory's version**.
+- The parser rejects wrong versions; the validator applies that version's rules; the serializer outputs the right schema.
+- Adding a new factory does not require adding conditional branches to `FormatService`.
 
-### 10.2. Kiểm thử dữ liệu và khả năng bảo toàn ý nghĩa
+### 10.2. Testing data and semantic preservation
 
-| Ca kiểm tra | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| V1 hợp lệ: `{version=v1, id=u-17, name=Lan}` | Đọc được; round-trip trả schema V1; trạng thái nội bộ mặc định `true` |
-| V2 hợp lệ: `enabled=false` | Đọc được; round-trip vẫn là V2 với `enabled=false` |
-| Đầu vào khai báo `v2` nhưng thiếu `user_id` | Parser từ chối |
-| Đầu vào khai báo `v2` nhưng `enabled=maybe` | Parser từ chối |
-| Đầu vào dùng phiên bản `v99` | Điểm chọn factory từ chối |
-| Dùng `V1Parser` với trường `version=v2` | Parser từ chối |
-| Dùng `V1Serializer` với `UserData.enabled=false` | Serializer từ chối vì V1 không biểu diễn được |
-| Migration V1 → V2 | Đầu ra có `version=v2` và `enabled=true` sau khi áp dụng giá trị mặc định V1 |
-| Migration V2 → V1 khi `enabled=false` | Bị từ chối hoặc yêu cầu quy tắc chuyển đổi nghiệp vụ tường minh |
+| Valid V1: `{version=v1, id=u-17, name=Lan}` | Parsed; round-trip returns V1 schema; internal status defaults to `true` |
+| Valid V2: `enabled=false` | Parsed; round-trip stays V2 with `enabled=false` |
+| Input declares `v2` but misses `user_id` | Parser rejects |
+| Input declares `v2` but `enabled=maybe` | Parser rejects |
+| Input uses version `v99` | Factory selection point rejects |
+| Using `V1Parser` with `version=v2` field | Parser rejects |
+| Using `V1Serializer` with `UserData.enabled=false` | Serializer rejects because V1 cannot represent it |
+| V1 → V2 migration | Output has `version=v2` and `enabled=true` after applying V1 default |
+| V2 → V1 migration when `enabled=false` | Rejected or requires an explicit business conversion rule |
 
-**Phép kiểm tra round-trip:** với mỗi phiên bản `v` và dữ liệu `x` hợp lệ, đánh giá:
+**Round-trip check:** for each version `v` and valid data `x`, evaluate:
 
 ```text
 input --parse_v--> model --validate_v--> valid model
       --serialize_v--> output
 ```
 
-Kỳ vọng `output` có schema đúng phiên bản `v` và bảo toàn **ý nghĩa đã được quy định**. Không nên khẳng định `output` có chuỗi byte giống hệt `input` nếu serializer được phép đổi thứ tự trường, khoảng trắng hoặc cách biểu diễn chuẩn hóa.
+Expect `output` to have the schema of version `v` and preserve the **specified meaning**. Do not assert that `output` has byte-for-byte identical strings to `input` if the serializer is allowed to alter field ordering, whitespace, or canonical representations.
 
-### 10.3. Kiểm thử client bằng factory giả
+### 10.3. Testing the client with a fake factory
 
-`FormatService` chỉ cần biết interface, nên có thể cấp một `FormatFactory` giả trả về ba thành phần giả. Kiểm tra parser được gọi trước validator, rồi serializer; khi validator lỗi, serializer không được chạy. Đây là bằng chứng về **ranh giới phụ thuộc** của client.
+`FormatService` only needs to know the interfaces, so you can pass a fake `FormatFactory` returning three fake components. Verify the parser runs before the validator, then the serializer; when the validator fails, the serializer must not run. This proves the client's **dependency boundary**.
 
-Tuy nhiên, factory giả không thay cho kiểm thử **từng concrete factory V1/V2**, vì một concrete factory có thể vô tình trả về sản phẩm của họ khác dù vẫn hợp lệ về kiểu.
+However, a fake factory does not replace testing **each concrete factory V1/V2**, since a concrete factory could accidentally return a product from another family while remaining type-valid.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-### Lỗi 1 — Ba bộ chọn phiên bản riêng biệt
+### Mistake 1 — Three separate version selectors
 
 ```java
 DataParser parser = parserRegistry.get(requestVersion);
@@ -549,12 +549,12 @@ DataValidator validator = validatorRegistry.get(configVersion);
 DataSerializer serializer = serializerRegistry.get(defaultVersion);
 ```
 
-Ba nguồn xác định phiên bản khác nhau có thể tạo tổ hợp không tương thích. Nếu nghiệp vụ yêu cầu round-trip cùng phiên bản, hãy dùng một `FormatFactory` đã chọn cho cả ba sản phẩm.
+Three different version resolution sources can produce an incompatible combination. If the business flow requires a same-version round-trip, use one selected `FormatFactory` for all three products.
 
-### Lỗi 2 — Chỉ đổi tên class, không kiểm tra đầu ra của factory
+### Mistake 2 — Changing class names only, without checking factory output
 
 ```java
-// Sai về họ sản phẩm dù đúng kiểu trả về.
+// Wrong product family despite valid return types.
 class V2FormatFactory implements FormatFactory {
     public DataParser createParser() { return new V2Parser(); }
     public DataValidator createValidator() { return new V1Validator(); }
@@ -562,76 +562,76 @@ class V2FormatFactory implements FormatFactory {
 }
 ```
 
-Đoạn code có thể biên dịch, nhưng V2 factory trả về validator của V1. **Interface không thể tự bảo đảm tính nhất quán của phiên bản**. Cần rà soát ma trận và kiểm thử từng họ.
+This snippet compiles, yet the V2 factory returns V1's validator. **Interfaces cannot automatically guarantee version consistency**. Review the matrix and test every family.
 
-### Lỗi 3 — Bỏ qua dữ liệu không biểu diễn được khi ghi phiên bản cũ
+### Mistake 3 — Dropping unrepresentable data when writing older versions
 
-Nếu V1 không thể biểu diễn `enabled=false`, serializer phải thông báo rõ ràng. Chỉ loại bỏ trường khi **nghiệp vụ đã quy định việc mất dữ liệu là chấp nhận được**, và kết quả được theo dõi; không được âm thầm coi là một round-trip không mất thông tin.
+If V1 cannot represent `enabled=false`, the serializer must report this clearly. Drop fields only when **business rules explicitly approve data loss** and the outcome is tracked; never silently treat it as a lossless round-trip.
 
-### Lỗi 4 — Chọn factory bằng mặc định hiện tại cho dữ liệu lưu cũ
+### Mistake 4 — Selecting the factory by the current default for legacy stored data
 
-Một bản ghi đã lưu dưới V1 vẫn cần parser V1, dù phiên bản mặc định của ứng dụng là V2. Cần lưu metadata phiên bản cùng bản ghi hoặc có một cơ chế nhận diện phiên bản đáng tin cậy. Không dùng **cấu hình xuất mới** để diễn giải dữ liệu lịch sử.
+A record saved under V1 still needs a V1 parser, even if the application's default version is V2. Store version metadata alongside records or have a reliable version identification mechanism. Do not use **current export configuration** to interpret historical data.
 
-### Lỗi 5 — Trộn kiểm tra cú pháp, phiên bản, nghiệp vụ và an toàn dữ liệu
+### Mistake 5 — Mixing syntax, version, business, and data-safety checks
 
-`DataValidator` không nên trở thành nơi gánh mọi quy tắc bảo mật, phân quyền và nghiệp vụ của ứng dụng. Cần phân định **schema/version validation** với **business validation**; ví dụ kiểm tra quyền sửa tài khoản là trách nhiệm nghiệp vụ, không phải chỉ là ràng buộc định dạng V2.
+`DataValidator` should not become the dumping ground for every security, authorization, and business rule in the application. Separate **schema/version validation** from **business validation**; for example, checking permission to edit an account is a business responsibility, not merely a V2 format constraint.
 
-Tương tự, Abstract Factory không tự xử lý các vấn đề như input quá lớn, JSON lồng sâu, chữ ký dữ liệu hoặc tấn công thông qua parser. Những cơ chế bảo vệ đó phải được thiết kế ở ranh giới nhận dữ liệu và trong implementation thực tế.
+Similarly, Abstract Factory does not automatically handle issues like oversized inputs, deeply nested JSON, data signatures, or parser-targeted attacks. Such safeguards must be designed at the ingress boundary and inside real implementations.
 
-## 12. Khi nào nên và không nên dùng Abstract Factory?
+## 12. When Should and Shouldn't You Use Abstract Factory?
 
-| Đặc điểm bài toán | Mức độ phù hợp |
+| Problem Characteristic | Suitability |
 | --- | --- |
-| Có nhiều phiên bản cùng tồn tại và mỗi phiên bản cần parser, validator, serializer riêng | **Phù hợp**: một factory cho mỗi phiên bản giúp bảo đảm bộ xử lý nhất quán |
-| Các phiên bản có cấu trúc tương đồng nhưng quy tắc xác thực/ghi khác nhau | **Có thể phù hợp** nếu việc tổ chức theo họ giúp rõ ràng hơn |
-| Chỉ có một parser, chưa có sản phẩm liên quan phải phối hợp | **Chưa đủ lý do** cho Abstract Factory; factory đơn giản có thể đủ |
-| Chỉ một định dạng có rất ít thay đổi và ba thành phần gần như dùng chung | **Cân nhắc chi phí** của nhiều interface/concrete factory |
-| Parser và serializer thực sự độc lập, thay thế không cần đồng bộ phiên bản | **Không nên ép** vào một họ chung nếu không có bất biến tương thích |
-| Định dạng có quá nhiều phiên bản, nhưng khác biệt có thể diễn tả bằng một schema engine duy nhất | **Cân nhắc cấu hình/strategy/schema-driven** thay vì thêm nhiều lớp cho mỗi phiên bản |
+| Multiple versions coexist and each requires its own parser, validator, and serializer | **Good fit**: one factory per version ensures a consistent processor suite |
+| Versions share similar structure but differ in validation/serialization rules | **Can fit** if grouping by family improves clarity |
+| Only one parser exists, with no related products to coordinate | **Insufficient reason** for Abstract Factory; a simple factory may suffice |
+| Only one format with minimal changes and three components mostly shared | **Weigh the cost** of multiple interfaces/concrete factories |
+| Parser and serializer are truly independent and swapped without version sync | **Do not force** into a shared family when no compatibility invariant exists |
+| Format has very many versions, yet differences can be expressed via a single schema engine | **Consider configuration/strategy/schema-driven** instead of adding many classes per version |
 
-Pattern là công cụ để **giữ các thành phần liên quan cùng một quyết định biến thể**. Không cần tạo ba lớp riêng cho mọi phiên bản nếu một số implementation có thể dùng chung một cách an toàn và rõ ràng; nhưng **factory vẫn phải cam kết** bộ sản phẩm trả về tương thích với phiên bản của nó.
+A pattern is a tool to **keep related components bound to the same variation decision**. You do not need to create three separate classes for every version if some implementations can be safely and clearly shared; however, **the factory must still commit** that returned products are compatible with its version.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-Một hệ thống nhập xuất đơn hàng có hai phiên bản:
+An order import/export system has two versions:
 
-- **Order V1:** các trường `version`, `order_id`, `total_cents`; `currency` mặc định là `VND`.
-- **Order V2:** các trường `version`, `id`, `amount_minor`, `currency`; giá trị tiền tệ bắt buộc phải được khai báo.
+- **Order V1:** fields `version`, `order_id`, `total_cents`; `currency` defaults to `VND`.
+- **Order V2:** fields `version`, `id`, `amount_minor`, `currency`; currency value must be explicitly provided.
 
-Yêu cầu: có parser, validator và serializer cho mỗi phiên bản; dữ liệu được chuyển sang mô hình `OrderData` chung.
+Requirement: provide a parser, validator, and serializer for each version; data maps to a shared `OrderData` model.
 
-Hãy làm lần lượt:
+Complete these steps in order:
 
-1. Lập ma trận hai cột V1/V2 và ba hàng Parser, Validator, Serializer. Đặt tên từng concrete product và concrete factory.
-2. Viết ba abstract product interface và một abstract factory interface.
-3. Xác định nơi chọn phiên bản đầu vào khi nhận đơn hàng và phạm vi sử dụng factory được chọn.
-4. Giải thích vì sao dùng `V1Parser` và `V2Serializer` cùng lúc **không phải** là round-trip V1; đề xuất tên và ranh giới của một use case migration V1 → V2.
-5. Khi thêm V3 có trường `tax_minor`, cần cập nhật những thành phần nào nếu abstract product contract không thay đổi?
-6. Nếu V1 không biểu diễn một loại tiền tệ mà V2 cho phép, serializer V1 nên xử lý thế nào?
-7. Viết ít nhất bốn ca kiểm thử, gồm một dữ liệu hợp lệ, một schema không hợp lệ, một phiên bản không hỗ trợ và một trường hợp không thể ghi về phiên bản cũ.
+1. Build a two-column V1/V2 matrix with three rows: Parser, Validator, Serializer. Name each concrete product and concrete factory.
+2. Write the three abstract product interfaces and one abstract factory interface.
+3. Identify where input version is selected when receiving an order and the usage scope of the chosen factory.
+4. Explain why using `V1Parser` and `V2Serializer` together is **not** a V1 round-trip; propose a name and boundary for a V1 → V2 migration use case.
+5. When adding V3 with a `tax_minor` field, which components must be updated if the abstract product contracts stay unchanged?
+6. If V1 cannot represent a currency allowed by V2, how should the V1 serializer handle it?
+7. Write at least four test cases, covering valid data, invalid schema, an unsupported version, and a case that cannot be written back to the older version.
 
-**Gợi ý tự đối chiếu:**
+**Self-check hint:**
 
-| Vai trò | Họ Order V1 | Họ Order V2 |
+| Role | Order V1 Family | Order V2 Family |
 | --- | --- | --- |
 | Parser | `V1OrderParser` | `V2OrderParser` |
 | Validator | `V1OrderValidator` | `V2OrderValidator` |
 | Serializer | `V1OrderSerializer` | `V2OrderSerializer` |
 | Factory | `V1OrderFormatFactory` | `V2OrderFormatFactory` |
 
-Cả hai họ có thể dùng `OrderData`, nhưng V1 cần áp dụng `currency=VND` khi đọc còn V2 lấy currency từ trường bắt buộc. Migration cần phân biệt **factory nguồn** và **factory đích** rõ ràng, đồng thời kiểm tra khả năng biểu diễn dữ liệu trước khi ghi.
+Both families can use `OrderData`, with V1 applying `currency=VND` on parse while V2 reads currency from the required field. Migration must clearly separate the **source factory** and **target factory**, while checking data representability before writing.
 
-## 14. Checklist đánh giá trước khi áp dụng
+## 14. Pre-Adoption Evaluation Checklist
 
-- [ ] Có ít nhất hai loại sản phẩm liên quan, với các biến thể theo cùng trục phiên bản.
-- [ ] Đã mô tả ràng buộc parser/validator/serializer phải tương thích trong một luồng round-trip.
-- [ ] Có ma trận phiên bản × loại sản phẩm đầy đủ, không bỏ sót ô.
-- [ ] Abstract factory trả về các product interface, không phơi bày concrete class.
-- [ ] Mỗi concrete factory chỉ trả về sản phẩm tương ứng phiên bản của mình.
-- [ ] Nơi chọn phiên bản được tách khỏi logic client sử dụng ba thành phần.
-- [ ] Phiên bản không hỗ trợ và dữ liệu sai schema bị từ chối rõ ràng.
-- [ ] Dữ liệu không thể biểu diễn ở phiên bản đích không bị mất âm thầm.
-- [ ] Round-trip cùng phiên bản và migration khác phiên bản được mô hình hóa thành hai luồng riêng.
-- [ ] Đã kiểm tra từng factory, từng schema và hành vi với các ví dụ hợp lệ/không hợp lệ.
+- [ ] At least two related product types exist, varying along the same version axis.
+- [ ] The constraint that parser/validator/serializer must be compatible in a round-trip flow is documented.
+- [ ] A complete version × product-type matrix exists with no missing cells.
+- [ ] The abstract factory returns product interfaces without exposing concrete classes.
+- [ ] Each concrete factory returns only products matching its own version.
+- [ ] Version selection is separated from client logic using the three components.
+- [ ] Unsupported versions and invalid schemas are explicitly rejected.
+- [ ] Data unrepresentable in a target version is never silently lost.
+- [ ] Same-version round-trip and cross-version migration are modeled as two separate flows.
+- [ ] Every factory, every schema, and behavior with valid/invalid samples are tested.
 
-**Ghi nhớ:** Trong tình huống định dạng dữ liệu có phiên bản, Abstract Factory giúp một client nhận **trọn bộ parser, validator và serializer theo cùng phiên bản**. Muốn đọc ở V1 và ghi sang V2, hãy tạo **một luồng chuyển đổi có chủ đích** với hai factory, kiểm tra cả hợp đồng nguồn và khả năng biểu diễn ở đích. Tính nhất quán của factory và tính đúng đắn khi xử lý dữ liệu là hai yêu cầu cần được kiểm tra đồng thời.
+**Takeaway:** In versioned data format scenarios, Abstract Factory lets a client receive **a complete suite of parser, validator, and serializer for the same version**. To read in V1 and write to V2, create **an intentional conversion flow** with two factories, verifying both the source contract and target representability. Factory consistency and data-processing correctness are two requirements that must be tested together.

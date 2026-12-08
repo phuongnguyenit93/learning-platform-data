@@ -1,131 +1,131 @@
-# Biên dịch, thông dịch, AOT, JIT và các cách thực thi kết hợp
+# Compilation, Interpretation, AOT, JIT, and Hybrid Execution Models
 
-> **Chương:** Ngôn ngữ lập trình  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Programming Languages  
+> **Course:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to how programs operate across operating systems, networks, databases, and real-world problems.
 
-Khi chúng ta viết một lệnh như `total = price * quantity`, máy tính phải thực hiện điều gì để phép nhân thật sự diễn ra? Có ngôn ngữ được biên dịch thành chương trình chạy trực tiếp trên CPU, có ngôn ngữ thường chạy qua **máy ảo**, và có môi trường vừa **thông dịch** vừa **tạo mã máy trong lúc chương trình hoạt động**. Sự khác biệt không chỉ nằm ở tốc độ: nó còn liên quan tới cách phát hiện lỗi, phân phối phần mềm, thời gian khởi động, bộ nhớ, bảo mật và khả năng tối ưu cho phần cứng cụ thể.
+When we write a statement such as `total = price * quantity`, what must a computer actually do for multiplication to happen? Some languages compile into programs running directly on the CPU, others commonly run inside a **virtual machine**, and still others both **interpret** and **emit machine code while the program is running**. The differences affect far more than raw speed: they shape error detection, software distribution, startup latency, memory footprint, security, and hardware-specific optimization.
 
-Hai cách nói phổ biến — “C là ngôn ngữ biên dịch, Python là ngôn ngữ thông dịch” — giúp hình dung sơ bộ nhưng **dễ gây hiểu nhầm**. Một chương trình Python trong CPython thông thường được **biên dịch thành bytecode** rồi bytecode ấy được thực thi bởi một vòng thông dịch; một chương trình Java có thể được biên dịch AOT thành bytecode và sau đó được máy ảo **thông dịch hoặc JIT-compile** thành mã máy. Cùng một ngôn ngữ còn có thể có nhiều trình triển khai khác nhau.
+Two common slogans—"C is a compiled language, Python is an interpreted language"—provide rough intuition yet **easily mislead**. A Python program in standard CPython is **compiled to bytecode** and then executed by an interpreter loop; a Java program can be AOT-compiled into bytecode and then **interpreted or JIT-compiled** into machine code by the JVM. Even the same language can have multiple distinct implementations.
 
-Để hiểu chính xác, cần tách ba câu hỏi:
+To understand execution accurately, separate three questions:
 
-1. **Chương trình được biểu diễn bằng dạng nào?** Mã nguồn, cây cú pháp, mã trung gian, bytecode hay mã máy?
-2. **Ai thực hiện nó?** CPU chạy mã máy, hay một chương trình khác đọc biểu diễn và thực thi từng bước?
-3. **Nếu có biên dịch thành mã chạy, việc ấy diễn ra khi nào?** Trước khi triển khai/chạy (**AOT**) hay trong lúc chương trình đang hoạt động (**JIT**)?
+1. **What representation is the program in?** Source text, syntax tree, intermediate representation, bytecode, or machine code?
+2. **What executes it?** Does the CPU execute machine instructions directly, or does another program read the representation step by step?
+3. **If compiled to runnable code, when does compilation occur?** Ahead of deployment/execution (**AOT**) or while the program is running (**JIT**)?
 
-Bài này đi từ khái niệm nền tảng đến những pipeline thực tế, rồi phân tích tại sao các hệ thống hiện đại thường kết hợp nhiều chiến lược thay vì chọn chỉ một.
+This lesson progresses from core concepts to real-world pipelines and analyzes why modern systems combine multiple strategies rather than choosing just one.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **mã nguồn**, **AST**, **IR**, **bytecode**, **mã máy**, **runtime** và **máy ảo**.
-2. Giải thích biên dịch và thông dịch theo **vai trò trong một pipeline thực thi**, không gán cứng chúng thành thuộc tính duy nhất của một ngôn ngữ.
-3. Trình bày quy trình cơ bản **source → compile → object files → link → executable → load → execute** và các trường hợp giản lược.
-4. Giải thích **Ahead-of-Time compilation (AOT)**, **Just-in-Time compilation (JIT)** và mối quan hệ giữa chúng với thông dịch.
-5. Theo dõi được cách một **trình thông dịch AST** và một **máy ảo bytecode dạng stack** thực thi cùng một biểu thức.
-6. Mô tả các chiến lược **tiered execution**, phát hiện đoạn mã nóng, tối ưu có giả định, **deoptimization** và kết hợp AOT/JIT.
-7. So sánh tác động của từng cách lên **startup latency**, **warm-up**, **throughput**, **tail latency**, **RAM**, **kích thước sản phẩm** và tính di động.
-8. Nhận diện những kết luận sai như “JIT luôn nhanh”, “biên dịch bảo đảm không có lỗi runtime” hoặc “thông dịch tự động an toàn”.
-9. Thiết kế phép đo công bằng và chọn pipeline thực thi phù hợp với mục tiêu sản phẩm.
+1. Distinguish **source code**, **AST**, **IR**, **bytecode**, **machine code**, **runtime**, and **virtual machine**.
+2. Explain compilation and interpretation as **roles in an execution pipeline**, rather than rigid labels attached to a language.
+3. Describe the basic **source → compile → object files → link → executable → load → execute** workflow and simplified variants.
+4. Explain **Ahead-of-Time compilation (AOT)**, **Just-in-Time compilation (JIT)**, and how both relate to interpretation.
+5. Trace how an **AST interpreter** and a **stack-based bytecode virtual machine** execute the same expression.
+6. Describe **tiered execution**, hot-code detection, speculative optimization, **deoptimization**, and AOT/JIT hybrids.
+7. Compare impacts on **startup latency**, **warm-up**, **throughput**, **tail latency**, **RAM**, **artifact size**, and portability.
+8. Spot false claims like "JIT is always faster", "compilation prevents runtime errors", or "interpretation is automatically safe".
+9. Design fair benchmarks and choose an execution pipeline fitting product goals.
 
-## 2. Bản đồ khái niệm: tách ngôn ngữ khỏi cách thực thi
+## 2. Conceptual Map: Separating Languages from Execution Strategies
 
-### 2.1. Ngôn ngữ là quy tắc; trình triển khai là cách thực hiện
+### 2.1. A Language Is a Specification; an Implementation Executes It
 
-**Ngôn ngữ lập trình** quy định cú pháp và ngữ nghĩa của chương trình: các từ khóa, biểu thức, kiểu dữ liệu, điều khiển luồng và kết quả quan sát được trong những điều kiện được xác định. **Trình triển khai (implementation)** là phần mềm/hệ thống biến chương trình thuộc ngôn ngữ ấy thành hành vi trên một nền tảng cụ thể.
+A **programming language** defines syntax and semantics: keywords, expressions, data types, control flow, and observable outcomes under specified conditions. An **implementation** is the software/system that realizes programs of that language on a concrete platform.
 
-Ví dụ:
+For instance:
 
-- Một trình triển khai có thể đọc **mã nguồn** rồi thực thi trực tiếp các nút của cây cú pháp.
-- Một trình triển khai khác có thể dịch mã nguồn thành **bytecode**, dùng một máy ảo chạy bytecode.
-- Một trình triển khai có thể biên dịch mã nguồn thành **mã máy** trước khi chạy.
-- Một môi trường khác có thể bắt đầu bằng thông dịch, sau đó **JIT** các phần thường được gọi.
+- One implementation reads **source code** and executes syntax-tree nodes directly.
+- Another compiles source code to **bytecode** and runs a VM over it.
+- Another compiles source code to **machine code** ahead of execution.
+- Another starts by interpreting, then **JIT-compiles** frequently called paths.
 
-Các cách đó không nhất thiết làm ngôn ngữ có **ngữ nghĩa khác nhau**. Theo mục tiêu thiết kế, những đầu ra đúng phải tương thích với quy tắc ngôn ngữ, dù cách xử lý bên trong khác nhau. Tuy vậy một chương trình dùng hành vi **không được đặc tả**, lỗi thực thi hoặc tính năng đặc thù của runtime có thể biểu hiện khác giữa các trình triển khai.
+These strategies need not change **language semantics**. By design, valid implementations produce results conforming to language rules despite different internals. However, programs relying on **unspecified behavior**, runtime errors, or runtime-specific extensions can behave differently across implementations.
 
-### 2.2. Biên dịch là chuyển đổi biểu diễn
+### 2.2. Compilation Means Transforming Representations
 
-**Biên dịch (compilation)** nói chung là quá trình **phân tích và chuyển một biểu diễn chương trình sang biểu diễn đích**, có thể kèm xác minh, tối ưu và sinh mã. Đích **không bắt buộc là mã máy native**.
+**Compilation** generally means **analyzing and translating one program representation into a target representation**, optionally with verification, optimization, and code generation. The target **does not have to be native machine code**.
 
-Ví dụ các phép chuyển:
+Example translations:
 
-| Đầu vào | Đầu ra | Có thể xem là biên dịch? |
+| Input | Output | Can this count as compilation? |
 | --- | --- | --- |
-| Mã C | Mã đối tượng cho CPU đích | Có |
-| Mã Java | Bytecode của Java Virtual Machine | Có |
-| Mã nguồn | IR cho bộ tối ưu | Có trong một pipeline biên dịch |
-| AST | Bytecode của máy ảo tự thiết kế | Có |
-| Bytecode | Mã máy được tạo trong lúc chạy | Có — đây là một dạng JIT |
-| TypeScript | JavaScript | Có thể gọi là transpilation, một dạng chuyển đổi mã nguồn |
+| C source | Object code for target CPU | Yes |
+| Java source | Java Virtual Machine bytecode | Yes |
+| Source code | IR for an optimizer | Yes, within a compiler pipeline |
+| AST | Custom VM bytecode | Yes |
+| Bytecode | Machine code emitted at runtime | Yes — a form of JIT |
+| TypeScript | JavaScript | Often called transpilation, a source-to-source compilation |
 
-Các bước có thể được gộp thành một công cụ hoặc chia qua nhiều công cụ. Không phải mọi pipeline đều tạo ra **tệp trung gian công khai** trên đĩa; có hệ thống chỉ giữ IR và mã máy trong RAM.
+Steps can be bundled into one tool or split across tools. Not every pipeline writes **public intermediate files** to disk; some keep IR and generated code purely in RAM.
 
-### 2.3. Thông dịch là thực thi bằng cách đọc một biểu diễn
+### 2.3. Interpretation Means Executing by Reading a Representation
 
-**Thông dịch (interpretation)** là cách một **chương trình thực thi** đọc biểu diễn của chương trình khác và thực hiện những thao tác tương ứng. Biểu diễn được đọc có thể là:
+**Interpretation** is executing a program by having another **running program** read its representation and perform corresponding actions. The representation being read can be:
 
-- Câu lệnh hoặc biểu thức ở dạng mã nguồn.
-- Một cây cú pháp đã phân tích (**AST**).
-- Một chuỗi **bytecode** của máy ảo.
-- Một IR được thiết kế để thực thi trực tiếp.
+- Statements or expressions in source text.
+- A parsed syntax tree (**AST**).
+- A stream of virtual-machine **bytecode**.
+- An IR designed for direct execution.
 
-Nếu một trình thông dịch nhận lệnh `ADD`, nó có thể lấy hai số từ stack và tính tổng bằng các lệnh máy của **chính trình thông dịch**. CPU không hiểu trực tiếp bytecode tùy ý; CPU chạy mã máy của trình thông dịch, còn trình thông dịch hiện thực ngữ nghĩa bytecode.
+When an interpreter sees `ADD`, it pops two values from a stack and adds them using the **interpreter's own machine instructions**. The CPU does not directly understand arbitrary VM bytecode; the CPU executes the interpreter's native code, which implements bytecode semantics.
 
-**Không nên định nghĩa thông dịch là “không hề biên dịch”.** Một hệ thống có thể biên dịch mã nguồn sang bytecode rồi thông dịch bytecode: cả **hai hoạt động** đều có mặt.
+**Never define interpretation as "no compilation occurs".** A system can compile source code to bytecode and then interpret that bytecode: **both** occur.
 
-### 2.4. AOT và JIT trả lời câu hỏi về thời điểm
+### 2.4. AOT and JIT Answer "When?"
 
-**AOT (Ahead-of-Time compilation)**: biên dịch một đơn vị chương trình thành biểu diễn đích **trước giai đoạn chạy mà ta đang xét** — thường là ở lúc xây dựng hoặc phát hành sản phẩm. Nhiều ví dụ AOT sinh mã máy, nhưng **AOT không buộc đầu ra phải là native code**.
+**AOT (Ahead-of-Time compilation):** compiling a program unit into a target representation **before the execution phase under consideration**—usually at build or release time. Many AOT examples emit native machine code, yet **AOT does not require native code output**.
 
-**JIT (Just-in-Time compilation)**: tạo mã đích khi chương trình **đang khởi động hoặc thực thi**, để mã mới được dùng ngay trong quá trình chạy ấy. JIT thường chuyển bytecode/IR thành mã máy cho CPU hiện tại, nhưng có thể hoạt động theo nhiều mô hình.
+**JIT (Just-in-Time compilation):** generating target code while the program **is starting or executing**, so newly emitted code runs within that same execution. JIT typically compiles bytecode/IR into machine code for the host CPU, though variations exist.
 
-Hai nhãn AOT/JIT được dùng **theo ranh giới thời gian trong một pipeline cụ thể**. Một ứng dụng có thể dùng AOT ở giai đoạn build, sau đó JIT một phần ở runtime. Một phần mềm có JIT cũng có thể có **bộ thông dịch dự phòng**.
+AOT and JIT labels depend on **time boundaries within a specific pipeline**. An app can AOT-compile at build time and JIT parts at runtime. A JIT-capable runtime often includes a **fallback interpreter**.
 
-### 2.5. Ma trận hai câu hỏi độc lập
+### 2.5. Matrix of Two Independent Questions
 
-| Phương án | Chuyển đổi trước khi chạy? | Chuyển đổi khi chạy? | Thành phần thực hiện mã |
+| Strategy | Transformed before run? | Transformed during run? | What executes the code? |
 | --- | --- | --- | --- |
-| Thông dịch AST | Có thể parse thành AST | Không nhất thiết tạo mã máy cho chương trình | Trình thông dịch AST |
-| AOT thành native | Có, tới mã máy | Không bắt buộc | CPU chạy mã máy |
-| AOT thành bytecode, rồi thông dịch | Có, tới bytecode | Có thể chỉ nạp, không JIT | Trình thông dịch bytecode |
-| AOT thành bytecode, rồi JIT | Có, tới bytecode | Có, dịch phần phù hợp thành native | CPU chạy mã JIT; có thể xen thông dịch |
-| Thông dịch rồi JIT theo độ nóng | Có thể parse/compile ban đầu | Có, JIT sau khi quan sát runtime | Bộ thông dịch và CPU chạy mã JIT |
-| AOT native cộng runtime/JIT | Có, mã native cho một số phần | Có thể JIT những phần khác | CPU chạy cả mã AOT và JIT |
+| AST interpreter | May parse to AST | Need not emit machine code for program | AST interpreter |
+| AOT to native | Yes, to machine code | Optional / none | CPU runs machine code |
+| AOT to bytecode, then interpret | Yes, to bytecode | Loads and runs without JIT | Bytecode interpreter |
+| AOT to bytecode, then JIT | Yes, to bytecode | Compiles hot parts to native | CPU runs JIT code; may mix with interpreter |
+| Interpret then JIT by hotness | Initial parse/compile | JITs after runtime observation | Interpreter and CPU running JIT code |
+| AOT native plus runtime/JIT | Native code for parts | May JIT other parts | CPU runs both AOT and JIT code |
 
-Đây là **các kiến trúc có thể có**, không phải một bản phân loại loại trừ nhau tuyệt đối. Cụm “ngôn ngữ biên dịch” thường chỉ thói quen sử dụng một toolchain, chứ không chứng minh ngôn ngữ chỉ có thể chạy theo đúng một cách.
+These are **possible architectures**, not mutually exclusive buckets. Calling something a "compiled language" usually reflects common toolchain practice, not an inherent rule forcing a single execution mode.
 
-## 3. Chương trình đi từ mã nguồn tới hành vi như thế nào?
+## 3. How Does a Program Travel from Source Code to Behavior?
 
-### 3.1. Những biểu diễn trung gian quan trọng
+### 3.1. Key Intermediate Representations
 
-Một pipeline biên dịch tiêu biểu có thể gồm:
+A typical compiler pipeline includes:
 
 ~~~mermaid
 flowchart TD
-    A["Mã nguồn (source text)"] --> B["Phân tích từ vựng (lexing)"]
-    B --> C["Phân tích cú pháp (parsing)"]
-    C --> D["AST: cây cú pháp"]
-    D --> E["Phân tích ngữ nghĩa / kiểu / liên kết tên"]
-    E --> F["IR: mã trung gian"]
-    F --> G["Tối ưu hóa và hạ cấp biểu diễn"]
-    G --> H["Sinh mã đích"]
-    H --> I["Mã đối tượng / bytecode / mã máy"]
+    A["Source text"] --> B["Lexical analysis (lexing)"]
+    B --> C["Syntactic analysis (parsing)"]
+    C --> D["AST: syntax tree"]
+    D --> E["Semantic analysis / types / name resolution"]
+    E --> F["IR: intermediate representation"]
+    F --> G["Optimization and lowering"]
+    G --> H["Target code generation"]
+    H --> I["Object code / bytecode / machine code"]
 ~~~
 
-**Lexing** nhóm ký tự thành token; **parsing** tạo cấu trúc theo ngữ pháp; **phân tích ngữ nghĩa** giải quyết tên, ràng buộc kiểu hoặc các kiểm tra mà ngôn ngữ/triển khai yêu cầu; **IR (Intermediate Representation)** là dạng mã thuận tiện cho phân tích và biến đổi; **code generation** tạo dạng đích.
+**Lexing** groups characters into tokens; **parsing** builds grammatical structure; **semantic analysis** resolves names, types, and language constraints; **IR (Intermediate Representation)** supports analysis and optimization cleanly; **code generation** produces the target form.
 
-Không phải mọi triển khai đều có đúng sáu bước tách biệt hoặc cùng thứ tự. Ví dụ một compiler có thể trộn phân tích kiểu với xây AST, dùng nhiều IR, hoặc bỏ một số bước cho ngôn ngữ đơn giản. Sơ đồ giúp **phân biệt vai trò**, không phải một tiêu chuẩn quy trình duy nhất.
+Not every implementation has six strictly separate steps or this exact order. A compiler might mix type checking into AST construction, use multiple IRs, or skip passes for simpler languages. The diagram **separates conceptual roles**, not a single mandatory workflow.
 
-### 3.2. Source code, AST và IR không phải một thứ
+### 3.2. Source Code, AST, and IR Are Not the Same Thing
 
-Mã nguồn:
+Source code:
 
 ~~~text
 (2 + 3) * 4
 ~~~
 
-Một AST minh họa:
+An illustrative AST:
 
 ~~~text
 Multiply
@@ -135,43 +135,43 @@ Multiply
 └── Integer(4)
 ~~~
 
-AST diễn tả **cấu trúc cú pháp**; dấu ngoặc có thể không còn là một nút riêng vì quan hệ cha–con đã mang thông tin thứ tự thực hiện. IR thường bổ sung cấu trúc thuận tiện cho **điều khiển luồng, luồng dữ liệu, tối ưu và sinh mã**; bytecode có thể là một dạng IR thực thi được, nhưng **không phải mọi IR đều là bytecode**.
+The AST captures **syntactic structure**; parentheses may disappear as explicit nodes because parent–child edges already encode evaluation order. IR usually adds structure convenient for **control flow, data flow, optimization, and code generation**; bytecode can be an executable IR, yet **not every IR is bytecode**.
 
-### 3.3. Bytecode khác mã máy
+### 3.3. Bytecode Differs from Machine Code
 
-**Mã máy (machine code)** là chuỗi lệnh của một kiến trúc CPU như x86-64 hoặc AArch64, chịu các quy tắc nền tảng liên quan. **Bytecode** thường là bộ lệnh do một môi trường phần mềm định nghĩa, ví dụ `PUSH`, `ADD`, `CALL` của máy ảo.
+**Machine code** is an instruction stream for a physical CPU ISA such as x86-64 or AArch64, governed by hardware rules. **Bytecode** is typically an instruction set defined by a software runtime, like `PUSH`, `ADD`, `CALL` on a virtual machine.
 
-| Thuộc tính | Bytecode của một VM | Mã máy native |
+| Property | VM Bytecode | Native Machine Code |
 | --- | --- | --- |
-| Bộ lệnh | Do thiết kế VM quy định | Do kiến trúc CPU quy định |
-| Thực thi | VM thông dịch hoặc JIT/AOT nó | CPU thực hiện theo kiến trúc đích |
-| Tính di động | Có thể chạy trên nhiều máy có VM phù hợp | Phụ thuộc kiến trúc, ABI và hệ điều hành liên quan |
-| Mức trừu tượng | Có thể chứa kiểu, thao tác đối tượng, metadata | Lệnh máy và quy ước gọi ở mức thấp hơn |
-| Bảo đảm an toàn | Phụ thuộc verifier, VM và chính sách runtime | Phụ thuộc ngôn ngữ, compiler, OS và các cơ chế bảo vệ |
+| Instruction set | Defined by VM design | Defined by CPU architecture |
+| Execution | VM interprets or JIT/AOT compiles it | CPU executes it directly per target ISA |
+| Portability | Runs wherever a compatible VM exists | Tied to target architecture, ABI, and OS |
+| Abstraction level | May retain types, object ops, metadata | Lower-level machine instructions and calling conventions |
+| Safety guarantees | Depends on verifier, VM, and runtime policy | Depends on language, compiler, OS, and hardware protection |
 
-Tên “bytecode” **không bảo đảm mọi lệnh đúng một byte**. Nhiều định dạng dùng opcode cùng toán hạng độ dài thay đổi; một số là định dạng nhị phân có cấu trúc phức tạp.
+The name "bytecode" **does not mean every instruction is one byte long**. Many formats pair opcodes with variable-length operands or rich binary structures.
 
-### 3.4. Runtime và thư viện chạy không biến mất khi đã biên dịch
+### 3.4. Runtime Libraries Do Not Vanish After Compilation
 
-Một tệp mã máy native có thể vẫn phụ thuộc **thư viện hệ thống, thư viện runtime, bộ cấp phát, bộ xử lý ngoại lệ, garbage collector hoặc dynamic linker**. Ví dụ một chương trình được AOT thành native vẫn có thể cần cơ chế quản lý bộ nhớ và dịch vụ hệ điều hành.
+A native machine-code binary can still depend on **system libraries, runtime libraries, allocators, exception handlers, garbage collectors, or dynamic linkers**. An AOT-compiled native binary may still rely on managed memory and OS services.
 
-Vì vậy không thể suy rằng:
+Hence, never conclude:
 
-> “Biên dịch thành native” = “không có runtime” = “không còn chi phí khởi động hoặc lỗi”.
+> "Compiled to native" = "no runtime" = "no startup overhead or runtime errors".
 
-Một chương trình native vẫn phải được hệ điều hành **nạp, ánh xạ bộ nhớ, xử lý phụ thuộc và cấp tài nguyên** trước khi code của ứng dụng chạy.
+A native executable must still be **loaded, memory-mapped, linked, and provisioned** by the OS before application code starts running.
 
-## 4. Một trình thông dịch AST cực nhỏ
+## 4. A Minimal AST Interpreter
 
-### 4.1. Tạo ngôn ngữ biểu thức có phạm vi xác định
+### 4.1. Defining a Scoped Expression Language
 
-Để thấy thông dịch làm gì, ta không cần viết cả một ngôn ngữ như Python. Hãy giới hạn ngôn ngữ minh họa ở ba loại biểu thức:
+To see what interpretation does, we do not need all of Python. Restrict our teaching language to three expression kinds:
 
-1. `Literal(n)`: một số nguyên.
-2. `Add(left, right)`: cộng kết quả hai biểu thức con.
-3. `Multiply(left, right)`: nhân kết quả hai biểu thức con.
+1. `Literal(n)`: an integer.
+2. `Add(left, right)`: sum of two sub-expressions.
+3. `Multiply(left, right)`: product of two sub-expressions.
 
-Ngữ nghĩa:
+Semantics:
 
 \[
 \begin{aligned}
@@ -183,9 +183,9 @@ Ngữ nghĩa:
 \end{aligned}
 \]
 
-Đây là định nghĩa **đệ quy trên cây cú pháp**. Ta có thể thực thi ngay AST mà không tạo mã máy riêng cho biểu thức.
+This defines semantics **recursively over the syntax tree**. We can execute the AST directly without emitting separate machine instructions.
 
-### 4.2. Cài đặt trình thông dịch AST bằng Python
+### 4.2. Implementing the AST Interpreter in Python
 
 ~~~python
 from dataclasses import dataclass
@@ -218,7 +218,7 @@ def interpret_ast(node: Expr) -> int:
         return interpret_ast(node.left) + interpret_ast(node.right)
     if isinstance(node, Multiply):
         return interpret_ast(node.left) * interpret_ast(node.right)
-    raise TypeError("Nút AST không được hỗ trợ")
+    raise TypeError("Unsupported AST node")
 
 
 expression = Multiply(
@@ -229,13 +229,13 @@ assert interpret_ast(expression) == 20
 assert interpret_ast(Literal(-7)) == -7
 ~~~
 
-Chương trình Python này là **trình thông dịch của ngôn ngữ nhỏ do ta định nghĩa**, không phải trình biên dịch Python hoặc một engine JIT. Nó đọc từng nút AST và thực hiện phép toán tương ứng bằng các thao tác của runtime Python.
+This Python program is an **interpreter for our tiny language**, not a Python compiler or JIT engine. It inspects each AST node and executes operations using Python runtime primitives.
 
-Đặc biệt, không có `eval(user_text)` trong ví dụ. Nếu phải nhận biểu thức từ chuỗi do người dùng cung cấp, cần **parser an toàn cho ngữ pháp đã định** và giới hạn độ sâu/kích thước biểu thức. Không dùng Python `eval` hoặc `exec` như một phương pháp “biến chuỗi bất kỳ thành ngôn ngữ nhỏ an toàn”.
+Notably, there is no `eval(user_text)` here. If accepting user strings, use a **safe parser for the defined grammar** with depth and size limits. Never treat Python `eval` or `exec` as a "quick safe mini-language parser".
 
-### 4.3. Lần theo quá trình thông dịch
+### 4.3. Tracing Interpretation
 
-Với biểu thức \((2+3)\times4\):
+For \((2+3)\times4\):
 
 ~~~text
 interpret_ast(Multiply(...))
@@ -247,24 +247,24 @@ interpret_ast(Multiply(...))
   → 5 * 4 = 20
 ~~~
 
-Một **lời gọi hàm** cho nút `Multiply` kéo theo các lời gọi cho nút con; số nút cần duyệt tương ứng kích thước biểu thức. Nếu mỗi phép toán số nguyên được tính là hằng số, thời gian là **\(O(m)\)** với m nút AST, và độ sâu stack đệ quy là **\(O(h)\)** với h là chiều cao AST. Với số nguyên có độ dài bit rất lớn, chi phí cộng/nhân còn phụ thuộc số bit; mô hình đơn vị ô không mô tả hết.
+One **function call** for `Multiply` triggers recursive calls for children; visited nodes scale with expression size. Assuming constant-time integer arithmetic, runtime is **\(O(m)\)** for `m` AST nodes, and recursion stack depth is **\(O(h)\)** for tree height `h`. For huge bit-length integers, addition/multiplication cost scales with bit width beyond unit-cost models.
 
-### 4.4. Vì sao không phải “thông dịch chậm vì không có biên dịch”?
+### 4.4. Why Not "Interpreters Are Slow Because They Don't Compile"?
 
-Ví dụ AST này bỏ qua khâu parse/đánh giá cú pháp vì ta **đã tạo AST bằng constructor**. Trên một ngôn ngữ thật, engine có thể parse/biên dịch trước. Chi phí thực thi còn phụ thuộc:
+This AST example skipped text parsing because we **constructed AST nodes directly**. Real engines may parse/compile upfront. Execution overhead depends on:
 
-- Có cần thực hiện phân nhánh theo loại nút cho mỗi bước không?
-- Có cần tra cứu biến, kiểm tra kiểu hoặc quản lý đối tượng không?
-- Có thể tối ưu cây hoặc hợp nhất thao tác trước khi chạy không?
-- Biểu thức được thực hiện một lần hay một triệu lần?
+- Per-step dispatch branching on node kinds.
+- Variable lookups, type checks, or object allocation.
+- Pre-execution tree optimization or operation fusion.
+- Whether an expression runs once or a million times.
 
-Vậy việc một **trình thông dịch AST đơn giản** thường kém hiệu quả cho vòng tính toán nóng không chứng minh **mọi trình thông dịch** luôn chậm hơn mọi chương trình native, hoặc **JIT** luôn là lựa chọn tốt hơn.
+Thus, a **simple AST interpreter** being slower on hot loops does not prove **every interpreter** is slower than every native program, or that **JIT** always wins.
 
-## 5. Biên dịch sang bytecode rồi thông dịch bằng máy ảo stack
+## 5. Compiling to Bytecode and Interpreting on a Stack VM
 
-### 5.1. Thay cây cú pháp bằng dãy lệnh đơn giản
+### 5.1. Replacing the Syntax Tree with a Linear Instruction Stream
 
-Thay vì mỗi lần đánh giá phải đi qua các đối tượng `Literal`, `Add`, `Multiply` và phân nhánh theo loại nút, ta có thể **biên dịch trước AST sang một dãy lệnh**:
+Instead of walking `Literal`, `Add`, and `Multiply` objects and branching on node types on every evaluation, we can **compile the AST upfront into an instruction list**:
 
 ~~~text
 PUSH 2
@@ -274,20 +274,20 @@ PUSH 4
 MUL
 ~~~
 
-Máy ảo dùng một **stack (ngăn xếp)**:
+The virtual machine uses a **stack**:
 
-- `PUSH n`: đưa n lên đỉnh stack.
-- `ADD`: lấy hai giá trị ở đỉnh, cộng và đẩy kết quả lên.
-- `MUL`: lấy hai giá trị ở đỉnh, nhân và đẩy kết quả lên.
+- `PUSH n`: pushes `n` onto the top of the stack.
+- `ADD`: pops two top values, adds them, pushes the sum.
+- `MUL`: pops two top values, multiplies them, pushes the product.
 
-Lệnh `ADD` trong ngôn ngữ nhỏ này **không phải opcode trực tiếp của CPU**. Nó là opcode do ta tự đặt tên và có nghĩa nhờ chương trình **máy ảo** thực thi nó.
+`ADD` in this mini language is **not a hardware CPU opcode**. It is an opcode we defined, given meaning by our **virtual machine** program.
 
-### 5.2. Trình biên dịch nhỏ: từ AST thành bytecode
+### 5.2. Mini Compiler: AST to Bytecode
 
-Đoạn sau dùng các lớp `Literal`, `Add`, `Multiply` và kiểu `Expr` đã khai báo ở mục 4. Để dễ theo dõi, “bytecode” được mô hình hóa dưới dạng danh sách tuple thay vì một định dạng byte nhị phân đóng gói.
+The code below builds on `Literal`, `Add`, `Multiply`, and `Expr` from section 4. For readability, "bytecode" is represented as a list of tuples rather than packed binary bytes.
 
 ~~~python
-# Chạy sau phần định nghĩa AST ở mục 4.
+# Runs after AST definitions in section 4.
 Instruction = tuple[str, int | None]
 
 
@@ -306,7 +306,7 @@ def compile_expression(node: Expr) -> list[Instruction]:
             emit(current.right)
             program.append(("MUL", None))
         else:
-            raise TypeError("Nút AST không được hỗ trợ")
+            raise TypeError("Unsupported AST node")
 
     emit(node)
     return program
@@ -322,9 +322,9 @@ assert program == [
 ]
 ~~~
 
-Đây là **một trình biên dịch thật theo nghĩa chuyển biểu diễn**, dù nó không phát ra mã x86-64 hay AArch64. Kết quả là chương trình cho VM nhỏ, sẵn sàng được thông dịch bởi một thành phần khác.
+This is a **genuine compiler in the sense of translating representations**, even though it emits neither x86-64 nor AArch64. Its output is a VM program ready to be interpreted by another component.
 
-### 5.3. Máy ảo thực thi bytecode
+### 5.3. Virtual Machine Executing Bytecode
 
 ~~~python
 def run_stack_vm(program: list[Instruction]) -> int:
@@ -333,11 +333,11 @@ def run_stack_vm(program: list[Instruction]) -> int:
     for opcode, argument in program:
         if opcode == "PUSH":
             if type(argument) is not int:
-                raise ValueError("PUSH cần đối số nguyên")
+                raise ValueError("PUSH requires an integer argument")
             stack.append(argument)
         elif opcode in ("ADD", "MUL"):
             if len(stack) < 2:
-                raise ValueError("Stack thiếu toán hạng")
+                raise ValueError("Stack underflow")
             right = stack.pop()
             left = stack.pop()
             if opcode == "ADD":
@@ -345,10 +345,10 @@ def run_stack_vm(program: list[Instruction]) -> int:
             else:
                 stack.append(left * right)
         else:
-            raise ValueError(f"Opcode không hợp lệ: {opcode}")
+            raise ValueError(f"Invalid opcode: {opcode}")
 
     if len(stack) != 1:
-        raise ValueError("Chương trình phải để đúng một kết quả")
+        raise ValueError("Program must leave exactly one result")
     return stack[0]
 
 
@@ -356,56 +356,56 @@ assert run_stack_vm(program) == 20
 assert run_stack_vm(compile_expression(Literal(9))) == 9
 ~~~
 
-Bộ thực thi này minh họa vòng lặp **fetch → decode → execute**:
+This executor illustrates the **fetch → decode → execute** loop:
 
-1. **Fetch:** lấy lệnh hiện tại từ danh sách.
-2. **Decode:** kiểm tra opcode có thuộc `PUSH`, `ADD`, `MUL` hay không.
-3. **Execute:** thực hiện thao tác trên stack.
-4. Chuyển tới lệnh kế tiếp cho đến hết chương trình.
+1. **Fetch:** read the next instruction from the list.
+2. **Decode:** check whether opcode is `PUSH`, `ADD`, or `MUL`.
+3. **Execute:** perform the stack operation.
+4. Advance to the next instruction until program end.
 
-Một máy ảo thực tế còn có **program counter**, nhảy có điều kiện, gọi hàm, biến cục bộ, thao tác object, xử lý ngoại lệ và nhiều loại lệnh khác. Chúng bị lược bỏ để tập trung vào khác biệt giữa **biên dịch thành dãy lệnh** và **thông dịch dãy lệnh**.
+Production VMs also include a **program counter**, conditional jumps, function calls, local variables, object operations, exception handling, and more. Those are omitted to keep focus on **compiling to instructions** vs. **interpreting instructions**.
 
-### 5.4. Truy vết stack sau từng lệnh
+### 5.4. Tracing the Stack Instruction by Instruction
 
-| Lệnh đã thực hiện | Stack sau lệnh (trái → phải từ đáy đến đỉnh) |
+| Executed instruction | Stack afterward (left → right, bottom to top) |
 | --- | --- |
-| Ban đầu | `[]` |
+| Initial | `[]` |
 | `PUSH 2` | `[2]` |
 | `PUSH 3` | `[2, 3]` |
 | `ADD` | `[5]` |
 | `PUSH 4` | `[5, 4]` |
 | `MUL` | `[20]` |
 
-Ta có thể phát biểu **bất biến kiểm tra tính đúng**: sau mỗi tiền tố lệnh được biên dịch hợp lệ, stack chứa những **kết quả trung gian chưa được kết hợp** theo thứ tự hậu tố đã xử lý; khi kết thúc toàn bộ chương trình, stack chứa đúng **một giá trị** bằng kết quả đánh giá AST ban đầu.
+We can state a **correctness invariant**: after any valid compiled prefix, the stack holds **uncombined intermediate results** in postfix evaluation order; when the entire program finishes, the stack holds **exactly one value** equal to evaluating the original AST.
 
-Muốn chứng minh tổng quát hơn, có thể quy nạp theo cấu trúc AST: biên dịch `Literal(n)` đẩy một giá trị n; biên dịch hai cây con theo thứ tự rồi `ADD` hoặc `MUL` kết hợp hai kết quả. Vì mỗi cây con để lại một kết quả trên đỉnh và không làm hỏng phần stack bên dưới, giá trị kết quả sau cùng đúng với ngữ nghĩa đệ quy ở mục 4.
+To prove generally, use structural induction on the AST: `Literal(n)` pushes one value `n`; compiling two subtrees sequentially and emitting `ADD` or `MUL` combines both results. Because each subtree leaves one value on top without disturbing elements beneath, the final value matches section 4's recursive semantics.
 
-### 5.5. Đổi từ interpreter AST sang interpreter bytecode có thể được gì?
+### 5.5. What Can Moving from an AST Interpreter to a Bytecode Interpreter Gain?
 
-**Lợi thế có thể có:** phân tích cấu trúc cây **một lần** trước khi chạy; biểu diễn lệnh **tuần tự** dễ duyệt và có thể được đóng gói gọn; áp dụng những tối ưu như **constant folding** trước lúc thực thi; bộ interpreter có thể triển khai vòng dispatch hiệu quả hơn một cơ chế đi cây bằng nhiều lời gọi đệ quy.
+**Potential advantages:** parse and analyze tree structure **once** before running; sequential instruction layout is compact and cache-friendly; apply pre-execution optimizations such as **constant folding**; the interpreter loop can dispatch faster than deep recursive tree walks.
 
-**Giá phải trả:** tốn thời gian và bộ nhớ để sinh bytecode; cần lưu hoặc nạp chương trình bytecode; cần định nghĩa, kiểm tra tính hợp lệ và duy trì **định dạng lệnh**. Một biểu thức chỉ được thực hiện một lần có thể không thu được lợi ích đáng kể từ bước biên dịch trước.
+**Trade-offs:** upfront time and memory to emit bytecode; storing or loading bytecode; defining, validating, and maintaining an **instruction format**. An expression evaluated only once may see little benefit from pre-compilation.
 
-Điểm quan trọng: bytecode interpreter **vẫn là thông dịch**, nhưng chương trình nguồn **đã qua biên dịch**. Hai nhận xét không mâu thuẫn.
+Crucially: a bytecode interpreter **still performs interpretation**, yet the source program **has been compiled**. Both statements hold simultaneously.
 
-### 5.6. Bài học về tầng trừu tượng
+### 5.6. Lesson on Abstraction Layers
 
 ~~~mermaid
 flowchart LR
-    A["Biểu thức nguồn"] --> B["AST"]
+    A["Source expression"] --> B["AST"]
     B --> C["compile_expression"]
-    C --> D["Bytecode của VM"]
-    D --> E["run_stack_vm: vòng thông dịch"]
-    E --> F["Các phép toán trên CPU qua runtime"]
+    C --> D["VM Bytecode"]
+    D --> E["run_stack_vm: interpreter loop"]
+    E --> F["CPU operations via runtime"]
 ~~~
 
-Trong ví dụ này, **compiler** biết cách biến cây thành lệnh; **interpreter** chỉ biết cách thực hiện lệnh; **ngôn ngữ** được định nghĩa bởi ý nghĩa của các loại biểu thức. Có thể thay interpreter sang một implementation khác, hoặc viết một bộ tạo mã máy từ bytecode, mà vẫn giữ **ngữ nghĩa kỳ vọng** cho các biểu thức hợp lệ.
+Here, the **compiler** translates trees into instructions; the **interpreter** executes instructions; the **language** is defined by expression semantics. We could swap the interpreter for another implementation, or write a native machine-code generator from bytecode, while preserving **expected semantics** for valid expressions.
 
-## 6. AOT: biên dịch trước khi chương trình chạy
+## 6. AOT: Compiling Before the Program Runs
 
-### 6.1. Quy trình điển hình cho C
+### 6.1. Typical C Workflow
 
-Xét một chương trình C đơn giản:
+Consider a simple C program:
 
 ~~~c
 /* File: sum_example.c */
@@ -425,7 +425,7 @@ int main(void) {
 }
 ~~~
 
-Trong một môi trường có C compiler hỗ trợ giao diện lệnh thông dụng kiểu `cc`, có thể **minh họa**:
+In an environment with a C compiler supporting standard `cc`-style CLI flags, one can **illustrate**:
 
 ~~~sh
 cc -O2 -c sum_example.c -o sum_example.o
@@ -433,87 +433,87 @@ cc sum_example.o -o sum_example
 ./sum_example
 ~~~
 
-Kết quả theo mô hình môi trường POSIX:
+Expected output on a POSIX-style environment:
 
 ~~~text
 55
 ~~~
 
-Các lệnh trên là **ví dụ tài liệu**, không phải lệnh đã chạy trong bài này. Công cụ `cc`, cờ `-O2`, tên file đầu ra và cách chạy có thể khác trên Windows hoặc toolchain cụ thể.
+These commands are **illustrative documentation**, not commands executed in this lesson. Compiler name, `-O2` flags, output names, and invocation differ on Windows or other toolchains.
 
-### 6.2. Compile, assemble, link, load và execute
+### 6.2. Compile, Assemble, Link, Load, and Execute
 
-Một pipeline AOT bản địa tiêu biểu:
+A typical native AOT pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["sum_example.c"] --> B["Compiler: phân tích và tối ưu"]
-    B --> C["IR / assembly tùy pipeline"]
-    C --> D["Backend sinh mã / assembler nếu cần"]
-    D --> E["Object file và thông tin relocations"]
-    E --> F["Linker: ghép các object và thư viện"]
-    F --> G["Executable / thư viện native"]
-    G --> H["OS loader: nạp, ánh xạ, liên kết động"]
-    H --> I["CPU chạy lệnh máy của chương trình"]
+    A["sum_example.c"] --> B["Compiler: analysis and optimization"]
+    B --> C["IR / assembly depending on pipeline"]
+    C --> D["Codegen backend / assembler if needed"]
+    D --> E["Object file and relocation info"]
+    E --> F["Linker: combines objects and libraries"]
+    F --> G["Native executable / library"]
+    G --> H["OS loader: loads, maps, dynamic links"]
+    H --> I["CPU runs program's machine instructions"]
 ~~~
 
-Các bước có thể được **gộp** trong compiler driver, chẳng hạn một lệnh `cc sum_example.c -o sum_example` có thể tự gọi nhiều thành phần. Không phải lúc nào cũng có một file assembly văn bản được lưu ra đĩa.
+A compiler driver can **bundle** stages—e.g., `cc sum_example.c -o sum_example` invokes multiple tools transparently. Text assembly files need not be written to disk.
 
-**Biên dịch:** chuyển từng đơn vị nguồn sang mã đối tượng hoặc một dạng đích. **Liên kết (linking):** kết hợp các đơn vị, giải quyết tham chiếu biểu tượng và ràng buộc thư viện. **Nạp (loading):** hệ điều hành thiết lập tiến trình, ánh xạ các đoạn chương trình và chuẩn bị để bắt đầu chạy. Đây là **những vai trò khác nhau**; việc người dùng chỉ gõ một lệnh không khiến chúng thành một hoạt động duy nhất.
+**Compiling:** translating individual translation units into object code or target form. **Linking:** combining units, resolving symbol references, and binding libraries. **Loading:** OS creates process context, maps segments, and prepares execution. These are **distinct responsibilities**; invoking them via one CLI command does not merge them into one step.
 
-### 6.3. Mã đối tượng không đồng nghĩa executable hoàn chỉnh
+### 6.3. Object Code Is Not a Complete Executable
 
-Một file `.o` hoặc `.obj` thường chứa mã máy và thông tin cần thiết để liên kết, nhưng chưa chắc chạy độc lập. Nó có thể còn **symbol chưa giải quyết**, dữ liệu relocation và phụ thuộc vào các thư viện.
+An `.o` or `.obj` file holds machine code and linking metadata, yet usually cannot run standalone. It may contain **unresolved symbols**, relocation entries, and library dependencies.
 
-Một file thực thi native đã được liên kết cũng chưa chắc tự chứa mọi thứ: nó có thể phụ thuộc **thư viện động**, cấu hình loader và thư viện hệ điều hành. Nhãn “AOT” không bảo đảm chương trình là **một file độc lập, chạy trên mọi máy**.
+Even a linked native executable may still depend on **dynamic libraries**, loader configuration, and OS libraries. "AOT" does not guarantee a **single self-contained portable file**.
 
-### 6.4. Kiến trúc CPU, ABI và khả năng di động
+### 6.4. CPU Architecture, ABI, and Portability
 
-Mã máy nhắm tới một kiến trúc đích cụ thể, ví dụ **x86-64** hoặc **AArch64**. Chỉ cùng ngôn ngữ C không có nghĩa một executable x86-64 chạy trực tiếp được trên một CPU AArch64 nếu không có lớp tương thích hoặc giả lập.
+Machine code targets a specific CPU architecture, such as **x86-64** or **AArch64**. Writing in standard C does not allow an x86-64 executable to run directly on an AArch64 CPU without compatibility layers or emulation.
 
-Ngoài bộ lệnh CPU, còn có **ABI (Application Binary Interface)**: quy tắc gọi hàm, đặt đối số, bố trí cấu trúc dữ liệu, định dạng file và quy tắc liên kết theo nền tảng. Hai chương trình cùng bộ lệnh CPU nhưng khác hệ điều hành hoặc ABI có thể không tương thích nhị phân.
+Beyond CPU ISA, platforms define an **ABI (Application Binary Interface)**: calling conventions, argument passing, struct layout, binary file format, and linking rules. Two programs sharing a CPU ISA across different OSes or ABIs can still be binary-incompatible.
 
-**Cross-compilation** là biên dịch trên máy chủ (*host*) để tạo sản phẩm cho một nền tảng đích (*target*) khác. Nó hữu ích cho firmware, ứng dụng nhúng, thiết bị di động và các hệ thống không có compiler chạy trực tiếp trên thiết bị.
+**Cross-compilation** compiles on a *host* machine to produce binaries for a different *target* platform—essential for firmware, embedded devices, mobile, and environments lacking on-device compilers.
 
-### 6.5. Tối ưu AOT có lợi gì?
+### 6.5. What Can AOT Optimization Achieve?
 
-Khi compiler biết mã nguồn và cấu hình đích, nó có thể:
+With source code and target configuration known, a compiler can perform:
 
-- **Constant folding:** tính trước biểu thức chỉ gồm hằng số.
-- **Dead-code elimination:** bỏ đoạn mã không thể ảnh hưởng hành vi theo mô hình ngôn ngữ.
-- **Inlining:** thay lời gọi hàm bằng phần triển khai phù hợp.
-- **Loop optimization/vectorization:** chuyển đổi vòng lặp khi chứng minh được các điều kiện an toàn.
-- **Register allocation:** quyết định giá trị nào đặt trong thanh ghi.
+- **Constant folding:** precomputing constant expressions.
+- **Dead-code elimination:** stripping code proven unreachable or effect-free per language model.
+- **Inlining:** replacing function calls with specialized inline bodies.
+- **Loop optimization / vectorization:** transforming loops when safety preconditions hold.
+- **Register allocation:** assigning hot values to CPU registers.
 
-Một compiler tối ưu không được **tùy tiện thay đổi những hành vi mà ngôn ngữ cam kết**. Nhưng những trường hợp như undefined behavior trong C/C++ hoặc việc compiler dùng phép biến đổi không được phép bởi cấu hình có thể dẫn tới kết quả gây bất ngờ nếu người viết dựa trên giả định sai. Cần phân biệt lỗi chương trình với lỗi trình biên dịch và với khác biệt do quy tắc ngôn ngữ cho phép.
+An optimizing compiler must not **violate behaviors promised by the language**. Yet C/C++ undefined behavior or overly aggressive flags can cause surprising outcomes if code relies on invalid assumptions. Distinguish program bugs from compiler bugs and from language-permitted variations.
 
-### 6.6. AOT và độ dài quá trình xây dựng
+### 6.6. AOT and Build Duration
 
-Một tối ưu mạnh hơn có thể làm **thời gian build tăng** hoặc tăng bộ nhớ dùng khi biên dịch, nhưng làm mã chạy nhanh hơn. Với một ứng dụng được biên dịch **một lần và chạy hàng triệu lần**, chi phí build có thể được phân bổ trên nhiều lần chạy. Với kịch bản phải build và chạy ngay theo từng yêu cầu, chi phí biên dịch có thể quan trọng hơn.
+Stronger optimizations can increase **build time** and compile-time RAM while producing faster binaries. For software compiled **once and run millions of times**, build cost amortizes across runs. For workflows building and running per request, compile time matters much more.
 
-Không nên so “thời gian chạy của executable AOT” với “thời gian từ lúc gõ lệnh biên dịch tới lúc có kết quả” của một đối thủ mà không nói rõ **ranh giới đo**. Phân tích công bằng cần tách thời gian **build, startup và xử lý thực tế**.
+Never compare "execution time of an AOT binary" against "compile + run time" of another system without stating **measurement boundaries**. Fair comparisons separate **build, startup, and workload execution**.
 
-### 6.7. AOT không tự loại bỏ tất cả kiểm tra runtime
+### 6.7. AOT Does Not Automatically Eliminate All Runtime Checks
 
-Một chương trình AOT có thể vẫn kiểm tra bounds, quản lý ngoại lệ, xác minh null, cấp phát bộ nhớ và gọi thư viện động trong lúc chạy. Một số điều kiện chỉ biết lúc thực thi, ví dụ dữ liệu file, kết quả mạng và giá trị người dùng nhập.
+AOT binaries may still check array bounds, handle exceptions, verify null references, allocate heap memory, and call dynamic libraries at runtime. Many conditions depend strictly on runtime inputs from files, networks, and users.
 
-**“Đã biên dịch thành native” không có nghĩa “mọi lỗi đã được phát hiện trước”**. Các lỗi như chia cho 0, truy cập tài nguyên không tồn tại, race condition hoặc sử dụng con trỏ sai trong những ngôn ngữ cho phép thao tác không an toàn vẫn có thể xảy ra theo mô hình tương ứng.
+**"Compiled to native" does not mean "all bugs were caught upfront".** Division by zero, missing resources, race conditions, or invalid pointer usage in unsafe languages can still happen per language semantics.
 
-## 7. Thông dịch bytecode và những ví dụ ngôn ngữ thực tế
+## 7. Bytecode Interpretation and Real-World Language Pipelines
 
-### 7.1. Python với CPython thường gặp
+### 7.1. Python and Standard CPython
 
-Một pipeline khái niệm của **CPython** (một trình triển khai Python) là:
+A conceptual pipeline for **CPython** (one Python implementation):
 
 ~~~text
-Mã nguồn Python (.py)
-  → phân tích cú pháp và các bước biên dịch
+Python source (.py)
+  → parsing and compilation passes
   → Python code object / bytecode
-  → CPython runtime thực thi
-  → CPU chạy mã máy của runtime và các thư viện được gọi
+  → CPython runtime executes
+  → CPU runs machine code of runtime and called libraries
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~python
 def add(a: int, b: int) -> int:
@@ -523,27 +523,27 @@ def add(a: int, b: int) -> int:
 assert add(2, 3) == 5
 
 import dis
-dis.dis(add)  # Có thể xem bytecode theo phiên bản CPython đang dùng.
+dis.dis(add)  # Inspects bytecode for the active CPython version.
 ~~~
 
-Kết quả disassembly **không được cam kết giống nhau** giữa các phiên bản CPython. Tên opcode, cách thực hiện các phép toán và các cơ chế tối ưu có thể thay đổi. Bytecode cache (thường là những tệp `.pyc` trong một số bối cảnh) phục vụ **tái sử dụng kết quả biên dịch**, không phải file mã máy native; không phải mọi lần chạy đều cần hoặc ghi ra một file cache.
+Disassembly output **is not guaranteed identical** across CPython versions. Opcode names, execution mechanics, and optimizations evolve. Bytecode caches (often `.pyc` files) **reuse compilation results**, not native machine code; not every run requires or writes cache files.
 
-Trong cách phân tích nền tảng, điều cần ghi nhớ là: **mã nguồn Python không nhất thiết được xử lý “từng dòng như văn bản gốc” mỗi lần thực thi**. CPython có giai đoạn biên dịch sang biểu diễn có thể thực thi, sau đó runtime thực hiện biểu diễn đó. Một số phiên bản/cấu hình có thể bổ sung các cơ chế tối ưu hoặc JIT; không nên coi đặc điểm của **một phiên bản CPython** là quy tắc bất biến của cả ngôn ngữ Python.
+Key takeaway: **Python source is not re-parsed "line by line as raw text" on every execution**. CPython compiles source to an executable bytecode representation first, then executes it. Specific versions or configurations may add JITs or specialized tiers; never mistake details of **one CPython release** for permanent laws of the Python language.
 
-### 7.2. Java: mã nguồn, class file, máy ảo và JIT
+### 7.2. Java: Source, Class Files, JVM, and JIT
 
-Một pipeline Java phổ biến:
+A common Java pipeline:
 
 ~~~text
-Mã Java (.java)
+Java source (.java)
   → javac
-  → Java bytecode (.class, có thể đóng gói .jar)
-  → JVM tải và xác minh class theo các quy tắc liên quan
-  → thông dịch, biên dịch JIT và/hoặc các cơ chế thực thi khác của JVM
-  → CPU thực thi mã máy do runtime sử dụng/tạo ra
+  → Java bytecode (.class, optionally packaged in .jar)
+  → JVM loads and verifies classes per specification
+  → JVM interprets, JIT-compiles, and/or applies other execution strategies
+  → CPU executes runtime-used/generated machine code
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 // File: Hello.java
@@ -558,114 +558,114 @@ public class Hello {
 }
 ~~~
 
-Lệnh minh họa với bộ công cụ Java thích hợp:
+Illustrative commands with a compatible Java toolchain:
 
 ~~~sh
 javac Hello.java
 java Hello
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 49
 ~~~
 
-`javac` đã **biên dịch AOT sang bytecode**, nhưng runtime JVM vẫn có thể **JIT biên dịch những phần đáng tối ưu sang mã máy**. Điều này cho thấy “biên dịch” và “thông dịch/JIT” không là những lựa chọn chỉ được chọn một.
+`javac` **AOT-compiles to bytecode**, yet the JVM runtime can still **JIT-compile hot methods to native machine code**. This proves "compiled" and "interpreted/JIT" are not mutually exclusive choices.
 
-Không phải JVM nào cũng có cùng chiến lược, ngưỡng nóng, bộ tối ưu hoặc hỗ trợ AOT. Cần phân biệt **ngữ nghĩa Java** với **cách triển khai của JVM cụ thể**.
+Different JVMs differ in strategies, hotness thresholds, optimizers, and AOT support. Separate **Java language semantics** from a **specific JVM's implementation**.
 
-### 7.3. .NET: mã trung gian và runtime
+### 7.3. .NET: Intermediate Language and Runtime
 
-Trong một quy trình .NET thông dụng:
+In a typical .NET workflow:
 
 ~~~text
-Mã C# hoặc ngôn ngữ .NET khác
+C# or other .NET language source
   → compiler
-  → Intermediate Language (IL/CIL) cùng metadata
-  → runtime .NET
-  → JIT hoặc phần mã đã được biên dịch trước
-  → mã native
+  → Intermediate Language (IL/CIL) plus metadata
+  → .NET runtime
+  → JIT or precompiled code segments
+  → native machine execution
 ~~~
 
-Có những chiến lược như **ReadyToRun** nhằm cung cấp mã được chuẩn bị trước cho những phần phù hợp, đồng thời runtime vẫn có thể dùng **tiered compilation/JIT** theo cấu hình và cách triển khai. **Native AOT** cũng là một hướng tạo executable native trước khi chạy cho những loại ứng dụng được hỗ trợ.
+Strategies like **ReadyToRun** supply precompiled native code for eligible code to reduce early JIT work, while the runtime still uses **tiered compilation/JIT** depending on configuration. **Native AOT** is also an option producing standalone native executables ahead of run for supported workloads, trading off metadata, reflection, dynamic loading, and binary size.
 
-Điểm học thuật cần nhớ: **một hệ sinh thái có thể hỗ trợ nhiều pipeline**, với các đánh đổi khác nhau về startup, kích thước sản phẩm, yêu cầu metadata/phản chiếu và khả năng tối ưu tại runtime. Không nên gán “C# luôn JIT” như một định luật của ngôn ngữ.
+Academic takeaway: **one ecosystem can support multiple execution pipelines**, offering distinct trade-offs in startup, artifact size, reflection/metadata needs, and runtime optimization. Never state "C# always JITs" as an absolute language law.
 
-### 7.4. JavaScript: trình triển khai có thể kết hợp nhiều tầng
+### 7.4. JavaScript: Multi-Tier Implementations
 
-Những engine JavaScript hiệu năng cao trong trình duyệt và runtime phía máy chủ có thể dùng nhiều tầng:
+High-performance JavaScript engines in browsers and server runtimes often combine multiple tiers:
 
-1. Parse và sinh biểu diễn nội bộ/bytecode.
-2. Chạy bằng bộ thông dịch hoặc mã baseline.
-3. Ghi nhận thông tin thực thi như loại giá trị và nhánh thường đi qua.
-4. Tạo mã tối ưu cho một số hàm hoặc vòng lặp đáng đầu tư.
-5. Quay về đường thực thi tổng quát khi giả định tối ưu không còn đúng.
+1. Parse and emit internal representation / bytecode.
+2. Execute via interpreter or baseline code.
+3. Collect runtime feedback such as observed value types and branch frequencies.
+4. Emit optimized machine code for worthy hot functions or loops.
+5. Fall back to general execution paths when speculative assumptions fail.
 
-Cấu trúc cụ thể — tên các tầng, ngưỡng, chiến lược và bộ tối ưu — **phụ thuộc engine và phiên bản**. Không nên dùng sơ đồ kiến trúc minh họa để khẳng định mọi engine JavaScript thực hiện đúng từng bước theo cùng thứ tự.
+Exact tier names, thresholds, strategies, and optimizers **depend on engine and version**. Never assume from an illustrative diagram that every JS engine executes the exact same steps in identical order.
 
-JavaScript thường có **kiểu động**, nhưng **kiểu động không đồng nghĩa bắt buộc phải thông dịch**. JIT có thể tạo mã máy cho một đường thực thi dựa trên thông tin kiểu quan sát được, rồi kiểm tra giả định khi chạy.
+JavaScript is typically **dynamically typed**, yet **dynamic typing does not force pure interpretation**. JITs generate specialized native code using observed runtime type profiles and guard those assumptions at runtime.
 
-### 7.5. Cùng một ngôn ngữ có thể có nhiều đường thực thi
+### 7.5. One Language Can Follow Multiple Execution Paths
 
-| Ngôn ngữ/hệ sinh thái | Một đường thực thi thường thấy | Điểm cần nhớ |
+| Language / Ecosystem | Common execution path | Key note |
 | --- | --- | --- |
-| C/C++ | Biên dịch AOT sang native, liên kết, chạy | Native không có nghĩa không phụ thuộc runtime |
-| Python/CPython | Biên dịch mã nguồn thành bytecode rồi runtime thực thi | Bytecode khác mã máy; phiên bản/triển khai có thể đổi |
-| Java/JVM | AOT từ source thành bytecode, VM thực thi và có thể JIT | Kết hợp nhiều giai đoạn biên dịch |
-| C#/.NET | Biên dịch sang IL, JIT hoặc phần AOT/native theo cấu hình | Không có một pipeline duy nhất cho mọi ứng dụng |
-| JavaScript | Engine dùng parser/IR/bytecode, interpreter/baseline/optimizing code tùy triển khai | JIT và tiering là lựa chọn của engine, không phải cú pháp |
-| WebAssembly | Module định dạng nhị phân được validation và chạy trong runtime phù hợp | Runtime có thể thông dịch/AOT/JIT, không tự đồng nghĩa native độc lập |
+| C/C++ | AOT compile to native, link, execute | Native does not imply zero runtime dependencies |
+| Python/CPython | Compile source to bytecode, then runtime executes | Bytecode is not machine code; implementations vary |
+| Java/JVM | AOT source to bytecode, VM executes and may JIT | Combines multiple compilation stages |
+| C#/.NET | Compile to IL, JIT or AOT/native per config | No single pipeline fits every app |
+| JavaScript | Parser/IR/bytecode, interpreter/baseline/optimizing tiers | JIT and tiering are engine choices, not syntax |
+| WebAssembly | Binary module validated and run in host runtime | Runtimes may interpret/AOT/JIT; not raw OS binary |
 
-Bảng là **bản đồ khái niệm**, không liệt kê mọi compiler, interpreter hoặc cấu hình của từng hệ sinh thái. Để chọn công cụ cho dự án thật, cần kiểm tra **phiên bản và môi trường thực thi đích**.
+This table is a **conceptual map**, not an exhaustive catalog of compilers or runtimes. Production choices require checking **exact target versions and environments**.
 
-## 8. JIT: biên dịch khi đã có thông tin từ chương trình đang chạy
+## 8. JIT: Compiling with Information from the Running Program
 
-### 8.1. Động lực của JIT
+### 8.1. Motivation for JIT
 
-AOT thường phải ra quyết định khi chưa biết dữ liệu thực tế nào sẽ đi qua hàm, kiểu nào xuất hiện thường xuyên và nhánh nào được sử dụng nhiều nhất. **JIT** có thể tận dụng thông tin thu thập được **trong quá trình chương trình hoạt động**.
+AOT often compiles without knowing which concrete data shapes flow through functions, which types dominate, or which branches run most often. **JIT** exploits observations gathered **while the program is executing**.
 
-Ví dụ một hàm tính toán có thể được gọi:
+Suppose a function is called:
 
-- Một lần trong toàn bộ chương trình.
-- Hàng triệu lần với cùng kiểu dữ liệu.
-- Hàng nghìn lần với nhiều kiểu dữ liệu khác nhau.
+- Once across the whole run.
+- Millions of times with consistent types.
+- Thousands of times with varying types.
 
-Không phải cả ba trường hợp đều đáng **chi phí biên dịch tối ưu giống nhau**. Một chiến lược phổ biến là bắt đầu bằng cách thực thi rẻ để chuẩn bị, rồi chọn các phần **đủ nóng (hot)** để JIT.
+All three do not warrant the **same optimization budget**. A common design starts executing cheaply, then selects **hot** code for JIT optimization.
 
-### 8.2. “Hot code” là gì?
+### 8.2. What Is "Hot Code"?
 
-**Đoạn mã nóng** là code được chạy đủ nhiều hoặc chiếm đủ chi phí thực thi để compiler runtime thấy đáng đầu tư tối ưu. Các tín hiệu có thể gồm:
+**Hot code** is code executed often enough or consuming enough time that the runtime compiler considers optimizing it worthwhile. Signals include:
 
-- Số lần gọi một hàm.
-- Số lần chạy một vòng lặp hoặc **back-edge**.
-- Mẫu kiểu dữ liệu thường xuất hiện.
-- Tỷ lệ nhánh đúng/sai và kết quả lookup thường gặp.
-- Dữ liệu profiling hoặc bộ đếm do runtime thu thập.
+- Function invocation counts.
+- Loop iteration or **back-edge** counts.
+- Dominant type profiles.
+- Branch taken/not-taken ratios and inline-cache hits.
+- Runtime profiling counters.
 
-Ngưỡng nóng và chiến lược quyết định phụ thuộc runtime. **Không có một số lần gọi cố định** áp dụng cho mọi engine JIT.
+Hotness thresholds and heuristics vary by runtime. **No single invocation count** applies across all JIT engines.
 
-### 8.3. Một vòng đời JIT đơn giản
+### 8.3. A Simple JIT Lifecycle
 
 ~~~mermaid
 flowchart TD
-    A["Nạp chương trình / bytecode"] --> B["Chạy qua interpreter hoặc tầng baseline"]
-    B --> C["Thu thập số lần chạy và thông tin kiểu"]
-    C --> D{"Có phần đủ nóng để tối ưu?"}
-    D -->|"Chưa"| B
-    D -->|"Có"| E["JIT: tạo mã native chuyên biệt"]
-    E --> F["Chạy mã JIT với guard phù hợp"]
-    F --> G{"Giả định tối ưu còn đúng?"}
-    G -->|"Có"| F
-    G -->|"Không"| H["Deopt / fallback tới đường tổng quát"]
+    A["Load program / bytecode"] --> B["Run in interpreter or baseline tier"]
+    B --> C["Collect call counts and type feedback"]
+    C --> D{"Hot enough to optimize?"}
+    D -->|"Not yet"| B
+    D -->|"Yes"| E["JIT: emit specialized native code"]
+    E --> F["Execute JIT code with guards"]
+    F --> G{"Speculative assumptions still hold?"}
+    G -->|"Yes"| F
+    G -->|"No"| H["Deopt / fallback to general path"]
     H --> B
 ~~~
 
-Sơ đồ minh họa **một họ kiến trúc**, không áp đặt rằng mọi JIT đều có interpreter, counters, guard và deopt theo cách giống nhau. Có JIT biên dịch trực tiếp trước khi một phương thức được gọi lần đầu; có runtime dùng nhiều tầng compiler, có runtime tạo mã ở nền và có runtime AOT là chủ yếu.
+This diagram illustrates **one architectural family**, not a claim that every JIT uses interpreters, counters, guards, and deopt identically. Some JITs compile every method before first execution; some use background optimizing compilers; others rely mainly on AOT.
 
-### 8.4. Tối ưu có giả định (*speculative optimization*)
+### 8.4. Speculative Optimization
 
-Xét JavaScript:
+Consider JavaScript:
 
 ~~~javascript
 function combine(a, b) {
@@ -676,87 +676,87 @@ console.log(combine(2, 3));    // 5
 console.log(combine("2", 3));  // "23"
 ~~~
 
-Phép `+` trong JavaScript có thể thực hiện **cộng số** hoặc **nối chuỗi** theo ngữ nghĩa của ngôn ngữ. Nếu engine quan sát rằng `combine` gần như luôn nhận hai số nguyên nhỏ trong một ngữ cảnh, nó có thể tạo đường chạy nhanh chuyên cho trường hợp ấy.
+`+` in JavaScript performs either **numeric addition** or **string concatenation** per language rules. If an engine observes `combine` repeatedly receiving small integers at a call site, it can emit a fast integer-addition path.
 
-Nhưng **mã tối ưu không được đổi nghĩa của chương trình**. Nếu về sau một đối số là chuỗi, runtime cần một cách để phát hiện sự không phù hợp của giả định:
+Yet **optimized code must never alter language semantics**. If a string arrives later, the runtime needs a mechanism detecting that the assumption failed:
 
 ~~~text
-Đường tối ưu cho hai số:
-  kiểm tra giả định kiểu/đại diện của a, b
-  nếu phù hợp → thao tác cộng nhanh
-  nếu không phù hợp → về đường tổng quát của ngôn ngữ
+Optimized fast path for two numbers:
+  guard expected types/representations of a, b
+  if valid → fast numeric add
+  if invalid → fall back to general language semantics
 ~~~
 
-Đây là **pseudo-code để minh họa**; engine thực tế có thể dùng những guard, inline cache, biểu diễn tag, specialized instructions và kế hoạch deoptimization rất khác nhau.
+This is **illustrative pseudocode**; real engines implement guards, inline caches, tagged representations, specialized instructions, and deoptimization plans in varied ways.
 
-### 8.5. Guard và deoptimization
+### 8.5. Guards and Deoptimization
 
-**Guard** là phép kiểm tra giả định cần thiết trước khi chạy một đoạn mã tối ưu. **Deoptimization (deopt)** là cơ chế đưa chương trình từ mã chuyên biệt về trạng thái thực thi tổng quát có cùng ngữ nghĩa khi các giả định không còn đúng.
+A **guard** is a check verifying an assumption before running specialized optimized code. **Deoptimization (deopt)** transfers execution from specialized code back to a general execution state with identical semantics when assumptions fail.
 
-Ví dụ, JIT có thể **inline** một lời gọi hàm vì profiling cho thấy tại vị trí ấy thường gọi đúng một implementation. Nếu đối tượng nhận lời gọi đổi loại, guard cần cho phép fallback theo quy tắc của ngôn ngữ.
+For example, a JIT might **inline** a call because profiling shows one target implementation dominating. If a new object type arrives later, a guard triggers fallback per language rules.
 
-Deopt có thể cần **tái dựng trạng thái logic** như stack frame, biến cục bộ và vị trí bytecode tương ứng. Đây là lý do một engine JIT tối ưu mạnh **phức tạp hơn** việc dịch từng opcode sang một câu lệnh máy.
+Deoptimization may have to **reconstruct logical execution state** such as stack frames, local variables, and bytecode offsets. That is why heavily optimizing JIT engines are **far more complex** than naive 1-to-1 opcode translators.
 
-### 8.6. Tối ưu dựa vào runtime không đồng nghĩa “lấy dữ liệu người dùng làm mã”
+### 8.6. Runtime Optimization Does Not Mean "Executing User Strings as Code"
 
-JIT dùng thông tin như **kiểu, số lần chạy và đặc trưng điều khiển** để lựa chọn mã thực thi. Điều đó không mặc nhiên có nghĩa runtime ghép chuỗi đầu vào từ mạng thành mã nguồn rồi thực hiện như `eval`. **JIT compilation** và **dynamic code evaluation** là hai khái niệm khác nhau.
+JITs inspect **types, counts, and control profiles** to generate fast code. That does not mean the runtime concatenates network strings into source code and executes them like `eval`. **JIT compilation** and **dynamic code evaluation** are separate concepts.
 
-Tuy vậy, một hệ thống cấp phát trang mã thực thi trong lúc chạy cần có cách bảo vệ quyền ghi/thực thi, kiểm tra mã được sinh và quản lý bộ nhớ phù hợp. Vấn đề an toàn của một JIT thực tế liên quan tới triển khai runtime và cơ chế bảo vệ hệ điều hành, không thể suy chỉ từ việc JIT có mặt.
+Still, allocating executable memory pages at runtime demands strict write/execute protections, code verification, and memory safety. Real JIT security rests on runtime engineering and OS mitigations, not merely whether JIT is present.
 
-### 8.7. JIT có thể làm hiệu năng không đồng đều theo thời gian
+### 8.7. JIT Can Make Performance Vary Over Time
 
-Một hàm được gọi lần đầu có thể thực thi ở tầng tổng quát; sau nhiều lượt gọi, compiler đầu tư tạo mã tốt hơn, nên thời gian mỗi lượt có thể giảm. Quá trình này gọi là **warm-up**. Nhưng JIT cũng có thể khiến một số lượt bị chậm do:
+A function's early calls run on a general tier; after enough calls, the compiler emits faster code, lowering per-call duration. This phase is **warm-up**. Yet JIT can also cause occasional latency spikes due to:
 
-- Phải biên dịch hoặc nạp mã mới.
-- Deopt và tái tối ưu.
-- Cấp phát vùng chứa mã máy và metadata.
-- Garbage collection hoặc tương tác với bộ nhớ quản lý.
-- Biến đổi loại dữ liệu hoặc hình dạng object khiến giả định cũ không còn phù hợp.
+- Compiling or installing newly generated code.
+- Deoptimization and recompilation.
+- Allocating code caches and metadata.
+- Garbage collection interacting with managed memory.
+- Shifting input types or object shapes invalidating earlier assumptions.
 
-Vì vậy một benchmark chỉ ghi thời gian **sau khi chạy đủ lâu** có thể bỏ qua chi phí **khởi động nguội**; còn benchmark chỉ đo lần chạy đầu có thể đánh giá thấp **throughput ổn định** của một workload chạy dài.
+Therefore, benchmarks measuring **only after prolonged runs** hide **cold-start cost**, while benchmarks measuring **only first runs** understate **steady-state throughput** on long-lived workloads.
 
-### 8.8. JIT cũng có thể thực hiện tối ưu tương tự AOT
+### 8.8. JIT Can Perform Similar Optimizations to AOT
 
-Inlining, constant propagation, dead-code elimination, loop optimization và register allocation không phải độc quyền của AOT hay JIT. Khác biệt quan trọng là **thông tin sẵn có**, **mức chi phí biên dịch được phép trả** và **đối tượng tối ưu**. AOT có thể dùng dữ liệu profiling từ những lần chạy trước (**PGO — Profile-Guided Optimization**) để hưởng lợi từ quan sát runtime mà không phải JIT cùng quá trình chạy đó.
+Inlining, constant propagation, dead-code elimination, loop optimization, and register allocation are not exclusive to AOT or JIT. The difference lies in **what information is available**, **compile-time budget**, and **optimization scope**. AOT can also use profiling logs from prior runs (**PGO — Profile-Guided Optimization**) to exploit runtime behavior without JITing in the same process.
 
-**Không nên khẳng định JIT “luôn tối ưu hơn” AOT** chỉ vì nó thấy dữ liệu thật. AOT có thể dành nhiều thời gian phân tích toàn bộ chương trình; JIT có thể bị giới hạn CPU, bộ nhớ hoặc phải chọn code tốt nhanh thay vì code tối ưu tuyệt đối.
+**Never claim JIT is "always better optimized" than AOT** merely because it sees live data. AOT can afford deep whole-program analysis; JIT operates under tight CPU/memory budgets and must emit good code quickly.
 
-## 9. Tiered compilation, baseline code và tracing JIT
+## 9. Tiered Compilation, Baseline Code, and Tracing JIT
 
-### 9.1. Vì sao cần nhiều tầng?
+### 9.1. Why Use Multiple Tiers?
 
-Một runtime có thể cân bằng hai mục tiêu xung đột:
+Runtimes balance two competing goals:
 
-- **Khởi động nhanh:** bắt đầu thực thi trước khi compiler tối ưu nặng hoàn tất.
-- **Chạy dài hiệu quả:** dành thêm chi phí biên dịch cho phần thường xuyên dùng.
+- **Fast startup:** begin running before heavy optimizing compilers finish.
+- **High steady-state speed:** invest heavier compilation into frequently executed code.
 
-Giải pháp là **tiered execution/tiered compilation**, nơi một đơn vị code có thể lần lượt được thực thi bằng những dạng khác nhau.
+**Tiered execution / tiered compilation** resolves this by letting a code unit progress through execution tiers over time.
 
-| Tầng minh họa | Chi phí chuẩn bị | Hiệu năng thực thi tiềm năng | Vai trò |
+| Illustrative tier | Preparation cost | Potential runtime speed | Role |
 | --- | --- | --- | --- |
-| Interpreter | Thường thấp cho mỗi đoạn code | Có dispatch/runtime overhead | Bắt đầu nhanh, hỗ trợ code ít chạy |
-| Baseline compiler | Tạo mã nhanh, tối ưu nhẹ | Có thể bỏ nhiều overhead dispatch | Làm cầu nối giữa interpreter và optimizer |
-| Optimizing JIT | Chi phí biên dịch cao hơn | Mã chuyên biệt có thể nhanh hơn | Tối ưu hot paths |
-| AOT image/native | Đã trả chi phí trước lúc chạy | Có thể bắt đầu bằng mã được chuẩn bị | Tối ưu deployment/startup theo cấu hình |
+| Interpreter | Low per code block | Dispatch/runtime overhead | Fast startup, handles cold code |
+| Baseline compiler | Fast codegen, light opts | Eliminates dispatch loop overhead | Bridge between interpreter and optimizer |
+| Optimizing JIT | Higher compile cost | Specialized native fast paths | Optimizes hot paths |
+| AOT image/native | Paid before run | Starts immediately with prepared code | Optimizes startup/deployment per config |
 
-Không phải runtime nào cũng có đủ bốn tầng. Một số chạy thẳng mã AOT; một số chỉ có interpreter; một số có các mức compiler rất khác nhau. Từ **tiered** chỉ ý tưởng lựa chọn nhiều cấp độ đầu tư tối ưu.
+Not every runtime includes all four tiers. Some run pure AOT; some only interpret; some define custom intermediate tiers. **Tiered** captures the principle of matching compilation investment to execution frequency.
 
-### 9.2. Baseline compiler khác optimizing compiler ra sao?
+### 9.2. Baseline Compilers vs. Optimizing Compilers
 
-Một **baseline compiler** có thể chuyển bytecode sang mã máy bằng quy tắc tương đối trực tiếp, nhằm tạo mã **nhanh và ít tốn CPU biên dịch**. Nó có thể giữ nhiều kiểm tra runtime nhưng giảm chi phí vòng dispatch bytecode.
+A **baseline compiler** translates bytecode directly into native instructions with minimal analysis, keeping compilation **fast and low-CPU**. It retains general runtime checks while removing bytecode-fetch dispatch overhead.
 
-Một **optimizing compiler** có thể phân tích luồng dữ liệu, inline lời gọi, chuyên biệt theo type profile và chuyển đổi vòng lặp. Chi phí của nó lớn hơn, nên không nhất thiết đáng dùng cho hàm chỉ gọi một lần.
+An **optimizing compiler** performs data-flow analysis, inlining, type specialization, and loop transformations. Its higher cost makes it wasteful for functions called only once.
 
-Hãy hình dung một hàm xuất hiện trong file rất lớn nhưng **không bao giờ được gọi**: tối ưu sâu hàm ấy có thể lãng phí thời gian startup và RAM. Runtime có tiered compilation có thể quyết định **không đầu tư tối ưu** cho những đoạn lạnh.
+Consider a massive file containing a function **never called**: spending startup CPU and RAM optimizing it deeply would be wasted. Tiered compilation avoids optimizing cold code.
 
-### 9.3. Method-based JIT và tracing JIT
+### 9.3. Method-Based JIT vs. Tracing JIT
 
-Hai hướng tư duy:
+Two compilation granularities:
 
-- **Method/function-based JIT:** chọn một hàm, phương thức hoặc đơn vị biên dịch phù hợp rồi tạo mã cho nó.
-- **Tracing JIT:** quan sát một **đường thực thi nóng** — thường là một luồng qua vòng lặp — và ghi lại một *trace* của các thao tác/nhánh xảy ra, từ đó tối ưu đường thường gặp.
+- **Method/function-based JIT:** compiles an entire function, method, or compilation unit.
+- **Tracing JIT:** observes a **hot execution path**—typically through a loop—and records a linear *trace* of executed operations and taken branches, optimizing that frequent trace.
 
-Ví dụ một vòng:
+Consider a loop:
 
 ~~~python
 def sum_nonnegative(values: list[int]) -> int:
@@ -767,148 +767,148 @@ def sum_nonnegative(values: list[int]) -> int:
     return total
 ~~~
 
-Nếu trong một workload, phần lớn x không âm, một tracing JIT có thể thấy nhánh `x >= 0` thường đúng và lựa chọn tối ưu đường đó, kèm điểm thoát khi gặp trường hợp khác. Đây là **minh họa lý thuyết**, không khẳng định hàm Python này tự động được một runtime cụ thể tracing-JIT.
+If most `x` in a workload are non-negative, a tracing JIT observes `x >= 0` succeeding consistently and compiles a specialized trace with a side-exit guard for negative values. This is a **theoretical illustration**, not a claim that a specific Python runtime automatically tracing-JITs this function.
 
-Trường hợp dữ liệu thay đổi khiến nhánh ít gặp trở nên phổ biến, hiệu năng trace chuyên biệt có thể giảm; runtime cần **fallback, ghi trace mới hoặc thay chiến lược**. Tracing JIT không tự bảo đảm nhanh trên mọi phân phối dữ liệu.
+If input distributions shift and negative values become common, trace performance drops; the runtime must **side-exit, record new traces, or switch strategies**. Tracing JITs are not automatically faster across all data distributions.
 
-### 9.4. Thứ tự tối ưu và biên dịch nền
+### 9.4. Optimization Timing and Background Compilation
 
-Một runtime có thể vừa chạy code cũ vừa **biên dịch code tối ưu trong một luồng nền**, rồi chuyển sang mã mới khi an toàn. Khi benchmark, cần xét:
+A runtime can continue executing older-tier code while **compiling optimized code on a background thread**, swapping in new code safely once ready. When benchmarking, ask:
 
-- Phần CPU compiler chạy nền có dùng chung CPU với công việc chính không?
-- Bản đo wall-clock có tính thời gian warm-up không?
-- Mã tối ưu được dùng ở lượt chạy nào?
-- Có deopt hoặc biên dịch lại giữa các lượt không?
+- Do background compiler threads share CPU cores with the main workload?
+- Does wall-clock measurement include warm-up?
+- On which iteration did optimized code become active?
+- Did deopts or recompilations occur mid-run?
 
-JIT chỉ thực sự cải thiện trải nghiệm nếu lợi ích thực thi **bù được chi phí biên dịch, quản lý mã và tác động tải** theo mục tiêu đo.
+JIT pays off only when runtime speedups **outweigh compilation, code-management, and resource contention costs** for the target metric.
 
-### 9.5. Chi tiết ngôn ngữ có thể ảnh hưởng cơ hội tối ưu
+### 9.5. Language Details Shape Optimization Opportunities
 
-Một trình biên dịch biết trước **kiểu cố định, hiệu ứng phụ và giới hạn aliasing** có thể chứng minh nhiều phép biến đổi an toàn. Trong ngôn ngữ có kiểu động, JIT có thể quan sát kiểu trong thực tế rồi đặt guard để chuyên biệt hóa. Nhưng **kiểu động không cấm AOT**, và **kiểu tĩnh không bắt buộc JIT**.
+When a compiler knows **fixed types, side effects, and aliasing bounds** upfront, it proves many transformations safely. In dynamically typed languages, JITs observe runtime types and guard specializations. Still, **dynamic typing does not forbid AOT**, and **static typing does not require JIT**.
 
-Những trục độc lập này cần ghi nhớ:
+Keep these orthogonal axes distinct:
 
-| Trục | Các lựa chọn ví dụ | Không suy ra điều gì? |
+| Axis | Example options | What it does NOT determine |
 | --- | --- | --- |
-| Hệ thống kiểu | Tĩnh / động | Không quy định sẵn AOT hay JIT |
-| Cách dịch | Source → native, source → IR/bytecode | Không tự quy định có interpreter hay không |
-| Thời điểm sinh mã | AOT / JIT / kết hợp | Không quyết định ngôn ngữ có GC hay không |
-| Quản lý bộ nhớ | GC / ownership / thủ công / kết hợp | Không quyết định chương trình được thông dịch hay biên dịch |
-| Đóng gói | Executable / bytecode / script / bundle | Không quyết định độc lập thời gian chạy hoặc tính an toàn |
+| Type system | Static / dynamic | Does not force AOT or JIT |
+| Translation | Source → native, source → IR/bytecode | Does not dictate whether an interpreter exists |
+| Codegen timing | AOT / JIT / hybrid | Does not dictate whether GC is used |
+| Memory management | GC / ownership / manual / hybrid | Does not dictate interpreted vs. compiled |
+| Packaging | Executable / bytecode / script / bundle | Does not independently determine speed or safety |
 
-Nhiều tranh luận “ngôn ngữ A nhanh hơn ngôn ngữ B vì A biên dịch” thường bỏ qua những yếu tố này. Tốc độ chịu ảnh hưởng của **thuật toán, runtime, compiler, cách biểu diễn dữ liệu và workload**.
+Debates claiming "language A beats language B because A is compiled" usually overlook these dimensions. Real speed depends on **algorithms, runtimes, compilers, data layout, and workloads**.
 
-## 10. Các pipeline kết hợp AOT, thông dịch và JIT
+## 10. Hybrid Pipelines Combining AOT, Interpretation, and JIT
 
-### 10.1. Vì sao kết hợp thay vì chọn một?
+### 10.1. Why Combine Instead of Picking Just One?
 
-Một runtime hiện đại có thể:
+A modern runtime might:
 
-1. **Biên dịch trước** mã nguồn thành bytecode để phân tích cú pháp một lần.
-2. **Thông dịch** bytecode cho những phần ít chạy.
-3. **JIT baseline** một số đoạn để giảm dispatch overhead.
-4. **JIT tối ưu** đoạn chạy thường xuyên.
-5. **Deopt** hoặc chuyển lại đường tổng quát nếu giả định không còn đúng.
-6. **Lưu cache** một số dạng mã hoặc metadata theo chính sách triển khai.
+1. **Precompile** source to bytecode to avoid re-parsing every run.
+2. **Interpret** bytecode for rarely executed paths.
+3. **Baseline-JIT** warm methods to shed dispatch overhead.
+4. **Optimizing-JIT** hot methods and loops.
+5. **Deopt** back to general paths if assumptions break.
+6. **Cache** selected code or metadata per deployment policy.
 
-Mỗi chiến lược xử lý một loại chi phí khác nhau: chi phí biên dịch ban đầu, chi phí chạy lặp, bộ nhớ lưu mã và độ phức tạp của runtime. Sự kết hợp là **quyết định kiến trúc theo bối cảnh**, không phải “vừa biên dịch vừa thông dịch nên bị trùng việc vô ích”.
+Each technique addresses a distinct cost: initial parse/compile time, hot-loop speed, code memory, and runtime complexity. Combining them is **context-driven architecture**, not redundant double work.
 
-### 10.2. Java: AOT đến bytecode, runtime có thể thông dịch và JIT
+### 10.2. Java: AOT to Bytecode, Runtime Interpretation and JIT
 
-Khi chạy một `.class`, bytecode được biên dịch từ mã Java **trước khi JVM khởi chạy**. Trong runtime, những phần mã thường xuyên thực thi có thể được **JIT thành native**. Trên một số môi trường, có thể tồn tại **mã được chuẩn bị trước** hoặc chế độ AOT khác.
+When running a `.class` file, bytecode was compiled from Java source **before JVM startup**. At runtime, hot methods can be **JIT-compiled to native**. Some deployments also include **precompiled AOT artifacts**.
 
 ~~~mermaid
 flowchart TD
     A["Java source"] --> B["javac: AOT"]
     B --> C["JVM bytecode"]
-    C --> D["JVM: nạp, kiểm tra, chuẩn bị"]
-    D --> E["Interpreter hoặc mã baseline"]
-    D --> F["Mã AOT nếu pipeline có"]
-    E --> G["Profiling + JIT phần nóng"]
-    G --> H["Mã native được thực thi"]
+    C --> D["JVM: load, verify, prepare"]
+    D --> E["Interpreter or baseline code"]
+    D --> F["AOT code if pipeline supplies"]
+    E --> G["Profiling + JIT hot paths"]
+    G --> H["Native code executed"]
     F --> H
 ~~~
 
-Sơ đồ trên tổng hợp các **tùy chọn có thể có** trong hệ sinh thái, không có nghĩa mọi JVM tự động dùng đồng thời tất cả nhánh.
+This diagram summarizes **available ecosystem options**, not a claim that every JVM enables every branch simultaneously.
 
-### 10.3. .NET: IL, ReadyToRun, tiering và Native AOT
+### 10.3. .NET: IL, ReadyToRun, Tiering, and Native AOT
 
-Trong hệ sinh thái .NET, một số chiến lược thể hiện rõ sự kết hợp:
+The .NET ecosystem shows these combinations clearly:
 
-- **IL và JIT:** compiler tạo IL; runtime tạo native code khi cần.
-- **ReadyToRun:** chuẩn bị mã native cho những phần thích hợp để giảm một số chi phí JIT ban đầu, nhưng runtime vẫn có thể JIT hoặc tối ưu lại các trường hợp phù hợp.
-- **Tiered compilation:** code ban đầu có thể dùng một tầng nhanh chuẩn bị, rồi được biên dịch tối ưu khi runtime có thông tin đủ.
-- **Native AOT:** biên dịch thành native trước khi triển khai cho những kịch bản được hỗ trợ, với những đánh đổi có thể liên quan tới metadata, reflection, dynamic loading và kích thước sản phẩm.
+- **IL and JIT:** compiler emits IL; runtime emits native code on demand.
+- **ReadyToRun:** precompiles native code for eligible paths to reduce startup JIT work while still allowing tiered re-JIT optimization.
+- **Tiered compilation:** starts with quick baseline code, then recompiles hot paths with profile feedback.
+- **Native AOT:** compiles directly to native executables ahead of deployment for supported scenarios, trading off metadata, reflection, dynamic loading, and binary size.
 
-Không nên mô tả Native AOT như “giống hệt .NET IL+JIT nhưng không tốn CPU JIT”. Tập tính năng hỗ trợ và hành vi triển khai có thể khác; cần xác minh ràng buộc của nền tảng cụ thể.
+Do not describe Native AOT as "identical to IL+JIT minus JIT CPU". Supported features and deployment behavior differ; check platform constraints.
 
-### 10.4. WebAssembly: định dạng chương trình trung gian có thể chạy đa nền tảng
+### 10.4. WebAssembly: Cross-Platform Intermediate Binary Format
 
-**WebAssembly (Wasm)** định nghĩa một định dạng mô-đun nhị phân cùng mô hình thực thi xác định. Một ứng dụng có thể biên dịch từ một ngôn ngữ nguồn thành Wasm trước khi triển khai:
+**WebAssembly (Wasm)** defines a portable binary module format with deterministic execution semantics. Source languages can compile AOT into Wasm before deployment:
 
 ~~~text
-Ngôn ngữ nguồn
-  → compiler AOT tạo module Wasm
-  → runtime Wasm nạp và validation
+Source language
+  → AOT compiler produces Wasm module
+  → Wasm runtime loads and validates
   → interpreter / baseline compiler / optimizing compiler / AOT cache
-  → thực thi trên CPU của thiết bị đích
+  → executes on target device CPU
 ~~~
 
-Một runtime Wasm có thể chọn JIT hay AOT tùy môi trường, chính sách và chi phí. Wasm **không tự tương đương với một executable native cho mọi OS**. Muốn truy cập file, mạng hay dịch vụ host cần các **API hoặc quyền do môi trường host cung cấp**. Một module Wasm được validation không có nghĩa mọi logic nghiệp vụ đều đúng hoặc không thể gây tiêu tốn tài nguyên.
+A Wasm runtime chooses JIT or AOT depending on host policy and hardware constraints. Wasm **is not directly equivalent to a native OS executable**. File, network, or host access requires **host-provided APIs and permissions**. Passing Wasm structural validation does not prove business logic is bug-free or immune to resource exhaustion.
 
-### 10.5. Chạy interpreter trên một chương trình đã AOT
+### 10.5. Running an Interpreter Inside an AOT-Compiled Binary
 
-Mã máy của **trình thông dịch** có thể được biên dịch AOT. Khi interpreter ấy chạy một script, quá trình script được **thông dịch** dù bản thân interpreter là một executable native.
+An **interpreter's** own machine code can be AOT-compiled. When that interpreter executes a script, the script is **interpreted** even though the interpreter binary itself is native AOT code.
 
-Ví dụ: ta có thể biên dịch chương trình `run_stack_vm` (hoặc viết lại bằng C rồi biên dịch), sau đó dùng nó đọc một dãy lệnh VM. CPU chạy mã native của interpreter; lệnh `PUSH`, `ADD` vẫn là **lệnh logic của VM** được phần mềm diễn giải.
+For instance, compiling `run_stack_vm` (or rewriting it in C and compiling it) lets the CPU run native interpreter code, while `PUSH` and `ADD` remain **VM opcodes** interpreted by software.
 
-Điểm này giúp tránh ngộ nhận “vì interpreter đã biên dịch nên chương trình của tôi không còn được thông dịch”. Cần chỉ rõ **đối tượng nào đang được biên dịch** và **đối tượng nào đang được thực thi bởi chương trình khác**.
+This clears up the confusion "since my interpreter was compiled, my script isn't interpreted". Always specify **what is being compiled** versus **what is being executed by another program**.
 
-### 10.6. Tạo mã cho từng biểu thức ngay trước khi dùng
+### 10.6. Compiling Individual Expressions Just Before Use
 
-Một trình xử lý truy vấn, engine biểu thức hoặc ứng dụng chuyên biệt có thể biên dịch **một biểu thức do ứng dụng xây dựng** thành mã thực thi khi có yêu cầu, thay vì thông dịch nhiều lần. Theo ranh giới thời gian, đó có thể là **JIT cho biểu thức**.
+A query engine, expression evaluator, or specialized app can compile a **runtime-constructed expression** into runnable code on demand rather than interpreting it repeatedly. Relative to execution timing, that acts as **expression-level JIT**.
 
-Tương tự, một engine xử lý đồ họa có thể **biên dịch shader/kernels** tại thời điểm nạp hoặc dùng lại mã đã biên dịch trước. Các ví dụ mở rộng này cho thấy khái niệm AOT/JIT không chỉ xuất hiện trong ngôn ngữ lập trình tổng quát mà còn trong **cơ sở dữ liệu, đồ họa và tính toán tăng tốc**.
+Similarly, a graphics engine compiles **shaders/kernels** at load time or first use, or loads precompiled caches. AOT/JIT concepts extend well beyond general-purpose languages into **databases, graphics, and accelerated computing**.
 
-### 10.7. Cache bytecode khác cache mã JIT
+### 10.7. Bytecode Caches vs. JIT Code Caches
 
-Hai dạng cache cần phân biệt:
+Two distinct caches:
 
-| Cache | Lưu gì? | Tiết kiệm phần nào? | Rủi ro/cân nhắc |
+| Cache | What it stores | What it saves | Risks / Considerations |
 | --- | --- | --- | --- |
-| Cache bytecode/IR | Kết quả phân tích hoặc biên dịch bước đầu | Giảm parse/compile lại từ source | Phụ thuộc phiên bản, tính hợp lệ, nguồn tương ứng |
-| Cache native/JIT code | Mã native đã sinh hoặc ảnh mã tương ứng | Giảm sinh mã/biên dịch lại | Phụ thuộc CPU, ABI, runtime, quyền thực thi, đặc trưng môi trường |
+| Bytecode/IR cache | Parsed or initial compile output | Avoids re-parsing/compiling source | Version coupling, freshness, matching source |
+| Native/JIT code cache | Generated native code or images | Avoids re-emitting machine code | CPU, ABI, runtime version, W^X permissions, env drift |
 
-Không nên giả định mọi runtime **ghi JIT code ra đĩa** giữa các lần chạy. Nhiều JIT tạo mã chỉ để dùng trong **tiến trình hiện tại**; những dạng cache bền vững nếu có cần cơ chế kiểm tra phiên bản, tính hợp lệ và bảo mật tương ứng.
+Never assume every runtime **persists JIT code to disk** across runs. Many JITs keep generated code strictly in **process memory**; persistent code caches require strict versioning, validation, and security checks.
 
-## 11. Đánh đổi hiệu năng: startup, warm-up, throughput và chi phí biên dịch
+## 11. Performance Trade-Offs: Startup, Warm-Up, Throughput, and Compile Cost
 
-### 11.1. Tách các loại thời gian
+### 11.1. Separating Time Metrics
 
-Để đánh giá một pipeline, ít nhất cần phân biệt:
+Evaluating a pipeline requires separating at least:
 
-| Giai đoạn/chỉ số | Câu hỏi | Tác động thường gặp |
+| Phase / Metric | Question | Typical impact |
 | --- | --- | --- |
-| **Build/compile time** | Tốn bao lâu để tạo sản phẩm trước khi chạy? | Chi phí phát triển, CI/CD, cài đặt |
-| **Startup time** | Từ lúc yêu cầu chạy tới khi ứng dụng sẵn sàng? | CLI, serverless, service khởi động lại |
-| **Warm-up time** | Mất bao lâu để runtime có mã/profiles ở trạng thái hiệu năng ổn định? | Benchmark, ứng dụng chạy dài |
-| **Throughput** | Xử lý bao nhiêu thao tác mỗi giây khi đủ tải? | Dịch vụ xử lý liên tục, batch |
-| **Latency/P95/P99** | Mỗi yêu cầu hoàn thành nhanh và ổn định tới mức nào? | API có SLO, giao diện tương tác |
-| **CPU dành cho compiler** | JIT/tối ưu có chiếm CPU trong lúc phục vụ yêu cầu? | Độ trễ và tranh chấp tài nguyên |
-| **Tài nguyên bộ nhớ** | Bytecode, mã native, metadata, heap và stack chiếm bao nhiêu? | Thiết bị RAM hạn chế |
+| **Build/compile time** | How long to produce artifacts before run? | Dev iteration, CI/CD, installation |
+| **Startup time** | From launch request until app is ready? | CLIs, serverless, restarting services |
+| **Warm-up time** | How long until runtime stabilizes at peak speed? | Benchmarks, long-lived services |
+| **Throughput** | Operations completed per second under load? | High-volume services, batch jobs |
+| **Latency / P95 / P99** | How fast and consistent is each request? | User-facing APIs with SLOs |
+| **Compiler CPU** | Does background JIT compete with request work? | Tail latency and CPU contention |
+| **Memory footprint** | How much RAM do bytecode, JIT cache, metadata, heap, stack take? | Memory-constrained environments |
 
-Một chương trình JIT có thể **thông lượng tốt** sau khi nóng lên nhưng **startup chậm** do nạp runtime hoặc tạo mã. Một executable AOT có thể bắt đầu tính toán sớm nhưng **kích thước ảnh native lớn** hoặc thiếu lợi thế tối ưu theo kiểu dữ liệu thực tế. Không nên dùng chỉ một số liệu “chạy hết mất bao lâu” cho mọi kịch bản.
+A JIT runtime can achieve **high throughput** after warm-up yet have **slower startup** due to runtime initialization and compilation. An AOT binary can begin computing early yet have **larger artifact size** or miss runtime-type specializations. Never boil every scenario down to one "total runtime" number.
 
-### 11.2. Mô hình hòa vốn giữa thông dịch và JIT
+### 11.2. Break-Even Model Between Interpretation and JIT
 
-Giả sử một thao tác được gọi N lần, bỏ qua những chi phí chung như nạp dữ liệu và output. Đặt:
+Suppose an operation executes \(N\) times, ignoring shared I/O setup. Let:
 
-- \(c_I\): chi phí bình quân mỗi lần chạy ở interpreter.
-- \(c_J\): chi phí bình quân mỗi lần chạy mã JIT tối ưu.
-- \(C\): tổng chi phí biên dịch JIT.
-- \(h\): số lần gọi ở interpreter trước khi JIT có mã sử dụng được.
+- \(c_I\): average cost per interpreted execution.
+- \(c_J\): average cost per optimized JIT execution.
+- \(C\): total JIT compilation cost.
+- \(h\): number of interpreted calls before JIT code takes over.
 
-Nếu \(N\ge h\), mô hình:
+For \(N\ge h\):
 
 \[
 \begin{aligned}
@@ -918,7 +918,7 @@ T_{\mathrm{JIT}}(N)
 \end{aligned}
 \]
 
-Khi \(c_I>c_J\), JIT có lợi về tổng thời gian trong mô hình nếu:
+When \(c_I>c_J\), JIT saves total time in this model if:
 
 \[
 C<(N-h)(c_I-c_J)
@@ -926,70 +926,70 @@ C<(N-h)(c_I-c_J)
 N>h+\frac{C}{c_I-c_J}.
 \]
 
-Đây là **điểm hòa vốn có điều kiện**. Nếu mã JIT không chạy nhanh hơn mã thông dịch cho workload (\(c_I\le c_J\)), mô hình này không cho lợi thế thực thi từ JIT. Trong ứng dụng thật, \(C\), \(c_I\), \(c_J\) có thể thay đổi theo n, trạng thái cache, tốc độ CPU và những lần deopt.
+This is a **conditional break-even point**. If JIT code is no faster than interpreted code (\(c_I\le c_J\)), JIT yields no execution gain here. In real systems, \(C\), \(c_I\), and \(c_J\) vary with input size, cache state, CPU frequency, and deoptimizations.
 
-### 11.3. Ví dụ số minh họa
+### 11.3. Illustrative Numeric Example
 
-Giả định thuần minh họa:
+Purely illustrative assumptions:
 
-- Thông dịch mất \(5\ \mu s\) mỗi lần.
-- Mã JIT mất \(2\ \mu s\) mỗi lần.
-- Biên dịch JIT tốn **120 ms**, tức 120.000 \(\mu s\).
-- Runtime chỉ chuyển qua JIT sau \(h=1{,}000\) lần gọi.
+- Interpretation takes \(5\ \mu s\) per call.
+- JIT code takes \(2\ \mu s\) per call.
+- JIT compilation costs **120 ms** = \(120{,}000\ \mu s\).
+- Runtime switches to JIT after \(h=1{,}000\) calls.
 
-Khi đó cần:
+Then we need:
 
 \[
 N>1000+\frac{120000}{5-2}=41000.
 \]
 
-Với **N = 10.000**, chi phí biên dịch chưa được bù trong mô hình, nên con đường JIT có thể tốn tổng thời gian hơn. Với **N = 1.000.000**, mức tiết kiệm \(3\ \mu s\) cho gần một triệu lượt có thể vượt xa chi phí biên dịch.
+At **N = 10,000**, compile overhead is not yet amortized in this model, so JIT takes longer overall. At **N = 1,000,000**, saving \(3\ \mu s\) across nearly a million calls easily outweighs compile cost.
 
-Những con số trên **không phải benchmark Java/Python/JavaScript**. Chúng chỉ minh họa nguyên tắc: JIT thường có ý nghĩa hơn khi đoạn code được **tái sử dụng đủ nhiều**, và lợi ích cuối phụ thuộc phần trăm thời gian thực sự chạy ở mã được tối ưu.
+These numbers **are not real benchmarks of Java/Python/JavaScript**. They illustrate the principle: JIT pays off when code is **reused heavily enough**, and net benefit depends on the fraction of time spent in optimized code.
 
-### 11.4. Nếu chi phí build AOT được dùng lại nhiều lần
+### 11.4. Amortizing AOT Build Cost Across Many Runs
 
-Giả sử một executable AOT mất B giây để biên dịch, sau đó được chạy R lần. Mỗi lần khởi động tốn S và xử lý n thao tác với chi phí c:
+Suppose an AOT binary takes \(B\) seconds to compile and runs \(R\) times, each startup taking \(S\) and processing \(n\) operations at cost \(c\):
 
 \[
 T_{\mathrm{lifecycle}}
 \approx B+R(S+nc).
 \]
 
-Nếu sản phẩm được phát hành sẵn và người dùng chỉ quan tâm **thời gian mỗi lần chạy**, B thường nằm **ngoài** phép đo của người dùng. Nếu hệ thống **biên dịch theo từng yêu cầu**, B lại nằm trong đường đáp ứng. Phải nói rõ góc nhìn.
+When software is prebuilt and shipped, users measure only **per-run time**, keeping \(B\) **outside** user latency. If a system **compiles per user request**, \(B\) sits inside request latency. Always state whose perspective you are measuring from.
 
-Vì thế câu “AOT chậm hơn JIT vì phải biên dịch trước” không có nghĩa chung khi chưa chỉ ra **chi phí build được tính cho ai, bao nhiêu lần và ở giai đoạn nào**.
+Hence "AOT is slower than JIT because you compile upfront" is meaningless without specifying **who pays build cost, how many runs occur, and at which stage**.
 
-### 11.5. Warm-up có thể làm benchmark sai lệch
+### 11.5. Warm-Up Can Bias Benchmarks
 
-Với chương trình dùng tiering:
+In a tiered runtime:
 
 ~~~text
-Lần gọi 1 → parse/resolve/nạp lớp, có thể thêm chi phí khởi động.
-Lần gọi 2–1000 → interpreter hoặc baseline.
-Lần gọi sau ngưỡng → tạo/nhận mã JIT.
-Lần gọi về sau → đường tối ưu, trừ khi có deopt/GC/tranh chấp.
+Call 1 → parse/resolve/load classes, possible init overhead.
+Calls 2–1000 → interpreter or baseline.
+Calls past threshold → compile/install JIT code.
+Later calls → optimized fast path, barring deopt/GC/contention.
 ~~~
 
-Nếu chạy hai lần và bỏ kết quả đầu, chưa chắc đã **đủ warm-up**. Nếu cứ tăng thời gian warm-up cho tới khi thấy tốc độ mong muốn, thí nghiệm có thể **thiên vị** một lựa chọn. Nên xác định trước **kịch bản đo**: startup lạnh, chạy tổng thể trong 10 giây, hoặc throughput ổn định sau warm-up được mô tả rõ.
+Running twice and discarding the first run may **not warm up enough**. Conversely, extending warm-up arbitrarily until desired numbers appear **biases** results. Define the **target scenario** beforehand: cold start, first 10 seconds total, or documented steady-state throughput.
 
-### 11.6. Trường hợp xấu nhất và tail latency
+### 11.6. Worst-Case Behavior and Tail Latency
 
-Trong dịch vụ có SLA/SLO, một lần biên dịch JIT, garbage collection hoặc nạp class có thể xảy ra gần một yêu cầu nhạy cảm và làm P99 tăng. Việc compiler chạy nền có thể giảm một dạng tạm dừng, nhưng vẫn tiêu thụ CPU và bộ nhớ.
+In SLO-governed services, a JIT compilation pause, GC cycle, or class load coinciding with a sensitive request spikes P99 latency. Background compilation reduces direct stalls yet still consumes CPU and memory.
 
-Ở chiều ngược lại, một ứng dụng AOT native vẫn có thể gặp page fault, I/O, paging và cấp phát làm tăng tail latency. **AOT không đồng nghĩa độ trễ được bảo đảm tuyệt đối**, cũng như JIT không đồng nghĩa mọi yêu cầu đều chịu compile overhead.
+Conversely, native AOT apps can still hit page faults, I/O stalls, paging, and allocator pauses spiking tail latency. **AOT does not guarantee flat latency**, nor does JIT make every request pay compile overhead.
 
-### 11.7. Đo hiệu quả phải giữ nguyên bài toán
+### 11.7. Fair Comparisons Must Hold the Problem Constant
 
-Đừng so một bản interpreter **xử lý đầy đủ mọi bản ghi** với một bản native **chỉ xử lý mẫu** rồi kết luận native nhanh hơn vì cách thực thi. Khác biệt thuật toán, độ chính xác, thư viện, bố trí dữ liệu và I/O có thể lớn hơn khác biệt compile/interpret.
+Do not compare an interpreter **processing every record** against a native binary **processing a sample**, then credit native compilation for the speedup. Differences in algorithms, precision, libraries, memory layout, and I/O often dwarf compile-vs-interpret differences.
 
-Để đánh giá chính cơ chế thực thi, cần giữ **đặc tả, đầu vào, thuật toán, mức tối ưu và kết quả** ở mức tương đương nhất có thể; nếu không thể giữ, phải công bố khác biệt và hạn chế kết luận.
+To isolate execution-engine effects, keep **specifications, inputs, algorithms, optimization levels, and outputs** equivalent; otherwise disclose differences and qualify conclusions.
 
-## 12. Đánh đổi bộ nhớ, kích thước sản phẩm và khả năng triển khai
+## 12. Memory, Artifact Size, and Deployment Trade-Offs
 
-### 12.1. Bộ nhớ không chỉ là biến của chương trình
+### 12.1. Process Memory Includes More Than Program Variables
 
-Tổng RAM một tiến trình có thể đến từ nhiều phần:
+Total process RAM breaks down across multiple contributors:
 
 \[
 S_{\mathrm{process}}
@@ -1002,75 +1002,75 @@ S_{\mathrm{runtime}}
 +S_{\mathrm{buffers}}.
 \]
 
-Đây là **mô hình phân rã**, không phải công thức đếm byte hoàn toàn độc lập: vùng chia sẻ, các bản ánh xạ file, page cache và chi tiết hệ điều hành có thể khiến cách đo RSS, private memory và virtual memory khác nhau.
+This is a **decomposition model**, not independent byte counters: shared mappings, file-backed pages, OS page cache, and allocator behavior make RSS, private memory, and virtual memory differ.
 
-Một runtime dùng interpreter có thể phải giữ **bytecode/AST và bảng dispatch**; runtime JIT có thể giữ cả **bytecode, code cache native, profiling counters, deopt metadata** và cấu trúc GC; một binary AOT có thể chứa **mã native và dữ liệu đã nhúng**, cộng thư viện runtime tương ứng.
+An interpreter keeps **bytecode/AST and dispatch tables**; a JIT runtime keeps **bytecode, native code cache, profiling counters, deopt metadata**, and GC structures; an AOT binary carries **embedded native code and static data** plus runtime libraries.
 
-Không có quy luật rằng “interpreter luôn dùng ít RAM hơn” hoặc “AOT luôn nhỏ hơn JIT”. Kết quả phụ thuộc cách đóng gói, thư viện, workload, phần mã được nạp và chính sách memory management.
+No universal law says "interpreters always use less RAM" or "AOT always uses less than JIT". Footprint depends on packaging, libraries, loaded modules, workload, and memory policy.
 
-### 12.2. Code cache của JIT
+### 12.2. JIT Code Cache
 
-Khi runtime tạo mã máy cho nhiều hàm hoặc vòng lặp, cần **bộ nhớ chứa mã thực thi**. Nếu code cache có giới hạn, runtime có thể phải lựa chọn mã nào giữ, loại bỏ hoặc ngừng một số tối ưu khi không còn chỗ.
+Emitting native instructions for many functions/loops requires **executable code memory**. If the code cache hits a limit, the runtime must evict code, drop optimizations, or stop JITing new code.
 
-Ngoài byte code executable, có thể cần metadata để **map địa chỉ máy về vị trí chương trình**, phục vụ deoptimization, exception handling và debugging. Những chi phí này có thể đáng giá với ứng dụng chạy lâu, nhưng lại đáng kể khi chương trình nhỏ và chỉ chạy vài lần.
+Beyond executable bytes, JITs store metadata mapping **machine addresses back to bytecode locations** for deoptimization, stack unwinding, and debugging. This overhead pays off on long-running services yet weighs heavily on tiny short-lived scripts.
 
-### 12.3. Kích thước file phát hành khác RAM chạy
+### 12.3. Distribution Size Differs from Runtime RAM
 
-Một executable AOT có thể chứa sẵn mã native cho nhiều thành phần, tăng kích thước gói phát hành. Một gói bytecode nhỏ có thể cần **runtime lớn** đã được cài sẵn trên thiết bị. Một ứng dụng dùng JIT có thể sinh nhiều code native trong RAM dù file đĩa ban đầu nhỏ.
+An AOT executable bundles native code up front, enlarging the binary. A tiny bytecode package may require a **large preinstalled runtime** on the host. A JIT app may start small on disk yet generate megabytes of native code in RAM.
 
-Do đó cần phân biệt:
+Distinguish clearly:
 
-- **Download size:** số byte người dùng tải về.
-- **Installed size:** tổng dung lượng cài đặt, kể cả runtime/thư viện.
-- **Startup memory:** RAM tại lúc bắt đầu chạy.
-- **Peak memory:** đỉnh RAM trong workload thực tế.
-- **Steady-state memory:** RAM sau warm-up hoặc trong xử lý ổn định.
+- **Download size:** bytes transferred over the network.
+- **Installed size:** total disk space including runtimes/dependencies.
+- **Startup memory:** RAM immediately after launch.
+- **Peak memory:** maximum RAM during the workload.
+- **Steady-state memory:** RAM after warm-up in stable operation.
 
-Tối ưu một đại lượng không đảm bảo các đại lượng còn lại giảm.
+Shrinking one metric does not automatically shrink the others.
 
-### 12.4. Portability: một bản bytecode, nhiều nền tảng?
+### 12.4. Portability: One Bytecode Binary, Many Platforms?
 
-Một lợi ích tiềm năng của bytecode/IR trung lập phần cứng là có thể **phân phối cùng biểu diễn** tới nhiều CPU, miễn mỗi nơi có một runtime phù hợp. Tuy nhiên khả năng di động còn phụ thuộc:
+Hardware-neutral bytecode/IR lets you **ship one artifact** across CPU types wherever a compatible runtime is installed. Still, portability depends on:
 
-- API hệ điều hành được sử dụng.
-- Thư viện native hoặc extension đi kèm.
-- Phiên bản định dạng bytecode/VM.
-- Quy tắc encoding, locale, đường dẫn và quyền truy cập.
-- Giới hạn bộ nhớ và tập tính năng runtime.
+- OS APIs invoked.
+- Native extensions or FFI libraries.
+- Bytecode/VM format versions.
+- Encoding, locale, path, and permission conventions.
+- Memory ceilings and runtime feature profiles.
 
-Một file bytecode chạy tốt trên desktop **không tự bảo đảm** mọi extension native hoặc lời gọi OS hoạt động trên một thiết bị nhúng.
+Bytecode running fine on a desktop **does not guarantee** native dependencies or OS calls work on embedded hardware.
 
-### 12.5. Native executable và cross-compilation
+### 12.5. Native Executables and Cross-Compilation
 
-AOT native thường cần **tạo sản phẩm cho nền tảng đích**. Một dự án có thể build thành nhiều executable cho các tổ hợp OS/kiến trúc/ABI. Đổi lại, máy đích có thể không cần tải compiler runtime hoặc cần ít cơ chế biên dịch lúc chạy hơn.
+Native AOT requires **building artifacts for each target**. Projects may emit separate binaries per OS/CPU/ABI tuple. In return, target devices avoid shipping compiler runtimes or runtime codegen machinery.
 
-Đối với firmware hoặc thiết bị bị hạn chế khả năng cấp phát trang thực thi, AOT có thể thích hợp vì mã được sinh và kiểm tra trước khi triển khai. Nhưng phần mềm AOT vẫn cần **cập nhật bảo mật, kiểm soát tương thích và xử lý lỗi runtime**.
+On firmware or locked-down devices forbidding runtime-executable memory pages, AOT works cleanly because all code is generated and verified pre-deployment. Yet AOT binaries still require **security patching, compatibility management, and runtime error handling**.
 
-### 12.6. Reflection, dynamic loading và code generation
+### 12.6. Reflection, Dynamic Loading, and Code Generation
 
-Những hệ thống cần **nạp plugin mới**, tạo kiểu tại runtime, reflection mạnh hoặc sinh mã động có thể dễ triển khai hơn trong môi trường có metadata và code generation linh hoạt. AOT vẫn có thể hỗ trợ **một phần** các tính năng ấy, nhưng có thể đòi cấu hình trước, giữ lại metadata, đăng ký sẵn kiểu hoặc hạn chế một số khả năng.
+Systems relying on **dynamic plugins**, runtime type creation, heavy reflection, or dynamic codegen thrive in environments with full metadata and runtime compilation. AOT can still support **subsets** of these features via ahead-of-time registration, retained metadata, or constrained modes.
 
-Ngược lại, hệ thống yêu cầu **ảnh nhỏ, khởi động nhanh và tập tính năng cố định** có thể hưởng lợi từ AOT và loại bỏ những thành phần không dùng tới (*trimming*). Sự đánh đổi ở đây là **khả năng động của chương trình** so với **dự đoán/chuẩn bị trước nội dung cần thực thi**.
+Conversely, services prioritizing **tiny images, instant startup, and fixed features** benefit from AOT with **trimming** of unused code. The trade-off pits **runtime dynamism** against **ahead-of-time predictability**.
 
-### 12.7. Giới hạn nền tảng đối với JIT
+### 12.7. Platform Restrictions on JIT
 
-Một số môi trường có chính sách bảo mật hoặc hạn chế quyền **tạo trang bộ nhớ có thể thực thi trong lúc chạy**. JIT có thể cần quyền, cơ chế ký mã, sandbox hoặc API chuyên biệt; đôi khi phải chạy interpreter hoặc mã AOT thay vì tự sinh mã native.
+Some platforms enforce strict security policies restricting **allocating writable+executable memory pages at runtime**. JITs there require special entitlements, code signing, sandboxes, or fallback to interpreters/AOT.
 
-Điều đó không có nghĩa JIT **tự động không an toàn**; nó có nghĩa pipeline thực thi phải phù hợp với **mô hình bảo vệ của thiết bị và hệ điều hành**, không chỉ với kỳ vọng hiệu năng của lập trình viên.
+This does not mean JIT is **inherently insecure**; it means execution pipelines must match the **target OS and device security model**, not merely developer speed expectations.
 
-## 13. Tính đúng, kiểm tra kiểu, lỗi runtime và an toàn
+## 13. Correctness, Type Checking, Runtime Errors, and Safety
 
-### 13.1. Thời điểm phát hiện lỗi phụ thuộc loại lỗi
+### 13.1. Error Detection Timing Depends on Error Kind
 
-Một số lỗi có thể được phát hiện trong quá trình parse hoặc biên dịch:
+Some bugs surface during parsing or compilation:
 
 ~~~python
-# Sai cú pháp (chỉ để minh họa, không thực thi):
+# Syntax error (illustrative only, not executable):
 # if x >
 #     print(x)
 ~~~
 
-Một số lỗi chỉ xuất hiện khi một đường thực thi được đi qua:
+Others appear only when a specific execution path runs:
 
 ~~~python
 def inverse(x: float) -> float:
@@ -1078,66 +1078,66 @@ def inverse(x: float) -> float:
 
 
 assert inverse(2.0) == 0.5
-# inverse(0.0) sẽ gây ZeroDivisionError trong Python.
+# inverse(0.0) raises ZeroDivisionError in Python.
 ~~~
 
-Đã compile bytecode hay native **không chứng minh** mọi giá trị `x` khác 0. Những điều kiện phụ thuộc dữ liệu trong file, mạng hoặc người dùng thường phải được kiểm tra **khi chạy**.
+Compiling to bytecode or native code **does not prove** every runtime `x` is nonzero. Conditions driven by files, networks, or user inputs still require **runtime checks**.
 
-### 13.2. Typing tĩnh và động là trục khác
+### 13.2. Static vs. Dynamic Typing Is an Orthogonal Axis
 
-**Static typing** thường kiểm tra nhiều quan hệ kiểu khi biên dịch/phân tích trước chạy. **Dynamic typing** thường kiểm tra những thao tác kiểu khi chạy. Nhưng:
+**Static typing** checks type constraints before running; **dynamic typing** checks type operations at runtime. However:
 
-- Compiler của ngôn ngữ kiểu tĩnh vẫn có thể tạo bytecode cho interpreter/JIT.
-- Compiler của ngôn ngữ kiểu động vẫn có thể tạo native code AOT/JIT.
-- Một chương trình kiểu tĩnh vẫn có thể ném exception, tràn tài nguyên, race hoặc cần kiểm tra bounds.
-- Một runtime kiểu động có thể dùng type specialization để tối ưu JIT.
+- Compilers for statically typed languages can emit bytecode for interpreters/JITs.
+- Compilers for dynamically typed languages can emit AOT/JIT native code.
+- Statically typed programs can still throw exceptions, exhaust memory, race, or hit bounds errors.
+- Dynamically typed runtimes use type specialization to emit fast JIT code.
 
-Không nên suy:
+Never reason:
 
-> “Được biên dịch” ⇒ “mọi kiểu đã được xác minh” ⇒ “không thể xảy ra lỗi khi chạy”.
+> "Compiled" ⇒ "all types verified" ⇒ "runtime errors impossible".
 
-Ngay cả khi compiler có hệ thống kiểu mạnh, vẫn cần đặc tả và chứng minh về **giá trị đầu vào, trạng thái, tác dụng phụ, kết thúc và tài nguyên**.
+Even strongly statically typed systems still need specs and reasoning covering **input domains, state, side effects, termination, and resources**.
 
-### 13.3. Ngữ nghĩa số học không được phép thay đổi tùy tiện
+### 13.3. Arithmetic Semantics Must Not Be Altered Arbitrarily
 
-Một phép cộng trong C với `int`, một phép cộng Python `int` và một phép cộng JavaScript `number` có thể có **ngữ nghĩa khác nhau khi số rất lớn**:
+Addition in C `int`, Python `int`, and JavaScript `number` has **distinct semantics on huge values**:
 
-- Python `int` thông thường lưu số nguyên với độ dài bit tùy theo tài nguyên bộ nhớ.
-- Kiểu nguyên C/C++ có độ rộng hữu hạn; một số trường hợp **signed overflow** có hành vi không xác định theo ngôn ngữ.
-- JavaScript `number` thông dụng dựa trên số dấu phẩy động nhị phân, không biểu diễn chính xác mọi số nguyên có độ lớn tùy ý.
+- Python `int` grows dynamically up to memory limits.
+- Fixed-width C/C++ integers have bounded range; **signed overflow** can trigger undefined behavior.
+- JavaScript `number` uses binary64 floating-point, unable to represent huge integers exactly.
 
-Đây là **khác biệt ngữ nghĩa kiểu và runtime**, không đơn thuần là AOT hay JIT. Một bản JIT tối ưu phải tôn trọng những kết quả mà ngôn ngữ yêu cầu, chẳng hạn cách xử lý tràn, chuyển kiểu và ngoại lệ.
+These are **language and runtime semantic rules**, not AOT vs. JIT choices. Optimizing JITs must preserve exact overflow, coercion, and exception outcomes mandated by the language.
 
-### 13.4. Bytecode verifier và giới hạn của nó
+### 13.4. Bytecode Verifiers and Their Limits
 
-Một số VM có cơ chế **xác minh mã trung gian (verification)** trước khi hoặc trong lúc nạp, nhằm kiểm tra những quy tắc như:
+Many VMs run **bytecode verification** before or during loading to check structural rules:
 
-- Các opcode và vị trí nhảy hợp lệ.
-- Cấu trúc stack/kiểu đáp ứng yêu cầu của VM.
-- Một số quy tắc truy cập và chuyển điều khiển.
+- Valid opcodes and jump targets.
+- Stack discipline and type safety invariants of the VM.
+- Access control and control-flow rules.
 
-Verification có thể loại bỏ những lỗi hình thức hoặc làm giảm bề mặt lỗi, nhưng **không chứng minh logic nghiệp vụ đúng**. Một module có bytecode hợp lệ vẫn có thể tính sai thuế hoặc lặp vô hạn.
+Verification eliminates malformed bytecode classes and shrinks attack surfaces, yet **does not prove business logic correct**. Perfectly verified bytecode can still compute taxes wrongly or loop forever.
 
-### 13.5. Interpreter không tự tạo sandbox
+### 13.5. Interpreters Do Not Automatically Sandbox Untrusted Code
 
-Đưa script vào một interpreter **không tự làm script đáng tin**. Nếu runtime có API đọc file, gọi mạng, cấp phát bộ nhớ hoặc gọi mã native, code được thực thi có thể dùng những khả năng ấy theo quyền mà môi trường cấp.
+Feeding a script to an interpreter **does not make it safe**. If the runtime exposes file I/O, network sockets, unbounded allocation, or native calls, scripts can abuse every granted capability.
 
-Việc chạy mã không tin cậy cần **cách ly, cấp quyền tối thiểu, giới hạn CPU/RAM/thời gian, kiểm soát syscall/API và bảo vệ host** theo bối cảnh. Một interpreter cũng có thể chứa lỗi bảo mật; không được dùng việc “không phát ra mã máy từ script” làm bằng chứng nó an toàn.
+Running untrusted code requires **isolation, least privilege, CPU/RAM/time quotas, syscall/API filtering, and host protection**. Interpreters can also harbor vulnerabilities; never treat "doesn't emit native machine code" as proof of safety.
 
-### 13.6. JIT và mã có thể thực thi trong RAM
+### 13.6. JITs and Executable Memory in RAM
 
-JIT thường tạo mã native trong lúc tiến trình đang chạy. Việc quản lý vùng mã đặt ra yêu cầu về:
+Because JITs write native instructions into RAM at runtime, they require:
 
-- Quyền ghi/truy cập thực thi của trang bộ nhớ (ví dụ nguyên tắc **W^X**, không để cùng vùng vừa ghi vừa thực thi theo chính sách phù hợp).
-- Kiểm tra tính đúng của mã được sinh.
-- Bảo vệ dữ liệu metadata, các địa chỉ nhảy và cơ chế guard/deopt.
-- Cơ chế cách ly, sandbox và cập nhật lỗi runtime.
+- Strict page-permission discipline (e.g., **W^X**—avoiding writable and executable simultaneously).
+- Correctness of emitted machine code.
+- Protecting metadata, jump targets, and guard/deopt tables.
+- Sandboxing, isolation, and timely runtime security updates.
 
-Một JIT viết lỗi có thể sinh mã sai hoặc có lỗ hổng thực thi, nhưng **AOT compiler cũng có thể có lỗi sinh mã**; mức an toàn không thể kết luận chỉ từ nhãn AOT/JIT. Phải xem **mô hình đe dọa, ngôn ngữ, runtime, OS và kiểm thử**.
+A buggy JIT can miscompile or introduce exploitable flaws, yet **AOT compilers can have codegen bugs too**; security depends on **threat models, language, runtime, OS, and testing**, not the AOT/JIT label alone.
 
-### 13.7. Bản dịch không nên làm đổi hành vi đã cam kết
+### 13.7. Translation Must Preserve Promised Behavior
 
-Nếu cùng một phép tính có đặc tả chính xác, trình thông dịch và mã AOT/JIT đúng cần thỏa **cùng hậu điều kiện** trên các đầu vào hợp lệ. Kiểm thử đối chiếu giữa nhiều đường thực thi là một cách tìm bug:
+For a precisely specified computation, a correct interpreter and correct AOT/JIT compilation must satisfy the **same postconditions** on valid inputs. Cross-checking execution modes helps catch bugs:
 
 \[
 \forall x\in D,\quad
@@ -1145,56 +1145,56 @@ Nếu cùng một phép tính có đặc tả chính xác, trình thông dịch 
 =\operatorname{Result}_{\mathrm{compiled}}(x),
 \]
 
-trong đó D là miền đầu vào và Result bao gồm những hành vi quan sát được mà hợp đồng yêu cầu (kết quả, lỗi, tác dụng phụ theo phạm vi).
+where \(D\) is the input domain and `Result` covers all contractually observable outputs, errors, and side effects.
 
-Trên thực tế, kiểm thử hữu hạn không tự chứng minh \(\forall x\). Có thể kết hợp **kiểm thử khác biệt (differential testing)**, kiểm thử thuộc tính, chứng minh chuyển đổi, static analysis và những bộ kiểm thử chuẩn của ngôn ngữ.
+Since finite tests cannot verify \(\forall x\), combine **differential testing**, property-based tests, compiler verification, static analysis, and conformance test suites.
 
-Một số ngôn ngữ/cấu hình cho phép khác biệt nhất định như sai số dấu phẩy động hoặc hành vi không xác định; khi so, phải dùng **chuẩn ngữ nghĩa thực sự được cam kết**, không giả định bit kết quả luôn giống nhau nếu đặc tả không yêu cầu.
+Note that some languages/configs permit narrow variations such as floating-point contraction or unspecified evaluation order; compare against **committed language semantics**, not assuming bitwise identity unless required.
 
-## 14. Benchmark công bằng giữa interpreter, AOT và JIT
+## 14. Fair Benchmarking Across Interpreters, AOT, and JIT
 
-### 14.1. Bắt đầu từ cùng một đặc tả và workload
+### 14.1. Start from Identical Specifications and Workloads
 
-Giả sử muốn so hai cách thực thi một hàm tính tổng số nguyên. Trước khi bấm đồng hồ, phải làm rõ:
+Before starting a timer when comparing execution modes on an integer summation task, clarify:
 
-- Tập đầu vào gồm **bao nhiêu phần tử**, thuộc miền số học nào, được tạo và lưu ở đâu?
-- Có tính **thời gian parse/biên dịch, nạp, tạo runtime** hay chỉ tính phần thuật toán đã sẵn sàng?
-- Chương trình chạy **một lần**, 1.000 lần hay liên tục hàng giờ?
-- Có cùng kết quả và tác dụng phụ không?
-- Có chạy cùng CPU, RAM, OS và cấu hình điều tiết điện năng không?
-- Có dùng các thư viện khác nhau, có khả năng tận dụng SIMD/đa luồng khác nhau không?
+- How many elements are in the input, what numeric domain, and where are they stored?
+- Are **parsing/compilation, loading, and runtime startup** included, or only post-init computation?
+- Does the program run **once**, 1,000 times, or continuously for hours?
+- Are outputs and side effects identical?
+- Are CPU, RAM, OS, and power-throttling settings identical?
+- Are different libraries, SIMD, or multithreading used?
 
-Nếu trình AOT dùng thuật toán \(O(n)\) còn interpreter dùng \(O(n^2)\), chênh lệch thời gian không chứng minh AOT nhanh hơn **vì cách thực thi**. Đổi thuật toán hoặc cấu trúc dữ liệu có thể quan trọng hơn hẳn pipeline biên dịch.
+If the AOT build uses an \(O(n)\) algorithm and the interpreter uses \(O(n^2)\), timing differences prove algorithmic advantage, **not compilation superiority**. Algorithms and data structures dominate execution-engine effects.
 
-### 14.2. Những chế độ đo cần tách
+### 14.2. Separate Measurement Scenarios
 
-| Kịch bản | Bắt đầu tính thời gian từ | Kết thúc tại | Đánh giá được gì? |
+| Scenario | Timer starts | Timer stops | What it measures |
 | --- | --- | --- | --- |
-| **Build** | Bắt đầu compiler | Có artifact hợp lệ | Chi phí biên dịch và tối ưu trước khi chạy |
-| **Cold start** | Yêu cầu khởi chạy chương trình | Chương trình sẵn sàng hoặc trả kết quả đầu | Nạp runtime, khởi tạo, compiler ban đầu |
-| **First request** | Gửi yêu cầu đầu tiên | Có kết quả đầu tiên | Độ trễ trải nghiệm ban đầu |
-| **Warm steady-state** | Sau warm-up được xác định trước | Hoàn thành một số yêu cầu | Throughput/latency sau tối ưu |
-| **Full lifecycle** | Build hoặc deploy (theo mục tiêu) | Hoàn thành toàn bộ batch/hành trình | Tổng chi phí từ góc nhìn đã chọn |
-| **Mixed workload** | Khi tải bắt đầu | Hết khoảng đo | Cân bằng giữa hot/cold code, I/O và GC |
+| **Build** | Compiler starts | Valid artifact emitted | Pre-run compile and optimization cost |
+| **Cold start** | Launch requested | App ready or first result returned | Runtime load, init, initial compile |
+| **First request** | First request sent | First response received | Initial user-perceived latency |
+| **Warm steady-state** | After predefined warm-up | Fixed request batch completed | Post-optimization throughput/latency |
+| **Full lifecycle** | Build or deploy (per goal) | Full batch/journey done | End-to-end cost from chosen viewpoint |
+| **Mixed workload** | Load begins | Measurement window ends | Balance of hot/cold code, I/O, and GC |
 
-Không nên trộn thời gian **compile + run** của một phương án với chỉ **run** của phương án khác rồi gắn nhãn “đo tốc độ ngôn ngữ”. Cũng không nên chỉ báo **tốc độ đỉnh sau warm-up** nếu sản phẩm được người dùng chạy vài trăm mili giây rồi thoát.
+Never compare **compile + run** of one option against **run-only** of another and label it "language speed". Nor report **peak post-warm-up throughput** for a CLI that exits in 200 ms.
 
-### 14.3. Warm-up cho JIT phải được ghi rõ
+### 14.3. Document JIT Warm-Up Explicitly
 
-Với một runtime JIT, thí nghiệm có thể:
+For a JIT runtime, an experiment can:
 
-1. Tạo dữ liệu đầu vào và kiểm tra đáp án tham chiếu.
-2. Chạy một số lượt **warm-up đã định trước**; không chọn số lượt sau khi biết kết quả mong muốn.
-3. Đo nhiều đợt độc lập, tránh ghi cả thời gian tạo dữ liệu nếu mục tiêu là phần xử lý.
-4. Báo trung vị, P95/P99 hoặc khoảng phân tán phù hợp.
-5. Ghi trạng thái compiler/GC khi có công cụ tương ứng.
-6. Lặp thêm thí nghiệm **không warm-up** để đo cold start.
+1. Generate inputs and verify against a reference oracle.
+2. Run a **predetermined warm-up count**—never tune warm-up afterward to cherry-pick numbers.
+3. Measure multiple independent trials, excluding input generation if isolating processing.
+4. Report median, P95/P99, or spread rather than just best run.
+5. Record compiler/GC activity if observable.
+6. Run separate **no-warm-up** trials for cold-start cost.
 
-Không có một giá trị warm-up chung cho mọi runtime. Có thể quan sát đường cong thời gian theo số lượt để hiểu khi nào code ổn định; nhưng việc “thấy ổn định” trên một máy không tự làm bảo đảm hiệu năng ổn định trên mọi đầu vào.
+No universal warm-up duration fits all runtimes. Plotting latency versus iteration count reveals stabilization curves, yet stabilizing on one dataset does not guarantee stability across all inputs.
 
-### 14.4. Mẫu code đo thời gian cho một hàm Python
+### 14.4. Sample Python Timing Code
 
-Đoạn sau chỉ minh họa **cách đo nhiều lần** trong cùng một môi trường Python; nó **không tự so được AOT với JIT**:
+This snippet illustrates **repeated timing** inside Python; it **does not compare AOT vs. JIT by itself**:
 
 ~~~python
 from statistics import median
@@ -1207,9 +1207,9 @@ def measure_median(
     repeats: int = 9
 ) -> float:
     if repeats <= 0:
-        raise ValueError("repeats phải dương")
+        raise ValueError("repeats must be positive")
 
-    operation()  # Một lượt gọi để loại bớt cold overhead đơn giản.
+    operation()  # One unmeasured call to shed simple cold overhead.
     samples: list[float] = []
 
     for _ in range(repeats):
@@ -1228,344 +1228,344 @@ assert example_work() == 49_995_000
 print(measure_median(example_work))
 ~~~
 
-Đây là **mã cho người học chạy thử**, không phải số đo đã được thực hiện. Với thao tác rất nhanh, overhead của đồng hồ và lời gọi có thể chiếm tỷ lệ đáng kể; công cụ như `timeit` hoặc harness benchmark chuyên dụng thường phù hợp hơn. Một lượt gọi trước khi đo **không bảo đảm warm-up đủ** cho JVM/JavaScript/.NET.
+This is **learner practice code**, not reported measurements. For microbenchmarks, timer resolution and call overhead matter; `timeit` or dedicated harnesses are more suitable. One initial call **does not guarantee full warm-up** on JVM/JS/.NET.
 
-### 14.5. Không để compiler loại bỏ toàn bộ công việc đang đo
+### 14.5. Prevent Compilers from Eliminating Measured Work
 
-Trong những ngôn ngữ biên dịch tối ưu mạnh, nếu kết quả phép tính **không được sử dụng**, compiler có thể loại bỏ cả đoạn code như một phần **dead-code elimination**. Một benchmark lúc ấy có thể đo gần như không có công việc.
+In optimizing compilers, if a calculation's result **is unused**, dead-code elimination can delete the entire loop, measuring almost zero work.
 
-Ví dụ:
+Example:
 
 ~~~c
-/* Mã minh họa tình huống có thể bị tối ưu bỏ. */
+/* Illustrates work an optimizer may eliminate entirely. */
 void benchmark_body(void) {
     long total = 0;
     for (int i = 0; i < 100000; ++i) {
         total += i;
     }
-    /* total không được dùng: compiler có thể lược bỏ công việc. */
+    /* total is unused: compiler may optimize the loop away. */
 }
 ~~~
 
-Muốn benchmark nghiêm túc cần một **harness ngăn tối ưu hóa sai mục tiêu** và xác minh kết quả mà không đưa quá nhiều overhead vào phần đo. Không nên chữa bằng cách in ra màn hình **trong từng lượt** vì chi phí I/O có thể lấn át thao tác cần đo. Với Java có thể dùng harness được thiết kế phù hợp với JVM; với C/C++ có công cụ benchmark có cơ chế giữ kết quả quan sát được. Chi tiết phụ thuộc runtime và mục tiêu.
+Serious benchmarks use a **harness consuming results safely** without skewing timings. Avoid printing inside every loop iteration because I/O overwhelms CPU work. Use established harnesses appropriate to JVM, C/C++, or your target runtime.
 
-### 14.6. Dữ liệu đầu vào ảnh hưởng tối ưu JIT
+### 14.6. Input Distributions Affect JIT Optimizations
 
-Hãy thử cùng hàm với:
+Test the same function across:
 
-- Một kiểu dữ liệu cố định.
-- Nhiều kiểu dữ liệu luân phiên.
-- Nhánh điều kiện gần như luôn đúng.
-- Nhánh điều kiện phân bố khoảng 50/50.
-- Dữ liệu nhỏ vừa cache CPU và dữ liệu lớn vượt cache.
+- A single consistent data type.
+- Alternating data types.
+- Highly predictable branches.
+- 50/50 unpredictable branches.
+- Cache-fitting vs. cache-exceeding inputs.
 
-Một JIT được tối ưu từ profiling của nhóm đầu vào thứ nhất có thể phản ứng khác khi loại dữ liệu thay đổi. Khi đánh giá sản phẩm, nên thử **phân phối đại diện với thực tế** và cả những ca biên, không chỉ một trường hợp giúp engine chạy nhanh nhất.
+A JIT tuned to the first case may deopt heavily on mixed inputs. Evaluate **representative production distributions** and adversarial inputs, not only best-case inputs.
 
-### 14.7. Memory, compiler CPU và P99 cũng cần báo
+### 14.7. Always Report Memory, Compiler CPU, and P99
 
-Kết quả “mã JIT nhanh hơn 20% về throughput” chưa hoàn chỉnh nếu nó phải dùng **gấp ba RAM**, có P99 tăng do deopt/GC hoặc làm chậm tác vụ khác cùng máy vì compiler chạy nền.
+"JIT achieved 20% higher throughput" is incomplete if it used **3× the RAM**, spiked P99 from deopts/GC, or starved co-located services via background compiler threads.
 
-Một báo cáo có thể gồm:
+A sound report covers:
 
 ~~~text
-Runtime và phiên bản:
-CPU, RAM, OS, cấu hình nguồn điện:
-Đặc tả đầu ra và dữ liệu kiểm thử:
-Thời gian build (nếu được tính):
+Runtime and version:
+CPU, RAM, OS, power profile:
+Output spec and test datasets:
+Build time (if counted):
 Cold start:
 Warm-up:
-Throughput sau warm-up:
+Post-warm-up throughput:
 P50 / P95 / P99 latency:
-Peak RSS / code-cache hoặc tổng RAM được đo:
-Tần suất lỗi, timeout, OOM:
-Ghi chú về compiler options và tính tái lập:
+Peak RSS / code-cache or total RAM measured:
+Error, timeout, and OOM rates:
+Compiler flags and reproducibility notes:
 ~~~
 
-Khi có **nhiều yêu cầu đồng thời**, phải xét queueing và tranh chấp CPU. Một chương trình có tốc độ xử lý một luồng tốt chưa chắc đạt P99 tốt nhất ở mức tải 90–100% CPU.
+Under **concurrent requests**, queueing and CPU contention dominate. Strong single-threaded speed does not guarantee the lowest P99 at 90–100% CPU utilization.
 
-### 14.8. Kết luận về benchmark
+### 14.8. Summary on Benchmarking
 
-**Không có phép đo một con số cho “ngôn ngữ nào nhanh nhất”.** Cần xác định bộ compiler/runtime, thuật toán, dữ liệu, tỷ lệ gọi, trạng thái warm-up và mục tiêu latency/throughput. Các tuyên bố về AOT/JIT nên là **kết luận có điều kiện** trên một workload và môi trường được mô tả đủ rõ để người khác kiểm tra lại.
+**No single number answers "which language is fastest".** Specify compiler/runtime, algorithm, data, call frequency, warm-up state, and latency/throughput goals. Claims about AOT vs. JIT must be **conditional conclusions** tied to documented, reproducible experiments.
 
-## 15. Chọn pipeline cho những mục tiêu khác nhau
+## 15. Choosing a Pipeline for Different Workloads
 
-### 15.1. CLI chạy một lệnh rồi thoát
+### 15.1. Short-Lived CLI Tools
 
-Một công cụ dòng lệnh nhỏ thường phải:
+A small CLI typically:
 
-1. Khởi động.
-2. Đọc vài đối số.
-3. Xử lý dữ liệu có quy mô vừa phải.
-4. In kết quả và thoát.
+1. Starts up.
+2. Parses a few arguments.
+3. Processes modest data.
+4. Prints output and exits.
 
-Nếu tổng thời gian chỉ vài chục mili giây, **chi phí nạp runtime và JIT warm-up** có thể đáng kể so với phần tính toán. Một executable AOT với startup tốt có thể hấp dẫn; nhưng file size, thư viện cần nạp và I/O vẫn phải đo. Một script chạy trong interpreter đã có sẵn trên máy cũng có thể phù hợp hơn nếu ưu tiên **phát triển nhanh và phân phối nội bộ**, không nên khẳng định AOT luôn thắng.
+When total runtime is tens of milliseconds, **runtime loading and JIT warm-up** loom large relative to work done. An AOT executable with fast startup is attractive, though binary size, dynamic libraries, and I/O still require measurement. A script running on a preinstalled interpreter can still win when **rapid iteration and internal distribution** matter; never assume AOT always wins.
 
-### 15.2. Dịch vụ chạy liên tục nhiều ngày
+### 15.2. Long-Running Services
 
-Một server xử lý hàng triệu yêu cầu có thể tái sử dụng cùng hot paths. JIT/tiered compilation có cơ hội **trả chi phí biên dịch một lần cho nhiều lượt chạy** và chuyên biệt theo traffic thực tế.
+A server handling millions of requests reuses hot paths continuously. JIT/tiered compilation **amortizes compile costs across many runs** and specializes to live traffic.
 
-Nhưng quyết định còn phụ thuộc:
+Still consider:
 
-- Thời gian khởi động khi deploy hoặc autoscale.
-- Số tiến trình/replica; nếu mỗi tiến trình JIT lại, chi phí nhân lên.
-- Bộ nhớ code cache và heap của từng instance.
-- Tần suất restart và rollout.
-- Tính ổn định của P99 dưới tải.
+- Startup time during deploys or autoscaling.
+- Replica count: each instance pays its own JIT cost.
+- Code cache and heap RAM per instance.
+- Restart and rollout frequency.
+- P99 stability under load.
 
-Một chiến lược **AOT hoặc AOT kết hợp JIT** vẫn có thể tốt hơn cho startup và vận hành, dù không chắc có throughput lớn nhất sau warm-up.
+**AOT or AOT+JIT hybrids** can still win on startup and operational predictability even if raw peak throughput trails pure JIT slightly.
 
-### 15.3. Serverless và scale-to-zero
+### 15.3. Serverless and Scale-to-Zero
 
-Với các hàm được khởi tạo theo yêu cầu và có thể bị dừng khi không dùng:
+For on-demand functions spun down when idle:
 
-- **Cold-start latency** là chỉ số quan trọng.
-- Thời gian nạp VM, framework và tạo mã có thể chiếm phần lớn một lần gọi ngắn.
-- Thời gian build có thể được trả trước trong CI/CD để giảm chi phí của người dùng.
-- Một runtime có cơ chế snapshot/preinitialized state có thể thay đổi bức tranh hiệu năng.
+- **Cold-start latency** is critical.
+- Loading the VM, framework, and JITing code can dominate short invocations.
+- Build time shifts into CI/CD out of user latency.
+- Snapshotting/pre-initialization runtimes can alter trade-offs.
 
-Tuy vậy, các hệ thống serverless có chính sách giữ instance ấm khác nhau. Không nên kết luận mọi lời gọi đều cold start hoặc mọi runtime JIT đều kém trong serverless.
+Cloud providers also keep warm instances differently; never assume every call cold-starts or every JIT runtime fails in serverless.
 
-### 15.4. Thiết bị nhúng hoặc môi trường bị giới hạn
+### 15.4. Embedded Devices and Constrained Environments
 
-Với firmware hoặc thiết bị có RAM ít, CPU yếu và hạn chế quyền thực thi động:
+For firmware or devices with scarce RAM, slow CPUs, and forbidden dynamic code execution:
 
-- AOT có thể giảm nhu cầu chứa compiler runtime/JIT code cache.
-- Mã được sinh trước cho **đúng kiến trúc đích**.
-- Cần xem kích thước binary, stack, heap, yêu cầu thư viện và cập nhật.
-- Một interpreter rất nhỏ vẫn có thể phù hợp với **tập lệnh điều khiển hạn chế**, nếu script cần thay đổi mà firmware không muốn build lại.
+- AOT avoids shipping compiler runtimes and JIT code caches.
+- Binaries target the **exact hardware architecture** upfront.
+- Account for binary size, stack, heap, libraries, and firmware updates.
+- A tiny interpreter can still fit **lightweight control scripts** needing updates without reflashing firmware.
 
-Một interpreter đơn giản có thể dùng ít code native hơn một runtime JIT phức tạp, nhưng nếu script chạy vòng tính toán dày đặc thì chi phí dispatch có thể cao. Lựa chọn phụ thuộc **điều kiện vận hành thực tế**.
+Simple interpreters use less native code than full JIT runtimes, yet pay dispatch overhead in tight math loops. Base choices on **actual operational constraints**.
 
-### 15.5. IDE, REPL và môi trường giáo dục
+### 15.5. IDEs, REPLs, and Educational Environments
 
-Trong **REPL (Read–Eval–Print Loop)** hoặc notebook, người dùng muốn nhập một đoạn code và thấy kết quả ngay, sửa rồi chạy lại. Một interpreter hoặc compiler incremental có thể cung cấp **chu trình phản hồi nhanh** mà không phải build lại toàn bộ chương trình.
+In a **REPL (Read–Eval–Print Loop)** or notebook, users type code and expect instant feedback while editing. Interpreters or incremental compilers give **fast feedback cycles** without full rebuilds.
 
-Một runtime REPL vẫn có thể JIT khi một hàm được gọi nhiều lần; một compiler AOT cũng có thể hỗ trợ incremental build. Tính tương tác **không bắt buộc** mọi phép toán đều được thông dịch AST.
+REPL runtimes may still JIT hot loops; AOT compilers may support incremental compilation. Interactivity **does not force** AST interpretation for every operation.
 
-### 15.6. Ứng dụng có plugin hoặc khả năng mở rộng động
+### 15.6. Plugin-Extensible Applications
 
-Một ứng dụng cho phép người dùng cài plugin có thể dùng:
+An app supporting user plugins may choose:
 
-- Script chạy qua interpreter được cấp quyền rõ.
-- Bytecode chạy qua một VM.
-- Plugin native tuân thủ ABI và quy tắc cấp quyền.
-- Module Wasm trong môi trường host được kiểm soát.
+- Sandboxed interpreted scripts with explicit permissions.
+- Bytecode run on an embedded VM.
+- Native plugins adhering to strict ABIs and permissions.
+- Wasm modules hosted in a controlled runtime.
 
-Yêu cầu quyết định gồm **khả năng tương thích, phiên bản, quản lý quyền, cô lập, chi phí tải, độ trễ thực thi và chính sách cập nhật**. Không có hình thức plugin nào **tự an toàn** nếu host cấp quyền quá rộng hoặc có lỗ hổng.
+Key criteria include **compatibility, versioning, permission enforcement, isolation, load cost, execution latency, and update policy**. No plugin format is **automatically safe** if the host exposes overly broad APIs or vulnerabilities.
 
-### 15.7. Bảng lựa chọn sơ bộ
+### 15.7. Preliminary Selection Table
 
-| Bối cảnh | Yếu tố ưu tiên | Pipeline đáng cân nhắc | Điều phải đo/kiểm chứng |
+| Context | Priorities | Pipelines to consider | What to measure/verify |
 | --- | --- | --- | --- |
-| CLI ngắn | Cold start, gói cài đặt | AOT hoặc runtime nhẹ | Startup toàn phần, I/O, file size |
-| Server chạy dài | Throughput, P99, RAM | JIT/tiered, AOT+JIT hoặc AOT | Warm-up, GC, code cache, tail latency |
-| Serverless | Cold-start + scale-out | AOT, precompiled images, runtime tối ưu startup | Số lần cold start, thời gian sẵn sàng |
-| Thiết bị RAM thấp | RAM, quyền thực thi, deadline | AOT hoặc interpreter gọn theo workload | Peak RAM, kích thước mã, worst-case latency |
-| REPL/notebook | Thời gian phản hồi khi sửa code | Interpreter, incremental compiler, JIT nếu cần | Latency tương tác và độ ổn định phiên làm việc |
-| Script cấu hình/plugin | Di động, cô lập và quyền | VM/interpreter/Wasm/native plugin theo mô hình | Giới hạn quyền, ABI/API, timeout, cập nhật |
-| Batch xử lý lớn | Tổng CPU và I/O | AOT, JIT tối ưu hoặc vectorized engine | Throughput, thuật toán, memory bandwidth |
+| Short CLI | Cold start, package size | AOT or lightweight runtime | End-to-end startup, I/O, binary size |
+| Long-lived server | Throughput, P99, RAM | JIT/tiered, AOT+JIT, or AOT | Warm-up, GC, code cache, tail latency |
+| Serverless | Cold start + scale-out | AOT, precompiled images, fast-start runtimes | Cold-start rate, time to ready |
+| Low-RAM device | RAM, exec permissions, deadlines | AOT or tiny interpreter per workload | Peak RAM, code size, worst-case latency |
+| REPL / notebook | Edit–run turnaround | Interpreter, incremental compiler, optional JIT | Interactive latency and session stability |
+| Config / plugins | Portability, isolation, caps | VM/interpreter/Wasm/native plugin per threat model | Permission bounds, ABI/API, timeouts, updates |
+| Heavy batch | Total CPU and I/O | AOT, optimizing JIT, or vectorized engines | Throughput, algorithms, memory bandwidth |
 
-Đây là **gợi ý các hướng cần đánh giá**, không phải bảng xếp hạng hay cam kết rằng một phương án luôn thắng. Chọn sau khi xác định đặc tả, môi trường triển khai, ràng buộc về tính đúng và số liệu workload.
+These are **directions for evaluation**, not rankings or guarantees. Decide after pinning down specs, deployment target, correctness bounds, and workload metrics.
 
-### 15.8. Một quy trình lựa chọn thực tế
+### 15.8. Practical Selection Workflow
 
-1. **Xác định kết quả phải đúng thế nào** và những lỗi không được phép xảy ra.
-2. **Xác định workload:** số lần gọi, số vòng lặp, input size, tỷ lệ code nóng/lạnh.
-3. **Xác định môi trường:** kiến trúc CPU, OS, runtime cho phép, quyền JIT, RAM.
-4. **Tách chi phí:** build, startup, warm-up, hot-loop, I/O và GC.
-5. **Liệt kê giải pháp khả thi:** interpreter, native AOT, bytecode VM, JIT hoặc kết hợp.
-6. **Làm prototype/baseline** giữ nguyên thuật toán và kiểm tra đầu ra.
-7. **Benchmark công bằng** cả cold và warm, đo P95/P99/RAM nếu liên quan.
-8. **Kiểm tra khả năng vận hành:** cập nhật, debug, monitoring, bảo mật và lỗi tài nguyên.
-9. **Chọn phương án đáp ứng ràng buộc** với tổng chi phí hợp lý, không chỉ tốc độ đỉnh.
+1. **Define correctness requirements** and unacceptable failure modes.
+2. **Characterize workload:** call counts, loops, input sizes, hot/cold ratio.
+3. **Characterize environment:** CPU ISA, OS, allowed runtimes, JIT permissions, RAM.
+4. **Separate costs:** build, startup, warm-up, hot loops, I/O, GC.
+5. **List viable candidates:** interpreter, native AOT, bytecode VM, JIT, or hybrid.
+6. **Build a baseline prototype** holding algorithms and outputs constant.
+7. **Benchmark fairly** across cold and warm runs, tracking P95/P99/RAM.
+8. **Check operability:** updates, debugging, monitoring, security, resource limits.
+9. **Select the candidate meeting constraints** at reasonable total cost, not just peak benchmark speed.
 
-## 16. Liên hệ với hệ điều hành, mạng, cơ sở dữ liệu và phần cứng
+## 16. Connections to OS, Networks, Databases, and Hardware
 
-### 16.1. Hệ điều hành nạp tiến trình, không “hiểu mọi ngôn ngữ”
+### 16.1. Operating Systems Load Processes, Not "Understand Languages"
 
-Khi yêu cầu chạy một executable native, hệ điều hành thường tham gia:
+When launching a native executable, the OS typically:
 
-1. Kiểm tra định dạng file thực thi và quyền truy cập.
-2. Tạo ngữ cảnh tiến trình và không gian địa chỉ ảo.
-3. Ánh xạ mã, dữ liệu và các thư viện cần thiết.
-4. Chuẩn bị stack và thông tin khởi động.
-5. Chuyển điều khiển tới điểm khởi chạy phù hợp theo ABI.
+1. Validates executable format and permissions.
+2. Creates a process context and virtual address space.
+3. Maps code, data, and shared libraries.
+4. Sets up the stack and startup environment.
+5. Jumps to the entry point per ABI.
 
-Với một script `app.py`, hệ điều hành thông thường **không trực tiếp hiểu từng lệnh Python**. Nó chạy **trình thông dịch/runtime** đã được triển khai bằng mã máy trên nền tảng, rồi runtime xử lý script. Một lệnh shell như `python app.py` thực chất yêu cầu chạy **executable Python** với đường dẫn script làm dữ liệu/đối số.
+For a script `app.py`, the OS **does not directly understand Python statements**. It launches the **native interpreter/runtime executable**, which then reads and runs the script. Running `python app.py` asks the OS to execute the **Python executable** with the script path as an argument.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu chạy script"] --> B["OS nạp executable của Python runtime"]
-    B --> C["Runtime đọc mã nguồn / bytecode"]
-    C --> D["Interpreter / compiler runtime thực hiện chương trình"]
-    D --> E["CPU chạy mã native của runtime hoặc mã được sinh"]
-    E --> F["OS services: file, network, memory, scheduling"]
+    A["Request to run script"] --> B["OS loads Python runtime executable"]
+    B --> C["Runtime reads source / bytecode"]
+    C --> D["Runtime interpreter / compiler executes program"]
+    D --> E["CPU runs runtime's or generated native code"]
+    E --> F["OS services: files, network, memory, scheduling"]
 ~~~
 
-Ngay cả ở đường AOT, chương trình vẫn có thể cần **system call**, cấp phát bộ nhớ, I/O và lập lịch của OS. Một cách thực thi không “bỏ qua” hệ điều hành chỉ vì mã đã được biên dịch thành native.
+Even AOT binaries still depend on **system calls**, memory allocation, I/O, and OS scheduling. Compiling to native code never "bypasses" the operating system.
 
-### 16.2. CPU và máy ảo bytecode ở những tầng khác nhau
+### 16.2. CPUs and Bytecode VMs Operate at Different Layers
 
-Các lệnh x86-64/AArch64 được CPU thực hiện theo kiến trúc máy. Một opcode tự thiết kế như `PUSH 2` trong VM của mục 5 được **phần mềm interpreter đọc và xử lý**. Máy ảo Java hay WebAssembly là các tầng mô hình thực thi do môi trường phần mềm cung cấp.
+x86-64/AArch64 instructions are decoded by silicon CPU hardware. Custom opcodes like `PUSH 2` in section 5 are **read and executed by interpreter software**. The JVM or WebAssembly runtime is a software execution model.
 
-Đồng thời, từ **virtual machine** còn có nghĩa rộng khác trong hạ tầng điện toán: máy ảo hệ điều hành được hypervisor chạy trên phần cứng. **JVM/bytecode VM và máy ảo chạy một hệ điều hành khách** không phải cùng loại chỉ vì cùng có chữ “VM”.
+Meanwhile, **virtual machine** also refers to system-level virtual machines running guest operating systems over hypervisors. **Bytecode/language VMs and guest-OS VMs are completely different things** despite sharing the word "VM".
 
-Không nên suy rằng chạy Java bytecode qua JVM đồng nghĩa phải cài một máy ảo Linux hoàn chỉnh; cũng không nên nhầm **CPU emulator**, **hypervisor** và **bytecode interpreter** thành cùng một cơ chế.
+Never assume running Java bytecode on a JVM requires installing a full Linux virtual machine; nor confuse **CPU emulators**, **hypervisors**, and **bytecode interpreters**.
 
-### 16.3. Tương tác bộ nhớ và cache CPU
+### 16.3. Memory Hierarchy and CPU Cache Interactions
 
-Độ trễ chương trình không chỉ do số lệnh được thông dịch hay biên dịch:
+Latency depends on far more than whether instructions are interpreted or compiled:
 
-- CPU có các tầng cache, bộ dự đoán nhánh và thực thi ngoài thứ tự theo kiến trúc/microarchitecture.
-- Phần dữ liệu không vừa cache có thể làm tăng chi phí đọc RAM.
-- Runtime managed có thể dùng **garbage collection** và layout object khác với biểu diễn cấu trúc C.
-- JIT có thể chuyên biệt code theo kiểu và hướng truy cập dữ liệu đã quan sát.
-- AOT có thể dùng vectorization, link-time optimization hoặc profile-guided optimization.
+- CPUs feature multi-level caches, branch predictors, and out-of-order execution.
+- Working sets spilling out of cache incur high RAM latency.
+- Managed runtimes use **garbage collection** and object layouts differing from flat C structs.
+- JITs can specialize code to observed access patterns and types.
+- AOT compilers apply vectorization, link-time optimization, and PGO.
 
-Hai phiên bản dùng cùng số phép cộng có thể có tốc độ khác đáng kể nếu một bản tạo nhiều object rời rạc còn bản kia dùng mảng giá trị liên tiếp. Vì thế **chọn biểu diễn dữ liệu và thuật toán** thường có tác động lớn ít nhất ngang với chọn AOT hay JIT.
+Two programs executing the same number of additions can run at wildly different speeds if one scatters boxed heap objects while the other scans contiguous arrays. **Data representation and algorithms** frequently matter at least as much as AOT vs. JIT.
 
-### 16.4. Mạng: truyền source, bytecode hay native artifact?
+### 16.4. Networks: Shipping Source, Bytecode, or Native Artifacts?
 
-Một phần mềm phân phối qua mạng có thể gửi:
+Software distributed over networks can ship:
 
-- **Source code:** máy nhận có công cụ parse/biên dịch hoặc interpreter phù hợp.
-- **Bytecode/IR:** máy nhận cần VM/runtime hiểu định dạng.
-- **Native binary:** máy nhận cần phù hợp OS/CPU/ABI hoặc lớp tương thích.
-- **Container image:** gói filesystem và phụ thuộc runtime, nhưng **không biến mã máy của kiến trúc này thành mã chạy trực tiếp trên kiến trúc khác**.
+- **Source code:** targets need parsers/compilers or interpreters.
+- **Bytecode/IR:** targets need compatible VMs/runtimes.
+- **Native binaries:** targets must match OS/CPU/ABI or run compatibility layers.
+- **Container images:** package user-space filesystems and runtime dependencies, yet **do not make machine code for one CPU ISA run natively on another**.
 
-Việc chọn hình thức phân phối ảnh hưởng **kích thước download, cập nhật, cache, kiểm tra chữ ký, tính tương thích và startup**. Một gói bytecode có thể rất di động khi runtime đã được cài, nhưng chi phí triển khai runtime không tự biến mất.
+Distribution format affects **download size, updates, caching, signature checks, compatibility, and startup**. Portable bytecode reduces per-target builds only once a compatible runtime is present.
 
-### 16.5. Database query engine cũng có các giai đoạn giống compiler
+### 16.5. Database Query Engines Have Compiler-Like Stages Too
 
-Một truy vấn SQL điển hình có thể qua:
+A typical SQL query flows through:
 
 ~~~mermaid
 flowchart LR
-    A["Câu SQL"] --> B["Parser / binder / kiểm tra tên"]
-    B --> C["Biểu diễn truy vấn logic"]
+    A["SQL query"] --> B["Parser / binder / name checks"]
+    B --> C["Logical query representation"]
     C --> D["Query optimizer"]
     D --> E["Physical execution plan"]
     E --> F["Executor: operators / vectorization / codegen"]
-    F --> G["Đọc dữ liệu và trả hàng"]
+    F --> G["Read data and return rows"]
 ~~~
 
-Một **query optimizer** có vai trò tương tự một compiler ở chỗ biến biểu diễn logic sang kế hoạch thực hiện. Một hệ quản trị có thể **thông dịch một execution plan**, thực hiện từng operator được cài sẵn, vectorize thao tác trên các batch, hoặc **sinh mã/JIT một phần biểu thức**.
+A **query optimizer** mirrors a compiler by lowering a logical plan into an execution plan. A DBMS may **interpret the physical plan** via precompiled native operators, process vectorized batches, or **JIT-compile expressions/queries**.
 
-Tuy nhiên, “compile SQL thành query plan” không mặc nhiên nghĩa là đã sinh **mã máy native cho toàn bộ truy vấn**. Cụ thể hơn:
+Still, "compiling SQL to a query plan" does not automatically imply **generating native CPU machine code for the whole query**. Distinguish:
 
-- **Logical plan:** mô tả các phép biến đổi/quan hệ.
-- **Physical plan:** chọn thao tác thực thi như scan, join, index lookup.
-- **Generated code:** nếu engine hỗ trợ, có thể tạo mã thực hiện một số đoạn xử lý.
+- **Logical plan:** relational transformations.
+- **Physical plan:** concrete operators like scan, join, index lookup.
+- **Generated code:** optional native codegen for expressions or pipelines if supported.
 
-Lưu lại plan và tái sử dụng có thể giảm chi phí tối ưu, nhưng **có rủi ro kế hoạch cũ không phù hợp khi phân bố dữ liệu thay đổi**. Hiệu năng vẫn phụ thuộc chỉ mục, thống kê, bộ nhớ, I/O và mức độ chọn lọc, không chỉ chi phí “biên dịch truy vấn”.
+Plan caching saves optimization work yet risks **stale plans if data distributions shift**. Query performance still hinges on indexes, statistics, memory, I/O, and selectivity—not just "query compilation".
 
-### 16.6. Nhiều vòng lập trình trong một ứng dụng web
+### 16.6. Multiple Execution Loops Inside One Web Application
 
-Trong một hệ thống web:
+In a typical web stack:
 
 ~~~text
-Trình duyệt:
+Browser:
   JavaScript / Wasm runtime
         ↓ HTTP
-Máy chủ:
-  service viết bằng một ngôn ngữ có AOT/JIT/interpreter
+Server:
+  service running under AOT/JIT/interpreter
         ↓ SQL
-Cơ sở dữ liệu:
+Database:
   parser + optimizer + executor
         ↓
-Đĩa / bộ nhớ / network stack của OS
+OS disk / memory / network stack
 ~~~
 
-Có thể cùng lúc tồn tại:
+All of these can run together simultaneously:
 
-- JavaScript JIT trong trình duyệt.
-- Native executable hoặc .NET/JVM trên máy chủ.
-- SQL query optimizer có thể sinh kế hoạch và runtime executor.
-- Thư viện native thực hiện nén, TLS hoặc xử lý dữ liệu.
+- JavaScript JIT in the browser.
+- Native executable or .NET/JVM on the server.
+- SQL query optimizer planning and executing operators.
+- Native libraries handling compression, TLS, or cryptography.
 
-Độ trễ HTTP không thể được giải thích chỉ bằng “backend có JIT hay không”: mạng, kết nối, I/O, DB và số lượt gọi có thể chiếm phần lớn thời gian.
+End-to-end HTTP latency cannot be reduced to "does the backend use JIT?": networks, connection pools, I/O, DB locks, and round-trip counts often dominate.
 
-### 16.7. GPU, shader và các trình dịch chuyên biệt
+### 16.7. GPUs, Shaders, and Domain Compilers
 
-Một ứng dụng đồ họa hoặc học máy có thể mô tả kernel/shader ở một ngôn ngữ trung gian. Driver và runtime có thể **biên dịch cho GPU cụ thể** ở lúc build, nạp shader hoặc thực thi lần đầu. Đây là một biến thể thực tế của việc **tách biểu diễn chương trình khỏi mã lệnh phần cứng cuối cùng**.
+Graphics and ML apps often describe shaders/kernels in an intermediate language. Drivers and runtimes **compile for the concrete GPU** at build time, shader load, or first launch—another real-world instance of **separating program representation from final hardware instructions**.
 
-Một kernel GPU chạy nhanh chưa chắc làm cả chương trình nhanh nếu chi phí **truyền dữ liệu CPU↔GPU**, khởi tạo kernel hoặc đồng bộ quá lớn. Phải đo **pipeline đầy đủ** và biết các bước nào thực sự được thực hiện trên thiết bị.
+A blazing-fast GPU kernel still yields slow end-to-end throughput if **CPU↔GPU data transfers**, launches, or synchronization dominate. Always measure the **full pipeline** and verify which steps execute on which device.
 
-### 16.8. Bảo mật và ranh giới tin cậy của một hệ thống nhiều runtime
+### 16.8. Security and Trust Boundaries Across Multi-Runtime Systems
 
-Mỗi tầng có bề mặt tin cậy:
+Every tier exposes a trust surface:
 
-- Trình biên dịch/assembler/linker nhận dữ liệu build.
-- Interpreter/JIT nhận bytecode, metadata và chương trình runtime.
-- OS quản lý quyền tiến trình.
-- Browser hoặc host quyết định cấp quyền cho WebAssembly, script hoặc extension.
-- Cơ sở dữ liệu áp dụng quyền truy vấn và ràng buộc giao dịch.
+- Compilers/assemblers/linkers consume build inputs.
+- Interpreters/JITs consume bytecode, metadata, and runtime inputs.
+- The OS enforces process privileges.
+- Browsers/hosts control capabilities granted to Wasm, scripts, or extensions.
+- Databases enforce query permissions and transaction constraints.
 
-Sự có mặt của một **VM hoặc verifier** là một lớp hỗ trợ, không thể thay thế **xác thực, phân quyền, kiểm tra dữ liệu, giới hạn CPU/RAM và cập nhật lỗi bảo mật**. Một chương trình hợp lệ về cú pháp và bytecode vẫn có thể gây ra truy vấn sai, tiêu tốn tài nguyên hoặc tiết lộ dữ liệu nếu được cấp quyền quá rộng.
+A **VM or verifier** provides one helpful layer, yet cannot replace **authentication, authorization, input validation, CPU/RAM quotas, and security updates**. Valid syntax and verified bytecode can still exfiltrate data or exhaust resources if granted excessive permissions.
 
-## 17. Những ngộ nhận thường gặp
+## 17. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng hơn |
+| Misconception | More Accurate Understanding |
 | --- | --- |
-| “Biên dịch nghĩa là luôn ra mã máy.” | Compiler có thể tạo IR, bytecode hoặc một ngôn ngữ nguồn khác. |
-| “Thông dịch nghĩa là không có bước biên dịch.” | Một chương trình có thể biên dịch sang bytecode rồi thông dịch bytecode. |
-| “AOT và JIT là hai loại ngôn ngữ.” | Chúng mô tả **thời điểm sinh mã** trong một pipeline cụ thể. |
-| “Một ngôn ngữ chỉ có thể biên dịch hoặc thông dịch.” | Các trình triển khai và giai đoạn xử lý có thể kết hợp cả hai. |
-| “Python chỉ được đọc từng dòng văn bản gốc rồi chạy.” | CPython thông thường biên dịch source thành bytecode trước khi runtime thực thi. |
-| “Java bytecode là mã máy của CPU.” | Bytecode là lệnh của JVM, được VM thực thi bằng các chiến lược khác nhau. |
-| “Bytecode chắc chắn có opcode dài đúng một byte.” | Định dạng có thể dùng opcode và toán hạng nhiều byte hoặc cấu trúc phức tạp. |
-| “JIT luôn nhanh hơn AOT.” | JIT có warm-up/compile overhead; AOT có thể tối ưu mạnh, PGO và startup tốt. |
-| “AOT luôn nhanh hơn interpreter.” | Phải so cùng thuật toán, dữ liệu, runtime, I/O và mục tiêu đo; trường hợp nhỏ có thể khác. |
-| “JIT tối ưu thì không bao giờ phải quay lại interpreter.” | Guard/deopt/fallback có thể cần khi giả định runtime không còn đúng. |
-| “Dùng ngôn ngữ kiểu tĩnh nghĩa là AOT.” | Kiểu tĩnh và thời điểm biên dịch là hai trục độc lập. |
-| “Dùng kiểu động thì không thể sinh mã máy.” | JIT hoặc AOT có thể sinh native code cho ngôn ngữ kiểu động. |
-| “Đã compile thì không còn lỗi runtime.” | Dữ liệu, I/O, lỗi logic, giới hạn bộ nhớ và concurrency vẫn có thể gây lỗi. |
-| “Native binary không cần runtime.” | Có thể vẫn cần thư viện, bộ cấp phát, GC, loader và dịch vụ OS. |
-| “Biên dịch trước bảo đảm mã chạy mọi nơi.” | Native phụ thuộc kiến trúc, OS, ABI và thư viện; bytecode cần VM phù hợp. |
-| “JIT chỉ cần để chương trình chạy một lần rồi nó sẽ nóng.” | Warm-up phụ thuộc runtime, hotness, input và các tầng compiler. |
-| “JIT code lúc nào cũng được lưu trên đĩa để dùng lần sau.” | Nhiều JIT chỉ giữ mã trong bộ nhớ tiến trình, không có cache bền vững. |
-| “Interpreter tự tạo sandbox.” | Sandbox/phân quyền là cơ chế riêng; interpreter vẫn có thể truy cập quyền của host. |
-| “Có verifier nghĩa là chương trình không thể chạy sai logic.” | Verifier kiểm tra những ràng buộc hình thức, không chứng minh nghiệp vụ. |
-| “AOT không có độ trễ đột biến.” | I/O, page fault, GC, allocator, lock và tải OS vẫn có thể gây tail latency. |
-| “JIT dùng profiling nên luôn biết đầu vào tương lai.” | Profiling chỉ thấy **những gì đã quan sát**, dữ liệu về sau có thể khác. |
-| “SQL được compile nghĩa là toàn bộ query thành mã CPU.” | Nhiều engine chuyển SQL sang execution plan rồi interpret/execute operators. |
-| “Một benchmark đủ nói tốc độ của cả ngôn ngữ.” | Cần so workload, thuật toán, runtime, compiler flags, cold/warm và phần cứng. |
-| “AOT/JIT quyết định GC hay memory safety.” | Ngữ nghĩa ngôn ngữ và runtime quyết định nhiều bảo đảm; không suy trực tiếp từ thời điểm biên dịch. |
+| "Compilation always outputs native machine code." | Compilers can output IR, bytecode, or another source language. |
+| "Interpretation means zero compilation happens." | Programs often compile to bytecode first, then interpret the bytecode. |
+| "AOT and JIT are language categories." | They describe **when code generation happens** inside a pipeline. |
+| "A language can only be compiled or interpreted." | Implementations and pipelines freely combine both. |
+| "Python is read line-by-line from raw text at runtime." | CPython compiles source to bytecode before runtime execution. |
+| "Java bytecode is CPU machine code." | Bytecode targets the JVM, which interprets or JIT/AOT compiles it. |
+| "Bytecode opcodes are strictly one byte long." | Formats often use multi-byte operands or rich binary encodings. |
+| "JIT is always faster than AOT." | JIT pays warm-up/compile costs; AOT supports deep optimization, PGO, and fast startup. |
+| "AOT is always faster than interpretation." | Must compare matching algorithms, data, runtimes, I/O, and metrics; short runs can differ. |
+| "Optimized JIT code never drops back to the interpreter." | Guards trigger deopt/fallback whenever speculative assumptions break. |
+| "Statically typed languages are always AOT." | Static typing and compilation timing are independent axes. |
+| "Dynamically typed languages cannot emit machine code." | JITs and AOT compilers can emit native code for dynamic languages. |
+| "Compiled code has no runtime errors." | Bad data, I/O faults, logic bugs, OOM, and races still occur. |
+| "Native binaries need no runtime." | They often need runtime libraries, allocators, GC, loaders, and OS services. |
+| "AOT ensures code runs everywhere." | Native binaries depend on ISA, OS, ABI, and libraries; bytecode needs matching VMs. |
+| "Running a JIT program once makes it warm." | Warm-up depends on runtime thresholds, hotness, inputs, and compiler tiers. |
+| "JIT code always caches to disk between runs." | Many JITs store code only in process memory without persistent caches. |
+| "Interpreters automatically sandbox untrusted code." | Sandboxing and permissions require separate isolation controls. |
+| "Verified bytecode cannot have logic bugs." | Verifiers check structural invariants, not business formulas. |
+| "AOT has zero latency spikes." | I/O, page faults, GC, allocators, locks, and OS load still cause tail latency. |
+| "JIT profiling predicts all future inputs." | Profiling reflects **observed history**; future traffic can shift and trigger deopts. |
+| "Compiled SQL means the whole query turns into CPU machine code." | Many DBMSs compile SQL to plans executed by native operators. |
+| "One benchmark defines a language's speed." | Results depend on workload, algorithm, runtime, compiler flags, cold/warm state, and hardware. |
+| "AOT/JIT decides GC or memory safety." | Language semantics and runtime design govern those guarantees, not compile timing. |
 
-### 17.1. Năm cặp khái niệm cần phân biệt khi đọc tài liệu
+### 17.1. Five Concept Pairs to Separate When Reading Documentation
 
-**Compiler vs interpreter:** chuyển đổi biểu diễn chương trình **so với** thực thi biểu diễn bằng một thành phần phần mềm.
+**Compiler vs. interpreter:** translating a program representation **versus** executing a representation via software.
 
-**AOT vs JIT:** thời điểm biên dịch **trước giai đoạn chạy** so với **trong lúc chạy**.
+**AOT vs. JIT:** compiling **ahead of the execution phase** versus **during execution**.
 
-**Bytecode vs native code:** bộ lệnh của VM **so với** lệnh của kiến trúc CPU đích.
+**Bytecode vs. native code:** VM instruction set **versus** physical CPU architecture instructions.
 
-**Static vs dynamic typing:** thời điểm/cách kiểm tra quan hệ kiểu, **không quyết định** pipeline thực thi.
+**Static vs. dynamic typing:** when and how type rules are checked, **orthogonal to** execution pipelines.
 
-**Cold start vs steady-state throughput:** thời gian sẵn sàng/lần gọi đầu **so với** năng suất khi đã chạy ổn định.
+**Cold start vs. steady-state throughput:** initial readiness/first-call latency **versus** sustained post-warm-up processing rate.
 
-Nếu một lời giải thích dùng một thuật ngữ để trả lời cả hai vế của một cặp, hãy hỏi lại “**đang nói đến biểu diễn, thời điểm, cách thực thi hay hành vi người dùng quan sát?**”.
+Whenever an explanation conflates both halves of any pair, ask: **"Are we talking about representation, timing, execution mechanism, or user-observed behavior?"**
 
-## 18. Bài tập thực hành, kiểm tra hiểu biết và tổng kết
+## 18. Practice Exercises, Comprehension Checks, and Summary
 
-### Bài 1 — Xác định các tầng trong pipeline
+### Exercise 1 — Identify Pipeline Layers
 
-**Đề:** Một công cụ chuyển mã nguồn ngôn ngữ X thành bytecode Y trước lúc ứng dụng phát hành. Khi chạy, một VM đọc bytecode Y và thực hiện từng lệnh. Hãy trả lời:
+**Prompt:** A tool translates language X source into bytecode Y before release. At runtime, a VM reads bytecode Y and executes each instruction. Answer:
 
-1. Có biên dịch không?
-2. Có thông dịch không?
-3. Có JIT không?
-4. Bytecode Y có phải mã máy của CPU không?
+1. Is compilation occurring?
+2. Is interpretation occurring?
+3. Is JIT occurring?
+4. Is bytecode Y CPU machine code?
 
-**Đáp án định hướng:** (1) Có, từ source X sang Y trước lúc chạy; theo ranh giới này là **AOT tới bytecode**. (2) Có, VM **thông dịch bytecode**. (3) Chưa có thông tin nào cho thấy VM sinh mã máy khi chạy, nên **không thể khẳng định có JIT**. (4) Không nhất thiết; nếu Y là bộ lệnh do VM định nghĩa thì nó **khác native machine code**.
+**Guided answer:** (1) Yes, source X to Y before running—**AOT to bytecode** relative to runtime. (2) Yes, the VM **interprets bytecode**. (3) No evidence shows native code generation at runtime, so **we cannot conclude JIT is present**. (4) Not necessarily; if Y is a VM-defined instruction set, it **differs from native machine code**.
 
-Điểm mấu chốt là phải chỉ ra **đối tượng nào được biên dịch** và **đối tượng nào được thông dịch**, thay vì dùng một nhãn cho toàn bộ hệ thống.
+Always specify **what is compiled** and **what is interpreted** rather than stamping one label on the entire system.
 
-### Bài 2 — Tự tạo bytecode cho một biểu thức
+### Exercise 2 — Hand-Compile Bytecode for an Expression
 
-**Đề:** Với ngôn ngữ nhỏ ở mục 4–5, hãy viết bytecode dạng postfix/stack cho biểu thức \(2\times(3+4)\) và truy vết stack.
+**Prompt:** Using the mini language from sections 4–5, write stack/postfix bytecode for \(2\times(3+4)\) and trace the stack.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ~~~text
 PUSH 2    stack = [2]
@@ -1575,13 +1575,13 @@ ADD       stack = [2, 7]
 MUL       stack = [14]
 ~~~
 
-Vì kết quả cuối là 14 và stack chỉ còn một giá trị, đoạn code phù hợp với ngữ nghĩa biểu thức. Hãy tự dùng `compile_expression(Multiply(Literal(2), Add(Literal(3), Literal(4))))` để kiểm tra dãy lệnh.
+Because the final result is 14 with one value remaining on the stack, it matches the expression's semantics. Check it with `compile_expression(Multiply(Literal(2), Add(Literal(3), Literal(4))))`.
 
-### Bài 3 — Thêm lệnh SUB vào VM
+### Exercise 3 — Adding `SUB` to the VM
 
-**Đề:** Mở rộng ngôn ngữ AST và máy ảo stack để hỗ trợ `Subtract(left,right)`, tương ứng phép trừ **left − right**. Vì sao thứ tự lấy toán hạng từ stack quan trọng?
+**Prompt:** Extend the AST language and stack VM to support `Subtract(left,right)` representing **left − right**. Why does pop order matter?
 
-**Gợi ý:** với `SUB`, cần lấy:
+**Hint:** for `SUB`, pop in this order:
 
 ~~~python
 right = stack.pop()
@@ -1589,145 +1589,145 @@ left = stack.pop()
 stack.append(left - right)
 ~~~
 
-Nếu lấy `left` bằng pop đầu tiên rồi làm `left-right`, kết quả có thể bị đảo dấu. Ví dụ bytecode `PUSH 10; PUSH 3; SUB` phải ra **7**, không phải −7. Trong `compile_expression`, hãy phát sinh code cho cây con trái, sau đó cây con phải, cuối cùng phát sinh `SUB`. Đồng thời kiểm tra **stack có ít nhất hai phần tử** trước khi thực hiện.
+Popping `left` first and doing `left-right` reverses operands and flips the sign. For example, `PUSH 10; PUSH 3; SUB` must evaluate to **7**, not −7. In `compile_expression`, emit the left subtree, then the right subtree, then `SUB`. Also verify **at least two items exist on the stack** before popping.
 
-### Bài 4 — Phát hiện bytecode không hợp lệ
+### Exercise 4 — Catching Invalid Bytecode
 
-**Đề:** Điều gì xảy ra nếu VM nhận `[("ADD", None)]` hoặc `[("PUSH", 5), ("PUSH", 7)]`?
+**Prompt:** What happens if the VM receives `[("ADD", None)]` or `[("PUSH", 5), ("PUSH", 7)]`?
 
-**Đáp án:** trường hợp đầu **thiếu hai toán hạng** và cần báo lỗi; trường hợp sau kết thúc với **hai phần tử** trên stack, vi phạm hợp đồng một biểu thức phải có một kết quả. Một VM thực tế có thể dùng verifier để kiểm tra điều kiện stack và điều khiển luồng trước khi chạy, nhưng verifier **không thay thế** việc kiểm tra mọi quy tắc cần thiết trong runtime hoặc logic chương trình.
+**Answer:** The first **lacks two operands** and must raise an error; the second finishes with **two items** on the stack, violating the contract that an expression yields one result. Production VMs use verifiers to check stack discipline and control flow pre-run, yet verifiers **never replace** runtime checks or business-logic verification.
 
-### Bài 5 — Trình bày chính xác các bước với C
+### Exercise 5 — Explaining C Compilation Steps Accurately
 
-**Đề:** Có file `hello.c` và lệnh `cc hello.c -o hello`. Hãy giải thích vai trò compile, link, load và execute. Liệu file `hello` có nhất thiết chạy trên mọi CPU/hệ điều hành không?
+**Prompt:** Given `hello.c` and `cc hello.c -o hello`, explain the roles of compile, link, load, and execute. Will `hello` necessarily run on every CPU/OS?
 
-**Gợi ý:** compiler driver có thể thực hiện **biên dịch mã nguồn thành mã đối tượng**, liên kết các symbol/thư viện, sinh executable; khi yêu cầu chạy, hệ điều hành **nạp** rồi CPU thực hiện mã máy. Binary phụ thuộc **ISA, ABI, OS và thư viện**; “viết bằng C” không tạo khả năng chạy native trên mọi nền tảng.
+**Hint:** The compiler driver orchestrates **compiling source to object code**, linking symbols/libraries into an executable; when launched, the OS **loads** it and the CPU executes machine instructions. The binary depends on **ISA, ABI, OS, and libraries**; "written in C" does not make a compiled binary portable across platforms.
 
-### Bài 6 — Java đã compile sao vẫn JIT?
+### Exercise 6 — Why Does Compiled Java Still JIT?
 
-**Đề:** Một học viên nói: “`javac` đã biên dịch ra `.class`, nên JVM không có lý do gì để JIT.” Phản biện.
+**Prompt:** A student says: "`javac` already compiled to `.class`, so the JVM has no reason to JIT." Refute this.
 
-**Đáp án:** `javac` thường tạo **Java bytecode**, không nhất thiết native code cho CPU đang chạy. JVM có thể thông dịch bytecode hoặc **JIT** những phần hot thành native code, nhờ thông tin runtime và giảm chi phí thực thi lặp. Đây là **hai giai đoạn biên dịch với đầu ra và thời điểm khác nhau**.
+**Answer:** `javac` produces **Java bytecode**, not native machine instructions for the host CPU. The JVM can interpret bytecode or **JIT** hot paths into native code, leveraging runtime profiles and removing dispatch overhead. These are **two compilation stages with different targets and timing**.
 
-### Bài 7 — Tính điểm hòa vốn của JIT
+### Exercise 7 — Computing the JIT Break-Even Point
 
-**Đề:** Một đoạn code được thông dịch với chi phí 8 \(\mu s\) mỗi lượt. Mã JIT chạy hết 3 \(\mu s\) mỗi lượt; compiler JIT tốn 50 ms. Giả sử có thể JIT ngay từ đầu (\(h=0\)) và bỏ qua chi phí khác. Cần bao nhiêu lượt gọi để JIT **thật sự tiết kiệm tổng thời gian**?
+**Prompt:** Code runs in an interpreter at \(8\ \mu s\) per call. JIT code takes \(3\ \mu s\) per call; JIT compilation costs 50 ms. Assuming JIT happens immediately (\(h=0\)) and ignoring other overhead, how many calls are needed for JIT to **strictly save total time**?
 
-**Giải:**
+**Solution:**
 
 \[
 N>\frac{50{,}000}{8-3}=10{,}000.
 \]
 
-Vì muốn **nhỏ hơn nghiêm ngặt**, số lượt nguyên tối thiểu là **10.001**. Ở đúng 10.000 lượt, mô hình cho **hòa vốn**, không phải thắng. Nếu runtime chỉ JIT sau 2.000 lần gọi, ngưỡng chuyển lên \(N>12{,}000\), giả sử các chi phí khác giữ nguyên.
+For **strictly less time**, the minimum integer call count is **10,001**. At exactly 10,000 calls, both break even. If the runtime only JITs after 2,000 calls, the threshold rises to \(N>12{,}000\) assuming other costs remain fixed.
 
-### Bài 8 — Cold start khác throughput
+### Exercise 8 — Cold Start vs. Throughput
 
-**Đề:** Hai phương án cùng trả kết quả đúng:
+**Prompt:** Two systems produce identical correct outputs:
 
-| Phương án | Startup mỗi tiến trình | Thời gian/yêu cầu sau startup |
+| Option | Startup per process | Time per request after startup |
 | --- | ---: | ---: |
 | A | 30 ms | 2 ms |
 | B | 5 ms | 3 ms |
 
-Giả sử một tiến trình xử lý N yêu cầu **tuần tự**, không warm-up khác, không I/O thêm. Với N nào A có tổng thời gian thấp hơn B?
+Suppose one process handles N requests **sequentially**, with no warm-up or extra I/O. For which N does A have lower total time than B?
 
-**Giải:**
+**Solution:**
 
 \[
 30+2N<5+3N
 \quad\Longleftrightarrow\quad N>25.
 \]
 
-A tốt hơn khi **N ≥ 26**, B tốt hơn khi **N ≤ 24**, hai bên hòa ở N = 25. Đây là mô hình minh họa: nếu nhiều tiến trình khởi động lại hoặc có JIT warm-up, cần thêm số lần restart và chi phí thay đổi theo thời gian.
+A wins for **N ≥ 26**, B wins for **N ≤ 24**, and they tie at N = 25. This is an illustrative model: frequent process restarts or JIT warm-up alter total times.
 
-### Bài 9 — JIT không được đổi nghĩa phép cộng JavaScript
+### Exercise 9 — JIT Must Not Alter JavaScript Addition Semantics
 
-**Đề:** Một JIT nhận thấy `combine(a,b)` luôn được gọi với số và tạo mã máy cộng số. Sau đó người dùng gọi `combine("2",3)`. Điều kiện nào phải được giữ?
+**Prompt:** A JIT sees `combine(a,b)` always called with numbers and emits native integer addition. Later, code calls `combine("2",3)`. What invariant must hold?
 
-**Gợi ý:** theo ngữ nghĩa JavaScript thông thường, kết quả phải là `"23"` trong ví dụ. Mã chuyên cho số phải có **guard hoặc cách fallback** phù hợp, thay vì tự trả 5. Tối ưu có giả định chỉ hợp lệ khi mọi đường thực thi **tuân thủ hợp đồng ngôn ngữ**.
+**Hint:** under standard JavaScript semantics, the result must be `"23"`. The number-specialized fast path must include a **guard and fallback** instead of wrongly returning 5. Speculative optimizations are valid only when every path **honors language contracts**.
 
-### Bài 10 — Một benchmark có vấn đề gì?
+### Exercise 10 — What Is Wrong with This Benchmark?
 
-**Đề:** Người A chạy chương trình Python đọc và phân tích 10 triệu dòng CSV, tính thời gian từ khi tiến trình bắt đầu tới khi in xong kết quả. Người B chạy executable C++ nhận **các số đã được parse sẵn trong RAM**, chỉ đo hàm cộng ở trạng thái nóng. B tuyên bố C++ nhanh hơn Python “do được AOT”.
+**Prompt:** Person A runs a Python program reading and parsing 10 million CSV lines, timing from process launch until output finishes printing. Person B runs a C++ executable on **numbers already parsed in RAM**, timing only a warmed-up summation loop. B claims C++ beats Python "because of AOT".
 
-**Gợi ý:** hai bài toán được đo **không tương đương**: A gồm startup, I/O, parse và tính tổng; B chỉ gồm phép cộng, dữ liệu đã được chuẩn bị. Cần giữ cùng dữ liệu, bước xử lý, đầu ra, ranh giới đo và môi trường; rồi phân biệt **ảnh hưởng thuật toán, thư viện, cấu trúc dữ liệu, compiler và runtime**. Kết quả hiện tại không chứng minh nguyên nhân được khẳng định.
+**Hint:** the two measurements **are not comparable**: A includes startup, I/O, parsing, and summation; B measures only summation on prepared RAM data. Keep datasets, processing steps, outputs, timer boundaries, and environments aligned; then separate **algorithm, library, data layout, compiler, and runtime** effects. This test does not prove the claimed cause.
 
-### Bài 11 — Ưu tiên startup hay throughput?
+### Exercise 11 — Prioritizing Startup vs. Throughput
 
-**Đề:** Một hàm serverless thường bị scale-to-zero, nhận một request, xử lý 3 ms rồi instance biến mất. Một server khác chạy liên tục, xử lý một triệu request cùng loại mỗi giờ. Chọn hướng đánh giá cho AOT/JIT.
+**Prompt:** A scale-to-zero serverless function receives one request, processes 3 ms, then shuts down. A long-lived server handles one million identical requests per hour. How should you evaluate AOT vs. JIT for each?
 
-**Gợi ý:** serverless cần nhấn mạnh **cold-start và thời gian cả lời gọi**; AOT hoặc runtime có startup thấp có thể có lợi. Server sống lâu có cơ hội **phân bổ chi phí JIT**, nên đo throughput, RAM, P99 và phản ứng khi loại dữ liệu thay đổi. Không chọn chỉ từ nhãn AOT/JIT; phải chạy benchmark trên đúng runtime và workload.
+**Hint:** serverless emphasizes **cold start and single-invocation latency**; AOT or low-startup runtimes may excel. Long-lived servers **amortize JIT costs**, so measure throughput, RAM, P99, and response to shifting data shapes. Never pick solely from AOT/JIT labels; benchmark actual runtimes and workloads.
 
-### Bài 12 — Bytecode VM có tự bảo mật dữ liệu?
+### Exercise 12 — Does a Bytecode VM Secure Data Automatically?
 
-**Đề:** Một plugin người dùng được nạp vào interpreter bytecode có khả năng gọi API đọc file và gửi mạng của host. Liệu chỉ dùng bytecode thay cho native plugin đã đủ bảo vệ dữ liệu?
+**Prompt:** A user plugin loads into a bytecode interpreter with host APIs to read files and make network calls. Does using bytecode instead of native plugins protect data?
 
-**Đáp án:** chưa. Nếu host cấp API đọc file và mạng quá rộng, plugin vẫn có thể làm những việc nguy hiểm **qua API hợp lệ**. Cần chính sách **quyền tối thiểu, sandbox/cách ly, giới hạn CPU/RAM/thời gian, xác minh module và kiểm soát API**. Một bytecode verifier chỉ kiểm tra một số tính chất hình thức, không phải hệ thống phân quyền toàn diện.
+**Answer:** No. If the host grants broad file and network APIs, plugins can still abuse them **through valid API calls**. Enforce **least privilege, sandboxing/isolation, CPU/RAM/time limits, module checks, and API controls**. A bytecode verifier checks structural constraints, not authorization policies.
 
-### Bài 13 — SQL có “biên dịch” hay không?
+### Exercise 13 — Is SQL "Compiled"?
 
-**Đề:** Một DBMS parse SQL thành logical plan, tối ưu thành physical plan, rồi chạy các operator bằng mã native có sẵn trong engine. Có thể nói SQL đã được compile? Có thể nói DB đã JIT toàn bộ truy vấn thành mã máy?
+**Prompt:** A DBMS parses SQL into a logical plan, optimizes to a physical plan, then runs operators built from precompiled native engine code. Can we say SQL was compiled? Can we say the DB JIT-compiled the query into machine code?
 
-**Gợi ý:** có thể gọi việc chuyển SQL sang kế hoạch là **compilation/optimization của truy vấn** theo nghĩa biến đổi biểu diễn. Nhưng không đủ căn cứ để nói đã **JIT mã máy mới**: engine có thể chỉ **diễn giải/thực hiện một execution plan** bằng các operator native có sẵn. Cần biết runtime thực tế có làm code generation hay không.
+**Hint:** translating SQL to an execution plan can be called **query compilation/optimization** in the sense of representation lowering. Yet there is no basis to claim it **JIT-emitted new machine code**: the engine may simply be **interpreting/executing a plan** over existing native operators. Check whether the engine actually performs runtime code generation.
 
-### Bài 14 — Cùng ngôn ngữ, hai trình triển khai
+### Exercise 14 — Same Language, Two Implementations
 
-**Đề:** Một ngôn ngữ X có compiler sinh native AOT và có interpreter AST. Hai cách thực thi có thể cùng đúng không? Khi nào kết quả có thể khác?
+**Prompt:** Language X has both an AOT native compiler and an AST interpreter. Can both be correct? When could outputs diverge?
 
-**Gợi ý:** nếu cả hai tuân thủ đặc tả ngôn ngữ, chúng nên trả **cùng hành vi được cam kết** cho đầu vào hợp lệ. Kết quả có thể khác khi chương trình dựa vào hành vi không được định nghĩa, phụ thuộc implementation, giới hạn tài nguyên, lỗi runtime hoặc trình triển khai có bug. Việc “đã biên dịch” không tự tạo ngữ nghĩa mới cho X.
+**Hint:** if both conform to X's specification, they should yield **identical promised behavior** on valid inputs. Outputs diverge only on undefined/implementation-defined behavior, resource limits, runtime faults, or implementation bugs. Being "compiled" does not invent new semantics for X.
 
-### Bài 15 — AOT không làm mất runtime
+### Exercise 15 — AOT Does Not Eliminate the Runtime
 
-**Đề:** Một executable AOT dùng thư viện TLS, garbage collector và ghi file log. Người dùng tuyên bố “không cần runtime nữa vì chương trình đã native”. Hãy chỉ ra điều thiếu.
+**Prompt:** An AOT binary uses a TLS library, garbage collector, and log file I/O. Someone claims "there is no runtime anymore because it is native". Point out what is missing.
 
-**Gợi ý:** mã native vẫn có thể cần **runtime library**, bộ quản lý bộ nhớ, dynamic loader, TLS implementation và system call. AOT quyết định **thời điểm sinh mã**, không tự loại bỏ mọi thư viện và dịch vụ cần thiết khi chạy.
+**Hint:** native code still relies on **runtime libraries**, memory managers/GC, dynamic loaders, TLS implementations, and OS syscalls. AOT decides **when code is generated**, without removing runtime libraries and services needed at execution time.
 
-### Bài 16 — Thiết kế một báo cáo benchmark
+### Exercise 16 — Designing a Benchmark Report
 
-**Đề:** Lập kế hoạch so một ứng dụng chạy qua bytecode interpreter và cùng ứng dụng được JIT tối ưu. Chỉ cần mô tả thí nghiệm, không cần chạy.
+**Prompt:** Plan a comparison between an app running on a bytecode interpreter and the same app JIT-optimized. Describe the experiment design only.
 
-**Gợi ý:** công bố phiên bản compiler/runtime, CPU/OS, bộ dữ liệu, thuật toán và đáp án tham chiếu. Đo **startup**, **warm-up**, **throughput**, **P50/P95/P99**, **CPU compiler**, **RAM/code cache**, số lỗi. Thực hiện nhiều lần với dữ liệu **ổn định kiểu và thay đổi kiểu**, ghi điều kiện deopt nếu theo dõi được. Trình bày cả trường hợp chạy ngắn và chạy dài để phân biệt lợi ích JIT khi được tái sử dụng.
+**Hint:** specify compiler/runtime versions, CPU/OS, datasets, algorithms, and reference outputs. Measure **startup**, **warm-up**, **throughput**, **P50/P95/P99**, **compiler CPU**, **RAM/code cache**, and error counts. Run multiple trials with **stable and mixed data types**, logging deopts if observable. Report both short and long runs to isolate where JIT amortization kicks in.
 
-### 18.1. Câu hỏi tự kiểm tra nhanh
+### 18.1. Quick Self-Check Questions
 
-**1. Biên dịch có luôn tạo mã máy native không?**  
-Không. Nó có thể tạo bytecode, IR hoặc dạng đích khác.
+**1. Does compilation always emit native machine code?**  
+No. It can emit bytecode, IR, or another target form.
 
-**2. Một chương trình đã được biên dịch thành bytecode còn được thông dịch không?**  
-Có thể. Runtime có thể đọc và thực hiện từng opcode bytecode.
+**2. Can a program compiled to bytecode still be interpreted?**  
+Yes. A runtime can fetch and execute each bytecode opcode sequentially.
 
-**3. AOT và JIT khác nhau ở điều gì cốt lõi?**  
-Ở **thời điểm tạo dạng mã đích** so với giai đoạn chạy đang xét.
+**3. What is the core difference between AOT and JIT?**  
+**When target code generation occurs** relative to the execution phase being examined.
 
-**4. JIT có bắt buộc phải chờ một hàm “nóng” mới biên dịch không?**  
-Không. Một số pipeline biên dịch JIT khi bắt đầu thực thi một phương thức; hotness-based optimization là một chiến lược phổ biến, không phải định nghĩa JIT.
+**4. Must a JIT wait for a function to become "hot" before compiling?**  
+No. Some pipelines JIT on first method invocation; hotness-based tiering is a common strategy, not the definition of JIT.
 
-**5. Vì sao JIT cần guard và deopt?**  
-Để bảo đảm code chuyên biệt theo giả định runtime không làm sai ngữ nghĩa khi dữ liệu hoặc điều kiện thay đổi.
+**5. Why do JITs need guards and deoptimization?**  
+To ensure code specialized under runtime assumptions never violates language semantics when inputs or conditions change.
 
-**6. Python có bao giờ biên dịch không?**  
-Có. Ví dụ CPython thông thường biên dịch source thành bytecode/code object rồi runtime thực thi.
+**6. Does Python ever compile code?**  
+Yes. Standard CPython compiles source into bytecode/code objects before runtime executes them.
 
-**7. Java `.class` thường là mã máy của CPU đích?**  
-Không. Nó thường chứa bytecode JVM, có thể được runtime thông dịch hoặc JIT/AOT tiếp.
+**7. Are Java `.class` files native CPU machine code?**  
+No. They normally contain JVM bytecode, which the runtime may interpret, JIT, or AOT-compile.
 
-**8. Một compiled binary có tự chạy trên mọi hệ điều hành?**  
-Không. Phụ thuộc ISA, ABI, OS, thư viện và định dạng executable.
+**8. Does a compiled binary automatically run on every OS?**  
+No. It depends on ISA, ABI, OS, libraries, and executable format.
 
-**9. Kiểu tĩnh có đồng nghĩa AOT?**  
-Không. Static/dynamic typing là trục khác với AOT/JIT.
+**9. Does static typing imply AOT compilation?**  
+No. Static/dynamic typing is an orthogonal axis to AOT/JIT.
 
-**10. JIT làm chương trình nhanh hơn ngay từ lần gọi đầu tiên?**  
-Không được bảo đảm. Có thể phải trả chi phí compile, warm-up và runtime trước khi có lợi.
+**10. Does JIT make a program faster on its very first call?**  
+Not guaranteed. Compilation, warm-up, and runtime setup may outweigh early gains.
 
-**11. Thông dịch có bảo đảm an toàn với mã không tin cậy?**  
-Không. Cần sandbox, kiểm soát quyền và tài nguyên theo mô hình đe dọa.
+**11. Does interpretation guarantee safety against untrusted code?**  
+No. Sandboxing, access control, and resource limits are needed per threat model.
 
-**12. Phải đo gì khi so AOT/JIT trong một dịch vụ?**  
-Ít nhất xác định ranh giới build/startup/warm-up/run, kết quả đúng, throughput, latency phân vị và bộ nhớ theo workload.
+**12. What must be measured when comparing AOT vs. JIT for a service?**  
+At minimum, clearly separate build/startup/warm-up/run boundaries, verify correctness, and measure throughput, percentile latencies, and memory under realistic workloads.
 
-### 18.2. Sơ đồ tổng kết các con đường thực thi
+### 18.2. Summary Diagram of Execution Paths
 
 ~~~mermaid
 flowchart TD
@@ -1735,24 +1735,24 @@ flowchart TD
     B --> C["AOT compiler → native"]
     B --> D["Compiler → bytecode"]
     B --> E["AST interpreter"]
-    C --> Z["CPU chạy mã native"]
+    C --> Z["CPU executes native code"]
     D --> F["Bytecode VM / interpreter"]
     D --> G["JIT compiler → native"]
-    F --> H["Profiling / code hot"]
+    F --> H["Profiling / hot code"]
     H --> G
     G --> Z
-    E --> I["CPU chạy native code của interpreter"]
+    E --> I["CPU runs interpreter's native code"]
     F --> I
 ~~~
 
-Sơ đồ trên gom các **đường lựa chọn** của nhiều pipeline khác nhau; nó không ngụ ý một chương trình bắt buộc đi qua mọi nhánh. Biên dịch AOT sang bytecode và JIT từ bytecode có thể cùng có mặt trong một chương trình; một interpreter đơn giản có thể chạy mà không có JIT; một executable native có thể chạy mà không cần compiler runtime.
+This diagram aggregates **architectural options** across different pipelines; it does not imply one program traverses every branch. AOT to bytecode and JIT from bytecode frequently coexist; a simple interpreter can run without JIT; a native AOT executable can run without a compiler runtime.
 
-### 18.3. Kết luận
+### 18.3. Conclusion
 
-**Biên dịch** là chuyển đổi biểu diễn chương trình; **thông dịch** là thực thi một biểu diễn bằng một thành phần phần mềm; **AOT** và **JIT** mô tả khi nào công việc biên dịch được thực hiện so với quá trình chạy. **Bytecode/IR**, **mã máy** và **runtime** nằm ở những tầng khác nhau, nên không thể phân loại ngôn ngữ thành hai nhóm cứng “biên dịch” và “thông dịch” rồi suy ra mọi tính chất khác.
+**Compilation** transforms a program's representation; **interpretation** executes a representation via software; **AOT** and **JIT** describe when compilation occurs relative to execution. **Bytecode/IR**, **machine code**, and **runtimes** sit at distinct layers, making it impossible to divide languages cleanly into rigid "compiled" vs. "interpreted" boxes and deduce everything else from that label.
 
-Các hệ thống hiện đại thường **kết hợp** nhiều cơ chế: AOT mã nguồn thành bytecode, thông dịch hoặc chạy mã baseline lúc đầu, JIT những đoạn được dùng nhiều và fallback khi giả định tối ưu không còn hợp lệ. Ngược lại, AOT native có thể ưu tiên startup và khả năng triển khai dự đoán được, nhưng vẫn phụ thuộc phần cứng, ABI và dịch vụ runtime.
+Modern systems routinely **combine** strategies: AOT-compiling source to bytecode, interpreting or running baseline code initially, JIT-optimizing hot paths, and falling back when speculative assumptions break. Conversely, native AOT prioritizes startup speed and predictable deployment while still depending on hardware, ABIs, and runtime services.
 
-Lựa chọn tốt nhất không bắt đầu bằng nhãn **AOT/JIT** mà bằng **đặc tả đúng đắn, thuật toán, dữ liệu và mục tiêu vận hành**. Hãy đo riêng **build, startup, warm-up, throughput, tail latency, RAM và kích thước sản phẩm**; cân nhắc portability, bảo mật, I/O và hệ điều hành; sau đó chọn pipeline đem lại lợi ích thực tế mà không làm sai các cam kết của chương trình.
+Sound engineering choices start not with **AOT/JIT** slogans, but with **correctness specifications, algorithms, data, and operational goals**. Measure **build, startup, warm-up, throughput, tail latency, RAM, and artifact size** separately; weigh portability, security, I/O, and OS constraints; then choose the pipeline delivering real value while preserving every behavioral promise.
 
-Hiểu được các tầng ấy giúp liên kết **ngôn ngữ lập trình** với **logic và tính đúng chương trình**, **thuật toán và cấu trúc dữ liệu**, **phân tích chi phí** và cách chương trình thực thi trên **CPU, máy ảo, hệ điều hành, mạng và cơ sở dữ liệu**. Một chương trình được thiết kế tốt không chỉ cần “chạy được”, mà còn cần **được thực thi theo đúng ngữ nghĩa, trong ngân sách tài nguyên và môi trường mà nó phải phục vụ**.
+Understanding these layers connects **programming languages** to **logic and correctness**, **algorithms and data structures**, **cost analysis**, and execution across **CPUs, virtual machines, operating systems, networks, and databases**. Well-engineered software does not merely "run"—it **executes with exact semantics, within the resource budget and environment it serves**.

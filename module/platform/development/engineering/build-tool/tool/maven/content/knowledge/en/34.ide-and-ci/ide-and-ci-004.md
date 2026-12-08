@@ -1,132 +1,132 @@
-# Chuỗi CI từ checkout đến verify và thu thập kết quả trong Maven
+# CI Pipeline from Checkout to Verify and Collecting Results in Maven
 
-## 1. Từ code commit đến kết luận kiểm chứng được
+## 1. From Code Commit to Verifiable Conclusion
 
-Một nhóm sử dụng Maven không chỉ cần thông báo "build xanh" mà còn cần trả lời: **chính xác commit nào được kiểm tra, bằng JDK/Maven nào, những test nào đã chạy, cổng chất lượng nào đã áp dụng và các bằng chứng ở đâu khi job thất bại?**
+A team using Maven does not just need a "green build" notification—they need answers to: **which exact commit was checked, with which JDK/Maven, which tests ran, which quality gates were enforced, and where the evidence lives when a job fails?**
 
-Quy trình tích hợp liên tục (Continuous Integration, CI) có thể biểu diễn:
+The Continuous Integration (CI) pipeline can be represented as:
 
 ~~~text
-Sự kiện push / pull request
+Push / pull request event
            │
            ▼
-Checkout đúng commit/PR merge ref
+Checkout exact commit/PR merge ref
            │
            ▼
-Chuẩn bị runner + JDK + Maven toolchain
+Prepare runner + JDK + Maven toolchain
            │
            ▼
-Restore cache dependency có kiểm soát
+Restore controlled dependency cache
            │
            ▼
 Maven clean verify
-  ├── validate: đọc model + rules được bind
-  ├── compile: biên dịch source
-  ├── test: chạy unit tests (Surefire)
-  ├── package: sinh JAR/WAR
-  ├── integration-test: chạy IT (Failsafe nếu cấu hình)
-  └── verify: xác nhận IT + kiểm tra/report khác
+  ├── validate: read model + bound rules
+  ├── compile: compile sources
+  ├── test: run unit tests (Surefire)
+  ├── package: produce JAR/WAR
+  ├── integration-test: run ITs (Failsafe if configured)
+  └── verify: check ITs + other checks/reports
            │
            ▼
-Thu thập report/artifacts, kể cả khi verify FAIL
+Collect reports/artifacts, even when verify FAILS
            │
            ▼
-Phân loại kết quả: PASS / FAIL / NOT RUN
+Classify outcome: PASS / FAIL / NOT RUN
            │
            ▼
-PR status check + log + retention/audit
+PR status check + logs + retention/audit
 ~~~
 
-Bài Knowledge thuộc nhóm **IDE và CI**, với đề mục **Chuỗi CI từ checkout đến verify và thu thập kết quả**. Trọng tâm là tạo chuỗi CI **có thể tái hiện, kiểm chứng được và hữu ích khi điều tra lỗi**, không phải đơn giản chèn một lệnh `mvn test` vào pipeline.
+This Knowledge article belongs to the **IDE and CI** group, titled **CI Pipeline from Checkout to Verify and Collecting Results**. The focus is building a CI pipeline that is **reproducible, verifiable, and useful for failure triage**, not merely dropping a `mvn test` command into a workflow.
 
-Sau bài này bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Hiểu checkout event, commit SHA, pull request merge ref và phạm vi mã được kiểm tra.
-2. Thiết lập JDK/Maven tương thích và phân biệt `mvn` với Maven Wrapper `./mvnw`.
-3. Sử dụng cache `~/.m2/repository` có giới hạn, không nhầm cache với artifact đầu ra.
-4. Hiểu Maven default lifecycle và vì sao `clean verify` khác `test`, `package`, `install`, `deploy`.
-5. Cấu hình Surefire cho unit tests, Failsafe cho integration tests và JaCoCo cho coverage reports.
-6. Tạo một Maven/Java 17 project đầy đủ, có 4 unit tests và 1 integration test.
-7. Xây dựng GitHub Actions workflow gồm checkout, setup-java, cache, build và upload reports khi build fail.
-8. Đọc các file `TEST-*.xml`, `failsafe-summary.xml`, `jacoco.xml` và HTML report đúng mục đích.
-9. Phân biệt việc **thu thập file** với việc **phân tích, hiển thị và đánh giá** report.
-10. Biết cách điều tra flaky tests, thiếu report, sai module/profile, cache cũ, secrets, branch protection và CI pipeline chỉ PASS giả.
-11. Thiết kế quality gate và bằng chứng kết quả cho multi-module/monorepo, matrix JDK và CI runner có quyền giới hạn.
+1. Understand checkout events, commit SHAs, pull request merge refs, and the scope of tested code.
+2. Set up compatible JDK/Maven tooling and distinguish `mvn` from the Maven Wrapper `./mvnw`.
+3. Use a bounded `~/.m2/repository` cache without confusing cache entries with output artifacts.
+4. Understand the Maven default lifecycle and why `clean verify` differs from `test`, `package`, `install`, and `deploy`.
+5. Configure Surefire for unit tests, Failsafe for integration tests, and JaCoCo for coverage reports.
+6. Build a complete Maven/Java 17 project with 4 unit tests and 1 integration test.
+7. Author a GitHub Actions workflow covering checkout, `setup-java`, caching, building, and uploading reports on failure.
+8. Read `TEST-*.xml`, `failsafe-summary.xml`, `jacoco.xml`, and HTML reports for their intended purposes.
+9. Distinguish **file collection** from **report parsing, rendering, and evaluation**.
+10. Triage flaky tests, missing reports, wrong modules/profiles, stale caches, secrets, branch protection, and false-PASS CI pipelines.
+11. Design quality gates and result evidence for multi-module/monorepos, JDK matrices, and least-privilege CI runners.
 
-**Môi trường demo:** Java 17, Maven 3.8+; Maven Compiler Plugin 3.13.0, Surefire/Failsafe 3.5.4, JaCoCo 0.8.13 và JUnit Jupiter 5.11.4. Đây là các phiên bản ghim cho ví dụ, không phải cam kết mọi môi trường năm nay đều sử dụng đúng versions đó.
+**Demo environment:** Java 17, Maven 3.8+; Maven Compiler Plugin 3.13.0, Surefire/Failsafe 3.5.4, JaCoCo 0.8.13, and JUnit Jupiter 5.11.4. These are pinned versions for the example, not a guarantee that every environment uses those exact versions.
 
-## 2. Checkout: đúng nguồn là điều kiện đầu tiên
+## 2. Checkout: Getting the Right Source Is the First Condition
 
-### 2.1. Checkout không chỉ có nghĩa tải code về
+### 2.1. Checkout Is More Than Just Downloading Code
 
-Trong CI, bước checkout quyết định **revision** mà Maven sẽ đọc. Với pull request, tùy CI và cấu hình:
+In CI, the checkout step determines **the exact revision** Maven will read. For a pull request, depending on CI and configuration:
 
-- Có thể checkout **head commit** của nhánh PR.
-- Có thể checkout một **synthetic merge commit** ghép PR vào nhánh đích, nhằm kiểm tra khả năng tích hợp.
-- Có thể checkout commit của nhánh chính ở sự kiện `push`.
-- Có thể shallow clone (history rất ngắn) hoặc fetch đủ Git history.
+- It may check out the PR branch's **head commit**.
+- It may check out a **synthetic merge commit** merging the PR into the target branch to test integration.
+- It may check out a main-branch commit on a `push` event.
+- It may perform a shallow clone (very short history) or fetch full Git history.
 
-Bốn trường hợp kiểm tra **những source trees có thể khác nhau**. Vì thế khi ghi kết quả, phải biết commit/ref đã được CI checkout; không chỉ ghi "build PR #..." nếu commit thay đổi trong lúc pipeline chạy.
+These cases test **potentially different source trees**. Therefore, when recording results, you must know the exact commit/ref CI checked out; do not merely log "built PR #..." if the commit moved while the pipeline ran.
 
-Ví dụ:
+Example:
 
 ~~~bash
 git rev-parse HEAD
 git status --short
 ~~~
 
-Trên một CI checkout sạch, `git rev-parse HEAD` trả về SHA của revision đang build; output là SHA phụ thuộc commit thật, **không có giá trị cố định**. `git status --short` có thể rỗng nếu workspace clean, nhưng những files sinh bởi Maven có thể khiến trạng thái thay đổi sau build nếu bị tạo ngoài `target`.
+On a clean CI checkout, `git rev-parse HEAD` returns the SHA of the revision being built; the output SHA depends on the real commit and **has no fixed value**. `git status --short` should be empty on a clean workspace, though files generated by Maven outside `target` can make the status dirty after a build.
 
-### 2.2. Shallow checkout
+### 2.2. Shallow Checkout
 
-Thông thường, một workflow chỉ cần commit hiện tại và có thể dùng `fetch-depth: 1`. Nhưng một build cần `git describe`, version dựa trên tags, changelog hoặc thông tin ancestor có thể yêu cầu:
+Normally a workflow only needs the current commit and can use `fetch-depth: 1`. However, a build needing `git describe`, tag-based versioning, changelogs, or ancestor history may require:
 
 ~~~yaml
 with:
   fetch-depth: 0
 ~~~
 
-Đây là **mảnh tham số checkout**, không phải workflow đầy đủ. Fetch toàn bộ history tốn thời gian/bandwidth hơn; chỉ bật khi mục tiêu cần.
+This is a **checkout parameter snippet**, not a complete workflow. Fetching full history takes more time and bandwidth; enable it only when required.
 
-### 2.3. Kiểm tra merge ref hay head ref?
+### 2.3. Testing the Merge Ref or Head Ref?
 
-- Test PR head: kiểm tra code của người đóng góp tại SHA xác định.
-- Test PR merge ref: kiểm tra code dự kiến sau khi tích hợp vào base branch.
-- Với branch protection, chính sách nên yêu cầu status check trên revision phù hợp và tránh merge khi kết quả đã stale.
+- Testing PR head: tests the contributor's code at a specific SHA.
+- Testing PR merge ref: tests the projected code after integrating into the base branch.
+- With branch protection, policy should require status checks on the relevant revision and prevent merging when checks are stale.
 
-GitHub Actions `pull_request` mặc định có những semantics cụ thể cho `GITHUB_SHA` và checkout ref. Đừng tùy tiện override `ref` thành PR head rồi vẫn báo rằng đã kiểm tra merge result. Nếu workflow cần cả hai loại, đặt job/matrix có nhãn rõ.
+GitHub Actions' default `pull_request` event has specific semantics for `GITHUB_SHA` and the checkout ref. Do not casually override `ref` to the PR head and still report that you tested the merge result. If a workflow needs both, define clearly labeled jobs or matrix entries.
 
-## 3. Runner, JDK, Maven và môi trường có thể tái hiện
+## 3. Runner, JDK, Maven, and a Reproducible Environment
 
-Một CI job cần các thành phần:
+A CI job depends on these components:
 
-| Thành phần | Cần biết | Rủi ro nếu không kiểm soát |
+| Component | What to know | Risk if uncontrolled |
 | --- | --- | --- |
-| Hệ điều hành/runner image | Ubuntu/Windows/macOS và image revision. | Tool paths, shell behavior, native libs khác nhau. |
-| Java runtime | Vendor/distribution và JDK version. | Maven hoặc tests chạy bằng JDK sai. |
-| Java target | `maven.compiler.release`. | Bytecode/API không phù hợp version mong đợi. |
-| Maven executable | Maven 3.x version chính xác, CLI wrapper hay runner-installed. | Lifecycle/plugin defaults có thể khác. |
-| POM/plugin versions | Full Maven GAV và plugin executions. | Cùng commit nhưng build behavior thay đổi. |
-| Repositories/settings | Source dependencies/plugins và credentials. | Lấy binary khác hoặc không resolve được. |
-| Locale/timezone | Environment của test. | Test phụ thuộc giờ/định dạng bị flaky. |
-| Network/secrets | Quyền của runner. | PR code chưa tin cậy có thể tiếp xúc bí mật. |
+| OS / runner image | Ubuntu/Windows/macOS and image revision | Tool paths, shell behavior, and native libs differ |
+| Java runtime | Vendor/distribution and JDK version | Maven or tests run on the wrong JDK |
+| Java target | `maven.compiler.release` | Bytecode/API fails to match expected version |
+| Maven executable | Exact Maven 3.x version, CLI wrapper vs. runner-installed | Lifecycle/plugin defaults may differ |
+| POM/plugin versions | Full Maven GAV and plugin executions | Same commit behaves differently across builds |
+| Repositories/settings | Dependency/plugin sources and credentials | Fetches wrong binaries or fails resolution |
+| Locale/timezone | Test environment | Time- or format-sensitive tests turn flaky |
+| Network/secrets | Runner privileges | Untrusted PR code could access secrets |
 
-### 3.1. `java -version` và `mvn --version`
+### 3.1. `java -version` and `mvn --version`
 
-Trong job, nên có:
+In the job, include:
 
 ~~~bash
 java -version
 mvn --version
 ~~~
 
-`java -version` cho biết Java command trên PATH; `mvn --version` cho biết **Java runtime đang chạy Maven** và Maven version. Hai đầu ra không nhất thiết trùng nếu máy có nhiều JDK.
+`java -version` shows the `java` command on PATH; `mvn --version` shows the **Java runtime executing Maven** and the Maven version. The two outputs do not necessarily match if multiple JDKs are installed.
 
-**Không ghi output mẫu thành một version "chính xác"** nếu chưa chạy. Trong logs thật sẽ có patch version/vendor/build number cụ thể.
+**Do not record a sample output as an "exact" version** without running it. Real logs will include specific patch versions, vendors, and build numbers.
 
-### 3.2. `maven.compiler.release=17` không chọn JDK cho Maven
+### 3.2. `maven.compiler.release=17` Does Not Choose the JDK for Maven
 
-Trong POM:
+In the POM:
 
 ~~~xml
 <properties>
@@ -134,13 +134,13 @@ Trong POM:
 </properties>
 ~~~
 
-thuộc Compiler Plugin configuration, yêu cầu compiler tạo bytecode/API target Java 17. Nó **không tự tải JDK 17** và không tự đổi JVM Maven đang dùng. JDK trên CI vẫn phải được thiết lập qua runner image, `setup-java`, toolchains hoặc cơ chế tương đương.
+belongs to the Compiler Plugin configuration, instructing the compiler to emit bytecode/API targeting Java 17. It **does not download JDK 17** and does not change the JVM running Maven. The CI JDK must still be provisioned via the runner image, `setup-java`, toolchains, or an equivalent mechanism.
 
-Nếu chạy Maven bằng JDK 11, compiler không thể dùng `--release 17`. Nếu chạy bằng JDK 21, nhiều trường hợp vẫn có thể compile với `--release 17`, nhưng runtime/test behavior cần kiểm tra theo chính sách.
+If Maven runs on JDK 11, the compiler cannot use `--release 17`. If it runs on JDK 21, compilation with `--release 17` often succeeds, though runtime/test behavior still requires testing per policy.
 
 ### 3.3. Maven Wrapper
 
-Một project có thể commit:
+A project can commit:
 
 ~~~text
 mvnw
@@ -148,77 +148,77 @@ mvnw.cmd
 .mvn/wrapper/maven-wrapper.properties
 ~~~
 
-và dùng:
+and run:
 
 ~~~bash
 ./mvnw -B -ntp clean verify
 ~~~
 
-trên Linux/macOS, hoặc:
+on Linux/macOS, or:
 
 ~~~powershell
 .\mvnw.cmd -B -ntp clean verify
 ~~~
 
-trên Windows.
+on Windows.
 
-Maven Wrapper giúp chọn Maven distribution đã khai báo trong repository, thay vì dùng version ngẫu nhiên được cài trong runner. Nhưng **wrapper scripts và distribution URL cũng là mã/nguồn tải cần được tin cậy**. Rà soát `.mvn/wrapper/maven-wrapper.properties`, distribution checksum nếu được hỗ trợ và quyền của workflow. Ví dụ ở mục 10 dùng `mvn` để không đòi thêm wrapper files; trong dự án thực tế có wrapper được review, có thể chuyển sang `./mvnw`.
+The Maven Wrapper selects the Maven distribution declared in the repository instead of an arbitrary version pre-installed on the runner. However, **wrapper scripts and the distribution URL are also executable code/download sources that must be trusted**. Review `.mvn/wrapper/maven-wrapper.properties`, distribution checksums where supported, and workflow permissions. The example in section 10 uses `mvn` to avoid requiring extra wrapper files; in real projects with a reviewed wrapper, switch to `./mvnw`.
 
-### 3.4. Tại sao ghi phiên bản trong logs?
+### 3.4. Why Log Versions?
 
-Khi CI lỗi chỉ trên máy GitHub-hosted nhưng PASS local, thông tin `java -version`, `mvn --version`, OS, commit SHA và active profiles giúp tái hiện. Không cần log toàn bộ environment (có thể có secrets); chỉ log các thông số không nhạy cảm thực sự cần.
+When CI fails only on a GitHub-hosted runner while PASSING locally, logging `java -version`, `mvn --version`, OS, commit SHA, and active profiles makes reproduction possible. Do not dump the entire environment (which may contain secrets); log only the non-sensitive parameters actually needed.
 
-## 4. Maven lifecycle: tại sao `clean verify`?
+## 4. Maven Lifecycle: Why `clean verify`?
 
-Maven có nhiều lifecycles. `clean` thuộc clean lifecycle; `verify` thuộc default lifecycle. Khi gọi:
+Maven has multiple lifecycles. `clean` belongs to the clean lifecycle; `verify` belongs to the default lifecycle. When invoking:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Maven thực hiện goals/phases của `clean` trước, rồi tiến qua các phases của default lifecycle tới `verify`.
+Maven runs the `clean` goals/phases first, then advances through the default lifecycle phases up to `verify`.
 
-**Đây là khác biệt quan trọng: chỉ `mvn verify` không tự bảo đảm đã chạy `clean`.** Output cũ trong `target` có thể còn nếu job reuse workspace và không cleanup.
+**This is an important distinction: `mvn verify` alone does not guarantee `clean` ran.** Stale output in `target` may remain if a job reuses a workspace without cleanup.
 
-Những phase cần biết:
+Key phases to know:
 
-| Phase | Vai trò | Plugin thường liên quan |
+| Phase | Role | Typically involved plugin |
 | --- | --- | --- |
-| `validate` | Kiểm tra project model/quality rules được bind. | Maven Enforcer (nếu cấu hình). |
-| `compile` | Biên dịch `src/main/java`. | Compiler Plugin. |
-| `test` | Chạy unit tests. | Surefire Plugin. |
-| `package` | Tạo JAR/WAR/... | JAR/WAR Plugin. |
-| `integration-test` | Chạy integration tests nếu goal được bind. | Failsafe `integration-test`. |
-| `verify` | Kiểm tra kết quả integration tests và quality gates. | Failsafe `verify`, JaCoCo `report/check`, plugin khác. |
-| `install` | Đưa artifacts/POM vào local repository. | Install Plugin. |
-| `deploy` | Publish artifacts/POM đến repository chia sẻ. | Deploy Plugin. |
+| `validate` | Validate project model / bound quality rules | Maven Enforcer (if configured) |
+| `compile` | Compile `src/main/java` | Compiler Plugin |
+| `test` | Run unit tests | Surefire Plugin |
+| `package` | Create JAR/WAR/... | JAR/WAR Plugin |
+| `integration-test` | Run integration tests if goal is bound | Failsafe `integration-test` |
+| `verify` | Verify integration test results and quality gates | Failsafe `verify`, JaCoCo `report/check`, other plugins |
+| `install` | Install artifacts/POM into local repository | Install Plugin |
+| `deploy` | Publish artifacts/POM to shared repository | Deploy Plugin |
 
-**Lưu ý:** không phải mọi plugin có tên trên tự chạy. Maven default bindings tùy packaging; Failsafe, JaCoCo hoặc Enforcer thường cần khai báo plugin executions. `mvn clean verify` không mặc định quét security, kiểm coverage threshold hoặc chạy IT nếu project chưa cấu hình các goals đó.
+**Note:** not every plugin listed above runs automatically. Maven default bindings depend on packaging; Failsafe, JaCoCo, and Enforcer usually require explicit plugin executions. `mvn clean verify` does not by default run security scans, enforce coverage thresholds, or run ITs unless the project configures those goals.
 
-### `verify` là điểm tổng hợp kết quả
+### `verify` Is the Verification Aggregation Point
 
-Khi quality plugins được bind đúng, `verify` là phase thích hợp để phát hiện:
+When quality plugins are bound properly, `verify` is the right phase to catch:
 
-- Unit test failures (từ `test` trước đó).
-- Integration test failures (Failsafe kiểm ở `verify`).
-- JaCoCo coverage report/check nếu được cấu hình.
-- Static analysis, license/enforcer checks nếu execution phase ≤ verify.
+- Unit test failures (from `test` earlier).
+- Integration test failures (checked by Failsafe at `verify`).
+- JaCoCo coverage report/check if configured.
+- Static analysis and license/enforcer checks if their execution phase is ≤ verify.
 
-Cần hiểu **goal nào đã thực sự chạy**, không coi một `BUILD SUCCESS` là bằng chứng tất cả các loại kiểm tra tồn tại.
+Know **which goals actually executed** rather than treating `BUILD SUCCESS` as proof that every check exists.
 
-### Vì sao không dừng ở `integration-test`?
+### Why Not Stop at `integration-test`?
 
-Failsafe được thiết kế để chạy IT ở `integration-test`, sau đó báo kết quả qua `failsafe:verify` ở phase `verify`. Nếu chỉ chạy:
+Failsafe is designed to run ITs in `integration-test`, then report the outcome via `failsafe:verify` in `verify`. If you only run:
 
 ~~~bash
 mvn integration-test
 ~~~
 
-pipeline có thể không thực hiện đúng teardown (`post-integration-test`) và verification. Nên chạy **`mvn verify`** khi cần Failsafe lifecycle đầy đủ.
+the pipeline may skip proper teardown (`post-integration-test`) and verification. Run **`mvn verify`** whenever the full Failsafe lifecycle is needed.
 
-## 5. Cấu hình và đọc Surefire unit-test reports
+## 5. Configuring and Reading Surefire Unit-Test Reports
 
-Maven Surefire Plugin chạy unit tests ở phase `test` (trong JAR build mặc định). Nó thường nhận các test class dạng:
+The Maven Surefire Plugin runs unit tests in the `test` phase (in a default JAR build). It typically picks up test classes matching:
 
 ~~~text
 **/Test*.java
@@ -227,9 +227,9 @@ Maven Surefire Plugin chạy unit tests ở phase `test` (trong JAR build mặc 
 **/*TestCase.java
 ~~~
 
-Với demo, class `GreetingServiceTest` thuộc nhóm `*Test`, nên Surefire nhận nó.
+In the demo, `GreetingServiceTest` matches `*Test`, so Surefire picks it up.
 
-Output thông thường:
+Typical output:
 
 ~~~text
 target/surefire-reports/
@@ -237,11 +237,11 @@ target/surefire-reports/
     demo.ci.GreetingServiceTest.txt
 ~~~
 
-Tên có thể thay khi runner/provider/test configuration khác. XML thường chứa `tests`, `failures`, `errors`, `skipped`; .txt là báo cáo dễ đọc. Maven Console cung cấp `Tests run: ...` nhưng UI CI không tự có bảng test chuẩn chỉ nhờ dòng log.
+Filenames can vary depending on runner, provider, or test configuration. The XML usually records `tests`, `failures`, `errors`, and `skipped`; the `.txt` file is a human-readable summary. The Maven console prints `Tests run: ...`, yet CI UIs do not automatically build a structured test table from console log lines alone.
 
-### XML và console khác nhau
+### XML vs. Console
 
-Ví dụ **mảnh XML minh họa về thuộc tính report**:
+**Illustrative XML snippet showing report attributes**:
 
 ~~~xml
 <testsuite
@@ -253,11 +253,11 @@ Ví dụ **mảnh XML minh họa về thuộc tính report**:
 </testsuite>
 ~~~
 
-Đây không phải một file Surefire XML hoàn chỉnh để parser; file thật chứa nhiều thuộc tính và `<testcase>` entries. Đừng lấy regex tìm `Tests run` trong log thay cho XML nếu cần tổng hợp số liệu tin cậy.
+This is not a complete Surefire XML file for parsers; real files include additional attributes and `<testcase>` entries. Do not regex-scrape `Tests run` from logs instead of reading XML when reliable metrics are needed.
 
 ### `failIfNoTests`
 
-Nếu một Java module **bắt buộc có unit tests**, có thể đặt:
+If a Java module **must have unit tests**, you can set:
 
 ~~~xml
 <configuration>
@@ -265,11 +265,11 @@ Nếu một Java module **bắt buộc có unit tests**, có thể đặt:
 </configuration>
 ~~~
 
-Mục tiêu là không để một job PASS giả vì test naming sai hoặc không có tests. Nhưng trong multi-module có parent `packaging=pom` hoặc module không yêu cầu Java unit tests, cấu hình này cần áp dụng theo loại module, không buộc đồng loạt.
+The goal is to prevent a job from falsely PASSING due to misnamed tests or zero tests. However, in a multi-module project with a `packaging=pom` parent or modules that do not require Java unit tests, apply this setting per module type rather than blindly everywhere.
 
-## 6. Failsafe: integration-test report và fail ở `verify`
+## 6. Failsafe: Integration-Test Reports and Failing at `verify`
 
-Maven Failsafe Plugin thường nhận các lớp:
+The Maven Failsafe Plugin typically picks up classes matching:
 
 ~~~text
 **/IT*.java
@@ -277,14 +277,14 @@ Maven Failsafe Plugin thường nhận các lớp:
 **/*ITCase.java
 ~~~
 
-Ví dụ `GreetingServiceIT` (đuôi `IT`) không được Surefire default include, nhưng được Failsafe include. Đây là **hai nhóm tests khác nhau**, tránh chạy một test hai lần bằng cách đặt tên trùng patterns.
+For example, `GreetingServiceIT` (`IT` suffix) is excluded by Surefire's defaults but included by Failsafe. These are **two distinct test sets**; avoid overlapping patterns that would run the same test twice.
 
-Cấu hình thích hợp bind:
+Proper configuration binds:
 
-- `failsafe:integration-test` tại `integration-test`.
-- `failsafe:verify` tại `verify`.
+- `failsafe:integration-test` at `integration-test`.
+- `failsafe:verify` at `verify`.
 
-Khi IT thất bại, Failsafe có cơ chế **không fail ngay ở integration-test phase**, để `post-integration-test` có cơ hội teardown môi trường, rồi báo fail khi `failsafe:verify` chạy.
+When an IT fails, Failsafe is designed **not to fail immediately in the `integration-test` phase**, allowing `post-integration-test` to tear down the test environment before failing when `failsafe:verify` runs.
 
 Output:
 
@@ -295,48 +295,48 @@ target/failsafe-reports/
     failsafe-summary.xml
 ~~~
 
-Theo tài liệu Maven, `target/failsafe-reports/TEST-*.xml` là default path. `failsafe-summary.xml` chứa status summary cho `failsafe:verify`. Đừng nhầm nó với từng JUnit XML testsuite.
+Per Maven documentation, `target/failsafe-reports/TEST-*.xml` is the default path. `failsafe-summary.xml` holds the status summary for `failsafe:verify`. Do not confuse it with individual JUnit XML testsuite files.
 
-### Khi nào IT thật sự là integration test?
+### When Is an IT Truly an Integration Test?
 
-Một IT thường tương tác database/container/network hoặc kết hợp nhiều thành phần. Demo ở mục 10 dùng một **smoke test end-to-end của API nội bộ, không cần external service** để giữ ví dụ chạy độc lập. Test đó minh họa **lifecycle và reporting của Failsafe**, không chứng minh doanh nghiệp đã kiểm thử integration với một DB hay service thật.
+An IT typically interacts with databases, containers, networks, or multiple integrated components. The demo in section 10 uses a **self-contained end-to-end smoke test of the internal API with no external services** so the example runs standalone. That test demonstrates **Failsafe lifecycle and reporting**, not real enterprise DB/service integration testing.
 
-Khi dự án cần Docker/Testcontainers, phải thiết kế runner/network và teardown, không âm thầm tuyên bố demo này kiểm thử hạ tầng production.
+When a project needs Docker/Testcontainers, configure the runner, networking, and teardown explicitly rather than quietly claiming this demo tests production infrastructure.
 
-## 7. JaCoCo: dữ liệu coverage, báo cáo và ngưỡng
+## 7. JaCoCo: Coverage Data, Reports, and Thresholds
 
-JaCoCo Maven Plugin hỗ trợ:
+The JaCoCo Maven Plugin provides:
 
-- `jacoco:prepare-agent`: chuẩn bị Java agent và property cho test JVM.
-- `jacoco:report`: tạo HTML/XML/CSV reports từ execution data.
-- `jacoco:check`: so kết quả với rules/threshold để fail build nếu dưới yêu cầu.
-- Các goals khác như `report-integration`/`report-aggregate` cho trường hợp đặc thù.
+- `jacoco:prepare-agent`: prepares the Java agent and property for the test JVM.
+- `jacoco:report`: generates HTML/XML/CSV reports from execution data.
+- `jacoco:check`: compares coverage against rules/thresholds and fails the build if unmet.
+- Other goals such as `report-integration`/`report-aggregate` for specialized cases.
 
-Trong một Java project thường gặp:
+In a Java project you commonly see:
 
 ~~~text
-target/jacoco.exec                 # dữ liệu coverage dạng binary
-target/site/jacoco/index.html      # báo cáo HTML
-target/site/jacoco/jacoco.xml      # báo cáo XML cho công cụ tự động
-target/site/jacoco/jacoco.csv      # báo cáo CSV (nếu enabled)
+target/jacoco.exec                 # binary coverage data
+target/site/jacoco/index.html      # HTML report
+target/site/jacoco/jacoco.xml      # XML report for automated tools
+target/site/jacoco/jacoco.csv      # CSV report (if enabled)
 ~~~
 
-**`jacoco.exec` không phải XML**, và không thể thay thế hoàn toàn `jacoco.xml` khi một hệ thống CI cần đọc coverage theo schema.
+**`jacoco.exec` is not XML**, and cannot directly substitute for `jacoco.xml` when a CI tool parses coverage schemas.
 
-### Coverage data không tự xuất hiện
+### Coverage Data Does Not Appear Automatically
 
-Cần JaCoCo Java agent thật sự được gắn vào JVM chạy tests. Trong demo:
+The JaCoCo Java agent must actually be attached to the JVM running tests. In the demo:
 
-- `prepare-agent` được gọi sớm qua Maven goal default phase.
-- Surefire/Failsafe không override `argLine`, để test forked JVM nhận agent settings.
-- Tests chạy và ghi execution data.
-- `report` được bind ở `verify` để tạo HTML/XML.
+- `prepare-agent` runs early via the Maven goal's default phase.
+- Surefire/Failsafe do not override `argLine`, so forked test JVMs receive the agent settings.
+- Tests execute and write execution data.
+- `report` is bound to `verify` to produce HTML/XML.
 
-Nếu dự án cấu hình `<argLine>` tùy biến, phải bảo toàn JaCoCo agent options theo hướng dẫn JaCoCo (thường dùng late property evaluation `@{argLine}` trong Surefire/Failsafe), không ghi đè mất agent. Nếu `forkCount=0` làm tests không fork, JaCoCo agent setup kiểu `argLine` có thể không chạy như mong đợi.
+If a project sets a custom `<argLine>`, preserve the JaCoCo agent options per JaCoCo documentation (commonly using late property evaluation `@{argLine}` in Surefire/Failsafe) rather than overwriting the agent. If `forkCount=0` disables forking, `argLine`-based JaCoCo agent injection may not work as expected.
 
-### `report` và `check` khác nhau
+### `report` and `check` Are Different
 
-**Có báo cáo coverage 65% không tự làm build FAIL.** Muốn đặt gate tối thiểu, cần execution `jacoco:check` với rule/limit cụ thể:
+**Having a 65% coverage report does not automatically fail the build.** To enforce a minimum gate, add a `jacoco:check` execution with explicit rules/limits:
 
 ~~~xml
 <rule>
@@ -351,13 +351,13 @@ Nếu dự án cấu hình `<argLine>` tùy biến, phải bảo toàn JaCoCo ag
 </rule>
 ~~~
 
-Đây là **mảnh cấu hình cho JaCoCo check**, không phải một POM runnable riêng. Trong ví dụ chính, ta tạo report để minh họa thu thập bằng chứng; phần nâng cao sẽ chỉ cách thêm check gate đúng phase.
+This is a **configuration snippet for JaCoCo check**, not a standalone runnable POM. In the main example, we generate the report to demonstrate evidence collection; section 14 shows how to add the check gate in the proper phase.
 
-Không tự nhận “CI bảo đảm coverage ≥80%” khi project mới chỉ chạy `jacoco:report`.
+Do not claim "CI enforces ≥80% coverage" if the project only runs `jacoco:report`.
 
-## 8. Cache Maven dependencies: nhanh hơn nhưng có giới hạn
+## 8. Caching Maven Dependencies: Faster, With Limits
 
-Với GitHub Actions `actions/setup-java`, input:
+With GitHub Actions `actions/setup-java`, the input:
 
 ~~~yaml
 with:
@@ -366,76 +366,76 @@ with:
   cache: maven
 ~~~
 
-giúp quản lý cache liên quan Maven. Theo tài liệu setup-java hiện hành, dependency cache thường lưu `~/.m2/repository`; key dựa trên OS/architecture và hash của Maven input files (như `pom.xml`, Maven Wrapper properties và core extensions). Một số phiên bản action còn tách wrapper/JDK caches, nên luôn đọc tài liệu version bạn đã pin.
+manages Maven-related caching. Per current `setup-java` documentation, the dependency cache typically stores `~/.m2/repository`; the key is derived from OS/architecture and hashes of Maven input files (such as `pom.xml`, Maven Wrapper properties, and core extensions). Some action versions separate wrapper and JDK caches as well, so always read the documentation for your pinned version.
 
-**Cache là dữ liệu tăng tốc, không phải deliverable/artifact báo cáo.**
+**A cache is a performance optimization, not a deliverable/report artifact.**
 
-### Những điều cache không bảo đảm
+### What Caching Does NOT Guarantee
 
-- Cache hit không chứng minh dependencies chưa bị compromise.
-- Cache không thay Maven dependency/plugin resolution policy.
-- Cùng dependency cache không đồng nghĩa output JAR được build từ source hiện tại.
-- Repo manager có thể cung cấp SNAPSHOT mới theo update policy.
-- Cache có thể chứa artifacts/lỗi metadata từ build trước.
-- Cache restore/save policy khác nhau giữa jobs, branches và các action versions.
+- A cache hit does not prove dependencies have not been tampered with.
+- Caching does not replace Maven's dependency/plugin resolution policy.
+- Reusing the same dependency cache does not mean the output JAR was built from the current source.
+- Repository managers may serve newer SNAPSHOTs per update policy.
+- A cache may retain stale artifacts or failed resolution metadata from an earlier build.
+- Cache restore/save policies differ across jobs, branches, and action versions.
 
-Đừng upload toàn `~/.m2/settings.xml` vì nó có thể chứa credential. Không dùng một Maven cache được untrusted PR ghi trực tiếp làm nguồn privileged release mà không có cơ chế tin cậy.
+Never cache all of `~/.m2/settings.xml`, as it can contain credentials. Never let an untrusted PR write to a Maven cache consumed directly by privileged release jobs without a proper trust mechanism.
 
-### Cache read-only cho PR
+### Read-Only Cache for PRs
 
-Trong `setup-java@v6` có `cache-read-only`. Khi được bật cho pull request, job có thể **đọc cache phù hợp nhưng không lưu lại cache thay đổi** sau build, giảm khả năng untrusted PR làm nhiễm cache cho workflow khác.
+`setup-java@v6` provides `cache-read-only`. When enabled for pull requests, the job can **restore a matching cache without writing changes back** after the build, reducing the risk of an untrusted PR poisoning the cache for other workflows.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 cache: maven
 cache-read-only: ${{ github.event_name == 'pull_request' }}
 ~~~
 
-Input trên thuộc setup-java version có hỗ trợ nó. Không dùng option mới này với action version cũ mà chưa kiểm compatibility.
+This input belongs to `setup-java` versions that support it. Do not use this option with older action versions without verifying compatibility.
 
-### Cấu trúc multi-module/monorepo
+### Multi-Module / Monorepo Structure
 
-Nếu một repository có nhiều `pom.xml`, cache key phải bao gồm những POMs/extension inputs làm thay dependency resolution. `setup-java` hiện hỗ trợ `cache-dependency-path` nếu muốn giới hạn/glob cụ thể; cấu hình thiếu POM có thể làm cache key không đổi khi dependency đã thay.
+If a repository has multiple `pom.xml` files, the cache key must include all POMs/extension inputs that alter dependency resolution. `setup-java` supports `cache-dependency-path` for custom globs; omitting child POMs can keep the cache key unchanged even when dependencies change.
 
-### Khi nào tắt cache?
+### When to Disable the Cache?
 
-Nếu điều tra artifact nghi vấn hoặc cần kiểm chứng fresh resolution, có thể tạm chạy build với local repository mới. Nhưng cache-free không đồng nghĩa repository đáng tin; cần xác minh nguồn, checksum/signature/provenance theo policy.
+When investigating suspicious artifacts or verifying fresh resolution, temporarily build against a clean local repository. Still, cache-free does not automatically make a repository trustworthy; verify origins, checksums, signatures, and provenance per policy.
 
-## 9. Phân biệt log, report và artifact upload
+## 9. Distinguishing Logs, Reports, and Uploaded Artifacts
 
-| Dạng kết quả | Ví dụ | Người dùng/CI làm gì? |
+| Output type | Example | What do users / CI do with it? |
 | --- | --- | --- |
-| **Console log** | Maven goal output, stack traces. | Xác định phase/plugin thất bại, xem timeline. |
-| **Test XML report** | `target/surefire-reports/TEST-*.xml`. | Parser test runner đọc tests/failures/errors/skipped. |
-| **IT XML report** | `target/failsafe-reports/TEST-*.xml`. | Parser integration tests đọc kết quả. |
-| **Failsafe summary** | `target/failsafe-reports/failsafe-summary.xml`. | Failsafe verify đọc outcome của IT. |
-| **Coverage binary** | `target/jacoco.exec`. | JaCoCo dùng để tạo report, không trực tiếp là XML dashboard. |
-| **Coverage report** | `target/site/jacoco/jacoco.xml`/`index.html`. | CI parser/dashboard hoặc người mở HTML. |
-| **Build output** | `target/*.jar`, `target/*.war`. | Kiểm tra artifact; không phải test report. |
-| **Uploaded CI artifact** | Một zip/archive chứa report paths từ job. | Cho phép tải lại bằng chứng sau job, kể cả fail. |
+| **Console log** | Maven goal output, stack traces | Identify the failing phase/plugin and inspect timeline |
+| **Test XML report** | `target/surefire-reports/TEST-*.xml` | Test runner parser reads tests/failures/errors/skipped |
+| **IT XML report** | `target/failsafe-reports/TEST-*.xml` | Integration test parser reads results |
+| **Failsafe summary** | `target/failsafe-reports/failsafe-summary.xml` | `failsafe:verify` reads IT outcome |
+| **Coverage binary** | `target/jacoco.exec` | Used by JaCoCo to generate reports, not directly a dashboard XML |
+| **Coverage report** | `target/site/jacoco/jacoco.xml`/`index.html` | CI parser/dashboard or human browser inspection |
+| **Build output** | `target/*.jar`, `target/*.war` | Inspect deliverable artifact; not a test report |
+| **Uploaded CI artifact** | A zip/archive of report paths from the job | Lets you download evidence after the job, even on failure |
 
-Việc **upload** XML/HTML vào GitHub Actions artifacts không mặc định chuyển chúng thành GitHub Checks dạng "5 tests PASS". Muốn dashboard/PR test annotations, cần một reporter action hoặc tích hợp CI hỗ trợ **parse JUnit XML**; phải cấp permissions phù hợp và đánh giá security của action đó.
+Merely **uploading** XML/HTML to GitHub Actions artifacts does not automatically turn them into GitHub Checks like "5 tests PASS." For dashboard or PR test annotations, you need a reporter action or CI integration that **parses JUnit XML**—with appropriate permissions and security review of that action.
 
-### Tại sao vẫn lưu reports khi build FAIL?
+### Why Keep Reports Even When the Build FAILS?
 
-Nếu Surefire phát hiện một assertion fail ở phase `test`, Maven có thể dừng trước `package`/`verify`. Tuy vậy `target/surefire-reports` đã được tạo và có thông tin failure rất hữu ích. Nếu upload chỉ chạy khi step Maven thành công, bạn mất bằng chứng của đúng các lần cần debug nhất.
+If Surefire detects an assertion failure during `test`, Maven halts before `package`/`verify`. Yet `target/surefire-reports` has already been written and contains vital failure details. If the upload step only runs when the Maven step succeeds, you lose evidence on the exact runs you most need to debug.
 
-Cơ chế cần là một **post-build step có điều kiện luôn chạy sau failure**. Trong GitHub Actions thường dùng:
+You need a **conditional post-build step that always runs even after failure**. In GitHub Actions, this typically uses:
 
 ~~~yaml
 if: ${{ always() }}
 ~~~
 
-Nhưng điều này chỉ đảm bảo **bước upload được thử chạy**, không bảo đảm paths tồn tại. Khi checkout/setup/build fail rất sớm, chưa có file test nào; upload nên cho phép báo warning minh bạch.
+However, this only guarantees **the upload step is attempted**, not that the paths exist. When checkout/setup/compile fails very early, no test files exist yet; the upload step should warn transparently rather than crashing.
 
-### Cần bảo vệ dữ liệu trong report
+### Protecting Sensitive Data in Reports
 
-JUnit XML và logs đôi khi chứa stdout/stderr của tests, config hoặc exception messages. Nếu tests in token, password, private URLs hay thông tin cá nhân, upload artifact có thể làm lộ chúng cho những người có quyền xem run. Phải tránh log secrets, có access control/retention hợp lý và cấu hình test data an toàn.
+JUnit XMLs and logs can capture test stdout/stderr, configurations, or exception messages. If tests print tokens, passwords, private URLs, or personal data, uploading artifacts can expose them to anyone with run-view access. Avoid logging secrets, enforce appropriate access controls/retention, and use safe test data.
 
-## 10. Dự án Java 17 chạy được để thực hành CI
+## 10. Runnable Java 17 Project for CI Practice
 
-Tạo project Maven:
+Create the Maven project:
 
 ~~~text
 maven-ci-lab/
@@ -450,17 +450,17 @@ maven-ci-lab/
         └── maven-ci.yml
 ~~~
 
-Các lớp:
+Classes:
 
-- `GreetingService`: Java 17 service có logic nhỏ và `main` cho chạy thử bằng `java -cp`.
-- `GreetingServiceTest`: **4** unit tests, Surefire ở `test`.
-- `GreetingServiceIT`: **1** smoke integration-style test, Failsafe ở `integration-test`.
-- JaCoCo: chuẩn bị agent và sinh HTML/XML tại `verify`.
-- GitHub Actions: từ checkout tới upload reports.
+- `GreetingService`: Java 17 service with simple logic and `main` for quick execution via `java -cp`.
+- `GreetingServiceTest`: **4** unit tests, Surefire in `test`.
+- `GreetingServiceIT`: **1** integration-style smoke test, Failsafe in `integration-test`.
+- JaCoCo: prepares the agent and generates HTML/XML at `verify`.
+- GitHub Actions: from checkout through report upload.
 
-Không cần database, Docker hoặc cloud credentials để chạy ví dụ này.
+No database, Docker, or cloud credentials are needed to run this example.
 
-### 10.1. `pom.xml` hoàn chỉnh
+### 10.1. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -565,20 +565,20 @@ Không cần database, Docker hoặc cloud credentials để chạy ví dụ nà
 </project>
 ~~~
 
-**Giải thích quan trọng:**
+**Important explanations:**
 
-1. `maven.compiler.release=17` đặt Java API/bytecode target, không tự chọn JDK.
-2. Unit tests thuộc `junit-jupiter` `test` scope; JUnit không trở thành runtime dependency của JAR.
-3. Surefire ghim version và `failIfNoTests=true` để nhận biết unit test discovery sai.
-4. Failsafe có **hai executions rõ phase**, đảm bảo integration tests chạy ở `integration-test` và kết quả được kiểm ở `verify`.
-5. `failIfNoTests=true` của Failsafe hợp lý cho **demo luôn có một IT**. Ở các project/module không cần IT phải thiết kế rule khác, không copy vô điều kiện.
-6. JaCoCo `prepare-agent` không có `<phase>` trong execution vì goal có default phase `initialize`; đây là cách cấu hình chuẩn. `report` được bind `verify`.
-7. `append=true` giúp dữ liệu execution của nhiều test JVMs có thể được nối vào file đích; vẫn cần runner và agent thực sự hoạt động.
-8. Không có cấu hình `argLine` của Surefire/Failsafe ghi đè JaCoCo agent property; nếu thêm JVM args riêng, phải merge một cách đúng.
-9. Không thêm `jacoco:check` gate trong POM cơ bản; phần 14 giải thích cách thêm ngưỡng sau khi hiểu report thực.
-10. Plugin versions được ghim, nhưng các dependencies/plugins vẫn phải resolve từ repositories hợp lệ.
+1. `maven.compiler.release=17` sets the Java API/bytecode target; it does not choose the JDK itself.
+2. Unit tests use `junit-jupiter` in `test` scope; JUnit does not become a runtime dependency of the JAR.
+3. Surefire pins its version and sets `failIfNoTests=true` to catch broken unit test discovery.
+4. Failsafe has **two explicit phase-bound executions**, ensuring integration tests run in `integration-test` and are checked in `verify`.
+5. `failIfNoTests=true` on Failsafe makes sense for **a demo that always has one IT**. In projects/modules without ITs, design the rule accordingly instead of copying unconditionally.
+6. JaCoCo `prepare-agent` omits `<phase>` in its execution because the goal defaults to `initialize`; this is the standard configuration. `report` is bound to `verify`.
+7. `append=true` allows execution data from multiple test JVMs to append to the target file; the runner and agent must still actually run.
+8. No custom Surefire/Failsafe `argLine` overwrites the JaCoCo agent property; if adding custom JVM args, merge properly.
+9. No `jacoco:check` gate is added in the basic POM; section 14 explains adding thresholds once you understand the actual report.
+10. Plugin versions are pinned, though dependencies/plugins still need valid repository resolution.
 
-**Đây là một POM đầy đủ cho demo, không phải fragment.** XML namespace/schemaLocation theo Maven POM 4.0.0.
+**This is a complete POM for the demo, not a fragment.** XML namespace/schemaLocation follow Maven POM 4.0.0.
 
 ### 10.2. `src/main/java/demo/ci/GreetingService.java`
 
@@ -603,7 +603,7 @@ public final class GreetingService {
 }
 ~~~
 
-Java 17 hỗ trợ `String.isBlank()` và các biểu thức trong mã. Không cần package nội bộ nào khác để chạy.
+Java 17 supports `String.isBlank()` and the expressions in this code. No other internal packages are required to run.
 
 ### 10.3. `src/test/java/demo/ci/GreetingServiceTest.java`
 
@@ -645,7 +645,7 @@ class GreetingServiceTest {
 }
 ~~~
 
-Có **4 JUnit Jupiter methods**. Với Surefire naming convention, `GreetingServiceTest` được chạy ở `test`. Việc gọi cả `release=true` và `false` giúp coverage logic của `channel` được kiểm tra đầy đủ.
+There are **4 JUnit Jupiter methods**. Following Surefire naming conventions, `GreetingServiceTest` executes in `test`. Calling both `release=true` and `false` ensures full branch coverage of `channel`.
 
 ### 10.4. `src/test/java/demo/ci/GreetingServiceIT.java`
 
@@ -667,11 +667,11 @@ class GreetingServiceIT {
 }
 ~~~
 
-Một test mô phỏng hành trình kết hợp các operations của service. Failsafe nhận lớp `*IT`; Surefire default không nhận pattern này. Test không kết nối external service nên dễ chạy local.
+A test simulating a journey combining service operations. Failsafe picks up `*IT` classes; Surefire defaults exclude this pattern. The test does not connect to external services so it runs easily locally.
 
-### 10.5. Chạy local như CI
+### 10.5. Running Locally Like CI
 
-Từ root `maven-ci-lab`:
+From the `maven-ci-lab` root:
 
 ~~~bash
 java -version
@@ -679,19 +679,19 @@ mvn --version
 mvn -B -ntp clean verify
 ~~~
 
-Trong môi trường chuẩn, Maven:
+In a valid environment, Maven:
 
-1. Xóa `target` cũ ở clean lifecycle.
-2. Chạy `jacoco:prepare-agent` sớm.
-3. Biên dịch `GreetingService.java`.
-4. Surefire chạy **4** unit tests.
-5. Package main JAR `target/maven-ci-lab-1.0.0-SNAPSHOT.jar`.
-6. Failsafe chạy **1** integration-style test.
-7. Failsafe `verify` kiểm kết quả IT.
-8. JaCoCo `report` tạo coverage HTML/XML từ execution data.
-9. Kết thúc `BUILD SUCCESS` nếu test/toolchain/dependency resolution đúng.
+1. Deletes old `target` in the clean lifecycle.
+2. Runs `jacoco:prepare-agent` early.
+3. Compiles `GreetingService.java`.
+4. Surefire runs **4** unit tests.
+5. Packages main JAR `target/maven-ci-lab-1.0.0-SNAPSHOT.jar`.
+6. Failsafe runs **1** integration-style test.
+7. Failsafe `verify` checks IT results.
+8. JaCoCo `report` generates coverage HTML/XML from execution data.
+9. Ends with `BUILD SUCCESS` if tests, toolchain, and dependency resolution pass.
 
-**Trích đoạn log dự kiến (không phải toàn bộ stdout Maven):**
+**Expected log excerpt (not the entire Maven stdout):**
 
 ~~~text
 Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
@@ -699,27 +699,27 @@ Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ~~~
 
-Order, log prefix và vị trí thông báo phụ thuộc plugin/runner; không dùng ba dòng này như snapshot test của Maven console.
+Order, log prefixes, and message positions depend on plugin/runner versions; do not treat these three lines as a snapshot test of the Maven console.
 
-### 10.6. Chạy Java và xác minh stdout
+### 10.6. Running Java and Verifying Stdout
 
-Sau `mvn clean verify`:
+After `mvn clean verify`:
 
 ~~~bash
 java -cp target/classes demo.ci.GreetingService
 ~~~
 
-**Stdout chính xác của riêng chương trình Java:**
+**Exact stdout of the Java program alone:**
 
 ~~~text
 Hello Maven from CI
 ~~~
 
-Không dùng `java -jar target/maven-ci-lab-1.0.0-SNAPSHOT.jar` trong demo, vì POM không cấu hình manifest `Main-Class`. Cách `java -cp` chạy class trực tiếp từ `target/classes` đủ để kiểm thử output.
+Do not run `java -jar target/maven-ci-lab-1.0.0-SNAPSHOT.jar` in this demo, because the POM does not configure a `Main-Class` manifest entry. Running `java -cp` directly from `target/classes` suffices to verify output.
 
-### 10.7. Báo cáo được tạo ở đâu?
+### 10.7. Where Are Reports Generated?
 
-Sau run thành công:
+After a successful run:
 
 ~~~text
 maven-ci-lab/
@@ -740,15 +740,15 @@ maven-ci-lab/
             └── jacoco.csv
 ~~~
 
-Đây là **cây minh họa các file quan trọng**, không liệt kê toàn bộ `target`. Một số HTML assets/nested pages có thể nằm dưới `site/jacoco`. Đừng xóa/di chuyển report trước khi upload.
+This is an **illustrative tree of key files**, not an exhaustive listing of `target`. Additional HTML assets/nested pages may reside under `site/jacoco`. Do not delete or move reports before uploading.
 
-## 11. GitHub Actions: workflow checkout → verify → thu thập results
+## 11. GitHub Actions: Workflow from Checkout → Verify → Result Collection
 
-GitHub Actions dùng YAML ở `.github/workflows/maven-ci.yml`. Ví dụ dưới đây sử dụng các major release đang được tài liệu action repositories hiện hành mô tả: `actions/checkout@v7`, `actions/setup-java@v6`, `actions/upload-artifact@v7`. Các action majors có thể thay đổi theo thời gian, và tự-hosted runner cần thỏa điều kiện runtime của version; kiểm tra release docs khi dùng.
+GitHub Actions uses YAML in `.github/workflows/maven-ci.yml`. The example below uses major releases documented by the current action repositories: `actions/checkout@v7`, `actions/setup-java@v6`, and `actions/upload-artifact@v7`. Action majors evolve over time, and self-hosted runners must meet each version's runtime requirements; check release docs when adopting.
 
-### 11.1. Workflow hoàn chỉnh
+### 11.1. Complete Workflow
 
-Tạo `.github/workflows/maven-ci.yml`:
+Create `.github/workflows/maven-ci.yml`:
 
 ~~~yaml
 name: Maven CI
@@ -805,145 +805,145 @@ jobs:
           retention-days: 7
 ~~~
 
-**Đây là một workflow thực tế cho cấu trúc demo trên GitHub-hosted Ubuntu**, với điều kiện repository hỗ trợ GitHub Actions, có tên branch `main` phù hợp, runners/actions được cấp quyền và dependencies resolve được.
+**This is a practical workflow for the demo layout on GitHub-hosted Ubuntu**, assuming the repository supports GitHub Actions, uses `main` as its default branch, authorizes the runners/actions, and can resolve dependencies.
 
-### 11.2. Giải thích từng khối
+### 11.2. Block-by-Block Explanation
 
 **`on: push / pull_request`**
 
-- Chạy trên push vào `main` và các sự kiện PR theo mặc định của GitHub.
-- Nếu nhánh chính tên khác, sửa branch filter.
-- Có thể xuất hiện runs khác nhau cho cùng thay đổi (PR và push tùy event), cần xem event/SHA thay vì đếm tuyệt đối.
+- Triggers on pushes to `main` and pull request events per GitHub defaults.
+- If the main branch has a different name, update the branch filter.
+- Multiple runs may fire for the same change (PR and push depending on event); inspect event/SHA rather than counting runs blindly.
 
 **`permissions: contents: read`**
 
-- Giới hạn GitHub token của workflow theo quyền đọc source cho job không cần write.
-- Đây là một lớp least privilege, không phải sandbox đảm bảo mọi code trong POM đáng tin.
+- Restricts the workflow's GitHub token to read-only source access for jobs that do not need write permissions.
+- This is a least-privilege layer, not a sandbox guaranteeing all code inside the POM is safe.
 
 **`actions/checkout@v7`**
 
-- Checkout repository ref theo event.
-- `persist-credentials: false` tránh giữ credential để các Git commands tiếp theo vô tình sử dụng.
-- Nếu muốn pin security chặt hơn, dùng **full immutable commit SHA** của action release đã được tổ chức thẩm định thay cho moving major tag; không bịa SHA.
+- Checks out the repository ref for the event.
+- `persist-credentials: false` avoids storing credentials on disk where later Git commands could inadvertently reuse them.
+- For stricter supply-chain pinning, use the **full immutable commit SHA** of an organization-vetted action release instead of a moving major tag; never invent a SHA.
 
 **`actions/setup-java@v6`**
 
-- Cài đặt/chọn Temurin Java 17; Maven được lấy từ runner environment trong ví dụ này.
-- `cache: maven` tăng tốc tải Maven dependencies/plugins; không cache build output `target` như một artifact.
-- `cache-read-only` khi PR hạn chế việc ghi trở lại cache từ source chưa tin.
-- `java-version: '17'` chọn Java major line, **không chốt toàn bộ patch/build number**. Với reproducibility nghiêm ngặt có thể pin JDK patch/container image và Maven Wrapper.
+- Installs/selects Temurin Java 17; Maven comes from the runner environment in this example.
+- `cache: maven` speeds up downloading Maven dependencies/plugins; do not cache `target` build output as an artifact.
+- `cache-read-only` on PRs prevents writing back to the cache from untrusted sources.
+- `java-version: '17'` picks the Java major line, **without locking the exact patch/build number**. For strict reproducibility, pin the JDK patch/container image and Maven Wrapper.
 
 **`Record tool versions`**
 
-- In Java/Maven versions và Git revision đang build.
-- Không in toàn bộ `env` hay `settings.xml`, tránh lộ secrets/configs.
+- Prints Java/Maven versions and the Git revision being built.
+- Does not print all of `env` or `settings.xml`, avoiding secret/config leakage.
 
 **`Maven clean verify`**
 
-- Chạy đầy đủ lifecycle tới `verify` với ``-B` (batch) và `-ntp` (no transfer progress).
-- Exit code khác 0 làm step FAIL; không dùng `continue-on-error: true` để che kết quả.
-- Không tự thêm `-DskipTests`/`-Dmaven.test.skip=true`.
+- Runs the full lifecycle up to `verify` with `-B` (batch) and `-ntp` (no transfer progress).
+- Non-zero exit codes fail the step; do not use `continue-on-error: true` to hide failures.
+- Never add `-DskipTests`/`-Dmaven.test.skip=true`.
 
 **`Upload ... if: always()`**
 
-- Thử upload reports ngay cả khi step build trước đó fail.
-- Các glob `**/target/...` bao gồm root và nested modules khi có.
-- `if-no-files-found: warn` thông báo thiếu file; không biến trường hợp lỗi trước compile thành lỗi upload thứ hai.
-- `retention-days: 7` yêu cầu retention ngắn, chịu giới hạn/chính sách repository hoặc tổ chức.
-- Tên artifact chứa run ID và attempt để truy vết/rerun; các jobs/matrix khác phải dùng tên riêng để tránh collision.
+- Attempts to upload reports even if the preceding build step failed.
+- The `**/target/...` globs cover both root and nested modules if present.
+- `if-no-files-found: warn` warns on missing files instead of turning an early pre-compile error into a second upload failure.
+- `retention-days: 7` requests short retention, subject to repository or organization limits and policies.
+- The artifact name includes run ID and attempt for traceability/reruns; distinct jobs/matrix cells must use distinct names to avoid collisions.
 
-### 11.3. Bước upload không phải test parser
+### 11.3. An Upload Step Is Not a Test Parser
 
-`actions/upload-artifact` **đóng gói và lưu file** theo paths. Nó không tự phân tích JUnit XML và tạo GitHub Checks hiển thị từng test, không tự gán JaCoCo percentage vào PR.
+`actions/upload-artifact` **packages and stores files** at the given paths. It does not parse JUnit XML to create per-test GitHub Checks, nor does it post JaCoCo percentages onto PRs.
 
-Để hiển thị test annotations hoặc coverage badge, cần thêm bước parser/report publisher được phê duyệt (hoặc xử lý XML riêng). Khi thêm third-party action, rà soát source/version/permissions và không cấp `checks: write` cho PR không tin cậy nếu chính sách không cho phép.
+To display test annotations or coverage badges, add an approved parser/report publisher step (or process the XML separately). When adding third-party actions, audit their source/version/permissions and do not grant `checks: write` to untrusted PRs if policy forbids it.
 
-## 12. Khi Maven verify thất bại, report nào còn lại?
+## 12. When Maven `verify` Fails, Which Reports Remain?
 
-Không phải mọi lỗi đều tạo cùng artifacts. Một bảng phân tích:
+Not every failure produces the same artifacts. Breakdown:
 
-| Điểm thất bại | Surefire XML | Failsafe XML | JaCoCo XML | Bước upload |
+| Failure point | Surefire XML | Failsafe XML | JaCoCo XML | Upload step |
 | --- | --- | --- | --- | --- |
-| Checkout thất bại | Chưa có | Chưa có | Chưa có | Có thể được gọi, báo không tìm thấy file. |
-| Setup JDK hoặc dependency resolution fail sớm | Thường chưa có | Chưa có | Chưa có | Được thử nếu runner/action sẵn sàng. |
-| Compile error | Thường chưa có | Chưa có | Chưa có | Báo thiếu file theo cấu hình. |
-| Unit test assertion fail ở `test` | **Có thể có** XML với failure | Chưa chạy | Thường chưa có `report` ở verify | Upload Surefire XML. |
-| Packaging/plugin error | Surefire XML có thể có | Chưa chạy | Chưa tạo report verify | Upload những file đã sinh. |
-| Integration test fail | Surefire XML có | Failsafe XML có | Tùy verify goal order/report đã chạy | Upload unit/IT data hiện có. |
-| JaCoCo report/check fail tại `verify` | XML unit test có | XML IT có | Có thể thiếu hoặc chưa hoàn chỉnh | Upload reports thực tế còn lại. |
-| Toàn bộ `verify` PASS | Có | Có | Có nếu JaCoCo agent/report hoạt động | Upload cả ba nhóm. |
+| Checkout fails | None yet | None yet | None yet | May run and warn that no files were found |
+| Early JDK setup or dependency resolution failure | Usually none | None yet | None yet | Attempted if runner/action is available |
+| Compile error | Usually none | None yet | None yet | Warns about missing files per config |
+| Unit test assertion fails in `test` | **May exist** with failure | Not run | Usually no `report` at `verify` | Uploads Surefire XML |
+| Packaging/plugin error | Surefire XML may exist | Not run | `verify` report not generated | Uploads existing files |
+| Integration test fails | Surefire XML exists | Failsafe XML exists | Depends on `verify` goal order/execution | Uploads existing unit/IT data |
+| JaCoCo report/check fails at `verify` | Unit test XML exists | IT XML exists | May be missing or incomplete | Uploads remaining reports |
+| Full `verify` PASSES | Exists | Exists | Exists if JaCoCo agent/report ran | Uploads all three groups |
 
-Cột "có thể" là quan trọng: một process bị kill trước khi test runner flush file có thể để report không hoàn chỉnh. `always()` là **điều kiện chạy step**, không tạo file hay chữa lỗi test runner.
+The "may" qualifiers matter: a process killed before the test runner flushes files may leave incomplete reports. `always()` is a **step execution condition**; it neither creates missing files nor fixes test runner crashes.
 
-### Đừng che build failure
+### Never Mask a Build Failure
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~yaml
 - name: Build
   run: mvn clean verify || true
 ~~~
 
-Đây là **mảnh YAML để phân tích, không dùng trong workflow chính**. Nó biến Maven exit code fail thành success cho shell step, khiến branch protection có thể tin sai rằng build đạt.
+This is a **YAML snippet for analysis, not for use in the main workflow**. It turns a failing Maven exit code into shell step success, tricking branch protection into thinking the build passed.
 
-Tương tự:
+Similarly:
 
 ~~~yaml
 continue-on-error: true
 ~~~
 
-nếu đặt ở bước verify mà không có check riêng để giữ job status fail, có thể tạo báo cáo "success" dù tests đỏ.
+if placed on the `verify` step without a separate check keeping the job status failed, can report "success" despite red tests.
 
-Giải pháp là **giữ build step thất bại thực sự**, chỉ cho bước upload có `always()` để thu bằng chứng.
+The proper solution is to **let the build step fail genuinely**, and put `always()` only on the upload step to preserve evidence.
 
-## 13. Cách đọc và triage kết quả CI
+## 13. How to Read and Triage CI Results
 
-### 13.1. Maven console
+### 13.1. Maven Console
 
-Đọc **điểm thất bại đầu tiên có ý nghĩa**:
+Read the **first meaningful failure point**:
 
-- `Failed to execute goal ...` nêu plugin/goal và module lỗi.
-- `Compilation failure` cho biết lỗi Java source.
-- `There are test failures` cùng link Surefire/Failsafe reports.
-- `Coverage checks have not been met` nếu có JaCoCo check.
-- `Non-resolvable parent POM` hoặc `Could not resolve dependencies` khi Maven không tạo được model/dependency graph.
-- `BUILD FAILURE` ở cuối là kết luận; chi tiết nằm ở những dòng phía trên.
+- `Failed to execute goal ...` identifies the failing plugin/goal and module.
+- `Compilation failure` indicates Java source errors.
+- `There are test failures` points to Surefire/Failsafe report paths.
+- `Coverage checks have not been met` indicates a JaCoCo check failure.
+- `Non-resolvable parent POM` or `Could not resolve dependencies` means Maven could not build the model/dependency graph.
+- `BUILD FAILURE` at the end is the summary; the root details are printed above it.
 
-Không dựa vào câu cuối `BUILD FAILURE` để tự suy ra “lỗi Maven” khi lỗi thực nằm ở assertions/test infrastructure.
+Do not cite the trailing `BUILD FAILURE` line to blame "Maven itself" when the real error lies in test assertions or test infrastructure.
 
-### 13.2. Test outcome
+### 13.2. Test Outcomes
 
-Từ `TEST-*.xml`, phân biệt:
+From `TEST-*.xml`, distinguish:
 
-- **Failure:** assertion kỳ vọng không đạt, framework đánh dấu failure.
-- **Error:** exception không được test xử lý hoặc lỗi thiết lập/teardown.
-- **Skipped:** test được skip/disabled hoặc điều kiện bỏ qua; chưa phải PASS.
-- **Tests count = 0:** có thể không discover tests hoặc module không có tests.
-- **Pass:** test chạy và không được report failure/error, nhưng chỉ nói về phạm vi suite đã chạy.
+- **Failure:** an expected assertion failed, marked as a failure by the framework.
+- **Error:** an unhandled exception or setup/teardown error.
+- **Skipped:** a test was skipped/disabled or bypassed by a condition; not a PASS.
+- **Tests count = 0:** tests were not discovered or the module has no tests.
+- **Pass:** tests ran and reported no failures or errors, though only covering the executed suite.
 
-Nếu muốn dashboard chính xác, dùng JUnit XML parser phù hợp với format Surefire/Failsafe, không cộng các dòng console tùy tiện.
+For an accurate dashboard, use a JUnit XML parser compatible with Surefire/Failsafe formatting rather than summing console log lines ad hoc.
 
-### 13.3. Coverage outcome
+### 13.3. Coverage Outcomes
 
-JaCoCo report có counters như LINE, BRANCH, INSTRUCTION, METHOD, CLASS, COMPLEXITY với semantics khác nhau. Ví dụ **line covered ratio** không giống branch covered ratio. Không coi 80% line coverage là bảo đảm không có bug hoặc đủ security tests.
+JaCoCo reports include counters such as LINE, BRANCH, INSTRUCTION, METHOD, CLASS, and COMPLEXITY with distinct semantics. For instance, **line covered ratio** is not the same as branch covered ratio. Do not treat 80% line coverage as proof of zero bugs or sufficient security testing.
 
-Khi đưa coverage vào PR, ghi:
+When reporting coverage in a PR, note:
 
-- Metric (LINE/BRANCH) và phạm vi (module/BUNDLE/aggregate).
-- Tỷ lệ từ JaCoCo XML hoặc tool đã parse.
-- Threshold policy nếu có.
-- Modules không chạy tests hoặc không sinh report.
-- Commit/run ID để so đúng baseline.
+- Metric (LINE/BRANCH) and scope (module/BUNDLE/aggregate).
+- Percentage from JaCoCo XML or the parsed tool output.
+- Threshold policy if any.
+- Modules that ran no tests or produced no reports.
+- Commit/run ID for accurate baseline comparison.
 
-### 13.4. Báo cáo coverage nhiều modules
+### 13.4. Multi-Module Coverage Reports
 
-`target/site/jacoco/jacoco.xml` là report cho từng module khi goal `report` chạy ở đó. Muốn coverage tổng hợp toàn reactor, dùng `jacoco:report-aggregate` theo topology/module dependency và cấu hình phù hợp, **không đơn giản nối XML files rồi lấy trung bình số phần trăm**.
+`target/site/jacoco/jacoco.xml` is a per-module report when `report` runs inside each module. For reactor-wide aggregated coverage, use `jacoco:report-aggregate` following your module topology/dependency rules rather than **naively concatenating XML files or averaging percentages**.
 
-Nếu một module Java không có unit tests, Jacoco report có thể trống hoặc skip do không có execution data. Đừng gán 100% cho module "không có dữ liệu".
+If a Java module has no unit tests, its JaCoCo report may be empty or skipped due to missing execution data. Never label a "no data" module as 100%.
 
-## 14. Thêm JaCoCo quality gate mà không hiểu sai report
+## 14. Adding a JaCoCo Quality Gate Without Misreading Reports
 
-Sau khi chạy POM cơ bản thành công và xác định coverage metrics, có thể thêm execution `check` dưới `jacoco-maven-plugin`:
+Once the basic POM runs cleanly and coverage metrics are understood, you can add a `check` execution under `jacoco-maven-plugin`:
 
 ~~~xml
 <execution>
@@ -969,41 +969,41 @@ Sau khi chạy POM cơ bản thành công và xác định coverage metrics, có
 </execution>
 ~~~
 
-Đây là **mảnh POM thêm vào plugin JaCoCo đã có**, không phải POM độc lập.
+This is a **POM snippet added to the existing JaCoCo plugin**, not a standalone POM.
 
-**Nếu thêm đoạn này, test `mvn clean verify` phải chứng minh JaCoCo `check` thực sự chạy và fail nếu dưới 0.80.** Khi sắp thứ tự executions ở `verify`, giữ `report` và `check` phù hợp; nếu lỗi sớm ngăn report, upload step vẫn chỉ có những files đã sinh.
+**If you add this block, running `mvn clean verify` must prove JaCoCo `check` actually executes and fails below 0.80.** When ordering executions in `verify`, keep `report` and `check` ordered appropriately; if an earlier failure prevents reporting, the upload step will still only collect generated files.
 
-### Negative test cho gate
+### Negative Test for the Gate
 
-Trên branch/checkout thử nghiệm:
+On a temporary branch/checkout:
 
-1. Xóa tạm một vài assertions/tests làm tỷ lệ coverage giảm dưới ngưỡng (nếu chắc sẽ ảnh hưởng metric).
-2. Chạy `mvn clean verify`.
-3. Xác nhận `jacoco:check` FAIL với violated rule.
-4. Khôi phục tests/configuration.
-5. Kiểm tra workflow chính báo fail và upload artifacts còn lại.
+1. Temporarily remove a few assertions/tests to drop coverage below the threshold (making sure the tested metric is affected).
+2. Run `mvn clean verify`.
+3. Confirm `jacoco:check` FAILS with the violated rule.
+4. Restore the tests/configuration.
+5. Verify the main workflow reports failure and uploads remaining artifacts.
 
-Đừng dùng `-Djacoco.skip=true` hay `-DskipTests` để "chữa" một tỷ lệ coverage thấp khi policy yêu cầu gate.
+Do not use `-Djacoco.skip=true` or `-DskipTests` to "fix" low coverage when policy mandates the gate.
 
-## 15. Multi-module Maven: Reactor và report per module
+## 15. Multi-Module Maven: Reactor and Per-Module Reports
 
-Với một aggregator:
+With an aggregator:
 
 ~~~text
 root/
 ├── pom.xml           # packaging=pom
 ├── api/pom.xml        # packaging=jar, unit tests
 ├── core/pom.xml       # packaging=jar, unit tests
-└── service/pom.xml    # packaging=jar, phụ thuộc core/api, IT
+└── service/pom.xml    # packaging=jar, depends on core/api, ITs
 ~~~
 
-Câu lệnh:
+Run:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-từ root để Reactor build đủ modules. Với dependencies nội bộ, Maven sắp thứ tự phù hợp. Mỗi module tạo report trong chính `target` của mình:
+from the root so the Reactor builds all modules. For internal dependencies, Maven builds in topological order. Each module writes reports under its own `target`:
 
 ~~~text
 api/target/surefire-reports/TEST-*.xml
@@ -1013,35 +1013,35 @@ service/target/failsafe-reports/TEST-*.xml
 service/target/site/jacoco/jacoco.xml
 ~~~
 
-Vì vậy upload glob `**/target/surefire-reports/**` phù hợp hơn đường dẫn cố định `target/surefire-reports/**` khi dùng multi-module.
+Therefore, the upload glob `**/target/surefire-reports/**` works better than a fixed root `target/surefire-reports/**` path in multi-module builds.
 
-### `-pl` và `-am`
+### `-pl` and `-am`
 
-Nếu chỉ muốn test service cùng các prerequisites:
+If you only want to test `service` and its prerequisites:
 
 ~~~bash
 mvn -B -ntp -pl :service -am clean verify
 ~~~
 
-- `-pl` chọn module service.
-- `-am` đưa các upstream reactor modules cần thiết vào build.
-- Không giả định tất cả các modules chưa chọn cũng đã được verify.
-- Nếu service phụ thuộc binary đã install trong local repo, chạy thiếu `-am` có thể dùng code cũ.
-- Cần hiểu parent POM và dependency graph trước khi dùng selective build.
+- `-pl` selects the `service` module.
+- `-am` pulls in required upstream reactor modules.
+- Do not assume unselected modules were also verified.
+- If `service` depends on a binary previously installed in the local repo, running without `-am` can silently test stale code.
+- Understand the parent POM and dependency graph before relying on selective builds.
 
-Đặc biệt, CI full-merge gate nên có ít nhất một job kiểm tra phạm vi mà team yêu cầu, không chỉ một module nhẹ "xanh".
+In particular, a CI full-merge gate must run at least one job covering the full required scope, not just a single lightweight "green" module.
 
-### `-fae` và `-fn`
+### `-fae` and `-fn`
 
-- `-fae` (fail at end) giúp Maven cố tiếp tục các modules không bị ảnh hưởng khi một module lỗi, rồi báo build failure ở cuối. Hữu ích để thu nhiều kết quả hơn trong reactor, nhưng không bảo đảm mọi module được chạy.
-- `-fn` (fail never) có thể khiến CI không nhận exit code fail theo kỳ vọng; **không dùng nó trong required verify gate** chỉ để thu thêm log.
-- `-rf` resume from module thích hợp cho debug có kiểm soát, nhưng nếu dùng để chứng minh toàn reactor đã verify sau clean thì phải hiểu modules nào bị bỏ.
+- `-fae` (fail at end) tells Maven to continue building unaffected modules when one module fails, then fail the overall build at the end. Useful for collecting more test results across a reactor, though not every module is guaranteed to run.
+- `-fn` (fail never) can hide non-zero exit codes from CI; **never use it in a required verify gate** just to gather extra logs.
+- `-rf` (resume from module) is helpful for controlled debugging, though if used to claim a full reactor verified after `clean`, you must account for skipped modules.
 
-Để thu thập đầy đủ lỗi trong multi-module, `-fae` có thể hữu ích nhưng cần xác định điều kiện dependency modules bị skip; không dùng log ít hơn/nhanh hơn làm bằng chứng mọi test đã chạy.
+To collect broader failures in a multi-module build, `-fae` can help, provided you track which dependent modules were skipped; never treat shorter/faster logs as proof that all tests ran.
 
-## 16. Ma trận JDK và khả năng tương thích
+## 16. JDK Matrix and Compatibility
 
-Một dự án muốn hỗ trợ cả Java 17 và Java 21 có thể chạy matrix:
+A project supporting both Java 17 and Java 21 can run a matrix:
 
 ~~~yaml
 strategy:
@@ -1050,7 +1050,7 @@ strategy:
     java: ['17', '21']
 ~~~
 
-và dùng:
+and use:
 
 ~~~yaml
 with:
@@ -1059,25 +1059,25 @@ with:
   cache: maven
 ~~~
 
-Đây là **hai mảnh thuộc job matrix và setup-java step**, không phải workflow hoàn chỉnh thay cho mục 11. Mỗi matrix job phải đặt tên artifact **khác nhau**, ví dụ:
+These are **two snippets from the job matrix and `setup-java` step**, not a full workflow replacing section 11. Each matrix job must use a **distinct artifact name**, for example:
 
 ~~~yaml
 name: maven-reports-java-${{ matrix.java }}-${{ github.run_id }}-${{ github.run_attempt }}
 ~~~
 
-vì `upload-artifact@v4+` không cho nhiều jobs đồng thời ghi nội dung khác nhau vào **cùng một tên artifact**. Matrix jobs có thể chạy trên OS/JDK khác nhau nên cũng cần cache separation.
+because `upload-artifact@v4+` does not permit multiple concurrent jobs to write different contents to the **same artifact name**. Matrix jobs running across different OS/JDK versions may also require cache separation.
 
-### Maven compiler release cố định trên matrix
+### Fixed Maven Compiler Release Across the Matrix
 
-Nếu POM đặt `maven.compiler.release=17`, JDK 21 có thể compile bytecode target 17; tuy nhiên chạy tests trên JDK 21 là kiểm tra runtime khác. Đừng coi matrix JDK 17/21 là kiểm chứng cả Windows/Linux nếu `runs-on` vẫn một OS.
+If the POM sets `maven.compiler.release=17`, JDK 21 can still compile target-17 bytecode, while running tests on JDK 21 tests a different runtime. Do not treat a Linux JDK 17/21 matrix as testing Windows too if `runs-on` stays on one OS.
 
-### `fail-fast: false` và báo cáo
+### `fail-fast: false` and Reporting
 
-`fail-fast: false` cho phép các matrix jobs tiếp tục sau khi một job fail, hữu ích để xem mức độ tương thích của từng JDK. Nhưng kết quả merge vẫn cần chính sách **tất cả required matrix jobs phải đạt**, không chấp nhận Java 21 fail nếu team cam kết hỗ trợ nó.
+`fail-fast: false` lets remaining matrix jobs finish if one job fails, which helps show compatibility across each JDK. Still, the merge policy must require **all required matrix jobs to pass**, never ignoring a Java 21 failure if the team claims Java 21 support.
 
-## 17. Phân tách CI verify và publish
+## 17. Separating CI Verify and Publish
 
-Một CI job kiểm tra pull request không nên tự động `deploy` artifact vào Maven repository production. Phân biệt:
+A CI job checking a pull request must never automatically `deploy` artifacts to a production Maven repository. Distinguish:
 
 **Verify job:**
 
@@ -1085,233 +1085,233 @@ Một CI job kiểm tra pull request không nên tự động `deploy` artifact 
 mvn -B -ntp clean verify
 ~~~
 
-**Publish job** (chỉ chạy từ protected commit/tag sau approval):
+**Publish job** (triggered only from a protected commit/tag after approval):
 
 ~~~bash
 mvn -B -ntp clean deploy
 ~~~
 
-`deploy` thường chạy lại lifecycle tới deploy và có side effects upload vào remote repository, cần credentials. Không dùng private publish token hoặc GPG signing key trong PR job không tin cậy.
+`deploy` typically runs the lifecycle through deployment and uploads to a remote repository, requiring credentials. Never expose private publish tokens or GPG signing keys to untrusted PR jobs.
 
-### Artifacts tải xuống từ CI có phải release?
+### Are Downloaded CI Artifacts a Release?
 
-Không. File được `actions/upload-artifact` lưu để download trong run có thể là JAR/test report, nhưng không tự trở thành Maven artifact có repository GAV/POM/signatures và release immutability. Người dùng không nên tự coi zip báo cáo CI là một bản thư viện được phát hành chính thức.
+No. Files saved by `actions/upload-artifact` for download within a run may include JARs and test reports, yet they do not become a Maven artifact with repository GAV/POM/signatures and release immutability. Consumers must not treat a CI report zip as an officially published library release.
 
-### Đảm bảo đúng commit
+### Ensuring the Exact Commit
 
-Nếu verify và publish chạy ở jobs khác nhau, phải tránh thay nguồn giữa các bước. Sử dụng commit SHA/tag rõ và quy trình promotion/rebuild được tổ chức phê duyệt. Nếu publish dùng cache hoặc artifact từ untrusted PR, cần kiểm tra provenance và trust boundary.
+If verify and publish run in separate jobs, prevent source changes between steps. Use explicit commit SHAs/tags and an organization-approved promotion/rebuild flow. If publish consumes caches or artifacts from an untrusted PR, audit provenance and trust boundaries.
 
-## 18. CI security: chạy mã từ PR có quyền gì?
+## 18. CI Security: What Permissions Does PR Code Have?
 
-Maven plugins, extensions, test code và wrapper scripts đều có thể thực thi trong CI. Một pull request chưa được review có thể thay đổi `pom.xml`, `.mvn/extensions.xml`, `mvnw` hoặc test sources.
+Maven plugins, extensions, test code, and wrapper scripts can all execute code in CI. An unreviewed pull request can modify `pom.xml`, `.mvn/extensions.xml`, `mvnw`, or test sources.
 
-Vì vậy:
+Therefore:
 
-- Dùng `permissions: contents: read` cho verify job nếu chỉ cần checkout.
-- Không truyền publish token, cloud credentials hoặc signing keys cho PR job.
-- Dùng GitHub-hosted ephemeral runner hoặc self-hosted runner đã cô lập.
-- Giới hạn Docker socket, filesystem mount, network egress theo chính sách.
-- Review actions versions và pin immutable SHA khi cần.
-- Cache từ untrusted jobs không được ghi vào trusted release cache tùy tiện.
-- Không chạy untrusted PR checkout trong privileged `pull_request_target` hoặc workflow có secrets.
-- Không dùng `continue-on-error` để giấu vi phạm.
-- Giới hạn artifact retention, loại dữ liệu nhạy cảm khỏi reports.
+- Use `permissions: contents: read` on verify jobs that only need checkout.
+- Never pass publish tokens, cloud credentials, or signing keys to PR jobs.
+- Use GitHub-hosted ephemeral runners or strictly isolated self-hosted runners.
+- Restrict Docker sockets, filesystem mounts, and network egress per policy.
+- Audit action versions and pin immutable commit SHAs where required.
+- Do not let untrusted jobs write into caches consumed by trusted release jobs.
+- Never check out untrusted PR code inside privileged `pull_request_target` or secret-bearing workflows.
+- Never use `continue-on-error` to hide failures.
+- Limit artifact retention and strip sensitive data from reports.
 
-**Một container build không tự là sandbox bảo mật** nếu mount host secrets, Docker socket hoặc cấp privileged mode.
+**A build container is not a security sandbox by itself** if host secrets or the Docker socket are mounted or privileged mode is enabled.
 
-### Cấu hình action versions
+### Configuring Action Versions
 
-`actions/checkout@v7`, `setup-java@v6`, `upload-artifact@v7` ở workflow mẫu là **major tags** được upstream công bố tại thời điểm soạn. Major tag có thể di chuyển khi upstream cập nhật patches. Để security hardening, tổ chức nên pin full commit SHAs sau khi xác minh nguồn và xây cơ chế cập nhật định kỳ.
+`actions/checkout@v7`, `setup-java@v6`, and `upload-artifact@v7` in the sample workflow are **major tags** published upstream at the time of writing. Major tags move as upstream ships patches. For security hardening, organizations should pin full commit SHAs after source verification and establish a periodic update process.
 
-Nếu dùng GitHub Enterprise Server hoặc self-hosted runner cũ, khả năng hỗ trợ artifact action/runtime có thể khác GitHub.com-hosted. Hãy kiểm tra action release notes và runner versions, không copy một workflow mới vào môi trường cũ rồi giả định tương thích.
+On GitHub Enterprise Server or older self-hosted runners, artifact action/runtime support may differ from GitHub.com-hosted runners. Check action release notes and runner versions rather than copying a modern workflow onto an older environment and assuming compatibility.
 
-## 19. Local IDE và CI: tránh "works on my machine"
+## 19. Local IDE and CI: Avoiding "Works on My Machine"
 
-IDE như IntelliJ IDEA, Eclipse/m2e hoặc VS Code Java có thể dùng **JDK, Maven distribution, profiles và test runner riêng**. Một test chạy bằng IDE không tự chứng minh lệnh CI `mvn clean verify` thành công.
+IDEs such as IntelliJ IDEA, Eclipse/m2e, or VS Code Java can use **their own JDK, Maven distribution, profiles, and test runners**. A test passing inside an IDE does not prove the CI command `mvn clean verify` passes.
 
-Checklist đối chiếu:
+Comparison checklist:
 
-| Khía cạnh | IDE local | CI |
+| Aspect | Local IDE | CI |
 | --- | --- | --- |
-| JDK | Project SDK / language level / importer JDK. | `setup-java` và `mvn --version`. |
-| Maven | Bundled Maven / Maven Wrapper / system Maven. | Runner-installed Maven hoặc Wrapper. |
-| Profiles | IDE Maven profiles. | Flags `-P`, settings, environment. |
-| Dependencies | Local cache đã có. | Cache riêng hoặc fresh resolution. |
-| Tests | IDE JUnit runner có thể chỉ chạy một class. | Surefire/Failsafe theo naming/config. |
-| Integration environment | Local Docker/DB/service. | CI services/container networking. |
-| Code generation | IDE annotation processing tùy config. | Maven generator/compiler executions. |
-| Reports | IDE green bar. | Surefire/Failsafe XML + JaCoCo. |
+| JDK | Project SDK / language level / importer JDK | `setup-java` and `mvn --version` |
+| Maven | Bundled Maven / Maven Wrapper / system Maven | Runner-installed Maven or Wrapper |
+| Profiles | IDE Maven profiles | `-P` flags, settings, environment |
+| Dependencies | Warm local cache | Separate cache or fresh resolution |
+| Tests | IDE JUnit runner may run a single class | Surefire/Failsafe per naming/config |
+| Integration environment | Local Docker/DB/services | CI services/container networking |
+| Code generation | IDE annotation processing per config | Maven generator/compiler executions |
+| Reports | IDE green bar | Surefire/Failsafe XML + JaCoCo |
 
-Khi local PASS CI FAIL, **tái hiện bằng đúng Maven command và JDK** của CI trước khi sửa test:
+When local PASSES and CI FAILS, **reproduce with the exact Maven command and JDK** from CI before editing tests:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Nếu build cần profile, flags hoặc toolchains từ CI, chạy chúng một cách tường minh. Không sửa production POM dựa trên một lỗi chỉ do IDE đang dùng JDK khác.
+If the build requires CI profiles, flags, or toolchains, pass them explicitly. Never alter the production POM to accommodate an error caused solely by the IDE using the wrong JDK.
 
-## 20. Những lỗi thường gặp và cách xử lý
+## 20. Common Issues and Fixes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 | --- | --- | --- |
-| Checkout không tìm thấy commit/ref. | Branch/PR ref đổi hoặc thiếu permissions. | Kiểm tra event, SHA, checkout action và token read permission. |
-| Maven chạy JDK sai. | PATH/JAVA_HOME hoặc setup-java không thực thi. | Xem `java -version`, `mvn --version`, setup logs. |
-| Compiler báo release version not supported. | Maven runtime JDK cũ hơn target. | Chọn JDK đủ mới, không tự đổi API target để né. |
-| `mvn verify` PASS nhưng code cũ vẫn có ở `target`. | Chưa clean hoặc reuse workspace. | Dùng `clean verify`, xem output timestamps/provenance. |
-| `mvn test` PASS nhưng IT chưa chạy. | Failsafe không bind hoặc chưa tới integration-test/verify. | Ghim Failsafe executions và chạy `verify`. |
-| Failsafe test failure nhưng CI vẫn xanh. | Chỉ chạy `integration-test` hoặc thiếu `failsafe:verify`. | Gắn verify goal và gọi `mvn verify`. |
-| Report Surefire không có. | Test chưa chạy, compiler fail, naming mismatch. | Kiểm tra phase và `failIfNoTests` policy. |
-| Report Failsafe không có. | Không có IT, plugin/execution không chạy. | Xem POM, test naming, lifecycle logs. |
-| Test framework không nhận JUnit 5. | Surefire provider/JUnit deps không tương thích. | Kiểm plugin versions và JUnit Platform dependencies. |
-| JaCoCo `jacoco.exec` trống. | Agent không gắn vào test JVM. | Kiểm prepare-agent, `argLine`, forkCount. |
-| JaCoCo XML không có dù test chạy. | Goal report chưa bind/verify không tới. | Xem `jacoco:report` execution và phase. |
-| Coverage report 70% nhưng build xanh. | Chỉ có report, không có `check` gate. | Cấu hình rule `jacoco:check` nếu policy yêu cầu. |
-| Workflow upload báo "No files were found". | Build fail quá sớm, paths sai hoặc test không sinh file. | Kiểm checkout/build logs và report paths. |
-| Upload artifact PASS nhưng PR không hiển thị test annotations. | Upload chỉ lưu files, không parse JUnit XML. | Thêm test reporter đã review và permissions phù hợp. |
-| GitHub action cache miss liên tục. | Key thay do POM/extensions/wrapper, branch scope hoặc OS khác. | Xem cache input paths/hash/scope. |
-| Snapshot cũ trong cache. | Metadata/update policy hoặc wrong GAV. | Kiểm Maven resolver, -U khi phù hợp, xác minh repo. |
-| Build chọn lọc dùng module binary cũ. | `-pl` không có `-am`. | Chạy reactor prerequisites cùng source hiện tại. |
-| Multi-module reports bị thiếu. | Upload chỉ `target/surefire-reports` ở root. | Dùng `**/target/surefire-reports/**` và tương tự Failsafe. |
-| CI trả status xanh dù tests đỏ. | `|| true`, `-fn` hoặc `continue-on-error`. | Bỏ bypass, giữ exit code Maven. |
-| IT fail nhưng cleanup không chạy. | Chỉ chạy integration-test hoặc thiếu post-integration-test. | Gọi verify lifecycle, dùng Failsafe đúng. |
-| Matrix jobs giẫm artifact tên giống nhau. | Upload artifact names không unique. | Thêm JDK/OS/run ID vào name. |
-| Codecov/coverage dashboard trống. | Không upload JaCoCo XML hoặc parser sai path. | Xem `target/site/jacoco/jacoco.xml`. |
-| PR job có quyền write secrets. | Workflow permissions quá rộng. | Giảm token, tách publish job/protected branch. |
-| Flaky tests chỉ trên CI. | Timing, timezone, network, shared fixtures. | Thu XML/log, cô lập state và sửa test nondeterminism. |
-| `BUILD SUCCESS` nhưng số tests bằng 0. | Discovery pattern sai hoặc tests bị skip. | Kiểm `failIfNoTests`/counts và CI policy. |
-| Self-hosted runner không chạy action major mới. | Runner runtime/Node requirements không đáp ứng. | Nâng runner hoặc dùng version được hỗ trợ theo docs. |
+| Checkout cannot find commit/ref | Branch/PR ref moved or missing permissions | Check event, SHA, checkout action, and read token permission |
+| Maven runs wrong JDK | PATH/`JAVA_HOME` or `setup-java` didn't apply | Inspect `java -version`, `mvn --version`, setup logs |
+| Compiler reports `release version not supported` | Maven runtime JDK is older than target | Select a newer JDK; do not lower API target to dodge it |
+| `mvn verify` PASSES yet old code remains in `target` | Missing `clean` or workspace reused | Use `clean verify`; check output timestamps/provenance |
+| `mvn test` PASSES yet ITs never ran | Failsafe unbound or stopped before `integration-test`/`verify` | Bind Failsafe executions and run `verify` |
+| Failsafe test failed yet CI is green | Only ran `integration-test` or missing `failsafe:verify` | Bind `verify` goal and invoke `mvn verify` |
+| Missing Surefire reports | Tests didn't run, compile failed, naming mismatch | Check phase and `failIfNoTests` policy |
+| Missing Failsafe reports | No ITs, plugin/execution skipped | Check POM, test naming, lifecycle logs |
+| Test framework misses JUnit 5 | Incompatible Surefire provider/JUnit deps | Check plugin versions and JUnit Platform dependencies |
+| JaCoCo `jacoco.exec` empty | Agent not attached to test JVM | Check `prepare-agent`, `argLine`, `forkCount` |
+| Missing JaCoCo XML despite tests running | `report` goal unbound or `verify` not reached | Check `jacoco:report` execution and phase |
+| Coverage report shows 70% yet build is green | Only `report` ran, no `check` gate | Configure `jacoco:check` rule if policy requires it |
+| Workflow upload warns "No files were found" | Build failed early, wrong paths, or tests wrote no files | Inspect checkout/build logs and report paths |
+| Upload artifact PASSES yet PR lacks test annotations | Upload only saves files, does not parse JUnit XML | Add a reviewed test reporter with proper permissions |
+| GitHub Actions cache misses constantly | Key changes via POM/extensions/wrapper, branch scope, or OS | Check cache input paths/hashes/scope |
+| Stale snapshot in cache | Metadata/update policy or wrong GAV | Inspect Maven resolver, `-U` when appropriate, verify repo |
+| Selective build uses stale module binary | `-pl` without `-am` | Build reactor prerequisites from current source |
+| Multi-module reports missing | Only uploading root `target/surefire-reports` | Use `**/target/surefire-reports/**` and same for Failsafe |
+| CI returns green despite red tests | `|| true`, `-fn`, or `continue-on-error` | Remove bypasses, preserve Maven exit code |
+| IT fails yet cleanup never ran | Only ran `integration-test` or missing `post-integration-test` | Run `verify` lifecycle, configure Failsafe properly |
+| Matrix jobs overwrite same artifact name | Non-unique upload artifact names | Include JDK/OS/run ID in artifact name |
+| Codecov/coverage dashboard empty | Forgot JaCoCo XML or parser path mismatch | Inspect `target/site/jacoco/jacoco.xml` |
+| PR job has write secret permissions | Overly broad workflow permissions | Scope down tokens; separate publish job/protected branch |
+| Flaky tests only on CI | Timing, timezone, network, shared fixtures | Collect XML/logs, isolate state, fix nondeterminism |
+| `BUILD SUCCESS` with 0 tests | Wrong discovery pattern or tests skipped | Check `failIfNoTests`/counts and CI policy |
+| Self-hosted runner fails new action major | Runner runtime/Node requirements unmet | Upgrade runner or use supported action version per docs |
 
-### Trình tự triage gọn và chính xác
+### Concise and Accurate Triage Sequence
 
-1. Xác định event, checkout SHA, runner OS/JDK/Maven versions.
-2. Tìm **goal/module đầu tiên FAIL** trong log.
-3. Kiểm tra test report XML được tạo chưa và số test thực chạy.
-4. Nếu báo lỗi IT, đọc Failsafe XML/summary.
-5. Nếu báo coverage, đọc JaCoCo XML/HTML và threshold config.
-6. Xem cache/repository/profiles/flags có làm lệch local và CI không.
-7. Giữ nguyên build failure status, không dùng skip flags để làm CI xanh giả.
-8. Sau khi sửa, chạy lại đúng commit và workflow; không tuyên bố fix khi artifact upload PASS nhưng Maven verify vẫn fail.
+1. Identify event, checkout SHA, and runner OS/JDK/Maven versions.
+2. Locate the **first FAILING goal/module** in the log.
+3. Check whether test XML reports were created and how many tests actually ran.
+4. If an IT failed, inspect Failsafe XML/summary.
+5. If coverage failed, inspect JaCoCo XML/HTML and threshold config.
+6. Check whether caches, repositories, profiles, or flags differ between local and CI.
+7. Preserve the failing build status; never use skip flags to turn CI falsely green.
+8. After fixing, re-run on the exact commit and workflow; never claim a fix just because artifact upload PASSED while Maven `verify` still failed.
 
-## 21. Bài tập thực hành có đáp án
+## 21. Practice Exercises with Answers
 
-### Bài A — lifecycle
+### Exercise A — Lifecycle
 
-Hãy trả lời:
+Answer the following:
 
-1. `mvn verify` có tự gọi clean không?
-2. `mvn test` có bảo đảm Failsafe IT hoàn tất không?
-3. Nếu Surefire FAIL ở test, JaCoCo XML tại verify đã được tạo chưa?
-4. Vì sao `mvn integration-test` không phải mục tiêu CI thích hợp nếu dùng Failsafe?
-5. `mvn install` và `mvn deploy` có cần trong CI kiểm PR không?
+1. Does `mvn verify` invoke `clean` automatically?
+2. Does `mvn test` ensure Failsafe ITs complete?
+3. If Surefire FAILS at `test`, has JaCoCo XML at `verify` been created yet?
+4. Why is `mvn integration-test` unsuitable as a CI target when using Failsafe?
+5. Are `mvn install` and `mvn deploy` necessary in PR-checking CI?
 
-**Đáp án:** (1) Không. (2) Không. (3) Thường chưa, vì build dừng trước verify; phụ thuộc executions khác. (4) Chưa hoàn tất teardown/verify lifecycle. (5) Không bắt buộc; verify đủ cho kiểm chứng, publish là quy trình khác.
+**Answers:** (1) No. (2) No. (3) Usually not, because the build halts before `verify`; depends on other executions. (4) It skips teardown and the `verify` lifecycle check. (5) Not required; `verify` suffices for verification, while publishing is a separate process.
 
-### Bài B — chạy Java 17 và xem reports
+### Exercise B — Running Java 17 and Inspecting Reports
 
-1. Tạo project theo mục 10 với `pom.xml`, `GreetingService.java`, `GreetingServiceTest.java` và `GreetingServiceIT.java`.
-2. Kiểm tra `java -version` và `mvn --version`.
-3. Chạy `mvn -B -ntp clean verify`.
-4. Xác nhận Surefire chạy 4 tests; Failsafe chạy 1 test.
-5. Mở `target/surefire-reports/TEST-demo.ci.GreetingServiceTest.xml`.
-6. Mở `target/failsafe-reports/TEST-demo.ci.GreetingServiceIT.xml`.
-7. Xem `target/site/jacoco/index.html` và `target/site/jacoco/jacoco.xml`.
-8. Chạy `java -cp target/classes demo.ci.GreetingService`; xác nhận stdout `Hello Maven from CI`.
-9. Giải thích vì sao Java main không tự được test chỉ do `mvn verify` đã chạy.
-10. Nếu HTML coverage có đoạn chưa cover, quyết định có cần thêm unit test hay không theo policy.
+1. Create the project per section 10 with `pom.xml`, `GreetingService.java`, `GreetingServiceTest.java`, and `GreetingServiceIT.java`.
+2. Check `java -version` and `mvn --version`.
+3. Run `mvn -B -ntp clean verify`.
+4. Confirm Surefire ran 4 tests and Failsafe ran 1 test.
+5. Open `target/surefire-reports/TEST-demo.ci.GreetingServiceTest.xml`.
+6. Open `target/failsafe-reports/TEST-demo.ci.GreetingServiceIT.xml`.
+7. Inspect `target/site/jacoco/index.html` and `target/site/jacoco/jacoco.xml`.
+8. Run `java -cp target/classes demo.ci.GreetingService`; verify stdout `Hello Maven from CI`.
+9. Explain why Java `main` is not automatically tested merely because `mvn verify` ran.
+10. If HTML coverage shows uncovered lines, decide per policy whether to add unit tests.
 
-### Bài C — build fail nhưng vẫn lưu reports
+### Exercise C — Failing Build Still Preserves Reports
 
-Trên branch lab tạm, đổi assertion của `createsGreeting` thành chuỗi kỳ vọng sai:
+On a temporary lab branch, change the assertion in `createsGreeting` to an incorrect expected string:
 
 ~~~java
 assertEquals("Wrong greeting", service.greet("Maven"));
 ~~~
 
-Commit/PR thay đổi thử nghiệm nếu thuộc repository đào tạo, quan sát:
+Commit/PR the test change if using a training repository, and observe:
 
-- Maven fail ở unit-test phase.
-- Surefire có report failure.
-- Failsafe IT có thể chưa chạy và JaCoCo HTML report chưa được tạo.
-- GitHub Actions step upload có `always()`, vẫn cố lưu Surefire XML.
-- Job status cuối phải **FAIL**, không bị biến thành PASS.
+- Maven fails in the unit-test phase.
+- Surefire produces a failure report.
+- Failsafe ITs may not have run and the JaCoCo HTML report is not generated yet.
+- The GitHub Actions upload step with `always()` still attempts to save Surefire XML.
+- The final job status must be **FAIL**, not turned into PASS.
 
-Khôi phục assertion đúng rồi chạy lại. **Không đưa một lỗi giả vào nhánh release thật**.
+Restore the correct assertion and re-run. **Never push an intentional failure to a real release branch.**
 
-### Bài D — thêm coverage gate
+### Exercise D — Adding a Coverage Gate
 
-1. Bắt đầu từ POM có JaCoCo `prepare-agent` và `report`.
-2. Thêm `jacoco:check` tại `verify` với `LINE/COVEREDRATIO >= 0.80` theo mục 14.
-3. Chạy build và đối chiếu log check goal.
-4. Trong bản sao, giảm coverage có chủ đích và xác nhận gate fail.
-5. Khôi phục tests; không sửa threshold tùy tiện cho xanh.
-6. Giải thích vì sao `jacoco.exec` không phải XML mà PR dashboard có thể parse trực tiếp.
+1. Start from the POM with JaCoCo `prepare-agent` and `report`.
+2. Add `jacoco:check` at `verify` with `LINE/COVEREDRATIO >= 0.80` per section 14.
+3. Run the build and verify the `check` goal in the logs.
+4. In a copy, intentionally lower coverage and confirm the gate fails.
+5. Restore tests; never lower thresholds arbitrarily just to turn builds green.
+6. Explain why `jacoco.exec` is not an XML file that PR dashboards can parse directly.
 
-### Bài E — thiết kế multi-module/matrix
+### Exercise E — Multi-Module / Matrix Design
 
-Một repository có `api`, `core`, `service`, Java 17/21 matrix và integration tests chỉ ở service.
+A repository has `api`, `core`, `service`, a Java 17/21 matrix, and integration tests only in `service`.
 
-Hãy đề xuất:
+Propose:
 
-- Full Reactor verify job chạy ở đâu?
-- Khi chỉ test service, dùng `-pl :service -am` ra sao?
-- Có nên bật `failIfNoTests=true` cho mọi `packaging=pom` parent không?
-- Glob upload Surefire/Failsafe reports cần kiểu gì?
-- Artifact name chứa những dimensions nào để tránh collision?
-- Coverage aggregate phải làm thế nào để không lấy trung bình phần trăm sai?
-- Khi một matrix job fail, merge policy xử lý ra sao?
-- PR job có quyền publish/signing không?
+- Where should the full Reactor verify job run?
+- When testing only `service`, how is `-pl :service -am` used?
+- Should `failIfNoTests=true` be enabled on every `packaging=pom` parent?
+- What upload glob is needed for Surefire/Failsafe reports?
+- Which dimensions should the artifact name include to avoid collisions?
+- How should aggregate coverage be computed without averaging percentages incorrectly?
+- When one matrix job fails, how should the merge policy behave?
+- Should PR jobs have publish/signing permissions?
 
-**Định hướng:** một gate full Reactor ở commit phù hợp; chọn lọc phải bao gồm upstream; test-required policy theo module type; dùng `**/target/...` globs; unique per matrix; dùng JaCoCo aggregate đúng model; mọi required checks phải PASS; PR no release secrets.
+**Guidance:** one full Reactor gate on the appropriate commit; selective runs must include upstream modules; apply test-required policies by module type; use `**/target/...` globs; keep artifact names unique per matrix cell; use proper JaCoCo aggregation; require all mandatory checks to PASS; keep release secrets out of PRs.
 
-## 22. Checklist đưa một Maven CI pipeline vào vận hành
+## 22. Production Readiness Checklist for a Maven CI Pipeline
 
 **Checkout / toolchain:**
 
-- [ ] Trigger push/PR và branch filters đúng.
-- [ ] Checkout đúng commit/ref; SHA được ghi vào job logs.
-- [ ] JDK vendor/version và Maven runtime được kiểm chứng.
-- [ ] Compiler target phù hợp JDK.
-- [ ] Wrapper scripts/distribution được review nếu dùng.
-- [ ] Secrets/permissions không được cấp vượt nhu cầu.
+- [ ] Push/PR triggers and branch filters are accurate.
+- [ ] Checkout targets the right commit/ref; SHA is recorded in job logs.
+- [ ] JDK vendor/version and Maven runtime are verified.
+- [ ] Compiler target aligns with the JDK.
+- [ ] Wrapper scripts/distribution are reviewed if used.
+- [ ] Secrets/permissions are scoped strictly to what is needed.
 
 **Build:**
 
-- [ ] `mvn -B -ntp clean verify` thực sự được gọi.
-- [ ] Không dùng `-DskipTests`, `-fn`, `|| true` trong required gate.
-- [ ] Parent/plugins/executions được bind vào lifecycle dự định.
-- [ ] Surefire và Failsafe thực sự discover số tests mong đợi.
-- [ ] JaCoCo agent/report/check chạy đúng nếu policy yêu cầu.
-- [ ] CI không dùng binary module cũ thay source hiện tại ngoài ý định.
+- [ ] `mvn -B -ntp clean verify` is actually invoked.
+- [ ] `-DskipTests`, `-fn`, and `|| true` are absent from required gates.
+- [ ] Parent/plugins/executions are bound to the intended lifecycle phases.
+- [ ] Surefire and Failsafe discover the expected number of tests.
+- [ ] JaCoCo agent/report/check execute properly when required by policy.
+- [ ] CI does not silently consume stale module binaries instead of current sources.
 
-**Kết quả:**
+**Results:**
 
-- [ ] Surefire/Failsafe XML được tạo ở đúng paths.
-- [ ] JaCoCo XML/HTML được tạo khi verify đạt tới report phase.
-- [ ] Upload step chạy dù build FAIL; không che Maven exit code.
-- [ ] Không gán PASS nếu report không tồn tại hoặc test count = 0 ngoài policy.
-- [ ] Report parser/PR annotations được cấu hình riêng nếu cần.
-- [ ] Artifact names unique, retention và quyền tải phù hợp.
-- [ ] Reports/logs không vô tình chứa secrets.
-- [ ] Required status checks được branch protection sử dụng.
+- [ ] Surefire/Failsafe XMLs are generated at the expected paths.
+- [ ] JaCoCo XML/HTML are generated when `verify` reaches the report phase.
+- [ ] Upload step runs even on build FAIL without masking the Maven exit code.
+- [ ] Missing reports or 0 test counts are never marked PASS outside policy.
+- [ ] Report parser/PR annotations are configured separately if needed.
+- [ ] Artifact names are unique, with appropriate retention and download access.
+- [ ] Reports/logs never inadvertently expose secrets.
+- [ ] Required status checks are enforced by branch protection.
 
-**Mở rộng:**
+**Scale-out:**
 
-- [ ] Multi-module glob/report-aggregate đúng.
-- [ ] Matrix JDK/OS jobs có nhãn và artifact names riêng.
-- [ ] Flaky tests có nguyên nhân và evidence, không rerun để che failure.
-- [ ] Caches không làm nhiễm privileged publish job.
-- [ ] Publish/release tách khỏi PR verify và dùng approved commit/tag.
-- [ ] Build pipeline được review khi thay POM, plugins, wrapper hoặc CI workflow.
+- [ ] Multi-module globs and `report-aggregate` are properly configured.
+- [ ] Matrix JDK/OS jobs have distinct labels and artifact names.
+- [ ] Flaky tests are investigated for root cause and evidence rather than masked by reruns.
+- [ ] Caches cannot contaminate privileged publish jobs.
+- [ ] Publish/release is isolated from PR verify and uses approved commits/tags.
+- [ ] Build pipeline changes are reviewed when modifying POMs, plugins, wrapper, or CI workflows.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Một Maven CI đáng tin cậy không kết thúc ở "Maven chạy xong". Nó tạo **chuỗi bằng chứng** từ commit đã checkout đến kết quả thực thi của các quality gates và reports có thể đọc lại.
+A reliable Maven CI pipeline does not end at "Maven finished." It constructs a **chain of evidence** from the checked-out commit to the execution outcomes of quality gates and readable reports.
 
 ~~~text
-Checkout đúng source
+Checkout exact source
      │
      ▼
-JDK/Maven rõ phiên bản + cache có kiểm soát
+Versioned JDK/Maven + controlled cache
      │
      ▼
 clean verify
@@ -1329,19 +1329,19 @@ clean verify
                    Status check + triage + audit
 ~~~
 
-Ghi nhớ bảy điểm:
+Remember seven points:
 
-1. **Checkout SHA và JDK/Maven** là một phần kết quả kiểm chứng, không phải thông tin phụ.
-2. **`clean verify`** chạy cleanup và lifecycle đến verify, không tự publish artifact.
-3. **Surefire ở test, Failsafe ở integration-test/verify**; đặt tên test class và bind goals đúng.
-4. **JaCoCo report khác JaCoCo check**: có HTML/XML chưa đồng nghĩa đã enforcement threshold.
-5. **Upload reports sau failure** giúp debug, nhưng `always()` không tạo file chưa tồn tại và không được che failure status.
-6. **Cache, multi-module và matrix** cần phạm vi rõ để không xác nhận nhầm các modules/versions chưa được kiểm tra.
-7. **An toàn CI quan trọng như quality CI**: untrusted pull request không được nhận quyền release, token ký hoặc cache privileged.
+1. **Checkout SHA and JDK/Maven** are part of the verification result, not secondary details.
+2. **`clean verify`** cleans prior outputs and runs the lifecycle through `verify`, without publishing artifacts.
+3. **Surefire at `test`, Failsafe at `integration-test`/`verify`**; name test classes and bind goals properly.
+4. **JaCoCo `report` differs from JaCoCo `check`**: generating HTML/XML does not enforce a threshold.
+5. **Uploading reports on failure** aids debugging, yet `always()` never fabricates missing files and must never hide a failing status.
+6. **Caching, multi-module builds, and matrices** need clear scoping so untested modules or versions are not falsely certified.
+7. **CI security is as important as CI quality**: untrusted pull requests must never receive release permissions, signing keys, or privileged caches.
 
-Khi làm tốt, CI trả lời không chỉ "xanh/đỏ", mà còn "xanh/đỏ **vì đâu, bằng chứng gì, trong môi trường nào, trên commit nào**".
+Done well, CI answers not merely "green or red," but "green or red **why, with what evidence, in which environment, and on which commit**."
 
-## Tài liệu chính thức và tham khảo kỹ thuật
+## Official Documentation and Technical References
 
 - Apache Maven — Introduction to the Build Lifecycle: https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html
 - Apache Maven — Guide to Working with Multiple Modules: https://maven.apache.org/guides/mini/guide-multiple-modules.html

@@ -1,69 +1,69 @@
-# Thiết kế shard size và tránh quá nhiều shard nhỏ
+# Designing Shard Size and Avoiding Too Many Small Shards
 
-Kích thước shard ảnh hưởng trực tiếp đến khả năng lập chỉ mục, tìm kiếm, phục hồi và mở rộng Elasticsearch. Quá nhiều shard nhỏ làm tăng chi phí quản lý và khiến một truy vấn phải làm việc với nhiều shard hơn cần thiết. Shard quá lớn lại mất nhiều thời gian phục hồi hoặc di chuyển, có thể tập trung tải lên một vài node và làm giảm tính linh hoạt khi phân phối công việc. Thiết kế tốt bắt đầu từ lượng dữ liệu primary dự kiến, kiểu truy vấn, tốc độ ghi, thời gian lưu trữ và năng lực phần cứng.
+Shard size directly affects Elasticsearch's indexing performance, search performance, recovery, and scalability. Too many small shards increase management overhead and force a query to touch more shards than necessary. Conversely, shards that are too large take a long time to recover or relocate, can concentrate load onto a few nodes, and reduce flexibility when distributing work. Good design starts from expected primary data volume, query patterns, write rate, retention period, and hardware capacity.
 
-Bài học này thuộc module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch. Trong chương **Tối ưu ghi và dung lượng**, bài này tập trung vào cách chọn số primary shard, ước lượng kích thước mỗi shard, kiểm soát số shard phát sinh theo thời gian và xử lý index đã được tạo với kích thước chưa phù hợp.
+This lesson belongs to the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches indexing, full-text search, and document analytics—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—alongside hands-on shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. Within the **Indexing and Storage Optimization** chapter, this lesson focuses on choosing the number of primary shards, estimating the size of each shard, controlling shard growth over time, and handling indexes already created with suboptimal sizing.
 
-## 1. Hiểu shard và kích thước shard
+## 1. Understanding Shards and Shard Size
 
-Một Elasticsearch index được chia thành một hoặc nhiều **primary shard**. Mỗi primary shard là một Lucene index độc lập, chứa một phần document của Elasticsearch index. Khi ghi document, Elasticsearch lấy giá trị routing, băm giá trị đó rồi ánh xạ kết quả vào số primary shard; mặc định giá trị routing chính là **_id**. Primary shard được chọn chịu trách nhiệm xử lý thao tác ghi cho document và các replica tương ứng.
+An Elasticsearch index is divided into one or more **primary shards**. Each primary shard is an independent Lucene index holding a subset of the Elasticsearch index's documents. When writing a document, Elasticsearch takes a routing value, hashes it, and maps the result to a primary shard; by default, the routing value is **_id**. The selected primary shard is responsible for processing the write operation for the document and its corresponding replicas.
 
-**Replica shard** là bản sao của primary shard. Replica có thể phục vụ truy vấn tìm kiếm và thay thế primary khi node gặp sự cố, tùy tình trạng cluster và việc phân bổ shard. Replica tăng số shard copy và dung lượng đĩa cần dùng; nó không chia nhỏ dữ liệu primary thành nhiều phần hơn.
+A **replica shard** is a copy of a primary shard. Replicas can serve search queries and replace primaries when a node fails, depending on cluster state and shard allocation. Replicas increase the number of shard copies and disk space required; they do not split primary data into smaller pieces.
 
-Cần phân biệt ba khái niệm:
+Three concepts must be distinguished:
 
-- **Số primary shard**: số phân vùng dữ liệu logic của index. Giá trị này được quyết định khi tạo index.
-- **Số replica**: số bản sao bổ sung cho mỗi primary shard. Giá trị có thể thay đổi bằng index settings.
-- **Kích thước shard**: lượng dữ liệu mà một shard copy lưu trên đĩa. Khi tính kích thước để thiết kế primary shard, cần xem dung lượng primary, không cộng replica vào tử số.
+- **Primary shard count**: the number of logical data partitions of an index. This value is fixed when creating the index.
+- **Replica count**: the number of extra copies for each primary shard. This value can be changed via index settings.
+- **Shard size**: the amount of data stored on disk by one shard copy. When calculating size to design primary shards, look at primary data size—do not add replicas into the numerator.
 
-Ví dụ, một index có 4 primary shard và 1 replica có 8 shard copy. Nếu mỗi primary shard lưu khoảng 25 GB, tổng dung lượng dữ liệu của primary là khoảng 100 GB; các replica làm dung lượng lưu trữ của index tăng lên khoảng 200 GB, chưa tính translog, segment merge tạm thời và khoảng trống vận hành.
+For example, an index with 4 primary shards and 1 replica has 8 shard copies. If each primary shard stores about 25 GB, total primary data is about 100 GB; replicas bring the index's storage footprint to about 200 GB, excluding translogs, temporary merge segments, and operational headroom.
 
-Số byte trên đĩa không bằng kích thước JSON đầu vào. Mapping, analyzer, doc values, inverted index, stored fields, compression, số lượng field và đặc điểm dữ liệu đều ảnh hưởng dung lượng. Hãy dùng số liệu của index đại diện sau khi đã nạp dữ liệu và merge ổn định để dự báo.
+Bytes on disk do not equal raw JSON input size. Mappings, analyzers, doc values, inverted indexes, stored fields, compression, field counts, and data characteristics all influence storage size. Use measurements from a representative index after data has been loaded and merges have settled to forecast capacity.
 
-## 2. Vì sao shard quá nhỏ gây tốn tài nguyên?
+## 2. Why Do Overly Small Shards Waste Resources?
 
-Một shard nhỏ vẫn cần được cluster quản lý như một shard độc lập. Khi số shard tăng cao, chi phí quản lý cộng dồn:
+Even a small shard must still be managed by the cluster as an independent shard. As shard count climbs, management overhead compounds:
 
-- **Bộ nhớ và metadata:** mỗi shard có cấu trúc metadata, trạng thái, mapping và các cấu trúc phục vụ truy vấn. Số shard lớn có thể làm tăng heap và chi phí quản lý cluster state, đặc biệt khi có nhiều index và mapping phức tạp.
-- **Segment và file handle:** mỗi shard quản lý các Lucene segment và file tương ứng. Nhiều shard, mỗi shard có nhiều segment, làm tăng số cấu trúc cần theo dõi và thao tác.
-- **Fan-out truy vấn:** truy vấn trên nhiều index hoặc toàn bộ cluster có thể phải gửi công việc đến nhiều shard rồi tổng hợp kết quả. Nhiều shard nhỏ làm tăng số lần điều phối, request nội bộ và kết quả trung gian.
-- **Indexing và merge:** mỗi shard có buffer, refresh, flush và segment merge riêng. Dữ liệu bị chia thành quá nhiều shard có thể làm tăng công việc nền và phân mảnh tài nguyên.
-- **Recovery và relocation:** khi node rời cluster hoặc shard được phân bổ lại, Elasticsearch phải khôi phục hoặc sao chép nhiều shard copy. Một lượng lớn shard nhỏ vẫn tạo ra nhiều tác vụ, metadata và kết nối cần điều phối.
-- **Vận hành:** danh sách shard dài làm việc kiểm tra allocation, snapshot, restore, rolling restart và xử lý sự cố phức tạp hơn.
+- **Memory and metadata:** every shard maintains metadata, state, mappings, and query-serving structures. Large shard counts can inflate heap usage and cluster state management overhead, especially with many indexes and complex mappings.
+- **Segments and file handles:** every shard manages its own Lucene segments and associated files. Many shards, each with many segments, increase the number of structures to track and operate on.
+- **Query fan-out:** queries spanning multiple indexes or the entire cluster may have to dispatch work to many shards and aggregate results. Many small shards increase coordination steps, internal requests, and intermediate results.
+- **Indexing and merging:** each shard has its own buffers, refreshes, flushes, and segment merges. Splitting data across too many shards increases background work and fragments resources.
+- **Recovery and relocation:** when a node leaves the cluster or shards are reallocated, Elasticsearch must recover or copy many shard copies. A huge number of small shards still generates many tasks, metadata updates, and connections to coordinate.
+- **Operations:** long shard lists complicate allocation checks, snapshots, restores, rolling restarts, and incident troubleshooting.
 
-Một index có hàng trăm shard chỉ vài trăm MB thường là dấu hiệu cần xem lại cách chia index, rollover hoặc số primary shard. Tuy nhiên, không có một con số shard duy nhất phù hợp cho mọi cluster: chi phí thực tế còn phụ thuộc mapping, số segment, số field, cache, workload và cấu hình node.
+An index with hundreds of shards of only a few hundred MB each usually signals a need to revisit index splitting, rollover, or primary shard counts. However, there is no single shard count that fits every cluster: actual overhead also depends on mappings, segment counts, field counts, caches, workload, and node configuration.
 
-## 3. Vì sao shard quá lớn cũng không tốt?
+## 3. Why Are Overly Large Shards Also Problematic?
 
-Shard lớn giảm số lượng shard cần quản lý, nhưng có những đánh đổi:
+Large shards reduce the number of shards to manage, but introduce trade-offs:
 
-- **Thời gian phục hồi dài:** node mới hoặc shard replica cần sao chép nhiều dữ liệu hơn. Trong thời gian phục hồi, cluster có thể thiếu replica và chịu thêm tải mạng, đĩa, CPU.
-- **Di chuyển và cân bằng chậm:** relocation một shard lớn tiêu tốn băng thông và I/O lâu hơn. Khi node mất cân bằng, việc đưa cluster về trạng thái ổn định có thể kéo dài.
-- **Ít lựa chọn phân phối:** nếu index chỉ có một hoặc hai primary shard, số đơn vị công việc có thể phân bổ độc lập bị giới hạn. Một shard nóng có thể trở thành điểm nghẽn.
-- **Khó điều chỉnh tăng trưởng:** một index có primary shard quá lớn có thể cần reindex hoặc split để tăng số phân vùng; cả hai đều tiêu tốn tài nguyên và cần kế hoạch chuyển đổi.
-- **Phạm vi ảnh hưởng lớn hơn:** khi một shard lớn bị phục hồi, merge hoặc chịu truy vấn nặng, thời gian và tài nguyên cần thiết thường đáng kể hơn một shard nhỏ.
+- **Long recovery times:** new nodes or replica shards must copy more data. During recovery, the cluster may lack full redundancy and carry extra network, disk, and CPU load.
+- **Slow relocation and rebalancing:** moving a large shard consumes bandwidth and I/O for longer. When nodes become imbalanced, returning the cluster to a steady state can drag out.
+- **Fewer distribution options:** if an index has only one or two primary shards, the number of independently allocatable units of work is limited. A hot shard can become a bottleneck.
+- **Harder to scale with growth:** an index with oversized primary shards may require reindexing or splitting to increase partition count; both consume resources and require a cutover plan.
+- **Larger blast radius:** when a large shard undergoes recovery, merging, or heavy queries, the time and resources consumed are typically much greater than for a smaller shard.
 
-Mục tiêu là cân bằng giữa chi phí quản lý, khả năng song song, tốc độ phục hồi và yêu cầu tìm kiếm. Không nên chọn số shard chỉ dựa trên tổng số node hoặc mong muốn có một shard trên mỗi node.
+The goal is balancing management overhead, parallelism, recovery speed, and search requirements. Avoid choosing shard count solely based on total node count or a desire to have one shard per node.
 
-## 4. Chọn kích thước mục tiêu
+## 4. Choosing a Target Size
 
-Với nhiều workload Elasticsearch thông dụng, **10–50 GB cho mỗi primary shard** là khoảng khởi đầu thường được dùng để thiết kế và benchmark. Đây là kinh nghiệm tham khảo, không phải giới hạn cứng. Một shard 8 GB có thể hợp lý cho index nhỏ hoặc dữ liệu có yêu cầu phục hồi rất nhanh; một shard lớn hơn có thể phù hợp với workload tuần tự, ít truy vấn hoặc dung lượng lưu trữ đặc thù nếu thời gian recovery được chấp nhận.
+For many general Elasticsearch workloads, **10–50 GB per primary shard** is a common starting range for design and benchmarking. This is a practical reference guideline, not a hard limit. An 8 GB shard may make sense for a small index or data requiring very fast recovery; a larger shard may fit sequential, low-query workloads or specialized storage setups if recovery time is acceptable.
 
-Khi chọn điểm mục tiêu trong khoảng này, hãy xét:
+When picking a target within this range, evaluate:
 
-- **Tốc độ ghi:** workload ingest cao có thể cần nhiều primary shard để phân phối indexing và merge. Số shard tăng cũng làm tăng chi phí điều phối, nên cần load test.
-- **Độ trễ tìm kiếm:** truy vấn trên nhiều shard có thêm chi phí fan-out và reduce. Nếu ứng dụng thường truy vấn một index nhỏ hoặc một tập dữ liệu giới hạn, số shard thấp có thể hiệu quả hơn.
-- **Kích thước document và mapping:** số document không đủ để dự đoán dung lượng. Document có nhiều field, nested object, text dài hoặc vector có thể chiếm dung lượng rất khác nhau.
-- **Thời gian recovery:** shard phải được khôi phục trong khoảng thời gian vận hành chấp nhận được. Shard càng lớn, việc copy và dựng lại dữ liệu thường càng lâu.
-- **Phần cứng:** tốc độ đĩa, IOPS, throughput mạng, CPU, heap và số node data ảnh hưởng giới hạn thực tế.
-- **Tính chất dữ liệu:** dữ liệu time-series thường tăng theo thời gian và có retention; dữ liệu giao dịch lâu dài có thể cần index ổn định hoặc rollover theo dung lượng.
-- **Số shard trên mỗi node:** cần tính cả primary và replica của tất cả index đang hoạt động, không chỉ một index riêng lẻ.
+- **Write throughput:** high-ingest workloads may need more primary shards to distribute indexing and merges. More shards also raise coordination overhead, so load testing is needed.
+- **Search latency:** querying across many shards adds fan-out and reduce overhead. If the application frequently queries a small index or bounded dataset, fewer shards may perform better.
+- **Document size and mapping:** document count alone is not enough to predict disk size. Documents with many fields, nested objects, long text, or vectors can occupy vastly different amounts of space.
+- **Recovery time:** shards must recover within an operationally acceptable window. Larger shards generally take longer to copy and rebuild.
+- **Hardware:** disk speed, IOPS, network throughput, CPU, heap, and data node count shape practical limits.
+- **Data characteristics:** time-series data typically grows over time with a retention window; long-lived transactional data may require stable indexes or size-based rollover.
+- **Shards per node:** count both primaries and replicas across all active indexes, not just one index in isolation.
 
-Không dùng một quy tắc cứng kiểu “mỗi GB heap luôn chứa được N shard” để thay thế đo đạc. Số shard an toàn còn tùy mapping, segment, query cache, field data, số index và workload. Theo dõi heap, CPU, số file, segment count, thời gian GC và cluster state trong tải thực tế.
+Do not use a rigid rule like "each GB of heap always holds N shards" as a substitute for measurement. Safe shard counts depend on mappings, segments, query caches, field data, index counts, and workload. Monitor heap, CPU, open file counts, segment counts, GC times, and cluster state under realistic load.
 
-## 5. Tính số primary shard từ dung lượng dữ liệu
+## 5. Calculating Primary Shard Count from Data Volume
 
-Ước lượng bằng dung lượng **primary data** dự kiến và kích thước mục tiêu mỗi primary shard:
+Estimate using projected **primary data** volume and the target size per primary shard:
 
 \[
 N_{\text{primary}} =
@@ -72,21 +72,21 @@ N_{\text{primary}} =
 \right\rceil
 \]
 
-Trong đó:
+Where:
 
-- \(D_{\text{primary}}\) là dung lượng primary dự kiến của index sau khi nạp dữ liệu đại diện.
-- \(S_{\text{target}}\) là kích thước mục tiêu của một primary shard.
-- Hàm làm tròn lên bảo đảm không vượt quá mục tiêu chỉ vì phần dư.
+- \(D_{\text{primary}}\) is the expected primary volume of the index after loading representative data.
+- \(S_{\text{target}}\) is the target size of a single primary shard.
+- The ceiling function ensures the target is not exceeded merely due to remainder volume.
 
-Ví dụ, một index dự kiến có 180 GB primary data và mục tiêu là 30 GB mỗi primary shard:
+For example, an index projected to hold 180 GB of primary data with a target of 30 GB per primary shard:
 
 \[
 N_{\text{primary}} = \lceil 180 / 30 \rceil = 6
 \]
 
-Bắt đầu với 6 primary shard, sau đó benchmark để xem indexing throughput, search latency, recovery và phân bố shard có đáp ứng yêu cầu không.
+Start with 6 primary shards, then benchmark to check whether indexing throughput, search latency, recovery, and shard distribution meet requirements.
 
-Đối với dữ liệu tăng theo ngày, có thể tính trên lượng primary data của mỗi backing index:
+For daily growing data, you can calculate based on the primary data volume per backing index:
 
 \[
 N_{\text{primary/index}} =
@@ -95,71 +95,71 @@ N_{\text{primary/index}} =
 \right\rceil
 \]
 
-Ví dụ, nếu một ngày tạo ra khoảng 90 GB primary data và mục tiêu là 30 GB mỗi shard, một index theo ngày có thể bắt đầu với 3 primary shard. Nếu dữ liệu tăng gấp đôi theo mùa hoặc chiến dịch, hãy kiểm tra khả năng rollover sớm và dự báo tăng trưởng.
+For example, if one day generates about 90 GB of primary data and the target is 30 GB per shard, a daily index can start with 3 primary shards. If volume doubles seasonally or during campaigns, verify early rollover behavior and forecast growth.
 
-### Dùng số liệu nào để ước lượng?
+### Which metric should be used for estimation?
 
-Với index đang chạy, xem **pri.store.size** để lấy tổng dung lượng primary và **store.size** để xem dung lượng cả primary lẫn replica. Không dùng **store.size** để tính số primary shard vì nó đã bao gồm replica.
+For running indexes, check **`pri.store.size`** for total primary volume and **`store.size`** for combined primary and replica volume. Never use **`store.size`** to calculate primary shard count because it already includes replicas.
 
 ~~~http
 GET _cat/indices?v&h=health,status,index,pri,rep,docs.count,pri.store.size,store.size&s=index
 ~~~
 
-Xem kích thước từng shard để phát hiện phân bố lệch:
+Inspect individual shard sizes to spot skewed distribution:
 
 ~~~http
 GET _cat/shards?v&h=index,shard,prirep,state,docs,store,node&s=index,shard
 ~~~
 
-Nếu shard có kích thước chênh lệch lớn, không nên chỉ lấy tổng dung lượng chia đều cho số shard rồi kết luận. Kiểm tra custom routing, phân bố document, tốc độ ghi và các shard nóng. Một shard lớn bất thường có thể khiến rollover theo dung lượng kích hoạt sớm hoặc tạo điểm nóng.
+If shard sizes vary widely, do not simply divide total size evenly across shard count and stop there. Check custom routing, document distribution, write rates, and hot shards. An abnormally large shard can trigger size-based rollover prematurely or create a hotspot.
 
-Với index mới, hãy tạo một index thử nghiệm có mapping, analyzer và cấu hình tương tự production, nạp tập dữ liệu đại diện rồi đo **pri.store.size**. Nếu mới chỉ có JSON thô, hãy nạp thử để đo tỷ lệ giữa dung lượng nguồn và dung lượng index thực tế. Đừng dự báo bằng kích thước file JSON hoặc kích thước request bulk đơn thuần.
+For a new index, create a test index with production-like mappings, analyzers, and settings, ingest a representative sample, and measure **`pri.store.size`**. If you only have raw JSON, run a test ingest to measure the ratio between source size and actual indexed size. Never forecast purely from JSON file size or bulk request payload size.
 
-## 6. Tính tổng shard copy và dung lượng lưu trữ
+## 6. Calculating Total Shard Copies and Storage Capacity
 
-Mỗi primary shard có thể có nhiều replica. Nếu một index có \(P\) primary shard và \(R\) replica cho mỗi primary, tổng số shard copy là:
+Each primary shard can have multiple replicas. If an index has \(P\) primary shards and \(R\) replicas per primary, the total number of shard copies is:
 
 \[
 N_{\text{copies}} = P \times (1 + R)
 \]
 
-Nếu có nhiều index hoặc backing index:
+Across multiple indexes or backing indexes:
 
 \[
 N_{\text{cluster}} =
 \sum_{i=1}^{n} P_i \times (1 + R_i)
 \]
 
-Ví dụ, một index có 6 primary và 1 replica sẽ có 12 shard copy. Nếu có 30 backing index cùng cấu hình, chúng tạo ra 360 shard copy trên cluster.
+For example, an index with 6 primaries and 1 replica has 12 shard copies. Across 30 backing indexes with the same configuration, they produce 360 shard copies in the cluster.
 
-Replica không làm giảm kích thước primary shard. Replica chủ yếu tăng tính sẵn sàng và khả năng phục vụ search; mỗi replica vẫn cần dung lượng đĩa và tài nguyên để indexing, refresh, merge và recovery.
+Replicas do not reduce primary shard size. Replicas primarily increase availability and search serving capacity; each replica still requires disk space and resources for indexing, refreshing, merging, and recovery.
 
-Ước lượng dung lượng dữ liệu trên đĩa:
+Estimating data footprint on disk:
 
 \[
 D_{\text{copies}} \approx
 D_{\text{primary}} \times (1 + R)
 \]
 
-Đây là ước lượng dung lượng shard copy, chưa phải dung lượng đĩa cần cấp phát cuối cùng. Hệ thống còn cần khoảng trống cho translog, segment merge, recovery, snapshot hoạt động, biến động tăng trưởng và disk watermark. Cần duy trì headroom đủ để node tiếp tục hoạt động khi một shard được di chuyển hoặc phục hồi.
+This estimates shard copy storage, not the final disk capacity to provision. The system also needs space for translogs, segment merges, recovery, active snapshots, growth spikes, and disk watermarks. Maintain enough headroom so nodes continue operating when a shard is relocated or recovered.
 
-Ví dụ: một ngày tạo 90 GB primary data, retention 30 ngày và 1 replica:
+Example: 90 GB of primary data per day, 30-day retention, and 1 replica:
 
-- Primary data đang lưu khoảng \(90 \times 30 = 2.700\) GB.
-- Tổng shard copy cần lưu khoảng \(2.700 \times 2 = 5.400\) GB.
-- Nếu mỗi backing index có 3 primary shard, 30 backing index tạo \(3 \times 30 \times 2 = 180\) shard copy.
+- Stored primary data is roughly \(90 \times 30 = 2,700\) GB.
+- Total shard copies require roughly \(2,700 \times 2 = 5,400\) GB.
+- If each backing index has 3 primary shards, 30 backing indexes create \(3 \times 30 \times 2 = 180\) shard copies.
 
-Dung lượng thực tế cần lớn hơn 5.400 GB để có khoảng trống vận hành. Không nên cấp đĩa đúng bằng tổng shard copy rồi chờ disk watermark mới mở rộng.
+Actual disk provisioning needs to exceed 5,400 GB to preserve operational headroom. Never size disks to match exact shard copy volume and wait until disk watermarks fire before expanding.
 
-## 7. Thiết kế số shard cho dữ liệu time-series
+## 7. Designing Shard Counts for Time-Series Data
 
-Log, metric và event thường tăng đều theo thời gian, được truy vấn theo khoảng thời gian và có chính sách retention. Nếu tạo một index mới cho mỗi giờ hoặc mỗi ngày với quá nhiều primary shard, cluster có thể tích lũy hàng nghìn shard nhỏ.
+Logs, metrics, and events typically grow steadily over time, are queried by time range, and have retention policies. Creating a new index every hour or day with too many primary shards can accumulate thousands of tiny shards in the cluster.
 
-**Data stream** kết hợp backing index và rollover là một cách phù hợp cho nhiều workload append-only có trường timestamp. Một data stream có write index hiện tại; khi rollover, Elasticsearch tạo backing index mới và chuyển thao tác ghi sang index mới. Các backing index cũ tiếp tục phục vụ truy vấn cho đến khi bị xóa theo lifecycle policy.
+A **data stream** combining backing indexes and rollover is a suitable pattern for many append-only workloads with a timestamp field. A data stream maintains a current write index; on rollover, Elasticsearch creates a new backing index and routes writes to it. Older backing indexes continue serving queries until deleted according to a lifecycle policy.
 
-Chọn số primary shard trong index template dựa trên dung lượng dữ liệu dự kiến của mỗi backing index. Dùng điều kiện rollover để giới hạn kích thước của primary shard lớn nhất, đồng thời dùng điều kiện tuổi hoặc số document để tránh backing index tồn tại quá lâu khi lưu lượng thấp.
+Choose the primary shard count in the index template based on the projected data size of each backing index. Use rollover conditions to cap the size of the largest primary shard, while also using an age or document-count condition to prevent backing indexes from lingering too long during low traffic.
 
-Ví dụ policy dưới đây rollover khi primary shard lớn nhất đạt 30 GB hoặc index đạt một ngày tuổi; điều kiện nào đến trước sẽ kích hoạt rollover. Sau 30 ngày, index đủ tuổi sẽ bị xóa theo delete phase:
+The example policy below rolls over when the largest primary shard reaches 30 GB or the index reaches one day of age, whichever comes first. After 30 days, eligible indexes are deleted in the delete phase:
 
 ~~~json
 PUT _ilm/policy/logs-rollover-policy
@@ -185,7 +185,7 @@ PUT _ilm/policy/logs-rollover-policy
 }
 ~~~
 
-Tạo composable index template cho data stream:
+Create a composable index template for the data stream:
 
 ~~~json
 PUT _index_template/logs-template
@@ -215,13 +215,13 @@ PUT _index_template/logs-template
 }
 ~~~
 
-Tạo data stream:
+Create the data stream:
 
 ~~~http
 PUT _data_stream/logs-app
 ~~~
 
-Ghi document có timestamp:
+Write a document with a timestamp:
 
 ~~~http
 POST logs-app/_doc
@@ -232,49 +232,49 @@ POST logs-app/_doc
 }
 ~~~
 
-Trong ví dụ, template đặt 3 primary shard cho mỗi backing index. Điều kiện **max_primary_shard_size** theo dõi shard primary lớn nhất, không phải tổng dung lượng toàn index. Nếu mỗi primary shard đạt khoảng 30 GB, tổng primary data của backing index có thể vào khoảng 90 GB. Số liệu thực tế có thể thấp hơn hoặc lệch giữa các shard.
+In this example, the template sets 3 primary shards per backing index. The **`max_primary_shard_size`** condition tracks the largest primary shard, not the total size of the entire index. If each primary shard reaches about 30 GB, total primary data of the backing index can reach roughly 90 GB. Actual figures may be lower or uneven across shards.
 
-Rollover conditions là ngưỡng kích hoạt, không phải lịch đóng index chính xác đến từng giây. ILM kiểm tra và thực hiện hành động theo chu kỳ của nó; backing index có thể vượt ngưỡng một khoảng trước khi rollover hoàn tất. Điều kiện tuổi giúp kiểm soát index có lưu lượng thấp, còn điều kiện kích thước bảo vệ index có lưu lượng cao.
+Rollover conditions are trigger thresholds, not second-accurate scheduled index closures. ILM polls and executes actions on its own schedule; a backing index may exceed a threshold briefly before rollover completes. The age condition reins in low-traffic indexes, while the size condition protects high-traffic indexes.
 
-Với workload dùng index alias truyền thống, có thể cấu hình ILM rollover alias và đặt write index. Với data stream, không cần tự quản lý write alias. Hãy chọn một mô hình ghi nhất quán và kiểm tra template thực sự được áp dụng cho index mới.
+For workloads using traditional index aliases, you can configure an ILM rollover alias and designate a write index. With a data stream, you do not have to manage a write alias manually. Pick a consistent write pattern and verify that the template is actually applied to newly created indexes.
 
-## 8. Chọn replica và phân bổ trên node
+## 8. Choosing Replicas and Node Allocation
 
-Số replica cần được chọn theo yêu cầu sẵn sàng, topology và tải search. Một replica giúp có bản sao shard trên node khác và có thể tăng năng lực phục vụ tìm kiếm. Tuy nhiên, tăng replica làm tăng dung lượng, số shard copy, lưu lượng indexing tới các bản sao và công việc recovery.
+Replica count should match availability, topology, and search load requirements. Having a replica places a shard copy on another node and can expand search serving capacity. However, adding replicas increases disk usage, shard copy counts, replication indexing traffic, and recovery work.
 
-Một số nguyên tắc:
+Key principles:
 
-- Bảo đảm primary và replica của cùng shard không nằm trên cùng node. Elasticsearch allocation awareness và shard allocation decider hỗ trợ phân phối theo node hoặc attribute.
-- Với cluster nhiều zone, dùng awareness theo zone để tránh đặt mọi bản sao trong một vùng lỗi.
-- Không đặt replica bằng số node chỉ để “tận dụng” cluster. Số replica cần theo mục tiêu availability và search throughput.
-- Đánh giá số shard copy trên từng node sau khi tính tất cả index đang hoạt động, bao gồm index cũ còn trong retention.
-- Đừng kỳ vọng replica giải quyết một primary shard quá lớn hoặc routing skew. Replica có cùng dữ liệu và kích thước logic với primary.
+- Ensure a primary and replica of the same shard are never placed on the same node. Elasticsearch allocation awareness and shard allocation deciders support distribution across nodes or attributes.
+- In multi-zone clusters, use zone-based awareness to avoid placing all copies in a single failure domain.
+- Do not set replicas equal to node count merely to "utilize" the cluster. Replica count should follow availability and search throughput goals.
+- Evaluate shard copy counts per node across all active indexes, including older indexes still within retention.
+- Do not expect replicas to fix an oversized primary shard or routing skew. A replica has the same data and logical size as its primary.
 
-Nếu một cluster có quá ít node data so với số shard copy, một node có thể nhận quá nhiều shard và trở thành điểm nóng. Nếu có nhiều node nhưng index chỉ có một primary shard, khả năng phân phối indexing của index đó vẫn bị giới hạn. Cần thiết kế primary count và replica count cùng với topology thực tế.
+If a cluster has too few data nodes relative to shard copy count, individual nodes may hold too many shards and become hotspots. Conversely, if there are many nodes but an index has only one primary shard, that index's write distribution remains constrained. Design primary count and replica count together with actual topology.
 
-## 9. Routing và phân bố dữ liệu
+## 9. Routing and Data Distribution
 
-Mặc định, Elasticsearch dùng **_id** làm routing value rồi băm giá trị đó để chọn primary shard theo số shard hiện có. Cách này thường phân bố document khá đều khi ID có tính phân tán tốt. Custom routing cho phép đưa các document liên quan về cùng shard, ví dụ theo **tenant_id** hoặc **customer_id**, giúp một số truy vấn chỉ cần đọc một phần index.
+By default, Elasticsearch uses **`_id`** as the routing value and hashes it to select a primary shard among the existing shards. This usually distributes documents fairly evenly when IDs have good entropy. Custom routing lets you co-locate related documents on the same shard—for example, by **`tenant_id`** or **`customer_id`**—so certain queries only need to read part of an index.
 
-Custom routing có thể giảm fan-out nhưng làm tăng nguy cơ shard skew. Nếu một tenant hoặc một khóa có lưu lượng lớn, nhiều document có thể dồn vào một shard, khiến shard đó lớn hơn và nóng hơn các shard còn lại. Kích thước trung bình của index khi đó che giấu vấn đề phân bố không đều.
+Custom routing can reduce fan-out, but increases the risk of shard skew. If one tenant or key carries heavy volume, many documents can pile onto a single shard, making that shard larger and hotter than the rest. Index-wide averages will then mask the uneven distribution.
 
-Khi cân nhắc routing:
+When considering routing:
 
-- Đo số document và dung lượng trên từng primary shard, không chỉ tổng index.
-- Xác định phân phối tần suất theo routing key và các tenant lớn bất thường.
-- Kiểm tra truy vấn có luôn gửi đúng routing value hay vẫn broadcast đến mọi shard.
-- Tránh dùng một routing key có cardinality thấp nếu dữ liệu hoặc lưu lượng không cân bằng.
-- Kiểm tra **routing_partition_size** nếu thiết kế cần phân tán một routing key qua một nhóm shard; đây là quyết định mapping/index-time và cần đánh giá trước khi tạo index.
+- Measure document counts and disk size per primary shard, not just index totals.
+- Inspect frequency distributions by routing key and identify unusually large tenants.
+- Verify whether queries consistently pass the proper routing value or still broadcast to all shards.
+- Avoid using a low-cardinality routing key if data or traffic is unbalanced.
+- Check **`routing_partition_size`** if the design needs to spread a single routing key across a subset of shards; this is a mapping/index-time decision that must be evaluated before index creation.
 
-Không chọn số primary shard chỉ bằng cách chia đều dung lượng nếu custom routing khiến phân bố không đồng đều. Hãy benchmark với phân phối dữ liệu gần production.
+Never pick a primary shard count simply by dividing total volume evenly if custom routing creates skewed distribution. Benchmark with a data distribution close to production.
 
-## 10. Điều chỉnh index đã tồn tại
+## 10. Adjusting Existing Indexes
 
-Số primary shard là thuộc tính tĩnh của index. Không thể đổi trực tiếp **index.number_of_shards** của một index đã tạo bằng update settings như cách thay đổi **number_of_replicas**. Khi số shard hiện tại không còn phù hợp, cần tạo index khác bằng một trong các cách sau.
+The primary shard count is a static property of an index. You cannot change **`index.number_of_shards`** on an existing index via update settings the way you change **`number_of_replicas`**. When the current shard count no longer fits, you need to create another index using one of the following approaches.
 
-### Reindex sang index mới
+### Reindexing into a new index
 
-Reindex phù hợp khi cần thay đổi số primary shard, mapping, analyzer hoặc chuẩn hóa dữ liệu. Tạo index đích với settings và mapping mong muốn, sau đó copy document từ index nguồn:
+Reindex is appropriate when you need to change primary shard count, mappings, analyzers, or normalize data. Create the destination index with the desired settings and mappings, then copy documents from the source index:
 
 ~~~json
 PUT products-v2
@@ -308,46 +308,46 @@ POST _reindex
 }
 ~~~
 
-Sau khi kiểm tra document count, mapping, truy vấn và ứng dụng, có thể chuyển alias đọc/ghi sang index mới. Với hệ thống vẫn đang ghi, cần kế hoạch đồng bộ các thay đổi phát sinh trong thời gian reindex: tạm dừng ghi, dual-write có kiểm soát hoặc dùng cơ chế bắt kịp thay đổi. Chỉ cutover sau khi xác nhận dữ liệu đã đầy đủ và nhất quán.
+After verifying document counts, mappings, queries, and application behavior, you can switch read/write aliases to the new index. For systems still receiving writes, plan how to sync changes occurring during reindex: pause writes, perform controlled dual-writes, or run a catch-up pass. Cut over only after confirming data completeness and consistency.
 
-### Shrink khi muốn giảm số shard
+### Shrinking to reduce shard count
 
-Shrink tạo index mới với số primary shard ít hơn index nguồn. Thao tác này có điều kiện về allocation: index nguồn phải ở trạng thái phù hợp, các shard primary cần được đưa về cùng một node theo yêu cầu của thao tác, và index thường phải được đặt read-only trong quá trình shrink. Số shard đích phải phù hợp với số shard nguồn và ràng buộc của Elasticsearch.
+Shrink creates a new index with fewer primary shards than the source index. This operation imposes allocation prerequisites: the source index must be in an eligible state, primary shards must be relocated onto the same node as required by the operation, and the index typically must be marked read-only during shrinking. The target shard count must be a valid divisor/factor compatible with the source shard count and Elasticsearch constraints.
 
-Shrink hữu ích khi index cũ đã hoàn tất ghi, có nhiều shard nhỏ và muốn giảm overhead lưu trữ hoặc truy vấn. Việc đưa tất cả shard nguồn về một node có thể tốn dung lượng tạm thời và thời gian; cần kiểm tra điều kiện, dung lượng và tài liệu đúng phiên bản trước khi chạy.
+Shrink is useful when an older index has stopped receiving writes, has many small shards, and needs reduced storage or query overhead. Gathering all source shards onto a single node can consume temporary disk space and time; check prerequisites, capacity, and version-specific documentation before running it.
 
-### Split khi muốn tăng số shard
+### Splitting to increase shard count
 
-Split tạo index mới với số primary shard lớn hơn index nguồn. Số shard đích phải là bội số hợp lệ của số shard nguồn và cấu hình routing shard của index phải hỗ trợ phép chia đó. Index nguồn cần được đặt read-only trong quá trình thao tác.
+Split creates a new index with more primary shards than the source index. The target shard count must be a valid multiple of the source shard count, and the index's routing shard configuration must support that split factor. The source index must be set to read-only during the operation.
 
-Split có thể hữu ích khi index đã tăng dung lượng hoặc cần nhiều phân vùng hơn để tăng khả năng phân phối. Tuy nhiên, split không thay thế việc lập kế hoạch ban đầu; hãy xem xét routing shard và các ràng buộc ở thời điểm tạo index.
+Split can help when an index has grown in volume or needs more partitions to distribute load. However, split does not replace upfront planning; review routing shards and constraints when creating the index.
 
-### Chọn phương án
+### Choosing an approach
 
-| Tình trạng | Hướng xử lý thường phù hợp |
+| Situation | Typically Appropriate Action |
 |---|---|
-| Index mới, cần số shard khác | Tạo index với settings đúng ngay từ đầu |
-| Index đang ghi, primary shard quá lớn hoặc quá ít | Reindex hoặc split theo điều kiện phù hợp |
-| Index đã ngừng ghi, nhiều shard nhỏ | Shrink để giảm số primary shard |
-| Dữ liệu time-series sẽ tiếp tục tăng | Điều chỉnh template và rollover cho backing index tiếp theo |
-| Shard không đều do custom routing | Xem lại routing key và phân bố dữ liệu; có thể cần reindex với chiến lược routing mới |
+| New index needing a different shard count | Create the index with the right settings from the start |
+| Actively written index with oversized or too few primary shards | Reindex or split under eligible conditions |
+| Read-only index with many small shards | Shrink to reduce primary shard count |
+| Time-series data continuing to grow | Update template and rollover settings for upcoming backing indexes |
+| Uneven shards caused by custom routing | Review routing keys and data distribution; may require reindexing with a new routing strategy |
 
-Không xóa index nguồn ngay sau khi tạo index đích. Giữ đường lui trong thời gian xác minh, theo retention và quy trình sao lưu của hệ thống.
+Do not delete the source index immediately after creating the destination index. Keep a fallback path during verification in line with your retention and backup procedures.
 
-## 11. Giám sát shard size và số shard trong cluster
+## 11. Monitoring Shard Size and Shard Counts in the Cluster
 
-Theo dõi xu hướng thay vì chỉ kiểm tra một lần. Những chỉ số hữu ích gồm:
+Track trends rather than relying on one-off checks. Useful metrics include:
 
-- Tổng số primary shard và replica shard copy.
-- Kích thước primary theo từng index và từng shard.
-- Số document trên mỗi shard.
-- Phân bố shard copy trên từng data node.
-- Heap, CPU, disk I/O, network throughput và thời gian GC.
-- Segment count, merge time, indexing pressure và search latency.
-- Recovery duration, relocation, unassigned shard và trạng thái cluster health.
-- Tốc độ tăng dung lượng theo ngày và thời gian còn lại trước khi rollover.
+- Total primary shards and replica shard copies.
+- Primary size per index and per shard.
+- Document count per shard.
+- Distribution of shard copies across data nodes.
+- Heap, CPU, disk I/O, network throughput, and GC times.
+- Segment count, merge time, indexing pressure, and search latency.
+- Recovery duration, relocations, unassigned shards, and cluster health status.
+- Daily storage growth rate and remaining headroom before rollover.
 
-Các API sau giúp kiểm tra nhanh:
+These APIs provide quick checks:
 
 ~~~http
 GET _cluster/health
@@ -369,102 +369,101 @@ GET _cat/allocation?v
 GET logs-app/_stats/store,docs,indexing,search,segments
 ~~~
 
-Đọc kết quả cùng nhau. Ví dụ, một index có **pri.store.size** lớn nhưng mỗi primary shard có kích thước đều có thể là thiết kế hợp lý. Một index có tổng dung lượng nhỏ nhưng hàng trăm primary shard lại có thể tạo overhead không cần thiết. Một node có nhiều shard hơn các node khác có thể phản ánh allocation constraints, disk watermark, awareness hoặc shard size không đồng đều.
+Read the outputs together. For instance, an index with a large **`pri.store.size`** where each primary shard is evenly sized can be a sound design. An index with small total size split across hundreds of primary shards can create unnecessary overhead. One node holding far more shards than others may indicate allocation constraints, disk watermarks, awareness rules, or uneven shard sizes.
 
-Khi có shard unassigned hoặc relocation kéo dài, kiểm tra allocation explain và recovery API để biết nguyên nhân. Không giảm số shard hoặc thay đổi replica một cách mù quáng chỉ để làm dashboard xanh; thao tác đó có thể giảm availability hoặc làm tăng tải trong lúc cluster đang phục hồi.
+When shards remain unassigned or relocations drag on, inspect allocation explain and recovery APIs to find the root cause. Never blindly reduce shard counts or drop replicas just to turn a dashboard green; doing so can lower availability or increase load while the cluster is recovering.
 
-## 12. Quy trình thiết kế và benchmark
+## 12. Design and Benchmarking Workflow
 
-Áp dụng quy trình sau trước khi tạo index production:
+Apply this workflow before creating production indexes:
 
-1. **Đo dữ liệu đại diện:** lấy mẫu có mapping, analyzer và document size giống production. Nạp thử rồi ghi nhận primary store size.
-2. **Dự báo tăng trưởng:** ước lượng dung lượng primary mỗi ngày, retention, tăng trưởng theo mùa và lượng dữ liệu cần giữ đồng thời.
-3. **Chọn kích thước mục tiêu:** dùng 10–50 GB làm khoảng tham khảo ban đầu, rồi chọn theo recovery time, throughput và latency yêu cầu.
-4. **Tính số primary:** chia dung lượng primary dự kiến cho mục tiêu mỗi shard và làm tròn lên.
-5. **Tính shard copy:** nhân số primary với \(1 + R\), rồi nhân số backing index hoặc index đang hoạt động.
-6. **Đối chiếu topology:** kiểm tra số data node, disk, heap, zone awareness và khả năng phân phối shard.
-7. **Tạo template và lifecycle:** cấu hình primary count, replica, mapping và rollover để index mới được tạo đúng chuẩn.
-8. **Load test:** chạy indexing và search đồng thời, đo p50/p95/p99, CPU, heap, merge, recovery và phân bố shard.
-9. **Kiểm tra sau tăng trưởng:** xác nhận shard size thực tế, rollover và tổng shard copy theo retention.
-10. **Lập kế hoạch thay đổi:** nếu index cũ không phù hợp, chọn reindex, split hoặc shrink và chuẩn bị cutover có thể khôi phục.
+1. **Measure representative data:** take a sample with production-like mappings, analyzers, and document sizes. Ingest it and record primary store size.
+2. **Forecast growth:** estimate daily primary volume, retention, seasonal spikes, and total data retained concurrently.
+3. **Choose a target size:** use 10–50 GB as an initial reference range, then refine based on recovery time, throughput, and latency targets.
+4. **Calculate primary count:** divide expected primary volume by target size per shard and round up.
+5. **Calculate shard copies:** multiply primaries by \(1 + R\), then multiply by the number of backing or active indexes.
+6. **Check against topology:** verify data node count, disk, heap, zone awareness, and shard distribution capacity.
+7. **Create templates and lifecycle policies:** configure primary count, replicas, mappings, and rollover so new indexes adhere to standard.
+8. **Load test:** run concurrent indexing and search; measure p50/p95/p99, CPU, heap, merges, recovery, and shard distribution.
+9. **Verify post-growth:** confirm actual shard sizes, rollover behavior, and total shard copies across retention.
+10. **Plan changes:** if older indexes no longer fit, choose reindex, split, or shrink and prepare a reversible cutover.
 
-Benchmark phải dùng dữ liệu và query gần với production. Một bài test chỉ bulk insert rồi dừng không phản ánh chi phí refresh, merge, search đồng thời, replica và recovery. Hãy đo trong điều kiện cluster có số node, replica và retention gần với môi trường triển khai.
+Benchmarks must use data and queries close to production. A test that only bulk-inserts and stops misses the cost of refreshes, merges, concurrent search, replicas, and recovery. Measure under cluster conditions with node counts, replicas, and retention close to your deployment environment.
 
-## 13. Ví dụ thiết kế hoàn chỉnh
+## 13. Complete Design Example
 
-Một hệ thống thu thập event có các đặc điểm:
+An event collection system has these characteristics:
 
-- Primary data sau khi index khoảng 120 GB mỗi ngày.
-- Dữ liệu được giữ trong 30 ngày.
-- Mục tiêu ban đầu là khoảng 30 GB cho mỗi primary shard.
-- Mỗi primary có 1 replica.
-- Cluster có 6 data node, được phân bổ qua các zone.
+- Indexed primary data is roughly 120 GB per day.
+- Data is retained for 30 days.
+- Initial target is roughly 30 GB per primary shard.
+- Each primary has 1 replica.
+- The cluster has 6 data nodes distributed across zones.
 
-Tính số primary shard cho một backing index theo ngày:
+Calculating primary shards for one daily backing index:
 
 \[
 P = \lceil 120 / 30 \rceil = 4
 \]
 
-Tổng shard copy cho một backing index:
+Total shard copies for one backing index:
 
 \[
 C = 4 \times (1 + 1) = 8
 \]
 
-Với 30 backing index đang được giữ:
+Across 30 retained backing indexes:
 
 \[
 C_{\text{total}} = 8 \times 30 = 240
 \]
 
-Nếu phân phối tương đối đều trên 6 data node, trung bình khoảng 40 shard copy mỗi node. Đây chỉ là phép ước lượng ban đầu; allocation thực tế còn phụ thuộc shard awareness, disk usage, node capacity và các index khác trong cluster.
+If distributed fairly evenly across 6 data nodes, that averages roughly 40 shard copies per node. This is only an initial estimate; actual allocation also depends on shard awareness, disk usage, node capacity, and other indexes in the cluster.
 
-Dung lượng primary trong retention window:
-
-\[
-D_{\text{primary}} = 120 \times 30 = 3.600\ \text{GB}
-\]
-
-Dung lượng shard copy với 1 replica:
+Primary data across the retention window:
 
 \[
-D_{\text{copies}} \approx 3.600 \times 2 = 7.200\ \text{GB}
+D_{\text{primary}} = 120 \times 30 = 3,600\ \text{GB}
 \]
 
-Cluster cần dung lượng đĩa cao hơn 7.200 GB để có headroom cho merge, recovery, translog, tăng trưởng và disk watermark. Trước khi chốt cấu hình, cần đo **pri.store.size** của dữ liệu đại diện, kiểm tra phân bố từng shard và chạy load test.
+Shard copy footprint with 1 replica:
 
-Nếu lưu lượng có thể tăng gấp đôi trong một đợt cao điểm, rollover theo **max_primary_shard_size** giúp backing index không tiếp tục tăng vô hạn. Nếu số backing index tăng nhanh hơn dự kiến, cần xem lại thời gian rollover, retention và tổng shard copy, vì mỗi backing index mới đều tạo thêm primary và replica shard.
+\[
+D_{\text{copies}} \approx 3,600 \times 2 = 7,200\ \text{GB}
+\]
 
-## 14. Những lỗi thiết kế thường gặp
+The cluster needs disk capacity well above 7,200 GB to maintain headroom for merges, recovery, translogs, growth, and disk watermarks. Before locking in the configuration, measure **`pri.store.size`** on representative data, check per-shard distribution, and run a load test.
 
-- **Tạo nhiều primary shard theo thói quen:** số shard mặc định hoặc cấu hình từ một workload khác có thể không phù hợp với dữ liệu hiện tại.
-- **Tạo index rất nhỏ theo giờ:** nhiều index nhỏ tích lũy thành lượng lớn shard nhỏ, tăng overhead và fan-out.
-- **Dùng store.size để tính primary shard:** giá trị này bao gồm replica; dùng pri.store.size để ước lượng dữ liệu primary.
-- **Tăng replica để giảm kích thước shard:** replica tạo bản sao dữ liệu, không chia nhỏ primary shard.
-- **Chỉ tính tổng dung lượng, bỏ qua shard skew:** custom routing có thể làm một primary shard lớn hoặc nóng bất thường.
-- **Đặt số shard bằng số node:** một node có thể chứa nhiều shard copy và một index có thể cần nhiều primary hơn số node để phân phối throughput.
-- **Dùng một con số shard trên mỗi GB heap như định luật:** heap và overhead phụ thuộc mapping, segment, field, cache và workload.
-- **Không đặt rollover cho dữ liệu tăng liên tục:** backing index có thể lớn dần ngoài dự báo.
-- **Tưởng có thể sửa index.number_of_shards bằng update settings:** primary count là thuộc tính tĩnh; cần reindex, split hoặc shrink.
-- **Reindex rồi xóa nguồn ngay:** có thể mất đường lui nếu dữ liệu, mapping hoặc ứng dụng chưa được xác minh.
-- **Benchmark chỉ bằng indexing:** bỏ qua search, merge, replica, recovery và thời gian GC sẽ tạo kết luận thiếu chính xác.
+If traffic can double during a peak event, rolling over by **`max_primary_shard_size`** prevents backing indexes from growing unboundedly. If backing indexes accumulate faster than anticipated, revisit rollover thresholds, retention, and total shard copies, since every new backing index adds primary and replica shards.
 
-## 15. Checklist trước khi tạo index production
+## 14. Common Design Mistakes
 
-- [ ] Đã đo primary store size bằng dữ liệu và mapping đại diện.
-- [ ] Số primary shard được tính từ dung lượng primary và kích thước mục tiêu.
-- [ ] Kích thước shard đã được đối chiếu với tốc độ ghi, search latency và recovery time.
-- [ ] Đã tính tổng shard copy của tất cả index và backing index trong retention.
-- [ ] Replica được chọn theo availability và search throughput.
-- [ ] Đã xem xét phân bố shard trên node và zone awareness.
-- [ ] Routing key không tạo shard nóng hoặc shard lớn bất thường.
-- [ ] Index template đặt đúng primary count cho index mới.
-- [ ] Data stream hoặc write alias có rollover phù hợp với tốc độ tăng trưởng.
-- [ ] Retention policy giới hạn số backing index và shard tích lũy.
-- [ ] Cluster còn đủ disk headroom cho merge và recovery.
-- [ ] Load test đã kiểm tra indexing, search, merge và recovery dưới tải đại diện.
-- [ ] Có kế hoạch reindex, split hoặc shrink nếu thiết kế cần thay đổi.
+- **Creating many primary shards out of habit:** default shard counts or settings copied from another workload may not match current data.
+- **Creating tiny hourly indexes:** many small indexes accumulate into huge numbers of small shards, increasing overhead and fan-out.
+- **Using `store.size` to calculate primary shards:** that metric includes replicas; use `pri.store.size` to estimate primary data.
+- **Increasing replicas to shrink shard size:** replicas create copies of data; they do not partition primary shards further.
+- **Looking only at total volume and ignoring shard skew:** custom routing can make one primary shard abnormally large or hot.
+- **Setting shard count equal to node count:** a node can host multiple shard copies, and an index may need more primaries than nodes to distribute throughput.
+- **Treating a shards-per-GB-of-heap ratio as an absolute law:** heap and overhead depend on mappings, segments, fields, caches, and workload.
+- **Omitting rollover on continuously growing data:** backing indexes can grow far beyond expectations.
+- **Assuming `index.number_of_shards` can be changed via update settings:** primary count is static; you must reindex, split, or shrink.
+- **Deleting the source index right after reindexing:** you lose a rollback path if data, mappings, or applications were not fully verified.
+- **Benchmarking only indexing:** ignoring search, merges, replicas, recovery, and GC times produces inaccurate conclusions.
 
-Thiết kế shard là quyết định ảnh hưởng lâu dài đến chi phí và khả năng vận hành của Elasticsearch. Hãy lấy dung lượng primary thực tế làm cơ sở, chọn kích thước shard theo workload và recovery, tính cả replica cùng retention, rồi xác nhận bằng benchmark. Rollover và template giúp kiểm soát tăng trưởng về sau; theo dõi kích thước từng shard giúp phát hiện sớm shard nhỏ dư thừa, shard quá lớn hoặc phân bố dữ liệu mất cân bằng.
+## 15. Pre-Creation Checklist for Production Indexes
 
+- [ ] Measured primary store size using representative data and mappings.
+- [ ] Primary shard count calculated from primary volume and target shard size.
+- [ ] Shard size evaluated against write speed, search latency, and recovery time.
+- [ ] Calculated total shard copies across all active and backing indexes within retention.
+- [ ] Replica count chosen based on availability and search throughput.
+- [ ] Reviewed per-node shard distribution and zone awareness.
+- [ ] Verified routing keys do not create hot or oversized shards.
+- [ ] Index template sets the correct primary count for new indexes.
+- [ ] Data stream or write alias rollover matches growth rate.
+- [ ] Retention policy bounds the accumulation of backing indexes and shards.
+- [ ] Cluster has sufficient disk headroom for merges and recovery.
+- [ ] Load tests validated indexing, search, merges, and recovery under representative load.
+- [ ] Plan in place for reindex, split, or shrink if the design needs adjustment.
+
+Shard design is a decision with long-term impact on Elasticsearch cost and operability. Ground it in actual primary data size, pick shard sizing based on workload and recovery, account for replicas and retention, and validate through benchmarks. Rollover and templates keep future growth under control; monitoring individual shard sizes catches excess small shards, oversized shards, or unbalanced data distribution early.

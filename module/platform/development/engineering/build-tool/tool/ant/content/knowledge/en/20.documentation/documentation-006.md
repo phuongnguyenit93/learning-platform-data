@@ -1,16 +1,16 @@
-# Biến đổi báo cáo XML bằng XSLT và quản lý tài nguyên stylesheet
+# Transforming XML Reports with XSLT and Managing Stylesheet Resources
 
-Trong nhiều dự án Java, kết quả kiểm thử, dữ liệu nghiệp vụ hoặc báo cáo build được xuất dưới dạng XML. XML thuận tiện cho việc trao đổi dữ liệu giữa công cụ, nhưng người đọc thường cần một dạng trình bày khác như HTML, văn bản hoặc một cấu trúc XML đã được biến đổi. XSLT (*Extensible Stylesheet Language Transformations*) mô tả quy tắc chuyển đổi một tài liệu XML thành đầu ra mong muốn.
+In many Java projects, test results, business data, or build reports are exported as XML. XML is convenient for exchanging data between tools, yet human readers typically need a different presentation format such as HTML, plain text, or a restructured XML document. XSLT (*Extensible Stylesheet Language Transformations*) defines rules for transforming an XML document into a desired output.
 
-Apache Ant cung cấp task `<xslt>` để chạy một stylesheet trên một tệp XML hoặc trên một nhóm tệp. Task này giúp đưa bước tạo báo cáo vào buildfile: Ant chọn XML nguồn, nạp stylesheet, truyền tham số, gọi bộ xử lý XSLT và ghi kết quả vào thư mục đích.
+Apache Ant provides the `<xslt>` task to apply a stylesheet to a single XML file or a group of files. This task brings report generation into the buildfile: Ant selects source XML files, loads the stylesheet, passes parameters, invokes the XSLT processor, and writes results to the destination directory.
 
-Để cấu hình ổn định, cần quản lý rõ ba nhóm tài nguyên: XML đầu vào, stylesheet chính cùng các stylesheet được include/import, và các thư viện hoặc tài nguyên mà bộ xử lý XSLT cần để thực thi.
+For a reliable configuration, three groups of resources must be managed clearly: input XML files, the main stylesheet along with included/imported stylesheets, and any libraries or resources required by the XSLT processor to execute.
 
-## 1. XSLT và vai trò của stylesheet
+## 1. XSLT and the Role of Stylesheets
 
-XSLT là ngôn ngữ mô tả cách biến đổi một cây XML thành một kết quả khác. Stylesheet XSLT thường là tệp XML có phần tử gốc `xsl:stylesheet` hoặc `xsl:transform`, dùng namespace `http://www.w3.org/1999/XSL/Transform`.
+XSLT is a language that describes how to transform an XML tree into another output. An XSLT stylesheet is typically an XML file with a root element `xsl:stylesheet` or `xsl:transform`, using the namespace `http://www.w3.org/1999/XSL/Transform`.
 
-Ví dụ một XML báo cáo đơn giản:
+Example of a simple XML report:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -21,7 +21,7 @@ Ví dụ một XML báo cáo đơn giản:
 </report>
 ```
 
-Stylesheet có thể biến tài liệu đó thành HTML:
+A stylesheet can transform that document into HTML:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -54,19 +54,19 @@ Stylesheet có thể biến tài liệu đó thành HTML:
 </xsl:stylesheet>
 ```
 
-Trong stylesheet:
+In the stylesheet:
 
-- `xsl:output` mô tả phương thức và encoding của đầu ra.
-- `xsl:template match="/report"` chọn phần tử gốc `report` làm ngữ cảnh xử lý.
-- `xsl:value-of` lấy giá trị của một nút hoặc biểu thức XPath.
-- `xsl:for-each` lặp qua các phần tử `result`.
-- Các phần tử HTML được tạo thành kết quả.
+- `xsl:output` specifies the output method and encoding.
+- `xsl:template match="/report"` selects the root `<report>` element as the processing context.
+- `xsl:value-of` retrieves the value of a node or XPath expression.
+- `xsl:for-each` iterates over `<result>` elements.
+- HTML elements are emitted as the output.
 
-Stylesheet là tài nguyên đầu vào của bộ xử lý XSLT, tương tự như XML nguồn. Ant không tự suy ra cách trình bày báo cáo; task `<xslt>` chỉ điều phối việc nạp XML, nạp stylesheet và ghi kết quả.
+The stylesheet is an input resource to the XSLT processor, much like the source XML. Ant does not infer how to lay out a report on its own; the `<xslt>` task simply coordinates loading the XML, loading the stylesheet, and writing the output.
 
-## 2. Chạy một lần biến đổi bằng xslt
+## 2. Running a Single Transformation with xslt
 
-Khi chỉ cần biến đổi một tệp, dùng thuộc tính `in`, `out` và `style`:
+When transforming a single file, use the `in`, `out`, and `style` attributes:
 
 ```xml
 <target name="report-html">
@@ -79,21 +79,21 @@ Khi chỉ cần biến đổi một tệp, dùng thuộc tính `in`, `out` và `
 </target>
 ```
 
-Các thuộc tính có ý nghĩa:
+Attribute meanings:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| `in` | Tệp XML đầu vào cần biến đổi |
-| `out` | Đường dẫn tệp kết quả |
-| `style` | Stylesheet XSLT dùng để biến đổi |
+| `in` | Input XML file to transform |
+| `out` | Output file path |
+| `style` | XSLT stylesheet used for the transformation |
 
-`style` có thể là đường dẫn tuyệt đối hoặc đường dẫn tương đối theo cách Ant phân giải tài nguyên trong project. Trong buildfile, dùng đường dẫn tương đối từ thư mục dự án thường giúp cấu hình dễ di chuyển giữa máy phát triển và CI.
+`style` can be an absolute path or a relative path resolved according to how Ant resolves project resources. In buildfiles, using paths relative to the project directory generally makes configuration more portable between developer machines and CI.
 
-`in` và `out` phù hợp cho một tài liệu cụ thể. Khi cần xử lý nhiều XML cùng một stylesheet, nên dùng `basedir` và `destdir` để mô tả một tập đầu vào.
+`in` and `out` suit a single specific document. When processing multiple XML files with the same stylesheet, use `basedir` and `destdir` to specify an input set.
 
-## 3. Biến đổi hàng loạt bằng basedir và destdir
+## 3. Batch Transformation with basedir and destdir
 
-Task `<xslt>` có thể quét một thư mục nguồn và tạo một tệp đầu ra cho mỗi XML được chọn:
+The `<xslt>` task can scan a source directory and produce one output file per selected XML document:
 
 ```xml
 <target name="all-reports">
@@ -107,16 +107,16 @@ Task `<xslt>` có thể quét một thư mục nguồn và tạo một tệp đ�
 </target>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `basedir` là gốc chứa các tài liệu XML nguồn.
-- `destdir` là gốc chứa các tài liệu đã biến đổi.
-- `style` là stylesheet được dùng cho mỗi tài liệu được chọn.
-- `includes` giới hạn đầu vào vào các tệp XML ở mọi cấp thư mục.
-- `excludes` bỏ qua các tệp trong nhánh `raw`.
-- `extension` xác định phần mở rộng của tệp kết quả.
+- `basedir` is the root holding the source XML documents.
+- `destdir` is the root holding the transformed documents.
+- `style` is the stylesheet applied to each selected document.
+- `includes` restricts inputs to XML files at any directory depth.
+- `excludes` skips files under any `raw` branch.
+- `extension` specifies the extension of output files.
 
-Ant giữ cấu trúc thư mục tương đối từ `basedir` trong `destdir`. Ví dụ:
+Ant preserves the relative directory structure from `basedir` inside `destdir`. Example:
 
 ```text
 build/results/
@@ -126,7 +126,7 @@ build/results/
     └── web.xml
 ```
 
-Với phần mở rộng `.html`, kết quả tương ứng:
+With the `.html` extension, the corresponding output is:
 
 ```text
 build/html-reports/
@@ -136,11 +136,11 @@ build/html-reports/
     └── web.html
 ```
 
-Nhờ đó, các báo cáo từ nhiều module có thể được biến đổi theo cùng một quy tắc mà vẫn giữ được cấu trúc phân cấp.
+As a result, reports from multiple modules can be transformed using the same rules while retaining their hierarchical layout.
 
-## 4. Chọn XML đầu vào bằng include và exclude
+## 4. Selecting Input XMLs with include and exclude
 
-Khi thư mục nguồn chứa nhiều loại XML, hãy giới hạn chính xác những tài liệu cần biến đổi. Có thể dùng phần tử lồng nhau thay cho thuộc tính danh sách:
+When a source directory contains multiple types of XML files, restrict transformation precisely to the intended documents. Nested elements can be used instead of list attributes:
 
 ```xml
 <xslt
@@ -155,17 +155,17 @@ Khi thư mục nguồn chứa nhiều loại XML, hãy giới hạn chính xác 
 </xslt>
 ```
 
-Mẫu `*` khớp ký tự trong một thành phần đường dẫn; `**` có thể đi qua nhiều cấp thư mục. Các mẫu được đánh giá tương đối với `basedir`.
+The `*` pattern matches characters within a single path segment; `**` can span multiple directory levels. Patterns are evaluated relative to `basedir`.
 
-Không nên quét mọi tệp XML nếu thư mục còn chứa XML cấu hình, metadata hoặc tài liệu không tuân theo schema đầu vào của stylesheet. Một stylesheet có thể giả định các phần tử và thuộc tính nhất định; đưa nhầm loại XML vào có thể tạo kết quả rỗng hoặc gây lỗi XPath.
+Avoid scanning every XML file if the directory also holds configuration XMLs, metadata, or documents that do not match the stylesheet's expected input schema. A stylesheet may assume specific elements and attributes; feeding the wrong type of XML can produce empty output or trigger XPath errors.
 
-Nếu danh sách đầu vào được quản lý ở tệp riêng, có thể dùng các cơ chế include/exclude file được hỗ trợ bởi task/MatchingTask trong phiên bản Ant đang sử dụng. Với cấu hình nhỏ, khai báo mẫu ngay trong buildfile thường dễ theo dõi hơn.
+If the input list is maintained in a separate file, you can use file-based include/exclude mechanisms supported by the task/`MatchingTask` in your Ant version. For small configurations, declaring patterns directly in the buildfile is usually easier to follow.
 
-## 5. Truyền tham số vào stylesheet
+## 5. Passing Parameters into a Stylesheet
 
-Một stylesheet có thể được dùng cho nhiều môi trường hoặc nhiều loại báo cáo. Thay vì sao chép stylesheet, hãy truyền tham số từ Ant bằng phần tử `<param>`.
+A single stylesheet can serve multiple environments or report variants. Instead of duplicating stylesheets, pass parameters from Ant using `<param>` elements.
 
-Ví dụ stylesheet nhận tham số `reportTitle` và `environment`:
+Example stylesheet accepting `reportTitle` and `environment` parameters:
 
 ```xml
 <xsl:stylesheet
@@ -190,7 +190,7 @@ Ví dụ stylesheet nhận tham số `reportTitle` và `environment`:
 </xsl:stylesheet>
 ```
 
-Buildfile truyền giá trị:
+The buildfile passes values:
 
 ```xml
 <xslt
@@ -203,9 +203,9 @@ Buildfile truyền giá trị:
 </xslt>
 ```
 
-Tên trong `name` phải khớp với tên `xsl:param` trong stylesheet. `expression` là giá trị Ant chuyển cho tham số XSLT; nếu stylesheet cần một biểu thức XPath có kiểu dữ liệu cụ thể, hãy kiểm tra quy tắc chuyển kiểu của XSLT processor đang dùng.
+The `name` attribute must match the `xsl:param` name in the stylesheet. `expression` is the value Ant passes to the XSLT parameter; if the stylesheet expects a typed XPath expression, check the type conversion rules of your XSLT processor.
 
-Có thể lấy giá trị từ property của Ant:
+Values can be drawn from Ant properties:
 
 ```xml
 <property name="report.environment" value="development" />
@@ -218,17 +218,17 @@ Có thể lấy giá trị từ property của Ant:
 </xslt>
 ```
 
-Nhờ property, cùng một target có thể được gọi với giá trị khác nhau qua command line:
+Using properties, the same target can be invoked with different values from the command line:
 
 ```shell
 ant -Dreport.environment=production report-html
 ```
 
-## 6. Tách stylesheet thành nhiều tài nguyên có thể tái sử dụng
+## 6. Splitting Stylesheets into Reusable Resources
 
-Khi báo cáo có nhiều phần trình bày, stylesheet chính có thể trở nên dài và khó bảo trì. XSLT hỗ trợ `xsl:include` và `xsl:import` để chia quy tắc thành nhiều stylesheet.
+When reports have multiple presentation sections, the main stylesheet can become long and hard to maintain. XSLT supports `xsl:include` and `xsl:import` to split rules across multiple stylesheets.
 
-Ví dụ cấu trúc tài nguyên:
+Example resource layout:
 
 ```text
 src/xsl/
@@ -241,7 +241,7 @@ src/xsl/
     └── coverage.xsl
 ```
 
-Stylesheet chính có thể include các template dùng chung:
+The main stylesheet can include shared templates:
 
 ```xml
 <xsl:stylesheet
@@ -263,36 +263,36 @@ Stylesheet chính có thể include các template dùng chung:
 </xsl:stylesheet>
 ```
 
-`xsl:include` đưa các khai báo và template từ stylesheet được tham chiếu vào stylesheet chính. `xsl:import` cũng nạp một stylesheet khác nhưng có quy tắc ưu tiên template khác, cho phép stylesheet hiện tại ghi đè một số quy tắc được import. Chọn include khi muốn chia module cùng mức; chọn import khi cần xây dựng stylesheet chuyên biệt dựa trên một stylesheet nền.
+`xsl:include` brings declarations and templates from the referenced stylesheet into the main stylesheet. `xsl:import` also loads another stylesheet, but with different template precedence rules, allowing the current stylesheet to override imported rules. Choose `include` to split modules at the same precedence level; choose `import` when specializing a base stylesheet.
 
-Các giá trị `href` tương đối thường được phân giải dựa trên URI của stylesheet chứa khai báo. Vì vậy, nên giữ các stylesheet con trong cấu trúc thư mục ổn định và không di chuyển riêng stylesheet chính mà quên cập nhật các đường dẫn `href`.
+Relative `href` values are typically resolved against the URI of the stylesheet containing the declaration. Therefore, keep child stylesheets in a stable directory layout and do not move the main stylesheet alone without updating `href` paths.
 
-## 7. Quản lý đường dẫn và vòng đời stylesheet
+## 7. Managing Stylesheet Paths and Lifecycle
 
-Thuộc tính `style` của Ant xác định stylesheet chính. Các stylesheet được `include` hoặc `import` là tài nguyên phụ thuộc của nó. Khi tổ chức thư mục, nên coi cả cây stylesheet là một đơn vị:
+Ant's `style` attribute identifies the main stylesheet. Stylesheets loaded via `include` or `import` are its dependent resources. When organizing directories, treat the entire stylesheet tree as a single unit:
 
 ```text
 src/xsl/
-├── report.xsl                 # stylesheet chính
+├── report.xsl                 # main stylesheet
 ├── common/
 │   ├── layout.xsl             # include
 │   └── dates.xsl              # include
 └── themes/
-    ├── light.xsl              # import hoặc include theo thiết kế
+    ├── light.xsl              # import or include by design
     └── dark.xsl
 ```
 
-Một số nguyên tắc quản lý:
+Management guidelines:
 
-- Giữ stylesheet chính và các file con trong repository cùng dự án.
-- Dùng đường dẫn tương đối ổn định trong `href`.
-- Đặt tên stylesheet theo trách nhiệm, chẳng hạn layout, formatting, test report hoặc coverage report.
-- Không để các file stylesheet được build ghi đè lên thư mục chứa stylesheet nguồn.
-- Khi thay đổi một file include/import, cần bảo đảm bước XSLT chạy lại để đầu ra phản ánh thay đổi đó.
+- Keep the main stylesheet and child files in the same project repository.
+- Use stable relative paths in `href`.
+- Name stylesheets by responsibility, such as layout, formatting, test report, or coverage report.
+- Never allow build outputs to overwrite the directory holding source stylesheets.
+- Whenever an included/imported file changes, make sure the XSLT step reruns so outputs reflect the change.
 
-Ant có cơ chế kiểm tra thời gian sửa đổi để tránh biến đổi lại mọi tệp nếu đầu ra đã mới hơn đầu vào. Thuộc tính `force="true"` yêu cầu thực hiện lại biến đổi ngay cả khi đầu ra có vẻ đã cập nhật. Điều này hữu ích khi stylesheet hoặc tài nguyên phụ thuộc thay đổi mà timestamp của XML nguồn không thay đổi, hoặc khi muốn tạo lại báo cáo một cách tường minh.
+Ant uses modification-timestamp checks to avoid re-transforming every file if outputs are already newer than inputs. Setting `force="true"` forces transformations to rerun even when outputs appear up to date. This is helpful when stylesheets or dependent resources change while source XML timestamps remain unchanged, or when you explicitly want to regenerate reports.
 
-Ví dụ:
+Example:
 
 ```xml
 <xslt
@@ -303,15 +303,15 @@ Ví dụ:
     force="true" />
 ```
 
-Nếu cần biến đổi hàng loạt và stylesheet có thể được sửa trong cùng một lần chạy Ant, thuộc tính `reloadstylesheet` cho phép task nạp lại stylesheet cho mỗi lần biến đổi thay vì tái sử dụng stylesheet đã biên dịch/cached. Đây thường không cần thiết trong build thông thường; chỉ bật khi quy trình thực sự thay đổi stylesheet trong lúc task đang xử lý nhiều tài liệu.
+When running batch transformations where the stylesheet might be modified during the same Ant run, the `reloadstylesheet` attribute instructs the task to reload the stylesheet for each transformation instead of reusing a compiled/cached stylesheet. This is rarely needed in normal builds; only enable it when the workflow actually modifies the stylesheet while processing multiple documents.
 
-## 8. Phân biệt stylesheet với classpath của XSLT processor
+## 8. Distinguishing Stylesheets from the XSLT Processor Classpath
 
-`style` chỉ ra tài liệu XSLT cần áp dụng. `classpath` của task dùng để cung cấp các lớp Java của bộ xử lý XSLT hoặc các thành phần hỗ trợ mà Ant cần nạp. Hai khái niệm này không giống nhau.
+`style` points to the XSLT document to apply. The task's `classpath` supplies the Java classes of the XSLT processor or supporting components that Ant must load. These two concepts are distinct.
 
-Ant sử dụng cơ chế JAXP/TraX để làm việc với XSLT processor. Có thể chọn implementation thông qua cấu hình processor hoặc `TransformerFactory` tùy phiên bản Ant và bộ xử lý được cài đặt.
+Ant uses the JAXP/TraX mechanism to interact with the XSLT processor. Implementations can be chosen via processor configuration or `TransformerFactory`, depending on your Ant version and installed processor.
 
-Ví dụ minh họa khai báo classpath riêng cho processor:
+Example declaring a dedicated classpath for the processor:
 
 ```xml
 <path id="xslt.processor.classpath">
@@ -326,28 +326,28 @@ Ví dụ minh họa khai báo classpath riêng cho processor:
     classpathref="xslt.processor.classpath" />
 ```
 
-Nếu dùng một processor không có sẵn trong runtime Ant, phải cung cấp đúng JAR và các dependency của nó. Một stylesheet XSLT 2.0 hoặc 3.0 cũng cần processor hỗ trợ phiên bản tương ứng; không thể giả định mọi implementation JAXP đều hỗ trợ cùng một tập tính năng.
+If using a processor not bundled with the Ant runtime, you must supply the exact JAR and its dependencies. An XSLT 2.0 or 3.0 stylesheet also requires a processor supporting that version; you cannot assume every JAXP implementation supports the same feature set.
 
-Khi cần chỉ định lớp `TransformerFactory` cụ thể, kiểm tra thuộc tính `factory` và cơ chế chọn processor trong tài liệu Ant của phiên bản đang dùng. Cấu hình này phụ thuộc vào processor và classloader; nên thử một stylesheet nhỏ trước khi áp dụng vào toàn bộ báo cáo.
+When you need to specify a particular `TransformerFactory` class, check the `factory` attribute and processor selection mechanism in the documentation for your Ant version. This configuration depends on the processor and classloader; test with a small stylesheet before applying it across all reports.
 
-## 9. Chọn processor và khả năng tương thích XSLT
+## 9. Choosing a Processor and XSLT Compatibility
 
-XSLT processor thực hiện việc biên dịch stylesheet và biến đổi XML. Khả năng ngôn ngữ phụ thuộc implementation:
+The XSLT processor compiles the stylesheet and transforms XML. Language capabilities depend on the implementation:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| JAXP/TraX | API Java để tạo transformer và thực hiện biến đổi |
-| TransformerFactory | Nhà máy cung cấp implementation transformer |
-| Xalan hoặc implementation tương thích | Có thể xử lý stylesheet theo phạm vi XSLT mà phiên bản hỗ trợ |
-| Saxon | Processor phổ biến khi cần các tính năng XSLT mới hơn; phạm vi hỗ trợ phụ thuộc phiên bản/edition |
+| JAXP/TraX | Java API for creating transformers and running transformations |
+| TransformerFactory | Factory providing a transformer implementation |
+| Xalan or compatible implementation | Processes stylesheets within the XSLT scope supported by its version |
+| Saxon | Popular processor when newer XSLT features are needed; feature scope depends on version/edition |
 
-Ant có thể được cấu hình để dùng processor có sẵn hoặc một processor được thêm qua classpath. Thuộc tính `processor` trong task `<xslt>` và thuộc tính `factory` được dùng theo cơ chế của phiên bản Ant tương ứng; tên processor hợp lệ và cách nạp implementation phải khớp với thư viện thực tế.
+Ant can be configured to use a built-in processor or one supplied on the classpath. The `processor` and `factory` attributes on `<xslt>` operate according to the mechanics of your Ant version; valid processor names and loading conventions must match the actual library.
 
-Trước khi dùng các tính năng như sequence, function hoặc XPath/XSLT mới, hãy xác định phiên bản XSLT mà stylesheet yêu cầu và phiên bản processor trong môi trường CI. Nếu máy phát triển có Saxon mới nhưng CI chỉ dùng implementation XSLT 1.0 mặc định, cùng stylesheet có thể chạy ở máy này nhưng thất bại ở máy khác.
+Before using features such as sequences, functions, or newer XPath/XSLT constructs, determine the XSLT version required by the stylesheet and the processor version present in the CI environment. If developer workstations have a newer Saxon while CI uses only the default XSLT 1.0 implementation, the same stylesheet may succeed locally and fail in CI.
 
-## 10. Kiểm soát đầu ra bằng xsl:output
+## 10. Controlling Output with xsl:output
 
-Định dạng đầu ra thường được mô tả ngay trong stylesheet bằng `xsl:output`:
+The output format is normally declared inside the stylesheet using `xsl:output`:
 
 ```xml
 <xsl:output
@@ -356,30 +356,30 @@ Trước khi dùng các tính năng như sequence, function hoặc XPath/XSLT m�
     indent="yes" />
 ```
 
-Một số giá trị `method` thường gặp:
+Common `method` values:
 
-| Method | Mục đích |
+| Method | Purpose |
 |---|---|
-| `xml` | Tạo tài liệu XML |
-| `html` | Tạo đầu ra HTML theo quy tắc serializer |
-| `text` | Tạo văn bản thuần, không có cấu trúc markup |
+| `xml` | Produces an XML document |
+| `html` | Produces HTML output according to serializer rules |
+| `text` | Produces plain text without markup structure |
 
-`encoding` xác định encoding đầu ra; `indent` yêu cầu serializer định dạng thụt lề nếu processor hỗ trợ. Với đầu ra XML, có thể khai báo thêm `doctype-public`, `doctype-system` hoặc các thuộc tính output khác theo yêu cầu định dạng.
+`encoding` sets the output encoding; `indent` requests indentation from the serializer if supported by the processor. For XML output, you can also declare `doctype-public`, `doctype-system`, or other output attributes as required by the format.
 
-Nếu task cần ghi một loại đầu ra khác nhau theo từng stylesheet, hãy đặt `xsl:output` phù hợp trong stylesheet tương ứng. Không nên dựa vào phần mở rộng `.html` của tệp đầu ra để quyết định nội dung; extension chỉ là tên tệp, còn phương thức serialize do stylesheet/processor kiểm soát.
+If a task must write different output formats per stylesheet, place the appropriate `xsl:output` in each stylesheet. Do not rely on the `.html` output filename extension to determine content format; the extension is just part of the filename, whereas serialization is controlled by the stylesheet and processor.
 
-## 11. Tổ chức một target tạo báo cáo hoàn chỉnh
+## 11. Organizing a Complete Report-Generation Target
 
-Một target báo cáo thường có các bước:
+A reporting target typically consists of these steps:
 
-1. Chạy test hoặc tạo XML đầu vào.
-2. Tạo thư mục đầu ra.
-3. Chọn stylesheet chính.
-4. Truyền các tham số cần thiết.
-5. Chạy XSLT trên tập XML.
-6. Đóng gói hoặc publish các file HTML đã tạo nếu quy trình yêu cầu.
+1. Run tests or generate input XML.
+2. Create the output directory.
+3. Select the main stylesheet.
+4. Pass required parameters.
+5. Run XSLT over the XML set.
+6. Package or publish the generated HTML files if required by the workflow.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="xml-reporting" default="report">
@@ -414,19 +414,19 @@ Ví dụ:
 </project>
 ```
 
-Có thể chọn môi trường khi gọi Ant:
+The environment can be selected when invoking Ant:
 
 ```shell
 ant -Dreport.environment=ci report
 ```
 
-Target này giả định các XML báo cáo đã tồn tại trong `${results.dir}` và stylesheet cùng các file include/import nằm trong `src/xsl`. Nếu cần chạy test trước, thêm target tạo XML vào `depends` của `report` hoặc tạo target tổng hợp riêng để thể hiện đúng thứ tự.
+This target assumes report XMLs already exist in `${results.dir}` and the stylesheet along with any included/imported files reside in `src/xsl`. If tests must run first, add the XML-producing target to `report`'s `depends`, or create a separate aggregate target to express the proper order.
 
-## 12. Sử dụng catalog cho DTD và entity ngoài
+## 12. Using Catalogs for External DTDs and Entities
 
-Một tài liệu XML có thể tham chiếu DTD hoặc entity ngoài. Nếu bộ xử lý cần phân giải những tham chiếu đó, Ant hỗ trợ cơ chế XML catalog ở các task có tích hợp XMLCatalog. Catalog ánh xạ public ID hoặc system ID sang tài nguyên đã biết, giúp build không phụ thuộc vào việc tải một địa chỉ từ xa mỗi lần chạy.
+An XML document may reference external DTDs or entities. If the processor must resolve those references, Ant supports XML catalogs in tasks integrated with `XMLCatalog`. A catalog maps a public ID or system ID to a known local resource, keeping the build from relying on fetching a remote address on every run.
 
-Ví dụ cấu hình catalog trong buildfile (tùy task và phiên bản Ant, vị trí khai báo catalog có thể khác):
+Example catalog configuration in a buildfile (depending on the task and Ant version, placement of the catalog declaration may vary):
 
 ```xml
 <xmlcatalog id="report.catalog">
@@ -436,39 +436,39 @@ Ví dụ cấu hình catalog trong buildfile (tùy task và phiên bản Ant, v�
 </xmlcatalog>
 ```
 
-Nếu task `<xslt>` trong phiên bản đang dùng hỗ trợ nested `xmlcatalog`, có thể tham chiếu catalog đó trong task. Hãy kiểm tra tài liệu đúng phiên bản Ant và bộ xử lý XML vì việc phân giải DTD/entity phụ thuộc parser được sử dụng.
+If `<xslt>` in your Ant version supports nested `xmlcatalog`, you can reference that catalog inside the task. Check the documentation for your Ant version and XML parser because DTD/entity resolution depends on the active parser.
 
-Catalog phục vụ phân giải DTD/entity của tài liệu XML. Nó không thay thế `xsl:include` hoặc `xsl:import`, vốn là cơ chế XSLT để nạp các stylesheet con.
+A catalog resolves DTDs and entities for XML documents. It does not replace `xsl:include` or `xsl:import`, which are XSLT mechanisms for loading child stylesheets.
 
-## 13. Lỗi thường gặp khi biến đổi XSLT
+## 13. Common Errors When Transforming with XSLT
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Ant không tìm thấy stylesheet | Đường dẫn `style` sai hoặc tài nguyên không nằm ở vị trí Ant mong đợi | Kiểm tra đường dẫn từ project base directory và tên file |
-| Stylesheet không nạp được file include/import | `href` tương đối sai hoặc stylesheet con không được đóng gói cùng cấu trúc | Giữ cây thư mục stylesheet ổn định và kiểm tra đường dẫn từ stylesheet chứa `href` |
-| Không tạo ra báo cáo cho một số XML | Mẫu include/exclude không chọn tệp hoặc thư mục đích chưa đúng | Kiểm tra `basedir`, `destdir` và mẫu đường dẫn tương đối |
-| Đầu ra có tên hoặc phần mở rộng không như mong đợi | `extension` hoặc mapper đầu ra không phù hợp | Kiểm tra quy tắc tên đầu ra và phần mở rộng cấu hình |
-| Stylesheet không hiểu một hàm hoặc cú pháp XSLT | Processor đang dùng không hỗ trợ phiên bản/tính năng stylesheet | Chọn processor tương thích và khai báo classpath cần thiết |
-| Tham số XSLT luôn nhận giá trị mặc định | Tên `<param>` không khớp `xsl:param` hoặc biểu thức được truyền sai | So sánh tên tham số và kiểm tra cách processor diễn giải expression |
-| Thay đổi stylesheet nhưng đầu ra không cập nhật | Cơ chế timestamp bỏ qua tệp đích đã mới hơn hoặc stylesheet cache | Dùng `force` khi cần chạy lại; xem xét `reloadstylesheet` cho trường hợp cache |
-| HTML có encoding sai | `xsl:output` không khai báo encoding mong muốn | Đặt `encoding="UTF-8"` và bảo đảm đầu vào được đọc đúng encoding |
-| Một số XML tạo kết quả rỗng | Cấu trúc XML khác với XPath/template mà stylesheet giả định | Kiểm tra namespace, tên phần tử và XPath trong stylesheet |
-| Build không tìm thấy processor tùy chỉnh | Thiếu JAR hoặc dependency trên classpath của Ant/XSLT task | Kiểm tra classpath, TransformerFactory và phiên bản processor |
+| Ant cannot find stylesheet | Incorrect `style` path or resource not in the expected location | Check the path relative to the project base directory and the filename |
+| Stylesheet fails to load included/imported files | Broken relative `href` or child stylesheets not kept in the same structure | Keep the stylesheet directory tree stable and verify paths relative to the stylesheet containing `href` |
+| No reports generated for some XMLs | Include/exclude patterns skip files or wrong destination directory | Check `basedir`, `destdir`, and relative path patterns |
+| Output has unexpected name or extension | Misconfigured `extension` or output mapper | Check output naming rules and configured extension |
+| Stylesheet fails on a function or XSLT syntax | Active processor does not support the stylesheet's version or features | Select a compatible processor and declare the required classpath |
+| XSLT parameters always receive defaults | `<param>` name mismatches `xsl:param` or expression is passed incorrectly | Compare parameter names and inspect how the processor evaluates `expression` |
+| Stylesheet changes do not update output | Timestamp check skips newer targets or stylesheet is cached | Use `force` when rerun is needed; consider `reloadstylesheet` for caching cases |
+| HTML has wrong encoding | `xsl:output` lacks the desired encoding declaration | Set `encoding="UTF-8"` and ensure inputs are read with the proper encoding |
+| Some XMLs produce empty output | XML structure differs from XPath/templates assumed by the stylesheet | Inspect namespaces, element names, and XPath expressions in the stylesheet |
+| Build cannot find custom processor | Missing JAR or dependency on Ant/XSLT task classpath | Check classpath, `TransformerFactory`, and processor version |
 
-Khi debug, nên kiểm tra theo thứ tự: XML đầu vào có đúng cấu trúc, Ant có chọn tệp đó, stylesheet chính có nạp được, các include/import có phân giải được, processor có hỗ trợ tính năng cần dùng, và cuối cùng là quy tắc serialize đầu ra.
+When debugging, inspect in order: whether input XML has the expected structure, whether Ant selects that file, whether the main stylesheet loads, whether includes/imports resolve, whether the processor supports the required features, and finally the output serialization rules.
 
-## 14. Quy trình quản lý tài nguyên stylesheet
+## 14. Workflow for Managing Stylesheet Resources
 
-Khi đưa XSLT vào dự án Ant, có thể tổ chức theo trình tự sau:
+When adopting XSLT in an Ant project, follow this sequence:
 
-1. Xác định định dạng đầu vào và đầu ra, ví dụ XML báo cáo sang HTML.
-2. Tạo stylesheet chính và khai báo `xsl:output` phù hợp với định dạng kết quả.
-3. Tách template dùng chung thành stylesheet con bằng `xsl:include` hoặc `xsl:import` khi cần.
-4. Giữ đường dẫn `href` tương đối ổn định và quản lý toàn bộ cây stylesheet trong repository.
-5. Dùng `in`/`out` cho một tệp; dùng `basedir`/`destdir` và include/exclude cho xử lý hàng loạt.
-6. Truyền dữ liệu thay đổi theo môi trường bằng `<param>` thay vì tạo nhiều bản stylesheet gần giống nhau.
-7. Chọn XSLT processor có khả năng tương thích với phiên bản stylesheet và cung cấp các JAR cần thiết qua classpath khi dùng implementation ngoài.
-8. Xác định khi nào cần `force` hoặc `reloadstylesheet` để kết quả được cập nhật khi tài nguyên XSLT thay đổi.
-9. Chạy target trên một XML nhỏ trước, sau đó kiểm tra đầu ra và đưa bước biến đổi vào đồ thị build chính.
+1. Identify input and output formats, such as report XML to HTML.
+2. Create the main stylesheet and declare `xsl:output` matching the output format.
+3. Extract shared templates into child stylesheets with `xsl:include` or `xsl:import` when needed.
+4. Keep relative `href` paths stable and manage the entire stylesheet tree in the repository.
+5. Use `in`/`out` for single files; use `basedir`/`destdir` and includes/excludes for batch processing.
+6. Pass environment-specific data via `<param>` instead of maintaining near-duplicate stylesheets.
+7. Choose an XSLT processor compatible with the stylesheet version and supply required JARs via classpath when using an external implementation.
+8. Determine when `force` or `reloadstylesheet` is needed so outputs update when XSLT resources change.
+9. Test the target on a small XML file first, verify the output, and integrate the transformation step into the main build graph.
 
-Task `<xslt>` kết nối XML nguồn với stylesheet và XSLT processor để tạo báo cáo hoặc tài liệu mới. Khi quản lý stylesheet chính, các file include/import, processor và tham số như những tài nguyên build có cấu trúc rõ ràng, việc biến đổi báo cáo sẽ nhất quán giữa máy phát triển và môi trường CI.
+The `<xslt>` task connects source XML with stylesheets and an XSLT processor to produce reports or new documents. When the main stylesheet, included/imported files, processor, and parameters are managed as structured build resources, report transformations remain consistent between developer machines and CI environments.

@@ -1,43 +1,43 @@
-# Hàm thuần, tác dụng phụ và tính dễ kiểm chứng
+# Pure Functions, Side Effects, and Testability
 
-> **Chương:** Hàm và mô-đun  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối các khái niệm với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Functions and Modules  
+> **Module:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to how programs operate on operating systems, networks, databases, and real-world problems.
 
-Hai hàm cùng trả số `15000` có thể rất khác nhau. Một hàm chỉ nhận `price=5000` và `quantity=3`, tính rồi trả kết quả. Hàm khác nhận hai tham số ấy, đồng thời **ghi giao dịch, gửi thông báo và trừ số lượng hàng trong kho**. Nếu gọi hàm thứ nhất hai lần, ta thường chỉ tính lại cùng giá trị; nếu gọi hàm thứ hai hai lần, rất có thể khách bị tính phí hai lần.
+Two functions both returning `15000` can be vastly different. One simply receives `price=5000` and `quantity=3`, computes, and returns the result. The other receives those same two parameters, while also **recording a transaction, sending a notification, and subtracting inventory stock**. Calling the first twice usually just recomputes the same value; calling the second twice may very well charge the customer twice.
 
-Khác biệt ấy dẫn đến ba ý niệm quan trọng: **hàm thuần** (*pure function*) chỉ tạo ra kết quả từ dữ liệu đầu vào theo mô hình đã định; **tác dụng phụ** (*side effect*) là những hiệu ứng có thể quan sát được ngoài giá trị mà hàm trả về; và **tính dễ kiểm chứng** là khả năng phân tích, kiểm thử và lập luận về hành vi của từng thành phần mà không cần mô phỏng toàn bộ môi trường xung quanh.
+That difference leads to three key ideas: a **pure function** produces a result solely from its input data under a defined model; a **side effect** is an observable effect beyond the value the function returns; and **testability** (or verifiability) is the ability to analyze, test, and reason about each component's behavior without simulating the entire surrounding environment.
 
-Hàm thuần không phải lúc nào cũng tốt nhất, vì một chương trình hữu ích phải **đọc tệp, nhận yêu cầu, ghi dữ liệu, giao tiếp qua mạng và thay đổi trạng thái thật**. Mục tiêu của bài này là biết **đặt tính toán thuần ở đâu, cô lập tác dụng phụ ở đâu và kết hợp hai phần ra sao** để chương trình vẫn đúng, có thể bảo trì và dễ kiểm tra.
+Pure functions are not always best, because a useful program must **read files, accept requests, persist data, communicate over networks, and change real-world state**. The goal of this lesson is to know **where to place pure computation, where to isolate side effects, and how to combine the two** so a program remains correct, maintainable, and easy to verify.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Định nghĩa hàm thuần và **tính thay thế biểu thức** (*referential transparency*) với các giả định phù hợp.
-2. Phân biệt phụ thuộc tường minh qua tham số với phụ thuộc ngầm vào thời gian, biến toàn cục, tệp, mạng, cơ sở dữ liệu hoặc bộ sinh ngẫu nhiên.
-3. Nhận diện hiệu ứng quan sát được và phân biệt thay đổi biến cục bộ với sửa trạng thái dùng chung.
-4. Viết các hàm tính toán không làm biến đổi đầu vào và định nghĩa rõ tiền/hậu điều kiện.
-5. Tránh lỗi aliasing, đối số mặc định có thể thay đổi và copy nông trong Python.
-6. Tổ chức mô-đun theo nguyên tắc **functional core, imperative shell**: tính toán thuần ở lõi, I/O và điều phối ở biên.
-7. Kiểm thử hàm thuần theo ví dụ, thuộc tính và bất biến; kiểm thử thành phần có tác dụng phụ bằng mô hình môi trường phù hợp.
-8. Giải thích lợi ích và giới hạn của cache, song song hóa, retry và thiết kế API dựa trên mức độ thuần của thành phần.
+1. Define pure functions and **referential transparency** under appropriate assumptions.
+2. Distinguish explicit dependencies through parameters from implicit dependencies on time, global variables, files, networks, databases, or random generators.
+3. Identify observable effects and distinguish mutating local variables from mutating shared state.
+4. Write computational functions that do not mutate inputs and clearly define preconditions/postconditions.
+5. Avoid aliasing bugs, mutable default arguments, and shallow-copy pitfalls in Python.
+6. Organize modules following the **functional core, imperative shell** principle: pure computation in the core, I/O and orchestration at the boundary.
+7. Test pure functions by examples, properties, and invariants; test side-effecting components using appropriate environment models.
+8. Explain the benefits and limits of caching, parallelization, retries, and API design based on component purity.
 
-## 1. Hàm không chỉ là một đoạn mã có tên
+## 1. A Function Is More Than a Named Block of Code
 
-Trong lập trình, một **hàm** đóng gói một hành vi có thể gọi lại. Nhưng để hiểu và kiểm chứng hàm, ta cần xem nó như một **hợp đồng**:
+In programming, a **function** encapsulates reusable behavior. Yet to understand and verify a function, we must treat it as a **contract**:
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 |---|---|---|
-| **Đầu vào** | Hàm nhận gì? | `unit_price_cents`, `quantity` |
-| **Tiền điều kiện** | Khi nào lời gọi hợp lệ? | Giá không âm, số lượng nguyên dương |
-| **Đầu ra** | Hàm trả về giá trị nào? | Tổng tiền nguyên đơn vị xu |
-| **Hậu điều kiện** | Kết quả phải thỏa gì? | `total = price * quantity` |
-| **Tác dụng phụ** | Hàm được phép làm gì ngoài trả kết quả? | Không ghi tệp, không thay đổi đầu vào |
-| **Hành vi lỗi** | Đầu vào không hợp lệ thì sao? | Phát sinh `ValueError` theo hợp đồng |
+| **Inputs** | What does the function accept? | `unit_price_cents`, `quantity` |
+| **Preconditions** | When is a call valid? | Non-negative price, positive integer quantity |
+| **Outputs** | What value does the function return? | Integer total in cents |
+| **Postconditions** | What must the result satisfy? | `total = price * quantity` |
+| **Side effects** | What may the function do besides returning? | No file writes, no input mutation |
+| **Error behavior** | What if inputs are invalid? | Raises `ValueError` per contract |
 
-Ví dụ đầu tiên:
+First example:
 
 ~~~python
 def line_total_cents(unit_price_cents: int, quantity: int) -> int:
-    """Giá không âm và số lượng dương; trả giá nhân số lượng."""
+    """Non-negative price and positive quantity; return price times quantity."""
     if type(unit_price_cents) is not int or unit_price_cents < 0:
         raise ValueError("unit price must be a non-negative integer")
     if type(quantity) is not int or quantity <= 0:
@@ -49,26 +49,26 @@ assert line_total_cents(5000, 3) == 15000
 assert line_total_cents(0, 2) == 0
 ~~~
 
-Trong các lần gọi có đầu vào hợp lệ, hàm chỉ tính và trả kết quả. Không có phép ghi vào trạng thái bên ngoài. Cùng hai đối số, kết quả luôn theo cùng một công thức; điều này giúp giải thích tính thuần của hàm.
+On calls with valid inputs, the function only computes and returns a result. No external state is written. Given the same two arguments, the result always follows the same formula; this helps explain the function's purity.
 
-**Chú ý:** kiểm tra `type(x) is int` là lựa chọn cho hợp đồng **chỉ nhận đúng kiểu `int`**, không nhận `True` làm số lượng dù trong Python `bool` là kiểu con của `int`. Một API khác có thể chọn miền dữ liệu rộng hơn; điều quan trọng là hợp đồng phải thống nhất.
+**Note:** checking `type(x) is int` is a choice for a contract that **accepts only the exact `int` type**, rejecting `True` as a quantity even though `bool` is a subclass of `int` in Python. Another API might accept a broader domain; what matters is that the contract is consistent.
 
-## 2. Hàm thuần (*pure function*) là gì?
+## 2. What Is a Pure Function?
 
-Trong cách hiểu thông dụng của lập trình hàm, một hàm được xem là **thuần** khi thỏa hai tính chất cốt lõi:
+In standard functional programming usage, a function is considered **pure** when it satisfies two core properties:
 
-1. **Kết quả được xác định bởi các đối số và những quy tắc đã cố định của mô hình.** Với cùng đầu vào theo cùng một trạng thái bất biến được thỏa thuận, ta nhận cùng giá trị kết quả.
-2. **Không có tác dụng phụ quan sát được ở bên ngoài lời gọi.** Hàm không tự sửa biến toàn cục, đối tượng đầu vào dùng chung, tệp, CSDL, màn hình, trạng thái mạng hoặc tài nguyên bên ngoài.
+1. **The result is determined by its arguments and the fixed rules of the model.** Given the same inputs under the same agreed immutable context, we obtain the same result value.
+2. **There are no observable side effects outside the call.** The function does not modify global variables, shared input objects, files, databases, the screen, network state, or external resources.
 
-Có thể hình dung:
+We can picture it as:
 
 \[
 f:X\longrightarrow Y,\qquad y=f(x).
 \]
 
-Với một giá trị \(x\), lời gọi `f(x)` có thể được hiểu như **giá trị toán học** mà hàm trả về, thay vì một sự kiện làm thế giới bên ngoài thay đổi.
+For a given value \(x\), calling `f(x)` can be understood as the **mathematical value** returned by the function, rather than an event that alters the outside world.
 
-### 2.1. Ví dụ hàm thuần
+### 2.1. Examples of Pure Functions
 
 ~~~python
 def square(x: int) -> int:
@@ -83,11 +83,11 @@ def is_even(n: int) -> bool:
     return n % 2 == 0
 ~~~
 
-Với các kiểu dữ liệu được giả định đúng, các hàm trên không đọc trạng thái thay đổi bên ngoài và không ghi trạng thái bên ngoài. Cùng giá trị đối số dẫn đến cùng kết quả.
+Assuming valid data types, these functions neither read changing external state nor write external state. Identical argument values lead to identical results.
 
-Ví dụ `normalise_name("  Lan   Anh  ")` trả `"lan anh"`, không thay đổi chuỗi truyền vào vì **chuỗi Python là kiểu bất biến** theo cách sử dụng thông thường.
+For example, `normalise_name("  Lan   Anh  ")` returns `"lan anh"` without modifying the passed-in string because **Python strings are immutable** in ordinary usage.
 
-### 2.2. Một hàm không thuần
+### 2.2. An Impure Function
 
 ~~~python
 visits = 0
@@ -99,7 +99,7 @@ def next_visit_number() -> int:
     return visits
 ~~~
 
-Lần gọi đầu có thể trả 1, lần gọi sau trả 2. Hàm không nhận đối số, nhưng kết quả phụ thuộc **trạng thái ẩn** là biến `visits`; nó đồng thời thay đổi biến ấy.
+The first call may return 1, the next call 2. The function takes no arguments, yet its result depends on **hidden state** in `visits`, which it also mutates.
 
 ~~~python
 from datetime import datetime, timezone
@@ -109,33 +109,33 @@ def current_year() -> int:
     return datetime.now(timezone.utc).year
 ~~~
 
-`current_year()` không ghi biến toàn cục, nhưng kết quả vẫn phụ thuộc **đồng hồ ngoài các tham số**. Do đó nó không thuần theo mô hình coi thời gian là một đầu vào cần được nêu tường minh.
+`current_year()` does not write to any global variable, yet its result still depends on the **clock outside its parameters**. Therefore, it is impure under a model that treats time as an input requiring explicit declaration.
 
-### 2.3. “Không thay đổi đầu vào” là điều kiện cần nhưng chưa đủ
+### 2.3. "Not Mutating Inputs" Is Necessary but Not Sufficient
 
-Một hàm không sửa đối số nhưng vẫn **gọi API**, **đọc tệp**, **ghi log**, **đọc biến môi trường** hoặc **lấy số ngẫu nhiên từ bộ sinh có trạng thái**. Không thể kết luận nó thuần chỉ từ việc “không thấy phép gán vào tham số”.
+A function might not modify its arguments and still **call an API**, **read a file**, **write logs**, **read environment variables**, or **draw random numbers from a stateful generator**. You cannot conclude a function is pure merely from "no assignments to parameters."
 
-Ngược lại, một hàm có thể dùng **biến cục bộ thay đổi được** để tính toán mà vẫn thuần nếu toàn bộ thay đổi đó **không quan sát được từ bên ngoài** và không làm thay đổi dữ liệu chia sẻ.
+Conversely, a function can use **mutable local variables** during computation and still be pure if all such mutations are **unobservable from the outside** and do not alter shared data.
 
-## 3. Tính thay thế biểu thức (*referential transparency*)
+## 3. Referential Transparency
 
-Một biểu thức có **tính thay thế** khi ta có thể thay lần xuất hiện của nó bằng **giá trị tương ứng** mà không thay đổi hành vi quan sát được của chương trình, trong phạm vi mô hình đang xét.
+An expression is **referentially transparent** when every occurrence of it can be replaced with its **corresponding value** without changing the program's observable behavior, within the scope of the model being considered.
 
-Với `square(4)`:
+For `square(4)`:
 
 ~~~python
 result = square(4) + square(4)
 ~~~
 
-Ta có thể suy luận:
+We can reason:
 
 \[
 square(4)+square(4)=16+16=32.
 \]
 
-Nếu biểu thức `square(4)` được thay bằng `16` ở mọi nơi, không có hiệu ứng bên ngoài nào bị bỏ sót.
+If `square(4)` is replaced by `16` everywhere, no external effect is lost.
 
-### 3.1. Vì sao biểu thức có tác dụng phụ không thay thế tùy ý được?
+### 3.1. Why Cannot Expressions with Side Effects Be Replaced Arbitrarily?
 
 ~~~python
 counter = 0
@@ -150,11 +150,11 @@ def bump() -> int:
 result = bump() + bump()
 ~~~
 
-Nếu bắt đầu `counter=0`, hai lời gọi có thể trả lần lượt 1 và 2, cho `result=3` và kết thúc với `counter=2`. Ta không thể thay `bump()` bằng “giá trị của lời gọi đầu” ở mọi chỗ: lần gọi thứ hai còn **thay đổi trạng thái**.
+Starting with `counter=0`, the two calls may return 1 and 2 respectively, yielding `result=3` and ending with `counter=2`. We cannot replace `bump()` with "the value of the first call" everywhere: the second call also **changes state**.
 
-### 3.2. Tính dễ suy luận khi ghép hàm
+### 3.2. Ease of Reasoning When Composing Functions
 
-Giả sử:
+Suppose:
 
 ~~~python
 def double(x: int) -> int:
@@ -169,57 +169,57 @@ def transform(x: int) -> int:
     return add_three(double(x))
 ~~~
 
-Khi các hàm con thuần, ta có thể suy luận trực tiếp:
+When helper functions are pure, we can reason directly:
 
 \[
 transform(x)=2x+3.
 \]
 
-Chứng minh một tính chất của `transform` không cần mô phỏng đồng hồ, mạng hay trạng thái CSDL. Nếu `double` lén ghi log hoặc `add_three` đọc cấu hình động, lập luận về **giá trị** có thể vẫn đúng trong một số trường hợp, nhưng việc **thay thế biểu thức** không còn đầy đủ về **hành vi quan sát được**.
+Proving a property of `transform` requires no simulation of clocks, networks, or DB state. If `double` secretly logs or `add_three` reads dynamic configuration, reasoning about **values** might still hold in some cases, yet **referential transparency** no longer holds with respect to **observable behavior**.
 
-### 3.3. Ngoại lệ và tính dừng cần được mô tả
+### 3.3. Exceptions and Termination Must Be Specified
 
-Trong một mô hình có xét lỗi, **việc phát sinh ngoại lệ**, không kết thúc hoặc trả một giá trị có thể ảnh hưởng đến khả năng thay thế và ghép biểu thức. Có các quy ước khác nhau về việc một hàm có thể phát sinh ngoại lệ một cách **xác định** có còn được gọi là “thuần” không.
+In a model that accounts for errors, **raising exceptions**, non-termination, or returning a value can affect substitutability and expression composition. Conventions vary on whether a function that **deterministically** raises an exception is still called "pure."
 
-Để tránh mơ hồ trong bài này:
+To avoid ambiguity in this lesson:
 
-- Các ví dụ thuần về mặt tính toán có **hợp đồng đầu vào hợp lệ** và kết thúc bình thường, hoặc một cách xử lý lỗi xác định được nêu rõ.
-- Một hàm trả kiểu kết quả `Ok(value)`/`Err(reason)` thay vì ném ngoại lệ có thể giúp **đưa lỗi thành giá trị dữ liệu**, dễ ghép bằng biểu thức.
-- **Ngoại lệ không tự động là một phép ghi ra bên ngoài**, nhưng bỏ qua luồng lỗi và tính dừng thì chưa phải là chứng minh đầy đủ về hành vi chương trình.
+- Pure computational examples have a **valid-input contract** and normal termination, or an explicitly specified deterministic error handling approach.
+- Returning a result type like `Ok(value)`/`Err(reason)` instead of throwing exceptions can help **turn errors into data values**, making expression composition easier.
+- **Exceptions are not automatically external writes**, yet ignoring error paths and termination is not a complete proof of program behavior.
 
-Vì thế, nên phát biểu “thuần **theo hợp đồng và mô hình quan sát nào**” khi cần lập luận hình thức nghiêm ngặt.
+Thus, when rigorous formal reasoning is required, state "pure **with respect to which contract and observation model**."
 
-## 4. Tác dụng phụ (*side effect*) là gì?
+## 4. What Is a Side Effect?
 
-Một tác dụng phụ là **thay đổi hoặc tương tác có thể quan sát được** không chỉ thể hiện qua giá trị trả về của hàm.
+A side effect is an **observable change or interaction** not solely reflected by the function's return value.
 
-| Hành động | Có thể có tác dụng phụ? | Lý do |
+| Action | Can have side effects? | Reason |
 |---|---|---|
-| Trả `x*x` | Không | Tính từ đối số, không thay đổi thế giới bên ngoài |
-| Gán `temp=x+1` cho biến cục bộ | Không nhất thiết | Nếu trạng thái tạm không thoát ra và không được quan sát |
-| `items.append(x)` với danh sách do bên gọi giữ | Có | Sửa dữ liệu có thể quan sát sau lời gọi |
-| `print(message)` | Có | Ghi ra luồng xuất chuẩn |
-| `open(...).read()` | Là tương tác I/O, không thuần theo mô hình chuẩn | Kết quả phụ thuộc nội dung tệp, vị trí đọc và môi trường |
-| `write_file(...)` | Có | Ghi trạng thái bên ngoài |
-| Gửi HTTP request | Có | Tương tác mạng, có thể gây thay đổi ở dịch vụ khác |
-| Chạy `UPDATE` trên CSDL | Có | Sửa dữ liệu lưu trữ |
-| Lấy `random.random()` | Không thuần theo mô hình chuẩn | Phụ thuộc và thường cập nhật trạng thái bộ sinh ngẫu nhiên |
-| Đọc đồng hồ hệ thống | Không thuần theo mô hình chuẩn | Kết quả phụ thuộc thời gian ẩn |
+| Returning `x*x` | No | Computed from arguments, changes nothing outside |
+| Assigning `temp=x+1` to a local variable | Not necessarily | If temporary state neither escapes nor is observed |
+| `items.append(x)` on a caller-held list | Yes | Mutates data observable after the call |
+| `print(message)` | Yes | Writes to standard output stream |
+| `open(...).read()` | I/O interaction, impure in standard model | Result depends on file content, read position, and environment |
+| `write_file(...)` | Yes | Writes external state |
+| Sending an HTTP request | Yes | Network interaction, may cause changes on another service |
+| Running `UPDATE` on a DB | Yes | Mutates stored data |
+| Calling `random.random()` | Impure in standard model | Depends on and usually updates RNG state |
+| Reading the system clock | Impure in standard model | Result depends on hidden time |
 
-**Đọc dữ liệu ngoài không nhất thiết sửa dữ liệu ấy**, nhưng vẫn là **hiệu ứng I/O hoặc phụ thuộc ngoài** khiến hàm không thể được coi là ánh xạ chỉ từ các đối số. Khi dùng từ “tác dụng phụ” theo nghĩa hẹp của *thay đổi trạng thái*, đọc tệp không phải một phép ghi; khi phân tích **hàm thuần**, cả đọc I/O lẫn ghi I/O đều thường được đặt ở ranh giới hiệu ứng.
+**Reading external data does not necessarily mutate that data**, yet it remains an **I/O effect or external dependency** preventing the function from being treated as a mapping solely from its arguments. When "side effect" is used in the narrow sense of *state mutation*, reading a file is not a write; when analyzing **pure functions**, both I/O reads and I/O writes are typically placed at the effect boundary.
 
-### 4.1. Ghi log cũng là một hiệu ứng
+### 4.1. Logging Is Also an Effect
 
 ~~~python
 def calculate_total_with_print(price: int, qty: int) -> int:
     total = price * qty
-    print(f"Total: {total}")  # Hiệu ứng quan sát được.
+    print(f"Total: {total}")  # Observable effect.
     return total
 ~~~
 
-Giá trị trả về vẫn là `price*qty`, nhưng gọi hai lần sẽ **in hai dòng**. Nếu thay lời gọi bằng giá trị số học thuần túy, hiệu ứng in bị mất. Do đó hàm này **không thuần hoàn toàn**.
+The return value is still `price*qty`, yet calling it twice **prints two lines**. Replacing the call with a pure arithmetic value loses the print effect. Hence this function is **not completely pure**.
 
-**Giải pháp thiết kế:** hàm tính trả kết quả, còn bên gọi quyết định có in, ghi log hoặc gửi giá trị tới đâu:
+**Design solution:** the computation function returns the result, while the caller decides whether and where to print, log, or send it:
 
 ~~~python
 def calculate_total(price: int, qty: int) -> int:
@@ -227,12 +227,12 @@ def calculate_total(price: int, qty: int) -> int:
 
 
 value = calculate_total(5000, 3)
-print(f"Total: {value}")  # Hiệu ứng ở ranh giới bên ngoài.
+print(f"Total: {value}")  # Effect at the outer boundary.
 ~~~
 
-Mục tiêu không phải “xóa hết `print`”, mà **đặt hiệu ứng tại vị trí được phép và có thể kiểm soát**.
+The aim is not to "delete all `print`s," but to **place effects at authorized, controllable locations**.
 
-### 4.2. Hàm thuần có thể tạo đối tượng mới
+### 4.2. Pure Functions Can Construct New Objects
 
 ~~~python
 def append_copy(items: tuple[int, ...], value: int) -> tuple[int, ...]:
@@ -245,13 +245,13 @@ assert before == (1, 2)
 assert after == (1, 2, 3)
 ~~~
 
-Hàm này **tạo giá trị mới** mà không sửa `before`. Thay đổi giá trị được **trả về** không đồng nghĩa với làm biến đổi trạng thái bên ngoài.
+This function **creates a new value** without modifying `before`. Creating and **returning** a modified value does not mean mutating external state.
 
-## 5. Biến cục bộ, dữ liệu có thể thay đổi và dữ liệu bất biến
+## 5. Local Variables, Mutable Data, and Immutable Data
 
-Trong Python, `list` và `dict` là kiểu dữ liệu **có thể thay đổi** (*mutable*), còn `int`, `str` và `tuple` với các phần tử bất biến thường dễ dùng làm dữ liệu **không sửa tại chỗ**.
+In Python, `list` and `dict` are **mutable** data types, while `int`, `str`, and `tuple` of immutable elements are generally easy to use as **non-mutating** data.
 
-### 5.1. Thay đổi vùng làm việc nội bộ có thể vẫn thuần
+### 5.1. Mutating Internal Workspace Can Still Be Pure
 
 ~~~python
 def squares(numbers: tuple[int, ...]) -> tuple[int, ...]:
@@ -264,9 +264,9 @@ def squares(numbers: tuple[int, ...]) -> tuple[int, ...]:
 assert squares((2, 3, 4)) == (4, 9, 16)
 ~~~
 
-Hàm dùng `output.append(...)` nhưng `output` được **tạo mới trong mỗi lần gọi**, không được đưa ra ngoài trước khi tạo thành tuple kết quả. Không bên gọi nào có tham chiếu tới danh sách tạm ấy. Trong mô hình không quan sát phân bổ bộ nhớ, hàm có thể được coi là **thuần về hành vi**.
+The function uses `output.append(...)`, but `output` is **created fresh on every call** and never escapes before being turned into the result tuple. No caller holds a reference to that temporary list. Under a model that does not observe memory allocations, the function can be treated as **behaviorally pure**.
 
-### 5.2. Sửa trực tiếp tham số làm mất tính thuần
+### 5.2. Mutating Parameters Directly Breaks Purity
 
 ~~~python
 def append_in_place(items: list[int], value: int) -> None:
@@ -278,20 +278,20 @@ append_in_place(data, 3)
 assert data == [1, 2, 3]
 ~~~
 
-`append_in_place` không trả giá trị có ích, nhưng **thay đổi dữ liệu do bên gọi sở hữu**. Nếu gọi hai lần, dữ liệu có thêm hai phần tử. Điều này khác bản thuần:
+`append_in_place` returns no useful value, yet it **mutates caller-owned data**. Calling it twice appends two elements. Compare with the pure version:
 
 ~~~python
 def appended(items: tuple[int, ...], value: int) -> tuple[int, ...]:
     return (*items, value)
 ~~~
 
-### 5.3. Không nhất thiết phải tránh mọi kiểu mutable
+### 5.3. You Do Not Always Need to Avoid Mutable Types
 
-Một hàm có thể nhận danh sách nhưng **chỉ đọc** nó; nó có thể tạo danh sách kết quả mới mà không sửa đầu vào. Tuy nhiên, nếu danh sách đó bị **luồng khác sửa trong lúc tính** hoặc có đối tượng lồng nhau thay đổi, kết quả có thể phụ thuộc trạng thái ẩn. Vì vậy, khi gọi một hàm “thuần” trên dữ liệu mutable, cần quy định **snapshot hoặc yêu cầu dữ liệu ổn định trong lời gọi**.
+A function can accept a list and **only read** it; it can construct a new result list without mutating the input. However, if that list is **mutated by another thread during calculation** or contains mutable nested objects, results can depend on hidden state. Therefore, when calling a "pure" function on mutable data, specify a **snapshot or require data stability during the call**.
 
-## 6. Aliasing và sao chép nông: những đường sửa dữ liệu khó nhìn thấy
+## 6. Aliasing and Shallow Copying: Hard-to-See Mutation Paths
 
-**Aliasing** là trường hợp hai tên tham chiếu cùng một đối tượng.
+**Aliasing** occurs when two names reference the same object.
 
 ~~~python
 first = [10, 20]
@@ -301,9 +301,9 @@ second.append(30)
 assert first == [10, 20, 30]
 ~~~
 
-Một hàm sửa `second` cũng làm thay đổi dữ liệu bên gọi có thể quan sát qua `first`. Nếu hợp đồng cam kết **không sửa đầu vào**, chỉ kiểm tra tên biến trong hàm là chưa đủ: phải xem đối tượng thực sự được tham chiếu.
+A function mutating `second` also changes data the caller can observe via `first`. If the contract promises **not to mutate inputs**, checking variable names inside the function is not enough: you must trace the actual referenced objects.
 
-### 6.1. Bẫy copy nông
+### 6.1. Shallow Copy Trap
 
 ~~~python
 source = {"items": [{"price": 100}]}
@@ -313,9 +313,9 @@ copy_data["items"][0]["price"] = 500
 assert source["items"][0]["price"] == 500
 ~~~
 
-`dict.copy()` tạo dict ngoài mới nhưng **vẫn tham chiếu** danh sách và dict bên trong. Muốn chuyển dữ liệu lồng nhau thành giá trị ổn định, cần thiết kế rõ chiến lược **đóng gói, chuyển sang dạng bất biến, sao chép sâu có kiểm soát hoặc quyền sở hữu**.
+`dict.copy()` creates a new outer dict, yet **still references** the inner list and dict. To turn nested data into a stable value, explicitly design a strategy for **encapsulation, immutable conversion, controlled deep copying, or ownership**.
 
-### 6.2. Tham số mặc định có thể thay đổi
+### 6.2. Mutable Default Parameters
 
 ~~~python
 def add_bad(item, items=[]):
@@ -324,12 +324,12 @@ def add_bad(item, items=[]):
 
 
 first = add_bad("A")   # ["A"]
-second = add_bad("B")  # ["A", "B"], không phải ["B"].
+second = add_bad("B")  # ["A", "B"], not ["B"].
 ~~~
 
-Trong Python, danh sách mặc định `[]` được **tạo khi định nghĩa hàm**, rồi được tái sử dụng giữa nhiều lần gọi không truyền `items`. Hàm có **trạng thái ẩn qua đối tượng mặc định**.
+In Python, the default list `[]` is **created at function definition time**, then reused across calls that omit `items`. The function has **hidden state via its default object**.
 
-Sửa nếu muốn một danh sách mới mỗi lần:
+Fix if you want a new list every time:
 
 ~~~python
 def add_with_fresh_default(item, items=None):
@@ -339,9 +339,9 @@ def add_with_fresh_default(item, items=None):
     return items
 ~~~
 
-Phiên bản này tránh **chia sẻ danh sách mặc định giữa các lần gọi**, nhưng vẫn **sửa tại chỗ** nếu bên gọi truyền một danh sách vào; vì vậy nó chưa phải hàm thuần theo mọi cách dùng.
+This version avoids **sharing a default list across calls**, yet still **mutates in place** if the caller passes a list; thus it is not pure for all uses.
 
-Nếu muốn giao diện thuần rõ ràng, hãy trả một giá trị mới:
+If you want a clearly pure interface, return a new value:
 
 ~~~python
 def add_pure(item, items: tuple = ()) -> tuple:
@@ -352,7 +352,7 @@ assert add_pure("A") == ("A",)
 assert add_pure("B") == ("B",)
 ~~~
 
-### 6.3. `frozen=True` không làm bất biến sâu mọi trường
+### 6.3. `frozen=True` Does Not Make Every Field Deeply Immutable
 
 ~~~python
 from dataclasses import dataclass
@@ -364,28 +364,28 @@ class Box:
 
 
 box = Box([1, 2])
-box.values.append(3)  # Vẫn sửa được danh sách bên trong!
+box.values.append(3)  # Still mutates the inner list!
 ~~~
 
-`frozen=True` bảo vệ phép **gán lại thuộc tính thông thường**, nhưng không tự biến `list` bên trong thành kiểu bất biến. Nếu cần một tập giá trị không đổi, có thể chọn `tuple[int, ...]` và bảo đảm các phần tử của tuple cũng không bị sửa qua tham chiếu khác.
+`frozen=True` guards against ordinary **attribute reassignment**, but does not turn an inner `list` into an immutable type. If an unchanging collection is needed, choose `tuple[int, ...]` and ensure the tuple's elements cannot be mutated via other references either.
 
-## 7. Phụ thuộc ẩn: thời gian, ngẫu nhiên, cấu hình và dữ liệu lưu trữ
+## 7. Hidden Dependencies: Time, Randomness, Configuration, and Storage
 
-Không phải mọi trạng thái ẩn đều được ghi thành biến `global`. Một hàm có thể phụ thuộc môi trường theo những cách khó thấy hơn:
+Not all hidden state uses the `global` keyword. A function can depend on its environment in subtler ways:
 
 ~~~python
 import os
 
 
 def calculate_price_bad(base_price: int) -> int:
-    # Cùng base_price có thể trả kết quả khác vì biến môi trường đổi.
+    # Same base_price can return different results if env var changes.
     tax_rate_percent = int(os.environ.get("TAX_RATE_PERCENT", "0"))
     return base_price * (100 + tax_rate_percent) // 100
 ~~~
 
-Nếu giá trị `TAX_RATE_PERCENT` đổi giữa hai lần gọi, cùng `base_price` có thể cho kết quả khác. Hàm không thuần theo chỉ một đối số `base_price`.
+If `TAX_RATE_PERCENT` changes between two calls, the same `base_price` gives different outputs. The function is not pure with respect to `base_price` alone.
 
-Một phiên bản rõ phụ thuộc hơn:
+A version with explicit dependencies:
 
 ~~~python
 def price_with_tax(base_price: int, tax_rate_percent: int) -> int:
@@ -395,11 +395,11 @@ def price_with_tax(base_price: int, tax_rate_percent: int) -> int:
 assert price_with_tax(10000, 10) == 11000
 ~~~
 
-Ở đây, **tỷ lệ thuế được đưa thành tham số**. Dưới miền đầu vào hợp lệ và quy tắc làm tròn được xác định, kết quả phụ thuộc tường minh vào các đối số.
+Here, the **tax rate is made a parameter**. Under valid input domains and defined rounding rules, the result depends explicitly on the arguments.
 
-**Lưu ý phạm vi:** phép chia nguyên `//100` là một cách làm tròn xuống đối với kết quả không âm; trong phần mềm tính thuế thực cần quy tắc chính thức về **đối tượng chịu thuế, cơ sở tính thuế, đơn vị tiền và làm tròn**. Ví dụ này chỉ minh họa việc tách phụ thuộc, không phải hướng dẫn tính thuế theo một quy định cụ thể.
+**Scope note:** integer division `//100` is one way to round down non-negative results; real tax software requires official rules on **taxable items, tax base, currency units, and rounding**. This example only illustrates separating dependencies, not tax compliance for any specific jurisdiction.
 
-### 7.1. Đồng hồ: truyền thời điểm làm đầu vào
+### 7.1. Clocks: Passing Time as Input
 
 ~~~python
 from datetime import datetime, timezone
@@ -416,9 +416,9 @@ instant = datetime(2029, 12, 31, tzinfo=timezone.utc)
 assert is_expired(expiry, instant) is False
 ~~~
 
-**Phần lõi** xác định hạn sử dụng từ hai giá trị thời gian, không tự đọc đồng hồ. **Bên gọi** có thể lấy `datetime.now(timezone.utc)` một lần rồi truyền vào; như vậy khi kiểm thử, ta dễ cố định thời điểm và kiểm tra các ranh giới.
+**The core** determines expiration from two time values without reading the clock itself. **The caller** can fetch `datetime.now(timezone.utc)` once and pass it in; during testing, it is easy to fix the timestamp and test boundary cases.
 
-### 7.2. Ngẫu nhiên: phân biệt “một lần lấy mẫu” và “tính trên mẫu”
+### 7.2. Randomness: Separating "Taking One Sample" from "Computing on the Sample"
 
 ~~~python
 import random
@@ -432,31 +432,31 @@ def format_code(number: int) -> str:
     return f"{number:06d}"
 ~~~
 
-`random_code_bad` phụ thuộc bộ sinh ngẫu nhiên có trạng thái. `format_code` thuần theo số được truyền vào. Có thể tách **việc lấy mẫu ngẫu nhiên** tại lớp I/O/điều phối và **việc xử lý mẫu** tại lớp tính toán.
+`random_code_bad` depends on a stateful random generator. `format_code` is pure with respect to the passed number. You can separate **random sampling** at the I/O/orchestration layer from **sample processing** at the computation layer.
 
-Truyền một đối tượng RNG vào hàm giúp **kiểm soát nguồn ngẫu nhiên**, nhưng nếu hàm gọi `rng.randrange()` và cập nhật trạng thái RNG thì **hàm ấy vẫn có hiệu ứng lên đối tượng RNG**. **Dependency injection không tự động biến mọi hàm thành thuần**.
+Passing an RNG object into a function helps **control the source of randomness**, yet if the function calls `rng.randrange()` and updates the RNG's state, **that function still has an effect on the RNG object**. **Dependency injection does not automatically turn every function pure.**
 
-## 8. Tại sao hàm thuần dễ kiểm tra và chứng minh hơn?
+## 8. Why Are Pure Functions Easier to Test and Prove?
 
-Với một hàm thuần có hợp đồng đủ rõ, để kiểm tra lời gọi ta thường chỉ cần:
+For a pure function with a sufficiently clear contract, verifying a call typically requires only:
 
-1. **Giá trị đầu vào** và các tiền điều kiện.
-2. **Công thức hoặc thuật toán** của hàm.
-3. **Giá trị đầu ra** và hậu điều kiện.
+1. **Input values** and preconditions.
+2. **The formula or algorithm** of the function.
+3. **Output values** and postconditions.
 
-Không cần tạo cơ sở dữ liệu giả, khởi chạy server, cấp quyền truy cập tệp hay điều chỉnh đồng hồ thật chỉ để chứng minh một phép tính đơn thuần.
+There is no need to spin up a mock database, start a server, grant file permissions, or adjust a real clock just to verify a pure calculation.
 
-### 8.1. Tính đúng đắn một phần trong logic Hoare
+### 8.1. Partial Correctness in Hoare Logic
 
-Có thể dùng ký pháp:
+We can use the notation:
 
 \[
 \{P\}\ C\ \{Q\},
 \]
 
-với \(P\) là tiền điều kiện, \(C\) là đoạn chương trình và \(Q\) là hậu điều kiện. Theo nghĩa **đúng một phần**, nếu \(P\) đúng và \(C\) kết thúc bình thường thì \(Q\) đúng.
+where \(P\) is the precondition, \(C\) is the code block, and \(Q\) is the postcondition. In the sense of **partial correctness**, if \(P\) holds and \(C\) terminates normally, then \(Q\) holds.
 
-Với hàm tính tổng một dòng:
+For a line-total function:
 
 \[
 \begin{aligned}
@@ -466,52 +466,52 @@ Q:&\ result=price\times quantity\land result\ge0.
 \end{aligned}
 \]
 
-Khi các phép toán số học tuân theo mô hình đã chọn, hậu điều kiện suy ra trực tiếp từ phép gán và dấu của các đối số.
+When arithmetic operations follow the chosen model, the postcondition follows directly from the assignment and the signs of the arguments.
 
-### 8.2. Không nhầm “thuần” với “đã được chứng minh đúng”
+### 8.2. Do Not Confuse "Pure" with "Proven Correct"
 
 ~~~python
 def wrong_area(width: int, height: int) -> int:
-    return width + height  # Thuần nhưng sai nếu cần diện tích.
+    return width + height  # Pure, yet wrong if area is required.
 ~~~
 
-Hàm `wrong_area` có thể hoàn toàn thuần nhưng **không đáp ứng đặc tả diện tích**. Tính thuần làm cho việc kiểm chứng **dễ hơn**, không bảo đảm tự động rằng thuật toán đúng.
+`wrong_area` can be completely pure yet **fail to meet the area specification**. Purity makes verification **easier**; it does not automatically guarantee the algorithm is right.
 
-Tương tự, một hàm có tác dụng phụ có thể được thiết kế và kiểm chứng rất kỹ. Nó khó suy luận hơn vì cần xét **trạng thái ngoài**, nhưng không đồng nghĩa bản chất nó sai.
+Similarly, a function with side effects can be carefully designed and verified. It is harder to reason about because **external state** must be accounted for, not because it is inherently wrong.
 
-### 8.3. Chứng minh ghép hàm
+### 8.3. Proving Function Composition
 
-Giả sử hàm thuần A có hợp đồng \(\{P\}\ A\ \{Q\}\), và hàm B có hợp đồng \(\{Q\}\ B\ \{R\}\). Ta có thể ghép A→B và suy ra \(\{P\}\ A;B\ \{R\}\), miễn là những giá trị/trạng thái cần thiết thực sự được chuyển tiếp và không có giả định bên ngoài bị phá.
+Suppose pure function A has contract \(\{P\}\ A\ \{Q\}\), and function B has contract \(\{Q\}\ B\ \{R\}\). We can compose A→B and deduce \(\{P\}\ A;B\ \{R\}\), provided the needed values/states are actually forwarded and no external assumption is broken.
 
-Lợi thế của các hàm thuần là ít có **hiệu ứng âm thầm** khiến điều kiện `Q` mà A đã bảo đảm trở nên sai ngay trước khi B sử dụng.
+The advantage of pure functions is the absence of **silent effects** that invalidate condition `Q` guaranteed by A right before B uses it.
 
-## 9. Ví dụ xuyên suốt: lõi tính báo giá thuần
+## 9. Running Example: A Pure Quote-Calculation Core
 
-Giả sử một hệ thống bán hàng có chức năng tính báo giá từ **các dòng hàng**, **tỷ lệ giảm giá** và **phí vận chuyển**. Ta muốn có một mô-đun tính toán mà:
+Suppose a sales system computes a price quote from **line items**, a **discount rate**, and a **shipping fee**. We want a computation module that:
 
-- Không đọc giá từ CSDL ngay trong hàm tính.
-- Không tự lấy thời điểm hiện tại hoặc cấu hình môi trường.
-- Không cập nhật tồn kho, không tạo đơn, không tính phí khách hàng.
-- Không sửa những dòng hàng đã nhận.
-- Với cùng dữ liệu đầu vào, luôn trả **cùng báo giá** theo công thức đã định.
+- Does not read prices from a DB inside the calculation function.
+- Does not fetch the current time or environment config itself.
+- Does not update stock, create orders, or charge customers.
+- Does not mutate the received line items.
+- Given identical input data, always returns the **same quote** per the defined formula.
 
-Đây là phần **lõi nghiệp vụ** thích hợp để viết thuần, trước khi kết nối vào hệ thống có I/O.
+This is the **business core**, suited to being written purely before wiring into an I/O-capable system.
 
-### 9.1. Đặc tả bài toán
+### 9.1. Problem Specification
 
-Mỗi dòng hàng gồm `sku`, `quantity` và `unit_price_cents`. Ta chọn các quy tắc:
+Each line item has `sku`, `quantity`, and `unit_price_cents`. We choose these rules:
 
-1. `sku` là chuỗi không rỗng, `quantity` là số nguyên dương.
-2. `unit_price_cents` là số nguyên không âm, tránh dùng số thực nhị phân để cộng số tiền theo đơn vị nhỏ nhất.
-3. `discount_bps` là **số điểm cơ bản** (*basis points*) từ 0 đến 10000; 10000 tương ứng 100%.
-4. `shipping_cents` là số nguyên không âm.
-5. Tổng trước giảm giá bằng **tổng giá từng dòng**.
-6. Tiền giảm giá được **làm tròn tới đơn vị xu gần nhất, trường hợp đúng nửa xu làm tròn lên**, cho giá trị không âm.
-7. Tổng cuối bằng **tổng trước giảm giá − tiền giảm giá + phí vận chuyển**.
+1. `sku` is a non-empty string, `quantity` is a positive integer.
+2. `unit_price_cents` is a non-negative integer, avoiding binary floating point when summing amounts in the smallest unit.
+3. `discount_bps` is in **basis points** from 0 to 10000; 10000 corresponds to 100%.
+4. `shipping_cents` is a non-negative integer.
+5. Subtotal equals the **sum of each line's price**.
+6. Discount amount is **rounded to the nearest cent, with exact half-cents rounded up**, for non-negative values.
+7. Final total equals **subtotal − discount + shipping**.
 
-Đối với báo giá, ta **cho phép tuple dòng rỗng**; nếu có phí vận chuyển dương trong trường hợp đó, tổng báo giá vẫn bằng phí theo công thức. Một **đơn hàng đã đặt** có thể yêu cầu ít nhất một dòng, nhưng đó là hợp đồng **khác** của mô-đun đặt hàng.
+For a quote, we **allow an empty tuple of lines**; if shipping is positive in that case, the quote total still equals shipping per the formula. A **placed order** may require at least one line, which is a **different** contract belonging to the ordering module.
 
-### 9.2. Mô hình dữ liệu đầu vào/đầu ra ổn định
+### 9.2. Stable Input/Output Data Models
 
 ~~~python
 from dataclasses import dataclass
@@ -543,11 +543,11 @@ class Quote:
     total_cents: int
 ~~~
 
-Các trường của `Line` và `Quote` trong ví dụ đều là số nguyên hoặc chuỗi, không phải danh sách/dict có thể sửa. `frozen=True` giảm đường thay đổi thuộc tính trong cách dùng Python thông thường. Nó **không phải cơ chế bảo mật** chống mã cố tình can thiệp nội bộ và không tự đưa ra bất biến nghiệp vụ cho `Quote` nếu ai đó gọi trực tiếp constructor với các số sai.
+The fields of `Line` and `Quote` in this example are integers or strings, not mutable lists/dicts. `frozen=True` reduces paths for mutating attributes in ordinary Python usage. It **is not a security mechanism** against deliberate internal tampering, nor does it enforce business invariants on `Quote` if someone invokes its constructor directly with invalid numbers.
 
-Chính hàm tính bên dưới là thành phần chịu trách nhiệm tạo `Quote` đúng **theo công thức**.
+The calculation function below is responsible for constructing a `Quote` that satisfies **the formula**.
 
-### 9.3. Hàm tính báo giá
+### 9.3. The Quote-Calculation Function
 
 ~~~python
 def make_quote(
@@ -569,7 +569,7 @@ def make_quote(
         line.quantity * line.unit_price_cents for line in lines
     )
 
-    # Làm tròn số không âm: (x + 1/2) rồi lấy phần nguyên.
+    # Non-negative rounding: add 1/2 then take integer part.
     discount = (subtotal * discount_bps + 5000) // 10000
     total = subtotal - discount + shipping_cents
 
@@ -591,43 +591,43 @@ assert quote.discount_cents == 2450
 assert quote.total_cents == 23250
 ~~~
 
-**Đơn vị:** `discount_bps=1000` nghĩa là **10%**, vì 1000/10000=0,1. Với `subtotal=24500`, giảm giá là 2450; cộng phí 1200 cho tổng 23250.
+**Units:** `discount_bps=1000` means **10%**, since 1000/10000 = 0.1. With `subtotal=24500`, the discount is 2450; adding 1200 shipping yields 23250.
 
-Đây là **một quy tắc làm tròn minh họa**, không phải quy tắc thuế hay giảm giá áp dụng cho mọi quốc gia/sản phẩm. Nếu yêu cầu thực tế là làm tròn **trên từng dòng** thay vì làm tròn **trên tổng**, kết quả có thể khác. Hợp đồng phải chọn một cách và viết kiểm thử theo cách ấy.
+This is **one illustrative rounding rule**, not a tax or discount rule applicable across all countries/products. If real requirements demand rounding **per line** instead of **on the subtotal**, results can differ. The contract must pick one approach and write tests accordingly.
 
-### 9.4. Vì sao đây là lõi thuần?
+### 9.4. Why Is This a Pure Core?
 
 `make_quote`:
 
-- Chỉ nhận `lines`, `discount_bps`, `shipping_cents`.
-- Chỉ đọc `Line` có các trường thuộc kiểu bất biến theo giả định.
-- Không gọi đồng hồ, RNG, tệp, CSDL hay mạng.
-- Không sửa đối số hoặc biến toàn cục.
-- Tạo các giá trị cục bộ rồi trả một `Quote` mới.
+- Accepts only `lines`, `discount_bps`, `shipping_cents`.
+- Reads only `Line` instances whose fields are assumed immutable.
+- Never calls the clock, RNG, files, DB, or network.
+- Never modifies arguments or global variables.
+- Creates local values and returns a new `Quote`.
 
-Với cùng các giá trị đối số hợp lệ, nó trả kết quả **bằng nhau về giá trị**. Mỗi lần gọi có thể tạo ra **một đối tượng Quote khác về định danh bộ nhớ**; phép so sánh định danh `is` sẽ phân biệt hai lần phân bổ. Trong phân tích hàm thuần theo giá trị, ta xét **hành vi nội dung** chứ không giả định danh tính của đối tượng mới tạo luôn giống nhau.
+With the same valid argument values, it returns results **equal by value**. Each call may allocate **a distinct Quote object in memory identity**; the identity operator `is` distinguishes two allocations. When analyzing value-level purity, we examine **content behavior** without assuming newly allocated objects share identity.
 
-### 9.5. Hợp đồng hình thức của `make_quote`
+### 9.5. Formal Contract of `make_quote`
 
-Với \(n=|lines|\), đặt:
+With \(n=|lines|\), let:
 
 \[
 S=\sum_{i=0}^{n-1}quantity_i\cdot unitPrice_i.
 \]
 
-Tiền giảm giá theo quy tắc đã chọn:
+Discount amount per the chosen rule:
 
 \[
 D=\left\lfloor\frac{S\cdot discountBps+5000}{10000}\right\rfloor.
 \]
 
-Tổng cuối:
+Final total:
 
 \[
 \boxed{T=S-D+shipping.}
 \]
 
-Hậu điều kiện của kết quả:
+Result postconditions:
 
 \[
 \begin{aligned}
@@ -638,86 +638,86 @@ Hậu điều kiện của kết quả:
 \end{aligned}
 \]
 
-Vì \(0\le discountBps\le10000\) và \(S\) là số nguyên không âm, quy tắc làm tròn trong ví dụ cho \(0\le D\le S\); cộng `shipping>=0` suy ra \(T\ge0\). Một đặc tả đầy đủ có thể ghi cả **không sửa `lines`**, **bảo toàn thứ tự các dòng** và hành vi lỗi với đầu vào sai miền.
+Since \(0\le discountBps\le10000\) and \(S\) is a non-negative integer, the rounding rule in the example yields \(0\le D\le S\); adding `shipping>=0` implies \(T\ge0\). A complete specification can also state **no mutation of `lines`**, **preservation of line order**, and error behavior for out-of-domain inputs.
 
-### 9.6. Khả năng thay thế bằng một cách cài đặt khác
+### 9.6. Substitutability with Another Implementation
 
-Ta có thể thay vòng `sum(... for ...)` bằng vòng `for` cộng dồn, hoặc dùng một thuật toán tối ưu hóa khác, miễn là **mọi đầu vào hợp lệ** cho cùng `Quote` và cùng hành vi về hiệu ứng/lỗi theo hợp đồng.
+We can replace `sum(... for ...)` with an accumulating `for` loop or another optimized algorithm, provided **all valid inputs** yield the same `Quote` and identical effect/error behavior per the contract.
 
-Điều này minh họa **kiểm chứng mô-đun**: các thành phần khác không cần biết báo giá được tính bằng generator expression hay vòng lặp, chỉ cần tin vào **cam kết đầu vào–đầu ra**.
+This illustrates **modular verification**: other components do not care whether the quote is computed via a generator expression or a loop, relying only on the **input–output commitment**.
 
-## 10. Phần có tác dụng phụ: đọc giá, lưu đơn và gửi thông báo
+## 10. The Side-Effecting Layer: Reading Prices, Saving Orders, and Sending Notifications
 
-Một hệ thống bán hàng không thể hoạt động nếu chỉ tính báo giá trong bộ nhớ. Nó còn phải **đọc dữ liệu thật**, **lưu giao dịch** và có thể **gửi thông báo**. Các thao tác ấy có tác dụng phụ hoặc phụ thuộc môi trường.
+A sales system cannot function by merely computing quotes in memory. It must also **read live data**, **persist transactions**, and possibly **send notifications**. Those operations have side effects or depend on the environment.
 
-Ta có thể thiết kế luồng:
+We can structure the flow as:
 
 ~~~text
 HTTP request
     |
     v
-Đọc danh mục/đơn giá từ CSDL  ----> snapshot dữ liệu
-    |                                  |
-    |                                  v
-    |                            make_quote(...)
-    |                                  |
-    |                           Quote (giá trị)
-    |                                  |
-    v                                  v
-Kiểm tra quyền, điều kiện mua ---> Ghi đơn và giữ tồn kho
-                                         |
-                                         v
-                                  Phát sự kiện / phản hồi
+Read catalog/unit prices from DB ----> data snapshot
+    |                                     |
+    |                                     v
+    |                               make_quote(...)
+    |                                     |
+    |                              Quote (value)
+    |                                     |
+    v                                     v
+Check permissions, buy conditions --> Persist order & reserve stock
+                                            |
+                                            v
+                                     Emit event / response
 ~~~
 
-**Phần tính toán thuần** thường nằm trong khung `make_quote(...)`; việc đọc/ghi, xác thực và điều phối nằm ở **lớp hiệu ứng**.
+**Pure computation** sits inside `make_quote(...)`; reading/writing, authorization, and orchestration sit in the **effectful layer**.
 
-### 10.1. Ví dụ điều phối ở mức mã giả
+### 10.1. Pseudocode Orchestration Example
 
 ~~~python
 def create_order(request, repository, notifier):
-    # IMPURE: đọc dữ liệu ngoài và phụ thuộc trạng thái kho.
+    # IMPURE: reads external data and depends on inventory state.
     lines = repository.load_priced_lines(request)
 
-    # PURE CORE: chỉ tính từ snapshot dữ liệu truyền vào.
+    # PURE CORE: computes solely from the passed data snapshot.
     quote = make_quote(
         lines,
         discount_bps=request.discount_bps,
         shipping_cents=request.shipping_cents,
     )
 
-    # IMPURE: giao dịch ghi đơn, giữ hàng và trả kết quả thực.
+    # IMPURE: transactional write of order, stock reservation, returning real result.
     order_id = repository.commit_order(request, lines, quote)
 
-    # IMPURE: gửi thông báo; có thể thất bại sau khi đã ghi đơn.
+    # IMPURE: sends notification; may fail after the order is already saved.
     notifier.order_created(order_id)
     return order_id
 ~~~
 
-Đây là **mã giả Python có giao diện phụ thuộc do ứng dụng định nghĩa**, không phải một chương trình hoàn chỉnh để chạy độc lập. Nó **chưa cung cấp** bảo đảm về giao dịch, giá không đổi trong khi đặt hàng, xử lý lỗi gửi thông báo hoặc idempotency khi yêu cầu được gửi lại.
+This is **Python-style pseudocode with application-defined dependency interfaces**, not a standalone runnable program. It **does not yet provide** guarantees regarding transactions, price stability during checkout, notification failure handling, or idempotency on retried requests.
 
-Điều quan trọng của ví dụ là **nhận diện nơi có hiệu ứng**. Việc chia hàm không tự giải quyết các vấn đề này, nhưng giúp đặt các **nghĩa vụ kiểm tra** vào ranh giới phù hợp.
+The key takeaway is **identifying where effects live**. Splitting functions does not automatically solve those systems problems, but it places **verification obligations** at the right boundaries.
 
-### 10.2. Functional core, imperative shell
+### 10.2. Functional Core, Imperative Shell
 
-Mô hình **functional core, imperative shell** có thể hiểu:
+The **functional core, imperative shell** model means:
 
-| Phần | Nhiệm vụ | Ví dụ |
+| Part | Role | Examples |
 |---|---|---|
-| **Functional core** | Biến dữ liệu đầu vào thành dữ liệu đầu ra một cách xác định | Tính báo giá, kiểm tra quy tắc tĩnh, lập kế hoạch phân bổ |
-| **Imperative shell** | Đọc/ghi thế giới bên ngoài, điều phối hiệu ứng | HTTP endpoint, DB repository, gửi email, lấy giờ |
+| **Functional core** | Deterministically transform input data into output data | Quote calculation, static rule checks, allocation planning |
+| **Imperative shell** | Read/write the outside world, orchestrate effects | HTTP endpoint, DB repository, sending email, fetching time |
 
-**Shell không nhất thiết chỉ có vài dòng mã.** Với hệ thống phức tạp, nó có thể phải quản lý giao dịch, timeout, retry, khóa đồng thời, quyền truy cập và giám sát. Điều quan trọng là các phép tính có thể thuần được **tách khỏi đường thực hiện hiệu ứng**, để chúng dễ kiểm chứng riêng.
+**The shell need not be just a few lines of code.** In complex systems, it may manage transactions, timeouts, retries, concurrency locks, access control, and monitoring. What matters is that computations capable of being pure are **separated from effect execution paths**, making them easy to verify independently.
 
-### 10.3. Đặt hiệu ứng ở biên không làm chúng biến mất
+### 10.3. Putting Effects at the Boundary Does Not Make Them Disappear
 
-Nếu `create_order` gọi `repository.commit_order`, cả hàm `create_order` **vẫn không thuần**, cho dù `make_quote` thuần. **Tính thuần không tự động lan từ một hàm con lên hàm bao ngoài** khi hàm bao ngoài có I/O.
+If `create_order` calls `repository.commit_order`, then `create_order` as a whole **remains impure**, even though `make_quote` is pure. **Purity does not automatically propagate upward from a child function to an enclosing function** when the enclosing function performs I/O.
 
-Hệ thống vẫn cần kiểm thử tích hợp và ràng buộc bảo vệ dữ liệu thật. Tách lõi thuần chỉ giúp ta **cô lập phạm vi suy luận**.
+The system still needs integration tests and real data-protection constraints. Extracting a pure core simply **isolates the scope of reasoning**.
 
-## 11. Kiểm thử hàm thuần: đầu vào, đầu ra và các thuộc tính
+## 11. Testing Pure Functions: Inputs, Outputs, and Properties
 
-### 11.1. Kiểm thử ví dụ cụ thể
+### 11.1. Testing Concrete Examples
 
 ~~~python
 def test_make_quote_examples():
@@ -736,33 +736,33 @@ def test_make_quote_examples():
     assert empty.total_cents == 0
 ~~~
 
-Các `assert` này minh họa **kỳ vọng có thể tự kiểm tra**. Chúng không phải báo cáo đã chạy kiểm thử trong quá trình biên soạn bài.
+These `assert` statements illustrate **self-checkable expectations**. They are not a claim that a test suite was executed during lesson authoring.
 
-Vì không cần CSDL hay mạng, mỗi kiểm thử có thể:
+Because no DB or network is needed, each test can simply:
 
-1. Tạo đầu vào.
-2. Gọi hàm.
-3. So sánh đầu ra với kết quả mong đợi.
+1. Construct inputs.
+2. Call the function.
+3. Compare outputs against expected results.
 
-Khi test thất bại, nguyên nhân thường nằm trong dữ liệu test, đặc tả hoặc phép tính, thay vì một dịch vụ bên ngoài không sẵn sàng.
+When a test fails, the cause lies in the test data, specification, or calculation—not an unavailable external service.
 
-### 11.2. Kiểm thử ca biên
+### 11.2. Edge-Case Testing
 
-| Ca | Đầu vào | Kỳ vọng |
+| Case | Input | Expectation |
 |---|---|---|
-| Không có dòng | `lines=()`, phí 0 | Báo giá 0 |
-| Giá 0 | Dòng có giá 0 | Hợp lệ, subtotal có thể 0 |
-| Số lượng 0 | `Line("A",0,100)` | Từ chối theo hợp đồng |
-| Giá âm | `Line("A",1,-100)` | Từ chối |
-| Giảm giá 0% | `discount_bps=0` | Không giảm |
-| Giảm giá 100% | `discount_bps=10000` | Phần hàng được giảm hết |
-| Giảm giá ngoài miền | `discount_bps=10001` | Từ chối |
-| Phí âm | `shipping_cents=-1` | Từ chối |
-| Sai kiểu | `quantity=True` | Từ chối theo hợp đồng đã chọn |
+| Empty lines | `lines=()`, shipping 0 | Quote 0 |
+| Zero price | Line with price 0 | Valid, subtotal can be 0 |
+| Zero quantity | `Line("A",0,100)` | Rejected per contract |
+| Negative price | `Line("A",1,-100)` | Rejected |
+| 0% discount | `discount_bps=0` | No discount |
+| 100% discount | `discount_bps=10000` | Line items fully discounted |
+| Out-of-range discount | `discount_bps=10001` | Rejected |
+| Negative shipping | `shipping_cents=-1` | Rejected |
+| Wrong type | `quantity=True` | Rejected per chosen contract |
 
-### 11.3. Kiểm thử theo tính chất (*property-based testing*)
+### 11.3. Property-Based Testing
 
-Ngoài các ví dụ, ta còn có thể phát biểu những **tính chất cho mọi dữ liệu hợp lệ**:
+Beyond concrete examples, we can state **properties for all valid inputs**:
 
 \[
 \begin{aligned}
@@ -773,14 +773,14 @@ Ngoài các ví dụ, ta còn có thể phát biểu những **tính chất cho 
 \end{aligned}
 \]
 
-Trong trường hợp **không giảm giá và không phí**, ta còn có:
+In the case of **no discount and no shipping**, we also have:
 
 \[
 makeQuote(lines,0,0).total=
 \sum_{line\in lines}quantity(line)\cdot price(line).
 \]
 
-Ví dụ kiểm tra một phần các tính chất:
+Example checking part of these properties:
 
 ~~~python
 def check_quote_properties(lines, bps, shipping):
@@ -793,11 +793,11 @@ def check_quote_properties(lines, bps, shipping):
     assert quote.total_cents >= 0
 ~~~
 
-Một công cụ tạo dữ liệu kiểm thử có thể thử nhiều tuple `Line`, tỷ lệ giảm giá và phí hợp lệ. Điều này giúp **phát hiện lỗi** nhưng không thay thế chứng minh tổng quát.
+A test-data generator can try many valid `Line` tuples, discount rates, and fees. This helps **uncover bugs** but does not replace a general proof.
 
-### 11.4. Tính chất biến đổi (*metamorphic property*)
+### 11.4. Metamorphic Properties
 
-Với báo giá có **giảm giá 0%** và phí vận chuyển **0**, thay đổi **thứ tự các dòng** không làm thay đổi tổng:
+For a quote with **0% discount** and **0 shipping**, changing **line order** does not alter the total:
 
 ~~~python
 def test_order_independent_without_discount():
@@ -808,21 +808,21 @@ def test_order_independent_without_discount():
     assert left == right == 5000
 ~~~
 
-Tính chất ấy đến từ tính **giao hoán của phép cộng** trên số nguyên. Trong những phép tính có **làm tròn từng dòng** hoặc tích lũy số thực dấu phẩy động, một số phép biến đổi tưởng tương đương có thể cho kết quả khác; không được dùng tính chất biến đổi khi chưa kiểm tra mô hình số học.
+That property comes from the **commutativity of integer addition**. In calculations with **per-line rounding** or floating-point accumulation, transformations that appear equivalent can yield different results; never assume metamorphic properties without checking the arithmetic model.
 
-## 12. Kiểm thử thành phần có tác dụng phụ: phải kiểm soát môi trường
+## 12. Testing Side-Effecting Components: Controlling the Environment
 
-Với hàm gửi email hoặc ghi đơn hàng, đầu ra có thể là `None` trong khi công việc chính là **thay đổi trạng thái bên ngoài**. Kiểm thử chỉ so sánh giá trị trả về không đủ.
+For a function that sends email or writes orders, the return value might be `None` while the primary job is **changing external state**. Testing only the return value is insufficient.
 
-Ta cần xem các câu hỏi:
+We need to ask:
 
-- Hàm có **gửi đúng một yêu cầu** tới dịch vụ không?
-- Nội dung yêu cầu có đúng không?
-- Nếu dịch vụ trả lỗi, hàm có thực hiện hành vi được quy định không?
-- Nếu thao tác thành công nhưng phản hồi bị mất, cơ chế **thử lại** có tạo tác động trùng không?
-- Có bảo vệ dữ liệu của người dùng khác và giữ trạng thái nhất quán không?
+- Did the function **send exactly one request** to the service?
+- Is the request payload accurate?
+- If the service returns an error, does the function follow specified error behavior?
+- If the operation succeeds but the response is lost, does **retry** cause duplicate effects?
+- Does it protect other users' data and maintain state consistency?
 
-### 12.1. Fake repository minh họa
+### 12.1. Illustrative Fake Repository
 
 ~~~python
 class FakeRepository:
@@ -849,25 +849,25 @@ def test_save_computed_quote():
     assert fake.saved[0].total_cents == 1000
 ~~~
 
-`FakeRepository` giúp ta kiểm tra **hàm điều phối có gọi phương thức lưu và truyền dữ liệu đúng không**. Nó không chứng minh repository thật có giao dịch đúng, không bị lỗi kết nối hoặc không ghi trùng dưới đồng thời.
+`FakeRepository` lets us test **whether the orchestration function invokes `save_quote` with the right data**. It does not prove the real repository handles transactions properly, survives connection failures, or avoids duplicate writes under concurrency.
 
-### 12.2. Mock, fake và kiểm thử tích hợp
+### 12.2. Mocks, Fakes, and Integration Tests
 
-| Phương pháp | Dùng để kiểm tra | Giới hạn |
+| Method | Used to verify | Limitations |
 |---|---|---|
-| **Unit test lõi thuần** | Công thức và bất biến trên dữ liệu đầu vào | Không thử I/O thật |
-| **Fake repository** | Tương tác đơn giản và trạng thái ghi trong bộ nhớ | Có thể không giống hành vi DB thật |
-| **Mock** | Số lần gọi, đối số và thứ tự tương tác dự kiến | Dễ phụ thuộc vào chi tiết triển khai |
-| **Integration test** | Tương tác với CSDL, mạng hoặc dịch vụ trong môi trường thử | Chậm hơn, cần quản lý môi trường |
-| **End-to-end test** | Luồng người dùng đi qua nhiều thành phần | Khó định vị nguyên nhân và bao phủ toàn bộ trường hợp |
+| **Pure-core unit test** | Formulas and invariants on input data | Does not test real I/O |
+| **Fake repository** | Simple interactions and in-memory write state | May differ from real DB behavior |
+| **Mock** | Expected call counts, arguments, and interaction order | Easily coupled to implementation details |
+| **Integration test** | Interactions with DB, network, or services in test env | Slower, requires environment management |
+| **End-to-end test** | User flows traversing multiple components | Hard to localize root causes and cover all cases |
 
-Một hệ thống tin cậy thường cần **nhiều tầng bằng chứng**, không chỉ một loại kiểm thử.
+A reliable system usually requires **multiple layers of evidence**, not just one test type.
 
-## 13. Dependency injection giúp kiểm soát phụ thuộc
+## 13. Dependency Injection Helps Control Dependencies
 
-**Dependency injection** là kỹ thuật cung cấp các phụ thuộc từ bên ngoài cho hàm hoặc đối tượng, thay vì để nó tự tạo/đọc phụ thuộc toàn cục.
+**Dependency injection** is the technique of supplying dependencies to a function or object from outside, rather than having it construct/read global dependencies itself.
 
-Ví dụ, thay vì:
+For example, instead of:
 
 ~~~python
 from datetime import datetime, timezone
@@ -877,18 +877,18 @@ def is_subscription_expired_bad(expires_at):
     return datetime.now(timezone.utc) >= expires_at
 ~~~
 
-ta có thể viết:
+we can write:
 
 ~~~python
 def is_subscription_expired(expires_at, now):
     return now >= expires_at
 ~~~
 
-Hàm thứ hai cho phép **cố định thời gian trong kiểm thử**; việc đọc đồng hồ xảy ra bên ngoài. Nó còn làm phụ thuộc vào thời điểm trở nên **hiển thị trong chữ ký hàm**.
+The second function lets us **pin time during tests**; reading the clock happens outside. It also makes the time dependency **visible in the function signature**.
 
-### 13.1. Đưa hàm lấy thời gian vào như dependency
+### 13.1. Passing a Time-Provider Function as a Dependency
 
-Một cách khác:
+Another option:
 
 ~~~python
 def notify_if_expired(expires_at, clock, notifier):
@@ -897,63 +897,63 @@ def notify_if_expired(expires_at, clock, notifier):
         notifier.send("Subscription expired")
 ~~~
 
-`clock` và `notifier` được cung cấp từ ngoài nên dễ thay bằng fake. Nhưng **`notify_if_expired` không trở thành thuần**: nó vẫn gọi đồng hồ và có thể gửi thông báo. Dependency injection làm **hiệu ứng dễ kiểm soát và kiểm thử**, không xóa hiệu ứng.
+`clock` and `notifier` are supplied externally, making them easy to swap with fakes. However, **`notify_if_expired` does not become pure**: it still calls the clock and may send notifications. Dependency injection makes **effects easier to control and test**; it does not erase effects.
 
-### 13.2. Khi nên truyền “giá trị” thay vì “dịch vụ”
+### 13.2. When to Pass a "Value" Instead of a "Service"
 
-Nếu nghiệp vụ chỉ cần biết “đã hết hạn chưa?”, truyền **`now` là giá trị** thường giúp hàm thuần hơn. Nếu nghiệp vụ phải liên tục lấy giờ trong một quá trình dài, truyền **dịch vụ `clock`** có thể phù hợp; hàm điều phối sẽ không thuần nhưng phụ thuộc được quản lý rõ.
+If the business rule only asks "has it expired?", passing **`now` as a value** keeps the function purer. If an operation must repeatedly fetch the time over a long workflow, passing a **`clock` service** may fit; the orchestration function will be impure, yet its dependency is explicitly managed.
 
-**Quy tắc hữu ích:** tách hàm **đọc dữ liệu ngoài** khỏi hàm **ra quyết định từ dữ liệu đã đọc**, khi đặc tả cho phép.
+**Useful rule:** separate functions that **read external data** from functions that **decide from already-read data** whenever the specification allows.
 
-## 14. Hợp đồng mô-đun: phân biệt API tính toán với API có hiệu ứng
+## 14. Module Contracts: Distinguishing Computational APIs from Effectful APIs
 
-Một mô-đun không chỉ là tệp chứa nhiều hàm. Nó còn xác định **giao diện công khai**, dữ liệu nào được sở hữu và tác dụng phụ nào người gọi phải dự kiến.
+A module is more than a file holding functions. It also defines its **public interface**, which data it owns, and which side effects callers must expect.
 
-Ví dụ tách trách nhiệm:
+Example separation of responsibilities:
 
 ~~~text
 pricing/
-  domain.py       → Line, Quote và make_quote (tính toán)
-  repository.py   → đọc/ghi dữ liệu giá hoặc báo giá
-  service.py      → điều phối tính toán và I/O
-  api.py          → xử lý HTTP request/response
+  domain.py       → Line, Quote, and make_quote (computation)
+  repository.py   → read/write price or quote data
+  service.py      → orchestrate computation and I/O
+  api.py          → handle HTTP request/response
 ~~~
 
-Sơ đồ chỉ là **đề xuất tổ chức**, không yêu cầu tạo các tệp này trong bài học.
+This layout is an **organizational suggestion**, not a requirement to create these files in this lesson.
 
-### 14.1. Giao diện nên công bố hiệu ứng
+### 14.1. Interfaces Should Declare Effects
 
-Tên hàm và hợp đồng nên cho người dùng biết hành vi:
+Function names and contracts should inform users of behavior:
 
-| Hàm | Giá trị trả về | Hiệu ứng/điều kiện cần ghi rõ |
+| Function | Return value | Effects/conditions to document |
 |---|---|---|
-| `make_quote(lines,bps,shipping)` | `Quote` | Không ghi trạng thái ngoài |
-| `load_product(sku)` | Thông tin sản phẩm | Đọc từ CSDL, có thể lỗi hoặc dữ liệu đổi |
-| `save_order(order)` | Mã đơn hoặc lỗi | Ghi CSDL; cần cam kết giao dịch |
-| `send_confirmation(order_id)` | Trạng thái gửi | I/O mạng; có thể timeout |
-| `reserve_stock(sku,qty)` | Kết quả giữ hàng | Cập nhật tồn kho; phải bảo vệ bất biến |
+| `make_quote(lines,bps,shipping)` | `Quote` | Writes no external state |
+| `load_product(sku)` | Product info | Reads DB, may fail or return changing data |
+| `save_order(order)` | Order ID or error | Writes DB; needs transaction guarantees |
+| `send_confirmation(order_id)` | Send status | Network I/O; may time out |
+| `reserve_stock(sku,qty)` | Reservation outcome | Updates inventory; must preserve invariants |
 
-Tên `get_price` có thể gây hiểu nhầm nếu nó **đồng thời thanh toán**. Ranh giới chức năng nên đủ rõ để người gọi không vô tình kích hoạt một tác dụng phụ đắt tiền.
+A name like `get_price` is misleading if it **also charges a payment**. Functional boundaries should be clear enough that callers do not accidentally trigger expensive side effects.
 
-### 14.2. Chú ý chi phí và hiệu ứng lúc import mô-đun
+### 14.2. Watch Costs and Effects at Module Import Time
 
-Trong Python, mã cấp mô-đun có thể chạy khi mô-đun được **import lần đầu trong tiến trình**. Nếu một tệp tự mở kết nối, gửi yêu cầu hoặc thay đổi cơ sở dữ liệu ngay khi import, việc chỉ **sử dụng một hàm thuần** trong mô-đun đó cũng có thể kích hoạt tác dụng phụ lúc khởi tạo.
+In Python, module-level code may run when a module is **imported for the first time in a process**. If a file opens connections, sends requests, or alters a database at import time, merely **using one pure function** from that module can trigger initialization side effects.
 
-Một cách giảm bất ngờ là đặt việc kết nối hoặc khởi chạy dịch vụ trong **hàm khởi tạo rõ ràng** hoặc lớp điều phối, tránh I/O không cần thiết ở cấp mô-đun. Tuy nhiên, có những mô-đun cần thiết lập tài nguyên lúc tải; khi ấy phải ghi rõ hợp đồng và quản lý vòng đời.
+One way to minimize surprises is placing connection setup or service startup in **explicit initialization functions** or orchestration layers, avoiding unnecessary I/O at module level. However, some modules must configure resources on load; when so, document the contract clearly and manage resource lifecycles.
 
-## 15. Tính thuần và lập luận về chương trình đồng thời
+## 15. Purity and Reasoning About Concurrent Programs
 
-Nếu một hàm chỉ đọc các **giá trị đầu vào bất biến** và không ghi trạng thái dùng chung, nhiều luồng có thể gọi nó với cùng hoặc khác dữ liệu mà không gây **race condition do chính hàm đó sửa dữ liệu chung**.
+If a function only reads **immutable input values** and writes no shared state, multiple threads can call it with the same or different data without causing a **race condition from that function mutating shared data**.
 
-Điều này giúp **song song hóa phần tính toán**: nhiều công việc tính báo giá độc lập có thể phân chia mà không cần khóa cho trạng thái trong hàm thuần.
+This facilitates **parallelizing computation**: independent quote calculations can be distributed across workers without locking state inside the pure function.
 
-### 15.1. Nhưng không tự động có hiệu năng song song
+### 15.1. Yet Parallel Performance Is Not Automatic
 
-Hàm thuần giúp **lý luận về độc lập dữ liệu**, không bảo đảm chạy nhiều luồng Python CPU-bound sẽ nhanh hơn trên mọi trình thông dịch. Ví dụ, các giới hạn runtime như GIL trong một số cấu hình CPython, chi phí chuyển dữ liệu và tạo tiến trình có thể ảnh hưởng hiệu năng.
+Pure functions assist **reasoning about data independence**, but do not guarantee multithreaded CPU-bound Python runs faster on every interpreter. For example, runtime limits like the GIL in certain CPython configurations, data-transfer costs, and process creation overhead all affect performance.
 
-Tương tự, nếu hàm đọc một danh sách đang bị luồng khác sửa, đầu vào thực chất **không bất biến trong thời gian thực thi**, nên kết luận “thuần và an toàn” không còn áp dụng cho cách sử dụng ấy.
+Similarly, if a function reads a list being mutated by another thread, the input is **not actually immutable during execution**, so conclusions about "pure and safe" no longer apply to that usage.
 
-### 15.2. Tác dụng phụ gây phụ thuộc thứ tự
+### 15.2. Side Effects Introduce Order Dependencies
 
 ~~~python
 balance = 100
@@ -967,72 +967,72 @@ def debit(amount):
     return False
 ~~~
 
-Hai luồng cùng gọi `debit(80)` có thể tạo lỗi do thao tác kiểm tra–cập nhật không nguyên tử trong mô hình có xen kẽ; không được suy rằng `if balance >= amount` tự bảo vệ bất biến số dư không âm.
+Two threads calling `debit(80)` concurrently can fail due to non-atomic check-then-update under interleaving; you cannot infer that `if balance >= amount` protects the non-negative balance invariant.
 
-Ngược lại, một phép tính thuần như `new_balance = old_balance - amount` dễ chứng minh bằng số học, nhưng để áp dụng kết quả **vào trạng thái dùng chung** vẫn cần cơ chế cập nhật nguyên tử, khóa hoặc giao dịch phù hợp.
+Conversely, a pure calculation like `new_balance = old_balance - amount` is easy to prove arithmetically, yet applying that result **to shared state** still requires atomic updates, locks, or proper transactions.
 
-**Kết luận:** đưa công thức ra lõi thuần giúp cô lập phần tính, nhưng **an toàn đồng thời nằm ở ranh giới sở hữu và cập nhật trạng thái**.
+**Conclusion:** extracting formulas into a pure core isolates the calculation, whereas **concurrency safety resides at state-ownership and update boundaries**.
 
-## 16. Tính thuần, thử lại yêu cầu và idempotency
+## 16. Purity, Retries, and Idempotency
 
-Một phép tính thuần:
+A pure calculation:
 
 ~~~python
 make_quote(lines, bps, shipping)
 ~~~
 
-được gọi nhiều lần với cùng đầu vào cho **cùng giá trị** theo hợp đồng; không làm trừ thêm hàng hay tạo thêm đơn.
+called multiple times with identical inputs produces the **same value** per contract; it neither deducts extra stock nor creates duplicate orders.
 
-Một thao tác có hiệu ứng:
+An effectful operation:
 
 ~~~text
 charge_card(payment_id, amount)
 ~~~
 
-có thể làm thay đổi trạng thái tại hệ thống thanh toán. Nếu gửi hai lần, kết quả phụ thuộc **hợp đồng của API thanh toán**, không thể suy ra từ tên hàm rằng chỉ tính tiền một lần.
+can alter state at a payment gateway. If sent twice, the outcome depends on the **payment API's contract**; you cannot deduce from the function name that it charges only once.
 
-### 16.1. Idempotency là gì?
+### 16.1. What Is Idempotency?
 
-Một thao tác **idempotent** khi thực hiện lại cùng thao tác theo hợp đồng đem đến **trạng thái hiệu lực tương đương** với thực hiện một lần, trong phạm vi được quy định.
+An operation is **idempotent** when repeating the same operation per its contract leaves the **effective state equivalent** to executing it once, within defined scope.
 
-Ví dụ trên một trạng thái đơn giản, lệnh “đặt trạng thái thành `PAID`” có thể idempotent nếu mọi lần đều đặt cùng một giá trị và không phát sinh hiệu ứng phụ khác; lệnh “tăng số lượt thanh toán thêm một” thường **không idempotent**.
+For instance, on simple state, "set status to `PAID`" can be idempotent if every call sets the same value without further side effects; "increment payment count by one" is usually **not idempotent**.
 
-**Idempotent không đồng nghĩa thuần.** Một thao tác `PUT` cập nhật bản ghi có thể làm thay đổi CSDL, nên không thuần, nhưng vẫn có thể được thiết kế để lần gửi lại **không tạo thêm hiệu ứng nghiệp vụ**.
+**Idempotent does not mean pure.** A `PUT` operation updating a record modifies the DB, so it is impure, yet it can be designed so repeated requests **produce no additional business effect**.
 
-### 16.2. Vì sao retry đòi hỏi hợp đồng riêng?
+### 16.2. Why Do Retries Require a Separate Contract?
 
 ~~~text
 Client                 Server
   | --- charge(123) ---> |
-  |                      | commit thanh toán
-  | <--- mạng lỗi ------ X
+  |                      | commit payment
+  | <--- network error - X
   |
-  | --- charge(123) ---> |  thử lại
+  | --- charge(123) ---> |  retry
 ~~~
 
-Client không biết lần đầu đã commit hay chưa. Nếu server không nhận diện **một giao dịch logic** bằng khóa idempotency và cập nhật kiểm soát trùng, retry có thể tính phí hai lần.
+The client does not know whether the first attempt committed. If the server does not identify **one logical transaction** using an idempotency key and duplicate-controlled updates, retrying can double-charge the customer.
 
-Hàm thuần trong luồng giúp tính lại **số tiền** một cách ổn định, nhưng không thể thay thế **cơ chế xác nhận, giao dịch và chống trùng** tại dịch vụ thanh toán.
+A pure function in the flow reliably recalculates the **amount**, yet it cannot replace **confirmation, transaction, and deduplication mechanisms** at the payment service.
 
-### 16.3. Thứ tự hiệu ứng là một phần hợp đồng
+### 16.3. Effect Ordering Is Part of the Contract
 
-Nếu một quy trình gọi:
+If a workflow runs:
 
 ~~~text
-Ghi đơn → Thanh toán → Gửi xác nhận
+Save order → Charge payment → Send confirmation
 ~~~
 
-thì lỗi giữa các bước dẫn tới trạng thái khác với:
+then failing midway leads to a different state than:
 
 ~~~text
-Thanh toán → Ghi đơn → Gửi xác nhận
+Charge payment → Save order → Send confirmation
 ~~~
 
-Không thể tự ý **hoán đổi** hai thao tác có hiệu ứng như cách hoán đổi các phép cộng thuần. Phải thiết kế trạng thái trung gian, phục hồi, bù trừ hoặc giao dịch theo quy tắc nghiệp vụ.
+You cannot freely **reorder** two effectful operations the way you commute pure additions. Intermediate states, recovery, compensation, or transactions must be designed per business rules.
 
-## 17. Memoization và cache: tối ưu dựa trên tính xác định
+## 17. Memoization and Caching: Optimizing Using Determinism
 
-Nếu một phép tính phụ thuộc chỉ vào dữ liệu đầu vào, việc lưu **kết quả đã tính** để dùng lại cho cùng đầu vào có thể tiết kiệm thời gian.
+If a calculation depends solely on its input data, storing **computed results** to reuse for identical inputs can save time.
 
 ~~~python
 from functools import lru_cache
@@ -1050,47 +1050,47 @@ def fibonacci(n: int) -> int:
 assert fibonacci(10) == 55
 ~~~
 
-Fibonacci từ các số nguyên n không âm là hàm toán học xác định; mỗi `F(k)` có thể dùng lại. Đây là một ví dụ quen thuộc về **memoization** và quy hoạch động.
+Fibonacci over non-negative integers is a deterministic mathematical function; each `F(k)` can be reused. This is a classic example of **memoization** and dynamic programming.
 
-### 17.1. Cache là trạng thái nội bộ, sao vẫn gần “thuần”?
+### 17.1. Caching Is Internal State, So Why Is It Still Near-"Pure"?
 
-`lru_cache` **cập nhật một cache nội bộ**. Nếu chỉ quan sát **giá trị trả về** với cùng đầu vào, kết quả của `fibonacci` vẫn đúng và có thể dùng như một phép tính thuần về giá trị. Nhưng nếu mô hình quan sát **thời gian chạy, mức dùng bộ nhớ hoặc trạng thái cache**, ta không thể nói mọi tác động là hoàn toàn không quan sát được.
+`lru_cache` **updates an internal cache**. If observing only **return values** for identical inputs, `fibonacci` remains accurate and behaves like a value-pure calculation. However, if the observation model includes **runtime, memory usage, or cache state**, effects are not completely unobservable.
 
-Trong thiết kế hệ thống, thường phân biệt:
+In systems design, we often distinguish:
 
-- **Hàm toán học thuần** mà kết quả không phụ thuộc trạng thái ngoài.
-- **Cài đặt có cache nội bộ** nhưng bảo toàn hành vi giá trị của hàm thuần dưới các giả định về khóa và dữ liệu.
+- **Mathematically pure functions** whose outputs depend on no external state.
+- **Internally cached implementations** that preserve value-level purity under assumptions about keys and data.
 
-Sự phân biệt này giúp tận dụng cache mà không giấu các hệ quả vận hành khi cần phân tích tài nguyên.
+This distinction lets us exploit caching without hiding operational consequences during resource analysis.
 
-### 17.2. Không cache tùy tiện hàm có phụ thuộc ngoài
+### 17.2. Do Not Arbitrarily Cache Functions with External Dependencies
 
 ~~~python
 def price_from_database(sku):
     return db.query_price(sku)
 ~~~
 
-Nếu giá trong CSDL thay đổi, cache kết quả cũ của `price_from_database("A")` có thể làm ứng dụng dùng giá **lỗi thời**. Muốn cache đúng, cần **chính sách hết hạn, phiên bản dữ liệu hoặc vô hiệu hóa cache** phù hợp với hợp đồng.
+If a price changes in the DB, caching an old result for `price_from_database("A")` can make the app use **stale** prices. Proper caching requires **expiration policies, data versioning, or invalidation** matching the contract.
 
-**Không nên giả định cache làm một hàm phụ thuộc CSDL trở thành hàm thuần.** Nó chỉ thay đổi cách lưu và tái sử dụng **kết quả quan sát được ở một thời điểm**, trong khi nguồn sự thật vẫn có thể thay đổi.
+**Do not assume caching makes a DB-dependent function pure.** It only changes how **results observed at one point in time** are stored and reused, while the source of truth can still change.
 
-### 17.3. Phân tích chi phí sau memoization
+### 17.3. Cost Analysis After Memoization
 
-Với Fibonacci đệ quy trực tiếp, cùng trạng thái được tính nhiều lần. Với memoization, mỗi trạng thái cần thiết chỉ tính một lần trong mô hình tra cache hằng số, nên số lời gọi tính thực sự cho `F(0)..F(n)` tăng tuyến tính theo n.
+With naive recursive Fibonacci, identical states are recomputed repeatedly. With memoization, each needed state is computed once under a constant-time cache lookup model, so actual computation calls for `F(0)..F(n)` grow linearly with n.
 
-Tuy nhiên, trên Python:
+However, in Python:
 
-- Số Fibonacci có **số bit tăng theo n**; cộng số nguyên lớn không phải luôn hằng số nếu đếm chi phí theo bit.
-- Đệ quy sâu có thể vượt giới hạn của trình thông dịch.
-- Cache cần bộ nhớ và phải giữ khóa/kết quả đủ ổn định để dùng lại.
+- Fibonacci numbers have **bit lengths growing linearly with n**; adding large integers is not always constant-time when counting bit-level cost.
+- Deep recursion can exceed the interpreter's limit.
+- Caches require memory and need keys/results stable enough to reuse.
 
-Vì vậy, bậc \(O(n)\) thường được hiểu là **số trạng thái và số phép cộng** trong mô hình số học đơn vị, không phải một phát biểu tuyệt đối về mọi chi phí máy thực.
+Thus, \(O(n)\) is usually understood as **state count and additions** under a unit-cost arithmetic model, not an absolute claim about all physical machine costs.
 
-## 18. Xử lý lỗi: lỗi có thể là dữ liệu
+## 18. Error Handling: Errors Can Be Data
 
-Trong một số chức năng, không tìm thấy giá trị hoặc không thực hiện được phép tính là **một kết quả hợp lệ của nghiệp vụ**, không nhất thiết là lỗi hạ tầng.
+In some features, not finding a value or being unable to perform a calculation is a **valid business outcome**, not necessarily an infrastructure error.
 
-Ví dụ, chia hai số nguyên để tìm **thương nguyên chính xác** có thể thất bại nếu mẫu số bằng 0 hoặc phép chia không hết:
+For example, dividing two integers for an **exact integer quotient** can fail if the denominator is 0 or division is not exact:
 
 ~~~python
 from dataclasses import dataclass
@@ -1116,66 +1116,66 @@ assert exact_divide(7, 2) == DivisionError("NOT_DIVISIBLE")
 assert exact_divide(7, 0) == DivisionError("DIVISION_BY_ZERO")
 ~~~
 
-Hàm không ghi trạng thái bên ngoài và kết quả phụ thuộc vào cặp số đầu vào. Cả giá trị `int` lẫn `DivisionError` đều được trả như **dữ liệu**, nên bên gọi có thể phân nhánh theo loại kết quả.
+The function writes no external state and its result depends on the input pair. Both `int` values and `DivisionError` are returned as **data**, allowing callers to branch on the outcome type.
 
-### 18.1. Lợi ích của kết quả có phân loại
+### 18.1. Benefits of Tagged Outcomes
 
-Hợp đồng trả kiểu “thành công hoặc thất bại” giúp:
+A contract returning a "success or failure" type helps:
 
-- Liệt kê rõ những trường hợp mà bên gọi phải xử lý.
-- Kiểm thử đường lỗi như kiểm thử đường thành công.
-- Giữ phần quyết định nghiệp vụ gần với **phép biến đổi dữ liệu**.
-- Tránh dùng `None` cho nhiều nguyên nhân thất bại khác nhau mà không giải thích.
+- Enumerate clearly the cases callers must handle.
+- Test error paths just like success paths.
+- Keep business decisions close to **data transformations**.
+- Avoid returning `None` for multiple distinct failure reasons without explanation.
 
-Ví dụ có thể quy định:
+For example, one can specify:
 
 ~~~text
 Result = Ok(value) | Err(reason)
 ~~~
 
-Đây là **ký pháp ý tưởng**; một ngôn ngữ có thể hỗ trợ kiểu tổng (*sum type*), trong khi Python có thể mô phỏng bằng union của dataclass, enum hoặc cấu trúc kết quả khác.
+This is **conceptual notation**; some languages provide native *sum types*, while Python can model them with dataclass unions, enums, or other result structures.
 
-### 18.2. Không phải mọi lỗi nên biến thành giá trị
+### 18.2. Not Every Error Should Become a Return Value
 
-Lỗi hết bộ nhớ, hỏng thiết bị lưu trữ, mất kết nối mạng hoặc lỗi lập trình không nhất thiết phù hợp với cùng kiểu lỗi nghiệp vụ như “không chia hết”. Một API nên phân biệt:
+Out-of-memory errors, disk failures, dropped network connections, or programmer bugs do not necessarily fit the same business-error type as "not divisible." An API should distinguish:
 
-| Loại | Ví dụ | Chính sách có thể có |
+| Category | Example | Possible policy |
 |---|---|---|
-| **Dữ liệu sai miền** | `quantity=-1` | Từ chối có thông báo rõ ràng |
-| **Kết quả hợp lệ nhưng không có** | Không tìm thấy sản phẩm | Trả `None` hoặc `NotFound` theo hợp đồng |
-| **Điều kiện nghiệp vụ không thỏa** | Không đủ tồn kho | Trả kết quả từ chối có cấu trúc |
-| **Hạ tầng thất bại** | Timeout DB, mất mạng | Báo lỗi, phục hồi hoặc thử lại có kiểm soát |
-| **Lỗi lập trình** | Vi phạm bất biến nội bộ | Phát hiện, ghi nhận và khắc phục |
+| **Out-of-domain data** | `quantity=-1` | Reject with a clear message |
+| **Valid but absent result** | Product not found | Return `None` or `NotFound` per contract |
+| **Unmet business condition** | Insufficient stock | Return a structured rejection |
+| **Infrastructure failure** | DB timeout, network drop | Report error, recover, or retry with control |
+| **Programming bug** | Internal invariant broken | Detect, log, and fix |
 
-Trong trường hợp dùng ngoại lệ, một hàm tính toán vẫn có thể được phân tích theo **hợp đồng xác định cả kết quả bình thường và nhánh lỗi**. Nhưng muốn gọi nó “thuần” theo nghĩa mạnh phải nêu rõ **mô hình quan sát ngoại lệ**. Đừng dùng nhãn “thuần” để ngầm bỏ qua hậu quả của việc ném lỗi.
+When exceptions are used, a computational function can still be analyzed under a **deterministic contract covering both normal outputs and error branches**. Yet calling it "pure" in the strict sense requires stating **the exception observation model**. Never use the label "pure" to ignore consequences of throwing errors.
 
-## 19. Tính thuần không tự bảo đảm hiệu năng tốt
+## 19. Purity Does Not Guarantee Good Performance
 
-Hàm thuần và hàm có tác dụng phụ được phân biệt bởi **ngữ nghĩa và hiệu ứng**, không phải bởi độ phức tạp.
+Pure functions and side-effecting functions are distinguished by **semantics and effects**, not complexity.
 
 ~~~python
 def append_to_tuple(items: tuple[int, ...], x: int) -> tuple[int, ...]:
     return items + (x,)
 ~~~
 
-Hàm `append_to_tuple` có thể được xem là thuần theo giá trị, nhưng để tạo tuple mới từ n phần tử, Python phải tạo đối tượng mới và sao chép các tham chiếu. Chi phí thời gian và bộ nhớ cho một lần nối thường là **\(\Theta(n)\)**.
+`append_to_tuple` may be considered value-pure, yet constructing a new tuple from n elements requires Python to allocate a new object and copy references. Time and memory cost for a single concatenation is typically **\(\Theta(n)\)**.
 
-Trong khi đó:
+Meanwhile:
 
 ~~~python
 def append_to_list(items: list[int], x: int) -> None:
     items.append(x)
 ~~~
 
-là thao tác **có tác dụng phụ trên danh sách đầu vào**, nhưng việc thêm cuối một Python list thông thường có chi phí **trung bình dàn trải \(O(1)\)** theo mô hình bộ nhớ động.
+is an operation **with a side effect on the input list**, yet appending to a Python list has **amortized \(O(1)\)** cost under dynamic array allocation models.
 
-### 19.1. Không chọn thiết kế chỉ dựa trên nhãn thuần/không thuần
+### 19.1. Do Not Choose Designs Based Solely on Pure/Impure Labels
 
-Nếu cần thêm một triệu phần tử, tạo lại tuple ở mỗi lần thêm có thể dẫn tới tổng công việc **bậc hai**. Một cách hợp lý hơn:
+If appending a million items, recreating a tuple on each append can result in **quadratic** total work. A more reasonable approach:
 
-1. Tạo **danh sách cục bộ mới** trong hàm.
-2. Thêm tất cả phần tử cần thiết vào danh sách ấy.
-3. Chuyển sang `tuple` **một lần** khi trả kết quả.
+1. Create a **new local list** inside the function.
+2. Append all needed elements to that list.
+3. Convert to a `tuple` **once** when returning.
 
 ~~~python
 def build_sequence(values: tuple[int, ...]) -> tuple[int, ...]:
@@ -1185,44 +1185,44 @@ def build_sequence(values: tuple[int, ...]) -> tuple[int, ...]:
     return tuple(result)
 ~~~
 
-Trong mô hình phần tử số nguyên độ rộng cố định, cách này có thời gian **\(\Theta(n)\)** và bộ nhớ phụ \(O(n)\). Thay đổi danh sách `result` là nội bộ nên không phá tính thuần quan sát được.
+Under a fixed-width integer element model, this takes **\(\Theta(n)\)** time and \(O(n)\) auxiliary memory. Mutating `result` is internal and does not break observable purity.
 
-### 19.2. Cấu trúc dữ liệu bất biến chia sẻ cấu trúc
+### 19.2. Structurally Shared Immutable Data Structures
 
-Một số cấu trúc dữ liệu chức năng (*persistent data structures*) có thể tạo “phiên bản mới” mà **chia sẻ những phần cấu trúc không đổi** với phiên bản cũ. Chúng giúp tránh sao chép toàn bộ trong nhiều thao tác, nhưng cần thiết kế phức tạp hơn và có những đánh đổi về phân bổ, cache và truy cập.
+Some functional data structures (*persistent data structures*) can produce "new versions" that **share unchanged substructure** with older versions. They avoid full copies across many operations, though they introduce implementation complexity and trade-offs in allocation, caching, and access speed.
 
-Vì vậy, không nên suy rằng:
+Therefore, do not assume:
 
-- Thuần luôn chậm hơn vì phải sao chép.
-- Không thuần luôn nhanh hơn vì sửa tại chỗ.
-- Chỉ dùng tuple/dict bất biến là tự tối ưu bộ nhớ.
+- Pure is always slower because it copies.
+- Impure is always faster because it mutates in place.
+- Using immutable tuples/dicts alone automatically optimizes memory.
 
-**Cần phân tích cấu trúc dữ liệu và phép toán cụ thể.**
+**Analyze the concrete data structures and operations.**
 
-### 19.3. Ranh giới I/O thường chi phối thời gian thực
+### 19.3. I/O Boundaries Often Dominate Real Time
 
-Nếu `make_quote` mất rất ít phép toán nhưng `repository.load_priced_lines` gọi qua mạng mất nhiều thời gian, tối ưu vài phép cộng trong lõi có thể không cải thiện độ trễ đáng kể.
+If `make_quote` takes tiny computation while `repository.load_priced_lines` makes a slow network call, optimizing a few additions in the core may not noticeably improve latency.
 
-Ngược lại, với hàng triệu dòng dữ liệu cần tính giá, độ phức tạp của lõi vẫn quan trọng. Các phép đọc tệp, truy vấn CSDL, truyền mạng, phân bổ và khóa đồng thời cần được đo bằng profiling/benchmark trong môi trường đại diện.
+Conversely, when pricing millions of lines, core complexity still matters. File reads, DB queries, network transfers, allocations, and concurrency locks must be measured via profiling/benchmarking in representative environments.
 
-## 20. Liên hệ với hệ điều hành, mạng và cơ sở dữ liệu
+## 20. Connections to Operating Systems, Networks, and Databases
 
-### 20.1. Hệ điều hành: I/O là giao tiếp với tài nguyên ngoài
+### 20.1. Operating System: I/O Communicates with External Resources
 
-Khi chương trình đọc tệp, yêu cầu thời gian hệ thống hoặc ghi vào thiết bị, nó phải giao tiếp qua các cơ chế do hệ điều hành và runtime cung cấp. Các thao tác này có thể:
+When a program reads a file, requests system time, or writes to a device, it communicates through mechanisms provided by the OS and runtime. These operations can:
 
-- Thất bại vì quyền truy cập hoặc tài nguyên không tồn tại.
-- Có độ trễ biến động do bộ nhớ đệm, đĩa và lịch CPU.
-- Trả dữ liệu khác giữa hai lần gọi vì môi trường đã thay đổi.
+- Fail due to permissions or missing resources.
+- Have variable latency due to caches, disks, and CPU scheduling.
+- Return different data across calls because the environment changed.
 
-Một hàm **phân tích nội dung tệp** có thể được viết thuần:
+A function **analyzing file contents** can be written purely:
 
 ~~~python
 def count_nonempty_lines(text: str) -> int:
     return sum(1 for line in text.splitlines() if line.strip())
 ~~~
 
-Hàm **đọc tệp** không thuần theo mô hình chuẩn:
+A function **reading a file** is impure in the standard model:
 
 ~~~python
 def count_lines_in_file(path: str) -> int:
@@ -1231,33 +1231,33 @@ def count_lines_in_file(path: str) -> int:
     return count_nonempty_lines(content)
 ~~~
 
-Tách hai phần giúp kiểm tra thuật toán đếm bằng những chuỗi đã cho mà không phải tạo tệp thật. Còn thao tác đọc tệp cần kiểm thử với đường dẫn, quyền truy cập, encoding và các lỗi I/O.
+Splitting the two lets us test the counting algorithm with given strings without creating real files, while file reading is tested for paths, permissions, encoding, and I/O errors.
 
-### 20.2. Mạng: một lời gọi hàm có thể thực hiện thao tác ở máy khác
+### 20.2. Network: A Function Call May Execute Work on Another Machine
 
-Một hàm `fetch_user(user_id)` có thể trông giống phép tra cứu nhưng thực tế gửi yêu cầu tới một dịch vụ ngoài. Kết quả còn phụ thuộc:
+A function `fetch_user(user_id)` might look like a lookup while actually sending a request to an external service. Its result also depends on:
 
-- Dữ liệu của dịch vụ ở thời điểm xử lý.
-- Mạng có hoạt động không.
-- Dịch vụ có trả lời hay timeout.
-- Yêu cầu có bị gửi lại hay nhận phản hồi trùng không.
-- Quyền và phiên xác thực có còn hợp lệ không.
+- The service's data at processing time.
+- Whether the network is up.
+- Whether the service replies or times out.
+- Whether requests are retried or responses duplicated.
+- Whether credentials and auth sessions remain valid.
 
-Nếu tách thành `fetch_user` và `format_user` (hàm chỉ nhận một bản ghi và tạo chuỗi hiển thị), ta có thể kiểm chứng `format_user` riêng và giới hạn các kịch bản lỗi mạng ở điểm nối.
+Separating `fetch_user` from `format_user` (which takes a record and formats a display string) allows verifying `format_user` separately and isolating network error scenarios at the boundary.
 
-### 20.3. Cơ sở dữ liệu: tính toán thuần không thay thế giao dịch
+### 20.3. Databases: Pure Computation Does Not Replace Transactions
 
-Giả sử:
+Suppose:
 
 ~~~text
-1. Đọc số lượng tồn kho.
-2. Tính tồn kho mới = tồn cũ - số lượng đặt.
-3. Ghi tồn kho mới.
+1. Read inventory quantity.
+2. Compute new inventory = old inventory - ordered quantity.
+3. Write new inventory.
 ~~~
 
-Phép tính ở bước 2 có thể thuần và đúng theo số học. Nhưng giữa bước 1 và bước 3, giao dịch khác có thể sửa số lượng tồn; cách ghi trên có thể tạo **lost update** hoặc vi phạm bất biến.
+Step 2 may be pure and arithmetically sound. Yet between step 1 and step 3, another transaction might update the inventory; that write pattern can cause **lost updates** or violate invariants.
 
-Một cách tiếp cận ở CSDL là thao tác cập nhật **có điều kiện** hoặc giao dịch với cơ chế cách ly phù hợp:
+One DB-level approach is a **conditional update** or transaction with an appropriate isolation level:
 
 ~~~sql
 UPDATE inventory
@@ -1266,72 +1266,72 @@ WHERE sku = :sku
   AND quantity >= :requested;
 ~~~
 
-Ứng dụng còn phải kiểm tra `:requested` là số nguyên **dương** và xem kết quả cập nhật đúng **một hàng** theo hợp đồng. Nếu thao tác có cả tạo đơn và thanh toán, cần thiết kế thêm giao dịch và xử lý lỗi xuyên các thành phần.
+The application must still validate `:requested` is a **positive** integer and check that exactly **one row** was updated per the contract. If the workflow spans order creation and payment, transactions and cross-component error handling are also required.
 
-**Kết luận:** tính thuần hỗ trợ kiểm chứng **phép tính**, còn bất biến dữ liệu thật phải được bảo vệ ở **ranh giới cập nhật và lưu trữ**.
+**Conclusion:** purity helps verify **calculations**, while real data invariants must be protected at **update and storage boundaries**.
 
-## 21. Các ngộ nhận thường gặp
+## 21. Common Misconceptions
 
-| Ngộ nhận | Vì sao không đúng | Cách sửa suy nghĩ |
+| Misconception | Why it is wrong | Corrected mindset |
 |---|---|---|
-| “Hàm có `return` là hàm thuần.” | Hàm có thể vừa trả giá trị vừa ghi log/CSDL | Xét cả hiệu ứng ngoài giá trị trả về |
-| “Hàm không có tham số chắc chắn thuần.” | Nó có thể đọc thời gian, biến toàn cục hay tệp | Xác định tất cả phụ thuộc |
-| “Không sửa đối số là đủ.” | Vẫn có thể đọc/ghi trạng thái khác | Kiểm tra I/O, global, thời gian, RNG |
-| “Một lệnh `append` làm mọi hàm không thuần.” | `append` trên danh sách cục bộ mới không nhất thiết quan sát được | Xem vùng nhớ có bị chia sẻ/thoát ra không |
-| “`frozen=True` ngăn sửa mọi dữ liệu bên trong.” | Các trường mutable lồng nhau vẫn có thể đổi | Dùng dữ liệu con bất biến hoặc quyền sở hữu |
-| “`copy()` luôn tách toàn bộ dữ liệu.” | Copy nông giữ tham chiếu vào đối tượng lồng | Xét aliasing và cấu trúc dữ liệu |
-| “Truyền RNG/clock vào hàm là biến hàm thành thuần.” | Gọi RNG/clock vẫn là tương tác với trạng thái | Truyền **giá trị đã đọc** vào lõi tính |
-| “Hàm thuần tự động đúng.” | Có thể dùng công thức sai | Kiểm tra hợp đồng và chứng minh |
-| “Hàm thuần luôn nhanh hơn hoặc chậm hơn.” | Hiệu năng phụ thuộc thuật toán và biểu diễn | Phân tích số thao tác, bộ nhớ và I/O |
-| “Một cache làm nguồn dữ liệu ngoài trở nên thuần.” | Nguồn vẫn có thể đổi, cache có thể cũ | Thiết kế phiên bản/hết hạn/vô hiệu hóa |
-| “Test thuần đủ chứng minh toàn bộ ứng dụng.” | I/O, giao dịch, đồng thời vẫn có thể sai | Bổ sung kiểm thử tích hợp |
-| “Idempotent nghĩa là không có tác dụng phụ.” | Một phép cập nhật có hiệu ứng vẫn có thể idempotent | Phân biệt thuần, idempotent, đọc/ghi |
-| “Có thể đổi thứ tự mọi lời gọi hàm.” | Thao tác thanh toán/gửi thông báo phụ thuộc thứ tự | Chỉ biến đổi dựa trên hợp đồng hiệu ứng |
-| “Một hàm thuần bảo đảm toàn chương trình thread-safe.” | Vùng dữ liệu dùng chung ở shell vẫn có race | Bảo vệ ranh giới cập nhật |
-| “Muốn test nghiệp vụ phải bật server thật.” | Lõi thuần có thể test trực tiếp | Cô lập phần tính và kiểm thử shell riêng |
+| "A function with `return` is pure." | A function can return a value while logging/writing DB | Consider effects beyond the return value |
+| "A parameterless function must be pure." | It can read time, globals, or files | Identify all dependencies |
+| "Not mutating arguments is enough." | It can still read/write other state | Check I/O, globals, time, RNG |
+| "One `append` makes any function impure." | `append` on a fresh local list need not be observable | Check whether memory is shared/escapes |
+| "`frozen=True` prevents mutating all inner data." | Nested mutable fields can still change | Use immutable child data or ownership rules |
+| "`copy()` always isolates all data." | Shallow copy keeps references to nested objects | Trace aliasing and data structure depth |
+| "Passing RNG/clock makes a function pure." | Calling RNG/clock still interacts with state | Pass **already-read values** into the pure core |
+| "Pure functions are automatically correct." | They can implement the wrong formula | Verify contracts and proofs |
+| "Pure functions are always faster or slower." | Performance depends on algorithms and representations | Analyze operation counts, memory, and I/O |
+| "Caching makes an external data source pure." | The source can still change; cache can go stale | Design versioning/expiration/invalidation |
+| "Pure unit tests prove the whole app works." | I/O, transactions, and concurrency can still fail | Add integration testing |
+| "Idempotent means no side effects." | A state-mutating update can still be idempotent | Distinguish pure, idempotent, read/write |
+| "Any function calls can be reordered." | Charging/notifying operations depend on order | Reorder only based on effect contracts |
+| "A pure function makes the whole app thread-safe." | Shared data in the shell can still race | Protect update boundaries |
+| "Testing business rules requires starting a real server." | A pure core can be tested directly | Isolate computation and test the shell separately |
 
-## 22. Quy trình thiết kế hàm và mô-đun dễ kiểm chứng
+## 22. Process for Designing Testable Functions and Modules
 
-Với một yêu cầu mới, hãy đi theo từng bước:
+For a new requirement, follow these steps:
 
-**Bước 1 — Xác định phép tính và hiệu ứng.** Phân biệt phần biến đổi dữ liệu với phần đọc tệp, gọi mạng, ghi CSDL, lấy thời gian, gửi thông báo hoặc cập nhật dữ liệu chia sẻ.
+**Step 1 — Identify computations vs. effects.** Separate data transformations from file reads, network calls, DB writes, reading time, sending notifications, or updating shared data.
 
-**Bước 2 — Viết hợp đồng.** Ghi kiểu và miền đầu vào, tiền điều kiện, kết quả cần trả, hành vi lỗi và những trạng thái **được phép thay đổi**.
+**Step 2 — Write the contract.** Specify input types and domains, preconditions, return values, error behavior, and which states **are allowed to change**.
 
-**Bước 3 — Đưa phụ thuộc thành dữ liệu tường minh khi hợp lý.** Ví dụ, thay việc tự đọc thời điểm bằng tham số `now`, thay việc tự đọc cấu hình giá bằng `discount_bps` hoặc snapshot giá.
+**Step 3 — Make dependencies explicit data when appropriate.** For instance, replace internal clock reads with a `now` parameter, and internal config lookups with `discount_bps` or a price snapshot.
 
-**Bước 4 — Chọn dữ liệu đầu vào ổn định.** Dùng kiểu bất biến, snapshot hoặc quy tắc không thay đổi dữ liệu trong thời gian tính nếu cần.
+**Step 4 — Choose stable input data.** Use immutable types, snapshots, or non-mutation guarantees during computation as needed.
 
-**Bước 5 — Viết lõi tính toán.** Hàm nên làm **một công việc rõ ràng**, trả kết quả, không tự ghi trạng thái bên ngoài nếu không cần.
+**Step 5 — Write the computation core.** A function should perform **one clear job**, return a result, and avoid writing external state unnecessarily.
 
-**Bước 6 — Thiết kế shell có hiệu ứng.** Shell nhận request, xác thực, lấy dữ liệu ngoài, gọi lõi, điều phối ghi và xử lý ngoại lệ hoặc kết quả lỗi.
+**Step 6 — Design the effectful shell.** The shell receives requests, authenticates, loads external data, invokes the core, coordinates writes, and handles exceptions or error results.
 
-**Bước 7 — Kiểm tra điểm nối giữa mô-đun.** Hậu điều kiện của nguồn dữ liệu có đáp ứng tiền điều kiện của hàm tính không? Dữ liệu có bị thay đổi trước lúc sử dụng không? Có cần bảo vệ bằng giao dịch/snapshot không?
+**Step 7 — Check module seams.** Do postconditions of the data source meet preconditions of the pure function? Can data change before use? Are transactions/snapshots needed?
 
-**Bước 8 — Viết unit test theo dữ liệu.** Kiểm tra ca thường, ca biên, sai miền, giới hạn làm tròn, những bất biến có thể phát biểu.
+**Step 8 — Write data-driven unit tests.** Check normal cases, edge cases, invalid domains, rounding boundaries, and stated invariants.
 
-**Bước 9 — Kiểm thử hiệu ứng.** Dùng fake/mock khi cần và kiểm thử tích hợp cho hành vi CSDL, API, mạng, quyền truy cập, timeout, retry và đồng thời.
+**Step 9 — Test effects.** Use fakes/mocks where useful plus integration tests for DB, API, network, permissions, timeouts, retries, and concurrency.
 
-**Bước 10 — Đo chi phí.** Kiểm tra số lần sao chép, số phép toán, số lần gọi mạng/DB, độ trễ và lượng bộ nhớ; không tối ưu chỉ vì một hàm được gắn nhãn “thuần”.
+**Step 10 — Measure costs.** Check copy counts, operation counts, network/DB round trips, latency, and memory; do not optimize blindly just because a function is labeled "pure."
 
-### 22.1. Bảng quyết định nhanh
+### 22.1. Quick Decision Table
 
-| Nếu yêu cầu là... | Thiết kế nên cân nhắc |
+| If the requirement is... | Consider designing as... |
 |---|---|
-| Tính tổng tiền từ các dòng đã biết | Hàm thuần nhận tuple các dòng |
-| Tra giá mới nhất trong CSDL | Hàm I/O có hợp đồng lỗi và snapshot |
-| Xác định token đã hết hạn chưa | Hàm thuần nhận `expires_at` và `now` |
-| Lấy thời gian hiện tại | Thao tác có phụ thuộc đồng hồ tại biên |
-| Tạo mã ngẫu nhiên | Lấy mẫu có hiệu ứng; phần định dạng kiểm chứng riêng |
-| Trừ tồn kho hoặc thanh toán | Cập nhật có giao dịch và chống trùng |
-| Cache kết quả đếm phức tạp | Memoization khi khóa đầy đủ và đầu vào ổn định |
-| Trả báo giá cho người dùng | Ghép lõi thuần với lớp đọc dữ liệu và HTTP |
+| Sum amounts from known lines | Pure function taking a tuple of lines |
+| Look up latest price in DB | I/O function with error contract and snapshot |
+| Check if a token has expired | Pure function taking `expires_at` and `now` |
+| Get current time | Clock-dependent operation at the boundary |
+| Generate random codes | Effectful sampling; verify formatting separately |
+| Deduct stock or process payment | Transactional update with deduplication |
+| Cache expensive deterministic counts | Memoization when keys are complete and inputs stable |
+| Return a quote to the user | Compose pure core with data-reading and HTTP layers |
 
-## 23. Bài tập vận dụng
+## 23. Practice Exercises
 
-Hãy xác định **hợp đồng quan sát**, tránh phân loại một hàm chỉ dựa vào tên. Các bài tập sử dụng Python 3 theo những giả định về dữ liệu đã nêu.
+Identify the **observable contract** rather than classifying a function by name alone. Exercises use Python 3 under the stated data assumptions.
 
-**Bài 1 — Phân loại cơ bản.**
+**Exercise 1 — Basic Classification.**
 
 ~~~python
 def f(x):
@@ -1342,9 +1342,9 @@ def g(x):
     return x * 2
 ~~~
 
-Hàm nào thuần về giá trị và không có tác dụng phụ? Vì sao hàm còn lại không thuần?
+Which function is value-pure with no side effects? Why is the other impure?
 
-**Bài 2 — Biến toàn cục.**
+**Exercise 2 — Global Variables.**
 
 ~~~python
 count = 0
@@ -1355,11 +1355,11 @@ def get_number():
     return count
 ~~~
 
-Nếu `count=0`, hai lần gọi liên tiếp trả gì? Thay lần gọi đầu bằng một hằng số có giữ nguyên hành vi cuối không?
+If `count=0`, what do two consecutive calls return? Would replacing the first call with a constant preserve final behavior?
 
-**Bài 3 — Tính thay thế.** Với `square(5)`, có thể thay biểu thức bằng 25 trong một phép tính thuần không? Với `random.random()`, vì sao không thể tùy ý thay mọi lần gọi bằng một giá trị cố định?
+**Exercise 3 — Referential Transparency.** With `square(5)`, can the expression be replaced by 25 in a pure calculation? With `random.random()`, why can we not arbitrarily replace every call with a fixed value?
 
-**Bài 4 — Mutation đầu vào.** Hàm sau có thuần không? Viết một phiên bản không sửa đầu vào.
+**Exercise 4 — Input Mutation.** Is the following function pure? Write a version that does not mutate the input.
 
 ~~~python
 def add_item(items, x):
@@ -1367,80 +1367,80 @@ def add_item(items, x):
     return items
 ~~~
 
-**Bài 5 — Mutable default.** Điều gì xảy ra khi gọi `add_bad("A")` rồi `add_bad("B")` ở mục 6? Vì sao thay mặc định bằng `None` tránh chia sẻ trạng thái ngầm, nhưng không bảo đảm hàm thuần khi nhận list từ bên gọi?
+**Exercise 5 — Mutable Defaults.** What happens when calling `add_bad("A")` then `add_bad("B")` from Section 6? Why does changing the default to `None` avoid hidden shared state yet fail to guarantee purity when a caller passes a list?
 
-**Bài 6 — Aliasing.** Cho `a=[1,2]`, `b=a`, gọi `b.append(3)`. Giá trị `a` ra sao? Tại sao đổi tên biến không tạo bản sao?
+**Exercise 6 — Aliasing.** Given `a=[1,2]`, `b=a`, and `b.append(3)`, what is `a`? Why does binding another variable name not create a copy?
 
-**Bài 7 — Local mutation.** Hàm `squares(numbers)` tạo một list cục bộ, thêm phần tử và cuối cùng trả tuple. Có nhất thiết làm mất tính thuần không? Nêu giả định quan trọng.
+**Exercise 7 — Local Mutation.** `squares(numbers)` creates a local list, appends elements, and finally returns a tuple. Does that necessarily break purity? State the important assumption.
 
-**Bài 8 — Đồng hồ.** Viết lại một hàm `is_expired(expires_at)` tự đọc đồng hồ thành hàm kiểm tra được bằng dữ liệu cố định. Khi kiểm thử, hãy chọn một thời điểm trước và một thời điểm đúng bằng hạn.
+**Exercise 8 — Clocks.** Rewrite an `is_expired(expires_at)` function that reads the system clock into one testable with fixed data. For testing, pick one timestamp before and one equal to the deadline.
 
-**Bài 9 — Cấu hình ẩn.** Hàm đọc `TAX_RATE_PERCENT` từ biến môi trường rồi tính giá có thuần theo `base_price` không? Làm sao đưa phụ thuộc vào chữ ký hàm?
+**Exercise 9 — Hidden Configuration.** Is a function that reads `TAX_RATE_PERCENT` from an environment variable to compute price pure with respect to `base_price`? How do you move that dependency into the function signature?
 
-**Bài 10 — Báo giá.** Với `Line("A",2,10000)`, `Line("B",3,1500)`, giảm giá 10% và phí 1200, hãy tính subtotal, discount, total theo hợp đồng ở mục 9.
+**Exercise 10 — Quotes.** Given `Line("A",2,10000)`, `Line("B",3,1500)`, a 10% discount, and 1200 shipping, compute subtotal, discount, and total under the Section 9 contract.
 
-**Bài 11 — Giảm giá tối đa.** Với các dòng có subtotal 2500, `discount_bps=10000` và phí 300, tổng cuối là bao nhiêu? Có được âm không?
+**Exercise 11 — Maximum Discount.** With lines having subtotal 2500, `discount_bps=10000`, and shipping 300, what is the final total? Can it be negative?
 
-**Bài 12 — Chứng minh bất biến.** Từ \(0\le discountBps\le10000\), \(S\ge0\), chứng minh `total>=0` theo công thức bài học; giải thích vì sao dùng số nguyên đơn vị xu giúp kết quả xác định hơn so với cộng số thực nhị phân trong mô hình này.
+**Exercise 12 — Proving an Invariant.** From \(0\le discountBps\le10000\) and \(S\ge0\), prove `total>=0` under the lesson's formula; explain why using integer cents makes results more deterministic than adding binary floats in this model.
 
-**Bài 13 — Unit test và integration test.** Phần nào của chức năng tạo đơn có thể test bằng cách truyền trực tiếp dữ liệu? Phần nào cần test với repository/gateway hoặc một môi trường mô phỏng?
+**Exercise 13 — Unit Tests vs. Integration Tests.** Which part of order creation can be tested by passing data directly? Which part needs testing with a repository/gateway or simulated environment?
 
-**Bài 14 — Dependency injection.** Nếu một hàm được truyền đối tượng `clock` rồi gọi `clock()`, nó có chắc chắn thuần không? Phân biệt việc truyền **thời điểm** với truyền **hàm lấy thời điểm**.
+**Exercise 14 — Dependency Injection.** If a function is passed a `clock` object and calls `clock()`, is it guaranteed pure? Distinguish passing a **timestamp** from passing a **time-fetching function**.
 
-**Bài 15 — Memoization.** Vì sao có thể lưu kết quả `fibonacci(10)` để dùng lại? Vì sao việc lưu vĩnh viễn kết quả `price_from_database("A")` dễ sai nếu giá được phép thay đổi?
+**Exercise 15 — Memoization.** Why can `fibonacci(10)` results be cached for reuse? Why is permanently caching `price_from_database("A")` error-prone if prices may change?
 
-**Bài 16 — Retry thanh toán.** Nếu client không nhận phản hồi sau khi gọi `charge_card`, vì sao chỉ gửi lại cùng số tiền chưa đủ bảo đảm không tính phí hai lần? Nêu một cơ chế cần có.
+**Exercise 16 — Payment Retries.** If a client gets no response after calling `charge_card`, why is resending the same amount insufficient to prevent double charging? Name a required mechanism.
 
-**Bài 17 — Hiệu năng.** Một hàm thuần nối tuple `items + (x,)` tốn bao nhiêu thời gian theo số phần tử n trong mô hình sao chép tham chiếu? Nếu lặp thao tác ấy n lần, tổng công việc có thể đạt bậc nào?
+**Exercise 17 — Performance.** How much time does a pure tuple concatenation `items + (x,)` take for n elements under a reference-copying model? If repeated n times, what order can total work reach?
 
-**Bài 18 — Hệ điều hành.** Tách chức năng “đọc tệp và đếm dòng không rỗng” thành hai hàm. Hàm nào có hiệu ứng I/O? Hàm nào có thể kiểm thử chỉ bằng chuỗi ký tự?
+**Exercise 18 — Operating System.** Split "read a file and count non-empty lines" into two functions. Which has an I/O effect? Which can be tested with strings alone?
 
-**Bài 19 — CSDL và đồng thời.** Phép tính `new_stock=old_stock-qty` có thể thuần, nhưng tại sao điều đó không bảo đảm hai yêu cầu đặt hàng đồng thời luôn giữ tồn kho không âm?
+**Exercise 19 — DB and Concurrency.** The calculation `new_stock=old_stock-qty` can be pure, yet why does that not guarantee two concurrent orders keep stock non-negative?
 
-**Bài 20 — Thiết kế mô-đun.** Hãy đề xuất vị trí cho các thao tác: xác thực yêu cầu HTTP, đọc danh mục giá, tính giảm giá, giữ tồn kho, phát thông báo; xác định thao tác nào có thể thuộc lõi thuần.
+**Exercise 20 — Module Design.** Propose placements for: validating HTTP requests, reading the price catalog, computing discounts, reserving stock, and sending notifications; identify which operations can belong to the pure core.
 
-### Đáp án và gợi ý đối chiếu
+### Answers and Reference Notes
 
-1. **`f`** thuần trong mô hình số học với đối số hợp lệ: chỉ tính `x*2`. **`g`** có hiệu ứng `print` dù cũng trả cùng giá trị.
-2. Hai lần gọi trả **1, 2**, kết thúc `count=2`. Thay lời gọi đầu bằng một hằng số làm mất phép tăng biến, nên hành vi cuối khác và kết quả lần gọi sau cũng đổi.
-3. **Có** với `square(5)`, vì kết quả 25 xác định và không có hiệu ứng ngoài. `random.random()` phụ thuộc trạng thái bộ sinh và thường làm thay đổi trạng thái ấy; thay tất cả bằng một hằng số sẽ làm sai hành vi.
-4. **Không thuần**, vì sửa list của bên gọi. Có thể viết `def added(items:tuple,x): return (*items,x)` hoặc tạo một list mới rồi trả lại, không sửa list cũ.
-5. Kết quả lần lượt **`["A"]`** và **`["A","B"]`** vì đối số mặc định được tái dùng; các giá trị lần đầu giữ tham chiếu tới cùng list còn có thể thay đổi sau lần gọi sau. Dùng `None` tạo list mới khi không truyền, nhưng vẫn `append` vào list bên gọi nếu list được truyền.
-6. `a` trở thành **`[1,2,3]`**. Hai tên cùng tham chiếu một list; gán `b=a` không copy.
-7. **Không nhất thiết.** Nếu list được tạo mới trong hàm, không lộ ra trước khi đóng gói thành tuple và không ảnh hưởng dữ liệu ngoài, mutation chỉ thuộc trạng thái cục bộ.
-8. Viết `is_expired(expires_at, now)`, trả `now>=expires_at`. Ví dụ với hạn `2030-01-01T00:00:00Z`, trước hạn trả **False**, đúng bằng hạn trả **True**.
-9. **Không**, vì tỷ lệ thuế lấy từ môi trường có thể thay đổi. Chuyển thành `price_with_tax(base_price, tax_rate_percent)` và quy định quy tắc làm tròn/miền hợp lệ.
-10. Subtotal \(2\times10000+3\times1500=\mathbf{24500}\); giảm **2450**; tổng \(24500-2450+1200=\mathbf{23250}\) đơn vị xu.
-11. Giảm 100% phần hàng là **2500**, nên tổng bằng **300** phí vận chuyển. Không âm trong miền đã quy định.
-12. Vì \(D\) được làm tròn từ tỷ lệ nằm trong \([0,1]\) trên tổng nguyên không âm S theo công thức minh họa, \(0\le D\le S\). Do đó \(T=S-D+shipping\ge0\). Dùng số nguyên xu tránh nhiều sai lệch của biểu diễn số thực nhị phân trong phép cộng tiền; vẫn phải quy định đúng cách làm tròn.
-13. **`make_quote`** có thể unit test trực tiếp. Đọc giá, ghi đơn, thanh toán và gửi thông báo cần kiểm thử tương tác và/hoặc tích hợp với phụ thuộc thích hợp.
-14. **Không chắc.** Gọi `clock()` vẫn lấy dữ liệu từ một nguồn có thể thay đổi. Truyền **`now` là giá trị** làm phụ thuộc thời gian trở thành tường minh trong lõi quyết định.
-15. Fibonacci là hàm xác định theo n nên giá trị cũ vẫn đúng cho cùng n. Giá CSDL có thể đổi, nên cache không có cơ chế hết hạn/phiên bản sẽ trả dữ liệu cũ.
-16. Phản hồi có thể bị mất **sau khi thanh toán đã commit**. Phải có cơ chế nhận diện giao dịch logic (ví dụ khóa **idempotency** được bảo vệ nhất quán ở hệ thống thanh toán) và xử lý retry.
-17. Nối tuple mới từ n phần tử tốn **\(\Theta(n)\)** thời gian và bộ nhớ cho một lần, theo mô hình sao chép tham chiếu. Nối từ độ dài 0 tới n−1 theo từng lượt có tổng \(\sum_{i=0}^{n-1}\Theta(i+1)=\Theta(n^2)\).
-18. `read_text(path)` là phần **I/O**, còn `count_nonempty_lines(text)` chỉ xử lý chuỗi và có thể kiểm thử với chuỗi cho trước. Việc ghép hai hàm tạo một chức năng có phụ thuộc I/O.
-19. Hai yêu cầu có thể đọc cùng số lượng cũ rồi cùng ghi kết quả, tạo lost update hoặc cấp quá tồn. Cần **kiểm tra và cập nhật tại ranh giới đồng thời** bằng giao dịch, khóa hoặc cập nhật điều kiện phù hợp.
-20. HTTP validation, đọc giá, giữ kho, gửi thông báo thuộc lớp **giao tiếp/điều phối có hiệu ứng** (một phần validation cú pháp có thể là hàm thuần). **Tính giảm giá và báo giá từ dữ liệu đã xác định** có thể đặt ở functional core. Shell chịu trách nhiệm điều phối và bảo vệ giao dịch.
+1. **`f`** is pure in the arithmetic model on valid arguments: it only computes `x*2`. **`g`** has a `print` effect despite returning the same value.
+2. Two calls return **1, 2**, ending with `count=2`. Replacing the first call with a constant drops the increment, changing final state and the second call's result.
+3. **Yes** for `square(5)`, because 25 is deterministic with no external effects. `random.random()` depends on and mutates generator state; replacing all calls with one constant changes behavior.
+4. **Impure**, because it mutates the caller's list. You can write `def added(items:tuple,x): return (*items,x)` or build and return a new list without modifying the old one.
+5. Results are **`["A"]`** and **`["A","B"]`** because the default list is reused; references returned earlier still point to the same list mutated by subsequent calls. Using `None` creates a fresh list when omitted, yet still `append`s to a caller-supplied list.
+6. `a` becomes **`[1,2,3]`**. Both names reference one list; `b=a` does not copy.
+7. **Not necessarily.** If the list is created fresh inside the function, never escapes before packing into a tuple, and affects no external data, mutation stays strictly local.
+8. Write `is_expired(expires_at, now)`, returning `now>=expires_at`. With expiry `2030-01-01T00:00:00Z`, before expiry returns **False**, equal to expiry returns **True**.
+9. **No**, because the environment tax rate can change. Change to `price_with_tax(base_price, tax_rate_percent)` and specify rounding/domain validity rules.
+10. Subtotal \(2\times10000+3\times1500=\mathbf{24500}\); discount **2450**; total \(24500-2450+1200=\mathbf{23250}\) cents.
+11. A 100% discount on items is **2500**, leaving **300** for shipping. Never negative within the specified domain.
+12. Since \(D\) is rounded from a ratio in \([0,1]\) of non-negative integer S under the illustrative formula, \(0\le D\le S\). Hence \(T=S-D+shipping\ge0\). Integer cents avoid binary floating-point representation discrepancies in monetary sums; rounding rules must still be specified properly.
+13. **`make_quote`** can be unit tested directly. Reading prices, saving orders, charging payment, and sending notifications need interaction and/or integration tests against appropriate dependencies.
+14. **Not guaranteed.** Calling `clock()` still reads from a potentially changing source. Passing **`now` as a value** makes the time dependency explicit in the decision core.
+15. Fibonacci is deterministic in n, so cached values remain valid for the same n. DB prices can change, so caching without expiration/versioning serves stale data.
+16. The response may be lost **after the payment committed**. You need a logical transaction identifier (such as an **idempotency** key enforced consistently by the payment system) and retry handling.
+17. Creating a concatenated tuple of n elements takes **\(\Theta(n)\)** time and memory once, under a reference-copying model. Concatenating from length 0 to n−1 step-by-step totals \(\sum_{i=0}^{n-1}\Theta(i+1)=\Theta(n^2)\).
+18. `read_text(path)` is the **I/O** part, while `count_nonempty_lines(text)` processes only strings and can be tested with sample strings. Combining them creates an I/O-dependent operation.
+19. Two requests may read the same old quantity and both write results, causing lost updates or overselling. You need **check-and-update at the concurrency boundary** via transactions, locks, or conditional updates.
+20. HTTP validation, reading prices, reserving stock, and sending notifications belong in the **effectful communication/orchestration layer** (syntactic validation can partly be pure). **Computing discounts and quotes from resolved data** can live in the functional core. The shell handles coordination and transactional integrity.
 
-## 24. Checklist tự đánh giá
+## 24. Self-Assessment Checklist
 
-- [ ] Tôi mô tả được hợp đồng của một hàm gồm đầu vào, tiền điều kiện, kết quả và hiệu ứng.
-- [ ] Tôi hiểu **hàm thuần** theo giá trị và **tính thay thế biểu thức**.
-- [ ] Tôi phân biệt tính xác định của kết quả với việc **không có hiệu ứng ngoài**.
-- [ ] Tôi nhận diện được biến toàn cục, đồng hồ, RNG, cấu hình, tệp, mạng và CSDL như các phụ thuộc có thể ẩn.
-- [ ] Tôi hiểu vì sao **đọc trạng thái ngoài** cũng làm suy luận về tính thuần trở nên khó.
-- [ ] Tôi phân biệt mutation của **biến cục bộ mới** với mutation của **đối tượng được chia sẻ**.
-- [ ] Tôi có thể giải thích aliasing, copy nông và bẫy đối số mặc định mutable trong Python.
-- [ ] Tôi biết cách chuyển phụ thuộc thời gian hoặc cấu hình thành **tham số tường minh**.
-- [ ] Tôi có thể viết hàm tính toán không sửa đầu vào và trả một cấu trúc giá trị rõ ràng.
-- [ ] Tôi có thể phân tích và kiểm tra các bất biến đầu ra của hàm báo giá minh họa.
-- [ ] Tôi biết đặt hàm thuần vào **functional core** và I/O vào **imperative shell**.
-- [ ] Tôi không nhầm dependency injection với việc tự động biến mọi hàm thành thuần.
-- [ ] Tôi viết được unit test theo dữ liệu, ca biên và property test cho phần thuần.
-- [ ] Tôi biết khi nào cần fake/mock và kiểm thử tích hợp cho hàm có hiệu ứng.
-- [ ] Tôi phân biệt **thuần**, **idempotent** và **an toàn đồng thời**.
-- [ ] Tôi hiểu giới hạn của cache khi đầu vào hoặc dữ liệu nguồn có thể đổi.
-- [ ] Tôi phân tích được chi phí sao chép, bộ nhớ và I/O thay vì cho rằng hàm thuần luôn nhanh.
-- [ ] Tôi nhớ rằng một chương trình thực tế cần tác dụng phụ, nhưng **phải làm rõ, cô lập và kiểm soát** chúng.
+- [ ] I can describe a function's contract including inputs, preconditions, results, and effects.
+- [ ] I understand **pure functions** by value and **referential transparency**.
+- [ ] I distinguish result determinism from **having no external effects**.
+- [ ] I recognize globals, clocks, RNGs, config, files, networks, and DBs as potentially hidden dependencies.
+- [ ] I understand why **reading external state** also complicates purity reasoning.
+- [ ] I distinguish mutating **fresh local variables** from mutating **shared objects**.
+- [ ] I can explain aliasing, shallow copying, and Python's mutable default argument trap.
+- [ ] I know how to turn time or configuration dependencies into **explicit parameters**.
+- [ ] I can write computational functions that do not mutate inputs and return clear value structures.
+- [ ] I can analyze and verify output invariants of the illustrative quote function.
+- [ ] I know how to place pure functions in a **functional core** and I/O in an **imperative shell**.
+- [ ] I do not confuse dependency injection with automatically making every function pure.
+- [ ] I can write data-driven unit tests, edge-case tests, and property tests for pure parts.
+- [ ] I know when fakes/mocks and integration tests are needed for effectful functions.
+- [ ] I distinguish **pure**, **idempotent**, and **concurrency-safe**.
+- [ ] I understand cache limits when inputs or source data can change.
+- [ ] I can analyze copying, memory, and I/O costs instead of assuming pure functions are always fast.
+- [ ] I remember that real programs need side effects, yet we **must make them explicit, isolated, and controlled**.
 
-**Điểm cốt lõi:** một hàm thuần cho phép ta suy luận về kết quả **từ các đối số** mà không phải theo dõi mọi thay đổi của thế giới bên ngoài. Điều ấy giúp **ghép hợp đồng, kiểm thử, chứng minh và tái sử dụng kết quả** dễ hơn. Nhưng chương trình thực tế vẫn cần I/O, ghi dữ liệu, mạng và tương tác với hệ điều hành; những tác dụng phụ đó cần được **đưa ra ranh giới rõ ràng**, bảo vệ bằng hợp đồng, xử lý lỗi và cơ chế đồng thời phù hợp. Tư duy **lõi tính toán thuần – lớp điều phối có hiệu ứng** là một cách thiết kế mô-đun đáng tin cậy, không phải một lời hứa rằng mọi vấn đề hiệu năng hay tính đúng đắn đều tự biến mất.
+**Key takeaway:** a pure function lets us reason about outputs **from arguments** without tracking every change in the outside world. That makes **composing contracts, testing, proving, and reusing results** easier. Yet real programs still require I/O, data writes, networking, and OS interaction; those side effects should be **moved to clear boundaries** and guarded by contracts, error handling, and suitable concurrency mechanisms. Thinking in terms of **pure computation core — effectful orchestration shell** is a reliable module-design discipline, not a promise that performance or correctness problems vanish on their own.

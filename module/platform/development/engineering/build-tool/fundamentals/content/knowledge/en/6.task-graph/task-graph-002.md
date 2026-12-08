@@ -1,96 +1,96 @@
-# Đồ thị phụ thuộc có hướng không chu trình (DAG) trong build
+# Directed Acyclic Graph (DAG) in Builds
 
-Một quy trình build gồm nhiều công việc có quan hệ trước sau: biên dịch mã nguồn cần hoàn tất trước khi đóng gói; tài nguyên phải được sao chép vào đầu ra trước khi đóng gói; mã kiểm thử cần được biên dịch trước khi chạy test. Khi dự án lớn, các công việc này tạo thành một mạng lưới phụ thuộc thay vì chỉ là một danh sách lệnh chạy lần lượt.
+A build pipeline consists of many tasks with before-and-after relationships: source code compilation must finish before packaging; resources must be copied into the output before packaging; test code must be compiled before running tests. As a project grows, these tasks form a network of dependencies rather than just a sequential list of commands.
 
-Build tool mô tả mạng lưới đó bằng **đồ thị phụ thuộc có hướng không chu trình**, thường gọi là **DAG (Directed Acyclic Graph)**. DAG cho build tool biết công việc nào phải hoàn thành trước, công việc nào có thể chạy độc lập và khi nào có thể tạo sản phẩm cuối cùng.
+Build tools describe that network using a **directed acyclic graph**, commonly called a **DAG**. A DAG tells the build tool which tasks must finish first, which tasks can run independently, and when the final product can be produced.
 
-Bài học này giới thiệu cấu trúc DAG, cách đọc các cạnh phụ thuộc, thứ tự thực thi, cách phát hiện chu trình và cách các build tool như Gradle, Maven sử dụng quan hệ phụ thuộc trong quy trình build.
+This lesson introduces the structure of a DAG, how to read dependency edges, execution order, cycle detection, and how build tools such as Gradle and Maven use dependency relationships in a build pipeline.
 
-## 1. DAG là gì?
+## 1. What Is a DAG?
 
-DAG là viết tắt của *Directed Acyclic Graph*, nghĩa là đồ thị có hướng và không có chu trình.
+DAG stands for *Directed Acyclic Graph*, meaning a graph that is directed and contains no cycles.
 
-Một đồ thị gồm hai thành phần chính:
+A graph consists of two main components:
 
-- **Đỉnh (vertex hoặc node):** đại diện cho một đối tượng trong đồ thị. Trong build, một đỉnh thường đại diện cho một task như biên dịch, sao chép tài nguyên, chạy kiểm thử hoặc đóng gói.
-- **Cạnh có hướng (directed edge):** biểu diễn quan hệ phụ thuộc hoặc thứ tự giữa hai đỉnh.
+- **Vertex (or node):** represents an object in the graph. In a build, a vertex typically represents a task such as compiling, copying resources, running tests, or packaging.
+- **Directed edge:** represents a dependency or ordering relationship between two vertices.
 
-Từ **có hướng** có nghĩa là cạnh đi theo một chiều. Nếu có cạnh A → B, ta đọc là A phải hoàn thành trước B, vì B cần kết quả hoặc điều kiện do A cung cấp.
+**Directed** means edges go in one direction. If there is an edge A → B, we read it as A must finish before B, because B needs a result or condition provided by A.
 
-Từ **không chu trình** có nghĩa là không thể đi theo các cạnh có hướng rồi quay trở lại đỉnh ban đầu. Nói cách khác, không có một chuỗi phụ thuộc kiểu A cần B, B cần C, nhưng C lại cần A.
+**Acyclic** means you cannot follow directed edges and return to the starting vertex. In other words, there is no dependency chain where A needs B, B needs C, and C needs A.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```mermaid
 flowchart LR
-    A["Biên dịch mã nguồn"] --> B["Chạy kiểm thử"]
-    B --> C["Đóng gói"]
+    A["Compile source code"] --> B["Run tests"]
+    B --> C["Package"]
 ```
 
-Trong đồ thị này:
+In this graph:
 
-- Biên dịch phải hoàn thành trước khi chạy kiểm thử.
-- Kiểm thử phải hoàn thành trước khi đóng gói.
-- Không có đường đi nào quay ngược về công việc ban đầu.
+- Compilation must finish before running tests.
+- Testing must finish before packaging.
+- There is no path leading back to the initial task.
 
-Đây là một DAG vì các cạnh có hướng và không tạo thành chu trình.
+This is a DAG because the edges are directed and do not form a cycle.
 
-## 2. DAG biểu diễn quy trình build như thế nào?
+## 2. How Does a DAG Represent a Build Pipeline?
 
-Hãy xem một dự án Java có mã nguồn chính, tài nguyên, mã kiểm thử và bước tạo JAR. Build tool có thể mô hình hóa những công việc này thành các task:
+Consider a Java project with main source code, resources, test code, and a JAR creation step. The build tool can model these pieces of work as tasks:
 
-- Biên dịch mã nguồn chính.
-- Sao chép tài nguyên chính.
-- Chuẩn bị đầu ra chính.
-- Biên dịch mã kiểm thử.
-- Sao chép tài nguyên kiểm thử.
-- Chạy kiểm thử.
-- Tạo JAR.
-- Hoàn thành các nhóm task kiểm tra và đóng gói.
+- Compile main source code.
+- Copy main resources.
+- Prepare main outputs.
+- Compile test source code.
+- Copy test resources.
+- Run tests.
+- Create JAR.
+- Complete the verification and packaging task groups.
 
-Các công việc không nhất thiết phải chạy nối tiếp tất cả. Biên dịch mã nguồn chính và sao chép tài nguyên chính có thể độc lập nếu chúng không chia sẻ đầu ra. Khi cả hai hoàn thành, build tool có thể chuẩn bị output hoặc đóng gói.
+Not all tasks have to run sequentially. Compiling main source code and copying main resources can be independent if they do not share outputs. Once both finish, the build tool can prepare outputs or package.
 
-Một DAG minh họa:
+An illustrative DAG:
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn chính"] --> C["Biên dịch mã chính"]
-    B["Tài nguyên chính"] --> D["Sao chép tài nguyên"]
-    C --> E["Đầu ra main"]
+    A["Main source code"] --> C["Compile main code"]
+    B["Main resources"] --> D["Copy resources"]
+    C --> E["Main output"]
     D --> E
-    E --> F["Biên dịch mã test"]
-    G["Mã test"] --> F
-    H["Tài nguyên test"] --> I["Sao chép tài nguyên test"]
-    F --> J["Chạy test"]
+    E --> F["Compile test code"]
+    G["Test code"] --> F
+    H["Test resources"] --> I["Copy test resources"]
+    F --> J["Run tests"]
     I --> J
     E --> J
-    E --> K["Tạo JAR"]
-    J --> L["Kiểm tra hoàn tất"]
-    K --> M["Đóng gói hoàn tất"]
-    L --> N["Build hoàn tất"]
+    E --> K["Create JAR"]
+    J --> L["Verification complete"]
+    K --> M["Packaging complete"]
+    L --> N["Build complete"]
     M --> N
 ```
 
-Sơ đồ là ví dụ khái niệm về quan hệ trước sau. Task thực tế, tên task và cách build tool nối chúng phụ thuộc plugin, cấu hình và loại dự án.
+The diagram is a conceptual example of prerequisite relationships. Actual tasks, task names, and how the build tool connects them depend on plugins, configuration, and project type.
 
-Cạnh trong đồ thị thể hiện điều kiện phụ thuộc. Chẳng hạn, nếu task đóng gói cần lớp đã biên dịch, đồ thị phải có đường phụ thuộc từ task biên dịch đến task đóng gói. Build tool không nên đoán thứ tự chỉ dựa trên tên task hoặc thứ tự ta viết chúng trong file cấu hình.
+An edge in the graph represents a dependency condition. For instance, if the packaging task needs compiled classes, the graph must have a dependency path from the compilation task to the packaging task. A build tool should not guess ordering solely from task names or the order in which we write them in a configuration file.
 
-## 3. Đọc cạnh phụ thuộc cho đúng
+## 3. Reading Dependency Edges Correctly
 
-Trong bài học này, ta dùng quy ước:
+In this lesson, we use the convention:
 
-**A → B nghĩa là A là công việc tiên quyết của B; B chỉ có thể chạy sau khi A hoàn thành.**
+**A → B means A is a prerequisite of B; B can only run after A finishes.**
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
     A["compileJava"] --> B["jar"]
 ```
 
-Ta hiểu rằng task tạo JAR cần kết quả biên dịch Java. Nếu chạy task jar, build tool sẽ tìm các task tiên quyết cần thiết và thực hiện chúng theo thứ tự phù hợp.
+We understand that the JAR creation task needs Java compilation results. If the `jar` task is run, the build tool finds the required prerequisite tasks and executes them in the appropriate order.
 
-Một task có thể có nhiều dependency:
+A task can have multiple dependencies:
 
 ```mermaid
 flowchart TD
@@ -98,9 +98,9 @@ flowchart TD
     B["processResources"] --> C
 ```
 
-Task classes cần cả lớp Java đã biên dịch lẫn tài nguyên đã xử lý. Vì thế, cả compileJava và processResources đều phải hoàn thành trước classes.
+The `classes` task needs both compiled Java classes and processed resources. Therefore, both `compileJava` and `processResources` must finish before `classes`.
 
-Một task cũng có thể là dependency của nhiều task khác:
+A task can also be a dependency of multiple other tasks:
 
 ```mermaid
 flowchart TD
@@ -108,11 +108,11 @@ flowchart TD
     A --> C["test"]
 ```
 
-Đầu ra chính có thể được sử dụng để tạo JAR và để chạy kiểm thử. Một công việc tiên quyết có thể được chia sẻ trong đồ thị; build tool không cần thực hiện lại cùng task nhiều lần chỉ vì có nhiều task phía sau cần nó.
+Main outputs can be used to create a JAR and to run tests. A prerequisite task can be shared in the graph; the build tool does not need to re-execute the same task multiple times just because multiple downstream tasks need it.
 
-### Dependency trực tiếp và gián tiếp
+### Direct and indirect dependencies
 
-Giả sử:
+Suppose:
 
 ```mermaid
 flowchart LR
@@ -120,87 +120,87 @@ flowchart LR
     B --> C["jar"]
 ```
 
-- compileJava là dependency trực tiếp của classes.
-- classes là dependency trực tiếp của jar.
-- compileJava là dependency gián tiếp của jar, vì jar cần classes và classes cần compileJava.
+- `compileJava` is a direct dependency of `classes`.
+- `classes` is a direct dependency of `jar`.
+- `compileJava` is an indirect (transitive) dependency of `jar`, because `jar` needs `classes` and `classes` needs `compileJava`.
 
-Khi yêu cầu jar, build tool cần hoàn thành toàn bộ chuỗi tiên quyết. Người dùng thường chỉ cần yêu cầu task đích; build tool sẽ suy ra các task cần chạy từ đồ thị phụ thuộc.
+When `jar` is requested, the build tool needs to complete the entire prerequisite chain. Users usually only need to request the target task; the build tool derives the tasks to run from the dependency graph.
 
-## 4. Thứ tự thực thi hợp lệ: Topological order
+## 4. Valid Execution Order: Topological Order
 
-Vì DAG không có chu trình, ta có thể sắp xếp các đỉnh thành một thứ tự sao cho mọi đỉnh tiên quyết xuất hiện trước đỉnh phụ thuộc. Thứ tự này gọi là **topological order** hoặc thứ tự topo.
+Because a DAG has no cycles, we can arrange the vertices in an order such that every prerequisite vertex appears before any vertex that depends on it. This order is called a **topological order**.
 
-Với đồ thị:
+Given the graph:
 
 ```mermaid
 flowchart LR
-    A["Tải dependency"] --> C["Biên dịch"]
-    B["Sao chép tài nguyên"] --> C
-    C --> D["Chạy test"]
-    C --> E["Tạo JAR"]
+    A["Download dependencies"] --> C["Compile"]
+    B["Copy resources"] --> C
+    C --> D["Run tests"]
+    C --> E["Create JAR"]
 ```
 
-Một thứ tự topo hợp lệ có thể là:
+One valid topological order could be:
 
-1. Tải dependency.
-2. Sao chép tài nguyên.
-3. Biên dịch.
-4. Chạy test.
-5. Tạo JAR.
+1. Download dependencies.
+2. Copy resources.
+3. Compile.
+4. Run tests.
+5. Create JAR.
 
-Một thứ tự khác cũng có thể hợp lệ:
+Another order can also be valid:
 
-1. Sao chép tài nguyên.
-2. Tải dependency.
-3. Biên dịch.
-4. Tạo JAR.
-5. Chạy test.
+1. Copy resources.
+2. Download dependencies.
+3. Compile.
+4. Create JAR.
+5. Run tests.
 
-Hai công việc đầu tiên độc lập với nhau, và hai công việc cuối cùng cũng độc lập trong đồ thị minh họa. Vì vậy, DAG có thể có nhiều thứ tự topo khác nhau.
+The first two tasks are independent of each other, and the last two tasks are also independent in the illustrative graph. Thus, a DAG can have multiple different topological orders.
 
-Điều bắt buộc là mọi dependency phải được hoàn thành trước task phụ thuộc. Build tool được tự do chọn thứ tự giữa các task độc lập, miễn là không vi phạm quan hệ đó.
+What is mandatory is that every dependency must finish before its dependent task. The build tool is free to choose the order among independent tasks as long as that relationship is not violated.
 
-### Thuật toán sắp xếp topo
+### Topological sorting algorithm
 
-Một cách phổ biến để tìm thứ tự topo là thuật toán Kahn:
+A common way to find a topological order is Kahn's algorithm:
 
-1. Đếm số dependency đi vào mỗi đỉnh, gọi là indegree.
-2. Đưa tất cả đỉnh có indegree bằng 0 vào hàng đợi.
-3. Lấy một đỉnh ra, thêm nó vào thứ tự kết quả.
-4. Với mỗi cạnh đi từ đỉnh đó đến đỉnh khác, giảm indegree của đỉnh đích đi 1.
-5. Nếu indegree của một đỉnh trở thành 0, đưa đỉnh đó vào hàng đợi.
-6. Lặp lại cho đến khi hàng đợi rỗng.
-7. Nếu số đỉnh trong kết quả bằng tổng số đỉnh, ta có thứ tự topo. Nếu còn đỉnh chưa được xử lý, đồ thị có chu trình.
+1. Count the number of incoming dependencies for each vertex, called its indegree.
+2. Put all vertices with indegree 0 into a queue.
+3. Remove a vertex and append it to the result order.
+4. For each edge from that vertex to another vertex, decrement the target vertex's indegree by 1.
+5. If a vertex's indegree becomes 0, add it to the queue.
+6. Repeat until the queue is empty.
+7. If the number of vertices in the result equals the total number of vertices, we have a topological order. If unprocessed vertices remain, the graph has a cycle.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
-ready = tất cả đỉnh có indegree bằng 0
-order = danh sách rỗng
+ready = all vertices with indegree equal to 0
+order = empty list
 
-while ready không rỗng:
-    current = lấy một đỉnh khỏi ready
-    thêm current vào order
+while ready is not empty:
+    current = remove a vertex from ready
+    append current to order
 
-    for mỗi đỉnh next mà current có cạnh đi tới:
-        giảm indegree[next] đi 1
+    for each vertex next that current has an edge to:
+        decrement indegree[next] by 1
 
-        if indegree[next] bằng 0:
-            thêm next vào ready
+        if indegree[next] equals 0:
+            add next to ready
 
-if số phần tử của order nhỏ hơn số đỉnh:
-    báo có chu trình
+if length of order is less than number of vertices:
+    report cycle detected
 else:
-    order là một thứ tự topo hợp lệ
+    order is a valid topological order
 ```
 
-Với danh sách kề, thuật toán Kahn có độ phức tạp O(V + E), trong đó V là số đỉnh và E là số cạnh. Điều này có nghĩa việc sắp xếp topo có thể thực hiện hiệu quả ngay cả khi đồ thị có nhiều task và quan hệ phụ thuộc.
+With an adjacency list, Kahn's algorithm has $O(V + E)$ complexity, where $V$ is the number of vertices and $E$ is the number of edges. This means topological sorting can be performed efficiently even when the graph has many tasks and dependencies.
 
-## 5. Chu trình phụ thuộc gây ra vấn đề gì?
+## 5. What Problems Do Dependency Cycles Cause?
 
-Một DAG phải không có chu trình. Nếu task A cần task B, B cần C, nhưng C lại cần A, không có task nào có thể bắt đầu theo đúng các điều kiện phụ thuộc.
+A DAG must have no cycles. If task A needs task B, B needs C, and C needs A, no task can start while satisfying all dependency conditions.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -209,44 +209,44 @@ flowchart LR
     C --> A
 ```
 
-Các quan hệ trên có nghĩa:
+These relationships mean:
 
-- A chờ B.
-- B chờ C.
-- C chờ A.
+- A waits for B.
+- B waits for C.
+- C waits for A.
 
-Không có thứ tự topo nào thỏa mãn cả ba điều kiện. Build tool có thể báo lỗi circular dependency hoặc cycle detected và dừng build.
+No topological order satisfies all three conditions. The build tool may report a circular dependency or cycle detected error and stop the build.
 
-### Nguyên nhân thường gặp
+### Common causes
 
-- Task A khai báo phụ thuộc B trong khi B lại phụ thuộc A.
-- Hai module phụ thuộc lẫn nhau.
-- Task tạo file đầu vào lại phụ thuộc vào task cần chính file đó.
-- Cấu hình source set hoặc task tùy chỉnh tạo ra dependency ngược.
-- Một plugin bổ sung quan hệ task không phù hợp với cấu trúc build.
+- Task A declares a dependency on B while B depends on A.
+- Two modules depend on each other.
+- A task that generates an input file depends on a task that needs that very file.
+- Source set configuration or a custom task creates a reverse dependency.
+- A plugin adds a task relationship incompatible with the build structure.
 
-### Cách xử lý
+### How to resolve
 
-Khi gặp lỗi chu trình, hãy đọc thông báo build tool để xác định chuỗi task hoặc module tạo thành vòng lặp. Sau đó:
+When encountering a cycle error, read the build tool message to identify the chain of tasks or modules forming the loop. Then:
 
-1. Xác định ý nghĩa của từng dependency.
-2. Tìm task nào thực sự cần đầu ra của task khác.
-3. Bỏ dependency không cần thiết.
-4. Tách phần dùng chung thành task hoặc module thứ ba nếu cả hai phía cùng cần nó.
-5. Nếu chỉ cần sắp xếp khi hai task cùng được chọn, xem xét một quan hệ thứ tự thay vì dependency thực sự.
-6. Chạy lại build để xác nhận đồ thị không còn chu trình.
+1. Determine the meaning of each dependency.
+2. Find which task actually needs another task's output.
+3. Remove unnecessary dependencies.
+4. Extract shared parts into a third task or module if both sides need it.
+5. If you only need ordering when both tasks are selected, consider an ordering relationship instead of a true dependency.
+6. Re-run the build to confirm the graph no longer has cycles.
 
-Không nên xóa dependency chỉ để làm cho lỗi biến mất. Nếu task thật sự cần một đầu ra, dependency đó phải được giữ hoặc được mô hình hóa lại theo cách đúng.
+Do not remove a dependency just to make the error disappear. If a task genuinely needs an output, that dependency must be kept or modeled properly.
 
-## 6. Dependency khác gì với ràng buộc thứ tự?
+## 6. How Is a Dependency Different from an Ordering Constraint?
 
-Một điểm dễ nhầm là **phụ thuộc** và **thứ tự chạy** không giống nhau.
+A common point of confusion is that **dependency** and **execution order** are not the same thing.
 
-Dependency có nghĩa là task B cần task A, vì thế yêu cầu chạy B sẽ kéo theo việc chạy A.
+A dependency means task B needs task A, so requesting B pulls in running A.
 
-Ràng buộc thứ tự chỉ nói rằng nếu cả A và B đều được chọn để chạy, một task phải được thực hiện trước task còn lại. Nó không nhất thiết làm task kia được chọn.
+An ordering constraint only states that if both A and B are selected to run, one task must execute before the other. It does not automatically cause the other task to be selected.
 
-Ví dụ trong Gradle:
+Example in Gradle:
 
 ```groovy
 tasks.register("generateReport") {
@@ -266,18 +266,18 @@ tasks.named("cleanup") {
 }
 ```
 
-Quan hệ mustRunAfter ở đây chỉ yêu cầu cleanup chạy sau generateReport nếu cả hai task đều nằm trong task graph. Nếu chỉ gọi cleanup, Gradle không tự động chạy generateReport chỉ vì có ràng buộc này.
+The `mustRunAfter` relationship here only requires `cleanup` to run after `generateReport` if both tasks are in the task graph. If only `cleanup` is invoked, Gradle does not automatically run `generateReport` just because of this constraint.
 
-So sánh một số cơ chế Gradle:
+Comparison of several Gradle mechanisms:
 
-| Cơ chế | Ý nghĩa | Có tự đưa task kia vào graph không? |
+| Mechanism | Meaning | Automatically brings the other task into the graph? |
 |---|---|---|
-| dependsOn | Khai báo dependency thực sự | Có |
-| mustRunAfter | Bắt buộc thứ tự khi cả hai task đã được chọn | Không |
-| shouldRunAfter | Đề xuất thứ tự khi có thể áp dụng | Không |
-| finalizedBy | Chạy task finalizer sau task được chỉ định | Có, khi task được finalize chạy |
+| `dependsOn` | Declares a true dependency | Yes |
+| `mustRunAfter` | Enforces ordering when both tasks are already selected | No |
+| `shouldRunAfter` | Suggests ordering when applicable | No |
+| `finalizedBy` | Runs a finalizer task after the specified task | Yes, when the finalized task runs |
 
-Ví dụ dependency thực sự:
+Example of a true dependency:
 
 ```groovy
 tasks.register("generateConfig") {
@@ -294,26 +294,26 @@ tasks.register("packageApp") {
 }
 ```
 
-Khi gọi packageApp, Gradle sẽ đưa generateConfig vào task graph vì packageApp phụ thuộc nó.
+When `packageApp` is invoked, Gradle adds `generateConfig` to the task graph because `packageApp` depends on it.
 
-Nếu gọi cleanup trong ví dụ mustRunAfter mà không yêu cầu generateReport, Gradle chỉ chạy cleanup. Đây là lý do phải chọn đúng loại quan hệ: dependency diễn tả nhu cầu về đầu vào hoặc kết quả; ràng buộc thứ tự diễn tả thứ tự khi các task đã được chọn.
+If `cleanup` is invoked in the `mustRunAfter` example without requesting `generateReport`, Gradle only runs `cleanup`. This is why you must choose the right relationship type: dependencies express a need for inputs or results; ordering constraints express order when tasks are already selected.
 
-## 7. DAG trong Gradle
+## 7. DAG in Gradle
 
-Gradle xây dựng task graph từ các task được yêu cầu và các dependency của chúng. Java Plugin cung cấp nhiều task phổ biến, ví dụ:
+Gradle constructs a task graph from requested tasks and their dependencies. The Java Plugin provides many common tasks, for example:
 
-- compileJava: biên dịch mã nguồn chính.
-- processResources: xử lý và sao chép tài nguyên chính.
-- classes: tổng hợp các đầu ra chính.
-- compileTestJava: biên dịch mã kiểm thử.
-- processTestResources: xử lý tài nguyên kiểm thử.
-- test: chạy kiểm thử.
-- jar: tạo JAR.
-- assemble: tạo các artifact.
-- check: chạy các bước kiểm tra.
-- build: kết hợp các bước kiểm tra và đóng gói.
+- `compileJava`: compiles main source code.
+- `processResources`: processes and copies main resources.
+- `classes`: aggregates main outputs.
+- `compileTestJava`: compiles test code.
+- `processTestResources`: processes test resources.
+- `test`: runs tests.
+- `jar`: creates a JAR.
+- `assemble`: produces artifacts.
+- `check`: runs verification steps.
+- `build`: combines verification and packaging steps.
 
-Đồ thị đơn giản hóa có thể biểu diễn như sau:
+A simplified graph can be represented as follows:
 
 ```mermaid
 flowchart TD
@@ -331,11 +331,11 @@ flowchart TD
     J --> K
 ```
 
-Đây là sơ đồ khái niệm để hiểu quan hệ giữa các nhóm task của Java Plugin; đồ thị chính xác còn tùy phiên bản Gradle, plugin, source set và cấu hình dự án.
+This is a conceptual diagram to understand relationships between Java Plugin task groups; the exact graph also depends on Gradle version, plugins, source sets, and project configuration.
 
-### 7.1. Khai báo dependency bằng dependsOn
+### 7.1. Declaring a dependency with dependsOn
 
-Ta có thể tạo task tùy chỉnh và khai báo task tiên quyết:
+You can create custom tasks and declare prerequisite tasks:
 
 ```groovy
 tasks.register("prepareFiles") {
@@ -353,17 +353,17 @@ tasks.register("createArchive") {
 }
 ```
 
-Khi gọi:
+When running:
 
 ```bash
 ./gradlew createArchive
 ```
 
-Gradle sẽ lập task graph có prepareFiles trước createArchive. Nếu prepareFiles thất bại, task phụ thuộc không thể tiếp tục theo quy trình bình thường.
+Gradle builds a task graph with `prepareFiles` before `createArchive`. If `prepareFiles` fails, the dependent task cannot proceed normally.
 
-### 7.2. Khai báo đầu vào và đầu ra
+### 7.2. Declaring inputs and outputs
 
-Một task nên khai báo rõ file đầu vào và đầu ra để Gradle có thể hiểu công việc của task:
+A task should explicitly declare its input and output files so Gradle can understand the task's work:
 
 ```groovy
 def generatedFile = layout.buildDirectory.file("generated/config.txt")
@@ -388,26 +388,26 @@ tasks.register("printConfig") {
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- generateConfig tạo file config.txt.
-- printConfig phụ thuộc generateConfig.
-- printConfig khai báo file cần đọc là input.
-- Gradle có thêm thông tin để theo dõi trạng thái task và xác định khi nào kết quả còn hợp lệ.
+- `generateConfig` creates `config.txt`.
+- `printConfig` depends on `generateConfig`.
+- `printConfig` declares the file it needs to read as an input.
+- Gradle has more information to track task status and determine when results are still valid.
 
-Khi task có đầu vào và đầu ra được khai báo chính xác, Gradle có thể kiểm tra task có cần chạy lại hay không. Nếu không khai báo đúng, build tool có thể không nhận ra thay đổi hoặc không thể tận dụng incremental build và build cache hiệu quả.
+When a task has accurately declared inputs and outputs, Gradle can check whether the task needs to run again. Without proper declarations, the build tool may fail to detect changes or fail to leverage incremental builds and the build cache effectively.
 
-## 8. DAG trong Maven
+## 8. DAG in Maven
 
-Maven có mô hình thực thi khác Gradle. Maven tổ chức build bằng các **lifecycle** gồm nhiều phase theo thứ tự, chẳng hạn:
+Maven has a different execution model from Gradle. Maven organizes builds using **lifecycles** consisting of ordered phases, such as:
 
 ```text
 validate → compile → test → package → verify → install → deploy
 ```
 
-Các plugin goal được gắn vào những phase tương ứng. Khi gọi một phase, Maven thực hiện các phase trước đó trong lifecycle theo thứ tự. Ví dụ, gọi package sẽ chạy các phase cần thiết trước package, bao gồm compile và test theo cấu hình lifecycle thông thường.
+Plugin goals are bound to corresponding phases. When a phase is invoked, Maven executes earlier phases in the lifecycle in order. For example, invoking `package` runs the necessary phases before `package`, including `compile` and `test` under standard lifecycle configuration.
 
-Maven cũng phải xử lý quan hệ phụ thuộc giữa các module trong một dự án multi-module. Ví dụ:
+Maven must also handle dependencies between modules in a multi-module project. For example:
 
 ```mermaid
 flowchart LR
@@ -415,97 +415,97 @@ flowchart LR
     B --> C["module-app"]
 ```
 
-Nếu module-service phụ thuộc module-core và module-app phụ thuộc module-service, Maven Reactor cần xây dựng các module theo thứ tự phù hợp: core trước service, service trước app.
+If `module-service` depends on `module-core` and `module-app` depends on `module-service`, the Maven Reactor needs to build the modules in the appropriate order: core before service, service before app.
 
-Quan hệ module này có thể được xem như một DAG. Maven Reactor sắp xếp module theo các quan hệ phụ thuộc để module cần thiết được build trước module sử dụng nó. Nếu các module phụ thuộc vòng tròn, Maven không thể tạo thứ tự build hợp lệ.
+This module relationship can be viewed as a DAG. The Maven Reactor orders modules according to dependency relationships so that required modules are built before modules that use them. If modules depend on each other circularly, Maven cannot produce a valid build order.
 
-Cần phân biệt hai cách tổ chức:
+Note the distinction between the two organizational approaches:
 
-- Gradle biểu diễn nhiều công việc build dưới dạng task graph.
-- Maven sử dụng lifecycle phase và plugin goal để điều phối các bước, đồng thời Maven Reactor sắp xếp thứ tự module dựa trên dependency giữa các project.
+- Gradle represents many build tasks as a task graph.
+- Maven uses lifecycle phases and plugin goals to orchestrate steps, while the Maven Reactor orders modules based on inter-project dependencies.
 
-Cả hai đều phải bảo đảm các điều kiện tiên quyết được đáp ứng, nhưng cấu hình và mô hình thực thi không hoàn toàn giống nhau.
+Both must ensure prerequisites are satisfied, though their configuration and execution models are not identical.
 
-## 9. DAG giúp build chạy song song như thế nào?
+## 9. How Does a DAG Help Builds Run in Parallel?
 
-Một lợi ích quan trọng của DAG là giúp build tool nhận ra những công việc độc lập.
+An important benefit of a DAG is helping the build tool identify independent tasks.
 
-Giả sử:
+Suppose:
 
 ```mermaid
 flowchart TD
-    A["Biên dịch module A"] --> C["Tạo artifact"]
-    B["Biên dịch module B"] --> C
+    A["Compile module A"] --> C["Create artifact"]
+    B["Compile module B"] --> C
 ```
 
-Hai task biên dịch A và B đều phải hoàn thành trước khi tạo artifact. Nếu chúng không phụ thuộc lẫn nhau và không tranh chấp tài nguyên, build tool có thể thực hiện chúng song song.
+Both compilation tasks A and B must finish before creating the artifact. If they do not depend on each other and do not contend for resources, the build tool can execute them in parallel.
 
-Ngược lại, không thể chạy task tạo artifact trước khi A và B hoàn tất, vì nó cần kết quả của cả hai.
+Conversely, the artifact creation task cannot run before A and B complete, because it needs the results of both.
 
-### 9.1. Điều kiện để chạy song song an toàn
+### 9.1. Conditions for safe parallel execution
 
-Các task có thể chạy song song khi:
+Tasks can run in parallel when:
 
-- Không có dependency đường đi giữa chúng.
-- Mỗi task có đầu vào và đầu ra được khai báo đúng.
-- Không ghi đè lên cùng một file hoặc thư mục ngoài ý muốn.
-- Không cùng sửa trạng thái dùng chung mà thiếu đồng bộ.
-- Plugin và tác vụ tùy chỉnh hỗ trợ thực thi song song.
+- There is no dependency path between them.
+- Each task has properly declared inputs and outputs.
+- They do not unintentionally overwrite the same file or directory.
+- They do not concurrently modify shared state without synchronization.
+- Plugins and custom tasks support parallel execution.
 
-Chỉ vì hai task không có cạnh nối trực tiếp không có nghĩa chúng chắc chắn an toàn khi chạy song song. Có thể vẫn có xung đột thông qua file dùng chung, biến môi trường hoặc dịch vụ bên ngoài mà cấu hình chưa mô tả.
+Just because two tasks have no direct connecting edge does not guarantee they are safe to run in parallel. Conflicts may still exist through shared files, environment variables, or external services that the configuration has not modeled.
 
-### 9.2. Mức song song phụ thuộc đồ thị
+### 9.2. Parallelism depends on the graph
 
-Nếu mọi task nằm trên một chuỗi phụ thuộc, phần lớn công việc phải chạy lần lượt:
+If every task lies on a single dependency chain, most work must run sequentially:
 
 ```mermaid
 flowchart LR
     A["A"] --> B["B"] --> C["C"] --> D["D"]
 ```
 
-Nếu đồ thị có nhiều nhánh độc lập, có nhiều cơ hội chạy song song hơn:
+If the graph has multiple independent branches, there are more opportunities for parallel execution:
 
 ```mermaid
 flowchart TD
-    A["Chuẩn bị"] --> B["Biên dịch module A"]
-    A --> C["Biên dịch module B"]
-    A --> D["Xử lý tài nguyên"]
-    B --> E["Tích hợp"]
+    A["Prepare"] --> B["Compile module A"]
+    A --> C["Compile module B"]
+    A --> D["Process resources"]
+    B --> E["Integrate"]
     C --> E
     D --> E
 ```
 
-Sau khi chuẩn bị xong, ba nhánh có thể thực hiện độc lập. Task tích hợp phải chờ cả ba nhánh hoàn thành.
+After preparation completes, the three branches can execute independently. The integration task must wait for all three branches to finish.
 
-Số lượng task có thể chạy song song tại một thời điểm còn phụ thuộc số worker, cấu hình build, tài nguyên máy và giới hạn của hệ thống bên ngoài.
+The number of tasks that can run in parallel at one time also depends on worker count, build configuration, machine resources, and external system limits.
 
-## 10. DAG, incremental build và build cache
+## 10. DAG, Incremental Build, and Build Cache
 
-DAG mô tả quan hệ giữa các công việc và thứ tự cần thiết để thực hiện chúng. Nó không tự quyết định một task có cần chạy lại hay không.
+A DAG describes the relationships between tasks and the order required to execute them. It does not by itself decide whether a task needs to run again.
 
-Đây là hai câu hỏi khác nhau:
+These are two different questions:
 
-- **DAG:** Task nào cần được thực hiện, và task nào phải chờ task nào?
-- **Incremental build hoặc cache:** Với task đã có kết quả trước đó, kết quả đó còn hợp lệ để tái sử dụng không?
+- **DAG:** Which tasks need to be executed, and which task must wait for which?
+- **Incremental build or cache:** For a task with previous results, are those results still valid to reuse?
 
-Ví dụ, task biên dịch phụ thuộc vào mã nguồn và cấu hình compiler. Nếu các đầu vào liên quan không đổi và build tool có thể xác nhận đầu ra còn hợp lệ, task có thể được đánh dấu up-to-date hoặc dùng kết quả cache thay vì thực hiện lại.
+For example, a compilation task depends on source code and compiler configuration. If the relevant inputs have not changed and the build tool can verify that outputs are still valid, the task can be marked up-to-date or use cached results instead of re-executing.
 
-Tuy nhiên, task vẫn có thể nằm trong đồ thị. Build tool cần biết nó là một phần của quy trình và kiểm tra trạng thái của nó trước khi quyết định thực thi hay bỏ qua.
+However, the task can still be in the graph. The build tool needs to know it is part of the workflow and check its status before deciding to execute or skip it.
 
-Các khái niệm thường gặp:
+Common concepts:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| Task graph / DAG | Mô tả quan hệ phụ thuộc và thứ tự |
-| Up-to-date checking | Xác định đầu ra của task còn phù hợp với đầu vào hiện tại hay không |
-| Incremental build | Chỉ xử lý phần cần thiết sau khi đầu vào thay đổi |
-| Build cache | Tái sử dụng kết quả task đã được tạo trước đó khi điều kiện cache phù hợp |
+| Task graph / DAG | Describes dependency relationships and ordering |
+| Up-to-date checking | Determines whether a task's outputs still match its current inputs |
+| Incremental build | Only processes the necessary parts after inputs change |
+| Build cache | Reuses previously produced task results when cache conditions match |
 
-Nếu task không khai báo đầy đủ đầu vào và đầu ra, build tool khó xác định chính xác khi nào kết quả cũ còn dùng được. Vì thế, việc mô hình hóa task đúng vừa giúp DAG rõ ràng vừa hỗ trợ tối ưu build.
+If a task does not fully declare its inputs and outputs, it is difficult for the build tool to accurately determine when old results are still usable. Thus, proper task modeling both makes the DAG clear and supports build optimization.
 
-## 11. Điều gì xảy ra khi một task thất bại?
+## 11. What Happens When a Task Fails?
 
-Giả sử task compileJava thất bại. Các task phía sau cần đầu ra của nó, chẳng hạn classes, test hoặc jar, không thể thực hiện như bình thường.
+Suppose the `compileJava` task fails. Downstream tasks that need its output, such as `classes`, `test`, or `jar`, cannot proceed normally.
 
 ```mermaid
 flowchart TD
@@ -516,80 +516,79 @@ flowchart TD
     D --> F["assemble"]
     E --> G["build"]
     F --> G
-    A -. "thất bại" .-> H["Build báo lỗi"]
+    A -. "fails" .-> H["Build reports error"]
 ```
 
-Build tool thường dừng hoặc đánh dấu các task phụ thuộc là không thể tiếp tục, tùy chính sách và loại task. Một số task độc lập có thể đã chạy hoặc vẫn có thể hoàn tất, nhưng task cần đầu ra thất bại không thể tạo kết quả đúng.
+The build tool typically stops or marks dependent tasks as unable to continue, depending on policy and task type. Some independent tasks may have already run or may still complete, but tasks needing the failed output cannot produce valid results.
 
-Khi đọc log build, hãy tìm task thất bại đầu tiên và thông báo lỗi gốc. Các task phía sau bị bỏ qua thường là hệ quả của lỗi trước đó, không nhất thiết là nguyên nhân độc lập.
+When reading build logs, find the first failing task and the root error message. Downstream skipped tasks are usually a consequence of an earlier failure, not necessarily an independent cause.
 
-## 12. Các lỗi thường gặp khi khai báo DAG
+## 12. Common Mistakes When Declaring a DAG
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Build báo circular dependency | Hai hoặc nhiều task phụ thuộc vòng tròn | Xác định chuỗi dependency và loại bỏ quan hệ sai |
-| Task chạy trước khi file đầu vào được tạo | Thiếu dependency hoặc khai báo input/output không đúng | Khai báo task tạo file là prerequisite của task sử dụng |
-| Task chạy lại dù đầu vào không đổi | Thiếu khai báo input/output hoặc task không hỗ trợ up-to-date | Khai báo đầy đủ đầu vào và đầu ra |
-| Task chạy song song nhưng ghi đè file | Hai task dùng chung output | Tách output hoặc thiết lập dependency phù hợp |
-| Task không chạy dù mong đợi | Chỉ khai báo mustRunAfter, không có dependency | Dùng dependsOn nếu task thực sự cần task kia |
-| Build chạy theo thứ tự không mong đợi | Dựa vào thứ tự khai báo thay vì dependency | Mô hình hóa quan hệ phụ thuộc hoặc ordering constraint phù hợp |
-| Một task thất bại kéo theo nhiều task bị bỏ qua | Các task phía sau cần kết quả task thất bại | Tìm lỗi gốc ở task tiên quyết đầu tiên |
+| Build reports circular dependency | Two or more tasks depend on each other in a cycle | Identify the dependency chain and remove the invalid relationship |
+| Task runs before input file is generated | Missing dependency or incorrect input/output declaration | Declare the file-producing task as a prerequisite of the consuming task |
+| Task re-runs even when inputs are unchanged | Missing input/output declarations or task does not support up-to-date | Declare full inputs and outputs |
+| Tasks run in parallel and overwrite files | Two tasks share the same output | Separate outputs or establish an appropriate dependency |
+| Task does not run when expected | Only `mustRunAfter` was declared, no dependency | Use `dependsOn` if the task genuinely needs the other task |
+| Build runs in an unexpected order | Relied on declaration order instead of dependencies | Model dependencies or appropriate ordering constraints |
+| One failing task causes many tasks to be skipped | Downstream tasks need the failed task's results | Find the root error in the first prerequisite task |
 
-Đừng cố sửa lỗi thứ tự bằng cách thêm hàng loạt ràng buộc thứ tự. Trước tiên, xác định quan hệ dữ liệu thực tế: task nào tạo ra thứ mà task khác cần? Câu trả lời đó thường cho biết nên dùng dependency hay ordering constraint.
+Do not try to fix ordering issues by adding lots of ordering constraints. First, determine the actual data relationship: which task produces something another task needs? That answer usually indicates whether to use a dependency or an ordering constraint.
 
-## 13. Cách thiết kế đồ thị phụ thuộc dễ bảo trì
+## 13. How to Design a Maintainable Dependency Graph
 
-Một DAG rõ ràng giúp nhóm hiểu build và giảm lỗi. Khi thiết kế task hoặc module, hãy áp dụng các nguyên tắc sau:
+A clear DAG helps the team understand the build and reduces errors. When designing tasks or modules, apply the following principles:
 
-### Mỗi task nên có một trách nhiệm rõ ràng
+### Each task should have a single clear responsibility
 
-Task biên dịch nên tập trung vào biên dịch; task sao chép tài nguyên xử lý tài nguyên; task đóng gói gom các đầu ra. Task quá lớn làm cho quan hệ phụ thuộc khó đọc và khó tái sử dụng.
+A compilation task should focus on compiling; a resource copy task should handle resources; a packaging task should aggregate outputs. Overly large tasks make dependency relationships hard to read and hard to reuse.
 
-### Khai báo dependency dựa trên đầu ra cần thiết
+### Declare dependencies based on needed outputs
 
-Nếu task B đọc file do task A tạo, hãy khai báo quan hệ để build tool biết B cần chờ A. Không dựa vào thứ tự tình cờ mà một task đã chạy trong lần build trước.
+If task B reads a file produced by task A, declare the relationship so the build tool knows B needs to wait for A. Do not rely on the accidental order in which a task happened to run in a previous build.
 
-### Tránh phụ thuộc không cần thiết
+### Avoid unnecessary dependencies
 
-Nếu task B không dùng kết quả của A, đừng khai báo A là dependency chỉ để ép thứ tự. Dependency dư thừa có thể làm giảm khả năng chạy song song và khiến thay đổi ở A kích hoạt nhiều công việc không liên quan.
+If task B does not use A's results, do not declare A as a dependency just to force an order. Unnecessary dependencies can reduce parallelism and cause changes in A to trigger unrelated work.
 
-### Tránh chu trình giữa các module
+### Avoid cycles between modules
 
-Một module nên có hướng phụ thuộc rõ ràng. Nếu hai module cần dùng chung chức năng, cân nhắc chuyển chức năng đó sang module thứ ba để cả hai cùng phụ thuộc vào nó.
+A module should have a clear dependency direction. If two modules need shared functionality, consider moving that functionality to a third module so both depend on it.
 
-### Khai báo input và output chính xác
+### Declare inputs and outputs accurately
 
-Build tool cần biết task đọc gì và tạo gì. Khai báo đúng giúp theo dõi thay đổi, tránh ghi đè và hỗ trợ cache.
+The build tool needs to know what a task reads and produces. Accurate declarations help track changes, avoid overwrites, and support caching.
 
-### Giữ task tùy chỉnh có thể tái sử dụng
+### Keep custom tasks reusable
 
-Task nên nhận đầu vào và đầu ra qua thuộc tính cấu hình thay vì phụ thuộc vào đường dẫn cứng hoặc trạng thái bên ngoài. Điều này làm task dễ kiểm thử và dễ kết nối trong DAG.
+Tasks should receive inputs and outputs via configuration properties rather than relying on hardcoded paths or external state. This makes tasks easier to test and easier to wire into the DAG.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- DAG là đồ thị có hướng không chứa chu trình.
-- Đỉnh biểu diễn task hoặc module; cạnh A → B có nghĩa A phải hoàn thành trước B.
-- Một task có thể có nhiều dependency và một dependency có thể được nhiều task dùng chung.
-- Thứ tự topo là thứ tự hợp lệ trong đó mọi prerequisite xuất hiện trước task phụ thuộc.
-- Chu trình dependency khiến không thể tạo thứ tự topo và thường làm build tool báo lỗi.
-- Trong Gradle, dependsOn tạo dependency; mustRunAfter và shouldRunAfter chỉ điều chỉnh thứ tự khi các task liên quan đã được chọn.
-- Maven sử dụng lifecycle phase và plugin goal; Maven Reactor sắp xếp các module theo dependency.
-- DAG giúp build tool tìm các task độc lập để chạy song song khi an toàn.
-- DAG không đồng nghĩa với incremental build hoặc build cache; các cơ chế này quyết định có cần thực thi task hay có thể tái sử dụng kết quả.
-- Khai báo dependency, input và output chính xác giúp build dễ hiểu, ổn định và hiệu quả.
+- A DAG is a directed graph containing no cycles.
+- Vertices represent tasks or modules; an edge A → B means A must finish before B.
+- A task can have multiple dependencies, and a dependency can be shared by multiple tasks.
+- A topological order is a valid ordering in which every prerequisite appears before its dependent task.
+- Dependency cycles make it impossible to produce a topological order and usually cause the build tool to fail with an error.
+- In Gradle, `dependsOn` creates a dependency; `mustRunAfter` and `shouldRunAfter` only adjust ordering when the involved tasks are already selected.
+- Maven uses lifecycle phases and plugin goals; the Maven Reactor orders modules according to dependencies.
+- A DAG helps the build tool find independent tasks to run in parallel when safe.
+- A DAG is not the same as incremental builds or the build cache; those mechanisms decide whether a task needs to execute or if results can be reused.
+- Accurately declaring dependencies, inputs, and outputs makes builds understandable, stable, and efficient.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. DAG là gì? Hai đặc điểm “có hướng” và “không chu trình” có ý nghĩa gì?
-2. Nếu có cạnh A → B, task nào phải hoàn thành trước?
-3. Vì sao một DAG có thể có nhiều thứ tự topo hợp lệ?
-4. Điều gì xảy ra nếu A phụ thuộc B, B phụ thuộc C và C phụ thuộc A?
-5. Trong Gradle, dependsOn khác mustRunAfter ở điểm nào?
-6. Vì sao build tool có thể chạy song song hai task độc lập?
-7. Tại sao hai task không có dependency trực tiếp vẫn có thể không an toàn khi chạy song song?
-8. DAG khác incremental build và build cache như thế nào?
-9. Maven Reactor sử dụng dependency giữa các module để quyết định thứ tự build ra sao?
-10. Nếu một task cần đọc file do task khác tạo, cần khai báo thông tin gì để build tool lập đồ thị đúng?
+1. What is a DAG? What do the two properties "directed" and "acyclic" mean?
+2. If there is an edge A → B, which task must finish first?
+3. Why can a DAG have multiple valid topological orders?
+4. What happens if A depends on B, B depends on C, and C depends on A?
+5. In Gradle, how does `dependsOn` differ from `mustRunAfter`?
+6. Why can a build tool run two independent tasks in parallel?
+7. Why might two tasks with no direct dependency still be unsafe to run in parallel?
+8. How does a DAG differ from incremental builds and the build cache?
+9. How does the Maven Reactor use inter-module dependencies to determine build order?
+10. If a task needs to read a file created by another task, what information must be declared for the build tool to construct the graph accurately?
 
-Khi có thể đọc một DAG, xác định prerequisite, giải thích thứ tự topo và tìm nguyên nhân của chu trình, bạn đã hiểu cách build tool điều phối các công việc trong một quy trình build có nhiều task và nhiều module.
-
+When you can read a DAG, identify prerequisites, explain topological ordering, and find the cause of cycles, you understand how a build tool orchestrates work in a multi-task, multi-module build pipeline.

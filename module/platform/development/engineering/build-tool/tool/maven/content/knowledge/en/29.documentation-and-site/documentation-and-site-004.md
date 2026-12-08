@@ -1,25 +1,25 @@
-# Tạo báo cáo thông tin dự án, phụ thuộc và kết quả kiểm thử bằng Maven Site
+# Generating Project Info, Dependency, and Test Result Reports with Maven Site
 
-## 1. Bài toán và kết quả cần đạt
+## 1. Problem Statement and Desired Outcomes
 
-Một dự án Java build thành công chưa đồng nghĩa nhóm phát triển, kiểm thử hoặc vận hành đã có đủ **thông tin để hiểu và đánh giá** bản build. Ngoài JAR/WAR cuối cùng, một quy trình chất lượng cần trả lời được: project có tọa độ gì, ai bảo trì, có những dependency nào, plugin nào tham gia build, bao nhiêu test được chạy và thất bại ở đâu.
+A Java project building successfully does not mean the development, QA, or operations team has enough **information to understand and evaluate** the build. Beyond the final JAR/WAR, a quality workflow needs to answer: what are the project's coordinates, who maintains it, what dependencies does it have, which plugins participate in the build, how many tests ran, and where did failures occur.
 
-Trong Maven, các mục tiêu này được xử lý bởi những thành phần liên quan nhưng không giống nhau:
+In Maven, these goals are handled by related yet distinct components:
 
-- **Maven Site Plugin** tạo một website tài liệu/báo cáo tĩnh cho project, thường tại `target/site/`.
-- **Maven Project Info Reports Plugin** tạo các trang thông tin project như summary, dependencies, dependency management, plugins, modules, SCM và developer/team khi POM có dữ liệu.
-- **Maven Surefire Plugin** chạy unit tests trong phase `test` và tạo dữ liệu kết quả gốc, thường là `TEST-*.xml` và `*.txt` tại `target/surefire-reports/`.
-- **Maven Surefire Report Plugin** đọc kết quả Surefire và tạo trang HTML dễ xem, có thể tích hợp vào Maven Site.
-- **Maven Dependency Plugin** cung cấp các goal kiểm tra dependency graph và report về khai báo dependency đã dùng/chưa khai báo; nó bổ sung, không phải thay thế các trang Project Info.
-- Nếu dự án có integration tests qua **Maven Failsafe Plugin**, dữ liệu `target/failsafe-reports/` có lifecycle và cách báo cáo riêng, không nên nhập nhằng với Surefire unit tests.
+- **Maven Site Plugin** builds a static documentation/reporting website for the project, typically in `target/site/`.
+- **Maven Project Info Reports Plugin** generates project info pages such as summary, dependencies, dependency management, plugins, modules, SCM, and developer/team when the POM has that data.
+- **Maven Surefire Plugin** runs unit tests in the `test` phase and produces raw result data, typically `TEST-*.xml` and `*.txt` in `target/surefire-reports/`.
+- **Maven Surefire Report Plugin** reads Surefire results and generates a readable HTML page that can be integrated into Maven Site.
+- **Maven Dependency Plugin** provides goals to inspect the dependency graph and report on used/undeclared dependencies; it complements rather than replaces Project Info pages.
+- If the project has integration tests via **Maven Failsafe Plugin**, data in `target/failsafe-reports/` has its own lifecycle and reporting mechanism and should not be conflated with Surefire unit tests.
 
-Bài Knowledge này tập trung vào cách cấu hình và **đọc đúng ý nghĩa** ba nhóm báo cáo: **thông tin dự án**, **phụ thuộc** và **kết quả kiểm thử**. Người học sẽ xây một project Java 17 có một dependency runtime, bốn JUnit 5 tests, tạo site HTML, kiểm tra XML tự động và hiểu các giới hạn của báo cáo khi đưa vào CI.
+This Knowledge lesson focuses on configuring and **accurately interpreting** three report groups: **project info**, **dependencies**, and **test results**. You will build a Java 17 project with one runtime dependency and four JUnit 5 tests, generate an HTML site, automate XML verification, and understand report limitations when integrated into CI.
 
-**Nguyên tắc chính:** HTML là giao diện trình bày; **POM hiệu lực, dependency graph được resolve, test XML mới của lần build và exit code Maven** mới là những bằng chứng cần đối chiếu khi đánh giá chất lượng.
+**Core principle:** HTML is a presentation interface; **the effective POM, resolved dependency graph, fresh test XML from the build run, and Maven exit code** are the evidence to cross-check when evaluating quality.
 
-## 2. Phân biệt build lifecycle và site lifecycle
+## 2. Distinguishing Build Lifecycle from Site Lifecycle
 
-Maven có nhiều lifecycle. Với project `packaging=jar`, **default lifecycle** xử lý compile, unit test, package, verify, install, deploy; còn **site lifecycle** liên quan tạo và phát hành tài liệu dự án. Hai nhóm không đồng nghĩa:
+Maven has multiple lifecycles. For a `packaging=jar` project, the **default lifecycle** handles compile, unit test, package, verify, install, and deploy; the **site lifecycle** covers generating and publishing project documentation. The two are not synonymous:
 
 ```bash
 mvn -B test
@@ -28,69 +28,69 @@ mvn -B site
 mvn -B clean verify site
 ```
 
-Ý nghĩa điển hình:
+Typical meanings:
 
-| Lệnh | Chức năng chính | Đầu ra cần tìm |
+| Command | Primary function | Outputs to look for |
 | --- | --- | --- |
-| `mvn test` | Compile và chạy unit tests qua Surefire theo bindings | `target/surefire-reports/TEST-*.xml` |
-| `mvn verify` | Chạy default lifecycle tới verify, gồm unit test và packaging | JAR/WAR và test reports; integration checks nếu cấu hình |
-| `mvn site` | Chạy site lifecycle để dựng website và reports đã khai báo | `target/site/index.html`, các trang HTML |
-| `mvn clean verify site` | Dọn kết quả cũ, chạy QA, rồi tạo site | Dữ liệu test mới và trang site từ cùng workspace |
+| `mvn test` | Compiles and runs unit tests via Surefire bindings | `target/surefire-reports/TEST-*.xml` |
+| `mvn verify` | Runs default lifecycle up to `verify`, including unit tests and packaging | JAR/WAR and test reports; integration checks if configured |
+| `mvn site` | Runs site lifecycle to build website and declared reports | `target/site/index.html`, HTML pages |
+| `mvn clean verify site` | Cleans previous outputs, runs QA, then builds site | Fresh test data and site pages from the same workspace |
 
-**`mvn site` không mặc nhiên thực hiện lại phase `test`.** Một số report goals có thể fork phase khác khi chạy, nhưng không được dựa vào điều đó thay cho pipeline kiểm thử chủ động. Nếu report plugin được cấu hình goal `report-only`, nó **không chạy test**, chỉ đọc file XML hiện có. Vì vậy workflow dễ kiểm chứng nhất là:
+**`mvn site` does not implicitly re-run the `test` phase.** Some report goals may fork another phase when executed, but you must not rely on that in place of an active testing pipeline. If the report plugin is configured with the `report-only` goal, it **does not run tests**, and only reads existing XML files. Therefore, the most verifiable workflow is:
 
 ```bash
 mvn -B clean verify
 mvn -B site
 ```
 
-Hai câu lệnh tách riêng giúp nhận biết chính xác lỗi ở bước compile/test hay ở bước render HTML. Khi cần một lệnh, `mvn -B clean verify site` có cùng ý định tuần tự. Không coi `BUILD SUCCESS` của riêng bước site là bằng chứng tests vừa pass nếu chúng không chạy trong job hiện tại.
+Running two separate commands makes it clear whether a failure occurred at compile/test or at HTML rendering. When a single command is needed, `mvn -B clean verify site` expresses the same sequential intent. Do not treat `BUILD SUCCESS` from the site step alone as proof that tests just passed if they did not run in the current job.
 
-### 2.1. Ba vị trí output khác nhau
+### 2.1. Three Different Output Locations
 
 ```text
 target/
-├── classes/                  class/resource biên dịch
-├── site/                     site HTML và report pages
+├── classes/                  compiled classes/resources
+├── site/                     site HTML and report pages
 │   ├── index.html
 │   ├── summary.html
 │   ├── dependencies.html
 │   └── surefire-report.html
-├── surefire-reports/          dữ liệu unit test gốc
+├── surefire-reports/          raw unit test data
 │   ├── TEST-*.xml
 │   └── *.txt
-└── site-report-lab-1.0.0.jar artifact ứng dụng
+└── site-report-lab-1.0.0.jar application artifact
 ```
 
-Đây là **các file cần tìm**, không phải toàn bộ danh sách chắc chắn của mọi plugin version. Những report không được cấu hình sẽ không có trang tương ứng, và một vài trang có thể có tên khác giữa các phiên bản/plugin. `target/site` là **đầu ra tài liệu tĩnh**, không phải phần nội dung tự động được đưa vào main JAR.
+These are **files to look for**, not an exhaustive guaranteed list for every plugin version. Unconfigured reports will not have corresponding pages, and some pages may have different names across versions/plugins. `target/site` is **static documentation output**, not content automatically packaged into the main JAR.
 
-## 3. Ba lớp dữ liệu cần phân biệt
+## 3. Three Data Layers to Distinguish
 
-| Lớp | Nguồn gốc | Dùng để làm gì | Giới hạn |
+| Layer | Origin | Used for | Limitations |
 | --- | --- | --- | --- |
-| Project metadata | `pom.xml` và effective POM | GAV, tên, mô tả, SCM, developers, licenses, plugin configuration | POM thiếu field thì báo cáo cũng thiếu |
-| Dependency resolution | `<dependencies>`, `dependencyManagement`, transitive graph | Hiểu scope, versions, direct/transitive dependency | Không tự kết luận có CVE hay license được phép dùng |
-| Test execution | Surefire/Failsafe XML, logs và Maven exit code | Số test chạy, failure/error/skipped, chi tiết lỗi | Report HTML không chứng minh dữ liệu XML mới |
+| Project metadata | `pom.xml` and effective POM | GAV, name, description, SCM, developers, licenses, plugin configuration | If the POM lacks a field, the report also lacks it |
+| Dependency resolution | `<dependencies>`, `dependencyManagement`, transitive graph | Understanding scopes, versions, direct/transitive dependencies | Does not conclude whether CVEs exist or licenses are permitted |
+| Test execution | Surefire/Failsafe XML, logs, and Maven exit code | Test counts, failures/errors/skipped, error details | HTML report does not prove XML data is fresh |
 
-Báo cáo hữu ích nhất khi dữ liệu của cả ba lớp đến từ **cùng source commit, cùng Maven/JDK, cùng dependency versions và cùng lần chạy CI**. Nếu site được dựng từ một workspace cũ còn `TEST-*.xml` của build trước, trang kiểm thử có thể hiển thị kết quả **không thuộc commit đang đánh giá**.
+Reports are most useful when data from all three layers comes from the **same source commit, same Maven/JDK, same dependency versions, and same CI run**. If a site is built from an older workspace containing `TEST-*.xml` from a previous build, the test page may show results **not belonging to the commit under evaluation**.
 
-### 3.1. “Site xanh” không bằng “test xanh”
+### 3.1. "Green Site" Does Not Equal "Green Tests"
 
-Đặc biệt dễ nhầm:
+Especially easy mistakes to make:
 
-- `mvn site` có thể tạo HTML thành công dù phần test report trống.
-- `surefire-report:report-only` có thể xuất trang từ XML cũ mà không chạy bất kỳ test nào.
-- `-DskipTests` có thể làm packaging pass mà không tạo test results mới.
-- Một trang Dependencies có thể được render thành công dù Maven graph chứa phiên bản có lỗ hổng bảo mật.
-- Một test report hiển thị `0 failures` nhưng `0 tests` không chứng minh ứng dụng đã được kiểm thử.
+- `mvn site` can succeed in creating HTML even if the test report section is empty.
+- `surefire-report:report-only` can output a page from stale XML without running any tests.
+- `-DskipTests` can let packaging pass without generating fresh test results.
+- A Dependencies page can render successfully even if the Maven graph contains a version with security vulnerabilities.
+- A test report showing `0 failures` with `0 tests` does not prove the application has been tested.
 
-Một QA gate nghiêm túc cần kiểm tra **số test tối thiểu/kỳ vọng**, **exit code của verify**, **tính mới của report** và sự tương ứng với artifact được publish.
+A serious QA gate must check **minimum/expected test count**, **`verify` exit code**, **report freshness**, and alignment with the published artifact.
 
-## 4. Maven Site Plugin: bộ kết xuất website
+## 4. Maven Site Plugin: The Website Renderer
 
-**Maven Site Plugin** phối hợp Maven Reporting API và Doxia để tạo HTML từ tài liệu dự án và những reporting plugins được cấu hình trong POM. Phiên bản Maven Site Plugin `3.21.0` tương thích dòng Maven 3 theo tài liệu plugin; ví dụ bài dùng Maven 3.9.x và JDK 17.
+**Maven Site Plugin** coordinates the Maven Reporting API and Doxia to generate HTML from project documentation and configured reporting plugins in the POM. Maven Site Plugin version `3.21.0` is compatible with the Maven 3 line per plugin docs; the lesson example uses Maven 3.9.x and JDK 17.
 
-Cấu hình version dưới `<build><plugins>`:
+Configure the version under `<build><plugins>`:
 
 ```xml
 <plugin>
@@ -100,11 +100,11 @@ Cấu hình version dưới `<build><plugins>`:
 </plugin>
 ```
 
-Đây là **plugin build** để chọn site renderer/version. Nó không quyết định tất cả report pages sẽ có nội dung gì; danh sách báo cáo thường được khai báo riêng trong **`<reporting>`**.
+This is a **build plugin** to choose the site renderer/version. It does not determine what content all report pages will have; the report list is normally declared separately in **`<reporting>`**.
 
-### 4.1. Vai trò của reporting section
+### 4.1. Role of the Reporting Section
 
-Khung cấu hình:
+Configuration skeleton:
 
 ```xml
 <reporting>
@@ -123,54 +123,54 @@ Khung cấu hình:
 </reporting>
 ```
 
-Khung trên cho phép site renderer tìm các Maven reports tương ứng. Để tránh chạy một danh sách report rộng không cần thiết, nên dùng **`<reportSets>`** để chọn đúng các báo cáo phục vụ mục tiêu.
+This structure allows the site renderer to locate the corresponding Maven reports. To avoid running an unnecessarily broad list of reports, use **`<reportSets>`** to select only the reports serving your goal.
 
-**Không nhầm `<build><plugins>` với `<reporting><plugins>`.** Surefire chạy test qua build lifecycle; Surefire Report hiển thị kết quả qua report rendering. Cùng một plugin có thể có goals dạng reporting, nhưng **khai báo ở build không tự thay thế reportSets**.
+**Do not confuse `<build><plugins>` with `<reporting><plugins>`.** Surefire runs tests via the build lifecycle; Surefire Report displays results via report rendering. The same plugin may have reporting goals, but **declaring it in `build` does not automatically replace `reportSets`**.
 
-### 4.2. Nơi tạo website và cách mở
+### 4.2. Where the Website Is Generated and How to Open It
 
-Từ project root:
+From the project root:
 
 ```bash
 mvn -B site
 ```
 
-Output mặc định thường là:
+Default output is typically:
 
 ```text
 target/site/index.html
 ```
 
-Mở `target/site/index.html` bằng trình duyệt hoặc một HTTP static server cục bộ nếu cần xem đầy đủ relative links/assets. Không cần phải deploy ra internet để xem website được sinh ở máy phát triển.
+Open `target/site/index.html` with a browser or a local static HTTP server if you need to inspect all relative links/assets. You do not need to deploy to the Internet to view a website generated on a development machine.
 
-Đừng suy ra command này tự upload site. **`site` = tạo output cục bộ**; `site:deploy` liên quan phát hành site và yêu cầu site distribution config/credentials phù hợp. Trong bài thực hành **không dùng site:deploy**.
+Do not assume this command automatically uploads the site. **`site` = generate local output**; `site:deploy` relates to site publishing and requires appropriate site distribution config/credentials. In this hands-on lesson, **do not use `site:deploy`**.
 
-## 5. Project Info Reports Plugin: metadata và các mục trên website
+## 5. Project Info Reports Plugin: Metadata and Website Pages
 
-Plugin `org.apache.maven.plugins:maven-project-info-reports-plugin:3.9.0` có các report goals tiêu biểu:
+The plugin `org.apache.maven.plugins:maven-project-info-reports-plugin:3.9.0` has typical report goals:
 
-| Report ID trong reportSets | Trang/ý nghĩa thường gặp |
+| Report ID in `reportSets` | Typical page/meaning |
 | --- | --- |
-| `summary` | Project Summary: tên, mô tả, GAV, build info |
-| `dependencies` | Dependencies: direct/transitive, scopes, licenses metadata, dependency tree |
-| `dependency-info` | Maven coordinates ở dạng snippet dành cho consumers |
-| `dependency-management` | Những dependencies được quản lý trong POM/effective model |
-| `plugins` | Build Plugins của project |
+| `summary` | Project Summary: name, description, GAV, build info |
+| `dependencies` | Dependencies: direct/transitive, scopes, license metadata, dependency tree |
+| `dependency-info` | Maven coordinates in snippet form for consumers |
+| `dependency-management` | Dependencies managed in the POM/effective model |
+| `plugins` | Build Plugins of the project |
 | `plugin-management` | Managed Plugins |
-| `modules` | Danh sách modules (hữu ích với aggregator) |
-| `scm` | Source Code Management nếu POM khai báo |
-| `team` | Developers/contributors nếu POM khai báo |
-| `licenses` | Metadata license công bố trong POM |
+| `modules` | Module list (useful for aggregators) |
+| `scm` | Source Code Management if declared in POM |
+| `team` | Developers/contributors if declared in POM |
+| `licenses` | License metadata declared in POM |
 | `issue-management` | Issue tracker configuration |
 | `ci-management` | Continuous integration configuration |
 | `distribution-management` | Artifact/site distribution info |
-| `dependency-convergence` | Báo cáo hội tụ dependencies theo khả năng của plugin/version |
+| `dependency-convergence` | Dependency convergence report per plugin/version capabilities |
 
-**`dependency-info` không phải `dependencies`:** nó cho người dùng những đoạn snippet tọa độ GAV để **khai báo dependency vào project**, còn `dependencies` mô tả **những dependencies mà project đang dùng**.
+**`dependency-info` is not `dependencies`:** it gives users GAV coordinate snippets to **declare a dependency on the project**, whereas `dependencies` describes **the dependencies that the project uses**.
 
-### 5.1. Chọn một số report thay vì kích hoạt tất cả
+### 5.1. Selecting Specific Reports Instead of Enabling All
 
-Ví dụ cấu hình để đưa đúng bốn trang project info lên Site:
+Configuration example to place exactly four project info pages on the Site:
 
 ```xml
 <reporting>
@@ -194,13 +194,13 @@ Ví dụ cấu hình để đưa đúng bốn trang project info lên Site:
 </reporting>
 ```
 
-Đây là **đoạn reporting**, đặt đúng một lần dưới `<project>`. Nếu đã có reporting section, hợp nhất danh sách plugin/reportSet thay vì thêm hai `<reporting>` song song.
+This is a **reporting snippet**, placed once under `<project>`. If a reporting section already exists, merge the plugin/`reportSet` list instead of adding two parallel `<reporting>` blocks.
 
-Lợi ích: output tập trung, thời gian site build có thể giảm, và người đọc không thấy các trang SCM/team/license trống khi dự án chưa khai báo thông tin đó.
+Benefits: focused output, potentially shorter site build times, and readers do not see empty SCM/team/license pages when the project has not declared that info.
 
-### 5.2. Project Summary lấy dữ liệu từ đâu?
+### 5.2. Where Does Project Summary Pull Data From?
 
-Ví dụ POM:
+POM example:
 
 ```xml
 <groupId>demo.learning</groupId>
@@ -211,13 +211,13 @@ Ví dụ POM:
 <description>A Java 17 learning project with Maven reports.</description>
 ```
 
-Trang Summary có cơ sở để hiển thị artifact coordinates và thông tin project. Nếu muốn báo cáo team/SCM/URL đầy đủ thì khai báo đúng những thông tin thật trong POM; đừng invent URL, email hoặc giấy phép chỉ để làm report có nhiều dòng.
+The Summary page has a basis for displaying artifact coordinates and project information. If you want complete team/SCM/URL reports, declare real information in the POM; do not invent URLs, emails, or licenses just to make the report have more lines.
 
-**Summary là mô tả từ POM**, không phải báo cáo đo hiệu năng ứng dụng hay lịch sử test của mọi commit.
+**Summary is a description from the POM**, not an application performance report or test history across commits.
 
-### 5.3. Dependencies page thể hiện gì?
+### 5.3. What Does the Dependencies Page Show?
 
-Với dependency compile:
+With a compile dependency:
 
 ```xml
 <dependency>
@@ -227,7 +227,7 @@ Với dependency compile:
 </dependency>
 ```
 
-và JUnit test:
+and JUnit test:
 
 ```xml
 <dependency>
@@ -238,18 +238,18 @@ và JUnit test:
 </dependency>
 ```
 
-Trang Dependencies thường giúp quan sát compile/test scopes, direct/transitive dependencies và các thông tin do metadata POM của dependencies cung cấp. Cần phân biệt:
+The Dependencies page helps inspect compile/test scopes, direct/transitive dependencies, and info supplied by dependency POM metadata. Distinguish:
 
-- **Direct dependency**: project khai báo trực tiếp trong `<dependencies>`.
-- **Transitive dependency**: phụ thuộc của một dependency, được Maven Resolver đưa vào graph theo rules/scope.
-- **`dependencyManagement`**: quản lý version/scope, **không tự thêm** artifact vào classpath.
-- **Scope `test`**: dependency cần cho biên dịch/chạy test, không tự nằm trong artifact runtime của project.
+- **Direct dependency**: declared directly by the project in `<dependencies>`.
+- **Transitive dependency**: a dependency of a dependency, brought into the graph by Maven Resolver according to rules/scopes.
+- **`dependencyManagement`**: manages version/scope; **does not automatically add** the artifact to the classpath.
+- **`test` scope**: dependency needed to compile/run tests, not automatically included in the project's runtime artifact.
 
-Thông tin license mà trang report hiển thị phản ánh **POM metadata**, không phải kết luận legal audit, binary license scan hay security assessment. Không tuyên bố “an toàn” chỉ vì một trang Maven liệt kê `Apache-2.0`.
+License info displayed by the report page reflects **POM metadata**, not a legal audit conclusion, binary license scan, or security assessment. Do not declare something "safe" merely because a Maven page lists `Apache-2.0`.
 
-## 6. Dependency Plugin và Project Info: hai góc nhìn khác nhau
+## 6. Dependency Plugin and Project Info: Two Different Perspectives
 
-Maven Dependency Plugin có các goals dành cho CLI và reporting, ví dụ:
+Maven Dependency Plugin has goals for CLI and reporting, for example:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
@@ -257,28 +257,28 @@ mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.6.1:list
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.6.1:analyze
 ```
 
-- `dependency:tree`: hiển thị dependency tree Maven đã resolve; hữu ích khi tìm artifact transitive.
-- `dependency:list`: liệt kê dependencies được resolve theo cấu hình goal.
-- `dependency:analyze`: dùng phân tích bytecode để phân loại used/undeclared, unused/declared; có giới hạn với reflection, annotation processing, resources, service loading...
-- `dependency:analyze-report`: một **Maven report** có thể đưa kết quả phân tích used/undeclared vào Site khi thêm vào `<reporting>`.
+- `dependency:tree`: displays the dependency tree resolved by Maven; useful when tracking down transitive artifacts.
+- `dependency:list`: lists resolved dependencies per goal configuration.
+- `dependency:analyze`: uses bytecode analysis to classify used/undeclared and unused/declared; has limitations with reflection, annotation processing, resources, service loading...
+- `dependency:analyze-report`: a **Maven report** that can include used/undeclared analysis results in the Site when added to `<reporting>`.
 
-Các mục tiêu này khác với `project-info-reports:dependencies` là báo cáo tài liệu tổng quan về dependencies project.
+These goals differ from `project-info-reports:dependencies`, which is an overview documentation report on project dependencies.
 
-### 6.1. Khi dependency tree và trang Dependencies khác cách trình bày
+### 6.1. When `dependency:tree` and the Dependencies Page Differ in Layout
 
-Một trang HTML có thể nhóm theo scope/metadata trong khi `dependency:tree` hiển thị cấu trúc cây. Khác nhau về bố cục **không tự chứng minh** Maven resolve các artifact khác. Để điều tra, phải kiểm tra:
+An HTML page may group by scope/metadata while `dependency:tree` displays a tree structure. Layout differences **do not prove** Maven resolved different artifacts. To investigate, check:
 
-- Có chạy ở **cùng module** hay không?
-- Có cùng active profiles, settings, repositories không?
-- Maven/JDK và plugin versions có giống không?
-- Có file `pom.xml`/dependencyManagement được sửa giữa hai lệnh không?
-- `test` dependencies có được đưa vào theo scope/report configuration không?
+- Was it run on the **same module**?
+- Were the same active profiles, settings, and repositories used?
+- Were Maven/JDK and plugin versions identical?
+- Was `pom.xml`/`dependencyManagement` modified between the two commands?
+- Were `test` dependencies included per scope/report configuration?
 
-Khi cần đối chiếu, chạy cả hai trên cùng commit và cùng môi trường; không so báo cáo từ các lần build ngẫu nhiên.
+When comparing, run both on the same commit and in the same environment; do not compare reports from arbitrary builds.
 
-### 6.2. Thêm analyze-report khi có nhu cầu
+### 6.2. Adding `analyze-report` When Needed
 
-Đoạn cấu hình **tùy chọn**, không nằm trong POM runnable ở phần 10:
+**Optional** configuration snippet, not included in the runnable POM in section 10:
 
 ```xml
 <plugin>
@@ -295,15 +295,15 @@ Khi cần đối chiếu, chạy cả hai trên cùng commit và cùng môi trư
 </plugin>
 ```
 
-Đặt plugin này **bên trong `<reporting><plugins>` hiện có**. Goal `analyze-report` có thể cần compile/test-compile output và thực hiện lifecycle fork phù hợp nếu dùng trực tiếp. Đừng cho rằng mọi lời cảnh báo “unused declared” là lỗi thật: dependency dùng bằng reflection, ServiceLoader hoặc công cụ framework có thể không hiện ra qua bytecode references.
+Place this plugin **inside existing `<reporting><plugins>`**. The `analyze-report` goal may require `compile`/`test-compile` outputs and perform an appropriate lifecycle fork if invoked directly. Do not assume every "unused declared" warning is a real error: dependencies used via reflection, `ServiceLoader`, or framework tooling may not show up through bytecode references.
 
-Một report nói “used undeclared dependency” là tín hiệu cần sửa dependency declarations, nhưng phải kiểm chứng trong context. **Không xóa tùy tiện** các JAR chỉ vì analyzer không quan sát được static usage.
+A report stating "used undeclared dependency" is a signal to fix dependency declarations, but it must be verified in context. **Do not arbitrarily delete** JARs just because the analyzer cannot observe static usage.
 
-## 7. Surefire Plugin: dữ liệu kiểm thử gốc, không phải HTML site
+## 7. Surefire Plugin: Raw Test Data, Not the HTML Site
 
-Khi một project Maven `packaging=jar` chạy phase `test`, Maven thường dùng **Maven Surefire Plugin** để thực thi unit tests, bao gồm JUnit Jupiter khi plugin/dependency tương thích.
+When a Maven project with `packaging=jar` runs the `test` phase, Maven typically uses **Maven Surefire Plugin** to execute unit tests, including JUnit Jupiter when plugins/dependencies are compatible.
 
-Ví dụ pin version:
+Example pinning version:
 
 ```xml
 <plugin>
@@ -316,9 +316,9 @@ Ví dụ pin version:
 </plugin>
 ```
 
-Thêm `failIfNoTests=true` trong dự án mẫu để **báo lỗi nếu không tìm thấy test**. Trên dự án aggregator `packaging=pom` hoặc module hợp lệ không có test, phải thiết kế rule phù hợp; không áp dụng flag mù ở parent cho mọi module nếu một số modules cố ý không có tests.
+`failIfNoTests=true` is added in the sample project to **fail if no tests are found**. On a `packaging=pom` aggregator project or a valid module without tests, design an appropriate rule; do not blindly apply the flag in a parent to every module if some modules intentionally lack tests.
 
-Dữ liệu sau `mvn test` thường nằm ở:
+Data after `mvn test` typically resides in:
 
 ```text
 target/surefire-reports/
@@ -328,11 +328,11 @@ target/surefire-reports/
 └── demo.learning.site.LauncherTest.txt
 ```
 
-Đây là **những file mô phỏng expected names** theo class/package của ví dụ; plugin có thể thêm logs, dump files, output redirection và các file khác tùy config/failure mode.
+These are **files illustrating expected names** matching the example's classes/packages; the plugin may add logs, dump files, output redirection, and other files depending on config/failure mode.
 
-### 7.1. Một TEST-*.xml có các thành phần gì?
+### 7.1. What Components Does a `TEST-*.xml` Contain?
 
-Đoạn XML minh họa **dạng dữ liệu**, không phải một file Surefire thật đầy đủ:
+XML snippet illustrating the **data format**, not a complete real Surefire file:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -351,48 +351,48 @@ target/surefire-reports/
 </testsuite>
 ```
 
-Những attribute quan trọng:
+Important attributes:
 
-| Thuộc tính/element | Ý nghĩa |
+| Attribute/element | Meaning |
 | --- | --- |
-| `tests` | Số testcases được suite báo cáo |
-| `failures` | Assert thất bại, thường có `<failure>` với stack trace |
-| `errors` | Lỗi thực thi/khởi tạo, thường có `<error>` |
-| `skipped` | Testcases bị bỏ qua theo trạng thái test provider |
-| `time` | Thời lượng theo report, không luôn so trực tiếp giữa máy |
-| `testcase` | Một test case trong suite; có name, classname và dữ liệu chi tiết |
-| `system-out` / `system-err` | Console output nếu plugin ghi/thu, phải coi là dữ liệu nhạy cảm tiềm ẩn |
-| `properties` | Thông tin runtime/test properties nếu được xuất, không tự mặc định an toàn để công khai |
+| `tests` | Number of test cases reported by the suite |
+| `failures` | Failed assertions, typically with a `<failure>` element containing a stack trace |
+| `errors` | Execution/initialization errors, typically with `<error>` |
+| `skipped` | Test cases skipped per test provider status |
+| `time` | Duration per report; not always directly comparable across machines |
+| `testcase` | A single test case in the suite; has `name`, `classname`, and detail data |
+| `system-out` / `system-err` | Console output if recorded/captured by the plugin; must be treated as potentially sensitive data |
+| `properties` | Runtime/test properties if exported; do not assume safe for public disclosure |
 
-Với failure, XML thường có nội dung stack trace trong `<failure>`/`<error>`. HTML report chuyển dữ liệu này thành giao diện đọc được, nhưng **không có công dụng chữa lỗi** hoặc tự tạo test mới.
+For failures, the XML typically contains stack trace content inside `<failure>`/`<error>`. The HTML report turns this data into a readable interface, but **does not fix bugs** or generate new tests.
 
-### 7.2. Phân biệt fail và skipped
+### 7.2. Distinguishing Fail and Skipped
 
-Một pipeline bắt buộc hiểu:
+A pipeline must understand:
 
-- **Passed:** testcase chạy và thành công.
-- **Failure:** assertion không đúng.
-- **Error:** lỗi thực thi/khởi tạo hoặc exception ngoài kỳ vọng.
-- **Skipped:** testcase không được chạy.
-- **No test:** không phát hiện testcase; không phải đồng nghĩa “toàn bộ test pass”.
+- **Passed:** test case ran and succeeded.
+- **Failure:** assertion failed.
+- **Error:** execution/initialization error or unexpected exception.
+- **Skipped:** test case did not run.
+- **No test:** no test case detected; not synonymous with "all tests passed".
 
-Trong CI, mỗi loại cần được xử lý theo policy. `failures=0` và `errors=0` không đủ nếu `tests=0` hoặc số tests giảm đột ngột.
+In CI, each category must be handled per policy. `failures=0` and `errors=0` are insufficient if `tests=0` or the test count drops abruptly.
 
-## 8. Surefire Report Plugin: dựng trang HTML từ XML
+## 8. Surefire Report Plugin: Building the HTML Page from XML
 
-Plugin `org.apache.maven.plugins:maven-surefire-report-plugin` đọc `TEST-*.xml` và tạo báo cáo trình bày qua cơ chế Maven Reporting/Doxia.
+The plugin `org.apache.maven.plugins:maven-surefire-report-plugin` reads `TEST-*.xml` and produces a presentation report through Maven Reporting/Doxia.
 
-Có hai goals quan trọng:
+Two important goals (plus Failsafe):
 
-| Goal | Hành vi |
+| Goal | Behavior |
 | --- | --- |
-| `surefire-report:report` | Tạo HTML report; khi chạy trực tiếp có thể invoke lifecycle `test` theo mô tả goal |
-| `surefire-report:report-only` | Tạo report từ những test results **đã có**, **không chạy lại tests** |
-| `surefire-report:failsafe-report-only` | Tạo report cho integration tests của Failsafe từ output phù hợp, không chạy lại IT |
+| `surefire-report:report` | Generates HTML report; when run directly, may invoke the `test` lifecycle per goal description |
+| `surefire-report:report-only` | Generates report from **existing** test results, **does not re-run tests** |
+| `surefire-report:failsafe-report-only` | Generates report for Failsafe integration tests from matching output, does not re-run ITs |
 
-Với nhu cầu "chạy test, sau đó render HTML", lựa chọn rõ ràng là **`report-only`**. Điều này ngăn site generation âm thầm chạy thêm một lượt unit tests chỉ để tạo report.
+For the requirement "run tests, then render HTML", the clear choice is **`report-only`**. This prevents site generation from silently running another pass of unit tests just to build the report.
 
-### 8.1. ReportSet chỉ render kết quả hiện có
+### 8.1. ReportSet Rendering Only Existing Results
 
 ```xml
 <plugin>
@@ -409,52 +409,52 @@ Với nhu cầu "chạy test, sau đó render HTML", lựa chọn rõ ràng là 
 </plugin>
 ```
 
-Đây là **đoạn cấu hình cho `<reporting><plugins>`**, không phải Surefire **test execution** plugin. Khi Site dựng report, nó sẽ dùng XML ở report directories phù hợp.
+This is a **configuration snippet for `<reporting><plugins>`**, not the Surefire **test execution** plugin. When Site builds the report, it uses XML in the corresponding report directories.
 
-**Bẫy:** `report-only` không cho biết XML có mới không. Sau `mvn site`, nếu test results còn từ một commit cũ, trang vẫn có thể hiện `4 tests pass`. Vì vậy phải chạy `clean verify` trước trong cùng job hoặc có cơ chế xác minh report provenance.
+**Trap:** `report-only` does not tell you whether the XML is fresh. After `mvn site`, if test results remain from an old commit, the page can still show `4 tests pass`. Therefore, you must run `clean verify` beforehand in the same job or have a mechanism to verify report provenance.
 
-### 8.2. Trang report nằm ở đâu?
+### 8.2. Where Is the Report Page Located?
 
-Khi được render trong Maven Site, trang thường ở:
+When rendered in Maven Site, the page is typically at:
 
 ```text
 target/site/surefire-report.html
 ```
 
-Đây là expected filename với cấu hình phiên bản mẫu; nếu thay plugin versions hoặc output report name, kiểm tra kết quả `target/site` thực tế. Không nhầm `target/site/surefire-report.html` với dữ liệu máy đọc `target/surefire-reports/TEST-*.xml`.
+This is the expected filename for the sample version config; if changing plugin versions or output report names, verify the actual `target/site` output. Do not confuse `target/site/surefire-report.html` with machine-readable data `target/surefire-reports/TEST-*.xml`.
 
-### 8.3. report-only khác chạy standalone report
+### 8.3. `report-only` Differs from Running a Standalone Report
 
-Có thể gọi trực tiếp một goal:
+You can invoke a goal directly:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-surefire-report-plugin:3.5.5:report-only
 ```
 
-Nó không chạy unit tests. **Đường dẫn output khi chạy goal riêng** có thể không trùng hoàn toàn đường dẫn report trong Site vì report goal cấu hình outputDirectory theo cách gọi. Với project mẫu, lệnh chính để xem trang report có navigation hoàn chỉnh vẫn là `mvn -B site` sau `verify`.
+It does not run unit tests. **The output path when running a standalone goal** may not match the report path inside Site completely because the report goal configures `outputDirectory` based on how it is invoked. For the sample project, the main command to view the report page with full navigation remains `mvn -B site` after `verify`.
 
-## 9. Ba dạng thông tin đầu ra và cách chọn kênh tiêu thụ
+## 9. Three Output Formats and How to Choose a Consumption Channel
 
-| Nhu cầu | Đầu ra gợi ý | Người tiêu thụ |
+| Need | Suggested output | Consumer |
 | --- | --- | --- |
-| Đọc tổng quan project | `target/site/summary.html` | Developer, reviewer, onboarding |
-| Xem dependencies | `target/site/dependencies.html` | Maintainer, release reviewer |
-| Copy Maven GAV cho project khác | `target/site/dependency-info.html` | Consumer của library |
-| Xem build plugins | `target/site/plugins.html` | Người bảo trì build |
-| Xem kết quả test dạng HTML | `target/site/surefire-report.html` | Developer và QA |
-| Parse test result máy đọc | `target/surefire-reports/TEST-*.xml` | CI test reporter và scripts |
-| Đọc nguyên nhân lỗi chi tiết | `target/surefire-reports/*.txt`, CI logs | Developer debug |
-| Quan sát dependency tree | `dependency:tree` CLI output | Dev/CI/debug tool |
-| Phân tích unused/undeclared dependency | `dependency:analyze` hoặc analyze-report | Maintainer |
-| Đối chiếu artifact thực phát hành | `target/*.jar` và POM repository | Release pipeline |
+| Read project overview | `target/site/summary.html` | Developer, reviewer, onboarding |
+| View dependencies | `target/site/dependencies.html` | Maintainer, release reviewer |
+| Copy Maven GAV for another project | `target/site/dependency-info.html` | Library consumer |
+| View build plugins | `target/site/plugins.html` | Build maintainer |
+| View test results in HTML | `target/site/surefire-report.html` | Developer and QA |
+| Parse machine-readable test results | `target/surefire-reports/TEST-*.xml` | CI test reporter and scripts |
+| Read detailed failure root cause | `target/surefire-reports/*.txt`, CI logs | Developer debugging |
+| Inspect dependency tree | `dependency:tree` CLI output | Dev/CI/debug tool |
+| Analyze unused/undeclared dependencies | `dependency:analyze` or `analyze-report` | Maintainer |
+| Cross-check published artifact | `target/*.jar` and repository POM | Release pipeline |
 
-**HTML phù hợp để đọc; XML phù hợp để máy tính tổng hợp; Maven exit code phù hợp làm điều kiện chặn build.** Không dùng HTML như một nguồn duy nhất để quyết định release.
+**HTML is suited for human reading; XML is suited for machine aggregation; Maven exit code is suited as a build-blocking gate.** Do not use HTML as the sole source for release decisions.
 
-## 10. Dự án Java 17 + Maven: đầy đủ POM, code và test
+## 10. Java 17 + Maven Project: Complete POM, Code, and Tests
 
-Dự án ví dụ tên `site-report-lab`; có một dependency compile để trang Dependencies không trống và JUnit Jupiter 5 để tạo hai test suites với tổng bốn cases.
+The example project is named `site-report-lab`; it has one compile dependency so the Dependencies page is non-empty and JUnit Jupiter 5 to create two test suites totaling four cases.
 
-Cấu trúc:
+Structure:
 
 ```text
 site-report-lab/
@@ -467,14 +467,14 @@ site-report-lab/
 │       ├── GreetingServiceTest.java
 │       └── LauncherTest.java
 └── tools/
-    └── summarize-reports.py     (tạo nếu muốn parse XML bằng Python)
+    └── summarize-reports.py     (create if you want to parse XML with Python)
 ```
 
-**Điều kiện:** JDK 17+, Maven 3.9.x, môi trường được phép truy cập Maven repository hoặc cache đã chuẩn bị, Python 3 chỉ dùng cho bước kiểm tra XML tùy chọn. Plugin/library versions được pin cho bài thực hành, **không coi là bản mới nhất** hay bảo đảm không có CVE ở mọi thời điểm.
+**Prerequisites:** JDK 17+, Maven 3.9.x, an environment permitted to access a Maven repository or prepared cache, and Python 3 only for the optional XML check step. Plugin/library versions are pinned for the hands-on exercise; **do not treat them as the latest versions** or guaranteed CVE-free at all times.
 
-### 10.1. POM hoàn chỉnh
+### 10.1. Complete POM
 
-Tệp `site-report-lab/pom.xml`:
+File `site-report-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -582,22 +582,22 @@ Tệp `site-report-lab/pom.xml`:
 </project>
 ```
 
-**Giải thích POM:**
+**POM explanation:**
 
-1. `packaging=jar` giúp Maven dùng default lifecycle để compile/test/đóng gói một JAR thông thường.
-2. `commons-lang3` có scope mặc định `compile`, nên trang Dependencies có một dependency sản phẩm thực sự.
-3. `junit-jupiter` scope `test` và Surefire 3.5.5 chạy JUnit Jupiter tests.
-4. `maven.compiler.release=17` yêu cầu JDK hỗ trợ Java release 17; không cài JDK.
-5. `maven-site-plugin` được pin trong `build` để tạo website.
-6. `maven-project-info-reports-plugin` nằm trong `reporting` và chỉ được chọn bốn report IDs.
-7. `maven-surefire-report-plugin` trong `reporting` được chọn `report-only` để dựng HTML từ XML **đã được tạo**.
-8. `failIfNoTests=true` buộc đơn module này fail khi không tìm thấy test, tránh site hiện “0 test” mà build vẫn xanh.
-9. Không khai báo SCM URL, developer email hay license giả; report chỉ hiển thị metadata mà POM thật có.
-10. Không có plugin site deployment; tất cả output tạo tại `target/` và không công bố ra mạng.
+1. `packaging=jar` lets Maven use the default lifecycle to compile/test/package a standard JAR.
+2. `commons-lang3` has the default `compile` scope, so the Dependencies page has a real production dependency.
+3. `junit-jupiter` with `test` scope and Surefire 3.5.5 run JUnit Jupiter tests.
+4. `maven.compiler.release=17` requires a JDK supporting Java release 17; it does not install a JDK.
+5. `maven-site-plugin` is pinned in `build` to generate the website.
+6. `maven-project-info-reports-plugin` is in `reporting` and selects only four report IDs.
+7. `maven-surefire-report-plugin` in `reporting` selects `report-only` to build HTML from **already-generated** XML.
+8. `failIfNoTests=true` forces this single module to fail when no tests are found, preventing a site showing "0 tests" while the build still turns green.
+9. No fake SCM URL, developer email, or license is declared; the report only displays metadata the real POM contains.
+10. There is no site deployment plugin; all outputs are created under `target/` and not published over the network.
 
-### 10.2. GreetingService.java: sử dụng thư viện ngoài
+### 10.2. `GreetingService.java`: Using an External Library
 
-Tệp `src/main/java/demo/learning/site/GreetingService.java`:
+File `src/main/java/demo/learning/site/GreetingService.java`:
 
 ```java
 package demo.learning.site;
@@ -621,13 +621,13 @@ public final class GreetingService {
 }
 ```
 
-Code sử dụng một class từ `commons-lang3` để trim và capitalize chuỗi; như vậy dependency compile **thật sự được sử dụng**. Java 17 hỗ trợ `String.isBlank()` và `Locale.ROOT`.
+The code uses a class from `commons-lang3` to trim and capitalize strings; thus, the compile dependency **is genuinely used**. Java 17 supports `String.isBlank()` and `Locale.ROOT`.
 
-Khi truyền `"  liNH  "`: trim → `"liNH"`, lowercase → `"linh"`, capitalize → `"Linh"`; phương thức trả chính xác `"Xin chào, Linh!"`.
+When passing `"  liNH  "`: trim → `"liNH"`, lowercase → `"linh"`, capitalize → `"Linh"`; the method returns `"Xin chào, Linh!"` verbatim.
 
-### 10.3. Launcher.java: entrypoint quan sát stdout
+### 10.3. `Launcher.java`: Entry Point to Observe Stdout
 
-Tệp `src/main/java/demo/learning/site/Launcher.java`:
+File `src/main/java/demo/learning/site/Launcher.java`:
 
 ```java
 package demo.learning.site;
@@ -646,11 +646,11 @@ public final class Launcher {
 }
 ```
 
-Dự án **không cấu hình Main-Class trong JAR manifest**, vì bài tập tập trung vào Site/Reports. Để chạy `Launcher`, truyền `-cp` và dependency JAR thật nếu cần. Unit tests Maven tự cung cấp classpath compile/test, không cần cấu hình `java -cp` thủ công để chạy test.
+The project **does not configure `Main-Class` in the JAR manifest**, because the exercise focuses on Site/Reports. To run `Launcher`, pass `-cp` and the real dependency JAR if needed. Maven unit tests automatically provide the compile/test classpath, so manual `java -cp` configuration is not needed to run tests.
 
-### 10.4. GreetingServiceTest.java: ba testcases
+### 10.4. `GreetingServiceTest.java`: Three Test Cases
 
-Tệp `src/test/java/demo/learning/site/GreetingServiceTest.java`:
+File `src/test/java/demo/learning/site/GreetingServiceTest.java`:
 
 ```java
 package demo.learning.site;
@@ -682,11 +682,11 @@ class GreetingServiceTest {
 }
 ```
 
-Các test vừa minh họa logic và cho Surefire report dữ liệu có tên test rõ ràng. Test thứ hai chứa hai assertions nhưng vẫn là **một testcase JUnit**; số method có `@Test` mới quyết định số tests thông thường ở ví dụ này.
+The tests both demonstrate logic and provide Surefire reports with clear test names. The second test contains two assertions but is still **one JUnit test case**; the number of methods annotated with `@Test` determines the typical test count in this example.
 
-### 10.5. LauncherTest.java: testcase thứ tư
+### 10.5. `LauncherTest.java`: Fourth Test Case
 
-Tệp `src/test/java/demo/learning/site/LauncherTest.java`:
+File `src/test/java/demo/learning/site/LauncherTest.java`:
 
 ```java
 package demo.learning.site;
@@ -703,7 +703,7 @@ class LauncherTest {
 }
 ```
 
-Có bốn `@Test` methods trên **hai test classes**. Với Maven/Surefire cấu hình ở POM mẫu, kết quả kỳ vọng:
+There are four `@Test` methods across **two test classes**. With Maven/Surefire configured in the sample POM, the expected result is:
 
 ```text
 GreetingServiceTest: 3 tests
@@ -715,32 +715,32 @@ Errors:              0
 Skipped:             0
 ```
 
-Con số này chỉ là **expected QA**; bài Knowledge không khẳng định đã chạy Maven build thực tế trong workspace người dùng.
+These numbers are only **expected QA**; this Knowledge lesson does not claim to have run an actual Maven build in the user's workspace.
 
-## 11. Thực hành: chạy test trước, dựng báo cáo sau
+## 11. Practice: Run Tests First, Build Reports Afterward
 
-Từ thư mục project root:
+From the project root directory:
 
 ```bash
 mvn -version
 mvn -B clean verify
 ```
 
-Kiểm tra log:
+Inspect the logs:
 
-- Compiler plugin đã biên dịch Java 17 không?
-- Surefire plugin đã nhận diện `GreetingServiceTest` và `LauncherTest` không?
-- Có **4 tests run**, failures/errors/skipped = 0 không?
-- Maven có `BUILD SUCCESS` không?
-- Có file `target/site-report-lab-1.0.0.jar` không?
+- Did the compiler plugin compile Java 17?
+- Did the Surefire plugin detect `GreetingServiceTest` and `LauncherTest`?
+- Were **4 tests run**, with failures/errors/skipped = 0?
+- Did Maven report `BUILD SUCCESS`?
+- Does `target/site-report-lab-1.0.0.jar` exist?
 
-Sau đó:
+Afterward:
 
 ```bash
 mvn -B site
 ```
 
-Kiểm tra các tệp quan trọng:
+Check the key files:
 
 ```text
 target/site/index.html
@@ -751,13 +751,13 @@ target/site/plugins.html
 target/site/surefire-report.html
 ```
 
-Đây là tên file dự kiến của **các report đã khai báo**, không bảo đảm site chỉ có đúng sáu file. Site Plugin thường sinh thêm CSS, images, JavaScript, metadata và navigation.
+These are the expected filenames of **the declared reports**, without guaranteeing that the site only has these six files. Site Plugin usually generates additional CSS, images, JavaScript, metadata, and navigation.
 
-**Quan trọng:** chỉ mở HTML trong trình duyệt sau khi lệnh `mvn site` đã thành công; nếu không thấy trang, xem log của report plugin cụ thể thay vì giả định tất cả report plugins dùng cùng tên output.
+**Important:** open HTML in a browser only after `mvn site` has succeeded; if a page is missing, check the logs of the specific report plugin rather than assuming all report plugins use the same output name.
 
-### 11.1. Lấy thông tin chính từ từng trang
+### 11.1. Extracting Key Information from Each Page
 
-Trong `summary.html`, kỳ vọng thấy các định danh project:
+In `summary.html`, expect to see the project identifiers:
 
 ```text
 GroupId:    demo.learning
@@ -766,28 +766,28 @@ Version:    1.0.0
 Type:       jar
 ```
 
-Đây là **các giá trị cần đối chiếu**, không phải chuỗi HTML/display text cố định. Skin/localization có thể thay nhãn.
+These are **values to verify**, not fixed HTML/display text strings. Skins/localization may change labels.
 
-Trong `dependencies.html`, kiểm tra có `org.apache.commons:commons-lang3:3.14.0` với scope compile và `org.junit.jupiter:junit-jupiter:5.10.2` scope test, cùng transitive dependencies có thể xuất hiện theo cách Maven resolve.
+In `dependencies.html`, verify that `org.apache.commons:commons-lang3:3.14.0` appears with `compile` scope and `org.junit.jupiter:junit-jupiter:5.10.2` with `test` scope, along with transitive dependencies that may appear based on Maven resolution.
 
-Trong `dependency-info.html`, tìm snippet Maven coordinates `demo.learning:site-report-lab:1.0.0` để consumer tham chiếu project này. Nó **khác** danh sách dependency mà project đã khai báo.
+In `dependency-info.html`, look for the Maven coordinates snippet `demo.learning:site-report-lab:1.0.0` for consumers to reference this project. It **differs** from the list of dependencies declared by the project.
 
-Trong `plugins.html`, xem các build plugins hiện diện trong POM hiệu lực, ví dụ compiler/surefire/site, với versions tương ứng. Không lấy Plugins Report làm bằng chứng chắc chắn tất cả goals đã chạy; nó mô tả cấu hình/plugin metadata.
+In `plugins.html`, inspect the build plugins present in the effective POM, such as compiler/surefire/site, with their corresponding versions. Do not treat the Plugins Report as definitive proof that all goals ran; it describes configuration/plugin metadata.
 
-Trong `surefire-report.html`, kỳ vọng thấy **4 tests pass** chia trên hai classes. Trang có thể liệt kê thời lượng thực tế khác nhau giữa các lần chạy; không ghi một số milliseconds cố định vào tiêu chí chấm.
+In `surefire-report.html`, expect to see **4 tests pass** split across two classes. The page may list actual durations that vary between runs; do not hardcode a fixed millisecond value into grading criteria.
 
-### 11.2. Kiểm tra source test XML trước khi tin trang HTML
+### 11.2. Check Source Test XML Before Trusting the HTML Page
 
 ```text
 target/surefire-reports/TEST-demo.learning.site.GreetingServiceTest.xml
 target/surefire-reports/TEST-demo.learning.site.LauncherTest.xml
 ```
 
-Mở XML hoặc dùng chương trình ở phần 12. Nếu hai file XML không có, report HTML có thể trống hoặc dữ liệu không đúng kỳ vọng; cần sửa step `test`/test discovery trước khi sửa màu sắc Maven Site.
+Open the XML or use the program in section 12. If these two XML files do not exist, the HTML report may be empty or show unexpected data; fix the `test` step/test discovery before adjusting Maven Site styling.
 
-## 12. Kiểm tra XML tự động bằng Python 3
+## 12. Automated XML Verification with Python 3
 
-Dữ liệu XML phù hợp để CI tổng hợp số test, failure, error và skipped. Để tiện so sánh với HTML, tạo **tệp tùy chọn** `tools/summarize-reports.py`:
+XML data is suitable for CI to aggregate test, failure, error, and skipped counts. To conveniently compare against HTML, create the **optional file** `tools/summarize-reports.py`:
 
 ```python
 from pathlib import Path
@@ -826,19 +826,19 @@ if totals["tests"] != 4 or any(
     raise SystemExit("ERROR: test summary did not meet expected policy")
 ```
 
-Từ project root, sau `mvn -B clean verify`:
+From the project root, after `mvn -B clean verify`:
 
 ```bash
 python3 tools/summarize-reports.py
 ```
 
-Trên Windows môi trường có Python launcher, có thể thay bằng:
+On Windows environments with the Python launcher, you can substitute:
 
 ```powershell
 py -3 tools\summarize-reports.py
 ```
 
-Với đúng hai suites và bốn testcase của dự án mẫu, stdout mong đợi:
+With the exact two suites and four test cases of the sample project, expected stdout is:
 
 ```text
 Suite XML: 2
@@ -848,94 +848,94 @@ Errors: 0
 Skipped: 0
 ```
 
-Script trả nonzero nếu không thấy XML, root XML sai, sai test count hoặc có failure/error/skipped ngoài chính sách. Nó là công cụ **QA bổ sung**, không phải Maven test provider. Nếu dự án có nested XML suites, test namespacing, custom Surefire provider/report schema hoặc plugin khác sinh test output, phải điều chỉnh parser phù hợp thay vì dùng script này như bộ đọc XML tổng quát.
+The script exits nonzero if no XML is found, the XML root is wrong, test count mismatches, or failures/errors/skipped violate policy. It is a **supplementary QA tool**, not a Maven test provider. If a project has nested XML suites, test namespacing, a custom Surefire provider/report schema, or another plugin generating test output, adjust the parser accordingly rather than using this script as a universal XML reader.
 
-### 12.1. Vì sao xác nhận số tests quan trọng?
+### 12.1. Why Is Verifying the Test Count Important?
 
-Một đội có 200 tests mà vô tình đổi Surefire includes khiến chỉ 1 test chạy vẫn có thể thấy `0 failures`. Script ví dụ yêu cầu chính xác **4** vì project mẫu có bốn tests. Trong dự án thật nên đặt chính sách minimum count hoặc kiểm tra selected test suites theo quy định, và review khi test count giảm không có lý do.
+A team with 200 tests that accidentally changes Surefire includes so only 1 test runs could still see `0 failures`. The example script requires exactly **4** because the sample project has four tests. In real projects, set a minimum count policy or check selected test suites per specification, and review whenever test counts drop without reason.
 
-### 12.2. Không parse nội dung XML không đáng tin bằng cấu hình yếu
+### 12.2. Do Not Parse Untrusted XML with Weak Settings
 
-`xml.etree.ElementTree` của Python thường phù hợp để đọc kết quả test được tạo bởi toolchain tin cậy trong CI. Nếu phải xử lý XML do bên ngoài gửi tùy ý, cân nhắc XML security policy, parser hardening và giới hạn kích thước; không biến một script báo cáo đơn giản thành dịch vụ parse dữ liệu không đáng tin mà không xét bảo mật.
+Python's `xml.etree.ElementTree` is normally suitable for reading test results generated by a trusted toolchain in CI. If you must process arbitrary externally supplied XML, consider an XML security policy, parser hardening, and size limits; do not turn a simple reporting script into an untrusted data parser without considering security.
 
-### 12.3. Report XML có thể chứa thông tin nhạy cảm
+### 12.3. Report XML Can Contain Sensitive Information
 
-Đừng upload công khai toàn bộ XML/TXT nếu tests in token, hostname nội bộ, đường dẫn chứa thông tin cá nhân hoặc environment variables. Dữ liệu `system-out`/`system-err`/stack trace có thể tiết lộ secrets. Hãy dùng CI artifact access controls và log redaction, và cấu hình tests không in thông tin nhạy cảm.
+Do not publicly upload all XML/TXT files if tests print tokens, internal hostnames, paths containing personal info, or environment variables. `system-out`/`system-err`/stack trace data can leak secrets. Use CI artifact access controls and log redaction, and configure tests not to print sensitive data.
 
-## 13. Chạy lớp main bằng classpath có dependencies
+## 13. Running the Main Class with a Classpath Containing Dependencies
 
-JAR Maven mặc định **không tự gộp Commons Lang**. Nếu bạn chỉ chạy:
+A default Maven JAR **does not bundle Commons Lang**. If you only run:
 
 ```bash
 java -cp target/classes demo.learning.site.Launcher
 ```
 
-thì runtime có thể không tìm thấy `org.apache.commons.lang3.StringUtils` nếu không có dependency JAR trong classpath. Khi tests chạy, Maven/Surefire đã tự xây test classpath có Commons Lang và JUnit, nhưng Java launcher từ CLI không tự đọc `pom.xml`.
+the runtime may fail to find `org.apache.commons.lang3.StringUtils` without the dependency JAR on the classpath. When tests run, Maven/Surefire automatically builds the test classpath containing Commons Lang and JUnit, whereas the CLI Java launcher does not read `pom.xml`.
 
-Cách dễ kiểm chứng là nhờ **Maven Dependency Plugin** ghi runtime classpath ra file:
+An easy way to verify is to have **Maven Dependency Plugin** write the runtime classpath to a file:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.6.1:build-classpath -Dmdep.outputFile=target/runtime-classpath.txt -Dmdep.includeScope=runtime
 ```
 
-Goal `build-classpath` có các parameter theo plugin version; nên kiểm tra file được tạo trước khi dùng. Tệp `target/runtime-classpath.txt` chứa một chuỗi path theo hệ điều hành đến những dependency JAR đã resolve.
+The `build-classpath` goal has parameters depending on plugin version; inspect the generated file before using it. `target/runtime-classpath.txt` contains an OS-specific path string to the resolved dependency JARs.
 
-Để chạy chắc chắn đa nền tảng mà không ghép dấu phân cách sai, một lựa chọn đơn giản là dùng **Maven Exec Plugin** đã pin version và đặt `exec.classpathScope` cho CLI (ví dụ `org.codehaus.mojo:exec-maven-plugin`), nhưng trong bài này **không bắt buộc chạy main** để kiểm tra Site/Reports. Nếu muốn chạy thủ công, chọn classpath separator đúng với hệ điều hành:
+To run reliably across platforms without concatenating wrong separators, a simple option is using a pinned **Maven Exec Plugin** with `exec.classpathScope` for CLI (e.g. `org.codehaus.mojo:exec-maven-plugin`), though in this lesson **running `main` is not required** to inspect Site/Reports. If running manually, choose the classpath separator matching the OS:
 
-Trên Linux/macOS (thay đường dẫn version/JAR thực tế):
+On Linux/macOS (substitute actual version/JAR path):
 
 ```bash
 java -cp "target/classes:$HOME/.m2/repository/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar" demo.learning.site.Launcher
 ```
 
-Trên Windows PowerShell (thay local repository path nếu cấu hình khác):
+On Windows PowerShell (substitute `localRepository` path if configured differently):
 
 ```powershell
 java -cp "target\classes;$env:USERPROFILE\.m2\repository\org\apache\commons\commons-lang3\3.14.0\commons-lang3-3.14.0.jar" demo.learning.site.Launcher
 ```
 
-Khi classpath đúng, stdout của riêng lệnh Java là:
+With the right classpath, the exact stdout of the Java command alone is:
 
 ```text
 Xin chào, Linh!
 ```
 
-Cách xây đường dẫn trong ví dụ giả định Maven local repository mặc định. Nếu settings đã thay localRepository, đừng copy nguyên lệnh mà không kiểm tra path. Để tạo **executable distribution** thực sự, phải thiết kế manifest/classpath hoặc packaging plugin phù hợp; bài này tập trung vào báo cáo build.
+The path construction in the example assumes the default Maven local repository. If settings changed `localRepository`, do not copy the command verbatim without checking the path. To create a real **executable distribution**, design a proper manifest/classpath or packaging plugin; this lesson focuses on build reports.
 
-## 14. Kiểm tra dependencies bằng report và CLI cùng lúc
+## 14. Inspecting Dependencies via Both Report and CLI
 
-Trong project mẫu, hai dependencies direct là Commons Lang (compile) và JUnit Jupiter (test). Phần Site Dependencies giải thích graph theo cách trực quan; để điều tra sâu hơn, chạy:
+In the sample project, the two direct dependencies are Commons Lang (compile) and JUnit Jupiter (test). The Site Dependencies page explains the graph visually; for deeper investigation, run:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-Tùy phiên bản, output có dạng:
+Depending on version, output resembles:
 
 ```text
 demo.learning:site-report-lab:jar:1.0.0
 +- org.apache.commons:commons-lang3:jar:3.14.0:compile
 \- org.junit.jupiter:junit-jupiter:jar:5.10.2:test
-   ... các artifact transitive khác ...
+   ... other transitive artifacts ...
 ```
 
-Đây là **sơ đồ rút gọn**, không phải stdout nguyên văn theo đúng số dấu gạch, và JUnit có thể kéo thêm Jupiter API/Engine/Platform. **Không hardcode** toàn bộ transitive tree nếu chưa resolve trên máy thực.
+This is a **condensed diagram**, not verbatim stdout with exact line-drawing counts, and JUnit may pull in Jupiter API/Engine/Platform. **Do not hardcode** the entire transitive tree without resolving it on an actual machine.
 
-### 14.1. Project dependencies và license metadata
+### 14.1. Project Dependencies and License Metadata
 
-Project Info Dependencies page có thể hiển thị license metadata do POM dependencies khai báo. Khi điều tra license, phải phân biệt:
+The Project Info Dependencies page can display license metadata declared by dependency POMs. When investigating licenses, distinguish:
 
-- License field trong POM của dependency.
-- License của source/binary thực tế theo artifact version.
-- Các transitive dependencies có license riêng.
-- Policy của tổ chức và nghĩa vụ về notice/copyleft.
-- CVE/security advisories, không nằm trong kết luận của Site report mặc định.
+- The license field in a dependency's POM.
+- The license of the actual source/binary for that artifact version.
+- Transitive dependencies that carry their own licenses.
+- Organizational policy and notice/copyleft obligations.
+- CVEs/security advisories, which are not included in default Site report conclusions.
 
-Một project có trang Dependencies đẹp **chưa được quét vulnerabilities**. Cần SBOM/SCA scanner nếu release policy yêu cầu, độc lập với việc site được render.
+A project with a clean Dependencies page **has not been scanned for vulnerabilities**. An SBOM/SCA scanner is required if release policy demands it, independently of site rendering.
 
-### 14.2. dependency-info là snippet dành cho consumer
+### 14.2. `dependency-info` Is a Snippet for Consumers
 
-Trang `dependency-info` thường đưa ví dụ:
+The `dependency-info` page typically shows an example:
 
 ```xml
 <dependency>
@@ -945,35 +945,35 @@ Trang `dependency-info` thường đưa ví dụ:
 </dependency>
 ```
 
-Điều đó **không chứng minh** artifact đã được `deploy` lên repository mà consumer có quyền truy cập. Đây chỉ là tọa độ đúng để khai báo; người tiêu thụ còn cần artifact/POM thực sự được install/deploy và permission/resolution hợp lệ.
+That **does not prove** the artifact has been `deploy`ed to a repository the consumer can access. It is only the right coordinates to declare; consumers also need the actual artifact/POM installed/deployed and valid permissions/resolution.
 
-## 15. Phân biệt Surefire unit tests và Failsafe integration tests
+## 15. Distinguishing Surefire Unit Tests from Failsafe Integration Tests
 
-Maven Surefire Plugin thường dành cho **unit tests** gắn vào phase `test`. Maven Failsafe Plugin dành cho integration tests, thường có các goals `integration-test` và `verify`. Hai loại có vị trí output khác nhau:
+Maven Surefire Plugin is typically for **unit tests** bound to the `test` phase. Maven Failsafe Plugin is for integration tests, typically with goals `integration-test` and `verify`. The two have different output locations:
 
 ```text
 target/surefire-reports/         unit tests
 target/failsafe-reports/         integration tests
 ```
 
-Nếu project chỉ dùng Surefire như ví dụ, không kỳ vọng tự có Failsafe HTML report. Nếu project thật dùng Failsafe, có thể thêm `maven-surefire-report-plugin` goal `failsafe-report-only` vào `<reporting>` hoặc tạo riêng theo plugin capabilities. **Phải chạy integration-test/verify thực sự trước khi render HTML**, vì goal report-only không chạy ITs.
+If a project only uses Surefire as in the example, do not expect a Failsafe HTML report automatically. If a real project uses Failsafe, you can add `maven-surefire-report-plugin` goal `failsafe-report-only` to `<reporting>` or generate it separately per plugin capabilities. **You must actually run `integration-test`/`verify` before rendering HTML**, because the `report-only` goal does not execute ITs.
 
-### 15.1. Vì sao không dùng surefire-report để kết luận integration test pass?
+### 15.1. Why Not Use `surefire-report` to Conclude Integration Tests Passed?
 
-Tên plugin "Surefire Report" dễ gây hiểu nhầm. Nó có thể render cả report về Failsafe qua goal chuyên biệt, nhưng dữ liệu unit tests và integration tests **không giống nhau**. Unit tests có thể pass trong khi môi trường container/database integration fail, hoặc ITs chưa được kích hoạt.
+The plugin name "Surefire Report" is easily misunderstood. It can also render Failsafe reports via a dedicated goal, yet unit test data and integration test data **are not the same**. Unit tests may pass while container/database integration environments fail, or ITs were never triggered.
 
-Trên CI, lưu riêng:
+In CI, store separately:
 
-- Surefire TEST XML + HTML unit tests.
-- Failsafe XML + HTML ITs khi có.
-- Maven `verify` exit code, logs và artifacts.
-- Môi trường test (JDK, database/container versions) và trạng thái test fixtures.
+- Surefire TEST XML + HTML for unit tests.
+- Failsafe XML + HTML for ITs when present.
+- Maven `verify` exit code, logs, and artifacts.
+- Test environment (JDK, database/container versions) and test fixture state.
 
-**Không cộng trùng testcase** từ Surefire và Failsafe nếu cùng test class bị cấu hình chạy ở hai plugin.
+**Do not double-count test cases** from Surefire and Failsafe if the same test class is configured to run in both plugins.
 
-## 16. Multi-module Site: parent, module links và report outputs
+## 16. Multi-Module Site: Parent, Module Links, and Report Outputs
 
-Ví dụ Reactor:
+Reactor example:
 
 ```text
 learning-parent/
@@ -983,14 +983,14 @@ learning-parent/
 └── cli/pom.xml         packaging=jar
 ```
 
-Khi chạy từ root:
+When run from the root:
 
 ```bash
 mvn -B clean verify
 mvn -B site
 ```
 
-Maven có thể tạo **site của từng Maven project**, ví dụ:
+Maven can generate **a site for each Maven project**, for example:
 
 ```text
 target/site/
@@ -999,25 +999,25 @@ core/target/site/
 cli/target/site/
 ```
 
-Root site có thể có Modules report khi cấu hình Project Info Reports Plugin phù hợp. Các module con có dependencies/tests riêng; **đừng nhìn mỗi root `target/site/surefire-report.html` rồi kết luận mọi module đều có cùng số unit tests**.
+The root site can include a Modules report when Project Info Reports Plugin is configured properly. Child modules have their own dependencies/tests; **do not look only at root `target/site/surefire-report.html` and conclude every module has the same unit test count**.
 
-### 16.1. Inheritance và aggregation khác nhau
+### 16.1. Inheritance and Aggregation Differ
 
-- `<modules>` tập hợp modules vào Reactor.
-- `<parent>` cho child kế thừa `reporting`, plugin versions và cấu hình khi không bị override.
-- `<dependencies>` thể hiện Java artifact graph và ảnh hưởng dependency resolution.
+- `<modules>` groups modules into the Reactor.
+- `<parent>` lets a child inherit `reporting`, plugin versions, and configuration when not overridden.
+- `<dependencies>` expresses the Java artifact graph and affects dependency resolution.
 
-Một root aggregator chứa `model`, `core`, `cli` nhưng các child dùng parent khác **không tự kế thừa** reporting section chỉ nhờ có tên trong `<modules>`.
+A root aggregator containing `model`, `core`, and `cli` where children use a different parent **does not automatically inherit** the reporting section merely by being listed in `<modules>`.
 
-### 16.2. Local links và site:stage
+### 16.2. Local Links and `site:stage`
 
-Tài liệu Maven Site Plugin cảnh báo liên kết giữa parent/child site có thể không hoạt động khi chỉ mở từng `target/site` trực tiếp vì **local directory layout khác deployed layout**. Khi cần kiểm thử điều hướng multi-module, dùng `site:stage` theo cách Maven plugin hướng dẫn, sau khi cấu hình site URL/distributionManagement cần thiết.
+Maven Site Plugin documentation warns that links between parent/child sites may not work when opening each `target/site` directly because **local directory layout differs from deployed layout**. When testing multi-module navigation, use `site:stage` per Maven plugin guidance, after configuring the required site URL/`distributionManagement`.
 
-`site:stage` tạo bản local staging/mock để kiểm tra liên kết theo layout site triển khai; **không tự deploy**. Ngược lại `site:deploy` có thể phát hành lên server khi đã cấu hình credential/URL. Không dùng `site:deploy` chỉ để xác minh site có render đủ HTML.
+`site:stage` creates a local staging/mock copy to test links against the deployed site layout; **it does not automatically deploy**. Conversely, `site:deploy` can publish to a server once credentials/URL are configured. Do not use `site:deploy` merely to verify whether the site rendered enough HTML.
 
-### 16.3. Chỗ đặt báo cáo trong parent POM
+### 16.3. Where to Place Reports in a Parent POM
 
-Nếu muốn mọi child có những reports giống nhau:
+If you want all children to have the same reports:
 
 ```xml
 <reporting>
@@ -1039,11 +1039,11 @@ Nếu muốn mọi child có những reports giống nhau:
 </reporting>
 ```
 
-Đặt section này vào **parent mà child thực sự kế thừa**. Những module packaging=pom không có tests có thể cần reporting policy riêng cho Surefire. Kiểm tra effective POM của từng module vì child có thể override reporting hoặc active profile.
+Put this section into the **parent that children actually inherit from**. Modules with `packaging=pom` and no tests may need a separate reporting policy for Surefire. Inspect each module's effective POM because a child can override reporting or active profiles.
 
-## 17. Metadata quality: thông tin project cần khai báo có chủ đích
+## 17. Metadata Quality: Project Info Must Be Declared Intentionally
 
-Project Info Reports phản ánh POM metadata. Một project có thể thêm các trường như:
+Project Info Reports reflect POM metadata. A project may add fields such as:
 
 ```xml
 <name>Example Service</name>
@@ -1058,42 +1058,42 @@ Project Info Reports phản ánh POM metadata. Một project có thể thêm cá
 </licenses>
 ```
 
-Đoạn trên **chỉ minh họa cú pháp**. Không được copy `example.org` hoặc tuyên bố license Apache-2.0 cho mã sản phẩm thật nếu dự án chưa có URL/license đó. Báo cáo project info có thể hiển thị dữ liệu thiếu hoặc sai nếu POM bị điền placeholder không được quản lý.
+The snippet above **only illustrates syntax**. Do not copy `example.org` or declare an Apache-2.0 license for real production code if the project does not actually have that URL/license. Project info reports can show missing or wrong data if the POM is filled with unmanaged placeholders.
 
-Các nhóm metadata khác có thể gồm:
+Other metadata groups may include:
 
-- `<scm>`: source control URL và connection/developerConnection.
-- `<developers>` / `<contributors>`: người bảo trì, chỉ điền thông tin được phép công khai.
+- `<scm>`: source control URL and `connection`/`developerConnection`.
+- `<developers>` / `<contributors>`: maintainers; fill only information approved for public disclosure.
 - `<issueManagement>`: issue tracker.
-- `<ciManagement>`: CI system và URL.
-- `<distributionManagement>`: artifact repository và site deployment.
-- `<organization>`, `<mailingLists>`, `<licenses>`: tùy project governance.
+- `<ciManagement>`: CI system and URL.
+- `<distributionManagement>`: artifact repository and site deployment.
+- `<organization>`, `<mailingLists>`, `<licenses>`: depending on project governance.
 
-Không nên chèn email cá nhân, internal URL, token hoặc repository credentials vào báo cáo site được publish công khai. Nếu site là tài liệu nội bộ, vẫn áp dụng phân quyền và quy trình rà soát thông tin.
+Do not put personal emails, internal URLs, tokens, or repository credentials into site reports published publicly. Even if the site is internal documentation, still apply access control and information review processes.
 
-## 18. Doxia source content và site-generated reports
+## 18. Doxia Source Content and Site-Generated Reports
 
-Maven Site không chỉ có báo cáo tự sinh. Có thể thêm tài liệu viết tay theo các định dạng được Doxia/Maven Site hỗ trợ, ví dụ một số tệp trong `src/site`. Tuy nhiên chúng là **tài liệu hướng dẫn**, còn Project Info/Surefire reports là **dữ liệu sinh bởi plugin**.
+Maven Site does not consist only of auto-generated reports. You can add manually written documentation in formats supported by Doxia/Maven Site, such as files in `src/site`. However, those are **authored guides**, whereas Project Info/Surefire reports are **plugin-generated data**.
 
-Mục tiêu bài này là tạo report được cập nhật theo POM và test execution, nên không bắt buộc có `src/site/site.xml` hoặc một cây tài liệu lớn. Những file tùy chỉnh có thể thêm sau khi báo cáo cơ bản chạy đúng.
+The goal of this lesson is to produce reports updated from the POM and test execution, so `src/site/site.xml` or a large documentation tree is not required. Custom files can be added after the basic reports work properly.
 
-**Đừng nhầm:** chỉ tạo `src/site/markdown/index.md` (nếu dùng định dạng hỗ trợ) không chứng minh Surefire XML tồn tại. Và chỉ cấu hình `<reporting>` không tự tạo một README riêng chi tiết về kiến trúc nếu không có source documentation.
+**Do not confuse:** creating only `src/site/markdown/index.md` (if using a supported format) does not prove Surefire XML exists. And configuring `<reporting>` alone does not automatically create a detailed architecture README without source documentation.
 
-### 18.1. site.xml là cấu hình trình bày/navigation
+### 18.1. `site.xml` Is Presentation/Navigation Configuration
 
-Tệp `src/site/site.xml` có thể điều khiển menus, skin, logo và links theo schema Maven Site Descriptor. Đây là cấu hình navigation, không phải nơi đặt Maven dependencies hoặc test cases.
+The `src/site/site.xml` file can control menus, skin, logos, and links per the Maven Site Descriptor schema. This is navigation configuration, not a place to put Maven dependencies or test cases.
 
-Không cần thêm site.xml chỉ để xem bốn Project Info reports và một Surefire report. Khi cần custom navigation, tạo file hợp lệ cho Site Plugin version hiện dùng và kiểm tra rendered HTML/relative links.
+You do not need to add `site.xml` just to view the four Project Info reports and one Surefire report. When custom navigation is needed, create a valid file for the Site Plugin version in use and inspect rendered HTML/relative links.
 
-## 19. CI pipeline: run tests rồi publish HTML
+## 19. CI Pipeline: Run Tests First, Then Publish HTML
 
-Một trình tự phù hợp cho một dự án Java:
+A suitable sequence for a Java project:
 
 ```text
 Checkout source commit
         │
         ▼
-Chọn JDK/Maven/Wrapper từ cấu hình đã duyệt
+Select approved JDK/Maven/Wrapper from config
         │
         ▼
 mvn -B clean verify
@@ -1103,7 +1103,7 @@ mvn -B clean verify
         └─ target/*.jar
         │
         ▼
-Kiểm chứng suite count, failures/errors/skipped
+Verify suite count, failures/errors/skipped
         │
         ▼
 mvn -B site
@@ -1114,229 +1114,229 @@ mvn -B site
         └─ target/site/surefire-report.html
         │
         ▼
-Archive CI test report XML (máy đọc)
-Archive Maven Site HTML (người đọc, phân quyền phù hợp)
+Archive CI test report XML (machine-readable)
+Archive Maven Site HTML (human-readable, proper permissions)
         │
         ▼
-Chỉ promote/publish artifact khi QA gates đạt
+Promote/publish artifacts only when QA gates pass
 ```
 
-Maven có thể chạy `verify` rồi site trong một command, nhưng **CI thường nên tách bước** để báo rõ build/test lỗi hay report rendering lỗi và vẫn lưu test XML khi Maven `verify` thất bại.
+Maven can run `verify` then `site` in one command, but **CI should usually separate the steps** to clearly report whether build/test failed or report rendering failed, and still save test XML when Maven `verify` fails.
 
-### 19.1. Không chỉ upload website mà bỏ Surefire XML
+### 19.1. Do Not Upload Only the Website and Discard Surefire XML
 
-Nhiều hệ thống CI có giao diện test trends, failed test list và lịch sử theo test suite dựa trên JUnit-format XML. HTML site khó tổng hợp theo hàng nghìn builds và có thể chứa resource links. Vì vậy nên giữ **hai artifact classes riêng**:
+Many CI systems provide test trend views, failed test lists, and per-suite history based on JUnit-format XML. HTML sites are hard to aggregate across thousands of builds and may contain resource links. Therefore, keep **two distinct artifact classes**:
 
-- **Máy đọc:** XML trong `target/surefire-reports/`, gồm log liên quan nếu policy cho phép.
-- **Người đọc:** toàn bộ `target/site/`, không chỉ `index.html` vì các HTML khác cần CSS/images.
+- **Machine-readable:** XML in `target/surefire-reports/`, including relevant logs if policy allows.
+- **Human-readable:** the entire `target/site/` directory, not just `index.html`, because other HTML files need CSS/images.
 
-Không dùng `target/site` làm nguồn parse duy nhất để xác định failure count. Cũng không tự công khai file có stack trace/paths/secret values.
+Do not use `target/site` as the sole parsing source to determine failure counts. Also do not publicly expose files containing stack traces/paths/secret values.
 
-### 19.2. Chạy site khi verify fail?
+### 19.2. Running `site` When `verify` Fails?
 
-Nếu `mvn verify` fail vì unit tests, mặc định pipeline có thể dừng trước Site. Để debug, vẫn có thể upload **Surefire XML và log** ở bước cleanup/finally của CI. Có thể render một báo cáo bổ sung từ XML đã ghi bằng goal `report-only` nếu workflow cho phép, nhưng không được biến việc render thành công thành job success khi tests fail.
+If `mvn verify` fails due to unit tests, by default the pipeline may stop before Site. For debugging, you can still upload **Surefire XML and logs** in CI's cleanup/`finally` step. You may render a supplementary report from the written XML using `report-only` if the workflow permits, but you must never turn successful report rendering into job success when tests fail.
 
-Không cố chạy lại goal `surefire-report:report` có thể fork `test` rồi xóa/sửa bằng chứng đầu tiên. Khi điều tra thất bại, giữ log/report của lần failed run và các timestamp tương ứng.
+Do not try to re-run `surefire-report:report` which may fork `test` and overwrite/alter the original evidence. When investigating failures, keep the logs/reports of the failed run and their corresponding timestamps.
 
-### 19.3. Artifact version và provenance
+### 19.3. Artifact Version and Provenance
 
-Bản site cần gắn với commit, Maven version, JDK, POM và dependency versions đã dùng khi generate. Vì Project Info Reports đọc project model, một HTML site được upload sau khi source đã bị sửa nhưng test XML chưa làm mới có thể kể hai câu chuyện khác nhau.
+The site bundle should be tied to the commit, Maven version, JDK, POM, and dependency versions used during generation. Because Project Info Reports read the project model, an HTML site uploaded after source modifications without refreshed test XML can tell two conflicting stories.
 
-Để audit, lưu cùng lần chạy:
+For auditing, save from the same run:
 
-- Source commit hash và branch/tag theo quy trình.
+- Source commit hash and branch/tag per workflow.
 - Maven/JDK/toolchain versions.
 - `mvn verify` exit status.
-- XML test reports, Site HTML, JAR/WAR và POM.
-- File hash của artifact/report bundle khi yêu cầu.
-- Active profiles và dependency lock/policies nếu dự án có.
+- XML test reports, Site HTML, JAR/WAR, and POM.
+- File hashes of the artifact/report bundle when required.
+- Active profiles and dependency lock/policies if the project has them.
 
-## 20. Kiểm tra output site một cách có hệ thống
+## 20. Systematically Verifying Site Output
 
-Sau hai bước:
+After the two steps:
 
 ```bash
 mvn -B clean verify
 mvn -B site
 ```
 
-đối chiếu các điều kiện:
+check these conditions:
 
-| Điều kiện | Cách kiểm chứng | Kỳ vọng demo |
+| Condition | How to verify | Demo expectation |
 | --- | --- | --- |
-| Test execution | Surefire XML + Maven logs | 4 testcases |
-| Không có lỗi test | XML failures/errors | 0/0 |
-| Không bỏ qua | XML skipped | 0 |
-| Tổng suite | Danh sách TEST-*.xml | 2 |
-| Site tồn tại | `target/site/index.html` | Có |
-| Project info | `summary.html` | Có GAV demo |
-| Dependencies | `dependencies.html` | Có Commons Lang/JUnit |
-| Consumer coordinates | `dependency-info.html` | Có demo.learning:site-report-lab:1.0.0 |
-| Plugin report | `plugins.html` | Có các build plugins |
-| HTML test results | `surefire-report.html` | Có 4 tests pass |
-| Main artifact | `target/site-report-lab-1.0.0.jar` | Có |
-| Security/provenance | Rà soát data/report và chính sách CI | Không rò secrets |
+| Test execution | Surefire XML + Maven logs | 4 test cases |
+| No test errors | XML failures/errors | 0/0 |
+| None skipped | XML skipped | 0 |
+| Total suites | List of `TEST-*.xml` | 2 |
+| Site exists | `target/site/index.html` | Present |
+| Project info | `summary.html` | Has demo GAV |
+| Dependencies | `dependencies.html` | Has Commons Lang/JUnit |
+| Consumer coordinates | `dependency-info.html` | Has `demo.learning:site-report-lab:1.0.0` |
+| Plugin report | `plugins.html` | Has build plugins |
+| HTML test results | `surefire-report.html` | Shows 4 tests pass |
+| Main artifact | `target/site-report-lab-1.0.0.jar` | Present |
+| Security/provenance | Data/report review and CI policy | No secret leaks |
 
-Đây là **acceptance criteria** của ví dụ. Không chạy Maven ngay trong bài Knowledge, nên không khẳng định đã thực nghiệm các file này trên một máy cụ thể.
+These are the **acceptance criteria** of the example. Maven is not run inside this Knowledge lesson, so we do not claim to have observed these files on a specific machine.
 
-### 20.1. Kiểm tra một file HTML không bảo đảm website sử dụng được
+### 20.1. Checking One HTML File Does Not Guarantee a Usable Website
 
-Nếu chỉ copy `index.html` mà bỏ CSS/JS/images hoặc các trang liên kết, site có thể bị mất style, link hỏng hoặc thiếu nội dung. Khi lưu artifacts, archive **toàn bộ thư mục `target/site`**, nhưng chỉ sau khi rà soát thông tin nhạy cảm.
+If you copy only `index.html` without CSS/JS/images or linked pages, the site may lose styling, have broken links, or miss content. When saving artifacts, archive **the entire `target/site` directory**, but only after reviewing for sensitive information.
 
-Nếu multi-module, thu thêm site của các child hoặc một bản staged site theo distribution policy. Không tự cho rằng root `target/site` chứa toàn bộ HTML/test data của mọi child.
+If multi-module, also collect child sites or a staged site according to distribution policy. Do not assume root `target/site` contains all HTML/test data of every child.
 
-### 20.2. Kiểm tra timestamp và stale files
+### 20.2. Checking Timestamps and Stale Files
 
-`mvn clean` xóa `target` của project theo Clean Plugin, giúp giảm nguy cơ HTML/XML stale. Trong multi-module hoặc CI với workspace cache, cần đảm bảo cleanup bao phủ đúng tập module. Nếu chỉ chạy `-pl :one-module clean verify site` nhưng archive toàn bộ repository `**/target/site`, có thể lấy site cũ của modules không được chọn.
+`mvn clean` deletes the project's `target` via Clean Plugin, helping reduce the risk of stale HTML/XML. In multi-module or CI setups with workspace caching, ensure cleanup covers the right set of modules. If you only run `-pl :one-module clean verify site` yet archive `**/target/site` across the entire repository, you may pick up stale sites from unselected modules.
 
-Một quy tắc đơn giản: artifact/report được upload phải có quan hệ rõ ràng với **module đã build ở run hiện tại**, không lấy file tồn tại trên disk làm bằng chứng.
+A simple rule: uploaded artifacts/reports must have a clear relationship to **modules built in the current run**, rather than taking any file existing on disk as proof.
 
-## 21. Những lỗi phổ biến khi tạo Maven Site và báo cáo
+## 21. Common Errors When Generating Maven Site and Reports
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách khoanh vùng |
+| Symptom | Possible cause | How to isolate |
 | --- | --- | --- |
-| Không có `target/site/index.html` | Chưa chạy `mvn site` hoặc plugin fail | Xem site plugin log, version, network/repository |
-| Có site nhưng thiếu Dependencies | Không cấu hình Project Info Reports/reportSet hoặc report goal lỗi | Xem `<reporting>`, plugin version và Site log |
-| `summary.html` thiếu metadata | POM thiếu name/description/SCM/team | Bổ sung thông tin **thật**, không invent |
-| `dependency-info` chỉ có GAV | Đó là report snippet cho consumer, không phải dependency tree | Xem `dependencies.html` hoặc `dependency:tree` |
-| Trang Dependencies không hiển thị expected artifact | Scope/profile/management khác hoặc resolution fail | Xem effective POM và dependency tree |
-| `target/site/surefire-report.html` không có | Chưa cấu hình Surefire Report Plugin hoặc report goal fail | Đọc Site logs và reportSets |
-| Surefire report HTML trống | Chưa có `TEST-*.xml`, test bị skip hoặc đường dẫn report khác | Chạy `mvn clean verify` rồi xem XML |
-| HTML test báo PASS nhưng code mới chưa test | XML stale từ build cũ | Clean workspace và ràng report với commit hiện tại |
-| `mvn site` thành công nhưng unit test fail trước đó | Site không thay thế test lifecycle | Dùng Maven verify exit code làm gate |
-| Test count = 0 nhưng không fail | Surefire không discover test hoặc skip flags | Kiểm tra test class naming, provider, failIfNoTests |
-| Có XML nhưng không có site HTML | Chưa chạy Site hoặc Surefire Report config thiếu | Chạy site với reporting plugin đã pin |
-| `report-only` không tạo XML mới | Goal chỉ render data hiện có | Chạy phase `test` trước |
-| `surefire-report:report` chạy test thêm lần | Goal có thể invoke test phase | Dùng `report-only` nếu đã có XML |
-| Maven project report chậm | Quá nhiều report plugins/SCM fetch/dependency resolution | Chọn reportSets cần thiết, xem plugin logs |
-| Site khác local/CI | Profiles, settings, Maven/JDK/plugin versions khác | Pin toolchain, ghi active profiles |
-| Multi-module links hỏng khi mở local | Local site layout khác deployed layout | Dùng site:stage theo docs và site distribution config |
-| Báo cáo root không có tests child | Mỗi module có site/Surefire output riêng | Thu đúng module sites và XML |
-| Site deploy thất bại | Chưa có distributionManagement.site/credentials | Phân biệt site build với site deploy |
-| Dependency analyze báo unused sai | Bytecode analyzer không thấy reflection/runtime usage | Review code/config, không xóa mù |
-| License report có thiếu dữ liệu | Metadata dependency POM thiếu hoặc sai | Dùng license compliance tools chuyên dụng |
-| Report thấy dependency có CVE? | Site reports không là security scanner | Thêm SCA/SBOM/security policy |
-| XML chứa credentials | Test đã log secret/stack trace nhạy cảm | Redact và giới hạn quyền CI artifacts |
-| Maven Site Plugin 4 không chạy trên Maven 3 | Không tương thích hệ Maven core/plugin version | Chọn plugin 3.x cho Maven 3, xem compatibility docs |
-| Link report CSS bị thiếu khi upload | Chỉ upload một HTML thay vì toàn bộ site | Archive `target/site` như một thư mục |
-| Chỉ có test TXT không có XML | Surefire config hoặc test provider/output path khác | Xem cấu hình report XML và logs |
-| Maven verify có integration tests nhưng Site chỉ báo unit tests | Chưa cấu hình Failsafe report riêng | Thu `failsafe-reports` và report-only tương ứng |
+| No `target/site/index.html` | `mvn site` not run or plugin failed | Check site plugin log, version, network/repository |
+| Site exists, but Dependencies missing | Project Info Reports/`reportSet` unconfigured or report goal failed | Check `<reporting>`, plugin version, and Site log |
+| `summary.html` lacks metadata | POM lacks name/description/SCM/team | Add **real** info, do not invent |
+| `dependency-info` only has GAV | That is a snippet report for consumers, not a dependency tree | Check `dependencies.html` or `dependency:tree` |
+| Dependencies page does not show expected artifact | Different scope/profile/management or resolution failed | Check effective POM and dependency tree |
+| `target/site/surefire-report.html` missing | Surefire Report Plugin unconfigured or report goal failed | Read Site logs and `reportSets` |
+| Surefire report HTML is empty | Missing `TEST-*.xml`, tests skipped, or different report path | Run `mvn clean verify` then inspect XML |
+| HTML tests show PASS, but new code untested | Stale XML from old build | Clean workspace and tie report to current commit |
+| `mvn site` succeeds, but unit tests failed earlier | Site does not replace test lifecycle | Use Maven `verify` exit code as gate |
+| Test count = 0 without failing | Surefire did not discover tests or skip flags | Check test class naming, provider, `failIfNoTests` |
+| XML exists, but no HTML site | Site not run or Surefire Report config missing | Run `site` with pinned reporting plugin |
+| `report-only` does not generate new XML | Goal only renders existing data | Run `test` phase beforehand |
+| `surefire-report:report` runs tests again | Goal may invoke `test` phase | Use `report-only` if XML already exists |
+| Maven project report is slow | Too many report plugins/SCM fetches/dependency resolutions | Select needed `reportSets`, inspect plugin logs |
+| Site differs between local and CI | Different profiles, settings, Maven/JDK/plugin versions | Pin toolchain, record active profiles |
+| Multi-module links break locally | Local site layout differs from deployed layout | Use `site:stage` per docs and site distribution config |
+| Root report lacks child tests | Each module has its own site/Surefire output | Collect right module sites and XML |
+| Site deploy fails | Missing `distributionManagement.site`/credentials | Distinguish site build from site deploy |
+| Dependency analyze falsely reports unused | Bytecode analyzer misses reflection/runtime usage | Review code/config; do not blindly delete |
+| License report lacks data | Dependency POM metadata missing or wrong | Use dedicated license compliance tools |
+| Report shows dependency with CVE? | Site reports are not a security scanner | Add SCA/SBOM/security policy |
+| XML contains credentials | Tests logged secrets/sensitive stack traces | Redact and restrict CI artifact permissions |
+| Maven Site Plugin 4 fails on Maven 3 | Incompatible Maven core/plugin version | Choose plugin 3.x for Maven 3; check compatibility docs |
+| Report CSS links missing on upload | Uploaded only one HTML instead of entire site | Archive `target/site` as a directory |
+| Only test TXT exists, no XML | Different Surefire config or test provider/output path | Check XML report configuration and logs |
+| Maven `verify` has integration tests, but Site only reports unit tests | Separate Failsafe report not configured | Collect `failsafe-reports` and corresponding `report-only` |
 
-### 21.1. Debug thứ tự nào hiệu quả?
+### 21.1. Effective Debugging Order
 
-1. Xem `mvn -version`: Maven/JDK nào đang chạy?
-2. Xem `pom.xml` và effective POM: reporting plugins/versions/reportSets đúng chưa?
-3. Chạy `mvn -B clean verify`: Surefire có chạy và tạo `TEST-*.xml` mới không?
-4. Mở XML: test count/failure/error/skipped ra sao?
-5. Chạy `mvn -B site`: plugin nào báo error?
-6. Kiểm tra file HTML được tạo và relative links.
-7. So Dependencies page với `dependency:tree` trong cùng environment.
-8. Nếu multi-module, xem site của từng module và bố cục stage.
-9. Xem CI artifact upload path, permissions và tính mới.
-10. Nếu chuẩn bị release, kiểm tra security/provenance, không chỉ UI report đẹp.
+1. Check `mvn -version`: which Maven/JDK is running?
+2. Check `pom.xml` and effective POM: are reporting plugins/versions/`reportSets` right?
+3. Run `mvn -B clean verify`: did Surefire run and create fresh `TEST-*.xml`?
+4. Open XML: what are test counts/failures/errors/skipped?
+5. Run `mvn -B site`: which plugin reports an error?
+6. Check generated HTML files and relative links.
+7. Compare the Dependencies page against `dependency:tree` in the same environment.
+8. If multi-module, inspect each module's site and staging layout.
+9. Check CI artifact upload path, permissions, and freshness.
+10. If preparing a release, check security/provenance, not just a pretty UI report.
 
-Đừng khắc phục một test suite không được discover bằng cách sửa menu HTML. Vấn đề phải giải quyết ở **lifecycle/test provider** trước.
+Do not try to fix an undiscovered test suite by editing HTML menus. The issue must be resolved at the **lifecycle/test provider** level first.
 
-## 22. Site Plugin 3.x và Maven 4: lưu ý tương thích
+## 22. Site Plugin 3.x and Maven 4: Compatibility Notes
 
-Maven Site Plugin có các dòng version khác nhau. Với **Maven 3**, sử dụng dòng Maven Site Plugin 3.x tương thích; ví dụ pin `3.21.0`. Những thay đổi về Doxia, Maven Reporting API và Maven Site Plugin 4.x có thể yêu cầu Maven runtime khác.
+Maven Site Plugin has different version lines. For **Maven 3**, use a compatible Maven Site Plugin 3.x line; for example, pin `3.21.0`. Changes in Doxia, Maven Reporting API, and Maven Site Plugin 4.x may require a different Maven runtime.
 
-Khi đổi toolchain, kiểm tra:
+When changing toolchains, check:
 
-- Maven version, JDK version và yêu cầu tối thiểu của Site Plugin.
-- Project Info Reports Plugin version có hoạt động với Site Plugin đang dùng không?
-- Surefire Report Plugin version có render được Surefire XML theo version test plugin không?
-- Report IDs có bị đổi hoặc deprecated không? `dependency-info` chẳng hạn có lộ trình đổi tên trong tài liệu Project Info Reports.
-- Site skin/Doxia configuration có làm thay navigation/report links không?
-- Nếu multi-module, site staging/deploy layout có khác không?
+- Maven version, JDK version, and minimum requirements of Site Plugin.
+- Does the Project Info Reports Plugin version work with the Site Plugin in use?
+- Can the Surefire Report Plugin version render Surefire XML produced by the test plugin version?
+- Have any Report IDs changed or been deprecated? `dependency-info`, for example, has a rename path in Project Info Reports docs.
+- Does site skin/Doxia configuration alter navigation/report links?
+- If multi-module, does the site staging/deploy layout differ?
 
-**Không lấy một cấu hình Maven 3 sang Maven 4 mà không kiểm chứng**. Một báo cáo Site có thể lỗi do build tool/reporting API không tương thích dù Java code vẫn compile.
+**Do not carry a Maven 3 configuration over to Maven 4 without verification**. A Site report can fail due to incompatible build tool/reporting APIs even when Java code still compiles.
 
-## 23. Tối ưu lựa chọn báo cáo theo đối tượng đọc
+## 23. Optimizing Report Selection by Audience
 
-### 23.1. Người mới tham gia dự án
+### 23.1. New Team Members (Onboarding)
 
-Nên đưa các trang:
+Include pages:
 
-- Summary: GAV, name/description, cách tìm source.
-- Dependencies: các thư viện, scope và dependency tree.
-- Plugins: hiểu cách build Java/test/site.
-- Surefire Report: biết phần nào được kiểm thử.
-- Một README hoặc tài liệu kiến trúc viết tay nếu cần bối cảnh nghiệp vụ.
+- Summary: GAV, name/description, where to find sources.
+- Dependencies: libraries, scopes, and dependency tree.
+- Plugins: understand how Java/tests/site are built.
+- Surefire Report: see which parts are tested.
+- A README or authored architecture doc if business context is needed.
 
-Không bắt buộc bật mọi report goal cho một onboarding Site.
+Enabling every report goal is not required for an onboarding Site.
 
-### 23.2. Người bảo trì dependencies
+### 23.2. Dependency Maintainers
 
-Cần Dependencies page và dependency tree CLI, thêm dependencyManagement/convergence khi phù hợp, nhưng phải đối chiếu với POM hiệu lực, version mediation, security scanners và module-specific dependencies.
+Need the Dependencies page and CLI dependency tree, plus `dependencyManagement`/convergence when relevant, cross-checked with the effective POM, version mediation, security scanners, and module-specific dependencies.
 
-Một report `unused declared` không tự mang nghĩa “có thể xóa ngay”. Thư viện dùng qua reflection/annotation processor hoặc class loading có thể không được static analyzer nhận ra.
+An `unused declared` report does not automatically mean "can be deleted immediately". Libraries used via reflection, annotation processors, or class loading may not be detected by the static analyzer.
 
-### 23.3. QA/CI engineer
+### 23.3. QA/CI Engineers
 
-Cần Surefire XML gốc, Failsafe XML nếu có, Maven exit code, test count trend, failures/skipped, JDK/version và HTML chỉ như giao diện đọc.
+Need raw Surefire XML, Failsafe XML if present, Maven exit code, test count trends, failures/skipped, JDK/versions, and HTML only as a reading interface.
 
-Một Site có `4 tests pass` là ảnh chụp của **một build cụ thể**, không bảo đảm đã có regression coverage đầy đủ hay test mới nhất nếu provenance không rõ.
+A Site showing `4 tests pass` is a snapshot of **one specific build**, not proof of sufficient regression coverage or the latest tests if provenance is unclear.
 
-### 23.4. Release/Compliance reviewer
+### 23.4. Release/Compliance Reviewers
 
-Cần artifact metadata, POM được phát hành, dependency graph, license/security audit riêng, checksum và report access control. Maven Site là tài liệu hỗ trợ, không thay tool ký số, SCA hoặc chính sách phê duyệt.
+Need artifact metadata, the published POM, dependency graph, separate license/security audits, checksums, and report access control. Maven Site is supporting documentation, not a replacement for signing tools, SCA, or approval policies.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**Câu 1.** `mvn site` có tự bảo đảm unit tests mới được chạy không?
+**Question 1.** Does `mvn site` guarantee that fresh unit tests were run?
 
-**Đáp án:** Không. Phải chạy test/verify chủ động và đảm bảo report chỉ đọc XML của run hiện tại. `report-only` không thực thi tests.
+**Answer:** No. You must run `test`/`verify` explicitly and ensure reports only read XML from the current run. `report-only` does not execute tests.
 
-**Câu 2.** `project-info-reports:dependency-info` và `project-info-reports:dependencies` khác nhau thế nào?
+**Question 2.** How do `project-info-reports:dependency-info` and `project-info-reports:dependencies` differ?
 
-**Đáp án:** Dependency-info hiển thị snippet tọa độ Maven cho consumer khai báo project này; Dependencies report liệt kê và mô tả thư viện mà project đang phụ thuộc.
+**Answer:** `dependency-info` displays Maven coordinate snippets for consumers to declare this project; the `dependencies` report lists and describes libraries that the project depends on.
 
-**Câu 3.** Surefire `TEST-*.xml` nằm ở đâu trong dự án đơn module mặc định?
+**Question 3.** Where is Surefire `TEST-*.xml` located by default in a single-module project?
 
-**Đáp án:** Thường ở `target/surefire-reports/`, không phải `target/site/`.
+**Answer:** Usually in `target/surefire-reports/`, not `target/site/`.
 
-**Câu 4.** `report-only` hiển thị 4 tests pass có chứng minh 4 tests vừa chạy trên commit này không?
+**Question 4.** Does `report-only` showing 4 tests pass prove 4 tests just ran on this commit?
 
-**Đáp án:** Không. XML có thể là file cũ. Cần `clean verify` và ràng test reports với CI run/commit hiện tại.
+**Answer:** No. The XML could be an old file. You need `clean verify` and to tie test reports to the current CI run/commit.
 
-**Câu 5.** Trong POM mẫu, test class có ba methods `@Test` nhưng bốn assertions. Surefire đếm mấy tests cho class này?
+**Question 5.** In the sample POM, a test class has three `@Test` methods with four assertions. How many tests does Surefire count for this class?
 
-**Đáp án:** Ba testcases trong trường hợp JUnit 5 bình thường, vì testcase count không bằng số assertions.
+**Answer:** Three test cases under normal JUnit 5 behavior, because test case count does not equal assertion count.
 
-**Câu 6.** Một Project Dependencies page chứa license `Apache-2.0` có đủ chứng minh dependency không có CVE không?
+**Question 6.** Does a Project Dependencies page listing license `Apache-2.0` sufficiently prove the dependency has no CVEs?
 
-**Đáp án:** Không. License metadata không phải vulnerability analysis; cần công cụ/policy bảo mật riêng.
+**Answer:** No. License metadata is not vulnerability analysis; dedicated security tools/policies are required.
 
-**Câu 7.** Lệnh `mvn site:deploy` có phù hợp để chỉ kiểm tra HTML local không?
+**Question 7.** Is `mvn site:deploy` suitable solely for inspecting local HTML?
 
-**Đáp án:** Không. Nó có thể cần distributionManagement và quyền publish; dùng `mvn site` để dựng local rồi xem `target/site`.
+**Answer:** No. It may require `distributionManagement` and publishing permissions; use `mvn site` to build locally and inspect `target/site`.
 
-## 25. Checklist trước khi bàn giao Maven Site và test reports
+## 25. Checklist Before Handing Over Maven Site and Test Reports
 
-- [ ] Project POM có GAV, name/description và metadata cần thiết, không có placeholder URL/email bịa?
-- [ ] Maven Site Plugin version tương thích Maven/JDK đang sử dụng?
-- [ ] `<reporting>` có đúng Project Info Reports Plugin và reportSets cần thiết?
-- [ ] Surefire Plugin chạy unit tests ở phase `test` và tạo `TEST-*.xml`?
-- [ ] Surefire Report Plugin ở `reporting` dùng `report-only` khi muốn tránh chạy lại tests?
-- [ ] `mvn -B clean verify` chạy trên đúng source commit và không skip?
-- [ ] Số test, failures, errors, skipped đã đối chiếu với XML mới?
-- [ ] `mvn -B site` tạo `target/site/index.html` và các HTML đã khai báo?
-- [ ] Trang Summary có GAV đúng, Dependencies chứa đúng direct/transitive graph?
-- [ ] Đã phân biệt Dependency-info snippet dành cho consumer với dependency tree?
-- [ ] Report HTML và XML đến từ cùng build/version, không có stale reports?
-- [ ] Nếu là multi-module, đã thu báo cáo của các child và kiểm link stage?
-- [ ] Nếu có Failsafe ITs, báo cáo riêng của integration tests đã được tạo/kiểm tra?
-- [ ] Không kết luận an toàn bản quyền/bảo mật chỉ từ Dependencies/licenses metadata?
-- [ ] CI lưu XML và logs ngay cả khi verify fail, không biến site render pass thành test pass?
-- [ ] Báo cáo HTML được archive cùng assets và có access control phù hợp?
-- [ ] Test output không làm rò token, dữ liệu cá nhân hoặc nội dung nội bộ nhạy cảm?
-- [ ] Có thông tin commit, JDK/Maven versions và artifact provenance để tái tạo báo cáo?
-- [ ] Trước khi publish public site hoặc artifact release đã qua review và policy tương ứng?
+- [ ] Project POM has GAV, name/description, and required metadata, without fabricated placeholder URLs/emails?
+- [ ] Maven Site Plugin version is compatible with the Maven/JDK in use?
+- [ ] `<reporting>` has the proper Project Info Reports Plugin and required `reportSets`?
+- [ ] Surefire Plugin runs unit tests in the `test` phase and generates `TEST-*.xml`?
+- [ ] Surefire Report Plugin in `reporting` uses `report-only` when avoiding re-running tests?
+- [ ] `mvn -B clean verify` runs on the right source commit without skipping?
+- [ ] Test counts, failures, errors, and skipped counts are verified against fresh XML?
+- [ ] `mvn -B site` creates `target/site/index.html` and declared HTML pages?
+- [ ] Summary page has correct GAV, and Dependencies contains the right direct/transitive graph?
+- [ ] `dependency-info` consumer snippet is distinguished from the dependency tree?
+- [ ] Report HTML and XML come from the same build/version, with no stale reports?
+- [ ] If multi-module, child reports are collected and staged links are verified?
+- [ ] If Failsafe ITs exist, separate integration test reports are generated/verified?
+- [ ] License/security safety is not concluded solely from Dependencies/licenses metadata?
+- [ ] CI archives XML and logs even when `verify` fails, without turning a passing site render into a test pass?
+- [ ] HTML reports are archived with assets under appropriate access control?
+- [ ] Test output does not leak tokens, personal data, or sensitive internal content?
+- [ ] Commit, JDK/Maven versions, and artifact provenance are recorded to reproduce reports?
+- [ ] Prior to publishing a public site or release artifact, proper review and policy checks passed?
 
-**Kết luận:** Maven Site kết nối **thông tin dự án**, **dependency reports** và **kết quả unit tests** thành website HTML dễ đọc. Project Info Reports mô tả POM/GAV/graph; Surefire tạo XML kiểm thử; Surefire Report hiển thị XML đó dưới dạng HTML. Quy trình đáng tin là **chạy `clean verify` trên source hiện tại → kiểm tra Surefire XML và exit code → chạy `site` → đối chiếu từng trang HTML → lưu report artifacts với provenance rõ ràng**. Đừng đánh đồng “site tạo được” với “test pass” hoặc “dependency an toàn”; những kết luận đó cần bằng chứng và công cụ riêng.
+**Conclusion:** Maven Site connects **project info**, **dependency reports**, and **unit test results** into a readable HTML website. Project Info Reports describe the POM/GAV/graph; Surefire creates test XML; Surefire Report displays that XML as HTML. A reliable workflow is **run `clean verify` on current sources → inspect Surefire XML and exit code → run `site` → cross-check each HTML page → archive report artifacts with clear provenance**. Do not equate "site generated" with "tests passed" or "dependencies are safe"; those conclusions require separate evidence and tooling.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven Site Plugin — Usage](https://maven.apache.org/plugins/maven-site-plugin/usage.html)
 - [Apache Maven Site Plugin 3.21.0 — Plugin Info](https://maven.apache.org/plugins-archives/maven-site-plugin-3.21.0/plugin-info.html)

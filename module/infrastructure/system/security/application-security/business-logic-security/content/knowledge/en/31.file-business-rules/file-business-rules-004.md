@@ -1,129 +1,129 @@
 # File replacement policy
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-File replacement policy là tập quy tắc quyết định ai được thay một tệp, thay vào thời điểm nào, phiên bản mới cần qua những bước kiểm tra gì và việc thay thế ảnh hưởng thế nào tới phê duyệt, lịch sử, liên kết tải xuống và các nghiệp vụ đã sử dụng phiên bản cũ.
+A file replacement policy is the set of rules governing who may replace a file, when replacement is allowed, which checks the new version must pass, and how replacement affects approvals, history, download links, and business operations that relied on the prior version.
 
-Trong bảo mật logic nghiệp vụ, thao tác “thay file” thường làm thay đổi bằng chứng mà một quyết định đã dựa vào. Ví dụ, người duyệt chấp thuận một hóa đơn nhưng sau đó người nộp thay nội dung ở cùng đường dẫn. Nếu hệ thống chỉ giữ tên file và trạng thái `APPROVED`, quyết định phê duyệt có thể bị gắn nhầm với nội dung chưa từng được xem xét.
+In business logic security, "replacing a file" often alters the evidence on which a decision was based. For instance, an approver approves an invoice, and the submitter later swaps the content at the same path. If the system retains only the filename and an `APPROVED` status, the approval decision can be mistakenly bound to content that was never reviewed.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa quyền thay file theo đối tượng và trạng thái nghiệp vụ.
-- Tách phiên bản nội dung khỏi tên file và con trỏ phiên bản hiện tại.
-- Thiết kế quy trình thay thế có vùng cách ly, quét, xác nhận và kích hoạt.
-- Bảo vệ phê duyệt, bất biến dữ liệu, tính nguyên tử và idempotency.
-- Kiểm thử các tình huống thay bằng chứng, thay đồng thời và dùng lại kết quả kiểm tra của file khác.
+- Define file replacement permissions by object and business state.
+- Separate content versions from filenames and the current-version pointer.
+- Design a replacement workflow with quarantine, scanning, verification, and activation.
+- Protect approvals, data invariants, atomicity, and idempotency.
+- Test scenarios involving evidence swapping, concurrent replacement, and reusing inspection results from another file.
 
-## 1. Phân biệt các thao tác thường bị gọi chung là “thay file”
+## 1. Distinguishing Operations Often Lumped Under "Replace File"
 
-| Thao tác | Nội dung thực tế | Câu hỏi chính sách |
+| Operation | Actual Action | Policy Question |
 |---|---|---|
-| Đổi tên hiển thị | Đổi metadata, giữ nguyên byte nội dung | Có được đổi tên sau khi nộp hồ sơ không? |
-| Tải phiên bản ứng viên | Lưu nội dung mới nhưng chưa dùng làm tài liệu chính thức | Ai được tải lên, ứng viên tồn tại bao lâu? |
-| Kích hoạt phiên bản mới | Đổi phiên bản mà hồ sơ đang sử dụng | Hồ sơ còn cho sửa không, cần hủy phê duyệt nào? |
-| Đính chính sau phê duyệt | Tạo tài liệu hoặc hồ sơ điều chỉnh có liên kết với bản đã duyệt | Ai có quyền mở quy trình điều chỉnh và duyệt lại? |
-| Xóa nội dung vật lý | Loại bỏ byte khỏi nơi lưu trữ | Có tham chiếu, thời hạn lưu giữ hoặc yêu cầu giữ lại nào không? |
+| Rename display name | Changes metadata, keeps content bytes intact | Is renaming allowed after record submission? |
+| Upload candidate version | Stores new content without making it the official document | Who may upload, and how long do candidates live? |
+| Activate new version | Switches the version the record actively uses | Is the record still editable, and which approvals must be invalidated? |
+| Post-approval amendment | Creates an adjustment document or record linked to the approved version | Who may open an amendment workflow and re-approve? |
+| Physical content deletion | Removes bytes from storage | Are there active references, retention periods, or legal holds? |
 
-Quyền upload không tự tạo ra quyền kích hoạt. Quyền sửa hồ sơ cũng không tự cho phép xóa mọi phiên bản lịch sử. Một endpoint nhận file thành công chưa có nghĩa rằng phiên bản đó đã trở thành bằng chứng có hiệu lực.
+Upload permission does not grant activation permission. Record edit permission likewise does not allow deleting all historical versions. An upload endpoint succeeding does not mean that version has become authoritative evidence.
 
-Tên hiển thị như `hoa-don.pdf` không phải định danh đáng tin cậy của nội dung. Hai file có cùng tên có thể khác hoàn toàn, còn hai tên khác nhau có thể chứa cùng byte.
+Display names like `hoa-don.pdf` are not trustworthy content identifiers. Two files sharing a name may be completely different, while two different names may contain identical bytes.
 
-## 2. Tình huống xuyên suốt: thay hóa đơn trong hồ sơ hoàn ứng
+## 2. Running Scenario: Replacing an Invoice in a Reimbursement Record
 
-Giả sử mỗi hồ sơ hoàn ứng có một vị trí đính kèm hóa đơn, gọi là `attachment slot`. Một slot có thể có nhiều phiên bản lịch sử nhưng chỉ có tối đa một phiên bản hiện tại.
+Assume each reimbursement record has an invoice attachment position called an `attachment slot`. A slot can hold many historical versions, but at most one current version.
 
-Hồ sơ đi qua các trạng thái:
+Records pass through these states:
 
 ```text
 DRAFT -> SUBMITTED -> APPROVED -> PAID
                   -> CHANGES_REQUESTED -> SUBMITTED
-DRAFT hoặc CHANGES_REQUESTED -> CANCELLED
+DRAFT or CHANGES_REQUESTED -> CANCELLED
 ```
 
-Các chuyển trạng thái cần được triển khai bằng service nghiệp vụ với quyền và điều kiện riêng. Sơ đồ chỉ mô tả những nhánh cần cho bài học.
+State transitions must be implemented via business services with dedicated permissions and preconditions. The diagram shows only the branches needed for this lesson.
 
-Chính sách thay file của ví dụ:
+The example's replacement policy:
 
-| Trạng thái hồ sơ | Thay phiên bản hiện tại? | Điều kiện |
+| Record State | Replace Current Version? | Conditions |
 |---|---|---|
-| `DRAFT` | Có | Chủ hồ sơ hoặc người được ủy quyền còn quyền thay tài liệu |
-| `CHANGES_REQUESTED` | Có | Đúng phạm vi được sửa; khi nộp lại phải tạo lần xét duyệt mới |
-| `SUBMITTED` | Không | Muốn sửa phải qua thao tác rút hồ sơ hoặc yêu cầu bổ sung được thiết kế riêng |
-| `APPROVED` | Không | Tạo quy trình đính chính hoặc điều chỉnh liên kết với hồ sơ đã duyệt |
-| `PAID` | Không | Thực hiện nghiệp vụ điều chỉnh tài chính phù hợp, giữ bằng chứng đã dùng khi thanh toán |
-| `CANCELLED` | Không | Hồ sơ không còn mở để chỉnh sửa |
+| `DRAFT` | Yes | Record owner or authorized delegate still holds document-replacement rights |
+| `CHANGES_REQUESTED` | Yes | Within permitted edit scope; resubmitting must create a new review cycle |
+| `SUBMITTED` | No | Edits require a dedicated withdrawal or supplemental request workflow |
+| `APPROVED` | No | Open an amendment or adjustment workflow linked to the approved record |
+| `PAID` | No | Perform appropriate financial adjustment workflow, preserving evidence used for payment |
+| `CANCELLED` | No | Record is no longer open for editing |
 
-Đây là chính sách minh họa, không phải quy định bắt buộc cho mọi sản phẩm. Một hệ thống khác có thể cho phép thay file khi đang xét duyệt, nhưng phải chuyển hồ sơ về trạng thái cần duyệt lại và vô hiệu hóa những quyết định bị ảnh hưởng trong cùng một thao tác nhất quán.
+This is an illustrative policy, not a mandatory rule for every product. Another system might allow replacement during review, provided it transitions the record back to re-review and invalidates affected decisions within one consistent operation.
 
-Trong bài học này, không có ngoại lệ “quản trị viên được ghi đè mọi trạng thái”. Quyền xử lý ngoại lệ, nếu cần, phải là một thao tác nghiệp vụ riêng có phạm vi, lý do, audit và quy trình phê duyệt tương ứng.
+In this lesson, there is no "admin overrides every state" exception. Exception handling, if needed, must be a dedicated business operation with scope, justification, auditing, and corresponding approval workflow.
 
-## 3. Các bất biến cần bảo vệ
+## 3. Invariants to Protect
 
-Trước khi viết API, hãy diễn đạt các điều kiện luôn phải đúng:
+Before writing APIs, express the conditions that must always hold:
 
-1. **Đúng phạm vi:** hồ sơ, slot, phiên bản ứng viên và chủ thể thực hiện cùng nằm trong phạm vi tenant được phép.
-2. **Đúng đối tượng:** quyền thay file được kiểm tra trên hồ sơ và slot cụ thể, không chỉ trên endpoint upload.
-3. **Nội dung đã chốt không bị ghi đè:** một phiên bản đã hoàn tất upload và được định danh không đổi byte trong suốt thời gian tồn tại.
-4. **Đúng nội dung đã kiểm tra:** kết quả quét và kiểm tra định dạng áp dụng cho đúng phiên bản, object trong storage và digest đang được kích hoạt.
-5. **Không mất cập nhật:** kích hoạt chỉ thành công nếu phiên bản hồ sơ và slot còn phù hợp với điều kiện mà yêu cầu đã dựa vào.
-6. **Không mượn phê duyệt:** quyết định phê duyệt tham chiếu đúng snapshot nội dung, không tự chuyển hiệu lực sang phiên bản mới.
-7. **Một kết quả nghiệp vụ khi retry:** gửi lại cùng yêu cầu không tạo thêm phiên bản có hiệu lực, audit thành công hoặc thông báo nghiệp vụ trùng.
-8. **Lịch sử còn được giải thích:** sau thay thế vẫn xác định được ai thay, từ phiên bản nào sang phiên bản nào, vì sao và trong trạng thái nào.
+1. **Correct scope:** record, slot, candidate version, and acting subject all reside within the permitted tenant scope.
+2. **Correct object:** replacement permission is checked on the specific record and slot, not merely on the upload endpoint.
+3. **Finalized content is never overwritten:** once upload completes and a version is identified, its bytes never change during its lifetime.
+4. **Exact inspected content:** scan and format-check results apply to the exact version, storage object, and digest being activated.
+5. **No lost updates:** activation succeeds only if the record and slot versions still match the conditions on which the request relied.
+6. **No borrowed approvals:** approval decisions reference the exact content snapshot, never transferring validity automatically to a new version.
+7. **Single business outcome on retry:** resending the same request never creates extra effective versions, duplicate success audits, or duplicate business notifications.
+8. **Explainable history:** after replacement, it remains traceable who replaced, from which version to which version, why, and in what state.
 
-Một file có định dạng PDF hợp lệ vẫn có thể vi phạm bất biến số 6 nếu được thay vào sau khi người duyệt đã xem bản cũ. Quét mã độc giải quyết một nhóm rủi ro nội dung, không chứng minh việc thay thế là hợp lệ về nghiệp vụ.
+A file with valid PDF formatting can still violate invariant 6 if swapped in after an approver reviewed the old version. Malware scanning addresses one class of content risks; it does not prove the replacement is valid under business rules.
 
-## 4. Mô hình phiên bản: tạo bản mới rồi đổi tham chiếu
+## 4. Versioning Model: Create a New Version, Then Swap the Reference
 
-### 4.1. Không ghi đè object đang được sử dụng
+### 4.1. Never Overwrite an Active Object
 
-Cách triển khai nguy hiểm thường có dạng:
+A dangerous implementation typically looks like:
 
 ```text
 storageKey = "reports/" + reportId + "/invoice.pdf"
 upload(newBytes, storageKey)
 ```
 
-Nếu object ở đường dẫn này bị ghi đè, mọi nơi đang đọc đường dẫn đó có thể nhận nội dung mới trong khi metadata phê duyệt, kết quả quét hoặc dữ liệu cache vẫn mô tả nội dung cũ.
+If the object at this path is overwritten, every reader accessing that path may receive new content while approval metadata, scan results, or cached data still describe the old content.
 
-Thiết kế tốt hơn là tạo object riêng cho mỗi lần upload, giữ object ở chế độ riêng tư và chỉ đổi con trỏ trong cơ sở dữ liệu sau khi mọi điều kiện đã đạt:
+A better design creates a distinct object per upload, keeps it private, and updates the database pointer only after all conditions pass:
 
 ```text
-Slot hóa đơn của hồ sơ R
+Invoice slot of record R
     currentVersionId = V7
 
-V7 -> object riêng O7 -> SHA-256 H7
-V8 -> object riêng O8 -> SHA-256 H8 -> đang chờ kiểm tra
+V7 -> dedicated object O7 -> SHA-256 H7
+V8 -> dedicated object O8 -> SHA-256 H8 -> pending inspection
 
-Kích hoạt thành công:
+Activation succeeds:
     currentVersionId = V8
     slotRevision = slotRevision + 1
 
-V7 vẫn là phiên bản lịch sử; byte của O7 không bị thay bằng O8.
+V7 remains a historical version; O7's bytes are not overwritten by O8.
 ```
 
-Dùng khóa object mới cho từng upload thường dễ kiểm soát hơn việc ghi đè một khóa rồi dựa vào cấu hình versioning. Nếu storage hỗ trợ generation hoặc version ID, lưu định danh đó và sử dụng nó khi đọc, quét hoặc phục vụ nội dung.
+Using a new object key per upload is usually easier to control than overwriting one key and relying on storage versioning settings. If storage supports generations or version IDs, store that identifier and use it when reading, scanning, or serving content.
 
-Không coi ETag của storage luôn là SHA-256 hoặc checksum nội dung theo ý nghĩa mà ứng dụng cần. Lưu digest ứng dụng tính trên nội dung thực tế và định danh phiên bản storage theo hợp đồng của storage đang sử dụng.
+Do not assume a storage ETag is always SHA-256 or a content checksum in the sense the application requires. Store an application digest computed on actual bytes alongside the storage version identifier per the storage contract in use.
 
-### 4.2. Các bản ghi cần có trách nhiệm rõ ràng
+### 4.2. Records Must Have Clear Responsibilities
 
-| Thành phần | Dữ liệu điển hình | Trách nhiệm |
+| Component | Typical Data | Responsibility |
 |---|---|---|
-| `Report` | Tenant, chủ hồ sơ, trạng thái, revision | Bảo vệ vòng đời nghiệp vụ |
-| `AttachmentSlot` | Hồ sơ cha, loại tài liệu, `currentVersionId`, revision | Xác định phiên bản hiện tại của vị trí tài liệu |
-| `FileVersion` | ID, slot, object key, storage generation, digest, kích thước, người tải | Định danh nội dung đã chốt |
-| `ReplacementRequest` | Ứng viên, revision kỳ vọng, trạng thái, khóa idempotency, kết quả | Theo dõi một thao tác thay thế |
-| `ScanAttestation` | Phiên bản, generation, digest, verdict, phiên bản chính sách, thời hạn | Chứng minh nội dung cụ thể đã được dịch vụ tin cậy kiểm tra |
-| `ApprovalRecord` | Snapshot hồ sơ, các phiên bản tài liệu và quyết định | Gắn phê duyệt với bằng chứng đã xem |
-| `AuditEvent` và outbox | Chủ thể, bản cũ, bản mới, kết quả, sự kiện cần phát | Truy vết và phát hiệu ứng ngoài transaction |
+| `Report` | Tenant, owner, state, revision | Protects business lifecycle |
+| `AttachmentSlot` | Parent record, document type, `currentVersionId`, revision | Identifies current version of the document position |
+| `FileVersion` | ID, slot, object key, storage generation, digest, size, uploader | Identifies finalized content |
+| `ReplacementRequest` | Candidate, expected revision, state, idempotency key, result | Tracks one replacement operation |
+| `ScanAttestation` | Version, generation, digest, verdict, policy version, validity | Proves specific content was inspected by a trusted service |
+| `ApprovalRecord` | Record snapshot, document versions, and decision | Binds approval to reviewed evidence |
+| `AuditEvent` and outbox | Subject, old version, new version, outcome, events to publish | Traceability and post-transaction effect emission |
 
-Mô hình lưu trữ cần ngăn `currentVersionId` trỏ sang một phiên bản thuộc slot khác. Có thể sử dụng khóa ngoại ghép theo tenant, slot và phiên bản hoặc một mô hình tương đương, kết hợp kiểm tra nghiệp vụ.
+The storage model must prevent `currentVersionId` from pointing to a version belonging to another slot. Use composite foreign keys across tenant, slot, and version—or an equivalent model—combined with business checks.
 
-Các trường như `tenantId`, `createdBy`, kết quả quét, revision hiện tại và trạng thái phê duyệt phải do phía máy chủ quản lý. Không ánh xạ chúng từ form upload hoặc JSON do người dùng gửi vào.
+Fields such as `tenantId`, `createdBy`, scan verdicts, current revisions, and approval states must be server-managed. Never bind them from upload forms or user-submitted JSON.
 
-### 4.3. Tách trạng thái yêu cầu, kết quả quét và phiên bản hiện tại
+### 4.3. Separate Request State, Scan Result, and Current Version
 
-Một quy trình ứng viên có thể dùng:
+A candidate workflow can use:
 
 ```text
 UPLOADING -> QUARANTINED -> SCANNING -> READY -> COMMITTED
@@ -132,45 +132,45 @@ UPLOADING -> QUARANTINED -> SCANNING -> READY -> COMMITTED
                   READY -> EXPIRED
 ```
 
-Lỗi hạ tầng khi quét có thể được lưu riêng để retry có kiểm soát. Không chuyển một lần quét lỗi hoặc chưa có kết luận thành `READY`.
+Infrastructure errors during scanning can be stored separately for controlled retries. Never turn an errored or inconclusive scan into `READY`.
 
-`COMMITTED` có nghĩa yêu cầu thay thế đã được áp dụng thành công tại một thời điểm. Nó không có nghĩa phiên bản đó mãi là bản hiện tại: một lần thay tiếp theo có thể chuyển con trỏ sang bản khác. Muốn biết bản hiện tại phải đọc `AttachmentSlot.currentVersionId`.
+`COMMITTED` means the replacement request was successfully applied at one point in time. It does not mean that version stays current forever: a subsequent replacement may move the pointer elsewhere. To find the current version, read `AttachmentSlot.currentVersionId`.
 
-Tương tự, việc một bản không còn hiện tại không chứng minh nó được phép xóa; bản đó có thể vẫn là bằng chứng trong một lần phê duyệt hoặc thanh toán.
+Similarly, a version no longer being current does not prove it may be deleted; that version may still serve as evidence for an approval or payment.
 
-## 5. Kiểm tra quyền theo đối tượng và trạng thái
+## 5. Object- and State-Based Authorization Checks
 
-Máy chủ cần kiểm tra đồng thời:
+The server must jointly verify:
 
-- Chủ thể có quyền truy cập hồ sơ trong tenant đang được xác thực.
-- Slot thuộc đúng hồ sơ và đúng loại tài liệu được phép thay.
-- Chủ thể có quyền thay nội dung slot, thông qua vai trò, quyền sở hữu hoặc ủy quyền hợp lệ.
-- Trạng thái hồ sơ cho phép thay ở thời điểm kích hoạt.
-- Ứng viên thuộc đúng slot và cùng phạm vi dữ liệu.
+- The subject has access to the record within the authenticated tenant.
+- The slot belongs to the right record and an allowed replaceable document type.
+- The subject is authorized to replace slot content via role, ownership, or valid delegation.
+- Record state permits replacement at activation time.
+- The candidate belongs to the right slot and data scope.
 
-Không dựa vào việc người dùng đoán được hoặc gửi được `fileVersionId`. UUID khó đoán vẫn không phải một cơ chế cấp quyền.
+Never rely on a user knowing or submitting a `fileVersionId`. Unpredictable UUIDs are still not an authorization mechanism.
 
-Một phiên bản ứng viên do người dùng có quyền tải lên không được chuyển sang hồ sơ khác chỉ bằng cách đổi `reportId` trong request kích hoạt. Máy chủ phải kiểm tra quan hệ giữa yêu cầu thay thế, ứng viên, slot và hồ sơ cha từ dữ liệu tin cậy.
+A candidate uploaded by an authorized user must not be diverted to another record merely by changing `reportId` in the activation request. The server must verify relationships among replacement request, candidate, slot, and parent record from trusted data.
 
-Tác vụ nền cần thực hiện đúng chính sách ủy quyền. Trong ví dụ này, quyền thay được kiểm tra lại khi kích hoạt. Nếu người được ủy quyền bị thu hồi quyền sau upload, worker không được dùng quyền rộng của service account để hoàn tất thay thế thay họ.
+Background jobs must uphold authorization policies. In this example, replacement permissions are re-checked at activation. If a delegate's permissions are revoked after upload, a worker must not use broad service-account privileges to finish the replacement on their behalf.
 
-Nếu nghiệp vụ yêu cầu phân tách người nộp và người duyệt, việc thay file không được tự làm chủ thể trở thành người phê duyệt. Quyền thay nội dung và quyền chấp thuận nội dung là hai quyết định khác nhau.
+If business rules require separation between submitter and approver, replacing a file must not automatically make the subject an approver. Permission to replace content and permission to approve content are two distinct decisions.
 
-## 6. Upload, cách ly và ràng buộc kết quả kiểm tra
+## 6. Upload, Quarantine, and Binding Inspection Results
 
-Một luồng thay thế có thể gồm các bước sau:
+A replacement flow may comprise:
 
-1. Tạo `ReplacementRequest` với hồ sơ đích, slot và revision kỳ vọng; kiểm tra quyền sớm.
-2. Cấp quyền upload chỉ tới object ứng viên mới, riêng tư, có kích thước và thời hạn theo chính sách.
-3. Khi upload hoàn tất, máy chủ xác nhận kích thước, định dạng và digest trên nội dung thực tế.
-4. Chốt object hoặc pin đúng generation; các quyền upload còn sống không được làm thay đổi nội dung sẽ được kích hoạt.
-5. Đưa nội dung vào vùng cách ly, chạy các kiểm tra cần thiết và lưu kết quả gắn với phiên bản đã chốt.
-6. Chuyển ứng viên sang `READY` khi các kiểm tra bắt buộc đã đạt.
-7. Kích hoạt trong transaction sau khi kiểm tra lại quyền, trạng thái và revision.
+1. Create `ReplacementRequest` with target record, slot, and expected revision; check permissions early.
+2. Issue upload permissions scoped strictly to the new private candidate object, with policy-defined size and expiration.
+3. Upon upload completion, server verifies size, format, and digest on actual content.
+4. Finalize the object or pin the exact generation; any live upload grants must be unable to alter the content to be activated.
+5. Place content in quarantine, run required inspections, and save results bound to the finalized version.
+6. Transition candidate to `READY` when mandatory checks pass.
+7. Activate in a transaction after re-checking permissions, state, and revision.
 
-Các bước kiểm tra nội dung có thể gồm giới hạn dung lượng, loại file, chữ ký định dạng, parser an toàn, chống mã độc và quy tắc nghiệp vụ về tài liệu. Không chỉ tin phần mở rộng hoặc `Content-Type` do trình duyệt khai báo.
+Content checks may include size limits, file type, format signatures, safe parsing, anti-malware, and document business rules. Never trust browser-declared extensions or `Content-Type` alone.
 
-Kết quả quét cần ràng buộc tối thiểu với:
+Scan results should bind at minimum to:
 
 ```text
 fileVersionId
@@ -178,39 +178,39 @@ storageGeneration
 contentDigest
 scanPolicyRevision
 verdict
-scannedAt / validUntil theo chính sách
+scannedAt / validUntil per policy
 ```
 
-Dịch vụ quét phải đọc chính object mà bản ghi phiên bản chỉ tới. Các trường này do dịch vụ tin cậy tạo và được lưu trong phạm vi được bảo vệ; một JSON có `verdict=CLEAN` do người dùng gửi không phải bằng chứng quét.
+The scanning service must read the exact object referenced by the version record. These fields are produced by a trusted service and stored in a protected scope; user-supplied JSON containing `verdict=CLEAN` is not scan evidence.
 
-Khi kích hoạt, không nhận mỗi cờ `scanPassed=true`. Nếu byte được thay sau quét, digest hoặc generation không còn khớp thì kết quả quét cũ không áp dụng cho nội dung mới. Đây là một dạng khoảng trống giữa thời điểm kiểm tra và sử dụng, thường được gọi là TOCTOU.
+At activation, never accept a bare `scanPassed=true` flag. If bytes changed after scanning, the digest or generation will no longer match, and the old scan result does not apply to the new content. This is a time-of-check to time-of-use (TOCTOU) gap.
 
-Hash bằng nhau không chứng minh tài liệu được phép sử dụng hoặc không có mã độc. Hash giúp ràng buộc đúng nội dung đã được kiểm tra; quyền, trạng thái và kết luận kiểm tra vẫn có trách nhiệm riêng.
+Matching hashes do not prove a document is permitted for use or malware-free. Hashes bind to the exact inspected content; permissions, state, and inspection verdicts remain distinct responsibilities.
 
-Nếu bước làm sạch tài liệu tạo ra byte mới, coi đầu ra đó là một nội dung được định danh riêng, lưu quan hệ với bản nguồn và kiểm tra đầu ra theo chính sách trước khi kích hoạt. Không gắn digest của bản nguồn lên một object đã biến đổi.
+If a sanitization step produces new bytes, treat that output as a separately identified content item, record its lineage to the source, and inspect the output per policy before activation. Never attach the source digest to a transformed object.
 
-## 7. Kích hoạt bằng transaction và kiểm soát đồng thời
+## 7. Transactional Activation and Concurrency Control
 
-### 7.1. Lưu storage và đổi con trỏ có hai ranh giới khác nhau
+### 7.1. Storage Persistence and Pointer Updates Have Different Boundaries
 
-Storage object và cơ sở dữ liệu thường không tham gia cùng một transaction. Một chiến lược thực dụng là hoàn tất ứng viên bất biến trước, sau đó dùng transaction cơ sở dữ liệu để đổi con trỏ.
+Storage objects and databases generally do not participate in the same transaction. A practical strategy is finalizing the immutable candidate first, then using a database transaction to swap the pointer.
 
-- Upload thất bại: con trỏ hiện tại không đổi.
-- Quét thất bại: con trỏ hiện tại không đổi.
-- Ứng viên đạt kiểm tra nhưng transaction thất bại: bản hiện tại vẫn giữ nguyên; ứng viên có thể được thử lại hoặc thu dọn theo chính sách.
-- Transaction thành công nhưng mất phản hồi: retry đọc lại kết quả đã lưu qua idempotency.
+- Upload fails: current pointer stays unchanged.
+- Scan fails: current pointer stays unchanged.
+- Candidate passes checks, but transaction fails: current version remains intact; candidate can be retried or cleaned up per policy.
+- Transaction succeeds, but response is lost: retry reads back saved result via idempotency.
 
-Không xóa bản cũ trước khi kích hoạt bản mới. Cũng không đổi con trỏ trước rồi mới hy vọng lần quét nền sẽ thành công.
+Never delete the old version before activating the new one. Likewise, never swap the pointer first and hope a background scan succeeds later.
 
-### 7.2. Revision kỳ vọng giúp phát hiện ý định đã cũ
+### 7.2. Expected Revision Detects Stale Intent
 
-Giả sử A và B cùng mở hồ sơ ở `slotRevision=7`. Cả hai tải ứng viên khác nhau. A kích hoạt thành công và đưa revision lên 8. Yêu cầu của B vẫn mang revision kỳ vọng là 7 nên phải nhận xung đột, thay vì âm thầm thay luôn bản mà A vừa chọn.
+Suppose A and B both open a record at `slotRevision=7`. Both upload different candidates. A activates successfully, bumping revision to 8. B's request still carries expected revision 7 and must receive a conflict rather than silently overwriting the version A just chose.
 
-Revision do client gửi là điều kiện so sánh, không phải nguồn dữ liệu đáng tin để cập nhật revision hiện tại. Máy chủ đọc trạng thái thật và tự tăng revision sau khi thao tác thành công.
+The client-sent revision is a comparison predicate, not a trustworthy value for setting the new revision. The server reads the true state and increments the revision after a successful operation.
 
-Nếu việc thay file ảnh hưởng snapshot toàn hồ sơ, kiểm tra thêm `reportRevision`. Điều này giúp phát hiện hồ sơ đã được sửa hoặc chuyển trạng thái dù slot tài liệu chưa thay đổi.
+If replacing a file affects the whole record snapshot, check `reportRevision` as well. This detects whether the record was edited or changed state even if the document slot had not changed.
 
-Một thao tác đổi con trỏ có điều kiện có thể có dạng:
+A conditional pointer update can look like:
 
 ```sql
 UPDATE attachment_slot
@@ -222,23 +222,23 @@ WHERE tenant_id = :authenticatedTenantId
   AND revision = :expectedSlotRevision;
 ```
 
-Nếu số dòng cập nhật không bằng 1, transaction không được tiếp tục như thành công. Câu SQL chỉ minh họa phần đổi con trỏ, chưa thay thế kiểm tra quyền, trạng thái, kết quả quét và cập nhật revision hồ sơ.
+If affected rows do not equal 1, the transaction must not continue as a success. This SQL illustrates only the pointer swap; it does not replace authorization, state checks, scan verdicts, and updating the record revision.
 
-### 7.3. Thay file và phê duyệt phải dùng cùng quy ước đồng thời
+### 7.3. File Replacement and Approval Must Share Concurrency Rules
 
-Đổi con trỏ có điều kiện trên slot chưa đủ để ngăn phê duyệt chạy đồng thời nếu đường phê duyệt không kiểm soát cùng aggregate.
+Conditional slot pointer updates alone cannot stop concurrent approvals if the approval path does not synchronize on the same aggregate.
 
-Một quy ước có thể là luôn khóa hồ sơ cha trước, rồi khóa slot và yêu cầu thay thế theo thứ tự ổn định. Cả thay file, nộp hồ sơ, yêu cầu sửa và phê duyệt đều tuân thủ quy ước đó. Hoặc hệ thống dùng optimistic locking nhất quán trên revision của hồ sơ và rollback khi phát hiện xung đột.
+One convention is always locking the parent record first, then locking the slot and replacement request in a consistent order. File replacement, submission, change requests, and approval all adhere to that convention. Alternatively, the system uses consistent optimistic locking on the record revision and rolls back upon conflict.
 
-Nhờ vậy, nếu nộp hoặc phê duyệt thắng trước, thao tác thay file nhìn thấy trạng thái không cho sửa và thất bại. Nếu thay file thắng trước, thao tác tiếp theo phải làm việc với snapshot mới hoặc báo xung đột với snapshot mà người thao tác đã xem.
+Thus, if submission or approval wins first, file replacement sees a non-editable state and fails. If file replacement wins first, the subsequent operation works against the new snapshot or reports a conflict against the snapshot the actor viewed.
 
-Chỉ một endpoint dùng khóa đúng không tạo ra bảo đảm cho toàn hệ thống nếu một đường ghi khác vẫn đổi trạng thái hoặc con trỏ trực tiếp.
+Proper locking in only one endpoint provides no system-wide guarantee if another write path modifies state or pointers directly.
 
-## 8. Ví dụ Java: guard cho một lần kích hoạt mới
+## 8. Java Example: Guard for a New Activation
 
-Ví dụ Java 17 dưới đây minh họa các điều kiện phía service. Các snapshot được tải từ nguồn tin cậy, có trường bắt buộc không null và đã parse kiểu; chúng không phải object được ánh xạ trực tiếp từ request.
+The Java 17 example below illustrates service-layer guards. Snapshots are loaded from trusted sources with non-null required fields and parsed types; they are not objects mapped directly from the request.
 
-Guard được gọi trong transaction với quy ước khóa hoặc optimistic locking phù hợp. Nó chưa thực hiện I/O storage, đổi con trỏ, idempotency, audit hay cập nhật phê duyệt.
+The guard is called inside a transaction with appropriate locking or optimistic locking conventions. It does not perform storage I/O, pointer updates, idempotency, auditing, or approval updates.
 
 ```java
 import java.time.Instant;
@@ -356,19 +356,19 @@ public final class ReplacementPolicy {
 }
 ```
 
-Các lựa chọn trong ví dụ cần được hiểu đúng:
+Understand the choices in this example:
 
-- `Authorization` là dịch vụ quyết định quyền từ dữ liệu và chính sách tin cậy; không nhận một boolean quyền từ client.
-- Scan proof phải do dịch vụ tin cậy cung cấp. So khớp các trường không xác thực được một proof do người dùng tự tạo.
-- Ví dụ yêu cầu chính xác phiên bản chính sách quét hiện hành và thời hạn còn hiệu lực. Sản phẩm có thể chọn chính sách tương thích hoặc tái quét khác, nhưng phải diễn đạt rõ.
-- `Instant now` phải do máy chủ cung cấp từ đồng hồ tin cậy, thuận tiện cho kiểm thử thời hạn.
-- Qua guard chưa có nghĩa thao tác đã thành công. Việc đổi con trỏ và ghi kết quả cần transaction; race condition không được giải quyết chỉ bằng một hàm `if`.
+- `Authorization` is a service deciding permissions from trusted data and policy; it never accepts a permission boolean from the client.
+- Scan proof must originate from a trusted service. Matching fields does not authenticate a self-forged proof from a user.
+- The example requires an exact match on the current scan policy version and remaining validity. A product may opt for policy compatibility or rescan rules, but must state them clearly.
+- `Instant now` must come from a trusted server clock, convenient for expiration testing.
+- Passing the guard does not mean the operation succeeded. Swapping pointers and saving results require a transaction; race conditions are not solved by an `if` check alone.
 
-## 9. Ràng buộc phê duyệt với đúng phiên bản nội dung
+## 9. Binding Approvals to Exact Content Versions
 
-### 9.1. Phê duyệt một snapshot, không phê duyệt một tên file
+### 9.1. Approve a Snapshot, Not a Filename
 
-Một bản ghi phê duyệt nên chỉ tới snapshot đã được xem xét, chẳng hạn:
+An approval record should point to the reviewed snapshot, for example:
 
 ```text
 reportId = R
@@ -380,31 +380,31 @@ attachments = [
 approvedBy = reviewer
 ```
 
-Bản ghi snapshot có thể được biểu diễn bằng manifest lưu riêng, manifest digest và các quan hệ phiên bản. Điều quan trọng là có thể xác định chính xác các nội dung được quyết định phê duyệt sử dụng.
+Snapshots can be represented by a separately stored manifest, a manifest digest, and version relationships. What matters is pinpointing the exact content used by the approval decision.
 
-Đường tải tài liệu từ màn hình quyết định phê duyệt phải lấy đúng phiên bản trong snapshot, không tra lại “file hiện tại” rồi giả định nó vẫn là nội dung đã duyệt.
+Document downloads from the approval decision screen must fetch the exact version in the snapshot, never look up the "current file" and assume it is still the approved content.
 
-### 9.2. Hồ sơ bị yêu cầu sửa cần lần xét duyệt mới
+### 9.2. Records Requested for Changes Need a New Review Cycle
 
-Khi chuyển sang `CHANGES_REQUESTED`, hệ thống phải xác định quyết định hoặc bước duyệt nào không còn là phê duyệt đang có hiệu lực. Những bản ghi cũ có thể vẫn được giữ làm lịch sử, với liên kết tới snapshot cũ.
+When transitioning to `CHANGES_REQUESTED`, the system must determine which prior decisions or approval steps are no longer active approvals. Old records can be kept as history, linked to the old snapshot.
 
-Sau khi thay tài liệu và nộp lại, hệ thống tạo snapshot mới. Không sao chép trạng thái chấp thuận của snapshot cũ sang tài liệu mới chỉ vì cùng một slot hoặc cùng tên `hoa-don.pdf`.
+After replacing documents and resubmitting, the system creates a new snapshot. Never copy approval statuses from the old snapshot to new documents merely because they share a slot or the filename `hoa-don.pdf`.
 
-Nếu một sản phẩm cho phép sửa trong lúc đang xét duyệt, transaction sửa phải đồng thời thực hiện chuyển trạng thái và vô hiệu hóa các chấp thuận bị ảnh hưởng. Gửi một event để “sau đó sẽ hủy duyệt” có thể để lại khoảng thời gian nội dung mới mang trạng thái đã được chấp thuận sai.
+If a product allows edits during review, the edit transaction must atomically transition state and invalidate affected approvals. Publishing an event to "cancel approval later" can leave a window where new content falsely carries an approved status.
 
-### 9.3. Hồ sơ đã thanh toán cần nghiệp vụ điều chỉnh
+### 9.3. Paid Records Require an Adjustment Workflow
 
-Với hồ sơ đã `PAID`, thay byte của hóa đơn gốc làm mất khả năng giải thích quyết định thanh toán. Một hướng xử lý là tạo hồ sơ điều chỉnh hoặc tài liệu đính chính có liên kết với phiên bản đã dùng, có quyền và phê duyệt riêng.
+For `PAID` records, replacing the original invoice's bytes destroys explainability of the payment decision. One approach is creating an adjustment record or amendment document linked to the used version, with separate permissions and approval.
 
-Không tự suy luận rằng bất kỳ file mới nào cũng là một bản đính chính hợp lệ. Chủ thể, lý do và ảnh hưởng nghiệp vụ của điều chỉnh vẫn cần được kiểm soát.
+Never infer that any newly uploaded file constitutes a valid amendment. Subject, reason, and business impact of the adjustment still require control.
 
-## 10. Idempotency và phục hồi sau lỗi
+## 10. Idempotency and Failure Recovery
 
-### 10.1. Phân biệt retry với một ý định thay thế mới
+### 10.1. Distinguishing Retries From New Replacement Intent
 
-Người dùng có thể bấm lại do mất mạng. Worker cũng có thể nhận lại cùng một message. Những lần xử lý đó phải dẫn tới cùng kết quả nghiệp vụ nếu chúng đại diện cho một yêu cầu đã được áp dụng.
+Users may re-click due to network drops. Workers may receive the same message again. Those replays must yield the same business outcome if they represent an already-applied request.
 
-Một fingerprint của thao tác kích hoạt có thể bao gồm:
+An activation operation fingerprint may include:
 
 ```text
 operationType
@@ -416,168 +416,168 @@ expectedReportRevision
 expectedSlotRevision
 ```
 
-Các giá trị nội dung trong fingerprint được lấy hoặc đối chiếu với metadata phía máy chủ. Tên file không đủ để nhận diện thao tác.
+Content values in the fingerprint are retrieved from or verified against server-side metadata. Filename alone is insufficient to identify the operation.
 
-Khóa idempotency phải có phạm vi, ví dụ tenant, loại thao tác và slot, cùng ràng buộc duy nhất trong cơ sở dữ liệu. Cùng khóa nhưng fingerprint khác phải báo xung đột.
+Idempotency keys must be scoped—for instance, by tenant, operation type, and slot—with a unique constraint in the database. Same key with a different fingerprint must return conflict.
 
-Nếu yêu cầu đã `COMMITTED`, retry không được chạy lại guard như một lần thay mới rồi báo xung đột chỉ vì revision đã tăng. Sau khi xác thực quyền đọc kết quả và kiểm tra fingerprint, trả lại kết quả đã lưu, gồm phiên bản đã kích hoạt và revision tại lần commit đó. Kiểm tra này cũng cần đi trước điều kiện hết hạn của ứng viên dành cho một lần kích hoạt mới.
+If the request is already `COMMITTED`, retries must not re-run new-activation guards and report conflict merely because the revision incremented. After verifying permission to read the result and matching the fingerprint, return the stored result, including the activated version and the revision at that commit. This check must also precede candidate-expiration checks intended for new activations.
 
-Nếu sau đó một người khác đã thay sang bản tiếp theo, kết quả retry vẫn mô tả thao tác cũ. Nó không được đổi con trỏ ngược về phiên bản đã commit trong quá khứ.
+If someone else subsequently replaced the file with a newer version, the retry result still describes the past operation. It must never move the pointer backward to the historically committed version.
 
-### 10.2. Phác thảo transaction kích hoạt
+### 10.2. Activation Transaction Outline
 
 ```text
 activate(actor, replacementRequestId, idempotencyKey):
-    lấy metadata định tuyến đúng tenant từ request phía máy chủ
+    derive tenant-scoped routing metadata from server-side request
 
-    bắt đầu transaction
-        khóa report -> slot -> replacement request theo quy ước chung
-        kiểm tra tenant, quan hệ đối tượng và quyền truy cập kết quả
-        đối chiếu khóa idempotency và fingerprint
+    begin transaction
+        lock report -> slot -> replacement request per shared convention
+        verify tenant, object relationships, and result read permission
+        verify idempotency key and fingerprint
 
-        nếu thao tác đã commit:
-            trả kết quả đã lưu, không áp dụng lại hiệu ứng
+        if operation already committed:
+            return stored result without re-applying effects
 
-        kiểm tra quyền thay và trạng thái hồ sơ cho lần thực thi mới
-        kiểm tra revision kỳ vọng
-        kiểm tra ứng viên READY, thời hạn và proof đúng nội dung
-        kiểm tra các điều kiện nghiệp vụ của loại tài liệu
+        verify replace permission and record state for new execution
+        verify expected revisions
+        verify candidate READY, expiration, and content-bound proof
+        verify document-type business rules
 
-        đổi currentVersionId bằng cập nhật có điều kiện
-        tăng revision hồ sơ và slot
-        lưu kết quả và đánh dấu replacement request COMMITTED
-        ghi audit và outbox trong cùng transaction
+        swap currentVersionId via conditional update
+        increment record and slot revisions
+        save result and mark replacement request COMMITTED
+        write audit and outbox within same transaction
     commit transaction
 ```
 
-Đây là phác thảo; việc nhận quyền xử lý idempotency cần dùng khóa hoặc ràng buộc duy nhất phù hợp để hai lần thực thi không cùng thắng. Các đường ghi liên quan phải dùng thứ tự khóa nhất quán để hạn chế deadlock và bảo vệ cùng bất biến.
+This is an outline; claiming idempotency execution rights requires appropriate locks or unique constraints so two executions cannot both win. Related write paths must share a deterministic lock order to reduce deadlocks and protect the same invariants.
 
-Nếu audit hoặc trạng thái job nằm ở một hệ thống khác, không thể mặc nhiên coi chúng thuộc cùng transaction cơ sở dữ liệu. Cần một thiết kế phối hợp và phục hồi tương ứng.
+If audits or job states reside in another system, do not assume they share the database transaction. Design corresponding coordination and recovery mechanisms.
 
-### 10.3. Hiệu ứng ngoài cơ sở dữ liệu
+### 10.3. Effects Outside the Database
 
-Gửi thông báo, cập nhật chỉ mục tìm kiếm hoặc thu dọn ứng viên có thể chạy sau commit thông qua outbox. Consumer cần chống xử lý trùng theo event ID hoặc revision và tránh để sự kiện cũ ghi đè trạng thái mới.
+Sending notifications, updating search indexes, or cleaning up candidates can run post-commit via an outbox. Consumers must deduplicate by event ID or revision and avoid letting stale events overwrite newer states.
 
-Ví dụ, event thay V7 thành V8 đến sau event thay V8 thành V9 không được làm chỉ mục hiện tại quay lại V8. Consumer có thể so revision hoặc đọc trạng thái chuẩn từ cơ sở dữ liệu, tùy thiết kế.
+For example, an event replacing V7 with V8 arriving after an event replacing V8 with V9 must not revert the current search index back to V8. Consumers can compare revisions or read authoritative state from the database, depending on design.
 
-Nếu transaction thất bại sau khi object ứng viên đã tồn tại, object đó trở thành ứng viên chưa dùng; không có nghĩa phiên bản cũ cần bị xóa. Job dọn dẹp chỉ được xóa khi đã kiểm tra không có tham chiếu hoặc yêu cầu đang có hiệu lực, cùng thời gian đệm và cơ chế phối hợp tránh tranh chấp với kích hoạt.
+If the transaction fails after the candidate object already exists, that object becomes an unused candidate; it does not mean the old version should be deleted. Cleanup jobs may only delete after verifying no active references or live requests exist, along with a grace buffer and coordination preventing contention with activation.
 
-## 11. Tải xuống, liên kết chia sẻ và cache sau thay thế
+## 11. Downloads, Share Links, and Caches After Replacement
 
-Có hai ngữ nghĩa đường đọc cần phân biệt:
+Distinguish two read-path semantics:
 
-| Đường đọc | Ý nghĩa |
+| Read Path | Meaning |
 |---|---|
-| Tài liệu hiện tại của slot | Tra quyền, đọc con trỏ hiện tại, phục vụ phiên bản tương ứng |
-| Tài liệu thuộc một snapshot lịch sử | Tra quyền với snapshot, phục vụ chính xác phiên bản được tham chiếu |
+| Current document of a slot | Check permissions, read current pointer, serve corresponding version |
+| Document belonging to a historical snapshot | Check permissions against snapshot, serve exact referenced version |
 
-Quyền xem bản hiện tại không nhất thiết cho phép xem tất cả lịch sử. Lịch sử có thể chứa thông tin nhạy cảm đã được thay ra; quyền truy cập cần được quyết định theo chính sách của hồ sơ.
+Permission to view the current version does not necessarily permit viewing all history. History may hold sensitive information that was swapped out; access must follow record policy.
 
-URL có chữ ký nên trỏ tới object hoặc generation cụ thể, có phạm vi và thời hạn phù hợp. Với object bất biến, URL cũ không tự đổi thành nội dung mới. Tuy nhiên, URL cũ đã cấp có thể vẫn truy cập được cho tới khi hết hạn theo khả năng storage; đổi con trỏ trong cơ sở dữ liệu không tự thu hồi URL đó.
+Signed URLs should point to a specific object or generation, with appropriate scope and lifetime. With immutable objects, old URLs do not automatically switch to new content. However, previously issued URLs may remain accessible until expiration per storage behavior; changing the database pointer does not automatically revoke those URLs.
 
-Nếu cần thu hồi quyền gần như ngay lập tức, cân nhắc phục vụ qua lớp kiểm tra quyền mỗi lần tải hoặc cơ chế thu hồi mà hạ tầng thực sự hỗ trợ. Không hứa bảo đảm này chỉ bằng việc đặt thời hạn URL ngắn.
+If near-immediate revocation is required, consider serving via a per-download authorization layer or a revocation mechanism the infrastructure actually supports. Do not promise that guarantee solely by setting short URL lifetimes.
 
-Cache theo file version giúp tránh dùng lại nội dung cũ cho định danh mới. Với endpoint “hiện tại”, cần cơ chế làm mới phù hợp và vẫn phải bảo vệ quyền; cache công khai theo `slotId` không đủ cho dữ liệu riêng tư.
+Caching by file version prevents serving stale content under a new identifier. For "current" endpoints, implement proper invalidation while still protecting authorization; public caching keyed by `slotId` is insufficient for private data.
 
-Nếu sau này một phiên bản bị phát hiện không an toàn, hệ thống có thể chặn truy cập hoặc đánh dấu cần xử lý theo chính sách. Không âm thầm phục vụ bản hiện tại khác thay cho bản trong snapshot đã duyệt, vì điều đó làm sai bằng chứng của quyết định cũ.
+If a version is later found unsafe, the system can block access or flag it per policy. Never silently substitute another current version for a version inside an approved snapshot, as that falsifies evidence of the prior decision.
 
-## 12. Lưu giữ và xóa phiên bản cũ
+## 12. Retaining and Deleting Old Versions
 
-Thay thế không đồng nghĩa xóa. Một phiên bản cũ có thể còn được tham chiếu bởi:
+Replacement does not mean deletion. An old version may still be referenced by:
 
-- Snapshot nộp hồ sơ hoặc quyết định phê duyệt.
-- Quyết định thanh toán và nghiệp vụ điều chỉnh.
-- Audit, yêu cầu điều tra hoặc chính sách lưu giữ của tổ chức.
-- Một quy trình khác được phép sử dụng chính phiên bản đó.
+- Submission snapshots or approval decisions.
+- Payment decisions and adjustment workflows.
+- Audits, investigations, or organizational retention policies.
+- Another workflow permitted to use that exact version.
 
-Nếu nội dung được dùng chung hoặc storage có deduplication, việc một slot ngừng dùng file không chứng minh object vật lý không còn tham chiếu. Quyền trên một hồ sơ cũng không cấp quyền xóa object mà hồ sơ khác còn sử dụng.
+If content is shared or storage uses deduplication, a slot stopping use of a file does not prove the physical object has no remaining references. Permissions on one record likewise do not grant rights to delete an object still used by another record.
 
-Quy trình xóa nên tách quyền yêu cầu xóa, đánh giá điều kiện lưu giữ, thời điểm thực hiện và audit kết quả. Các thời hạn cụ thể phải theo chính sách áp dụng của tổ chức; không tự suy ra từ việc phiên bản đã bị thay thế.
+Deletion workflows should separate deletion-request permissions, retention-condition checks, execution timing, and result auditing. Specific retention periods must follow applicable organizational policy; do not infer them merely because a version was superseded.
 
-Ứng viên bị từ chối hoặc hết hạn cũng cần lịch dọn dẹp rõ ràng. Không để một job thu gom chỉ dựa trên tuổi object và tranh chấp với transaction đang kích hoạt nó.
+Rejected or expired candidates also require clear cleanup schedules. Avoid a collector job relying solely on object age and racing with transactions activating that object.
 
-## 13. Phản hồi lỗi và trải nghiệm thao tác
+## 13. Error Responses and User Experience
 
-Một lỗi revision có thể trả cấu trúc ổn định như:
+A revision error may return a stable structure such as:
 
 ```json
 {
   "code": "STALE_REVISION",
-  "message": "Hồ sơ đã thay đổi. Hãy tải lại thông tin trước khi thay tài liệu.",
+  "message": "The record has changed. Please reload before replacing the document.",
   "replacementRequestId": "request-123",
   "candidateStatus": "READY"
 }
 ```
 
-Mã HTTP và các trường bổ sung cần theo hợp đồng của dịch vụ. Chỉ trả thông tin ứng viên hoặc revision hiện tại khi chủ thể được phép biết chúng. Với đối tượng ngoài quyền, tránh thông báo chi tiết giúp phân biệt tài liệu của tenant khác.
+HTTP status codes and extra fields must follow the service contract. Only return candidate details or current revision when the subject is authorized to see them. For unauthorized objects, avoid detailed messages that distinguish documents belonging to another tenant.
 
-Giao diện cần phân biệt rõ:
+The UI should clearly distinguish:
 
-- “Đã tải lên” với “Đã thay tài liệu thành công”.
-- “Đang kiểm tra” với “Tài liệu hiện tại đã sẵn sàng sử dụng”.
-- “Có bản thay thế đang chờ” với “Bản đã dùng để phê duyệt”.
+- "Uploaded" vs. "Document replaced successfully."
+- "Inspecting" vs. "Current document ready for use."
+- "Pending replacement" vs. "Version used for approval."
 
-Nếu thay thất bại, người dùng vẫn phải thấy bản hiện tại và lý do ứng viên chưa được áp dụng. Không hiển thị trạng thái thành công chỉ vì request upload trả mã thành công.
+If replacement fails, users must still see the current version and why the candidate was not applied. Never display a success state merely because the upload request returned a success status code.
 
-Không trả stack trace, object key nội bộ hoặc URL có chữ ký trong log lỗi công khai. Tên file do người dùng đặt cũng cần được xử lý an toàn tại nơi hiển thị hoặc xuất báo cáo.
+Never expose stack traces, internal object keys, or signed URLs in public error logs. User-supplied filenames must also be safely handled when displayed or exported into reports.
 
-## 14. Ma trận kiểm thử tình huống lạm dụng
+## 14. Abuse Case Testing Matrix
 
-Kiểm thử phải kiểm tra cả quyết định trả về và dữ liệu cuối cùng: con trỏ hiện tại, phiên bản, revision, audit, phê duyệt và hiệu ứng ngoài transaction.
+Tests must assert both returned decisions and final persisted state: current pointer, version, revisions, audit, approvals, and post-transaction side effects.
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Expected Outcome |
 |---|---|
-| Chủ hồ sơ thay hóa đơn trong `DRAFT`, ứng viên đạt kiểm tra | Chuyển sang bản mới một lần; bản cũ vẫn nguyên byte và có lịch sử |
-| Người chỉ có quyền upload gọi API kích hoạt | Từ chối; upload không được nâng thành quyền thay |
-| Thay `slotId` hoặc `fileVersionId` sang tenant khác | Không đọc hoặc kích hoạt nội dung ngoài quyền |
-| Dùng ứng viên của slot khác trong cùng tenant | Từ chối do sai quan hệ đối tượng |
-| Upload ở `DRAFT`, hồ sơ được nộp trước khi kích hoạt | Kích hoạt bị từ chối; nội dung đang xét duyệt không bị thay |
-| Thay sau khi hồ sơ `APPROVED` hoặc `PAID` | Không đổi bằng chứng đã dùng; hướng xử lý qua nghiệp vụ điều chỉnh |
-| Người được ủy quyền mất quyền sau upload | Kích hoạt mới bị từ chối theo chính sách kiểm tra lại quyền |
-| File cùng tên nhưng khác digest | Không tái sử dụng proof hoặc phê duyệt chỉ dựa vào tên |
-| Proof đúng ID nhưng sai generation hoặc digest | Từ chối kích hoạt |
-| Scan timeout, lỗi hoặc chưa có kết luận | Ứng viên không trở thành bản hiện tại |
-| Upload token bị dùng lại để ghi nội dung sau quét | Không thay được object đã chốt hoặc nội dung khác không thể được kích hoạt bằng proof cũ |
-| Hai yêu cầu cùng revision kích hoạt đồng thời | Chỉ một yêu cầu thắng; yêu cầu còn lại báo xung đột |
-| Thao tác nộp hồ sơ và thay file chạy đồng thời | Kết quả tuân thủ một thứ tự hợp lệ, không có hồ sơ đã nộp gắn sai snapshot |
-| Cùng khóa idempotency, cùng fingerprint, gửi đồng thời | Một hiệu ứng nghiệp vụ và một kết quả nhất quán |
-| Cùng khóa idempotency nhưng đổi ứng viên | Báo xung đột; không kích hoạt ứng viên khác |
-| Mất phản hồi sau commit rồi retry khi ứng viên đã hết hạn | Trả kết quả đã commit nếu còn quyền đọc; không chạy lại thao tác |
-| Retry thao tác cũ sau khi đã có lần thay tiếp theo | Không kéo con trỏ trở về bản cũ |
-| Event cập nhật chỉ mục bị trùng hoặc đảo thứ tự | Không phát sinh hiệu ứng trùng hoặc làm nội dung hiện tại quay lùi |
-| Transaction kích hoạt rollback | Con trỏ và revision không đổi; không có audit thành công giả |
-| Dọn ứng viên chạy cùng lúc với kích hoạt | Không xóa object đã hoặc đang được bảo vệ để kích hoạt |
-| Tải bản từ quyết định phê duyệt cũ sau nhiều lần thay | Nhận đúng phiên bản trong snapshot nếu còn quyền truy cập |
-| Dùng URL tải cũ sau thay file | Không nhận nhầm byte của bản mới; hành vi hết hạn đúng chính sách |
+| Record owner replaces invoice in `DRAFT`, candidate passes checks | Switches to new version once; old version retains bytes and history |
+| User with upload-only permission calls activation API | Rejected; upload does not escalate to replace rights |
+| Switch `slotId` or `fileVersionId` to another tenant | Cannot read or activate unauthorized content |
+| Use candidate from another slot in the same tenant | Rejected due to invalid object relationship |
+| Upload in `DRAFT`, record submitted before activation | Activation rejected; under-review content remains unchanged |
+| Replace after record is `APPROVED` or `PAID` | Evidence already used remains unchanged; routed to adjustment workflow |
+| Delegate loses permissions after upload | New activation rejected per re-authorization policy |
+| File with same name but different digest | Does not reuse proof or approval based solely on filename |
+| Proof with matching ID but wrong generation or digest | Activation rejected |
+| Scan times out, errors, or is inconclusive | Candidate does not become current version |
+| Upload token reused to overwrite content after scan | Cannot alter finalized object or activate different content with old proof |
+| Two requests with same revision activate concurrently | Only one succeeds; the other reports conflict |
+| Claim submission and file replacement run concurrently | Result obeys valid ordering; no submitted claim binds wrong snapshot |
+| Same idempotency key, same fingerprint, sent concurrently | One business effect and one consistent outcome |
+| Same idempotency key but swapped candidate | Reports conflict; does not activate different candidate |
+| Lost response after commit, retried after candidate expired | Returns committed result if still permitted to read; does not re-execute |
+| Retry old operation after a subsequent replacement occurred | Does not pull pointer back to older version |
+| Index-update event duplicated or out of order | No duplicate effects or regression of current content |
+| Activation transaction rolls back | Pointer and revision unchanged; no false success audit |
+| Candidate cleanup runs concurrently with activation | Does not delete object protected for or already activated |
+| Download version from old approval decision after several replacements | Receives exact snapshot version if still permitted access |
+| Use old download URL after file replacement | Does not mistakenly receive new version's bytes; expiration matches policy |
 
-Đối với kiểm thử đồng thời, cần tạo giao nhau thực sự giữa các transaction bằng cơ chế đồng bộ trong môi trường kiểm thử. Gửi hai request nối tiếp không chứng minh được bất biến chống mất cập nhật.
+For concurrency tests, force actual transaction overlap using synchronization primitives in the test harness. Sending two requests sequentially does not prove lost-update invariants hold.
 
-Đối với kiểm thử proof, kiểm tra cả quan hệ với object thực sự được scanner đọc. Chỉ mock một boolean `clean=true` sẽ bỏ sót rủi ro nội dung bị thay giữa quét và sử dụng.
+For proof testing, verify the relationship to the actual object read by the scanner. Mocking only a `clean=true` boolean misses content-swapping risks between scan and use.
 
-## 15. Các cách triển khai cần tránh
+## 15. Anti-Patterns to Avoid
 
-| Cách triển khai | Hệ quả | Hướng thay thế |
+| Implementation | Consequence | Alternative |
 |---|---|---|
-| Ghi đè object ở đường dẫn cố định | Phê duyệt và proof có thể mô tả nội dung khác | Object riêng theo phiên bản, đổi con trỏ có kiểm soát |
-| Chỉ kiểm tra quyền khi upload | Người mất quyền vẫn kích hoạt được sau đó | Kiểm tra lại quyền lúc tạo hiệu ứng |
-| Tin cờ quét do client gửi | Kích hoạt nội dung chưa được kiểm tra | Proof từ dịch vụ tin cậy, gắn đúng phiên bản và digest |
-| Giữ `APPROVED` khi tài liệu đã thay | Chuyển nhầm hiệu lực phê duyệt sang bằng chứng mới | Bất biến snapshot, quy trình duyệt lại hoặc đính chính |
-| Dùng tên file làm khóa chống trùng | Retry hoặc đổi tên tạo hành vi sai | Idempotency có phạm vi và fingerprint |
-| Xóa bản cũ trước khi commit | Lỗi giữa chừng làm mất tài liệu đang dùng | Giữ bản cũ; thu dọn riêng theo tham chiếu và lưu giữ |
-| Chỉ khóa slot, đường phê duyệt bỏ qua hồ sơ cha | Race giữa thay tài liệu và chấp thuận | Quy ước đồng thời chung cho mọi đường ghi |
-| Xử lý lại idempotency sau mọi guard trạng thái | Retry thành công trước đó bị từ chối sai | Đọc kết quả đã commit sau kiểm tra quyền và fingerprint |
-| Tải tài liệu đã duyệt bằng endpoint “hiện tại” | Không tái hiện được bằng chứng của quyết định cũ | Tải đúng version trong snapshot |
+| Overwrite object at fixed path | Approvals and proofs may describe different content | Distinct object per version, controlled pointer swap |
+| Check permissions only at upload | Users whose rights were revoked can still activate later | Re-check permissions when applying effect |
+| Trust client-sent scan flags | Uninspected content gets activated | Proof from trusted service, bound to exact version and digest |
+| Keep `APPROVED` when document changes | Approval validity wrongly transfers to new evidence | Immutable snapshot, re-review, or amendment workflow |
+| Use filename as deduplication key | Retries or renames behave incorrectly | Scoped idempotency and fingerprints |
+| Delete old version before commit | Mid-flight failure loses active document | Retain old version; clean up separately by references and retention |
+| Lock only slot while approval ignores parent record | Race between document replacement and approval | Shared concurrency convention across all write paths |
+| Run idempotency lookup after all state guards | Previously successful retry wrongly rejected | Read committed result after checking permissions and fingerprint |
+| Fetch approved document via "current" endpoint | Cannot reproduce evidence behind past decision | Fetch exact version from snapshot |
 
-## 16. Xây dựng chính sách cho một loại tài liệu mới
+## 16. Designing Policy for a New Document Type
 
-Với mỗi loại tài liệu, hãy làm rõ các quyết định sau trước khi triển khai:
+For every document type, clarify these decisions before implementation:
 
-1. Ai được tải ứng viên, ai được kích hoạt và ai được xem lịch sử?
-2. Những trạng thái nào cho phép thay, và thao tác nào cần mở quy trình điều chỉnh riêng?
-3. Định danh phiên bản, object bất biến, digest và proof được liên kết như thế nào?
-4. Những snapshot hoặc quyết định nào bị ảnh hưởng khi tài liệu thay đổi?
-5. Các đường nộp, thay, duyệt và thanh toán dùng chung cơ chế kiểm soát đồng thời nào?
-6. Retry, sự cố giữa storage và cơ sở dữ liệu, cùng event trùng được phục hồi ra sao?
-7. Phiên bản cũ được giữ, phục vụ và xóa theo những điều kiện nào?
+1. Who may upload candidates, who may activate, and who may view history?
+2. Which states permit replacement, and which operations require a dedicated adjustment workflow?
+3. How are version identifiers, immutable objects, digests, and proofs linked?
+4. Which snapshots or decisions are invalidated when the document changes?
+5. Which shared concurrency control protects submit, replace, approve, and payment paths?
+6. How are retries, storage-vs-DB failures, and duplicate events recovered?
+7. Under what conditions are old versions retained, served, and deleted?
 
-Một chính sách thay file có thể kiểm chứng phải chỉ ra được nội dung nào đang có hiệu lực, nội dung nào đã được người duyệt xem, ai đã làm thay đổi quan hệ đó và điều gì ngăn một yêu cầu cũ áp dụng lên trạng thái mới. Mô hình phiên bản bất biến, quyền theo đối tượng và transaction nhất quán giúp biến những yêu cầu này thành các ràng buộc có thể thực thi.
+A verifiable file replacement policy must clearly show which content is currently effective, which content an approver reviewed, who altered that relationship, and what prevents a stale request from applying to new state. Immutable versioning, object-level authorization, and consistent transactions turn these requirements into enforceable constraints.

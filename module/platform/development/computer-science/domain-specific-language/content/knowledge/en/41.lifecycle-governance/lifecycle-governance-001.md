@@ -1,234 +1,234 @@
-# Sở hữu ngôn ngữ DSL
+# DSL Ownership
 
-Một ngôn ngữ đặc tả miền (Domain-Specific Language, DSL) có thể bắt đầu như một tập cú pháp nhỏ do một nhóm phát triển tạo ra để giải quyết một nhu cầu cụ thể. Khi DSL được nhiều nhóm sử dụng, có compiler, runtime, plugin, tài liệu, thư viện và sản phẩm phụ thuộc, ngôn ngữ đó trở thành một tài sản kỹ thuật cần được quản trị lâu dài. Khi ấy, câu hỏi quan trọng không chỉ là ai viết parser hoặc ai sửa một rule, mà là **ai chịu trách nhiệm về ngôn ngữ, ai có quyền quyết định cách ngôn ngữ thay đổi và ai bảo đảm nó tiếp tục được duy trì**.
+A Domain-Specific Language (DSL) may start as a small set of syntax created by a development team to solve a specific need. When the DSL is used by multiple teams and has a compiler, runtime, plugins, documentation, libraries, and dependent products, that language becomes a technical asset requiring long-term governance. At that point, the critical question is not just who writes the parser or who fixes a rule, but **who is responsible for the language, who has the authority to decide how the language changes, and who ensures it continues to be maintained**.
 
-**Sở hữu ngôn ngữ** (*language ownership*) là việc xác định tổ chức, nhóm và cá nhân chịu trách nhiệm về định hướng, đặc tả, chất lượng, tương thích, bảo mật và vòng đời của DSL. Quyền sở hữu không nhất thiết có nghĩa một cá nhân kiểm soát mọi quyết định. Nó là một mô hình trách nhiệm và quyền quyết định rõ ràng, giúp người dùng biết nơi đề xuất thay đổi, nhóm phát triển biết ai phê duyệt, còn tổ chức biết ai duy trì ngôn ngữ khi đội ngũ hoặc nền tảng thay đổi.
+**Language ownership** is the definition of the organization, teams, and individuals responsible for the direction, specification, quality, compatibility, security, and lifecycle of the DSL. Ownership does not necessarily mean a single individual controls every decision. It is a clear model of responsibility and decision rights that helps users know where to propose changes, helps development teams know who approves them, and helps the organization know who maintains the language when teams or platforms change.
 
-Một DSL không có chủ sở hữu rõ ràng dễ phát triển theo những hướng không nhất quán: compiler thêm cú pháp mà tài liệu chưa cập nhật, plugin tự định nghĩa semantics riêng, nhiều nhóm dùng cùng tên với ý nghĩa khác nhau hoặc không ai chịu trách nhiệm xử lý lỗ hổng và breaking change. Quản trị ownership giúp ngôn ngữ có định hướng ổn định, có quy trình thay đổi minh bạch và có người chịu trách nhiệm từ lúc hình thành đến khi ngừng hỗ trợ.
+A DSL without a clear owner easily evolves in inconsistent directions: the compiler adds syntax before documentation is updated, plugins define their own semantics, multiple teams use the same name with different meanings, or no one takes responsibility for addressing vulnerabilities and breaking changes. Ownership governance ensures the language has a stable direction, a transparent change process, and clear accountability from inception through end-of-life.
 
-## 1. Khái niệm sở hữu ngôn ngữ
+## 1. The concept of language ownership
 
-### 1.1. Language ownership là gì?
+### 1.1. What is language ownership?
 
-Language ownership là trách nhiệm tổng thể đối với một DSL như một sản phẩm hoặc nền tảng dùng chung. Phạm vi thường gồm:
-- Tầm nhìn và mục tiêu của ngôn ngữ.
-- Phạm vi miền nghiệp vụ mà DSL giải quyết.
-- Grammar và semantics chính thức.
-- Type system, built-in function và standard library.
-- Compiler, interpreter, runtime và toolchain tham chiếu.
-- API mở rộng, plugin và tích hợp.
-- Tài liệu, ví dụ và hướng dẫn migration.
-- Quy tắc versioning và compatibility.
-- Bảo mật, hỗ trợ và vòng đời phát hành.
-- Quyết định deprecation và end-of-life.
+Language ownership is the overall responsibility for a DSL as a shared product or platform. The scope typically includes:
+- Vision and goals of the language.
+- Business domain scope that the DSL addresses.
+- Official grammar and semantics.
+- Type system, built-in functions, and standard library.
+- Reference compiler, interpreter, runtime, and toolchain.
+- Extension APIs, plugins, and integrations.
+- Documentation, examples, and migration guides.
+- Versioning and compatibility rules.
+- Security, support, and release lifecycle.
+- Deprecation and end-of-life decisions.
 
-### 1.2. Ownership khác authorship
+### 1.2. Ownership vs. authorship
 
-Author là người viết một phần nội dung hoặc mã. Owner là người hoặc nhóm chịu trách nhiệm cuối cùng về trạng thái và quyết định của tài sản. Một developer có thể viết một feature nhưng language owner phải bảo đảm feature phù hợp với định hướng, đặc tả và compatibility policy.
+An author is someone who writes a piece of content or code. An owner is the person or group ultimately responsible for the state and decisions regarding the asset. A developer may write a feature, but the language owner must ensure the feature aligns with the direction, specification, and compatibility policy.
 
-### 1.3. Ownership khác maintenance
+### 1.3. Ownership vs. maintenance
 
-Maintenance thường tập trung vào sửa lỗi và cập nhật implementation. Ownership bao gồm cả việc quyết định DSL nên trở thành gì, nên hỗ trợ use case nào, thay đổi nào được chấp nhận và khi nào một tính năng nên bị loại bỏ.
+Maintenance typically focuses on fixing bugs and updating the implementation. Ownership also encompasses deciding what the DSL should become, which use cases it should support, which changes are accepted, and when a feature should be removed.
 
-### 1.4. Ownership không đồng nghĩa quyền sở hữu pháp lý
+### 1.4. Ownership does not equal legal ownership
 
-Trong tổ chức, language owner có thể chịu trách nhiệm kỹ thuật nhưng quyền sở hữu trí tuệ có thể thuộc công ty, khách hàng, cộng đồng hoặc tác giả theo hợp đồng và license. Hai khái niệm cần được phân biệt và ghi nhận rõ.
+Within an organization, the language owner may hold technical responsibility, while intellectual property rights may belong to the company, customers, community, or authors under contracts and licenses. The two concepts must be distinguished and clearly documented.
 
-### 1.5. Vì sao cần xác định owner?
+### 1.5. Why identify an owner?
 
-Khi không có owner:
-- Không ai giải quyết tranh luận về semantics.
-- Feature được thêm không theo một nguyên tắc chung.
-- Breaking change xuất hiện bất ngờ.
-- Tài liệu và implementation có thể lệch nhau.
-- Lỗ hổng hoặc dependency lỗi không có người xử lý.
-- Kiến thức tập trung ở một cá nhân và dễ mất khi người đó rời nhóm.
-- Người dùng không biết gửi yêu cầu hoặc báo lỗi ở đâu.
+When there is no owner:
+- No one resolves debates about semantics.
+- Features are added without a shared set of principles.
+- Breaking changes appear unexpectedly.
+- Documentation and implementation can diverge.
+- Vulnerabilities or faulty dependencies have no one to handle them.
+- Knowledge concentrates in a single individual and is easily lost when that person leaves the team.
+- Users do not know where to submit requests or report bugs.
 
-### 1.6. Ownership là trách nhiệm liên tục
+### 1.6. Ownership is an ongoing responsibility
 
-Ngôn ngữ cần được quản trị sau khi release. Owner tiếp tục theo dõi adoption, lỗi, hiệu năng, security advisory, nhu cầu người dùng và khả năng tương thích trong các phiên bản tiếp theo.
+A language needs governance after release. The owner continues to monitor adoption, defects, performance, security advisories, user needs, and compatibility across subsequent versions.
 
-## 2. Tài sản nào thuộc phạm vi ownership?
+## 2. Which assets fall under ownership scope?
 
-### 2.1. Đặc tả ngôn ngữ
+### 2.1. Language specification
 
-Đặc tả chính thức mô tả:
-- Cú pháp và lexical grammar.
-- Cấu trúc câu lệnh và biểu thức.
-- Type system và type inference.
+The official specification describes:
+- Syntax and lexical grammar.
+- Statement and expression structure.
+- Type system and type inference.
 - Evaluation order.
-- Null và error semantics.
-- Scope và name resolution.
-- Quy tắc module/import.
-- Built-in function và operator.
-- Quy tắc serialization hoặc interchange nếu có.
+- Null and error semantics.
+- Scope and name resolution.
+- Module/import rules.
+- Built-in functions and operators.
+- Serialization or interchange rules, if applicable.
 
 ### 2.2. Implementation
 
-Ownership có thể bao gồm compiler, parser, lexer, interpreter, runtime, optimizer, code generator, debugger và language server. Nếu có nhiều implementation, cần phân định implementation nào là reference hoặc implementation nào được hỗ trợ chính thức.
+Ownership may include the compiler, parser, lexer, interpreter, runtime, optimizer, code generator, debugger, and language server. If there are multiple implementations, it is necessary to distinguish which implementation is the reference or which implementations are officially supported.
 
 ### 2.3. Standard library
 
-Các kiểu miền, hàm dựng sẵn, operator, connector và utility được coi là một phần của ngôn ngữ hoặc nền tảng. Owner cần quản lý tên, semantics, version và deprecation của chúng.
+Domain types, built-in functions, operators, connectors, and utilities are considered part of the language or platform. The owner must manage their names, semantics, versions, and deprecation.
 
 ### 2.4. Extension ecosystem
 
-Plugin API, extension point, package registry, SDK và mẫu plugin cũng là tài sản cần quản trị. API mở rộng không có owner có thể thay đổi tùy tiện và làm hỏng plugin bên thứ ba.
+Plugin APIs, extension points, package registries, SDKs, and plugin templates are also assets requiring governance. An extension API without an owner can change arbitrarily and break third-party plugins.
 
 ### 2.5. Tooling
 
-Editor, formatter, linter, debugger, language server, test harness và build plugin ảnh hưởng trực tiếp đến trải nghiệm người dùng. Cần xác định tool nào là core, tool nào là optional và ai duy trì.
+Editors, formatters, linters, debuggers, language servers, test harnesses, and build plugins directly affect the user experience. It is necessary to define which tools are core, which are optional, and who maintains them.
 
 ### 2.6. Documentation
 
-Grammar reference, tutorial, migration guide, release notes và security guidance cần có chủ sở hữu. Tài liệu cũ có thể gây lỗi giống như implementation sai.
+Grammar references, tutorials, migration guides, release notes, and security guidance need an owner. Outdated documentation can cause bugs just like a faulty implementation.
 
-### 2.7. Artifact và hạ tầng phát hành
+### 2.7. Artifacts and release infrastructure
 
-Repository, package registry, build pipeline, signing key, release automation, documentation site và issue tracker cần có quyền quản trị và kế hoạch dự phòng.
+Repositories, package registries, build pipelines, signing keys, release automation, documentation sites, and issue trackers need governance permissions and backup plans.
 
 ### 2.8. Intellectual property
 
-Tên ngôn ngữ, logo, source code, grammar, tài liệu, test corpus và generated artifact có thể chịu các điều khoản sở hữu trí tuệ khác nhau. Owner kỹ thuật cần biết các giới hạn liên quan và phối hợp với bộ phận pháp lý.
+Language names, logos, source code, grammar, documentation, test corpora, and generated artifacts may be subject to different intellectual property terms. Technical owners need to understand the relevant constraints and coordinate with the legal department.
 
-## 3. Mô hình tổ chức ownership
+## 3. Ownership organizational models
 
 ### 3.1. Centralized ownership
 
-Một nhóm trung tâm kiểm soát đặc tả, compiler và quyết định thay đổi.
+A central team controls the specification, compiler, and change decisions.
 
-Ưu điểm:
-- Semantics và roadmap nhất quán.
-- Dễ áp dụng policy chung.
-- Có một đầu mối hỗ trợ và release.
+Advantages:
+- Consistent semantics and roadmap.
+- Easy to enforce shared policies.
+- A single point of contact for support and releases.
 
-Hạn chế:
-- Nhóm trung tâm có thể trở thành bottleneck.
-- Domain team phải chờ phê duyệt.
-- Owner có thể thiếu hiểu biết sâu về từng miền sử dụng.
+Limitations:
+- The central team can become a bottleneck.
+- Domain teams have to wait for approval.
+- The owner may lack deep understanding of each usage domain.
 
 ### 3.2. Federated ownership
 
-Một nhóm core giữ grammar, type system và runtime contract; các nhóm miền quản lý extension hoặc profile riêng trong ranh giới được công bố.
+A core team maintains the grammar, type system, and runtime contracts; domain teams manage their own extensions or profiles within published boundaries.
 
-Ưu điểm:
-- Chia sẻ trách nhiệm.
-- Nhóm miền có quyền phản hồi nhanh.
-- Core vẫn giữ semantics chung.
+Advantages:
+- Shared responsibility.
+- Domain teams can respond quickly.
+- The core still maintains shared semantics.
 
-Hạn chế:
-- Cần quy tắc rõ về core và extension.
-- Có nguy cơ phân mảnh nếu extension trở thành dialect không tương thích.
-- Cần cơ chế phối hợp và giải quyết xung đột.
+Limitations:
+- Requires clear rules separating core and extensions.
+- Risk of fragmentation if extensions turn into incompatible dialects.
+- Requires coordination and conflict resolution mechanisms.
 
 ### 3.3. Community governance
 
-Trong dự án mở, cộng đồng có thể đề xuất và review thay đổi qua public repository, RFC và steering group. Quyền merge, release và trademark cần được quy định riêng.
+In open projects, the community can propose and review changes via a public repository, RFCs, and a steering group. Merge rights, release rights, and trademarks must be defined separately.
 
 ### 3.4. Vendor-owned language
 
-Một nhà cung cấp có thể sở hữu DSL thương mại. Khách hàng sử dụng theo license và có thể đề xuất feature nhưng không nhất thiết có quyền quyết định roadmap. Hợp đồng cần làm rõ quyền sử dụng, export và hỗ trợ.
+A vendor may own a commercial DSL. Customers use it under license and can propose features, though they do not necessarily have authority over the roadmap. Contracts must clarify usage rights, export capabilities, and support.
 
 ### 3.5. Internal platform language
 
-Một tổ chức có thể sở hữu DSL nội bộ. Ownership thường nằm trong platform engineering hoặc architecture group, với domain teams tham gia định nghĩa semantics.
+An organization may own an internal DSL. Ownership typically sits within platform engineering or an architecture group, with domain teams participating in defining semantics.
 
-### 3.6. Chọn mô hình theo quy mô và mục tiêu
+### 3.6. Choosing a model by scale and goals
 
-Mô hình cần phù hợp với:
-- Số nhóm sử dụng.
-- Mức độ quan trọng của DSL.
-- Tốc độ thay đổi nghiệp vụ.
-- Mức độ mở của dự án.
-- Yêu cầu compliance.
-- Nguồn lực duy trì.
-- Số implementation và plugin ecosystem.
+The model should fit:
+- Number of consuming teams.
+- Criticality of the DSL.
+- Rate of business change.
+- Openness of the project.
+- Compliance requirements.
+- Maintenance resources.
+- Number of implementations and plugin ecosystem size.
 
-Không nên tạo một hội đồng lớn nếu DSL chỉ phục vụ một nhóm nhỏ. Ngược lại, một cá nhân duy nhất không nên là điểm quyết định duy nhất cho nền tảng có hàng chục nhóm phụ thuộc.
+You should not create a large committee if the DSL only serves a small team. Conversely, a single individual should not be the sole decision point for a platform with dozens of dependent teams.
 
-## 4. Vai trò và trách nhiệm
+## 4. Roles and responsibilities
 
 ### 4.1. Language Owner
 
-Language Owner chịu trách nhiệm tổng thể:
-- Duy trì vision và scope.
-- Phê duyệt roadmap.
-- Quyết định các thay đổi ảnh hưởng semantics hoặc compatibility.
-- Đảm bảo có người phụ trách implementation và documentation.
-- Điều phối release và deprecation.
-- Báo cáo rủi ro và tình trạng vòng đời.
+The Language Owner holds overall responsibility:
+- Maintain vision and scope.
+- Approve the roadmap.
+- Decide on changes affecting semantics or compatibility.
+- Ensure personnel are assigned to implementation and documentation.
+- Coordinate releases and deprecations.
+- Report risks and lifecycle status.
 
 ### 4.2. Language Architect
 
-Language Architect định hướng kiến trúc:
-- Grammar và semantics.
+The Language Architect guides architecture:
+- Grammar and semantics.
 - Type system.
 - AST/IR.
 - Evaluation model.
 - Extension API.
-- Backend và runtime architecture.
+- Backend and runtime architecture.
 - Compatibility strategy.
 
 ### 4.3. Specification Maintainer
 
-Specification Maintainer duy trì văn bản đặc tả:
-- Cập nhật grammar.
-- Mô tả semantics.
-- Quản lý normative và informative text.
-- Theo dõi issue và ambiguity.
-- Đảm bảo thay đổi spec có version và lịch sử.
+The Specification Maintainer maintains the specification text:
+- Update the grammar.
+- Describe semantics.
+- Manage normative and informative text.
+- Track issues and ambiguities.
+- Ensure specification changes have versions and history.
 
 ### 4.4. Compiler/Runtime Maintainer
 
-Nhóm implementation:
-- Duy trì lexer, parser và compiler.
-- Duy trì runtime và backend.
-- Sửa bug và performance issue.
-- Bảo đảm implementation phù hợp spec.
-- Cung cấp test và release artifact.
+The implementation team:
+- Maintain the lexer, parser, and compiler.
+- Maintain the runtime and backends.
+- Fix bugs and performance issues.
+- Ensure the implementation conforms to the spec.
+- Provide tests and release artifacts.
 
 ### 4.5. Domain Expert
 
-Domain Expert xác nhận:
-- Thuật ngữ nghiệp vụ.
-- Invariant.
+The Domain Expert validates:
+- Business terminology.
+- Invariants.
 - Decision semantics.
-- Edge case.
-- Mức độ phù hợp của DSL với miền.
+- Edge cases.
+- Suitability of the DSL for the domain.
 
 ### 4.6. Documentation Owner
 
-Documentation Owner đảm bảo tutorial, reference, example và migration guide cập nhật theo release.
+The Documentation Owner ensures tutorials, references, examples, and migration guides stay updated with each release.
 
 ### 4.7. Security Owner
 
-Security Owner phối hợp threat modeling, security review, vulnerability response, dependency policy và release advisory.
+The Security Owner coordinates threat modeling, security reviews, vulnerability response, dependency policies, and release advisories.
 
 ### 4.8. Release Manager
 
-Release Manager quản lý version, release schedule, artifact, signing, changelog, promotion và rollback plan.
+The Release Manager manages versions, release schedules, artifacts, signing, changelogs, promotion, and rollback plans.
 
 ### 4.9. Consumer Team
 
-Nhóm sử dụng DSL có trách nhiệm:
-- Cung cấp feedback và use case.
-- Báo lỗi kèm reproduction.
-- Thử nghiệm release candidate.
-- Migration theo policy.
-- Không phụ thuộc vào undocumented behavior nếu muốn được hỗ trợ lâu dài.
+Teams using the DSL are responsible for:
+- Providing feedback and use cases.
+- Reporting bugs with reproductions.
+- Testing release candidates.
+- Migrating according to policy.
+- Not relying on undocumented behavior if long-term support is desired.
 
 ### 4.10. RACI
 
-RACI phân biệt:
-- Responsible: người trực tiếp thực hiện.
-- Accountable: người chịu trách nhiệm cuối cùng.
-- Consulted: người cần được tham vấn.
-- Informed: người cần được thông báo.
+RACI distinguishes:
+- Responsible: the person who directly performs the work.
+- Accountable: the person who bears ultimate accountability.
+- Consulted: people who need to be consulted.
+- Informed: people who need to be informed.
 
-Ví dụ:
+Example:
 
-| Hoạt động | Language Owner | Architect | Maintainer | Domain Expert | Security |
+| Activity | Language Owner | Architect | Maintainer | Domain Expert | Security |
 |---|---|---|---|---|---|
 | Roadmap | A | R | C | C | C |
 | Grammar change | A | R | R | C | C |
@@ -238,121 +238,121 @@ Ví dụ:
 | Release | A | C | R | I | C |
 | Deprecation | A | R | C | C | C |
 
-Ma trận cần được điều chỉnh theo tổ chức. Mỗi hoạt động quan trọng nên có đúng một vai trò Accountable để tránh trách nhiệm bị phân tán.
+The matrix should be tailored to the organization. Each critical activity should have exactly one Accountable role to avoid diffused responsibility.
 
 ## 5. Language charter
 
-### 5.1. Mục đích
+### 5.1. Purpose
 
-Language charter là văn bản ngắn mô tả vì sao DSL tồn tại, ai sử dụng và các nguyên tắc quản trị cơ bản.
+A language charter is a concise document describing why the DSL exists, who uses it, and its foundational governance principles.
 
-### 5.2. Nội dung
+### 5.2. Contents
 
-Một charter có thể xác định:
-- Tên và mục đích DSL.
-- Domain và use case nằm trong scope.
-- Use case ngoài scope.
-- Nhóm người dùng.
-- Language owner và các maintainer.
-- Nguyên tắc thiết kế.
-- Quy trình thay đổi.
-- Chính sách compatibility.
-- Lịch phát hành.
+A charter may define:
+- DSL name and purpose.
+- Domains and use cases in scope.
+- Out-of-scope use cases.
+- User groups.
+- Language owner and maintainers.
+- Design principles.
+- Change process.
+- Compatibility policy.
+- Release schedule.
 - Support window.
 - Security contact.
-- License và quyền sử dụng.
+- License and usage rights.
 
 ### 5.3. Design principles
 
-Nguyên tắc có thể gồm:
-- Cú pháp ưu tiên rõ ràng và dễ đọc.
-- Semantics nhất quán giữa backend.
-- Type safety và diagnostics tốt.
-- Hạn chế implicit side effect.
-- Extension qua API công khai.
-- Có khả năng kiểm thử và tái lập.
-- Bảo mật mặc định.
-- Không thay đổi semantics âm thầm.
+Principles may include:
+- Syntax prioritizes clarity and readability.
+- Consistent semantics across backends.
+- Type safety and clear diagnostics.
+- Minimize implicit side effects.
+- Extension via public APIs.
+- Testability and reproducibility.
+- Secure by default.
+- No silent semantic changes.
 
 ### 5.4. Scope boundary
 
-Charter cần nêu những vấn đề DSL giải quyết và những vấn đề nên giao cho ngôn ngữ hoặc nền tảng khác. Nếu scope không rõ, DSL dễ trở thành một ngôn ngữ tổng quát thứ hai với chi phí duy trì lớn.
+The charter must state which problems the DSL solves and which problems should be delegated to another language or platform. If the scope is unclear, the DSL easily turns into a second general-purpose language with high maintenance costs.
 
-### 5.5. Charter có thể thay đổi
+### 5.5. The charter can evolve
 
-Charter là tài liệu quản trị, không phải luật bất biến. Thay đổi charter cần được review và ghi lại lý do, tác động và người phê duyệt.
+The charter is a governance document, not an immutable law. Charter changes must be reviewed and have their rationale, impact, and approver recorded.
 
-## 6. Quyền quyết định và governance
+## 6. Decision rights and governance
 
 ### 6.1. Decision rights
 
-Cần phân định ai có quyền:
-- Đề xuất syntax hoặc semantic change.
-- Chấp thuận RFC.
-- Thay đổi public API.
-- Thêm built-in function.
-- Thay đổi plugin contract.
-- Phát hành major version.
-- Đánh dấu feature deprecated.
-- Kết thúc hỗ trợ một version.
-- Thay đổi license hoặc trademark policy.
+It is necessary to clarify who has authority to:
+- Propose syntax or semantic changes.
+- Approve an RFC.
+- Change public APIs.
+- Add built-in functions.
+- Change plugin contracts.
+- Release a major version.
+- Mark a feature as deprecated.
+- End support for a version.
+- Change license or trademark policy.
 
-### 6.2. Quyết định theo mức ảnh hưởng
+### 6.2. Decisions by impact level
 
-Không phải mọi thay đổi đều cần cùng cấp phê duyệt:
-- Sửa typo tài liệu có thể do documentation maintainer duyệt.
-- Sửa bug không đổi semantics có thể theo code review thường.
-- Thêm syntax có thể cần architect và language owner.
-- Breaking change cần impact analysis và phê duyệt chính thức.
-- Thay đổi license hoặc quyền sở hữu cần quy trình pháp lý.
+Not every change requires the same level of approval:
+- Documentation typo fixes can be approved by the documentation maintainer.
+- Bug fixes that do not alter semantics can follow standard code review.
+- Adding syntax may require the architect and language owner.
+- Breaking changes require impact analysis and formal approval.
+- License or ownership changes require legal review.
 
 ### 6.3. Decision log
 
-Mỗi quyết định quan trọng nên ghi:
+Each significant decision should record:
 - ID.
-- Ngày.
-- Bối cảnh.
-- Các lựa chọn.
-- Quyết định.
-- Lý do.
-- Hệ quả.
-- Người phê duyệt.
-- Phiên bản bắt đầu áp dụng.
+- Date.
+- Context.
+- Options considered.
+- Decision.
+- Rationale.
+- Consequences.
+- Approver.
+- Version where it takes effect.
 
 ### 6.4. Architecture Decision Record
 
-ADR ghi lại quyết định kiến trúc như chọn AST representation, plugin isolation hoặc versioning model. ADR giúp nhóm mới hiểu vì sao thiết kế hiện tại tồn tại.
+An ADR records architectural decisions such as choosing an AST representation, plugin isolation mechanism, or versioning model. ADRs help new teams understand why the current design exists.
 
 ### 6.5. Escalation
 
-Khi các nhóm không đồng thuận, charter cần chỉ rõ cách đưa vấn đề lên architect hoặc steering group, thời hạn phản hồi và cách ghi nhận quyết định cuối.
+When teams disagree, the charter must specify how to escalate the issue to the architect or steering group, response timelines, and how the final decision is recorded.
 
-### 6.6. Tránh quyết định qua trao đổi riêng
+### 6.6. Avoid decisions through private discussions
 
-Quyết định ảnh hưởng người dùng nên được ghi ở nơi có thể tìm kiếm và review. Nếu quyết định chỉ tồn tại trong chat hoặc email cá nhân, nhóm khác khó biết semantics chính thức.
+Decisions affecting users should be recorded in a searchable, reviewable place. If a decision only exists in private chat or email, other teams will struggle to know the official semantics.
 
-## 7. Quy trình đề xuất thay đổi ngôn ngữ
+## 7. Language change proposal process
 
 ### 7.1. Change proposal
 
-Đề xuất cần nêu:
-- Vấn đề hiện tại.
-- Use case và ví dụ.
-- Hành vi mong muốn.
-- Cú pháp hoặc API dự kiến.
-- Ảnh hưởng đến semantics.
+A proposal must state:
+- Current problem.
+- Use cases and examples.
+- Desired behavior.
+- Proposed syntax or API.
+- Impact on semantics.
 - Compatibility impact.
-- Tác động đến compiler, runtime và tooling.
-- Tác động security/performance.
-- Các lựa chọn đã cân nhắc.
+- Impact on compiler, runtime, and tooling.
+- Security/performance impact.
+- Alternatives considered.
 
 ### 7.2. RFC
 
-RFC (Request for Comments) là tài liệu đề xuất để cộng đồng hoặc các nhóm liên quan thảo luận. RFC nên có trạng thái như Draft, In Review, Accepted, Rejected hoặc Withdrawn.
+An RFC (Request for Comments) is a proposal document for discussion by the community or relevant teams. An RFC should have statuses such as Draft, In Review, Accepted, Rejected, or Withdrawn.
 
 ### 7.3. Review
 
-Review có thể gồm:
+Reviews may cover:
 - Language design.
 - Domain correctness.
 - Implementation feasibility.
@@ -363,77 +363,77 @@ Review có thể gồm:
 
 ### 7.4. Prototype
 
-Với thay đổi lớn, prototype có thể chứng minh cú pháp và semantics trước khi cam kết đưa vào spec. Prototype không tự động trở thành chuẩn.
+For major changes, a prototype can prove syntax and semantics before committing them to the spec. A prototype does not automatically become the standard.
 
 ### 7.5. Decision
 
-Người có quyền quyết định ghi rõ chấp nhận, từ chối hoặc yêu cầu sửa. Nếu chấp nhận, cần ghi target version và các bước tiếp theo.
+Decision makers explicitly record acceptance, rejection, or required revisions. If accepted, the target version and next steps must be documented.
 
-### 7.6. Implementation và spec alignment
+### 7.6. Implementation and spec alignment
 
-Đặc tả, compiler, runtime, test và documentation cần được cập nhật theo cùng một change proposal. Không phát hành implementation có semantics chưa được mô tả.
+The specification, compiler, runtime, tests, and documentation must be updated under the same change proposal. Do not release an implementation with undocumented semantics.
 
-### 7.7. Feedback sau release
+### 7.7. Post-release feedback
 
-Sau khi release, theo dõi issue và usage để biết thay đổi có đạt mục tiêu hay tạo tác dụng phụ. Nếu cần điều chỉnh, tạo proposal mới thay vì thay đổi ngầm.
+After release, monitor issues and usage to see whether the change achieved its goal or caused side effects. If adjustments are needed, create a new proposal rather than making silent changes.
 
-## 8. Quản trị đặc tả và semantics
+## 8. Specification and semantics governance
 
-### 8.1. Một nguồn sự thật
+### 8.1. Single source of truth
 
-Cần xác định tài liệu nào là normative specification. Tutorial và blog có thể giải thích nhưng không nên mâu thuẫn với đặc tả chính thức.
+Identify which document serves as the normative specification. Tutorials and blogs can explain concepts, but they must not contradict the official specification.
 
-### 8.2. Normative và informative
+### 8.2. Normative vs. informative
 
-Normative text quy định hành vi implementation phải tuân thủ. Informative text giải thích, đưa ví dụ hoặc gợi ý. Phân biệt hai loại giúp tránh việc ví dụ bị hiểu nhầm thành yêu cầu bắt buộc.
+Normative text defines behaviors that implementations must follow. Informative text explains, provides examples, or offers suggestions. Distinguishing the two prevents examples from being mistaken for mandatory requirements.
 
 ### 8.3. Grammar version
 
-Grammar cần được version hóa. Thay đổi lexical token, precedence hoặc parsing rule có thể ảnh hưởng source cũ.
+The grammar must be versioned. Changes to lexical tokens, precedence, or parsing rules can affect existing source code.
 
 ### 8.4. Semantic specification
 
-Cần mô tả rõ:
+Clearly describe:
 - Evaluation order.
 - Short-circuit behavior.
-- Numeric precision và overflow.
+- Numeric precision and overflow.
 - Null semantics.
 - Error propagation.
-- Side effect.
-- Scope và name resolution.
-- Concurrency nếu có.
+- Side effects.
+- Scope and name resolution.
+- Concurrency, if applicable.
 - Serialization semantics.
 
 ### 8.5. Undefined behavior
 
-Không nên để hành vi quan trọng ở trạng thái undefined. Nếu một trường hợp chưa được quy định, cần quyết định từ chối, cảnh báo hoặc xác định semantics trước khi nhiều implementation diễn giải khác nhau.
+Important behavior should not be left undefined. If a case is not yet specified, decide whether to reject it, warn on it, or define its semantics before multiple implementations interpret it differently.
 
 ### 8.6. Reference examples
 
-Ví dụ chính thức nên có expected output hoặc test để ngăn tài liệu và implementation lệch nhau.
+Official examples should have expected outputs or tests to prevent documentation and implementation from drifting apart.
 
 ### 8.7. Conformance suite
 
-Một bộ test chuẩn có thể xác định implementation nào tuân thủ spec. Nếu có nhiều compiler hoặc runtime, conformance suite giúp kiểm tra semantics nhất quán.
+A standard test suite can determine which implementations conform to the spec. If there are multiple compilers or runtimes, a conformance suite helps verify consistent semantics.
 
-## 9. Quản trị implementation và nhiều backend
+## 9. Implementation and multi-backend governance
 
 ### 9.1. Reference implementation
 
-Reference implementation là implementation được dùng làm điểm tham chiếu để giải thích và kiểm tra spec. Nó không nhất thiết là implementation nhanh nhất hoặc duy nhất.
+A reference implementation serves as a baseline for explaining and verifying the spec. It does not necessarily have to be the fastest or only implementation.
 
 ### 9.2. Multiple implementations
 
-Nếu có nhiều compiler hoặc runtime, owner cần xác định:
-- Implementation nào được hỗ trợ.
-- Phiên bản nào tuân thủ spec.
-- Feature nào còn experimental.
-- Hành vi khác nhau có được phép không.
-- Ai xử lý bug khác biệt.
+If there are multiple compilers or runtimes, the owner must define:
+- Which implementations are supported.
+- Which versions conform to the spec.
+- Which features remain experimental.
+- Whether behavioral differences are permitted.
+- Who handles discrepancy bugs.
 
-### 9.3. Conformance level
+### 9.3. Conformance levels
 
-Có thể phân loại:
+These can be categorized as:
 - Core conformance.
 - Optional capability.
 - Experimental extension.
@@ -441,212 +441,212 @@ Có thể phân loại:
 
 ### 9.4. Backend equivalence
 
-Cùng một chương trình DSL cần có kết quả tương đương trên backend được công bố hỗ trợ, trừ những khác biệt được spec cho phép.
+The same DSL program should yield equivalent results across officially supported backends, except for differences explicitly permitted by the spec.
 
 ### 9.5. Toolchain support
 
-Compiler, formatter, linter, debugger và language server cần có compatibility matrix. Không nên để mỗi công cụ hỗ trợ một grammar version không được công bố.
+The compiler, formatter, linter, debugger, and language server need a compatibility matrix. Do not allow each tool to support an undisclosed grammar version.
 
 ### 9.6. Test corpus
 
-Owner duy trì test corpus gồm source hợp lệ, source không hợp lệ, expected diagnostics và expected runtime result. Corpus cần được version hóa cùng spec.
+The owner maintains a test corpus containing valid sources, invalid sources, expected diagnostics, and expected runtime results. The corpus should be versioned alongside the spec.
 
-## 10. Versioning và compatibility policy
+## 10. Versioning and compatibility policy
 
-### 10.1. Version của ngôn ngữ
+### 10.1. Language version
 
-Language version nhận diện grammar và semantics. Nó có thể khác product version hoặc compiler version.
+The language version identifies the grammar and semantics. It may differ from the product version or compiler version.
 
 ### 10.2. Semantic versioning
 
-Nếu dùng SemVer:
-- MAJOR: thay đổi không tương thích.
-- MINOR: thêm tính năng tương thích ngược.
-- PATCH: sửa lỗi không đổi contract công khai.
+If using SemVer:
+- MAJOR: incompatible changes.
+- MINOR: backward-compatible feature additions.
+- PATCH: bug fixes that do not alter the public contract.
 
-Cần định nghĩa cụ thể thế nào là compatibility trong DSL; sửa bug có thể làm thay đổi kết quả của source dựa vào behavior cũ.
+You must define specifically what compatibility means in the DSL; fixing a bug can change the output of source code that relied on old behavior.
 
 ### 10.3. Source compatibility
 
-Source compatibility xác định chương trình cũ có còn parse và compile trên version mới hay không.
+Source compatibility determines whether older programs still parse and compile on a newer version.
 
 ### 10.4. Behavioral compatibility
 
-Behavioral compatibility xác định chương trình vẫn cho kết quả và side effect như trước. Source parse được không đồng nghĩa hành vi giữ nguyên.
+Behavioral compatibility determines whether programs still produce the same results and side effects as before. Being able to parse source code does not guarantee its behavior remains unchanged.
 
-### 10.5. Binary và runtime compatibility
+### 10.5. Binary and runtime compatibility
 
-Artifact đã compile có thể phụ thuộc IR format, bytecode, runtime API và plugin API. Cần policy riêng cho từng lớp.
+Compiled artifacts may depend on IR format, bytecode, runtime APIs, and plugin APIs. Separate policies are needed for each layer.
 
 ### 10.6. Compatibility matrix
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| Source DSL | Version mới có parse source cũ không? |
-| Compiler | Compiler mới có giữ semantics không? |
-| IR/bytecode | Runtime mới có đọc artifact cũ không? |
-| Plugin API | Plugin cũ có chạy được không? |
-| Schema | Payload/model cũ có còn hợp lệ không? |
-| Tooling | Formatter và language server có hỗ trợ grammar không? |
+| DSL Source | Does the new version parse old source? |
+| Compiler | Does the new compiler preserve semantics? |
+| IR/bytecode | Does the new runtime read old artifacts? |
+| Plugin API | Do old plugins still run? |
+| Schema | Are old payloads/models still valid? |
+| Tooling | Do the formatter and language server support the grammar? |
 
 ### 10.7. Compatibility promise
 
-Owner cần công bố thời gian hỗ trợ, mức tương thích và trường hợp ngoại lệ. Không nên hứa backward compatibility vô hạn nếu tổ chức không có nguồn lực duy trì.
+Owners must publish support durations, compatibility levels, and exceptions. Do not promise indefinite backward compatibility if the organization lacks the resources to maintain it.
 
-## 11. Roadmap và quản lý ưu tiên
+## 11. Roadmap and priority management
 
 ### 11.1. Roadmap
 
-Roadmap mô tả hướng phát triển theo giai đoạn:
-- Năng lực core.
-- Cải thiện tooling.
+The roadmap describes phased development direction:
+- Core capabilities.
+- Tooling improvements.
 - Plugin ecosystem.
-- Runtime và backend.
-- Bảo mật và compliance.
-- Migration và deprecation.
+- Runtime and backends.
+- Security and compliance.
+- Migration and deprecation.
 
 ### 11.2. Prioritization
 
-Có thể đánh giá đề xuất theo:
-- Giá trị cho người dùng.
-- Số nhóm bị ảnh hưởng.
-- Mức độ rủi ro.
-- Chi phí implementation.
-- Tác động compatibility.
-- Tính phù hợp với scope.
-- Khả năng duy trì lâu dài.
+Proposals can be evaluated based on:
+- User value.
+- Number of affected teams.
+- Risk level.
+- Implementation cost.
+- Compatibility impact.
+- Scope alignment.
+- Long-term maintainability.
 
-### 11.3. Không chạy theo mọi feature request
+### 11.3. Do not chase every feature request
 
-Một DSL có thể trở nên khó học và khó duy trì nếu thêm mọi yêu cầu. Owner cần xem một yêu cầu có thuộc miền mục tiêu hay nên giải quyết bằng library, plugin hoặc API bên ngoài.
+A DSL can become hard to learn and maintain if every request is added. The owner must evaluate whether a request belongs to the target domain or should be solved via a library, plugin, or external API.
 
 ### 11.4. Public roadmap
 
-Với dự án mở hoặc nền tảng dùng chung, public roadmap giúp consumer chuẩn bị và đóng góp. Roadmap cần phân biệt committed, planned và exploratory.
+For open projects or shared platforms, a public roadmap helps consumers prepare and contribute. The roadmap should distinguish between committed, planned, and exploratory items.
 
 ### 11.5. Capacity planning
 
-Roadmap phải tính nguồn lực cho bug fixing, security, support và documentation, không chỉ feature mới.
+The roadmap must allocate capacity for bug fixing, security, support, and documentation—not just new features.
 
 ## 12. Release management
 
 ### 12.1. Release train
 
-Release train xác định nhịp phát hành, ví dụ theo quý hoặc theo milestone. Nhịp ổn định giúp consumer lên kế hoạch nâng cấp.
+A release train defines the release cadence, such as quarterly or by milestone. A steady cadence helps consumers plan upgrades.
 
 ### 12.2. Release candidate
 
-RC cho phép nhóm dùng thử trước khi phát hành stable. Phản hồi từ RC có thể phát hiện compatibility hoặc migration issue.
+An RC allows teams to test before a stable release. Feedback from RCs can uncover compatibility or migration issues.
 
 ### 12.3. Release notes
 
-Release notes cần nêu:
-- Feature mới.
-- Bug fix.
-- Thay đổi semantics.
+Release notes must cover:
+- New features.
+- Bug fixes.
+- Semantic changes.
 - Breaking changes.
-- Deprecated feature.
-- Security fix.
-- Migration action.
-- Known issue.
+- Deprecated features.
+- Security fixes.
+- Migration actions.
+- Known issues.
 
 ### 12.4. Artifact provenance
 
-Release cần ghi source revision, compiler/build version, dependency và pipeline identity. Artifact đã phát hành nên bất biến.
+Releases must record source revision, compiler/build version, dependencies, and pipeline identity. Released artifacts should be immutable.
 
-### 12.5. Signing và distribution
+### 12.5. Signing and distribution
 
-Package cần checksum và chữ ký theo policy. Quyền publish và signing key cần được bảo vệ.
+Packages need checksums and signatures according to policy. Publishing permissions and signing keys must be protected.
 
 ### 12.6. Rollback
 
-Cần xác định cách quay về release trước, đặc biệt khi release mới thay schema, IR hoặc persisted state.
+Define how to revert to a previous release, especially when a new release changes schemas, IR, or persisted state.
 
 ### 12.7. Support matrix
 
-Công bố version đang active, maintenance, security-only và end-of-life. Consumer cần biết version nào còn nhận bug fix và security update.
+Publish which versions are active, in maintenance, security-only, and end-of-life. Consumers need to know which versions still receive bug fixes and security updates.
 
-## 13. Deprecation và migration
+## 13. Deprecation and migration
 
-### 13.1. Deprecation là gì?
+### 13.1. What is deprecation?
 
-Deprecation thông báo một cú pháp, API hoặc tính năng không còn được khuyến nghị và dự kiến bị loại bỏ trong tương lai. Nó tạo thời gian để consumer chuyển đổi.
+Deprecation announces that a syntax, API, or feature is no longer recommended and is scheduled for future removal. It gives consumers time to transition.
 
-### 13.2. Quy trình deprecation
+### 13.2. Deprecation process
 
-Một quy trình có thể:
-1. Xác định lý do.
-2. Phân tích usage.
-3. Đề xuất thay thế.
-4. Thông báo trước.
-5. Thêm warning hoặc diagnostic.
-6. Cung cấp migration guide.
-7. Theo dõi adoption.
-8. Loại bỏ theo policy đã công bố.
+A process may include:
+1. Identify the rationale.
+2. Analyze usage.
+3. Propose a replacement.
+4. Announce in advance.
+5. Add warnings or diagnostics.
+6. Provide a migration guide.
+7. Monitor adoption.
+8. Remove according to published policy.
 
-### 13.3. Không deprecate âm thầm
+### 13.3. Do not deprecate silently
 
-Consumer cần biết version bắt đầu cảnh báo, version dự kiến loại bỏ và thời hạn hỗ trợ. Release notes và diagnostics phải nhất quán.
+Consumers need to know the version where warnings begin, the target removal version, and the support deadline. Release notes and diagnostics must be consistent.
 
 ### 13.4. Migration tooling
 
-Có thể cung cấp codemod hoặc migration tool để chuyển source cũ sang cú pháp mới. Tool cần có dry-run, diff và backup.
+Codemods or migration tools can be provided to convert old source to new syntax. Tools should support dry-run, diff, and backup.
 
 ### 13.5. Automated migration tests
 
-Test migration trên corpus source thực tế, kiểm tra cú pháp mới parse được và semantics giữ nguyên trong phạm vi cam kết.
+Test migrations against a real-world source corpus, verifying that the new syntax parses and semantics remain intact within the promised scope.
 
 ### 13.6. Sunset policy
 
-Sunset policy quy định khoảng thời gian tối thiểu từ deprecation đến removal. Với DSL được nhúng trong sản phẩm khách hàng, khoảng thời gian có thể cần dài hơn một thư viện nội bộ.
+A sunset policy defines the minimum duration between deprecation and removal. For a DSL embedded in customer products, this period may need to be longer than for an internal library.
 
 ## 14. Security ownership
 
-### 14.1. Ai chịu trách nhiệm?
+### 14.1. Who is responsible?
 
-Cần chỉ định security contact hoặc team chịu trách nhiệm:
-- Nhận vulnerability report.
-- Đánh giá mức độ.
-- Phối hợp maintainer.
-- Chuẩn bị patch.
-- Phát hành advisory.
-- Theo dõi dependency và runtime.
+Designate a security contact or team responsible for:
+- Receiving vulnerability reports.
+- Assessing severity.
+- Coordinating with maintainers.
+- Preparing patches.
+- Publishing advisories.
+- Monitoring dependencies and runtime.
 
 ### 14.2. Threat model
 
-Threat model cần xem xét:
-- DSL source không tin cậy.
-- Plugin.
+The threat model must consider:
+- Untrusted DSL source.
+- Plugins.
 - Expression evaluation.
 - Data access.
-- File và network.
+- File and network access.
 - Deserialization.
 - Resource exhaustion.
 - Tenant isolation.
 
 ### 14.3. Security response
 
-Quy trình xử lý lỗ hổng cần xác định severity, thời gian phản hồi, cách phối hợp disclosure và cách phát hành patch.
+The vulnerability handling process must define severity levels, response timelines, coordinated disclosure procedures, and patch release methods.
 
 ### 14.4. Security support window
 
-Version đã hết hỗ trợ có thể không nhận security fix. Owner cần công bố rõ và khuyến nghị nâng cấp.
+End-of-support versions may no longer receive security fixes. Owners must state this clearly and recommend upgrades.
 
 ### 14.5. Dependency policy
 
-Compiler và runtime phụ thuộc parser generator, database driver, template engine hoặc plugin framework. Cần theo dõi vulnerability và có quy trình cập nhật.
+Compilers and runtimes depend on parser generators, database drivers, template engines, or plugin frameworks. Monitor vulnerabilities and maintain an update process.
 
 ### 14.6. Security decision log
 
-Quyết định tắt một tính năng, thay default hoặc giới hạn capability nên được ghi lại cùng lý do và tác động.
+Decisions to disable a feature, change defaults, or restrict capabilities should be logged along with their rationale and impact.
 
-## 15. Documentation và developer experience ownership
+## 15. Documentation and developer experience ownership
 
-### 15.1. Tài liệu là một phần của sản phẩm
+### 15.1. Documentation is part of the product
 
-Một DSL khó sử dụng nếu grammar đúng nhưng tài liệu không giải thích cách dùng. Documentation owner cần cập nhật cùng release.
+A DSL is hard to use if the grammar is accurate but the documentation does not explain how to use it. The documentation owner must update docs alongside releases.
 
-### 15.2. Các loại tài liệu
+### 15.2. Types of documentation
 
 - Getting started.
 - Language reference.
@@ -658,313 +658,313 @@ Một DSL khó sử dụng nếu grammar đúng nhưng tài liệu không giải
 - Troubleshooting.
 - Release notes.
 
-### 15.3. Ví dụ executable
+### 15.3. Executable examples
 
-Ví dụ nên được chạy tự động trong CI hoặc documentation build. Điều này tránh ví dụ cũ không còn compile.
+Examples should be executed automatically in CI or documentation builds. This prevents outdated examples from failing to compile.
 
 ### 15.4. Feedback loop
 
-Issue tracker, forum, internal support channel và user interview giúp owner hiểu nơi người dùng gặp khó khăn.
+Issue trackers, forums, internal support channels, and user interviews help owners understand where users struggle.
 
 ### 15.5. Support boundary
 
-Công bố phần nào được hỗ trợ chính thức, phần nào là community/experimental và cách báo lỗi.
+Publish which parts are officially supported, which are community/experimental, and how to report bugs.
 
-### 15.6. Accessibility và localization
+### 15.6. Accessibility and localization
 
-Nếu DSL có editor hoặc workbench, owner cần xem xét accessibility, keyboard navigation và tài liệu đa ngôn ngữ theo nhu cầu.
+If the DSL has an editor or workbench, owners should consider accessibility, keyboard navigation, and multilingual documentation as needed.
 
-## 16. Intellectual property và licensing
+## 16. Intellectual property and licensing
 
-### 16.1. Quyền đối với source và đặc tả
+### 16.1. Rights over source and specification
 
-Cần biết ai sở hữu:
+Clarify who owns:
 - Source code.
-- Grammar và specification.
+- Grammar and specification.
 - Documentation.
 - Test corpus.
-- Logo và tên.
-- Plugin do cộng đồng đóng góp.
-- Generated artifact.
+- Logo and name.
+- Community-contributed plugins.
+- Generated artifacts.
 
 ### 16.2. Copyright
 
-Copyright xác định quyền sao chép, sửa đổi và phân phối tác phẩm. Người đóng góp cần hiểu điều khoản áp dụng cho code và tài liệu.
+Copyright defines the rights to copy, modify, and distribute works. Contributors must understand the terms applicable to code and documentation.
 
 ### 16.3. License
 
-License quy định quyền sử dụng, phân phối và nghĩa vụ đi kèm. Có thể là open source license, commercial license hoặc license nội bộ.
+A license governs usage rights, distribution, and accompanying obligations. It may be an open source license, commercial license, or internal license.
 
 ### 16.4. Contribution agreement
 
-Dự án có thể dùng Contributor License Agreement (CLA) hoặc Developer Certificate of Origin (DCO) để làm rõ quyền đóng góp. Lựa chọn cần phù hợp policy của tổ chức.
+Projects may use a Contributor License Agreement (CLA) or Developer Certificate of Origin (DCO) to clarify contribution rights. The choice must align with organizational policy.
 
 ### 16.5. Trademark
 
-Tên DSL và logo có thể được bảo hộ như trademark. Quyền sử dụng tên không nhất thiết giống quyền sử dụng source code.
+The DSL name and logo may be protected as trademarks. Rights to use the name are not necessarily identical to rights to use the source code.
 
-### 16.6. Third-party component
+### 16.6. Third-party components
 
-Compiler hoặc runtime có thể chứa parser generator, library và plugin từ bên thứ ba. Cần kiểm tra license compatibility và giữ notices theo nghĩa vụ.
+Compilers or runtimes may include third-party parser generators, libraries, and plugins. Check license compatibility and retain notices as required.
 
-### 16.7. Customer extension
+### 16.7. Customer extensions
 
-Hợp đồng cần xác định quyền đối với DSL model, plugin và extension do khách hàng tạo. Không mặc định công ty sở hữu mọi nội dung do khách hàng viết.
+Contracts must define rights to DSL models, plugins, and extensions created by customers. Do not assume the company owns all content written by customers.
 
 ### 16.8. Legal review
 
-Thay đổi license, chuyển repository hoặc phân phối binary có thể cần review pháp lý. Language owner phối hợp nhưng không tự thay thế vai trò pháp lý.
+License changes, repository transfers, or binary distribution may require legal review. The language owner coordinates but does not replace legal counsel.
 
-## 17. Community và đóng góp
+## 17. Community and contributions
 
 ### 17.1. Contribution guide
 
-Nêu cách mở issue, tạo proposal, gửi pull request, chạy test và tuân thủ code style.
+Explain how to open issues, create proposals, submit pull requests, run tests, and adhere to code style.
 
 ### 17.2. Code of conduct
 
-Dự án cộng đồng cần quy tắc ứng xử và quy trình xử lý vi phạm để giữ môi trường cộng tác an toàn.
+Community projects need a code of conduct and an enforcement process to maintain a safe collaborative environment.
 
 ### 17.3. Review policy
 
-Xác định ai có quyền approve và merge, yêu cầu review cho spec change và cách xử lý khi reviewer không đồng thuận.
+Define who has approve and merge rights, review requirements for spec changes, and how to resolve reviewer disagreements.
 
 ### 17.4. Maintainer succession
 
-Không để một người duy nhất nắm toàn bộ quyền phát hành hoặc kiến thức. Có maintainer dự phòng và quy trình chuyển giao quyền.
+Do not let a single individual hold all release rights or knowledge. Maintain backup maintainers and a permission handover process.
 
 ### 17.5. Community feedback
 
-Theo dõi issue, discussion, adoption và plugin ecosystem. Cần phân biệt số lượng yêu cầu với nhu cầu có giá trị dài hạn.
+Monitor issues, discussions, adoption, and the plugin ecosystem. Distinguish sheer request volume from needs with long-term value.
 
 ### 17.6. Governance transparency
 
-Ghi decision, roadmap và release plan ở nơi người liên quan có thể truy cập theo policy.
+Record decisions, roadmaps, and release plans where stakeholders can access them per policy.
 
-## 18. Quản trị rủi ro key-person dependency
+## 18. Managing key-person dependency risk
 
 ### 18.1. Bus factor
 
-Bus factor thấp khi chỉ một hoặc hai người biết cách build, release hoặc giải thích semantics quan trọng. Nếu họ rời nhóm, DSL có thể ngừng phát triển.
+The bus factor is low when only one or two people know how to build, release, or explain critical semantics. If they leave the team, DSL development may stall.
 
 ### 18.2. Documentation of operations
 
-Ghi rõ cách:
-- Build compiler.
-- Tạo release.
-- Ký package.
-- Cập nhật registry.
-- Phục hồi build.
-- Xử lý security report.
-- Thực hiện migration.
+Clearly document how to:
+- Build the compiler.
+- Create a release.
+- Sign packages.
+- Update registries.
+- Recover failed builds.
+- Handle security reports.
+- Perform migrations.
 
 ### 18.3. Shared ownership
 
-Có ít nhất hai maintainer hiểu mỗi thành phần quan trọng. Review và pair work giúp phân tán kiến thức.
+Have at least two maintainers who understand each critical component. Reviews and pair work help distribute knowledge.
 
 ### 18.4. Succession plan
 
-Chỉ định người hoặc nhóm kế nhiệm nếu owner rời vai trò. Quyền repository, registry, signing và domain knowledge cần có cách chuyển giao.
+Designate a successor person or team if an owner steps down. Repository permissions, registries, signing keys, and domain knowledge must have a handover path.
 
 ### 18.5. Access recovery
 
-Tài khoản dịch vụ, signing key và registry access cần được quản lý bằng tổ chức, không gắn với tài khoản cá nhân duy nhất.
+Service accounts, signing keys, and registry access should be managed organizationally rather than tied to a single personal account.
 
-## 19. Lifecycle và end-of-life
+## 19. Lifecycle and end-of-life
 
-### 19.1. Các giai đoạn vòng đời
+### 19.1. Lifecycle stages
 
-Một DSL có thể trải qua:
-1. Incubation: thử nghiệm ý tưởng.
-2. Experimental: có người dùng nhưng API còn thay đổi.
-3. Stable: semantics và support được cam kết.
-4. Maintenance: chủ yếu sửa lỗi và bảo mật.
-5. Deprecated: khuyến nghị chuyển đổi.
-6. End-of-life: ngừng hỗ trợ.
+A DSL may progress through:
+1. Incubation: experimenting with ideas.
+2. Experimental: has users, though APIs still change.
+3. Stable: semantics and support are committed.
+4. Maintenance: primarily bug fixes and security patches.
+5. Deprecated: migration recommended.
+6. End-of-life: support ended.
 
-### 19.2. Tiêu chí chuyển giai đoạn
+### 19.2. Stage transition criteria
 
-Dựa trên:
-- Mức độ ổn định.
-- Số consumer.
-- Test và documentation.
-- Năng lực support.
+Based on:
+- Stability level.
+- Number of consumers.
+- Tests and documentation.
+- Support capacity.
 - Security posture.
 - Roadmap.
-- Khả năng thay thế.
+- Availability of replacements.
 
 ### 19.3. End-of-life
 
-Thông báo EOL cần nêu:
-- Version bị ảnh hưởng.
-- Ngày kết thúc hỗ trợ.
-- Security update cuối cùng nếu biết.
-- Đường nâng cấp.
-- Export hoặc migration option.
-- Nơi lưu artifact và documentation.
+An EOL notice must state:
+- Affected versions.
+- End-of-support date.
+- Final security update, if known.
+- Upgrade path.
+- Export or migration options.
+- Where artifacts and documentation are archived.
 
 ### 19.4. Archival
 
-Khi ngừng phát triển, lưu source, spec, build instructions, release artifacts và decision history. Repository có thể chuyển read-only.
+When development ceases, preserve source, specs, build instructions, release artifacts, and decision history. The repository may be switched to read-only.
 
 ### 19.5. Abandonment
 
-Nếu không còn nguồn lực, tổ chức cần quyết định chuyển ownership, fork, chuyển sang dự án khác hoặc ngừng sử dụng. Không nên để sản phẩm ở trạng thái không ai chịu trách nhiệm nhưng vẫn được coi là supported.
+If resources are no longer available, the organization must decide whether to transfer ownership, fork, migrate to another project, or discontinue use. A product should never be left with no accountable party while still considered supported.
 
 ### 19.6. Data and model continuity
 
-Nếu DSL lưu model hoặc dữ liệu quan trọng, EOL cần có export format và thời gian chuyển đổi để consumer không mất khả năng đọc tài sản cũ.
+If the DSL stores critical models or data, EOL must include an export format and transition window so consumers do not lose the ability to read legacy assets.
 
-## 20. Đo lường hiệu quả governance
+## 20. Measuring governance effectiveness
 
 ### 20.1. Adoption
 
-Theo dõi số dự án, nhóm, model, plugin hoặc execution đang sử dụng DSL. Số lượng cần được diễn giải theo phạm vi và mức độ hoạt động.
+Track the number of projects, teams, models, plugins, or executions using the DSL. Counts should be interpreted alongside scope and activity levels.
 
 ### 20.2. Change lead time
 
-Đo thời gian từ proposal đến decision và từ decision đến release. Thời gian quá dài có thể cho thấy governance bottleneck.
+Measure the time from proposal to decision and from decision to release. Excessive lead times may indicate a governance bottleneck.
 
 ### 20.3. Compatibility incidents
 
-Theo dõi số lỗi do breaking change, migration thất bại hoặc compiler/runtime mismatch.
+Track defects caused by breaking changes, failed migrations, or compiler/runtime mismatches.
 
 ### 20.4. Support health
 
-Đo thời gian phản hồi issue, số issue tồn đọng, thời gian sửa bug và thời gian xử lý vulnerability.
+Measure issue response time, issue backlog, bug fix turnaround time, and vulnerability remediation time.
 
 ### 20.5. Release health
 
-Theo dõi release frequency, rollback, hotfix và mức độ sử dụng release candidate.
+Monitor release frequency, rollbacks, hotfixes, and release candidate usage.
 
 ### 20.6. Documentation health
 
-Theo dõi ví dụ không chạy được, tài liệu thiếu version và câu hỏi hỗ trợ lặp lại.
+Track broken examples, unversioned documentation, and repeated support questions.
 
 ### 20.7. Ownership health
 
-Theo dõi số maintainer, bus factor, quyền truy cập dự phòng và trạng thái succession plan.
+Monitor maintainer count, bus factor, backup access rights, and succession plan status.
 
-### 20.8. Metrics không phải mục tiêu tự thân
+### 20.8. Metrics are not goals in themselves
 
-Không tối ưu số lượng release hoặc issue đóng nếu điều đó làm giảm chất lượng quyết định. Metrics cần giúp phát hiện vấn đề và hỗ trợ thảo luận, không thay thế judgment.
+Do not optimize release counts or closed issues if doing so lowers decision quality. Metrics should help surface problems and inform discussions, not replace judgment.
 
-## 21. Ví dụ: mô hình ownership cho DSL chính sách nội bộ
+## 21. Example: ownership model for an internal policy DSL
 
-Giả sử một tổ chức có DSL dùng chung để mô tả chính sách đơn hàng, thanh toán và phê duyệt.
+Suppose an organization uses a shared DSL to describe order, payment, and approval policies.
 
-### 21.1. Cấu trúc vai trò
+### 21.1. Role structure
 
-- Platform Language Team giữ grammar, compiler, runtime và plugin API.
-- Domain Council đại diện nhóm thương mại, thanh toán và rủi ro.
-- Security Owner quản lý threat model và vulnerability response.
-- Documentation Maintainer duy trì reference và migration guide.
-- Release Manager phát hành compiler/runtime và package.
+- Platform Language Team maintains the grammar, compiler, runtime, and plugin API.
+- Domain Council represents commerce, payments, and risk teams.
+- Security Owner manages threat models and vulnerability response.
+- Documentation Maintainer maintains references and migration guides.
+- Release Manager releases the compiler/runtime and packages.
 
-### 21.2. Quyền quyết định
+### 21.2. Decision rights
 
-Thay đổi spelling hoặc typo trong tài liệu do maintainer xử lý. Thêm built-in function cần RFC và domain review. Thay đổi evaluation order cần architect, owner và domain council phê duyệt vì có thể ảnh hưởng kết quả hiện tại.
+Spelling or typo fixes in documentation are handled by the maintainer. Adding a built-in function requires an RFC and domain review. Changing evaluation order requires approval from the architect, owner, and domain council because it can affect existing results.
 
 ### 21.3. Release policy
 
-DSL có major version khi thay semantics không tương thích. Minor version thêm feature mới không phá source cũ. Patch version sửa lỗi. Runtime và plugin API có version riêng nhưng công bố compatibility matrix.
+The DSL increments its major version on incompatible semantic changes. Minor versions add new features without breaking existing source. Patch versions fix bugs. The runtime and plugin API have separate versions, accompanied by a published compatibility matrix.
 
 ### 21.4. Deprecation
 
-Nếu một built-in function cũ không còn phù hợp:
-1. Công bố replacement.
-2. Thêm warning từ một version.
-3. Cung cấp migration example hoặc codemod.
-4. Theo dõi usage.
-5. Loại bỏ trong major version theo support policy.
+If an old built-in function is no longer suitable:
+1. Announce the replacement.
+2. Add a warning starting in a specific version.
+3. Provide migration examples or a codemod.
+4. Track usage.
+5. Remove it in a major version per support policy.
 
 ### 21.5. Succession
 
-Có ít nhất hai maintainer có quyền release. Build pipeline, signing key và registry access do tổ chức quản lý. Decision log và conformance suite được lưu trong repository.
+At least two maintainers hold release permissions. Build pipelines, signing keys, and registry access are organization-managed. Decision logs and the conformance suite are stored in the repository.
 
-Mô hình này giúp các nhóm miền đóng góp kiến thức mà vẫn giữ một bộ semantics thống nhất.
+This model allows domain teams to contribute knowledge while maintaining a unified set of semantics.
 
-## 22. Những sai lầm thường gặp
+## 22. Common pitfalls
 
-### 22.1. Không chỉ định owner
+### 22.1. Failing to designate an owner
 
-Khi không ai accountable, quyết định bị trì hoãn hoặc mỗi nhóm tự làm theo cách riêng. Cần ghi owner và người thay thế.
+When no one is accountable, decisions stall or each team improvises differently. Record both an owner and a backup.
 
-### 22.2. Một người kiểm soát mọi thứ
+### 22.2. One person controls everything
 
-Một cá nhân duy nhất có thể trở thành bottleneck và single point of failure. Cần phân quyền theo lĩnh vực và chia sẻ kiến thức.
+A single individual can become a bottleneck and a single point of failure. Delegate authority by area and share knowledge.
 
-### 22.3. Nhầm implementation với đặc tả
+### 22.3. Confusing implementation with specification
 
-Hành vi hiện tại của compiler không nhất thiết là semantics chính thức. Cần normative specification và conformance tests.
+Current compiler behavior is not necessarily the official semantics. Maintain a normative specification and conformance tests.
 
-### 22.4. Thay đổi không có RFC hoặc decision record
+### 22.4. Changes without RFCs or decision records
 
-Thay đổi quan trọng qua commit riêng lẻ khiến consumer không biết lý do và tác động. Cần quy trình tương xứng với mức rủi ro.
+Significant changes made via isolated commits leave consumers unaware of rationale and impact. Use a process proportionate to the risk level.
 
-### 22.5. Không quản lý compatibility
+### 22.5. Failing to manage compatibility
 
-Thêm cú pháp hoặc đổi semantics có thể làm source cũ thay kết quả. Cần compatibility matrix, deprecation và migration policy.
+Adding syntax or changing semantics can alter results for existing source code. Maintain a compatibility matrix, deprecation process, and migration policy.
 
-### 22.6. Không có security owner
+### 22.6. No security owner
 
-Lỗ hổng trong parser, runtime hoặc plugin có thể không được xử lý đúng thời hạn. Cần security contact và response process.
+Vulnerabilities in the parser, runtime, or plugins may go unaddressed within acceptable timeframes. Establish a security contact and response process.
 
-### 22.7. Không duy trì tài liệu
+### 22.7. Not maintaining documentation
 
-Tài liệu lỗi thời làm người dùng dựa vào behavior không còn được hỗ trợ. Documentation cần được release cùng implementation.
+Outdated documentation leads users to rely on unsupported behavior. Documentation must be released alongside the implementation.
 
-### 22.8. Không có succession plan
+### 22.8. No succession plan
 
-Nếu chỉ một người biết cách phát hành hoặc giải thích semantics, DSL có thể bị đình trệ khi người đó rời tổ chức.
+If only one person knows how to release or explain semantics, the DSL can stall when that person leaves the organization.
 
-### 22.9. Không xác định quyền sở hữu trí tuệ
+### 22.9. Unclear intellectual property rights
 
-Code, spec và plugin có thể chịu license khác nhau. Không làm rõ quyền đóng góp và phân phối có thể tạo rủi ro pháp lý.
+Code, specs, and plugins may be subject to different licenses. Failing to clarify contribution and distribution rights creates legal risk.
 
-### 22.10. Không công bố EOL
+### 22.10. Not announcing EOL
 
-Người dùng có thể tiếp tục triển khai version không còn security update. EOL cần được thông báo sớm và có migration path.
+Users may continue deploying versions that no longer receive security updates. EOL must be announced early with a clear migration path.
 
-## 23. Quy trình thiết lập language ownership
+## 23. Process for establishing language ownership
 
-Một quy trình triển khai có thể gồm:
-1. **Lập inventory tài sản:** spec, source, compiler, runtime, plugin, tooling, docs và registry.
-2. **Xác định mục tiêu và scope:** DSL phục vụ miền nào, nhóm người dùng nào và những gì nằm ngoài scope.
-3. **Chỉ định accountable owner:** có người chịu trách nhiệm cuối cùng và người dự phòng.
-4. **Phân vai maintainer:** architect, spec, implementation, security, documentation và release.
-5. **Viết language charter:** mục tiêu, design principles, compatibility và support policy.
-6. **Thiết lập governance:** RFC, review, decision rights, ADR và escalation.
-7. **Quản lý đặc tả:** normative spec, grammar version và conformance suite.
-8. **Thiết lập release policy:** versioning, release train, RC, artifact signing và rollback.
-9. **Thiết lập security process:** vulnerability reporting, response và dependency policy.
-10. **Thiết lập contribution/IP policy:** license, CLA/DCO và quyền đối với extension.
-11. **Quản lý deprecation/EOL:** notice period, migration tooling và archival.
-12. **Giảm key-person risk:** nhiều maintainer, runbook và access recovery.
-13. **Theo dõi metrics:** adoption, compatibility, support, release và ownership health.
-14. **Review governance định kỳ:** điều chỉnh vai trò khi quy mô hoặc mức độ quan trọng của DSL thay đổi.
+An implementation process may include:
+1. **Inventory assets:** spec, source, compiler, runtime, plugins, tooling, docs, and registry.
+2. **Define goals and scope:** which domain the DSL serves, which user groups, and what is out of scope.
+3. **Assign an accountable owner:** establish ultimate accountability and a backup.
+4. **Assign maintainer roles:** architect, spec, implementation, security, documentation, and release.
+5. **Write a language charter:** goals, design principles, compatibility, and support policy.
+6. **Establish governance:** RFCs, reviews, decision rights, ADRs, and escalation.
+7. **Manage the specification:** normative spec, grammar versioning, and conformance suite.
+8. **Establish release policy:** versioning, release train, RCs, artifact signing, and rollback.
+9. **Establish security process:** vulnerability reporting, response, and dependency policy.
+10. **Establish contribution/IP policy:** license, CLA/DCO, and rights over extensions.
+11. **Manage deprecation/EOL:** notice periods, migration tooling, and archival.
+12. **Mitigate key-person risk:** multiple maintainers, runbooks, and access recovery.
+13. **Track metrics:** adoption, compatibility, support, release, and ownership health.
+14. **Review governance periodically:** adjust roles as the scale or criticality of the DSL evolves.
 
-## 24. Câu hỏi tự đánh giá
+## 24. Self-assessment questions
 
-1. Language ownership khác authorship và maintenance như thế nào?
-2. Những tài sản nào thuộc phạm vi ownership của một DSL?
-3. Centralized, federated và community governance khác nhau ra sao?
-4. Language Owner, Architect và Specification Maintainer có trách nhiệm gì?
-5. Language charter cần mô tả những nội dung nào?
-6. Decision rights giúp tránh tình trạng gì?
-7. RFC và ADR được dùng trong những trường hợp nào?
-8. Vì sao cần phân biệt normative specification với tutorial?
-9. Reference implementation và conformance suite hỗ trợ governance như thế nào?
-10. Source compatibility khác behavioral compatibility ra sao?
-11. Deprecation cần có những bước nào?
-12. Ai chịu trách nhiệm security response?
-13. CLA, DCO và license giải quyết những vấn đề gì?
-14. Bus factor thấp tạo rủi ro gì cho DSL?
-15. End-of-life cần thông báo và lưu trữ những gì?
-16. Metrics nào giúp đánh giá sức khỏe governance?
+1. How does language ownership differ from authorship and maintenance?
+2. Which assets fall within the ownership scope of a DSL?
+3. How do centralized, federated, and community governance differ?
+4. What are the responsibilities of the Language Owner, Architect, and Specification Maintainer?
+5. What contents should a language charter describe?
+6. What problems do clear decision rights help prevent?
+7. In what scenarios are RFCs and ADRs used?
+8. Why is it important to distinguish a normative specification from a tutorial?
+9. How do a reference implementation and a conformance suite support governance?
+10. How does source compatibility differ from behavioral compatibility?
+11. What steps should a deprecation process include?
+12. Who is responsible for security response?
+13. What issues do CLAs, DCOs, and licenses address?
+14. What risks does a low bus factor pose to a DSL?
+15. What must be announced and preserved upon end-of-life?
+16. Which metrics help evaluate governance health?
 
-## Kết luận
+## Conclusion
 
-Sở hữu ngôn ngữ là mô hình trách nhiệm đối với toàn bộ vòng đời của DSL: từ mục tiêu, đặc tả, implementation và tooling đến compatibility, security, support và end-of-life. Language owner cần có quyền quyết định rõ, nhưng công việc được chia sẻ với architect, maintainer, domain expert, security owner, documentation owner và release manager.
+Language ownership is an accountability model covering the entire DSL lifecycle: from goals, specification, implementation, and tooling to compatibility, security, support, and end-of-life. The language owner needs clear decision authority, while execution is shared with architects, maintainers, domain experts, security owners, documentation owners, and release managers.
 
-Một mô hình ownership bền vững có language charter, nguồn đặc tả chính thức, quy trình RFC và decision record, versioning policy, conformance suite, release process, security response và kế hoạch succession. Deprecation và EOL phải được công bố với thời gian chuyển đổi phù hợp. Khi trách nhiệm, quyền quyết định và lịch sử thay đổi minh bạch, DSL có thể phát triển theo nhu cầu người dùng mà vẫn giữ semantics nhất quán, giảm rủi ro phụ thuộc cá nhân và duy trì được giá trị lâu dài cho tổ chức.
+A sustainable ownership model includes a language charter, an official specification source, an RFC and decision record process, a versioning policy, a conformance suite, a release process, a security response workflow, and a succession plan. Deprecation and EOL must be announced with adequate transition windows. When responsibilities, decision rights, and change history are transparent, a DSL can evolve with user needs while keeping semantics consistent, reducing key-person risk, and delivering long-term value to the organization.

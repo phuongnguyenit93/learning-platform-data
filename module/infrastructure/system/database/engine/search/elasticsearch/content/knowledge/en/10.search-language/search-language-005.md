@@ -1,46 +1,46 @@
-# Tách trường theo ngôn ngữ và lựa chọn analyzer tương ứng
+# Separating Fields by Language and Selecting Corresponding Analyzers
 
-## 1. Bài toán tìm kiếm đa ngôn ngữ
+## 1. The Multilingual Search Problem
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, Elasticsearch phục vụ lập chỉ mục document, tìm kiếm toàn văn, Query DSL, đánh giá relevance scoring, aggregation, vector search và kết nối từ Java hoặc Spring Data Elasticsearch. Khi hệ thống phục vụ nhiều ngôn ngữ, cùng một sản phẩm hoặc bài viết có thể có bản tiếng Việt, tiếng Anh và các bản dịch khác. Mỗi ngôn ngữ có cách tách từ, từ dừng, biến đổi hình thái và cách viết khác nhau. Một analyzer duy nhất thường không thể đáp ứng tốt mọi nội dung.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, Elasticsearch powers document indexing, full-text search, Query DSL, relevance scoring evaluation, aggregations, vector search, and integration from Java or Spring Data Elasticsearch. When a system serves multiple languages, a single product or article may have a Vietnamese version, an English version, and other translations. Each language has distinct word segmentation, stop words, morphological inflection, and orthography. A single analyzer usually cannot handle all content well.
 
-Ví dụ sản phẩm có hai bản tiêu đề:
+Example product with two title translations:
 
-| Ngôn ngữ | Tiêu đề |
+| Language | Title |
 | --- | --- |
-| Tiếng Việt (`vi`) | `Giày chạy bộ nhẹ` |
-| Tiếng Anh (`en`) | `Lightweight running shoes` |
+| Vietnamese (`vi`) | `Giày chạy bộ nhẹ` |
+| English (`en`) | `Lightweight running shoes` |
 
-Người dùng gõ `running`, `run` hoặc `giày chạy`. Với tiếng Anh, analyzer `english` có cơ chế stemming để kết nối một số biến thể từ như `running` và `run`. Với tiếng Việt, Elasticsearch không có analyzer dựng sẵn tên `vietnamese` trong bộ language analyzer chuẩn; `standard` là điểm xuất phát để thử nghiệm, nhưng thường chỉ tách theo ranh giới Unicode mà chưa hiểu đầy đủ các từ nhiều âm tiết như `chạy bộ`.
+Users type `running`, `run`, or `giày chạy`. For English, the `english` analyzer provides stemming to connect inflectional variants such as `running` and `run`. For Vietnamese, Elasticsearch does not include a built-in analyzer named `vietnamese` in its standard language analyzer suite; `standard` is a starting point for experimentation, though it generally splits on Unicode word boundaries without fully understanding multi-syllable words like `chạy bộ`.
 
-**Mục tiêu bài học:** tổ chức dữ liệu thành **field riêng theo ngôn ngữ** để mỗi field có analyzer thích hợp; chọn field truy vấn theo ngôn ngữ của người dùng; thiết kế fallback, kiểm tra relevancy và bảo trì mapping khi bổ sung ngôn ngữ.
+**Lesson objective:** organize data into **separate fields per language** so each field has an appropriate analyzer; select query fields based on the user's language; design fallbacks, evaluate relevance, and maintain mappings as languages are added.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt ngôn ngữ gốc của document, ngôn ngữ bản dịch và ngôn ngữ câu truy vấn.
-2. Thiết kế mapping có `title.vi`, `title.en`, `description.vi`, `description.en` với analyzer tương ứng.
-3. Phân biệt **field chứa bản dịch khác nhau** với **multi-field dùng nhiều analyzer cho cùng một giá trị**.
-4. Dùng `_analyze`, `match`, `multi_match` và `bool` để kiểm chứng truy vấn theo locale.
-5. Quyết định khi nào dùng tìm kiếm trong một ngôn ngữ, truy vấn fallback, lọc theo ngôn ngữ nguồn hoặc cần dịch truy vấn.
-6. Biết giới hạn của `standard` trên tiếng Việt và khi nào cần custom analyzer, pipeline tách từ hoặc index mới.
+1. Distinguish a document's source language, translation languages, and query language.
+2. Design mappings containing `title.vi`, `title.en`, `description.vi`, and `description.en` with corresponding analyzers.
+3. Distinguish **fields holding different translations** from **multi-fields applying multiple analyzers to the same value**.
+4. Use `_analyze`, `match`, `multi_match`, and `bool` to verify locale-targeted queries.
+5. Decide when to search within a single language, query fallbacks, filter by source language, or translate the query.
+6. Understand the limits of `standard` on Vietnamese and when custom analyzers, word-segmentation pipelines, or new indices are needed.
 
-## 2. Tách ba khái niệm “ngôn ngữ”
+## 2. Separating Three “Language” Concepts
 
-Trong một hệ thống đa ngôn ngữ, ba thông tin sau không nhất thiết giống nhau:
+In a multilingual system, the following three attributes are not necessarily identical:
 
-| Khái niệm | Ví dụ | Được dùng để làm gì? |
+| Concept | Example | Used for |
 | --- | --- | --- |
-| **Ngôn ngữ nguồn** (`source_language`) | Tác giả viết nội dung gốc bằng `vi` | Lưu metadata, lọc theo nguồn xuất bản hoặc áp dụng chính sách nội dung. |
-| **Ngôn ngữ bản dịch** | Một document có cả `title.vi` và `title.en` | Chọn analyzer và lựa chọn bản hiển thị phù hợp người đọc. |
-| **Ngôn ngữ truy vấn** | Người dùng chọn giao diện `en` và gõ `running shoes` | Chọn nhóm field cần tìm và cách xử lý câu truy vấn. |
+| **Source language** (`source_language`) | Author wrote the original content in `vi` | Storing metadata, filtering by original publication source, or applying content policies. |
+| **Translation language** | One document has both `title.vi` and `title.en` | Selecting analyzers and choosing the right display version for the reader. |
+| **Query language** | User selects `en` UI and types `running shoes` | Selecting which field group to search and how to process the query. |
 
-Một document có `source_language: "vi"` vẫn có thể có bản dịch `title.en` hợp lệ. Vì vậy, **lọc `source_language=vi` không tương đương tìm trong các field tiếng Việt**. Nếu ứng dụng muốn cho người dùng tìm mọi nội dung đã dịch sang tiếng Việt, chỉ định `title.vi`/`description.vi` có thể là đủ; filter theo `source_language` chỉ cần khi nghiệp vụ muốn ưu tiên hoặc giới hạn văn bản gốc.
+A document with `source_language: "vi"` can still have a valid `title.en` translation. Therefore, **filtering `source_language=vi` is not equivalent to searching Vietnamese fields**. If the application wants users to find all content translated into Vietnamese, targeting `title.vi`/`description.vi` may suffice; filtering on `source_language` is only needed when business logic intends to prioritize or restrict to original source texts.
 
-Mã ngôn ngữ nên được chuẩn hóa từ phía ứng dụng (ví dụ `vi`, `en`, `fr`; nếu cần phân biệt vùng có thể dùng mã theo chuẩn BCP 47 như `pt-BR` ở metadata). Tên field trong ví dụ dùng một tập mã cố định để dễ kiểm soát mapping. **Không nối trực tiếp chuỗi locale không được kiểm tra từ người dùng vào đường dẫn field**: hãy đối chiếu với whitelist ngôn ngữ mà ứng dụng hỗ trợ.
+Language codes should be normalized by the application (e.g., `vi`, `en`, `fr`; if regional distinction is needed, BCP 47 codes like `pt-BR` can be used in metadata). Field names in examples use a fixed code set to keep mappings controllable. **Never concatenate unvalidated user-supplied locale strings directly into field paths**: validate against an application-supported language whitelist.
 
-## 3. Hai cách thường bị nhầm: field theo ngôn ngữ và multi-field
+## 3. Two Commonly Confused Patterns: Language-Separated Fields vs. Multi-Fields
 
-### 3.1. Field khác nhau giữ các bản dịch khác nhau
+### 3.1. Different Fields Hold Different Translations
 
 Document:
 
@@ -55,16 +55,16 @@ Document:
 }
 ```
 
-Mapping được thiết kế:
+Designed mapping:
 
-- `title.vi` là `text`, phân tích bằng analyzer lựa chọn cho tiếng Việt.
-- `title.en` là `text`, phân tích bằng `english`.
+- `title.vi` is `text`, analyzed by the chosen Vietnamese analyzer.
+- `title.en` is `text`, analyzed by `english`.
 
-Giá trị của hai field **không giống nhau**; đây là hai bản dịch. Khi ứng dụng tìm tiếng Anh, nó chọn `title.en`. Khi tìm tiếng Việt, nó chọn `title.vi`. Có thể có document chỉ có một bản dịch; field còn lại được xem là thiếu cho tới khi quá trình dịch bổ sung.
+The values of the two fields **are not identical**; they are two translations. When the application searches in English, it queries `title.en`. When searching in Vietnamese, it queries `title.vi`. A document may have only one translation; the other field is considered absent until translation backfills it.
 
-### 3.2. Multi-field tạo nhiều cách phân tích **cùng một** giá trị
+### 3.2. Multi-Fields Create Multiple Analyses of **the Same** Value
 
-Ví dụ khác:
+Another example:
 
 ```json
 {
@@ -88,51 +88,51 @@ Ví dụ khác:
 }
 ```
 
-Ở đây cả `title`, `title.english` và `title.raw` đều được tạo từ **cùng một giá trị `_source.title`**, chứ không phải các bản dịch. Cách này có ích khi muốn thử hai chiến lược analyzer hoặc thêm keyword để sort/aggregation. Nó **không** tự dịch `"Giày chạy bộ"` thành `"Running shoes"`. Nếu đem analyzer `english` áp lên văn bản tiếng Việt, kết quả cũng không trở thành tiếng Anh.
+Here `title`, `title.english`, and `title.raw` are all generated from **the exact same `_source.title` value**, not different translations. This is useful when testing two analyzer strategies or adding a `keyword` subfield for sorting/aggregations. It **does not** automatically translate `"Giày chạy bộ"` into `"Running shoes"`. Applying the `english` analyzer to Vietnamese text does not turn it into English either.
 
-| Yêu cầu | Cấu trúc phù hợp |
+| Requirement | Appropriate structure |
 | --- | --- |
-| Có bản dịch tiếng Việt và bản dịch tiếng Anh | Hai field độc lập `title.vi` và `title.en`. |
-| Cùng nội dung tiếng Anh cần tìm theo stem và so khớp nguyên văn | Multi-field `title.en` (`text` + `english`) và `title.en.raw` (`keyword`). |
-| Nhiều bản dịch, mỗi bản dịch vẫn cần cả full-text và exact sort | Dùng field theo ngôn ngữ, rồi thêm keyword subfield cho từng field cần sort/group. |
-| Muốn tự động dịch truy vấn hoặc nội dung | Cần pipeline dịch hoặc cơ chế tìm kiếm đa ngôn ngữ riêng; multi-field/analyzer không tự thực hiện dịch. |
+| Have both Vietnamese and English translations | Two independent fields `title.vi` and `title.en`. |
+| Same English content needs stemmed search and exact match | Multi-field `title.en` (`text` + `english`) and `title.en.raw` (`keyword`). |
+| Multiple translations, each needing both full-text and exact sort | Use language-separated fields, then add a `keyword` subfield under each field needing sort/group. |
+| Want automatic query or content translation | Requires a translation pipeline or dedicated cross-lingual retrieval; multi-fields/analyzers do not translate. |
 
-### 3.3. Mô hình có field theo ngôn ngữ
+### 3.3. Language-Separated Field Model
 
 ```mermaid
 flowchart TD
-    D["Document sản phẩm"] --> V["title.vi<br/>standard / analyzer tiếng Việt"]
+    D["Product document"] --> V["title.vi<br/>standard / Vietnamese analyzer"]
     D --> E["title.en<br/>english"]
     D --> VD["description.vi<br/>standard"]
     D --> ED["description.en<br/>english"]
-    Q["Query + locale"] --> R{"Locale hỗ trợ?"}
+    Q["Query + locale"] --> R{"Supported locale?"}
     R -->|"vi"| V
     R -->|"en"| E
-    R -->|"khác"| F["Fallback có kiểm soát"]
-    V --> S["_search và tính điểm theo field"]
+    R -->|"other"| F["Controlled fallback"]
+    V --> S["_search and field-level scoring"]
     E --> S
     VD --> S
     ED --> S
 ```
 
-Sơ đồ chỉ thể hiện việc **định tuyến field**. Bản thân Elasticsearch không tự nhận diện ngôn ngữ, dịch nội dung hoặc chuyển câu truy vấn tiếng Việt sang tiếng Anh chỉ vì mapping chứa nhiều field.
+The diagram depicts only **field routing**. Elasticsearch itself does not detect languages, translate content, or convert a Vietnamese query into English simply because a mapping defines multiple fields.
 
-## 4. Chọn analyzer cho từng ngôn ngữ
+## 4. Choosing an Analyzer for Each Language
 
-Analyzer quyết định term tạo ra từ văn bản. Analyzer ở thời điểm index và analyzer ở thời điểm search cần tương thích để truy vấn tìm được các term đã lập chỉ mục.
+Analyzers determine the terms generated from text. Index-time and search-time analyzers must be compatible so queries match indexed terms.
 
-| Ngôn ngữ/loại dữ liệu | Lựa chọn ban đầu | Vì sao và giới hạn |
+| Language / data type | Starting choice | Rationale and limitations |
 | --- | --- | --- |
-| Tiếng Anh tự nhiên | `english` | Có stop words/stemming tiếng Anh; giúp tìm biến thể của từ nhưng có thể gom những từ nghiệp vụ cần giữ riêng. |
-| Tiếng Pháp | `french` | Các thành phần phân tích phù hợp tiếng Pháp; cần thử dữ liệu thật và tên riêng. |
-| Tiếng Đức | `german` | Hỗ trợ biến thể hình thái tiếng Đức; nên kiểm tra từ ghép, thuật ngữ kỹ thuật và tên thương hiệu. |
-| Tiếng Việt | `standard` làm baseline | Giữ dấu và tách token theo Unicode, nhưng có thể tách một từ ghép nhiều âm tiết thành nhiều token. Cần đánh giá tokenizer tiếng Việt chuyên biệt nếu yêu cầu cao. |
-| Mã sản phẩm, quốc gia, category code, `source_language` | **Mapping `keyword`** | Giữ giá trị để lọc chính xác, sorting và aggregation; không cần stemming. |
-| Bản dịch mà người dùng vừa muốn full-text vừa muốn sort | `text` với analyzer của ngôn ngữ, thêm subfield `keyword` | Phân tách nhu cầu tìm theo từ và nhu cầu dùng nguyên chuỗi. |
+| Natural English | `english` | Provides English stop words/stemming; finds word inflections, though it may conflate domain terms meant to stay distinct. |
+| French | `french` | Analysis components tailored to French; test on real data and proper nouns. |
+| German | `german` | Handles German morphological variants; inspect compound words, technical terms, and brand names. |
+| Vietnamese | `standard` as baseline | Preserves diacritics and splits on Unicode boundaries, but may break multi-syllable compounds into multiple tokens. Evaluate a dedicated Vietnamese tokenizer if requirements are high. |
+| Product codes, country codes, category codes, `source_language` | **`keyword` mapping** | Preserves exact values for filtering, sorting, and aggregations; no stemming needed. |
+| Translation needing both full-text and sorting | `text` with language analyzer, plus `keyword` subfield | Separates word-level search from full-string operations. |
 
-**Lưu ý cho tiếng Việt:** `"học máy"`, `"máy học"`, `"điện thoại"` là các ví dụ cho thấy không thể suy luận mọi ranh giới từ bằng dấu cách. ASCII folding còn có thể khiến các từ khác dấu bị nhập làm một. Không nên mặc định bỏ dấu, dịch thuật tự động hoặc áp dụng stemming tiếng Anh cho toàn bộ nội dung tiếng Việt. Nếu dùng plugin tokenizer hoặc dịch vụ xử lý ngôn ngữ bên ngoài, phải quản lý phiên bản, chất lượng, chi phí và khả năng tái lập khi index lại.
+**Note for Vietnamese:** `"học máy"`, `"máy học"`, and `"điện thoại"` illustrate why word boundaries cannot be inferred purely from spaces. ASCII folding can also merge words that differ only by diacritics. Never blindly strip diacritics, apply automatic translation, or run English stemming across Vietnamese content. If using tokenizer plugins or external NLP services, manage versioning, quality, cost, and reindex reproducibility.
 
-### 4.1. Dùng `_analyze` để thử mà chưa tạo index
+### 4.1. Using `_analyze` to Test Before Creating an Index
 
 ```http
 POST /_analyze
@@ -160,17 +160,17 @@ POST /_analyze
 }
 ```
 
-Quan sát mảng `tokens` của response, đặc biệt `token` và `position`. Ví dụ với `english`, `running` thường được stem về `run`; với `standard`, `running` vẫn là `running`. Các token cụ thể phải được kiểm tra trên phiên bản Elasticsearch đang chạy; không thay việc chạy thử bằng kết luận chỉ dựa trên tên analyzer.
+Inspect the response `tokens` array, especially `token` and `position`. For example, with `english`, `running` is typically stemmed to `run`; with `standard`, `running` remains `running`. Exact tokens must be verified on your running Elasticsearch version; never substitute assumptions from analyzer names for actual execution.
 
-## 5. Xây dựng mapping có bản dịch tiếng Việt và tiếng Anh
+## 5. Building a Mapping with Vietnamese and English Translations
 
-Tạo index `lab_search_lang_005` trong môi trường học tập. Trước khi chạy `PUT`, kiểm tra index có đang tồn tại hay không; nếu cùng tên được người khác sử dụng, chọn tên lab khác và thay nhất quán các request bên dưới.
+Create the index `lab_search_lang_005` in a learning environment. Before running `PUT`, check if the index already exists; if someone else uses the same name, pick a distinct lab name and apply it consistently across all requests below.
 
 ```http
 HEAD /lab_search_lang_005
 ```
 
-Nếu chưa tồn tại, tạo index với mapping tường minh:
+If it does not exist, create the index with an explicit mapping:
 
 ```http
 PUT /lab_search_lang_005
@@ -218,19 +218,19 @@ PUT /lab_search_lang_005
 }
 ```
 
-Giải thích những quyết định quan trọng:
+Explanation of key design decisions:
 
-- `title` và `description` là object chứa bản dịch; mỗi field con có **một analyzer index-time rõ ràng**. Các giá trị được đưa vào Lucene theo đúng mapping field mà chúng thuộc về.
-- `title.vi.raw` và `title.en.raw` chứa nguyên chuỗi cho sắp xếp/tổng hợp chính xác, không tự mang thứ tự từ điển theo locale; sắp xếp ngôn ngữ học có thể cần normalizer/ICU collation chuyên biệt.
-- `product_id`, `category`, `source_language` là `keyword` để dùng trong `term` filter hoặc aggregation.
-- `dynamic: strict` giúp phát hiện lỗi chính tả như `title.vn` hoặc mã ngôn ngữ chưa được khai báo, giảm nguy cơ vô tình tạo hàng trăm field không kiểm soát.
-- `number_of_replicas: 0` chỉ phù hợp ví dụ một node. Production cần thiết kế replica/availability theo nhu cầu.
+- `title` and `description` are objects holding translations; each child field has **an explicit index-time analyzer**. Values enter Lucene according to the mapping of the field they belong to.
+- `title.vi.raw` and `title.en.raw` store exact strings for exact sorting/aggregations, without automatically providing locale-aware alphabetical ordering; linguistic sorting may require dedicated normalizers/ICU collation.
+- `product_id`, `category`, and `source_language` are `keyword` for `term` filters or aggregations.
+- `dynamic: strict` catches typos like `title.vn` or undeclared language codes, reducing the risk of creating hundreds of uncontrolled fields.
+- `number_of_replicas: 0` is suitable only for a single-node example. Production requires replicas and availability settings matched to requirements.
 
-Khi thêm ngôn ngữ, ví dụ `fr`, có thể thêm field mới dưới `title.properties` và `description.properties` bằng Update Mapping API, nếu không xung đột với field cũ. Nhưng dữ liệu đã lập chỉ mục **không tự có bản dịch**; cần nguồn bản dịch thực tế và backfill/upsert. Đổi analyzer của field đã index dữ liệu thường đòi hỏi index mới và reindex.
+When adding a language such as `fr`, new fields can be added under `title.properties` and `description.properties` via the Update Mapping API, provided there are no conflicts with existing fields. However, already-indexed documents **do not automatically gain translations**; real translation data and backfill/upserts are needed. Changing the analyzer of a field that already has indexed data typically requires a new index and reindexing.
 
-## 6. Ghi dữ liệu mẫu với nhiều bản dịch
+## 6. Indexing Sample Data with Multiple Translations
 
-Ba document dưới đây có hai bản dịch tiêu đề/mô tả nhưng khác nhau ở `source_language`, giúp kiểm chứng tính độc lập của ngôn ngữ nguồn và bản dịch:
+The three documents below include both title/description translations while varying in `source_language`, verifying the independence of source language and translations:
 
 ```http
 PUT /lab_search_lang_005/_doc/p-101?refresh=wait_for
@@ -279,9 +279,9 @@ PUT /lab_search_lang_005/_doc/c-201?refresh=wait_for
 }
 ```
 
-Các ID cố định giúp chạy lại mà không tạo document trùng. Tham số `refresh=wait_for` chờ refresh để truy vấn tìm kiếm nhận được dữ liệu mới, phù hợp kiểm thử nhỏ; không nên buộc chờ trên mọi request trong workload ingest lớn nếu nghiệp vụ không yêu cầu.
+Fixed IDs allow re-running without creating duplicate documents. `refresh=wait_for` waits for a refresh so queries immediately see new data, suitable for small tests; avoid forcing waits on every request in high-throughput ingest workloads unless business logic requires it.
 
-Kiểm tra:
+Verify:
 
 ```http
 GET /lab_search_lang_005/_count
@@ -289,11 +289,11 @@ GET /lab_search_lang_005/_count
 GET /lab_search_lang_005/_mapping
 ```
 
-Kỳ vọng `_count.count = 3` trên index lab mới tạo. Nếu index đã có dữ liệu từ trước thì không nên áp dụng assertion này, cũng không được xóa index nếu chưa xác minh quyền sở hữu.
+`_count.count = 3` is expected on the newly created lab index. If the index already contained prior data, do not apply this assertion, and do not delete indices without verifying ownership.
 
-## 7. Kiểm chứng analyzer gắn với từng field
+## 7. Verifying the Analyzer Attached to Each Field
 
-Sau khi tạo mapping, gọi `POST /{index}/_analyze` với tên field cụ thể:
+After creating the mapping, call `POST /{index}/_analyze` with the specific field name:
 
 ```http
 POST /lab_search_lang_005/_analyze
@@ -315,13 +315,13 @@ POST /lab_search_lang_005/_analyze
 }
 ```
 
-Đọc token của từng field, đặc biệt dấu tiếng Việt còn được giữ hay đã biến đổi và tiếng Anh có stop word/stemming như mong đợi hay không. Nếu dùng `title.vi.raw`, đây là subfield `keyword` cho chuỗi nguyên vẹn; đừng mặc định kết quả phân tích phải giống `title.vi`.
+Inspect each field's tokens, checking specifically whether Vietnamese diacritics are preserved or altered and whether English stop words/stemming behave as expected. Note that `title.vi.raw` is a `keyword` subfield for exact strings; do not expect its analysis output to match `title.vi`.
 
-**Quy tắc thực hành:** phải xác minh **hai phía**: term được tạo lúc index và term được tạo lúc search. Nếu đổi `search_analyzer` nhưng không thay index-time analyzer, có thể tạo ra term không tồn tại trong index, dẫn đến false negative. Đổi `analyzer` để “sửa” field đã lưu dữ liệu thường cần index mới/reindex, vì những term Lucene cũ không tự được phân tích lại.
+**Practical rule:** verify **both sides**: terms produced at index time and terms produced at search time. Changing `search_analyzer` without updating the index-time analyzer can produce terms absent from the index, causing false negatives. Changing `analyzer` to “fix” an already-populated field usually requires a new index/reindexing, because existing Lucene terms are not automatically reanalyzed.
 
-## 8. Chọn field tìm kiếm theo ngôn ngữ truy vấn
+## 8. Selecting Search Fields by Query Language
 
-### 8.1. Người dùng tìm bằng tiếng Anh
+### 8.1. User Searches in English
 
 ```http
 GET /lab_search_lang_005/_search
@@ -336,9 +336,9 @@ GET /lab_search_lang_005/_search
 }
 ```
 
-Kỳ vọng document `p-101` được tìm thấy: từ `running` trong tiêu đề tiếng Anh thường được `english` analyzer đưa về stem tương thích với `run`. Document `p-102` nói về `walking` nên không khớp riêng từ `run`. Hãy xem `_id` và `_score` thay vì so nguyên văn toàn bộ JSON.
+Document `p-101` is expected to be found: `running` in the English title is stemmed by the `english` analyzer to a form compatible with `run`. Document `p-102` is about `walking` and does not match `run` alone. Inspect `_id` and `_score` rather than comparing raw full JSON text.
 
-### 8.2. Người dùng tìm bằng tiếng Việt
+### 8.2. User Searches in Vietnamese
 
 ```http
 GET /lab_search_lang_005/_search
@@ -354,9 +354,9 @@ GET /lab_search_lang_005/_search
 }
 ```
 
-Với dữ liệu mẫu, `p-101` chứa cả các term `giày` và `chạy`. `p-102` có `giày` nhưng không có `chạy` nên không khớp với `operator: "and"`. Đây là một cách giảm kết quả nhiễu trong bài lab, **không phải cách thay thế xử lý từ ghép tiếng Việt**; nếu corpus lớn, cần đo tỷ lệ truy vấn không kết quả khi chọn `and`.
+On the sample data, `p-101` contains both `giày` and `chạy`. `p-102` has `giày` without `chạy`, so it does not match under `operator: "and"`. This reduces noise in the lab, **not as a replacement for Vietnamese compound-word handling**; on a large corpus, monitor the zero-result rate when choosing `and`.
 
-### 8.3. Tìm trong nhiều field của **cùng một ngôn ngữ**
+### 8.3. Searching Multiple Fields of **the Same Language**
 
 ```http
 GET /lab_search_lang_005/_search
@@ -374,13 +374,13 @@ GET /lab_search_lang_005/_search
 }
 ```
 
-`title.en^3` ưu tiên kết quả khớp trong tiêu đề tiếng Anh; `description.en` có trọng số thấp hơn. `best_fields` dùng cơ chế tính điểm phù hợp khi query có thể khớp ở một trong nhiều field. Với dữ liệu mẫu, `p-102` là ứng viên phù hợp cho `walking`.
+`title.en^3` prioritizes matches in the English title; `description.en` carries lower weight. `best_fields` uses scoring appropriate when a query may match in one of several fields. On sample data, `p-102` is the matching candidate for `walking`.
 
-Các hệ số boost như `^3` phải được đo bằng tập truy vấn có nhãn. Không suy ra “gấp ba độ liên quan” theo nghĩa tuyến tính tuyệt đối, vì BM25 và các yếu tố khác vẫn tham gia tính score.
+Boost factors like `^3` must be measured using a labeled query set. Never interpret them as literally “three times as relevant” in an absolute linear sense, since BM25 and other factors also contribute to the score.
 
-### 8.4. Chỉ tìm document có **ngôn ngữ nguồn** phù hợp
+### 8.4. Filtering Only Documents with a Specific **Source Language**
 
-Nếu nghiệp vụ yêu cầu **chỉ nội dung có bản gốc tiếng Việt**, ta thêm filter metadata:
+If business rules require **only content originally written in Vietnamese**, add a metadata filter:
 
 ```http
 GET /lab_search_lang_005/_search
@@ -406,27 +406,27 @@ GET /lab_search_lang_005/_search
 }
 ```
 
-Trong lab, `p-101` được trả về; `p-102` tuy có bản dịch `title.vi` nhưng có nguồn `en` nên bị loại. Đây là lựa chọn đúng **chỉ khi** muốn lọc ngôn ngữ nguồn. Nếu mục tiêu là tìm tất cả sản phẩm có bản hiển thị tiếng Việt, **không thêm** filter này.
+In the lab, `p-101` is returned; `p-102`, despite having a `title.vi` translation, has source `en` and is filtered out. This is correct **only when** filtering by original language is intended. If the goal is to find all products with a Vietnamese display version, **omit** this filter.
 
-## 9. Khi người dùng chọn locale khác: fallback và truy vấn đa ngôn ngữ
+## 9. When Users Select Another Locale: Fallbacks and Cross-Language Queries
 
-Ứng dụng thường biết locale từ giao diện hoặc hồ sơ. Một luồng xử lý hợp lý:
+Applications usually know the locale from the UI or user profile. A sound routing flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận query và locale"] --> B["Chuẩn hóa/kiểm tra locale qua whitelist"]
-    B --> C{"Locale có field được hỗ trợ?"}
-    C -->|"Có"| D["Query title.{lang}, description.{lang}"]
-    C -->|"Không"| E["Chọn locale fallback được cấu hình"]
-    D --> F["Xem số hit, độ liên quan, nhu cầu fallback"]
+    A["Receive query and locale"] --> B["Normalize/validate locale against whitelist"]
+    B --> C{"Does locale have supported fields?"}
+    C -->|"Yes"| D["Query title.{lang}, description.{lang}"]
+    C -->|"No"| E["Select configured fallback locale"]
+    D --> F["Check hit count, relevance, fallback need"]
     E --> F
-    F --> G{"Cần mở rộng qua ngôn ngữ khác?"}
-    G -->|"Có"| H["Query fallback có boost thấp / dịch query / semantic search"]
-    G -->|"Không"| I["Trả kết quả theo locale chính"]
+    F --> G{"Need to expand across other languages?"}
+    G -->|"Yes"| H["Low-boost fallback query / translate query / semantic search"]
+    G -->|"No"| I["Return results for primary locale"]
     H --> I
 ```
 
-Một ví dụ mở rộng **cùng một câu query** qua tiếng Việt và tiếng Anh:
+Example expanding **the same query string** across Vietnamese and English:
 
 ```http
 GET /lab_search_lang_005/_search
@@ -446,23 +446,23 @@ GET /lab_search_lang_005/_search
 }
 ```
 
-Với một truy vấn tiếng Việt, các field tiếng Anh vẫn nhận **chính chuỗi tiếng Việt đó**, rồi phân tích bằng analyzer tiếng Anh; việc này **không phải dịch truy vấn**. Phương án trên có thể có ích nếu corpus lẫn ngôn ngữ hoặc từ khóa giống nhau, nhưng không bảo đảm tìm được document **chỉ có** bản tiếng Anh. Đối với fallback xuyên ngôn ngữ thực sự, cần thêm một trong các chiến lược:
+With a Vietnamese query, English fields still receive **that exact Vietnamese string** and analyze it with the English analyzer; this **is not query translation**. The pattern can help if the corpus mixes languages or shares identical keywords, but it will not find documents that **only** have an English version. For true cross-language fallback, add one of these strategies:
 
-- Tạo bản dịch của query (ví dụ `"giày chạy"` → `"running shoes"`) rồi tìm trong field `en`, ghi rõ đây là kết quả dịch và kiểm soát sai số.
-- Lập chỉ mục bản dịch đầy đủ của nội dung trước khi tìm kiếm bằng ngôn ngữ đó.
-- Dùng phương pháp semantic/vector search đa ngôn ngữ phù hợp và đánh giá chất lượng theo từng ngôn ngữ, sau đó kết hợp với lexical search nếu cần.
+- Generate a query translation (e.g., `"giày chạy"` → `"running shoes"`) and search `en` fields, clearly marking translated results and controlling error.
+- Index complete content translations before searching in that language.
+- Use an appropriate multilingual semantic/vector search method evaluated per language, combined with lexical search if needed.
 
-**Fallback hiển thị** cũng khác fallback tìm kiếm. Một document tìm được qua `title.en` nhưng không có `title.vi` thì UI có thể hiển thị tiếng Anh, kèm nhãn ngôn ngữ, hoặc yêu cầu dịch; Elasticsearch không tự sinh `title.vi`.
+**Display fallback** also differs from search fallback. If a document matches via `title.en` and lacks `title.vi`, the UI can display the English text with a language badge or trigger translation; Elasticsearch does not generate `title.vi` automatically.
 
-### 9.1. Nên dùng `best_fields` hay `cross_fields`?
+### 9.1. Should You Use `best_fields` or `cross_fields`?
 
-`multi_match` có nhiều kiểu. `best_fields` thường dễ hiểu khi mỗi field là một đơn vị nội dung cần tìm riêng, có boost khác nhau. `cross_fields` xem nhiều field như một nhóm để tìm term trải trên các field, nhưng cách nhóm/truy vấn phụ thuộc analyzer. Các field có analyzer khác nhau như `title.vi` và `title.en` không được xem đơn giản là **một field duy nhất có cùng cách phân tích**. Khi muốn `cross_fields` hoặc `combined_fields`, hãy đối chiếu ràng buộc analyzer/phiên bản và thử trên dữ liệu thật; không mặc định dùng chúng để giải bài toán đa ngôn ngữ.
+`multi_match` supports several types. `best_fields` is straightforward when each field is an independent content unit with distinct boosts. `cross_fields` treats multiple fields as a blended group so terms can span across fields, but its grouping/query behavior depends on analyzers. Fields with different analyzers like `title.vi` and `title.en` cannot simply be treated as **one unified field with identical analysis**. Before using `cross_fields` or `combined_fields`, check analyzer/version constraints and test on real data; never adopt them by default for multilingual search.
 
-Tương tự, `most_fields` có thể hữu ích khi **cùng văn bản** được index vào nhiều field với analyzer khác nhau, nhưng việc cộng điểm của các bản dịch có thể khiến document được ưu tiên chỉ vì chứa nhiều ngôn ngữ, thay vì vì nội dung phù hợp hơn.
+Similarly, `most_fields` helps when **the same text** is indexed into multiple fields with different analyzers, but summing scores across translations can unfairly favor documents simply for having more translations rather than being more relevant.
 
-### 9.2. Khi nào cần filter `exists`?
+### 9.2. When Is an `exists` Filter Needed?
 
-Nếu ứng dụng chỉ muốn tài liệu đã có bản dịch sang tiếng Việt, có thể thêm filter `exists` cho `title.vi`:
+If the application only wants documents that already have a Vietnamese translation, add an `exists` filter on `title.vi`:
 
 ```http
 GET /lab_search_lang_005/_search
@@ -480,18 +480,18 @@ GET /lab_search_lang_005/_search
 }
 ```
 
-`exists` kiểm tra field có giá trị được index theo cách Elasticsearch hiểu; với `text` bình thường ví dụ này dễ quan sát. Nó **không thay thế** một chính sách kiểm tra “đã có bản dịch được duyệt” ở tầng dữ liệu. Nếu cần trạng thái kiểm duyệt bản dịch, hãy lưu metadata riêng như `translation_status.vi` thay vì suy đoán từ việc field tồn tại.
+`exists` checks whether a field contains an indexed value as Elasticsearch understands it; for plain `text` fields this is straightforward. It **does not replace** a data-layer policy verifying “approved translation available”. To track translation review status, store explicit metadata such as `translation_status.vi` instead of inferring it from field presence.
 
-## 10. Một số phương án tổ chức index khác
+## 10. Alternative Index Organization Patterns
 
-| Mô hình | Khi phù hợp | Đánh đổi |
+| Pattern | When appropriate | Trade-offs |
 | --- | --- | --- |
-| **Một index, field tách theo ngôn ngữ** như bài lab | Mỗi document có nhiều bản dịch; muốn lọc/tổng hợp tài liệu chung và query field theo locale | Mapping tăng theo số ngôn ngữ và loại field; cần quy ước/whitelist. |
-| **Một index cho mỗi ngôn ngữ**: `catalog_vi`, `catalog_en` | Pipeline ingest, retention, quyền, analyzer hoặc lịch cập nhật độc lập theo locale | Dữ liệu có thể trùng giữa index, khó tổng hợp toàn cục; cần alias/routing và đồng bộ phiên bản bản dịch. |
-| **Một document cho mỗi bản dịch** với `lang` và `content` | Mỗi bản dịch có vòng đời độc lập, cần thêm/xóa bản dịch riêng | Cần liên kết `canonical_id`, gom kết quả để tránh trả nhiều bản của một nội dung và đảm bảo analyzer phù hợp. |
-| **Nested translations** (mảng `{lang, title}`) | Cần giữ quan hệ cặp `lang/title` trong một mảng nhiều bản dịch | Nested giữ tính đúng của cặp trường, **không tự chuyển analyzer theo giá trị `lang`** của cùng field `title`. |
+| **Single index, fields split by language** (as in lab) | Each document has multiple translations; shared filtering/aggregations and locale-routed queries | Mapping grows with language count and field types; needs conventions/whitelists. |
+| **One index per language**: `catalog_vi`, `catalog_en` | Independent ingest pipelines, retention, permissions, analyzers, or update schedules per locale | Data duplication across indices, harder global aggregations; requires aliases/routing and translation version sync. |
+| **One document per translation** with `lang` and `content` | Independent translation lifecycles, adding/deleting individual translations | Needs `canonical_id` linking, result collapsing to avoid duplicate items, and matching analyzer selection. |
+| **Nested translations** (array of `{lang, title}`) | Need to preserve `lang/title` pair correlation in a multi-translation array | Nested preserves field-pair integrity, **does not switch analyzers dynamically by `lang` value** within a single `title` field. |
 
-Ví dụ có hai bản dịch trong mảng object:
+Example with two translations in an object array:
 
 ```json
 {
@@ -502,21 +502,21 @@ Ví dụ có hai bản dịch trong mảng object:
 }
 ```
 
-Nếu mapping `translations` là `object` và query cùng điều kiện `lang=vi`, `title=running`, Elasticsearch có thể ghép điều kiện từ hai phần tử mảng khác nhau do object array được flatten khi lập chỉ mục. Dùng kiểu `nested` và `nested query` nếu phải bảo toàn việc cả hai điều kiện thuộc **cùng một** bản dịch. Tuy nhiên `translations.title` sẽ có một analyzer duy nhất cho mọi giá trị nếu không bố trí thêm field/cơ chế xử lý; chỉ thêm nested không giải quyết việc chọn analyzer theo ngôn ngữ.
+If `translations` is mapped as `object` and a query asks for `lang=vi` and `title=running`, Elasticsearch can match across two different array elements because object arrays are flattened at index time. Use `nested` and a `nested` query when both conditions must hold within **the same** translation entry. However, `translations.title` still has only one analyzer across all values unless extra fields/mechanisms are arranged; adding `nested` alone does not select analyzers by language.
 
-Với hệ thống hỗ trợ ít ngôn ngữ ổn định, một index với `title.vi`/`title.en` thường dễ quản lý. Khi có rất nhiều ngôn ngữ hoặc mỗi locale có pipeline khác hẳn nhau, cân nhắc index theo ngôn ngữ; tránh thiết kế mapping sinh field tùy ý khi người dùng gửi locale mới vì có thể gây **mapping explosion**.
+For systems supporting a small, stable set of languages, one index with `title.vi`/`title.en` is usually straightforward to manage. With dozens of languages or markedly different per-locale pipelines, consider separate per-language indices; never design mappings that dynamically create arbitrary fields when users send new locales, as that risks **mapping explosion**.
 
-## 11. Quản lý thay đổi analyzer và thêm ngôn ngữ
+## 11. Managing Analyzer Changes and Adding Languages
 
-Khi nhóm sản phẩm thêm tiếng Pháp `fr`:
+When the product team adds French `fr`:
 
-1. Xác định có **bản dịch tiếng Pháp thật** hoặc nguồn sinh bản dịch tin cậy hay không.
-2. Bổ sung `title.fr` và `description.fr` kiểu `text`, analyzer `french` trong mapping hoặc trong template áp dụng cho index mới.
-3. Backfill bản dịch vào các document có dữ liệu; đo chất lượng `_analyze` và truy vấn trước khi bật locale cho người dùng.
-4. Cập nhật whitelist định tuyến query và UI fallback trong ứng dụng Java/Spring Data Elasticsearch.
-5. Theo dõi query zero-hit, độ trễ, dung lượng index và độ lệch relevance theo từng ngôn ngữ.
+1. Confirm whether **real French translations** or a reliable translation source exists.
+2. Add `title.fr` and `description.fr` as `text` with analyzer `french` to the mapping or index template for new indices.
+3. Backfill translations into existing documents; verify `_analyze` and queries before exposing the locale to users.
+4. Update the query-routing whitelist and UI fallback in the Java/Spring Data Elasticsearch application.
+5. Monitor zero-hit queries, latency, index size, and relevance drift per language.
 
-Nếu chỉ thêm **field mới**, mapping hiện hữu có thể được cập nhật bằng `PUT /{index}/_mapping`, với điều kiện không xung đột. Ví dụ trên index lab:
+If only adding **new fields**, an existing mapping can be updated via `PUT /{index}/_mapping`, provided there are no conflicts. Example on the lab index:
 
 ```http
 PUT /lab_search_lang_005/_mapping
@@ -536,21 +536,21 @@ PUT /lab_search_lang_005/_mapping
 }
 ```
 
-Request trên thêm mapping field tiếng Pháp **nhưng chưa tạo bản dịch `fr` trong `_source`** của document cũ. Việc dịch/backfill phải chạy riêng. Nếu thay analyzer index-time của `title.vi` từ `standard` sang một bộ tách từ tiếng Việt mới, không thể giả định việc cập nhật mapping sẽ viết lại các term đã lập chỉ mục: thường cần tạo index mới, reindex/ingest lại dữ liệu và chuyển alias ứng dụng sau kiểm chứng.
+This adds the French field mappings **without creating `fr` translations in `_source`** of existing documents. Translation/backfill must run separately. If changing the index-time analyzer of `title.vi` from `standard` to a new Vietnamese word segmenter, do not assume a mapping update rewrites indexed terms: you typically need a new index, reindexing/re-ingesting data, and switching the application alias after verification.
 
-Khi thực hiện migration trên hệ thống có ghi đồng thời, cần giải quyết những cập nhật mới và delete xuất hiện trong khi copy dữ liệu, chọn chính sách dual-write/delta-sync hoặc thời gian tạm ngưng ghi thích hợp. Alias cutover không tự sao chép dữ liệu và không tự loại bỏ race condition.
+During migrations with concurrent writes, handle updates and deletes occurring while copying data using dual-write, delta-sync, or a controlled write pause. Alias cutover alone does not copy data or eliminate race conditions.
 
-### 11.1. Một thay đổi ở Java/Spring Data Elasticsearch cần những gì?
+### 11.1. What Does a Change Require in Java/Spring Data Elasticsearch?
 
-Khi thêm field `title.fr`, không chỉ sửa DTO:
+When adding `title.fr`, do not just edit a DTO:
 
-- Cập nhật schema document và mapping/template có kiểm soát (hoặc migration index).
-- Xác nhận serializer ghi đúng cấu trúc JSON theo ngôn ngữ.
-- Cập nhật lớp xây dựng truy vấn: whitelist locale → tên field cụ thể, đặt boost và fallback chính sách.
-- Cập nhật UI/response mapping để lấy đúng tiêu đề theo locale, xử lý bản dịch thiếu.
-- Thêm integration test với document hai hoặc ba ngôn ngữ; kiểm tra analyzer, trường tìm kiếm, lọc nguồn, ID, _score và phân trang.
+- Update the document schema and controlled mapping/template (or index migration).
+- Verify serializers write the expected language-keyed JSON structure.
+- Update the query-building layer: locale whitelist → explicit field names, boosts, and fallback policy.
+- Update UI/response mapping to extract the title matching the locale and handle missing translations.
+- Add integration tests with two- or three-language documents; verify analyzers, searched fields, source filtering, IDs, `_score`, and pagination.
 
-Ví dụ pseudocode của tầng ứng dụng:
+Application-layer pseudocode:
 
 ```java
 String language = supportedLanguages.contains(requestedLanguage)
@@ -560,77 +560,77 @@ String language = supportedLanguages.contains(requestedLanguage)
 String titleField = "title." + language;
 String descriptionField = "description." + language;
 
-// Dùng client Java/Spring Data Elasticsearch để tạo multi_match
-// trên titleField và descriptionField, không đưa locale tùy ý
-// trực tiếp vào chuỗi field của Query DSL.
+// Use the Java / Spring Data Elasticsearch client to build multi_match
+// on titleField and descriptionField; never inject arbitrary locales
+// directly into Query DSL field names.
 ```
 
-Đây là pseudocode minh họa **quyết định chọn field**, không ràng buộc vào phiên bản API của Elasticsearch Java Client hay Spring Data Elasticsearch. Khi triển khai, dùng builder có type-safe API và phiên bản client tương thích với cluster.
+This pseudocode illustrates **the field-selection decision**, without coupling to a specific Elasticsearch Java Client or Spring Data Elasticsearch API version. When implementing, use type-safe builders and a client version compatible with your cluster.
 
-## 12. Đánh giá chất lượng tìm kiếm đa ngôn ngữ
+## 12. Evaluating Multilingual Search Quality
 
-Định tuyến đúng field là bước kỹ thuật; đánh giá kết quả mới quyết định hệ thống có hoạt động tốt hay không.
+Routing to the right field is the technical step; evaluating results determines whether the system works well.
 
-| Tiêu chí | Cần hỏi gì? | Cách kiểm tra |
+| Criterion | What to ask | How to test |
 | --- | --- | --- |
-| **Precision theo locale** | Kết quả tiếng Việt/Anh có thực sự phù hợp không? | Gán nhãn top-k kết quả cho từng ngôn ngữ và chủ đề. |
-| **Recall** | Các biến thể từ và từ ghép có được tìm thấy? | Query `run/running`, `học máy`, `chạy bộ` và biến thể có/không dấu. |
-| **Zero-hit rate** | Có quá nhiều truy vấn không trả kết quả vì thiếu bản dịch? | Đếm zero-hit theo locale và tình trạng dịch. |
-| **Cross-language behavior** | Khi tìm tiếng Việt nhưng chỉ có tiếng Anh, hệ thống làm gì? | Kiểm tra fallback UI và quy trình dịch/semantic được thiết kế. |
-| **Score calibration** | Document nhiều bản dịch có bị ưu tiên bất công? | So sánh rank giữa query một field và nhiều field có boost. |
-| **Phrase/proximity** | Cụm từ tiếng Việt nhiều âm tiết có tạo false positive? | Dùng tập phrase query với những cặp từ dễ nhầm. |
-| **Performance** | Nhiều field/analyzer gây chi phí thế nào? | Theo dõi kích thước index, độ trễ P95 và throughput ingest. |
+| **Per-locale precision** | Are Vietnamese/English results genuinely relevant? | Label top-k results for each language and topic. |
+| **Recall** | Are word inflections and compound words found? | Query `run/running`, `học máy`, `chạy bộ`, and accented/unaccented variants. |
+| **Zero-hit rate** | Are too many queries returning no results due to missing translations? | Count zero-hit rates by locale and translation coverage. |
+| **Cross-language behavior** | When searching Vietnamese with only English available, what happens? | Verify UI fallback and any designed translation/semantic flow. |
+| **Score calibration** | Are documents with more translations unfairly boosted? | Compare rankings between single-field and boosted multi-field queries. |
+| **Phrase/proximity** | Do multi-syllable Vietnamese phrases create false positives? | Run a phrase query set on easily confused word pairs. |
+| **Performance** | What overhead do extra fields/analyzers add? | Track index size, P95 latency, and ingest throughput. |
 
-Một đánh giá thực tế nên tách tập test `vi`, `en` và các ngôn ngữ khác. Thử cả truy vấn ngắn, tên riêng, thuật ngữ chuyên ngành, lỗi chính tả và câu dài. Có thể đo precision@k, nDCG hoặc MRR khi có nhãn; với từ ghép tiếng Việt, so baseline `standard` với tokenizer chuyên biệt bằng cùng corpus trước khi quyết định.
+A practical evaluation should separate `vi`, `en`, and other language test sets. Test short queries, proper nouns, domain terminology, typos, and long queries. Measure precision@k, nDCG, or MRR with labeled judgments; for Vietnamese compound words, compare the `standard` baseline against dedicated tokenizers on the exact same corpus before deciding.
 
-## 13. Lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-**“Có field `title.en` thì Elasticsearch tự dịch `title.vi` sang tiếng Anh.”** Không đúng. Mapping chỉ mô tả cách lập chỉ mục giá trị đã được gửi. Dịch phải xảy ra ở tầng dữ liệu hoặc dịch vụ riêng.
+**“Having a `title.en` field means Elasticsearch automatically translates `title.vi` to English.”** Incorrect. Mappings only describe how submitted values are indexed. Translation must happen in the data layer or a dedicated service.
 
-**“Multi-field `title.english` chính là bản dịch tiếng Anh.”** Không đúng. Multi-field nhận cùng một giá trị nguồn và phân tích theo nhiều cách; nó không sinh bản dịch.
+**“A `title.english` multi-field is an English translation.”** Incorrect. Multi-fields receive the same source value and analyze it in multiple ways; they do not produce translations.
 
-**“Ngôn ngữ gốc là `vi` nên chỉ được tìm trong các document có `source_language=vi`.”** Chỉ đúng nếu nghiệp vụ giới hạn nguồn; một document gốc tiếng Anh vẫn có thể có bản dịch tiếng Việt và được tìm bằng `title.vi`.
+**“Because the source language is `vi`, I can only search documents where `source_language=vi`.”** True only if business rules restrict to originals; an English-origin document can have a Vietnamese translation searchable via `title.vi`.
 
-**“Chỉ cần dùng analyzer `english` cho tất cả field.”** Không đúng. Stemming và stopword tiếng Anh không thay thế phân tích tiếng Việt hoặc tiếng Pháp, thậm chí có thể làm sai tên riêng.
+**“Just use the `english` analyzer for all fields.”** Incorrect. English stemming and stop words do not replace Vietnamese or French analysis and can even corrupt proper nouns.
 
-**“Chọn `multi_match` nhiều field đồng nghĩa có tìm kiếm xuyên ngôn ngữ.”** Không đúng. Mỗi field phân tích chuỗi query riêng, nhưng không tự dịch những từ khác ngôn ngữ thành nhau.
+**“Selecting `multi_match` across multiple fields gives cross-lingual search.”** Incorrect. Each field analyzes the query string separately, without translating words across languages.
 
-**“Analyzer `standard` hiểu mọi từ ghép tiếng Việt.”** Không đúng. Cần kiểm thử với phrase, từ ghép và corpus thật; có thể cần tokenizer chuyên biệt.
+**“The `standard` analyzer understands all Vietnamese compound words.”** Incorrect. Test with phrases, compounds, and a real corpus; a specialized tokenizer may be needed.
 
-**“Đổi analyzer sau khi đã index sẽ lập chỉ mục lại dữ liệu cũ.”** Không đúng. Các term Lucene cũ cần được lập chỉ mục lại khi thay đổi cách phân tích index-time.
+**“Changing an analyzer after indexing automatically reindexes old data.”** Incorrect. Existing Lucene terms must be reindexed when index-time analysis changes.
 
-**“Nested giúp tự chọn analyzer theo từng phần tử `lang`.”** Không đúng. Nested giữ quan hệ của các field trong cùng phần tử; analyzer vẫn được cấu hình theo field trong mapping.
+**“Nested fields automatically select analyzers based on each element's `lang`.”** Incorrect. Nested preserves per-element field correlation; analyzers remain statically configured per field in the mapping.
 
-## 14. Dọn môi trường và bài tập
+## 14. Environment Cleanup and Exercises
 
-Sau khi hoàn thành bài, trước tiên kiểm tra index tên `lab_search_lang_005` là do chính mình tạo và **không** chứa dữ liệu của người khác:
+After finishing the lesson, first verify that `lab_search_lang_005` was created by you and does **not** contain someone else's data:
 
 ```http
 GET /lab_search_lang_005/_count
 GET /lab_search_lang_005/_mapping
 ```
 
-Nếu đã xác nhận đúng index thử nghiệm và không còn cần lưu dữ liệu:
+Once confirmed as your test index and no longer needed:
 
 ```http
 DELETE /lab_search_lang_005
 ```
 
-Lệnh trên xóa **toàn bộ** document, settings và mapping trong index. Không dùng wildcard, không xóa index chung và không xóa Docker volume để dọn một bài lab. Khi chạy lại, bắt đầu từ bước tạo index.
+This deletes **all** documents, settings, and mappings in the index. Do not use wildcards, delete shared indices, or remove Docker volumes just to clean up a lab. To rerun, start from creating the index.
 
-**Bài tập:**
+**Exercises:**
 
-1. **Phân biệt field:** với một document có `title.vi` và `title.en`, giải thích vì sao hai giá trị có thể khác nhau; so với ví dụ multi-field `title`/`title.english` dùng chung `_source.title`.
-2. **Kiểm chứng analyzer:** chạy `_analyze` cho `"Lightweight running shoes"` với `english` và `standard`; ghi lại term nào khác và dự đoán query `run` sẽ khớp field nào.
-3. **Định tuyến locale:** thêm nhánh `fr` vào logic chọn field (chỉ trong bài lab), bổ sung mapping, ghi một document có bản dịch tiếng Pháp và truy vấn qua `title.fr`.
-4. **Filter hay field?** Giải thích vì sao filter `source_language=vi` loại `p-102` ngay cả khi document này có bản dịch `title.vi`.
-5. **Fallback:** thêm một document **chỉ có** `title.en`, viết chính sách hiển thị và tìm kiếm khi người dùng gõ tiếng Việt. Nêu rõ trường hợp cần dịch truy vấn hoặc semantic search.
-6. **Chọn mô hình:** với năm ngôn ngữ cố định và cùng vòng đời dữ liệu, chọn mapping field tách theo locale; với 70 ngôn ngữ có pipeline độc lập, so sánh với index riêng theo ngôn ngữ hoặc document riêng từng bản dịch.
-7. **Đánh giá relevance:** tạo 10 query tiếng Việt và 10 query tiếng Anh với document gán nhãn. So `match` riêng field và `multi_match` có boost; giải thích trường hợp chất lượng giảm.
+1. **Field distinction:** given a document with `title.vi` and `title.en`, explain why their values can differ; contrast with the `title`/`title.english` multi-field sharing `_source.title`.
+2. **Analyzer verification:** run `_analyze` on `"Lightweight running shoes"` with `english` and `standard`; record differing terms and predict which field a `run` query matches.
+3. **Locale routing:** add a `fr` branch to your field-selection logic (in the lab only), update the mapping, index a document with a French translation, and query via `title.fr`.
+4. **Filter or field?** Explain why filtering `source_language=vi` excludes `p-102` even though it has a `title.vi` translation.
+5. **Fallback:** add a document with **only** `title.en`, and write a display and search policy when a user queries in Vietnamese. Specify when query translation or semantic search is needed.
+6. **Choosing a model:** with five fixed languages sharing a data lifecycle, choose locale-separated fields; with 70 languages having independent pipelines, compare against per-language indices or one document per translation.
+7. **Relevance evaluation:** build 10 Vietnamese and 10 English queries with labeled documents. Compare single-field `match` against boosted `multi_match`; explain cases where quality degrades.
 
-**Tiêu chí hoàn thành:** người học thiết kế được mapping theo ngôn ngữ, biết chọn analyzer index-time/search-time thích hợp, phân biệt bản dịch với multi-field, truy vấn theo locale mà không nhầm với filter nguồn, mô tả được giới hạn fallback xuyên ngôn ngữ và kế hoạch reindex khi cần thay đổi analyzer.
+**Completion criteria:** learners can design language-separated mappings, select appropriate index-time/search-time analyzers, distinguish translations from multi-fields, query by locale without confusing it with source-language filtering, explain cross-language fallback limitations, and plan reindexing when analyzers change.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
 - [Elastic — Text analysis overview](https://www.elastic.co/docs/manage-data/data-store/text-analysis)
 - [Elastic — Built-in analyzer reference](https://www.elastic.co/docs/reference/text-analysis/analyzer-reference)
@@ -643,4 +643,4 @@ Lệnh trên xóa **toàn bộ** document, settings và mapping trong index. Kh�
 - [Elastic — Nested field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/nested)
 - [Elastic — Update mapping API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-put-mapping)
 
-Các analyzer dựng sẵn, tham số mapping và hành vi truy vấn cần được kiểm tra trên **phiên bản Elasticsearch đang chạy**. Tài liệu này cung cấp một thiết kế lab có thể lặp lại; lựa chọn production phải dựa trên corpus, tập truy vấn có nhãn, quy tắc bản dịch và yêu cầu vận hành của ứng dụng.
+Built-in analyzers, mapping parameters, and query behavior should be verified against your **running Elasticsearch version**. This document provides a reproducible lab design; production decisions must rest on your corpus, labeled query set, translation rules, and operational requirements.

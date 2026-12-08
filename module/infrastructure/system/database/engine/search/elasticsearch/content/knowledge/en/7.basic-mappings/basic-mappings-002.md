@@ -1,10 +1,10 @@
-# Dynamic mapping, explicit mapping và chế độ strict
+# Dynamic Mapping, Explicit Mapping, and Strict Mode
 
-## 1. Vì sao mapping là một quyết định kiến trúc?
+## 1. Why Is Mapping an Architectural Decision?
 
-Trong chương **Mapping cơ bản** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, chúng ta tìm hiểu cách Elasticsearch quyết định một trường JSON được lưu và lập chỉ mục như thế nào. Đây là nền tảng để tìm kiếm toàn văn bằng **analyzer**, truy vấn **Query DSL**, xếp hạng **relevance scoring**, thống kê **aggregation** và về sau mở rộng sang **vector search**.
+In the **Basic Mappings** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, we examine how Elasticsearch decides how a JSON field is stored and indexed. This is the foundation for full-text search with **analyzers**, **Query DSL** queries, **relevance scoring**, **aggregations**, and later extending to **vector search**.
 
-Hãy tưởng tượng một hệ thống bán hàng nhận document:
+Imagine an e-commerce system receiving a document:
 
 ```json
 {
@@ -17,73 +17,73 @@ Hãy tưởng tượng một hệ thống bán hàng nhận document:
 }
 ```
 
-Ứng dụng muốn tìm `name` theo từ khóa, lọc `category` chính xác, sắp xếp `price` theo số và thống kê giá trung bình. Nếu Elasticsearch chọn sai kiểu dữ liệu, một trong các thao tác này có thể thất bại hoặc cho kết quả không đúng ý nghĩa. Ví dụ:
+The application wants to search `name` by keywords, filter `category` exactly, sort `price` numerically, and compute average prices. If Elasticsearch chooses the wrong data type, one of these operations may fail or return semantically wrong results. For example:
 
-- `price` là `keyword` thì sắp xếp sẽ theo thứ tự từ điển, không phải thứ tự số học.
-- `category` là `text` thuần túy thì truy vấn `term` hoặc `terms aggregation` không xử lý như một trường giá trị nguyên khối mà ứng dụng mong muốn.
-- `name` là `keyword` thuần túy thì `match` không có khả năng phân tích từ như trường `text`.
-- `created_at` là chuỗi thường thì các phép tính thời gian không dùng được cơ chế ngày giờ chuyên dụng.
+- If `price` is `keyword`, sorting will follow lexicographical order instead of numerical order.
+- If `category` is plain `text`, `term` queries or `terms` aggregations will not process it as a whole-value field as the application expects.
+- If `name` is plain `keyword`, `match` lacks word-analysis capabilities like a `text` field.
+- If `created_at` is an ordinary string, time calculations cannot use dedicated date/time mechanisms.
 
-**Mapping** là định nghĩa các trường và kiểu dữ liệu của một index, cùng những tùy chọn liên quan đến cách Elasticsearch lập chỉ mục và truy xuất chúng. Có hai cách chính để hình thành mapping:
+**Mapping** is the definition of an index's fields and data types, along with options governing how Elasticsearch indexes and retrieves them. There are two main ways a mapping takes shape:
 
-1. **Dynamic mapping:** Elasticsearch tự phát hiện trường mới khi nhận document và chọn kiểu theo các quy tắc suy luận.
-2. **Explicit mapping:** người thiết kế khai báo tên trường, kiểu dữ liệu và tùy chọn ngay từ đầu.
+1. **Dynamic mapping:** Elasticsearch automatically detects new fields upon receiving a document and selects types using inference rules.
+2. **Explicit mapping:** the designer declares field names, data types, and options upfront.
 
-Thêm một cơ chế rất quan trọng là **`dynamic: "strict"`**: từ chối document chứa trường chưa được khai báo tại phạm vi object tương ứng. Ba lựa chọn này quyết định mức linh hoạt và mức kiểm soát schema của dữ liệu.
+An additional critical mechanism is **`dynamic: "strict"`**: rejecting documents containing undeclared fields within the corresponding object scope. These three choices govern the flexibility and schema control of your data.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Đọc và giải thích `mappings.properties` cùng các kiểu `text`, `keyword`, số, ngày, boolean và object.
-- Quan sát một document tạo ra dynamic mapping và hiểu giới hạn của suy luận kiểu.
-- Viết explicit mapping phù hợp với nghiệp vụ tìm kiếm sản phẩm.
-- Phân biệt `dynamic: true`, `false`, `"strict"` và `"runtime"`.
-- Kiểm tra lỗi khi gửi trường chưa khai báo, kể cả trong object lồng nhau.
-- Lựa chọn chính sách mapping theo vòng đời dữ liệu, độ ổn định schema, tính chính xác và chi phí vận hành.
-- Biết khi nào cần tạo index mới rồi `_reindex` thay vì cố đổi kiểu trường đang tồn tại.
+- Read and explain `mappings.properties` along with `text`, `keyword`, numeric, date, boolean, and object types.
+- Observe how a document generates dynamic mapping and understand the limits of type inference.
+- Write explicit mappings tailored to product search requirements.
+- Distinguish `dynamic: true`, `false`, `"strict"`, and `"runtime"`.
+- Inspect errors when sending undeclared fields, including inside nested objects.
+- Choose mapping policies based on data lifecycle, schema stability, accuracy, and operational cost.
+- Know when to create a new index and `_reindex` instead of trying to change an existing field's type.
 
-## 2. Mapping có vai trò gì trong đường đi của document?
+## 2. What Role Does Mapping Play in a Document's Path?
 
-Elasticsearch nhận một document JSON qua Index API hoặc Bulk API. Khi xử lý, nó căn cứ vào mapping để chọn kiểu trường, cách phân tích văn bản, cấu trúc lưu trữ của Lucene và các thao tác truy vấn được phép.
+Elasticsearch receives a JSON document via the Index API or Bulk API. During processing, it consults the mapping to choose field types, text analysis, Lucene storage structures, and permitted query operations.
 
 ```mermaid
 flowchart LR
-    A["Document JSON"] --> B{"Trường đã có mapping?"}
-    B -->|"Có"| C["Dùng kiểu và cấu hình đã khai báo"]
-    B -->|"Chưa"| D{"dynamic của object cha"}
-    D -->|"true"| E["Suy luận và thêm field mapping"]
-    D -->|"false"| F["Giữ trong _source, không tạo field mapping"]
-    D -->|"strict"| G["Từ chối document"]
-    D -->|"runtime"| H["Tạo runtime field khi phù hợp"]
-    C --> I["Lucene index / lưu document"]
+    A["JSON Document"] --> B{"Field already mapped?"}
+    B -->|"Yes"| C["Use declared type and configuration"]
+    B -->|"No"| D{"Parent object's dynamic setting"}
+    D -->|"true"| E["Infer and add field mapping"]
+    D -->|"false"| F["Keep in _source, do not create field mapping"]
+    D -->|"strict"| G["Reject document"]
+    D -->|"runtime"| H["Create runtime field when applicable"]
+    C --> I["Lucene index / store document"]
     E --> I
     F --> I
     H --> I
 ```
 
-Các thuật ngữ quan trọng:
+Important terminology:
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| `_source` | Document JSON gốc được lưu để trả về, theo cấu hình của index; có thể chứa trường chưa được lập chỉ mục |
-| `mappings.properties` | Cây các khai báo trường và kiểu dữ liệu |
-| `dynamic` | Chính sách khi gặp trường **chưa có** mapping |
-| `type` | Kiểu Elasticsearch, ví dụ `text`, `keyword`, `long`, `date` |
-| `analyzer` | Cách phân tích giá trị `text` thành token cho tìm kiếm toàn văn |
-| `doc_values` | Cấu trúc theo cột dùng cho sort, aggregation hoặc một số thao tác truy cập trường |
-| `fields` | Các multi-field: một giá trị nguồn có nhiều cách lập chỉ mục, ví dụ `name` dạng `text` và `name.keyword` dạng `keyword` |
-| `runtime` | Cơ chế diễn giải giá trị trường lúc truy vấn thay vì phải có cùng dạng chỉ mục thời điểm ingest |
+| `_source` | Original JSON document stored for retrieval, per index configuration; may contain unindexed fields |
+| `mappings.properties` | Tree of field declarations and data types |
+| `dynamic` | Policy when encountering an **unmapped** field |
+| `type` | Elasticsearch type, e.g., `text`, `keyword`, `long`, `date` |
+| `analyzer` | How `text` values are analyzed into tokens for full-text search |
+| `doc_values` | Column-oriented structure used for sorting, aggregations, or certain field accesses |
+| `fields` | Multi-fields: one source value has multiple indexing representations, e.g., `name` as `text` and `name.keyword` as `keyword` |
+| `runtime` | Mechanism to evaluate field values at query time rather than requiring the same indexed form at ingest time |
 
-Đừng xem mapping là một JSON Schema validator đầy đủ. Nó kiểm soát cách Elasticsearch hiểu và lập chỉ mục trường, nhưng **không tự thay thế mọi quy tắc nghiệp vụ** như bắt buộc `sku` phải có, `price` dương hay `created_at` không được ở tương lai. Các quy tắc đó cần được xác minh bởi ứng dụng, pipeline hoặc cơ chế kiểm tra dữ liệu thích hợp.
+Do not treat mapping as a complete JSON Schema validator. It controls how Elasticsearch interprets and indexes fields, but **does not automatically replace all business rules** such as requiring `sku` to be present, `price` to be positive, or `created_at` not to be in the future. Those rules must be verified by the application, pipeline, or an appropriate data validation mechanism.
 
-## 3. Dynamic mapping: để Elasticsearch tự nhận diện trường
+## 3. Dynamic Mapping: Letting Elasticsearch Auto-Detect Fields
 
-Khi một index được phép dynamic mapping, nếu lần đầu Elasticsearch gặp một trường chưa khai báo, nó cố suy ra kiểu từ **giá trị JSON** và bổ sung mapping. Đây là hành vi mặc định phổ biến của các index Elasticsearch khi không đặt chính sách `dynamic` riêng.
+When an index allows dynamic mapping, the first time Elasticsearch encounters an undeclared field, it attempts to infer the type from the **JSON value** and adds it to the mapping. This is the common default behavior for Elasticsearch indices when no explicit `dynamic` policy is set.
 
-### 3.1. Tạo index có dynamic mapping
+### 3.1. Creating an Index With Dynamic Mapping
 
-Ví dụ trong Kibana Dev Tools hoặc HTTP client tương đương:
+Example in Kibana Dev Tools or an equivalent HTTP client:
 
 ```http
 PUT /products-dynamic-lab
@@ -94,7 +94,7 @@ PUT /products-dynamic-lab
 }
 ```
 
-Thêm document:
+Add a document:
 
 ```http
 PUT /products-dynamic-lab/_doc/101?refresh=wait_for
@@ -113,13 +113,13 @@ PUT /products-dynamic-lab/_doc/101?refresh=wait_for
 }
 ```
 
-Xem Elasticsearch đã sinh mapping như thế nào:
+Inspect the mapping Elasticsearch generated:
 
 ```http
 GET /products-dynamic-lab/_mapping
 ```
 
-Kết quả có thể bao gồm các trường suy luận theo hướng sau (đây là **minh họa rút gọn** và cấu hình thực tế có thể khác):
+The output may include inferred fields along these lines (this is an **abbreviated illustration**, and actual configurations may vary):
 
 ```json
 {
@@ -186,27 +186,27 @@ Kết quả có thể bao gồm các trường suy luận theo hướng sau (đ�
 }
 ```
 
-Điểm cần chú ý: Elasticsearch không thể đoán rằng `sku` là mã sản phẩm cần tìm chính xác, hay `category` dùng chủ yếu để lọc và làm bucket. Vì chúng được gửi như chuỗi, dynamic mapping thường tạo `text` kèm multi-field `keyword`. Bạn vẫn phải **chọn đúng trường** khi viết query: `match` trên `name`, `term` trên `category.keyword`.
+Key takeaway: Elasticsearch cannot guess that `sku` is a product code needing exact lookup, or that `category` is used mainly for filtering and bucketing. Because they were sent as strings, dynamic mapping typically creates `text` with a `keyword` multi-field. You still have to **pick the right field** when writing queries: `match` on `name`, `term` on `category.keyword`.
 
-### 3.2. Cơ chế suy luận kiểu thường gặp
+### 3.2. Common Type Inference Mechanisms
 
-| Giá trị JSON đầu tiên đủ điều kiện | Kiểu dynamic thường suy luận | Lưu ý |
+| First Qualifying JSON Value | Typical Dynamic Type Inferred | Notes |
 | --- | --- | --- |
-| `"Tai nghe"` | `text` + `keyword` multi-field | Có thể thay bằng dynamic template |
-| `1200000` | `long` | Đây là giá trị số nguyên JSON |
-| `12.5` | `float` hoặc kiểu số thực theo dynamic mapping của phiên bản/cấu hình | Không dùng suy luận này để quyết định độ chính xác tiền tệ |
-| `true` / `false` | `boolean` | Chuỗi `"true"` không phải boolean JSON |
-| `"2026-11-29"` | Thường là `date` nếu date detection nhận dạng | Cần dựa trên định dạng ngày và thiết lập nhận dạng |
-| `{"color":"black"}` | Object với các property con | Chưa có `nested` tự động |
-| `["a", "b"]` | Mapping theo phần tử đầu tiên có giá trị | Elasticsearch không có kiểu `array` độc lập |
+| `"Tai nghe"` | `text` + `keyword` multi-field | Can be overridden with dynamic templates |
+| `1200000` | `long` | JSON integer value |
+| `12.5` | `float` or floating-point type per version/config dynamic mapping | Do not rely on this inference to decide monetary precision |
+| `true` / `false` | `boolean` | The string `"true"` is not a JSON boolean |
+| `"2026-11-29"` | Usually `date` if date detection recognizes it | Depends on date format and detection settings |
+| `{"color":"black"}` | Object with sub-properties | Not `nested` automatically |
+| `["a", "b"]` | Mapped based on first non-null element's value | Elasticsearch has no standalone `array` type |
 
-Kiểu suy luận cụ thể đối với số thực, chuỗi ngày và quy tắc nhận dạng phụ thuộc phiên bản và các thiết lập `date_detection`, `dynamic_date_formats`, `numeric_detection`. Để xác minh chính xác, hãy kiểm tra kết quả `GET /<index>/_mapping` trên bản Elasticsearch đang dùng.
+Exact inferred types for floating-point numbers, date strings, and detection rules depend on the version and settings `date_detection`, `dynamic_date_formats`, and `numeric_detection`. To verify accurately, inspect `GET /<index>/_mapping` on the Elasticsearch version you are running.
 
-**Cảnh giác:** `numeric_detection` mặc định thường tắt, nên chuỗi `"1200000"` không tự trở thành số chỉ vì tất cả ký tự là chữ số. Khi bật, Elasticsearch có thể suy luận số từ chuỗi, nhưng điều này có thể làm sai mã sản phẩm, số điện thoại hoặc các identifier có số 0 đầu.
+**Watch out:** `numeric_detection` is typically disabled by default, so the string `"1200000"` does not automatically become a number just because every character is a digit. When enabled, Elasticsearch can infer numbers from strings, which can corrupt product codes, phone numbers, or identifiers with leading zeros.
 
-### 3.3. “Giá trị đầu tiên” ảnh hưởng mapping về sau
+### 3.3. How the "First Value" Affects Future Mapping
 
-Giả sử document đầu tiên tạo ra:
+Suppose the first document creates:
 
 ```http
 PUT /prices-dynamic-lab/_doc/1
@@ -215,15 +215,15 @@ PUT /prices-dynamic-lab/_doc/1
 }
 ```
 
-Nếu index chưa tồn tại, tùy cấu hình tự động tạo index, `price` có thể được nhận như **chuỗi**, không phải số. Các document về sau gửi `price` kiểu JSON number sẽ phải tuân theo mapping đã được chọn; không thể trông chờ dynamic mapping tự đổi kiểu trường mỗi lần giá trị mới xuất hiện.
+If the index does not exist yet, depending on auto-index creation settings, `price` may be detected as a **string**, not a number. Subsequent documents sending `price` as a JSON number will have to abide by the chosen mapping; you cannot expect dynamic mapping to switch the field type whenever a new value arrives.
 
-Kết quả có thể là query range/sort/aggregation bị lỗi hoặc mang ý nghĩa không mong muốn. Đây là lý do các trường quan trọng như tiền tệ, thời gian và ID nên dùng explicit mapping.
+As a result, range queries, sorting, or aggregations can fail or behave with unintended semantics. This is why critical fields like currency, timestamps, and IDs should use explicit mapping.
 
-**Lưu ý chạy lab:** ví dụ trên phụ thuộc thiết lập cho phép tự tạo index. Để làm bài lặp lại được trên mọi môi trường, tốt hơn nên tạo index trước bằng `PUT /prices-dynamic-lab`.
+**Lab execution note:** the example above relies on settings permitting auto-creation of indices. To make the exercise reproducible across all environments, it is better to create the index beforehand using `PUT /prices-dynamic-lab`.
 
-### 3.4. `null`, mảng rỗng và object
+### 3.4. `null`, Empty Arrays, and Objects
 
-Một trường có giá trị `null` hoặc mảng rỗng thường chưa cung cấp đủ dữ liệu để Elasticsearch tạo dynamic mapping; kiểu trường có thể chỉ được quyết định khi xuất hiện giá trị thực sự đầu tiên.
+A field with a `null` value or empty array usually does not provide enough information for Elasticsearch to create a dynamic mapping; the field type may only be decided when the first actual value arrives.
 
 ```json
 {
@@ -235,13 +235,13 @@ Một trường có giá trị `null` hoặc mảng rỗng thường chưa cung 
 }
 ```
 
-Trong khi đó, object `specs` có thể làm xuất hiện mapping cho `specs.color`. Mảng các object **không tự động** tạo kiểu `nested`; nếu cần bảo toàn mối quan hệ các thuộc tính trong từng phần tử mảng, phải khai báo `nested` một cách có chủ đích.
+Meanwhile, the `specs` object can trigger mapping creation for `specs.color`. Arrays of objects **do not automatically** create a `nested` type; if you need to preserve attribute relationships within each array element, you must deliberately declare `nested`.
 
-## 4. Explicit mapping: khai báo kiểu theo nhu cầu nghiệp vụ
+## 4. Explicit Mapping: Declaring Types From Business Needs
 
-Với explicit mapping, người thiết kế xác định trước những trường quan trọng và cách Elasticsearch lập chỉ mục chúng. Đây thường là lựa chọn phù hợp với index nghiệp vụ có schema tương đối ổn định.
+With explicit mapping, the designer defines key fields and how Elasticsearch indexes them upfront. This is usually the right choice for business indices with a relatively stable schema.
 
-### 4.1. Tạo một index sản phẩm có mapping tường minh
+### 4.1. Creating a Product Index With Explicit Mapping
 
 ```http
 PUT /products-explicit-lab
@@ -301,28 +301,28 @@ PUT /products-explicit-lab
 }
 ```
 
-Trong ví dụ, `dynamic: false` ở cấp root cho phép document có **trường mới** chưa khai báo mà không thêm chúng vào mapping (chúng vẫn có thể nằm trong `_source`). Riêng object `specs` đặt `dynamic: "strict"` để từ chối các thuộc tính con bất ngờ. Điều này minh họa rằng **chính sách dynamic có thể khác nhau theo từng object**.
+In this example, `dynamic: false` at the root level allows documents with undeclared **new fields** without adding them to the mapping (they can still remain in `_source`). Meanwhile, the `specs` object sets `dynamic: "strict"` to reject unexpected sub-attributes. This demonstrates that **dynamic policies can differ per object**.
 
-Giải thích các quyết định:
+Design rationale:
 
-| Trường | Kiểu | Vì sao chọn? |
+| Field | Type | Why Chosen |
 | --- | --- | --- |
-| `sku` | `keyword` | Tìm chính xác ID/mã sản phẩm; không cần tách token |
-| `name` | `text` + `name.raw` dạng `keyword` | Tìm toàn văn và tùy nhu cầu có thể sort/filter theo toàn chuỗi |
-| `description` | `text` | Tìm kiếm trong mô tả bằng analyzer |
-| `category` | `keyword` | Lọc chính xác, nhóm `terms` aggregation |
-| `price` | `long` | Lọc/sắp xếp/tính toán tiền theo đơn vị nguyên |
-| `stock` | `integer` | Lọc số lượng tồn kho |
-| `available` | `boolean` | Lọc trạng thái còn bán |
-| `created_at` | `date` | Lọc thời gian, sắp xếp, `date_histogram` |
-| `tags` | `keyword` | Lọc và thống kê theo nhãn |
-| `specs` | `object` với dynamic strict | Kiểm soát danh sách thuộc tính kỹ thuật |
+| `sku` | `keyword` | Exact ID/product code lookup; no tokenization needed |
+| `name` | `text` + `name.raw` as `keyword` | Full-text search and optional full-string sorting/filtering |
+| `description` | `text` | Search inside description using analyzer |
+| `category` | `keyword` | Exact filtering, `terms` aggregation grouping |
+| `price` | `long` | Filtering/sorting/calculating money in integer units |
+| `stock` | `integer` | Filtering stock quantity |
+| `available` | `boolean` | Filtering availability status |
+| `created_at` | `date` | Time filtering, sorting, `date_histogram` |
+| `tags` | `keyword` | Filtering and statistics by label |
+| `specs` | `object` with strict dynamic | Controlling the list of technical specifications |
 
-`coerce: false` trên `price` yêu cầu không ép kiểu đầu vào theo các phép coerce mặc định của trường. Vì vậy JSON string `"1490000"` không được coi tương đương JSON number `1490000` ở trường này. Điều đó hữu ích khi muốn phát hiện lỗi chuẩn hóa dữ liệu ngay lúc ingest.
+`coerce: false` on `price` instructs Elasticsearch not to coerce inputs using the field's default coercion rules. Thus, the JSON string `"1490000"` is not treated as equivalent to the JSON number `1490000` on this field. This is useful when you want to catch data normalization errors right at ingest time.
 
-**Không nhầm explicit mapping với strict.** Chỉ việc khai báo `properties` chưa làm index tự động từ chối trường mới: nếu bỏ `dynamic`, việc thêm field có thể vẫn diễn ra theo dynamic mapping mặc định.
+**Do not confuse explicit mapping with strict.** Merely declaring `properties` does not make an index automatically reject new fields: if `dynamic` is omitted, adding fields may still occur under default dynamic mapping.
 
-### 4.2. Ghi document hợp lệ và truy vấn đúng trường
+### 4.2. Writing Valid Documents and Querying the Right Fields
 
 ```http
 PUT /products-explicit-lab/_doc/101?refresh=wait_for
@@ -343,7 +343,7 @@ PUT /products-explicit-lab/_doc/101?refresh=wait_for
 }
 ```
 
-Tìm tên theo từ khóa và lọc theo danh mục/giá:
+Search by name keywords and filter by category/price:
 
 ```http
 GET /products-explicit-lab/_search
@@ -390,7 +390,7 @@ GET /products-explicit-lab/_search
 }
 ```
 
-Tổng hợp theo danh mục:
+Aggregate by category:
 
 ```http
 GET /products-explicit-lab/_search
@@ -412,23 +412,23 @@ GET /products-explicit-lab/_search
 }
 ```
 
-Chính explicit mapping cho phép ta **biết trước** `category` là keyword và `price` là số, do đó có thể thiết kế query và aggregation rõ ràng, tránh dựa vào các kiểu suy luận tình cờ của dữ liệu đầu tiên.
+Explicit mapping lets us **know in advance** that `category` is keyword and `price` is numeric, allowing us to design clear queries and aggregations instead of relying on accidental type inference from the first piece of data.
 
-### 4.3. Mapping cũng quyết định chi phí lưu trữ và tìm kiếm
+### 4.3. Mapping Also Determines Storage and Search Costs
 
-Các lựa chọn `text`, `keyword`, multi-field, doc values, analyzer hay indexed field ảnh hưởng đến dung lượng index và hành vi truy vấn:
+Choices around `text`, `keyword`, multi-fields, doc values, analyzers, or indexed fields affect index footprint and query behavior:
 
-- Thêm `name.raw` tăng khả năng lọc/sắp xếp theo nguyên chuỗi nhưng cũng cần thêm dữ liệu lập chỉ mục.
-- Trường `text` dùng analyzer để tạo token; có thể phù hợp tìm kiếm toàn văn nhưng không phải lựa chọn mặc định cho mọi mã định danh.
-- `keyword` hữu ích cho term query, sort và aggregation; các giá trị có cardinality cao vẫn có thể tạo chi phí đáng kể cho aggregation.
-- Trường số, ngày và vector cần mapping tương ứng để dùng cấu trúc truy vấn tối ưu của Lucene.
-- Với dữ liệu tiếng Việt, chất lượng analyzer/tách từ cần được thiết kế và kiểm thử riêng; khai báo `type: "text"` chưa bảo đảm hiểu đúng mọi cách viết tiếng Việt.
+- Adding `name.raw` enables full-string filtering/sorting, but also requires additional indexed data.
+- `text` fields use analyzers to generate tokens; suitable for full-text search, not the default choice for every identifier.
+- `keyword` is useful for term queries, sorting, and aggregations; high-cardinality values can still impose significant aggregation cost.
+- Numeric, date, and vector fields need matching mappings to use Lucene's optimal query structures.
+- For Vietnamese data, analyzer/word-segmentation quality needs separate design and testing; declaring `type: "text"` alone does not guarantee understanding all Vietnamese phrasing.
 
-## 5. Chế độ strict: từ chối trường chưa được khai báo
+## 5. Strict Mode: Rejecting Undeclared Fields
 
-Khi đặt `dynamic: "strict"` trên một object, Elasticsearch sẽ **từ chối document có field chưa được khai báo** trong phạm vi đó, thay vì tự bổ sung mapping hoặc lặng lẽ bỏ qua việc lập chỉ mục.
+Setting `dynamic: "strict"` on an object instructs Elasticsearch to **reject documents containing undeclared fields** within that scope, rather than automatically adding mappings or silently skipping indexing.
 
-### 5.1. Tạo index strict ở root
+### 5.1. Creating a Strict Index at Root
 
 ```http
 PUT /orders-strict-lab
@@ -464,7 +464,7 @@ PUT /orders-strict-lab
 }
 ```
 
-Gửi document chỉ gồm các field đã được khai báo:
+Send a document containing only declared fields:
 
 ```http
 PUT /orders-strict-lab/_doc/O-1001?refresh=wait_for
@@ -480,9 +480,9 @@ PUT /orders-strict-lab/_doc/O-1001?refresh=wait_for
 }
 ```
 
-Kỳ vọng thao tác thành công, giả sử index vừa được tạo và node sẵn sàng.
+The operation is expected to succeed, assuming the index was just created and the node is ready.
 
-### 5.2. Trường bất ngờ ở root bị từ chối
+### 5.2. Unexpected Fields at Root Are Rejected
 
 ```http
 PUT /orders-strict-lab/_doc/O-1002
@@ -494,13 +494,13 @@ PUT /orders-strict-lab/_doc/O-1002
 }
 ```
 
-`promo_code` chưa xuất hiện trong `properties`. Elasticsearch sẽ báo lỗi liên quan tới strict dynamic mapping, thường có thông tin kiểu `strict_dynamic_mapping_exception` trong phản hồi hoặc nguyên nhân lồng nhau. Document này **không được chấp nhận**; không nên diễn giải lỗi như việc hệ thống chỉ bỏ qua trường `promo_code`.
+`promo_code` has not appeared in `properties`. Elasticsearch will report a strict dynamic mapping error, typically containing `strict_dynamic_mapping_exception` in the response or nested cause. This document is **not accepted**; do not misinterpret the failure as the system merely ignoring `promo_code`.
 
-Nếu ứng dụng thật cần trường `promo_code`, cần thiết kế thay đổi schema: thêm explicit field mapping phù hợp trước khi gửi lại dữ liệu.
+If the real application needs `promo_code`, design a schema change: add an appropriate explicit field mapping before resending the data.
 
-### 5.3. Trường mới trong object lồng nhau cũng cần kiểm soát
+### 5.3. New Fields in Nested Objects Also Need Control
 
-`dynamic` có tính kế thừa xuống inner object nếu object con không đặt chính sách riêng. Vì thế, trong ví dụ trên, `customer` cũng chịu chính sách strict của root.
+`dynamic` is inherited by inner objects if the child object does not specify its own policy. Therefore, in the example above, `customer` is also subject to the root's strict policy.
 
 ```http
 PUT /orders-strict-lab/_doc/O-1003
@@ -516,9 +516,9 @@ PUT /orders-strict-lab/_doc/O-1003
 }
 ```
 
-`customer.unexpected_flag` chưa được khai báo nên request cũng thất bại. Strict là chính sách **theo phạm vi object**, không chỉ là tùy chọn ở root.
+`customer.unexpected_flag` is undeclared, so this request fails as well. Strict is an **object-scoped** policy, not just a root-level toggle.
 
-Bạn có thể ghi đè chính sách cho một object con:
+You can override the policy for a child object:
 
 ```http
 PUT /orders-mixed-lab
@@ -543,49 +543,49 @@ PUT /orders-mixed-lab
 }
 ```
 
-Trong index này:
+In this index:
 
-- `order_id` được khai báo và có thể tìm chính xác.
-- Thêm một field chưa khai báo **ở root** bị từ chối.
-- Field mới **bên trong `metadata`** có thể xuất hiện trong `_source` nhưng không được lập chỉ mục, vì riêng object đó đặt `dynamic: false`.
+- `order_id` is declared and can be searched exactly.
+- Adding an undeclared field **at the root** is rejected.
+- A new field **inside `metadata`** can appear in `_source` without being indexed, because that specific object sets `dynamic: false`.
 
-### 5.4. Strict không phải kiểm tra nghiệp vụ đầy đủ
+### 5.4. Strict Is Not Full Business Validation
 
-Strict xác nhận **tên trường mới có được phép hay không**. Nó không tự bảo đảm:
+Strict checks **whether a new field name is permitted**. It does not automatically guarantee that:
 
-- Mọi trường bắt buộc đều có mặt trong document.
-- Giá tiền không âm hoặc nhỏ hơn ngưỡng nghiệp vụ.
-- Trạng thái `status` chỉ nhận một trong các giá trị `draft`, `paid`, `cancelled`.
-- Một mã khách hàng thật sự tồn tại trong CSDL khác.
-- Dữ liệu được phép truy cập bởi đúng người dùng.
+- Every required field is present in the document.
+- Monetary amounts are non-negative or below business thresholds.
+- `status` only takes one of `draft`, `paid`, or `cancelled`.
+- A customer code actually exists in another database.
+- Data is authorized for access by the right user.
 
-Ngay cả giá trị của trường **đã khai báo** cũng chịu những quy tắc parse/coerce riêng của kiểu field. Muốn kiểm soát chặt kiểu đầu vào, cân nhắc cấu hình như `coerce: false` cho số và bổ sung kiểm tra ở ứng dụng/pipeline. Muốn phân quyền hoặc bảo vệ dữ liệu nhạy cảm, cần cấu hình bảo mật của Elasticsearch; strict mapping không đóng vai trò thay thế.
+Even values of **declared** fields are governed by the field type's own parsing/coercion rules. To strictly control input types, consider settings like `coerce: false` on numbers and add validation in the application/pipeline. For authorization or protecting sensitive data, configure Elasticsearch security; strict mapping is not a substitute.
 
-## 6. So sánh bốn chính sách của `dynamic`
+## 6. Comparing the Four `dynamic` Policies
 
-Đặt chính sách trong `mappings` của index, hoặc trong một object field có cấu trúc `properties`:
+Set the policy in the index's `mappings`, or inside an object field with `properties`:
 
-| Giá trị `dynamic` | Khi xuất hiện trường mới | Có thêm mapping cho trường? | Tìm kiếm trường mới ngay như indexed field? | Khi nào phù hợp? |
+| `dynamic` Value | When a New Field Appears | Adds Mapping for Field? | Searchable Immediately as Indexed Field? | When Appropriate |
 | --- | --- | --- | --- | --- |
-| `true` | Chấp nhận và suy luận kiểu | Có, thường là field được lập chỉ mục | Có, tùy kiểu và refresh | Khám phá dữ liệu, prototype, schema linh hoạt |
-| `false` | Chấp nhận document, bỏ qua field mới khi lập chỉ mục | Không | Không, dù có thể thấy trong `_source` | Chỉ muốn index các trường được khai báo |
-| `"strict"` | Từ chối document có field mới | Không | Không vì document thất bại | Schema ổn định, phát hiện lỗi dữ liệu sớm |
-| `"runtime"` | Thêm field mới theo cơ chế dynamic runtime khi loại dữ liệu được hỗ trợ | Có thể sinh runtime field | Có thể truy vấn qua runtime field, thường tốn xử lý lúc query | Khám phá dữ liệu khi muốn giảm việc lập chỉ mục field động |
+| `true` | Accepted and type inferred | Yes, typically an indexed field | Yes, subject to type and refresh | Data exploration, prototyping, flexible schemas |
+| `false` | Accepts document, skips indexing new field | No | No, though visible in `_source` | Want to index only declared fields |
+| `"strict"` | Rejects document with new field | No | No, because document fails | Stable schema, catching data errors early |
+| `"runtime"` | Adds new field via dynamic runtime mechanism when type is supported | Can generate runtime field | Queryable via runtime field, typically costs compute at query time | Data exploration when minimizing dynamic field indexing |
 
-Điểm khác biệt quan trọng giữa `false` và `"strict"`:
+Key differences between `false` and `"strict"`:
 
-- `false` **chấp nhận document** có trường mới. Trường mới có thể nằm trong `_source` nhưng **không có chỉ mục để tìm kiếm**.
-- `"strict"` **từ chối thao tác ghi** nếu trường mới vi phạm mapping, giúp phát hiện schema drift ngay khi ingest.
-- `true` biến trường mới thành một phần schema lập chỉ mục, có thể làm số lượng field tăng nhanh nếu dữ liệu thiếu chuẩn hóa.
-- `"runtime"` cung cấp một cách xử lý linh hoạt khác, nhưng không nên xem là miễn phí; việc tính giá trị lúc truy vấn có thể tạo chi phí CPU.
+- `false` **accepts documents** containing new fields. New fields can sit in `_source` without **being indexed for search**.
+- `"strict"` **rejects writes** if a new field violates the mapping, catching schema drift right at ingest.
+- `true` turns new fields into part of the indexed schema, which can rapidly inflate field counts if data lacks standardization.
+- `"runtime"` offers another flexible handling path, but should not be treated as free; computing values at query time can incur CPU cost.
 
-Ở nhiều hệ thống nghiệp vụ, một lựa chọn tốt là **explicit mapping cho trường quan trọng** và chính sách dynamic phù hợp theo từng vùng dữ liệu. Không phải mọi index đều cần strict hoàn toàn.
+In many business systems, a strong approach is **explicit mapping for key fields** paired with tailored dynamic policies per data region. Not every index needs to be completely strict.
 
-## 7. Thực hành đối chiếu cùng một document với ba kiểu mapping
+## 7. Hands-On Comparison of the Same Document Across Three Mapping Modes
 
-Để quan sát sự khác biệt một cách nhất quán, hãy dùng ba index **riêng biệt**. Đây là ví dụ chạy được trong Dev Tools, không yêu cầu truy cập các file của module khác.
+To observe the differences consistently, use three **separate** indices. These examples run directly in Dev Tools and require no files from other modules.
 
-### 7.1. Tạo ba index
+### 7.1. Create Three Indices
 
 ```http
 PUT /mapping-demo-true
@@ -625,7 +625,7 @@ PUT /mapping-demo-strict
 }
 ```
 
-### 7.2. Gửi cùng một payload
+### 7.2. Send the Same Payload
 
 ```http
 PUT /mapping-demo-true/_doc/1?refresh=wait_for
@@ -647,13 +647,13 @@ PUT /mapping-demo-strict/_doc/1?refresh=wait_for
 }
 ```
 
-Dự kiến:
+Expected:
 
-1. `mapping-demo-true`: thành công; `promo_label` được thêm mapping động.
-2. `mapping-demo-false`: thành công; `promo_label` được lưu trong `_source` nhưng không trở thành indexed field.
-3. `mapping-demo-strict`: thất bại do `promo_label` chưa khai báo. Nếu muốn thành công, chỉ gửi `sku` hoặc mở rộng explicit mapping.
+1. `mapping-demo-true`: succeeds; `promo_label` gets a dynamic mapping added.
+2. `mapping-demo-false`: succeeds; `promo_label` is saved in `_source` without becoming an indexed field.
+3. `mapping-demo-strict`: fails because `promo_label` is undeclared. To succeed, send only `sku` or expand the explicit mapping.
 
-### 7.3. Kiểm tra mapping, `_source` và khả năng tìm kiếm
+### 7.3. Inspect Mapping, `_source`, and Searchability
 
 ```http
 GET /mapping-demo-true/_mapping
@@ -665,9 +665,9 @@ GET /mapping-demo-false/_doc/1
 GET /mapping-demo-strict/_doc/1
 ```
 
-Với index strict, `GET /mapping-demo-strict/_doc/1` dự kiến không tìm được document vì ghi trước đó thất bại.
+For the strict index, `GET /mapping-demo-strict/_doc/1` is expected not to find a document because the earlier write failed.
 
-Thử tìm chính xác `promo_label` trên hai index thành công:
+Try an exact search for `promo_label` on the two successful indices:
 
 ```http
 GET /mapping-demo-true/_search
@@ -689,21 +689,21 @@ GET /mapping-demo-false/_search
 }
 ```
 
-Trên `mapping-demo-true`, dynamic mapping chuỗi thông thường có multi-field `promo_label.keyword`; vì vậy có thể tìm document. Trên `mapping-demo-false`, trường ấy **không tồn tại trong mapping**, nên sẽ không có hit từ điều kiện này. Đây là biểu hiện trực tiếp cho sự khác biệt giữa **dữ liệu có trong `_source`** và **dữ liệu có thể tìm bằng index**.
+On `mapping-demo-true`, typical dynamic string mapping creates a `promo_label.keyword` multi-field, so the document can be found. On `mapping-demo-false`, that field **does not exist in the mapping**, so there will be no hits from this condition. This directly illustrates the difference between **data present in `_source`** and **data searchable via the index**.
 
-### 7.4. Bảng kỳ vọng sau lab
+### 7.4. Post-Lab Expectation Table
 
-| Điều kiện kiểm tra | `dynamic: true` | `dynamic: false` | `dynamic: "strict"` |
+| Check | `dynamic: true` | `dynamic: false` | `dynamic: "strict"` |
 | --- | --- | --- | --- |
-| Ghi payload có `promo_label` | Thành công | Thành công | Thất bại |
-| `_source` chứa `promo_label` | Có | Có | Không có document |
-| `_mapping` có `promo_label` | Có | Không | Không |
-| `term` trên `promo_label.keyword` tìm thấy hit | Thông thường có sau refresh | Không | Không có document để tìm |
-| Mục đích chính | Tự mở rộng schema | Giữ schema indexed cố định | Bắt lỗi field bất ngờ |
+| Write payload with `promo_label` | Succeeds | Succeeds | Fails |
+| `_source` contains `promo_label` | Yes | Yes | No document |
+| `_mapping` contains `promo_label` | Yes | No | No |
+| `term` on `promo_label.keyword` finds hit | Typically yes after refresh | No | No document to search |
+| Primary purpose | Auto-expand schema | Keep indexed schema fixed | Catch unexpected fields |
 
-## 8. Dynamic mapping có thể gây “mapping explosion” như thế nào?
+## 8. How Can Dynamic Mapping Cause "Mapping Explosion"?
 
-Một hệ thống ingest log nhận các object như:
+A log ingestion system receives objects like:
 
 ```json
 {
@@ -716,29 +716,29 @@ Một hệ thống ingest log nhận các object như:
 }
 ```
 
-Nếu mỗi request tạo một tên field mới, dynamic mapping có thể làm số lượng field tăng rất nhanh. Điều này thường được gọi là **mapping explosion**.
+If every request introduces a new field name, dynamic mapping can cause the number of fields to grow rapidly. This is commonly called **mapping explosion**.
 
-Hệ quả có thể gồm:
+Consequences can include:
 
-- Tăng kích thước mapping/cluster state, gây thêm áp lực bộ nhớ và công việc điều phối.
-- Tăng số field và cấu trúc index, khiến ingest và quản trị phức tạp hơn.
-- Vượt giới hạn số field của index, khiến các document mới thất bại.
-- Khó xây query, dashboard, schema chung và quy trình nâng cấp nhất quán.
+- Increased mapping/cluster state size, adding memory pressure and coordination overhead.
+- More fields and index structures, complicating ingest and operations.
+- Exceeding the index field limit, causing new documents to fail.
+- Difficulty building shared queries, dashboards, common schemas, and consistent upgrades.
 
-Giải pháp phải phù hợp với bản chất dữ liệu:
+Solutions must fit the nature of the data:
 
-- **Khai báo explicit properties** cho các trường thật sự cần lọc, tìm kiếm hoặc thống kê.
-- Dùng `dynamic: false` với vùng metadata linh hoạt nếu chỉ cần giữ nội dung trong `_source`.
-- Dùng **`flattened`** cho một số object dạng key-value có tập khóa rất lớn hoặc không ổn định, nếu semantics truy vấn của nó đáp ứng nhu cầu.
-- Dùng **runtime fields** khi cần diễn giải một số field lúc tìm kiếm nhưng không muốn lập chỉ mục đầy đủ cho từng field động.
-- Chuẩn hóa dữ liệu ở pipeline để key không vô tình mang giá trị biến thiên như user ID hay session ID.
-- Thiết lập và theo dõi giới hạn mapping field theo nhu cầu thực; không đơn giản nâng giới hạn vô hạn rồi bỏ qua nguyên nhân.
+- **Declare explicit properties** for fields that genuinely need filtering, searching, or aggregation.
+- Use `dynamic: false` on flexible metadata sections if keeping content in `_source` suffices.
+- Use **`flattened`** for key-value objects with very large or unstable key sets, if its query semantics meet requirements.
+- Use **runtime fields** when certain fields need query-time interpretation without full indexing of each dynamic field.
+- Normalize data in the pipeline so keys do not accidentally encode variable values like user IDs or session IDs.
+- Set and monitor mapping field limits based on real needs rather than blindly raising limits indefinitely and ignoring the root cause.
 
-Lưu ý: `flattened` không có toàn bộ semantics của một object với nhiều field typed riêng; truy vấn/sort/range cần được thiết kế phù hợp kiểu dữ liệu này. Runtime field cũng có chi phí lúc query. Cần chọn dựa trên truy vấn thật.
+Note: `flattened` does not provide all semantics of an object with separately typed fields; queries/sorting/ranges must be designed around this data type. Runtime fields also carry query-time cost. Choose based on real queries.
 
-## 9. Dynamic templates: tự động nhưng theo quy tắc có chủ đích
+## 9. Dynamic Templates: Automatic Yet Rule-Driven
 
-Một trung gian giữa để Elasticsearch suy luận hoàn toàn và liệt kê thủ công mọi field là **dynamic template**. Template cho phép đặt quy tắc khi Elasticsearch phát hiện field mới, ví dụ mọi chuỗi trong một vùng dữ liệu nên là `keyword`.
+A middle ground between letting Elasticsearch infer everything and manually listing every field is **dynamic templates**. Templates let you set rules when Elasticsearch detects a new field—for example, mapping every string in a data region as `keyword`.
 
 ```http
 PUT /events-template-lab
@@ -768,7 +768,7 @@ PUT /events-template-lab
 }
 ```
 
-Thêm document:
+Add a document:
 
 ```http
 PUT /events-template-lab/_doc/1?refresh=wait_for
@@ -780,21 +780,21 @@ PUT /events-template-lab/_doc/1?refresh=wait_for
 }
 ```
 
-Kiểm tra:
+Verify:
 
 ```http
 GET /events-template-lab/_mapping
 ```
 
-Theo template, các field chuỗi mới `service` và `region` được mapping thành `keyword` thay vì `text` kèm `keyword` trong ví dụ mặc định. Template chỉ áp dụng cho trường **mới được phát hiện** và khớp điều kiện, không tự chuyển đổi mapping trường đã có.
+Per the template, new string fields `service` and `region` are mapped as `keyword` instead of `text` with `keyword` as in the default example. Templates apply only to **newly discovered** fields matching the condition, and do not retroactively convert existing field mappings.
 
-**Cảnh giác:** dynamic templates không thay thế việc kiểm soát số field. Nếu dữ liệu tạo ra hàng nghìn tên field mới, template vẫn có thể sinh ra hàng nghìn mapping field. Thứ tự và điều kiện match của nhiều dynamic template cũng ảnh hưởng kết quả, nên cần có dữ liệu mẫu để kiểm chứng.
+**Watch out:** dynamic templates do not replace controlling field counts. If data produces thousands of new field names, templates can still generate thousands of mapped fields. The ordering and match conditions of multiple dynamic templates also affect results, so test with sample data.
 
-## 10. Object lồng nhau: strict kế thừa thế nào và khi nào cần `nested`?
+## 10. Nested Objects: How Strict Inherits and When `nested` Is Needed
 
-### 10.1. Chính sách dynamic được xác định theo từng object
+### 10.1. Dynamic Policy Is Scoped Per Object
 
-Xét mapping:
+Consider the mapping:
 
 ```http
 PUT /catalog-objects-lab
@@ -827,13 +827,13 @@ PUT /catalog-objects-lab
 }
 ```
 
-Ở đây:
+Here:
 
-- Root strict: field `unknown_root` sẽ bị từ chối.
-- `attributes` có `dynamic: true`: field mới như `attributes.screen_size` có thể tự được mapping.
-- `compliance` không ghi `dynamic`: nó thừa hưởng strict từ root; field `compliance.unknown_flag` bị từ chối.
+- Root is strict: `unknown_root` will be rejected.
+- `attributes` has `dynamic: true`: new fields like `attributes.screen_size` can be auto-mapped.
+- `compliance` omits `dynamic`: it inherits strict from the root; `compliance.unknown_flag` is rejected.
 
-Document minh họa:
+Illustrative document:
 
 ```http
 PUT /catalog-objects-lab/_doc/1
@@ -849,13 +849,13 @@ PUT /catalog-objects-lab/_doc/1
 }
 ```
 
-Ghi thành công nếu không có lỗi khác. Thêm `compliance.unknown_flag` vào document sẽ làm thao tác bị từ chối.
+The write succeeds if no other errors occur. Adding `compliance.unknown_flag` to the document will cause the operation to be rejected.
 
-### 10.2. `object` và `nested` giải quyết hai vấn đề khác nhau
+### 10.2. `object` and `nested` Solve Two Different Problems
 
-`dynamic` trả lời câu hỏi: *cho phép một trường mới xuất hiện hay không?* `object` và `nested` trả lời câu hỏi: *biểu diễn cấu trúc JSON lồng nhau để tìm kiếm theo quan hệ giữa các thuộc tính thế nào?*
+`dynamic` answers: *is a new field allowed to appear?* `object` and `nested` answer: *how should nested JSON structures be represented to query relationships across attributes?*
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -867,9 +867,9 @@ Ví dụ:
 }
 ```
 
-Với `variants` kiểu `object`, các giá trị có thể được flatten theo cách khiến query kết hợp `color=red` và `size=S` khớp dù **không có một biến thể duy nhất** mang cả hai giá trị.
+With `variants` mapped as `object`, values can be flattened such that a query combining `color=red` and `size=S` matches even though **no single variant** has both values.
 
-Nếu nghiệp vụ cần bảo toàn cặp màu-kích thước trong từng phần tử, hãy khai báo `variants` là `nested` và dùng `nested query`. Đây là quyết định mapping cần thực hiện ngay từ đầu; bật strict trên `variants` không tự biến `object` thành `nested`.
+If business logic needs to preserve color-size pairs within each element, declare `variants` as `nested` and use a `nested` query. This is a mapping decision that must be made upfront; enabling strict on `variants` does not turn an `object` into `nested`.
 
 ```http
 PUT /shirts-nested-lab
@@ -896,7 +896,7 @@ PUT /shirts-nested-lab
 }
 ```
 
-Khi truy vấn, phải dùng đúng kiểu `nested`:
+When querying, you must use the `nested` query type:
 
 ```http
 GET /shirts-nested-lab/_search
@@ -917,11 +917,11 @@ GET /shirts-nested-lab/_search
 }
 ```
 
-Muốn chạy thực tế, cần thêm document `SHIRT-01` vào index trước. Với dữ liệu mẫu đã nêu, truy vấn `red + S` đúng ra **không khớp** khi dùng nested, vì chúng thuộc hai phần tử khác nhau.
+To run this in practice, add the `SHIRT-01` document to the index first. With the sample data shown, the `red + S` query rightly **does not match** when using nested, because they belong to two separate elements.
 
-## 11. Dynamic runtime mapping: linh hoạt nhưng tính toán khi truy vấn
+## 11. Dynamic Runtime Mapping: Flexible Yet Evaluated at Query Time
 
-Elasticsearch cũng hỗ trợ giá trị `dynamic: "runtime"` trong những phiên bản có tính năng tương ứng. Khi field mới có kiểu được nhận diện, Elasticsearch có thể thêm **runtime field** thay vì indexed field thông thường.
+Elasticsearch also supports `dynamic: "runtime"` in versions providing that feature. When a new field has a recognized type, Elasticsearch can add a **runtime field** instead of a regular indexed field.
 
 ```http
 PUT /events-runtime-lab
@@ -937,7 +937,7 @@ PUT /events-runtime-lab
 }
 ```
 
-Thêm dữ liệu:
+Add data:
 
 ```http
 PUT /events-runtime-lab/_doc/1?refresh=wait_for
@@ -948,23 +948,23 @@ PUT /events-runtime-lab/_doc/1?refresh=wait_for
 }
 ```
 
-Xem mapping để kiểm tra field nào được thêm dưới `runtime`:
+Inspect the mapping to check which fields were added under `runtime`:
 
 ```http
 GET /events-runtime-lab/_mapping
 ```
 
-Khác với `dynamic: false`, các runtime field được khai báo có thể dùng trong một số truy vấn/aggregation phù hợp. Tuy nhiên chúng thường yêu cầu diễn giải giá trị lúc query; đối với dữ liệu lớn và filter chạy thường xuyên, chi phí có thể cao hơn các indexed field tương đương.
+Unlike `dynamic: false`, declared runtime fields can be used in suitable queries/aggregations. However, they typically evaluate values at query time; for large datasets and frequently executed filters, cost can be higher than equivalent indexed fields.
 
-**Không nên suy luận** rằng runtime field hỗ trợ giống hệt mọi lựa chọn của trường indexed thông thường. Kiểu hỗ trợ, cú pháp và giới hạn phụ thuộc phiên bản Elasticsearch cùng loại truy vấn. Một thiết kế hay gặp là indexed field cho tiêu chí tìm kiếm nóng và runtime field cho metadata linh hoạt được truy vấn thỉnh thoảng.
+**Do not assume** runtime fields support the exact same options as regular indexed fields. Supported types, syntax, and limits depend on Elasticsearch version and query type. A common design uses indexed fields for hot search criteria and runtime fields for flexible metadata queried occasionally.
 
-## 12. Mapping có thể thay đổi đến đâu sau khi index đã có dữ liệu?
+## 12. How Much Can Mapping Change After an Index Has Data?
 
-Mapping của Elasticsearch không phải sơ đồ có thể tùy ý đổi kiểu khi dữ liệu đã được lập chỉ mục. Một số thay đổi được hỗ trợ, nhưng **kiểu của field hiện có** nhìn chung không thể đổi trực tiếp trên cùng index.
+An Elasticsearch mapping is not a schema whose types can be freely swapped after data is indexed. Some changes are supported, but an **existing field's type** generally cannot be changed directly on the same index.
 
-### 12.1. Thêm field mới có chủ đích
+### 12.1. Intentionally Adding New Fields
 
-Giả sử index `products-explicit-lab` đã tồn tại, ta muốn thêm `brand`:
+Suppose `products-explicit-lab` already exists and we want to add `brand`:
 
 ```http
 PUT /products-explicit-lab/_mapping
@@ -977,13 +977,13 @@ PUT /products-explicit-lab/_mapping
 }
 ```
 
-Việc bổ sung một field mapping hợp lệ thường được hỗ trợ. Vì root đang `dynamic: false`, trước khi thêm mapping thì những document mang `brand` có thể đã lưu giá trị trong `_source` nhưng chưa được lập chỉ mục.
+Adding a valid field mapping is generally supported. Because the root uses `dynamic: false`, documents carrying `brand` before the mapping update may have stored the value in `_source` without indexing it.
 
-**Thêm mapping không tự động lập chỉ mục lại các giá trị cũ** đang chỉ nằm trong `_source`. Nếu muốn các document cũ tìm kiếm được bằng `brand`, cần reprocess/reindex những document đó theo quy trình phù hợp.
+**Adding a mapping does not automatically reindex old values** sitting only in `_source`. To make old documents searchable by `brand`, reprocess/reindex those documents via an appropriate workflow.
 
-### 12.2. Không đổi kiểu field tùy tiện
+### 12.2. Do Not Arbitrarily Change Field Types
 
-Nếu `price` đã được tạo là `keyword`, không thể chỉ gọi:
+If `price` was created as `keyword`, you cannot simply call:
 
 ```http
 PUT /products-explicit-lab/_mapping
@@ -996,30 +996,30 @@ PUT /products-explicit-lab/_mapping
 }
 ```
 
-Request thay đổi kiểu như vậy sẽ không phù hợp nếu trường hiện có đã là loại khác. Cần xây một index mới với mapping đúng, sau đó chuyển dữ liệu.
+Such a type-changing request will be rejected if the existing field is already another type. Build a new index with the right mapping, then migrate the data.
 
-### 12.3. Quy trình index mới + reindex + alias
+### 12.3. New Index + Reindex + Alias Workflow
 
-Ví dụ tổng quát:
+General illustration:
 
 ```mermaid
 flowchart LR
-    V1["products-v1: mapping cũ"] --> R["_reindex / pipeline chuyển đổi"]
-    R --> V2["products-v2: mapping mới"]
-    V2 --> QA["Kiểm tra count, mẫu dữ liệu, query, aggregation"]
-    QA --> SW["Chuyển alias đọc"]
-    SW --> C["Ứng dụng dùng tên alias ổn định"]
+    V1["products-v1: old mapping"] --> R["_reindex / transformation pipeline"]
+    R --> V2["products-v2: new mapping"]
+    V2 --> QA["Verify count, sample data, queries, aggregations"]
+    QA --> SW["Switch read alias"]
+    SW --> C["Application uses stable alias name"]
 ```
 
-Các bước:
+Steps:
 
-1. Tạo `products-v2` với mapping và analyzer mới, có thể kèm index template thích hợp.
-2. Reindex dữ liệu từ `products-v1` sang `products-v2`. Nếu đổi định dạng field, phải **biến đổi dữ liệu** để phù hợp kiểu mới.
-3. Kiểm tra số document, lỗi reindex, dữ liệu mẫu, Query DSL, aggregation và performance.
-4. Nếu nguồn vẫn đang được ghi, thiết kế **đồng bộ thay đổi phát sinh** trong khi reindex (dual-write, CDC hoặc quy trình phù hợp); một lần reindex không tự giải quyết mọi thay đổi đồng thời.
-5. Chuyển alias đọc/ghi theo kế hoạch được kiểm soát; theo dõi lỗi và phương án quay lại phiên bản trước khi cần.
+1. Create `products-v2` with the new mapping and analyzers, optionally backed by an appropriate index template.
+2. Reindex data from `products-v1` to `products-v2`. If field formats change, **transform the data** to match the new types.
+3. Verify document counts, reindex errors, sample records, Query DSL, aggregations, and performance.
+4. If the source is still receiving writes, design **syncing for ongoing changes** during reindex (dual-write, CDC, or an appropriate mechanism); a single reindex pass does not automatically handle concurrent writes.
+5. Switch read/write aliases according to a controlled plan; monitor errors and keep a rollback plan ready if needed.
 
-Minh họa API reindex khi nguồn/đích có dữ liệu tương thích:
+Illustration of the reindex API when source/destination have compatible data:
 
 ```http
 POST /_reindex
@@ -1033,9 +1033,9 @@ POST /_reindex
 }
 ```
 
-Lệnh này chỉ là ví dụ về cơ chế. Nó **không tự tạo mapping đúng cho `products-v2`**, không tự chuyển chuỗi giá tiền không hợp lệ thành số và không bảo đảm đồng bộ thay đổi phát sinh trong lúc chạy. Reindex có thể tốn tài nguyên đáng kể, cần giám sát và thử trên môi trường phù hợp.
+This command only illustrates the mechanism. It **does not automatically create the right mapping for `products-v2`**, does not automatically turn invalid price strings into numbers, and does not guarantee synchronization of concurrent writes while running. Reindexing can consume substantial resources, requiring monitoring and testing in an appropriate environment.
 
-Nếu ứng dụng dùng alias `products-read` đã trỏ `products-v1` và cả hai index đã được chuẩn bị, có thể chuyển alias bằng một request:
+If the application uses a `products-read` alias currently pointing to `products-v1` and both indices are ready, you can switch the alias in a single request:
 
 ```http
 POST /_aliases
@@ -1057,62 +1057,62 @@ POST /_aliases
 }
 ```
 
-Đây là một thao tác cập nhật alias theo request; ứng dụng cần xác minh quá trình đồng bộ ghi, quyền truy cập và cách rollback. Không xóa index cũ trước khi hoàn thành kiểm tra.
+This is a single-request alias update; the application must verify write synchronization, permissions, and rollback procedures. Do not delete the old index before completing verification.
 
-## 13. Mapping và chất lượng truy vấn: những hệ quả thực tế
+## 13. Mapping and Query Quality: Practical Consequences
 
-### 13.1. Analyzer ảnh hưởng tới full-text search
+### 13.1. Analyzers Affect Full-Text Search
 
-`name` kiểu `text` được analyzer xử lý thành token cho lập chỉ mục và truy vấn. Với tiếng Việt, tokenization, chuẩn hóa chữ hoa/chữ thường, dấu và synonym đều ảnh hưởng khả năng tìm các cụm như “tai nghe không dây”.
+A `text` field `name` is processed by an analyzer into tokens for indexing and querying. For Vietnamese, tokenization, case folding, diacritics, and synonyms all affect the ability to match phrases like "tai nghe không dây".
 
-Dynamic mapping thông thường không hiểu rằng dữ liệu của ứng dụng là tiếng Việt và cần bộ quy tắc phân tích nào. Nếu chất lượng tìm kiếm là yêu cầu trọng tâm, nên chủ động định nghĩa mapping và analyzer phù hợp, rồi đo relevance với bộ câu hỏi thực.
+Default dynamic mapping does not know that an application's data is Vietnamese or which analysis rules are needed. When search quality is a core requirement, proactively define appropriate mappings and analyzers, then measure relevance against a real query set.
 
-### 13.2. Query DSL phải phù hợp kiểu field
+### 13.2. Query DSL Must Match the Field Type
 
-| Mục tiêu | Field phù hợp | Truy vấn thường dùng |
+| Goal | Suitable Field | Typical Queries |
 | --- | --- | --- |
-| Tìm theo tên sản phẩm | `name` kiểu `text` | `match`, `multi_match` |
-| Tìm chính xác SKU | `sku` kiểu `keyword` | `term` |
-| Lọc danh mục | `category` kiểu `keyword` | `term`/`terms` |
-| Giá nhỏ hơn ngưỡng | `price` kiểu số | `range` |
-| Lọc theo ngày | `created_at` kiểu `date` | `range` |
-| Thống kê theo danh mục | `category` kiểu `keyword` | `terms aggregation` |
-| Tìm ý nghĩa bằng embedding | Trường vector được khai báo rõ ràng | kNN/vector query theo phiên bản |
+| Search by product name | `name` as `text` | `match`, `multi_match` |
+| Exact SKU lookup | `sku` as `keyword` | `term` |
+| Category filter | `category` as `keyword` | `term`/`terms` |
+| Price below threshold | `price` as numeric | `range` |
+| Filter by date | `created_at` as `date` | `range` |
+| Aggregate by category | `category` as `keyword` | `terms aggregation` |
+| Semantic search by embedding | Explicitly declared vector field | kNN/vector query per version |
 
-Một query dùng sai trường đôi khi **không báo lỗi** mà chỉ trả 0 kết quả hoặc kết quả không mong muốn. Vì vậy luôn đọc `_mapping` và thiết kế tests theo nghiệp vụ tìm kiếm.
+A query targeting the wrong field sometimes **reports no error** and simply returns 0 results or unexpected matches. Always inspect `_mapping` and write tests aligned with search requirements.
 
-### 13.3. Mapping ảnh hưởng tới tài nguyên cluster
+### 13.3. Mapping Affects Cluster Resources
 
-Dynamic mapping không kiểm soát có thể gây quá nhiều field và cluster state lớn. Nhiều multi-field không cần thiết tăng chi phí lập chỉ mục/lưu trữ. Runtime field có thể tăng chi phí xử lý query; fielddata trên `text` có thể gây áp lực heap. Quy tắc mapping là một phần của **tối ưu hiệu năng**, không chỉ là chuyện “định dạng JSON cho đúng”.
+Uncontrolled dynamic mapping can cause excessive fields and a large cluster state. Unnecessary multi-fields increase indexing/storage overhead. Runtime fields can raise query compute cost; fielddata on `text` can pressure JVM heap. Mapping rules are part of **performance optimization**, not just "formatting JSON properly."
 
-Với các hệ thống nhiều shard, nhiều index và cluster phân tán, mapping không nhất quán cũng làm việc tìm kiếm hợp nhất khó hơn: cùng field `price` ở index A là số, ở index B là text/keyword khiến query/aggregation không có semantics thống nhất.
+In multi-shard, multi-index, distributed clusters, inconsistent mappings also complicate unified search: having `price` as numeric in index A and text/keyword in index B prevents queries/aggregations from sharing consistent semantics.
 
-## 14. Những sai lầm thường gặp và cách khắc phục
+## 14. Common Mistakes and How to Fix Them
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Để dynamic mapping suy luận hết mọi trường nghiệp vụ | Kiểu dữ liệu bị quyết định bởi document đầu tiên | Khai báo explicit mapping cho trường quan trọng |
-| Nghĩ explicit properties tự động bật strict | Trường mới vẫn xuất hiện nếu dynamic còn true | Đặt chính sách `dynamic` rõ ràng |
-| Nghĩ `dynamic: false` sẽ từ chối field mới | Dữ liệu vẫn được nhận nhưng không thể search field chưa map | Chọn `"strict"` nếu cần reject |
-| Nghĩ strict cũng kiểm tra trường bắt buộc | Document thiếu `sku` có thể vẫn hợp lệ về mặt mapping | Validate ở ứng dụng/pipeline |
-| Dùng `term` trên `text` khi cần so khớp cả giá trị | Kết quả không tương đương lọc keyword chính xác | Dùng field `keyword` tương ứng |
-| Dùng `match` trên mã SKU | Analyzer có thể biến đổi giá trị theo cách không mong muốn | Mapping `keyword` và term query |
-| Gửi `"1490000"` khi muốn số nhưng chưa kiểm soát coerce | Có thể bị ép kiểu hoặc lỗi tùy mapping | Chuẩn hóa JSON number; dùng `coerce: false` khi cần |
-| Để khóa động biến thành tên field | Mapping explosion | Dùng object phù hợp, `flattened` hoặc thiết kế lại dữ liệu |
-| Tưởng thêm mapping sẽ cập nhật các document cũ | Giá trị cũ vẫn chưa có index cho field mới | Reprocess/reindex document cũ |
-| Cố đổi `keyword` sang `long` trên field có sẵn | Elasticsearch từ chối thay đổi không tương thích | Tạo index mới, biến đổi và reindex |
-| Bật `fielddata=true` trên nhiều `text` | Heap có thể tăng mạnh | Dùng multi-field `keyword` khi phù hợp |
-| Xem strict như cơ chế phân quyền | Có thể vẫn lưu/trả về dữ liệu nhạy cảm trong field hợp lệ | Dùng xác thực, phân quyền, chính sách dữ liệu |
+| Letting dynamic mapping infer all business fields | Data type locked by first document | Declare explicit mappings for key fields |
+| Assuming explicit `properties` automatically enables strict | New fields still appear if `dynamic` remains true | Set `dynamic` policy explicitly |
+| Assuming `dynamic: false` rejects new fields | Data is accepted, but unmapped fields cannot be searched | Choose `"strict"` if rejection is needed |
+| Assuming strict enforces required fields | Documents missing `sku` can still pass mapping | Validate in application/pipeline |
+| Using `term` on `text` for whole-value matching | Results do not match exact keyword filtering | Use the corresponding `keyword` field |
+| Using `match` on SKU codes | Analyzer may transform the value unexpectedly | Map as `keyword` and use `term` query |
+| Sending `"1490000"` as string for numbers without coercion control | May be coerced or fail depending on mapping | Normalize JSON numbers; use `coerce: false` when needed |
+| Letting dynamic keys become field names | Mapping explosion | Use appropriate objects, `flattened`, or redesign data |
+| Assuming adding a mapping updates old documents | Old values still lack index entries for the new field | Reprocess/reindex old documents |
+| Trying to convert `keyword` to `long` on an existing field | Elasticsearch rejects incompatible change | Create new index, transform, and reindex |
+| Enabling `fielddata=true` on many `text` fields | Heap usage can spike | Use `keyword` multi-fields where appropriate |
+| Treating strict as an authorization mechanism | Sensitive data can still be stored/returned in valid fields | Use authentication, authorization, and data policies |
 
-### 14.1. Chẩn đoán khi Bulk API có item lỗi
+### 14.1. Diagnosing Bulk API Item Failures
 
-Bulk API có thể trả HTTP thành công nhưng một vài thao tác ghi bị từ chối vì strict mapping hoặc sai kiểu field. Hãy kiểm tra `errors` và từng `items[i].<action>.error` để biết **document nào** thất bại. Đừng chỉ đọc HTTP status của cả request.
+The Bulk API may return HTTP success even when certain write operations are rejected due to strict mapping or mistyped fields. Inspect `errors` and each `items[i].<action>.error` to see **which document** failed. Never rely solely on the top-level HTTP status.
 
-Một lỗi field chưa được khai báo là lỗi **dữ liệu/schema**, thường không nên retry mù quáng: phải sửa payload hoặc cập nhật mapping sau khi đã đánh giá thay đổi schema. Một lỗi tài nguyên tạm thời như `429` lại cần chiến lược retry khác. Hai loại vấn đề này phải được phân biệt rõ ràng.
+An undeclared-field error is a **data/schema** error and usually should not be retried blindly: fix the payload or update the mapping after reviewing the schema change. Transient resource errors like `429` require a different retry strategy. These two categories must be clearly separated.
 
-### 14.2. Lỗi sai kiểu dù field đã khai báo
+### 14.2. Type Errors Even When the Field Is Declared
 
-Ví dụ `price` được khai báo `long` với `coerce: false`:
+For example, `price` is declared `long` with `coerce: false`:
 
 ```http
 PUT /products-explicit-lab/_doc/102
@@ -1124,15 +1124,15 @@ PUT /products-explicit-lab/_doc/102
 }
 ```
 
-Thao tác thường thất bại vì `price` không parse được thành giá trị số đã khai báo. Lỗi này **không xuất phát từ strict hay dynamic**, mà từ bộ phân tích kiểu dữ liệu của field.
+The operation typically fails because `price` cannot be parsed into the declared numeric type. This error **does not stem from strict or dynamic**, but from the field's data-type parser.
 
-Nếu cần biểu diễn “giá chưa có”, nên thống nhất mô hình dữ liệu như bỏ trường, dùng `null` thích hợp hoặc một trạng thái riêng; không nhét chuỗi mô tả vào field số rồi mong mapping tự thích ứng.
+To represent "price unavailable," agree on a data model such as omitting the field, using `null` appropriately, or a separate status field; do not stuff descriptive strings into numeric fields and expect the mapping to adapt.
 
-## 15. Tích hợp Java và Spring Data Elasticsearch
+## 15. Java and Spring Data Elasticsearch Integration
 
-Trong ứng dụng Java/Spring Boot, mapping thường gắn với kiểu dữ liệu domain và quy tắc serialization. Có thể dùng **Elasticsearch Java API Client** để tạo index/mapping, hoặc **Spring Data Elasticsearch** với annotation và API quản lý index tùy phiên bản.
+In Java/Spring Boot applications, mappings typically align with domain data types and serialization rules. You can use the **Elasticsearch Java API Client** to create indices/mappings, or **Spring Data Elasticsearch** with annotations and index management APIs depending on the version.
 
-Ví dụ ý tưởng một lớp document trong Spring Data Elasticsearch (cú pháp minh họa, imports và API cụ thể cần đối chiếu với phiên bản thư viện đang dùng):
+Conceptual example of a document class in Spring Data Elasticsearch (illustrative syntax; check exact imports and APIs against your library version):
 
 ```java
 @Document(indexName = "products-explicit-lab")
@@ -1156,46 +1156,46 @@ public class ProductDocument {
     @Field(type = FieldType.Date)
     private Instant createdAt;
 
-    // Constructor/getter/setter theo thiết kế ứng dụng
+    // Constructors/getters/setters per application design
 }
 ```
 
-Bài học quan trọng:
+Key takeaways:
 
-- Annotation trong ứng dụng và mapping đã tồn tại trên server **phải tương thích**. Chỉnh annotation không mặc nhiên đổi mapping của index có dữ liệu.
-- Nếu nhiều service ghi vào cùng index, cần có **schema contract** và cách quản lý thay đổi trường thống nhất, không để mỗi service tự tạo mapping theo payload đầu tiên.
-- Với mô hình strict, API nhận dữ liệu phải validate rõ tên field, kiểu, ý nghĩa và phiên bản schema trước khi Bulk/Index.
-- Nếu cần zero-downtime schema change, thường dùng index versioning, reindex và alias với quy trình chuyển đổi dữ liệu.
-- Phần Mapping quyết định các Query DSL, aggregation, tìm kiếm vector mà client có thể sử dụng hiệu quả; lựa chọn mapper/serializer ảnh hưởng trực tiếp dữ liệu được gửi đi.
+- Application annotations and existing server-side mappings **must be compatible**. Editing annotations does not automatically alter the mapping of an index containing data.
+- If multiple services write to the same index, establish a shared **schema contract** and unified field-change governance instead of letting whichever service writes first dictate the mapping.
+- Under a strict model, ingestion APIs must explicitly validate field names, types, semantics, and schema versions before Bulk/Index calls.
+- For zero-downtime schema changes, use index versioning, reindexing, and aliases alongside a data transformation workflow.
+- Mapping determines which Query DSL clauses, aggregations, and vector searches clients can use effectively; mapper/serializer choices directly affect outgoing payloads.
 
-## 16. Tiêu chí chọn dynamic, explicit và strict trong dự án
+## 16. Criteria for Choosing Dynamic, Explicit, and Strict in Projects
 
-Không có một chính sách duy nhất tối ưu cho mọi loại index. Quyết định nên dựa trên **mức độ biến động schema**, **tầm quan trọng của truy vấn** và **cách xử lý dữ liệu bất ngờ**.
+No single policy is optimal for every index. Base your decision on **schema volatility**, **query criticality**, and **unexpected-data handling**.
 
-| Loại dữ liệu | Điểm xuất phát nên cân nhắc | Lý do |
+| Data Category | Starting Point to Consider | Rationale |
 | --- | --- | --- |
-| Danh mục sản phẩm, đơn hàng, tài khoản tìm kiếm | Explicit mapping + strict hoặc false theo hợp đồng dữ liệu | Tránh mapping sai và lỗi schema thầm lặng |
-| Dữ liệu log có một số field ổn định, metadata biến động | Explicit field chính + object có dynamic false/flattened/runtime | Bảo vệ field chính khỏi mapping explosion |
-| Prototype, notebook, dữ liệu khám phá | Dynamic mapping có kiểm soát | Tốc độ thử nghiệm, nhưng phải xem `_mapping` thường xuyên |
-| Sự kiện có thuộc tính string mới nhưng thường dùng exact match | Dynamic templates cho các field được kiểm soát | Tự động hóa kiểu field theo quy tắc |
-| Document nhiều đặc tính kỹ thuật thay đổi theo ngành hàng | Phân tách typed fields quan trọng và vùng linh hoạt | Duy trì query quan trọng mà vẫn mở rộng metadata |
-| Dữ liệu yêu cầu tính đầy đủ/độ chính xác cao | Strict kết hợp validate nghiệp vụ | Fail sớm khi field bất ngờ, dễ giám sát lỗi ingest |
+| Product catalogs, orders, searchable accounts | Explicit mapping + strict or false per data contract | Prevents wrong mappings and silent schema bugs |
+| Log data with core stable fields and variable metadata | Explicit core fields + objects with dynamic false/`flattened`/runtime | Protects core fields from mapping explosion |
+| Prototypes, notebooks, exploratory datasets | Controlled dynamic mapping | Fast iteration, while inspecting `_mapping` regularly |
+| Events with new string attributes mostly used for exact match | Dynamic templates for controlled fields | Automates field types by rule |
+| Documents with specs varying across categories | Separate core typed fields from flexible region | Preserves key queries while allowing metadata growth |
+| High-completeness/high-accuracy datasets | Strict combined with business validation | Fails fast on unexpected fields, easy ingest monitoring |
 
-Một quy trình thiết kế thực tế:
+A practical design process:
 
-1. Liệt kê các truy vấn nghiệp vụ: full-text, exact filter, sort, aggregation, vector, điều kiện thời gian.
-2. Đánh dấu trường cần indexed field ổn định, chọn kiểu, analyzer, multi-field và doc values phù hợp.
-3. Chỉ định vùng nào có thể nhận field mới, dùng `dynamic` theo **từng object**.
-4. Xác định cách phản ứng với field bất ngờ: chấp nhận, lưu nhưng không index, hoặc từ chối.
-5. Tạo index thử, ingest dữ liệu đại diện và **đọc lại `_mapping`**.
-6. Kiểm tra query, aggregate, lỗi parse/coerce, hiệu năng và giới hạn số field.
-7. Đưa mapping vào quy trình versioning/template/reindex thay vì thay đổi ngẫu hứng trên production.
+1. List business queries: full-text, exact filters, sorting, aggregations, vectors, time conditions.
+2. Mark fields needing stable indexed structures; pick suitable types, analyzers, multi-fields, and doc values.
+3. Specify which regions may accept new fields, configuring `dynamic` **per object**.
+4. Decide how to react to unexpected fields: accept, store unindexed, or reject.
+5. Create a test index, ingest representative data, and **read back `_mapping`**.
+6. Test queries, aggregations, parse/coerce errors, performance, and field limits.
+7. Manage mappings through versioning/templates/reindexing instead of ad-hoc production edits.
 
-## 17. Bài tập thực hành và câu hỏi tự kiểm tra
+## 17. Practice Exercises and Self-Check Questions
 
-### Bài tập A — Dự đoán dynamic mapping
+### Exercise A — Predict Dynamic Mapping
 
-Tạo index mặc định và gửi document:
+Create a default index and send this document:
 
 ```json
 {
@@ -1207,54 +1207,54 @@ Tạo index mặc định và gửi document:
 }
 ```
 
-Hãy dự đoán mapping của `sku`, `price`, `discount`, `labels` và `created_at`. Sau đó truy vấn `_mapping` để kiểm chứng. Giải thích vì sao `sku` không nên tự đổi thành số dù chỉ chứa chữ số.
+Predict the mapping of `sku`, `price`, `discount`, `labels`, and `created_at`. Then query `_mapping` to verify. Explain why `sku` should not be turned into a number even though it consists only of digits.
 
-### Bài tập B — So sánh ba chính sách
+### Exercise B — Compare Three Policies
 
-Dùng lab mục 7 để thực hiện ba yêu cầu:
+Using the lab from Section 7, carry out three tasks:
 
-1. Gửi document có field `promo_label` vào ba index.
-2. Đọc `_source` và `_mapping` sau khi ghi.
-3. Tìm bằng `term` trên `promo_label.keyword` và giải thích vì sao một index trả hit, một index không có hit và một index từ chối lúc ghi.
+1. Send the document with `promo_label` to all three indices.
+2. Read `_source` and `_mapping` after writing.
+3. Search using `term` on `promo_label.keyword` and explain why one index returns a hit, one returns none, and one rejects the write.
 
-### Bài tập C — Strict ở root, linh hoạt ở object con
+### Exercise C — Strict at Root, Flexible in Child Object
 
-Thiết kế một index sự kiện với các yêu cầu:
+Design an event index with these requirements:
 
-- `event_id` và `event_type` là keyword.
-- `occurred_at` là date.
-- Không chấp nhận field mới ở root.
-- Trong `metadata` có thể xuất hiện nhiều key bất ngờ nhưng chúng chỉ cần được lưu ở `_source`, chưa cần tìm kiếm.
+- `event_id` and `event_type` are keyword.
+- `occurred_at` is date.
+- Reject new fields at root.
+- Inside `metadata`, many unexpected keys may appear, but they only need to be saved in `_source` without being searchable yet.
 
-Hãy viết mapping và thử gửi document chứa `metadata.request_id`; sau đó thêm `unknown_root` và quan sát lỗi.
+Write the mapping and test sending a document with `metadata.request_id`; then add `unknown_root` and observe the error.
 
-### Bài tập D — Mapping evolution
+### Exercise D — Mapping Evolution
 
-Một index đang lưu `price` là keyword, trong khi hệ thống cần range query và average aggregation. Hãy nêu một kế hoạch chuyển đổi:
+An index currently stores `price` as keyword, while the system needs range queries and average aggregations. Outline a migration plan:
 
-1. Kiểm tra dữ liệu nguồn có thể parse thành số không.
-2. Tạo index mới với `price` kiểu số và quy tắc đơn vị tiền.
-3. Reindex kèm biến đổi dữ liệu cần thiết.
-4. Xác minh số lượng, giá trị và truy vấn.
-5. Chuyển alias và xử lý ghi phát sinh trong lúc chuyển đổi.
+1. Check whether source data can be parsed as numbers.
+2. Create a new index with numeric `price` and currency unit rules.
+3. Reindex with necessary data transformations.
+4. Verify counts, values, and queries.
+5. Switch aliases and handle writes arriving during the transition.
 
-Giải thích vì sao không nên cố cập nhật kiểu của field cũ ngay trên index đang phục vụ tìm kiếm.
+Explain why you should not try updating the old field's type directly on the live search index.
 
-### Bài tập E — Nhận diện lỗi object và nested
+### Exercise E — Identifying `object` and `nested` Pitfalls
 
-Một document có danh sách biến thể `[{"color":"red","size":"L"},{"color":"blue","size":"S"}]`. Hãy giải thích vì sao mapping `object` có thể cho kết quả sai khi kết hợp `color=red` với `size=S`, và viết mapping `nested` để bảo toàn quan hệ trong từng phần tử.
+A document contains a list of variants `[{"color":"red","size":"L"},{"color":"blue","size":"S"}]`. Explain why an `object` mapping can yield false matches when combining `color=red` with `size=S`, and write a `nested` mapping to preserve per-element relationships.
 
-### Câu hỏi ghi nhớ
+### Review Questions
 
-1. Dynamic mapping có tự nhận biết `sku` là mã ID và `category` là keyword nghiệp vụ không?
-2. Explicit mapping và `dynamic: "strict"` khác nhau ở điểm nào?
-3. Khi `dynamic: false`, field mới có xuất hiện trong `_source` không? Có thể lọc field đó như indexed field chưa?
-4. Khi đặt strict ở root, object con không khai báo `dynamic` riêng sẽ xử lý field mới ra sao?
-5. Một trường đã mapping `keyword` có thể đổi trực tiếp sang `long` không? Phương án thay thế là gì?
-6. Vì sao dynamic template vẫn có thể gây mapping explosion?
-7. Chế độ strict có bắt buộc document phải chứa mọi field đã khai báo không?
-8. Vì sao kiểm tra Bulk phải đọc lỗi theo từng item dù HTTP request ngoài thành công?
-9. Thêm explicit field vào mapping có tự index những giá trị cũ trong `_source` không?
-10. Khi nào nên dùng `flattened` hoặc runtime field thay cho nhiều field động?
+1. Does dynamic mapping automatically recognize `sku` as an ID code and `category` as a business keyword?
+2. How do explicit mapping and `dynamic: "strict"` differ?
+3. Under `dynamic: false`, does a new field appear in `_source`? Can it be filtered like an indexed field?
+4. When strict is set at root, how does a child object without its own `dynamic` setting handle new fields?
+5. Can a field already mapped as `keyword` be changed directly to `long`? What is the alternative?
+6. Why can dynamic templates still cause mapping explosion?
+7. Does strict mode require a document to contain every declared field?
+8. Why must Bulk responses be checked per item even when the outer HTTP request succeeds?
+9. Does adding an explicit field to a mapping automatically index historical values sitting in `_source`?
+10. When should `flattened` or runtime fields be used instead of many dynamic fields?
 
-**Ghi nhớ:** Dynamic mapping giúp bắt đầu nhanh nhưng kiểu được suy luận theo dữ liệu, khó bảo đảm hợp đồng schema. Explicit mapping đem lại quyền kiểm soát cách lưu, tìm kiếm và phân tích field. `dynamic: "strict"` cho phép phát hiện trường bất ngờ ngay lúc ghi, còn `dynamic: false` giữ dữ liệu nguồn nhưng không lập chỉ mục field mới. Hãy chọn chính sách theo nhu cầu truy vấn, tính ổn định dữ liệu và quy trình thay đổi mapping của hệ thống.
+**Takeaway:** Dynamic mapping lets you start fast, but inferred types follow sample data and cannot easily enforce a schema contract. Explicit mapping provides full control over how fields are stored, searched, and analyzed. `dynamic: "strict"` catches unexpected fields at write time, whereas `dynamic: false` retains source data without indexing new fields. Choose policies based on query requirements, data stability, and your system's mapping-evolution workflow.

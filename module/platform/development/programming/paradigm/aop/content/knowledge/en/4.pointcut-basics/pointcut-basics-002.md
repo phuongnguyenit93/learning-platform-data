@@ -1,153 +1,153 @@
-# Giới hạn pointcut theo phạm vi gói, mô-đun hoặc thành phần trong AOP
+# Scoping Pointcuts by Package, Module, or Component in AOP
 
-**Pointcut** là quy tắc lựa chọn những điểm can thiệp (*join points*) nơi hành vi bổ sung (*advice*) của một khía cạnh (*aspect*) được áp dụng. Bài toán thực tế không chỉ là “chạy advice khi nào?” mà còn là **“chính xác phần nào của chương trình được phép chịu ảnh hưởng?”**. Một chính sách đo thời gian chỉ dành cho tầng xử lý đơn hàng không nên vô tình chạy trong mã dựng đối tượng, thư viện ngoài hoặc thành phần tính toán chuyên sâu không liên quan.
+A **pointcut** is a rule that selects the interception points (*join points*) where the additional behavior (*advice*) of an *aspect* is applied. The practical problem is not only "when should advice run?" but also **"which exact part of the program is allowed to be affected?"**. A timing policy meant only for the order-processing layer should not accidentally run inside object-construction code, external libraries, or unrelated compute-intensive components.
 
-Giới hạn pointcut theo **gói (package)**, **mô-đun (module)** hoặc **thành phần (component)** giúp biểu đạt biên áp dụng, giảm can thiệp ngoài ý muốn và làm rõ nơi sở hữu chính sách. Tuy nhiên, phạm vi **khớp theo quy tắc** và phạm vi **thực sự được cơ chế AOP can thiệp** là hai điều phải kiểm tra riêng. Cú pháp pointcut, loại join point hỗ trợ và cách weaving phụ thuộc công nghệ cụ thể.
+Scoping pointcuts by **package**, **module**, or **component** helps express application boundaries, reduces unintended interference, and clarifies policy ownership. However, the scope that **matches according to the rule** and the scope **actually intercepted by the AOP mechanism** are two things that must be verified separately. Pointcut syntax, supported join point kinds, and weaving behavior depend on the specific technology.
 
-## 1. Sau bài này cần hiểu gì?
+## 1. What Should You Understand After This Lesson?
 
-- Vì sao pointcut càng rộng càng dễ tạo tác dụng phụ và vì sao pointcut quá hẹp dễ bỏ sót hành vi cần quan sát.
-- Cách xây dựng điều kiện phạm vi theo tên package, lớp/kiểu, mô-đun logic hoặc thành phần có hợp đồng rõ ràng.
-- Phân biệt package Java, mô-đun theo kiến trúc và mô-đun Java Platform Module System (JPMS); tránh suy luận nhầm cơ chế đóng gói thành ngôn ngữ pointcut.
-- Phân biệt vị trí **mã chứa join point** với **kiểu/đối tượng đích** và **người gọi**, vì ba cách lọc có thể cho kết quả khác nhau.
-- Ghép điều kiện phạm vi với điều kiện thao tác, chẳng hạn thực thi phương thức xử lý yêu cầu, thay vì chỉ dựa vào tên package.
-- Hiểu các giới hạn của proxy, weaving bytecode, đường gọi nội bộ, quyền truy cập và khả năng kiểm thử.
-- Tự kiểm tra phạm vi qua ví dụ Java 17 và ma trận ca thành công, ngoài phạm vi, đường gọi đi vòng và thay đổi kiến trúc.
+- Why broader pointcuts are more prone to side effects, and why overly narrow pointcuts easily miss behaviors that need observation.
+- How to construct scope conditions by package name, class/type, logical module, or component with an explicit contract.
+- How to distinguish a Java package, an architectural module, and a Java Platform Module System (JPMS) module; avoid mistaking packaging mechanisms for a pointcut language.
+- How to distinguish the location of the **code containing the join point** from the **target type/object** and the **caller**, because all three filters can yield different results.
+- How to combine scope conditions with operation conditions, such as executing a request-handling method, rather than relying solely on package names.
+- Understand the limits of proxies, bytecode weaving, internal call paths, access permissions, and testability.
+- Verify scope yourself through a Java 17 example and a matrix of success cases, out-of-scope cases, bypassed call paths, and architectural changes.
 
-## 2. Tư duy nền: chọn đúng điểm, đúng phần chương trình
+## 2. Foundational Mindset: Select the Right Points, the Right Part of the Program
 
-Giả sử một ứng dụng gồm:
+Suppose an application consists of:
 
 ```text
 app
-├── catalog          (tra cứu sản phẩm)
-├── order            (xử lý đơn hàng)
-│   ├── application  (điều phối tác vụ)
-│   └── domain       (quy tắc kinh doanh)
-├── payment          (tương tác thanh toán)
-├── reporting        (báo cáo)
-└── observability    (theo dõi kỹ thuật)
+├── catalog          (product lookup)
+├── order            (order processing)
+│   ├── application  (task orchestration)
+│   └── domain       (business rules)
+├── payment          (payment interactions)
+├── reporting        (reporting)
+└── observability    (technical monitoring)
 ```
 
-Đây là **sơ đồ mô-đun kiến trúc**, chưa khẳng định mỗi nhánh phải là một Java package hoặc một JPMS module.
+This is an **architectural module diagram**; it does not assert that every branch must be a Java package or a JPMS module.
 
-Ta muốn ghi thời lượng những thao tác thuộc `order.application`, không đo mọi phép tính trong `order.domain` và không ghi các thao tác báo cáo. Một pointcut phù hợp phải biểu đạt được hai lớp điều kiện:
+We want to record the duration of operations belonging to `order.application`, without measuring every computation in `order.domain` and without recording reporting operations. A proper pointcut must express two layers of conditions:
 
-1. **Loại join point nào?** Ví dụ, thực thi một phương thức mà cơ chế AOP hỗ trợ.
-2. **Join point thuộc phạm vi nào?** Ví dụ, phương thức trong một nhóm kiểu xử lý tác vụ đơn hàng.
+1. **Which kind of join point?** For example, executing a method supported by the AOP mechanism.
+2. **Which scope does the join point belong to?** For example, methods in a group of types handling order tasks.
 
-Chỉ biết một thành phần “thuộc order” chưa đủ: bên trong đó có thể có phương thức nội bộ chạy hàng triệu lần; áp advice cho mọi điểm có thể tạo chi phí và dữ liệu theo dõi rất lớn.
+Knowing only that a component "belongs to order" is not enough: inside it there may be internal methods called millions of times; applying advice everywhere can create huge overhead and telemetry volume.
 
-### 2.1. Pointcut, advice và weaving làm ba việc khác nhau
+### 2.1. Pointcut, Advice, and Weaving Do Three Different Jobs
 
-| Khái niệm | Trách nhiệm |
+| Concept | Responsibility |
 | --- | --- |
-| **Join point** | Điểm thực thi có thể can thiệp theo mô hình AOP đang dùng |
-| **Pointcut** | Chọn tập join point thông qua điều kiện về loại thao tác, kiểu, tên, phạm vi hoặc bối cảnh |
-| **Advice** | Hành vi thực hiện trước, sau hoặc bao quanh điểm được chọn, tùy công nghệ |
-| **Aspect** | Đóng gói chính sách gồm pointcut cùng hành vi bổ sung |
-| **Weaving / kết hợp lúc chạy** | Đưa chính sách vào đường thực thi tại các điểm đã chọn và hỗ trợ được |
+| **Join point** | An execution point that can be intercepted under the AOP model in use |
+| **Pointcut** | Selects a set of join points via conditions on operation kind, type, name, scope, or context |
+| **Advice** | Behavior executed before, after, or around the selected points, depending on technology |
+| **Aspect** | Encapsulates a policy consisting of a pointcut together with additional behavior |
+| **Weaving / runtime integration** | Injects the policy into the execution path at selected and supported points |
 
-Ví dụ pointcut “các lần thực thi phương thức công khai trong nhóm xử lý đơn hàng” là **bộ lọc**. Nó chưa nói phải in log, đo thời gian hay kiểm tra quyền; điều đó thuộc advice. Đồng thời, chỉ khai báo pointcut không bảo đảm chương trình chạy advice: mã hoặc lời gọi phải thật sự đi qua cơ chế kết hợp.
+For example, the pointcut "public method executions in the order-handling group" is a **filter**. It does not yet state whether to log, measure time, or check permissions; that belongs to advice. Likewise, merely declaring a pointcut does not guarantee the program runs advice: code or calls must actually pass through the integration mechanism.
 
-### 2.2. Phạm vi áp dụng khác quyền truy cập
+### 2.2. Application Scope Differs from Access Control
 
-Một package hay JPMS module giúp tổ chức và kiểm soát một số quan hệ truy cập mã nguồn. Điều kiện pointcut chỉ mô tả **nơi chọn hành vi AOP**. Nó không tự trở thành ranh giới bảo mật, ranh giới giao dịch hoặc bộ kiểm soát quyền bắt buộc. Nếu có đường thực thi không được can thiệp, chính sách có thể không chạy ở đường đó.
+A package or JPMS module helps organize and enforce certain source-level access relationships. A pointcut condition only describes **where to select AOP behavior**. It does not automatically become a security boundary, transaction boundary, or mandatory access-control enforcer. If an execution path is not intercepted, the policy may not run on that path.
 
-## 3. Giới hạn theo package
+## 3. Scoping by Package
 
-Trong Java, câu lệnh `package` xác định gói của một kiểu. Ví dụ:
+In Java, the `package` declaration defines the package of a type. For example:
 
 ```java
 package example.order.application;
 
 public final class SubmitOrderService {
     public void submit() {
-        // Logic điều phối đơn hàng.
+        // Order orchestration logic.
     }
 }
 ```
 
-Một chính sách có thể chọn join point nằm trong các kiểu thuộc `example.order.application`. Điểm cần xác định là **chỉ gói chính xác đó** hay **cả các gói con** như `example.order.application.internal`.
+A policy might select join points inside types belonging to `example.order.application`. What needs to be determined is whether this means **only that exact package** or **also subpackages** like `example.order.application.internal`.
 
-### 3.1. Gói chính xác và cây gói con
+### 3.1. Exact Package vs. Subpackage Tree
 
-Hai kiểu điều kiện thường cần phân biệt:
+Two condition styles usually need to be distinguished:
 
-- **Exact package:** chỉ những kiểu nằm trực tiếp trong `example.order.application`.
-- **Package subtree:** những kiểu thuộc `example.order.application` và các gói bắt đầu bằng `example.order.application.`.
+- **Exact package:** only types residing directly inside `example.order.application`.
+- **Package subtree:** types in `example.order.application` and packages starting with `example.order.application.`.
 
-Trong Java, `example.order.application.internal` là **gói riêng**, không phải thành viên của gói `example.order.application` theo nghĩa quyền truy cập package-private. Quan hệ tên theo dấu chấm có ích cho quy ước tổ chức và biểu thức chọn, nhưng không tạo tự động quan hệ kế thừa quyền giữa hai package.
+In Java, `example.order.application.internal` is a **separate package**, not a member of `example.order.application` in terms of package-private access rules. Dot-separated naming conventions are useful for organization and selection expressions, but they do not automatically create access-inheritance relationships between two packages.
 
-Cũng đừng lọc bằng tiền tố thiếu dấu chấm:
+Also avoid filtering with a prefix missing the dot:
 
 ```java
 name.startsWith("example.order")
 ```
 
-Biểu thức ấy còn chọn cả `example.ordersystem`. Nếu muốn gồm package gốc và gói con, mô tả đúng là:
+That expression also selects `example.ordersystem`. If you want to include the root package and subpackages, the proper description is:
 
 ```java
 name.equals("example.order") || name.startsWith("example.order.")
 ```
 
-Đây là **điều kiện chuỗi Java minh họa**, không phải cú pháp pointcut chuẩn của mọi công nghệ AOP.
+This is an **illustrative Java string condition**, not standard pointcut syntax for every AOP technology.
 
-### 3.2. Lọc nơi định nghĩa kiểu, nơi chạy hay nơi gọi?
+### 3.2. Filter by Where the Type Is Defined, Where It Runs, or Where It Is Called?
 
-Giả sử mã trong `example.order.application` gọi `example.payment.PaymentClient.charge()`.
+Suppose code in `example.order.application` calls `example.payment.PaymentClient.charge()`.
 
-Một điều kiện “join point nằm **bên trong mã của order.application**” có thể chọn điểm **lời gọi** `charge()` ở phía order, nếu mô hình hỗ trợ *method call join point*. Một điều kiện “thực thi phương thức của kiểu **PaymentClient**” lại xét phía phương thức đích, thuộc payment. Hai điều kiện khác nhau dù cùng tham gia một lời gọi.
+A condition "join point resides **inside `order.application` code**" can select the `charge()` **call** site on the order side, if the model supports *method call join points*. A condition "method execution of type **`PaymentClient`**" instead inspects the target method side, belonging to payment. The two conditions differ even though both participate in one call.
 
-Bởi vậy phải xác định:
+Therefore, you must determine:
 
-- **Vị trí từ vựng của join point:** bytecode/mã chứa điểm thực thi thuộc loại nào và nằm ở đâu?
-- **Kiểu khai báo phương thức/field:** thành phần nào định nghĩa thành viên đang được gọi hoặc truy cập?
-- **Kiểu thực của đối tượng:** đối tượng được gọi có thể là lớp con, lớp ủy quyền hoặc proxy thuộc package khác.
-- **Người gọi:** điểm phát sinh lời gọi có thể nằm ngoài package của thành phần đích.
+- **Lexical location of the join point:** Which type does the bytecode/code containing the execution point belong to, and where does it sit?
+- **Declaring type of method/field:** Which component defines the member being called or accessed?
+- **Actual type of the object:** The called object might be a subclass, delegate, or proxy in another package.
+- **Caller:** The site issuing the call may lie outside the target component's package.
 
-Một biểu thức chỉ dựa trên `target.getClass().getPackageName()` lọc theo **lớp runtime đích**; nó không đồng nghĩa chọn mọi join point được viết bên trong một package. Nhiều lỗi phạm vi bắt đầu từ việc nhầm hai khái niệm này.
+An expression relying solely on `target.getClass().getPackageName()` filters by the **runtime target class**; it is not synonymous with selecting every join point written inside a package. Many scoping bugs begin by confusing these two concepts.
 
-### 3.3. Ví dụ cú pháp điểm chọn trong một mô hình AOP cụ thể
+### 3.3. Example Selection Syntax in a Specific AOP Model
 
-Một số ngôn ngữ pointcut, chẳng hạn ngôn ngữ của AspectJ, có khái niệm như `within` và `execution`. Hai biểu thức dưới đây **chỉ là minh họa cú pháp của mô hình đó**, không phải Java độc lập và không phải cú pháp chung áp dụng cho mọi công cụ:
+Some pointcut languages, such as AspectJ's, have concepts like `within` and `execution`. The two expressions below **merely illustrate that model's syntax**; they are neither standalone Java nor universal syntax applicable to every tool:
 
 ```text
 within(example.order.application..*)
 execution(* example.order.application..*.*(..))
 ```
 
-Về ý tưởng:
+Conceptually:
 
-- `within(example.order.application..*)` chọn join point có **vị trí từ vựng** bên trong những kiểu thuộc gói/cây gói được chỉ định, theo ngữ nghĩa của công cụ.
-- `execution(* example.order.application..*.*(..))` chọn những join point **thực thi phương thức** khớp kiểu và mẫu tên/chữ ký. Đây là tập điểm có loại thao tác cụ thể hơn.
+- `within(example.order.application..*)` selects join points whose **lexical location** is inside types belonging to the specified package/package tree, according to the tool's semantics.
+- `execution(* example.order.application..*.*(..))` selects **method execution** join points matching the type and name/signature pattern. This is a point set with a more specific operation kind.
 
-Ký hiệu `..` có ý nghĩa riêng trong ngôn ngữ mẫu kiểu này; không nên đem nó sang biểu thức Java `startsWith` hay một hệ pointcut khác mà chưa kiểm chứng cú pháp.
+The `..` symbol has a specific meaning in this type-pattern language; you should not carry it over into a Java `startsWith` expression or a different pointcut system without verifying the syntax.
 
-Điều kiện chọn theo package **không nhất thiết** chọn phương thức kế thừa hay những lớp proxy sinh động theo đúng ý định ban đầu. Hãy kiểm thử từng kiểu runtime và ranh giới gọi mà ứng dụng sử dụng.
+Selecting by package **does not necessarily** include inherited methods or dynamically generated proxy classes as originally intended. Test every runtime type and call boundary your application uses.
 
-### 3.4. Khi nào lọc theo package phù hợp?
+### 3.4. When Is Filtering by Package Appropriate?
 
-Phù hợp khi package phản ánh **ranh giới kiến trúc được duy trì nhất quán**: ví dụ một gói chỉ chứa điểm vào ứng dụng mà mọi thao tác đều cần đo. Nếu cùng một chính sách áp cho các lớp ở nhiều package, một quy tắc theo vai trò hoặc hợp đồng có thể rõ hơn.
+It fits well when packages reflect a **consistently maintained architectural boundary**: for example, a package containing only application entry points where every operation needs measurement. If the same policy applies to classes across multiple packages, a rule based on role or contract may be clearer.
 
-Không nên dùng tên package như điều kiện duy nhất nếu một gói vừa chứa API công khai, thuật toán nội bộ, mô hình dữ liệu và bộ phát sự kiện. Phạm vi đó quá rộng đối với nhiều loại advice.
+Do not use package name as the sole condition if one package holds public APIs, internal algorithms, data models, and event emitters together. That scope is too broad for many kinds of advice.
 
-## 4. Giới hạn theo mô-đun: cần định nghĩa “module”
+## 4. Scoping by Module: Define What "Module" Means
 
-Trong dự án thực tế, “mô-đun” có nhiều nghĩa:
+In real projects, "module" has several meanings:
 
-| Cách dùng | Ví dụ | Ý nghĩa của ranh giới |
+| Usage | Example | Meaning of Boundary |
 | --- | --- | --- |
-| **Mô-đun logic/kiến trúc** | `order`, `payment`, `reporting` | Một nhóm trách nhiệm được tổ chức theo nghiệp vụ hoặc kỹ thuật |
-| **Mô-đun build/artifact** | Một thư viện JAR riêng hoặc một dự án con build | Đơn vị biên dịch, đóng gói và phụ thuộc |
-| **JPMS module** | `module example.orders { ... }` | Đơn vị module chính thức của Java với khai báo phụ thuộc và khả năng công khai package |
-| **Đơn vị triển khai** | Một dịch vụ chạy thành tiến trình độc lập | Ranh giới tiến trình/mạng và vòng đời triển khai |
+| **Logical/architectural module** | `order`, `payment`, `reporting` | A group of responsibilities organized by business or technical domain |
+| **Build/artifact module** | A separate JAR library or build subproject | Unit of compilation, packaging, and dependency |
+| **JPMS module** | `module example.orders { ... }` | Official Java module unit with dependency declarations and package exports |
+| **Deployment unit** | A service running as an independent process | Process/network boundary and deployment lifecycle |
 
-**Không mặc định** một điều kiện pointcut “theo module” hiểu được cả bốn nghĩa. Công cụ AOP có thể chỉ hiểu kiểu/package, hoặc cung cấp bộ lọc theo nguồn gốc lớp, module descriptor, class loader, artifact hay metadata riêng.
+**Do not assume** a "module-scoped" pointcut condition understands all four meanings. An AOP tool might only understand types/packages, or provide filters by class origin, module descriptor, class loader, artifact, or custom metadata.
 
-### 4.1. Mô-đun logic
+### 4.1. Logical Module
 
-Một mô-đun `order` có thể chứa nhiều package:
+An `order` module might contain multiple packages:
 
 ```text
 example.order.api
@@ -156,19 +156,19 @@ example.order.domain
 example.order.infrastructure
 ```
 
-Giới hạn theo mô-đun logic có thể được hiện thực bằng:
+Scoping by logical module can be realized through:
 
-- Một **nhóm package** có quy ước ổn định;
-- Một **hợp đồng kiểu** chung cho các điểm vào được theo dõi;
-- Metadata như annotation đánh dấu vai trò;
-- Một danh sách rõ ràng các thành phần được phép áp chính sách;
-- Quy tắc cấu hình của bộ weaving, nếu hỗ trợ.
+- A **group of packages** following a stable convention;
+- A shared **type contract** for monitored entry points;
+- Metadata such as role-marking annotations;
+- An explicit list of components permitted to receive the policy;
+- Configuration rules of the weaver, if supported.
 
-Đây là những cách biểu đạt **cùng một biên kiến trúc**. Chọn cách phù hợp nhất với người quản lý module và độ ổn định của API. Không nên tạo một biểu thức khớp toàn bộ `example.order..` chỉ vì tên module là order, nếu thật ra chính sách chỉ áp cho API đầu vào.
+These are different ways to express **the same architectural boundary**. Choose what best fits the module owners and API stability. Avoid writing a pattern matching all of `example.order..` just because the module is named order, if the policy truly applies only to inbound APIs.
 
-### 4.2. JPMS module của Java
+### 4.2. Java's JPMS Modules
 
-Java 9 trở lên cung cấp **Java Platform Module System (JPMS)**. Ví dụ một mô tả module đơn giản:
+Java 9 and above provide the **Java Platform Module System (JPMS)**. Example of a simple module descriptor:
 
 ```java
 module example.orders {
@@ -176,40 +176,40 @@ module example.orders {
 }
 ```
 
-Đây là tệp `module-info.java` **minh họa**, cần có package phù hợp và được biên dịch trong một bố cục module hợp lệ. `exports` cho phép các module khác truy cập các kiểu `public` trong package đã xuất theo luật JPMS; nó **không** có nghĩa mọi phương thức của package đó tự động được một aspect can thiệp.
+This is an **illustrative** `module-info.java` file, requiring matching packages and compilation in a valid module layout. `exports` allows other modules to access `public` types in the exported package under JPMS rules; it **does not** mean every method in that package is automatically intercepted by an aspect.
 
-Trong mã chạy trên JVM, có thể tra module runtime của một lớp bằng `SomeType.class.getModule()` và tên bằng `getName()`; tên có thể `null` với unnamed module. Đây là thông tin để xây dựng bộ lọc **khi cơ chế cho phép**, không phải một phép pointcut phổ quát.
+In code running on the JVM, you can inspect a class's runtime module via `SomeType.class.getModule()` and its name via `getName()`; the name can be `null` for an unnamed module. This is information for building filters **when the mechanism permits**, not a universal pointcut operation.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- **`requires`** mô tả phụ thuộc module được đọc.
-- **`exports`** công khai các kiểu `public` thuộc package cho module khác truy cập theo quy tắc module.
-- **`opens`** liên quan đến khả năng reflection sâu đối với package được mở.
-- **Weaving/instrumentation** có khả năng và điều kiện riêng; không suy ra “có exports là được weave” hoặc “không exports là bảo đảm không weave”.
+- **`requires`** describes a module dependency that is read.
+- **`exports`** exposes `public` types in a package for access by other modules under module rules.
+- **`opens`** relates to deep reflection capability for an opened package.
+- **Weaving/instrumentation** has its own capabilities and requirements; do not infer "exported means woven" or "not exported guarantees not woven."
 
-Các công cụ biến đổi bytecode, reflection hay nạp lớp có thể chịu giới hạn quyền truy cập và module khác nhau. Cần kiểm tra tài liệu cụ thể và chạy thử với **cấu hình module path thực**, thay vì chỉ kiểm tra trong classpath.
+Bytecode transformation tools, reflection, and class loading may face different access and module restrictions. Check specific documentation and test with the **actual module path configuration**, rather than testing only on the classpath.
 
-### 4.3. Mô-đun build và ranh giới artifact
+### 4.3. Build Modules and Artifact Boundaries
 
-Một artifact độc lập giúp xác định lớp nào sẽ được biên dịch/đóng gói hoặc cung cấp cho weaver. Nhưng tên file JAR, tên dự án con hoặc thư mục nguồn không mặc định xuất hiện trong mô hình join point. Nếu cần áp aspect cho các lớp trong một artifact, phải cấu hình **phạm vi lớp được tải hoặc biến đổi**, rồi kiểm tra tập join point thực tế trong những lớp đó.
+A standalone artifact determines which classes are compiled/packaged or supplied to the weaver. However, JAR filenames, subproject names, or source directories do not automatically appear in the join point model. To apply an aspect to classes in an artifact, you must configure the **scope of classes loaded or transformed**, and then verify the actual join points inside those classes.
 
-Có thể xảy ra tình huống một số lớp phụ thuộc được đóng gói chung, hoặc một lớp được nạp từ class loader khác, khiến “giới hạn theo JAR” và “giới hạn theo package” không trùng nhau.
+Situations can occur where dependency classes are packaged together, or a class is loaded from a different class loader, causing "JAR boundary" and "package boundary" not to align.
 
-### 4.4. Đơn vị triển khai
+### 4.4. Deployment Units
 
-Nếu `payment` là dịch vụ khác tiến trình, weaving trong tiến trình `order` **không thể tự động can thiệp bytecode đang chạy trong tiến trình payment**. Ta có thể đo lời gọi HTTP hoặc RPC ở **phía client** của order, nhưng điều đó khác với việc đo trực tiếp mọi phương thức trong payment.
+If `payment` is a service in a separate process, weaving inside the `order` process **cannot automatically intercept bytecode running in the payment process**. You can measure HTTP or RPC calls on the **client side** of order, but that differs from directly measuring every method inside payment.
 
-Khi qua ranh giới mạng, cần phân biệt pointcut trong mã của từng tiến trình với cơ chế truyền bối cảnh truy vết giữa các dịch vụ. Đây là lựa chọn kiến trúc; việc đặt tên hai service giống nhau không tạo một pointcut xuyên tiến trình.
+Across network boundaries, distinguish pointcuts inside each process's code from trace-context propagation mechanisms between services. This is an architectural choice; giving two services similar names does not create a cross-process pointcut.
 
-## 5. Giới hạn theo thành phần hoặc vai trò
+## 5. Scoping by Component or Role
 
-**Thành phần** ở đây là phần mềm có trách nhiệm/hợp đồng xác định: bộ xử lý lệnh, bộ kết nối ngoài, bộ tính giá, bộ ghi sự kiện. Một thành phần có thể là một lớp, nhóm lớp hoặc giao diện; không nhất thiết trùng với một package hoặc artifact.
+A **component** here is a piece of software with a defined responsibility/contract: a command handler, external connector, price calculator, or event writer. A component can be a class, group of classes, or interface; it need not coincide with a package or artifact.
 
-Giới hạn theo vai trò thường bền hơn lọc tên gói khi kiến trúc hay tổ chức thư mục đổi.
+Scoping by role is often more resilient than filtering by package names when architecture or directory layout changes.
 
-### 5.1. Chọn theo giao diện hoặc kiểu
+### 5.1. Selecting by Interface or Type
 
-Giả sử các tác vụ đầu vào đều triển khai:
+Suppose inbound tasks all implement:
 
 ```java
 public interface CommandHandler<C, R> {
@@ -217,20 +217,20 @@ public interface CommandHandler<C, R> {
 }
 ```
 
-Đây là **đoạn mã minh họa**, không phải toàn bộ chương trình. Một cơ chế hỗ trợ lọc theo kiểu có thể chọn thực thi `handle` thuộc nhóm `CommandHandler` thay vì “mọi phương thức trong package application”. Ý nghĩa chính sách trở nên cụ thể: nó áp tại **ranh giới xử lý lệnh**.
+This is an **illustrative code snippet**, not a full program. A mechanism supporting type filtering can select executions of `handle` belonging to the `CommandHandler` family rather than "every method in the application package." The policy meaning becomes concrete: it applies at the **command-handling boundary**.
 
-Nhưng cần phân biệt:
+Still, distinguish:
 
-- Cơ chế chọn theo **kiểu khai báo**, **kiểu runtime** hoặc quan hệ kế thừa nào?
-- Nếu một lớp triển khai nhiều giao diện, phương thức nào được chọn?
-- Khi có lớp ủy quyền/proxy, kiểu runtime có thay đổi điều kiện không?
-- Nếu điểm được chọn là **method execution**, lời gọi nội bộ đến một phương thức khác có tự phát sinh điểm được hỗ trợ hay không?
+- Does the mechanism select by **declared type**, **runtime type**, or which inheritance relationship?
+- If a class implements multiple interfaces, which methods get selected?
+- When delegates/proxies exist, does the runtime type alter the condition?
+- If the selected point is **method execution**, does an internal call to another method automatically produce a supported point?
 
-Không nên suy ra chỉ từ việc `instanceof CommandHandler` là mọi lời gọi của đối tượng ấy đã được weave.
+Do not infer solely from `instanceof CommandHandler` that every call on that object is already woven.
 
-### 5.2. Chọn theo annotation/metadata
+### 5.2. Selecting by Annotation/Metadata
 
-Một marker có thể biểu thị vai trò:
+A marker can signify a role:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -243,30 +243,30 @@ import java.lang.annotation.Target;
 public @interface ObservedComponent {}
 ```
 
-Đây là **minh họa cho một kiểu marker**, cần đặt trong tệp `ObservedComponent.java` nếu biên dịch. Công cụ AOP có thể có quy tắc chọn dựa trên annotation, miễn là loại join point và cơ chế đọc metadata đó được hỗ trợ.
+This is an **illustration of a marker type**, which must be placed in `ObservedComponent.java` if compiled. An AOP tool can have selection rules based on annotations, provided the join point kind and metadata reading are supported.
 
-Annotation đánh dấu **ý định** áp một chính sách; nó không tự biến đổi mã hoặc bảo đảm lời gọi đi qua advice. Một lớp con, proxy sinh động hoặc thành phần được tạo không qua tuyến sử dụng mong đợi có thể cần kiểm chứng riêng.
+An annotation marks the **intent** to apply a policy; it does not transform code on its own or guarantee calls pass through advice. Subclasses, dynamic proxies, or components instantiated outside the expected path may require separate verification.
 
-### 5.3. Chọn theo danh sách thành phần rõ ràng
+### 5.3. Selecting by Explicit Component List
 
-Nếu chính sách rất nhạy cảm, danh sách chính xác tên kiểu, chức năng hoặc cổng giao tiếp có thể dễ kiểm toán hơn bộ lọc tự động quá rộng. Đánh đổi là cần cập nhật danh sách khi thêm thành phần mới. Cách này hữu ích khi điểm áp dụng phải được phê duyệt từng trường hợp.
+If a policy is highly sensitive, an exact list of type names, functions, or ports may be easier to audit than an overly broad automatic filter. The trade-off is having to update the list when adding new components. This works well when application points must be approved case by case.
 
-Tóm lại, chọn theo **package** trả lời “nằm ở khu vực mã nào?”, chọn theo **module** trả lời “thuộc đơn vị quản lý nào?”, còn chọn theo **component** trả lời “đóng vai trò gì?”. Một pointcut tốt thường kết hợp các tiêu chí ấy với điều kiện thao tác.
+In summary, selecting by **package** answers "in which code area?", selecting by **module** answers "in which management unit?", and selecting by **component** answers "playing which role?". A good pointcut typically combines these criteria with operation conditions.
 
-## 6. Kết hợp các điều kiện: phạm vi + loại thao tác + loại trừ
+## 6. Combining Conditions: Scope + Operation Kind + Exclusions
 
-Một điều kiện phạm vi riêng lẻ có thể chưa đủ. Với chính sách đo thời gian, quy tắc mong muốn thường là:
+A single scope condition may not suffice. For a timing policy, the desired rule is usually:
 
 ```text
-Chọn join point khi:
-  1. Đây là thực thi phương thức được cơ chế hỗ trợ;
-  2. Phương thức thuộc nhóm xử lý lệnh của module đặt hàng;
-  3. Phương thức đại diện cho điểm vào cần đo;
-  4. Không thuộc mã của chính hệ thống theo dõi;
-  5. Không phải thành phần kỹ thuật nội bộ không liên quan.
+Select join point when:
+  1. It is a method execution supported by the mechanism;
+  2. The method belongs to the command-handler group of the order module;
+  3. The method represents an entry point to measure;
+  4. It does not belong to the monitoring system's own code;
+  5. It is not an unrelated internal technical helper.
 ```
 
-Đó là **đặc tả logic**, không phải cú pháp dành cho một AOP framework cụ thể. Điều kiện Boolean có thể được xem như:
+That is a **logical specification**, not syntax for a specific AOP framework. The Boolean condition can be viewed as:
 
 ```text
 SELECT = JOIN_POINT_KIND
@@ -276,38 +276,38 @@ SELECT = JOIN_POINT_KIND
          AND NOT EXCLUDED_INTERNAL
 ```
 
-Nhờ kết hợp, cùng một module có thể chứa nhiều thành phần nhưng chỉ các **điểm vào công khai** được can thiệp. Các điều kiện loại trừ còn giúp tránh tự ghi log khi chính bộ ghi log hoạt động.
+By combining them, the same module can contain many components while only **public entry points** are intercepted. Exclusion conditions also help avoid logging recursively when the logger itself runs.
 
-### 6.1. Quy tắc bao gồm và loại trừ
+### 6.1. Inclusion and Exclusion Rules
 
-Điều kiện **bao gồm** chỉ rõ tập điểm cần đo. Điều kiện **loại trừ** có thể bỏ qua mã tracing, hàm thao tác nền, phương thức đối tượng cơ bản hoặc đường gọi nhạy cảm.
+**Inclusion** conditions specify the target set to measure. **Exclusion** conditions can skip tracing code, low-level utility functions, basic object methods, or sensitive call paths.
 
-Nhưng không nên bắt đầu với “mọi thứ” rồi loại trừ một danh sách kéo dài mãi. Nếu tập cần áp biết rõ, một biểu thức bao gồm hẹp và đặt tên theo vai trò thường dễ kiểm tra hơn.
+However, do not start with "everything" and exclude an endlessly growing list. If the target set is well known, a narrow inclusion expression named by role is usually easier to verify.
 
-### 6.2. Điểm quyết định tĩnh và điều kiện động
+### 6.2. Static Decision Points and Dynamic Conditions
 
-Điều kiện theo package, kiểu hoặc chữ ký thường có thể được đánh giá ở giai đoạn cấu hình hoặc weaving, tùy công nghệ. Điều kiện dựa trên **đối số, trạng thái đối tượng hoặc bối cảnh chạy** cần kiểm tra tại lúc thực thi.
+Conditions by package, type, or signature can often be evaluated at configuration or weaving time, depending on technology. Conditions based on **arguments, object state, or execution context** must be checked at runtime.
 
-Ví dụ: cùng một `CommandHandler` chỉ đo những lệnh có tùy chọn chẩn đoán bật. Khi đó, phần chọn theo vai trò có thể tĩnh; phần “có bật chẩn đoán không?” là động. Điều kiện động có thể tăng chi phí, đồng thời tạo nguy cơ lựa chọn khác nhau qua các lần chạy. Cần xác định rõ những gì phải được quan sát *luôn luôn* và những gì chỉ đo có điều kiện.
+For example: on the same `CommandHandler`, measure only commands that have diagnostics enabled. Here, the role selection part can be static; the "is diagnostics enabled?" part is dynamic. Dynamic conditions can add overhead and risk differing selection across runs. Clearly specify what must be observed *always* and what is measured only conditionally.
 
-### 6.3. Đường gọi và phạm vi weaving quyết định kết quả cuối
+### 6.3. Call Paths and Weaving Scope Determine the Final Result
 
-Một mô tả pointcut có thể chọn đúng lớp nhưng vẫn **không chạy advice** nếu:
+A pointcut description can select the right class yet still **not run advice** if:
 
-- Lớp hoặc join point nằm ngoài phạm vi bytecode được weaver xử lý;
-- Đường gọi đi thẳng tới đối tượng đích thay vì qua proxy;
-- Lời gọi nội bộ không vòng qua proxy của chính đối tượng đó;
-- Điểm thao tác (field access, constructor, lời gọi private/static...) không được công nghệ hỗ trợ;
-- Lớp đã được nạp trước khi bộ biến đổi tải lớp có hiệu lực;
-- Cấu hình module, class loader hoặc quyền truy cập không cho phép cơ chế hoạt động như mong muốn.
+- The class or join point lies outside the bytecode scope processed by the weaver;
+- The call path goes directly to the target object instead of through a proxy;
+- An internal call does not loop back through that object's proxy;
+- The operation point (field access, constructor, private/static call, etc.) is unsupported by the technology;
+- The class was loaded before the class-load transformer took effect;
+- Module, class loader, or access configurations prevent the mechanism from working as expected.
 
-**Matched scope ≠ effective interception.** Đây là sự khác biệt phải kiểm chứng trong chương trình thật.
+**Matched scope ≠ effective interception.** This is a distinction that must be verified in a real program.
 
-## 7. Ví dụ Java 17: chỉ áp chính sách cho gói thanh toán
+## 7. Java 17 Example: Applying Policy Only to the Billing Package
 
-Ví dụ dưới đây dùng **JDK dynamic proxy** để mô phỏng một chính sách chỉ áp cho các thành phần trong gói `example.billing`. Đây là cơ chế bọc **lời gọi giao diện ở thời gian chạy**. Nó có ích để học cách diễn đạt *phạm vi*, nhưng **không phải bộ weaving có thể can thiệp mọi join point**.
+The example below uses a **JDK dynamic proxy** to simulate a policy applied only to components in the `example.billing` package. This is a runtime **interface-call** wrapping mechanism. It is useful for learning how to express *scope*, but it is **not a weaver capable of intercepting every join point**.
 
-Tạo cấu trúc tệp:
+Create the file structure:
 
 ```text
 src/
@@ -320,9 +320,9 @@ src/
         └── ReportWork.java
 ```
 
-### 7.1. Giao diện chung
+### 7.1. Shared Interface
 
-Tệp `src/example/Work.java`:
+File `src/example/Work.java`:
 
 ```java
 package example;
@@ -332,9 +332,9 @@ public interface Work {
 }
 ```
 
-### 7.2. Thành phần thuộc gói cần theo dõi
+### 7.2. Component in the Monitored Package
 
-Tệp `src/example/billing/ChargeWork.java`:
+File `src/example/billing/ChargeWork.java`:
 
 ```java
 package example.billing;
@@ -344,14 +344,14 @@ import example.Work;
 public final class ChargeWork implements Work {
     @Override
     public String execute() {
-        return "Đã xử lý thanh toán";
+        return "Payment processed";
     }
 }
 ```
 
-### 7.3. Thành phần ngoài phạm vi
+### 7.3. Out-of-Scope Component
 
-Tệp `src/example/reporting/ReportWork.java`:
+File `src/example/reporting/ReportWork.java`:
 
 ```java
 package example.reporting;
@@ -361,14 +361,14 @@ import example.Work;
 public final class ReportWork implements Work {
     @Override
     public String execute() {
-        return "Đã tạo báo cáo";
+        return "Report generated";
     }
 }
 ```
 
-### 7.4. Áp dụng có điều kiện theo tên package
+### 7.4. Conditional Application by Package Name
 
-Tệp `src/example/ScopeDemo.java`:
+File `src/example/ScopeDemo.java`:
 
 ```java
 package example;
@@ -418,192 +418,192 @@ public final class ScopeDemo {
 }
 ```
 
-Biên dịch/chạy từ thư mục chứa `src`, với Java 17 trở lên:
+Compile/run from the directory containing `src`, with Java 17 or later:
 
 ```bash
 javac -encoding UTF-8 -d out src/example/Work.java src/example/billing/ChargeWork.java src/example/reporting/ReportWork.java src/example/ScopeDemo.java
 java -cp out example.ScopeDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 [TRACE] ChargeWork
-Đã xử lý thanh toán
-Đã tạo báo cáo
+Payment processed
+Report generated
 ```
 
-### 7.5. Phân tích ví dụ
+### 7.5. Example Analysis
 
-1. `inBillingPackage` chỉ kiểm tra **package của lớp runtime**. Nó chấp nhận đúng `example.billing` hoặc cây package dưới đó và từ chối `example.reporting`.
-2. `monitorWhenInBilling` tạo proxy cho `ChargeWork`. Với `ReportWork`, hàm trả về chính đối tượng đích, không tạo proxy và không có log.
-3. Bộ lọc tên `execute` chỉ đóng vai trò mô phỏng điều kiện loại thao tác. Nó không chứng minh mọi method execution/call join point đã được chọn.
-4. `InvocationTargetException` được bóc để chuyển tiếp nguyên nhân lỗi thật của phương thức đích.
-5. Gọi trực tiếp `new ChargeWork().execute()` **không có** log vì không đi qua proxy. Lời gọi nội bộ trong lớp đích cũng không tự vòng qua proxy này.
-6. Nếu một proxy được bọc thêm hoặc thành phần runtime là lớp sinh động trong package khác, điều kiện lọc theo **lớp runtime** có thể khác ý định lọc theo **lớp nghiệp vụ gốc**. Cần chọn rõ loại thông tin dùng để phân loại.
-7. Nếu điều kiện trong ví dụ cần chuyển từ package sang vai trò giao diện hoặc annotation, phải thay **hàm quyết định đối tượng được bọc**; bản chất đường đi của proxy vẫn không đổi.
+1. `inBillingPackage` checks only the **package of the runtime class**. It accepts `example.billing` exactly or a package tree under it, and rejects `example.reporting`.
+2. `monitorWhenInBilling` creates a proxy for `ChargeWork`. For `ReportWork`, it returns the target object itself, creating no proxy and producing no log.
+3. Filtering the name `execute` only simulates an operation-kind condition. It does not prove every method execution/call join point has been selected.
+4. `InvocationTargetException` is unwrapped to propagate the real cause of any target method error.
+5. Calling `new ChargeWork().execute()` directly produces **no** log because it bypasses the proxy. Internal calls inside the target class also do not loop back through this proxy.
+6. If another proxy wraps this or the runtime component is a dynamically generated class in a different package, filtering by **runtime class** may differ from intending to filter by the **original business class**. Choose the type of information used for classification explicitly.
+7. If the condition in the example needs to switch from package to an interface role or annotation, you must replace the **deciding function for which object gets wrapped**; the nature of the proxy path remains unchanged.
 
-Ví dụ này nêu bật: phạm vi được xác định **trước khi tạo proxy**, nên “lớp ở đúng package” chưa đủ nếu người gọi không sử dụng proxy. Một bộ weaving trực tiếp vào mã lớp có thể có phạm vi khác, tùy cấu hình và loại điểm nối hỗ trợ.
+This example highlights: scope is decided **before creating the proxy**, so "class is in the right package" is insufficient if callers do not use the proxy. A weaver transforming class code directly may have a different scope, depending on configuration and supported join point kinds.
 
-## 8. Từ ví dụ sang mô hình AOP có pointcut đầy đủ hơn
+## 8. From Example to an AOP Model with Fuller Pointcuts
 
-Trong một mô hình hỗ trợ điều kiện **execution** và **within**, pointcut theo nhóm phương thức có thể biểu đạt mục tiêu rõ hơn:
+In a model supporting **execution** and **within** conditions, a pointcut over a group of methods can express the target more clearly:
 
 ```text
 execution(* example.billing..*.*(..))
 ```
 
-Đây là cú pháp biểu diễn theo ngôn ngữ pointcut của AspectJ, dùng **để minh họa**: lựa chọn các điểm thực thi phương thức khớp mẫu kiểu, tên và tham số trong cây package. Nó không phải Java và không được chạy bằng `javac`.
+This is AspectJ pointcut language syntax, used **for illustration**: selecting method execution points matching the type, name, and parameter pattern in the package tree. It is not Java and cannot be compiled with `javac`.
 
-Nếu muốn giới hạn tới một điểm vào rõ hơn, có thể diễn giải quy tắc theo ý tưởng:
+To narrow down to a clearer entry point, the rule can be expressed conceptually:
 
 ```text
-Phương thức execution
-AND loại xử lý tác vụ thanh toán
-AND tên thao tác cần đo
-AND NOT thuộc mã giám sát
+Method execution
+AND payment task handling type
+AND operation name to measure
+AND NOT belonging to monitoring code
 ```
 
-Điều kiện kết hợp cần dùng đúng cú pháp của công cụ hiện thực. Không có biểu thức duy nhất cho mọi công nghệ AOP.
+Combined conditions must use the exact syntax of the implementing tool. There is no single expression for all AOP technologies.
 
-### 8.1. Khi chuyển từ package sang module
+### 8.1. Moving from Package to Module
 
-Nếu một module logic phân tán trên các package không chung tiền tố, thay lọc một cây package bằng **tập package được liệt kê**, hợp đồng kiểu hoặc metadata vai trò. Nếu ứng dụng có JPMS module, việc gắn thêm tiêu chí module runtime chỉ có hiệu lực khi bộ chọn có thể truy cập module và hỗ trợ điều kiện đó.
+If a logical module is spread across packages without a shared prefix, replace filtering a single package tree with an **enumerated set of packages**, a type contract, or role metadata. If the application uses JPMS modules, adding a runtime module criterion only works when the selector can access the module and supports that condition.
 
-Đừng nhầm giữa “lấy tên module qua Java Reflection” và “mô hình weaving có bộ lọc theo module”. Đọc được metadata không đồng nghĩa weaver tự động sử dụng metadata ấy.
+Do not confuse "getting the module name via Java Reflection" with "a weaving model that has module filters." Being able to read metadata does not mean a weaver automatically uses that metadata.
 
-### 8.2. Khi chuyển từ module sang thành phần
+### 8.2. Moving from Module to Component
 
-Một thành phần `BillingGateway` có thể di chuyển package mà vai trò vẫn giữ nguyên. Lúc này pointcut theo giao diện hoặc annotation phù hợp hơn một chuỗi tên package cố định. Nhưng nếu thành phần có nhiều phương thức, vẫn phải chọn **phương thức nào**: đo ở ranh giới `charge()`, hay cả các phương thức kiểm tra/trợ giúp bên trong? Ranh giới hợp đồng nên được ưu tiên hơn “mọi phương thức của lớp này”.
+A `BillingGateway` component may change packages while its role stays the same. Here, a pointcut by interface or annotation fits better than a fixed package name string. Still, if the component has multiple methods, you must choose **which methods**: measure at the `charge()` boundary, or internal validation/helper methods too? Contract boundaries should be preferred over "all methods of this class."
 
-## 9. Những vấn đề nâng cao về phạm vi
+## 9. Advanced Scoping Issues
 
-### 9.1. Một đối tượng có nhiều vai trò
+### 9.1. One Object with Multiple Roles
 
-Một lớp có thể vừa thực thi `CommandHandler`, vừa thực thi `HealthCheck`. Nếu pointcut chọn **toàn bộ đối tượng theo kiểu**, advice có thể áp lên các thao tác kiểm tra sức khỏe không liên quan. Điều kiện tốt hơn là chọn **vai trò + thao tác**.
+A class might implement both `CommandHandler` and `HealthCheck`. If a pointcut selects **the entire object by type**, advice may apply to unrelated health-check operations. A better condition is selecting **role + operation**.
 
-Ngược lại, nếu một phương thức của lớp vừa thuộc nhóm phương thức xử lý lệnh vừa thuộc nhóm bảo trì, cần làm rõ mục đích nghiệp vụ thay vì cố suy luận hoàn toàn từ tên lớp.
+Conversely, if one method on a class belongs to both command handling and maintenance, clarify the business intent instead of trying to infer everything solely from class names.
 
-### 9.2. Phân cấp kế thừa và kiểu khai báo
+### 9.2. Inheritance Hierarchies and Declaring Types
 
-Khi một lớp con ở package A kế thừa phương thức khai báo ở package B, điều kiện theo **kiểu khai báo phương thức** và điều kiện theo **kiểu runtime đối tượng** có thể không giống nhau. Với override, bridge method do compiler sinh, generic hoặc lớp đại diện, số điểm và chữ ký được mô hình AOP nhận diện cũng có thể khác kỳ vọng.
+When a subclass in package A inherits a method declared in package B, a condition on the **method's declaring type** and a condition on the **object's runtime type** may not match identically. With overrides, compiler-generated bridge methods, generics, or proxies, the number of points and signatures recognized by the AOP model can also differ from expectations.
 
-Hãy kiểm thử bằng kiểu thực sự được gọi và điểm can thiệp mà cơ chế hỗ trợ. Không suy ra từ tên package của lớp con rằng mọi phương thức kế thừa được áp cùng chính sách.
+Test with the actual type being called and the interception points the mechanism supports. Do not infer from the subclass's package name that every inherited method receives the same policy.
 
-### 9.3. Package và ranh giới độ tin cậy
+### 9.3. Packages and Trust Boundaries
 
-Một chính sách kiểm soát quyền áp theo package không tự bảo vệ mọi đường gọi nếu có dịch vụ nội bộ, truy cập dữ liệu trực tiếp, reflection hoặc đường kết nối khác bỏ qua advice. **Bảo mật phải nằm ở ranh giới đáng tin cậy**, với quy tắc bảo vệ phù hợp; AOP có thể là cách tổ chức một phần cơ chế kiểm tra, nhưng chỉ khi mọi đường truy cập cần thiết được bao phủ.
+An access-control policy applied by package does not protect every call path on its own if internal services, direct data access, reflection, or other paths bypass advice. **Security must reside at trusted boundaries**, with proper protection rules; AOP can be a way to structure part of the checks, but only when all required access paths are covered.
 
-Tên package, annotation hoặc tên module không được xem là chứng cứ người gọi được phép thực hiện hành động.
+Package names, annotations, or module names must not be treated as proof that a caller is authorized to perform an action.
 
-### 9.4. Giao thoa của nhiều aspect
+### 9.4. Interference Between Multiple Aspects
 
-Một nhóm phương thức có thể khớp cả aspect theo dõi toàn hệ thống và aspect kiểm toán riêng của module thanh toán. Nếu đều có around advice, thứ tự lồng nhau ảnh hưởng kết quả đo đạc và cách xử lý lỗi:
+A group of methods may match both a system-wide monitoring aspect and a billing-module-specific audit aspect. If both have around advice, nesting order affects measurement results and error handling:
 
 ```text
 Observe(Audit(Operation))
 Audit(Observe(Operation))
 ```
 
-Hai cấu trúc không luôn tương đương. Khi có retry, timeout, transaction hoặc kiểm tra quyền, thay thứ tự có thể thay đổi rõ hành vi. Quy tắc về thứ tự (precedence) cần được xác định theo cơ chế thực thi và kiểm thử trên đường thành công/lỗi.
+The two structures are not always equivalent. When retries, timeouts, transactions, or permission checks are involved, changing order can noticeably alter behavior. Precedence rules must be defined according to the execution mechanism and tested on both success and error paths.
 
-### 9.5. Phạm vi code đã được weaving
+### 9.5. Scope of Woven Code
 
-Với compile-time/binary weaving, phải chắc chắn những lớp trong phạm vi mong đợi thực sự nằm trong sản phẩm được xử lý. Với load-time weaving, phải xác nhận lớp được tải sau khi bộ biến đổi có hiệu lực và không bị loại trừ. Với proxy, phải xác nhận tất cả người gọi mong đợi đều sử dụng đại diện.
+With compile-time/binary weaving, ensure classes in the expected scope are actually inside the processed artifact. With load-time weaving, confirm classes are loaded after the transformer takes effect and are not excluded. With proxies, confirm all expected callers use the proxy.
 
-Các giới hạn class loader, JPMS và quyền truy cập có thể khiến một lớp thuộc package hợp lệ về tên nhưng vẫn **không được can thiệp**. Vì vậy báo cáo “pointcut khớp 20 lớp” chưa chứng minh đã thực hiện advice tại 20 lớp đó.
+Class loader, JPMS, and access restrictions can cause a class with a valid package name to still **not be intercepted**. Thus, a report saying "pointcut matched 20 classes" does not prove advice executed in those 20 classes.
 
-### 9.6. Chi phí và lượng sự kiện
+### 9.6. Overhead and Event Volume
 
-Nếu pointcut khớp một phương thức nội bộ được gọi hàng triệu lần, mỗi lần ghi log/đếm/truy vết có thể gây ảnh hưởng lớn. Giới hạn theo package **không tự đặt giới hạn tần suất**. Nên cân nhắc đo ở ranh giới nghiệp vụ hoặc dùng sampling phù hợp nếu chất lượng dữ liệu cho phép.
+If a pointcut matches an internal method called millions of times, logging/counting/tracing on every call can cause significant impact. Package scoping **does not automatically impose rate limits**. Consider measuring at business boundaries or using appropriate sampling if data quality allows.
 
-Lưu ý: sampling có thể chấp nhận được với số liệu hiệu năng, nhưng không tự nhiên phù hợp với kiểm toán bắt buộc hoặc quyết định an toàn. Cần phân biệt mục đích trước khi giảm số sự kiện.
+Note: sampling may be acceptable for performance metrics, but does not naturally fit mandatory auditing or safety decisions. Distinguish purposes before reducing event volume.
 
-### 9.7. Mã sinh, tên lại package và tái cấu trúc
+### 9.7. Generated Code, Package Renaming, and Refactoring
 
-Đổi package hoặc tách module có thể vô tình thêm/bớt các join point đang được áp dụng, dù nội dung phương thức không thay đổi. Một bộ lọc chỉ dựa trên tên có thể trở nên sai sau tái cấu trúc. Nếu gắn chính sách với một **hợp đồng ổn định**, hãy kiểm tra liệu ranh giới component có mô tả tốt hơn hay không.
+Renaming a package or splitting a module can unintentionally add/remove applied join points, even when method bodies do not change. A name-only filter can become wrong after refactoring. If tying a policy to a **stable contract**, check whether component boundaries describe it better.
 
-Ngoài kiểm thử phương thức nghiệp vụ, cần có ca kiểm thử xác nhận những thành phần quan trọng được bao phủ sau mỗi thay đổi kiến trúc.
+In addition to business method tests, include test cases confirming key components remain covered after every architectural change.
 
-## 10. Cách thiết kế và kiểm chứng một pointcut có phạm vi
+## 10. How to Design and Verify a Scoped Pointcut
 
-Hãy đi theo thứ tự:
+Follow this sequence:
 
-1. **Xác định hành vi cần bảo đảm.** Ví dụ “đo một lần cho mỗi lệnh thanh toán ở điểm vào” khác “đo mọi phương thức trong thư viện thanh toán”.
-2. **Chọn loại join point hỗ trợ được.** Method execution, method call, truy cập field hoặc loại khác, phụ thuộc mô hình AOP.
-3. **Chọn biên kiến trúc.** Package chính xác, package subtree, module logic/JPMS/artifact hoặc vai trò component.
-4. **Chọn điều kiện thao tác.** Chữ ký, kiểu khai báo, interface/annotation, tên hoặc tiêu chí động nếu thật sự cần.
-5. **Định nghĩa loại trừ.** Tránh mã advice, đo lường nội bộ, thành phần phụ trợ hoặc đường gọi không liên quan.
-6. **Xác minh khả năng weaving.** Những lớp nào thực sự bị biến đổi hoặc những lời gọi nào đi qua proxy?
-7. **Kiểm thử đường áp dụng và đường không áp dụng.** Cả gọi thành công, lỗi, tự gọi nội bộ, nhiều lớp triển khai, đồng thời và tái cấu trúc.
-8. **Kiểm soát tác dụng phụ.** Không nuốt lỗi, đổi kết quả, làm lặp thao tác hoặc ghi dữ liệu nhạy cảm nếu chính sách chỉ để quan sát.
+1. **Identify the behavior to guarantee.** For instance, "measure once per payment command at the entry point" differs from "measure every method in the payment library."
+2. **Choose a supported join point kind.** Method execution, method call, field access, or another kind, depending on the AOP model.
+3. **Choose the architectural boundary.** Exact package, package subtree, logical/JPMS/artifact module, or component role.
+4. **Choose operation conditions.** Signature, declaring type, interface/annotation, name, or dynamic criteria if truly needed.
+5. **Define exclusions.** Avoid advice code, internal instrumentation, auxiliary components, or unrelated call paths.
+6. **Verify weaving capability.** Which classes are actually transformed or which calls pass through proxies?
+7. **Test applied and non-applied paths.** Success calls, errors, self-invocation, multiple implementations, concurrency, and refactoring.
+8. **Control side effects.** Do not swallow errors, alter results, repeat operations, or log sensitive data if the policy is purely observational.
 
-### 10.1. Ma trận kiểm thử mẫu
+### 10.1. Sample Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Phương thức điểm vào đúng module/role | Advice chạy đúng số lần |
-| Phương thức cùng package nhưng khác role | Không áp nếu role là điều kiện bắt buộc |
-| Kiểu ở package con trong phạm vi đã chọn | Áp hoặc không theo quy tắc exact/subtree được tuyên bố |
-| Package có tiền tố gần giống | Không khớp nhầm |
-| Thành phần báo cáo ngoài module | Không áp advice của module thanh toán |
-| Lời gọi đi trực tiếp tới đích trong cơ chế proxy | Thể hiện đúng giới hạn bypass |
-| Phương thức kế thừa/override | Đúng quy tắc kiểu khai báo/kiểu thực |
-| Artifact/lớp không được weaving | Được phát hiện thay vì nhầm là pointcut sai |
-| Hai aspect cùng khớp | Thứ tự và lỗi đúng như hợp đồng |
-| Tác vụ chạy đồng thời | Bối cảnh và số đo không lẫn nhau |
+| Entry-point method in the right module/role | Advice runs the exact expected number of times |
+| Method in the same package but different role | Not applied if role is a required condition |
+| Type in a subpackage within selected scope | Applied or not according to declared exact/subtree rule |
+| Package with a similar prefix | Not mistakenly matched |
+| Reporting component outside module | Payment module's advice not applied |
+| Call going directly to target in a proxy mechanism | Exhibits the expected bypass limitation |
+| Inherited/overridden method | Matches declaring/runtime type rules |
+| Unwoven artifact/class | Detected rather than mistaken for a bad pointcut |
+| Two aspects matching together | Order and errors follow contract |
+| Concurrent tasks | Contexts and metrics do not leak into each other |
 
-### 10.2. Dấu hiệu pointcut quá rộng hoặc quá hẹp
+### 10.2. Signs a Pointcut Is Too Broad or Too Narrow
 
-**Quá rộng** nếu log xuất hiện ở phương thức tiện ích nội bộ không liên quan, lặp nhiều lần trên một yêu cầu, đụng vào thư viện ngoài hoặc chứa thông tin nhạy cảm không cần thiết.
+**Too broad** if logs appear in unrelated internal utility methods, repeat many times per request, touch external libraries, or contain unnecessary sensitive information.
 
-**Quá hẹp** nếu một implementation mới không có log, một đường gọi khác bỏ qua proxy, một package con bị loại không chủ ý hoặc chỉ một phần artifact được weaving.
+**Too narrow** if a new implementation has no logs, another call path bypasses the proxy, a subpackage is unintentionally excluded, or only part of an artifact is woven.
 
-Đừng sửa pointcut bằng cách thêm ký tự wildcard tùy tiện. Trước tiên phải xác định giới hạn là do **quy tắc chọn** hay do **khả năng kết hợp thực tế**.
+Do not fix a pointcut by arbitrarily adding wildcard characters. First determine whether the limitation stems from the **selection rule** or from **actual integration capability**.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-### Bài tập 1: Package cùng tiền tố
+### Exercise 1: Packages with a Shared Prefix
 
-Bạn muốn chọn mọi kiểu trong `com.shop.order` và các gói con, nhưng không chọn `com.shop.ordering`. Vì sao `startsWith("com.shop.order")` chưa đúng? Viết điều kiện tên package phù hợp.
+You want to select all types in `com.shop.order` and its subpackages, but not `com.shop.ordering`. Why is `startsWith("com.shop.order")` incorrect? Write a suitable package name condition.
 
-**Đáp án:** Tiền tố chưa có dấu chấm cho phép khớp `com.shop.ordering`. Một điều kiện minh họa hợp lệ trong Java là `name.equals("com.shop.order") || name.startsWith("com.shop.order.")`.
+**Answer:** A prefix without a dot allows matching `com.shop.ordering`. A valid illustrative condition in Java is `name.equals("com.shop.order") || name.startsWith("com.shop.order.")`.
 
-### Bài tập 2: Module và package
+### Exercise 2: Modules and Packages
 
-Module logic `shipping` gồm `app.shipping.api`, `app.shipping.domain` và `app.integrations.carriers`. Có thể chọn trọn module bằng `app.shipping..` không?
+The logical `shipping` module comprises `app.shipping.api`, `app.shipping.domain`, and `app.integrations.carriers`. Can you select the entire module using `app.shipping..`?
 
-**Đáp án:** Không đủ: `app.integrations.carriers` nằm ngoài tiền tố. Cần mô hình module rõ, hợp đồng vai trò hoặc nhóm điều kiện package được liệt kê. Mẫu tên package không tự hiểu module logic.
+**Answer:** Insufficient: `app.integrations.carriers` lies outside the prefix. You need an explicit module model, role contract, or an enumerated group of package conditions. Package name patterns do not automatically understand logical modules.
 
-### Bài tập 3: Vị trí gọi khác vị trí thực thi
+### Exercise 3: Call Site Differs from Execution Site
 
-Mã trong `app.order.application` gọi phương thức `app.payment.Client.send()`. Pointcut theo phạm vi *mã chứa lời gọi* trong order có giống pointcut chọn *thực thi của Client* trong payment không?
+Code in `app.order.application` calls `app.payment.Client.send()`. Is a pointcut scoped to *code containing the call* in order the same as a pointcut selecting *execution of Client* in payment?
 
-**Đáp án:** Không. Điểm call phía người gọi khác điểm execution phía đích; chúng có vị trí và khả năng hỗ trợ khác nhau. Phải chọn đúng loại join point và điều kiện phạm vi.
+**Answer:** No. The call point on the caller side differs from the execution point on the target side; they have different locations and support capabilities. You must choose the right join point kind and scope condition.
 
-### Bài tập 4: Proxy bypass
+### Exercise 4: Proxy Bypass
 
-Một proxy được tạo cho `BillingWork` thuộc package cần theo dõi, nhưng một người gọi vẫn giữ tham chiếu đối tượng gốc. Vì sao `original.execute()` không có log dù tên package đúng?
+A proxy is created for `BillingWork` in the monitored package, yet a caller still holds a reference to the original object. Why does `original.execute()` produce no log even though the package name matches?
 
-**Đáp án:** Bộ lọc package chỉ quyết định **có tạo proxy hay không**. Lời gọi qua tham chiếu gốc bỏ qua proxy, nên không được chặn. Cần thống nhất đường cung cấp đối tượng hoặc chọn cơ chế phù hợp nếu mọi đường gọi đều bắt buộc được can thiệp.
+**Answer:** The package filter only decides **whether to create a proxy**. Calls via the original reference bypass the proxy, so they are not intercepted. You must unify how objects are provided or choose a suitable mechanism if all call paths must be intercepted.
 
-### Bài tập 5: JPMS và bảo mật
+### Exercise 5: JPMS and Security
 
-Một package được `exports` trong `module-info.java`. Điều đó có nghĩa mọi lời gọi trong package đều tự động có advice và được kiểm soát quyền không?
+A package is exported via `exports` in `module-info.java`. Does that mean every call in the package automatically gets advice and access control?
 
-**Đáp án:** Không. `exports` thuộc quy tắc truy cập kiểu của JPMS; pointcut và weaving là cơ chế riêng. Kiểm soát quyền còn cần ranh giới đáng tin cậy và kiểm thử đường truy cập.
+**Answer:** No. `exports` belongs to JPMS type-accessibility rules; pointcuts and weaving are separate mechanisms. Access control also requires trusted boundaries and testing of access paths.
 
-### Bài tập 6: Giao thoa chính sách
+### Exercise 6: Policy Interference
 
-Một pointcut theo `payment` đo toàn bộ thời gian, còn pointcut theo `PaymentGateway` thực hiện retry. Bạn đặt `Timing(Retry(Operation))` hay `Retry(Timing(Operation))` nếu muốn đo tổng thời gian của cả chuỗi thử?
+A pointcut on `payment` measures total time, while a pointcut on `PaymentGateway` performs retries. Do you place `Timing(Retry(Operation))` or `Retry(Timing(Operation))` if you want to measure the total duration of the entire retry chain?
 
-**Đáp án:** Dùng cấu trúc ý tưởng `Timing(Retry(Operation))` để đo toàn bộ chuỗi. Đo bên trong retry cho ra thời lượng của từng lần thử nếu advice được gọi mỗi lần. Cần kiểm tra thứ tự thực tế của cơ chế AOP và không retry bừa thao tác có tác dụng phụ.
+**Answer:** Use the conceptual structure `Timing(Retry(Operation))` to measure the whole chain. Measuring inside retry yields the duration of each individual attempt if advice is invoked per attempt. Check the actual ordering of the AOP mechanism and do not blindly retry operations with side effects.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- Giới hạn pointcut theo **package, module hoặc component** là cách nói rõ *ở đâu* chính sách AOP được áp dụng; vẫn cần xác định **loại join point và thao tác**.
-- **Package chính xác** khác **cây package con**; tên gần giống không tự thuộc cùng phạm vi.
-- **Module logic, artifact, JPMS module và tiến trình triển khai** có ranh giới khác nhau; không được đồng nhất chúng.
-- **Thành phần theo vai trò** (interface, annotation, hợp đồng cụ thể) có thể ổn định hơn tên package khi tái cấu trúc, nhưng vẫn phải chọn phương thức và đường thực thi.
-- **Điều kiện pointcut khớp** chưa đủ: cơ chế weaving/proxy phải thực sự can thiệp vào đúng đường gọi.
-- Pointcut tốt phải **đủ hẹp, có chủ đích, kiểm thử được và bảo toàn hợp đồng nghiệp vụ**, đặc biệt khi cùng vị trí chịu ảnh hưởng của nhiều aspect.
+- Scoping pointcuts by **package, module, or component** clarifies *where* an AOP policy applies; you still must specify **join point kind and operation**.
+- **Exact package** differs from **package subtree**; similar prefixes do not automatically share the same scope.
+- **Logical modules, artifacts, JPMS modules, and deployment processes** have different boundaries; do not conflate them.
+- **Role-based components** (interfaces, annotations, explicit contracts) can be more stable than package names across refactors, yet you still must pick the methods and execution paths.
+- **A matching pointcut condition** is not enough: the weaving/proxy mechanism must actually intercept the right call paths.
+- A good pointcut must be **sufficiently narrow, intentional, testable, and preserve business contracts**, especially when multiple aspects affect the same location.

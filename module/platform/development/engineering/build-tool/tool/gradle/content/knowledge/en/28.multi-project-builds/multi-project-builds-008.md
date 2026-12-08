@@ -1,36 +1,36 @@
-# Tránh afterEvaluate, thứ tự cấu hình ngầm và truy cập nội bộ project khác
+# Avoiding `afterEvaluate`, Implicit Configuration Ordering, and Accessing Other Projects' Internals
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** Build nhiều dự án
+**Topic:** Build Tool Gradle  
+**Knowledge Group:** Multi-Project Builds
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu ba giai đoạn Gradle **initialization – configuration – execution** và phân biệt **project evaluation order** với **task execution order**.
-2. Giải thích **Project.afterEvaluate** làm gì, không làm gì và lý do việc lạm dụng nó tạo phụ thuộc cấu hình khó kiểm soát.
-3. Phát hiện anti-pattern: root **allprojects/subprojects configuration injection**, **evaluationDependsOn**, rootProject.ext/version, **project(':core').tasks/extensions/configurations**, tasks.getByName và Provider.get quá sớm.
-4. Phân biệt **khai báo project dependency** qua implementation project(':core') với **đọc trực tiếp mutable Project state** của project khác.
-5. Dùng **pluginManager.withPlugin**, **tasks.register**, **tasks.named**, **configureEach**, **Provider** và managed task inputs/outputs thay cho callback vòng đời không cần thiết.
-6. Chia sẻ Java 17 toolchain, compiler encoding và quy ước build bằng **precompiled Groovy convention plugin** trong included build **build-logic**; từng module tự áp plugin.
-7. Tạo dự án **Gradle Groovy DSL + Java 17** có :core và :app, chạy chương trình với stdout xác định, không dùng afterEvaluate, evaluationDependsOn hoặc đọc task nội bộ của project khác.
-8. Biết khi nào dùng **task path string** để lên lịch lifecycle task, và khi nào buộc phải dùng **outgoing variant + artifact dependency** để truyền file giữa projects.
-9. Thực hành mô hình **consumable / dependencyScope / resolvable configurations** trong Gradle 9.9 để đưa ZIP hướng dẫn từ :core sang :app mà không biết output directory nội bộ của producer.
-10. Hiểu **Isolated Projects** (incubating trong Gradle 9.9), **Configuration Cache**, Configuration on Demand và parallelism: những API nào hạn chế cross-project state access.
-11. Chẩn đoán lỗi **cannot access Project state on another project**, afterEvaluate đăng ký trễ, task not found, archive producer không tồn tại, sai variant attributes và task dependencies thiếu.
-12. Xây checklist migration cho multi-project build lớn từ cấu hình ngầm sang các hợp đồng được khai báo rõ.
+1. Understand Gradle's three phases—**initialization – configuration – execution**—and distinguish **project evaluation order** from **task execution order**.
+2. Explain what **`Project.afterEvaluate`** does, what it does not do, and why overusing it creates hard-to-control configuration dependencies.
+3. Spot anti-patterns: root **`allprojects`/`subprojects` configuration injection**, **`evaluationDependsOn`**, `rootProject.ext`/`version`, **`project(':core').tasks`/`extensions`/`configurations`**, `tasks.getByName`, and premature `Provider.get`.
+4. Distinguish **declaring a project dependency** via `implementation project(':core')` from **directly reading mutable `Project` state** of another project.
+5. Use **`pluginManager.withPlugin`**, **`tasks.register`**, **`tasks.named`**, **`configureEach`**, **`Provider`**, and managed task inputs/outputs instead of unnecessary lifecycle callbacks.
+6. Share a Java 17 toolchain, compiler encoding, and build conventions via a **precompiled Groovy convention plugin** in included build **`build-logic`**, applied individually by each module.
+7. Build a **Gradle Groovy DSL + Java 17** project with `:core` and `:app`, running the program with deterministic stdout without `afterEvaluate`, `evaluationDependsOn`, or reading another project's internal tasks.
+8. Know when to use a **task path string** to schedule a lifecycle task, and when to use an **outgoing variant + artifact dependency** to pass files between projects.
+9. Practice the **`consumable` / `dependencyScope` / `resolvable` configurations** model in Gradle 9.9 to deliver a guide ZIP from `:core` to `:app` without knowing the producer's internal output directory.
+10. Understand **Isolated Projects** (incubating in Gradle 9.9), **Configuration Cache**, Configuration on Demand, and parallelism: which APIs restrict cross-project state access.
+11. Diagnose errors such as **cannot access Project state on another project**, late `afterEvaluate` registration, task not found, missing archive producer, mismatched variant attributes, and missing task dependencies.
+12. Build a migration checklist for moving large multi-project builds from implicit configuration to explicitly declared contracts.
 
-**Nguyên tắc:** Mỗi project **tự cấu hình những task, extensions, dependencies và artifacts của chính mình**. Project khác giao tiếp qua **dependency management và outgoing variants**; chỉ dùng task paths để orchestration khi không tiêu thụ dữ liệu. Khi cần quy ước chung, dùng **convention plugin** để từng project tự áp dụng, thay vì root script đi sửa những projects khác.
+**Core principle:** Every project **configures its own tasks, extensions, dependencies, and artifacts**. Other projects communicate via **dependency management and outgoing variants**; use task paths only for orchestration when no data is consumed. When shared conventions are needed, use a **convention plugin** applied by each project itself, rather than having a root script mutate other projects.
 
-## 1. Gradle multi-project không phải một chuỗi build.gradle chạy tuyến tính
+## 1. Gradle Multi-Project Builds Are Not a Linear Chain of `build.gradle` Files
 
-Một invocation:
+An invocation:
 
 ~~~bash
 ./gradlew :app:run
 ~~~
 
-đi qua những giai đoạn:
+goes through these phases:
 
 ~~~text
 1. INITIALIZATION
@@ -40,57 +40,57 @@ Một invocation:
        pluginManagement { includeBuild('build-logic') }
 
 2. CONFIGURATION
-   Gradle tạo/cấu hình mô hình Project và tasks
+   Gradle creates/configures the Project model and tasks
        :core (java-library)
        :app (application)
-   Resolve dependencies và tạo task graph cần thiết
+   Resolves dependencies and constructs the needed task graph
 
 3. EXECUTION
-   Thực thi các tasks theo graph và up-to-date/cache state
-       producer outputs nếu cần
+   Executes tasks per the graph and up-to-date/cache state
+       producer outputs if needed
        :app:compileJava
        :app:run
 ~~~
 
-Trong configuration phase, Gradle **không tự gọi các Java task actions** chỉ vì đã nhìn thấy dòng tasks.register hoặc một plugins block. Khi execution phase bắt đầu, Gradle xét **task dependencies**, inputs/outputs và cache để quyết định task nào phải chạy.
+During the configuration phase, Gradle **does not run Java task actions** merely upon seeing `tasks.register` or a `plugins` block. When the execution phase begins, Gradle evaluates **task dependencies**, inputs/outputs, and caches to decide which tasks must run.
 
-### 1.1. Project evaluation khác task execution
+### 1.1. Project evaluation vs. task execution
 
-| Hoạt động | Giai đoạn | Ý nghĩa |
+| Activity | Phase | Meaning |
 |---|---|---|
-| include('core','app') | Initialization | Hai project paths tồn tại |
-| Apply java-library cho :core | Configuration | Đăng ký Java model ở core |
-| Apply application cho :app | Configuration | Đăng ký Java model và task run |
-| dependencies { implementation project(':core') } | Configuration | App yêu cầu Java component/variant của core |
-| tasks.register('generateDoc') | Configuration | Trả TaskProvider, task chưa chắc realized |
-| :core:compileJava | Execution | Sản xuất classes của core nếu cần |
-| :app:compileJava | Execution | Biên dịch app bằng compile classpath đã chọn |
-| :app:run | Execution | Chạy Main.main nếu task thực thi |
+| `include('core','app')` | Initialization | Two project paths exist |
+| Apply `java-library` to `:core` | Configuration | Registers the Java model in core |
+| Apply `application` to `:app` | Configuration | Registers the Java model and `run` task |
+| `dependencies { implementation project(':core') }` | Configuration | App requests core's Java component/variant |
+| `tasks.register('generateDoc')` | Configuration | Returns a `TaskProvider`; task is not necessarily realized |
+| `:core:compileJava` | Execution | Produces core classes if needed |
+| `:app:compileJava` | Execution | Compiles app using the selected compile classpath |
+| `:app:run` | Execution | Runs `Main.main` if the task executes |
 
-**Không có quy tắc chung rằng project có tên đứng trước trong settings phải chạy tất cả tasks trước project còn lại.** Project evaluation order và task execution ordering là hai vấn đề khác nhau.
+**There is no general rule that a project listed earlier in settings must execute all its tasks before another project.** Project evaluation order and task execution ordering are two separate concepts.
 
-Ví dụ core phải được compile trước app khi app cần core classes là do **dependency graph**. Nếu một file build.gradle tình cờ được đánh giá trước file khác, điều đó không thay thế hợp đồng dependency.
+For example, core must compile before app when app needs core's classes because of the **dependency graph**. If one `build.gradle` happens to evaluate before another, that does not replace a dependency contract.
 
-### 1.2. Các dạng coupling ẩn
+### 1.2. Forms of hidden coupling
 
-Một build có thể hoạt động trên máy phát triển nhưng khó mở rộng khi chứa:
+A build may work on a developer's laptop yet struggle to scale when it contains:
 
-- Root build.gradle áp plugin vào subprojects bằng subprojects { apply plugin: ... }.
-- :app đọc rootProject.ext.javaLevel hoặc rootProject.version.
-- :app gọi project(':core').tasks.named('jar').get() để lấy file.
-- Root hoặc một plugin dùng afterEvaluate để đoán các plugins/tasks đã xuất hiện.
-- Một module dùng evaluationDependsOn(':core') rồi lấy mutable extension từ core.
-- Custom task đọc file ../core/build/generated/... mà không khai báo producer artifact.
-- Task đang cấu hình gọi getByName hoặc TaskProvider.get() khiến task realized sớm.
-- Logic “chờ cho project khác xong” được diễn đạt bằng sleep, callback, thứ tự include hoặc forced evaluation.
+- Root `build.gradle` applying plugins to subprojects via `subprojects { apply plugin: ... }`.
+- `:app` reading `rootProject.ext.javaLevel` or `rootProject.version`.
+- `:app` calling `project(':core').tasks.named('jar').get()` to grab a file.
+- Root or a plugin using `afterEvaluate` assuming plugins/tasks have already appeared.
+- A module calling `evaluationDependsOn(':core')` and reading a mutable extension from core.
+- A custom task reading `../core/build/generated/...` without declaring a producer artifact.
+- Task configuration calling `getByName` or `TaskProvider.get()`, forcing eager task realization.
+- “Waiting for another project to finish” expressed via sleep, callbacks, include order, or forced evaluation.
 
-**Nguy cơ:** Các project bị phụ thuộc vào thời điểm đăng ký/chạy cấu hình nội bộ. Điều đó cản trở configuration avoidance, caching, parallelism và đặc biệt vi phạm giới hạn của Isolated Projects khi đọc mutable state của project khác.
+**Risk:** Projects become sensitive to internal configuration registration and timing. That blocks configuration avoidance, caching, parallelism, and specifically violates Isolated Projects restrictions when reading another project's mutable state.
 
-## 2. afterEvaluate làm gì, không làm gì?
+## 2. What Does `afterEvaluate` Do, and What Does It Not Do?
 
-Project.afterEvaluate(Closure/Action) thêm callback **chạy sau khi project mục tiêu được đánh giá**. Nó vẫn thuộc **configuration phase**, không phải execution phase.
+`Project.afterEvaluate(Closure/Action)` registers a callback **that runs after the target project has been evaluated**. It still belongs to the **configuration phase**, not the execution phase.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 afterEvaluate {
@@ -98,33 +98,33 @@ afterEvaluate {
 }
 ~~~
 
-Callback này:
+This callback:
 
-- Chạy sau khi build script của **project ấy** đã được đánh giá, nếu được đăng ký đúng lúc.
-- **Không** chờ tất cả subprojects cấu hình xong.
-- **Không** chờ :core:jar, :app:compileJava hoặc :app:run thực thi.
-- **Không** cho phép một project truy cập mutable state của project khác khi Isolated Projects bật.
-- **Không** tự giải quyết producer/consumer task dependency.
-- **Không** đảm bảo một plugin sẽ tạo ra task/extension mà code của bạn đang tìm nếu plugin ấy chưa được áp.
+- Runs after **that project's** own build script finishes evaluating, if registered in time.
+- Does **not** wait for all subprojects to finish configuring.
+- Does **not** wait for `:core:jar`, `:app:compileJava`, or `:app:run` to execute.
+- Does **not** allow one project to access another project's mutable state when Isolated Projects is enabled.
+- Does **not** resolve producer/consumer task dependencies.
+- Does **not** guarantee a plugin created the task/extension your code looks for if that plugin was never applied.
 
-### 2.1. Mẫu thường gặp nhưng không nên dùng
+### 2.1. Common pattern to avoid
 
 ~~~groovy
-// Anti-pattern dùng trong build Java.
+// Anti-pattern used in Java builds.
 afterEvaluate {
     tasks.getByName('compileJava').options.encoding = 'UTF-8'
 }
 ~~~
 
-Vấn đề:
-1. getByName là API eager, khiến task object có thể bị realized.
-2. Lý do trì hoãn là không rõ: chỉ cần Java Plugin có mặt đã đủ.
-3. Callback có thể được đăng ký ở thời điểm project đã evaluated.
-4. Nếu code nằm trong lazy task configuration action, afterEvaluate có thể không phù hợp với vòng đời task.
-5. Cấu hình khó đọc vì phải xem cả build.gradle lẫn callback để biết giá trị cuối cùng.
-6. Plugin khác có thể cấu hình property ở thứ tự khác bạn tưởng.
+Issues:
+1. `getByName` is an eager API, forcing the task object to be realized.
+2. The reason for deferring is unclear: merely checking that the Java Plugin is present suffices.
+3. The callback might be registered after the project has already evaluated.
+4. Inside a lazy task configuration action, `afterEvaluate` may be incompatible with the task lifecycle.
+5. Configuration becomes hard to read because you must check both `build.gradle` and callbacks to see the final value.
+6. Another plugin may configure the property in a different order than you assumed.
 
-**Thay bằng:**
+**Replace with:**
 
 ~~~groovy
 pluginManager.withPlugin('java') {
@@ -134,9 +134,9 @@ pluginManager.withPlugin('java') {
 }
 ~~~
 
-Callback phản ứng **khi Java Plugin xuất hiện trong cùng project**, chứ không đợi “mọi thứ” xong. tasks.named giữ task configuration lazy.
+The callback reacts **when the Java Plugin appears in the same project**, rather than waiting for “everything” to finish. `tasks.named` keeps task configuration lazy.
 
-Nếu file đã có:
+If the file already has:
 
 ~~~groovy
 plugins {
@@ -144,7 +144,7 @@ plugins {
 }
 ~~~
 
-thì thường chỉ cần:
+then usually all you need is:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -152,14 +152,14 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Không cần callback nào, vì Java plugin đã được áp qua plugins block.
+No callback is required, since the Java plugin was already applied via the `plugins` block.
 
-### 2.2. Vì sao afterEvaluate có thể lỗi khi dùng task configuration avoidance?
+### 2.2. Why can `afterEvaluate` fail when using task configuration avoidance?
 
-tasks.register trả **TaskProvider**. Task configuration closure có thể chỉ thực hiện lúc task được realized, muộn hơn project evaluation. Nếu bên trong closure đó bạn mới gọi project.afterEvaluate, Gradle có thể thông báo không thể đăng ký callback vì project đã evaluated.
+`tasks.register` returns a **`TaskProvider`**. Its configuration closure may execute only when the task is realized, later than project evaluation. If inside that closure you call `project.afterEvaluate`, Gradle can throw an error stating the callback cannot be registered because the project is already evaluated.
 
 ~~~groovy
-// Anti-pattern. Không sao chép vào build thật.
+// Anti-pattern. Do not copy into a real build.
 tasks.register('lateTask') {
     afterEvaluate {
         println 'Too late for this kind of lifecycle wiring'
@@ -167,61 +167,61 @@ tasks.register('lateTask') {
 }
 ~~~
 
-Không sửa bằng cách eager-realize tất cả tasks hoặc gọi task.get() chỉ để afterEvaluate chạy sớm hơn. **Hãy chuyển giá trị sang Provider, callback plugin hoặc task configuration đúng thời điểm.**
+Do not fix this by eagerly realizing all tasks or calling `task.get()` just to make `afterEvaluate` run earlier. **Move values into `Provider`s, plugin callbacks, or properly timed task configurations.**
 
-### 2.3. afterEvaluate có bị cấm trong mọi Gradle mode không?
+### 2.3. Is `afterEvaluate` forbidden in every Gradle mode?
 
-**Không.** API vẫn tồn tại. Một số plugin legacy có thể dùng nó trong các tình huống đặc biệt cần tổng hợp cấu hình sau khi một Project được đánh giá. Tuy nhiên, tài liệu Gradle Task Configuration Avoidance cảnh báo rõ việc phối hợp afterEvaluate với task registration lazy.
+**No.** The API still exists. Some legacy plugins use it in special situations needing to aggregate settings once a `Project` is evaluated. However, Gradle's Task Configuration Avoidance documentation explicitly warns against mixing `afterEvaluate` with lazy task registration.
 
-Không nên chuyển một nhận xét thiết kế thành quy tắc sai rằng “gặp chữ afterEvaluate là build chắc chắn fail” hoặc “Configuration Cache luôn cấm mọi afterEvaluate”. Cần đánh giá từng API/Gradle version. Nhưng với bài toán Java multi-project thông thường, **convention plugin + TaskProvider + dependencies** là kiến trúc bền hơn.
+Do not turn a design critique into a false rule claiming “seeing `afterEvaluate` guarantees the build fails” or “Configuration Cache always forbids every `afterEvaluate`”. Evaluate per API and Gradle version. Still, for standard multi-project Java builds, **convention plugins + `TaskProvider` + dependencies** form a much sturdier architecture.
 
-## 3. evaluationDependsOn và thứ tự cấu hình ngầm
+## 3. `evaluationDependsOn` and Implicit Configuration Ordering
 
-Một đoạn trong :app/build.gradle có thể như sau:
+A snippet in `:app/build.gradle` might look like:
 
 ~~~groovy
-// Anti-pattern: chỉ ép core evaluation để đọc một property.
+// Anti-pattern: forcing core evaluation just to read a property.
 evaluationDependsOn(':core')
 def otherVersion = project(':core').version
 ~~~
 
-evaluationDependsOn(':core') yêu cầu Gradle đánh giá project :core trước project hiện tại. Nó **không** tạo dependency rằng core Java classes hoặc JAR phải được tạo trước app compiler.
+`evaluationDependsOn(':core')` tells Gradle to evaluate `:core` before the current project. It does **not** establish a dependency requiring core's Java classes or JAR to be built before app compiles.
 
-Dù code trên hết báo lỗi “core chưa được đánh giá”, vấn đề thiết kế còn nguyên:
+Even if the code stops throwing “core has not been evaluated yet”, the design flaws remain:
 
-- :app đọc **mutable Project.version của :core**.
-- :app biết và phụ thuộc nội bộ cấu hình của :core.
-- Build bị thêm configuration-order coupling.
-- Isolated Projects vẫn có thể báo violation khi :app đọc mutable state cross-project.
-- Cấu hình project phải đánh giá sớm, có thể ảnh hưởng các tối ưu.
-- Cần thay contract đúng, không chỉ thay thứ tự.
+- `:app` reads **mutable `Project.version` of `:core`**.
+- `:app` knows and depends on `:core`'s internal configuration.
+- The build gains configuration-order coupling.
+- Isolated Projects still reports a violation when `:app` reads cross-project mutable state.
+- Projects must evaluate eagerly, potentially hurting optimizations.
+- Fix the contract properly rather than patching evaluation order.
 
-### 3.1. Cần phân biệt cái gì đang được chờ
+### 3.1. Distinguish what is actually being waited on
 
-| Bạn đang cần gì? | Giải pháp phù hợp |
+| What Do You Need? | Appropriate Solution |
 |---|---|
-| Java classes hoặc API của :core | dependencies { implementation project(':core') } |
-| ZIP, schema, generated sources của :core | Consumable outgoing variant và consumer resolvable dependency |
-| Java 17/encoding cho nhiều projects | Convention plugin, từng project tự áp |
-| Giá trị cấu hình chung như release version | Gradle property/Provider đọc từ project hiện tại |
-| Một lifecycle task ở project khác phải chạy | dependsOn(':core:check') nếu chỉ cần lên lịch |
-| Plugin Java được áp trước khi cấu hình compileJava | plugins block hoặc pluginManager.withPlugin('java') |
-| Task đã được đăng ký nhưng chưa realized | TaskProvider/tasks.named/configureEach |
-| File generated phải được đọc đúng sau producer | Output property và Provider-backed wiring, qua variant nếu xuyên project |
+| Java classes or API of `:core` | `dependencies { implementation project(':core') }` |
+| ZIP, schema, generated sources from `:core` | Consumable outgoing variant and consumer resolvable dependency |
+| Java 17/encoding across multiple projects | Convention plugin applied by each project itself |
+| Shared config value like release version | Gradle property/`Provider` read from the current project |
+| A lifecycle task in another project must run | `dependsOn(':core:check')` if only scheduling is needed |
+| Java plugin applied before configuring `compileJava` | `plugins` block or `pluginManager.withPlugin('java')` |
+| Task registered but not yet realized | `TaskProvider`/`tasks.named`/`configureEach` |
+| Generated file read after producer runs | Output property and `Provider`-backed wiring, via variant if cross-project |
 
-**Không dùng evaluationDependsOn để khắc phục lỗi thiếu task dependency.** Cả hai có tên gần giống nhưng giải quyết những việc khác nhau.
+**Do not use `evaluationDependsOn` to fix a missing task dependency.** Their names sound similar, yet they solve completely different problems.
 
-### 3.2. Đừng nhầm thứ tự include
+### 3.2. Do not confuse `include` order
 
 ~~~groovy
 include('core', 'app')
 ~~~
 
-liệt kê projects của build. Nó không phải contract “core hoàn tất configuration và execution trước app”. Thay đổi thứ tự include không phải giải pháp cho dependency thiếu, đặc biệt khi build bật configuration isolation/parallelism.
+lists the build's projects. It is not a contract saying “core finishes configuration and execution before app”. Reordering `include` statements is not a fix for missing dependencies, especially when configuration isolation or parallelism is enabled.
 
-## 4. Project dependency khác trực tiếp truy cập Project state
+## 4. Project Dependencies vs. Directly Accessing `Project` State
 
-### 4.1. Project dependency hợp lệ
+### 4.1. Valid project dependency
 
 ~~~groovy
 // app/build.gradle
@@ -230,14 +230,14 @@ dependencies {
 }
 ~~~
 
-Gradle biểu diễn **module dependency**. :core phải công bố Java component/variants phù hợp, và Gradle quyết định artifact nào cần trên app compile/runtime classpath. JavaCompile và các producer outputs được nối qua mô hình dependency.
+Gradle models a **module dependency**. `:core` exposes appropriate Java components/variants, and Gradle selects the artifacts required on app's compile/runtime classpaths. `JavaCompile` and producer outputs are wired through the dependency model.
 
-Đây **không phải** thao tác app đọc :core.tasks hoặc :core.extensions. Gradle được thiết kế để cho phép những dependency declarations giữa projects.
+This is **not** app reading `:core.tasks` or `:core.extensions`. Gradle is explicitly designed to allow dependency declarations between projects.
 
 ### 4.2. Cross-project mutable state access
 
 ~~~groovy
-// Anti-pattern trong :app.
+// Anti-pattern in :app.
 def jarTask = project(':core').tasks.named('jar')
 def archive = jarTask.get().archiveFile.get().asFile
 
@@ -249,20 +249,20 @@ tasks.register('inspectCoreJar') {
 }
 ~~~
 
-Vấn đề:
-- project(':core').tasks là mutable state của một Project khác.
-- jarTask.get() có thể eager-realize task, không giữ lazy.
-- File path cố định lấy sớm có thể lỗi với tool/plugin variant thay đổi.
-- app biết tên task và nội bộ artifact của core.
-- Việc khai báo inputs.file(File) chưa chứng minh producer wiring và build dependencies đúng.
-- Isolated Projects **không cho phép** truy cập tasks container của project khác như thế.
+Issues:
+- `project(':core').tasks` is mutable state belonging to another `Project`.
+- `jarTask.get()` eagerly realizes the task instead of staying lazy.
+- Capturing a fixed file path early can fail when tools/plugin variants change.
+- App knows core's internal task names and archive details.
+- Declaring `inputs.file(File)` alone does not guarantee proper producer wiring or build dependencies.
+- Isolated Projects **forbids** accessing another project's `tasks` container like this.
 
-Nếu app chỉ muốn dùng Java API: **implementation project(':core')** đã đủ. Nếu muốn một file ngoài Java JAR: **outgoing artifact/variant** (mục 8).
+If app only wants the Java API: **`implementation project(':core')`** suffices. If it needs a file besides a Java JAR: use an **outgoing artifact/variant** (section 7).
 
-### 4.3. Cấu hình chéo từ root cũng là coupling
+### 4.3. Cross-project configuration from root is also coupling
 
 ~~~groovy
-// root/build.gradle — anti-pattern minh họa.
+// root/build.gradle — illustrative anti-pattern.
 subprojects {
     apply plugin: 'java'
     tasks.withType(JavaCompile) {
@@ -271,65 +271,65 @@ subprojects {
 }
 ~~~
 
-Root **inject** cấu hình vào subprojects. Nhìn vào :app/build.gradle, người đọc không hiểu vì sao Java plugin hoặc options xuất hiện. Một module chuyên tạo tài liệu cũng có thể bị apply Java dù không cần.
+Root **injects** configuration into subprojects. Looking at `:app/build.gradle`, a reader cannot tell why the Java plugin or those options appear. A documentation-only module also gets the Java plugin applied unnecessarily.
 
-Gradle hiện khuyến nghị **convention plugins** thay cho allprojects/subprojects configuration injection. Từng module áp plugin mô tả quy ước mình thật sự cần.
+Gradle now recommends **convention plugins** over `allprojects`/`subprojects` configuration injection. Each module applies plugins describing the conventions it actually needs.
 
-### 4.4. RootProject getter không phải tất cả đều giống nhau
+### 4.4. Not all `rootProject` getters behave identically
 
-Trong Isolated Projects:
+Under Isolated Projects:
 
-| Đọc từ :app | Tình trạng khái quát |
+| Reading from `:app` | General Status |
 |---|---|
-| rootProject.version | Mutable state của Project khác, bị hạn chế |
-| rootProject.group | Mutable state, bị hạn chế |
-| rootProject.ext.anything | Mutable extra properties, bị hạn chế |
-| rootProject.tasks/extensions/configurations | Mutable containers, bị hạn chế |
-| rootProject.layout/providers | Mutable services state, bị hạn chế |
-| rootProject.path/name | Immutable project identity, thường cho phép |
-| rootProject.projectDir/rootDir | Immutable location info, thường cho phép |
+| `rootProject.version` | Mutable state of another `Project`, restricted |
+| `rootProject.group` | Mutable state, restricted |
+| `rootProject.ext.anything` | Mutable extra properties, restricted |
+| `rootProject.tasks`/`extensions`/`configurations` | Mutable containers, restricted |
+| `rootProject.layout`/`providers` | Mutable service state, restricted |
+| `rootProject.path`/`name` | Immutable project identity, generally allowed |
+| `rootProject.projectDir`/`rootDir` | Immutable location info, generally allowed |
 
-Không nên nói “mọi tham chiếu rootProject đều bất hợp lệ”. Gradle có **IsolatedProject** view cho những thông tin immutable nếu thật sự cần. Nhưng **ưu tiên vẫn là không dùng Project objects làm kênh truyền dữ liệu giữa modules**.
+Do not say “every `rootProject` reference is illegal”. Gradle provides an **`IsolatedProject`** view for safe immutable metadata when genuinely required. Even so, **prefer not using `Project` objects as a data-passing channel between modules**.
 
-## 5. Chia sẻ quy ước đúng: convention plugin
+## 5. Proper Convention Sharing: Convention Plugins
 
-Conventions là hành vi build dùng chung, ví dụ:
+Conventions are shared build behaviors, such as:
 - Java 17 toolchain.
-- Compiler encoding UTF-8.
+- UTF-8 compiler encoding.
 - JUnit/quality checks.
-- Group/version naming policy.
+- Group/version naming policies.
 - Javadoc/packaging/release practices.
-- Custom tasks/extension defaults.
+- Custom task/extension defaults.
 
-Thay vì root đi cấu hình nhiều child projects, hãy đóng những chính sách này vào **precompiled convention plugin**. Mỗi project tự khai báo nó cần plugin nào.
+Instead of root configuring many child projects, package these policies into a **precompiled convention plugin**. Each project declares which plugins it needs.
 
-### 5.1. buildSrc và included build build-logic
+### 5.1. `buildSrc` vs. included build `build-logic`
 
-| Đặc điểm | buildSrc | Included build build-logic |
+| Feature | `buildSrc` | Included Build `build-logic` |
 |---|---|---|
-| Đưa code vào main build | Tự động nhận diện thư mục buildSrc | Khai báo includeBuild trong settings |
-| Tốc độ bắt đầu | Nhanh cho dự án nhỏ/prototype | Cần vài file settings/build logic |
-| Phân tách build logic | Có nhưng classpath ảnh hưởng rộng | Ranh giới build độc lập rõ hơn |
-| Tái sử dụng/testing/publishing | Có thể làm được | Phù hợp khi mở rộng hoặc publish |
-| Khuyến nghị hiện hành | Hợp lý với code đơn giản | Thường ưu tiên cho multi-project lớn |
+| Loading into main build | Auto-detected `buildSrc` directory | Declared via `includeBuild` in settings |
+| Startup speed | Fast for small projects/prototypes | Needs a few settings/build-logic files |
+| Build logic separation | Present, but classpath impact is wide | Clearer independent build boundary |
+| Reuse/testing/publishing | Possible | Suited for scaling or publishing |
+| Current recommendation | Reasonable for simple code | Generally preferred for large multi-project builds |
 
-Gradle **Best Practices for Structuring Builds** khuyến nghị included build **build-logic** trong nhiều tình huống vì rõ ràng và linh hoạt hơn. Không có nghĩa buildSrc bị xóa hoặc mọi project phải chuyển ngay lập tức.
+Gradle's **Best Practices for Structuring Builds** recommends an included build **`build-logic`** in many scenarios for clarity and flexibility. That does not mean `buildSrc` is removed or every project must migrate overnight.
 
-### 5.2. Plugin ID đến từ tên file
+### 5.2. Plugin ID comes from the filename
 
-Một file:
+A file:
 
 ~~~text
 build-logic/src/main/groovy/company.java17-conventions.gradle
 ~~~
 
-được groovy-gradle-plugin biên dịch thành plugin có ID:
+is compiled by `groovy-gradle-plugin` into a plugin with ID:
 
 ~~~text
 company.java17-conventions
 ~~~
 
-Consumer áp:
+Consumer applies it:
 
 ~~~groovy
 plugins {
@@ -337,19 +337,19 @@ plugins {
 }
 ~~~
 
-Đây là **precompiled script plugin**. Không nhầm với legacy script plugin **apply from:**, vốn có cơ chế/cấu trúc khác.
+This is a **precompiled script plugin**. Do not confuse it with legacy script plugins using **`apply from:`**, which have a different mechanism and structure.
 
-## 6. Bài lab đầy đủ: Gradle Groovy DSL + Java 17
+## 6. Complete Lab: Gradle Groovy DSL + Java 17
 
-Mục tiêu: tạo Java library :core và Java application :app, chia sẻ toolchain/encoding qua convention plugin, dùng **project dependency** và chạy với kết quả xác định. Không dùng afterEvaluate, evaluationDependsOn, root subprojects {} hay cross-project task lookup.
+Goal: build Java library `:core` and Java application `:app`, share toolchain/encoding via a convention plugin, use a **project dependency**, and run with deterministic output. Use no `afterEvaluate`, `evaluationDependsOn`, root `subprojects {}`, or cross-project task lookups.
 
-### 6.1. Cấu trúc
+### 6.1. Structure
 
 ~~~text
 decoupled-projects-lab/
 ├── settings.gradle
 ├── gradle.properties
-├── gradlew                       # nếu đã tạo Wrapper
+├── gradlew                       # if Wrapper is generated
 ├── gradlew.bat
 ├── gradle/wrapper/...
 ├── build-logic/
@@ -358,16 +358,16 @@ decoupled-projects-lab/
 │   └── src/main/groovy/company.java17-conventions.gradle
 ├── core/
 │   ├── build.gradle
-│   ├── API-GUIDE.md               # dùng ở phần nâng cao
+│   ├── API-GUIDE.md               # used in the advanced section
 │   └── src/main/java/demo/core/Greetings.java
 └── app/
     ├── build.gradle
     └── src/main/java/demo/app/Main.java
 ~~~
 
-Cần JDK/toolchain Java 17 và Gradle Wrapper tương thích. Nếu chưa có Wrapper, dùng Gradle đã cài chạy **gradle wrapper** từ project root rồi dùng ./gradlew hoặc .\gradlew.bat. Phần custom configurations nâng cao sử dụng APIs của Gradle 9.9.
+Requires a Java 17 JDK/toolchain and a compatible Gradle Wrapper. If no Wrapper exists yet, run **`gradle wrapper`** with an installed Gradle from the project root, then use `./gradlew` or `.\gradlew.bat`. The advanced custom configurations section uses Gradle 9.9 APIs.
 
-### 6.2. settings.gradle của main build
+### 6.2. `settings.gradle` of the main build
 
 ~~~groovy
 pluginManagement {
@@ -378,29 +378,29 @@ rootProject.name = 'decoupled-projects-lab'
 include('core', 'app')
 ~~~
 
-- pluginManagement.includeBuild làm convention plugin local khả dụng trong plugins DSL.
-- include chỉ đăng ký **hai project :core/:app** trong main build.
-- build-logic là **included build**, không phải subproject :build-logic.
-- Không cấu hình Java tasks của child ngay ở settings.
-- Không cần ép evaluation order.
+- `pluginManagement.includeBuild` makes the local convention plugin available in the `plugins` DSL.
+- `include` registers only **the two projects `:core` and `:app`** in the main build.
+- `build-logic` is an **included build**, not subproject `:build-logic`.
+- Do not configure child Java tasks inside settings.
+- Do not force evaluation order.
 
-### 6.3. gradle.properties ở main root
+### 6.3. `gradle.properties` at main root
 
 ~~~properties
 releaseVersion=1.0.0
 ~~~
 
-Gradle property được các projects trong main build đọc bằng **providers.gradleProperty('releaseVersion')** qua project-local API. Việc này khác với :app đọc **rootProject.version** hoặc **rootProject.ext**.
+Gradle properties are read by projects in the main build via **`providers.gradleProperty('releaseVersion')`** using a project-local API. This differs from `:app` reading **`rootProject.version`** or **`rootProject.ext`**.
 
-### 6.4. build-logic/settings.gradle
+### 6.4. `build-logic/settings.gradle`
 
 ~~~groovy
 rootProject.name = 'build-logic'
 ~~~
 
-Included build có settings riêng; không include core/app tại đây.
+An included build has its own settings; do not include `core`/`app` here.
 
-### 6.5. build-logic/build.gradle
+### 6.5. `build-logic/build.gradle`
 
 ~~~groovy
 plugins {
@@ -408,16 +408,16 @@ plugins {
 }
 ~~~
 
-groovy-gradle-plugin là Gradle core plugin để biên dịch precompiled Groovy DSL script plugins. Trong lab không dùng external plugin repository cho build logic.
+`groovy-gradle-plugin` is a core Gradle plugin for compiling precompiled Groovy DSL script plugins. The lab uses no external plugin repositories for build logic.
 
-### 6.6. build-logic/src/main/groovy/company.java17-conventions.gradle
+### 6.6. `build-logic/src/main/groovy/company.java17-conventions.gradle`
 
 ~~~groovy
 plugins {
     id 'java'
 }
 
-// Mỗi project tự áp dụng plugin sẽ tự cấu hình chính nó.
+// Each project applying the plugin configures itself.
 group = 'edu.example'
 version = providers.gradleProperty('releaseVersion').get()
 
@@ -432,16 +432,16 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-**Vì sao không dùng afterEvaluate?**
-- Plugin Java được apply ngay trong plugins block của convention script.
-- Java extension đã sẵn sàng để cấu hình toolchain.
-- configureEach áp quy tắc cho mọi JavaCompile của **project nhận plugin**, không eager-realize toàn bộ tasks.
-- Release version được lấy qua project property chứ không đọc root Project state.
-- Plugin code không chạm project(':other').tasks.
+**Why is `afterEvaluate` unnecessary here?**
+- The Java plugin is applied directly in the convention script's `plugins` block.
+- The `java` extension is immediately ready for toolchain configuration.
+- `configureEach` applies rules to every `JavaCompile` task in **the receiving project**, without eagerly realizing all tasks.
+- Release version is fetched via a project property rather than reading root `Project` state.
+- Plugin code never touches `project(':other').tasks`.
 
-**Vì sao ở đây vẫn có get()?** releaseVersion là một project property đã có ở configuration time và dùng để thiết lập **Project.version**. Đây không phải TaskProvider.get() để lấy output chưa được tạo. Với output task/generated files, phải giữ Provider lazy và dùng task property/file collection thay vì get() sớm.
+**Why is `.get()` still present here?** `releaseVersion` is a project property already available at configuration time and used to set **`Project.version`**. This is not calling `TaskProvider.get()` to grab an unbuilt output. For task outputs or generated files, keep `Provider`s lazy and use task properties/file collections instead of calling `.get()` early.
 
-### 6.7. core/build.gradle
+### 6.7. `core/build.gradle`
 
 ~~~groovy
 plugins {
@@ -450,15 +450,15 @@ plugins {
 }
 ~~~
 
-java-library cho :core có các consumable Java variants (API/runtime); convention plugin cung cấp Java 17/encoding/group/version. Không cần root setup tasks thay cho core.
+`java-library` gives `:core` consumable Java variants (API/runtime); the convention plugin provides Java 17/encoding/group/version. Root does not need to set up tasks on core's behalf.
 
-### 6.8. core/src/main/java/demo/core/Greetings.java
+### 6.8. `core/src/main/java/demo/core/Greetings.java`
 
 ~~~java
 package demo.core;
 
 /**
- * API chào hỏi nhỏ dùng trong ví dụ multi-project Gradle.
+ * Small greeting API used in the Gradle multi-project example.
  *
  * @since 1.0.0
  */
@@ -467,11 +467,11 @@ public final class Greetings {
     }
 
     /**
-     * Chào tên không trống sau khi bỏ khoảng trắng hai đầu.
+     * Greets a non-empty name after trimming leading/trailing whitespace.
      *
-     * @param name tên người nhận
-     * @return lời chào
-     * @throws IllegalArgumentException nếu name là null hoặc blank
+     * @param name recipient name
+     * @return greeting string
+     * @throws IllegalArgumentException if name is null or blank
      */
     public static String hello(String name) {
         if (name == null || name.isBlank()) {
@@ -481,11 +481,11 @@ public final class Greetings {
     }
 
     /**
-     * Nhân đôi số nguyên với kiểm tra overflow.
+     * Doubles an integer with overflow checking.
      *
-     * @param value giá trị đầu vào
-     * @return gấp đôi đầu vào
-     * @throws ArithmeticException nếu xảy ra overflow
+     * @param value input value
+     * @return twice the input
+     * @throws ArithmeticException if overflow occurs
      */
     public static int twice(int value) {
         return Math.multiplyExact(value, 2);
@@ -493,9 +493,9 @@ public final class Greetings {
 }
 ~~~
 
-Code Java 17 hợp lệ. Với " Lan ", method hello trả "Hello, Lan!". Với 3, twice trả 6. Class không phụ thuộc một thư viện ngoài nào.
+Valid Java 17 code. For `" Lan "`, `hello` returns `"Hello, Lan!"`. For `3`, `twice` returns `6`. The class depends on no external libraries.
 
-### 6.9. app/build.gradle
+### 6.9. `app/build.gradle`
 
 ~~~groovy
 plugins {
@@ -512,14 +512,14 @@ dependencies {
 }
 ~~~
 
-**Đây là phần quan trọng nhất của lab:**
-- :app chỉ dùng công khai **project dependency**.
-- Không có project(':core').tasks/getExtensions/getByName.
-- Gradle chọn Java compile/runtime variant, tự nối producer task dependencies.
-- app không cần biết :core sử dụng JAR hay classes directory cho compile classpath.
-- application plugin tạo task :app:run.
+**This is the most important part of the lab:**
+- `:app` declares only an explicit **project dependency**.
+- No `project(':core').tasks`/`getExtensions`/`getByName`.
+- Gradle picks the Java compile/runtime variants and wires producer task dependencies.
+- App does not need to know whether `:core` uses a JAR or a classes directory on its compile classpath.
+- The `application` plugin creates task `:app:run`.
 
-### 6.10. app/src/main/java/demo/app/Main.java
+### 6.10. `app/src/main/java/demo/app/Main.java`
 
 ~~~java
 package demo.app;
@@ -537,11 +537,11 @@ public final class Main {
 }
 ~~~
 
-App chỉ gọi public API của thư viện, không đọc build-model internals của :core.
+App calls only the library's public API without reading `:core`'s build-model internals.
 
-### 6.11. Chạy ví dụ
+### 6.11. Running the example
 
-Linux/macOS tại main root:
+Linux/macOS at main root:
 
 ~~~bash
 ./gradlew :app:run --quiet
@@ -553,16 +553,16 @@ Windows PowerShell:
 .\gradlew.bat :app:run --quiet
 ~~~
 
-**Hai dòng stdout do Main.main in chính xác:**
+**Exact two stdout lines printed by `Main.main`:**
 
 ~~~text
 Hello, Lan!
 twice=6
 ~~~
 
-Nếu machine không có JDK17 toolchain hoặc Gradle Wrapper không hỗ trợ môi trường, build có thể lỗi trước Main.main; kiểm tra Java toolchain installation/provisioning, không chèn evaluationDependsOn để chữa lỗi JDK.
+If the machine lacks a JDK 17 toolchain or the Gradle Wrapper does not support the environment, the build can fail before `Main.main`; fix Java toolchain installation/provisioning—never insert `evaluationDependsOn` to treat a JDK error.
 
-### 6.12. Quan sát task graph và project dependencies
+### 6.12. Inspecting the task graph and project dependencies
 
 ~~~bash
 ./gradlew :app:run --dry-run --console=plain
@@ -572,22 +572,22 @@ Nếu machine không có JDK17 toolchain hoặc Gradle Wrapper không hỗ trợ
 ./gradlew :core:outgoingVariants
 ~~~
 
-- --dry-run chỉ **liệt kê task graph dự kiến**, không chạy Java.
-- compileClasspath chứa project dependency tới :core và Gradle chọn appropriate Java variant.
-- runtimeClasspath cũng chứa :core để app chạy implementation mới.
-- :core:outgoingVariants cho thấy những Java component variants core công bố.
-- **Không nên khẳng định :core:jar luôn phải chạy trước app:compileJava**; Gradle có thể chọn classes output variant để tránh đóng JAR không cần thiết.
-- Thứ tự những task độc lập có thể thay đổi tùy Gradle version/parallelism.
+- `--dry-run` only **lists the planned task graph** without running Java.
+- `compileClasspath` includes the project dependency on `:core`, and Gradle picks the appropriate Java variant.
+- `runtimeClasspath` also includes `:core` so app runs the latest implementation.
+- `:core:outgoingVariants` shows the Java component variants core publishes.
+- **Do not claim `:core:jar` must always run before `app:compileJava`**; Gradle can choose the classes output variant to skip unnecessary JAR packaging.
+- Order among independent tasks may vary depending on Gradle version and parallelism.
 
-### 6.13. Thay logic nội bộ mà không đổi API
+### 6.13. Changing internal logic without changing the API
 
-Trong Greetings.hello, tạm đổi:
+In `Greetings.hello`, temporarily change:
 
 ~~~java
 return "Hi, " + name.strip() + "!";
 ~~~
 
-Giữ nguyên app/Main.java rồi chạy:
+Leave `app/Main.java` untouched and run:
 
 ~~~bash
 ./gradlew :app:run --quiet
@@ -600,17 +600,17 @@ Hi, Lan!
 twice=6
 ~~~
 
-Mô hình project dependency bảo đảm app dùng phiên bản library hiện tại. Nếu public ABI của Greetings không đổi và những inputs khác ổn định, Gradle còn có thể dùng **compile avoidance** để tránh compile lại app; tuy nhiên app runtime vẫn phản ánh implementation mới.
+The project dependency model guarantees app runs with the current version of the library. When the public ABI of `Greetings` is unchanged and other inputs are stable, Gradle can even use **compile avoidance** to skip recompiling app, while app's runtime still reflects the updated implementation.
 
-Trước khi tiếp tục bài thực hành khác, trả code về:
+Before continuing to other exercises, revert the line back to:
 
 ~~~java
 return "Hello, " + name.strip() + "!";
 ~~~
 
-### 6.14. Kiểm tra cấu hình dự án độc lập
+### 6.14. Verifying independent project configuration
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew :core:classes
@@ -618,16 +618,16 @@ Chạy:
 ./gradlew :app:run --console=plain
 ~~~
 
-Mỗi task dùng model của project sở hữu nó; task dependencies được Gradle quản lý. Không cần parent script ép core evaluation trước app bằng afterEvaluate hoặc evaluationDependsOn.
+Each task uses the model of its owning project; task dependencies are managed by Gradle. No parent script needs to force core evaluation before app via `afterEvaluate` or `evaluationDependsOn`.
 
-## 7. Truyền dữ liệu giữa projects: dùng variant, không dùng Project.tasks
+## 7. Passing Data Between Projects: Use Variants, Not `Project.tasks`
 
-Project dependency **implementation project(':core')** đủ để tiêu thụ **Java API**. Nhưng đôi khi consumer cần một **ZIP hướng dẫn, schema JSON, generated sources hoặc tài nguyên dữ liệu** từ producer.
+A project dependency **`implementation project(':core')`** suffices for consuming a **Java API**. Sometimes, however, a consumer needs a **guide ZIP, JSON schema, generated sources, or data resources** from a producer.
 
-Đoạn sau là **anti-pattern** trong :app:
+The following is an **anti-pattern** in `:app`:
 
 ~~~groovy
-// Không dùng: truy cập task provider nội bộ của Project khác.
+// Do not use: accesses an internal task provider of another Project.
 def zipPath = project(':core')
         .tasks.named('apiGuideZip')
         .get().archiveFile.get().asFile
@@ -638,22 +638,22 @@ tasks.register('copyGuide', Copy) {
 }
 ~~~
 
-Nó có thể:
-- Vi phạm Isolated Projects vì đọc :core.tasks.
-- Realize producer task quá sớm.
-- Làm app phụ thuộc task name và archive path nội bộ core.
-- Chỉ truyền một File, không diễn đạt rõ artifact variant/producer contract.
-- Dễ lỗi khi :core đổi output path hoặc task plugin.
+It can:
+- Violate Isolated Projects by reading `:core.tasks`.
+- Realize the producer task prematurely.
+- Couple app to core's internal task names and archive paths.
+- Pass only a raw `File`, failing to express an artifact variant or producer contract.
+- Break easily when `:core` changes output paths or task plugins.
 
-**Cách đúng:** :core công bố **outgoing variant**, :app khai báo một **project dependency** với attributes phù hợp. Gradle tự đưa producer artifact vào task graph.
+**Proper approach:** `:core` publishes an **outgoing variant**, and `:app` declares a **project dependency** with matching attributes. Gradle automatically brings the producer artifact into the task graph.
 
-### 7.1. Phần nâng cao dành cho Gradle 9.9
+### 7.1. Advanced section for Gradle 9.9
 
-Các factory APIs **configurations.consumable**, **dependencyScope** và **resolvable** được tài liệu Gradle hiện hành đánh dấu **incubating**. Dùng Gradle 9.9 cho đoạn sau và kiểm tra compatibility khi dùng bản cũ hơn.
+The factory APIs **`configurations.consumable`**, **`dependencyScope`**, and **`resolvable`** are marked **incubating** in current Gradle documentation. Use Gradle 9.9 for the following section and verify compatibility on older versions.
 
-Phần này **bổ sung vào dự án đang có** ở mục 6, không thay đổi settings.gradle hoặc convention plugin.
+This section **extends the existing project** from section 6 without modifying `settings.gradle` or the convention plugin.
 
-### 7.2. core/API-GUIDE.md
+### 7.2. `core/API-GUIDE.md`
 
 ~~~markdown
 # Core API Guide
@@ -666,22 +666,22 @@ The demo.core.Greetings class has two public methods:
 This guide is published as a separate outgoing ZIP artifact.
 ~~~
 
-Tệp nằm ở **core/API-GUIDE.md**. Nó không phải Java source, không được tự đưa vào binary JAR.
+The file sits at **`core/API-GUIDE.md`**. It is not a Java source file and is not automatically included in the binary JAR.
 
-### 7.3. Bổ sung cuối core/build.gradle
+### 7.3. Append to `core/build.gradle`
 
-Giữ nguyên plugins block. Thêm:
+Keep the `plugins` block intact. Add:
 
 ~~~groovy
-// Producer sở hữu task và output.
+// Producer owns the task and output.
 def apiGuideZip = tasks.register('apiGuideZip', Zip) {
     archiveFileName.set('api-guide.zip')
     destinationDirectory.set(layout.buildDirectory.dir('guides'))
     from('API-GUIDE.md')
 }
 
-// Variant của producer được chọn bằng attribute khác biệt
-// với standard Java JAR/classes variants.
+// Producer variant selected via an attribute distinct from
+// standard Java JAR/classes variants.
 configurations.consumable('apiGuideElements') {
     attributes {
         attribute(
@@ -699,21 +699,21 @@ artifacts {
 }
 ~~~
 
-**Giải thích:**
-- tasks.register trả TaskProvider, không chạy ZIP lúc configuration.
-- archiveFileName và destinationDirectory xác định **core/build/guides/api-guide.zip**.
-- consumable configuration để **xuất artifact cho consumer**, không phải để core tự resolve.
-- LibraryElements=api-guide-zip phân biệt ZIP tùy chỉnh với binary Java variants.
-- artifacts.add(..., apiGuideZip) gắn artifact với producer TaskProvider; Gradle có thể suy ra task dependency khi consumer resolve.
+**Explanation:**
+- `tasks.register` returns a `TaskProvider`; the ZIP does not run during configuration.
+- `archiveFileName` and `destinationDirectory` specify **`core/build/guides/api-guide.zip`**.
+- A `consumable` configuration **exposes artifacts to consumers**, not for core to resolve itself.
+- `LibraryElements=api-guide-zip` distinguishes the custom ZIP from binary Java variants.
+- `artifacts.add(..., apiGuideZip)` links the artifact to the producer `TaskProvider`; Gradle infers the task dependency when a consumer resolves it.
 
-### 7.4. Bổ sung cuối app/build.gradle
+### 7.4. Append to `app/build.gradle`
 
 ~~~groovy
-// Configuration dùng để khai báo dependency; không resolve trực tiếp.
+// Configuration for declaring the dependency; never resolved directly.
 def guideRequests =
         configurations.dependencyScope('guideRequests').get()
 
-// Configuration chỉ để resolve artifact phù hợp.
+// Configuration strictly for resolving the matching artifact.
 def guideFiles = configurations.resolvable('guideFiles') {
     extendsFrom guideRequests
     attributes {
@@ -737,11 +737,11 @@ tasks.register('collectGuide', Copy) {
 }
 ~~~
 
-**Cơ chế:** app yêu cầu project :core qua dependency management, kèm attribute của variant ZIP. Gradle giải quyết **apiGuideElements** của core và xây producer artifact task trước khi Copy lấy file. App không chạm :core.tasks hoặc :core.layout.
+**Mechanism:** app requests project `:core` through dependency management with the ZIP variant attribute. Gradle resolves core's **`apiGuideElements`** and executes the producer artifact task before `Copy` reads the file. App never touches `:core.tasks` or `:core.layout`.
 
-**Lưu ý:** .get() trên configuration factory trong đoạn trên lấy **Configuration object của chính :app** để khai báo graph, không phải đọc TaskProvider of another Project. Không gọi Configuration.getFiles() ngay tại configuration time; resolution được trì hoãn tới thời điểm task cần files.
+**Note:** `.get()` on the configuration factories above retrieves **`:app`'s own `Configuration` object** to declare the graph—not a `TaskProvider` of another `Project`. Never call `Configuration.getFiles()` during configuration time; resolution is deferred until the task actually needs the files.
 
-### 7.5. Chạy và kiểm tra
+### 7.5. Run and verify
 
 Linux/macOS:
 
@@ -757,48 +757,48 @@ Windows PowerShell:
 jar --list --file app\build\collected-guide\api-guide.zip
 ~~~
 
-ZIP entry cần có:
+ZIP entries should contain:
 
 ~~~text
 API-GUIDE.md
 ~~~
 
-Dùng Gradle reports:
+Using Gradle reports:
 
 ~~~bash
 ./gradlew :core:outgoingVariants --variant apiGuideElements
 ./gradlew :app:resolvableConfigurations --configuration guideFiles
 ~~~
 
-Quan sát producer attribute và consumer attribute cùng là **api-guide-zip**, và outgoing artifact gắn với apiGuideZip task.
+Observe both producer and consumer attributes matching **`api-guide-zip`**, and the outgoing artifact bound to task `apiGuideZip`.
 
-### 7.6. Khi variant matching không tìm thấy artifact
+### 7.6. When variant matching finds no artifact
 
-Một consumer đòi LibraryElements=api-guide-zip nhưng producer không công bố variant tương thích sẽ gặp **variant selection/resolution error**, không nên âm thầm lấy JAR khác mục đích.
+A consumer requesting `LibraryElements=api-guide-zip` when the producer publishes no compatible variant receives a **variant selection/resolution error**, rather than silently receiving a JAR meant for another purpose.
 
-Kiểm tra:
-- Task apiGuideZip có được đăng ký trong :core?
-- Producer configuration có **canBeConsumed=true** không?
-- artifacts.add có gắn đúng task provider?
-- Producer/consumer attribute names, types, values có khớp?
-- Consumer configuration có **canBeResolved=true** không?
-- Project dependency tới đúng ':core'?
-- Task Copy lấy FileCollection của guideFiles, không đọc một path string ngoài graph?
+Check:
+- Is task `apiGuideZip` registered in `:core`?
+- Does the producer configuration have **`canBeConsumed=true`**?
+- Did `artifacts.add` attach the proper task provider?
+- Do producer/consumer attribute names, types, and values match?
+- Does the consumer configuration have **`canBeResolved=true`**?
+- Does the project dependency point to `':core'`?
+- Does the `Copy` task receive the `FileCollection` `guideFiles`, rather than reading an out-of-graph path string?
 
-**Không dùng evaluationDependsOn(':core') làm cách sửa variant mismatch**.
+**Never use `evaluationDependsOn(':core')` to try to fix a variant mismatch.**
 
-## 8. dependsOn bằng task path: khi nào hợp lý?
+## 8. `dependsOn` with a Task Path: When Is It Reasonable?
 
-Theo Gradle Isolated Projects documentation, **tham chiếu task object của project khác** không được phép:
+Per Gradle Isolated Projects documentation, **referencing another project's task object** is disallowed:
 
 ~~~groovy
-// Vi phạm: đọc :core.tasks.
+// Violation: accesses :core.tasks.
 tasks.register('qualityGate') {
     dependsOn(project(':core').tasks.named('check'))
 }
 ~~~
 
-Nhưng **task path string** có thể dùng cho **lifecycle aggregation**:
+However, a **task path string** is permitted for **lifecycle aggregation**:
 
 ~~~groovy
 tasks.register('qualityGate') {
@@ -806,30 +806,30 @@ tasks.register('qualityGate') {
 }
 ~~~
 
-Điều này chỉ yêu cầu :core:check và app:check cùng tham gia graph đúng dependency; task path được Gradle resolve mà không giao nội bộ Project object cho app.
+This simply asks `:core:check` and `app:check` to join the graph with proper dependencies; Gradle resolves the task path without handing another `Project` object to app.
 
-**Phân biệt:**
-- **Được phép dùng task path** khi chỉ cần schedule/orchestrate lifecycle tasks.
-- **Không nên dùng task path một mình** khi consumer phải đọc output producer.
-- **Không phải mọi cross-project dependency đều bị cấm**; Gradle cung cấp các dependency contracts chính thức.
+**Distinction:**
+- **Permitted to use a task path** when you only need to schedule/orchestrate lifecycle tasks.
+- **Do not use a task path alone** when a consumer must read producer outputs.
+- **Not every cross-project dependency is forbidden**; Gradle provides official dependency contracts.
 
-### 8.1. dependsOn khác mustRunAfter và evaluationDependsOn
+### 8.1. `dependsOn` vs. `mustRunAfter` and `evaluationDependsOn`
 
-| API | Điều nó thực sự bảo đảm |
+| API | What It Actually Guarantees |
 |---|---|
-| dependsOn(':core:check') | Thêm task :core:check làm dependency được lên lịch |
-| mustRunAfter(':core:check') | Chỉ ràng buộc thứ tự nếu cả hai tasks đã được lên lịch |
-| shouldRunAfter(':core:check') | Ưu tiên thứ tự mềm khi có thể |
-| finalizedBy(otherTask) | Đăng ký task finalizer theo lifecycle task |
-| evaluationDependsOn(':core') | Yêu cầu **project evaluation** đi trước, không phải task execution |
-| implementation project(':core') | Phụ thuộc vào Java component/variant của project :core |
-| dependency tới outgoing variant | Phụ thuộc artifact producer cụ thể qua dependency resolution |
+| `dependsOn(':core:check')` | Adds task `:core:check` as a scheduled dependency |
+| `mustRunAfter(':core:check')` | Constrains order only if both tasks are already scheduled |
+| `shouldRunAfter(':core:check')` | Soft ordering preference when possible |
+| `finalizedBy(otherTask)` | Registers a lifecycle finalizer task |
+| `evaluationDependsOn(':core')` | Forces **project evaluation** to run first, not task execution |
+| `implementation project(':core')` | Depends on the Java component/variant of project `:core` |
+| Dependency on an outgoing variant | Depends on a specific producer artifact via dependency resolution |
 
-Không dùng mustRunAfter để kỳ vọng :core:jar chắc chắn chạy; không dùng evaluationDependsOn để kỳ vọng output file đã tồn tại. Nếu consumer thực sự cần producer file, **artifact dependency** mới là mối liên hệ đúng.
+Do not use `mustRunAfter` expecting `:core:jar` to definitely run; do not use `evaluationDependsOn` expecting an output file to exist yet. When a consumer genuinely needs a producer file, an **artifact dependency** is the right relationship.
 
-## 9. Provider và TaskProvider: tránh eager access
+## 9. `Provider` and `TaskProvider`: Avoiding Eager Access
 
-Một TaskProvider giữ reference tới task đăng ký lười. Trong **cùng project**:
+A `TaskProvider` holds a lazy reference to a registered task. Inside **the same project**:
 
 ~~~groovy
 def generateDoc = tasks.register('generateDoc') {
@@ -849,16 +849,16 @@ tasks.register('collectDoc', Copy) {
 }
 ~~~
 
-Đây là một **đoạn thực hành thay thế trong cùng project**, không phải phần bắt buộc của lab chính. Nó cho thấy:
-- generateDoc là TaskProvider.
-- File output được khai báo thay vì tự ghi vào một file vô danh.
-- Copy.from(TaskProvider) nhận producer output/files và Gradle có thể suy ra dependency.
-- Không đọc file đã generate ở configuration phase.
-- Không lấy Project.tasks của project khác.
+This is an **alternative within-project snippet**, not a mandatory part of the main lab. It shows:
+- `generateDoc` is a `TaskProvider`.
+- Output file is declared rather than writing to an untracked file.
+- `Copy.from(TaskProvider)` receives the producer output/files so Gradle can infer the dependency.
+- Generated files are not read during the configuration phase.
+- Another project's `Project.tasks` is never accessed.
 
-**Không nhầm:** doLast chỉ chạy trong execution phase; gọi TaskProvider.get() làm task realized nhưng không tự gọi doLast.
+**Do not confuse:** `doLast` runs only during execution; calling `TaskProvider.get()` realizes the task, yet does not run `doLast`.
 
-### 9.1. Mẫu eager nên tránh
+### 9.1. Eager patterns to avoid
 
 ~~~groovy
 // Anti-pattern:
@@ -866,9 +866,9 @@ def taskInstance = tasks.getByName('generateDoc')
 def filePath = tasks.named('generateDoc').get()
 ~~~
 
-Cả hai đều có thể eager-realize task. Nếu chỉ cần dependsOn hoặc task output, giữ **TaskProvider** và dùng lazy properties.
+Both eagerly realize the task. If you only need `dependsOn` or task outputs, keep the **`TaskProvider`** and use lazy properties.
 
-### 9.2. tasks.withType.configureEach
+### 9.2. `tasks.withType.configureEach`
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -876,9 +876,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Mọi JavaCompile task thuộc **project hiện tại** được cấu hình khi được realized. Không cần afterEvaluate để đợi plugins đăng ký tasks.
+Every `JavaCompile` task in the **current project** is configured when realized. No `afterEvaluate` is needed to wait for plugins to register tasks.
 
-### 9.3. Khi plugin được áp muộn
+### 9.3. When a plugin is applied later
 
 ~~~groovy
 pluginManager.withPlugin('java') {
@@ -888,20 +888,20 @@ pluginManager.withPlugin('java') {
 }
 ~~~
 
-withPlugin phản ứng với Java Plugin, không tạo plugin. Nếu convention plugin cần Java model chắc chắn, áp **id 'java'** trước như lab, không cần callback.
+`withPlugin` reacts to the Java Plugin; it does not apply it. If a convention plugin definitely needs the Java model, apply **`id 'java'`** upfront as in the lab, avoiding callbacks.
 
-### 9.4. Build script đọc generated file quá sớm
+### 9.4. Build script reading a generated file too early
 
 ~~~groovy
-// Anti-pattern: file có thể chưa tồn tại trong configuration phase.
+// Anti-pattern: file may not exist yet during the configuration phase.
 def content = file('build/generated/data.txt').text
 ~~~
 
-Dù bạn bọc dòng này bằng afterEvaluate, file generated vẫn có thể chưa tồn tại vì **task actions chưa chạy**. Đúng cách là task có @OutputFile/@OutputDirectory, consumer có @InputFile/@InputFiles và Provider-backed file property; khi qua projects, dùng dependency artifact contract.
+Even if wrapped in `afterEvaluate`, a generated file still may not exist because **task actions have not run yet**. Properly give the producer `@OutputFile`/`@OutputDirectory`, give the consumer `@InputFile`/`@InputFiles` with a `Provider`-backed file property, and across projects use an artifact dependency contract.
 
-## 10. Version và common properties không cần rootProject.ext
+## 10. Versions and Common Properties Without `rootProject.ext`
 
-Một cấu hình cũ:
+An older setup:
 
 ~~~groovy
 // root/build.gradle
@@ -915,13 +915,13 @@ java {
 }
 ~~~
 
-:app đang đọc extra properties của root Project (mutable state). Thay bằng một Gradle property trong **root gradle.properties**:
+`:app` is reading the root `Project`'s extra properties (mutable state). Replace it with a Gradle property in **root `gradle.properties`**:
 
 ~~~properties
 javaLevel=17
 ~~~
 
-và từ **project hiện tại** hoặc convention plugin:
+and from the **current project** or convention plugin:
 
 ~~~groovy
 def javaLevel = providers.gradleProperty('javaLevel')
@@ -936,102 +936,102 @@ java {
 }
 ~~~
 
-Đây là **phương án thay thế** cho config Java 17 hardcoded trong lab, không cần chèn đồng thời.
+This is an **alternative** to the hardcoded Java 17 config in the lab—do not paste both together.
 
-**Ý nghĩa:**
-- providers thuộc target project.
-- Value đi vào Java extension qua Provider.
-- Không tham chiếu rootProject.ext/otherProject.extensions.
-- Dễ override bằng property/env/CI policy đúng phạm vi.
-- Không ép evaluation order.
+**Significance:**
+- `providers` belongs to the target project.
+- The value flows into the Java extension via a `Provider`.
+- No references to `rootProject.ext` or `otherProject.extensions`.
+- Easy to override by property, environment variable, or CI policy in the right scope.
+- Imposes no evaluation order.
 
-**Không đồng nhất Project.version với root Gradle property:** một plugin có thể set Project.version của chính project đó từ providers.gradleProperty('releaseVersion'), như lab. Đọc rootProject.version từ child là trường hợp khác về ownership.
+**Do not conflate `Project.version` with a root Gradle property:** a plugin can set `Project.version` of its own target project from `providers.gradleProperty('releaseVersion')`, as in the lab. Reading `rootProject.version` from a child project is a separate ownership issue.
 
-## 11. Isolated Projects: điều gì bị giới hạn?
+## 11. Isolated Projects: What Is Restricted?
 
-Theo Gradle 9.9, **Isolated Projects là tính năng incubating** (được thăng từ experimental lên incubating trong Gradle 9.7). Nó nhằm cho phép các projects được cấu hình song song, độc lập với mutable state của projects khác.
+As of Gradle 9.9, **Isolated Projects is an incubating feature** (promoted from experimental to incubating in Gradle 9.7). It allows projects to be configured in parallel, isolated from the mutable state of other projects.
 
-Bật thử nếu Gradle Wrapper hỗ trợ:
+Test it if your Gradle Wrapper supports it:
 
 ~~~bash
 ./gradlew :app:run --isolated-projects
 ~~~
 
-hoặc trong gradle.properties:
+or in `gradle.properties`:
 
 ~~~properties
 org.gradle.isolated-projects=true
 ~~~
 
-**Không bắt buộc bật trong mọi production build ngay**, vì tính năng còn incubating và plugin ecosystem có thể cần migration.
+**It is not mandatory to enable it in every production build immediately**, as the feature is incubating and parts of the plugin ecosystem may still need migration.
 
-### 11.1. Những truy cập cross-project mutable state không được phép
+### 11.1. Disallowed cross-project mutable state accesses
 
-Trong :app configuration logic, các truy cập sau là vấn đề:
+Inside `:app` configuration logic, the following accesses are problematic:
 
-- project(':core').tasks.
-- project(':core').extensions.
-- project(':core').configurations.
-- project(':core').plugins.
-- project(':core').repositories.
-- project(':core').layout hoặc providers.
-- rootProject.version.
-- rootProject.group.
-- rootProject.ext.
-- project(':core').buildDir.
+- `project(':core').tasks`.
+- `project(':core').extensions`.
+- `project(':core').configurations`.
+- `project(':core').plugins`.
+- `project(':core').repositories`.
+- `project(':core').layout` or `providers`.
+- `rootProject.version`.
+- `rootProject.group`.
+- `rootProject.ext`.
+- `project(':core').buildDir`.
 
-Đó là **mutable state** của project khác. Isolated Projects có thể phát hiện violation ngay cả khi code **chỉ đọc** chứ không sửa.
+Those are **mutable states** of another project. Isolated Projects can report violations even when code **only reads** rather than mutates them.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 // :app/build.gradle — Isolated Projects violation.
 def sharedVersion = rootProject.version
 ~~~
 
-Lỗi có thể nêu project :app không được truy cập Project.version trên project ':'.
+The error may report that project `:app` cannot access `Project.version` on project `':'`.
 
-### 11.2. Thông tin bất biến được phép nhưng nên hạn chế
+### 11.2. Immutable information allowed, yet still best kept limited
 
-Một số metadata được thiết lập trong settings rồi bất biến:
-- name, displayName, path, buildTreePath, depth.
-- projectDir, buildFile, rootDir.
-- Cấu trúc cây projects ở mức thông tin immutable.
+Some metadata is set in settings and immutable afterward:
+- `name`, `displayName`, `path`, `buildTreePath`, `depth`.
+- `projectDir`, `buildFile`, `rootDir`.
+- Project tree structure as immutable identity info.
 
-**Không suy rằng mọi getter của Project đều không hợp lệ.** Gradle có API **IsolatedProject** (qua project.isolated) chỉ expose những dữ liệu an toàn khi phải đọc project identity từ ngoài.
+**Do not assume every getter on `Project` is illegal.** Gradle exposes an **`IsolatedProject`** API (via `project.isolated`) providing only safe data when external project identity is genuinely needed.
 
-Ngược lại **version/group/buildDir/layout** thuộc mutable state; chúng không được tự coi là immutable chỉ vì người viết hiếm khi thay đổi.
+Conversely, **`version`/`group`/`buildDir`/`layout`** are mutable state; never assume they are immutable merely because authors rarely change them.
 
-### 11.3. Task paths và project dependencies là những contract được hỗ trợ
+### 11.3. Task paths and project dependencies are supported contracts
 
-- dependsOn(':core:check') là task path declaration.
-- implementation project(':core') là project dependency declaration.
-- Outgoing variant là artifact producer contract.
+- `dependsOn(':core:check')` is a task path declaration.
+- `implementation project(':core')` is a project dependency declaration.
+- Outgoing variants are artifact producer contracts.
 
-Chúng không yêu cầu app trực tiếp đọc/mutate :core.tasks hoặc :core.extensions.
+They do not require app to directly read or mutate `:core.tasks` or `:core.extensions`.
 
-### 11.4. Các giới hạn hiện hành
+### 11.4. Current limitations
 
-Gradle Isolated Projects hiện hành:
-- Có thể cấu hình projects song song, theo parent/child constraints.
-- **Tất cả projects vẫn được cấu hình**, không chỉ projects nằm trên task dependency path.
-- Configuration on Demand bị bỏ qua khi Isolated Projects bật.
-- Parallelism điều chỉnh bởi org.gradle.workers.max.
-- Có thêm memory trade-offs và một số giới hạn về plugin resolution/lifecycle callbacks.
-- Violations thường được báo theo cơ chế Configuration Cache problems.
+Current Gradle Isolated Projects:
+- Can configure projects in parallel, subject to parent/child constraints.
+- **All projects are still configured**, not solely those on the task dependency path.
+- Configuration on Demand is ignored when Isolated Projects is enabled.
+- Parallelism is governed by `org.gradle.workers.max`.
+- Has additional memory trade-offs and certain limitations around plugin resolution and lifecycle callbacks.
+- Violations are typically reported via the Configuration Cache problems reporting mechanism.
 
-Đừng nói Isolated Projects tự động “không cấu hình project không dùng đến” trong Gradle 9.9; đây là hiểu nhầm với Configuration on Demand.
+Do not claim Isolated Projects automatically “skips configuring unused projects” in Gradle 9.9; that confuses it with Configuration on Demand.
 
-## 12. Configuration Cache, Isolated Projects và --parallel khác nhau
+## 12. Configuration Cache, Isolated Projects, and `--parallel` Differ
 
-| Cơ chế | Mục tiêu | Có tự sửa cross-project coupling không? |
+| Mechanism | Goal | Fixes Cross-Project Coupling by Itself? |
 |---|---|---|
-| **Configuration Cache** | Tái sử dụng kết quả configuration và task graph trong invocation tiếp theo | Không; có rules riêng về task state và model |
-| **Isolated Projects** | Ràng buộc project state isolation, hỗ trợ parallel configuration | Phát hiện/loại các kiểu cross-project mutable access không an toàn |
-| **--parallel** | Tận dụng concurrent task execution khi graph cho phép | Không; task dependencies/outputs phải đúng |
-| **Configuration on Demand** | Giảm số projects phải cấu hình theo requested tasks | Bị cross-project coupling hạn chế; bị bỏ qua khi Isolated Projects bật ở Gradle 9.9 |
+| **Configuration Cache** | Reuses configuration results and task graph in subsequent invocations | No; enforces its own rules on task state and models |
+| **Isolated Projects** | Enforces project state isolation to enable parallel configuration | Detects/prevents unsafe cross-project mutable state access |
+| **`--parallel`** | Leverages concurrent task execution when the graph permits | No; task dependencies/outputs must already be accurate |
+| **Configuration on Demand** | Reduces how many projects get configured for requested tasks | Limited by cross-project coupling; ignored when Isolated Projects is enabled in Gradle 9.9 |
 
-Thử riêng từng mode:
+Try each mode separately:
 
 ~~~bash
 ./gradlew :app:run --console=plain
@@ -1040,12 +1040,12 @@ Thử riêng từng mode:
 ./gradlew :app:run --parallel --console=plain
 ~~~
 
-**Một build có thể PASS Configuration Cache nhưng FAIL Isolated Projects**, vì hai cơ chế kiểm soát vấn đề khác nhau. Ngược lại, build không đọc mutable Project state của project khác vẫn có thể có task action vi phạm Configuration Cache do giữ Project reference.
+**A build can PASS Configuration Cache yet FAIL Isolated Projects**, because the two mechanisms check different constraints. Conversely, a build that never touches another project's mutable `Project` state can still fail Configuration Cache if a task action captures a `Project` reference.
 
-### 12.1. Đừng capture Project trong task actions
+### 12.1. Never capture `Project` inside task actions
 
 ~~~groovy
-// Anti-pattern đối với Configuration Cache.
+// Anti-pattern for Configuration Cache.
 tasks.register('printVersionBad') {
     doLast {
         println project.version
@@ -1053,7 +1053,7 @@ tasks.register('printVersionBad') {
 }
 ~~~
 
-Đây là một task action dùng Project reference trong execution phase. Đối với task type nghiêm túc, nên khai báo input:
+This is a task action using a `Project` reference during execution. For serious custom task types, declare explicit inputs:
 
 ~~~java
 import org.gradle.api.DefaultTask;
@@ -1072,9 +1072,9 @@ public abstract class PrintVersionTask extends DefaultTask {
 }
 ~~~
 
-**Snippet Java trên là custom Gradle task class**, phải được biên dịch trong build-logic/buildSrc hoặc plugin project; **không** đặt thẳng vào app/src/main/java rồi mong Gradle tự nhận nó là task.
+**The Java snippet above is a custom Gradle task class**, which must be compiled in `build-logic`/`buildSrc` or a plugin project; **do not** drop it into `app/src/main/java` expecting Gradle to recognize it as a task.
 
-Trong project đã có class này trên build logic classpath:
+In a project with this class on the build-logic classpath:
 
 ~~~groovy
 tasks.register('printRelease', PrintVersionTask) {
@@ -1082,48 +1082,48 @@ tasks.register('printRelease', PrintVersionTask) {
 }
 ~~~
 
-Với releaseVersion=1.0.0, task action in:
+With `releaseVersion=1.0.0`, the task action prints:
 
 ~~~text
 release=1.0.0
 ~~~
 
-Task dùng managed Property và @Input, không cần đọc Project object trong @TaskAction. Điều này phục vụ Configuration Cache và task input modeling, **không phải cùng một vấn đề** với cross-project tasks access.
+The task uses a managed `Property` and `@Input`, avoiding `Project` reads inside `@TaskAction`. This addresses Configuration Cache and task input modeling—a **different issue** from cross-project `tasks` access.
 
-## 13. Migration map cho những anti-pattern thường gặp
+## 13. Migration Map for Common Anti-Patterns
 
-| Anti-pattern hiện tại | Phân tích rủi ro | Thay thế |
+| Current Anti-Pattern | Risk Analysis | Replacement |
 |---|---|---|
-| afterEvaluate { tasks.getByName('compileJava') ... } | Eager task realization và phụ thuộc lifecycle | pluginManager.withPlugin + tasks.named |
-| tasks.create('generateSpec') | Eager task creation | tasks.register |
-| tasks.all { ... } | Eager configuration | tasks.configureEach |
-| tasks.withType(JavaCompile) { ... } | Eager configure matching tasks | tasks.withType(JavaCompile).configureEach |
-| evaluationDependsOn(':core') | Configuration-order coupling | Project dependency/artifact contract |
-| project(':core').tasks.named('jar') | Cross-project mutable state | project dependency / outgoing variant |
-| rootProject.ext.sharedValue | Cross-project mutable extra property | providers.gradleProperty của target |
-| rootProject.version | Cross-project mutable state | Set version từ project property qua convention |
-| root subprojects { apply plugin: ... } | Root inject configuration ngầm | Convention plugin mỗi module tự áp |
-| dependsOn(':core:generate') + hardcoded output | Task order không mô hình hóa artifact | Outgoing artifact dependency |
-| mustRunAfter(':core:generate') rồi đọc file | Không tạo task dependency | dependsOn hoặc data dependency phù hợp |
-| Read generated file khi configuration | File chưa được tạo | Provider/managed input-output task properties |
-| Build logic giữ Project trong doLast | Configuration Cache problem | Task type @Input/@Output, injected services |
-| gradle.projectsEvaluated { inspect others } | Global mutable model coupling | Aggregation qua public variants/artifacts |
-| Plugin phụ thuộc thứ tự apply | Task/extension có thể chưa tồn tại | withPlugin/withId, plugin composition |
+| `afterEvaluate { tasks.getByName('compileJava') ... }` | Eager task realization and lifecycle coupling | `pluginManager.withPlugin` + `tasks.named` |
+| `tasks.create('generateSpec')` | Eager task creation | `tasks.register` |
+| `tasks.all { ... }` | Eager configuration | `tasks.configureEach` |
+| `tasks.withType(JavaCompile) { ... }` | Eagerly configures matching tasks | `tasks.withType(JavaCompile).configureEach` |
+| `evaluationDependsOn(':core')` | Configuration-order coupling | Project dependency / artifact contract |
+| `project(':core').tasks.named('jar')` | Cross-project mutable state | Project dependency / outgoing variant |
+| `rootProject.ext.sharedValue` | Cross-project mutable extra property | `providers.gradleProperty` on target |
+| `rootProject.version` | Cross-project mutable state | Set version from project property via convention |
+| Root `subprojects { apply plugin: ... }` | Root injects hidden configuration | Convention plugin applied by each module |
+| `dependsOn(':core:generate')` + hardcoded output | Task order without artifact modeling | Outgoing artifact dependency |
+| `mustRunAfter(':core:generate')` then read file | Creates no task dependency | `dependsOn` or proper data dependency |
+| Read generated file during configuration | File not generated yet | `Provider` / managed input-output task properties |
+| Build logic captures `Project` in `doLast` | Configuration Cache violation | Task type `@Input`/`@Output`, injected services |
+| `gradle.projectsEvaluated { inspect others }` | Global mutable model coupling | Aggregation via public variants/artifacts |
+| Plugin depends on apply order | Tasks/extensions may not exist yet | `withPlugin`/`withId`, plugin composition |
 
-**Không phải mọi API trong cột đầu đều bị Gradle cấm tuyệt đối ở mọi mode.** Bảng hướng tới thiết kế ít coupling và tương thích tốt hơn với các cơ chế tối ưu hiện hành.
+**Not every API in the first column is strictly forbidden by Gradle in every mode.** The table guides toward lower coupling and better compatibility with modern optimization features.
 
-## 14. Quy trình migration có thể kiểm chứng
+## 14. Verifiable Migration Process
 
-### Bước 1 — Ghi nhận trạng thái đang chạy đúng
+### Step 1 — Record the currently working baseline
 
-Trước khi sửa build lớn, lưu:
-- Gradle Wrapper version/JDK/toolchain.
-- Task graph và project dependencies.
-- Test outcomes và những quality gates.
-- Artifact outputs, Java stdout và packaging.
-- Configuration time/Task realization profile khi cần đo hiệu năng.
+Before editing a large build, save:
+- Gradle Wrapper version / JDK / toolchain.
+- Task graph and project dependencies.
+- Test outcomes and quality gates.
+- Artifact outputs, Java stdout, and packaging.
+- Configuration time / task realization profile if benchmarking performance.
 
-Ví dụ:
+Example:
 
 ~~~bash
 ./gradlew :app:run --console=plain
@@ -1131,48 +1131,48 @@ Ví dụ:
 ./gradlew :core:outgoingVariants
 ~~~
 
-### Bước 2 — Tìm các dấu hiệu coupling
+### Step 2 — Search for coupling indicators
 
-Tìm trong build.gradle, build logic hoặc plugins:
-- afterEvaluate / beforeEvaluate / projectsEvaluated.
-- evaluationDependsOn / evaluationDependsOnChildren.
-- rootProject.ext/version, project(':x').tasks/configurations/extensions.
-- subprojects/allprojects blocks.
-- getByName, TaskProvider.get, tasks.create.
-- Hardcoded ../other/build/... file paths.
-- Task actions truy cập project hoặc gradle global state.
+Search `build.gradle`, build logic, or plugins for:
+- `afterEvaluate` / `beforeEvaluate` / `projectsEvaluated`.
+- `evaluationDependsOn` / `evaluationDependsOnChildren`.
+- `rootProject.ext`/`version`, `project(':x').tasks`/`configurations`/`extensions`.
+- `subprojects`/`allprojects` blocks.
+- `getByName`, `TaskProvider.get`, `tasks.create`.
+- Hardcoded `../other/build/...` file paths.
+- Task actions accessing project or global Gradle state.
 
-Danh sách chỉ để **review**, không tự đánh dấu mọi occurrence là lỗi nếu chưa xem ngữ cảnh.
+This list is for **review**—do not automatically flag every occurrence as an error without inspecting context.
 
-### Bước 3 — Tách shared conventions
+### Step 3 — Extract shared conventions
 
-Tạo build-logic convention plugins cho:
-- Java toolchain, compilation flags.
-- Testing/quality.
-- Publishing/release.
+Create `build-logic` convention plugins for:
+- Java toolchain and compiler flags.
+- Testing and quality checks.
+- Publishing and release policies.
 - Module-specific custom tasks.
 
-Để mỗi subproject apply plugins đúng vai trò. Gỡ root injection sau khi xác nhận không module nào mất cấu hình.
+Have each subproject apply plugins matching its role. Remove root injection after confirming no module loses required configuration.
 
-### Bước 4 — Tách cross-project data flows
+### Step 4 — Decouple cross-project data flows
 
-Với mỗi dòng đọc state của project khác:
-- Java API/bytecode → **implementation project(':producer')**.
+For each line reading another project's state:
+- Java API/bytecode → **`implementation project(':producer')`**.
 - Schema/generated files → **outgoing variant/artifact**.
-- Shared settings → **Gradle property/Provider** ở target.
-- Lifecycle fan-out → **task path string** hoặc aggregation plugin.
-- Plugin ordering → **pluginManager.withPlugin**.
+- Shared settings → **`Gradle property`/`Provider`** on the target.
+- Lifecycle fan-out → **task path string** or aggregation plugin.
+- Plugin ordering → **`pluginManager.withPlugin`**.
 
-### Bước 5 — Bỏ afterEvaluate và eager APIs
+### Step 5 — Remove `afterEvaluate` and eager APIs
 
-Thay:
-- afterEvaluate bằng lazy task configuration/plugin callbacks.
-- tasks.create bằng tasks.register.
-- tasks.getByName bằng tasks.named.
-- withType closure eager bằng configureEach.
-- evaluationDependsOn bằng dependency/variant relationships.
+Replace:
+- `afterEvaluate` with lazy task configuration/plugin callbacks.
+- `tasks.create` with `tasks.register`.
+- `tasks.getByName` with `tasks.named`.
+- Eager `withType` closures with `configureEach`.
+- `evaluationDependsOn` with dependency/variant relationships.
 
-### Bước 6 — Kiểm tra qua nhiều execution modes
+### Step 6 — Test across execution modes
 
 ~~~bash
 ./gradlew :app:run --console=plain
@@ -1181,254 +1181,254 @@ Thay:
 ./gradlew :app:run --parallel --console=plain
 ~~~
 
-Đọc các violations cụ thể; không coi một mode PASS là mọi tối ưu khác đều PASS. Nếu plugin chưa hỗ trợ Isolated Projects đang incubating, ghi lại compatibility gap và xử lý theo upstream/upgrade roadmap.
+Inspect any reported violations; do not assume one passing mode means all optimization modes pass. If an external plugin does not yet support incubating Isolated Projects, document the compatibility gap and track it via upstream/upgrade roadmaps.
 
-### Bước 7 — Kiểm tra correctness trước performance
+### Step 7 — Verify correctness before performance
 
-- Java app stdout có còn chính xác không?
-- Artifacts và metadata/variants có đủ không?
-- Tests được chạy theo yêu cầu hay chỉ UP-TO-DATE/FROM-CACHE?
-- Các task input/output dependencies còn đúng không?
-- Chạy trên clean CI workspace có pass không?
-- Parallel build có race/shared output folder không?
-- Có thêm eager task realization hay config time regression không?
+- Is Java app stdout still identical?
+- Are artifacts and metadata/variants complete?
+- Did tests run as expected rather than only showing `UP-TO-DATE`/`FROM-CACHE`?
+- Are task input/output dependencies still accurate?
+- Does it pass in a clean CI workspace?
+- Are there any parallel race conditions or shared output folders?
+- Were any eager task realizations or configuration-time regressions introduced?
 
-**Không tối ưu bằng cách xóa task dependencies hoặc thay bằng thứ tự ngầm.** Build nhanh mà có stale outputs là build không đúng.
+**Never optimize by deleting task dependencies or replacing them with implicit ordering.** A fast build that produces stale outputs is a broken build.
 
-## 15. Troubleshooting theo triệu chứng
+## 15. Troubleshooting by Symptom
 
-### Lỗi 1 — Project ':app' cannot access Project.version on another project ':'
+### Error 1 — `Project ':app' cannot access Project.version on another project ':'`
 
-**Nguyên nhân:** :app đọc rootProject.version, mutable state của project khác khi Isolated Projects bật.
+**Cause:** `:app` reads `rootProject.version`, mutable state of another project, with Isolated Projects enabled.
 
-**Cách sửa:** Đưa version vào Gradle property và set trên project hiện tại qua convention plugin; không dùng evaluationDependsOn(':') để né lỗi.
+**Fix:** Move version into a Gradle property and set it on the current project via a convention plugin; do not use `evaluationDependsOn(':')` to dodge the error.
 
-### Lỗi 2 — Cannot access Project.tasks on another project
+### Error 2 — `Cannot access Project.tasks on another project`
 
-**Nguyên nhân:** :app gọi project(':core').tasks hoặc root truy cập tasks của child.
+**Cause:** `:app` accesses `project(':core').tasks`, or root accesses child tasks.
 
-**Cách sửa:** Dùng implementation project(':core') để tiêu thụ Java component; outgoing variant để truyền artifact; string task path cho lifecycle aggregator.
+**Fix:** Use `implementation project(':core')` to consume Java components; outgoing variants to pass artifacts; task path strings for lifecycle aggregators.
 
-### Lỗi 3 — Task named compileJava not found
+### Error 3 — `Task named compileJava not found`
 
-**Nguyên nhân:** Java Plugin chưa áp trong project có task đó, tên task khác hoặc logic bị đặt ở project sai.
+**Cause:** The Java Plugin has not been applied in that project, the task name differs, or logic was placed in the wrong project.
 
-**Cách sửa:** Áp đúng plugin, dùng pluginManager.withPlugin('java') và tasks.named trong project ấy; kiểm tra :project:tasks --all. Không thêm afterEvaluate mù quáng.
+**Fix:** Apply the right plugin, use `pluginManager.withPlugin('java')` and `tasks.named` inside that project; check `:project:tasks --all`. Do not blindly wrap in `afterEvaluate`.
 
-### Lỗi 4 — Cannot call Project.afterEvaluate because project already evaluated
+### Error 4 — `Cannot call Project.afterEvaluate because project already evaluated`
 
-**Nguyên nhân:** Callback được đăng ký quá trễ, thường khi lazy task configure action mới chạy.
+**Cause:** Callback registered too late, commonly inside a lazy task configuration action.
 
-**Cách sửa:** Chuyển logic sang Provider/TaskProvider/plugin callbacks; không eager-realize mọi task để lách lifecycle.
+**Fix:** Migrate logic to `Provider`/`TaskProvider`/plugin callbacks; never eagerly realize all tasks to work around lifecycle timing.
 
-### Lỗi 5 — project(':core').version khác kỳ vọng sau migration
+### Error 5 — `project(':core').version` differs from expected after migration
 
-**Nguyên nhân:** Project.version của :core chỉ được set trong chính project/convention; root.version không còn là nguồn bị đọc trực tiếp.
+**Cause:** `Project.version` of `:core` is now set only within that project/convention; `root.version` is no longer read directly.
 
-**Cách sửa:** Mỗi project dùng chung releaseVersion Gradle property hoặc một quy tắc versioning có ownership rõ, tránh rootProject.version access.
+**Fix:** Have each project read a shared `releaseVersion` Gradle property or follow a clearly owned versioning rule, avoiding `rootProject.version` access.
 
-### Lỗi 6 — app không dùng implementation mới của core
+### Error 6 — App does not pick up core's new implementation
 
-**Nguyên nhân có thể:** Runtime classpath dùng JAR đã publish cũ, duplicate class names hoặc dependency không phải project(':core').
+**Possible causes:** Runtime classpath uses an old published JAR, duplicate class names, or dependency is not `project(':core')`.
 
-**Cách sửa:** Kiểm tra :app:dependencies --configuration runtimeClasspath, selected variant, actual classes/JAR. Không chữa bằng evaluationDependsOn.
+**Fix:** Inspect `:app:dependencies --configuration runtimeClasspath`, selected variants, and actual classes/JARs. Do not patch with `evaluationDependsOn`.
 
-### Lỗi 7 — --parallel gây lỗi file chưa sinh
+### Error 7 — `--parallel` causes missing generated file errors
 
-**Nguyên nhân:** Task consumer đọc output producer bằng đường dẫn cứng; không khai báo data dependency, hoặc tasks ghi cùng output folder.
+**Cause:** Consumer task reads producer output via a hardcoded path without a declared data dependency, or tasks write to the same output directory.
 
-**Cách sửa:** Producer có output property, consumer resolve artifact/provider; mỗi task giữ output riêng, Gradle biết dependency graph.
+**Fix:** Producer declares output properties, consumer resolves artifacts/providers; each task owns distinct outputs so Gradle tracks the dependency graph.
 
-### Lỗi 8 — Copy task phụ thuộc :core:apiGuideZip nhưng thiếu artifact
+### Error 8 — `Copy` task depends on `:core:apiGuideZip` yet misses the artifact
 
-**Nguyên nhân:** Chỉ có dependsOn path, còn đường dẫn file sai/không thuộc đúng producer output.
+**Cause:** Only a path `dependsOn` was added, while the file path is wrong or outside the real producer output.
 
-**Cách sửa:** Expose ZIP qua consumable variant và resolve bằng configuration; không hardcode ../core/build/guides path trong consumer.
+**Fix:** Expose the ZIP via a consumable variant and resolve via a configuration; never hardcode `../core/build/guides` paths in the consumer.
 
-### Lỗi 9 — No matching variant of project ':core' was found
+### Error 9 — `No matching variant of project ':core' was found`
 
-**Nguyên nhân:** Consumer yêu cầu attribute api-guide-zip nhưng producer chưa expose configuration phù hợp, configuration không consumable hoặc attributes/types khác nhau.
+**Cause:** Consumer requests attribute `api-guide-zip`, but producer has not exposed a matching configuration, the configuration is not consumable, or attribute names/types differ.
 
-**Cách sửa:** Xem :core:outgoingVariants và :app:resolvableConfigurations; kiểm tra artifact, LibraryElements attribute, producer/consumer roles và project dependency.
+**Fix:** Inspect `:core:outgoingVariants` and `:app:resolvableConfigurations`; check artifacts, `LibraryElements` attributes, producer/consumer roles, and the project dependency.
 
-### Lỗi 10 — build-logic plugin ID không tìm thấy
+### Error 10 — `build-logic` plugin ID not found
 
-**Nguyên nhân:** Thiếu pluginManagement.includeBuild('build-logic'), thiếu groovy-gradle-plugin hoặc file đặt sai src/main/groovy và ID không khớp.
+**Cause:** Missing `pluginManagement.includeBuild('build-logic')`, missing `groovy-gradle-plugin`, wrong file path outside `src/main/groovy`, or mismatched ID.
 
-**Cách sửa:** Kiểm tra bốn file settings/build-logic/convention script và plugins block của subproject; không thêm unrelated Maven repositories để tìm plugin local.
+**Fix:** Check the four settings/`build-logic`/convention files and subproject `plugins` blocks; do not add unrelated Maven repositories looking for a local plugin.
 
-### Lỗi 11 — Chỉ chạy :app:compileJava mà build còn cấu hình nhiều projects
+### Error 11 — Running only `:app:compileJava` still configures many projects
 
-**Nguyên nhân:** Multi-project build và active Gradle mode có thể cấu hình nhiều projects. Isolated Projects 9.9 hiện vẫn cấu hình tất cả projects.
+**Cause:** Multi-project builds and the active Gradle mode may configure multiple projects. Isolated Projects in Gradle 9.9 still configures all projects.
 
-**Cách sửa:** Đo config overhead, modularize shared logic, giảm eager operations; không giả định Configuration on Demand khi Isolated Projects bật.
+**Fix:** Measure configuration overhead, modularize shared logic, and reduce eager operations; do not assume Configuration on Demand runs while Isolated Projects is enabled.
 
-### Lỗi 12 — Configuration Cache fail dù không truy cập Project khác
+### Error 12 — Configuration Cache fails despite zero cross-project `Project` accesses
 
-**Nguyên nhân:** Task action giữ Project/Gradle/Settings references hoặc unsupported state, khác với cross-project mutable access.
+**Cause:** A task action captures `Project`/`Gradle`/`Settings` references or unsupported state, which is distinct from cross-project mutable access.
 
-**Cách sửa:** Custom task type với managed inputs/outputs và injected services; xem configuration cache report.
+**Fix:** Use custom task types with managed inputs/outputs and injected services; check the Configuration Cache report.
 
-### Lỗi 13 — :core:jar không chạy khi app compile
+### Error 13 — `:core:jar` does not run during app compilation
 
-**Giải thích:** Gradle có thể dùng classes output variant thay vì JAR cho Java compile. Đây có thể là tối ưu bình thường.
+**Explanation:** Gradle can use the classes output variant instead of a JAR for Java compilation. This is usually a normal optimization.
 
-**Cách xử lý:** Xem :core:outgoingVariants và :app:compileClasspath; không thêm dependsOn(':core:jar') chỉ để làm log giống mong đợi.
+**Action:** Inspect `:core:outgoingVariants` and `:app:compileClasspath`; do not add `dependsOn(':core:jar')` just to make logs match expectations.
 
-### Lỗi 14 — Root subprojects {} gây plugin áp cả module không cần Java
+### Error 14 — Root `subprojects {}` applies plugins to modules that do not need Java
 
-**Nguyên nhân:** Root inject common configuration vào mọi child, không theo role.
+**Cause:** Root injects shared configuration into every child regardless of role.
 
-**Cách sửa:** Convention plugins theo module role, từng child tự áp.
+**Fix:** Create role-based convention plugins and have each child opt in.
 
-### Lỗi 15 — mustRunAfter không khiến task kia chạy
+### Error 15 — `mustRunAfter` does not make the other task execute
 
-**Nguyên nhân:** Ordering rule không tạo dependency.
+**Cause:** Ordering rules do not create task dependencies.
 
-**Cách sửa:** dependsOn nếu cần lifecycle task, dependency/variant nếu cần sản phẩm của task.
+**Fix:** Use `dependsOn` when a lifecycle task is needed, or a dependency/variant when consuming task outputs.
 
-### Lỗi 16 — TaskProvider.get() làm chậm configuration
+### Error 16 — `TaskProvider.get()` slows down configuration
 
-**Nguyên nhân:** Task realized khi không cần; getByName, tasks.all, withType closure eager có thể gây cascade.
+**Cause:** Tasks are realized unnecessarily; `getByName`, `tasks.all`, and eager `withType` closures can cascade.
 
-**Cách sửa:** tasks.register, tasks.named, configureEach; giữ Provider tới khi có task cần thực sự dùng giá trị.
+**Fix:** Use `tasks.register`, `tasks.named`, and `configureEach`; keep `Provider`s lazy until a task actually consumes the value.
 
-### Lỗi 17 — afterEvaluate set toolchain nhưng plugin khác ghi đè
+### Error 17 — `afterEvaluate` sets toolchain, yet another plugin overrides it
 
-**Nguyên nhân:** Nhiều callbacks/plugins set cùng property theo các thứ tự không hiển nhiên; afterEvaluate không phải bảo đảm precedence toàn cục.
+**Cause:** Multiple callbacks/plugins mutate the same property in non-obvious order; `afterEvaluate` does not guarantee global precedence.
 
-**Cách sửa:** Định nghĩa ownership qua convention/plugin APIs, dùng convention thay vì ép set ở nhiều nơi và cấu hình đúng lifecycle của plugin.
+**Fix:** Establish ownership via convention/plugin APIs, use `.convention(...)` instead of competing assignments, and configure within the plugin's proper lifecycle.
 
-### Lỗi 18 — Đổi thứ tự include thì build đổi kết quả
+### Error 18 — Changing `include` order changes build results
 
-**Nguyên nhân:** Build đang phụ thuộc thứ tự configuration/injection hoặc global mutable state.
+**Cause:** The build relies on evaluation/injection ordering or global mutable state.
 
-**Cách sửa:** Audit cross-project references, thay bằng dependencies và plugin conventions; tests chạy trên nhiều mode để phát hiện implicit order.
+**Fix:** Audit cross-project references, replace with explicit dependencies and plugin conventions, and test across multiple modes to surface implicit ordering.
 
-### Lỗi 19 — Biến Gradle property không được đọc trong included build
+### Error 19 — Gradle property is not read inside the included build
 
-**Nguyên nhân:** Included build có settings/Gradle property context riêng. Đọc value ở thời điểm/đối tượng không đúng.
+**Cause:** An included build has its own settings/Gradle property context. The value is being read at the wrong time or on the wrong object.
 
-**Cách sửa:** Trong convention plugin đã **được apply vào target project**, dùng target providers.gradleProperty; còn cấu hình của chính build-logic/settings.gradle phải có input của included build riêng khi cần.
+**Fix:** Inside a convention plugin **applied to a target project**, use the target's `providers.gradleProperty`; for configuring `build-logic`/`settings.gradle` itself, supply inputs to the included build explicitly if needed.
 
-### Lỗi 20 — --dry-run hiển thị task graph nhưng không có Java stdout
+### Error 20 — `--dry-run` shows the task graph but produces no Java stdout
 
-**Nguyên nhân:** --dry-run không thực thi tasks.
+**Cause:** `--dry-run` does not execute tasks.
 
-**Cách sửa:** Chạy :app:run thật và xác minh stdout; task outcomes UP-TO-DATE/FROM-CACHE/executed cũng cần được đọc chính xác.
+**Fix:** Run `:app:run` for real and verify stdout; also read `UP-TO-DATE`/`FROM-CACHE`/executed outcomes carefully.
 
-## 16. Checklist review multi-project build
+## 16. Multi-Project Build Review Checklist
 
-1. Đã phân định rõ project owners và public artifacts/variants?
-2. settings.gradle chỉ include projects và included builds thật sự cần?
-3. Mỗi module tự apply đúng plugins theo vai trò?
-4. Có convention plugins cho Java toolchain/quality/build policies?
-5. Có code trong :app đọc rootProject.version/ext hoặc :core.tasks không?
-6. Có subprojects/allprojects blocks chỉ để inject task/plugin config không?
-7. Có afterEvaluate chỉ để đợi plugin/task xuất hiện không?
-8. Có evaluationDependsOn chỉ để đọc property/artifact của project khác không?
-9. Cross-project Java API dùng implementation/api project dependency?
-10. Custom file sharing dùng outgoing variants/attributes?
-11. Consumer không hardcode producer build/ paths?
-12. Task producers khai báo outputs, consumers khai báo inputs?
-13. TaskProviders được giữ lazy, tránh .get() eager không cần?
-14. tasks.withType dùng configureEach thay vì eager closure?
-15. withPlugin/withId gắn callback vào plugin lifecycle đúng project?
-16. Task lifecycle orchestration dùng task paths, không đọc task objects cross-project?
-17. Shared version/settings được project tự đọc từ Gradle properties/Provider?
-18. Task actions không capture Project references khi nhắm Configuration Cache?
-19. Đã kiểm tra outgoingVariants/resolvableConfigurations/compileClasspath?
-20. Đã chạy --configuration-cache, --isolated-projects (nếu version hỗ trợ) và --parallel để phát hiện vấn đề?
-21. Đã kiểm tra test/CI gates và Java outputs sau migration?
-22. Có tài liệu giải thích ownership và đường dữ liệu giữa projects không?
+1. Are project owners and public artifacts/variants clearly defined?
+2. Does `settings.gradle` include only genuinely needed projects and included builds?
+3. Does each module apply the right plugins for its role?
+4. Are convention plugins used for Java toolchain/quality/build policies?
+5. Does any code in `:app` read `rootProject.version`/`ext` or `:core.tasks`?
+6. Are there `subprojects`/`allprojects` blocks solely injecting task/plugin config?
+7. Is `afterEvaluate` used merely to wait for plugins/tasks to appear?
+8. Is `evaluationDependsOn` used merely to read another project's property or artifact?
+9. Do cross-project Java APIs use `implementation`/`api` project dependencies?
+10. Does custom file sharing use outgoing variants and attributes?
+11. Do consumers avoid hardcoding producer `build/` paths?
+12. Do producer tasks declare outputs and consumer tasks declare inputs?
+13. Are `TaskProvider`s kept lazy without unnecessary eager `.get()` calls?
+14. Does `tasks.withType` use `configureEach` instead of eager closures?
+15. Do `withPlugin`/`withId` attach callbacks to the plugin lifecycle of the right project?
+16. Does task lifecycle orchestration use task paths rather than reading task objects cross-project?
+17. Are shared versions/settings read by each project from Gradle properties/`Provider`s?
+18. Do task actions avoid capturing `Project` references for Configuration Cache?
+19. Have `outgoingVariants`/`resolvableConfigurations`/`compileClasspath` been inspected?
+20. Have `--configuration-cache`, `--isolated-projects` (if supported), and `--parallel` been tested to uncover issues?
+21. Were test/CI gates and Java outputs verified after migration?
+22. Is there documentation explaining ownership and data flows between projects?
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-**Bài 1.** afterEvaluate chạy sau khi project được đánh giá hay sau khi tất cả tasks đã thực thi? Nó có tự đợi tất cả subprojects hoàn thành không?
+**Exercise 1.** Does `afterEvaluate` run after the project is evaluated or after all tasks have executed? Does it automatically wait for all subprojects to finish?
 
-**Bài 2.** Trong :app, implementation project(':core') có phải đọc trực tiếp :core.tasks không?
+**Exercise 2.** In `:app`, does `implementation project(':core')` count as directly reading `:core.tasks`?
 
-**Bài 3.** Vì sao gọi project(':core').tasks.named('jar').get() nguy hiểm với Isolated Projects?
+**Exercise 3.** Why is calling `project(':core').tasks.named('jar').get()` dangerous under Isolated Projects?
 
-**Bài 4.** Cấu hình UTF-8 cho mọi JavaCompile trong project nên dùng API nào thay afterEvaluate?
+**Exercise 4.** Which API should configure UTF-8 for every `JavaCompile` task in a project instead of `afterEvaluate`?
 
-**Bài 5.** tasks.register tạo TaskProvider hay lập tức chạy doLast?
+**Exercise 5.** Does `tasks.register` create a `TaskProvider` or immediately execute `doLast`?
 
-**Bài 6.** Vì sao root subprojects { apply plugin: 'java' } kém minh bạch hơn convention plugin được từng module tự áp?
+**Exercise 6.** Why is root `subprojects { apply plugin: 'java' }` less transparent than a convention plugin applied by each module itself?
 
-**Bài 7.** App cần Java API từ core, có cần dependsOn(':core:jar') không?
+**Exercise 7.** App needs a Java API from core; is `dependsOn(':core:jar')` needed?
 
-**Bài 8.** App cần ZIP output từ core, nhưng không được đọc core.tasks. Có những bước producer/consumer nào?
+**Exercise 8.** App needs a ZIP output from core without reading `core.tasks`. What producer and consumer steps are involved?
 
-**Bài 9.** evaluationDependsOn(':core') có thay thế dependency giữa core:compileJava và app:compileJava không?
+**Exercise 9.** Does `evaluationDependsOn(':core')` replace the dependency between `core:compileJava` and `app:compileJava`?
 
-**Bài 10.** RootProject.version và rootProject.path có cùng quy tắc trong Isolated Projects không?
+**Exercise 10.** Do `rootProject.version` and `rootProject.path` follow the same rules under Isolated Projects?
 
-**Bài 11.** pluginManager.withPlugin('java') khác việc apply plugin: 'java' ra sao?
+**Exercise 11.** How does `pluginManager.withPlugin('java')` differ from `apply plugin: 'java'`?
 
-**Bài 12.** Configuration Cache và Isolated Projects có phải một tính năng không?
+**Exercise 12.** Are Configuration Cache and Isolated Projects the same feature?
 
-**Bài 13.** Isolated Projects trong Gradle 9.9 có tự skip cấu hình các projects không nằm trong task graph không?
+**Exercise 13.** Does Isolated Projects in Gradle 9.9 automatically skip configuring projects not in the task graph?
 
-**Bài 14.** dependsOn(':core:check') có được phép trong Isolated Projects không, và khi nào nó chưa đủ?
+**Exercise 14.** Is `dependsOn(':core:check')` allowed in Isolated Projects, and when is it insufficient?
 
-**Bài 15.** Vì sao mustRunAfter không bảo đảm producer task thực sự chạy?
+**Exercise 15.** Why does `mustRunAfter` not guarantee the producer task actually runs?
 
-**Bài 16.** Nếu app phải copy artifact api-guide.zip, vì sao cần outgoing variant và resolvable configuration?
+**Exercise 16.** If app must copy artifact `api-guide.zip`, why are an outgoing variant and a resolvable configuration needed?
 
-**Bài 17.** canBeConsumed, canBeResolved và dependencyScope ứng với những vai trò nào?
+**Exercise 17.** Which roles do `canBeConsumed`, `canBeResolved`, and `dependencyScope` correspond to?
 
-**Bài 18.** Nếu consumer request LibraryElements=api-guide-zip nhưng producer chỉ expose JAR, kết quả phù hợp là gì?
+**Exercise 18.** If consumer requests `LibraryElements=api-guide-zip` while producer exposes only a JAR, what is the expected outcome?
 
-**Bài 19.** Vì sao TaskProvider.get() quá sớm làm mất lợi ích configuration avoidance?
+**Exercise 19.** Why does calling `TaskProvider.get()` too early defeat configuration avoidance?
 
-**Bài 20.** Khi version nằm trong gradle.properties của main build, convention plugin áp vào app có thể lấy version bằng API nào không cần rootProject.version?
+**Exercise 20.** When version sits in `gradle.properties` of the main build, which API can a convention plugin applied to app use without touching `rootProject.version`?
 
-**Bài 21.** Nếu code task doLast dùng project.version và Configuration Cache báo lỗi, nên thiết kế custom task type thế nào?
+**Exercise 21.** If a task's `doLast` uses `project.version` and Configuration Cache reports an error, how should a custom task type be designed?
 
-**Bài 22.** Nêu ba bước migration quan trọng nhất khi một build có afterEvaluate/evaluationDependsOn và root subprojects configuration.
+**Exercise 22.** Name the three most important migration steps when a build has `afterEvaluate`/`evaluationDependsOn` and root `subprojects` configuration.
 
-### Gợi ý đáp án
+### Suggested answers
 
-1. **Sau evaluation của chính project**, trong configuration phase; không chờ mọi subprojects hoặc task execution.
-2. **Không.** Đây là project dependency declaration chính thức của Gradle.
-3. Truy cập mutable tasks container của project khác, và get() còn eager-realize task.
-4. **tasks.withType(JavaCompile).configureEach**, đặt ở project hoặc convention plugin.
-5. register trả **TaskProvider**; doLast chỉ chạy trong execution phase khi task thực sự thực thi.
-6. Root injection ẩn cấu hình, gây coupling; conventions diễn đạt ownership/opt-in rõ.
-7. **Không.** implementation project(':core') để Gradle chọn đúng variant và producer outputs.
-8. Core tạo TaskProvider artifact và consumable variant; app khai báo dependency + resolvable configuration chọn attribute phù hợp rồi Copy.from(FileCollection).
-9. **Không.** evaluationDependsOn chỉ tác động evaluation order.
-10. **Không.** version mutable; path là immutable identity và thường được phép.
-11. withPlugin phản ứng khi plugin được áp; apply plugin chủ động áp.
-12. **Không.** Configuration Cache cache configuration/task graph; Isolated Projects hạn chế cross-project mutable state và hỗ trợ parallel config.
-13. **Không trong Gradle 9.9**; tất cả projects vẫn được cấu hình, Configuration on Demand bị bỏ qua.
-14. **Có**, để lên lịch lifecycle task theo path; không đủ khi thực sự cần data artifact.
-15. mustRunAfter chỉ thứ tự **nếu cả hai task đã nằm trong graph**, không tạo dependency.
-16. Artifact contract cho phép Gradle chọn/producer đúng ZIP, tránh hardcoded path và cross-project state.
-17. Producer expose qua consumable; consumer resolve qua resolvable; dependencies được khai báo qua dependencyScope khi dùng role-based factories.
-18. Variant resolution **không tìm được artifact tương thích** (thường báo lỗi) chứ không được tự chọn JAR khác mục đích.
-19. .get() khiến task được realized, tăng cấu hình không cần thiết.
-20. **providers.gradleProperty('releaseVersion')** trên target project.
-21. Managed task @Input Property<String>, set từ Provider ở configuration, task action chỉ dùng property.get() và Logger.
-22. Ghi baseline, thay root injection bằng convention plugins, thay cross-project state access bằng project dependencies/outgoing variants rồi test configuration modes.
+1. **After that project's evaluation**, during the configuration phase; it waits for neither all subprojects nor task execution.
+2. **No.** It is Gradle's official project dependency declaration.
+3. It accesses another project's mutable `tasks` container, and `.get()` also eagerly realizes the task.
+4. **`tasks.withType(JavaCompile).configureEach`**, placed in the project or convention plugin.
+5. `register` returns a **`TaskProvider`**; `doLast` runs only in the execution phase when the task actually executes.
+6. Root injection hides configuration and introduces coupling; conventions express ownership and opt-in explicitly.
+7. **No.** `implementation project(':core')` lets Gradle pick the proper variant and producer outputs.
+8. Core defines a `TaskProvider` artifact and consumable variant; app declares a dependency + resolvable configuration requesting matching attributes, then `Copy.from(FileCollection)`.
+9. **No.** `evaluationDependsOn` affects only evaluation order.
+10. **No.** `version` is mutable; `path` is immutable identity and generally allowed.
+11. `withPlugin` reacts when a plugin is applied; `apply plugin` actively applies it.
+12. **No.** Configuration Cache caches configuration/task graphs; Isolated Projects restricts cross-project mutable state and enables parallel config.
+13. **No in Gradle 9.9**; all projects are still configured and Configuration on Demand is ignored.
+14. **Yes**, to schedule a lifecycle task by path; insufficient when you actually need data artifacts.
+15. `mustRunAfter` only orders tasks **if both are already in the graph**; it creates no dependency.
+16. The artifact contract lets Gradle select and produce the right ZIP without hardcoded paths or cross-project state access.
+17. Producer exposes via `consumable`; consumer resolves via `resolvable`; dependencies are declared via `dependencyScope` when using role-based factories.
+18. Variant resolution **finds no compatible artifact** (typically failing with an error) rather than picking an unrelated JAR.
+19. `.get()` forces task realization, increasing unnecessary configuration work.
+20. **`providers.gradleProperty('releaseVersion')`** on the target project.
+21. Managed task `@Input Property<String>`, configured from a `Provider` during configuration, with `@TaskAction` using only `property.get()` and `Logger`.
+22. Record baseline, replace root injection with convention plugins, replace cross-project state accesses with project dependencies/outgoing variants, and test across configuration modes.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-- [Gradle User Manual — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): initialization, configuration, execution và afterEvaluate.
-- [Gradle User Manual — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): project structure và task/project dependency model.
-- [Gradle User Manual — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): tasks.register, tasks.named, configureEach và afterEvaluate pitfalls.
-- [Gradle User Manual — Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html): mutable Project state constraints, task path exceptions và Gradle 9.9 limitations.
+- [Gradle User Manual — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): initialization, configuration, execution, and `afterEvaluate`.
+- [Gradle User Manual — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): project structure and the task/project dependency model.
+- [Gradle User Manual — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register`, `tasks.named`, `configureEach`, and `afterEvaluate` pitfalls.
+- [Gradle User Manual — Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html): mutable `Project` state constraints, task path exceptions, and Gradle 9.9 limitations.
 - [Gradle User Manual — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration state reuse.
-- [Gradle User Manual — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): task state/captured Project references.
-- [Gradle User Manual — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): included build build-logic và convention plugin guidance.
-- [Gradle User Manual — Sharing Build Logic Between Subprojects](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): vì sao tránh allprojects/subprojects injection.
-- [Gradle User Manual — Convention Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html): precompiled script plugins theo module.
-- [Gradle User Manual — Groovy Gradle Plugin](https://docs.gradle.org/current/userguide/groovy_gradle_plugin.html): cách tạo convention plugins Groovy DSL.
+- [Gradle User Manual — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): task state and captured `Project` references.
+- [Gradle User Manual — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): included build `build-logic` and convention plugin guidance.
+- [Gradle User Manual — Sharing Build Logic Between Subprojects](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): why to avoid `allprojects`/`subprojects` injection.
+- [Gradle User Manual — Convention Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html): per-module precompiled script plugins.
+- [Gradle User Manual — Groovy Gradle Plugin](https://docs.gradle.org/current/userguide/groovy_gradle_plugin.html): authoring Groovy DSL convention plugins.
 - [Gradle User Manual — How to Share Outputs Between Projects](https://docs.gradle.org/current/userguide/how_to_share_outputs_between_projects.html): producer/consumer configurations, variant-aware artifacts.
-- [Gradle User Manual — Variant-Aware Resolution](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): matching attributes và diagnostics outgoingVariants.
-- [Gradle User Manual — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): consumable/dependencyScope/resolvable roles.
-- [Gradle User Manual — Configuration on Demand](https://docs.gradle.org/current/userguide/configuration_on_demand.html): decoupled projects và limitations.
-- [Gradle API — Project](https://docs.gradle.org/current/javadoc/org/gradle/api/Project.html): afterEvaluate và evaluationDependsOn semantics.
+- [Gradle User Manual — Variant-Aware Resolution](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): matching attributes and `outgoingVariants` diagnostics.
+- [Gradle User Manual — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): `consumable`/`dependencyScope`/`resolvable` roles.
+- [Gradle User Manual — Configuration on Demand](https://docs.gradle.org/current/userguide/configuration_on_demand.html): decoupled projects and limitations.
+- [Gradle API — Project](https://docs.gradle.org/current/javadoc/org/gradle/api/Project.html): `afterEvaluate` and `evaluationDependsOn` semantics.
 
-**Ghi nhớ:** **afterEvaluate** chỉ báo project đã được đánh giá, không giải quyết producer/consumer dependencies. **evaluationDependsOn** chỉ ép evaluation order, không hợp thức hóa truy cập mutable state cross-project. **Root allprojects/subprojects injection** nên thay bằng **convention plugins** từng module tự áp. Khi dùng API của module khác, hãy khai báo **project dependency**; khi cần file custom, hãy publish **outgoing variant** và resolve trong consumer. TaskProvider/Provider giúp cấu hình lười; Isolated Projects hỗ trợ phát hiện state coupling. Kiểm tra task graph, dependency variants, Java runtime outputs và từng mode tối ưu sau migration.
+**Remember:** **`afterEvaluate`** only signals that a project has finished evaluating; it does not resolve producer/consumer dependencies. **`evaluationDependsOn`** only forces evaluation ordering; it does not legitimize cross-project mutable state access. **Root `allprojects`/`subprojects` injection** should be replaced by **convention plugins** applied by each module itself. When consuming another module's API, declare a **project dependency**; when needing a custom file, publish an **outgoing variant** and resolve it in the consumer. `TaskProvider`/`Provider` keep configuration lazy; Isolated Projects helps detect state coupling. Verify the task graph, dependency variants, Java runtime outputs, and optimization modes after migration.

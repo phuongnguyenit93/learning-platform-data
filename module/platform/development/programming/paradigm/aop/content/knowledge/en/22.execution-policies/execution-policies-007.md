@@ -1,171 +1,171 @@
-# Giới hạn tốc độ hoặc số lời gọi đồng thời bằng Aspect-Oriented Programming (AOP)
+# Rate Limiting and Concurrency Limiting with Aspect-Oriented Programming (AOP)
 
-## 1. Tại sao đặt chính sách giới hạn ở một aspect?
+## 1. Why place limiting policies in an aspect?
 
-Trong một hệ thống có nhiều điểm thực thi, không phải phương thức nào cũng được phép nhận vô hạn lời gọi. Một tác vụ có thể tiêu tốn connection, thread, CPU, bộ nhớ hoặc hạn ngạch dịch vụ bên ngoài. Khi nhiều nơi cần cùng chính sách kiểm soát tải, **Aspect-Oriented Programming (AOP)** cho phép áp dụng logic giới hạn ở những *join point* đã chọn thay vì chèn mã kiểm tra và giải phóng tài nguyên vào từng phương thức nghiệp vụ.
+In a system with many execution points, not every method should be allowed to accept unlimited calls. An operation may consume connections, threads, CPU, memory, or external service quotas. When multiple places share the same load-control policy, **Aspect-Oriented Programming (AOP)** lets you enforce limiting logic at selected *join points* rather than scattering check and resource-release code into every business method.
 
-Có hai câu hỏi độc lập:
+There are two independent questions:
 
-1. **Giới hạn tốc độ (rate limiting):** Trong một khoảng thời gian, hệ thống cho phép bao nhiêu yêu cầu bắt đầu? Ví dụ trung bình 10 yêu cầu/giây với khả năng chấp nhận một đợt ngắn 20 yêu cầu.
-2. **Giới hạn số lời gọi đồng thời (concurrency limiting):** Tại một thời điểm, có tối đa bao nhiêu thao tác đang thực thi/chưa hoàn tất? Ví dụ chỉ năm thao tác đang sử dụng pool kết nối.
+1. **Rate limiting:** within a given time interval, how many requests may begin? For example, an average of 10 requests/second with burst tolerance up to 20 requests.
+2. **Concurrency limiting:** at a given instant, how many operations may be in progress/unfinished? For example, at most five operations using a connection pool.
 
-Chúng có thể áp dụng riêng hoặc kết hợp. Rate limiter điều tiết **nhịp bắt đầu**; concurrency limiter điều tiết **số tác vụ đang tồn tại**. Một aspect phù hợp sẽ chặn lời gọi tại đầu vào, ra quyết định nhận/từ chối/chờ, rồi chuyển tiếp hoặc dừng thao tác theo chính sách được công bố.
+They can be applied individually or combined. A rate limiter regulates the **start cadence**; a concurrency limiter regulates the **number of active tasks**. An appropriate aspect intercepts calls at entry, decides accept/reject/wait, and forwards or halts execution according to the published policy.
 
-**Mục tiêu học tập:** hiểu thuật toán giới hạn, xác định đúng đơn vị đo và phạm vi điểm cắt, triển khai advice bảo toàn kết quả/exception/cancellation, kiểm soát bộ nhớ và thời gian chờ, và đánh giá được tác động trong đa luồng, bất đồng bộ hoặc nhiều instance.
+**Learning objective:** understand limiting algorithms, define accurate measurement units and pointcut scope, implement advice preserving results/exceptions/cancellation, bound memory and wait times, and assess behavior across multithreading, asynchrony, and multiple instances.
 
-## 2. Phân biệt hai giới hạn bằng ví dụ
+## 2. Distinguishing the two limits by example
 
-Giả sử hệ thống cho phép tối đa **20 lời gọi mỗi giây** và tối đa **4 lời gọi đồng thời**.
+Suppose a system allows at most **20 calls per second** and at most **4 concurrent calls**.
 
-- Nếu 20 lời gọi đến rất nhanh và mỗi lời gọi kết thúc trong 1 ms, concurrency có thể không vượt 4 nhưng rate limiter vẫn từ chối lời gọi vượt ngân sách đã cấp.
-- Nếu chỉ 5 lời gọi đến trong một giây nhưng mỗi lời gọi mất 10 giây, rate có thể hợp lệ trong khi concurrency limiter phải chặn lời gọi thứ năm nếu bốn lời gọi trước vẫn chưa kết thúc.
-- Nếu một lời gọi kết thúc nhưng ngay lập tức có lời gọi khác thay thế, số tác vụ đang chạy vẫn tối đa 4; giới hạn số lần bắt đầu trong giây là một trục kiểm soát khác.
+- If 20 calls arrive rapidly and each finishes in 1 ms, concurrency may never exceed 4, yet the rate limiter still rejects calls beyond the allocated budget.
+- If only 5 calls arrive within one second but each takes 10 seconds, rate is valid while the concurrency limiter must block the fifth call if the prior four have not finished.
+- If one call finishes and another immediately replaces it, active tasks stay at most 4; capping starts per second is a separate control axis.
 
-| Thuộc tính | Rate limiter | Concurrency limiter |
+| Property | Rate limiter | Concurrency limiter |
 | --- | --- | --- |
-| Đối tượng giới hạn | Số lượt đến/được phép bắt đầu theo thời gian | Số thao tác chưa kết thúc |
-| Đơn vị cấu hình | calls/s, calls/min, tokens/s, burst capacity | Số permit, slot hoặc in-flight tasks |
-| Trạng thái chính | Token, cửa sổ thời gian, số lượt trong cửa sổ | Số permit đang giữ và số permit còn trống |
-| Khi thao tác hoàn tất | Thường không hoàn lại token đã tiêu thụ | Trả lại permit đúng một lần |
-| Khi không còn hạn ngạch | Từ chối hoặc chờ có hạn mức | Từ chối hoặc chờ có hạn mức |
-| Rủi ro nếu thiếu cơ chế | Burst/spam và vượt quota | Cạn tài nguyên, nghẽn pool, OOM |
-| Vấn đề khó | Định nghĩa thời gian, burst, phân vùng quota | Định nghĩa vòng đời, timeout, cancellation, deadlock |
+| Target of limit | Arrivals/permitted starts over time | Unfinished in-flight operations |
+| Configuration unit | calls/s, calls/min, tokens/s, burst capacity | Permits, slots, or in-flight tasks |
+| Core state | Tokens, time windows, counts within window | Held permits and available permits |
+| On operation completion | Usually does not refund consumed tokens | Releases permit exactly once |
+| When quota exhausted | Reject or bounded wait | Reject or bounded wait |
+| Risk if missing | Bursts/spam and quota exhaustion | Resource exhaustion, pool starvation, OOM |
+| Hard part | Defining time, bursts, quota partitioning | Defining lifecycle, timeouts, cancellation, deadlocks |
 
-Đối với một tác vụ đã hoàn tất, số slot được giải phóng có thể tăng ngay; với rate limiting, kết thúc nhanh **không tạo thêm ngân sách tốc độ**. Cần tránh nhầm lẫn này khi cấu hình cả hai.
+When a task completes, freed slots become available immediately; with rate limiting, finishing fast **does not create extra rate budget**. Avoid confusing the two when configuring both.
 
-### Giới hạn in-flight không đồng nghĩa giới hạn thread
+### In-flight limits are not thread limits
 
-Một tác vụ bất đồng bộ có thể rời thread gọi rồi tiếp tục chờ I/O trong tương lai. Nếu mục tiêu là giới hạn số request đang được xử lý, slot phải được giữ đến khi có trạng thái terminal, **không phải** đến khi phương thức trả về đối tượng `Future` hoặc `CompletionStage`. Ngược lại, nếu chính sách chỉ nhằm giới hạn số lần thread thực thi đoạn CPU đồng bộ, phạm vi giữ slot ngắn hơn có thể đúng. Trước khi code, luôn ghi rõ đơn vị và thời điểm “bắt đầu/kết thúc”.
+An asynchronous task may leave the calling thread and continue awaiting I/O later. If the goal is limiting active in-progress requests, the slot must be held until a terminal state, **not** only until the method returns a `Future` or `CompletionStage`. Conversely, if the policy only limits concurrent threads inside a synchronous CPU section, a shorter slot scope can be right. Before coding, always specify the unit and exact “start/end” moments.
 
-## 3. Vị trí đặt aspect trong đường thực thi
+## 3. Where an aspect sits on the execution path
 
-Trong AOP nói chung:
+In general AOP:
 
-- **Join point:** điểm có thể áp dụng can thiệp, ví dụ thực thi phương thức được chọn.
-- **Pointcut:** biểu thức/chính sách chọn phương thức, loại thao tác, nhóm tài nguyên hoặc vùng code được kiểm soát.
-- **Before advice:** có thể kiểm tra quota trước khi cho tác vụ chạy, nhưng khó tự bảo đảm trả permit trên mọi đường thoát nếu không có cơ chế phối hợp.
-- **Around advice:** phù hợp để lấy permit/token, chuyển tiếp lời gọi gốc **đúng một lần**, quan sát thành công/exception, rồi trả permit trong `finally` khi vòng đời là đồng bộ.
-- **After advice:** có thể quan sát kết thúc, nhưng phải gắn đúng với lần đã acquire và đường kết thúc thực tế.
+- **Join point:** a point where interception can apply, such as executing a selected method.
+- **Pointcut:** an expression/policy selecting controlled methods, operation classes, resource groups, or code regions.
+- **Before advice:** can check quota before running work, but cannot easily guarantee permit release on every exit path without coordination.
+- **Around advice:** suited for acquiring permits/tokens, forwarding the target call **exactly once**, observing success/exceptions, and releasing permits in `finally` for synchronous lifecycles.
+- **After advice:** can observe completion, provided it pairs cleanly with the corresponding acquire and real completion path.
 
-Luồng tổng quát của một around advice đồng bộ:
+General flow of a synchronous around advice:
 
 ~~~mermaid
 flowchart TD
-    A[Lời gọi đi qua pointcut] --> B{Còn slot đồng thời?}
-    B -->|Không| R[Từ chối hoặc chờ có giới hạn]
-    B -->|Có| C[Giữ slot]
-    C --> D{Có token tốc độ?}
-    D -->|Không| E[Trả slot rồi từ chối]
-    D -->|Có| F[Gọi nghiệp vụ đúng một lần]
-    F --> G[Trả kết quả hoặc chuyển tiếp lỗi gốc]
-    G --> H[Trả slot trong finally]
+    A[Call matches pointcut] --> B{Concurrency slot available?}
+    B -->|No| R[Reject or bounded wait]
+    B -->|Yes| C[Acquire slot]
+    C --> D{Rate token available?}
+    D -->|No| E[Release slot then reject]
+    D -->|Yes| F[Invoke business logic once]
+    F --> G[Return result or rethrow original error]
+    G --> H[Release slot in finally]
 ~~~
 
-Điều kiện **chính sách áp dụng đúng nơi** quan trọng không kém thuật toán. Một lời gọi trực tiếp bỏ qua proxy, lời gọi nội bộ không đi qua điểm chặn hoặc một đường API chưa được chọn sẽ không tự động chịu giới hạn. Với weaving ở mức bytecode, khả năng bắt các điểm này có thể khác. Phải xác minh điểm cắt thực tế bằng test, thay vì chỉ tin vào khai báo.
+Ensuring **the policy applies at the right places** matters as much as the algorithm. A direct call bypassing a proxy, an internal self-call bypassing interception, or an unselected API path will silently evade limits. With bytecode weaving, intercepted points can differ. Verify actual pointcuts with tests rather than trusting declarations alone.
 
-### Đặt giới hạn ở biên có ý nghĩa nghiệp vụ
+### Placing limits at a meaningful business boundary
 
-Nếu mỗi request đi qua ba method A→B→C nhưng cả ba đều được cùng một limiter bảo vệ, một request có thể tiêu thụ ba token hoặc ba slot và tự chặn chính nó. Cần xác định **một đơn vị logic**:
+If each request traverses three methods A→B→C all guarded by the same limiter, one request can consume three tokens or three slots and block itself. Identify **one logical unit**:
 
-- Theo user/API key: hạn ngạch một khách hàng.
-- Theo endpoint/operation: bảo vệ một loại thao tác.
-- Theo resource pool: bảo vệ database, hệ thống tệp hoặc dịch vụ ngoài.
-- Theo request logic: mỗi request chỉ nhận một quyết định kiểm soát ở một biên nhất quán.
-- Theo attempt: mỗi lần retry được xem là một lần gọi thật sự, có thể cần tính vào quota để tránh khuếch đại tải.
+- Per user/API key: one customer's quota.
+- Per endpoint/operation: protect one kind of operation.
+- Per resource pool: protect a database, filesystem, or external service.
+- Per logical request: each request receives one admission decision at one consistent boundary.
+- Per attempt: each retry counts as a real call, potentially charged against quota to prevent load amplification.
 
-Pointcut quá rộng còn có thể chọn chính thư viện điều khiển quota, tạo đệ quy. Chọn phạm vi có chủ ý và loại trừ code enforcement/telemetry khỏi các điểm cần bảo vệ.
+An overly broad pointcut can also match the quota-control library itself, creating recursion. Scope intentionally and exclude enforcement/telemetry code from protected join points.
 
-## 4. Các thuật toán giới hạn tốc độ
+## 4. Rate-limiting algorithms
 
 ### 4.1 Fixed window counter
 
-Chia thời gian thành các cửa sổ cố định, ví dụ từng phút. Mỗi cửa sổ đếm số yêu cầu; khi đạt N thì từ chối tiếp cho đến cửa sổ mới.
+Divides time into fixed windows, such as per minute. Each window counts requests; once reaching N, further requests are rejected until the next window.
 
-**Ưu điểm:** đơn giản, dễ triển khai và lưu trữ. **Nhược điểm:** có thể nhận gần 2N yêu cầu trong khoảng rất ngắn ở ranh giới hai cửa sổ: N lời gọi vào cuối cửa sổ cũ và N vào đầu cửa sổ mới. Vì vậy hạn mức “100/phút” không đảm bảo mọi khoảng 60 giây liên tục đều tối đa 100 lần.
+**Pros:** simple to implement and store. **Cons:** can admit nearly 2N requests in a very short span straddling two windows: N calls at the end of the old window and N at the start of the new window. Thus “100/min” does not guarantee every sliding 60-second span sees at most 100 calls.
 
-### 4.2 Sliding window log hoặc sliding window counter
+### 4.2 Sliding window log or sliding window counter
 
-- **Sliding log:** giữ timestamp của các yêu cầu còn nằm trong khoảng trượt; trước khi quyết định, bỏ những timestamp đã hết hạn rồi kiểm đếm. Rõ ràng nhưng có thể dùng bộ nhớ tỷ lệ với số yêu cầu và số khóa.
-- **Sliding window counter:** tổng hợp các cửa sổ nhỏ hơn hoặc nội suy giữa cửa sổ hiện tại và trước đó; giảm bộ nhớ nhưng có sai số phụ thuộc thuật toán.
-- Phải công bố ranh giới bao gồm/không bao gồm, cách xử lý thời gian lùi và clock giữa các máy.
+- **Sliding log:** retains timestamps of requests within the rolling window; before deciding, evicts expired timestamps and counts. Exact, yet memory scales with request and key counts.
+- **Sliding window counter:** aggregates smaller sub-buckets or interpolates between current and previous windows; lowers memory at the cost of algorithm-dependent approximation error.
+- Document inclusive/exclusive bounds, backward clock jumps, and inter-machine clocks.
 
 ### 4.3 Token bucket
 
-Một xô có dung lượng tối đa `capacity` và tốc độ nạp `rate` token/giây. Mỗi lần bắt đầu công việc tốn một hoặc nhiều token. Token tích lũy khi ít tải, đến tối đa dung lượng; do đó có thể hỗ trợ burst ngắn nhưng giữ tốc độ trung bình lâu dài.
+A bucket with maximum `capacity` and refill `rate` tokens/second. Starting work consumes one or more tokens. Tokens accumulate during idle periods up to capacity, allowing short bursts while keeping the long-term average rate bounded.
 
-Ví dụ `capacity = 5` và `rate = 2 tokens/s`:
+Example `capacity = 5` and `rate = 2 tokens/s`:
 
-- Ban đầu đầy 5 token, có thể nhận năm yêu cầu ngay.
-- Yêu cầu thứ sáu ngay sau đó bị từ chối nếu chưa được nạp thêm token.
-- Sau 0,5 giây không tiêu thụ token, xô có thêm khoảng một token.
-- Sau thời gian chờ dài, xô không vượt quá 5 token.
+- Initially full at 5 tokens, admitting five requests immediately.
+- A sixth request immediately after is rejected until refilled.
+- After 0.5 seconds with no consumption, the bucket gains roughly one token.
+- After long idle periods, the bucket never exceeds 5 tokens.
 
-Mô hình tính ở thời điểm `now`:
+Update model at time `now`:
 
 `tokens = min(capacity, tokens + elapsedSeconds × rate)`
 
-Khi `tokens >= cost`, trừ `cost` và nhận; nếu không, từ chối hoặc tính thời gian đợi. Với token phân số dùng `double`, cần chú ý sai số dấu phẩy động và kiểm thử ranh giới; với quota quan trọng có thể dùng đại lượng nguyên và đơn vị thời gian đủ nhỏ. Dùng nguồn thời gian monotonic cho elapsed; thời gian lịch có thể nhảy do đồng bộ đồng hồ.
+When `tokens >= cost`, subtract `cost` and admit; otherwise reject or compute wait duration. With fractional `double` tokens, watch floating-point rounding and test boundary conditions; for strict quotas use integer units and sufficiently fine time granularity. Use a monotonic clock for elapsed time; wall-clock time can jump during clock syncs.
 
-**Điểm mạnh:** hỗ trợ burst có giới hạn, tương đối dễ áp dụng. **Điểm yếu:** giới hạn trung bình và burst không cấm mọi đợt dồn trong khoảng rất ngắn; nếu yêu cầu một nhịp phát đều, cân nhắc cơ chế spacing/queue có giới hạn.
+**Strengths:** supports bounded bursts and is relatively straightforward. **Weaknesses:** average rate and burst caps do not stop tight micro-bursts; if smooth pacing is required, consider pacing/bounded queuing.
 
-### 4.4 Leaky bucket và điều phối nhịp
+### 4.4 Leaky bucket and pacing
 
-Mô hình leaky bucket thường đưa yêu cầu vào một bộ đệm có sức chứa giới hạn và xử lý/cho phép rời đi theo nhịp đều. Nó giúp làm mượt tốc độ, nhưng thêm **queueing latency**, khả năng đầy hàng đợi và trách nhiệm hủy việc đang chờ. Một thuật toán “leaky bucket” cụ thể còn phụ thuộc cách định nghĩa của từng tài liệu/công cụ: nên kiểm tra nó là traffic shaper có queue hay cách tính tương đương timestamp.
+The leaky bucket model often places requests into a bounded buffer and processes/releases them at a steady rate. It smooths traffic, at the cost of **queuing latency**, queue saturation, and cancellation responsibilities for waiting callers. What a specific “leaky bucket” does also varies across references/tools: verify whether it is a queued traffic shaper or an equivalent timestamp meter.
 
-**Không có thuật toán nào “tốt nhất” cho mọi workload.** Nếu muốn chấp nhận burst nhỏ rồi hồi phục, token bucket hợp lý; nếu cần trần số yêu cầu trong cửa sổ trượt, dùng window thích hợp; nếu cần phát với nhịp đều, xét scheduler/queue có giới hạn.
+**No algorithm is “best” for every workload.** To tolerate small bursts then recover, token bucket fits well; to cap requests in any rolling window, pick a sliding window; to emit at a steady cadence, consider a bounded scheduler/queue.
 
-## 5. Giới hạn số lời gọi đồng thời bằng permit
+## 5. Limiting concurrent calls with permits
 
-Một semaphore đếm permit là cơ chế phù hợp cho tác vụ đồng bộ:
+A counting semaphore suits synchronous operations:
 
-1. Xác định số slot tối đa `maxConcurrent`.
-2. Khi vào advice, gọi `tryAcquire()` để chiếm một permit; nếu không có, từ chối ngay hoặc chờ theo timeout.
-3. Chỉ sau khi lấy permit thành công mới cho nghiệp vụ chạy.
-4. Dùng `finally` trả permit khi nghiệp vụ kết thúc hoặc ném lỗi.
-5. Không trả permit nếu chưa lấy được; không trả hai lần; không giữ permit khi tác vụ đã kết thúc.
+1. Define maximum slots `maxConcurrent`.
+2. On entering advice, call `tryAcquire()` for one permit; if unavailable, reject immediately or wait bounded by timeout.
+3. Only after acquiring a permit may business logic run.
+4. Use `finally` to release the permit when business logic finishes or throws.
+5. Never release if not acquired; never release twice; never hold a permit after the task ends.
 
-Bất biến lý tưởng ở thời điểm ổn định:
+Ideal invariants at steady state:
 
 `0 <= inFlight <= maxConcurrent`
 
 `availablePermits + inFlight = maxConcurrent`
 
-Lưu ý đây là mô hình tổng quát khi một tác vụ giữ đúng một permit và không có thao tác thay đổi số permit khác. Khi nhiều thread đang acquire/release, snapshot của các bộ đếm do nhiều API cung cấp có thể chênh lệch trong khoảnh khắc.
+Note this general model assumes one task holds one permit and nothing else resizes permits. When multiple threads concurrently acquire/release, instantaneous snapshots of separate counters may momentarily diverge.
 
-### Fail-fast hay đợi?
+### Fail-fast or wait?
 
-**Fail-fast:** `tryAcquire()` trả về ngay. Ưu điểm là latency của yêu cầu bị từ chối có thể dự đoán, tránh tạo thêm queue. Nhược điểm là số lỗi “busy” tăng trong burst ngắn.
+**Fail-fast:** `tryAcquire()` returns immediately. Advantage: predictable rejection latency without building queues. Disadvantage: higher “busy” error rates during brief bursts.
 
-**Chờ có thời hạn:** `tryAcquire(timeout, unit)` có thể giảm tỷ lệ từ chối khi slot sắp được giải phóng, nhưng phải ràng buộc timeout, số thread chờ, cancellation và deadline của request. Một hệ thống tạo vô hạn thread để chờ permit chỉ di chuyển bài toán quá tải vào bộ nhớ và scheduler.
+**Bounded wait:** `tryAcquire(timeout, unit)` lowers rejection rates when slots free up quickly, provided timeouts, waiting threads, cancellation, and request deadlines are bounded. Spawning unlimited threads to wait on permits merely shifts overload into memory and scheduler exhaustion.
 
-**Chờ vô hạn:** dễ gây nghẽn và làm thời gian phản hồi vượt hạn mức; không nên chọn mặc định cho API có latency SLO. Với event loop hoặc callback quan trọng, không nên block thread chỉ để chờ semaphore; dùng giải pháp bất đồng bộ với queue có giới hạn hoặc từ chối sớm.
+**Unbounded wait:** easily stalls systems and breaches latency SLOs; avoid as a default on latency-sensitive APIs. On event loops or critical callbacks, never block threads waiting for semaphores; use bounded async queues or early rejection.
 
-### Fairness và ưu tiên
+### Fairness and priority
 
-Một semaphore có thể dùng chính sách công bằng, nhưng công bằng không tự tạo thêm capacity và cũng không đồng nghĩa deadline luôn được đáp ứng. Fairness thường có thêm chi phí điều phối; với traffic nhiều mức ưu tiên, cần chính sách dành slot hoặc tách pool rõ ràng. Đừng để request chậm hoặc retry chiếm hết slot của tác vụ quan trọng mà không có chiến lược admission control.
+A semaphore can use a fair policy, yet fairness neither creates extra capacity nor guarantees deadlines are met. Fairness often adds coordination overhead; for multi-priority traffic, reserve slots or isolate pools explicitly. Do not let slow calls or retries consume every slot needed by high-priority work without admission control.
 
-## 6. Kết hợp hai giới hạn trong một around advice
+## 6. Combining both limits in a single around advice
 
-Nếu cả rate và concurrency đều có hiệu lực, thứ tự kiểm tra ảnh hưởng semantics:
+When both rate and concurrency apply, check order alters semantics:
 
-**Phương án A: kiểm tra rate rồi concurrency.** Dễ phản ánh mọi attempt vào rate quota, nhưng nếu bị concurrency từ chối thì token đã bị tiêu thụ; muốn hoàn token phải định nghĩa rõ tính công bằng và thuật toán rollback.
+**Option A: check rate then concurrency.** Naturally charges every attempt against rate quota, yet if concurrency rejects the call, a token was already spent; refunding tokens requires explicit fairness rules and rollback logic.
 
-**Phương án B: giữ slot concurrency rồi kiểm tra rate.** Một yêu cầu bị từ chối vì hết slot không tiêu tốn token tốc độ; nếu thiếu token thì phải trả ngay slot. Cách này hữu ích khi rate quota chỉ dành cho yêu cầu thực sự được phép đi vào nhánh xử lý. Nhưng lúc nhiều thread tranh permit, thứ tự admission có thể khác thứ tự arrival.
+**Option B: acquire concurrency slot then check rate.** Calls rejected for full concurrency do not spend rate tokens; if rate tokens are exhausted, release the slot immediately. Useful when rate quota applies only to requests actually admitted to execution. Under heavy permit contention, admission order may differ from arrival order.
 
-Không có thứ tự nào mặc định phù hợp mọi quota; hãy xác định rõ **bị concurrency từ chối có tính vào hạn ngạch hay không**, và ai sở hữu quyền quyết định (client, endpoint, operation, tenant). Ví dụ Java dưới đây minh họa **Phương án B, fail-fast**, nhằm giữ code đơn giản và bảo toàn permit.
+No single order fits every quota; decide explicitly **whether concurrency rejections count against rate quota**, and who owns policy decisions (client, endpoint, operation, tenant). The Java example below demonstrates **Option B, fail-fast**, keeping code clear and permits balanced.
 
-Các phản hồi bị từ chối cần có ý nghĩa:
+Rejection responses must be meaningful:
 
-- Trong API, có thể quy ước lỗi rate limit / busy, ví dụ phản hồi giao thức tương ứng và gợi ý thời gian retry khi ước tính được.
-- Trong thư viện phương thức, có thể ném exception phân biệt `RateExceeded` và `CapacityExceeded` để caller xử lý.
-- Không giả vờ một lệnh gọi đã thành công khi chưa chạy nghiệp vụ.
-- Không thay lỗi nghiệp vụ thành “rate exceeded” sau khi nghiệp vụ đã bắt đầu, trừ khi có chính sách ngắt chủ động và hợp đồng rõ ràng.
+- In APIs, define rate-limit / busy errors, e.g., matching protocol status codes and retry hints when reasonably estimable.
+- In method libraries, throw distinct exceptions like `RateExceeded` and `CapacityExceeded` so callers can handle them.
+- Never pretend a call succeeded when business logic never ran.
+- Never replace a business error with “rate exceeded” after business logic already started, unless active interruption and contracts explicitly allow it.
 
-## 7. Ví dụ Java 17+ chạy độc lập: token bucket + semaphore trong advice
+## 7. Standalone Java 17+ example: token bucket + semaphore in advice
 
-Ví dụ tạo **JDK dynamic proxy** để minh họa around advice cho interface `Task`. Một token bucket dùng đồng hồ monotonic do chúng ta cung cấp, nên có thể kiểm thử nạp token bằng cách tăng clock ảo mà không dùng `Thread.sleep()`. Một semaphore giới hạn số lời gọi đang chạy; ví dụ thứ hai cố ý giữ một cuộc gọi đang bận bằng `CountDownLatch` để kiểm tra từ chối một cuộc gọi khác. Hai thử nghiệm dùng hai limiter độc lập.
+This example creates a **JDK dynamic proxy** illustrating around advice for interface `Task`. The token bucket uses an injected monotonic clock so refill can be tested by advancing virtual time without `Thread.sleep()`. A semaphore caps concurrent executions; the second test intentionally holds one call blocked via `CountDownLatch` to verify rejecting another call. The two tests use two independent limiters.
 
-**Tệp: `AopAdmissionDemo.java`**
+**File: `AopAdmissionDemo.java`**
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -231,7 +231,7 @@ public class AopAdmissionDemo {
 
         synchronized boolean tryConsume() {
             long now = ticker.getAsLong();
-            // Với đồng hồ monotonic, elapsed bình thường luôn >= 0.
+            // With a monotonic clock, normal elapsed time is always >= 0.
             if (now > lastNanos) {
                 double elapsedSeconds =
                     (now - lastNanos) / 1_000_000_000.0;
@@ -286,11 +286,11 @@ public class AopAdmissionDemo {
                 try {
                     return method.invoke(target, args);
                 } catch (InvocationTargetException error) {
-                    // Bảo toàn nguyên nhân lỗi gốc của nghiệp vụ.
+                    // Preserve original business error cause.
                     throw error.getCause();
                 }
             } finally {
-                // Đúng một release cho mỗi acquire thành công.
+                // Exactly one release for each successful acquire.
                 slots.release();
             }
         }
@@ -369,14 +369,14 @@ public class AopAdmissionDemo {
 }
 ~~~
 
-Lệnh chạy:
+Run commands:
 
 ~~~bash
 javac AopAdmissionDemo.java
 java AopAdmissionDemo
 ~~~
 
-**Stdout kỳ vọng** (bỏ qua môi trường làm gián đoạn chương trình bất thường):
+**Expected stdout** (barring abnormal external interruption):
 
 ~~~text
 ok-first
@@ -388,21 +388,21 @@ ok-hold
 ok-after-release
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Xô của `rateTask` có dung lượng 2 token; hai lời gọi đầu được nhận. Lời gọi thứ ba xảy ra cùng thời điểm trên clock ảo nên bị từ chối.
-2. Tăng clock ảo 500 triệu nano giây tương đương 0,5 giây. Với mức nạp 2 token/giây, xô nhận thêm một token; lời gọi tiếp theo được nhận.
-3. `HeldTask` có một lời gọi được giữ chờ trên thread trong pool. Khi nó đã vào thân phương thức, semaphore của proxy chỉ có một slot và đang bận. Lời gọi từ main bị từ chối vì concurrency.
-4. Khi mở latch, lời gọi đầu hoàn tất và `finally` giải phóng slot. Lời gọi sau đó được nhận.
-5. Nếu nghiệp vụ ném exception, advice mở lớp bọc `InvocationTargetException` để caller thấy lỗi gốc; `finally` vẫn trả slot. Một yêu cầu bị rate từ chối sau khi giữ slot cũng trả slot đúng một lần.
+1. `rateTask`'s bucket has capacity 2 tokens; the first two calls are admitted. The third occurs at the same virtual timestamp and is rejected.
+2. Advancing the virtual clock by 500 million nanoseconds equals 0.5 seconds. At 2 tokens/second, the bucket gains one token; the next call is admitted.
+3. `HeldTask` holds one call blocked on a pool thread. Once inside the method body, the proxy's single-slot semaphore is busy. The call from `main` is rejected for concurrency.
+4. Releasing the latch lets the first call finish and `finally` frees the slot. The subsequent call succeeds.
+5. If business code throws an exception, advice unwraps `InvocationTargetException` so callers see the real error; `finally` still releases the slot. A request rejected by rate limit after acquiring a slot also releases its slot exactly once.
 
-**Giới hạn của ví dụ:** Đây là proxy trong cùng một JVM, chỉ bảo vệ những lời gọi **thực sự đi qua proxy**. Token bucket dùng `double` và một khóa `synchronized`, phù hợp để giải thích thuật toán nhưng có thể gây contention khi số thread lớn. `Semaphore` là giới hạn trong process; khi chạy nhiều instance mỗi instance sẽ có quota riêng. Chương trình minh họa phương thức **đồng bộ**; với future/stream, trả permit khi `method.invoke` kết thúc có thể quá sớm. Đây là các vấn đề cần xử lý trong hệ thống thật.
+**Limitations of this example:** This is an in-JVM proxy, protecting only calls **actually passing through the proxy**. Token bucket uses `double` and a `synchronized` lock, great for explaining the algorithm yet potentially creating contention under high thread counts. `Semaphore` is process-local; across multiple instances each instance gets its own quota. The program illustrates **synchronous** methods; for futures/streams, releasing permits when `method.invoke` returns is premature. These concerns must be addressed in real systems.
 
-## 8. Lời gọi đồng bộ, bất đồng bộ và vòng đời permit
+## 8. Synchronous calls, asynchronous calls, and permit lifecycles
 
-### Đồng bộ
+### Synchronous
 
-Với lời gọi đồng bộ, `try/finally` là cách phổ biến và đáng tin:
+For synchronous calls, `try/finally` is standard and reliable:
 
 ~~~java
 boolean acquired = semaphore.tryAcquire();
@@ -416,22 +416,22 @@ try {
 }
 ~~~
 
-Đây là **mã ý tưởng**, trong đó `semaphore` và `invokeOriginal()` là các thành phần do ứng dụng cung cấp. `finally` thực thi khi phương thức hoàn tất bình thường hoặc ném exception. Nếu sử dụng chờ permit có thể bị ngắt, giữ nguyên hoặc xử lý đúng trạng thái interruption theo hợp đồng của ứng dụng.
+This is **conceptual code** where `semaphore` and `invokeOriginal()` are supplied by the application. `finally` runs whether the method returns normally or throws. If using interruptible permit waits, preserve or handle interruption state per application contract.
 
-### CompletionStage hoặc future
+### `CompletionStage` or future
 
-Một phương thức có thể trả `CompletionStage<Result>` gần như lập tức trong khi tác vụ bên trong tiếp tục nhiều giây. Nếu lời khuyên thực thi trả permit ngay sau khi trả stage, hệ thống có thể nhận **vô hạn tác vụ đang chờ I/O**, dù semaphore chỉ có vài slot. Vì thế để giới hạn số **logical in-flight operations**, phải giữ slot đến completion thành công, exceptional completion hoặc cancellation theo semantics đã chọn.
+A method may return a `CompletionStage<Result>` almost immediately while inner work runs for seconds. If execution advice releases the permit as soon as the stage returns, the system can accumulate **unbounded I/O-waiting tasks** despite a tiny semaphore. To cap **logical in-flight operations**, hold the slot until successful completion, exceptional completion, or cancellation per chosen semantics.
 
-Thiết kế khái niệm:
+Conceptual design:
 
-1. Lấy permit trước khi gọi phương thức gốc; nếu không lấy được, từ chối.
-2. Gọi phương thức gốc đúng một lần và nhận stage.
-3. Nếu lệnh gọi đồng bộ ném exception trước khi trả stage, release ngay rồi ném lại.
-4. Gắn callback completion chỉ release một lần; nếu callback quan sát bị chạy lại hoặc có đường cleanup khác, dùng một bộ bảo vệ at-most-once.
-5. Bảo đảm cancellation của wrapper (nếu có) truyền đúng theo hợp đồng và không trả permit trước thời điểm được coi là terminal thực tế.
-6. Hạn chế callback nặng trên thread hoàn tất; phân biệt deadline đã hết với tác vụ gốc **đã thật sự dừng**.
+1. Acquire permit before calling the target method; reject if unavailable.
+2. Call the target method once and obtain the stage.
+3. If the synchronous invocation throws before returning a stage, release immediately and rethrow.
+4. Attach a completion callback releasing once; if observation callbacks can fire redundantly or another cleanup path exists, guard with an at-most-once guard.
+5. Ensure wrapper cancellation (if any) propagates per contract and never releases permits before the true terminal point.
+6. Keep heavy callbacks off completion threads; distinguish expired deadlines from target tasks **actually having stopped**.
 
-Ví dụ ở mức khái niệm, **không phải chương trình độc lập**:
+Conceptual example, **not a standalone program**:
 
 ~~~java
 if (!semaphore.tryAcquire()) {
@@ -455,188 +455,188 @@ stage.whenComplete((result, error) -> semaphore.release());
 return stage;
 ~~~
 
-Ở đây `semaphore`, `invokeOriginalReturningStage()`, `Result` và exception là các thành phần giả định. Code chỉ minh họa **giữ permit đến completion của stage**. Trong triển khai đầy đủ cần xử lý lỗi khi đăng ký callback, chính sách null stage, làm rõ cancellation/timeout và bảo đảm release đúng một lần khi có nhiều đường terminal. Đặc biệt, việc gọi `cancel(true)` trên một `CompletableFuture` không tự bảo đảm tác vụ nền bị dừng; không thể tuyên bố đã giải phóng năng lực xử lý gốc chỉ vì future đại diện chuyển sang trạng thái canceled.
+Here `semaphore`, `invokeOriginalReturningStage()`, `Result`, and exceptions are placeholders. The snippet shows only **holding the permit until stage completion**. Full implementations must handle callback registration failures, null-stage policies, cancellation/timeout details, and guaranteeing single release across multiple terminal paths. Notably, calling `cancel(true)` on a `CompletableFuture` does not ensure the background task stopped; you cannot claim underlying processing capacity is freed merely because the representative future became canceled.
 
-### Stream hoặc Publisher
+### Stream or `Publisher`
 
-Một publisher có thể được đăng ký nhiều lần, phát nhiều phần tử, hủy giữa chừng hoặc kéo dài vô hạn. Giới hạn **số subscription đang hoạt động** khác giới hạn **số lần gọi phương thức tạo publisher**. Muốn giữ slot trong vòng đời subscription, aspect hoặc decorator phải bám vào `subscribe`, các tín hiệu terminal `onComplete`/`onError` và `cancel` theo định nghĩa kết thúc; cần bảo toàn `request(n)` và backpressure. Không tự `subscribe` thêm chỉ để đo hoặc chiếm slot.
+A publisher can be subscribed to multiple times, emit many items, cancel mid-stream, or run indefinitely. Limiting **active subscriptions** differs from limiting **calls that construct a publisher**. To hold slots over subscription lifetimes, an aspect or decorator must hook `subscribe`, terminal signals `onComplete`/`onError`, and `cancel`, preserving `request(n)` and backpressure. Never subscribe additionally just to measure or claim a slot.
 
-Nếu một subscription không kết thúc và không hủy, slot có thể được giữ vô hạn. Vì thế phải định nghĩa thời hạn, chính sách idle timeout và cleanup; timeout quan sát không tự chứng minh nguồn đã dừng gửi dữ liệu.
+If a subscription never terminates or cancels, a slot can be held forever. Define maximum lifetimes, idle timeouts, and cleanup policies; observation timeouts do not by themselves prove the upstream source stopped emitting.
 
-## 9. Chính sách từ chối, chờ và retry
+## 9. Rejection, waiting, and retry policies
 
-### Từ chối nhanh
+### Fast rejection
 
-Khi hết token hoặc permit, hệ thống có thể ném exception có kiểu riêng, trả kết quả domain biểu thị “busy”, hoặc ánh xạ sang mã phản hồi giao thức tại biên hệ thống. Cần phân biệt **từ chối trước khi nghiệp vụ bắt đầu** với **lỗi trong lúc nghiệp vụ chạy**.
+When tokens or permits run out, throw a typed exception, return a domain “busy” result, or map to a protocol status code at system boundaries. Distinguish **rejection before business logic starts** from **errors during business execution**.
 
-Ở hệ thống nhận request qua HTTP, rate-limit rejection thường được biểu diễn bằng `429 Too Many Requests`; thiếu tài nguyên tạm thời có thể cần chính sách phản hồi riêng tùy thiết kế API, chẳng hạn `503 Service Unavailable`. Mã cụ thể phải nhất quán với hợp đồng. `Retry-After` chỉ nên đưa ra khi có thời gian chờ ước tính hợp lý; không bịa mốc hồi phục nếu điều kiện phụ thuộc tải không thể đoán.
+In HTTP APIs, rate-limit rejections typically map to `429 Too Many Requests`; temporary resource exhaustion may use a separate response policy per API design, such as `503 Service Unavailable`. Specific codes must align with the contract. Include `Retry-After` only when a reasonable wait estimate exists; never fabricate recovery timestamps when conditions depend on unpredictable load.
 
-### Chờ có giới hạn
+### Bounded waiting
 
-Token bucket có thể tính thời gian còn thiếu token; semaphore có thể dùng `tryAcquire(timeout, unit)`. Đợi chỉ hợp lý khi:
+A token bucket can calculate token wait times; semaphores offer `tryAcquire(timeout, unit)`. Waiting makes sense only when:
 
-- Request còn deadline đủ dài và client chưa hủy.
-- Queue/nhóm thread chờ được **giới hạn**.
-- Có cơ chế loại yêu cầu khỏi queue khi quá hạn hoặc khi client hủy.
-- Thời gian chờ và thứ tự ưu tiên đã được định nghĩa.
-- Trạng thái đầy hệ thống không tạo vòng lặp retry nội bộ làm mọi request chờ lâu hơn.
+- Remaining request deadline is long enough and the client has not cancelled.
+- Queues/waiting thread pools are **bounded**.
+- Mechanisms exist to evict expired or client-cancelled requests from queues.
+- Wait times and priority ordering are clearly defined.
+- Full-system states do not trigger internal retry loops making every request wait longer.
 
-Không nên dùng một queue vô hạn như cách “làm mượt” rate limit: nó làm tăng latency, chiếm memory và che khuất overload.
+Never use an unbounded queue to “smooth” rate limits: it inflates latency, consumes memory, and hides overload.
 
-### Retry không kiểm soát tạo bão lưu lượng
+### Uncontrolled retries create traffic storms
 
-Nếu caller nhận từ chối rồi retry ngay, hệ thống có thể nhận **nhiều attempt hơn** so với original request. Client nên cân nhắc exponential backoff, jitter, deadline và giới hạn số lần thử khi nghiệp vụ cho phép. Server phải xác định retry tiêu thụ token mới hay được tính chung vào request logic theo quota; cả hai có hệ quả công bằng và capacity.
+If callers get rejected and immediately retry, the system sees **more attempts** than original requests. Clients should apply exponential backoff, jitter, deadlines, and attempt caps where permitted. Servers must decide whether retries spend fresh tokens or share the logical request's quota; both choices affect fairness and capacity.
 
-Việc advice âm thầm retry thao tác gốc có thể gây side effect lặp (ghi dữ liệu, thanh toán, gửi thông báo). Một advice chỉ dùng để giới hạn tải thường **không nên tự gọi lại** nghiệp vụ để “đợi slot”.
+An advice silently retrying the target operation can duplicate side effects (DB writes, payments, notifications). An advice solely meant for load limiting should usually **not re-invoke** business logic to “wait for a slot”.
 
-## 10. Phạm vi quota: toàn cục, theo nhóm hay theo khách hàng?
+## 10. Quota scope: global, grouped, or per customer?
 
-Mỗi limiter cần một **khóa nhận diện chính sách** (key). Ví dụ:
+Each limiter needs a **policy identity key**. Examples:
 
-| Khóa | Mục tiêu | Vấn đề cần kiểm tra |
+| Key | Goal | Concerns to verify |
 | --- | --- | --- |
-| Toàn ứng dụng | Bảo vệ CPU/memory của một instance | Nhiều instance có thể vượt quota tổng |
-| Per-operation | Bảo vệ một phương thức hoặc loại tài nguyên | Điểm cắt lồng nhau, nhiều overload |
-| Per-client/API key | Công bằng quota giữa khách hàng | Xác thực danh tính, nhiều key, churn |
-| Per-tenant | Ngăn một tenant chiếm hết tài nguyên | Quota chung cho tài khoản, bucket lớn |
-| Per-external dependency | Bảo vệ tài nguyên downstream | Nhiều operation chia sẻ một quota thực |
-| Theo nhóm ưu tiên | Dành capacity cho request quan trọng | Starvation, thay đổi ưu tiên động |
+| Application-wide | Protect CPU/memory of one instance | Multiple instances can exceed aggregate quota |
+| Per-operation | Protect one method or resource class | Nested pointcuts, multiple overloads |
+| Per-client/API key | Fair quota across clients | Identity verification, key proliferation, churn |
+| Per-tenant | Prevent one tenant from starving others | Shared account quotas, large buckets |
+| Per-external dependency | Protect downstream capacity | Multiple operations sharing one real quota |
+| By priority tier | Reserve capacity for critical requests | Starvation, dynamic priority shifts |
 
-Không được dùng chỉ một IP như định danh đáng tin duy nhất nếu môi trường có proxy/NAT hoặc header giả mạo. Lấy danh tính từ nguồn xác thực, chuẩn hóa key và hạn chế số bucket được tạo. Một bucket mới cho mỗi user ID không bao giờ dọn có thể gây rò rỉ bộ nhớ; cân nhắc TTL, giới hạn kích thước map, chính sách thu hồi và đồng bộ hóa khi tạo bucket.
+Never treat a raw IP as the sole trusted identifier across proxies/NAT or spoofable headers. Extract identity from authenticated sources, normalize keys, and bound stored buckets. Creating a bucket per user ID without eviction leaks memory; use TTLs, map size caps, eviction policies, and synchronized bucket creation.
 
-Một hạn ngạch **theo tenant** không đồng nghĩa với limit riêng trên từng instance. Nếu có 5 instance và mỗi instance cho 100 requests/s, tổng hệ thống có thể nhận gần 500 requests/s khi traffic phân bố đều, chứ không tự thành quota toàn cục 100 requests/s.
+A **per-tenant** quota does not automatically mean an instance-local limit. Across 5 instances each allowing 100 requests/s, balanced traffic lets the system accept nearly 500 requests/s rather than a global 100 requests/s quota.
 
-## 11. Nhiều instance và điều phối phân tán
+## 11. Multiple instances and distributed coordination
 
-Để thực sự áp dụng hạn mức chung trên nhiều JVM/process, trạng thái quota cần phối hợp ở nơi dùng chung hoặc sử dụng cơ chế phân bổ ngân sách có kiểm soát. Những lựa chọn thường gặp:
+To enforce shared limits across multiple JVMs/processes, quota state requires shared coordination or controlled budget allocation. Common approaches:
 
-- **Bộ đếm/token bucket ở kho dữ liệu có thao tác nguyên tử:** thao tác kiểm tra và trừ quota phải atomic; mô hình read→if→write tách rời có thể tạo race, vượt hạn mức.
-- **Cấp ngân sách cho từng instance:** giảm độ trễ truy cập coordinator nhưng có nguy cơ mất cân bằng, thừa hạn ngạch ở máy ít tải hoặc overshoot khi phân phối lại.
-- **Gateway/admission layer:** giới hạn ở biên trước khi vào ứng dụng; vẫn có thể cần thêm giới hạn concurrency cục bộ để bảo vệ pool nội bộ.
-- **Semaphore phân tán hoặc lease:** cần cơ chế gia hạn, thời hạn, xử lý process chết và tránh một permit bị sở hữu đồng thời khi lease hết hạn.
+- **Atomic counters/token buckets in a shared data store:** check-and-deduct must be atomic; separate read→if→write races allow exceeding limits.
+- **Per-instance budget leases:** lowers coordinator round-trip latency at the cost of imbalance, unused quota on lightly loaded nodes, or overshoot during redistribution.
+- **Gateway/admission layer:** limits at the edge before entering apps; local concurrency limits may still be needed to protect internal pools.
+- **Distributed semaphores or leases:** require renewal, expiration, dead-process handling, and preventing dual ownership when leases expire.
 
-### Vấn đề clock và độ chính xác
+### Clocks and accuracy
 
-Token bucket hoặc sliding window phân tán phải xác định clock nguồn; việc mỗi instance dùng `System.nanoTime()` riêng không cho ra mốc có thể so sánh giữa các process. Coordinator có thể giữ thời gian thống nhất hoặc dùng thuật toán có quy định về skew. Tính công bằng và giới hạn cứng toàn cục thường đánh đổi lấy latency, availability và chi phí giao tiếp mạng.
+Distributed token buckets or sliding windows must define a clock source; each instance's `System.nanoTime()` cannot be compared across processes. Coordinators may provide authoritative time or use skew-tolerant algorithms. Global fairness and strict caps generally trade off against latency, availability, and network cost.
 
-### Coordinator lỗi thì sao?
+### What if the coordinator fails?
 
-Một aspect có thể quyết định:
+An aspect can choose:
 
-- **Fail-closed:** khi không lấy được quyết định quota thì từ chối, tránh vượt hạn mức nhưng có thể làm gián đoạn dịch vụ.
-- **Fail-open có giám sát:** cho phép một lượng request nhất định đi qua khi coordinator lỗi, ưu tiên tính sẵn sàng nhưng chấp nhận rủi ro vượt quota.
-- **Local fallback có ngân sách nhỏ:** giới hạn tạm thời từng instance, có thể chặn bớt mức overshoot nhưng phải định nghĩa tính nhất quán khi coordinator phục hồi.
+- **Fail-closed:** reject when quota decisions are unavailable; prevents overruns at the cost of service availability.
+- **Monitored fail-open:** admit controlled traffic during coordinator outages, prioritizing availability while accepting overshoot risk.
+- **Small local fallback budget:** temporary per-instance limit curbing bursts, requiring consistency rules once the coordinator recovers.
 
-Không có lựa chọn chung cho mọi hệ thống. Chẳng hạn quota theo hợp đồng thương mại, bảo vệ tài nguyên hữu hạn hoặc giới hạn truy cập chống lạm dụng có thể yêu cầu mức bảo đảm khác nhau. Ghi lại chính sách khi coordinator gián đoạn, timeout kết nối, retry, và cách xử lý event trễ.
+No single rule suits every system. Contractual commercial quotas, scarce physical resources, and anti-abuse limits require different guarantees. Document behavior for coordinator outages, connection timeouts, retries, and delayed events.
 
-## 12. Quản lý lock, contention và hiệu suất của advice
+## 12. Lock management, contention, and advice overhead
 
-Chính sách giới hạn là một điểm nóng tiềm năng: mọi lời gọi cùng khóa sẽ cạnh tranh trên trạng thái quota.
+Limiting policies are potential hotspots: every call sharing a key contends on quota state.
 
-- `synchronized` quanh một token bucket bảo đảm cập nhật nhất quán trong cùng JVM nhưng có thể thành bottleneck khi hàng nghìn thread dùng chung bucket.
-- Cơ chế CAS/atomic có thể giảm một số contention, nhưng cần thiết kế đúng với thao tác gồm đọc thời gian, refill và trừ token; không thể chỉ thay counter bằng atomic rồi bỏ qua race.
-- `Semaphore` điều phối permit nhưng có chi phí cạnh tranh; fairness có thể thay đổi thông lượng.
-- Tạo quá nhiều per-key limiter làm tăng bộ nhớ; tạo quá ít limiter khiến các nhóm độc lập tranh chung lock và quota.
-- Ghi log đồng bộ trên đường từ chối có thể trở thành điểm nghẽn đặc biệt khi đang bị spam.
-- Thời gian chờ vào lock/queue và thời gian nghiệp vụ nên được đo riêng, để biết chính limiter có làm tăng latency không.
+- `synchronized` around a token bucket guarantees in-JVM consistency yet can bottleneck when thousands of threads share one bucket.
+- CAS/atomics reduce some contention, but must safely combine reading time, refilling, and deducting tokens; simply making a counter atomic does not remove multi-step races.
+- `Semaphore` coordinates permits with contention costs; fairness settings change throughput.
+- Too many per-key limiters bloat memory; too few force unrelated groups to share locks and quotas.
+- Synchronous logging on rejection paths can bottleneck during traffic spikes or attacks.
+- Measure lock/queue wait times separately from business duration to see if the limiter itself inflates latency.
 
-Ước lượng đơn giản: nếu advice mất trung bình 3 µs CPU cho mỗi lần gọi và có 100.000 lần gọi/giây, tổng thời gian xử lý bổ sung cỡ 0,3 CPU-second mỗi giây, **chưa tính** cache contention, GC, log, điều phối thread hoặc ảnh hưởng khi tải bão hòa. Đây là phép nhân minh họa, không phải một benchmark.
+Rough illustration: if advice adds 3 µs CPU per call at 100,000 calls/s, added CPU time is ~0.3 CPU-seconds/second, **excluding** cache contention, GC, logging, thread scheduling, or saturation effects. That is illustrative arithmetic, not a benchmark.
 
-Nên đo hiệu ứng A/B ở các mức tải, gồm p95/p99 latency, achieved throughput, CPU, allocation/GC, số lần timeout, queue length và rate rejection. Tối ưu limiter mà làm sai tính chính xác của quota không phải cải tiến.
+Run A/B measurements across load levels tracking p95/p99 latency, achieved throughput, CPU, allocation/GC, timeouts, queue depth, and rejection rates. Optimizing a limiter in ways that break quota accuracy is not an improvement.
 
-## 13. Quan sát và đánh giá chính sách
+## 13. Observing and evaluating policies
 
-Một tập metrics hữu ích:
+A helpful metric set:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `admission_attempts_total` | Số lần qua advice tại điểm giới hạn |
-| `admission_allowed_total` | Số lần được cấp phép và bắt đầu |
-| `admission_rejected_total{reason="rate"}` | Số lần từ chối do hết token |
-| `admission_rejected_total{reason="concurrency"}` | Số lần từ chối do hết slot |
-| `admission_wait_seconds` | Phân phối thời gian chờ nếu hỗ trợ đợi |
-| `admission_in_flight` | Số tác vụ hiện đang giữ permit |
-| `admission_duration_seconds` | Thời lượng thực thi theo vòng đời đã định nghĩa |
-| `admission_limiter_failures_total` | Lỗi trong chính cơ chế kiểm soát (coordinator, registry...) |
-| `admission_active_keys` | Số bucket/key đang được lưu |
-| `admission_queue_depth` | Số yêu cầu chờ trong queue có giới hạn |
+| `admission_attempts_total` | Calls reaching the limiter advice |
+| `admission_allowed_total` | Calls permitted and started |
+| `admission_rejected_total{reason="rate"}` | Calls rejected due to exhausted tokens |
+| `admission_rejected_total{reason="concurrency"}` | Calls rejected due to exhausted slots |
+| `admission_wait_seconds` | Wait-time distribution if waiting is enabled |
+| `admission_in_flight` | Tasks currently holding permits |
+| `admission_duration_seconds` | Execution duration per defined lifecycle |
+| `admission_limiter_failures_total` | Failures in the limiter itself (coordinator, registry…) |
+| `admission_active_keys` | Number of active buckets/keys stored |
+| `admission_queue_depth` | Requests queued in bounded wait queues |
 
-Từ chối trước nghiệp vụ và lỗi nghiệp vụ nên có nhãn outcome **khác nhau**. Ví dụ tỷ lệ từ chối do quota bằng `rejected / attempts` trong một khoảng; tỷ lệ thất bại nghiệp vụ có thể lấy `business_failed / admitted_and_completed`. Không đưa rejection vào mẫu số lỗi nghiệp vụ mà không công bố rõ.
+Pre-business rejections and business errors should carry **distinct** outcome labels. For example, quota rejection rate is `rejected / attempts` over an interval; business failure rate can be `business_failed / admitted_and_completed`. Do not fold admission rejections into the business-error denominator silently.
 
-Một phản hồi quá tải có thể tăng khi cấu hình limiter phát huy tác dụng, trong khi ứng dụng vẫn khỏe; ngược lại, `admission_rejected_total = 0` không chứng minh hệ thống có đủ capacity nếu một đường gọi bypass pointcut.
+Overload rejections rising can indicate the limiter is actively protecting an otherwise healthy app; conversely, `admission_rejected_total = 0` proves nothing about capacity if a call path bypasses the pointcut.
 
-Giảm cardinality: tránh gắn request ID, user ID tự do, token bí mật hoặc stack trace riêng vào từng metric series. Với tenant nhiều, cân nhắc tổng hợp theo cấp quota hoặc dùng log/trace phân quyền để drill down. Hạn chế log mọi rejection trong một đợt tấn công; metrics đếm tổng hợp thường an toàn tài nguyên hơn.
+Control cardinality: never put raw request IDs, unbounded user IDs, secret tokens, or stack traces into metric series labels. With many tenants, aggregate by quota tier or drill down via access-controlled logs/traces. Avoid logging every individual rejection during attacks; aggregated counters are far safer for resources.
 
-## 14. Kiểm thử đúng chức năng và góc cạnh
+## 14. Functional and edge-case testing
 
-### Kiểm thử rate limiter
+### Rate limiter tests
 
-1. **Bucket vừa khởi tạo:** nhận đúng số token bằng capacity, từ chối yêu cầu kế tiếp khi chưa refill.
-2. **Refill có kiểm soát:** dùng đồng hồ giả; sau 0,5 giây ở mức 2 token/s có thêm một token.
-3. **Capacity:** sau khoảng idle dài không nạp vượt dung lượng xô.
-4. **Boundary:** test đúng mốc cửa sổ, token phân số, độ trễ rất nhỏ, đồng hồ không tiến hoặc bị lệch theo mô hình triển khai.
-5. **Concurrency trong một bucket:** nhiều thread chạy `tryConsume` đồng thời không được tiêu cùng một token hai lần.
-6. **Per-key isolation:** tài khoản A hết quota không tự làm cạn quota B nếu chính sách tách biệt.
-7. **Retry:** việc retry tạo attempt mới được tính theo đúng chính sách, không vô tình được miễn quota.
+1. **Fresh bucket:** admits exactly `capacity` tokens, rejects the next request before refill.
+2. **Controlled refill:** using a fake clock, 0.5 seconds at 2 tokens/s yields one additional token.
+3. **Capacity cap:** prolonged idle never refills beyond bucket capacity.
+4. **Boundaries:** exact window edges, fractional tokens, tiny deltas, stagnant or skewed clocks per implementation model.
+5. **Single-bucket concurrency:** multiple threads calling `tryConsume` concurrently never spend the same token twice.
+6. **Per-key isolation:** account A exhausting quota never drains account B under isolated policies.
+7. **Retries:** retry attempts count per policy rather than silently bypassing quota.
 
-### Kiểm thử concurrency limiter
+### Concurrency limiter tests
 
-1. Giữ tối đa N lời gọi chưa hoàn tất, thử lời gọi thứ N+1 và xác nhận từ chối/đợi đúng cấu hình.
-2. Khi một lời gọi hoàn tất, lời gọi mới có thể nhận permit.
-3. Khi nghiệp vụ ném exception, permit được trả và lỗi gốc được chuyển tiếp.
-4. Khi chính sách rate từ chối sau khi đã acquire slot, slot được trả ngay.
-5. Khi có timeout, interruption, cancellation, bảo đảm cleanup phù hợp vòng đời và không release hai lần.
-6. Với nhiều thread, không vượt `maxConcurrent` ở bất kỳ thời điểm quan sát hợp lệ; không phụ thuộc thời gian `sleep` để tạo trùng lặp khó tái hiện.
-7. Với reentrant call hoặc điểm cắt lồng nhau, kiểm tra tránh tự deadlock và đếm kép; xác định có cho phép lệnh gọi nội bộ dùng chung permit hay không.
+1. Hold `N` unfinished calls, submit call `N+1`, verify rejection/waiting matches config.
+2. Once a call completes, a new call acquires a permit.
+3. When business logic throws, permit is released and original error propagates.
+4. When rate policy rejects after acquiring a slot, the slot is released immediately.
+5. Under timeouts, interrupts, and cancellations, ensure lifecycle-accurate cleanup with no double release.
+6. Across many threads, never exceed `maxConcurrent` at any valid observation point; do not rely on `sleep` timing to induce flaky races.
+7. For reentrant calls or nested pointcuts, test against self-deadlock and double counting; decide whether internal calls share permits.
 
-### Kiểm thử AOP và tích hợp
+### AOP and integration tests
 
-- Kiểm tra điểm cắt thật sự đi qua proxy/weaving và không có đường bypass khi gọi trực tiếp.
-- Mỗi thao tác gốc được thực thi đúng một lần khi được nhận, không thực thi khi bị từ chối.
-- Giá trị trả về, exception, side effect và context không bị biến đổi ngoài chính sách.
-- Tác vụ async giữ slot tới terminal thật; không trả sớm khi trả future.
-- Mọi queue có giới hạn, số thread chờ và độ trễ từ chối nằm trong ngân sách tài nguyên.
-- Khi tăng instance, quota tổng có đúng như thiết kế không; test khi coordinator chậm hoặc mất kết nối.
-- Khi áp lực tải lớn, liệu policy có tạo starvation, retry storm hoặc lỗi thứ cấp từ logging.
+- Verify pointcuts truly pass through proxy/weaving with no direct-call bypasses.
+- Target executes once when admitted and zero times when rejected.
+- Return values, exceptions, side effects, and context stay unaltered outside policy.
+- Async tasks keep slots until terminal completion; never release early when returning a future.
+- All queues, waiting threads, and rejection latencies stay within resource budgets.
+- Multi-instance scaling preserves intended aggregate quota; test slow or unreachable coordinators.
+- Under heavy load, confirm policies do not induce starvation, retry storms, or secondary logging failures.
 
-### Kiểm thử tải
+### Load testing
 
-Chạy các kịch bản sau với offered load và thời gian chạy rõ ràng: thấp hơn ngưỡng rate, gần ngưỡng rate, burst vượt capacity, tác vụ chậm khiến semaphore đầy, request bị cancel, lỗi nghiệp vụ, coordinator lỗi. Đo cả **offered rate** và **completed rate**, vì nếu bên phát tải bị chặn, hệ thống có thể trông khỏe dù chưa được thử đến đúng ngưỡng.
+Run explicit offered-load and duration scenarios: below rate threshold, near threshold, burst above capacity, slow tasks filling the semaphore, cancelled requests, business errors, and coordinator faults. Measure both **offered rate** and **completed rate**, because if load generators stall, the system looks healthy without actually being stressed to threshold.
 
-Ngoài throughput, theo dõi p95/p99, thời gian chờ, tỉ lệ accepted/rejected, số connection/thread, CPU, heap, queue và độ trễ downstream. Đặt mục tiêu trước khi thử: chẳng hạn không quá ba tác vụ sử dụng một resource có capacity ba, queue không tăng vô hạn, reject có phân loại rõ và request quan trọng không bị starvation.
+Alongside throughput, monitor p95/p99 latency, wait time, accepted/rejected ratios, connection/thread counts, CPU, heap, queues, and downstream latency. Set pass criteria beforehand: e.g., at most three tasks using a capacity-3 resource, bounded queues, classified rejections, and no starvation of priority traffic.
 
-## 15. Những sai lầm thường gặp
+## 15. Common misconceptions
 
-**“Rate limit 100/s nghĩa là luôn có tối đa 100 request cùng lúc.”** Sai. Một burst hoặc thời lượng chạy kéo dài có thể khiến số in-flight lớn hơn nhiều; cần concurrency limiter riêng.
+**“Rate limit 100/s means at most 100 concurrent requests.”** False. Bursts or long execution times can push in-flight counts far higher; a separate concurrency limiter is needed.
 
-**“Semaphore 10 slot nghĩa là không quá 10 request mỗi giây.”** Sai. Nếu mỗi request xong trong 1 ms, 10 slot có thể xử lý nhiều đợt trong một giây; không có trần tốc độ bắt đầu.
+**“A 10-slot semaphore means at most 10 requests per second.”** False. If each request finishes in 1 ms, 10 slots can cycle many waves per second; there is no start-rate cap.
 
-**“Dùng `finally` là đủ cho mọi phương thức async.”** Không chính xác. `finally` kết thúc khi phương thức trả future/publisher, có thể trước khi công việc thực sự xong.
+**“`finally` is enough for any async method.”** Incorrect. `finally` runs when the method returns a future/publisher, potentially long before actual work finishes.
 
-**“Mỗi instance có 100 tokens/s tức toàn hệ thống có 100 tokens/s.”** Sai nếu có nhiều instance độc lập; phải thiết kế quota phối hợp hoặc ngân sách phân bổ.
+**“100 tokens/s per instance means 100 tokens/s system-wide.”** False with independent instances; coordinated quotas or distributed budgets are required.
 
-**“Cho mọi request chờ đến khi được chạy sẽ tránh từ chối.”** Có thể gây backlog, latency vượt deadline và OOM. Chờ phải có giới hạn và có chính sách hủy.
+**“Letting every request wait until runnable avoids rejections.”** Causes backlogs, deadline breaches, and OOM. Waiting must be bounded with cancellation policies.
 
-**“Từ chối càng ít càng tốt.”** Nếu tất cả request đều được nhận đến khi tài nguyên sụp đổ, hệ thống không còn thực hiện được mục tiêu bảo vệ. Admission control chủ động có thể duy trì chất lượng phục vụ cho những request đã nhận.
+**“Reject as few requests as possible.”** Admitting everything until resources collapse prevents protecting any work. Proactive admission control preserves service quality for admitted requests.
 
-**“Tắt logging là policy đủ nhanh.”** Chưa chắc: lock, registry, phân phối key, quota coordinator, serialization hoặc proxy dispatch có thể vẫn là nút nghẽn.
+**“Turning off logging makes any policy fast enough.”** Not necessarily: locks, registries, key hashing, quota coordinators, serialization, or proxy dispatch can still bottleneck.
 
-**“Dùng pointcut rất rộng sẽ tự bảo vệ toàn chương trình.”** Có thể đếm kép, tự khóa khi reentrant hoặc áp quota cho code infrastructure. Cần chọn biên nghiệp vụ phù hợp và kiểm tra đường gọi thật.
+**“A very broad pointcut automatically protects the whole program.”** Can double-count, self-lock on reentrancy, or apply quotas to infrastructure code. Select business boundaries intentionally and verify call paths.
 
-**“Từ chối do thiếu token cũng là lỗi xử lý nghiệp vụ.”** Từ chối admission xảy ra trước khi chạy nghiệp vụ; cần quan sát nó riêng với exception sinh trong nghiệp vụ.
+**“Token-exhaustion rejections are business-processing errors.”** Admission rejection occurs prior to business execution; track it separately from business exceptions.
 
-## 16. Quy trình triển khai thực tế
+## 16. Practical rollout workflow
 
-1. **Xác định tài nguyên cần bảo vệ:** CPU, connection, hạn ngạch remote API, tenant SLA, queue hoặc một operation cụ thể.
-2. **Viết hợp đồng:** giới hạn bắt đầu theo thời gian hay số in-flight; có burst không; ai dùng chung quota; lỗi/hủy được tính thế nào.
-3. **Chọn thuật toán:** window, token bucket, scheduler hoặc semaphore dựa trên workload và yêu cầu về độ chính xác/công bằng.
-4. **Chọn pointcut:** xác minh những lời gọi thực sự chịu policy; tránh đếm kép, bypass và recursion.
-5. **Chọn cách từ chối/chờ:** fail-fast hoặc hàng đợi có giới hạn; định nghĩa lỗi/timeout/retry cho caller.
-6. **Thiết kế vòng đời slot:** phương thức đồng bộ dùng `finally`; tác vụ async theo terminal; stream theo subscription; xử lý cancellation.
-7. **Thiết kế trạng thái quota:** per-instance, per-key hoặc phối hợp phân tán, xử lý đồng hồ và race.
-8. **Đo & kiểm thử:** các tình huống biên, parallel calls, load burst, resource slow, timeout, collector/coordinator lỗi, chi phí của advice.
-9. **Triển khai theo giai đoạn:** bắt đầu với mức bảo vệ bảo thủ, theo dõi rejected/accepted, latency và mức dùng tài nguyên; hiệu chỉnh từ kết quả thực tế và yêu cầu dịch vụ.
+1. **Identify the protected resource:** CPU, connections, remote API quota, tenant SLA, queue, or specific operation.
+2. **Write the contract:** rate over time vs. in-flight cap; burst allowance; shared quota owners; how errors/cancellations count.
+3. **Choose algorithm:** window, token bucket, scheduler, or semaphore based on workload and accuracy/fairness needs.
+4. **Choose pointcut:** verify which calls truly hit policy; avoid double counting, bypasses, and recursion.
+5. **Choose reject/wait mode:** fail-fast or bounded queue; define caller errors/timeouts/retries.
+6. **Design slot lifecycle:** `finally` for sync; terminal signals for async; subscriptions for streams; handle cancellation.
+7. **Design quota state:** per-instance, per-key, or distributed coordination, handling clocks and races.
+8. **Measure & test:** boundary cases, parallel calls, load bursts, slow resources, timeouts, collector/coordinator errors, advice overhead.
+9. **Roll out gradually:** start with conservative limits, monitor accepted/rejected counts, latency, and resource utilization; tune from observed metrics and service requirements.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Giới hạn tốc độ và giới hạn số lời gọi đồng thời giải quyết hai khía cạnh quá tải khác nhau. **Rate limiter** quản lý ngân sách bắt đầu công việc theo thời gian; **concurrency limiter** quản lý số công việc còn đang diễn ra. AOP có thể thực thi cả hai tại một biên chung bằng around advice, miễn là chính sách được áp dụng đúng điểm cắt, gọi nghiệp vụ đúng một lần, giữ nguyên kết quả/lỗi và quản lý token/permit theo vòng đời đã chọn. Với tác vụ bất đồng bộ hoặc hệ nhiều instance, định nghĩa vòng đời và trạng thái quota quan trọng hơn câu lệnh `tryAcquire()` đơn lẻ. Một thiết kế an toàn phải có giới hạn hàng đợi, chính sách lỗi, khả năng quan sát và kiểm thử tải để chứng minh hệ thống được bảo vệ thực sự.
+Rate limiting and concurrency limiting address two distinct dimensions of overload. **Rate limiters** govern the start budget over time; **concurrency limiters** govern how much work is active simultaneously. AOP can enforce both at a shared boundary using around advice, provided the policy hits the right pointcuts, calls business logic at most once, preserves results/errors, and manages tokens/permits over the chosen lifecycle. For asynchronous tasks or multi-instance systems, lifecycle definitions and quota state matter far more than a standalone `tryAcquire()` statement. A safe design pairs bounded queues, explicit error policies, observability, and load tests proving real protection.

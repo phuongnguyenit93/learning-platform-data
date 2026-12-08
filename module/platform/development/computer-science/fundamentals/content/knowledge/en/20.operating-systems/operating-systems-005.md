@@ -1,96 +1,96 @@
-# Không gian địa chỉ, bộ nhớ ảo và bảo vệ bộ nhớ
+# Address Spaces, Virtual Memory, and Memory Protection
 
-Khi hai chương trình cùng sử dụng địa chỉ có dạng 0x1000, điều đó **không có nghĩa chúng đang đọc cùng một ô RAM vật lý**. Trong một hệ điều hành hiện đại, mỗi tiến trình thường nhìn thấy **không gian địa chỉ ảo** riêng. CPU và hệ điều hành phối hợp ánh xạ địa chỉ mà chương trình sử dụng tới dữ liệu thực tế, đồng thời kiểm tra quyền đọc, ghi và thực thi.
+When two programs both use an address like `0x1000`, that **does not mean they are reading the exact same byte of physical RAM**. In a modern operating system, each process typically sees its own **virtual address space**. The CPU and OS cooperate to map addresses used by the program to backing storage/memory while checking read, write, and execute permissions.
 
-Cơ chế ấy là nền tảng cho nhiều khả năng quan trọng: nhiều ứng dụng chạy cùng lúc mà không tùy tiện đọc dữ liệu của nhau; chỉ nạp những phần tệp khi thực sự cần; chia sẻ thư viện và dữ liệu có kiểm soát; tạo tiến trình con hiệu quả bằng copy-on-write; và xử lý các trường hợp thiếu RAM. Nó cũng giải thích tại sao **trang nhớ bị lỗi (page fault)** không nhất thiết có nghĩa ổ đĩa hỏng, tại sao có thể cấp phát một vùng địa chỉ lớn mà chưa chiếm từng ấy RAM, và tại sao một chương trình có lỗi con trỏ có thể bị hệ điều hành chấm dứt.
+That mechanism underpins several vital capabilities: running many applications concurrently without arbitrarily reading one another's data; loading only the file portions actually needed; sharing libraries and data in a controlled manner; spawning child processes efficiently via copy-on-write; and coping with scarce RAM. It also explains why a **page fault** does not necessarily mean a dying disk, why a program can allocate a huge address range without consuming that much physical RAM yet, and why a pointer bug can cause the OS to terminate a process.
 
-Bài thuộc chương **Hệ điều hành** của **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung gắn tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp với cách chương trình vận hành trên hệ điều hành, phần cứng, mạng, cơ sở dữ liệu và những ứng dụng thực tế.
+This lesson belongs to the **Operating Systems** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. Its content connects computational thinking, information representation, logic, algorithms, data structures, and complexity to how programs operate across OSes, hardware, networking, databases, and production software.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you can:
 
-1. Phân biệt **địa chỉ ảo**, **địa chỉ vật lý**, **không gian địa chỉ tiến trình** và **dữ liệu được cấp phát**.
-2. Giải thích tại sao nhiều tiến trình có thể sử dụng **cùng giá trị địa chỉ ảo** nhưng truy cập những vùng nhớ khác nhau.
-3. Mô tả sự phối hợp giữa CPU, **MMU**, **TLB**, **bảng trang** và hệ điều hành.
-4. Tách địa chỉ thành **số trang ảo** và **độ dời trong trang** để thực hiện phép dịch địa chỉ đơn giản.
-5. Hiểu cách bảng trang biểu diễn ánh xạ, trạng thái hiện diện và **quyền truy cập**.
-6. Phân biệt **TLB miss** với **page fault**, và **page fault hợp lệ** với **vi phạm bảo vệ**.
-7. Mô tả cơ chế **demand paging**, **demand-zero**, **copy-on-write** và **file-backed mapping**.
-8. Phân biệt **virtual size, committed memory, resident set, page cache** và **swap**.
-9. Giải thích các quyền **read/write/execute**, cách ly user/kernel, guard page và những nguyên tắc như W^X.
-10. Hiểu **ASLR** là một lớp giảm thiểu rủi ro, không phải bảo đảm an toàn tuyệt đối.
-11. Nêu vai trò của **mmap**, bộ cấp phát động, stack, heap và thời gian sống của đối tượng.
-12. Phân tích chi phí page fault, TLB miss, thay thế trang và tình trạng thrashing.
-13. Hiểu rủi ro khi nhiều luồng chia sẻ không gian địa chỉ, trong khi tiến trình khác thường được cách ly.
-14. Phân tích ảnh hưởng của bộ nhớ ảo tới database, máy chủ web và xử lý dữ liệu lớn.
-15. Đọc lỗi liên quan bộ nhớ và chọn cách đo/kiểm thử phù hợp, không chỉ phỏng đoán từ lượng RAM hiển thị.
+1. Distinguish **virtual addresses**, **physical addresses**, **process address spaces**, and **allocated data**.
+2. Explain why multiple processes can use the **same virtual address value** while accessing different memory regions.
+3. Describe the collaboration among CPU, **MMU**, **TLB**, **page tables**, and the operating system.
+4. Split an address into **virtual page number** and **page offset** to perform basic address translation.
+5. Understand how page tables represent mappings, presence state, and **access permissions**.
+6. Distinguish a **TLB miss** from a **page fault**, and a **valid page fault** from a **protection fault**.
+7. Describe **demand paging**, **demand-zero**, **copy-on-write**, and **file-backed mappings**.
+8. Distinguish **virtual size, committed memory, resident set, page cache**, and **swap**.
+9. Explain **read/write/execute** permissions, user/kernel separation, guard pages, and principles like W^X.
+10. Understand **ASLR** as a risk-mitigation layer rather than an absolute security guarantee.
+11. Explain the roles of **`mmap`**, dynamic allocators, stack, heap, and object lifetimes.
+12. Analyze the costs of page faults, TLB misses, page replacement, and thrashing.
+13. Understand the risks when multiple threads share an address space, whereas separate processes are normally isolated.
+14. Analyze how virtual memory impacts databases, web servers, and large-scale data processing.
+15. Read memory-related errors and choose sound measurement/testing methods instead of guessing from displayed RAM numbers.
 
-## 2. Vì sao chương trình cần một không gian địa chỉ?
+## 2. Why Does a Program Need an Address Space?
 
-Xét hai tiến trình:
+Consider two processes:
 
 ~~~text
-Tiến trình A: dùng địa chỉ ảo 0x1000 để đọc biến riêng
-Tiến trình B: dùng địa chỉ ảo 0x1000 để đọc biến riêng
+Process A: uses virtual address 0x1000 to read its own variable
+Process B: uses virtual address 0x1000 to read its own variable
 ~~~
 
-Cùng giá trị địa chỉ **0x1000**, nhưng hai tiến trình có thể được ánh xạ tới hai vùng RAM vật lý khác nhau. Trong nhiều hệ điều hành, việc bảo vệ và ánh xạ được quản lý theo **ngữ cảnh địa chỉ của tiến trình**.
+The numeric address **`0x1000`** is identical, yet the two processes can map it to two distinct regions of physical RAM. In most operating systems, protection and address translation are managed per **process address-space context**.
 
-Nếu ứng dụng được phép sử dụng trực tiếp mọi địa chỉ vật lý, một lỗi trong chương trình A có thể ghi đè dữ liệu của B hoặc của kernel. Hệ thống đa nhiệm khó vừa an toàn vừa linh hoạt.
+If applications were allowed to use all physical addresses directly, a bug in Program A could overwrite Program B's data or kernel memory. Multitasking systems could hardly be both safe and flexible.
 
-Không gian địa chỉ ảo giúp hệ điều hành:
+Virtual address spaces allow the OS to provide:
 
-- **Cách ly:** mỗi tiến trình nhìn thấy những ánh xạ được cấp quyền cho mình.
-- **Linh hoạt bố trí:** chương trình không phải biết vị trí RAM vật lý cố định.
-- **Bảo vệ:** trang có quyền đọc, ghi và thực thi khác nhau.
-- **Chia sẻ có kiểm soát:** một trang vật lý có thể được ánh xạ vào nhiều không gian địa chỉ.
-- **Nạp theo nhu cầu:** không nhất thiết phải đưa mọi byte của tệp vào RAM ngay khi mở.
-- **Quản lý bộ nhớ hữu hạn:** thu hồi trang, dùng file-backed mapping hoặc swap khi thích hợp.
+- **Isolation:** each process sees only mappings authorized for it.
+- **Placement flexibility:** programs do not need to hardcode fixed physical RAM locations.
+- **Protection:** pages carry distinct read, write, and execute rights.
+- **Controlled sharing:** one physical frame can map into multiple address spaces.
+- **On-demand loading:** no need to copy every byte of a file into RAM immediately upon open.
+- **Managing finite memory:** reclaiming pages, using file-backed mappings, or swapping when appropriate.
 
-Đây là các khả năng thường gặp, **không phải lời hứa hệ điều hành luôn có RAM đủ cho mọi phép cấp phát**.
+These are common capabilities, **not a promise that the OS always has enough RAM for every allocation**.
 
-## 3. Địa chỉ ảo và địa chỉ vật lý
+## 3. Virtual Addresses and Physical Addresses
 
-**Địa chỉ ảo (virtual address)** là giá trị địa chỉ mà một tiến trình sử dụng theo mô hình máy. **Địa chỉ vật lý (physical address)** xác định vị trí trong không gian địa chỉ vật lý mà phần cứng có thể truy cập, thường liên quan tới DRAM nhưng không nhất thiết mọi địa chỉ vật lý đều là RAM thông thường.
+A **virtual address** is an address value used by a process under the machine's execution model. A **physical address** identifies a location in the hardware-accessible physical address space, typically backed by DRAM though not every physical address points to ordinary RAM.
 
 ~~~mermaid
 flowchart LR
-    A["Tiến trình A: VA 0x1000"] --> MAPA["Ánh xạ của A"]
-    B["Tiến trình B: VA 0x1000"] --> MAPB["Ánh xạ của B"]
-    MAPA --> PA["Khung vật lý số 21"]
-    MAPB --> PB["Khung vật lý số 87"]
+    A["Process A: VA 0x1000"] --> MAPA["A's mapping"]
+    B["Process B: VA 0x1000"] --> MAPB["B's mapping"]
+    MAPA --> PA["Physical frame 21"]
+    MAPB --> PB["Physical frame 87"]
 ~~~
 
-Sơ đồ biểu diễn **hai ánh xạ độc lập**. Số khung chỉ là ví dụ, không phải địa chỉ thật của một máy.
+This diagram depicts **two independent mappings**. Frame numbers are illustrative examples, not real physical addresses on any specific machine.
 
-### 3.1. Địa chỉ là số, nhưng ý nghĩa còn phụ thuộc ngữ cảnh
+### 3.1. An Address Is a Number Whose Meaning Depends on Context
 
-Một địa chỉ ảo chỉ có thể được diễn giải đầy đủ khi biết:
+A virtual address can only be interpreted fully once you know:
 
-- Không gian địa chỉ/tiến trình đang thực thi.
-- Ánh xạ còn hợp lệ hay đã thay đổi.
-- Quyền truy cập được yêu cầu.
-- Chế độ đặc quyền và những cơ chế bảo vệ liên quan.
-- Kiến trúc CPU và cấu hình quản lý bộ nhớ.
+- Which process/address space is currently active.
+- Whether the mapping is still valid or has changed.
+- Which access operation is requested.
+- Privilege mode and active protection rules.
+- CPU architecture and memory-management configuration.
 
-**Cùng một con số địa chỉ không đồng nghĩa cùng một đối tượng hay vùng RAM.**
+**The same numeric address does not mean the same object or the same RAM region.**
 
-### 3.2. Ánh xạ không nhất thiết tồn tại
+### 3.2. A Mapping Does Not Automatically Exist
 
-Một địa chỉ ảo có thể:
+A virtual address may be:
 
-- Được ánh xạ tới một trang vật lý hợp lệ.
-- Được dự trữ nhưng chưa có trang vật lý tương ứng.
-- Là một phần ánh xạ tệp cần nạp khi được truy cập.
-- Không thuộc vùng hợp lệ nào.
-- Có ánh xạ nhưng thao tác hiện tại **không đủ quyền**.
+- Mapped to a valid physical frame.
+- Reserved without a backing physical frame yet.
+- Part of a file mapping loaded on first touch.
+- Outside every valid region.
+- Mapped, yet the current access **lacks required permission**.
 
-Do đó, truy cập một địa chỉ có thể thành công, gây page fault hợp lệ hoặc bị từ chối.
+Consequently, touching an address may succeed, trigger a valid page fault, or be rejected.
 
-## 4. Phân biệt địa chỉ, ô nhớ và đối tượng
+## 4. Distinguishing Addresses, Memory Locations, and Objects
 
-Hãy nhìn ví dụ Python:
+Look at this Python example:
 
 ~~~python
 scores = [70, 80, 90]
@@ -100,135 +100,135 @@ alias.append(100)
 print(scores)  # [70, 80, 90, 100]
 ~~~
 
-Hai tên Python **scores** và **alias** cùng tham chiếu một list. Đây là **chia sẻ đối tượng** ở cấp ngôn ngữ.
+Both Python names `scores` and `alias` reference one list object. That is **object aliasing** at the language level.
 
-Nó **không phải** một ví dụ về hai tiến trình khác nhau cùng ánh xạ một trang RAM. Hai khái niệm nằm ở hai tầng:
+It is **not** an example of two separate processes mapping one RAM page. These concepts live at different layers:
 
-| Tầng | Khái niệm | Ý nghĩa |
+| Layer | Concept | Meaning |
 | --- | --- | --- |
-| Ngôn ngữ | Tên, tham chiếu, object identity | Những tên nào trỏ tới đối tượng nào? |
-| Runtime | Cấp phát và quản lý vùng nhớ | Đối tượng được đặt và giải phóng ra sao? |
-| Hệ điều hành | Không gian địa chỉ ảo | Trang ảo nào được ánh xạ và cấp quyền? |
-| Phần cứng | Địa chỉ vật lý và cache | CPU/thiết bị thực sự truy cập dữ liệu ở đâu? |
+| Language | Names, references, object identity | Which variables reference which objects? |
+| Runtime | Memory allocation and management | How are objects placed and reclaimed? |
+| Operating system | Virtual address space | Which virtual pages are mapped and permitted? |
+| Hardware | Physical addresses and caches | Where do CPU/devices actually read and write data? |
 
-**Không dùng id() trong Python làm bằng chứng tổng quát về địa chỉ RAM vật lý.** Ý nghĩa và cách hiện thực id() phụ thuộc runtime; kể cả một địa chỉ máy ảo cũng không tự là địa chỉ vật lý.
+**Never use Python's `id()` as universal proof of physical RAM addresses.** `id()` semantics depend on the runtime implementation; even a VM/virtual address is never directly a physical address.
 
-## 5. Tiến trình và luồng nhìn bộ nhớ như thế nào?
+## 5. How Do Processes and Threads View Memory?
 
-Một **tiến trình (process)** thường có không gian địa chỉ ảo riêng. Các **luồng (threads)** trong cùng một tiến trình thông thường chia sẻ không gian địa chỉ của tiến trình đó, nhưng có ngữ cảnh thực thi và stack riêng.
-
-~~~text
-Tiến trình A
-├── Không gian địa chỉ A
-│   ├── Mã, heap, ánh xạ tệp
-│   ├── Stack của thread A1
-│   └── Stack của thread A2
-└── Hai thread có thể truy cập dữ liệu dùng chung
-
-Tiến trình B
-└── Không gian địa chỉ B, cách ly với A theo chính sách OS
-~~~
-
-### 5.1. Riêng địa chỉ không đồng nghĩa tuyệt đối không chia sẻ
-
-Hệ điều hành có thể ánh xạ cùng một trang vật lý vào hai tiến trình khi được cho phép, ví dụ **thư viện chia sẻ**, **shared memory** hoặc **file-backed mapping**.
-
-### 5.2. Shared address space không làm chương trình tự thread-safe
-
-Hai thread có thể đọc–sửa–ghi cùng một biến:
+A **process** normally owns a private virtual address space. **Threads** inside the same process typically share that process's address space, while holding separate execution contexts and stacks.
 
 ~~~text
-Thread 1 đọc counter = 5
-Thread 2 đọc counter = 5
-Thread 1 ghi 6
-Thread 2 ghi 6
-Kết quả cuối có thể là 6 thay vì 7
+Process A
+├── Address space A
+│   ├── Code, heap, file mappings
+│   ├── Stack of thread A1
+│   └── Stack of thread A2
+└── Both threads can access shared data
+
+Process B
+└── Address space B, isolated from A per OS policy
 ~~~
 
-Bộ nhớ ảo bảo vệ **quyền truy cập tới trang**, không tự làm mọi thao tác nghiệp vụ giữa các thread thành nguyên tử. Vẫn cần lock, atomic operation hoặc mô hình đồng bộ thích hợp.
+### 5.1. Separate Address Spaces Do Not Mean Zero Sharing
 
-### 5.3. Cách ly còn phụ thuộc quyền
+The OS can map the same physical frame into two processes when authorized, such as **shared libraries**, **shared memory**, or **file-backed mappings**.
 
-Mô hình tiến trình riêng làm một tiến trình thường không thể tùy tiện đọc bộ nhớ tiến trình khác. Nhưng hệ điều hành có các cơ chế có kiểm soát cho debug, truy cập tiến trình, shared mapping và các đặc quyền quản trị. **Cách ly không có nghĩa tuyệt đối không thể trao đổi dữ liệu**.
+### 5.2. A Shared Address Space Does Not Make Code Automatically Thread-Safe
 
-## 6. Không gian địa chỉ có những vùng nào?
-
-Một không gian địa chỉ tiến trình thường có thể chứa:
+Two threads can perform read–modify–write on the same variable:
 
 ~~~text
-Không gian địa chỉ ảo (mô hình, không theo địa chỉ cố định)
+Thread 1 reads counter = 5
+Thread 2 reads counter = 5
+Thread 1 writes 6
+Thread 2 writes 6
+Final result can be 6 instead of 7
+~~~
+
+Virtual memory enforces **page-level access rights**, without making multi-step business operations across threads atomic. You still need locks, atomic operations, or suitable synchronization models.
+
+### 5.3. Isolation Also Depends on Privileges
+
+Process isolation stops one process from arbitrarily reading another's memory. However, OSes offer controlled mechanisms for debugging, cross-process inspection, shared mappings, and administrative privileges. **Isolation does not mean zero ability to exchange data under any condition.**
+
+## 6. Regions Inside an Address Space
+
+A process address space commonly includes:
+
+~~~text
+Virtual address space (conceptual, not fixed addresses)
 +-----------------------------------------------+
-| Các vùng mã thực thi / thư viện được ánh xạ    |
+| Executable code / mapped shared libraries     |
 +-----------------------------------------------+
-| Dữ liệu tĩnh và dữ liệu runtime                |
+| Static data and runtime structures            |
 +-----------------------------------------------+
-| Heap và các vùng cấp phát động                 |
+| Heap and dynamic allocation regions           |
 +-----------------------------------------------+
-| Ánh xạ file, shared memory và các vùng khác    |
+| File mappings, shared memory, etc.            |
 +-----------------------------------------------+
-| Stack thực thi của một hoặc nhiều thread       |
+| Execution stacks of one or more threads       |
 +-----------------------------------------------+
-| Các khoảng chưa ánh xạ, guard pages            |
+| Unmapped gaps, guard pages                    |
 +-----------------------------------------------+
 ~~~
 
-**Không có thứ tự địa chỉ duy nhất** áp dụng cho mọi OS/CPU/runtime. Cách bố trí có thể thay đổi vì ASLR, cấu hình hệ thống, loader, bộ cấp phát và nhiều yếu tố khác.
+**There is no single fixed layout** across all OSes, CPUs, and runtimes. Placement varies due to ASLR, OS configuration, loaders, allocators, and other factors.
 
-### 6.1. Vùng mã
+### 6.1. Code Region
 
-Vùng chứa mã thực thi có thể được ánh xạ từ tệp chương trình hoặc thư viện, với quyền phù hợp.
+Contains executable instructions mapped from program binaries or libraries with appropriate permissions.
 
-### 6.2. Vùng dữ liệu
+### 6.2. Data Region
 
-Dữ liệu toàn cục/tĩnh và các vùng quản lý khác có thể được ánh xạ với quyền khác nhau.
+Global/static variables and managed regions mapped with varying permissions.
 
 ### 6.3. Heap
 
-Heap là khái niệm cấp phát động, thường được runtime hoặc allocator quản lý. Nó **không phải heap data structure** dùng cho hàng đợi ưu tiên.
+The dynamic memory-allocation arena managed by runtimes or allocators. It is **not the heap data structure** used for priority queues.
 
 ### 6.4. Stack
 
-Stack quản lý trạng thái lời gọi và dữ liệu liên quan theo cơ chế runtime. Không nên khẳng định mọi biến local nằm trên native stack: trình biên dịch có thể dùng thanh ghi, còn Python lưu các đối tượng theo quy tắc quản lý runtime.
+Tracks call state and associated frame data per runtime rules. Never claim every local variable sits on the native stack: compilers allocate values into registers, and Python stores objects according to runtime memory rules.
 
-### 6.5. Vùng chưa ánh xạ
+### 6.5. Unmapped Regions
 
-Không gian địa chỉ có thể chứa khoảng trống; đọc/ghi tại đó có thể gây lỗi truy cập. **Có địa chỉ số học** không có nghĩa **địa chỉ đó hợp lệ để sử dụng**.
+Address spaces contain unmapped gaps; reading/writing there triggers access faults. **Being representable as an integer address** does not make **an address valid to access**.
 
-## 7. Trang ảo và khung trang vật lý
+## 7. Virtual Pages and Physical Page Frames
 
-Bộ nhớ ảo thường được tổ chức theo **trang (page)**. RAM thường được quản lý theo những **khung trang vật lý (page frames)** có kích thước tương ứng.
+Virtual memory is typically organized into **pages**, while physical RAM is managed in matching **page frames**.
 
-Một trang có thể là 4 KiB trong nhiều cấu hình, nhưng kiến trúc và OS có thể hỗ trợ nhiều cỡ khác, ví dụ trang lớn hoặc huge pages.
+Pages are commonly 4 KiB on many setups, though architectures and OSes support other sizes such as large pages or huge pages.
 
-Nếu dùng kích thước trang \(P=4096\) byte:
+Given page size \(P=4096\) bytes:
 
 \[
 VPN=\left\lfloor\frac{VA}{P}\right\rfloor,\qquad
 offset=VA\bmod P.
 \]
 
-Trong đó:
+Where:
 
-- **VA:** địa chỉ ảo.
+- **VA:** virtual address.
 - **VPN:** virtual page number.
-- **offset:** độ dời bên trong trang.
-- **PFN:** physical frame number được ánh xạ tới VPN.
+- **offset:** byte offset within the page.
+- **PFN:** physical frame number mapped to the VPN.
 
-Khi có ánh xạ hợp lệ và quyền phù hợp:
+When a valid mapping and permissions hold:
 
 \[
 PA=PFN\times P+offset.
 \]
 
-### 7.1. Ví dụ tính tay
+### 7.1. Hand-Calculated Example
 
-Cho:
+Given:
 
-- Kích thước trang \(P=4096\) byte.
-- Địa chỉ ảo \(VA=10\,000\).
-- Trang ảo số 2 ánh xạ tới khung vật lý số 7.
+- Page size \(P=4096\) bytes.
+- Virtual address \(VA=10\,000\).
+- Virtual page 2 maps to physical frame 7.
 
-Ta có:
+We compute:
 
 \[
 VPN=\lfloor10000/4096\rfloor=2,
@@ -242,95 +242,95 @@ offset=10000-2\times4096=1808,
 PA=7\times4096+1808=30480.
 \]
 
-**Độ dời được giữ nguyên**, còn số trang ảo được thay bằng số khung vật lý tương ứng.
+**The offset stays unchanged**, while the virtual page number is replaced by the corresponding physical frame number.
 
-### 7.2. Ví dụ truy cập không hợp lệ
+### 7.2. Invalid Access Example
 
-Nếu trang ảo số 2 **không có ánh xạ hợp lệ**, hoặc chỉ được cấp quyền đọc trong khi CPU yêu cầu ghi, phép tính địa chỉ không thể được dùng như một thao tác truy cập thành công. Cơ chế quản lý bộ nhớ sẽ tạo sự kiện lỗi/bảo vệ để xử lý.
+If virtual page 2 **has no valid mapping**, or grants only read permission while the CPU attempts a write, the arithmetic formula cannot complete as a legal memory access. Memory management raises a fault/protection event to handle it.
 
-## 8. Bảng trang (page table) là gì?
+## 8. What Is a Page Table?
 
-**Bảng trang** lưu thông tin ánh xạ và quyền giữa trang ảo với khung vật lý hoặc trạng thái quản lý liên quan.
+A **page table** stores mapping metadata and permissions linking virtual pages to physical frames or management states.
 
-Một bảng khái niệm:
+Conceptual table:
 
-| VPN | Ánh xạ/Trạng thái | Quyền | Ý nghĩa |
+| VPN | Mapping / State | Permissions | Meaning |
 | ---: | --- | --- | --- |
-| 0 | PFN 12 | R–X | Trang mã được phép đọc/thực thi |
-| 1 | PFN 21 | R–W | Trang dữ liệu được phép đọc/ghi |
-| 2 | Chưa hiện diện | Theo chính sách vùng | Có thể cần xử lý page fault |
-| 3 | Không được ánh xạ | — | Địa chỉ không hợp lệ |
-| 4 | PFN 21 | R–W | Ví dụ hai VPN có thể cùng trỏ một PFN |
+| 0 | PFN 12 | R–X | Code page allowing read/execute |
+| 1 | PFN 21 | R–W | Data page allowing read/write |
+| 2 | Not present | Per region policy | May require page-fault handling |
+| 3 | Unmapped | — | Invalid address |
+| 4 | PFN 21 | R–W | Example showing two VPNs sharing one PFN |
 
-Đây **không phải định dạng PTE cố định** cho x86, ARM hay một hệ điều hành cụ thể. Bảng thật có thể chứa hoặc kết hợp nhiều bit như present, writable, execute restrictions, user/supervisor, accessed/dirty và các thông tin do OS duy trì.
+This is **not a fixed PTE format** for x86, ARM, or any specific OS. Real page table entries carry or combine bits such as present, writable, execute disable, user/supervisor, accessed/dirty, and OS-defined metadata.
 
-### 8.1. Vì sao bảng trang không đơn giản là một mảng khổng lồ?
+### 8.1. Why Isn't a Page Table Just One Giant Flat Array?
 
-Không gian địa chỉ 64-bit có khả năng biểu diễn rất nhiều giá trị. Dành một entry vật lý cho **mọi trang có thể tồn tại** sẽ lãng phí nghiêm trọng.
+A 64-bit virtual address space spans an astronomical range. Allocating a physical entry for **every conceivable page** would waste prohibitive amounts of RAM.
 
-Nhiều hệ thống dùng **bảng trang nhiều cấp**, chỉ cấp các cấu trúc cần thiết, hoặc cơ chế dịch địa chỉ khác theo kiến trúc.
+Real systems use **multi-level page tables**, allocating only needed intermediate tables, or alternative architectural translation structures.
 
-### 8.2. Bảng trang là cấu trúc dữ liệu của hệ thống
+### 8.2. Page Tables Are Systems Data Structures
 
-Ở góc độ khoa học máy tính, đây là bài toán **ánh xạ khóa → giá trị/trạng thái** với ràng buộc tốc độ truy cập, bộ nhớ metadata và thay đổi đồng thời. Cách thiết kế bảng trang kết nối trực tiếp với **cấu trúc dữ liệu và độ phức tạp**.
+From a computer science standpoint, this is a **key → value/state lookup** problem constrained by access latency, metadata memory footprint, and concurrent updates. Page-table design ties directly to **data structures and algorithmic complexity**.
 
-## 9. MMU và TLB: ai thực hiện dịch địa chỉ?
+## 9. MMU and TLB: Who Translates Addresses?
 
-**Memory Management Unit (MMU)** là thành phần phần cứng tham gia dịch địa chỉ và kiểm tra quyền bộ nhớ theo kiến trúc.
+The **Memory Management Unit (MMU)** is hardware assisting with address translation and memory permission checks per architecture.
 
-**Translation Lookaside Buffer (TLB)** là cache cho thông tin dịch địa chỉ.
+The **Translation Lookaside Buffer (TLB)** is a cache for recent address translations.
 
 ~~~mermaid
 flowchart TD
-    CPU["CPU dùng VA để đọc/ghi/thực thi"] --> TLB{"Có bản dịch hợp lệ trong TLB?"}
-    TLB -->|Hit| CHECK["Kiểm tra quyền/thuộc tính"]
-    TLB -->|Miss| WALK["Tra cấu trúc bảng trang"]
-    WALK --> VALID{"Ánh xạ và quyền hợp lệ?"}
-    VALID -->|Có| FILL["Có thể cập nhật TLB"]
+    CPU["CPU accesses VA to read/write/execute"] --> TLB{"Valid translation in TLB?"}
+    TLB -->|Hit| CHECK["Check permissions / attributes"]
+    TLB -->|Miss| WALK["Walk page-table structure"]
+    WALK --> VALID{"Valid mapping and permissions?"}
+    VALID -->|Yes| FILL["May update TLB"]
     FILL --> CHECK
-    VALID -->|Không| FAULT["Sự kiện page fault / protection"]
-    CHECK --> RAM["Truy cập bộ nhớ theo ánh xạ"]
+    VALID -->|No| FAULT["Page fault / protection event"]
+    CHECK --> RAM["Access memory via mapping"]
 ~~~
 
-Sơ đồ giản lược. TLB hit cũng gắn với thông tin thuộc tính và quyền; chi tiết kiểm tra/trạng thái phụ thuộc CPU và OS.
+Simplified diagram. A TLB hit still carries and checks permissions/attributes; exact hardware/OS mechanics vary across CPUs and kernels.
 
-### 9.1. TLB hit
+### 9.1. TLB Hit
 
-Nếu bản dịch phù hợp đang có trong TLB, phần cứng thường tránh phải đọc cấu trúc bảng trang nhiều cấp cho lần dịch ấy.
+When a matching translation sits in the TLB, hardware avoids walking multi-level page tables for that memory access.
 
-### 9.2. TLB miss
+### 9.2. TLB Miss
 
-Không có bản dịch phù hợp trong cache TLB. Phần cứng hoặc phần mềm hệ thống thực hiện đường tìm thông tin dịch địa chỉ.
+No matching entry exists in the TLB cache. Hardware or system software searches the page-table structure for the translation.
 
-**TLB miss không đồng nghĩa page fault**, càng không đồng nghĩa phải đọc SSD.
+**A TLB miss is not a page fault**, and certainly does not automatically require an SSD read.
 
-### 9.3. Page fault
+### 9.3. Page Fault
 
-Phần cứng nhận thấy một điều kiện cần OS/runtime xử lý, như trang chưa hiện diện hoặc quyền không phù hợp. Một số page fault **được xử lý thành công** rồi lệnh được thử lại; một số dẫn đến lỗi cho tiến trình.
+Hardware detects a condition needing OS/runtime intervention, such as an unpresent page or permission mismatch. Some page faults **resolve cleanly** and retry the instruction; others abort the process.
 
-## 10. Dịch địa chỉ một cách có kiểm soát
+## 10. Translating Addresses in a Controlled Model
 
-Thuật toán mô phỏng ở mức giản lược:
+A simplified simulation:
 
 ~~~python
 PAGE_SIZE = 4096
 
 def translate_address(virtual_address, page_table, access):
     if type(virtual_address) is not int or virtual_address < 0:
-        raise ValueError("Dia chi ao phai la so nguyen khong am")
+        raise ValueError("Virtual address must be a non-negative integer")
 
     if access not in ("read", "write", "execute"):
-        raise ValueError("Kieu truy cap khong hop le")
+        raise ValueError("Invalid access type")
 
     vpn, offset = divmod(virtual_address, PAGE_SIZE)
     entry = page_table.get(vpn)
 
     if entry is None:
-        raise MemoryError("Trang khong co anh xa trong mo hinh")
+        raise MemoryError("Page has no mapping in this model")
 
     frame, permissions = entry
     if access not in permissions:
-        raise PermissionError("Truy cap vuot quyen trang")
+        raise PermissionError("Access exceeds page permissions")
 
     return frame * PAGE_SIZE + offset
 
@@ -343,300 +343,300 @@ table = {
 print(translate_address(10000, table, "read"))  # 30480
 ~~~
 
-### 10.1. Những giả định của mô hình
+### 10.1. Model Assumptions
 
-- Kích thước trang cố định.
-- Bảng trang dùng dictionary đơn giản.
-- Mọi trang có entry đều được coi là đã hiện diện.
-- Quyền được mô tả bằng các chuỗi.
-- Không có TLB, chế độ đặc quyền hoặc file-backed mapping.
-- Không mô phỏng cách OS xử lý page fault hợp lệ.
+- Fixed page size.
+- Page table stored in a flat Python dictionary.
+- Every present entry is treated as already resident in RAM.
+- Permissions represented as string sets.
+- No TLB, privilege modes, or file-backed mappings.
+- No simulation of how an OS services valid page faults.
 
-**Đây là mô phỏng để hiểu công thức**, không phải bản triển khai MMU, page table hoặc quản lý bộ nhớ ảo của hệ điều hành.
+**This is a formula-illustration toy model**, not a real MMU, page table, or OS virtual memory manager.
 
-### 10.2. Vì sao code mô phỏng vẫn có ích?
+### 10.2. Why Is This Small Model Still Useful?
 
-Nó tách ba ý tưởng thành những bước có thể kiểm thử:
+It breaks address translation into three testable steps:
 
-1. Chia địa chỉ thành VPN và offset.
-2. Tìm ánh xạ và kiểm tra quyền.
-3. Ghép PFN và offset để tạo địa chỉ vật lý.
+1. Split the address into VPN and offset.
+2. Look up the mapping and validate permissions.
+3. Combine PFN and offset to compute the physical address.
 
-Bài tập nhỏ này dùng **toán chia lấy dư và cấu trúc dictionary** để minh họa một cơ chế hệ thống.
+This exercise uses **integer division/modulo and hash tables** to mirror a core OS mechanism.
 
-## 11. Page fault không phải lúc nào cũng là lỗi nghiêm trọng
+## 11. A Page Fault Is Not Always a Fatal Error
 
-**Page fault** là sự kiện phát sinh khi truy cập bộ nhớ không thể hoàn tất ngay bằng ánh xạ/trạng thái hiện tại.
+A **page fault** occurs whenever a memory access cannot complete immediately under the current mapping/residency state.
 
-Các tình huống khác nhau:
+Different scenarios:
 
-| Tình huống | Có thể được OS xử lý? | Có nhất thiết đọc ổ đĩa? |
+| Scenario | Can the OS Resolve It? | Requires Disk I/O? |
 | --- | --- | --- |
-| Cần cấp một trang toàn số 0 | Có | Không |
-| Một trang tệp chưa có trong RAM | Có | Có thể cần I/O |
-| Ghi vào trang copy-on-write | Có | Không nhất thiết |
-| Trang nằm ở swap | Có nếu tài nguyên/thiết bị cho phép | Có thể cần đọc |
-| Đọc địa chỉ không ánh xạ | Thường không hợp lệ | Không |
-| Ghi trang chỉ đọc ngoài chính sách | Thường bị từ chối | Không |
-| Thực thi trang bị cấm execute | Thường bị từ chối | Không |
+| Need a fresh zero-filled page | Yes | No |
+| File-backed page not yet in RAM | Yes | May need I/O |
+| Write to a copy-on-write page | Yes | Not necessarily |
+| Page residing in swap | Yes if resources/device allow | May require swap read |
+| Read unmapped address | Normally invalid | No |
+| Write read-only page outside policy | Normally rejected | No |
+| Execute non-executable page | Normally rejected | No |
 
-### 11.1. Major và minor fault
+### 11.1. Major vs. Minor Faults
 
-Trong một số hệ điều hành/công cụ đo, **major fault** và **minor fault** phân biệt đường xử lý cần I/O lưu trữ so với không cần theo tiêu chí của công cụ đó. Không nên coi thuật ngữ của một hệ điều hành là chuẩn biểu diễn giống hệt trên mọi nền tảng.
+In some OSes and profiling tools, **major faults** vs. **minor faults** separate paths requiring backing-storage I/O from those resolved purely in memory according to tool definitions. Do not assume one OS's exact metric labels apply identically everywhere.
 
-### 11.2. Một fault hợp lệ có thể bị xem là cơ chế bình thường
+### 11.2. Valid Faults as Normal Operation
 
-Ví dụ khi chương trình lần đầu sử dụng một trang bộ nhớ đã được cấp một cách logic, hệ điều hành có thể cấp trang vật lý mới và đặt nội dung ban đầu thích hợp. Lệnh truy cập sau đó được tiếp tục.
+When a program first touches a logically allocated anonymous page, the OS may allocate a physical frame, initialize it cleanly, update the mapping, and resume the faulting instruction.
 
-### 11.3. Một fault bất hợp lệ là lỗi chương trình hoặc vi phạm quyền
+### 11.3. Invalid Faults Indicate Bugs or Access Violations
 
-Nếu mã cố truy cập NULL, địa chỉ treo hoặc vùng không có quyền, OS thường chuyển thành lỗi/trạng thái ngoại lệ cho tiến trình (ví dụ **SIGSEGV** ở một số hệ Unix). Chi tiết tín hiệu hoặc exception khác nhau theo hệ điều hành.
+Accessing `NULL`, dangling pointers, or unauthorized pages causes the OS to raise an error/signal (such as **`SIGSEGV`** on Unix-like systems). Exact signal names or exceptions differ across OSes.
 
-## 12. Demand paging: chỉ nạp khi cần
+## 12. Demand Paging: Loading Only When Needed
 
-**Demand paging** là chiến lược nạp/cấp trang khi được truy cập thay vì đưa toàn bộ dữ liệu tiềm năng vào RAM từ đầu.
+**Demand paging** loads or allocates pages upon access instead of preloading all potential data into RAM upfront.
 
-Ví dụ người dùng mở một chương trình có tệp thực thi lớn:
+Example: opening a large executable:
 
-1. Hệ điều hành thiết lập ánh xạ tệp thực thi và thư viện.
-2. Một số trang mã chưa được nạp vào RAM.
-3. CPU truy cập tới một trang chưa hiện diện.
-4. OS xử lý sự kiện và lấy trang cần thiết từ tệp hoặc nguồn thích hợp.
-5. Lệnh có thể tiếp tục khi trang sẵn sàng.
+1. The OS creates mappings for the executable and libraries.
+2. Unvisited code pages are not yet loaded into RAM.
+3. The CPU jumps into an unpresent page.
+4. The OS catches the fault and loads the needed page from disk or cache.
+5. Execution resumes once ready.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng truy cập trang ảo"] --> B{"Trang đã có thể dùng?"}
-    B -->|Có| C["Tiếp tục thực thi"]
-    B -->|Chưa| D["Page fault hợp lệ"]
-    D --> E["OS tìm nguồn / cấp khung nhớ"]
-    E --> F["Nạp hoặc khởi tạo trang"]
-    F --> G["Cập nhật ánh xạ"]
+    A["Application accesses virtual page"] --> B{"Page already usable?"}
+    B -->|Yes| C["Continue execution"]
+    B -->|No| D["Valid page fault"]
+    D --> E["OS locates source / allocates frame"]
+    E --> F["Load or zero-initialize page"]
+    F --> G["Update mapping"]
     G --> C
 ~~~
 
-### 12.1. Lợi ích
+### 12.1. Benefits
 
-- Giảm lượng I/O nạp trước đối với phần mã/dữ liệu không dùng.
-- Có thể khởi động ứng dụng mà chưa nạp toàn bộ tệp.
-- Cho phép ánh xạ tệp lớn và chỉ truy cập những vùng cần thiết.
+- Cuts upfront I/O for unused code and data paths.
+- Allows fast process startup before reading entire binaries.
+- Lets apps map huge files while touching only needed slices.
 
-### 12.2. Chi phí
+### 12.2. Costs
 
-Lần truy cập đầu có thể chậm do page fault và I/O. Nếu ứng dụng truy cập ngẫu nhiên rất nhiều trang trong tệp lớn, số lỗi trang và chi phí đọc thiết bị có thể đáng kể.
+First access pays page-fault and I/O latency. Random reads across huge mapped files can trigger heavy fault rates and device I/O.
 
-**Nạp theo nhu cầu cải thiện tính linh hoạt nhưng không biến truy cập dữ liệu chưa có thành miễn phí.**
+**Demand paging adds flexibility without making uncached access free.**
 
-## 13. Demand-zero: cấp trang mới và bảo mật dữ liệu
+## 13. Demand-Zero: Allocating Fresh Pages Securely
 
-Khi một chương trình yêu cầu vùng nhớ mới, hệ điều hành thường cần bảo đảm dữ liệu của tiến trình trước **không vô tình bị lộ** qua trang tái sử dụng.
+When a program allocates fresh anonymous memory, the OS must ensure **stale secrets from a prior process do not leak** through recycled physical frames.
 
-Một cơ chế phổ biến là cung cấp trang có nội dung **được khởi tạo về 0** theo hợp đồng của loại ánh xạ/cấp phát đó.
+A standard mechanism provides freshly **zero-initialized** pages per allocation contract.
 
-### 13.1. Vì sao quan trọng?
+### 13.1. Why Does This Matter?
 
-Nếu RAM vừa được dùng bởi tiến trình A được cấp cho B mà không có cơ chế khử nội dung phù hợp, B có thể đọc dữ liệu của A. Đây là vấn đề bảo vệ và riêng tư.
+If physical RAM freed by Process A were handed directly to Process B without scrubbing, B could inspect A's passwords or keys. Zeroing preserves isolation and privacy.
 
-### 13.2. Không đánh đồng mọi vùng nhớ với zero-initialized
+### 13.2. Do Not Equate All Memory with Zero-Initialized
 
-Trong C, một số phép cấp phát hoặc biến **không tự được khởi tạo bằng 0**, tùy loại đối tượng và API. Không được suy rằng mọi biến local hoặc buffer từ mọi allocator đều có dữ liệu ban đầu bằng 0.
+In C, certain allocations or variables (like `malloc` or uninitialized stack locals) **are not automatically zeroed** by the allocator/language. Never assume every heap buffer or local variable starts at zero across allocators and languages.
 
-### 13.3. Cấp phát logic chưa chắc đã dùng RAM ngay
+### 13.3. Logical Allocation Differs from Immediate RAM Consumption
 
-Một vùng địa chỉ có thể được dự trữ và hứa hẹn sử dụng theo chính sách OS trước khi mọi trang vật lý được cấp. Việc truy cập thực sự có thể gây page fault hợp lệ để hoàn tất cấp trang.
+Address ranges can be reserved and promised by OS policy before physical frames back every page. Touching pages triggers valid demand-zero faults to back them gradually.
 
-## 14. Copy-on-write: chia sẻ trước, sao chép khi ghi
+## 14. Copy-on-Write: Share First, Copy on Modify
 
-**Copy-on-write (COW)** giúp nhiều ngữ cảnh chia sẻ dữ liệu khi chỉ đọc, nhưng tạo bản riêng khi một bên cần ghi theo chính sách.
+**Copy-on-write (COW)** lets multiple contexts share read-only physical frames until one side writes, triggering a private copy per policy.
 
-Ví dụ hai tiến trình có trang nội dung ban đầu như nhau:
+Conceptual illustration:
 
 ~~~text
-Trước khi ghi:
+Before write:
 
-Tiến trình A: VA 0x2000 ---+
-                           +--> Trang vật lý P
-Tiến trình B: VA 0x2000 ---+
+Process A: VA 0x2000 ---+
+                        +--> Physical frame P
+Process B: VA 0x2000 ---+
 
-Khi B ghi (COW):
+When B writes (COW):
 
-A: VA 0x2000 -----------> Trang vật lý P
-B: VA 0x2000 -----------> Trang vật lý Q (bản sao đã sửa)
+A: VA 0x2000 -----------> Physical frame P
+B: VA 0x2000 -----------> Physical frame Q (modified copy)
 ~~~
 
-### 14.1. Các bước khái niệm
+### 14.1. Conceptual Steps
 
-1. Ban đầu hai ánh xạ dùng chung trang theo chế độ COW.
-2. Một tiến trình cố ghi.
-3. Truy cập ghi kích hoạt cơ chế fault/COW.
-4. OS cấp khung mới và sao chép nội dung cần thiết.
-5. Ánh xạ của tiến trình ghi chuyển tới bản riêng, với quyền phù hợp.
-6. Truy cập ghi được thử lại hoặc hoàn tất theo cơ chế hệ thống.
+1. Both mappings initially reference frame P read-only/COW.
+2. One process attempts a write.
+3. The write triggers a protection/COW fault.
+4. The OS allocates frame Q and copies contents.
+5. The writer's mapping updates to Q with write permission.
+6. The write retries or completes cleanly.
 
-### 14.2. Khi nào COW hữu ích?
+### 14.2. When Is COW Useful?
 
-- Tạo tiến trình con bằng mô hình giống **fork** trong hệ điều hành Unix-like.
-- Quản lý các ánh xạ riêng của tệp.
-- Tối ưu một số thao tác chụp trạng thái/chia sẻ dữ liệu.
+- Spawning child processes via Unix-like **`fork`**.
+- Managing private file-backed mappings.
+- Snapshot/checkpoint memory optimizations.
 
-### 14.3. COW không phải đồng bộ chia sẻ ghi
+### 14.3. COW Does Not Propagate Writes Across Processes
 
-Nếu hai tiến trình có bản COW riêng, thay đổi của B **không tự xuất hiện** trong bản riêng của A. Cần phân biệt COW với shared-memory mapping cho phép nhiều bên nhìn thấy cùng những thay đổi.
+Once COW makes a private copy, B's writes **do not appear** inside A's address space. Distinguish COW private mappings from shared-memory mappings intended for cross-process visibility.
 
-## 15. File-backed mapping và page cache
+## 15. File-Backed Mappings and the Page Cache
 
-**File-backed mapping** ánh xạ nội dung của tệp vào không gian địa chỉ để chương trình có thể đọc/ghi theo cách truy cập bộ nhớ, phụ thuộc API và quyền.
+A **file-backed mapping** maps file bytes into a virtual address space so programs read/write via memory accesses depending on APIs and permissions.
 
 ~~~mermaid
 flowchart TD
-    FILE["Tệp trên thiết bị lưu trữ"] --> CACHE["Trang cache/buffer trong RAM"]
-    CACHE --> MAPA["Ánh xạ ảo của tiến trình A"]
-    CACHE --> MAPB["Ánh xạ ảo của tiến trình B"]
+    FILE["File on storage device"] --> CACHE["Cache / buffer pages in RAM"]
+    CACHE --> MAPA["Process A virtual mapping"]
+    CACHE --> MAPB["Process B virtual mapping"]
 ~~~
 
-Sơ đồ chỉ mô tả trường hợp nhiều tiến trình có thể dùng chung các trang phù hợp; **không phải mọi ánh xạ đều dùng cùng trang có thể ghi**.
+This illustrates shared read/page-cache scenarios; **not every mapping shares writable pages**.
 
-### 15.1. Page cache của OS khác cache CPU
+### 15.1. OS Page Cache vs. CPU Cache
 
-- **Cache CPU:** giữ cache line dữ liệu/lệnh gần CPU để giảm truy cập RAM.
-- **Page cache:** dùng RAM để giữ nội dung tệp/trang phục vụ I/O, giảm số lần đọc thiết bị.
+- **CPU cache:** keeps hot cache lines close to CPU cores to cut RAM latency.
+- **Page cache:** uses RAM to cache file pages/blocks for I/O, cutting storage reads.
 
-Một thao tác đọc tệp có thể không cần đọc SSD nếu trang tệp đã nằm trong page cache.
+A file read can hit memory speed with zero SSD reads if the page already sits in the page cache.
 
-### 15.2. Shared và private mapping
+### 15.2. Shared vs. Private Mappings
 
-Theo API/nền tảng cụ thể, một ánh xạ có thể có:
+Depending on OS/API, a mapping can be:
 
-- **Shared:** những thay đổi được chia sẻ/đồng bộ theo quy tắc ánh xạ và hệ điều hành.
-- **Private:** thay đổi có thể sử dụng COW và không ghi ngược tệp như một thay đổi shared.
+- **Shared:** modifications propagate and sync to the underlying file per OS rules.
+- **Private:** modifications trigger COW without writing back to the underlying file as a shared edit.
 
-Không nên suy ra **mọi thay đổi qua mmap tự động được ghi bền vững ngay xuống ổ đĩa**.
+Never assume **every write to a shared `mmap` persists instantly to disk on every byte store**.
 
-### 15.3. Tệp bị thay đổi khi đang ánh xạ
+### 15.3. Concurrent File Modification While Mapped
 
-Nếu tiến trình khác đổi kích thước hoặc ghi vào tệp trong khi nó được ánh xạ, hành vi quan sát được và nguy cơ lỗi phụ thuộc OS/API, đồng bộ và phạm vi truy cập. Với dữ liệu cần nhất quán, phải có **hợp đồng về phiên bản và đồng bộ**.
+If another process truncates or overwrites a mapped file concurrently, observable behavior and faults depend on OS/API semantics and synchronization. Shared mutable data needs clear **versioning and synchronization contracts**.
 
-## 16. Quyền đọc, ghi và thực thi
+## 16. Read, Write, and Execute Permissions
 
-Bộ nhớ ảo thường có các thuộc tính bảo vệ như:
+Virtual memory entries enforce protection attributes such as:
 
-- **R – Read:** đọc dữ liệu.
-- **W – Write:** thay đổi dữ liệu.
-- **X – Execute:** thực thi lệnh nằm trong trang.
-- **User/Supervisor:** hạn chế truy cập theo chế độ đặc quyền.
-- Những thuộc tính khác tùy ISA/OS.
+- **R – Read:** reading data.
+- **W – Write:** modifying data.
+- **X – Execute:** executing machine instructions on the page.
+- **User/Supervisor:** restricting access by CPU privilege level.
+- Architecture/OS-specific bits.
 
-Ví dụ bố trí mục đích:
+Illustrative purpose-based layout:
 
-| Vùng | Quyền điển hình | Lý do |
+| Region | Typical Permissions | Rationale |
 | --- | --- | --- |
-| Mã ứng dụng | R–X | Cho phép thực thi, không cho ghi tùy ý |
-| Dữ liệu có thể thay đổi | R–W | Đọc/ghi, không thực thi |
-| Dữ liệu hằng | R– | Không ghi hoặc thực thi theo cấu hình |
-| Vùng chưa ánh xạ | Không có | Truy cập cần bị từ chối |
-| Guard page | Không truy cập thông thường | Phát hiện vượt vùng/stack tùy thiết kế |
+| Application code | R–X | Executable without arbitrary modification |
+| Mutable data | R–W | Readable/writable, non-executable |
+| Constant data | R– | Neither writable nor executable per config |
+| Unmapped region | None | All accesses fail |
+| Guard page | No normal access | Detects stack/region overflow per design |
 
-**Đây là chính sách điển hình, không phải quyền cố định của mọi vùng trong mọi hệ điều hành.**
+**These are common conventions, not immutable permissions across all OSes and regions.**
 
-### 16.1. Vì sao cấm ghi mã?
+### 16.1. Why Forbid Writing Code Pages?
 
-Nếu một tiến trình có lỗi ghi ngoài phạm vi hoặc bị khai thác, giới hạn quyền ghi vào vùng mã có thể giảm khả năng thay đổi trực tiếp các chỉ thị đang thực thi.
+Blocking write access on code regions makes it harder for out-of-bounds bugs or exploits to overwrite running instructions directly.
 
-### 16.2. Vì sao cấm thực thi dữ liệu?
+### 16.2. Why Forbid Executing Data Pages?
 
-Nếu dữ liệu không có quyền execute, phần cứng có thể từ chối việc nhảy để thực thi bytes trong vùng đó. Đây là một lớp giảm thiểu rủi ro với một số kiểu khai thác.
+Without execute permission, hardware rejects instruction fetches jumping into data buffers—an important mitigation against classic code-injection exploits.
 
-### 16.3. Quyền ở trang không thay thế kiểm tra nghiệp vụ
+### 16.3. Page Permissions Never Replace Business Authorization
 
-Một API có thể được phép đọc RAM chứa thông tin người học nhưng vẫn phải kiểm tra **người dùng hiện tại có quyền xem hồ sơ ấy không**. Bảo vệ bộ nhớ ở tầng OS không tự triển khai phân quyền dữ liệu ứng dụng.
+An API permitted to read RAM containing student profiles still must check **whether the logged-in user is allowed to view that profile**. OS page protection does not implement application authorization.
 
-## 17. Nguyên tắc W^X và các trường hợp đặc biệt
+## 17. W^X and Special Cases
 
-**W^X (Write XOR Execute)** là nguyên tắc cố tránh một vùng nhớ vừa **được ghi** vừa **được thực thi** cùng lúc theo chính sách bảo vệ.
+**W^X (Write XOR Execute)** avoids letting any memory page be simultaneously **writable** and **executable** under protection policies.
 
-Ý tưởng:
+Idea:
 
 ~~~text
-Trang mã:    đọc + thực thi, không ghi
-Trang dữ liệu: đọc + ghi, không thực thi
+Code pages: read + execute, no write
+Data pages: read + write, no execute
 ~~~
 
-### 17.1. Lợi ích
+### 17.1. Benefits
 
-Giảm khả năng biến dữ liệu do chương trình ghi thành mã máy được thực thi ngay, hỗ trợ bảo vệ trước một số loại lỗi và khai thác.
+Reduces the ability to inject bytes into writable data buffers and immediately jump to execute them as machine code.
 
-### 17.2. JIT cần làm gì?
+### 17.2. What About JIT Compilers?
 
-Runtime có JIT có thể cần **tạo mã máy ở thời gian chạy**. Một hướng là ghi mã vào vùng có quyền ghi, sau đó chuyển sang quyền thực thi theo API và chính sách OS; cũng có thiết kế khác cho môi trường nhiều luồng và phần cứng.
+JIT runtimes generate **machine code dynamically at runtime**. One pattern writes code into a writable buffer, then switches permissions to executable via OS APIs (or uses dual mappings with separate permissions in multi-threaded/hardened setups).
 
-Không nên dùng JIT làm lý do để cấp quyền **RWX rộng và kéo dài** cho mọi dữ liệu.
+Never use JIT as an excuse to mark all memory permanently **RWX**.
 
-### 17.3. W^X không phải bảo đảm tuyệt đối
+### 17.3. W^X Is Not an Absolute Guarantee
 
-Nó không tự chặn mọi lỗi điều khiển luồng, việc tái sử dụng đoạn mã hợp lệ hoặc lỗi logic. Cần kết hợp với an toàn bộ nhớ, ASLR, kiểm soát quyền và các lớp bảo vệ khác.
+It does not block control-flow hijacking via existing code reuse (like ROP) or application logic bugs. Combine W^X with memory safety, ASLR, privilege bounds, and secure coding.
 
-## 18. Phân tách user mode và kernel mode
+## 18. User Mode vs. Kernel Mode Separation
 
-CPU và hệ điều hành thường hỗ trợ **chế độ thực thi với mức đặc quyền khác nhau**.
+CPUs and operating systems enforce **distinct privilege levels**.
 
-- **User mode:** nơi ứng dụng thông thường chạy với quyền hạn chế.
-- **Kernel/supervisor mode:** nơi mã hệ điều hành thực hiện những thao tác có đặc quyền.
+- **User mode:** ordinary applications execute with restricted rights.
+- **Kernel/supervisor mode:** OS code performs privileged hardware and resource operations.
 
-### 18.1. System call
+### 18.1. System Calls
 
-Khi ứng dụng muốn mở tệp hoặc tạo socket, nó dùng giao diện hệ thống thay vì tự ý điều khiển phần cứng:
+When an application opens a file or socket, it uses system interfaces rather than touching hardware directly:
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng trong user mode"] --> CALL["System call / giao diện OS"]
-    CALL --> CHECK["Kernel xác minh và xử lý"]
-    CHECK --> FILE["Filesystem / driver / bộ nhớ"]
-    FILE --> RETURN["Trả kết quả hoặc lỗi"]
+    APP["Application in user mode"] --> CALL["System call / OS interface"]
+    CALL --> CHECK["Kernel validates and executes"]
+    CHECK --> FILE["Filesystem / drivers / memory"]
+    FILE --> RETURN["Return result or error"]
     RETURN --> APP
 ~~~
 
-### 18.2. Bảo vệ trang user/kernel
+### 18.2. User/Kernel Page Protection
 
-Những trang thuộc kernel có thể được ánh xạ/quản lý theo cách đặc biệt nhưng không cho mã user mode truy cập trực tiếp theo quy tắc bảo vệ. Chi tiết về bố trí và cơ chế tách ánh xạ kernel phụ thuộc kiến trúc và phiên bản OS.
+Kernel pages are mapped/managed with supervisor protections forbidding direct access from user mode. Exact layout and kernel unmapping mitigations vary across CPU architectures and OS versions.
 
-### 18.3. Lỗi trong kernel có hậu quả rộng
+### 18.3. Kernel Bugs Have Wide Blast Radius
 
-Một lỗi ghi vùng nhớ trong ứng dụng thường có thể chỉ ảnh hưởng tiến trình ấy, nếu hệ thống bảo vệ hoạt động đúng. Lỗi trong mã kernel/driver có đặc quyền cao có thể ảnh hưởng toàn bộ hệ thống.
+A memory corruption bug in an app typically impacts only that process when protections hold. A bug in privileged kernel or driver code can compromise the entire system.
 
-Điều này giải thích vai trò của **ranh giới đặc quyền và kiểm tra địa chỉ khi chuyển dữ liệu từ ứng dụng vào kernel**.
+That explains why **privilege boundaries and strict validation of user pointers passed to the kernel** are critical.
 
-## 19. ASLR: làm ngẫu nhiên bố trí địa chỉ
+## 19. ASLR: Randomizing Address Space Layout
 
-**Address Space Layout Randomization (ASLR)** thay đổi một số vị trí ánh xạ trong không gian địa chỉ giữa các lần chạy hoặc theo các quy tắc ngẫu nhiên hóa của hệ thống.
+**Address Space Layout Randomization (ASLR)** varies base locations of regions (stack, heap, libraries, executables) across runs or per OS randomization rules.
 
-Ví dụ cùng một chương trình có thể nạp thư viện vào các vị trí ảo khác nhau ở hai lần khởi chạy.
+For example, the same program loads shared libraries at different virtual addresses on two launches.
 
-### 19.1. Mục đích
+### 19.1. Purpose
 
-Một số cuộc tấn công cần biết trước địa chỉ của hàm, vùng mã hoặc đối tượng. Ngẫu nhiên hóa làm việc dự đoán địa chỉ khó hơn và hỗ trợ các biện pháp bảo vệ khác.
+Exploits often depend on predictable addresses of functions, gadgets, or buffers. Randomization breaks hardcoded address assumptions and reinforces other defenses.
 
-### 19.2. Những giới hạn
+### 19.2. Limitations
 
-- Mức ngẫu nhiên hóa phụ thuộc nền tảng, cấu hình và kích thước không gian địa chỉ.
-- Rò rỉ thông tin có thể làm lộ một số địa chỉ.
-- Không sửa được lỗi đọc/ghi ngoài phạm vi.
-- Không thay thế phân quyền, W^X hoặc kiểm thử bảo mật.
+- Entropy depends on platform, flags, and address-space width (32-bit vs. 64-bit).
+- Info-leak bugs can disclose randomized addresses.
+- Does not fix out-of-bounds reads/writes.
+- Does not replace access checks, W^X, or security testing.
 
-**ASLR là lớp giảm thiểu rủi ro, không phải bằng chứng hệ thống không còn lỗ hổng.**
+**ASLR is a mitigation layer, not proof of zero vulnerabilities.**
 
-### 19.3. Tác động tới gỡ lỗi
+### 19.3. Impact on Debugging
 
-Vị trí địa chỉ khác nhau giữa các lần chạy có thể làm việc so sánh địa chỉ tuyệt đối khó hơn. Công cụ gỡ lỗi thường dựa vào **symbol, offset, stack trace và thông tin ánh xạ** thay vì giả định các địa chỉ cố định.
+Shifting addresses across runs makes raw numeric pointer comparisons harder. Debuggers rely on **symbols, relative offsets, stack traces, and memory maps** rather than fixed hardcoded addresses.
 
-## 20. Guard page và bảo vệ stack
+## 20. Guard Pages and Stack Protection
 
-Một **guard page** là trang được thiết lập để phát hiện một số loại truy cập không hợp lệ, thường bằng cách để không ánh xạ hoặc không cấp quyền truy cập thông thường.
+A **guard page** is placed to trap specific invalid accesses—typically left unmapped or lacking normal permissions.
 
-### 20.1. Dùng gần stack
+### 20.1. Protecting Stack Boundaries
 
-Một số runtime/OS dùng guard page gần biên stack để phát hiện khi việc sử dụng stack tiến quá giới hạn. Khi chạm vùng ấy, hệ thống có thể phát sinh sự kiện lỗi hoặc có chính sách mở rộng stack phù hợp.
+Runtimes/OSes place a guard page near stack limits to detect overflow past allowed bounds. Touching it triggers a fault or stack-growth policy check.
 
-### 20.2. Đệ quy sâu
+### 20.2. Deep Recursion
 
 ~~~python
 def descend(n):
@@ -644,178 +644,178 @@ def descend(n):
         return 0
     return 1 + descend(n - 1)
 
-# descend(100000) có thể vượt giới hạn đệ quy/runtime.
+# descend(100000) can hit runtime recursion limits.
 ~~~
 
-Một chuỗi đệ quy quá sâu tạo nhiều ngữ cảnh gọi. Trong CPython, thường có **RecursionError** khi vượt giới hạn Python; một số mã native hoặc môi trường khác còn có nguy cơ vượt native stack.
+Deep recursion piles up call frames. CPython raises **`RecursionError`** at Python's limit; native code or low-level runtimes risk hitting the native stack guard page.
 
-### 20.3. Guard page không tự thay thế kiểm tra ranh giới
+### 20.3. Guard Pages Never Replace Bounds Checking
 
-Một lỗi ghi có thể đi ra ngoài phạm vi một object nhưng **vẫn nằm trong trang được phép ghi**. Phần cứng không biết ranh giới logic của từng phần tử mảng nếu chỉ bảo vệ ở mức trang.
+An out-of-bounds array write can corrupt an adjacent variable **inside the exact same writable page**. Hardware sees valid R–W page rights and raises no fault.
 
-Do đó cần **kiểm tra chỉ số, an toàn bộ nhớ và công cụ kiểm thử**, không chỉ guard page.
+Hence **bounds checks, memory-safe abstractions, and sanitizers** remain indispensable alongside guard pages.
 
-## 21. Cấp phát bộ nhớ: reserve, commit và sử dụng thực tế
+## 21. Memory Allocation: Reserve, Commit, and Actual Usage
 
-Một chương trình yêu cầu bộ nhớ thông qua runtime, allocator hoặc API hệ điều hành. Có nhiều bước khái niệm không nhất thiết diễn ra cùng lúc:
+Programs request memory through runtimes, allocators, or OS APIs across distinct conceptual phases:
 
-1. **Reserve/address range:** dành một khoảng địa chỉ ảo để vùng ấy không được gán cho mục đích khác.
-2. **Commit/backing:** thiết lập cam kết hoặc cơ chế cấp tài nguyên phù hợp theo chính sách OS.
-3. **Make resident:** đặt các trang vật lý cần thiết trong RAM.
-4. **Touch/use:** CPU thực sự đọc hoặc ghi dữ liệu, có thể kích hoạt demand paging.
-5. **Release:** bỏ ánh xạ, giảm tham chiếu hoặc trả tài nguyên theo hợp đồng.
+1. **Reserve / address range:** claim a virtual address range so nothing else gets assigned there.
+2. **Commit / backing:** establish OS resource backing per policy.
+3. **Make resident:** assign physical RAM frames.
+4. **Touch / use:** CPU reads/writes bytes, triggering demand paging if needed.
+5. **Release:** unmap, drop references, or return pages per contract.
 
-Những tên gọi **reserve** và **commit** xuất hiện rõ trong một số API nền tảng, nhưng ý nghĩa và chính sách cấp phát cụ thể **không giống hệt giữa Windows, Linux và các runtime**.
+Terms like **reserve** and **commit** appear explicitly in some OS APIs, yet exact semantics and overcommit policies **differ across Windows, Linux, and language runtimes**.
 
-### 21.1. Mã chỉ dự trữ địa chỉ chưa chắc tiêu thụ từng ấy RAM
+### 21.1. Reserved Virtual Space Does Not Equal Consumed RAM
 
-Một tiến trình có thể có vùng địa chỉ ảo rất lớn nhưng chỉ một phần trang đã được cấp và cư trú. Vì vậy **virtual size không bằng resident set size**.
+A process can hold a multi-gigabyte virtual address space with only a small fraction paged into physical frames. Hence **virtual size does not equal resident set size**.
 
-### 21.2. Bộ cấp phát của ngôn ngữ có tầng riêng
+### 21.2. Language Allocators Add Their Own Layer
 
-Ví dụ:
+Example:
 
 ~~~python
 values = [0] * 1000
 ~~~
 
-Python tạo một list và quản lý đối tượng theo runtime. Nó **không trực tiếp tương đương** một yêu cầu OS cấp đúng 1000 trang, cũng không bảo đảm mỗi phần tử dùng bộ nhớ của một số nguyên máy liền kề như mảng C.
+Python constructs a list of object references per runtime memory layout. It neither translates straight to 1,000 OS pages nor packs raw machine integers contiguously like a C `int[]` array.
 
-### 21.3. Bộ nhớ được giải phóng chưa chắc về OS ngay
+### 21.3. Freed Application Objects Do Not Always Drop OS RSS Immediately
 
-Allocator có thể giữ vùng nhớ để tái sử dụng cho những lần cấp phát sau. Do đó sau khi xóa object, **RSS của tiến trình không nhất thiết giảm tức thì**. Phải phân biệt:
+Allocators commonly retain freed chunks in user-space arenas for fast reuse. After deleting objects, **process RSS may stay unchanged**. Distinguish:
 
-- Đối tượng không còn dùng được theo ngôn ngữ.
-- Bộ cấp phát có thể tái sử dụng khối.
-- Hệ điều hành đã thu hồi trang vật lý.
+- Objects unreachable in the language runtime.
+- Blocks free inside the user-space allocator.
+- Physical pages actually reclaimed by the OS.
 
-## 22. Virtual size, resident set, shared và swap
+## 22. Virtual Size, Resident Set, Shared Pages, and Swap
 
-Khi công cụ theo dõi tài nguyên báo một tiến trình “dùng bộ nhớ”, cần hỏi nó đang đo chỉ số gì.
+Whenever monitoring reports a process "using memory," ask which metric it measures.
 
-| Chỉ số khái niệm | Câu hỏi trả lời | Điều không thể tự suy ra |
+| Conceptual Metric | What It Measures | What You Cannot Infer Directly |
 | --- | --- | --- |
-| **Virtual size** | Tổng vùng địa chỉ ảo được ánh xạ/dự trữ theo công cụ | Không bằng toàn bộ RAM đã dùng |
-| **Resident set (RSS)** | Những trang của tiến trình đang cư trú trong RAM theo cách đếm | Không phải mọi trang đều thuộc riêng tiến trình |
-| **Private memory** | Dữ liệu không được chia sẻ theo chính sách đo | Không đồng nghĩa tất cả sẽ tồn tại mãi |
-| **Shared pages** | Trang có thể được nhiều tiến trình ánh xạ | Không thể cộng RSS mọi tiến trình để tính chính xác RAM toàn máy |
-| **Committed memory** | Tài nguyên được hệ thống hứa/cam kết theo chính sách | Cách tính tùy OS |
-| **Swap usage** | Trang/dữ liệu liên quan đến cơ chế swap | Không trực tiếp chứng minh mọi lần truy cập đang chậm |
+| **Virtual size** | Total mapped/reserved virtual range per tool | Does not equal physical RAM used |
+| **Resident set (RSS)** | Process pages currently resident in RAM per tool | Not all pages are exclusively owned by this process |
+| **Private memory** | Unshared pages per tool accounting | Not necessarily pinned permanently |
+| **Shared pages** | Pages mapped by multiple processes | Summing RSS across processes overcounts physical RAM |
+| **Committed memory** | Resources promised/backed by OS policy | Accounting varies by OS |
+| **Swap usage** | Pages pushed to or backed by swap | Does not directly prove every access is currently slow |
 
-### 22.1. Vì sao cộng RSS nhiều tiến trình có thể sai?
+### 22.1. Why Summing RSS Across Processes Overcounts
 
-Các tiến trình cùng dùng thư viện hoặc file-backed page có thể được tính trong RSS của nhiều tiến trình. Cộng trực tiếp có thể **đếm lặp những trang vật lý chia sẻ**.
+Processes sharing libraries or page-cache pages each include those frames in their own RSS. Summing RSS **double-counts shared physical frames**.
 
-### 22.2. RSS thấp chưa chắc hiệu năng tốt
+### 22.2. Low RSS Does Not Always Mean Fast Performance
 
-Một tiến trình truy cập nhiều trang tệp nhưng liên tục phải nạp lại do cache bị thu hồi có thể có RSS không quá lớn mà vẫn **chịu I/O đắt**.
+A process touching large files whose pages keep getting evicted from cache may show modest RSS while suffering **heavy disk I/O latency**.
 
-### 22.3. Cần xem cả hệ thống
+### 22.3. Inspect Whole-System Context
 
-Muốn kết luận thiếu RAM, hãy quan sát **memory pressure**, số page fault cần I/O, hoạt động swap và mức chờ tài nguyên, không chỉ một con số virtual size.
+To diagnose RAM scarcity, check **memory pressure**, major page faults, swap activity, and stall metrics rather than one raw virtual-size figure.
 
-## 23. Swapping và áp lực bộ nhớ
+## 23. Swapping and Memory Pressure
 
-**Swap** là cơ chế cho phép hệ thống chuyển hoặc lưu những trang/dữ liệu phù hợp sang vùng lưu trữ khác khi quản lý bộ nhớ, tùy OS và cấu hình.
+**Swap** allows the OS to move or back eligible memory pages on secondary storage depending on OS and configuration.
 
-### 23.1. Vì sao hệ điều hành cần thu hồi trang?
+### 23.1. Why Must the OS Reclaim Pages?
 
-RAM hữu hạn. Khi nhiều tiến trình cần trang hơn khả năng có sẵn, OS có thể:
+Physical RAM is finite. When demand exceeds capacity, the OS can:
 
-- Thu hồi các trang file-backed sạch và nạp lại khi cần.
-- Ghi lại các trang bẩn theo chính sách.
-- Chuyển những trang phù hợp sang swap.
-- Nén trang trong một số môi trường.
-- Giới hạn hoặc chấm dứt tiến trình theo chính sách khi thiếu tài nguyên.
+- Drop clean file-backed pages and reload them if touched later.
+- Flush dirty pages per writeback policies.
+- Move eligible anonymous pages to swap.
+- Compress pages in RAM in some configurations.
+- Throttle or kill processes under policy when exhausted.
 
-### 23.2. Swap không phải RAM vật lý tương đương
+### 23.2. Swap Is Not Equal to Physical RAM Speed
 
-Thiết bị lưu trữ thường có độ trễ khác đáng kể so với RAM. Chương trình truy cập trang phải lấy lại từ swap có thể chờ lâu.
+Storage devices carry vastly higher latency than DRAM. Faulting pages back from slow swap stalls execution severely.
 
-### 23.3. Ví dụ một vòng lặp truy cập trang
+### 23.3. A Thrashing Loop
 
 ~~~text
-Tập dữ liệu đang hoạt động: rất lớn
-RAM khả dụng: nhỏ hơn tập dữ liệu
-Chương trình liên tục truy cập các trang đã bị thu hồi
-→ Nạp lại / thu hồi trang liên tục
-→ Nhiều thời gian chờ I/O hơn thời gian xử lý hữu ích
+Active working set: very large
+Available physical RAM: smaller than working set
+Program repeatedly touches evicted pages
+→ Constant eviction and reload I/O
+→ Far more I/O wait than useful compute
 ~~~
 
-Tình trạng nghiêm trọng này thường được gọi là **thrashing**.
+This severe collapse is called **thrashing**.
 
-### 23.4. Không có swap không đồng nghĩa không thiếu RAM
+### 23.4. Having No Swap Does Not Prevent Running Out of RAM
 
-Một hệ thống không cấu hình swap vẫn có thể thiếu bộ nhớ và buộc thu hồi cache, từ chối cấp phát hoặc chấm dứt tiến trình. Ngược lại, một hệ thống có swap không nhất thiết đang thrashing.
+Systems with swap disabled still run out of memory, triggering cache eviction, failed allocations, or OOM kills. Conversely, non-zero swap usage does not mean a machine is thrashing.
 
-## 24. Thay thế trang và tập làm việc (working set)
+## 24. Page Replacement and Working Sets
 
-Một hệ điều hành phải quyết định **trang nào nên giữ trong RAM** khi không đủ không gian cho tất cả dữ liệu có thể truy cập.
+The OS must choose **which pages stay in RAM** when not everything fits.
 
-**Working set** là tập trang mà chương trình tích cực dùng trong một khoảng hoạt động/thời gian được xét.
+A **working set** is the set of pages actively referenced by a program over a given execution window.
 
-### 24.1. Hai hiện tượng cục bộ
+### 24.1. Two Locality Principles
 
-- **Temporal locality:** trang vừa truy cập có khả năng được dùng lại sớm.
-- **Spatial locality:** địa chỉ lân cận thường được dùng gần nhau.
+- **Temporal locality:** recently accessed pages are likely to be reused soon.
+- **Spatial locality:** nearby addresses tend to be accessed close in time.
 
-Chính sách thay thế trang cố tận dụng các đặc tính này.
+Page replacement algorithms exploit these patterns.
 
-### 24.2. FIFO, LRU và clock
+### 24.2. FIFO, LRU, and Clock
 
-| Ý tưởng | Cách chọn ứng viên | Đánh đổi |
+| Idea | Eviction Candidate | Tradeoffs |
 | --- | --- | --- |
-| **FIFO** | Trang được đưa vào sớm nhất | Đơn giản nhưng không hiểu mức dùng gần đây |
-| **LRU lý tưởng** | Trang lâu nhất chưa được truy cập | Cần theo dõi thứ tự truy cập, chi phí metadata |
-| **Clock/second-chance** | Dùng thông tin truy cập gần đây và vòng quét | Xấp xỉ tính cục bộ với chi phí thực tế phù hợp |
-| **Chính sách OS hiện đại** | Nhiều danh sách, tín hiệu truy cập và mục tiêu khác | Phụ thuộc kernel và workload |
+| **FIFO** | Oldest loaded page | Simple, ignores recent reuse |
+| **Ideal LRU** | Least recently accessed page | Requires tracking exact access order; costly metadata |
+| **Clock / second-chance** | Scans accessed bits circularly | Approximates locality with practical overhead |
+| **Modern OS policies** | Multi-list queues, aging heuristics, workload signals | Kernel- and version-specific |
 
-Không nên khẳng định OS thực tế “chỉ dùng LRU chính xác” nếu không xét phiên bản và thiết kế kernel.
+Never claim every real OS uses "pure exact LRU" without checking kernel design.
 
-### 24.3. Trang sạch và trang bẩn
+### 24.3. Clean vs. Dirty Pages
 
-- **Clean page:** có thể bỏ khỏi RAM và tái tạo/nạp lại từ nguồn phù hợp mà không cần ghi phần thay đổi chưa lưu.
-- **Dirty page:** có thay đổi cần được xử lý theo chính sách ghi lại trước khi có thể thu hồi theo cách đó.
+- **Clean page:** matches backing store, so it can be dropped immediately without disk writes.
+- **Dirty page:** modified in RAM and must be written back before its frame can be reused safely.
 
-Thu hồi trang bẩn có thể phát sinh thêm I/O ghi.
+Evicting dirty pages incurs extra write I/O.
 
-## 25. Bài toán FIFO và hiện tượng Belady
+## 25. FIFO Anomaly and Belady's Phenomenon
 
-Một ví dụ kinh điển cho thấy **nhiều khung RAM hơn không luôn làm giảm số page fault trong mọi thuật toán thay thế trang**.
+A classic example proves **more physical frames do not reduce page faults under every replacement policy**.
 
-Chuỗi tham chiếu trang:
+Page reference string:
 
 ~~~text
 1, 2, 3, 4, 1, 2, 5, 1, 2, 3, 4, 5
 ~~~
 
-Với thuật toán **FIFO** kinh điển, không xét các cơ chế cache khác:
+With standard **FIFO**, ignoring external caches:
 
-| Số khung | Số lỗi trang FIFO |
+| Frames | FIFO Page Faults |
 | ---: | ---: |
 | 3 | 9 |
 | 4 | 10 |
 
-Hiện tượng **tăng số khung nhưng tăng lỗi trang** trong một số chuỗi tham chiếu gọi là **Belady's anomaly**.
+**Increasing frames yet increasing page faults** on certain reference strings is called **Belady's anomaly**.
 
-### 25.1. Vì sao xảy ra?
+### 25.1. Why Does It Happen?
 
-FIFO loại trang theo **thời điểm đưa vào**, không theo mức độ quan trọng hay tính cục bộ truy cập hiện tại. Một cách thay đổi số khung có thể làm thứ tự thay trang bất lợi.
+FIFO evicts strictly by **load order**, ignoring access recency or frequency. Different frame counts shift which page sits at the queue head when reused pages arrive.
 
-### 25.2. Không suy rộng sai
+### 25.2. Do Not Overgeneralize
 
-Đây là ví dụ cho **một thuật toán thay trang cụ thể**, không phải định luật rằng thêm RAM làm chương trình chậm hơn. Nhiều chính sách khác có đặc tính khác và hệ điều hành thực tế còn có nhiều tầng cache.
+This is a property of **a specific replacement algorithm (FIFO)**, not a rule that adding RAM slows computers down. Stack-based algorithms like LRU behave differently, and real OSes layer multiple caching policies.
 
-## 26. Mô phỏng FIFO page replacement bằng Python
+## 26. Simulating FIFO Page Replacement in Python
 
-Đoạn mã sau mô phỏng một bộ nhớ chỉ có **capacity khung** và một chuỗi VPN cần truy cập.
+The snippet below simulates fixed **`capacity` frames** over a sequence of VPN references.
 
 ~~~python
 from collections import deque
 
 def count_fifo_faults(reference_pages, capacity):
     if type(capacity) is not int or capacity <= 0:
-        raise ValueError("capacity phai la so nguyen duong")
+        raise ValueError("capacity must be a positive integer")
 
     frames = set()
     arrival_order = deque()
@@ -841,168 +841,168 @@ print(count_fifo_faults(references, 3))  # 9
 print(count_fifo_faults(references, 4))  # 10
 ~~~
 
-### 26.1. Tại sao dùng set và deque?
+### 26.1. Why Use `set` and `deque`?
 
-- **set:** kiểm tra một trang có trong tập khung hay không, trung bình O(1) trong mô hình hash thông dụng.
-- **deque:** lấy trang nhập sớm nhất ở đầu với chi phí O(1) theo mô hình cấu trúc dữ liệu.
+- **`set`:** checks residency in expected \(O(1)\) time under standard hash assumptions.
+- **`deque`:** pops the oldest loaded page in \(O(1)\) time.
 
-Với n lượt truy cập, mô hình giả định hash operation trung bình O(1) cho thời gian **O(n)** và không gian **O(capacity)**.
+Over `n` accesses, assuming \(O(1)\) hash operations, runtime is **\(O(n)\)** and space is **\(O(\text{capacity})\)**.
 
-### 26.2. Giới hạn mô phỏng
+### 26.2. Simulation Limits
 
-- Không phân biệt trang sạch/bẩn.
-- Không có chi phí I/O, TLB, quyền truy cập hay page cache.
-- Không có nhiều tiến trình cạnh tranh RAM.
-- Không có prefetch, huge page hoặc dữ liệu thực tế.
-- Dùng VPN như khóa nguyên trừu tượng.
+- Does not separate clean vs. dirty pages.
+- Omits I/O latency, TLBs, permissions, and page cache.
+- Models one isolated process with no competing workloads.
+- Omits prefetching, huge pages, or real memory contents.
+- Uses abstract integer VPN keys.
 
-Mã giúp hiểu **quy tắc thay thế**, không mô phỏng trọn vẹn virtual memory manager.
+This teaches **the replacement rule**, not a full virtual memory manager.
 
-## 27. TLB miss, page fault và cache miss: ba sự kiện khác nhau
+## 27. TLB Miss, Page Fault, and Cache Miss: Three Distinct Events
 
-Những thuật ngữ này thường bị trộn, nhưng đại diện cho **những tầng khác nhau**:
+Often conflated, these events occur at **different layers**:
 
-| Sự kiện | Cần tìm lại điều gì? | Có buộc đọc SSD? |
+| Event | What Needs to Be Found? | Forces an SSD Read? |
 | --- | --- | --- |
-| **TLB miss** | Bản dịch VA→PA | Không |
-| **CPU cache miss** | Cache line dữ liệu/lệnh | Không nhất thiết; thường tới tầng nhớ khác |
-| **Page fault** | Xử lý trạng thái/quyền trang không sẵn ngay | Tùy loại fault |
-| **File/page-cache miss** | Nội dung tệp chưa trong cache RAM | Có thể yêu cầu đọc lưu trữ |
+| **TLB miss** | VA→PA translation | No |
+| **CPU cache miss** | Data/instruction cache line | Not necessarily; hits lower cache or RAM |
+| **Page fault** | Handling unready mapping or permission check | Depends on fault kind |
+| **File / page-cache miss** | File page absent from RAM page cache | Typically requires storage read |
 
-### 27.1. Chuỗi có thể xảy ra
+### 27.1. Sequence Without a Page Fault
 
 ~~~text
-CPU cần địa chỉ ảo
+CPU needs virtual address
   -> TLB miss
-  -> Tra bảng trang hợp lệ trong RAM
-  -> Dịch ra địa chỉ vật lý
+  -> Walk valid page table in RAM
+  -> Translate to physical address
   -> CPU cache miss
-  -> Lấy cache line từ RAM
-  -> Đọc thành công
+  -> Fetch cache line from RAM
+  -> Read completes
 ~~~
 
-Trong ví dụ trên **không có page fault**, dù đã có hai kiểu cache miss.
+Here **zero page faults occurred**, despite two types of cache misses.
 
-### 27.2. Một chuỗi khác
+### 27.2. Sequence With a Major Page Fault
 
 ~~~text
-CPU truy cập VA
-  -> Trang file-backed chưa hiện diện
-  -> Page fault hợp lệ
-  -> OS đọc trang tệp vào RAM
-  -> Cập nhật ánh xạ
-  -> Truy cập được tiếp tục
+CPU accesses VA
+  -> File-backed page not resident
+  -> Valid page fault
+  -> OS reads file page from storage into RAM
+  -> Updates mapping
+  -> Access retries and completes
 ~~~
 
-Thời gian của ví dụ thứ hai có thể chịu **độ trễ lưu trữ**.
+This path pays **storage I/O latency**.
 
-### 27.3. Khi cần tối ưu
+### 27.3. Where to Optimize
 
-- TLB miss nhiều: xem bố trí bộ nhớ, working set và huge pages khi phù hợp.
-- CPU cache miss nhiều: xem tính cục bộ và cấu trúc dữ liệu.
-- Major page faults nhiều: xem áp lực RAM, file I/O và chiến lược nạp.
-- Protection faults: xem tính đúng và quyền của thao tác.
+- Frequent TLB misses: examine layout, working set size, and huge pages where suitable.
+- Frequent CPU cache misses: improve data locality and structures.
+- Frequent major page faults: check RAM pressure, file I/O, and access patterns.
+- Protection faults: fix pointer bugs or permission mismatches.
 
-Không thể sửa mọi vấn đề bằng cách tăng RAM hoặc tăng cache CPU.
+No single hardware upgrade fixes every bottleneck.
 
-## 28. Trang lớn (huge pages) và đánh đổi
+## 28. Huge Pages and Tradeoffs
 
-Nhiều kiến trúc hỗ trợ **nhiều kích thước trang**. Trang lớn có thể giúp một bản dịch TLB bao phủ nhiều byte hơn, giảm áp lực TLB cho tập dữ liệu lớn.
+Many architectures support **multiple page sizes**. Larger pages let a single TLB entry cover far more bytes, easing TLB pressure on huge datasets.
 
-### 28.1. Lợi ích tiềm năng
+### 28.1. Potential Benefits
 
-- Giảm số ánh xạ cần cho cùng kích thước vùng.
-- Giảm số entry TLB cần để bao phủ một dải nhớ lớn.
-- Có thể giảm chi phí một số thao tác quản lý trang.
+- Fewer page-table entries for large memory regions.
+- Wider TLB coverage with fewer TLB misses.
+- Reduced per-page management overhead in some workloads.
 
-### 28.2. Chi phí tiềm năng
+### 28.2. Potential Costs
 
-- **Lãng phí nội bộ:** cấp trang lớn dù chỉ dùng một phần nhỏ.
-- Khó tạo/giữ khối trang lớn liên tục theo chính sách hệ thống.
-- Chi phí COW, dirty tracking hoặc thu hồi có thể khác.
-- Không có lợi nếu workload nhỏ hoặc truy cập thưa.
+- **Internal fragmentation:** reserving a huge page when only a fraction is used.
+- Harder to allocate/retain contiguous huge frames under fragmentation.
+- Different COW, dirty-tracking, and reclaim granularity/costs.
+- Little or negative benefit for small or sparse workloads.
 
-### 28.3. Không bật huge pages theo cảm tính
+### 28.3. Never Enable Huge Pages Blindly
 
-Một database hoặc bộ xử lý mảng lớn có thể hưởng lợi, nhưng cần **benchmark và kiểm tra hỗ trợ của hệ điều hành/ứng dụng**. Các chế độ huge page tự động và thủ công có hành vi khác nhau theo nền tảng.
+Databases or scientific arrays may gain speed, yet always **benchmark and verify OS/application support**. Transparent vs. explicit huge pages behave differently across platforms.
 
-## 29. Phân mảnh bộ nhớ: nội bộ và bên ngoài
+## 29. Memory Fragmentation: Internal and External
 
-**Fragmentation** là tình trạng bộ nhớ bị dùng không hiệu quả do cách cấp phát.
+**Fragmentation** wastes usable memory due to allocation granularity and placement patterns.
 
-### 29.1. Internal fragmentation
+### 29.1. Internal Fragmentation
 
-Nếu một vùng cần 1 byte nhưng đơn vị cấp phát tối thiểu là một trang 4096 byte, phần chưa sử dụng trong đơn vị được cấp có thể được xem là lãng phí nội bộ ở mức mô hình ấy.
+If an allocation needs 1 byte while the minimum allocation unit is a 4096-byte page, the unused 4095 bytes inside that unit represent internal waste at that model layer.
 
-Không nên suy ra **mỗi object 1 byte trong Python tiêu thụ nguyên một trang riêng**, vì allocator có thể đặt nhiều object vào chung các trang.
+Do not assume **every 1-byte Python object consumes an entire 4 KiB OS page**, because runtime allocators pack many objects into shared arenas/pages.
 
-### 29.2. External fragmentation
+### 29.2. External Fragmentation
 
-Các khoảng trống riêng lẻ có thể đủ tổng dung lượng nhưng không tạo thành một khối liên tục phù hợp với yêu cầu cấp phát.
+Free gaps may total enough bytes overall yet fail to provide one contiguous region of requested size.
 
-### 29.3. Bộ nhớ ảo giúp, nhưng không loại bỏ mọi phân mảnh
+### 29.3. Virtual Memory Helps, Yet Never Eliminates Fragmentation
 
-Paging cho phép vùng ảo liên tục được ánh xạ vào nhiều khung vật lý không liền nhau, giảm yêu cầu liên tục vật lý của nhiều phép cấp phát. Tuy nhiên vẫn có phân mảnh ở allocator, trang lớn và những loại cấp phát cần tính liên tục.
+Paging maps contiguous virtual ranges onto non-contiguous physical frames, eliminating physical contiguity constraints for normal allocations. Still, fragmentation persists inside user allocators, huge-page pools, and contiguous DMA buffers.
 
-## 30. Shared memory và truyền dữ liệu giữa tiến trình
+## 30. Shared Memory and Inter-Process Data Transfer
 
-Hai tiến trình cách ly vẫn có thể **chia sẻ có kiểm soát** một vùng bộ nhớ.
+Two isolated processes can still **share a memory region under explicit control**.
 
 ~~~mermaid
 flowchart LR
-    A["Tiến trình A: vùng VA riêng"] --> S["Trang vật lý dùng chung"]
-    B["Tiến trình B: vùng VA riêng"] --> S
+    A["Process A: private VA region"] --> S["Shared physical pages"]
+    B["Process B: private VA region"] --> S
 ~~~
 
-### 30.1. Shared mapping không đồng nghĩa an toàn đồng thời
+### 30.1. Shared Mappings Do Not Guarantee Concurrent Safety
 
-Nếu A và B cùng cập nhật một biến trong shared memory, có thể gặp race condition. Cần giao thức đồng bộ như semaphore, mutex, atomic operation hoặc message passing tùy nền tảng.
+If A and B mutate a shared variable concurrently, data races occur. Cross-process synchronization via semaphores, mutexes, atomics, or message passing per platform contract is required.
 
-### 30.2. Shared memory khác gửi thông điệp
+### 30.2. Shared Memory vs. Message Passing
 
-- **Shared memory:** dữ liệu có thể được truy cập trực tiếp qua ánh xạ của nhiều tiến trình; cần quản lý tính nhất quán.
-- **Message passing:** trao đổi dữ liệu qua kênh/giao diện có hợp đồng chuyển giao; có thể phải sao chép hoặc tuần tự hóa.
+- **Shared memory:** processes read/write mapped bytes directly; requires strict consistency rules.
+- **Message passing:** exchanges payloads over explicit channels; incurs copies or serialization.
 
-Không có phương án nào luôn tốt nhất. Shared memory có thể tránh một số bản sao nhưng tăng độ phức tạp đồng bộ và quản lý vòng đời.
+Neither always wins. Shared memory cuts data copying at the price of harder synchronization and lifecycle management.
 
-### 30.3. Quyền và vòng đời
+### 30.3. Permissions and Lifetimes
 
-Việc một tiến trình có thể mở vùng dùng chung phụ thuộc quyền. Hệ thống cần định nghĩa ai tạo, ai được phép truy cập, khi nào thu hồi và cách phát hiện dữ liệu hỏng.
+Opening shared segments requires matching permissions. Systems must specify creation, access control, cleanup, and corruption recovery.
 
-## 31. fork, exec và copy-on-write trong một tiến trình con
+## 31. `fork`, `exec`, and Copy-on-Write in Child Processes
 
-Trên một số hệ điều hành Unix-like, **fork** tạo một tiến trình con có trạng thái địa chỉ ban đầu phù hợp với tiến trình cha. Một phần trang có thể được chia sẻ bằng **copy-on-write** để tránh sao chép toàn bộ dữ liệu ngay lập tức.
+On Unix-like systems, **`fork`** creates a child process inheriting initial address-space state from its parent, often sharing pages via **copy-on-write** to avoid immediate copying.
 
 ~~~text
-Trước fork:
-Parent -> các trang hiện có
+Before fork:
+Parent -> existing pages
 
-Sau fork:
-Parent -> trang P (COW)
-Child  -> trang P (COW)
+After fork:
+Parent -> page P (COW)
+Child  -> page P (COW)
 
-Child ghi trang:
-Parent -> trang P
-Child  -> bản sao trang Q
+Child writes page:
+Parent -> page P
+Child  -> private copy Q
 ~~~
 
-### 31.1. fork không đồng nghĩa sao chép mọi byte RAM ngay lập tức
+### 31.1. `fork` Does Not Eagerly Copy All RAM Bytes
 
-COW có thể trì hoãn chi phí sao chép cho tới khi có ghi. Tuy vậy việc tạo tiến trình vẫn có chi phí metadata, tài nguyên và xử lý hệ thống.
+COW defers page duplication until writes occur. Still, spawning a process incurs page-table, kernel-descriptor, and runtime overhead.
 
-### 31.2. exec là bước khác
+### 31.2. `exec` Is a Separate Step
 
-**exec** theo họ API Unix-like thay hình ảnh chương trình đang chạy trong một tiến trình bằng một chương trình khác theo hợp đồng hệ thống. Nó không phải đơn giản là “chạy thêm một hàm trong cùng chương trình”.
+Unix **`exec`** replaces the active program image inside the process with a new executable per OS contract—it is not simply "calling another function in the same binary."
 
-### 31.3. Không áp dụng y nguyên cho mọi hệ điều hành
+### 31.3. Never Copy One OS's Exact Model Everywhere
 
-Windows và các môi trường khác có mô hình tạo tiến trình/API riêng. Cần dùng tài liệu đúng nền tảng khi thiết kế code đa hệ điều hành.
+Windows and other OSes use distinct process creation APIs (`CreateProcess`, etc.). Consult target platform specifications for portable systems code.
 
-## 32. mmap trong Python: truy cập tệp theo ánh xạ
+## 32. `mmap` in Python: File Access via Memory Mapping
 
-Python cung cấp mô-đun **mmap** trên các hệ điều hành được hỗ trợ, cho phép ánh xạ tệp vào không gian địa chỉ.
+Python's standard **`mmap`** module maps files into virtual address space on supported OSes.
 
-Ví dụ đọc một tệp không rỗng, với những giả định rõ ràng:
+Example reading the prefix of a non-empty file with explicit validation:
 
 ~~~python
 import mmap
@@ -1010,7 +1010,7 @@ from pathlib import Path
 
 def read_prefix_with_mmap(path: str | Path, limit: int = 64) -> bytes:
     if type(limit) is not int or limit < 0:
-        raise ValueError("limit phai khong am")
+        raise ValueError("limit must be non-negative")
 
     with open(path, "rb") as stream:
         if stream.seek(0, 2) == 0:
@@ -1021,40 +1021,40 @@ def read_prefix_with_mmap(path: str | Path, limit: int = 64) -> bytes:
             return mapped[:limit]
 ~~~
 
-Đoạn mã cần môi trường Python có hỗ trợ **mmap** và tệp có kiểu/đặc điểm được API chấp nhận.
+This requires OS support for `mmap` and a file type supporting memory mapping.
 
-### 32.1. Một số điều đáng chú ý
+### 32.1. Important Caveats
 
-- **mmap** không có nghĩa toàn bộ tệp được nạp ngay vào RAM.
-- Truy cập trang có thể gây page fault/nạp theo nhu cầu.
-- Hành vi khi tệp bị sửa/cắt ngắn đồng thời cần được kiểm soát.
-- Mapping cần được đóng/giải phóng theo vòng đời.
-- Bảo vệ của mapping cần tương thích với quyền tệp và OS.
+- **`mmap`** does not load the entire file into RAM upfront.
+- Touching pages triggers demand-paged faults.
+- Concurrent truncation or external edits require careful handling.
+- Mappings must be closed/unmapped cleanly on lifecycle exit.
+- Mapping permissions must align with file open mode and OS policy.
 
-### 32.2. Khi nào có thể dùng mmap?
+### 32.2. When Does `mmap` Fit?
 
-- Đọc ngẫu nhiên nhiều vùng của tệp.
-- Chia sẻ dữ liệu theo cơ chế có kiểm soát.
-- Làm việc với tệp lớn theo phương thức truy cập phù hợp.
+- Random reads scattered across large files.
+- Controlled cross-process shared regions.
+- Suitable large-file access patterns.
 
-Nhưng mmap **không tự nhanh hơn read() cho mọi workload**. Chi phí page fault, tính cục bộ, kiểu truy cập và buffering đều quan trọng.
+Still, `mmap` **is not automatically faster than `read()` for every workload**. Fault overhead, locality, sequential prefetching, and buffering all decide performance.
 
-## 33. An toàn bộ nhớ: lỗi con trỏ khác lỗi phân quyền trang
+## 33. Memory Safety: Pointer Bugs Differ from Page Permissions
 
-Trong một số ngôn ngữ cho phép truy cập bộ nhớ trực tiếp, lỗi như **out-of-bounds**, **use-after-free** hoặc **dangling pointer** có thể dẫn đến hành vi không xác định, rò rỉ dữ liệu hoặc hỏng trạng thái.
+In languages allowing raw memory access, **out-of-bounds**, **use-after-free**, and **dangling pointer** bugs cause undefined behavior, leaks, or state corruption.
 
-### 33.1. Ví dụ C nguy hiểm
+### 33.1. Dangerous C Example
 
 ~~~c
 int* invalid_pointer(void) {
     int local_value = 42;
-    return &local_value; /* Địa chỉ đối tượng hết lifetime sau return. */
+    return &local_value; /* Object lifetime ends on return. */
 }
 ~~~
 
-Sau khi hàm trả về, đối tượng có thời gian sống tự động đã kết thúc. Truy cập qua con trỏ đó là không hợp lệ theo quy tắc ngôn ngữ.
+Once the function returns, automatic storage for `local_value` ends; dereferencing that pointer is undefined behavior.
 
-Một phương án khác là trả **giá trị**:
+Returning **by value** avoids that bug:
 
 ~~~c
 int valid_value(void) {
@@ -1063,404 +1063,403 @@ int valid_value(void) {
 }
 ~~~
 
-### 33.2. Vì sao OS không thể phát hiện mọi lỗi object?
+### 33.2. Why Can't the OS Catch Every Object Bug?
 
-Bảo vệ theo trang thường có độ hạt **một trang lớn hơn nhiều object**. Một phép ghi vượt giới hạn của mảng nhỏ có thể vẫn nằm trong trang được cấp quyền R–W. Phần cứng thấy quyền trang hợp lệ nhưng chương trình vẫn bị lỗi logic/bộ nhớ.
+Page protection operates at **page granularity (e.g., 4 KiB), far coarser than individual objects**. Writing past a small array's end often lands inside the exact same R–W page. Hardware approves the page permission while program logic corrupts adjacent objects.
 
-### 33.3. Cần nhiều lớp bảo vệ
+### 33.3. Layered Defenses Are Necessary
 
-- Ngôn ngữ và cấu trúc dữ liệu an toàn bộ nhớ khi phù hợp.
-- Kiểm tra giới hạn mảng và lifetime.
-- Công cụ như sanitizer trong môi trường phù hợp.
-- Kiểm thử trường hợp biên.
-- ASLR, W^X và các ranh giới bảo vệ hệ điều hành.
+- Memory-safe languages and containers where appropriate.
+- Explicit bounds and lifetime checks.
+- Sanitizers (ASan, UBSan, Valgrind) in test environments.
+- Edge-case testing.
+- ASLR, W^X, and OS isolation boundaries.
 
-**Bảo vệ bộ nhớ ảo không thay thế an toàn bộ nhớ ở cấp object.**
+**Virtual memory page protection never substitutes for object-level memory safety.**
 
-## 34. TLB trên nhiều lõi và việc thay đổi ánh xạ
+## 34. Multicore TLBs and Mapping Updates
 
-Khi OS đổi quyền hoặc ánh xạ trang, thông tin dịch địa chỉ đã cache trong các TLB có thể trở nên cũ.
+When the OS modifies page permissions or unmaps pages, stale translations cached in CPU TLBs become invalid.
 
-### 34.1. Vấn đề nhất quán bản dịch
+### 34.1. Translation Coherence Hazard
 
-Giả sử một trang trước đây R–W, nay bị thu hồi quyền ghi. Nếu một lõi vẫn dùng bản dịch cũ mà không tuân theo cơ chế làm mất hiệu lực phù hợp, quy tắc bảo vệ có thể bị vi phạm.
+Suppose a page changes from R–W to read-only. If another core keeps using a stale writable TLB entry without invalidation, protection guarantees break.
 
-### 34.2. TLB invalidation và shootdown
+### 34.2. TLB Invalidation and Shootdowns
 
-CPU/OS có những cơ chế để bảo đảm bản dịch cũ được xử lý khi cần. Trong hệ thống nhiều lõi, việc phối hợp vô hiệu hóa bản dịch trên các lõi liên quan thường được gọi là **TLB shootdown**.
+CPUs and kernels coordinate invalidating stale TLB entries across cores—commonly called a **TLB shootdown**.
 
-Đây có thể là một loại chi phí khi chương trình hoặc kernel **thường xuyên đổi ánh xạ/quyền trang**.
+Frequent page permission changes or unmappings can turn **TLB shootdowns** into noticeable multicore overhead.
 
-### 34.3. Không lập trình dựa vào chi tiết kiến trúc nếu không cần
+### 34.3. Rely on Clean System APIs
 
-Một ứng dụng Python hoặc backend thông thường nên dùng các API bộ nhớ có hợp đồng đúng. Chi tiết thanh ghi điều khiển TLB và thứ tự hàng rào bộ nhớ là nội dung chuyên sâu của kiến trúc hệ thống/OS kernel, không nên tự thay thế bằng giả định trong mã ứng dụng.
+Application code in Python or backend services should stick to stable memory APIs. Low-level TLB registers and memory barriers belong to systems/kernel engineering, not ad-hoc guesses in business code.
 
-## 35. NUMA: bộ nhớ vật lý không phải lúc nào cũng xa như nhau
+## 35. NUMA: Physical Memory Distance Is Not Always Uniform
 
-Trong các máy nhiều CPU socket hoặc hệ thống có kiến trúc phức tạp, **Non-Uniform Memory Access (NUMA)** có nghĩa một lõi có thể truy cập một số vùng RAM nhanh hơn hoặc với băng thông tốt hơn các vùng khác.
+On multi-socket or complex systems, **Non-Uniform Memory Access (NUMA)** means a CPU core accesses RAM attached to its local socket faster or at higher bandwidth than remote RAM.
 
-### 35.1. Bộ nhớ ảo che khuất vị trí vật lý
+### 35.1. Virtual Memory Hides Physical Placement
 
-Ứng dụng có thể thấy một không gian địa chỉ liên tục về logic, nhưng các trang vật lý có thể được cấp trên nhiều NUMA node với độ trễ khác nhau.
+Applications still see a flat logical virtual address space while backing physical frames sit across different NUMA nodes with varying latencies.
 
-### 35.2. Tác động hiệu năng
+### 35.2. Performance Impact
 
-Một chương trình đa luồng xử lý dữ liệu lớn có thể bị ảnh hưởng bởi vị trí đặt thread và trang nhớ. OS có chính sách cấp phát và lập lịch phù hợp, nhưng workload chuyên biệt có thể cần đo locality giữa CPU node và memory node.
+Memory-intensive multithreaded workloads depend on where threads run relative to their allocated RAM pages. OSes implement NUMA-aware allocation/scheduling, yet specialized workloads sometimes measure CPU-to-memory locality directly.
 
-### 35.3. Không tối ưu NUMA cho mọi script
+### 35.3. Don't Micro-Optimize NUMA Everywhere
 
-Một chương trình nhỏ hoặc workload chủ yếu chờ I/O có thể không nhận lợi ích đáng kể. Hãy đo trước khi thêm chính sách affinity và memory placement phức tạp.
+Small scripts or I/O-bound services gain nothing from complex NUMA pinning. Measure first before introducing affinity and NUMA placement rules.
 
-## 36. DMA, IOMMU và quyền thiết bị
+## 36. DMA, IOMMU, and Device Access Rights
 
-Thiết bị như card mạng hoặc bộ điều khiển lưu trữ có thể dùng **DMA** để chuyển dữ liệu giữa thiết bị và RAM mà CPU không chép từng byte.
+Peripherals such as network cards and storage controllers use **DMA** to transfer data directly to/from RAM without copying bytes through the CPU.
 
-Điều này tạo một câu hỏi bảo mật: **thiết bị được phép truy cập những vùng RAM nào?**
+This raises a security question: **which RAM pages may a device touch?**
 
-**IOMMU (Input/Output Memory Management Unit)** trong các hệ thống phù hợp có thể hỗ trợ dịch địa chỉ và hạn chế phạm vi truy cập DMA của thiết bị theo cấu hình OS.
+An **IOMMU (Input/Output Memory Management Unit)** on supported hardware translates device DMA addresses and restricts device memory access under OS configuration.
 
-### 36.1. Vì sao không đủ chỉ bảo vệ tiến trình bằng page table CPU?
+### 36.1. Why Aren't CPU Page Tables Enough Alone?
 
-Bảng trang dùng cho CPU không tự áp đặt cùng cách kiểm tra cho mọi yêu cầu DMA của mọi thiết bị. Cần các cơ chế bảo vệ ở đường I/O tương ứng.
+CPU page tables govern CPU instruction accesses, not device DMA bus transactions directly. Hardware/OS protection along the I/O path is required.
 
-### 36.2. IOMMU là một lớp, không phải phép bảo đảm tuyệt đối
+### 36.2. An IOMMU Is One Layer, Not Magic Immunity
 
-Cách sử dụng, hỗ trợ driver, chính sách và phần cứng quyết định mức bảo vệ. Kernel/driver vẫn cần lập trình đúng để tránh cấp phép sai hoặc quản lý bộ đệm sai.
+Actual protection depends on hardware support, IOMMU enablement, policies, and bug-free drivers managing DMA buffers properly.
 
-## 37. Mã ứng dụng, runtime và lỗi thiếu bộ nhớ
+## 37. Application Code, Runtimes, and Out-of-Memory Failures
 
-Ví dụ Python tạo một list rất lớn:
+Consider creating a giant Python list:
 
 ~~~python
 def make_flags(count):
     if type(count) is not int or count < 0:
-        raise ValueError("count phai la so nguyen khong am")
+        raise ValueError("count must be a non-negative integer")
     return [False] * count
 ~~~
 
-**Không nên gọi với count cực lớn trên hệ thống đang sử dụng**, vì một phép cấp phát như vậy có thể làm cạn bộ nhớ hoặc bị OS/runtime từ chối.
+**Never call this with huge `count` on a live shared machine**, as it can exhaust memory or fail allocation.
 
-### 37.1. Những kết quả có thể xảy ra
+### 37.1. Possible Outcomes
 
-Tùy hệ thống và thời điểm, chương trình có thể:
+Depending on OS and load, the process may:
 
-- Cấp phát thành công.
-- Nhận **MemoryError** hoặc lỗi từ allocator.
-- Bị OS giới hạn/chấm dứt khi áp lực bộ nhớ quá lớn.
-- Gây ảnh hưởng tới hiệu năng chung vì swap/thrashing.
+- Succeed.
+- Raise **`MemoryError`** or an allocator failure.
+- Be throttled or killed by the OS under memory pressure.
+- Degrade overall system speed via swapping/thrashing.
 
-Không có bảo đảm rằng mọi trường hợp thiếu bộ nhớ luôn được chuyển thành một exception Python có thể xử lý nhẹ nhàng.
+Never assume out-of-memory conditions always degrade gracefully into a catchable Python exception.
 
 ### 37.2. Overcommit
 
-Một số hệ điều hành có chính sách **overcommit** cho phép hứa hẹn nhiều bộ nhớ logic hơn khả năng RAM/swap thực bảo đảm tại thời điểm đó. Vì vậy **cấp phát trả thành công không phải bảo đảm mọi trang sẽ luôn có thể trở thành cư trú khi được chạm tới**.
+Some OSes enable **memory overcommit**, promising more virtual memory than physical RAM+swap currently guarantees. Hence **an allocation returning success never proves backing frames will always be available when later pages are touched**.
 
-### 37.3. Giới hạn tài nguyên
+### 37.3. Resource Limits
 
-Máy chủ có thể áp dụng giới hạn bộ nhớ qua cơ chế OS/container/cgroup hoặc dịch vụ quản lý. Một tiến trình bị kill vì vượt giới hạn riêng có thể xảy ra ngay cả khi toàn máy còn RAM.
+Servers enforce caps via OS, container, cgroup, or orchestrator limits. A process can be OOM-killed for exceeding its own container limit even while the host has plenty of free RAM.
 
-## 38. Virtual memory và database
+## 38. Virtual Memory and Databases
 
-Một DBMS dùng bộ nhớ cho nhiều loại dữ liệu:
+A DBMS uses memory across multiple pools:
 
-- Bộ đệm trang dữ liệu/chỉ mục.
-- Trạng thái truy vấn và cấu trúc tính toán.
-- Cache metadata.
-- Các vùng mapping và thư viện.
-- Bộ đệm ghi, WAL hoặc thành phần liên quan theo hệ thống.
+- Data and index page buffers.
+- Query execution state and sort/hash workspaces.
+- Metadata caches.
+- Executable mappings and libraries.
+- Write buffers, WAL buffers, and related subsystems.
 
-### 38.1. Page cache và buffer pool
+### 38.1. Page Cache vs. Buffer Pool
 
-Một DBMS có thể tự quản lý **buffer pool**, trong khi OS cũng quản lý page cache tùy cách I/O được triển khai. Điều này có thể tạo những tương tác về dung lượng bộ nhớ và đường đọc/ghi.
+A DBMS often manages its own **buffer pool**, while the OS also manages its page cache depending on file I/O flags (`O_DIRECT` vs. buffered I/O). This affects double-buffering, RAM budgets, and write ordering.
 
-Không nên giả định mọi DBMS dùng cùng một chiến lược cache hay luôn đi qua page cache như nhau.
+Never assume every DBMS uses identical caching strategies or identical OS page-cache paths.
 
-### 38.2. Thiếu RAM ảnh hưởng tới query như thế nào?
+### 38.2. How Low RAM Hurts Queries
 
-Nếu tập chỉ mục và trang dữ liệu nóng không vừa trong RAM:
+When hot indexes and data pages no longer fit in RAM:
 
-- Truy vấn có thể cần thêm I/O.
-- Lập kế hoạch thực thi có thể tạo dữ liệu tạm trên ổ.
-- Cache miss và pressure tăng.
-- Throughput và latency thay đổi.
+- Queries trigger extra storage I/O.
+- Execution plans spill temporary sorts/hashes to disk.
+- Cache misses and memory pressure rise.
+- Throughput drops and tail latency spikes.
 
-### 38.3. Tách vấn đề đúng tầng
+### 38.3. Fix the Right Layer
 
-Một query chậm có thể do **thiếu chỉ mục, thứ tự join, thống kê kém hoặc lock**; tăng RAM không thay thế tối ưu thuật toán truy vấn. Ngược lại, truy vấn tốt vẫn có thể chậm khi RAM quá ít để giữ working set cần thiết.
+A slow query may stem from **missing indexes, bad join order, stale statistics, or lock contention**; buying more RAM never fixes bad query logic. Conversely, even well-tuned queries slow down if RAM cannot hold the active working set.
 
-## 39. Trường hợp thực tế: server đọc tệp lớn
+## 39. Real-World Case: Server Reading a Large File
 
-Giả sử một API mở tệp 8 GiB và trả về một phần nhỏ cho client.
+Suppose an API reads an 8 GiB file and returns only its small prefix to clients.
 
-### Cách làm không phù hợp
+### Unsuitable Approach
 
 ~~~python
 def get_prefix_bad(path, size=1024):
     with open(path, "rb") as stream:
-        data = stream.read()    # Có thể yêu cầu rất nhiều RAM.
+        data = stream.read()    # May demand huge amounts of RAM.
     return data[:size]
 ~~~
 
-Hàm có thể nạp toàn bộ tệp vào một đối tượng bytes dù chỉ cần 1024 byte.
+This tries loading all 8 GiB into one `bytes` object just to slice 1024 bytes.
 
-### Cách phù hợp hơn
+### Better Approach
 
 ~~~python
 def get_prefix(path, size=1024):
     if type(size) is not int or size < 0:
-        raise ValueError("size phai khong am")
+        raise ValueError("size must be non-negative")
     with open(path, "rb") as stream:
         return stream.read(size)
 ~~~
 
-### 39.1. So sánh chi phí
+### 39.1. Cost Comparison
 
-Với tệp N byte, số byte cần trả k nhỏ hơn nhiều N:
+For an `N`-byte file and small `k << N`:
 
-- Cách đầu có thể giữ O(N) dữ liệu trong không gian ứng dụng.
-- Cách sau có thể chỉ tạo kết quả O(k) trong ứng dụng theo API đọc.
-- Chi phí OS page cache và thiết bị còn phụ thuộc môi trường.
+- The first pulls `O(N)` bytes into application memory.
+- The second allocates only `O(k)` bytes in application memory per API read.
+- OS page-cache and device costs depend on environment and prefetching.
 
-### 39.2. Bảo vệ endpoint
+### 39.2. Securing the Endpoint
 
-Ngoài việc đọc đúng k byte, API cần kiểm soát:
+Beyond reading only `k` bytes, the API must still enforce:
 
-- Quyền đọc tệp.
-- Giới hạn k để tránh yêu cầu rất lớn.
-- Thời gian và số request đồng thời.
-- Đường dẫn đầu vào, tránh truy cập file ngoài phạm vi cho phép.
-- Phiên bản tệp nếu dữ liệu thay đổi trong lúc yêu cầu đang chạy.
+- File authorization checks.
+- Upper bounds on `k` to stop oversized requests.
+- Timeouts and concurrency caps.
+- Path validation preventing path traversal outside allowed roots.
+- File versioning/consistency if files mutate mid-request.
 
-Bộ nhớ ảo bảo vệ tiến trình nhưng **không thực thi hộ chính sách truy cập tệp hoặc logic API**.
+Virtual memory isolates processes, **without enforcing application file policies or API bounds**.
 
-## 40. Tối ưu và quan sát: đo gì trước?
+## 40. Optimizing and Observing: What to Measure First?
 
-Khi chẩn đoán ứng dụng dùng RAM cao hoặc chạy chậm, hãy đặt câu hỏi cụ thể.
+When diagnosing high RAM or sluggish performance, ask targeted questions.
 
-| Hiện tượng | Phép quan sát hữu ích | Không nên kết luận vội |
+| Symptom | Useful Telemetry | Conclusion to Avoid |
 | --- | --- | --- |
-| Virtual size lớn | Mapping, reserve, allocator | “Đã chiếm từng ấy RAM” |
-| RSS tăng | Private/shared, object retention, cache | “Chắc chắn rò rỉ bộ nhớ” |
-| Major page faults nhiều | File I/O, swap, working set | “CPU quá yếu” |
-| TLB misses nhiều | Bố cục, huge pages, số trang truy cập | “SSD chậm” |
-| Swap hoạt động mạnh | RAM khả dụng, memory pressure, page churn | “Chỉ cần tăng xung CPU” |
-| Segmentation fault | Địa chỉ, quyền, lifetime, out-of-bounds | “Ổ đĩa hỏng” |
-| OOM kill | Giới hạn OS/container, committed/resident, áp lực | “Lúc cấp phát đã phải thất bại” |
-| Nhiều thread không nhanh | Lock, NUMA, băng thông RAM, workload | “Thêm luồng luôn tăng tốc” |
+| Huge virtual size | Mappings, reservations, allocator arenas | "It definitely occupies that much physical RAM" |
+| Rising RSS | Private vs. shared, object retention, caches | "Definitely a memory leak" |
+| High major faults | File I/O, swap, working set size | "The CPU is too weak" |
+| High TLB misses | Data layout, huge pages, working-set span | "The SSD is slow" |
+| Heavy swap I/O | Available RAM, pressure, page churn | "Just overclock the CPU" |
+| Segmentation fault | Address, permissions, object lifetime, bounds | "The hard drive broke" |
+| OOM kill | OS/container limits, committed/resident, pressure | "Allocation should have failed upfront" |
+| More threads aren't faster | Locks, NUMA, memory bandwidth, workload | "Adding threads always speeds things up" |
 
-### 40.1. Những nhóm số liệu nên phân biệt
+### 40.1. Metric Groups to Separate
 
-- **Process memory:** virtual, resident, private/shared, allocations.
-- **Paging:** minor/major faults, swap in/out, reclaim.
+- **Process memory:** virtual size, resident set, private/shared, allocator usage.
+- **Paging:** minor/major faults, swap in/out, reclaim rates.
 - **CPU/memory subsystem:** cache misses, TLB misses, memory bandwidth.
-- **I/O:** độ trễ, throughput, queue, file reads/writes.
-- **Ứng dụng:** số đối tượng, batch size, request latency, phân bố công việc.
+- **I/O:** latency, throughput, queues, storage reads/writes.
+- **Application:** live object counts, batch sizes, request latencies, work breakdown.
 
-### 40.2. Tìm đường đi tới hạn
+### 40.2. Find the Critical Path
 
-Một request chậm 300 ms vì truy vấn DB/ổ lưu trữ, trong khi giải mã JSON mất 2 ms, thì tối ưu JSON còn 1 ms thường không thay đổi trải nghiệm đáng kể. Cần **đo thời gian từng chặng và tính đến cache nóng/lạnh**.
+If a request takes 300 ms because of DB/storage queries while JSON decoding takes 2 ms, tuning JSON parsing down to 1 ms barely moves user latency. **Time each stage and account for warm vs. cold caches.**
 
-### 40.3. Kiểm thử với điều kiện biên
+### 40.3. Boundary Test Cases
 
-- Input lớn nhưng chỉ cần đọc một phần nhỏ.
-- Số thread lớn và đối tượng dùng chung.
-- Đọc ngẫu nhiên trên nhiều trang.
-- Bộ nhớ bị giới hạn trong container.
-- Tệp bị rút ngắn/thay đổi khi mapping.
-- Khi hết bộ nhớ hoặc lỗi page fault.
-- Nhiều tiến trình cùng chia sẻ vùng nhớ.
+- Huge files where only a tiny prefix is read.
+- High thread counts accessing shared objects.
+- Random reads spanning many pages.
+- Tight container memory caps.
+- Files truncated or mutated while mapped.
+- Out-of-memory and page-fault error paths.
+- Multiple processes sharing mapped memory.
 
-## 41. Những nhầm lẫn thường gặp
+## 41. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai? | Cách hiểu đúng |
+| Misconception | Why It Is Wrong | Correct Understanding |
 | --- | --- | --- |
-| “Cùng địa chỉ ảo là cùng địa chỉ vật lý” | Ánh xạ phụ thuộc tiến trình | Cùng VA có thể ánh xạ PFN khác |
-| “Địa chỉ ảo lớn nghĩa dùng nhiều RAM” | Có reserve và demand paging | Xem RSS/commit/pressure |
-| “Page fault là lỗi RAM hỏng” | Có fault hợp lệ như COW và demand-zero | Phân loại nguyên nhân |
-| “TLB miss phải đọc SSD” | Dịch địa chỉ có thể tra RAM | TLB khác file/page cache |
-| “Có trang ảo là luôn có RAM” | Trang có thể chưa cư trú | Có demand paging |
-| “Trang chỉ đọc không thể chia sẻ” | Nhiều tiến trình có thể cùng đọc | Shared mapping có kiểm soát |
-| “COW là mọi thay đổi tự đồng bộ” | Khi ghi có bản sao riêng | Phân biệt shared với private |
-| “Cùng một tiến trình thì mọi thread an toàn” | Có race trên object mutable | Cần đồng bộ |
-| “W^X loại bỏ mọi lỗ hổng” | Lỗi logic/điều khiển khác vẫn tồn tại | Defense in depth |
-| “ASLR sửa lỗi con trỏ” | Chỉ ngẫu nhiên hóa bố trí | Sửa lỗi bộ nhớ ở cấp object |
-| “Guard page bắt mọi overflow” | Lỗi có thể nằm trong trang vẫn được phép | Cần bounds checking |
-| “mmap luôn nhanh hơn read” | Phụ thuộc access pattern và fault | Benchmark workload |
-| “Giải phóng object là RSS giảm ngay” | Allocator có thể giữ vùng nhớ | Phân biệt allocator và OS |
-| “Không có swap là không thiếu RAM” | OS vẫn có thể OOM | Xem pressure và giới hạn |
-| “Thêm RAM luôn giảm page faults về 0” | Minor faults có thể là bình thường | Không nhắm tới mọi fault |
-| “Mọi OS dùng LRU chính xác” | Chính sách thực khác nhau | Xem kernel/phiên bản |
-| “Huge page luôn tốt” | Có internal fragmentation và chi phí COW | Đo theo workload |
-| “Cấp phát thành công là không thể OOM sau đó” | Có overcommit và giới hạn | Xem chính sách hệ thống |
-| “Bảo vệ trang bảo vệ từng phần tử mảng” | Đơn vị bảo vệ thường là trang | Cần an toàn bộ nhớ cấp ngôn ngữ |
+| "Same virtual address means same physical address" | Translations are per address space | Same VA can map to different PFNs |
+| "Large virtual size means high RAM usage" | Reservations and demand paging exist | Check RSS, commit, and pressure |
+| "A page fault means bad RAM" | Valid faults include COW and demand-zero | Classify fault causes |
+| "A TLB miss reads from SSD" | Translation walks page tables in RAM | TLB differs from file page cache |
+| "Every mapped virtual page sits in RAM" | Pages may not be resident yet | Demand paging loads on touch |
+| "Read-only pages cannot be shared" | Multiple processes can share read-only code/data | Controlled shared mappings |
+| "COW auto-syncs writes across processes" | Writes trigger private copies | Distinguish shared vs. private mappings |
+| "Threads in one process are automatically safe" | Mutable objects race without sync | Explicit synchronization is required |
+| "W^X stops all vulnerabilities" | Logic and control-flow reuse bugs persist | Apply defense in depth |
+| "ASLR fixes pointer bugs" | Only randomizes address layout | Fix object bounds and lifetime bugs |
+| "Guard pages catch every buffer overflow" | Intra-page overflows hit writable memory | Enforce bounds checking |
+| "`mmap` is always faster than `read`" | Depends on access pattern and fault overhead | Benchmark target workloads |
+| "Freeing objects drops RSS right away" | Allocators retain freed arenas | Distinguish allocator vs. OS reclaim |
+| "No swap means never running out of RAM" | OSes still hit OOM and reclaim pressure | Watch pressure and limits |
+| "Adding RAM drops page faults to zero" | Minor/COW/demand faults still happen normally | Focus on major faults and thrashing |
+| "Every OS uses pure exact LRU" | Real policies approximate with multi-lists/clock | Check specific kernel behavior |
+| "Huge pages always improve speed" | Internal waste and COW costs vary | Measure per workload |
+| "Successful allocation guarantees no future OOM" | Overcommit and cgroup limits exist | Understand system commit policies |
+| "Page protection protects individual array elements" | Hardware checks whole-page granularity | Use language-level memory safety |
 
-## 42. Bài tập vận dụng
+## 42. Practice Exercises
 
-### Bài 1 — Cùng địa chỉ, khác tiến trình
+### Exercise 1 — Same Address, Different Processes
 
-Tiến trình A và B đều truy cập VA 0x4000. Vì sao hai địa chỉ có thể ứng với dữ liệu vật lý khác nhau?
+Processes A and B both read virtual address `0x4000`. Why can those reads observe completely different physical data?
 
-### Bài 2 — Tách VPN và offset
+### Exercise 2 — Splitting VPN and Offset
 
-Với trang 4096 byte, VA=10000 và VPN=2 ánh xạ tới PFN=7, hãy tính offset và địa chỉ vật lý.
+With 4096-byte pages, `VA=10000`, and `VPN=2` mapped to `PFN=7`, compute the offset and physical address.
 
-### Bài 3 — Quyền truy cập
+### Exercise 3 — Page Permissions
 
-Một trang có quyền read + execute, không có write. Nêu kết quả khái niệm khi đọc, ghi và thực thi trên trang, giả định mọi thuộc tính khác cho phép.
+A page grants read + execute permissions without write. State the conceptual outcome of reading, writing, and executing on that page assuming all other attributes permit.
 
-### Bài 4 — TLB miss khác page fault
+### Exercise 4 — TLB Miss vs. Page Fault
 
-Hãy mô tả tình huống CPU không tìm thấy bản dịch trong TLB nhưng trang vẫn hiện diện và hợp lệ. Có cần đọc SSD không?
+Describe a situation where the CPU misses in the TLB yet the page is valid and resident. Is an SSD read needed?
 
-### Bài 5 — Demand-zero
+### Exercise 5 — Demand-Zero
 
-Vì sao OS không được cấp trực tiếp một trang RAM cũ chứa dữ liệu bí mật của tiến trình A cho tiến trình B rồi để B đọc tùy ý?
+Why must the OS never hand an uncleaned physical RAM frame containing secrets from Process A straight to Process B?
 
-### Bài 6 — Copy-on-write
+### Exercise 6 — Copy-on-Write
 
-Parent và child có cùng trang vật lý P sau fork bằng COW. Khi child ghi, có những bước khái niệm nào và parent nhìn thấy dữ liệu nào?
+Parent and child share physical frame P after a COW `fork`. When the child writes to that page, what conceptual steps occur and what data does the parent see?
 
-### Bài 7 — Page fault hợp lệ
+### Exercise 7 — Valid Page Faults
 
-Nêu ba trường hợp page fault có thể được xử lý thành công và một trường hợp dẫn đến lỗi truy cập.
+List three scenarios where a page fault succeeds cleanly and one scenario triggering an access violation.
 
-### Bài 8 — Virtual size và RSS
+### Exercise 8 — Virtual Size vs. RSS
 
-Một chương trình reserve vùng địa chỉ 16 GiB nhưng chỉ chạm tới 64 MiB dữ liệu. Vì sao không thể kết luận nó chiếm 16 GiB RAM vật lý?
+A program reserves 16 GiB of virtual address space yet touches only 64 MiB. Why can't you claim it consumes 16 GiB of physical RAM?
 
-### Bài 9 — FIFO và Belady
+### Exercise 9 — FIFO and Belady's Anomaly
 
-Với chuỗi trang 1,2,3,4,1,2,5,1,2,3,4,5, FIFO dùng ba khung có bao nhiêu lỗi, bốn khung có bao nhiêu lỗi? Điều đó minh họa hiện tượng gì?
+On reference sequence `1,2,3,4,1,2,5,1,2,3,4,5`, how many faults does FIFO suffer with 3 frames vs. 4 frames? What phenomenon does this demonstrate?
 
-### Bài 10 — Swap và thrashing
+### Exercise 10 — Swap and Thrashing
 
-Vì sao chương trình nhiều RAM ảo nhưng working set lớn hơn RAM vật lý có thể chậm nghiêm trọng dù CPU không tính toán nhiều?
+Why can a program with ample virtual address space yet a working set larger than physical RAM run terribly slowly even with low compute intensity?
 
-### Bài 11 — W^X
+### Exercise 11 — W^X
 
-Giải thích mục đích W^X và nêu một trường hợp runtime có thể cần thay đổi quyền trang khi hoạt động.
+Explain the goal of W^X and give one scenario where a runtime legitimately needs to change page permissions dynamically.
 
-### Bài 12 — ASLR
+### Exercise 12 — ASLR
 
-ASLR làm gì? Vì sao nó không thay thế sửa lỗi out-of-bounds hay use-after-free?
+What does ASLR do? Why doesn't it replace fixing out-of-bounds or use-after-free bugs?
 
-### Bài 13 — Guard page
+### Exercise 13 — Guard Pages
 
-Vì sao guard page có thể phát hiện truy cập vượt biên stack nhưng không bảo đảm bắt mọi thao tác vượt ranh giới một mảng nhỏ?
+Why can a guard page catch stack overflows while failing to catch small array out-of-bounds writes?
 
-### Bài 14 — Shared memory
+### Exercise 14 — Shared Memory
 
-Hai tiến trình cùng truy cập một vùng shared memory. Bộ nhớ ảo có tự bảo đảm việc tăng một counter không bị lost update không?
+Two processes share a memory segment. Does virtual memory automatically prevent lost updates when both increment a shared counter?
 
-### Bài 15 — mmap
+### Exercise 15 — `mmap`
 
-Một chương trình mmap tệp 20 GiB nhưng chỉ đọc 4 KiB đầu. Có cần toàn bộ 20 GiB cư trú RAM không? Cần lưu ý điều gì khi tệp đổi kích thước?
+A program `mmap`s a 20 GiB file yet reads only the first 4 KiB. Must all 20 GiB sit in RAM? What must you watch out for if the file changes size?
 
-### Bài 16 — C và Python
+### Exercise 16 — C vs. Python
 
-Vì sao trả con trỏ tới một biến local tự động trong C là nguy hiểm nhưng trả một list Python có thể hợp lệ?
+Why is returning a pointer to an automatic local variable dangerous in C while returning a Python list is valid?
 
-### Bài 17 — Huge pages
+### Exercise 17 — Huge Pages
 
-Nêu một lợi ích và hai đánh đổi của huge pages.
+State one advantage and two tradeoffs of huge pages.
 
-### Bài 18 — TLB shootdown
+### Exercise 18 — TLB Shootdowns
 
-Vì sao nhiều lõi CPU phải phối hợp khi OS thay đổi quyền của một ánh xạ trang đang được cache?
+Why must multiple CPU cores coordinate when the OS revokes permissions on a cached page mapping?
 
-### Bài 19 — OOM và overcommit
+### Exercise 19 — OOM and Overcommit
 
-Vì sao một phép cấp phát có thể trả thành công ban đầu nhưng khi chương trình thật sự chạm nhiều trang về sau vẫn có thể bị thiếu bộ nhớ?
+Why can an allocation succeed upfront yet fail or trigger OOM kills later when pages are actually touched?
 
-### Bài 20 — Cải thiện API đọc tệp
+### Exercise 20 — Improving a File-Reading API
 
-API chỉ cần trả 1024 byte đầu của tệp 8 GiB. Vì sao đọc toàn bộ file vào một bytes object là không phù hợp? Nêu một cách làm tốt hơn.
+An API only needs the first 1024 bytes of an 8 GiB file. Why is reading the whole file into a `bytes` object poor practice? Provide a better alternative.
 
-## 43. Gợi ý lời giải
+## 43. Solution Hints
 
-**Bài 1.** Mỗi tiến trình thường có bảng ánh xạ/ngữ cảnh địa chỉ riêng; cùng VA có thể dịch thành những PFN khác nhau hoặc không hợp lệ ở một tiến trình.
+**Exercise 1.** Each process owns its own page mappings/address context; identical VAs can translate to distinct PFNs or be unmapped in one process.
 
-**Bài 2.** VPN=2, offset=10000−2×4096=1808, PA=7×4096+1808=**30480**, với giả định ánh xạ và quyền hợp lệ.
+**Exercise 2.** `VPN=2`, `offset = 10000 - 2 × 4096 = 1808`, `PA = 7 × 4096 + 1808 =` **`30480`**, assuming valid mapping and permissions.
 
-**Bài 3.** Đọc được; ghi không được phép và có thể gây protection fault; thực thi được theo quyền trang nếu mọi ràng buộc khác cũng cho phép.
+**Exercise 3.** Read succeeds; write is denied and raises a protection fault; execute succeeds per page permission if all other rules permit.
 
-**Bài 4.** Bản dịch không có trong TLB nhưng bảng trang hợp lệ đang có ở RAM. CPU/OS tra bảng trang và có thể điền TLB; **không bắt buộc đọc SSD**.
+**Exercise 4.** The translation is absent from the TLB cache, yet a valid page table sits in RAM. Hardware/OS walks the page table and refills the TLB; **no SSD read is needed**.
 
-**Bài 5.** Nếu cấp trang chưa làm sạch theo cơ chế bảo vệ phù hợp, B có thể đọc dữ liệu của A. OS cần bảo đảm nội dung ban đầu theo hợp đồng (ví dụ trang zeroed) trước khi cung cấp cho B.
+**Exercise 5.** Handing over unscrubbed frames risks leaking Process A's private data to B. The OS guarantees clean initial contents (e.g., zeroed frames) per contract before exposing them to B.
 
-**Bài 6.** Ghi tạo fault COW, OS cấp trang mới và sao chép nội dung, sửa ánh xạ của child rồi cho phép ghi. Parent tiếp tục nhìn thấy dữ liệu ở trang P không bị thay đổi bởi ghi riêng ấy.
+**Exercise 6.** The write triggers a COW fault; the OS allocates a new frame, copies contents, updates the child's mapping, and allows the write. The parent still reads unchanged data in frame P.
 
-**Bài 7.** Demand-zero, nạp trang file-backed hợp lệ, và COW là ba ví dụ có thể xử lý thành công. Truy cập địa chỉ không ánh xạ hoặc ghi trang chỉ đọc ngoài chính sách có thể bị từ chối.
+**Exercise 7.** Demand-zero allocation, faulting in a valid file-backed page, and COW are three resolvable faults. Accessing unmapped addresses or writing read-only pages outside policy fails.
 
-**Bài 8.** Reserve địa chỉ không đồng nghĩa mỗi trang có RAM vật lý cư trú. Phải xem trang đã được commit/touch theo chính sách nào và chỉ số RSS, memory pressure.
+**Exercise 8.** Reserving virtual addresses does not back every page with resident physical frames. Inspect commit/touch behavior, RSS, and memory pressure.
 
-**Bài 9.** Ba khung: **9 lỗi**, bốn khung: **10 lỗi** theo mô hình FIFO chuẩn. Đây là **Belady's anomaly**.
+**Exercise 9.** Three frames: **9 faults**; four frames: **10 faults** under standard FIFO. This demonstrates **Belady's anomaly**.
 
-**Bài 10.** OS có thể phải thu hồi rồi nạp lại trang liên tục; thời gian chờ lưu trữ/swap tăng khiến công việc hữu ích giảm. Đó là thrashing.
+**Exercise 10.** The OS continuously evicts and reloads active pages; storage/swap wait dominates useful compute. That is thrashing.
 
-**Bài 11.** W^X hạn chế trang vừa writable vừa executable. Một JIT có thể cần ghi mã rồi chuyển sang quyền thực thi theo cơ chế bảo vệ phù hợp.
+**Exercise 11.** W^X forbids pages from being writable and executable at once. A JIT writes machine code, then flips permissions to executable under protection rules.
 
-**Bài 12.** ASLR ngẫu nhiên hóa một phần bố trí địa chỉ để giảm khả năng dự đoán địa chỉ. Nó không sửa bản chất việc ghi ngoài giới hạn hay dùng vùng nhớ hết lifetime.
+**Exercise 12.** ASLR randomizes parts of address layout to hinder address prediction. It does not fix out-of-bounds corruption or lifetime bugs.
 
-**Bài 13.** Guard page bảo vệ theo trang. Một truy cập vượt một mảng nhỏ nhưng vẫn trong trang R–W có thể không kích hoạt lỗi quyền; cần bounds checking và an toàn bộ nhớ cấp object.
+**Exercise 13.** Guard pages protect at page granularity. Overrunning a small array within the same R–W page hits valid page permissions; bounds checking and object safety are still needed.
 
-**Bài 14.** Không. Shared memory cho phép chia sẻ dữ liệu nhưng không tự làm thao tác đọc–tăng–ghi nguyên tử. Cần đồng bộ hoặc atomic operation phù hợp.
+**Exercise 14.** No. Shared memory enables shared access without making read–increment–write atomic. Explicit synchronization or atomics are required.
 
-**Bài 15.** Không; các trang có thể được nạp theo nhu cầu khi truy cập. Nếu tệp bị rút ngắn/thay đổi đồng thời, ứng dụng phải xét hành vi API/OS và bảo vệ phiên bản dữ liệu.
+**Exercise 15.** No; pages load lazily on touch. If files are concurrently truncated or modified, applications must handle API/OS behavior and synchronize versions.
 
-**Bài 16.** Local tự động C hết lifetime khi hàm trả; con trỏ trỏ tới đó không còn hợp lệ để dereference. Trong Python, list do runtime quản lý có thể sống khi được caller giữ tham chiếu.
+**Exercise 16.** C automatic locals die upon return, invalidating pointers to them. Python lists live on the managed heap as long as callers hold references.
 
-**Bài 17.** Lợi ích: một entry TLB có thể bao phủ vùng lớn, giảm áp lực dịch địa chỉ. Đánh đổi: lãng phí bộ nhớ trong trang lớn, khó cấp phát hoặc chi phí COW/thu hồi.
+**Exercise 17.** Benefit: one TLB entry covers more memory, cutting TLB misses. Tradeoffs: internal waste inside sparse pages, harder contiguous allocation, and coarser COW/reclaim costs.
 
-**Bài 18.** Các lõi có thể giữ bản dịch cũ trong TLB. Khi đổi quyền, OS/hardware cần bảo đảm thông tin cũ được vô hiệu hóa hoặc đồng bộ theo kiến trúc, nếu không quyền mới không được tuân thủ đúng.
+**Exercise 18.** Cores cache old translations in local TLBs. Changing permissions requires invalidating or synchronizing stale entries across cores so new protections apply everywhere.
 
-**Bài 19.** Hệ thống có thể cho reserve/overcommit hoặc trì hoãn cấp trang vật lý; khi nhiều trang được chạm tới, tài nguyên thực có thể không đủ, dẫn tới lỗi/giới hạn/OOM kill tùy hệ thống.
+**Exercise 19.** Systems can overcommit or delay backing pages until touch; when many pages fault later, physical memory may run dry, causing failures or OOM kills.
 
-**Bài 20.** Đọc toàn bộ file có thể cấp phát O(N) bộ nhớ cho N=8 GiB dù chỉ cần k=1024 byte. Dùng **stream.read(1024)** chỉ tạo dữ liệu ứng dụng theo lượng cần đọc và giảm áp lực RAM.
+**Exercise 20.** Reading the entire file allocates `O(N)` app memory for `N = 8 GiB` despite needing `k = 1024` bytes. Calling `stream.read(1024)` bounds app allocation to what is actually needed.
 
-## 44. Checklist trước khi kết luận về bộ nhớ ảo
+## 44. Pre-Conclusion Virtual Memory Checklist
 
-### Địa chỉ và ánh xạ
+### Addresses and Mappings
 
-- [ ] Đã phân biệt địa chỉ ảo và địa chỉ vật lý?
-- [ ] Có hiểu cùng VA ở hai tiến trình có thể khác PFN?
-- [ ] Biết tính VPN, offset và PA khi có bảng ánh xạ?
-- [ ] Có phân biệt MMU, TLB và bảng trang?
-- [ ] Đã phân biệt TLB miss với page fault?
+- [ ] Distinguished virtual addresses from physical addresses?
+- [ ] Understood identical VAs in two processes can map to different PFNs?
+- [ ] Able to compute VPN, offset, and PA given a mapping table?
+- [ ] Distinguished MMU, TLB, and page tables?
+- [ ] Separated TLB misses from page faults?
 
-### Bảo vệ
+### Protection
 
-- [ ] Có biết quyền R/W/X và các mức đặc quyền?
-- [ ] Có phân biệt user/kernel?
-- [ ] Hiểu W^X, ASLR và guard page là các lớp bảo vệ bổ sung?
-- [ ] Không kỳ vọng trang bảo vệ phát hiện mọi lỗi object?
-- [ ] Có xét quyền truy cập bộ nhớ dùng chung và DMA?
+- [ ] Familiar with R/W/X permissions and privilege bits?
+- [ ] Separated user vs. kernel mode?
+- [ ] Understood W^X, ASLR, and guard pages as layered mitigations?
+- [ ] Avoided expecting page permissions to catch intra-page object bugs?
+- [ ] Accounted for shared memory and DMA permissions?
 
-### Cấp phát và hiệu năng
+### Allocation and Performance
 
-- [ ] Đã phân biệt reserve/commit/resident theo nền tảng?
-- [ ] Có biết working set, swap và thrashing?
-- [ ] Có phân biệt private/shared pages và RSS?
-- [ ] Hiểu COW và file-backed mapping?
-- [ ] Có biết trang lớn là đánh đổi, không luôn tối ưu?
-- [ ] Có đo TLB/cache misses và major faults đúng ngữ cảnh?
-- [ ] Có tránh nạp toàn bộ tệp khi chỉ cần một phần nhỏ?
+- [ ] Separated reserve/commit/resident states per platform?
+- [ ] Understood working sets, swap, and thrashing?
+- [ ] Distinguished private vs. shared pages in RSS?
+- [ ] Understood COW and file-backed mappings?
+- [ ] Recognized huge pages as tradeoffs, not universal wins?
+- [ ] Measured TLB/cache misses and major faults in context?
+- [ ] Avoided loading whole files when needing only slices?
 
-### Hệ thống thực
+### Production Systems
 
-- [ ] Có xác định quyền và đồng bộ đối với shared memory?
-- [ ] Có kiểm soát bộ nhớ đầu vào rất lớn và giới hạn container?
-- [ ] Có hiểu vì sao cấp phát thành công không bảo đảm không OOM?
-- [ ] Có phân biệt lỗi ứng dụng, protection fault và lỗi lưu trữ?
-- [ ] Có dùng benchmark, trace và kiểm thử thay cho suy đoán?
+- [ ] Enforced permissions and synchronization on shared memory?
+- [ ] Bounded large-input allocations and container caps?
+- [ ] Understood why successful allocation doesn't eliminate future OOM?
+- [ ] Separated app bugs, protection faults, and storage errors?
+- [ ] Used benchmarks, traces, and tests instead of guesswork?
 
-## 45. Tổng kết
+## 45. Summary
 
-**Không gian địa chỉ ảo** cho mỗi tiến trình một cách nhìn có cấu trúc và được kiểm soát về bộ nhớ. **MMU**, **TLB** và **bảng trang** hỗ trợ dịch địa chỉ ảo tới địa chỉ vật lý, trong khi hệ điều hành quản lý những ánh xạ, quyền truy cập và các sự kiện như page fault.
+A **virtual address space** gives each process a structured, controlled view of memory. The **MMU**, **TLB**, and **page tables** collaborate to translate virtual addresses into physical addresses while the OS manages mappings, permissions, and events such as page faults.
 
-**Page fault không luôn là lỗi**: demand paging, demand-zero và copy-on-write có thể dùng fault như một phần bình thường của quản lý bộ nhớ. Ngược lại, truy cập vùng không hợp lệ hoặc trái quyền có thể bị OS từ chối. Quyền R/W/X, tách user/kernel, W^X, ASLR và guard page là những lớp bảo vệ quan trọng, nhưng **không thay thế kiểm tra ranh giới, quản lý lifetime và phân quyền nghiệp vụ**.
+**A page fault is not always an error**: demand paging, demand-zero, and copy-on-write rely on valid faults as normal memory management. Conversely, invalid addresses or permission violations are rejected by the OS. R/W/X rights, user/kernel separation, W^X, ASLR, and guard pages form critical defense layers, yet **never replace bounds checks, object lifetime discipline, and business authorization**.
 
-Hiệu năng còn phụ thuộc working set, TLB, cache, thuật toán thay trang, swap và cách ứng dụng cấp phát/truy cập dữ liệu. **Virtual size không bằng RAM thực dùng; nhiều page fault không có nghĩa tất cả là đọc SSD; và thêm RAM không tự sửa lỗi thuật toán hay lỗi quyền.**
+Performance further depends on working sets, TLBs, caches, page replacement, swap, and allocation patterns. **Virtual size is not physical RAM used; frequent page faults do not all hit SSDs; and adding RAM never fixes broken algorithms or missing access checks.**
 
-Khi phân tích một chương trình, hãy hỏi: **“Địa chỉ này thuộc không gian nào, ánh xạ tới đâu, thao tác có được phép không, trang hiện ở đâu, và chi phí nào phát sinh nếu phải lấy hoặc tạo trang ấy?”** Trả lời đúng những câu hỏi này là nền tảng để hiểu bảo vệ bộ nhớ và tối ưu hệ thống thực tế.
-
+Whenever analyzing program memory, ask: **"Which address space does this address belong to, where does it map, is the access permitted, where does the page currently reside, and what cost occurs if it must be allocated or fetched?"** Answering those questions clearly is foundational to mastering memory protection and systems performance.

@@ -1,90 +1,90 @@
-# Chọn ứng viên chiếm đa số bằng Boyer–Moore và bước xác minh
+# Finding the Majority Candidate with Boyer–Moore and Verification
 
-## 1. Bài toán: “chiếm đa số” nghĩa là gì?
+## 1. Problem: What Does "Majority" Mean?
 
-Cho dãy số nguyên a có n phần tử. Một giá trị m được gọi là **phần tử chiếm đa số** (majority element) khi số lần xuất hiện của m **lớn hơn một nửa** số phần tử:
+Given an integer sequence `a` of `n` elements, a value `m` is called a **majority element** if the number of times `m` appears is **strictly greater than half** the number of elements:
 
 ~~~text
 frequency(m, a) > n / 2
 ~~~
 
-Dấu **>** là nghiêm ngặt. Với n = 7, một giá trị phải xuất hiện ít nhất 4 lần; với n = 6 phải xuất hiện ít nhất 4 lần, vì đúng 3 lần chỉ bằng n/2. Nếu có phần tử chiếm đa số, nó **duy nhất**: hai giá trị khác nhau không thể đồng thời xuất hiện hơn n/2 lần.
+The **>** sign is strict. For `n = 7`, a value must appear at least `4` times; for `n = 6`, it must appear at least `4` times, because `3` times is only `n / 2`. If a majority element exists, it is **unique**: two distinct values cannot simultaneously appear more than `n / 2` times.
 
-Các ví dụ:
+Examples:
 
-| Dãy | n | Kết luận |
+| Sequence | `n` | Conclusion |
 | --- | ---: | --- |
-| [2, 2, 1, 1, 1, 2, 2] | 7 | 2 xuất hiện 4 lần, chiếm đa số |
-| [7, 7, 7] | 3 | 7 xuất hiện 3 lần, chiếm đa số |
-| [4] | 1 | 4 xuất hiện 1 lần, chiếm đa số |
-| [9, 9, 1, 1] | 4 | Không có đa số: mỗi giá trị xuất hiện 2 lần |
-| [1, 2, 3, 3, 4] | 5 | Không có đa số: 3 chỉ xuất hiện 2 lần |
-| [] | 0 | Không có phần tử chiếm đa số |
+| `[2, 2, 1, 1, 1, 2, 2]` | 7 | `2` appears 4 times, is majority |
+| `[7, 7, 7]` | 3 | `7` appears 3 times, is majority |
+| `[4]` | 1 | `4` appears 1 time, is majority |
+| `[9, 9, 1, 1]` | 4 | No majority: each value appears 2 times |
+| `[1, 2, 3, 3, 4]` | 5 | No majority: `3` appears only 2 times |
+| `[]` | 0 | No majority element |
 
-**Đa số không đồng nghĩa với “xuất hiện nhiều nhất”.** Trong [1, 2, 3, 3, 4], số 3 là giá trị xuất hiện nhiều nhất nhưng tần suất 2/5 không vượt 1/2. Phân biệt điều này là điều kiện quan trọng khi thiết kế thuật toán.
+**Majority does not mean "most frequent".** In `[1, 2, 3, 3, 4]`, `3` is the most frequent value, yet its frequency `2 / 5` does not exceed `1 / 2`. Distinguishing these two concepts is essential when designing the algorithm.
 
-Boyer–Moore Majority Vote giải quyết phần chọn **ứng viên có thể chiếm đa số** bằng một biến giá trị và một biến đếm. Nhưng khi đề bài **không bảo đảm chắc chắn có đa số**, cần thêm bước **xác minh ứng viên**; nếu bỏ qua bước này, thuật toán có thể trả sai.
+Boyer–Moore Majority Vote solves finding a **potential majority candidate** using one value variable and one counter variable. However, when the problem **does not guarantee a majority exists**, a **verification step** must be added; skipping it causes wrong answers.
 
-## 2. Hợp đồng đầu vào–đầu ra của lời giải
+## 2. Input–Output Contract of the Solution
 
-Ta chọn hợp đồng cho Java 17 như sau:
+We adopt the following contract for Java 17:
 
-- Đầu vào là một mảng `int[]` không null, không đòi hỏi sắp xếp; các giá trị âm, 0, trùng nhau đều hợp lệ.
-- Mảng rỗng hợp lệ và **không có đa số**.
-- Khi một giá trị xuất hiện **nhiều hơn ⌊n/2⌋ lần**, trả về chính giá trị đó.
-- Khi không có giá trị nào thỏa điều kiện, trả về một kết quả thể hiện **không tìm thấy**, thay vì trả một ứng viên chưa kiểm chứng.
-- Phương thức không sửa mảng đầu vào; bộ nhớ phụ được giới hạn ở một số biến.
-- Nếu đầu vào là null, báo lỗi theo hợp đồng; ở ví dụ Java là `NullPointerException`.
+- Input is a non-null `int[]` array, not required to be sorted; negative values, `0`, and duplicates are all valid.
+- An empty array is valid and has **no majority**.
+- When a value appears **more than ⌊n / 2⌋ times**, return that exact value.
+- When no value satisfies the condition, return a result indicating **not found**, instead of returning an unverified candidate.
+- The method does not mutate the input array; auxiliary space is bounded to a few variables.
+- If input is `null`, fail per contract; in the Java example, throw `NullPointerException`.
 
-Kiểu trả về `OptionalInt` phù hợp hơn một giá trị đặc biệt như `-1`, vì **mọi giá trị int đều có thể là phần tử chiếm đa số**, kể cả `-1` và `Integer.MIN_VALUE`. Với `OptionalInt.empty()`, không có kết quả được phân biệt rõ với một kết quả bằng `-1`.
+Return type `OptionalInt` is better than a magic sentinel such as `-1`, because **any `int` value can be a valid majority element**, including `-1` and `Integer.MIN_VALUE`. With `OptionalInt.empty()`, absence is cleanly separated from an actual `-1` result.
 
-Thuật toán bao gồm **hai giai đoạn**:
+The algorithm has **two phases**:
 
-1. **Bầu chọn** một ứng viên trong O(n) thời gian, O(1) bộ nhớ phụ.
-2. **Đếm thật** số lần ứng viên xuất hiện và chỉ công nhận nếu vượt n/2.
+1. **Vote** for a candidate in O(n) time and O(1) auxiliary space.
+2. **Count actual occurrences** of the candidate and accept it only if it exceeds `n / 2`.
 
-Nội dung quan trọng nhất cần nhớ: **sau giai đoạn 1, `candidate` chỉ là ứng viên; `votes` không phải tần suất thật**.
+The single most important point to remember: **after phase 1, `candidate` is only a candidate; `votes` is not the true frequency**.
 
-## 3. Ý tưởng triệt tiêu từng cặp phần tử khác nhau
+## 3. Idea of Canceling Pairs of Distinct Elements
 
-Xét một dãy có giá trị m chiếm đa số. Nếu bỏ đi **một cặp gồm hai giá trị khác nhau**, m vẫn chiếm đa số trong phần còn lại, miễn là phần còn lại không rỗng:
+Consider a sequence where `m` is the majority. If we remove **a pair consisting of two distinct values**, `m` remains the majority in the remaining elements, provided the remainder is non-empty:
 
-- Nếu cặp bị bỏ gồm m và một giá trị khác, số phần tử m và số phần tử không phải m cùng giảm 1.
-- Nếu cặp không chứa m, số phần tử m giữ nguyên còn số phần tử không phải m giảm 2.
-- Vì trước khi bỏ cặp, số phần tử m lớn hơn tổng số phần tử khác, chênh lệch đó vẫn dương sau mỗi phép loại bỏ.
+- If the removed pair consists of `m` and a non-`m` value, both the count of `m` and the count of non-`m` elements decrease by `1`.
+- If the pair does not contain `m`, the count of `m` stays unchanged while the count of non-`m` elements decreases by `2`.
+- Because the count of `m` exceeded the total count of all other elements before removal, that surplus remains positive after every removal.
 
-Ví dụ:
+Example:
 
 ~~~text
-Dữ liệu:       2  2  1  1  1  2  2
-Số lần 2:      4
-Số phần tử khác 2: 3
+Data:          2  2  1  1  1  2  2
+Count of 2:    4
+Non-2 count:   3
 
-Có thể triệt tiêu 3 cặp (2, 1).
-Cuối cùng vẫn còn ít nhất một số 2.
+We can cancel 3 pairs (2, 1).
+At least one 2 remains at the end.
 ~~~
 
-Ta không cần thực sự tạo danh sách rồi xóa từng cặp. Boyer–Moore biểu diễn **những phần tử chưa bị triệt tiêu** bằng hai biến:
+We do not need to actually construct a list and delete pairs. Boyer–Moore represents **the uncancelled elements** with two variables:
 
-- `candidate`: giá trị đang đại diện cho phần chưa triệt tiêu.
-- `votes`: số bản sao chưa bị triệt tiêu của `candidate`, **không phải tổng số lần candidate đã xuất hiện trong dãy**.
+- `candidate`: the value currently representing the uncancelled portion.
+- `votes`: the number of uncancelled copies of `candidate`, **not the total occurrences of `candidate` seen in the sequence**.
 
-Với mỗi phần tử x:
+For each element `x`:
 
-- Nếu `votes == 0`, đặt `candidate = x` và `votes = 1`: bắt đầu một nhóm ứng viên mới.
-- Nếu x bằng `candidate`, tăng `votes`: có thêm một bản sao cùng giá trị.
-- Nếu x khác `candidate`, giảm `votes`: triệt tiêu một bản sao ứng viên với x.
+- If `votes == 0`, set `candidate = x` and `votes = 1`: start a new candidate group.
+- If `x` equals `candidate`, increment `votes`: one more copy of the same value.
+- If `x` differs from `candidate`, decrement `votes`: cancel one copy of the candidate against `x`.
 
-Khi `votes` trở thành 0, những phần tử của phần đã xử lý có thể ghép thành các cặp khác giá trị theo cách diễn giải của thuật toán. Biến `candidate` lúc ấy có thể còn chứa giá trị cũ nhưng **không có ứng viên đang được giữ lại**; phần tử kế tiếp sẽ chọn lại ứng viên.
+When `votes` hits `0`, the elements processed so far can be paired off as unequal pairs under the algorithm's interpretation. The `candidate` variable may still hold an old value, yet **no candidate is actively held**; the next element will pick a new candidate.
 
-Đây là ý tưởng “bỏ phiếu” chứ không phải “đếm phiếu” theo nghĩa tần suất từng giá trị. Phép triệt tiêu giữ được **ứng viên bắt buộc** nếu đa số thực sự tồn tại.
+This is a "voting/cancellation" idea rather than "counting votes" in the per-value frequency sense. Cancellation preserves the **mandatory candidate** whenever a true majority exists.
 
-## 4. Giai đoạn 1: chọn ứng viên
+## 4. Phase 1: Candidate Selection
 
-Mã giả, áp dụng cho một dãy không rỗng:
+Pseudocode for a non-empty sequence:
 
 ~~~text
-candidate = 0        // giá trị khởi tạo tùy ý, chưa có nghĩa
+candidate = 0        // arbitrary initial value, not yet meaningful
 votes = 0
 
 for each x in a:
@@ -96,32 +96,32 @@ for each x in a:
     else:
         votes = votes - 1
 
-// candidate là ứng viên, chưa phải đáp án cuối cùng
+// candidate is a candidate, not yet the final answer
 ~~~
 
-Giá trị khởi tạo `candidate = 0` không gây nhầm lẫn với phần tử 0 thật, vì khi `votes == 0`, giá trị candidate cũ được bỏ qua và thay bằng phần tử hiện tại.
+Initializing `candidate = 0` causes no confusion with a real `0` element, because whenever `votes == 0`, the old `candidate` is ignored and replaced by the current element.
 
-### Truy vết khi có đa số
+### Trace When a Majority Exists
 
-Với a = [2, 2, 1, 1, 1, 2, 2]:
+With `a = [2, 2, 1, 1, 1, 2, 2]`:
 
-| Vị trí i | x | Thao tác | candidate sau bước | votes sau bước |
+| Index `i` | `x` | Operation | `candidate` after step | `votes` after step |
 | ---: | ---: | --- | ---: | ---: |
-| 0 | 2 | Đặt ứng viên mới | 2 | 1 |
-| 1 | 2 | Cùng ứng viên, tăng | 2 | 2 |
-| 2 | 1 | Khác ứng viên, giảm | 2 | 1 |
-| 3 | 1 | Khác ứng viên, giảm | 2 | 0 |
-| 4 | 1 | Đặt ứng viên mới | 1 | 1 |
-| 5 | 2 | Khác ứng viên, giảm | 1 | 0 |
-| 6 | 2 | Đặt ứng viên mới | 2 | 1 |
+| 0 | 2 | Set new candidate | 2 | 1 |
+| 1 | 2 | Matches candidate, increment | 2 | 2 |
+| 2 | 1 | Differs from candidate, decrement | 2 | 1 |
+| 3 | 1 | Differs from candidate, decrement | 2 | 0 |
+| 4 | 1 | Set new candidate | 1 | 1 |
+| 5 | 2 | Differs from candidate, decrement | 1 | 0 |
+| 6 | 2 | Set new candidate | 2 | 1 |
 
-Kết thúc giai đoạn 1, `candidate = 2` và `votes = 1`. Trong toàn mảng, 2 xuất hiện **4 lần**, không phải 1 lần. Vì vậy, **không được dùng `votes` để kiểm tra có đa số**.
+At the end of phase 1, `candidate = 2` and `votes = 1`. In the full array, `2` appears **4 times**, not `1` time. Therefore, **never use `votes` to test for majority**.
 
-### Truy vết khi không có đa số
+### Trace When No Majority Exists
 
-Với a = [1, 2, 3, 3, 4]:
+With `a = [1, 2, 3, 3, 4]`:
 
-| Vị trí i | x | candidate sau bước | votes sau bước |
+| Index `i` | `x` | `candidate` after step | `votes` after step |
 | ---: | ---: | ---: | ---: |
 | 0 | 1 | 1 | 1 |
 | 1 | 2 | 1 | 0 |
@@ -129,11 +129,11 @@ Với a = [1, 2, 3, 3, 4]:
 | 3 | 3 | 3 | 2 |
 | 4 | 4 | 3 | 1 |
 
-Thuật toán trả ứng viên 3 với `votes = 1`, nhưng trong dãy gốc số 3 chỉ xuất hiện 2 lần. Điều kiện đa số cho n = 5 yêu cầu xuất hiện **ít nhất 3 lần**. Nếu trả ngay candidate, kết quả sẽ sai.
+The algorithm produces candidate `3` with `votes = 1`, yet in the original sequence `3` appears only `2` times. Majority for `n = 5` requires **at least 3 occurrences**. Returning `candidate` immediately would be wrong.
 
-## 5. Giai đoạn 2: xác minh ứng viên
+## 5. Phase 2: Candidate Verification
 
-Sau khi đã chọn `candidate`, duyệt lại chính mảng đầu vào để tính **số lần xuất hiện thật** của giá trị ấy:
+After selecting `candidate`, scan the original input array again to compute **its true occurrence count**:
 
 ~~~text
 count = 0
@@ -145,68 +145,68 @@ for each x in a:
 if count > floor(n / 2):
     return candidate
 else:
-    return "không có đa số"
+    return "no majority"
 ~~~
 
-Với n nguyên không âm, phép chia nguyên `n / 2` trong Java có giá trị ⌊n/2⌋; vì thế `count > n / 2` biểu diễn chính xác điều kiện đa số. Cách này còn tránh phép nhân `2 * count`, vốn có thể tràn kiểu int khi dữ liệu cực lớn.
+For non-negative integer `n`, integer division `n / 2` in Java equals `⌊n / 2⌋`; thus `count > n / 2` expresses the majority condition accurately. This also avoids multiplying `2 * count`, which could overflow `int` on huge arrays.
 
-**Không kiểm tra `votes > 0` thay cho xác minh.** Dãy [1, 2, 3, 3, 4] đã cho thấy `votes > 0` dù không có đa số. Cũng không được kiểm tra `count >= n / 2`: với [9, 9, 1, 1], count của 9 bằng 2, n/2 bằng 2, nhưng không có đa số.
+**Do not check `votes > 0` instead of verifying.** `[1, 2, 3, 3, 4]` showed `votes > 0` even with no majority. Nor should you check `count >= n / 2`: for `[9, 9, 1, 1]`, `count` of `9` is `2` and `n / 2` is `2`, yet there is no majority.
 
-Nếu n = 0, không có ứng viên có nghĩa; có thể trả “không có đa số” ngay trước vòng bầu chọn. Nếu n > 0 nhưng không có đa số, bước 2 sẽ loại ứng viên bất kể nó là giá trị nào.
+When `n = 0`, no meaningful candidate exists; return "no majority" immediately before the voting loop. When `n > 0` and no majority exists, phase 2 rejects the candidate regardless of what value it holds.
 
-Hai giai đoạn giải quyết hai bài toán logic khác nhau:
+The two phases solve two distinct logical subproblems:
 
-| Giai đoạn | Đầu ra | Điều đã chứng minh |
+| Phase | Output | What is proved |
 | --- | --- | --- |
-| Bầu chọn | Một giá trị ứng viên | **Nếu** tồn tại đa số, giá trị đa số phải là ứng viên |
-| Xác minh | Đa số hoặc không có đa số | Ứng viên có thực sự xuất hiện hơn n/2 lần trong dữ liệu gốc hay không |
+| Voting | One candidate value | **If** a majority exists, the majority value must be this candidate |
+| Verification | Majority or no majority | Whether the candidate actually appears more than `n / 2` times in the original data |
 
-Mệnh đề “nếu có đa số thì ứng viên đúng” **không kéo theo** “ứng viên luôn là đa số”. Bước xác minh là điều kiện không thể bỏ qua khi đầu vào không được bảo đảm có đa số.
+"If a majority exists then the candidate is right" **does not imply** "the candidate is always a majority." Verification cannot be omitted when inputs are not guaranteed to have a majority.
 
-## 6. Chứng minh tính đúng bằng bất biến triệt tiêu
+## 6. Proving Correctness via Cancellation Invariant
 
-Ta chứng minh riêng hai phần.
+We prove the two parts separately.
 
-### 6.1. Bất biến của lượt bầu chọn
+### 6.1. Voting Pass Invariant
 
-Sau khi đọc xong một tiền tố bất kỳ của mảng, có thể chia toàn bộ các phần tử đã đọc thành:
+After reading any prefix of the array, all elements read so far can be partitioned into:
 
-1. Một tập các **cặp gồm hai giá trị khác nhau** đã triệt tiêu.
-2. Một nhóm gồm đúng `votes` phần tử chưa triệt tiêu, tất cả đều bằng `candidate` nếu `votes > 0`; nhóm này rỗng khi `votes == 0`.
+1. A collection of **cancelled pairs of two distinct values**.
+2. A group of `votes` uncancelled elements, all equal to `candidate` when `votes > 0`; this group is empty when `votes == 0`.
 
-Ban đầu chưa đọc phần tử nào, nhóm chưa triệt tiêu rỗng và bất biến đúng.
+Before reading any elements, the uncancelled group is empty and the invariant holds.
 
-Giả sử bất biến đúng trước khi đọc x:
+Assume the invariant holds before reading `x`:
 
-- Nếu nhóm rỗng, thêm x vào nhóm mới, ứng viên trở thành x, `votes = 1`.
-- Nếu x bằng ứng viên, tăng kích thước nhóm thêm một, bất biến vẫn đúng.
-- Nếu x khác ứng viên, ghép x với một phần tử ứng viên trong nhóm thành một cặp khác giá trị, rồi giảm `votes` đi một. Phần nhóm còn lại vẫn toàn ứng viên.
+- If the group is empty, put `x` into a new group; candidate becomes `x`, `votes = 1`.
+- If `x` equals the candidate, grow the group size by one; the invariant holds.
+- If `x` differs from the candidate, pair `x` with one candidate copy from the group to form an unequal pair, and decrement `votes` by one. The remaining group still consists purely of candidate copies.
 
-Như vậy, bất biến được duy trì qua từng phần tử.
+Thus the invariant is preserved element by element.
 
-### 6.2. Nếu đa số tồn tại, nó phải là ứng viên
+### 6.2. If a Majority Exists, It Must Be the Candidate
 
-Giả sử m xuất hiện M lần trong n phần tử với M > n/2, hay M > n − M. Trước khi triệt tiêu, số bản sao m **lớn hơn** tổng số phần tử khác m.
+Suppose `m` appears `M` times among `n` elements with `M > n / 2`, or `M > n − M`. Before cancellation, the count of `m` **exceeds** the total count of all non-`m` elements.
 
-Trong mỗi cặp bị loại, có nhiều nhất một m. Nếu cặp chứa m thì nó cũng phải chứa một phần tử khác m, nên khoảng chênh lệch giữa số m và số không phải m không giảm. Nếu cặp không chứa m, khoảng chênh lệch tăng. Do đó, sau khi triệt tiêu các cặp khác giá trị, ít nhất một phần tử m còn lại.
+In each cancelled pair, there is at most one `m`. If the pair contains `m`, it must also contain one non-`m`, so the surplus of `m` over non-`m` does not decrease. If the pair contains no `m`, the surplus increases. Therefore, after all unequal pairs are cancelled, at least one `m` remains.
 
-Theo bất biến, toàn bộ các phần tử còn lại phải bằng nhau và bằng `candidate`. Vì có phần tử m còn lại, suy ra `candidate = m`. Vậy nếu dữ liệu có đa số thì lượt bầu chọn không thể loại mất giá trị đó.
+By the invariant, all remaining uncancelled elements are equal to `candidate`. Since an `m` remains, `candidate = m`. Thus if the data has a majority, the voting pass cannot eliminate it.
 
-Lập luận trên **không** chứng minh ứng viên là đa số khi không có đa số. Trong trường hợp ấy, các phần tử khác nhau cũng có thể bị triệt tiêu để lại một giá trị bất kỳ. Bước 2 kiểm tra đúng điều kiện gốc và loại tất cả ứng viên không đạt ngưỡng.
+This argument **does not** prove the candidate is a majority when none exists. In that case, distinct elements can cancel out to leave an arbitrary value. Phase 2 checks the exact original condition and rejects any candidate falling short of the threshold.
 
-### 6.3. Tính đúng của thuật toán hoàn chỉnh
+### 6.3. Correctness of the Complete Algorithm
 
-- **Nếu thuật toán trả giá trị m:** lượt xác minh đã đếm đủ các vị trí và xác nhận số lần m xuất hiện > n/2. Do đó m thực sự là đa số.
-- **Nếu dữ liệu có đa số m:** chứng minh bầu chọn bảo đảm candidate = m; lượt xác minh sẽ đếm được hơn n/2 và trả m.
-- **Nếu dữ liệu không có đa số:** mọi giá trị đều xuất hiện không quá n/2 lần, nên ứng viên không qua được lượt xác minh; thuật toán báo không có đa số.
+- **If the algorithm returns `m`:** the verification pass counted all positions and confirmed `m` appears `> n / 2` times. Hence `m` is genuinely a majority.
+- **If the data has majority `m`:** the voting proof guarantees `candidate = m`; the verification pass will count more than `n / 2` and return `m`.
+- **If the data has no majority:** every value appears at most `n / 2` times, so any candidate fails verification; the algorithm reports no majority.
 
-Vòng bầu chọn và vòng đếm đều duyệt hữu hạn n phần tử, nên thuật toán kết thúc. Ba mệnh đề trên chứng minh tính đúng cho mọi đầu vào hợp lệ, kể cả khi không có đa số.
+Both the voting loop and counting loop traverse finite `n` elements, so the algorithm terminates. These three claims prove correctness for all valid inputs, including when no majority exists.
 
-## 7. Chương trình Java 17+ độc lập
+## 7. Standalone Java 17+ Program
 
-Chương trình dưới đây dùng `OptionalInt` để phân biệt một giá trị đa số với trường hợp không có kết quả. Nó xử lý mảng rỗng, không sửa mảng, và không dùng giá trị sentinel xung đột với dữ liệu.
+The program below uses `OptionalInt` to distinguish a majority value from the absence of a result. It handles empty arrays, never modifies the array, and avoids sentinel values that conflict with valid data.
 
-Lưu tệp tên **MajorityVoteExample.java**:
+Save as **MajorityVoteExample.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -284,14 +284,14 @@ public final class MajorityVoteExample {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac MajorityVoteExample.java
 java MajorityVoteExample
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 [2, 2, 1, 1, 1, 2, 2] -> majority=2
@@ -303,105 +303,105 @@ Stdout chính xác:
 null -> NullPointerException
 ~~~
 
-**Diễn giải:** dãy đầu có 4 số 2 trên 7 phần tử; hai dãy kế tiếp không có giá trị nào vượt n/2; số âm vẫn là ứng viên hợp lệ; mảng một phần tử luôn có đa số; mảng rỗng trả OptionalInt rỗng; null bị `Objects.requireNonNull` từ chối.
+**Interpretation:** the first sequence has four `2`s out of `7` elements; the next two have no value exceeding `n / 2`; negative numbers are valid candidates; a single-element array always has a majority; an empty array returns an empty `OptionalInt`; `null` is rejected by `Objects.requireNonNull`.
 
-Hai vòng for đều là một lượt tuyến tính. Phần `main` còn dùng `Arrays.toString` để **in toàn bộ mảng** phục vụ minh họa; chi phí tạo chuỗi và in console không nằm trong phép phân tích chi phí riêng của phương thức `majority`.
+Both `for` loops are linear passes. `main` also calls `Arrays.toString` to **print the full array** for demonstration; string construction and console printing costs are not part of the complexity analysis of `majority` itself.
 
-## 8. Phân tích độ phức tạp và khả năng xử lý luồng
+## 8. Complexity Analysis and Streaming Capability
 
-Với n phần tử:
+For `n` elements:
 
-| Công đoạn | Thời gian | Bộ nhớ phụ |
+| Stage | Time | Auxiliary space |
 | --- | --- | --- |
-| Chọn ứng viên | Θ(n) | Θ(1) |
-| Xác minh bằng cách đếm | Θ(n) | Θ(1) |
-| Toàn bộ phương thức | Θ(n) | Θ(1) |
+| Candidate selection | Θ(n) | Θ(1) |
+| Verification by counting | Θ(n) | Θ(1) |
+| Entire method | Θ(n) | Θ(1) |
 
-Hai lượt n + n có tổng chi phí Θ(n), không phải Θ(n²). Đếm số biến `candidate`, `votes`, `actualCount` không phụ thuộc n, nên bộ nhớ phụ là hằng số. Phương thức đọc mảng đã cung cấp, không sao chép hoặc sắp xếp dữ liệu.
+Two passes of `n + n` have total cost Θ(n), not Θ(n²). Variables `candidate`, `votes`, and `actualCount` are independent of `n`, so auxiliary space is constant. The method reads the supplied array without copying or sorting the data.
 
-**Tuyên bố O(1) bộ nhớ phụ không có nghĩa chỉ đọc dữ liệu một lần.** Bản cài đặt phải duyệt lại mảng để xác minh. Nếu nguồn dữ liệu chỉ là luồng một chiều không cho đọc lại, cần có cơ chế **phát lại**, lưu dữ liệu ở nơi khác, hoặc thay đổi bài toán/giả định. Chỉ giữ hai biến candidate và votes trong một luồng tùy ý không đủ để bảo đảm báo đúng việc có hay không có đa số sau một lần đọc.
+**Claiming O(1) auxiliary space does not mean the data is read only once.** The implementation must scan the array a second time to verify. If the data source is a one-way stream that cannot be re-read, a **replay** mechanism, external storage, or altered problem/assumption is needed. Keeping only `candidate` and `votes` on an arbitrary stream is insufficient to reliably report whether a majority exists in one read.
 
-Nếu đề bài **bảo đảm từ trước rằng có phần tử đa số**, có thể trả ứng viên ngay sau lượt 1. Đó là hợp đồng khác, và người dùng phải thật sự tin được giả định. Nếu không có bảo đảm, bỏ bước xác minh biến kết quả thành một phỏng đoán.
+If the problem **guarantees upfront that a majority element exists**, the candidate can be returned right after pass 1. That is a different contract, and callers must truly rely on the guarantee. Without that guarantee, omitting verification turns the output into a guess.
 
-### So sánh với các cách khác
+### Comparison with Alternatives
 
-| Cách tiếp cận | Thời gian điển hình | Bộ nhớ phụ | Điểm cần lưu ý |
+| Approach | Typical time | Auxiliary space | Key notes |
 | --- | --- | --- | --- |
-| Đếm tần suất bằng HashMap | O(n) kỳ vọng | O(k) với k giá trị phân biệt | Cho biết tần suất thật, cần không gian cho các khóa |
-| Sắp xếp và kiểm tra phần tử giữa | O(n log n) với sort so sánh | Phụ thuộc cách sắp xếp | Có thể làm đổi thứ tự; phải xác minh ứng viên giữa |
-| Boyer–Moore + xác minh | Θ(n) | Θ(1) | Không cần sắp xếp, hai lượt, đúng với giá trị nguyên bất kỳ |
+| Frequency counting with `HashMap` | O(n) expected | O(k) for `k` distinct values | Gives true frequencies, needs space for keys |
+| Sort and inspect middle element | O(n log n) with comparison sort | Depends on sort | May alter order; still must verify middle candidate |
+| Boyer–Moore + verification | Θ(n) | Θ(1) | No sorting needed, two passes, works for arbitrary integer values |
 
-Ở cách sắp xếp, nếu có đa số thì giá trị đó chắc chắn chiếm phần tử ở vị trí giữa của dãy đã sắp xếp; tuy nhiên giá trị ở giữa **không mặc nhiên là đa số**, nên cũng phải xác minh. Muốn bảo toàn mảng ban đầu phải tạo bản sao hoặc dùng cách khác và tính thêm chi phí bản sao.
+In the sorting approach, if a majority exists, it must occupy the middle position of the sorted array; however, the middle value **is not automatically a majority**, so verification is still required. Preserving the original array requires making a copy or another approach, adding copy cost.
 
-## 9. Trường hợp biên, rủi ro và lỗi phổ biến
+## 9. Edge Cases, Risks, and Common Pitfalls
 
-1. **Quên lượt xác minh.** Với [1, 2, 3, 3, 4], candidate bằng 3 nhưng tần suất chỉ là 2/5; trả 3 ngay sẽ sai.
-2. **Dùng `votes` làm `actualCount`.** Vote phản ánh phần chưa triệt tiêu, không đếm mọi lần xuất hiện; ví dụ [2, 2, 1, 1, 1, 2, 2] cho votes=1 dù frequency(2)=4.
-3. **Dùng điều kiện `>= n/2`.** “Chiếm đa số” phải **lớn hơn** n/2, không phải bằng. Với n chẵn, chính xác n/2 lần không đủ.
-4. **Nhầm phần tử phổ biến nhất với đa số.** Một giá trị có tần suất cao nhất vẫn có thể không vượt ngưỡng 50%.
-5. **Không xử lý mảng rỗng.** Không có một phần tử nào để làm candidate có nghĩa. Chọn trả rỗng hoặc báo lỗi theo hợp đồng; ví dụ chọn `OptionalInt.empty()`.
-6. **Chọn `-1` làm dấu “không có kết quả”.** `-1` có thể là đa số hợp lệ; dùng `OptionalInt` để không nhầm lẫn.
-7. **Không phân biệt null với rỗng.** null là tham chiếu không có mảng, còn [] là mảng hợp lệ có 0 phần tử; hai trường hợp có chính sách khác nhau trong ví dụ.
-8. **Khởi tạo `candidate = 0` rồi bỏ qua `votes == 0`.** Khi chưa có ứng viên, phải lấy phần tử thực làm candidate. 0 ban đầu chỉ là giá trị placeholder nội bộ.
-9. **Cho rằng dữ liệu phải sắp xếp.** Boyer–Moore Majority Vote không cần thứ tự, có thể xử lý các giá trị âm và trùng lặp.
-10. **Tuyên bố “một lượt” cho thuật toán có xác minh.** Lượt bầu chọn là một lượt; lời giải hoàn chỉnh cho đầu vào bất kỳ ở đây có **hai lượt**, dù vẫn Θ(n).
-11. **Sửa mảng trong lúc kiểm tra.** Lượt đếm phải kiểm tra chính tập giá trị được dùng để bầu chọn; nếu dữ liệu bị thay đổi giữa hai lượt, kết quả không còn bảo đảm theo hợp đồng. Bên gọi phải bảo đảm mảng ổn định trong suốt lời gọi.
-12. **Lẫn thuật toán Majority Vote với Boyer–Moore tìm chuỗi.** Hai kỹ thuật cùng mang tên Boyer và Moore nhưng giải bài toán khác nhau: bài này chọn phần tử đa số, còn thuật toán tìm chuỗi xử lý so khớp mẫu trong văn bản.
+1. **Forgetting the verification pass.** For `[1, 2, 3, 3, 4]`, `candidate` is `3` yet its frequency is only `2 / 5`; returning `3` directly is wrong.
+2. **Using `votes` as `actualCount`.** `votes` reflects uncancelled copies, not total occurrences; e.g., `[2, 2, 1, 1, 1, 2, 2]` ends with `votes = 1` even though `frequency(2) = 4`.
+3. **Using `>= n / 2`.** "Majority" must be **strictly greater than** `n / 2`, not equal. For even `n`, exactly `n / 2` occurrences is not enough.
+4. **Confusing the mode (most frequent) with majority.** A value with the highest frequency can still fail to exceed `50%`.
+5. **Mishandling empty arrays.** There is no element to form a meaningful candidate. Return empty or throw per contract; the example returns `OptionalInt.empty()`.
+6. **Using `-1` as "no result".** `-1` can be a valid majority; use `OptionalInt` to avoid ambiguity.
+7. **Not distinguishing `null` from empty.** `null` is an absent array reference, whereas `[]` is a valid 0-element array; the example handles them differently.
+8. **Initializing `candidate = 0` and ignoring `votes == 0`.** When no candidate is active, the actual element must be adopted as `candidate`. The initial `0` is merely an internal placeholder.
+9. **Assuming data must be sorted.** Boyer–Moore Majority Vote requires no ordering and handles negative numbers and duplicates.
+10. **Claiming "one pass" for the verified algorithm.** Candidate selection is one pass; the complete general-input solution here takes **two passes**, though still Θ(n).
+11. **Mutating the array mid-check.** The counting pass must inspect the exact same data used for voting; if data changes between passes, the contract no longer holds. Callers must keep the array stable during the call.
+12. **Confusing Majority Vote with Boyer–Moore string search.** Both techniques bear Boyer and Moore's names yet solve different problems: this one finds a majority element, whereas the string algorithm performs pattern matching in text.
 
-Một cách đơn giản để tự kiểm tra logic: nếu không biết chắc dãy có đa số hay không, mọi giải pháp chỉ trả một giá trị từ dữ liệu mà **không có bước hoặc thông tin xác minh tần suất**, đều cần được xem xét lại.
+A simple sanity check for your logic: if you do not know for sure whether a sequence has a majority, any solution returning a value from the data **without a verification step or frequency information** must be reconsidered.
 
-## 10. Bộ kiểm thử theo hợp đồng
+## 10. Contract-Based Test Suite
 
-Các trường hợp nên kiểm thử gồm:
+Cases that should be tested include:
 
-| Đầu vào | Đầu ra dự kiến | Mục tiêu kiểm thử |
+| Input | Expected output | Test goal |
 | --- | --- | --- |
-| [] | empty | Dãy rỗng |
-| [5] | 5 | Một phần tử |
-| [3, 3, 3, 3] | 3 | Tất cả bằng nhau |
-| [2, 2, 1, 1, 1, 2, 2] | 2 | Đa số chỉ hơn n/2 một lần |
-| [1, 2, 3, 3, 4] | empty | Candidate có thể tồn tại nhưng không phải đa số |
-| [9, 9, 1, 1] | empty | Bằng đúng n/2 là không đủ |
-| [-3, -3, 1, -3] | -3 | Giá trị âm là đa số |
-| [-1, -1, 8] | -1 | Không nhầm -1 với “không có kết quả” |
-| [Integer.MIN_VALUE, 0, Integer.MIN_VALUE] | Integer.MIN_VALUE | Giá trị biên kiểu int |
-| null | NullPointerException | Đầu vào không hợp lệ |
+| `[]` | empty | Empty sequence |
+| `[5]` | `5` | Single element |
+| `[3, 3, 3, 3]` | `3` | All elements equal |
+| `[2, 2, 1, 1, 1, 2, 2]` | `2` | Majority just over `n / 2` by one |
+| `[1, 2, 3, 3, 4]` | empty | Candidate exists yet is not majority |
+| `[9, 9, 1, 1]` | empty | Exactly `n / 2` is insufficient |
+| `[-3, -3, 1, -3]` | `-3` | Negative value is majority |
+| `[-1, -1, 8]` | `-1` | Do not confuse `-1` with "not found" |
+| `[Integer.MIN_VALUE, 0, Integer.MIN_VALUE]` | `Integer.MIN_VALUE` | `int` boundary values |
+| `null` | `NullPointerException` | Invalid input |
 
-Ngoài các ví dụ cố định, có thể tạo nhiều mảng ngắn và dùng một lời giải chậm nhưng dễ kiểm chứng làm **oracle**:
+Beyond fixed examples, you can generate many short arrays and use a slow, easily verified solution as an **oracle**:
 
 ~~~text
 oracle(a):
-    if a rỗng:
-        return "không có đa số"
-    với mỗi giá trị x khác nhau trong a:
-        đếm số lần x xuất hiện trong toàn a
-        nếu count(x) > floor(n / 2):
+    if a is empty:
+        return "no majority"
+    for each distinct value x in a:
+        count occurrences of x in all of a
+        if count(x) > floor(n / 2):
             return x
-    return "không có đa số"
+    return "no majority"
 ~~~
 
-Trên các mảng ngắn, oracle có thể dùng hai vòng lặp lồng nhau với O(n²) thời gian để tránh phụ thuộc vào cùng một cách giải. So sánh đầu ra oracle với Boyer–Moore trên các mảng sinh ngẫu nhiên nhỏ. Vì phần tử đa số là duy nhất nếu tồn tại, hai lời giải phải khớp giá trị và cùng báo không có kết quả trong mọi trường hợp còn lại.
+On short arrays, the oracle can use two nested loops in O(n²) time to avoid sharing the same implementation logic. Compare oracle output with Boyer–Moore on small random arrays. Because the majority element is unique when it exists, both solutions must match on value and both report no result in all remaining cases.
 
-Các **tính chất** cũng cần giữ:
+**Properties** that must also hold:
 
-- Khi kết quả có mặt, tần suất thật của giá trị trả về luôn **> n/2**.
-- Khi không có kết quả, mọi giá trị xuất hiện **≤ n/2** lần.
-- Hoán vị các phần tử trong dãy không làm thay đổi kết quả cuối cùng (giá trị đa số hoặc không có đa số), dù candidate và votes trung gian có thể thay đổi.
-- Hai lượt không thay đổi nội dung mảng.
-- Kết quả đúng với mọi số nguyên 32-bit; không cần giá trị sentinel.
+- Whenever a result is present, the true frequency of the returned value is always **> n / 2**.
+- Whenever no result is present, every value appears **≤ n / 2** times.
+- Permuting elements in the sequence never changes the final answer (the majority value or absence of majority), even though intermediate `candidate` and `votes` may change.
+- Neither pass modifies the contents of the array.
+- Results work for all 32-bit integers; no sentinel value is required.
 
-Lưu ý: chạy được vài test không phải là chứng minh tính đúng với mọi n. Bất biến triệt tiêu ở mục 6 giải thích tính đúng tổng quát; bộ kiểm thử giúp phát hiện lỗi cài đặt hoặc sai khác giữa code và hợp đồng.
+Note: passing a few tests is not a proof of correctness for all `n`. The cancellation invariant in Section 6 explains general correctness; the test suite catches implementation bugs or mismatches between code and contract.
 
-## 11. Cách áp dụng và checklist
+## 11. Application Guide and Checklist
 
-Khi gặp bài toán “tìm phần tử xuất hiện quá nửa” hoặc “majority element”, có thể làm theo quy trình:
+When encountering a "find the element appearing more than half the time" or "majority element" problem, follow this process:
 
-1. Xác định ngưỡng chính xác là **> n/2** và kiểm tra đề bài có **bảo đảm tồn tại** đa số hay không.
-2. Chốt chính sách mảng rỗng, null, các giá trị có thể xuất hiện và kiểu kết quả khi không tìm thấy.
-3. Bầu chọn bằng `candidate` và `votes` theo quy tắc triệt tiêu một cặp khác nhau khi gặp giá trị trái ứng viên.
-4. Khi lượt đầu kết thúc, chỉ gọi giá trị nhận được là **ứng viên**.
-5. Nếu không có bảo đảm tồn tại đa số, đếm chính xác số lần xuất hiện của ứng viên trong **cùng dữ liệu** và chỉ trả ứng viên khi `count > n / 2`.
-6. Kiểm thử cả trường hợp có đa số, không có đa số, đúng bằng một nửa, giá trị âm và mảng rỗng.
-7. Ghi rõ chi phí thực tế: **hai lượt Θ(n), bộ nhớ phụ Θ(1)** cho lời giải hoàn chỉnh khi dữ liệu là mảng có thể đọc lại.
+1. Verify the exact threshold is **> n / 2** and check whether the problem **guarantees** a majority exists.
+2. Lock in policies for empty arrays, `null`, allowed values, and the return representation when not found.
+3. Vote using `candidate` and `votes` by cancelling an unequal pair upon encountering a value different from the candidate.
+4. When the first pass finishes, treat the resulting value strictly as a **candidate**.
+5. Unless a majority is guaranteed, count the exact occurrences of the candidate in **the same data** and return it only if `count > n / 2`.
+6. Test cases with a majority, without a majority, at exact half frequency, negative numbers, and empty arrays.
+7. State the true cost: **two passes Θ(n), auxiliary space Θ(1)** for the complete solution on a re-readable array.
 
-**Điểm mấu chốt:** Boyer–Moore Majority Vote dùng triệt tiêu các cặp giá trị khác nhau để tìm ra ứng viên bắt buộc nếu đa số tồn tại. **Lượt xác minh biến ứng viên đó thành kết luận đúng**, kể cả khi dãy không có phần tử nào chiếm đa số.
+**Key takeaway:** Boyer–Moore Majority Vote cancels pairs of unequal values to isolate the mandatory candidate if a majority exists. **The verification pass turns that candidate into a provably accurate conclusion**, even when the sequence has no majority element.

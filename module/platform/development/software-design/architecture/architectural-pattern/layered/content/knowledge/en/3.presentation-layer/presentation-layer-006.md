@@ -1,120 +1,120 @@
-# Xác thực ở biên và phân biệt với kiểm tra quyền theo nghiệp vụ
+# Boundary Validation vs. Business Authorization Checks
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, chương **Tầng trình bày**. Module hướng tới việc tổ chức phần mềm theo kiến trúc phân tầng, trong đó mỗi tầng có trách nhiệm riêng và cộng tác qua các hợp đồng rõ ràng. Bài này tập trung vào cách tầng trình bày kiểm tra dữ liệu ngay tại biên tiếp nhận, đồng thời phân biệt việc kiểm tra dữ liệu hợp lệ với xác thực danh tính và kiểm tra quyền thực hiện một hành động nghiệp vụ.
+This lesson belongs to the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, **Presentation Layer** chapter. The module aims to organize software using layered architecture, where each layer has distinct responsibilities and collaborates through clear contracts. This lesson focuses on how the presentation layer validates data right at the ingestion boundary, while distinguishing input validation from identity authentication and business authorization checks.
 
-Ba khái niệm thường bị gọi chung là “xác thực” nhưng giải quyết ba câu hỏi khác nhau:
+Three concepts are often loosely grouped together as "validation/verification," yet they answer three different questions:
 
-- **Kiểm tra hợp lệ đầu vào (input validation):** dữ liệu gửi đến có đúng cấu trúc, kiểu, định dạng và giới hạn được chấp nhận không?
-- **Xác thực danh tính (authentication):** người hoặc hệ thống đang gọi là ai?
-- **Ủy quyền/kiểm tra quyền (authorization):** danh tính đó có được phép thực hiện hành động trên tài nguyên cụ thể trong hoàn cảnh hiện tại không?
+- **Input validation:** Does the submitted data match the accepted structure, types, formats, and limits?
+- **Authentication:** Who is the calling person or system?
+- **Authorization:** Is that identity permitted to perform this action on this specific resource under the current circumstances?
 
-Tầng trình bày có vai trò quan trọng trong việc kiểm tra đầu vào và tiếp nhận kết quả xác thực danh tính từ cơ chế bảo mật. Tuy nhiên, quyền thực hiện một nghiệp vụ thường cần được đánh giá tại application hoặc domain, nơi có thể biết ca sử dụng, tài nguyên và trạng thái nghiệp vụ liên quan.
+The presentation layer plays an important role in validating input and receiving authentication results from the security mechanism. However, permission to perform a business operation typically needs to be evaluated in the application or domain layer, where the use case, target resource, and relevant business state are known.
 
-## 1. Vì sao phải kiểm tra dữ liệu ngay tại biên?
+## 1. Why Validate Data Right at the Boundary?
 
-Tầng trình bày là nơi ứng dụng tiếp xúc với giao thức bên ngoài như HTTP. Dữ liệu đến từ request có thể sai định dạng, thiếu trường, vượt giới hạn hoặc chứa giá trị mà ứng dụng không chấp nhận. Nếu để dữ liệu không hợp lệ đi sâu vào các tầng sau, lỗi có thể xuất hiện muộn hơn, khó xác định nguồn gốc và khiến các tầng nghiệp vụ phải xử lý những trường hợp thuộc trách nhiệm của giao thức.
+The presentation layer is where the application meets external protocols such as HTTP. Incoming request data may be malformed, missing fields, out of bounds, or contain values the application does not accept. If invalid data travels deep into subsequent layers, errors surface later, become harder to trace, and force business layers to handle protocol-level cases.
 
-Kiểm tra tại biên giúp:
+Boundary validation helps:
 
-- Phản hồi sớm với lỗi có thể xác định từ request.
-- Tạo hợp đồng đầu vào rõ ràng cho API.
-- Ngăn dữ liệu sai kiểu hoặc vượt giới hạn đi vào luồng xử lý.
-- Tránh để controller, application service và domain phải lặp lại việc kiểm tra cú pháp HTTP.
-- Giảm nguy cơ nhận các trường mà client không được quyền điều khiển.
+- Respond early to errors detectable directly from the request.
+- Establish a clear input contract for the API.
+- Prevent mistyped or out-of-bounds data from entering the processing flow.
+- Avoid duplicating HTTP syntax checks across controllers, application services, and domain logic.
+- Reduce the risk of accepting fields the client is not authorized to control.
 
-Ví dụ, endpoint tạo đơn hàng có thể yêu cầu danh sách dòng hàng không rỗng, mã sản phẩm đúng định dạng và số lượng là số nguyên dương. Các điều kiện về cấu trúc và giới hạn này có thể được kiểm tra khi Spring chuyển request JSON thành DTO.
+For example, an order creation endpoint may require a non-empty list of order lines, properly formatted product codes, and positive integer quantities. These structural and range conditions can be checked when Spring binds the JSON request to a DTO.
 
-Tuy vậy, việc một request vượt qua kiểm tra đầu vào không có nghĩa hành động được phép thực hiện. Một request có mã đơn hàng đúng định dạng và lý do hủy không rỗng vẫn có thể đến từ người không sở hữu đơn hàng, hoặc đơn hàng đã được giao nên không còn được hủy. Những quyết định đó cần thông tin về danh tính, quyền và trạng thái nghiệp vụ.
+Even so, a request passing input validation does not mean the action is permitted. A request with a valid UUID order ID and a non-empty cancellation reason could still come from someone who does not own the order, or the order might already be shipped and no longer cancellable. Those decisions require information about identity, permissions, and business state.
 
-## 2. Phân biệt ba loại kiểm tra
+## 2. Distinguishing the Three Types of Checks
 
-| Loại kiểm tra | Câu hỏi cần trả lời | Ví dụ | Nơi thường xử lý |
+| Check Type | Question to Answer | Example | Where Typically Handled |
 |---|---|---|---|
-| Kiểm tra hợp lệ đầu vào | Request có đúng hợp đồng dữ liệu không? | `quantity` phải là số nguyên dương | Presentation adapter; một số quy tắc đầu vào của use case |
-| Xác thực danh tính | Ai đang gửi request? | Token hợp lệ ánh xạ thành người dùng `U-17` | Security filter chain hoặc cơ chế identity của hệ thống |
-| Kiểm tra quyền | Người đó có được làm việc này với tài nguyên này không? | `U-17` có quyền hủy đơn `O-42` không? | Security policy, application service hoặc domain policy |
+| Input validation | Does the request satisfy the data contract? | `quantity` must be a positive integer | Presentation adapter; some use-case input rules |
+| Authentication | Who is sending the request? | A valid token maps to user `U-17` | Security filter chain or system identity mechanism |
+| Authorization | Is that user allowed to do this with this resource? | Does `U-17` have permission to cancel order `O-42`? | Security policy, application service, or domain policy |
 
-### 2.1. Kiểm tra hợp lệ đầu vào
+### 2.1. Input Validation
 
-Đây là việc kiểm tra dữ liệu theo hợp đồng mà adapter tiếp nhận công bố. Các điều kiện thường gồm:
+This checks data against the contract published by the ingestion adapter. Typical conditions include:
 
-- Trường bắt buộc có mặt và không rỗng.
-- Kiểu dữ liệu có thể chuyển đổi, chẳng hạn UUID, số nguyên hoặc ngày giờ.
-- Độ dài chuỗi và kích thước danh sách nằm trong giới hạn.
-- Giá trị thuộc tập được API hỗ trợ.
-- Quan hệ giữa các trường trong cùng request thỏa mãn cấu trúc đã định nghĩa.
+- Required fields are present and non-empty.
+- Data types can be converted, such as UUIDs, integers, or timestamps.
+- String lengths and list sizes fall within limits.
+- Values belong to the set supported by the API.
+- Relationships among fields within the same request satisfy the defined structure.
 
-Ví dụ, API có thể chấp nhận `quantity = 3`, nhưng từ chối `quantity = 0`, `quantity = -2` hoặc chuỗi `"ba"` nếu trường yêu cầu kiểu số nguyên. Đây là kiểm tra dữ liệu đầu vào, chưa phải quyết định xem người gọi có quyền đặt ba sản phẩm hay không.
+For example, an API may accept `quantity = 3` while rejecting `quantity = 0`, `quantity = -2`, or the string `"three"` when an integer is expected. This is input data validation, not yet deciding whether the caller is permitted to order three items.
 
-### 2.2. Xác thực danh tính
+### 2.2. Authentication
 
-Authentication xác định principal của request. Với ứng dụng Spring Security, danh tính thường được thiết lập trong security filter chain thông qua session, bearer token, OAuth2 resource server hoặc cơ chế phù hợp khác.
+Authentication establishes the request's principal. In a Spring Security application, identity is typically established in the security filter chain via sessions, bearer tokens, an OAuth2 resource server, or another appropriate mechanism.
 
-Sau bước này, ứng dụng có thể biết principal có mã người dùng nào và những authority hoặc scope nào đã được cấp. Controller có thể nhận principal đã xác thực thông qua `@AuthenticationPrincipal`, hoặc application adapter có thể lấy thông tin từ một abstraction về người gọi.
+After this step, the application knows which user ID the principal holds and which authorities or scopes have been granted. A controller can receive the authenticated principal via `@AuthenticationPrincipal`, or an application adapter can obtain caller info from a caller abstraction.
 
-Không nên coi một trường như `userId`, `role` hoặc `isAdmin` trong JSON request là bằng chứng danh tính. Client có thể tự sửa các giá trị đó. Danh tính phải đến từ cơ chế xác thực đáng tin cậy của hệ thống.
+Do not treat a field such as `userId`, `role`, or `isAdmin` in a JSON request as proof of identity. Clients can alter those values themselves. Identity must come from the system's trusted authentication mechanism.
 
-### 2.3. Kiểm tra quyền theo nghiệp vụ
+### 2.3. Business Authorization Checks
 
-Authorization quyết định principal có thể thực hiện hành động cụ thể hay không. Quyết định này có thể phụ thuộc vào nhiều dữ kiện:
+Authorization decides whether a principal can perform a specific action. This decision can depend on multiple facts:
 
-- Quyền hoặc scope được cấp cho principal.
-- Người đó có thuộc tenant hoặc tổ chức sở hữu tài nguyên không.
-- Người đó có phải chủ sở hữu hoặc người được ủy quyền trên tài nguyên không.
-- Trạng thái hiện tại của tài nguyên có cho phép hành động không.
-- Hạn mức, thời gian, quy trình phê duyệt hoặc quan hệ nghiệp vụ có đáp ứng điều kiện không.
+- Permissions or scopes granted to the principal.
+- Whether the user belongs to the tenant or organization owning the resource.
+- Whether the user is the owner or an authorized delegate on the resource.
+- Whether the resource's current state permits the action.
+- Whether limits, time windows, approval workflows, or business relationships satisfy conditions.
 
-Có token hợp lệ không có nghĩa người dùng được phép đọc mọi đơn hàng. Có scope `orders:write` cũng chưa đủ để kết luận người dùng được hủy bất kỳ đơn hàng nào. Hệ thống cần kiểm tra quyền trên đúng tài nguyên và trong đúng ngữ cảnh.
+Holding a valid token does not mean a user is allowed to read every order. Having the `orders:write` scope is also not enough to conclude a user can cancel any order. The system must check permissions on the specific resource and in the proper context.
 
-## 3. Đặt trách nhiệm ở đúng tầng
+## 3. Placing Responsibilities in the Right Layer
 
-### 3.1. Presentation: kiểm tra hợp đồng của giao thức
+### 3.1. Presentation: Checking the Protocol Contract
 
-Presentation adapter xử lý những điều kiện gắn với request và giao thức:
+The presentation adapter handles conditions tied to the request and protocol:
 
-- Chuyển đổi JSON, path variable, query parameter và header thành kiểu dữ liệu.
-- Kiểm tra trường bắt buộc, định dạng, độ dài và giới hạn đầu vào.
-- Kiểm tra cấu trúc lồng nhau hoặc quan hệ giữa các trường trong request.
-- Từ chối request sai cấu trúc trước khi gọi use case.
-- Chuyển kết quả lỗi thành HTTP status và response theo hợp đồng API.
+- Converting JSON, path variables, query parameters, and headers into data types.
+- Checking required fields, formats, lengths, and input bounds.
+- Validating nested structures or relationships between fields in the request.
+- Rejecting structurally invalid requests before invoking the use case.
+- Translating error outcomes into HTTP statuses and responses per the API contract.
 
-Ví dụ, `orderId` trên URL phải chuyển đổi được thành UUID. Request body phải có trường `reason` không rỗng và không dài quá giới hạn API. Đây là trách nhiệm phù hợp của tầng trình bày.
+For example, `orderId` in the URL must parse into a UUID. The request body must have a non-empty `reason` field within API length limits. These are appropriate responsibilities for the presentation layer.
 
-Presentation cũng có thể áp dụng quy tắc bảo mật ở mức endpoint, chẳng hạn chỉ principal có scope `orders:write` mới được gọi nhóm endpoint ghi đơn hàng. Đây là kiểm soát truy cập thô theo chức năng, thường được cấu hình bằng Spring Security.
+Presentation can also enforce endpoint-level security rules—for instance, only principals with the `orders:write` scope may call order-writing endpoints. This is coarse-grained functional access control, usually configured with Spring Security.
 
-### 3.2. Application: kiểm tra quyền trong ca sử dụng và điều phối
+### 3.2. Application: Authorization Inside Use Cases and Orchestration
 
-Application service biết hành động mà người gọi muốn thực hiện và có thể tải tài nguyên cần thiết để đánh giá quyền. Đây thường là vị trí phù hợp để phối hợp:
+The application service knows the action the caller wants to perform and can load the required resource to evaluate permissions. This is typically the right place to coordinate:
 
-1. Nhận command cùng định danh người gọi đáng tin cậy.
-2. Tải đơn hàng hoặc dữ liệu cần thiết.
-3. Gọi policy kiểm tra quyền trên tài nguyên.
-4. Gọi hành vi nghiệp vụ nếu được phép.
-5. Lưu thay đổi trong ranh giới giao dịch thích hợp.
+1. Receive the command together with a trusted caller identifier.
+2. Load the order or required data.
+3. Invoke an authorization policy on the resource.
+4. Execute business behavior if permitted.
+5. Persist changes within an appropriate transaction boundary.
 
-Ví dụ, quyền hủy đơn phụ thuộc vào chủ sở hữu của đơn. Controller chỉ biết request có `orderId`; application service tải đơn hàng để so sánh chủ sở hữu với người gọi. Nếu kiểm tra này chỉ nằm trong controller hoặc chỉ dựa vào role chung, một endpoint khác có thể vô tình bỏ qua điều kiện sở hữu.
+For example, permission to cancel an order depends on the order's owner. The controller only knows the request contains an `orderId`; the application service loads the order to compare the owner with the caller. If this check lived only in a controller or relied only on a general role, another endpoint could accidentally skip the ownership check.
 
-### 3.3. Domain: bảo vệ bất biến nghiệp vụ
+### 3.3. Domain: Protecting Business Invariants
 
-Domain chịu trách nhiệm bảo vệ các quy tắc làm cho trạng thái nghiệp vụ luôn hợp lệ. Ví dụ, đơn hàng đã giao không thể chuyển ngược sang trạng thái đã hủy nếu quy trình không cho phép. Quy tắc này cần đúng dù hành động đến từ REST API, tác vụ nền, consumer của message queue hay một giao diện khác.
+The domain is responsible for protecting rules that keep business state valid. For instance, a shipped order cannot transition back to cancelled if the workflow disallows it. This rule must hold whether the action originates from a REST API, a background job, a message queue consumer, or another interface.
 
-Không phải mọi quyết định authorization đều phải nằm trong domain. Quy tắc như “chỉ người thuộc tenant sở hữu mới được xem tài nguyên” có thể được biểu diễn bằng application policy hoặc domain policy, tùy mức độ nó là một phần của mô hình nghiệp vụ. Điểm quan trọng là quyết định không phụ thuộc vào đối tượng HTTP hay annotation của Spring.
+Not every authorization decision has to live in the domain. A rule such as "only users belonging to the owning tenant may view the resource" can be expressed as an application policy or a domain policy, depending on how central it is to the business model. What matters is that the decision does not depend on HTTP objects or Spring annotations.
 
-Domain nên nhận những dữ kiện cần thiết dưới dạng kiểu dữ liệu hoặc tham số rõ ràng. Không truyền `HttpServletRequest`, `SecurityContextHolder` hoặc `Authentication` của Spring vào domain model. Cách làm đó sẽ khiến quy tắc nghiệp vụ phụ thuộc framework và giao thức.
+The domain should receive the facts it needs as plain data types or explicit parameters. Do not pass `HttpServletRequest`, `SecurityContextHolder`, or Spring's `Authentication` into the domain model. Doing so couples business rules to frameworks and protocols.
 
-### 3.4. Data access: bảo vệ phạm vi truy cập dữ liệu
+### 3.4. Data Access: Protecting Data Access Scope
 
-Repository và adapter lưu trữ có thể hỗ trợ cô lập dữ liệu theo tenant hoặc điều kiện truy vấn. Chẳng hạn, truy vấn có thể chỉ trả về đơn hàng thuộc tenant của principal. Đây là lớp phòng vệ hữu ích, nhưng không thay thế quyết định quyền ở use case.
+Repositories and persistence adapters can help isolate data by tenant or query predicates. For example, a query can return only orders belonging to the principal's tenant. This is a useful defense-in-depth layer, though it does not replace authorization decisions in the use case.
 
-Nếu chỉ lọc dữ liệu ở giao diện hoặc query list, một đường truy cập khác như tìm theo ID vẫn có thể để lộ tài nguyên. Những điều kiện phạm vi dữ liệu cần được áp dụng nhất quán ở các thao tác đọc và ghi liên quan.
+If data is filtered only in the UI or in list queries, another access path such as lookup by ID could still expose resources. Data-scoping conditions must be applied consistently across relevant read and write operations.
 
-## 4. Ví dụ với Java và Spring Boot
+## 4. Example with Java and Spring Boot
 
-Giả sử hệ thống có endpoint hủy đơn hàng. Request chỉ chứa lý do hủy. Người gọi được xác thực bằng Spring Security và có scope `orders:write`. Ứng dụng cần kiểm tra thêm người gọi có quyền quản lý đơn hàng đó hay không và đơn hàng còn ở trạng thái cho phép hủy không.
+Suppose the system has an endpoint to cancel an order. The request contains only the cancellation reason. The caller is authenticated via Spring Security and holds the `orders:write` scope. The application must additionally check whether the caller has permission to manage that order and whether the order is still in a cancellable state.
 
-### 4.1. DTO kiểm tra dữ liệu ở biên
+### 4.1. DTO Validating Data at the Boundary
 
-Dùng DTO riêng cho request để giới hạn những trường client được gửi:
+Use a dedicated request DTO to restrict which fields the client may send:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -127,9 +127,9 @@ public record CancelOrderRequest(
 ) {}
 ```
 
-DTO không chứa `ownerId`, `tenantId`, `status` hoặc `cancelledAt`. Đây là dữ liệu do hệ thống quản lý; client không được tự gửi để quyết định quyền hoặc trạng thái đơn hàng.
+The DTO does not contain `ownerId`, `tenantId`, `status`, or `cancelledAt`. Those are system-managed fields; the client must not supply them to dictate permissions or order status.
 
-Controller nhận DTO bằng `@Valid`:
+The controller receives the DTO with `@Valid`:
 
 ```java
 @RestController
@@ -159,9 +159,9 @@ class OrderController {
 }
 ```
 
-Trong ví dụ này, `AppPrincipal` là kiểu principal do ứng dụng định nghĩa hoặc ánh xạ từ cơ chế identity đang dùng. Endpoint cần được cấu hình yêu cầu authentication; nhờ vậy controller nhận principal đã được xác thực. `@Valid` yêu cầu Bean Validation kiểm tra DTO trước khi phương thức controller tiếp tục xử lý.
+In this example, `AppPrincipal` is a principal type defined by the application or mapped from the active identity mechanism. The endpoint must be configured to require authentication so the controller receives an authenticated principal. `@Valid` instructs Bean Validation to check the DTO before the controller method proceeds.
 
-Có thể cấu hình quyền thô cho endpoint trong Spring Security:
+Coarse-grained endpoint authorization can be configured in Spring Security:
 
 ```java
 http.authorizeHttpRequests(authorize -> authorize
@@ -171,11 +171,11 @@ http.authorizeHttpRequests(authorize -> authorize
 );
 ```
 
-Cấu hình này chỉ chứng minh principal có scope được yêu cầu để gọi chức năng hủy đơn. Nó chưa chứng minh principal là chủ sở hữu đơn hàng hoặc đơn hàng đang ở trạng thái được hủy.
+This configuration only proves the principal has the required scope to call the order cancellation endpoint. It does not yet prove the principal owns the order or that the order is in a cancellable state.
 
-### 4.2. Application kiểm tra quyền trên tài nguyên
+### 4.2. Application Checking Resource Authorization
 
-Use case tải đơn hàng và đánh giá quyền với dữ liệu thực tế:
+The use case loads the order and evaluates permissions against actual data:
 
 ```java
 @Transactional
@@ -193,7 +193,7 @@ public void handle(CancelOrderCommand command) {
 }
 ```
 
-Policy có thể kiểm tra chủ sở hữu hoặc quan hệ ủy quyền:
+The policy can check ownership or delegation relationships:
 
 ```java
 public class OrderAccessPolicy {
@@ -205,7 +205,7 @@ public class OrderAccessPolicy {
 }
 ```
 
-Domain model bảo vệ chuyển trạng thái hợp lệ:
+The domain model enforces valid state transitions:
 
 ```java
 public void cancel(String reason, Instant now) {
@@ -220,44 +220,44 @@ public void cancel(String reason, Instant now) {
 }
 ```
 
-Ví dụ chia thành hai quyết định:
+The example separates two decisions:
 
-- `OrderAccessPolicy` xác định người gọi có quyền quản lý đơn hàng này không.
-- `Order.cancel()` xác định trạng thái đơn hàng có cho phép chuyển sang đã hủy không.
+- `OrderAccessPolicy` determines whether the caller has permission to manage this order.
+- `Order.cancel()` determines whether the order's state allows transitioning to cancelled.
 
-Một hệ thống có thể đặt cả hai quy tắc trong domain policy hoặc tổ chức khác tùy mô hình. Dù chọn cách nào, kiểm tra quyền và bất biến phải được thực hiện trong luồng use case, không chỉ dựa vào request hợp lệ hoặc nút bấm trên giao diện.
+A system may place both rules in a domain policy or organize them differently depending on its model. Regardless of the arrangement, authorization checks and invariants must run inside the use case flow, not rely solely on a valid request or a UI button.
 
-### 4.3. Vì sao không nhận `actorId` từ request body?
+### 4.3. Why Not Accept `actorId` from the Request Body?
 
-Nếu API cho phép client gửi:
+If the API allowed the client to send:
 
 ```json
 {
   "actorId": "U-17",
   "orderId": "O-42",
-  "reason": "Không còn nhu cầu"
+  "reason": "No longer needed"
 }
 ```
 
-thì client có thể sửa `actorId` thành mã người dùng khác. Việc so sánh chủ sở hữu với giá trị do client cung cấp sẽ không bảo vệ được tài nguyên.
+then the client could change `actorId` to another user's ID. Comparing ownership against a client-supplied value would not protect the resource.
 
-Thay vào đó, adapter lấy actor từ principal đã xác thực rồi truyền mã định danh đó vào command. Command là hợp đồng nội bộ của use case; nó không cần chứa đối tượng security hoặc HTTP. Các adapter khác như consumer của message hoặc tác vụ nền cũng phải cung cấp danh tính hệ thống phù hợp và đi qua các quy tắc nghiệp vụ cần thiết.
+Instead, the adapter extracts the actor from the authenticated principal and passes that identifier into the command. The command is an internal use case contract; it does not need to hold security or HTTP objects. Other adapters such as message consumers or background jobs must also supply an appropriate system identity and pass through the required business rules.
 
-## 5. Kiểm tra dữ liệu ở nhiều mức mà không lặp trách nhiệm
+## 5. Validating Data at Multiple Levels Without Duplicating Responsibility
 
-Một điều kiện có thể xuất hiện ở nhiều mức nhưng mỗi mức cần bảo vệ một điều khác nhau.
+A condition may appear at multiple levels, with each level protecting a different concern.
 
-### 5.1. Kiểm tra cú pháp và cấu trúc ở presentation
+### 5.1. Syntax and Structure Checks in Presentation
 
-Các kiểm tra sau thường phù hợp với DTO hoặc adapter:
+The following checks are typically well suited to DTOs or adapters:
 
-- UUID, số, ngày giờ và enum có chuyển đổi được không.
-- Trường bắt buộc có mặt không.
-- Chuỗi có vượt giới hạn API không.
-- Danh sách có số phần tử nằm trong giới hạn không.
-- Những trường có quan hệ với nhau có đúng cấu trúc request không.
+- Whether UUIDs, numbers, timestamps, and enums can be parsed.
+- Whether required fields are present.
+- Whether strings exceed API limits.
+- Whether lists contain an element count within bounds.
+- Whether interrelated fields satisfy the request structure.
 
-Ví dụ, `@NotBlank`, `@Size`, `@Positive`, `@NotNull` và `@Valid` có thể diễn đạt nhiều ràng buộc đầu vào. Với các điều kiện liên trường như `startDate` phải trước `endDate`, có thể dùng class-level constraint hoặc một validator riêng.
+For example, `@NotBlank`, `@Size`, `@Positive`, `@NotNull`, and `@Valid` can express many input constraints. For cross-field conditions such as `startDate` must precede `endDate`, a class-level constraint or custom validator can be used.
 
 ```java
 public record CreateOrderLineRequest(
@@ -271,87 +271,87 @@ public record CreateOrderRequest(
 ) {}
 ```
 
-Khi dùng Bean Validation với Spring MVC, cần đưa dependency validation phù hợp vào ứng dụng và đánh dấu tham số request bằng `@Valid`. Kiểm tra kiểu JSON và chuyển đổi dữ liệu vẫn có thể thất bại trước khi Bean Validation chạy; ứng dụng cần xử lý cả lỗi parse và lỗi constraint.
+When using Bean Validation with Spring MVC, include the appropriate validation dependency in the application and annotate the request parameter with `@Valid`. JSON type checks and data conversion can still fail before Bean Validation runs; the application needs to handle both parsing errors and constraint errors.
 
-### 5.2. Kiểm tra ở application
+### 5.2. Checks in Application
 
-Application cần bảo vệ hợp đồng của ca sử dụng, kể cả khi nó được gọi từ một adapter khác. Ví dụ:
+Application needs to protect the use case's contract, even when invoked from another adapter. For example:
 
-- Ca sử dụng tạo đơn cần ít nhất một dòng hàng.
-- Người gọi phải có quyền thực hiện hành động trên đơn cụ thể.
-- Sản phẩm phải tồn tại và có thể được đặt trong thời điểm xử lý.
-- Hạn mức hoặc điều kiện phối hợp giữa nhiều thành phần phải được đáp ứng.
+- The order creation use case requires at least one order line.
+- The caller must have permission to perform the action on the specific order.
+- The product must exist and be orderable at processing time.
+- Quotas or coordination conditions across multiple components must be satisfied.
 
-Một use case không nên giả định mọi lời gọi đều đến từ controller có `@Valid`. Tác vụ nền, message consumer, kiểm thử hoặc một adapter nội bộ có thể gọi cùng use case. Những điều kiện cần đúng cho mọi đường vào phải được bảo vệ ở tầng phù hợp bên trong ứng dụng.
+A use case should not assume every call comes from a controller with `@Valid`. Background jobs, message consumers, tests, or internal adapters can invoke the same use case. Conditions that must hold for every entry path need to be protected in the appropriate inner layer.
 
-### 5.3. Kiểm tra bất biến trong domain
+### 5.3. Checking Invariants in Domain
 
-Domain bảo vệ trạng thái hợp lệ bằng value object, constructor hoặc phương thức nghiệp vụ. Ví dụ, một `Quantity` không thể được tạo với giá trị âm; một `Money` cần có đơn vị tiền tệ rõ ràng; một đơn hàng đã giao không thể được hủy nếu mô hình không cho phép chuyển trạng thái đó.
+Domain protects valid state through value objects, constructors, or business methods. For example, a `Quantity` cannot be constructed with a negative value; a `Money` requires an explicit currency; a shipped order cannot be cancelled if the model disallows that state transition.
 
-Việc kiểm tra lại một điều kiện ở domain không nhất thiết là lặp mã vô ích. Presentation có thể từ chối sớm và tạo lỗi thân thiện; domain vẫn phải bảo vệ bất biến nếu một đường gọi khác bỏ qua adapter HTTP. Hai lớp kiểm tra có mục đích khác nhau.
+Re-checking a condition in the domain is not necessarily pointless duplication. Presentation can reject early and return a friendly error; domain must still protect invariants if another call path bypasses the HTTP adapter. The two validation layers serve different purposes.
 
-Không nên đưa mọi quy tắc vào annotation của DTO. Annotation phù hợp với ràng buộc dữ liệu; quy tắc phụ thuộc trạng thái hiện tại, dữ liệu lưu trữ, quyền hoặc nhiều đối tượng thường cần application service hay domain policy.
+Do not put every rule into DTO annotations. Annotations suit data constraints; rules depending on current state, persisted data, permissions, or multiple objects typically belong in an application service or domain policy.
 
-## 6. Chuẩn hóa, bảo mật và những lỗi thường gặp
+## 6. Normalization, Security, and Common Mistakes
 
-### 6.1. Kiểm tra đầu vào không thay thế cơ chế bảo mật
+### 6.1. Input Validation Does Not Replace Security Controls
 
-Validation không phải giải pháp tổng quát cho SQL injection hoặc cross-site scripting. Với truy vấn SQL, hãy dùng parameter binding hoặc API truy vấn an toàn thay vì ghép chuỗi từ đầu vào. Khi hiển thị dữ liệu, hãy encode theo ngữ cảnh đầu ra. Với file upload, cần giới hạn kích thước, kiểm tra loại nội dung thực tế và kiểm soát nơi lưu trữ.
+Validation is not a general solution for SQL injection or cross-site scripting. For SQL queries, use parameter binding or safe query APIs instead of string concatenation from inputs. When rendering data, encode appropriately for the output context. For file uploads, restrict file size, inspect actual content types, and control storage locations.
 
-Không nên “sanitize” mọi chuỗi bằng cách xóa ký tự tùy tiện. Cách đó có thể làm thay đổi dữ liệu hợp lệ hoặc khiến ứng dụng hiểu sai ý nghĩa đầu vào. Hãy định nghĩa rõ dữ liệu nào cần chuẩn hóa, chuẩn hóa ở đâu và hợp đồng có cho phép biến đổi đó không.
+Do not "sanitize" every string by arbitrarily stripping characters. That can corrupt legitimate data or cause the application to misinterpret input meaning. Define clearly which data needs normalization, where normalization occurs, and whether the contract permits that transformation.
 
-Ví dụ, có thể trim khoảng trắng ở hai đầu tên hiển thị nếu hợp đồng quy định. Không nên tự ý thay đổi mật khẩu, mã định danh hoặc nội dung người dùng mà không có quy tắc rõ ràng.
+For example, trimming leading and trailing whitespace on a display name can be done if specified by the contract. Do not arbitrarily alter passwords, identifiers, or user content without explicit rules.
 
-### 6.2. Tránh mass assignment
+### 6.2. Avoiding Mass Assignment
 
-Không ánh xạ trực tiếp request JSON vào entity JPA hoặc domain object có các trường nội bộ. Nếu client có thể gửi `role`, `ownerId`, `price`, `status` hay `approvedAt`, việc bind tự động có thể cho phép thay đổi dữ liệu mà client không được quyền điều khiển.
+Do not bind request JSON directly into JPA entities or domain objects that contain internal fields. If a client can submit `role`, `ownerId`, `price`, `status`, or `approvedAt`, automatic binding may allow modifying data the client is not authorized to control.
 
-DTO chuyên biệt cho từng thao tác giúp công bố đúng tập trường được phép nhận. Với cập nhật một phần, cần phân biệt rõ trường bị bỏ qua với trường được gửi `null`; hai trạng thái này có thể mang ý nghĩa khác nhau.
+Dedicated DTOs per operation publish the exact set of accepted fields. For partial updates, clearly distinguish an omitted field from a field sent as `null`; these two states can carry different meanings.
 
-### 6.3. Đừng chỉ kiểm tra role ở endpoint
+### 6.3. Do Not Check Only Roles at the Endpoint
 
-Một role hoặc scope thường cho biết người gọi có thể sử dụng một chức năng chung. Nó không tự trả lời người đó có quyền thao tác trên mọi bản ghi hay không.
+A role or scope typically tells whether the caller can use a general feature. It does not by itself answer whether that user is allowed to act on every record.
 
-Ví dụ, `orders:write` có thể cho phép gọi endpoint cập nhật đơn hàng, nhưng ứng dụng vẫn phải xác định đơn hàng thuộc tenant nào, người dùng có quyền trên tenant đó không và trạng thái đơn có cho phép cập nhật không. Kiểm tra này nên nằm trong use case hoặc policy có thể được tái sử dụng bởi các adapter.
+For example, `orders:write` may allow calling the order update endpoint, yet the application still has to check which tenant the order belongs to, whether the user has rights in that tenant, and whether the order's state allows updating. This check should live in a use case or policy reusable across adapters.
 
-### 6.4. Đừng nhầm quyền với điều kiện nghiệp vụ
+### 6.4. Do Not Confuse Permissions with Business Conditions
 
-Hai điều kiện sau khác nhau:
+The following two conditions are distinct:
 
-- “Người dùng là chủ đơn hàng hoặc người được ủy quyền” là điều kiện truy cập.
-- “Đơn hàng chưa được giao” là điều kiện nghiệp vụ để hủy.
+- "The user is the order owner or an authorized delegate" is an access condition.
+- "The order has not been shipped yet" is a business condition for cancellation.
 
-Một người có quyền quản lý đơn vẫn không thể thực hiện hành động khi trạng thái không cho phép. Ngược lại, một đơn hàng đang ở trạng thái chờ xử lý không có nghĩa bất kỳ người dùng nào cũng được hủy nó.
+A user authorized to manage the order still cannot perform the action when state disallows it. Conversely, an order in pending state does not mean just any user may cancel it.
 
-Giữ hai loại quyết định riêng giúp thông báo lỗi rõ hơn, kiểm thử dễ hơn và tránh đưa logic quyền vào những kiểm tra dữ liệu đơn giản.
+Keeping these two types of decisions separate produces clearer error messages, makes testing easier, and avoids mixing permission logic into simple data checks.
 
-### 6.5. Tránh rò rỉ thông tin qua lỗi
+### 6.5. Avoiding Information Leakage Through Errors
 
-API thường dùng các mã trạng thái như sau:
+APIs typically use status codes as follows:
 
-| Tình huống | Phản hồi thường dùng |
+| Situation | Common Response |
 |---|---|
-| JSON sai cú pháp, kiểu dữ liệu không chuyển đổi được hoặc DTO vi phạm constraint | `400 Bad Request` |
-| Chưa đăng nhập hoặc thông tin xác thực không hợp lệ | `401 Unauthorized` |
-| Đã xác thực nhưng không có quyền thực hiện chức năng | `403 Forbidden` |
-| Tài nguyên không tồn tại hoặc được cố ý che giấu khỏi người gọi | `404 Not Found` |
-| Yêu cầu hợp lệ nhưng xung đột với trạng thái hiện tại | `409 Conflict` |
+| Malformed JSON, unconvertible data types, or DTO constraint violation | `400 Bad Request` |
+| Not logged in or invalid authentication credentials | `401 Unauthorized` |
+| Authenticated but lacking permission to perform the feature | `403 Forbidden` |
+| Resource does not exist or is intentionally hidden from the caller | `404 Not Found` |
+| Valid request conflicting with current state | `409 Conflict` |
 
-Một số API chọn `422 Unprocessable Content` cho dữ liệu có cú pháp đúng nhưng không thỏa mãn quy tắc xử lý. Điều quan trọng là hợp đồng phải nhất quán và không dùng lỗi validation để che giấu mọi loại lỗi quyền hoặc lỗi nghiệp vụ.
+Some APIs choose `422 Unprocessable Content` for syntactically valid data that fails processing rules. What matters is keeping the contract consistent and not using validation errors to mask every authorization or business error.
 
-Trong trường hợp tiết lộ sự tồn tại của tài nguyên tạo ra rủi ro, hệ thống có thể trả `404` thay vì `403` cho người không được phép. Đây là quyết định bảo mật cần nhất quán trên các endpoint liên quan. Không trả stack trace, câu truy vấn hoặc dữ liệu nội bộ trong response lỗi.
+In cases where revealing a resource's existence poses a risk, the system may return `404` instead of `403` to unauthorized callers. This is a security decision that must be consistent across related endpoints. Do not return stack traces, queries, or internal data in error responses.
 
-## 7. Kiểm thử các ranh giới và quyết định quyền
+## 7. Testing Boundaries and Authorization Decisions
 
-Các loại kiểm thử nên tập trung vào hành vi mà mỗi tầng sở hữu:
+Different test types should focus on the behavior owned by each layer:
 
-- **Web/MVC test:** request sai JSON, thiếu trường, chuỗi quá dài hoặc số lượng không hợp lệ phải bị từ chối trước khi use case chạy.
-- **Security integration test:** request không có thông tin xác thực nhận phản hồi phù hợp; principal thiếu scope không gọi được endpoint.
-- **Application test:** người không sở hữu tài nguyên hoặc thuộc tenant khác không thể thực hiện hành động; use case không lưu thay đổi khi quyền bị từ chối.
-- **Domain test:** trạng thái không hợp lệ không thể chuyển đổi, bất kể adapter gọi phương thức từ đâu.
-- **Integration test:** kiểm tra repository và cơ chế cô lập tenant nếu điều kiện truy cập được thực thi một phần ở truy vấn dữ liệu.
+- **Web/MVC test:** Requests with invalid JSON, missing fields, overly long strings, or invalid quantities must be rejected before the use case runs.
+- **Security integration test:** Unauthenticated requests receive the proper response; principals missing required scopes cannot invoke the endpoint.
+- **Application test:** Users who do not own the resource or belong to another tenant cannot perform the action; the use case does not persist changes when permission is denied.
+- **Domain test:** Invalid states cannot transition, regardless of which adapter calls the method.
+- **Integration test:** Verify repositories and tenant-isolation mechanisms if access rules are partially enforced in data queries.
 
-Ví dụ, test application có thể xác minh người dùng khác không hủy được đơn:
+For example, an application test can verify that another user cannot cancel an order:
 
 ```java
 @Test
@@ -367,7 +367,7 @@ void rejectsCancellationByAnotherUser() {
             () -> useCase.handle(new CancelOrderCommand(
                     order.id(),
                     anotherUser,
-                    "Không còn nhu cầu"
+                    "No longer needed"
             ))
     );
 
@@ -375,48 +375,47 @@ void rejectsCancellationByAnotherUser() {
 }
 ```
 
-Test này kiểm tra quyết định quyền và xác minh rằng thao tác lưu không diễn ra sau khi bị từ chối. Test domain riêng có thể xác minh đơn đã giao không thể bị hủy. MVC test lại xác minh `@Valid` từ chối request có lý do rỗng. Mỗi test bảo vệ một hợp đồng khác nhau.
+This test checks the authorization decision and verifies that saving does not occur after denial. A separate domain test can verify that a shipped order cannot be cancelled. An MVC test verifies that `@Valid` rejects requests with an empty reason. Each test protects a different contract.
 
-Không nên chỉ kiểm tra annotation có mặt trong mã nguồn. Cần kiểm tra hành vi thực tế qua request hoặc lời gọi use case, bởi cấu hình security, validation dependency và exception handler đều ảnh hưởng đến kết quả cuối cùng.
+Do not merely check that annotations exist in source code. Test actual behavior through requests or use case calls, since security configuration, validation dependencies, and exception handlers all affect the final result.
 
-## 8. Quy trình xử lý một request an toàn
+## 8. Processing a Request Safely
 
-Một luồng xử lý điển hình có thể được tổ chức như sau:
+A typical processing flow can be organized as follows:
 
 ```mermaid
 flowchart TD
     A[HTTP request] --> B[Security filter chain]
-    B -->|Chưa xác thực| X[401 Unauthorized]
-    B -->|Đã xác thực| C[Controller và DTO binding]
-    C -->|Sai cú pháp hoặc dữ liệu| Y[400 Bad Request]
-    C -->|Hợp lệ| D[Application use case]
-    D --> E[Tải tài nguyên và kiểm tra quyền]
-    E -->|Không được phép| Z[403 hoặc 404]
-    E -->|Được phép| F[Domain kiểm tra bất biến]
-    F -->|Trạng thái không hợp lệ| W[409 Conflict]
-    F -->|Hợp lệ| G[Lưu thay đổi]
+    B -->|Unauthenticated| X[401 Unauthorized]
+    B -->|Authenticated| C[Controller and DTO binding]
+    C -->|Malformed syntax or data| Y[400 Bad Request]
+    C -->|Valid| D[Application use case]
+    D --> E[Load resource and check permissions]
+    E -->|Not permitted| Z[403 or 404]
+    E -->|Permitted| F[Domain checks invariants]
+    F -->|Invalid state| W[409 Conflict]
+    F -->|Valid| G[Save changes]
     G --> H[HTTP response]
 ```
 
-Thứ tự cụ thể có thể thay đổi theo framework và chính sách bảo mật. Chẳng hạn, security filter có thể chặn request trước khi controller đọc body; application có thể cần tải tài nguyên trước khi quyết định trả `403` hay `404`. Sơ đồ thể hiện trách nhiệm chính và các điểm có thể kết thúc luồng.
+Exact ordering can vary by framework and security policy. For instance, the security filter may block a request before the controller reads the body; application may need to load a resource before deciding whether to return `403` or `404`. The diagram shows the main responsibilities and points where the flow can terminate.
 
-Khi thiết kế endpoint, hãy xác định rõ:
+When designing an endpoint, clarify:
 
-1. Dữ liệu nào client được phép gửi và dữ liệu nào phải lấy từ principal hoặc hệ thống?
-2. Điều kiện nào thuộc hợp đồng HTTP và có thể kiểm tra trước khi gọi use case?
-3. Chức năng yêu cầu scope hoặc authority nào?
-4. Quyền trên tài nguyên phụ thuộc vào dữ kiện nào và tầng nào có đủ thông tin để đánh giá?
-5. Bất biến nào phải luôn đúng dù ca sử dụng được gọi từ REST, message hay tác vụ nền?
-6. Mỗi loại lỗi được ánh xạ thành phản hồi nào mà không tiết lộ dữ liệu nhạy cảm?
+1. Which data is the client allowed to submit, and which must come from the principal or system?
+2. Which conditions belong to the HTTP contract and can be checked before calling the use case?
+3. Which scope or authority does the feature require?
+4. Which facts does resource authorization depend on, and which layer has enough information to evaluate it?
+5. Which invariants must always hold whether the use case is invoked from REST, messaging, or background jobs?
+6. What response does each error type map to without exposing sensitive data?
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- Kiểm tra hợp lệ đầu vào, xác thực danh tính và kiểm tra quyền là ba quyết định khác nhau.
-- Presentation kiểm tra hợp đồng của giao thức và có thể áp dụng quyền thô ở mức endpoint.
-- Danh tính phải đến từ cơ chế authentication đáng tin cậy; không tin `userId`, `role` hoặc `tenantId` do client tự khai báo.
-- Application hoặc policy phù hợp kiểm tra quyền trên tài nguyên và điều phối hành động.
-- Domain bảo vệ bất biến và chuyển trạng thái hợp lệ, độc lập với HTTP và Spring Security.
-- DTO riêng giúp giới hạn trường client có thể gửi; tránh bind trực tiếp request vào entity hoặc mô hình nội bộ.
-- Kiểm tra sớm ở biên cải thiện phản hồi, nhưng các quy tắc phải đúng với mọi đường gọi cần được bảo vệ ở tầng bên trong.
-- Kiểm thử riêng validation, authentication, authorization và bất biến nghiệp vụ để biết chính xác ranh giới nào đang được bảo vệ.
-
+- Input validation, authentication, and authorization are three distinct decisions.
+- Presentation validates the protocol contract and may apply coarse-grained endpoint permissions.
+- Identity must come from a trusted authentication mechanism; never trust client-supplied `userId`, `role`, or `tenantId`.
+- Application or an appropriate policy checks resource-level permissions and orchestrates actions.
+- Domain protects invariants and valid state transitions independently of HTTP and Spring Security.
+- Dedicated DTOs restrict fields a client can submit; avoid binding requests directly to entities or internal models.
+- Early checks at the boundary improve feedback, but rules that must hold for all entry paths must be enforced in inner layers.
+- Test validation, authentication, authorization, and business invariants separately so you know exactly which boundary is being protected.

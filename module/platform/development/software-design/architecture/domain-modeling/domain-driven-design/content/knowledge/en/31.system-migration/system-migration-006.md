@@ -1,34 +1,34 @@
-# Thay thế từng phần theo cách tiếp cận Strangler khi phù hợp
+# Incremental Replacement Using the Strangler Approach When Appropriate
 
-Khi một hệ thống cũ vẫn đang phục vụ hoạt động kinh doanh, thay thế toàn bộ trong một lần thường có rủi ro lớn. Hệ thống có thể chứa nhiều quy tắc ngầm, dữ liệu lịch sử, tích hợp bên ngoài và quy trình mà tài liệu không mô tả đầy đủ. Một dự án viết lại toàn bộ có thể kéo dài trong khi hệ thống cũ vẫn phải được duy trì; đến ngày chuyển đổi, phần mới có thể chưa bao phủ hết hành vi thực tế.
+When a legacy system is still serving active business operations, replacing the entire system at once usually carries high risk. The system may hold hidden rules, historical data, external integrations, and workflows that documentation does not fully describe. A full rewrite project can drag on while the old system must still be maintained; by cutover day, the new system may not cover all real-world behaviors.
 
-**Strangler Pattern** là cách hiện đại hóa theo từng phần: xây dựng một lớp định tuyến hoặc điểm vào có thể đưa từng năng lực nghiệp vụ sang phần mới, trong khi các năng lực chưa chuyển đổi tiếp tục chạy trên hệ thống cũ. Theo thời gian, phần mới đảm nhận ngày càng nhiều trách nhiệm; hệ thống cũ được thu hẹp và cuối cùng có thể ngừng hoạt động.
+The **Strangler Pattern** is an approach to incremental modernization: building a routing layer or entry point that moves business capabilities one by one to the new implementation, while unmigrated capabilities keep running on the legacy system. Over time, the new system assumes increasing responsibility; the old system shrinks and can eventually be decommissioned.
 
-Trong Domain-Driven Design (DDD), cách tiếp cận này hữu ích khi nhóm đã xác định được các Bounded Context hoặc năng lực có thể tách dần khỏi hệ thống cũ. Mỗi phần mới cần có mô hình, hợp đồng và quyền sở hữu dữ liệu rõ ràng. Strangler không chỉ là đặt một reverse proxy trước hai ứng dụng; nó là chiến lược chuyển giao trách nhiệm nghiệp vụ và dữ liệu có kiểm soát.
+In Domain-Driven Design (DDD), this approach is useful when the team has identified Bounded Contexts or capabilities that can be gradually separated from the legacy system. Each new part needs clear models, contracts, and data ownership. Strangler is not merely placing a reverse proxy in front of two applications; it is a strategy for controlled transfer of business responsibility and data.
 
-## 1. Strangler Pattern giải quyết vấn đề gì?
+## 1. What Problems Does the Strangler Pattern Solve?
 
-Một hệ thống cũ có thể đang vận hành ổn định nhưng khó thay đổi vì:
+A legacy system may be running stably yet be hard to change because:
 
-- Nhiều nghiệp vụ khác nhau dùng chung một mô hình dữ liệu và một codebase.
-- Một thay đổi nhỏ gây ảnh hưởng đến nhiều chức năng.
-- Công nghệ, thư viện hoặc nền tảng đã khó bảo trì.
-- Quy tắc nghiệp vụ nằm rải rác trong stored procedure, batch job, UI và service.
-- Không có kiểm thử đủ tốt để biết hành vi nào cần được giữ nguyên.
-- Việc dừng hệ thống để chuyển đổi gây gián đoạn kinh doanh.
-- Dữ liệu và tích hợp bên ngoài khiến việc thay thế đồng loạt có rủi ro cao.
+- Different business areas share a single data model and codebase.
+- A small change impacts many features.
+- Technology, libraries, or platforms have become hard to maintain.
+- Business rules are scattered across stored procedures, batch jobs, UI, and services.
+- There are insufficient tests to know which behaviors must be preserved.
+- Stopping the system to switch over disrupts business operations.
+- Data and external integrations make big-bang replacement high risk.
 
-Strangler cho phép nhóm thay đổi từng lát cắt có giá trị. Hệ thống cũ và phần mới cùng tồn tại trong một giai đoạn; một điểm định tuyến quyết định yêu cầu nào đi đến đâu. Khi một năng lực đã được chuyển giao và xác minh, lưu lượng của năng lực đó được chuyển sang phần mới.
+Strangler enables the team to migrate one valuable slice at a time. The legacy system and the new part coexist for a period; a routing point decides which requests go where. Once a capability is transferred and verified, traffic for that capability shifts to the new part.
 
-Mục tiêu là giảm dần phạm vi trách nhiệm của hệ thống cũ mà vẫn duy trì hoạt động. Việc chuyển đổi phải có tiến trình, tiêu chí hoàn thành và kế hoạch xử lý khi phần mới gặp sự cố.
+The goal is gradually reducing the legacy system's scope of responsibility while keeping operations running. Migration must have clear progression, completion criteria, and a recovery plan if the new part encounters incidents.
 
-## 2. Ý tưởng cốt lõi: bọc, chuyển giao, loại bỏ
+## 2. Core Idea: Wrap, Transfer, Retire
 
-Strangler thường có ba hoạt động lớn:
+Strangler usually involves three major activities:
 
-1. **Bọc hệ thống hiện tại:** tạo một điểm vào hoặc lớp facade để kiểm soát cách client truy cập các năng lực đang có.
-2. **Chuyển giao từng phần:** triển khai năng lực mới, xác minh kết quả rồi định tuyến các yêu cầu tương ứng sang phần mới.
-3. **Loại bỏ phần cũ:** khi không còn consumer, dữ liệu và job nào phụ thuộc vào năng lực cũ, ngừng và xóa phần implementation đó.
+1. **Wrap the existing system:** create an entry point or facade layer to control how clients access existing capabilities.
+2. **Transfer piece by piece:** build the new capability, verify outcomes, and route corresponding requests to the new part.
+3. **Retire the old part:** once no consumers, data, or jobs depend on the old capability, stop and delete that implementation.
 
 ~~~mermaid
 flowchart TD
@@ -37,88 +37,88 @@ flowchart TD
     F --> N["New System"]
     L --> D[("Legacy Data")]
     N --> ND[("New Data")]
-    F -. "Chuyển dần route theo capability" .-> N
+    F -. "Gradually shift routes by capability" .-> N
 ~~~
 
-Ban đầu, phần lớn yêu cầu vẫn đi đến hệ thống cũ. Sau mỗi đợt chuyển đổi, router đưa thêm một năng lực sang phần mới. Cuối cùng, các route cũ không còn được sử dụng và hệ thống legacy có thể được ngừng.
+Initially, most requests still go to the legacy system. After each migration wave, the router sends another capability to the new system. Eventually, old routes are no longer used and the legacy system can be shut down.
 
-Không phải mọi dự án đều cần một facade mới hoàn toàn. Có thể dùng API gateway, reverse proxy, load balancer, router trong ứng dụng hoặc một adapter ở tầng application. Điểm quan trọng là có một nơi kiểm soát việc phân luồng và có thể thay đổi đích đến mà không buộc mọi client tự biết hai hệ thống.
+Not every project needs an entirely new facade. You can use an API gateway, reverse proxy, load balancer, in-app router, or an adapter at the application layer. What matters is having a single point controlling traffic routing so destinations can change without forcing every client to know about two systems.
 
-## 3. Strangler không đồng nghĩa với viết lại toàn bộ
+## 3. Strangler Is Not a Full Rewrite
 
-Viết lại toàn bộ thường cố xây một hệ thống thay thế có phạm vi lớn rồi chuyển tất cả người dùng tại một thời điểm. Strangler chia phạm vi thành các năng lực có thể triển khai và kiểm chứng độc lập.
+A full rewrite usually tries to build a broad replacement system and switch all users at one point in time. Strangler divides scope into capabilities that can be deployed and verified independently.
 
-| Tiêu chí | Thay thế đồng loạt | Strangler |
+| Criterion | Big-bang replacement | Strangler |
 | --- | --- | --- |
-| Phạm vi mỗi lần phát hành | Phần lớn hoặc toàn bộ hệ thống | Một năng lực hoặc lát cắt |
-| Thời điểm chuyển đổi | Một lần cutover lớn | Nhiều lần chuyển giao |
-| Hệ thống cũ | Tiếp tục phục vụ đến ngày chuyển đổi | Cùng tồn tại và thu hẹp dần |
-| Rủi ro | Tập trung ở lần cutover lớn | Chia nhỏ nhưng cần quản lý trạng thái hai hệ thống |
-| Kiểm chứng | Khó có phản hồi thực tế cho đến khi tích hợp lớn | Có thể kiểm chứng từng phần với người dùng và dữ liệu thực |
-| Chi phí tạm thời | Có thể phải duy trì nhánh viết lại lâu dài | Phải vận hành hai implementation và lớp tương thích |
+| Release scope | Most or all of the system | One capability or slice |
+| Switch timing | One large cutover | Multiple handovers |
+| Legacy system | Continues serving until cutover day | Coexists and shrinks gradually |
+| Risk | Concentrated at the big cutover | Distributed, though requires managing two-system state |
+| Verification | Hard to get real feedback until big integration | Verifiable piece by piece with real users and data |
+| Temporary cost | May maintain a long-lived rewrite branch | Must operate two implementations and compatibility layers |
 
-Strangler vẫn cần thiết kế đích đến rõ ràng. Nếu chỉ thêm route mới mà không xác định quyền sở hữu dữ liệu, hợp đồng và tiêu chí xóa code cũ, hệ thống có thể mắc kẹt ở trạng thái hai implementation tồn tại mãi mãi.
+Strangler still requires a clear target design. If you only add new routes without defining data ownership, contracts, and criteria for deleting old code, the system can get stuck with two implementations coexisting forever.
 
-## 4. Chọn lát cắt chuyển đổi theo năng lực nghiệp vụ
+## 4. Choose Migration Slices by Business Capability
 
-Không nên chọn lát cắt chỉ dựa trên package, bảng hoặc số lượng class. Hãy bắt đầu từ một năng lực nghiệp vụ có thể mô tả bằng ngôn ngữ của người dùng và chuyên gia.
+Do not choose slices purely by package, table, or class count. Start from a business capability that can be described in the language of users and domain experts.
 
-Ví dụ trong hệ thống bán hàng:
+Examples in a sales system:
 
-| Năng lực | Phạm vi có thể chuyển đổi |
+| Capability | Potential migration scope |
 | --- | --- |
-| Tra cứu giá | Tính và trả giá bán cho một sản phẩm |
-| Quản lý khách hàng | Tạo, cập nhật và tra cứu hồ sơ khách hàng |
-| Giữ hàng | Kiểm tra và tạo reservation cho đơn |
-| Thanh toán | Cấp phép, thu tiền và hoàn tiền |
-| Theo dõi đơn | Trả trạng thái và lịch sử đơn hàng |
+| Price lookup | Calculate and return selling price for a product |
+| Customer management | Create, update, and look up customer profiles |
+| Stock reservation | Check and create reservations for orders |
+| Payment | Authorize, capture, and refund |
+| Order tracking | Return order status and history |
 
-Một lát cắt tốt thường:
+A good slice typically:
 
-- Có giá trị nghiệp vụ đủ rõ để ưu tiên.
-- Có đầu vào, đầu ra và consumer xác định.
-- Có thể đặt một ranh giới sở hữu dữ liệu.
-- Có thể chuyển giao mà không phải thay đổi quá nhiều năng lực khác.
-- Có thể kiểm thử và quan sát độc lập.
-- Có cách xử lý khi phần mới chưa sẵn sàng.
+- Has clear enough business value to prioritize.
+- Has defined inputs, outputs, and consumers.
+- Can establish a data ownership boundary.
+- Can be transferred without altering too many other capabilities.
+- Can be tested and observed independently.
+- Has fallback handling if the new part is not ready.
 
-Nếu một năng lực phụ thuộc sâu vào nhiều chức năng legacy, hãy tìm seam nhỏ hơn hoặc tách phần phụ thuộc thành hợp đồng rõ trước khi chuyển.
+If a capability depends deeply on many legacy functions, look for a smaller seam or extract dependencies behind clear contracts before moving it.
 
-## 5. Dùng Bounded Context để xác định ranh giới đích
+## 5. Use Bounded Contexts to Define Target Boundaries
 
-DDD giúp nhóm nhận ra rằng một hệ thống legacy có thể chứa nhiều mô hình nghiệp vụ bị trộn lẫn. Strangler có thể chuyển từng Bounded Context hoặc một phần năng lực trong context đó sang implementation mới.
+DDD helps the team recognize that a legacy system may mix multiple business models together. Strangler can move individual Bounded Contexts or specific capabilities within a context to the new implementation.
 
-Ví dụ, một ứng dụng ERP cũ có class Customer dùng chung cho bán hàng, hóa đơn và hỗ trợ. Trong mô hình mới:
+For example, a legacy ERP application has a `Customer` class shared across sales, billing, and support. In the new model:
 
-- Sales sở hữu dữ liệu khách mua và thông tin cần để lập giao dịch.
-- Billing sở hữu dữ liệu pháp lý và thông tin xuất hóa đơn.
-- Support sở hữu thông tin liên hệ phục vụ xử lý yêu cầu hỗ trợ.
+- Sales owns buyer data and details needed to create transactions.
+- Billing owns legal entities and invoicing details.
+- Support owns contact information for handling support requests.
 
-Không nên chuyển nguyên class Customer của legacy sang một service mới rồi tiếp tục dùng chung. Hãy xác định mô hình đích và hợp đồng giữa các context. Dữ liệu cũ có thể cần mapping sang nhiều mô hình khác nhau.
+Do not move the legacy `Customer` class verbatim into a new service and keep sharing it. Define the target models and inter-context contracts. Old data may need mapping into several distinct models.
 
-Một Bounded Context không bắt buộc phải trở thành một microservice ngay. Nó có thể được chuyển vào module mới trong cùng modular monolith trước, rồi tách deployment sau nếu có lý do vận hành.
+A Bounded Context does not have to become a microservice immediately. It can move into a new module inside the same modular monolith first, then split deployment later if operational reasons require it.
 
-## 6. Tìm seam: nơi có thể cắt mà không làm hỏng hệ thống
+## 6. Find Seams: Where to Cut Without Breaking the System
 
-Seam là điểm mà nhóm có thể thay đổi hành vi hoặc đích xử lý mà không phải sửa toàn bộ consumer. Seam có thể nằm ở:
+A seam is a point where the team can swap behavior or processing targets without modifying every consumer. Seams can reside at:
 
-- API endpoint hoặc controller.
-- Application service mà nhiều màn hình đang gọi.
-- Interface hoặc adapter giữa module.
-- Message handler hoặc event consumer.
-- Batch job hoặc lịch chạy tác vụ.
-- Một lớp truy cập dữ liệu được nhiều chức năng sử dụng.
-- API gateway hoặc reverse proxy trước ứng dụng.
+- API endpoints or controllers.
+- Application services called by multiple screens.
+- Interfaces or adapters between modules.
+- Message handlers or event consumers.
+- Batch jobs or scheduled tasks.
+- A data access layer used by multiple features.
+- An API gateway or reverse proxy in front of the application.
 
-Ví dụ, nếu tất cả client gọi trực tiếp database hoặc endpoint nội bộ của legacy, việc chuyển một năng lực sẽ khó vì không có một điểm định tuyến tập trung. Nhóm có thể tạo API facade trước, chuyển client sang facade, sau đó mới thay implementation phía sau.
+For example, if all clients hit the legacy database or internal endpoints directly, moving a capability is hard because there is no centralized routing point. The team can build an API facade first, migrate clients to the facade, and only then swap the implementation behind it.
 
-Không phải mọi seam đều phải là HTTP. Trong một monolith, có thể dùng interface Java; trong hệ thống tích hợp, có thể dùng message contract. Hãy chọn seam theo cách consumer đang tương tác và khả năng thay thế implementation.
+Not every seam has to be HTTP. Inside a monolith, Java interfaces can be used; in integrated systems, message contracts can be used. Choose seams based on how consumers interact and how easily implementations can be swapped.
 
-## 7. Strangler Facade và Router
+## 7. Strangler Facade and Router
 
-Facade cung cấp một hợp đồng ổn định cho consumer trong khi implementation phía sau thay đổi. Router quyết định yêu cầu được xử lý bởi legacy hay phần mới.
+The Facade provides a stable contract to consumers while the implementation behind it changes. The Router decides whether requests are handled by legacy or the new part.
 
-Ví dụ hợp đồng:
+Example contract:
 
 ~~~java
 public interface PriceQuote {
@@ -126,7 +126,7 @@ public interface PriceQuote {
 }
 ~~~
 
-Trong giai đoạn chuyển đổi, có thể có hai implementation:
+During transition, two implementations may exist:
 
 ~~~java
 public final class LegacyPriceQuote implements PriceQuote {
@@ -156,7 +156,7 @@ public final class NewPriceQuote implements PriceQuote {
 }
 ~~~
 
-Router có thể chọn implementation theo cấu hình:
+The router can select the implementation via configuration:
 
 ~~~java
 public final class RoutingPriceQuote implements PriceQuote {
@@ -183,68 +183,68 @@ public final class RoutingPriceQuote implements PriceQuote {
 }
 ~~~
 
-Đây là ví dụ cấu trúc. Trong triển khai thực tế, routing policy cần ổn định theo một khóa nghiệp vụ, có thể cấu hình theo tenant, nhóm người dùng hoặc capability. Không nên để cùng một giao dịch lúc đọc từ legacy, lúc ghi sang hệ thống mới một cách tùy tiện.
+This is a structural example. In production, the routing policy must be stable by a business key, configurable by tenant, user group, or capability. Do not let the same transaction arbitrarily read from legacy one moment and write to the new system the next.
 
-## 8. Chuyển route theo capability, tenant hoặc nhóm người dùng
+## 8. Shift Routes by Capability, Tenant, or User Group
 
-Có nhiều cách bật dần phần mới:
+There are several ways to roll out the new part gradually:
 
-| Chiến lược | Cách hoạt động | Khi phù hợp |
+| Strategy | How it works | When suitable |
 | --- | --- | --- |
-| Theo capability | Toàn bộ yêu cầu của một năng lực chuyển sang implementation mới | Năng lực có ranh giới rõ |
-| Theo tenant | Một nhóm khách hàng/đơn vị dùng hệ thống mới | B2B hoặc hệ thống nhiều tenant |
-| Theo nhóm người dùng | Nhóm nội bộ hoặc beta user dùng phần mới trước | Cần thử nghiệm thực tế có kiểm soát |
-| Theo tỷ lệ | Một tỷ lệ request được đưa sang phần mới | Phù hợp với traffic có thể phân chia và dữ liệu nhất quán |
-| Theo vùng hoặc kênh | Một khu vực hoặc kênh bán hàng chuyển trước | Hệ thống có khác biệt vận hành theo vùng/kênh |
+| By capability | All requests for a capability switch to the new implementation | Capability has clear boundaries |
+| By tenant | A subset of customers/organizations use the new system | B2B or multi-tenant systems |
+| By user group | Internal staff or beta users use the new part first | Controlled real-world testing needed |
+| By percentage | A percentage of requests goes to the new part | Traffic is splittable and data remains consistent |
+| By region or channel | One region or sales channel switches first | System has regional/channel operational differences |
 
-Chuyển theo capability thường dễ hiểu hơn vì một năng lực có một owner và một implementation chính tại một thời điểm. Chuyển theo tỷ lệ chỉ phù hợp khi có thể bảo đảm một thực thể nghiệp vụ không bị ghi bởi hai implementation cạnh tranh. Ví dụ, không nên định tuyến mỗi request cập nhật của cùng một đơn hàng ngẫu nhiên sang hai hệ thống.
+Switching by capability is usually easier to understand because one capability has one owner and one primary implementation at a time. Percentage-based routing only fits when you can guarantee a business entity is not written by two competing implementations. For example, do not randomly route update requests for the same order across two systems.
 
-Routing key cần ổn định và có thể quan sát. Nếu dùng tenant, hãy bảo đảm mọi request liên quan cùng tenant đi đến cùng implementation trong giai đoạn chuyển giao, trừ khi mô hình dữ liệu đã hỗ trợ rõ trạng thái coexistence.
+Routing keys must be stable and observable. If using tenants, ensure all related requests for the same tenant go to the same implementation during handover, unless the data model explicitly supports coexistence state.
 
-## 9. Quyền sở hữu dữ liệu trong giai đoạn cùng tồn tại
+## 9. Data Ownership During Coexistence
 
-Đây thường là phần khó nhất của Strangler. Khi legacy và hệ thống mới cùng chạy, cần biết nơi nào là nguồn chính thức của từng dữ liệu.
+This is often the hardest part of Strangler. When legacy and the new system run side by side, you must know which place is the authoritative source for each piece of data.
 
-Một quy tắc an toàn là xác định **một owner có quyền ghi chính thức cho mỗi tập dữ liệu nghiệp vụ tại một thời điểm**. Hệ thống khác có thể giữ bản sao phục vụ đọc hoặc chuyển đổi, nhưng phải biết bản sao đó được cập nhật như thế nào.
+A safe rule is establishing **a single authoritative write owner for each business dataset at any given time**. The other system may hold a replica for reading or translation, but how that replica is updated must be explicit.
 
-Ví dụ:
+Example:
 
-| Dữ liệu | Owner trong giai đoạn đầu | Owner sau khi chuyển |
+| Data | Early-stage owner | Post-migration owner |
 | --- | --- | --- |
-| Hồ sơ khách hàng | Legacy CRM | Customer Management mới |
-| Báo giá | Legacy Sales | Pricing/Sales mới |
-| Reservation tồn kho | Legacy Inventory | Inventory mới |
-| Giao dịch thanh toán | Payment provider hoặc module legacy | Payment context mới, tùy quyền sở hữu |
+| Customer profile | Legacy CRM | New Customer Management |
+| Price quote | Legacy Sales | New Pricing/Sales |
+| Inventory reservation | Legacy Inventory | New Inventory |
+| Payment transaction | Payment provider or legacy module | New Payment context, depending on ownership |
 
-Không nên để cả legacy và phần mới cùng ghi vào một dữ liệu chủ mà không có cơ chế phân xử. Hai nguồn ghi có thể tạo ra trạng thái không thể hòa giải.
+Do not let both legacy and the new part write to the same master data without an arbitration mechanism. Two writers can create irreconcilable states.
 
-Hãy ghi rõ owner theo từng capability hoặc aggregate, không chỉ theo database. Một database có thể chứa nhiều schema nhưng ownership vẫn phải rõ.
+Specify owners by capability or aggregate, not just by database. One database can hold multiple schemas while ownership still remains clear.
 
-## 10. Các chiến lược chuyển dữ liệu
+## 10. Data Migration Strategies
 
-Tùy khả năng của legacy và yêu cầu nghiệp vụ, có thể chọn một trong các cách:
+Depending on legacy capabilities and business requirements, choose one of these approaches:
 
-**Chuyển dữ liệu một lần theo lát cắt**
+**Cutover data transfer by slice**
 
-Đóng băng hoặc giới hạn cập nhật trong một khoảng ngắn, chuyển dữ liệu, đối soát rồi đổi owner và route. Cách này phù hợp khi có thể tạo cửa sổ bảo trì nhỏ.
+Freeze or restrict updates in a short window, migrate data, reconcile, then switch owner and route. Fits when a small maintenance window is acceptable.
 
-**Backfill rồi đồng bộ thay đổi**
+**Backfill then sync changes**
 
-Sao chép dữ liệu lịch sử trước, sau đó ghi nhận các thay đổi phát sinh trong khi backfill. Khi độ trễ đồng bộ bằng không hoặc nằm trong ngưỡng chấp nhận, chuyển owner.
+Copy historical data first, then capture changes occurring during backfill. Once sync lag reaches zero or stays within tolerance, switch ownership.
 
-**Đọc từ nguồn cũ, ghi vào nguồn mới**
+**Read from old source, write to new source**
 
-Trong một giai đoạn, hệ thống mới có thể đọc dữ liệu từ legacy qua adapter nhưng chỉ ghi thay đổi mới vào kho của nó. Cần có quy tắc rõ về việc dữ liệu nào được phép đọc và khi nào kết thúc phụ thuộc.
+For a phase, the new system can read data from legacy via an adapter while writing only new changes to its own store. Clear rules are needed for which data may be read and when the dependency ends.
 
-**Projection hoặc bản sao phục vụ đọc**
+**Read projections or replicas**
 
-Consumer duy trì read model cục bộ từ event hoặc change feed. Bản sao cần có version/checkpoint và cơ chế rebuild.
+Consumers maintain local read models from events or change feeds. Replicas need versions/checkpoints and a rebuild mechanism.
 
-Không có chiến lược nào phù hợp mọi trường hợp. Cần đánh giá khối lượng dữ liệu, khả năng ghi nhận thay đổi, yêu cầu downtime, độ trễ chấp nhận được và khả năng rollback.
+No strategy fits every case. Evaluate data volume, change-capture capability, downtime requirements, acceptable latency, and rollback feasibility.
 
-## 11. Tránh dual-write không có kiểm soát
+## 11. Avoid Uncontrolled Dual Writes
 
-Một anti-pattern phổ biến là ghi cùng một thay đổi vào cả legacy database và new database trong một request:
+A common anti-pattern is writing the same change to both the legacy database and the new database within a single request:
 
 ~~~text
 Request
@@ -253,211 +253,211 @@ Request
   -> return success
 ~~~
 
-Nếu lần ghi đầu thành công nhưng lần thứ hai thất bại, hai hệ thống không còn đồng nhất. Nếu retry, thao tác có thể bị thực hiện lặp. Một transaction thông thường không thể tự bảo đảm nguyên tử trên hai database độc lập.
+If the first write succeeds and the second fails, the two systems go out of sync. If retried, the operation may execute twice. A standard transaction cannot guarantee atomicity across two independent databases.
 
-Các cách giảm rủi ro:
+Ways to reduce risk:
 
-- Chọn một write owner duy nhất trong từng giai đoạn.
-- Dùng transactional outbox ở hệ thống sở hữu để công bố thay đổi đáng tin cậy.
-- Dùng CDC/change data capture khi phù hợp với nền tảng legacy.
-- Consumer xử lý idempotent và lưu checkpoint.
-- Đối soát dữ liệu theo khóa và version.
-- Dùng saga hoặc quy trình bù trừ khi nghiệp vụ cần phối hợp nhiều hệ thống.
+- Designate a single write owner per phase.
+- Use a transactional outbox on the owning system to publish changes reliably.
+- Use CDC (change data capture) when suitable for the legacy platform.
+- Consumers process idempotently and save checkpoints.
+- Reconcile data by key and version.
+- Use sagas or compensating workflows when business requires coordinating multiple systems.
 
-Dual-write chỉ nên được dùng khi có thiết kế rõ cho lỗi từng phần, retry, deduplication và reconciliation. Không nên xem việc gọi hai repository liên tiếp là cơ chế đồng bộ dữ liệu.
+Dual write should only be used with explicit designs for partial failure, retries, deduplication, and reconciliation. Do not treat calling two repositories sequentially as a data synchronization mechanism.
 
-## 12. Expand-and-Contract cho schema và hợp đồng
+## 12. Expand-and-Contract for Schemas and Contracts
 
-Trong thời gian coexistence, legacy và phần mới có thể cần cùng sử dụng một hợp đồng hoặc schema. Thay đổi phá vỡ tương thích có thể khiến một phía hỏng.
+During coexistence, legacy and the new system may need to use the same contract or schema. Breaking changes can bring down one side.
 
-Expand-and-Contract chia thay đổi thành các bước:
+Expand-and-Contract breaks changes into steps:
 
-1. **Expand:** thêm trường, endpoint hoặc event version mới theo cách tương thích ngược.
-2. Triển khai consumer có thể đọc cả dạng cũ và mới.
-3. Chuyển producer sang phát dạng mới hoặc ghi dữ liệu mới.
-4. Backfill dữ liệu cũ và xác minh.
-5. Theo dõi để bảo đảm không còn consumer dùng dạng cũ.
-6. **Contract:** xóa trường, endpoint hoặc schema cũ sau khi mọi consumer đã chuyển.
+1. **Expand:** add new fields, endpoints, or event versions in a backward-compatible way.
+2. Deploy consumers capable of reading both old and new formats.
+3. Switch producers to emit the new format or write the new data.
+4. Backfill old data and verify.
+5. Monitor to ensure no consumers still use the old format.
+6. **Contract:** remove old fields, endpoints, or schemas after all consumers have migrated.
 
-Ví dụ, khi thay customer_code bằng customer_id:
+For example, when replacing `customer_code` with `customer_id`:
 
-- Thêm customer_id nhưng vẫn giữ customer_code.
-- Backfill customer_id từ dữ liệu hiện có.
-- Consumer mới đọc customer_id và có fallback trong giai đoạn chuyển.
-- Producer ghi customer_id.
-- Xác nhận mọi consumer đã dùng ID mới.
-- Xóa customer_code khi không còn phụ thuộc.
+- Add `customer_id` while keeping `customer_code`.
+- Backfill `customer_id` from existing data.
+- New consumers read `customer_id` with a fallback during transition.
+- Producers write `customer_id`.
+- Confirm all consumers use the new ID.
+- Drop `customer_code` once no dependencies remain.
 
-Không nên xóa cột hoặc đổi ý nghĩa field ngay khi phần mới đã được triển khai. Các phiên bản ứng dụng có thể chạy đồng thời trong rolling deployment.
+Do not drop columns or alter field meanings as soon as the new part deploys. Multiple application versions may run simultaneously during rolling deployments.
 
-## 13. Chuyển một năng lực theo từng giai đoạn
+## 13. Migrate One Capability in Phases
 
-Một quy trình chuyển đổi capability có thể gồm:
+A capability migration workflow may look like:
 
 ~~~mermaid
 flowchart TD
-    A["Khảo sát capability và consumer"] --> B["Đặt facade / seam"]
-    B --> C["Đặc tả hành vi và dữ liệu"]
-    C --> D["Xây implementation mới"]
-    D --> E["Backfill / đồng bộ dữ liệu"]
-    E --> F["So sánh kết quả và kiểm thử"]
-    F --> G{"Đạt tiêu chí cutover?"}
-    G -->|Không| D
-    G -->|Có| H["Chuyển route sang phần mới"]
-    H --> I["Theo dõi và giữ rollback window"]
-    I --> J{"Ổn định và không còn phụ thuộc cũ?"}
-    J -->|Chưa| I
-    J -->|Rồi| K["Ngừng capability legacy"]
+    A["Survey capability and consumers"] --> B["Place facade / seam"]
+    B --> C["Specify behavior and data"]
+    C --> D["Build new implementation"]
+    D --> E["Backfill / sync data"]
+    E --> F["Compare results and test"]
+    F --> G{"Meets cutover criteria?"}
+    G -->|No| D
+    G -->|Yes| H["Switch route to new part"]
+    H --> I["Monitor and keep rollback window"]
+    I --> J{"Stable and no old dependencies left?"}
+    J -->|Not yet| I
+    J -->|Yes| K["Retire legacy capability"]
 ~~~
 
-Không phải mọi capability cần đầy đủ tất cả bước giống nhau. Một API chỉ đọc có thể chuyển đơn giản hơn một nghiệp vụ cập nhật tài chính. Với dữ liệu quan trọng, cần bổ sung đối soát và kế hoạch khôi phục.
+Not every capability needs all the exact same steps. A read-only API can transition more simply than a financial update workflow. For critical data, add reconciliation and recovery plans.
 
-## 14. Xác minh hành vi tương đương trước khi cutover
+## 14. Verify Equivalent Behavior Before Cutover
 
-Phần mới cần đáp ứng các hành vi nghiệp vụ đã được xác nhận. Không nên chỉ so sánh response HTTP hoặc số lượng bản ghi.
+The new part must satisfy confirmed business behaviors. Do not compare only HTTP responses or record counts.
 
-Các cách xác minh:
+Verification methods:
 
-- **Characterization tests:** ghi lại hành vi hiện tại của legacy qua các tình huống đại diện.
-- **Contract tests:** xác minh consumer và provider tuân thủ hợp đồng.
-- **Golden master:** lưu kết quả chuẩn cho bộ đầu vào xác định, dùng so sánh khi có thể.
-- **Shadow traffic:** gửi bản sao request đến implementation mới để so sánh, nhưng chỉ một phía được phép tạo side effect.
-- **Data reconciliation:** đối chiếu số lượng, tổng tiền, trạng thái và các quan hệ dữ liệu.
-- **Business acceptance:** chuyên gia xác nhận kết quả và các trường hợp ngoại lệ.
+- **Characterization tests:** capture current legacy behavior across representative scenarios.
+- **Contract tests:** verify consumers and providers adhere to contracts.
+- **Golden master:** save reference outputs for a fixed input set and compare where feasible.
+- **Shadow traffic:** send request copies to the new implementation for comparison, while allowing only one side to produce side effects.
+- **Data reconciliation:** cross-check counts, monetary totals, states, and data relationships.
+- **Business acceptance:** experts confirm outputs and edge cases.
 
-Không phải kết quả nào cũng cần giống từng byte. Phần mới có thể trả lỗi rõ hơn hoặc dùng mô hình dữ liệu khác, nhưng các kết quả nghiệp vụ cần được xác nhận. Nếu có khác biệt có chủ đích, phải ghi lại và được owner nghiệp vụ chấp thuận.
+Not every output needs to match byte-for-byte. The new part may return clearer errors or use a different data model, but business outcomes must be confirmed. Intentional differences must be documented and approved by the business owner.
 
-## 15. Shadow Traffic và giới hạn side effect
+## 15. Shadow Traffic and Limiting Side Effects
 
-Shadow traffic giúp kiểm tra implementation mới trên request thực tế mà chưa chuyển quyền xử lý chính thức.
+Shadow traffic tests the new implementation on real requests before shifting official processing authority.
 
 ~~~mermaid
 flowchart LR
     C["Client Request"] --> R["Router"]
-    R --> L["Legacy: trả kết quả chính"]
-    R -. "Bản sao chỉ đọc / shadow" .-> N["New: tính kết quả so sánh"]
-    L --> O["Response cho client"]
+    R --> L["Legacy: returns primary result"]
+    R -. "Read-only / shadow copy" .-> N["New: computes comparison result"]
+    L --> O["Response to client"]
     N --> M["Metrics / Diff"]
 ~~~
 
-Shadow implementation không được gửi email, thu tiền, tạo reservation, phát lệnh giao hàng hoặc thực hiện side effect thật nếu mục tiêu chỉ là so sánh. Có thể dùng dữ liệu test, sandbox hoặc chế độ dry-run.
+The shadow implementation must not send emails, charge money, create reservations, dispatch shipments, or trigger real side effects if the goal is only comparison. Use test data, sandboxes, or dry-run modes.
 
-Nếu implementation mới cần đọc trạng thái mà chỉ legacy có, hãy dùng bản sao hoặc adapter đọc được kiểm soát. Không nên để shadow traffic ghi ngược vào nguồn dữ liệu chính.
+If the new implementation needs state that only legacy holds, use a replica or controlled read adapter. Do not let shadow traffic write back to the primary data source.
 
-Kết quả so sánh cần được phân loại:
+Comparison results should be classified:
 
-- Khác biệt do lỗi trong implementation mới.
-- Khác biệt do dữ liệu không đồng bộ.
-- Khác biệt do thời gian hoặc trạng thái thay đổi giữa hai lần xử lý.
-- Khác biệt có chủ đích do quy tắc mới.
+- Differences caused by bugs in the new implementation.
+- Differences caused by unsynchronized data.
+- Differences caused by timing or state changes between the two executions.
+- Intentional differences due to new rules.
 
-Chỉ số khác biệt không giải thích được phải được xử lý trước cutover.
+Unexplained discrepancy metrics must be resolved before cutover.
 
-## 16. Cutover: chuyển quyền xử lý sang hệ thống mới
+## 16. Cutover: Shifting Processing Authority to the New System
 
-Cutover là thời điểm router chuyển một capability hoặc nhóm dữ liệu sang implementation mới. Trước khi chuyển, cần xác định:
+Cutover is the moment the router shifts a capability or dataset to the new implementation. Before switching, determine:
 
-- Route và routing key chính xác.
-- Owner ghi dữ liệu sau cutover.
-- Trạng thái đồng bộ cuối cùng và checkpoint.
-- Consumer, job và tích hợp nào cần chuyển theo.
-- Điều kiện dừng hoặc hủy cutover.
-- Cách rollback và dữ liệu phát sinh sau cutover sẽ được xử lý ra sao.
+- Exact route and routing key.
+- Post-cutover data write owner.
+- Final sync status and checkpoint.
+- Which consumers, jobs, and integrations must shift along with it.
+- Conditions to pause or abort cutover.
+- How rollback and post-cutover data will be handled.
 
-Một cutover có thể diễn ra theo các bước:
+A cutover can follow these steps:
 
-1. Dừng hoặc hạn chế ghi trong phạm vi chuyển nếu cần.
-2. Chờ event/change feed xử lý đến checkpoint đã thống nhất.
-3. Đối soát dữ liệu và xác nhận không còn sai lệch nghiêm trọng.
-4. Chuyển route và write ownership.
-5. Chạy smoke test với một số giao dịch kiểm soát.
-6. Theo dõi error rate, latency, business metrics và dữ liệu.
-7. Mở rộng lưu lượng hoặc tenant theo kế hoạch.
+1. Pause or restrict writes within the migrated scope if needed.
+2. Wait for events/change feeds to process up to the agreed checkpoint.
+3. Reconcile data and confirm no critical discrepancies remain.
+4. Switch routes and write ownership.
+5. Run smoke tests with controlled transactions.
+6. Monitor error rates, latency, business metrics, and data.
+7. Expand traffic or tenants according to plan.
 
-Nếu hệ thống hỗ trợ chuyển không downtime, có thể không cần dừng ghi toàn bộ. Nhưng vẫn phải có quy tắc xử lý request đang bay, event đến trễ và transaction chưa hoàn tất tại thời điểm chuyển.
+If the system supports zero-downtime switching, a full write freeze may not be required. Still, define rules for in-flight requests, late-arriving events, and uncommitted transactions at switch time.
 
-## 17. Rollback không chỉ là đổi route về legacy
+## 17. Rollback Is More Than Switching the Route Back to Legacy
 
-Rollback đơn giản nếu phần mới chưa ghi dữ liệu hoặc dữ liệu mới chưa được coi là nguồn chính thức. Khi phần mới đã nhận write, đổi route về legacy có thể làm mất hoặc bỏ qua thay đổi mới.
+Rollback is simple if the new part has not written data or if new data is not yet treated as authoritative. Once the new part has accepted writes, switching routes back to legacy can lose or ignore new changes.
 
-Trước cutover, hãy phân loại:
+Before cutover, classify recovery options:
 
-- **Rollback kỹ thuật:** chuyển route về legacy khi phần mới lỗi, dữ liệu chưa thay đổi hoặc có thể bỏ phần thay đổi.
-- **Roll-forward:** sửa lỗi trên hệ thống mới và tiếp tục, khi dữ liệu đã được ghi theo mô hình mới.
-- **Reverse migration:** chuyển dữ liệu phát sinh sau cutover trở lại legacy, nếu có mapping hai chiều an toàn.
-- **Compensation:** ghi hành động nghiệp vụ bù trừ thay vì khôi phục trạng thái bằng cách sửa dữ liệu trực tiếp.
+- **Technical rollback:** switch route back to legacy when the new part fails, data has not changed, or changes can be discarded.
+- **Roll-forward:** fix the bug on the new system and continue once data has been written in the new model.
+- **Reverse migration:** transfer post-cutover data back to legacy if safe bidirectional mapping exists.
+- **Compensation:** record compensating business actions instead of restoring state by editing data directly.
 
-Một kế hoạch rollback cần trả lời: những giao dịch nào đã commit ở hệ thống mới, ai là owner của chúng, legacy có thể đọc được không, event nào đã phát, và có side effect bên ngoài nào không thể đảo ngược?
+A rollback plan must answer: which transactions committed in the new system, who owns them, can legacy read them, which events were emitted, and are there irreversible external side effects?
 
-Với thanh toán, vận chuyển hoặc hóa đơn, rollback có thể cần refund, cancel shipment hoặc credit note thay vì chỉ đổi trạng thái.
+For payments, shipping, or invoicing, rollback may require refunds, shipment cancellations, or credit notes rather than merely flipping status.
 
-## 18. Chuyển đổi dữ liệu lịch sử và định danh
+## 18. Migrating Historical Data and Identifiers
 
-Legacy và mô hình mới có thể dùng định danh, mã trạng thái hoặc cấu trúc khác nhau. Cần có mapping rõ:
+Legacy and the new model may use different identifiers, status codes, or structures. Clear mappings are required:
 
-| Dữ liệu legacy | Mô hình mới | Việc cần xác minh |
+| Legacy data | New model | What to verify |
 | --- | --- | --- |
-| customer_code | CustomerId | Duy nhất, quy tắc chuẩn hóa và dữ liệu trùng |
-| order_status | OrderStatus | Mapping trạng thái cũ, trạng thái không nhận diện |
-| amount + currency_code | Money | Độ chính xác, làm tròn và tiền tệ |
-| created_date | occurredAt | Múi giờ và ý nghĩa thời điểm |
-| deleted_flag | Lifecycle state | Phân biệt xóa mềm, hủy và lưu trữ |
+| `customer_code` | `CustomerId` | Uniqueness, normalization rules, and duplicate data |
+| `order_status` | `OrderStatus` | Old status mapping, unrecognized statuses |
+| `amount + currency_code` | `Money` | Precision, rounding, and currency |
+| `created_date` | `occurredAt` | Timezone and timestamp meaning |
+| `deleted_flag` | Lifecycle state | Distinguishing soft delete, cancellation, and archival |
 
-Không nên coi dữ liệu legacy là đúng tuyệt đối. Trong quá trình migration có thể phát hiện bản ghi trùng, thiếu quan hệ, giá trị không hợp lệ hoặc trạng thái không còn được dùng.
+Do not treat legacy data as unconditionally valid. Migration may reveal duplicate records, missing relationships, invalid values, or obsolete states.
 
-Hãy xác định:
+Define:
 
-- Quy tắc làm sạch và xử lý dữ liệu lỗi.
-- Khóa mapping giữa ID cũ và ID mới.
-- Cách giữ lại tham chiếu để tra cứu lịch sử.
-- Cách xử lý record được tạo hoặc cập nhật trong lúc backfill.
-- Cách đối soát sau chuyển.
-- Chính sách lưu trữ hoặc xóa dữ liệu cũ.
+- Cleanup rules and invalid-data handling.
+- Mapping keys between old and new IDs.
+- How references are retained for historical lookup.
+- How records created or updated during backfill are handled.
+- How post-migration reconciliation is done.
+- Retention or deletion policies for old data.
 
-Việc chuyển dữ liệu cần có log và khả năng chạy lại an toàn. Migration script nên idempotent hoặc có checkpoint để không tạo bản ghi trùng khi retry.
+Data migration needs logging and safe re-runnability. Migration scripts should be idempotent or checkpointed so retries do not create duplicate records.
 
-## 19. Xử lý consumer và tích hợp chưa được chuyển
+## 19. Handling Unmigrated Consumers and Integrations
 
-Một capability có thể đã chuyển sang hệ thống mới nhưng vẫn còn consumer cũ gọi trực tiếp legacy. Ví dụ, màn hình mới dùng API mới trong khi batch job ban đêm vẫn truy cập bảng cũ.
+A capability may have moved to the new system while legacy consumers still call legacy directly. For instance, the new UI calls the new API while a nightly batch job still accesses old tables.
 
-Hãy lập inventory consumer:
+Inventory all consumers:
 
-- Web/mobile client.
-- Admin tool.
-- Batch job và scheduler.
-- Report/BI.
-- External partner.
-- Message producer/consumer.
-- Stored procedure và trigger.
-- Data export/import.
-- Script vận hành hoặc hỗ trợ.
+- Web/mobile clients.
+- Admin tools.
+- Batch jobs and schedulers.
+- Reports/BI.
+- External partners.
+- Message producers/consumers.
+- Stored procedures and triggers.
+- Data exports/imports.
+- Operational or support scripts.
 
-Không nên ngừng endpoint hoặc bảng cũ chỉ vì luồng chính đã chuyển. Cần xác minh toàn bộ consumer, chuyển chúng sang contract mới hoặc có kế hoạch retire rõ ràng.
+Do not shut down old endpoints or tables just because the main flow migrated. Verify every consumer, migrate them to the new contract, or establish a clear retirement plan.
 
-Một cách hữu ích là theo dõi access log theo route, client identity và thời gian. Trước khi xóa một API cũ, cần chứng minh nó không còn được gọi trong một khoảng thời gian đại diện cho chu kỳ nghiệp vụ.
+A helpful technique is tracking access logs by route, client identity, and timestamp. Before removing an old API, prove it has not been called across a representative business cycle.
 
-## 20. Observability trong giai đoạn coexistence
+## 20. Observability During Coexistence
 
-Khi hai implementation cùng tồn tại, cần biết request nào được xử lý ở đâu và kết quả ra sao.
+When two implementations coexist, you must know which requests were handled where and with what outcome.
 
-Các tín hiệu cần theo dõi:
+Signals to track:
 
-- Route được chọn và phiên bản implementation.
-- Request count theo capability, tenant hoặc nhóm người dùng.
-- Error rate và latency của legacy/new.
-- Số lượng event chờ, độ trễ đồng bộ và dead-letter.
-- Kết quả shadow comparison.
-- Data reconciliation mismatch.
-- Số giao dịch rollback hoặc compensation.
-- Tỷ lệ request còn gọi endpoint legacy.
+- Selected route and implementation version.
+- Request counts by capability, tenant, or user group.
+- Error rates and latency for legacy vs. new.
+- Pending event counts, sync lag, and dead letters.
+- Shadow comparison results.
+- Data reconciliation mismatches.
+- Count of rollback or compensation transactions.
+- Percentage of requests still hitting legacy endpoints.
 
-Dùng correlation ID xuyên facade, application service, message và adapter để truy vết một quy trình. Log cần tránh chứa thông tin cá nhân hoặc dữ liệu nhạy cảm không cần thiết.
+Use correlation IDs across facades, application services, messages, and adapters to trace a workflow. Avoid logging unnecessary personal information or sensitive data.
 
-Dashboard nên hiển thị rõ tỷ lệ lưu lượng ở mỗi implementation và các cảnh báo cutover. Nếu router chuyển lưu lượng mà nhóm không thể biết request đã đi đâu, việc vận hành và rollback sẽ khó khăn.
+Dashboards should clearly show traffic split per implementation and cutover alerts. If the router shifts traffic without the team knowing where requests went, operations and rollback become difficult.
 
-## 21. Feature Flag và cấu hình routing
+## 21. Feature Flags and Routing Configuration
 
-Feature flag có thể kiểm soát việc bật implementation mới:
+Feature flags can control enabling the new implementation:
 
 ~~~java
 public interface MigrationRoutingPolicy {
@@ -465,7 +465,7 @@ public interface MigrationRoutingPolicy {
 }
 ~~~
 
-Policy có thể đọc cấu hình hoặc một dịch vụ flag:
+The policy can read configuration or a flag service:
 
 ~~~text
 pricing.new.enabled = true
@@ -473,129 +473,129 @@ pricing.new.tenants = tenant-12, tenant-18
 pricing.new.percentage = 0
 ~~~
 
-Đây là ví dụ cấu hình minh họa. Hệ thống cần quy định thứ tự ưu tiên giữa kill switch, allowlist, tenant và percentage; cấu hình phải được audit và thay đổi an toàn.
+This is an illustrative configuration example. The system must define precedence rules among kill switches, allowlists, tenants, and percentages; configuration changes must be audited and applied safely.
 
-Feature flag phục vụ chuyển đổi cần có owner, ngày hết hạn và tiêu chí xóa. Nếu giữ vô thời hạn, code routing và hai implementation sẽ trở thành nợ kỹ thuật mới.
+Migration feature flags need an owner, expiration date, and removal criteria. Kept indefinitely, routing code and dual implementations become new technical debt.
 
-## 22. Strangler với hệ thống có database dùng chung
+## 22. Strangler with a Shared Database
 
-Đôi khi legacy và phần mới dùng cùng database trong thời gian đầu. Điều này có thể giúp giảm công sức migration, nhưng cũng dễ tạo phụ thuộc schema.
+Sometimes legacy and the new part share a database initially. This can reduce migration effort, though it easily creates schema coupling.
 
-Nếu buộc phải dùng chung:
+If sharing is unavoidable:
 
-- Xác định bảng hoặc schema nào thuộc owner nào.
-- Chỉ owner được ghi dữ liệu chủ.
-- Consumer dùng API hoặc view/projection được công bố.
-- Không chia sẻ ORM entity giữa codebase cũ và mới.
-- Thay đổi schema theo expand-and-contract.
-- Theo dõi truy vấn từ legacy để biết khi nào có thể tách.
-- Có kế hoạch đưa dữ liệu sang schema/database riêng khi cần.
+- Specify which tables or schemas belong to which owner.
+- Only the owner may write master data.
+- Consumers use published APIs or views/projections.
+- Do not share ORM entities between old and new codebases.
+- Evolve schemas via expand-and-contract.
+- Monitor queries from legacy to know when splitting is possible.
+- Plan to move data to separate schemas/databases when needed.
 
-Một database vật lý chung không có nghĩa là quyền sở hữu chung. Nếu cả hai implementation cùng cập nhật cùng một bảng mà không có cơ chế concurrency và migration rõ, Strangler sẽ làm tăng coupling thay vì giảm nó.
+One physical database does not mean shared ownership. If both implementations update the same table without clear concurrency and migration rules, Strangler increases coupling instead of reducing it.
 
-## 23. Strangler cho read path và write path
+## 23. Strangler for Read Paths and Write Paths
 
-Đọc và ghi có thể được chuyển ở các thời điểm khác nhau, nhưng cần xác định rõ nguồn dữ liệu và tính nhất quán.
+Reads and writes can migrate at different times, provided data sources and consistency models are clear.
 
-**Read path chuyển trước**
+**Read path migrates first**
 
-Phần mới có thể xây read model hoặc API truy vấn mới trong khi write vẫn thuộc legacy. Cách này phù hợp để kiểm tra mô hình đọc, hiệu năng hoặc trải nghiệm người dùng. Read model cần được cập nhật từ nguồn chính thức.
+The new part can build a new read model or query API while writes still belong to legacy. This works well to validate the read model, performance, or user experience. The read model must be kept updated from the authoritative source.
 
-**Write path chuyển trước**
+**Write path migrates first**
 
-Phần mới trở thành owner của ghi; đọc có thể tạm thời qua legacy hoặc projection. Cách này khó hơn vì dữ liệu mới phải được phản ánh cho consumer còn ở hệ thống cũ. Cần đồng bộ một chiều có kiểm soát hoặc chuyển read path cùng lúc.
+The new part becomes the write owner; reads may temporarily go through legacy or projections. This is harder because new data must be reflected to consumers still on the old system. Controlled one-way sync or migrating the read path simultaneously is needed.
 
-**Chuyển read và write cùng nhau**
+**Read and write migrate together**
 
-Phù hợp khi capability có ranh giới dữ liệu gọn và có thể cutover nhất quán. Cần chuẩn bị backfill, route, consumer và rollback.
+Suitable when a capability has clean data boundaries and can cut over consistently. Prepare backfill, routing, consumers, and rollback.
 
-Không nên định tuyến read và write độc lập mà không hiểu consistency model. Người dùng có thể ghi thành công ở hệ thống mới nhưng đọc lại từ legacy và thấy dữ liệu cũ.
+Do not route reads and writes independently without understanding the consistency model. A user could write successfully in the new system yet read stale data back from legacy.
 
-## 24. Khi nào Strangler phù hợp?
+## 24. When Is Strangler Appropriate?
 
-Strangler thường phù hợp khi:
+Strangler generally fits when:
 
-- Hệ thống legacy vẫn phải hoạt động trong quá trình hiện đại hóa.
-- Có thể xác định các capability hoặc Bounded Context tương đối độc lập.
-- Có seam để đặt facade hoặc router.
-- Nhóm có thể chuyển dữ liệu và consumer theo từng phần.
-- Cần giảm rủi ro của một lần cutover lớn.
-- Có thể duy trì hai implementation trong một khoảng thời gian có giới hạn.
-- Có đủ observability và năng lực vận hành để theo dõi coexistence.
+- The legacy system must remain operational during modernization.
+- Relatively independent capabilities or Bounded Contexts can be identified.
+- Seams exist to place facades or routers.
+- The team can migrate data and consumers incrementally.
+- Risks of a single big cutover must be reduced.
+- Two implementations can be maintained for a bounded period.
+- Sufficient observability and operational capability exist to monitor coexistence.
 
-Ví dụ phù hợp có thể là chuyển module tra cứu giá, quản lý khách hàng hoặc inventory ra khỏi ứng dụng ERP cũ theo từng năng lực, trong khi các phần khác tiếp tục chạy.
+Suitable examples include moving price lookup, customer management, or inventory out of a legacy ERP application one capability at a time while other parts keep running.
 
-## 25. Khi nào Strangler không phù hợp hoặc cần thận trọng?
+## 25. When Is Strangler Unsuitable or Risky?
 
-Hãy cân nhắc cách khác hoặc giảm phạm vi nếu:
+Consider alternatives or narrow scope if:
 
-- Không có ranh giới nghiệp vụ đủ rõ và các chức năng thay đổi cùng nhau.
-- Hệ thống cũ không có seam để định tuyến, mọi chức năng phụ thuộc trực tiếp vào database.
-- Dữ liệu dùng chung có nhiều writer và không thể xác định owner.
-- Hai implementation không thể cùng tồn tại vì phụ thuộc nền tảng hoặc dữ liệu không tương thích.
-- Chi phí vận hành hai hệ thống lớn hơn lợi ích của chuyển đổi dần.
-- Có thể thay thế toàn bộ trong một cửa sổ bảo trì nhỏ với rủi ro thấp.
-- Không có khả năng quan sát, đối soát hoặc rollback.
+- Business boundaries are unclear and features always change together.
+- The legacy system lacks routing seams and every feature talks directly to the database.
+- Shared data has multiple writers and no clear owner can be established.
+- Two implementations cannot coexist due to incompatible platforms or data constraints.
+- Operating two systems costs more than the benefit of gradual migration.
+- A full replacement fits inside a small maintenance window with low risk.
+- There is no observability, reconciliation, or rollback capability.
 
-Strangler không tự giải quyết coupling. Nếu nhóm chuyển từng package nhưng vẫn chia sẻ database, schema và mô hình mutable, hệ thống mới có thể tiếp tục phụ thuộc vào legacy. Cần đầu tư vào boundary và ownership trước khi mở rộng chuyển đổi.
+Strangler does not automatically fix coupling. If the team migrates package by package while still sharing databases, schemas, and mutable models, the new system will remain coupled to legacy. Invest in boundaries and ownership before scaling migration.
 
-## 26. Các lỗi thường gặp khi áp dụng Strangler
+## 26. Common Mistakes When Applying Strangler
 
-**Chuyển code trước khi xác định capability.** Nhóm có thể chỉ di chuyển class nhưng không chuyển được trách nhiệm nghiệp vụ. Hãy chọn lát cắt theo hành vi và owner.
+**Moving code before defining capabilities.** The team may relocate classes without transferring business responsibility. Slice by behavior and owner.
 
-**Đặt facade nhưng để client tiếp tục gọi legacy trực tiếp.** Router không kiểm soát được lưu lượng. Hãy chuyển consumer sang một điểm vào có thể quản lý.
+**Adding a facade while clients keep calling legacy directly.** The router cannot control traffic. Migrate consumers to a manageable entry point.
 
-**Cả hai hệ thống cùng ghi dữ liệu chủ.** Dẫn đến xung đột và khó đối soát. Xác định write owner theo giai đoạn.
+**Both systems writing master data.** Leads to conflicts and difficult reconciliation. Define write owners per phase.
 
-**Dual-write mà không có outbox hoặc reconciliation.** Một phía có thể commit trong khi phía kia thất bại. Thiết kế đồng bộ và xử lý lặp rõ ràng.
+**Dual writes without outbox or reconciliation.** One side commits while the other fails. Design synchronization and duplicate handling explicitly.
 
-**Shadow traffic tạo side effect.** Có thể thu tiền hoặc giữ hàng hai lần. Chỉ dùng chế độ dry-run/sandbox cho bản sao request.
+**Shadow traffic producing side effects.** May charge payments or reserve stock twice. Only use dry-run/sandbox modes for copied requests.
 
-**Cutover không có rollback plan.** Đổi route về legacy không khôi phục các giao dịch đã ghi ở hệ thống mới. Xác định roll-forward, reverse migration hoặc compensation.
+**Cutover without a rollback plan.** Switching routes back to legacy does not restore transactions written in the new system. Define roll-forward, reverse migration, or compensation.
 
-**Không chuyển batch job và consumer phụ.** Luồng chính hoạt động nhưng dữ liệu vẫn bị legacy ghi lại. Lập danh sách mọi consumer.
+**Forgetting batch jobs and secondary consumers.** The main flow works yet legacy keeps overwriting data. List every consumer.
 
-**Giữ hai implementation mãi mãi.** Feature flag và adapter trở thành nợ kỹ thuật. Đặt tiêu chí và thời hạn loại bỏ phần cũ.
+**Keeping two implementations forever.** Feature flags and adapters become technical debt. Set retirement criteria and timelines.
 
-**Chọn tỷ lệ traffic ngẫu nhiên cho dữ liệu có trạng thái.** Các request của cùng một Aggregate có thể đi hai nơi. Dùng routing key ổn định và ownership rõ.
+**Using random traffic percentages for stateful data.** Requests for the same Aggregate may hit two places. Use stable routing keys and clear ownership.
 
-**Không đối soát dữ liệu.** Hệ thống có thể trả response thành công nhưng dữ liệu lịch sử thiếu hoặc sai. Xây reconciliation và xử lý mismatch.
+**Skipping data reconciliation.** The system returns success responses while historical data is missing or wrong. Build reconciliation and resolve mismatches.
 
-## 27. Quy trình thực hiện một đợt Strangler
+## 27. Step-by-Step Process for a Strangler Wave
 
-1. **Khảo sát hệ thống hiện tại:** lập danh sách capability, consumer, database, batch job, tích hợp và hành vi quan trọng.
-2. **Chọn lát cắt:** ưu tiên capability có giá trị, seam rõ và phạm vi dữ liệu có thể sở hữu.
-3. **Xác định mô hình đích:** làm rõ Bounded Context, Aggregate, ngôn ngữ và quy tắc.
-4. **Đặc tả contract:** định nghĩa API, command, query, event và lỗi mà consumer cần.
-5. **Tạo facade/router:** chuyển client qua một điểm định tuyến có thể cấu hình và quan sát.
-6. **Xác định data owner:** quy định nguồn ghi chính thức, dữ liệu sao chép và consistency.
-7. **Xây implementation mới:** triển khai hành vi, persistence adapter và test theo tình huống.
-8. **Chuyển dữ liệu:** backfill, CDC/outbox hoặc migration theo cửa sổ đã thống nhất.
-9. **Kiểm chứng:** characterization, contract, shadow, reconciliation và business acceptance.
-10. **Cutover có kiểm soát:** chuyển route và write ownership theo kế hoạch.
-11. **Theo dõi và xử lý:** quan sát lỗi, latency, mismatch, consumer cũ và yêu cầu rollback.
-12. **Retire legacy capability:** chuyển mọi consumer, dừng job, thu hồi quyền ghi và xóa implementation cũ khi đủ bằng chứng.
-13. **Lặp lại:** chọn capability tiếp theo và cập nhật kế hoạch tổng thể.
+1. **Survey the current system:** list capabilities, consumers, databases, batch jobs, integrations, and critical behaviors.
+2. **Choose a slice:** prioritize a capability with value, clear seams, and ownable data scope.
+3. **Define the target model:** clarify Bounded Context, Aggregate, language, and rules.
+4. **Specify contracts:** define APIs, commands, queries, events, and errors consumers need.
+5. **Create facade/router:** route clients through a configurable, observable routing point.
+6. **Assign data ownership:** define authoritative write source, replicated data, and consistency.
+7. **Build the new implementation:** implement behaviors, persistence adapters, and scenario tests.
+8. **Migrate data:** backfill, CDC/outbox, or migration within the agreed window.
+9. **Verify:** characterization, contracts, shadow runs, reconciliation, and business acceptance.
+10. **Controlled cutover:** switch routes and write ownership per plan.
+11. **Monitor and respond:** watch errors, latency, mismatches, legacy consumers, and rollback triggers.
+12. **Retire legacy capability:** migrate remaining consumers, stop jobs, revoke write permissions, and delete old implementations when evidence suffices.
+13. **Repeat:** choose the next capability and update the overall plan.
 
-## 28. Checklist trước khi chuyển route
+## 28. Pre-Route-Switch Checklist
 
-- Capability đã có phạm vi và owner nghiệp vụ rõ chưa?
-- Mọi consumer và job liên quan đã được nhận diện chưa?
-- Có facade hoặc seam kiểm soát mọi request không?
-- Contract mới có tương thích với consumer không?
-- Implementation mới đã vượt qua characterization và acceptance test chưa?
-- Dữ liệu đã backfill và đối soát chưa?
-- Có một write owner rõ ràng sau cutover không?
-- Event/change feed có checkpoint và idempotency không?
-- Shadow mode có chặn side effect không?
-- Routing key có ổn định cho cùng một Aggregate/tenant không?
-- Có dashboard và correlation ID để truy vết không?
-- Có tiêu chí dừng, rollback, roll-forward hoặc compensation không?
-- Có danh sách consumer legacy cần chuyển tiếp không?
-- Có điều kiện retire code và schema cũ không?
+- Does the capability have clear scope and a business owner?
+- Have all related consumers and jobs been identified?
+- Is there a facade or seam controlling every request?
+- Is the new contract compatible with consumers?
+- Has the new implementation passed characterization and acceptance tests?
+- Has data been backfilled and reconciled?
+- Is there a single clear write owner after cutover?
+- Do events/change feeds have checkpoints and idempotency?
+- Does shadow mode block side effects?
+- Are routing keys stable for the same Aggregate/tenant?
+- Are dashboards and correlation IDs available for tracing?
+- Are stop, rollback, roll-forward, or compensation criteria defined?
+- Is there a list of legacy consumers needing migration?
+- Are retirement conditions defined for old code and schemas?
 
-## 29. Nguyên tắc cần ghi nhớ
+## 29. Key Principles to Remember
 
-Strangler Pattern hiện đại hóa hệ thống bằng cách chuyển giao từng năng lực nghiệp vụ từ legacy sang implementation mới thông qua một điểm định tuyến có kiểm soát. DDD giúp chọn lát cắt dựa trên Bounded Context, mô hình và quyền sở hữu dữ liệu; facade và router giúp thay implementation mà không buộc mọi consumer biết quá trình chuyển đổi.
+The Strangler Pattern modernizes a system by transferring individual business capabilities from legacy to new implementations through a controlled routing point. DDD helps pick slices using Bounded Contexts, models, and data ownership; facades and routers enable swapping implementations without forcing every consumer to know about the transition.
 
-Trong giai đoạn coexistence, hãy xác định một write owner cho từng dữ liệu chủ, quản lý backfill và đồng bộ thay đổi, tránh dual-write thiếu kiểm soát, kiểm chứng hành vi trước cutover và chuẩn bị phương án rollback phù hợp với dữ liệu đã phát sinh. Sau khi mọi consumer đã chuyển và không còn phụ thuộc vào implementation cũ, hãy retire capability legacy. Chuyển đổi thành công khi trách nhiệm nghiệp vụ và dữ liệu thực sự được chuyển giao, không chỉ khi code mới đã được triển khai.
+During coexistence, maintain one write owner per master dataset, manage backfills and change synchronization, avoid uncontrolled dual writes, verify behavior before cutover, and prepare rollback strategies suited to newly generated data. Once all consumers have migrated and no dependencies on the old implementation remain, retire the legacy capability. Migration succeeds when business responsibility and data ownership are genuinely transferred, not merely when new code is deployed.

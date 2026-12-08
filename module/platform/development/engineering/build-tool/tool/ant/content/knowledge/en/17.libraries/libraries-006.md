@@ -1,25 +1,25 @@
-# Khai báo module và dependency trong `ivy.xml` với Apache Ivy
+# Declaring Modules and Dependencies in `ivy.xml` with Apache Ivy
 
-Apache Ivy là công cụ quản lý dependency có thể tích hợp với Apache Ant. Thay vì tự tải từng JAR và tự viết classpath, ta mô tả module của dự án cùng các thư viện nó cần trong file `ivy.xml`. Ivy đọc mô tả này, giải quyết các dependency trực tiếp và bắc cầu, rồi cung cấp artifact cho các task Ant như `javac`, `java`, `jar` hoặc các bước kiểm thử.
+Apache Ivy is a dependency management tool that integrates with Apache Ant. Instead of manually downloading individual JARs and writing classpaths by hand, you describe your project's module and the libraries it needs in an `ivy.xml` file. Ivy reads this descriptor, resolves direct and transitive dependencies, and supplies artifacts to Ant tasks such as `javac`, `java`, `jar`, or testing steps.
 
-`ivy.xml` là module descriptor: nó mô tả module hiện tại, các configuration, artifact được công bố và dependency mà module yêu cầu. File này không tự định nghĩa máy chủ tải thư viện; repository và resolver thường được cấu hình riêng trong `ivysettings.xml` hoặc qua cấu hình Ivy tương ứng.
+`ivy.xml` is a module descriptor: it describes the current module, its configurations, published artifacts, and required dependencies. This file does not itself define library download servers; repositories and resolvers are typically configured separately in `ivysettings.xml` or through the corresponding Ivy configuration.
 
-## 1. Module, artifact và dependency
+## 1. Modules, Artifacts, and Dependencies
 
-Trong Ivy, một module là một đơn vị phần mềm có định danh. Định danh phổ biến gồm:
+In Ivy, a module is an identifiable unit of software. Common identifiers include:
 
-- **organisation:** tổ chức hoặc nhóm sở hữu module, ví dụ `com.example`.
-- **module:** tên module, ví dụ `inventory-app`.
-- **revision:** phiên bản của module, ví dụ `1.0.0`.
-- **status:** trạng thái phát triển/phát hành, ví dụ `integration`, `milestone` hoặc `release`.
+- **organisation:** the organization or group owning the module, e.g. `com.example`.
+- **module:** the module name, e.g. `inventory-app`.
+- **revision:** the module version, e.g. `1.0.0`.
+- **status:** the development/release status, e.g. `integration`, `milestone`, or `release`.
 
-Artifact là file được tạo hoặc phân phối bởi module, thường là JAR, ZIP hoặc tài liệu. Dependency mô tả một module khác mà module hiện tại cần dùng. Một dependency được nhận diện bằng organisation, module và revision; Ivy có thể tiếp tục giải quyết các dependency bắc cầu của nó.
+An artifact is a file produced or distributed by a module, typically a JAR, ZIP, or documentation file. A dependency describes another module needed by the current module. A dependency is identified by organisation, module, and revision; Ivy can then resolve its transitive dependencies.
 
-Ví dụ, ứng dụng `inventory-app` có thể phụ thuộc vào `commons-io` để thao tác file và JUnit để chạy test. JUnit chỉ cần trong configuration test, còn `commons-io` cần khi biên dịch và chạy ứng dụng.
+For example, the `inventory-app` application may depend on `commons-io` for file operations and JUnit for running tests. JUnit is needed only in the test configuration, whereas `commons-io` is needed when compiling and running the application.
 
-## 2. Cấu trúc cơ bản của `ivy.xml`
+## 2. Basic Structure of `ivy.xml`
 
-Một module descriptor theo định dạng Ivy thường có phần tử gốc `ivy-module` và các phần chính sau:
+An Ivy-format module descriptor typically has the root element `ivy-module` and the following main sections:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -31,31 +31,31 @@ Một module descriptor theo định dạng Ivy thường có phần tử gốc 
         status="integration"/>
 
     <configurations>
-        <!-- Các configuration của module -->
+        <!-- Module configurations -->
     </configurations>
 
     <publications>
-        <!-- Artifact do module công bố -->
+        <!-- Artifacts published by the module -->
     </publications>
 
     <dependencies>
-        <!-- Các module mà dự án phụ thuộc -->
+        <!-- Modules this project depends on -->
     </dependencies>
 </ivy-module>
 ```
 
-| Phần tử | Vai trò |
+| Element | Role |
 |---|---|
-| `<info>` | Định danh module hiện tại và metadata của nó |
-| `<configurations>` | Khai báo các nhóm dependency/biến thể sử dụng |
-| `<publications>` | Khai báo artifact mà module cung cấp |
-| `<dependencies>` | Khai báo các module mà dự án cần |
+| `<info>` | Identifies the current module and its metadata |
+| `<configurations>` | Declares dependency groups/usage variants |
+| `<publications>` | Declares artifacts provided by the module |
+| `<dependencies>` | Declares modules required by the project |
 
-Các phần tử có thể có thêm thuộc tính hoặc phần tử con. Hãy khai báo đúng thứ tự và cấu trúc theo định dạng Ivy 2.x mà dự án sử dụng.
+Elements may have additional attributes or child elements. Declare them in the proper order and structure following the Ivy 2.x format used by your project.
 
-## 3. Khai báo metadata trong `<info>`
+## 3. Declaring Metadata in `<info>`
 
-Ví dụ:
+Example:
 
 ```xml
 <info
@@ -66,26 +66,26 @@ Ví dụ:
     publication="20261112120000"/>
 ```
 
-- `organisation` xác định nhóm/tổ chức sở hữu module. Nên dùng namespace ổn định, thường theo dạng tên miền đảo ngược.
-- `module` là tên module; tránh đổi tên tùy tiện vì consumer dùng tên này để tìm dependency.
-- `revision` là phiên bản của module hiện tại, không phải revision của dependency.
-- `status` mô tả trạng thái như `integration`, `milestone` hoặc `release`. Trạng thái cụ thể có thể được tùy chỉnh trong settings.
-- `publication` có thể ghi thời điểm công bố theo định dạng Ivy sử dụng.
+- `organisation` identifies the group/organization owning the module. Use a stable namespace, typically in reverse domain name format.
+- `module` is the module name; avoid renaming arbitrarily because consumers use this name to look up the dependency.
+- `revision` is the version of the current module, not the revision of a dependency.
+- `status` describes status such as `integration`, `milestone`, or `release`. Specific statuses can be customized in settings.
+- `publication` can record the publication timestamp in the format used by Ivy.
 
-Ví dụ trên nói rằng module hiện tại là `com.example.platform:inventory-app:1.2.0`. Khi module được publish lên repository, định danh này giúp các module khác khai báo dependency đến nó.
+The example states that the current module is `com.example.platform:inventory-app:1.2.0`. When the module is published to a repository, this identifier allows other modules to declare a dependency on it.
 
-Không nhầm `revision` trong `<info>` với thuộc tính `rev` của `<dependency>`. Một cái là phiên bản của module đang mô tả; cái còn lại là phiên bản module mà nó phụ thuộc.
+Do not confuse `revision` in `<info>` with the `rev` attribute of `<dependency>`. One is the version of the module being described; the other is the version of a module it depends on.
 
-## 4. Khai báo configurations
+## 4. Declaring Configurations
 
-Configuration mô tả một nhóm dependency và artifact có thể được dùng trong một ngữ cảnh. Các tên thường gặp trong dự án Java:
+A configuration describes a group of dependencies and artifacts usable in a specific context. Common names in Java projects include:
 
-- `compile`: dependency cần để biên dịch mã chính.
-- `runtime`: dependency cần khi chạy ứng dụng; thường kế thừa dependency compile.
-- `test`: dependency dành cho biên dịch và chạy kiểm thử.
-- `default`: configuration tiêu chuẩn để consumer khác dùng module.
+- `compile`: dependencies needed to compile main source code.
+- `runtime`: dependencies needed when running the application; typically extends compile dependencies.
+- `test`: dependencies for compiling and running tests.
+- `default`: standard configuration for other consumers using this module.
 
-Có thể khai báo chúng trong `ivy.xml`:
+You can declare them in `ivy.xml`:
 
 ```xml
 <configurations>
@@ -96,15 +96,15 @@ Có thể khai báo chúng trong `ivy.xml`:
 </configurations>
 ```
 
-`extends` cho phép một configuration kế thừa các dependency từ configuration khác. Trong ví dụ, `runtime` kế thừa `compile`, `test` kế thừa `runtime`, còn `default` kế thừa `runtime`. Vì vậy, dependency compile có thể xuất hiện trong runtime/test theo quan hệ kế thừa.
+`extends` allows one configuration to inherit dependencies from another configuration. In the example, `runtime` extends `compile`, `test` extends `runtime`, and `default` extends `runtime`. Therefore, compile dependencies appear in runtime/test through inheritance.
 
-`visibility="public"` cho phép consumer nhìn thấy configuration khi module được sử dụng. Configuration `private` chỉ phục vụ nội bộ module và thường phù hợp với nhóm dependency test. Việc đặt visibility cần phù hợp với cách module được publish và consumer sử dụng.
+`visibility="public"` allows consumers to see the configuration when using the module. A `private` configuration is for internal module use only and is typically appropriate for the test dependency group. Visibility should match how the module is published and used by consumers.
 
-Configuration là khái niệm của Ivy, không phải một thư mục trên filesystem. Tên `compile`, `runtime` hay `test` là quy ước do descriptor khai báo; chúng chỉ có ý nghĩa khi dependency mapping và các task Ivy sử dụng đúng tên đó.
+A configuration is an Ivy concept, not a filesystem directory. Names such as `compile`, `runtime`, or `test` are conventions declared by the descriptor; they take effect only when dependency mappings and Ivy tasks reference those exact names.
 
-## 5. Khai báo dependency trong `<dependencies>`
+## 5. Declaring Dependencies in `<dependencies>`
 
-Mỗi dependency trực tiếp thường dùng phần tử `dependency` với các thuộc tính `org`, `name`, `rev` và `conf`:
+Each direct dependency typically uses a `dependency` element with `org`, `name`, `rev`, and `conf` attributes:
 
 ```xml
 <dependencies>
@@ -120,36 +120,36 @@ Mỗi dependency trực tiếp thường dùng phần tử `dependency` với c�
 </dependencies>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `org`: organisation của module được yêu cầu.
-- `name`: tên module được yêu cầu.
-- `rev`: revision cần dùng.
-- `conf`: ánh xạ configuration của module hiện tại sang configuration của dependency.
+- `org`: organisation of the requested module.
+- `name`: module name requested.
+- `rev`: revision to use.
+- `conf`: maps the current module's configuration to the dependency's configuration.
 
-Trong `compile->default`, vế trái `compile` là configuration của module hiện tại; vế phải `default` là configuration được yêu cầu từ module dependency. Như vậy `commons-io` được đưa vào compile configuration. JUnit chỉ được đưa vào test configuration.
+In `compile->default`, the left side `compile` is the current module's configuration; the right side `default` is the configuration requested from the dependency module. Thus `commons-io` is placed into the compile configuration. JUnit is placed only into the test configuration.
 
-Có thể khai báo nhiều mapping bằng dấu chấm phẩy, ví dụ `conf="compile->default;runtime->default"`. Nếu dependency cần cho nhiều configuration, hãy mô tả rõ mapping thay vì dựa vào cấu hình mặc định không dễ đoán.
+Multiple mappings can be separated by semicolons, such as `conf="compile->default;runtime->default"`. If a dependency is needed across multiple configurations, write the mapping explicitly instead of relying on hard-to-predict default behavior.
 
-### Dependency trực tiếp và dependency bắc cầu
+### Direct and Transitive Dependencies
 
-Dependency trực tiếp là dependency được khai báo trong `ivy.xml`. Dependency bắc cầu là dependency mà một dependency trực tiếp lại khai báo. Ivy có thể tiếp tục giải quyết các dependency bắc cầu để tạo classpath hoàn chỉnh.
+A direct dependency is one declared directly in `ivy.xml`. A transitive dependency is one declared by a direct dependency. Ivy can continue resolving transitive dependencies to build a complete classpath.
 
-Ví dụ, ứng dụng khai báo `library-a`, còn `library-a` phụ thuộc `library-b`. Nếu dependency được cấu hình transitive (mặc định thường là có), Ivy sẽ giải quyết cả `library-b` theo descriptor của `library-a`. Nếu tắt transitive, chỉ dependency trực tiếp được lấy; ứng dụng phải tự khai báo các thư viện cần thiết khác.
+For example, the application declares `library-a`, and `library-a` depends on `library-b`. If the dependency is configured as transitive (usually the default), Ivy resolves `library-b` as well according to `library-a`'s descriptor. If transitive is disabled, only the direct dependency is retrieved; the application must declare any other required libraries itself.
 
-## 6. Dependency mapping và configuration của module được phụ thuộc
+## 6. Dependency Mapping and Dependent Module Configurations
 
-Configuration mapping cho phép chọn đúng nhóm dependency từ module khác. Một vài dạng thường gặp:
+Configuration mapping lets you select the exact dependency group from another module. Common forms include:
 
-| Mapping | Ý nghĩa |
+| Mapping | Meaning |
 |---|---|
-| `compile->default` | Configuration compile của module hiện tại dùng default của dependency |
-| `runtime->default` | Runtime dùng default của dependency |
-| `test->default` | Test dùng default của dependency |
-| `compile->compile;runtime->runtime` | Ánh xạ các configuration tương ứng ở hai module |
-| `compile->default,runtime->default` | Một configuration cục bộ có thể ánh xạ đến nhiều configuration dependency |
+| `compile->default` | The current module's compile configuration uses the dependency's default configuration |
+| `runtime->default` | Runtime uses the dependency's default configuration |
+| `test->default` | Test uses the dependency's default configuration |
+| `compile->compile;runtime->runtime` | Maps corresponding configurations across both modules |
+| `compile->default,runtime->default` | A local configuration can map to multiple dependency configurations |
 
-Ví dụ một dependency cung cấp configuration riêng:
+Example of a dependency exposing custom configurations:
 
 ```xml
 <dependency org="com.example"
@@ -158,13 +158,13 @@ Ví dụ một dependency cung cấp configuration riêng:
             conf="compile->api;runtime->runtime"/>
 ```
 
-Ở đây module hiện tại dùng configuration `api` của dependency khi biên dịch, và configuration `runtime` khi chạy. Cách viết chỉ hợp lệ nếu module `data-model` thực sự công bố các configuration đó.
+Here, the current module uses the dependency's `api` configuration when compiling and its `runtime` configuration when running. This mapping is valid only if the `data-model` module actually publishes those configurations.
 
-Không đoán tên configuration của thư viện. Hãy xem module descriptor hoặc metadata mà repository cung cấp. Nếu module chỉ có `default`, dùng mapping `->default` thường là lựa chọn rõ ràng.
+Do not guess a library's configuration names. Check the module descriptor or metadata provided by the repository. If a module only has `default`, mapping `->default` is usually the clearest choice.
 
-## 7. Exclude và kiểm soát dependency bắc cầu
+## 7. Excludes and Controlling Transitive Dependencies
 
-Đôi khi một thư viện kéo theo dependency không cần thiết hoặc xung đột với phiên bản mà dự án đã chọn. Có thể đặt exclude bên trong một dependency để loại module bắc cầu cụ thể:
+Sometimes a library pulls in an unnecessary dependency or conflicts with a version chosen by the project. You can place an exclude inside a dependency to omit a specific transitive module from that dependency branch:
 
 ```xml
 <dependency org="com.example"
@@ -176,9 +176,9 @@ Không đoán tên configuration của thư viện. Hãy xem module descriptor h
 </dependency>
 ```
 
-Exclude trong ví dụ chỉ áp dụng cho nhánh dependency của `legacy-reporting`. Nó không nhất thiết loại module đó khỏi mọi nhánh khác trong toàn bộ đồ thị dependency.
+The exclude in this example applies only to `legacy-reporting`'s dependency branch. It does not necessarily remove that module from every other branch in the entire dependency graph.
 
-Có thể dùng `transitive="false"` khi không muốn Ivy theo dependency bắc cầu của một module:
+You can use `transitive="false"` when you do not want Ivy to follow any transitive dependencies of a module:
 
 ```xml
 <dependency org="com.example"
@@ -188,11 +188,11 @@ Có thể dùng `transitive="false"` khi không muốn Ivy theo dependency bắc
             conf="test->default"/>
 ```
 
-Khi tắt transitive, cần tự khai báo các dependency mà code thực sự sử dụng. Nếu không, compile có thể thất bại với lỗi thiếu class hoặc runtime có thể gặp `ClassNotFoundException`/`NoClassDefFoundError`.
+When transitive resolution is disabled, you must manually declare any dependencies your code actually uses. Otherwise, compilation may fail with missing-class errors or runtime may encounter `ClassNotFoundException`/`NoClassDefFoundError`.
 
-## 8. Kiểm soát revision và xung đột phiên bản
+## 8. Controlling Revisions and Version Conflicts
 
-Để build có thể tái lập, nên dùng revision cụ thể đã được kiểm tra:
+For reproducible builds, use specific tested revisions:
 
 ```xml
 <dependency org="org.apache.commons"
@@ -201,11 +201,11 @@ Khi tắt transitive, cần tự khai báo các dependency mà code thực sự 
             conf="compile->default"/>
 ```
 
-Các revision động như `latest.integration`, `latest.release` hoặc khoảng revision có thể khiến hai lần resolve ở hai thời điểm khác nhau chọn các artifact khác nhau. Chúng hữu ích khi cần theo dõi phiên bản mới trong quá trình phát triển, nhưng cần được kiểm soát khi build release.
+Dynamic revisions such as `latest.integration`, `latest.release`, or revision ranges can cause two resolves at different times to select different artifacts. They are useful when tracking new releases during development, yet must be controlled for release builds.
 
-Khi nhiều nhánh dependency yêu cầu các revision khác nhau của cùng một module, Ivy phải áp dụng conflict manager theo cấu hình. Có thể điều chỉnh bằng Ivy settings hoặc các chỉ thị trong descriptor, nhưng không nên thêm `force="true"` một cách tùy tiện vì nó có thể che giấu dependency không tương thích.
+When multiple dependency branches request different revisions of the same module, Ivy applies a conflict manager per configuration. This can be tuned via Ivy settings or descriptor directives, but do not add `force="true"` indiscriminately because it can mask incompatible dependencies.
 
-Ví dụ `force` chỉ nên dùng khi dự án có quyết định rõ ràng buộc toàn đồ thị vào một revision:
+For example, `force` should only be used when the project makes an explicit decision to pin the whole graph to one revision:
 
 ```xml
 <dependency org="org.slf4j"
@@ -215,11 +215,11 @@ Ví dụ `force` chỉ nên dùng khi dự án có quyết định rõ ràng bu�
             conf="compile->default"/>
 ```
 
-Hãy kiểm tra báo cáo resolve để biết revision nào đã được chọn và vì sao. Nếu có thể, ưu tiên căn chỉnh dependency trong các module thay vì ép phiên bản tại nhiều nơi.
+Check the resolution report to see which revision was selected and why. Whenever possible, align dependencies across modules rather than forcing versions in multiple places.
 
-## 9. Khai báo artifact mà module công bố
+## 9. Declaring Artifacts Published by the Module
 
-Phần tử `<publications>` mô tả artifact do module hiện tại tạo ra. Với thư viện Java, artifact thường là JAR:
+The `<publications>` element describes artifacts produced by the current module. For a Java library, the artifact is usually a JAR:
 
 ```xml
 <publications>
@@ -230,18 +230,18 @@ Phần tử `<publications>` mô tả artifact do module hiện tại tạo ra. 
 </publications>
 ```
 
-- `name`: tên artifact, thường tương ứng tên file không có phần mở rộng.
-- `type`: loại artifact, ví dụ `jar`.
-- `ext`: phần mở rộng file, ví dụ `jar`.
-- `conf`: configuration mà artifact được gắn vào.
+- `name`: artifact name, typically corresponding to the filename without extension.
+- `type`: artifact type, e.g. `jar`.
+- `ext`: file extension, e.g. `jar`.
+- `conf`: configuration to which the artifact is attached.
 
-Khai báo publication giúp Ivy biết module sẽ publish hoặc cung cấp artifact nào. Nó không tự biên dịch Java hay tạo JAR; Ant vẫn cần task `javac` và `jar` để tạo file vật lý trước khi publish.
+Declaring publications tells Ivy which artifacts the module will publish or expose. It does not compile Java or build the JAR itself; Ant still needs `javac` and `jar` tasks to produce the physical file before publishing.
 
-Với module chỉ là ứng dụng nội bộ không được publish như dependency, phần `<publications>` có thể đơn giản hoặc không cần khai báo artifact tùy workflow. Nếu muốn module khác phụ thuộc vào nó, hãy khai báo artifact và cấu hình publication phù hợp.
+For modules that are solely internal applications not published as dependencies, the `<publications>` section may be minimal or omitted depending on workflow. If other modules will depend on it, declare the artifacts and configure publications appropriately.
 
-## 10. `ivy.xml` hoàn chỉnh cho một ứng dụng Java
+## 10. Complete `ivy.xml` for a Java Application
 
-Ví dụ dưới đây mô tả ứng dụng `inventory-app`, dùng `commons-io` trong mã chính và JUnit trong test:
+The example below describes the `inventory-app` application, using `commons-io` in main code and JUnit in tests:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -279,19 +279,19 @@ Ví dụ dưới đây mô tả ứng dụng `inventory-app`, dùng `commons-io`
 </ivy-module>
 ```
 
-Trong descriptor này:
+In this descriptor:
 
-1. Module hiện tại có định danh `com.example:inventory-app:1.0.0`.
-2. `runtime` kế thừa `compile`, nên dependency compile cũng có mặt trong runtime.
-3. `test` kế thừa runtime và bổ sung JUnit chỉ dành cho test.
-4. Artifact JAR được công bố trong configuration `default`.
-5. Dependency được khóa vào revision cụ thể để kết quả resolve dễ tái lập.
+1. The current module is identified as `com.example:inventory-app:1.0.0`.
+2. `runtime` extends `compile`, so compile dependencies are also available at runtime.
+3. `test` extends runtime and adds JUnit exclusively for tests.
+4. The JAR artifact is published in the `default` configuration.
+5. Dependencies are pinned to specific revisions so resolution results are reproducible.
 
-`ivy.xml` mô tả dependency và artifact, còn `ivysettings.xml` quyết định nơi Ivy tìm chúng. Hai file có trách nhiệm khác nhau.
+`ivy.xml` describes dependencies and artifacts, whereas `ivysettings.xml` determines where Ivy looks for them. The two files have separate responsibilities.
 
-## 11. Cấu hình repository bằng `ivysettings.xml`
+## 11. Configuring Repositories with `ivysettings.xml`
 
-Ivy cần biết resolver nào sẽ tìm module. Có thể khai báo một resolver tương thích Maven repository trong `ivysettings.xml`:
+Ivy needs to know which resolver will locate modules. You can declare a Maven-compatible repository resolver in `ivysettings.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -303,13 +303,13 @@ Ivy cần biết resolver nào sẽ tìm module. Có thể khai báo một resol
 </ivysettings>
 ```
 
-Resolver `ibiblio` với `m2compatible="true"` cho phép Ivy tìm artifact theo cấu trúc repository tương thích Maven. Với dự án doanh nghiệp, có thể thay hoặc bổ sung resolver trỏ đến repository nội bộ, proxy hoặc repository manager.
+The `ibiblio` resolver with `m2compatible="true"` allows Ivy to find artifacts using Maven repository layout conventions. For enterprise projects, you can replace or supplement it with resolvers pointing to internal repositories, proxies, or repository managers.
 
-Không nên đặt thông tin xác thực nhạy cảm trực tiếp trong `ivy.xml` hoặc đưa mật khẩu vào Git. Hãy dùng cơ chế credentials và secret management phù hợp với môi trường build.
+Do not place sensitive credentials directly in `ivy.xml` or commit passwords into Git. Use credential and secret management mechanisms suited to your build environment.
 
-## 12. Tích hợp Ivy với Ant
+## 12. Integrating Ivy with Ant
 
-Để gọi Ivy task từ buildfile, cần đưa Ivy JAR vào classpath Ant và nạp antlib. Ví dụ giả sử file Ivy đã được lưu ở `tools/ivy.jar`:
+To invoke Ivy tasks from a buildfile, place the Ivy JAR on Ant's classpath and load the antlib. Example assuming the Ivy file is stored at `tools/ivy.jar`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -340,13 +340,13 @@ Không nên đặt thông tin xác thực nhạy cảm trực tiếp trong `ivy.
 </project>
 ```
 
-Khi chạy `ant resolve-dependencies`, Ant nạp Ivy task, đọc resolver settings, giải quyết configuration `compile`, sau đó retrieve artifact vào `build/lib/compile`. Pattern sử dụng token Ivy như `[artifact]`, `[revision]` và `[ext]` để tạo tên file.
+When running `ant resolve-dependencies`, Ant loads the Ivy tasks, reads resolver settings, resolves the `compile` configuration, and retrieves artifacts into `build/lib/compile`. The pattern uses Ivy tokens such as `[artifact]`, `[revision]`, and `[ext]` to generate filenames.
 
-Nếu cần nhiều configuration, có thể retrieve riêng `compile`, `runtime` và `test` vào các thư mục tương ứng. Cần chọn pattern sao cho JAR không ghi đè nhau khi hai module khác organisation có cùng tên artifact.
+If multiple configurations are needed, you can retrieve `compile`, `runtime`, and `test` separately into corresponding directories. Choose a pattern so that JARs do not overwrite one another when two modules from different organisations share the same artifact name.
 
-### Dùng cachepath để tạo classpath
+### Using cachepath to Build a Classpath
 
-Thay vì copy dependency ra thư mục `build/lib`, có thể yêu cầu Ivy tạo một Ant path trỏ trực tiếp đến artifact trong cache:
+Instead of copying dependencies out to `build/lib`, you can instruct Ivy to construct an Ant path pointing directly to artifacts in the cache:
 
 ```xml
 <target name="compile" depends="resolve-dependencies">
@@ -359,82 +359,81 @@ Thay vì copy dependency ra thư mục `build/lib`, có thể yêu cầu Ivy t�
 </target>
 ```
 
-`ivy:cachepath` tạo path có thể dùng với nested `classpath` của `javac`. Đây là cách tiện lợi khi không cần quản lý bản copy dependency trong thư mục build.
+`ivy:cachepath` creates a path usable inside `javac`'s nested `classpath`. This is convenient when there is no need to manage copies of dependencies inside the build directory.
 
-## 13. Các task Ivy thường dùng
+## 13. Commonly Used Ivy Tasks
 
-| Task | Mục đích |
+| Task | Purpose |
 |---|---|
-| `ivy:settings` | Nạp cấu hình resolver/settings |
-| `ivy:resolve` | Giải quyết dependency và tạo báo cáo resolve |
-| `ivy:retrieve` | Copy artifact đã resolve vào thư mục theo pattern |
-| `ivy:cachepath` | Tạo Ant path trỏ đến artifact trong Ivy cache |
-| `ivy:report` | Tạo báo cáo dependency đã resolve |
-| `ivy:publish` | Publish artifact và module descriptor lên resolver hỗ trợ publish |
-| `ivy:deliver` | Tạo descriptor đã được làm đầy đủ/đóng băng thông tin revision theo workflow release |
+| `ivy:settings` | Load resolver/settings configuration |
+| `ivy:resolve` | Resolve dependencies and generate a resolve report |
+| `ivy:retrieve` | Copy resolved artifacts into a directory according to a pattern |
+| `ivy:cachepath` | Create an Ant path pointing to artifacts in the Ivy cache |
+| `ivy:report` | Generate a report of resolved dependencies |
+| `ivy:publish` | Publish artifacts and module descriptors to a publish-capable resolver |
+| `ivy:deliver` | Generate a resolved descriptor with frozen revision information for release workflows |
 
-Thông thường, `resolve` là bước đầu để xác định dependency. `retrieve` phù hợp khi muốn có JAR trong workspace; `cachepath` phù hợp khi task chỉ cần classpath. `publish` là thao tác phát hành ra repository và cần resolver có quyền ghi.
+Typically, `resolve` is the initial step to determine dependencies. `retrieve` is appropriate when JARs are needed in the workspace; `cachepath` is appropriate when tasks only need a classpath. `publish` is a repository release operation requiring a writable resolver.
 
-## 14. Kiểm tra kết quả resolve và xử lý lỗi
+## 14. Inspecting Resolution Results and Troubleshooting
 
-Khi Ivy không tìm được dependency, hãy kiểm tra theo thứ tự:
+When Ivy cannot find a dependency, check in order:
 
-1. Organisation, module và revision trong `<dependency>` có đúng không?
-2. Mapping `conf` có trỏ đến configuration thực sự được dependency công bố không?
-3. `ivysettings.xml` có resolver phù hợp và resolver đó có được nạp trong build không?
-4. Repository có chứa revision/artifact được yêu cầu không?
-5. Máy build có truy cập được repository và có thông tin xác thực phù hợp không?
-6. Dependency bắc cầu hoặc conflict manager có chọn revision khác dự kiến không?
+1. Are organisation, module, and revision in `<dependency>` correct?
+2. Does the `conf` mapping point to a configuration actually published by the dependency?
+3. Does `ivysettings.xml` have an appropriate resolver and is that resolver loaded during the build?
+4. Does the repository contain the requested revision/artifact?
+5. Can the build machine reach the repository and does it have proper credentials?
+6. Did a transitive dependency or conflict manager choose an unexpected revision?
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không tìm thấy module | Sai `org`, `name` hoặc `rev`; repository không có module | Kiểm tra tọa độ và nội dung repository |
-| Configuration mapping không hợp lệ | Dùng tên configuration không tồn tại ở module dependency | Xem descriptor/metadata của dependency và sửa vế phải của mapping |
-| JAR không xuất hiện trong thư mục retrieve | Chưa resolve, retrieve sai configuration hoặc pattern không phù hợp | Kiểm tra resolve report, `conf` và `pattern` |
-| Compile thiếu class | Dependency không nằm trong configuration compile hoặc mapping sai | Đưa dependency vào `compile` và tạo classpath từ đúng configuration |
-| Runtime thiếu class | Chỉ resolve compile nhưng thiếu dependency runtime hoặc dependency bắc cầu bị tắt | Resolve runtime và kiểm tra transitive dependencies |
-| Phiên bản khác mong đợi | Conflict manager chọn revision khác hoặc dùng revision động | Đọc resolve report, khóa revision và cấu hình conflict rõ ràng |
-| Local chạy được nhưng CI không resolve | CI thiếu quyền repository, cache hoặc settings | Cấu hình resolver/credentials giống nhau và không dựa vào cache cá nhân |
-| Artifact module không publish được | `<publications>` không khớp file tạo ra hoặc resolver không hỗ trợ publish | Kiểm tra tên/type/ext, file vật lý và quyền ghi resolver |
+| Module not found | Wrong `org`, `name`, or `rev`; repository lacks module | Check coordinates and repository contents |
+| Invalid configuration mapping | Using a configuration name that does not exist in dependency module | Inspect dependency's descriptor/metadata and fix right side of mapping |
+| JAR missing from retrieve directory | Not resolved yet, retrieved wrong configuration, or wrong pattern | Check resolve report, `conf`, and `pattern` |
+| Missing classes at compile time | Dependency not in compile configuration or wrong mapping | Place dependency in `compile` and build classpath from that configuration |
+| Missing classes at runtime | Resolved only compile, missing runtime dependency, or transitive disabled | Resolve runtime and check transitive dependencies |
+| Unexpected version selected | Conflict manager chose another revision or dynamic revision used | Read resolve report, pin revisions, and configure conflict rules explicitly |
+| Works locally, fails to resolve on CI | CI lacks repository permissions, cache, or settings | Standardize resolver/credentials and do not rely on personal cache |
+| Module artifact fails to publish | `<publications>` does not match produced file or resolver is read-only | Check name/type/ext, physical file, and resolver write access |
 
-`ivy:report` có thể giúp xem cây dependency và revision được chọn. Hãy giữ báo cáo resolve trong log CI khi cần truy nguyên khác biệt giữa các lần build.
+`ivy:report` helps inspect the dependency tree and selected revisions. Keep resolve reports in CI logs when you need to trace differences across builds.
 
-## 15. Quy tắc quản lý dependency dễ bảo trì
+## 15. Rules for Maintainable Dependency Management
 
-- Dùng organisation và module name ổn định để định danh module của dự án.
-- Khai báo các configuration phản ánh mục đích thực tế như compile, runtime và test.
-- Chỉ đưa dependency vào configuration cần thiết; không để thư viện test xuất hiện trong runtime production nếu không cần.
-- Ưu tiên revision cụ thể cho build release để kết quả resolve có thể tái lập.
-- Kiểm tra dependency bắc cầu và loại dependency không cần thiết bằng exclude có phạm vi rõ ràng.
-- Không tắt transitive nếu chưa khai báo đầy đủ các thư viện mà code cần.
-- Tách module descriptor `ivy.xml` khỏi resolver settings `ivysettings.xml`.
-- Không đưa credentials vào source control.
-- Dùng `ivy:report` khi cần giải thích xung đột hoặc dependency được kéo vào ngoài dự kiến.
-- Đảm bảo artifact trong `<publications>` thực sự được tạo bởi target `jar` trước khi publish.
+- Use stable organisation and module names to identify the project's module.
+- Declare configurations reflecting actual usage such as compile, runtime, and test.
+- Include dependencies only in the configurations that need them; avoid leaking test libraries into production runtime unnecessarily.
+- Prefer specific revisions for release builds so resolution outcomes are reproducible.
+- Inspect transitive dependencies and exclude unneeded dependencies with clearly scoped excludes.
+- Do not disable transitive resolution unless all libraries required by your code are explicitly declared.
+- Keep the `ivy.xml` module descriptor separate from `ivysettings.xml` resolver settings.
+- Never place credentials in source control.
+- Use `ivy:report` when explaining conflicts or unexpectedly pulled-in dependencies.
+- Ensure artifacts in `<publications>` are actually built by the `jar` target before publishing.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Bài 1.** Trong `<info>`, `revision="1.0.0"` mô tả phiên bản của module nào?
+**Exercise 1.** In `<info>`, which module's version does `revision="1.0.0"` describe?
 
-**Đáp án:** Module hiện tại được mô tả trong file `ivy.xml`. Phiên bản dependency được khai báo riêng bằng thuộc tính `rev` trong phần tử `dependency`.
+**Answer:** The current module described in the `ivy.xml` file. Dependency versions are declared separately using the `rev` attribute on `<dependency>` elements.
 
-**Bài 2.** Muốn JUnit chỉ xuất hiện trong quá trình kiểm thử, nên ánh xạ dependency vào configuration nào?
+**Exercise 2.** If you want JUnit to appear only during testing, which configuration should the dependency map to?
 
-**Đáp án:** Configuration `test`, ví dụ `conf="test->default"`, và bảo đảm configuration này không bị đưa vào artifact production.
+**Answer:** The `test` configuration, for example `conf="test->default"`, while ensuring that this configuration is not included in production artifacts.
 
-**Bài 3.** `conf="compile->default"` có nghĩa gì?
+**Exercise 3.** What does `conf="compile->default"` mean?
 
-**Đáp án:** Configuration `compile` của module hiện tại dùng configuration `default` được công bố bởi module dependency.
+**Answer:** The `compile` configuration of the current module uses the `default` configuration published by the dependency module.
 
-**Bài 4.** File nào xác định repository mà Ivy dùng để tìm dependency?
+**Exercise 4.** Which file determines the repositories Ivy searches for dependencies?
 
-**Đáp án:** Thông thường là `ivysettings.xml` hoặc cấu hình settings được nạp vào Ivy. `ivy.xml` mô tả module và dependency, không phải nơi định nghĩa resolver mặc định.
+**Answer:** Typically `ivysettings.xml` or the settings configuration loaded into Ivy. `ivy.xml` describes the module and dependencies, not where default resolvers are defined.
 
-**Bài 5.** `ivy:retrieve` và `ivy:cachepath` khác nhau thế nào?
+**Exercise 5.** How do `ivy:retrieve` and `ivy:cachepath` differ?
 
-**Đáp án:** `retrieve` copy artifact đã resolve vào workspace theo pattern; `cachepath` tạo một Ant path trỏ đến artifact trong Ivy cache để task như `javac` sử dụng.
+**Answer:** `retrieve` copies resolved artifacts into the workspace according to a pattern; `cachepath` creates an Ant path pointing to artifacts in the Ivy cache for tasks like `javac` to use.
 
-## Kết luận
+## Conclusion
 
-`ivy.xml` mô tả module hiện tại, các configuration, artifact được công bố và dependency mà dự án cần. Configuration mapping quyết định dependency nào được dùng khi compile, runtime hoặc test; Ivy có thể giải quyết cả dependency bắc cầu và tạo classpath hoặc retrieve JAR cho Ant. Khi giữ descriptor tách biệt với resolver settings, dùng revision rõ ràng và kiểm tra resolve report, việc quản lý thư viện Java trở nên có tổ chức và nhất quán giữa máy phát triển và CI.
-
+`ivy.xml` describes the current module, its configurations, published artifacts, and required dependencies. Configuration mappings determine which dependencies are used during compile, runtime, or test; Ivy can resolve transitive dependencies as well and build classpaths or retrieve JARs for Ant. By keeping the descriptor separate from resolver settings, using explicit revisions, and checking resolve reports, Java library management becomes organized and consistent across developer machines and CI.

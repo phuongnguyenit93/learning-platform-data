@@ -1,50 +1,50 @@
-# So sánh cấu trúc theo nhu cầu decrease-key, meld và chi phí cấp phát
+# Comparing Structures by Decrease-Key, Meld, and Allocation Costs
 
-Một hàng đợi ưu tiên thường được cài đặt bằng heap nhị phân vì `push` và `extract-min` đều có thời gian `O(log n)`, còn phần tử nhỏ nhất luôn nằm ở gốc. Nhưng không phải bài toán nào cũng chỉ thêm và lấy phần tử. Thuật toán đường đi ngắn nhất có thể phải **giảm độ ưu tiên** của một phần tử đã nằm trong hàng đợi (*decrease-key*); hệ thống xử lý phân tán có thể cần **ghép hai hàng đợi** (*meld*); một ứng dụng nhúng có thể quan tâm đến số lần cấp phát bộ nhớ và tính liên tục của dữ liệu.
+A priority queue is commonly implemented with a binary heap because `push` and `extract-min` both take `O(log n)` time, while the smallest element always sits at the root. However, not every problem only inserts and extracts elements. A shortest-path algorithm may need to **lower the priority** of an element already inside the queue (*decrease-key*); a distributed processing system may need to **merge two queues** (*meld*); an embedded application may care about allocation count and data contiguity.
 
-Khi các thao tác này chiếm tỷ trọng lớn, lựa chọn heap có thể thay đổi. Heap nhị phân dạng mảng thường có locality tốt và chi phí cấp phát thấp. Heap có chỉ mục hỗ trợ tìm phần tử để decrease-key. Heap nhiều nhánh giảm chiều cao. Binomial heap, Fibonacci heap và pairing heap hỗ trợ meld theo cách khác nhau, nhưng thường dùng nhiều nút và con trỏ hơn.
+When these operations dominate, the heap choice can shift. Array-backed binary heaps offer strong cache locality and low allocation overhead. Indexed heaps support locating elements for `decrease-key`. Multiway heaps reduce height. Binomial heaps, Fibonacci heaps, and pairing heaps support `meld` in different ways, typically using more nodes and pointers.
 
-Bài học thuộc chương **Heap và hàng đợi ưu tiên** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; nhấn mạnh bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **so sánh cấu trúc theo nhu cầu decrease-key, meld và chi phí cấp phát**, gồm hợp đồng thao tác, các loại heap, độ phức tạp khấu hao, locality, quản lý handle và lựa chọn theo workload.
+This lesson belongs to the **Heaps and Priority Queues** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, emphasizing invariants, operations, and time/space complexity to select suitable structures. This lesson focuses on **comparing structures by decrease-key, meld, and allocation costs**, covering operation contracts, heap families, amortized complexity, locality, handle management, and workload-based selection.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt `decrease-key`, `update-priority`, `extract-min` và `meld`.
-- Giải thích vì sao decrease-key hiệu quả cần handle hoặc bản đồ từ ID sang vị trí.
-- So sánh binary heap, indexed binary heap, d-ary heap, binomial heap, Fibonacci heap và pairing heap.
-- Phân biệt cận worst-case với cận amortized.
-- Đánh giá đánh đổi giữa số phép so sánh, số lần cấp phát, bộ nhớ phụ và cache locality.
-- Giải thích cách dùng lazy duplicates khi thư viện heap không có decrease-key.
-- Chọn cấu trúc phù hợp cho Dijkstra, lịch công việc, ghép luồng sự kiện và workload nhiều thao tác cập nhật.
+- Distinguish `decrease-key`, `update-priority`, `extract-min`, and `meld`.
+- Explain why efficient `decrease-key` requires handles or an ID-to-position map.
+- Compare binary heaps, indexed binary heaps, d-ary heaps, binomial heaps, Fibonacci heaps, and pairing heaps.
+- Distinguish worst-case bounds from amortized bounds.
+- Evaluate trade-offs among comparison count, allocations, memory overhead, and cache locality.
+- Explain how to use lazy duplicates when a heap library lacks `decrease-key`.
+- Choose the right structure for Dijkstra's algorithm, job scheduling, merging event streams, and update-heavy workloads.
 
-## 1. Hàng đợi ưu tiên có những thao tác nào?
+## 1. What Operations Does a Priority Queue Have?
 
-Hàng đợi ưu tiên lưu các phần tử cùng một quy tắc so sánh. Với min-priority queue, phần tử có khóa nhỏ nhất được lấy trước; với max-priority queue, phần tử có khóa lớn nhất được lấy trước.
+A priority queue stores elements under a shared comparison rule. In a min-priority queue, the element with the smallest key is extracted first; in a max-priority queue, the element with the largest key is extracted first.
 
-Một giao diện thường gặp:
+A common interface:
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 | --- | --- |
-| `insert(x)` / `push(x)` | Thêm phần tử mới |
-| `find-min()` / `peek()` | Xem phần tử nhỏ nhất mà không xóa |
-| `extract-min()` / `pop()` | Lấy và loại bỏ phần tử nhỏ nhất |
-| `decrease-key(h, k)` | Giảm khóa của phần tử được tham chiếu bởi handle `h` |
-| `meld(A, B)` | Ghép hai hàng đợi thành một hàng đợi chứa mọi phần tử |
-| `delete(h)` | Xóa phần tử được tham chiếu bởi handle |
+| `insert(x)` / `push(x)` | Add a new element |
+| `find-min()` / `peek()` | Inspect the smallest element without removing it |
+| `extract-min()` / `pop()` | Retrieve and remove the smallest element |
+| `decrease-key(h, k)` | Decrease the key of the element referenced by handle `h` |
+| `meld(A, B)` | Merge two queues into one queue containing all elements |
+| `delete(h)` | Remove the element referenced by handle |
 
-`decrease-key` và `meld` không phải lúc nào cũng cần. Nếu ứng dụng chỉ gọi `push`, `peek`, `pop`, một binary heap đơn giản thường đã đủ.
+`decrease-key` and `meld` are not always needed. If an application only calls `push`, `peek`, and `pop`, a simple binary heap is usually enough.
 
-### 1.1. Decrease-key là gì?
+### 1.1. What Is Decrease-Key?
 
-Trong min-heap, khóa nhỏ hơn có ưu tiên cao hơn. `decrease-key(h, new_key)` thay khóa hiện tại của một phần tử bằng khóa nhỏ hơn:
+In a min-heap, a smaller key means higher priority. `decrease-key(h, new_key)` replaces an element's current key with a smaller key:
 
 `new_key <= old_key`.
 
-Sau khi giảm khóa, phần tử có thể cần đi lên để khôi phục heap-order property. Với max-heap, thao tác đối xứng là tăng khóa (*increase-key*).
+After decreasing the key, the element may need to move upward to restore the heap-order property. In a max-heap, the symmetric operation is *increase-key*.
 
-Ví dụ:
+Example:
 
 ```text
-Min-heap ban đầu:
+Initial min-heap:
 
               4
             /   \
@@ -52,7 +52,7 @@ Min-heap ban đầu:
           / \
          12  10
 
-Giảm khóa của phần tử 12 xuống 2:
+Decrease key of element 12 down to 2:
 
               4
             /   \
@@ -60,7 +60,7 @@ Giảm khóa của phần tử 12 xuống 2:
           / \
           2  10
 
-Đẩy 2 lên:
+Sift 2 up:
 
               2
             /   \
@@ -69,21 +69,21 @@ Giảm khóa của phần tử 12 xuống 2:
          8  10
 ```
 
-Khóa mới không nhất thiết được đưa thẳng lên gốc; nó đi lên cho đến khi cha có khóa không lớn hơn nó hoặc nó đã ở gốc.
+The new key does not necessarily rise straight to the root; it travels up until its parent's key is no greater than it or it reaches the root.
 
-### 1.2. Vì sao phải biết vị trí phần tử?
+### 1.2. Why Must We Know the Element's Position?
 
-Nếu chỉ có một heap nhị phân dạng mảng, ta biết cách sift-up khi đã có chỉ số phần tử. Nhưng nếu chỉ biết ID của công việc cần giảm ưu tiên, ta phải tìm nó trong mảng.
+With only an array-backed binary heap, we know how to sift up once given the element's index. Yet if we know only a job's ID to lower its priority, we must first find it in the array.
 
-- Không có chỉ mục phụ: tìm ID tốn `O(n)`, sau đó sift-up `O(log n)`.
-- Có bản đồ `ID -> array_index`: tìm vị trí `O(1)` trung bình, rồi sift-up `O(log n)`.
-- Có handle trỏ đến nút trong heap dạng con trỏ: có thể truy cập nút trực tiếp, nhưng vẫn cần cấu trúc liên kết để sửa heap.
+- Without an auxiliary index: finding the ID takes `O(n)`, then sift-up takes `O(log n)`.
+- With an `ID -> array_index` map: locating the position takes average `O(1)`, then sift-up takes `O(log n)`.
+- With a handle pointing to a node in a pointer-based heap: the node is accessed directly, though pointer links are still needed to repair the heap.
 
-Vì vậy, độ phức tạp `O(log n)` thường được trích dẫn cho decrease-key ngầm giả định rằng ta **đã có handle hoặc vị trí** của phần tử.
+Therefore, the `O(log n)` bound typically cited for `decrease-key` implicitly assumes we **already have a handle or position** for the element.
 
-### 1.3. Meld là gì?
+### 1.3. What Is Meld?
 
-`meld(A, B)` ghép hai hàng đợi ưu tiên thành một hàng đợi chứa toàn bộ phần tử của cả hai. Ví dụ:
+`meld(A, B)` merges two priority queues into one queue containing all elements from both. Example:
 
 ```text
 A = {2, 8, 11}
@@ -93,78 +93,78 @@ meld(A, B) -> {1, 2, 5, 8, 9, 11}
 find-min() -> 1
 ```
 
-Kết quả là một **hàng đợi ưu tiên hợp lệ**; không có nghĩa mảng nội bộ phải được sắp xếp tăng dần. API cần quy định `A` và `B` có bị tiêu thụ sau khi ghép hay không, các handle cũ còn hiệu lực ra sao và hai heap có dùng cùng comparator hay không.
+The result is a **valid priority queue**; it does not mean the internal array must be sorted ascending. The API must specify whether `A` and `B` are consumed after merging, how existing handles remain valid, and whether both heaps share the same comparator.
 
-Meld hữu ích khi:
+Meld is useful when:
 
-- Ghép lịch sự kiện của hai bộ mô phỏng.
-- Hợp nhất công việc từ hai worker hoặc hai vùng dữ liệu.
-- Ghép các tập ứng viên trong thuật toán đồ thị.
-- Kết hợp hàng đợi cục bộ thành hàng đợi lớn hơn.
+- Combining event schedules from two simulators.
+- Merging jobs from two workers or data partitions.
+- Merging candidate sets in graph algorithms.
+- Combining local queues into a larger queue.
 
-## 2. Binary heap: lựa chọn mặc định cho nhiều ứng dụng
+## 2. Binary Heap: Default Choice for Many Applications
 
-Binary heap thường lưu trong một mảng theo thứ tự level-order. Với mảng zero-based:
+A binary heap is typically stored in an array in level order. With a 0-based array:
 
-- Cha của chỉ số `i>0`: `(i-1)//2`.
-- Con trái: `2*i+1`.
-- Con phải: `2*i+2`.
+- Parent of index `i>0`: `(i-1)//2`.
+- Left child: `2*i+1`.
+- Right child: `2*i+2`.
 
-Nó giữ hai bất biến:
+It maintains two invariants:
 
-1. Hình dạng cây nhị phân hoàn chỉnh.
-2. Trong min-heap, khóa cha không lớn hơn khóa con.
+1. Complete binary tree shape.
+2. In a min-heap, parent key is no greater than child keys.
 
-### 2.1. Chi phí thao tác
+### 2.1. Operation Costs
 
-| Thao tác | Binary heap dạng mảng |
+| Operation | Array-Backed Binary Heap |
 | --- | --- |
 | `find-min` | `O(1)` |
-| `insert` | `O(log n)` nếu có sẵn dung lượng; `O(log n)` amortized với mảng động |
+| `insert` | `O(log n)` with available capacity; amortized `O(log n)` with dynamic array |
 | `extract-min` | `O(log n)` |
-| `decrease-key` khi đã biết chỉ số | `O(log n)` |
-| `decrease-key` chỉ biết ID, không có map | `O(n)` để tìm + `O(log n)` để sửa |
-| `meld` | `O(n+m)` nếu ghép mảng rồi heapify lại |
+| `decrease-key` when index is known | `O(log n)` |
+| `decrease-key` knowing only ID, no map | `O(n)` to locate + `O(log n)` to repair |
+| `meld` | `O(n+m)` if concatenating arrays and re-heapifying |
 
-Nếu mảng có sẵn dung lượng, insert gồm append và sift-up. Với mảng động, append có chi phí `O(1)` khấu hao; một lần tăng dung lượng có thể cần sao chép `O(n)` phần tử.
+When the array already has capacity, `insert` performs an append and sift-up. With dynamic arrays, append is amortized `O(1)`; a capacity growth step may copy `O(n)` elements.
 
-### 2.2. Vì sao meld không rẻ?
+### 2.2. Why Isn't Meld Cheap?
 
-Hai mảng heap riêng lẻ không thể chỉ nối đuôi rồi coi là một heap:
+Two separate heap arrays cannot simply be concatenated and treated as a heap:
 
 ```text
 A = [2, 8, 5]      B = [1, 7, 3]
 
-Nối mảng:
+Concatenate arrays:
 [2, 8, 5, 1, 7, 3]
 
-Mảng kết quả chưa chắc thỏa quan hệ cha-con.
+The resulting array need not satisfy parent–child relations.
 ```
 
-Một cách tổng quát là tạo mảng chứa cả `n+m` phần tử rồi chạy bottom-up heapify. Thuật toán heapify Floyd có thời gian `O(n+m)`, nên meld theo cách này tốn tuyến tính theo tổng số phần tử.
+A general approach creates an array holding all `n+m` elements and runs bottom-up heapify. Floyd's heapify algorithm runs in `O(n+m)` time, so melding this way is linear in total elements.
 
-Nếu chỉ ghép hai heap rất nhỏ, chi phí này không đáng kể. Nếu thường xuyên ghép các heap lớn, cấu trúc có meld rẻ có thể phù hợp hơn.
+When merging two very small heaps, this cost is negligible. When repeatedly merging large heaps, a structure with cheap meld may fit better.
 
-### 2.3. Chi phí bộ nhớ và locality
+### 2.3. Memory Cost and Locality
 
-Binary heap dạng mảng có các ưu điểm thực tế:
+Array-backed binary heaps have practical advantages:
 
-- Phần tử nằm liên tục hoặc gần liên tục trong vùng nhớ.
-- Không cần lưu hai con trỏ con và một con trỏ cha trong mỗi nút.
-- Duyệt cha/con dùng phép tính chỉ số.
-- Ít cấp phát đối tượng riêng lẻ; tận dụng cache tốt.
-- Có thể dùng mảng cấp phát trước để tránh resize trong đoạn thời gian quan trọng.
+- Elements sit contiguously or near-contiguously in memory.
+- No need to store two child pointers and one parent pointer per node.
+- Parent/child traversal uses index arithmetic.
+- Few individual object allocations; strong cache utilization.
+- Pre-allocated arrays can avoid resizing during latency-critical paths.
 
-Nhược điểm:
+Disadvantages:
 
-- Mảng động đôi khi phải cấp phát lại và sao chép.
-- Meld không rẻ.
-- Muốn decrease-key theo ID phải duy trì chỉ mục vị trí và cập nhật nó sau mọi lần swap.
-- Handle dựa trên chỉ số có thể mất hiệu lực nếu phần tử bị di chuyển mà map không được cập nhật.
+- Dynamic arrays occasionally reallocate and copy.
+- Meld is not cheap.
+- `decrease-key` by ID requires maintaining a position index and updating it on every swap.
+- Index-based handles go stale if elements move without updating a map.
 
-## 3. Indexed binary heap: thêm decrease-key bằng bản đồ vị trí
+## 3. Indexed Binary Heap: Adding Decrease-Key via a Position Map
 
-**Indexed binary heap** là binary heap kèm một bảng ánh xạ từ định danh phần tử sang chỉ số hiện tại trong mảng. Ví dụ:
+An **indexed binary heap** is a binary heap paired with a table mapping each element's identifier to its current array index. Example:
 
 ```text
 items:
@@ -178,16 +178,16 @@ C -> 2
 D -> 3
 ```
 
-Khi swap hai phần tử, phải cập nhật cả hai mục trong `position`. Nếu quên cập nhật map, lần decrease-key sau có thể sửa nhầm phần tử.
+When swapping two elements, both entries in `position` must be updated. Forgetting to update the map causes future `decrease-key` calls to modify the wrong element.
 
-### 3.1. Cách hoạt động
+### 3.1. How It Works
 
-Giả sử mỗi phần tử có ID duy nhất:
+Assume each element has a unique ID:
 
-1. `insert(id, key)`: append `(key,id)` và ghi `position[id]`.
-2. `swap(i,j)`: đổi hai phần tử trong mảng, sau đó cập nhật vị trí của hai ID.
-3. `decrease-key(id,new_key)`: tra `i=position[id]`, giảm khóa, rồi sift-up từ `i`.
-4. `extract-min()`: xóa gốc, đưa phần tử cuối lên gốc, cập nhật map rồi sift-down.
+1. `insert(id, key)`: append `(key,id)` and record `position[id]`.
+2. `swap(i,j)`: swap both array elements, then update positions of both IDs.
+3. `decrease-key(id,new_key)`: look up `i=position[id]`, lower key, then sift-up from `i`.
+4. `extract-min()`: remove root, move last element to root, update map, then sift-down.
 
 Pseudocode:
 
@@ -204,31 +204,31 @@ SWAP(i, j):
     position[items[j].id] = j
 ```
 
-### 3.2. Độ phức tạp và chi phí
+### 3.2. Complexity and Costs
 
-| Thao tác | Indexed binary heap |
+| Operation | Indexed Binary Heap |
 | --- | --- |
 | `find-min` | `O(1)` |
 | `insert` | `O(log n)` |
 | `extract-min` | `O(log n)` |
-| `decrease-key` theo ID | `O(log n)` |
-| `meld` | `O(n+m)` nếu dựng lại heap và map |
-| Bộ nhớ phụ | `O(n)` cho map |
+| `decrease-key` by ID | `O(log n)` |
+| `meld` | `O(n+m)` if rebuilding heap and map |
+| Auxiliary space | `O(n)` for map |
 
-Indexed heap vẫn giữ locality tốt cho mảng phần tử, nhưng thêm chi phí map và cập nhật map ở mỗi lần swap. Nếu ID là số nguyên nhỏ, một mảng vị trí có thể nhanh và gọn hơn hash map. Nếu ID thưa hoặc phức tạp, hash map tiện hơn nhưng có thêm chi phí băm và cấp phát.
+An indexed heap retains good locality for the element array, while adding map storage and map updates per swap. If IDs are small integers, a position array can be faster and tighter than a hash map. If IDs are sparse or arbitrary, a hash map is more flexible yet adds hashing and allocation overhead.
 
-**Khi nào chọn?** Khi cần decrease-key rõ ràng, số phần tử đang chờ có giới hạn hợp lý và muốn giữ lợi thế mảng liên tục của binary heap.
+**When to choose?** When explicit `decrease-key` is needed, the pending element count is reasonably bounded, and the contiguous array benefits of a binary heap are desired.
 
-## 4. D-ary heap: tăng số con để giảm chiều cao
+## 4. D-ary Heap: Increasing Fan-Out to Reduce Height
 
-Binary heap có hai con mỗi nút. D-ary heap tổng quát hóa thành heap có tối đa `d` con mỗi nút. Khi `d=2`, ta trở lại binary heap.
+A binary heap has two children per node. A d-ary heap generalizes this to at most `d` children per node. When `d=2`, we return to a binary heap.
 
-Với mảng zero-based:
+With a 0-based array:
 
-- Cha của chỉ số `i>0`: `(i-1)//d`.
-- Các con của nút `i`: từ `d*i+1` đến `d*i+d`, bỏ qua chỉ số vượt quá cuối mảng.
+- Parent of index `i>0`: `(i-1)//d`.
+- Children of node `i`: `d*i+1` through `d*i+d`, ignoring indices past the end of the array.
 
-Ví dụ 4-ary heap:
+Example 4-ary heap:
 
 ```text
                     1
@@ -236,257 +236,257 @@ Ví dụ 4-ary heap:
          4     2       7     3
        / | \   ...
 
-Một nút có thể có tối đa 4 con.
+A node can have up to 4 children.
 ```
 
-### 4.1. Vì sao d-ary heap có thể giúp decrease-key?
+### 4.1. Why Can a D-ary Heap Help Decrease-Key?
 
-Chiều cao cây có fan-out `d` xấp xỉ:
+Tree height with fan-out `d` is approximately:
 
 `h = O(log_d n)`.
 
-Decrease-key chỉ đi lên theo một đường nên:
+`decrease-key` travels upward along a single path, so:
 
 `decrease-key = O(log_d n)`.
 
-Khi `d` lớn hơn, chiều cao giảm. Một phần tử phải đi qua ít mức hơn để tới gốc.
+With larger `d`, height shrinks. An element crosses fewer levels to reach the root.
 
-### 4.2. Đổi lại, extract-min tốn nhiều phép so sánh hơn
+### 4.2. In Return, Extract-Min Does More Comparisons
 
-Khi xóa gốc, ta thường đưa phần tử cuối lên gốc rồi sift-down. Ở mỗi mức, phải tìm con có ưu tiên cao nhất trong tối đa `d` con để biết nên đổi chỗ với ai.
+When deleting the root, we usually move the last element to the root and sift down. At each level, we must find the highest-priority child among up to `d` children to know which to swap with.
 
-Do đó:
+Thus:
 
-- `insert`: `O(log_d n)` cho sift-up; amortized cùng cận với mảng động.
-- `decrease-key`: `O(log_d n)` khi có vị trí.
+- `insert`: `O(log_d n)` for sift-up; same amortized bound with dynamic arrays.
+- `decrease-key`: `O(log_d n)` when position is known.
 - `extract-min`: `O(d log_d n)` worst-case.
 - `find-min`: `O(1)`.
-- `meld`: thường `O(n+m)` nếu rebuild như binary heap.
+- `meld`: typically `O(n+m)` if rebuilding like a binary heap.
 
-### 4.3. Chọn d theo workload
+### 4.3. Choosing d by Workload
 
-Nếu workload gọi decrease-key rất nhiều nhưng extract-min ít hơn, tăng `d` có thể giảm số mức phải đi lên. Nếu extract-min chiếm phần lớn, việc quét nhiều con tại mỗi mức có thể làm thao tác lấy phần tử chậm hơn.
+If a workload invokes `decrease-key` heavily compared to `extract-min`, raising `d` can cut upward levels. If `extract-min` dominates, scanning many children at each level can slow extractions down.
 
-Ví dụ:
+Examples:
 
-| Workload | Hướng thử nghiệm |
+| Workload | Experimentation Direction |
 | --- | --- |
-| Nhiều decrease-key, ít extract-min | Thử d-ary heap với `d` lớn hơn 2 |
-| Nhiều extract-min, ít update | Binary heap có thể có lợi nhờ ít con phải so sánh |
-| Phần tử và comparator nặng | Đo số lần so sánh, không chỉ số mức |
-| Cache là giới hạn chính | D-ary dạng mảng vẫn giữ locality tốt; chọn `d` bằng benchmark |
+| Heavy decrease-key, rare extract-min | Try d-ary heap with `d` greater than 2 |
+| Heavy extract-min, rare updates | Binary heap may win due to fewer child comparisons |
+| Expensive elements and comparators | Count comparisons, not just levels |
+| Cache is the main bottleneck | Array-backed d-ary retains good locality; tune `d` via benchmarks |
 
-Không có một giá trị `d` tối ưu cho mọi chương trình. Cần đo tỷ lệ thao tác, chi phí comparator, kích thước phần tử và hành vi cache trên workload thực.
+No single `d` is optimal for all programs. Measure operation ratios, comparator cost, element size, and cache behavior on real workloads.
 
-## 5. Binomial heap: ghép bằng cách hợp nhất các cây
+## 5. Binomial Heap: Melding by Merging Trees
 
-Binomial heap là một tập các cây binomial. Mỗi cây có cấu trúc được định nghĩa đệ quy:
+A binomial heap is a collection of binomial trees. Each tree's structure is defined recursively:
 
-- Cây `B0` có một nút.
-- Cây `Bk` được tạo bằng cách ghép hai cây `B(k-1)`, cho gốc của cây này trở thành con của gốc cây kia.
-- Cây `Bk` có `2^k` nút và gốc có bậc `k`.
+- Tree `B0` has one node.
+- Tree `Bk` is built by linking two `B(k-1)` trees, making one tree's root a child of the other's root.
+- Tree `Bk` has `2^k` nodes and root degree `k`.
 
-Một binomial heap có tối đa một cây ở mỗi bậc. Các cây được sắp theo bậc tăng dần trong danh sách gốc. Với min-heap, khóa gốc của mỗi cây không lớn hơn khóa của các nút con.
+A binomial heap has at most one tree of each degree. Trees are sorted by increasing degree in a root list. In a min-heap, each tree's root key is no greater than its children's keys.
 
-### 5.1. Meld giống phép cộng nhị phân
+### 5.1. Meld Mirrors Binary Addition
 
-Ghép hai binomial heap giống cộng hai số nhị phân:
+Merging two binomial heaps mirrors adding two binary numbers:
 
-- Hai cây cùng bậc được link thành một cây bậc lớn hơn.
-- Gốc có khóa nhỏ hơn trở thành gốc mới.
-- Cây được link tạo ra một “carry” sang bậc tiếp theo.
+- Two trees of equal degree link into a tree of one degree higher.
+- The root with the smaller key becomes the new root.
+- Linked trees create a "carry" into the next degree.
 
-Ví dụ ghép hai cây `B2` tạo thành một cây `B3`:
+Example linking two `B2` trees into one `B3` tree:
 
 ```text
-       root A                 root nhỏ hơn
+       root A                 smaller root
        B2          +          B2
           \                    \
-        link hai gốc cùng bậc -> B3
+        link two equal-degree roots -> B3
 
-Gốc có khóa nhỏ hơn giữ vai trò cha.
+The root with the smaller key becomes parent.
 ```
 
-Vì một heap có `O(log n)` bậc khác nhau, meld cần tối đa `O(log n)` bước xử lý danh sách cây.
+Because a heap has `O(log n)` distinct degrees, `meld` takes at most `O(log n)` list-processing steps.
 
-### 5.2. Độ phức tạp
+### 5.2. Complexity
 
-| Thao tác | Binomial heap |
+| Operation | Binomial Heap |
 | --- | --- |
-| `find-min` | `O(log n)` nếu quét danh sách gốc; `O(1)` nếu duy trì con trỏ min |
-| `insert` | `O(log n)` worst-case bằng meld với heap một nút |
+| `find-min` | `O(log n)` if scanning root list; `O(1)` if caching min pointer |
+| `insert` | `O(log n)` worst-case via meld with a single-node heap |
 | `meld` | `O(log n)` worst-case |
 | `extract-min` | `O(log n)` worst-case |
-| `decrease-key` | `O(log n)` worst-case với handle đến nút |
+| `decrease-key` | `O(log n)` worst-case with node handle |
 
-Một số cài đặt duy trì con trỏ min để `find-min` là `O(1)`; đổi lại phải cập nhật con trỏ này sau các thao tác làm thay đổi danh sách gốc.
+Some implementations cache a min pointer to make `find-min` `O(1)`; in return, operations modifying the root list must update that pointer.
 
-### 5.3. Đánh đổi
+### 5.3. Trade-Offs
 
-Binomial heap hỗ trợ meld hiệu quả hơn binary heap rebuild. Nhưng mỗi nút thường là một đối tượng có con trỏ cha/con/anh em; thao tác link cần thay đổi liên kết và quản lý ownership. Bộ nhớ không liên tục như mảng, nên có thể kém cache locality và tăng chi phí cấp phát.
+Binomial heaps support meld far more efficiently than binary heap rebuilds. However, each node is typically an object with parent/child/sibling pointers; linking updates links and manages ownership. Non-contiguous memory can reduce cache locality and increase allocation overhead.
 
-**Khi nào chọn?** Khi meld là thao tác quan trọng, muốn có cận worst-case logarithm tương đối dễ phân tích và chấp nhận cấu trúc con trỏ.
+**When to choose?** When `meld` is an important operation, relatively straightforward logarithmic worst-case bounds are desired, and pointer-based nodes are acceptable.
 
-## 6. Fibonacci heap: decrease-key và meld khấu hao rất rẻ
+## 6. Fibonacci Heap: Very Cheap Amortized Decrease-Key and Meld
 
-Fibonacci heap là một họ heap dạng rừng cây có cấu trúc linh hoạt. Các cây được nối trong danh sách gốc hai chiều; mỗi nút lưu con trỏ cha, danh sách con, bậc và cờ đánh dấu. Khác với binomial heap, Fibonacci heap trì hoãn nhiều công việc cấu trúc cho tới khi extract-min.
+A Fibonacci heap is a forest-based heap family with flexible structure. Trees are joined in a doubly linked root list; each node stores a parent pointer, child list, degree, and mark flag. Unlike binomial heaps, Fibonacci heaps defer much of their structural work until `extract-min`.
 
-### 6.1. Ý tưởng cốt lõi
+### 6.1. Core Ideas
 
-- `insert`: tạo một nút đơn và nối nó vào danh sách gốc.
-- `meld`: nối hai danh sách gốc và cập nhật con trỏ min.
-- `decrease-key`: giảm khóa; nếu vi phạm quan hệ với cha, cắt nút ra thành gốc và có thể thực hiện cascading cuts.
-- `extract-min`: loại bỏ gốc nhỏ nhất, đưa các con của nó lên danh sách gốc, sau đó hợp nhất các cây cùng bậc (*consolidation*).
+- `insert`: create a singleton node and splice it into the root list.
+- `meld`: concatenate two root lists and update the min pointer.
+- `decrease-key`: lower the key; if parent order breaks, cut the node to the root list and perform cascading cuts if needed.
+- `extract-min`: remove the minimum root, promote its children to the root list, then link trees of matching degree (*consolidation*).
 
-Do insert và meld trì hoãn việc hợp nhất cây, hai thao tác này rất rẻ về mặt khấu hao.
+Because `insert` and `meld` defer tree merging, both operations are very cheap amortized.
 
-### 6.2. Cận amortized chuẩn
+### 6.2. Standard Amortized Bounds
 
-| Thao tác | Fibonacci heap |
+| Operation | Fibonacci Heap |
 | --- | --- |
-| `find-min` | `O(1)` worst-case nếu giữ con trỏ min |
+| `find-min` | `O(1)` worst-case if keeping min pointer |
 | `insert` | `O(1)` amortized |
 | `meld` | `O(1)` amortized |
 | `decrease-key` | `O(1)` amortized |
 | `extract-min` | `O(log n)` amortized |
 
-**Amortized** không có nghĩa mỗi lần gọi đều tốn thời gian hằng số. Một thao tác có thể đắt; phân tích khấu hao chứng minh tổng chi phí của một chuỗi thao tác bị chặn theo tổng số thao tác.
+**Amortized** does not mean every call takes constant time. A single call can be expensive; amortized analysis proves that total cost across a sequence of operations is bounded relative to the operation count.
 
-Trong một lần decrease-key, cascading cuts có thể phải cắt nhiều nút; extract-min có thể phải hợp nhất nhiều cây. Cận khấu hao được tính trên toàn chuỗi thao tác và dùng một hàm thế năng để tính phần công việc đã tích lũy.
+During a single `decrease-key`, cascading cuts may cut many nodes; `extract-min` may merge many trees. Amortized bounds measure cost over the full sequence using a potential function tracking accumulated work.
 
-### 6.3. Vì sao Fibonacci heap có lợi cho một số thuật toán đồ thị?
+### 6.3. Why Do Fibonacci Heaps Benefit Some Graph Algorithms?
 
-Nếu thuật toán gọi decrease-key rất nhiều so với extract-min, cận `O(1)` amortized của decrease-key có thể giảm tổng số thao tác tiệm cận. Dijkstra là ví dụ kinh điển:
+If an algorithm calls `decrease-key` vastly more often than `extract-min`, the `O(1)` amortized bound for `decrease-key` can lower total asymptotic operations. Dijkstra's algorithm is the textbook example:
 
-- Với indexed binary heap: `O((V+E) log V)`.
-- Với Fibonacci heap: `O(E + V log V)` amortized.
+- With indexed binary heap: `O((V+E) log V)`.
+- With Fibonacci heap: `O(E + V log V)` amortized.
 
-`V` là số đỉnh, `E` là số cạnh. Cải thiện này có ý nghĩa trong phân tích lý thuyết, đặc biệt khi đồ thị dày.
+`V` is vertex count, `E` is edge count. This improvement matters in theoretical analysis, especially on dense graphs.
 
-### 6.4. Chi phí thực tế
+### 6.4. Practical Costs
 
-Fibonacci heap phức tạp hơn binary heap:
+Fibonacci heaps are more complex than binary heaps:
 
-- Nhiều con trỏ và metadata cho mỗi nút.
-- Nhiều thao tác cắt/nối liên kết.
-- Cấp phát từng nút hoặc dùng pool allocator.
-- Locality thường kém hơn mảng liên tục.
-- Khó triển khai, kiểm thử và bảo trì hơn.
+- Many pointers and metadata fields per node.
+- Frequent link/cut pointer manipulations.
+- Per-node allocations or pool allocators.
+- Generally worse locality than contiguous arrays.
+- Harder to implement, test, and maintain.
 
-Vì thế, cận amortized tốt không tự động làm Fibonacci heap nhanh hơn trong ứng dụng thực tế. Cần đo chi phí cấp phát, cache miss, comparator và tỷ lệ decrease-key/extract-min.
+Thus, strong amortized bounds do not automatically make Fibonacci heaps faster in real applications. Measure allocation overhead, cache misses, comparator cost, and the `decrease-key`/`extract-min` ratio.
 
-## 7. Pairing heap: cấu trúc con trỏ đơn giản hơn
+## 7. Pairing Heap: Simpler Pointer-Based Structure
 
-Pairing heap là heap dạng cây nhiều nhánh, thường chỉ cần một nút cha và danh sách con. Thao tác meld nối hai heap bằng cách so sánh hai gốc rồi đưa gốc lớn hơn xuống làm con của gốc nhỏ hơn.
+A pairing heap is a multiway tree heap typically needing only a parent pointer and a child list. `meld` joins two heaps by comparing their roots and making the larger root a child of the smaller root.
 
-### 7.1. Ý tưởng thao tác
+### 7.1. Operation Ideas
 
-- `find-min`: đọc gốc.
-- `insert`: meld heap hiện tại với một nút đơn.
-- `meld`: so sánh hai gốc và nối một gốc làm con của gốc nhỏ hơn.
-- `delete-min`: bỏ gốc, sau đó ghép các cây con của nó theo các lượt (*pairing passes*).
-- `decrease-key`: cắt nút khỏi cha nếu cần, rồi meld nút đó trở lại với gốc.
+- `find-min`: read the root.
+- `insert`: meld the current heap with a single node.
+- `meld`: compare two roots and attach one as a child of the smaller root.
+- `delete-min`: remove the root, then combine its subtrees in passes (*pairing passes*).
+- `decrease-key`: cut the node from its parent if needed, then meld it back with the root.
 
-### 7.2. Cận và lưu ý
+### 7.2. Bounds and Caveats
 
-| Thao tác | Pairing heap |
+| Operation | Pairing Heap |
 | --- | --- |
 | `find-min` | `O(1)` |
 | `insert` | `O(1)` amortized |
 | `meld` | `O(1)` amortized |
-| `delete-min` | `O(log n)` amortized trong phân tích chuẩn |
-| `decrease-key` | Phân tích phụ thuộc biến thể và mô hình; không nên mặc định có cùng bảo đảm `O(1)` amortized như Fibonacci heap |
+| `delete-min` | `O(log n)` amortized in standard analysis |
+| `decrease-key` | Analysis depends on variant and model; do not assume the same `O(1)` amortized guarantee as Fibonacci heaps |
 
-Pairing heap thường hấp dẫn vì mã cài đặt ngắn hơn Fibonacci heap và có thể hoạt động tốt trong thực nghiệm. Tuy nhiên, giới hạn lý thuyết cho decrease-key tinh tế hơn và phụ thuộc biến thể. Nếu yêu cầu hiệu năng có chứng minh cho decrease-key, hãy kiểm tra đúng biến thể và nguồn bảo đảm của thư viện.
+Pairing heaps are often attractive because their code is shorter than Fibonacci heaps and they tend to perform well empirically. However, theoretical bounds for `decrease-key` are subtle and variant-dependent. If performance guarantees require proven `decrease-key` bounds, verify the exact variant and theorem behind the library.
 
-### 7.3. Đánh đổi
+### 7.3. Trade-Offs
 
-Pairing heap có meld tự nhiên và thao tác con trỏ tương đối đơn giản, nhưng vẫn phải cấp phát nút, quản lý danh sách con và chịu chi phí locality. Nó là lựa chọn đáng benchmark khi cần meld thường xuyên mà Fibonacci heap quá phức tạp.
+Pairing heaps offer natural melding and relatively simple pointer operations, yet still pay for node allocation, child-list management, and locality overhead. They are worth benchmarking when frequent melding is needed and Fibonacci heaps are overly complex.
 
-## 8. Bảng so sánh tổng hợp
+## 8. Summary Comparison Table
 
-Bảng sau dùng cận chuẩn cho các cấu trúc nêu trên. `n` và `m` là số phần tử của hai heap đầu vào; các cận có ghi **amortized** là cận khấu hao. Các cận decrease-key giả định đã có handle hợp lệ đến phần tử; với heap mảng, cần biết chỉ số hoặc có index map.
+The table below gives standard bounds for the structures discussed. `n` and `m` are element counts of two input heaps; bounds marked **amortized** are amortized bounds. `decrease-key` bounds assume a valid handle to the element; array-backed heaps require knowing the index or maintaining an index map.
 
-| Cấu trúc | Find-min | Insert | Extract-min | Decrease-key | Meld |
+| Structure | Find-min | Insert | Extract-min | Decrease-key | Meld |
 | --- | --- | --- | --- | --- | --- |
-| Binary heap | `O(1)` | `O(log n)` amortized | `O(log n)` | `O(log n)` khi có index | `O(n+m)` rebuild |
-| Indexed binary heap | `O(1)` | `O(log n)` amortized | `O(log n)` | `O(log n)` theo ID | `O(n+m)` rebuild |
-| D-ary heap | `O(1)` | `O(log_d n)` amortized | `O(d log_d n)` | `O(log_d n)` khi có index | `O(n+m)` rebuild |
-| Binomial heap | `O(log n)` hoặc `O(1)` với min pointer | `O(log n)` worst-case | `O(log n)` | `O(log n)` | `O(log(n+m))` |
+| Binary heap | `O(1)` | `O(log n)` amortized | `O(log n)` | `O(log n)` with index | `O(n+m)` rebuild |
+| Indexed binary heap | `O(1)` | `O(log n)` amortized | `O(log n)` | `O(log n)` by ID | `O(n+m)` rebuild |
+| D-ary heap | `O(1)` | `O(log_d n)` amortized | `O(d log_d n)` | `O(log_d n)` with index | `O(n+m)` rebuild |
+| Binomial heap | `O(log n)` or `O(1)` with min pointer | `O(log n)` worst-case | `O(log n)` | `O(log n)` | `O(log(n+m))` |
 | Fibonacci heap | `O(1)` | `O(1)` amortized | `O(log n)` amortized | `O(1)` amortized | `O(1)` amortized |
-| Pairing heap | `O(1)` | `O(1)` amortized | `O(log n)` amortized | Phụ thuộc biến thể/phân tích | `O(1)` amortized |
+| Pairing heap | `O(1)` | `O(1)` amortized | `O(log n)` amortized | Variant/analysis dependent | `O(1)` amortized |
 
-Các cận trong bảng mô tả số phép toán cấu trúc, không bao gồm chi phí của comparator tùy chỉnh, cấp phát, khóa đồng bộ hoặc truy cập dữ liệu ngoài bộ nhớ.
+Bounds in this table count structural operations, excluding custom comparator cost, memory allocation, locking, or out-of-core data access.
 
-### 8.1. Bảng so sánh bộ nhớ và locality
+### 8.1. Memory and Locality Comparison Table
 
-| Cấu trúc | Biểu diễn thường gặp | Cấp phát | Cache locality | Độ phức tạp triển khai |
+| Structure | Common Representation | Allocation | Cache Locality | Implementation Complexity |
 | --- | --- | --- | --- | --- |
-| Binary heap | Mảng liên tục | Ít đối tượng; có thể resize | Tốt | Thấp |
-| Indexed binary heap | Mảng + map vị trí | Mảng và map | Tốt ở mảng; map tùy loại | Trung bình |
-| D-ary heap | Mảng liên tục | Ít đối tượng; có thể resize | Tốt | Thấp–trung bình |
-| Binomial heap | Rừng cây có liên kết | Thường một nút mỗi phần tử | Thấp hơn mảng | Trung bình–cao |
-| Fibonacci heap | Danh sách gốc và cây nhiều con | Nhiều nút/con trỏ/metadata | Thường thấp | Cao |
-| Pairing heap | Cây nhiều nhánh bằng con trỏ | Thường một nút mỗi phần tử | Thường thấp | Trung bình |
+| Binary heap | Contiguous array | Few objects; may resize | Good | Low |
+| Indexed binary heap | Array + position map | Array and map | Good in array; map varies | Medium |
+| D-ary heap | Contiguous array | Few objects; may resize | Good | Low–medium |
+| Binomial heap | Linked forest of trees | Typically one node per item | Lower than array | Medium–high |
+| Fibonacci heap | Root list and multi-child trees | Many nodes/pointers/metadata | Usually low | High |
+| Pairing heap | Pointer-based multiway tree | Typically one node per item | Usually low | Medium |
 
-Không nên so sánh chỉ bằng một cột Big-O. Trong hệ thống thực tế, chi phí cấp phát, số byte metadata, cache miss và chi phí quản lý handle có thể lấn át khác biệt về số phép so sánh.
+Never compare structures solely on a single Big-O column. In real systems, allocation overhead, metadata bytes, cache misses, and handle management can outweigh differences in comparison counts.
 
-## 9. Chi phí cấp phát và quyền sở hữu khi meld
+## 9. Allocation Costs and Ownership During Meld
 
-Meld nhanh thường dựa vào việc **nối các cấu trúc hiện có**, không sao chép từng phần tử. Đổi lại, hệ thống phải quản lý quyền sở hữu bộ nhớ.
+Fast melding relies on **linking existing structures** rather than copying every element. In return, the system must manage memory ownership.
 
-### 9.1. Mảng liên tục
+### 9.1. Contiguous Arrays
 
-Binary heap và d-ary heap thường dùng mảng động:
+Binary heaps and d-ary heaps typically use dynamic arrays:
 
-- Một vùng nhớ chứa các phần tử.
-- Append có chi phí `O(1)` khấu hao.
-- Khi hết dung lượng, cần cấp phát vùng mới và sao chép phần tử.
-- Ghép hai heap tổng quát cần tạo vùng chứa `n+m` phần tử rồi heapify.
+- A single buffer holds the elements.
+- Appends are amortized `O(1)`.
+- When capacity fills, a new buffer is allocated and elements are copied.
+- General melding of two heaps needs an `(n+m)`-element buffer followed by heapify.
 
-Nếu biết trước giới hạn phần tử, có thể reserve/cấp phát trước để tránh resize trong đoạn thời gian nhạy cảm. Cách này hữu ích cho hệ thống có latency quan trọng.
+If peak element count is known ahead of time, reserving/pre-allocating avoids resizes during critical intervals. This helps latency-sensitive systems.
 
-### 9.2. Nút cấp phát riêng lẻ
+### 9.2. Individually Allocated Nodes
 
-Binomial, Fibonacci và pairing heap thường dùng nút liên kết:
+Binomial, Fibonacci, and pairing heaps typically use linked nodes:
 
-- Mỗi lần insert có thể tạo một node mới.
-- Mỗi node mang thêm con trỏ và metadata.
-- Meld có thể chỉ nối một vài liên kết, tránh di chuyển toàn bộ phần tử.
-- Node rải rác trong heap có thể làm tăng cache miss và áp lực garbage collector.
+- Each insertion may allocate a new node.
+- Each node carries pointers and metadata.
+- Meld can simply splice a few links, avoiding moving all elements.
+- Nodes scattered across the heap can raise cache misses and garbage-collector pressure.
 
-Một **pool allocator** hoặc arena có thể giảm chi phí cấp phát riêng lẻ và tăng locality. Tuy nhiên, pool phải có vòng đời phù hợp: khi meld hai heap, vùng cấp phát của hai bên phải tương thích hoặc có cơ chế chuyển quyền sở hữu.
+A **pool allocator** or arena can reduce per-node allocation cost and improve locality. However, pool lifetimes must align: when melding two heaps, both sides' allocators must be compatible or ownership transfer must be supported.
 
-### 9.3. Hợp đồng meld cần rõ ràng
+### 9.3. Meld Contracts Must Be Explicit
 
-Trước khi dùng một API meld, hãy xác định:
+Before adopting a `meld` API, clarify:
 
-1. Hai heap phải dùng comparator giống nhau hay chỉ cần tương thích về thứ tự?
-2. Heap nguồn có bị làm rỗng sau khi meld không?
-3. Handle cũ có tiếp tục trỏ đến đúng phần tử sau khi ghép không?
-4. Có thể meld heap dùng allocator khác nhau không?
-5. Ai chịu trách nhiệm giải phóng node sau khi ghép?
-6. Có cho phép meld một heap với chính nó không?
+1. Must both heaps use the exact same comparator or merely compatible orderings?
+2. Is the source heap emptied after melding?
+3. Do existing handles remain valid and point to the right elements after merging?
+4. Can heaps backed by different allocators be melded?
+5. Who owns and frees nodes after merging?
+6. Is melding a heap with itself permitted?
 
-Nếu API không định nghĩa các điều này, thao tác có thể tạo double-free, handle lỗi thời hoặc so sánh phần tử theo hai quy tắc khác nhau.
+Without clear rules on these points, melding can cause double-frees, dangling handles, or comparing elements under two conflicting rules.
 
-## 10. Decrease-key: dùng handle, index map hay lazy duplicates?
+## 10. Decrease-Key: Handles, Index Maps, or Lazy Duplicates?
 
-Có ba chiến lược thường gặp.
+Three strategies are common.
 
-### 10.1. Handle hoặc index map
+### 10.1. Handle or Index Map
 
-Giữ tham chiếu ổn định đến phần tử đang nằm trong heap. Khi khóa thay đổi:
+Keep a stable reference to an element inside the heap. When its key changes:
 
-- Tra vị trí trong `O(1)` (trung bình với map, hoặc truy cập trực tiếp bằng handle).
-- Sift-up trong `O(log n)` với binary heap.
-- Cập nhật handle/map sau mỗi swap.
+- Locate position in `O(1)` (average for maps, or direct access via handle).
+- Sift-up in `O(log n)` in a binary heap.
+- Update the handle/map after every swap.
 
-Ưu điểm là chỉ giữ một bản ghi cho mỗi phần tử và kích thước hàng đợi thường gần số phần tử đang hoạt động.
+The advantage is retaining one record per element so queue size stays close to active element count.
 
-### 10.2. Lazy duplicates
+### 10.2. Lazy Duplicates
 
-Nếu thư viện không hỗ trợ decrease-key, ta không sửa phần tử cũ. Khi tìm được khóa tốt hơn, thêm một bản ghi mới vào heap. Khi pop, bỏ qua bản ghi cũ nếu nó không còn khớp với trạng thái tốt nhất hiện tại.
+When a library lacks `decrease-key`, do not modify old entries. Whenever a better key is found, push a new entry into the heap. On pop, skip stale entries that no longer match the best known state.
 
 Pseudocode:
 
@@ -499,7 +499,7 @@ while heap not empty:
     (distance, u) = pop()
 
     if distance > best[u]:
-        continue  # bản ghi cũ
+        continue  # stale entry
 
     for each edge (u, v, weight):
         candidate = distance + weight
@@ -508,167 +508,167 @@ while heap not empty:
             push((candidate, v))
 ```
 
-Ưu điểm:
+Advantages:
 
-- Dùng được với binary heap hoặc thư viện chỉ có `push`/`pop`.
-- Không cần handle hay index map.
-- Cài đặt đơn giản, dễ kiểm tra.
+- Works with binary heaps or libraries offering only `push`/`pop`.
+- Needs no handles or index maps.
+- Simple code, easy to verify.
 
-Đánh đổi:
+Trade-offs:
 
-- Có thể có nhiều bản ghi cho cùng một đỉnh.
-- Heap có thể chứa `O(E)` bản ghi trong Dijkstra.
-- Phải kiểm tra stale entry trước khi mở rộng đỉnh.
+- Can hold multiple entries for the same vertex.
+- Heap can grow to `O(E)` entries in Dijkstra.
+- Must filter stale entries before expanding a vertex.
 
-### 10.3. Chọn giữa hai chiến lược trong Dijkstra
+### 10.3. Choosing Between Strategies in Dijkstra
 
-Với đồ thị có trọng số không âm:
+For graphs with non-negative weights:
 
-| Cách cài đặt | Thời gian thường dùng để phân tích | Bộ nhớ hàng đợi |
+| Implementation | Common Analysis Time | Queue Space |
 | --- | --- | --- |
 | Indexed binary heap | `O((V+E) log V)` | `O(V)` |
-| Binary heap + lazy duplicates | `O(V + E log(E+1))` | Có thể `O(E)` |
-| Fibonacci heap với decrease-key | `O(E + V log V)` amortized | `O(V)` phần tử đang hoạt động |
+| Binary heap + lazy duplicates | `O(V + E log(E+1))` | Up to `O(E)` |
+| Fibonacci heap with decrease-key | `O(E + V log V)` amortized | `O(V)` active items |
 
-Trong đồ thị đơn, `E` có thể lớn hơn `V`; vì vậy `log E` và `log V` cùng bậc trong nhiều trường hợp, nhưng số bản ghi và chi phí bộ nhớ vẫn khác nhau. Lazy duplicates thường dễ triển khai hơn; indexed heap kiểm soát số phần tử tốt hơn; Fibonacci heap có cận tiệm cận tốt nhưng phức tạp và có thể chậm hơn trong thực tế.
+In simple graphs, `E` can exceed `V`; thus `log E` and `log V` are of the same order in many cases, though entry counts and memory footprints still differ. Lazy duplicates are usually easier to implement; indexed heaps bound active entries better; Fibonacci heaps have strong asymptotic bounds yet are complex and can be slower in practice.
 
-## 11. Chọn cấu trúc theo workload
+## 11. Choosing a Structure by Workload
 
-Không có heap thắng ở mọi thao tác. Hãy đếm tỷ lệ thao tác thật của ứng dụng:
+No heap wins across every operation. Count your application's actual operation mix:
 
-- `I`: số lần insert.
-- `D`: số lần decrease-key.
-- `X`: số lần extract-min.
-- `M`: số lần meld.
+- `I`: number of inserts.
+- `D`: number of decrease-keys.
+- `X`: number of extract-mins.
+- `M`: number of melds.
 
-Sau đó xem thao tác nào chiếm phần lớn chi phí và ràng buộc nào quan trọng nhất: độ trễ xấu nhất, throughput, bộ nhớ, locality hay chi phí cấp phát.
+Then identify which operations dominate runtime and which constraints matter most: worst-case latency, throughput, memory, locality, or allocation cost.
 
-### 11.1. Ma trận lựa chọn
+### 11.1. Selection Matrix
 
-| Nhu cầu nổi bật | Cấu trúc nên thử đầu tiên | Lý do |
+| Dominant Requirement | Structure to Try First | Reason |
 | --- | --- | --- |
-| Chỉ insert và extract-min | Binary heap | Đơn giản, locality tốt, cận `O(log n)` |
-| Decrease-key thường xuyên, muốn mảng liên tục | Indexed binary heap | Tra ID rồi sift-up trong `O(log n)` |
-| Decrease-key nhiều hơn extract-min | D-ary heap | Giảm chiều cao, đổi lại extract-min quét nhiều con |
-| Meld thường xuyên, cần cận worst-case logarithm | Binomial heap | Ghép rừng cây theo bậc trong `O(log n)` |
-| Meld và decrease-key rất thường xuyên; ưu tiên cận amortized | Fibonacci heap | `O(1)` amortized cho meld và decrease-key |
-| Muốn heap con trỏ có meld gọn, ưu tiên thực nghiệm | Pairing heap | Meld/insert rẻ, thường có hiệu năng thực tế tốt |
-| Thư viện không có decrease-key | Binary heap + lazy duplicates | Không cần handle; bỏ qua bản ghi cũ |
-| Latency ổn định, tránh cấp phát trong đường nóng | Binary/d-ary heap cấp phát trước | Mảng liên tục và kiểm soát dung lượng |
+| Only insert and extract-min | Binary heap | Simple, good locality, `O(log n)` bounds |
+| Frequent decrease-key, want contiguous array | Indexed binary heap | ID lookup then sift-up in `O(log n)` |
+| Far more decrease-key than extract-min | D-ary heap | Shallower tree, trading extra child scans on extract-min |
+| Frequent meld, want logarithmic worst-case bounds | Binomial heap | Degree-based forest merge in `O(log n)` |
+| Very frequent meld and decrease-key; prioritize amortized bounds | Fibonacci heap | `O(1)` amortized for meld and decrease-key |
+| Want pointer heap with simple meld, prioritize empirical speed | Pairing heap | Cheap meld/insert, often strong real-world speed |
+| Library lacks decrease-key | Binary heap + lazy duplicates | No handles needed; skip stale entries |
+| Predictable latency, avoid hot-path allocations | Pre-allocated binary/d-ary heap | Contiguous array and controlled capacity |
 
-### 11.2. Ví dụ: lịch công việc trong một tiến trình
+### 11.2. Example: Single-Process Job Schedule
 
-Một scheduler đơn giản liên tục thêm công việc và lấy công việc có deadline sớm nhất. Nếu không sửa deadline của phần tử đang nằm trong hàng đợi và không ghép hàng đợi con, binary heap thường phù hợp:
+A simple scheduler continuously adds jobs and pops the job with the earliest deadline. If queued jobs never change deadlines and sub-queues are not merged, a binary heap fits well:
 
 - `insert`: `O(log n)`.
 - `peek`: `O(1)`.
 - `extract-min`: `O(log n)`.
-- Dữ liệu mảng dễ cấp phát trước và tận dụng cache.
+- Array layout is easy to pre-allocate and cache-friendly.
 
-Nếu deadline thay đổi thường xuyên, thêm ID và index map để hỗ trợ update. Nếu deadline chỉ thay đổi bằng cách tạo một phiên bản công việc mới, lazy duplicates có thể đơn giản hơn.
+If deadlines change often, add IDs and an index map to support updates. If deadline changes simply emit a new job version, lazy duplicates can be simpler.
 
-### 11.3. Ví dụ: ghép hàng đợi sự kiện
+### 11.3. Example: Merging Event Queues
 
-Giả sử mỗi worker mô phỏng một vùng của hệ thống và có một hàng đợi sự kiện riêng. Bộ điều phối thỉnh thoảng ghép hai hàng đợi để xử lý chung.
+Suppose each worker simulates one region of a system with its own event queue. A coordinator occasionally merges two queues for joint processing.
 
-- Nếu ghép rất hiếm, binary heap + rebuild tuyến tính có thể đủ.
-- Nếu ghép thường xuyên, binomial/pairing/Fibonacci heap đáng xem xét.
-- Nếu dữ liệu nằm trong các arena riêng, phải tính cả chi phí chuyển ownership hoặc dùng allocator tương thích.
+- If merges are rare, binary heap + linear rebuild can suffice.
+- If merges are frequent, binomial/pairing/Fibonacci heaps are worth considering.
+- If data resides in separate arenas, factor in ownership transfer or compatible allocators.
 
-Một thao tác meld `O(1)` trên giấy không bảo đảm toàn bộ thao tác ghép hệ thống là `O(1)` nếu còn phải di chuyển dữ liệu phụ, map ID, khóa đồng bộ hoặc vùng cấp phát.
+An `O(1)` meld on paper does not make the whole system merge `O(1)` if auxiliary data, ID maps, synchronization locks, or allocator regions must also be migrated.
 
-## 12. Đo hiệu năng trước khi đổi cấu trúc
+## 12. Measure Performance Before Switching Structures
 
-Trước khi thay binary heap bằng một cấu trúc phức tạp, hãy benchmark đúng workload.
+Before replacing a binary heap with a more complex structure, benchmark on the real workload.
 
-Nên đo:
+Measure:
 
-- Tổng thời gian và throughput của chuỗi thao tác.
-- Phân vị latency (p50, p95, p99), không chỉ thời gian trung bình.
-- Số lần comparator được gọi.
-- Số lần cấp phát/giải phóng node.
-- Dung lượng đỉnh của heap và số phần tử stale.
-- Cache miss nếu công cụ profiling hỗ trợ.
-- Bộ nhớ thực tế trên mỗi phần tử, gồm cả con trỏ và map.
+- Total time and throughput of the operation sequence.
+- Latency percentiles (p50, p95, p99), not just averages.
+- Number of comparator invocations.
+- Node allocations and deallocations.
+- Peak heap size and stale-entry count.
+- Cache misses if profiling tools support it.
+- Actual memory per element, including pointers and maps.
 
-### 12.1. Tạo workload đại diện
+### 12.1. Creating Representative Workloads
 
-Ít nhất nên có các kịch bản:
+Include at least these scenarios:
 
-1. Nhiều insert rồi nhiều extract-min.
-2. Insert xen kẽ extract-min.
-3. Nhiều decrease-key trên phần tử ngẫu nhiên.
-4. Decrease-key tập trung vào một nhóm nhỏ.
-5. Meld các heap có kích thước tương đương.
-6. Meld một heap lớn với nhiều heap nhỏ.
-7. Khóa trùng nhau hoặc comparator có chi phí cao.
+1. Many inserts followed by many extract-mins.
+2. Interleaved inserts and extract-mins.
+3. Many decrease-keys on random elements.
+4. Decrease-keys concentrated on a small hot subset.
+5. Melding similarly sized heaps.
+6. Melding one large heap with many small heaps.
+7. Duplicate keys or expensive comparators.
 
-Không chỉ benchmark dữ liệu tăng dần. Thứ tự đầu vào ảnh hưởng số lần sift-up, hình dạng cây và hành vi cache.
+Do not benchmark solely on ascending inputs. Input order impacts sift-up distance, tree shape, and cache behavior.
 
-### 12.2. Phân biệt throughput và latency
+### 12.2. Distinguish Throughput from Latency
 
-Một cấu trúc có amortized `O(1)` cho insert có thể thỉnh thoảng thực hiện một thao tác đắt do phải gom cây hoặc resize. Nếu hệ thống xử lý batch, throughput tổng có thể tốt. Nếu mỗi request có deadline latency nghiêm ngặt, một lần pause dài có thể không chấp nhận được.
+A structure with amortized `O(1)` insert can occasionally perform an expensive tree consolidation or array resize. In batch processing, total throughput may be great. When individual requests have strict latency deadlines, a long pause can be unacceptable.
 
-Vì vậy, cận amortized rất hữu ích để phân tích tổng công việc, nhưng không thay thế phép đo latency của từng thao tác.
+Amortized bounds are therefore valuable for total work analysis, yet cannot replace per-operation latency measurements.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Chọn heap chỉ dựa trên một dòng Big-O | Bỏ qua allocation, cache và workload | Đếm tỷ lệ thao tác và benchmark |
-| Gọi decrease-key mà không có handle/index | Phải tìm phần tử `O(n)` hoặc sửa nhầm phần tử | Dùng ID map, handle hoặc lazy duplicates |
-| Quên cập nhật index map sau swap | Decrease-key trỏ sai vị trí | Cập nhật map ngay trong hàm swap |
-| Ghép hai mảng heap bằng cách nối đuôi | Kết quả có thể vi phạm heap-order | Rebuild/heapify hoặc dùng heap có meld |
-| Xem amortized `O(1)` là worst-case `O(1)` | Đánh giá thấp latency của thao tác đắt | Ghi rõ loại cận và đo p99 |
-| Cho rằng Fibonacci heap luôn nhanh hơn binary heap | Bỏ qua con trỏ, cấp phát và cache miss | So sánh trên workload thực |
-| Bỏ qua stale entries trong lazy duplicates | Xử lý lại trạng thái cũ, có thể lặp công việc | So sánh với best/current distance trước khi mở rộng |
-| Meld hai heap dùng comparator khác nhau | Thứ tự ưu tiên của kết quả không nhất quán | Yêu cầu comparator tương thích |
-| Meld nhưng không chuyển ownership | Có thể double-free hoặc rò rỉ node | Định nghĩa rõ heap nguồn bị tiêu thụ hay không |
-| Tăng số nhánh `d` mà không đo extract-min | Mỗi mức phải quét nhiều con hơn | Đo cả decrease-key lẫn extract-min |
-| Chỉ đo thời gian trung bình | Bỏ sót thao tác có latency đột biến | Đo p95/p99 và worst-case phù hợp |
+| Choosing a heap from one Big-O cell | Ignores allocation, cache, and workload mix | Count operation ratios and benchmark |
+| Calling decrease-key without handle/index | Must search `O(n)` or mutates wrong item | Use ID map, handle, or lazy duplicates |
+| Forgetting to update index map after swap | Decrease-key targets wrong slot | Update map inside the swap helper |
+| Melding two heap arrays by concatenation | Result can violate heap-order | Rebuild/heapify or use a meldable heap |
+| Treating amortized `O(1)` as worst-case `O(1)` | Underestimates tail latency of costly steps | State bound type clearly and measure p99 |
+| Assuming Fibonacci heaps always beat binary heaps | Overlooks pointers, allocations, and cache misses | Compare on actual workloads |
+| Failing to ignore stale entries in lazy duplicates | Re-processes outdated state, repeating work | Check against best/current distance before expanding |
+| Melding two heaps with differing comparators | Result priority order becomes inconsistent | Require compatible comparators |
+| Melding without transferring ownership | Risk of double-free or leaked nodes | Define clearly whether source heap is consumed |
+| Raising fan-out `d` without measuring extract-min | Every level scans more children | Measure both decrease-key and extract-min |
+| Measuring only average time | Misses latency spikes | Measure p95/p99 and relevant worst cases |
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-**Bài 1 — Decrease-key.** Vì sao binary heap dạng mảng cần biết chỉ số của phần tử trước khi thực hiện decrease-key? Nếu chỉ biết ID mà không có map, chi phí là bao nhiêu?
+**Exercise 1 — Decrease-key.** Why must an array-backed binary heap know an element's index before performing `decrease-key`? If only the ID is known without a map, what is the cost?
 
-**Bài 2 — Meld.** Vì sao không thể nối trực tiếp hai mảng binary heap rồi coi mảng mới là heap hợp lệ? Cách tổng quát nào có thể dùng để ghép?
+**Exercise 2 — Meld.** Why can't two binary heap arrays simply be concatenated and treated as a valid heap? What general method can merge them?
 
-**Bài 3 — D-ary heap.** Khi tăng số con tối đa từ 2 lên `d`, chiều cao thay đổi thế nào? Vì sao extract-min phải so sánh nhiều phần tử con hơn?
+**Exercise 3 — D-ary heap.** When increasing maximum children from 2 to `d`, how does height change? Why must `extract-min` compare more children?
 
-**Bài 4 — Binomial heap.** Vì sao meld có thể thực hiện trong `O(log n)`? Mối liên hệ với phép cộng nhị phân là gì?
+**Exercise 4 — Binomial heap.** Why can `meld` execute in `O(log n)`? How does it relate to binary addition?
 
-**Bài 5 — Fibonacci heap.** Phát biểu các cận amortized của insert, meld, decrease-key và extract-min. Vì sao không nên diễn giải `O(1)` amortized thành mọi lần gọi đều hằng số?
+**Exercise 5 — Fibonacci heap.** State the amortized bounds for `insert`, `meld`, `decrease-key`, and `extract-min`. Why shouldn't amortized `O(1)` be read as every single call taking constant time?
 
-**Bài 6 — Pairing heap.** Vì sao cần thận trọng khi tuyên bố decrease-key của pairing heap là `O(1)` amortized?
+**Exercise 6 — Pairing heap.** Why must we be cautious before claiming `decrease-key` in a pairing heap is `O(1)` amortized?
 
-**Bài 7 — Dijkstra.** Khi thư viện chỉ có push/pop, hãy mô tả lazy duplicates. Vì sao cần bỏ qua một entry khi pop nếu nó đã cũ?
+**Exercise 7 — Dijkstra.** When a library only provides push/pop, describe lazy duplicates. Why must an entry popped from the heap be skipped if it is outdated?
 
-**Bài 8 — Bộ nhớ.** So sánh locality và chi phí cấp phát giữa binary heap dạng mảng với Fibonacci heap dạng nút liên kết.
+**Exercise 8 — Memory.** Compare cache locality and allocation costs between an array-backed binary heap and a pointer-linked Fibonacci heap.
 
-**Bài 9 — Chọn cấu trúc.** Một chương trình có rất nhiều decrease-key, ít extract-min, không cần meld và muốn giữ dữ liệu trong mảng. Bạn sẽ benchmark cấu trúc nào trước? Vì sao?
+**Exercise 9 — Choosing a structure.** A program runs heavy `decrease-key`, rare `extract-min`, needs no `meld`, and wants array storage. Which structures would you benchmark first, and why?
 
-**Bài 10 — Hợp đồng meld.** Nêu bốn điều cần xác định về comparator, ownership, handle và allocator trước khi ghép hai heap.
+**Exercise 10 — Meld contract.** Name four questions to settle regarding comparators, ownership, handles, and allocators before melding two heaps.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Sift-up cần bắt đầu từ vị trí hiện tại. Không có map/handle thì phải quét mảng tìm ID, tốn `O(n)`; sau đó sift-up `O(log n)`.
-2. Mỗi heap chỉ đảm bảo quan hệ cha–con trong mảng riêng. Nối đuôi có thể đặt một khóa nhỏ vào vị trí con của cha lớn hơn. Có thể nối hai mảng rồi bottom-up heapify trong `O(n+m)`.
-3. Chiều cao giảm từ khoảng `log2(n)` xuống `log_d(n)`. Khi sift-down, mỗi mức phải tìm con ưu tiên nhất trong tối đa `d` con, nên chi phí là `O(d log_d n)`.
-4. Một heap có tối đa một cây mỗi bậc; khi ghép hai cây cùng bậc phải link và tạo carry sang bậc tiếp theo, giống cộng các bit nhị phân. Có `O(log n)` bậc.
-5. Insert, meld, decrease-key là `O(1)` amortized; extract-min là `O(log n)` amortized; find-min là `O(1)` nếu giữ con trỏ. Một thao tác có thể thực hiện nhiều cắt hoặc hợp nhất, nhưng tổng chi phí chuỗi thao tác bị chặn bởi phân tích thế năng.
-6. Cận decrease-key phụ thuộc biến thể và phân tích; pairing heap không nên được gán tự động bảo đảm `O(1)` amortized như Fibonacci heap.
-7. Mỗi lần cải thiện distance, push một cặp `(distance, vertex)` mới. Khi pop, nếu distance không bằng giá trị tốt nhất hiện tại thì entry là stale và phải bỏ qua.
-8. Binary heap dùng vùng nhớ liên tục, ít metadata và locality tốt. Fibonacci heap dùng nhiều con trỏ và node cấp phát riêng, hỗ trợ meld/decrease-key amortized tốt nhưng tốn metadata và có thể nhiều cache miss.
-9. Thử indexed binary heap và d-ary heap với nhiều giá trị `d`; chúng hỗ trợ decrease-key bằng map/position và giữ biểu diễn mảng. So sánh theo tỷ lệ decrease-key/extract-min thực tế.
-10. Comparator hai heap có tương thích không; heap nguồn có bị tiêu thụ không; handle cũ có còn hiệu lực không; allocator có tương thích và ai giải phóng node sau meld.
+1. Sift-up must start at the current slot. Without a map/handle, scanning the array for the ID takes `O(n)`, followed by `O(log n)` sift-up.
+2. Each heap enforces parent–child order only within its own array. Concatenation can place a small key as a child of a larger parent. Concatenate both arrays and run bottom-up heapify in `O(n+m)`.
+3. Height shrinks from roughly `log2(n)` to `log_d(n)`. During sift-down, each level must find the best child among up to `d` children, costing `O(d log_d n)`.
+4. A heap has at most one tree per degree; merging two trees of equal degree links them and creates a carry to the next degree, just like adding binary bits. There are `O(log n)` degrees.
+5. `insert`, `meld`, `decrease-key` are `O(1)` amortized; `extract-min` is `O(log n)` amortized; `find-min` is `O(1)` if keeping a pointer. One call can execute many cuts or merges, yet total sequence cost is bounded by potential analysis.
+6. `decrease-key` bounds depend on variant and analysis; pairing heaps should not automatically be assumed to carry the same `O(1)` amortized guarantee as Fibonacci heaps.
+7. Each time a distance improves, push a new `(distance, vertex)` pair. On pop, if `distance` does not match the current best distance, the entry is stale and must be skipped.
+8. Binary heaps use contiguous memory, minimal metadata, and strong locality. Fibonacci heaps use many pointers and individually allocated nodes, offering good amortized meld/decrease-key at the cost of metadata and likely cache misses.
+9. Benchmark an indexed binary heap and d-ary heaps across several `d` values; they support decrease-key via a position map while keeping array storage. Compare under the actual decrease-key/extract-min ratio.
+10. Are both heaps' comparators compatible; is the source heap consumed; do old handles stay valid; are allocators compatible and who frees nodes after melding.
 
 </details>
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Hãy chọn heap theo những thao tác ứng dụng thực sự cần.** Binary heap dạng mảng là mặc định tốt cho insert/extract-min nhờ đơn giản, locality và chi phí cấp phát thấp. Indexed binary heap thêm map vị trí để decrease-key theo ID; d-ary heap giảm chiều cao khi decrease-key thường xuyên nhưng làm extract-min phải quét nhiều con.
+**Choose a heap based on the operations your application genuinely needs.** An array-backed binary heap is a strong default for insert/extract-min thanks to simplicity, locality, and low allocation cost. An indexed binary heap adds a position map for `decrease-key` by ID; a d-ary heap lowers height when `decrease-key` is frequent while making `extract-min` scan more children.
 
-Binomial heap hỗ trợ meld trong `O(log n)` worst-case. Fibonacci heap có insert, meld và decrease-key `O(1)` amortized, extract-min `O(log n)` amortized, nhưng dùng nhiều con trỏ và khó triển khai hơn. Pairing heap có meld/insert rẻ và thường đáng benchmark, song bảo đảm decrease-key phụ thuộc biến thể. Nếu thư viện không có decrease-key, lazy duplicates là một cách thực dụng, đổi lại hàng đợi có thể chứa nhiều bản ghi cũ.
+Binomial heaps support `meld` in `O(log n)` worst-case. Fibonacci heaps offer `O(1)` amortized `insert`, `meld`, and `decrease-key` with `O(log n)` amortized `extract-min`, yet use many pointers and are harder to implement. Pairing heaps have cheap meld/insert and often deserve benchmarking, though `decrease-key` bounds vary by variant. When libraries lack `decrease-key`, lazy duplicates are a practical workaround at the cost of retaining stale entries in the queue.
 
-Cuối cùng, Big-O chưa kể hết chi phí cấp phát, resize, cache locality, ownership và latency. Hãy đo tỷ lệ thao tác, bộ nhớ đỉnh và phân vị latency trên workload đại diện trước khi thay cấu trúc đang hoạt động tốt.
+Finally, Big-O does not tell the whole story of allocations, resizes, cache locality, ownership, and tail latency. Measure operation ratios, peak memory, and latency percentiles on representative workloads before replacing a structure that already works well.

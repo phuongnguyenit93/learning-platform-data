@@ -1,15 +1,15 @@
-# `import` trong `dependencyManagement` và ý nghĩa đối với BOM (Maven)
+# `import` in `dependencyManagement` and what it means for BOMs (Maven)
 
-## 1. Tại sao cần `scope=import`?
+## 1. Why is `scope=import` needed?
 
-Một ứng dụng Java thường dùng cả **bộ thư viện có liên quan**: ví dụ một API, thư viện client, module JSON, module logging hoặc nhiều thành phần của cùng một framework. Các module ấy có thể phát hành phiên bản khác nhau. Nếu mỗi dự án tự khai phiên bản một cách rời rạc, dễ gặp tình trạng:
+A Java application often uses an entire **suite of related libraries**: for example, an API, a client library, a JSON module, a logging module, or several components of the same framework. Those modules may release together or on different version schedules. If each project declares versions individually, it is easy to run into issues such as:
 
-- module `client` đang là `2.4.0` nhưng `model` vẫn ở `2.1.0`;
-- một dependency bắc cầu kéo về phiên bản cũ hơn mong đợi;
-- hai microservice sử dụng phiên bản không thống nhất của cùng một bộ thư viện;
-- mỗi lần nâng phiên bản phải sửa hàng chục dòng `<version>` trong nhiều POM.
+- the `client` module is at `2.4.0` while `model` stays on `2.1.0`;
+- a transitive dependency pulls in an older version than expected;
+- two microservices use inconsistent versions of the same library suite;
+- every version bump requires editing dozens of `<version>` lines across multiple POMs.
 
-Maven giải quyết nhu cầu quản lý phiên bản bằng **`<dependencyManagement>`**. Để chia sẻ một **bộ quy tắc quản lý dependency** giữa những dự án không nhất thiết có cùng parent, Maven cho phép **nhập một POM** bằng:
+Maven addresses version management through **`<dependencyManagement>`**. To share a **set of dependency management rules** across projects that do not necessarily share the same parent, Maven allows **importing a POM** via:
 
 ```xml
 <dependencyManagement>
@@ -25,21 +25,21 @@ Maven giải quyết nhu cầu quản lý phiên bản bằng **`<dependencyMana
 </dependencyManagement>
 ```
 
-Đây là cấu hình **import BOM (Bill of Materials)** điển hình cho Maven 3.x và POM model 4.0.0. Tọa độ `dev.example:example-bom:1.0.0` chỉ minh họa; nó chưa là thư viện công khai để tự tải. Khi import thành công, Maven dùng **danh sách managed dependencies trong effective POM của BOM** để tham gia quản lý dependency của consumer.
+This is a typical **BOM (Bill of Materials) import** configuration for Maven 3.x and POM model 4.0.0. The coordinates `dev.example:example-bom:1.0.0` are illustrative only; they are not a public library you can automatically download. When imported successfully, Maven uses **the managed dependencies list from the BOM's effective POM** to participate in the consumer's dependency management.
 
-**Ý chính:** `import` là cách **nhập metadata quản lý dependencies**. Nó **không phải** một scope classpath giống `compile`, `runtime` hoặc `test`; bản thân BOM không được dùng như JAR của ứng dụng.
+**Key takeaway:** `import` is a way to **import dependency management metadata**. It is **not** a classpath scope like `compile`, `runtime`, or `test`; the BOM itself is not used as an application JAR.
 
-## 2. Phân biệt `<dependencies>` và `<dependencyManagement>`
+## 2. Distinguishing `<dependencies>` and `<dependencyManagement>`
 
-Hai khối XML trông gần giống nhau nhưng có vai trò rất khác:
+These two XML blocks look similar yet play very different roles:
 
-| Nơi khai báo | Maven hiểu như thế nào? | Có tự thêm dependency vào classpath? |
+| Where declared | How does Maven interpret it? | Automatically adds dependencies to classpath? |
 | --- | --- | --- |
-| `<dependencies>` | Project thực sự cần một dependency trực tiếp | Có, tùy scope và quá trình resolution |
-| `<dependencyManagement><dependencies>` | Cung cấp/quản lý version, scope hoặc metadata cho dependency **khi nó được dùng** | **Không** tự thêm dependency |
-| BOM được `import` trong `dependencyManagement` | Mang các khai báo managed dependencies từ POM khác vào quản lý của project | **Không** tự thêm tất cả thư viện trong BOM |
+| `<dependencies>` | The project actually requires a direct dependency | Yes, subject to scope and resolution |
+| `<dependencyManagement><dependencies>` | Supplies/manages version, scope, or metadata for a dependency **when it is used** | **Does not** add dependencies automatically |
+| BOM imported with `import` inside `dependencyManagement` | Brings managed dependency declarations from another POM into the project's management | **Does not** automatically add all libraries in the BOM |
 
-Ví dụ, BOM quản lý hai artifact:
+For example, suppose a BOM manages two artifacts:
 
 ```xml
 <dependencyManagement>
@@ -58,9 +58,9 @@ Ví dụ, BOM quản lý hai artifact:
 </dependencyManagement>
 ```
 
-Nếu ứng dụng **chỉ import BOM**, chưa khai `sample-api` hoặc `sample-client` trong `<dependencies>` và cũng không có nhánh bắc cầu nào cần chúng, Maven **không** tải các JAR đó vào classpath chỉ vì chúng nằm trong BOM.
+If an application **only imports the BOM**, without declaring `sample-api` or `sample-client` in `<dependencies>` and without any transitive branch requiring them, Maven **does not** put those JARs onto the classpath just because they are listed in the BOM.
 
-Nếu ứng dụng khai:
+If the application declares:
 
 ```xml
 <dependencies>
@@ -71,33 +71,33 @@ Nếu ứng dụng khai:
 </dependencies>
 ```
 
-thì Maven có thể lấy **version `1.0.0`** từ dependency management sau khi import BOM, không cần lặp `<version>1.0.0</version>` ở mỗi consumer.
+then Maven can obtain **version `1.0.0`** from dependency management after importing the BOM, avoiding repeating `<version>1.0.0</version>` in every consumer.
 
-BOM quản lý `sample-api` không tự khiến `sample-api` xuất hiện. Nhưng nếu POM của `sample-client` khai `sample-api` là dependency bắc cầu phù hợp, nó có thể vào graph; khi đó management của consumer cũng có thể tác động đến version được chọn.
+Having the BOM manage `sample-api` does not automatically make `sample-api` appear. However, if `sample-client`'s POM declares `sample-api` as an eligible transitive dependency, it can enter the graph; in that case, the consumer's management can also influence the selected version.
 
-## 3. Vì sao `import` là một scope “đặc biệt”?
+## 3. Why is `import` a "special" scope?
 
-Theo Maven Dependency Mechanism, những scope như `compile`, `provided`, `runtime`, `test` ảnh hưởng đến **giai đoạn sử dụng dependency và classpath**. `import` thì khác:
+According to Maven's Dependency Mechanism, scopes such as `compile`, `provided`, `runtime`, and `test` affect **dependency usage stages and classpaths**. `import` is different:
 
-- `import` chỉ được hỗ trợ cho một dependency **`<type>pom</type>`** nằm bên trong **`<dependencyManagement>`**.
-- Maven thay thế import entry bằng **effective managed-dependency list** của POM được chỉ định.
-- BOM import không tạo JAR để biên dịch/chạy, không có nghĩa là “tải mọi thư viện để compile”.
-- Cơ chế import có thể đệ quy: một BOM có thể import một BOM khác rồi mang theo những managed dependencies đã resolve của BOM ấy.
+- `import` is only supported on a **`<type>pom</type>`** dependency placed inside **`<dependencyManagement>`**.
+- Maven replaces the import entry with the **effective managed-dependency list** of the referenced POM.
+- A BOM import does not produce a JAR to compile/run, nor does it mean "download every library for compilation."
+- The import mechanism can be recursive: one BOM can import another BOM and bring in its resolved managed dependencies.
 
-Bảng so sánh ngắn:
+Quick comparison table:
 
-| Scope | Thường nằm ở đâu | Ý nghĩa điển hình |
+| Scope | Usually placed where | Typical meaning |
 | --- | --- | --- |
-| `compile` | Dependency thực tế trong `<dependencies>` | Có trên compile/runtime/test classpaths và có thể truyền transitively |
-| `runtime` | Dependency thực tế | Cần khi chạy/test; không cần trên main compile classpath |
-| `test` | Dependency thực tế | Chỉ cho việc compile/chạy tests, không truyền transitively bình thường |
-| `provided` | Dependency thực tế | Compile/test có, runtime do môi trường cung cấp; không truyền transitively |
-| `import` | **`<dependencyManagement>` + `<type>pom</type>`** | Nhập danh sách managed dependencies; **không đưa artifact vào classpath** |
+| `compile` | Actual dependency in `<dependencies>` | Present on compile/runtime/test classpaths and can propagate transitively |
+| `runtime` | Actual dependency | Needed at runtime/test; not needed on main compile classpath |
+| `test` | Actual dependency | Only for compiling/running tests; does not propagate transitively by default |
+| `provided` | Actual dependency | Present at compile/test; supplied by environment at runtime; does not propagate transitively |
+| `import` | **`<dependencyManagement>` + `<type>pom</type>`** | Imports a managed dependencies list; **does not put the artifact on any classpath** |
 
-Viết như sau **không phải cách import BOM hợp lệ**:
+Writing the following **is not a valid BOM import**:
 
 ```xml
-<!-- Sai mục đích: import không nằm trong dependencyManagement -->
+<!-- Wrong usage: import is not inside dependencyManagement -->
 <dependencies>
     <dependency>
         <groupId>dev.example</groupId>
@@ -109,39 +109,39 @@ Viết như sau **không phải cách import BOM hợp lệ**:
 </dependencies>
 ```
 
-Đặt import đúng `<dependencyManagement>` như ví dụ đầu bài. Cũng không nên bỏ `<type>pom</type>`, vì mặc định dependency thường có type `jar`; import cần artifact kiểu POM.
+Place `import` inside `<dependencyManagement>` as shown at the beginning of the lesson. Also do not omit `<type>pom</type>`, because dependencies default to type `jar`, whereas `import` requires a POM-type artifact.
 
-## 4. BOM là gì, và khác parent POM thế nào?
+## 4. What is a BOM, and how does it differ from a parent POM?
 
-**BOM — Bill of Materials** là một POM công bố **danh sách phiên bản phù hợp của một nhóm artifact** để các ứng dụng khác dùng chung. Một BOM theo Maven 3 thường có `<packaging>pom</packaging>` và mục tiêu chính là `<dependencyManagement>`.
+**BOM — Bill of Materials** is a POM publishing a **compatible set of versions for a group of artifacts** to be shared across applications. A Maven 3 BOM typically has `<packaging>pom</packaging>` and focuses on `<dependencyManagement>`.
 
-**Parent POM** là POM được chọn bằng `<parent>`, có thể truyền cho project con rất nhiều phần của model: properties, dependency management, plugin management, build settings và các khai báo có tính thừa kế.
+A **Parent POM** is a POM selected via `<parent>`, which can pass many parts of the model down to child projects: properties, dependency management, plugin management, build settings, and inheritable declarations.
 
-| Câu hỏi | Parent POM | Imported BOM |
+| Question | Parent POM | Imported BOM |
 | --- | --- | --- |
-| Mỗi project có thể chọn bao nhiêu? | Một parent trực tiếp | Có thể import nhiều BOM |
-| Cách dùng | `<parent>...</parent>` | `<dependencyManagement>` với `type=pom`, `scope=import` |
-| Có cung cấp managed dependency versions? | Có | Có |
-| Có truyền nguyên `<build><plugins>` hoặc `<pluginManagement>` của POM kia? | Có thể theo quy tắc inheritance | **Không** |
-| Có truyền mọi `<properties>` của POM kia sang consumer? | Properties của parent có thể được thừa kế | **Không mặc định theo cách import thông thường** |
-| Có tự thêm tất cả artifact của POM kia vào runtime? | Không vì chỉ là parent | Không vì chỉ là BOM import |
+| How many can a project choose? | One direct parent | Multiple BOMs can be imported |
+| Syntax | `<parent>...</parent>` | `<dependencyManagement>` with `type=pom`, `scope=import` |
+| Supplies managed dependency versions? | Yes | Yes |
+| Inherits `<build><plugins>` or `<pluginManagement>` from that POM? | Yes, per inheritance rules | **No** |
+| Inherits `<properties>` from that POM to consumers? | Parent properties can be inherited | **Not by default via normal import** |
+| Automatically adds all of that POM's artifacts to runtime? | No, merely being a parent does not | No, merely importing a BOM does not |
 
-Vì Maven chỉ có một parent trực tiếp, BOM hữu ích khi project đã kế thừa một parent của công ty nhưng vẫn muốn dùng bộ version của Spring, Jackson, Jakarta hoặc một framework khác.
+Because Maven allows only one direct parent, BOMs are valuable when a project already inherits a corporate parent yet wants to adopt the version set of Spring, Jackson, Jakarta, or another framework.
 
-**Cẩn thận với properties:** nếu BOM tự dùng `${library.version}` trong managed entries, Maven đánh giá chúng trong quá trình xây dựng effective model của BOM. Nhưng consumer **không nên giả định** có thể truy cập trực tiếp mọi `${library.version}` định nghĩa bên trong BOM bằng cùng tên. Nếu muốn kiểm soát version ở consumer, khai `<dependencyManagement>` của consumer hoặc dùng cơ chế được bộ framework đó tài liệu hóa; không dựa vào “property của BOM tự được import”.
+**Watch out for properties:** if a BOM internally uses `${library.version}` in its managed entries, Maven evaluates them while building the BOM's effective model. However, consumers **should not assume** they can directly reference `${library.version}` properties defined inside the BOM by the same name. To control versions in a consumer, declare them in the consumer's `<dependencyManagement>` or follow the framework's documented mechanism; do not assume "BOM properties are imported automatically."
 
-Ghi chú phiên bản: Maven 4 đang bổ sung cơ chế chuyên biệt hơn cho BOM (ví dụ model 4.1.0, packaging `bom` và consumer POM tương thích). Bài này tập trung vào cú pháp `type=pom` + `scope=import` thông dụng trong Maven 3.x/POM model 4.0.0; khi nâng Maven 4 cần tham khảo tài liệu phiên bản đang sử dụng.
+Version note: Maven 4 is introducing more dedicated BOM mechanisms (e.g., model 4.1.0, `bom` packaging, and compatible consumer POMs). This lesson focuses on the `type=pom` + `scope=import` syntax common in Maven 3.x/POM model 4.0.0; when upgrading to Maven 4, consult the documentation for the version in use.
 
-## 5. Cấu trúc BOM chuẩn theo Maven 3.x
+## 5. Standard BOM structure in Maven 3.x
 
-Giả sử nhóm phát hành hai thư viện:
+Suppose a team publishes two libraries:
 
 ```text
 dev.lesson:api-model:1.0.0
 dev.lesson:api-service:1.0.0
 ```
 
-POM BOM `dev.lesson:lesson-bom:1.0.0` có thể là:
+The BOM POM `dev.lesson:lesson-bom:1.0.0` can look like:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -170,16 +170,16 @@ POM BOM `dev.lesson:lesson-bom:1.0.0` có thể là:
 </project>
 ```
 
-Điều đáng chú ý:
+Notable points:
 
-- `<packaging>pom</packaging>`: POM này dùng làm metadata quản lý version; nó không được kỳ vọng tạo JAR ứng dụng.
-- Hai artifact `api-model` và `api-service` nằm trong **`dependencyManagement`**, không nằm trong `dependencies` của BOM.
-- `version` của BOM (`1.0.0`) và version của các thư viện do nó quản lý có thể giống hoặc khác. BOM có một version riêng để người dùng nâng cấp cả bộ quy tắc.
-- Thư viện consumer không tự nhận **mọi** dependency từ BOM. Nó chỉ có thể sử dụng những version được quản lý khi dependency thực sự xuất hiện.
+- `<packaging>pom</packaging>`: this POM serves as version-management metadata; it is not expected to produce an application JAR.
+- `api-model` and `api-service` sit inside **`dependencyManagement`**, not inside the BOM's `dependencies`.
+- The BOM's `version` (`1.0.0`) and the versions of the libraries it manages can match or differ. A BOM has its own version so users can upgrade the entire rule set together.
+- Consumers do not automatically receive **all** dependencies from the BOM. They only make use of managed versions when those dependencies actually enter the graph.
 
-## 6. Consumer import BOM và dùng dependency không khai version
+## 6. Consumer imports the BOM and uses dependencies without versions
 
-Trong POM của ứng dụng:
+In the application's POM:
 
 ```xml
 <dependencyManagement>
@@ -202,24 +202,24 @@ Trong POM của ứng dụng:
 </dependencies>
 ```
 
-Phần trên là đoạn trích đặt trong `<project>` của POM hợp lệ.
+The above is an excerpt placed inside `<project>` of a valid POM.
 
-Đọc theo thứ tự:
+Step-by-step evaluation:
 
-1. Maven chọn `lesson-bom:1.0.0` và đọc **effective `dependencyManagement`** của BOM.
-2. BOM cung cấp thông tin quản lý `dev.lesson:api-service → 1.0.0` và `dev.lesson:api-model → 1.0.0`.
-3. `<dependencies>` của ứng dụng yêu cầu **`api-service`** (không cần ghi `version`).
-4. Maven có thể resolve `api-service:1.0.0` theo management và đọc POM của thư viện này.
-5. Nếu `api-service` phụ thuộc `api-model` theo scope bắc cầu phù hợp, `api-model` vào graph; version do consumer quản lý có thể được sử dụng khi có xung đột.
-6. Classpath của ứng dụng chứa **các JAR đã được resolve**, không chứa “JAR của BOM”.
+1. Maven selects `lesson-bom:1.0.0` and reads the BOM's **effective `dependencyManagement`**.
+2. The BOM supplies management entries `dev.lesson:api-service → 1.0.0` and `dev.lesson:api-model → 1.0.0`.
+3. The application's `<dependencies>` requests **`api-service`** (omitting `<version>`).
+4. Maven resolves `api-service:1.0.0` using management and reads that library's POM.
+5. If `api-service` depends on `api-model` in an eligible transitive scope, `api-model` enters the graph; the consumer's managed version can apply if conflicts arise.
+6. The application's classpath contains **the resolved JARs**, not a "BOM JAR."
 
-BOM giúp **đồng bộ version**, còn `<dependencies>` và dependency graph mới quyết định **có những artifact nào**.
+A BOM helps **align versions**, while `<dependencies>` and the dependency graph determine **which artifacts are included**.
 
-## 7. Ví dụ Java 17 chạy được: hai thư viện, một BOM và một ứng dụng
+## 7. Runnable Java 17 example: two libraries, one BOM, and one application
 
-Ví dụ này dùng **bốn Maven project độc lập trong các thư mục ngang hàng**, không thiết lập chúng thành một reactor import BOM nội bộ. Cách sắp xếp cố ý tránh vòng tham chiếu và làm rõ rằng **BOM phải có sẵn trong local/remote repository trước khi consumer resolve nó**.
+This example uses **four independent Maven projects in sibling directories**, without wiring them into a single reactor that imports an internal BOM. This arrangement intentionally avoids circular references and makes clear that **the BOM must already exist in local/remote repositories before the consumer resolves it**.
 
-### 7.1. Cấu trúc project
+### 7.1. Project structure
 
 ```text
 bom-workshop/
@@ -236,7 +236,7 @@ bom-workshop/
     └── src/main/java/dev/lesson/app/App.java
 ```
 
-Quan hệ dự kiến:
+Expected relationships:
 
 ```text
 consumer:1.0.0
@@ -244,11 +244,11 @@ consumer:1.0.0
             └── api-model:1.0.0 (transitive)
 
 lesson-bom:1.0.0
-    └── quản lý version của api-service và api-model,
-        không phải dependency runtime của consumer
+    └── manages versions of api-service and api-model;
+        not a runtime dependency of consumer
 ```
 
-### 7.2. `api-model/pom.xml` — thư viện dữ liệu
+### 7.2. `api-model/pom.xml` — data library
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -287,9 +287,9 @@ public record Message(String text) {
 }
 ```
 
-`record` là cú pháp được hỗ trợ trong Java 17; ví dụ không cần thư viện ngoài.
+`record` is syntax supported in Java 17; the example needs no external libraries.
 
-### 7.3. `api-service/pom.xml` — thư viện sử dụng model
+### 7.3. `api-service/pom.xml` — library using the model
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -344,15 +344,15 @@ public final class Greetings {
 }
 ```
 
-Bản POM này cho biết `api-service` **cần `api-model`**, nên `api-model` có thể được kéo theo khi ứng dụng phụ thuộc `api-service`.
+This POM states that `api-service` **needs `api-model`**, so `api-model` can be pulled in when an application depends on `api-service`.
 
-### 7.4. `lesson-bom/pom.xml` — chỉ quản lý phiên bản
+### 7.4. `lesson-bom/pom.xml` — version management only
 
-Tạo file `lesson-bom/pom.xml` theo đúng XML ở **mục 5**, trong đó `groupId=dev.lesson`, `artifactId=lesson-bom`, `version=1.0.0` và quản lý hai artifact `api-model:1.0.0`, `api-service:1.0.0`.
+Create `lesson-bom/pom.xml` following the exact XML in **section 5**, with `groupId=dev.lesson`, `artifactId=lesson-bom`, `version=1.0.0`, managing the two artifacts `api-model:1.0.0` and `api-service:1.0.0`.
 
-Không thêm hai thư viện vào `<dependencies>` của BOM để “kéo theo” chúng. BOM là **danh sách version**, không phải module tổng hợp toàn bộ JAR vào ứng dụng.
+Do not add the two libraries into `<dependencies>` of the BOM to "pull them in." A BOM is a **version list**, not an aggregator module pulling every JAR into the application.
 
-### 7.5. `consumer/pom.xml` — import BOM và khai API cần dùng
+### 7.5. `consumer/pom.xml` — imports the BOM and declares needed APIs
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -401,7 +401,7 @@ Không thêm hai thư viện vào `<dependencies>` của BOM để “kéo theo�
 </project>
 ```
 
-Quan sát: `consumer` khai `api-service` **không có `<version>`**, vì BOM cung cấp version. Không có dependency trực tiếp `api-model`, nhưng nó sẽ vào graph do `api-service` phụ thuộc nó.
+Observe: `consumer` declares `api-service` **without `<version>`**, because the BOM supplies the version. There is no direct dependency on `api-model`, yet it enters the graph because `api-service` depends on it.
 
 File `consumer/src/main/java/dev/lesson/app/App.java`:
 
@@ -420,13 +420,13 @@ public final class App {
 }
 ```
 
-Đoạn `App` sử dụng API của `api-service`. Method `welcome()` trả về `Message` từ `api-model`, nên lúc compile/run cũng cần class `Message` trên classpath; trong ví dụ nó đến theo dependency bắc cầu.
+`App` uses the API of `api-service`. `welcome()` returns a `Message` from `api-model`, so at compile/run time the `Message` class must also be on the classpath; in this example it arrives via a transitive dependency.
 
-### 7.6. Build từng project theo đúng thứ tự
+### 7.6. Building each project in the right order
 
-Yêu cầu: Java Development Kit **17+**, Maven 3.x hiện đại, Internet hoặc repository mirror có các Maven plugin khi chạy lần đầu.
+Requirements: Java Development Kit **17+**, modern Maven 3.x, Internet or repository mirror with Maven plugins on first run.
 
-**Đứng ở `bom-workshop/`**, chạy:
+**From `bom-workshop/`**, run:
 
 ```bash
 mvn -f api-model/pom.xml clean install
@@ -435,30 +435,30 @@ mvn -f lesson-bom/pom.xml install
 mvn -f consumer/pom.xml clean package
 ```
 
-Vì đây là **bốn project độc lập**, thứ tự quan trọng:
+Because these are **four independent projects**, order matters:
 
-1. Cài `api-model` để `api-service` có dependency lúc compile.
-2. Cài `api-service` vào local repository.
-3. Cài **BOM POM** để `consumer` resolve bản import `lesson-bom:1.0.0`.
-4. Build ứng dụng, lúc này cả các JAR và BOM POM đều đã sẵn sàng.
+1. Install `api-model` so `api-service` has its dependency at compile time.
+2. Install `api-service` into the local repository.
+3. Install the **BOM POM** so `consumer` can resolve the `lesson-bom:1.0.0` import.
+4. Build the application, now that both the JARs and the BOM POM are ready.
 
-Sau bước thứ ba, local repository chứa file tương tự:
+After the third step, the local repository contains a file similar to:
 
 ```text
 ~/.m2/repository/dev/lesson/lesson-bom/1.0.0/lesson-bom-1.0.0.pom
 ```
 
-Không cần và không thể trông chờ có một `lesson-bom-1.0.0.jar` chứa toàn bộ class, vì packaging của BOM là `pom`. `-f` chỉ chọn POM của project đang chạy, không biến bốn project độc lập thành reactor.
+Do not expect a `lesson-bom-1.0.0.jar` containing all classes, because the BOM's packaging is `pom`. `-f` simply selects the POM of the project being run and does not turn the four independent projects into a reactor.
 
-### 7.7. Xem cây dependency thật của consumer
+### 7.7. Inspecting the real dependency tree of `consumer`
 
-Chạy từ `bom-workshop/`:
+Run from `bom-workshop/`:
 
 ```bash
 mvn -f consumer/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Về nội dung, cây kỳ vọng:
+In terms of content, the expected tree is:
 
 ```text
 dev.lesson:consumer:jar:1.0.0
@@ -466,43 +466,43 @@ dev.lesson:consumer:jar:1.0.0
    \- dev.lesson:api-model:jar:1.0.0:compile
 ```
 
-Plugin có thể vẽ ký tự nhánh và thông tin `[INFO]` khác ví dụ. Điều quan trọng là **hai artifact JAR** xuất hiện ở compile scope, còn **`lesson-bom` không xuất hiện như một dependency JAR**.
+The plugin may print different branch characters and `[INFO]` lines. What matters is that **both JAR artifacts** appear in compile scope, while **`lesson-bom` does not appear as a JAR dependency**.
 
-Thử xem POM hiệu lực:
+Check the effective POM:
 
 ```bash
 mvn -f consumer/pom.xml help:effective-pom
 ```
 
-Tìm `dependencyManagement` của effective POM. Bạn sẽ thấy các managed entries xuất phát từ BOM đã được xử lý trong model hiệu lực. Sau đó so sánh với `dependency:tree`: **managed entries chỉ là metadata; tree mới thể hiện dependency được resolve thực tế**.
+Find `dependencyManagement` in the effective POM. You will see the managed entries originating from the BOM incorporated into the effective model. Compare that with `dependency:tree`: **managed entries are metadata only; the tree shows the actually resolved dependencies**.
 
-### 7.8. Chạy Java và kiểm chứng runtime classpath
+### 7.8. Running Java and verifying the runtime classpath
 
-Với ba JAR riêng, Java launcher không tự tải dependency Maven từ repository. Đứng tại `bom-workshop/`, trên **Linux/macOS/Bash**:
+With three separate JARs, the Java launcher does not auto-download Maven dependencies from the repository. From `bom-workshop/`, on **Linux/macOS/Bash**:
 
 ```bash
 java -cp "consumer/target/consumer-1.0.0.jar:api-service/target/api-service-1.0.0.jar:api-model/target/api-model-1.0.0.jar" dev.lesson.app.App
 ```
 
-Trên **Windows PowerShell**, dùng dấu chấm phẩy thay dấu hai chấm giữa các JAR:
+On **Windows PowerShell**, use semicolons instead of colons between JARs:
 
 ```powershell
 java -cp "consumer\target\consumer-1.0.0.jar;api-service\target\api-service-1.0.0.jar;api-model\target\api-model-1.0.0.jar" dev.lesson.app.App
 ```
 
-**Stdout chính xác của chương trình Java:**
+**Exact stdout of the Java program:**
 
 ```text
 BOM quan ly phien ban
 ```
 
-Đường dẫn classpath **không có `lesson-bom`**, vì BOM chỉ quản lý version lúc Maven dựng dependency graph, không cung cấp bytecode ở runtime.
+The classpath **does not contain `lesson-bom`**, because the BOM only manages versions when Maven constructs the dependency graph and provides no bytecode at runtime.
 
-**Phép thử tư duy:** nếu bỏ hoàn toàn khai báo `api-service` khỏi `<dependencies>` của consumer (và cũng bỏ tham chiếu `Greetings` trong source để project vẫn compile), BOM import vẫn tồn tại nhưng cây dependency không tự thêm hai JAR này. Điều đó chứng minh import là **quản lý phiên bản**, không phải “phụ thuộc toàn bộ thư viện”.
+**Thought experiment:** if you remove `api-service` completely from `consumer`'s `<dependencies>` (and remove the `Greetings` reference in source so the project still compiles), the BOM import remains, yet the dependency tree adds neither JAR. That proves `import` is **version management**, not "depending on every library."
 
-## 8. Khi có dependency bắc cầu và xung đột phiên bản
+## 8. When there are transitive dependencies and version conflicts
 
-Giả sử consumer phụ thuộc hai module trung gian:
+Suppose `consumer` depends on two intermediate modules:
 
 ```text
 consumer
@@ -512,9 +512,9 @@ consumer
     └── shared-core:1.4.0
 ```
 
-Nếu không có quản lý version, Maven áp dụng quy tắc **nearest definition**, rồi dùng thứ tự khai báo khi hai đường cùng độ sâu. Không nên giả định Maven luôn chọn **version cao nhất**.
+Without version management, Maven applies the **nearest definition** rule, breaking ties at equal depth by declaration order. Do not assume Maven always chooses the **highest version**.
 
-Nếu BOM/`dependencyManagement` của consumer quản lý:
+If the consumer's BOM/`dependencyManagement` manages:
 
 ```xml
 <dependency>
@@ -524,17 +524,17 @@ Nếu BOM/`dependencyManagement` của consumer quản lý:
 </dependency>
 ```
 
-thì Maven có thể dùng managed version `1.3.0` cho dependency bắc cầu `shared-core` thích hợp trong graph của consumer, thay vì version đến từ hai nhánh trên. Đây là cách căn chỉnh version, nhưng chỉ an toàn khi API/ABI của các thư viện tương thích.
+then Maven can apply the managed version `1.3.0` to the eligible `shared-core` transitive dependency in the consumer's graph, overriding the versions coming from the two branches above. This aligns versions, though it is only safe when library APIs/ABIs are compatible.
 
-**Lưu ý:** `dependencyManagement` không bảo đảm một dependency không có đường dẫn trong graph sẽ xuất hiện. Nó cũng không tự tải những dependency test/provided/optional vốn không được truyền qua graph theo quy tắc thông thường.
+**Note:** `dependencyManagement` does not guarantee a dependency lacking a graph path will appear. Nor does it pull in `test`/`provided`/`optional` dependencies that do not propagate through the graph under standard rules.
 
-Khi code consumer **trực tiếp import class của `shared-core`**, nên cân nhắc khai `shared-core` là dependency trực tiếp trong `<dependencies>`, để POM phản ánh thứ mà source thực sự dùng. BOM vẫn có thể cung cấp version cho khai báo trực tiếp ấy.
+When consumer code **directly imports classes from `shared-core`**, consider declaring `shared-core` as a direct dependency in `<dependencies>` so the POM reflects what the source actually uses. The BOM can still supply the version for that direct declaration.
 
-## 9. Thứ tự ưu tiên: direct version, quản lý tại project, parent, nhiều BOM
+## 9. Precedence order: direct version, project-level management, parent, multiple BOMs
 
-Một câu hỏi khó là: nếu nhiều nơi đề xuất version khác nhau, Maven chọn theo nơi nào?
+A tricky question is: when multiple places propose different versions, which one does Maven pick?
 
-### 9.1. Dependency trực tiếp khai version
+### 9.1. Direct dependency specifies a version
 
 ```xml
 <dependencies>
@@ -546,9 +546,9 @@ Một câu hỏi khó là: nếu nhiều nơi đề xuất version khác nhau, M
 </dependencies>
 ```
 
-Khi **dependency trực tiếp có `<version>2.5.0</version>`**, đó là version được consumer khai tường minh cho dependency ấy. Một BOM đang quản lý `sample-client` version `2.4.0` không tự thay thế trực tiếp version `2.5.0` trong trường hợp này. Muốn tận dụng BOM đầy đủ, **bỏ version tại direct dependency**.
+When a **direct dependency specifies `<version>2.5.0</version>`**, that is the version explicitly declared by the consumer for that dependency. A BOM managing `sample-client` at `2.4.0` does not override the direct version `2.5.0` here. To take full advantage of the BOM, **omit `<version>` on the direct dependency**.
 
-### 9.2. Consumer khai override trong `dependencyManagement`
+### 9.2. Consumer declares an override in `dependencyManagement`
 
 ```xml
 <dependencyManagement>
@@ -569,9 +569,9 @@ Khi **dependency trực tiếp có `<version>2.5.0</version>`**, đó là versio
 </dependencyManagement>
 ```
 
-Một managed entry **được khai tường minh tại chính consumer** có thể ưu tiên hơn entry cùng tọa độ được nhập từ BOM. Đây là kỹ thuật nâng **một** thư viện mà chưa nâng cả BOM, nhưng nó có thể phá vỡ bộ phiên bản mà nhà phát hành BOM đã kiểm thử; cần test tích hợp thật.
+A managed entry **explicitly declared in the consumer itself** can take precedence over an entry with the same coordinates imported from a BOM. This technique lets you upgrade **one** library without upgrading the entire BOM, though it can break the version matrix tested by the BOM publisher; run real integration tests.
 
-### 9.3. Import hai BOM cùng quản lý một artifact
+### 9.3. Importing two BOMs that manage the same artifact
 
 ```xml
 <dependencyManagement>
@@ -594,26 +594,26 @@ Một managed entry **được khai tường minh tại chính consumer** có th
 </dependencyManagement>
 ```
 
-Giả sử cả hai BOM quản lý `org.example:shared-json` nhưng với version khác. Theo tài liệu Maven, nếu **consumer không tự có managed entry cho artifact đó**, **BOM import được khai trước thắng** trong trường hợp xung đột. Đổi thứ tự import có thể đổi version cuối cùng.
+Suppose both BOMs manage `org.example:shared-json` with different versions. Per Maven documentation, if **the consumer does not have its own managed entry for that artifact**, **the BOM imported first wins** in a conflict. Reordering imports can change the final version.
 
-Đây là quy tắc dành cho **xung đột giữa các BOM import**, không nên lẫn với quy tắc “nearest definition” dành cho cạnh dependency trong graph.
+This rule governs **conflicts between BOM imports** and should not be confused with the "nearest definition" rule for dependency edges in the graph.
 
-### 9.4. Parent POM và inheritance
+### 9.4. Parent POM and inheritance
 
-Parent có thể khai `dependencyManagement`; project con có thể override bằng managed entry riêng. Khi dùng cả parent và BOM, hãy kiểm tra **effective POM** vì việc merge các managed entries, import và quản lý của parent có thể ảnh hưởng kết quả. Không chỉ đọc một đoạn XML ở project con rồi suy ra thứ tự ưu tiên trong mọi tình huống.
+A parent can declare `dependencyManagement`; a child project can override it with its own managed entries. When combining a parent and BOMs, inspect the **effective POM** because merging managed entries, imports, and parent management can influence the outcome. Do not read a single XML snippet in a child project and assume you know the precedence in all situations.
 
-Cách xác nhận:
+How to verify:
 
 ```bash
 mvn help:effective-pom
 mvn dependency:tree
 ```
 
-Lệnh đầu cho thấy thông tin quản lý hiệu lực trong project; lệnh thứ hai cho thấy **các dependencies cuối cùng** và version/scope thực sự được chọn.
+The first command shows the effective management in the project; the second shows **the final dependencies** and the versions/scopes actually chosen.
 
-## 10. `scope` của dependency vẫn quan trọng sau khi import BOM
+## 10. Dependency `scope` still matters after importing a BOM
 
-`import` **không biến** mọi dependency thành compile scope. Những dependency đã được khai trong `<dependencies>` của consumer vẫn được xét scope bình thường:
+`import` **does not turn** every dependency into compile scope. Dependencies declared in the consumer's `<dependencies>` still have their scopes evaluated normally:
 
 ```xml
 <dependencies>
@@ -625,135 +625,135 @@ Lệnh đầu cho thấy thông tin quản lý hiệu lực trong project; lện
 </dependencies>
 ```
 
-Giả sử BOM quản lý version `sample-client`, lệnh Maven có thể resolve version từ BOM trong khi **`scope=test` vẫn giới hạn dependency ở quá trình biên dịch/chạy test**. Nó không trở thành runtime dependency của ứng dụng chỉ vì được quản lý từ BOM.
+Assuming the BOM manages `sample-client`'s version, Maven can resolve the version from the BOM while **`scope=test` still restricts the dependency to test compilation/execution**. It does not become an application runtime dependency just because it is managed by a BOM.
 
-Tương tự, với `scope=runtime`, dependency có thể ở runtime/test classpath nhưng không nằm trong main compile classpath. Phân biệt:
+Likewise, with `scope=runtime`, the dependency enters runtime/test classpaths but not the main compile classpath. Distinguish:
 
-1. **BOM/`dependencyManagement`:** giúp chọn version và đôi khi cung cấp metadata quản lý như scope khi khai báo thiếu.
-2. **Dependency khai thực tế/được kéo qua nhánh transitive:** quyết định artifact có tham gia graph không.
-3. **Effective scope và classpath:** quyết định artifact xuất hiện ở compile/test/runtime nào.
+1. **BOM/`dependencyManagement`:** supplies version selection and sometimes default management metadata like scope when omitted.
+2. **Actual declared / transitively pulled dependency:** determines whether the artifact enters the graph.
+3. **Effective scope and classpath:** determines whether the artifact appears on compile, test, or runtime classpaths.
 
-Với một dependency khai trong BOM có thêm `<scope>`, consumer phải xem **scope hiệu lực**, chứ không nghĩ “import là một dạng scope áp lên tất cả”. Đây là hai lớp logic khác nhau.
+If a dependency inside a BOM carries a `<scope>`, the consumer must inspect the **effective scope**, rather than thinking "`import` is a scope applied to everything." These are two separate layers of logic.
 
-## 11. Các công cụ kiểm tra BOM và classpath thực tế
+## 11. Tools for inspecting BOMs and actual classpaths
 
-### `help:effective-pom` — BOM đã quản lý điều gì?
+### `help:effective-pom` — what has the BOM managed?
 
 ```bash
 mvn -f consumer/pom.xml help:effective-pom
 ```
 
-Lệnh này thường in POM hiệu lực khá dài. Muốn lưu ra file để tìm bằng editor (trên dự án của bạn, không phải tài liệu bài học này):
+This command prints a fairly long effective POM. To save it to a file for searching in an editor (in your own project, not this lesson file):
 
 ```bash
 mvn -f consumer/pom.xml help:effective-pom -Doutput=effective-pom.xml
 ```
 
-Kiểm tra managed entries, version, scope, BOM imports và những override có ảnh hưởng. Đây là công cụ quan sát **model**, không phải danh sách classpath thực tế.
+Inspect managed entries, versions, scopes, BOM imports, and active overrides. This is a tool for inspecting the **model**, not an actual runtime classpath listing.
 
-### `dependency:tree` — artifact và version nào đã được chọn?
+### `dependency:tree` — which artifacts and versions were selected?
 
 ```bash
 mvn -f consumer/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Có thể lọc để tập trung một nhóm:
+You can filter to focus on a group:
 
 ```bash
 mvn -f consumer/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dincludes=dev.lesson
 ```
 
-Cách dùng `-Dincludes` có thể phụ thuộc cú pháp pattern của Dependency Plugin; tài liệu plugin có hướng dẫn lọc theo group/artifact/version/scope. Tùy version, plugin có thể hiển thị các node omitted nếu bật verbose/đầu ra phù hợp.
+`-Dincludes` syntax depends on the Dependency Plugin's pattern rules; plugin docs describe filtering by group/artifact/version/scope. Depending on version, the plugin can show omitted nodes when verbose/matching output is enabled.
 
-### `dependency:build-classpath` — classpath được tạo ra là gì?
+### `dependency:build-classpath` — what classpath was constructed?
 
 ```bash
 mvn -f consumer/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath
 ```
 
-Lệnh này giúp quan sát đường dẫn các dependency đã resolve cho project theo mục đích của plugin. Nó không mặc định đưa file JAR của chính project đang build vào tất cả trường hợp; muốn chạy Java thủ công vẫn cần xét `target/classes` hoặc JAR của ứng dụng.
+This command lets you inspect the paths of resolved dependencies for the project per the plugin's settings. It does not by default include the built project's own JAR in every case; when running Java manually, you still must include `target/classes` or the application JAR.
 
-### `dependency:analyze` — source có dùng thư viện bắc cầu mà không khai direct không?
+### `dependency:analyze` — does source use transitive libraries without direct declarations?
 
 ```bash
 mvn -f consumer/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:analyze
 ```
 
-Plugin cố phân tích dependency được sử dụng/khai báo dựa trên bytecode, hữu ích để tìm hiện tượng **used undeclared** hay **unused declared**. Nhưng reflection, service loader, generated code và dynamic loading có thể khiến kết quả không hoàn toàn chính xác. Xem đây là **gợi ý**, rồi xác minh bằng test và hiểu biết nghiệp vụ.
+The plugin attempts to analyze used/declared dependencies from bytecode, which helps detect **used undeclared** or **unused declared** dependencies. However, reflection, service loaders, generated code, and dynamic loading can make results imprecise. Treat findings as **hints**, then verify with tests and domain knowledge.
 
-## 12. Các lỗi phổ biến khi sử dụng BOM import
+## 12. Common errors when using BOM imports
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common cause | How to check/fix |
 | --- | --- | --- |
-| `'dependencies.dependency.version' is missing` | BOM chưa import được, sai artifactId/version, dependency không được BOM quản lý | Kiểm tra `type=pom`, `scope=import`, tọa độ BOM, managed entry thực tế |
-| `Non-resolvable import POM` | BOM chưa publish/install, sai repository hoặc network/auth | Kiểm tra GAV và khả năng resolve POM, repository/mirror và settings |
-| JAR không xuất hiện sau khi import | Chỉ khai BOM ở dependencyManagement mà chưa khai dependency thực tế | Thêm dependency cần dùng vào `<dependencies>` |
-| Version trong tree khác mong muốn | Consumer khai version trực tiếp, managed override, BOM khác được import trước, parent hoặc mediation | So sánh effective POM và dependency tree |
-| Test/compile không thấy class | Dependency đang ở `test`, `runtime`, `provided` hoặc đã bị exclude | Kiểm tra scope hiệu lực và classpath của phase |
-| `ClassNotFoundException`/`NoClassDefFoundError` khi chạy | Runtime thiếu JAR, scope sai, exclusion hoặc conflict | Kiểm tra runtime dependency graph và classpath khi launch |
-| Thêm `import` trong `<dependencies>` | Sai vị trí cú pháp | Di chuyển entry vào `<dependencyManagement><dependencies>` |
-| Nhầm BOM với parent | Mong được thừa kế build plugins/properties từ BOM | Dùng parent hoặc khai cấu hình phù hợp; BOM quản lý dependencies |
-| Lỗi circular model/import | Consumer và BOM tham chiếu chéo hoặc cố import BOM chưa có sẵn trong cùng reactor | Tách vòng phụ thuộc và publish BOM trước |
+| `'dependencies.dependency.version' is missing` | BOM failed to import, wrong artifactId/version, or dependency is not managed by the BOM | Check `type=pom`, `scope=import`, BOM coordinates, and actual managed entries |
+| `Non-resolvable import POM` | BOM not yet published/installed, wrong repository, or network/auth issue | Check GAV, POM resolvability, repository/mirror, and settings |
+| JAR does not appear after importing | Declared BOM only in `dependencyManagement` without declaring the actual dependency | Add the needed dependency inside `<dependencies>` |
+| Version in tree differs from expectation | Consumer declared direct version, managed override, another BOM imported earlier, parent, or mediation | Compare effective POM and dependency tree |
+| Tests/compile cannot see a class | Dependency is in `test`, `runtime`, `provided`, or excluded | Check effective scope and phase classpath |
+| `ClassNotFoundException`/`NoClassDefFoundError` at runtime | Runtime lacks JAR, wrong scope, exclusion, or conflict | Inspect runtime dependency graph and launch classpath |
+| Put `import` inside `<dependencies>` | Wrong XML placement | Move the entry into `<dependencyManagement><dependencies>` |
+| Confused BOM with parent | Expected build plugins/properties inherited from BOM | Use a parent or explicit configuration; BOMs manage dependencies |
+| Circular model/import error | Consumer and BOM reference each other or attempt to import an unavailable BOM inside the same reactor | Break the cycle and publish the BOM beforehand |
 
-### Vì sao import BOM của chính một submodule có thể lỗi?
+### Why can importing a BOM from one of your own submodules fail?
 
-Maven xây dựng **model của project** (trong đó có import BOM) trước khi có thể lên lịch compile/package của toàn reactor. Nếu bạn đặt BOM ở một submodule chưa có artifact khả dụng trong repository, rồi từ một project đang được xây trong cùng reactor cố import chính BOM chưa resolve được đó, Maven có thể thất bại khi dựng model; không thể trông chờ thứ tự reactor tự làm cho BOM xuất hiện “ngay lúc cần”.
+Maven builds **project models** (including BOM imports) before scheduling compile/package across the entire reactor. If you put a BOM in a submodule whose artifact is not yet available in a repository, and another project built in the same reactor tries to import that unresolved BOM, Maven can fail while building the model; you cannot expect reactor ordering to make the BOM appear "just in time."
 
-Thực hành an toàn: **publish/install BOM ở bước riêng trước**, hoặc sử dụng BOM đã có sẵn trong repository. Đặc biệt, không thiết kế vòng import-parent qua lại giữa BOM và project tiêu thụ nó.
+Safe practice: **publish/install the BOM in a separate step beforehand**, or import a BOM already published in a repository. Especially, never create mutual import-parent cycles between a BOM and its consuming projects.
 
-### Vì sao BOM import không quản lý version của plugin?
+### Why don't BOM imports manage plugin versions?
 
-Một `<dependencyManagement>` nhập từ BOM thường điều khiển **project dependencies**, không phải **dependencies nội bộ của Maven plugin** hoặc version của plugin ở `<build><plugins>`. Muốn quản lý phiên bản Compiler/Surefire/Resources plugins, dùng `<pluginManagement>` trong parent hoặc khai plugin version trực tiếp. Import BOM **không** thay thế plugin management.
+A `<dependencyManagement>` imported from a BOM normally governs **project dependencies**, not **Maven plugin internal dependencies** or plugin versions under `<build><plugins>`. To manage Compiler/Surefire/Resources plugin versions, use `<pluginManagement>` in a parent or specify plugin versions directly. A BOM import **does not** replace plugin management.
 
-### BOM không phải công cụ kiểm chứng tương thích tuyệt đối
+### A BOM is not an absolute compatibility guarantee
 
-Một BOM do nhà cung cấp phát hành giúp người dùng lựa chọn bộ version mà nhà cung cấp kỳ vọng hoạt động chung. Nhưng **đổi version theo BOM không tự chứng minh** không có lỗ hổng, không có xung đột ABI hay mã nguồn của bạn tương thích. Vẫn phải chạy compile, unit/integration tests và kiểm tra dependency graph trong CI.
+A vendor-published BOM helps users pick a version set expected to work together. However, **aligning versions to a BOM does not automatically prove** there are no vulnerabilities, no ABI conflicts, or that your source code is compatible. You still must compile, run unit/integration tests, and inspect the dependency graph in CI.
 
-## 13. Câu hỏi thường gặp
+## 13. Frequently asked questions
 
-**Q: Nếu import BOM rồi thì có cần `<dependencies>` không?**  
-Có. Bạn vẫn khai những thư viện thực sự cần, chỉ có thể bỏ `<version>` khi đã có managed entry phù hợp.
+**Q: If I import a BOM, do I still need `<dependencies>`?**  
+Yes. You still declare the libraries you actually need; you can just omit `<version>` when a matching managed entry exists.
 
-**Q: BOM có được nằm trong runtime classpath không?**  
-Không theo cách import BOM thông thường. POM import mang **metadata**, không phải JAR cho ứng dụng.
+**Q: Does a BOM end up on the runtime classpath?**  
+Not via standard BOM importing. An imported POM carries **metadata**, not an application JAR.
 
-**Q: `scope=import` có nghĩa dependency truyền transitively giống `compile` không?**  
-Không. Scope `import` chỉ xử lý `dependencyManagement` và POM type; nó không có cùng chức năng classpath/transitivity với compile, runtime hay test.
+**Q: Does `scope=import` mean dependencies propagate transitively like `compile`?**  
+No. `import` scope applies only to `dependencyManagement` and `pom` types; it does not share classpath/transitivity behavior with `compile`, `runtime`, or `test`.
 
-**Q: Nếu hai BOM quản lý một artifact khác version?**  
-Theo quy tắc import Maven, entry của **BOM được import trước** thắng khi consumer không có managed entry riêng cho artifact ấy. Xác minh bằng effective POM.
+**Q: What if two BOMs manage the same artifact at different versions?**  
+Under Maven's import rules, the entry from the **BOM imported first** wins when the consumer has no managed entry of its own for that artifact. Verify with the effective POM.
 
-**Q: Tôi muốn nâng một dependency nhưng giữ BOM đang dùng?**  
-Có thể quản lý version của dependency ấy trong `dependencyManagement` của consumer; hãy xem lại tính tương thích, tests và chính sách phát hành.
+**Q: I want to upgrade one dependency while keeping my current BOM.**  
+You can manage that dependency's version in the consumer's `dependencyManagement`; re-verify compatibility, tests, and release policy.
 
-**Q: Dùng BOM có thay parent POM được không?**  
-Không hoàn toàn. BOM chủ yếu quản lý dependencies; parent còn hỗ trợ inheritance về build/plugin/properties và nhiều cấu hình khác.
+**Q: Can a BOM completely replace a parent POM?**  
+Not completely. A BOM primarily manages dependencies; a parent also provides inheritance for build/plugin/properties and many other settings.
 
-**Q: Nếu BOM tự import BOM khác?**  
-Những managed entries có thể được nhập đệ quy. Tránh vòng tham chiếu và kiểm tra kết quả effective model.
+**Q: What if a BOM itself imports another BOM?**  
+Managed entries can be imported recursively. Avoid cycles and verify the resulting effective model.
 
-**Q: Maven 4 có thay đổi BOM không?**  
-Maven 4 có tính năng BOM/model mới; khi làm việc với dự án POM model 4.0.0/Maven 3.x, cú pháp import chuẩn trong bài vẫn là nền tảng. Đối chiếu tài liệu phiên bản Maven khi áp dụng các tính năng Maven 4 chuyên biệt.
+**Q: Does Maven 4 change BOMs?**  
+Maven 4 introduces new BOM/model features; when working with POM model 4.0.0/Maven 3.x projects, the standard import syntax in this lesson remains foundational. Consult your Maven version's docs when using Maven 4-specific features.
 
-## 14. Checklist áp dụng cho dự án thực tế
+## 14. Practical project checklist
 
-- [ ] Tôi hiểu `<dependencyManagement>` **quản lý** dependency, không tự thêm dependency.
-- [ ] BOM tồn tại và resolve được từ local/remote repository **trước** khi consumer dựng model.
-- [ ] Entry BOM có **`<type>pom</type>`** và **`<scope>import</scope>`**, nằm trong `dependencyManagement`.
-- [ ] Tôi kiểm tra danh sách artifact/version mà BOM **thực sự quản lý**.
-- [ ] Consumer khai những artifact thật sự dùng trong `<dependencies>`, chỉ bỏ version khi được quản lý.
-- [ ] Với nhiều BOM, tôi đã chủ động kiểm soát thứ tự import và các entry override.
-- [ ] Tôi không nhầm property/plugin management của parent với dependency management được import.
-- [ ] Tôi đã đối chiếu **`help:effective-pom`** và **`dependency:tree`** của đúng project.
-- [ ] Tôi đã kiểm tra scope của dependency (compile/runtime/test/provided) và classpath thực tế.
-- [ ] Tôi không phụ thuộc mù quáng vào các transitive dependencies mà source trực tiếp sử dụng.
-- [ ] Khi nâng BOM hoặc override version, tôi đã chạy `mvn clean verify` và các integration tests cần thiết.
+- [ ] I understand `<dependencyManagement>` **manages** dependencies and does not add them automatically.
+- [ ] The BOM exists and is resolvable from local/remote repositories **before** the consumer constructs its model.
+- [ ] The BOM entry has **`<type>pom</type>`** and **`<scope>import</scope>`** inside `dependencyManagement`.
+- [ ] I verified the list of artifacts/versions the BOM **actually manages**.
+- [ ] The consumer declares artifacts it genuinely uses in `<dependencies>`, omitting version only when managed.
+- [ ] With multiple BOMs, I intentionally control import order and overrides.
+- [ ] I do not confuse parent properties/plugin management with imported dependency management.
+- [ ] I compared **`help:effective-pom`** and **`dependency:tree`** for the specific project.
+- [ ] I verified dependency scopes (`compile`/`runtime`/`test`/`provided`) and the actual classpath.
+- [ ] I do not blindly rely on transitive dependencies that source code uses directly.
+- [ ] When upgrading a BOM or overriding a version, I ran `mvn clean verify` and necessary integration tests.
 
-**Tóm tắt:** `<scope>import</scope>` trong `dependencyManagement` là “nhập **quy tắc chọn dependency** từ một POM”, không phải “nhập **toàn bộ JAR** của nó”. BOM giúp căn chỉnh phiên bản cho một nhóm thư viện; `<dependencies>` xác định thư viện được sử dụng; scope và Maven Resolver quyết định classpath thực tế. Muốn biết điều gì được quản lý, xem **effective POM**; muốn biết gì được sử dụng, xem **dependency tree**.
+**Summary:** `<scope>import</scope>` inside `dependencyManagement` means "import **dependency selection rules** from a POM," not "import **all of its JARs**." A BOM aligns versions across a library suite; `<dependencies>` determines which libraries are used; scopes and Maven Resolver determine the actual classpath. To see what is managed, inspect the **effective POM**; to see what is used, inspect the **dependency tree**.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Apache Maven — Introduction to the Dependency Mechanism, Importing Dependencies và BOM](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
+- [Apache Maven — Introduction to the Dependency Mechanism, Importing Dependencies and BOM](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — POM Reference](https://maven.apache.org/pom.html)
 - [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
 - [Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html)

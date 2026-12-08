@@ -1,43 +1,43 @@
-# Aggregate Root và quyền kiểm soát thay đổi bên trong
+# Aggregate Root and Control Over Internal Changes
 
-Trong Domain-Driven Design (DDD), **Aggregate** là một cụm đối tượng miền được xem như một đơn vị nhất quán. **Aggregate Root** là đối tượng gốc đại diện cho cụm đó và là cổng truy cập từ bên ngoài. Mọi thay đổi có thể ảnh hưởng đến các bất biến của Aggregate cần được thực hiện thông qua Root để các quy tắc được kiểm tra tại một nơi có thẩm quyền.
+In Domain-Driven Design (DDD), an **Aggregate** is a cluster of domain objects treated as a consistency unit. The **Aggregate Root** is the root object representing that cluster and serving as the external entry point. Any change that can affect the Aggregate's invariants should go through the Root so rules are enforced in one authoritative place.
 
-Ví dụ, một đơn hàng có thể chứa nhiều dòng hàng. Bên ngoài nên gửi yêu cầu đến `Order` để thêm dòng, đổi số lượng hoặc xác nhận đơn. Không nên lấy một `OrderLine` ra rồi tự sửa số lượng mà bỏ qua quy tắc về số lượng tối thiểu, tổng tiền hoặc trạng thái của đơn. `Order` kiểm soát những hành động đó vì nó chịu trách nhiệm bảo vệ tính hợp lệ của toàn bộ đơn hàng.
+For example, an order may contain multiple order lines. External callers should send requests to `Order` to add a line, change a quantity, or confirm the order. They should not grab an `OrderLine` and modify its quantity directly while bypassing rules on minimum quantity, total amount, or order status. `Order` controls those actions because it is responsible for protecting the validity of the entire order.
 
-## 1. Aggregate giải quyết vấn đề gì?
+## 1. What Problem Does an Aggregate Solve?
 
-Một mô hình miền thường có nhiều đối tượng liên quan. Nếu mọi thành phần đều có thể được tải và sửa độc lập, các quy tắc liên quan giữa chúng dễ bị phân tán.
+A domain model typically has many related objects. If every component could be loaded and modified independently, the rules tying them together would easily become scattered.
 
-Hãy xét một đơn hàng có các thông tin:
+Consider an order containing the following information:
 
-- Mã đơn và khách hàng đặt đơn.
-- Danh sách dòng hàng, mỗi dòng có SKU, số lượng và đơn giá.
-- Trạng thái đơn hàng.
-- Các điều kiện xác nhận và giới hạn chỉnh sửa.
+- Order ID and the customer who placed the order.
+- A list of order lines, each with SKU, quantity, and unit price.
+- Order status.
+- Confirmation conditions and editing restrictions.
 
-Một số quy tắc cần được bảo vệ trên toàn bộ đơn:
+Several rules must be protected across the entire order:
 
-- Đơn phải có ít nhất một dòng hàng trước khi được gửi.
-- Số lượng mỗi dòng phải lớn hơn 0.
-- Không được sửa dòng hàng sau khi đơn đã xác nhận.
-- Tổng tiền phải được tính từ các dòng hàng theo chính sách đã thống nhất.
-- Một đơn đã hủy không thể tiếp tục được xác nhận.
+- An order must have at least one line before being submitted.
+- Each line's quantity must be greater than 0.
+- Order lines cannot be modified after the order has been confirmed.
+- The total amount must be calculated from the lines according to the agreed policy.
+- A cancelled order cannot subsequently be confirmed.
 
-Nếu controller, application service hoặc nhiều repository tự sửa các đối tượng bên trong, mỗi nơi có thể quên một quy tắc. Aggregate tạo ra ranh giới nhất quán: các đối tượng trong cụm tuân theo những bất biến được bảo vệ bởi một Root.
+If controllers, application services, or multiple repositories modify internal objects on their own, each place can miss a rule. An Aggregate creates a consistency boundary: objects within the cluster follow invariants protected by a single Root.
 
-## 2. Aggregate Root là gì?
+## 2. What Is an Aggregate Root?
 
-Aggregate Root là đối tượng có trách nhiệm:
+An Aggregate Root is the object responsible for:
 
-- Đại diện cho Aggregate trong các tương tác từ bên ngoài.
-- Cung cấp các phương thức nghiệp vụ để yêu cầu thay đổi.
-- Kiểm tra trạng thái và điều kiện trước khi thay đổi các đối tượng bên trong.
-- Bảo đảm các bất biến của Aggregate vẫn đúng sau mỗi thao tác được chấp nhận.
-- Là điểm tham chiếu và thường là điểm nạp/lưu của Repository.
+- Representing the Aggregate in external interactions.
+- Providing business methods to request changes.
+- Checking state and conditions before changing internal objects.
+- Ensuring the Aggregate's invariants remain true after every accepted operation.
+- Serving as the reference point and typically the load/save point for a Repository.
 
-Root thường là một Entity vì nó có định danh ổn định và vòng đời riêng. Tuy nhiên, không phải Entity nào cũng là Aggregate Root. Một Entity con có thể có ID riêng nhưng vẫn chỉ được truy cập và thay đổi thông qua Root.
+The Root is usually an Entity because it has a stable identity and its own lifecycle. However, not every Entity is an Aggregate Root. A child Entity may have its own ID while still only being accessed and modified through the Root.
 
-Ví dụ, `Order` là Root; `OrderLine` có thể là Entity bên trong Aggregate. Mỗi dòng hàng có `OrderLineId` để phân biệt các dòng trong cùng đơn, nhưng bên ngoài không được tự ý tải `OrderLine` và sửa nó nếu thao tác đó có thể phá vỡ quy tắc của `Order`.
+For example, `Order` is the Root; `OrderLine` can be an Entity inside the Aggregate. Each order line has an `OrderLineId` to distinguish lines within the same order, but external callers must not load `OrderLine` on their own and edit it if that operation could break `Order` rules.
 
 ```mermaid
 classDiagram
@@ -63,55 +63,55 @@ classDiagram
     OrderLine *-- Money
 ```
 
-Sơ đồ thể hiện `Order` là cổng truy cập của cụm. `OrderLine` và `Money` không cần được công bố thành các đối tượng có thể sửa độc lập từ bên ngoài Aggregate.
+The diagram shows `Order` as the cluster's entry point. `OrderLine` and `Money` do not need to be exposed as objects that can be edited independently from outside the Aggregate.
 
-## 3. Quyền kiểm soát thay đổi bên trong
+## 3. Control Over Internal Changes
 
-Quyền kiểm soát của Root được thể hiện qua API công khai. Bên ngoài yêu cầu một hành động có ý nghĩa nghiệp vụ; Root tự quyết định hành động đó có hợp lệ không và cập nhật các thành phần bên trong khi điều kiện được đáp ứng.
+The Root's control is expressed through its public API. External callers request a business-meaningful action; the Root decides whether that action is valid and updates internal components when conditions are met.
 
-Ví dụ, thay vì cung cấp:
+For example, instead of providing:
 
 ```java
 order.getLines().get(0).setQuantity(0);
 order.setStatus(OrderStatus.CONFIRMED);
 ```
 
-hãy cung cấp các hành vi:
+provide behaviors:
 
 ```java
 order.changeLineQuantity(lineId, Quantity.of(3));
 order.confirm(confirmationRequirements);
 ```
 
-Cách thứ hai diễn đạt ý định nghiệp vụ và cho phép Root kiểm tra:
+The second approach expresses business intent and allows the Root to verify:
 
-- Đơn hiện có được chỉnh sửa hay không.
-- Dòng hàng có thuộc đơn này không.
-- Số lượng mới có hợp lệ không.
-- Điều kiện xác nhận có được đáp ứng không.
-- Những thuộc tính nào cần được cập nhật cùng nhau.
+- Whether the order is currently editable.
+- Whether the line belongs to this order.
+- Whether the new quantity is valid.
+- Whether confirmation conditions are satisfied.
+- Which attributes need to be updated together.
 
-Root không nhất thiết phải tự thực hiện mọi phép tính. Nó có thể ủy quyền cho Entity con hoặc Value Object thực hiện phần việc nội bộ, miễn là bên ngoài không vượt qua Root để thay đổi trạng thái và Root vẫn bảo vệ được bất biến của cụm.
+The Root does not have to perform every calculation itself. It can delegate internal work to a child Entity or Value Object, provided external callers cannot bypass the Root to alter state and the Root still protects the cluster's invariants.
 
-## 4. Xác định bất biến mà Aggregate phải bảo vệ
+## 4. Identifying Invariants the Aggregate Must Protect
 
-Bất biến (invariant) là điều kiện nghiệp vụ phải luôn đúng tại những thời điểm hệ thống xem Aggregate ở trạng thái nhất quán. Đây là căn cứ quan trọng để quyết định những đối tượng nào cần nằm trong cùng một Aggregate.
+An invariant is a business condition that must always hold true whenever the system observes the Aggregate in a consistent state. This is an important criterion for deciding which objects belong in the same Aggregate.
 
-Với đơn hàng, có thể có các bất biến:
+For an order, invariants might include:
 
-1. Đơn ở trạng thái `DRAFT` có thể chỉnh sửa; đơn `CONFIRMED` không thể thay đổi dòng hàng.
-2. Mỗi dòng hàng có số lượng dương.
-3. Đơn chỉ được xác nhận khi có ít nhất một dòng hàng và các điều kiện nghiệp vụ đã được đáp ứng.
-4. Tổng tiền của đơn được tính từ các dòng hàng theo cùng một chính sách.
-5. Một dòng hàng được thay đổi phải thuộc chính đơn hàng đó.
+1. An order in `DRAFT` status can be edited; a `CONFIRMED` order cannot change its lines.
+2. Every order line has a positive quantity.
+3. An order can only be confirmed when it has at least one line and business conditions are met.
+4. The order total is calculated from the lines under the same policy.
+5. An order line being modified must belong to that order.
 
-Không phải mọi quy tắc liên quan đến đơn hàng đều là bất biến nội bộ của Aggregate. Ví dụ, kiểm tra số dư tài khoản của khách hàng hoặc giữ hàng trong kho có thể thuộc các bounded context khác. `Order` không nên truy cập trực tiếp cơ sở dữ liệu của các context đó để tự kiểm tra. Quy trình ứng dụng có thể lấy kết quả qua hợp đồng, sau đó gửi dữ kiện cần thiết vào hành vi của Root.
+Not every rule related to an order is an internal invariant of the Aggregate. For instance, checking a customer's account balance or reserving inventory in the warehouse may belong to other bounded contexts. `Order` should not directly access the databases of those contexts to check them itself. The application workflow can obtain those results via contracts and pass the necessary facts into the Root's behavior.
 
-Một câu hỏi hữu ích khi thiết kế là: “Sau một thao tác, những điều kiện nào phải đúng ngay lập tức và cần được bảo vệ cùng nhau?”. Các đối tượng cần thay đổi trong cùng ranh giới nhất quán có thể thuộc một Aggregate. Những dữ liệu chỉ cần nhất quán sau một quy trình phối hợp có thể thuộc Aggregate khác.
+A helpful design question is: "After an operation, which conditions must be true immediately and need to be protected together?" Objects that must change within the same consistency boundary can belong to one Aggregate. Data that only needs to become consistent after a coordinated workflow can belong to another Aggregate.
 
-## 5. Ví dụ Java: Order kiểm soát OrderLine
+## 5. Java Example: Order Controlling OrderLine
 
-Trong ví dụ dưới đây, `Order` giữ collection dòng hàng ở trạng thái private. Nó không trả về collection mutable và không cung cấp setter cho trạng thái. Mọi thay đổi dòng hàng đi qua phương thức của Root.
+In the example below, `Order` keeps its line collection private. It does not return a mutable collection and does not provide a setter for status. All line changes go through Root methods.
 
 ```java
 public final class Order {
@@ -182,12 +182,12 @@ public final class Order {
     }
 
     private void registerEvent(DomainEvent event) {
-        // Giữ event để application layer lưu cùng thay đổi của Aggregate.
+        // Hold events so the application layer persists them alongside Aggregate changes.
     }
 }
 ```
 
-Entity con chỉ cung cấp hành vi mà Root sử dụng:
+The child Entity exposes only the behaviors used by the Root:
 
 ```java
 public final class OrderLine {
@@ -218,28 +218,28 @@ public final class OrderLine {
 }
 ```
 
-Các kiểu `OrderId`, `OrderLineId`, `Quantity`, `Sku`, `Money`, `OrderStatus`, các exception và `DomainEvent` được lược giản để tập trung vào vai trò của Root. Trong mã thật, `Quantity` cần tự bảo vệ điều kiện số lượng dương; `Money` cần có quy tắc tiền tệ và phép tính rõ ràng. Có thể đặt `Order` và `OrderLine` trong package nội bộ của Aggregate, giới hạn quyền truy cập của các phương thức thay đổi và quy định các lớp cùng package không sửa Entity con trực tiếp. Java không có cơ chế friend class để chỉ cấp quyền gọi một phương thức cho riêng Root, nên ranh giới package và cách tổ chức module cần hỗ trợ quy ước này.
+Types such as `OrderId`, `OrderLineId`, `Quantity`, `Sku`, `Money`, `OrderStatus`, exceptions, and `DomainEvent` are simplified to focus on the Root's role. In production code, `Quantity` should enforce the positive-quantity condition itself; `Money` should have clear currency rules and arithmetic operations. `Order` and `OrderLine` can be placed in the Aggregate's internal package, restricting visibility of mutating methods and establishing a convention that classes in the same package do not modify child Entities directly. Java has no friend-class mechanism to grant method access exclusively to the Root, so package boundaries and module organization should support this convention.
 
-Phương thức `lines()` trả về bản sao không thể sửa của collection. Đây là bản sao nông; điều đó vẫn an toàn khi các phần tử không cho phép bên ngoài sửa trạng thái của chúng. Không nên công khai các tham chiếu mutable hoặc setter làm lộ đường đi vòng qua Root.
+The `lines()` method returns an unmodifiable copy of the collection. This is a shallow copy; it remains safe when the elements do not allow external callers to mutate their state. Do not expose mutable references or setters that create a backdoor around the Root.
 
-## 6. Root không cần làm mọi việc một mình
+## 6. The Root Does Not Have to Do Everything Alone
 
-Quyền kiểm soát không có nghĩa Root phải chứa toàn bộ logic. Root chịu trách nhiệm điều phối thay đổi và bảo vệ bất biến ở cấp Aggregate; các thành phần bên trong có thể sở hữu quy tắc cục bộ của chúng.
+Control does not mean the Root must contain all logic. The Root is responsible for coordinating changes and protecting Aggregate-level invariants; internal components can own their local rules.
 
-Ví dụ:
+For example:
 
-- `OrderLine` kiểm tra và thay đổi số lượng của chính dòng hàng.
-- `Money` thực hiện phép cộng/trừ và kiểm tra loại tiền tệ.
-- `Quantity` bảo vệ đơn vị đo và miền giá trị.
-- `Order` quyết định có được thêm, sửa hoặc xóa dòng trong trạng thái hiện tại hay không, và bảo vệ các quy tắc liên quan đến toàn đơn.
+- `OrderLine` validates and updates the quantity of that individual line.
+- `Money` performs addition/subtraction and checks currency.
+- `Quantity` protects unit of measure and value range.
+- `Order` decides whether lines can be added, edited, or removed in the current state, and protects rules spanning the whole order.
 
-Nếu có quy tắc cần dữ liệu từ nhiều đối tượng bên trong, Root có thể phối hợp các hành vi đó. Nếu logic là một chính sách nghiệp vụ không thuộc tự nhiên về một Entity cụ thể, có thể dùng domain service, nhưng việc thay đổi Aggregate vẫn cần đi qua Root.
+If a rule requires data from multiple internal objects, the Root can coordinate those behaviors. If logic is a business policy that does not naturally belong to a specific Entity, a domain service can be used, though changes to the Aggregate should still go through the Root.
 
-## 7. Bên ngoài chỉ tham chiếu Aggregate Root
+## 7. External Objects Reference Only the Aggregate Root
 
-Một quy tắc thiết kế quan trọng là các Aggregate khác nên tham chiếu đến nhau bằng định danh của Root, thay vì giữ tham chiếu trực tiếp đến Entity con bên trong.
+An important design rule is that other Aggregates should reference one another by the Root's identifier rather than holding direct references to internal child Entities.
 
-Ví dụ, `Invoice` có thể giữ `OrderId` để biết hóa đơn được lập từ đơn nào. Nó không nên giữ một tham chiếu trực tiếp đến `OrderLine` để tùy ý thay đổi dòng hàng của đơn. Nếu cần thông tin dòng hàng, ứng dụng có thể truy vấn qua một read model hoặc lấy dữ liệu cần thiết thông qua giao diện được công bố.
+For example, `Invoice` can hold `OrderId` to know which order the invoice was issued for. It should not hold a direct reference to an `OrderLine` to arbitrarily modify the order's lines. If line details are needed, the application can query a read model or obtain the necessary data via a published interface.
 
 ```mermaid
 flowchart LR
@@ -255,16 +255,16 @@ flowchart LR
         OID["OrderId reference"]
         I --> OID
     end
-    I -. "tham chiếu bằng ID" .-> O
+    I -. "reference by ID" .-> O
 ```
 
-Tham chiếu bằng ID giúp các Aggregate giữ ranh giới nhất quán độc lập. Khi cần phối hợp, application service có thể nạp từng Root và điều phối qua các hành vi công khai trong một quy trình phù hợp.
+Referencing by ID allows Aggregates to maintain independent consistency boundaries. When coordination is required, an application service can load each Root and coordinate via public behaviors in an appropriate workflow.
 
-## 8. Repository làm việc với Aggregate Root
+## 8. Repositories Work with the Aggregate Root
 
-Repository thường được định nghĩa theo Aggregate Root. Nó cung cấp cách nạp và lưu toàn bộ Aggregate như một đơn vị, trong khi che giấu chi tiết persistence.
+A Repository is normally defined per Aggregate Root. It provides a way to load and save the entire Aggregate as a unit while hiding persistence details.
 
-Ví dụ:
+For example:
 
 ```java
 public interface OrderRepository {
@@ -273,22 +273,22 @@ public interface OrderRepository {
 }
 ```
 
-Thông thường không cần tạo `OrderLineRepository` để các thành phần ứng dụng tải và lưu dòng hàng độc lập. Dòng hàng được nạp và lưu thông qua `Order`. Điều này giúp bảo đảm mọi thay đổi đều được kiểm soát bởi Root.
+Typically there is no need to create an `OrderLineRepository` for application components to load and save order lines independently. Lines are loaded and saved through `Order`. This ensures every change is controlled by the Root.
 
-Repository không có nghĩa mọi truy vấn đều phải đi qua Aggregate. Các truy vấn đọc, báo cáo hoặc tìm kiếm có thể dùng read model, query service hoặc projection phù hợp. Quy tắc “Repository theo Root” chủ yếu áp dụng cho việc nạp và lưu để thay đổi mô hình miền.
+Repositories do not mean every query must go through the Aggregate. Read queries, reports, or searches can use a read model, query service, or appropriate projection. The "Repository per Root" rule primarily applies to loading and saving for modifying the domain model.
 
-## 9. Một thao tác trên Aggregate diễn ra thế nào?
+## 9. How Does an Operation on an Aggregate Proceed?
 
-Một luồng ứng dụng thường có các bước:
+An application flow typically follows these steps:
 
-1. Nhận command từ API, message hoặc một tác nhân khác.
-2. Application service xác định Aggregate Root cần thay đổi và nạp nó qua Repository.
-3. Gọi phương thức nghiệp vụ trên Root.
-4. Root kiểm tra trạng thái, điều kiện và bất biến; nếu hợp lệ, nó cập nhật các thành phần bên trong.
-5. Repository lưu Aggregate trong một transaction phù hợp.
-6. Domain event được công bố theo cơ chế nhất quán sau khi thay đổi đã được lưu.
+1. Receive a command from an API, message, or another actor.
+2. The application service identifies the Aggregate Root to change and loads it through the Repository.
+3. Invoke the business method on the Root.
+4. The Root checks state, conditions, and invariants; if valid, it updates internal components.
+5. The Repository saves the Aggregate within an appropriate transaction.
+6. Domain events are published via a consistent mechanism after the change has been saved.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 public final class ChangeOrderLineQuantityHandler {
@@ -307,101 +307,101 @@ public final class ChangeOrderLineQuantityHandler {
 }
 ```
 
-Đây là mã giả theo phong cách Java để minh họa trách nhiệm: handler điều phối, Root kiểm soát quy tắc miền, Repository lưu Aggregate. Cách mở và commit transaction phụ thuộc framework; trong nhiều ứng dụng, transaction được quản lý bằng annotation hoặc middleware.
+This is Java-style pseudocode illustrating responsibilities: the handler orchestrates, the Root enforces domain rules, and the Repository persists the Aggregate. How transactions are opened and committed depends on the framework; in many applications, transactions are managed via annotations or middleware.
 
-## 10. Aggregate là ranh giới nhất quán, không phải object graph lớn
+## 10. An Aggregate Is a Consistency Boundary, Not a Large Object Graph
 
-Một sai lầm thường gặp là gom mọi đối tượng có quan hệ tham chiếu vào cùng Aggregate. Điều đó khiến Root phải tải và kiểm tra quá nhiều dữ liệu, transaction kéo dài và nhiều thao tác độc lập bị khóa cùng nhau.
+A common mistake is putting every object with a reference relationship into the same Aggregate. That forces the Root to load and check too much data, stretches transactions, and locks unrelated operations together.
 
-Aggregate nên được xác định quanh các bất biến cần được bảo vệ nhất quán. Không nên đưa một đối tượng vào chỉ vì nó có quan hệ `has-a` hoặc được hiển thị cùng trên màn hình.
+Aggregates should be defined around invariants that must be protected consistently. Do not include an object merely because it has a `has-a` relationship or appears on the same screen.
 
-Ví dụ, `Order` và `InventoryItem` có liên quan vì đơn hàng cần hàng hóa để thực hiện. Nhưng tồn kho có thể được nhiều đơn cùng tranh chấp, có quy tắc giữ hàng và giải phóng riêng. Đưa tất cả mặt hàng tồn kho vào Aggregate `Order` sẽ tạo ranh giới quá lớn và không giải quyết được cạnh tranh giữa nhiều đơn. Thường nên để Inventory là Aggregate riêng, phối hợp qua reservation và hợp đồng giữa các context.
+For example, `Order` and `InventoryItem` are related because an order needs goods for fulfillment. However, inventory can be contended by many orders simultaneously and has its own reservation and release rules. Putting all inventory items into the `Order` Aggregate creates an overly large boundary and fails to resolve contention across orders. Usually, Inventory should be a separate Aggregate, coordinated via reservations and contracts between contexts.
 
-## 11. Một transaction cho một Aggregate
+## 11. One Transaction per Aggregate
 
-Một Aggregate thường là ranh giới của một transaction ghi: các thay đổi bên trong nó được lưu cùng nhau để không có trạng thái nửa chừng. Đây là hướng thiết kế phổ biến giúp kiểm soát tính nhất quán và giới hạn phạm vi khóa.
+An Aggregate is typically the boundary of a single write transaction: changes inside it are persisted together so there is no half-finished state. This is a common design approach that helps control consistency and limit lock scope.
 
-Khi một quy trình cần thay đổi nhiều Aggregate, không nên mặc định mở một transaction lớn bao trùm mọi thứ, đặc biệt khi các Aggregate nằm ở các service hoặc bounded context khác nhau. Có thể dùng quy trình điều phối, domain event và eventual consistency để phối hợp. Khi đó, hệ thống cần mô hình hóa trạng thái chờ, thất bại và hành động bù trừ.
+When a workflow must update multiple Aggregates, do not default to opening one giant transaction spanning everything, especially when those Aggregates live in different services or bounded contexts. Orchestration workflows, domain events, and eventual consistency can be used to coordinate. In such cases, the system must model waiting states, failures, and compensating actions.
 
-Ví dụ, xác nhận đơn có thể cần giữ hàng trong Inventory và cấp phép thanh toán trong Payment. Mỗi context bảo vệ Aggregate của mình; quy trình ứng dụng điều phối các kết quả. Nếu thanh toán thành công nhưng bước xác nhận đơn thất bại, policy cần xử lý hủy cấp phép hoặc một hành động bù trừ phù hợp.
+For example, confirming an order may require reserving stock in Inventory and authorizing payment in Payment. Each context protects its own Aggregate; the application workflow coordinates the outcomes. If payment succeeds but order confirmation fails, a policy must handle voiding the authorization or another appropriate compensating action.
 
-## 12. Bảo vệ Aggregate khi có cập nhật đồng thời
+## 12. Protecting the Aggregate Under Concurrent Updates
 
-Hai request có thể cùng nạp một Aggregate, cùng thấy trạng thái hợp lệ rồi cùng thay đổi. Nếu không có cơ chế kiểm soát đồng thời, lần ghi sau có thể ghi đè thay đổi trước hoặc làm mất một cập nhật.
+Two requests may load the same Aggregate concurrently, both observe a valid state, and both make changes. Without concurrency control, the second write can overwrite the earlier change or lose an update.
 
-Một giải pháp phổ biến là optimistic concurrency control: lưu phiên bản (version) của Aggregate và chỉ chấp nhận cập nhật nếu phiên bản trong cơ sở dữ liệu vẫn bằng phiên bản mà request đã đọc. Nếu phiên bản thay đổi, thao tác phải thất bại hoặc được tải lại và đánh giá lại theo quy tắc nghiệp vụ.
+A common solution is optimistic concurrency control: store a version on the Aggregate and accept an update only if the version in the database still matches the version the request read. If the version has changed, the operation must fail or reload and re-evaluate against business rules.
 
-Ví dụ, hai nhân viên cùng sửa một đơn. Request đầu tiên lưu version 7 thành version 8. Request thứ hai vẫn đang dựa trên version 7 nên khi lưu sẽ nhận xung đột. Ứng dụng cần xử lý xung đột thay vì âm thầm ghi đè.
+For example, two staff members edit the same order concurrently. The first request saves version 7 as version 8. The second request is still based on version 7, so when saving it receives a conflict. The application must handle the conflict instead of silently overwriting.
 
-Optimistic locking bảo vệ việc ghi cạnh tranh ở tầng lưu trữ; nó không thay thế các kiểm tra nghiệp vụ trong Root. Cả hai đều cần thiết.
+Optimistic locking protects against competing writes at the storage layer; it does not replace business checks inside the Root. Both are necessary.
 
-## 13. Dấu hiệu Aggregate quá lớn hoặc quá nhỏ
+## 13. Signs an Aggregate Is Too Large or Too Small
 
-Aggregate có thể quá lớn khi:
+An Aggregate may be too large when:
 
-- Một thao tác đơn giản phải tải rất nhiều Entity không liên quan đến bất biến cần bảo vệ.
-- Nhiều người dùng thường xuyên xung đột khi sửa các phần độc lập.
-- Transaction kéo dài và chứa nhiều thao tác không cần nhất quán tức thời.
-- Root có quá nhiều phương thức điều phối những quy trình khác nhau.
-- Một thay đổi nhỏ ở một thành phần buộc phải lưu cả cụm lớn.
+- A simple operation must load many Entities unrelated to the invariant being protected.
+- Multiple users frequently collide when editing independent parts.
+- Transactions run long and contain operations that do not require immediate consistency.
+- The Root has too many methods orchestrating disparate workflows.
+- A small change in one component forces saving an entire massive cluster.
 
-Aggregate có thể quá nhỏ hoặc ranh giới chưa đúng khi:
+An Aggregate may be too small or its boundary misaligned when:
 
-- Một bất biến nghiệp vụ quan trọng không được bảo vệ trong bất kỳ Root nào.
-- Nhiều nơi phải tự phối hợp cập nhật các đối tượng để tránh trạng thái không hợp lệ.
-- Các đối tượng được tách ra nhưng trên thực tế luôn cần thay đổi cùng nhau trong một transaction.
-- Root không thể ngăn các thao tác trực tiếp lên thành phần bên trong.
+- An important business invariant is not protected in any Root.
+- Multiple places must manually coordinate object updates to avoid invalid states.
+- Objects are separated even though in practice they always need to change together in a single transaction.
+- The Root cannot prevent direct operations on internal components.
 
-Khi thấy các dấu hiệu này, hãy quay lại bất biến và quy trình nghiệp vụ. Không nên chia hoặc gộp Aggregate chỉ để làm số lượng class hay module đẹp hơn.
+When you see these signs, return to the invariants and business workflows. Do not split or merge Aggregates just to make the number of classes or modules look tidier.
 
-## 14. Những lỗi thường gặp khi áp dụng Aggregate Root
+## 14. Common Mistakes When Applying Aggregate Root
 
-**Cho phép truy cập collection mutable.** Getter trả về danh sách nội bộ khiến bên ngoài có thể thêm hoặc xóa phần tử mà không qua Root. Hãy dùng collection private và trả về view/bản sao không thể sửa.
+**Exposing access to mutable collections.** A getter returning an internal list lets callers add or remove elements without going through the Root. Keep collections private and return unmodifiable views/copies.
 
-**Công khai setter cho trạng thái hoặc thuộc tính quan trọng.** Điều này tạo đường vòng bỏ qua quy tắc. Hãy cung cấp phương thức nghiệp vụ cụ thể.
+**Exposing public setters for status or critical properties.** This creates a bypass around rules. Provide specific business methods instead.
 
-**Tạo Repository cho từng Entity con.** Cách này cho phép sửa thành phần bên trong mà không kiểm tra bất biến của Aggregate. Repository ghi nên tập trung vào Root.
+**Creating a Repository for each child Entity.** This allows modifying internal parts without checking the Aggregate's invariants. Write Repositories should focus on the Root.
 
-**Coi mọi Entity là Root.** Một Entity có ID riêng không đồng nghĩa nó cần Aggregate độc lập. Hãy xác định nó có vòng đời và ranh giới nhất quán riêng hay không.
+**Treating every Entity as a Root.** An Entity having its own ID does not mean it needs an independent Aggregate. Determine whether it has its own lifecycle and consistency boundary.
 
-**Gom toàn bộ object graph vào một Aggregate.** Quan hệ tham chiếu không đồng nghĩa phải cùng transaction. Hãy chỉ gom những gì cần nhất quán tức thời.
+**Grouping the entire object graph into one Aggregate.** Reference relationships do not imply sharing a transaction. Only group what needs immediate consistency.
 
-**Đưa logic tích hợp vào Root.** Root không nên gọi HTTP, gửi email hoặc truy cập repository của context khác. Hãy để application service hoặc process manager điều phối và đưa kết quả cần thiết vào hành vi miền.
+**Putting integration logic into the Root.** The Root should not make HTTP calls, send emails, or access repositories of another context. Let application services or process managers coordinate and pass needed results into domain behavior.
 
-**Dùng event như cách né quy tắc.** Phát event không thay thế việc bảo vệ bất biến bên trong Aggregate. Event thường được ghi nhận sau thay đổi hợp lệ và công bố bằng cơ chế nhất quán.
+**Using events as a way to dodge rules.** Emitting events does not replace protecting invariants inside the Aggregate. Events are normally recorded after a valid change and published via a consistent mechanism.
 
-## 15. Quy trình thiết kế Aggregate và Root
+## 15. Process for Designing an Aggregate and Root
 
-Có thể đi theo các bước:
+You can follow these steps:
 
-1. **Chọn một quy trình nghiệp vụ:** xác định kết quả cần đạt và các hành động quan trọng.
-2. **Liệt kê bất biến:** ghi rõ điều kiện nào phải luôn đúng và cần được bảo vệ cùng lúc.
-3. **Xác định đối tượng sở hữu bất biến:** chọn Entity phù hợp làm Root; các đối tượng còn lại có thể là Entity con hoặc Value Object.
-4. **Vẽ ranh giới:** chỉ đưa vào Aggregate những đối tượng cần thay đổi nhất quán để giữ các bất biến đó.
-5. **Thiết kế API công khai:** cung cấp hành vi theo ngôn ngữ nghiệp vụ; giữ collection và trạng thái nội bộ không thể sửa trực tiếp.
-6. **Quy định cách tham chiếu:** Aggregate khác tham chiếu Root bằng ID; hạn chế object reference xuyên ranh giới.
-7. **Thiết kế Repository:** nạp và lưu Aggregate thông qua Root.
-8. **Xác định transaction và concurrency:** chọn phạm vi transaction, version và cách xử lý xung đột.
-9. **Xử lý tích hợp:** dùng application service, domain event hoặc process manager khi một quy trình cần nhiều Aggregate.
-10. **Kiểm thử bất biến:** kiểm tra hành vi hợp lệ, hành vi bị cấm, cập nhật cạnh tranh và các trạng thái sau khi lưu.
+1. **Choose a business workflow:** identify the desired outcome and key actions.
+2. **List invariants:** state clearly which conditions must always hold true and be protected at the same time.
+3. **Identify the object owning the invariants:** choose the appropriate Entity as the Root; remaining objects can be child Entities or Value Objects.
+4. **Draw the boundary:** include in the Aggregate only objects that must change consistently to uphold those invariants.
+5. **Design the public API:** provide behaviors in the business language; keep collections and internal state immutable from outside.
+6. **Define referencing rules:** other Aggregates reference the Root by ID; avoid cross-boundary object references.
+7. **Design the Repository:** load and save the Aggregate through the Root.
+8. **Define transactions and concurrency:** select transaction scope, versioning, and conflict-handling strategies.
+9. **Handle integration:** use application services, domain events, or process managers when a workflow spans multiple Aggregates.
+10. **Test invariants:** verify valid behaviors, forbidden behaviors, concurrent updates, and post-save states.
 
-## 16. Checklist rà soát Aggregate Root
+## 16. Aggregate Root Review Checklist
 
-Trước khi hoàn thiện thiết kế, hãy tự hỏi:
+Before finalizing the design, ask yourself:
 
-- Có thể chỉ ra rõ Aggregate Root không?
-- Root có định danh và trách nhiệm nghiệp vụ cụ thể không?
-- Những bất biến nào được bảo vệ bên trong ranh giới này?
-- Có đường truy cập nào cho phép sửa thành phần bên trong mà bỏ qua Root không?
-- Collection trả về có thể bị thay đổi từ bên ngoài không?
-- Aggregate khác có tham chiếu bằng ID của Root không?
-- Repository ghi có làm việc với Root thay vì từng Entity con không?
-- Các thao tác trong Aggregate có được lưu nhất quán trong một transaction phù hợp không?
-- Đã có cách xử lý cập nhật đồng thời và xung đột version chưa?
-- Ranh giới có đang ôm quá nhiều đối tượng chỉ vì chúng có quan hệ tham chiếu không?
+- Can the Aggregate Root be clearly identified?
+- Does the Root have a clear identity and specific business responsibility?
+- Which invariants are protected inside this boundary?
+- Is there any access path allowing internal components to be edited while bypassing the Root?
+- Can returned collections be modified from outside?
+- Do other Aggregates reference this one by the Root's ID?
+- Do write Repositories work with the Root rather than individual child Entities?
+- Are operations inside the Aggregate saved consistently in an appropriate transaction?
+- Is there a way to handle concurrent updates and version conflicts?
+- Is the boundary pulling in too many objects merely because they have reference relationships?
 
-## 17. Nguyên tắc cần ghi nhớ
+## 17. Key Principles to Remember
 
-Aggregate Root là cổng truy cập và điểm kiểm soát thay đổi của Aggregate. Bên ngoài yêu cầu hành vi qua Root; Root kiểm tra điều kiện, phối hợp Entity con và Value Object, rồi bảo đảm các bất biến của cụm vẫn đúng. Repository ghi thường nạp và lưu Root như một đơn vị nhất quán.
+The Aggregate Root is the Aggregate's entry point and control point for changes. Callers request behaviors through the Root; the Root validates conditions, coordinates child Entities and Value Objects, and guarantees the cluster's invariants remain intact. Write Repositories generally load and save the Root as a consistency unit.
 
-Hãy thiết kế Aggregate quanh những bất biến cần được bảo vệ cùng nhau, giữ trạng thái nội bộ không thể sửa tùy ý, tham chiếu Aggregate khác bằng ID và dùng quy trình phối hợp khi cần thay đổi nhiều Aggregate. Một ranh giới tốt giúp mô hình rõ trách nhiệm, giảm cập nhật sai và giới hạn xung đột khi nhiều người hoặc tiến trình cùng làm việc.
+Design Aggregates around invariants that must be protected together, prevent arbitrary direct edits to internal state, reference other Aggregates by ID, and use coordination workflows when multiple Aggregates must change. A well-chosen boundary clarifies responsibilities, reduces invalid updates, and limits contention when multiple users or processes work concurrently.

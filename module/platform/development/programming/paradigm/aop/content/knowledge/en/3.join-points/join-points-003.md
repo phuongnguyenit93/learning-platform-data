@@ -1,24 +1,24 @@
-# Đọc và ghi thuộc tính khi mô hình AOP hỗ trợ
+# Field Reads and Writes When Supported by the AOP Model
 
-Một đối tượng thường lưu trạng thái trong các **trường dữ liệu (fields)** và cung cấp cách truy cập trạng thái qua **thuộc tính (properties)** hoặc phương thức. Một số mô hình lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP) cho phép chọn **điểm đọc** và **điểm ghi** trường dữ liệu làm điểm can thiệp (join point). Khi đó, khía cạnh (aspect) có thể thực hiện hành vi bổ sung ngay quanh việc lấy hoặc gán một giá trị, ví dụ ghi nhận truy cập, quan sát thay đổi trạng thái hay kiểm tra một chính sách kỹ thuật.
+An object usually stores state in **fields** and exposes access to state through **properties** or methods. Some Aspect-Oriented Programming (AOP) models allow selecting **field read** and **field write** points as join points. In those models, an aspect can execute additional behavior right around retrieving or assigning a value—for example, logging access, observing state changes, or checking a technical policy.
 
-Điểm mấu chốt của bài: **không phải cơ chế AOP nào cũng hỗ trợ điểm đọc/ghi trường dữ liệu**. Một cơ chế chỉ bao quanh lời gọi phương thức có thể theo dõi `getScore()` và `setScore(...)`, nhưng không vì thế mà theo dõi được lệnh `object.score` hoặc `object.score = ...`. Ta cần phân biệt loại điểm nối, đường thực thi thực tế và cơ chế kết hợp aspect (weaving).
+The key takeaway of this lesson: **not every AOP mechanism supports field read/write join points**. A mechanism that only wraps method calls can monitor `getScore()` and `setScore(...)`, yet will not automatically monitor `object.score` or `object.score = ...`. We must distinguish join point kinds, actual execution paths, and aspect combination mechanisms (weaving).
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trường dữ liệu, thuộc tính, getter/setter và **sự kiện đọc/ghi** ở cấp ngôn ngữ.
-- Xác định khi nào một thao tác đọc hoặc ghi được mô hình AOP coi là join point.
-- Giải thích pointcut chọn **field get** hoặc **field set** và advice có thể chạy trước, sau hoặc bao quanh thao tác được chọn như thế nào.
-- Nhận diện khác biệt giữa chặn **truy cập trường trực tiếp** và chặn **lời gọi phương thức truy cập**.
-- Hiểu vai trò của compile-time, binary và load-time weaving đối với khả năng can thiệp vào bytecode truy cập trường.
-- Tránh các lỗi thường gặp về điểm can thiệp bị bỏ sót, lặp can thiệp, vòng lặp trong advice, trạng thái bất biến, hiệu năng và đồng thời.
-- Kiểm thử một chính sách theo dõi đọc/ghi mà không vô tình đổi kết quả nghiệp vụ.
+- Distinguish fields, properties, getters/setters, and **read/write events** at the language level.
+- Identify when a read or write operation is treated as a join point by an AOP model.
+- Explain how pointcuts select **field get** or **field set** and how advice can run before, after, or around the selected operation.
+- Recognize the difference between intercepting **direct field access** and intercepting **accessor method calls**.
+- Understand the role of compile-time, binary, and load-time weaving in intervening on field-access bytecode.
+- Avoid common mistakes involving missed join points, duplicate interception, advice recursion, state invariants, performance, and concurrency.
+- Test a read/write monitoring policy without accidentally altering business outcomes.
 
-## 2. Phân biệt field, property và thao tác truy cập
+## 2. Distinguishing Fields, Properties, and Access Operations
 
-Trong Java, **field** là biến được khai báo trong lớp hoặc đối tượng:
+In Java, a **field** is a variable declared in a class or object:
 
 ```java
 class Device {
@@ -26,9 +26,9 @@ class Device {
 }
 ```
 
-Ở nơi có quyền truy cập, biểu thức `device.temperature` đọc field; câu lệnh `device.temperature = 25` ghi field. Đây là **truy cập trường trực tiếp**.
+Where accessible, the expression `device.temperature` reads the field; the statement `device.temperature = 25` writes the field. This is **direct field access**.
 
-Một đối tượng cũng có thể bảo vệ trạng thái qua phương thức:
+An object can also guard its state through methods:
 
 ```java
 class Device {
@@ -40,23 +40,23 @@ class Device {
 
     public void setTemperature(int value) {
         if (value < -50 || value > 150) {
-            throw new IllegalArgumentException("Ngoài giới hạn");
+            throw new IllegalArgumentException("Out of range");
         }
         temperature = value;
     }
 }
 ```
 
-Ở đây có hai lớp ý nghĩa:
+There are two layers of meaning here:
 
-1. Người sử dụng gọi `device.getTemperature()` hoặc `device.setTemperature(25)`: đó là **lời gọi phương thức**.
-2. Bên trong phương thức, JVM thực hiện lệnh đọc hoặc ghi `temperature`: đó là **truy cập field**.
+1. Callers invoke `device.getTemperature()` or `device.setTemperature(25)`: these are **method calls**.
+2. Inside the methods, the JVM executes instructions reading or writing `temperature`: these are **field accesses**.
 
-Một mô hình AOP có khả năng chọn điểm nối **method execution/method call** có thể quan sát lớp thứ nhất. Một mô hình hỗ trợ **field get/field set** có thể quan sát lớp thứ hai. Hai lớp có thể cùng xuất hiện trong một lần gọi; nếu đồng thời áp khía cạnh ở cả hai, sự kiện có thể bị ghi nhận hai lần nếu thiết kế không tính đến.
+An AOP model capable of selecting **method execution/method call** join points can observe the first layer. A model supporting **field get/field set** can observe the second layer. Both layers can appear in a single call; if aspects are applied to both simultaneously, events may be recorded twice unless the design accounts for it.
 
-### 2.1. “Thuộc tính” không nhất thiết tương ứng một field
+### 2.1. A "Property" Does Not Necessarily Correspond to One Field
 
-Từ *property* thường diễn tả một đặc điểm logic của đối tượng. Trong Java, property có thể được biểu diễn qua cặp getter/setter theo quy ước đặt tên, nhưng không nhất thiết có field cùng tên:
+The term *property* often describes a logical characteristic of an object. In Java, a property can be represented via naming-convention getters/setters without necessarily having a field of the same name:
 
 ```java
 class Rectangle {
@@ -74,67 +74,67 @@ class Rectangle {
 }
 ```
 
-`getArea()` cung cấp thuộc tính suy ra từ hai field. Không có field `area` để một pointcut chọn theo thao tác đọc `area`. Tương tự, một setter có thể cập nhật nhiều field, gửi sự kiện hoặc từ chối ghi. Chặn lời gọi getter/setter và chặn bytecode đọc/ghi field vì vậy **không thể thay thế nhau một cách máy móc**.
+`getArea()` provides a property derived from two fields. There is no `area` field for a pointcut to select on reading `area`. Likewise, a setter might update multiple fields, emit events, or reject the write. Intercepting getter/setter calls and intercepting field read/write bytecode therefore **cannot be substituted mechanically for each other**.
 
-### 2.2. Đọc và ghi là hai hành vi khác nhau
+### 2.2. Reading and Writing Are Two Different Behaviors
 
-| Trường hợp | Ví dụ | Hành vi quan sát |
+| Case | Example | Observed behavior |
 | --- | --- | --- |
-| Đọc field | `int x = device.temperature;` | Lấy giá trị hiện tại của field |
-| Ghi field | `device.temperature = 25;` | Đưa một giá trị mới vào field |
-| Gọi getter | `int x = device.getTemperature();` | Chạy phương thức, có thể bao gồm một hay nhiều lần đọc field |
-| Gọi setter | `device.setTemperature(25);` | Chạy phương thức, có thể kiểm tra, biến đổi rồi ghi field |
-| Đọc thuộc tính tính toán | `rectangle.getArea();` | Chạy logic tính giá trị, không đòi hỏi field cùng tên |
+| Field read | `int x = device.temperature;` | Retrieves the field's current value |
+| Field write | `device.temperature = 25;` | Stores a new value into the field |
+| Getter call | `int x = device.getTemperature();` | Runs the method, which may include one or more field reads |
+| Setter call | `device.setTemperature(25);` | Runs the method, which may validate, transform, and then write the field |
+| Computed property read | `rectangle.getArea();` | Runs calculation logic, without requiring a matching field |
 
-Với Java, một biểu thức có cả đọc và ghi như `counter.value++` thường cần **đọc giá trị hiện tại rồi ghi giá trị mới**. Nếu mô hình và điểm biến đổi tương ứng hỗ trợ cả hai, một câu lệnh nguồn có thể tạo **hơn một điểm can thiệp**. Không nên đếm số sự kiện bằng số dòng mã.
+In Java, an expression that both reads and writes like `counter.value++` usually needs to **read the current value and then write the new value**. If the model and corresponding transformation points support both, a single source statement can produce **more than one join point**. Do not count events by counting lines of code.
 
-## 3. Điểm đọc/ghi trong mô hình AOP
+## 3. Read/Write Points in an AOP Model
 
-### 3.1. Join point: điểm có thể can thiệp
+### 3.1. Join Point: A Point That Can Be Advised
 
-**Join point** là vị trí thực thi được mô hình AOP nhận diện và cho phép gắn hành vi bổ sung. Với một cơ chế hỗ trợ truy cập trường, nó có thể bao gồm:
+A **join point** is an execution point recognized by the AOP model that allows attaching additional behavior. For a mechanism supporting field access, it may include:
 
-- **Field get:** thời điểm mã đang lấy một giá trị từ field.
-- **Field set:** thời điểm mã đang gán giá trị cho field.
-- Các loại điểm khác, nếu công nghệ hỗ trợ, như thực thi phương thức, tạo đối tượng, xử lý ngoại lệ.
+- **Field get:** the point where code is retrieving a value from a field.
+- **Field set:** the point where code is assigning a value to a field.
+- Other point kinds, if supported by the technology, such as method execution, object creation, and exception handling.
 
-Không nên suy luận rằng một công nghệ hỗ trợ field get thì tự động hỗ trợ mọi dạng quan sát đọc trạng thái. Chẳng hạn, một lời gọi reflection, một thao tác native, một truy cập qua phương thức đặc biệt hoặc một đường thực thi không nằm trong phạm vi biến đổi có thể có quy tắc khác. **Tập join point do cơ chế AOP và cách weaving xác định**, không chỉ do cú pháp Java.
+Do not infer that a technology supporting field get automatically supports every form of state-read observation. For instance, a reflection call, a native operation, access via a special method, or an execution path outside the transformation scope may follow different rules. **The set of join points is determined by the AOP mechanism and weaving approach**, not just by Java syntax.
 
-### 3.2. Pointcut: chọn những thao tác nào
+### 3.2. Pointcut: Selecting Which Operations
 
-**Pointcut** là quy tắc chọn join point. Với truy cập field, một pointcut có thể dựa trên:
+A **pointcut** is a rule for selecting join points. For field access, a pointcut can be based on:
 
-- Tên field, kiểu dữ liệu, lớp khai báo và phạm vi lớp/gói;
-- Field tĩnh hoặc thuộc đối tượng, nếu mô hình cho phép phân biệt;
-- Thao tác đọc hay ghi;
-- Ngữ cảnh của đường thực thi, đối tượng đang được truy cập hoặc những điều kiện động được cơ chế hỗ trợ;
-- Quy tắc loại trừ mã của chính khía cạnh và các phần không cần quan sát.
+- Field name, data type, declaring class, and class/package scope;
+- Static or instance fields, if the model distinguishes them;
+- Read or write operation;
+- Execution-path context, the accessed object, or dynamic conditions supported by the mechanism;
+- Exclusion rules for the aspect's own code and parts that need no observation.
 
-Pointcut quá rộng như “mọi truy cập mọi field” có thể tạo lượng advice rất lớn và dễ quan sát cả trạng thái nội bộ của thư viện. Pointcut quá hẹp có thể bỏ sót đường ghi quan trọng. Tốt hơn nên xác định rõ **field nào**, **thao tác nào** và **ở ranh giới nào** thực sự cần chính sách.
+An overly broad pointcut like "every access to every field" can generate huge advice volume and easily observe internal library state. An overly narrow pointcut can miss important write paths. It is better to specify clearly **which fields**, **which operations**, and **at which boundaries** a policy is truly needed.
 
-### 3.3. Advice: hành vi cần kết hợp
+### 3.3. Advice: Behavior to Combine
 
-**Advice** là hành vi được thực hiện tại điểm đã chọn, ví dụ:
+**Advice** is behavior executed at the selected point, for example:
 
-| Kiểu advice | Khi áp dụng vào đọc/ghi | Điểm cần lưu ý |
+| Advice kind | When applied to read/write | Points to note |
 | --- | --- | --- |
-| Trước (before) | Ghi nhận sắp đọc hoặc sắp ghi | Với ghi, việc “sắp ghi” chưa chứng minh gán đã thành công |
-| Sau thành công (after returning) | Ghi nhận thao tác đã kết thúc bình thường | Chỉ phản ánh kết quả theo đường thành công, không phải mọi nhánh lỗi |
-| Sau lỗi (after throwing) | Theo dõi ngoại lệ liên quan điểm truy cập | Truy cập field đơn giản có ít đường lỗi hơn một phương thức nghiệp vụ |
-| Cuối cùng (after/finally) | Thu dọn bối cảnh đo đạc trên nhiều nhánh | Ngữ nghĩa chính xác phụ thuộc mô hình advice |
-| Bao quanh (around) | Có thể điều phối thao tác đọc/ghi hoặc kết quả | Có nguy cơ ngăn thao tác, đổi giá trị, thực hiện lặp hoặc gây lỗi |
+| Before | Records an impending read or impending write | For writes, "about to write" does not prove the assignment succeeded |
+| After returning | Records that the operation completed normally | Reflects only the success outcome, not every error branch |
+| After throwing | Tracks exceptions related to the access point | Simple field accesses have fewer error paths than business methods |
+| After / finally | Cleans up measurement context across branches | Exact semantics depend on the advice model |
+| Around | Can coordinate the read/write operation or its result | Risks blocking the operation, altering values, repeating execution, or causing errors |
 
-Một số công nghệ chỉ hỗ trợ một tập con kiểu advice cho từng loại điểm nối hoặc có quy tắc ràng buộc kiểu kết quả/đối số. Không giả định mọi advice đều hợp lệ với mọi field.
+Some technologies support only a subset of advice kinds per join point type or impose constraints on return/argument types. Do not assume every advice is valid on every field.
 
-### 3.4. Weaving: biến quy tắc thành hành vi thực
+### 3.4. Weaving: Turning Rules Into Actual Behavior
 
-Một mô tả pointcut và advice không tự nhiên làm mọi phép đọc/ghi trong chương trình được giám sát. **Weaving** kết hợp khía cạnh vào chương trình sao cho tại những điểm được hỗ trợ, hành vi bổ sung chạy đúng chỗ.
+A pointcut and advice specification does not magically cause every read/write in the program to be monitored. **Weaving** combines the aspect into the program so that at supported points, the extra behavior runs in the right place.
 
-Một số công cụ biến đổi mã nguồn hoặc bytecode tại giai đoạn biên dịch/sau biên dịch; một số cho phép biến đổi trước khi JVM định nghĩa lớp; một số chỉ tổ chức các bộ chặn lời gọi quanh đối tượng. Những lựa chọn này ảnh hưởng trực tiếp đến việc field get/set có được quan sát hay không.
+Some tools transform source or bytecode at compile time or post-compile; some allow transformation before the JVM defines classes; some only organize call interceptors around objects. These choices directly affect whether field get/set operations are observable.
 
-## 4. Khi field get/set là join point, chuyện gì xảy ra?
+## 4. When Field Get/Set Are Join Points, What Happens?
 
-Giả sử một chương trình có:
+Suppose a program has:
 
 ```java
 class Meter {
@@ -146,68 +146,68 @@ meter.reading = 42;
 int current = meter.reading;
 ```
 
-Đây là **đoạn mã minh họa**, không phải một tệp chạy độc lập.
+This is an **illustrative code snippet**, not a standalone runnable file.
 
-Nếu công cụ có thể can thiệp vào truy cập trường và pointcut chọn đúng `Meter.reading`, quy tắc được hiểu theo ý tưởng:
+If the tool can intervene on field access and the pointcut selects `Meter.reading`, the rule can be understood conceptually as:
 
 ```text
 meter.reading = 42
          |
          v
-[Pointcut có chọn field set của Meter.reading?]
+[Does pointcut select field set of Meter.reading?]
          |
-        Có
-         |
-         v
-[Advice trước ghi, nếu có]
+        Yes
          |
          v
-[Thao tác ghi giá trị 42]
+[Before-write advice, if any]
          |
          v
-[Advice sau ghi, nếu có]
+[Operation writing value 42]
+         |
+         v
+[After-write advice, if any]
 
 int current = meter.reading
                    |
                    v
-[Pointcut có chọn field get của Meter.reading?]
+[Does pointcut select field get of Meter.reading?]
                    |
-                  Có
-                   |
-                   v
-[Advice trước đọc, nếu có]
+                  Yes
                    |
                    v
-[Thao tác lấy giá trị]
+[Before-read advice, if any]
                    |
                    v
-[Advice sau đọc, nếu có]
+[Operation retrieving value]
+                   |
+                   v
+[After-read advice, if any]
 ```
 
-Một lớp biến đổi bytecode có thể chèn lệnh phục vụ advice quanh chính các lệnh truy cập field tương ứng. Điều đó khác với việc yêu cầu tất cả người gọi viết `audit(...)` thủ công.
+A bytecode transformation layer can insert instructions serving advice right around the corresponding field-access instructions. That differs from requiring all callers to write `audit(...)` manually.
 
-### 4.1. Field read và giá trị quan sát được
+### 4.1. Field Read and the Observed Value
 
-Khi một thao tác đọc đã có kết quả, **after returning** có thể giúp quan sát giá trị trả về *nếu công nghệ hỗ trợ kết nối kết quả vào advice*. Nhưng giá trị ấy không nhất thiết là “giá trị mới nhất trên toàn hệ thống” trong môi trường nhiều luồng; cách nhìn thấy giá trị còn phụ thuộc mô hình bộ nhớ.
+Once a read has produced a result, **after returning** can help observe the returned value *if the technology supports binding the result into advice*. However, that value is not necessarily the "latest value system-wide" in a multithreaded environment; visibility depends on the memory model.
 
-Nếu **around advice** được phép thay kết quả của phép đọc, chương trình có thể nhìn thấy giá trị khác với giá trị thực đang lưu. Đây là thay đổi có thể ảnh hưởng quy tắc nghiệp vụ và bất biến, không còn là quan sát thuần túy.
+If **around advice** is permitted to replace the result of a read, the program can observe a value different from what is actually stored. That is a change capable of affecting business rules and invariants, no longer pure observation.
 
-### 4.2. Field write và trạng thái trước/sau
+### 4.2. Field Write and Before/After State
 
-Trước khi ghi, một advice có thể thấy thông tin về field, đối tượng hoặc giá trị định ghi **nếu điểm nối và cơ chế hỗ trợ truyền dữ liệu đó**. Tuy nhiên:
+Before writing, advice may see information about the field, object, or value about to be written **if the join point and mechanism support passing that data**. However:
 
-- Giá trị định ghi chưa chắc trở thành giá trị đã lưu: thao tác có thể bị chặn, lỗi hoặc biến đổi;
-- Đọc lại field để tìm giá trị cũ có thể làm nảy sinh **một join point đọc khác**, dẫn đến ghi log lặp hoặc vòng lặp nếu không loại trừ;
-- Trong môi trường đồng thời, đọc “giá trị cũ” ở một thời điểm rồi so sánh với “giá trị mới” ở thời điểm khác **không bảo đảm hai giá trị tạo thành một chuyển trạng thái nguyên tử**;
-- Một advice chạy sau thao tác ghi không tự biến thao tác thành một giao dịch có thể hoàn tác.
+- The intended value is not guaranteed to become the stored value: the operation may be blocked, fail, or be transformed;
+- Re-reading the field to look up the old value can trigger **another read join point**, leading to duplicate logging or infinite recursion unless excluded;
+- In concurrent environments, reading the "old value" at one moment and comparing it with the "new value" at another **does not guarantee the two values form an atomic state transition**;
+- Advice running after a write does not automatically turn the operation into a rollbackable transaction.
 
-Nếu cần sự kiện “trạng thái đã chuyển chính xác từ A sang B”, hãy xác định thao tác cập nhật nguyên tử hoặc ranh giới nghiệp vụ tạo sự kiện đó. Một quan sát field set đơn thuần chưa cung cấp toàn bộ cam kết này.
+If you need an event meaning "state transitioned cleanly from A to B", identify the atomic update operation or business boundary producing that event. Observing a raw field set alone does not provide that full guarantee.
 
-### 4.3. Cùng một trạng thái có nhiều đường truy cập
+### 4.3. The Same State Can Have Multiple Access Paths
 
-Một field riêng tư có thể được ghi trong constructor, setter, phương thức nội bộ, hoặc qua cơ chế truy cập đặc biệt. Trường hợp nào phát sinh join point và thực sự được weaving phải được xác minh.
+A private field may be written in a constructor, setter, internal method, or via a special access mechanism. Which cases produce join points and are actually woven must be verified.
 
-Chẳng hạn:
+For instance:
 
 ```java
 class Account {
@@ -227,33 +227,33 @@ class Account {
 }
 ```
 
-Trong đoạn trên, `deposit` thường có cả đọc và ghi `balance`; constructor có ghi; phương thức `balance()` có đọc. Nếu bộ weaving chọn thao tác field get/set và có quyền biến đổi mã tương ứng, có thể có nhiều điểm can thiệp. Nếu cơ chế chỉ quan sát lời gọi `deposit()` hay `balance()`, đó là **điểm can thiệp phương thức**, với khả năng bao quát khác.
+Above, `deposit` typically involves both reading and writing `balance`; the constructor involves a write; `balance()` involves a read. If the weaver selects field get/set operations and has authority to transform the corresponding code, multiple join points can exist. If the mechanism only observes calls to `deposit()` or `balance()`, those are **method join points**, with different coverage.
 
-## 5. Phân biệt hai đường kỹ thuật: field weaving và proxy getter/setter
+## 5. Distinguishing Two Technical Approaches: Field Weaving vs. Getter/Setter Proxies
 
-| Tiêu chí | Field get/set weaving (khi hỗ trợ) | Chặn getter/setter qua proxy/interceptor |
+| Criterion | Field get/set weaving (when supported) | Intercepting getter/setter via proxy/interceptor |
 | --- | --- | --- |
-| Điểm được chọn | Thao tác đọc/ghi một field trong phần mã có thể can thiệp | Lời gọi phương thức như `getValue()` hoặc `setValue(...)` |
-| Người gọi trực tiếp truy cập field | Có thể được can thiệp nếu đường bytecode đó đã được kết hợp và được hỗ trợ | Không đi qua getter/setter nên không bị proxy getter/setter quan sát |
-| Tự gọi phương thức trong đối tượng | Field access bên trong có thể được can thiệp khi mã chứa access đã được biến đổi | Lời gọi qua `this` thường không đi qua proxy ngoài |
-| Getter tính toán giá trị | Không có field logic tương ứng thì không tồn tại field get để chọn | Vẫn có thể quan sát lời gọi getter |
-| Phạm vi kỹ thuật | Thường đòi hỏi cơ chế weaving sửa mã/bytecode trong phạm vi hỗ trợ | Có thể tổ chức động theo đối tượng đại diện hoặc chuỗi bộ chặn |
-| Ngữ nghĩa | Quan sát một truy cập lưu trữ cụ thể | Quan sát một thao tác do API của đối tượng định nghĩa |
-| Rủi ro thường gặp | Quá nhiều join point, hiệu năng, recursion, bỏ sót đường truy cập không biến đổi | Đường gọi bypass, proxy khác identity, setter không ghi đúng một field |
+| Selected point | Read/write operations on a field in code that can be transformed | Method calls such as `getValue()` or `setValue(...)` |
+| Caller accessing field directly | Can be intercepted if that bytecode path was woven and is supported | Does not go through getter/setter, so unobserved by a getter/setter proxy |
+| Self-invocation within the object | Internal field access can be intercepted when the code containing the access is transformed | Calls via `this` usually bypass an outer proxy |
+| Computed getter | Without a corresponding backing field, no field get exists to select | Can still observe the getter call |
+| Technical scope | Usually requires code/bytecode weaving within supported scope | Can be organized dynamically via proxy objects or interceptor chains |
+| Semantics | Observes a specific storage access | Observes an operation defined by the object's API |
+| Common risks | Too many join points, performance, recursion, missed untransformed access paths | Bypassed call paths, proxy identity differences, setter not writing just one field |
 
-**Không đồng nhất** “phương thức `getX()` được gọi” với “field `x` đã được đọc”. Một getter có thể trả về hằng số, tính toán, đọc bộ nhớ đệm, gọi dịch vụ khác hoặc ném lỗi; một setter có thể từ chối gán hoặc thay đổi nhiều field.
+**Do not equate** "method `getX()` was called" with "field `x` was read". A getter can return a constant, compute a value, read a cache, call another service, or throw an error; a setter can reject an assignment or update multiple fields.
 
-### 5.1. Một giới hạn căn bản của JDK dynamic proxy
+### 5.1. A Fundamental Limitation of JDK Dynamic Proxy
 
-Trong Java, JDK dynamic proxy thông thường nhận cuộc gọi **qua những phương thức giao diện**. Nó không tự can thiệp lệnh `obj.field`, `obj.field = value`, constructor hay toàn bộ hành vi nội bộ của lớp đích.
+In Java, a standard JDK dynamic proxy receives calls **through interface methods**. It does not automatically intercept `obj.field`, `obj.field = value`, constructors, or all internal behavior of the target class.
 
-Vì vậy một ví dụ chỉ sử dụng proxy cho getter/setter **không phải bằng chứng đã weaving các điểm field get/set**. Ta có thể học cách tách hành vi quan sát từ proxy, nhưng phải diễn giải chính xác lớp hành vi đang được quan sát.
+Therefore, an example using only a proxy for getters/setters **is not proof of weaving field get/set join points**. We can learn how to separate observation behavior using a proxy, but we must accurately interpret which behavioral layer is being observed.
 
-## 6. Ví dụ Java 17 chạy được: quan sát truy cập qua getter/setter
+## 6. Runnable Java 17 Example: Observing Access Through Getters/Setters
 
-Ví dụ dùng JDK dynamic proxy để minh họa một phương án **theo dõi truy cập thuộc tính qua API phương thức**. Phần dữ liệu thật vẫn nằm trong lớp `Score`, còn lớp bọc chỉ ghi nhận hoạt động. Ví dụ không yêu cầu thư viện ngoài JDK.
+This example uses a JDK dynamic proxy to illustrate one approach to **tracking property access via method APIs**. The real data still lives in `Score`, while the wrapper merely records activity. The example requires no libraries beyond the JDK.
 
-Lưu vào tệp `PropertyAccessDemo.java`:
+Save to file `PropertyAccessDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -277,7 +277,7 @@ public class PropertyAccessDemo {
         @Override
         public void setScore(int next) {
             if (next < 0) {
-                throw new IllegalArgumentException("Điểm phải không âm");
+                throw new IllegalArgumentException("Score must be non-negative");
             }
             score = next;
         }
@@ -330,61 +330,61 @@ public class PropertyAccessDemo {
         Score real = new Score();
         ScorePort observed = observe(real);
 
-        System.out.println("Điểm ban đầu: " + observed.getScore());
+        System.out.println("Initial score: " + observed.getScore());
         observed.setScore(12);
-        System.out.println("Điểm mới: " + observed.getScore());
+        System.out.println("New score: " + observed.getScore());
 
         try {
             observed.setScore(-1);
         } catch (IllegalArgumentException ex) {
-            System.out.println("Lỗi: " + ex.getMessage());
+            System.out.println("Error: " + ex.getMessage());
         }
 
-        System.out.println("Đọc trực tiếp: " + real.getScore());
+        System.out.println("Direct read: " + real.getScore());
     }
 }
 ```
 
-Biên dịch và chạy bằng Java 17 hoặc mới hơn:
+Compile and run with Java 17 or newer:
 
 ```bash
 javac PropertyAccessDemo.java
 java PropertyAccessDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 [READ] begin
 [READ] ok
-Điểm ban đầu: 10
+Initial score: 10
 [WRITE] requested=12
 [WRITE] ok
 [READ] begin
 [READ] ok
-Điểm mới: 12
+New score: 12
 [WRITE] requested=-1
 [WRITE] rejected
-Lỗi: Điểm phải không âm
-Đọc trực tiếp: 12
+Error: Score must be non-negative
+Direct read: 12
 ```
 
-**Giải thích chính xác cơ chế:**
+**Exact explanation of the mechanism:**
 
-1. `Score` sở hữu trạng thái và **bất biến nghiệp vụ**: điểm không được âm. Proxy không thay đổi quy tắc này.
-2. `observe(real)` tạo đối tượng đại diện. Người gọi sử dụng `observed` sẽ đi qua logic ghi nhận trước và sau lời gọi getter/setter.
-3. `method.invoke(...)` dùng reflection chuyển lời gọi tới đối tượng thật. `InvocationTargetException` được bóc để giữ lại ngoại lệ `IllegalArgumentException` do `Score.setScore` ném ra.
-4. Việc ghi thất bại in `[WRITE] rejected`, và lỗi vẫn đến người gọi. Giá trị trong `Score` giữ nguyên `12`; lần đọc trực tiếp cuối cho thấy điều đó.
-5. `real.getScore()` gọi trực tiếp đối tượng đích nên không đi qua proxy, vì vậy **không phát sinh** dòng `[READ]`. Đây là ranh giới can thiệp của proxy; không phải lỗi trong ví dụ.
-6. Ở đây các pointcut đơn giản được mô phỏng bằng tên phương thức; ví dụ **không chặn trực tiếp lệnh đọc/ghi field `score`**.
+1. `Score` owns the state and **business invariant**: score must not be negative. The proxy does not alter this rule.
+2. `observe(real)` creates a proxy object. Callers using `observed` pass through logging logic before and after getter/setter calls.
+3. `method.invoke(...)` uses reflection to forward the call to the real object. `InvocationTargetException` is unwrapped to preserve the `IllegalArgumentException` thrown by `Score.setScore`.
+4. The failed write prints `[WRITE] rejected`, and the error still reaches the caller. The value inside `Score` remains `12`; the final direct read shows this.
+5. `real.getScore()` calls the target object directly and bypasses the proxy, so it **does not emit** `[READ]` lines. This is the proxy's interception boundary, not a bug in the example.
+6. Here simple pointcuts are simulated by method names; the example **does not directly intercept reads/writes of the `score` field**.
 
-Trong ứng dụng thật, ghi mọi giá trị thuộc tính vào log có thể để lộ thông tin nhạy cảm. Các thông tin như mật khẩu, token, dữ liệu cá nhân hoặc khóa bí mật phải được loại bỏ hay che chắn theo chính sách thích hợp.
+In real applications, logging every property value can expose sensitive data. Information such as passwords, tokens, personal data, or secret keys must be excluded or masked according to an appropriate policy.
 
-## 7. Ví dụ mô hình có field join point: cú pháp AspectJ để đối chiếu
+## 7. Example of a Model With Field Join Points: AspectJ Syntax for Comparison
 
-Để nhìn thấy **một công nghệ thực sự biểu đạt điểm đọc/ghi field**, ta có thể dùng cú pháp khía cạnh của AspectJ như một ví dụ cụ thể. Cú pháp `get(...)` và `set(...)` trong phần này thuộc **mô hình điểm nối của AspectJ**; đó không phải cú pháp Java tiêu chuẩn và không phải cam kết mọi hệ AOP đều hỗ trợ.
+To see **a technology that actually expresses field read/write points**, we can look at AspectJ aspect syntax as a concrete example. The `get(...)` and `set(...)` syntax in this section belongs to **AspectJ's join point model**; it is not standard Java syntax and does not imply every AOP system supports it.
 
-Mã đối tượng đích, tệp `FieldDemo.java`:
+Target class code, file `FieldDemo.java`:
 
 ```java
 public class FieldDemo {
@@ -398,7 +398,7 @@ public class FieldDemo {
 }
 ```
 
-Khía cạnh, tệp `ScoreFieldAspect.aj`:
+Aspect, file `ScoreFieldAspect.aj`:
 
 ```java
 public aspect ScoreFieldAspect {
@@ -412,7 +412,7 @@ public aspect ScoreFieldAspect {
 }
 ```
 
-Đây là **hai tệp dùng bộ biên dịch/weaver AspectJ phù hợp**, không phải chương trình có thể biên dịch `ScoreFieldAspect.aj` bằng `javac` thông thường. Nếu khía cạnh được weaving vào đúng các thao tác trong `FieldDemo.main`, đầu ra là:
+These are **two files for a compatible AspectJ compiler/weaver**, not a program where `ScoreFieldAspect.aj` can be compiled with ordinary `javac`. If the aspect is woven into the corresponding operations in `FieldDemo.main`, the output is:
 
 ```text
 [FIELD] set
@@ -420,157 +420,157 @@ public aspect ScoreFieldAspect {
 Score=7
 ```
 
-Nếu chỉ biên dịch và chạy `FieldDemo.java` bằng Java thuần, không có bước weaving, đầu ra chỉ là:
+If you only compile and run `FieldDemo.java` with plain Java without the weaving step, the output is simply:
 
 ```text
 Score=7
 ```
 
-Điểm cần quan sát: `example.score = 7` là một lần **ghi field trực tiếp**, còn `example.score` trong phép in là **đọc field trực tiếp**. Ở ví dụ này, việc chọn chúng dựa vào kiểu field và lớp khai báo, không dựa vào tên getter/setter. `public` được dùng để ví dụ ngắn, **không phải khuyến nghị công khai trạng thái đối tượng** trong thiết kế thông thường.
+Point to observe: `example.score = 7` is a **direct field write**, and `example.score` in the print expression is a **direct field read**. In this example, selecting them relies on the field type and declaring class, not getter/setter names. `public` is used to keep the example short, **not as a recommendation to expose object state publicly** in normal design.
 
-### 7.1. Cần điều kiện nào để ví dụ field weaving có hiệu lực?
+### 7.1. What Conditions Are Needed for Field Weaving to Take Effect?
 
-- Có bộ weaving thực sự hiểu và hỗ trợ loại join point `get`/`set`;
-- Đã cung cấp aspect và mã chứa thao tác truy cập vào đúng quy trình kết hợp;
-- Điểm truy cập được công cụ nhận diện và không bị loại trừ theo cấu hình;
-- Artifact hoặc lớp đã được kết hợp là bản chương trình thật sự được chạy.
+- A weaver that actually understands and supports `get`/`set` join point kinds;
+- Supplying both the aspect and the code containing the access operations to the proper weaving pipeline;
+- The access point being recognized by the tool and not excluded by configuration;
+- The woven artifact or classes actually being what runs.
 
-Không nên gán đầu ra `[FIELD]...` cho Java/JVM mặc định: chính **cơ chế aspect** tạo ra hành vi bổ sung này.
+Do not attribute the `[FIELD]...` output to default Java/JVM behavior: it is **the aspect mechanism** that produces this extra behavior.
 
-### 7.2. Điều gì không được suy ra từ ví dụ?
+### 7.2. What Must Not Be Inferred From the Example?
 
-Ví dụ không chứng minh mọi lệnh reflection, `VarHandle`, lệnh native hoặc truy cập do thư viện bên ngoài sinh ra đều phát sinh cùng các join point. Nó cũng không chứng minh mọi bộ weaving đều có quyền sửa mọi lớp, mọi module hoặc mọi đoạn bytecode.
+The example does not prove that every reflection call, `VarHandle`, native operation, or access generated by external libraries emits the same join points. Nor does it prove that every weaver has permission to modify every class, module, or bytecode segment.
 
-Một số cơ chế kết hợp mã có thể chặn các lệnh đọc/ghi field trong bytecode đã được weaving; một cơ chế chỉ bọc phương thức sẽ không tự đạt khả năng đó. **Phạm vi can thiệp phải được kiểm chứng bằng đường chạy thực tế của công cụ được chọn.**
+Some weaving mechanisms can intercept field read/write instructions inside woven bytecode; a mechanism that only wraps methods will not gain that capability automatically. **Interception scope must be verified along the actual execution path of the chosen tool.**
 
-## 8. Áp dụng vào những mối quan tâm nào?
+## 8. Which Concerns Should This Be Applied To?
 
-Không phải mọi phép đọc/ghi thuộc tính đều có ý nghĩa như nhau. Việc chọn AOP hợp lý khi một **chính sách cắt ngang** cần áp dụng nhất quán ở nhiều điểm, còn bất biến và quy tắc nghiệp vụ vẫn có chỗ sở hữu rõ ràng.
+Not every property read/write carries the same meaning. Choosing AOP makes sense when a **cross-cutting policy** needs to apply consistently across many points, while invariants and business rules retain clear ownership.
 
-| Nhu cầu | Có thể làm bằng advice khi hỗ trợ | Giới hạn cần giữ |
+| Need | What advice can do when supported | Limits to maintain |
 | --- | --- | --- |
-| Đếm số lần đọc một nhóm field để phân tích hiệu năng | Tăng bộ đếm mỗi lần field get được quan sát | Không suy ra số lần đọc vật lý từ bộ nhớ/JIT hoặc mọi đường truy cập |
-| Theo dõi truy cập trạng thái nhạy cảm | Ghi loại thao tác và bối cảnh tối thiểu | Không ghi giá trị bí mật; cần kiểm soát quyền ở ranh giới đáng tin cậy |
-| Chẩn đoán thay đổi trạng thái | Ghi dấu vết lúc field set | Không tự bảo đảm giao dịch hoặc sự kiện nghiệp vụ đã xác nhận |
-| Thực thi một chính sách kỹ thuật tại nhiều setter | Chặn lời gọi setter trong phạm vi được chọn | Không thay bất biến miền nghiệp vụ hoặc bỏ sót đường ghi khác |
-| Đo tần suất truy cập | Ghi số lượng, lớp/field, khoảng thời gian | Tránh overhead lớn và quan sát trùng |
-| Thu thập sự kiện vận hành | Phát thông tin kỹ thuật từ điểm đã hỗ trợ | Bảo vệ độ tin cậy và tránh làm thao tác chính hỏng vì log |
+| Count reads of a group of fields for performance analysis | Increment a counter on each observed field get | Do not infer physical memory/JIT reads or every access path |
+| Audit access to sensitive state | Log operation type and minimal context | Do not log secret values; enforce authorization at trusted boundaries |
+| Diagnose state changes | Record traces at field set | Does not guarantee a committed transaction or confirmed business event |
+| Enforce a technical policy across many setters | Intercept setter calls within selected scope | Do not replace domain invariants or miss other write paths |
+| Measure access frequency | Record counts, class/field, time intervals | Avoid heavy overhead and duplicate observation |
+| Collect operational events | Emit technical telemetry from supported points | Protect reliability and avoid failing the main operation because of logging |
 
-### 8.1. Phân biệt kiểm tra miền nghiệp vụ với quan sát kỹ thuật
+### 8.1. Distinguishing Domain Validation From Technical Observation
 
-Ví dụ “số dư không được âm” là bất biến cần được bảo vệ bởi phần sở hữu dữ liệu, giao dịch hoặc ranh giới miền nghiệp vụ thích hợp. Đưa điều kiện này **chỉ vào field-set advice** có thể không đủ nếu có đường ghi ngoài phạm vi weaving, đặc biệt khi dữ liệu còn thay đổi trong cơ sở dữ liệu hoặc hệ thống khác.
+For example, "balance must not be negative" is an invariant that belongs in the owner of the data, transaction, or appropriate domain boundary. Putting this check **only in field-set advice** can be insufficient if there are write paths outside weaving scope, especially when data also changes in a database or external system.
 
-Ngược lại, việc đếm số lần truy cập cho mục đích theo dõi vận hành là ứng viên tự nhiên cho một hành vi cắt ngang, với điều kiện chi phí và việc chọn đúng điểm được kiểm soát.
+Conversely, counting accesses for operational monitoring is a natural candidate for a cross-cutting behavior, provided cost and exact point selection are controlled.
 
-### 8.2. Ghi nhận field set không đồng nghĩa sự kiện nghiệp vụ
+### 8.2. Recording a Field Set Does Not Equal a Business Event
 
-Một nghiệp vụ “đơn hàng chuyển sang đã thanh toán” thường cần thông tin danh tính đơn hàng, khoản tiền, trạng thái giao dịch, thời điểm xác nhận và độ tin cậy của việc phát sự kiện. Một field có thể được gán nhiều lần khi dựng, khôi phục hoặc sao chép đối tượng. Do đó `set(status)` ở cấp bộ nhớ không nhất thiết là **sự kiện chuyển trạng thái đã hoàn tất**.
+A business event "order transitioned to paid" normally requires order identity, payment amount, transaction status, confirmation timestamp, and reliable event publication. A field might be assigned several times while constructing, restoring, or copying an object. Thus a memory-level `set(status)` is not necessarily a **completed state-transition event**.
 
-Để phát sự kiện nghiệp vụ chính xác, hãy xuất phát từ thao tác miền nghiệp vụ hoặc ranh giới giao dịch đáng tin, rồi dùng khía cạnh cho phần hạ tầng phù hợp nếu cần.
+To emit accurate business events, originate from the domain operation or a trusted transaction boundary, using aspects only for suitable infrastructure concerns if needed.
 
-## 9. Trường hợp nâng cao và các giới hạn khó nhận thấy
+## 9. Advanced Cases and Subtle Limitations
 
-### 9.1. Đọc/ghi field `final`, bất biến và khởi tạo
+### 9.1. Reading/Writing `final` Fields, Immutability, and Initialization
 
-Một field `final` có quy tắc gán theo ngôn ngữ và quá trình khởi tạo riêng. Một khía cạnh quan sát không nên mặc định có thể **thay một thao tác ghi bất biến** hoặc sửa field sau khi xây dựng đối tượng. Kể cả khi một công cụ báo có thể chọn điểm ghi trong giai đoạn khởi tạo, quyền thay đổi kết quả vẫn bị giới hạn bởi ngữ nghĩa Java và khả năng của bộ weaving.
+A `final` field follows specific language assignment and initialization rules. An observation aspect should not assume it can **alter an immutable write** or modify the field after object construction. Even if a tool reports it can select a write point during initialization, authority to change the outcome remains constrained by Java semantics and the weaver's capabilities.
 
-Với đối tượng bất biến, các giá trị thường được thiết lập một lần rồi chỉ được đọc; việc ghi log mọi lần đọc có thể gây chi phí lớn mà không cung cấp thông tin nghiệp vụ mới.
+For immutable objects, values are typically set once and thereafter only read; logging every read can incur heavy cost without adding new business insight.
 
-### 9.2. Trường `static`, trạng thái dùng chung và số lượng sự kiện
+### 9.2. `static` Fields, Shared State, and Event Volume
 
-Field `static` thuộc về lớp, không thuộc từng instance. Nếu pointcut chọn cả các truy cập `static`, bối cảnh join point có thể không có đối tượng nhận cụ thể. Advice không nên giả định luôn tìm được `this` hay đối tượng đích.
+A `static` field belongs to the class, not to individual instances. If a pointcut also selects `static` accesses, the join point context may have no specific receiver object. Advice should not assume `this` or a target object is always present.
 
-Một field được đọc trong vòng lặp lớn cũng có thể tạo **rất nhiều lần thực thi advice**. Nếu mỗi lần còn ghi log đồng bộ hoặc truy cập mạng, chính chính sách theo dõi có thể làm thay đổi rõ hiệu năng.
+A field read inside a large loop can also trigger **a very large number of advice executions**. If each invocation performs synchronous logging or network calls, the monitoring policy itself can visibly alter performance.
 
-### 9.3. Đồng thời, `volatile` và Java Memory Model
+### 9.3. Concurrency, `volatile`, and the Java Memory Model
 
-Một truy cập field được quan sát bằng advice không tự thay đổi tính nguyên tử hoặc quy tắc hiển thị bộ nhớ của phép đọc/ghi gốc. Với field thường, luồng khác có thể không thấy cập nhật như mong đợi nếu chương trình thiếu quan hệ đồng bộ đúng. Với `volatile`, Java quy định những bảo đảm nhìn thấy và thứ tự nhất định, nhưng **`count++` vẫn không phải phép tăng nguyên tử** chỉ vì field là `volatile`.
+A field access observed by advice does not automatically change the atomicity or memory-visibility rules of the underlying read/write. With a normal field, other threads may not see updates as expected if the program lacks proper synchronization relationships. With `volatile`, Java defines specific visibility and ordering guarantees, yet **`count++` is still not an atomic increment** merely because the field is `volatile`.
 
-Một advice định “đọc cũ rồi ghi mới” ở hai thời điểm không tự khóa được các luồng khác; số đo có thể không tạo thành ảnh chụp trạng thái nhất quán. Khi cần bất biến đồng thời, hãy dùng cấu trúc phù hợp như khóa, thao tác nguyên tử hoặc điều phối giao dịch, tùy miền vấn đề.
+Advice attempting to "read old then write new" across two moments does not automatically lock other threads; the measurements may fail to form a consistent snapshot of state. When concurrent invariants are needed, use appropriate constructs such as locks, atomic operations, or transaction coordination depending on the problem domain.
 
-### 9.4. Advice tự đọc/ghi cùng field
+### 9.4. Advice Reading/Writing the Same Field
 
-Xét một advice cho mọi lần đọc `x`, rồi bên trong advice lại đọc `x` để ghi log. Nếu thao tác bên trong cũng khớp pointcut và được weaving, advice có thể tiếp tục gọi chính nó.
+Consider advice on every read of `x` that inside the advice reads `x` again to log it. If the inner operation also matches the pointcut and is woven, the advice can recursively invoke itself.
 
-Cách phòng tránh có thể gồm:
+Preventive measures include:
 
-- Loại trừ mã nằm trong chính aspect hoặc phần hạ tầng theo dõi khỏi pointcut, theo khả năng ngôn ngữ;
-- Chọn một tập field hẹp và không thực hiện truy cập đó trong advice;
-- Dùng cơ chế bảo vệ tái nhập (reentrancy) khi thực sự cần và thiết kế rõ phạm vi theo luồng/tác vụ;
-- Chỉ lấy thông tin join point được cơ chế cung cấp thay vì đọc lại field nhiều lần.
+- Excluding code inside the aspect itself or monitoring infrastructure from the pointcut, as supported by the language;
+- Selecting a narrow set of fields and avoiding accessing them inside the advice;
+- Using reentrancy guards when truly needed and designing scope cleanly per thread/task;
+- Reading only join point info supplied by the mechanism instead of re-reading the field multiple times.
 
-Bảo vệ tái nhập cũng phải cẩn trọng với đa luồng và bất đồng bộ. Một biến cờ toàn cục dùng chung không phải lời giải an toàn cho mọi tình huống.
+Reentrancy guards also require care with multithreading and asynchronous code. A single shared global flag is not a safe solution for all situations.
 
-### 9.5. Hai aspect trên cùng một điểm
+### 9.5. Two Aspects on the Same Point
 
-Một truy cập có thể khớp cả aspect đo thời gian và aspect kiểm toán. Nếu khía cạnh A bao quanh B, kết quả thường có cấu trúc **A(B(truy cập))**; đổi thứ tự có thể đổi điểm quan sát và cách xử lý lỗi. Không được mặc định thứ tự do tên tệp hoặc thứ tự khai báo quyết định.
+One access can match both a timing aspect and an auditing aspect. If aspect A wraps B, the result typically has the structure **A(B(access))**; changing the order can change the observation point and error handling. Do not assume order is determined by file names or declaration order.
 
-Với advice chỉ quan sát, nên giữ nguyên kết quả đọc, giá trị ghi và ngoại lệ. Nếu around advice thực sự thay đổi giá trị, phải quy định rõ việc thay đổi và kiểm tra tác động lên những advice khác.
+For purely observational advice, preserve the read result, written value, and exceptions. If an around advice genuinely alters a value, document the change explicitly and check its impact on other advice.
 
-### 9.6. Reflection, `VarHandle`, native access và đường truy cập ngoài phạm vi
+### 9.6. Reflection, `VarHandle`, Native Access, and Out-of-Scope Access Paths
 
-Những đường truy cập ngoài cú pháp field trực tiếp có thể thực hiện thông qua API đặc biệt. Một bộ weaving dựa trên **điểm bytecode của mã đã được biến đổi** không nhất thiết nhìn thấy thao tác diễn ra trong mã thư viện, JVM hoặc native. Tùy công cụ, một phần những đường ấy có thể can thiệp được, nhưng **không được giả định** chỉ vì tên field giống nhau.
+Access paths outside direct field syntax can occur through special APIs. A weaver operating on **bytecode points in transformed code** does not necessarily see operations happening in library code, the JVM, or native code. Depending on the tool, some of those paths may be interceptable, but **do not assume so** just because the field name matches.
 
-Khi chính sách là điều kiện an toàn quan trọng, phải thống kê các đường có thể chạm trạng thái và kiểm tra trường hợp bypass. Nếu không thể kiểm soát chúng, cần một ranh giới bảo vệ khác.
+When a policy is a critical safety condition, inventory all paths that can touch the state and test bypass cases. If they cannot all be controlled, use a different enforcement boundary.
 
-### 9.7. Ảnh hưởng của compiler/JIT và phạm vi đo đạc
+### 9.7. Compiler/JIT Effects and Measurement Scope
 
-Source code có thể được biên dịch thành các lệnh bytecode nhất định; JVM có thể tối ưu trong lúc thực thi. Advice thêm hành vi quan sát được có thể thay đổi tối ưu và chi phí. Việc đếm advice ở các field join point **không tương đương phép đo số lần truy cập RAM hoặc CPU cache**.
+Source code can be compiled into specific bytecode instructions; the JVM can optimize during execution. Advice adding observable behavior can change optimizations and overhead. Counting advice invocations on field join points **is not equivalent to measuring RAM or CPU cache access counts**.
 
-Không sử dụng số đếm get/set như thước đo hiệu năng cấp phần cứng. Muốn phân tích hiệu năng, phải có thí nghiệm và công cụ đo phù hợp với mục đích.
+Do not use get/set advice counts as hardware-level performance metrics. For performance analysis, design experiments and use measurement tools fit for purpose.
 
-## 10. Kiểm thử việc can thiệp đọc/ghi có hiệu lực
+## 10. Testing That Read/Write Interception Is Effective
 
-Một chính sách field get/set cần được kiểm tra bằng **mã thực sự thực thi thao tác truy cập** và trong đúng cấu hình weaving. Chỉ thấy pointcut được khai báo là chưa đủ.
+A field get/set policy must be tested with **code that actually executes the access operations** and under the exact weaving configuration. Seeing the pointcut declared is not enough.
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test case | What to verify |
 | --- | --- |
-| Ghi field được chọn | Advice ghi chạy đúng số lần và đúng thời điểm |
-| Đọc field được chọn | Advice đọc chạy đúng số lần, không thay kết quả ngoài dự kiến |
-| Field ngoài pointcut | Không phát sinh advice ngoài phạm vi |
-| Getter có nhiều lần đọc field | Phân biệt số lần gọi getter với số field get |
-| Setter từ chối dữ liệu | Không báo “ghi thành công” nếu setter thất bại |
-| Ghi trong constructor/đường nội bộ | Quan sát đúng phạm vi mà cơ chế weaving hỗ trợ |
-| Lời gọi qua proxy và bypass proxy | Hiểu điểm nào chỉ là method interception |
-| Đọc/ghi đồng thời | Không lẫn bối cảnh, không hứa tính nguyên tử sai |
-| Advice tự tham chiếu field | Không có vòng lặp hay đếm tăng bất thường |
-| Chạy bằng artifact khác hoặc thiếu weaving | Phát hiện chính sách không được áp dụng |
+| Selected field write | Write advice runs the exact expected number of times at the right moment |
+| Selected field read | Read advice runs the exact expected number of times without unexpectedly altering the result |
+| Field outside pointcut | No out-of-scope advice is triggered |
+| Getter with multiple field reads | Distinguish getter call count from field get count |
+| Setter rejecting input | Does not report "write succeeded" when the setter fails |
+| Writes in constructor/internal paths | Observe the exact scope supported by the weaving mechanism |
+| Proxy calls vs. proxy bypass | Understand which points are only method interception |
+| Concurrent read/write | No mixed context, no false promises of atomicity |
+| Advice self-referencing field | No infinite loop or abnormal count spikes |
+| Running with a different artifact or missing weaving | Detect when the policy is not applied |
 
-### 10.1. Quy trình chẩn đoán khi thiếu sự kiện
+### 10.1. Diagnostic Workflow When Events Are Missing
 
-1. **Phân loại thao tác:** đây là field get/set hay lời gọi getter/setter?
-2. **Kiểm tra mô hình join point:** công cụ có hỗ trợ loại thao tác đang xét không?
-3. **Kiểm tra pointcut:** tên field, kiểu, nơi khai báo, điều kiện động và loại trừ có khớp thực tế không?
-4. **Kiểm tra phạm vi weaving:** mã thực hiện truy cập có được biên dịch/biến đổi/nạp đúng quy trình không?
-5. **Kiểm tra đường gọi:** có bypass proxy, đọc trong lớp chưa được weaving, hoặc dùng API truy cập đặc biệt không?
-6. **Kiểm tra nhiều khía cạnh:** có ghi trùng, chặn trước thao tác hay lỗi trong advice không?
-7. **Kiểm tra kết quả:** số đo, giá trị sau ghi, ngoại lệ và ảnh hưởng đối với chức năng nghiệp vụ có đúng không?
+1. **Classify the operation:** is this a field get/set or a getter/setter call?
+2. **Check the join point model:** does the tool support the operation kind under consideration?
+3. **Check the pointcut:** do field name, type, declaring location, dynamic conditions, and exclusions actually match?
+4. **Check weaving scope:** was the code performing the access compiled/transformed/loaded through the proper pipeline?
+5. **Check call paths:** is a proxy bypassed, is the read in an unwoven class, or is a special access API used?
+6. **Check multiple aspects:** is there duplicate logging, early blocking, or an exception inside advice?
+7. **Check outcomes:** are counts, post-write values, exceptions, and business-function effects accurate?
 
-### 10.2. Phân biệt quan sát với kiểm soát
+### 10.2. Distinguishing Observation From Control
 
-Nếu mục tiêu là **chẩn đoán**, việc ghi nhận thiếu một nhóm truy cập có thể làm số liệu sai. Nếu mục tiêu là **kiểm soát quyền**, bỏ sót một đường truy cập có thể nghiêm trọng hơn: một lớp advice không bao trùm tất cả đường ghi không nên được xem là ranh giới bảo vệ duy nhất.
+If the goal is **diagnostics**, missing a group of accesses can skew metrics. If the goal is **access control**, missing a single access path can be far more serious: an advice layer that does not cover all write paths should not be treated as the sole protection boundary.
 
-Từ đó, hãy chọn mô hình AOP dựa trên phạm vi và độ tin cậy yêu cầu, không chỉ dựa trên vẻ tiện lợi của cú pháp pointcut.
+Accordingly, choose an AOP model based on required scope and reliability, not merely on how convenient the pointcut syntax looks.
 
-## 11. Lỗi thường gặp và cách sửa
+## 11. Common Mistakes and How to Fix Them
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi mọi getter là một field get | Hiểu sai số lượng và vị trí join point | Tách khái niệm lời gọi phương thức và truy cập lưu trữ |
-| Cho rằng proxy chặn được `obj.field` | Đường trực tiếp không được quan sát | Chọn cơ chế thật sự hỗ trợ field access hoặc thay API truy cập |
-| Ghi “đã thay đổi” ngay trước field set | Có thể báo sự kiện chưa thành công | Phân biệt ý định ghi, thực thi ghi và xác nhận nghiệp vụ |
-| Dùng pointcut chọn toàn bộ field | Số sự kiện quá lớn, rò rỉ dữ liệu | Giới hạn field/miền và loại trừ dữ liệu nhạy cảm |
-| Advice tự đọc lại field đang bị giám sát | Recursion, lặp log, tràn stack | Giảm phạm vi pointcut hoặc loại trừ mã advice |
-| Coi field set là giao dịch nguyên tử | Báo chuyển trạng thái sai dưới tải đồng thời | Đặt tính nhất quán ở nơi sở hữu bất biến |
-| Dùng advice đổi kết quả đọc mà không xét nghiệp vụ | Người gọi nhìn thấy giá trị bất ngờ | Chỉ thay kết quả theo hợp đồng rõ, ưu tiên giữ nguyên với chính sách quan sát |
-| Không kiểm tra đường đặc biệt | Thiếu sự kiện hoặc bỏ qua kiểm soát | Thống kê và thử các đường thực thi được hỗ trợ |
-| Dựa vào tên aspect để suy ra khả năng | Hiểu sai mô hình của công cụ | Xác minh join point thực, giai đoạn weaving và artifact |
+| Treating every getter as a field get | Misunderstands join point counts and locations | Separate method invocation from storage access |
+| Assuming a proxy intercepts `obj.field` | Direct paths go unobserved | Choose a mechanism that truly supports field access or change the access API |
+| Logging "changed" right before a field set | Can report an event that failed | Distinguish write intent, write execution, and business confirmation |
+| Using a pointcut matching all fields | Excessive event volume, data leakage | Limit fields/domains and exclude sensitive data |
+| Advice re-reading the monitored field | Recursion, duplicate logs, stack overflow | Narrow pointcut scope or exclude advice code |
+| Treating field set as an atomic transaction | Reports wrong state transitions under concurrent load | Place consistency at the owner of the invariant |
+| Using advice to alter read results without domain review | Callers see unexpected values | Change results only under explicit contract; prefer preserving values for observation |
+| Not testing special access paths | Missed events or bypassed checks | Inventory and test supported execution paths |
+| Inferring capability from aspect names | Misunderstands the tool's model | Verify real join points, weaving stage, and artifacts |
 
-## 12. Bài tập vận dụng có đáp án
+## 12. Practice Exercises With Answers
 
-### Bài 1: Đếm các điểm can thiệp
+### Exercise 1: Counting Join Points
 
-Cho đoạn mã:
+Given the snippet:
 
 ```java
 class Box {
@@ -583,39 +583,39 @@ box.value++;
 System.out.println(box.value);
 ```
 
-Nếu **mô hình có hỗ trợ field get/set** và toàn bộ mã truy cập trên được weaving, có bao nhiêu điểm truy cập `value` được quan sát theo ý tưởng bytecode thông thường?
+If **the model supports field get/set** and all of the access code above is woven, how many `value` access points are observed under standard bytecode intuition?
 
-**Gợi ý đáp án:** Câu gán `box.value = 3` tạo một field set. Câu `box.value++` cần đọc giá trị cũ rồi ghi giá trị tăng lên, nên thường có một field get và một field set. Câu in `box.value` có một field get. Tổng: **2 lần đọc, 2 lần ghi**. Đây là cách phân tích mã Java trong trường hợp tiêu chuẩn và weaving phù hợp, không phải cam kết mọi công cụ/đường chạy có cùng số event nếu phạm vi điểm nối khác nhau.
+**Answer hint:** `box.value = 3` produces one field set. `box.value++` needs to read the old value and then write the incremented value, so it typically produces one field get and one field set. Printing `box.value` has one field get. Total: **2 reads, 2 writes**. This analyzes Java code under standard cases and proper weaving; it does not guarantee every tool/runtime produces the same event count if join point scopes differ.
 
-### Bài 2: Phân biệt property và field
+### Exercise 2: Distinguishing Property and Field
 
-Một lớp khai báo `private int price`, nhưng `getPrice()` trả về `price + tax`. Pointcut chọn **lời gọi getter** có tương đương pointcut chọn **đọc field `price`** không?
+A class declares `private int price`, while `getPrice()` returns `price + tax`. Is a pointcut selecting **getter calls** equivalent to a pointcut selecting **reads of field `price`**?
 
-**Đáp án:** Không. Getter trả về giá đã cộng thuế, còn field chứa giá gốc; getter có thể đọc nhiều field hoặc thực hiện tính toán. Hai pointcut có phạm vi và dữ liệu quan sát khác nhau.
+**Answer:** No. The getter returns price plus tax, whereas the field holds the base price; a getter may read multiple fields or perform calculations. The two pointcuts have different scopes and observed data.
 
-### Bài 3: Tình huống proxy
+### Exercise 3: Proxy Scenario
 
-Một chương trình dùng proxy để ghi log khi `setStatus(...)` được gọi. Phương thức `resetInternal()` trên đối tượng đích tự gán `this.status = "NEW"`. Vì sao không thấy log của setter?
+A program uses a proxy to log whenever `setStatus(...)` is called. Method `resetInternal()` on the target object directly assigns `this.status = "NEW"`. Why is no setter log seen?
 
-**Đáp án:** Vì mã đang ghi field trực tiếp trong lớp, không gọi setter qua proxy. Proxy theo dõi lời gọi setter không tự theo dõi lệnh gán field; chỉ một cơ chế có điểm can thiệp field thực sự và weaving đúng phạm vi mới có thể quan sát đường này.
+**Answer:** Because the code writes the field directly inside the class without calling the setter through the proxy. A proxy monitoring setter calls does not automatically monitor field assignment instructions; only a mechanism with real field join points and properly scoped weaving can observe this path.
 
-### Bài 4: Sự kiện nghiệp vụ
+### Exercise 4: Business Event
 
-Một hệ thống phát sự kiện “Đơn đã giao” từ advice mỗi khi field `status` được ghi thành `DELIVERED`. Có thể xem đây là bằng chứng đơn hàng đã giao thành công không?
+A system emits an "Order delivered" event from advice whenever the `status` field is written as `DELIVERED`. Can this be taken as proof that the order was delivered successfully?
 
-**Đáp án:** Chưa đủ. Trạng thái trong bộ nhớ có thể là tạm thời, được khôi phục từ dữ liệu cũ hoặc bị sửa trong tác vụ không thành công. Cần xác định sự kiện nghiệp vụ ở ranh giới có tính nhất quán và xác nhận tương ứng.
+**Answer:** Not enough. In-memory state can be transient, restored from old data, or modified inside an unsuccessful operation. Business events must be determined at a boundary with appropriate consistency and confirmation.
 
-### Bài 5: Đồng thời
+### Exercise 5: Concurrency
 
-Hai luồng cùng thay đổi một field `counter`; advice đọc “giá trị trước” và “giá trị sau” để ghi nhận. Điều đó có bảo đảm mỗi log là một lần chuyển trạng thái duy nhất không?
+Two threads simultaneously modify a `counter` field; advice reads the "before value" and "after value" to log. Does this guarantee each log entry represents a single unique state transition?
 
-**Đáp án:** Không. Hai lần đọc trong advice có thể xen kẽ với thay đổi của luồng khác. Phải thiết kế thao tác cập nhật nguyên tử hoặc đồng bộ phù hợp nếu yêu cầu một cặp trước–sau chính xác.
+**Answer:** No. The two reads in advice can interleave with changes from the other thread. You must design an atomic update operation or proper synchronization if an exact before–after pair is required.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- Một số mô hình AOP coi **đọc field (get)** và **ghi field (set)** là join point; nhiều cơ chế khác chỉ chặn **lời gọi phương thức**.
-- **Field access** khác **getter/setter invocation**; một thuộc tính logic thậm chí có thể không có field tương ứng.
-- Pointcut xác định **đúng vị trí đọc/ghi**, advice xác định **hành vi kèm theo**, weaving làm hành vi ấy có hiệu lực tại các điểm thực sự được hỗ trợ.
-- Theo dõi field set **không tự bảo đảm** bất biến nghiệp vụ, giao dịch, tính nguyên tử, quyền truy cập hoặc sự kiện miền nghiệp vụ đã xác nhận.
-- Muốn dùng cơ chế này an toàn, phải kiểm tra **phạm vi weaving, đường bypass, vòng lặp trong advice, đồng thời, dữ liệu nhạy cảm và chi phí đo đạc**.
-- Khi điểm đọc/ghi không được công nghệ hỗ trợ, hãy dùng ranh giới phương thức hoặc một thiết kế tường minh phù hợp thay vì giả định hệ AOP tự động thấy mọi truy cập trạng thái.
+- Some AOP models treat **field read (get)** and **field write (set)** as join points; many other mechanisms only intercept **method calls**.
+- **Field access** differs from **getter/setter invocation**; a logical property may not even have a corresponding field.
+- Pointcuts identify **the exact read/write locations**, advice defines **the accompanying behavior**, and weaving makes that behavior take effect at genuinely supported points.
+- Monitoring field set **does not automatically guarantee** business invariants, transactions, atomicity, access control, or confirmed domain events.
+- To use this mechanism safely, check **weaving scope, bypass paths, advice recursion, concurrency, sensitive data, and measurement overhead**.
+- When read/write points are not supported by the technology, use method boundaries or an explicit suitable design instead of assuming the AOP system automatically sees every state access.

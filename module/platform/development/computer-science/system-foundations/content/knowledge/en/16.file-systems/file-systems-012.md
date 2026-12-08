@@ -1,392 +1,392 @@
-# Hạn ngạch, hết dung lượng, hết inode và lỗi tệp vẫn mở sau khi xóa
+# Quotas, Out of Space, Inode Exhaustion, and Open-After-Delete Files
 
-Một hệ thống tệp có thể báo hết chỗ dù người dùng vẫn thấy nhiều tệp nhỏ, hoặc báo người dùng đã vượt hạn ngạch trong khi lệnh kiểm tra dung lượng cho thấy ổ đĩa còn trống. Một tình huống khác thường gây nhầm lẫn là đã xóa tệp log rất lớn nhưng dung lượng trống không tăng. Những hiện tượng này liên quan đến các loại tài nguyên khác nhau mà hệ thống tệp quản lý: khối dữ liệu, inode, metadata, hạn ngạch và các tham chiếu còn tồn tại đến tệp.
+A file system can report being out of space even when the user still sees only small files, or report that a user has exceeded quota while space-checking commands show the disk still has free space. Another commonly confusing situation is deleting a very large log file without seeing free space increase. These phenomena relate to the different resource types a file system manages: data blocks, inodes, metadata, quotas, and remaining references to files.
 
-Trong phạm vi nền tảng hệ thống máy tính, hiểu các hiện tượng này giúp người vận hành giải thích lỗi I/O, quản lý lưu trữ và chẩn đoán vấn đề hiệu năng, độ tin cậy. Người phát triển cũng cần biết cách ứng dụng phản ứng khi thao tác ghi thất bại, cách dịch vụ giữ tệp mở và cách thiết kế log, cache, dữ liệu tạm để tránh làm đầy hệ thống.
+Within computer system foundations, understanding these phenomena helps operators explain I/O errors, manage storage, and diagnose performance and reliability issues. Developers also need to know how applications respond when write operations fail, how services hold files open, and how to design logs, caches, and temporary data to avoid filling up the system.
 
-## 1. Một hệ thống tệp quản lý nhiều loại tài nguyên
+## 1. A file system manages multiple types of resources
 
-Dung lượng lưu trữ không chỉ là tổng số byte mà người dùng nhìn thấy trong các tệp. Hệ thống tệp còn cần không gian để lưu metadata, ánh xạ tên tệp đến đối tượng lưu trữ và quản lý quyền truy cập.
+Storage capacity is not merely the total number of bytes users see in files. A file system also needs space to store metadata, map filenames to storage objects, and manage access permissions.
 
-### 1.1. Khối dữ liệu
+### 1.1. Data blocks
 
-Khối dữ liệu (data block) là đơn vị cấp phát dung lượng cho nội dung tệp trên nhiều hệ thống tệp. Kích thước khối và cách cấp phát tùy hệ thống tệp. Một tệp có kích thước logic nhỏ vẫn có thể chiếm ít nhất một phần đơn vị cấp phát; thư mục và metadata cũng cần dung lượng.
+A data block is the unit of space allocation for file contents on many file systems. Block size and allocation methods depend on the file system. A file with a small logical size can still occupy at least part of an allocation unit; directories and metadata also require space.
 
-Khi các khối dữ liệu khả dụng cạn kiệt, thao tác tạo hoặc mở rộng tệp có thể thất bại với lỗi ENOSPC (No space left on device). Lỗi có thể xảy ra khi ghi dữ liệu, tạo tệp mới, mở rộng tệp hoặc cập nhật metadata.
+When available data blocks are exhausted, operations creating or extending files can fail with `ENOSPC` (No space left on device). The error can occur when writing data, creating new files, extending files, or updating metadata.
 
-### 1.2. Inode và metadata
+### 1.2. Inodes and metadata
 
-Trên nhiều hệ thống tệp Unix-like, inode là cấu trúc lưu thông tin về một đối tượng tệp, ví dụ loại đối tượng, quyền, chủ sở hữu, kích thước, thời điểm và tham chiếu đến các khối dữ liệu. Tên tệp được lưu trong thư mục và liên kết đến inode. Tên không phải là bản thân inode.
+On many Unix-like file systems, an inode is the structure storing information about a file object, such as object type, permissions, owner, size, timestamps, and references to data blocks. Filenames are stored in directories and linked to inodes. The name is not the inode itself.
 
-Một inode có thể đại diện cho tệp thường, thư mục, symbolic link hoặc một số loại đối tượng hệ thống tệp khác. Vì vậy, tạo rất nhiều tệp nhỏ có thể làm cạn inode dù tổng dung lượng nội dung vẫn còn.
+An inode can represent a regular file, directory, symbolic link, or certain other file system object types. Therefore, creating a huge number of small files can exhaust inodes even when total content capacity still remains.
 
-Khái niệm inode phổ biến trên ext4 và nhiều hệ thống tệp Unix-like, nhưng không phải mọi hệ thống tệp đều quản lý hoặc công bố inode theo cùng cách. XFS có cách cấp phát inode động; trên Windows, người quản trị thường không theo dõi inode theo mô hình Unix mà quan sát các cấu trúc metadata riêng của hệ thống tệp.
+The inode concept is common on ext4 and many Unix-like file systems, yet not every file system manages or exposes inodes the same way. XFS allocates inodes dynamically; on Windows, administrators do not usually track inodes under a Unix model but observe the file system's own metadata structures.
 
-### 1.3. Metadata và dung lượng dành riêng
+### 1.3. Metadata and reserved space
 
-Hệ thống tệp cần dung lượng cho bảng phân bổ, journal, cây metadata, thư mục, bản đồ không gian trống và các cấu trúc nội bộ khác. Các hệ thống tệp có thể dành một phần dung lượng cho tài khoản đặc quyền hoặc cho mục đích phục hồi.
+A file system needs space for allocation tables, journals, metadata trees, directories, free-space maps, and other internal structures. File systems can reserve a portion of space for privileged accounts or for recovery purposes.
 
-Ví dụ, ext4 có thể cấu hình một tỷ lệ khối dành riêng cho tiến trình đặc quyền. Người dùng thông thường có thể thấy dung lượng khả dụng thấp hơn phần dung lượng chưa cấp phát mà quản trị viên có thể sử dụng. Dung lượng dành riêng không nên được xem như khoảng trống có thể dùng tùy ý cho mọi ứng dụng.
+For example, ext4 can configure a percentage of blocks reserved for privileged processes. Regular users may see less available space than the unallocated space usable by administrators. Reserved space should not be treated as free space usable at will by every application.
 
-Một số hệ thống tệp dùng copy-on-write, snapshot, nén hoặc chia sẻ khối. Trong các trường hợp đó, dung lượng thực tế còn phụ thuộc các tham chiếu đến khối dữ liệu và metadata của snapshot. Xóa một tên tệp không nhất thiết làm giải phóng ngay mọi khối mà tệp từng sử dụng.
+Some file systems use copy-on-write, snapshots, compression, or block sharing. In those cases, actual space usage also depends on references to data blocks and snapshot metadata. Deleting a filename does not necessarily immediately free every block the file ever used.
 
-## 2. Hạn ngạch hệ thống tệp (quota)
+## 2. File system quotas
 
-Quota là cơ chế giới hạn lượng tài nguyên lưu trữ mà một người dùng, nhóm hoặc dự án được phép sử dụng trên một hệ thống tệp. Quota giúp nhiều người hoặc nhiều dịch vụ dùng chung một vùng lưu trữ mà một chủ thể không thể chiếm hết tài nguyên của những chủ thể khác.
+Quotas are a mechanism limiting the amount of storage resources a user, group, or project is allowed to use on a file system. Quotas allow multiple users or services to share a storage region without one principal consuming all resources belonging to others.
 
-### 2.1. Những loại hạn ngạch thường gặp
+### 2.1. Common quota types
 
-Quota thường giới hạn một hoặc nhiều đại lượng:
+Quotas typically limit one or more quantities:
 
-- **Block quota:** giới hạn lượng dung lượng dữ liệu được cấp phát.
-- **Inode quota:** giới hạn số lượng đối tượng tệp mà chủ thể được tạo hoặc sở hữu.
-- **User quota:** áp dụng theo người dùng.
-- **Group quota:** áp dụng theo nhóm.
-- **Project hoặc directory quota:** giới hạn dung lượng hoặc số inode của một cây thư mục hay dự án. Cách triển khai phụ thuộc hệ thống tệp và hệ điều hành.
+- **Block quota:** limits the amount of allocated data space.
+- **Inode quota:** limits the number of file objects a principal can create or own.
+- **User quota:** applied per user.
+- **Group quota:** applied per group.
+- **Project or directory quota:** limits the space or inode count of a directory tree or project. Implementation depends on the file system and operating system.
 
-Ví dụ, một tài khoản có thể được cấp tối đa 10 GiB và 100.000 inode. Tài khoản đó có thể bị từ chối tạo tệp mới khi đã dùng hết inode dù vẫn còn nhiều GiB trống. Ngược lại, một tệp lớn có thể làm vượt block quota dù số lượng tệp còn rất ít.
+For example, an account might be granted at most 10 GiB and 100,000 inodes. That account can be denied creating new files once all inodes are used even with many GiB still free. Conversely, a single large file can exceed the block quota even when the file count is very small.
 
-### 2.2. Soft limit, hard limit và thời gian ân hạn
+### 2.2. Soft limits, hard limits, and grace periods
 
-Một số hệ thống quota hỗ trợ hai ngưỡng:
+Some quota systems support two thresholds:
 
-- **Soft limit:** ngưỡng thông thường. Khi vượt ngưỡng, người dùng có thể tiếp tục sử dụng tài nguyên trong một khoảng thời gian ân hạn (grace period).
-- **Hard limit:** giới hạn cứng. Không thể cấp phát vượt ngưỡng này, trừ khi chính sách hoặc quyền đặc biệt cho phép.
+- **Soft limit:** normal threshold. When exceeded, the user may continue using resources for a grace period.
+- **Hard limit:** strict limit. Allocations cannot exceed this threshold, unless special policy or privilege permits.
 
-Nếu soft limit bị vượt quá thời gian ân hạn, hệ thống có thể từ chối các lần cấp phát tiếp theo cho đến khi mức sử dụng giảm xuống dưới ngưỡng. Cách thể hiện và cấu hình thời gian ân hạn khác nhau theo nền tảng.
+If the soft limit is exceeded past the grace period, the system can deny further allocations until usage drops below the threshold. Presentation and configuration of grace periods vary by platform.
 
-Quota là chính sách riêng của hệ thống tệp hoặc lớp lưu trữ. Nó không đồng nghĩa với tổng dung lượng của phân vùng. Vì vậy, một filesystem có thể còn nhiều chỗ trống nhưng một người dùng vẫn gặp lỗi EDQUOT (Disk quota exceeded).
+Quotas are a policy specific to the file system or storage layer. They are not synonymous with the total capacity of the partition. Thus, a file system can still have plenty of free space while one user encounters `EDQUOT` (Disk quota exceeded).
 
-### 2.3. Quota khác với dung lượng toàn hệ thống tệp
+### 2.3. Quotas differ from file-system-wide space
 
-Có thể hình dung hai giới hạn hoạt động đồng thời:
+You can picture two limits operating simultaneously:
 
-1. Hệ thống tệp phải còn tài nguyên để cấp phát.
-2. Chủ thể yêu cầu cấp phát phải còn quota.
+1. The file system must still have resources to allocate.
+2. The principal requesting allocation must still have quota remaining.
 
-Một thao tác ghi chỉ thành công khi các điều kiện liên quan đều được đáp ứng. Nếu filesystem hết khối, nhiều người dùng có thể cùng gặp ENOSPC. Nếu chỉ một người dùng vượt quota, người dùng đó có thể gặp EDQUOT trong khi những người khác vẫn ghi được.
+A write operation succeeds only when the relevant conditions are met. If the file system runs out of blocks, many users may all encounter `ENOSPC`. If only one user exceeds quota, that user can encounter `EDQUOT` while others can still write.
 
-Quota cũng có thể được áp dụng ở lớp lưu trữ khác, chẳng hạn giới hạn dung lượng volume, container hoặc dịch vụ lưu trữ mạng. Khi chẩn đoán cần xác định chính xác giới hạn nằm ở lớp nào.
+Quotas can also be enforced at another storage layer, such as volume, container, or network storage service capacity limits. When diagnosing, identify precisely which layer holds the limit.
 
-## 3. Phân biệt hết block, hết inode và vượt quota
+## 3. Distinguishing block exhaustion, inode exhaustion, and quota exceeded
 
-Các lệnh kiểm tra dung lượng và inode cung cấp những góc nhìn khác nhau. Trên Linux, có thể bắt đầu bằng:
-
-~~~sh
-df -hT /duong/dan
-df -i /duong/dan
-~~~
-
-- **df -hT** hiển thị dung lượng filesystem theo đơn vị dễ đọc và loại filesystem.
-- **df -i** hiển thị số inode đã dùng, còn trống và tỷ lệ sử dụng inode trên các filesystem có báo cáo thông tin này.
-
-Nếu cột dung lượng đã gần 100% nhưng inode còn nhiều, cần tìm nguyên nhân sử dụng block. Nếu inode đã gần 100% nhưng dung lượng vẫn còn, hãy kiểm tra số lượng tệp và thư mục. Nếu cả hai còn chỗ mà một tài khoản vẫn không ghi được, cần kiểm tra quota, quyền truy cập và các giới hạn ở lớp lưu trữ khác.
-
-Lệnh du thường được dùng để tìm thư mục đang chiếm nhiều dung lượng:
+Space-checking and inode-checking commands offer different perspectives. On Linux, you can start with:
 
 ~~~sh
-du -xhd1 /duong/dan
+df -hT /path/to/dir
+df -i /path/to/dir
 ~~~
 
-Đây là cú pháp GNU du trên Linux. Tùy chọn -x giới hạn việc đi qua các filesystem khác; -d 1 giới hạn độ sâu hiển thị. Trên macOS hoặc BSD, tùy chọn tương đương có thể khác.
+- **`df -hT`** displays file system capacity in human-readable units and file system type.
+- **`df -i`** displays used inodes, free inodes, and inode usage percentage on file systems reporting this information.
 
-Kết quả df và du không nhất thiết bằng nhau. df quan sát mức sử dụng ở cấp filesystem, còn du duyệt những đường dẫn có thể truy cập trong cây thư mục. Chênh lệch có thể đến từ:
+If the capacity column is near 100% while inodes remain plentiful, look for what is consuming blocks. If inodes are near 100% while capacity remains, inspect file and directory counts. If both have room yet an account still cannot write, check quotas, access permissions, and limits at other storage layers.
 
-- Tệp đã bị xóa khỏi thư mục nhưng vẫn đang được tiến trình mở.
-- Metadata và cấu trúc nội bộ của filesystem.
-- Snapshot giữ lại các khối cũ.
-- Tệp sparse, nén, deduplicate hoặc chia sẻ khối.
-- Quyền truy cập khiến du không thể đọc hết cây thư mục.
-- Các mount lồng nhau, container hoặc mount namespace khác nhau.
-- Dữ liệu đang được cấp phát hoặc thu hồi theo cơ chế riêng của filesystem.
-
-Không nên kết luận rằng dữ liệu bị mất chỉ vì df lớn hơn tổng du. Trước tiên cần xác định filesystem, mount point, quyền truy cập và các tham chiếu còn tồn tại.
-
-## 4. Hết inode dù vẫn còn dung lượng
-
-Hết inode thường xảy ra khi một ứng dụng tạo số lượng rất lớn tệp nhỏ. Ví dụ: cache tạo một tệp cho mỗi khóa, hàng đợi tạo một tệp cho mỗi công việc, hoặc ứng dụng ghi log theo từng yêu cầu mà không dọn tệp cũ.
-
-Các dấu hiệu thường gặp:
-
-- Có thể ghi thêm vào một số tệp hiện có nhưng không tạo được tệp mới.
-- Ứng dụng báo ENOSPC dù df -h cho thấy vẫn còn nhiều dung lượng.
-- df -i hiển thị inode đã dùng gần 100%.
-- Các thư mục cache, session, thư mục tạm hoặc hàng đợi chứa rất nhiều mục nhỏ.
-
-### 4.1. Cách tìm nơi tiêu thụ inode
-
-Trên Linux, có thể đếm số tệp trong một cây thư mục bằng find:
+The `du` command is commonly used to find directories consuming significant space:
 
 ~~~sh
-find /duong/dan -xdev -type f | wc -l
+du -xhd1 /path/to/dir
 ~~~
 
-Lệnh này chỉ đếm tệp thường trong filesystem được chỉ định; nó không bao gồm tất cả loại đối tượng như thư mục, symbolic link, socket hay FIFO. Đây là phép đo định hướng, không thay thế số liệu inode của filesystem.
+This is GNU `du` syntax on Linux. The `-x` option restricts traversal from crossing into other file systems; `-d 1` limits display depth. On macOS or BSD, equivalent options can differ.
 
-Có thể tìm các thư mục chứa nhiều mục bằng cách thống kê theo từng nhánh hoặc dùng công cụ kiểm kê inode chuyên dụng. Cần bảo đảm lệnh không quét qua các mount khác ngoài phạm vi điều tra, đặc biệt trên máy chủ có nhiều volume.
+Results from `df` and `du` do not necessarily match. `df` observes usage at the file system level, whereas `du` walks accessible paths in the directory tree. Differences can arise from:
 
-### 4.2. Cách khắc phục
+- Files deleted from a directory yet still held open by a process.
+- File system metadata and internal structures.
+- Snapshots retaining old blocks.
+- Sparse files, compression, deduplication, or shared blocks.
+- Access permissions preventing `du` from reading the entire directory tree.
+- Nested mounts, containers, or different mount namespaces.
+- Data being allocated or reclaimed according to file-system-specific mechanisms.
 
-- Xác định ứng dụng hoặc tác vụ tạo quá nhiều tệp.
-- Dọn các tệp cache, tệp tạm hoặc dữ liệu hết hạn theo chính sách của ứng dụng.
-- Xóa theo lô có kiểm soát để tránh tạo tải I/O đột biến.
-- Điều chỉnh cách lưu trữ, chẳng hạn gom nhiều bản ghi nhỏ vào cơ sở dữ liệu hoặc tệp phân đoạn khi phù hợp.
-- Nếu nhu cầu hợp lệ tăng lâu dài, mở rộng filesystem hoặc chuyển dữ liệu sang filesystem có mô hình cấp phát inode phù hợp hơn.
+Do not conclude that data is lost just because `df` is larger than the total from `du`. First identify the file system, mount point, access permissions, and remaining references.
 
-Không xóa hàng loạt tệp chỉ dựa trên tên hoặc tuổi tệp nếu chưa hiểu ứng dụng sở hữu chúng. Xóa nhầm session, queue hoặc metadata có thể gây mất dữ liệu nghiệp vụ.
+## 4. Inode exhaustion despite remaining capacity
 
-## 5. Tệp đã xóa nhưng vẫn chiếm dung lượng
+Inode exhaustion typically happens when an application creates an enormous number of small files. Examples include a cache creating one file per key, a queue creating one file per job, or an application writing a log file per request without cleaning up old files.
 
-Trên hệ thống Unix-like, tên tệp và đối tượng tệp là hai khái niệm khác nhau. Lệnh unlink() xóa một liên kết tên trong thư mục. Nếu đó là liên kết cuối cùng, số liên kết (link count) của inode giảm về 0. Tuy nhiên, nếu một tiến trình vẫn đang giữ file descriptor mở, đối tượng tệp và các khối dữ liệu của nó vẫn tồn tại.
+Common symptoms:
 
-Nhân hệ điều hành chỉ có thể giải phóng dữ liệu khi không còn tên liên kết và không còn tham chiếu đang sử dụng đối tượng đó. Các tham chiếu còn lại có thể là:
+- Appending to some existing files succeeds, yet creating new files fails.
+- Applications report `ENOSPC` even though `df -h` shows plenty of free capacity.
+- `df -i` shows inode usage near 100%.
+- Cache, session, temporary, or queue directories contain huge numbers of small entries.
 
-- File descriptor đang mở trong một tiến trình.
-- Một bản sao descriptor được tạo qua dup() hoặc được kế thừa qua fork().
-- Một vùng nhớ vẫn ánh xạ tệp (memory mapping).
-- Các tham chiếu nội bộ khác do hệ điều hành quản lý.
+### 4.1. Finding where inodes are consumed
 
-Điều này giải thích hiện tượng xóa tệp log vài gigabyte nhưng dung lượng filesystem không tăng. Tiến trình ghi log vẫn đang giữ descriptor trỏ đến inode cũ, dù tên tệp đã biến mất khỏi thư mục.
+On Linux, you can count files in a directory tree using `find`:
+
+~~~sh
+find /path/to/dir -xdev -type f | wc -l
+~~~
+
+This command counts only regular files within the specified file system; it does not include all object types such as directories, symbolic links, sockets, or FIFOs. It is a directional measurement, not a substitute for file system inode metrics.
+
+You can find directories holding many entries by aggregating per branch or using dedicated inode-inventory tools. Ensure the command does not scan across mounts outside the investigation scope, especially on servers with multiple volumes.
+
+### 4.2. Remediation
+
+- Identify the application or task creating excessive files.
+- Clean up cache files, temporary files, or expired data according to application policy.
+- Delete in controlled batches to avoid creating sudden I/O load spikes.
+- Adjust storage design, such as consolidating many small records into a database or segmented files where appropriate.
+- If legitimate demand grows long-term, expand the file system or move data to a file system with a more suitable inode allocation model.
+
+Do not bulk-delete files based solely on names or ages without understanding the application that owns them. Deleting session, queue, or metadata files by mistake can cause business data loss.
+
+## 5. Deleted files still occupying space
+
+On Unix-like systems, filenames and file objects are two distinct concepts. `unlink()` deletes a name link in a directory. If that was the last link, the inode's link count drops to 0. However, if a process still holds an open file descriptor, the file object and its data blocks continue to exist.
+
+The operating system kernel can free the data only when no name links remain and no active references are using the object. Remaining references can include:
+
+- An open file descriptor in a process.
+- A duplicate descriptor created via `dup()` or inherited via `fork()`.
+- A memory region still mapping the file (memory mapping).
+- Other internal references managed by the operating system.
+
+This explains the phenomenon of deleting a multi-gigabyte log file without seeing file system free space increase. The logging process still holds a descriptor pointing to the old inode, even though the filename vanished from the directory.
 
 ~~~mermaid
 flowchart TD
-    A["Tên tệp trong thư mục"] --> B["Inode và dữ liệu"]
-    C["File descriptor của tiến trình"] --> B
-    A -->|"unlink: bỏ tên cuối cùng"| D["Không còn tên trong thư mục"]
-    D --> E{"Còn descriptor hoặc mapping?"}
-    E -->|"Có"| F["Dữ liệu vẫn được giữ"]
-    E -->|"Không"| G["Filesystem có thể thu hồi inode và block"]
-    F -->|"Đóng descriptor và bỏ mapping cuối cùng"| G
+    A["Filename in directory"] --> B["Inode and data"]
+    C["Process file descriptor"] --> B
+    A -->|"unlink: remove last name"| D["No name left in directory"]
+    D --> E{"Any descriptor or mapping left?"}
+    E -->|"Yes"| F["Data is still retained"]
+    E -->|"No"| G["File system can reclaim inode and blocks"]
+    F -->|"Close last descriptor and remove mapping"| G
 ~~~
 
-### 5.1. Vì sao df thấy dung lượng đã dùng nhưng du không thấy tệp?
+### 5.1. Why does df show used space while du does not see the file?
 
-Sau khi tên tệp cuối cùng bị xóa:
+After the last filename is deleted:
 
-- du không thể tìm tệp bằng cách duyệt cây thư mục thông thường.
-- df vẫn tính các block mà filesystem chưa thu hồi.
-- Tiến trình đang giữ descriptor có thể tiếp tục đọc hoặc ghi đối tượng đó.
-- Khi tham chiếu cuối cùng được đóng hoặc bỏ, filesystem mới có thể thu hồi dung lượng, nếu không còn snapshot hay cơ chế lưu giữ khác.
+- `du` cannot find the file by normal directory-tree traversal.
+- `df` still counts blocks that the file system has not reclaimed.
+- The process holding the descriptor can continue reading or writing that object.
+- Only when the final reference is closed or dropped can the file system reclaim the space, provided no snapshots or other retention mechanisms remain.
 
-Nếu tệp có nhiều hard link, xóa một tên chỉ làm giảm link count. Dữ liệu vẫn có thể được tìm thấy qua tên khác. Hiện tượng “đã xóa nhưng vẫn mở” chỉ giải thích trường hợp tên liên kết cuối cùng đã bị xóa mà tham chiếu đang mở vẫn còn.
+If a file has multiple hard links, deleting one name only decrements the link count. The data can still be found via the other name. The "deleted yet still open" phenomenon specifically explains the case where the last link name was deleted while an open reference still remains.
 
-### 5.2. Nhận diện tệp đã unlink nhưng vẫn mở trên Linux
+### 5.2. Identifying unlinked-yet-open files on Linux
 
-Công cụ lsof có thể liệt kê các tệp đang mở nhưng không còn liên kết tên. Trên Linux, quản trị viên có thể dùng:
+The `lsof` tool can list files that are open yet have no remaining name links. On Linux, administrators can run:
 
 ~~~sh
 sudo lsof -nP +L1
 ~~~
 
-+L1 lọc các tệp có link count nhỏ hơn 1. Kết quả thường cho biết tiến trình, PID, descriptor, kích thước và đường dẫn cũ. Đường dẫn có thể được đánh dấu là deleted.
+`+L1` filters files with a link count less than 1. Output usually shows the process, PID, descriptor, size, and old path. The path may be marked as `deleted`.
 
-Nếu cần kiểm tra một descriptor cụ thể trên Linux, có thể xem liên kết trong procfs:
+To inspect a specific descriptor on Linux, check the link in procfs:
 
 ~~~sh
 readlink /proc/PID/fd/FD
 ~~~
 
-Thay PID và FD bằng giá trị tìm được từ lsof. Đường dẫn procfs này là đặc thù Linux; hệ BSD và macOS có công cụ, giao diện quan sát khác. Không phải mọi hệ điều hành đều cung cấp procfs hoặc cùng định dạng đầu ra.
+Replace `PID` and `FD` with values found from `lsof`. This procfs path is Linux-specific; BSD and macOS systems have different observation tools and interfaces. Not every operating system provides procfs or identical output formats.
 
-### 5.3. Giải phóng dung lượng an toàn
+### 5.3. Safely freeing space
 
-Cách xử lý ưu tiên là yêu cầu ứng dụng đóng tệp cũ và mở lại tệp log hiện tại. Tùy dịch vụ, có thể dùng cơ chế reload log, gửi tín hiệu được tài liệu dịch vụ hỗ trợ hoặc khởi động lại dịch vụ một cách có kiểm soát.
+The preferred action is asking the application to close the old file and reopen the current log file. Depending on the service, you can use a log-reload mechanism, send a signal supported by the service documentation, or perform a controlled restart of the service.
 
-Trước khi hành động, cần xác minh:
+Before taking action, verify:
 
-1. PID và descriptor thuộc đúng tiến trình.
-2. Tệp cũ thực sự là tệp log hoặc dữ liệu có thể tái tạo.
-3. Ứng dụng có hỗ trợ reopen hoặc reload tệp.
-4. Không có tiến trình con hay luồng khác vẫn giữ descriptor.
-5. Việc đóng tệp không làm mất dữ liệu đang chờ ghi.
+1. The PID and descriptor belong to the right process.
+2. The old file is genuinely a log file or regenerable data.
+3. The application supports reopening or reloading files.
+4. No child processes or other threads still hold the descriptor.
+5. Closing the file will not drop data waiting to be written.
 
-Không nên tùy tiện kết thúc tiến trình hoặc ghi đè descriptor qua procfs. Truncate một tệp đang được ứng dụng ghi có thể làm mất dữ liệu, thay đổi nội dung mà ứng dụng đang kỳ vọng hoặc gây hành vi khó dự đoán. Nếu cần can thiệp ở mức descriptor, hãy theo quy trình vận hành đã được kiểm thử của dịch vụ.
+Do not arbitrarily kill processes or overwrite descriptors through procfs. Truncating a file currently being written by an application can cause data loss, alter content the application expects, or trigger unpredictable behavior. If descriptor-level intervention is required, follow a tested operational procedure for the service.
 
-### 5.4. Liên hệ với log rotation
+### 5.4. Relation to log rotation
 
-Một quy trình log rotation thường đổi tên hoặc tạo tệp log mới rồi yêu cầu ứng dụng mở lại log. Nếu ứng dụng không đóng descriptor cũ, nó có thể tiếp tục ghi vào tệp đã đổi tên hoặc đã bị xóa.
+A log rotation workflow typically renames or creates a new log file and then asks the application to reopen the log. If the application does not close the old descriptor, it can keep writing to the renamed or deleted file.
 
-Hai cách xử lý phổ biến có trade-off:
+Two common approaches have trade-offs:
 
-- **Rename/create rồi yêu cầu reopen:** thường giữ được ranh giới tệp rõ ràng, nhưng cần ứng dụng hỗ trợ mở lại log hoặc có cơ chế gửi tín hiệu phù hợp.
-- **Copytruncate:** sao chép nội dung log rồi cắt ngắn tệp gốc. Cách này có thể làm mất một phần bản ghi nếu ứng dụng ghi đồng thời trong khoảng sao chép và truncate.
+- **Rename/create then request reopen:** usually maintains clean file boundaries, yet requires the application to support reopening logs or have an appropriate signaling mechanism.
+- **Copytruncate:** copies log contents and then truncates the original file. This approach can lose part of the records if the application writes concurrently during the copy-and-truncate window.
 
-Nên ưu tiên cơ chế log rotation được ứng dụng hỗ trợ và kiểm thử dưới tải. Không nên xem thao tác xóa log là đủ để giải phóng dung lượng.
+Prefer a log rotation mechanism supported by the application and tested under load. Do not assume deleting logs is enough to free space.
 
-## 6. Những lỗi thường gặp khi tài nguyên lưu trữ cạn
+## 6. Common errors when storage resources are exhausted
 
-Các lỗi sau có nguyên nhân khác nhau và cần được phân biệt:
+The following errors have different causes and must be distinguished:
 
-| Mã lỗi | Ý nghĩa thường gặp | Hướng điều tra |
+| Error code | Common meaning | Investigation direction |
 |---|---|---|
-| ENOSPC | Filesystem hoặc lớp lưu trữ không còn tài nguyên để cấp phát | Kiểm tra block, inode, metadata, snapshot và dung lượng volume |
-| EDQUOT | Người dùng, nhóm hoặc dự án đã vượt quota | Kiểm tra quota block và inode của chủ thể |
-| EFBIG | Thao tác làm tệp vượt giới hạn kích thước được phép | Kiểm tra giới hạn tệp, quota hoặc chính sách ứng dụng |
-| EROFS | Filesystem chỉ đọc | Kiểm tra trạng thái mount, lỗi filesystem và chính sách bảo vệ |
-| EACCES hoặc EPERM | Không đủ quyền thực hiện thao tác | Kiểm tra quyền, ACL, chủ sở hữu và chính sách bảo mật |
-| EMFILE | Tiến trình đã dùng hết file descriptor được phép | Kiểm tra descriptor leak và giới hạn tiến trình |
-| ENFILE | Bảng file mở toàn hệ thống đã cạn | Kiểm tra số lượng tệp đang mở toàn máy và các dịch vụ liên quan |
-| EIO | Lỗi I/O ở thiết bị hoặc lớp lưu trữ | Kiểm tra kernel log, thiết bị, filesystem và hạ tầng lưu trữ |
+| `ENOSPC` | File system or storage layer has no resources left to allocate | Check blocks, inodes, metadata, snapshots, and volume capacity |
+| `EDQUOT` | User, group, or project has exceeded quota | Check principal's block and inode quotas |
+| `EFBIG` | Operation makes file exceed permitted size limit | Check file limits, quotas, or application policies |
+| `EROFS` | Read-only file system | Check mount status, file system errors, and protection policies |
+| `EACCES` or `EPERM` | Insufficient permissions to perform operation | Check permissions, ACLs, owner, and security policies |
+| `EMFILE` | Process has used all allowed file descriptors | Check for descriptor leaks and process limits |
+| `ENFILE` | System-wide open file table is exhausted | Check total open files machine-wide and related services |
+| `EIO` | I/O error at device or storage layer | Check kernel logs, devices, file system, and storage infrastructure |
 
-ENOSPC không chỉ xuất hiện khi ghi nội dung tệp. Tạo thư mục, tạo tệp mới, cập nhật metadata hoặc cấp phát block cho một thao tác khác cũng có thể thất bại. EDQUOT cũng có thể xuất hiện khi một thao tác tạo inode hoặc mở rộng tệp vượt hạn ngạch tương ứng.
+`ENOSPC` does not appear only when writing file content. Creating directories, creating new files, updating metadata, or allocating blocks for another operation can also fail. `EDQUOT` can likewise appear when an operation creates an inode or extends a file past its corresponding quota.
 
-Với một số filesystem, việc cấp phát block có thể bị trì hoãn. Lệnh write() có thể đã chấp nhận dữ liệu vào bộ đệm nhưng lỗi chỉ xuất hiện khi flush hoặc đồng bộ dữ liệu. Vì vậy, chương trình cần xử lý lỗi từ write(), fsync() và close() theo hợp đồng của hệ điều hành và thư viện đang dùng; không nên mặc định rằng write() thành công đồng nghĩa dữ liệu đã được lưu bền vững.
+With some file systems, block allocation can be deferred. A `write()` call may accept data into buffers, while the error surfaces only during flush or synchronization. Therefore, programs must handle errors from `write()`, `fsync()`, and `close()` per the contract of the OS and library in use; never assume a successful `write()` means data has been durably stored.
 
-## 7. Quy trình chẩn đoán theo thứ tự
+## 7. Step-by-step diagnostic workflow
 
-Khi ứng dụng báo không thể ghi tệp, hãy xác định đúng filesystem và phân loại giới hạn trước khi xóa dữ liệu.
+When an application reports inability to write a file, identify the right file system and classify the limit before deleting data.
 
-### Bước 1: Xác định đường dẫn và mount chứa dữ liệu
-
-~~~sh
-df -hT /duong/dan/ung-dung
-findmnt -T /duong/dan/ung-dung
-~~~
-
-Trên Linux, findmnt -T giúp xác định mount chứa đường dẫn. Trong môi trường container, cần kiểm tra cả góc nhìn bên trong container và filesystem/volume trên host. Một đường dẫn trong container có thể nằm trên overlay filesystem hoặc volume riêng.
-
-### Bước 2: Kiểm tra block và inode
+### Step 1: Identify the path and mount holding the data
 
 ~~~sh
-df -hT /duong/dan/ung-dung
-df -i /duong/dan/ung-dung
+df -hT /path/to/app/data
+findmnt -T /path/to/app/data
 ~~~
 
-Ghi nhận dung lượng còn khả dụng, số inode còn lại và tỷ lệ sử dụng. Kiểm tra đúng mount point thay vì chỉ xem filesystem gốc.
+On Linux, `findmnt -T` helps identify the mount containing the path. In container environments, inspect both the view inside the container and the file system/volume on the host. A path inside a container may reside on an overlay file system or a separate volume.
 
-### Bước 3: Kiểm tra quota
+### Step 2: Check blocks and inodes
 
-Với hệ Linux có cài quota tools, người dùng có thể thử:
+~~~sh
+df -hT /path/to/app/data
+df -i /path/to/app/data
+~~~
+
+Record available capacity, remaining inodes, and utilization percentages. Inspect the exact mount point instead of checking only the root file system.
+
+### Step 3: Check quotas
+
+On Linux systems with quota tools installed, users can try:
 
 ~~~sh
 quota -s
 ~~~
 
-Quản trị viên có thể kiểm tra báo cáo quota toàn filesystem bằng công cụ phù hợp, ví dụ:
+Administrators can inspect file-system-wide quota reports with appropriate tools, e.g.:
 
 ~~~sh
 sudo repquota -a
 ~~~
 
-Trên XFS, công cụ xfs_quota cung cấp báo cáo quota theo kiểu filesystem:
+On XFS, the `xfs_quota` tool provides file-system-style quota reports:
 
 ~~~sh
 sudo xfs_quota -x -c 'report -h' /mount
 ~~~
 
-Các lệnh và tùy chọn này phụ thuộc hệ điều hành, filesystem, cách bật quota và quyền quản trị. Nếu quota được áp dụng ở storage backend, container hoặc dịch vụ mạng, phải kiểm tra tại đúng lớp đó.
+These commands and options depend on the operating system, file system, how quotas are enabled, and administrative privileges. If quotas are enforced at the storage backend, container, or network service, inspect at that exact layer.
 
-### Bước 4: Tìm dữ liệu chiếm block hoặc inode
+### Step 4: Find data consuming blocks or inodes
 
-Dùng du để tìm thư mục lớn, giới hạn trong filesystem đang điều tra:
+Use `du` to find large directories, scoped to the file system under investigation:
 
 ~~~sh
 sudo du -xhd1 /mount
 ~~~
 
-Nếu nghi hết inode, kiểm tra các thư mục có rất nhiều mục nhỏ. Không xóa tệp chỉ vì một thư mục có số lượng lớn; trước hết xác định ứng dụng sở hữu dữ liệu và chính sách lưu giữ.
+If inode exhaustion is suspected, inspect directories with very large numbers of small entries. Do not delete files solely because a directory has a high count; first identify the application owning the data and its retention policy.
 
-### Bước 5: Tìm tệp đã xóa nhưng còn mở
+### Step 5: Find deleted files that are still open
 
 ~~~sh
 sudo lsof -nP +L1
 ~~~
 
-Đối chiếu kích thước, PID, descriptor và đường dẫn cũ. Xác nhận tiến trình có thể đóng hoặc mở lại tệp trước khi thực hiện hành động.
+Cross-check size, PID, descriptor, and old path. Confirm the process can close or reopen the file before taking action.
 
-### Bước 6: Kiểm tra log và lớp lưu trữ
+### Step 6: Check logs and storage layers
 
-Trên Linux, xem kernel log và log dịch vụ để tìm lỗi thiết bị, lỗi filesystem, remount read-only hoặc thông báo từ volume backend. Nếu filesystem có snapshot, thin provisioning, quota dự án hoặc cơ chế copy-on-write, hãy kiểm tra dung lượng ở lớp tương ứng.
+On Linux, inspect kernel logs and service logs for device errors, file system errors, read-only remounts, or messages from volume backends. If the file system has snapshots, thin provisioning, project quotas, or copy-on-write mechanisms, check space at the corresponding layer.
 
-Không nên chạy công cụ sửa chữa filesystem trên một filesystem đang được sử dụng nếu chưa tuân thủ quy trình của hệ điều hành và nhà cung cấp lưu trữ. Chẩn đoán, sao lưu và xác định đúng thiết bị phải đi trước thao tác sửa chữa.
+Do not run file system repair tools on a mounted, active file system without following the operating system and storage vendor procedures. Diagnosis, backup, and identifying the exact device must precede repair actions.
 
-## 8. Tình huống minh họa
+## 8. Illustrative scenario
 
-Một dịch vụ ghi log vào /var/log/service/app.log. Sau một sự cố, tệp log tăng lên 8 GiB. Quản trị viên xóa tệp để lấy lại dung lượng, nhưng lệnh df vẫn báo filesystem gần đầy.
+A service writes logs to `/var/log/service/app.log`. After an incident, the log file grows to 8 GiB. An administrator deletes the file to reclaim space, yet `df` still reports the file system is nearly full.
 
-Có thể điều tra như sau:
+Investigation steps:
 
-1. df cho thấy filesystem vẫn đang sử dụng nhiều block.
-2. du không còn liệt kê tệp log cũ vì tên tệp đã bị xóa.
-3. lsof +L1 cho thấy tiến trình dịch vụ vẫn giữ descriptor đến tệp cũ có kích thước lớn.
-4. Dịch vụ tiếp tục ghi vào inode đó dù đường dẫn app.log đã biến mất.
-5. Sau khi xác nhận đúng tiến trình, quản trị viên yêu cầu dịch vụ reopen log theo cơ chế được hỗ trợ.
-6. Khi descriptor cũ được đóng và không còn mapping hay tham chiếu khác, filesystem có thể thu hồi các block và df phản ánh dung lượng trống tăng lên.
+1. `df` shows the file system is still using many blocks.
+2. `du` no longer lists the old log file because the filename was deleted.
+3. `lsof +L1` reveals the service process still holds a descriptor to the large old file.
+4. The service continues writing to that inode even though the `app.log` path vanished.
+5. After confirming the right process, the administrator asks the service to reopen logs via its supported mechanism.
+6. Once the old descriptor closes and no mappings or other references remain, the file system reclaims the blocks and `df` reflects increased free space.
 
-Nếu lsof không tìm thấy tệp deleted nhưng df vẫn chênh lệch lớn so với du, cần xem xét metadata, snapshot, mount lồng nhau, dữ liệu bị che bởi mount point, quota hoặc dung lượng được giữ ở lớp lưu trữ khác. Không nên giả định mọi chênh lệch đều do tệp đang mở.
+If `lsof` finds no deleted files yet `df` still differs greatly from `du`, inspect metadata, snapshots, nested mounts, data masked by mount points, quotas, or space held at another storage layer. Do not assume every discrepancy comes from open files.
 
-## 9. Phòng ngừa sự cố
+## 9. Incident prevention
 
-### 9.1. Theo dõi nhiều chỉ số
+### 9.1. Monitor multiple metrics
 
-Giám sát lưu trữ nên theo dõi ít nhất:
+Storage monitoring should track at least:
 
-- Dung lượng block đã dùng và còn trống.
-- Tỷ lệ inode đã dùng và còn trống.
-- Mức sử dụng quota theo người dùng, nhóm hoặc dự án.
-- Số lượng tệp và tốc độ tạo tệp.
-- Dung lượng log, cache, thư mục tạm và hàng đợi.
-- Số file descriptor đang mở của tiến trình quan trọng.
-- Dung lượng snapshot, volume và storage pool nếu có.
+- Used and available block capacity.
+- Used and available inode percentages.
+- Quota usage per user, group, or project.
+- File counts and file creation rates.
+- Size of logs, caches, temporary directories, and queues.
+- Number of open file descriptors of critical processes.
+- Snapshot, volume, and storage pool capacity if applicable.
 
-Cảnh báo nên được kích hoạt trước khi chạm ngưỡng cạn. Ngưỡng phù hợp phụ thuộc tốc độ tăng dữ liệu và thời gian cần để mở rộng hoặc dọn dẹp.
+Alerts should trigger before hitting exhaustion thresholds. Suitable thresholds depend on data growth rate and the time needed to expand or clean up.
 
-### 9.2. Quản lý log và dữ liệu tạm
+### 9.2. Managing logs and temporary data
 
-- Thiết lập log rotation theo kích thước hoặc thời gian.
-- Cấu hình ứng dụng reopen log đúng cách sau khi rotate.
-- Giới hạn thời gian lưu cache, session và tệp tạm.
-- Dọn dữ liệu theo chính sách của ứng dụng, không chỉ theo tên tệp.
-- Tránh tạo một tệp nhỏ cho mỗi sự kiện nếu số lượng có thể tăng không giới hạn.
-- Theo dõi cả dung lượng và số lượng đối tượng được tạo.
+- Set up log rotation by size or time.
+- Configure applications to reopen logs properly after rotation.
+- Limit retention time for caches, sessions, and temporary files.
+- Clean data according to application policies, not merely by filename.
+- Avoid creating one small file per event if counts can grow unbounded.
+- Monitor both capacity and the number of created objects.
 
-### 9.3. Thiết kế ứng dụng xử lý lỗi I/O
+### 9.3. Designing applications to handle I/O errors
 
-Ứng dụng cần coi lỗi lưu trữ là tình huống có thể xảy ra trong vận hành:
+Applications should treat storage errors as plausible operational events:
 
-- Kiểm tra giá trị trả về của open(), write(), fsync(), rename() và các thao tác liên quan.
-- Phân biệt ENOSPC, EDQUOT, EIO và lỗi quyền để ghi nhận nguyên nhân đúng.
-- Xử lý ghi một phần và gián đoạn theo đúng hợp đồng của API.
-- Không xóa dữ liệu gốc trước khi dữ liệu thay thế được ghi thành công.
-- Khi dùng tệp tạm để cập nhật nguyên tử, bảo đảm tệp tạm nằm trên filesystem phù hợp và xử lý lỗi khi đổi tên.
-- Đặt giới hạn cho cache, queue và dữ liệu sinh ra tự động.
-- Đóng descriptor khi không còn dùng; bảo đảm tiến trình con không giữ descriptor ngoài ý muốn.
+- Check return values of `open()`, `write()`, `fsync()`, `rename()`, and related operations.
+- Distinguish `ENOSPC`, `EDQUOT`, `EIO`, and permission errors to record the right root cause.
+- Handle partial writes and interruptions according to the API contract.
+- Never delete original data before replacement data has been written successfully.
+- When using temporary files for atomic updates, ensure the temporary file resides on a suitable file system and handle rename errors.
+- Set bounds on caches, queues, and automatically generated data.
+- Close descriptors when no longer needed; ensure child processes do not hold descriptors unintentionally.
 
-Với thao tác cần độ bền dữ liệu, chương trình phải hiểu rõ thứ tự ghi, fsync tệp và đồng bộ thư mục khi cần thiết theo yêu cầu của filesystem và nền tảng. Việc ghi dữ liệu vào bộ đệm không đồng nghĩa dữ liệu đã được lưu bền vững trên thiết bị.
+For operations requiring data durability, the program must understand write ordering, file `fsync`, and directory synchronization when needed per file system and platform requirements. Writing data into a buffer does not mean data has been durably saved on the device.
 
-### 9.4. Lập kế hoạch quota và mở rộng
+### 9.4. Planning quotas and expansion
 
-Quota nên phản ánh nhu cầu thực tế và có khoảng dự phòng. Đặt hard limit quá thấp có thể làm dịch vụ dừng đột ngột; không có giới hạn có thể để một dịch vụ chiếm hết tài nguyên dùng chung. Cần theo dõi tốc độ tăng trưởng, xác định người chịu trách nhiệm và có quy trình nâng hạn ngạch.
+Quotas should reflect real demand with headroom. Setting hard limits too low can halt services abruptly; having no limits can let one service consume all shared resources. Monitor growth rates, assign owners, and maintain a procedure for raising quotas.
 
-Khi cần mở rộng, phải xác định giới hạn nằm ở filesystem, phân vùng, logical volume, storage pool, volume container hay backend mạng. Tăng dung lượng ở một lớp không tự động làm tăng giới hạn ở tất cả lớp còn lại.
+When expansion is needed, identify whether the limit sits at the file system, partition, logical volume, storage pool, container volume, or network backend. Increasing capacity at one layer does not automatically raise limits at all other layers.
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Misconceptions to avoid
 
-- **Filesystem còn trống nghĩa là mọi người dùng đều ghi được:** sai khi quota của người dùng hoặc dự án đã cạn.
-- **Còn block nghĩa là còn tạo được tệp:** sai khi inode đã hết hoặc quota inode đã đạt giới hạn.
-- **Xóa tệp lớn là dung lượng sẽ tăng ngay:** sai nếu descriptor, mapping, hard link hoặc snapshot vẫn giữ dữ liệu.
-- **du và df phải có kết quả giống nhau:** sai vì chúng đo ở hai lớp khác nhau và có thể nhìn thấy tập đối tượng khác nhau.
-- **ENOSPC luôn là do đĩa vật lý đầy:** sai vì lỗi có thể đến từ inode, metadata, volume, quota hoặc storage backend.
-- **Khởi động lại bất kỳ tiến trình nào cũng an toàn:** sai vì tiến trình có thể đang xử lý giao dịch hoặc giữ dữ liệu chưa được ghi bền vững.
-- **Tăng quota giải quyết mọi lỗi ghi:** sai nếu nguyên nhân là filesystem đầy, thiết bị lỗi, mount read-only hoặc descriptor cạn.
+- **"Free space on the file system means every user can write":** false when a user's or project's quota is exhausted.
+- **"Free blocks mean files can still be created":** false when inodes are exhausted or inode quota has reached its limit.
+- **"Deleting a large file increases free space immediately":** false if descriptors, mappings, hard links, or snapshots still hold the data.
+- **"`du` and `df` must produce the same result":** false because they measure at two different layers and can observe different object sets.
+- **"`ENOSPC` is always caused by a full physical disk":** false because the error can stem from inodes, metadata, volumes, quotas, or storage backends.
+- **"Restarting any process is safe":** false because a process may be handling transactions or holding data not yet durably written.
+- **"Raising quota fixes every write error":** false if the cause is a full file system, failing device, read-only mount, or exhausted descriptors.
 
-## 11. Checklist vận hành
+## 11. Operational checklist
 
-Khi gặp lỗi ghi tệp, hãy xác nhận lần lượt:
+When encountering a file write error, verify in order:
 
-- [ ] Đã xác định đúng đường dẫn, mount point và lớp lưu trữ chứa dữ liệu.
-- [ ] Đã kiểm tra dung lượng block bằng df -hT.
-- [ ] Đã kiểm tra inode bằng df -i.
-- [ ] Đã kiểm tra quota block và inode của người dùng, nhóm hoặc dự án.
-- [ ] Đã so sánh df với du và hiểu nguyên nhân chênh lệch.
-- [ ] Đã kiểm tra tệp đã xóa nhưng còn mở bằng công cụ phù hợp.
-- [ ] Đã xem xét snapshot, mount lồng nhau, container và storage backend.
-- [ ] Đã xác định tiến trình sở hữu dữ liệu trước khi dọn hoặc restart.
-- [ ] Đã kiểm tra lỗi I/O, trạng thái read-only và log hệ thống.
-- [ ] Đã thiết lập giám sát block, inode, quota, log và tốc độ tăng dữ liệu.
+- [ ] Identified the exact path, mount point, and storage layer holding the data.
+- [ ] Checked block capacity with `df -hT`.
+- [ ] Checked inodes with `df -i`.
+- [ ] Checked user, group, or project block and inode quotas.
+- [ ] Compared `df` with `du` and understood the reason for any discrepancy.
+- [ ] Checked for deleted-yet-open files using appropriate tools.
+- [ ] Checked snapshots, nested mounts, containers, and storage backends.
+- [ ] Identified the process owning the data before cleaning up or restarting.
+- [ ] Checked I/O errors, read-only status, and system logs.
+- [ ] Configured monitoring for blocks, inodes, quotas, logs, and data growth rates.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Dung lượng filesystem, inode và quota là những giới hạn khác nhau. Một hệ thống có thể còn block nhưng hết inode, còn dung lượng tổng nhưng một người dùng đã vượt quota, hoặc báo đã xóa tệp nhưng các block vẫn được giữ bởi tiến trình đang mở tệp hay snapshot.
+File system capacity, inodes, and quotas are distinct limits. A system can have blocks left yet run out of inodes, have total capacity left yet have a user exceed quota, or report a file deleted while blocks remain held by a process keeping the file open or by snapshots.
 
-Chẩn đoán chính xác cần kết hợp số liệu ở cấp filesystem, quota, cây thư mục, tiến trình và storage backend. Khi hiểu vòng đời của tên tệp, inode, file descriptor và các tham chiếu dữ liệu, người vận hành có thể giải phóng dung lượng an toàn; người phát triển có thể thiết kế ứng dụng xử lý lỗi I/O, quản lý log và dữ liệu tạm đáng tin cậy hơn.
+Accurate diagnosis combines metrics at the file system, quota, directory tree, process, and storage backend levels. By understanding the lifecycle of filenames, inodes, file descriptors, and data references, operators can free space safely, and developers can design applications that handle I/O errors and manage logs and temporary data more reliably.

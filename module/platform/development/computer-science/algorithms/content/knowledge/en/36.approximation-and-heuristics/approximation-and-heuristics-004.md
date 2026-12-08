@@ -1,300 +1,300 @@
-# Tập phủ tham lam và ý nghĩa của bảo đảm xấp xỉ
+# Greedy Set Cover and What an Approximation Guarantee Means
 
-## 1. Từ bài toán chọn tài nguyên đến Set Cover
+## 1. From Resource Selection to Set Cover
 
-Giả sử một công ty phải đáp ứng mọi yêu cầu {A, B, C, D, E, F}. Mỗi gói dịch vụ đáp ứng một tập con yêu cầu. Ta muốn mua **ít gói nhất**, hoặc tổng **chi phí nhỏ nhất**, nhưng vẫn đáp ứng **tất cả** yêu cầu. Đây là **Set Cover (tập phủ)**.
+Suppose a company must satisfy all requirements `{A, B, C, D, E, F}`. Each service bundle covers a subset of requirements. We want to buy **as few bundles as possible**, or minimize total **cost**, while still meeting **all** requirements. This is **Set Cover**.
 
-Biểu diễn tổng quát:
+General formulation:
 
-- **Vũ trụ (universe)** U: tất cả n phần tử phải được bao phủ.
-- **Họ tập con** S₀, S₁, …, S_(m−1), với S_i ⊆ U.
-- Mỗi tập có chi phí c_i **dương**; bản không trọng số có c_i=1 cho mọi i.
-- Chọn tập chỉ số I ⊆ {0,…,m−1} sao cho **hợp các S_i với i∈I bằng U**, và tổng chi phí \(\sum_{i\in I}c_i\) là nhỏ nhất.
+- **Universe** U: all n elements that must be covered.
+- **Family of subsets** S₀, S₁, …, S_(m−1), with S_i ⊆ U.
+- Each set has a **positive** cost c_i; the unweighted version sets c_i=1 for all i.
+- Select an index set I ⊆ {0,…,m−1} such that **the union of S_i for i∈I equals U**, and total cost \(\sum_{i\in I}c_i\) is minimized.
 
-**Bản quyết định:** Có thể chọn không quá k tập (hoặc chi phí không vượt B) để phủ U không? **Bản tối ưu:** Chi phí nhỏ nhất là bao nhiêu và chọn những tập nào?
+**Decision version:** Can we choose at most k sets (or cost at most B) to cover U? **Optimization version:** What is the minimum cost and which sets should be chosen?
 
-Set Cover tổng quát là bài toán tối ưu **NP-hard**; bản quyết định là **NP-complete**. Với đầu vào lớn, việc duyệt mọi nhóm tập có thể không khả thi. Vì thế ta thường muốn một thuật toán chạy nhanh, tạo được lời giải hợp lệ và có **bảo đảm xấp xỉ** định lượng.
+General Set Cover is an **NP-hard** optimization problem; its decision version is **NP-complete**. On large inputs, enumerating all combinations of sets can be infeasible. Thus we often want a fast algorithm that produces a valid solution and carries a quantitative **approximation guarantee**.
 
-Bài này tập trung vào thuật toán **greedy** (tham lam), cả không trọng số và có trọng số, chứng minh cận hài hòa, so với tối ưu exact trên ví dụ nhỏ, và cách đọc đúng ý nghĩa của hệ số xấp xỉ.
+This lesson focuses on the **greedy** algorithm, both unweighted and weighted, the harmonic bound proof, comparison against exact optima on small examples, and how to interpret the approximation factor correctly.
 
-## 2. Định nghĩa chính xác nghiệm và giá trị OPT
+## 2. Exact Definition of Solution and OPT
 
-Một tập chỉ số I là **nghiệm khả thi** nếu mọi u∈U nằm trong ít nhất một S_i với i∈I. Trong bài toán không trọng số, chi phí lời giải là số tập được chọn |I|. Với trọng số, chi phí là tổng c_i.
+An index set I is a **feasible solution** if every u∈U lies in at least one S_i with i∈I. In the unweighted problem, solution cost is the number of chosen sets |I|. In the weighted problem, cost is the sum of c_i.
 
-Gọi **OPT** là chi phí nhỏ nhất trong các nghiệm khả thi. Nếu không có nghiệm nào (ví dụ có phần tử không thuộc tập con nào), bài toán **không khả thi**: OPT không phải 0, cũng không phải −1 dưới nghĩa toán học; chương trình có thể dùng −1 như một **mã lỗi** nhưng không được đem nó vào bất đẳng thức xấp xỉ.
+Let **OPT** be the minimum cost over all feasible solutions. If no solution exists (for instance, some element appears in no subset), the problem is **infeasible**: OPT is neither 0 nor −1 in the mathematical sense; a program may use −1 as an **error code**, but must never plug it into an approximation inequality.
 
-Nếu U=∅, chọn 0 tập là tối ưu và OPT=0. Khi ấy tỷ số cost/OPT là 0/0, **không định nghĩa**, nên phải xử lý như trường hợp suy biến thay vì in “ratio=1.0” một cách tùy tiện.
+If U=∅, selecting 0 sets is optimal and OPT=0. Then the ratio cost/OPT is 0/0, **undefined**, so it must be handled as a degenerate case rather than arbitrarily printing “ratio=1.0”.
 
-Nếu có phần tử thuộc nhiều tập, nó vẫn chỉ cần được phủ **ít nhất một lần**. Set Cover khác **Exact Cover** (phủ đúng một lần), và khác **Vertex Cover** (chọn các đỉnh để mỗi cạnh có ít nhất một đầu mút được chọn). Bài toán **Maximum Coverage** với ngân sách k tập hỏi phủ được **nhiều phần tử nhất**, không phải phủ hết với **ít tập nhất**; hai mục tiêu có định lý xấp xỉ khác nhau.
+If an element belongs to multiple sets, it still only needs to be covered **at least once**. Set Cover differs from **Exact Cover** (cover each element exactly once) and from **Vertex Cover** (select vertices so every edge has at least one chosen endpoint). **Maximum Coverage** with a budget of k sets asks to cover **as many elements as possible**, not cover everything with **the fewest sets**; the two objectives have different approximation theorems.
 
-## 3. Thuật toán tham lam cho Set Cover không trọng số
+## 3. Greedy Algorithm for Unweighted Set Cover
 
-Duy trì tập các phần tử **chưa được phủ** R, ban đầu R=U. Ở mỗi bước, chọn tập S_i làm giảm R nhiều nhất, tức có **gain** lớn nhất:
+Maintain the set of **uncovered** elements R, initially R=U. At each step, pick the set S_i that shrinks R the most, i.e., has the largest **gain**:
 
 **gain_i = |S_i ∩ R|**.
 
-Sau khi chọn i, cập nhật R ← R \ S_i. Lặp cho tới khi R=∅. Nếu R còn phần tử mà mọi tập có gain=0, ta biết dữ liệu **không có phủ đầy đủ**, trả trạng thái “IMPOSSIBLE”.
+After choosing i, update R ← R \ S_i. Repeat until R=∅. If R still has elements while every set has gain=0, the input **has no full cover**, so return status “IMPOSSIBLE”.
 
 ```text
 R = U
 chosen = []
-while R chưa rỗng:
-    i = tập có |S_i ∩ R| lớn nhất
-    nếu mọi gain đều bằng 0:
+while R is not empty:
+    i = set with largest |S_i ∩ R|
+    if all gains are 0:
         return IMPOSSIBLE
     chosen.add(i)
     R = R \ S_i
 return chosen
 ```
 
-**Vì sao chọn “phần tử mới”?** Một tập rất lớn nhưng gần như toàn bộ phần tử của nó đã được phủ có thể chỉ giúp thêm 1 yêu cầu. Tính bằng kích thước |S_i| ban đầu ở mọi vòng là sai; cần tính lại |S_i∩R| sau mỗi lần chọn.
+**Why pick by “new elements”?** A huge set whose elements are mostly already covered might contribute only 1 new requirement. Scoring by initial size |S_i| in every round is wrong; `|S_i∩R|` must be recomputed after each selection.
 
-**Xử lý hòa:** khi nhiều tập cùng gain, chọn tập có chỉ số nhỏ nhất là một quy ước tất định dễ kiểm thử. Định lý xấp xỉ vẫn đúng với bất kỳ lựa chọn hòa nào đạt gain tối đa, nhưng nghiệm cụ thể có thể khác nhau.
+**Tie-breaking:** when multiple sets share the same gain, picking the smallest index is a deterministic convention that simplifies testing. The approximation theorem holds for any tie-breaker that achieves maximum gain, though the concrete solution may differ.
 
-### 3.1. Ví dụ greedy không đạt tối ưu
+### 3.1. Example Where Greedy Is Not Optimal
 
-Cho U={1,2,3,4,5,6} và ba tập:
+Let U={1,2,3,4,5,6} and three sets:
 
-| Tập | Các phần tử | Gain ban đầu |
+| Set | Elements | Initial Gain |
 |---|---|---:|
 | A | {1,2,3,4} | 4 |
 | B | {1,2,5} | 3 |
 | C | {3,4,6} | 3 |
 
-Greedy chọn **A** trước vì gain 4 lớn nhất. Khi đó R={5,6}; B chỉ thêm 5, C chỉ thêm 6 nên phải chọn **cả B và C**. Kết quả greedy: **3 tập**.
+Greedy picks **A** first because gain 4 is largest. Then R={5,6}; B adds only 5 and C adds only 6, forcing greedy to pick **both B and C**. Greedy's result: **3 sets**.
 
-Nhưng **B∪C=U**, nên chỉ cần **2 tập**. Vì không tập riêng lẻ nào phủ cả U, OPT=2. Đây là phản ví dụ:
+However, **B∪C=U**, needing only **2 sets**. Since no single set covers all of U, OPT=2. This is a counterexample:
 
-**cost(greedy)=3, OPT=2, ratio=3/2=1,5.**
+**cost(greedy)=3, OPT=2, ratio=3/2=1.5.**
 
-Nó chứng minh greedy Set Cover **không phải thuật toán exact**. Tuy nhiên “không luôn tối ưu” không đồng nghĩa “không có giá trị”: bảo đảm xấp xỉ cho biết nó có thể tệ tới đâu theo một công thức đúng cho mọi instance hợp lệ.
+It proves greedy Set Cover is **not an exact algorithm**. Yet “not always optimal” does not mean “valueless”: the approximation guarantee tells us how bad it can get via a formula valid for all feasible instances.
 
-### 3.2. Một ví dụ greedy thành công
+### 3.2. An Example Where Greedy Succeeds
 
-U={A,B,C,D}; S₀={A,B}, S₁={C,D}, S₂={A,C}. Greedy có thể chọn S₀ trước khi hòa, rồi S₁ để phủ toàn bộ, chi phí 2. Không có tập nào phủ bốn phần tử, nên OPT=2. Lưu ý ví dụ thành công không phải bằng chứng greedy luôn exact.
+U={A,B,C,D}; S₀={A,B}, S₁={C,D}, S₂={A,C}. Greedy can pick S₀ on the tie, then S₁ to cover everything, cost 2. No single set covers four elements, so OPT=2. Note that a successful example does not prove greedy is always exact.
 
-## 4. Set Cover có trọng số: chi phí trên một phần tử mới
+## 4. Weighted Set Cover: Cost per New Element
 
-Khi mỗi tập S_i có chi phí c_i>0, chọn tập có gain lớn nhất **bất kể chi phí** có thể quá tốn kém. Greedy đúng cho phiên bản có trọng số chọn tập có tỷ lệ **nhỏ nhất**:
+When each set S_i has cost c_i>0, picking the set with the largest gain **regardless of cost** can be far too expensive. The proper greedy rule for the weighted version picks the set with the **smallest** ratio:
 
-**score_i = c_i / |S_i ∩ R|**, chỉ xét gain_i>0.
+**score_i = c_i / |S_i ∩ R|**, considering only gain_i>0.
 
-Tương đương chọn **gain_i/c_i lớn nhất**. Đây là chi phí cần trả để phủ thêm trung bình một phần tử chưa phủ, chứ không phải chi phí chia cho kích thước gốc của S_i.
+Equivalently, pick the **largest gain_i/c_i**. This is the average cost paid per newly covered uncovered element, not cost divided by the original size of S_i.
 
 ```text
 R = U
 chosen = []
-while R không rỗng:
-    xét mọi i với gain_i = |S_i ∩ R| > 0
-    chọn i có c_i/gain_i nhỏ nhất
-    nếu không có i: return IMPOSSIBLE
-    thêm i; R = R \ S_i
+while R is not empty:
+    consider all i with gain_i = |S_i ∩ R| > 0
+    pick i minimizing c_i/gain_i
+    if none: return IMPOSSIBLE
+    add i; R = R \ S_i
 return chosen
 ```
 
-Nếu mọi c_i=1, tối thiểu c_i/gain_i chính là tối đa gain_i; vì vậy thuật toán weighted trên toàn bộ chi phí 1 là đúng thuật toán unweighted.
+If all c_i=1, minimizing c_i/gain_i is identical to maximizing gain_i; hence the weighted algorithm on unit costs reduces exactly to the unweighted algorithm.
 
-### 4.1. Ví dụ weighted thay đổi quyết định
+### 4.1. Example Where Weights Change the Decision
 
-Sử dụng lại U={1,…,6}, các tập A,B,C ở mục 3 nhưng đặt c_A=10, c_B=c_C=3.
+Reuse U={1,…,6} and sets A,B,C from Section 3, but set c_A=10, c_B=c_C=3.
 
-Tại đầu:
+Initially:
 
-- A: cost/gain = 10/4 = 2,5.
+- A: cost/gain = 10/4 = 2.5.
 - B: cost/gain = 3/3 = 1.
 - C: cost/gain = 3/3 = 1.
 
-Chọn B khi hòa do chỉ số, sau đó C phủ đúng ba phần tử còn lại. Chi phí greedy **6**, bằng OPT **6**. Trong khi đó nếu chỉ chọn tập có gain lớn nhất sẽ lấy A và cuối cùng tốn 10+3+3=16.
+Pick B on the index tie, then C covers the remaining three elements. Greedy cost is **6**, equal to OPT **6**. By contrast, picking purely by largest gain chooses A and ends up costing 10+3+3=16.
 
-### 4.2. Weighted greedy cũng có thể không tối ưu
+### 4.2. Weighted Greedy Can Also Be Suboptimal
 
 U={1,2,3,4}; A={1,2,3}, c_A=4; B={1,2}, c_B=3; C={3,4}, c_C=3.
 
-Greedy chọn A trước vì 4/3 < 3/2. Sau A chỉ còn phần tử 4, nên phải chọn C: tổng **7**. Nhưng B∪C=U với tổng **6**, là tối ưu. Tỷ số **7/6 > 1**. Việc sử dụng ratio là một **heuristic có bảo đảm**, không phải phương pháp exact.
+Greedy picks A first because 4/3 < 3/2. After A only element 4 remains, forcing C: total **7**. Yet B∪C=U costs **6**, which is optimal. Ratio **7/6 > 1**. Using the ratio is a **guaranteed heuristic**, not an exact method.
 
-### 4.3. So sánh score mà không cần chia số thực
+### 4.3. Comparing Scores Without Floating-Point Division
 
-Nếu chi phí là các số nguyên dương, so c_i/g_i với c_j/g_j bằng tích chéo:
+If costs are positive integers, compare c_i/g_i against c_j/g_j by cross multiplication:
 
 **c_i·g_j < c_j·g_i**.
 
-Với Java và c_i<=1_000_000, g_i là int dương, tích hai số này dưới khoảng 2,15·10¹⁵ nên nằm trong signed long. Mã minh họa dùng long cho tích chéo và kiểm ràng buộc chi phí; nếu dùng chi phí số nguyên rất lớn/không giới hạn, cần số học nguyên chính xác như BigInteger để không tràn.
+In Java with c_i<=1_000_000 and positive `int` g_i, the product is under about 2.15·10¹⁵, fitting comfortably in a signed `long`. The demo enforces cost bounds and uses `long` for cross multiplication; for huge or unbounded integer costs, exact integer arithmetic like `BigInteger` is needed to prevent overflow.
 
-Với chi phí thực, cần cân nhắc sai số khi so tỷ lệ và một chính sách giải quyết tie rõ ràng. Với chi phí âm, “chọn để giảm chi phí” trở thành bài toán khác; bài này quy định **chi phí dương**.
+For floating-point costs, consider rounding error when comparing ratios and establish a clear tie-breaking policy. With negative costs, “pick to reduce cost” becomes a different problem; this lesson specifies **positive costs**.
 
-## 5. Hệ số xấp xỉ là gì?
+## 5. What Is an Approximation Factor?
 
-Một thuật toán cho bài toán **minimization** được gọi là thuật toán **α-approximation** (α≥1) nếu, cho **mọi instance khả thi** thuộc phạm vi định lý, thuật toán chạy trong thời gian đa thức, trả lời giải khả thi với chi phí ALG thỏa:
+An algorithm for a **minimization** problem is called an **α-approximation** (α≥1) if, for **every feasible instance** within the theorem's scope, the algorithm runs in polynomial time and returns a feasible solution of cost ALG satisfying:
 
 **OPT ≤ ALG ≤ α · OPT.**
 
-Bất đẳng thức trái đúng vì OPT là nhỏ nhất. Bất đẳng thức phải mới là **bảo đảm hiệu năng**. Với Set Cover greedy, α được biểu diễn bằng một số hài hòa phụ thuộc kích thước instance.
+The left inequality holds because OPT is minimum. The right inequality is the **performance guarantee**. For greedy Set Cover, α is expressed via a harmonic number depending on instance size.
 
-**Không nhầm:**
+**Do not confuse:**
 
-- Hệ số α=2 **không** có nghĩa “đáp án đúng với xác suất 50%”, “sai đúng 2 phần tử” hay “tốn thêm chính xác hai tập”. Nó có nghĩa **tổng chi phí không vượt quá hai lần chi phí tối ưu**.
-- Bảo đảm α là **cận trên cho mọi instance khả thi**, không phải kết quả trung bình của 100 lần thử.
-- ALG/OPT trên **một instance** có thể nhỏ hơn nhiều α và có thể bằng 1; α không nói mọi lần greedy đều tệ đến mức đó.
-- Tỷ lệ xấp xỉ **multiplicative** khác bảo đảm **additive** kiểu ALG≤OPT+K.
-- Nghiệm phải phủ toàn bộ U. Một lựa chọn rẻ nhưng bỏ thiếu phần tử **không** được tính là nghiệm xấp xỉ của Set Cover chuẩn.
+- Factor α=2 does **not** mean “correct with 50% probability”, “off by 2 elements”, or “uses at most two extra sets”. It means **total cost is at most twice the optimal cost**.
+- The guarantee α is an **upper bound across all feasible instances**, not the average of 100 trials.
+- ALG/OPT on a **single instance** can be much smaller than α and even equal 1; α does not say greedy always performs that badly.
+- A **multiplicative** approximation ratio differs from an **additive** guarantee like ALG≤OPT+K.
+- The solution must cover all of U. A cheap selection that leaves an element uncovered does **not** count as a valid approximation for standard Set Cover.
 
-### 5.1. Số hài hòa H_d
+### 5.1. Harmonic Number H_d
 
-Đặt **d = max_i |S_i|**, kích thước tập lớn nhất trong input, và:
+Let **d = max_i |S_i|**, the size of the largest set in the input, and:
 
-**H_d = 1 + 1/2 + … + 1/d** cho d≥1.
+**H_d = 1 + 1/2 + … + 1/d** for d≥1.
 
-Một số giá trị:
+Some values:
 
-| d | H_d gần đúng |
+| d | Approximate H_d |
 |---:|---:|
-| 1 | 1,0000 |
-| 2 | 1,5000 |
-| 3 | 1,8333 |
-| 4 | 2,0833 |
-| 5 | 2,2833 |
-| 6 | 2,4500 |
-| 10 | 2,92897 |
+| 1 | 1.0000 |
+| 2 | 1.5000 |
+| 3 | 1.8333 |
+| 4 | 2.0833 |
+| 5 | 2.2833 |
+| 6 | 2.4500 |
+| 10 | 2.92897 |
 
-Với d≥1: **H_d ≤ 1+ln d ≤ 1+ln n**, vì mọi S_i⊆U. Với U rỗng thì OPT=0 và trả kết quả rỗng trực tiếp; không cố tính hệ số H_0 dưới dạng ratio.
+For d≥1: **H_d ≤ 1+ln d ≤ 1+ln n**, because every S_i⊆U. When U is empty, OPT=0 and we return the empty result directly; do not try to turn H_0 into a ratio.
 
-**Định lý:** Với Set Cover khả thi, các c_i>0, phiên bản weighted greedy chọn tỷ lệ c_i/gain_i nhỏ nhất có:
+**Theorem:** For feasible Set Cover with c_i>0, the weighted greedy algorithm picking minimum c_i/gain_i satisfies:
 
 **ALG ≤ H_d · OPT.**
 
-Điều này cũng đúng cho unweighted greedy vì mọi c_i=1. Nhiều tài liệu phát biểu dạng **H_n** hoặc **1+ln n** cho gọn; cận dùng d có thể mạnh hơn đáng kể nếu mỗi tập rất nhỏ so với U.
+This also holds for unweighted greedy since all c_i=1. Many texts state **H_n** or **1+ln n** for brevity; the bound using d can be significantly stronger when sets are much smaller than U.
 
-### 5.2. Đọc cận trên ví dụ sáu phần tử
+### 5.2. Reading the Bound on the Six-Element Example
 
-Ở ví dụ A={1,2,3,4}, B={1,2,5}, C={3,4,6}, ta có d=4; H₄=25/12≈2,0833.
+In the example A={1,2,3,4}, B={1,2,5}, C={3,4,6}, we have d=4; H₄=25/12≈2.0833.
 
-Greedy=3, OPT=2, ratio thực tế 1,5. Định lý cho phép ALG≤H₄·OPT≈4,1667, nghĩa là cận đúng nhưng **không chặt** cho instance này. Nó **không** dự đoán greedy sẽ chọn 4,1667 tập; chi phí số tập là số nguyên và thực tế greedy chọn 3.
+Greedy=3, OPT=2, actual ratio 1.5. The theorem allows ALG≤H₄·OPT≈4.1667, meaning the bound is valid yet **not tight** on this instance. It does **not** predict greedy will pick 4.1667 sets; set count is an integer and greedy actually picks 3.
 
-Dùng giá trị H₆≈2,45 cũng hợp lệ nhưng lỏng hơn vì d=4. Khi nói một bảo đảm, luôn ghi rõ d hay n để người đọc không áp nhầm công thức.
+Using H₆≈2.45 is also valid, though looser since d=4. When stating a guarantee, always state whether it uses d or n so readers do not misapply the formula.
 
-## 6. Chứng minh bảo đảm H_d bằng phương pháp “tính phí”
+## 6. Proof of the H_d Guarantee via the “Charging” Method
 
-Đây là cách chứng minh quan trọng để hiểu **vì sao greedy có bảo đảm**, chứ không chỉ nhớ một công thức.
+This proof is essential for understanding **why greedy has a guarantee**, rather than merely memorizing a formula.
 
-### 6.1. Tính phí cho từng phần tử
+### 6.1. Charging Each Element
 
-Giả sử tại một vòng, greedy chọn tập S có **g phần tử chưa phủ** và chi phí c(S). Ta gán “phí”:
+Suppose in a round, greedy picks a set S with **g uncovered elements** and cost c(S). We assign a “price” (charge):
 
-**price(u) = c(S)/g** cho mỗi phần tử u **mới được phủ** ở vòng ấy.
+**price(u) = c(S)/g** for each element u **newly covered** in that round.
 
-Mỗi phần tử U được phủ đúng lần đầu tiên, nên bị tính phí đúng một lần. Tổng phí trên U bằng chính tổng chi phí các tập greedy đã chọn:
+Every element of U is covered for the first time exactly once, so it is charged once. The total price across U equals the total cost of the sets greedy picked:
 
 **ALG = ∑_{u∈U} price(u).**
 
-Không tính phí lặp cho phần tử đã phủ ở các vòng sau. Đó là lý do gain phải tính bằng số phần tử **mới**.
+No repeat price is charged for elements covered in earlier rounds. That is why gain must count **new** elements.
 
-### 6.2. Xét một tập bất kỳ T của nghiệm tối ưu
+### 6.2. Examining Any Set T in the Optimal Solution
 
-Chọn T∈OPT, có t=|T|≤d và chi phí c(T). Xét các thời điểm những phần tử của T được greedy phủ lần đầu. Khi còn **r** phần tử của T chưa phủ, chính T là một ứng viên có gain≥r (bằng đúng r nếu xét T∩R). Vì greedy chọn tỷ lệ cost/gain nhỏ nhất, tỷ lệ của tập greedy được chọn ở vòng ấy thỏa:
+Pick T∈OPT, with t=|T|≤d and cost c(T). Consider the moments when elements of T are first covered by greedy. When **r** elements of T remain uncovered, T itself is a candidate with gain≥r (equal to r if considering T∩R). Since greedy picks the minimum cost/gain ratio, the ratio of the set greedy picks in that round satisfies:
 
 **c(S_greedy)/gain(S_greedy) ≤ c(T)/r.**
 
-Vậy mỗi phần tử của T mới được phủ ở vòng ấy nhận phí ≤c(T)/r. Nếu một vòng phủ nhiều phần tử của T cùng lúc, gán cho chúng cùng mức phí và so tổng phí đó với các số hạng tương ứng của chuỗi 1/t + … + 1/1. Kết quả:
+Thus each element of T newly covered in that round receives price ≤c(T)/r. If one round covers multiple elements of T simultaneously, assign them the same price and compare their sum against the corresponding terms of 1/t + … + 1/1. The result is:
 
 **∑_{u∈T} price(u) ≤ c(T)·H_t ≤ c(T)·H_d.**
 
-Không cần các tập tối ưu rời nhau để lập luận này đúng.
+The optimal sets do not need to be disjoint for this argument to hold.
 
-### 6.3. Cộng phí mà không đếm hai lần
+### 6.3. Summing Prices Without Double-Counting
 
-Các tập trong nghiệm tối ưu có thể giao nhau. Để tránh đếm phí một phần tử nhiều lần, **gán mỗi phần tử u∈U cho một tập tối ưu T chứa nó**, theo một quy tắc bất kỳ. Tổng phí của những phần tử được gán cho T không vượt tổng phí toàn T, vì tất cả phí đều không âm.
+Sets in the optimal solution may overlap. To avoid counting an element's price multiple times, **assign each u∈U to one optimal set T containing it**, by any arbitrary rule. The total price of elements assigned to T does not exceed the total price over all of T, because all prices are nonnegative.
 
-Từ đó:
+Hence:
 
 **ALG = ∑_u price(u) ≤ ∑_{T∈OPT} c(T)·H_|T| ≤ H_d∑_{T∈OPT}c(T) = H_d·OPT.**
 
-Đây là chứng minh cho cả bản weighted và unweighted. Yếu tố mấu chốt là **tập tối ưu bất kỳ vẫn là ứng viên** ở mỗi bước, nên greedy không thể có tỷ lệ tệ hơn tỷ lệ của chính tập ấy trên những phần tử còn thiếu.
+This proves both the weighted and unweighted cases. The key point is that **any optimal set remains a candidate** at every step, so greedy can never have a worse ratio than that set over its remaining uncovered elements.
 
-### 6.4. Tại sao H_d có dạng logarithm?
+### 6.4. Why Does H_d Have Logarithmic Growth?
 
-Ta có H_d ≤ 1 + ∫₁ᵈ (1/x)dx = 1+ln d. Trực giác là khi một tập tối ưu chỉ còn r phần tử chưa phủ, “giá hợp lý” trên mỗi phần tử có thể tăng tới c(T)/r; tổng qua r=t,t−1,…,1 tạo dãy điều hòa.
+We have H_d ≤ 1 + ∫₁ᵈ (1/x)dx = 1+ln d. Intuitively, when an optimal set has only r uncovered elements left, the “fair price” per element can rise up to c(T)/r; summing over r=t,t−1,…,1 yields the harmonic series.
 
-Khi d cố định nhỏ, H_d là một hằng số. Khi d tăng, H_d tăng chậm, xấp xỉ ln d+γ. Tuy nhiên “tăng chậm” vẫn khác với bảo đảm hằng số độc lập kích thước trên mọi Set Cover tổng quát.
+When d is a small constant, H_d is a constant. As d grows, H_d grows slowly, approximately ln d+γ. Still, “slow growth” is different from a size-independent constant factor on general Set Cover.
 
-### 6.5. Điều kiện của định lý
+### 6.5. Hypotheses of the Theorem
 
-- Phải tồn tại phủ đầy đủ.
-- Chi phí phải dương (bản unweighted chi phí 1).
-- Greedy phải chọn **đúng tỷ lệ cost/new-gain nhỏ nhất** ở mỗi vòng, hoặc gain lớn nhất khi mọi cost=1.
-- Tập S_i được biểu diễn/đánh giá gain đúng, không bỏ sót lựa chọn.
-- Nếu dùng heuristic “chọn tập lớn nhất theo size ban đầu”, hoặc thêm ràng buộc xung đột/budget mà không xét lại chứng minh, **không** được tự nhận bảo đảm H_d này.
+- A full cover must exist.
+- Costs must be positive (unit cost 1 for unweighted).
+- Greedy must pick the **exact minimum cost/new-gain ratio** in each round, or largest gain when all costs=1.
+- Sets S_i must be represented and have their gain evaluated accurately, without omitting choices.
+- If using a heuristic like “pick largest initial size”, or adding conflict/budget constraints without re-proving, you **cannot** claim this H_d guarantee.
 
-## 7. Ý nghĩa thực tiễn của bảo đảm so với heuristic
+## 7. Practical Meaning of a Guarantee vs. a Heuristic
 
-Một **heuristic** là quy tắc chọn có thể hiệu quả trong thực tế nhưng không nhất thiết đi kèm một cận gần-optimum cho mọi instance. Một **approximation algorithm** có thể cũng dùng heuristic tham lam, nhưng nó được đặt trong một bài toán/mô hình đủ rõ để chứng minh **đầu ra khả thi và tỷ lệ chi phí**.
+A **heuristic** is a selection rule that may work well in practice without necessarily carrying a near-optimality bound for all instances. An **approximation algorithm** may also use a greedy heuristic, yet it is placed in a well-defined problem/model with a proof of **output feasibility and cost ratio**.
 
-Ví dụ: greedy ratio là xấp xỉ H_d, nhưng “thử 10 lần rồi lấy nghiệm nhỏ nhất” chỉ là kỹ thuật thực nghiệm nếu không có chứng minh riêng. Số vòng thử nhiều không tự tạo ra bảo đảm đúng trên mọi input.
+For example, greedy ratio is an H_d approximation, whereas “try 10 times and take the smallest solution” is merely an empirical technique unless separately proven. Running more trials does not automatically create a guarantee valid for all inputs.
 
-Giữa hai thuật toán, một thuật toán có bảo đảm α thấp hơn về lý thuyết có thể vẫn chạy chậm hơn trên một loại dữ liệu cụ thể. **Hệ số xấp xỉ** và **thời gian chạy** là hai thước đo khác nhau. Cần cân nhắc kích thước n,m, bộ nhớ, cách sinh tập, chi phí truy cập dữ liệu và yêu cầu exact.
+Between two algorithms, one with a theoretically weaker α guarantee may still run faster on a specific kind of data. **Approximation factor** and **running time** are distinct metrics. One must weigh n, m, memory, set generation, data access costs, and exactness requirements.
 
-### 7.1. Upper bound và lower bound khi đánh giá chất lượng
+### 7.1. Upper Bounds and Lower Bounds in Quality Evaluation
 
-Một lời giải greedy khả thi cho **upper bound** của OPT: OPT≤ALG. Một cận dưới hợp lệ LB≤OPT có thể giúp đánh giá chất lượng trên instance đang chạy: nếu biết LB>0, ta có ALG/OPT≤ALG/LB. Với bài nhỏ, dùng solver exact tìm OPT để biết tỷ lệ thực tế; với bài lớn, có thể dùng relaxation hoặc dual fitting để tạo LB có chứng minh.
+A feasible greedy solution gives an **upper bound** on OPT: OPT≤ALG. A valid lower bound LB≤OPT can help evaluate quality on the running instance: if LB>0, we have ALG/OPT≤ALG/LB. On small instances, use an exact solver to find OPT and the true ratio; on large instances, relaxations or dual fitting can provide a proven LB.
 
-**Không** lấy “một nghiệm từ thuật toán khác” làm lower bound; nghiệm khả thi bất kỳ cũng là upper bound. Cũng không dùng kết quả greedy để tự chứng minh greedy tối ưu.
+**Never** treat “another algorithm's solution” as a lower bound; any feasible solution is also an upper bound. Nor can greedy's output prove greedy itself is optimal.
 
-## 8. Kiểm tra tính khả thi trước khi chạy
+## 8. Feasibility Check Before Running
 
-Nếu tồn tại u∈U không thuộc bất kỳ S_i, không có cách chọn tập nào phủ U. Kiểm tra **hợp của toàn bộ họ tập** có bằng U hay không là điều kiện cần và đủ cho tính khả thi của Set Cover chuẩn khi được phép chọn tất cả các tập: nếu hợp toàn bộ không đủ thì bất khả thi; nếu đủ thì chọn toàn bộ là một nghiệm.
+If there exists u∈U not contained in any S_i, no selection of sets can cover U. Checking whether the **union of the entire family** equals U is a necessary and sufficient condition for standard Set Cover feasibility when all sets are allowed: if the full union falls short, it is impossible; if it covers U, picking all sets is a valid solution.
 
-Các trường hợp phải xử lý rõ:
+Cases that must be handled explicitly:
 
-| Trường hợp | Kết quả |
+| Case | Result |
 |---|---|
-| U=∅ | Có nghiệm, chi phí 0, chọn 0 tập |
-| U≠∅, không có tập nào | Không thể phủ |
-| Có phần tử không xuất hiện trong bất kỳ tập | Không thể phủ |
-| Các tập rỗng | Gain 0, bỏ qua khi còn phần tử chưa phủ |
-| Các tập bị trùng nội dung | Vẫn có thể chọn, nhưng greedy chỉ cần lựa chọn giúp phủ mới |
-| Một tập bằng U | Nếu chi phí phù hợp, greedy có thể chọn ngay; optimum có thể khác trong bản weighted |
-| Tất cả tập có chi phí bằng 1 | Weighted greedy trở thành unweighted |
-| Chi phí 0 hoặc âm | Ngoài hợp đồng c_i>0 của chương trình/định lý ở đây |
-| Đầu vào có phần tử ngoài U | Phải từ chối hoặc chuẩn hóa rõ ràng, không âm thầm bỏ qua |
+| U=∅ | Feasible, cost 0, select 0 sets |
+| U≠∅, no sets | Impossible to cover |
+| Some element appears in no set | Impossible to cover |
+| Empty sets | Gain 0, ignored while uncovered elements remain |
+| Duplicate set contents | Valid to include, though greedy only needs choices giving new coverage |
+| One set equals U | If cost is favorable, greedy may pick it right away; optimum may differ in weighted mode |
+| All sets have cost 1 | Weighted greedy reduces to unweighted |
+| Cost 0 or negative | Outside the c_i>0 contract of this program/theorem |
+| Input contains elements outside U | Must reject or normalize explicitly, never ignore silently |
 
-**Tie-breaking:** nếu hai tập có cùng score, có thể chọn chỉ số nhỏ hơn để có stdout xác định. Không cần bảo đảm thuật toán luôn sinh cùng tập khi đầu vào đổi thứ tự; chỉ cần bảo đảm tập chọn phủ U và chi phí thỏa định lý.
+**Tie-breaking:** if two sets have the same score, choosing the smaller index yields deterministic stdout. An algorithm need not always produce the exact same sets when input order changes; it only needs to cover U and satisfy the theorem's cost bound.
 
-## 9. Độ phức tạp của một cài đặt đơn giản
+## 9. Complexity of a Simple Implementation
 
-Giả sử n=|U|, m số tập, w kích thước từ máy khi dùng bitset. Mỗi vòng greedy tính lại gain bằng giao với tập chưa phủ, tốn khoảng O(n/w) thao tác trên từng tập khi biểu diễn bitset; quét m tập mất O(m·n/w). Mỗi vòng chọn tập có ít nhất một phần tử chưa phủ, nên có tối đa min(n,m) vòng.
+Let n=|U|, m be the number of sets, and w be the machine word size when using a bitset. Each greedy round recomputes gain by intersecting with the uncovered set, taking roughly O(n/w) word operations per set; scanning m sets takes O(m·n/w). Each round picks a set covering at least one new element, so there are at most min(n,m) rounds.
 
-Thời gian cài đặt **quét lại toàn bộ** là khoảng **O(m·min(n,m)·⌈n/w⌉)** phép toán theo từ máy, cộng chi phí quản lý đối tượng và bitset. Bộ nhớ lưu các tập là O(m·⌈n/w⌉) từ, cộng O(n/w) cho tập chưa phủ.
+The time of a **full-rescan** implementation is roughly **O(m·min(n,m)·⌈n/w⌉)** word operations, plus object and bitset management overhead. Memory to store the sets is O(m·⌈n/w⌉) words, plus O(n/w) for the uncovered set.
 
-Khi m hoặc n lớn, có thể dùng inverted index từ phần tử sang các tập chứa nó, cấu trúc ưu tiên với cập nhật gain/lazy reevaluation, hoặc xử lý dữ liệu thưa để tránh quét lại mọi tập. Khi cập nhật score, phải giữ đúng tỷ lệ cost/gain **hiện tại**; heap lưu gain cũ mà không kiểm lại có thể mất tính greedy chuẩn và không còn chứng minh H_d.
+When m or n is large, one can use an inverted index from elements to sets containing them, a priority queue with gain updates / lazy re-evaluation, or sparse data structures to avoid rescanning all sets. When updating scores, the **current** cost/gain ratio must be preserved; a heap storing stale gains without re-checking can lose the standard greedy property and invalidate the H_d proof.
 
-### 9.1. Exact brute force và exact DP trên input nhỏ
+### 9.1. Exact Brute Force and Exact DP on Small Inputs
 
-Duyệt mọi nhóm tập có 2^m lựa chọn; mỗi lựa chọn kiểm hợp tập và tổng cost, nên thời gian mũ theo m. Với n nhỏ, có DP mặt nạ phần tử:
+Enumerating all families of sets has 2^m choices; each choice checks the union and sums costs, taking exponential time in m. For small n, there is an element-mask DP:
 
-**dp[mask] = chi phí thấp nhất để phủ được ít nhất các phần tử trong mask**.
+**dp[mask] = minimum cost to cover at least the elements in mask**.
 
-Khởi tạo dp[0]=0; lần lượt xét mỗi tập S_i, cho phép bỏ qua hoặc chọn nó một lần, cập nhật:
+Initialize dp[0]=0; process each set S_i in turn, allowing skipping or selecting it once, updating:
 
 **next[mask ∪ S_i] = min(next[mask ∪ S_i], dp[mask]+c_i).**
 
-Sau khi xét hết m tập, dp[full] là OPT nếu hữu hạn. Độ phức tạp O(m·2^n) thời gian, O(2^n) bộ nhớ bằng hai lớp mảng. Vì n≤18 trong mã kiểm thử, DP đủ nhanh để làm **oracle độc lập** cho brute force theo nhóm tập.
+After all m sets, dp[full] is OPT if finite. Complexity is O(m·2^n) time and O(2^n) memory using two array layers. Because n≤18 in the test code, DP is fast enough to serve as an **independent oracle** for subset-enumeration brute force.
 
-### 9.2. Greedy và solver exact có vai trò khác nhau
+### 9.2. Different Roles for Greedy and Exact Solvers
 
-Greedy tạo lời giải nhanh và có cận α cho mọi instance hợp lệ; solver exact dành cho dữ liệu đủ nhỏ/có cấu trúc phù hợp hoặc cần chứng minh optimum. Có thể dùng chi phí greedy làm **upper bound** để branch-and-bound cắt tỉa, nhưng cần một lower bound hợp lệ mới được loại nhánh.
+Greedy builds a fast solution with an α bound for every valid instance; exact solvers suit small/structured data or when optimality must be proven. Greedy's cost can serve as an **upper bound** for branch-and-bound pruning, though a valid lower bound is still needed to prune branches.
 
-## 10. Tập phủ có chi phí và thực tế dữ liệu
+## 10. Weighted Set Cover and Real Data Realities
 
-Trong những bài ứng dụng, chi phí mua một tài nguyên có thể không cộng độc lập hoặc một nhà cung cấp có ràng buộc loại trừ với nhà khác. Nếu “chọn A thì phải chọn B”, hoặc “A và B không được cùng chọn”, bài toán đã **khác Set Cover chuẩn** và định lý H_d không tự áp dụng.
+In applications, resource costs may not add independently, or one vendor may have mutual-exclusion constraints with another. If “picking A requires picking B”, or “A and B cannot both be picked”, the problem **differs from standard Set Cover** and the H_d theorem does not apply automatically.
 
-Đôi khi phần tử của U có **mức độ quan trọng khác nhau**; nếu chỉ cần phủ một phần U dưới ngân sách, mô hình gần với weighted Maximum Coverage/budgeted coverage, không phải min-cost Set Cover. Bảo đảm greedy chuẩn của Maximum Coverage theo ràng buộc số tập là **1−1/e** cho bài toán tối đa hóa thích hợp, khác với bảo đảm **H_d** của Set Cover tối thiểu hóa. Không tráo hai con số.
+Sometimes elements of U have **varying importance**; if only partial coverage of U under a budget is required, the model is closer to weighted Maximum Coverage / budgeted coverage, not min-cost Set Cover. The standard greedy guarantee for cardinality-constrained Maximum Coverage is **1−1/e** for the appropriate maximization problem, different from min-cost Set Cover's **H_d** guarantee. Do not swap the two numbers.
 
-Khi phần tử có thể được phủ nhiều lần để tăng độ tin cậy, hoặc cần phủ **ít nhất r lần**, ta đang ở các biến thể Set Multicover; cần phân tích và thuật toán tương ứng, không âm thầm dùng chứng minh Set Cover một lần.
+When elements may be covered multiple times for reliability, or must be covered **at least r times**, we are in Set Multicover variants; these require corresponding analysis and algorithms, not silent reuse of the single-cover proof.
 
-## 11. Ví dụ phân tích bằng phương pháp “tính phí”
+## 11. Charging-Method Analysis Example
 
-Trở lại U={1,…,6} với A,B,C chi phí 1. Greedy chọn A (gain 4), gán phí 1/4 cho các phần tử 1,2,3,4. Sau đó B (gain 1) gán phí 1 cho phần tử 5, và C (gain 1) gán phí 1 cho phần tử 6:
+Return to U={1,…,6} with A,B,C of cost 1. Greedy picks A (gain 4), charging 1/4 to elements 1,2,3,4. Then B (gain 1) charges 1 to element 5, and C (gain 1) charges 1 to element 6:
 
-| Phần tử | Tập đầu tiên phủ | Phí |
+| Element | First Covering Set | Price |
 |---:|---|---:|
 | 1 | A | 1/4 |
 | 2 | A | 1/4 |
@@ -303,25 +303,25 @@ Trở lại U={1,…,6} với A,B,C chi phí 1. Greedy chọn A (gain 4), gán p
 | 5 | B | 1 |
 | 6 | C | 1 |
 
-Tổng phí = 4·(1/4)+1+1=3, chính là tổng số tập greedy. Với tập tối ưu B={1,2,5} có t=3, tổng phí trên B là 1/4+1/4+1=1,5≤H₃·1≈1,8333. Với C={3,4,6}, tổng phí cũng 1,5≤H₃.
+Total price = 4·(1/4)+1+1=3, matching greedy's set count. For optimal set B={1,2,5} with t=3, total price over B is 1/4+1/4+1=1.5≤H₃·1≈1.8333. For C={3,4,6}, total price is also 1.5≤H₃.
 
-Tổng phí của B và C bằng 3, đúng bằng ALG ở ví dụ này vì hai tập tối ưu rời nhau. Trong trường hợp có giao nhau, tổng phí từng tập tối ưu sẽ đếm đôi các phần tử giao; để chứng minh tổng quát, ta gán mỗi u cho một tập tối ưu chứa nó như mục 6.3.
+The sum of prices over B and C equals 3, matching ALG here because the two optimal sets are disjoint. When optimal sets overlap, summing per-set prices double-counts shared elements; in the general proof, we assign each u to one optimal set containing it as in Section 6.3.
 
-## 12. Phân biệt những câu hỏi thường bị đánh đồng
+## 12. Separating Frequently Conflated Questions
 
-**“Greedy có bảo đảm H_d thì có luôn tốt trong thực tế không?”** Định lý nói **không vượt quá H_d lần OPT**; đó là mức trần lý thuyết, không phải dự đoán phân phối chất lượng trên dữ liệu thực.
+**“Since greedy has an H_d guarantee, is it always good in practice?”** The theorem says **at most H_d times OPT**; that is a theoretical ceiling, not a prediction of quality distribution on real data.
 
-**“Tỷ số 1,5 ở một ví dụ có chứng minh greedy là 1,5-approximation?”** Không. Phải chứng minh tỷ lệ ≤1,5 trên **mọi instance** của lớp bài toán; một hoặc nhiều ví dụ chỉ là quan sát.
+**“Does a ratio of 1.5 on one example prove greedy is a 1.5-approximation?”** No. One must prove ratio ≤1.5 on **all instances** of the problem class; one or more examples are only observations.
 
-**“H_n và H_d có mâu thuẫn?”** Không. Vì d≤n nên H_d≤H_n. Bảo đảm H_n yếu hơn nhưng vẫn đúng.
+**“Do H_n and H_d contradict each other?”** No. Since d≤n, H_d≤H_n. The H_n guarantee is weaker, yet still true.
 
-**“Greedy có thể chọn một tập hai lần không?”** Một tập đã chọn không còn gain mới; chọn lại không giúp phủ thêm gì và chỉ tăng chi phí dương. Cài đặt đúng bỏ qua gain=0.
+**“Can greedy pick the same set twice?”** An already-selected set has zero new gain; picking it again covers nothing new and only adds positive cost. A proper implementation skips gain=0.
 
-**“Có thể kết luận một nghiệm là tối ưu từ bảo đảm H_d?”** Không. Cận chỉ là ALG≤H_d·OPT; để xác nhận optimality, cần một chứng chỉ lower bound khớp ALG hoặc solver exact/định lý cấu trúc riêng.
+**“Can we conclude a solution is optimal from the H_d guarantee?”** No. The bound only says ALG≤H_d·OPT; proving optimality requires a matching lower bound certificate, an exact solver, or a specific structural theorem.
 
-**“Cận có áp dụng khi một phần tử không phủ được không?”** Không. Trường hợp bất khả thi phải trả trạng thái riêng; không có OPT hữu hạn để lấy tỷ số.
+**“Does the bound apply when some element cannot be covered?”** No. Infeasible cases must return a dedicated status; there is no finite OPT to form a ratio.
 
-## 13. Phác thảo pseudocode tích hợp weighted/unweighted
+## 13. Combined Weighted/Unweighted Pseudocode Sketch
 
 ```text
 greedySetCover(U, sets, cost):
@@ -343,21 +343,21 @@ greedySetCover(U, sets, cost):
     return (choice,total)
 
 unweighted:
-    mọi cost[i] = 1
-    => score nhỏ nhất <=> gain lớn nhất
+    all cost[i] = 1
+    => smallest score <=> largest gain
 ```
 
-Tùy yêu cầu, có thể loại tập rỗng và các tập trùng để tối ưu. Nhưng khi tập trùng có chi phí khác nhau, không được chỉ xóa bản trùng tùy ý rồi giữ bản **đắt hơn**; một tiền xử lý đúng phải giữ tối thiểu bản rẻ hoặc chứng minh một tập bị thống trị (dominated) trước khi bỏ.
+Depending on requirements, empty and duplicate sets can be removed for optimization. However, when duplicate sets have different costs, one must not arbitrarily drop duplicates and keep a **more expensive** copy; proper preprocessing must keep at least the cheapest copy or prove a set is dominated before discarding it.
 
 
 
-## 14. Java 17 hoàn chỉnh: greedy, oracle exact và kiểm bảo đảm
+## 14. Complete Java 17 Code: Greedy, Exact Oracles, and Guarantee Checks
 
-Chương trình một tệp dưới đây cài **greedy chung cho cả bản không trọng số và có trọng số**, sử dụng `java.util.BitSet` cho tập phần tử, so sánh score chi phí/gain bằng tích chéo `long`, trả `IMPOSSIBLE` dưới dạng kết quả `possible=false` khi không thể phủ.
+The single-file program below implements **unified greedy for both unweighted and weighted Set Cover**, using `java.util.BitSet` for element sets, comparing cost/gain scores via `long` cross multiplication, and returning `IMPOSSIBLE` as `possible=false` when coverage is impossible.
 
-Nó còn có **hai oracle exact độc lập** cho instance nhỏ: duyệt toàn bộ nhóm tập (`2^m`) và DP trên mặt nạ phần tử đã phủ (`m·2^n`). Cuối cùng chương trình kiểm trên dữ liệu ngẫu nhiên rằng greedy tạo lời giải khả thi với chi phí từ OPT đến H_d·OPT, không áp tỷ số khi U rỗng hoặc vô nghiệm.
+It also includes **two independent exact oracles** for small instances: enumerating all subfamilies (`2^m`) and DP over covered-element bitmasks (`m·2^n`). Finally, on random inputs, the program checks that greedy returns a feasible solution whose cost lies between OPT and H_d·OPT, without applying ratios when U is empty or infeasible.
 
-Lưu mã nguồn với tên `GreedySetCoverDemo.java`, biên dịch bằng JDK 17 trở lên:
+Save the source code as `GreedySetCoverDemo.java` and compile with JDK 17 or higher:
 
 ```java
 import java.util.ArrayList;
@@ -668,14 +668,14 @@ public final class GreedySetCoverDemo {
 }
 ```
 
-### 14.1. Lệnh chạy
+### 14.1. Run Commands
 
 ```bash
 javac -encoding UTF-8 GreedySetCoverDemo.java
 java GreedySetCoverDemo
 ```
 
-**Đầu ra xác định:**
+**Deterministic output:**
 
 ```text
 Unweighted greedy: [0, 1, 2], cost=3
@@ -690,121 +690,121 @@ Random unweighted: 900 PASS
 Random weighted: 900 PASS
 ```
 
-### 14.2. Cách đọc kết quả và tính đúng của mã
+### 14.2. Interpreting Results and Code Correctness
 
-- Các chỉ số 0,1,2 trong dòng unweighted là A,B,C; greedy chọn A trước vì gain 4, sau đó B,C có gain 1 để hoàn tất. OPT chọn B,C: 2 tập.
-- Với chi phí A=10,B=3,C=3, greedy weighted chọn B,C và tổng chi phí 6. Tính theo gain thuần túy trong ví dụ weighted sẽ chọn A trước; đó là sai quy tắc có chứng minh.
-- Dòng `H_4: 2.083` chỉ biểu diễn cận hài hòa làm tròn ba chữ số. Nó **không** phải tỷ số đạt được; tỷ số instance unweighted là 1.5.
-- `Impossible: true` cho trường hợp U={0,1,2}, tập {0} và {1}, phần tử 2 không thể phủ; không có OPT hữu hạn.
-- `Empty universe cost: 0` là nghiệm rỗng; chương trình không in tỷ số 0/0.
-- `verifyCertificate` tính lại hợp các tập được chọn, kiểm chỉ số, không lặp lựa chọn và tổng chi phí. Vì vậy “greedy” không chỉ kiểm một con số, mà phải tạo **phủ khả thi**.
-- `verifyApproximation` so hai oracle exact. Với case có OPT>0, nó kiểm `OPT<=ALG<=H_d·OPT`. Cận được so bằng double với sai số rất nhỏ vì bộ thử có n,m và cost nhỏ; định lý thật được chứng minh ở mục 6, không dựa vào epsilon của test.
+- Indices 0, 1, 2 on the unweighted line correspond to A, B, C; greedy picks A first for gain 4, then B and C with gain 1 to finish. OPT picks B and C: 2 sets.
+- With costs A=10, B=3, C=3, weighted greedy selects B and C for total cost 6. Picking purely by gain in this weighted instance would choose A first; that violates the proven rule.
+- The line `H_4: 2.083` simply displays the harmonic bound rounded to three decimal places. It is **not** the achieved ratio; the unweighted instance's ratio is 1.5.
+- `Impossible: true` is for U={0,1,2} with sets {0} and {1}, where element 2 cannot be covered; no finite OPT exists.
+- `Empty universe cost: 0` is the empty solution; the program does not print a 0/0 ratio.
+- `verifyCertificate` recomputes the union of selected sets, checks indices, no duplicate selections, and total cost. Thus “greedy” is not merely checking a number, but must produce a **feasible cover**.
+- `verifyApproximation` compares the two exact oracles. For OPT>0 cases, it checks `OPT<=ALG<=H_d·OPT`. The bound is compared via `double` with a tiny tolerance because tests have small n, m, and costs; the actual theorem is proved in Section 6, independent of test epsilon.
 
-### 14.3. Kiểm thử ngẫu nhiên và oracle
+### 14.3. Random Testing and Oracles
 
-Bộ thử dùng `Random(473L)` để tạo **900** cấu hình có vũ trụ 0..8 phần tử và 0..10 tập. Trên cùng mỗi cấu hình tập con, nó chạy một lần với toàn bộ chi phí 1 và một lần với chi phí nguyên ngẫu nhiên từ 1..20.
+The test suite uses `Random(473L)` to generate **900** configurations with universes of 0..8 elements and 0..10 sets. On each subset configuration, it runs once with all costs equal to 1 and once with random integer costs in 1..20.
 
-Như vậy có **900 ca unweighted** và **900 ca weighted**, bao gồm tập rỗng, vũ trụ rỗng, tập con chồng lấn, có thể bất khả thi và nhiều trường hợp có nhiều nghiệm tối ưu. Mỗi ca đối chiếu:
+This yields **900 unweighted cases** and **900 weighted cases**, covering empty sets, empty universes, overlapping subsets, potentially infeasible inputs, and cases with multiple optima. Each case cross-checks:
 
-1. Kết quả exact chọn tập bằng brute force.
-2. Kết quả exact DP trên các phần tử đã phủ.
-3. Tính khả thi của lời giải greedy, chi phí được tính lại và giới hạn H_d nếu OPT>0.
+1. Exact subset-enumeration brute force.
+2. Exact DP over covered elements.
+3. Feasibility of greedy's solution, recomputed cost, and the H_d bound if OPT>0.
 
-**Phép kiểm ngẫu nhiên không thay thế chứng minh toán học**; nó có thể bắt lỗi implementation. Số ca kiểm cũng không nên hiểu là xác suất thất bại của bảo đảm xấp xỉ.
+**Random checks do not replace mathematical proof**; they catch implementation bugs. Nor should the number of test cases be interpreted as a failure probability of the approximation guarantee.
 
-### 14.4. Giới hạn dữ liệu và tính bất biến
+### 14.4. Data Limits and Immutability
 
-Trong mã Java, vũ trụ có thể có 0..2000 phần tử để minh họa sử dụng BitSet; chi phí mỗi tập là số nguyên trong 1..1_000_000. Mọi phần tử đặt bit trong BitSet phải nằm trong [0,n). Constructor **sao chép** mảng giá và clone các BitSet để tránh việc caller sửa nội dung instance giữa hai phép tính.
+In the Java code, the universe may have 0..2000 elements to demonstrate `BitSet` usage; each set cost is an integer in 1..1,000,000. Every bit set in a `BitSet` must lie in [0,n). The constructor **clones** the cost array and the `BitSet`s so callers cannot mutate an `Instance` between computations.
 
-Chỉ hai solver exact mới yêu cầu n≤18, m≤18, vì chúng dùng 2^n/2^m và mặt nạ int. Greedy có thể chạy trên instance lớn hơn trong giới hạn cho phép. Không suy luận rằng giới hạn 18 của oracle là giới hạn của Set Cover lý thuyết.
+Only the two exact solvers require n≤18, m≤18, since they use 2^n/2^m and `int` bitmasks. Greedy can run on larger instances within allowed limits. Do not infer that the oracle's limit of 18 is a theoretical limit of Set Cover.
 
-Khi so tỷ lệ, mã không thực hiện phép chia double: nó dùng tích chéo có kiểm bound chi phí trước, tránh rounding quyết định chọn tập. Với m rất lớn, BitSet có kích thước n lớn, thời gian quét lại có thể đáng kể; đây là cài đặt sư phạm ưu tiên minh bạch thay vì thiết kế tốc độ cực đại.
+When comparing ratios, the code avoids `double` division: it uses cross multiplication after validating cost bounds, preventing rounding from altering set selection. For very large m and large `BitSet` size n, full rescans can become costly; this pedagogical implementation prioritizes clarity over peak throughput.
 
-## 15. Bài tập thực hành có đáp án
+## 15. Practice Exercises with Solutions
 
-**Bài 1.** Nêu mục tiêu Set Cover không trọng số. *Đáp án:* chọn ít tập nhất sao cho hợp các tập được chọn là U.
+**Exercise 1.** State the objective of unweighted Set Cover. *Answer:* choose the fewest sets whose union equals U.
 
-**Bài 2.** Trong Set Cover weighted, hàm mục tiêu là gì? *Đáp án:* tối thiểu tổng chi phí các tập được chọn, với mọi phần tử của U được phủ.
+**Exercise 2.** In weighted Set Cover, what is the objective function? *Answer:* minimize total cost of selected sets such that all elements of U are covered.
 
-**Bài 3.** Gain của S_i ở một bước là gì? *Đáp án:* |S_i∩R|, số phần tử trong S_i chưa được phủ.
+**Exercise 3.** What is the gain of S_i at a step? *Answer:* |S_i∩R|, the number of uncovered elements in S_i.
 
-**Bài 4.** Vì sao không chọn theo |S_i| ban đầu? *Đáp án:* nhiều phần tử có thể đã được phủ, không mang lợi ích mới.
+**Exercise 4.** Why not select by initial |S_i|? *Answer:* many elements may already be covered and bring no new benefit.
 
-**Bài 5.** Greedy không trọng số chọn theo tiêu chí nào? *Đáp án:* gain lớn nhất, bỏ gain=0.
+**Exercise 5.** By what criterion does unweighted greedy choose? *Answer:* largest gain, ignoring gain=0.
 
-**Bài 6.** Greedy có trọng số chọn theo tiêu chí nào? *Đáp án:* c_i/gain_i nhỏ nhất.
+**Exercise 6.** By what criterion does weighted greedy choose? *Answer:* smallest c_i/gain_i.
 
-**Bài 7.** Khi toàn bộ chi phí bằng 1, hai quy tắc greedy quan hệ thế nào? *Đáp án:* tương đương.
+**Exercise 7.** When all costs equal 1, how do the two greedy rules relate? *Answer:* they are equivalent.
 
-**Bài 8.** Với U={1..6}, A={1,2,3,4}, B={1,2,5}, C={3,4,6}, greedy chọn đầu tiên tập nào? *Đáp án:* A.
+**Exercise 8.** With U={1..6}, A={1,2,3,4}, B={1,2,5}, C={3,4,6}, which set does greedy pick first? *Answer:* A.
 
-**Bài 9.** Ví dụ đó greedy chọn bao nhiêu tập? *Đáp án:* 3 tập.
+**Exercise 9.** How many sets does greedy pick in that example? *Answer:* 3 sets.
 
-**Bài 10.** Nghiệm tối ưu ví dụ đó là tập nào? *Đáp án:* B và C, chi phí 2.
+**Exercise 10.** Which sets form the optimal solution in that example? *Answer:* B and C, cost 2.
 
-**Bài 11.** Tỷ số thực tế trong ví dụ unweighted? *Đáp án:* 3/2=1,5.
+**Exercise 11.** What is the actual ratio in the unweighted example? *Answer:* 3/2=1.5.
 
-**Bài 12.** Với d=4, H_d bằng phân số nào? *Đáp án:* 1+1/2+1/3+1/4=25/12.
+**Exercise 12.** For d=4, what fraction equals H_d? *Answer:* 1+1/2+1/3+1/4=25/12.
 
-**Bài 13.** Ý nghĩa α-approximation cho minimization? *Đáp án:* OPT≤ALG≤α·OPT trên mọi instance khả thi thuộc phạm vi bảo đảm.
+**Exercise 13.** What does α-approximation mean for minimization? *Answer:* OPT≤ALG≤α·OPT on all feasible instances within the scope of the guarantee.
 
-**Bài 14.** α=2 có nghĩa xác suất sai là 50% không? *Đáp án:* không, đó là cận tỷ lệ chi phí.
+**Exercise 14.** Does α=2 mean the error probability is 50%? *Answer:* no, it is a cost ratio bound.
 
-**Bài 15.** Tại sao H_d≤H_n? *Đáp án:* d=max |S_i|≤|U|=n và số hài hòa tăng theo d.
+**Exercise 15.** Why is H_d≤H_n? *Answer:* d=max |S_i|≤|U|=n and harmonic numbers increase with d.
 
-**Bài 16.** H_d tăng theo hàm gì khi d lớn? *Đáp án:* O(log d), cụ thể ≤1+ln d.
+**Exercise 16.** How does H_d grow as a function of d when d is large? *Answer:* O(log d), specifically ≤1+ln d.
 
-**Bài 17.** Trong chứng minh tính phí, phí mỗi phần tử mới phủ tại một vòng? *Đáp án:* cost của tập được chọn chia cho gain của vòng đó.
+**Exercise 17.** In the charging proof, what is the price charged to each newly covered element in a round? *Answer:* cost of the chosen set divided by that round's gain.
 
-**Bài 18.** Tổng phí trên toàn U bằng gì? *Đáp án:* tổng chi phí greedy.
+**Exercise 18.** What does the sum of prices over all of U equal? *Answer:* greedy's total cost.
 
-**Bài 19.** Vì sao ở một bước greedy score≤c(T)/r với một tập tối ưu T còn r phần tử? *Đáp án:* T là ứng viên hiện tại với gain r và greedy lấy score nhỏ nhất.
+**Exercise 19.** Why is the greedy score at a step ≤c(T)/r when optimal set T has r uncovered elements remaining? *Answer:* T is a current candidate with gain at least r and greedy picks the minimum score.
 
-**Bài 20.** Khi các tập tối ưu giao nhau, tránh tính phí hai lần thế nào? *Đáp án:* gán mỗi phần tử cho một tập tối ưu chứa nó.
+**Exercise 20.** When optimal sets overlap, how do we avoid charging an element twice? *Answer:* assign each element to one optimal set containing it.
 
-**Bài 21.** U rỗng có OPT bao nhiêu? *Đáp án:* 0 và không chọn tập nào.
+**Exercise 21.** What is OPT when U is empty? *Answer:* 0, selecting no sets.
 
-**Bài 22.** Nếu một phần tử không thuộc tập nào thì trả gì? *Đáp án:* bất khả thi, không tính tỷ số xấp xỉ.
+**Exercise 22.** If an element belongs to no set, what should be returned? *Answer:* infeasible, without computing an approximation ratio.
 
-**Bài 23.** Tập đã chọn có thể được chọn lại để tăng phủ không? *Đáp án:* không, gain mới là 0.
+**Exercise 23.** Can an already-chosen set be picked again to increase coverage? *Answer:* no, its new gain is 0.
 
-**Bài 24.** Trong weighted ví dụ A=10 B=C=3, greedy chọn gì? *Đáp án:* B,C với tổng chi phí 6.
+**Exercise 24.** In the weighted example A=10, B=C=3, what does greedy choose? *Answer:* B and C for total cost 6.
 
-**Bài 25.** Trong ví dụ weighted A={1,2,3} cost4, B={1,2} cost3, C={3,4} cost3, greedy/OPT? *Đáp án:* 7/6.
+**Exercise 25.** In the weighted example A={1,2,3} cost 4, B={1,2} cost 3, C={3,4} cost 3, what is greedy/OPT? *Answer:* 7/6.
 
-**Bài 26.** Greedy ratio có chắc tìm được optimum nếu α gần 1? *Đáp án:* không, muốn xác nhận optimum cần lower bound hoặc exact solver.
+**Exercise 26.** Does the greedy ratio guarantee finding the optimum if α is close to 1? *Answer:* no; confirming optimality requires a lower bound or exact solver.
 
-**Bài 27.** Với Set Cover n nhỏ, DP mask tốn khoảng bao nhiêu trạng thái? *Đáp án:* 2^n.
+**Exercise 27.** For small-n Set Cover, roughly how many states does mask DP need? *Answer:* 2^n.
 
-**Bài 28.** Với m nhỏ, brute force chọn họ tập có bao nhiêu phương án? *Đáp án:* 2^m.
+**Exercise 28.** For small m, how many options does brute force over set families check? *Answer:* 2^m.
 
-**Bài 29.** Greedy Set Cover và Maximum Coverage có cùng hệ số không? *Đáp án:* không; bài thứ hai có mục tiêu/giới hạn và định lý riêng.
+**Exercise 29.** Do greedy Set Cover and Maximum Coverage share the same approximation factor? *Answer:* no; the latter has its own objective, constraint, and theorem.
 
-**Bài 30.** Nếu bảng kết quả ghi greedy=12, một nghiệm khả thi khác cost=10, có chắc OPT=10? *Đáp án:* không, 10 là upper bound của OPT, có thể còn nghiệm tốt hơn.
+**Exercise 30.** If a results table reports greedy=12 and another feasible solution has cost=10, is OPT necessarily 10? *Answer:* no, 10 is an upper bound on OPT; a better solution might exist.
 
-## 16. Checklist triển khai và đánh giá
+## 16. Implementation and Evaluation Checklist
 
-1. Xác định U, từng S_i, giá c_i và kiểm tính khả thi của việc phủ toàn bộ U.
-2. Phân biệt Set Cover với Exact Cover, Vertex Cover, Maximum Coverage và Set Multicover.
-3. Xác nhận mục tiêu không trọng số (ít tập) hay có trọng số (ít tổng cost).
-4. Mỗi vòng tính gain bằng số phần tử **chưa phủ**, không dùng size ban đầu.
-5. Weighted chọn tỷ lệ **cost/gain nhỏ nhất**, bỏ tập gain=0.
-6. Có quy tắc hòa rõ ràng để dễ tái hiện/kiểm thử.
-7. Không chọn cùng một tập nhiều lần và không bỏ thiếu phần tử U.
-8. Với chi phí nguyên, so tỷ lệ bằng tích chéo đủ rộng, tránh overflow.
-9. Nếu U=∅, trả nghiệm rỗng cost 0 và không lấy 0/0.
-10. Nếu không thể phủ, trả trạng thái riêng và không tính approximation ratio.
-11. Ghi rõ d=max |S_i|, tính H_d, tránh nhầm với H_n hoặc ln n.
-12. Đánh giá **ALG/OPT** khi biết OPT exact, phân biệt với cận lý thuyết H_d.
-13. Không gọi greedy “optimal” nếu chỉ có bảo đảm logarithmic.
-14. Khi có chi phí/ràng buộc mới, kiểm lại điều kiện chứng minh approximation.
-15. Kiểm bằng brute-force hoặc DP độc lập trên input nhỏ, gồm dữ liệu rỗng, bất khả thi và nhiều giá trị trùng.
-16. Phân tích cả thời gian quét lại m tập lẫn bộ nhớ BitSet; tối ưu cấu trúc dữ liệu nếu n,m lớn.
+1. Identify U, each S_i, weights c_i, and check feasibility of covering all of U.
+2. Distinguish Set Cover from Exact Cover, Vertex Cover, Maximum Coverage, and Set Multicover.
+3. Confirm whether the goal is unweighted (fewest sets) or weighted (minimum total cost).
+4. In each round, compute gain from **uncovered** elements, not initial set size.
+5. Weighted greedy picks minimum **cost/gain**, skipping gain=0.
+6. Specify a clear tie-breaking rule for reproducibility and testing.
+7. Never pick the same set twice or leave any element of U uncovered.
+8. With integer costs, compare ratios via cross multiplication wide enough to avoid overflow.
+9. If U=∅, return the empty solution of cost 0 and do not compute 0/0.
+10. If infeasible, return a dedicated status and do not compute an approximation ratio.
+11. Record d=max |S_i| and compute H_d, avoiding confusion with H_n or ln n.
+12. Evaluate **ALG/OPT** when exact OPT is known, distinguishing it from the theoretical bound H_d.
+13. Never call greedy “optimal” when only a logarithmic guarantee holds.
+14. When adding new costs or constraints, re-verify the approximation proof hypotheses.
+15. Test with independent brute force or DP on small inputs, including empty, infeasible, and duplicate cases.
+16. Analyze both the time of rescanning m sets and `BitSet` memory; optimize data structures if n,m are large.
 
-## Kết luận
+## Conclusion
 
-**Set Cover greedy** giải bài toán phủ mọi phần tử bằng cách chọn ở mỗi bước tập phủ được nhiều phần tử mới nhất (không trọng số), hoặc có **chi phí trên mỗi phần tử mới** thấp nhất (có trọng số). Đây là thuật toán nhanh, tạo lời giải khả thi khi bài toán khả thi, nhưng không luôn đạt optimum.
+**Greedy Set Cover** solves the problem of covering all elements by repeatedly picking the set covering the most new elements (unweighted), or having the lowest **cost per new element** (weighted). It is a fast algorithm that yields a feasible solution whenever one exists, though not always the optimum.
 
-**Bảo đảm xấp xỉ H_d** có nghĩa tổng chi phí greedy **không lớn hơn H_d lần tối ưu** cho mọi instance hợp lệ, với d là kích thước tập lớn nhất. Chứng minh “tính phí” cho từng phần tử mới phủ giải thích tại sao tổng chi phí greedy bị chặn bởi tổng các số hài hòa trên các tập tối ưu.
+**The H_d approximation guarantee** means greedy's total cost **never exceeds H_d times the optimum** on any valid instance, where d is the largest set size. The “charging” proof for newly covered elements explains why greedy's total cost is bounded by the sum of harmonic bounds over optimal sets.
 
-Đừng đánh đồng bảo đảm xấp xỉ với tỷ lệ thực nghiệm, xác suất thành công hay tính tối ưu tuyệt đối. Khi yêu cầu lời giải exact, dùng solver exact/DP phù hợp; khi ưu tiên tốc độ trên dữ liệu lớn, dùng greedy cùng cận toán học và kiểm đầy đủ trạng thái rỗng, bất khả thi, chi phí và số lượng phần tử đã phủ.
+Never equate an approximation guarantee with an empirical ratio, a probability of success, or absolute optimality. When exact solutions are required, use an appropriate exact solver/DP; when speed on large data is prioritized, use greedy together with its mathematical bound while thoroughly checking empty states, infeasibility, costs, and covered element counts.

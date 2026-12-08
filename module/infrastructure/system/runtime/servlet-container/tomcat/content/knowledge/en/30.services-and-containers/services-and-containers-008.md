@@ -1,41 +1,41 @@
-# Ghi log ra console và thu gom tập trung
+# Console Logging and Centralized Log Collection
 
-Khi Apache Tomcat chạy như một service trên Linux hoặc trong Docker/Kubernetes, một câu hỏi tưởng đơn giản lại ảnh hưởng trực tiếp đến khả năng vận hành: **log sẽ đi đâu khi JVM lỗi, khi Pod bị thay, khi WAR redeploy hoặc khi hệ thống có hàng chục Tomcat instances?** Nếu chỉ đọc file trên một server, on-call dễ bỏ lỡ lỗi ở node đã chết. Nếu chỉ chạy `docker logs`, có thể bỏ lỡ access log vì Tomcat `AccessLogValve` mặc định ghi file. Nếu vừa ghi file vừa xuất console mà collector thu cả hai đường, dashboard sẽ nhân đôi lỗi và lưu lượng.
+When Apache Tomcat runs as a Linux service or inside Docker/Kubernetes, a seemingly simple question directly shapes operability: **where do logs go when the JVM crashes, a Pod is replaced, a WAR redeploys, or dozens of Tomcat instances run in parallel?** Checking files on one server risks missing errors from a dead node. Checking only `docker logs` misses HTTP access logs because Tomcat's `AccessLogValve` writes to files by default. Writing to both files and console while a collector ingests both doubles errors and traffic counts on dashboards.
 
-Chương **Dịch vụ và container** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT** tập trung vào cách vận hành Tomcat dưới systemd, Docker, Kubernetes và môi trường production. Bài này giải thích đúng các nguồn log của Tomcat (JULI, console `stdout/stderr`, access logs, application framework), đường đi từ tiến trình đến bộ thu gom tập trung, cấu hình mẫu có giới hạn, structured logs, correlation ID, bảo mật dữ liệu, rotation/retention, giám sát pipeline và thực hành xử lý sự cố.
+The **Services and Containers** chapter of module **RUNTIME_SERVLET_CONTAINER_TOMCAT** focuses on operating Tomcat under systemd, Docker, Kubernetes, and production environments. This lesson explains Tomcat's log streams (JULI, console `stdout/stderr`, access logs, and application frameworks), the path from process to centralized collector, bounded sample configs, structured logging, correlation IDs, data security, rotation/retention, pipeline monitoring, and practical troubleshooting.
 
-**Nguyên tắc cốt lõi:** để vận hành container, ứng dụng thường nên ghi các log cần thu gom ra `stdout`/`stderr` để container runtime quản lý; sau đó một collector ngoài ứng dụng chuyển log sang backend lưu trữ, truy vấn và cảnh báo. Nhưng điều đó **không tự biến mọi loại log của Tomcat thành console logs**. Phải thiết kế riêng cho access logs, GC logs và những thư viện vẫn ghi file, tránh mất, trùng hoặc rò rỉ dữ liệu.
+**Core principle:** for container operations, applications should generally send collectible logs to `stdout`/`stderr` for container runtimes to handle; an external collector then ships them to a backend for storage, querying, and alerting. However, that **does not automatically turn every Tomcat log type into console logs**. You must deliberately handle access logs, GC logs, and libraries that still write to files to avoid losing, duplicating, or leaking data.
 
-Các ví dụ hướng tới Tomcat 11, Java 17+ và Linux containers; ý tưởng áp dụng cho các phiên bản khác sau khi kiểm tra tài liệu và mô hình launcher của phiên bản đang dùng. Mọi IP, service name, đường dẫn và endpoint log backend trong ví dụ là giả định, không phải cấu hình production dùng ngay.
+Examples target Tomcat 11, Java 17+, and Linux containers; concepts apply to other versions after verifying documentation and launcher models for your specific runtime. All IPs, service names, paths, and log backend endpoints in examples are hypothetical placeholders, not ready-to-use production configs.
 
-## 1. Phân loại log trước khi quyết định đích thu gom
+## 1. Classify Logs Before Choosing Collection Destinations
 
-Tomcat thường tạo nhiều dòng dữ liệu quan sát khác nhau:
+Tomcat generates several distinct observability streams:
 
-| Dòng log | Nguồn thông thường | Nội dung chính | Có tự xuất console? |
+| Log stream | Typical source | Primary content | Automatically sent to console? |
 |---|---|---|---|
-| **Tomcat internal/JULI** | Catalina, Coyote, Jasper, container components | Startup, deploy, classloader, TLS, lỗi servlet container | Có thể qua `ConsoleHandler`; cũng có thể qua `AsyncFileHandler` |
-| **Application logs** | SLF4J/Logback, Log4j2, java.util.logging | Business events, exceptions, dependencies | Tùy appenders của WAR/JAR |
-| **Console output** | `System.out`/`System.err`, uncaught exceptions, JVM stderr | Thông báo trực tiếp, fatal errors, thread dump phát ra stream | Có nếu launcher/runtime giữ stream và capture |
-| **HTTP access logs** | `AccessLogValve`/`JsonAccessLogValve`, reverse proxy | Method, path, status, bytes, request duration/client | **Thường ghi file riêng**, không đi qua JULI |
-| **JVM GC logs** | JVM Unified Logging `-Xlog` | GC pause, heap before/after, cause | Tùy `-Xlog` chọn stdout, stderr hoặc file |
-| **Reverse proxy/LB logs** | NGINX, HAProxy, cloud LB | Routing, upstream status/latency, TLS | Theo dịch vụ proxy, không phải log Tomcat |
-| **Audit/security logs** | Ứng dụng, identity provider, gateway | Login, quyền, quyết định truy cập, thay đổi nhạy cảm | Phải có chính sách bảo vệ và chống sửa riêng |
-| **Metrics/traces** | JMX, Micrometer, OpenTelemetry/JFR | Time series và span dữ liệu | **Không phải log**; không thay thế log sự kiện |
+| **Tomcat internal/JULI** | Catalina, Coyote, Jasper, container components | Startup, deployment, classloaders, TLS, servlet container errors | Possible via `ConsoleHandler`; also via `AsyncFileHandler` |
+| **Application logs** | SLF4J/Logback, Log4j2, `java.util.logging` | Business events, exceptions, dependencies | Depends on WAR/JAR appenders |
+| **Console output** | `System.out`/`System.err`, uncaught exceptions, JVM stderr | Direct output, fatal errors, stream thread dumps | Yes if launcher/runtime keeps and captures streams |
+| **HTTP access logs** | `AccessLogValve`/`JsonAccessLogValve`, reverse proxy | Method, path, status, bytes, request duration/client | **Usually written to separate files**, not through JULI |
+| **JVM GC logs** | JVM Unified Logging `-Xlog` | GC pauses, heap before/after, cause | Depends on `-Xlog` choosing stdout, stderr, or file |
+| **Reverse proxy/LB logs** | NGINX, HAProxy, cloud LB | Routing, upstream status/latency, TLS | Owned by proxy service, not Tomcat logs |
+| **Audit/security logs** | App, identity provider, gateway | Logins, permissions, access decisions, sensitive changes | Needs dedicated integrity and tamper-resistance policies |
+| **Metrics/traces** | JMX, Micrometer, OpenTelemetry/JFR | Time series and span data | **Not logs**; do not replace event logs |
 
-Ví dụ: một HTTP 500 do Servlet có thể tạo **ba sự kiện khác loại**: access log ghi request 500, application log ghi exception, Tomcat JULI ghi lifecycle/container error. Chúng không nhất thiết là “trùng log”; mỗi cái trả lời câu hỏi khác nhau. Ngược lại, **cùng một JULI event** được xuất đồng thời ra `ConsoleHandler` và `AsyncFileHandler` rồi được collector nhận từ cả console lẫn file sẽ là duplicate event thật.
+For example, an HTTP 500 in a Servlet can emit **three distinct event types**: an access log recording status 500, an application log recording the exception, and Tomcat JULI recording a container lifecycle/error event. Those are not necessarily "duplicates"—each answers a different question. Conversely, **the exact same JULI event** emitted to both `ConsoleHandler` and `AsyncFileHandler` and collected from both console and file is a genuine duplicate.
 
-### Quyết định theo mục đích
+### Decide by Operational Purpose
 
-- Muốn biết **request nào thất bại, mức độ lan rộng, latency** → access log/proxy log và HTTP metrics.
-- Muốn biết **stack trace/lỗi nghiệp vụ** → application logs và Tomcat internal logs.
-- Muốn biết **JVM có memory pressure** → GC logs, JFR và metrics.
-- Muốn biết **ai thay đổi cấu hình/quyền truy cập** → audit events có tính toàn vẹn.
-- Muốn tìm **một request qua nhiều service** → correlation/trace IDs trong logs + distributed tracing.
+- To find **which requests failed, blast radius, and latency** → access/proxy logs and HTTP metrics.
+- To find **stack traces/business errors** → application logs and Tomcat internal logs.
+- To find **JVM memory pressure** → GC logs, JFR, and metrics.
+- To find **who changed configs/permissions** → integrity-protected audit events.
+- To trace **one request across services** → correlation/trace IDs in logs + distributed tracing.
 
-Đừng cố nhét toàn bộ số liệu vào một format log duy nhất nếu sự kiện có ownership và chính sách bảo mật khác nhau.
+Do not force every signal into a single log format if events have different owners and security requirements.
 
-## 2. Kiến trúc logging tập trung cho Tomcat
+## 2. Centralized Logging Architecture for Tomcat
 
 ~~~mermaid
 flowchart TD
@@ -45,51 +45,51 @@ flowchart TD
     T --> P["Application logger: Logback / Log4j2"]
     J --> C["ConsoleHandler → stderr"]
     P --> C2["Console appender → stdout/stderr"]
-    A --> F["Access log file nếu Valve ghi file"]
+    A --> F["Access log file if Valve writes to file"]
     C --> CR["Container runtime / journald"]
     C2 --> CR
     CR --> K["Kubelet CRI logs / docker logging driver"]
     K --> AG["DaemonSet/host agent"]
-    F --> FA["File collector hoặc thay strategy access log"]
+    F --> FA["File collector or alternative access log strategy"]
     FA --> AG
     AG --> Q["Enrich + parse + redact + buffer + retry"]
-    Q --> B["Backend tập trung: Loki / OpenSearch / Splunk / Cloud Logs"]
+    Q --> B["Central backend: Loki / OpenSearch / Splunk / Cloud Logs"]
     B --> D["Search + retention + dashboards + alerts"]
-    T -.-> O["Metrics + traces với pipeline riêng"]
+    T -.-> O["Metrics + traces on separate pipeline"]
 ~~~
 
-**Đường đi thực tế tùy môi trường**: trên VM, `systemd-journald` có thể lưu stream; trong Docker, logging driver nhận `stdout/stderr`; trên Kubernetes, container runtime ghi CRI logs và kubelet hỗ trợ `kubectl logs`. Một agent trên node hoặc một collector dịch vụ thường chuyển dữ liệu sang nơi lưu dài hạn.
+**Actual log paths depend on environment:** on VMs, `systemd-journald` captures streams; in Docker, the logging driver captures `stdout/stderr`; in Kubernetes, the container runtime writes CRI logs and kubelet serves `kubectl logs`. A node agent or collector ships records to long-term storage.
 
-### Tại sao cần backend ngoài node?
+### Why Is an Off-Node Backend Needed?
 
-Container có thể bị restart, Pod có thể bị evict, node có thể mất disk. Kubernetes cho phép đọc logs hiện có qua `kubectl logs` nhưng **không cung cấp backend lưu log dài hạn tập trung**. Nếu chỉ dựa vào log trên node, không thể chắc chắn tìm lại sự kiện của container đã bị xóa hoặc node đã hỏng.
+Containers restart, Pods get evicted, and nodes lose disks. Kubernetes exposes recent logs via `kubectl logs`, yet **provides no centralized long-term log storage backend**. Relying solely on node-local logs means events from deleted containers or dead nodes cannot be reliably recovered.
 
-### Thu gom cần độc lập với sức khỏe ứng dụng
+### Collection Must Be Decoupled from Application Health
 
-Một request đang xử lý không nên block vô thời hạn chỉ vì log backend chậm. Pipeline nên:
+An active HTTP request should never block indefinitely because a log backend slowed down. A pipeline should:
 
-1. Nhận log từ nguồn đã xác định (console hoặc file).
-2. Gắn metadata service/environment/instance/pod/namespace/release.
-3. Parse/normalize theo version schema.
-4. Bảo vệ dữ liệu nhạy cảm.
-5. Buffer và retry khi đường truyền tới backend ngắt.
-6. Có metrics về backlog/dropped records/parse errors.
-7. Ghi xuống kho có retention, kiểm soát truy cập và khả năng tìm kiếm.
+1. Ingest logs from identified sources (console or files).
+2. Enrich with service/environment/instance/pod/namespace/release metadata.
+3. Parse/normalize against a versioned schema.
+4. Protect sensitive data.
+5. Buffer and retry when backend transport drops.
+6. Expose metrics for backlog/dropped records/parse errors.
+7. Store in a backend with retention, access control, and searchability.
 
-Lưu ý: buffer có giới hạn và một pipeline ghi `stdout` không tự bảo đảm **zero log loss**. Khi container/node chết hoặc disk đầy trước khi agent gửi xong, có thể mất sự kiện theo giới hạn retention/transport.
+Note: buffers are finite, and writing to `stdout` does not guarantee **zero log loss**. If a container/node dies or fills its disk before the agent ships records, events can still be lost within retention/transport limits.
 
-## 3. STDOUT, STDERR và `catalina.out` không giống nhau
+## 3. STDOUT, STDERR, and `catalina.out` Are Not Identical
 
-Ở Linux/Unix, một tiến trình thường có hai luồng output:
+On Linux/Unix, processes normally have two standard output streams:
 
-- **File descriptor 1 — `stdout`:** thông tin thông thường.
-- **File descriptor 2 — `stderr`:** thông tin lỗi hoặc các logger mặc định xuất tới đó.
+- **File descriptor 1 — `stdout`:** standard informational output.
+- **File descriptor 2 — `stderr`:** error streams or loggers configured to write there.
 
-`java.util.logging.ConsoleHandler` theo implementation JDK thường ghi tới **`System.err`**, không phải `System.out`. Đây là điều quan trọng khi filter theo stream hoặc dựng alert “mọi thứ ở stderr đều là lỗi”: JULI INFO events có thể nằm ở stderr dù severity chỉ là `INFO`.
+JDK `java.util.logging.ConsoleHandler` implementations typically write to **`System.err`**, not `System.out`. Keep this in mind when filtering by stream or writing an alert claiming "everything on stderr is an error": JULI INFO events appear on stderr even when their severity is only `INFO`.
 
-### Khi dùng `startup.sh`/`catalina.sh start`
+### When Using `startup.sh`/`catalina.sh start`
 
-Trong kiểu launcher Unix truyền thống, Tomcat startup scripts có thể chuyển `stdout/stderr` của JVM sang file `$CATALINA_OUT`, thông thường `$CATALINA_BASE/logs/catalina.out`. Đây là **đầu ra console được redirect**, khác với các file JULI chuyên dụng như `catalina.YYYY-MM-DD.log` hay access logs.
+In traditional Unix launcher mode, Tomcat startup scripts redirect JVM `stdout/stderr` into `$CATALINA_OUT`, typically `$CATALINA_BASE/logs/catalina.out`. This is **redirected console output**, separate from dedicated JULI files like `catalina.YYYY-MM-DD.log` or access logs.
 
 ~~~text
 Tomcat launched by startup.sh
@@ -98,47 +98,47 @@ Tomcat launched by startup.sh
       AccessLogValve ────────────────> logs/localhost_access_log.YYYY-MM-DD.txt
 ~~~
 
-Nếu collector thu `catalina.out` và `catalina.*.log` trong khi JULI có cả `ConsoleHandler` và file handler, có thể nhận trùng thông điệp. `catalina.out` cũng thường tăng liên tục theo redirect nên cần rotation có kiểm soát nếu dùng trên VM.
+If a collector tails both `catalina.out` and `catalina.*.log` while JULI has both `ConsoleHandler` and a file handler active, messages duplicate. `catalina.out` also grows continuously via redirection and needs careful rotation on VMs.
 
-### Khi dùng `catalina.sh run`
+### When Using `catalina.sh run`
 
 ~~~bash
-# Chạy foreground trong môi trường lab.
+# Run in the foreground in a lab environment.
 "$CATALINA_HOME/bin/catalina.sh" run
 ~~~
 
-Với `run`, launcher chạy Tomcat ở foreground, thường không tự chuyển toàn bộ JVM console sang `catalina.out` như lệnh `start`. Output `stdout/stderr` đi tới terminal, journald hoặc container runtime **nếu** stdout/stderr được kết nối với nguồn đó. Nó không tự chuyển file logs của JULI/AccessLogValve/GC vào console.
+With `run`, the launcher keeps Tomcat in the foreground and normally does not redirect JVM console output to `catalina.out` like `start` does. `stdout/stderr` flows to the terminal, journald, or container runtime **if** connected there. It does not automatically move JULI/AccessLogValve/GC file logs onto the console.
 
-**Đừng dùng `startup.sh` trong container rồi mặc định `docker logs` sẽ thấy hết log.** Nếu launcher tách JVM thành background process và redirect vào `catalina.out`, container runtime có thể chỉ thấy vài dòng bootstrap hoặc dừng ngay khi PID 1 thoát.
+**Never use `startup.sh` inside a container expecting `docker logs` to capture everything.** If the launcher backgrounds the JVM and redirects output to `catalina.out`, the container runtime may see only a few bootstrap lines or exit immediately when PID 1 terminates.
 
-### Windows Service có thể khác
+### Windows Services Can Differ
 
-Tomcat chạy như Windows Service thông qua Commons Daemon/Procrun có cơ chế cấu hình stdout/stderr và service log riêng. Không suy tên `catalina.out` hoặc behavior `catalina.sh run` từ Linux rồi áp cho Windows. Cần cấu hình `--StdOutput`, `--StdError`, Event Log hoặc log collector theo launcher/Windows service version.
+Tomcat running as a Windows Service via Commons Daemon/Procrun manages stdout/stderr and service logs separately. Do not assume `catalina.out` names or `catalina.sh run` behavior carry over from Linux to Windows. Configure `--StdOutput`, `--StdError`, Event Log, or log collectors per your launcher/Windows service version.
 
-## 4. JULI và các handlers trong Tomcat
+## 4. JULI and Tomcat Handlers
 
-Tomcat dùng JULI, một triển khai logging dựa trên `java.util.logging` có hỗ trợ per-webapp classloader. Cấu hình global thường ở:
+Tomcat uses JULI, a `java.util.logging`-based implementation supporting per-webapp classloaders. Global config normally resides at:
 
 ~~~text
 $CATALINA_BASE/conf/logging.properties
 ~~~
 
-Tomcat có thể dùng `java.util.logging.config.file` để chọn file; launcher chuẩn thiết lập liên quan tới `org.apache.juli.ClassLoaderLogManager`. File trong `WEB-INF/classes/logging.properties` của một WAR có thể có logging scope riêng nhưng không sửa được mọi category của container từ bên trong WAR.
+Tomcat can specify `java.util.logging.config.file`; standard launchers wire `org.apache.juli.ClassLoaderLogManager`. A `WEB-INF/classes/logging.properties` inside a WAR scopes logging for that app without overriding container-wide categories.
 
-| Handler | Nơi ghi | Đặc điểm |
+| Handler | Destination | Characteristics |
 |---|---|---|
-| `java.util.logging.ConsoleHandler` | `System.err` | Phù hợp foreground/container capture |
-| `org.apache.juli.FileHandler` | File, rotate theo chính sách Tomcat | Phù hợp VM/file collector |
-| `org.apache.juli.AsyncFileHandler` | File qua queue bất đồng bộ | Có giới hạn buffer/queue và lỗi I/O cần giám sát |
-| Application Logback/Log4j2 ConsoleAppender | `System.out/err` theo appender | Không đồng nhất JULI nếu chưa cấu hình bridge |
-| `AccessLogValve` | File do Valve quản lý | Không đi qua handlers của JULI |
+| `java.util.logging.ConsoleHandler` | `System.err` | Fits foreground/container capture |
+| `org.apache.juli.FileHandler` | File, rotated per Tomcat policy | Fits VM/file collectors |
+| `org.apache.juli.AsyncFileHandler` | File via async queue | Has bounded buffer/queue; monitor I/O errors |
+| App Logback/Log4j2 `ConsoleAppender` | `System.out`/`err` per appender | Distinct from JULI unless bridged |
+| `AccessLogValve` | File managed by Valve | Does not pass through JULI handlers |
 
-### Cấu hình JULI thiên về console cho container
+### Container-Oriented Console JULI Config
 
-Một cấu hình **minh họa** trong file đúng phạm vi `conf/logging.properties`:
+An **illustrative** snippet in the properly scoped `conf/logging.properties`:
 
 ~~~properties
-# Container-style JULI: chỉ xuất logs thuộc phạm vi JULI ra console.
+# Container-style JULI: send JULI-scoped logs to console only.
 handlers = java.util.logging.ConsoleHandler
 .handlers = java.util.logging.ConsoleHandler
 
@@ -151,27 +151,27 @@ org.apache.coyote.level = INFO
 org.apache.jasper.level = INFO
 ~~~
 
-Điều này chủ động **thay** tập root handlers đang được cấu hình, không chỉ thêm vào những handlers file cũ. Khi chạy trên staging, xác minh startup/deploy/Servlet logging vẫn được thu; các category có handler riêng, `useParentHandlers` hoặc webapp logging.properties có thể cần điều chỉnh.
+This intentionally **replaces** configured root handlers instead of keeping legacy file handlers alongside them. On staging, confirm startup/deploy/Servlet logging still captures properly; categories with dedicated handlers, `useParentHandlers`, or webapp `logging.properties` may need tuning.
 
-**Đừng chép đè toàn bộ `logging.properties` production chỉ từ fragment.** Giữ các logger, formatters, level overrides và webapp-specific requirements mà hệ thống đang dùng. Nếu muốn vừa file vừa console để phục vụ hai mục đích, ghi rõ collector nào thu source nào để không nhập trùng.
+**Never overwrite all of production `logging.properties` from a snippet.** Preserve required loggers, formatters, level overrides, and webapp-specific rules. If keeping both file and console for separate consumers, document which collector reads which source to prevent double ingestion.
 
-### Tăng debug phải chỉnh cả logger lẫn handler
+### Raising Debug Level Requires Adjusting Both Logger and Handler
 
 ~~~properties
-# CHỈ bật tạm thời ở staging hoặc incident có kiểm soát.
+# Enable ONLY temporarily in staging or controlled incidents.
 org.apache.catalina.session.level = FINE
 java.util.logging.ConsoleHandler.level = FINE
 ~~~
 
-Nếu logger có mức `FINE` nhưng handler chỉ cho phép `INFO`, các events debug có thể không ra console. Ngược lại, bật root logger mức `ALL` cho cả Tomcat có thể tạo lượng log rất lớn, làm đầy disk hoặc tăng CPU/IO. Đặt scope hẹp và có thời hạn tắt.
+If a logger emits `FINE` while the handler caps at `INFO`, debug events will not reach the console. Conversely, setting the root logger to `ALL` across Tomcat floods volumes, fills disks, or spikes CPU/I/O. Keep debug scopes narrow and time-boxed.
 
-### AsyncFileHandler không phải “không bao giờ mất log”
+### AsyncFileHandler Is Not "Zero Log Loss"
 
-Asynchronous handler giảm blocking trên request path bằng cách dùng queue/buffer, nhưng queue có dung lượng và chính sách xử lý khi quá tải. JVM crash, process kill, disk/permission error hoặc full queue có thể ảnh hưởng bản ghi cuối. Với audit events cần tính toàn vẹn mạnh, không dùng log bất đồng bộ mặc định như nguồn sự thật duy nhất.
+Asynchronous handlers reduce request-path blocking using a queue/buffer, yet queues have finite capacity and overflow policies. JVM crashes, process kills, disk/permission errors, or full queues can drop trailing records. For high-integrity audit events, never rely solely on default async logs.
 
-## 5. Application logs của WAR và Tomcat internal logs là hai hệ độc lập
+## 5. WAR Application Logs and Tomcat Internal Logs Are Separate Systems
 
-Một Spring Boot WAR có thể dùng SLF4J/Logback; một WAR khác dùng Log4j2; Tomcat bản thân dùng JULI. Các logging frameworks có thể ghi cùng console nhưng không cùng configuration hoặc classloader:
+A Spring Boot WAR may use SLF4J/Logback; another WAR may use Log4j2; Tomcat itself uses JULI. Multiple logging frameworks may share the console yet maintain separate configurations and classloaders:
 
 ~~~text
 Tomcat global JULI
@@ -180,30 +180,30 @@ Tomcat global JULI
 
 WAR /shop:
   SLF4J + Logback
-  -> logback-spring.xml hoặc application properties
+  -> logback-spring.xml or application properties
   -> ConsoleAppender (stdout)
 
 WAR /legacy:
-  java.util.logging hoặc Log4j2
-  -> cấu hình riêng theo app / classloader
+  java.util.logging or Log4j2
+  -> per-app / per-classloader configuration
 ~~~
 
-### Tránh bridge vòng lặp và nhân đôi
+### Avoid Circular Bridges and Duplication
 
-Nếu sử dụng `jul-to-slf4j`, `slf4j-jdk14` hoặc một bridge logging khác, cần hiểu chiều chuyển và phiên bản. Đăng ký các bridge ngược chiều có thể tạo vòng lặp, nhân đôi sự kiện hoặc lỗi classloader. Đặc biệt, **không cài bridge toàn cục để ép Tomcat JULI đi qua logger của một WAR** rồi giả định mọi webapp redeploy vẫn an toàn.
+When bridging with `jul-to-slf4j`, `slf4j-jdk14`, or other adapters, verify direction and versions. Wiring reciprocal bridges triggers infinite loops, duplicated events, or classloader errors. In particular, **never install a global bridge forcing Tomcat JULI through a single WAR's logger** expecting multi-WAR redeploys to remain safe.
 
-Tomcat internal categories có thể dùng `ServletContext.log(...)`; lời gọi của Servlet API không nhất thiết đi qua logger của ứng dụng theo cách bạn mong muốn. Kiểm tra luồng thực trên staging bằng một sự kiện riêng biệt cho mỗi loại, thay vì đoán từ library name.
+Internal Tomcat calls or `ServletContext.log(...)` may not route through the app logger as expected. Test live staging flows with distinct events per source instead of guessing from library names.
 
-### `swallowOutput` không phải giải pháp chính
+### `swallowOutput` Is Not the Primary Solution
 
-Tomcat có `Context.swallowOutput` để chuyển một số `System.out/err` calls khi xử lý request thành log qua container. Nó chỉ có phạm vi hạn chế: không bảo đảm bắt được stdout từ mọi background thread hay logging framework đã giữ stream reference. Dùng structured logging và explicit appenders tốt hơn là dựa vào `swallowOutput=true` để “thu hết console”.
+Tomcat's `Context.swallowOutput` captures certain `System.out`/`err` calls made during request processing and routes them through container logging. Its scope is limited: it does not reliably catch stdout from arbitrary background threads or logging frameworks holding cached stream handles. Prefer structured logging and explicit appenders over relying on `swallowOutput=true` to "catch everything".
 
-## 6. Spring Boot embedded Tomcat: application logs ra console
+## 6. Spring Boot Embedded Tomcat: Console Application Logs
 
-Ứng dụng Spring Boot executable JAR thông thường có logging auto-configuration và console appender phù hợp container. Nếu cần cấu hình Logback, có thể dùng mẫu *plain text có cấu trúc ở cấp key/value*:
+Executable Spring Boot JARs include logging auto-configuration and container-friendly console appenders. To customize Logback with *key/value structured plain text*:
 
 ~~~xml
-<!-- logback-spring.xml: ví dụ, không phải JSON encoder. -->
+<!-- logback-spring.xml: example only, not a JSON encoder. -->
 <configuration>
     <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
         <target>System.out</target>
@@ -218,22 +218,22 @@ Tomcat có `Context.swallowOutput` để chuyển một số `System.out/err` ca
 </configuration>
 ~~~
 
-Trường `traceId`/`spanId` chỉ có giá trị nếu ứng dụng đã cấu hình tracing/MDC phù hợp (ví dụ Micrometer Tracing); nếu không sẽ rỗng. Mẫu này **không phải JSON chuẩn**, vì `%msg` có thể chứa khoảng trắng, xuống dòng hoặc dấu `=`. Muốn logs có cấu trúc JSON, hãy dùng JSON encoder/layout phù hợp với framework và schema, kiểm thử escaping và dependency.
+`traceId`/`spanId` populate only when tracing/MDC is configured (e.g., Micrometer Tracing); otherwise they remain empty. This format **is not valid JSON**, since `%msg` can contain spaces, newlines, or `=`. For JSON logs, use a proper JSON encoder/layout matching your framework and schema, testing escaping and dependencies.
 
-### Đừng làm mất lỗi do appender level quá cao
+### Do Not Drop Errors with Overly High Appender Levels
 
-Root level `INFO` cho phép `WARN`/`ERROR`. Nếu đổi root level thành `ERROR` để giảm volume, các business audit/operational INFO có thể biến mất. Chọn levels theo event taxonomy và retention, không đơn giản “production thì chỉ giữ ERROR”.
+Root level `INFO` passes `WARN`/`ERROR`. Raising root level to `ERROR` just to cut volume drops operational and business `INFO` events. Select levels by event taxonomy and retention rather than blanket "only keep ERROR in production".
 
-### Spring Boot WAR trên standalone Tomcat
+### Spring Boot WAR on Standalone Tomcat
 
-`logback-spring.xml` của WAR điều khiển app logger, nhưng **không tự thay** `$CATALINA_BASE/conf/logging.properties` của Tomcat host. Nếu Tomcat host vẫn chạy `startup.sh`, app logs ra System.out có thể bị redirect vào `catalina.out` thay vì console của container. Đó là lý do phải kiểm tra cả **launcher** và **logging appenders** trước khi nói ứng dụng đã “ghi log ra stdout”.
+A WAR's `logback-spring.xml` governs the app logger, **not** the host Tomcat's `$CATALINA_BASE/conf/logging.properties`. If the host Tomcat still starts via `startup.sh`, app logs sent to `System.out` get redirected into `catalina.out` instead of the container console. Check both the **launcher** and **logging appenders** before claiming the app "logs to stdout".
 
-## 7. AccessLogValve là đường log riêng, thường vẫn ghi file
+## 7. AccessLogValve Is a Separate Stream, Usually Still File-Based
 
-Tomcat `AccessLogValve` ghi thông tin HTTP request qua một cơ chế riêng, không dùng JULI handlers. Tài liệu Tomcat 11 mô tả tên file được ghép từ `directory`, `prefix`, timestamp và `suffix`; nếu `rotatable=false` thì bỏ timestamp khỏi file name.
+Tomcat `AccessLogValve` records HTTP requests through its own pipeline, bypassing JULI handlers. Tomcat 11 docs describe filenames assembled from `directory`, `prefix`, timestamp, and `suffix`; setting `rotatable=false` omits the timestamp.
 
 ~~~xml
-<!-- server.xml: fragment tại Host/Engine/Context phù hợp. -->
+<!-- server.xml: fragment placed in appropriate Host/Engine/Context. -->
 <Valve className="org.apache.catalina.valves.AccessLogValve"
        directory="logs"
        prefix="access."
@@ -242,22 +242,22 @@ Tomcat `AccessLogValve` ghi thông tin HTTP request qua một cơ chế riêng, 
        pattern="%a %t &quot;%m %U %H&quot; %s %b %D" />
 ~~~
 
-Các token trong pattern là thông tin theo quy tắc Tomcat AccessLogValve:
+Pattern tokens follow Tomcat AccessLogValve rules:
 
-- `%a`: remote IP Tomcat nhìn thấy (có thể đã qua RemoteIpValve).
+- `%a`: remote IP seen by Tomcat (potentially rewritten by `RemoteIpValve`).
 - `%t`: timestamp.
 - `%m`: HTTP method.
-- `%U`: request URI path; giảm nguy cơ ghi query string chứa token.
+- `%U`: request URI path; avoids logging query strings holding tokens.
 - `%H`: request protocol.
 - `%s`: response status.
-- `%b`: số bytes response theo semantics của valve.
-- `%D`: thời gian xử lý request, **đơn vị microseconds (µs) ở Tomcat 10+/11**. **Tomcat 9 từng dùng milliseconds (ms)** cho `%D`; không áp chung một parser/unit cho hai nhánh.
+- `%b`: response bytes per Valve semantics.
+- `%D`: request processing duration, **in microseconds (µs) in Tomcat 10+/11**. **Tomcat 9 used milliseconds (ms)** for `%D`; never share the same unit/parser blindly across both branches.
 
-Trong Tomcat 11, nếu muốn thể hiện milliseconds ngay ở pattern, có thể dùng `%{ms}T`; tài liệu cũng có `%T` cho seconds và `%{us}T` cho microseconds. Khi collector cần đổi từ `%D` sang milliseconds, chia số đo cho **1.000**, không xem raw value là ms. Với JSON Valve, keys của extended pattern tokens có thể khác regular text; xác nhận output trước khi viết parser.
+In Tomcat 11, to emit milliseconds directly, use `%{ms}T`; docs also provide `%T` for seconds and `%{us}T` for microseconds. When a collector converts `%D` to milliseconds, divide by **1,000** instead of treating raw values as ms. With JSON Valve, extended token keys can differ from regular text; inspect real output before writing parsers.
 
-### Access log JSON
+### JSON Access Logs
 
-Tomcat 11 có `org.apache.catalina.valves.JsonAccessLogValve` để viết các access log events dạng JSON theo RFC 8259:
+Tomcat 11 includes `org.apache.catalina.valves.JsonAccessLogValve` to write RFC 8259 JSON access events:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.JsonAccessLogValve"
@@ -268,22 +268,22 @@ Tomcat 11 có `org.apache.catalina.valves.JsonAccessLogValve` để viết các 
        pattern="%a %t %m %U %s %b %D" />
 ~~~
 
-**Lưu ý:** JSON Valve **vẫn dùng cơ chế file handling của AccessLogValve**. Việc chọn `JsonAccessLogValve` làm thay đổi **định dạng** chứ không tự đổi destination thành `stdout`. JSON keys theo pattern tokens của valve, không phải schema tùy ý giống Logback encoder.
+**Note:** JSON Valve **still uses AccessLogValve's file-handling mechanism**. Switching to `JsonAccessLogValve` changes the **format**, not the destination to `stdout`. JSON keys follow the valve's pattern token rules rather than an arbitrary Logback encoder schema.
 
-### Hai phương án thu gom access logs
+### Two Options for Collecting Access Logs
 
-1. **Giữ file và thêm collector:** Tomcat ghi access logs vào directory/volume được xác định; agent tail files có position tracking, rotation handling, permissions và metadata. Đây là lựa chọn tương thích với Valve truyền thống, nhưng phải quản lý rotation và storage.
-2. **Chuyển access logging tới một thành phần xuất console:** dùng reverse proxy access logs được quản lý riêng hoặc một implementation/integration đã kiểm thử có thể gửi trực tiếp ra `stdout`. Nếu chọn cách trỏ file path của Valve tới pseudo-file như `/dev/stdout` trên Linux, phải kiểm thử với đúng Tomcat/OS/permissions/rotation behavior; không mặc định portable trên Windows/container và không được để process tự rotate pseudo-file.
+1. **Keep files and add a collector:** Tomcat writes access logs to a defined directory/volume; an agent tails files with position tracking, rotation handling, permissions, and metadata. Compatible with traditional Valves, but requires managing rotation and disk.
+2. **Route access logging to a console-emitting layer:** rely on separately managed reverse-proxy access logs or a tested integration sending directly to `stdout`. Pointing a Valve's file path to a Linux pseudo-file like `/dev/stdout` must be tested for Tomcat/OS/permissions/rotation behavior; it is non-portable across Windows/containers and the process must not attempt to rotate a pseudo-file.
 
-**Không** vừa nhận Tomcat access log từ file, vừa từ console mirror, rồi tính chúng như hai request độc lập. Nếu proxy cũng có access log, phân biệt event ở edge và backend bằng `source`/`layer` và correlate bằng request ID thay vì đếm cộng.
+**Never** ingest Tomcat access logs from both a file and a console mirror and count them as independent requests. When the proxy also logs access, distinguish edge vs. backend events via `source`/`layer` fields and correlate by request ID instead of summing them.
 
-## 8. Chạy Tomcat dưới systemd và thu logs bằng journald
+## 8. Running Tomcat Under systemd and Collecting via journald
 
-Trên Linux VM/bare metal, systemd có thể quản lý JVM process, restart policy và stream `stdout/stderr` qua journal. Mẫu unit file minh họa:
+On Linux VMs/bare metal, systemd manages the JVM lifecycle, restart policies, and `stdout/stderr` streams into the journal. Illustrative unit file:
 
 ~~~ini
 # /etc/systemd/system/tomcat-shop.service
-# Cần điều chỉnh user, paths, file permissions, environment cho máy thật.
+# Adjust user, paths, file permissions, and environment for the real host.
 [Unit]
 Description=Tomcat servlet container for shop
 After=network.target
@@ -307,12 +307,12 @@ NoNewPrivileges=true
 WantedBy=multi-user.target
 ~~~
 
-Chạy ở foreground giúp systemd có lifecycle và stream gần với JVM thay vì một script background tự tạo `catalina.out`. Mẫu **không phải unit production hoàn chỉnh**: cần xử lý `JAVA_HOME`/`JRE_HOME`, file ownership, JVM options, secrets, PID/ExecStop behavior, write permissions cho `logs`/`work`/`temp`, systemd sandbox và shutdown grace period phù hợp. `Type=simple` cũng không tự xác nhận Context đã ready; health/readiness riêng vẫn cần.
+Foreground execution gives systemd direct lifecycle and stream control rather than a background script writing `catalina.out`. This template **is not a complete production unit**: configure `JAVA_HOME`/`JRE_HOME`, file ownership, JVM options, secrets, PID/`ExecStop` behavior, write access to `logs`/`work`/`temp`, systemd sandboxing, and shutdown grace periods. `Type=simple` also does not confirm Context readiness; dedicated health/readiness checks remain necessary.
 
-### Các lệnh quan sát
+### Observation Commands
 
 ~~~bash
-# Chỉ đọc nhật ký của service được cấp phép.
+# Read logs only for services you are authorized to inspect.
 sudo journalctl -u tomcat-shop.service --since "20 minutes ago"
 
 sudo journalctl -u tomcat-shop.service -f
@@ -320,60 +320,60 @@ sudo journalctl -u tomcat-shop.service -f
 sudo journalctl -u tomcat-shop.service --since today -p warning
 ~~~
 
-`journalctl -p warning` lọc theo **priority journald nhận được**, không chắc trùng level `WARN/ERROR` bên trong một dòng log application/JULI. ConsoleHandler có thể đưa INFO vào stderr, nhưng journal priority của stream có thể không phản ánh semantic level gốc. Muốn lọc chính xác, parse level từ structured record.
+`journalctl -p warning` filters by **journald-assigned stream priority**, which may not match `WARN/ERROR` text inside an app/JULI log line. `ConsoleHandler` sends INFO lines to stderr, whose stream priority may diverge from original log severity. Parse levels from structured records for accurate filtering.
 
-### Journald không tự là hệ thống log tập trung
+### Journald Alone Is Not a Centralized Log System
 
-`journalctl` đọc dữ liệu trên VM. Để tìm logs sau khi VM mất hoặc so sánh nhiều Tomcat hosts, cần journal forwarder/agent, `systemd-journal-upload` hoặc collector tương đương đến backend an toàn. Phải thiết kế disk usage, journald rate limits, retention, permissions và trạng thái forwarding.
+`journalctl` reads VM-local data. To retain logs after VM loss or correlate across Tomcat hosts, deploy a journal forwarder/agent, `systemd-journal-upload`, or collector shipping to a secure backend. Size disk usage, journald rate limits, retention, permissions, and forwarding health.
 
-### Nếu vẫn dùng `catalina.out`
+### If Still Using `catalina.out`
 
-Một hệ thống legacy có thể tiếp tục chạy Tomcat bằng `startup.sh`. Khi đó cần cấu hình file collector cho `catalina.out`, rotation đúng với file descriptor đang mở và kiểm tra không thu trùng các JULI files. **Đừng chỉ chuyển `StandardOutput=journal` rồi nghĩ toàn bộ console sẽ xuất lên journal** nếu JVM thực tế đã bị launcher redirect vào `catalina.out`.
+Legacy setups may continue launching Tomcat via `startup.sh`. Configure a file collector for `catalina.out`, ensure rotation respects the open file descriptor, and avoid double-ingesting JULI files. **Never flip `StandardOutput=journal` assuming console output reaches the journal** if the launcher redirects JVM output into `catalina.out`.
 
-## 9. Docker: container runtime chỉ thấy stdout/stderr của container
+## 9. Docker: The Container Runtime Sees Only Container stdout/stderr
 
-Trong Docker, `docker logs` lấy dữ liệu từ logging driver đã cấu hình. Muốn quan sát Tomcat qua container logs, hãy chạy một process chính foreground và cho console handlers xuất lên streams mà runtime giữ.
+In Docker, `docker logs` reads from the configured logging driver. To inspect Tomcat through container logs, run one foreground main process and route console handlers to the streams captured by the runtime.
 
-### Dockerfile minh họa
+### Illustrative Dockerfile
 
 ~~~dockerfile
-# Image tag mang tính minh họa; production nên pin digest đã được duyệt.
+# Image tag is illustrative; production should pin an approved digest.
 FROM tomcat:11.0-jre21-temurin
 
-# WAR do CI build/test, không đóng gói password/config secrets trong image.
+# WAR built/tested in CI; never package passwords/config secrets in images.
 COPY shop.war /usr/local/tomcat/webapps/shop.war
 
 EXPOSE 8080
 
-# Giữ Tomcat ở foreground, không dùng startup.sh.
+# Keep Tomcat in the foreground; do not use startup.sh.
 CMD ["catalina.sh", "run"]
 ~~~
 
-Container image tags có thể thay, nên trên production xác minh đúng phiên bản Tomcat/JDK, pin immutable digest, scan dependencies, chạy với least privilege, filesystem permissions và không đặt keys trong image. Mẫu trên không tự cấu hình JULI console-only, HTTPS, health checks hoặc access logs.
+Container tags shift over time, so production must verify Tomcat/JDK versions, pin immutable digests, scan dependencies, enforce least-privilege filesystem permissions, and keep keys out of images. This snippet does not configure console-only JULI, HTTPS, health checks, or access logs on its own.
 
-### Chạy Docker và đọc log
+### Running Docker and Reading Logs
 
 ~~~bash
-# Lab chỉ bind 8080 trên localhost; cần build image trước.
+# Lab binds 8080 on localhost only; build the image beforehand.
 docker run --rm --name tomcat-shop-lab \
   -p 127.0.0.1:8080:8080 \
   --log-driver local \
   tomcat-shop:lab
 
-# Từ một terminal khác:
+# From another terminal:
 docker logs --timestamps --tail 100 -f tomcat-shop-lab
 
-# Xem logging driver thật của container.
+# Check the container's active logging driver.
 docker inspect --format '{{.HostConfig.LogConfig.Type}}' tomcat-shop-lab
 ~~~
 
-Không đặt `--log-driver none` rồi kỳ vọng `docker logs` có dữ liệu. Ngược lại, chỉ vì `docker logs` hiển thị startup messages **không chứng minh** file access logs và JULI file logs đã được thu.
+Do not configure `--log-driver none` and expect `docker logs` to return output. Conversely, seeing startup messages in `docker logs` **does not prove** file access logs or JULI file logs are being collected.
 
-### Logging drivers và disk rotation
+### Logging Drivers and Disk Rotation
 
-Docker hỗ trợ `local`, `json-file`, `journald`, `fluentd`, `syslog` và một số drivers khác; behavior của `docker logs` phụ thuộc driver và cấu hình. Docker `json-file` mặc định có thể tăng disk usage nếu không cấu hình rotation. `local` có chính sách lưu/rotate phù hợp hơn cho nhiều trường hợp khi dùng Docker trực tiếp.
+Docker supports `local`, `json-file`, `journald`, `fluentd`, `syslog`, and others; `docker logs` support varies by driver and config. Default `json-file` can grow unbounded on disk without rotation configured. `local` offers safer default storage/rotation for standalone Docker usage.
 
-Ví dụ nếu chọn `json-file`, giới hạn file tại lúc tạo container:
+If selecting `json-file`, bound file growth at container creation:
 
 ~~~bash
 docker run --rm --name tomcat-shop-rotating \
@@ -384,25 +384,25 @@ docker run --rm --name tomcat-shop-rotating \
   tomcat-shop:lab
 ~~~
 
-`max-size` và `max-file` chỉ kiểm soát retention log **của Docker driver**, không thay một centralized backend. Cách xoay vòng, đọc dữ liệu cũ hoặc buffering phụ thuộc driver; đừng tự ý `rm`/truncate Docker runtime log files đang được quản lý rồi coi là giải pháp disk full.
+`max-size` and `max-file` govern only **Docker driver retention**, not centralized backends. Rotation, reads, and buffering depend on the driver; never `rm`/truncate active Docker runtime log files manually as a disk-full fix.
 
-### PID 1 và signal handling
+### PID 1 and Signal Handling
 
-`CMD ["catalina.sh", "run"]` giữ Tomcat ở foreground; với các scripts/JVM flags cụ thể, cần xác minh signal SIGTERM/stop được truyền đúng để shutdown graceful. Nếu dùng script wrapper:
+`CMD ["catalina.sh", "run"]` runs Tomcat in the foreground; verify SIGTERM/stop signals propagate cleanly to the JVM for graceful shutdown. If using a wrapper script:
 
 ~~~sh
 #!/bin/sh
 set -eu
 
-# Nếu phải chạy wrapper, exec thay shell bằng Tomcat launcher.
+# If a wrapper is required, exec replaces the shell with Tomcat's launcher.
 exec /usr/local/tomcat/bin/catalina.sh run
 ~~~
 
-Nếu wrapper dùng `catalina.sh start; tail -f logs/catalina.out` làm PID 1, Docker có thể chỉ quản lý `tail` còn JVM tách khỏi lifecycle, gây log/signal/exit status không đúng. Dùng foreground `run` và container runtime logging thay vì tail hack khi có thể.
+If a wrapper runs `catalina.sh start; tail -f logs/catalina.out` as PID 1, Docker tracks only `tail` while the JVM detaches from lifecycle management, breaking logs, signals, and exit codes. Prefer foreground `run` and container runtime logging over `tail` hacks.
 
-## 10. Kubernetes: đường đi của container log và các giới hạn của `kubectl logs`
+## 10. Kubernetes: Container Log Flow and `kubectl logs` Limits
 
-Kubernetes khuyến khích ứng dụng ghi logs ra `stdout`/`stderr`. Container runtime lưu các streams theo CRI log format; kubelet cho phép đọc các files đó qua Kubernetes API.
+Kubernetes recommends writing application logs to `stdout`/`stderr`. The container runtime writes streams in CRI log format; kubelet serves those files via the Kubernetes API.
 
 ~~~mermaid
 flowchart LR
@@ -414,36 +414,36 @@ flowchart LR
     D --> C["Central log storage"]
 ~~~
 
-### Lệnh kiểm tra an toàn
+### Safe Inspection Commands
 
 ~~~bash
-# Lấy 100 dòng mới nhất từ container tomcat trong pod staging.
+# Fetch newest 100 lines from the tomcat container in a staging pod.
 kubectl logs -n shop-staging shop-7c9b4d6fb9-abcde \
   -c tomcat --timestamps --tail=100
 
-# Theo dõi từ thời điểm hiện tại.
+# Stream from now onward.
 kubectl logs -n shop-staging shop-7c9b4d6fb9-abcde \
   -c tomcat -f --since=10m
 
-# Sau khi container đã restart, lấy log của instance trước nếu còn.
+# After container restart, inspect the prior instance's logs if still retained.
 kubectl logs -n shop-staging shop-7c9b4d6fb9-abcde \
   -c tomcat --previous --tail=200
 ~~~
 
-Pod name là ví dụ. `--previous` chỉ hoạt động nếu kubelet còn giữ dữ liệu container trước đó; **không có nghĩa** truy vấn được lịch sử của mọi Pod đã bị xóa trong nhiều ngày.
+Pod name is an example. `--previous` works only while kubelet retains the prior container's files; **it does not retrieve multi-day history for deleted Pods**.
 
-### Log rotation tại node
+### Node-Level Log Rotation
 
-Kubelet có các tham số cấu hình như `containerLogMaxSize` và `containerLogMaxFiles` (tài liệu Kubernetes nêu mặc định thường là 10Mi và 5, tùy bản/cấu hình). Kubelet điều phối rotation các container log files do runtime ghi. `kubectl logs` thường chỉ đọc **file log hiện hành mới nhất**, không trả toàn bộ lịch sử sau nhiều vòng rotation.
+Kubelet enforces options such as `containerLogMaxSize` and `containerLogMaxFiles` (Kubernetes docs note defaults commonly at 10Mi and 5, varying by version/config). Kubelet rotates runtime container log files. `kubectl logs` normally reads **only the latest active log file**, omitting rotated history.
 
-Điều này tạo hai hệ quả:
+Two practical implications:
 
-1. Khi on-call dùng `kubectl logs --tail=500` và không thấy lỗi cũ, lỗi đó có thể đã rotate.
-2. Central collector cần đọc và đẩy logs **trước khi** files bị xóa theo retention trên node. Agent bị chậm, mất quyền đọc hoặc backend down lâu có thể khiến dữ liệu không được lưu ở trung tâm.
+1. When on-call runs `kubectl logs --tail=500` and misses an earlier error, it may have rotated out.
+2. Central collectors must read and ship logs **before** node retention deletes them. Lagging agents, broken permissions, or prolonged backend outages cause unrecoverable gaps.
 
-### CRI log format và multiline
+### CRI Log Format and Multiline Records
 
-Một CRI log record có metadata timestamp, stream stdout/stderr và dấu chỉ dòng đầy đủ hay một phần (ví dụ `F`/`P` tùy runtime). Stack traces Java thường có nhiều dòng:
+A CRI log record contains timestamp metadata, stdout/stderr stream tag, and a full/partial line flag (e.g., `F`/`P` depending on runtime). Java stack traces span multiple lines:
 
 ~~~text
 2026-11-28T09:03:20Z ERROR Request failed
@@ -452,34 +452,34 @@ java.lang.IllegalStateException: cart unavailable
     at com.example.shop.CartController.get(CartController.java:35)
 ~~~
 
-Collector phải **ghép/nhận diện multiline** đúng để các stacktrace không biến thành hàng trăm sự kiện rời rạc hoặc chỉ giữ dòng đầu. Nếu dùng JSON **mỗi event một dòng** và escape newline trong trường exception, việc parse an toàn hơn; vẫn cần cấu hình collector xử lý CRI partial records và log source pha trộn định dạng.
+Collectors must **reassemble/detect multiline entries** so stack traces don't fragment into dozens of separate events or truncate after line one. Emitting **one-line JSON per event** with escaped newlines in exception fields simplifies parsing; collectors must still handle CRI partial records and mixed-format streams.
 
-## 11. Kubernetes DaemonSet, sidecar và application push
+## 11. Kubernetes DaemonSet, Sidecar, and Application Push
 
-Ba kiến trúc thu gom phổ biến:
+Three common collection architectures:
 
-| Kiến trúc | Đọc từ đâu | Ưu điểm | Hạn chế |
+| Architecture | Reads from | Pros | Cons |
 |---|---|---|---|
-| **Node-level DaemonSet** | `/var/log/pods`/CRI logs trên từng node | Một agent cho nhiều Pods, tự gắn K8s metadata | Cần quyền đọc host logs, quản lý node taints/permissions |
-| **Sidecar log collector** | Shared volume/access file trong một Pod | Hữu ích cho ứng dụng bắt buộc ghi file | Thêm CPU/RAM mỗi Pod, lifecycle/rotation phức tạp |
-| **App trực tiếp gửi logs qua network** | Appender HTTP/gRPC/OTLP/Fluentd | Có thể gửi structured events trực tiếp | Network/backend có thể ảnh hưởng app, cần queues/retries/bounds |
+| **Node-level DaemonSet** | `/var/log/pods`/CRI logs on each node | One agent serves all Pods, auto-enriches K8s metadata | Needs host log read rights, node taint/permission management |
+| **Sidecar log collector** | Shared volume/access log file inside one Pod | Helpful for apps forced to write files | Adds per-Pod CPU/RAM; complex lifecycle/rotation |
+| **App pushes logs over network** | HTTP/gRPC/OTLP/Fluentd appender | Emits structured events directly | Network/backend hiccups can affect app; needs queues/retries/bounds |
 
-**Mặc định thường nên ưu tiên ghi stdout/stderr + node collector** khi workload là container stateless. Nhưng nếu Tomcat access logs vẫn viết file và cần thu tại mức container, có thể dùng sidecar/volume riêng hoặc cấu hình access logging ở LB; đừng hy vọng node collector đọc được một file nằm trong filesystem riêng của container nếu không được mount/copy ra đường dẫn nó có quyền truy cập.
+**Default to `stdout`/`stderr` + node collector** for stateless containers. If Tomcat access logs must write files inside the container, use a sidecar/shared volume or move access logging to the LB; never expect a node collector to read inside an unmounted container-private directory.
 
-### Collector phải có position tracking
+### Collectors Need Position Tracking
 
-Nếu tail một file luân phiên theo ngày, collector cần nhớ inode/file identity, offsets và rotation behavior. Nếu chỉ lưu byte offset theo filename mà không theo identity, có thể:
+When tailing daily-rotated files, collectors must track inodes/file identities, offsets, and rotation behavior. Tracking byte offsets by filename alone risks:
 
-- Đọc lặp sau restart agent.
-- Bỏ sót phần cuối của file khi rename/rotate.
-- Đọc từ đầu một file lớn khi metadata/state bị xóa.
-- Mất log khi pod/volume biến mất trước khi flush.
+- Re-reading duplicates on agent restarts.
+- Missing trailing lines during rename/rotate.
+- Re-ingesting huge files from byte 0 if state metadata resets.
+- Losing logs when Pods/volumes vanish before flushing.
 
-Position database/state nên có durability phù hợp và quyền truy cập tối thiểu. Với high-throughput pods, quan sát buffer backlog, memory/disk buffer limits và số event bị bỏ.
+Persist position state durably with minimal permissions. On high-throughput Pods, monitor buffer backlogs, memory/disk buffer caps, and dropped event counters.
 
-## 12. Collector mẫu bằng OpenTelemetry Collector (contrib)
+## 12. Sample Collector Using OpenTelemetry Collector (Contrib)
 
-Đây là một **cấu hình minh họa receiver/processor/exporter**, không phải manifest Kubernetes hoàn chỉnh. `filelog` là receiver từ **OpenTelemetry Collector Contrib**; binary Collector lõi không nhất thiết có receiver này. Cần mount host CRI log path, cấp quyền service account/hostPath một cách có kiểm soát, thiết lập TLS/auth và xác nhận parser có trong phiên bản thực.
+This is an **illustrative receiver/processor/exporter pipeline**, not a complete Kubernetes manifest. `filelog` comes from **OpenTelemetry Collector Contrib**; core Collector distributions may not bundle it. Mount host CRI log paths, configure least-privilege service accounts/`hostPath`, enforce TLS/auth, and verify parser support in your exact release.
 
 ~~~yaml
 receivers:
@@ -512,19 +512,19 @@ service:
       exporters: [otlphttp]
 ~~~
 
-`logs.example.test` là backend giả định. Cấu hình này không bao gồm mọi thành phần production như `k8sattributes` enrichment, queue persistence, retry/connection settings, OTLP auth, custom CA, namespace access, resource limits, node scheduling và log redaction. `start_at: end` tránh đọc lại lịch sử khi **chưa có saved offset**, nhưng có thể làm mất logs đã ghi trước khi agent khởi tạo; chọn `beginning/end` theo yêu cầu backfill và retention.
+`logs.example.test` is a placeholder backend. This snippet omits `k8sattributes` enrichment, persistent queues, retry/connection tuning, OTLP auth, custom CAs, namespace access controls, resource limits, node scheduling, and log redaction. `start_at: end` avoids re-ingesting history when **no saved offset exists**, at the risk of skipping logs emitted before agent startup; pick `beginning`/`end` per backfill and retention rules.
 
-### Fluent Bit/Vector là những lựa chọn tương đương về vai trò
+### Fluent Bit/Vector Play Equivalent Roles
 
-Fluent Bit, Vector hoặc managed cloud logging agents cũng có thể đọc CRI logs, parse JSON, gắn Kubernetes metadata rồi xuất tới Loki/OpenSearch/CloudWatch/Splunk/OTLP gateway tùy tích hợp. **Cấu hình cụ thể của plugin/parser/retry/TLS phải theo phiên bản và sink**; không coi tên các công cụ là thay thế 1:1 cho mọi format.
+Fluent Bit, Vector, or managed cloud logging agents likewise read CRI logs, parse JSON, attach Kubernetes metadata, and ship to Loki/OpenSearch/CloudWatch/Splunk/OTLP gateways. **Exact plugin/parser/retry/TLS syntax depends on version and sink**; do not treat tool names as 1:1 drop-ins across formats.
 
-### Chống double collection
+### Preventing Double Collection
 
-Nếu ứng dụng đã gửi OTLP logs trực tiếp và DaemonSet cũng tail chính log JSON đó từ stdout, backend sẽ có hai records cho một event. Chọn một source of truth hoặc gắn `pipeline/source` và deduplicate theo event ID đã kiểm chứng; tốt nhất không tạo hai đường thu cho cùng một event trừ khi có lý do kiểm toán rõ ràng.
+If an app pushes OTLP logs directly while a DaemonSet also tails the same JSON from stdout, the backend records every event twice. Pick a single source of truth or tag `pipeline`/`source` and deduplicate by verified event ID; preferably avoid dual pipelines for identical events without strong audit justification.
 
-## 13. Chuẩn hóa schema log để truy vấn được theo service
+## 13. Standardize Log Schemas for Service-Level Queries
 
-Trong môi trường nhiều Tomcat, một dòng như `ERROR Something failed` thiếu thông tin để biết instance/version/request nào bị ảnh hưởng. Một **structured log event** tối thiểu nên có:
+Across multiple Tomcat instances, a line like `ERROR Something failed` lacks the instance, version, and request context. A minimal **structured log event** should contain:
 
 ~~~json
 {
@@ -548,25 +548,25 @@ Trong môi trường nhiều Tomcat, một dòng như `ERROR Something failed` t
 }
 ~~~
 
-Đây là **schema minh họa do đội ngũ định nghĩa**, không phải JSON mà Tomcat JULI tự phát hành. Với Java exceptions, thêm field `stacktrace` đã escaped/giới hạn nếu thực sự cần, hoặc giữ stacktrace ở field riêng do log encoder chuẩn cung cấp.
+This is an **illustrative team-defined schema**, not JSON emitted natively by Tomcat JULI. For Java exceptions, add a bounded/escaped `stacktrace` field if needed, or emit stack traces through a standard structured encoder.
 
-### Phân biệt timestamp của ứng dụng và thời điểm collector nhận
+### Distinguish Application Timestamp vs. Collector Receipt Time
 
-Một record có thể có:
+A record can carry:
 
-- `timestamp`: khi sự kiện phát sinh trong JVM.
-- `observed_timestamp`: khi collector/ingest backend nhìn thấy.
-- `ingest_time`: thời điểm backend lưu/index.
+- `timestamp`: when the event occurred in the JVM.
+- `observed_timestamp`: when the collector/ingest pipeline saw it.
+- `ingest_time`: when the backend indexed/stored it.
 
-Khi logging pipeline lag 15 phút, việc query theo ingest time có thể khiến một lỗi cũ “vừa xảy ra”. Đồng bộ đồng hồ NTP/UTC, lưu timestamp chuẩn RFC 3339/ISO 8601 với timezone và theo dõi độ trễ pipeline.
+When a pipeline lags by 15 minutes, querying by ingest time makes old errors appear "brand new". Synchronize NTP/UTC clocks, format timestamps as RFC 3339/ISO 8601 with timezone, and monitor pipeline lag.
 
-### Đừng để client quyết định fields đáng tin
+### Never Trust Client-Supplied Fields Blindly
 
-Raw `X-Request-ID`, `X-Forwarded-For`, JWT claims và user-controlled URL có thể bị giả mạo hoặc chứa ký tự đặc biệt. Edge và application phải validate/normalize trước khi ghi; các field metadata về instance/release nên do orchestrator/collector đáng tin thêm, không lấy từ HTTP headers tùy ý.
+Raw `X-Request-ID`, `X-Forwarded-For`, JWT claims, and user-supplied URLs can be spoofed or contain control characters. Validate/normalize at the edge and app before logging; let trusted orchestrators/collectors inject instance/release metadata instead of reading arbitrary HTTP headers.
 
-## 14. Structured JSON logging trong Java: encoder và escaping
+## 14. Structured JSON Logging in Java: Encoders and Escaping
 
-Trong ứng dụng sử dụng Logback, muốn ra JSON **mỗi event một dòng**, có thể dùng JSON encoder hỗ trợ version tương ứng, ví dụ `logstash-logback-encoder` hoặc JSON layout đã được framework hỗ trợ. Cấu hình minh họa (cần khai báo dependency tương thích):
+In Logback apps, to emit **one valid JSON object per line**, use a version-compatible JSON encoder such as `logstash-logback-encoder` or framework-supported JSON layouts. Illustrative config (requires compatible dependency):
 
 ~~~xml
 <configuration>
@@ -581,24 +581,24 @@ Trong ứng dụng sử dụng Logback, muốn ra JSON **mỗi event một dòng
 </configuration>
 ~~~
 
-**Không tự copy config này nếu chưa thêm JSON encoder dependency phù hợp.** Nếu class không tồn tại, app có thể fail logging initialization. Đồng thời phải xem Spring Boot dependency management và cấu hình framework: các version Logback/SLF4J/encoder khác nhau có API incompatibility.
+**Do not copy this config without adding the matching JSON encoder dependency.** If the class is absent, logging initialization fails. Also align with Spring Boot dependency management: mismatched Logback/SLF4J/encoder versions cause API incompatibilities.
 
-### Yêu cầu cho JSON records
+### Requirements for JSON Records
 
-1. Một logical event nên là một JSON object hợp lệ, thường một dòng.
-2. Chuỗi message/exception cần được escape để không phá JSON.
-3. Timestamps thống nhất timezone (UTC).
-4. Level, logger, service, version, trace/span IDs có schema ổn định.
-5. Giới hạn độ dài message/stacktrace; tránh log binary hoặc payload lớn.
-6. Tránh log PII, headers nhạy cảm, Authorization, cookies, tokens và raw session attributes.
-7. Có chính sách redaction ở **source** và collector; redaction chỉ ở backend có thể quá muộn vì raw logs đã truyền qua mạng.
-8. JSON encoder cần benchmark allocation/CPU và overload behavior dưới peak traffic.
+1. Each logical event should be one valid JSON object, typically one line.
+2. Message/exception strings must be properly escaped so JSON stays valid.
+3. Timestamps normalize to a consistent timezone (UTC).
+4. Level, logger, service, version, and trace/span IDs follow a stable schema.
+5. Cap message/stacktrace lengths; avoid logging binary data or huge payloads.
+6. Exclude PII, sensitive headers, Authorization, cookies, tokens, and raw session attributes.
+7. Redact at the **source** and collector; backend-only redaction is too late since raw logs already crossed the network.
+8. Benchmark JSON encoder allocation/CPU and overload behavior under peak traffic.
 
-Một ứng dụng không cần log toàn bộ request/response bodies để debug production. Chọn event có chủ đích, trace sampling và masking theo chính sách.
+Production apps never need full request/response bodies logged to debug. Select intentional events, trace sampling, and policy-compliant masking.
 
-## 15. Correlation ID, trace ID và access log giữa proxy–Tomcat–service
+## 15. Correlation IDs, Trace IDs, and Access Logs Across Proxy–Tomcat–Service
 
-Khi request đi qua reverse proxy, Tomcat và downstream HTTP/database, muốn điều tra một lỗi cần nối các log events liên quan.
+When requests cross a reverse proxy, Tomcat, and downstream HTTP/databases, troubleshooting requires linking related log events.
 
 ~~~mermaid
 sequenceDiagram
@@ -609,8 +609,8 @@ sequenceDiagram
     participant C as Central log backend
 
     B->>LB: GET /shop/cart/123
-    LB->>T: X-Request-ID đã validate + trace context
-    T->>D: HTTP với trace propagation
+    LB->>T: Validated X-Request-ID + trace context
+    T->>D: HTTP with trace propagation
     LB-->>C: Access event (request_id)
     T-->>C: Application event (trace_id/span_id/request_id)
     D-->>C: Downstream event (trace_id)
@@ -618,18 +618,18 @@ sequenceDiagram
     LB-->>B: Response
 ~~~
 
-### Request ID khác trace ID
+### Request ID Differs from Trace ID
 
-- **Request ID:** định danh một request tại một trust boundary; có thể được LB sinh.
-- **Trace ID:** định danh một distributed trace trải qua nhiều spans/services.
-- **Span ID:** định danh một đoạn xử lý bên trong trace.
-- **Session ID:** định danh phiên đăng nhập và thường là bearer secret; **không dùng làm request correlation ID**.
+- **Request ID:** identifies a single request at a trust boundary; may be generated by the LB.
+- **Trace ID:** identifies a distributed trace across multiple spans/services.
+- **Span ID:** identifies one execution segment within a trace.
+- **Session ID:** identifies a login session and is usually a bearer secret; **never use it as a request correlation ID**.
 
-Nếu dùng OpenTelemetry/Micrometer Tracing, ưu tiên chuẩn `traceparent` để truyền context, với strict validation và security policy. Không giả định thêm `X-Request-ID` sẽ tự tạo distributed spans.
+With OpenTelemetry/Micrometer Tracing, prefer standard `traceparent` context propagation with strict validation and security policies. Do not assume adding `X-Request-ID` automatically creates distributed spans.
 
-### Servlet Filter tự sinh request ID cho ứng dụng nhỏ
+### Servlet Filter Generating Request IDs for Small Apps
 
-Ví dụ Spring MVC filter (chỉ minh họa, không cần nếu đã có gateway/tracing chuẩn):
+Illustrative Spring MVC filter (unnecessary if a gateway/tracing standard already manages it):
 
 ~~~java
 import java.io.IOException;
@@ -661,11 +661,11 @@ public class RequestIdFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Filter này tạo ID **mới tại ứng dụng**, nên không tự khớp ID của LB. Khi cần correlation qua proxy, dùng ID do edge đáng tin sinh/kiểm tra rồi truyền vào app. Cần bổ sung xử lý Servlet async dispatch/context propagation vì ThreadLocal MDC không tự đi theo mọi Executor/virtual thread. Và các request bị Tomcat từ chối **trước Filter** sẽ không có ID từ Filter; proxy access logs vẫn cần thiết.
+This filter generates a **new app-side ID**, so it will not match the LB's ID automatically. For cross-proxy correlation, accept and validate the trusted edge's ID before forwarding into the app. Also handle Servlet async dispatch/context propagation because ThreadLocal MDC does not automatically cross arbitrary Executors/virtual threads. Requests rejected by Tomcat **before reaching the Filter** lack Filter-assigned IDs; proxy access logs remain essential.
 
-### Tomcat AccessLogValve có thể đọc request attribute
+### Tomcat AccessLogValve Can Read Request Attributes
 
-Theo pattern syntax của Tomcat, có thể gắn request attribute đã đặt bởi Filter:
+Using Tomcat pattern syntax, you can log a Filter-assigned request attribute:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -675,15 +675,15 @@ Theo pattern syntax của Tomcat, có thể gắn request attribute đã đặt 
        pattern="%a %t %m %U %s %D %{requestId}r" />
 ~~~
 
-`%{requestId}r` lấy request attribute từ Servlet request. Với các request không đi qua Filter, giá trị có thể thiếu; structured JSON valve có cách biểu diễn key riêng. **Không** dùng `%{JSESSIONID}c` hoặc log toàn bộ `Cookie` header để tạo correlation.
+`%{requestId}r` reads the Servlet request attribute. Requests bypassing the Filter omit this attribute; JSON Valve formats keys according to its own rules. **Never** use `%{JSESSIONID}c` or log full `Cookie` headers for correlation.
 
-## 16. Client IP, reverse proxy và độ tin cậy của access log
+## 16. Client IP, Reverse Proxies, and Access Log Trustworthiness
 
-Tomcat thường chạy sau NGINX, HAProxy, cloud load balancer hoặc Kubernetes Ingress. Vì thế `request.getRemoteAddr()`/`%a` có thể là IP của proxy, không phải IP người dùng thật. Một số tổ chức dùng `RemoteIpValve` để lấy client address từ `X-Forwarded-For`/**Forwarded** headers theo chuỗi proxies được tin cậy.
+Tomcat usually sits behind NGINX, HAProxy, cloud load balancers, or Kubernetes Ingress. Consequently `request.getRemoteAddr()`/`%a` reflects the proxy's IP rather than the real client. Deployments use `RemoteIpValve` to extract client addresses from `X-Forwarded-For`/**Forwarded** headers from trusted proxy chains.
 
-### Rủi ro nếu đọc header trực tiếp
+### Risks of Reading Headers Directly
 
-HTTP client có thể tự gửi:
+Any HTTP client can forge:
 
 ~~~http
 GET /shop/cart HTTP/1.1
@@ -692,12 +692,12 @@ X-Forwarded-For: 127.0.0.1
 X-Request-ID: pretend-admin
 ~~~
 
-Nếu app log, rate-limit hoặc kiểm tra authorization bằng header chưa được edge xác minh, attacker có thể giả IP/request ID, gây nhiễu audit và có thể vượt qua chính sách truy cập. **Log sai IP là lỗi điều tra và đôi khi lỗi bảo mật**, không chỉ lỗi thẩm mỹ.
+If the app logs, rate-limits, or authorizes based on headers unverified by the edge, attackers spoof IPs/request IDs, corrupting audits and potentially bypassing access controls. **Logging the wrong IP is an investigative and sometimes security failure**, not merely cosmetic.
 
-### Cấu hình minh họa Tomcat 11
+### Illustrative Tomcat 11 Configuration
 
 ~~~xml
-<!-- Fragment dưới Engine hoặc Host, không phải server.xml hoàn chỉnh. -->
+<!-- Fragment under Engine or Host, not a complete server.xml. -->
 <Valve className="org.apache.catalina.valves.RemoteIpValve"
        remoteIpHeader="x-forwarded-for"
        protocolHeader="x-forwarded-proto"
@@ -712,122 +712,122 @@ Nếu app log, rate-limit hoặc kiểm tra authorization bằng header chưa đ
        pattern="%a %t %m %U %s %{ms}T %{requestId}r" />
 ~~~
 
-`10.20.0.10` là IP LB giả định, phải thay bằng **các proxy peer IP được cho phép thực sự**; nếu một bản Tomcat/config version không hỗ trợ cú pháp CIDR ở field này theo dự tính, cần kiểm tra tài liệu và matching behavior cụ thể. LB phải xóa/ghi đè forwarded headers từ client, backend Connector không được expose trực tiếp ra mạng không tin cậy.
+`10.20.0.10` is a placeholder LB IP—replace it with **only your actual authorized proxy peer IPs**; if your Tomcat version's field syntax differs for CIDRs, check official docs and exact matching rules. The LB must strip/overwrite client-sent forwarded headers, and the backend Connector must block untrusted direct access.
 
-`%{ms}T` rõ ràng là **request duration tính bằng milliseconds** ở Tomcat 11; tránh phụ thuộc `%D` vì khác đơn vị với Tomcat 9. Kết hợp `requestAttributesEnabled` ở AccessLogValve và RemoteIpValve theo hướng dẫn Tomcat để ghi địa chỉ đã chuẩn hóa, không ghi client IP từ một custom header bất kỳ.
+`%{ms}T` explicitly logs **request duration in milliseconds** in Tomcat 11; avoid relying on `%D` due to Tomcat 9 unit differences. Pair `requestAttributesEnabled` on both `AccessLogValve` and `RemoteIpValve` per Tomcat docs to record the normalized address rather than reading arbitrary custom headers.
 
-### Trách nhiệm kiểm soát dữ liệu cá nhân
+### Personal Data Responsibility
 
-IP address có thể là dữ liệu cá nhân theo bối cảnh pháp lý/quy định. Cần retention, access control, redaction/anonymization nếu phù hợp; không thêm user email, session token hoặc nguyên Authorization header vào access log chỉ để debug.
+IP addresses can qualify as personal data under privacy regulations. Enforce retention, access controls, and redaction/anonymization where applicable; never append user emails, session tokens, or raw Authorization headers to access logs just for debugging.
 
-## 17. Giữ log schema ổn định khi nâng Tomcat và collector
+## 17. Keeping Log Schemas Stable Across Tomcat and Collector Upgrades
 
-Log schema cũng là một contract giữa producer và collector. Khi nâng Tomcat 9 → 10.1/11, cách hiểu `%D` thay đổi từ milliseconds sang microseconds; khi nâng Logback encoder, JSON keys/cách serialize Throwable có thể đổi; khi chuyển từ Docker sang Kubernetes, có thêm metadata stream và CRI partial records.
+A log schema is a contract between producer and collector. Upgrading Tomcat 9 → 10.1/11 shifts `%D` from milliseconds to microseconds; upgrading Logback encoders can rename JSON keys or alter `Throwable` serialization; moving from Docker to Kubernetes introduces stream metadata and CRI partial records.
 
-Một checklist schema versioning:
+Schema versioning checklist:
 
-1. Ghi phiên bản `log_schema_version` hoặc ít nhất cấu hình parser theo source/version.
-2. Giữ thống nhất `timestamp`, timezone, severity, service/instance, request ID, trace ID.
-3. Các field latency có đơn vị rõ như `duration_ms` hoặc `duration_us`, không đặt `duration` mơ hồ.
-4. Xác minh JSON escaping và nullable fields.
-5. Cho collector giữ raw message nếu parser mới gặp field không nhận ra, có giới hạn dung lượng và bảo vệ PII.
-6. Thử batch có log cũ/mới đồng thời trong rolling deployment.
-7. Không để parser nhận sai field level khiến mọi `ERROR` thành `INFO` hay biến mất khỏi alert.
-8. Dùng migration/dual-parse window trước khi loại schema cũ khỏi query.
+1. Include a `log_schema_version` field or version parsers explicitly by source/version.
+2. Keep `timestamp`, timezone, severity, service/instance, request ID, and trace ID consistent.
+3. Explicitly include units in latency fields like `duration_ms` or `duration_us`, never ambiguous `duration`.
+4. Verify JSON escaping and nullable fields.
+5. Allow collectors to preserve raw messages (bounded and PII-protected) when encountering unrecognized fields.
+6. Test mixed old/new log batches during rolling deployments.
+7. Prevent parser mismatches that downgrade `ERROR` to `INFO` or drop alerts.
+8. Run a dual-parse/migration window before retiring old schema queries.
 
-### Chuẩn hóa mức độ nghiêm trọng
+### Standardizing Severity Levels
 
-| JULI/JUL | SLF4J/Logback | Ý nghĩa thường dùng |
+| JULI/JUL | SLF4J/Logback | Common meaning |
 |---|---|---|
-| `SEVERE` | `ERROR` | Lỗi thực thi cần điều tra |
-| `WARNING` | `WARN` | Cảnh báo, nguy cơ lỗi hoặc điều kiện không bình thường |
-| `INFO` | `INFO` | Sự kiện vận hành theo lifecycle |
-| `FINE`, `FINER`, `FINEST` | `DEBUG`/`TRACE` | Diagnostic có volume lớn |
+| `SEVERE` | `ERROR` | Runtime error requiring investigation |
+| `WARNING` | `WARN` | Warning, potential fault, or abnormal condition |
+| `INFO` | `INFO` | Lifecycle operational events |
+| `FINE`, `FINER`, `FINEST` | `DEBUG`/`TRACE` | High-volume diagnostics |
 
-Đây là mapping thực dụng cho collector, không phải chuẩn bắt buộc một-một. **Đừng quyết định severity chỉ theo stdout/stderr**: `ConsoleHandler` mặc định của JULI ghi cả INFO vào stderr.
+This is a practical collector mapping, not a rigid 1:1 standard. **Never infer severity solely from stdout/stderr**: JULI's default `ConsoleHandler` sends `INFO` to stderr.
 
-### Tại sao cần nhận diện source?
+### Why Identify the Source?
 
-Đặt một field như `log_source = "tomcat_juli" | "application" | "tomcat_access" | "proxy_access" | "jvm_gc"`. Nếu proxy ghi `status=502` nhưng Tomcat không thấy request, đó là sự kiện ở edge; nếu Tomcat `AccessLogValve` ghi 500 và application stacktrace, có thể ghép theo request ID. Nếu hai source có cùng timestamp/status, không có nghĩa chúng là duplicate.
+Include a field such as `log_source = "tomcat_juli" | "application" | "tomcat_access" | "proxy_access" | "jvm_gc"`. If the proxy logs `status=502` while Tomcat saw no request, the fault sits at the edge; if Tomcat `AccessLogValve` logs 500 alongside an application stack trace, join them by request ID. Two sources sharing timestamp and status are not duplicates.
 
-## 18. Rotation và retention: có ít nhất ba tầng
+## 18. Rotation and Retention: At Least Three Layers
 
-Một hệ thống container thường có **ba lớp giới hạn dung lượng**:
+A containerized deployment usually enforces **three storage-limit layers**:
 
-| Lớp | Ai quản lý? | Ví dụ | Mục đích |
+| Layer | Managed by | Examples | Purpose |
 |---|---|---|---|
-| **Ứng dụng/file** | JULI, AccessLogValve, Logback RollingFileAppender | `catalina.YYYY-MM-DD.log`, `access.*.json` | Giữ file cục bộ, rotate theo size/date và policy |
-| **Runtime/node** | Docker logging driver, kubelet CRI logs, journald | `max-size/max-file`, `containerLogMaxSize` | Không để node disk bị đầy do stdout/stderr |
-| **Central backend** | Loki/OpenSearch/Cloud logging/retention service | 7/30/90 ngày, lifecycle, archive | Truy vấn nhiều node, tuân thủ bảo mật và lưu giữ |
+| **Application/file** | JULI, AccessLogValve, Logback `RollingFileAppender` | `catalina.YYYY-MM-DD.log`, `access.*.json` | Bound local files, rotate by size/date per policy |
+| **Runtime/node** | Docker logging driver, kubelet CRI logs, journald | `max-size`/`max-file`, `containerLogMaxSize` | Prevent stdout/stderr from filling node disks |
+| **Central backend** | Loki/OpenSearch/Cloud logging/retention service | 7/30/90 days, lifecycle, archive | Cross-node search, compliance, retention |
 
-Nếu chỉ cấu hình backend retention 30 ngày nhưng node giữ log vô hạn, node vẫn có thể disk full. Nếu chỉ cấu hình Docker rotation 20 MB và không có central collector, logs cũ bị xóa rất nhanh khi lưu lượng tăng. Nếu file AccessLogValve nằm ngoài path collector đọc, backend sẽ không có access logs dù console logs đầy đủ.
+Setting 30-day backend retention while letting node files grow unbounded still fills node disks. Setting 20 MB Docker rotation without a central collector loses old logs rapidly during traffic spikes. Placing `AccessLogValve` files outside the collector's watched path hides access logs even when console logs flow.
 
-### Nên chọn retention theo loại sự kiện
+### Choosing Retention by Event Type
 
-| Loại | Yêu cầu thường gặp | Điều phải quyết định |
+| Type | Common requirement | Decisions required |
 |---|---|---|
-| DEBUG/TRACE tạm | Ngắn, nhiều volume | TTL ngắn, sampling, bật có thời hạn |
-| Application INFO/ERROR | Chẩn đoán incident | Giữ đủ postmortem/SLO nhu cầu |
-| HTTP access logs | Security, vận hành, thống kê | IP/URL privacy, sampling, legal retention |
-| Security audit | Khả năng truy vết đáng tin | Integrity, restricted access, append-only/WORM nếu cần |
-| JVM GC logs | Phân tích GC/tuning | Rotate theo size, liên kết timeline deploy |
-| Heap dump/thread dump | Diagnostic nhạy cảm, volume lớn | Không đưa chung public logs, encrypted storage, xóa có kiểm soát |
+| Temporary DEBUG/TRACE | Short, high-volume | Short TTL, sampling, time-boxed activation |
+| Application INFO/ERROR | Incident diagnosis | Retain long enough for postmortems/SLOs |
+| HTTP access logs | Security, ops, analytics | IP/URL privacy, sampling, legal retention |
+| Security audit | Trustworthy traceability | Integrity, restricted access, append-only/WORM if needed |
+| JVM GC logs | GC analysis/tuning | Size-based rotation, deploy timeline correlation |
+| Heap/thread dumps | Sensitive diagnostics, large volume | Keep out of public logs, encrypted storage, controlled deletion |
 
-Không có thời gian giữ log đúng chung cho mọi doanh nghiệp. Phải căn cứ legal/compliance, khả năng điều tra và chi phí, với quyền xóa/tìm kiếm rõ ràng. Nếu có yêu cầu legal hold, retention và deletion policy cần quy trình đặc biệt.
+No single retention period fits every enterprise. Base yours on legal/compliance rules, investigative needs, and cost, with explicit search and purge permissions. Legal holds require special retention and deletion workflows.
 
-### Khi logrotate gặp process giữ file descriptor
+### When logrotate Meets Processes Holding Open File Descriptors
 
-Trên VM, một chương trình ghi tiếp vào file đã bị rename vẫn có thể giữ descriptor tới inode cũ. `logrotate` dùng `copytruncate` đôi khi tránh cần reopen nhưng có **khoảng nhỏ có thể mất/nhân đôi dữ liệu** trong lúc copy/truncate, nhất là log tốc độ cao. Nếu JULI/AccessLogValve đã có rotation riêng, nên ưu tiên đúng cơ chế đó; collector phải theo inode/rotation để không bỏ dữ liệu.
+On VMs, a process writing to a renamed file keeps writing to the old inode via its open FD. `logrotate` with `copytruncate` avoids reopening files yet introduces a **small window for lost or duplicated lines** during copy/truncate, especially at high log rates. When JULI/`AccessLogValve` already support native rotation, prefer their built-in mechanisms; collectors must track inodes across rotations without dropping data.
 
-**Không tự xóa file đang mở chỉ để “giải phóng disk”**; bytes có thể vẫn chiếm disk cho tới khi fd được đóng, collector có thể mất offset và incident evidence. Xác định owner rotation, retention, file permissions và restart/reopen semantics trước.
+**Never delete an open log file hoping to "free disk"**; blocks stay allocated until the FD closes, while collectors lose offsets and incident evidence vanishes. Verify rotation ownership, retention, file permissions, and reopen semantics first.
 
-## 19. Hiệu năng, backpressure và log volume khi traffic tăng
+## 19. Performance, Backpressure, and Log Volume Under High Traffic
 
-Không phải cứ thêm nhiều logs là quan sát tốt hơn. Ví dụ một ứng dụng nhận **4.000 RPS**, mỗi request tạo một access event trung bình **600 bytes**, chưa tính application/errors/metadata:
+More logs do not automatically improve observability. Suppose an app handles **4,000 RPS**, each request emitting a **600-byte** access event before app/error/metadata overhead:
 
 \[
 4{,}000\ \text{events/s} \times 600\ \text{bytes/event}
 =2.4\ \text{MB/s}
 \]
 
-Tương đương **khoảng 207 GB/ngày theo hệ thập phân**, chưa tính indexing, replication, compression, duplicate logs, metadata và retention. Nếu mỗi request còn ghi 5 dòng INFO 1 KB, tổng volume có thể tăng gấp nhiều lần.
+That equals **roughly 207 GB/day (decimal)** before indexing, replication, compression, duplicate logs, metadata, and retention. Adding five 1 KB INFO lines per request multiplies volume severalfold.
 
-### Hệ quả vận hành
+### Operational Impacts
 
-- **Blocking appender:** app threads có thể chờ I/O hoặc network khi log backend chậm.
-- **Async appender:** giảm chờ trực tiếp nhưng queue đầy có thể drop/block tùy policy.
-- **Console flood:** CRI/runtime logs đầy disk, kubelet rotation nhanh, collector lag.
-- **Backend ingest limit:** 429/5xx, tăng retry queue, memory pressure ở collector.
-- **High-cardinality labels:** đặc biệt session/user/request ID, gây index explosion.
-- **Debug storm:** log level FINEST/TRACE có thể tăng CPU/GC/allocation.
-- **Security leak:** nhiều logs chứa nhiều cơ hội làm lộ PII/token.
+- **Blocking appenders:** app threads stall on I/O or network when log backends slow down.
+- **Async appenders:** reduce direct stalls, yet full queues drop or block depending on policy.
+- **Console floods:** CRI/runtime logs fill disks, accelerate kubelet rotation, and lag collectors.
+- **Backend ingest limits:** 429/5xx responses swell retry queues and collector memory pressure.
+- **High-cardinality labels:** especially session/user/request IDs, causing index explosion.
+- **Debug storms:** `FINEST`/`TRACE` levels spike CPU, GC, and allocations.
+- **Security leaks:** excessive logging increases PII/token exposure risk.
 
-### Nguyên tắc chọn mức log
+### Principles for Choosing Log Levels
 
-- **ERROR:** lỗi có ngữ cảnh đủ để truy nguyên; tránh ghi cùng exception ở 3 lớp như 3 lỗi độc lập.
-- **WARN:** điều kiện bất thường có thể phục hồi; không cảnh báo mỗi retry thông thường thành sự cố.
-- **INFO:** lifecycle, deploy, state transition, business/audit events đã chọn.
-- **DEBUG/TRACE:** chỉ bật theo logger/package, thời hạn và môi trường cụ thể; có sampling/bounds.
-- **Access log:** giữ trạng thái request và duration, có thể sampling với success traffic nếu SLA/legal cho phép; **không sample tùy tiện audit/security-critical events**.
+- **ERROR:** actionable errors with context to trace root cause; avoid logging the same exception at 3 layers as 3 separate errors.
+- **WARN:** recoverable anomalies; do not alert every routine retry as an incident.
+- **INFO:** lifecycle, deploys, state transitions, and selected business/audit events.
+- **DEBUG/TRACE:** enable strictly per logger/package, time-boxed, in specific environments with sampling/bounds.
+- **Access logs:** capture request status and duration; sample success traffic if SLAs/regulations allow, **never blindly sample security-critical audit events**.
 
-### Sampling phải phân biệt source
+### Sampling Must Distinguish Sources
 
-Nếu lấy mẫu 1% access logs, không thể dùng số event còn lại để trực tiếp kết luận chính xác số requests 5xx mà không có weights hoặc metrics độc lập. Nên dùng `http.server.requests`/LB request counters để tính RPS/error rate/p95-p99, còn logs để điều tra từng request; khi sampling, có thể ưu tiên giữ 100% errors và tỷ lệ success theo policy.
+If sampling 1% of access logs, you cannot treat raw sampled counts as exact 5xx totals without weights or independent metrics. Rely on `http.server.requests`/LB counters for RPS, error rates, and p95/p99, using logs for per-request investigation; when sampling, keep 100% of errors and a policy-defined fraction of successes.
 
-### Khi backend log down
+### When the Central Log Backend Goes Down
 
-Một hệ thống cần định nghĩa tradeoff rõ ràng:
+Define clear tradeoffs:
 
-1. Buffer trong RAM với giới hạn sẽ nhanh nhưng mất khi node chết.
-2. Persistent disk queue có thể bền hơn nhưng cần disk quota và quyền ghi.
-3. Retry với exponential backoff/jitter giảm retry storm.
-4. Không nên retry vô hạn theo cách chiếm cả heap/request threads.
-5. Metrics/alerts cho `queue_depth`, `retry_count`, `dropped_log_records` và `age_of_oldest_record`.
-6. Với sự kiện audit quan trọng có yêu cầu durability, dùng transactional audit store/outbox riêng; stdout logs không thể đóng vai authoritative audit record.
+1. Bounded in-memory buffers run fast but lose data on node death.
+2. Persistent disk queues survive restarts but need disk quotas and write permissions.
+3. Exponential backoff/jitter retries prevent retry storms.
+4. Never retry infinitely in ways that exhaust JVM heap or request threads.
+5. Alert on `queue_depth`, `retry_count`, `dropped_log_records`, and `age_of_oldest_record`.
+6. For mandatory durable audit records, use a transactional audit store/outbox; stdout logs cannot act as authoritative audit records.
 
-## 20. Bảo mật pipeline: log là dữ liệu vận hành nhạy cảm
+## 20. Pipeline Security: Logs Are Sensitive Operational Data
 
-Những thứ **không nên xuất nguyên văn** ra central logs:
+Items that **must never appear verbatim** in central logs:
 
 ~~~text
 Authorization: Bearer <token>
@@ -838,53 +838,53 @@ client_secret=<value>
 api_key=<value>
 raw payment card data
 full session attribute graph
-database connection string có credentials
-signed URL chứa query token
+database connection string with credentials
+signed URL containing query token
 ~~~
 
-### Redaction ở producer và collector
+### Redaction at Producer and Collector
 
-- Tại ứng dụng: không gọi `logger.info("headers={}", allHeaders)` một cách tùy tiện.
-- Tại proxy/Tomcat access log: không bật `%{Authorization}i`, `%{Cookie}i`, `%{JSESSIONID}c`, `%q` nếu query có token/PII.
-- Với exception: xem có dữ liệu người dùng trong message/stack/local variables hoặc SQL bind params không.
-- Tại collector: redaction/attribute filtering trước khi xuất sang backend không tin cậy; kiểm tra mọi nhánh retry/dead-letter.
-- Backend: role-based access, audit queries, encryption at rest, TLS/mTLS in transit và retention đúng quy định.
-- Trong ticket/chat: không paste nguyên log chứa session tokens hoặc hồ sơ người dùng; dùng ID đã ẩn danh, excerpts đã lọc.
+- In the app: never carelessly invoke `logger.info("headers={}", allHeaders)`.
+- In proxy/Tomcat access logs: omit `%{Authorization}i`, `%{Cookie}i`, `%{JSESSIONID}c`, and `%q` if queries carry tokens/PII.
+- In exceptions: inspect messages, stack traces, local variables, and SQL bind parameters for user data.
+- In collectors: redact/strip attributes before forwarding to less-trusted backends; audit retry/dead-letter branches too.
+- In backends: enforce RBAC, query auditing, encryption at rest, TLS/mTLS in transit, and compliant retention.
+- In tickets/chats: never paste raw logs with session tokens or user records; share anonymized IDs and redacted excerpts.
 
-**Redaction tại backend có thể quá muộn.** Raw event đã đi qua node, collector, buffer và network trước khi bị mask. Giảm dữ liệu ngay từ nơi phát sinh là cách đáng tin hơn.
+**Backend-only redaction arrives too late.** Raw events already traversed the node, collector, buffers, and network. Suppress sensitive fields at the source.
 
-### Tránh log injection
+### Preventing Log Injection
 
-Request URI/headers do client kiểm soát có thể chứa newlines/control characters hoặc chuỗi giả timestamp/level. Dùng structured JSON encoder đúng chuẩn, escaped fields, giới hạn độ dài và không cho client tự đặt các trường log metadata đáng tin. Nếu collector parse regex đơn giản, attacker có thể tạo log “ERROR: ADMIN LOGIN” giả trong message của một request và đánh lừa alert hoặc người điều tra.
+Client-controlled request URIs/headers can inject newlines, control characters, or forged timestamps/levels. Use proper structured JSON encoders with escaped fields, cap lengths, and prevent clients from setting trusted log metadata fields. With naive regex parsers, attackers can inject fake `"ERROR: ADMIN LOGIN"` lines inside request messages to trick alerts or responders.
 
-### Dữ liệu định danh cần truy cập tối thiểu
+### Least-Privilege Access to Identifying Data
 
-Ngay cả IP address, user ID hay tenant ID cũng có thể nhạy cảm. Nếu cần điều tra theo người dùng, sử dụng pseudonymous IDs, access controls, retention riêng và query auditing. Các bí mật như cookie/JWT không phải “chỉ số correlation” — chúng có thể được dùng để chiếm phiên.
+Even IPs, user IDs, and tenant IDs can be sensitive. When user-level troubleshooting is required, use pseudonymous IDs, tight access controls, scoped retention, and query audits. Secrets like cookies/JWTs are never "correlation metrics"—they enable session hijacking.
 
-## 21. Thiết kế truy vấn và dashboard cho centralized logs
+## 21. Designing Queries and Dashboards for Centralized Logs
 
-Một backend tập trung hữu ích khi truy vấn được **qua node, release và request**, không chỉ lưu text:
+A central backend pays off when queryable **across nodes, releases, and requests**, not merely storing text:
 
-| Câu hỏi vận hành | Trường/nguồn cần có | Phép kiểm tra |
+| Operational question | Required fields/sources | Verification step |
 |---|---|---|
-| Sau deploy R2, lỗi 500 tăng ở node nào? | release, instance, status, timestamps | So với app error rate metrics |
-| Vì sao LB trả 502 nhưng Tomcat không thấy request? | proxy access log, upstream status, request ID | So peer/network/timeout |
-| Một request checkout đi qua services nào? | trace_id, span_id, service | Tra traces và app errors |
-| Tomcat restart do OOME? | Catalina JULI, JVM stderr, Kubernetes restart reason | Correlate OOMKilled/JVM flags/GC |
-| Có missing access logs của một node? | source=tomcat_access, instance, heartbeat/request count | So với LB counters |
-| Collector có parse được JSON mới? | parser_error count, schema version, release | Canary test trước rollout |
-| Ai đọc logs chứa PII? | Backend access audit, role | Kiểm tra policy và log export |
+| After deploying R2, which node spikes 500s? | `release`, `instance`, `status`, timestamps | Compare with app error-rate metrics |
+| Why did LB return 502 while Tomcat saw nothing? | proxy access log, upstream status, `request_id` | Check peer/network/timeouts |
+| Which services did one checkout request hit? | `trace_id`, `span_id`, `service` | Follow traces and app errors |
+| Did Tomcat restart from OOME? | Catalina JULI, JVM stderr, Kubernetes restart reason | Correlate `OOMKilled`/JVM flags/GC |
+| Are access logs missing from one node? | `source=tomcat_access`, `instance`, heartbeat/request count | Compare against LB counters |
+| Is the collector parsing new JSON cleanly? | `parser_error` count, schema version, `release` | Canary test before rollout |
+| Who queried logs containing PII? | Backend access audit, role | Audit policies and log exports |
 
-### Ví dụ LogQL (nếu backend là Grafana Loki)
+### LogQL Example (When Using Grafana Loki)
 
-Giả sử logs JSON đã được gắn **labels ít cardinality** `service`/`namespace`/`release`:
+Assuming JSON logs carry **low-cardinality labels** `service`/`namespace`/`release`:
 
 ~~~logql
-# Các dòng chứa ERROR cho một service (tên labels phải phù hợp backend).
+# Lines containing ERROR for a service (label names must match your backend).
 {namespace="shop-prod", service="shop"} |= "ERROR"
 ~~~
 
-Với JSON records có trường `severity` chuẩn:
+For JSON records with a standardized `severity` field:
 
 ~~~logql
 {namespace="shop-prod", service="shop"}
@@ -892,41 +892,41 @@ Với JSON records có trường `severity` chuẩn:
 | severity="ERROR"
 ~~~
 
-Đây là những queries minh họa; nếu Loki labels không có `service` hoặc trường JSON là `level` thì phải sửa query. Không đưa `request_id` hay `trace_id` vào Loki **labels** cho mọi request; giữ chúng ở log body/structured metadata để tìm kiếm khi cần, tránh cardinality bùng nổ.
+These are illustrative queries; adjust if your Loki labels omit `service` or JSON uses `level`. Never promote `request_id` or `trace_id` into Loki **stream labels**; keep them in log bodies or structured metadata to avoid cardinality explosions.
 
-### Đừng dựa hoàn toàn vào log-based alert
+### Never Rely Solely on Log-Based Alerts
 
-Nếu collector outage, số lỗi ghi ở backend có thể bằng 0 trong khi app đang lỗi ồ ạt. Nên có:
+During a collector outage, backend error logs can drop to zero while the app fails heavily. Pair with:
 
-- HTTP 5xx/RPS từ metrics có đường thu độc lập khi khả thi.
-- LB backend failures và readiness/probe alerts.
-- Collector pipeline health, scrape/up and ingest lag alerts.
-- Log-based alert cho pattern đặc thù có runbook và sampling phù hợp.
+- HTTP 5xx/RPS from independent metric pipelines when feasible.
+- LB backend health and readiness/probe alerts.
+- Collector pipeline health, scrape/up, and ingest lag alerts.
+- Targeted log-based alerts for specific patterns with runbooks and defined sampling.
 
-Đừng biến **“không thấy ERROR log”** thành bằng chứng chắc chắn dịch vụ healthy.
+Never treat **"zero ERROR logs visible"** as proof a service is healthy.
 
-## 22. Kiểm thử pipeline bằng một event có định danh
+## 22. Testing the Pipeline End to End with a Tagged Event
 
-Một pipeline vừa triển khai cần được kiểm chứng **end to end**, không chỉ thấy agent Pod có trạng thái Running.
+Verify a newly deployed pipeline **end to end**, rather than stopping when the agent Pod shows `Running`.
 
-1. Dùng endpoint staging tạo một INFO event có `event="log_pipeline_test"` và request ID **không chứa PII**.
-2. Xem `docker logs`, `kubectl logs` hoặc journal để xác minh app thật sự phát event ra stream dự kiến.
-3. Nếu là Tomcat access log, xác minh event xuất trong **file Valve** hoặc console integration riêng.
-4. Xem collector input/parsed outputs, metadata, timestamp và stream; dùng tool monitoring của collector, không in raw secrets.
-5. Tìm sự kiện trong central backend với cùng request ID/trace ID.
-6. Kiểm tra trường `service`, `instance`, `release`, `severity`, `timestamp` và exception formatting.
-7. Xác nhận event xuất **một lần**, trừ khi pipeline có cơ chế at-least-once và đang retry; đo duplicate rate thay vì giả định exactly-once.
-8. Restart collector có kiểm soát, xác minh offset/queue behavior và số records bị đọc lại.
-9. Tạo các log Unicode/quotes/newline và stacktrace để kiểm tra parser.
-10. Bật log-level DEBUG **cho một logger trong thời hạn ngắn** rồi tắt; đo volume và tốc độ thu gom.
+1. Call a staging endpoint emitting an INFO event with `event="log_pipeline_test"` and a **PII-free** `request_id`.
+2. Check `docker logs`, `kubectl logs`, or `journalctl` to confirm the app emitted the event on the expected stream.
+3. For Tomcat access logs, confirm the event appeared in the **Valve file** or dedicated console integration.
+4. Inspect collector input/parsed outputs, metadata, timestamps, and streams using collector monitoring tools without printing secrets.
+5. Search the central backend by that `request_id`/`trace_id`.
+6. Check `service`, `instance`, `release`, `severity`, `timestamp`, and exception formatting.
+7. Confirm the event appears **once**, unless using an at-least-once pipeline experiencing retries; measure duplicate rates rather than assuming exactly-once.
+8. Restart the collector cleanly and verify offset/queue handling and re-read counts.
+9. Emit Unicode, quotes, newlines, and multiline stack traces to test parsing.
+10. Temporarily enable `DEBUG` **for one logger for a short window**, then disable it; measure volume and collection throughput.
 
-### Phân biệt at-most-once và at-least-once
+### At-Most-Once vs. At-Least-Once Delivery
 
-Một shipper có thể cố gắng gửi lại batch khi không nhận ACK, làm một event xuất hiện hai lần nếu backend đã nhận nhưng ACK mất. Nếu chỉ định retry không giới hạn trong khi backend unavailable, queue có thể đầy; nếu drop để bảo vệ JVM, một số logs có thể mất. Vì vậy không hứa **exactly-once log delivery** nếu pipeline không có end-to-end event identity và deduplication contract được kiểm thử.
+A shipper may retry a batch after missing an ACK, duplicating events if the backend actually committed the first batch. Conversely, bounded queues under prolonged backend outages drop logs to protect the JVM. Never promise **exactly-once log delivery** unless your pipeline implements end-to-end event IDs and tested deduplication.
 
-## 23. Sáu tình huống troubleshooting thường gặp
+## 23. Six Common Troubleshooting Scenarios
 
-### A. `docker logs` có startup, nhưng không có HTTP access log
+### A. `docker logs` Shows Startup, Yet No HTTP Access Logs Appear
 
 ~~~text
 docker logs tomcat-shop-lab
@@ -936,22 +936,22 @@ docker logs tomcat-shop-lab
 curl /shop/orders -> HTTP 200
 
 docker logs ... | grep '/shop/orders'
-  (không có kết quả)
+  (no results)
 ~~~
 
-**Nguyên nhân có thể:** `JULI ConsoleHandler` chỉ phát container lifecycle events, trong khi `AccessLogValve` vẫn viết `logs/localhost_access_log.*.txt` trong filesystem/container volume. Đây không phải bằng chứng HTTP requests không đi qua Tomcat.
+**Likely cause:** `JULI ConsoleHandler` emits container lifecycle events to console, while `AccessLogValve` still writes `logs/localhost_access_log.*.txt` inside the container filesystem/volume. This does not mean HTTP requests bypassed Tomcat.
 
-Chẩn đoán:
+Diagnosis:
 
-1. Xác minh LB/proxy access logs có ghi request không.
-2. Kiểm tra Context/Host/Engine có `AccessLogValve` không và placement đúng không.
-3. Kiểm tra `directory`, `prefix`, `suffix`, `rotatable` và quyền ghi.
-4. Kiểm tra ứng dụng log request ở framework hay không; đừng nhầm với access log.
-5. Chọn thu file Valve bằng collector hoặc cấu hình access logging strategy khác đã thử, không yêu cầu JULI ConsoleHandler làm điều nó không được thiết kế.
+1. Confirm whether LB/proxy access logs recorded the request.
+2. Check Context/Host/Engine for `AccessLogValve` placement.
+3. Verify `directory`, `prefix`, `suffix`, `rotatable`, and write permissions.
+4. Check whether the app logs requests at the framework layer—do not confuse that with access logs.
+5. Collect the Valve file via an agent or switch to a tested access logging strategy instead of expecting JULI `ConsoleHandler` to do what it wasn't built for.
 
-**Hành động cần tránh:** bật DEBUG tất cả Catalina packages để cố tạo access log; DEBUG internal không thay thế một HTTP request record theo Valve.
+**Avoid:** turning on `DEBUG` across all Catalina packages to force access logs; internal debug logs do not replace Valve HTTP request records.
 
-### B. Một exception hiển thị hai hoặc ba lần ở dashboard
+### B. One Exception Appears Twice or Three Times on Dashboards
 
 ~~~text
 09:00:00  error: Servlet.service() threw exception
@@ -959,327 +959,327 @@ Chẩn đoán:
 09:00:00  error: java.lang.IllegalStateException: cart missing
 ~~~
 
-Các khả năng:
+Possibilities:
 
-- JULI có cả `ConsoleHandler` và `AsyncFileHandler`; collector tail cả hai.
-- Application có hai appenders cùng nhận event, hoặc logger additivity dẫn tới duplicate.
-- Bridge JULI→SLF4J/Log4j bị cấu hình ngược chiều.
-- Collector retry batch đã được backend nhận nhưng ACK mất.
-- Một lỗi thật được ghi ở **hai tầng khác nhau** (controller và container) — không phải bản ghi giống hệt.
+- JULI enables both `ConsoleHandler` and `AsyncFileHandler`, and the collector tails both.
+- App logger configures two appenders receiving the event, or logger additivity duplicates it.
+- Reverse-wired JULI→SLF4J/Log4j bridge.
+- Collector retried a batch the backend already ingested when the ACK timed out.
+- One real error logged at **two distinct layers** (controller and container)—not true duplicates.
 
-Kiểm tra:
+Checks:
 
-1. So source path/stream, logger name, log message, stacktrace, event IDs.
-2. Xác định event nào là **duplicate cùng source**, event nào là error event có ownership khác.
-3. Loại một đường thu thừa hoặc sửa appender additivity; không xóa hết application stacktrace để làm đẹp dashboard.
-4. Nếu retry duplicates có thể xảy ra, đo duplicated records và thiết kế idempotent ingest/dedup phù hợp.
-5. Kiểm tra HTTP metrics/LB counters để biết request errors thực tế, không đếm số stacktrace như số HTTP 500.
+1. Compare source paths/streams, logger names, messages, stack traces, and event IDs.
+2. Separate **same-source duplicates** from distinct-owner error events.
+3. Drop the redundant collection path or fix appender additivity rather than silencing app stack traces to tidy dashboards.
+4. For retry duplicates, measure duplicate rate and add idempotent ingest/dedup.
+5. Check HTTP metrics/LB counters for true request errors instead of counting stack trace lines as HTTP 500s.
 
-### C. Kubernetes Pod OOMKilled, `kubectl logs --previous` không còn lỗi cũ
+### C. Kubernetes Pod OOMKilled, `kubectl logs --previous` Misses Old Errors
 
-Một container đã restart nhiều lần hoặc Pod bị evict có thể không còn đủ local log history. `kubectl logs --previous` chỉ lấy dữ liệu của một container instance trước khi restart **nếu còn tồn tại**, còn kubelet rotation có thể đã xóa phần lịch sử.
+A Pod that restarted multiple times or got evicted may lack local history. `kubectl logs --previous` retrieves only the **immediately preceding container instance if still retained**; kubelet rotation may have purged older segments.
 
-Chẩn đoán:
+Diagnosis:
 
-- `kubectl describe pod` để xem termination reason, exit code, events.
-- Kubelet/CRI logs và node disk pressure theo quyền được cấp.
-- Central backend theo `pod_uid`, `container_id`, release và thời điểm sự cố.
-- JVM GC/JFR/heap metrics, container RSS/cgroup OOMKilled.
-- Collector health và ingest lag tại thời điểm xảy ra lỗi.
+- `kubectl describe pod` for termination reason, exit code, and events.
+- Kubelet/CRI logs and node disk pressure where authorized.
+- Central backend filtered by `pod_uid`, `container_id`, `release`, and incident window.
+- JVM GC/JFR/heap metrics and container RSS/cgroup `OOMKilled`.
+- Collector health and ingest lag at incident time.
 
-**Không** chỉ tăng `containerLogMaxSize` rất lớn để giữ mọi log trên node; phải có central retention và headroom disk. Khi node bị mất, local files có thể không bao giờ khôi phục.
+**Never** merely set `containerLogMaxSize` huge to retain everything on nodes; invest in central retention and disk headroom. Once a node dies, local files may be gone forever.
 
-### D. Collector healthy nhưng dashboard không có log của một WAR
+### D. Collector Healthy Yet Dashboard Shows Zero Logs for One WAR
 
-Có thể stdout application ghi ra `catalina.out` do dùng `startup.sh`, collector chỉ đọc CRI files, hoặc WAR dùng RollingFileAppender riêng chưa mount. Kiểm tra:
+App stdout may be going into `catalina.out` via `startup.sh` while the collector reads CRI files, or the WAR uses a `RollingFileAppender` on an unmounted path. Check:
 
-1. Service thực tế chạy bằng `catalina.sh run`, `startup.sh` hay Windows service?
-2. App logger ở WAR được cấu hình `ConsoleAppender` hay file appender?
-3. Nếu file, collector đã được cấp volume/path và permission?
-4. Kubernetes metadata filter có loại namespace/pod labels không?
-5. Parser có drop malformed JSON lines không, hay giữ raw?
-6. Exporter TLS/auth/429 retry có đang tăng buffer?
-7. Có nhầm filter theo `source="tomcat_access"` trong khi WAR chỉ phát `application` logs không?
+1. Does the service actually run `catalina.sh run`, `startup.sh`, or Windows Service?
+2. Does the WAR configure `ConsoleAppender` or a file appender?
+3. If file-based, does the collector have the mounted path/volume and read permissions?
+4. Do Kubernetes metadata filters exclude the namespace/pod labels?
+5. Does the parser drop malformed JSON lines instead of keeping raw text?
+6. Are exporter TLS/auth/429 retries backing up buffers?
+7. Did a dashboard query filter by `source="tomcat_access"` while the WAR only emits `application` logs?
 
-Không đánh giá pipeline PASS chỉ vì collector Pod chạy; cần **canary event** truy vết từ nguồn tới backend.
+Never mark a pipeline PASS merely because the collector Pod is `Running`; trace a **canary event** from source to backend.
 
-### E. Sau nâng Tomcat, latency access log tăng khoảng 1.000 lần
+### E. After Upgrading Tomcat, Access Log Latency Jumps ~1,000x
 
-Nếu collector lấy `%D` từ Tomcat 11 rồi gắn nhãn `duration_ms` như khi đọc Tomcat 9, giá trị bị phóng đại **1.000 lần**. Ví dụ request thực sự 12 ms có thể được ghi là `12000` microseconds; parser nhầm thành 12.000 ms.
+If a collector labels `%D` from Tomcat 11 as `duration_ms` using Tomcat 9 assumptions, numbers inflate **1,000-fold**. A 12 ms request logged as `12000` microseconds gets parsed as 12,000 ms.
 
-Hướng sửa:
+Fix:
 
-1. Xác nhận Tomcat version và AccessLogValve `pattern` từ cấu hình hiệu lực.
-2. Với Tomcat 11, `%D` là microseconds; dùng `%{ms}T` nếu muốn milliseconds.
-3. Tách parsing rules/schema theo source và version; không trộn mơ hồ một cột duration.
-4. So duration với ingress request timing, tracing và `http.server.requests`.
-5. Đánh dấu lại dữ liệu dashboard/alert bị ảnh hưởng để không hiểu nhầm lịch sử.
+1. Confirm Tomcat version and effective `AccessLogValve` `pattern`.
+2. In Tomcat 11, `%D` is microseconds; use `%{ms}T` when milliseconds are desired.
+3. Version parsing rules/schemas by source and version; never mix ambiguous duration columns.
+4. Cross-check durations against ingress timings, traces, and `http.server.requests`.
+5. Annotate affected dashboard/alert intervals so historical baselines are not misread.
 
-Đây là ví dụ điển hình cho việc **log parsing phải có version contract**, không phải regex chạy mãi bất kể source thay đổi.
+This is a textbook example of why **log parsing requires a versioned contract**, not immutable regexes across source upgrades.
 
-### F. Mất log khi backend central bị chậm hoặc 429
+### F. Logs Lost When Central Backend Slows or Returns 429
 
-Triệu chứng:
+Symptoms:
 
 ~~~text
-Collector export retries             tăng
-Collector queue backlog              tăng
-Oldest event age                     tăng
-Node disk usage                      tăng
-Backend ingest rate                  giảm hoặc 429
-App HTTP latency                     có thể bình thường hoặc xấu đi
+Collector export retries             rising
+Collector queue backlog              rising
+Oldest event age                     rising
+Node disk usage                      rising
+Backend ingest rate                  dropping or 429
+App HTTP latency                     may stay normal or degrade
 ~~~
 
-Tìm nguyên nhân: backend quota/rate limit, credentials/TLS, network, parser CPU, memory limiter, drop policy, high-volume DEBUG storm. Có thể giảm verbosity tạm thời ở logger không quan trọng; mở rộng collector/backend capacity; bật buffering bền vững và retry có giới hạn nếu được thiết kế. **Đừng làm app threads chờ log backend vô hạn** chỉ để cố bảo toàn mọi DEBUG line.
+Investigate: backend quotas/rate limits, credentials/TLS, networking, parser CPU, memory limiters, drop policies, and high-volume DEBUG storms. Temporarily dial back verbose non-critical loggers, scale collector/backend capacity, and enable bounded persistent buffering with retries if designed. **Never block app request threads indefinitely waiting on log backends** just to save every DEBUG line.
 
-Nếu có security audit events bắt buộc không mất, cần durable audit path riêng với transaction/idempotency contract, không coi `stdout` + best-effort collector là chứng cứ lưu đầy đủ tuyệt đối.
+For mandatory non-loss security audit events, use a dedicated durable audit store with transaction/idempotency guarantees instead of `stdout` + best-effort collectors.
 
-## 24. Bài thực hành: ba môi trường và cùng một event
+## 24. Lab Exercise: Three Environments, One Tagged Event
 
-Mục tiêu: tạo **một event hợp lệ** từ ứng dụng, kiểm tra nó xuất hiện ở console/runtime và backend tập trung, rồi thử log rotation/failure. Chỉ dùng staging/local lab.
+Objective: generate **one valid event** from the app, confirm it appears in console/runtime logs and the central backend, then test log rotation/failures. Staging/local labs only.
 
-### Chuẩn bị
+### Preparation
 
-- Một Tomcat 11 test hoặc executable JAR Spring Boot dùng embedded Tomcat.
-- Một WAR `/shop` có endpoint `/internal/log-test` được bảo vệ/private.
-- Một `request_id` test ngẫu nhiên, không chứa thông tin người dùng.
-- JULI console handler cấu hình có kiểm soát.
-- Một access logging strategy rõ: file Valve được agent tail hoặc proxy access log xuất console.
-- Docker hoặc Kubernetes staging namespace; không chạy fault injection trên production.
-- Một logging backend lab/collector đã kiểm soát quyền.
+- A test Tomcat 11 or Spring Boot executable JAR using embedded Tomcat.
+- A `/shop` WAR with a private/protected `/internal/log-test` endpoint.
+- A random test `request_id` containing no user data.
+- Controlled JULI console handler configuration.
+- Clear access logging strategy: agent-tailed Valve file or proxy access log to console.
+- Docker or a Kubernetes staging namespace; never run fault injection in production.
+- Access-controlled lab logging backend/collector.
 
-### Lab A — Standalone Tomcat dưới systemd
+### Lab A — Standalone Tomcat Under systemd
 
-1. Đảm bảo Tomcat chạy foreground bằng unit service test.
-2. Tạo một log JULI INFO và một lỗi giả từ ứng dụng có request ID.
-3. Xem `journalctl -u tomcat-shop.service` và xác minh stdout/stderr đã được capture.
-4. Xem các file dưới `$CATALINA_BASE/logs` của đúng instance (nếu còn bật JULI file handler).
-5. Đếm mỗi event ở journal/file để xác định có duplicate thu gom không.
-6. Nếu collector nhận journal, tìm event ở backend sau khi metadata được gắn.
-7. Restart service và kiểm tra restart logs/exit reason có đầy đủ không.
+1. Verify Tomcat runs in the foreground under a test service unit.
+2. Emit one JULI INFO log and one synthetic app error bearing `request_id`.
+3. Inspect `journalctl -u tomcat-shop.service` to verify stdout/stderr capture.
+4. Check `$CATALINA_BASE/logs` for the instance (if JULI file handlers remain enabled).
+5. Count event occurrences across journal and files to detect duplicate collection.
+6. If a collector reads journald, locate the enriched event in the backend.
+7. Restart the service and verify restart logs and exit reasons are captured.
 
-Không đổi `logging.properties` của Tomcat host production chỉ để thực hành.
+Never alter production host `logging.properties` just for practice.
 
-### Lab B — Docker foreground
+### Lab B — Foreground Docker
 
-1. Build image WAR lab với `CMD ["catalina.sh","run"]`.
-2. Chạy `docker logs -f` và tạo ba request: success, validation 400, server error 500.
-3. Ghi JULI/application errors từ console; xác nhận access logs xuất ở source nào.
-4. Restart container có kiểm soát; quan sát log driver retention, không chỉ process stdout.
-5. Thử log driver `local` và `json-file` có rotation; ghi lại dung lượng disk.
-6. Nếu app ghi structured JSON, kiểm tra một event một line, quote/unicode/stacktrace escaped.
-7. Ghi log collector event ID và xác minh backend có một bản ghi.
+1. Build the lab WAR image with `CMD ["catalina.sh","run"]`.
+2. Tail `docker logs -f` and send three requests: success, 400 validation error, 500 server error.
+3. Verify JULI/app errors on console and confirm where access logs land.
+4. Perform a controlled container restart and observe log driver retention, not just process stdout.
+5. Compare `local` and `json-file` drivers with rotation and note disk footprint.
+6. If emitting structured JSON, verify one-event-per-line formatting with escaped quotes/Unicode/stack traces.
+7. Confirm the central collector delivers one clean record to the backend.
 
-### Lab C — Kubernetes và node collector
+### Lab C — Kubernetes and Node Collector
 
-1. Deploy hai replicas Tomcat trên namespace staging, có labels `app=shop` và `release=r1`.
-2. Kiểm tra `kubectl logs -c tomcat --timestamps` ở từng pod.
-3. Bật collector DaemonSet trong staging qua manifest được kiểm duyệt; mount CRI log path với quyền tối thiểu.
-4. Tạo synthetic events cùng request ID đi qua hai endpoints khác nhau.
-5. Tìm logs ở central backend với `namespace`, `pod`, `container`, `release`, `request_id`.
-6. Restart một container, dùng `kubectl logs --previous` khi còn, so với backend central.
-7. Tạo log Unicode và stacktrace multiline để kiểm tra parser.
-8. Dùng một lỗi collector giả định (ngắt exporter tới backend lab) để quan sát queue/retry/lag.
-9. Sau phục hồi, xác định events nào được backfill, events nào đã mất do retention; ghi kết quả trung thực.
-10. Xác minh không có token/cookie/password trong log test output.
+1. Deploy two Tomcat replicas in staging labeled `app=shop` and `release=r1`.
+2. Inspect `kubectl logs -c tomcat --timestamps` per Pod.
+3. Deploy the DaemonSet collector in staging via reviewed manifests, mounting CRI log paths with minimal permissions.
+4. Trigger synthetic events sharing a `request_id` across two endpoints.
+5. Query the central backend by `namespace`, `pod`, `container`, `release`, and `request_id`.
+6. Restart one container, compare `kubectl logs --previous` (while available) against central storage.
+7. Emit Unicode logs and multiline stack traces to verify parser behavior.
+8. Simulate a collector exporter outage (cutting connection to the lab backend) and observe queues/retries/lag.
+9. After recovery, measure which events backfilled vs. dropped under retention limits; record honestly.
+10. Verify zero tokens/cookies/passwords appear in test log outputs.
 
-### Mẫu bảng kết quả
+### Sample Results Matrix
 
-| Kiểm tra | Console/runtime | Central backend | Đánh giá |
+| Check | Console/runtime | Central backend | Assessment |
 |---|---|---|---|
-| JULI startup INFO | Có | Có | PASS nếu đúng event và metadata |
-| Application ERROR | Có | Có | PASS nếu stacktrace/tracing giữ được |
-| Access log 500 | Có ở file/proxy đã chọn | Có | PASS nếu không double count |
-| Correlation request_id | Có | Có, trùng id | PASS |
-| Unicode/JSON escaping | Không lỗi | Parser đọc được | PASS |
-| Restart/`--previous` | Có nếu còn local | Central lưu được theo retention | PASS |
-| Collector backend down | Event tạm thời ở queue/runtime | Backfill theo budget | PASS hoặc LOSS được đo rõ |
-| Sensitive fields | Đã redacted | Không lộ raw secret | PASS |
-| One event duplication | Một per nguồn | Không nhân bản ngoài thiết kế | PASS |
+| JULI startup INFO | Present | Present | PASS if event & metadata match |
+| Application ERROR | Present | Present | PASS if stack trace/tracing preserved |
+| Access log 500 | In chosen file/proxy | Present | PASS if no double counting |
+| Correlation `request_id` | Present | Present, ID matches | PASS |
+| Unicode/JSON escaping | No errors | Parsed cleanly | PASS |
+| Restart/`--previous` | Present if local remains | Retained in central per policy | PASS |
+| Collector backend outage | Buffered in queue/runtime | Backfilled within budget | PASS or LOSS measured clearly |
+| Sensitive fields | Redacted | No raw secrets leaked | PASS |
+| Single-event duplication | One per source | No unintended duplicates | PASS |
 
-Một kiểm thử thành công không đòi hỏi log xuất ở **mọi nguồn**. Nếu JULI được thiết kế chỉ ra stderr, access Valve chỉ ra file và application chỉ ra stdout, đó là ba nguồn hợp lệ miễn collector nhập đúng và có lifecycle/retention.
+A passing test does not require every event to appear in **every source**. Having JULI on stderr, access Valve in files, and application logs on stdout is completely valid as long as collectors ingest each cleanly with proper lifecycles and retention.
 
-## 25. Runbook khi log không xuất hiện trong hệ thống tập trung
+## 25. Runbook When Logs Disappear from Centralized Storage
 
-Khi on-call nói “không thấy log”, xử lý theo đúng thứ tự nguồn → runtime → collector → backend:
+When on-call reports "missing logs", follow **source → runtime → collector → backend** in order:
 
-1. **Chỉ rõ event đang tìm:** loại log (application, JULI, access, GC), service, instance/pod, UTC time window, release, request ID.
-2. **Xác nhận app thực sự tạo event**: tái hiện trên staging hoặc xem một sự kiện đã được xác minh trong production.
-3. **Kiểm tra launcher:** foreground `run` hay background `start`, có redirect `catalina.out` không?
-4. **Kiểm tra appender/handler:** ConsoleHandler, JULI AsyncFileHandler, Logback, JsonAccessLogValve có đúng destination?
-5. **Kiểm tra local runtime:** `journalctl`/`docker logs`/`kubectl logs` hoặc file Valve đã mount.
-6. **Kiểm tra CRI/rotation:** event có nằm ngoài latest file `kubectl logs` đọc được không, node có disk pressure không?
-7. **Kiểm tra collector input:** source path, RBAC/hostPath permission, parser, position DB, filtering labels.
-8. **Kiểm tra collector pipeline:** received, processed, exported, dropped, retry/queue depth, file offsets.
-9. **Kiểm tra backend:** TLS/credentials, 429/5xx, index/tenant labels, query time range, retention/ingest lag.
-10. **Kiểm tra trùng sự kiện:** console+file dual path, collector two sources, retry semantics, double application appenders.
-11. **Bảo vệ evidence:** nếu có dấu hiệu security incident, giới hạn access, retention/hold trước khi rotation xóa dữ liệu.
-12. **Sửa một biến và xác minh lại end-to-end** bằng canary event, không đổi đồng thời launcher, parser, sink và schema.
+1. **Pinpoint the missing event:** log type (application, JULI, access, GC), service, instance/pod, UTC window, release, request ID.
+2. **Verify the app actually emitted the event:** reproduce in staging or check a confirmed production event.
+3. **Inspect launcher:** foreground `run` vs. background `start`, or `catalina.out` redirection?
+4. **Inspect appenders/handlers:** `ConsoleHandler`, JULI `AsyncFileHandler`, Logback, `JsonAccessLogValve` destinations?
+5. **Inspect local runtime:** `journalctl`/`docker logs`/`kubectl logs`, or mounted Valve files.
+6. **Inspect CRI/rotation:** did the event rotate past what `kubectl logs` reads, or is the node under disk pressure?
+7. **Inspect collector input:** source paths, RBAC/`hostPath` permissions, parsers, position DB, label filters.
+8. **Inspect collector pipeline:** received, processed, exported, dropped, retry/queue depth, file offsets.
+9. **Inspect backend:** TLS/credentials, 429/5xx, index/tenant labels, query time range, retention/ingest lag.
+10. **Check duplication:** dual console+file paths, overlapping collector sources, retry duplicates, double appenders.
+11. **Preserve evidence:** on potential security incidents, restrict access and apply holds before rotation purges logs.
+12. **Change one variable and re-verify end to end** with a canary event rather than changing launcher, parser, sink, and schema simultaneously.
 
-### Quyết định khi đang incident
+### Decisions During an Active Incident
 
-Nếu log pipeline lỗi nhưng ứng dụng vẫn phục vụ, không restart toàn bộ Tomcat nodes chỉ để “đưa log trở lại” khi chưa rõ nguyên nhân. Một restart có thể làm mất buffer/session, tạo traffic spike và xóa evidence cục bộ. Có thể tạm thu diagnostic qua kênh quản trị bảo vệ, điều chỉnh log volume theo policy, sửa collector/exporter và kiểm tra backlog trước.
+If the logging pipeline fails while the app still serves users cleanly, do not restart the Tomcat fleet just to "bring logs back" without knowing why. Restarts drop buffers/sessions, spike traffic, and wipe local evidence. Gather protected local diagnostics temporarily, trim non-critical log volume per policy, fix the collector/exporter, and check backlogs first.
 
-Nếu log backend bị compromise hoặc một stream chứa secrets, xử lý như incident dữ liệu: cô lập đường xuất, audit quyền truy cập, rotate credentials bị lộ, đánh giá phạm vi/rủi ro và tuân thủ notification/retention policy của tổ chức.
+If the log backend is compromised or a stream leaked secrets, treat it as a data security incident: isolate export channels, audit access, rotate exposed credentials, assess scope/risk, and follow organizational notification/retention policies.
 
-## 26. Triển khai thay đổi logging theo từng bước
+## 26. Step-by-Step Logging Migration Plan
 
-Khi chuyển Tomcat hiện tại từ ghi file sang console/central logging, cần tránh mất nguồn thông tin lúc cutover:
+When migrating existing Tomcat deployments from local files to console/centralized logging without losing visibility during cutover:
 
-### Giai đoạn 1 — Inventory
+### Phase 1 — Inventory
 
-- Liệt kê từng source log và destination hiện có; phân biệt server Tomcat với các WAR.
-- Xác định process launcher, JVM flags `-Xlog`, systemd/Docker/Kubernetes log configuration.
-- Ghi Tomcat/JDK/version, `CATALINA_BASE`, JULI handlers, AccessLogValves và logback/log4j settings hiệu lực.
-- Ghi retention/rotation policies và central collector hiện tại để tránh ingest trùng.
-- Ước lượng peak events/s, avg bytes/event, tổng disk/network/backend capacity.
+- List every existing log source and destination, separating server Tomcat from WARs.
+- Identify launchers, `-Xlog` JVM flags, and systemd/Docker/Kubernetes log configs.
+- Record Tomcat/JDK versions, `CATALINA_BASE`, active JULI handlers, `AccessLogValve`s, and Logback/Log4j configs.
+- Document current retention/rotation policies and active central collectors to prevent double ingestion.
+- Estimate peak events/s, average bytes/event, and total disk/network/backend capacity.
 
-### Giai đoạn 2 — Thiết kế
+### Phase 2 — Design
 
-- Chọn một source-of-truth cho **mỗi loại event**, ví dụ JULI → console, app → stdout, access Valve → file tail.
-- Chọn schema JSON/structured text và policy về timestamp, severity, correlation.
-- Chọn DaemonSet/sidecar/file collector theo filesystem/runtime boundary.
-- Cấu hình buffer, retry và quota để không làm app unavailable khi backend chậm.
-- Chọn retention và quyền truy cập cho application, access, audit, GC/dump riêng.
+- Assign one source of truth per **event type**, e.g., JULI → console, app → stdout, access Valve → file tail.
+- Standardize JSON/structured text schemas and policies for timestamps, severities, and correlation.
+- Select DaemonSet/sidecar/file collectors respecting filesystem/runtime boundaries.
+- Tune buffers, retries, and quotas so slow backends never stall the app.
+- Set retention and access controls separately for app, access, audit, and GC/dump streams.
 
-### Giai đoạn 3 — Staging
+### Phase 3 — Staging
 
-- Chạy canary tests cho startup, access request, Servlet errors, JSP errors, GC logs, OOM scenario nhẹ.
-- Xác minh event có mặt ở backend và không duplicate.
-- Test parser với stacktrace, Unicode, JSON quotes, partial CRI records.
-- Test collector restart, node restart và log rotation.
-- Test redaction/authorization/network TLS và exporter failure.
-- Đối chiếu HTTP request count với access logs/metrics theo expected sampling.
+- Canary-test startup, access logs, Servlet errors, JSP errors, GC logs, and mild OOM scenarios.
+- Confirm events arrive in the backend with zero duplicates.
+- Stress parsers with stack traces, Unicode, JSON quotes, and partial CRI records.
+- Test collector restarts, node restarts, and log rotations.
+- Test redaction, auth, TLS, and exporter outages.
+- Reconcile HTTP request counts against access logs/metrics per sampling policy.
 
-### Giai đoạn 4 — Canary production
+### Phase 4 — Production Canary
 
-- Chỉ thay một Tomcat node hoặc Pod khi remaining nodes còn N-1 headroom.
-- Theo dõi disk usage, collector backlog, dropped logs, request p99 và JVM GC.
-- Nếu chuyển từ file sang console, giữ rollback config và định nghĩa thời điểm tắt file handler/collector cũ.
-- Dùng release/hash metadata phân biệt records được phát từ config cũ và mới.
-- Chỉ mở rộng rollout sau khi ingestion correctness và resource impact được chứng minh.
+- Update only one Tomcat node or Pod while remaining nodes hold N-1 headroom.
+- Watch disk usage, collector backlogs, dropped logs, request p99, and JVM GC.
+- When migrating from files to console, keep rollback configs ready and schedule when to retire legacy file handlers/collectors.
+- Tag release/hash metadata to separate records from old vs. new configs.
+- Expand rollout only after proving ingestion accuracy and resource safety.
 
-### Giai đoạn 5 — Hoàn tất
+### Phase 5 — Finalize
 
-- Gỡ đường thu cũ đã xác nhận không còn cần để tránh double ingestion.
-- Xác nhận log files cũ được retention/xóa theo quy định, không xóa dữ liệu đang nằm trong legal hold.
-- Đóng băng schema/parser versions, lưu runbook và dashboard/alerts.
-- Thiết lập kiểm thử periodic canary event và bảo trì collector/CA/cert rotation.
+- Decommission legacy collection paths verified obsolete to avoid double ingestion.
+- Ensure old log files age out per policy without violating any legal holds.
+- Freeze schema/parser versions and archive runbooks and dashboards/alerts.
+- Maintain periodic canary event checks and collector CA/cert rotation schedules.
 
-## 27. JVM GC logs, thread dumps và dữ liệu diagnostic không nên trộn bừa
+## 27. Do Not Mix JVM GC Logs, Thread Dumps, and Diagnostics Recklessly
 
-Java 17+/HotSpot hỗ trợ Unified JVM Logging qua `-Xlog`. Nếu muốn JVM GC events đi theo container console để quan sát ngắn hạn, có thể cấu hình:
+Java 17+/HotSpot supports Unified JVM Logging via `-Xlog`. To send JVM GC events to container console temporarily:
 
 ~~~text
 -Xlog:gc*,safepoint:stdout:time,uptime,level,tags
 ~~~
 
-Chẳng hạn cấu hình JVM flags qua mechanism của runtime (ví dụ `CATALINA_OPTS` đối với launcher Tomcat phù hợp hoặc `JAVA_TOOL_OPTIONS` trong container nếu đã kiểm thử). Không đưa nguyên một dòng `-Xlog` vào file `logging.properties` vì đó là **JVM option**, không phải JULI handler.
+Pass JVM flags via your runtime's mechanism (such as `CATALINA_OPTS` for Tomcat launchers or tested `JAVA_TOOL_OPTIONS` in containers). Never place `-Xlog` inside `logging.properties`—it is a **JVM option**, not a JULI handler.
 
-Khi muốn JVM GC logs lưu vào file riêng có giới hạn:
+To write bounded GC logs to a separate file:
 
 ~~~text
 -Xlog:gc*:file=/var/log/tomcat/gc.log:time,uptime,level,tags:filecount=5,filesize=20M
 ~~~
 
-Mẫu này yêu cầu đường dẫn được tạo với quyền ghi phù hợp và cơ chế collector tail file nếu cần thu tập trung. Nếu trong container dùng root filesystem chỉ đọc hoặc không mount `/var/log/tomcat`, JVM có thể không ghi được GC log và startup có thể lỗi. **Không** thiết lập đồng thời nhiều `-Xlog` rules chồng nhau mà chưa kiểm tra output/rotation.
+This requires the directory to exist with write permissions and a file-tailing collector if centralized. In containers with read-only rootfs without `/var/log/tomcat` mounted, the JVM fails to open the GC log and may fail startup. **Do not** stack overlapping `-Xlog` rules without testing output/rotation.
 
-### GC logs so với metrics
+### GC Logs vs. Metrics
 
-GC logs cho biết nguyên nhân và chi tiết các GC events; Micrometer/JMX `jvm.gc.*` là số liệu tổng hợp. Một collector chung có thể gửi GC log events về backend với `log_source=jvm_gc`, nhưng không nên đếm số dòng GC log làm số GC pauses nếu một event phát nhiều dòng. Khi phân tích pause p99, dùng events/histograms đúng đơn vị và collector/JDK semantics.
+GC logs reveal causes and per-event details; Micrometer/JMX `jvm.gc.*` provide aggregates. A shared collector can ship GC logs with `log_source=jvm_gc`, yet never count GC log lines as pause counts when single events span multiple lines. For p99 pause analysis, rely on proper unit-aware events/histograms matching collector/JDK semantics.
 
-### Thread dumps và heap dumps
+### Thread Dumps and Heap Dumps
 
-- `jcmd <pid> Thread.print` có thể tạo nhiều MB stack traces, nhất là khi rất nhiều threads.
-- `jcmd <pid> GC.heap_dump <file>` có thể gây pause/disk impact rất lớn và chứa token, session data và thông tin bí mật.
-- Không tự động phát heap dumps vào `stdout` hoặc xuất public qua Actuator chỉ để collector “nhìn thấy”.
-- Với diagnostic artifacts lớn, dùng object store/secure artifact workflow có TTL/retention, mã hóa, audit access và giới hạn dung lượng.
-- Khi đổi JVM/GC options, xác minh startup trước rollout; lệnh mẫu chỉ áp cho JDK hỗ trợ cú pháp đó.
+- `jcmd <pid> Thread.print` can generate megabytes of stack traces under high thread counts.
+- `jcmd <pid> GC.heap_dump <file>` causes long pauses/heavy disk I/O and exposes tokens, session data, and secrets.
+- Never stream heap dumps to `stdout` or expose them publicly via Actuator just so a collector can "see them".
+- Route large diagnostic artifacts to encrypted object storage/secure workflows with TTLs, access audits, and size caps.
+- Verify startup after editing JVM/GC options; sample flags apply only to JDKs supporting that syntax.
 
-## 28. Theo dõi sức khỏe chính pipeline logging
+## 28. Monitoring the Health of the Logging Pipeline Itself
 
-Một pipeline log không có monitoring cho chính nó sẽ “im lặng” đúng lúc incident. Các metrics quan trọng:
+An unmonitored logging pipeline goes silent right when an incident strikes. Essential metrics:
 
-| Thành phần | Metric/câu hỏi cần có | Rủi ro nếu bỏ qua |
+| Component | Metrics / questions needed | Risk if ignored |
 |---|---|---|
-| Tomcat/app | Log generation rate, appender queue/dropped count | Có thể đã mất logs ở producer |
-| Container runtime | Log disk usage, rotation frequency, write errors | Pod/node disk full |
-| Kubelet/journald | Log rotation/retention và rate limits | Sự kiện cũ mất trước khi agent đọc |
-| Collector input | Records received, parser errors, position lag | Parser drop Unicode/JSON/multiline |
-| Collector queue | Queue depth, disk buffer, oldest event age | Backend outage gây chậm hoặc mất dữ liệu |
-| Collector exporter | Export success/error/retry/429 counts | Không đưa được log sang central backend |
-| Network/TLS | Authentication errors, certificate expiry, connection failures | Pipeline gián đoạn sau rotate credential |
-| Backend storage | Ingest rate/latency, indexing lag, query latency, quota | Truy vấn incident không đủ dữ liệu |
-| Data quality | Source missing per node, duplicate records, schema mismatch | Dashboard sai dù storage còn hoạt động |
-| Security | Unauthorized queries, unexpected data fields | PII/token leak hoặc nội gián truy cập |
+| Tomcat/app | Log generation rate, appender queue/dropped counts | Silent drops at the producer |
+| Container runtime | Log disk usage, rotation frequency, write errors | Pod/node disk exhaustion |
+| Kubelet/journald | Log rotation/retention and rate limits | Old events purged before agent reads |
+| Collector input | Records received, parser errors, position lag | Parsers dropping Unicode/JSON/multiline |
+| Collector queue | Queue depth, disk buffer, oldest event age | Backend outages cause lag or loss |
+| Collector exporter | Export success/error/retry/429 counts | Logs fail to reach central backend |
+| Network/TLS | Auth errors, certificate expiry, connection failures | Pipeline breaks after credential rotation |
+| Backend storage | Ingest rate/latency, indexing lag, query latency, quotas | Missing data during incident queries |
+| Data quality | Missing sources per node, duplicate records, schema mismatch | Skewed dashboards despite healthy storage |
+| Security | Unauthorized queries, unexpected fields | PII/token leaks or insider access |
 
-### Alert ví dụ theo mục đích
+### Sample Goal-Driven Alerts
 
-- **Log pipeline unavailable:** một service vẫn có request metrics tăng nhưng log stream biến mất quá thời gian cho phép.
-- **Exporter lag cao:** oldest buffered event age vượt SLO ingestion delay.
-- **Disk headroom thấp:** CRI/journald/logfile directories có nguy cơ đầy trước vòng rotation.
-- **Parse failure tăng sau deploy:** có thể producer đổi format mà parser chưa cập nhật.
-- **DEBUG surge:** events/s tăng nhiều lần sau một thay đổi logger level.
-- **Duplicate rate tăng:** cùng source/event ID xuất nhiều lần và làm sai thống kê.
+- **Log pipeline unavailable:** a service shows active request metrics while its log stream disappears past threshold.
+- **High exporter lag:** oldest buffered event age exceeds ingestion delay SLO.
+- **Low disk headroom:** CRI/journald/logfile directories risk filling before next rotation.
+- **Post-deploy parse failures:** producer changed format without matching parser updates.
+- **DEBUG surge:** events/s jumped sharply after a logger level change.
+- **Duplicate rate spike:** identical source/event IDs repeating and skewing counts.
 
-Nên dùng cùng một pipeline metrics độc lập tối thiểu để đánh giá collector; không chỉ tạo “collector ERROR log” rồi gửi lỗi đó qua **chính collector đang hỏng** mà mong nhận cảnh báo. Với OpenTelemetry Collector, có thể scrape collector's own telemetry metrics tại endpoint được bảo vệ.
+Monitor collectors via an independent minimal metrics path; never emit "collector ERROR logs" through the **broken collector itself** expecting alerts. For OpenTelemetry Collector, scrape the collector's own telemetry metrics on a secured endpoint.
 
-### Tránh self-ingestion loop
+### Avoiding Self-Ingestion Loops
 
-Một DaemonSet collector đọc tất cả CRI logs trên node. Nếu exporter debug của collector lại ghi received logs ra stdout của **chính collector Pod**, nó có thể đọc lại chính output đó, rồi export/ghi ra stdout tiếp, khiến volume nhân lên.
+A node DaemonSet collector reads all CRI logs on the node. If a debug exporter prints received logs to the **collector Pod's own stdout**, it reads its own output, exports/prints again, and multiplies volume infinitely.
 
-Nếu cần debug exporter ở lab, **loại logs của collector khỏi input** hoặc chọn sink không tự ghi vào nguồn được tail. Trong production nên tách collector's own operational logs/metrics khỏi dữ liệu ứng dụng, và theo dõi loop detection/high-volume safeguards.
+When enabling debug exporters in labs, **exclude collector logs from input** or write to a sink outside tailed paths. In production, isolate collector operational logs/metrics from app log streams and enable loop/high-volume safeguards.
 
-## 29. Checklist production: Console logging và thu gom tập trung
+## 29. Production Checklist: Console Logging and Centralized Collection
 
-- [ ] Đã liệt kê JULI, application logging, console, access logs, GC logs, audit và diagnostics theo source thực tế.
-- [ ] Biết Tomcat đang chạy foreground `catalina.sh run`, background `startup.sh` hay Windows Service.
-- [ ] Nếu chạy container, JVM process/launcher và signal handling đã được kiểm thử qua SIGTERM/restart.
-- [ ] Không mặc định `catalina.out` là cùng một file với `catalina.*.log` hoặc access logs.
-- [ ] `conf/logging.properties` đã được review; root ConsoleHandler và AsyncFileHandlers không tạo duplicate ngoài ý muốn.
-- [ ] Đã biết `java.util.logging.ConsoleHandler` thường ghi stderr, kể cả INFO.
-- [ ] WAR Spring Boot/Logback/Log4j2 có appender được xác định; không cài bridge logging vòng lặp.
-- [ ] Không dựa vào `swallowOutput=true` để bắt logs từ mọi thread/framework.
-- [ ] Tomcat AccessLogValve/JsonAccessLogValve có source/đích collector rõ ràng.
-- [ ] Access log pattern không chứa raw Authorization/Cookie/JSESSIONID, không ghi query string nhạy cảm.
-- [ ] Đơn vị latency đã xác định: Tomcat 10+/11 `%D` là microseconds; Tomcat 9 legacy là milliseconds.
-- [ ] Nếu dùng reverse proxy, forwarded headers chỉ được tin khi từ proxy được phép; RemoteIpValve/access log được kiểm tra.
-- [ ] Có một đường thu chính cho mỗi logical log source, không nhân đôi console và file.
-- [ ] Docker logging driver/rotation được cấu hình, không để `json-file` tăng disk vô hạn.
-- [ ] `kubectl logs` được dùng để debug ngắn hạn, không làm hệ thống retention lâu dài.
-- [ ] Kubelet/CRI log rotation và collector lag được theo dõi, có disk headroom.
-- [ ] DaemonSet/sidecar/collector có đúng mounts, permissions, parser và saved offsets.
-- [ ] Collector có memory/disk buffer giới hạn, retry/backoff và metrics về dropped records.
-- [ ] Backend central có TLS, RBAC, tenant isolation, retention/archival và audit access.
-- [ ] Mỗi event có UTC timestamp, severity, service, instance, release và source field phù hợp.
-- [ ] JSON log encoder escape đúng Unicode/quotes/newlines và stacktrace.
-- [ ] Trace IDs/request IDs được propagate/validate; không dùng session ID làm correlation.
-- [ ] Có chính sách xử lý CRI partial records và Java stacktrace multiline.
-- [ ] Không dùng user ID/email/session ID làm high-cardinality labels.
-- [ ] Logs được redact từ source với credentials, cookies, payment data và PII.
-- [ ] Có data-schema/version contract cho producer–parser khi nâng Tomcat/framework/JDK.
-- [ ] Appender/collector log generation được benchmark dưới peak traffic và khi backend down.
-- [ ] Access request count được đối chiếu với HTTP metrics/LB counters theo sampling policy.
-- [ ] GC log destination/rotation được chỉ định; diagnostic dumps dùng workflow bảo mật riêng.
-- [ ] Collector own logs không tạo self-ingestion loops.
-- [ ] Có dashboard/alert cho queue backlog, oldest event age, ingest 429, parse errors, dropped records và disk.
-- [ ] Đã test agent restart, Pod restart, node eviction giả, log rotation và exporter outage trên staging.
-- [ ] Có runbook nguồn → runtime → collector → backend, không tự restart toàn bộ Tomcat khi mất logs.
-- [ ] Đã xác định retention theo từng lớp, không xóa dữ liệu đang thuộc legal hold.
-- [ ] Có canary rollout/rollback cho logging config và log format, không thay tất cả nodes cùng lúc.
+- [ ] Inventoried JULI, application logging, console, access logs, GC logs, audits, and diagnostics by real source.
+- [ ] Know whether Tomcat runs foreground `catalina.sh run`, background `startup.sh`, or Windows Service.
+- [ ] In containers, verified JVM process/launcher and signal handling across SIGTERM/restarts.
+- [ ] Never confuse `catalina.out` with `catalina.*.log` or access logs.
+- [ ] Reviewed `conf/logging.properties`; root `ConsoleHandler` and `AsyncFileHandler`s do not cause unintended duplicates.
+- [ ] Aware that `java.util.logging.ConsoleHandler` normally writes to stderr, including `INFO`.
+- [ ] Spring Boot/Logback/Log4j2 WAR appenders mapped out; no circular logging bridges installed.
+- [ ] Do not rely on `swallowOutput=true` to catch logs from every thread/framework.
+- [ ] Tomcat `AccessLogValve`/`JsonAccessLogValve` have clear sources/collector targets.
+- [ ] Access log patterns omit raw Authorization/Cookie/`JSESSIONID` and sensitive query strings.
+- [ ] Verified latency units: Tomcat 10+/11 `%D` is microseconds; legacy Tomcat 9 is milliseconds.
+- [ ] Behind reverse proxies, forwarded headers trusted only from authorized proxies; `RemoteIpValve`/access logs verified.
+- [ ] One primary collection path per logical log source, avoiding double-counting console and files.
+- [ ] Docker logging driver/rotation configured so `json-file` never fills disks unbounded.
+- [ ] `kubectl logs` used for short-term debugging, never as long-term retention.
+- [ ] Kubelet/CRI log rotation and collector lag monitored with disk headroom.
+- [ ] DaemonSet/sidecar/collector has proper mounts, permissions, parsers, and persisted offsets.
+- [ ] Collector enforces bounded memory/disk buffers, retry/backoff, and dropped-record metrics.
+- [ ] Central backend enforces TLS, RBAC, tenant isolation, retention/archival, and access audits.
+- [ ] Every event carries UTC timestamp, severity, service, instance, release, and source fields.
+- [ ] JSON log encoders properly escape Unicode/quotes/newlines and stack traces.
+- [ ] Trace IDs/request IDs propagated and validated; session IDs never used for correlation.
+- [ ] Policies handle CRI partial records and multiline Java stack traces.
+- [ ] Never use user IDs/emails/session IDs as high-cardinality labels.
+- [ ] Redact credentials, cookies, payment data, and PII at the source.
+- [ ] Maintain producer–parser schema/version contracts across Tomcat/framework/JDK upgrades.
+- [ ] Benchmarked appender/collector throughput under peak traffic and backend outages.
+- [ ] Reconciled access request counts against HTTP metrics/LB counters per sampling policy.
+- [ ] GC log destination/rotation configured; diagnostic dumps follow dedicated security workflows.
+- [ ] Collector's own logs cannot trigger self-ingestion loops.
+- [ ] Dashboards/alerts monitor queue backlogs, oldest event age, ingest 429s, parse errors, dropped records, and disk.
+- [ ] Tested agent restarts, Pod restarts, simulated node evictions, log rotations, and exporter outages on staging.
+- [ ] Runbook follows source → runtime → collector → backend without blindly restarting Tomcat when logs vanish.
+- [ ] Defined per-tier retention respecting legal holds.
+- [ ] Canary rollout/rollback exists for logging configs and formats without editing every node at once.
 
-## Kết luận
+## Conclusion
 
-Trong môi trường dịch vụ và container, **ghi log ra console** giúp Docker, systemd và Kubernetes quản lý vòng đời dữ liệu `stdout/stderr` của Tomcat. Nhưng Tomcat có nhiều nguồn log khác nhau: JULI có `ConsoleHandler` và file handlers; application logging phụ thuộc SLF4J/Logback/Log4j2; `AccessLogValve` ghi file riêng; GC logging và diagnostic dumps có policy riêng. Bởi vậy, chuyển `CMD` từ `startup.sh` sang `catalina.sh run` là điều kiện quan trọng để log console đi đúng runtime, **không phải thao tác duy nhất đủ thu toàn bộ log**.
+In service and container environments, **logging to console** lets Docker, systemd, and Kubernetes manage Tomcat's `stdout/stderr` stream lifecycles cleanly. Yet Tomcat emits multiple independent log streams: JULI uses `ConsoleHandler` and file handlers; application logging depends on SLF4J/Logback/Log4j2; `AccessLogValve` writes dedicated files; GC logging and diagnostic dumps follow their own policies. Switching `CMD` from `startup.sh` to `catalina.sh run` is therefore an essential step for console streams to reach the runtime—**never the sole step needed to capture all logs**.
 
-Một pipeline tập trung đáng tin cậy cần **source inventory, schema ổn định, correlation IDs, quyền truy cập và redaction, collector có buffer/offset/retry, rotation/retention ở nhiều tầng** và giám sát cho chính pipeline. Phải phân biệt source-level duplicates với nhiều events hợp lệ của cùng request; phân biệt log timestamp với ingestion timestamp; hiểu đơn vị đo theo Tomcat version; không lấy absence of logs làm bằng chứng hệ thống khỏe. Các phép thử từ startup, access log, Java exception, collector outage tới node restart sẽ cho biết liệu dữ liệu thật sự có thể tìm lại sau một incident hay không.
+A trustworthy centralized pipeline demands **source inventories, stable schemas, correlation IDs, strict access control and redaction, collectors with bounded buffers/offsets/retries, multi-layer rotation/retention**, and monitoring of the pipeline itself. Distinguish source-level duplicates from multiple legitimate events for one request; separate log timestamps from ingestion timestamps; honor Tomcat version unit differences; and never mistake absent logs for healthy systems. Testing startup, access logs, Java exceptions, collector outages, and node restarts proves whether diagnostic data will truly be searchable when an incident hits.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 11 — Logging in Tomcat, JULI, console và access logging](https://tomcat.apache.org/tomcat-11.0-doc/logging.html)
+- [Apache Tomcat 11 — Logging in Tomcat, JULI, console, and access logging](https://tomcat.apache.org/tomcat-11.0-doc/logging.html)
 - [Apache Tomcat 11 — Configuration Reference: AccessLogValve, JsonAccessLogValve, RemoteIpValve](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html)
 - [Apache Tomcat 11 — Configuration Reference: System Properties and JULI](https://tomcat.apache.org/tomcat-11.0-doc/config/systemprops.html)
-- [Apache Tomcat 11 — Setup and First Steps, CATALINA_BASE và startup scripts](https://tomcat.apache.org/tomcat-11.0-doc/setup.html)
+- [Apache Tomcat 11 — Setup and First Steps, CATALINA_BASE and startup scripts](https://tomcat.apache.org/tomcat-11.0-doc/setup.html)
 - [Apache Tomcat 11 — Tomcat Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html)
 - [Apache Tomcat 9 — AccessLogValve format: legacy `%D` in milliseconds](https://tomcat.apache.org/tomcat-9.0-doc/config/valve.html)
 - [Docker Docs — View container logs](https://docs.docker.com/engine/logging/)
@@ -1289,7 +1289,7 @@ Một pipeline tập trung đáng tin cậy cần **source inventory, schema ổ
 - [OpenTelemetry Collector Contrib — Filelog Receiver](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/filelogreceiver)
 - [OpenTelemetry Helm Charts — Kubernetes logsCollection preset](https://github.com/open-telemetry/opentelemetry-helm-charts/tree/main/charts/opentelemetry-collector)
 - [OpenTelemetry — Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/)
-- [Micrometer — Tracing, trace ID và span ID trong logging](https://docs.micrometer.io/tracing/reference/)
-- [Logback Manual — Configuration và ConsoleAppender](https://logback.qos.ch/manual/appenders.html)
+- [Micrometer — Tracing, trace ID and span ID in logging](https://docs.micrometer.io/tracing/reference/)
+- [Logback Manual — Configuration and ConsoleAppender](https://logback.qos.ch/manual/appenders.html)
 - [Oracle Java 17 — Unified JVM Logging, java command -Xlog](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html)
 - [Grafana Loki — LogQL](https://grafana.com/docs/loki/latest/query/)

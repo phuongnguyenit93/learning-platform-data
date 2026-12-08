@@ -1,177 +1,177 @@
-# Các lớp giao thức, mô hình TCP/IP và vai trò tham chiếu của OSI
+# Protocol Layers, the TCP/IP Model, and the Reference Role of OSI
 
-Khi một trình duyệt tải trang web, dữ liệu đi qua nhiều thành phần: ứng dụng tạo yêu cầu HTTP, giao thức vận chuyển chuyển dữ liệu giữa hai tiến trình, IP đưa gói tin qua các mạng, Ethernet hoặc Wi-Fi chuyển frame trên từng liên kết, còn phần cứng mạng biến bit thành tín hiệu. Mỗi tầng giải quyết một nhóm vấn đề và cung cấp dịch vụ cho tầng phía trên.
+When a browser loads a web page, data passes through many components: the application creates an HTTP request, the transport protocol transfers data between two processes, IP moves packets across networks, Ethernet or Wi-Fi transfers frames over individual links, and network hardware turns bits into signals. Each layer solves a distinct set of problems and provides services to the layer above it.
 
-Mô hình OSI và bộ giao thức TCP/IP giúp chia hệ thống mạng thành những lớp có trách nhiệm rõ ràng. OSI là mô hình tham chiếu gồm bảy lớp; TCP/IP mô tả bộ giao thức Internet đang được sử dụng rộng rãi với cách phân lớp gọn hơn. Hiểu cách hai mô hình liên hệ giúp xác định một lỗi thuộc ứng dụng, vận chuyển, định tuyến, liên kết dữ liệu hay đường truyền vật lý.
+The OSI model and the TCP/IP suite divide networking systems into layers with clear responsibilities. OSI is a seven-layer reference model; TCP/IP describes the widely deployed Internet protocol suite with a more compact layering. Understanding how the two models relate helps determine whether a fault belongs to the application, transport, routing, data link, or physical transmission medium.
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, bài học này kết nối mạng với hệ điều hành, tiến trình, bộ nhớ và kiến trúc máy tính. Người học sẽ lần theo một yêu cầu ứng dụng qua từng lớp, phân biệt địa chỉ MAC, địa chỉ IP và cổng, đồng thời hiểu cách đóng gói và tháo gói dữ liệu khi nó đi từ máy gửi đến máy nhận.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this lesson connects networking with operating systems, processes, memory, and computer architecture. Learners will trace an application request through each layer, distinguish MAC addresses, IP addresses, and ports, and understand how encapsulation and decapsulation work as data travels from sender to receiver.
 
-## 1. Vì sao cần chia mạng thành các lớp?
+## 1. Why Divide Networks Into Layers?
 
-Truyền dữ liệu giữa hai ứng dụng đòi hỏi nhiều chức năng khác nhau. Ứng dụng cần một định dạng thông điệp chung; hai tiến trình cần cách trao đổi dữ liệu; các mạng cần cơ chế định địa chỉ và định tuyến; từng liên kết cần cách truy cập môi trường truyền; phần cứng cần tín hiệu để biểu diễn bit.
+Transferring data between two applications requires many different functions. Applications need a shared message format; two processes need a way to exchange data; networks need addressing and routing mechanisms; individual links need a way to access the transmission medium; and hardware needs signals to represent bits.
 
-Nếu một giao thức phải giải quyết tất cả các vấn đề đó trong một khối duy nhất, việc thay đổi công nghệ mạng sẽ kéo theo thay đổi ở ứng dụng. Phân lớp tạo ra ranh giới và hợp đồng:
+If a single protocol had to solve all of these problems in one monolithic block, changing a network technology would force changes in applications. Layering creates boundaries and contracts:
 
-- Mỗi lớp cung cấp dịch vụ cho lớp phía trên.
-- Mỗi lớp sử dụng dịch vụ của lớp phía dưới.
-- Các giao thức cùng lớp ở hai đầu giao tiếp theo những quy tắc chung.
-- Có thể thay một công nghệ ở một lớp mà không cần thiết kế lại toàn bộ hệ thống, miễn là giao diện và hành vi cần thiết vẫn được giữ.
+- Each layer provides services to the layer above it.
+- Each layer uses services from the layer below it.
+- Peer protocols at the same layer on both ends communicate according to shared rules.
+- A technology at one layer can be replaced without redesigning the entire system, provided the required interface and behavior are preserved.
 
-Ví dụ, ứng dụng web có thể dùng HTTP trên TCP/IP qua Ethernet, Wi-Fi hoặc một kết nối di động. HTTP vẫn giữ ngữ nghĩa yêu cầu và phản hồi; tầng dưới thay đổi cách chuyển dữ liệu trên từng loại mạng.
+For example, a web application can use HTTP over TCP/IP across Ethernet, Wi-Fi, or a cellular connection. HTTP retains its request and response semantics; lower layers change how data is moved over each type of network.
 
-## 2. Mô hình tham chiếu OSI gồm bảy lớp
+## 2. The Seven-Layer OSI Reference Model
 
-OSI (Open Systems Interconnection) mô tả truyền thông mạng bằng bảy lớp, đánh số từ thấp lên cao:
+OSI (Open Systems Interconnection) describes network communication using seven layers, numbered from bottom to top:
 
-| Lớp | Tên | Trách nhiệm chính | Ví dụ khái niệm/giao thức |
+| Layer | Name | Primary responsibility | Conceptual / protocol examples |
 |---:|---|---|---|
-| 7 | Application — Ứng dụng | Cung cấp dịch vụ mạng trực tiếp cho ứng dụng người dùng | HTTP, DNS, SMTP, SSH |
-| 6 | Presentation — Trình bày | Biểu diễn dữ liệu, mã hóa ký tự, chuyển đổi định dạng, nén và mã hóa mật mã theo cách phân lớp OSI | ASN.1, định dạng dữ liệu, mã hóa ký tự, chức năng mã hóa/nén |
-| 5 | Session — Phiên | Thiết lập, quản lý và kết thúc phiên; điều phối hội thoại và điểm đồng bộ | Quản lý phiên/hội thoại trong các hệ thống cần chức năng này |
-| 4 | Transport — Giao vận | Trao đổi dữ liệu đầu cuối giữa các tiến trình; phân đoạn, ghép kênh, kiểm soát lỗi và luồng tùy giao thức | TCP, UDP, SCTP |
-| 3 | Network — Mạng | Địa chỉ logic và chuyển tiếp gói tin giữa các mạng | IPv4, IPv6, ICMP, định tuyến IP |
-| 2 | Data Link — Liên kết dữ liệu | Truyền frame trên một liên kết, địa chỉ cục bộ, phát hiện lỗi và điều khiển truy cập môi trường | Ethernet, Wi-Fi MAC, VLAN, PPP |
-| 1 | Physical — Vật lý | Truyền bit qua môi trường bằng tín hiệu điện, quang hoặc vô tuyến | Cáp đồng, cáp quang, sóng vô tuyến, đặc tính tín hiệu |
+| 7 | Application | Provides network services directly to user applications | HTTP, DNS, SMTP, SSH |
+| 6 | Presentation | Data representation, character encoding, format conversion, compression, and cryptographic encoding in OSI layering | ASN.1, data formats, character encodings, encryption/compression functions |
+| 5 | Session | Establishes, manages, and terminates sessions; coordinates dialogue and synchronization points | Session/dialogue management in systems requiring these functions |
+| 4 | Transport | End-to-end data exchange between processes; segmentation, multiplexing, error and flow control depending on protocol | TCP, UDP, SCTP |
+| 3 | Network | Logical addressing and packet forwarding across networks | IPv4, IPv6, ICMP, IP routing |
+| 2 | Data Link | Frame transmission over a single link, local addressing, error detection, and medium access control | Ethernet, Wi-Fi MAC, VLAN, PPP |
+| 1 | Physical | Bit transmission across a medium via electrical, optical, or radio signals | Copper cable, fiber-optic cable, radio waves, signal characteristics |
 
-Có thể nhớ theo hướng từ ứng dụng xuống phần cứng: ứng dụng → trình bày → phiên → giao vận → mạng → liên kết dữ liệu → vật lý. Khi nhận dữ liệu, các lớp xử lý theo chiều ngược lại.
+You can remember the order from application down to hardware: Application → Presentation → Session → Transport → Network → Data Link → Physical. When receiving data, layers process it in the reverse direction.
 
 ```mermaid
 flowchart BT
-    L1["1. Physical — Tín hiệu và bit"] --> L2["2. Data Link — Frame và MAC"]
-    L2 --> L3["3. Network — Packet và IP"]
-    L3 --> L4["4. Transport — Segment/Datagram và port"]
-    L4 --> L5["5. Session — Quản lý phiên"]
-    L5 --> L6["6. Presentation — Biểu diễn dữ liệu"]
-    L6 --> L7["7. Application — Giao thức ứng dụng"]
+    L1["1. Physical — Signals and bits"] --> L2["2. Data Link — Frames and MAC"]
+    L2 --> L3["3. Network — Packets and IP"]
+    L3 --> L4["4. Transport — Segments/Datagrams and ports"]
+    L4 --> L5["5. Session — Session management"]
+    L5 --> L6["6. Presentation — Data representation"]
+    L6 --> L7["7. Application — Application protocols"]
 ```
 
-OSI là mô hình tham chiếu để phân tích và thiết kế. Không phải mọi hệ thống thực tế đều có một thành phần phần mềm riêng tương ứng chính xác với từng lớp. Nhiều giao thức Internet gộp chức năng của một số lớp OSI hoặc đặt chức năng ở ranh giới khác.
+OSI is a reference model for analysis and design. Not every real-world system has a separate software component corresponding strictly to each layer. Many Internet protocols combine functions of several OSI layers or place functions across different boundaries.
 
-## 3. Mô hình TCP/IP và cách liên hệ với OSI
+## 3. The TCP/IP Model and Its Relationship to OSI
 
-TCP/IP là tên bộ giao thức làm nền tảng cho Internet. Một cách trình bày phổ biến dùng bốn lớp:
+TCP/IP is the name of the protocol suite underlying the Internet. A common presentation uses four layers:
 
-1. **Application:** giao thức và định dạng mà ứng dụng sử dụng.
-2. **Transport:** giao tiếp đầu cuối giữa các tiến trình, ví dụ TCP và UDP.
-3. **Internet:** địa chỉ IP và định tuyến giữa các mạng.
-4. **Link / Network Access:** truyền frame trên liên kết và các chức năng vật lý cần thiết để gửi bit.
+1. **Application:** protocols and formats used by applications.
+2. **Transport:** end-to-end communication between processes, such as TCP and UDP.
+3. **Internet:** IP addressing and routing between networks.
+4. **Link / Network Access:** frame transmission over a link and physical functions needed to send bits.
 
-Trong một số tài liệu giảng dạy, lớp Link được tách thành Data Link và Physical để tạo mô hình năm lớp. Cách tách này thuận tiện khi học Ethernet, Wi-Fi và tín hiệu đường truyền.
+In some instructional texts, the Link layer is split into Data Link and Physical to form a five-layer model. This split is convenient when studying Ethernet, Wi-Fi, and transmission signals.
 
-| TCP/IP bốn lớp | Lớp OSI gần tương ứng | Ví dụ |
+| Four-layer TCP/IP | Roughly corresponding OSI layers | Examples |
 |---|---|---|
-| Application | Application, Presentation, Session (7–5) | HTTP, DNS, SMTP, SSH, định dạng dữ liệu, TLS theo cách phân tích chức năng |
+| Application | Application, Presentation, Session (7–5) | HTTP, DNS, SMTP, SSH, data formats, TLS in functional analysis |
 | Transport | Transport (4) | TCP, UDP, SCTP |
-| Internet | Network (3) | IPv4, IPv6, ICMP, định tuyến |
-| Link / Network Access | Data Link và Physical (2–1) | Ethernet, Wi-Fi, cáp, sóng vô tuyến |
+| Internet | Network (3) | IPv4, IPv6, ICMP, routing |
+| Link / Network Access | Data Link and Physical (2–1) | Ethernet, Wi-Fi, cables, radio waves |
 
-Sự tương ứng này mang tính khái niệm, không phải phép ghép một-một tuyệt đối. Ví dụ, TLS thường được đặt giữa ứng dụng và TCP trong mô hình triển khai phổ biến, nhưng chức năng bảo mật của nó có thể được giải thích bằng lớp Presentation trong cách nhìn OSI. HTTP/3 dùng QUIC trên UDP; QUIC cung cấp nhiều chức năng vận chuyển và bảo mật, nên không thể gán toàn bộ nó vào một lớp OSI duy nhất mà không đơn giản hóa.
+This correspondence is conceptual, not a strict one-to-one mapping. For instance, TLS is typically positioned between the application and TCP in common deployments, yet its security functions can be explained via the Presentation layer in an OSI view. HTTP/3 runs over QUIC on top of UDP; QUIC provides both transport and security functions, so it cannot be assigned strictly to a single OSI layer without oversimplification.
 
-## 4. Vai trò của từng lớp TCP/IP
+## 4. Role of Each TCP/IP Layer
 
-### Application: ngữ nghĩa trao đổi giữa ứng dụng
+### Application: Exchange Semantics Between Applications
 
-Lớp ứng dụng xác định thông điệp, phương thức, trường dữ liệu và quy tắc trao đổi mà chương trình hiểu. Ví dụ:
+The application layer defines messages, methods, data fields, and exchange rules understood by programs. For example:
 
-- HTTP định nghĩa yêu cầu và phản hồi web.
-- DNS định nghĩa cách hỏi và trả lời thông tin tên miền.
-- SMTP định nghĩa cách chuyển thư điện tử giữa các hệ thống.
-- SSH cung cấp giao thức truy cập và điều khiển từ xa an toàn.
-- DHCP giúp máy khách nhận cấu hình mạng như địa chỉ IP, gateway và DNS server.
+- HTTP defines web requests and responses.
+- DNS defines how domain name information is queried and answered.
+- SMTP defines how email is transferred between systems.
+- SSH provides a protocol for secure remote access and control.
+- DHCP helps clients obtain network configuration such as IP address, gateway, and DNS server.
 
-Ứng dụng thường gọi API socket hoặc thư viện mạng của hệ điều hành. Nó không cần tự tạo frame Ethernet hay điều khiển tín hiệu vô tuyến.
+Applications typically invoke socket APIs or networking libraries provided by the operating system. They do not need to construct Ethernet frames or directly drive radio signals.
 
-### Transport: giao tiếp giữa các tiến trình
+### Transport: Communication Between Processes
 
-Tầng giao vận dùng số cổng để đưa dữ liệu đến đúng dịch vụ hoặc socket ở máy đích. TCP cung cấp luồng byte tin cậy, có thứ tự, kiểm soát luồng và điều khiển tắc nghẽn. UDP cung cấp datagram với cơ chế tối thiểu, không bảo đảm giao hàng, thứ tự hay loại bỏ trùng lặp ở mức giao thức.
+The transport layer uses port numbers to deliver data to the right service or socket on the destination machine. TCP provides a reliable, ordered byte stream with flow control and congestion control. UDP provides datagrams with minimal mechanisms, without protocol-level guarantees for delivery, ordering, or deduplication.
 
-Một máy có thể đồng thời chạy web server, DNS resolver, SSH server và nhiều ứng dụng khác. Địa chỉ IP xác định máy/giao diện đích ở tầng mạng; cổng giao vận giúp phân biệt các endpoint ứng dụng.
+A single machine can simultaneously run a web server, DNS resolver, SSH server, and many other applications. An IP address identifies the destination host or interface at the network layer; transport ports distinguish application endpoints.
 
-### Internet: địa chỉ và định tuyến giữa các mạng
+### Internet: Addressing and Routing Between Networks
 
-IP cung cấp địa chỉ logic và cơ chế chuyển tiếp datagram qua nhiều mạng. Router xem địa chỉ IP đích, tra bảng định tuyến và chọn next hop. IP là giao thức best-effort: bản thân IP không bảo đảm gói tin đến nơi, đến đúng thứ tự hoặc chỉ đến một lần.
+IP provides logical addressing and datagram forwarding across multiple networks. Routers inspect the destination IP address, consult the routing table, and select the next hop. IP is a best-effort protocol: IP itself does not guarantee that packets arrive, arrive in order, or arrive only once.
 
-ICMP hỗ trợ thông báo lỗi và chẩn đoán, chẳng hạn Destination Unreachable hoặc Time Exceeded. IPv4 và IPv6 có cấu trúc địa chỉ và một số quy tắc xử lý khác nhau, nhưng cùng phục vụ việc chuyển gói giữa các mạng.
+ICMP supports error reporting and diagnostics, such as Destination Unreachable or Time Exceeded. IPv4 and IPv6 have different address structures and some differing processing rules, yet both serve to move packets across networks.
 
-### Link / Network Access: chuyển dữ liệu trên liên kết kế cận
+### Link / Network Access: Transferring Data Over Adjacent Links
 
-Lớp liên kết dữ liệu đóng gói packet thành frame để truyền trên một liên kết cụ thể. Ethernet và Wi-Fi có định dạng frame, địa chỉ MAC và quy tắc truy cập môi trường riêng. Trong mạng Ethernet chuyển mạch, switch học địa chỉ MAC và chuyển frame đến cổng phù hợp trong LAN.
+The data link layer encapsulates packets into frames for transmission over a specific link. Ethernet and Wi-Fi have their own frame formats, MAC addresses, and medium access rules. In switched Ethernet networks, switches learn MAC addresses and forward frames to the appropriate port within a LAN.
 
-Lớp vật lý truyền chuỗi bit qua tín hiệu điện, quang hoặc vô tuyến. Tốc độ đường truyền, kiểu điều chế, đầu nối, băng tần và chất lượng tín hiệu thuộc những khía cạnh vật lý.
+The physical layer transmits bit sequences via electrical, optical, or radio signals. Line rate, modulation scheme, connectors, frequency bands, and signal quality belong to the physical aspects.
 
-## 5. Đóng gói và tháo gói dữ liệu
+## 5. Data Encapsulation and Decapsulation
 
-Khi dữ liệu đi từ ứng dụng xuống mạng, mỗi lớp thêm thông tin điều khiển của mình. Quá trình này gọi là **encapsulation (đóng gói)**. Khi nhận dữ liệu, các lớp lần lượt đọc và loại bỏ phần thông tin tương ứng; đó là **decapsulation (tháo gói)**.
+As data moves from the application down to the network, each layer adds its own control information. This process is called **encapsulation**. Upon receipt, each layer reads and strips off its corresponding control information; that is **decapsulation**.
 
 ```mermaid
 flowchart TD
     A["Application data"] --> B["TCP header + data"]
     B --> C["IP header + TCP segment"]
     C --> D["Link header + IP packet + trailer"]
-    D --> E["Bits / tín hiệu trên môi trường"]
-    E --> F["Frame tại máy nhận"]
+    D --> E["Bits / signals on medium"]
+    E --> F["Frame at receiver"]
     F --> G["IP packet"]
     G --> H["TCP segment"]
     H --> I["Application data"]
 ```
 
-Các đơn vị dữ liệu giao thức (PDU) thường được gọi như sau:
+Protocol Data Units (PDUs) are commonly named as follows:
 
-| Lớp | PDU thường gọi | Thông tin tiêu biểu |
+| Layer | Common PDU name | Typical information |
 |---|---|---|
-| Application | Data / Message | Nội dung và cấu trúc giao thức ứng dụng |
-| Transport | TCP segment hoặc UDP datagram | Cổng nguồn/đích; TCP sequence/acknowledgment và flags |
-| Internet / Network | IP packet hoặc datagram | IP nguồn/đích, TTL hoặc Hop Limit, protocol/next header |
-| Data Link | Frame | MAC nguồn/đích, loại payload, FCS hoặc thông tin kiểm tra lỗi |
-| Physical | Bits / symbols | Tín hiệu biểu diễn dữ liệu trên môi trường |
+| Application | Data / Message | Content and structure of the application protocol |
+| Transport | TCP segment or UDP datagram | Source/destination ports; TCP sequence/acknowledgment and flags |
+| Internet / Network | IP packet or datagram | Source/destination IP, TTL or Hop Limit, protocol/next header |
+| Data Link | Frame | Source/destination MAC, payload type, FCS or error-checking info |
+| Physical | Bits / symbols | Signals representing data on the medium |
 
-Tên PDU là quy ước phổ biến. Một số tài liệu gọi chung đơn vị tầng giao vận là segment; với UDP, thuật ngữ datagram chính xác hơn. Ở tầng ứng dụng, payload có thể là một phần thông điệp, một thông điệp hoàn chỉnh hoặc nhiều thông điệp tùy giao thức.
+PDU naming is a common convention. Some sources refer to any transport-layer unit as a segment; for UDP, the term datagram is more accurate. At the application layer, a payload may be part of a message, a complete message, or multiple messages depending on the protocol.
 
-### Header và trailer
+### Headers and Trailers
 
-Header chứa thông tin điều khiển được đặt trước payload, ví dụ IP source/destination hoặc TCP port. Trailer được đặt sau payload trong một số giao thức liên kết; Ethernet thường có Frame Check Sequence (FCS) để phát hiện lỗi frame. Không phải lớp nào cũng có trailer.
+A header contains control information placed before the payload, such as IP source/destination addresses or TCP ports. A trailer is placed after the payload in certain link protocols; Ethernet typically includes a Frame Check Sequence (FCS) to detect frame errors. Not every layer has a trailer.
 
-Khi một ứng dụng gửi HTTP qua TCP/IP/Ethernet, dữ liệu HTTP trở thành payload của TCP; TCP segment trở thành payload của IP packet; IP packet trở thành payload của Ethernet frame. Frame được chuyển thành tín hiệu trên dây hoặc sóng vô tuyến.
+When an application sends HTTP over TCP/IP/Ethernet, HTTP data becomes the payload of TCP; the TCP segment becomes the payload of the IP packet; and the IP packet becomes the payload of the Ethernet frame. The frame is converted into signals on a wire or radio waves.
 
-## 6. Địa chỉ MAC, địa chỉ IP và cổng khác nhau thế nào?
+## 6. How Do MAC Addresses, IP Addresses, and Ports Differ?
 
-Ba loại định danh thường xuất hiện trong cùng một kết nối nhưng giải quyết các bài toán khác nhau:
+Three types of identifiers often appear in the same connection, solving different problems:
 
-| Định danh | Lớp | Phạm vi và mục đích | Ví dụ |
+| Identifier | Layer | Scope and purpose | Example |
 |---|---|---|---|
-| MAC address | Data Link | Địa chỉ giao diện trên liên kết/LAN; dùng để chuyển frame đến next hop trên liên kết hiện tại | `00:1A:2B:3C:4D:5E` |
-| IP address | Network | Địa chỉ logic dùng để định tuyến packet giữa các mạng | `192.0.2.10`, `2001:db8::10` |
-| Port number | Transport | Xác định endpoint dịch vụ/socket trong một máy | TCP port `443`, UDP port `53` |
+| MAC address | Data Link | Interface address on a link/LAN; used to deliver frames to the next hop on the current link | `00:1A:2B:3C:4D:5E` |
+| IP address | Network | Logical address used to route packets across networks | `192.0.2.10`, `2001:db8::10` |
+| Port number | Transport | Identifies a service/socket endpoint within a machine | TCP port `443`, UDP port `53` |
 
-MAC address không thay thế IP address. Khi máy gửi dữ liệu đến một máy ở mạng khác, frame Ethernet thường có MAC đích là MAC của default gateway (next hop), còn IP đích vẫn là địa chỉ của máy cuối. Router nhận frame, bỏ phần đóng gói liên kết cũ, xử lý IP packet rồi đóng gói lại packet vào frame mới trên liên kết tiếp theo.
+A MAC address does not replace an IP address. When a machine sends data to a machine on another network, the Ethernet frame typically carries the destination MAC of the default gateway (next hop), while the destination IP remains the address of the final machine. The router receives the frame, strips the old link encapsulation, processes the IP packet, and re-encapsulates the packet into a new frame on the next link.
 
-Với IPv4 trong LAN, ARP thường tìm MAC tương ứng với địa chỉ IPv4 của next hop. Với IPv6, Neighbor Discovery (ND) dùng ICMPv6 để thực hiện chức năng khám phá láng giềng. Cơ chế này cho thấy địa chỉ tầng liên kết được giải quyết theo từng liên kết, trong khi IP hỗ trợ định tuyến qua nhiều mạng.
+With IPv4 on a LAN, ARP typically finds the MAC address corresponding to the next hop's IPv4 address. With IPv6, Neighbor Discovery (ND) uses ICMPv6 to perform neighbor discovery. This mechanism shows that link-layer addresses are resolved per link, whereas IP supports routing across multiple networks.
 
-## 7. Thiết bị mạng thường hoạt động ở lớp nào?
+## 7. At Which Layers Do Network Devices Typically Operate?
 
-| Thiết bị/chức năng | Lớp thường gắn với | Hoạt động chính |
+| Device / function | Typically associated layer | Primary operation |
 |---|---|---|
-| Repeater, hub | Physical (1) | Tái tạo hoặc phát lại tín hiệu/bit trên môi trường |
-| Ethernet switch | Data Link (2) | Chuyển frame dựa trên MAC address; VLAN phân chia miền broadcast logic |
-| Router | Network (3) | Chuyển tiếp IP packet dựa trên bảng định tuyến |
-| Firewall stateful | Nhiều lớp, thường xét L3/L4 và có thể cao hơn | Áp dụng chính sách theo địa chỉ, giao thức, cổng và trạng thái kết nối |
-| Load balancer | L4 hoặc L7 tùy loại | Phân phối kết nối theo IP/port hoặc hiểu nội dung giao thức ứng dụng |
-| Proxy HTTP | Application (7) | Nhận và xử lý yêu cầu HTTP, có thể xác thực, cache hoặc chuyển tiếp |
+| Repeater, hub | Physical (1) | Regenerates or repeats signals/bits on the medium |
+| Ethernet switch | Data Link (2) | Forwards frames based on MAC addresses; VLANs partition logical broadcast domains |
+| Router | Network (3) | Forwards IP packets based on routing tables |
+| Stateful firewall | Multiple layers, often L3/L4 and above | Enforces policies by address, protocol, port, and connection state |
+| Load balancer | L4 or L7 depending on type | Distributes connections by IP/port or inspects application protocol content |
+| HTTP proxy | Application (7) | Receives and processes HTTP requests; may authenticate, cache, or forward |
 
-Phân lớp thiết bị chỉ là cách mô tả chức năng chính. Thiết bị hiện đại có thể kết hợp nhiều chức năng, ví dụ switch layer 3 vừa chuyển frame vừa định tuyến IP; firewall có thể phân tích cả metadata ứng dụng.
+Device layering is simply a way to describe primary functionality. Modern devices can combine multiple functions—for example, a Layer 3 switch both switches frames and routes IP; firewalls can inspect application metadata as well.
 
-## 8. Ví dụ xuyên suốt: trình duyệt mở một trang HTTPS
+## 8. End-to-End Example: Browser Opening an HTTPS Page
 
-Giả sử máy tính A mở `https://www.example.com`. Địa chỉ IP của máy chủ chưa có trong cache DNS. Luồng dưới đây mô tả các bước khái quát; chi tiết phụ thuộc DNS cache, proxy, TLS, HTTP version và cấu hình mạng.
+Suppose computer A opens `https://www.example.com`. The server's IP address is not yet in the DNS cache. The flow below outlines the general steps; exact details depend on DNS caching, proxies, TLS, HTTP version, and network configuration.
 
-1. **Ứng dụng:** trình duyệt phân tích URL, cần phân giải hostname và chuẩn bị yêu cầu HTTP.
-2. **DNS:** stub resolver gửi truy vấn DNS đến resolver được cấu hình. Kết quả có thể là bản ghi A hoặc AAAA; resolver có thể trả từ cache hoặc thực hiện truy vấn tiếp.
-3. **Transport:** với HTTPS qua HTTP/1.1 hoặc HTTP/2, trình duyệt thường thiết lập TCP đến cổng 443 rồi thực hiện TLS handshake. Với HTTP/3, trình duyệt dùng QUIC trên UDP; QUIC tích hợp cơ chế bảo mật và chức năng vận chuyển.
-4. **Internet:** IP packet mang địa chỉ nguồn của máy A và địa chỉ đích của server (có thể thay đổi do NAT hoặc proxy trên đường đi). Router chuyển packet theo bảng định tuyến.
-5. **Link:** trên LAN, máy A đóng gói IP packet vào frame Ethernet hoặc Wi-Fi. Nếu server ở mạng ngoài, MAC đích của frame đầu tiên thường là MAC của default gateway.
-6. **Physical:** frame được biểu diễn thành tín hiệu trên cáp hoặc sóng vô tuyến.
-7. **Tại server:** các lớp xử lý theo chiều ngược lại. IP đưa payload đến TCP hoặc UDP tương ứng; transport đưa dữ liệu đến socket; TLS và HTTP xử lý nội dung ứng dụng.
-8. **Phản hồi:** server gửi dữ liệu theo chiều ngược lại. Trình duyệt nhận, giải mã TLS nếu có, phân tích HTTP và hiển thị nội dung.
+1. **Application:** the browser parses the URL, needs to resolve the hostname, and prepares an HTTP request.
+2. **DNS:** the stub resolver sends a DNS query to the configured resolver. The result may be an A or AAAA record; the resolver may answer from cache or perform iterative queries.
+3. **Transport:** for HTTPS over HTTP/1.1 or HTTP/2, the browser typically establishes TCP to port 443 and performs a TLS handshake. For HTTP/3, the browser uses QUIC over UDP; QUIC integrates security and transport functions.
+4. **Internet:** the IP packet carries machine A's source address and the server's destination address (which may change due to NAT or proxies along the path). Routers forward the packet according to routing tables.
+5. **Link:** on the LAN, machine A encapsulates the IP packet into an Ethernet or Wi-Fi frame. If the server is on an external network, the destination MAC of the first frame is typically the MAC of the default gateway.
+6. **Physical:** the frame is represented as signals on a cable or radio waves.
+7. **At the server:** layers process in reverse order. IP delivers the payload to TCP or UDP accordingly; transport delivers data to the socket; TLS and HTTP process the application content.
+8. **Response:** the server sends data back in the reverse direction. The browser receives it, decrypts TLS if used, parses HTTP, and renders the content.
 
 ```mermaid
 sequenceDiagram
@@ -179,69 +179,69 @@ sequenceDiagram
     participant OS as OS / TCP-IP stack
     participant GW as Router / Gateway
     participant S as Web server
-    B->>OS: DNS lookup và yêu cầu kết nối
-    OS->>GW: Frame chứa IP packet tới server
-    GW->>S: Chuyển tiếp qua các mạng
-    S-->>GW: Packet phản hồi
-    GW-->>OS: Frame trên LAN của máy A
-    OS-->>B: Dữ liệu qua socket
+    B->>OS: DNS lookup and connection request
+    OS->>GW: Frame containing IP packet to server
+    GW->>S: Forward across networks
+    S-->>GW: Response packet
+    GW-->>OS: Frame on machine A's LAN
+    OS-->>B: Data via socket
 ```
 
-Địa chỉ MAC nguồn/đích trong frame thay đổi theo từng liên kết. Địa chỉ IP nguồn/đích thường được giữ qua các router, ngoại trừ trường hợp NAT, tunnel hoặc proxy làm thay đổi cách nhìn địa chỉ. Router giảm TTL của IPv4 hoặc Hop Limit của IPv6 khi chuyển tiếp. Port TCP/UDP xác định endpoint giao vận và cũng có thể bị NAT ánh xạ lại.
+Source/destination MAC addresses in frames change on each link. Source/destination IP addresses are usually preserved across routers, except where NAT, tunnels, or proxies alter address visibility. Routers decrement the IPv4 TTL or IPv6 Hop Limit when forwarding. TCP/UDP ports identify transport endpoints and can also be remapped by NAT.
 
-## 9. TCP và UDP ở lớp giao vận
+## 9. TCP and UDP at the Transport Layer
 
-TCP và UDP đều dùng port để ghép kênh dữ liệu đến tiến trình, nhưng cung cấp dịch vụ khác nhau.
+Both TCP and UDP use ports to multiplex data to processes, yet they provide different services.
 
-| Đặc điểm | TCP | UDP |
+| Characteristic | TCP | UDP |
 |---|---|---|
-| Kiểu truyền | Luồng byte | Datagram |
-| Thiết lập kết nối | Có handshake trước khi trao đổi dữ liệu thông thường | Không cần handshake của UDP |
-| Độ tin cậy và thứ tự | Sequence number, ACK, retransmission và sắp xếp lại dữ liệu | Không bảo đảm giao hàng hoặc thứ tự |
-| Kiểm soát luồng/tắc nghẽn | Có cơ chế trong TCP | Ứng dụng hoặc giao thức phía trên phải tự xử lý nếu cần |
-| Ranh giới thông điệp | TCP không giữ ranh giới message của ứng dụng | Mỗi datagram giữ ranh giới riêng |
-| Ví dụ sử dụng | HTTP/1.1, HTTP/2, SSH, SMTP | DNS thường dùng UDP; thoại/video thời gian thực; QUIC chạy trên UDP |
+| Transfer model | Byte stream | Datagram |
+| Connection setup | Has handshake before normal data exchange | No UDP handshake required |
+| Reliability and ordering | Sequence numbers, ACKs, retransmission, and reordering | No delivery or ordering guarantees |
+| Flow / congestion control | Built-in mechanisms in TCP | Applications or higher protocols must handle if needed |
+| Message boundaries | TCP does not preserve application message boundaries | Each datagram preserves its own boundary |
+| Usage examples | HTTP/1.1, HTTP/2, SSH, SMTP | DNS often uses UDP; real-time voice/video; QUIC runs over UDP |
 
-TCP cung cấp luồng byte tin cậy, không phải một chuỗi thông điệp có ranh giới như ứng dụng gửi. Nếu ứng dụng gửi hai lần `send()`, phía nhận có thể nhận dữ liệu qua một hoặc nhiều lần `recv()` với kích thước khác; ứng dụng cần tự định nghĩa framing của thông điệp.
+TCP provides a reliable byte stream, not a sequence of bounded messages matching application sends. If an application calls `send()` twice, the receiver may read the data across one or more `recv()` calls with different sizes; the application must define its own message framing.
 
-UDP giữ ranh giới datagram nhưng không tự truyền lại khi mất gói. Ứng dụng dùng UDP phải chấp nhận mất gói hoặc tự triển khai cơ chế phục hồi nếu yêu cầu. QUIC là ví dụ về giao thức xây dựng trên UDP để cung cấp truyền tải tin cậy theo luồng và TLS tích hợp.
+UDP preserves datagram boundaries but does not automatically retransmit lost packets. Applications using UDP must tolerate packet loss or implement recovery mechanisms if required. QUIC is an example of a protocol built over UDP to provide stream-based reliable delivery with integrated TLS.
 
-## 10. Đơn vị dữ liệu, MTU và phân đoạn
+## 10. Data Units, MTU, and Segmentation
 
-Mỗi lớp có giới hạn kích thước và quy tắc đóng gói riêng. MTU (Maximum Transmission Unit) của một liên kết cho biết kích thước payload tối đa mà liên kết có thể chuyên chở trong một frame theo định nghĩa của công nghệ đó. Với Ethernet thông thường, MTU IP phổ biến là 1500 byte; header/trailer Ethernet không được tính vào con số MTU IP này.
+Each layer has size limits and encapsulation rules. The **MTU (Maximum Transmission Unit)** of a link indicates the maximum payload size that the link can carry in a single frame as defined by that technology. On standard Ethernet, the common IP MTU is 1500 bytes; the Ethernet header/trailer are not counted toward this IP MTU value.
 
-Transport có thể chia dữ liệu ứng dụng thành nhiều segment hoặc datagram. Với TCP, MSS (Maximum Segment Size) giới hạn lượng dữ liệu TCP tối đa trong một segment, thường được suy ra từ MTU đường truyền sau khi trừ header IP và TCP. Nếu packet IP lớn hơn MTU của liên kết kế tiếp, có thể phát sinh vấn đề fragmentation hoặc cần điều chỉnh kích thước gửi.
+Transport can split application data into multiple segments or datagrams. In TCP, **MSS (Maximum Segment Size)** limits the maximum TCP payload in a segment, typically derived from the path MTU minus IP and TCP headers. If an IP packet exceeds the MTU of the next link, fragmentation issues or sending-size adjustments may arise.
 
-IPv4 hỗ trợ fragmentation theo các quy tắc của giao thức; router có thể phân mảnh nếu được phép và cần thiết. IPv6 router không phân mảnh packet trên đường đi; chỉ nguồn gửi mới có thể tạo fragment bằng Fragment extension header. Nguồn thường dùng Path MTU Discovery để chọn kích thước packet phù hợp. Thực tế vận hành thường ưu tiên tránh fragmentation bằng cách chọn kích thước segment phù hợp.
+IPv4 supports fragmentation according to protocol rules; routers may fragment packets when permitted and necessary. IPv6 routers do not fragment packets in transit; only the source host may create fragments using the Fragment extension header. Senders typically use Path MTU Discovery to choose an appropriate packet size. Operational practice generally prefers avoiding fragmentation by choosing suitable segment sizes.
 
-Không nên nhầm lẫn:
+Do not confuse:
 
-- **Segmentation:** tầng giao vận chia dữ liệu thành các đơn vị nhỏ phù hợp với giao thức.
-- **IP fragmentation:** tầng IP chia một packet thành các fragment để đi qua liên kết có MTU nhỏ hơn (IPv4 có cơ chế này; IPv6 chỉ nguồn mới phân mảnh).
-- **Framing:** tầng liên kết dữ liệu đặt packet vào frame của một liên kết cụ thể.
+- **Segmentation:** the transport layer splits data into smaller units suited to the protocol.
+- **IP fragmentation:** the IP layer splits a packet into fragments to traverse a link with a smaller MTU (IPv4 supports router fragmentation; in IPv6 only the source fragments).
+- **Framing:** the data link layer places a packet into a frame for a specific link.
 
-## 11. Phân tích lỗi theo lớp
+## 11. Layer-by-Layer Fault Analysis
 
-Mô hình lớp giúp khoanh vùng lỗi. Một ứng dụng không kết nối được có thể gặp vấn đề ở nhiều tầng khác nhau:
+The layered model helps isolate failures. An application unable to connect may face issues at various layers:
 
-| Triệu chứng | Lớp có thể liên quan | Kiểm tra gợi ý |
+| Symptom | Potentially involved layer | Suggested checks |
 |---|---|---|
-| Wi-Fi không kết nối hoặc cáp không có link | Physical / Data Link | Kiểm tra tín hiệu, cáp, access point, card mạng và trạng thái link |
-| Máy không nhận được cấu hình IP | Link / Internet configuration | Kiểm tra DHCP, VLAN, DHCP relay và cấu hình giao diện |
-| Có IP nhưng không tới được gateway | Data Link / Network | Kiểm tra ARP/ND, subnet mask/prefix, VLAN và gateway |
-| Tới gateway nhưng không tới mạng đích | Network | Kiểm tra route, next hop, ACL, firewall và ICMP |
-| IP đích truy cập được nhưng tên miền không phân giải | Application (DNS) | Kiểm tra resolver, DNS record, cache và cổng UDP/TCP 53 |
-| TCP connection bị timeout hoặc reset | Transport hoặc firewall | Kiểm tra port, listener, handshake, packet filtering và đường đi |
-| TCP kết nối được nhưng HTTPS báo lỗi chứng chỉ | Bảo mật ứng dụng/TLS | Kiểm tra certificate, hostname, thời gian hệ thống và chuỗi tin cậy |
-| HTTP trả 404 hoặc 500 | Application | Kiểm tra URL, route ứng dụng, server log và backend |
+| Wi-Fi fails to connect or cable shows no link | Physical / Data Link | Check signal, cable, access point, NIC, and link status |
+| Machine does not receive IP configuration | Link / Internet configuration | Check DHCP, VLAN, DHCP relay, and interface configuration |
+| Has IP but cannot reach gateway | Data Link / Network | Check ARP/ND, subnet mask/prefix, VLAN, and gateway |
+| Reaches gateway but not destination network | Network | Check routes, next hop, ACLs, firewall, and ICMP |
+| Destination IP reachable but domain does not resolve | Application (DNS) | Check resolver, DNS records, cache, and UDP/TCP port 53 |
+| TCP connection times out or resets | Transport or firewall | Check port, listener, handshake, packet filtering, and path |
+| TCP connects but HTTPS reports certificate error | Application security / TLS | Check certificate, hostname, system clock, and trust chain |
+| HTTP returns 404 or 500 | Application | Check URL, application routes, server logs, and backend |
 
-Một lớp có thể phụ thuộc trạng thái của lớp dưới. Ví dụ, DNS timeout có thể do resolver không phản hồi, nhưng cũng có thể do IP routing hoặc firewall ngăn truy cập. Cần dùng nhiều phép thử để phân biệt nguyên nhân thay vì chỉ gán lỗi theo tên giao thức.
+A layer can depend on the state of lower layers. For example, a DNS timeout might stem from an unresponsive resolver, or from IP routing or firewall rules blocking access. Use multiple tests to distinguish root causes rather than attributing the error solely by protocol name.
 
-## 12. Thực hành quan sát từng lớp trên Linux
+## 12. Practical Observation by Layer on Linux
 
-Các lệnh sau giúp kiểm tra cấu hình và trạng thái mạng. Một số lệnh cần quyền quản trị hoặc gói công cụ bổ sung.
+The following commands inspect network configuration and state. Some commands require administrative privileges or additional tool packages.
 
-### Kiểm tra giao diện, địa chỉ và route
+### Checking Interfaces, Addresses, and Routes
 
 ```bash
 ip link
@@ -250,12 +250,12 @@ ip route
 ip neigh
 ```
 
-- `ip link` hiển thị giao diện và trạng thái liên kết.
-- `ip addr` hiển thị địa chỉ IP và prefix gắn với giao diện.
-- `ip route` hiển thị bảng định tuyến, bao gồm default route nếu có.
-- `ip neigh` hiển thị cache láng giềng như ánh xạ IPv4/ARP hoặc IPv6/ND.
+- `ip link` shows interfaces and link status.
+- `ip addr` shows IP addresses and prefixes bound to interfaces.
+- `ip route` shows the routing table, including the default route if present.
+- `ip neigh` shows the neighbor cache, such as IPv4/ARP or IPv6/ND mappings.
 
-### Kiểm tra kết nối và phân giải tên
+### Checking Connectivity and Name Resolution
 
 ```bash
 ping -c 4 192.0.2.1
@@ -263,9 +263,9 @@ getent hosts www.example.com
 dig www.example.com A
 ```
 
-`ping` dùng ICMP Echo để kiểm tra khả năng trao đổi ở tầng IP; việc không có phản hồi không nhất thiết chứng minh host không hoạt động vì firewall có thể chặn ICMP. `getent hosts` kiểm tra phân giải tên qua cơ chế Name Service Switch của hệ thống. `dig` gửi truy vấn DNS và hiển thị response.
+`ping` uses ICMP Echo to test IP-layer reachability; no response does not necessarily prove a host is down because firewalls may block ICMP. `getent hosts` tests name resolution through the system's Name Service Switch. `dig` sends a DNS query and prints the response.
 
-### Kiểm tra cổng và socket
+### Checking Ports and Sockets
 
 ```bash
 ss -lntup
@@ -273,20 +273,20 @@ ss -tn
 curl -v https://www.example.com/
 ```
 
-`ss -lntup` liệt kê socket đang lắng nghe; `ss -tn` hiển thị kết nối TCP; `curl -v` cho thấy các bước kết nối, TLS và trao đổi HTTP ở mức chi tiết hơn.
+`ss -lntup` lists listening sockets; `ss -tn` shows TCP connections; `curl -v` reveals connection setup, TLS, and HTTP exchange steps in more detail.
 
-### Quan sát packet
+### Observing Packets
 
 ```bash
 sudo tcpdump -ni any 'host 192.0.2.10'
 sudo tcpdump -ni eth0 'tcp port 443'
 ```
 
-`tcpdump` giúp quan sát frame/packet mà giao diện thấy được. Tên giao diện và cú pháp filter cần điều chỉnh theo hệ thống. Khi capture qua nhiều giao diện hoặc điểm trong đường đi, packet có thể xuất hiện với checksum chưa hoàn tất do checksum offload; điều đó không nhất thiết là lỗi trên dây.
+`tcpdump` captures frames/packets seen by interfaces. Interface names and filter syntax should be adjusted to the system. When capturing across host interfaces or path points, packets may appear with incomplete checksums due to checksum offload; this does not necessarily indicate corruption on the wire.
 
-## 13. Tương đương trên Windows
+## 13. Windows Equivalents
 
-Windows có các công cụ tích hợp để quan sát nhiều tầng:
+Windows provides built-in tools to inspect multiple layers:
 
 ```powershell
 ipconfig /all
@@ -299,39 +299,39 @@ Test-NetConnection www.example.com -Port 443
 tracert www.example.com
 ```
 
-`ipconfig /all` hiển thị cấu hình giao diện; `route print` xem bảng route; `arp -a` xem cache ARP IPv4; `nslookup` truy vấn DNS; `netstat -ano` xem socket và PID; `Test-NetConnection` kiểm tra kết nối TCP đến cổng; `tracert` dùng TTL/hop limit và phản hồi ICMP để ước lượng đường đi. Firewall có thể làm một số hop không trả lời, nên kết quả traceroute không nhất thiết liệt kê đầy đủ mọi router.
+`ipconfig /all` displays interface configuration; `route print` views the routing table; `arp -a` views the IPv4 ARP cache; `nslookup` queries DNS; `netstat -ano` lists sockets and PIDs; `Test-NetConnection` tests TCP connectivity to a port; and `tracert` uses TTL/hop limit and ICMP responses to estimate the path. Firewalls may prevent certain hops from responding, so traceroute output does not necessarily list every router.
 
-## 14. Các điểm dễ nhầm khi học mô hình lớp
+## 14. Common Misunderstandings When Learning Layered Models
 
-**OSI là mô hình tham chiếu, TCP/IP là bộ giao thức được triển khai.** OSI giúp phân tích trách nhiệm; TCP/IP mô tả các giao thức thực tế của Internet. Không nên cố ép mọi giao thức vào một lớp OSI duy nhất nếu chức năng của nó trải qua nhiều lớp.
+**OSI is a reference model; TCP/IP is the implemented protocol suite.** OSI helps analyze responsibilities; TCP/IP describes actual Internet protocols. Avoid forcing every protocol into a single OSI layer when its functionality spans multiple layers.
 
-**Địa chỉ MAC không đi xuyên Internet như địa chỉ IP.** Frame được thay mới tại mỗi liên kết định tuyến. Router dùng IP để chọn next hop rồi tạo frame mới phù hợp với liên kết kế tiếp.
+**MAC addresses do not travel across the Internet like IP addresses.** Frames are recreated at every routed link. Routers use IP to select the next hop and construct a new frame suited to the next link.
 
-**IP không bảo đảm giao hàng.** IP cung cấp chuyển tiếp best-effort. TCP bổ sung độ tin cậy và thứ tự cho luồng byte; UDP giữ datagram nhưng không tự bảo đảm giao hàng.
+**IP does not guarantee delivery.** IP provides best-effort forwarding. TCP adds reliability and ordering for byte streams; UDP preserves datagrams without automatically guaranteeing delivery.
 
-**Cổng không phải địa chỉ máy.** IP xác định giao diện/đích ở tầng mạng; port xác định endpoint giao vận trong máy. Một dịch vụ có thể lắng nghe trên cùng port ở nhiều địa chỉ IP hoặc giao thức khác nhau.
+**Ports are not machine addresses.** IP identifies interfaces/destinations at the network layer; ports identify transport endpoints on a machine. A service may listen on the same port across multiple IP addresses or protocols.
 
-**Mã hóa không chỉ thuộc một lớp duy nhất.** TLS có thể được mô tả ở ranh giới ứng dụng và giao vận trong TCP/IP; trong mô hình OSI, một số chức năng của nó gần với Presentation. Đây là ánh xạ chức năng, không phải vị trí bắt buộc.
+**Encryption does not belong strictly to a single layer.** TLS can be described at the boundary between application and transport in TCP/IP; in the OSI model, some of its functions align closely with Presentation. This is a functional mapping, not a mandatory runtime placement.
 
-**Một kết nối ứng dụng không phải lúc nào cũng tương ứng một TCP connection.** HTTP/2 có thể ghép nhiều stream trên một TCP connection; HTTP/3 dùng nhiều stream trong một kết nối QUIC qua UDP. Proxy, load balancer và connection pooling cũng làm thay đổi số lượng kết nối giữa các thành phần.
+**One application connection does not always correspond to one TCP connection.** HTTP/2 can multiplex multiple streams over a single TCP connection; HTTP/3 uses multiple streams inside a single QUIC connection over UDP. Proxies, load balancers, and connection pooling also alter connection counts between components.
 
-## 15. Checklist lần theo một thông điệp mạng
+## 15. Checklist for Tracing a Network Message
 
-Khi phân tích một trao đổi dữ liệu, hãy trả lời theo thứ tự:
+When analyzing a data exchange, answer in order:
 
-- [ ] Ứng dụng đang dùng giao thức và định dạng thông điệp nào?
-- [ ] Dữ liệu đi qua TCP, UDP hay một giao thức vận chuyển khác?
-- [ ] Cổng nguồn và cổng đích là gì; tiến trình nào sở hữu socket?
-- [ ] IP nguồn và IP đích là gì; route nào được chọn?
-- [ ] Next hop là ai và MAC đích của frame trên liên kết hiện tại là gì?
-- [ ] Công nghệ liên kết là Ethernet, Wi-Fi hay loại nào khác?
-- [ ] MTU có phù hợp với kích thước packet/segment không?
-- [ ] Nếu lỗi xảy ra, bằng chứng nằm ở lớp nào và đã kiểm tra lớp dưới chưa?
+- [ ] Which protocol and message format is the application using?
+- [ ] Does data traverse TCP, UDP, or another transport protocol?
+- [ ] What are the source and destination ports; which process owns the socket?
+- [ ] What are the source and destination IPs; which route is chosen?
+- [ ] Who is the next hop and what is the destination MAC of the frame on the current link?
+- [ ] Is the link technology Ethernet, Wi-Fi, or something else?
+- [ ] Does the MTU fit the packet/segment size?
+- [ ] If an error occurs, at which layer does the evidence lie, and have lower layers been checked?
 
-## 16. Kết nối với hệ điều hành và hệ phân tán
+## 16. Connecting to Operating Systems and Distributed Systems
 
-Một ứng dụng thường dùng socket API để gửi và nhận dữ liệu. Kernel quản lý socket, bộ đệm, TCP/UDP, IP, route và giao diện mạng; driver giao tiếp với card mạng; thiết bị thực hiện truyền frame qua môi trường. Khi packet đến, card mạng và kernel xử lý theo cơ chế nhận, xác định giao thức, đưa payload đến socket phù hợp và đánh thức tiến trình đang chờ dữ liệu.
+An application typically uses the socket API to send and receive data. The kernel manages sockets, buffers, TCP/UDP, IP, routes, and network interfaces; drivers communicate with the NIC; hardware transmits frames over the medium. When a packet arrives, the NIC and kernel process it via receive paths, identify protocols, deliver payload to the matching socket, and wake the process waiting for data.
 
-Phân lớp cho phép một ứng dụng giao tiếp qua nhiều công nghệ mạng mà vẫn giữ giao thức ứng dụng. Nó cũng tạo ra các điểm chẩn đoán: lỗi socket và port thuộc góc nhìn transport; lỗi route thuộc network; lỗi MAC/VLAN thuộc link; lỗi tín hiệu thuộc physical; lỗi định dạng yêu cầu thuộc application.
+Layering lets an application communicate across diverse network technologies while keeping its application protocol intact. It also provides clear diagnostic checkpoints: socket and port errors belong to the transport view; route errors to network; MAC/VLAN errors to link; signal errors to physical; and request format errors to application.
 
-Trong hệ phân tán, mỗi máy chỉ nhìn thấy một phần đường đi và có thể gặp độ trễ, mất gói, phân vùng mạng hoặc lỗi thiết bị. Các lớp không loại bỏ những vấn đề đó, nhưng cung cấp cách chia nhỏ trách nhiệm và công cụ để quan sát. Khi lần theo đường đi từ ứng dụng đến tín hiệu, ta có thể giải thích dữ liệu được đóng gói thế nào, định danh ra sao và được chuyển qua từng mạng bằng cơ chế nào.
+In distributed systems, each machine sees only part of the path and can encounter latency, packet loss, network partitions, or device failures. Layering does not eliminate those problems, but it structures responsibilities and provides tools for observation. By tracing the path from application to signal, we can explain how data is encapsulated, addressed, and moved across networks at every stage.

@@ -1,64 +1,64 @@
-# OpenAPI, Protocol Buffers và lược đồ sự kiện
+# OpenAPI, Protocol Buffers, and Event Schemas
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices  
-> **Nhóm kiến thức:** Hợp đồng và phiên bản
+> **Topic:** Software Design Architecture → System Architecture → Microservices  
+> **Knowledge Area:** Contracts and Versioning
 
-## 1. Vì sao microservices cần hợp đồng giao tiếp rõ ràng?
+## 1. Why Do Microservices Need Clear Communication Contracts?
 
-Khi hai module nằm trong cùng tiến trình, trình biên dịch có thể phát hiện ngay nhiều lỗi khi đổi tên phương thức hoặc đổi kiểu dữ liệu. Khi chúng chạy thành những microservice riêng, các bên có thể được triển khai vào thời điểm khác nhau và giao tiếp qua mạng. Lỗi hợp đồng có thể chỉ xuất hiện tại runtime: client gửi trường mà server không hiểu, server trả một giá trị enum mới mà client chưa xử lý, hoặc consumer không giải mã được thông điệp đã được lưu trên broker.
+When two modules live in the same process, the compiler immediately catches many errors when a method is renamed or a data type changes. When they run as separate microservices, parties may deploy at different times and communicate over a network. Contract errors may surface only at runtime: a client sends a field the server does not understand, the server returns a new enum value the client does not yet handle, or a consumer fails to decode a message stored on a broker.
 
-**Hợp đồng giao tiếp (communication contract)** là tập cam kết công khai giữa bên cung cấp và bên sử dụng, bao gồm cả cấu trúc lẫn ý nghĩa: thao tác hoặc sự kiện là gì, dữ liệu nào được phép gửi/nhận, trường nào bắt buộc, khi nào thao tác được xem là thành công, các trường hợp lỗi, và một thay đổi sẽ được đưa vào hệ thống ra sao.
+A **communication contract** is the set of public commitments between a provider and a consumer, covering both structure and meaning: what the operation or event is, what data may be sent/received, which fields are required, when the operation is considered successful, error cases, and how changes will be introduced into the system.
 
-Một hợp đồng tốt trả lời ít nhất bốn câu hỏi:
+A good contract answers at least four questions:
 
-1. **Cú pháp:** Bên gửi và bên nhận biểu diễn thông điệp bằng dạng nào, trường nào có kiểu dữ liệu gì?
-2. **Ngữ nghĩa:** `CONFIRMED`, `authorizedAmount`, `OrderPlaced` thực sự có nghĩa gì trong nghiệp vụ?
-3. **Hành vi:** Timeout, retry, quyền truy cập, idempotency, thứ tự và trạng thái chuyển tiếp được xử lý thế nào?
-4. **Tương thích:** Consumer cũ có làm việc được với producer/server mới không, và ngược lại?
+1. **Syntax:** How do sender and receiver represent messages, and what data types do fields have?
+2. **Semantics:** What do `CONFIRMED`, `authorizedAmount`, and `OrderPlaced` actually mean in the business domain?
+3. **Behavior:** How are timeouts, retries, access permissions, idempotency, ordering, and state transitions handled?
+4. **Compatibility:** Can old consumers work with new producers/servers, and vice versa?
 
-OpenAPI, Protocol Buffers và các lược đồ sự kiện đều giúp **cụ thể hóa một phần hợp đồng**, nhưng chúng phục vụ những dạng giao tiếp khác nhau. Chúng không thay thế thiết kế bounded context, quyền sở hữu dữ liệu hay quy tắc nghiệp vụ.
+OpenAPI, Protocol Buffers, and event schemas each help **concretize part of a contract**, serving different communication patterns. They do not replace bounded context design, data ownership, or business rules.
 
-## 2. Phân biệt ba nhóm công cụ
+## 2. Distinguishing the Three Tooling Groups
 
-| Công cụ / dạng mô tả | Đối tượng mô tả chính | Thường dùng ở đâu | Những điều không tự bảo đảm |
+| Tool / Specification Format | Primary Target | Typical Usage | What It Does Not Guarantee on Its Own |
 | --- | --- | --- | --- |
-| **OpenAPI** | Các thao tác và dữ liệu của một HTTP API: path, method, request, response, status code, security scheme | REST/HTTP API công khai hoặc nội bộ | Server triển khai đúng, idempotency, độ sẵn sàng, tính đúng đắn nghiệp vụ |
-| **Protocol Buffers (Protobuf)** | Schema dữ liệu có kiểu, ID trường và quy tắc mã hóa; thường dùng làm hợp đồng message của gRPC | RPC, nội bộ service-to-service, event payload, lưu trữ/trao đổi dữ liệu | Bản thân Protobuf không tạo RPC, routing, authorization hoặc bảo đảm xử lý message đúng một lần |
-| **Lược đồ sự kiện (event schema)** | Dạng và ý nghĩa dữ liệu của một event được phát/nhận | Broker, pub/sub, stream, webhook, event-driven integration | Event đã commit đúng nghiệp vụ, không mất/trùng/thứ tự sai, consumer thật sự phản ứng đúng |
+| **OpenAPI** | Operations and data of an HTTP API: paths, methods, requests, responses, status codes, security schemes | Public or internal REST/HTTP APIs | Correct server implementation, idempotency, availability, business correctness |
+| **Protocol Buffers (Protobuf)** | Typed data schemas, field IDs, and encoding rules; often used as message contracts for gRPC | RPC, internal service-to-service calls, event payloads, data storage/exchange | Protobuf itself does not provide RPC, routing, authorization, or exactly-once message processing |
+| **Event schema** | Shape and data meaning of an emitted/consumed event | Brokers, pub/sub, streams, webhooks, event-driven integration | Event committed accurately per business rules, no loss/duplication/reordering, consumers reacting properly |
 
-Một event schema có thể viết bằng JSON Schema, Avro hoặc Protobuf. Một API dùng HTTP có thể nhận/trả JSON và mô tả bằng OpenAPI, trong khi một API gRPC thường có định nghĩa `.proto` chứa cả service/RPC method và message type. **Không nên hiểu OpenAPI, Protobuf và event schema là ba công nghệ loại trừ nhau.**
+An event schema can be written in JSON Schema, Avro, or Protobuf. An HTTP API may accept/return JSON described by OpenAPI, while a gRPC API typically uses a `.proto` definition containing both service/RPC methods and message types. **Do not think of OpenAPI, Protobuf, and event schemas as mutually exclusive technologies.**
 
-Ví dụ cùng một năng lực Payment có thể:
+For example, the same Payment capability can:
 
-- Công bố HTTP endpoint tạo yêu cầu thanh toán bằng **OpenAPI**.
-- Dùng **gRPC + Protobuf** cho một truy vấn nội bộ có yêu cầu RPC rõ ràng.
-- Phát event `PaymentAuthorized` lên broker, với **JSON Schema hoặc Protobuf** để consumer giải mã và xác minh payload.
+- Publish an HTTP endpoint to initiate payment authorization using **OpenAPI**.
+- Use **gRPC + Protobuf** for an internal query with explicit RPC requirements.
+- Emit a `PaymentAuthorized` event to a broker, using **JSON Schema or Protobuf** so consumers can decode and validate payloads.
 
-Ba hợp đồng này liên quan cùng domain nhưng có thể có vòng đời, đối tượng sử dụng và chính sách phiên bản khác nhau.
+These three contracts relate to the same domain yet can have different lifecycles, audiences, and versioning policies.
 
-## 3. Contract không đồng nghĩa với entity hay database schema
+## 3. Contracts Are Not Entities or Database Schemas
 
-Giả sử PaymentService có class nội bộ `PaymentJpaEntity` gồm cột `db_id`, `provider_raw_response`, `retry_count`, `risk_signal` và `payment_state_code`.
+Suppose `PaymentService` has an internal class `PaymentJpaEntity` with columns `db_id`, `provider_raw_response`, `retry_count`, `risk_signal`, and `payment_state_code`.
 
-Không nên tự động lấy đối tượng này làm request DTO, Protobuf message hoặc event công khai. Những trường đó có thể là chi tiết lưu trữ, bí mật của đối tác hoặc trạng thái kỹ thuật mà consumer không được phụ thuộc.
+Do not automatically turn this object into a request DTO, Protobuf message, or public event. Those fields may be storage details, partner secrets, or technical state that consumers must not depend on.
 
-Hợp đồng công khai nên diễn đạt khái niệm nghiệp vụ ổn định:
+Public contracts should express stable business concepts:
 
-| Nội bộ Payment | Contract có thể công bố | Lý do |
+| Payment Internal | Publishable Contract | Reason |
 | --- | --- | --- |
-| `db_id` (khóa bảng) | `paymentId` (định danh nghiệp vụ) | Cho phép thay đổi cách lưu trữ |
-| `payment_state_code=7` | `status=AUTHORIZED` | Ý nghĩa được đặt tên và giải thích |
-| `provider_raw_response` | `declineReason` hoặc `providerReference` khi thật sự được phép | Tránh rò rỉ cấu trúc và bí mật đối tác |
-| `retry_count` | Thường không có trong contract nghiệp vụ | Không buộc consumer hiểu chiến lược retry nội bộ |
-| `capture_time_db` | `capturedAt` theo chuẩn thời gian đã công bố | Consumer hiểu mốc thời gian nghiệp vụ |
+| `db_id` (table key) | `paymentId` (business identifier) | Allows changing storage implementation |
+| `payment_state_code=7` | `status=AUTHORIZED` | Named and documented meaning |
+| `provider_raw_response` | `declineReason` or `providerReference` only when explicitly permitted | Avoids leaking partner structures and secrets |
+| `retry_count` | Usually omitted from business contracts | Avoids forcing consumers to understand internal retry strategies |
+| `capture_time_db` | `capturedAt` in published time format | Consumers understand the business timestamp |
 
-Với event, không phải mọi thay đổi cột đều là một sự kiện doanh nghiệp. `PaymentAuthorized` biểu diễn một sự thật quan trọng; `PaymentRowUpdated` có thể chỉ mô tả biến động kỹ thuật. Nếu muốn dùng CDC để đồng bộ dữ liệu, cần phân biệt **data change feed** với **domain/integration event**.
+For events, not every column change is a business event. `PaymentAuthorized` represents an important fact; `PaymentRowUpdated` may describe only technical churn. If using CDC to sync data, distinguish a **data change feed** from a **domain/integration event**.
 
-## 4. OpenAPI: mô tả hợp đồng HTTP
+## 4. OpenAPI: Describing HTTP Contracts
 
-**OpenAPI Specification** cung cấp cấu trúc mô tả các HTTP operation và dữ liệu mà chúng trao đổi. Tài liệu thường được viết bằng YAML hoặc JSON, gồm `openapi`, `info`, `servers`, `paths`, `components` và các schema tham chiếu qua `$ref`.
+The **OpenAPI Specification** provides a structure to describe HTTP operations and the data they exchange. Documents are typically written in YAML or JSON, consisting of `openapi`, `info`, `servers`, `paths`, `components`, and schemas referenced via `$ref`.
 
-Ví dụ giả định PaymentService nhận lệnh bắt đầu ủy quyền thanh toán. Hợp đồng có thể được mô tả như sau:
+Hypothetical example where `PaymentService` receives a command to initiate payment authorization. The contract can be described as follows:
 
 ```yaml
 openapi: 3.1.0
@@ -71,7 +71,7 @@ paths:
   /payments/authorizations:
     post:
       operationId: createPaymentAuthorization
-      summary: Tiếp nhận yêu cầu ủy quyền thanh toán
+      summary: Accept a payment authorization request
       security:
         - bearerAuth: []
       parameters:
@@ -89,19 +89,19 @@ paths:
               $ref: '#/components/schemas/AuthorizationRequest'
       responses:
         '202':
-          description: Đã tiếp nhận; kết quả có thể chưa hoàn tất
+          description: Accepted; outcome may not be complete yet
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthorizationAccepted'
         '400':
-          description: Yêu cầu không hợp lệ
+          description: Invalid request
         '401':
-          description: Chưa xác thực
+          description: Unauthenticated
         '409':
-          description: Xung đột trạng thái hoặc khóa idempotency
+          description: State or idempotency key conflict
         '429':
-          description: Bị giới hạn lưu lượng
+          description: Rate limited
 components:
   securitySchemes:
     bearerAuth:
@@ -118,10 +118,10 @@ components:
         amountMinor:
           type: integer
           minimum: 0
-          description: Số tiền theo đơn vị nhỏ nhất của tiền tệ
+          description: Amount in the currency's minor units
         currency:
           type: string
-          description: Mã tiền tệ theo quy ước của hệ thống
+          description: Currency code per system convention
     AuthorizationAccepted:
       type: object
       required: [paymentId, status]
@@ -133,47 +133,47 @@ components:
           enum: [PENDING]
 ```
 
-Điều quan trọng trong ví dụ không chỉ là syntax:
+What matters in this example is not just syntax:
 
-- HTTP `202 Accepted` ở hợp đồng này có nghĩa **đã tiếp nhận yêu cầu**, không đồng nghĩa ngân hàng đã ủy quyền thành công.
-- `Idempotency-Key` yêu cầu phía server có hành vi chống tạo giao dịch lặp theo một phạm vi và thời hạn lưu khóa được công bố.
-- `amountMinor` phải có quy ước tiền tệ rõ ràng; không nên để từng client tự suy đoán cách làm tròn.
-- Nếu client cần kết quả cuối cùng, contract phải có cách đọc trạng thái hoặc nhận thông báo. Endpoint tạo yêu cầu không thể tự hứa về thời điểm xác nhận.
-- Mục `security` mô tả cơ chế dự kiến; quyền truy cập, scope và kiểm tra thực tế vẫn phải được triển khai ở server.
+- HTTP `202 Accepted` in this contract means **the request has been accepted**, not that the bank has authorized the payment.
+- `Idempotency-Key` requires server behavior that prevents duplicate transactions within a published scope and key retention period.
+- `amountMinor` must have clear currency conventions; individual clients should not guess rounding rules.
+- If the client needs the final outcome, the contract must provide a way to read status or receive notifications. The request-creation endpoint cannot promise confirmation timing by itself.
+- `security` describes the intended scheme; access control, scopes, and actual checks must still be enforced on the server.
 
-Đây là **một ví dụ OpenAPI 3.1**. Cú pháp `type`, `required`, `enum` giúp công cụ kiểm tra cấu trúc; chính sách idempotency, nghĩa của PENDING và quy trình đối soát vẫn cần tài liệu và kiểm thử hành vi.
+This is **an OpenAPI 3.1 example**. Syntax like `type`, `required`, and `enum` lets tools validate structure; idempotency policies, the meaning of `PENDING`, and reconciliation workflows still require documentation and behavioral tests.
 
-### 4.1. OpenAPI dùng để làm gì?
+### 4.1. What Is OpenAPI Used For?
 
-Từ một tài liệu OpenAPI, nhóm phát triển có thể:
+From an OpenAPI document, development teams can:
 
-1. Hiển thị tài liệu API có thể điều hướng và thử request.
-2. Sinh hoặc cập nhật client SDK và một phần interface/server stub tùy công cụ.
-3. Kiểm tra request/response trong một số bài kiểm thử.
-4. So sánh phiên bản schema để phát hiện thay đổi có nguy cơ phá vỡ client.
-5. Thảo luận contract trước khi triển khai và xác định trách nhiệm giữa các nhóm.
+1. Render browsable API documentation and try requests.
+2. Generate or update client SDKs and portions of server interfaces/stubs depending on tooling.
+3. Validate requests/responses in certain tests.
+4. Diff schema versions to detect client-breaking changes.
+5. Discuss contracts before implementation and clarify cross-team responsibilities.
 
-**Sinh code không bảo đảm đúng nghĩa nghiệp vụ.** Nếu OpenAPI nói 202 khi tiếp nhận nhưng server thật luôn trả 200, hoặc implementation vẫn tạo thanh toán trùng, generated client không thể tự sửa lỗi đó.
+**Code generation does not guarantee correct business semantics.** If OpenAPI specifies `202` on acceptance while the real server always returns `200`, or the implementation still creates duplicate payments, a generated client cannot fix that bug.
 
-### 4.2. Những phần contract HTTP dễ bị bỏ quên
+### 4.2. Parts of HTTP Contracts Commonly Forgotten
 
-- Mã trạng thái khi dữ liệu không tồn tại, request sai, quyền không đủ, xung đột hoặc quá tải.
-- Cách phân biệt lỗi kỹ thuật với lỗi nghiệp vụ; có `errorCode` ổn định hay không.
-- Query parameter, phân trang, sorting, filtering và giới hạn số phần tử.
-- Deadline, retry và rate limit, bao gồm ý nghĩa `Retry-After` khi có.
-- Idempotency của operation có side effect; GET được thiết kế an toàn không đồng nghĩa mọi cách triển khai thực tế đều đúng.
-- Versioning và chính sách đổi trường bắt buộc, enum, định dạng thời gian, số tiền.
-- Bảo mật và phân quyền theo đối tượng, không chỉ có bearer token.
-- Nghĩa của việc nhận HTTP 202, 200, 201 hoặc 204.
-- Quy ước trường `null`, trường vắng mặt và giá trị mặc định.
+- Status codes when data is missing, requests are invalid, permissions are insufficient, conflicts occur, or load limits are hit.
+- Distinguishing technical errors from business errors; whether a stable `errorCode` exists.
+- Query parameters, pagination, sorting, filtering, and item limits.
+- Deadlines, retries, and rate limits, including the meaning of `Retry-After` when present.
+- Idempotency of side-effecting operations; `GET` being designed as safe does not mean every implementation actually obeys it.
+- Versioning and policies for changing required fields, enums, date formats, and monetary amounts.
+- Security and resource-level authorization, not just having a bearer token.
+- The meaning of receiving HTTP `202`, `200`, `201`, or `204`.
+- Conventions for `null` fields, absent fields, and default values.
 
-Một schema kiểm tra được JSON hợp lệ vẫn có thể bỏ sót những khác biệt quan trọng giữa “thanh toán đang chờ” và “thanh toán đã hoàn tất”.
+A schema that validates valid JSON can still miss critical differences between "payment pending" and "payment completed."
 
-## 5. Protocol Buffers: hợp đồng có kiểu và ID trường ổn định
+## 5. Protocol Buffers: Typed Contracts with Stable Field IDs
 
-**Protocol Buffers** là định dạng mô tả cấu trúc dữ liệu và cơ chế mã hóa gọn, thường xuất hiện cùng gRPC. File `.proto` định nghĩa message, enum và có thể định nghĩa service/RPC method. Công cụ `protoc` và các plugin sinh mã cho những ngôn ngữ được hỗ trợ.
+**Protocol Buffers** is a format describing data structures and a compact encoding mechanism, often paired with gRPC. A `.proto` file defines messages, enums, and optionally services/RPC methods. `protoc` and plugins generate code for supported languages.
 
-Ví dụ một hợp đồng truy vấn trạng thái PaymentService:
+Example of a `PaymentService` status query contract:
 
 ```protobuf
 syntax = "proto3";
@@ -197,7 +197,7 @@ message GetPaymentResponse {
   PaymentStatus status = 2;
   optional string authorized_at = 3;
 
-  // Các tag/tên này từng được sử dụng và không được dùng lại.
+  // These tags/names were previously used and must not be reused.
   reserved 9, 10;
   reserved "legacy_customer_email";
 }
@@ -210,19 +210,19 @@ enum PaymentStatus {
 }
 ```
 
-File này nêu rõ hình dạng request, response, service method và tên kiểu. Khi dùng gRPC, phần `service PaymentQuery` cung cấp định nghĩa RPC; khi dùng Protobuf như payload của message broker, ứng dụng có thể chỉ sử dụng phần `message` mà không hề dùng gRPC.
+This file specifies request shape, response shape, service methods, and type names. When using gRPC, `service PaymentQuery` provides the RPC definition; when using Protobuf as a message broker payload, applications may use only the `message` section without gRPC at all.
 
-**Phân biệt:**
+**Distinguish:**
 
-- `Protobuf schema`: định nghĩa cấu trúc và cách mã hóa dữ liệu.
-- `gRPC`: framework RPC sử dụng hợp đồng method và message, thường qua HTTP/2, nhưng có thể hoạt động với cấu hình transport của môi trường triển khai.
-- `Service discovery`, TLS, authentication, deadline, retry: các vấn đề triển khai/vận hành nằm ngoài bản thân schema `.proto`.
+- `Protobuf schema`: defines data structure and encoding.
+- `gRPC`: RPC framework using method and message contracts, typically over HTTP/2, though operating under the deployment environment's transport configuration.
+- `Service discovery`, TLS, authentication, deadlines, retries: deployment/operational concerns outside the `.proto` schema itself.
 
-### 5.1. Vì sao field number rất quan trọng?
+### 5.1. Why Are Field Numbers So Important?
 
-Trong wire format của Protobuf, mỗi field được đánh dấu bởi **số field** và thông tin kiểu mã hóa. Tên `payment_id` giúp code dễ đọc, nhưng khi dữ liệu nhị phân được giải mã, số `1` mới là định danh quan trọng.
+In Protobuf's wire format, each field is tagged with its **field number** and wire type information. Names like `payment_id` make code readable, but when binary data is decoded, the number `1` is the critical identifier.
 
-Ví dụ:
+Example:
 
 ```protobuf
 message PaymentResponse {
@@ -231,39 +231,39 @@ message PaymentResponse {
 }
 ```
 
-Nếu đổi tên `payment_id` thành `payment_reference` nhưng giữ field number và wire type tương thích, khả năng đọc dữ liệu nhị phân có thể vẫn giữ được, dù tên accessor trong generated code hoặc JSON mapping có thể thay đổi và phá source compatibility. Ngược lại, nếu đổi field number của một trường đang được sử dụng, consumer cũ có thể không còn giải mã đúng ý nghĩa đó.
+If you rename `payment_id` to `payment_reference` while keeping the field number and a compatible wire type, binary decoding may remain preserved, even though accessor names in generated code or JSON mappings may change and break source compatibility. Conversely, changing the field number of an active field can prevent old consumers from decoding the intended meaning.
 
-**Không tái sử dụng field number đã xóa cho một nghĩa khác.** Dùng `reserved` để bảo vệ các tag và tên cũ đã ngừng sử dụng. Những thay đổi wire type không tương thích hoặc tái diễn giải cùng tag sang nghĩa khác cần được coi là breaking change.
+**Never reuse a deleted field number for a different meaning.** Use `reserved` to protect deprecated tags and names. Incompatible wire type changes or reinterpreting the same tag to mean something else must be treated as breaking changes.
 
-### 5.2. Proto3 và sự hiện diện của trường
+### 5.2. Proto3 and Field Presence
 
-Trong Proto3, nhiều trường scalar bình thường có giá trị mặc định khi chưa được gửi. Ví dụ `int32 quantity = 4` có thể trả về `0` khi dữ liệu vắng mặt theo cách truy cập thông thường. Nếu nghiệp vụ phải phân biệt “không được cung cấp” với “được cung cấp giá trị 0”, cần dùng cơ chế presence phù hợp như `optional` khi được công cụ hỗ trợ, wrapper hoặc thiết kế message khác.
+In Proto3, many scalar fields carry default values when not transmitted. For instance, `int32 quantity = 4` may return `0` under standard accessors when absent. If business logic must distinguish "not provided" from "explicitly provided 0," use an appropriate presence mechanism such as `optional` (where supported by tooling), wrappers, or a different message design.
 
-Ví dụ `optional string authorized_at = 3` thể hiện việc thời gian ủy quyền có thể chưa có. Không nên tự diễn giải chuỗi rỗng là “đã ủy quyền lúc thời gian rỗng”.
+For example, `optional string authorized_at = 3` indicates authorization time may not yet exist. Never interpret an empty string as "authorized at empty time."
 
-### 5.3. Enum nên có trạng thái mặc định rõ ràng
+### 5.3. Enums Should Have a Clear Default State
 
-Trong Proto3, enum phải có một phần tử số 0. Dùng `PAYMENT_STATUS_UNSPECIFIED = 0` giúp diễn đạt trường hợp chưa được gán hoặc chưa biết. Không nên đặt `AUTHORIZED = 0`, vì một trường bị thiếu có thể bị hiểu nhầm là thành công.
+In Proto3, enums must have a `0` element. Using `PAYMENT_STATUS_UNSPECIFIED = 0` represents an unset or unknown state. Never assign `AUTHORIZED = 0`, because a missing field could be misinterpreted as success.
 
-Consumer cũng phải có hành vi khi gặp giá trị enum mới chưa được biết, chẳng hạn hiển thị trạng thái không hỗ trợ hoặc từ chối quyết định nghiệp vụ nhạy cảm. Không chuyển một giá trị lạ thành `AUTHORIZED` chỉ để tránh lỗi parse.
+Consumers must also handle unknown new enum values, such as displaying an unsupported status or withholding sensitive business decisions. Never coerce an unfamiliar value into `AUTHORIZED` just to avoid parse errors.
 
-### 5.4. Giới hạn của tính tương thích Protobuf
+### 5.4. Limits of Protobuf Compatibility
 
-Protobuf có thể giữ tương thích nhị phân ở nhiều thay đổi thêm trường, nhưng **tương thích wire không đồng nghĩa tương thích hành vi**. Nếu producer đổi nghĩa `amount_minor` từ “tiền đã thu” sang “tiền dự định thu”, consumer vẫn giải mã được nhưng có thể ghi nhận doanh thu sai.
+Protobuf can preserve binary compatibility across many field additions, yet **wire compatibility does not mean behavioral compatibility**. If a producer changes `amount_minor` from "collected amount" to "intended amount," consumers still decode it without error but may record wrong revenue.
 
-Các dạng tương thích cần kiểm tra riêng:
+Compatibility dimensions that must be checked separately:
 
-1. **Wire compatibility:** dữ liệu nhị phân cũ/mới giải mã được.
-2. **Source compatibility:** client code sinh từ schema mới/cũ có biên dịch được không?
-3. **JSON interoperability:** khi serialize Protobuf sang JSON, tên trường và cách biểu diễn có còn tương thích?
-4. **Semantic compatibility:** giá trị sau giải mã vẫn mang cùng ý nghĩa nghiệp vụ không?
-5. **Operational compatibility:** deadline, lỗi, quyền và thứ tự deploy có phù hợp không?
+1. **Wire compatibility:** can old/new binary data be decoded?
+2. **Source compatibility:** does client code generated from old/new schemas still compile?
+3. **JSON interoperability:** when serializing Protobuf to JSON, do field names and representations stay compatible?
+4. **Semantic compatibility:** do decoded values still carry the same business meaning?
+5. **Operational compatibility:** do deadlines, errors, permissions, and deploy order remain sound?
 
-## 6. Lược đồ sự kiện: hợp đồng bất đồng bộ
+## 6. Event Schemas: Asynchronous Contracts
 
-**Event** là một thông điệp báo rằng một sự thật có ý nghĩa với nghiệp vụ đã xảy ra. Thường dùng tên ở thì quá khứ như `PaymentAuthorized`, `OrderConfirmed`, `ShipmentDispatched`. Producer sở hữu ý nghĩa sự kiện; consumer phản ứng theo trách nhiệm của mình.
+An **event** is a message announcing that a business-meaningful fact has occurred. Past-tense names are typically used, such as `PaymentAuthorized`, `OrderConfirmed`, `ShipmentDispatched`. Producers own event semantics; consumers react according to their own responsibilities.
 
-Ví dụ event từ PaymentService:
+Example event from `PaymentService`:
 
 ```json
 {
@@ -283,9 +283,9 @@ Ví dụ event từ PaymentService:
 }
 ```
 
-Các giá trị trong ví dụ là giả định. `eventVersion` thể hiện phiên bản hợp đồng thông điệp, **khác** với phiên bản trạng thái aggregate hoặc số lần một transaction đã đổi trạng thái.
+Values in the example are hypothetical. `eventVersion` denotes the message contract version, **distinct** from the aggregate's state version or the number of state transitions a transaction underwent.
 
-Một JSON Schema giản lược cho event này:
+A simplified JSON Schema for this event:
 
 ```json
 {
@@ -323,43 +323,43 @@ Một JSON Schema giản lược cho event này:
 }
 ```
 
-Ví dụ schema cố ý không đóng mọi object bằng `additionalProperties: false`; nếu consumer buộc từ chối trường bổ sung chưa biết, một thay đổi thêm trường có thể phá khả năng đọc của consumer cũ. **Chính sách xử lý unknown fields cần được quy định rõ**, không phụ thuộc vào việc một ví dụ JSON có ít hay nhiều trường.
+This schema intentionally avoids closing every object with `additionalProperties: false`; if a consumer forces rejection of unknown extra fields, adding a field could break old consumers' ability to read. **The unknown-fields policy must be explicitly specified**, independent of how many fields a JSON example shows.
 
-Lưu ý từ khóa `format: date-time` trong JSON Schema không bảo đảm mọi công cụ validator sẽ từ chối ngày giờ sai nếu chưa bật chế độ kiểm tra format phù hợp. Contract tests nên xác minh quy ước thực tế và timezone.
+Note that the `format: date-time` keyword in JSON Schema does not guarantee every validator tool will reject invalid timestamps unless appropriate format checking is enabled. Contract tests should verify actual formatting and timezone conventions.
 
-### 6.1. Event schema không chỉ là payload JSON
+### 6.1. An Event Schema Is Not Just a JSON Payload
 
-Một hợp đồng event hoàn chỉnh còn cần:
+A complete event contract also requires:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to Answer |
 | --- | --- |
-| Tên và semantic | Sự thật nào đã xảy ra? Điều kiện phát cụ thể là gì? |
-| Producer owner | Service nào là nguồn có thẩm quyền công bố? |
-| Trigger | Event phát sau bước commit nào, khi nghiệp vụ ở trạng thái nào? |
-| Topic/route | Consumer đăng ký qua kênh gì? Quyền truy cập thế nào? |
-| Schema | Payload và metadata có kiểu, trường bắt buộc, quy ước đơn vị |
-| Delivery | At-most-once, at-least-once hoặc bảo đảm cụ thể của nền tảng |
-| Duplicate | Consumer nhận diện lặp theo khóa nào? |
-| Ordering | Thứ tự được đảm bảo theo key/partition/aggregate nào? |
-| Retention/replay | Event được giữ bao lâu, xử lý phát lại ra sao? |
-| Failure | Retry, backoff, dead-letter, đối soát và poison message |
-| Evolution | Consumer đọc event v1/v2 và các bản lịch sử thế nào? |
+| Name and semantics | What fact occurred? What are the exact emission conditions? |
+| Producer owner | Which service is the authoritative publisher? |
+| Trigger | After which commit step and in which business state is the event emitted? |
+| Topic/route | Which channel do consumers subscribe to? What are access permissions? |
+| Schema | Payload and metadata types, required fields, unit conventions |
+| Delivery | At-most-once, at-least-once, or specific platform guarantees |
+| Duplicate handling | By which key do consumers detect duplicates? |
+| Ordering | By which key/partition/aggregate is ordering guaranteed? |
+| Retention/replay | How long are events retained, and how are replays handled? |
+| Failure | Retries, backoff, dead-letter, reconciliation, and poison messages |
+| Evolution | How do consumers read v1/v2 events and historical records? |
 
-JSON Schema, Avro và Protobuf giúp mô tả **dạng dữ liệu**. Những câu hỏi về trigger, quyền sở hữu, giao nhận và ngữ nghĩa phải được bổ sung trong tài liệu thiết kế hoặc công cụ mô tả bất đồng bộ.
+JSON Schema, Avro, and Protobuf describe **data shape**. Questions about triggers, ownership, delivery, and semantics must be supplemented in design docs or asynchronous specification tools.
 
-### 6.2. AsyncAPI và schema payload
+### 6.2. AsyncAPI and Payload Schemas
 
-**AsyncAPI** là một dạng đặc tả để mô tả giao diện giao tiếp theo thông điệp: kênh, message, operation, binding của giao thức và các schema liên quan. Nó có thể tham chiếu schema payload ở JSON Schema, Avro hoặc Protobuf tùy cách tích hợp và công cụ.
+**AsyncAPI** is a specification format for describing message-driven interfaces: channels, messages, operations, protocol bindings, and related schemas. It can reference payload schemas in JSON Schema, Avro, or Protobuf depending on integration and tooling.
 
-- OpenAPI thường tập trung vào các **HTTP operation**.
-- AsyncAPI giúp mô tả những **message-driven interfaces**.
-- Schema payload kiểm tra **cấu trúc của một message**.
+- OpenAPI typically focuses on **HTTP operations**.
+- AsyncAPI helps describe **message-driven interfaces**.
+- Payload schemas validate the **structure of a message**.
 
-Có tài liệu AsyncAPI không tự biến một consumer thành idempotent; có broker không tự làm event trở thành đúng nghĩa nghiệp vụ. Cần coi đặc tả, triển khai và kiểm thử như ba phần bổ sung cho nhau.
+Having an AsyncAPI document does not automatically make a consumer idempotent; having a broker does not automatically make an event semantically accurate. Treat specifications, implementations, and tests as three complementary pillars.
 
-## 7. Chọn kiểu hợp đồng theo kiểu tương tác
+## 7. Choosing Contract Types by Interaction Pattern
 
-Một hành trình đặt hàng có thể chứa những tương tác khác nhau:
+An ordering journey can involve different interaction styles:
 
     Client
       |
@@ -367,7 +367,7 @@ Một hành trình đặt hàng có thể chứa những tương tác khác nhau
       v
     Ordering
       |
-      | GetPaymentStatus (gRPC/Protobuf hoặc HTTP)
+      | GetPaymentStatus (gRPC/Protobuf or HTTP)
       v
     Payment
       |
@@ -375,361 +375,361 @@ Một hành trình đặt hàng có thể chứa những tương tác khác nhau
       v
     Broker -----> Accounting / Notification / Analytics
 
-Sơ đồ là ví dụ để phân biệt vai trò, không phải một workflow bắt buộc. Trong thực tế Ordering có thể gửi command đến Payment, còn Payment phát event khi hoàn tất. Một API HTTP cũng có thể trả 202 và xử lý bất đồng bộ ở phía sau.
+This diagram illustrates roles rather than prescribing a mandatory workflow. In practice, Ordering may send a command to Payment while Payment emits an event upon completion. An HTTP API may also return `202` and process asynchronously behind the scenes.
 
-| Nhu cầu | Hợp đồng gợi ý | Điều cần ưu tiên |
+| Need | Suggested Contract | What to Prioritize |
 | --- | --- | --- |
-| Người dùng đọc chi tiết tài nguyên qua HTTP | OpenAPI | Path/method, response, lỗi, auth, phân trang |
-| Nội bộ service gọi RPC theo interface có kiểu | Protobuf + gRPC hoặc HTTP theo nhu cầu | Method signature, deadline, status, compatibility |
-| Phát sự kiện đã xảy ra tới nhiều consumer | Event schema, có thể dùng JSON Schema/Avro/Protobuf | Ý nghĩa event, delivery, replay, schema evolution |
-| Gửi command tới worker nền | Message contract, queue semantics | Người chịu trách nhiệm, kết quả và retry |
-| Đồng bộ dữ liệu đọc giữa bounded context | Event-carried state/projection contract | Độ mới, sự kiện cũ/trùng, xây lại projection |
+| Users reading resource details over HTTP | OpenAPI | Path/method, responses, errors, auth, pagination |
+| Internal service-to-service typed RPC calls | Protobuf + gRPC or HTTP as needed | Method signatures, deadlines, statuses, compatibility |
+| Broadcasting occurred events to multiple consumers | Event schema, using JSON Schema/Avro/Protobuf | Event meaning, delivery, replay, schema evolution |
+| Sending commands to background workers | Message contract, queue semantics | Responsible owner, outcomes, and retries |
+| Syncing read data across bounded contexts | Event-carried state/projection contract | Freshness, stale/duplicate events, rebuilding projections |
 
-Không có quy tắc “microservices bắt buộc dùng gRPC” hoặc “event-driven bắt buộc dùng một sản phẩm broker”. Giao thức chỉ hợp lý khi đáp ứng ranh giới nghiệp vụ và yêu cầu vận hành cụ thể.
+There is no rule that "microservices must use gRPC" or "event-driven must use one specific broker product." Protocols make sense only when they fit business boundaries and operational requirements.
 
-## 8. Tương thích trước và sau: ai đọc dữ liệu của ai?
+## 8. Forward and Backward Compatibility: Who Reads Whose Data?
 
-Một hệ thống nhiều service hiếm khi nâng cấp mọi thành phần cùng giây. Vì vậy cần nghĩ tới **nhiều phiên bản chạy đồng thời**.
+A multi-service system rarely upgrades all components at the exact same second. Thus we must plan for **multiple versions running concurrently**.
 
-Khái niệm thường dùng:
+Common concepts:
 
-- **Backward compatibility:** phiên bản mới vẫn đọc/chấp nhận dữ liệu hoặc request do phiên bản cũ tạo ra.
-- **Forward compatibility:** phiên bản cũ có thể đọc/chấp nhận dữ liệu hoặc response mới trong phạm vi được thiết kế, ví dụ bỏ qua trường bổ sung chưa biết.
+- **Backward compatibility:** a **new** version can still read or use data/contracts produced by an **old** version.
+- **Forward compatibility:** an **old** version can still read or accept data/contracts produced by a **new** version within the designed scope (for instance, ignoring unknown extra fields).
 
-Các định nghĩa có thể được trình bày theo góc nhìn producer hoặc consumer nên dễ nhầm. Cách thực tế nhất là luôn viết rõ từng cặp:
+Definitions may be phrased from either producer or consumer viewpoints, which causes confusion. The most practical approach is always writing down each pair explicitly:
 
-1. **Client cũ → server mới:** request cũ có tiếp tục được xử lý không?
-2. **Client mới → server cũ:** request mới có phụ thuộc tính năng mà server cũ chưa biết không?
-3. **Producer mới → consumer cũ:** thông điệp có giải mã và xử lý an toàn không?
-4. **Producer cũ → consumer mới:** consumer mới có còn hiểu sự kiện cũ, kể cả khi replay không?
+1. **Old client → new server:** do old requests continue to be processed?
+2. **New client → old server:** do new requests depend on features the old server does not yet understand?
+3. **New producer → old consumer:** can messages be decoded and processed safely?
+4. **Old producer → new consumer:** does the new consumer still understand old events, including during replay?
 
-Việc kiểm tra từng cặp có giá trị hơn tuyên bố chung “schema tương thích”.
+Testing each pair is far more valuable than a blanket claim that "the schema is compatible."
 
-### 8.1. Một số thay đổi thường gặp
+### 8.1. Common Changes
 
-| Thay đổi | Rủi ro | Cách tiếp cận an toàn hơn |
+| Change | Risk | Safer Approach |
 | --- | --- | --- |
-| Thêm thuộc tính response không bắt buộc | Client cũ parse quá chặt có thể lỗi | Kiểm tra client bỏ qua trường không biết; rollout từ producer |
-| Thêm trường **bắt buộc** vào request | Client cũ không gửi được | Giữ optional hoặc có default/business fallback trong giai đoạn chuyển tiếp |
-| Xóa/đổi tên trường đang dùng | Consumer cũ không hiểu | Deprecate, hỗ trợ song song, kiểm tra sử dụng trước khi bỏ |
-| Đổi kiểu dữ liệu, đơn vị tiền hoặc timezone | Vừa có thể parse lỗi vừa sai nghiệp vụ | Thêm trường mới, chuyển đổi có kiểm soát |
-| Thêm enum value | Client cũ có thể không xử lý | Consumer có nhánh unknown; không diễn giải thành trạng thái thành công |
-| Đổi nghĩa của `CONFIRMED` | Cực kỳ nguy hiểm dù schema không đổi | Thiết kế hợp đồng/sự kiện mới với nghĩa rõ |
-| Đổi Protobuf field number | Dữ liệu cũ có thể thành unknown hoặc bị hiểu sai | Giữ tag ổn định, reserve tag đã xóa |
-| Đổi Protobuf field từ singular sang repeated hay thay wire type | Có thể phá wire hoặc semantic compatibility | Kiểm tra theo quy tắc tương thích cụ thể; thêm field mới khi cần |
-| Đổi sự kiện từ `OrderPlaced` sang `OrderConfirmed` | Đây có thể là hai sự thật khác nhau | Không đổi nhãn đơn thuần; định nghĩa trigger và quy trình di trú |
-| Thắt chặt validator/unknown field policy | Dữ liệu trước đây hợp lệ bị từ chối | Kiểm tra producer và dữ liệu lưu lịch sử trước khi áp dụng |
+| Add optional response property | Strictly parsing old clients may fail | Verify clients ignore unknown fields; roll out from producer |
+| Add **required** field to request | Old clients cannot send it | Keep optional or use default/business fallback during transition |
+| Remove/rename active field | Old consumers fail to understand | Deprecate, support in parallel, check usage before removal |
+| Change data type, currency unit, or timezone | Both parse errors and wrong business math | Add new field; migrate in a controlled way |
+| Add enum value | Old clients may fail to handle | Consumers keep an unknown branch; never treat as success |
+| Change the meaning of `CONFIRMED` | Extremely dangerous even with unchanged schema | Design a new contract/event with explicit semantics |
+| Change Protobuf field number | Old data becomes unknown or misread | Keep tags stable; `reserved` deleted tags |
+| Change Protobuf field from singular to repeated or change wire type | May break wire or semantic compatibility | Check specific compatibility rules; add a new field when needed |
+| Rename event from `OrderPlaced` to `OrderConfirmed` | These may be two distinct facts | Do not merely relabel; define triggers and migration process |
+| Tighten validators/unknown-field policies | Previously valid data gets rejected | Audit producers and historical records before enforcing |
 
-**Tương thích cấu trúc là điều kiện cần nhưng chưa đủ.** Một thay đổi cùng kiểu dữ liệu mà thay đổi ý nghĩa có thể gây hậu quả nghiêm trọng hơn việc parse lỗi.
+**Structural compatibility is necessary but not sufficient.** A change preserving data type while altering meaning can cause worse consequences than a parse failure.
 
-## 9. Mở rộng hợp đồng an toàn theo nhiều đợt triển khai
+## 9. Safely Expanding Contracts Across Multiple Deployments
 
-Giả sử Payment API cần bổ sung `capturePolicy` (quy tắc thu tiền) vào request tạo ủy quyền. Một đợt nâng cấp an toàn có thể diễn ra theo kiểu **expand → migrate → contract**.
+Suppose the Payment API needs to add `capturePolicy` (rules for capturing funds) to the authorization creation request. A safe rollout can proceed via **expand → migrate → contract**.
 
-### Giai đoạn 1 — Expand
+### Phase 1 — Expand
 
-- Server chấp nhận request có hoặc không có `capturePolicy`.
-- Hợp đồng OpenAPI cập nhật trường mới là optional và giải thích default rõ.
-- Các client cũ tiếp tục chạy bình thường.
-- Server đo mức độ sử dụng để biết có client nào đang gửi trường mới.
+- The server accepts requests with or without `capturePolicy`.
+- The OpenAPI contract updates the new field as optional and clearly documents the default.
+- Old clients continue operating normally.
+- The server tracks usage to see which clients are sending the new field.
 
-### Giai đoạn 2 — Migrate
+### Phase 2 — Migrate
 
-- Client mới bắt đầu gửi `capturePolicy` khi cần.
-- Có kiểm thử cả client cũ và mới với server đang triển khai.
-- Theo dõi tỷ lệ lỗi, trường hợp retry và hành vi fallback.
+- New clients begin sending `capturePolicy` when needed.
+- Both old and new clients are tested against the deployed server.
+- Monitor error rates, retry cases, and fallback behavior.
 
-### Giai đoạn 3 — Contract
+### Phase 3 — Contract
 
-- Chỉ khi mọi consumer liên quan đã chuyển đổi và có chính sách rõ mới xem xét bỏ hỗ trợ cũ.
-- Nếu trường mới thật sự bắt buộc theo nghiệp vụ, có thể cần phiên bản endpoint/hợp đồng riêng hoặc cơ chế chuyển tiếp phù hợp.
-- Tránh buộc mọi service phát hành cùng lúc chỉ vì một thay đổi schema.
+- Only after all relevant consumers have migrated and under a clear policy do you consider dropping old support.
+- If the new field is truly business-required, a separate endpoint/contract version or proper transition mechanism may be needed.
+- Avoid forcing all services to release simultaneously over a single schema change.
 
-Đối với event có retention dài, giai đoạn contract khó hơn: consumer mới có thể cần đọc lại event cũ từ nhiều tháng trước. Vì vậy việc ngừng **phát** v1 không đồng nghĩa có thể ngừng **đọc** v1 ngay lập tức.
+For events with long retention, the contract phase is harder: new consumers may need to replay old events from months prior. Stopping **emitting** v1 therefore does not mean you can immediately stop **reading** v1.
 
-## 10. Versioning: version cái gì và khi nào?
+## 10. Versioning: What to Version and When?
 
-Một hệ thống có thể có nhiều loại version độc lập:
+A system may have several independent types of versions:
 
-| Phiên bản | Ví dụ | Ý nghĩa |
+| Version | Example | Meaning |
 | --- | --- | --- |
-| API contract | `info.version: 1.2.0` trong OpenAPI | Phiên bản tài liệu/hợp đồng HTTP được công bố |
-| URI/media type API | `/v1/payments` hoặc media type version | Cơ chế phân biệt các biến thể API |
-| Protobuf package | `payments.v1` | Namespace của type và service RPC |
-| Event schema version | `eventVersion: 2` | Dạng hợp đồng event |
-| Aggregate version | `aggregateVersion: 17` | Thứ tự thay đổi một aggregate theo quy tắc domain |
-| Service build/release | `payment-service:2026.11.11` | Phiên bản artifact triển khai |
+| API contract | `info.version: 1.2.0` in OpenAPI | Published HTTP documentation/contract version |
+| URI/media type API | `/v1/payments` or media type version | Mechanism to distinguish API variants |
+| Protobuf package | `payments.v1` | Namespace of types and RPC services |
+| Event schema version | `eventVersion: 2` | Event contract shape |
+| Aggregate version | `aggregateVersion: 17` | Change sequence of an aggregate per domain rules |
+| Service build/release | `payment-service:2026.11.11` | Deployment artifact version |
 
-**Không đồng nhất** các version trên. Một service build mới có thể phục vụ API v1, schema event v2 và đọc dữ liệu v1 để bảo đảm giai đoạn di trú.
+**Do not conflate** these versions. A new service build can serve API v1, emit event schema v2, and read v1 data to support a migration period.
 
-### 10.1. OpenAPI không ép một chiến lược URL version
+### 10.1. OpenAPI Does Not Mandate One URL Versioning Strategy
 
-Có thể chọn version trong path, header hoặc media type, hoặc phát triển tương thích trong một API không đổi URL. Lựa chọn phụ thuộc môi trường và người dùng API.
+You can version in the path, header, or media type, or evolve compatibly within one API without changing URLs. The choice depends on the environment and API consumers.
 
-- `/v1` dễ nhận biết và vận hành nhiều phiên bản song song.
-- Header/media type có thể giữ URL ổn định nhưng làm client và gateway phức tạp hơn.
-- Thay đổi cộng dồn tương thích có thể không cần version path mới cho từng trường nhỏ.
+- `/v1` is easy to spot and operate across parallel versions.
+- Headers/media types keep URLs stable but complicate clients and gateways.
+- Compatible additive changes may not need new path versions for every small field.
 
-Mọi chiến lược vẫn cần chính sách deprecation, hỗ trợ phiên bản cũ, thông báo migration và đo consumer usage.
+Every strategy still needs a deprecation policy, legacy version support, migration notices, and consumer usage tracking.
 
-### 10.2. Protobuf package version
+### 10.2. Protobuf Package Versioning
 
-Ví dụ `payments.v1` giúp tách namespace khi có thay đổi lớn. Tuy nhiên không nên tạo `v2` chỉ vì thêm một optional field tương thích. Phân tích wire/source compatibility trước; khi phá hợp đồng thực sự, có thể cung cấp hai API hoặc hai package trong thời gian chuyển đổi.
+For example, `payments.v1` separates namespaces for major changes. However, do not create `v2` merely to add a compatible optional field. Analyze wire/source compatibility first; when genuinely breaking the contract, provide two APIs or two packages during transition.
 
-### 10.3. Version event
+### 10.3. Event Versioning
 
-Có thể dùng tên event mới, header `schemaVersion`, subject trong schema registry hoặc nhiều topic theo chiến lược của nền tảng. Điều cần làm rõ là producer phát loại nào, consumer đọc được loại nào, event cũ khi replay được xử lý thế nào và khi nào được loại bỏ hỗ trợ.
+You can use new event names, a `schemaVersion` header, subjects in a schema registry, or separate topics depending on platform strategy. What must be clear is which types producers emit, which consumers can read, how replayed old events are handled, and when support is retired.
 
-Nếu ý nghĩa nghiệp vụ thay đổi hoàn toàn, đôi khi **tạo một event khác** phù hợp hơn là tăng schema version và vẫn dùng tên cũ dễ gây hiểu nhầm.
+If business meaning changes completely, **creating a different event** is sometimes better than bumping the schema version while keeping a misleading old name.
 
-## 11. Contract-first và quy trình quản trị hợp đồng
+## 11. Contract-First and Contract Governance Workflows
 
-**Contract-first** nghĩa là các bên thống nhất hợp đồng trước hoặc đồng thời với phần triển khai, rồi để code và kiểm thử đối chiếu theo hợp đồng đã công bố. Điều đó không có nghĩa mọi tính năng đều phải viết đặc tả dài trước khi thử nghiệm; mục tiêu là bảo vệ những điểm giao tiếp có consumer độc lập.
+**Contract-first** means parties agree on the contract before or alongside implementation, letting code and tests validate against the published contract. That does not mean every feature requires a lengthy spec before experimenting; the goal is protecting interfaces that have independent consumers.
 
-Quy trình thực tế:
+Practical workflow:
 
-1. **Xác định owner của contract.** Service nào cam kết và vận hành nó? Consumer nào bị ảnh hưởng?
-2. **Định nghĩa business operation/event.** Viết rõ tình huống sử dụng, điều kiện thành công và tình trạng lỗi.
-3. **Chọn phương thức giao tiếp.** HTTP/REST, RPC, event, command queue hoặc phương án khác theo yêu cầu thời gian và độ tin cậy.
-4. **Thiết kế schema công khai.** Tách DTO/message khỏi persistence entity và chi tiết nội bộ.
-5. **Định nghĩa quy tắc versioning.** Thêm/bỏ trường, enum, unknown field, deprecation và compatibility window.
-6. **Đặt đặc tả trong version control.** Review thay đổi schema cùng thay đổi code, có owner và lịch sử phát hành.
-7. **Tự động kiểm tra cấu trúc.** Lint OpenAPI/`.proto`/JSON Schema, kiểm tra quy tắc compatibility với bản đang công bố.
-8. **Kiểm thử hành vi và consumer.** Không chỉ parse schema mà phải kiểm tra status, lỗi, idempotency, dữ liệu và semantic.
-9. **Rollout từng phần.** Producer/server hỗ trợ song song khi cần; theo dõi consumer và trạng thái thực tế.
-10. **Duy trì khi loại bỏ phiên bản.** Công bố lịch ngừng, tài liệu migration, kiểm tra event retention và client đang hoạt động.
+1. **Identify the contract owner.** Which service commits to and operates it? Which consumers are affected?
+2. **Define the business operation/event.** Document use cases, success criteria, and error states.
+3. **Choose the communication style.** HTTP/REST, RPC, events, command queues, or another option based on latency and reliability needs.
+4. **Design the public schema.** Separate DTOs/messages from persistence entities and internal details.
+5. **Define versioning rules.** Adding/removing fields, enums, unknown fields, deprecation, and compatibility windows.
+6. **Put specs in version control.** Review schema changes alongside code changes, with clear owners and release history.
+7. **Automate structural checks.** Lint OpenAPI/`.proto`/JSON Schema, and verify compatibility rules against the published version.
+8. **Test behavior and consumers.** Don't just parse schemas—test statuses, errors, idempotency, data, and semantics.
+9. **Roll out incrementally.** Support old/new in parallel on the producer/server when needed; monitor consumers and actual state.
+10. **Manage retirement carefully.** Publish sunset schedules, migration guides, and check event retention and active clients.
 
-### 11.1. Generated code: tiện lợi nhưng cần sở hữu rõ
+### 11.1. Generated Code: Convenient but Requires Clear Ownership
 
-Sinh client từ OpenAPI hoặc Protobuf giúp giảm lỗi gõ tay và đồng bộ type. Tuy nhiên:
+Generating clients from OpenAPI or Protobuf reduces typos and keeps types synchronized. However:
 
-- Không nên đưa generated class như một **mô hình domain dùng chung** cho mọi service.
-- Mỗi service nên có lớp ánh xạ từ hợp đồng ngoài vào mô hình nội bộ của mình.
-- Không nên biến một thư viện DTO dùng chung thành lý do buộc mọi service cùng deploy.
-- Cần quản lý version của thư viện contract/generator và khả năng đọc các phiên bản hiện hành.
-- Không mặc định generated validation hoặc generated stub đã bao phủ logic nghiệp vụ.
+- Never share generated classes as a **common domain model** across all services.
+- Each service should have a mapping layer from external contracts into its internal model.
+- Do not turn a shared DTO library into a reason forcing all services to deploy together.
+- Manage versions of contract/generator libraries and compatibility with current versions.
+- Do not assume generated validation or stubs cover business logic.
 
-Hợp đồng giúp các đội thống nhất tại ranh giới, còn nội bộ mỗi service có quyền tổ chức code và dữ liệu riêng.
+Contracts align teams at boundaries while allowing each service to organize its own internal code and data.
 
-## 12. Ba lớp kiểm thử hợp đồng
+## 12. Three Layers of Contract Testing
 
-### 12.1. Kiểm tra cấu trúc
+### 12.1. Structural Checks
 
-- OpenAPI: tài liệu hợp lệ, schema reference đúng, request/response có dạng dự kiến.
-- Protobuf: `.proto` biên dịch được, field number không bị tái sử dụng, thay đổi có phù hợp quy tắc compatibility không.
-- Event: schema hợp lệ, payload mẫu hợp lệ, producer và consumer có cùng cách diễn giải envelope.
+- OpenAPI: valid document, valid schema references, expected request/response shapes.
+- Protobuf: `.proto` compiles, field numbers are not reused, changes comply with compatibility rules.
+- Events: valid schema, valid sample payloads, producer and consumer share envelope interpretations.
 
-Cần có cả **mẫu hợp lệ và mẫu không hợp lệ**, đặc biệt cho missing field, null, giá trị enum mới và unknown field.
+Include **both valid and invalid samples**, especially for missing fields, nulls, new enum values, and unknown fields.
 
-### 12.2. Contract tests giữa provider và consumer
+### 12.2. Contract Tests Between Provider and Consumer
 
-**Provider contract tests** xác nhận server/producer thật có thể đáp ứng hợp đồng công bố. **Consumer-driven contract tests** mô tả những kỳ vọng cụ thể của các consumer và xác nhận provider không phá những kỳ vọng đó.
+**Provider contract tests** confirm the real server/producer satisfies its published contract. **Consumer-driven contract tests** capture specific consumer expectations and verify the provider does not break them.
 
-Ví dụ consumer OrderService mong:
+For example, consumer `OrderService` expects:
 
-- `GET /payments/{id}` trả trạng thái `AUTHORIZED` khi đã ủy quyền.
-- Với `paymentId` không tồn tại, HTTP response đúng theo hợp đồng.
-- Một sự kiện `PaymentAuthorized` có `paymentId`, `orderId`, `eventId` và số tiền theo quy ước.
+- `GET /payments/{id}` returns status `AUTHORIZED` once authorized.
+- For a nonexistent `paymentId`, the HTTP response matches the contract.
+- A `PaymentAuthorized` event includes `paymentId`, `orderId`, `eventId`, and amount per convention.
 
-Những bài test này phát hiện sự không tương thích đã mô tả, nhưng **không chứng minh mọi hành vi runtime và mọi consumer chưa biết đều đúng**. Tính đúng đắn của transaction, bảo mật, timeout và message retry vẫn cần kiểm thử khác.
+These tests catch documented incompatibilities, yet **they do not prove every runtime behavior or unknown consumer works**. Transaction correctness, security, timeouts, and message retries still require separate testing.
 
-### 12.3. Integration và end-to-end tests
+### 12.3. Integration and End-to-End Tests
 
-Các tình huống cần kiểm tra:
+Scenarios to verify:
 
-- Client cũ gọi server mới; server mới trả trường mới.
-- Producer mới phát event tới consumer cũ.
-- Consumer mới replay event cũ.
-- Retry gây request hoặc event trùng.
-- Mất phản hồi sau khi server đã xử lý thành công.
-- Event đến sai thứ tự hoặc bị trễ.
-- API chỉ trả 202 nhưng client tưởng giao dịch hoàn tất.
-- Một trường có type đúng nhưng sai đơn vị tiền hoặc timezone.
-- Token hợp lệ nhưng không đủ quyền truy cập đối tượng được yêu cầu.
+- Old client calls new server; new server returns new fields.
+- New producer emits events to old consumer.
+- New consumer replays old events.
+- Retries cause duplicate requests or events.
+- Lost response after the server has already succeeded.
+- Events arrive out of order or delayed.
+- API returns `202` but client assumes transaction completed.
+- A field has the right type but wrong currency unit or timezone.
+- Valid token lacking permission to access the requested resource.
 
-Kết hợp contract tests với integration tests giúp phát hiện lỗi **ở ranh giới** và lỗi **ở hành trình nghiệp vụ**, tránh lệ thuộc vào một bộ kiểm thử khổng lồ chỉ chạy sau khi tất cả service phát hành cùng lúc.
+Combining contract tests with integration tests catches bugs **at boundaries** and **in business journeys**, avoiding over-reliance on massive test suites that only run when every service releases together.
 
-## 13. Tương thích event và bài toán dữ liệu lịch sử
+## 13. Event Compatibility and the Historical Data Problem
 
-Với HTTP API, request/response thường tồn tại ngắn. Với broker có retention hoặc event store, thông điệp có thể được đọc lại trong tương lai. Điều đó tạo một yêu cầu khác: **schema mới có đọc được dữ liệu lịch sử không?**
+For HTTP APIs, requests/responses are short-lived. With a broker having retention or an event store, messages can be re-read far in the future. This creates another requirement: **can the new schema read historical data?**
 
-Giả sử `PaymentAuthorized` v1 không chứa `country`, v2 bổ sung trường này. Khi tái dựng read model, consumer mới phải xử lý event v1 thiếu `country`.
+Suppose `PaymentAuthorized` v1 lacked `country`, and v2 adds it. When rebuilding a read model, the new consumer must handle v1 events missing `country`.
 
-Một số lựa chọn hợp lệ:
+Valid options include:
 
-- Cho phép `country` optional và có quy tắc rõ cho trạng thái không biết.
-- Upcast v1 thành dạng nội bộ mới khi đọc, bằng phép chuyển đổi được kiểm thử.
-- Giữ nhiều decoder/schema version và xử lý theo version của mỗi event.
-- Phát event mới khi ý nghĩa nghiệp vụ khác bản cũ; không bịa giá trị lịch sử không tồn tại.
+- Make `country` optional with explicit rules for the unknown state.
+- Upcast v1 into the new internal format when reading, using tested transformations.
+- Maintain multiple decoders/schema versions and handle each event by its version.
+- Emit a new event when business meaning differs from the old version; never fabricate missing historical values.
 
-Không nên lấy “quốc gia hiện tại” của khách để lấp vào event lịch sử nếu business cần **quốc gia tại thời điểm thanh toán**. Việc giải mã qua phiên bản phải giữ đúng ngữ nghĩa thời điểm xảy ra sự kiện.
+Never take a customer's "current country" to backfill historical events if the business needs **the country at the time of payment**. Cross-version decoding must preserve event-time semantics.
 
-### 13.1. JSON Schema và chính sách trường lạ
+### 13.1. JSON Schema and Unknown-Field Policies
 
-Nếu consumer dùng JSON và **từ chối mọi thuộc tính ngoài schema**, thêm trường mới có thể bị xem là lỗi. Nếu bỏ qua trường lạ, nó có thể tiếp tục hoạt động nhưng cũng có nguy cơ bỏ qua một thay đổi quan trọng về ý nghĩa. Vì vậy quy tắc unknown fields phải gắn với versioning và sự phân loại required/optional, không đơn giản là “luôn strict” hay “luôn loose”.
+If a consumer uses JSON and **rejects any property outside the schema**, adding a new field will be treated as an error. Ignoring unknown fields lets it keep running, though it risks silently ignoring a meaningful semantic change. Therefore, unknown-field rules must tie into versioning and required/optional classifications rather than being simply "always strict" or "always loose."
 
-### 13.2. Avro và schema registry
+### 13.2. Avro and Schema Registries
 
-Avro thường được dùng cho dữ liệu có schema, có thể kết hợp registry để kiểm soát version và quy tắc tương thích đọc/ghi. Registry giúp quản lý schema ID và phát hiện một số dạng thay đổi phá vỡ cấu trúc. Tuy nhiên, các câu hỏi “PaymentAuthorized có nghĩa gì?”, “đơn vị tiền là gì?” hoặc “consumer cần xử lý lại thế nào?” vẫn do contract nghiệp vụ quyết định.
+Avro is often used for schema-driven data and can pair with a registry to enforce versions and read/write compatibility rules. Registries manage schema IDs and catch several structural breaks. However, questions like "what does `PaymentAuthorized` mean?", "what is the currency unit?", or "how should consumers reprocess?" remain governed by the business contract.
 
-## 14. Độ tin cậy thông điệp không đến từ schema
+## 14. Message Reliability Does Not Come from Schemas
 
-Schema xác minh dạng thông điệp nhưng không quyết định việc event đã được công bố nhất quán với dữ liệu hay chưa.
+Schemas validate message shape but do not determine whether events are published consistently with state changes.
 
-Xét lỗi:
+Consider this failure:
 
-1. PaymentService commit trạng thái `AUTHORIZED` trong database.
-2. Nó cố phát `PaymentAuthorized` nhưng kết nối broker thất bại.
-3. Consumer không được thông báo dù trạng thái đã đổi.
+1. `PaymentService` commits status `AUTHORIZED` in the database.
+2. It attempts to emit `PaymentAuthorized`, but the broker connection fails.
+3. Consumers are never notified even though state changed.
 
-Một thiết kế phổ biến là **transactional outbox**:
+A common design is the **transactional outbox**:
 
-    Trong cùng DB transaction:
-      - cập nhật trạng thái payment
-      - ghi outbox_event(eventId, eventType, payload)
+    Within the same DB transaction:
+      - update payment status
+      - write outbox_event(eventId, eventType, payload)
 
-    Sau commit:
-      - publisher đọc outbox
-      - phát event ra broker
-      - đánh dấu tiến độ
-      - retry có kiểm soát nếu cần
+    After commit:
+      - publisher reads outbox
+      - emits event to broker
+      - marks progress
+      - retries with control if needed
 
-Đây là cách liên kết một sự thật nghiệp vụ đã commit với việc công bố event, tránh phụ thuộc vào một lời gọi mạng sau commit. Nhưng outbox có thể phát lặp nếu broker nhận rồi publisher chưa ghi nhận thành công, nên consumer cần **idempotent processing**.
+This links a committed business fact to event publication, avoiding reliance on a post-commit network call. Yet outbox can emit duplicates if the broker receives a message before the publisher records success, so consumers need **idempotent processing**.
 
-Một consumer có thể lưu `eventId` đã xử lý cùng transaction thay đổi dữ liệu của chính nó. Với tác dụng phụ bên ngoài như gửi email hoặc chuyển tiền, cần thiết kế riêng cơ chế chống lặp/đối soát, bởi transaction database nội bộ không bao trùm hệ thống khác.
+A consumer can store processed `eventId`s within the same transaction modifying its own data. For external side effects like sending emails or transferring funds, design dedicated deduplication/reconciliation mechanisms since internal DB transactions do not span external systems.
 
-Cũng cần quy định thứ tự xử lý theo khóa nghiệp vụ, dead-letter, poison message, retry/backoff và quan sát lag. **Protobuf nhanh hơn hoặc OpenAPI đầy đủ hơn không tự giải quyết những vấn đề này.**
+Also specify ordering by business key, dead-letter handling, poison messages, retries/backoff, and lag monitoring. **Faster Protobuf or richer OpenAPI does not solve these problems.**
 
-## 15. Bảo mật và quản lý dữ liệu công khai
+## 15. Security and Public Data Governance
 
-Một hợp đồng dễ dùng cũng có thể trở thành kênh phát tán quá nhiều dữ liệu. Cần phân biệt những gì một consumer **có thể giải mã** với những gì nó **được phép truy cập và sử dụng**.
+A convenient contract can also become a channel leaking too much data. Distinguish what a consumer **can decode** from what it is **authorized to access and use**.
 
-Ví dụ:
+For example:
 
-- `OrderConfirmed` không cần chứa số thẻ, token đối tác hoặc toàn bộ hồ sơ khách hàng.
-- Notification có thể cần địa chỉ liên hệ; Analytics có thể chỉ cần `orderId` và các số liệu đã được cho phép.
-- Một gRPC method truy vấn Payment phải xác thực service gọi và kiểm tra quyền trên `paymentId`, không chỉ xác thực kết nối.
-- HTTP client không được coi schema OpenAPI là bằng chứng server đã thực thi authorization.
-- Event trong dead-letter queue, log hoặc bản sao projection cũng phải được xem xét retention và quyền truy cập.
+- `OrderConfirmed` does not need card numbers, partner tokens, or full customer profiles.
+- Notification may need contact addresses; Analytics may only need `orderId` and approved metrics.
+- A gRPC method querying Payment must authenticate the calling service and verify permissions on `paymentId`, not merely authenticate the connection.
+- HTTP clients must not treat an OpenAPI schema as proof that the server enforces authorization.
+- Events in dead-letter queues, logs, or projection replicas must also consider retention and access rights.
 
-Với các thông điệp dữ liệu nhạy cảm, có thể dùng topic/queue riêng, trường tham chiếu được kiểm soát quyền, mã hóa đường truyền và chính sách phân quyền producer/consumer. Khi ghi log/tracing nên dùng event ID, correlation ID và error code phù hợp, tránh ghi raw payload nhạy cảm.
+For sensitive messages, consider dedicated topics/queues, access-controlled reference fields, transport encryption, and producer/consumer authorization policies. In logs/traces, prefer event IDs, correlation IDs, and appropriate error codes rather than logging raw sensitive payloads.
 
-**Công bố trường nào cũng là cam kết dữ liệu và trách nhiệm bảo vệ trường đó**, không chỉ là quyết định đặt tên field.
+**Every published field is a data commitment and a responsibility to protect it**, not just a field-naming choice.
 
-## 16. Ví dụ một thay đổi phá hợp đồng dù schema vẫn hợp lệ
+## 16. Example of a Contract-Breaking Change Despite a Valid Schema
 
-PaymentService ban đầu định nghĩa:
+`PaymentService` initially defines:
 
     status = AUTHORIZED
-    nghĩa là cổng thanh toán đã chấp nhận ủy quyền,
-    nhưng chưa chắc tiền đã được thu (captured).
+    meaning the payment gateway accepted authorization,
+    but funds may not yet be captured.
 
-Sau một đợt cập nhật, nhóm phát triển giữ nguyên enum `AUTHORIZED`, nhưng mô tả mới lại coi đó là “đã thu tiền hoàn tất”. Kiểu dữ liệu không đổi, OpenAPI vẫn parse được, Protobuf vẫn giải mã được, event JSON Schema vẫn validate thành công.
+In a later update, the team keeps the `AUTHORIZED` enum value, yet the new description treats it as "funds fully captured." Data types are unchanged, OpenAPI parses cleanly, Protobuf decodes fine, and event JSON Schema validates.
 
-Tuy nhiên consumer Accounting có thể ghi nhận doanh thu sớm, còn Ordering có thể giao hàng sai thời điểm.
+However, the Accounting consumer may recognize revenue too early, while Ordering may ship goods prematurely.
 
-Lỗi này chứng minh **semantic contract quan trọng ít nhất ngang syntax contract**. Nếu nghiệp vụ phân biệt authorization và capture, cần mô hình hóa rõ:
+This bug proves **semantic contracts matter at least as much as syntax contracts**. If the business distinguishes authorization and capture, model them explicitly:
 
-- `PaymentAuthorized`: khoản tiền được ủy quyền theo điều kiện đã công bố.
-- `PaymentCaptured`: khoản tiền đã được thu theo điều kiện đã công bố.
-- `PaymentDeclined`: yêu cầu thanh toán bị từ chối.
-- Các trường hợp còn PENDING/UNKNOWN phải có cách tra cứu và đối soát.
+- `PaymentAuthorized`: funds authorized under published conditions.
+- `PaymentCaptured`: funds captured under published conditions.
+- `PaymentDeclined`: payment request declined.
+- Cases still `PENDING`/`UNKNOWN` must have query and reconciliation paths.
 
-Đừng thay nghĩa của một event hoặc enum hiện hữu chỉ để “tiết kiệm” một phiên bản hợp đồng.
+Never alter the meaning of an existing event or enum just to "save" a contract version.
 
-## 17. Chiến lược phối hợp giữa các đội
+## 17. Cross-Team Coordination Strategy
 
-Một nhóm triển khai độc lập cần biết **mình có thể thay đổi gì mà không phá consumer khác**.
+An independently deploying team needs to know **what it can change without breaking other consumers**.
 
-Một mô hình tổ chức hữu ích:
+A useful organizational model:
 
-- **Producer/provider** sở hữu contract và công bố version, thay đổi, lịch deprecation.
-- **Consumer** mô tả kỳ vọng thực tế, có tests và xử lý các trạng thái chưa biết theo hợp đồng.
-- **Nền tảng** cung cấp công cụ lint, schema registry, test CI, phân phối artifact và monitoring khi cần.
-- **Đội nghiệp vụ/domain** thống nhất nghĩa của trạng thái, sự kiện, số tiền, thời điểm và các bất biến.
-- **Vận hành** theo dõi traffic theo phiên bản, lỗi giải mã, consumer lag, DLQ và độ trễ xử lý.
+- **Producer/provider** owns the contract and publishes versions, changes, and deprecation schedules.
+- **Consumer** states actual expectations, maintains tests, and handles unknown states per contract.
+- **Platform** provides linting tools, schema registries, CI tests, artifact distribution, and monitoring as needed.
+- **Business/domain teams** align on the meaning of statuses, events, monetary values, timestamps, and invariants.
+- **Operations** tracks traffic by version, decoding errors, consumer lag, DLQs, and processing latency.
 
-Không nhất thiết mọi service cùng dùng một thư viện domain model. Việc dùng chung DTO “cho tiện” có thể tạo **lockstep releases**, vì thay một class buộc cập nhật nhiều service. Hợp đồng công khai là điểm thống nhất; mô hình nội bộ vẫn có thể khác nhau.
+Not every service needs to share one domain model library. Sharing DTOs "for convenience" can cause **lockstep releases** because modifying one class forces updates across multiple services. Public contracts are the alignment point; internal models can stay distinct.
 
-### Mẫu thông tin cần ghi trong một contract
+### Information Template to Record in a Contract
 
-| Mục | Ví dụ cần điền |
+| Item | Example Entry |
 | --- | --- |
-| Contract owner | PaymentService team |
-| Interaction | `POST /payments/authorizations` hoặc `payment.authorized` |
+| Contract owner | `PaymentService` team |
+| Interaction | `POST /payments/authorizations` or `payment.authorized` |
 | Consumers | Ordering, Accounting, Notification |
-| Business meaning | Điều kiện một giao dịch được ủy quyền |
+| Business meaning | Conditions under which a transaction is authorized |
 | Schema | OpenAPI path / Protobuf package / JSON Schema ID |
-| Security | Quyền gọi API hoặc quyền subscribe topic |
-| Availability/latency | Deadline, SLO hoặc mức xử lý trễ được chấp nhận |
-| Delivery semantics | Retry, duplicates, ordering, retention nếu là event |
-| Version policy | Mức tương thích, thời gian hỗ trợ, cách deprecate |
-| Examples/tests | Request/response, event mẫu, lỗi và contract tests |
+| Security | API call permissions or topic subscription permissions |
+| Availability/latency | Deadlines, SLOs, or acceptable delay levels |
+| Delivery semantics | Retries, duplicates, ordering, retention if event |
+| Version policy | Compatibility level, support duration, deprecation process |
+| Examples/tests | Sample requests/responses, events, errors, and contract tests |
 
-## 18. Case study: đổi hợp đồng tổng tiền của một đơn hàng
+## 18. Case Study: Changing an Order's Total Amount Contract
 
-Hệ thống bán hàng có Ordering, Pricing và Payment. Ban đầu:
+An e-commerce system has Ordering, Pricing, and Payment. Initially:
 
-- Ordering gọi Pricing bằng HTTP với `amount` là số thực.
-- Ordering gửi tổng tiền cho Payment qua gRPC.
-- Payment phát event `PaymentCaptured` dạng JSON lên broker.
-- Analytics đọc event để tạo báo cáo.
+- Ordering calls Pricing over HTTP with `amount` as a floating-point number.
+- Ordering sends the total amount to Payment via gRPC.
+- Payment emits a `PaymentCaptured` JSON event to a broker.
+- Analytics reads the event to build reports.
 
-Sau một sự cố làm tròn, doanh nghiệp quyết định chuẩn hóa tiền thành **số nguyên theo đơn vị nhỏ nhất của đồng tiền**, kèm `currency`.
+After a rounding incident, the business decides to standardize money as **integers in the currency's minor units**, accompanied by `currency`.
 
-Một cách triển khai rủi ro là đổi luôn `amount: number` thành `amountMinor: integer` trong mọi contract, xóa trường cũ và triển khai các service cùng lúc. Điều này phá client cũ, Protobuf field và event lịch sử nếu không có kế hoạch.
+A risky approach is immediately changing `amount: number` to `amountMinor: integer` across every contract, deleting the old field, and deploying all services at once. Without a plan, this breaks old clients, Protobuf fields, and historical events.
 
-Một kế hoạch di trú có thể là:
+A possible migration plan:
 
-1. Định nghĩa rõ `amountMinor` (phụ thuộc mã tiền tệ), tên trường và ý nghĩa xử lý, cùng ví dụ tiền tệ cụ thể.
-2. Bổ sung trường mới theo cách tương thích vào API/gRPC/event nếu ngữ nghĩa cho phép, không tái sử dụng field number Protobuf cũ với nghĩa khác.
-3. Cập nhật server/provider để hiểu cả request cũ và mới trong giai đoạn chuyển tiếp; tránh tính hai lần từ hai trường mâu thuẫn.
-4. Triển khai consumer có khả năng đọc dữ liệu cũ, sau đó mới chuyển producer sang gửi dữ liệu mới.
-5. Giữ decoder cho event lịch sử khi replay, hoặc có upcaster đã kiểm thử.
-6. Khi mọi client và consumer đã nâng cấp, có chính sách ngừng trường cũ và theo dõi lỗi thực tế.
-7. Thêm contract tests về các ca làm tròn, tiền tệ có đơn vị nhỏ nhất khác nhau và giá trị biên.
+1. Clearly define `amountMinor` (currency-dependent), field names, and processing rules, with concrete currency examples.
+2. Add the new field compatibly to APIs/gRPC/events where semantics allow, without reusing old Protobuf field numbers for new meanings.
+3. Update servers/providers to accept both old and new requests during transition; avoid double-counting from two conflicting fields.
+4. Deploy consumers capable of reading old data first, then switch producers to emit the new format.
+5. Retain decoders for historical events during replay, or provide tested upcasters.
+6. Once all clients and consumers have upgraded, retire the old field per policy and monitor real errors.
+7. Add contract tests covering rounding edge cases, currencies with differing decimal places, and boundary values.
 
-**Điểm cần lưu ý:** Nếu số thực cũ đã chứa giá trị mơ hồ, không phải mọi bản ghi lịch sử đều có thể chuyển đúng bằng phép nhân. Có thể cần đối soát hoặc quy ước migration được phê duyệt bởi domain owner.
+**Note:** If old floats already lost precision, simple multiplication cannot necessarily recover exact original values for every historical record. Reconciliation or domain-owner-approved migration rules may be needed.
 
-Case study minh họa cách OpenAPI, Protobuf và event schema phải phối hợp nhưng **không nên bị buộc dùng cùng một định dạng hoặc một version number duy nhất**.
+This case study illustrates how OpenAPI, Protobuf, and event schemas must coordinate **without being forced to use a single format or a single unified version number**.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-Hãy tưởng tượng bạn là người phụ trách hợp đồng giữa OrderService và PaymentService:
+Imagine you own the contract between `OrderService` and `PaymentService`:
 
-**Tình huống A — OpenAPI:** Một API `POST /payments` hiện yêu cầu `orderId` và `amount`. Nhóm Payment muốn thêm `currency` bắt buộc và dùng HTTP 202 vì việc xử lý có thể kéo dài.
+**Scenario A — OpenAPI:** A `POST /payments` API currently requires `orderId` and `amount`. The Payment team wants to add a required `currency` and return HTTP `202` because processing can take time.
 
-- Client cũ có tiếp tục gửi request được không?
-- Có thể thêm `currency` optional trước và có quy tắc chuyển tiếp an toàn không?
-- Khi trả 202, client cần API truy vấn trạng thái hoặc cơ chế thông báo nào?
-- Làm sao kiểm tra client không coi 202 là “tiền đã thu thành công”?
+- Can old clients continue sending requests?
+- Can `currency` be added as optional first with safe transition rules?
+- When returning `202`, what status query API or notification mechanism do clients need?
+- How do you verify clients do not treat `202` as "funds captured successfully"?
 
-**Tình huống B — Protobuf:** Message `PaymentStatus` đang dùng `string payment_id = 1` và `int32 status_code = 2`. Nhóm muốn xóa `status_code` và thay bằng enum rõ nghĩa.
+**Scenario B — Protobuf:** A `PaymentStatus` message uses `string payment_id = 1` and `int32 status_code = 2`. The team wants to delete `status_code` and replace it with a clear enum.
 
-- Có nên dùng lại field number 2 cho enum mới không?
-- Vì sao cần `reserved 2` sau khi bỏ trường cũ?
-- Client cũ và client mới sẽ được triển khai theo thứ tự nào?
-- Nếu `status_code=0` từng có nghĩa “đã thanh toán”, sự kiện nào có thể xảy ra khi client mới dùng default value?
+- Should field number `2` be reused for the new enum?
+- Why is `reserved 2` needed after removing the old field?
+- In what order should old and new clients be deployed?
+- If `status_code=0` previously meant "paid," what incidents could occur when new clients use default values?
 
-**Tình huống C — Event:** Event `PaymentCaptured` v1 chỉ có `paymentId` và `orderId`. Consumer Analytics cần thêm `capturedAmountMinor` và `currency`.
+**Scenario C — Events:** A `PaymentCaptured` v1 event has only `paymentId` and `orderId`. Consumer Analytics needs `capturedAmountMinor` and `currency` added.
 
-- Nên phát bản sao toàn bộ PaymentEntity hay thêm những trường nghiệp vụ có chủ đích?
-- Event v1 đã lưu trong broker có thể được replay bằng consumer mới như thế nào?
-- Nếu producer mới phát v2 khi một consumer còn ở v1, điều gì phải được kiểm tra?
-- Nếu consumer xử lý cùng event hai lần, cách bảo vệ tác dụng phụ nghiệp vụ là gì?
-- JSON Schema validate thành công đã đủ khẳng định số tiền đúng quy tắc không?
+- Should you emit a full copy of `PaymentEntity` or add intentional business fields?
+- How can v1 events stored in the broker be replayed by new consumers?
+- If a new producer emits v2 while a consumer is still on v1, what must be verified?
+- If a consumer processes the same event twice, how are business side effects protected?
+- Is JSON Schema validation passing enough to assert monetary values follow rules?
 
-**Gợi ý suy luận:** Với HTTP, bảo vệ client cũ bằng mở rộng contract và giai đoạn di trú. Với Protobuf, giữ ổn định field number và ngữ nghĩa, reserve những tag không còn dùng. Với event, công bố đúng sự thật nghiệp vụ, có schema version và xử lý event lịch sử/trùng lặp. Trong cả ba trường hợp, điều quan trọng nhất là xác định những hệ thống cũ và mới phải cùng hoạt động qua ranh giới phiên bản nào.
+**Reasoning Hints:** For HTTP, protect old clients via contract expansion and migration phases. For Protobuf, keep field numbers and semantics stable, reserving retired tags. For events, publish true business facts with schema versions and handle historical/duplicate events. Across all three, the most critical step is identifying which old and new systems must interoperate across version boundaries.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-- **OpenAPI** mô tả hình dạng và hành vi dự kiến của HTTP API: operation, request, response, schema và security scheme.
-- **Protocol Buffers** định nghĩa message có kiểu và field number; khi kết hợp gRPC có thể định nghĩa RPC service/method. Protobuf không đồng nghĩa với gRPC.
-- **Lược đồ sự kiện** định nghĩa payload được công bố bất đồng bộ; có thể dùng JSON Schema, Avro hoặc Protobuf. Một hợp đồng event đầy đủ còn cần trigger, ownership, delivery, retry, idempotency và replay.
-- **Hợp đồng là ranh giới công khai**, không phải bản sao entity, schema database hay class generated nội bộ.
-- **Tương thích phải xét theo chiều triển khai**: client cũ với server mới; producer mới với consumer cũ; consumer mới với event lịch sử.
-- **Versioning có nhiều cấp**: API, `.proto` package, event schema, aggregate và service release. Không ép chúng cùng tăng version.
-- **Đúng schema chưa đủ để đúng nghiệp vụ**: đơn vị tiền, nghĩa trạng thái, thời điểm, idempotency và quyền truy cập phải được kiểm thử bằng ví dụ hành vi thực.
-- **Cải tiến an toàn theo expand → migrate → contract**, theo dõi consumer và giữ khả năng đọc dữ liệu lịch sử khi cần.
+- **OpenAPI** describes the shape and expected behavior of HTTP APIs: operations, requests, responses, schemas, and security schemes.
+- **Protocol Buffers** defines typed messages with field numbers; paired with gRPC it defines RPC services/methods. Protobuf is not synonymous with gRPC.
+- **Event schemas** define asynchronously published payloads; formats include JSON Schema, Avro, or Protobuf. A complete event contract also covers triggers, ownership, delivery, retries, idempotency, and replay.
+- **Contracts are public boundaries**, not copies of entities, database schemas, or internal generated classes.
+- **Compatibility must be analyzed along deployment directions**: old client with new server; new producer with old consumer; new consumer with historical events.
+- **Versioning exists at multiple levels**: APIs, `.proto` packages, event schemas, aggregates, and service releases. Do not force them to bump together.
+- **Valid schema is not enough for valid business logic**: currency units, status meanings, timestamps, idempotency, and access control must be verified with real behavioral examples.
+- **Evolve safely via expand → migrate → contract**, monitor consumers, and preserve historical data readability when needed.
 
-Trong một kiến trúc microservices có thể phát hành độc lập, hợp đồng giao tiếp là **cam kết đủ ổn định để các bên tiến hóa không đồng thời**. Công cụ mô tả giúp phát hiện lỗi cấu trúc sớm; trách nhiệm của thiết kế kiến trúc là bảo đảm những thông điệp đó vẫn truyền đạt đúng ý nghĩa nghiệp vụ qua các phiên bản.
+In an independently deployable microservices architecture, a communication contract is **a commitment stable enough for parties to evolve asynchronously**. Specification tools catch structural mistakes early; architectural design is responsible for ensuring those messages continue conveying accurate business meaning across versions.

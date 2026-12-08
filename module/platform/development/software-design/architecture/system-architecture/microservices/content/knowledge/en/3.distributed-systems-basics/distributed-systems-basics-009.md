@@ -1,13 +1,13 @@
-# Ngân sách độ trễ và độ sẵn sàng của chuỗi phụ thuộc trong Microservices
+# Latency and Availability Budgets for Dependency Chains in Microservices
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Nền tảng phân tán.  
-> **Mục tiêu:** Biết xác định ngân sách thời gian và mức độ tin cậy của một hành trình có nhiều dịch vụ, phân bổ cho các thành phần, tránh lỗi lan truyền và kiểm chứng bằng số liệu đo thực tế.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Distributed Systems Fundamentals.  
+> **Goal:** Learn how to define time and reliability budgets for a multi-service user journey, allocate them across components, prevent cascading failures, and verify them with empirical measurements.
 
-## 1. Vì sao phải thiết kế ngân sách toàn tuyến?
+## 1. Why Must You Design End-to-End Budgets?
 
-Microservices cho phép chia chức năng theo ranh giới nghiệp vụ, nhưng đưa thêm network hop, RPC, message broker, cache, database, reverse proxy và điểm lỗi vào một hành trình. Một request nhanh ở từng service chưa chắc nhanh khi đi qua nhiều service; mỗi service có SLO tốt cũng chưa chắc giúp hành trình người dùng đạt SLO.
+Microservices divide capabilities along business boundaries, while introducing additional network hops, RPCs, message brokers, caches, databases, reverse proxies, and failure points into a single journey. Fast individual services do not guarantee a fast multi-service request; strong per-service SLOs do not guarantee the user journey meets its SLO.
 
-Ví dụ người dùng xác nhận đơn hàng:
+Example of a user confirming an order:
 
 ~~~text
 Browser
@@ -29,83 +29,83 @@ Pricing DB          Inventory DB
          Order DB
 ~~~
 
-Nếu Order phải chờ cả Pricing, Inventory và Payment mới có thể trả kết quả đúng, các thành phần đó cùng tạo nên **critical path**. Khi một trong số chúng chậm hoặc hỏng, user có thể chờ lâu, nhận lỗi, hoặc gặp trạng thái chưa rõ.
+If Order must wait for Pricing, Inventory, and Payment before returning a valid response, those components form the **critical path**. Whenever one slows down or fails, users wait longer, receive errors, or encounter indeterminate states.
 
-Có hai ngân sách:
+Two budgets govern this:
 
-1. **Latency budget:** tổng thời gian một hành trình được phép tiêu thụ, phân bổ cho các bước bắt buộc, network và phần dự phòng.
-2. **Availability budget:** tỷ lệ lỗi cho phép trong một kỳ đo lường và mức rủi ro mà từng dependency đem vào kết quả toàn tuyến.
+1. **Latency budget:** total time a journey may consume, divided across mandatory steps, network overhead, and reserves.
+2. **Availability budget:** permissible error rate within a measurement window and the risk each dependency introduces to the end-to-end outcome.
 
-Ngân sách hữu ích khi dẫn tới quyết định thực thi: timeout, deadline, retry, fallback, bulkhead, lựa chọn đồng bộ hay bất đồng bộ, SLI/SLO, alert và quy trình khôi phục.
+Budgets become useful when they drive concrete implementation choices: timeouts, deadlines, retries, fallbacks, bulkheads, sync vs. async boundaries, SLIs/SLOs, alerts, and recovery procedures.
 
-## 2. Phân biệt các khái niệm dễ nhầm
+## 2. Distinguishing Easily Confused Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Latency** | Thời gian từ mốc bắt đầu đến mốc kết thúc đã định nghĩa | Gateway xử lý 430 ms |
-| **End-to-end latency** | Thời gian thực tế qua toàn bộ hành trình đang đo | Browser gửi request đến khi có kết quả dùng được |
-| **Latency SLI** | Chỉ số đo phân phối độ trễ | Tỷ lệ request dưới 500 ms |
-| **Latency SLO** | Mục tiêu theo latency SLI và kỳ đánh giá | 99% request hợp lệ dưới 500 ms/30 ngày |
-| **Timeout** | Khoảng chờ trước khi caller từ bỏ một thao tác | Pricing call timeout 120 ms |
-| **Deadline** | Thời hạn cuối cùng của toàn tác vụ | Request còn 210 ms trước khi hết hạn |
-| **Availability SLI** | Tỷ lệ request thành công theo hợp đồng nghiệp vụ | Request trả đúng trạng thái và đúng thời hạn |
-| **Availability SLO** | Mục tiêu nội bộ của availability SLI | 99,9% request checkout hợp lệ thành công |
-| **Error budget** | Phần không đạt SLO được phép trong kỳ | 0,1% request nếu SLO là 99,9% |
-| **Critical path** | Đường quyết định tổng thời gian hoàn tất | Nhánh chậm nhất trong fork/join rồi tới Payment |
-| **Dependency bắt buộc** | Thiếu nó thì không thể hoàn tất hành trình đúng hợp đồng | Authorize payment cho lệnh xác nhận đã thanh toán |
-| **Dependency tùy chọn** | Thiếu nó vẫn có thể trả kết quả hợp lệ | Recommendation trên trang chi tiết sản phẩm |
+| **Latency** | Elapsed time from a defined start mark to end mark | Gateway handling takes 430 ms |
+| **End-to-end latency** | Actual elapsed time across the entire measured journey | Browser sends request until usable result arrives |
+| **Latency SLI** | Indicator measuring latency distribution | Fraction of requests under 500 ms |
+| **Latency SLO** | Target on a latency SLI over an evaluation window | 99% of valid requests under 500 ms over 30 days |
+| **Timeout** | Wait limit before a caller abandons an operation | Pricing call timeout 120 ms |
+| **Deadline** | Final expiration timestamp for the overall task | Request has 210 ms left before expiring |
+| **Availability SLI** | Fraction of requests succeeding per business contract | Requests returning valid status within deadline |
+| **Availability SLO** | Internal target for availability SLI | 99.9% of valid checkout requests succeed |
+| **Error budget** | Permissible SLO shortfall within the window | 0.1% of requests when SLO is 99.9% |
+| **Critical path** | Path determining total completion duration | Slowest fork/join branch plus Payment |
+| **Mandatory dependency** | Without it, the journey cannot complete per contract | Authorizing payment for a paid-order confirmation |
+| **Optional dependency** | Without it, a valid response can still be returned | Product recommendations on a product detail page |
 
-**Timeout không phải latency SLO.** SLO p99 dưới 500 ms không có nghĩa mỗi lời gọi con được chờ 500 ms. Nếu ba lời gọi nối tiếp cùng có timeout 500 ms, tổng thời gian chờ có thể vượt 1,5 giây.
+**A timeout is not a latency SLO.** A p99 SLO under 500 ms does not mean each child call can wait 500 ms. Three sequential calls each with a 500 ms timeout can exceed 1.5 seconds.
 
-**HTTP thành công không đồng nghĩa nghiệp vụ thành công.** Một response 200 quá hạn, dữ liệu sai, ghi thanh toán trùng, hoặc trả trạng thái SUCCESS khi chưa biết kết quả provider có thể không đáp ứng SLI nghiệp vụ. Hãy định nghĩa tính đúng đắn, thời hạn và những trạng thái chấp nhận được.
+**HTTP success does not equal business success.** A late 200 response, corrupted data, duplicate payment capture, or returning `SUCCESS` while provider outcome is unknown may violate business SLIs. Define correctness, timeliness, and acceptable states explicitly.
 
-## 3. Bắt đầu từ hành trình người dùng và định nghĩa SLI
+## 3. Start From the User Journey and Define SLIs
 
-Đừng đặt SLO chung cho toàn bộ dịch vụ trước khi biết request nào quan trọng. Đối với mỗi hành trình, ghi:
+Do not set blanket SLOs for an entire service before knowing which requests matter. For each journey, document:
 
-- **Đối tượng:** ví dụ checkout.confirm, search.products hoặc account.profile.
-- **Tập request:** hợp lệ/không hợp lệ, vùng địa lý, khách hàng, phiên bản, loại thiết bị, traffic nội bộ hay bên ngoài.
-- **Mốc thời gian:** gateway nhận request đến khi hoàn thành response; nếu mục tiêu là trải nghiệm browser, cần telemetry từ browser.
-- **Thành công:** kết quả nào đáp ứng hợp đồng? Kết quả giảm cấp có chấp nhận không?
-- **SLO:** tỉ lệ, độ trễ, cửa sổ quan sát, tần suất xem xét và owner.
-- **Đường đi:** cache hit/miss, user mới/cũ, dependency đồng bộ/bất đồng bộ.
-- **Giới hạn:** ngân sách kinh doanh, mức rủi ro dữ liệu và chi phí vận hành.
+- **Subject:** e.g., `checkout.confirm`, `search.products`, or `account.profile`.
+- **Request scope:** valid/invalid, regions, customer tiers, versions, device types, internal vs. external traffic.
+- **Measurement boundaries:** gateway receipt to response completion; if targeting browser UX, collect browser telemetry.
+- **Success criteria:** which responses satisfy the contract? Are degraded responses acceptable?
+- **SLO:** percentage, latency threshold, observation window, review cadence, and owner.
+- **Execution paths:** cache hit/miss, new vs. returning users, sync/async dependencies.
+- **Constraints:** business budget, data risk tolerance, and operational cost.
 
-Ví dụ một API xem giỏ hàng có thể có:
+Example cart-view API specification:
 
 ~~~text
 Latency SLO:
-  99% request hợp lệ hoàn tất <= 400 ms trong 30 ngày.
+  99% of valid requests complete <= 400 ms over 30 days.
 
 Availability SLO:
-  99.9% request hợp lệ trả nội dung giỏ hàng đúng hợp đồng.
+  99.9% of valid requests return accurate cart contents per contract.
 
 Correctness requirement:
-  Không nhầm giỏ hàng người khác, không hiển thị giá thanh toán sai.
+  Never mix another user's cart; never display stale checkout totals as authoritative.
 ~~~
 
-Các con số này là minh họa. Hệ thống thực tế chọn ngưỡng từ trải nghiệm cần bảo vệ, baseline, rủi ro và năng lực triển khai. Bản đồ SLO của mỗi hành trình có thể khác nhau: trang gợi ý sản phẩm, đọc thông tin và xác nhận thanh toán không nên mặc nhiên dùng cùng ngưỡng.
+These numbers are illustrative. Real systems pick thresholds from user experience needs, baselines, risks, and engineering capacity. Each journey's SLO map can differ: product recommendations, profile reads, and payment confirmation should not share identical thresholds blindly.
 
-### Percentile và phân phối
+### Percentiles and Distributions
 
-Trung bình không thể hiện đủ tail latency. Nếu 99 request xử lý trong 100 ms và một request mất 4 giây, thời gian trung bình gần 139 ms nhưng một nhóm người dùng vẫn gặp trải nghiệm rất chậm. Theo dõi p50/p95/p99, tỷ lệ vượt ngưỡng, histogram và kích thước mẫu.
+Averages hide tail latency. If 99 requests take 100 ms and 1 request takes 4 seconds, the mean is near 139 ms while some users suffer severe delays. Monitor p50/p95/p99, threshold-breach rates, histograms, and sample sizes.
 
-Cần ghi nhớ: **p99 của tổng thời gian không bằng tổng p99 của từng service**. Các hạng mục có tương quan, phân phối khác nhau và thường được đo trên tập request khác nhau. Dùng trace và histogram end-to-end làm bằng chứng chính; ngân sách thành phần là công cụ lập kế hoạch và điều tra.
+Remember: **the p99 of total duration does not equal the sum of each service's p99**. Components correlate, have differing distributions, and often reflect different request populations. Use end-to-end traces and histograms as primary truth; component budgets are planning and diagnostic tools.
 
-## 4. Lập đồ thị phụ thuộc cho đúng một hành trình
+## 4. Mapping the Dependency Graph for One Specific Journey
 
-Không lấy tất cả service trong kiến trúc rồi cộng latency hoặc nhân availability. Một request chỉ đi qua những thành phần trong đường thực thi của nó.
+Do not take every service in the architecture and sum latencies or multiply availabilities. A given request traverses only the components on its execution path.
 
-Sơ đồ nên ghi:
+Map out:
 
-- Nút: gateway, service, DB, cache, broker, provider và công việc nội bộ.
-- Cạnh: lời gọi synchronous, kết quả từ queue, chia sẻ dữ liệu, phụ thuộc khi triển khai.
-- Thứ tự: tuần tự, song song, có điều kiện, async.
-- Tính bắt buộc: toàn bộ kết quả phải có hay có thể trả partial result?
-- Điều kiện: cache miss, loại thanh toán, user mới, gọi vùng xa.
-- Owner/failure domain: nhóm chịu trách nhiệm, database, cluster, zone, region, IAM hoặc upstream chung.
+- Nodes: gateways, services, DBs, caches, brokers, providers, and local compute.
+- Edges: synchronous calls, queued outcomes, shared data stores, deployment dependencies.
+- Ordering: sequential, parallel, conditional, async.
+- Criticality: must all results arrive, or are partial results valid?
+- Conditions: cache misses, payment methods, new users, cross-region calls.
+- Owners / failure domains: owning teams, databases, clusters, zones, regions, IAM, or shared upstreams.
 
-Ví dụ:
+Example:
 
 ~~~text
 Gateway [25 ms]
@@ -123,15 +123,15 @@ Pricing [90 ms]            Inventory [110 ms]
             Response
 ~~~
 
-Nếu Pricing và Inventory độc lập về dữ liệu/logic, chúng có thể chạy song song. Nếu Inventory cần kết quả Pricing để thực hiện nghiệp vụ, phải nối tiếp. Không thay đổi thứ tự xử lý nếu làm hỏng tính đúng đắn chỉ để giảm số trên sơ đồ.
+If Pricing and Inventory are independent in data and logic, they can run in parallel. If Inventory requires Pricing's output for business rules, they must run sequentially. Never reorder execution in ways that break correctness just to shrink numbers on a diagram.
 
-Một request có thể có nhiều đường: happy path, provider timeout, cache miss, throttled path hoặc failover. Hãy xác định đường nóng và các đường có khả năng tạo tail latency.
+A single request can follow multiple paths: happy path, provider timeout, cache miss, throttled path, or failover. Identify hot paths and paths prone to tail latency.
 
-## 5. Mô hình ngân sách độ trễ
+## 5. Latency Budget Models
 
-### 5.1. Chuỗi tuần tự
+### 5.1. Sequential Chains
 
-Với các bước nối tiếp trên một lần thực thi:
+For sequential steps within a single execution:
 
 \[
 T_{\mathrm{total}} =
@@ -139,26 +139,26 @@ T_{\mathrm{ingress}} + \sum_i T_i + T_{\mathrm{network}} +
 T_{\mathrm{response}}.
 \]
 
-Đây là phép cộng thời gian quan sát hoặc dự toán của **một lần thực thi**, không phải quy tắc cộng p99.
+This sums observed or budgeted times for **a single execution**, not a rule for adding p99s.
 
-Giả sử mục tiêu end-to-end là **500 ms**:
+Suppose an end-to-end target of **500 ms**:
 
-| Hạng mục | Ngân sách minh họa |
+| Item | Illustrative Budget |
 |---|---:|
-| Gateway và ingress | 25 ms |
-| Xử lý Order nội bộ | 40 ms |
+| Gateway and ingress | 25 ms |
+| Internal Order processing | 40 ms |
 | Pricing | 90 ms |
 | Inventory | 110 ms |
 | Payment | 170 ms |
 | Network, proxy, serialization | 35 ms |
-| Reserve cho biến động | 30 ms |
-| **Tổng tuần tự** | **500 ms** |
+| Variance reserve | 30 ms |
+| **Sequential total** | **500 ms** |
 
-Bảng này là phương án phân bổ, không tự động chứng minh p99 đạt 500 ms. Một sự kiện GC, quá tải connection pool hoặc lỗi mạng có thể làm các hạng mục vượt ngân sách. Thời gian dự phòng không được dùng làm “đệm ảo” cho kết quả trung bình quá lạc quan.
+This table is an allocation plan, not proof that p99 hits 500 ms. A GC pause, pool saturation, or network hiccup can push steps over budget. Reserves must never be used as "fake padding" for overly optimistic averages.
 
-### 5.2. Chuỗi có lời gọi song song
+### 5.2. Chains with Parallel Calls
 
-Khi Pricing và Inventory chạy song song và đều bắt buộc, thời gian đoạn fork/join gần với nhánh chậm hơn cộng chi phí điều phối:
+When Pricing and Inventory run concurrently and both are mandatory, the fork/join duration tracks the slower branch plus coordination overhead:
 
 \[
 T_{\mathrm{path}} \approx
@@ -167,54 +167,54 @@ T_{\mathrm{gateway}} + T_{\mathrm{order}} +
 T_{\mathrm{payment}} + T_{\mathrm{overhead}} + T_{\mathrm{reserve}}.
 \]
 
-Trong bảng ví dụ:
+Using the example table:
 
 \[
 25 + 40 + \max(90,110) +170+35+30 = 410\text{ ms}.
 \]
 
-So với 500 ms tuần tự, mô hình có thêm khoảng **90 ms** dư địa. Nhưng chạy song song thường tăng concurrency, connection và contention. Dư địa chỉ được chấp nhận sau khi đo under load và kiểm tra hai nhánh có phụ thuộc hạ tầng chung hay không.
+Compared to 500 ms sequential, this frees roughly **90 ms** of headroom. However, parallel execution increases concurrency, connections, and contention. Claim that headroom only after load testing and verifying whether the two branches share underlying infrastructure.
 
-### 5.3. Thành phần bất đồng bộ
+### 5.3. Asynchronous Components
 
-Nếu gửi email xác nhận không cần hoàn tất trước response, có thể xử lý qua queue. Khi đó latency của email không ở critical path của HTTP response, nhưng vẫn phải đo **business completion latency** và độ bền xử lý message. Không chuyển xác nhận payment sang async rồi gọi response “PENDING” là “đã thanh toán thành công” nếu hợp đồng ban đầu yêu cầu kết quả cuối cùng.
+If sending confirmation emails need not finish before responding, offload it to a queue. Email latency leaves the HTTP response's critical path, though you must still track **business completion latency** and message durability. Never move payment confirmation to async and call a `"PENDING"` response `"payment succeeded"` if the contract requires final confirmation.
 
-### 5.4. Cách chia ngân sách thực tế
+### 5.4. Practical Budget Allocation Steps
 
-1. Đo latency end-to-end theo từng journey/route và tải đại diện.
-2. Thu trace cho đường chậm; phân biệt xử lý CPU, pool wait, queue, TLS, network, DB, upstream.
-3. Tìm các thành phần trên critical path và phân phối thời gian của chúng.
-4. Dành phần reserve có lý do; không phân hết toàn bộ target vào thời gian trung bình.
-5. Định nghĩa deadline toàn tuyến và maximum timeout theo dependency.
-6. Kiểm chứng dưới tải cao, lỗi từng phần và sự cố hạ tầng.
-7. Đo lại sau thay đổi lớn về traffic, logic hoặc dependency.
+1. Measure end-to-end latency per journey/route under representative load.
+2. Capture traces on slow paths; separate CPU work, pool waits, queues, TLS, network, DB, and upstream delays.
+3. Identify components on the critical path and inspect their latency distributions.
+4. Keep an intentional reserve; never allocate 100% of the target to averages.
+5. Define end-to-end deadlines and per-dependency maximum timeout caps.
+6. Validate under high load, partial failures, and infrastructure faults.
+7. Re-measure after major traffic, logic, or dependency changes.
 
-### 5.5. Một ràng buộc xác suất bảo thủ
+### 5.5. A Conservative Probabilistic Bound
 
-Đối với một path tuần tự có các hạng mục \(T_i\), nếu chọn ngưỡng \(b_i\) thỏa:
+For a sequential path with components \(T_i\), if thresholds \(b_i\) are chosen such that:
 
 \[
 P(T_i>b_i)\leq \epsilon_i
-\quad\text{và}\quad
+\quad\text{and}\quad
 \sum_i\epsilon_i\leq\epsilon,
 \]
 
-thì theo bất đẳng thức hợp:
+then by the union bound:
 
 \[
 P\left(\sum_i T_i>\sum_i b_i\right)
 \leq \sum_i P(T_i>b_i)\leq\epsilon.
 \]
 
-Cách này **không cần giả định các thời gian độc lập**, nhưng có thể bảo thủ. Nó chỉ áp dụng đúng khi đã mô hình hóa các hạng mục cộng vào tổng trên path, bao gồm overhead. Với fork/join cần phân tích nhánh max. Trong mọi trường hợp, percentile end-to-end đo thực tế vẫn là nguồn xác nhận SLO.
+This approach **requires no independence assumptions**, though it can be conservative. It holds only when all additive terms on the path, including overhead, are modeled. Fork/join structures require analyzing the max branch. In all cases, empirically measured end-to-end percentiles remain the definitive SLO validation.
 
-## 6. Deadline toàn tuyến và timeout từng lời gọi
+## 6. End-to-End Deadlines and Per-Call Timeouts
 
-Deadline là **phần thời gian còn lại của tác vụ**, giảm dần qua các bước. Timeout từng call là một giới hạn nhỏ hơn deadline, phải tính đến công việc còn lại.
+A deadline represents the **remaining time budget for the task**, shrinking at every step. Each call timeout must be smaller than the remaining deadline, leaving time for subsequent work.
 
-Ví dụ Order chỉ còn 180 ms trước deadline nhưng gọi Payment với timeout 500 ms. Client có thể đã bỏ cuộc khi Payment vẫn giữ connection/thread và tiếp tục tạo side effect. Khi nhiều request như vậy xảy ra, tài nguyên bị chiếm lâu, gây lỗi dây chuyền.
+For example, Order has only 180 ms left before deadline yet calls Payment with a 500 ms timeout. The client may already have abandoned the request while Payment holds connections/threads and executes side effects. Under heavy load, held resources accumulate and trigger cascading failures.
 
-Một chính sách phân bổ:
+An allocation policy:
 
 ~~~text
 remaining = deadline - elapsed
@@ -229,16 +229,16 @@ if call_timeout <= 0:
     fail_fast_or_valid_fallback()
 ~~~
 
-**Các lưu ý triển khai:**
+**Implementation notes:**
 
-- Connect timeout, read timeout, idle timeout và overall request deadline là những khái niệm khác nhau. Read timeout được reset khi đọc thêm dữ liệu có thể khiến tổng thời gian vượt dự kiến.
-- Khi một call bị hủy, không được giả định downstream đã ngừng hoặc rollback side effect.
-- Dùng đồng hồ monotonic để đo thời gian trong một tiến trình. Không gửi timestamp dựa trên System.nanoTime của máy A sang máy B để so sánh trực tiếp.
-- Truyền **remaining budget** qua HTTP/RPC metadata nội bộ hoặc cơ chế deadline chuẩn của RPC; giới hạn theo maximum local policy.
-- Đừng cho caller bên ngoài tự đặt thời hạn vô hạn bằng một header không được kiểm soát.
-- Deadline phải bao gồm thời gian lấy connection, chờ pool, retry, backoff và serialization.
+- Connect timeout, read timeout, idle timeout, and overall request deadline are distinct concepts. Read timeouts that reset on each received chunk can let total duration exceed expectations.
+- When a call is cancelled, never assume downstream work stopped or rolled back side effects.
+- Use a monotonic clock to measure elapsed time within a process. Never transmit `System.nanoTime` values from host A to host B for direct comparison.
+- Propagate **remaining budget** via internal HTTP/RPC metadata or native RPC deadline mechanisms, bounded by local maximum policies.
+- Never let untrusted external callers impose unbounded deadlines via unchecked headers.
+- Deadlines must account for connection acquisition, pool wait, retries, backoff, and serialization.
 
-Ví dụ request ban đầu có deadline 500 ms. Khi đến Order, đã qua 70 ms nên còn 430 ms. Nếu còn cần 40 ms xử lý sau Payment và 30 ms reserve thì:
+Suppose an incoming request has a 500 ms deadline. Upon reaching Order, 70 ms has elapsed, leaving 430 ms. If 40 ms is needed after Payment and 30 ms is reserved:
 
 ~~~text
 remaining:           430 ms
@@ -250,202 +250,202 @@ Payment hard cap:    180 ms
 actual call timeout: min(360, 180) = 180 ms
 ~~~
 
-Không nên tự nâng hard cap từ 180 lên 360 chỉ vì còn thời gian; con số 180 có thể được chọn từ lịch sử latency hoặc chính sách bảo vệ provider.
+Never raise the hard cap from 180 to 360 simply because budget remains; 180 may have been chosen from latency baselines or provider-protection limits.
 
-## 7. Retry tiêu tốn cả thời gian và tài nguyên
+## 7. Retries Consume Both Time and Resources
 
-Retry có thể giúp vượt qua lỗi thoáng qua. Nhưng nó tạo thêm request, backoff và độ trễ. Với n lần thử và các khoảng đợi:
+Retries can recover from transient errors while adding requests, backoff delays, and latency. For `n` attempts and backoff intervals:
 
 \[
 T_{\mathrm{retry\ sequence}} =
 \sum_{i=1}^{n} T_{\mathrm{attempt},i} + \sum_j T_{\mathrm{backoff},j}.
 \]
 
-Phần này phải nằm **trong deadline toàn tác vụ**. Nếu còn 120 ms mà một lần thử thường mất 100 ms, thêm một retry 100 ms không thể đáp ứng deadline, còn tăng tải lúc upstream đã suy yếu.
+This sequence must fit **inside the overall task deadline**. With 120 ms remaining and a typical attempt taking 100 ms, launching another 100 ms retry cannot meet the deadline and piles load onto a weakened upstream.
 
-### Khuếch đại retry nhiều tầng
+### Multi-Layer Retry Amplification
 
-Nếu Gateway, Service A và Service B đều thực hiện tối đa **3 attempts** cho một thao tác, trường hợp xấu có thể tạo **3 × 3 × 3 = 27** lần gọi đến dependency cuối. Đây là dạng retry amplification.
+If Gateway, Service A, and Service B each permit up to **3 attempts** for one logical operation, worst-case execution generates **3 × 3 × 3 = 27** calls to the leaf dependency. This is retry amplification.
 
-Các quy tắc cần thiết:
+Essential rules:
 
-- Chỉ retry lỗi được hợp đồng xem là có thể phục hồi; không retry mọi 4xx, mọi timeout và mọi business error.
-- Chọn một lớp sở hữu retry chính, giới hạn tổng attempts, đồng thời có retry budget hoặc rate limiter.
-- Dùng exponential backoff có jitter; tránh request retry đồng loạt.
-- Mỗi attempt phải tính **remaining deadline** và phần reserve, không tự mở một deadline mới.
-- Với side effect, dùng idempotency key ổn định, deduplication hoặc phương thức tra cứu kết quả.
-- Quan sát attempts, retry reason, backoff, outcome và lưu lượng dư do retry.
+- Retry only errors classified by contract as recoverable; never blindly retry all 4xx, all timeouts, or business rejections.
+- Designate a primary retry-owning layer, cap total attempts, and enforce retry budgets or rate limits.
+- Use exponential backoff with jitter to avoid synchronized retry waves.
+- Each attempt must compute from **remaining deadline** and reserves rather than resetting a full timeout.
+- For side effects, require stable idempotency keys, deduplication, or outcome lookup APIs.
+- Instrument attempt counts, retry reasons, backoff waits, outcomes, and retry traffic overhead.
 
-### Ví dụ budget retry
+### Retry Budget Example
 
-Dependency Inventory còn tổng ngân sách 170 ms, per-attempt cap 70 ms, backoff tối thiểu 20 ms, giữ 20 ms cho bước sau. Lần đầu timeout ở 70 ms → còn 100 ms; trừ backoff 20 ms và phần dự phòng 20 ms → lần hai tối đa 60 ms. Nếu 60 ms không đủ khả năng hoàn thành có ý nghĩa, bỏ retry để tránh vừa tăng tải vừa chắc chắn lỡ deadline.
+Inventory has 170 ms total budget remaining, a 70 ms per-attempt cap, at least 20 ms backoff, and 20 ms reserved for downstream work. Attempt 1 times out at 70 ms → 100 ms left; subtract 20 ms backoff and 20 ms reserve → attempt 2 gets at most 60 ms. If 60 ms is too short for a meaningful completion, skip the retry rather than wasting load on a doomed call.
 
-**Timeout của một lệnh Payment không chứng minh thanh toán chưa xảy ra.** Provider có thể đã xử lý thành công nhưng response bị mất. Phải dùng idempotency, tra cứu trạng thái và reconciliation trước khi quyết định retry thao tác có tác dụng ghi.
+**A Payment command timeout does not prove payment did not happen.** The provider may have processed successfully while the response was lost. Use idempotency, status lookup, and reconciliation before deciding how to retry mutating writes.
 
-## 8. Mô hình độ sẵn sàng của chuỗi
+## 8. Chain Availability Models
 
-Với hành trình cần **tất cả** n thành phần và giả định chúng sẵn sàng **độc lập**, availability theo xác suất thành công:
+For a journey requiring **all** `n` components assuming **independent** availability:
 
 \[
 A_{\mathrm{chain}} = \prod_{i=1}^{n} A_i.
 \]
 
-Giả sử bốn dependency bắt buộc đều có availability 99,9% và độc lập:
+Suppose four mandatory dependencies each have 99.9% independent availability:
 
 \[
 A_{\mathrm{chain}} = 0.999^4 \approx 0.996006 = 99.6006\%.
 \]
 
-Dù mỗi thành phần đều đạt 99,9%, toàn hành trình chỉ khoảng 99,60% theo mô hình đó. Nếu quy đổi tương đương theo thời gian 30 ngày, mức không sẵn sàng khoảng 0,3994% là **172,5 phút**. Đây là minh họa toán học, không phải dự báo downtime của hệ thống thực.
+Even with every component at 99.9%, the full chain reaches only ~99.60% under that model. Converted over 30 days, ~0.3994% unavailability equals **172.5 minutes**. This is a mathematical illustration, not a real-world downtime forecast.
 
-### Suy ngược yêu cầu cho từng dependency
+### Deriving Requirements for Each Dependency
 
-Nếu n dependency độc lập, cùng availability \(a\), và mục tiêu toàn tuyến là \(A_{\mathrm{target}}\):
+If `n` independent dependencies share availability \(a\), and the end-to-end target is \(A_{\mathrm{target}}\):
 
 \[
 a \geq A_{\mathrm{target}}^{1/n}.
 \]
 
-Với SLO end-to-end 99,9% và bốn dependency bắt buộc, mỗi thành phần cần khoảng **99,975%** trong mô hình lý tưởng. Khi vận hành thực còn phải tính gateway, network, failure domains, khác biệt phân phối tải và phương pháp đo SLI.
+For a 99.9% end-to-end SLO across four mandatory dependencies, each needs roughly **99.975%** in an ideal model. Real operations must also include gateways, networks, failure domains, load distributions, and SLI measurement semantics.
 
-### Khi các dependency có tương quan
+### When Dependencies Are Correlated
 
-Trong Microservices, nhiều service cùng sử dụng database, DNS, cloud region, IAM, load balancer, service mesh hoặc cấu hình deployment. Tương quan lỗi phá giả định độc lập.
+In microservices, services frequently share databases, DNS, cloud regions, IAM, load balancers, service meshes, or deployment configs. Correlated failures break independence assumptions.
 
-Với hai thành phần:
+For two components:
 
 \[
 P(A\cap B) = P(A)\times P(B\mid A).
 \]
 
-Không biết xác suất có điều kiện thì không thể nhân SLA của các service một cách chắc chắn. Sự cố chung có thể làm các thành phần cùng sập và cùng phục hồi; xác suất end-to-end phải được **đo từ hành trình thực tế**, đồng thời kiểm kê các failure domain chung.
+Without knowing conditional failure probabilities, you cannot safely multiply service SLAs. Shared outages can knock out multiple components simultaneously; end-to-end probability must be **measured from actual journeys**, alongside auditing shared failure domains.
 
-### Dependency dạng AND, OR và fallback
+### AND, OR, and Fallback Dependencies
 
-- **AND:** tất cả bắt buộc. Một phần hỏng khiến toàn hành trình thất bại; trong mô hình độc lập có thể dùng tích availability.
-- **OR:** chỉ cần một đường độc lập phục vụ được đầy đủ. Với các đường thật sự độc lập, availability là \(1-\prod_i(1-A_i)\).
-- **Optional dependency:** Recommendation hỏng nhưng trang vẫn hiển thị đúng thông tin bắt buộc; có thể coi request xem trang thành công, đồng thời đo riêng chất lượng gợi ý.
-- **Fallback không hợp lệ:** dùng giá cache đã hết hạn để chốt thanh toán khi yêu cầu giá chính xác. Không tăng availability bằng kết quả sai.
+- **AND:** all required. Any failure fails the journey; under independence, availability multiplies.
+- **OR:** any single independent path suffices. For truly independent paths, availability is \(1-\prod_i(1-A_i)\).
+- **Optional dependency:** Recommendations fail yet the page renders core info accurately; count the page request as successful while tracking recommendation quality separately.
+- **Invalid fallback:** using an expired cached price to finalize checkout when exact pricing is mandated. Never inflate availability metrics with wrong results.
 
-SLA nhà cung cấp, SLO service và SLO hành trình có thể dùng mẫu số, kỳ đo hoặc điều kiện thành công khác nhau. Không cộng/nhân chúng mà bỏ qua định nghĩa.
+Vendor SLAs, service SLOs, and journey SLOs often use different denominators, windows, or success definitions. Never combine them without checking definitions.
 
-## 9. Error budget và tốc độ đốt ngân sách
+## 9. Error Budgets and Burn Rate
 
-Với availability SLO 99,9% trong 30 ngày:
+For a 99.9% availability SLO over 30 days:
 
 \[
 \text{Allowed error fraction}=1-0.999=0.001=0.1\%.
 \]
 
-Nếu trong kỳ có 10 triệu request hợp lệ, budget là **10.000 request không đạt**. Nếu định nghĩa đo availability theo thời gian, 0,1% của 30 ngày tương đương **43,2 phút**. Không coi hai con số có thể chuyển đổi trực tiếp khi traffic theo giờ biến động mạnh.
+With 10 million valid requests in the period, the budget is **10,000 failed requests**. For time-based availability, 0.1% of 30 days equals **43.2 minutes**. Never convert between request-based and time-based budgets directly when hourly traffic fluctuates sharply.
 
-**Burn rate** là tỷ lệ tiêu thụ so với mức lỗi được phép. Nếu SLO cho phép 0,1% lỗi, nhưng một cửa sổ có 0,5% lỗi, burn rate là **5×**. Cảnh báo nhiều cửa sổ giúp nhận biết sự cố đột ngột và suy giảm kéo dài. Error budget dùng để cân đối tốc độ phát triển và độ tin cậy: khi đốt quá nhanh, cần ưu tiên xử lý nguyên nhân, giảm rollout rủi ro cao hoặc tăng capacity phù hợp.
+**Burn rate** measures budget consumption relative to the permitted error rate. If the SLO permits 0.1% errors yet a window experiences 0.5% errors, burn rate is **5×**. Multi-window alerts catch both sudden spikes and slow sustained degradation. Error budgets balance feature velocity and reliability: rapid burn calls for fixing root causes, pausing risky rollouts, or adding capacity.
 
-Không nên tối ưu để “dùng hết” error budget. Mục đích của budget là hỗ trợ ra quyết định có chứng cứ.
+Do not optimize to "spend all" of an error budget. Budgets exist to guide evidence-based engineering decisions.
 
-## 10. Fan-out và tail latency
+## 10. Fan-Out and Tail Latency
 
-Khi một request đồng thời gọi n shard và **cần đủ tất cả**, thời gian hoàn tất gần với shard chậm nhất. Xác suất “có ít nhất một shard chậm/hỏng” tăng theo số nhánh.
+When a request concurrently fans out to `n` shards and **needs all of them**, completion tracks the slowest shard. The probability that "at least one shard is slow/failing" grows with branch count.
 
-Nếu mỗi shard độc lập đạt đúng hạn với xác suất 99%, toàn bộ 20 shard cùng đúng hạn với xác suất:
+If each independent shard meets its deadline with 99% probability, all 20 shards meet it with probability:
 
 \[
 0.99^{20}\approx81.79\%.
 \]
 
-Nếu mỗi shard có availability 99,9% và cả 20 bắt buộc, tỷ lệ tất cả sẵn sàng theo mô hình độc lập là:
+If each shard has 99.9% availability and all 20 are mandatory, joint availability under independence is:
 
 \[
 0.999^{20}\approx98.02\%.
 \]
 
-Đây là mô hình minh họa, không thay thế measurement của fan-out thực tế. Các shard thường có chung broker, database, network và điều kiện tải.
+This is an illustrative model, not a substitute for measuring real fan-outs. Shards often share brokers, databases, networks, and load spikes.
 
-Cách giảm rủi ro:
+Risk-reduction techniques:
 
-1. Batch hoặc gộp các thao tác để giảm số call trên hot path.
-2. Dùng cache/read model nếu yêu cầu consistency cho phép.
-3. Cho phép partial result với điều kiện nghiệp vụ và nhãn dữ liệu thiếu rõ ràng.
-4. Giới hạn fan-out concurrency; không cho số request con tăng vô hạn.
-5. Áp deadline cho cả fork/join và từng nhánh, bỏ kết quả không còn giá trị khi hết hạn.
-6. Cân nhắc hedged reads có kiểm soát khi an toàn và có số liệu chứng minh giảm tail latency hơn chi phí tải bổ sung.
-7. Theo dõi slowest branch, số nhánh lỗi, tỷ lệ kết quả thiếu và mức tải downstream.
+1. Batch or consolidate operations to reduce hot-path calls.
+2. Use caches/read models where consistency allows.
+3. Permit partial results when business rules allow, with clear missing-data indicators.
+4. Cap fan-out concurrency; avoid unbounded child requests.
+5. Enforce deadlines on both the fork/join and individual branches, discarding expired results.
+6. Consider controlled hedged reads where safe and proven to reduce tail latency more than their extra load cost.
+7. Monitor slowest branch latency, failed branch counts, partial-result rates, and downstream load.
 
-Khi chỉ một nhánh lỗi, retry toàn bộ 20 nhánh có thể khuếch đại tải mạnh. Nên thiết kế retry theo điều kiện và scope cần thiết.
+When one branch fails, retrying all 20 branches amplifies load heavily. Scope retries narrowly and conditionally.
 
-## 11. Các cơ chế chặn cascading failure
+## 11. Mechanisms to Prevent Cascading Failures
 
 ### Timeout
 
-Timeout ngăn chờ vô hạn nhưng phải phù hợp phân phối latency, SLO và deadline. Timeout quá ngắn gây false timeout và retry storm; quá dài giữ thread/connection và làm lỡ deadline toàn tuyến.
+Timeouts bound waiting, yet must match latency distributions, SLOs, and deadlines. Too short causes false timeouts and retry storms; too long pins threads/connections and blows end-to-end deadlines.
 
-### Circuit breaker
+### Circuit Breaker
 
-Khi dependency hỏng nhiều hoặc phản hồi quá chậm, breaker có thể tạm ngừng gửi call, fail fast hoặc kích hoạt fallback. Nó cần window, threshold, half-open và telemetry rõ. Với dependency bắt buộc, fail fast vẫn là thất bại nghiệp vụ; giá trị của breaker là bảo vệ tài nguyên và giảm tác động dây chuyền.
+When a dependency fails frequently or slows severely, breakers temporarily halt calls, fail fast, or trigger fallbacks. They need clear windows, thresholds, half-open probing, and telemetry. For mandatory dependencies, failing fast is still a business failure; the breaker's value is protecting local resources and limiting chain reactions.
 
 ### Bulkhead
 
-Tách hoặc giới hạn concurrency cho từng dependency, tránh một provider chậm làm cạn toàn bộ connection pool, thread hay queue. Một ứng dụng CPU thấp vẫn có thể không phục vụ được request nếu tất cả connection đều đang chờ một API bị treo.
+Isolate or cap concurrency per dependency so one slow provider cannot exhaust all connection pools, threads, or queues. A low-CPU app can still go completely down if every connection hangs on one wedged API.
 
-### Backpressure và load shedding
+### Backpressure and Load Shedding
 
-Khi tốc độ đến vượt năng lực xử lý, nên giới hạn queue, truyền tín hiệu giảm tải hoặc từ chối có kiểm soát, thay vì nhận vô hạn rồi timeout mọi request. Những request đã hết deadline trong queue không nên tiếp tục tiêu tốn tài nguyên.
+When intake rate exceeds capacity, bound queues, propagate backpressure, or shed load deliberately rather than queuing unboundedly until every request times out. Requests whose deadlines already expired in the queue should be dropped before wasting compute.
 
 ### Cache
 
-Cache giảm latency và có thể giảm số dependency sync. Cần xác định TTL, invalidation, protection against stampede, mức chấp nhận stale data và quyền truy cập. Stale-while-revalidate phù hợp một số read path, nhưng không phải chính sách mặc định cho thanh toán và ghi số dư.
+Caches cut latency and synchronous calls. Define TTLs, invalidation, stampede protection, staleness tolerance, and authorization. Stale-while-revalidate fits select read paths, never default payment or balance mutations.
 
 ### Failover
 
-Đường dự phòng chỉ có tác dụng khi đủ capacity, có dữ liệu phù hợp và thật sự khác failure domain. Hai replica cùng zone dùng chung DB không bảo đảm độc lập khi DB hoặc zone hỏng. Failover cũng tiêu thụ thời gian, cần có budget riêng trong deadline.
+Backup paths work only with sufficient capacity, consistent data, and truly separate failure domains. Two replicas in the same zone sharing one DB provide zero isolation when that DB or zone fails. Failover itself takes time and requires budget inside deadlines.
 
-## 12. Queueing, pool wait và độ trễ dưới tải
+## 12. Queueing, Pool Waits, and Latency Under Load
 
-Một service có xử lý thuần 20 ms nhưng phải chờ connection pool 300 ms sẽ có latency lớn hơn 300 ms. Khi tải tiến gần năng lực phục vụ, queue wait có thể tăng nhanh và p99 xấu đi dù code không thay đổi.
+A service with 20 ms pure processing time waiting 300 ms for a connection pool exceeds 300 ms latency. As load nears saturation, queue waits grow non-linearly and p99 degrades without any code changes.
 
-Trong trạng thái ổn định, định luật Little:
+In steady state, Little's Law states:
 
 \[
 L=\lambda W,
 \]
 
-với \(L\) là số công việc trung bình trong hệ thống, \(\lambda\) là throughput trung bình và \(W\) là thời gian trung bình trong hệ thống. Ví dụ 200 request/s với thời gian trung bình 0,25 s ứng với khoảng **50 request đồng thời** trung bình dưới các giả định phù hợp.
+where \(L\) is average in-flight work, \(\lambda\) is average throughput, and \(W\) is average time in the system. For example, 200 req/s at 0.25 s average latency corresponds to roughly **50 concurrent requests** on average under steady assumptions.
 
-Định luật này không tự tính được p99 hoặc capacity cần thiết trước burst. Hãy đo:
+This law alone cannot predict p99 or burst sizing. Always measure:
 
-- Queue wait và queue depth tại ingress, executor, broker.
-- Thời gian lấy connection, connect, TLS, server processing, serialization và response transfer.
-- In-flight request, số connection đang dùng/chờ, retry concurrency.
-- CPU, memory, GC, lock contention và I/O saturation.
-- Hit ratio của cache, giới hạn tài nguyên và autoscaling.
-- Độ trễ cao nhất của fan-out trong lúc tải tăng.
+- Queue wait and queue depth at ingress, executors, and brokers.
+- Connection acquisition, connect, TLS, server processing, serialization, and transfer times.
+- In-flight requests, active/waiting pool connections, and retry concurrency.
+- CPU, memory, GC, lock contention, and I/O saturation.
+- Cache hit ratios, resource limits, and autoscaling lag.
+- Slowest-branch latency during fan-out load ramps.
 
-Đừng chỉ tăng timeout để che một pool đang bão hòa. Nếu 250 ms bị tiêu ở pool wait và 30 ms ở database, tối ưu một câu SQL thêm 5 ms không xử lý nguyên nhân chính.
+Never merely raise timeouts to mask a saturated pool. If 250 ms goes to pool waits and 30 ms to the database, shaving 5 ms off an SQL query misses the root bottleneck.
 
-## 13. Đồng bộ, bất đồng bộ và ranh giới consistency
+## 13. Sync, Async, and Consistency Boundaries
 
-| Cách giao tiếp | Latency | Availability và trade-off |
+| Communication Pattern | Latency | Availability and Trade-Offs |
 |---|---|---|
-| HTTP/gRPC đồng bộ | Caller chờ; nằm trên critical path | Dependency có thể là điều kiện bắt buộc của request |
-| Queue/event lưu bền | API có thể trả ACCEPTED/PENDING sớm | Cần idempotency, lag SLO, retry, DLQ/reconciliation |
-| Cache/read model | Giảm RPC đồng bộ lúc đọc | Dữ liệu có thể cũ, cần hợp đồng freshness |
-| Materialized view | Đọc nhanh | Pipeline cập nhật có thể trễ hoặc lỗi |
-| Failover replica | Thêm đường đáp ứng | Cần independent failure domain và kiểm soát consistency |
-| Fire-and-forget không xác nhận | Response ngắn nhưng không chứng minh tác vụ đã nhận | Có nguy cơ mất công việc; không phù hợp side effect cần bảo đảm |
+| Synchronous HTTP/gRPC | Caller waits; sits on critical path | Dependency may become a hard prerequisite for the request |
+| Durable queue / events | API can return `ACCEPTED`/`PENDING` early | Needs idempotency, lag SLOs, retries, DLQ/reconciliation |
+| Cache / read model | Eliminates synchronous read RPCs | Data may lag; requires freshness contracts |
+| Materialized view | Fast reads | Update pipeline can lag or fail |
+| Failover replica | Backup serving path | Needs independent failure domain and consistency controls |
+| Fire-and-forget without confirmation | Fast return, zero guarantee work was received | Risks silent work loss; unfit for required side effects |
 
-Phân biệt **request acceptance latency** và **business completion latency**. Ví dụ nhận đơn mất 120 ms rồi trả PENDING, nhưng hoàn tất thanh toán mất 3 giây. Không thể công bố “thanh toán hoàn tất trong 120 ms”. Cần SLO riêng cho thời gian nhận yêu cầu, thời gian hoàn tất, queue age, kết quả thất bại và đối soát.
+Distinguish **request acceptance latency** from **business completion latency**. Accepting an order in 120 ms with `PENDING` while payment finishes in 3 seconds cannot be advertised as "payment completes in 120 ms". Define separate SLOs for intake, completion, queue age, failure outcomes, and reconciliation.
 
-Không chuyển một dependency bắt buộc thành optional chỉ bằng cách bỏ qua response nếu điều đó làm mất tính đúng đắn nghiệp vụ.
+Never downgrade a mandatory dependency to optional merely by ignoring its response if doing so breaks business correctness.
 
-## 14. Trạng thái chưa xác định khi request timeout
+## 14. Indeterminate States When Requests Time Out
 
-Đối với thao tác có side effect, kết quả có thể là:
+For operations with side effects, outcomes fall into three states:
 
-1. **CONFIRMED_SUCCESS:** chắc chắn giao dịch đã thành công.
-2. **CONFIRMED_FAILURE:** chắc chắn giao dịch không thực hiện theo hợp đồng.
-3. **UNKNOWN/PENDING:** mất response hoặc timeout nên chưa biết side effect đã xảy ra hay chưa.
+1. **`CONFIRMED_SUCCESS`:** transaction definitively succeeded.
+2. **`CONFIRMED_FAILURE`:** transaction definitively did not execute per contract.
+3. **`UNKNOWN`/`PENDING`:** response lost or timed out, so whether the side effect occurred is unknown.
 
-Ví dụ:
+Example:
 
 ~~~text
 POST /payments
@@ -456,13 +456,13 @@ Response is lost on the network.
 Caller times out.
 ~~~
 
-Caller không được tự hiểu timeout thành PAYMENT_FAILED và tạo một payment khác ngay. Hệ thống cần stable idempotency key, API tra cứu trạng thái, reconciliation, log theo business operation ID, retry có điều kiện và cơ chế cập nhật trạng thái cho người dùng.
+The caller must never treat timeout as `PAYMENT_FAILED` and immediately create a separate payment. Systems need stable idempotency keys, status-query APIs, reconciliation, business-operation-ID logging, conditional retries, and user-facing state updates.
 
-**Độ sẵn sàng đo bằng phản hồi nhanh nhưng sai dữ liệu là độ sẵn sàng giả.** Không sử dụng fallback để che unknown result của tài chính, đặt chỗ, tồn kho hoặc side effect quan trọng nếu không có hợp đồng nghiệp vụ rõ ràng.
+**Availability measured by fast wrong answers is fake availability.** Never use fallbacks to mask indeterminate outcomes on money, bookings, inventory, or critical side effects without an explicit business contract.
 
-## 15. Ví dụ Java: tính remaining deadline trong tiến trình
+## 15. Java Example: Computing Remaining Deadline In-Process
 
-Đoạn code dưới đây minh họa ngân sách thời gian trong **một tiến trình Java**, tách khỏi HTTP client và framework cụ thể.
+The snippet below tracks time budgets within **a single Java process**, decoupled from specific HTTP clients or frameworks.
 
 ~~~java
 import java.time.Duration;
@@ -501,7 +501,7 @@ public final class RequestDeadline {
 }
 ~~~
 
-Cách dùng:
+Usage:
 
 ~~~java
 RequestDeadline deadline =
@@ -517,15 +517,15 @@ PaymentResult result =
         paymentClient.authorize(command, paymentCallBudget);
 ~~~
 
-**Giới hạn của ví dụ:**
+**Example limitations:**
 
-- Tạo một Duration chưa đủ để áp timeout; HTTP/RPC client phải thực thi deadline đúng ở tầng kết nối, yêu cầu và hủy.
-- System.nanoTime phù hợp đo elapsed time trong cùng tiến trình, không phải timestamp tuyệt đối truyền qua nhiều máy.
-- Không tự động giải quyết cancellation, retry, queue wait, idempotency hoặc phân biệt unknown outcome.
-- Một production abstraction cần gắn trace/correlation ID, error classification và giới hạn cấu hình theo endpoint.
-- Server mới nhận request phải tính remaining budget hợp lý; không được tự cấp lại 500 ms từ đầu.
+- Constructing a `Duration` does not enforce timeouts; HTTP/RPC clients must enforce deadlines at connect, request, and cancel layers.
+- `System.nanoTime` measures elapsed time within one process, not an absolute timestamp transferable across machines.
+- Does not by itself solve cancellation, retries, queue waits, idempotency, or unknown outcomes.
+- Production abstractions need trace/correlation IDs, error classification, and endpoint-level configuration caps.
+- Downstream servers receiving a request must honor propagated remaining budgets rather than granting a fresh 500 ms.
 
-### Pseudocode retry theo remaining budget
+### Pseudocode for Remaining-Budget Retries
 
 ~~~text
 for attempt in 1..MAX_ATTEMPTS:
@@ -550,28 +550,28 @@ for attempt in 1..MAX_ATTEMPTS:
     sleep(backoff)
 ~~~
 
-Retry chỉ có ý nghĩa nếu thao tác được phép thử lại và attempt tiếp theo còn khả năng hoàn thành trước deadline. Với Payment timeout cần kiểm tra trạng thái giao dịch thay vì retry mù.
+Retries only make sense when the operation is safe to repeat and the next attempt can plausibly finish before the deadline. On Payment timeouts, query status instead of retrying blindly.
 
-## 16. Quan sát ngân sách bằng metrics và tracing
+## 16. Observing Budgets via Metrics and Tracing
 
-Một dashboard CPU không cho biết ngân sách bị tiêu ở đâu. Cần kết nối luồng request với service, pool, database, broker, upstream.
+A CPU dashboard will not tell you where time budgets are spent. Connect request flows across services, pools, databases, brokers, and upstreams.
 
-| Metric hoặc tín hiệu | Ý nghĩa |
+| Metric or Signal | Meaning |
 |---|---|
-| End-to-end duration histogram | Đo latency SLI và p95/p99 |
-| Request success/error fraction | Đo availability SLI theo hợp đồng |
-| Downstream call duration | Tìm dependency tiêu tốn ngân sách |
-| Timeout, cancellation, deadline exceeded | Phát hiện call vượt giới hạn |
-| Retry attempts, backoff, result | Kiểm soát amplification |
-| In-flight request, queue depth/wait | Phát hiện overload hoặc saturation |
-| Connection pool wait | Phân biệt chờ resource với latency downstream |
-| Circuit breaker open/half-open | Nhận diện fail fast và phục hồi |
-| Cache hit/miss | Phân tích đường chạy khác nhau |
-| Fan-out slowest branch | Tìm nhánh chi phối critical path |
-| Partial/degraded response | Tách success đầy đủ và giảm cấp |
-| Message queue lag, oldest age | Đo business completion latency |
+| End-to-end duration histogram | Measures latency SLI and p95/p99 |
+| Request success/error fraction | Measures contractual availability SLI |
+| Downstream call duration | Identifies dependencies consuming budget |
+| Timeouts, cancellations, deadline exceeded | Detects calls breaching limits |
+| Retry attempts, backoff, outcomes | Controls retry amplification |
+| In-flight requests, queue depth/wait | Detects overload or saturation |
+| Connection pool wait | Distinguishes resource waits from downstream latency |
+| Circuit breaker open/half-open | Identifies fail-fast and recovery phases |
+| Cache hit/miss | Segments differing execution paths |
+| Fan-out slowest branch | Reveals the branch dominating critical path |
+| Partial/degraded responses | Separates full success from degraded results |
+| Message queue lag, oldest age | Measures business completion latency |
 
-Trace có span cho gateway, gọi service, chờ pool, DB, broker và upstream sẽ giúp tìm critical path. Ví dụ:
+Traces with spans for gateway, service calls, pool waits, DB queries, brokers, and upstreams pinpoint the critical path. Example:
 
 ~~~text
 checkout.request                  484 ms
@@ -585,15 +585,15 @@ checkout.request                  484 ms
   response.write                   19 ms
 ~~~
 
-Nếu Inventory mất 155 ms nhưng DB thực xử lý 30 ms và pool wait 98 ms, nguyên nhân chính có thể là contention hoặc pool saturation. Tăng timeout cho DB không giải quyết bottleneck.
+If Inventory takes 155 ms while actual DB work is 30 ms and pool wait is 98 ms, the culprit is contention or pool saturation. Raising the DB query timeout will not fix that bottleneck.
 
-Cần lấy mẫu trace phù hợp để kiểm soát chi phí và dữ liệu nhạy cảm. Đừng dùng tập trace được sample không đại diện để suy ra chính xác tỷ lệ lỗi hay p99; SLI cần nguồn metrics và mẫu số đáng tin cậy.
+Sample traces appropriately to manage overhead and sensitive data. Never extrapolate exact error rates or p99 from biased trace samples; SLIs require reliable metrics and denominators.
 
-## 17. Kịch bản thiết kế end-to-end: checkout 500 ms
+## 17. End-to-End Design Scenario: 500 ms Checkout
 
-Giả sử hệ thống có mục tiêu request checkout **p99 không quá 500 ms** và availability SLO **99,9%**. Có hai phương án.
+Suppose checkout targets **p99 <= 500 ms** and **99.9%** availability SLO. Two options:
 
-### Phương án A: tuần tự
+### Option A: Sequential
 
 ~~~text
 Gateway 25
@@ -607,9 +607,9 @@ Reserve 30
 Total budget 500 ms
 ~~~
 
-Phương án này dùng hết ngân sách dự toán ngoài reserve. Nếu một dependency phải retry hoặc pool wait cao, khả năng lỡ deadline tăng.
+This consumes the entire planned budget outside reserve. If any dependency needs a retry or hits pool wait, missing the deadline becomes likely.
 
-### Phương án B: Pricing và Inventory song song
+### Option B: Pricing and Inventory in Parallel
 
 ~~~text
 Gateway 25
@@ -622,78 +622,78 @@ Reserve 30
 Critical path budget 410 ms
 ~~~
 
-Theo dự toán có 90 ms dư địa so với 500 ms. Tuy nhiên số liệu của từng bước phải được đo ở cùng bối cảnh tải, và phải kiểm tra shared DB contention khi tăng concurrency.
+Budgeting yields 90 ms of margin under 500 ms. However, each step's figures must be measured under the exact same load context, and shared DB contention under higher concurrency must be verified.
 
-### Phân tích availability
+### Availability Analysis
 
-Nếu trên một đường bắt buộc có bốn thành phần với availability 99,9% và giả định độc lập, toàn đường chỉ khoảng 99,6006%. Do đó “tất cả service đều đạt 99,9%” không bảo đảm checkout đạt 99,9%.
+With four mandatory components at 99.9% assuming independence, the path reaches only ~99.6006%. Thus "every service achieves 99.9%" does not ensure checkout achieves 99.9%.
 
-Có thể cải thiện bằng cách: giảm dependency bắt buộc, tăng khả năng sẵn sàng của những thành phần trọng yếu, cache/fallback hợp lệ, failover thật sự độc lập hoặc xử lý bất đồng bộ theo hợp đồng mới. Mọi thay đổi đều cần đo end-to-end SLI.
+Improvements include reducing mandatory dependencies, hardening critical components, adding valid caches/fallbacks, creating truly independent failovers, or moving steps async under an explicit contract. Every change must be verified via end-to-end SLIs.
 
-### Quyết định khi Payment timeout
+### Decision on Payment Timeout
 
-Nếu Payment nhận lệnh nhưng mất response, hệ thống trả kết quả theo hợp đồng PENDING/UNKNOWN, tạo hoặc sử dụng stable operation ID để tra cứu và đối soát. Không tự xác nhận FAILED nếu không chắc chắn, cũng không tính PENDING thành thanh toán thành công. Phân biệt kết quả trả về cho người dùng với trạng thái cuối của giao dịch.
+If Payment receives the command and loses the response, the system returns `PENDING`/`UNKNOWN` per contract and uses a stable operation ID for lookup and reconciliation. Never assert `FAILED` when uncertain, and never count `PENDING` as payment succeeded. Separate user-facing interim status from final transaction state.
 
-## 18. Kiểm thử dưới tải và lỗi từng phần
+## 18. Testing Under Load and Partial Failures
 
-**Baseline:** đo p50/p95/p99, throughput, error rate, queue, pool, retry, cache hit, resource usage trong tải đại diện. Ghi version, cấu hình, loại request và thời điểm để so sánh công bằng.
+**Baseline:** measure p50/p95/p99, throughput, error rates, queues, pools, retries, cache hits, and resource utilization under representative load. Record versions, configs, request types, and timestamps for fair comparisons.
 
-**Dependency chậm:** tăng latency có kiểm soát ở một dependency trong môi trường thử. Quan sát deadline propagation, số request còn chờ sau khi client bỏ cuộc, retry traffic, circuit breaker và tác động lên endpoint khác.
+**Slow dependency:** inject controlled latency into one dependency in staging. Observe deadline propagation, orphaned work continuing after clients give up, retry traffic, circuit breakers, and cross-endpoint blast radius.
 
-**Dependency mất hoàn toàn:** mô phỏng unavailable, kiểm tra mandatory/optional classification, fallback hợp lệ, thời gian fail fast, khả năng phục hồi và mức tiêu thụ error budget.
+**Totally unavailable dependency:** simulate outage; test mandatory/optional classification, valid fallbacks, fail-fast latency, recovery behavior, and error budget burn.
 
-**Pool saturation:** tạo tải tăng dần để xem queue wait, max in-flight và quá tải có lan sang service khác không. Giới hạn concurrency và load shedding trước khi hàng đợi trở nên vô hạn.
+**Pool saturation:** ramp load to observe pool waits, max in-flight counts, and whether saturation spills over to other services. Enforce concurrency limits and load shedding before queues grow unbounded.
 
-**Fan-out:** tăng số branch/shard, đo slowest branch và tỷ lệ partial result; kiểm tra có lỡ SLO vì một nhánh chậm không.
+**Fan-out:** increase branch/shard counts, measure slowest branch and partial-result rates, and verify whether one slow shard breaks SLOs.
 
-**Timeout có side effect:** giả lập provider xử lý thanh toán thành công nhưng chặn response. Kiểm tra idempotency, trạng thái PENDING, tra cứu và reconciliation.
+**Timeout with side effects:** simulate a provider committing payment while dropping the response. Verify idempotency, `PENDING` states, status lookups, and reconciliation.
 
-**Failover:** thử mất zone/replica trong môi trường an toàn, kiểm tra đường dự phòng có đủ capacity, chính sách dữ liệu và thời gian chuyển đổi nằm trong budget không.
+**Failover:** simulate zone/replica loss safely; verify backup capacity, data consistency policy, and failover duration stay within budget.
 
-Thí nghiệm cần giả thuyết, phạm vi kiểm soát, điều kiện dừng, telemetry và tiêu chí so với SLO. Không nhất thiết gây lỗi trong production để học những giới hạn của thiết kế.
+Experiments need hypotheses, blast-radius controls, abort criteria, telemetry, and SLO pass/fail checks. You do not have to break production to learn your design's limits.
 
-## 19. Các lỗi thường gặp khi xây dựng ngân sách
+## 19. Common Mistakes When Building Budgets
 
-1. **Cộng p99 từng bước để ra p99 toàn tuyến.** Percentile không cộng tuyến tính; đo toàn tuyến.
-2. **Đặt mọi timeout bằng deadline ngoài cùng.** Chuỗi gọi có thể vượt mục tiêu nhiều lần.
-3. **Cho mỗi layer retry riêng.** Một request sinh nhiều call cấp số nhân.
-4. **Retry lệnh ghi sau timeout mà không có idempotency.** Có thể tạo giao dịch trùng.
-5. **Nhân SLA của toàn bộ service trong hệ thống.** Chỉ dependency bắt buộc trên hành trình, với giả định xác suất phù hợp, mới tham gia mô hình.
-6. **Tin replica luôn độc lập.** Shared region/DB/IAM vẫn có thể hỏng cùng nhau.
-7. **Chỉ đếm HTTP 200.** Response quá hạn hoặc kết quả nghiệp vụ sai cũng có thể là lỗi.
-8. **Đưa Payment sang queue rồi gọi ACCEPTED là thanh toán thành công.** Phải đo business completion riêng.
-9. **Chỉ đo CPU mà bỏ qua pool wait.** Thời gian chờ tài nguyên thường chi phối tail latency.
-10. **Không để reserve.** Một biến động nhỏ khiến request vượt SLO.
-11. **Không phân biệt optional và mandatory.** Dịch vụ phụ có thể làm hỏng nghiệp vụ chính không cần thiết.
-12. **Chỉ có SLO từng service.** Người dùng đánh giá hành trình, không đánh giá sơ đồ service.
-13. **Không xét traffic theo vùng/giờ.** Một outage nhỏ lúc cao điểm có thể gây rất nhiều request lỗi.
-14. **Không diễn tập recovery.** Failover và rollback chưa kiểm chứng chỉ là giả thuyết.
+1. **Summing per-step p99s to get end-to-end p99.** Percentiles are non-additive; measure end-to-end.
+2. **Setting every timeout equal to the outer deadline.** Call chains can overrun the target multiple times over.
+3. **Letting every layer retry independently.** One request explodes into exponential calls.
+4. **Retrying mutating writes after timeouts without idempotency.** Causes duplicate transactions.
+5. **Multiplying SLAs of every service in the system.** Only mandatory dependencies along the journey enter the model under valid probability assumptions.
+6. **Assuming replicas are always independent.** Shared regions/DBs/IAM still fail together.
+7. **Counting only HTTP 200.** Late responses or wrong business results still violate contracts.
+8. **Queuing Payment and calling `ACCEPTED` a completed payment.** Track business completion separately.
+9. **Measuring only CPU while ignoring pool waits.** Resource wait times frequently dominate tail latency.
+10. **Omitting reserves.** Tiny variance immediately breaks SLOs.
+11. **Failing to separate optional from mandatory dependencies.** Auxiliary services unnecessarily break core workflows.
+12. **Having only per-service SLOs.** Users experience journeys, not architecture boxes.
+13. **Ignoring regional/hourly traffic spikes.** A brief outage at peak volume burns huge error budgets.
+14. **Skipping recovery drills.** Untested failovers and rollbacks are mere hypotheses.
 
-## 20. Mẫu tài liệu ngân sách có thể áp dụng
+## 20. Applicable Budget Document Template
 
-| Hạng mục | Cần điền |
+| Field | What to Specify |
 |---|---|
-| Journey/endpoint | checkout.confirm |
-| Product owner / tech owner | Người quyết định nghiệp vụ và triển khai |
-| Latency SLO | Tỷ lệ, ngưỡng, kỳ đo, phạm vi request |
-| Availability SLO | Định nghĩa thành công và error budget |
-| Critical path | Bản đồ dependency theo điều kiện |
-| Các hạng mục thời gian | Ngân sách từng bước, overhead, reserve |
-| Deadline/timeout | Propagation, per-call cap, cancellation |
-| Retry | Layer chủ trì, attempts, backoff, idempotency |
-| Mandatory dependency | Service nào phải có kết quả |
-| Optional dependency | Fallback và degraded result được chấp thuận |
-| Failure domain | Shared DB, region, provider, IAM |
-| Baseline | Histogram SLI, trace, error, queue/pool wait |
-| Rủi ro cần đóng | Nguyên nhân, owner, mốc hoàn tất |
-| Ngày đánh giá lại | Sau pilot, sau thay đổi tải hoặc dependency |
+| Journey/endpoint | `checkout.confirm` |
+| Product owner / tech owner | Business and engineering decision owners |
+| Latency SLO | Percentile, threshold, window, request scope |
+| Availability SLO | Success definition and error budget |
+| Critical path | Conditional dependency map |
+| Time breakdown | Per-step budgets, overhead, reserve |
+| Deadlines/timeouts | Propagation, per-call caps, cancellation |
+| Retries | Owning layer, attempts, backoff, idempotency |
+| Mandatory dependencies | Services whose outcomes are required |
+| Optional dependencies | Acceptable fallbacks and degraded outputs |
+| Failure domains | Shared DBs, regions, providers, IAM |
+| Baseline | SLI histograms, traces, errors, queue/pool waits |
+| Open risks | Root cause, owner, target mitigation date |
+| Review date | Post-pilot, after major traffic or dependency shifts |
 
-Ví dụ ngắn:
+Short example:
 
 ~~~text
 Journey: checkout.confirm
 SLO latency: 99% <= 500 ms
-SLO availability: 99.9% request hợp lệ thành công
+SLO availability: 99.9% valid requests succeed
 Critical path:
   Gateway 25 ms
   Order 40 ms
@@ -710,75 +710,75 @@ Verification:
   Business correctness and Payment unknown-state rate
 ~~~
 
-Dùng ADR hoặc tài liệu thiết kế có version, để thay đổi timeout và số lần retry không diễn ra ngẫu nhiên ở từng repository.
+Use versioned ADRs or design docs so timeout and retry tweaks do not drift arbitrarily across repositories.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Exercise
 
-**Đề bài:** một API Aggregation có deadline 300 ms. Gateway mất 20 ms; logic đầu 30 ms; sau fork/join cần 25 ms; network overhead 15 ms; reserve 30 ms. API gọi song song A và B, cả hai bắt buộc. A dự kiến 80 ms; B dự kiến 120 ms. Availability A và B đều 99,95%, giả định độc lập; tạm bỏ qua lỗi của các thành phần khác.
+**Problem:** An aggregation API has a 300 ms deadline. Gateway takes 20 ms; initial logic 30 ms; post-fork/join work 25 ms; network overhead 15 ms; reserve 30 ms. The API calls A and B in parallel, both mandatory. A is budgeted 80 ms; B is budgeted 120 ms. Both A and B have 99.95% availability, assumed independent; ignore failures of other components for now.
 
-**Câu 1: fan-out còn bao nhiêu thời gian?**
+**Question 1: How much time remains for the fan-out?**
 
 \[
 300 - 20 - 30 - 25 - 15 - 30 = 180\text{ ms}.
 \]
 
-Hai nhánh chạy song song, thời gian dự toán là max(80,120)=120 ms nên còn 60 ms trong budget của đoạn fan-out. Nếu gọi tuần tự, tổng 200 ms và vượt 20 ms. Đây là dự toán, phải đo tại tải thực tế.
+Since both run in parallel, budgeted time is `max(80,120)=120 ms`, leaving 60 ms headroom inside the fan-out budget. If run sequentially, total is 200 ms, exceeding the budget by 20 ms. These are estimates and must be measured under real load.
 
-**Câu 2: availability của hành trình?**
+**Question 2: What is the journey's availability?**
 
 \[
 A = 0.9995^2 = 0.99900025 \approx 99.900025\%.
 \]
 
-Tuyến chỉ vừa sát 99,9% theo mô hình lý tưởng, chưa tính gateway, aggregation, network và lỗi chung. Cần đo actual end-to-end SLI trước khi kết luận đạt.
+The path barely clears 99.9% even in an ideal model before factoring in gateway, aggregation, network, and correlated failures. Measure actual end-to-end SLIs before declaring the target met.
 
-**Câu 3: B timeout ở 150 ms?**
+**Question 3: B times out at 150 ms?**
 
-Vì B bắt buộc, không được trả thành công đầy đủ khi thiếu B. Có thể fail fast và trả kết quả đúng hợp đồng; tránh tiếp tục chờ đến deadline 300 ms nếu biết chắc không còn khả năng thành công. Nếu B được Product chấp nhận là optional, có thể trả partial result nhưng phải nêu rõ độ thiếu hụt.
+Because B is mandatory, you must not return full success without B. Fail fast and return a contract-compliant error rather than waiting all the way to 300 ms once success is impossible. If Product accepts B as optional, return a partial result clearly disclosing what is missing.
 
-**Câu 4: A và B dùng chung database?**
+**Question 4: A and B share the same database?**
 
-Giả định availability độc lập không còn đủ tin cậy. Parallel calls có thể tăng pool wait và lock contention. Cần đo dưới tải, phân tích shared failure domain, và cân nhắc giảm dependency hoặc điều chỉnh concurrency.
+Independent availability no longer holds reliably. Parallel calls can spike pool waits and lock contention. Load-test, audit shared failure domains, and consider consolidating dependencies or tuning concurrency.
 
-**Câu 5: B có side effect và timeout sau khi xử lý?**
+**Question 5: B has side effects and times out after processing?**
 
-Dùng idempotency key và quy trình xác minh trạng thái, không tự retry lệnh ghi nếu chưa bảo đảm hành vi trùng lặp được kiểm soát.
+Use idempotency keys and status-verification workflows; never blindly retry mutating calls without verified duplicate protection.
 
-## 22. Checklist trước khi đưa kiến trúc vào production
+## 22. Pre-Production Architecture Checklist
 
 ### Latency
 
-- [ ] SLO latency xác định đúng request, mốc đo và kỳ.
-- [ ] Có baseline end-to-end p50/p95/p99 và tỷ lệ vượt ngưỡng.
-- [ ] Đã vẽ critical path, phân biệt tuần tự/song song/conditional/async.
-- [ ] Budget bao gồm pool wait, network, serialization, overhead và reserve.
-- [ ] Có deadline toàn tuyến; downstream không tự làm mới ngân sách.
-- [ ] Timeout áp dụng đúng ở client; cancellation và lỗi hết hạn được xử lý.
-- [ ] Retry có giới hạn, backoff/jitter và tuân thủ deadline.
-- [ ] Đã kiểm thử cache miss, fan-out, tải cao và dependency chậm.
+- [ ] Latency SLOs clearly specify included requests, measurement boundaries, and window.
+- [ ] Baseline end-to-end p50/p95/p99 and breach rates exist.
+- [ ] Critical path is mapped, separating sequential, parallel, conditional, and async work.
+- [ ] Budgets include pool waits, network, serialization, overhead, and reserves.
+- [ ] End-to-end deadline enforced; downstreams do not reset budgets.
+- [ ] Client timeouts are properly configured; cancellation and expirations handled.
+- [ ] Retries are bounded, use backoff/jitter, and respect deadlines.
+- [ ] Cache misses, fan-outs, high load, and slow dependencies tested.
 
 ### Availability
 
-- [ ] Success SLI phản ánh hợp đồng nghiệp vụ, không chỉ mã HTTP.
-- [ ] Phân loại mandatory/optional dependency và fallback.
-- [ ] Có bảng failure domain, nhận diện lỗi chung.
-- [ ] Có error budget và cảnh báo burn rate.
-- [ ] Side effect có idempotency/tra cứu/reconciliation khi timeout.
-- [ ] Có bulkhead, circuit breaker và giới hạn tải nơi phù hợp.
-- [ ] Failover được kiểm thử capacity, consistency và thời gian phục hồi.
-- [ ] Mỗi dependency quan trọng có owner và runbook.
+- [ ] Success SLIs reflect business contracts, not just HTTP status codes.
+- [ ] Mandatory vs. optional dependencies and fallbacks classified.
+- [ ] Failure domain inventory compiled, identifying correlated risks.
+- [ ] Error budgets and burn-rate alerts configured.
+- [ ] Side effects covered by idempotency/status lookup/reconciliation on timeout.
+- [ ] Bulkheads, circuit breakers, and load limits applied where suitable.
+- [ ] Failovers tested for capacity, consistency, and recovery duration.
+- [ ] Every critical dependency has an owner and runbook.
 
-### Ra quyết định
+### Decision Making
 
-- [ ] Có trace/metrics cho latency, timeout, retry và pool wait.
-- [ ] Không suy percentile toàn tuyến bằng cộng p99 từng service.
-- [ ] Không suy availability thực tế chỉ bằng nhân SLA nhà cung cấp.
-- [ ] Đã kiểm tra correctness khi retry, timeout và partial failure.
-- [ ] Product xác nhận các trạng thái giảm cấp được phép.
-- [ ] Ngân sách được quản lý như một giả thuyết thiết kế và đo lại sau thay đổi.
+- [ ] Traces/metrics cover latency, timeouts, retries, and pool waits.
+- [ ] Never estimate end-to-end percentiles by summing per-service p99s.
+- [ ] Never estimate real availability solely by multiplying vendor SLAs.
+- [ ] Correctness verified across retries, timeouts, and partial failures.
+- [ ] Product signed off on permitted degraded states.
+- [ ] Budgets treated as design hypotheses and re-measured after changes.
 
-## 23. Kết luận thực hành
+## 23. Practical Conclusion
 
-Ngân sách độ trễ là giới hạn trên **critical path** và cần được thực thi bằng deadline, timeout, capacity, retry policy và observability. Ngân sách độ sẵn sàng là giới hạn lỗi của **hành trình người dùng**, bị ảnh hưởng bởi số dependency bắt buộc, fan-out, correlation và khả năng fallback đúng nghiệp vụ.
+A latency budget bounds the **critical path** and is enforced through deadlines, timeouts, capacity sizing, retry policies, and observability. An availability budget bounds errors on the **user journey**, shaped by mandatory dependency counts, fan-outs, failure correlations, and valid fallback behavior.
 
-Thay vì tăng timeout hoặc thêm retry một cách đồng loạt, hãy giảm dependency sync khi có thể, phân loại đúng tác vụ bắt buộc, cấp budget theo dữ liệu đo, bảo vệ tài nguyên và xử lý chính xác trạng thái không xác định. Công thức giúp hiểu xu hướng; SLI end-to-end, trace, load test và fault injection có kiểm soát mới chứng minh thiết kế đạt mục tiêu.
+Rather than inflating timeouts or adding retries across the board, remove synchronous dependencies where possible, classify mandatory work accurately, allocate budgets from measured telemetry, isolate resources, and handle indeterminate states explicitly. Formulas build intuition; end-to-end SLIs, traces, load tests, and controlled fault injection prove the design actually meets its targets.

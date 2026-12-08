@@ -1,70 +1,70 @@
-# Quyền sở hữu abstraction giữa lớp nghiệp vụ và lớp hạ tầng
+# Abstraction Ownership Between Business and Infrastructure Layers
 
-## 1. Ai nên định nghĩa hợp đồng mà lớp nghiệp vụ sử dụng?
+## 1. Who Should Define the Contract Used by the Business Layer?
 
-Trong hệ thống dùng **Dependency Injection (DI)**, một service có thể cần lưu đơn đặt chỗ, gửi thông báo hoặc gọi hệ thống thanh toán. Những nhu cầu đó có thể được mô tả qua **abstraction** (trừu tượng), thường là interface trong Java. Câu hỏi thiết kế quan trọng là: **interface ấy thuộc về bên cần sử dụng khả năng đó, hay bên đang cung cấp một công nghệ cụ thể?**
+In a system using **Dependency Injection (DI)**, a service may need to save bookings, send notifications, or call a payment system. Those needs can be described through an **abstraction**, typically a Java interface. An important design question is: **does that interface belong to the side needing the capability, or to the side providing a specific technology?**
 
-Ví dụ, `ConfirmBookingService` cần lưu một xác nhận đặt chỗ. Nếu service phải import `JdbcBookingRepository` hoặc một interface chứa chi tiết JDBC, phần nghiệp vụ sẽ phải biết cách hạ tầng vận hành. Nếu nghiệp vụ tự định nghĩa một hợp đồng như `BookingStore.markConfirmed(...)` và hạ tầng triển khai hợp đồng đó, lớp nghiệp vụ có thể thay cách lưu dữ liệu mà không đổi nhu cầu của mình.
+For example, `ConfirmBookingService` needs to save a booking confirmation. If the service must import `JdbcBookingRepository` or an interface containing JDBC details, the business layer must know how the infrastructure operates. If the business layer defines a contract such as `BookingStore.markConfirmed(...)` and infrastructure implements it, the business layer can swap storage mechanisms without changing its needs.
 
-Ý tưởng chủ đạo:
+Core idea:
 
-> **Hợp đồng phục vụ một ca sử dụng nên được thiết kế theo nhu cầu của phía sử dụng; adapter hạ tầng triển khai hợp đồng đó.** Đặt hợp đồng ở tầng nghiệp vụ hoặc ứng dụng phù hợp để chiều phụ thuộc mã nguồn hướng vào trong.
+> **A contract serving a use case should be designed around the consumer's needs; the infrastructure adapter implements that contract.** Place the contract in the appropriate business or application layer so source-code dependencies point inward.
 
-“**Quyền sở hữu abstraction**” không chỉ là việc đặt file ở thư mục nào. Nó còn là quyền quyết định **ý nghĩa của các phương thức, kiểu dữ liệu, điều kiện hợp lệ và quy tắc thay đổi của hợp đồng**. Tổ chức đúng vị trí giúp làm rõ ai được phép thay đổi API và vì sao.
+"**Abstraction ownership**" is not just about which directory holds a file. It is also the authority to decide **the meaning of methods, data types, validation rules, and rules for changing the contract**. Organizing ownership properly clarifies who is permitted to change the API and why.
 
-Bài này thuộc nhóm **Hợp đồng phụ thuộc** của module **DEPENDENCY_INJECTION**. Mục tiêu là hiểu mối liên hệ giữa **Dependency Inversion Principle (DIP)**, **Inversion of Control (IoC)**, constructor injection và **composition root**, trước khi đưa DI container vào ứng dụng. Ta sẽ dùng Java thuần để thể hiện cả chiều phụ thuộc khi biên dịch lẫn quá trình lắp ghép khi chạy.
+This lesson belongs to the **Dependency Contracts** group in the **DEPENDENCY_INJECTION** module. The goal is to understand the relationship among the **Dependency Inversion Principle (DIP)**, **Inversion of Control (IoC)**, constructor injection, and the **composition root** before introducing a DI container. We will use pure Java to demonstrate both compile-time dependency direction and runtime wiring.
 
-## 2. Phân biệt ba hướng quan hệ thường bị nhầm lẫn
+## 2. Distinguish Three Commonly Confused Relationships
 
-Xét hai thành phần:
+Consider two components:
 
-- **Nghiệp vụ/ứng dụng:** `ConfirmBookingService` quyết định cần xác nhận đặt chỗ và yêu cầu lưu kết quả.
-- **Hạ tầng:** `JdbcBookingStore` biết dùng JDBC để ghi dữ liệu.
+- **Business/application:** `ConfirmBookingService` decides a booking needs to be confirmed and requests saving the result.
+- **Infrastructure:** `JdbcBookingStore` knows how to use JDBC to write data.
 
-Ở lúc chạy, service **gọi** một đối tượng repository. Nhưng điều đó không buộc **mã nguồn** service phải import lớp repository cụ thể.
+At runtime, the service **calls** a repository object. However, that does not require the service's **source code** to import the concrete repository class.
 
-| Quan hệ | Câu hỏi | Thiết kế mong muốn |
+| Relationship | Question | Desired design |
 | --- | --- | --- |
-| **Lời gọi lúc chạy** (*runtime call*) | Ai gọi phương thức của ai? | Service gọi `BookingStore.markConfirmed(...)` trên adapter đã nhận. |
-| **Phụ thuộc mã nguồn** (*compile-time dependency*) | Class nào import/tham chiếu kiểu nào để biên dịch? | Service biết `BookingStore`; `JdbcBookingStore` implements `BookingStore`. |
-| **Quan hệ lắp ghép** (*object wiring*) | Ai tạo instance rồi kết nối chúng? | `Main.main()` hoặc bootstrap tạo `JdbcBookingStore` và truyền vào service. |
+| **Runtime call** | Who invokes whose method? | Service calls `BookingStore.markConfirmed(...)` on the provided adapter. |
+| **Compile-time dependency** | Which class imports/references which type to compile? | Service knows `BookingStore`; `JdbcBookingStore` implements `BookingStore`. |
+| **Object wiring** | Who creates instances and connects them? | `Main.main()` or bootstrap creates `JdbcBookingStore` and passes it into the service. |
 
-Ta có thể hình dung:
+We can visualize this as:
 
 ```mermaid
 flowchart TD
-    subgraph APP["Application / nghiệp vụ"]
+    subgraph APP["Application / business"]
         USECASE["ConfirmBookingService"]
         PORT["BookingStore (outbound port)"]
-        USECASE -->|"gọi hợp đồng"| PORT
+        USECASE -->|"calls contract"| PORT
     end
 
-    subgraph INFRA["Infrastructure / hạ tầng"]
+    subgraph INFRA["Infrastructure"]
         ADAPTER["JdbcBookingStore"]
     end
 
     BOOT["Main / Composition root"]
-    ADAPTER -. "implements; phụ thuộc vào" .-> PORT
-    BOOT -. "tạo adapter, truyền vào service" .-> USECASE
-    BOOT -. "chọn triển khai" .-> ADAPTER
+    ADAPTER -. "implements; depends on" .-> PORT
+    BOOT -. "creates adapter, passes to service" .-> USECASE
+    BOOT -. "selects implementation" .-> ADAPTER
 ```
 
-**Điểm đảo chiều:** mặc dù service gọi hạ tầng **khi chạy**, dependency ở mức mã nguồn từ hạ tầng có thể hướng về abstraction do phía ứng dụng sở hữu. Đây là một ứng dụng của **DIP**. **DI** thực hiện việc cấp đối tượng lúc chạy; **composition root** chọn triển khai thực tế.
+**The inversion point:** although the service calls infrastructure **at runtime**, source-code dependencies from infrastructure can point inward toward an abstraction owned by the application side. This is an application of **DIP**. **DI** performs the runtime delivery of objects; the **composition root** selects the actual implementation.
 
-Đừng nhầm **DIP** với **DI**:
+Do not confuse **DIP** with **DI**:
 
-- **DIP** nói về cách tổ chức phụ thuộc giữa module cấp cao, chi tiết cấp thấp và abstraction.
-- **DI** nói về cách cung cấp những đối tượng mà consumer cần, ví dụ qua constructor.
-- Có thể dùng DI nhưng vẫn thiết kế abstraction kém (service nhận nguyên `JdbcConnection` và biết mọi câu SQL).
-- Cũng có thể tổ chức chiều phụ thuộc theo DIP mà không dùng framework DI; ví dụ Java thuần phía dưới.
+- **DIP** concerns how dependencies are structured among high-level modules, low-level details, and abstractions.
+- **DI** concerns how objects needed by a consumer are supplied, such as through a constructor.
+- It is possible to use DI while still designing abstractions poorly (a service receiving a raw `JdbcConnection` and knowing every SQL query).
+- It is also possible to organize dependency direction according to DIP without using a DI framework, as shown in the pure Java example below.
 
-## 3. Khi hợp đồng thuộc về phía hạ tầng, điều gì có thể xảy ra?
+## 3. What Happens When the Contract Belongs to Infrastructure?
 
-Một thiết kế dễ gặp là hạ tầng tạo interface riêng rồi yêu cầu mọi service nghiệp vụ phụ thuộc vào đó:
+A common pitfall is having infrastructure define its own interface and requiring every business service to depend on it:
 
 ```java
-// Ví dụ minh họa, không phải code độc lập để chạy.
-// Interface thuộc thư viện hạ tầng và phơi chi tiết công nghệ.
+// Illustrative snippet, not standalone runnable code.
+// The interface belongs to the infrastructure library and exposes technical details.
 interface JdbcBookingRepository {
     int executeUpdate(String sql, Object... parameters);
 }
@@ -83,9 +83,9 @@ final class ConfirmBookingService {
 }
 ```
 
-Service phải biết cấu trúc bảng, cú pháp SQL, cách đóng gói tham số và ý nghĩa của số dòng ảnh hưởng. Dù đã *inject interface*, logic nghiệp vụ vẫn bị **liên kết với một API hạ tầng**. Thay cơ chế lưu trữ bằng HTTP API hoặc event store có thể kéo theo sửa service.
+The service must know the table schema, SQL syntax, how parameters are packed, and the meaning of affected row counts. Even though it *injects an interface*, business logic remains **coupled to an infrastructure API**. Replacing storage with an HTTP API or event store can force modifications to the service.
 
-Một biến thể khác là interface nằm trong package `infrastructure.persistence` và chứa tên/hàm mang tư duy công nghệ:
+Another variant places the interface inside an `infrastructure.persistence` package with technology-oriented names and methods:
 
 ```text
 infrastructure.persistence.JdbcRepository
@@ -94,9 +94,9 @@ infrastructure.persistence.JdbcRepository
     flushEntityManager(...)
 ```
 
-Mã nghiệp vụ import interface như trên vẫn phụ thuộc về mặt kiến trúc vào khái niệm ở tầng ngoài. **Tên “interface” không tự tạo ra một ranh giới tốt.**
+Business code importing such an interface still depends architecturally on outer-layer concepts. **The word "interface" does not automatically create a good boundary.**
 
-Cải thiện bằng cách xuất phát từ nhu cầu của ca sử dụng:
+Improve this by starting from the use case's needs:
 
 ```java
 interface BookingStore {
@@ -104,25 +104,25 @@ interface BookingStore {
 }
 ```
 
-Phương thức mang ý nghĩa nghiệp vụ và không buộc caller biết cách ghi. Một adapter JDBC có thể tự chuyển `markConfirmed` thành SQL; adapter HTTP có thể gọi API; bản giả khi kiểm thử có thể chỉ ghi nhận lời gọi.
+The method conveys business meaning and does not force the caller to know how writes occur. A JDBC adapter can translate `markConfirmed` into SQL; an HTTP adapter can call an API; a test double can simply record the invocation.
 
-Tuy vậy, abstraction không nên mơ hồ đến mức bỏ mất những quy tắc quan trọng. Nếu ca sử dụng cần bảo đảm “đặt chỗ phải tồn tại” hoặc “xác nhận không được ghi hai lần”, hợp đồng cần nêu rõ điều kiện và cách báo lỗi.
+Still, an abstraction should not be so vague that it drops important rules. If the use case needs guarantees that "the booking must exist" or "confirmation must not be recorded twice," the contract must explicitly state the conditions and error reporting.
 
-## 4. Vị trí sở hữu port: domain, application hay infrastructure?
+## 4. Where Should Ports Be Owned: Domain, Application, or Infrastructure?
 
-Trong thiết kế chia tầng, đừng mặc định mọi interface đều phải được đặt chung vào một thư mục `domain`. Hãy xác định **ai cần hợp đồng và ai được phép quyết định ý nghĩa của nó**.
+In a layered design, do not assume every interface belongs in a single `domain` folder. Determine **who needs the contract and who is entitled to decide its meaning**.
 
-| Abstraction | Bên thường sở hữu | Lý do |
+| Abstraction | Typical owner | Reason |
 | --- | --- | --- |
-| `BookingStore` cho use case “xác nhận đặt chỗ” | **Application**, ví dụ `application.port.out` | Use case cần lưu hoặc đọc trạng thái qua một hợp đồng độc lập công nghệ. |
-| `CurrencyRateProvider` nếu chính quy tắc domain cần tỷ giá | **Domain** hoặc phần lõi có quy tắc này | Domain cần diễn đạt yêu cầu giá trị tỷ giá, tránh phụ thuộc API ngoài. |
-| `ConfirmBookingUseCase` được controller gọi | **Application**, ví dụ `application.port.in` | Đây là hợp đồng vào của một ca sử dụng. |
-| `JdbcConnectionFactory`, `SmtpTransport` | **Infrastructure** | Hợp đồng mang ý nghĩa kỹ thuật và chỉ được các adapter hạ tầng dùng. |
-| `Clock` của JDK | Thư viện chuẩn Java | Một abstraction chung đã phù hợp; không cần sao chép thành interface mới nếu không có nhu cầu riêng. |
+| `BookingStore` for the "confirm booking" use case | **Application**, e.g. `application.port.out` | The use case needs to save or read state via a technology-independent contract. |
+| `CurrencyRateProvider` if domain rules themselves need exchange rates | **Domain** or the core containing those rules | The domain needs to express an exchange rate requirement without depending on external APIs. |
+| `ConfirmBookingUseCase` called by a controller | **Application**, e.g. `application.port.in` | This is the inbound contract of a use case. |
+| `JdbcConnectionFactory`, `SmtpTransport` | **Infrastructure** | Technical contracts used only by infrastructure adapters. |
+| JDK's `Clock` | Java standard library | A shared general abstraction is already suitable; no need to duplicate into a new interface without a distinct need. |
 
-**Quy tắc chọn tầng sở hữu:** nếu bỏ toàn bộ JDBC, SMTP và HTTP client khỏi dự án, liệu ý nghĩa của interface có vẫn đầy đủ, dễ hiểu với nghiệp vụ? Nếu có, nó là ứng viên của tầng application/domain. Nếu interface chỉ có ý nghĩa khi biết API công nghệ, nó thường thuộc adapter hạ tầng.
+**Rule of thumb for choosing the owning layer:** if you removed all JDBC, SMTP, and HTTP clients from the project, would the interface's meaning still be complete and understandable from a business perspective? If yes, it is a candidate for the application/domain layer. If the interface only makes sense when knowing a technical API, it usually belongs to infrastructure adapters.
 
-### Gợi ý cấu trúc package
+### Suggested Package Structure
 
 ```text
 com.example.booking
@@ -146,26 +146,26 @@ com.example.booking
     └── Main.java
 ```
 
-Cấu trúc trên là **một ví dụ kiến trúc**, không phải quy tắc bắt buộc đặt tên. Một dự án nhỏ có thể dùng ít package hơn. Quan trọng hơn:
+The structure above is **one architectural example**, not a mandatory naming convention. A small project can use fewer packages. More importantly:
 
-1. `ConfirmBookingService` biết domain model và `application.port.out`.
-2. `JdbcBookingStore` **implements** `BookingStore` và biết JDBC.
-3. `EmailConfirmationNotifier` **implements** `ConfirmationNotifier` và biết email client.
-4. `Main` biết cả các interface, consumer và các implementation để lắp ghép.
-5. Không cần cho `application` import `infrastructure`, không tạo vòng phụ thuộc package.
+1. `ConfirmBookingService` knows the domain model and `application.port.out`.
+2. `JdbcBookingStore` **implements** `BookingStore` and knows JDBC.
+3. `EmailConfirmationNotifier` **implements** `ConfirmationNotifier` and knows the email client.
+4. `Main` knows the interfaces, consumers, and implementations to wire them together.
+5. `application` never needs to import `infrastructure`, avoiding package dependency cycles.
 
-Ở hệ thống đóng gói bằng nhiều Java module hoặc Gradle module, hướng phụ thuộc mã nguồn có thể được kiểm soát cả bằng cấu hình module: `infrastructure` phụ thuộc `application` để triển khai port; `application` không phụ thuộc `infrastructure`. Ví dụ bài này tập trung Java thuần nên chỉ minh họa cấu trúc logic.
+In systems packaged with multiple Java modules or Gradle modules, source-code dependency direction can also be enforced via build configuration: `infrastructure` depends on `application` to implement ports; `application` does not depend on `infrastructure`. Since this lesson focuses on pure Java, it illustrates the logical structure only.
 
-### Port vào và port ra không phải cùng một vai trò
+### Inbound Ports and Outbound Ports Do Not Play the Same Role
 
-- **Inbound port** như `ConfirmBookingUseCase` mô tả cách **bên ngoài gọi ứng dụng**. Service thường triển khai port này; controller gọi qua interface khi có lợi.
-- **Outbound port** như `BookingStore` mô tả điều **ứng dụng cần bên ngoài cung cấp**. Service sử dụng port; adapter hạ tầng triển khai port.
+- An **inbound port** like `ConfirmBookingUseCase` describes how **the outside calls the application**. The service typically implements this port; controllers call through the interface when beneficial.
+- An **outbound port** like `BookingStore` describes what **the application needs external systems to provide**. The service uses the port; infrastructure adapters implement it.
 
-Trong cả hai trường hợp, **hợp đồng application** mô tả nhu cầu của ứng dụng. Từ “port” chỉ là một cách gọi phổ biến trong kiến trúc ports and adapters (hexagonal architecture); không phải annotation hay tính năng đặc biệt của Java.
+In both cases, **application contracts** describe the application's needs. The term "port" is simply common terminology from ports and adapters (hexagonal architecture); it is not a special Java annotation or language feature.
 
-## 5. Ví dụ Java thuần: nghiệp vụ sở hữu hợp đồng cần dùng
+## 5. Pure Java Example: Business Layer Owns the Contracts It Uses
 
-Ví dụ dưới đây đặt các loại trong một tệp `Main.java` để dễ biên dịch. Trong dự án thực, hãy chuyển port sang package `application.port.out`, service sang `application.usecase`, adapter sang `infrastructure`. **Việc đặt chúng thành các lớp lồng ở đây chỉ phục vụ minh họa**, không có nghĩa composition root nên sở hữu mã nguồn của abstraction.
+The example below places all types in one `Main.java` file for easy compilation. In a real project, move ports to `application.port.out`, services to `application.usecase`, and adapters to `infrastructure`. **Nesting them here is purely for demonstration**, and does not mean the composition root should own the abstraction source code.
 
 ```java
 import java.util.HashMap;
@@ -173,17 +173,17 @@ import java.util.Map;
 import java.util.Objects;
 
 public class Main {
-    // OUTBOUND PORT: định nghĩa từ nhu cầu của use case.
+    // OUTBOUND PORT: defined from the use case's needs.
     interface BookingStore {
         void markConfirmed(String bookingId);
     }
 
-    // OUTBOUND PORT: mô tả điều ứng dụng cần từ kênh thông báo.
+    // OUTBOUND PORT: describes what the application needs from a notification channel.
     interface ConfirmationNotifier {
         void confirmed(String bookingId, String email);
     }
 
-    // APPLICATION USE CASE: phụ thuộc vào port, không biết adapter.
+    // APPLICATION USE CASE: depends on ports, unaware of adapters.
     static final class ConfirmBookingService {
         private final BookingStore store;
         private final ConfirmationNotifier notifier;
@@ -196,10 +196,10 @@ public class Main {
 
         void confirm(String bookingId, String email) {
             if (bookingId == null || bookingId.isBlank()) {
-                throw new IllegalArgumentException("bookingId không được rỗng");
+                throw new IllegalArgumentException("bookingId must not be blank");
             }
             if (email == null || email.isBlank()) {
-                throw new IllegalArgumentException("email không được rỗng");
+                throw new IllegalArgumentException("email must not be blank");
             }
 
             store.markConfirmed(bookingId);
@@ -207,7 +207,7 @@ public class Main {
         }
     }
 
-    // ADAPTER: hạ tầng thay thế cho database trong ví dụ.
+    // ADAPTER: infrastructure substitute for a database in this example.
     static final class InMemoryBookingStore implements BookingStore {
         private final Map<String, Boolean> bookings = new HashMap<>();
 
@@ -219,7 +219,7 @@ public class Main {
         public void markConfirmed(String bookingId) {
             if (!bookings.containsKey(bookingId)) {
                 throw new IllegalArgumentException(
-                        "Không tồn tại đặt chỗ: " + bookingId);
+                        "Booking does not exist: " + bookingId);
             }
             bookings.put(bookingId, true);
         }
@@ -229,68 +229,68 @@ public class Main {
         }
     }
 
-    // ADAPTER: một cách triển khai notification cụ thể.
+    // ADAPTER: a concrete notification implementation.
     static final class ConsoleConfirmationNotifier
             implements ConfirmationNotifier {
         @Override
         public void confirmed(String bookingId, String email) {
             System.out.println(
-                    "Đã gửi xác nhận " + bookingId + " tới " + email);
+                    "Sent confirmation " + bookingId + " to " + email);
         }
     }
 
     public static void main(String[] args) {
-        // COMPOSITION ROOT: tạo implementation rồi truyền vào consumer.
+        // COMPOSITION ROOT: creates implementations and passes them to the consumer.
         InMemoryBookingStore store = new InMemoryBookingStore();
         ConfirmationNotifier notifier = new ConsoleConfirmationNotifier();
         ConfirmBookingService service = new ConfirmBookingService(store, notifier);
 
-        service.confirm("B-100", "khach@example.com");
-        System.out.println("Đã lưu: " + store.isConfirmed("B-100"));
+        service.confirm("B-100", "customer@example.com");
+        System.out.println("Saved: " + store.isConfirmed("B-100"));
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 11 trở lên:
+Compile and run with JDK 11 or later:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
-Đã gửi xác nhận B-100 tới khach@example.com
-Đã lưu: true
+Sent confirmation B-100 to customer@example.com
+Saved: true
 ```
 
-Trong ví dụ:
+In this example:
 
-- **Bên sở hữu ý nghĩa hợp đồng:** use case cần thao tác `markConfirmed` và `confirmed`. Các interface mô tả đúng nhu cầu đó.
-- **Bên triển khai hợp đồng:** `InMemoryBookingStore` và `ConsoleConfirmationNotifier`. Chúng biết công nghệ riêng của mình.
-- **Bên cấp dependency:** `Main.main()`. Composition root quyết định chọn adapter nào và tiêm nó qua constructor.
-- **Bên dùng dependency:** `ConfirmBookingService`. Consumer không tự `new InMemoryBookingStore()` hay lấy adapter từ global registry.
+- **Owner of contract meaning:** the use case needs `markConfirmed` and `confirmed`. The interfaces describe those exact needs.
+- **Contract implementers:** `InMemoryBookingStore` and `ConsoleConfirmationNotifier`. They know their own technical mechanisms.
+- **Dependency provider:** `Main.main()`. The composition root chooses which adapters to use and injects them via constructor.
+- **Dependency consumer:** `ConfirmBookingService`. The consumer never calls `new InMemoryBookingStore()` or pulls adapters from a global registry.
 
-Thay `InMemoryBookingStore` bằng một `JdbcBookingStore` triển khai `BookingStore` sẽ chỉ yêu cầu điều chỉnh adapter và mã lắp ghép, **miễn là hợp đồng nghiệp vụ vẫn giữ nguyên**. Không có nghĩa bất kỳ thay đổi yêu cầu nào cũng tránh sửa service.
+Replacing `InMemoryBookingStore` with a `JdbcBookingStore` implementing `BookingStore` only requires adjusting the adapter and wiring code, **provided the business contract remains intact**. That does not mean any arbitrary change in requirements avoids modifying the service.
 
-### Interface nên thể hiện những gì?
+### What Should the Interface Express?
 
-`BookingStore.markConfirmed(String bookingId)` mới thể hiện được tên hành động. Trong hệ thống thực, hợp đồng còn phải trả lời các câu hỏi về **ngữ nghĩa**:
+`BookingStore.markConfirmed(String bookingId)` only expresses the action name. In a real system, the contract must also answer **semantic** questions:
 
-| Câu hỏi | Quyết định cần rõ |
+| Question | Decision to make explicit |
 | --- | --- |
-| Nếu `bookingId` không tồn tại thì sao? | Ném một exception do application/domain định nghĩa, hoặc trả về kết quả tường minh. |
-| Nếu xác nhận lặp lại thì sao? | Có cho phép idempotent hay xem là lỗi nghiệp vụ? |
-| Khi method trả về, dữ liệu đã được cam kết chưa? | Thỏa thuận về ranh giới transaction và mức bảo đảm lưu trữ. |
-| Có gọi được đồng thời hay không? | Quy ước thread safety/scope trong môi trường vận hành. |
-| Nếu nguồn dữ liệu tạm thời không khả dụng thì sao? | Hợp đồng lỗi có thể ánh xạ lỗi kỹ thuật sang lỗi ứng dụng thích hợp. |
+| What if `bookingId` does not exist? | Throw an application/domain-defined exception, or return an explicit outcome. |
+| What if confirmation is repeated? | Is it allowed to be idempotent, or treated as a business error? |
+| When the method returns, is the data committed? | Agreement on transaction boundaries and persistence guarantees. |
+| Can it be called concurrently? | Thread-safety/scope convention in the runtime environment. |
+| What if the data source is temporarily unavailable? | The error contract can map technical errors to appropriate application errors. |
 
-Các điều khoản này **không nhất thiết phải là phương thức bổ sung**. Có thể diễn đạt bằng API, kiểu trả về, kiểu exception có nghĩa và tài liệu hợp đồng. Tránh để application phải catch `SQLException`, trả `ResultSet` hoặc đưa `EntityManager` vào port: khi đó chi tiết hạ tầng đã chảy ngược vào lõi.
+These clauses **do not necessarily require extra methods**. They can be expressed through the API, return types, meaningful exception types, and contract documentation. Avoid letting the application catch `SQLException`, return `ResultSet`, or pass `EntityManager` into a port: that lets infrastructure details flow backward into the core.
 
-## 6. Kiểm thử cho thấy lợi ích của quyền sở hữu abstraction
+## 6. Testing Demonstrates the Benefit of Abstraction Ownership
 
-Nếu port là một hợp đồng nhỏ theo nhu cầu của consumer, test có thể tạo fake tối thiểu. Thêm class `ConfirmBookingTest` sau class `Main` trong chính tệp `Main.java` ở mục 5:
+When a port is a small contract tailored to the consumer's needs, tests can create minimal fakes. Add `ConfirmBookingTest` after the `Main` class in the same `Main.java` file from section 5:
 
 ```java
 class ConfirmBookingTest {
@@ -327,59 +327,59 @@ class ConfirmBookingTest {
         service.confirm("B-200", "test@example.com");
 
         if (!"B-200".equals(store.confirmedId) || store.calls != 1) {
-            throw new AssertionError("Không lưu đúng xác nhận");
+            throw new AssertionError("Confirmation was not saved properly");
         }
         if (!"B-200".equals(notifier.confirmedId)
                 || !"test@example.com".equals(notifier.recipient)
                 || notifier.calls != 1) {
-            throw new AssertionError("Không thông báo đúng");
+            throw new AssertionError("Notification was not sent properly");
         }
 
-        System.out.println("PASS: use case hoạt động qua outbound ports");
+        System.out.println("PASS: use case works through outbound ports");
     }
 }
 ```
 
-Biên dịch lại, sau đó chạy:
+Recompile, then run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java ConfirmBookingTest
 ```
 
-Kết quả:
+Output:
 
 ```text
-PASS: use case hoạt động qua outbound ports
+PASS: use case works through outbound ports
 ```
 
-Bài kiểm thử này xác nhận service gọi hợp đồng và truyền dữ liệu đúng trong tình huống thành công. Nó **chưa kiểm tra** việc lưu database thật, gửi email thực tế hay tính nhất quán khi `store.markConfirmed` thành công nhưng `notifier.confirmed` thất bại. Các bài toán transaction, retry, idempotency hoặc transactional outbox cần được giải quyết thêm theo yêu cầu hệ thống.
+This test verifies that the service calls the contracts and passes the right data on the happy path. It **does not test** real database storage, actual email delivery, or consistency when `store.markConfirmed` succeeds while `notifier.confirmed` fails. Problems like transactions, retries, idempotency, or transactional outbox need additional solutions based on system requirements.
 
-Lưu ý: fake trong bài test **không phải lý do duy nhất** để tạo interface. Lý do kiến trúc chính vẫn là **xác lập một ranh giới có ý nghĩa, do ứng dụng xác định và hạ tầng triển khai**. Khả năng kiểm thử là lợi ích đi kèm.
+Note: test fakes are **not the only reason** to create an interface. The primary architectural reason remains **establishing a meaningful boundary defined by the application and implemented by infrastructure**. Testability is an accompanying benefit.
 
-## 7. Khi nào không nên để application tự tạo interface?
+## 7. When Should the Application Not Create Its Own Interface?
 
-Quy tắc “consumer sở hữu abstraction” phải được hiểu theo **ngữ cảnh**, không áp dụng máy móc cho mọi class.
+The rule "consumer owns the abstraction" must be applied **in context**, not mechanically for every class.
 
-### 7.1. Một hợp đồng chung đã đủ phù hợp
+### 7.1. A Shared General Contract Already Fits
 
-Nếu service cần nguồn thời gian, Java đã có `java.time.Clock`. Nếu chỉ cần bộ phát sinh số ngẫu nhiên, có thể dùng abstraction thích hợp của JDK. Việc bắt buộc tạo `ApplicationClock`, `ClockPort` và thêm adapter chỉ để gọi `clock.instant()` có thể làm hệ thống phức tạp mà không thêm giá trị.
+If a service needs a source of time, Java already provides `java.time.Clock`. If it only needs a random number generator, an appropriate JDK abstraction can be used. Forcing the creation of `ApplicationClock`, `ClockPort`, and an extra adapter merely to call `clock.instant()` can complicate the system without adding value.
 
-Hãy dùng abstraction có sẵn khi nó không làm rò rỉ chi tiết công nghệ không phù hợp với ranh giới nghiệp vụ.
+Use an existing abstraction when it does not leak technical details inappropriate for the business boundary.
 
-### 7.2. Tầng ứng dụng không thực sự cần thay thế
+### 7.2. The Application Layer Does Not Truly Need Substitution
 
-Một helper nội bộ nhỏ, thuần túy và ổn định, chẳng hạn bộ chuyển đổi giá trị không có side effect, có thể được gọi trực tiếp mà không tạo interface. DI là một kỹ thuật, không phải mục tiêu “mọi constructor đều phải có interface”.
+A small, pure, and stable internal helper—such as a side-effect-free value converter—can be called directly without creating an interface. DI is a technique, not a goal that "every constructor must take interfaces."
 
-### 7.3. Cần tuân thủ API của phía cung cấp
+### 7.3. Provider-Defined APIs Must Be Followed
 
-Khi tích hợp một framework, protocol hoặc extension point mà bên cung cấp đã định nghĩa rõ hợp đồng, phía ứng dụng có thể buộc phải implements interface do framework sở hữu. Ví dụ, một listener giao diện người dùng hoặc plugin interface thường do nền tảng định nghĩa. Cách tổ chức phù hợp là giữ lớp adapter thực thi hợp đồng của framework ở phía biên, rồi chuyển yêu cầu vào application bằng lời gọi phù hợp.
+When integrating a framework, protocol, or extension point where the provider already defines a strict contract, the application may be required to implement an interface owned by the framework. For instance, a UI listener or plugin interface is usually defined by the platform. The proper approach is to keep an adapter implementing the framework's contract at the edge, and forward requests into the application via appropriate calls.
 
-**Không nên ép framework sửa hợp đồng để “đổi chủ sở hữu”.** Thay vào đó, chọn đúng ranh giới để framework API không lan vào phần lõi nghiệp vụ.
+**Do not try to force a framework to change its contract to "switch owners."** Instead, pick the right boundary so the framework API does not bleed into the business core.
 
-### 7.4. Nhiều consumer có nhu cầu khác nhau
+### 7.4. Multiple Consumers Have Different Needs
 
-Một interface hạ tầng khổng lồ:
+A giant infrastructure interface:
 
 ```java
 interface EverythingRepository {
@@ -390,70 +390,70 @@ interface EverythingRepository {
 }
 ```
 
-không phải hợp đồng tốt chỉ vì nó được đặt trong `application`. `ConfirmBookingService` chỉ cần `markBookingConfirmed`. Tách interface theo **nhu cầu thực tế của các consumer** sẽ tránh ép một service biết hàng loạt thao tác không liên quan (liên hệ **Interface Segregation Principle – ISP**).
+does not become a good contract just by placing it inside `application`. `ConfirmBookingService` only needs `markBookingConfirmed`. Splitting interfaces according to **the actual needs of consumers** avoids forcing a service to know a swath of unrelated operations (related to the **Interface Segregation Principle – ISP**).
 
-Đồng thời, không cần chia thành hàng chục interface một phương thức nếu tất cả thực sự thuộc về một vai trò thống nhất. Quy mô hợp đồng phải cân bằng giữa độ rõ, cohesion và chi phí bảo trì.
+At the same time, there is no need to split into dozens of single-method interfaces if they genuinely belong to one cohesive role. Contract size must balance clarity, cohesion, and maintenance cost.
 
-## 8. Những sai lầm thường gặp khi phân chia quyền sở hữu
+## 8. Common Mistakes When Dividing Ownership
 
-| Sai lầm | Vấn đề | Cách cải thiện |
+| Mistake | Problem | How to improve |
 | --- | --- | --- |
-| Đặt `BookingStore` trong `infrastructure` rồi application import nó. | Lõi phụ thuộc package hạ tầng, có thể phát sinh vòng phụ thuộc khi adapter cần model ứng dụng. | Đưa hợp đồng theo nhu cầu ca sử dụng vào `application.port.out` hoặc `domain` phù hợp. |
-| Đặt interface trong application nhưng phương thức là `executeSql(String sql)`. | Quyền sở hữu file thay đổi, nhưng API vẫn ràng buộc với SQL. | Đổi sang thao tác mang nghĩa nghiệp vụ như `markConfirmed`. |
-| Phơi `SQLException`, `ResultSet` hay entity của ORM ra port. | Lớp nghiệp vụ phải hiểu lỗi và kiểu dữ liệu hạ tầng. | Dùng domain/application type và hợp đồng lỗi có chủ đích; adapter chuyển đổi. |
-| Application tự `new JdbcBookingStore()`. | Mã nghiệp vụ quyết định triển khai, dù có interface. | Composition root tạo adapter và tiêm qua constructor. |
-| Hạ tầng định nghĩa luôn quy tắc xác nhận đặt chỗ. | Quy tắc nghiệp vụ có thể bị chôn trong adapter và khó kiểm thử độc lập. | Đặt chính sách nghiệp vụ ở nơi có trách nhiệm; adapter thực hiện chức năng hạ tầng đã được hợp đồng hóa. |
-| Cố đưa mọi interface vào `domain`. | Domain bị lẫn các chi tiết của tầng điều phối và dịch vụ ứng dụng. | Phân biệt domain cần gì và use case/application cần gì. |
-| Tạo interface chỉ để mock một class có hành vi đơn giản. | Tăng số loại và mức điều hướng nhưng không rõ ranh giới thay thế. | Xem xét nhu cầu kiến trúc trước; chỉ tạo abstraction có ý nghĩa. |
-| Nhầm interface là nơi sở hữu resource thực tế. | Consumer có thể tự đóng connection pool dùng chung hoặc giữ request-scoped adapter quá lâu. | Composition root hoặc quản lý vòng đời sở hữu việc tạo, scope và đóng tài nguyên. |
+| Placing `BookingStore` in `infrastructure` and importing it in `application`. | Core depends on the infrastructure package, risking package cycles when adapters need application models. | Move the use-case-driven contract into `application.port.out` or `domain` as appropriate. |
+| Placing the interface in `application` with a method like `executeSql(String sql)`. | File ownership changed, but the API is still coupled to SQL. | Switch to a business-meaningful operation like `markConfirmed`. |
+| Exposing `SQLException`, `ResultSet`, or ORM entities on the port. | The business layer must understand infrastructure errors and data types. | Use domain/application types and intentional error contracts; adapters translate. |
+| Calling `new JdbcBookingStore()` inside `application`. | Business code decides the implementation despite having an interface. | Composition root creates the adapter and injects it via constructor. |
+| Letting infrastructure define booking confirmation rules. | Business rules can get buried in adapters and become hard to test independently. | Keep business policy where it belongs; adapters execute contracted infrastructure tasks. |
+| Forcing every interface into `domain`. | `domain` gets mixed with orchestration and application-service details. | Distinguish what `domain` needs versus what `usecase`/`application` needs. |
+| Creating an interface solely to mock a class with simple behavior. | Increases type count and indirection without a clear substitution boundary. | Evaluate architectural need first; only create meaningful abstractions. |
+| Mistaking the interface as owning the physical resource. | Consumers might close a shared connection pool or retain a request-scoped adapter too long. | Composition root or lifecycle management owns creation, scope, and closing resources. |
 
-**Phân biệt hai chữ “sở hữu”:** application có thể **sở hữu hợp đồng** (`BookingStore`) nhưng không **sở hữu vòng đời** của instance adapter (`JdbcBookingStore`). Composition root/DI container quyết định tạo, chia sẻ và hủy instance theo scope; hạ tầng triển khai logic sử dụng tài nguyên. Đây là hai trách nhiệm khác nhau.
+**Distinguish two senses of "ownership":** the application may **own the contract** (`BookingStore`) without **owning the lifecycle** of the adapter instance (`JdbcBookingStore`). The composition root/DI container decides creation, sharing, and destruction of instances per scope; infrastructure implements resource-usage logic. These are two distinct responsibilities.
 
-## 9. Các bước thiết kế hợp đồng từ một ca sử dụng
+## 9. Steps to Design a Contract from a Use Case
 
-Khi bổ sung một dependency mới, có thể làm lần lượt:
+When adding a new dependency, you can proceed step by step:
 
-1. **Bắt đầu từ hành vi của consumer.** Viết một câu: “Để xác nhận đặt chỗ, use case cần ghi nhận trạng thái xác nhận cho mã đặt chỗ”.
-2. **Đặt tên hợp đồng từ ngôn ngữ nghiệp vụ.** `BookingStore.markConfirmed` nói về *việc cần làm*, không nói về JDBC hay HTTP.
-3. **Chọn tầng sở hữu.** Đặt hợp đồng ở application nếu nó phục vụ điều phối use case; ở domain nếu chính model/quy tắc domain cần nó; ở infrastructure nếu chỉ adapter nội bộ dùng.
-4. **Xác định kiểu tham số và trả về.** Ưu tiên value object/domain type hoặc kiểu Java phù hợp; không truyền các cấu trúc nội bộ của framework qua biên.
-5. **Nêu rõ ngữ nghĩa lỗi và tính nhất quán.** Đặt chỗ không tồn tại, xung đột trạng thái, không khả dụng tạm thời và retry có thể dẫn đến các quyết định khác nhau.
-6. **Tạo một adapter triển khai port.** Adapter JDBC/HTTP/bộ nhớ phụ thuộc vào abstraction, chuyển đổi lời gọi thành công việc hạ tầng.
-7. **Tiêm adapter vào consumer tại composition root.** Dùng constructor injection để các dependency bắt buộc lộ rõ.
-8. **Thử thay adapter bằng fake.** Nếu cần sửa use case để thay fake, hãy kiểm tra liệu hợp đồng có rò rỉ chi tiết công nghệ không.
-9. **Xem lại vòng đời.** Adapter có trạng thái hoặc resource cần scope và cơ chế đóng an toàn; `final` trên consumer không làm adapter tự an toàn luồng.
+1. **Start from the consumer's behavior.** Write one sentence: "To confirm a booking, the use case needs to record the confirmed status for a booking ID."
+2. **Name the contract using business language.** `BookingStore.markConfirmed` states *what needs to be done*, not JDBC or HTTP.
+3. **Choose the owning layer.** Place the contract in `application` if it serves use case orchestration; in `domain` if domain models/rules themselves require it; in `infrastructure` if only internal adapters use it.
+4. **Define parameter and return types.** Prefer value objects/domain types or appropriate Java types; do not pass internal framework structures across the boundary.
+5. **Specify error semantics and consistency.** Missing bookings, state conflicts, temporary unavailability, and retries may lead to different decisions.
+6. **Create an adapter implementing the port.** JDBC/HTTP/in-memory adapters depend on the abstraction and translate calls into infrastructure work.
+7. **Inject the adapter into the consumer at the composition root.** Use constructor injection so required dependencies are explicit.
+8. **Try swapping the adapter for a fake.** If you have to modify the use case to swap in a fake, check whether the contract leaks technical details.
+9. **Review lifecycle.** Adapters with state or resources need an explicit scope and safe closing mechanism; `final` on the consumer does not automatically make an adapter thread-safe.
 
-Để tự kiểm tra, hãy thử **xóa các package `infrastructure` khỏi đường biên dịch của `application`**. Nếu phần ứng dụng vẫn có thể biên dịch với port/domain model của chính nó, đây là một tín hiệu tốt cho chiều phụ thuộc mã nguồn. Bài viết chỉ minh họa nguyên tắc; trong dự án nhiều module, cách kiểm tra cụ thể phụ thuộc cấu hình build.
+As a self-check, try **removing `infrastructure` packages from `application`'s compilation path**. If the application layer still compiles with its own ports and domain models, that is a good signal for source-code dependency direction. This lesson only illustrates the principle; in multi-module projects, exact verification depends on build configuration.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-### Bài 1 — Xác định chủ sở hữu abstraction
+### Exercise 1 — Identify the Abstraction Owner
 
-Một use case tính giá cuối cùng cần tỷ giá. Có ba lựa chọn:
+A final-price calculation use case needs an exchange rate. Three options exist:
 
-- `application.port.out.ExchangeRateProvider` với `rate(from, to)`.
-- `infrastructure.http.RatesApiClient` với `getRawJson(url, apiKey)`.
-- `java.time.Clock` để đo thời điểm báo giá.
+- `application.port.out.ExchangeRateProvider` with `rate(from, to)`.
+- `infrastructure.http.RatesApiClient` with `getRawJson(url, apiKey)`.
+- `java.time.Clock` to capture the quote timestamp.
 
-Hãy phân tích loại nào nên được inject trực tiếp vào use case, loại nào nên nằm trong adapter, và khi nào cần `Clock` mà không cần tự viết interface mới.
+Analyze which types should be injected directly into the use case, which should live inside an adapter, and why `Clock` is needed without writing a custom interface.
 
-### Bài 2 — Đổi chiều phụ thuộc
+### Exercise 2 — Invert the Dependency Direction
 
-Giả sử `CheckoutService` đang import `infrastructure.payment.StripeGateway` và gọi `charge(String apiKey, Map<String, Object> payload)`. Hãy đề xuất một outbound port theo nhu cầu checkout, một adapter triển khai port và vị trí đặt mã lắp ghép. Giải thích vì sao chỉ chuyển `StripeGateway` thành interface nhưng vẫn giữ tham số API key/payload chưa chắc giảm coupling.
+Suppose `CheckoutService` currently imports `infrastructure.payment.StripeGateway` and calls `charge(String apiKey, Map<String, Object> payload)`. Propose an outbound port tailored to checkout needs, an adapter implementing the port, and where wiring code should live. Explain why merely turning `StripeGateway` into an interface while keeping the API key and payload parameters does not necessarily reduce coupling.
 
-### Bài 3 — Thiết kế hợp đồng lỗi
+### Exercise 3 — Design an Error Contract
 
-Với `BookingStore.markConfirmed`, cần phân biệt: đặt chỗ không tồn tại, đặt chỗ đã xác nhận, và database tạm mất kết nối. Đề xuất hợp đồng trả kết quả/exception sao cho ứng dụng hiểu các trạng thái nghiệp vụ mà không phải import `SQLException`. Nêu cách thiết kế idempotency nếu xác nhận lặp lại được phép.
+For `BookingStore.markConfirmed`, we need to distinguish: booking does not exist, booking is already confirmed, and database temporarily lost connection. Propose a return/exception contract so the application understands business states without importing `SQLException`. Describe how to design idempotency if repeated confirmation is allowed.
 
-### Bài 4 — Thay triển khai và kiểm thử
+### Exercise 4 — Swap Implementation and Test
 
-Từ mã Java ở mục 5, bổ sung `SilentConfirmationNotifier implements ConfirmationNotifier` không in console và thay đúng chỗ lắp ghép ở `main()`. Sau đó chạy `ConfirmBookingTest` ở mục 6. Giải thích vì sao không cần sửa `ConfirmBookingService`. Nếu thêm email API thật, phần nào sẽ phải hiểu token và HTTP status?
+Starting from the Java code in section 5, add `SilentConfirmationNotifier implements ConfirmationNotifier` that prints nothing to the console, and swap it at the wiring point in `main()`. Then run `ConfirmBookingTest` from section 6. Explain why `ConfirmBookingService` needs no changes. If a real email API is added, which component will need to understand tokens and HTTP statuses?
 
-### Gợi ý tự đối chiếu
+### Self-Check Answers
 
-- **Bài 1:** use case cần một nguồn tỷ giá có ngữ nghĩa nghiệp vụ, ví dụ `ExchangeRateProvider`. `RatesApiClient` là chi tiết HTTP bên trong adapter. `Clock` của JDK có thể được inject nếu use case cần thời gian; không cần bọc lại chỉ để “có port”.
-- **Bài 2:** đặt `PaymentGateway.charge(PaymentRequest)` hoặc tên thao tác tương đương ở tầng application, dùng kiểu dữ liệu có ý nghĩa nghiệp vụ; `StripePaymentAdapter` triển khai và chuyển đổi sang payload riêng. Composition root cấp adapter; application không giữ API key hoặc payload Stripe.
-- **Bài 3:** có thể dùng kết quả có kiểu rõ ràng hoặc exception do domain/application định nghĩa, adapter ánh xạ lỗi kỹ thuật phù hợp. Nếu xác nhận lặp là idempotent, hãy quy định lời gọi lặp trả thành công hoặc cùng trạng thái; bảo đảm cần được adapter/lưu trữ thực thi chính xác.
-- **Bài 4:** use case chỉ gọi `ConfirmationNotifier.confirmed` nên việc thay adapter được thực hiện tại composition root; token và HTTP status nằm trong adapter email/API cùng tầng hạ tầng, chỉ chuyển thông tin lỗi có ý nghĩa qua hợp đồng nếu cần.
+- **Exercise 1:** The use case needs an exchange rate source with business semantics, such as `ExchangeRateProvider`. `RatesApiClient` is an HTTP detail inside an adapter. JDK's `Clock` can be injected directly if the use case needs time; no need to wrap it just to "have a port."
+- **Exercise 2:** Place `PaymentGateway.charge(PaymentRequest)` or an equivalent operation in the application layer using business-meaningful data types; `StripePaymentAdapter` implements it and translates to Stripe's payload. The composition root supplies the adapter; the application does not hold the API key or Stripe payload.
+- **Exercise 3:** You can use a strongly typed outcome or domain/application-defined exceptions, with the adapter mapping technical errors appropriately. If repeated confirmation is idempotent, specify that repeated calls return success or the same status; the guarantee must be accurately enforced by the adapter/storage.
+- **Exercise 4:** The use case only calls `ConfirmationNotifier.confirmed`, so swapping adapters happens at the composition root; tokens and HTTP statuses live inside the email/API adapter in the infrastructure layer, translating only meaningful error info across the contract if needed.
 
-**Ghi nhớ:** quyền sở hữu abstraction nên phản ánh **nhu cầu và chính sách của bên sử dụng**, chứ không chỉ phản ánh vị trí tình cờ tạo ra một interface. Khi application/domain định nghĩa những port phù hợp, hạ tầng thực thi chúng và composition root tiêm implementation, ta tách được **quy tắc nghiệp vụ**, **chi tiết công nghệ** và **lắp ghép đối tượng**. Đây là nền tảng để áp dụng constructor injection, quản lý scope/vòng đời và kiểm thử Java thuần một cách có ý nghĩa trước khi chuyển sang DI container.
+**Remember:** abstraction ownership should reflect **the needs and policies of the consumer**, not merely the accidental location where an interface was created. When application/domain defines appropriate ports, infrastructure implements them, and the composition root injects implementations, we decouple **business rules**, **technical details**, and **object wiring**. This forms the foundation for applying constructor injection, managing scope/lifecycle, and writing meaningful pure Java tests before adopting a DI container.

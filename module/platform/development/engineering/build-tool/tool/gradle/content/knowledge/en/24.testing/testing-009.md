@@ -1,34 +1,34 @@
-# Báo cáo HTML, XML, tổng hợp kết quả và lưu bằng chứng trên CI với Gradle
+# HTML Reports, XML, Result Aggregation, and Archiving Test Evidence in CI with Gradle
 
-## 1. Vì sao cần báo cáo kiểm thử nhiều tầng?
+## 1. Why Are Multi-Layered Test Reports Needed?
 
-Trong dự án Java, lệnh **./gradlew test** không chỉ trả về trạng thái BUILD SUCCESSFUL hoặc BUILD FAILED. Gradle có thể xuất **HTML report** để developer đọc, **JUnit XML** để hệ thống CI phân tích, và **binary test results** phục vụ tổng hợp kết quả. Khi dự án có nhiều module, nhiều test suites hoặc nhiều job CI, một báo cáo duy nhất thường không đủ để trả lời:
+In a Java project, running **./gradlew test** does more than return a `BUILD SUCCESSFUL` or `BUILD FAILED` status. Gradle can generate an **HTML report** for developers to read, **JUnit XML** for CI systems to parse, and **binary test results** for result aggregation. When a project has multiple modules, multiple test suites, or multiple CI jobs, a single report is often insufficient to answer:
 
-- Bao nhiêu test được phát hiện, đã chạy, pass, fail hoặc skipped?
-- Những class/method nào thất bại và stack trace là gì?
-- Báo cáo đến từ unit test, integration test hay môi trường Java/OS nào?
-- Test fail trước khi chạy hay thực sự có assertion failure?
-- Một lần retry có làm test trở thành flaky không?
-- Khi CI báo đỏ, các report có được upload trước khi runner bị xóa không?
-- Một báo cáo tổng hợp đã bao gồm mọi module cần kiểm tra chưa?
-- Có thể truy vết report về commit SHA, pipeline ID và JDK version không?
+- How many tests were discovered, executed, passed, failed, or skipped?
+- Which classes/methods failed, and what are their stack traces?
+- Did a report come from unit tests, integration tests, or a specific Java/OS environment?
+- Did a test fail before running, or was there an actual assertion failure?
+- Did a retry mask a flaky test?
+- When CI turns red, are reports uploaded before the runner is destroyed?
+- Does an aggregated report include every module that should be verified?
+- Can a report be traced back to the commit SHA, pipeline ID, and JDK version?
 
-Bài học thuộc nhóm **Kiểm thử** của **Build Tool Gradle**, với trọng tâm **“Báo cáo HTML, XML, tổng hợp kết quả và lưu bằng chứng trên CI”**.
+This lesson belongs to the **Testing** group of **Gradle Build Tool**, focusing on **“HTML Reports, XML, Result Aggregation, and Archiving Test Evidence in CI”**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Test task**, **testLogging**, **test results**, **HTML report**, **JUnit XML**, **binary results** và **aggregate HTML**.
-2. Cấu hình **reports.html**, **reports.junitXml**, output locations và lựa chọn ghi stdout/stderr.
-3. Đọc các trường JUnit XML như **tests, failures, errors, skipped, time** và testcase names.
-4. Dùng **TestReport** và **test-report-aggregation** để tổng hợp kết quả theo dự án/suite.
-5. Tạo ví dụ đa module Java 17 với JUnit 5: hai module, bốn test methods, XML/HTML riêng và HTML tổng hợp.
-6. Chạy Java code bằng **javac --release 17**/**java** và phân biệt việc này với thực thi JUnit.
-7. Viết GitHub Actions workflow bảo toàn exit code Gradle, dùng **--continue** và upload reports với **if: always()**.
-8. Áp dụng tương tự trên GitLab CI/Jenkins, đặt artifact retention và quyền truy cập phù hợp.
-9. Tránh đếm trùng do retry/matrix, XML merge sai, thiếu reports do task NO-SOURCE hoặc Gradle failure.
-10. Kiểm tra quality gate và bảo mật của các artifacts chứa test names, stack traces hoặc logs.
+1. Distinguish **Test task**, **testLogging**, **test results**, **HTML report**, **JUnit XML**, **binary results**, and **aggregate HTML**.
+2. Configure **reports.html**, **reports.junitXml**, output locations, and stdout/stderr capture options.
+3. Read JUnit XML fields such as **tests, failures, errors, skipped, time**, and testcase names.
+4. Use **TestReport** and **test-report-aggregation** to aggregate results across projects or suites.
+5. Create a multi-module Java 17 example with JUnit 5: two modules, four test methods, per-module XML/HTML, and aggregated HTML.
+6. Run Java code with **javac --release 17**/**java** and distinguish that from executing JUnit.
+7. Write a GitHub Actions workflow that preserves Gradle's exit code, uses **--continue**, and uploads reports with **if: always()**.
+8. Apply equivalent patterns in GitLab CI/Jenkins, setting proper artifact retention and access permissions.
+9. Avoid double counting from retries/matrices, invalid XML merging, and missing reports due to `NO-SOURCE` or early Gradle failures.
+10. Verify quality gates and security of artifacts containing test names, stack traces, or logs.
 
-## 2. Dòng chảy từ test execution đến CI artifacts
+## 2. Flow from Test Execution to CI Artifacts
 
 ~~~text
 Commit / pull request
@@ -52,7 +52,7 @@ Gradle test-report-aggregation
          +--> Aggregate HTML
          |
          v
-CI upload (always, kể cả test FAILED)
+CI upload (always, even when tests FAILED)
          |
          +--> JUnit XML artifacts
          +--> Per-module HTML artifacts
@@ -62,29 +62,29 @@ CI upload (always, kể cả test FAILED)
 Test UI / reviewer / audit / debugging
 ~~~
 
-**Thực thi kiểm thử** và **lưu bằng chứng kiểm thử** là hai trách nhiệm riêng. Gradle Test task quyết định kết quả dựa trên tests; CI giữ các tệp để người khác có thể xem sau khi runner kết thúc.
+**Executing tests** and **archiving test evidence** are two separate responsibilities. The Gradle `Test` task determines outcomes based on tests; CI preserves the files so others can inspect them after the runner terminates.
 
-Nếu tests fail nhưng CI chỉ upload artifact ở nhánh success, team có thể mất reports. Nếu CI dùng **|| true** để tránh fail trước bước upload, bạn có thể làm pipeline xanh giả. Quy trình đúng là: **để Gradle fail thật, đồng thời luôn thực hiện bước lưu bằng chứng**.
+If tests fail yet CI uploads artifacts only on the success branch, the team loses its reports. If CI uses **|| true** to avoid failing before the upload step, you risk turning the pipeline into a false green. The proper workflow is: **let Gradle fail for real while ensuring the evidence-archiving step always runs**.
 
-## 3. Ba định dạng kết quả quan trọng của task Test
+## 3. Three Key Result Formats of the Test Task
 
-| Định dạng | Người dùng chính | Chứa thông tin gì? | Vị trí phổ biến cho task test |
+| Format | Primary Consumer | What Does It Contain? | Common Location for `test` Task |
 | --- | --- | --- | --- |
-| **HTML report** | Developer/QA | Summary, class/method, failures, stack traces | build/reports/tests/test/index.html |
-| **JUnit XML** | CI publisher/analytics | Testsuite, testcase, status, thời gian, lỗi | build/test-results/test/TEST-*.xml |
-| **Binary test results** | Gradle TestReport/aggregation | Dữ liệu Gradle dùng dựng báo cáo | build/test-results/test/binary/ |
+| **HTML report** | Developer / QA | Summary, classes/methods, failures, stack traces | `build/reports/tests/test/index.html` |
+| **JUnit XML** | CI publisher / analytics | `testsuite`, `testcase`, status, duration, errors | `build/test-results/test/TEST-*.xml` |
+| **Binary test results** | Gradle `TestReport`/aggregation | Internal Gradle data used to build reports | `build/test-results/test/binary/` |
 
-Các đường dẫn trên là **quy ước mặc định phổ biến**, không phải mọi bản Gradle/plugin đều luôn dùng chính xác chúng. Nếu task tên **integrationTest**, đường dẫn thường có **integrationTest** thay **test**. Nếu thay **reporting.baseDirectory**, **java.testResultsDir** hoặc từng report outputLocation, cần sửa các CI glob cho đúng.
+These paths are **common default conventions**, not guaranteed identical across every Gradle version or plugin. If the task is named **integrationTest**, paths normally use **integrationTest** instead of **test**. If you change **reporting.baseDirectory**, **java.testResultsDir**, or individual report `outputLocation` settings, update CI globs accordingly.
 
-### 3.1. HTML report
+### 3.1. HTML Report
 
-HTML chứa giao diện điều hướng để xem class/test details và failures. Một số tập tin CSS, JavaScript và asset nằm cạnh **index.html**, vì vậy **không chỉ upload index.html** rồi hy vọng mọi liên kết/format còn hoạt động.
+HTML provides a navigable UI to inspect class/test details and failures. Supporting CSS, JavaScript, and asset files sit alongside **index.html**, so **never upload `index.html` alone** expecting links and formatting to still work.
 
-HTML hữu ích khi một reviewer muốn mở report mà không cần cài công cụ XML. Nhưng việc upload HTML không tự làm GitHub/GitLab/Jenkins hiện một test dashboard machine-readable.
+HTML is useful when a reviewer wants to open a report without installing XML tools. However, uploading HTML does not automatically give GitHub/GitLab/Jenkins a machine-readable test dashboard.
 
 ### 3.2. JUnit XML
 
-JUnit XML là định dạng “pseudo-standard” được nhiều CI providers hỗ trợ. Ví dụ cấu trúc minh họa:
+JUnit XML is a “pseudo-standard” format supported by many CI providers. Illustrative structure:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -97,17 +97,17 @@ JUnit XML là định dạng “pseudo-standard” được nhiều CI providers
 </testsuite>
 ~~~
 
-**Đây là XML minh họa, không phải report thực đã đo.** Gradle có thể thêm timestamps, properties, stdout, stack traces và các thuộc tính khác. CI parser có thể phân biệt **failure** với **error** hoặc cách biểu diễn retries. Không giả định XML từ Gradle, Surefire, TestNG và các runners khác hoàn toàn giống nhau.
+**This is illustrative XML, not an actual measured report.** Gradle may add timestamps, properties, stdout, stack traces, and additional attributes. CI parsers may distinguish **failure** from **error** or represent retries differently. Do not assume XML from Gradle, Surefire, TestNG, and other runners is completely identical.
 
-### 3.3. Binary test results
+### 3.3. Binary Test Results
 
-Gradle dùng định dạng nhị phân nội bộ để xây dựng và gộp reports. **TestReport** có thể lấy kết quả nhị phân của nhiều Test tasks để tạo HTML mới; **test-report-aggregation** lấy test-result variants của các subprojects.
+Gradle uses an internal binary format to build and merge reports. **TestReport** consumes binary results from multiple `Test` tasks to produce a new HTML report; **test-report-aggregation** consumes test-result variants from subprojects.
 
-Đừng tự ghép, chỉnh hoặc parse thư mục **binary/** bằng một script tùy ý rồi coi đó là public stable file format. Khi CI cần đọc test outcomes, **JUnit XML** thường là giao diện phù hợp hơn.
+Never manually merge, modify, or parse the **binary/** directory with ad-hoc scripts as if it were a public stable file format. When CI needs to read test outcomes, **JUnit XML** is usually the right interface.
 
-## 4. Cách Java plugin cung cấp task Test
+## 4. How the Java Plugin Provides the `Test` Task
 
-Với:
+With:
 
 ~~~groovy
 plugins {
@@ -115,16 +115,16 @@ plugins {
 }
 ~~~
 
-Java plugin tạo source set **test** và task **test** kiểu **org.gradle.api.tasks.testing.Test**. Test task có hai thông tin cốt lõi:
+the Java plugin creates the **test** source set and the **test** task of type **org.gradle.api.tasks.testing.Test**. A `Test` task has two core properties:
 
-- **testClassesDirs**: nơi chứa compiled test classes.
-- **classpath**: classes under test, compiled test classes/resources, test framework và runtime dependencies.
+- **testClassesDirs**: directories containing compiled test classes.
+- **classpath**: classes under test, compiled test classes/resources, test framework, and runtime dependencies.
 
-Task **test** không phải **compileTestJava**: Java test source có thể compile nhưng test execution vẫn fail vì thiếu JUnit engine/launcher, test configuration hoặc runtime dependencies.
+The **test** task is not **compileTestJava**: Java test sources may compile while test execution still fails due to missing JUnit engine/launcher, test configuration, or runtime dependencies.
 
-Gradle Java plugin nối task **test** vào **check**. Những test suites tự tạo như **integrationTest** cần wiring riêng (hoặc JVM Test Suite plugin); không suy rằng mỗi task kiểu Test được check chọn tự động.
+The Gradle Java plugin attaches the **test** task to **check**. Custom test suites such as **integrationTest** need explicit wiring (or the JVM Test Suite plugin); never assume `check` picks up every `Test`-type task automatically.
 
-### 4.1. Đoạn cấu hình JUnit 5 nền tảng
+### 4.1. Baseline JUnit 5 Configuration Snippet
 
 ~~~groovy
 plugins {
@@ -141,11 +141,11 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Đây là đoạn cấu hình minh họa, cần repository và file Java test source mới chạy được. Ví dụ đầy đủ ở mục 10 có **settings.gradle**, các **build.gradle** và toàn bộ Java classes.
+This is an illustrative configuration snippet requiring a repository and Java test source files to run. The complete example in Section 10 provides **settings.gradle**, **build.gradle** files, and all Java classes.
 
-**JUnit Jupiter** cung cấp JUnit 5 test API/engine theo dependency metadata. **JUnit Platform Launcher** được khai báo riêng để việc chạy trên Gradle không dựa vào dependency transitive vô tình từ Gradle distribution.
+**JUnit Jupiter** supplies the JUnit 5 test API/engine via dependency metadata. **JUnit Platform Launcher** is declared explicitly so running on Gradle does not depend on accidental transitive dependencies from the Gradle distribution.
 
-### 4.2. testLogging không thay thế test reports
+### 4.2. `testLogging` Does Not Replace Test Reports
 
 ~~~groovy
 tasks.named('test', Test) {
@@ -155,13 +155,13 @@ tasks.named('test', Test) {
 }
 ~~~
 
-**testLogging** quyết định các events xuất hiện trong console ở các mức log; nó không thay thế **reports.html** hoặc **reports.junitXml**. Nếu bật **passed** cho hàng chục nghìn test, CI console có thể phình to và làm lộ dữ liệu không cần thiết.
+**testLogging** controls which events appear in the console at specific log levels; it does not replace **reports.html** or **reports.junitXml**. Enabling **passed** for tens of thousands of tests can bloat CI console output and leak unnecessary data.
 
-Lệnh **./gradlew test --info** có thể in nhiều thông tin hơn, nhưng một log console dài không phải bằng chứng thay thế cho JUnit XML có cấu trúc.
+Running **./gradlew test --info** prints more detail, yet a long console log is no substitute for structured JUnit XML.
 
-## 5. Cấu hình reports trong Groovy DSL
+## 5. Configuring Reports in Groovy DSL
 
-Mẫu chung:
+Common pattern:
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -181,32 +181,32 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-**configureEach** áp dụng cấu hình cho các Test tasks có sẵn và được đăng ký sau, mà không bắt Gradle hiện thực mọi task sớm.
+**configureEach** applies configuration to existing and subsequently registered `Test` tasks without forcing Gradle to realize every task eagerly.
 
-### 5.1. html.required và junitXml.required
+### 5.1. `html.required` and `junitXml.required`
 
-- **html.required = true** bật HTML report.
-- **junitXml.required = true** bật JUnit XML result files.
-- Hai loại báo cáo thường đã bật theo convention nhưng khai báo tường minh giúp CI policy rõ ràng khi plugin khác có thể tắt chúng.
-- Việc bật báo cáo **không tự làm một task Test được chọn chạy**. Nếu task NO-SOURCE, SKIPPED, hoặc build fail trước khi test khởi động, report có thể trống/không tồn tại.
+- **html.required = true** enables the HTML report.
+- **junitXml.required = true** enables JUnit XML result files.
+- Both report types are usually enabled by convention, yet declaring them explicitly clarifies CI policy in case another plugin disables them.
+- Enabling reports **does not automatically schedule a `Test` task to run**. If the task is `NO-SOURCE`, `SKIPPED`, or the build fails before tests launch, reports may be empty or absent.
 
-### 5.2. outputPerTestCase
+### 5.2. `outputPerTestCase`
 
-**junitXml.outputPerTestCase = true** thay cách gắn output logs vào từng testcase thay vì toàn class/suite khi stdout/stderr được xuất. Nếu đồng thời tắt **includeSystemOutLog** và **includeSystemErrLog**, XML sẽ không lưu các logs đó; flag outputPerTestCase vẫn hợp lệ nhưng gần như không có tác dụng với output đã bị tắt.
+**junitXml.outputPerTestCase = true** attaches output logs to each individual testcase rather than the entire class/suite when stdout/stderr are exported. If both **includeSystemOutLog** and **includeSystemErrLog** are disabled, XML omits those logs anyway; `outputPerTestCase` remains valid yet has little effect when output capture is turned off.
 
-### 5.3. includeSystemOutLog/includeSystemErrLog
+### 5.3. `includeSystemOutLog`/`includeSystemErrLog`
 
-Gradle thường mặc định lưu stdout/stderr vào XML. Việc test in API token, database URL chứa password hoặc payload khách hàng có thể khiến báo cáo trở thành nguồn rò rỉ. Cần:
+Gradle normally includes stdout/stderr in XML by default. If a test prints API tokens, database URLs containing passwords, or customer payloads, reports can become a leak vector. Best practices:
 
-- Không log secrets ngay từ test code.
-- Mask/sanitize dữ liệu có khả năng nhạy cảm.
-- Chỉ bật stdout/stderr export khi thực sự cần debug.
-- Hạn chế quyền xem artifacts và retention.
-- Hiểu rằng tắt system out/err **không loại được secrets trong exception messages/stack traces hoặc tên testcase**.
+- Never log secrets in test code.
+- Mask or sanitize potentially sensitive data.
+- Enable stdout/stderr export only when genuinely needed for debugging.
+- Restrict artifact viewer permissions and retention.
+- Understand that disabling system out/err **does not strip secrets from exception messages, stack traces, or testcase names**.
 
-### 5.4. Tùy chỉnh output locations
+### 5.4. Customizing Output Locations
 
-Có thể chỉ đổi task test:
+To override only the `test` task:
 
 ~~~groovy
 tasks.named('test', Test) {
@@ -218,31 +218,31 @@ tasks.named('test', Test) {
 }
 ~~~
 
-**Đoạn này là cấu hình thay thế** cho đường dẫn mặc định của lab. Sau khi đặt custom outputLocation, phải cập nhật glob CI. Không kết luận “thiếu report” nếu nó chỉ bị chuyển sang thư mục khác.
+**This snippet is an alternative configuration** to the lab's default paths. After setting a custom `outputLocation`, update CI globs accordingly. Do not conclude “reports are missing” when they were simply redirected to another directory.
 
-Các conventions cấp project cũng có thể dùng:
+Project-level conventions can also be set:
 
 ~~~groovy
 reporting.baseDirectory = file('team-reports')
 java.testResultsDir = layout.buildDirectory.dir('my-test-results')
 ~~~
 
-Đây là minh họa; ảnh hưởng đến một nhóm Test tasks thay vì một task duy nhất. Đừng đổi đường dẫn nếu không có nhu cầu, bởi nhiều CI scripts thường đã dựa vào conventions mặc định.
+These are illustrative and affect a group of `Test` tasks rather than a single task. Avoid changing paths unnecessarily, because many CI scripts expect the default conventions.
 
-## 6. Đọc các trường JUnit XML
+## 6. Reading JUnit XML Fields
 
-| Trường | Ý nghĩa thường dùng | Lưu ý |
+| Field | Common Meaning | Notes |
 | --- | --- | --- |
-| **tests** | Số testcase executions | Không nhất thiết bằng số method source |
-| **failures** | Test assertion failures | Cần fail quality gate |
-| **errors** | Lỗi thực thi/framework | Có thể được runner phân biệt với failures |
-| **skipped** | Tests không chạy | Phải kiểm tra có chủ đích không |
-| **time** | Thời lượng suite/testcase | So sánh cùng convention/runner |
-| **testcase.classname/name** | Danh tính một testcase | Parameterized/dynamic names có thể thay đổi |
-| **failure/error** | Chi tiết lỗi, stack trace | Có thể chứa dữ liệu nhạy cảm |
-| **system-out/system-err** | Logs nếu được bật | Kiểm tra secrets và dung lượng |
+| **tests** | Number of testcase executions | Not necessarily equal to source method count |
+| **failures** | Test assertion failures | Should fail the quality gate |
+| **errors** | Execution/framework errors | May be distinguished from failures by runners |
+| **skipped** | Tests not executed | Must verify whether skipping is intentional |
+| **time** | Suite/testcase duration | Compare under consistent runner conventions |
+| **testcase.classname/name** | Identity of a testcase | Parameterized/dynamic names may vary |
+| **failure/error** | Error details, stack trace | May contain sensitive data |
+| **system-out/system-err** | Logs if enabled | Check for secrets and file size |
 
-Với một định nghĩa metric thường dùng:
+With a commonly used metric definition:
 
 ~~~text
 passed = tests - failures - errors - skipped
@@ -250,22 +250,22 @@ executed = tests - skipped
 pass_rate = passed / executed
 ~~~
 
-Nếu **executed = 0**, ghi **N/A — không có test thực thi**; đừng báo pass rate 100%. Công thức chỉ phù hợp khi các trường theo cùng định nghĩa và không bị retries/duplicate counting làm sai cách diễn giải.
+If **executed = 0**, report **N/A — no tests executed**; never report a 100% pass rate. These formulas apply only when fields share consistent definitions and are not skewed by retries or duplicate counting.
 
-### 6.1. XML không phải test report của toàn build
+### 6.1. One XML File Is Not the Whole Build's Test Report
 
-Trong multi-project build:
+In a multi-project build:
 
 ~~~text
 calculator/build/test-results/test/TEST-demo.calc.CalculatorTest.xml
 text/build/test-results/test/TEST-demo.text.SlugTest.xml
 ~~~
 
-Đây là hai output ở **hai build directories khác nhau**. Nếu CI chỉ tìm **build/test-results/test/TEST-*.xml** ở root, nó bỏ qua cả hai.
+These are two outputs in **two separate build directories**. If CI searches only **build/test-results/test/TEST-*.xml** at the root, it misses both.
 
-### 6.2. Không dùng cat để gộp XML
+### 6.2. Never Use `cat` to Merge XML Files
 
-Đoạn sau **cố ý sai**:
+The following is **intentionally wrong**:
 
 ~~~bash
 cat calculator/build/test-results/test/TEST-*.xml \
@@ -273,11 +273,11 @@ cat calculator/build/test-results/test/TEST-*.xml \
     > build/all-tests.xml
 ~~~
 
-Nối nhiều XML declarations/root elements không tạo một XML document hợp lệ. CI thường nhận **nhiều XML files**; hãy đưa chúng vào publisher bằng glob. Nếu cần một XML duy nhất, dùng công cụ XML-aware hỗ trợ schema và retry semantics cụ thể.
+Concatenating multiple XML declarations and root elements produces an invalid XML document. CI tools typically accept **multiple XML files**; feed them to the publisher via a glob. If a single XML file is required, use an XML-aware tool supporting the exact schema and retry semantics.
 
-### 6.3. Reruns và flaky tests
+### 6.3. Reruns and Flaky Tests
 
-Gradle có flag:
+Gradle provides the flag:
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -285,17 +285,17 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Khi một runner/plugin **thực sự retry** test fail rồi pass, XML có thể biểu diễn các failures trước đó bằng **flakyFailure** trong một testcase. **mergeReruns không tự thực hiện retry.**
+When a runner/plugin **actually retries** a failing test and it passes, XML can represent earlier failures as **flakyFailure** elements inside one testcase. **`mergeReruns` does not perform retries by itself.**
 
-Một số CI parsers không hiểu flakyFailure và có thể hiển thị testcase success mà không thấy lần fail trước. Vì vậy cần xác định chính sách flakiness riêng, lưu evidence của các lượt chạy nếu nhóm muốn truy tìm lỗi nondeterministic.
+Some CI parsers do not understand `flakyFailure` and may show the testcase as passing while hiding the prior failure. Define an explicit flakiness policy and archive attempt evidence if the team tracks nondeterministic bugs.
 
-## 7. Tổng hợp kết quả trong một project
+## 7. Aggregating Results Within One Project
 
-### 7.1. TestReport khác Test
+### 7.1. `TestReport` Differs from `Test`
 
-Task **Test** thực thi test. Task **TestReport** nhận test results đã được tạo và sinh báo cáo HTML tổng hợp.
+The **Test** task executes tests. The **TestReport** task takes already-generated test results and produces a consolidated HTML report.
 
-Nếu project đã có **test** và **integrationTest** tasks:
+If a project already has **test** and **integrationTest** tasks:
 
 ~~~groovy
 tasks.register('allJvmTestsReport', TestReport) {
@@ -308,11 +308,11 @@ tasks.register('allJvmTestsReport', TestReport) {
 }
 ~~~
 
-**Snippet chỉ chạy khi task integrationTest đã được đăng ký và cấu hình đúng.** TestReport lấy binary test results của hai Test tasks; nó không tự tạo JUnit XML tổng hợp và không thay thế JUnit runtime.
+**This snippet runs only when `integrationTest` is already registered and properly configured.** `TestReport` reads binary test results from the two `Test` tasks; it does not generate aggregated JUnit XML and does not replace the JUnit runtime.
 
-### 7.2. Không tự động gộp mọi source set
+### 7.2. Not Every Source Set Is Included Automatically
 
-Nếu tự tạo source set **integrationTest**, Gradle thường tự tạo compile/resources/classes tasks nhưng **không tự tạo Test task**. Cần:
+If you create a source set **integrationTest** manually, Gradle creates compile/resources/classes tasks, yet **does not automatically create a `Test` task**. You need:
 
 ~~~groovy
 tasks.register('integrationTest', Test) {
@@ -330,15 +330,15 @@ tasks.named('check') {
 }
 ~~~
 
-Đây là **đoạn minh họa bổ sung**: muốn chạy được còn phải khai báo sourceSets.integrationTest, dependencies tương ứng và test source. Không trộn nó vào lab ở mục 10 vì lab dùng hai module với default **test** suite.
+This is an **additional illustrative snippet**: to run, you must also declare `sourceSets.integrationTest`, its dependencies, and test sources. Do not mix this into the Section 10 lab, which uses two modules with the default **test** suite.
 
-## 8. Tổng hợp nhiều subprojects: test-report-aggregation
+## 8. Aggregating Across Multiple Subprojects: `test-report-aggregation`
 
-### 8.1. Vì sao dùng plugin chuyên dụng?
+### 8.1. Why Use the Dedicated Plugin?
 
-Gradle có core plugin **test-report-aggregation**. Nó dùng **variant-aware resolution** để lấy kết quả test được Gradle công bố từ nhiều projects, thường thông qua **testReportAggregation** dependency configuration, rồi xây một HTML report.
+Gradle provides the core plugin **test-report-aggregation**. It uses **variant-aware resolution** to collect published test results from multiple projects, typically via the **testReportAggregation** dependency configuration, and builds an HTML report.
 
-Đối với JVM test suite mặc định **test**, những result variants dùng attributes như:
+For the default JVM test suite **test**, result variants carry attributes such as:
 
 ~~~text
 org.gradle.category          = verification
@@ -346,11 +346,11 @@ org.gradle.testsuite.name    = test
 org.gradle.verificationtype  = test-results
 ~~~
 
-Đây là metadata phục vụ resolve báo cáo, không phải JAR production của thư viện. Consumer root report chọn test-results variant phù hợp thay vì copy một thư mục XML tùy ý.
+This is metadata for resolving reports, not a production library JAR. The root report consumer selects matching `test-results` variants instead of copying arbitrary XML directories.
 
-### 8.2. Root aggregator không phải Java application
+### 8.2. Root Aggregator Does Not Have to Be a Java Application
 
-Một root project chỉ dùng để báo cáo có thể:
+A root project dedicated solely to reporting can use:
 
 ~~~groovy
 plugins {
@@ -372,62 +372,62 @@ reporting {
 }
 ~~~
 
-**Đây là mô hình root của lab ở mục 10.** Root không áp dụng **java** nên phải khai báo AggregateTestReport tường minh theo DSL được Gradle cung cấp. Với build mà project aggregation cũng áp dụng JVM Test Suite, Gradle có thể tự tạo aggregate tasks cho suites có tên tương ứng; task naming/cấu hình cần được kiểm tra theo plugin version.
+**This is the root model used in the Section 10 lab.** Because root does not apply **java**, it declares `AggregateTestReport` explicitly using the DSL provided by Gradle. In builds where the aggregation project also applies JVM Test Suite, Gradle can auto-create aggregate tasks for matching suites; verify exact task names and configuration for your plugin version.
 
-### 8.3. Đừng nhầm HTML aggregation với XML publishing
+### 8.3. Do Not Confuse HTML Aggregation with XML Publishing
 
-- **Aggregate HTML:** Gradle TestReport/test-report-aggregation tạo từ binary test results.
-- **JUnit XML per-task/per-module:** có thể được CI publisher parse trực tiếp.
-- **CI test dashboard:** tính năng của CI provider hoặc plugin; upload-artifact đơn thuần không tự tạo test dashboard.
-- **JaCoCo report:** code coverage, không phải pass/fail testcase.
+- **Aggregate HTML:** generated by Gradle `TestReport`/`test-report-aggregation` from binary test results.
+- **Per-task/per-module JUnit XML:** parsed directly by CI publishers.
+- **CI test dashboard:** a feature of the CI provider or plugin; plain `upload-artifact` alone does not create a test dashboard.
+- **JaCoCo report:** code coverage, not testcase pass/fail outcomes.
 
-### 8.4. Chú ý giới hạn
+### 8.4. Watch Out for Limitations
 
-- Report aggregation cần producer projects công bố test-results variants tương ứng.
-- **testSuiteName='test'** không tự chọn suite tên **integrationTest**.
-- Root không tự có kết quả từ các external Maven libraries hoặc job khác workspace.
-- TestReport có thể khó phân biệt các executions của **cùng testcase/class** chạy trong nhiều tasks; gắn suite/task identity khi debug.
-- Tài liệu Gradle nêu giới hạn với **com.android.application**; với Android hãy dùng reporting phù hợp với Android Gradle Plugin.
-- Tên task/đường dẫn reports có thể thay đổi theo Gradle Wrapper và cấu hình, phải kiểm tra thực tế qua **tasks --all**.
+- Report aggregation requires producer projects to publish matching `test-results` variants.
+- **testSuiteName='test'** does not automatically pick up a suite named **integrationTest**.
+- Root cannot pull results from external Maven libraries or from a separate job's workspace.
+- `TestReport` may make it hard to distinguish executions of the **same testcase/class** run across multiple tasks; include suite/task identity when debugging.
+- Gradle docs note limitations with **com.android.application**; for Android, use reporting tailored for the Android Gradle Plugin.
+- Task names and report paths may vary by Gradle Wrapper and configuration; verify via **tasks --all**.
 
-## 9. Khi test fail: báo cáo vẫn cần tồn tại, CI vẫn phải đỏ
+## 9. When Tests Fail: Reports Must Still Exist, CI Must Still Fail
 
-### 9.1. --continue
+### 9.1. `--continue`
 
-Lệnh:
+The command:
 
 ~~~bash
 ./gradlew --continue check testAggregateTestReport
 ~~~
 
-yêu cầu Gradle tiếp tục những task độc lập còn có thể chạy khi một task fail. Nếu test task fail, Gradle vẫn trả status khác 0. **--continue không biến build failed thành success**, cũng không bảo đảm aggregate report luôn hoàn tất nếu dữ liệu hoặc task prerequisites không tồn tại.
+tells Gradle to continue running eligible independent tasks even after one task fails. If a test task fails, Gradle still exits with a non-zero status. **`--continue` does not turn a failed build into a success**, nor does it guarantee the aggregate report always completes if required data or task prerequisites are absent.
 
-Nên upload **per-module HTML/XML đã sinh** trong mọi trường hợp; aggregate HTML có thể vắng mặt khi build fail sớm.
+Always upload **generated per-module HTML/XML** regardless; aggregate HTML may be absent if the build fails early.
 
-### 9.2. Các trạng thái không thể đánh đồng
+### 9.2. Statuses That Must Not Be Equated
 
-| Trạng thái | Ý nghĩa | Có thể kết luận test pass? |
+| Status | Meaning | Can We Conclude Tests Passed? |
 | --- | --- | --- |
-| Test task SUCCESS | Task thực thi thành công | Có, trong phạm vi những tests thực sự chạy |
-| Test task FAILED | Có test failure hoặc execution problem | Không |
-| Test task UP-TO-DATE | Inputs/outputs không đổi | Không có test execution mới |
-| Test task FROM-CACHE | Output được phục hồi | Cần hiểu cache provenance, không phải test mới chạy |
-| Test task NO-SOURCE | Không có test classes/source phù hợp | Không |
-| Test task SKIPPED | Bị bỏ qua theo logic | Không |
-| compileTestJava FAILED | Chưa đến giai đoạn chạy JUnit | Không có XML execution mới |
-| Aggregate task FAILED/SKIPPED | HTML tổng hợp chưa hoàn tất | Per-module XML vẫn có thể tồn tại |
+| Test task `SUCCESS` | Task executed successfully | Yes, within the scope of tests that actually ran |
+| Test task `FAILED` | Test failure or execution problem | No |
+| Test task `UP-TO-DATE` | Inputs/outputs unchanged | No fresh test execution occurred |
+| Test task `FROM-CACHE` | Outputs restored from cache | Indicates cache provenance, not a fresh run |
+| Test task `NO-SOURCE` | No matching test classes/sources found | No |
+| Test task `SKIPPED` | Skipped by logic | No |
+| `compileTestJava FAILED` | Never reached JUnit execution | No fresh XML execution results |
+| Aggregate task `FAILED`/`SKIPPED` | Aggregate HTML incomplete | Per-module XML may still exist |
 
-**BUILD SUCCESSFUL** không phải bằng chứng rằng 100% test cases mong đợi đã được phát hiện. Cần xem reports và test counts; một suite không có test có thể bị bỏ qua mà không tạo những testcase bạn kỳ vọng.
+**BUILD SUCCESSFUL** is not proof that 100% of expected test cases were discovered. Inspect reports and test counts; a suite with zero tests can be skipped without producing any of the testcases you expected.
 
-### 9.3. Những anti-patterns trên CI
+### 9.3. CI Anti-Patterns
 
-Sai:
+Wrong:
 
 ~~~bash
 ./gradlew test || true
 ~~~
 
-Sai khi dùng với quality gate:
+Wrong when used as a quality gate:
 
 ~~~groovy
 tasks.named('test', Test) {
@@ -435,17 +435,17 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Hai cách này có thể làm CI không phản ánh đúng test failures. Thay vì che lỗi, giữ exit status Gradle và để bước upload báo cáo chạy với **always/on-failure**.
+Both prevent CI from reflecting real test failures. Instead of masking errors, preserve Gradle's exit status and run the artifact upload step with **always/on-failure**.
 
-### 9.4. failFast khác --continue
+### 9.4. `failFast` Differs from `--continue`
 
-**failFast** dừng sớm việc chạy các tests trong một Test task khi gặp lỗi; vì thế report có thể thiếu các tests chưa thực thi. **--continue** ảnh hưởng scheduler giữa Gradle tasks. Cần chọn policy theo mục đích: PR muốn fail sớm hay nightly cần thu mọi failures. Không dùng một tùy chọn để thay thế tùy chọn còn lại.
+**failFast** stops running tests early within a single `Test` task upon failure; as a result, reports can omit unexecuted tests. **--continue** affects scheduling across Gradle tasks. Choose policies by goal: PRs wanting fast failure vs. nightly runs collecting all failures. Never treat one option as a substitute for the other.
 
-## 10. Lab runnable: Java 17, hai module và aggregate HTML
+## 10. Runnable Lab: Java 17, Two Modules, and Aggregate HTML
 
-Ta sẽ tạo root **test-evidence-lab**, module **:calculator** với 2 JUnit tests và module **:text** với 2 JUnit tests. Root áp dụng aggregation plugin. Ví dụ được thiết kế không có intentional failure; số testcase kỳ vọng từ Java source là **4**, không phải số đã đo từ CI bên ngoài.
+We will create root **test-evidence-lab**, module **:calculator** with 2 JUnit tests, and module **:text** with 2 JUnit tests. Root applies the aggregation plugin. The example is designed with no intentional failures; the expected testcase count from the Java sources is **4**, not a figure measured from external CI.
 
-### 10.1. Cấu trúc
+### 10.1. Structure
 
 ~~~text
 test-evidence-lab/
@@ -468,9 +468,9 @@ test-evidence-lab/
     └── workflows/tests.yml
 ~~~
 
-Nếu chưa có Wrapper, dùng Gradle CLI đã cài phiên bản tương thích để chạy **gradle wrapper**, commit các Wrapper files và dùng **./gradlew** trên Unix hoặc **.\gradlew.bat** trên Windows. Cần JDK chạy được Gradle Wrapper cùng Java 17 toolchain; các thư viện JUnit được tải từ Maven Central hoặc mirror được phê duyệt. Ví dụ phù hợp với Gradle hiện đại hỗ trợ test-report-aggregation (chẳng hạn Gradle 9.x).
+If a Wrapper is not yet present, use a compatible installed Gradle CLI to run **gradle wrapper**, commit the Wrapper files, and run **./gradlew** on Unix or **.\gradlew.bat** on Windows. You need a JDK able to run the Gradle Wrapper along with a Java 17 toolchain; JUnit libraries are downloaded from Maven Central or an approved mirror. The example targets modern Gradle supporting `test-report-aggregation` (such as Gradle 9.x).
 
-### 10.2. settings.gradle
+### 10.2. `settings.gradle`
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -485,7 +485,7 @@ rootProject.name = 'test-evidence-lab'
 include ':calculator', ':text'
 ~~~
 
-### 10.3. Root build.gradle
+### 10.3. Root `build.gradle`
 
 ~~~groovy
 plugins {
@@ -514,16 +514,16 @@ tasks.named('check') {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. **base** tạo lifecycle tasks, gồm **check**, ở root.
-2. **test-report-aggregation** cung cấp configuration và reporting API.
-3. **testReportAggregation project(...)** chọn các source projects có test result variants.
-4. Root không có JVM test suite nên khai báo report type **AggregateTestReport** với suite tên **test**.
-5. **testAggregateTestReport** là task/báo cáo tổng hợp tương ứng được Gradle tạo.
-6. **check.dependsOn** đưa aggregate HTML vào quality lifecycle; không ngăn việc chạy các per-module test tasks độc lập.
+1. **base** provides lifecycle tasks, including **check**, at the root.
+2. **test-report-aggregation** supplies the configuration and reporting API.
+3. **testReportAggregation project(...)** selects source projects exposing `test-results` variants.
+4. Root lacks a JVM test suite, so it declares report type **AggregateTestReport** for suite name **test**.
+5. **testAggregateTestReport** is the corresponding aggregate task/report created by Gradle.
+6. **check.dependsOn** puts aggregate HTML into the quality lifecycle without blocking independent execution of per-module test tasks.
 
-### 10.4. calculator/build.gradle
+### 10.4. `calculator/build.gradle`
 
 ~~~groovy
 plugins {
@@ -564,9 +564,9 @@ tasks.register('runDemo', JavaExec) {
 }
 ~~~
 
-**java-library** cung cấp test suite/model giúp Gradle có thể xuất test result variant. **runDemo** chỉ để chạy Java Main riêng, không phải JUnit Test task.
+**java-library** provides the test suite/model allowing Gradle to expose a `test-results` variant. **runDemo** only runs the standalone Java `main` class, not a JUnit `Test` task.
 
-### 10.5. calculator/src/main/java/demo/calc/Calculator.java
+### 10.5. `calculator/src/main/java/demo/calc/Calculator.java`
 
 ~~~java
 package demo.calc;
@@ -585,7 +585,7 @@ public final class Calculator {
 }
 ~~~
 
-### 10.6. calculator/src/main/java/demo/calc/CalculatorMain.java
+### 10.6. `calculator/src/main/java/demo/calc/CalculatorMain.java`
 
 ~~~java
 package demo.calc;
@@ -606,7 +606,7 @@ Stdout:
 SUM=7
 ~~~
 
-### 10.7. calculator/src/test/java/demo/calc/CalculatorTest.java
+### 10.7. `calculator/src/test/java/demo/calc/CalculatorTest.java`
 
 ~~~java
 package demo.calc;
@@ -631,9 +631,9 @@ class CalculatorTest {
 }
 ~~~
 
-Hai test methods **addsTwoNumbers** và **rejectsDivisionByZero** dự kiến pass. Việc **assertThrows** bắt ngoại lệ mong muốn là một kết quả test pass, không phải failure.
+Both test methods **addsTwoNumbers** and **rejectsDivisionByZero** are expected to pass. Catching the expected exception with **assertThrows** is a passing test result, not a failure.
 
-### 10.8. text/build.gradle
+### 10.8. `text/build.gradle`
 
 ~~~groovy
 plugins {
@@ -674,9 +674,9 @@ tasks.register('runDemo', JavaExec) {
 }
 ~~~
 
-Hai module có build logic tương tự để người học theo dõi dễ dàng. Trong monorepo lớn, nên gom các quy ước lặp lại vào convention plugin và vẫn giữ cấu hình JUnit dependency/scopes rõ ràng.
+Both modules share similar build logic so learners can follow easily. In a large monorepo, extract repeated conventions into a convention plugin while keeping JUnit dependency/scope declarations explicit.
 
-### 10.9. text/src/main/java/demo/text/Slug.java
+### 10.9. `text/src/main/java/demo/text/Slug.java`
 
 ~~~java
 package demo.text;
@@ -696,9 +696,9 @@ public final class Slug {
 }
 ~~~
 
-**Locale.ROOT** giúp kết quả chữ hoa/thường ổn định giữa các máy. Demo chỉ hỗ trợ ASCII a–z và số, không phải thuật toán chuyển đổi Unicode tổng quát.
+**Locale.ROOT** keeps letter-casing consistent across machines. The demo supports only ASCII a–z and digits, not a general Unicode transliteration algorithm.
 
-### 10.10. text/src/main/java/demo/text/SlugMain.java
+### 10.10. `text/src/main/java/demo/text/SlugMain.java`
 
 ~~~java
 package demo.text;
@@ -720,7 +720,7 @@ Stdout:
 SLUG=hello-gradle
 ~~~
 
-### 10.11. text/src/test/java/demo/text/SlugTest.java
+### 10.11. `text/src/test/java/demo/text/SlugTest.java`
 
 ~~~java
 package demo.text;
@@ -746,9 +746,9 @@ class SlugTest {
 }
 ~~~
 
-Hai methods dự kiến pass. Vậy :calculator:test có 2 tests, :text:test có 2 tests, tổng **4 executions** trong một lần chạy bình thường.
+Both methods are expected to pass. Thus `:calculator:test` has 2 tests and `:text:test` has 2 tests, totaling **4 executions** in a normal run.
 
-## 11. Chạy lab trên Gradle
+## 11. Running the Lab on Gradle
 
 Linux/macOS:
 
@@ -767,14 +767,14 @@ Linux/macOS:
 ./gradlew -q :text:runDemo
 ~~~
 
-Hai Java main methods in:
+Both Java `main` methods print:
 
 ~~~text
 SUM=7
 SLUG=hello-gradle
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\gradlew.bat --version
@@ -787,7 +787,7 @@ Trên Windows PowerShell:
 .\gradlew.bat -q :text:runDemo
 ~~~
 
-**Đầu ra báo cáo dự kiến:**
+**Expected report outputs:**
 
 ~~~text
 calculator/build/reports/tests/test/index.html
@@ -801,23 +801,23 @@ text/build/test-results/test/binary/...
 build/reports/tests/testAggregateTestReport/index.html
 ~~~
 
-Các đường dẫn module dùng conventions. Đường dẫn aggregate có thể khác nếu Gradle/reporting configuration thay đổi; hãy kiểm tra output task hoặc tìm dưới **build/reports/** thay vì giả định cứng.
+Module paths follow conventions. The aggregate path may differ if Gradle or reporting configuration changes; inspect task outputs or search under **build/reports/** instead of making rigid assumptions.
 
-Kiểm tra JUnit XML để xác nhận test counts, không chỉ suy từ mã nguồn. Nếu không có test execution report, kiểm tra **test** task outcomes và dependency resolution.
+Inspect JUnit XML to verify test counts rather than inferring them solely from source code. If execution reports are missing, check **test** task outcomes and dependency resolution.
 
-### 11.1. Không nhầm UP-TO-DATE với không có test
+### 11.1. Do Not Confuse `UP-TO-DATE` with Having No Tests
 
-Lần thứ hai gọi **./gradlew :calculator:test**, task có thể UP-TO-DATE hoặc FROM-CACHE và không in test events; đó không phải bằng chứng có 0 tests. Hãy kiểm tra output report, cache provenance và số testcase. Khi cần ép chạy để điều tra:
+On a second invocation of **./gradlew :calculator:test**, the task may be `UP-TO-DATE` or `FROM-CACHE` and print no test events; that is not proof of 0 tests. Inspect output reports, cache provenance, and testcase counts. To force re-execution during investigation:
 
 ~~~bash
 ./gradlew :calculator:test --rerun-tasks --info
 ~~~
 
-Không dùng **--rerun-tasks** làm cấu hình CI mặc định khi không cần, vì sẽ làm lại những công việc có thể được Gradle tối ưu hợp lệ.
+Do not make **--rerun-tasks** the default CI configuration unnecessarily, because it repeats work that Gradle can validly optimize away.
 
-## 12. Xác minh Java 17 bằng javac/java
+## 12. Verifying Java 17 with `javac`/`java`
 
-Các class production của demo chỉ dùng Java standard library, có thể biên dịch không cần Gradle/JUnit để đối chiếu Java source:
+The demo's production classes use only the Java standard library and can compile without Gradle or JUnit to verify the Java sources independently:
 
 ~~~bash
 mkdir -p out/calculator out/text
@@ -852,11 +852,11 @@ java -cp out\calculator demo.calc.CalculatorMain
 java -cp out\text demo.text.SlugMain
 ~~~
 
-**Đây không phải test reporting check.** Các lệnh xác minh hai chương trình Java 17, còn **Gradle :calculator:test/:text:test** mới thực thi JUnit và tạo XML/HTML; root **testAggregateTestReport** mới kiểm tra tổng hợp Gradle; CI job mới xác minh việc lưu evidence sau một run.
+**This is not a test-reporting check.** These commands verify the two Java 17 programs, whereas **Gradle :calculator:test/:text:test** executes JUnit and creates XML/HTML; root **testAggregateTestReport** verifies Gradle aggregation; and the CI job verifies archiving evidence after a run.
 
-## 13. GitHub Actions: lưu reports dù build thất bại
+## 13. GitHub Actions: Archiving Reports Even When the Build Fails
 
-Tạo file **.github/workflows/tests.yml**:
+Create **.github/workflows/tests.yml**:
 
 ~~~yaml
 name: Java tests and evidence
@@ -912,37 +912,37 @@ jobs:
           retention-days: 14
 ~~~
 
-### 13.1. Tại sao workflow này giữ đúng quality gate?
+### 13.1. Why Does This Workflow Preserve the Proper Quality Gate?
 
-**Gradle build step** trả exit code thật. Test failure làm job thất bại; workflow không dùng **|| true**, **continue-on-error** hay **ignoreFailures**.
+The **Gradle build step** returns its true exit code. A test failure fails the job; the workflow does not use **|| true**, **continue-on-error**, or **ignoreFailures**.
 
-**if: always()** là cú pháp GitHub Actions cho bước phải chạy bất kể trạng thái bước trước, nên hai upload steps vẫn cố giữ những files đã sinh khi test fail.
+**if: always()** is GitHub Actions syntax for a step that must run regardless of previous step outcomes, so both upload steps still preserve generated files when tests fail.
 
-**--continue** cho Gradle cơ hội chạy các tests độc lập và aggregate report sau một failure. Nó **không bảo đảm mọi report tồn tại** nếu thiếu compiled tests, dependency resolution hỏng hoặc aggregate task không thể chạy. Vì vậy CI upload cả **per-module** reports chứ không chỉ aggregate HTML.
+**--continue** gives Gradle a chance to execute independent tests and the aggregate report after a failure. It **does not guarantee every report exists** if test compilation fails, dependency resolution breaks, or the aggregate task cannot run. Hence CI uploads **per-module** reports too, not just the aggregate HTML.
 
-### 13.2. Upload artifact không tự tạo dashboard test
+### 13.2. Uploading Artifacts Does Not Automatically Create a Test Dashboard
 
-**actions/upload-artifact** lưu file. Để GitHub hiển thị test case annotations hoặc PR check summary từ XML, cần một JUnit publisher/action khác được tổ chức cho phép. Trên GitLab, có thể dùng **artifacts.reports.junit**; trên Jenkins có JUnit plugin.
+**actions/upload-artifact** stores files. For GitHub to display test case annotations or PR check summaries from XML, you need an organization-approved JUnit publisher/action. On GitLab, use **artifacts.reports.junit**; on Jenkins, use the JUnit plugin.
 
-### 13.3. Retention và permissions
+### 13.3. Retention and Permissions
 
-**retention-days: 14** chỉ là ví dụ, không phải chính sách bắt buộc. Dự án thực cần chọn hạn lưu theo quy định và quyền của tổ chức, nhất là khi stack traces/logs có thể chứa thông tin nội bộ.
+**retention-days: 14** is only an example, not a mandatory policy. Real projects should pick retention periods matching organizational rules and access permissions, especially when stack traces/logs may hold internal information.
 
-**permissions: contents: read** hạn chế quyền workflow khi không cần ghi repository. Nếu organization yêu cầu pin SHA cho GitHub Actions để bảo vệ chuỗi cung ứng, dùng SHA đã kiểm duyệt thay cho major tag. Không đưa tokens vào YAML hoặc JUnit XML.
+**permissions: contents: read** restricts workflow privileges when repository write access is not needed. If your organization requires SHA pinning for GitHub Actions to protect the supply chain, use vetted commit SHAs instead of major tags. Never place tokens inside YAML or JUnit XML.
 
-Nếu CI chạy matrix, đặt tên artifact theo OS/JDK/run ID để tránh upload conflicts. Một GitHub Actions run đơn giản chỉ có một job như demo nên tên **junit-xml** và **test-html** không xung đột nội bộ.
+If CI runs a matrix, include OS/JDK/run ID in artifact names to avoid upload collisions. A simple GitHub Actions workflow with one job like the demo has no internal conflict with **junit-xml** and **test-html**.
 
-### 13.4. Nếu report trống thì sao?
+### 13.4. What If Reports Are Empty?
 
-Khi Gradle fail trước lúc task Test chạy, **if-no-files-found: warn** báo không tìm thấy report. Đừng hiểu cảnh báo đó là test pass. Khi policy bắt buộc evidence, thêm validation riêng kiểm tra số XML files/testcase counts và đưa ra failure rõ ràng nếu thiếu.
+When Gradle fails before the `Test` task runs, **if-no-files-found: warn** warns that no reports were found. Never interpret that warning as a test pass. When policy mandates evidence, add a separate validation step checking XML file counts and testcase counts and fail explicitly if missing.
 
-Không upload cả thư mục repository/workspace chỉ để chắc chắn giữ evidence. Artifact paths nên nhắm đúng HTML/XML và nguồn phụ trợ có chủ đích.
+Do not upload the entire repository/workspace directory just to be sure evidence is kept. Artifact paths should intentionally target HTML/XML and necessary supporting sources.
 
-## 14. GitLab CI và Jenkins: cùng nguyên tắc
+## 14. GitLab CI and Jenkins: Same Principles
 
 ### 14.1. GitLab CI
 
-Ví dụ **.gitlab-ci.yml**:
+Example **.gitlab-ci.yml**:
 
 ~~~yaml
 stages:
@@ -969,11 +969,11 @@ java-tests:
         - text/build/test-results/test/TEST-*.xml
 ~~~
 
-**artifacts.when: always** cho phép giữ các file đã tạo khi script fail. **artifacts.reports.junit** đưa XML vào GitLab test results UI. Cần kiểm tra glob, repository permissions, artifact size và runner environment theo GitLab version thực tế.
+**artifacts.when: always** keeps generated files even when the script fails. **artifacts.reports.junit** feeds XML into the GitLab test results UI. Verify globs, repository permissions, artifact sizes, and runner environments for your GitLab version.
 
 ### 14.2. Jenkins
 
-Với Jenkins Declarative Pipeline:
+In a Jenkins Declarative Pipeline:
 
 ~~~groovy
 pipeline {
@@ -1001,11 +1001,11 @@ pipeline {
 }
 ~~~
 
-Đây là mẫu tích hợp, cần agent có JDK phù hợp và JUnit plugin. **allowEmptyResults** tránh publisher che lỗi gốc nếu Gradle fail trước khi sinh test XML, nhưng cần một quality rule riêng nếu reports là bắt buộc. Không bật catchError/bỏ failure status chỉ vì cần lưu artifacts.
+This is an integration pattern requiring an agent with a suitable JDK and the JUnit plugin. **allowEmptyResults** prevents the publisher from masking the root error if Gradle fails before generating test XML, though a separate quality rule is needed if reports are mandatory. Never use `catchError` or discard failure status just to archive artifacts.
 
-## 15. Tổng hợp thống kê JUnit XML đúng cách
+## 15. Summarizing JUnit XML Statistics Properly
 
-Với lab có hai XML files, ta có thể viết một Python 3 script chỉ dùng standard library để kiểm tra counts, không cần parse HTML. Đây là tiện ích thêm, không thay Gradle TestReport.
+With two XML files in the lab, we can write a standard-library-only Python 3 script to check counts without parsing HTML. This is an auxiliary utility, not a replacement for Gradle `TestReport`.
 
 **scripts/summarize_junit.py**:
 
@@ -1055,7 +1055,7 @@ print(
 )
 ~~~
 
-Lệnh:
+Command:
 
 ~~~bash
 python3 scripts/summarize_junit.py \
@@ -1063,85 +1063,85 @@ python3 scripts/summarize_junit.py \
   text/build/test-results/test
 ~~~
 
-Kết quả dự kiến cho bốn test methods:
+Expected output for four test methods:
 
 ~~~text
 SUITES=2 TESTS=4 FAILURES=0 ERRORS=0 SKIPPED=0
 ~~~
 
-**Không mặc định con số này luôn đúng trong dự án khác.** Parser cộng **executions mà XML công bố**, không dedupe retries, test matrix hoặc duplicate cases. Nếu XML có root structure đặc biệt, nested suites hoặc thiếu attributes, cần kiểm tra/adapt chứ không bịa số liệu. Script exit 2 nếu không tìm thấy XML, tránh tuyên bố “0 failures” như bằng chứng pass khi không có data.
+**Do not assume this exact count applies in other projects.** The parser sums **executions declared by XML**, without deduplicating retries, test matrices, or duplicate cases. If XML has a special root structure, nested suites, or missing attributes, inspect and adapt rather than inventing numbers. The script exits 2 when no XML is found, avoiding claiming “0 failures” as proof of passing when no data exists.
 
-Tín hiệu fail của Gradle vẫn là quality gate chính; script summary không sửa exit code của Test task và không thay việc upload XML gốc.
+Gradle's failure signal remains the primary quality gate; the summary script does not override the `Test` task's exit code and does not replace archiving the original XML.
 
-## 16. Matrix CI, parallel tests và phân biệt executions
+## 16. CI Matrices, Parallel Tests, and Distinguishing Executions
 
-### 16.1. Chạy cùng test trên nhiều environments
+### 16.1. Running the Same Tests Across Multiple Environments
 
-Nếu cùng testcase được chạy trên Java 17/Linux và Java 21/Windows, hai XML có thể báo cùng test name nhưng là **hai executions khác nhau**. Khi cộng các XML, tổng số test executions tăng là điều bình thường.
+If the same testcase runs on Java 17/Linux and Java 21/Windows, two XML files report the same test name yet represent **two distinct executions**. Summing XML files naturally increases total execution counts.
 
-Đừng trình bày số executions như số unique test methods. Metadata nên gắn **OS, JDK, job ID, run attempt, branch, commit SHA**.
+Do not report execution counts as unique test method counts. Attach metadata such as **OS, JDK, job ID, run attempt, branch, and commit SHA**.
 
-### 16.2. Task-level parallelism và forks
+### 16.2. Task-Level Parallelism and Forks
 
-Gradle có **--parallel** để chạy tasks độc lập giữa projects, và task Test có **maxParallelForks** để phân phối test classes trên forked JVMs. Tests phải tránh:
+Gradle provides **--parallel** to run independent tasks across projects, and the `Test` task provides **maxParallelForks** to distribute test classes across forked JVMs. Tests must avoid:
 
-- Dùng chung port cố định.
-- Ghi chung một thư mục temp tên hardcoded.
-- Sửa cùng database state không cô lập.
-- Dùng account/data bất biến cho nhiều workers.
-- Dựa vào execution order không được bảo đảm.
+- Sharing hardcoded ports.
+- Writing to the same hardcoded temp directory.
+- Mutating shared database state without isolation.
+- Sharing immutable/static accounts or data across workers.
+- Relying on unguaranteed execution order.
 
-Test JVM có system property **org.gradle.test.worker**, có thể dùng để phân biệt test worker khi đặt tên temporary resources.
+The test JVM receives the system property **org.gradle.test.worker**, which can distinguish test workers when naming temporary resources.
 
-### 16.3. Sharding trên nhiều CI jobs
+### 16.3. Sharding Across Multiple CI Jobs
 
-Nếu CI chạy :calculator:test ở job A và :text:test ở job B, mỗi job có workspace riêng. Root aggregate task ở job B **không tự đọc được binary results của job A**. Cần cơ chế upload/download kết quả hợp lệ, hoặc để CI JUnit publisher tổng hợp XML từ cả hai jobs.
+If CI runs `:calculator:test` in job A and `:text:test` in job B, each job has its own workspace. The root aggregate task in job B **cannot automatically read binary results from job A**. Either upload/download results properly or let the CI JUnit publisher aggregate XML from both jobs.
 
-Không tuyên bố aggregate HTML ở một job đơn là đã đại diện tất cả shards nếu chưa thu thập results thật.
+Never claim an aggregate HTML report in a single job represents all shards unless results were actually gathered.
 
-## 17. Dữ liệu nhạy cảm trong test evidence
+## 17. Sensitive Data in Test Evidence
 
-Các báo cáo có thể chứa:
+Reports may contain:
 
-- Test names có customer IDs.
-- Stack traces có filesystem/internal paths.
+- Test names containing customer IDs.
+- Stack traces containing filesystem or internal paths.
 - Database connection strings.
-- Payloads được in vào stdout/stderr.
-- Screenshots chứa PII.
-- Đường dẫn endpoint, API request headers hoặc tokens.
-- File fixtures không phải tài liệu công khai.
+- Payloads printed to stdout/stderr.
+- Screenshots containing PII.
+- Endpoint URLs, API request headers, or tokens.
+- Non-public fixture files.
 
-Chính sách nên gồm:
+Policies should include:
 
-1. **Không log secrets ngay trong test code.**
-2. Tắt XML system stdout/stderr nếu không cần.
-3. Mask dữ liệu trong exceptions và logs.
-4. Chỉ upload những report directories cần thiết.
-5. Đặt permissions/retention rõ ràng.
-6. Phân biệt public fork PRs với builds có secrets.
-7. Không commit reports sinh tự động vào Git source tree.
-8. Nếu cần lưu lâu cho audit, dùng artifact storage nội bộ/immutable versioned evidence thay vì phụ thuộc retention mặc định của CI.
+1. **Never log secrets in test code.**
+2. Disable XML system stdout/stderr when unnecessary.
+3. Mask sensitive data in exceptions and logs.
+4. Upload only the required report directories.
+5. Set explicit access permissions and retention.
+6. Separate public-fork PRs from builds carrying secrets.
+7. Never commit auto-generated reports into the Git source tree.
+8. For long-term audit retention, use internal immutable versioned artifact storage instead of relying on default CI retention.
 
-**Lưu ý:** bỏ stdout khỏi JUnit XML không ngăn exception messages hoặc stack traces chứa dữ liệu nhạy cảm. Nên sửa nguồn lộ dữ liệu, không chỉ chỉnh cờ report.
+**Note:** omitting stdout from JUnit XML does not prevent exception messages or stack traces from exposing sensitive data. Fix the leak at its source rather than relying solely on report flags.
 
-## 18. Test report khác coverage report
+## 18. Test Reports Differ from Coverage Reports
 
-| Loại báo cáo | Mục đích | Công cụ thường dùng |
+| Report Type | Purpose | Common Tool |
 | --- | --- | --- |
-| **JUnit XML** | Test execution outcomes | Gradle Test, CI publisher |
-| **HTML test report** | Đọc testcase và failures | Gradle Test/TestReport |
-| **Aggregate HTML** | Xem nhiều test result variants | Gradle test-report-aggregation |
+| **JUnit XML** | Test execution outcomes | Gradle `Test`, CI publisher |
+| **HTML test report** | Reading testcases and failures | Gradle `Test`/`TestReport` |
+| **Aggregate HTML** | Viewing multiple test result variants | Gradle `test-report-aggregation` |
 | **JaCoCo HTML/XML** | Code coverage | Gradle JaCoCo Plugin |
-| **Build Scan/Develocity** | Build execution insights | Gradle/Develocity theo policy |
-| **Deployment/provenance artifact** | Trace binary/release | CI/CD supply-chain tooling |
+| **Build Scan/Develocity** | Build execution insights | Gradle/Develocity per policy |
+| **Deployment/provenance artifact** | Binary/release traceability | CI/CD supply-chain tooling |
 
-Test pass 100% không chứng minh coverage 100%. JaCoCo coverage report không chứa đầy đủ testcase pass/fail, và JUnit XML cũng không chứa branch coverage. Nếu có yêu cầu quality gate về coverage, cấu hình JaCoCo verification riêng và lưu artifacts phù hợp.
+100% passing tests does not prove 100% coverage. A JaCoCo coverage report does not list full testcase pass/fail details, and JUnit XML does not include branch coverage. When coverage quality gates are required, configure JaCoCo verification separately and archive the corresponding artifacts.
 
-## 19. Debugging checklist theo từng tầng
+## 19. Layered Debugging Checklist
 
-### 19.1. Không có HTML/XML
+### 19.1. Missing HTML/XML
 
-Kiểm tra:
+Check:
 
 ~~~bash
 ./gradlew --version
@@ -1150,9 +1150,9 @@ Kiểm tra:
 ./gradlew :text:test --info
 ~~~
 
-Sau đó xác nhận task Test được chọn, JUnit engine có trên runtime classpath, reports.required=true và outputLocation không bị đổi. **NO-SOURCE/SKIPPED** không thể tự tạo bằng chứng execution thật.
+Then confirm the `Test` task was selected, the JUnit engine is on the runtime classpath, `reports.required=true`, and `outputLocation` was not redirected. **`NO-SOURCE`/`SKIPPED`** cannot produce real execution evidence.
 
-### 19.2. Aggregate task không chạy
+### 19.2. Aggregate Task Did Not Run
 
 ~~~bash
 ./gradlew tasks --all
@@ -1160,23 +1160,23 @@ Sau đó xác nhận task Test được chọn, JUnit engine có trên runtime c
 ./gradlew --continue testAggregateTestReport --info
 ~~~
 
-Kiểm tra root có plugin **test-report-aggregation**, report **testSuiteName='test'**, dependencies tới đúng projects, và producer công bố test-results variants. Nếu báo **No matching variant**, đây là lỗi matching plugin/test suite metadata, không phải thiếu một file XML ở root.
+Verify root has the **test-report-aggregation** plugin, report **testSuiteName='test'**, dependencies on the right projects, and producers publishing `test-results` variants. A **No matching variant** error indicates a plugin/test-suite metadata mismatch, not a missing XML file at the root.
 
-### 19.3. CI không upload
+### 19.3. CI Fails to Upload
 
-Kiểm tra workflow:
+Inspect the workflow:
 
-- Upload step có **if: always()**?
-- Paths tính từ đúng workspace/root?
-- Module directories có report được tạo không?
-- Artifact name có bị trùng giữa jobs/matrix?
-- Repository permissions và retention có cho phép upload không?
-- CI có bị canceled trước upload?
-- Có cảnh báo **No files found** không?
+- Does the upload step have **if: always()**?
+- Are paths relative to the right workspace/root?
+- Were report directories actually created inside modules?
+- Do artifact names collide across jobs or matrices?
+- Do repository permissions and retention allow uploads?
+- Was CI canceled before the upload step?
+- Is there a **No files found** warning?
 
-Nếu Gradle fail ở phase configuration/compilation, có thể không có reports. Upload always giúp giữ **những gì đã có**, không thể tạo bằng chứng test chưa chạy.
+If Gradle fails during configuration or compilation, reports may not exist. Always-uploading preserves **whatever was produced**, without fabricating evidence for unexecuted tests.
 
-### 19.4. Lệnh xác minh tệp
+### 19.4. File Verification Commands
 
 Linux/macOS:
 
@@ -1201,131 +1201,131 @@ Get-ChildItem text\build\test-results -Recurse -Filter TEST-*.xml
 Get-ChildItem build\reports -Recurse -Filter index.html
 ~~~
 
-Nếu các directory chưa tồn tại, xác minh **task outcomes** thay vì tạo XML giả rồi upload.
+If directories do not exist, inspect **task outcomes** instead of creating fake XML to upload.
 
-## 20. Bảng lỗi phổ biến
+## 20. Common Errors Table
 
-| Vấn đề | Nguyên nhân có thể | Hướng xử lý |
+| Issue | Possible Cause | Resolution |
 | --- | --- | --- |
-| BUILD SUCCESSFUL nhưng report không có test | NO-SOURCE, filter sai, engine thiếu | Kiểm tra testClassesDirs, JUnit Platform, testcase counts |
-| Có XML nhưng CI test UI trống | Chỉ upload-artifact, chưa bật JUnit publisher | Cấu hình provider-specific parser |
-| HTML chỉ có 1 module | Thiếu testReportAggregation dependency | Thêm project và xác minh test-results variant |
-| Aggregate report không có | Task chưa đăng ký, testSuiteName sai | Kiểm tra plugin/reporting/task list |
-| Report không sinh trên failure | Gradle dừng task graph | Dùng --continue, lưu per-module reports |
-| CI đỏ nhưng artifact có | Đây là hành vi đúng | Đọc test failures thay vì xóa artifacts |
-| CI xanh khi có assertion fail | ignoreFailures, || true, continue-on-error | Khôi phục exit code thật |
-| Một JUnit XML thiếu | Build chưa chạy module đó, glob sai | Kiểm tra module test task/path |
-| XML concat parse lỗi | Nhiều XML roots được ghép thô | Giữ file riêng hoặc dùng XML-aware merger |
-| Test method bị đếm nhiều lần | Retried/parameterized/matrix executions | Phân biệt executions và unique test cases |
-| FlakyFailure không hiện | CI parser không hỗ trợ | Review mergeReruns và retry policy |
-| Artifact quá lớn | Upload toàn build directory | Chỉ giữ HTML/XML/cần thiết |
-| Artifact lộ secret | Test output/exceptions chứa dữ liệu | Không log secrets, sanitize/restrict |
-| Report mất sau clean | Tệp nằm dưới build directory | Upload trước cleanup |
-| Test stdout không nằm trong XML | includeSystemOutLog=false | Đây là chủ đích bảo mật |
-| JUnit Platform không chạy | Thiếu Launcher/engine hoặc useJUnitPlatform | Sửa testRuntimeOnly và Test task |
-| Gradle task UP-TO-DATE | Inputs/outputs không thay đổi | Xem reports, --rerun-tasks khi debug |
-| Gradle plugin không hỗ trợ Android | Ecosystem model khác JVM Java plugin | Dùng AGP/CI reporting tương ứng |
-| JDK toolchain không tìm thấy | Runner/JDK/Gradle Wrapper không tương thích | Cài và cấu hình JDK đúng |
+| `BUILD SUCCESSFUL` yet reports have no tests | `NO-SOURCE`, bad filter, missing engine | Check `testClassesDirs`, JUnit Platform, testcase counts |
+| XML exists yet CI test UI is empty | Only `upload-artifact` configured; no JUnit publisher | Configure provider-specific parser |
+| HTML shows only 1 module | Missing `testReportAggregation` dependency | Add project and verify `test-results` variant |
+| Aggregate report missing | Task unregistered, wrong `testSuiteName` | Check plugin, `reporting`, task list |
+| Reports missing on failure | Gradle stopped task graph early | Use `--continue`, archive per-module reports |
+| CI is red yet artifacts exist | This is the expected behavior | Inspect test failures rather than deleting artifacts |
+| CI is green despite assertion failures | `ignoreFailures`, `|| true`, `continue-on-error` | Restore true exit codes |
+| One JUnit XML missing | Module task didn't run, wrong glob | Verify module test task and path |
+| XML concat parse error | Multiple XML roots concatenated naively | Keep separate files or use an XML-aware merger |
+| Test method counted multiple times | Retried, parameterized, or matrix executions | Distinguish executions from unique test cases |
+| `FlakyFailure` not shown | CI parser lacks support | Review `mergeReruns` and retry policy |
+| Artifact too large | Uploaded entire `build` directory | Archive only HTML/XML and necessary files |
+| Artifact leaks secrets | Test output or exceptions contain sensitive data | Avoid logging secrets; sanitize/restrict access |
+| Reports lost after `clean` | Files live under the `build` directory | Upload before cleaning |
+| Test stdout missing from XML | `includeSystemOutLog=false` | Intentional for security |
+| JUnit Platform does not run | Missing Launcher/engine or `useJUnitPlatform` | Fix `testRuntimeOnly` and `Test` task |
+| Gradle task `UP-TO-DATE` | Inputs/outputs unchanged | Inspect reports; use `--rerun-tasks` while debugging |
+| Gradle plugin lacks Android support | Different ecosystem model from JVM Java plugin | Use AGP/CI reporting tools accordingly |
+| JDK toolchain not found | Runner/JDK/Gradle Wrapper incompatible | Install and configure the right JDK |
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercises
 
-### Bài 1 — Quan sát hai HTML reports
+### Exercise 1 — Inspect Two HTML Reports
 
-Chạy **./gradlew :calculator:test :text:test**, mở hai file **index.html**, ghi số test và class names. Vì sao mỗi module có path **build/reports/** riêng?
+Run **./gradlew :calculator:test :text:test**, open both **index.html** files, and note test counts and class names. Why does each module have its own **build/reports/** path?
 
-### Bài 2 — Kiểm tra aggregate HTML
+### Exercise 2 — Check the Aggregate HTML
 
-Chạy **./gradlew testAggregateTestReport**, mở báo cáo root và đối chiếu tổng dự kiến **4 tests**. Tại sao không thể chỉ copy hai index.html vào chung folder để có aggregation?
+Run **./gradlew testAggregateTestReport**, open the root report, and verify the expected total of **4 tests**. Why can't you simply copy both `index.html` files into one folder to aggregate them?
 
-### Bài 3 — Làm test fail có chủ đích
+### Exercise 3 — Introduce an Intentional Test Failure
 
-Đổi tạm trong CalculatorTest:
+Temporarily change `CalculatorTest`:
 
 ~~~java
 assertEquals(8, Calculator.add(3, 4));
 ~~~
 
-Chạy **./gradlew --continue check testAggregateTestReport**. Xem task failure, XML của :calculator và artifacts đã có. Sau đó hoàn tác assertion để suite lại pass.
+Run **./gradlew --continue check testAggregateTestReport**. Inspect the task failure, `:calculator`'s XML, and generated artifacts. Then revert the assertion so the suite passes again.
 
-### Bài 4 — Thử upload thiếu always
+### Exercise 4 — Test Uploading Without `always`
 
-Trong một branch thử nghiệm, bỏ **if: always()** khỏi upload step, làm test fail và quan sát các artifact steps bị skip. Khôi phục always; giải thích vì sao không được thay bằng **./gradlew test || true**.
+On a test branch, remove **if: always()** from the upload steps, trigger a test failure, and observe the artifact steps being skipped. Restore `always`; explain why **./gradlew test || true** must never be used instead.
 
-### Bài 5 — Thay XML outputLocation
+### Exercise 5 — Change XML `outputLocation`
 
-Thử đặt **reports.junitXml.outputLocation** của module :text thành một thư mục khác. Cập nhật CI upload path tương ứng. Vì sao report có thể tồn tại nhưng glob vẫn trả 0 file?
+Set **reports.junitXml.outputLocation** on `:text` to a custom directory. Update the CI upload path accordingly. Why can a report exist while the glob still returns 0 files?
 
-### Bài 6 — No tests case
+### Exercise 6 — No Tests Case
 
-Tạm chuyển tên class test hoặc cấu hình filtering để không có tests được phát hiện. Kiểm tra Test task outcome và phân biệt “no tests” với “all pass”.
+Temporarily rename the test class or configure a filter so zero tests are discovered. Inspect the `Test` task outcome and distinguish “no tests” from “all pass”.
 
-### Bài 7 — Reruns
+### Exercise 7 — Reruns
 
-Nêu sự khác nhau giữa **mergeReruns=true** và **test retry plugin**. Khi CI parser không hiểu flakyFailure, cần quản trị flakiness thế nào?
+Explain the difference between **mergeReruns=true** and the **test retry plugin**. When a CI parser does not understand `flakyFailure`, how should flakiness be governed?
 
-### Bài 8 — Matrix CI
+### Exercise 8 — Matrix CI
 
-Thiết kế jobs Java 17/Linux và Java 21/Windows, đặt artifact name khác nhau. Khi cả hai chạy 4 tests, tổng executions là bao nhiêu? Số unique test methods có thay đổi không?
+Design Java 17/Linux and Java 21/Windows jobs with distinct artifact names. When both run 4 tests, what is the total execution count? Does the number of unique test methods change?
 
-### Bài 9 — Security audit
+### Exercise 9 — Security Audit
 
-Giả sử test cố tình in API token để debug. Chỉ bật **includeSystemOutLog=false** đã đủ an toàn chưa? Cần sửa thêm những chỗ nào để artifacts không lộ dữ liệu?
+Suppose a test intentionally prints an API token for debugging. Is setting **includeSystemOutLog=false** alone completely safe? What else must be fixed so artifacts do not leak sensitive data?
 
-### Bài 10 — CI summary
+### Exercise 10 — CI Summary
 
-Dùng script ở mục 15 đọc XML của hai module. Chạy khi một test fail để xem failures count. Giải thích vì sao script không tự thay thế exit code của Gradle hoặc HTML test report.
+Use the script in Section 15 to read XML from both modules. Run it when one test fails to inspect the failure count. Explain why the script does not replace Gradle's exit code or HTML test reports.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Gradle Test task có thể tạo ba loại kết quả nào?
-2. Tại sao CI thường ưu tiên JUnit XML thay vì parse HTML?
-3. TestReport có chạy JUnit tests không?
-4. Cách bật useJUnitPlatform trong Test task là gì?
-5. testLogging khác reports.html ở đâu?
-6. Vì sao stdout/stderr trong XML có rủi ro bảo mật?
-7. outputPerTestCase ảnh hưởng dữ liệu gì?
-8. Một module có hai JUnit test methods thì XML thường thể hiện số testcase ra sao?
-9. Khi nào NO-SOURCE khác SUCCESS?
-10. Gradle --continue có trả exit status 0 nếu tests fail không?
-11. Vì sao upload artifacts cần chạy always?
-12. Tại sao không dùng || true trong quality gate?
-13. Vì sao XML không nên gộp bằng cat?
-14. test-report-aggregation lấy test results từ kiểu variant nào?
-15. Vì sao cần testSuiteName đúng?
-16. Khi nào aggregate HTML không đại diện đủ mọi CI shards?
-17. Số test executions có luôn bằng số unique test methods không?
-18. mergeReruns có kích hoạt retry không?
-19. Cần lưu metadata nào để trace một artifact về source commit?
-20. JaCoCo report có thay JUnit XML được không?
-21. Artifact retention có thể ảnh hưởng privacy như thế nào?
-22. Vì sao chỉ chạy javac/java production demo chưa chứng minh JUnit reporting thành công?
+1. What three result formats can a Gradle `Test` task produce?
+2. Why does CI usually prefer JUnit XML over parsing HTML?
+3. Does `TestReport` run JUnit tests?
+4. How do you enable `useJUnitPlatform` on a `Test` task?
+5. How does `testLogging` differ from `reports.html`?
+6. Why do stdout/stderr in XML pose a security risk?
+7. What data does `outputPerTestCase` affect?
+8. If a module has two JUnit test methods, how many testcases does XML normally record?
+9. When does `NO-SOURCE` differ from `SUCCESS`?
+10. Does Gradle `--continue` return exit status 0 if tests fail?
+11. Why should artifact uploads run `always`?
+12. Why avoid `|| true` in a quality gate?
+13. Why shouldn't XML files be merged with `cat`?
+14. From what variant type does `test-report-aggregation` collect test results?
+15. Why is the right `testSuiteName` required?
+16. When does an aggregate HTML report fail to represent all CI shards?
+17. Does test execution count always equal unique test method count?
+18. Does `mergeReruns` trigger retries?
+19. What metadata should be stored to trace an artifact back to its source commit?
+20. Can a JaCoCo report replace JUnit XML?
+21. How can artifact retention affect privacy?
+22. Why does running `javac`/`java` on the production demo not prove JUnit reporting succeeded?
 
-**Gợi ý đáp án:** (1) HTML, XML, binary; (2) machine-readable; (3) không; (4) useJUnitPlatform(); (5) console so với report files; (6) có thể chứa secret/PII; (7) gắn logs với testcase; (8) hai executions khi suite chạy bình thường; (9) NO-SOURCE không có test được chạy; (10) không; (11) giữ evidence sau fail; (12) che fail; (13) XML roots trùng; (14) verification/test-results; (15) tránh thiếu result variants; (16) khác workspace; (17) không; (18) không; (19) SHA, job/run/attempt, OS/JDK, task; (20) không, coverage khác test outcome; (21) lưu lâu có thể tăng rủi ro; (22) không chạy JUnit hoặc Gradle TestReport.
+**Answer hints:** (1) HTML, XML, binary; (2) machine-readable; (3) no; (4) `useJUnitPlatform()`; (5) console vs. report files; (6) may contain secrets/PII; (7) attaches logs per testcase; (8) two executions when the suite runs normally; (9) `NO-SOURCE` executed no tests; (10) no; (11) preserve evidence after failures; (12) hides failures; (13) duplicate XML roots; (14) `verification`/`test-results`; (15) avoids missing result variants; (16) separate workspaces; (17) no; (18) no; (19) SHA, job/run/attempt, OS/JDK, task; (20) no, coverage differs from test outcomes; (21) long retention can increase exposure risk; (22) does not run JUnit or Gradle `TestReport`.
 
-## 23. Checklist triển khai trong CI production
+## 23. Production CI Deployment Checklist
 
-- [ ] Những Test tasks cần thiết đã được chọn bởi **check** hoặc CI command.
-- [ ] Source test được biên dịch, JUnit engine/launcher có trên classpath.
-- [ ] Test task có **useJUnitPlatform()** khi dùng JUnit 5.
-- [ ] HTML và XML reports được bật ở đúng tasks.
-- [ ] CI globs bao phủ đúng từng module và suite.
-- [ ] XML chứa testcase thực, không phải 0 test mà được hiểu thành pass.
-- [ ] Aggregate task nhận đúng test-results variants và testSuiteName.
-- [ ] Khi test fail, Gradle status vẫn nonzero.
-- [ ] Dùng --continue khi muốn thu thêm kết quả từ các tasks độc lập.
-- [ ] Artifacts upload dùng always/on-failure semantics.
-- [ ] Upload toàn thư mục HTML (assets cùng index.html), không chỉ mỗi index.
-- [ ] XML được parse bằng JUnit publisher hoặc XML-aware parser, không concat.
-- [ ] Retry/matrix/shard metadata được giữ để không đếm trùng.
-- [ ] Không chứa secret/PII trong stdout, stack trace hoặc testcase names.
-- [ ] Access permissions và artifact retention tuân policy.
-- [ ] Artifact names được phân biệt theo run/job/matrix nếu cần.
-- [ ] CI xác minh báo cáo hiện hữu, log rõ trường hợp evidence unavailable.
-- [ ] Build Wrapper/JDK versions phù hợp và có thể truy vết.
-- [ ] JaCoCo coverage (nếu có) được báo cáo riêng, không trộn với JUnit outcomes.
-- [ ] Test report paths và task reports được kiểm chứng trên chính Gradle Wrapper của dự án.
+- [ ] Required `Test` tasks are selected by **check** or explicit CI commands.
+- [ ] Test sources compile and JUnit engine/launcher are on the classpath.
+- [ ] `Test` tasks call **useJUnitPlatform()** when using JUnit 5.
+- [ ] HTML and XML reports are enabled on the right tasks.
+- [ ] CI globs cover every module and suite accurately.
+- [ ] XML contains real testcases rather than 0 tests treated as passing.
+- [ ] Aggregate tasks receive matching `test-results` variants and `testSuiteName`.
+- [ ] When tests fail, Gradle's exit status remains non-zero.
+- [ ] `--continue` is used when collecting extra results from independent tasks is desired.
+- [ ] Artifact uploads use `always`/`on-failure` semantics.
+- [ ] Entire HTML directories (assets plus `index.html`) are uploaded, not just `index.html`.
+- [ ] XML is parsed by a JUnit publisher or XML-aware parser, never concatenated.
+- [ ] Retry/matrix/shard metadata is preserved to avoid double counting.
+- [ ] No secrets/PII appear in stdout, stack traces, or testcase names.
+- [ ] Access permissions and artifact retention comply with policy.
+- [ ] Artifact names are disambiguated by run/job/matrix when needed.
+- [ ] CI verifies report existence and logs clearly when evidence is unavailable.
+- [ ] Gradle Wrapper/JDK versions are valid and traceable.
+- [ ] JaCoCo coverage (if used) is reported separately rather than mixed with JUnit outcomes.
+- [ ] Test report paths and task reports are verified on the project's actual Gradle Wrapper.
 
-## 24. Tài liệu chính thức
+## 24. Official Documentation
 
 - [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html)
 - [Gradle — The Test Report Aggregation Plugin](https://docs.gradle.org/current/userguide/test_report_aggregation_plugin.html)
@@ -1338,4 +1338,4 @@ Dùng script ở mục 15 đọc XML của hai module. Chạy khi một test fai
 - [GitLab — Unit Test Reports](https://docs.gitlab.com/ci/testing/unit_test_reports/)
 - [Jenkins — JUnit Plugin](https://plugins.jenkins.io/junit/)
 
-**Kết luận:** Một pipeline Gradle đáng tin cần cả **kết quả test thực**, **HTML để con người điều tra**, **JUnit XML để CI phân tích**, **aggregation đúng từ binary test results**, và **artifact storage chạy cả khi tests fail**. Dùng Gradle **TestReport/test-report-aggregation** cùng **--continue**, lưu per-module reports bằng **always**, giữ nguyên exit code thất bại và kiểm soát dữ liệu nhạy cảm. Như vậy kết quả kiểm thử có thể truy vết, debug và mở rộng cho nhiều module hoặc CI jobs mà không đánh đổi tính đúng đắn của quality gate.
+**Conclusion:** A trustworthy Gradle pipeline needs **real test results**, **HTML for human investigation**, **JUnit XML for CI parsing**, **proper aggregation from binary test results**, and **artifact archiving that runs even when tests fail**. Use Gradle **TestReport/test-report-aggregation** alongside **--continue**, archive per-module reports with **always**, preserve failing exit codes, and govern sensitive data. That way test results remain traceable, debuggable, and scalable across modules and CI jobs without compromising quality-gate integrity.

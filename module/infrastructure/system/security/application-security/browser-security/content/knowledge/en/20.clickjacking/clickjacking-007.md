@@ -1,48 +1,48 @@
-# Same-origin frame: hiểu quyền truy cập iframe và phòng vệ clickjacking
+# Same-Origin Frame: Understanding Iframe Access Permissions and Clickjacking Defense
 
-Ứng dụng web thường nhúng một trang khác bằng phần tử **iframe**: trang thanh toán, trình phát video, bảng điều khiển, bản xem trước hoặc một phần giao diện nội bộ. Khi tài liệu cha và tài liệu trong iframe có cùng origin, trình duyệt cho phép chúng tương tác với nhau ở mức rộng hơn so với hai tài liệu khác origin. Quyền này hữu ích cho ứng dụng, nhưng cũng có nghĩa iframe cùng origin không phải một ranh giới cách ly bảo mật.
+Web applications frequently embed another page using the **iframe** element: payment pages, video players, dashboards, previews, or internal UI components. When the parent document and the document inside the iframe share the same origin, the browser allows them to interact much more broadly than two cross-origin documents. This permission is useful for applications, yet it also means a same-origin iframe is not a security isolation boundary.
 
-Trong bối cảnh **clickjacking**, cần phân biệt hai câu hỏi: trang của mình có thể được nhúng trong frame của website khác hay không, và một trang cha có thể truy cập nội dung iframe của nó đến mức nào. Same-Origin Policy (SOP) giới hạn quyền đọc/ghi giữa các origin; các cơ chế như CSP **frame-ancestors** kiểm soát ai được phép nhúng tài liệu. SOP không tự ngăn người dùng bấm vào giao diện bị phủ bởi một iframe.
+In the context of **clickjacking**, two questions must be distinguished: whether your page can be embedded inside another website's frame, and how far a parent page can access its iframe's content. The Same-Origin Policy (SOP) restricts read/write access across origins; mechanisms like CSP **frame-ancestors** control who is allowed to embed a document. SOP does not automatically prevent users from clicking UI overlaid by an iframe.
 
-Bài học thuộc chương **Clickjacking**, trong phạm vi **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**: phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web; hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+This lesson belongs to the **Clickjacking** chapter, within the scope of **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**: analyzing security boundaries between the browser, origin, cookies, and web applications; understanding the Same-Origin Policy, CORS, and isolation mechanisms; and practicing XSS, CSRF, and clickjacking defenses using CSP, Trusted Types, security headers, and real-world behavior verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Xác định hai tài liệu có cùng origin dựa trên scheme, host và port.
-2. Mô tả quyền truy cập giữa parent document và same-origin iframe.
-3. Phân biệt giới hạn SOP với khả năng nhúng và tương tác bằng chuột/bàn phím.
-4. Giải thích vì sao SOP không tự phòng vệ clickjacking.
-5. Phân biệt **frame-ancestors**, **frame-src** và **X-Frame-Options**.
-6. Sử dụng **sandbox** và hiểu rủi ro khi kết hợp **allow-scripts** với **allow-same-origin**.
-7. Thiết kế giao tiếp **postMessage** an toàn khi cần trao đổi với frame khác origin.
-8. Kiểm thử framing policy và hành vi same-origin/cross-origin bằng DevTools.
+1. Determine whether two documents share the same origin based on scheme, host, and port.
+2. Describe access permissions between a parent document and a same-origin iframe.
+3. Distinguish SOP restrictions from embedding capabilities and mouse/keyboard interactions.
+4. Explain why SOP does not automatically defend against clickjacking.
+5. Distinguish **frame-ancestors**, **frame-src**, and **X-Frame-Options**.
+6. Use **sandbox** and understand the risks of combining **allow-scripts** with **allow-same-origin**.
+7. Design secure **postMessage** communication when exchanging data with a cross-origin frame.
+8. Test framing policies and same-origin/cross-origin behavior using DevTools.
 
-## 2. Origin được xác định như thế nào?
+## 2. How Is an Origin Determined?
 
-Origin của một URL gồm ba thành phần:
+The origin of a URL consists of three components:
 
-- **Scheme:** ví dụ https hoặc http.
-- **Host:** tên miền hoặc địa chỉ IP.
-- **Port:** cổng kết nối; port mặc định được chuẩn hóa theo scheme.
+- **Scheme:** e.g., `https` or `http`.
+- **Host:** domain name or IP address.
+- **Port:** connection port; default ports are normalized per scheme.
 
-Hai URL chỉ có cùng origin khi cả ba thành phần tương ứng khớp nhau sau khi chuẩn hóa:
+Two URLs share the same origin only when all three corresponding components match after normalization:
 
-| URL A | URL B | Cùng origin? | Lý do |
+| URL A | URL B | Same Origin? | Reason |
 | --- | --- | --- | --- |
-| https://app.example.com/a | https://app.example.com/b | Có | Khác path không làm thay đổi origin. |
-| https://app.example.com | http://app.example.com | Không | Khác scheme. |
-| https://app.example.com | https://api.example.com | Không | Khác host. |
-| https://app.example.com:443 | https://app.example.com | Có | Port 443 là port mặc định của HTTPS. |
-| https://app.example.com:8443 | https://app.example.com | Không | Khác port. |
-| http://localhost:3000 | http://localhost:5173 | Không | Khác port. |
+| `https://app.example.com/a` | `https://app.example.com/b` | Yes | Different paths do not change the origin. |
+| `https://app.example.com` | `http://app.example.com` | No | Different scheme. |
+| `https://app.example.com` | `https://api.example.com` | No | Different host. |
+| `https://app.example.com:443` | `https://app.example.com` | Yes | Port 443 is the default port for HTTPS. |
+| `https://app.example.com:8443` | `https://app.example.com` | No | Different port. |
+| `http://localhost:3000` | `http://localhost:5173` | No | Different port. |
 
-**Same-site không đồng nghĩa same-origin.** Hai subdomain có thể thuộc cùng site theo quy tắc cookie/SameSite nhưng vẫn khác origin. Không dùng SameSite để suy ra parent có thể đọc DOM của iframe.
+**Same-site is not synonymous with same-origin.** Two subdomains may belong to the same site under cookie/SameSite rules while still having different origins. Do not use SameSite to infer that a parent can read an iframe's DOM.
 
-## 3. Same-origin iframe cho phép điều gì?
+## 3. What Does a Same-Origin Iframe Allow?
 
-Khi trang cha và iframe cùng origin, SOP cho phép JavaScript truy cập DOM và một số thuộc tính của tài liệu kia. Ví dụ, trang cha có thể lấy contentDocument hoặc contentWindow.document của iframe cùng origin:
+When the parent page and iframe share the same origin, SOP allows JavaScript to access the DOM and certain properties of the other document. For example, the parent page can retrieve `contentDocument` or `contentWindow.document` of a same-origin iframe:
 
 ```html
 <iframe id="settings-frame" src="/settings/panel.html"></iframe>
@@ -56,233 +56,233 @@ const heading = frameDocument.querySelector('h1');
 console.log(heading.textContent);
 ```
 
-Vì hai tài liệu cùng origin, mã của parent có thể đọc DOM trong iframe theo SOP. Chiều ngược lại, script trong iframe cùng origin cũng có thể truy cập parent.document và các đối tượng cùng origin được phép.
+Because the two documents share the same origin, parent code can read the DOM inside the iframe under SOP. Conversely, scripts inside the same-origin iframe can also access `parent.document` and permitted same-origin objects.
 
-### Cùng origin nghĩa là cùng ranh giới tin cậy
+### Same Origin Means Same Trust Boundary
 
-Nếu một trang con cùng origin có XSS, script độc hại có thể có quyền truy cập rộng tới DOM của trang cha và các tài nguyên cùng origin mà SOP cho phép. Tách giao diện thành iframe cùng origin không tự cô lập script của nó khỏi ứng dụng chính.
+If a same-origin child page has XSS, malicious scripts can gain broad access to the parent page's DOM and same-origin resources permitted by SOP. Separating UI into a same-origin iframe does not automatically isolate its scripts from the main application.
 
-Ví dụ, nếu app.example.com nhúng app.example.com/legacy-widget.html, widget đó vẫn nằm trong cùng origin. Một lỗi XSS ở widget có thể ảnh hưởng đến trang chính. Muốn tạo ranh giới origin, cần dùng host/subdomain khác và thiết kế xác thực, CORS, cookie cùng giao tiếp giữa hai bên một cách có chủ đích.
+For example, if `app.example.com` embeds `app.example.com/legacy-widget.html`, that widget still sits in the same origin. An XSS flaw in the widget can impact the main page. To establish an origin boundary, use a separate host/subdomain and deliberately design authentication, CORS, cookies, and inter-side communication.
 
-### Same-origin iframe và cookie
+### Same-Origin Iframes and Cookies
 
-Request do iframe gửi tới cùng origin có thể mang cookie phù hợp với host, path, Secure và SameSite. JavaScript trong iframe cùng origin có thể truy cập tài nguyên DOM mà SOP cho phép; cookie HttpOnly vẫn không đọc được qua document.cookie, kể cả khi frame cùng origin.
+Requests sent by an iframe to the same origin can carry cookies matching host, path, `Secure`, and `SameSite`. JavaScript inside a same-origin iframe can access DOM resources allowed by SOP; `HttpOnly` cookies remain unreadable via `document.cookie`, even when the frame is same-origin.
 
-Không nhầm quyền truy cập DOM với quyền đọc cookie. HttpOnly là giới hạn riêng của cookie; SOP là giới hạn truy cập giữa các tài liệu/origin.
+Do not confuse DOM access permissions with cookie reading permissions. `HttpOnly` is a cookie-specific restriction; SOP is an access boundary between documents/origins.
 
-## 4. Cross-origin iframe: SOP giới hạn quyền đọc, không cấm nhúng
+## 4. Cross-Origin Iframe: SOP Restricts Reading, Not Embedding
 
-Một trang có thể nhúng tài liệu từ origin khác:
+A page can embed a document from another origin:
 
 ```html
 <iframe
   src="https://payments.example.net/checkout"
-  title="Thanh toán">
+  title="Checkout">
 </iframe>
 ```
 
-Nếu parent ở https://shop.example.com, JavaScript của parent không thể tự do đọc DOM bên trong iframe cross-origin:
+If the parent is at `https://shop.example.com`, the parent's JavaScript cannot freely read the DOM inside the cross-origin iframe:
 
 ```js
 const frame = document.querySelector('iframe');
-console.log(frame.contentWindow.document.body); // Bị SOP chặn
+console.log(frame.contentWindow.document.body); // Blocked by SOP
 ```
 
-Trình duyệt thường ném SecurityError khi mã cố truy cập các thuộc tính DOM bị giới hạn. Parent vẫn có thể giữ tham chiếu tới contentWindow, điều khiển một số thuộc tính được phép và gửi thông điệp qua postMessage; các thao tác đó không cấp quyền đọc DOM cross-origin.
+The browser typically throws a `SecurityError` when code attempts to access restricted DOM properties. The parent can still hold a reference to `contentWindow`, control certain permitted properties, and send messages via `postMessage`; those operations do not grant cross-origin DOM read access.
 
-### SOP không ngăn clickjacking
+### SOP Does Not Prevent Clickjacking
 
-SOP bảo vệ tính bí mật và giới hạn tương tác script giữa các origin. Nó không đảm bảo người dùng nhìn thấy đúng giao diện mà họ đang tương tác.
+SOP protects confidentiality and restricts script interaction between origins. It does not guarantee that the user sees the actual UI they are interacting with.
 
-Một website độc hại có thể đặt trang mục tiêu trong iframe cross-origin, làm iframe trong suốt hoặc che một phần, rồi đặt nút giả ở vị trí tương ứng. Khi người dùng tưởng mình bấm nút “Xem quà”, thao tác thực tế có thể rơi vào nút “Xác nhận” của trang mục tiêu.
+A malicious website can place a target page inside a cross-origin iframe, make the iframe transparent or partially hidden, and place a fake button at the corresponding coordinates. When the user thinks they are clicking a "Watch prize" button, the actual interaction can hit the "Confirm" button on the target page.
 
-Kẻ tấn công không cần đọc nội dung iframe để lợi dụng cú nhấp của người dùng. Vì vậy, việc contentWindow.document bị SOP chặn không phải bằng chứng rằng trang đã được bảo vệ khỏi clickjacking.
+An attacker does not need to read the iframe's content to exploit the user's click. Therefore, `contentWindow.document` being blocked by SOP is not proof that a page is protected from clickjacking.
 
-## 5. Clickjacking và UI redressing
+## 5. Clickjacking and UI Redressing
 
-**Clickjacking** là kỹ thuật đánh lừa người dùng tương tác với một giao diện bị che, phủ hoặc bố trí lệch so với điều họ nghĩ mình đang bấm. Tên gọi rộng hơn là **UI redressing**.
+**Clickjacking** is a technique that tricks users into interacting with a UI that is hidden, overlaid, or positioned off-target from what they believe they are clicking. The broader term is **UI redressing**.
 
-Một kịch bản thường gặp:
+A common scenario:
 
-1. Kẻ tấn công tạo trang có nút hoặc nội dung hấp dẫn.
-2. Trang mục tiêu được nhúng trong iframe ở lớp phía trên hoặc dưới giao diện giả.
-3. Iframe được đặt opacity thấp, crop hoặc căn vị trí để nút thật nằm đúng nơi người dùng dự định bấm.
-4. Người dùng click hoặc nhấn phím mà không nhận ra mục tiêu thật.
-5. Trang mục tiêu thực hiện hành động bằng phiên đăng nhập hợp lệ của nạn nhân.
+1. The attacker creates a page with an enticing button or content.
+2. The target page is embedded in an iframe layered above or below the fake UI.
+3. The iframe is given low opacity, cropped, or positioned so the real button aligns right where the user intends to click.
+4. The user clicks or presses a key without realizing the true target.
+5. The target page executes the action under the victim's valid logged-in session.
 
 ```mermaid
 flowchart TD
-    A["Người dùng mở trang có giao diện giả"] --> B["Trang độc hại hiển thị nút mồi"]
-    B --> C["Iframe chứa trang mục tiêu được đặt chồng lên"]
-    C --> D["Người dùng click vị trí nút mồi"]
-    D --> E["Thao tác thực tế tới giao diện trong iframe"]
-    E --> F["Hành động có thể được thực hiện bằng phiên của nạn nhân"]
+    A["User opens page with fake UI"] --> B["Malicious page displays decoy button"]
+    B --> C["Iframe containing target page is stacked over it"]
+    C --> D["User clicks decoy button position"]
+    D --> E["Actual interaction reaches UI inside iframe"]
+    E --> F["Action may execute under victim's session"]
 ```
 
-Sơ đồ chỉ mô tả nguyên lý. Không phải mọi iframe trong suốt đều là tấn công; điểm quan trọng là người dùng bị dẫn dụ tương tác với nội dung khác điều họ nhìn thấy.
+The diagram illustrates only the principle. Not every transparent iframe is an attack; the key point is that users are deceived into interacting with content different from what they see.
 
-### Các điều kiện làm tăng rủi ro
+### Conditions Increasing Risk
 
-- Trang có chức năng nhạy cảm như đổi email, thay mật khẩu, cấp quyền, thanh toán hoặc xác nhận giao dịch.
-- Người dùng thường đăng nhập và trình duyệt tự gửi cookie xác thực.
-- Trang cho phép bị nhúng từ website không đáng tin.
-- Giao diện không yêu cầu xác nhận lại hoặc kiểm tra ý định cho hành động quan trọng.
-- Tính năng chỉ dựa vào click mà không có xác nhận bổ sung ở server.
+- The page has sensitive features such as changing email, changing passwords, granting permissions, payments, or confirming transactions.
+- Users are typically logged in and the browser automatically sends authentication cookies.
+- The page allows embedding from untrusted websites.
+- The interface does not require re-confirmation or intent checks for critical actions.
+- The feature relies solely on a click without additional server-side confirmation.
 
-SameSite có thể giảm một số request cross-site mang cookie, nhưng không phải biện pháp chống clickjacking hoàn chỉnh. Chính sách frame và xác nhận hành động nhạy cảm cần được xử lý riêng.
+`SameSite` can reduce certain cross-site requests carrying cookies, yet it is not a complete anti-clickjacking solution. Framing policies and sensitive action confirmations must be addressed separately.
 
-## 6. Phòng vệ bằng CSP frame-ancestors
+## 6. Defense with CSP `frame-ancestors`
 
-**frame-ancestors** chỉ định những parent origin nào được phép nhúng tài liệu hiện tại bằng frame, iframe, object hoặc embed. Đây là một trong các biện pháp chính để phòng vệ clickjacking.
+**`frame-ancestors`** specifies which parent origins are allowed to embed the current document via `frame`, `iframe`, `object`, or `embed`. It is one of the primary measures for defending against clickjacking.
 
-### Chặn mọi website nhúng trang
+### Block All Websites from Embedding the Page
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Trang không được nhúng trong frame bởi bất kỳ origin nào. Dùng cho trang không có nhu cầu được nhúng, đặc biệt các trang quản trị hoặc hành động nhạy cảm.
+The page cannot be embedded in a frame by any origin. Use for pages with no need to be embedded, especially admin pages or sensitive actions.
 
-### Chỉ cho phép cùng origin
+### Allow Only Same Origin
 
 ```http
 Content-Security-Policy: frame-ancestors 'self'
 ```
 
-Chỉ tài liệu cùng origin được phép làm ancestor. Đây là lựa chọn phù hợp nếu ứng dụng có chức năng nhúng một trang nội bộ trong cùng origin.
+Only same-origin documents are allowed to act as ancestors. This is appropriate if the application needs to embed an internal page within the same origin.
 
-Lưu ý: frame-ancestors 'self' cho phép same-origin frame. Nó không bảo vệ khỏi một trang cùng origin đã bị xâm nhập hoặc XSS; các trang cùng origin thuộc cùng ranh giới tin cậy.
+Note: `frame-ancestors 'self'` permits same-origin frames. It does not protect against a compromised same-origin page or XSS; same-origin pages share the same trust boundary.
 
-### Cho phép một số portal cụ thể
+### Allow Specific Portals
 
 ```http
 Content-Security-Policy: frame-ancestors 'self' https://portal.example.com
 ```
 
-Chỉ các ancestor khớp một trong các source expression được phép. Hãy khai báo origin cụ thể và chỉ thêm portal thực sự cần. Không dùng wildcard rộng như https: hoặc * chỉ để tích hợp nhanh.
+Only ancestors matching one of the source expressions are allowed. Declare exact origins and add only portals that are genuinely needed. Do not use broad wildcards like `https:` or `*` just for quick integration.
 
-### Tất cả ancestor trong frame tree đều phải được phép
+### Every Ancestor in the Frame Tree Must Be Allowed
 
-Nếu một trang nằm trong nhiều lớp iframe, trình duyệt kiểm tra chuỗi ancestor. Chỉ cần một ancestor không khớp policy, việc nhúng bị chặn. Không chỉ kiểm tra parent trực tiếp.
+If a page sits inside multiple nested iframes, the browser checks the ancestor chain. If even one ancestor does not match the policy, embedding is blocked. Do not check only the immediate parent.
 
-Ví dụ: trang mục tiêu cho phép https://portal.example.com, nhưng portal lại được nhúng trong một trang không được cho phép. Chuỗi ancestor có thể khiến tài liệu cuối cùng không được hiển thị trong frame.
+For example: the target page allows `https://portal.example.com`, yet the portal is embedded inside an unauthorized page. The ancestor chain can prevent the final document from rendering in the frame.
 
-### frame-ancestors không fallback từ default-src
+### `frame-ancestors` Does Not Fall Back from `default-src`
 
-frame-ancestors không dùng default-src làm fallback. Policy:
+`frame-ancestors` does not use `default-src` as a fallback. The policy:
 
 ```http
 Content-Security-Policy: default-src 'none'
 ```
 
-không tự động chặn website khác nhúng tài liệu của bạn. Muốn chặn framing, phải khai báo riêng:
+does not automatically stop other websites from embedding your document. To block framing, declare it explicitly:
 
 ```http
 Content-Security-Policy: default-src 'none'; frame-ancestors 'none'
 ```
 
-### Phải gửi bằng HTTP response header
+### Must Be Sent via HTTP Response Header
 
-frame-ancestors không được hỗ trợ qua thẻ meta CSP. Hãy cấu hình trên HTTP response của chính tài liệu cần bảo vệ:
+`frame-ancestors` is not supported via a `<meta>` CSP tag. Configure it on the HTTP response of the document to protect itself:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Không đặt policy chỉ trên trang cha rồi kỳ vọng nó thay thế policy của tài liệu con. Trang mục tiêu phải tự khai báo ai được phép nhúng nó.
+Do not set a policy only on the parent page expecting it to replace the child document's policy. The target page must declare for itself who is allowed to embed it.
 
-## 7. X-Frame-Options và khả năng tương thích
+## 7. `X-Frame-Options` and Compatibility
 
-X-Frame-Options là header chống framing đời cũ:
+`X-Frame-Options` is a legacy anti-framing header:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| DENY | Không cho nhúng trang trong frame. |
-| SAMEORIGIN | Chỉ cho phép nhúng từ cùng origin theo cách triển khai của trình duyệt. |
-| ALLOW-FROM | Cơ chế cũ, không được hỗ trợ đồng đều; không nên dùng. |
+| `DENY` | Disallows embedding the page in a frame. |
+| `SAMEORIGIN` | Allows embedding only from the same origin per browser implementation. |
+| `ALLOW-FROM` | Legacy mechanism, inconsistently supported; should not be used. |
 
-Ví dụ:
+Example:
 
 ```http
 X-Frame-Options: DENY
 ```
 
-Hoặc:
+Or:
 
 ```http
 X-Frame-Options: SAMEORIGIN
 ```
 
-Với trình duyệt hiện đại, ưu tiên CSP frame-ancestors vì nó hỗ trợ allowlist nhiều origin cụ thể. Có thể duy trì X-Frame-Options như lớp tương thích cho trình duyệt cũ, nhưng cần tránh cấu hình mâu thuẫn và kiểm thử trên các trình duyệt mục tiêu. ALLOW-FROM không phải cách thay thế đáng tin cậy cho frame-ancestors.
+For modern browsers, prefer CSP `frame-ancestors` because it supports allowlisting multiple specific origins. `X-Frame-Options` can be maintained as a compatibility layer for older browsers, but avoid conflicting configurations and test on target browsers. `ALLOW-FROM` is not a reliable replacement for `frame-ancestors`.
 
-Trong trình duyệt hỗ trợ CSP, khi response có cả frame-ancestors và X-Frame-Options, frame-ancestors được dùng để quyết định quyền nhúng. X-Frame-Options vẫn có thể hữu ích cho trình duyệt cũ không hiểu directive CSP này. Tránh gửi cấu hình mâu thuẫn, chẳng hạn frame-ancestors 'self' nhưng X-Frame-Options: DENY, vì trình duyệt cũ có thể chặn cả trường hợp nhúng cùng origin mà ứng dụng cần.
+In browsers supporting CSP, when a response carries both `frame-ancestors` and `X-Frame-Options`, `frame-ancestors` is used to decide embedding permissions. `X-Frame-Options` can still be helpful for older browsers that do not understand this CSP directive. Avoid sending conflicting configurations, such as `frame-ancestors 'self'` alongside `X-Frame-Options: DENY`, because older browsers may block same-origin embedding that the application requires.
 
-X-Frame-Options và frame-ancestors kiểm soát việc trang bị nhúng. Chúng khác với frame-src, vốn kiểm soát trang hiện tại được phép tải nội dung frame từ đâu.
+`X-Frame-Options` and `frame-ancestors` control whether a page may be embedded. They differ from `frame-src`, which controls where the current page is allowed to load frame content from.
 
-## 8. Phân biệt frame-ancestors và frame-src
+## 8. Distinguishing `frame-ancestors` and `frame-src`
 
-Hai directive có tên gần giống nhưng kiểm soát hai hướng ngược nhau:
+The two directives have similar names yet control opposite directions:
 
-| Directive | Kiểm soát | Câu hỏi |
+| Directive | Controls | Question |
 | --- | --- | --- |
-| frame-ancestors | Ai được phép nhúng tài liệu hiện tại | Website nào có thể đặt trang của tôi vào iframe? |
-| frame-src | Nguồn iframe mà tài liệu hiện tại được phép tải | Trang của tôi được phép nhúng iframe từ website nào? |
+| `frame-ancestors` | Who is allowed to embed the current document | Which websites may put my page in an iframe? |
+| `frame-src` | Which iframe sources the current document is allowed to load | From which websites is my page allowed to embed iframes? |
 
-Ví dụ trang ứng dụng chỉ được nhúng trong portal cùng origin, đồng thời chỉ được nhúng trang thanh toán từ một provider:
+Example of an application page allowed to be embedded only in a same-origin portal while only allowed to embed a payment page from one provider:
 
 ```http
 Content-Security-Policy: default-src 'self'; frame-ancestors 'self'; frame-src 'self' https://payments.example.net
 ```
 
-frame-ancestors bảo vệ trang ứng dụng khỏi bị website ngoài nhúng. frame-src kiểm soát các iframe mà ứng dụng tự tạo. Khai báo frame-src không thay thế frame-ancestors.
+`frame-ancestors` protects the application page from being embedded by external websites. `frame-src` controls iframes that the application itself creates. Declaring `frame-src` does not replace `frame-ancestors`.
 
-## 9. Dùng iframe sandbox đúng mục đích
+## 9. Using `iframe sandbox` for the Right Purpose
 
-Thuộc tính sandbox giới hạn khả năng của tài liệu bên trong iframe. Nếu có mặt mà không cấp token cho phép, browser áp dụng nhiều hạn chế, chẳng hạn chặn script, form submission, popup, top-level navigation và một số quyền khác.
+The `sandbox` attribute restricts the capabilities of the document inside an iframe. When present without permission tokens, the browser applies numerous restrictions, such as blocking scripts, form submission, popups, top-level navigation, and certain other capabilities.
 
-Ví dụ:
+Example:
 
 ```html
 <iframe
   src="https://preview.example.net/document"
   sandbox
-  title="Bản xem trước tài liệu">
+  title="Document preview">
 </iframe>
 ```
 
-Chỉ thêm các token cần thiết:
+Add only necessary tokens:
 
-| Token | Quyền được cấp |
+| Token | Permission Granted |
 | --- | --- |
-| allow-scripts | Cho phép script trong frame chạy. |
-| allow-forms | Cho phép submit form. |
-| allow-popups | Cho phép mở popup. |
-| allow-downloads | Cho phép một số thao tác tải xuống. |
-| allow-same-origin | Giữ origin thực của tài liệu thay vì làm nó thành opaque origin. |
-| allow-top-navigation | Cho phép điều hướng top-level theo quyền rộng. |
-| allow-top-navigation-by-user-activation | Cho phép điều hướng top-level khi có user activation phù hợp. |
+| `allow-scripts` | Allows scripts in the frame to run. |
+| `allow-forms` | Allows form submission. |
+| `allow-popups` | Allows opening popups. |
+| `allow-downloads` | Allows certain download operations. |
+| `allow-same-origin` | Preserves the document's real origin instead of giving it an opaque origin. |
+| `allow-top-navigation` | Allows broad top-level navigation privileges. |
+| `allow-top-navigation-by-user-activation` | Allows top-level navigation when appropriate user activation is present. |
 
-Tên và hành vi token cần được kiểm tra theo browser mục tiêu; chỉ cấp quyền thực sự cần.
+Token names and behaviors should be verified against target browsers; grant only privileges genuinely needed.
 
-### Cẩn trọng với allow-scripts và allow-same-origin
+### Be Careful with `allow-scripts` and `allow-same-origin`
 
-Không kết hợp allow-scripts và allow-same-origin cho nội dung không tin cậy cùng origin với trang cha. Khi frame cùng origin và có thể chạy script, nội dung trong frame có thể truy cập DOM parent; trong nhiều trường hợp nó còn có thể thao tác để gỡ sandbox attribute rồi tải lại tài liệu, làm mất tác dụng cô lập mà nhà phát triển kỳ vọng.
+Do not combine `allow-scripts` and `allow-same-origin` for untrusted content sharing the same origin as the parent page. When a frame is same-origin and can execute scripts, content inside the frame can access the parent DOM; in many cases it can even manipulate the parent to remove the `sandbox` attribute and reload the document, defeating the isolation developers expect.
 
-Nếu cần chạy nội dung không tin cậy:
+If untrusted content must be run:
 
-- Đặt nội dung trên origin riêng, không chia sẻ cookie xác thực với ứng dụng chính.
-- Dùng sandbox với quyền tối thiểu.
-- Không cấp allow-same-origin nếu cần opaque origin isolation.
-- Chỉ bật allow-scripts khi thực sự cần và đã kiểm soát giao tiếp.
-- Không cấp top navigation, popup hoặc form nếu tính năng không cần.
+- Host the content on a separate origin that does not share authentication cookies with the main application.
+- Use `sandbox` with minimal privileges.
+- Do not grant `allow-same-origin` when opaque origin isolation is needed.
+- Enable `allow-scripts` only when truly needed and communication is controlled.
+- Do not grant top navigation, popups, or forms unless the feature requires them.
 
-Sandbox là cơ chế giảm quyền của frame; nó không thay thế frame-ancestors để ngăn trang của mình bị nhúng bởi kẻ khác.
+`sandbox` is a frame privilege-reduction mechanism; it does not replace `frame-ancestors` for preventing your page from being embedded by others.
 
-## 10. Giao tiếp giữa frame bằng postMessage
+## 10. Cross-Frame Communication with `postMessage`
 
-Khi parent và iframe khác origin cần trao đổi dữ liệu, dùng window.postMessage() thay vì cố truy cập DOM cross-origin.
+When a parent and a cross-origin iframe need to exchange data, use `window.postMessage()` rather than attempting to access the cross-origin DOM.
 
-### Gửi thông điệp với targetOrigin cụ thể
+### Sending Messages with a Specific `targetOrigin`
 
 ```js
 const frame = document.querySelector('#payment-frame');
@@ -297,9 +297,9 @@ frame.contentWindow.postMessage(
 );
 ```
 
-Không dùng '*' làm targetOrigin cho dữ liệu nhạy cảm. Nếu dùng wildcard, thông điệp có thể được gửi tới một tài liệu khác nếu frame điều hướng sang origin ngoài dự kiến trước thời điểm nhận.
+Do not use `'*'` as `targetOrigin` for sensitive data. Using a wildcard can allow the message to be delivered to a different document if the frame navigates to an unexpected origin prior to delivery.
 
-### Xác minh origin, source và schema khi nhận
+### Verify Origin, Source, and Schema When Receiving
 
 ```js
 const paymentOrigin = 'https://payments.example.net';
@@ -323,37 +323,37 @@ window.addEventListener('message', (event) => {
 });
 ```
 
-Kiểm tra event.origin để xác minh origin gửi thông điệp, event.source để xác minh đúng browsing context và kiểm tra schema/loại dữ liệu trước khi xử lý. Không tin nội dung chỉ vì nó đến từ một iframe đang hiển thị trên trang.
+Check `event.origin` to verify the sending origin, `event.source` to verify the exact browsing context, and validate schema/data types before processing. Do not trust content merely because it comes from an iframe displayed on the page.
 
-Nếu nhận thông điệp từ frame có thể điều hướng, cân nhắc trạng thái navigation và xác minh lại origin theo từng message. Không đưa trực tiếp event.data vào innerHTML, eval, URL hoặc lệnh nhạy cảm.
+If receiving messages from a frame capable of navigating, account for navigation state and re-verify origin on every message. Never pass `event.data` directly into `innerHTML`, `eval`, URLs, or sensitive commands.
 
-## 11. Bảo vệ hành động nhạy cảm
+## 11. Protecting Sensitive Actions
 
-Frame policy giảm khả năng một website khác phủ giao diện lên trang của bạn. Tuy nhiên, các hành động nhạy cảm vẫn cần kiểm soát phía server và xác nhận ý định phù hợp.
+A frame policy reduces the likelihood that another website overlays UI on top of your page. However, sensitive actions still need server-side controls and appropriate intent confirmation.
 
-Với thao tác như chuyển tiền, thay email, cấp quyền hoặc xóa tài khoản:
+For operations like transferring funds, changing email, granting permissions, or deleting accounts:
 
-- Dùng POST/PUT/DELETE phù hợp, không thực hiện thay đổi trạng thái bằng GET.
-- Bảo vệ CSRF cho endpoint dựa trên cookie.
-- Yêu cầu xác nhận rõ nội dung hành động, đặc biệt giá trị/đối tượng nhận.
-- Với giao dịch rủi ro cao, yêu cầu xác thực lại hoặc xác nhận ngoài luồng theo mô hình sản phẩm.
-- Kiểm tra authorization ở server trên từng hành động.
-- Không dựa vào trạng thái nút bị disable hoặc JavaScript UI làm bằng chứng người dùng đã xác nhận.
+- Use `POST`/`PUT`/`DELETE` appropriately; do not perform state changes via `GET`.
+- Protect cookie-based endpoints against CSRF.
+- Require explicit confirmation of action details, especially values/recipients.
+- For high-risk transactions, require re-authentication or out-of-band confirmation per the product model.
+- Enforce server-side authorization on every action.
+- Do not rely on disabled button state or JavaScript UI as proof that the user confirmed.
 
-Clickjacking và CSRF có thể kết hợp: iframe khiến người dùng vô tình kích hoạt một hành động, còn cookie được trình duyệt tự gửi. frame-ancestors và CSRF token xử lý hai phần khác nhau của rủi ro.
+Clickjacking and CSRF can combine: an iframe induces the user to accidentally trigger an action, while the browser automatically attaches cookies. `frame-ancestors` and CSRF tokens address two distinct parts of the risk.
 
-## 12. Thực hành: kiểm chứng same-origin frame và clickjacking defense
+## 12. Hands-On: Verifying Same-Origin Frames and Clickjacking Defense
 
-Thực hành trong môi trường local/staging do mình kiểm soát. Dùng dữ liệu giả, không nhúng website của bên thứ ba hoặc thử trên tài khoản thật.
+Practice in a local/staging environment under your control. Use dummy data; do not embed third-party websites or test against real accounts.
 
-### 12.1. Chuẩn bị hai trang cùng origin
+### 12.1. Prepare Two Same-Origin Pages
 
-Chạy một server local và tạo hai đường dẫn cùng origin:
+Run a local server and create two paths under the same origin:
 
-- /parent.html: trang cha.
-- /child.html: tài liệu được nhúng trong iframe.
+- `/parent.html`: the parent page.
+- `/child.html`: the document embedded in the iframe.
 
-Trong parent.html:
+In `parent.html`:
 
 ```html
 <!doctype html>
@@ -366,13 +366,13 @@ Trong parent.html:
   const frame = document.querySelector('#child');
   frame.addEventListener('load', () => {
     const childTitle = frame.contentDocument.querySelector('h1').textContent;
-    console.log('Đọc được từ same-origin child:', childTitle);
+    console.log('Read from same-origin child:', childTitle);
   });
 </script>
 </html>
 ```
 
-Trong child.html:
+In `child.html`:
 
 ```html
 <!doctype html>
@@ -380,109 +380,109 @@ Trong child.html:
 <meta charset="utf-8">
 <title>Same-origin child</title>
 <h1>Child content</h1>
-<p>Nội dung thử nghiệm</p>
+<p>Test content</p>
 </html>
 ```
 
-Tải parent.html. Mở DevTools Console và xác nhận parent đọc được heading từ iframe cùng origin.
+Load `parent.html`. Open DevTools Console and confirm the parent can read the heading from the same-origin iframe.
 
-### 12.2. Đổi child sang origin khác
+### 12.2. Move the Child to a Different Origin
 
-Chạy cùng nội dung child trên một port khác, ví dụ http://localhost:5174/child.html, trong khi parent vẫn ở port 5173. Đổi iframe src sang URL đó.
+Serve the same child content on a different port, e.g. `http://localhost:5174/child.html`, while the parent remains on port `5173`. Change the iframe `src` to that URL.
 
-Thử đọc frame.contentDocument. Trình duyệt sẽ chặn truy cập DOM cross-origin. Quan sát SecurityError trong Console. Việc iframe vẫn hiển thị không có nghĩa parent được phép đọc nội dung.
+Attempt to read `frame.contentDocument`. The browser will block cross-origin DOM access. Observe the `SecurityError` in Console. The fact that the iframe still renders does not mean the parent is allowed to read its content.
 
-### 12.3. Quan sát clickjacking trong lab
+### 12.3. Observe Clickjacking in the Lab
 
-Tạo một trang mục tiêu lab có nút không gây tác động, ví dụ “Đổi màu thử nghiệm”. Trên một trang demo khác do mình quản lý, nhúng trang mục tiêu trong iframe và bố trí một nút mồi trùng vị trí. Chỉ dùng hành động vô hại và tài khoản/dữ liệu giả.
+Create a lab target page with a non-impactful button, e.g., "Toggle test color". On another demo page you manage, embed the target page in an iframe and position a decoy button at the same coordinates. Use only harmless actions and dummy accounts/data.
 
-Quan sát rằng người dùng có thể tương tác với nút trong iframe ngay cả khi parent không đọc được DOM của frame cross-origin. Đây là điểm khác biệt giữa SOP và clickjacking.
+Observe that users can interact with the button inside the iframe even though the parent cannot read the cross-origin frame's DOM. This is the distinction between SOP and clickjacking.
 
-### 12.4. Bật frame-ancestors
+### 12.4. Enable `frame-ancestors`
 
-Trên response của trang mục tiêu, thử lần lượt:
+On the target page's response, test sequentially:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Sau đó:
+Then:
 
 ```http
 Content-Security-Policy: frame-ancestors 'self'
 ```
 
-Và cuối cùng, nếu lab có portal được tin cậy:
+And finally, if the lab has a trusted portal:
 
 ```http
 Content-Security-Policy: frame-ancestors 'self' http://localhost:5173
 ```
 
-Tải lại parent và quan sát frame bị chặn/được phép. Header phải được gửi trên response của trang mục tiêu. Nếu kiểm tra frame-ancestors 'self', chỉ frame cùng origin mới được phép; khác port vẫn là cross-origin.
+Reload the parent and observe the frame being blocked/allowed. The header must be sent on the target page's response. When testing `frame-ancestors 'self'`, only same-origin frames are permitted; a different port is still cross-origin.
 
-### 12.5. So sánh frame-src
+### 12.5. Compare `frame-src`
 
-Trên trang parent, đặt:
+On the parent page, set:
 
 ```http
 Content-Security-Policy: frame-src 'self'
 ```
 
-Quan sát parent không được tải child từ port khác. Thử thêm origin lab cụ thể vào frame-src để cho phép tải lại. Thao tác này kiểm soát frame mà parent tải; nó không thay đổi quyền của trang mục tiêu trong việc quyết định ai được nhúng nó.
+Observe that the parent cannot load the child from a different port. Try adding the specific lab origin to `frame-src` to allow loading again. This controls which frames the parent loads; it does not alter the target page's authority to decide who may embed it.
 
-### 12.6. Kiểm tra X-Frame-Options
+### 12.6. Test `X-Frame-Options`
 
-Trên response của trang mục tiêu, thử:
+On the target page's response, try:
 
 ```http
 X-Frame-Options: DENY
 ```
 
-Quan sát trình duyệt chặn việc nhúng. Sau đó thử SAMEORIGIN với parent cùng origin và parent khác origin. So sánh với CSP frame-ancestors và ghi nhận khác biệt giữa trình duyệt mục tiêu.
+Observe the browser blocking embedding. Then test `SAMEORIGIN` with a same-origin parent and a cross-origin parent. Compare with CSP `frame-ancestors` and record differences across target browsers.
 
-### 12.7. Kiểm tra sandbox
+### 12.7. Test `sandbox`
 
-Thử iframe với sandbox trống, sau đó chỉ cấp allow-scripts và thử truy cập DOM parent. Tiếp theo, dùng một origin riêng cho child và thử cấp allow-scripts mà không có allow-same-origin. Quan sát frame vẫn chạy script nhưng có origin bị opaque, nên quyền truy cập tới parent bị giới hạn.
+Try an iframe with an empty `sandbox`, then grant only `allow-scripts` and try accessing the parent DOM. Next, use a separate origin for the child and try granting `allow-scripts` without `allow-same-origin`. Observe that the frame still executes scripts yet receives an opaque origin, restricting access to the parent.
 
-Không dùng nội dung không tin cậy cùng origin với allow-scripts allow-same-origin. Thí nghiệm chỉ nên dùng trang local vô hại.
+Do not run untrusted same-origin content with `allow-scripts allow-same-origin`. Experiments should use only harmless local pages.
 
-### 12.8. Bằng chứng cần lưu
+### 12.8. Evidence to Record
 
-| Bằng chứng | Điều cần xác nhận |
+| Evidence | What to Confirm |
 | --- | --- |
-| Same-origin parent/child | Parent đọc được DOM child cùng origin. |
-| Cross-origin parent/child | Parent không đọc được DOM child khác origin dù iframe hiển thị. |
-| Click interaction lab | Click có thể tới frame cross-origin mà parent không đọc DOM. |
-| Response header mục tiêu | frame-ancestors hoặc X-Frame-Options được gửi từ trang cần bảo vệ. |
-| frame-src | Parent chỉ tải được các iframe từ nguồn được policy cho phép. |
-| sandbox | Quyền frame giảm theo token được cấp; kiểm tra opaque origin khi phù hợp. |
+| Same-origin parent/child | Parent reads same-origin child DOM. |
+| Cross-origin parent/child | Parent cannot read cross-origin child DOM even when iframe renders. |
+| Click interaction lab | Clicks can reach a cross-origin frame without parent reading DOM. |
+| Target response headers | `frame-ancestors` or `X-Frame-Options` is sent from the page needing protection. |
+| `frame-src` | Parent only loads iframes from sources allowed by policy. |
+| `sandbox` | Frame permissions are reduced per granted tokens; check opaque origin when appropriate. |
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-| Hạng mục | Câu hỏi rà soát | Kết quả mong đợi |
+| Item | Review Question | Expected Result |
 | --- | --- | --- |
-| Origin boundary | Đã xác định scheme/host/port của parent và child? | Không nhầm same-site với same-origin. |
-| Trust boundary | Nội dung iframe có cùng mức tin cậy với ứng dụng? | Nếu không, dùng origin riêng và sandbox phù hợp. |
-| Framing policy | Trang có cần được nhúng không? | frame-ancestors 'none' hoặc allowlist cụ thể. |
-| Legacy header | Có cần hỗ trợ trình duyệt cũ? | X-Frame-Options phù hợp, không dùng ALLOW-FROM. |
-| Direction | Đã phân biệt frame-src và frame-ancestors? | Cả hai được khai báo theo đúng hướng. |
-| Meta CSP | frame-ancestors có bị đặt trong meta không? | Gửi bằng HTTP response header của tài liệu mục tiêu. |
-| Sandbox | Token sandbox có tối thiểu không? | Không cấp quyền thừa; tránh allow-scripts allow-same-origin cho nội dung không tin cậy cùng origin. |
-| postMessage | Có kiểm tra origin, source và schema? | Dùng targetOrigin cụ thể, xác minh message trước khi xử lý. |
-| Sensitive actions | Hành động nhạy cảm có xác nhận và authorization phía server? | Có CSRF defense, reauthentication/confirmation khi cần. |
-| Regression | Có kiểm tra frame tree và browser mục tiêu? | Có bằng chứng Network, Console và hành vi UI. |
+| Origin boundary | Have scheme/host/port of parent and child been identified? | Do not confuse same-site with same-origin. |
+| Trust boundary | Does iframe content share the application's trust level? | If not, use a separate origin and appropriate `sandbox`. |
+| Framing policy | Does the page need to be embedded? | `frame-ancestors 'none'` or a specific allowlist. |
+| Legacy header | Is older browser support required? | Appropriate `X-Frame-Options`; do not use `ALLOW-FROM`. |
+| Direction | Have `frame-src` and `frame-ancestors` been distinguished? | Both are declared in the proper direction. |
+| Meta CSP | Is `frame-ancestors` mistakenly placed in `<meta>`? | Sent via HTTP response header of the target document. |
+| Sandbox | Are `sandbox` tokens minimal? | No excessive permissions; avoid `allow-scripts allow-same-origin` for untrusted same-origin content. |
+| `postMessage` | Are origin, source, and schema checked? | Use specific `targetOrigin`, validate messages before handling. |
+| Sensitive actions | Do sensitive actions have confirmation and server-side authorization? | CSRF defense, re-authentication/confirmation when needed. |
+| Regression | Have frame tree and target browsers been tested? | Network, Console, and UI behavior evidence exists. |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Hai URL khác path nhưng cùng scheme, host và port có cùng origin không?
-2. Vì sao iframe cùng origin không phải ranh giới cách ly giữa hai ứng dụng?
-3. Parent có thể làm gì với same-origin iframe mà không thể làm với cross-origin iframe?
-4. Vì sao SOP không ngăn clickjacking dù parent không đọc được DOM của iframe cross-origin?
-5. frame-ancestors 'self' cho phép những trang nào nhúng tài liệu hiện tại?
-6. Vì sao frame-ancestors phải nằm trong HTTP response header và không fallback từ default-src?
-7. frame-src khác frame-ancestors ở hướng kiểm soát nào?
-8. X-Frame-Options có những giá trị nào còn phù hợp và vì sao ALLOW-FROM không nên dùng?
-9. Rủi ro của việc kết hợp allow-scripts và allow-same-origin với nội dung cùng origin là gì?
-10. Khi dùng postMessage, vì sao phải kiểm tra event.origin, event.source và schema của event.data?
+1. Do two URLs with different paths but the same scheme, host, and port share the same origin?
+2. Why is a same-origin iframe not an isolation boundary between two applications?
+3. What can a parent do with a same-origin iframe that it cannot do with a cross-origin iframe?
+4. Why does SOP not prevent clickjacking even when the parent cannot read the cross-origin iframe's DOM?
+5. Which pages does `frame-ancestors 'self'` allow to embed the current document?
+6. Why must `frame-ancestors` be in an HTTP response header and why does it not fall back from `default-src`?
+7. In which control direction does `frame-src` differ from `frame-ancestors`?
+8. Which `X-Frame-Options` values remain appropriate and why should `ALLOW-FROM` not be used?
+9. What is the risk of combining `allow-scripts` and `allow-same-origin` with same-origin content?
+10. When using `postMessage`, why must `event.origin`, `event.source`, and the schema of `event.data` be checked?
 
-**Tiêu chí hoàn thành:** người học có thể phân tích đúng ranh giới same-origin/cross-origin của iframe, giải thích vì sao SOP không chống clickjacking, triển khai frame-ancestors và X-Frame-Options phù hợp, phân biệt frame-src, cấu hình sandbox với quyền tối thiểu và chứng minh bằng DevTools hành vi của parent/child frame.
+**Completion criteria:** learners can accurately analyze the same-origin/cross-origin boundary of iframes, explain why SOP does not prevent clickjacking, deploy appropriate `frame-ancestors` and `X-Frame-Options`, distinguish `frame-src`, configure `sandbox` with least privilege, and demonstrate parent/child frame behavior using DevTools.

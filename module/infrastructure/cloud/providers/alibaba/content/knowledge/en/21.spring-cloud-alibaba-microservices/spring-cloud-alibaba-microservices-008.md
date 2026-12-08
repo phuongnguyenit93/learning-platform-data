@@ -1,31 +1,31 @@
-# Phối hợp timeout, retry và bulkhead giữa các dịch vụ trên Alibaba Cloud
+# Coordinating Timeouts, Retries, and Bulkheads Across Services on Alibaba Cloud
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **connect timeout, read/response timeout, total request deadline, queue wait, server execution timeout và idle timeout**; giải thích vì sao chỉ đặt một con số timeout không đủ.
-2. Phân bổ **latency budget** từ ALB/MSE Gateway qua các dịch vụ Spring Cloud Alibaba, Nacos discovery, database và HTTP bên ngoài; giữ tổng thời gian xử lý trong SLO đầu cuối.
-3. Chọn **retry conditions** có giới hạn dựa vào tính idempotent và trạng thái giao dịch, sử dụng exponential backoff, jitter, Retry-After và deadline còn lại; tránh retry storms.
-4. Hiểu **bulkhead (semaphore/thread pool), circuit breaker, rate limiter, load shedding, fallback và timeout** là các cơ chế bổ sung, không thể thay thế lẫn nhau.
-5. Xây dựng **order-service** gọi các downstream **inventory-service, pricing-service, payment-service** trên ECS/ACK thông qua Nacos và Spring Cloud LoadBalancer/OpenFeign.
-6. Sử dụng **Spring Cloud Alibaba Sentinel**, **Spring Cloud CircuitBreaker + Resilience4j** và **MSE Microservices Governance** có chủ đích, tránh lắp hai bộ bảo vệ trùng hoặc tạo policy mâu thuẫn.
-7. Thiết kế **idempotency key, transactional outbox, request correlation ID** và xác minh kết quả khi timeout không biết giao dịch có thành công hay chưa.
-8. Giám sát **end-to-end p95/p99, attempts per logical request, retries, bulkhead saturation/rejections, circuit state, 429/503/504** và capacity của RDS/HTTP downstream.
-9. Thực hành mô phỏng downstream chậm, lỗi 503/429, mất kết nối, ACK rollout và retry bị nhân lên; đo sự cải thiện từ policy đúng.
-10. Xây dựng **runbook, SLO, rollback, cost guardrails** cho microservices trên Alibaba Cloud.
+1. Distinguish **connect timeout, read/response timeout, total request deadline, queue wait, server execution timeout, and idle timeout**; explain why setting a single timeout number is insufficient.
+2. Allocate a **latency budget** from ALB/MSE Gateway through Spring Cloud Alibaba services, Nacos discovery, databases, and external HTTP; keep total processing time within end-to-end SLOs.
+3. Choose bounded **retry conditions** based on idempotency and transaction state, using exponential backoff, jitter, Retry-After, and remaining deadline; avoid retry storms.
+4. Understand **bulkhead (semaphore/thread pool), circuit breaker, rate limiter, load shedding, fallback, and timeout** as complementary mechanisms that cannot substitute for one another.
+5. Build **order-service** calling downstream **inventory-service, pricing-service, payment-service** on ECS/ACK via Nacos and Spring Cloud LoadBalancer/OpenFeign.
+6. Use **Spring Cloud Alibaba Sentinel**, **Spring Cloud CircuitBreaker + Resilience4j**, and **MSE Microservices Governance** intentionally, avoiding duplicate protection layers or conflicting policies.
+7. Design **idempotency keys, transactional outbox, request correlation IDs**, and outcome verification when timeouts leave transaction success unknown.
+8. Monitor **end-to-end p95/p99, attempts per logical request, retries, bulkhead saturation/rejections, circuit state, 429/503/504**, and RDS/downstream HTTP capacity.
+9. Practice simulating slow downstream dependencies, 503/429 errors, connection drops, ACK rollouts, and amplified retries; measure improvements from proper policies.
+10. Build **runbooks, SLOs, rollbacks, and cost guardrails** for microservices on Alibaba Cloud.
 
-## 1. Bối cảnh: một sự cố nhỏ có thể gây lỗi dây chuyền
+## 1. Context: How a Small Fault Can Trigger a Cascading Failure
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, học viên thực hành thiết kế hạ tầng và ứng dụng trên Alibaba Cloud, bao gồm tài khoản/RAM, VPC, ECS/ACK, RDS/OSS, container, serverless và sự kiện. Một hệ thống shop triển khai theo microservices thường có:
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners practice designing infrastructure and applications on Alibaba Cloud, including accounts/RAM, VPC, ECS/ACK, RDS/OSS, containers, serverless, and events. A shop system deployed as microservices typically has:
 
-- **ALB hoặc MSE Cloud-native Gateway** tiếp nhận requests từ bên ngoài.
-- **order-service** chạy trên ACK/ECS, kết nối RDS MySQL.
-- **inventory-service** kiểm tra tồn kho và giữ số lượng.
-- **pricing-service** trả giá/khuyến mại.
-- **payment-service** giao tiếp cổng thanh toán, không được phép thu tiền hai lần.
-- **Nacos/MSE Registry** cho service discovery; Spring Cloud LoadBalancer chọn instance.
-- **ARMS, SLS, CloudMonitor** ghi traces/logs/metrics, MSE Microservices Governance áp chính sách khi đã tích hợp.
+- **ALB or MSE Cloud-native Gateway** receiving external requests.
+- **order-service** running on ACK/ECS, connected to RDS MySQL.
+- **inventory-service** checking stock and reserving quantities.
+- **pricing-service** returning prices/promotions.
+- **payment-service** communicating with the payment gateway, which must never double-charge.
+- **Nacos/MSE Registry** for service discovery; Spring Cloud LoadBalancer selects instances.
+- **ARMS, SLS, CloudMonitor** recording traces/logs/metrics; MSE Microservices Governance enforces policies when integrated.
 
 ~~~mermaid
 flowchart LR
@@ -43,72 +43,72 @@ flowchart LR
     PAY -. "Register" .-> NACOS
 ~~~
 
-Một kịch bản lỗi:
+A failure scenario:
 
-1. Payment provider phản hồi chậm từ **150 ms lên 8 giây**.
-2. order-service chờ lâu hơn, các HTTP worker threads và Hikari connections có thể bị giữ bận.
-3. Một retry đặt thiếu giới hạn phát **ba requests mới** tới payment-service.
-4. Gateway cũng retry, nhân số attempts; payment-service bão hòa, lại càng timeout.
-5. pricing-service và inventory-service vẫn khỏe nhưng order-service không còn threads phục vụ chúng.
-6. Client thấy 503/504, một số lệnh thanh toán **có thể đã thành công** nhưng response bị mất.
+1. The payment provider slows down from **150 ms to 8 seconds**.
+2. order-service waits longer; HTTP worker threads and Hikari connections can be held busy.
+3. An under-bounded retry fires **three new requests** to payment-service.
+4. The gateway also retries, multiplying attempts; payment-service saturates and times out even more.
+5. pricing-service and inventory-service remain healthy, yet order-service runs out of threads to serve them.
+6. Clients see 503/504, and some payment charges **may have succeeded** while the response was lost.
 
-Đây là **cascading failure**. Thêm replicas vô điều kiện có thể làm số kết nối và attempts tăng, khiến RDS/third-party API quá tải nhanh hơn.
+This is a **cascading failure**. Blindly adding replicas can increase connection counts and attempts, overloading RDS or third-party APIs even faster.
 
-**Mục tiêu đúng:** Giữ thời gian trả lời trong ngân sách, cô lập dependency bị chậm, retry rất chọn lọc và bảo toàn correctness nghiệp vụ. Không phải biến mọi lỗi thành HTTP 200, cũng không phải để tất cả requests đợi vô hạn.
+**The right goal:** Keep response times within budget, isolate slow dependencies, retry very selectively, and preserve business correctness. Do not turn every failure into HTTP 200, and do not let all requests wait indefinitely.
 
-### 1.1. Phân biệt control plane và data plane
+### 1.1. Distinguishing the Control Plane from the Data Plane
 
-Nacos chỉ cung cấp **danh sách service instances**. Nó không chuyển tiếp HTTP business calls trong mô hình client-side discovery. Retry/timeout thực tế có thể nằm ở:
+Nacos only provides the **list of service instances**. It does not forward HTTP business calls in a client-side discovery model. Actual retries and timeouts can reside at:
 
-- Client mobile/trình duyệt.
+- Mobile/browser clients.
 - ALB/API Gateway/MSE Cloud-native Gateway.
-- Spring Cloud Gateway nếu có.
-- HTTP client (OpenFeign, RestClient, WebClient).
+- Spring Cloud Gateway, if present.
+- HTTP clients (OpenFeign, RestClient, WebClient).
 - Resilience4j/Sentinel/MSE Microservices Governance.
-- Sidecar/proxy/service mesh, nếu triển khai.
-- HTTP server container, connection pool và database driver.
-- Payment provider hoặc API bên ngoài.
+- Sidecars/proxies/service mesh, if deployed.
+- HTTP server containers, connection pools, and database drivers.
+- Payment providers or external APIs.
 
-Một timeout ở Nacos registry **không tự áp** cho các lời gọi HTTP từ order-service tới inventory-service. Và một rule MSE Gateway **không tự thay đổi** timeout của Feign ở bên trong order-service.
+A timeout in the Nacos registry **does not automatically apply** to HTTP calls from order-service to inventory-service. Likewise, an MSE Gateway rule **does not automatically change** Feign's timeout inside order-service.
 
-### 1.2. Bảng đối chiếu các cơ chế
+### 1.2. Comparison of Mechanisms
 
-| Cơ chế | Giới hạn điều gì? | Khi kích hoạt | Không bảo đảm |
+| Mechanism | What does it bound? | When does it trigger? | What does it NOT guarantee? |
 | --- | --- | --- | --- |
-| **Connect timeout** | Chờ TCP/TLS kết nối | Không nối được tới đích trong ngưỡng | Giới hạn toàn bộ request |
-| **Read/response timeout** | Chờ dữ liệu/phản hồi của HTTP client | Downstream không trả kịp | Thời gian toàn request qua nhiều retries |
-| **Total deadline** | Tổng thời gian còn được phép làm việc | Budget đầu-cuối hết | Tự dừng side effect đã được commit |
-| **Retry** | Thử lại lỗi có khả năng phục hồi | Theo exception/status, budget và idempotency | Exactly-once side effect |
-| **Bulkhead** | Số công việc concurrent/threads/queue | Vượt capacity dành cho dependency | Tự phát hiện dependency hỏng |
-| **Circuit breaker** | Cho phép/từ chối requests theo sức khỏe dependency | Error/slow-call ratio vượt ngưỡng | Giới hạn concurrency nếu không có bulkhead |
-| **Rate limiter** | Requests/giây trong window | Arrival rate vượt quota | Giữ p99 khi dependency chậm kéo dài |
-| **Fallback** | Kết quả thay thế theo nghiệp vụ | Thử chính thất bại/bị từ chối | Đúng dữ liệu thực nếu fallback dùng cache stale |
-| **Load shedding** | Chủ động từ chối tải không thể phục vụ | Queue/pool/CPU/latency vượt ngưỡng | Hoàn thành mọi request |
+| **Connect timeout** | Waiting for TCP/TLS connection | Cannot connect to destination within threshold | Overall request duration |
+| **Read/response timeout** | Waiting for data/response from HTTP client | Downstream fails to respond in time | Total request time across multiple retries |
+| **Total deadline** | Total remaining time allowed for work | End-to-end budget is exhausted | Stopping side effects already committed |
+| **Retry** | Retrying recoverable failures | Based on exception/status, budget, and idempotency | Exactly-once side effects |
+| **Bulkhead** | Concurrent work/threads/queue capacity | Exceeding capacity allocated to a dependency | Detecting a broken dependency automatically |
+| **Circuit breaker** | Allowing/rejecting requests by dependency health | Error/slow-call ratio exceeds threshold | Bounding concurrency without a bulkhead |
+| **Rate limiter** | Requests/second within a window | Arrival rate exceeds quota | Preserving p99 when a dependency stays slow |
+| **Fallback** | Business-appropriate alternative result | Primary attempt fails or is rejected | Live accuracy if fallback uses stale cache |
+| **Load shedding** | Proactively rejecting unservable load | Queue/pool/CPU/latency exceeds threshold | Completing every request |
 
-**Không dùng từ “bulkhead” để chỉ chung mọi cơ chế chống lỗi.** Semaphore bulkhead từ chối khi quá nhiều tác vụ đồng thời; circuit breaker nhìn lỗi theo cửa sổ thống kê; rate limiter đo nhịp arrival.
+**Do not use the term "bulkhead" as a catch-all for every fault-tolerance mechanism.** A semaphore bulkhead rejects when concurrent tasks exceed permits; a circuit breaker tracks errors over a statistical window; a rate limiter measures arrival pace.
 
-## 2. Thiết kế timeout: phân tầng và thống nhất ngân sách
+## 2. Timeout Design: Layering and Aligning Budgets
 
-### 2.1. Các loại timeout dễ bị nhầm
+### 2.1. Commonly Confused Timeout Types
 
-| Timeout | Bắt đầu tính khi nào? | Ví dụ lỗi | Lưu ý |
+| Timeout | When does the clock start? | Error example | Notes |
 | --- | --- | --- | --- |
-| **DNS lookup** | Khi client phân giải hostname | UnknownHost/DNS timeout | Không phải mọi client gộp vào connectTimeout |
-| **Connect timeout** | Khi TCP connection được thiết lập | Connect timed out/refused | Có thể bao gồm phần TLS tùy HTTP client |
-| **TLS handshake timeout** | Khi bắt tay TLS | SSL handshake timeout | Thường cần cấu hình ở client/network |
-| **Connection pool acquisition timeout** | Khi xin slot từ connection pool | Pool pending/acquisition timeout | Không được nhầm với connect timeout |
-| **Read/socket timeout** | Trong khi đợi/đọc response | Read timed out | Một số implementation reset timer mỗi lần đọc |
-| **Response timeout** | Chờ HTTP response theo client | Response timeout | Ngữ nghĩa khác giữa HttpClient5/Reactor/Netty |
-| **Total operation timeout** | Từ lúc bắt đầu tới outcome | Deadline exceeded | Phải gồm retries, backoff và queue wait |
-| **Gateway route timeout** | Sau khi forward tới backend | HTTP 504 | Không mặc nhiên giết backend process |
-| **Server request timeout** | Theo container/handler config | Request aborted/timed out | Không tự rollback giao dịch ngoài DB |
-| **Idle timeout** | Connection không truyền dữ liệu | Connection closed | ALB/keep-alive khác operation deadline |
+| **DNS lookup** | When the client resolves hostname | UnknownHost/DNS timeout | Not all clients fold this into connectTimeout |
+| **Connect timeout** | When TCP connection is established | Connect timed out/refused | May include part of TLS depending on HTTP client |
+| **TLS handshake timeout** | During TLS handshake | SSL handshake timeout | Often requires client/network configuration |
+| **Connection pool acquisition timeout** | When requesting a slot from connection pool | Pool pending/acquisition timeout | Must not be confused with connect timeout |
+| **Read/socket timeout** | While waiting/reading response | Read timed out | Some implementations reset timer on each read |
+| **Response timeout** | Waiting for HTTP response per client | Response timeout | Semantics differ across HttpClient5/Reactor/Netty |
+| **Total operation timeout** | From start to outcome | Deadline exceeded | Must include retries, backoff, and queue wait |
+| **Gateway route timeout** | After forwarding to backend | HTTP 504 | Does not automatically kill backend processing |
+| **Server request timeout** | Per container/handler config | Request aborted/timed out | Does not automatically roll back non-DB work |
+| **Idle timeout** | Connection with no data transfer | Connection closed | ALB/keep-alive differs from operation deadline |
 
-**Điều đặc biệt quan trọng:** Read timeout không phải lúc nào cũng là tổng thời gian request. Một stream gửi một byte định kỳ có thể tránh socket idle read timeout nhưng vẫn giữ kết nối lâu hơn business SLO.
+**Critical distinction:** Read timeout is not always total request duration. A stream sending one byte periodically can evade a socket idle read timeout while still holding a connection longer than the business SLO.
 
-### 2.2. Mô hình end-to-end deadline
+### 2.2. End-to-End Deadline Model
 
-Giả định API **GET /orders/{id}/quote** có SLO **p99 dưới 1.000 ms**. Sẽ đi:
+Assume API **GET /orders/{id}/quote** has an SLO of **p99 under 1,000 ms**. Flow:
 
 ~~~mermaid
 flowchart LR
@@ -119,23 +119,23 @@ flowchart LR
     ORDER --> MAP["Assemble response\n80 ms"]
 ~~~
 
-**Ví dụ tính toán khi các bước xảy ra tuần tự:**
+**Example calculation when steps execute sequentially:**
 
-| Thành phần | Ngân sách minh họa |
+| Component | Illustrative budget |
 | --- | ---: |
-| Ingress/gateway overhead và truyền mạng | 60 ms |
+| Ingress/gateway overhead and network transit | 60 ms |
 | Authentication/validation/order processing | 100 ms |
-| Pricing call, kể cả một retry nếu được phép | 250 ms |
+| Pricing call, including one retry if allowed | 250 ms |
 | Inventory call | 300 ms |
 | Assemble/serialize response | 80 ms |
 | Safety margin (GC/scheduling/network) | 210 ms |
-| **Tổng** | **1.000 ms** |
+| **Total** | **1,000 ms** |
 
-Giá trị 250/300 ms **là tổng budget cho dependency**, không phải read timeout 300 ms nhân với ba attempts. Nếu pricing và inventory chạy song song an toàn thì wall-clock có thể gần bằng max của hai thời gian, nhưng phải xét shared CPU/thread pools, data dependencies và backpressure.
+Values of 250/300 ms **are total dependency budgets**, not a 300 ms read timeout multiplied by three attempts. If pricing and inventory run safely in parallel, wall-clock time approaches the max of the two, though shared CPU/thread pools, data dependencies, and backpressure still apply.
 
-### 2.3. Tổng thời gian retry có thể lớn hơn timeout của mỗi lần
+### 2.3. Total Retry Duration Can Exceed Per-Attempt Timeout
 
-Với maximum attempts là \(N\), các attempt mất thời gian \(T_i\), backoff \(B_i\) và queue wait \(Q_i\):
+With maximum attempts \(N\), attempt durations \(T_i\), backoff \(B_i\), and queue wait \(Q_i\):
 
 \[
 T_{\mathrm{operation}}
@@ -144,19 +144,19 @@ T_{\mathrm{operation}}
 + \sum_{i=1}^{N-1} B_i.
 \]
 
-Ví dụ **2 attempts** với read timeout 400 ms và một backoff 100 ms:
+For **2 attempts** with a 400 ms read timeout and one 100 ms backoff:
 
 \[
 T_{\mathrm{worst}} \approx 400 + 100 + 400 = 900\ \mathrm{ms},
 \]
 
-chưa gồm DNS, connect/pool acquisition, serialization và business logic. Nếu outer gateway route timeout là 800 ms, gateway **đã trả 504** trước khi client nội bộ xong attempt thứ hai.
+excluding DNS, connect/pool acquisition, serialization, and business logic. If the outer gateway route timeout is 800 ms, the gateway **already returns 504** before the internal client finishes the second attempt.
 
-Vì vậy **client per-attempt timeout phải nhỏ hơn total deadline**, và retry phải xét **remaining budget**. Một cách hợp lý là đặt operation cap 700 ms, attempt 250 ms, backoff tối đa 80 ms và chỉ một retry khi còn đủ headroom; mọi con số phải đo từ SLO thật.
+Therefore, **client per-attempt timeout must be smaller than the total deadline**, and retries must check **remaining budget**. A sensible approach sets an operation cap of 700 ms, attempt timeout 250 ms, max backoff 80 ms, and at most one retry when sufficient headroom remains; all numbers must be measured against real SLOs.
 
-### 2.4. Request deadline propagation
+### 2.4. Request Deadline Propagation
 
-Ở mỗi hop, có thể truyền header có **absolute deadline UTC** hoặc **remaining budget**:
+At each hop, pass a header carrying an **absolute UTC deadline** or **remaining budget**:
 
 ~~~text
 Incoming client deadline:     2026-11-29T09:00:01.000Z
@@ -166,11 +166,11 @@ reserve safety margin =      100ms
 Max downstream operation =   650ms
 ~~~
 
-**Cảnh báo bảo mật:** Không tin bất kỳ deadline do client bên ngoài tự khai là vô hạn. Gateway phải **clamp** tới policy nội bộ; clock giữa services cần NTP, dùng monotonic clock cho elapsed time ở mỗi process. Absolute deadline qua nhiều host đòi thời gian đồng bộ/độ lệch được đánh giá.
+**Security warning:** Never trust an arbitrary deadline declared by an external client as infinite. The gateway must **clamp** it to internal policy; clocks across services require NTP, and each process should use a monotonic clock for elapsed time. Absolute deadlines across multiple hosts require synchronized clocks with evaluated skew bounds.
 
-**Cảnh báo cancellation:** Caller timeout không chứng minh callee đã dừng. SQL COMMIT, payment capture hoặc message publish có thể đã xong. Dùng **idempotency key**, query status và compensation/reconciliation.
+**Cancellation warning:** Caller timeout does not prove the callee stopped. SQL COMMIT, payment capture, or message publishing may already have completed. Use **idempotency keys**, status queries, and compensation/reconciliation.
 
-### 2.5. Phân tầng ALB/Gateway → client → DB
+### 2.5. Layering ALB/Gateway → Client → DB
 
 ~~~text
 Browser/mobile request budget
@@ -182,59 +182,59 @@ Browser/mobile request budget
               └── payment provider/DB timeout
 ~~~
 
-Một policy tham khảo cho **read-only quote**:
+A reference policy for a **read-only quote**:
 
-- Client UI chấp nhận tổng **1.500 ms**.
-- Gateway route timeout khoảng **1.200 ms** theo cách sản phẩm tính.
-- order-service internal deadline **1.000 ms**.
-- pricing operation budget **250 ms**, có thể retry một lỗi kết nối trước khi request tới đích.
-- inventory operation budget **350 ms**, retry GET idempotent nếu có thời gian.
-- Để lại margin cho validation/serialization/observability.
+- Client UI tolerates **1,500 ms** total.
+- Gateway route timeout around **1,200 ms** per product calculation semantics.
+- order-service internal deadline **1,000 ms**.
+- pricing operation budget **250 ms**, optionally retrying one connection failure before reaching the target.
+- inventory operation budget **350 ms**, retrying an idempotent GET if time permits.
+- Leave margin for validation/serialization/observability.
 
-**Không xem quy tắc “timeout ngoài phải lớn hơn timeout trong” là phép cộng máy móc.** Với các branches song song, per-hop deadline kế thừa từ total budget; với queue/backoff dài, outer deadline phải tính tất cả những thời gian đó.
+**Do not treat the rule "outer timeout must exceed inner timeout" as mechanical addition.** For parallel branches, per-hop deadlines inherit from the total budget; with long queues or backoffs, the outer deadline must account for all those durations.
 
-### 2.6. ALB idle timeout không thay business deadline
+### 2.6. ALB Idle Timeout Does Not Replace Business Deadlines
 
-ALB có cấu hình thời gian chờ kết nối hoặc request ở các lớp khác nhau tùy listener/protocol. Không lấy **ALB idle timeout** làm câu trả lời cho “order-service có được chờ payment 10 giây không?” vì:
+ALB configures connection or request wait timers at different layers depending on listener/protocol. Do not use **ALB idle timeout** to answer "can order-service wait 10 seconds for payment?" because:
 
-- Idle timeout liên quan đến thời gian không truyền dữ liệu trên connection.
-- Request-response deadline là mục tiêu business được áp ở client/gateway/application.
-- ALB listener/server/target timeouts có thể khác MSE Cloud-native Gateway route timeout.
-- Streaming/WebSocket cần policy riêng, không áp cùng budget với REST CRUD.
+- Idle timeout relates to inactivity on a connection.
+- Request-response deadlines are business goals enforced at client/gateway/application layers.
+- ALB listener/server/target timeouts may differ from MSE Cloud-native Gateway route timeout.
+- Streaming/WebSocket needs separate policies rather than sharing REST CRUD budgets.
 
-**Nếu dùng MSE Cloud-native Gateway**, tài liệu route timeout tháng 03/2026 nêu khi backend không trả trong thời gian cấu hình, gateway trả **HTTP 504**; **0 nghĩa là chờ không giới hạn ở policy này**. Không đặt 0 cho request-response thông thường.
+**If using MSE Cloud-native Gateway**, March 2026 route timeout documentation states that when the backend does not respond within the configured period, the gateway returns **HTTP 504**; **0 means wait indefinitely under this policy**. Never set 0 for ordinary request-response traffic.
 
-## 3. Retry: khi nào giúp, khi nào làm hại?
+## 3. Retries: When Do They Help, and When Do They Harm?
 
-### 3.1. Retry là quyết định nghiệp vụ chứ không chỉ là cấu hình thư viện
+### 3.1. Retrying Is a Business Decision, Not Just a Library Config
 
-Một kết nối thất bại tạm có thể được thử lại và thành công. Nhưng retry sau khi một POST đã **gửi tới server** có thể thực hiện side effect **lần thứ hai**. Cần phân loại:
+A transient connection failure can be retried and succeed. However, retrying after a POST has been **sent to the server** may execute the side effect a **second time**. Classify carefully:
 
-| Sự kiện | Retry tự động? | Điều kiện |
+| Event | Auto-retry? | Conditions |
 | --- | --- | --- |
-| DNS/connection refused **trước khi request được server nhận** | Có thể | Chỉ với budget và tránh storm |
-| HTTP 503/502 từ dependency read-only | Có thể | SLO còn đủ, backoff nhỏ |
-| HTTP 429 kèm Retry-After | Có thể | Tôn trọng thời gian chờ và total deadline |
-| HTTP 400 validation | Không | Sửa dữ liệu đầu vào |
-| HTTP 401/403 auth | Không thông thường | Sửa credential/permission |
-| HTTP 404 business not found | Không thông thường | Kết quả có chủ đích |
-| HTTP 409 concurrency conflict | Tùy nghiệp vụ | Re-read state hoặc fail rõ |
-| HTTP 500 do bug deterministic | Thường không | Sửa code, không nhân tải |
-| HTTP timeout sau **POST payment/capture** | Không mù | Outcome ambiguous; idempotency/status query |
-| HTTP GET idempotent bị reset network | Có thể | Max 1 retry, có timeout/retry budget |
-| RDS deadlock transient | Có thể retry transaction | Chỉ khi rollback thật, giới hạn và giữ invariants |
+| DNS/connection refused **before request reaches server** | Possible | Only within budget and avoiding storms |
+| HTTP 503/502 from read-only dependency | Possible | Sufficient SLO remaining, small backoff |
+| HTTP 429 with Retry-After | Possible | Respect wait time and total deadline |
+| HTTP 400 validation | No | Fix input data |
+| HTTP 401/403 auth | Normally no | Fix credentials/permissions |
+| HTTP 404 business not found | Normally no | Intentional outcome |
+| HTTP 409 concurrency conflict | Business-dependent | Re-read state or fail explicitly |
+| HTTP 500 from deterministic bug | Usually no | Fix code, do not multiply load |
+| HTTP timeout after **POST payment/capture** | No blind retry | Outcome ambiguous; idempotency/status query |
+| Idempotent HTTP GET hitting network reset | Possible | Max 1 retry, bounded by timeout/retry budget |
+| Transient RDS deadlock | Transaction retry possible | Only after true rollback, bounded, preserving invariants |
 
-**HTTP verb không phải bằng chứng duy nhất về idempotency**: GET có thể bị triển khai sai gây side effects, PUT/POST có thể được làm idempotent bằng transaction ID/unique constraint.
+**The HTTP verb is not sole proof of idempotency**: GET can be poorly implemented with side effects, while PUT/POST can be made idempotent via transaction IDs and unique constraints.
 
-### 3.2. Retry amplification qua nhiều tầng
+### 3.2. Multi-Layer Retry Amplification
 
-Giả sử gateway retry tối đa 2 lần **sau attempt đầu**, order-service retry 2 lần, pricing client retry 2 lần. Tổng số requests ở tầng sâu nhất nếu mọi tầng thử cùng lúc:
+Suppose the gateway retries up to 2 times **after the first attempt**, order-service retries 2 times, and the pricing client retries 2 times. Total requests reaching the deepest layer if every tier exhausts retries simultaneously:
 
 \[
 N_{\mathrm{deepest}} = 3\times3\times3 = 27
 \]
 
-cho **một logical user action**. Đây là upper bound đơn giản khi các nhánh nối tiếp và mỗi retry khởi chạy lại tầng dưới; thực tế có timeouts, races và số attempts khác. Không dùng 27 như SLA hay thông số mặc định Alibaba Cloud.
+for **a single logical user action**. This is a simplified upper bound when branches chain sequentially and each retry re-invokes downstream tiers; real behavior depends on timeouts, races, and attempt counts. Do not treat 27 as an SLA or Alibaba Cloud default.
 
 ~~~mermaid
 flowchart LR
@@ -244,17 +244,17 @@ flowchart LR
     P --> R["Up to 27 downstream attempts"]
 ~~~
 
-**Mục tiêu:** Chọn **một tầng chủ sở hữu retry** cho mỗi loại lỗi và đường gọi, thường gần caller nào biết business outcome/idempotency nhất. Giới hạn tổng attempts end-to-end; khi API Gateway đã retry, application cần biết và tránh tăng thêm retry một cách vô ý.
+**Goal:** Pick **one owning tier for retries** per failure type and call path, usually closest to the caller that best understands business outcome and idempotency. Cap total end-to-end attempts; when the API Gateway already retries, the application must be aware and avoid inadvertently adding extra retries.
 
-### 3.3. Exponential backoff + full jitter
+### 3.3. Exponential Backoff + Full Jitter
 
-Tham khảo với attempt index \(k=0,1,2,\ldots\):
+Reference formula with attempt index \(k=0,1,2,\ldots\):
 
 \[
 B_k = \operatorname{Uniform}(0, \min(B_{\max}, B_{\mathrm{base}}\cdot 2^k)).
 \]
 
-Ví dụ base 40 ms, max 300 ms:
+Example with base 40 ms, max 300 ms:
 
 ~~~text
 After failed attempt #1: random 0–40 ms
@@ -263,35 +263,35 @@ After failed attempt #3: random 0–160 ms
 ...
 ~~~
 
-**Đây là ví dụ application retry policy**, không phải retry mặc định Feign, Sentinel, Resilience4j hay MSE. Mỗi delay phải được trừ vào remaining budget; nếu không đủ thời gian cho attempt mới, **không retry**.
+**This is an example application retry policy**, not the default of Feign, Sentinel, Resilience4j, or MSE. Every delay must be deducted from the remaining budget; if insufficient time remains for a new attempt, **do not retry**.
 
-### 3.4. Retry-After và overload
+### 3.4. Retry-After and Overload
 
-Nếu provider trả **429 Too Many Requests** với Retry-After: 2 giây, nhưng order-service còn 300 ms để hoàn tất, **không có cách an toàn để chờ 2 giây trong synchronous request**. Hành vi đúng tùy business:
+If a provider returns **429 Too Many Requests** with Retry-After: 2 seconds, while order-service has 300 ms left to finish, **there is no safe way to wait 2 seconds inside a synchronous request**. Proper behavior depends on the business:
 
-- Trả 429/503 có thông điệp rõ cho caller.
-- Đưa công việc không tương tác tức thì vào durable queue/outbox và trả 202 nếu **đã nhận bền**.
-- Dùng cache stale cho read-only endpoint nếu dữ liệu cho phép.
-- Không coi việc bỏ qua Retry-After rồi retry 30 ms sau là “khắc phục”.
+- Return 429/503 with a clear message to the caller.
+- Place non-interactive work into a durable queue/outbox and return 202 only once **durably accepted**.
+- Serve stale cache for read-only endpoints if permitted by data policy.
+- Do not treat ignoring Retry-After and retrying 30 ms later as a "fix".
 
-Với 503 overload không có Retry-After, cũng phải có backoff và retry budget; không đồng loạt retry ngay.
+For 503 overload without Retry-After, still apply backoff and a retry budget; do not retry immediately in unison.
 
-### 3.5. Retry budget cần giới hạn cả tỷ lệ thử lại
+### 3.5. Retry Budgets Should Also Bound Retry Ratios
 
-Ngoài maxAttempts=2, hệ thống còn nên quản lý:
+Beyond maxAttempts=2, systems should also govern:
 
-- **Retry attempts per logical request**: số lần thử thực tế trên một request.
-- **Retry ratio**: extra attempts/initial requests trong window.
-- **Retry tokens/budget**: khi dependency đang lỗi rộng, không cho phép toàn bộ callers retry vô hạn.
-- **Retry concurrency**: các retry cũng phải đi qua bulkhead, không có làn ưu tiên vượt quota.
-- **Per-tenant fairness**: không để một tenant spam retry chiếm hết capacity.
-- **Time budget**: các retry phải kết thúc trước operation deadline.
+- **Retry attempts per logical request**: actual attempts per incoming request.
+- **Retry ratio**: extra attempts divided by initial requests in a window.
+- **Retry tokens/budget**: when a dependency fails broadly, prevent all callers from retrying indefinitely.
+- **Retry concurrency**: retries must also pass through bulkheads, with no priority lane bypassing quota.
+- **Per-tenant fairness**: prevent one tenant spamming retries from starving capacity.
+- **Time budget**: retries must conclude before the operation deadline.
 
-Một policy lab: GET inventory có **tối đa hai attempts**, chỉ retry connection reset/503 với backoff và khi còn **ít nhất 150 ms**. Nếu error rate vượt 25% trong window, circuit breaker có thể cắt các requests; retry attempts không được bypass breaker.
+A lab policy: GET inventory allows **at most two attempts**, retrying only connection reset/503 with backoff when at least **150 ms remain**. If the error rate exceeds 25% in a window, a circuit breaker cuts requests; retry attempts must not bypass the breaker.
 
-**Ngưỡng là ví dụ minh họa**, không phải default Spring Cloud Alibaba. Với payment mutations, áp một policy khác nhiều chặt hơn.
+**Thresholds are illustrative examples**, not Spring Cloud Alibaba defaults. For payment mutations, apply a much stricter policy.
 
-### 3.6. Idempotency key và trạng thái commit không rõ
+### 3.6. Idempotency Keys and Ambiguous Commit States
 
 ~~~mermaid
 sequenceDiagram
@@ -308,9 +308,9 @@ sequenceDiagram
     Note over O,D: No blind second capture
 ~~~
 
-Nếu không có status-query API, retry mutation **chỉ khi downstream có idempotency contract đáng tin**; ví dụ unique business operation key lưu trong durable transactional store cùng side effect, hoặc payment provider bảo đảm idempotent capture API.
+Without a status-query API, retry mutations **only when downstream provides a reliable idempotency contract**, such as a unique business operation key persisted in a durable transactional store alongside the side effect, or a payment provider guaranteeing an idempotent capture API.
 
-Một thiết kế RDS lab:
+A lab RDS design:
 
 ~~~sql
 CREATE TABLE payment_request_laboratory (
@@ -323,24 +323,24 @@ CREATE TABLE payment_request_laboratory (
 ) ENGINE=InnoDB;
 ~~~
 
-**Không dùng bảng này làm implementation thanh toán production hoàn chỉnh.** Cần xử lý concurrent requests, status transitions, transaction boundaries với provider, locking và reconciliation/compensation; unique key một mình không bảo đảm external side effect đã được thực hiện đúng một lần.
+**Do not use this table as a complete production payment implementation.** Production requires handling concurrent requests, state transitions, transaction boundaries with the provider, locking, and reconciliation/compensation; a unique key alone does not guarantee an external side effect occurred exactly once.
 
-### 3.7. Tác động lên distributed transactions và event-driven workflows
+### 3.7. Impact on Distributed Transactions and Event-Driven Workflows
 
-Spring Cloud Alibaba/Seata có thể hỗ trợ distributed transaction trong kiến trúc tương thích, nhưng:
+Spring Cloud Alibaba/Seata can support distributed transactions in compatible architectures, but:
 
-- **HTTP request timeout không tự rollback** một global transaction hoặc provider commit đã thực thi.
-- Saga compensation có thể thất bại/được retry, nên mỗi bước/compensation phải idempotent.
-- Tair locks hết lease trước khi retry có thể tạo race; không dựa vào distributed lock là cơ chế exactly-once duy nhất.
-- Với RocketMQ/Kafka, retries/acks trong broker cần chính sách riêng; không áp timeout HTTP của OpenFeign lên message consumer mà không xét acknowledgement/redelivery.
+- **An HTTP request timeout does not automatically roll back** an already executed global transaction or provider commit.
+- Saga compensations can fail or be retried, so every step and compensation must be idempotent.
+- Tair locks whose leases expire before retry can create races; do not rely on a distributed lock as the sole exactly-once mechanism.
+- For RocketMQ/Kafka, broker retries and acks require separate policies; do not apply OpenFeign HTTP timeouts directly to message consumers without considering acknowledgement and redelivery.
 
-**Synchronous retry** phù hợp công việc ngắn, idempotent. **Long-running compensation** hoặc gửi email/invoice thường nên thực hiện qua outbox/queue và job idempotent.
+**Synchronous retries** suit short, idempotent work. **Long-running compensations** or email/invoice dispatch should generally run via outbox/queues and idempotent jobs.
 
-## 4. Bulkhead: cô lập tài nguyên để tránh cascade
+## 4. Bulkheads: Isolating Resources to Prevent Cascades
 
-### 4.1. Trực giác: không để payment chiếm hết thread của inventory
+### 4.1. Intuition: Do Not Let Payments Starve Inventory Threads
 
-Giả sử order-service có 100 request threads:
+Suppose order-service has 100 request threads:
 
 ~~~text
 No isolation:
@@ -353,16 +353,16 @@ With per-dependency bulkhead:
   remaining request threads can still serve other endpoints
 ~~~
 
-**Bulkhead không làm payment-service nhanh hơn**. Nó giữ lỗi cục bộ bằng cách từ chối bớt công việc thay vì để tất cả requests chờ cho tới khi pool cạn.
+**A bulkhead does not make payment-service faster.** It keeps failures localized by rejecting excess work instead of letting all requests wait until pools exhaust.
 
-### 4.2. Semaphore bulkhead
+### 4.2. Semaphore Bulkhead
 
-Một **semaphore** giới hạn số concurrent calls được thực thi. Khi không còn permits:
+A **semaphore** bounds concurrent executions. When no permits remain:
 
-- **Immediate reject** hoặc chờ **maxWaitDuration** ngắn theo policy.
-- Không tạo thêm threads riêng theo mặc định.
-- Phù hợp synchronous RestClient/Feign với thread model có giới hạn.
-- Không bảo đảm dừng physical HTTP call khi caller cancel; client timeout vẫn cần thiết.
+- **Immediate rejection** or wait up to a short **maxWaitDuration** per policy.
+- Does not spawn dedicated threads by default.
+- Suits synchronous RestClient/Feign with bounded thread models.
+- Does not guarantee aborting the physical HTTP call on caller cancellation; client timeouts remain necessary.
 
 ~~~mermaid
 flowchart LR
@@ -372,11 +372,11 @@ flowchart LR
     PAY --> RELEASE["Release permit in finally"]
 ~~~
 
-Một permit được giữ **trong thời gian operation**, có thể bao gồm retries nếu đặt bulkhead bên ngoài retry. Nếu đặt mỗi attempt qua bulkhead riêng thì permit nhả giữa các retries, nhưng tổng number of retry attempts vẫn cần giới hạn.
+A permit is held **for the duration of the decorated operation**, which can include retries if the bulkhead wraps outside retry. Placing the bulkhead around each individual attempt releases the permit between retries, though total retry attempts still need bounds.
 
-### 4.3. Fixed thread-pool bulkhead
+### 4.3. Fixed Thread-Pool Bulkhead
 
-**Thread-pool bulkhead** cung cấp một pool threads và queue hữu hạn cho dependency:
+A **thread-pool bulkhead** dedicates a thread pool and bounded queue to a dependency:
 
 ~~~text
 payment executor:
@@ -390,15 +390,15 @@ inventory executor:
   overflow: reject
 ~~~
 
-Ưu điểm: tách worker threads, tránh một dependency block mọi xử lý. Nhược điểm:
+Advantages: isolates worker threads so one dependency cannot block all request handling. Drawbacks:
 
-- Queue wait cộng vào **total deadline**.
-- Thread context/security/tracing cần truyền đúng khi offload.
-- Không được tạo unbounded executor queue.
-- TimeLimiter cancellation/interruption không bảo đảm dừng blocking network call nếu client bỏ qua interrupt.
-- Queue capacity 16 không có nghĩa hệ thống có 16 permits đồng thời; đó là phần **đang chờ**, có thể stale khi được lấy ra.
+- Queue wait adds to **total deadline**.
+- Thread context, security, and tracing must propagate across handoff.
+- Unbounded executor queues must never be created.
+- TimeLimiter cancellation/interruption does not guarantee stopping blocking network calls if the client ignores interrupts.
+- Queue capacity 16 does not mean 16 concurrent executions; those are **waiting** items that may already be stale when dequeued.
 
-Trong Spring Cloud CircuitBreaker + Resilience4j, tài liệu cho biết nếu **resilience4j-bulkhead** trên classpath, wrapper có thể tự áp và **FixedThreadPoolBulkhead** là default cho synchronous; có thể chuyển sang **SemaphoreBulkhead** bằng:
+In Spring Cloud CircuitBreaker + Resilience4j, documentation notes that if **resilience4j-bulkhead** is on the classpath, the wrapper may auto-apply and **FixedThreadPoolBulkhead** is the default for synchronous calls; you can switch to **SemaphoreBulkhead** via:
 
 ~~~yaml
 spring:
@@ -408,68 +408,68 @@ spring:
         enableSemaphoreDefaultBulkhead: true
 ~~~
 
-**Đây là thuộc tính của Spring Cloud CircuitBreaker integration**, không phải global switch của mọi use case Resilience4j standalone. Với **reactive support**, provider bulkhead dùng semaphore. Cần kiểm tra version và tránh tưởng app chưa sử dụng bulkhead khi thực tế wrapper đã tự kích hoạt.
+**This property belongs to Spring Cloud CircuitBreaker integration**, not a global switch across all standalone Resilience4j usage. For **reactive support**, the bulkhead provider uses semaphores. Verify exact version behavior rather than assuming an app uses no bulkhead when the wrapper auto-enabled one.
 
-### 4.4. Cần bao nhiêu permits?
+### 4.4. How Many Permits Are Needed?
 
-Trong hệ ổn định, theo Little's Law:
+In steady state, by Little's Law:
 
 \[
 \text{Concurrency} \approx \lambda \times W,
 \]
 
-với \(\lambda\) là successful calls/s và \(W\) là average call duration tính bằng giây.
+where \(\lambda\) is successful calls/s and \(W\) is average call duration in seconds.
 
-Ví dụ provider trả **200 calls/s** với average latency **0,08 giây**:
+For a provider handling **200 calls/s** at **0.08 s** average latency:
 
 \[
 L \approx 200\times0.08=16\text{ concurrent calls}.
 \]
 
-Không máy móc lấy permits=16; cần xét p95/p99, headroom, shared capacity, retry attempts, per-Pod số replicas và mục tiêu load shedding. Với dependency có error/slow tail, **đo concurrency peak** rồi chọn threshold sao cho tránh bão hòa, không nhằm loại bỏ mọi rejection.
+Do not mechanically set permits=16; consider p95/p99, headroom, shared capacity, retry attempts, per-Pod replica count, and load-shedding goals. For dependencies with error or slow tails, **measure peak concurrency** and pick thresholds to prevent saturation rather than trying to eliminate all rejections.
 
-### 4.5. Từ một Pod tới toàn cluster
+### 4.5. From One Pod to the Entire Cluster
 
-Nếu **10 order-service Pods**, mỗi Pod có payment bulkhead **12 permits**:
+With **10 order-service Pods**, each having a payment bulkhead of **12 permits**:
 
 ~~~text
 Per-Pod bound = 12 calls
 10 Pods × 12 = 120 maximum simultaneous calls cluster-wide
 ~~~
 
-Nếu payment provider chỉ chịu **50 requests đồng thời** theo hợp đồng, config trên **vẫn có thể gây quá tải**. Cần:
+If the payment provider contract only tolerates **50 concurrent requests**, this configuration **can still overload it**. You need:
 
-- Global rate/concurrency budget tại gateway hoặc ứng dụng hỗ trợ.
-- Quota theo tenant/service/operation khi có công cụ quản trị.
-- Điều chỉnh per-Pod permits theo maxReplicas chứ không chỉ current replicas.
-- Giới hạn Hikari connection pools tổng cộng khi downstream là RDS.
-- Tính rolling-update overlap để không vượt budget khi có cả Pods cũ và mới.
+- A global rate/concurrency budget at the gateway or supported application layer.
+- Per-tenant/service/operation quotas where governance tools exist.
+- Sizing per-Pod permits against maxReplicas, not just current replicas.
+- Capping aggregate Hikari connection pools when RDS is downstream.
+- Accounting for rolling-update overlap so old and new Pods combined do not breach budgets.
 
-Không dùng semaphore nội bộ để tuyên bố đã có một **distributed concurrency limiter**.
+Do not claim a local in-process semaphore is a **distributed concurrency limiter**.
 
-### 4.6. Connection pool bulkhead khác semaphore bulkhead
+### 4.6. Connection Pool Bulkheads Differ from Semaphore Bulkheads
 
-HTTP connection pool, HikariCP và executor đều có capacity:
+HTTP connection pools, HikariCP, and executors all impose capacity bounds:
 
-| Nguồn lực | Khi cạn | Tác động |
+| Resource | When exhausted | Impact |
 | --- | --- | --- |
-| HTTP maxConnectionsPerRoute | Chờ mượn kết nối | Connection acquisition latency |
-| Semaphore permits | Từ chối/đợi call | Bulkhead rejection |
-| Thread-pool executor | Queue đầy hoặc reject | Request chờ hoặc bị overload |
-| Hikari maxPoolSize | Request xin DB connection chờ | DB acquisition timeout |
-| RDS max connections | Database từ chối kết nối | SQL/connect errors |
+| HTTP maxConnectionsPerRoute | Wait to borrow connection | Connection acquisition latency |
+| Semaphore permits | Reject/wait on call | Bulkhead rejection |
+| Thread-pool executor | Queue fills or rejects | Request waits or overload rejection |
+| Hikari maxPoolSize | Requests wait for DB connection | DB acquisition timeout |
+| RDS max connections | Database rejects connections | SQL/connect errors |
 
-Một service có **bulkhead=20** nhưng **HTTP connection pool=4** vẫn có thể chỉ thực hiện 4 outbound calls thực tế tại một thời điểm; 16 calls còn lại chờ và giữ permits. Do đó phải **điều chỉnh cấu hình đồng bộ**, không chỉ tăng một ngưỡng.
+A service with **bulkhead=20** but **HTTP connection pool=4** may still execute only 4 outbound calls concurrently; the remaining 16 block while holding bulkhead permits. Therefore, **align resource limits together** rather than raising only one threshold.
 
-### 4.7. Bulkhead khác rate limiter và queue
+### 4.7. Bulkheads Differ from Rate Limiters and Queues
 
-Nếu rate=100 requests/s nhưng mỗi request mất 10 giây, concurrency theo Little's Law có thể tiến tới **1.000**. **Rate limiter 100/s không ngăn 1.000 in-flight** khi downstream chậm. Ngược lại bulkhead=20 có thể từ chối nhiều requests dù arrival rate chỉ 50/s nếu latency tăng.
+If arrival rate=100 requests/s and each request takes 10 seconds, concurrency under Little's Law approaches **1,000**. **A 100/s rate limiter does not prevent 1,000 in-flight requests** when downstream slows down. Conversely, bulkhead=20 can reject many requests even at 50/s if latency spikes.
 
-Vì vậy có thể cần **cả rate limit + bulkhead + timeout + circuit breaker**, với một policy thống nhất và quan sát rejection/correctness riêng.
+Hence, systems often need **rate limit + bulkhead + timeout + circuit breaker**, governed under one coherent policy with clear rejection and correctness visibility.
 
-## 5. Circuit breaker, fallback và thứ tự lắp ghép
+## 5. Circuit Breakers, Fallbacks, and Composition Order
 
-### 5.1. Circuit breaker có ba trạng thái
+### 5.1. Three States of a Circuit Breaker
 
 ~~~mermaid
 stateDiagram-v2
@@ -480,17 +480,17 @@ stateDiagram-v2
     HALF_OPEN --> OPEN: Probe fails
 ~~~
 
-| Trạng thái | Hành vi | Điều cần giám sát |
+| State | Behavior | What to monitor |
 | --- | --- | --- |
-| **CLOSED** | Cho requests đi qua, ghi nhận failures/slow calls | Sliding window, minimum calls |
-| **OPEN** | Từ chối nhanh, tránh gửi xuống dependency lỗi | NumberOfNotPermittedCalls |
-| **HALF_OPEN** | Cho một số probe requests kiểm tra hồi phục | Probe success/failure |
+| **CLOSED** | Allows requests through, records failures/slow calls | Sliding window, minimum calls |
+| **OPEN** | Rejects fast, avoids calling unhealthy dependency | NumberOfNotPermittedCalls |
+| **HALF_OPEN** | Permits limited probe requests to test recovery | Probe success/failure |
 
-Một circuit breaker không nên mở chỉ vì **một error** ở service traffic thấp; dùng **minimum number of calls** và cửa sổ thống kê phù hợp. Không ghi nhận business 404/validation 400 là failures làm breaker mở nếu đó là expected outcomes.
+A circuit breaker should not trip on **a single error** during low traffic; configure an appropriate **minimum number of calls** and sliding window. Do not record expected business 404 or validation 400 responses as failures that trip the breaker.
 
-### 5.2. Circuit breaker không bảo đảm isolation
+### 5.2. Circuit Breakers Do Not Guarantee Isolation
 
-Nếu payment-service chậm từ từ nhưng chưa đủ calls/failures để trigger circuit, 100 threads vẫn có thể bị chiếm. **Bulkhead** bảo vệ capacity trước khi breaker mở. **Timeout** giới hạn thời gian mỗi call; **retry** chỉ dành cho lỗi phù hợp; **fallback** nói cho business phải làm gì.
+If payment-service degrades slowly before enough calls/failures accrue to trip the circuit, 100 threads can still be tied up. **Bulkheads** protect capacity before the circuit opens. **Timeouts** bound per-call time; **retries** handle eligible faults only; **fallbacks** define the business response.
 
 ~~~mermaid
 flowchart LR
@@ -504,65 +504,65 @@ flowchart LR
     BH -. "Rejected" .-> FALL
 ~~~
 
-**Sơ đồ là conceptual ordering, không phải thứ tự AOP mặc định của Resilience4j.** Khi dùng annotation/composition, thứ tự wrapper cụ thể phụ thuộc aspect order và framework. Nó ảnh hưởng counts: breaker ở ngoài retry có thể ghi một outcome sau nhiều attempts, breaker ở trong retry có thể ghi từng attempt. Phải kiểm tra bằng logs/traces/test, không đoán.
+**This diagram shows conceptual ordering, not Resilience4j's default AOP order.** When composing annotations or decorators, exact wrapping depends on aspect order and framework behavior. That affects metrics: a breaker outside retry records one outcome across attempts, whereas a breaker inside retry records each individual attempt. Always verify with logs, traces, and tests rather than guessing.
 
-### 5.3. Fallback phải có ý nghĩa nghiệp vụ
+### 5.3. Fallbacks Must Be Business-Meaningful
 
-| Operation | Fallback có thể an toàn | Fallback nguy hiểm |
+| Operation | Potentially safe fallback | Dangerous fallback |
 | --- | --- | --- |
-| GET product recommendations | Trả danh sách cache/empty với marker degraded | Gọi lại service đang lỗi vô hạn |
-| GET pricing preview | Trả giá cache nếu TTL và policy cho phép | Dùng giá cũ để thu tiền thật mà không xác nhận |
-| Inventory availability (view-only) | Trả UNKNOWN và yêu cầu xác minh khi đặt hàng | Tự báo còn 10 sản phẩm |
-| Reserve inventory | Fail rõ, hoặc tạo PENDING theo durable workflow | Trả RESERVED khi chưa ghi RDS |
-| Payment capture | Trả PENDING/UNKNOWN, tra trạng thái với idempotency key | Trả PAID khi chưa có bằng chứng |
-| Email notification | Đưa durable outbox/queue và trả accepted khi đã lưu | Coi email đã gửi thành công nếu API timeout |
+| GET product recommendations | Return cached/empty list marked degraded | Retry broken service indefinitely |
+| GET pricing preview | Return cached price if TTL and policy allow | Use stale price to capture real money unconfirmed |
+| Inventory availability (view-only) | Return UNKNOWN and require verification at checkout | Fabricate 10 items in stock |
+| Reserve inventory | Fail explicitly, or create PENDING via durable workflow | Return RESERVED before RDS write |
+| Payment capture | Return PENDING/UNKNOWN, query status via idempotency key | Return PAID without proof |
+| Email notification | Enqueue to durable outbox and return accepted once persisted | Treat email as sent upon API timeout |
 
-**Fallback không phải sửa mọi exception thành HTTP 200**. Nên có response contract thể hiện **degraded, stale, pending, unavailable** và tracing để người dùng/hệ thống không hiểu sai kết quả.
+**Fallback does not mean turning every exception into HTTP 200.** Define response contracts indicating **degraded, stale, pending, or unavailable** states with tracing so callers and users do not misinterpret outcomes.
 
-### 5.4. HTTP status và thông điệp cho caller
+### 5.4. HTTP Status Codes and Caller Messages
 
-- **429**: rate limited; cung cấp Retry-After nếu thật sự có thể retry sau ngưỡng.
-- **503**: service unavailable/overload hoặc bulkhead/circuit rejected; có thể thêm reason code đã được chuẩn hóa.
-- **504**: gateway đã chờ backend quá thời gian; không suy là backend chưa commit.
-- **502**: proxy/backend protocol hoặc connection error; cần logs để phân biệt.
-- **202 Accepted**: chỉ khi công việc đã được **durably accepted** và có cách tra status.
-- **200/201**: chỉ khi business success thật, không chuyển timeout thành success giả.
+- **429**: rate limited; provide Retry-After if retrying after that interval is genuinely viable.
+- **503**: service unavailable/overload or bulkhead/circuit rejected; include a standardized reason code if helpful.
+- **504**: gateway timed out waiting on backend; never infer that the backend did not commit.
+- **502**: proxy/backend protocol or connection error; inspect logs to distinguish causes.
+- **202 Accepted**: only when work has been **durably accepted** with a status lookup path.
+- **200/201**: only on real business success; never convert timeouts into fake success.
 
-### 5.5. Khi nào không retry sau circuit breaker mở?
+### 5.5. When Not to Retry After a Circuit Breaker Opens
 
-Circuit breaker **OPEN** là tín hiệu chủ động từ chối để bảo vệ hệ. Đừng cấu hình outer retry loop bắn 3 requests liên tiếp vào một breaker đã mở. Điều đó không thêm cơ hội thành công mà tăng CPU và logs. Với HALF_OPEN chỉ cho probe flow theo breaker policy; retry storm khi hồi phục có thể phá phase recovery.
+An **OPEN** circuit breaker is an intentional fast-fail shield. Do not wrap an outer retry loop firing 3 rapid attempts into an already open breaker—it adds CPU and log noise without improving odds. In HALF_OPEN, permit only policy-controlled probes; a recovery retry storm can break the probe phase.
 
-### 5.6. Resilience4j và Sentinel không nhất thiết là hai lớp phải bật cùng lúc
+### 5.6. Resilience4j and Sentinel Need Not Both Be Active Simultaneously
 
-| Công cụ | Kiểu tích hợp | Phù hợp khi |
+| Tool | Integration style | Best suited when |
 | --- | --- | --- |
-| **Resilience4j standalone** | Java decorators/annotations: Retry, Bulkhead, CircuitBreaker, TimeLimiter, RateLimiter | Muốn config per-client/operation và kiểm thử trực tiếp trong Spring Boot |
-| **Spring Cloud CircuitBreaker Resilience4j** | Abstraction/factory và optional bulkhead | Ứng dụng dùng Spring Cloud CircuitBreaker hoặc Feign circuit breaker integration |
-| **Spring Cloud Alibaba Sentinel** | Resource-based flow control, degrade, system protection, annotation, dynamic rules | Ứng dụng theo Spring Cloud Alibaba cần policy/rule Sentinel |
-| **MSE Microservices Governance** | Managed console policy như concurrency isolation, circuit breaking, throttling | ACK/ECS apps đã onboard MSE Governance và edition hỗ trợ |
-| **MSE Cloud-native Gateway** | Route timeout/retry/quota trước backend | Bảo vệ hop ingress tới service backend |
+| **Resilience4j standalone** | Java decorators/annotations: Retry, Bulkhead, CircuitBreaker, TimeLimiter, RateLimiter | Fine-grained per-client/operation config and direct Spring Boot testing |
+| **Spring Cloud CircuitBreaker Resilience4j** | Abstraction/factory and optional bulkhead | Apps using Spring Cloud CircuitBreaker or Feign circuit breaker integration |
+| **Spring Cloud Alibaba Sentinel** | Resource-based flow control, degrade, system protection, annotations, dynamic rules | Spring Cloud Alibaba apps needing Sentinel rules/policies |
+| **MSE Microservices Governance** | Managed console policies like concurrency isolation, circuit breaking, throttling | ACK/ECS apps onboarded to MSE Governance on eligible editions |
+| **MSE Cloud-native Gateway** | Route timeout/retry/quota ahead of backends | Protecting the ingress hop to backend services |
 
-Nếu bật **Feign CircuitBreaker + Resilience4j**, **Sentinel** và **MSE Governance** cùng lúc nhưng không có ownership, một request có thể bị chặn/timeout ở nhiều nơi; metrics sẽ rất khó giải thích. Thiết kế bảng **chủ sở hữu mỗi policy** trước khi bật.
+Enabling **Feign CircuitBreaker + Resilience4j**, **Sentinel**, and **MSE Governance** at once without clear ownership can block or time out a single request in multiple places, making metrics very hard to interpret. Draft a **policy ownership table** before enabling rules.
 
-## 6. Stack Spring Cloud Alibaba và các dependency phù hợp
+## 6. Spring Cloud Alibaba Stack and Compatible Dependencies
 
-### 6.1. Ma trận phiên bản tham chiếu năm 2026
+### 6.1. 2026 Reference Version Matrix
 
-Theo Spring Cloud Alibaba release notes:
+Per Spring Cloud Alibaba release notes:
 
-| SCA release train | Spring Cloud | Spring Boot | Sentinel trong BOM |
+| SCA release train | Spring Cloud | Spring Boot | Sentinel in BOM |
 | --- | --- | --- | --- |
 | **2025.0.0.0** | **2025.0.0** | **3.5.0/3.5.x** | **1.8.9** |
 | **2025.1.0.0** | **2025.1.0** | **4.0.0/4.0.x** | **1.8.9** |
 
-Trong lab chọn **Boot 3.5.0 + Spring Cloud 2025.0.0 + SCA 2025.0.0.0 + Java 21** để các đoạn cấu hình thuộc một release train. Với production, đối chiếu bản patch/security đã phê duyệt; bảng này minh họa release published, không ép phải dùng bản patch đầu tiên.
+This lab selects **Boot 3.5.0 + Spring Cloud 2025.0.0 + SCA 2025.0.0.0 + Java 21** so configuration snippets align to one release train. For production, check approved patch/security versions; this table reflects published releases rather than requiring the initial patch level.
 
-**Không copy Spring Boot 2.x + Hystrix/Ribbon defaults vào ứng dụng 2025.x.** Spring Cloud LoadBalancer, CircuitBreaker/Resilience4j và Sentinel có autoconfiguration và version behavior khác.
+**Do not copy Spring Boot 2.x + Hystrix/Ribbon defaults into 2025.x apps.** Spring Cloud LoadBalancer, CircuitBreaker/Resilience4j, and Sentinel have different autoconfiguration and version behavior.
 
-### 6.2. Maven BOM dùng chung cho services
+### 6.2. Shared Maven BOM for Services
 
 ~~~xml
-<!-- Maven dependencies minh họa, import Boot parent ở project thực. -->
+<!-- Illustrative Maven dependencies; import Boot parent in actual projects. -->
 <properties>
   <java.version>21</java.version>
   <spring-cloud.version>2025.0.0</spring-cloud.version>
@@ -586,7 +586,7 @@ Trong lab chọn **Boot 3.5.0 + Spring Cloud 2025.0.0 + SCA 2025.0.0.0 + Java 21
 </dependencyManagement>
 ~~~
 
-Cho **Nacos discovery + Feign**:
+For **Nacos discovery + Feign**:
 
 ~~~xml
 <dependency>
@@ -603,27 +603,27 @@ Cho **Nacos discovery + Feign**:
 </dependency>
 ~~~
 
-**Không nhất thiết phải bật cả Sentinel và Resilience4j**. Chọn một đường minh họa:
+**You do not have to enable both Sentinel and Resilience4j.** Choose one illustrative path:
 
-- Nhánh **A**: thêm **spring-cloud-starter-alibaba-sentinel** và cấu hình Sentinel rules.
-- Nhánh **B**: thêm **spring-cloud-starter-circuitbreaker-resilience4j** (hoặc non-reactive module phù hợp release train) và Resilience4j Bulkhead/Retry artifacts theo dependency management, rồi test chúng đã thực sự được kích hoạt.
-- Nhánh **C**: onboard MSE Microservices Governance với agent/edition phù hợp; không tự cho rằng Nacos discovery starter làm governance rules hoạt động.
+- Path **A**: add **spring-cloud-starter-alibaba-sentinel** and configure Sentinel rules.
+- Path **B**: add **spring-cloud-starter-circuitbreaker-resilience4j** (or the non-reactive module matching the release train) and Resilience4j Bulkhead/Retry artifacts per dependency management, then test that they are actually active.
+- Path **C**: onboard MSE Microservices Governance with the appropriate agent/edition; do not assume the Nacos discovery starter activates governance rules.
 
-Một service có thể dùng nhiều cơ chế khi có lý do rõ, nhưng **tránh xếp chồng mặc định từ ba framework**. Ghi đầy đủ dependency tree và owners khi review.
+A service may combine mechanisms with clear justification, but **avoid stacking defaults from three frameworks**. Document the full dependency tree and owners during review.
 
-### 6.3. Điểm đặc biệt của OpenFeign 2025.x
+### 6.3. Specifics of OpenFeign 2025.x
 
-Theo Spring Cloud OpenFeign:
+Per Spring Cloud OpenFeign documentation:
 
-- **spring.cloud.openfeign.client.config.<name>.connectTimeout** và **readTimeout** nhận **milliseconds**.
-- **OpenFeign Spring Cloud tạo Retryer.NEVER_RETRY theo mặc định**, khác default retry behavior của core Feign. Không giả định Feign tự retry I/O errors ba lần.
-- Khi **Spring Cloud CircuitBreaker** có trên classpath và **spring.cloud.openfeign.circuitbreaker.enabled=true**, Feign methods được wrap; có fallback/fallbackFactory và circuit breaker naming.
-- **connectTimeout/readTimeout không phải total multi-attempt budget**.
-- Spring Cloud OpenFeign là **feature-complete** (Spring hướng tới HTTP Service Clients cho các tính năng mới), nhưng vẫn có thể dùng trong stack được hỗ trợ; không cần migrate công cụ ngay để chỉ cấu hình timeout.
+- **spring.cloud.openfeign.client.config.<name>.connectTimeout** and **readTimeout** take **milliseconds**.
+- **Spring Cloud OpenFeign creates `Retryer.NEVER_RETRY` by default**, unlike core Feign's default retry behavior. Do not assume Feign automatically retries I/O errors three times.
+- When **Spring Cloud CircuitBreaker** is on the classpath and **spring.cloud.openfeign.circuitbreaker.enabled=true**, Feign methods are wrapped with support for fallback/fallbackFactory and circuit breaker naming.
+- **connectTimeout/readTimeout are not a total multi-attempt budget.**
+- Spring Cloud OpenFeign is **feature-complete** (Spring directs new features toward HTTP Service Clients), though still usable within supported stacks; there is no need to migrate tools merely to configure timeouts.
 
-### 6.4. Dùng Nacos service name đúng cách
+### 6.4. Using Nacos Service Names Properly
 
-Ví dụ logical name **inventory-service**:
+Example logical name **inventory-service**:
 
 ~~~java
 @FeignClient(name = "inventory-service", contextId = "inventoryClient")
@@ -633,13 +633,13 @@ public interface InventoryClient {
 }
 ~~~
 
-Ứng dụng bật **@EnableFeignClients** trong Spring Boot configuration theo module package. Tên **inventory-service** được Nacos/LoadBalancer resolve thành provider endpoint; Nacos không proxy HTTP request.
+Enable **@EnableFeignClients** in the Spring Boot configuration matching the module packages. Nacos/LoadBalancer resolves **inventory-service** to provider endpoints; Nacos does not proxy HTTP requests.
 
-Nếu consumer thấy **No instances available** hoặc **UnknownHostException**, kiểm tra namespace/group/service, Nacos client, LoadBalancer và network trước khi tăng read timeout. **Timeout không sửa được sai service identity**.
+If a consumer reports **No instances available** or **UnknownHostException**, inspect namespace/group/service name, Nacos client, LoadBalancer, and networking before increasing read timeouts. **Timeouts cannot fix wrong service identity.**
 
-## 7. Cấu hình OpenFeign timeout và đường gọi read-only
+## 7. Configuring OpenFeign Timeouts and Read-Only Paths
 
-### 7.1. application.yml cho inventory và pricing
+### 7.1. application.yml for Inventory and Pricing
 
 ~~~yaml
 server:
@@ -670,11 +670,11 @@ spring:
             loggerLevel: basic
 ~~~
 
-**Đơn vị là milliseconds theo Spring Cloud OpenFeign**. Mỗi tên config phải khớp client name/context ID theo Feign client mà project sử dụng; xác minh thực tế qua tests/effective properties. Một số cấu hình theo contextId và feign name có thể khác khi nhiều clients cùng service name.
+**Units are milliseconds in Spring Cloud OpenFeign.** Each config key must match the client name or context ID used by the Feign client in your project; verify effective properties through tests. Configuration lookup by `contextId` versus Feign name can differ when multiple clients target the same service name.
 
-Không sao chép cùng readTimeout vào mọi API: payment mutation với status query, read-only pricing và inventory reservations có đặc tính khác. **Connect timeout 150 ms** có thể quá thấp ở network cross-region/TLS handshake; đây chỉ là lab để đo, phải benchmark p95/p99 trong VPC thật.
+Do not copy the same readTimeout across every API: payment mutations, status queries, read-only pricing, and inventory reservations have distinct profiles. A **150 ms connect timeout** may be too tight across regions or TLS handshakes; treat these as lab baselines and benchmark p95/p99 inside the actual VPC.
 
-### 7.2. EnableFeignClients và clients
+### 7.2. EnableFeignClients and Clients
 
 ~~~java
 package com.example.shop.order;
@@ -705,7 +705,7 @@ public interface PricingClient {
     PriceQuote quote(@PathVariable("sku") String sku);
 }
 
-// PriceQuote là DTO ứng dụng cần định nghĩa và tương thích JSON.
+// PriceQuote is an application DTO that must be defined with compatible JSON mapping.
 ~~~
 
 ~~~java
@@ -716,22 +716,22 @@ public interface InventoryClient {
 }
 ~~~
 
-**Các snippet là những mảnh của dự án**, không phải một file Java chứa nhiều public classes. Import DTO, kiểm tra API schema/security headers và Nacos group trước khi chạy.
+**These snippets are project fragments**, not a single Java file holding multiple public classes. Import DTOs and verify API schemas, security headers, and Nacos group before running.
 
-### 7.3. OpenFeign retry mặc định và tránh retry hai nơi
+### 7.3. OpenFeign Default Retry and Avoiding Double Retries
 
-Theo Spring Cloud OpenFeign chính thức, Bean **Retryer.NEVER_RETRY** được Spring Cloud tạo theo mặc định (khác core Feign). Do đó:
+Per official Spring Cloud OpenFeign docs, a **`Retryer.NEVER_RETRY`** bean is created by default (unlike core Feign). Accordingly:
 
-- Nếu **chưa cấu hình Retryer riêng**, OpenFeign không tự retry I/O theo core default.
-- Nếu dùng một **Resilience4j Retry** bên ngoài, hiểu rằng nó là người quản lý retry.
-- Nếu kích hoạt Feign Retryer và Resilience4j Retry đồng thời, phải tính tổng attempts.
-- Nếu **MSE Gateway** cũng retry route, cần kiểm soát tổng attempts ở cả các tầng.
+- Without **a custom Retryer**, OpenFeign does not automatically retry I/O failures per core default.
+- If using an outer **Resilience4j Retry**, recognize it as the retry manager.
+- If enabling both a Feign Retryer and Resilience4j Retry, account for total attempts.
+- If **MSE Gateway** also retries routes, control aggregate attempts across all tiers.
 
-**Không bật circuit breaker và retry chỉ vì thư viện đã nằm trên classpath.** Phải có test xác minh behavior, tên instance và exception classes tương ứng.
+**Do not assume circuit breakers and retries are active merely because libraries sit on the classpath.** Write tests verifying actual behavior, instance names, and matched exception classes.
 
-### 7.4. Phân biệt HTTP client timeout và time budget
+### 7.4. HTTP Client Timeout vs. Time Budget
 
-Trong ví dụ **inventory-service** có readTimeout 300 ms:
+In the **inventory-service** example with readTimeout 300 ms:
 
 ~~~text
 Client attempt 1:
@@ -744,11 +744,11 @@ Total operation:
   can exceed 300 ms unless explicitly bounded
 ~~~
 
-OpenFeign connectTimeout/readTimeout có nghĩa riêng theo HTTP client được chọn; không có một property duy nhất bảo đảm total 300 ms qua hai retries. Khi dùng Spring Cloud CircuitBreaker TimeLimiter, xem cách wrapper thực thi và khả năng cancellation trên blocking HTTP client; không cho rằng TimeLimiter có thể tự rollback server-side work.
+OpenFeign `connectTimeout`/`readTimeout` semantics depend on the underlying HTTP client; no single property caps total time at 300 ms across two retries. With Spring Cloud CircuitBreaker TimeLimiter, examine executor behavior and cancellation support on blocking HTTP clients; never assume TimeLimiter rolls back server-side work.
 
-### 7.5. HTTP Service Client/RestClient là lựa chọn khác
+### 7.5. HTTP Service Client / RestClient Alternative
 
-Với Spring Framework, có thể dùng **RestClient.Builder** load-balanced:
+With Spring Framework, a load-balanced **RestClient.Builder** can be used:
 
 ~~~java
 @Bean
@@ -758,21 +758,21 @@ RestClient.Builder serviceRestClientBuilder() {
 }
 ~~~
 
-Khi muốn set timeout cho RestClient, chọn đúng **ClientHttpRequestFactory** (JDK HttpClient, Apache HttpClient5 hoặc Reactor Netty) và cấu hình **connection/read/response timeout trên thư viện đó**. **RestClient không dùng các property spring.cloud.openfeign...** ở trên.
+To configure RestClient timeouts, pick the appropriate **ClientHttpRequestFactory** (JDK HttpClient, Apache HttpClient5, or Reactor Netty) and set **connection/read/response timeouts on that library**. **RestClient does not read the `spring.cloud.openfeign...` properties** above.
 
-## 8. Resilience4j: cấu hình circuit breaker, retry và semaphore bulkhead
+## 8. Resilience4j: Circuit Breaker, Retry, and Semaphore Bulkhead Configuration
 
-### 8.1. Chọn một kiểu tích hợp cho lab
+### 8.1. Choosing One Integration Style for the Lab
 
-Để tránh nhầm:
+To avoid confusion:
 
-- **Resilience4j standalone/Spring Boot3 AOP** dùng annotations như **@Retry, @CircuitBreaker, @Bulkhead** nếu import **resilience4j-spring-boot3** và starter AOP.
-- **Spring Cloud CircuitBreaker Resilience4j** dùng abstraction/factory và có khả năng auto-wrapping bulkhead theo classpath.
-- Có thể dùng **Resilience4j Java decorators** để quy định rõ thứ tự, tránh phụ thuộc AOP.
+- **Resilience4j standalone / Spring Boot 3 AOP** uses annotations like **@Retry, @CircuitBreaker, @Bulkhead** when importing **resilience4j-spring-boot3** and the AOP starter.
+- **Spring Cloud CircuitBreaker Resilience4j** uses the abstraction/factory and may auto-wrap bulkheads depending on classpath.
+- **Resilience4j Java decorators** can specify wrapper ordering explicitly without relying on AOP order.
 
-Trong lab này, chọn **Resilience4j standalone decorators** cho một method đọc giá để dễ kiểm soát *một retry policy* và kiểm thử isolated. MSE Governance và Sentinel **không bật trên cùng route** lúc đo baseline này.
+In this lab, we select **Resilience4j standalone decorators** on a pricing read method to control *one retry policy* cleanly in isolated tests. MSE Governance and Sentinel **are disabled on this route** during baseline measurement.
 
-### 8.2. Mẫu properties cho Spring Boot 3
+### 8.2. Sample Spring Boot 3 Properties
 
 ~~~yaml
 resilience4j:
@@ -809,11 +809,11 @@ resilience4j:
         cancelRunningFuture: true
 ~~~
 
-**Cực kỳ quan trọng:** Các properties chỉ có tác dụng khi library/integration thật sự sử dụng **instance names** đó. Cấu hình tên instance trong YAML **không tự bọc mọi Feign call** chỉ vì YAML tồn tại. Đoạn programmatic ở dưới tạo config riêng; **không dùng song song cả hai rồi cho rằng cùng một instance** nếu chưa wire registries.
+**Crucial:** Properties apply only when the library or integration actually looks up those **instance names**. Defining YAML instance names **does not automatically wrap every Feign call**. The programmatic snippet below builds standalone configs; **do not mix both and assume they share one instance** unless registries are explicitly wired.
 
-**TimeLimiter** trên asynchronous/future/reactive operation là một **logical timeout**: khi CompletableFuture bị cancel hoặc caller hết hạn, blocking HTTP/DB call vẫn có thể tiếp tục nếu không hỗ trợ interruption/cancellation. **Always set underlying transport timeouts** và business idempotency.
+**TimeLimiter** on asynchronous/future/reactive work is a **logical timeout**: when a CompletableFuture cancels or the caller expires, blocking HTTP/DB calls may continue if they do not honor interruption/cancellation. **Always set underlying transport timeouts** and enforce business idempotency.
 
-### 8.3. Ví dụ Java decorators với thứ tự tường minh
+### 8.3. Java Decorators Example with Explicit Ordering
 
 ~~~java
 import java.time.Duration;
@@ -826,7 +826,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
 
-// Fragment trong service class, pricingClient được inject.
+// Fragment inside a service class; pricingClient is injected.
 Bulkhead bulkhead = Bulkhead.of("pricingRead",
     BulkheadConfig.custom()
         .maxConcurrentCalls(12)
@@ -835,7 +835,7 @@ Bulkhead bulkhead = Bulkhead.of("pricingRead",
 
 Retry retry = Retry.of("pricingRead",
     RetryConfig.custom()
-        .maxAttempts(2)  // Gồm attempt đầu, tức chỉ tối đa 1 retry
+        .maxAttempts(2)  // Includes initial attempt, so at most 1 retry
         .waitDuration(Duration.ofMillis(50))
         .retryOnException(error ->
             error instanceof FeignException
@@ -861,17 +861,17 @@ Supplier<PriceQuote> completeOperation =
 PriceQuote quote = completeOperation.get();
 ~~~
 
-Giải thích:
+Explanation:
 
-- Bulkhead bọc **mỗi attempt**, vì vậy permits được trả sau từng attempt; backoff 50 ms không giữ permits.
-- Retry tối đa **2 attempts tổng cộng**, chỉ khi FeignException status=503; **không retry BulkheadFullException**, lỗi 400/401 hoặc payment mutations.
-- Circuit breaker ở ngoài đếm **kết quả logical operation**, không phải từng HTTP attempt.
-- Nếu cần **total deadline**, phải thêm outer deadline-aware guard và giảm attempt timeouts theo remaining budget. Code trên **chưa giới hạn tuyệt đối wall-clock**.
-- Không dùng code này nguyên trạng cho production mà thiếu metrics, retry budget, circuit slow-call criteria, Nacos/auth config và exception mapping.
+- Bulkhead wraps **each attempt**, releasing permits after every try so the 50 ms backoff does not hold permits.
+- Retry allows at most **2 total attempts**, only on FeignException status=503; **never retry BulkheadFullException**, 400/401 errors, or payment mutations.
+- CircuitBreaker sits outside retry and counts **logical operation outcomes** rather than each HTTP attempt.
+- To enforce a **total deadline**, add an outer deadline-aware guard and shrink attempt timeouts to remaining budget. This snippet **does not cap absolute wall-clock time**.
+- Do not deploy this verbatim to production without metrics, retry budgets, circuit slow-call thresholds, Nacos/auth config, and exception mapping.
 
-### 8.4. Resilience4j annotation aspects không nhất thiết theo thứ tự hình vẽ
+### 8.4. Resilience4j Annotation Aspects Do Not Necessarily Match Conceptual Diagrams
 
-Theo tài liệu Resilience4j Spring Boot3, aspect order mặc định được mô tả gần như:
+Per Resilience4j Spring Boot 3 documentation, default aspect order is described roughly as:
 
 ~~~text
 Retry (
@@ -885,9 +885,9 @@ Retry (
 )
 ~~~
 
-Đây có nghĩa **outer Retry** có thể nhìn và retry các exceptions từ wrappers bên trong tùy predicate. Nếu muốn breaker đếm một operation gồm 2 attempts, có thể cần **programmatic decoration** hoặc cấu hình aspect order. **Không copy sơ đồ section 5.2 thành giả định tự động của @Retry + @CircuitBreaker**.
+This means an **outer Retry** can intercept and retry exceptions raised by inner wrappers depending on predicates. To have the breaker record one operation across 2 attempts, you may need **programmatic decoration** or adjusted aspect ordering. **Do not assume Section 5.2's diagram applies automatically to `@Retry + @CircuitBreaker`.**
 
-### 8.5. Thread-pool bulkhead và asynchronous futures
+### 8.5. Thread-Pool Bulkheads and Asynchronous Futures
 
 ~~~yaml
 resilience4j:
@@ -899,32 +899,32 @@ resilience4j:
         queueCapacity: 4
 ~~~
 
-Đối với tác vụ I/O lâu, sử dụng asynchronous API với bounded queue và deadline, chọn thread-pool isolation nếu cần. Với WebFlux/Reactive pipelines, việc block event-loop sẽ phá concurrency; reactive Resilience4j bulkhead thường dựa trên semaphore và cần tuân cancellation/backpressure semantics.
+For long-running I/O, use asynchronous APIs with bounded queues and deadlines, adding thread-pool isolation when needed. In WebFlux/Reactive pipelines, blocking event loops destroys concurrency; reactive Resilience4j bulkheads are typically semaphore-based and must respect cancellation and backpressure semantics.
 
-### 8.6. Có nên để circuit breaker health thành liveness?
+### 8.6. Should Circuit Breaker Health Drive Liveness?
 
-Không. Circuit breaker OPEN có thể là **hoạt động bảo vệ bình thường** khi downstream lỗi, nhưng Pod order-service vẫn sống và có thể phục vụ endpoints khác. Nếu Kubernetes liveness báo DOWN dựa trên circuit state, ACK có thể restart toàn bộ Pods, gây connection/retry storms.
+No. An OPEN circuit breaker can represent **normal protective behavior** when a downstream fails while the order-service Pod remains healthy and serves other endpoints. If Kubernetes liveness reports DOWN based on circuit state, ACK will restart healthy Pods, triggering connection and retry storms.
 
-Nếu cần expose health của dependency, dùng **readiness/metrics/alerts theo policy** và không biến mọi trạng thái degraded thành restart trigger.
+To expose dependency health, use **readiness/metrics/alerts per policy**, never turning every degraded dependency into a restart trigger.
 
-## 9. Spring Cloud Alibaba Sentinel: flow control, degrade và concurrency isolation
+## 9. Spring Cloud Alibaba Sentinel: Flow Control, Degrade, and Concurrency Isolation
 
-### 9.1. Sentinel điều khiển tài nguyên nào?
+### 9.1. What Resources Does Sentinel Govern?
 
-**Sentinel** bảo vệ resource như URL, method hoặc outbound client call. Spring Cloud Alibaba cung cấp starter và annotation **@SentinelResource**, flow rules, degradation/circuit breaking rules, system protection, parameter flow và integrations được tài liệu hỗ trợ.
+**Sentinel** protects resources such as URLs, methods, or outbound client calls. Spring Cloud Alibaba provides starters, the **@SentinelResource** annotation, flow rules, degradation/circuit breaking rules, system protection, parameter flow control, and supported integrations.
 
-| Sentinel capability | Cơ chế | Liên quan tới bài |
+| Sentinel capability | Mechanism | Relevance to this lesson |
 | --- | --- | --- |
-| **Flow control** | Hạn chế QPS hoặc concurrency theo resource/rule | Tránh traffic tăng vượt capacity |
-| **Degrade/circuit breaking** | Từ chối call khi slow/failure condition theo window | Fail-fast khi downstream unhealthy |
-| **System protection** | Giới hạn dựa trên load/RT/threads/entry QPS theo server rule | Bảo vệ process khi resource pressure |
-| **Hot parameter** | Điều tiết requests theo argument/key | Ngăn một SKU/tenant hot |
-| **Block handler** | Kết quả khi Sentinel từ chối | Trả status phù hợp thay vì lỗi mặc định |
-| **Fallback** | Kết quả khi method lỗi theo annotation semantics | Business response degraded |
+| **Flow control** | Limits QPS or concurrency per resource/rule | Prevents traffic exceeding capacity |
+| **Degrade/circuit breaking** | Rejects calls on slow/failure ratio per window | Fails fast when downstream is unhealthy |
+| **System protection** | Caps load/RT/threads/entry QPS via server rules | Protects processes under resource pressure |
+| **Hot parameter** | Throttles requests by argument/key | Stops a hot SKU/tenant from saturating |
+| **Block handler** | Result returned when Sentinel blocks | Returns structured status instead of raw error |
+| **Fallback** | Result on method exception per annotation semantics | Business degraded response |
 
-**Sentinel resource QPS != payment provider concurrency**; nếu call mất 8 giây, flow QPS thấp vẫn có thể tồn nhiều calls in-flight. Dùng thread/concurrency isolation khi cần bảo vệ threads.
+**Sentinel resource QPS != payment provider concurrency**; if calls take 8 seconds, low QPS flow rules can still accumulate many in-flight calls. Use thread/concurrency isolation when threads must be protected.
 
-### 9.2. Maven starter và resource
+### 9.2. Maven Starter and Resource Annotation
 
 ~~~xml
 <dependency>
@@ -933,7 +933,7 @@ Nếu cần expose health của dependency, dùng **readiness/metrics/alerts the
 </dependency>
 ~~~
 
-Ví dụ **resource định danh ổn định**, không chứa orderId:
+Example **stable resource identifier** without embedding orderId:
 
 ~~~java
 import com.alibaba.csp.sentinel.annotation.SentinelResource;
@@ -956,7 +956,7 @@ public class PricingLookupService {
     }
 
     public PriceQuote onBlock(String sku, BlockException ex) {
-        // PriceQuote.degraded(...) là DTO factory do ứng dụng định nghĩa.
+        // PriceQuote.degraded(...) is an application-defined DTO factory.
         return PriceQuote.degraded(sku, "SERVICE_BUSY");
     }
 
@@ -966,11 +966,11 @@ public class PricingLookupService {
 }
 ~~~
 
-**Ví dụ Java minh họa cơ chế**, cần định nghĩa PriceQuote, imports và module packages; không copy vào production khi chưa xem phép dùng cached price có hợp lệ. **blockHandler** cho các Sentinel **BlockException**, **fallback** cho method exception; chú ý các exceptions được Sentinel xử lý và quy tắc riêng với hai handlers. Đừng dùng fallback cho payment capture để trả trạng thái CAPTURED giả.
+**This Java snippet illustrates the mechanism**; PriceQuote, imports, and packages must be supplied, and cached prices must only be used if business policy permits. **`blockHandler`** catches Sentinel **`BlockException`**, while **`fallback`** handles method exceptions; pay attention to Sentinel exception tracking and rules governing both handlers. Never use a fallback on payment capture to emit a fake CAPTURED state.
 
-### 9.3. Rule flow control đơn giản
+### 9.3. Simple Flow Control Rule
 
-Ví dụ rule local:
+Local rule example:
 
 ~~~java
 import java.util.List;
@@ -980,17 +980,17 @@ import com.alibaba.csp.sentinel.slots.block.flow.FlowRuleManager;
 
 FlowRule rule = new FlowRule("pricing-lookup");
 rule.setGrade(RuleConstant.FLOW_GRADE_QPS);
-rule.setCount(20); // 20 QPS ở phạm vi rule/caller theo Sentinel
+rule.setCount(20); // 20 QPS within Sentinel rule/caller scope
 FlowRuleManager.loadRules(List.of(rule));
 ~~~
 
-**Không dùng FlowRuleManager.loadRules trong từng request.** Nó thay tập rules trong process; ví dụ là cách khởi tạo/test lab, không phải cơ chế distributed global quota bền. Trong production cần rule ownership, persistence/dynamic datasource và rollout; nếu có 10 Pods mỗi Pod limit 20 QPS, tổng traffic có thể đến **~200 QPS** nếu phân phối đều, không phải 20 QPS toàn cluster.
+**Never call `FlowRuleManager.loadRules` per request.** It replaces the in-process rule set; this snippet is for lab initialization/testing, not durable distributed global quotas. Production requires rule ownership, persistence/dynamic datasources, and controlled rollout; across 10 Pods each capped at 20 QPS, aggregate traffic can reach **~200 QPS** under even distribution rather than 20 QPS cluster-wide.
 
-### 9.4. Sentinel degrade khác timeout HTTP
+### 9.4. Sentinel Degrade Differs from HTTP Timeouts
 
-Sentinel có thể mở circuit/degrade dựa trên slow response/error ratio theo **cửa sổ quan sát và minimum request count**. Nó không đặt socket read timeout của Feign bằng cách tự động.
+Sentinel can trip/degrade based on slow-response or error ratios over an **observation window and minimum request count**. It does not automatically set Feign's socket read timeout.
 
-Ví dụ:
+Example:
 
 ~~~text
 Feign pricing readTimeout: 200 ms
@@ -998,11 +998,11 @@ Sentinel slow-response threshold: 250 ms
 Sentinel degrade duration: 5 s
 ~~~
 
-Nếu mọi call bị Feign timeout sau 200 ms, Sentinel rule dựa trên slow threshold 250 ms **có thể không đo theo ý định**; nhưng các timeouts vẫn có thể được ghi nhận thành errors tùy rule exception statistics. Cần phối hợp thresholds và chứng minh bằng metrics, không bật cả hai mà không test.
+If every call times out via Feign at 200 ms, a Sentinel slow-response rule at 250 ms **may not measure slow calls as intended**, though timeouts may count as exceptions depending on exception statistics. Align thresholds carefully and prove behavior with metrics rather than enabling both unverified.
 
-### 9.5. Dynamic rules và Nacos Config
+### 9.5. Dynamic Rules and Nacos Config
 
-Theo **Spring Cloud Alibaba Sentinel Advanced Guide 2025.x**, Sentinel có thể dùng **Nacos data source** để tải rules động:
+Per the **Spring Cloud Alibaba Sentinel Advanced Guide 2025.x**, Sentinel can load dynamic rules via a **Nacos data source**:
 
 ~~~yaml
 spring:
@@ -1018,57 +1018,57 @@ spring:
             rule-type: flow
 ~~~
 
-**Chỉ minh họa cấu trúc property**, không phải file cấu hình hoàn chỉnh của mọi branch SCA. Cần bổ sung data source implementation dependency/phương thức xác thực theo version và đảm bảo JSON schema tương ứng rule-type. Nacos dùng **naming/discovery** không có nghĩa tự publish flow rules; đây là một tính năng Nacos Config/Sentinel datasource riêng.
+**Illustrates property structure only**, not a complete config file for every SCA branch. Add the matching datasource implementation dependency and authentication method for your version, and ensure the JSON schema matches `rule-type`. Using Nacos for **naming/discovery** does not automatically publish flow rules; this relies on Nacos Config and the Sentinel datasource integration.
 
-Nếu datasource lỗi lúc startup, một số integrations **chỉ log lỗi** mà vẫn cho ứng dụng chạy: phải kiểm tra **effective rules/metrics**, không coi Spring Boot Running là bằng chứng flow rule đã được load.
+If the datasource fails at startup, some integrations **only log an error** and allow the application to start: always inspect **effective rules/metrics**, never assuming Spring Boot Running proves flow rules loaded.
 
-### 9.6. Sentinel Dashboard không phải production governance tự động
+### 9.6. Sentinel Dashboard Is Not Automatic Production Governance
 
-Sentinel Dashboard giúp quan sát resources/rules trong các bản tương thích, nhưng:
+Sentinel Dashboard helps inspect resources/rules in compatible versions, but:
 
-- Cần bảo vệ dashboard endpoint, credentials, network.
-- Rule tạo bằng dashboard có thể **không bền khi restart** nếu thiếu datasource/persistence.
-- Tên resource có cardinality lớn (per order ID) tăng metadata/log load.
-- Nếu đã dùng **MSE Microservices Governance**, ưu tiên chọn một nguồn quản lý rules được phê duyệt, tránh thay rule tại cả Dashboard và MSE console không kiểm soát.
+- Dashboard endpoints, credentials, and network access must be secured.
+- Rules created through the dashboard may **not persist across restarts** without a backing datasource.
+- High-cardinality resource names (per order ID) increase metadata and log load.
+- If using **MSE Microservices Governance**, standardize on one approved source of rule management instead of making uncoordinated edits in both Dashboard and MSE console.
 
-### 9.7. So sánh Sentinel và Resilience4j trong một quyết định
+### 9.7. Choosing Between Sentinel and Resilience4j
 
-| Điều kiện | Sentinel | Resilience4j |
+| Criterion | Sentinel | Resilience4j |
 | --- | --- | --- |
-| Cần Nacos dynamic resource rules | Có tích hợp thích hợp | Tự tích hợp dynamic config nếu muốn |
-| Per-method semaphore bulkhead | Sentinel thread/concurrency isolation theo resource/rule | SemaphoreBulkhead API rõ ràng |
-| Thread-pool bulkhead tách threads | Không lấy flow rule làm thay thế executor isolation | FixedThreadPoolBulkhead/ThreadPoolBulkhead |
-| Programmatic wrapper ordering | Resource entry/rule semantics | Decorator order có thể điều khiển tường minh |
+| Need Nacos dynamic resource rules | Native datasource integration | Custom dynamic config if desired |
+| Per-method semaphore bulkhead | Sentinel thread/concurrency isolation per resource/rule | Explicit SemaphoreBulkhead API |
+| Thread-pool bulkhead isolating threads | Do not substitute flow rules for executor isolation | FixedThreadPoolBulkhead/ThreadPoolBulkhead |
+| Programmatic wrapper ordering | Resource entry/rule semantics | Decorator order explicitly controlled |
 | Circuit breaker | Degrade rules | CircuitBreaker with sliding window |
-| Retry | Không tự thay thế application retry budget | Retry module |
-| Managed console policy | MSE Governance riêng khi onboard | Application-driven/YAML/actuator/metrics |
+| Retry | Does not replace application retry budgets | Retry module |
+| Managed console policy | Dedicated MSE Governance when onboarded | Application-driven/YAML/actuator/metrics |
 
-**Bảo vệ tốt là chính sách thống nhất**, không phải đếm số framework. Có thể dùng Sentinel flow control và một HTTP client timeout nhưng không cần bật thêm toàn bộ Resilience4j retry/circuit stack cho cùng call.
+**Good protection is a unified policy**, not maximizing library count. You can combine Sentinel flow control with HTTP client timeouts without stacking the full Resilience4j retry/circuit suite on the same call.
 
-## 10. Alibaba Cloud MSE: Gateway policy khác Microservices Governance
+## 10. Alibaba Cloud MSE: Gateway Policies vs. Microservices Governance
 
-### 10.1. MSE Cloud-native Gateway timeout
+### 10.1. MSE Cloud-Native Gateway Timeout
 
-Theo **Microservices Engine Configure a timeout policy** (11/03/2026):
+Per **Microservices Engine: Configure a timeout policy** (March 11, 2026):
 
-1. Mở **MSE → Cloud-native Gateway → Gateways → gateway → Routes**.
-2. Chọn route backend, mở **Policies → Timeout**.
-3. Đặt timeout period phù hợp backend p99 và caller budget.
-4. Nếu backend vượt timeout, Gateway trả **504**.
-5. **Timeout=0 hoặc disable route timeout** tương đương đợi vô hạn theo policy này; không nên dùng cho REST thông thường.
+1. Open **MSE → Cloud-native Gateway → Gateways → gateway → Routes**.
+2. Select the backend route and open **Policies → Timeout**.
+3. Set a timeout period aligned with backend p99 and caller budget.
+4. If the backend exceeds the timeout, Gateway returns **504**.
+5. **Timeout=0 or disabling route timeout** means waiting indefinitely under this policy; avoid this for standard REST traffic.
 
-**Lưu ý:** Giá trị trong Gateway là **route-level**. Feign connect/readTimeout trong order-service, outbound payment API, DB connection pool và business operation deadline vẫn phải được cấu hình riêng.
+**Note:** Gateway settings are **route-level**. Feign `connectTimeout`/`readTimeout` inside order-service, outbound payment APIs, DB connection pools, and business deadlines must still be configured independently.
 
-### 10.2. MSE Cloud-native Gateway retry
+### 10.2. MSE Cloud-Native Gateway Retry
 
-Theo **Configure a retry policy** (25/08/2026), MSE Gateway có thể retry theo:
+Per **Configure a retry policy** (August 25, 2026), MSE Gateway can retry on:
 
-- HTTP **5xx**: có thể bao gồm connection failure/reset/read timeout theo tài liệu.
+- HTTP **5xx**: can cover connection failures, resets, and read timeouts per documentation.
 - **reset**, **connect-failure**, **refused-stream**.
-- **retriable-status-codes** do operator nhập.
-- gRPC status như unavailable/resource-exhausted/deadline-exceeded trong loại route tương ứng.
+- **retriable-status-codes** supplied by the operator.
+- gRPC statuses such as unavailable, resource-exhausted, or deadline-exceeded on corresponding routes.
 
-Trong console:
+In the console:
 
 ~~~text
 MSE → Cloud-native Gateway → Gateways → Routes
@@ -1078,29 +1078,29 @@ MSE → Cloud-native Gateway → Gateways → Routes
   Retry Status Codes: only for retriable-status-codes
 ~~~
 
-**Một chi tiết dễ bị bỏ qua:** Tài liệu tháng 08/2026 nói rằng khi **disable custom retry policy**, gateway có thể **quay về cấu hình retry mặc định nội bộ (2 retries)**. Vì vậy **tắt một custom rule không đồng nghĩa đã vô hiệu hóa mọi retry thực tế**. Phải dùng cấu hình cụ thể được sản phẩm hỗ trợ và test tổng attempts trên wire/trace. Giá trị **Retry Times=0** trong một rule enabled được tài liệu mô tả là tắt retries theo rule đó; cần xác nhận implementation của gateway đã chọn.
+**An easily missed detail:** August 2026 documentation notes that when **disabling a custom retry policy**, the gateway may **fall back to its internal default retry config (2 retries)**. Therefore, **turning off a custom rule does not guarantee zero retries in practice**. Use product-supported explicit settings and verify total attempts via wire captures/traces. Documentation describes **Retry Times=0** in an enabled rule as disabling retries for that rule; verify behavior on your gateway implementation.
 
-### 10.3. Không retry POST tiền/đặt hàng ở Gateway mà không hiểu outcome
+### 10.3. Never Retry Monetary/Order POSTs at the Gateway Without Knowing Outcome
 
-Gateway chỉ biết HTTP response/reset, thường **không biết transaction trong payment-service đã COMMIT hay chưa**. Nếu route bao gồm POST /capture hoặc POST /reserve:
+The Gateway sees only HTTP responses or resets, typically **without knowing whether a transaction inside payment-service committed**. For routes including `POST /capture` or `POST /reserve`:
 
-- Mặc định không cho gateway retry sau **read timeout** nếu idempotency không được chứng minh.
-- Có thể retry request chưa tới backend một cách chọn lọc, nhưng xác định chắc **không được gửi tới server** không phải lúc nào cũng khả thi.
-- Truyền và kiểm tra **Idempotency-Key** end-to-end, có RDS/provider-side uniqueness.
-- Với state UNKNOWN, trả pending và tra status, không gửi charge mới mù.
+- Disable gateway retries on **read timeouts** by default unless idempotency is proven.
+- Selectively retrying requests that never reached the backend is possible, though proving **never sent to server** is not always achievable.
+- Propagate and enforce **Idempotency-Key** end-to-end with RDS or provider-side uniqueness.
+- On UNKNOWN state, return pending and query status rather than issuing a blind new charge.
 
-**Không có luật chung “retry 5xx luôn an toàn”.** Quyết định phải theo resource method, business semantics và dạng kết nối failure.
+**There is no universal rule that "retrying 5xx is always safe."** Decisions depend on resource method, business semantics, and connection failure mode.
 
-### 10.4. MSE Microservices Governance concurrency isolation
+### 10.4. MSE Microservices Governance Concurrency Isolation
 
-Theo tài liệu **Configure isolation rules** (14/08/2025):
+Per **Configure isolation rules** (August 14, 2025):
 
-- Yêu cầu **MSE Enterprise Edition** và **Microservices Governance đã bật** cho ứng dụng.
-- Có thể giới hạn số **concurrent threads/requests** trên interface/dependency.
-- Khi dependency chậm làm concurrent calls tăng vượt threshold, rules **từ chối vượt ngưỡng** thay vì chồng lên stack.
-- Console theo luồng **Microservices Governance → Application Governance → API Details/Traffic management → Concurrency Isolation**.
+- Requires **MSE Enterprise Edition** and **Microservices Governance enabled** for the application.
+- Limits concurrent **threads/requests** per interface/dependency.
+- When a slow dependency drives concurrent calls above threshold, rules **reject excess calls** instead of piling onto the stack.
+- Console path: **Microservices Governance → Application Governance → API Details/Traffic management → Concurrency Isolation**.
 
-Ví dụ:
+Example:
 
 ~~~text
 inventory-service /api/inventory/availability
@@ -1109,20 +1109,20 @@ payment-service /api/payment/capture
   allowed concurrent calls: 6
 ~~~
 
-**Thông số ví dụ không phải default MSE.** Isolation rule này chỉ có hiệu lực với workloads đã thực sự onboard agent/edition tương thích; chỉ đăng ký Nacos trong MSE **không tự bật governance**.
+**Example numbers are not MSE defaults.** Isolation rules take effect only on workloads properly onboarded with compatible agents/editions; registering with MSE Nacos alone **does not enable governance**.
 
-### 10.5. MSE Microservices Governance circuit breaking
+### 10.5. MSE Microservices Governance Circuit Breaking
 
-Theo **Configure circuit breaking rules** (27/08/2026):
+Per **Configure circuit breaking rules** (August 27, 2026):
 
-- Theo dõi **slow-call ratio hoặc error/abnormal ratio**, minimum requests và statistical window.
-- **CLOSED → OPEN → HALF_OPEN**; sau cooldown cho probe, có khả năng progressive recovery theo cấu hình.
-- Nhắm vào **weak dependencies** mà ứng dụng chấp nhận fallback/temporary unavailability.
-- Với payment critical dependency không thể giả thành công, không biến breaker failure thành “PAID”; nên fail rõ hoặc xử lý state PENDING qua durable workflow.
+- Tracks **slow-call ratio or error/abnormal ratio**, minimum requests, and statistical window.
+- **CLOSED → OPEN → HALF_OPEN**; after cooldown probes are allowed, with configurable progressive recovery.
+- Targets **weak dependencies** where the app tolerates fallbacks or temporary unavailability.
+- For critical payment dependencies that cannot fake success, do not map breaker rejections to "PAID"; fail explicitly or route to PENDING via a durable workflow.
 
-**MSE governance breaker khác Gateway retry và khác Nacos discovery.** Tránh điều chỉnh cùng lúc threshold của MSE breaker, Sentinel degrade và Resilience4j breaker trên cùng resource khi chưa có owner/metrics mapping.
+**MSE governance circuit breaking differs from Gateway retries and Nacos discovery.** Avoid tuning MSE breaker, Sentinel degrade, and Resilience4j breaker thresholds on the same resource simultaneously without clear ownership and metrics mapping.
 
-### 10.6. Application governance và Gateway đều là những hop khác nhau
+### 10.6. Application Governance and Gateway Operate at Different Hops
 
 ~~~mermaid
 flowchart LR
@@ -1132,23 +1132,23 @@ flowchart LR
     FEIGN --> INV["inventory-service"]
 ~~~
 
-Một request ở Gateway có thể được retry lại **toàn bộ order-service processing**, ngay cả khi order-service bản thân đã retry pricing/inventory. Vì thế cần một **retry ownership matrix**:
+One retry at the Gateway can replay **all of order-service processing**, even when order-service already retried pricing/inventory internally. Establish a **retry ownership matrix**:
 
 | Operation | Gateway retry | Application retry | Bulkhead owner | Business fallback |
 | --- | --- | --- | --- | --- |
-| GET /products | Có thể 1 retry | 0 hoặc 1 (không đồng thời vô điều kiện) | Product/read pool | Cache/stale được gắn nhãn |
-| GET /inventory/availability | Thường 0 tại Gateway | Tối đa 1 retry có budget | Inventory bulkhead | UNKNOWN |
-| POST /inventory/reserve | 0 nếu chưa có idempotency contract | Chỉ khi có key/outcome check | Inventory writer pool | PENDING/fail rõ |
-| POST /payment/capture | 0 | 0 blind retry | Payment bulkhead | PENDING/status lookup |
-| GET /analytics/report | Có thể fail fast | Không cần synchronous retry | Analytics riêng | 202 async job nếu đã lưu |
+| GET /products | Up to 1 retry | 0 or 1 (not stacked unconditionally) | Product/read pool | Labeled cache/stale |
+| GET /inventory/availability | Typically 0 at Gateway | Max 1 budgeted retry | Inventory bulkhead | UNKNOWN |
+| POST /inventory/reserve | 0 without idempotency contract | Only with key/outcome check | Inventory writer pool | PENDING/explicit fail |
+| POST /payment/capture | 0 | 0 blind retries | Payment bulkhead | PENDING/status lookup |
+| GET /analytics/report | Fail fast allowed | No synchronous retry needed | Dedicated analytics | 202 async job once persisted |
 
-Các chính sách là **gợi ý thiết kế học tập**, phải được owner phê duyệt dựa trên traffic, business semantics, data integrity và khả năng của route/API.
+These policies are **study design suggestions** and must be approved by owners based on traffic, business semantics, data integrity, and route/API capabilities.
 
-## 11. Phối hợp tài nguyên và timeout trên ECS/ACK
+## 11. Aligning Resources and Timeouts on ECS/ACK
 
-### 11.1. Mạng và discovery không phải ứng dụng resiliency
+### 11.1. Networking and Discovery Are Not Application Resiliency
 
-Trong Alibaba Cloud, một service call có thể đi qua:
+On Alibaba Cloud, a service call traverses:
 
 ~~~text
 order-service Pod
@@ -1158,22 +1158,22 @@ order-service Pod
   → HikariCP/RDS or Tair/OSS
 ~~~
 
-Những yếu tố gây lỗi có thể khác nhau:
+Failure modes arise at distinct layers:
 
-- **No instances available**: sai service name/namespace/group, instance unhealthy, discovery cache rỗng.
-- **Connection refused**: IP/port không listen, Pod stop.
-- **Connect timeout**: VPC/SG/route/CNI/DNS/network path.
-- **Read timeout**: server quá tải, backend RDS slow query hoặc blocking dependency.
-- **BulkheadFullException**: giới hạn concurrent calls tại caller.
+- **No instances available**: wrong service name/namespace/group, unhealthy instances, empty discovery cache.
+- **Connection refused**: IP/port not listening, Pod stopped.
+- **Connect timeout**: VPC/SG/routing/CNI/DNS/network path.
+- **Read timeout**: overloaded server, slow RDS query, or blocking dependency.
+- **BulkheadFullException**: caller concurrency cap reached.
 - **CallNotPermittedException**: circuit breaker OPEN.
-- **HTTP 429**: provider/gateway đã load shed theo quota.
-- **HTTP 504**: gateway/proxy chờ backend hết timeout.
+- **HTTP 429**: provider/gateway load shed per quota.
+- **HTTP 504**: gateway/proxy timed out waiting for backend.
 
-**Không tăng read timeout để sửa lỗi sai namespace Nacos hoặc Security Group.** Làm vậy chỉ khiến request giữ thread lâu hơn.
+**Never increase read timeout to fix a wrong Nacos namespace or Security Group.** Doing so only holds request threads longer.
 
-### 11.2. Timeout và connection pool tới RDS
+### 11.2. Timeouts and Connection Pools to RDS
 
-Giả sử 20 order-service Pods, mỗi Pod:
+Suppose 20 order-service Pods, each configured with:
 
 ~~~text
 HTTP threads max:            100
@@ -1183,37 +1183,37 @@ Hikari maximumPoolSize:       15
 Rolling update overlap:      +25% Pods possible
 ~~~
 
-Potential Hikari connections steady-state ≈ **20 × 15 = 300**, lúc rollout có thể ≈ **25 × 15 = 375**. Đó là upper bound, chưa cộng inventory-service, payment-service, monitoring hoặc DMS/DBA connections.
+Steady-state potential Hikari connections ≈ **20 × 15 = 300**, and during rollouts ≈ **25 × 15 = 375**. That upper bound excludes inventory-service, payment-service, monitoring, and DMS/DBA connections.
 
-**Không để số bulkhead permits = tổng số DB connections** một cách máy móc; mỗi HTTP call có thể giữ không hoặc nhiều DB connections tùy transaction. Hãy kiểm tra Hikari **active, idle, pending**, RDS CPU/IOPS/locks và request context.
+**Do not mechanically equate bulkhead permits to total DB connections**; each HTTP call may hold zero or multiple DB connections depending on transactions. Track Hikari **active, idle, pending**, RDS CPU/IOPS/locks, and request context.
 
-### 11.3. Retry có thể làm quá tải Tair, OSS và payment provider
+### 11.3. Retries Can Overload Tair, OSS, and Payment Providers
 
-| Downstream | Timeout thường cần tính | Retry nguy hiểm ở đâu? |
+| Downstream | Timeouts usually needed | Where are retries risky? |
 | --- | --- | --- |
 | RDS MySQL | Connection acquire, transaction/statement, deadlock budget | Blind duplicate INSERT/reserve |
 | Tair cache | Connect/read, cache fallback TTL | Cache stampede, stale data |
-| OSS | Connect/read/write, multipart upload idempotency | Tải lại toàn object, phát sinh egress |
-| HTTP payment | TLS/response, provider deadline | Double charge khi outcome unknown |
-| RocketMQ/Kafka producer | Send acknowledgement, broker availability | Duplicate events không có event_id |
+| OSS | Connect/read/write, multipart upload idempotency | Re-uploading full objects, extra egress |
+| HTTP payment | TLS/response, provider deadline | Double charge on unknown outcome |
+| RocketMQ/Kafka producer | Send acknowledgement, broker availability | Duplicate events without event_id |
 | Function Compute invocation | Function timeout, concurrency quota | 429 throttling, retry storm |
-| External SaaS | Rate quota, Retry-After, outages | Bị khóa tài khoản hoặc tăng bill |
+| External SaaS | Rate quota, Retry-After, outages | Account lockout or inflated bills |
 
-**Khi làm việc với OSS**, retry GET có thể chấp nhận hơn retry upload/create object, nhưng cần object key/version, etag/checksum và giới hạn bytes/network. **Một request timeout không đồng nghĩa dữ liệu chưa được ghi vào OSS**.
+**When working with OSS**, retrying GET is safer than retrying uploads/object creation, which requires object key/version, etag/checksum verification, and byte/network caps. **A request timeout does not guarantee data was not written to OSS.**
 
-### 11.4. Application pods và graceful drain
+### 11.4. Application Pods and Graceful Drain
 
-Khi rolling update ACK:
+During an ACK rolling update:
 
-1. Pod nhận **SIGTERM**, readiness giảm, ngừng nhận requests mới.
-2. Nacos client/MSE governance giảm route tới instance theo cơ chế hỗ trợ.
-3. Application drain các requests đang chạy trong grace period.
-4. HTTP clients giữ timeouts và stop retries khi deadline hết.
-5. Worker outbox/Kafka consumers hoàn thành hoặc nhường in-flight messages theo ACK/offset protocol.
-6. Pod đóng resource pools/HTTP connections.
+1. Pod receives **SIGTERM**, readiness drops, stops receiving new requests.
+2. Nacos client / MSE governance stops routing to the instance per supported mechanisms.
+3. Application drains in-flight requests within the grace period.
+4. HTTP clients honor timeouts and stop retrying once deadlines expire.
+5. Outbox workers / Kafka consumers finish or yield in-flight messages per ACK/offset protocol.
+6. Pod closes resource pools and HTTP connections.
 
 ~~~yaml
-# Fragment Kubernetes Deployment cho LAB, không apply nguyên trạng.
+# Kubernetes Deployment fragment for LAB; do not apply verbatim.
 spec:
   strategy:
     type: RollingUpdate
@@ -1240,31 +1240,31 @@ spec:
             periodSeconds: 5
 ~~~
 
-**Grace period 90 giây không thay readTimeout của Feign và không tự hủy payment capture đang chạy**. Chọn theo transaction deadlines, Nacos propagation, traffic drain và HPA lifecycle; không kill mạnh trong lúc critical side effects không thể cancel.
+**A 90-second grace period does not alter Feign readTimeout and does not cancel an active payment capture.** Size it around transaction deadlines, Nacos propagation, traffic drain, and HPA lifecycle; avoid hard-killing during non-cancellable critical side effects.
 
-### 11.5. ACK HPA và bulkhead tính theo maxReplicas
+### 11.5. ACK HPA and Sizing Bulkheads by maxReplicas
 
-Nếu **maxReplicas=30**, per-Pod payment bulkhead=6, potential in-flight payment calls = **180**. Khi payment provider chỉ cho tối đa 100 concurrency, cần:
+With **maxReplicas=30** and per-Pod payment bulkhead=6, potential in-flight payment calls reach **180**. If the payment provider caps concurrency at 100, you must:
 
-- Hạn chế per-Pod permits (ví dụ **3** với 30 Pods → 90).
-- Hoặc dùng global admission/limit ở gateway hoặc dependency layer.
-- Hoặc tách payment workload thành một service có scale policy/quota khác.
-- Đặt overload behavior rõ: fail fast 503/PENDING, không queue vô hạn.
+- Reduce per-Pod permits (for example **3** across 30 Pods → 90).
+- Or apply global admission/limits at the gateway or dependency layer.
+- Or split payment workloads into a separate service with distinct scaling policies/quotas.
+- Define crisp overload behavior: fail fast 503/PENDING rather than unbounded queuing.
 
-**HPA tăng Pod không giải quyết một dependency đang timeout** nếu bottleneck là RDS hoặc third-party service. Nó có thể nhân số retries và kết nối.
+**Scaling Pods via HPA will not fix a timing-out dependency** if the bottleneck is RDS or a third-party service. It can multiply retries and connections.
 
-### 11.6. ALB/MSE Gateway và request buffering
+### 11.6. ALB/MSE Gateway and Request Buffering
 
-Một số gateway/proxy có thể buffer hoặc retry requests theo route policy. Với large request bodies/uploads:
+Some gateways/proxies buffer or retry requests per route policy. For large bodies/uploads:
 
-- Không retry POST có body lớn nếu backend đã nhận một phần dữ liệu mà không có idempotency.
-- Không dùng synchronous 60-second API cho công việc có thể chạy 10 phút; trả 202 với **durable job ID** nếu business cho phép.
-- Với streaming/WebSocket/gRPC, áp dụng deadline/cancel đúng protocol, không sao chép REST readTimeout máy móc.
-- Tính **ingress queue wait** và **upstream retries** trong user-visible p99, không chỉ backend execution time.
+- Do not retry large POST bodies if the backend already received partial data without idempotency.
+- Do not use synchronous 60-second APIs for work taking 10 minutes; return 202 with a **durable job ID** if business rules allow.
+- For streaming/WebSocket/gRPC, apply protocol-appropriate deadlines/cancellations instead of copying REST readTimeouts.
+- Count **ingress queue wait** and **upstream retries** inside user-visible p99, not only backend execution time.
 
-### 11.7. Tách critical và non-critical dependencies
+### 11.7. Separating Critical and Non-Critical Dependencies
 
-Không gộp tất cả external services vào một bulkhead:
+Do not lump all external services into one bulkhead:
 
 ~~~text
 Critical:
@@ -1277,44 +1277,44 @@ Optional:
   analytics -> Kafka/RocketMQ; backlog tolerated within retention
 ~~~
 
-**Permits là con số giả định**, cần benchmark trên workload thực. Quan trọng là **mỗi failure domain có capacity và fallback riêng**, tránh email API chậm chiếm hết slots xử lý checkout.
+**Permits are illustrative placeholders** requiring workload benchmarks. Crucially, **each failure domain has its own capacity and fallback**, keeping a slow email API from exhausting checkout slots.
 
-## 12. Observability: từ user request đến từng attempt
+## 12. Observability: From User Request to Every Attempt
 
-### 12.1. Dashboard phải ghép nhiều loại thời gian và kết quả
+### 12.1. Dashboards Must Combine Timings and Outcomes
 
-| Metric | Đơn vị | Tại sao cần |
+| Metric | Unit | Why it is needed |
 | --- | --- | --- |
-| **End-to-end latency p95/p99** | ms | Từ Gateway/ingress tới response cho user |
-| **Downstream attempt duration** | ms | Từng HTTP attempt tới service đích |
-| **Backoff/queue wait duration** | ms | Thời gian không xử lý nhưng vẫn tiêu deadline |
-| **Connection acquisition duration** | ms | Pool có bị cạn không |
-| **Total attempts per logical request** | lần | Phát hiện retry amplification |
-| **Retry rate per operation** | retries/s hoặc % | Đo workload ẩn tăng thêm |
-| **Circuit breaker state/opens** | state/count | Phát hiện fail-fast và recovery |
-| **Bulkhead available permits/rejected** | count, rate | Phát hiện isolation limit |
+| **End-to-end latency p95/p99** | ms | From Gateway/ingress to user response |
+| **Downstream attempt duration** | ms | Individual HTTP attempts to target service |
+| **Backoff/queue wait duration** | ms | Non-working time still burning deadline |
+| **Connection acquisition duration** | ms | Detects pool exhaustion |
+| **Total attempts per logical request** | count | Detects retry amplification |
+| **Retry rate per operation** | retries/s or % | Measures hidden added workload |
+| **Circuit breaker state/opens** | state/count | Tracks fast-fail and recovery |
+| **Bulkhead available permits/rejected** | count, rate | Reveals isolation limits hit |
 | **Rate limiter rejected** | count, rate | Quota/load shedding |
-| **HTTP 429/502/503/504 by route** | rate/% | Phân biệt overload/gateway/timeouts |
-| **RDS/Tair/OSS/downstream p95/CPU** | ms,% | Xác định bottleneck gốc |
-| **Idempotency duplicate/conflict outcomes** | count | Business correctness |
+| **HTTP 429/502/503/504 by route** | rate/% | Separates overload, gateway, and timeout faults |
+| **RDS/Tair/OSS/downstream p95/CPU** | ms, % | Pinpoints root bottlenecks |
+| **Idempotency duplicate/conflict outcomes** | count | Verifies business correctness |
 
-**Metric “retry success” cao không nhất thiết tốt**. Nếu 70% requests phải retry để thành công, underlying service đang có lỗi nghiêm trọng và bill/capacity có thể tăng.
+**High "retry success" is not inherently healthy.** If 70% of requests need retries to succeed, the underlying service has a severe fault and cost/capacity usage rises.
 
-### 12.2. ARMS/SLS/CloudMonitor và MSE policy metrics
+### 12.2. ARMS/SLS/CloudMonitor and MSE Policy Metrics
 
-Khi dùng Alibaba Cloud:
+On Alibaba Cloud:
 
-- **ARMS** theo dõi service maps, distributed traces, dependency p95/p99, exceptions và thread profiles theo mức tích hợp.
-- **SLS** thu structured logs với traceId, service/instance, operation, attempt number, error category và deadline remaining.
-- **CloudMonitor** cho ALB/MSE Gateway/ECS/ACK/RDS resource metrics và alerting tương ứng.
-- **MSE Governance console** có interface details: QPS, RT, concurrency, circuit/isolation rules khi đã onboard.
-- **Sentinel Dashboard/Resilience4j Micrometer/Actuator** có metrics riêng; cần đối chiếu route/resource names và tags để hiểu ai từ chối.
+- **ARMS** provides service maps, distributed traces, dependency p95/p99, exceptions, and thread profiles per integration level.
+- **SLS** collects structured logs with traceId, service/instance, operation, attempt number, error category, and remaining deadline.
+- **CloudMonitor** reports ALB/MSE Gateway/ECS/ACK/RDS resource metrics and alerts.
+- **MSE Governance console** surfaces interface details: QPS, RT, concurrency, circuit/isolation rules when onboarded.
+- **Sentinel Dashboard / Resilience4j Micrometer / Actuator** expose their own metrics; correlate route/resource names and tags to see which layer rejected calls.
 
-Không giả định một dashboard tự kết nối tất cả nguồn. **Nacos service registry state** là membership, không chứng minh HTTP success. Cần điều tra cả network/data plane và business outcomes.
+Never assume a single dashboard correlates every source automatically. **Nacos service registry state** indicates membership, not HTTP success. Investigate both network/data plane signals and business outcomes.
 
-### 12.3. Trace mỗi attempt mà không log secrets
+### 12.3. Tracing Every Attempt Without Logging Secrets
 
-Ví dụ structured log minh họa:
+Illustrative structured log:
 
 ~~~json
 {
@@ -1336,9 +1336,9 @@ Ví dụ structured log minh họa:
 }
 ~~~
 
-Đây là **log giả lập**, không phải output mặc định của ARMS/Resilience4j/MSE. Không log Authorization, Cookie, DB password, thông tin thẻ hoặc raw personal payload. Tags nên có **low cardinality**; dùng traceId/spanId cho correlation, không đưa từng orderId vào metric tag.
+This is a **synthetic log**, not default output from ARMS, Resilience4j, or MSE. Never log Authorization headers, Cookies, DB passwords, card details, or raw personal payloads. Keep metric tags **low-cardinality**; use traceId/spanId for correlation rather than putting individual orderIds into metric tags.
 
-### 12.4. Phân biệt 504 từ Gateway và timeout từ client
+### 12.4. Distinguishing Gateway 504 from Client Timeouts
 
 ~~~mermaid
 sequenceDiagram
@@ -1354,24 +1354,24 @@ sequenceDiagram
     Note over O,P: O may still wait/call P
 ~~~
 
-Đây là **policy mismatch**. Không có nghĩa caller đã hủy hoặc backend transaction rollback. Chỉnh internal total deadline **nhỏ hơn outer timeout có margin**, propagate cancellation nếu API hỗ trợ, và cấu hình transport timeouts.
+This is a **policy mismatch**. It does not mean the caller cancelled work or that backend transactions rolled back. Keep internal total deadlines **smaller than outer timeouts with safety margin**, propagate cancellation where supported, and set transport timeouts.
 
-### 12.5. Phân biệt bulkhead saturation với circuit open
+### 12.5. Distinguishing Bulkhead Saturation from an Open Circuit
 
-| Quan sát | Nhiều khả năng | Ưu tiên |
+| Observation | Likely cause | Priority |
 | --- | --- | --- |
-| Bulkhead rejected tăng, circuit CLOSED, CPU/DB cao | Capacity contention | Giảm concurrency, profile downstream |
-| Circuit OPEN, network calls giảm | Dependency lỗi/slow ratio | Điều tra root cause, không bypass breaker |
-| Retry attempts cao, success thấp | Retry storm | Giảm retries, backoff, restore target |
-| Gateway 504 nhưng backend logs success | Outer timeout ngắn/ambiguous commit | Deadline alignment, idempotency |
-| Feign connect timeout, Nacos list bình thường | SG/VPC/Pod IP/TLS/network | Kiểm tra direct connectivity |
-| Feign read timeout, RDS locks cao | Backend processing/DB | SQL/index, lock contention, capacity |
-| Payment capture duplicates | Retry unsafe/idempotency bug | Stop retries, reconcile ledger |
-| HPA tăng Pods nhưng 503 tăng | Shared downstream bão hòa | Global limit/capacity, scale-in có kiểm soát |
+| Bulkhead rejected rises, circuit CLOSED, high CPU/DB | Capacity contention | Reduce concurrency, profile downstream |
+| Circuit OPEN, downstream calls drop | High error/slow ratio | Investigate root cause, do not bypass breaker |
+| High retry attempts, low success | Retry storm | Reduce retries, apply backoff, restore target |
+| Gateway 504 while backend logs success | Outer timeout too short / ambiguous commit | Align deadlines, enforce idempotency |
+| Feign connect timeout, Nacos list normal | SG/VPC/Pod IP/TLS/network | Verify direct connectivity |
+| Feign read timeout, high RDS locks | Slow backend processing/DB | Tune SQL/indexes, lock contention, capacity |
+| Duplicate payment captures | Unsafe retries / idempotency bug | Halt retries, reconcile ledger |
+| HPA adds Pods while 503 rises | Shared downstream saturated | Enforce global limits/capacity, controlled scale-in |
 
-### 12.6. SLO và alert matrix
+### 12.6. SLOs and Alert Matrix
 
-Đặt SLO theo **business endpoint**:
+Define SLOs per **business endpoint**:
 
 ~~~text
 quote GET:
@@ -1385,36 +1385,36 @@ checkout POST:
   99% initial response within 1500 ms (success or explicit pending)
 ~~~
 
-**Con số là lab targets, không phải Alibaba Cloud SLA.** Đo cả failure responses, phân tách latency và availability: trả 503 trong 2 ms không đồng nghĩa SLO thành công.
+**Values are lab targets, not Alibaba Cloud SLAs.** Measure failure responses as well, separating latency from availability: returning 503 in 2 ms does not count as meeting availability SLOs.
 
-| Trigger ví dụ | Owner | Điều cần làm |
+| Example trigger | Owner | Action required |
 | --- | --- | --- |
-| End-to-end p99 > 1,5 s trong 10 phút | App/SRE | Trace critical path + deadline |
-| Retry ratio > 20% trong 5 phút | App | Tìm target lỗi, giảm amplification |
-| Bulkhead rejection > 5% cho payment | Payment owner | Check capacity, queue/retry, PENDING |
-| Circuit OPEN liên tục trên pricing | Pricing team | Root cause + recovery probe |
-| HTTP 504 gateway tăng | Platform/app | Route timeout vs backend |
-| Accepted payment nhưng status UNKNOWN lâu | Business/on-call | Reconcile external provider |
-| Hikari pending tăng > baseline | DBA/app | SQL/connection budget |
-| MSE governance rule bất ngờ active | Platform | Kiểm tra change/audit |
+| End-to-end p99 > 1.5 s for 10 min | App/SRE | Trace critical path + deadlines |
+| Retry ratio > 20% for 5 min | App | Find failing target, curb amplification |
+| Payment bulkhead rejection > 5% | Payment owner | Check capacity, queue/retry, PENDING state |
+| Pricing circuit stuck OPEN | Pricing team | Root cause + recovery probe |
+| Gateway HTTP 504 surge | Platform/app | Compare route timeout vs backend |
+| Accepted payment stuck UNKNOWN | Business/on-call | Reconcile with external provider |
+| Hikari pending rises above baseline | DBA/app | Review SQL/connection budgets |
+| MSE governance rule unexpectedly active | Platform | Audit config changes |
 
-Các ngưỡng minh họa, phải điều chỉnh theo SLO production; alert cần window, owner, severity và runbook, tránh tạo page storm vì circuit OPEN vài giây khi downstream đang tự hồi phục.
+Thresholds are illustrative and must be tuned to production SLOs; alerts need evaluation windows, owners, severities, and runbooks to avoid paging storms over brief self-healing OPEN states.
 
-## 13. Bảo mật, phân quyền và chi phí khi áp resiliency
+## 13. Security, Authorization, and Cost When Applying Resiliency
 
-### 13.1. Retry có thể nhân chi phí và bề mặt tấn công
+### 13.1. Retries Multiply Cost and Attack Surface
 
-Một request thường xuyên retry không chỉ tăng HTTP traffic mà còn:
+Heavy retrying does not only increase HTTP traffic; it also:
 
-- Tăng RDS QPS/IOPS, locks và Hikari acquisition time.
-- Tăng Tair operations và cache misses/stampede.
-- Tăng OSS GET/PUT và network egress.
-- Tăng Function Compute invocations hoặc third-party SaaS calls.
-- Tăng ARMS tracing spans, SLS log ingestion và retained bytes.
-- Làm MSE Gateway/backend connections cao hơn, tốn CPU và network.
-- Có thể làm cạn quota của payment/email provider, gây account throttling.
+- Increases RDS QPS/IOPS, locks, and Hikari acquisition times.
+- Increases Tair operations and cache misses/stampedes.
+- Increases OSS GET/PUT requests and network egress.
+- Increases Function Compute invocations or third-party SaaS API calls.
+- Increases ARMS trace spans, SLS log ingestion, and retained bytes.
+- Raises MSE Gateway/backend connections, CPU, and network spend.
+- Can exhaust payment/email provider quotas and trigger throttling.
 
-Mô hình chi phí tương đối:
+Relative cost model:
 
 \[
 C_{\mathrm{effective}}
@@ -1424,104 +1424,104 @@ C_{\mathrm{effective}}
 + C_{\mathrm{incident/reconciliation}}.
 \]
 
-Nếu logical rate \(R=1{,}000\) req/s và average attempts **1,4**, downstream nhận khoảng **1.400 attempts/s** thay vì 1.000. **Đây là phép tính tải**, không phải bảng giá Alibaba Cloud. Billing thực phụ thuộc service/edition/Region và kích thước payload.
+With logical rate \(R=1{,}000\) req/s and average attempts **1.4**, downstream handles roughly **1,400 attempts/s** instead of 1,000. **This is a load calculation**, not an Alibaba Cloud price sheet. Actual billing depends on service, edition, Region, and payload size.
 
-### 13.2. MSE Governance và Gateway là các sản phẩm có điều kiện
+### 13.2. MSE Governance and Gateway Come With Product Requirements
 
-- **MSE Cloud-native Gateway** có route timeout/retry policies, billing riêng theo instance/edition và traffic.
-- **MSE Microservices Governance** cần onboarding cho ACK/ECS/ACS apps và edition/tính năng đủ điều kiện; không tự có khi chỉ mua MSE Nacos.
-- **Sentinel tự quản lý** có chi phí vận hành Dashboard/dynamic datasource, dù library không thu managed governance charge.
-- **Resilience4j** là thư viện trong application, nhưng dùng threadpool lớn/retries/logs vẫn tăng cloud resource usage.
+- **MSE Cloud-native Gateway** offers route timeout/retry policies with separate billing by instance/edition and traffic.
+- **MSE Microservices Governance** requires onboarding ACK/ECS/ACS apps and eligible editions/features; purchasing MSE Nacos alone does not include it.
+- **Self-managed Sentinel** incurs Dashboard/dynamic datasource operational costs despite no managed governance license fee.
+- **Resilience4j** runs in-app, yet oversized thread pools, retries, and verbose logging increase cloud resource consumption.
 
-Khi làm lab, không tạo mới MSE Enterprise instance hay nâng edition chỉ để chứng minh một bulkhead; có thể dùng Resilience4j local với Spring Boot và mô phỏng settings MSE trên giấy.
+In labs, do not provision a new MSE Enterprise instance or upgrade editions solely to demonstrate a bulkhead; use local Resilience4j in Spring Boot and model MSE settings on paper.
 
-### 13.3. Ram role, network access và secrets
+### 13.3. RAM Roles, Network Access, and Secrets
 
-| Thành phần | Phân quyền/cấu hình cần | Không nên làm |
+| Component | Required permissions/config | Avoid |
 | --- | --- | --- |
-| ACK/ECS app | RAM role theo workload, VPC/SG least privilege | Dùng root AccessKey trong application.yml |
-| MSE Nacos registry | Namespace/group auth, private endpoint | Public registry không bảo vệ |
-| MSE Gateway config | Phân quyền operator đổi route/retry/timeout | Cho mọi dev sửa payment retry policy |
-| MSE Governance | Operator quyền sửa flow/circuit/isolation rules | Trộn policies không audit |
-| Payment provider | Short-lived secrets/approved KMS/Secrets Manager | Log token/card number |
-| SLS/ARMS logs | Redaction, access control, retention | Log full request bodies chứa PII |
-| RDS | Least-privileged DB user, unique constraints | Mở network 0.0.0.0/0 cho “test” |
+| ACK/ECS app | Workload RAM role, least-privilege VPC/SG | Root AccessKey in application.yml |
+| MSE Nacos registry | Namespace/group auth, private endpoint | Unprotected public registry |
+| MSE Gateway config | Operator permissions for route/retry/timeout edits | Letting everyone alter payment retry policies |
+| MSE Governance | Operator rights for flow/circuit/isolation rules | Unaudited rule mixing |
+| Payment provider | Short-lived secrets / approved KMS/Secrets Manager | Logging tokens/card numbers |
+| SLS/ARMS logs | Redaction, access control, retention | Logging full bodies containing PII |
+| RDS | Least-privileged DB user, unique constraints | Opening 0.0.0.0/0 for "testing" |
 
-**Retry không được bỏ qua authentication**. Không retry HTTP 401/403 bằng cách tắt TLS verification hoặc fallback sang public endpoint. Nếu một credential sắp hết hạn, sửa refresh/token flow đúng, không nhân attempts sang API bị từ chối.
+**Retries must never bypass authentication.** Never retry HTTP 401/403 by disabling TLS verification or falling back to a public endpoint. Fix expired credentials via proper token refresh rather than multiplying rejected calls.
 
-### 13.4. Header deadline và idempotency: chống giả mạo
+### 13.4. Deadline and Idempotency Headers: Anti-Spoofing
 
-Một client bên ngoài có thể gửi:
+An external client might send:
 
 ~~~text
 X-Request-Deadline-Ms: 999999999999
 X-Idempotency-Key: attacker-controlled
 ~~~
 
-Không tin rằng client header hợp lệ:
+Never trust unvalidated client headers:
 
-1. Gateway **clamp deadline** tới maximum server policy và sinh internal correlation ID.
-2. Deadline header có thể truyền qua mạng nội bộ nhưng phải xử lý clock skew và validation.
-3. Idempotency key cần **scope theo authenticated principal/tenant + operation** để không hai người dùng có thể chiếm cùng key.
-4. Lưu key và business outcome bền trong RDS hoặc provider-supported idempotency store.
-5. Đặt TTL/retention phù hợp payment settlement và audit; không xóa quá sớm làm replay sau nhiều ngày lại tạo charge mới.
-6. Không log key kèm token/PII hoặc biến nó thành chứng chỉ ủy quyền.
+1. Gateway must **clamp deadlines** to max server policy and generate an internal correlation ID.
+2. Propagating deadlines internally requires accounting for clock skew and input validation.
+3. Scope idempotency keys by **authenticated principal/tenant + operation** so two users cannot collide on or hijack the same key.
+4. Persist keys and business outcomes durably in RDS or a provider-backed idempotency store.
+5. Size TTL/retention for payment settlement and audit windows; expiring too early allows delayed replays to trigger duplicate charges.
+6. Never log keys alongside tokens/PII or treat them as authorization proof.
 
-### 13.5. Bulkhead không thay quota theo tenant
+### 13.5. Bulkheads Do Not Replace Per-Tenant Quotas
 
-Semaphore 20 permits có thể bị một tenant chiếm hết, làm các tenant khác cùng bị từ chối. Với multi-tenant SaaS:
+A 20-permit semaphore can be monopolized by one noisy tenant, starving all others. For multi-tenant SaaS:
 
-- Rate limit/quotas ở Gateway theo **authenticated identity**.
-- Fair queueing/priority cho critical operations.
-- Pool isolation theo downstream hoặc tenant tier nếu workload cho phép.
-- Không tạo metric tags per tenant nếu hàng triệu tenants gây high cardinality; dùng log sampling và aggregate groups.
-- Hạn chế burst và backoff clients có Retry-After.
+- Apply rate limits/quotas at the Gateway keyed by **authenticated identity**.
+- Use fair queueing or priority lanes for critical operations.
+- Isolate pools per downstream or tenant tier where workload justifies it.
+- Avoid per-tenant metric tags across millions of tenants to prevent high cardinality; use log sampling and aggregated tiers.
+- Curb bursts and enforce Retry-After backoff on abusive clients.
 
-### 13.6. Change management cho resiliency rules
+### 13.6. Change Management for Resiliency Rules
 
-Trước khi đổi timeout/retry/bulkhead trên production:
+Before changing timeouts, retries, or bulkheads in production:
 
-1. Ghi **owner**, affected routes/services, version/edition, current/pending rules.
-2. Ghi business impact (403/429/503/504, payment idempotency).
-3. Có **canary target**, baseline p95/p99, success/attempt rates và load model.
-4. Đổi từng policy nhỏ; không đồng thời tăng timeout, retries và maxReplicas.
-5. Quan sát ARMS traces, MSE rules và logs từ caller/callee.
-6. Có rollback rule, deadline và tiêu chí No-Go.
-7. Audit hoạt động control-plane bằng ActionTrail/MSE logs theo khả năng sản phẩm.
-8. Sau rollout kiểm tra **effective rules** chứ không chỉ YAML trong Git.
+1. Document **owner**, affected routes/services, versions/editions, and current vs. pending rules.
+2. Document business impact (403/429/503/504, payment idempotency).
+3. Establish a **canary target**, baseline p95/p99, success/attempt rates, and load profile.
+4. Roll out small, isolated changes; do not raise timeouts, retries, and maxReplicas simultaneously.
+5. Watch ARMS traces, MSE rules, and logs on both caller and callee.
+6. Define rollback rules, cutoff time, and No-Go criteria.
+7. Audit control-plane edits via ActionTrail/MSE logs as supported.
+8. Verify **effective rules** post-rollout rather than trusting Git YAML alone.
 
-**Sửa timeout là thay đổi capacity**, vì mỗi request có thể giữ thread/connection lâu hơn. Tăng readTimeout 500 ms → 5 giây trong 500 req/s workload có thể làm in-flight tăng lớn theo Little's Law.
+**Changing a timeout is a capacity change**, since requests hold threads and connections longer. Raising readTimeout from 500 ms to 5 seconds at 500 req/s can expand in-flight concurrency dramatically per Little's Law.
 
-## 14. Runbook: xử lý timeout và retry storm trong production
+## 14. Runbook: Mitigating Timeouts and Retry Storms in Production
 
-### 14.1. Ưu tiên trước tiên là tính đúng đắn
+### 14.1. Correctness Comes First
 
-| Ưu tiên | Hành động | Vì sao |
+| Priority | Action | Rationale |
 | --- | --- | --- |
-| P0 | Xác định có duplicate payment/reserve không | Financial/data integrity |
-| P0 | Tắt unsafe retries nếu nghi gây side effects trùng | Giảm thiệt hại đang diễn ra |
-| P1 | Giữ RDS/provider trong ngưỡng capacity | Ngăn cascade |
-| P1 | Phân biệt Gateway/Feign timeout với target failure | Chọn đúng layer sửa |
-| P1 | Đo accepted vs completed logical requests | Tránh báo false recovery |
-| P2 | Cải thiện p99/throughput | Phục hồi SLO |
-| P2 | Giảm chi phí/extra attempts sau incident | Dọn cấu hình tạm |
+| P0 | Determine if duplicate payments/reservations occurred | Financial/data integrity |
+| P0 | Disable unsafe retries suspected of causing duplicate side effects | Stop ongoing harm |
+| P1 | Keep RDS/providers within safe capacity | Halt cascading failure |
+| P1 | Distinguish Gateway/Feign timeouts from target failures | Fix the right layer |
+| P1 | Track accepted vs. completed logical requests | Avoid false recovery signals |
+| P2 | Restore p99/throughput | Recover SLO |
+| P2 | Trim cost and extra attempts post-incident | Clean up temporary overrides |
 
-### 14.2. Quy trình 12 bước
+### 14.2. 12-Step Response Procedure
 
-1. **Khởi tạo incident:** thời điểm UTC, trace IDs, affected routes, error codes, deploy/change history.
-2. **Kiểm tra business correctness:** payment ledger, accepted orders, duplicate operation keys, ambiguous outcomes.
-3. **Đo request rate và attempts:** original requests/s, retry attempts/s, upstream retries, downstream requests/s.
-4. **Quan sát latency:** end-to-end p95/p99, per-attempt, queue wait và backoff.
-5. **Phân loại lỗi:** connect timeout, read timeout, Gateway 504, 429, BulkheadFullException, CallNotPermittedException.
-6. **Kiểm tra Nacos discovery/network:** service instances, group/namespace, IP:port routable, SG/VPC/CNI.
-7. **Kiểm tra downstream:** RDS locks/QPS, Tair errors, payment provider status/Retry-After.
-8. **Kiểm tra policy effective:** MSE Gateway retry/timeout, MSE Governance, Sentinel, Resilience4j, Feign configuration.
-9. **Mitigate có kiểm soát:** stop unsafe retries, throttle, tighten bulkheads, circuit open/fail-fast khi phù hợp; không tăng timeouts vội.
-10. **Khôi phục root cause:** sửa SQL/API/network/credentials hoặc provider capacity, stagger recovery.
-11. **Kiểm chứng:** p95/p99 và success rate cải thiện, attempts giảm, circuit HALF_OPEN→CLOSED, business ledger khớp.
-12. **Postmortem:** timeline, before/after config, SLO impact, cost delta, follow-up automated tests.
+1. **Open incident:** UTC timestamp, trace IDs, affected routes, error codes, recent deploys/changes.
+2. **Verify business correctness:** payment ledger, accepted orders, duplicate operation keys, ambiguous outcomes.
+3. **Measure request rates and attempts:** original requests/s, retry attempts/s, upstream retries, downstream requests/s.
+4. **Inspect latencies:** end-to-end p95/p99, per-attempt, queue wait, and backoff.
+5. **Classify failures:** connect timeouts, read timeouts, Gateway 504, 429, BulkheadFullException, CallNotPermittedException.
+6. **Check Nacos discovery/network:** service instances, group/namespace, routable IP:port, SG/VPC/CNI.
+7. **Inspect downstream health:** RDS locks/QPS, Tair errors, payment provider status/Retry-After.
+8. **Verify effective policies:** MSE Gateway retry/timeout, MSE Governance, Sentinel, Resilience4j, Feign settings.
+9. **Mitigate safely:** halt unsafe retries, throttle, tighten bulkheads, fail fast/open circuits where helpful; resist raising timeouts hastily.
+10. **Fix root cause:** resolve SQL/API/network/credentials or provider capacity, and stagger recovery.
+11. **Validate:** p95/p99 and success rate recover, attempts drop, circuits move HALF_OPEN→CLOSED, business ledger reconciles.
+12. **Postmortem:** timeline, before/after configs, SLO impact, cost delta, automated regression tests.
 
-### 14.3. Cây quyết định troubleshooting
+### 14.3. Troubleshooting Decision Tree
 
 ~~~mermaid
 flowchart TD
@@ -1543,63 +1543,63 @@ flowchart TD
     L --> M
 ~~~
 
-### 14.4. Bảng triệu chứng và hành động
+### 14.4. Symptom and Action Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Phản ứng ưu tiên |
+| Symptom | Possible cause | Priority response |
 | --- | --- | --- |
-| Gateway 504 sau 800 ms, Feign timeout 1.200 ms | Outer deadline < inner | Căn chỉnh budgets, giảm retries |
-| Gateway 5xx tăng sau bật retry | Retry loop nhân requests | Count attempts, disable effective retries theo policy |
-| Tắt custom Gateway retry vẫn thấy retries | Internal default policy | Xem docs Gateway, cấu hình retry times=0 nếu supported, test |
-| HTTP 429/Retry-After | Provider rate limited | Respect backoff; fail fast khi deadline không đủ |
-| BulkheadFullException tăng | Dependency pool quá ít hoặc downstream chậm | Check per-Pod permits, queue/latency, RDS |
-| Circuit OPEN liên tục | Error/slow ratio cao, recovery fail | Profile target; chỉ probe có hạn |
-| Sentinel block nhiều, Feign healthy | Flow rule quá thấp/đột ngột | Review effective rule, owner, traffic |
-| Timeout sau call có payment CAPTURED | Ambiguous commit | Idempotency/status lookup, không retry mù |
-| Nacos service list có nhưng connect timeout | Bad Pod IP/SG/network | Direct endpoint testing |
-| OpenFeign UnknownHostException | Thiếu LB, logical host bị resolve DNS | LoadBalancer starter, config |
-| Thread pool saturated, CPU thấp | Blocking IO/long timeouts | Short deadlines, bounded bulkheads |
-| RDS max connections | Quá nhiều Pods×Hikari pools | Global budget, SQL/capacity |
-| HPA tăng Pods và errors xấu hơn | Shared target bottleneck | Stop oscillation, quota/ramp |
-| TimeLimiter fired nhưng backend vẫn ghi | Logical cancel không physical cancel | Transport timeout + status query |
-| Fallback báo PAID giả | Incorrect business mapping | Stop fallback, reconcile accepted transactions |
+| Gateway 504 at 800 ms, Feign timeout 1,200 ms | Outer deadline < inner timeout | Align budgets, reduce retries |
+| Gateway 5xx spikes after enabling retry | Retry loop multiplies requests | Count attempts, disable effective retries per policy |
+| Custom Gateway retry disabled yet retries continue | Internal default policy active | Check Gateway docs, set retry times=0 if supported, test |
+| HTTP 429/Retry-After | Provider rate-limited | Honor backoff; fail fast if insufficient deadline |
+| BulkheadFullException spikes | Pool undersized or slow downstream | Check per-Pod permits, queue/latency, RDS |
+| Circuit stays OPEN | High error/slow ratio, failing probes | Profile target; allow limited probes only |
+| Heavy Sentinel blocks while Feign is healthy | Flow rule too low or changed abruptly | Review effective rules, owner, traffic |
+| Timeout on call whose payment already CAPTURED | Ambiguous commit | Idempotency/status lookup, never blind retry |
+| Nacos lists instances yet connect times out | Stale Pod IP/SG/network issue | Direct endpoint connectivity test |
+| OpenFeign UnknownHostException | Missing LB, logical name sent to DNS | Verify LoadBalancer starter and config |
+| Saturated thread pool, low CPU | Blocking I/O / excessive timeouts | Shorten deadlines, bound bulkheads |
+| RDS max connections reached | Excessive Pods × Hikari pools | Enforce global budget, fix SQL/capacity |
+| HPA adds Pods and errors worsen | Shared bottleneck saturated | Stop scaling oscillation, apply quotas/ramp |
+| TimeLimiter triggers yet backend still writes | Logical cancel != physical cancel | Enforce transport timeouts + status queries |
+| Fallback reports fake PAID | Broken business mapping | Remove unsafe fallback, reconcile accepted txns |
 
-### 14.5. Khôi phục sau khi một circuit breaker OPEN
+### 14.5. Recovering After a Circuit Breaker Opens
 
-- Xác minh target **đã khỏe thật** bằng direct endpoint/metrics, không chỉ chờ cooldown.
-- HALF_OPEN cho số probe requests hữu hạn; không ép open→closed bằng cách bỏ metrics.
-- Nếu target còn nóng, tăng load có thể khiến OPEN lại ngay; giữ ramp-up/gradual recovery.
-- Chỉ tăng bulkhead permits/Pod khi downstream capacity và maxReplicas tính ra an toàn.
-- Kiểm tra rate limiter hoặc gateway vẫn chặn requests dù breaker CLOSED.
-- Chạy business reconciliation nếu trước đó có timeouts trên mutations.
+- Confirm the target is **genuinely healthy** via direct endpoint checks/metrics, not merely cooldown expiration.
+- Allow HALF_OPEN's bounded probes rather than forcing open→closed or clearing metrics.
+- If the target is still cold or hot-looped, sudden traffic can trip OPEN immediately; ramp up gradually.
+- Increase per-Pod permits only when downstream capacity and maxReplicas math remain safe.
+- Verify whether rate limiters or gateways are still throttling after the circuit returns to CLOSED.
+- Run business reconciliation if mutation timeouts occurred during the outage.
 
-### 14.6. Khi nào tắt retries hoàn toàn?
+### 14.6. When to Disable Retries Completely
 
-Tạm tắt retries khi:
+Temporarily turn off retries when:
 
-- Provider đang bão hòa và attempts thêm chủ yếu làm tăng lỗi.
-- Lỗi 401/403/400 deterministic, bug schema hoặc mã lỗi permanent.
-- Payment outcome unknown và không có idempotency/status-query contract.
-- Deadline không đủ cho attempt tiếp theo.
-- Retry storm đã kích hoạt circuit/rate limits.
+- The provider is saturated and extra attempts mostly amplify failures.
+- Failures are deterministic 401/403/400, schema bugs, or permanent error codes.
+- Payment outcome is unknown and no idempotency/status-query contract exists.
+- Remaining deadline cannot cover another attempt.
+- A retry storm is already tripping circuits or rate limits.
 
-**Tắt retries ở đúng tầng**. Với MSE Gateway, disable custom policy có thể kích hoạt internal default retries; xác nhận via tracing và cấu hình được sản phẩm hỗ trợ.
+**Disable retries at the right layer.** In MSE Gateway, disabling a custom rule may fall back to internal default retries; confirm via tracing and product-supported settings.
 
-### 14.7. Khi nào nên tách sang asynchronous workflow?
+### 14.7. When to Offload to an Asynchronous Workflow
 
-Chọn outbox/RocketMQ/Function Compute asynchronous workflow khi:
+Prefer an outbox/RocketMQ/Function Compute asynchronous workflow when:
 
-- Tác vụ cần vài phút, vượt HTTP request budget hợp lý.
-- Có retry/backoff dài hoặc API provider thường trả 429.
-- Business có thể trả trạng thái **PENDING** và cho user tra job/result sau.
-- Cần replay có kiểm soát, DLQ và idempotency.
+- Work takes minutes, exceeding reasonable HTTP request budgets.
+- Long retries/backoffs are needed or upstream APIs frequently return 429.
+- Business semantics permit returning **PENDING** and letting users poll job status later.
+- Controlled replay, DLQ handling, and idempotency are required.
 
-**Không trả 202 chỉ vì đã đặt job vào queue trong RAM của Pod.** Phải durable commit vào RDS/outbox hoặc broker có publish ACK bền trước khi xác nhận accepted.
+**Never return 202 merely because a job was pushed to an in-memory queue inside a Pod.** Durably commit to RDS/outbox or obtain a persistent broker publish ACK before confirming acceptance.
 
-## 15. Case study: payment-service chậm làm checkout bị lỗi hàng loạt
+## 15. Case Study: Slow payment-service Causes Cascading Checkout Failures
 
-### 15.1. Tình huống giả định
+### 15.1. Hypothetical Scenario
 
-Một shop dùng Spring Cloud Alibaba/Nacos trong VPC Alibaba Cloud:
+A shop runs Spring Cloud Alibaba/Nacos inside an Alibaba Cloud VPC:
 
 ~~~text
 ALB → MSE Gateway → order-service (ACK, 12 Pods)
@@ -1618,73 +1618,73 @@ Order retries:          2 extra attempts
 Payment retries:        1 extra attempt
 ~~~
 
-**Các số là tình huống học tập**, không phải benchmark hay cấu hình mặc định Alibaba Cloud. Case này cố ý dùng các timeout/retries sai để phân tích hậu quả.
+**Numbers define an educational scenario**, not a benchmark or Alibaba Cloud default config. This case intentionally misconfigures timeouts and retries to examine consequences.
 
-### 15.2. Vì sao hệ thống bị sập dù ACK còn CPU?
+### 15.2. Why the System Collapsed Despite Idle ACK CPU
 
-Nếu các tầng đều retry tới giới hạn:
+If every tier retries to its maximum:
 
 \[
 N_{\mathrm{payment\ attempts,max}}
 = 3\times3\times2=18
 \]
 
-cho một logical checkout, bỏ qua các điều kiện thực tế cắt sớm. Với arrival **600 req/s**, upper bound attempt load có thể lên tới **10.800 payment requests/s**, dù client chỉ tạo 600 intents/s. Payment provider quá tải và còn nhiều attempts hết timeout sau Gateway đã trả 504.
+for one logical checkout, ignoring earlier short-circuits. At **600 req/s** arrivals, the upper bound attempt rate approaches **10,800 payment requests/s**, even though users only sent 600 checkout intents/s. The payment provider saturates, and many attempts time out after the Gateway already sent 504.
 
-**CPU order-service thấp** không chứng minh khỏe: threads đang block trên HTTP, connection acquisition và retries. Với ~5 giây latency, số in-flight ở downstream có thể tiến tới vài nghìn ngay cả khi throughput không cao, gây connection storms.
+**Low order-service CPU** does not mean health: threads are blocked waiting on HTTP, connection acquisition, and retries. At ~5 seconds latency, downstream concurrency can climb into the thousands even at modest throughput, causing connection storms.
 
-### 15.3. Số liệu vận hành giả lập
+### 15.3. Simulated Operational Metrics
 
-| Chỉ số | Trước sự cố | Trong sự cố |
+| Indicator | Before incident | During incident |
 | --- | --- | --- |
 | Logical checkout req/s | 600 | 600 |
-| HTTP upstream attempts/logical | 1,0 | 5,4 |
-| Payment provider latency p95 | 180 ms | 5.000 ms |
-| Gateway 504 | 0,1% | 22% |
-| order-service thread active | 30% | 98% |
-| Hikari pool pending | 0 | Cao |
-| Retry attempts/s | 30 | Hàng nghìn |
-| Payment confirmed duplicate events | 0 | Chưa xác định |
-| Nacos service provider count | Bình thường | Bình thường |
-| Circuit breaker | Chưa bật | N/A |
-| ARMS end-to-end p99 | 900 ms | >2 s/504 |
+| HTTP upstream attempts/logical | 1.0 | 5.4 |
+| Payment provider latency p95 | 180 ms | 5,000 ms |
+| Gateway 504 | 0.1% | 22% |
+| order-service active threads | 30% | 98% |
+| Hikari pool pending | 0 | High |
+| Retry attempts/s | 30 | Thousands |
+| Confirmed duplicate payment events | 0 | Undetermined |
+| Nacos provider instance count | Normal | Normal |
+| Circuit breaker | Disabled | N/A |
+| ARMS end-to-end p99 | 900 ms | >2 s / 504 |
 
-Nacos vẫn hiển thị mọi Pod healthy vì client heartbeat sống; **registry healthy không phải payment provider healthy**.
+Nacos still reports every Pod healthy because client heartbeats remain alive; **a healthy registry does not mean the payment provider is healthy**.
 
-### 15.4. Một biện pháp khắc phục sai
+### 15.4. An Incorrect Remediation
 
-Operator:
+An operator tries:
 
-1. Tăng Feign readTimeout từ **3 lên 10 giây**.
-2. Tăng order Pods từ **12 lên 60**.
-3. Tăng Retryer attempts lên **5**.
-4. Tăng Hikari maxPoolSize từ **20 lên 60**.
+1. Raising Feign `readTimeout` from **3 to 10 seconds**.
+2. Scaling order Pods from **12 to 60**.
+3. Increasing Retryer attempts to **5**.
+4. Increasing Hikari `maxPoolSize` from **20 to 60**.
 
-Hậu quả:
+Consequences:
 
-- Gateway route timeout vẫn **2 giây**, user vẫn thấy 504.
-- Các backend attempts tiếp tục chạy sau 504.
-- 60 Pods × 60 DB pool slots = **3.600 potential connections**, chưa kể services khác.
-- Retry có thể tạo nhiều payment capture attempts không rõ outcome.
-- Tăng CPU/compute/billing nhưng không nâng quota external payment provider.
+- Gateway route timeout stays at **2 seconds**, so users still get 504.
+- Backend attempts continue executing after 504 is returned.
+- 60 Pods × 60 DB pool slots = **3,600 potential connections**, excluding other services.
+- Extra retries risk multiple payment capture attempts with unknown outcomes.
+- Compute and cloud bills climb without expanding external payment provider quotas.
 
-**Không thể giải quyết lỗi upstream bằng cách tăng mọi ngưỡng vô điều kiện.**
+**Upstream failures cannot be solved by blindly raising every threshold.**
 
-### 15.5. Policy được sửa theo business semantics
+### 15.5. Policy Revised Around Business Semantics
 
-| Operation | Timeout/budget gợi ý | Retry | Bulkhead | Failure behavior |
+| Operation | Suggested timeout/budget | Retry | Bulkhead | Failure behavior |
 | --- | --- | --- | --- | --- |
-| GET pricing preview | 250 ms total | Max 1 retry 503, có jitter | 20 per Pod | Cache/DEGRADED khi được duyệt |
-| GET inventory availability | 300 ms total | Max 1 retry eligible GET | 15 per Pod | UNKNOWN |
-| POST inventory reserve | 500 ms total | Không blind retry; operation key | 8 per Pod | PENDING/status query |
-| POST payment capture | 650 ms total response | **0 blind retry** | 4 per Pod | UNKNOWN/PENDING, reconcile |
-| Gateway checkout route | ~1.2 s (ví dụ) | **0 theo verified effective config** | Gateway quota | 503/504 đúng |
+| GET pricing preview | 250 ms total | Max 1 retry on 503 with jitter | 20 per Pod | Approved cache/DEGRADED |
+| GET inventory availability | 300 ms total | Max 1 retry on eligible GET | 15 per Pod | UNKNOWN |
+| POST inventory reserve | 500 ms total | No blind retry; operation key | 8 per Pod | PENDING/status query |
+| POST payment capture | 650 ms total response | **0 blind retries** | 4 per Pod | UNKNOWN/PENDING, reconcile |
+| Gateway checkout route | ~1.2 s (example) | **0 per verified effective config** | Gateway quota | Explicit 503/504 |
 
-Các con số là **design sample**, không tự bảo đảm p99 dưới 1,2 giây. Phải đo overhead thực, payment provider có thể lâu hơn và business khi đó nên chuyển sang async PENDING workflow. Mọi flow phải có **durable accepted state** trước khi trả PENDING.
+These values are **design samples**, not a guarantee of p99 under 1.2 s. Measure real overhead; if the payment provider takes longer, move checkout to an async PENDING workflow backed by a **durable accepted state** before returning PENDING.
 
-### 15.6. Sự kiện payment outcome unknown
+### 15.6. Handling an Unknown Payment Outcome
 
-Giả sử operation **pay-order-105** đã được provider capture nhưng response từ payment-service bị reset:
+Suppose operation **pay-order-105** was captured by the provider, but the response from payment-service reset in flight:
 
 ~~~text
 Order API receives timeout.
@@ -1696,26 +1696,26 @@ Order transitions to PAID exactly once through RDS unique key/state checks.
 No new blind capture is sent.
 ~~~
 
-Nếu provider không có status query hoặc idempotency contract, cần quy trình đối soát theo giao dịch/statement và approval từ đội thanh toán. **Không xem timeout là rollback payment**.
+If the provider lacks a status-query API or idempotency contract, reconcile against settlement statements under payment-team approval. **Never interpret a timeout as a payment rollback.**
 
-### 15.7. Cách đánh giá phục hồi
+### 15.7. Evaluating Recovery
 
-Không kết luận incident đã hết chỉ vì Gateway 504 giảm. Cần:
+Do not declare an incident resolved solely because Gateway 504s dropped. Confirm:
 
-1. End-to-end checkout p95/p99 giảm và success rate cải thiện.
-2. Attempts per checkout gần **1**; retry storms không trở lại.
-3. Payment bulkhead rejects ở ngưỡng chấp nhận, unrelated endpoints vẫn phục vụ.
-4. External provider rate/latency ổn định.
-5. Từng ambiguous operation đã được reconcile.
-6. Không có confirmed duplicate successful captures.
-7. RDS Hikari pending và max connections trở về baseline.
-8. Circuit state ổn định; MSE/Sentinel effective rules khớp thiết kế.
-9. ACK resources/cost sau incident được giảm về mức hợp lý.
-10. Có follow-up load test và rollout guardrails.
+1. End-to-end checkout p95/p99 dropped and success rates recovered.
+2. Attempts per checkout sit near **1**; retry storms have not returned.
+3. Payment bulkhead rejections sit within acceptable limits, and unrelated endpoints serve normally.
+4. External provider rates and latencies stabilized.
+5. Every ambiguous operation has been reconciled.
+6. Zero confirmed duplicate successful captures occurred.
+7. RDS Hikari pending threads and max connections returned to baseline.
+8. Circuit states stabilized; effective MSE/Sentinel rules match design.
+9. ACK replicas and post-incident costs scaled back down sensibly.
+10. Follow-up load tests and rollout guardrails are planned/added.
 
-### 15.8. Một cách tính retry budget thực tế
+### 15.8. Practical Retry Budget Math
 
-Với quote GET, user budget 900 ms, dự phòng gateway/logic 200 ms → còn 700 ms:
+For quote GET with a 900 ms user budget and 200 ms reserved for gateway/logic, 700 ms remain:
 
 ~~~text
 Pricing attempt 1 timeout      250 ms
@@ -1725,22 +1725,22 @@ Total configured attempts      550 ms
 Remaining operation margin     150 ms
 ~~~
 
-Nếu attempt đầu mất 600 ms vì pool wait ngoài timeout tính toán, không còn budget cho retry thứ hai. Bởi vậy cần **operation deadline** và đo **queue acquisition time**, không chỉ cộng readTimeout theo giấy.
+If the first attempt consumed 600 ms waiting on an uncounted connection pool, zero budget remains for a retry. Enforce an **operation deadline** and measure **queue acquisition time**, rather than just adding `readTimeout` figures on paper.
 
-### 15.9. Bài học từ case study
+### 15.9. Lessons from the Case Study
 
-- Đặt **deadline budget trước**, rồi mới chọn retry policy.
-- Đặt **bulkhead per dependency** để payment chậm không chiếm hết request workers.
-- Retry chỉ khi có **độ tin cậy về idempotency/outcome** và budget.
-- **Gateway + application retries** phải có owner và tổng attempt cap.
-- **Nacos healthy** chỉ nói về membership, không nói database/payment provider khỏe.
-- **Metrics business** quyết định recovery thành công, không chỉ HTTP error giảm.
+- Set the **deadline budget first**, then design retry policies.
+- Place a **bulkhead per dependency** so slow payments cannot starve all request workers.
+- Retry only with verified **idempotency/outcome semantics** and remaining budget.
+- **Gateway + application retries** require one clear owner and a total attempt cap.
+- **Nacos health** reflects registry membership, not database or payment provider health.
+- **Business metrics** determine true recovery, not merely lower HTTP error counts.
 
-## 16. Bài thực hành: kiểm thử timeout, retry và bulkhead trên microservices lab
+## 16. Hands-On Lab: Testing Timeouts, Retries, and Bulkheads on Microservices
 
-**Môi trường được phép:** ECS/ACK/Nacos/MSE lab riêng thuộc quyền quản lý hoặc hoàn toàn local Spring Boot applications. Nếu không có cloud account/permission/budget, có thể nộp **bảng cấu hình và kết quả mô phỏng được ghi rõ là simulated**, không cần tạo MSE Enterprise instance.
+**Permitted environment:** An owned ECS/ACK/Nacos/MSE lab or purely local Spring Boot applications. Without a cloud account, permissions, or budget, submit **configuration tables and clearly labeled simulated results** without provisioning MSE Enterprise instances.
 
-### 16.1. Kiến trúc và điều kiện đầu vào
+### 16.1. Architecture and Prerequisites
 
 ~~~mermaid
 flowchart LR
@@ -1756,40 +1756,40 @@ flowchart LR
     ORD --> OBS["Actuator / ARMS / SLS metrics"]
 ~~~
 
-**Không kết nối cổng thanh toán thật**. payment-service trong lab chỉ mô phỏng accepted/unknown/duplicate states trên dữ liệu giả.
+**Do not connect a real payment gateway.** The lab payment-service simulates accepted/unknown/duplicate states strictly on synthetic data.
 
-| Thuộc tính | Giá trị ví dụ lab |
+| Property | Lab example value |
 | --- | --- |
 | Java / Spring Boot | Java 21 / Boot 3.5.0 |
 | Spring Cloud / Spring Cloud Alibaba | 2025.0.0 / 2025.0.0.0 |
-| Nacos server | Nacos 3.x tương thích |
+| Nacos server | Compatible Nacos 3.x |
 | Registry namespace/group | shop-lab / ORDER_PLATFORM |
 | Pricing mock | GET /api/prices/SKU-001 |
 | Inventory mock | GET /api/inventory/availability/SKU-001 |
-| Payment mock | POST /api/payment/capture với operation_key |
-| Gateway quote budget | 1.200 ms |
+| Payment mock | POST /api/payment/capture with operation_key |
+| Gateway quote budget | 1,200 ms |
 | Pricing total budget | 450 ms |
 | Inventory total budget | 350 ms |
-| Duplicate successful capture | 0 |
+| Duplicate successful captures | 0 |
 | Lab permits per Pod | Pricing 12, payment 4 |
 
-Mọi ngưỡng là **giả định học tập**, không phải Alibaba Cloud SLA. Không gửi synthetic load đến shared VPC/prod resources.
+All thresholds are **study assumptions**, not Alibaba Cloud SLAs. Never direct synthetic load at shared VPC or production resources.
 
-### 16.2. Nhiệm vụ A — Vẽ bảng deadline và retry ownership
+### 16.2. Task A — Map Deadlines and Retry Ownership
 
-| Hop | Outer deadline | Per-attempt timeout | Max attempts | Backoff | Ngữ nghĩa |
+| Hop | Outer deadline | Per-attempt timeout | Max attempts | Backoff | Semantics |
 | --- | --- | --- | --- | --- | --- |
-| Gateway → order | 1.200 ms | Gateway route 1.200 ms | 1 | 0 | Không retry mutation |
+| Gateway → order | 1,200 ms | Gateway route 1,200 ms | 1 | 0 | Never retry mutations |
 | order → pricing GET | 450 ms | 175 ms | 2 | 50 ms | Retry read-only 503 |
 | order → inventory GET | 350 ms | 300 ms | 1 | 0 | Strict budget |
-| order → payment POST | Do owner quyết định | 500 ms | 1 | 0 | Query outcome nếu timeout |
+| order → payment POST | Defined by owner | 500 ms | 1 | 0 | Query outcome on timeout |
 
-Pricing worst-case nominal: **175 + 50 + 175 = 400 ms**, còn 50 ms cho overhead. Điều này vẫn **không bao gồm đủ connection acquisition và DNS** nếu thư viện timeouts không tính chúng, nên cần đo wall-clock thực tế.
+Nominal pricing worst-case: **175 + 50 + 175 = 400 ms**, leaving 50 ms overhead. That still **excludes connection acquisition and DNS** if client timeouts do not cover them, so measure actual wall-clock latency.
 
-### 16.3. Nhiệm vụ B — Tạo mock downstream
+### 16.3. Task B — Build Downstream Mocks
 
 ~~~java
-// Spring Boot LAB ONLY; cần imports, package và DTO tương ứng.
+// Spring Boot LAB ONLY; supply imports, package, and matching DTOs.
 @RestController
 public class PricingMockController {
     @GetMapping("/api/prices/{sku}")
@@ -1798,7 +1798,7 @@ public class PricingMockController {
         @RequestParam(defaultValue = "ok") String mode
     ) throws InterruptedException {
         if ("slow".equals(mode)) {
-            Thread.sleep(600); // Chỉ mock, không dùng production.
+            Thread.sleep(600); // Mock only; never use in production.
         }
         if ("unavailable".equals(mode)) {
             return ResponseEntity.status(503)
@@ -1810,61 +1810,61 @@ public class PricingMockController {
 }
 ~~~
 
-Để Feign chọn mode, dùng headers/route test riêng hoặc test harness. Không expose **mode=slow** cho production users. Tạo mock inventory/payment tương tự nhưng không ghi vào DB hay provider thật.
+To switch modes from Feign, use dedicated test headers/routes or a test harness. Never expose **`mode=slow`** to production users. Create similar mocks for inventory and payment without touching real databases or providers.
 
-### 16.4. Nhiệm vụ C — Baseline khi không lỗi
+### 16.4. Task C — Healthy Baseline
 
-1. Start Nacos local/MSE lab được cấp quyền.
-2. Start mock pricing/inventory/payment và xác minh registration.
-3. Start order-service với Feign connect/readTimeout như mục 7.
-4. Gửi **50 GET quote requests** với concurrency giới hạn.
-5. Ghi p50/p95/p99 end-to-end và per-dependency attempt durations.
-6. Ghi attempts/logical, retry count, bulkhead active/available.
-7. Xác nhận không có 429/503/504 ngoài các test intentionally triggered.
+1. Start a local Nacos instance or authorized MSE lab.
+2. Start pricing/inventory/payment mocks and verify registration.
+3. Start order-service with Feign connect/readTimeouts from Section 7.
+4. Send **50 GET quote requests** with bounded concurrency.
+5. Record end-to-end p50/p95/p99 and per-dependency attempt durations.
+6. Record attempts/logical request, retry count, and bulkhead active/available permits.
+7. Confirm zero 429/503/504 responses aside from intentionally triggered tests.
 
 | Metric | Healthy baseline |
 | --- | --- |
 | Logical GET requests | 50 |
-| Total pricing attempts | Điền |
-| Retry ratio | Điền |
-| Success % | Điền |
-| End-to-end p95/p99 | Điền |
-| Bulkhead rejected | 0 kỳ vọng khi load nhỏ |
-| Circuit state | CLOSED kỳ vọng |
+| Total pricing attempts | Fill in |
+| Retry ratio | Fill in |
+| Success % | Fill in |
+| End-to-end p95/p99 | Fill in |
+| Bulkhead rejected | 0 expected under light load |
+| Circuit state | CLOSED expected |
 
-### 16.5. Nhiệm vụ D — Slow pricing và timeout
+### 16.5. Task D — Slow Pricing and Timeouts
 
-1. Bật mock **slow=600 ms** ở pricing lab.
-2. Feign pricing readTimeout hiện **200 ms** theo cấu hình mục 7.
-3. Gọi 20 requests, đo số timeout và total wall-clock.
-4. So **retry disabled** với **2 attempts có backoff 50 ms**.
-5. Giải thích vì sao latency luôn 600 ms khiến retry chỉ nhân work.
-6. Thêm total pricing deadline 450 ms và kiểm chứng không có calls vượt budget ngoài margin đã thống nhất.
+1. Enable **slow=600 ms** on the pricing mock lab.
+2. Feign pricing `readTimeout` is **200 ms** per Section 7.
+3. Send 20 requests; count timeouts and measure wall-clock times.
+4. Compare **retry disabled** vs. **2 attempts with 50 ms backoff**.
+5. Explain why constant 600 ms latency turns retries into pure amplified work.
+6. Enforce a 450 ms total pricing deadline and verify calls respect the budget plus agreed margin.
 
-**Không tăng readTimeout 10 giây** để chữa mock 600 ms trong khi user SLO 1,2 giây.
+**Do not raise `readTimeout` to 10 seconds** to accommodate a 600 ms mock against a 1.2 s user SLO.
 
-### 16.6. Nhiệm vụ E — Lỗi 503 tạm, retry có lợi
+### 16.6. Task E — Transient 503 Where Retry Helps
 
-Kịch bản:
+Scenario:
 
 ~~~text
 First request for synthetic key test-503-001: HTTP 503
 Second request for the same key: HTTP 200 with price
 ~~~
 
-Test:
+Verify:
 
-- Retry predicate chỉ nhận 503 đúng exception type.
-- Max attempts = **2 tính cả attempt đầu**, observed physical attempts=2.
-- Operation hoàn thành trước overall deadline.
-- Khi mock luôn 503, trả explicit degraded/unavailable sau budget; không retry vô hạn.
-- Với HTTP 400/401 không retry.
+- Retry predicate matches only 503 on the exact exception type.
+- Max attempts = **2 including the initial attempt**, observed physical attempts = 2.
+- Operation completes within the overall deadline.
+- When the mock persistently returns 503, return explicit degraded/unavailable after budget; never retry endlessly.
+- HTTP 400/401 responses are never retried.
 
-**Chỉ thử trên read-only GET**; không nhân bản cùng logic cho POST payment.
+**Test only on read-only GET**; do not clone this logic onto POST payment.
 
-### 16.7. Nhiệm vụ F — Bulkhead saturation
+### 16.7. Task F — Bulkhead Saturation
 
-Đặt pricing mock delay **500 ms**, pricing bulkhead permits=2, maxWaitDuration=0. Phát **10 concurrent requests**:
+Set pricing mock delay to **500 ms**, pricing bulkhead permits=2, `maxWaitDuration`=0. Fire **10 concurrent requests**:
 
 ~~~text
 At most 2 calls admitted concurrently
@@ -1872,9 +1872,9 @@ Others rejected quickly / mapped to 503 BULKHEAD_REJECTED
 No unbounded queue
 ~~~
 
-Kiểm tra unrelated inventory requests vẫn được phục vụ; đo rejected count, wait time và thread pressure. Số rejected thực tế phụ thuộc scheduling/retries; không khẳng định chính xác tám calls bị từ chối nếu chưa đo.
+Verify unrelated inventory requests still succeed; measure rejected count, wait duration, and thread pressure. Exact rejection counts depend on scheduling/retries; never claim exactly eight calls were rejected without measuring.
 
-### 16.8. Nhiệm vụ G — Circuit breaker và recovery
+### 16.8. Task G — Circuit Breaker and Recovery
 
 ~~~yaml
 resilience4j:
@@ -1888,15 +1888,15 @@ resilience4j:
         permittedNumberOfCallsInHalfOpenState: 2
 ~~~
 
-1. Tạo đủ traffic lỗi 503 để breaker mở theo policy.
-2. Quan sát **CLOSED → OPEN** và actual downstream attempts giảm.
-3. Sau cooldown, gửi probe theo **HALF_OPEN** quota.
-4. Cho mock hồi phục, xác minh **CLOSED** và response success.
-5. Không bypass breaker bằng retry loop ngoài; đo **not_permitted_calls**.
+1. Generate enough 503 failures to trip the breaker per policy.
+2. Observe **CLOSED → OPEN** and verify downstream attempts drop.
+3. After cooldown, send probes matching the **HALF_OPEN** quota.
+4. Restore mock health and verify transition to **CLOSED** and successful responses.
+5. Ensure no outer retry loop bypasses the breaker; measure **`not_permitted_calls`**.
 
-### 16.9. Nhiệm vụ H — Retry chồng tầng
+### 16.9. Task H — Stacked Retries
 
-Mô phỏng Gateway retry **2 extra attempts** và app retry **1 extra attempt**:
+Simulate Gateway retries = **2 extra attempts** and app retries = **1 extra attempt**:
 
 ~~~text
 1 original logical GET
@@ -1905,338 +1905,338 @@ Application downstream attempts per Gateway try: 2
 Potential pricing attempts: 3 × 2 = 6
 ~~~
 
-Nộp: số attempts từ Gateway trace và order-service logs, end-to-end latency, điểm nào hết outer deadline, và thiết kế lại sao cho **tổng attempts hợp lý ≤2** trên đường GET. Nếu không có MSE Gateway lab, chỉ **mô phỏng trên giấy**, không thay policies của gateway dùng chung.
+Submit: attempt counts from Gateway traces and order-service logs, end-to-end latency, where the outer deadline expired, and a redesign keeping **sensible total attempts ≤ 2** on the GET path. Without an MSE Gateway lab, **simulate on paper** rather than altering shared gateway policies.
 
-### 16.10. Nhiệm vụ I — Payment ambiguous commit
+### 16.10. Task I — Ambiguous Payment Commit
 
-Dùng dữ liệu synthetic và payment mock:
+Use synthetic data and the payment mock:
 
-1. Gửi POST với **Idempotency-Key=pay-lab-001**.
-2. Mock ghi state **CAPTURED** trong store lab rồi cố tình chặn response.
-3. order-service nhận timeout, tạo trạng thái **PENDING/UNKNOWN**, **không retry capture mù**.
-4. Client gọi GET status theo operation key.
-5. Mock trả CAPTURED; order-service chuyển state sang PAID một lần.
-6. Gửi lại cùng idempotency key; xác minh không tạo payment thứ hai.
+1. Send POST with **`Idempotency-Key=pay-lab-001`**.
+2. Mock persists **CAPTURED** in its lab store and intentionally drops the response.
+3. order-service observes a timeout, records **PENDING/UNKNOWN**, and **never blind-retries capture**.
+4. Client polls GET status by operation key.
+5. Mock returns CAPTURED; order-service transitions once to PAID.
+6. Replay the same idempotency key; confirm no second payment is created.
 
-Đây là **mô phỏng**, không sử dụng thẻ thật và không kích hoạt external payment provider. Nếu store idempotency chỉ là in-memory map, ghi rõ **không đủ durable cho production**.
+This is a **simulation**, using no real cards or external payment providers. If the idempotency store is an in-memory map, note explicitly that it is **not durable enough for production**.
 
-### 16.11. Nhiệm vụ J — Sentinel flow control
+### 16.11. Task J — Sentinel Flow Control
 
-Trong **một profile lab riêng**, bật starter Sentinel và resource **pricing-lookup**:
+In a **separate lab profile**, enable the Sentinel starter and resource **`pricing-lookup`**:
 
-1. Đặt flow rule 5 QPS cho một process.
-2. Gửi 20 requests/s synthetic, quan sát BlockException/blockHandler.
-3. Xác minh response không giả lập giá thanh toán thật.
-4. Thử nhiều Pods, giải thích 5 QPS local × N Pods không phải global 5 QPS.
-5. Nếu dùng Nacos datasource, xác minh effective rule, persistence và authorization.
-6. Thử degrade rule riêng, xác nhận không nhầm với Feign socket timeout.
+1. Configure a local flow rule of 5 QPS per process.
+2. Send 20 synthetic requests/s and observe `BlockException`/`blockHandler`.
+3. Confirm responses never fabricate live payment prices.
+4. Run multiple Pods and explain why 5 QPS local × N Pods != 5 QPS globally.
+5. If testing a Nacos datasource, verify effective rules, persistence, and authorization.
+6. Test a separate degrade rule and confirm it is not confused with Feign socket timeout.
 
-**Không bật Sentinel và Resilience4j full stack cùng lúc** trong phép đo này; so sánh hai đường theo profile riêng để hiểu cơ chế.
+**Do not enable Sentinel and the full Resilience4j stack together** in this comparison; benchmark them in separate profiles to isolate mechanics.
 
-### 16.12. Nhiệm vụ K — MSE Gateway/Governance policy review
+### 16.12. Task K — MSE Gateway/Governance Policy Review
 
-Nếu được cấp **MSE Cloud-native Gateway lab**:
+If granted an **MSE Cloud-native Gateway lab**:
 
-1. Kiểm tra route timeout đang bật.
-2. Xem retry policy, ghi rõ **custom vs default** và attempts thực tế.
-3. Đặt retry Times theo chính sách cho GET lab, không chạm payment production.
-4. Mô phỏng backend slow hơn route timeout, quan sát Gateway 504.
-5. Nếu có **MSE Enterprise Microservices Governance lab**, tạo concurrency isolation rule cho pricing mock.
-6. Kiểm tra MSE breaker recovery; phân biệt rule với Resilience4j/Sentinel của app.
-7. Trả lại cấu hình lab sau thử.
+1. Inspect enabled route timeouts.
+2. Check retry policies, distinguishing **custom vs. default** and actual observed attempts.
+3. Set `Retry Times` per policy for lab GET routes without touching payment routes.
+4. Simulate a backend slower than the route timeout and observe Gateway 504.
+5. If an **MSE Enterprise Microservices Governance lab** is available, add a concurrency isolation rule for the pricing mock.
+6. Verify MSE breaker recovery; contrast its rules with app-level Resilience4j/Sentinel.
+7. Revert lab configurations after testing.
 
-**Không giả định mọi account đã có MSE Enterprise Governance**. Nếu không có quyền, nộp **policy matrix mô phỏng** và ghi rõ chưa bật live rules.
+**Do not assume every account includes MSE Enterprise Governance.** Without access, submit a **simulated policy matrix** clearly marked as not live.
 
-### 16.13. Nhiệm vụ L — ACK rollout, HPA và resource limits
+### 16.13. Task L — ACK Rollout, HPA, and Resource Limits
 
-Trong ACK lab:
+In the ACK lab:
 
-- Ghi số Pods, maxReplicas, Hikari max pool và per-Pod permits.
-- Tính cluster max concurrent calls khi maxReplicas.
-- Mô phỏng scale 2→5 Pods, kiểm tra MSE/Nacos instance updates và total attempts.
-- Xem readiness/graceful shutdown; không gửi requests mới tới instance đang terminate theo khả năng discovery.
-- Không bật HPA vô giới hạn với mock payment đang slow.
+- Record Pod count, `maxReplicas`, Hikari max pool, and per-Pod permits.
+- Compute cluster max concurrent calls at `maxReplicas`.
+- Simulate scaling 2→5 Pods; inspect MSE/Nacos instance updates and total attempts.
+- Check readiness and graceful shutdown so discovery stops routing new requests to terminating Pods where supported.
+- Never enable unbounded HPA while the payment mock is slow.
 
-Ví dụ **5 Pods × 4 payment permits = 20 potential in-flight**. Nếu provider quota=12, cần giảm permits/Pod hoặc dùng global admission.
+For example, **5 Pods × 4 payment permits = 20 potential in-flight calls**. If the provider quota is 12, lower per-Pod permits or add global admission.
 
-### 16.14. Nhiệm vụ M — Dashboard và điều kiện PASS
+### 16.14. Task M — Dashboard and PASS Criteria
 
-| Metric / invariant | Trước policy | Sau policy | PASS khi |
+| Metric / invariant | Before policy | After policy | PASS when |
 | --- | --- | --- | --- |
-| Logical req/s | Điền | Điền | Same comparable load |
-| Physical attempts/logical | Điền | Điền | Trong retry budget |
-| End-to-end p99 | Điền | Điền | Trong user SLO |
-| Pricing success % | Điền | Điền | Khi healthy đạt baseline |
-| Bulkhead rejected | Điền | Điền | Bảo vệ capacity, không silent drop |
-| Circuit state | Điền | Điền | Đúng theo lỗi/recovery |
-| Gateway 504 | Điền | Điền | Có nguyên nhân và mức chấp nhận |
-| Payment duplicate capture | 0 | 0 | **0 confirmed duplicates** |
-| Payment UNKNOWN reconciled | Điền | Điền | Accepted operations có outcome |
-| RDS CPU/Hikari pending | Điền | Điền | Không vượt safe capacity |
-| MSE effective rules | Điền | Điền | Khớp approved policy |
-| Cost estimate | Điền | Điền | Extra attempts/logs được tính |
+| Logical req/s | Fill in | Fill in | Comparable load |
+| Physical attempts/logical | Fill in | Fill in | Within retry budget |
+| End-to-end p99 | Fill in | Fill in | Within user SLO |
+| Pricing success % | Fill in | Fill in | Matches healthy baseline |
+| Bulkhead rejected | Fill in | Fill in | Protects capacity, no silent drops |
+| Circuit state | Fill in | Fill in | Matches fault/recovery |
+| Gateway 504 | Fill in | Fill in | Root-caused and within tolerance |
+| Duplicate payment captures | 0 | 0 | **0 confirmed duplicates** |
+| Reconciled UNKNOWN payments | Fill in | Fill in | Accepted operations resolved |
+| RDS CPU / Hikari pending | Fill in | Fill in | Within safe capacity |
+| MSE effective rules | Fill in | Fill in | Matches approved policy |
+| Cost estimate | Fill in | Fill in | Extra attempts/logs accounted for |
 
-**Không kết luận PASS chỉ khi p99 thấp**: fail-fast toàn bộ requests trong 1 ms cũng làm latency đẹp nhưng không đạt availability. Business correctness là gate bắt buộc.
+**Never declare PASS solely on low p99**: failing fast on every request in 1 ms yields great latency while failing availability. Business correctness is a hard gate.
 
-### 16.15. Nhiệm vụ N — Cleanup và báo cáo
+### 16.15. Task N — Cleanup and Reporting
 
-- Dừng mock services và load generator lab.
-- Khôi phục MSE Gateway/Enterprise Governance rules thuộc quyền riêng; không xóa rules người khác.
-- Dừng ACK/ECS resource lab, kiểm tra MSE instance billing và owner.
-- Không xóa Nacos namespace hay MSE instance dùng chung.
-- Xóa secrets tạm, thu hồi SG rules tạm nếu không còn cần.
-- Nộp **diagram, dependency/version matrix, timeout budget, retry ownership, bulkhead sizing, traces, test measurements, failure handling, cost và cleanup evidence**.
+- Stop mock services and synthetic load generators.
+- Revert only your own MSE Gateway/Enterprise Governance rules; never touch other users' rules.
+- Shut down lab ACK/ECS resources and check MSE instance billing and ownership.
+- Never delete shared Nacos namespaces or shared MSE instances.
+- Delete temporary secrets and revoke unneeded temporary SG rules.
+- Submit **architecture diagram, dependency/version matrix, timeout budget, retry ownership, bulkhead sizing, traces, test measurements, failure handling, cost, and cleanup evidence**.
 
-**Nếu số liệu chỉ là mô phỏng, phải ghi rõ simulated**, không gọi đó là load benchmark thực trên Alibaba Cloud.
+**If measurements are simulated, label them clearly as simulated** rather than calling them live Alibaba Cloud load benchmarks.
 
-## 17. Sai lầm thường gặp và cách tránh
+## 17. Common Pitfalls and How to Avoid Them
 
-| Sai lầm | Hậu quả | Hướng xử lý |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Tăng mọi timeout lên 30 giây | Threads/connection giữ lâu, user đã 504 | Phân bổ total deadline + margin |
-| Coi readTimeout là total request timeout | Retries/backoff kéo request quá SLO | Tách per-attempt và operation deadline |
-| Chỉ đặt Gateway timeout | Feign/DB vẫn có thể xử lý sau 504 | Đặt internal deadline/transport timeouts |
-| Gateway retry 2 lần, app retry 2 lần | Attempts nhân lên 9+ | Chọn tầng sở hữu retries |
-| Coi Feign mặc định retry giống core Feign | Đoán sai attempts | Spring Cloud OpenFeign mặc định NEVER_RETRY |
-| Retry HTTP 401/403, 400 | Tăng tải vô ích | Phân loại permanent lỗi |
-| Retry HTTP 429 ngay | Tăng overload | Respect Retry-After và deadline |
-| Retry POST payment sau read timeout | Double capture | Idempotency key + status query |
-| Coi timeout là DB transaction rollback | Sai business outcome | Durable state/reconciliation |
-| Fallback trả PAID/RESERVED giả | Sai lệch tài chính/tồn kho | PENDING/UNKNOWN hoặc fail rõ |
-| Trả HTTP 200 cho circuit OPEN | Che lỗi khỏi giám sát | Business-safe degraded contract |
-| Dùng một bulkhead cho mọi dependencies | Payment lỗi chặn inventory/email | Bulkhead per failure domain |
-| Unbounded thread pool/queue | OOM, latency cao, stale jobs | Fixed/bounded pools và load shedding |
-| Bulkhead=20 nhưng HTTP pool=4 | Permit bị giữ trong lúc chờ socket | Đồng bộ resource limits |
-| 10 Pods x 12 permits gọi đó là global=12 | Quá tải provider | Tính maxReplicas x permits |
-| Bật breaker với minimumCalls=1 cho traffic thấp | OPEN giả sau 1 lỗi | Minimum requests + sliding window |
-| Retry cả CallNotPermittedException | Spam breaker OPEN | Retry predicate đúng loại |
-| TimeLimiter cancel là server side cancel | SQL/HTTP side effect vẫn chạy | Underlying timeout và idempotency |
-| Dùng Resilience4j YAML mà không wire code | Không có protection thực tế | AOP/decorators/factory đã bật |
-| Kết luận @Retry + @Bulkhead theo thứ tự mong muốn | Thống kê/permits khác dự kiến | Test aspect order hoặc decorators |
-| Cho Sentinel flow rule là global quota tự nhiên | N Pod nhân capacity | MSE/global admission nếu cần |
-| Sentinel Dashboard rules không persist | Rule biến mất sau restart | Dynamic datasource + audit |
-| MSE Nacos discovery starter là MSE Governance | Rule console không tác dụng | Onboard governance agent/edition |
-| MSE Gateway custom retry disabled = zero retry | Internal default vẫn có thể retry | Kiểm tra effective policy và traces |
-| Bật MSE breaker, Sentinel degrade, Resilience4j breaker cùng route | Double protection khó debug | Ownership matrix, canary |
-| Tăng ACK HPA Pods khi downstream RDS bão hòa | Connection/retry storm | Giới hạn concurrency, fix target |
-| Dựa vào Nacos healthy để đánh giá business | RDS/payment vẫn lỗi | ARMS HTTP/RDS metrics |
-| Không đo retries per logical request | Hidden workload không thấy | Trace attempt index, retry ratio |
-| Đưa orderId vào metric labels | Cardinality quá cao | Trace/log correlation, labels aggregate |
-| Expose Actuator metrics không auth | Lộ hạ tầng | RAM/network/Spring Security |
-| Dùng Redis lock thay durable idempotency | Hết lease/crash gây duplicate | RDS unique key + state machine |
-| Áp HTTP retry cho Kafka consumer mà không hiểu ACK | Duplicate hoặc mất events | Delivery/idempotency riêng |
-| Dùng Developer MSE cho production governance HA | Outage/billing/feature mismatch | Kiểm tra edition/SLA/feature |
-| Thay nhiều policy cùng lúc | Khó biết nguyên nhân | Canary từng thay đổi và rollback |
+| Raising all timeouts to 30 seconds | Threads/connections held long after user saw 504 | Allocate total deadlines + margins |
+| Treating readTimeout as total request timeout | Retries/backoff push requests past SLO | Separate per-attempt from operation deadline |
+| Setting only Gateway timeout | Feign/DB continue running past 504 | Configure internal deadlines and transport timeouts |
+| Gateway retries 2x and app retries 2x | Attempts multiply to 9+ | Assign one retry-owning layer |
+| Assuming Feign defaults match core Feign retries | Misjudged attempt counts | Spring Cloud OpenFeign defaults to NEVER_RETRY |
+| Retrying HTTP 401/403 or 400 | Wasted load | Classify permanent errors |
+| Retrying HTTP 429 immediately | Worsens overload | Honor Retry-After and deadline |
+| Retrying POST payment after read timeout | Double charge | Idempotency key + status query |
+| Assuming timeout rolls back DB transactions | Wrong business outcome | Durable state and reconciliation |
+| Fallback returning fake PAID/RESERVED | Financial or inventory corruption | PENDING/UNKNOWN or explicit failure |
+| Returning HTTP 200 on circuit OPEN | Hides errors from monitoring | Business-safe degraded contract |
+| Sharing one bulkhead across all dependencies | Slow payment blocks inventory/email | Dedicated bulkhead per failure domain |
+| Unbounded thread pools/queues | OOM, high latency, stale jobs | Fixed/bounded pools and load shedding |
+| Bulkhead=20 with HTTP pool=4 | Permits held waiting on sockets | Align resource limits |
+| Calling 10 Pods × 12 permits global=12 | Overloads provider | Calculate maxReplicas × permits |
+| Setting breaker minimumCalls=1 on low traffic | Spurious OPEN on 1 error | Raise minimum calls + sliding window |
+| Retrying CallNotPermittedException | Spams an OPEN breaker | Filter retry predicates properly |
+| Assuming TimeLimiter cancel stops server execution | SQL/HTTP side effects still run | Transport timeouts and idempotency |
+| Adding Resilience4j YAML without wiring code | No real runtime protection | Enable AOP, decorators, or factory wrappers |
+| Assuming @Retry + @Bulkhead follow visual order | Unexpected stats/permit holding | Test aspect order or use decorators |
+| Treating Sentinel flow rule as global cluster quota | N Pods multiply capacity | Use MSE/global admission when global caps matter |
+| Unpersisted Sentinel Dashboard rules | Rules vanish on restart | Dynamic datasource + auditing |
+| Treating MSE Nacos starter as MSE Governance | Console rules have no effect | Onboard governance agent and eligible edition |
+| Assuming custom Gateway retry off = zero retries | Internal default may still retry | Inspect effective policies and traces |
+| Enabling MSE breaker, Sentinel degrade, and Resilience4j together | Double protection hard to debug | Ownership matrix and canary tests |
+| Scaling ACK HPA Pods when RDS saturates | Connection/retry storms | Cap concurrency, fix target |
+| Judging business health from Nacos registry | RDS/payment still failing | Track ARMS HTTP/RDS metrics |
+| Ignoring retries per logical request | Hidden load goes unseen | Log attempt index and retry ratio |
+| Putting orderId in metric labels | High-cardinality explosion | Use trace/log correlation and low-card labels |
+| Exposing Actuator metrics unauthenticated | Leaks infrastructure internals | Restrict via RAM/network/Spring Security |
+| Relying on Redis locks instead of durable idempotency | Lease expiry/failover permits duplicates | RDS unique keys + state machine |
+| Applying HTTP retries blindly to Kafka consumers | Duplicate or dropped events | Dedicated delivery/idempotency rules |
+| Running Developer MSE for production HA governance | Outage/billing/feature mismatch | Verify edition, SLA, and feature scope |
+| Changing multiple policies simultaneously | Ambiguous root cause | Canary single changes with rollback plan |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. Vì sao một read timeout 300 ms không đảm bảo response từ Gateway dưới 300 ms?**
+**1. Why doesn't a 300 ms read timeout guarantee a Gateway response under 300 ms?**
 
-Vì còn connect/DNS/pool acquisition, code processing, queue wait, retries/backoff, proxy/gateway overhead. Cần total end-to-end deadline.
+Connect/DNS/pool acquisition, application processing, queue waits, retries/backoff, and proxy/gateway overhead all add time. You need a total end-to-end deadline.
 
-**2. Connect timeout và read timeout khác nhau thế nào?**
+**2. How do connect timeout and read timeout differ?**
 
-Connect timeout giới hạn thời gian thiết lập connection; read/response timeout giới hạn chờ đọc/phản hồi theo HTTP client. Chúng không tự bao trọn toàn bộ operation.
+Connect timeout bounds establishing a connection; read/response timeout bounds waiting to read a response per HTTP client semantics. Neither spans the entire logical operation alone.
 
-**3. Tại sao ALB idle timeout khác business request deadline?**
+**3. Why does ALB idle timeout differ from a business request deadline?**
 
-Idle timeout liên quan inactivity của connection; business deadline là thời gian cho phép hoàn tất ý định người dùng, bao gồm mọi hops và retries.
+Idle timeout tracks connection inactivity; business deadlines govern total time allowed to fulfill user intent across all hops and retries.
 
-**4. Có 2 attempts mỗi lần 300 ms và backoff 50 ms, tổng worst-case nominal là bao nhiêu?**
+**4. With 2 attempts of 300 ms each and a 50 ms backoff, what is the nominal worst-case total?**
 
-\(300 + 50 + 300 = 650\) ms, chưa tính DNS, queue và client-specific overhead.
+\(300 + 50 + 300 = 650\) ms, excluding DNS, queue wait, and client-specific overhead.
 
-**5. Nếu Gateway route timeout 800 ms còn Feign readTimeout 1.200 ms thì rủi ro nào?**
+**5. If Gateway route timeout is 800 ms while Feign readTimeout is 1,200 ms, what is the risk?**
 
-Gateway có thể trả 504 khi Feign/backend vẫn đang làm việc; tạo wasted work và ambiguous mutation outcomes.
+The Gateway may return 504 while Feign and the backend keep running, causing wasted work and ambiguous mutation outcomes.
 
-**6. Vì sao deadline propagation cần có giới hạn ở Gateway?**
+**6. Why must deadline propagation be clamped at the Gateway?**
 
-Client ngoài có thể truyền deadline vô hạn/giả. Gateway clamp deadline theo policy; dùng monotonic elapsed timer trong process và quản lý clock skew giữa hosts.
+External clients can inject arbitrarily large or fake deadlines. The Gateway clamps deadlines to policy; each process measures elapsed time with monotonic timers while accounting for clock skew across hosts.
 
-**7. Retry được phép khi nào?**
+**7. When is retrying allowed?**
 
-Khi lỗi có khả năng tạm thời, thao tác an toàn/idempotent, còn budget, không vượt rate/downstream capacity và số attempts được giới hạn.
+When the error is likely transient, the operation is safe/idempotent, budget remains, downstream rate/capacity limits are respected, and attempt count is capped.
 
-**8. Có được retry HTTP 400 hoặc 401 vô hạn không?**
+**8. Should HTTP 400 or 401 be retried indefinitely?**
 
-Không. Đó thường là input/auth lỗi cố định; cần sửa dữ liệu/credential thay vì lặp.
+No. Those indicate deterministic input or auth errors; fix the payload or credentials instead of repeating requests.
 
-**9. HTTP 429 có Retry-After 2 giây nhưng deadline còn 300 ms phải làm gì?**
+**9. What should you do on HTTP 429 with Retry-After 2 seconds when only 300 ms remain in the deadline?**
 
-Không thể chờ 2 giây trong synchronous request mà đạt deadline; trả explicit failure/accepted async bền nếu nghiệp vụ cho phép.
+Waiting 2 seconds violates the synchronous deadline; return an explicit failure or durable async acceptance if business rules permit.
 
-**10. Gateway retry 2 extra và application retry 2 extra, tổng max attempts cho một nhánh đơn giản?**
+**10. If Gateway retries 2 extra times and the app retries 2 extra times, what is the max attempts on a simple chain?**
 
-\(3\times3=9\) downstream attempts cho một logical request nếu mọi tầng retry đến giới hạn.
+\(3\times3=9\) downstream attempts per logical request if every tier exhausts retries.
 
-**11. Vì sao retry POST payment sau timeout nguy hiểm?**
+**11. Why is retrying POST payment after a timeout dangerous?**
 
-Server có thể đã COMMIT capture nhưng response mất; gửi lại có thể charge trùng nếu không có provider-side idempotency.
+The server may have committed the capture while the response was lost; resending risks double-charging without provider-side idempotency.
 
-**12. Idempotency key có thể chỉ lưu trong memory Pod không?**
+**12. Can idempotency keys live only inside Pod memory?**
 
-Không đủ cho production: Pod restart/scale có thể mất key. Cần durable transaction/state/outcome và uniqueness trong store phù hợp.
+Not safely in production: Pod restarts or scaling lose keys. Durable transactional state, outcomes, and uniqueness belong in a persistent store.
 
-**13. Bulkhead semaphore bảo vệ cái gì?**
+**13. What does a semaphore bulkhead protect?**
 
-Số concurrent calls trong một process/resource; khi permits hết, từ chối hoặc đợi ngắn theo policy.
+Concurrent executions within a process or resource; once permits run out, calls reject or wait briefly per policy.
 
-**14. FixedThreadPoolBulkhead khác SemaphoreBulkhead thế nào?**
+**14. How does `FixedThreadPoolBulkhead` differ from `SemaphoreBulkhead`?**
 
-Thread-pool bulkhead tạo một executor và bounded queue riêng; semaphore giới hạn concurrency mà không tự cấp thread pool mới.
+Thread-pool bulkheads allocate a dedicated executor and bounded queue; semaphores cap concurrency without spawning a separate thread pool.
 
-**15. Bulkhead=4 trong mỗi Pod và 30 Pods đồng nghĩa global concurrency=4 không?**
+**15. Does bulkhead=4 per Pod across 30 Pods mean global concurrency=4?**
 
-Không. Potential concurrent calls có thể đạt **120**; phải có global admission/rate limit nếu dependency quota nhỏ hơn.
+No. Potential concurrent calls can reach **120**; enforce global admission or rate limiting when downstream quotas are lower.
 
-**16. Vì sao rate limit 100 QPS không ngăn 1.000 in-flight?**
+**16. Why doesn't a 100 QPS rate limit prevent 1,000 in-flight requests?**
 
-Nếu mỗi request mất 10 giây thì số concurrent theo Little's Law có thể gần 1.000.
+If each request takes 10 seconds, concurrent in-flight requests approach 1,000 by Little's Law.
 
-**17. Circuit breaker và bulkhead khác nhau ra sao?**
+**17. How do circuit breakers and bulkheads differ?**
 
-Breaker dùng thống kê errors/slow requests để OPEN/fail fast; bulkhead từ chối theo concurrent capacity, kể cả breaker còn CLOSED.
+Breakers use error/slow-call statistics to trip OPEN and fail fast; bulkheads reject based on concurrent capacity even while the breaker remains CLOSED.
 
-**18. Ba trạng thái của circuit breaker?**
+**18. What are the three circuit breaker states?**
 
-CLOSED, OPEN, HALF_OPEN; HALF_OPEN thử một số probes để quyết định hồi phục.
+CLOSED, OPEN, HALF_OPEN; HALF_OPEN admits a small number of probes to verify recovery.
 
-**19. Vì sao không ghi validation 400 thành circuit failure mặc định?**
+**19. Why shouldn't validation 400 errors count as circuit failures by default?**
 
-Validation 400 có thể là business outcome bình thường, không phản ánh service lỗi. Ghi thành failure có thể làm breaker mở nhầm.
+Validation 400 is usually normal client error behavior rather than service illness; counting it can falsely trip the breaker.
 
-**20. Fallback có được trả PAID khi payment-service timeout không?**
+**20. Should a fallback return PAID when payment-service times out?**
 
-Không. Phải kiểm tra authoritative outcome/idempotency, trả PENDING/UNKNOWN hoặc explicit error.
+No. Check the authoritative outcome/idempotency state, returning PENDING/UNKNOWN or an explicit failure.
 
-**21. Thứ tự @Retry và @CircuitBreaker có ảnh hưởng điều gì?**
+**21. What does the ordering between `@Retry` and `@CircuitBreaker` affect?**
 
-Ảnh hưởng số attempts được breaker đếm, exceptions nhìn thấy và việc retry có thể bypass circuit semantics; cần kiểm tra AOP aspect order.
+It changes whether the breaker counts per-attempt or per-logical outcomes, which exceptions each layer sees, and whether retries hit an open breaker; inspect AOP aspect order.
 
-**22. Spring Cloud OpenFeign mặc định dùng Retryer nào?**
+**22. Which `Retryer` does Spring Cloud OpenFeign use by default?**
 
-Spring Cloud tạo **Retryer.NEVER_RETRY** theo docs, khác core Feign default; nếu cần retry phải cấu hình có chủ đích.
+Spring Cloud configures **`Retryer.NEVER_RETRY`** per docs, differing from core Feign's default; configure retries explicitly if needed.
 
-**23. OpenFeign connectTimeout/readTimeout theo property nào?**
+**23. Which properties configure OpenFeign connectTimeout/readTimeout?**
 
-spring.cloud.openfeign.client.config.<client>.connectTimeout/readTimeout, thường đơn vị milliseconds; không tự bảo đảm total deadline.
+`spring.cloud.openfeign.client.config.<client>.connectTimeout` and `readTimeout`, normally in milliseconds; they do not enforce a total multi-attempt deadline.
 
-**24. Spring Cloud Alibaba 2025.0.0.0 đi với Boot/Cloud nào?**
+**24. Which Boot/Cloud versions pair with Spring Cloud Alibaba 2025.0.0.0?**
 
-Spring Boot 3.5.x / Spring Cloud 2025.0.x, Sentinel 1.8.9 theo SCA BOM được công bố.
+Spring Boot 3.5.x / Spring Cloud 2025.0.x, bundling Sentinel 1.8.9 per the published SCA BOM.
 
-**25. Resilience4j YAML tự bảo vệ mọi method có cùng tên không?**
+**25. Does Resilience4j YAML automatically protect every method sharing that name?**
 
-Không. Phải wire qua annotation/AOP, decorator hoặc Spring Cloud CircuitBreaker factory đúng instance ID.
+No. It must be wired via annotations/AOP, programmatic decorators, or Spring Cloud CircuitBreaker factories with matching instance IDs.
 
-**26. TimeLimiter cancelRunningFuture=true có chắc chắn dừng remote SQL/payment không?**
+**26. Does `TimeLimiter cancelRunningFuture=true` guarantee stopping remote SQL or payment work?**
 
-Không. Cancellation ở caller chưa chắc dừng blocking HTTP/server-side transaction; cần transport timeout và business idempotency.
+No. Caller-side cancellation may not abort blocking HTTP or server transactions; enforce transport timeouts and business idempotency.
 
-**27. Sentinel @SentinelResource dùng để làm gì?**
+**27. What is Sentinel's `@SentinelResource` used for?**
 
-Định danh một resource để Sentinel áp flow/degrade rules, blockHandler và fallback theo annotation semantics.
+Naming a resource so Sentinel can enforce flow/degrade rules, `blockHandler`, and `fallback` per annotation semantics.
 
-**28. Sentinel FlowRule 20 QPS local với 10 Pods là global 20 QPS không?**
+**28. Is a local 20 QPS Sentinel FlowRule across 10 Pods equal to 20 QPS globally?**
 
-Không. Mỗi process có rule/counters riêng theo scope; tổng có thể gần 200 QPS nếu phân phối đều, cần global policy nếu cần global cap.
+No. Counters operate per process scope; total traffic can approach 200 QPS if evenly balanced, requiring global policies for global caps.
 
-**29. Nacos Discovery đồng nghĩa Sentinel dynamic rule tự nạp chưa?**
+**29. Does having Nacos Discovery mean Sentinel dynamic rules load automatically?**
 
-Chưa. Sentinel Nacos datasource/Nacos Config cần cấu hình và quyền riêng, không tự xuất hiện chỉ từ Discovery starter.
+No. Sentinel's Nacos datasource / Nacos Config requires explicit setup and permissions beyond the Discovery starter.
 
-**30. MSE Nacos registry và MSE Microservices Governance có giống nhau?**
+**30. Are MSE Nacos registry and MSE Microservices Governance the same thing?**
 
-Không. Registry cung cấp service list; Governance cần onboarding và edition hỗ trợ để áp circuit/isolation/traffic policy.
+No. Registry serves instance lists; Governance requires onboarding and eligible editions to enforce circuit/isolation/traffic policies.
 
-**31. MSE Gateway route timeout=0 có ý nghĩa gì?**
+**31. What does MSE Gateway route timeout=0 mean?**
 
-Theo docs route timeout của MSE Gateway, 0/tắt policy tương ứng chờ vô hạn tại policy đó; không phù hợp REST request-response thông thường.
+Per MSE Gateway route timeout docs, setting 0 or disabling the policy waits indefinitely under that rule; unsuitable for standard REST calls.
 
-**32. Tắt custom MSE Gateway retry rule có chắc tắt mọi retries?**
+**32. Does disabling a custom MSE Gateway retry rule guarantee zero retries?**
 
-Không. Docs 2026 nêu có thể quay về internal default retries; phải kiểm chứng effective configuration và trace attempts.
+No. 2026 docs note it may fall back to internal default retries; verify effective config and trace attempts.
 
-**33. MSE concurrency isolation rules có điều kiện sử dụng nào?**
+**33. What are the prerequisites for MSE concurrency isolation rules?**
 
-Cần MSE Enterprise Edition được kích hoạt và Microservices Governance đã onboard cho app, theo tài liệu.
+An active MSE Enterprise Edition and application onboarding to Microservices Governance, per documentation.
 
-**34. Vì sao không tăng ACK Pods khi payment provider chậm?**
+**34. Why shouldn't you scale ACK Pods when the payment provider slows down?**
 
-Tăng Pods nhân số concurrent calls và retries, có thể vượt third-party quota, tăng bill và làm overload trầm trọng hơn.
+Adding Pods multiplies concurrent calls and retries, risking third-party quota breaches, higher cloud bills, and worse overload.
 
-**35. Liveness probe có nên fail chỉ vì circuit OPEN không?**
+**35. Should a Kubernetes liveness probe fail just because a circuit breaker is OPEN?**
 
-Không; Pod có thể còn khỏe và phục vụ endpoints khác. Restart hàng loạt có thể tạo storm, dùng metrics/alerts và readiness policy riêng.
+No; the Pod can still be healthy for other endpoints. Mass restarts trigger storms; use metrics/alerts and distinct readiness policies instead.
 
-**36. Vì sao cần đo attempts per logical request?**
+**36. Why track attempts per logical request?**
 
-Vì một user intent có thể tạo nhiều physical attempts do Gateway/Feign/Retry; metric này phát hiện retry amplification.
+One user intent can spawn many physical attempts across Gateway/Feign/Retry; this metric uncovers retry amplification.
 
-**37. Bulkhead rejected và circuit OPEN nên được giải quyết bằng tăng timeout không?**
+**37. Should bulkhead rejections and OPEN circuits be fixed by increasing timeouts?**
 
-Không mặc định. Tìm nguyên nhân capacity/target failures và điều chỉnh policy/SQL/network; tăng timeout có thể làm mọi thứ tệ hơn.
+Not by default. Diagnose capacity limits or target failures and fix SQL/network/policies; raising timeouts often worsens exhaustion.
 
-**38. Khi nào dùng 202 Accepted thay cho synchronous response?**
+**38. When should you return `202 Accepted` instead of a synchronous response?**
 
-Khi công việc đã **được nhận bền** trong DB/outbox/queue và có job ID/status query, phù hợp với workflow async.
+When work has been **durably persisted** in DB/outbox/queue with a queryable job ID/status matching an async workflow.
 
-**39. Tại sao không dùng Redis lock làm bảo đảm thanh toán đúng một lần duy nhất?**
+**39. Why shouldn't a Redis lock serve as the sole guarantee of once-only payment?**
 
-Lock có thể hết lease/failover trong lúc transaction tiếp tục; cần uniqueness/state machine/idempotency ở nguồn dữ liệu bền và provider contract.
+Locks can expire or lose state on failover while a transaction continues; rely on durable uniqueness, state machines, and provider idempotency contracts.
 
-**40. Điều kiện đóng incident timeout/retry storm là gì?**
+**40. What closes a timeout/retry-storm incident?**
 
-End-to-end SLO hồi phục, physical attempts/logical về mức hợp lý, downstream ổn định, bulkhead/breaker hoạt động đúng, mọi ambiguous payments được đối soát, không có confirmed duplicates và chi phí/cấu hình tạm đã kiểm soát.
+End-to-end SLOs restored, physical attempts/logical near baseline, downstream stable, bulkheads/breakers behaving properly, all ambiguous payments reconciled with zero confirmed duplicates, and costs/temporary overrides cleaned up.
 
-## 19. Thuật ngữ
+## 19. Glossary
 
-| Thuật ngữ | Giải thích |
+| Term | Explanation |
 | --- | --- |
-| **Distributed system** | Hệ thống các dịch vụ độc lập liên hệ qua network |
-| **Upstream / downstream** | Dịch vụ gọi / dịch vụ được gọi |
-| **Service discovery** | Tìm service instances từ Nacos/registry |
+| **Distributed system** | Independent services communicating over a network |
+| **Upstream / downstream** | Calling service / called service |
+| **Service discovery** | Resolving service instances via Nacos/registry |
 | **ALB** | Application Load Balancer |
-| **MSE Gateway** | Gateway managed của Microservices Engine |
-| **MSE Microservices Governance** | Quản trị traffic/circuit/isolation cho workloads được onboard |
-| **Spring Cloud Alibaba** | Bộ integration cho Nacos, Sentinel và sản phẩm Alibaba ecosystem |
-| **Nacos** | Naming/discovery và config service |
-| **OpenFeign** | Declarative HTTP client trong Spring Cloud |
-| **RestClient/WebClient** | Synchronous / reactive HTTP client trong Spring |
-| **Spring Cloud LoadBalancer** | Client-side chọn service instance |
-| **Connect Timeout** | Giới hạn thời gian thiết lập kết nối |
-| **Read Timeout** | Giới hạn thời gian đợi/đọc response theo HTTP client |
-| **Response Timeout** | Giới hạn chờ response theo client implementation |
-| **Idle Timeout** | Giới hạn thời gian connection không có hoạt động |
-| **Deadline / Time Budget** | Mốc/thời gian còn lại để hoàn thành operation |
-| **Timeout Propagation** | Chuyển deadline qua các hops |
-| **Retry / Max Attempts** | Thử lại sau lỗi và tổng số lần thử, gồm attempt đầu |
-| **Retry Budget** | Giới hạn attempts/rate/time dành cho retry |
-| **Exponential Backoff** | Khoảng cách retry tăng theo cấp số nhân |
-| **Jitter** | Ngẫu nhiên hóa delay tránh đồng bộ retry |
-| **Retry-After** | HTTP header gợi ý thời điểm nên thử lại |
-| **Idempotency** | Nhiều lần thực hiện cùng ý định không tạo side effect trùng |
-| **Idempotency Key** | Khóa nhận diện một business operation |
-| **Ambiguous Commit** | Giao dịch có thể thành công nhưng response mất |
-| **Transactional Outbox** | Business data và event record lưu cùng DB transaction |
-| **Bulkhead** | Cô lập capacity/concurrency theo dependency/resource |
-| **Semaphore Bulkhead** | Giới hạn concurrent executions bằng permits |
-| **ThreadPool Bulkhead** | Cô lập với bounded worker pool và queue |
-| **Circuit Breaker** | Ngắt cuộc gọi khi dependency lỗi/chậm theo policy |
-| **CLOSED/OPEN/HALF_OPEN** | Trạng thái hoạt động, từ chối, thử hồi phục của breaker |
-| **Rate Limiter** | Giới hạn số requests theo thời gian |
-| **Load Shedding** | Chủ động từ chối tải vượt khả năng |
-| **Fallback** | Kết quả hoặc hướng xử lý thay thế khi đường chính lỗi |
-| **Degraded Response** | Kết quả hạn chế, thường stale/unknown/pending có gắn nhãn |
-| **Sentinel** | Bộ flow control và degradation trong hệ Spring Cloud Alibaba |
-| **SentinelResource** | Annotation định danh resource để áp Sentinel rules |
-| **Resilience4j** | Java fault tolerance library gồm retry, circuit, bulkhead, time limiter |
-| **TimeLimiter** | Giới hạn thời gian logical asynchronous operation |
-| **AOP Aspect Order** | Thứ tự áp các wrapper annotations |
-| **Feign Retryer.NEVER_RETRY** | Chính sách Spring Cloud OpenFeign mặc định không retry |
-| **HikariCP** | JDBC connection pool phổ biến trong Spring Boot |
-| **Nacos Metadata** | Thuộc tính gắn với service instance; không phải traffic encryption |
+| **MSE Gateway** | Managed gateway in Microservices Engine |
+| **MSE Microservices Governance** | Traffic/circuit/isolation management for onboarded workloads |
+| **Spring Cloud Alibaba** | Integrations for Nacos, Sentinel, and Alibaba ecosystem services |
+| **Nacos** | Naming/discovery and configuration service |
+| **OpenFeign** | Declarative HTTP client in Spring Cloud |
+| **RestClient/WebClient** | Synchronous / reactive HTTP clients in Spring |
+| **Spring Cloud LoadBalancer** | Client-side instance selection |
+| **Connect Timeout** | Time limit for establishing a connection |
+| **Read Timeout** | Time limit waiting/reading responses per HTTP client |
+| **Response Timeout** | Client-implementation response wait limit |
+| **Idle Timeout** | Time limit for inactive connections |
+| **Deadline / Time Budget** | Cutoff time or remaining budget to complete an operation |
+| **Timeout Propagation** | Passing deadlines across service hops |
+| **Retry / Max Attempts** | Retrying failures and total tries including the initial attempt |
+| **Retry Budget** | Bounds on retry attempts, rate, or time |
+| **Exponential Backoff** | Exponentially increasing delay between retries |
+| **Jitter** | Randomizing delays to prevent synchronized retries |
+| **Retry-After** | HTTP header suggesting when to retry |
+| **Idempotency** | Repeated executions of the same intent avoiding duplicate side effects |
+| **Idempotency Key** | Key uniquely identifying a business operation |
+| **Ambiguous Commit** | Transaction may have succeeded while the response was lost |
+| **Transactional Outbox** | Business row and event record committed in one DB transaction |
+| **Bulkhead** | Isolating capacity/concurrency per dependency or resource |
+| **Semaphore Bulkhead** | Bounding concurrent executions via permits |
+| **ThreadPool Bulkhead** | Isolation using a dedicated bounded worker pool and queue |
+| **Circuit Breaker** | Failing fast when a dependency exceeds error/slow thresholds |
+| **CLOSED/OPEN/HALF_OPEN** | Active, rejecting, and recovery-probing circuit states |
+| **Rate Limiter** | Limiting requests per unit time |
+| **Load Shedding** | Proactively dropping traffic beyond capacity |
+| **Fallback** | Alternative outcome or path when primary execution fails |
+| **Degraded Response** | Labeled limited output, typically stale/unknown/pending |
+| **Sentinel** | Flow control and degradation engine in Spring Cloud Alibaba |
+| **SentinelResource** | Annotation identifying a resource for Sentinel rules |
+| **Resilience4j** | Java fault-tolerance library for retry, circuit, bulkhead, and time limiter |
+| **TimeLimiter** | Logical timeout around asynchronous operations |
+| **AOP Aspect Order** | Nesting precedence of wrapper annotations |
+| **Feign Retryer.NEVER_RETRY** | Spring Cloud OpenFeign default no-retry policy |
+| **HikariCP** | Common JDBC connection pool in Spring Boot |
+| **Nacos Metadata** | Attributes attached to service instances; not traffic encryption |
 | **ACK** | Alibaba Cloud Container Service for Kubernetes |
 | **ECS** | Elastic Compute Service |
 | **RDS** | ApsaraDB RDS managed relational database |
@@ -2244,29 +2244,29 @@ End-to-end SLO hồi phục, physical attempts/logical về mức hợp lý, dow
 | **OSS** | Object Storage Service |
 | **ARMS** | Application Real-Time Monitoring Service |
 | **SLS** | Simple Log Service |
-| **CloudMonitor** | Cloud metrics/alerting |
-| **Trace ID / Span ID** | Định danh request xuyên các services/hops |
-| **p95 / p99** | Phân vị latency: 95%/99% observations không vượt ngưỡng |
+| **CloudMonitor** | Cloud metrics and alerting |
+| **Trace ID / Span ID** | Identifiers correlating requests across services/hops |
+| **p95 / p99** | Latency percentiles: 95%/99% of observations fall below threshold |
 | **SLO** | Service Level Objective |
-| **High Cardinality** | Quá nhiều giá trị metric labels khác nhau |
-| **Canary Release** | Mở tính năng/policy cho một phần nhỏ traffic |
-| **Rollback / Roll-forward** | Quay lại cấu hình cũ / sửa và tiếp tục tiến lên |
-| **Graceful Drain** | Ngừng nhận requests mới và kết thúc in-flight trước shutdown |
+| **High Cardinality** | Excessive distinct values in metric labels |
+| **Canary Release** | Exposing features/policies to a small slice of traffic |
+| **Rollback / Roll-forward** | Reverting configuration / fixing forward |
+| **Graceful Drain** | Stopping new requests and completing in-flight work before shutdown |
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-Các nguồn dưới đây là tài liệu từ **Alibaba Cloud**, **Spring Cloud/Spring Framework** và **Resilience4j**, dùng để định hướng nội dung cho môi trường năm **2026**. Các thông số và API có thể khác theo Spring Boot 3.5/4.0, Spring Cloud 2025.0/2025.1, SCA Sentinel 1.8.9, MSE edition/Region và HTTP client. Các số trong ví dụ (ms, QPS, permits, Pods) là **giả định lab**, không là cấu hình hoặc SLA chung.
+The sources below come from **Alibaba Cloud**, **Spring Cloud/Spring Framework**, and **Resilience4j**, grounding this guide for **2026** environments. Parameters and APIs may vary across Spring Boot 3.5/4.0, Spring Cloud 2025.0/2025.1, SCA Sentinel 1.8.9, MSE editions/Regions, and HTTP clients. Numbers in examples (ms, QPS, permits, Pods) are **lab assumptions**, not universal defaults or SLAs.
 
-### A. Spring Cloud Alibaba và Sentinel
+### A. Spring Cloud Alibaba and Sentinel
 
 1. [Spring Cloud Alibaba – 2025.x release notes, compatibility matrix](https://sca.aliyun.com/en/docs/2025.x/overview/version-explain/).
-2. [Spring Cloud Alibaba – Sentinel overview, current limiting và downgrade](https://sca.aliyun.com/en/docs/2025.x/user-guide/sentinel/overview/).
+2. [Spring Cloud Alibaba – Sentinel overview, current limiting and downgrade](https://sca.aliyun.com/en/docs/2025.x/user-guide/sentinel/overview/).
 3. [Spring Cloud Alibaba – Sentinel quick start, @SentinelResource](https://sca.aliyun.com/en/docs/2025.x/user-guide/sentinel/quick-start/).
-4. [Spring Cloud Alibaba – Sentinel advanced guide, dynamic rules và RestTemplate](https://sca.aliyun.com/en/docs/2025.x/user-guide/sentinel/advanced-guide/).
+4. [Spring Cloud Alibaba – Sentinel advanced guide, dynamic rules and RestTemplate](https://sca.aliyun.com/en/docs/2025.x/user-guide/sentinel/advanced-guide/).
 
-### B. Spring Cloud, OpenFeign và CircuitBreaker
+### B. Spring Cloud, OpenFeign, and CircuitBreaker
 
-5. [Spring Cloud OpenFeign – timeout, default Retryer và circuit breaker](https://docs.spring.io/spring-cloud-openfeign/reference/spring-cloud-openfeign.html).
+5. [Spring Cloud OpenFeign – timeout, default Retryer, and circuit breaker](https://docs.spring.io/spring-cloud-openfeign/reference/spring-cloud-openfeign.html).
 6. [Spring Cloud CircuitBreaker – Resilience4j configuration](https://docs.spring.io/spring-cloud-circuitbreaker/reference/spring-cloud-circuitbreaker-resilience4j/circuit-breaker-properties-configuration.html).
 7. [Spring Cloud CircuitBreaker – Bulkhead pattern support](https://docs.spring.io/spring-cloud-circuitbreaker/reference/spring-cloud-circuitbreaker-resilience4j/bulkhead-pattern-supporting.html).
 8. [Spring Cloud CircuitBreaker – Bulkhead properties](https://docs.spring.io/spring-cloud-circuitbreaker/reference/spring-cloud-circuitbreaker-resilience4j/bulkhead-properties-configuration.html).
@@ -2274,7 +2274,7 @@ Các nguồn dưới đây là tài liệu từ **Alibaba Cloud**, **Spring Clou
 
 ### C. Resilience4j
 
-10. [Resilience4j – Getting Started, Java decorators và retry](https://resilience4j.readme.io/docs/getting-started).
+10. [Resilience4j – Getting Started, Java decorators and retry](https://resilience4j.readme.io/docs/getting-started).
 11. [Resilience4j – Spring Boot 3 configuration/annotations/aspect order](https://resilience4j.readme.io/docs/getting-started-3).
 12. [Resilience4j – Bulkhead design and implementations](https://resilience4j.readme.io/docs/bulkhead).
 
@@ -2287,11 +2287,11 @@ Các nguồn dưới đây là tài liệu từ **Alibaba Cloud**, **Spring Clou
 17. [MSE Microservices Governance – Concurrency isolation rules](https://www.alibabacloud.com/help/en/mse/user-guide/configure-isolation-rules-1).
 18. [MSE Microservices Governance – Circuit breaking rules (2026)](https://www.alibabacloud.com/help/en/mse/user-guide/configure-circuit-breaking-rules-1).
 
-### E. Đọc thêm trước production
+### E. Further Reading Before Production
 
 19. [Spring Cloud OpenFeign – Fallbacks, CircuitBreaker names, Retryer](https://docs.spring.io/spring-cloud-openfeign/docs/current/reference/html/).
-20. [Spring Cloud CircuitBreaker – TimeLimiter và properties priority](https://docs.spring.io/spring-cloud-circuitbreaker/docs/current/reference/html/spring-cloud-circuitbreaker-resilience4j.html).
+20. [Spring Cloud CircuitBreaker – TimeLimiter and properties priority](https://docs.spring.io/spring-cloud-circuitbreaker/docs/current/reference/html/spring-cloud-circuitbreaker-resilience4j.html).
 
-### Tổng kết
+### Summary
 
-Thiết kế resiliency giữa microservices phải bắt đầu từ **business correctness và end-to-end deadline**. Hãy phân bổ timeout cho từng hop, chỉ retry khi có **idempotency/outcome xác định, budget và backoff**, sử dụng **bulkhead** để cô lập dependency chậm và **circuit breaker** để fail-fast khi lỗi kéo dài. Chọn rõ policy owner giữa **MSE Gateway, MSE Governance, Sentinel, Resilience4j và OpenFeign**; kiểm tra retry thực tế bằng trace vì defaults có thể khác với một nút bật/tắt trên console. Với **payment/inventory mutations**, timeout không có nghĩa transaction rollback: cần durable idempotency và reconciliation. Một hệ thống trả kết quả nhanh nhưng **mất đơn hàng hoặc thu tiền trùng** vẫn là hệ thống không đạt yêu cầu.
+Resiliency design across microservices must start from **business correctness and end-to-end deadlines**. Allocate timeouts per hop, retry only with **idempotency/deterministic outcome semantics, budgets, and backoff**, isolate slow dependencies with **bulkheads**, and use **circuit breakers** to fail fast under sustained errors. Assign clear policy owners across **MSE Gateway, MSE Governance, Sentinel, Resilience4j, and OpenFeign**; verify real retry behavior with traces because internal defaults can differ from a console toggle. For **payment/inventory mutations**, timeouts do not roll back transactions: implement durable idempotency and reconciliation. A system that responds quickly yet **loses orders or double-charges** still fails its requirements.

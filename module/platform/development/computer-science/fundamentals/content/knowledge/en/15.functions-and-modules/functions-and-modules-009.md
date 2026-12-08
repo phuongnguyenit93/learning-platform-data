@@ -1,8 +1,8 @@
-# Quản lý trạng thái dùng chung và giảm phụ thuộc ngầm
+# Managing Shared State and Reducing Implicit Dependencies
 
-Một hàm kiểm tra số lượng tồn kho có thể trả `True` với cùng một mã hàng ở lần gọi đầu, nhưng `False` ở lần gọi thứ hai dù người gọi không truyền đầu vào khác. Một ca kiểm thử chạy riêng lẻ thành công nhưng thất bại khi chạy sau một ca khác. Một dịch vụ ghi đúng đơn hàng khi chỉ có một yêu cầu, nhưng cho phép bán vượt tồn kho khi hai yêu cầu đến đồng thời. Điểm chung là **kết quả của chương trình phụ thuộc vào trạng thái mà chữ ký hàm không cho thấy đầy đủ**.
+A function checking inventory stock may return `True` for the same product code on its first call, yet `False` on its second call even though the caller passed identical inputs. One test passes when run alone, yet fails when run after another test. A service records orders accurately under single requests, yet oversells stock when two requests arrive concurrently. The common thread is that **the program's output depends on state not fully visible in the function's signature**.
 
-Hãy xem ví dụ nhỏ:
+Consider this small example:
 
 ~~~python
 stock = {"P01": 2}
@@ -18,69 +18,69 @@ print(reserve("P01"))  # True
 print(reserve("P01"))  # False
 ~~~
 
-Ba lời gọi có cùng đối số `"P01"` nhưng cho kết quả khác nhau vì hàm **đọc và sửa biến trạng thái ở phạm vi module**. Đây có thể là hành vi nghiệp vụ mong muốn, nhưng tác dụng phụ không được biểu diễn rõ trong chữ ký hàm; thêm nữa, đoạn mã không an toàn khi nhiều luồng cùng thực hiện phép kiểm tra và cập nhật mà không có cơ chế đồng bộ phù hợp.
+Three calls with the exact same argument `"P01"` return different outcomes because the function **reads and mutates module-level state**. That may be the intended business behavior, yet the side effect is hidden from the signature; furthermore, the code is unsafe when multiple threads check and update simultaneously without proper synchronization.
 
-Cốt lõi của bài học **“Quản lý trạng thái dùng chung và giảm phụ thuộc ngầm”** là học cách xác định **trạng thái nào thật sự phải được chia sẻ**, ai sở hữu nó, phạm vi và thời gian sống đến đâu, thay đổi thế nào để giữ bất biến, và làm sao khiến các phụ thuộc của hàm trở nên **nhìn thấy được, thay thế được, kiểm thử được**. Chủ đề thuộc chương **Hàm và mô-đun** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**; kết nối tư duy tính toán, logic, thiết kế thuật toán và mô hình dữ liệu với cách chương trình vận hành qua bộ nhớ, hệ điều hành, mạng và cơ sở dữ liệu.
+The core of **"Managing Shared State and Reducing Implicit Dependencies"** is learning to identify **which state genuinely must be shared**, who owns it, its scope and lifetime, how to mutate it while preserving invariants, and how to make a function's dependencies **visible, replaceable, and testable**. This topic belongs to the **Functions and Modules** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, linking computational thinking, logic, algorithm design, and data modeling to how programs run across memory, operating systems, networks, and databases.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **trạng thái cục bộ**, **trạng thái đối tượng**, **trạng thái dùng chung** và dữ liệu chỉ-đọc.
-2. Giải thích **phụ thuộc tường minh** và **phụ thuộc ngầm**, kể cả biến toàn cục, thời gian hệ thống, môi trường chạy, bộ sinh số ngẫu nhiên, tệp, cache và kết nối ngoài.
-3. Nhận diện những dấu hiệu của **độ kết dính cao**, **liên kết chặt** (*tight coupling*), phụ thuộc vào thứ tự lời gọi và rò rỉ trạng thái giữa kiểm thử.
-4. Biến một hàm phụ thuộc global state thành hàm nhận trạng thái hoặc dịch vụ thông qua **tham số** hay **dependency injection**.
-5. Vận dụng **functional core, imperative shell**, bất biến dữ liệu và API có hợp đồng rõ ràng để cô lập tác dụng phụ.
-6. Phát biểu **bất biến trạng thái** và bảo vệ chúng qua nhiều bước đọc–sửa–ghi.
-7. Phân biệt trạng thái dùng chung giữa các **hàm**, **đối tượng**, **luồng**, **tiến trình** và **dịch vụ phân tán**.
-8. Giải thích nguyên nhân **race condition**, **lost update**, yêu cầu khóa/transaction và các giới hạn của chúng.
-9. Xây dựng kiểm thử có thể lặp lại với **fake clock**, **fake repository**, fixture độc lập và kiểm thử đồng thời khi cần.
-10. Đánh giá đúng chi phí của việc tránh chia sẻ: sao chép, cấp phát, đồng bộ, truy cập DB, độ trễ mạng và tính nhất quán.
+1. Distinguish **local state**, **object state**, **shared state**, and read-only data.
+2. Explain **explicit dependencies** and **implicit dependencies**, including globals, system time, runtime environments, random generators, files, caches, and external connections.
+3. Recognize signs of **high cohesion** (or poor boundaries), **tight coupling**, call-order dependencies, and state leakage between tests.
+4. Refactor a function relying on global state into one receiving state or services via **parameters** or **dependency injection**.
+5. Apply **functional core, imperative shell**, data immutability, and explicit-contract APIs to isolate side effects.
+6. State **state invariants** and protect them across multi-step read–modify–write flows.
+7. Distinguish shared state across **functions**, **objects**, **threads**, **processes**, and **distributed services**.
+8. Explain causes of **race conditions**, **lost updates**, lock/transaction requirements, and their limits.
+9. Build repeatable tests with **fake clocks**, **fake repositories**, isolated fixtures, and concurrency tests when needed.
+10. Evaluate the real costs of avoiding sharing: copying, allocation, synchronization, DB round trips, network latency, and consistency.
 
-## 2. Trạng thái dùng chung và phụ thuộc ngầm là gì?
+## 2. What Are Shared State and Implicit Dependencies?
 
-### 2.1. Trạng thái (*state*) là thông tin tồn tại giữa các bước
+### 2.1. State Is Information Persisting Across Steps
 
-**Trạng thái** là thông tin mà chương trình giữ lại hoặc quan sát và có thể dùng để quyết định hành vi ở thời điểm sau. Ví dụ:
+**State** is information a program retains or observes that can influence behavior at a later time. Examples:
 
-- Số dư còn lại trong tài khoản.
-- Các phần tử đang có trong hàng đợi.
-- Dữ liệu giỏ hàng của một phiên người dùng.
-- Một cờ cấu hình `maintenance_mode`.
-- Bộ nhớ đệm chứa kết quả truy vấn trước.
-- Con trỏ vị trí đang đọc của một tệp.
-- Giá trị của bộ đếm hoặc bộ sinh số ngẫu nhiên.
+- Remaining account balance.
+- Items currently sitting in a queue.
+- Shopping-cart contents for a user session.
+- A configuration flag `maintenance_mode`.
+- A cache holding prior query results.
+- The current read offset of an open file.
+- A counter value or random generator seed state.
 
-Không phải mọi trạng thái đều sai. Nhiều chương trình tồn tại để **duy trì và thay đổi trạng thái có kiểm soát**. Vấn đề là trạng thái bị chia sẻ không rõ ràng, vượt quá phạm vi cần thiết, hoặc thiếu quy tắc đồng bộ và kiểm tra bất biến.
+Not all state is bad. Many programs exist precisely to **maintain and update state under control**. Problems arise when state is shared implicitly, outlives its proper scope, or lacks synchronization and invariant checks.
 
-### 2.2. “Dùng chung” phụ thuộc phạm vi
+### 2.2. "Shared" Depends on Scope
 
-Ta gọi một trạng thái là **dùng chung** khi có từ hai chủ thể trở lên có khả năng quan sát hoặc tác động vào cùng trạng thái logic. Chủ thể có thể là hai hàm, hai object, hai luồng, hai yêu cầu HTTP hoặc hai dịch vụ.
+State is **shared** whenever two or more actors can observe or affect the same logical state. Actors may be two functions, two objects, two threads, two HTTP requests, or two services.
 
-| Phạm vi | Ví dụ | Nguy cơ thường gặp |
-|---|---|---|
-| Lời gọi hàm | Biến `subtotal` bên trong một lời gọi | Thường ít chia sẻ, nhưng có thể chứa tham chiếu tới object chung |
-| Đối tượng | Trường `self.balance` | Nhiều phương thức cùng sửa; object bị chia sẻ cho nhiều nơi |
-| Mô-đun | `cache = {}` ở cấp file Python | Mọi nơi import module dùng chung object |
-| Tiến trình | Cache singleton hoặc registry | Dữ liệu của các yêu cầu cùng worker có thể ảnh hưởng lẫn nhau |
-| Nhiều luồng | Counter/list trong cùng bộ nhớ tiến trình | Race condition và tính nhất quán khi cập nhật |
-| Nhiều tiến trình | Redis, shared memory, DB | Không thể dùng khóa trong một tiến trình để bảo vệ tất cả |
-| Nhiều dịch vụ | Cùng bảng dữ liệu, hàng đợi sự kiện | Giao dịch, retry, phiên bản, nhất quán phân tán |
+| Scope | Example | Typical risk |
+| --- | --- | --- |
+| Function call | Local `subtotal` inside one call | Usually unshared, though it may hold references to shared objects |
+| Object | Field `self.balance` | Multiple methods mutate it; object shared across callers |
+| Module | Module-level `cache = {}` in Python | Every importer shares the same object |
+| Process | Singleton cache or registry | Data from requests in the same worker can collide |
+| Multiple threads | Counter/list in one process memory | Race conditions and update consistency issues |
+| Multiple processes | Redis, shared memory, DB | In-process locks cannot protect cross-process writes |
+| Multiple services | Shared database tables, event queues | Transactions, retries, versioning, distributed consistency |
 
-Chia sẻ **danh tính object trong bộ nhớ** và chia sẻ **một bản ghi logic trong cơ sở dữ liệu** không phải cùng cơ chế. Không thể gửi trực tiếp một tham chiếu Python qua HTTP và mong bên nhận sửa đúng object bộ nhớ ở máy gửi.
+Sharing **object identity in memory** and sharing **a logical record in a database** are fundamentally different mechanisms. You cannot send a Python memory reference over HTTP and expect the receiver to mutate the sender's in-memory object.
 
-### 2.3. Phụ thuộc tường minh và phụ thuộc ngầm
+### 2.3. Explicit vs. Implicit Dependencies
 
-Một hàm có **phụ thuộc tường minh** khi những giá trị hoặc dịch vụ cần thiết được nêu rõ qua tham số, đối tượng cấu hình hoặc hợp đồng đã công bố.
+A function has **explicit dependencies** when required values or services appear clearly via parameters, configuration objects, or published contracts.
 
 ~~~python
 def price_after_discount(price: int, rate_percent: int) -> int:
     return price - price * rate_percent // 100
 ~~~
 
-Đầu ra của hàm trên, với các số nguyên trong miền được chấp nhận và không có phụ thuộc ngoài, được quyết định bởi hai đối số.
+Its output, for accepted integers without external dependencies, is fully determined by the two arguments.
 
-Ngược lại:
+Conversely:
 
 ~~~python
 CURRENT_DISCOUNT = 10
@@ -89,23 +89,23 @@ def price_after_current_discount(price: int) -> int:
     return price - price * CURRENT_DISCOUNT // 100
 ~~~
 
-Hàm thứ hai cần thông tin `CURRENT_DISCOUNT` không xuất hiện trong tham số. Nếu giá trị module thay đổi, cùng `price` có thể cho kết quả khác. Đây là **phụ thuộc ngầm**.
+requires `CURRENT_DISCOUNT` even though it is absent from parameters. If that module variable changes, the same `price` gives a different result. That is an **implicit dependency**.
 
-**Phụ thuộc ngầm không nhất thiết là biến có thể ghi.** Đọc múi giờ hệ thống, thời gian hiện tại, thư mục làm việc, cấu hình môi trường hoặc kết quả truy vấn mạng cũng tạo phụ thuộc dù hàm không sửa một biến toàn cục nào.
+**Implicit dependencies need not be writable variables.** Reading the system timezone, current time, working directory, environment config, or network responses also creates dependencies even without mutating any global.
 
-### 2.4. Pure function, deterministic và side effect
+### 2.4. Pure Functions, Determinism, and Side Effects
 
-Ba khái niệm liên quan nhưng không giống nhau:
+Three related yet distinct concepts:
 
-- **Hàm thuần** (*pure function*): với cùng đầu vào và cùng ngữ nghĩa, trả cùng kết quả; không tạo tác dụng phụ quan sát được ngoài kết quả trong mô hình xét.
-- **Tính xác định** (*determinism*): cùng trạng thái/đầu vào đầy đủ dẫn đến cùng kết quả, dù hàm vẫn có thể sửa trạng thái.
-- **Tác dụng phụ** (*side effect*): thay đổi trạng thái ngoài giá trị trả, ví dụ ghi tệp, cập nhật DB, sửa một list mà người gọi giữ, gửi thông điệp.
+- **Pure function**: given identical inputs and semantics, returns identical outputs with no observable side effects beyond the return value under the chosen model.
+- **Determinism**: identical complete state and inputs yield identical outputs, even if the function mutates state.
+- **Side effect**: observable state changes beyond returning a value, such as writing files, updating DBs, mutating a caller-held list, or sending messages.
 
-Một hàm có thể **xác định nhưng không thuần**, như `counter.increment()` sửa bộ đếm theo quy tắc xác định. Một hàm có thể đọc thời gian và không sửa gì nhưng vẫn **không thuần** vì đầu ra phụ thuộc đồng hồ ngoài tham số.
+A function can be **deterministic yet impure**, like `counter.increment()` mutating a counter predictably. A function can read the clock without mutating anything and still be **impure** because its output depends on an unlisted time source.
 
-## 3. Cơ chế lỗi khi phụ thuộc vào global state
+## 3. Failure Modes When Depending on Global State
 
-### 3.1. Lời gọi có cùng đối số nhưng phụ thuộc lịch sử
+### 3.1. Same Arguments, History-Dependent Results
 
 ~~~python
 last_result = None
@@ -120,9 +120,9 @@ print(remember_result(10))  # -1
 print(remember_result(10))  # 10
 ~~~
 
-Giá trị trả phụ thuộc vào **lịch sử lời gọi**. Nếu đây là đặc tả của một bộ nhớ một ô thì hoàn toàn hợp lệ; nếu người dùng mong “hàm tính toán chỉ phụ thuộc `value`”, đây là lỗi thiết kế. Chỉ nhìn chữ ký `remember_result(value)` chưa đủ để suy luận.
+Outputs depend on **call history**. If specified as a one-slot memory register, this fits the contract; if callers assume a computation depending only on `value`, it is a design flaw. Reading `remember_result(value)` alone reveals nothing about history.
 
-### 3.2. Kiểm thử phụ thuộc thứ tự
+### 3.2. Order-Dependent Tests
 
 ~~~python
 ACTIVE_USERS = set()
@@ -134,18 +134,18 @@ def is_logged_in(user_id: str) -> bool:
     return user_id in ACTIVE_USERS
 ~~~
 
-Một kiểm thử `assert not is_logged_in("u1")` sẽ có kết quả khác nếu trước đó một ca khác đã gọi `login("u1")` mà không dọn trạng thái.
+A test asserting `assert not is_logged_in("u1")` behaves differently if an earlier test called `login("u1")` without resetting state.
 
-Nếu các ca kiểm thử cùng dùng global set:
+When tests share global sets:
 
-- Chạy một ca riêng có thể PASS.
-- Chạy cả bộ kiểm thử có thể FAIL.
-- Đổi thứ tự chạy có thể đổi kết quả.
-- Chạy song song có thể tạo thêm lỗi phụ thuộc thời điểm.
+- Running one test alone may PASS.
+- Running the full suite may FAIL.
+- Reordering tests changes outcomes.
+- Parallel test runs introduce timing-dependent flakiness.
 
-**Lỗi không nằm ở bộ kiểm thử “khó tính”**, mà ở việc các ca không có trạng thái khởi tạo độc lập theo hợp đồng.
+**The fault is not a "picky" test runner**, but tests lacking independent initial state per contract.
 
-### 3.3. Thay đổi toàn cục làm phạm vi ảnh hưởng khó thấy
+### 3.3. Global Mutations Create Hard-to-See Blast Radius
 
 ~~~python
 FEATURE_ENABLED = False
@@ -156,17 +156,17 @@ def render_page(user_id: str) -> str:
     return f"old:{user_id}"
 ~~~
 
-Một nơi khác gán `FEATURE_ENABLED = True` có thể thay đổi mọi lời gọi sau đó. Cần phân biệt:
+Elsewhere setting `FEATURE_ENABLED = True` alters every subsequent call. Distinguish:
 
-- **Cấu hình ứng dụng được chốt tại khởi động** và chỉ đọc.
-- **Feature flag có thể thay đổi** trong thời gian phục vụ, cần quy tắc tải lại, phiên bản và thời điểm hiệu lực.
-- **Feature flag theo từng người dùng/tenant**, không được gộp bừa thành một Boolean global.
+- **Startup application config** locked at boot and read-only.
+- **Dynamic feature flags** changing at runtime, needing reload, version, and consistency rules.
+- **Per-user/per-tenant flags**, which must never be collapsed into one process-wide Boolean global.
 
-Sử dụng cùng một tên global cho ba nhu cầu khác nhau dễ sinh thiết kế sai.
+Using one global for three distinct needs causes subtle defects.
 
-### 3.4. Trạng thái “ẩn trong đối tượng” cũng có thể là dùng chung
+### 3.4. State "Hidden Inside an Object" Is Still Shared
 
-Chỉ chuyển biến global vào thuộc tính của một object singleton **chưa giải quyết phụ thuộc ngầm**:
+Moving globals into attributes of a singleton object **does not fix implicit dependencies**:
 
 ~~~python
 class Settings:
@@ -178,30 +178,30 @@ def calculate(price: int) -> int:
     return price - price * settings.discount_percent // 100
 ~~~
 
-Hàm `calculate` vẫn đọc `settings` từ module, không biểu lộ dependency. **Đổi chỗ lưu trạng thái** không đồng nghĩa **làm rõ quan hệ phụ thuộc**. Bước tiến quan trọng là quyết định ai tạo, ai sở hữu và ai đưa dependency vào nơi cần dùng.
+`calculate` still reads module-level `settings` without declaring the dependency. **Relocating state** does not **clarify dependencies**. The real step forward is deciding who creates, owns, and passes the dependency where needed.
 
-## 4. Nguồn phụ thuộc ngầm không chỉ là biến toàn cục
+## 4. Sources of Implicit Dependencies Beyond Globals
 
-Hàm có thể phụ thuộc rất nhiều vào môi trường ngay cả khi mã không có từ khóa `global`.
+Functions can depend heavily on their environment even without the `global` keyword.
 
-| Nguồn phụ thuộc | Ví dụ | Vấn đề khi kiểm thử hoặc tái hiện |
-|---|---|---|
-| Đồng hồ | `datetime.now()` | Kết quả khác nhau theo thời điểm |
-| Múi giờ | Giờ hệ thống, biến `TZ` | Chuyển ngày, lịch hẹn khác môi trường |
-| Số ngẫu nhiên | `random.random()` | Khó tái hiện dãy quyết định |
-| Biến môi trường | `os.environ["MODE"]` | Dev/test/prod có hành vi khác |
-| Thư mục làm việc | Đường dẫn tương đối | Chạy từ folder khác đọc tệp khác |
-| Hệ tệp | Nội dung tệp, quyền truy cập | File bị đổi hoặc bị xóa |
-| Mạng/DNS | HTTP, socket | Timeout, lỗi kết nối, phiên bản API |
-| Cơ sở dữ liệu | Kết quả SELECT hiện tại | Dữ liệu thay đổi do người dùng khác |
-| Cache | Giá trị đã lưu, TTL | Hit/miss và dữ liệu cũ không ổn định |
-| Singleton/registry | Trạng thái ở cấp mô-đun | Test chạy sau test khác ảnh hưởng |
-| Bộ lập lịch | Thread/async timing | Thứ tự thực hiện thay đổi |
-| Bộ sinh ID | Bộ đếm hoặc UUID | Giá trị khác qua mỗi lần gọi |
+| Dependency source | Example | Testing or reproducibility issue |
+| --- | --- | --- |
+| Clock | `datetime.now()` | Results vary with wall-clock time |
+| Time zone | System time, `TZ` env var | Day rollovers and schedules vary by host |
+| Random numbers | `random.random()` | Decision sequences hard to reproduce |
+| Environment variables | `os.environ["MODE"]` | Dev/test/prod diverge silently |
+| Working directory | Relative paths | Running from another folder reads wrong files |
+| Filesystem | File contents, permissions | Files modified or deleted externally |
+| Network/DNS | HTTP, sockets | Timeouts, disconnects, API version drift |
+| Database | Current `SELECT` results | Concurrent updates by other users |
+| Cache | Cached entries, TTL | Unstable hit/miss or stale data |
+| Singletons/registries | Module-level state | Tests bleed state across runs |
+| Scheduler | Thread/async timing | Execution order shifts nondeterministically |
+| ID generators | Counters or UUIDs | Values differ on every call |
 
-Không nên cố đưa **mọi chi tiết vật lý** vào danh sách tham số của mọi hàm. Mục tiêu là **chọn ranh giới trừu tượng phù hợp**: ví dụ nhận một `Clock` có phương thức `now()`, không cần mọi hàm đều nhận tên file timezone, thiết bị đồng hồ và mọi đối tượng hệ điều hành.
+Do not stuff **every physical detail** into every function's parameter list. Pick **appropriate abstraction boundaries**: e.g., accept a `Clock` with `now()`, rather than passing timezone file paths, hardware clock handles, and OS descriptors everywhere.
 
-### 4.1. Đồng hồ là dependency
+### 4.1. Clocks as Dependencies
 
 ~~~python
 from datetime import datetime, timezone
@@ -210,9 +210,9 @@ def is_expired_bad(expires_at: datetime) -> bool:
     return datetime.now(timezone.utc) >= expires_at
 ~~~
 
-Cùng `expires_at` cho kết quả khác nhau vào các thời điểm khác nhau. Đây có thể là đúng nghiệp vụ, nhưng khó kiểm thử các thời điểm sát hạn nếu chỉ dựa vào đồng hồ thực.
+The same `expires_at` returns different values at different times. While accurate to business time, testing boundary timestamps against the real wall clock is awkward.
 
-Một phiên bản tách dependency:
+Version separating the dependency:
 
 ~~~python
 from datetime import datetime
@@ -221,9 +221,9 @@ def is_expired(expires_at: datetime, now: datetime) -> bool:
     return now >= expires_at
 ~~~
 
-Giờ đây phần so sánh có thể được kiểm tra bằng dữ liệu cố định. Bên ngoài chịu trách nhiệm lấy `now` từ một nguồn thời gian phù hợp và bảo đảm hai giá trị có ngữ nghĩa múi giờ tương thích.
+Now the comparison tests deterministically against fixed values. Callers supply `now` from an appropriate clock while ensuring compatible timezone semantics.
 
-### 4.2. Bộ sinh số ngẫu nhiên là dependency
+### 4.2. Random Generators as Dependencies
 
 ~~~python
 import random
@@ -232,14 +232,14 @@ def choose_winner_bad(players: list[str]) -> str:
     return random.choice(players)
 ~~~
 
-Một cách dễ kiểm thử hơn là truyền nguồn chọn:
+A testable version passes the source:
 
 ~~~python
 import random
 
 def choose_winner(players: list[str], rng: random.Random) -> str:
     if not players:
-        raise ValueError("players phải không rỗng")
+        raise ValueError("players must be non-empty")
     return rng.choice(players)
 
 
@@ -247,25 +247,25 @@ rng = random.Random(12345)
 print(choose_winner(["A", "B", "C"], rng))
 ~~~
 
-Dùng seed làm cho dãy lựa chọn **có thể tái hiện trong phạm vi thuật toán/phiên bản đã quy định**, không biến số ngẫu nhiên giả thành nguồn mật mã an toàn. Khi cần token bảo mật, cần nguồn ngẫu nhiên có đặc tính bảo mật phù hợp, không thay bằng `random.Random(seed)` chỉ để dễ kiểm thử.
+Seeding makes selections **reproducible within the specified algorithm and Python version**; it does not make pseudorandom numbers cryptographically secure. For security tokens, use a cryptographic random source rather than `random.Random(seed)` merely for testability.
 
-### 4.3. Cấu hình môi trường nên có điểm đọc rõ
+### 4.3. Environment Config Should Have Clear Entry Points
 
-Thay vì đọc `os.environ` lặp lại trong mọi hàm nghiệp vụ, một thiết kế có thể:
+Instead of calling `os.environ` inside every business function:
 
-1. Đọc cấu hình tại **điểm khởi động**.
-2. Kiểm tra và chuẩn hóa kiểu, miền, giá trị mặc định.
-3. Tạo đối tượng cấu hình có ranh giới thay đổi rõ.
-4. Truyền cấu hình hoặc những phần liên quan tới module cần dùng.
-5. Nếu cấu hình cần cập nhật nóng, cung cấp **cơ chế đổi phiên bản/snapshot** thay vì giả định cấu hình bất biến.
+1. Read configuration at **startup**.
+2. Validate and normalize types, ranges, and defaults.
+3. Construct a config object with explicit change boundaries.
+4. Pass config or relevant slices to modules that need them.
+5. If hot reload is needed, use **versioned snapshots** rather than assuming static globals.
 
-Điều này giúp một lần chạy có cấu hình được ghi nhận rõ và giảm sự khác nhau không chủ đích giữa môi trường phát triển, kiểm thử và sản xuất.
+This documents the configuration of each run and reduces accidental drift across dev, test, and production.
 
-## 5. Vòng đời và phạm vi của trạng thái: chọn đúng chỗ lưu
+## 5. State Lifetimes and Scopes: Choosing the Right Storage Level
 
-Một quy tắc thiết kế hữu ích: **đặt trạng thái trong phạm vi nhỏ nhất vẫn đáp ứng đúng yêu cầu chia sẻ của bài toán**. Không phải mọi dữ liệu đều cần được lưu ở biến module, và cũng không phải mọi dữ liệu đều cần tạo lại sau mỗi lời gọi.
+A useful rule of thumb: **keep state in the smallest scope that satisfies the problem's sharing requirements**. Not all data belongs at module scope, nor must everything be recreated per call.
 
-### 5.1. Trạng thái cục bộ của lời gọi
+### 5.1. Call-Local State
 
 ~~~python
 def calculate_total(items: list[tuple[int, int]]) -> int:
@@ -275,9 +275,9 @@ def calculate_total(items: list[tuple[int, int]]) -> int:
     return total
 ~~~
 
-`total` chỉ tồn tại phục vụ việc tính toán trong lời gọi. Các lời gọi độc lập không dùng chung biến `total`. Tuy nhiên list `items` có thể là object được chia sẻ nếu nơi khác đang giữ tham chiếu; **cục bộ về tên không có nghĩa mọi object được truy cập đều cục bộ**.
+`total` exists solely for one call's calculation. Independent calls do not share `total`. Still, `items` can be shared if external code holds a reference; **name locality does not guarantee accessed objects are local**.
 
-### 5.2. Trạng thái thuộc một đối tượng
+### 5.2. Object-Scoped State
 
 ~~~python
 class Cart:
@@ -299,9 +299,9 @@ assert cart_a.items() == ("P01",)
 assert cart_b.items() == ()
 ~~~
 
-Mỗi instance của `Cart` sở hữu list riêng. Hàm `items()` trả tuple mới gồm những ID chuỗi để tránh đưa trực tiếp list mutable nội bộ cho người gọi. Nếu phần tử là record mutable thay vì chuỗi immutable, tuple bên ngoài **không tự biến record bên trong thành bất biến sâu**.
+Each `Cart` instance owns its own list. `items()` returns a fresh tuple of string IDs instead of handing callers the mutable internal list. If elements were mutable records rather than immutable strings, an outer tuple **would not deeply freeze those records**.
 
-### 5.3. Trạng thái module/singleton
+### 5.3. Module / Singleton State
 
 ~~~python
 connections: dict[str, object] = {}
@@ -310,28 +310,28 @@ def register_connection(name: str, connection: object) -> None:
     connections[name] = connection
 ~~~
 
-Object `connections` ở cấp module được chia sẻ trong **tiến trình đang dùng cùng module instance**. Đây có thể là thiết kế chủ động cho registry nhưng mang hệ quả:
+`connections` at module scope is shared across **the process holding that module instance**. This can be intentional for a registry, with consequences:
 
-- Phải định nghĩa ai được thêm/xóa và khi nào.
-- Mã gọi phụ thuộc vào thời điểm registry đã được khởi tạo.
-- Test có thể cần khởi tạo/dọn trạng thái.
-- Một số môi trường test/hot reload/import khác nhau có thể có hành vi riêng.
-- Không được giả định registry trong tiến trình A đồng bộ tự động với tiến trình B.
+- Define who can add/remove entries and when.
+- Callers depend on registry initialization order.
+- Tests must isolate or clean up registry state.
+- Test runners, hot reloaders, or custom imports may behave differently.
+- Never assume process A's registry syncs automatically with process B's.
 
-### 5.4. Trạng thái theo yêu cầu, phiên, ứng dụng và toàn hệ thống
+### 5.4. Request, Session, Application, and System-Wide Scopes
 
-| Phạm vi | Ví dụ | Thời gian sống mong muốn |
-|---|---|---|
-| Mỗi lời gọi | Biến tổng trung gian | Trong lời gọi |
-| Mỗi request | ID tương quan, dữ liệu xác thực request | Trong một request |
-| Mỗi session | Giỏ hàng của một phiên | Theo phiên với quy định hết hạn |
-| Mỗi instance | Bộ đếm của một đối tượng | Khi instance còn được sở hữu |
-| Mỗi tiến trình | Pool kết nối, cache local | Theo vòng đời tiến trình |
-| Dùng chung toàn hệ thống | Tồn kho thực, đơn hàng đã xác nhận | Qua nhiều yêu cầu/tiến trình; cần kho lưu bền |
+| Scope | Example | Expected lifetime |
+| --- | --- | --- |
+| Per call | Intermediate accumulator variable | Duration of the call |
+| Per request | Correlation ID, request auth context | Duration of one request |
+| Per session | User session shopping cart | Session duration with expiry rules |
+| Per instance | Object's internal counter | While the instance is owned |
+| Per process | Connection pool, local cache | Process lifetime |
+| System-wide | Authoritative inventory, confirmed orders | Across requests/processes; needs persistent store |
 
-Không được dùng một `global current_user` để chứa thông tin người dùng đang xử lý trong một web server có nhiều request đồng thời: các request có thể ghi đè dữ liệu của nhau. Tùy framework, trạng thái theo request nên đi qua tham số/context request được quản lý đúng, không bị nhầm thành biến module.
+Never put `global current_user` in a web server handling concurrent requests: requests will overwrite one another's users. Depending on the framework, per-request state should travel via parameters or managed request contexts, never module globals.
 
-### 5.5. Mutable default tạo chia sẻ bất ngờ
+### 5.5. Mutable Defaults Create Surprising Sharing
 
 ~~~python
 def add_label(label: str, labels: list[str] = []) -> list[str]:
@@ -339,10 +339,10 @@ def add_label(label: str, labels: list[str] = []) -> list[str]:
     return labels
 
 print(add_label("A"))  # ['A']
-print(add_label("B"))  # ['A', 'B'] — dùng lại cùng list mặc định
+print(add_label("B"))  # ['A', 'B'] — reuses the same default list
 ~~~
 
-Trong Python, đối tượng list mặc định được tạo **khi định nghĩa hàm** rồi được tái sử dụng giữa những lời gọi không truyền `labels`. Sửa bằng:
+In Python, default list `[]` is created **at function definition time** and reused across calls omitting `labels`. Fix with:
 
 ~~~python
 def add_label(label: str, labels: list[str] | None = None) -> list[str]:
@@ -355,18 +355,18 @@ assert add_label("A") == ["A"]
 assert add_label("B") == ["B"]
 ~~~
 
-Ở phiên bản này, ngay cả khi truyền list, hàm cũng **tạo bản sao nông** rồi trả list mới. Nếu cần sửa tại chỗ, nên dùng hợp đồng và tên API khác. Chọn một chính sách rõ ràng; không âm thầm thay đổi semantics.
+Even when a list is passed, this version **makes a shallow copy** and returns a new list. If in-place mutation is desired, use a distinct contract and API name. Pick one explicit policy; never shift semantics silently.
 
-## 6. Aliasing, mutation, rebinding và trạng thái rò rỉ
+## 6. Aliasing, Mutation, Rebinding, and Leaked State
 
-Chia sẻ object có thể tạo **aliasing**: hai tên hoặc nhiều đường dẫn cùng dẫn tới một object. Muốn hiểu tác dụng phụ, phải phân biệt:
+Sharing objects creates **aliasing**: two names or paths pointing to one object. To understand side effects, distinguish:
 
-- **Rebinding:** gán một tên sang object khác.
-- **Mutation:** thay đổi trạng thái của object hiện có.
-- **Copy:** tạo object/container mới, có thể vẫn chia sẻ các phần tử con.
-- **Exposure:** trả object mutable nội bộ cho mã bên ngoài thao tác trực tiếp.
+- **Rebinding:** pointing a name to another object.
+- **Mutation:** altering an existing object's state.
+- **Copy:** allocating a new object/container, possibly still sharing child elements.
+- **Exposure:** returning an internal mutable object directly for external callers to manipulate.
 
-### 6.1. Gán lại tên không đồng nghĩa sửa object
+### 6.1. Rebinding a Name Does Not Mutate an Object
 
 ~~~python
 def rebind(values: list[int]) -> None:
@@ -384,9 +384,9 @@ mutate(numbers)
 assert numbers == [1, 99]
 ~~~
 
-Trong Python, cả hai tham số được ràng buộc tới object mà đối số đánh giá thành. `values = [99]` chỉ đổi tên cục bộ; `values.append(99)` sửa list chia sẻ. **Đừng gọi một cách máy móc “list truyền tham chiếu, int truyền tham trị”**: cơ chế ràng buộc tham số của Python là nhất quán.
+In Python, both parameters bind to the evaluated argument object. `values = [99]` only rebinds the local name; `values.append(99)` mutates the shared list. **Avoid the mechanical slogan "lists pass by reference, ints pass by value"**: Python's parameter binding is uniform.
 
-### 6.2. Bản sao nông không giải quyết mọi chia sẻ
+### 6.2. Shallow Copies Do Not Stop All Sharing
 
 ~~~python
 original = {
@@ -402,11 +402,11 @@ assert original["status"] == "DRAFT"
 assert original["items"][0]["quantity"] == 5
 ~~~
 
-Bản sao dictionary bên ngoài mới nhưng list `items` và dictionary dòng hàng vẫn được chia sẻ. Nếu API hứa không thay đổi mọi tầng dữ liệu đầu vào, một bản sao nông có thể vi phạm hậu điều kiện.
+The outer dict is newly allocated, yet `items` and the line-item dict stay shared. If an API promises no mutation at any depth of the input, a shallow copy violates that postcondition.
 
-Có thể dùng `copy.deepcopy` với dữ liệu thuần JSON-like trong phạm vi thích hợp, nhưng phải tính chi phí và tránh coi nó an toàn với tài nguyên như socket, khóa, file hoặc đối tượng tùy biến.
+`copy.deepcopy` works for plain JSON-like data within reason, yet account for its cost and never assume it is safe for sockets, locks, files, or custom objects.
 
-### 6.3. Encapsulation: đừng trả trực tiếp container nội bộ nếu không chủ ý
+### 6.3. Encapsulation: Never Return Internal Mutable Containers Unintentionally
 
 ~~~python
 class BadCart:
@@ -421,7 +421,7 @@ cart = BadCart()
 cart.get_items().append("unverified-sku")
 ~~~
 
-Dù lớp không có phương thức `add`, người gọi vẫn có thể thay đổi trạng thái qua list trả về. Nếu yêu cầu là mọi thay đổi phải qua validation, nên cung cấp phương thức cập nhật và một giao diện đọc không mở quyền sửa list nội bộ.
+Even without an `add` method, callers mutate state through the returned list. When updates must pass validation, expose validated mutation methods and a read interface that withholds write access to the internal list:
 
 ~~~python
 class ValidatedCart:
@@ -430,18 +430,18 @@ class ValidatedCart:
 
     def add(self, product_id: str) -> None:
         if not product_id or not product_id.strip():
-            raise ValueError("product_id phải không rỗng")
+            raise ValueError("product_id must be non-empty")
         self._items.append(product_id)
 
     def snapshot_items(self) -> tuple[str, ...]:
         return tuple(self._items)
 ~~~
 
-Chính sách trên giới hạn một số đường sửa qua public API; Python vẫn có khả năng truy cập thuộc tính bắt đầu bằng dấu gạch dưới theo quy ước, không phải một hàng rào bảo mật tuyệt đối.
+This restricts mutation paths on the public API; Python still permits accessing leading-underscore attributes by convention, so it is not an absolute security barrier.
 
-### 6.4. Chia sẻ dữ liệu bất biến giúp giảm rủi ro
+### 6.4. Sharing Immutable Data Reduces Risk
 
-Nếu nhiều hàm chỉ cần cùng đọc một cấu hình đã xác nhận, một **giá trị bất biến** có thể được truyền và chia sẻ an toàn hơn object mutable:
+When many functions only read validated config, an **immutable value** can be shared far more safely than a mutable object:
 
 ~~~python
 from dataclasses import dataclass
@@ -455,39 +455,39 @@ class PricingConfig:
 config = PricingConfig(default_discount_percent=8, max_discount_percent=20)
 ~~~
 
-`frozen=True` ngăn phép gán lại trường theo cơ chế dataclass, nhưng **không bảo đảm bất biến sâu** nếu trường là list hoặc dictionary mutable. Ví dụ dùng hai trường int immutable để mô hình minh họa thực sự ít đường mutation.
+`frozen=True` blocks dataclass attribute reassignment, yet **does not ensure deep immutability** if fields contain mutable lists or dicts. This example uses two immutable `int` fields so the model genuinely minimizes mutation paths.
 
-### 6.5. Giá trị thay đổi theo phiên bản thay vì sửa tại chỗ
+### 6.5. Versioning Values Instead of Mutating in Place
 
-Một phương án cho cấu hình cần cập nhật là tạo bản cấu hình mới và **thay thế tham chiếu ở một ranh giới được kiểm soát**, thay vì cho mọi module sửa từng trường trên một singleton:
+For updatable configuration, construct a new config instance and **swap the reference at a controlled boundary**, instead of mutating fields across a shared singleton:
 
 ~~~text
-CONFIG v1 ─────> request A sử dụng nhất quán bản v1
+CONFIG v1 ─────> request A consistently uses v1
     |
-    +-- cập nhật qua ConfigProvider ---> CONFIG v2
+    +-- update via ConfigProvider ---> CONFIG v2
                                            |
-                                           +--> request B dùng bản v2
+                                           +--> request B uses v2
 ~~~
 
-Cần xác định cụ thể request nào nhận bản nào và cách đồng bộ khi cập nhật. **Snapshot cấu hình theo request** giúp tránh việc hai bước trong một nghiệp vụ dùng hai bộ quy tắc khác nhau ngoài ý muốn.
+Specify cleanly which requests see which version and how swaps synchronize. **Per-request configuration snapshots** prevent two steps of one business transaction from seeing conflicting rule versions.
 
-## 7. Giảm phụ thuộc ngầm bằng truyền tham số và dependency injection
+## 7. Reducing Implicit Dependencies with Parameters and Dependency Injection
 
-**Dependency injection (DI)** là cách cung cấp những thành phần mà một hàm/lớp cần từ **bên ngoài**, thay vì để nó âm thầm tự tìm hoặc tự tạo mọi dependency. Nó không bắt buộc phải dùng một framework hay container.
+**Dependency injection (DI)** supplies a function or class's collaborators from **outside**, rather than letting it implicitly look up or construct everything inside. DI requires no framework or container.
 
-### 7.1. Cách viết có dependency bị giấu
+### 7.1. Code with a Hidden Dependency
 
 ~~~python
-# Ví dụ minh họa hạn chế: business logic phụ thuộc global repository.
+# Example illustrating limitation: business logic tied to global repository.
 DB = {"P01": 5}
 
 def available_bad(product_id: str) -> bool:
     return DB.get(product_id, 0) > 0
 ~~~
 
-Hàm này chỉ dùng một đối số nhưng còn phụ thuộc object `DB` toàn cục. Một test muốn thử `P01` hết hàng phải sửa/khôi phục `DB`, có thể ảnh hưởng các ca khác.
+This function takes one argument yet secretly reads global `DB`. Testing `P01` out of stock forces mutating/restoring `DB`, risking interference with other tests.
 
-### 7.2. Truyền dữ liệu qua tham số
+### 7.2. Passing Data via Parameters
 
 ~~~python
 def available(stock_by_product: dict[str, int], product_id: str) -> bool:
@@ -498,11 +498,11 @@ assert available({"P01": 2}, "P01")
 assert not available({"P01": 0}, "P01")
 ~~~
 
-Hàm trở nên dễ dự đoán và kiểm thử. Tuy nhiên `stock_by_product` là một dictionary mutable. Một nơi khác có thể sửa nó trong khi hàm chạy; với yêu cầu đồng thời nghiêm ngặt, việc truyền tham số **không tự tạo snapshot hoặc khóa**.
+The function becomes predictable and easy to test. Still, `stock_by_product` is a mutable dictionary; another caller could mutate it mid-flight. Under strict concurrency, passing a parameter **does not automatically create a snapshot or lock**.
 
-### 7.3. Tiêm một interface thay cho kho dữ liệu cụ thể
+### 7.3. Injecting an Interface Instead of a Concrete Store
 
-Khi nghiệp vụ dùng một kho dữ liệu bên ngoài, thay vì tiêm toàn bộ dictionary hay cho service tự gọi một global DB, có thể tiêm một **repository interface** theo hành vi cần dùng.
+When business logic uses an external store, rather than passing an entire dict or calling a global DB, inject a **repository interface** tailored to needed operations:
 
 ~~~python
 from typing import Protocol
@@ -530,9 +530,9 @@ assert can_order(fake, "P01", 3)
 assert not can_order(fake, "P01", 5)
 ~~~
 
-`Protocol` mô tả interface ở mức kiểm tra kiểu tĩnh/thiết kế; **không tự thực thi validation runtime**. `StockReader` mới chỉ đáp ứng nghiệp vụ **đọc**, không bảo đảm hành động **đặt hàng** có thể thực hiện nguyên tử giữa kiểm tra và cập nhật tồn kho.
+`Protocol` defines the interface for static type checks/design; **it performs no runtime validation**. `StockReader` only covers **reads**; it does not make **placing an order** atomic between check and inventory deduction.
 
-### 7.4. Constructor injection và composition root
+### 7.4. Constructor Injection and the Composition Root
 
 ~~~python
 class AvailabilityService:
@@ -545,26 +545,26 @@ class AvailabilityService:
         return self._reader.get_quantity(product_id) >= quantity
 
 
-# Composition root: nơi khởi tạo và kết nối các thành phần.
+# Composition root: where components are instantiated and wired.
 repository = InMemoryStock({"P01": 10})
 service = AvailabilityService(repository)
 
 assert service.can_order("P01", 4)
 ~~~
 
-**Composition root** là vùng khởi tạo chương trình nơi dependency được tạo và ghép nối. Thay đổi repository dùng trong test không đòi sửa mã nghiệp vụ; ứng dụng thật có thể truyền một adapter DB triển khai đúng interface.
+The **composition root** is the application startup region creating and connecting dependencies. Swapping in a test repository requires zero edits to business code; production passes a real DB adapter implementing the protocol.
 
-DI giúp **hiển lộ dependency và thay thế triển khai**, nhưng không bảo đảm dependency tự nhiên bất biến, thread-safe hoặc không có side effect. Những thuộc tính đó vẫn cần được định nghĩa/kiểm tra.
+DI makes **dependencies visible and implementations swappable**, yet does not guarantee dependencies are immutable, thread-safe, or side-effect-free. Those properties must still be defined and verified.
 
-### 7.5. Không nhất thiết tiêm từng phép cộng
+### 7.5. Do Not Inject Every Addition
 
-DI tốt không có nghĩa tạo một lớp dịch vụ cho mọi phép toán. Đối với logic đơn giản như `subtotal = quantity * price`, truyền các giá trị cần thiết thường rõ hơn một chuỗi lớp trừu tượng.
+Good DI does not mean wrapping every tiny operation in a service class. For simple math like `subtotal = quantity * price`, passing values directly is cleaner than stacked abstraction layers.
 
-Nên tạo interface tại những **ranh giới có khả năng biến đổi hoặc cần kiểm thử độc lập**: đồng hồ, nguồn số ngẫu nhiên, kho dữ liệu, client HTTP, nguồn cấu hình, bộ gửi thông điệp, hệ tệp.
+Create interfaces at **boundaries likely to vary or needing isolated tests**: clocks, RNGs, data stores, HTTP clients, config sources, message publishers, filesystems.
 
-### 7.6. Service locator ẩn dependency
+### 7.6. Service Locators Hide Dependencies
 
-Một kiểu tổ chức như:
+Patterns like:
 
 ~~~python
 def checkout(order):
@@ -572,55 +572,55 @@ def checkout(order):
     payment_service.charge(order)
 ~~~
 
-vẫn giữ phụ thuộc vào `global_registry`. Đây là **service locator**: hàm tự tìm dịch vụ trong một nơi lưu toàn cục. Có thể hữu ích trong một số kiến trúc, nhưng nó không cho người đọc thấy đầy đủ dependencies chỉ từ chữ ký.
+still couple implicitly to `global_registry`. That is a **service locator**: the function pulls services from a global lookup. While useful at certain infrastructure boundaries, it hides dependencies from signatures.
 
-Nếu mục tiêu là giảm phụ thuộc ngầm, có thể ưu tiên:
+To reduce hidden dependencies, prefer:
 
 ~~~python
 def checkout(order, payment_service):
     payment_service.charge(order)
 ~~~
 
-hoặc tiêm dịch vụ qua constructor của một thành phần có vòng đời rõ. Cần thêm hợp đồng về xử lý lỗi, idempotency và giao dịch; việc tiêm dependency chỉ giải quyết **đường cấp dependency**.
+or constructor injection on a component with a clear lifecycle. Add contracts for errors, idempotency, and transactions; DI alone only addresses **dependency delivery**.
 
-## 8. Functional core, imperative shell: tách quyết định khỏi tác dụng phụ
+## 8. Functional Core, Imperative Shell: Separating Decisions from Side Effects
 
-Một kỹ thuật thực dụng là tách:
+A pragmatic technique splits code into:
 
-- **Functional core**: hàm tính toán/quy tắc nghiệp vụ trên đầu vào đã biết, không tự đọc đồng hồ, tệp hoặc DB, không gửi mạng.
-- **Imperative shell**: nhận request, đọc nguồn dữ liệu, thực hiện giao dịch và tác dụng phụ, gọi core với các giá trị cụ thể.
+- **Functional core**: functions computing business rules on known inputs, never reading clocks, files, or DBs, and never sending network calls.
+- **Imperative shell**: receives requests, loads external data, manages transactions and side effects, and calls the core with concrete values.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
               HTTP / CLI / Job
                     |
                     v
           IMPERATIVE SHELL
-    - đọc cấu hình/đồng hồ/DB
-    - xác thực và phân quyền
+    - read config / clock / DB
+    - authenticate and authorize
                     |
                     v
             FUNCTIONAL CORE
-     - tính giá, áp dụng quy tắc
-     - quyết định trạng thái mới
+     - compute prices, apply rules
+     - decide new target state
                     |
                     v
           IMPERATIVE SHELL
-       - ghi DB / gửi thông báo
-       - trả kết quả hoặc lỗi
+       - write DB / send notifications
+       - return result or error
 ~~~
 
-### 8.1. Bắt đầu bằng một hàm tính tiền thuần
+### 8.1. Starting with a Pure Pricing Function
 
-Đặc tả minh họa: tiền hàng được lưu bằng **số nguyên VND**, không âm; giảm giá theo tỷ lệ nguyên từ 0 tới 100; tiền giảm làm tròn xuống.
+Illustrative specification: subtotal is stored in **integer VND**, non-negative; discount is an integer percentage from 0 to 100; discount rounds down.
 
 ~~~python
 def amount_after_discount(subtotal_vnd: int, discount_percent: int) -> int:
     if type(subtotal_vnd) is not int or subtotal_vnd < 0:
-        raise ValueError("subtotal_vnd phải là số nguyên không âm")
+        raise ValueError("subtotal_vnd must be a non-negative integer")
     if type(discount_percent) is not int or not 0 <= discount_percent <= 100:
-        raise ValueError("discount_percent phải từ 0 đến 100")
+        raise ValueError("discount_percent must be from 0 to 100")
 
     discount_vnd = subtotal_vnd * discount_percent // 100
     return subtotal_vnd - discount_vnd
@@ -630,9 +630,9 @@ assert amount_after_discount(105, 10) == 95
 assert amount_after_discount(100, 100) == 0
 ~~~
 
-Hàm này dễ kiểm tra vì không cần DB, clock hay mock network. Các quy tắc làm tròn phải dựa trên **đặc tả nghiệp vụ**; đây là một quy tắc được chọn để minh họa, không phải quy tắc chung cho mọi hệ thống thanh toán.
+Easy to test without a DB, clock, or mocked network. Rounding rules must match **business specs**; this rule is illustrative, not universal across payment systems.
 
-### 8.2. Shell quyết định lấy dữ liệu ở đâu
+### 8.2. The Shell Decides Where Data Comes From
 
 ~~~python
 def quote_order(
@@ -640,45 +640,45 @@ def quote_order(
     config: PricingConfig,
 ) -> int:
     if config.max_discount_percent < 0:
-        raise ValueError("Cấu hình không hợp lệ")
+        raise ValueError("Invalid configuration")
     chosen_rate = min(config.default_discount_percent, config.max_discount_percent)
     return amount_after_discount(subtotal_vnd, chosen_rate)
 ~~~
 
-Ví dụ tiêm một cấu hình chứa hai giới hạn liên quan đến chiết khấu thay vì để hàm tự đọc biến toàn cục. Trong hệ thống thật, quy tắc lựa chọn tỷ lệ giảm phải được định nghĩa theo hợp đồng nghiệp vụ; `min(...)` ở đây chỉ minh họa chính sách không vượt mức tối đa. Nếu mô-đun định giá còn xử lý thuế hoặc phí giao hàng, nên tách chúng thành những quy tắc có tên rõ ràng.
+This passes a config carrying two discount limits rather than reading globals. In real systems, rate-selection rules must match business contracts; `min(...)` illustrates capping at maximum discount. If pricing also handles taxes or shipping, split them into clearly named rules.
 
-Bài học thiết kế: **đặt tên dữ liệu đúng ý nghĩa và chỉ tiêm những phần liên quan**. Nếu shell truyền cùng một object cấu hình nhiều trường, core vẫn nên phụ thuộc những điều kiện thực sự cần và được đặc tả, không âm thầm đọc các cờ không liên quan.
+Design lesson: **name data meaningfully and pass only relevant parts**. If a shell passes a broad config object, the core should still depend only on specified fields rather than silently reading unrelated flags.
 
-### 8.3. Tách ra không có nghĩa shell không cần kiểm thử
+### 8.3. Separating Does Not Exempt the Shell from Testing
 
-Kết quả đúng của hàm `amount_after_discount` không chứng minh toàn bộ API thanh toán đúng. Shell còn có trách nhiệm:
+`amount_after_discount` passing unit tests does not prove the full checkout API works. The shell remains responsible for:
 
-- Chọn đúng giá và chính sách có hiệu lực.
-- Xác thực người gọi và quyền thao tác.
-- Xác định thời điểm/phiên bản dữ liệu.
-- Đọc/ghi theo transaction thích hợp.
-- Xử lý lỗi, retry và phản hồi idempotent.
-- Không để thay đổi trạng thái một nửa khi thất bại.
+- Selecting active prices and policies.
+- Authenticating callers and checking permissions.
+- Resolving timestamps and data versions.
+- Reading/writing inside appropriate transactions.
+- Handling errors, retries, and idempotent responses.
+- Avoiding half-committed state on failures.
 
-**Functional core** giảm phạm vi phải suy luận với trạng thái ngoài; **imperative shell** vẫn phải được kiểm thử tích hợp và kiểm chứng những ràng buộc hệ thống.
+The **functional core** narrows reasoning around external state; the **imperative shell** still needs integration tests and system-level invariant verification.
 
-## 9. Bất biến trạng thái và giao diện cập nhật
+## 9. State Invariants and Update Interfaces
 
-**Bất biến** (*invariant*) là điều kiện phải đúng tại những thời điểm quan sát mà hệ thống cam kết. Với số lượng tồn kho:
+An **invariant** is a condition that must hold at all committed observation points. For inventory stock:
 
 \[
 stock(p)\in\mathbb{Z}_{\ge0}
 \]
 
-và khi một yêu cầu đặt \(q>0\) đơn vị thành công:
+and when an order for \(q>0\) units succeeds:
 
 \[
-stock_{\text{sau}}(p)=stock_{\text{trước}}(p)-q.
+stock_{\text{after}}(p)=stock_{\text{before}}(p)-q.
 \]
 
-Nếu đơn thất bại vì thiếu hàng, trạng thái tồn kho không được giảm theo hợp đồng minh họa này.
+If the order fails for insufficient stock, inventory must remain unchanged under this illustrative contract.
 
-### 9.1. Chia sẻ một dictionary không bảo đảm bất biến
+### 9.1. Sharing a Dictionary Does Not Preserve Invariants
 
 ~~~python
 stock = {"P01": 2}
@@ -687,9 +687,9 @@ def decrease_bad(product_id: str, quantity: int) -> None:
     stock[product_id] -= quantity
 ~~~
 
-Hàm trên có thể làm số lượng âm, có thể nhận `quantity=-100` làm tồn kho tăng, không rõ xử lý khóa vắng mặt ra sao, và không có bảo đảm nguyên tử dưới thao tác đồng thời.
+This allows negative stock, lets `quantity=-100` inflate stock, leaves missing keys unhandled, and lacks atomicity under concurrency.
 
-Ngay cả khi đổi thành:
+Even when changed to:
 
 ~~~python
 def decrease_still_unsafe(
@@ -703,27 +703,27 @@ def decrease_still_unsafe(
     return True
 ~~~
 
-thì **dependency đã tường minh hơn**, nhưng chưa giải quyết đồng thời, thiếu kiểm tra `quantity>0` và có thể gây lỗi nếu khóa vắng mặt với các yêu cầu không phù hợp. Việc làm rõ đường cấp dữ liệu và việc bảo toàn bất biến là **hai yêu cầu riêng**.
+**the dependency is now explicit**, yet concurrency stays unprotected, `quantity>0` is unvalidated, and missing keys may still raise `KeyError` depending on inputs. Making dependencies visible and protecting invariants are **two separate requirements**.
 
-### 9.2. State transition: mô tả thay đổi trước khi cài đặt
+### 9.2. State Transitions: Specify Before Implementing
 
-Một giao diện `reserve(product_id, quantity)` nên quy định:
+A `reserve(product_id, quantity)` interface should specify:
 
-- **Tiền điều kiện/validation:** mã sản phẩm hợp lệ; `quantity` là số nguyên dương.
-- **Trạng thái ban đầu:** tồn kho là số nguyên không âm.
-- **Thành công:** tồn kho giảm đúng `quantity` và trả trạng thái thành công.
-- **Thiếu hàng:** không thay đổi tồn kho, trả trạng thái không thành công.
-- **Lỗi hệ thống:** không được xác nhận thành công nếu giao dịch cập nhật chưa hoàn tất.
-- **Tính nguyên tử:** trong hệ thống có nhiều chủ thể cùng đặt hàng, kiểm tra và giảm hàng phải là một hành động nhất quán theo cơ chế lưu trữ.
+- **Preconditions/validation:** valid product ID; `quantity` is a positive integer.
+- **Initial state:** stock is a non-negative integer.
+- **Success:** stock decreases by `quantity` and returns success status.
+- **Insufficient stock:** stock stays unchanged, returns failure status.
+- **System error:** never report success unless the update transaction committed.
+- **Atomicity:** under multiple concurrent buyers, check and deduction must execute consistently at the store level.
 
-Có thể biểu diễn bước chuyển trạng thái thuần bằng một hàm không tự chạm DB:
+We can express the pure state transition separately without touching a DB:
 
 ~~~python
 def plan_reservation(available: int, requested: int) -> tuple[bool, int]:
     if type(available) is not int or available < 0:
-        raise ValueError("available không hợp lệ")
+        raise ValueError("Invalid available")
     if type(requested) is not int or requested <= 0:
-        raise ValueError("requested phải nguyên dương")
+        raise ValueError("requested must be positive integer")
 
     if available < requested:
         return False, available
@@ -734,11 +734,11 @@ assert plan_reservation(5, 2) == (True, 3)
 assert plan_reservation(1, 2) == (False, 1)
 ~~~
 
-Hàm `plan_reservation` giúp kiểm tra logic nghiệp vụ độc lập. Tuy nhiên nếu gọi nó sau khi đọc trạng thái DB rồi ghi lại kết quả **không có giao dịch phù hợp**, vẫn có thể xuất hiện race condition. **Đúng ở cấp core không suy ra đúng toàn hệ thống.**
+`plan_reservation` lets us test domain math independently. Yet calling it after reading DB state and writing back **without a proper transaction** still suffers race conditions. **Core correctness does not imply whole-system correctness.**
 
-### 9.3. Một đối tượng bảo vệ trạng thái nội bộ
+### 9.3. An Object Guarding Internal State
 
-Trong một tiến trình có nhiều luồng cùng dùng chung instance, có thể giữ cả bất biến và khóa ở cùng một đối tượng:
+Inside a single process where multiple threads share an instance, both the invariant and lock can live together:
 
 ~~~python
 from threading import Lock
@@ -746,13 +746,13 @@ from threading import Lock
 class InMemoryInventory:
     def __init__(self, initial: dict[str, int]):
         if any(type(v) is not int or v < 0 for v in initial.values()):
-            raise ValueError("Tồn kho ban đầu phải là số nguyên không âm")
-        self._stock = dict(initial)  # tránh giữ trực tiếp dict người gọi
+            raise ValueError("Initial stock must be non-negative integers")
+        self._stock = dict(initial)  # avoid aliasing caller's dict
         self._lock = Lock()
 
     def reserve(self, product_id: str, quantity: int) -> bool:
         if type(quantity) is not int or quantity <= 0:
-            raise ValueError("quantity phải là số nguyên dương")
+            raise ValueError("quantity must be a positive integer")
 
         with self._lock:
             current = self._stock.get(product_id, 0)
@@ -772,43 +772,43 @@ assert not inventory.reserve("P01", 1)
 assert inventory.quantity_of("P01") == 0
 ~~~
 
-Trong phạm vi **một instance được dùng chung, mọi truy cập đều đi qua API tuân thủ cùng khóa**, ví dụ bảo vệ được phép kiểm tra–cập nhật như một critical section. Nó **không** tự đồng bộ nhiều tiến trình, container hoặc máy chủ; nếu thực sự có một kho hàng toàn hệ thống, cần cơ chế transaction/lưu trữ chia sẻ ở tầng tương ứng.
+Within **one shared instance where every access routes through the lock-protected API**, check-and-update acts as a critical section. It **does not** synchronize across multiple processes, containers, or servers; a system-wide inventory requires shared storage transactions at the authoritative layer.
 
-### 9.4. Tính nguyên tử và tính cô lập
+### 9.4. Atomicity vs. Isolation
 
-**Atomicity** ở mức thao tác là việc một chuyển đổi trạng thái được quan sát như một đơn vị không bị chèn nửa chừng bởi thao tác đối kháng trong phạm vi mô hình. **Isolation** trong giao dịch DB mô tả cách các giao dịch đồng thời quan sát nhau theo mức cô lập cụ thể. Hai khái niệm liên quan nhưng không hoàn toàn đồng nhất.
+Operation-level **atomicity** means a state transition appears as an indivisible unit without mid-step interference in the model. Database **isolation** defines how concurrent transactions observe one another per isolation level. Related, yet distinct.
 
-Một thao tác có thể được bảo vệ trong một đối tượng Python, nhưng vẫn cần thêm transaction khi nó ảnh hưởng **nhiều bản ghi**, **nhiều hệ thống** hoặc cần được lưu bền. Ngược lại, một transaction DB đúng không tự bảo vệ danh sách mutable nằm trong cache của ứng dụng.
+An operation protected inside one Python object still needs transactions when spanning **multiple records**, **multiple systems**, or **durable storage**. Conversely, a valid DB transaction does not protect mutable objects living inside an application's local cache.
 
-## 10. Race condition: cùng dữ liệu, kết quả phụ thuộc lịch chạy
+## 10. Race Conditions: Same Data, Schedule-Dependent Results
 
-**Race condition** xuất hiện khi tính đúng phụ thuộc thứ tự hoặc thời điểm các hoạt động đồng thời mà chương trình chưa kiểm soát đủ.
+A **race condition** occurs when correctness depends on uncontrolled timing or interleaving of concurrent execution.
 
-### 10.1. Lost update bằng bảng thời gian
+### 10.1. Lost Update Timeline
 
-Tồn kho của sản phẩm `P01` là 1. Hai luồng xử lý mua 1 đơn vị bằng phương pháp “đọc trước, kiểm tra, ghi sau”:
+Product `P01` has 1 unit left. Two threads process orders of 1 unit via "read, check, write":
 
 ~~~text
-Luồng A                       Luồng B
+Thread A                      Thread B
 --------------------------    --------------------------
-Đọc stock = 1                 Đọc stock = 1
-Kiểm tra stock >= 1           Kiểm tra stock >= 1
-Dự định ghi stock = 0         Dự định ghi stock = 0
-Ghi stock = 0                 Ghi stock = 0
-Báo đặt thành công            Báo đặt thành công
+Read stock = 1                Read stock = 1
+Check stock >= 1              Check stock >= 1
+Plan write stock = 0          Plan write stock = 0
+Write stock = 0               Write stock = 0
+Report success                Report success
 ~~~
 
-Nếu cả hai cùng báo thành công, hệ thống xác nhận **hai đơn** dù chỉ có một đơn vị tồn kho. Mỗi luồng riêng lẻ dường như làm đúng phép tính, nhưng tổ hợp các thao tác **không bảo toàn bất biến nghiệp vụ**.
+Both report success, confirming **two orders** for one unit of stock. Each thread individually appears arithmetically sound, yet the combined execution **breaks the business invariant**.
 
-### 10.2. “Có GIL” không phải bằng chứng an toàn cho một giao dịch
+### 10.2. "Having a GIL" Is Not Proof of Transactional Safety
 
-Trong Python, việc runtime dùng hoặc không dùng Global Interpreter Lock tùy phiên bản/triển khai không đồng nghĩa mọi chuỗi câu lệnh đều nguyên tử. Phép kiểm tra rồi ghi có nhiều bước logic, và những thao tác I/O hoặc phần mã khác có thể cho phép xen kẽ.
+In Python, whether the runtime uses a Global Interpreter Lock depends on version/implementation, and does not make arbitrary sequences of statements atomic. Check-then-write spans multiple logical steps where I/O or context switches can interleave.
 
-**Không dùng dự đoán về từng bytecode để thay cho hợp đồng đồng bộ.** Nếu nhiều luồng cần sửa chung trạng thái, lựa chọn đồng bộ thích hợp (Lock, Queue, actor, event loop với quy tắc rõ, v.v.) phải bảo vệ đúng **bất biến và vùng thao tác**.
+**Never rely on bytecode-level guesses instead of explicit synchronization contracts.** When multiple threads mutate shared state, proper synchronization (`Lock`, `Queue`, actors, event-loop rules) must cover the **invariant and critical region**.
 
-### 10.3. Khóa cần bao cả kiểm tra lẫn cập nhật
+### 10.3. Locks Must Span Both Check and Update
 
-Sai:
+Wrong:
 
 ~~~python
 with lock:
@@ -819,7 +819,7 @@ if current > 0:
         stock["P01"] = current - 1
 ~~~
 
-Mặc dù có hai khối khóa, khoảng giữa chúng cho phép thao tác khác thay đổi `stock`; giá trị `current` đã cũ. Đúng theo ý tưởng cho một vùng nhớ chung:
+Even with two lock blocks, another thread can mutate `stock` between them, making `current` stale. Right idea for shared in-memory state:
 
 ~~~python
 with lock:
@@ -831,40 +831,40 @@ with lock:
         reserved = False
 ~~~
 
-Bất biến cần bảo vệ nằm **trong cùng vùng khóa**, và mọi bên cập nhật cùng trạng thái phải dùng cùng cơ chế. Khối mã chỉ minh họa; `stock` và `lock` cần được tạo/thuộc cùng một owner với thời gian sống hợp lệ.
+The invariant sits **inside one lock acquisition**, and every writer mutating that state uses the exact same lock. Notice `stock` and `lock` must belong to a common owner with matching lifetimes.
 
-### 10.4. Khóa quá rộng làm giảm hiệu năng; khóa quá hẹp gây sai
+### 10.4. Overly Broad Locks Hurt Throughput; Narrow Locks Break Correctness
 
-Nếu giữ lock trong lúc gọi API thanh toán chậm hoặc truy vấn mạng chưa biết thời gian trả, các luồng khác có thể bị chặn lâu. Nhưng nếu thả lock trước khi hoàn tất thao tác thay đổi trạng thái cần đồng bộ, hệ thống có thể sai.
+Holding a lock across a slow payment gateway or unbounded network call blocks other threads unnecessarily. Releasing a lock before completing the coordinated state transition breaks correctness.
 
-Chiến lược thiết kế:
+Design strategies:
 
-- Giữ **critical section nhỏ nhưng đủ để bảo toàn bất biến**.
-- Tránh I/O chậm trong khóa nếu không bắt buộc theo thiết kế.
-- Tách **lập kế hoạch thuần** khỏi **chuyển trạng thái nguyên tử**.
-- Định nghĩa thứ tự lấy nhiều khóa để tránh deadlock.
-- Xét lại các bước “đã kiểm tra trước” khi trạng thái có thể đổi.
-- Ưu tiên giao dịch/primitive nguyên tử ở tầng sở hữu dữ liệu khi phạm vi vượt một tiến trình.
+- Keep **critical sections small yet complete enough to uphold invariants**.
+- Avoid slow I/O inside locks whenever possible.
+- Separate **pure planning** from **atomic state transitions**.
+- Establish consistent lock acquisition orders to avoid deadlocks.
+- Re-check "pre-checked" conditions if state could change before committing.
+- Prefer authoritative storage primitives/transactions once scope crosses one process.
 
-### 10.5. Deadlock và reentrancy
+### 10.5. Deadlocks and Reentrancy
 
-Hai luồng có thể deadlock nếu luồng A giữ khóa X và chờ Y, trong khi luồng B giữ Y và chờ X. Một kỹ thuật là áp dụng **thứ tự lấy khóa nhất quán** và giảm số khóa phải giữ.
+Two threads deadlock if thread A holds lock X waiting on Y while thread B holds Y waiting on X. Apply a **consistent lock ordering** and minimize held locks.
 
-Một hàm cũng cần xem xét **reentrancy**: nếu trong lúc giữ lock nó gọi callback có thể gọi lại chính hàm hoặc lấy cùng lock, hành vi có thể chờ vô hạn với lock không tái nhập. Dùng reentrant lock chỉ là một lựa chọn và không tự giải quyết mọi sai sót do trạng thái bị thay đổi giữa chừng.
+Also watch **reentrancy**: if while holding a lock a function invokes a callback that re-enters the function or tries to acquire the same non-reentrant lock, execution hangs. Reentrant locks (`RLock`) only avoid self-deadlock; they do not fix invariants broken by mid-operation callbacks.
 
-### 10.6. Async không có nghĩa không có tranh chấp
+### 10.6. Async Does Not Eliminate Contention
 
-Trong mô hình async/event loop, nhiều coroutine có thể xen kẽ tại các điểm `await`. Nếu thao tác đọc–kiểm tra–ghi bị chia bởi `await`, một coroutine khác có thể làm dữ liệu thay đổi. Cần dùng `asyncio.Lock` hoặc thiết kế thông điệp/owner phù hợp để bảo vệ bất biến **trong một event loop** khi cần.
+In async/event-loop models, coroutines interleave at `await` points. If read–check–write splits across an `await`, another coroutine can alter shared state. Use `asyncio.Lock` or single-owner message queues when protecting invariants **inside one event loop**.
 
-Một khóa trong một event loop không tự đồng bộ giữa nhiều event loop ở tiến trình khác hay DB phân tán. **Chọn khóa theo đúng phạm vi thực tế của trạng thái.**
+An event-loop lock does not synchronize across separate worker processes or distributed DBs. **Match synchronization scope to actual state scope.**
 
-## 11. Trạng thái dùng chung trong cơ sở dữ liệu
+## 11. Shared State in Databases
 
-Trong hệ thống phục vụ nhiều máy chủ, kho dữ liệu bền như database thường là **nguồn sự thật chung**. Hai web worker có thể mỗi worker có dictionary riêng; việc đặt `threading.Lock` ở worker A không bảo vệ bản ghi cùng khóa đang được worker B cập nhật.
+In multi-server systems, durable databases typically act as the **shared source of truth**. Two web workers each have separate Python dicts; a `threading.Lock` in worker A will not protect a DB row updated concurrently by worker B.
 
-### 11.1. Cập nhật tồn kho có điều kiện tại DB
+### 11.1. Conditional Inventory Updates in the DB
 
-Thay vì:
+Instead of:
 
 ~~~text
 SELECT stock;
@@ -872,7 +872,7 @@ if stock >= q:
     UPDATE stock = stock - q;
 ~~~
 
-có thể dùng một thao tác cập nhật có điều kiện theo ý tưởng SQL:
+use an atomic conditional update in SQL:
 
 ~~~sql
 UPDATE inventory
@@ -881,17 +881,17 @@ WHERE product_id = :product_id
   AND stock >= :quantity;
 ~~~
 
-Với tiền điều kiện `quantity > 0` đã được kiểm tra và kiểu số phù hợp, ứng dụng cần kiểm tra **số dòng thực sự được cập nhật**:
+After validating `quantity > 0` and types, check the **affected row count**:
 
-- Một dòng được cập nhật: việc giảm tồn kho đã diễn ra ở mức thao tác DB.
-- Không dòng nào: có thể sản phẩm không tồn tại hoặc thiếu hàng; cần quy tắc phân biệt khi nghiệp vụ yêu cầu.
-- Nếu lỗi DB hoặc rollback: **không** xác nhận thành công.
+- 1 row updated: stock deduction succeeded atomically at the DB operation level.
+- 0 rows updated: product missing or insufficient stock; distinguish if business rules require.
+- DB error or rollback: **never** confirm success.
 
-Cách này phát biểu trực tiếp điều kiện và biến đổi ở ranh giới dữ liệu chung. Tuy nhiên thiết kế sản xuất còn cần transaction khi ghi đơn hàng và giảm tồn kho phải thành công/thất bại cùng nhau, cùng với ràng buộc khóa, tính toàn vẹn và mức cô lập thích hợp.
+This expresses the guard and state transition directly at the shared data boundary. Production systems also wrap order creation and stock updates in one transaction with proper foreign keys, constraints, and isolation levels.
 
-### 11.2. Optimistic concurrency control qua phiên bản
+### 11.2. Optimistic Concurrency Control via Versions
 
-Một lựa chọn khác là lưu số phiên bản:
+Another option stores a version number:
 
 ~~~text
 product_id = "P01"
@@ -899,7 +899,7 @@ stock = 5
 version = 12
 ~~~
 
-Sau khi đọc, phía ứng dụng dự định cập nhật tồn kho và điều kiện phiên bản. Ý tưởng:
+After reading, the app updates stock conditioned on the observed version:
 
 ~~~sql
 UPDATE inventory
@@ -909,61 +909,61 @@ WHERE product_id = :product_id
   AND version = :observed_version;
 ~~~
 
-Nếu **không có hàng nào được cập nhật**, có thể bản ghi đã bị sửa giữa lần đọc và ghi; ứng dụng cần đọc lại, tính lại hoặc báo xung đột theo chính sách. Không được cứ retry vô hạn không giới hạn hay ghi đè kết quả cũ.
+If **0 rows update**, someone modified the row between read and write; reload, recompute, or report a conflict per policy. Never retry infinitely without bounds or overwrite blindly.
 
-Nếu còn có bất biến như tồn kho không âm, nó phải được bảo vệ bằng validation/ràng buộc và điều kiện cập nhật thích hợp; **chỉ kiểm tra version chưa phải toàn bộ đặc tả nghiệp vụ**.
+Invariants like non-negative stock still require explicit validation/constraints alongside version checks; **version checking alone is not a complete business spec**.
 
-### 11.3. Transaction khi thay đổi nhiều bảng
+### 11.3. Transactions Across Multiple Tables
 
-Đặt hàng thường liên quan:
+Placing an order typically updates:
 
-1. Tạo hàng `orders`.
-2. Tạo các hàng `order_items`.
-3. Giảm tồn kho.
-4. Ghi nhận trạng thái thanh toán/đơn theo quy tắc.
+1. `orders` row.
+2. `order_items` rows.
+3. Inventory stock.
+4. Payment/order status per rules.
 
-Nếu bước 3 thất bại nhưng bước 1–2 đã được commit, dữ liệu có thể rơi vào trạng thái sai. Một transaction phù hợp giúp phối hợp các thay đổi được DB quản lý và hỗ trợ rollback theo chính sách. Nhưng **gửi email hay gọi cổng thanh toán ngoài** thường không nằm trong cùng transaction DB; cần thiết kế thêm cơ chế giao tiếp an toàn với hệ ngoài.
+If step 3 fails after steps 1–2 commit, data becomes inconsistent. A transaction coordinates DB-managed writes and supports rollback per policy. However, **external emails or payment gateways** do not participate in the same DB transaction; integrate them with outbox/idempotency mechanisms.
 
-### 11.4. Trạng thái đọc từ DB không phải object “live”
+### 11.4. Data Read from a DB Is Not a "Live" Object
 
 ~~~python
 customer = {"id": "C05", "status": "ACTIVE"}
 ~~~
 
-Dictionary trên có thể là một **snapshot cục bộ** được dựng từ hàng cơ sở dữ liệu. Khi worker khác thay đổi hàng nguồn, dictionary không tự đổi theo. Nếu cần trạng thái mới nhất, phải truy vấn hoặc đồng bộ theo cơ chế ứng dụng.
+This dict is a **local snapshot** built from a DB row. When another worker updates that row, the dict does not refresh automatically.
 
-Ngược lại, sửa dictionary cục bộ **không tự cập nhật DB** nếu không có một thao tác ghi tương ứng. Phân biệt các bản sao logic và “nguồn sự thật” là nền tảng để tránh phụ thuộc ngầm vào cache và kết quả truy vấn cũ.
+Conversely, editing the local dict **does not update the DB** without an explicit write. Distinguishing local copies from the "source of truth" avoids stale-cache bugs.
 
-## 12. Cache: trạng thái dùng chung có hạn sử dụng
+## 12. Caches: Shared State with Expiration Limits
 
-Cache thường cải thiện hiệu năng nhưng đưa thêm một trạng thái có thể **cũ, bị vô hiệu hóa, bị chia sẻ sai người dùng hoặc nằm trong nhiều bản sao**.
+Caches speed up reads yet introduce state that can be **stale, invalidated late, leaked across users, or duplicated across workers**.
 
-### 12.1. Cache đúng với một khóa đầy đủ
+### 12.1. Cache Keys Must Include Every Dimension Affecting Output
 
-Giả sử response của hồ sơ phụ thuộc:
+Suppose a profile response depends on:
 
 \[
 response=f(user\_id,locale,permissions,data\_version).
 \]
 
-Nếu cache chỉ dùng `user_id`, hai lời gọi cùng user nhưng khác `locale` hoặc quyền có thể nhận nhầm dữ liệu. Một khóa đầy đủ hơn:
+Keying only by `user_id` serves wrong languages or wrong permissions to subsequent callers. A fuller key:
 
 ~~~python
 cache_key = (user_id, locale, permission_scope, data_version)
 ~~~
 
-Nhưng **thêm mọi thứ vào khóa** có thể gây phân mảnh cache và tốn bộ nhớ. Cần dựa trên những yếu tố thực sự ảnh hưởng kết quả, cũng như ranh giới bảo mật; không tự đưa thông tin nhạy cảm vào khóa ghi log hoặc xuất công khai.
+Yet **dumping everything into keys** fragments caches and wastes RAM. Include only dimensions affecting output plus security boundaries; never leak sensitive secrets in logged or exposed cache keys.
 
-### 12.2. Cache miss khác giá trị None hợp lệ
+### 12.2. Cache Miss vs. Valid `None` Value
 
 ~~~python
 CACHE = {"user:1": None}
 
-# Không đủ thông tin nếu None cũng là giá trị hợp lệ:
+# Ambiguous if None is also a valid cached value:
 value = CACHE.get("user:1")
 ~~~
 
-`value is None` không cho biết khóa có vắng mặt hay không. Dùng kiểm tra hiện diện:
+`value is None` cannot distinguish absent key from cached `None`. Use membership tests:
 
 ~~~python
 if "user:1" in CACHE:
@@ -972,35 +972,35 @@ else:
     result = "CACHE_MISS"
 ~~~
 
-hoặc sentinel riêng:
+or a sentinel:
 
 ~~~python
 MISSING = object()
 result = CACHE.get("user:1", MISSING)
 
 if result is MISSING:
-    print("Không có cache entry")
+    print("Cache miss")
 else:
-    print("Có cache entry, giá trị có thể là None")
+    print("Cache hit, value may be None")
 ~~~
 
-Đây là ví dụ **hợp đồng dữ liệu của trạng thái dùng chung**: phải phân biệt dữ liệu hợp lệ với trạng thái không có dữ liệu.
+This illustrates a **shared-state data contract**: distinguish valid values from absent entries.
 
-### 12.3. TTL và invalidation
+### 12.3. TTL and Invalidation
 
-Một cache cần làm rõ:
+A cache contract should specify:
 
-- **Đơn vị TTL:** giây, phút và thời điểm bắt đầu tính.
-- **Đồng hồ:** dùng nguồn phù hợp; đo thời lượng trong tiến trình thường ưu tiên đồng hồ monotonic thay vì giờ lịch có thể bị điều chỉnh.
-- **Stale data:** có được phép trả kết quả cũ không, trong bao lâu?
-- **Invalidation:** ai thông báo cache khi dữ liệu nguồn thay đổi?
-- **Memory limit:** bao nhiêu entry/byte, chính sách loại bỏ?
-- **Concurrency:** hai luồng cùng tạo entry, cập nhật/xóa có an toàn?
-- **Scope:** cache theo user/tenant, theo worker hay toàn hệ thống?
+- **TTL units:** seconds, minutes, and start time.
+- **Clock:** use an appropriate clock; in-process durations prefer monotonic clocks over wall clocks that can jump.
+- **Stale data:** is stale data allowed, and for how long?
+- **Invalidation:** who notifies the cache when source data changes?
+- **Memory limit:** max entries/bytes and eviction policy.
+- **Concurrency:** are concurrent creates/updates/evictions thread-safe?
+- **Scope:** per-user/tenant, per-worker, or system-wide?
 
-Một API cache có thể có dependency `Clock` và `Storage` được tiêm rõ, giúp test tình huống hết hạn mà không cần chờ đồng hồ thực.
+Injecting `Clock` and `Storage` into a cache API lets tests verify expiration cleanly without real waiting.
 
-### 12.4. Không trả mutable cache value bừa bãi
+### 12.4. Never Return Shared Mutable Cached Values Unchecked
 
 ~~~python
 cache = {"C05": {"roles": ["viewer"]}}
@@ -1015,45 +1015,45 @@ profile["roles"].append("admin")
 assert cache["C05"]["roles"] == ["viewer", "admin"]
 ~~~
 
-Caller có thể sửa object cache mà không qua quy tắc phân quyền. Một API rõ ràng có thể trả cấu trúc bất biến, snapshot đủ sâu, hoặc yêu cầu mọi cập nhật đi qua một phương thức đã kiểm tra. Bản sao nông dictionary bên ngoài chưa đủ nếu trường con vẫn mutable.
+Callers mutate the cached object directly, bypassing authorization rules. Return immutable structures, sufficiently deep snapshots, or enforce updates through validated methods. Shallow-copying the outer dict does not protect nested mutable fields.
 
-### 12.5. Cache một tiến trình không đồng nhất với kho dữ liệu chung
+### 12.5. Per-Process Caches Differ from Shared Stores
 
-Nếu chạy bốn worker, mỗi worker có một cache local độc lập. Cùng khóa có thể có bốn giá trị khác nhau nếu invalidation không được phối hợp. Đó không phải lỗi của cơ chế truyền tham số; là **đặc tính phạm vi trạng thái**.
+With four worker processes, each holds its own local cache. The same key can hold four different values if invalidation is uncoordinated. That is not a parameter-passing quirk; it is **state scope**.
 
-Một distributed cache làm rõ khả năng chia sẻ giữa tiến trình, nhưng phát sinh vấn đề mới: mạng, timeout, consistency, serialization, key ownership và các quy tắc phân quyền. Giảm số dependency ngầm ở code chỉ là một phần của thiết kế; **quy tắc nhất quán của dữ liệu cần được công bố**.
+A distributed cache restores process-wide sharing yet introduces network hops, timeouts, consistency lag, serialization, key ownership, and access rules. Reducing implicit code dependencies is only half the design; **data consistency contracts must also be explicit**.
 
-## 13. Trạng thái dùng chung qua mạng: không có một object bộ nhớ duy nhất
+## 13. Shared State Over Networks: There Is No Single Memory Object
 
-Một dịch vụ A gửi JSON tới dịch vụ B:
+Service A sends JSON to service B:
 
 ~~~json
 {"order_id": "O10", "quantity": 2}
 ~~~
 
-Dịch vụ B giải mã thành dữ liệu **trong không gian nhớ của B**, không phải cùng dictionary Python mà A đang giữ. Sửa object của B không làm object của A tự thay đổi. Hai dịch vụ chia sẻ **một sự thật nghiệp vụ** chỉ khi có giao thức, nguồn lưu trữ, thông điệp hoặc cơ chế đồng bộ tương ứng.
+Service B parses it into objects **in B's memory space**, not the Python dict in A's memory. Updating B's object leaves A's untouched. Two services share **a business truth** only through explicit protocols, shared stores, messages, or synchronization.
 
-### 13.1. Đồng bộ dữ liệu khác aliasing bộ nhớ
+### 13.1. Data Synchronization Is Not Memory Aliasing
 
 ~~~text
 Service A                      Network                 Service B
 ---------                      -------                 ---------
 order_A                      JSON bytes             order_B
    |                          ------->                 |
-   |                                                  | cập nhật B
+   |                                                  | updates B
    |                                                  v
-   |                                          không tự đổi order_A
+   |                                          order_A unchanged
    v
-A chỉ thấy thay đổi nếu tự nhận và xử lý dữ liệu mới
+A sees changes only if it fetches and applies new data
 ~~~
 
-Nếu một hệ thống diễn đạt các sự kiện như `OrderConfirmed` hoặc `StockReserved`, các thành phần khác có thể tái dựng trạng thái nghiệp vụ từ sự kiện. Nhưng chúng phải đối mặt với **thông điệp đến trễ, đến lặp, sai thứ tự, thất lạc hoặc bị retry** theo cam kết cụ thể của hạ tầng.
+When systems publish events like `OrderConfirmed` or `StockReserved`, consumers rebuild local projections from events—yet must handle **delayed, duplicated, out-of-order, dropped, or retried messages** per infrastructure guarantees.
 
-### 13.2. Retry và hiệu ứng kép
+### 13.2. Retries and Double Effects
 
-Giả sử A gửi yêu cầu tạo thanh toán, B xử lý thành công nhưng phản hồi bị mất. A timeout và gửi lại. Nếu B tạo thanh toán mới cho mỗi request, khách có thể bị xử lý **hai lần**.
+Suppose A sends a payment request, B commits it, and the reply drops. A times out and retries. If B creates a new charge per request, the customer gets charged **twice**.
 
-Thiết kế thường dùng **idempotency key**:
+A common design uses **idempotency keys**:
 
 ~~~text
 request_id = "req-123"
@@ -1062,35 +1062,35 @@ order_id   = "O10"
 amount     = 200000
 ~~~
 
-Với cùng yêu cầu logic và khóa idempotency phù hợp, B cần đảm bảo các lần gửi lại không tạo thêm tác dụng nghiệp vụ ngoài chính sách đã định.
+For the same logical request and idempotency key, B ensures retries produce no extra business effect beyond defined policy.
 
-Điều đó đòi hỏi **lưu kết quả hoặc trạng thái xử lý**, kiểm tra nội dung yêu cầu tương ứng, giới hạn thời hạn khóa và kiểm soát cạnh tranh giữa các request cùng khóa. **Chỉ thêm trường `request_id` vào JSON không tự làm thao tác idempotent**.
+This requires **persisting processing status/outcomes**, validating matching request payloads, bounding key lifetimes, and handling concurrent duplicate requests atomically. **Merely putting `request_id` in JSON does not make an endpoint idempotent.**
 
-### 13.3. Eventual consistency và dữ liệu cũ
+### 13.3. Eventual Consistency and Stale Reads
 
-Nếu cập nhật được truyền qua message queue, mỗi dịch vụ có thể quan sát thay đổi ở những thời điểm khác nhau. Khi ấy hệ thống cần định nghĩa rõ:
+When updates propagate through message queues, services observe changes at different times. Specify clearly:
 
-- Thao tác nào cần **nhất quán mạnh** trước khi báo thành công?
-- Thao tác nào có thể chấp nhận **độ trễ đồng bộ**?
-- Người dùng có cần **read-your-writes** sau một thao tác cập nhật?
-- Nếu thông điệp đến lặp hoặc đảo thứ tự, có cần phiên bản/số thứ tự không?
-- Nếu cập nhật lỗi, cơ chế retry hoặc bù trừ ở đâu?
+- Which operations require **strong consistency** before reporting success?
+- Which can tolerate **replication/propagation lag**?
+- Do users need **read-your-writes** immediately after updating?
+- If messages arrive duplicated or out of order, are version/sequence numbers needed?
+- If downstream updates fail, where do retries or compensating actions live?
 
-Không được dùng “các service đều tham chiếu cùng đơn hàng” để suy luận như hai biến cùng trỏ một object Python. Trong hệ phân tán, **đồng nhất về ID** khác **đồng nhất về bản sao trạng thái**, và các bảo đảm nhất quán cần được thiết kế riêng.
+Never reason "both services refer to the same order" as if two Python variables pointed to one object. In distributed systems, **identity by ID** differs from **synchronized state copies**; consistency guarantees require explicit design.
 
-### 13.4. Ranh giới module là ranh giới API, không phải ranh giới an toàn đồng thời
+### 13.4. Module Boundaries Are API Boundaries, Not Concurrency-Safety Boundaries
 
-Một module có thể cung cấp một hàm duy nhất `reserve_stock()`, khiến mọi nơi gọi qua cùng interface. Điều này cải thiện encapsulation trong codebase, nhưng nếu nhiều tiến trình cùng dùng DB, giao diện module **không tự tạo nguyên tử xuyên tiến trình**.
+A module exposing one `reserve_stock()` function funnels codebase callers through one interface. That improves encapsulation, yet across multiple processes sharing a DB, a module interface **does not create cross-process atomicity**.
 
-Cần bảo đảm bất biến ở **tầng thực sự sở hữu nguồn sự thật**: DB transaction, thao tác cập nhật có điều kiện, hệ thống thông điệp với cơ chế nhất quán hoặc một dịch vụ owner có giao thức phù hợp.
+Enforce invariants at **the layer owning the source of truth**: DB transactions, conditional updates, consistent messaging, or a serialized owner service.
 
-## 14. Kiểm thử trạng thái dùng chung: tính lặp lại và cô lập
+## 14. Testing Shared State: Repeatability and Isolation
 
-Một chương trình có phụ thuộc ngầm thường khó test vì không biết ca kiểm thử cần khởi tạo những gì và phải dọn những gì. Mục tiêu là làm test **độc lập về dữ liệu và không phụ thuộc thứ tự chạy**.
+Code with implicit dependencies is hard to test because setup and teardown needs are hidden. The goal is **data-independent, order-independent** tests.
 
-### 14.1. Trước và sau khi tiêm dependency
+### 14.1. Before and After Dependency Injection
 
-Giả sử hàm cần trả thông báo hết hạn theo thời gian hiện tại:
+Suppose a function checks expiration against current time:
 
 ~~~python
 from datetime import datetime, timezone
@@ -1099,7 +1099,7 @@ def expired_bad(expires_at: datetime) -> bool:
     return datetime.now(timezone.utc) >= expires_at
 ~~~
 
-Một test với `expires_at` gần thời điểm hiện tại có thể lúc PASS lúc FAIL tùy tốc độ máy và lịch chạy. Sửa bằng cách tách so sánh:
+Tests with `expires_at` near current time flake depending on CPU speed and scheduling. Fix by extracting the comparison:
 
 ~~~python
 def expired(expires_at: datetime, now: datetime) -> bool:
@@ -1115,11 +1115,11 @@ assert expired(deadline, deadline)
 assert expired(deadline, after)
 ~~~
 
-Không cần chờ đồng hồ thực đến đúng thời điểm để test cả ba ca.
+No waiting on the real clock to verify all three cases.
 
-### 14.2. Fake clock qua interface
+### 14.2. Fake Clock Behind an Interface
 
-Khi nhiều thành phần phải lấy thời gian tại các thời điểm khác nhau, có thể cung cấp một object `Clock`:
+When multiple components query time during execution, inject a `Clock`:
 
 ~~~python
 from datetime import datetime, timezone
@@ -1164,9 +1164,9 @@ clock.advance_to(t1)
 assert service.has_expired(t1)
 ~~~
 
-Đặc tả thực tế phải ghi rõ **timezone**, cách xử lý datetime không có timezone và quy tắc so sánh. Interface chỉ làm nguồn thời gian thay thế được; không tự giải quyết mọi lỗi thời gian.
+Real specifications must clarify **time zones**, naive datetimes, and comparison rules. An interface makes the clock swappable; it does not resolve timezone bugs automatically.
 
-### 14.3. Fake repository và kiểm thử business rule
+### 14.3. Fake Repository and Testing Business Rules
 
 ~~~python
 class FakeStock:
@@ -1184,7 +1184,7 @@ def can_reserve(reader: StockReader, product_id: str, quantity: int) -> bool:
 
 
 def test_can_reserve():
-    reader = FakeStock({"P01": 3})  # fixture riêng cho ca này
+    reader = FakeStock({"P01": 3})  # isolated fixture for this test
     assert can_reserve(reader, "P01", 3)
     assert not can_reserve(reader, "P01", 4)
     assert not can_reserve(reader, "P02", 1)
@@ -1193,11 +1193,11 @@ def test_can_reserve():
 test_can_reserve()
 ~~~
 
-Đây là kiểm thử **quyết định có đủ hàng tại một trạng thái đọc được**, không phải kiểm thử tính nguyên tử của thao tác cập nhật tồn kho thật. Những bất biến đồng thời còn cần kiểm thử ở tầng repository/DB.
+This tests **the sufficiency decision on a read state**, not atomicity of real inventory deduction. Concurrency invariants still need testing at the repository/DB layer.
 
-### 14.4. Mỗi test sở hữu fixture của mình
+### 14.4. Every Test Owns Its Fixture
 
-Một nguyên tắc thực dụng:
+A pragmatic rule:
 
 ~~~python
 def make_cart() -> Cart:
@@ -1215,101 +1215,101 @@ def test_cart_starts_empty():
     assert cart.items() == ()
 ~~~
 
-Hai test không dùng chung object cart. Nếu cùng dùng một module-level cart, kết quả test phụ thuộc thứ tự chạy. Với DB thật, cần transaction rollback, dữ liệu test riêng hoặc môi trường cô lập tương ứng; không tự giả định tạo object Python mới sẽ xóa trạng thái DB.
+Two tests share no cart object. Sharing a module-level cart couples tests to execution order. Against a real DB, use transaction rollbacks, isolated test data, or sandboxed environments—never assume creating a fresh Python object clears DB rows.
 
-### 14.5. Test double nào giúp điều gì?
+### 14.5. Which Test Double Helps with What?
 
-| Loại | Vai trò | Giới hạn |
-|---|---|---|
-| **Fake** | Triển khai đơn giản có hành vi đủ thật, ví dụ repository in-memory | Có thể không mô phỏng transaction và lỗi mạng |
-| **Stub** | Trả dữ liệu định trước để điều khiển nhánh | Không kiểm tra nhiều về tương tác |
-| **Mock** | Ghi nhận/xác nhận lời gọi và đối số | Dễ bị phụ thuộc chi tiết triển khai nếu lạm dụng |
-| **Spy** | Theo dõi các tương tác thực tế hơn theo thiết kế | Không thay bằng chứng kết quả nghiệp vụ |
-| **Fixed clock** | Kiểm soát thời gian quan sát | Cần test tích hợp với clock thật nếu có quy tắc múi giờ/hệ thống |
-| **Seeded random source** | Tái hiện một chuỗi lựa chọn giả ngẫu nhiên | Không kiểm chứng phân phối lý tưởng và không phải nguồn mật mã |
+| Type | Role | Limitation |
+| --- | --- | --- |
+| **Fake** | Lightweight working implementation, e.g., in-memory repository | May omit real transactions and network faults |
+| **Stub** | Returns canned data to steer branches | Verifies little about interactions |
+| **Mock** | Records/asserts calls and arguments | Easily couples to implementation details if overused |
+| **Spy** | Observes real collaborator interactions | Does not substitute for verifying business outcomes |
+| **Fixed clock** | Controls observed timestamps | Still needs real-clock integration checks for OS/timezone rules |
+| **Seeded random source** | Reproduces a pseudorandom sequence | Does not prove uniform distributions or cryptographic safety |
 
-Test double làm rõ dependency và giúp test nhanh. Nhưng **fake không tự chứng minh adapter thật đúng**, nhất là với DB transaction, timeout, retry, encoding và dữ liệu cạnh tranh.
+Test doubles expose dependencies and speed up suites. Yet **fakes do not prove real adapters work**, especially around DB transactions, timeouts, retries, encodings, and concurrent contention.
 
-### 14.6. Kiểm thử đồng thời và hạn chế
+### 14.6. Concurrency Testing and Its Limits
 
-Đối với một inventory có lock, test có thể khởi tạo nhiều luồng cùng cố đặt một sản phẩm có tồn kho 1, rồi xác nhận **chỉ một lời gọi thành công** và tồn kho cuối không âm. Tuy nhiên một vài lần chạy thành công không chứng minh hệ thống an toàn trước mọi lịch xen kẽ.
+For a locked inventory, a test can spawn multiple threads concurrently trying to reserve 1 unit when stock is 1, verifying **only one succeeds** and final stock stays non-negative. Still, passing several runs does not prove safety under every interleaving schedule.
 
-Nên kết hợp:
+Combine:
 
-1. **Lập luận bất biến**: bước kiểm tra và giảm tồn kho được bảo vệ nguyên tử theo mô hình.
-2. **Kiểm thử nhiều lịch chạy** khi có công cụ.
-3. **Kiểm thử tích hợp** trên DB và cấu hình nhiều worker thực tế.
-4. **Giám sát vận hành** để phát hiện vi phạm bất biến, retry bất thường hoặc cập nhật trùng.
+1. **Invariant reasoning**: check and deduction are protected atomically per model.
+2. **Schedule stress tests** where tools exist.
+3. **Integration tests** on real DBs and multi-worker setups.
+4. **Operational monitoring** to spot invariant violations, abnormal retries, or duplicate updates.
 
-Thực thi test song song có thể tìm lỗi khó tái hiện, nhưng không thay cho việc chọn đúng cơ chế đồng bộ.
+Concurrent tests can uncover subtle bugs, yet cannot replace picking the right synchronization mechanism.
 
-## 15. Chi phí và đánh đổi của việc giảm trạng thái dùng chung
+## 15. Costs and Trade-Offs of Reducing Shared State
 
-Giảm phụ thuộc ngầm thường làm hệ thống dễ hiểu và dễ kiểm thử hơn, nhưng không phải lúc nào cũng nên sao chép toàn bộ dữ liệu hoặc tạo mọi dependency mới cho từng lời gọi.
+Cutting implicit dependencies improves clarity and testability, yet copying everything or recreating every resource per call is not always wise.
 
-### 15.1. So sánh lựa chọn về bộ nhớ
+### 15.1. Comparing Memory Strategies
 
-| Phương án | Lợi ích | Chi phí/rủi ro |
-|---|---|---|
-| Trả tham chiếu tới object mutable | Ít tạo bản sao | Caller có thể sửa trạng thái ngoài ý muốn |
-| Trả bản sao nông | Tạo container ngoài riêng | Các đối tượng con mutable có thể vẫn chia sẻ |
-| Trả bản sao sâu | Giảm aliasing của cấu trúc con phù hợp | Có thể tốn \(O(N)\) thời gian/bộ nhớ, không phù hợp mọi loại object |
-| Trả cấu trúc bất biến | Giảm mutation qua alias | Chi phí chuyển đổi và giới hạn của bất biến nông/sâu |
-| Trả read-only view | Hạn chế thao tác ghi qua interface | Có thể vẫn phản ánh thay đổi từ owner, không phải snapshot |
-| Chỉ trả ID và truy vấn lại | Giảm chia sẻ object nội bộ | Thêm độ trễ và trạng thái nguồn có thể thay đổi |
+| Approach | Benefit | Cost/risk |
+| --- | --- | --- |
+| Return reference to mutable object | Zero copy overhead | Callers can mutate state unexpectedly |
+| Return shallow copy | Isolates outer container | Mutable child objects remain shared |
+| Return deep copy | Isolates nested structures where supported | Can take \(O(N)\) time/memory; unsafe for some objects |
+| Return immutable structure | Blocks alias mutations | Conversion cost and shallow vs. deep immutability limits |
+| Return read-only view | Blocks writes through interface | Still reflects owner mutations, not a snapshot |
+| Return ID only and re-query | Avoids sharing internal objects | Adds latency; source state may change |
 
-Nếu có \(N\) phần tử và mỗi phần tử tốn chi phí hằng số để sao chép ở mô hình đã chọn, copy một cấu trúc có thể cần \(\Theta(N)\) công việc; truyền một tham chiếu có chi phí biên nhỏ hơn, **nhưng** việc sử dụng nội dung sau đó vẫn phải trả chi phí đọc và xử lý tương ứng.
+With \(N\) items costing constant work each to copy in the chosen model, copying takes \(\Theta(N)\) work; passing a reference costs little at the boundary, **yet** using the data afterward still pays traversal/processing costs.
 
-### 15.2. Chia sẻ một pool kết nối có thể là hợp lý
+### 15.2. Sharing a Connection Pool Can Be Sound Design
 
-Một pool kết nối DB là ví dụ về **trạng thái dùng chung có chủ đích**. Tạo kết nối mới cho từng phép đọc có thể tốn đáng kể thời gian và tài nguyên. Thay vì để mọi hàm tự tìm global connection, ứng dụng có thể tiêm **connection pool hoặc repository** có vòng đời rõ, đồng thời quy định:
+A DB connection pool is **intentional shared state**. Opening a fresh connection for every small query wastes substantial time and OS resources. Instead of letting every function grab a global connection, inject a **connection pool or repository** with an explicit lifecycle specifying:
 
-- Cách mượn/trả kết nối.
-- Giới hạn số kết nối.
-- Xử lý timeout/lỗi.
-- Ai được phép dùng cùng một connection và có thread-safe hay không.
-- Transaction nào gắn với lời gọi nào.
+- How connections are borrowed and returned.
+- Pool size limits.
+- Timeout and error handling.
+- Which code may share a connection and whether it is thread-safe.
+- Which transaction binds to which call.
 
-Không phải cứ chia sẻ là xấu; **chia sẻ vô chủ, mơ hồ và không bảo vệ bất biến** mới là nguồn rủi ro.
+Sharing is not inherently evil; **unowned, undocumented, invariant-violating sharing** is the risk.
 
-### 15.3. Khóa và tranh chấp
+### 15.3. Locks and Contention
 
-Dùng lock giúp bảo vệ tính đúng trong phạm vi thích hợp nhưng làm các thao tác chờ nhau khi tranh chấp. Lock quá rộng có thể làm giảm throughput, lock quá nhỏ có thể làm sai bất biến. Trong các trường hợp tải cao, có thể xem xét:
+Locks protect correctness within scope yet serialize concurrent callers under contention. Overly broad locks hurt throughput; overly narrow locks break invariants. Under high load, consider:
 
-- Phân vùng trạng thái theo khóa độc lập.
-- Một owner xử lý thông điệp tuần tự cho một tập khóa.
-- Thao tác nguyên tử ở lớp lưu trữ.
-- Cấu trúc bất biến và snapshot.
-- Chiến lược optimistic concurrency và retry có giới hạn.
+- Partitioning state by independent keys.
+- Single-owner actors processing messages sequentially per key partition.
+- Atomic primitives in the storage layer.
+- Immutable structures and snapshots.
+- Optimistic concurrency with bounded retries.
 
-Không chọn các kỹ thuật này chỉ từ tên gọi; phải so với yêu cầu nhất quán, độ trễ, mức tranh chấp, chi phí I/O và những trường hợp thất bại được phép.
+Do not pick patterns by buzzword; evaluate consistency needs, latency, contention levels, I/O cost, and allowed failure modes.
 
-### 15.4. Stateless không có nghĩa không có trạng thái
+### 15.4. Stateless Does Not Mean No State Exists
 
-Một API có thể được gọi là **stateless** nếu từng request mang đủ thông tin cần thiết và service không giữ session state cục bộ giữa các request. Tuy vậy, nghiệp vụ vẫn có thể lưu đơn hàng, người dùng hoặc tồn kho trong **DB chung**. Trạng thái không biến mất; nó được chuyển tới một owner rõ ràng.
+An API is **stateless** when each request carries complete context and servers retain no per-session state in worker RAM between requests. Business state—orders, users, stock—still resides in a **shared DB**. State did not vanish; it moved to an explicit owner.
 
-Thiết kế stateless ở tầng xử lý request có thể giúp mở rộng nhiều worker, nhưng vẫn cần cơ chế truy cập DB và cache đúng về transaction, tính nhất quán và idempotency.
+Stateless request handlers scale horizontally across workers, yet still rely on proper DB transactions, caching consistency, and idempotency.
 
-### 15.5. Khi nào trạng thái chia sẻ là lựa chọn hợp lý?
+### 15.5. When Is Shared State the Right Choice?
 
-Trạng thái chia sẻ phù hợp khi có **ngữ nghĩa cần chia sẻ**, ví dụ:
+Shared state fits when **semantics require sharing**, such as:
 
-- Registry các connection trong phạm vi tiến trình.
-- Hàng đợi việc chung với cơ chế nhận việc.
-- Cache có chính sách hết hạn và kiểm soát quyền.
-- Bộ đếm, quota hoặc token bucket có owner/đồng bộ đúng.
-- Cơ sở dữ liệu duy trì nguồn sự thật bền vững.
+- Process-wide connection pools.
+- Shared job queues with atomic claim semantics.
+- Caches with explicit expiration and authorization controls.
+- Counters, quotas, or token buckets with clear owners/synchronization.
+- Databases holding durable sources of truth.
 
-Câu hỏi là “**ai sở hữu và điều phối?**”, không phải “có thể loại bỏ mọi trạng thái không?”.
+The question is "**who owns and coordinates it?**", not "can we eliminate all state?"
 
-## 16. Từng bước cải tiến mã đang có nhiều phụ thuộc ngầm
+## 16. Step-by-Step Refactoring of Implicitly Coupled Code
 
-Giả sử có một module cũ:
+Suppose a legacy module looks like:
 
 ~~~python
 DISCOUNT = 10
 ORDERS = []
-CLOCK = ...  # nguồn thời gian bị giấu
+CLOCK = ...  # hidden time source
 
 def create_order(subtotal):
     total = subtotal - subtotal * DISCOUNT // 100
@@ -1318,37 +1318,37 @@ def create_order(subtotal):
     return order
 ~~~
 
-Đoạn mã minh họa phụ thuộc vào ba trạng thái module: chính sách chiết khấu, đồng hồ và danh sách lưu đơn. Nó còn trả chính dictionary mới thêm vào `ORDERS`, cho phép caller sửa record được lưu mà không qua validation.
+This snippet relies on three module-level states: discount rate, clock, and orders list. It also returns the exact dict appended to `ORDERS`, letting callers mutate stored records without validation.
 
-### 16.1. Bước 1 — Ghi lại hợp đồng và tác dụng phụ
+### 16.1. Step 1 — Document Contracts and Side Effects
 
-Trước khi sửa, cần xác định:
+Before editing, clarify:
 
-- `subtotal` có phải số nguyên VND không âm?
-- `DISCOUNT` có được phép thay đổi khi đang chạy không?
-- Có bắt buộc mọi đơn hàng chứa `created_at` có timezone?
-- `ORDERS` được chia sẻ cho toàn tiến trình hay chỉ một phiên?
-- Mọi đơn có cần ID duy nhất không?
-- Caller có được sửa record đã lưu không?
-- Nếu lưu thất bại, hàm phải trả gì?
-- Có cần transaction và chống tạo đơn trùng không?
+- Must `subtotal` be a non-negative integer VND?
+- Can `DISCOUNT` change at runtime?
+- Must `created_at` carry a timezone?
+- Is `ORDERS` process-wide or session-scoped?
+- Does every order need a unique ID?
+- May callers mutate saved records?
+- On save failure, what should the function return/raise?
+- Are transactions and duplicate prevention needed?
 
-Nếu chưa trả lời, việc chuyển mã sang class mới chỉ là **đổi hình dạng lỗi**.
+Skipping these questions and merely moving code into a class only **reshapes the bugs**.
 
-### 16.2. Bước 2 — Tách phần tính thuần
+### 16.2. Step 2 — Extract Pure Computation
 
 ~~~python
 def calculate_payable(subtotal_vnd: int, discount_percent: int) -> int:
     if type(subtotal_vnd) is not int or subtotal_vnd < 0:
-        raise ValueError("subtotal không hợp lệ")
+        raise ValueError("Invalid subtotal")
     if type(discount_percent) is not int or not 0 <= discount_percent <= 100:
-        raise ValueError("discount không hợp lệ")
+        raise ValueError("Invalid discount")
     return subtotal_vnd - subtotal_vnd * discount_percent // 100
 ~~~
 
-Hàm này không tự đọc global nào, có thể test tính tiền trên mọi trường hợp biên bằng số nguyên.
+This function reads zero globals and tests cleanly across integer boundary cases.
 
-### 16.3. Bước 3 — Tiêm clock và repository
+### 16.3. Step 3 — Inject Clock and Repository
 
 ~~~python
 from datetime import datetime, timezone
@@ -1366,7 +1366,7 @@ class OrderRepository:
         self._orders: list[dict] = []
 
     def save(self, order: dict) -> None:
-        self._orders.append(dict(order))  # snapshot nông cho record scalar
+        self._orders.append(dict(order))  # shallow snapshot for scalar records
 
     def count(self) -> int:
         return len(self._orders)
@@ -1393,69 +1393,69 @@ assert service.create(105)["total_vnd"] == 95
 assert repo.count() == 1
 ~~~
 
-Ví dụ này phù hợp để minh họa **phân tách dependency và trạng thái test**. Nhưng repository in-memory chưa hỗ trợ khóa, ID đơn, cập nhật đồng thời, lưu bền hoặc rollback. Vì record chỉ chứa các scalar/đối tượng datetime bất biến theo cách sử dụng này, bản sao nông tương đối rõ; nếu thêm cấu trúc con mutable, cần xem lại hợp đồng sao chép.
+This cleanly illustrates **separating dependencies and test state**. Note that the in-memory repository lacks locking, order IDs, concurrency control, durability, or rollback. Since records here hold scalar/immutable datetime values, shallow copying suffices; adding mutable nested structures requires revisiting the copy contract.
 
-### 16.4. Bước 4 — Đưa composition vào ranh giới khởi động
+### 16.4. Step 4 — Move Wiring to the Startup Boundary
 
-Thay vì tạo `OrderRepository()` hay `SystemClock()` trong mọi phương thức nghiệp vụ, đưa việc lựa chọn triển khai vào **điểm khởi động của ứng dụng**. Môi trường sản xuất có thể dùng repository DB; test dùng fake; logic `calculate_payable` giữ nguyên.
+Instead of creating `OrderRepository()` or `SystemClock()` inside business methods, move implementation selection to the **application composition root**. Production injects a DB repository; tests inject fakes; `calculate_payable` stays identical.
 
-Mỗi dependency nên có thời gian sống phù hợp:
+Give each dependency an appropriate lifetime:
 
-- Config snapshot: có thể là một object dùng chung chỉ đọc.
-- Clock: có thể là service stateless được chia sẻ.
-- Repository DB: có thể là facade/pool chia sẻ, nhưng transaction/connection cụ thể cần scope đúng.
-- Request context: không được rò giữa những request khác nhau.
-- Cache: cần chính sách riêng về invalidation, concurrency và thời hạn.
+- Config snapshot: read-only shared value object.
+- Clock: shareable stateless service.
+- DB repository: shared facade/pool, with per-request/per-unit transactions/connections properly scoped.
+- Request context: never leaked across concurrent requests.
+- Cache: explicit invalidation, concurrency, and expiration policies.
 
-### 16.5. Bước 5 — Giữ tương thích trong lúc chuyển đổi
+### 16.5. Step 5 — Maintain Compatibility During Migration
 
-Nếu module cũ có nhiều caller, có thể tạm giữ một **adapter** với API cũ nhưng chuyển dần dependency vào service được khởi tạo rõ. Sau đó:
+When legacy modules have many callers, keep a temporary **adapter** preserving the old API while delegating to the injected service:
 
-1. Thêm kiểm thử hồi quy mô tả hành vi cũ cần bảo toàn.
-2. Viết test cho core không phụ thuộc global.
-3. Chuyển các caller theo từng nhóm.
-4. Giảm nơi còn truy cập trực tiếp biến toàn cục.
-5. Bỏ adapter khi không còn cần hoặc công bố thay đổi API theo phiên bản.
+1. Add regression tests locking down preserved legacy behavior.
+2. Add tests for the global-free core.
+3. Migrate callers in batches.
+4. Remove remaining direct global accesses.
+5. Retire the adapter or publish a versioned API change.
 
-**Đừng “sửa” bằng cách thay một global dictionary thành một global singleton có 20 phương thức** mà không thay đổi quyền sở hữu, vòng đời, kiểm thử và ranh giới giao tiếp. Mục tiêu là giảm **phụ thuộc ngầm**, không chỉ làm code dài hơn.
+**Never "fix" a global dict by replacing it with a 20-method global singleton** while leaving ownership, lifetimes, tests, and boundaries untouched. The goal is cutting **implicit dependencies**, not writing longer code.
 
-## 17. Những sai lầm phổ biến và cách nhận diện
+## 17. Common Mistakes and How to Spot Them
 
-| Ngộ nhận hoặc lỗi | Hệ quả | Cách đánh giá hoặc sửa |
-|---|---|---|
-| “Biến global luôn sai” | Có thể bỏ mất cấu hình/pool chia sẻ hợp lý | Chia sẻ có chủ đích, owner/lifetime và ranh giới rõ |
-| “Chỉ có biến global mới là phụ thuộc ngầm” | Bỏ sót clock, random, file, DB, môi trường | Liệt kê mọi nguồn dữ liệu ngoài tham số |
-| “Đưa global vào singleton là đủ” | Nơi gọi vẫn phụ thuộc registry ẩn | Tiêm dependency qua composition root |
-| “Tham số làm dữ liệu thread-safe” | Nhiều lời gọi vẫn tham chiếu cùng dict | Xác định owner và bảo vệ thao tác cập nhật |
-| “Đã dùng `Lock` nên toàn hệ thống an toàn” | Khóa chỉ bảo vệ những chủ thể cùng dùng lock | Chọn đồng bộ theo phạm vi thật của nguồn sự thật |
-| “Khóa từng câu lệnh là đủ” | Kiểm tra–ghi vẫn có khoảng tranh chấp | Bảo vệ cả chuyển trạng thái cần nguyên tử |
-| “GIL tự làm mọi logic Python nguyên tử” | Dễ xuất hiện lost update và dữ liệu sai | Dựa vào hợp đồng đồng bộ, không vào giả định bytecode |
-| “Có DB transaction thì cache cũng nhất quán” | Bản sao cache có thể cũ | Thiết kế invalidation và chính sách nhất quán |
-| “Một cache global dùng chung mọi request là an toàn” | Rò dữ liệu tenant, quyền hoặc locale | Định nghĩa khóa, phạm vi và phân quyền |
-| “Gán `copy = original` là đã sao chép” | Hai tên cùng object mutable | Phân biệt alias và copy |
-| “Bản sao nông tách toàn bộ object graph” | Record lồng nhau vẫn bị sửa qua alias | Tạo bản sao đúng mức, hoặc dùng dữ liệu bất biến |
-| “Trả tuple luôn bảo đảm immutable” | Tuple có thể chứa list/dict mutable | Kiểm tra tính bất biến của từng tầng |
-| “Chỉ cần ghi `frozen=True`” | Object con vẫn có thể mutate | Định nghĩa bất biến sâu khi cần |
-| “Đầu vào không đổi thì kết quả luôn giống” | Hàm còn đọc giờ, random hoặc DB | Tiêm snapshot/clock/nguồn dữ liệu phù hợp |
-| “Dùng seed làm mã bảo mật an toàn” | RNG giả ngẫu nhiên có thể dự đoán | Tách nguồn mật mã và nguồn ngẫu nhiên kiểm thử |
-| “Test fake PASS tức DB thật đúng” | Fake không mô hình hóa isolation/timeout | Kiểm thử tích hợp trên DB thật |
-| “Test đa luồng PASS vài lần là đã chứng minh an toàn” | Không bao phủ mọi lịch thực thi | Kết hợp bất biến, đồng bộ và kiểm thử áp lực |
-| “Timeout nghĩa là request không được thực hiện” | Retry có thể tạo tác dụng lặp | Cần idempotency và cơ chế xác nhận trạng thái |
-| “JSON qua mạng là cùng object Python” | Hiểu nhầm cập nhật giữa tiến trình | Xem như serialize–transmit–parse và đồng bộ riêng |
-| “Stateless nghĩa là không có trạng thái” | Bỏ qua DB/queue/remote state | Phân biệt trạng thái của request handler và nghiệp vụ |
-| “Cứ copy mọi thứ sẽ an toàn và nhanh” | Tốn bộ nhớ, có thể vẫn chia sẻ tài nguyên | Chọn ownership/snapshot theo nhu cầu |
-| “Callback trong lock không ảnh hưởng gì” | Deadlock, reentrancy, chờ lâu | Thiết kế lock scope và lời gọi phụ rõ ràng |
-| “Chỉ cần có `request_id` thì sẽ không xử lý lặp” | Nhiều request cùng key vẫn có thể thực hiện hai lần | Lưu và kiểm soát nguyên tử kết quả idempotency |
-| “Module che hết implementation là đủ giảm coupling” | Caller vẫn phụ thuộc vào global registry và hành vi ẩn | Công bố interface và lifecycle/dependency |
-| “Cùng ID trong DB nghĩa là cùng tham chiếu bộ nhớ” | Snapshot không tự cập nhật | Phân biệt danh tính logic và object local |
+| Misconception or bug | Consequence | Evaluation or fix |
+| --- | --- | --- |
+| "Global variables are always wrong" | Loses legitimate shared configs/pools | Intentional sharing needs clear owners, lifetimes, and boundaries |
+| "Only globals are implicit dependencies" | Overlooks clocks, RNGs, files, DBs, env vars | List all data sources outside parameters |
+| "Wrapping globals in a singleton fixes it" | Callers still rely on a hidden registry | Inject dependencies from composition root |
+| "Passing as a parameter makes data thread-safe" | Multiple calls still alias one mutable dict | Identify owners and synchronize mutations |
+| "Using `Lock` makes the whole system safe" | Locks only protect callers using that lock | Match synchronization scope to source of truth |
+| "Locking individual statements is enough" | Check-then-write still races in between | Lock the entire atomic state transition |
+| "Python's GIL makes logic atomic" | Lost updates and corrupted invariants | Rely on explicit sync contracts, not bytecode guesses |
+| "DB transactions keep caches consistent" | Cache copies can still go stale | Design cache invalidation and consistency policies |
+| "One global cache across all requests is safe" | Leaks tenant, permission, or locale data | Include scope dimensions in keys and enforce auth |
+| "Assigning `copy = original` copies data" | Both names alias one mutable object | Distinguish aliases from copies |
+| "Shallow copy isolates the whole object graph" | Nested records still mutate via aliases | Copy to sufficient depth or use immutable values |
+| "Returning a tuple guarantees immutability" | Tuples can contain mutable lists/dicts | Check immutability at every level |
+| "Just adding `frozen=True` suffices" | Child objects can still mutate | Enforce deep immutability when required |
+| "Same arguments always yield same output" | Functions still read clocks, RNGs, or DBs | Pass snapshots/clocks/data sources explicitly |
+| "Using a seeded RNG makes secure tokens" | Predictable pseudorandom sequences | Separate cryptographic RNGs from test seeds |
+| "Passing fake tests proves real DB works" | Fakes omit isolation and timeouts | Run integration tests on real DBs |
+| "Passing a multithreaded test a few times proves safety" | Fails to cover all interleavings | Combine invariants, sync, and stress tests |
+| "Timeout means the server didn't run the request" | Retries duplicate side effects | Use idempotency and status verification |
+| "JSON over HTTP is the same Python object" | Misunderstands cross-process updates | Model serialize–transmit–parse and explicit sync |
+| "Stateless means zero state anywhere" | Ignores DB/queue/remote state | Distinguish handler state from business state |
+| "Copying everything is always safe and fast" | High memory cost; may still share resources | Pick ownership/snapshots by actual need |
+| "Callbacks inside locks are harmless" | Deadlocks, reentrancy, long blocking | Bound lock scope and avoid arbitrary callbacks |
+| "Adding `request_id` stops duplicates" | Concurrent duplicate keys can still execute twice | Persist and check idempotency keys atomically |
+| "Hiding internals automatically lowers coupling" | Callers still rely on global registries and hidden effects | Publish clear interfaces, lifecycles, and dependencies |
+| "Same DB ID means same memory reference" | Local snapshots don't auto-refresh | Distinguish logical identity from in-memory objects |
 
-**Tự kiểm tra nhanh:** Nếu một hàm có thể thất bại vì chạy sau hàm khác, hoặc hành vi đổi theo môi trường mà chữ ký không cho biết lý do, hãy rà soát trước tiên những **dependency không hiện diện trong hợp đồng**.
+**Quick self-check:** If a function can fail merely because it ran after another function, or changes behavior across environments without any hint in its signature, audit its **undeclared dependencies** first.
 
-## 18. Bài luyện tập có lời giải định hướng
+## 18. Practice Exercises with Guided Solutions
 
-Các bài được sắp từ truy vết trạng thái đơn giản tới kiến trúc nhiều thành phần. Với mỗi bài, hãy xác định: **trạng thái nào đang được chia sẻ, thuộc ai, phụ thuộc nào bị ẩn, kết quả đúng cần bảo đảm gì, và cách kiểm tra/sửa**.
+Exercises progress from tracing local state to multi-component architecture. For each, identify: **what state is shared, who owns it, which dependencies are hidden, what correctness invariant must hold, and how to test/fix it.**
 
-### Bài 1 — Cùng đối số, khác kết quả
+### Exercise 1 — Same Arguments, Different Results
 
 ~~~python
 counter = 0
@@ -1469,13 +1469,13 @@ print(next_id("INV"))
 print(next_id("INV"))
 ~~~
 
-**Yêu cầu:** Dự đoán đầu ra; vì sao hàm không thuần? Có phải việc tạo ID có trạng thái luôn là lỗi?
+**Task:** Predict output; why is this function impure? Is stateful ID generation always a bug?
 
-**Hướng giải:** In `INV-1` rồi `INV-2`. Hàm đọc/sửa biến module `counter`. Đây không phải hàm thuần vì cùng `prefix` cho kết quả khác và có tác dụng phụ. Nhưng tạo ID liên tiếp có thể cần trạng thái; vấn đề là **owner, tính duy nhất, phạm vi tiến trình, tính bền vững và đồng thời**. Bộ đếm global trong một tiến trình không bảo đảm ID duy nhất giữa nhiều worker hoặc sau khi restart.
+**Solution guide:** Prints `INV-1` then `INV-2`. Reads/mutates module variable `counter`. Impure because identical `prefix` gives different outputs and mutates external state. Sequential ID generation legitimately needs state; the real concerns are **ownership, uniqueness, process scope, durability, and concurrency**. An in-process global counter does not guarantee uniqueness across multiple workers or restarts.
 
-### Bài 2 — Truyền dependency tường minh
+### Exercise 2 — Making Dependencies Explicit
 
-Cho:
+Given:
 
 ~~~python
 DISCOUNT_PERCENT = 10
@@ -1484,22 +1484,22 @@ def payable(price: int) -> int:
     return price - price * DISCOUNT_PERCENT // 100
 ~~~
 
-**Yêu cầu:** Viết lại hàm sao cho phần tính chỉ phụ thuộc đối số.
+**Task:** Rewrite so the calculation depends only on arguments.
 
-**Hướng giải:**
+**Solution guide:**
 
 ~~~python
 def payable(price: int, discount_percent: int) -> int:
     if type(price) is not int or price < 0:
-        raise ValueError("price không hợp lệ")
+        raise ValueError("Invalid price")
     if type(discount_percent) is not int or not 0 <= discount_percent <= 100:
-        raise ValueError("discount_percent không hợp lệ")
+        raise ValueError("Invalid discount_percent")
     return price - price * discount_percent // 100
 ~~~
 
-Bên ngoài chọn giá trị chiết khấu theo chính sách rồi truyền vào; test phần tính không phải sửa biến global.
+Callers resolve the discount policy externally and pass it in; computation tests never touch globals.
 
-### Bài 3 — Test chạy riêng PASS, chạy chung FAIL
+### Exercise 3 — Passes Alone, Fails Together
 
 ~~~python
 visited = set()
@@ -1515,11 +1515,11 @@ def test_b():
     assert "P01" not in visited
 ~~~
 
-**Yêu cầu:** Vì sao `test_b` có thể FAIL nếu chạy sau `test_a`? Đề xuất một hướng khắc phục không chỉ dựa vào xóa global thủ công.
+**Task:** Why can `test_b` fail when run after `test_a`? Propose a fix beyond manual global clearing.
 
-**Hướng giải:** Hai test dùng chung `visited`; test A để lại trạng thái. Có thể tạo một `VisitedStore`/set riêng ở fixture mỗi test và **tiêm** vào hàm cần dùng. Việc dọn global trong setup/teardown cũng có thể dùng cho mã cũ, nhưng dễ bỏ sót hoặc gặp lỗi khi chạy song song.
+**Solution guide:** Both tests share global `visited`; test A leaves state behind. Create a dedicated `VisitedStore` or fresh set per test fixture and **inject** it where needed. Clearing globals in setup/teardown works on legacy code yet is error-prone and breaks under parallel test execution.
 
-### Bài 4 — Tham số có tự ngăn aliasing không?
+### Exercise 4 — Do Parameters Stop Aliasing?
 
 ~~~python
 def set_flag(options: dict) -> None:
@@ -1531,11 +1531,11 @@ set_flag(a)
 print(b["debug"])
 ~~~
 
-**Yêu cầu:** Giá trị in ra? Việc đổi chữ ký từ dùng global sang nhận `options` có bảo đảm không có tác dụng phụ không?
+**Task:** What prints? Does switching from globals to passing `options` prevent side effects?
 
-**Hướng giải:** In `True` vì hai tên cùng tham chiếu dictionary mutable. Tiêm dependency làm đường phụ thuộc rõ hơn nhưng **không loại bỏ mutation**. Nếu hợp đồng cần tránh tác dụng phụ, hàm phải tạo dữ liệu mới hoặc nhận đối tượng bất biến/copy phù hợp.
+**Solution guide:** Prints `True` because both names reference the same mutable dict. Injecting dependencies clarifies data flow yet **does not eliminate mutation**. If contracts forbid side effects, construct new data or pass immutable values/copies.
 
-### Bài 5 — Copy nông và object lồng nhau
+### Exercise 5 — Shallow Copy and Nested Objects
 
 ~~~python
 source = {"tags": ["new"], "paid": False}
@@ -1546,17 +1546,17 @@ copy_1["paid"] = True
 print(source)
 ~~~
 
-**Hướng giải:** `source["tags"]` trở thành `["new","vip"]`, nhưng `source["paid"]` vẫn `False`. Bản sao nông tách dictionary ngoài, còn list trong trường `tags` vẫn chia sẻ. Nếu cần không thay đổi source ở mọi tầng, phải sao chép đủ sâu hoặc thiết kế giá trị bất biến.
+**Solution guide:** `source["tags"]` becomes `["new", "vip"]`, while `source["paid"]` stays `False`. Shallow copy duplicates the outer dict while sharing the list under `tags`. To avoid mutating `source` at any depth, copy deeply enough or design immutable values.
 
-### Bài 6 — Hàm đọc thời gian hiện tại
+### Exercise 6 — Reading Current Time
 
-Một hàm `is_expired(expires_at)` gọi trực tiếp đồng hồ hệ thống.
+`is_expired(expires_at)` calls the system clock directly.
 
-**Yêu cầu:** Nêu ít nhất hai vấn đề kiểm thử và một cách refactor.
+**Task:** Give two testing problems and one refactor.
 
-**Hướng giải:** Test gần thời điểm deadline dễ chập chờn; test phụ thuộc múi giờ/đồng hồ; khó mô phỏng thời điểm trong tương lai hoặc quá khứ. Có thể đổi thành `is_expired(expires_at, now)` để core thuần, hoặc tiêm `Clock` có fake trong test. Cần định nghĩa quy tắc múi giờ và so sánh chính xác.
+**Solution guide:** Tests near deadlines flake; tests depend on host timezones/clocks; simulating past/future timestamps is awkward. Refactor to pure `is_expired(expires_at, now)`, or inject a `Clock` with a fake in tests. Specify timezone and comparison rules precisely.
 
-### Bài 7 — Trạng thái mutable mặc định
+### Exercise 7 — Mutable Default State
 
 ~~~python
 def collect(value: int, buffer: list[int] = []) -> list[int]:
@@ -1568,17 +1568,17 @@ y = collect(2)
 print(x, y, x is y)
 ~~~
 
-**Hướng giải:** Sau lời gọi thứ hai, cả `x` và `y` cùng là list `[1,2]`, và `x is y` là `True`. Đối số mặc định list được tạo một lần khi định nghĩa hàm. Sửa bằng mặc định `None` và tạo list mới hoặc thiết kế API sửa tại chỗ có hợp đồng rõ.
+**Solution guide:** After the second call, both `x` and `y` point to `[1, 2]`, and `x is y` is `True`. The default list is allocated once at function definition. Fix with `None` default allocating a fresh list, or design an explicit in-place API contract.
 
-### Bài 8 — Có thể dùng lock ở phạm vi nào?
+### Exercise 8 — At What Scope Do Locks Work?
 
-Một web service chạy bốn **tiến trình** trên hai máy chủ. Mỗi worker sở hữu một `threading.Lock` riêng, nhưng tất cả cùng thay đổi bảng `inventory` trong một DB.
+A web service runs four **processes** across two servers. Each worker owns its own `threading.Lock`, while all update `inventory` in one DB.
 
-**Yêu cầu:** Khóa của mỗi worker có bảo đảm không bán vượt tồn kho toàn hệ thống không?
+**Task:** Do per-worker locks prevent overselling globally?
 
-**Hướng giải:** Không. Lock của từng tiến trình chỉ phối hợp những chủ thể cùng dùng lock đó. Các worker ở các tiến trình/máy khác vẫn có thể ghi đồng thời. Cần ràng buộc nghiệp vụ và transaction hoặc thao tác cập nhật có điều kiện ở **DB nguồn sự thật** hay cơ chế phối hợp tương đương.
+**Solution guide:** No. Per-process locks only coordinate threads sharing that exact lock instance. Other processes/hosts write concurrently. Enforce invariants via transactions or conditional updates in the **authoritative DB** or equivalent cross-process coordination.
 
-### Bài 9 — Khóa sai phạm vi
+### Exercise 9 — Incorrect Lock Scope
 
 ~~~python
 with lock:
@@ -1589,19 +1589,19 @@ if current >= 1:
         inventory["P01"] = current - 1
 ~~~
 
-**Yêu cầu:** Vì sao hai khối lock riêng không đủ để bảo vệ bất biến?
+**Task:** Why are two separate lock blocks insufficient to protect the invariant?
 
-**Hướng giải:** Sau khi thả khóa lần đầu, một luồng khác có thể cập nhật tồn kho; biến `current` trở nên cũ. Cần giữ cùng khóa qua toàn bộ bước **đọc–kiểm tra–cập nhật**, và mọi bên sửa cùng trạng thái cũng phải tuân thủ khóa ấy. Nếu nguồn thật là DB nhiều tiến trình, dùng primitive/transaction ở DB.
+**Solution guide:** Between releasing the first lock and acquiring the second, another thread can update stock, making `current` stale. Hold one lock across the entire **read–check–update** sequence, and ensure every mutator uses that lock. For multi-process stores, use DB transactions/primitives.
 
-### Bài 10 — Phát hiện lost update
+### Exercise 10 — Detecting Lost Updates
 
-Một sản phẩm còn 1 đơn vị. Hai request cùng đọc 1, đều quyết định bán và đều ghi tồn kho 0.
+A product has 1 unit left. Two requests both read 1, both sell, and both write 0.
 
-**Yêu cầu:** Kết quả cuối 0 có chứng minh hệ thống đúng không?
+**Task:** Does a final stock of 0 prove the system worked properly?
 
-**Hướng giải:** Không. Tồn kho cuối không âm nhưng hệ thống có thể xác nhận **hai đơn thành công** cho một đơn vị. Bất biến cần xét cả số đơn đã xác nhận và số lượng tồn kho; phép chuyển trạng thái phải nguyên tử. Chỉ kiểm tra một trường số dư sau cùng chưa đủ để phát hiện mọi sai lệch.
+**Solution guide:** No. Final stock is non-negative, yet the system confirmed **two orders** for one unit. Invariants must relate confirmed orders and inventory counts; state transitions must be atomic. Checking one final balance field misses the discrepancy.
 
-### Bài 11 — Cập nhật có điều kiện trong SQL
+### Exercise 11 — Conditional SQL Updates
 
 ~~~sql
 UPDATE inventory
@@ -1610,28 +1610,28 @@ WHERE product_id = :product_id
   AND stock >= :qty;
 ~~~
 
-**Yêu cầu:** Ứng dụng cần làm gì trước và sau lệnh để kết luận đặt hàng thành công?
+**Task:** What must the app do before and after this query to treat an order as successful?
 
-**Hướng giải:** Kiểm tra `qty` là số nguyên dương; thực thi trong bối cảnh giao dịch phù hợp; kiểm tra số dòng cập nhật, xử lý lỗi/rollback. Nếu cần tạo đơn hàng và giảm tồn kho cùng lúc, phối hợp bằng transaction và ràng buộc nhất quán; không gửi thông báo thành công trước khi trạng thái cần thiết được commit theo hợp đồng.
+**Solution guide:** Validate `qty` is a positive integer; run within an appropriate transaction; check updated row count and handle errors/rollbacks. When creating an order and deducting stock together, coordinate in one transaction with consistency constraints; never emit confirmations before required state commits.
 
-### Bài 12 — Cache thiếu một chiều khóa
+### Exercise 12 — Cache Missing a Key Dimension
 
-Cache lưu thông báo hồ sơ theo `user_id`. Kết quả còn phụ thuộc `locale` và `role`. Hai request cùng user nhưng khác role nhận cùng bản cache.
+A cache stores profile alerts by `user_id`. Output also depends on `locale` and `role`. Two requests for the same user with different roles get the same cached payload.
 
-**Yêu cầu:** Lỗi nằm ở đâu, có chỉ cần thêm `locale` và `role` vào key là đủ không?
+**Task:** Where is the bug, and is adding `locale` and `role` to the key alone enough?
 
-**Hướng giải:** Cache key thiếu các yếu tố ảnh hưởng kết quả, có nguy cơ sai ngôn ngữ hoặc lộ dữ liệu quyền cao. Thêm các chiều cần thiết vào key là một phần; còn cần kiểm tra quyền ở tầng thích hợp, chính sách invalidation khi role thay đổi, giới hạn dữ liệu nhạy cảm và vòng đời cache.
+**Solution guide:** The cache key omits dimensions affecting output, risking wrong language or leaking privileged data. Adding those dimensions to the key is part of the fix; also enforce authorization checks at appropriate layers, invalidation when roles change, limits on cached sensitive data, and cache lifetimes.
 
-### Bài 13 — Cache miss với giá trị None
+### Exercise 13 — Cache Miss vs. `None`
 
 ~~~python
 cache = {"x": None}
 result = cache.get("x")
 ~~~
 
-**Yêu cầu:** `result is None` có chứng minh khóa `x` vắng mặt không? Hãy phân biệt bằng mã.
+**Task:** Does `result is None` prove key `"x"` is absent? Distinguish them in code.
 
-**Hướng giải:** Không; `"x" in cache` là `True`. Có thể kiểm tra hiện diện trước, hoặc dùng sentinel:
+**Solution guide:** No; `"x" in cache` is `True`. Check key membership first, or use a sentinel:
 
 ~~~python
 MISSING = object()
@@ -1640,93 +1640,93 @@ assert result is not MISSING
 assert result is None
 ~~~
 
-### Bài 14 — Fake repository và tính đúng đồng thời
+### Exercise 14 — Fake Repositories vs. Concurrency Correctness
 
-Một test `can_order(fake, "P01", 2)` trả đúng khi fake có 3 đơn vị tồn kho.
+`can_order(fake, "P01", 2)` returns `True` when the fake holds 3 units.
 
-**Yêu cầu:** Test này chứng minh gì và chưa chứng minh gì?
+**Task:** What does this test prove, and what does it not prove?
 
-**Hướng giải:** Nó chứng minh **quy tắc quyết định tại trạng thái đọc được** theo fake và ca test, nhưng không chứng minh thao tác đặt hàng trên DB thật có transaction đúng, chịu được cạnh tranh, timeout hoặc rollback. Cần kiểm thử integration/concurrency ở adapter DB, đồng thời lập luận bất biến.
+**Solution guide:** It proves **decision logic on the state read from the fake** for this test case, yet proves nothing about real DB transactions, contention, timeouts, or rollbacks. Add integration/concurrency tests on the DB adapter and reason about invariants.
 
-### Bài 15 — HTTP JSON không phải cùng object
+### Exercise 15 — HTTP JSON Is Not the Same Object
 
-Client gửi `{"items":[1,2]}` lên server. Server giải mã và thêm 3 vào danh sách.
+Client sends `{"items":[1,2]}` to server. Server parses it and appends 3.
 
-**Yêu cầu:** Danh sách trong bộ nhớ client có tự đổi không? Vì sao?
+**Task:** Does the list in client memory update automatically? Why?
 
-**Hướng giải:** Thông thường không. Dữ liệu được serialize qua network rồi parse thành object khác ở server. Client chỉ cập nhật nếu nhận response/event và có logic áp dụng thay đổi. Cùng dữ liệu hoặc cùng ID nghiệp vụ không phải cùng object memory.
+**Solution guide:** Normally no. Data serializes over the network and parses into a separate object on the server. The client updates only if it receives a response/event and applies it. Equal data or domain IDs are not shared memory objects.
 
-### Bài 16 — Retry thanh toán
+### Exercise 16 — Payment Retries
 
-Server đã ghi giao dịch, nhưng response bị mất. Client gửi lại request.
+Server committed a transaction, yet the response dropped. Client retries.
 
-**Yêu cầu:** Vì sao callback xử lý mỗi request chạy đúng chưa bảo đảm nghiệp vụ đúng? Đề xuất một cơ chế.
+**Task:** Why does a per-request handler that works individually still fail business correctness? Propose a mechanism.
 
-**Hướng giải:** Nếu mỗi request tạo thêm giao dịch, hiệu ứng nghiệp vụ xảy ra hai lần. Dùng idempotency key và bảng/record lưu trạng thái xử lý với ràng buộc nguyên tử, đối chiếu cùng nội dung yêu cầu và quy tắc retry. Nếu nhiều request cùng key đến đồng thời, cơ chế phải xử lý tranh chấp chứ không chỉ `if key in seen` rồi ghi sau.
+**Solution guide:** If every request creates a new transaction, the business effect runs twice. Use an idempotency key with a durable status record updated atomically, verifying matching payloads and retry policies. Under concurrent duplicate requests, handle contention atomically rather than `if key in seen` followed by a separate write.
 
-### Bài 17 — View chỉ đọc hay snapshot?
+### Exercise 17 — Read-Only View vs. Snapshot
 
-Một service cung cấp `get_settings()` dưới hai dạng: read-only view của object cấu hình hiện tại, hoặc bản snapshot bất biến tại thời điểm gọi.
+A service exposes `get_settings()` either as a read-only view of the live config object or an immutable point-in-time snapshot.
 
-**Yêu cầu:** Hai phương án khác nhau gì khi cấu hình được cập nhật?
+**Task:** How do both behave when configuration updates?
 
-**Hướng giải:** Read-only view có thể cấm caller sửa qua view nhưng vẫn **phản ánh cập nhật** từ owner. Snapshot giữ giá trị theo một thời điểm, giúp các bước nghiệp vụ dùng cùng phiên bản, nhưng cần chi phí tạo/lưu snapshot. Chọn theo yêu cầu nhất quán và ranh giới cập nhật.
+**Solution guide:** A read-only view stops callers from mutating through the view yet **reflects subsequent updates** from the owner. A snapshot freezes values at call time so multi-step operations see one consistent version, trading copy/storage overhead. Pick based on consistency requirements and update boundaries.
 
-### Bài 18 — Test có phụ thuộc thứ tự
+### Exercise 18 — Order-Dependent Tests
 
-Một test thay đổi biến môi trường `MODE="test"` rồi không khôi phục; test sau kiểm tra hành vi mặc định.
+One test sets `MODE="test"` in the environment without restoring it; a subsequent test checks default behavior.
 
-**Yêu cầu:** Nêu hai cách cải thiện.
+**Task:** Give two ways to improve this.
 
-**Hướng giải:** Tiêm cấu hình qua object khởi tạo riêng cho test, thay vì đọc `os.environ` ở mọi hàm. Nếu cần thử chính chức năng đọc môi trường, dùng fixture/monkeypatch có **khôi phục sau test** và kiểm tra phạm vi tác động; tránh chạy các test sửa cùng process environment song song khi không có cô lập thích hợp.
+**Solution guide:** Inject configuration objects constructed per test instead of reading `os.environ` everywhere. When testing env parsing directly, use a fixture/monkeypatch that **restores state after the test** and avoid running process-env-mutating tests concurrently without isolation.
 
-### Bài 19 — Đánh đổi chi phí copy và chia sẻ
+### Exercise 19 — Copy vs. Share Trade-Offs
 
-Một API nhận list gồm một triệu record và cần tính tổng cột số nguyên mà không sửa dữ liệu.
+An API receives a list of one million records and sums an integer field without mutating anything.
 
-**Yêu cầu:** Có nhất thiết phải dùng `deepcopy` trước khi tính tổng? Vì sao?
+**Task:** Must it `deepcopy` before summing? Why?
 
-**Hướng giải:** Không nhất thiết. Nếu dữ liệu được giữ ổn định trong thời gian tính theo hợp đồng, có thể chỉ đọc một lượt \(O(n)\) và không tạo bản sao. `deepcopy` tăng chi phí thời gian/bộ nhớ theo dữ liệu; tuy nhiên nếu có chủ thể khác sửa đồng thời, phải giải quyết tính nhất quán bằng snapshot, đồng bộ hoặc cơ chế đọc phù hợp, không chỉ dựa vào ý định “không sửa trong hàm”.
+**Solution guide:** Not necessarily. If data stays stable during computation per contract, a single \(O(n)\) read pass needs zero copies. `deepcopy` adds time/memory overhead; if concurrent writers can mutate data mid-read, solve consistency via snapshots, locks, or proper read isolation rather than merely promising "this function won't mutate."
 
-### Bài 20 — Đưa dependency về composition root
+### Exercise 20 — Moving Dependencies to the Composition Root
 
-Một lớp `ReportService` trong constructor tự lấy `DatabaseClient.instance()`, `SystemClock.now()` và `GlobalConfig.current()`.
+`ReportService`'s constructor calls `DatabaseClient.instance()`, `SystemClock.now()`, and `GlobalConfig.current()`.
 
-**Yêu cầu:** Chỉ ra ít nhất ba dependency và gợi ý thiết kế thay thế.
+**Task:** Identify at least three dependencies and propose an alternative design.
 
-**Hướng giải:** Phụ thuộc vào DB client/singleton, clock, và cấu hình; ngoài ra có thể có logger, filesystem hoặc network. Tạo các interface/giá trị phù hợp (repository, clock, config snapshot) ở composition root rồi truyền vào constructor. Test sử dụng fake DB, fixed clock và config riêng. Việc tiêm dependency không thay kiểm chứng transaction và lỗi mạng.
+**Solution guide:** Implicit dependencies on DB client/singleton, clock, and config (plus potentially logger, filesystem, or network). Build interfaces/values (repository, clock, config snapshot) in the composition root and inject them into the constructor. Tests use fake DB, fixed clock, and custom config. Remember DI does not replace verifying DB transactions and network faults.
 
-## 19. Tổng kết và checklist
+## 19. Summary and Checklist
 
-Một chương trình dễ bảo trì không cần loại bỏ toàn bộ trạng thái; nó cần làm cho **trạng thái và những tác dụng phụ quan trọng trở nên dễ nhìn, dễ kiểm soát và đúng phạm vi sở hữu**.
+Maintainable programs do not eliminate all state; they make **important state and side effects visible, controllable, and clearly owned**.
 
-Năm nguyên tắc cốt lõi:
+Five core principles:
 
-1. **Công bố dependency:** giá trị, thời gian, cấu hình, nguồn dữ liệu và dịch vụ mà hàm cần dùng nên xuất hiện trong hợp đồng hoặc được cấp rõ qua object/component.
-2. **Đặt trạng thái đúng scope:** cục bộ, theo request, theo đối tượng, theo tiến trình hay toàn hệ thống; không dùng global cho dữ liệu đáng ra thuộc một người dùng hoặc giao dịch.
-3. **Bảo vệ bất biến khi cập nhật:** kiểm tra và thay đổi phải được phối hợp nguyên tử theo phạm vi nguồn sự thật; tiêm dependency không tự làm điều đó.
-4. **Tách logic khỏi tác dụng phụ:** functional core giúp kiểm thử quy tắc; imperative shell quản lý I/O, giao dịch, mạng và vòng đời tài nguyên.
-5. **Kiểm thử độc lập và đo chi phí:** giả lập clock/repository nơi phù hợp; test transaction thật, đồng thời và lỗi ngoài; đánh đổi copy, lock, cache và độ trễ đúng theo mục tiêu.
+1. **Declare dependencies:** values, time, config, data sources, and services needed by a function belong in its contract or are explicitly injected.
+2. **Scope state properly:** per-call, per-request, per-object, per-process, or system-wide; never store per-user or per-transaction data in globals.
+3. **Protect invariants on updates:** checks and writes must coordinate atomically at the scope of the source of truth; DI alone does not provide atomicity.
+4. **Separate logic from side effects:** functional cores test domain rules cleanly; imperative shells manage I/O, transactions, networking, and resource lifecycles.
+5. **Test independently and measure costs:** mock clocks/repositories where appropriate; test real transactions, concurrency, and external errors; weigh copy, lock, cache, and latency trade-offs explicitly.
 
-Checklist trước khi hoàn thành một hàm hoặc mô-đun:
+Checklist before completing a function or module:
 
-- [ ] Có biết **mọi trạng thái** mà kết quả phụ thuộc, kể cả clock, random, env, cache, file, DB?
-- [ ] Những dependency quan trọng đã **tường minh trong tham số, constructor hoặc hợp đồng**?
-- [ ] Đã biết **ai sở hữu** trạng thái, ai được đọc/sửa, và khi nào trạng thái hết hiệu lực?
-- [ ] Trạng thái có được đặt trong **scope nhỏ nhất đáp ứng nhu cầu chia sẻ**?
-- [ ] Có vô tình dùng **module global, singleton, default mutable** giữa các test/request không?
-- [ ] Hàm có **mutation** hoặc trả object nội bộ mutable cho caller không? Điều đó có được công bố?
-- [ ] Bản sao là **shallow/deep/snapshot/view**? Các object con có còn chia sẻ?
-- [ ] Đã viết **bất biến trạng thái** và kiểm tra tiền/hậu điều kiện cập nhật?
-- [ ] Nếu có concurrency, bước đọc–kiểm tra–ghi đã có cơ chế **atomicity** đúng phạm vi chưa?
-- [ ] Lock đang bảo vệ một object, một tiến trình hay nguồn sự thật đa tiến trình?
-- [ ] Nếu dùng DB, transaction/constraint/row count/retry có đáp ứng nghiệp vụ không?
-- [ ] Nếu dùng cache, khóa và phạm vi đã bao gồm **role/tenant/locale/version** khi cần?
-- [ ] Cache có quy tắc **TTL, invalidation, dữ liệu cũ và giá trị null** không?
-- [ ] Nếu qua mạng, đã xét **serialization, timeout, retry, idempotency và thông điệp lặp**?
-- [ ] Đã tạo **fixture riêng, fake clock và fake repository** cho unit test khi phù hợp?
-- [ ] Kiểm thử tích hợp có kiểm tra adapter thật, DB transaction, dữ liệu cạnh tranh?
-- [ ] Đã phân tích chi phí của **copy, lock, I/O và vòng đời resource**?
-- [ ] Những nơi cần chia sẻ có owner hoặc interface được định nghĩa rõ thay vì registry ẩn?
+- [ ] Do I know **every piece of state** the output depends on, including clocks, RNGs, env, caches, files, and DBs?
+- [ ] Are key dependencies **explicit in parameters, constructors, or contracts**?
+- [ ] Is **ownership** clear—who owns state, who reads/mutates it, and when it expires?
+- [ ] Is state stored in the **smallest scope meeting sharing needs**?
+- [ ] Have **module globals, singletons, and mutable defaults** been avoided across tests/requests?
+- [ ] Are **mutations** or returned mutable internals clearly disclosed?
+- [ ] Are copies defined as **shallow/deep/snapshot/view**? Are child objects still shared?
+- [ ] Are **state invariants** and update pre/postconditions documented and enforced?
+- [ ] Under concurrency, do read–check–write sequences have **atomicity** at the right scope?
+- [ ] Does the lock protect one object, one process, or a multi-process source of truth?
+- [ ] With DBs, do transactions, constraints, row counts, and retries satisfy domain rules?
+- [ ] With caches, do keys and scopes include **role/tenant/locale/version** where needed?
+- [ ] Does the cache define **TTL, invalidation, staleness, and null values**?
+- [ ] Over networks, are **serialization, timeouts, retries, idempotency, and duplicate messages** handled?
+- [ ] Do unit tests use **isolated fixtures, fixed clocks, and fake repositories** appropriately?
+- [ ] Do integration tests verify real adapters, DB transactions, and concurrent contention?
+- [ ] Have costs of **copying, locking, I/O, and resource lifecycles** been analyzed?
+- [ ] Do legitimately shared resources have explicit owners or interfaces instead of hidden registries?
 
-**Kết luận:** Phụ thuộc ngầm khiến một hàm có thể thay đổi hành vi vì những yếu tố không xuất hiện trong lời gọi; trạng thái dùng chung không được kiểm soát khiến chương trình khó kiểm thử, khó suy luận và dễ sai khi chạy đồng thời. Giải pháp không chỉ là bỏ từ khóa `global`, mà là **thiết kế lại quan hệ giữa trạng thái, chủ sở hữu, dependency, thao tác chuyển trạng thái và ranh giới I/O**. Khi những quan hệ này được nêu rõ, ta có thể chứng minh từng quy tắc nghiệp vụ, kiểm thử trong môi trường lặp lại, kiểm soát hiệu năng và xây dựng các mô-đun phối hợp đáng tin cậy.
+**Conclusion:** Implicit dependencies cause a function's behavior to shift for reasons invisible at the call site; uncontrolled shared state makes code hard to test, hard to reason about, and buggy under concurrency. The solution goes beyond deleting the `global` keyword: **redesign the relationships among state, owners, dependencies, state transitions, and I/O boundaries**. When those relationships are explicit, you can verify business rules, test repeatably, control performance, and build modules that collaborate reliably.

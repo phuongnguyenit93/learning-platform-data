@@ -1,58 +1,58 @@
-# Kiểm thử nhiều đường vào thay vì chỉ luồng sử dụng thông thường trong AOP
+# Testing Multiple Entry Paths Instead of Only the Normal Usage Flow in AOP
 
-## 1. Vấn đề: có advice trên đường chính vẫn chưa chứng minh mọi đường đều được bảo vệ
+## 1. The Problem: Having Advice on the Main Path Still Does Not Prove Every Path Is Protected
 
-Aspect-Oriented Programming (AOP) cho phép tách kiểm soát truy cập thành một mối quan tâm cắt ngang: tại một join point, advice kiểm tra chủ thể, hành động, tài nguyên và bối cảnh trước khi cho phép thực thi phương thức nghiệp vụ. Điều này giảm trùng lặp, nhưng cũng dễ tạo một giả định nguy hiểm: nếu luồng sử dụng thông thường đã chạy qua advice, mọi lời gọi đến thao tác đó đều an toàn.
+Aspect-Oriented Programming (AOP) lets you extract access control into a cross-cutting concern: at a join point, advice checks subject, action, resource, and context before permitting business method execution. This reduces duplication, yet easily breeds a dangerous assumption: if the normal usage flow runs through advice, every call to that operation is safe.
 
-Ví dụ luồng quen thuộc:
-
-~~~text
-Người dùng -> HTTP handler -> access advice -> service -> tài nguyên
-~~~
-
-Test một người dùng trái quyền qua handler trên có thể trả thông báo từ chối đúng. Tuy nhiên, cùng thao tác nghiệp vụ có thể được gọi từ CLI, background job, message consumer, callback, API nội bộ, một endpoint khác, một đối tượng được tạo trực tiếp hoặc một lời gọi nội bộ cùng đối tượng. Nếu các lối này không đi qua điểm kiểm tra quyền, ta có **lỗ hổng phạm vi áp dụng AOP**.
-
-Kiểm thử phải trả lời hai câu hỏi riêng:
-
-1. **Policy correctness:** khi chính sách được gọi, nó quyết định đúng ALLOW/DENY trên chủ thể, hành động và tài nguyên cụ thể không?
-2. **Enforcement coverage:** mọi đường có thể đi đến thao tác nhạy cảm có thực sự được kiểm tra quyền tại ít nhất một ranh giới bắt buộc trước khi dữ liệu bị lộ hoặc side effect xảy ra không?
-
-Một bài kiểm thử chỉ đi qua luồng thông thường có thể chứng minh điều thứ nhất trong một tình huống, nhưng không chứng minh điều thứ hai.
-
-Mục tiêu sau bài học là biết lập bản đồ entry point và join point, thiết kế kiểm thử nhiều đường vào, nhận diện bypass do self-invocation/proxy và bất đồng bộ, bảo vệ theo tài nguyên, xác minh hiệu ứng phụ và xây regression test khi kiến trúc thay đổi.
-
-Bài học áp dụng cho **AOP nói chung**, không phụ thuộc vào một framework AOP cụ thể. Ví dụ Java 17 dùng wrapper để mô phỏng advice, đồng thời chỉ rõ nơi cần kiểm thử cơ chế interception/weaving thật.
-
-## 2. Phân biệt các ranh giới
-
-**Entry point:** nơi yêu cầu hoặc sự kiện bắt đầu đi vào một phần hệ thống. Ví dụ HTTP endpoint, CLI command, scheduler, message listener hoặc một lời gọi giữa các module.
-
-**Join point:** điểm thực thi mà cơ chế AOP cho phép quan sát hoặc can thiệp, chẳng hạn method call hoặc method execution. Những loại join point được hỗ trợ phụ thuộc cách triển khai AOP.
-
-**Pointcut:** biểu thức/quy tắc chọn join point cần áp dụng advice.
-
-**Advice:** hành vi chạy tại join point, ví dụ kiểm tra quyền, ghi audit và quyết định có tiếp tục lời gọi hay không.
-
-**Sensitive operation:** hành động đọc/ghi/xuất/xóa dữ liệu hoặc gọi dịch vụ tạo side effect cần bảo vệ. Nó có thể nằm sâu trong hệ thống và có nhiều caller.
-
-**Policy decision point:** nơi đánh giá quyền dựa trên subject/action/resource/context.
-
-**Policy enforcement point:** ranh giới thực sự ngăn thao tác khi không được phép. Advice có thể là một điểm enforcement, nhưng chỉ nếu mọi đường cần bảo vệ thực sự phải đi qua nó.
-
-Ví dụ quyết định quyền đọc một tài liệu:
+Consider a familiar flow:
 
 ~~~text
-ALLOW nếu:
-  chủ thể đã xác thực hợp lệ
-  AND chủ thể có quyền READ
-  AND tài liệu nằm trong phạm vi được phép
-  AND chính sách trạng thái/tenant/chia sẻ hiện tại thỏa mãn
-DENY trong các trường hợp còn lại.
+User -> HTTP handler -> access advice -> service -> resource
 ~~~
 
-Chỉ kiểm tra một role chung chung chưa đủ: người có vai trò đọc không nhất thiết có quyền đọc mọi tài liệu hoặc mọi tenant. Mặt khác, yêu cầu kiểm tra quyền cũng không được tự động bỏ qua chỉ vì thao tác xảy ra trong backend.
+Testing an unauthorized user through that handler may return the expected denial message. However, the very same business operation may be invoked from a CLI, background job, message consumer, callback, internal API, alternate endpoint, directly instantiated object, or internal call on the same object. If those paths miss the permission checkpoint, you have an **AOP enforcement coverage gap**.
 
-## 3. Những lối vào có thể dẫn tới cùng thao tác
+Testing must answer two separate questions:
+
+1. **Policy correctness:** when the policy is invoked, does it return the right ALLOW/DENY for the specific subject, action, and resource?
+2. **Enforcement coverage:** is every path capable of reaching a sensitive operation actually checked for permissions at least at one mandatory boundary before data is disclosed or side effects occur?
+
+A test traversing only the normal flow may prove the first in one scenario, while proving nothing about the second.
+
+After this lesson, you will know how to map entry points and join points, design multi-path tests, identify bypasses caused by self-invocation/proxies and async, protect per resource, verify side effects, and build regression tests as architectures evolve.
+
+This lesson applies to **AOP in general**, independent of any specific AOP framework. Java 17 examples use wrappers to simulate advice while pointing out where real interception/weaving mechanisms must be tested.
+
+## 2. Distinguishing Boundaries
+
+**Entry point:** where a request or event first enters a part of the system—for instance, HTTP endpoints, CLI commands, schedulers, message listeners, or cross-module calls.
+
+**Join point:** an execution point where the AOP mechanism can observe or intervene, such as method call or method execution. Supported join point types depend on the AOP implementation.
+
+**Pointcut:** an expression/rule selecting join points where advice should apply.
+
+**Advice:** behavior running at a join point, such as checking permissions, recording audits, and deciding whether to continue the call.
+
+**Sensitive operation:** an action reading/writing/exporting/deleting data or calling services producing side effects needing protection. It may sit deep in the system with many callers.
+
+**Policy decision point:** where permissions are evaluated based on subject/action/resource/context.
+
+**Policy enforcement point:** the boundary that actually blocks operations when unauthorized. Advice can act as an enforcement point, but only if every path needing protection truly must pass through it.
+
+Example permission decision for reading a document:
+
+~~~text
+ALLOW if:
+  subject is validly authenticated
+  AND subject holds READ permission
+  AND document lies within permitted scope
+  AND current state/tenant/sharing policies are satisfied
+DENY otherwise.
+~~~
+
+Checking only a generic role is insufficient: someone with a reader role does not necessarily have permission to read every document or every tenant. Equally, permission checks must not be skipped automatically just because the operation runs in the backend.
+
+## 3. Entry Paths That Can Lead to the Same Operation
 
 ~~~text
                        HTTP endpoint -------+
@@ -61,7 +61,7 @@ Chỉ kiểm tra một role chung chung chưa đủ: người có vai trò đọ
                                             |
                        CLI / batch ---------+
                                             |
-                       Scheduler -----------+---> service / action ---> dữ liệu
+                       Scheduler -----------+---> service / action ---> data
                                             |
                        Message consumer ----+
                                             |
@@ -70,59 +70,59 @@ Chỉ kiểm tra một role chung chung chưa đủ: người có vai trò đọ
                        Internal direct call +
 ~~~
 
-Ma trận đầu tiên cần lập:
+First matrix to build:
 
-| Đường vào | Cách có thể bỏ qua điểm kiểm tra dự kiến | Kiểm thử tiêu biểu |
+| Entry Path | How Expected Checkpoints Can Be Skipped | Representative Test |
 | --- | --- | --- |
-| HTTP giao diện chính | Advice chỉ gắn một handler | Người khác tenant gọi handler chính bị từ chối |
-| HTTP API khác | Handler mới gọi thẳng nghiệp vụ | Cùng hành động qua API mới vẫn bị từ chối |
-| Endpoint quản trị | Cấp role quá rộng hoặc bỏ resource scope | Admin phạm vi hạn chế không truy cập toàn tenant |
-| CLI/batch | Command không dùng object đã được instrument | CLI bị deny với tài nguyên ngoài quyền |
-| Scheduler | System account được cấp toàn quyền mặc định | Job chỉ được xử lý phạm vi đã cấu hình |
-| Message consumer | Tin role/tenant khai trong payload | Message giả metadata không mở được quyền |
-| Callback | Chạy sau request context hoặc trên thread khác | Thiếu context thì deny; có context đúng mới allow |
-| Future/queue | Advice chỉ bảo vệ submit, không bảo vệ task thực | Worker bị deny nếu chính sách tại execution yêu cầu |
-| Self-invocation | Lời gọi nội bộ có thể bỏ qua call interception | Gọi method A dẫn đến sensitive method B vẫn bị kiểm tra |
-| Direct reference | Caller cầm object đích thay vì proxy/wrapper | Gọi thẳng đối tượng cũng không bypass được quyền |
-| Reflection/dynamic call | Cơ chế gọi không đi qua điểm interception được giả định | Xác minh behavior với runtime và loại join point thực tế |
-| Overload/inheritance | Pointcut không khớp chữ ký mới | Mỗi overload/override nhạy cảm vẫn được bảo vệ |
-| Retry/replay | Nhánh hồi phục bỏ qua kiểm tra hoặc dùng quyền cũ | Một retry/replay không mở đường đặc quyền |
+| Primary HTTP interface | Advice attached to only one handler | Cross-tenant user calling primary handler is denied |
+| Alternate HTTP API | New handler calls business logic directly | Same action via new API is still denied |
+| Admin endpoint | Overly broad role or skipped resource scope | Scoped admin cannot access all tenants |
+| CLI/batch | Command does not use instrumented object | CLI is denied on out-of-scope resources |
+| Scheduler | System account granted blanket privileges | Job processes only configured scope |
+| Message consumer | Trusts roles/tenants declared in payload | Message with forged metadata gains no access |
+| Callback | Runs outside request context or on another thread | Missing context denies; valid context allows |
+| Future/queue | Advice guards submission only, not actual task | Worker denies if execution-time policy requires it |
+| Self-invocation | Internal call may skip call interception | Calling method A leading to sensitive method B is still checked |
+| Direct reference | Caller holds raw target instead of proxy/wrapper | Direct calls to object cannot bypass permissions |
+| Reflection/dynamic call | Call style skips assumed interception point | Verify behavior under real runtime and join point kinds |
+| Overload/inheritance | Pointcut misses new signature | Every sensitive overload/override stays protected |
+| Retry/replay | Recovery branch skips checks or uses stale rights | Retry/replay opens no privileged path |
 
-Không cần tạo tất cả mô hình này trong một ứng dụng nhỏ. Cần liệt kê **đúng những đường vào đang tồn tại**, đặc biệt đường vận hành ít người nhìn thấy.
+You need not invent all these patterns in a tiny application. List **the exact entry paths that actually exist**, especially obscure operational paths.
 
-## 4. Vì sao proxy/interceptor và weaving có coverage khác nhau?
+## 4. Why Proxy/Interceptors and Weaving Differ in Coverage
 
-### 4.1. Gọi qua wrapper so với gọi thẳng target
+### 4.1. Calling via Wrapper vs. Calling Target Directly
 
-Một dạng interception có thể biểu diễn bằng wrapper:
+One form of interception can be modeled as a wrapper:
 
 ~~~java
-// Fragment minh họa, các thành phần được định nghĩa nơi khác.
+// Illustrative fragment; components defined elsewhere.
 Result guardedCall(Request req) {
     policy.requireAllowed(req);
     return target.execute(req);
 }
 ~~~
 
-Caller gọi qua guardedCall sẽ được kiểm tra. Nhưng nếu caller có tham chiếu trực tiếp tới target:
+Callers invoking `guardedCall` are checked. Yet if a caller holds a direct reference to `target`:
 
 ~~~java
-// Fragment minh họa lối khác.
+// Illustrative fragment of another path.
 Result directCall(Request req) {
     return target.execute(req);
 }
 ~~~
 
-Nếu target không có guard riêng, directCall có thể trở thành bypass. Test chỉ xác minh guardedCall hoạt động chưa chứng minh directCall an toàn.
+If `target` lacks its own guard, `directCall` becomes a bypass. Tests verifying only `guardedCall` do not prove `directCall` is safe.
 
-Với một số hệ thống AOP dựa trên proxy, lời gọi qua proxy mới chạy advice. Với weaving tại method execution, một số lời gọi trực tiếp hoặc nội bộ có thể vẫn bị instrument. Vì vậy, **không khẳng định mọi AOP đều có cùng lỗ hổng proxy**; hãy đo coverage của cơ chế cụ thể.
+In some proxy-based AOP systems, only calls through proxies run advice. With weaving at method execution, direct or internal calls may still be instrumented. Therefore, **do not claim every AOP shares identical proxy flaws**; measure coverage of the actual mechanism.
 
-### 4.2. Self-invocation
+### 4.2. Self-Invocation
 
-Ví dụ:
+Example:
 
 ~~~java
-// Fragment minh họa.
+// Illustrative fragment.
 public void executeBatch() {
     changeSensitiveState();
 }
@@ -132,60 +132,60 @@ public void changeSensitiveState() {
 }
 ~~~
 
-Lời gọi changeSensitiveState từ executeBatch trên **cùng đối tượng** có thể không đi qua proxy, nên một advice gắn với lời gọi external vào changeSensitiveState không chạy. Nếu AOP instrument tại method execution bằng weaving, kết quả có thể khác.
+Calling `changeSensitiveState` from `executeBatch` on the **same object** may skip the proxy, so an advice attached to external entry of `changeSensitiveState` will not run again. Under method-execution weaving, behavior can differ.
 
-Bộ kiểm thử cần có ca từ chối đi vào executeBatch và quan sát số lần write thực tế. Không chỉ gọi changeSensitiveState từ client và kết luận mọi đường đều an toàn.
+Tests must actively invoke `executeBatch` with an unauthorized caller and assert actual write counts equal zero. Calling `changeSensitiveState` from a client and concluding all paths are safe is insufficient.
 
-### 4.3. Overload, phương thức kế thừa, constructor và reflection
+### 4.3. Overloads, Inherited Methods, Constructors, and Reflection
 
-Khi thêm một overload, đổi package hoặc đổi annotation, biểu thức pointcut có thể không còn khớp. Một số hình thức proxy có giới hạn đối với method final/private hoặc đối tượng không được tạo qua bộ cấp phát phù hợp. Reflection và method handle cũng cần được xem theo cơ chế join point mà runtime hỗ trợ.
+When adding an overload, moving packages, or changing annotations, pointcut expressions may stop matching. Some proxy forms have limits on `final`/`private` methods or objects not created through the right allocator. Reflection and method handles must also be evaluated against runtime-supported join points.
 
-Tạo các test rõ ràng:
+Write explicit tests for:
 
-- Mỗi overload thực sự có thể gọi thao tác nhạy cảm.
-- Method qua interface, superclass, override và default implementation.
-- Object được xây qua factory/composition root và object được tạo trực tiếp khi điều đó có thể.
-- Internal call và external call tới cùng method.
-- Đường reflection/dynamic invocation được sản phẩm thật cho phép.
-- Sau mỗi refactor đổi tên method/package, pointcut vẫn match đúng hoặc đã được điều chỉnh.
+- Every overload capable of triggering sensitive operations.
+- Methods via interfaces, superclasses, overrides, and default implementations.
+- Objects built via factories/composition roots and directly instantiated objects where possible.
+- Internal calls and external calls to the same method.
+- Reflective/dynamic invocation paths allowed in the real product.
+- After any method/package rename refactoring, pointcuts still match accurately or were updated.
 
-Không cần đoán hành vi của một công nghệ chưa xác định; kiểm thử integration trên runtime thật sẽ cho câu trả lời.
+Do not guess how an unspecified technology behaves; integration tests on the real runtime give the answer.
 
-## 5. Chính sách quyền phải dựa trên cả tài nguyên
+## 5. Permission Policies Must Account for Resources Too
 
-Tổ chức kiểm thử theo bộ dữ liệu có ý nghĩa:
+Structure tests around meaningful datasets:
 
-| Chủ thể | Hành động | Tài nguyên | Kết quả |
+| Subject | Action | Resource | Outcome |
 | --- | --- | --- | --- |
-| Owner có quyền | READ | Tài liệu thuộc phạm vi owner | ALLOW |
-| Người cùng tenant nhưng thiếu quyền | READ | Tài liệu cùng tenant | DENY |
-| Người có READ ở tenant A | READ | Tài liệu tenant B | DENY |
-| Người được chia sẻ tường minh | READ | Tài liệu được cấp grant | ALLOW nếu grant hợp lệ |
-| User đã bị thu hồi | UPDATE | Tài liệu từng được phép | DENY theo chính sách hiện hành |
-| Anonymous | EXPORT | Tài liệu bất kỳ | DENY |
-| Service account có scope A | DELETE | Tài liệu scope B | DENY |
-| Chủ thể có READ | DELETE | Tài liệu được đọc | DENY nếu không có DELETE |
+| Authorized owner | READ | Document within owner scope | ALLOW |
+| Same-tenant user lacking permission | READ | Same-tenant document | DENY |
+| User with READ in tenant A | READ | Tenant B document | DENY |
+| Explicitly shared user | READ | Document with grant | ALLOW if grant valid |
+| Revoked user | UPDATE | Previously permitted document | DENY per current policy |
+| Anonymous | EXPORT | Any document | DENY |
+| Service account scoped to A | DELETE | Resource scoped to B | DENY |
+| Subject with READ | DELETE | Readable document | DENY if lacking DELETE |
 
-Mục đích là tránh lỗi **Broken Object-Level Authorization**: caller có quyền thực hiện một loại thao tác nhưng không có quyền với **đối tượng cụ thể**. Trong ứng dụng đa tenant, không được tin tenant do client tự khai là đủ; phải dựa trên danh tính và quyền được xác nhận tại trust boundary.
+The goal is preventing **Broken Object-Level Authorization**: callers authorized for an action type yet unauthorized for the **specific object**. In multi-tenant applications, never trust client-claimed tenants as sufficient; rely on identity and permissions verified at trust boundaries.
 
-Một ma trận hữu ích có năm chiều:
+A useful matrix has five dimensions:
 
 1. **Subject:** anonymous, owner, non-owner, revoked, service account.
 2. **Action:** read, update, delete, export, batch.
-3. **Resource:** owner, foreign tenant, shared, archived, nonexistent.
+3. **Resource:** owned, foreign tenant, shared, archived, nonexistent.
 4. **Entry:** HTTP, CLI, scheduler, callback, message, direct call.
-5. **State/time:** trước/sau thu hồi quyền, trước/sau thay đổi sở hữu, callback muộn.
+5. **State/time:** before/after permission revocation, before/after ownership transfer, delayed callbacks.
 
-Không cần kiểm thử tích Descartes vô hạn. Chọn các cặp và tình huống rủi ro cao, đồng thời **mỗi đường vào quan trọng đều có ca DENY**.
+You do not need an infinite Cartesian product. Choose high-risk pairs and scenarios, ensuring **every important entry path has a DENY case**.
 
-## 6. Ví dụ Java 17+: kiểm thử nhiều đường vào có backstop ở nghiệp vụ
+## 6. Java 17+ Example: Testing Multiple Entry Paths with a Business Backstop
 
-Chương trình sau dùng một policy tập trung: subject phải có quyền đọc và thuộc đúng tenant của tài liệu. Hai điểm cưỡng chế được minh họa:
+The program below uses a centralized policy: subjects must have read permission and belong to the document's tenant. Two enforcement points are illustrated:
 
-- GuardAdvice kiểm tra trước khi gọi target, tương đương một dạng around advice.
-- DocumentService kiểm tra lại ở **ranh giới nghiệp vụ**, vì đó là nơi dữ liệu được trả. Nhờ vậy, caller giữ tham chiếu trực tiếp tới service vẫn không được bypass quyền.
+- `GuardAdvice` checks before calling the target, equivalent to an around advice.
+- `DocumentService` rechecks at the **business boundary**, where data is returned. Thus, callers holding direct service references still cannot bypass permissions.
 
-Tạo tệp **AspectAccessPathsDemo.java**:
+Create **AspectAccessPathsDemo.java**:
 
 ~~~java
 import java.util.function.Supplier;
@@ -278,7 +278,7 @@ public class AspectAccessPathsDemo {
         verify("scheduled-cross-tenant", false,
                 () -> guarded.read(outsider, doc));
 
-        // Cố ý đi thẳng vào core, bỏ qua GuardAdvice.
+        // Intentionally call core directly, bypassing GuardAdvice.
         verify("direct-cross-tenant", false,
                 () -> core.read(outsider, doc));
         verify("direct-owner", true, () -> core.read(owner, doc));
@@ -286,14 +286,14 @@ public class AspectAccessPathsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac AspectAccessPathsDemo.java
 java AspectAccessPathsDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 ALLOW http-owner -> DATA:DOC-7
@@ -304,40 +304,40 @@ DENY direct-cross-tenant
 ALLOW direct-owner -> DATA:DOC-7
 ~~~
 
-**Đọc kết quả:**
+**Reading the output:**
 
-- Chủ thể hợp lệ đi qua wrapper được cho phép.
-- Người có quyền READ chung nhưng ở tenant khác vẫn bị từ chối.
-- Đường CLI giả lập với người thiếu quyền bị từ chối.
-- Đường job giả lập không có đặc quyền mặc định với tenant khác.
-- Lời gọi **trực tiếp** vào DocumentService bỏ qua GuardAdvice nhưng vẫn bị deny vì core thực hiện cùng policy.
-- Lời gọi trực tiếp hợp lệ vẫn nhận đúng dữ liệu, chứng minh backstop không gây deny tất cả.
+- Valid subject passing through wrapper is allowed.
+- User holding general READ permission but in another tenant is denied.
+- Simulated CLI path for user lacking permission is denied.
+- Simulated job path has no default privileges over other tenants.
+- **Direct** calls to `DocumentService` bypass `GuardAdvice` yet are still denied because `core` enforces the same policy.
+- Valid direct calls still receive accurate data, proving the backstop does not deny everything.
 
-Các tên đường HTTP, CLI, scheduler trong chương trình chỉ là **nhãn của các test driver** gọi cùng API; ví dụ không dựng máy chủ, parser hay scheduler thật. Test này minh họa semantics policy và wrapper. Để chứng minh AOP được gắn đúng ở từng entry point của sản phẩm, cần integration test chạy **runtime/cơ chế weaving hoặc interception thật**.
+The names HTTP, CLI, and scheduler in the program are merely **labels for test drivers** invoking the same API; the example sets up no real servers, parsers, or schedulers. This test illustrates policy and wrapper semantics. To prove AOP is wired properly at each production entry point, run integration tests exercising the **real runtime/weaving or interception mechanism**.
 
-Trong ví dụ, một AccessDenied exception bắt nguồn từ policy; class Denied kế thừa SecurityException nhưng tên/kiểu exception trong ứng dụng thật do hợp đồng API quyết định. Dùng một exception riêng cũng giúp bộ kiểm thử phân biệt DENY do chính sách với các lỗi hệ thống khác.
+In the example, an `AccessDenied` exception originates from policy; `Denied` extends `SecurityException`, though real application exception types depend on the API contract. Using a distinct exception also helps test suites separate policy `DENY` from other system errors.
 
-### Vì sao cần chốt bảo vệ tại core?
+### Why Is a Backstop Needed at Core?
 
-Nếu DocumentService trả dữ liệu mà không kiểm tra policy, đường direct có thể bypass wrapper. Việc có chốt quyền ở nơi dữ liệu thực sự được truy cập giúp bảo toàn bất biến khi có caller nội bộ mới. Nếu toàn bộ đường gọi được hệ thống khác bảo đảm buộc phải đi qua advice, có thể chọn một điểm cưỡng chế duy nhất; nhưng bảo đảm đó phải có bằng chứng kiểm thử, chứ không chỉ là quy ước giữa lập trình viên.
+If `DocumentService` returned data without checking policy, direct paths could bypass the wrapper. Keeping a permission gate where data is actually accessed preserves invariants when new internal callers appear. If another system mechanism guarantees all calls must cross advice, a single enforcement point may be chosen—but that guarantee must be proven by tests, not developer convention alone.
 
-## 7. Kiểm thử side effect: từ chối phải xảy ra trước hành động
+## 7. Testing Side Effects: Denial Must Occur Before Action
 
-Một bài test thấy ngoại lệ DENY chưa đủ nếu thao tác ghi đã diễn ra trước đó:
+A test observing a `DENY` exception is insufficient if mutations already happened beforehand:
 
 ~~~text
 caller -> update database -> publish event -> check permission -> DENY
 ~~~
 
-Caller thấy từ chối, nhưng dữ liệu đã đổi và event đã phát. Với thao tác UPDATE, DELETE hoặc EXPORT, test cần assert đồng thời:
+The caller sees a denial, yet data changed and events fired. For `UPDATE`, `DELETE`, or `EXPORT` operations, tests must assert simultaneously:
 
-- Trạng thái kết quả là DENY đúng hợp đồng.
-- Số lần ghi vào repository bằng 0.
-- Số thông điệp hoặc callback ra ngoài bằng 0.
-- Không có dữ liệu bí mật được trả, ghi vào log hay phát qua event.
-- Không có tác dụng phụ bị retry hoặc compensation thiếu kiểm soát.
+- Outcome status is `DENY` per contract.
+- Repository write count is 0.
+- Outbound message or callback count is 0.
+- No secret data was returned, logged, or emitted via events.
+- No uncontrolled retry or compensation side effects occurred.
 
-Ví dụ expected assertion:
+Example expected assertions:
 
 ~~~text
 outcome = DENIED
@@ -347,16 +347,16 @@ externalRequestCount = 0
 disclosedRecords = 0
 ~~~
 
-Đây là checklist kiểm thử, không phải stdout của chương trình Java ở phần trước. Có thể dùng fake repository, fake event publisher và test spy để đo số lần gọi. Với tác vụ có transaction hoặc nhiều bước, cần kiểm tra trạng thái **sau transaction/commit** chứ không chỉ số lệnh được gọi.
+This is a testing checklist, not stdout from the earlier Java program. Use fake repositories, fake event publishers, and test spies to count invocations. For transactional or multi-step tasks, verify state **after transaction/commit**, not solely command invocation counts.
 
-Một around advice được thiết kế đúng nên từ chối trước khi gọi target nếu không có quyền; nhưng nếu target có lối khác trực tiếp vào phần cập nhật, cũng cần một điểm enforcement đủ mạnh tại nơi chịu trách nhiệm cho side effect.
+A well-designed around advice denies before invoking the target when unauthorized; yet if the target has direct paths into mutation logic, an equally strong enforcement point is also needed where side effects are owned.
 
-## 8. Internal call và self-invocation
+## 8. Internal Calls and Self-Invocation
 
-Tình huống minh họa:
+Illustrative scenario:
 
 ~~~java
-// Fragment của một class; chưa phải chương trình độc lập.
+// Fragment of a class; not a standalone program.
 public void batchUpdate() {
     updateSensitiveRecord();
 }
@@ -366,32 +366,32 @@ public void updateSensitiveRecord() {
 }
 ~~~
 
-Với một số cơ chế proxy-based interception, lời gọi từ batchUpdate tới updateSensitiveRecord trong cùng đối tượng không đi qua proxy, nên advice gắn ở external entry của updateSensitiveRecord không được gọi lần nữa. Với method-execution weaving, kết quả có thể khác.
+Under some proxy-based interception mechanisms, calling `updateSensitiveRecord` from `batchUpdate` on the same object skips the proxy, so advice attached to external entry of `updateSensitiveRecord` does not run again. Under method-execution weaving, results may differ.
 
-Bài kiểm thử cần chủ động gọi batchUpdate với người không được phép và assert writeCount bằng 0. Nếu test chỉ gọi updateSensitiveRecord từ một client đi qua proxy, trường hợp tự gọi này vẫn chưa được chứng minh.
+Tests must actively call `batchUpdate` as an unauthorized user and assert `writeCount == 0`. Testing only `updateSensitiveRecord` from a proxy-going client leaves self-invocation unproven.
 
-Cách xử lý có thể là chuyển kiểm tra tới ranh giới nghiệp vụ bắt buộc, tổ chức caller đi qua một API có guard đáng tin, hoặc dùng cơ chế AOP hỗ trợ join point mong muốn. Không áp dụng một cách khắc phục chung cho mọi implementation; quan sát thực tế runtime và bảo toàn kiến trúc quyền là yêu cầu chính.
+Remedies include moving checks to mandatory business boundaries, routing callers through reliably guarded APIs, or using an AOP mechanism supporting the desired join points. Never apply a blanket fix across all implementations; observe real runtime behavior and preserve authorization architecture.
 
-## 9. CLI, batch và scheduler: đừng coi nguồn nội bộ là toàn quyền
+## 9. CLI, Batch, and Scheduler: Never Treat Internal Sources as All-Powerful
 
-Một batch import có thể xử lý hàng nghìn bản ghi. Nếu nó gọi thẳng repository và không thực thi chính sách theo tài nguyên, một lỗi cấu hình hoặc một tệp nhập sai tenant có thể gây ảnh hưởng lớn.
+A batch import can process thousands of records. If it calls repositories directly without enforcing per-resource policies, a configuration mistake or wrong-tenant import file can cause widespread impact.
 
-Những câu hỏi cần kiểm thử:
+Questions to test:
 
-1. Command được gọi bằng danh tính nào, và actor gốc có được lưu vết không?
-2. Task dùng service account nào, scope được cấu hình tới đâu?
-3. Mỗi record trong batch có được kiểm tra đúng resource/tenant không?
-4. Batch chứa cả bản ghi hợp lệ và không hợp lệ sẽ atomic rollback hay partial success theo hợp đồng?
-5. Retry một batch bị từ chối có gây mutation lặp lại không?
-6. Một lệnh quản trị có được phép bỏ một số kiểm tra không; nếu có, ngoại lệ đó có được chính sách phê duyệt và ghi audit?
+1. Under which identity is the command invoked, and is the original actor traced?
+2. Which service account does the task use, and how narrow is its configured scope?
+3. Is every record in the batch checked for exact resource/tenant rights?
+4. Does a batch containing mixed valid and invalid records atomically roll back or partially succeed per contract?
+5. Does retrying a denied batch cause repeated mutations?
+6. Is an administrative command allowed to skip certain checks; if so, is that exception policy-approved and audited?
 
-System account phải tuân theo nguyên tắc **quyền tối thiểu**. Một job chạy tự động không chứng minh mọi hành động của nó đều được ủy quyền. Nếu thiếu actor người dùng, chính sách có thể dùng một danh tính workload đã được xác thực và bị giới hạn, thay vì coi null principal là admin.
+System accounts must follow **least privilege**. Running automatically does not prove all of a job's actions are authorized. If no user actor exists, policy can use an authenticated, scoped workload identity instead of treating a null principal as admin.
 
-## 10. Message consumer và dữ liệu nguồn không đáng tin
+## 10. Message Consumers and Untrusted Source Data
 
-Một message có thể chứa subjectId, role, tenantId, action và resourceId. Các trường trong payload **không tự chứng minh quyền**. Consumer phải xác định nguồn tin cậy và đánh giá chính sách theo resource thật.
+A message can carry `subjectId`, `role`, `tenantId`, `action`, and `resourceId`. Fields inside the payload **do not prove authorization on their own**. Consumers must verify trusted provenance and evaluate policy against the real resource.
 
-Ví dụ payload:
+Example payload:
 
 ~~~json
 {
@@ -403,92 +403,92 @@ Ví dụ payload:
 }
 ~~~
 
-Nên kiểm thử:
+Cases to test:
 
-- Role tự khai là ADMIN nhưng người gửi không có bằng chứng ủy quyền.
-- Tenant trong payload khác tenant được xác nhận.
-- Message bị replay sau khi role của user bị thu hồi.
-- Consumer retry code qua nhánh recovery và bỏ qua một advice.
-- Service account của consumer có quyền vận hành queue nhưng không có quyền xóa tùy ý mọi document.
-- Message tới từ producer hợp lệ nhưng resource đã đổi ownership.
+- Self-declared role `ADMIN` where sender lacks delegation evidence.
+- Tenant in payload differs from verified tenant.
+- Message replayed after the user's role was revoked.
+- Consumer retry code taking a recovery branch and skipping an advice.
+- Consumer's service account holds queue-operation rights yet lacks rights to delete arbitrary documents.
+- Message arriving from a valid producer whose resource has since changed ownership.
 
-Mỗi hệ thống có thể chọn “quyền tại lúc yêu cầu được nhận” hoặc “quyền tại thời điểm consumer thực thi”. Nếu cần giữ quyền của thời điểm trước, phải có **ủy quyền có scope, thời hạn và nguồn tin cậy rõ ràng**. Không ngầm giữ một role trong message mãi mãi.
+Each system chooses "permissions at request-receipt time" or "permissions at consumer-execution time." If earlier permissions must carry forward, require **explicitly scoped, time-bounded, trusted delegation**. Never let a role embedded in a message stay valid indefinitely.
 
-## 11. Callback, future và ngữ cảnh bảo mật qua luồng
+## 11. Callbacks, Futures, and Security Context Across Threads
 
-Một lời gọi được advice kiểm tra quyền lúc t0 có thể chỉ enqueue công việc và trả về future. Worker thực sự đọc/ghi dữ liệu ở t1, sau khi caller đã rời đi hoặc quyền thay đổi.
-
-~~~text
-t0: request -> advice check -> submit task -> trả future
-t1: context thay đổi / quyền bị thu hồi
-t2: worker chạy task -> đọc hoặc cập nhật tài nguyên
-t3: callback/future hoàn tất
-~~~
-
-Điều cần kiểm thử phụ thuộc policy:
-
-- Task có phải kiểm tra quyền lại ở t2 không?
-- Ai là principal đáng tin khi worker thực thi?
-- ThreadLocal của caller được capture/restore/cleanup như thế nào?
-- Nếu không có context hoặc context lỗi, hệ thống DENY hay tự cấp quyền hệ thống?
-- Callback được gọi ngay trong thread caller hoặc sau này trên worker có khác hành vi không?
-- Retry sau exceptional completion có làm lặp side effect đã xảy ra không?
-- Khi cancellation được yêu cầu, code task còn có thể tiếp tục ghi dữ liệu không?
-
-**ThreadLocal không tự động đi qua executor hoặc callback**. Nếu dùng context theo luồng, cần chuyển tường minh hoặc cơ chế propagation của mô hình thực thi; khôi phục context ở worker và dọn trong finally để không rò qua công việc sau.
-
-Một completion callback báo lỗi không đồng nghĩa mọi side effect được rollback. Cancellation cũng không đồng nghĩa task đã thực sự dừng. Khi kiểm thử quyền cho tác vụ bất đồng bộ, assert trạng thái resource cuối cùng và khả năng truy cập dữ liệu, không chỉ trạng thái future.
-
-## 12. TOCTOU: kiểm tra quyền rồi tài nguyên thay đổi
-
-Time-of-check to time-of-use (TOCTOU) xảy ra khi quyền được kiểm tra ở một thời điểm nhưng resource hoặc quyền đổi trước khi thao tác thật diễn ra.
+A call checked by advice at `t0` may only enqueue work and return a future. Workers actually read/write data at `t2`, after the caller has left or permissions have changed.
 
 ~~~text
-t0: policy cho user A quyền sửa DOC-7
-t1: quyền bị thu hồi hoặc DOC-7 chuyển owner
-t2: worker cập nhật DOC-7 dựa vào kết quả cũ
+t0: request -> advice check -> submit task -> return future
+t1: context changes / permission revoked
+t2: worker runs task -> reads or updates resource
+t3: callback/future completes
 ~~~
 
-Nếu hợp đồng yêu cầu quyền còn hiệu lực tại lúc commit, việc check từ t0 là chưa đủ. Có thể cần kiểm tra lại ở transaction boundary, khóa/version, điều kiện cập nhật dữ liệu hoặc token ủy quyền có thời hạn theo chính sách.
+What to test depends on policy:
 
-Kiểm thử phải chủ động thay đổi trạng thái giữa t0 và t2; nếu test luôn dùng dữ liệu cố định, nó không phát hiện race. Tình huống này không có đáp án chung cho mọi nghiệp vụ, vì một operation đã được chấp nhận có thể được cấp quyền tiếp tục theo một lease hợp lệ. Nhưng quy tắc về thời điểm quyết định quyền phải được công bố và kiểm chứng.
+- Must the task recheck permissions at `t2`?
+- Who is the trusted principal when the worker executes?
+- How is caller `ThreadLocal` captured/restored/cleaned up?
+- If context is missing or broken, does the system DENY or auto-grant system privileges?
+- Does behavior differ if a callback runs immediately on the caller thread vs. later on a worker?
+- Do retries after exceptional completion repeat side effects that already occurred?
+- When cancellation is requested, can task code still continue writing data?
 
-## 13. Thiết kế ba tầng kiểm thử để không nhầm phạm vi
+**`ThreadLocal` does not automatically cross executors or callbacks**. When using thread-bound context, pass it explicitly or use the execution model's propagation mechanism; restore context on workers and clean up in `finally` to avoid leaking into subsequent work.
 
-### Tầng 1: Policy unit test
+A completion callback reporting failure does not mean all side effects rolled back. Cancellation also does not prove a task actually stopped. When testing async authorization, assert final resource states and data access outcomes, not solely future statuses.
 
-Gọi trực tiếp policy với nhiều subject/action/resource/context. Bao gồm: hợp lệ, khác tenant, thiếu quyền, null, anonymous, revoked, shared resource và hành động khác nhau. Tầng này chứng minh **logic quyết định**, chưa chứng minh advice thực sự được gắn.
+## 12. TOCTOU: Checking Permissions Then the Resource Changes
 
-### Tầng 2: Advice/interceptor test
+Time-of-check to time-of-use (TOCTOU) occurs when permissions are checked at one instant yet the resource or permission changes before the real operation runs.
 
-Gọi qua một wrapper/proxy được thiết lập trong test; xác minh:
+~~~text
+t0: policy grants user A permission to edit DOC-7
+t1: permission revoked or DOC-7 changes owner
+t2: worker updates DOC-7 using stale result
+~~~
 
-- Denied action không chạy target.
-- Allowed action chạy target đúng một lần.
-- Exception từ policy và target truyền đúng hợp đồng.
-- Nhánh around/before/after thực thi đúng thứ tự.
-- Logging/metrics không che mất quyết định quyền.
-- Nếu có nhiều advice, thứ tự kiểm tra quyền so với side effect phù hợp.
+If the contract requires permissions to remain valid at commit time, checking at `t0` is insufficient. You may need rechecks at transaction boundaries, locks/versions, conditional data updates, or policy-compliant time-bounded delegation tokens.
 
-Đây là bằng chứng cho **cấu hình interception đã test**, không mặc nhiên phủ hết entry point ngoài môi trường đó.
+Tests must actively mutate state between `t0` and `t2`; tests with static data miss races. There is no single answer for every domain, because an accepted operation might legitimately proceed under a valid lease. Yet the rule governing decision timing must be published and verified.
 
-### Tầng 3: Integration test trên đường vào thực tế
+## 13. Three-Tier Test Design to Avoid Scope Blind Spots
 
-Khởi động runtime AOP và các adapter cần thiết. Gọi đúng HTTP endpoint, CLI, scheduler handler, consumer, callback hoặc service trực tiếp như một caller thực. Ghi nhận:
+### Tier 1: Policy Unit Tests
 
-- Đúng chủ thể/action/resource được đưa vào policy.
-- Advice ở join point dự định có chạy hay không.
-- Từ chối có giữ dữ liệu bí mật và side effect an toàn không.
-- Những điểm direct/self-call có một điểm cưỡng chế tương đương không.
-- Sau khi thay đổi phương thức/overload/pointcut, coverage còn đúng không.
+Invoke policy directly across diverse subjects/actions/resources/contexts: valid, cross-tenant, lacking permission, null, anonymous, revoked, shared resources, and differing actions. This proves **decision logic**, not that advice is actually attached.
 
-Một HTTP test trả “forbidden” có thể là do handler chặn sớm; để biết advice ở service được áp dụng thật, dùng instrumentation/test spy thích hợp thay vì suy đoán từ status code.
+### Tier 2: Advice/Interceptor Tests
 
-## 14. Bản đồ coverage và cách lấy bằng chứng
+Invoke through a test-configured wrapper/proxy; verify:
 
-Một bảng bằng chứng nên liên kết **sensitive operation → entry point → enforcement point → test allow/deny → side effect assertion**:
+- Denied actions do not run target.
+- Allowed actions run target exactly once.
+- Policy and target exceptions propagate per contract.
+- Around/before/after branches execute in proper order.
+- Logging/metrics do not obscure access decisions.
+- When multiple aspects exist, permission checks precede side effects properly.
 
-| Operation | Entry point | Enforcement | Deny test | Side effect |
+This proves **the tested interception setup**, not all entry points outside that test harness.
+
+### Tier 3: Integration Tests on Real Entry Paths
+
+Boot the real AOP runtime and required adapters. Invoke real HTTP endpoints, CLIs, scheduler handlers, consumers, callbacks, or direct services just like a real caller. Record:
+
+- Exact subject/action/resource supplied to policy.
+- Whether advice at the intended join point actually executed.
+- Whether denials keep secrets and side effects safe.
+- Whether direct/self-call paths hit an equivalent enforcement point.
+- After method/overload/pointcut changes, coverage remains accurate.
+
+An HTTP test returning "forbidden" might come from an early handler check; to verify service-level advice truly ran, use proper instrumentation/test spies instead of guessing from status codes.
+
+## 14. Coverage Map and Gathering Evidence
+
+An evidence table should link **sensitive operation → entry point → enforcement point → allow/deny test → side effect assertion**:
+
+| Operation | Entry Point | Enforcement | Deny Test | Side Effect |
 | --- | --- | --- | --- | --- |
 | Read document | HTTP | GuardAdvice + core policy | Cross-tenant | No disclosure |
 | Read document | CLI | Core policy | Missing READ | No disclosure |
@@ -497,115 +497,115 @@ Một bảng bằng chứng nên liên kết **sensitive operation → entry poi
 | Export data | Scheduled task | Scoped service identity + policy | Tenant outside job scope | No export |
 | Modify resource | Internal self-call | Guard at sensitive operation | Unauthorized caller | No mutation |
 
-Việc gắn nhãn “enforcement point” bắt buộc đội ngũ chỉ ra **vị trí có thể ngăn hành động**, thay vì chỉ liệt kê test đã pass. Khi một entry point mới xuất hiện, cần thêm nó vào bản đồ và test tương ứng.
+Labeling an "enforcement point" forces teams to pinpoint **where the action can actually be blocked**, rather than merely listing passed tests. Whenever a new entry point appears, add it to the map with matching tests.
 
-### Negative testing phải kiểm tra nguyên nhân từ chối
+### Negative Testing Must Verify the Cause of Denial
 
-Nếu test gửi request trái quyền và thấy connection refused, đó không phải bằng chứng authorization hoạt động. Nếu CLI không khởi chạy vì thiếu cấu hình, test cũng chưa kiểm tra policy. Bộ kiểm thử phải phân biệt Denied từ chính sách với lỗi transport, validation, dependency và lỗi ngoài ý muốn.
+If a test sends an unauthorized request and sees connection refused, that is not evidence authorization works. If a CLI fails to start due to missing config, the test has not exercised policy either. Suites must distinguish policy denials from transport, validation, dependency, and unexpected errors.
 
-Đối với thao tác UPDATE/DELETE, kiểm tra DB state sau lỗi. Đối với export/read, đảm bảo response/log/error không vô tình chứa dữ liệu nhạy cảm. Nếu có retry hoặc callback, kiểm tra sau khi toàn bộ tác vụ liên quan đã đến ranh giới hoàn tất/cleanup theo hợp đồng.
+For `UPDATE`/`DELETE` operations, inspect DB state after errors. For `EXPORT`/`READ`, ensure responses/logs/errors accidentally contain no sensitive data. When retries or callbacks exist, inspect after all related tasks reach completion/cleanup boundaries per contract.
 
-## 15. Hạn chế của chỉ một lớp AOP cho bảo mật
+## 15. Limitations of a Single AOP Layer for Security
 
-AOP có thể giảm lặp mã authorization, nhưng không thay thế thiết kế bảo mật tổng thể. Một chính sách chỉ gắn bằng proxy/wrapper có thể trở nên mong manh nếu code có cách tạo target trực tiếp hoặc chọn sai join point. Những biện pháp hỗ trợ gồm:
+AOP reduces authorization boilerplate, yet does not replace holistic security design. Policies attached solely via proxies/wrappers become brittle if code can instantiate targets directly or picks wrong join points. Supporting measures include:
 
-- Policy service tập trung để nhiều điểm enforcement sử dụng cùng quy tắc.
-- Guard tại boundary sở hữu dữ liệu hoặc thao tác nhạy cảm.
-- Least privilege ở data store, queue và service account.
-- Identity/context đáng tin tại từng trust boundary.
-- Kết quả DENY mặc định khi thiếu thông tin cần thiết.
-- Giám sát việc pointcut không còn match sau refactor.
-- Integration tests cho entry mới, self-invocation và async continuation.
-- Không dùng log/audit thành chứng cứ duy nhất rằng quyền đã được kiểm tra.
+- Centralized policy service so multiple enforcement points share identical rules.
+- Guards at boundaries owning data or sensitive operations.
+- Least privilege on data stores, queues, and service accounts.
+- Trusted identity/context at every trust boundary.
+- Default `DENY` when required info is missing.
+- Monitoring for pointcuts failing to match after refactoring.
+- Integration tests for new entry points, self-invocation, and async continuations.
+- Never using logs/audits as sole proof permissions were checked.
 
-Không bắt buộc kiểm tra trùng ở mọi tầng nếu có **một ranh giới duy nhất thực sự không thể bypass**. Tuy nhiên, tính không thể bypass ấy phải được xây dựng và kiểm chứng trên kiến trúc thật.
+Redundant checks across every layer are not mandatory if there is **one truly unbypassable boundary**. Still, that non-bypassability must be built and verified on the real architecture.
 
-## 16. Các lỗi phổ biến khi lập bài test
+## 16. Common Pitfalls When Writing Tests
 
-**Chỉ test happy path.** Người hợp lệ đọc được dữ liệu chưa chứng minh người khác không thể đọc.
+**Testing only happy paths.** An authorized user reading data does not prove others cannot.
 
-**Chỉ test policy object.** Unit test có thể pass khi pointcut không match ở runtime.
+**Testing only policy objects.** Unit tests can pass while runtime pointcuts fail to match.
 
-**Chỉ test endpoint chính.** CLI, consumer, scheduler hoặc lệnh trực tiếp vẫn có thể bypass.
+**Testing only the main endpoint.** CLIs, consumers, schedulers, or direct calls can still bypass.
 
-**Chỉ assert exception.** Exception có thể bị ném sau khi mutation đã commit; phải kiểm tra side effect.
+**Asserting only exceptions.** Exceptions can be thrown after mutations committed; verify side effects.
 
-**Giả định mọi AOP đều có cùng coverage.** Proxy, wrapper và weaving có quy tắc khác nhau; kiểm tra behavior thật.
+**Assuming all AOP has identical coverage.** Proxies, wrappers, and weaving follow different rules; test real behavior.
 
-**Cho phép null principal như system admin.** Thiếu context phải được xử lý an toàn, thường deny-by-default.
+**Treating null principals as system admin.** Missing context must fail safely, normally deny-by-default.
 
-**Tin role/tenant trong message.** Dữ liệu từ producer không tự tạo quyền truy cập.
+**Trusting roles/tenants inside messages.** Producer-supplied fields do not grant access rights.
 
-**Không kiểm tra resource scope.** Role READ không có nghĩa có quyền với tất cả tài liệu.
+**Skipping resource scope checks.** A `READ` role does not imply rights to all documents.
 
-**Không test overload hoặc method mới.** Pointcut chỉ khớp chữ ký cũ dẫn tới lỗ hổng khi refactor.
+**Ignoring overloads or new methods.** Pointcuts matching only legacy signatures leave holes during refactors.
 
-**Cho rằng submit job đã được check nghĩa là execution an toàn.** Worker có thể chạy sau khi context/permission đổi.
+**Assuming checked job submission means safe execution.** Workers can run after contexts/permissions change.
 
-**Không test retry/replay.** Nhánh hồi phục có thể đi qua code khác hoặc giữ quyền cũ không còn hợp lệ.
+**Skipping retry/replay tests.** Recovery paths may run different code or reuse expired permissions.
 
-## 17. Quy trình thực hành khi thêm một điểm vào mới
+## 17. Practical Workflow When Adding a New Entry Point
 
-1. Xác định tài nguyên và hành động nhạy cảm mà entry point mới có thể chạm tới.
-2. Vẽ lại đường gọi tới điểm đọc/ghi dữ liệu thật.
-3. Xác định chủ thể và bằng chứng ủy quyền được lấy từ đâu.
-4. So điểm gọi với pointcut và join point đang được runtime AOP áp dụng.
-5. Tạo ít nhất một trường hợp ALLOW hợp lệ và một trường hợp DENY có ý nghĩa.
-6. Với DENY, assert không có data disclosure, mutation, event hoặc external call.
-7. Nếu có callback/queue, xác định quyền tại thời điểm đăng ký hay thực thi.
-8. Nếu có self-call/direct-call, xác minh guard bắt buộc vẫn hoạt động.
-9. Chạy integration test qua chính adapter thật, ghi nhận lý do từ chối.
-10. Cập nhật ma trận khi có overload, tài nguyên mới, thay đổi pointcut hoặc chính sách chia sẻ.
+1. Identify sensitive resources and actions the new entry point can touch.
+2. Trace call paths down to actual data read/write sites.
+3. Determine where subject and authorization proof originate.
+4. Compare call sites against pointcuts and join points applied by runtime AOP.
+5. Create at least one valid ALLOW case and one meaningful DENY case.
+6. For DENY, assert zero data disclosure, mutation, events, or external calls.
+7. If callbacks/queues exist, determine whether permissions apply at registration or execution time.
+8. If self-calls/direct calls exist, verify mandatory guards still operate.
+9. Run integration tests through real adapters, confirming denial reasons.
+10. Update the matrix upon new overloads, resources, pointcut edits, or sharing policy changes.
 
-## 18. Bài tập tự đánh giá
+## 18. Self-Assessment Exercises
 
-**Câu 1.** Một user không có quyền bị từ chối khi gọi HTTP, nhưng CLI gọi thẳng service và xem được cùng tài liệu. Điều gì chưa đúng?
+**Question 1.** An unauthorized user is denied over HTTP, yet the CLI calls the service directly and reads the same document. What is wrong?
 
-**Đáp án:** Enforcement coverage thiếu. Đường HTTP chạy advice, CLI không có kiểm tra quyền tương đương. Cần buộc CLI đi qua guard và/hoặc bảo vệ tại thao tác nhạy cảm.
+**Answer:** Enforcement coverage is incomplete. The HTTP path triggers advice, while the CLI lacks an equivalent check. Force the CLI through the guard and/or protect at the sensitive operation itself.
 
-**Câu 2.** Tại sao test nhận Denied không đủ cho phương thức xóa dữ liệu?
+**Question 2.** Why is observing a `Denied` exception insufficient when testing a delete method?
 
-**Đáp án:** Xóa có thể đã xảy ra trước khi policy từ chối. Phải kiểm tra trạng thái database, event, external request và ranh giới commit, đảm bảo không có side effect trái quyền.
+**Answer:** Deletion might have already run before policy denied. Inspect database state, events, external requests, and commit boundaries to ensure zero unauthorized side effects.
 
-**Câu 3.** Nếu một phương thức tự gọi một phương thức nhạy cảm trên cùng đối tượng, advice có luôn chạy không?
+**Question 3.** If a method calls a sensitive method on itself on the same object, does advice always run?
 
-**Đáp án:** Phụ thuộc cơ chế AOP. Proxy-based call interception có thể bỏ qua self-invocation, method-execution weaving có thể khác. Test phải chạy trên runtime thật và giữ guard ở boundary phù hợp.
+**Answer:** Depends on the AOP mechanism. Proxy-based call interception may skip self-invocation; method-execution weaving may behave differently. Tests must run on the real runtime and place guards at proper boundaries.
 
-**Câu 4.** Người dùng có READ nhưng không thuộc tenant của tài liệu. Có được phép không?
+**Question 4.** A user holds `READ` yet does not belong to the document's tenant. Is access allowed?
 
-**Đáp án:** Không, trừ khi có một grant/resource policy hợp lệ cho phép rõ ràng. Authorization cần dựa trên tài nguyên cụ thể, không chỉ role.
+**Answer:** No, unless an explicit valid grant/resource policy permits it. Authorization must evaluate specific resources, not roles alone.
 
-**Câu 5.** Một message chứa role ADMIN từ producer không đáng tin. Consumer có thể tin không?
+**Question 5.** A message carries role `ADMIN` from an untrusted producer. Can the consumer trust it?
 
-**Đáp án:** Không. Cần xác thực nguồn, chủ thể, phạm vi ủy quyền và đánh giá policy tại trust boundary.
+**Answer:** No. Authenticate provenance, subject, delegation scope, and evaluate policy at the trust boundary.
 
-**Câu 6.** Task được submit khi user hợp lệ, nhưng chạy sau khi quyền bị thu hồi. Kiểm thử gì?
+**Question 6.** A task was submitted when the user was valid, yet executes after permissions were revoked. What to test?
 
-**Đáp án:** Tạo trường hợp thay quyền giữa submit và execution, rồi xác minh behavior theo chính sách thời điểm authorization đã công bố; không mặc định context ở thời điểm submit luôn còn hợp lệ.
+**Answer:** Construct a permission change between submit and execution, verifying behavior matches the published authorization-timing policy; never assume submission-time context stays valid indefinitely.
 
-**Câu 7.** Policy unit test đều pass nhưng một overload mới không có advice. Loại test cần thêm?
+**Question 7.** Policy unit tests pass, yet a new overload lacks advice. What test is missing?
 
-**Đáp án:** Integration test gọi overload qua runtime AOP thật, xác minh policy/enforcement hoạt động trước side effect. Có thể dùng spy để chứng minh advice được kích hoạt.
+**Answer:** Integration tests invoking the overload through the real AOP runtime, confirming policy/enforcement runs before side effects. Use spies to prove advice triggered.
 
-**Câu 8.** Vì sao đường direct trong chương trình Java minh họa vẫn bị từ chối dù không dùng GuardAdvice?
+**Question 8.** Why was the direct path in the Java demo still denied despite skipping `GuardAdvice`?
 
-**Đáp án:** Vì DocumentService cũng gọi Policy.requireRead tại ranh giới dữ liệu. Đây là một điểm cưỡng chế bổ sung chống bypass wrapper.
+**Answer:** Because `DocumentService` also calls `Policy.requireRead` at the data boundary—an extra enforcement gate defending against wrapper bypasses.
 
-## 19. Checklist trước khi công bố đã kiểm thử truy cập
+## 19. Checklist Before Signing Off Access Testing
 
-- [ ] Có inventory sensitive operation và entry point hiện tại.
-- [ ] Có ma trận subject/action/resource/entry/context tối thiểu.
-- [ ] Có test cross-tenant và thiếu quyền cho mỗi đường vào quan trọng.
-- [ ] Có bằng chứng pointcut match đúng join point trên runtime thật.
-- [ ] Có kiểm thử self-invocation, direct reference và overload nếu kiến trúc cho phép.
-- [ ] Có test deny với side effect bằng 0, không chỉ exception.
-- [ ] Có xử lý an toàn khi principal/context thiếu hoặc giả mạo.
-- [ ] Có test callback/future/worker khi context hoặc permission đổi.
-- [ ] Có kiểm thử CLI/batch/message consumer với least-privilege system account.
-- [ ] Có kiểm tra quyền theo resource, không chỉ role chung.
-- [ ] Có regression khi thêm entry point, refactor pointcut hoặc thay policy.
-- [ ] Có danh sách đường chưa kiểm chứng cùng phương án giảm thiểu rủi ro.
+- [ ] Inventory of current sensitive operations and entry points exists.
+- [ ] Minimal subject/action/resource/entry/context matrix exists.
+- [ ] Cross-tenant and missing-permission tests exist for every major entry path.
+- [ ] Evidence confirms pointcuts match intended join points on real runtime.
+- [ ] Self-invocation, direct references, and overloads are tested if architecture allows them.
+- [ ] Deny tests assert zero side effects, not exceptions alone.
+- [ ] Missing or forged principals/contexts are handled safely.
+- [ ] Callback/future/worker tests cover changing contexts or permissions.
+- [ ] CLI/batch/message consumer tests verify least-privilege system accounts.
+- [ ] Resource-level permissions are checked, not generic roles alone.
+- [ ] Regression tests run on new entry points, pointcut refactors, or policy edits.
+- [ ] List of unverified paths exists along with risk mitigations.
 
-## Kết luận kiến thức
+## Knowledge Conclusion
 
-Một access-control aspect hoạt động trên luồng thông thường chưa chứng minh mọi lời gọi nghiệp vụ đã an toàn. Phải xuất phát từ **tài nguyên và thao tác nhạy cảm**, liệt kê tất cả đường có thể đi tới chúng, đối chiếu coverage của cơ chế AOP thực, rồi kiểm thử cả ALLOW, DENY và hậu quả ở mỗi đường. Bảo vệ cần kiểm tra subject/action/resource/context tại một ranh giới không thể bỏ qua; trực tiếp, nội bộ, callback, job và message phải được xem như những trường hợp kiểm thử thật.
+An access-control aspect working on the normal flow does not prove all business calls are safe. Start from **sensitive resources and operations**, list every path that can reach them, verify real AOP mechanism coverage, and test ALLOW, DENY, and consequences on every path. Protection must check subject/action/resource/context at an unbypassable boundary; direct, internal, callback, job, and message paths must all be treated as real test cases.

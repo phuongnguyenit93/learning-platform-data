@@ -1,29 +1,29 @@
-# Phân rã theo năng lực nghiệp vụ thay vì theo lớp kỹ thuật
+# Decomposing by Business Capability Instead of Technical Layers
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Khi thiết kế microservices, câu hỏi quan trọng đầu tiên không phải là “chia code thành bao nhiêu repository?” mà là **“mỗi phần của hệ thống chịu trách nhiệm thực hiện năng lực nghiệp vụ nào?”**. Một hệ thống có nhiều tiến trình và nhiều API chưa chắc có ranh giới dịch vụ tốt. Nếu một thay đổi nhỏ của nghiệp vụ vẫn phải sửa, kiểm thử và phát hành đồng thời nhiều dịch vụ, hệ thống có thể đã trở thành *distributed monolith* (ứng dụng nguyên khối phân tán).
+When designing microservices, the first important question is not "how many repositories should we split the code into?" but **"which business capability is each part of the system responsible for executing?"**. A system with many processes and many APIs does not necessarily have good service boundaries. If a small business change still requires editing, testing, and releasing multiple services simultaneously, the system may have become a *distributed monolith*.
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-- Phân biệt phân rã theo lớp kỹ thuật với phân rã theo năng lực nghiệp vụ (*business capability*).
-- Hiểu quan hệ giữa business capability, subdomain, bounded context và ứng viên microservice.
-- Phác thảo bản đồ năng lực nghiệp vụ từ các luồng công việc thực tế.
-- Đặt ranh giới dữ liệu, hành vi, trách nhiệm nhóm và hợp đồng giao tiếp.
-- Nhận biết dấu hiệu một ranh giới gây coupling cao và cách thử nghiệm, điều chỉnh ranh giới trước khi tách hệ thống.
+- Distinguish decomposition by technical layer from decomposition by *business capability*.
+- Understand the relationship between business capability, subdomain, bounded context, and microservice candidates.
+- Sketch a business capability map from real-world workflows.
+- Define boundaries for data, behavior, team responsibility, and communication contracts.
+- Recognize signs of a boundary that causes high coupling and how to experiment with and adjust boundaries before splitting the system.
 
-**Nguyên tắc cốt lõi:** một dịch vụ nên sở hữu một nhóm trách nhiệm nghiệp vụ gắn kết, có lý do thay đổi tương đối độc lập, cùng các quy tắc và dữ liệu cần thiết để thực hiện trách nhiệm ấy.
+**Core principle:** a service should own a cohesive group of business responsibilities with relatively independent reasons to change, along with the rules and data needed to fulfill that responsibility.
 
-## 2. Hai cách chia hệ thống rất khác nhau
+## 2. Two Very Different Ways to Divide a System
 
-### 2.1. Phân rã theo lớp kỹ thuật: chia ngang
+### 2.1. Decomposition by Technical Layer: Horizontal Slicing
 
-Giả sử có ứng dụng bán hàng với chức năng đặt hàng, thanh toán, quản lý sản phẩm.
+Suppose there is an e-commerce application with ordering, payment, and product management features.
 
-Một cách chia sai hướng thường gặp là tạo các dịch vụ theo cấu trúc code hiện hữu:
+A common misguided way to split is creating services based on the existing code structure:
 
 ```text
-Ứng dụng web/mobile
+Web/Mobile App
         |
         v
 +------------------------+
@@ -44,22 +44,22 @@ Một cách chia sai hướng thường gặp là tạo các dịch vụ theo c�
     Shared Database
 ```
 
-Ở đây ranh giới mạng chạy dọc theo tầng giao diện, xử lý nghiệp vụ và truy cập dữ liệu. Để hoàn thành bất kỳ tác vụ nào, yêu cầu thường phải đi qua cả ba dịch vụ. Thêm quy tắc “không cho đặt hàng vượt số lượng tồn kho” có thể buộc chỉnh sửa API, tầng logic và tầng dữ liệu ở ba hệ thống khác nhau. Các thành phần có thể có repository và pipeline riêng nhưng **không có khả năng thay đổi nghiệp vụ độc lập**.
+Here, network boundaries run along the presentation, business logic, and data access layers. To complete any task, a request typically has to pass through all three services. Adding the rule "do not allow placing an order exceeding available inventory" may force modifications to the API, logic layer, and data layer across three different systems. The components may have separate repositories and pipelines, yet **lack the ability to make business changes independently**.
 
-Hệ quả thường gặp:
+Common consequences:
 
-- Một luồng nghiệp vụ tạo nhiều lời gọi mạng liên tiếp, tăng độ trễ và điểm lỗi.
-- Mỗi dịch vụ trở thành điểm phụ thuộc chung của nhiều miền nghiệp vụ; sửa một lớp có thể ảnh hưởng hàng loạt chức năng.
-- Nhóm khó xác định ai sở hữu trọn vẹn hành vi “đặt hàng thành công”.
-- Thay đổi schema hoặc contract kỹ thuật lan qua nhiều dịch vụ.
-- Khi một tầng chung gặp lỗi, phần lớn hệ thống mất khả năng phục vụ.
-- Việc tách tiến trình làm tăng chi phí phân tán mà không tạo ra quyền tự chủ tương ứng.
+- A single business flow generates multiple sequential network calls, increasing latency and points of failure.
+- Each service becomes a shared dependency for multiple business domains; modifying one layer can affect a wide range of features.
+- Teams struggle to determine who owns the end-to-end behavior of "successful order placement".
+- Schema or technical contract changes ripple across multiple services.
+- When a shared layer fails, most of the system loses the ability to serve requests.
+- Separating processes increases distributed overhead without creating corresponding autonomy.
 
-**Lưu ý quan trọng:** controller, application service, domain model và repository vẫn là các lớp hữu ích **bên trong** một dịch vụ. Vấn đề nằm ở việc biến mỗi lớp kỹ thuật thành một microservice chung cho nhiều nghiệp vụ.
+**Important note:** controllers, application services, domain models, and repositories remain useful layers **inside** a service. The problem lies in turning each technical layer into a microservice shared across multiple business domains.
 
-### 2.2. Phân rã theo năng lực nghiệp vụ: chia dọc
+### 2.2. Decomposition by Business Capability: Vertical Slicing
 
-Một thiết kế khác gom hành vi, dữ liệu và trách nhiệm theo chức năng mà doanh nghiệp phải thực hiện:
+Another design groups behavior, data, and responsibility according to the functions the business must perform:
 
 ```text
                    Web / Mobile
@@ -80,198 +80,198 @@ Một thiết kế khác gom hành vi, dữ liệu và trách nhiệm theo chứ
         +---------- contract/API/event ---+
 ```
 
-Mỗi khối tập trung vào một năng lực như quản lý danh mục, vòng đời đơn hàng hay xử lý thanh toán. Ở bên trong khối vẫn có thể áp dụng kiến trúc nhiều lớp, Clean Architecture hoặc Hexagonal Architecture. Điểm khác biệt là **ranh giới triển khai và sở hữu chạy quanh năng lực nghiệp vụ**, thay vì chạy ngang theo lớp code.
+Each block focuses on a capability such as catalog management, order lifecycle, or payment processing. Inside each block, layered architecture, Clean Architecture, or Hexagonal Architecture can still be applied. The difference is that **deployment and ownership boundaries run around business capabilities**, rather than horizontally across code layers.
 
-Phân rã theo năng lực không loại bỏ việc phối hợp giữa các dịch vụ. Một đơn hàng vẫn cần thông tin sản phẩm, tồn kho và thanh toán. Mục tiêu là khiến **phần lớn thay đổi và quy tắc cốt lõi của từng miền nằm trong một ranh giới rõ ràng**, còn giao tiếp xuyên ranh giới được thiết kế, đo lường và quản lý có chủ đích.
+Decomposing by capability does not eliminate coordination between services. An order still needs product, inventory, and payment information. The goal is to keep **most changes and core rules of each domain within a clear boundary**, while cross-boundary communication is deliberately designed, measured, and managed.
 
-## 3. Business capability là gì?
+## 3. What Is a Business Capability?
 
-*Business capability* mô tả **doanh nghiệp cần có khả năng làm điều gì** để tạo ra hoặc hỗ trợ giá trị. Nó tương đối ổn định so với tên team, công nghệ và sơ đồ tổ chức.
+A *business capability* describes **what the business needs to be able to do** to create or support value. It is relatively stable compared to team names, technologies, and organizational charts.
 
-Ví dụ trong thương mại điện tử:
+Examples in e-commerce:
 
-| Năng lực nghiệp vụ | Câu hỏi nó giải quyết | Quy tắc/dữ liệu thường liên quan |
+| Business capability | Question it answers | Typically related rules/data |
 |---|---|---|
-| Quản lý danh mục | Sản phẩm nào có thể được giới thiệu và bán? | Mô tả, phân loại, trạng thái hiển thị |
-| Định giá và khuyến mãi | Một mặt hàng có giá bán nào trong bối cảnh cụ thể? | Bảng giá, thời gian hiệu lực, điều kiện ưu đãi |
-| Quản lý tồn kho | Có thể cam kết bao nhiêu hàng và giữ hàng cho ai? | Số lượng khả dụng, đặt giữ, giải phóng giữ hàng |
-| Quản lý đơn hàng | Một yêu cầu mua hàng đang ở trạng thái nào? | Dòng hàng, trạng thái, chính sách hủy, lịch sử |
-| Thu và hoàn tiền | Giao dịch tiền được ủy quyền, thu và hoàn ra sao? | Trạng thái giao dịch, idempotency, đối soát |
-| Hoàn tất giao hàng | Đơn nào cần đóng gói, vận chuyển, bàn giao? | Lệnh giao hàng, kiện hàng, tracking |
-| Hỗ trợ khách hàng | Yêu cầu hỗ trợ được tiếp nhận và xử lý thế nào? | Case, SLA, kết quả xử lý |
+| Catalog management | Which products can be showcased and sold? | Descriptions, categorization, visibility status |
+| Pricing and promotions | What selling price applies to an item in a specific context? | Price lists, validity periods, promotion conditions |
+| Inventory management | How much stock can be committed and for whom is it held? | Available quantity, reservations, reservation releases |
+| Order management | What state is a purchase request currently in? | Line items, statuses, cancellation policies, history |
+| Payment collection and refunds | How are monetary transactions authorized, captured, and refunded? | Transaction status, idempotency, reconciliation |
+| Fulfillment | Which orders need packing, shipping, and handover? | Fulfillment orders, packages, tracking |
+| Customer support | How are support requests received and resolved? | Cases, SLAs, resolution outcomes |
 
-Đây là **bản đồ ứng viên**, không phải lời khuyên mặc định tạo đúng bảy dịch vụ. Một tổ chức nhỏ có thể gộp nhiều năng lực vào một deployable; một hệ thống lớn có thể tách sâu một năng lực thành nhiều bounded context vì mô hình hoặc nhu cầu vận hành khác biệt.
+This is a **candidate map**, not a default recommendation to create exactly seven services. A small organization can combine multiple capabilities into one deployable; a large system can split a capability into multiple bounded contexts due to differing models or operational needs.
 
-Không nên dùng “Java”, “REST”, “database”, “caching”, “controller” hoặc “repository” làm tên business capability: đó là công nghệ/cơ chế xây dựng hệ thống. Ngược lại, các năng lực hỗ trợ như quản lý danh tính, tìm kiếm hoặc gửi thông báo *có thể* cần dịch vụ riêng nếu chúng sở hữu quy tắc, SLA và vòng đời rõ ràng; đừng mặc nhiên phân loại tất cả là dịch vụ nghiệp vụ độc lập.
+Avoid using "Java", "REST", "database", "caching", "controller", or "repository" as business capability names: those are technologies or mechanisms for building the system. Conversely, supporting capabilities such as identity management, search, or notification delivery *may* warrant separate services if they own clear rules, SLAs, and lifecycles; do not automatically classify all of them as independent business services.
 
-## 4. Phân biệt capability, subdomain, bounded context và microservice
+## 4. Distinguishing Capability, Subdomain, Bounded Context, and Microservice
 
-Các khái niệm liên quan nhưng không đồng nhất:
+These concepts are related but not identical:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Business capability** | Doanh nghiệp cần làm được gì | Xử lý thanh toán |
-| **Subdomain** | Một phần không gian vấn đề nghiệp vụ, có kiến thức và quy tắc riêng | Thu tiền, hoàn tiền, đối soát |
-| **Bounded context** | Ranh giới mà một mô hình, ngôn ngữ và quy tắc nhất quán có hiệu lực | Payment Context với mô hình Payment/Refund/Settlement rõ nghĩa |
-| **Microservice** | Đơn vị phần mềm có hợp đồng, trách nhiệm vận hành và khả năng triển khai độc lập | Payment Service triển khai và lưu dữ liệu thuộc Payment Context |
-| **Team ownership** | Nhóm chịu trách nhiệm quyết định, vận hành và chất lượng một ranh giới | Nhóm Payments quản lý Payment Service |
+| **Business capability** | What the business needs to be able to do | Payment processing |
+| **Subdomain** | A part of the business problem space with its own knowledge and rules | Payment capture, refunds, reconciliation |
+| **Bounded context** | A boundary within which a consistent model, language, and set of rules apply | Payment Context with a well-defined Payment/Refund/Settlement model |
+| **Microservice** | A software unit with a contract, operational responsibility, and independent deployability | Payment Service deploying and storing data belonging to Payment Context |
+| **Team ownership** | The team responsible for decisions, operations, and quality of a boundary | The Payments team manages Payment Service |
 
-Một capability có thể gồm nhiều subdomain; một bounded context có thể hiện thực một hoặc một phần capability; một microservice có thể bao phủ một bounded context hoặc một phạm vi nhỏ hơn khi có lý do rõ. Quan hệ **không bắt buộc 1:1**.
+One capability can encompass multiple subdomains; one bounded context can implement one or part of a capability; one microservice can cover one bounded context or a smaller scope when there is a clear reason. The relationship is **not required to be 1:1**.
 
-Ví dụ, “đơn hàng” trong Order Context là cam kết mua hàng và vòng đời đơn; “đơn hàng” trong Shipping Context có thể chỉ là yêu cầu giao hàng cùng địa chỉ nhận và mã tham chiếu. Việc hai context đều dùng từ *Order* không buộc chúng cùng truy cập một bảng hoặc dùng chung một class `Order`. Mỗi context sở hữu cách diễn giải cần cho trách nhiệm của mình.
+For example, "order" in the Order Context is a purchase commitment and order lifecycle; "order" in the Shipping Context may simply be a delivery request with a destination address and reference ID. Just because both contexts use the word *Order* does not force them to access the same table or share a single `Order` class. Each context owns the interpretation needed for its responsibility.
 
-**Bằng chứng tốt cho một bounded context** là ranh giới ngôn ngữ và quy tắc: chuyên gia nghiệp vụ ở hai miền định nghĩa một khái niệm khác nhau, thay đổi theo nhịp khác nhau, hoặc cần bảo vệ bất biến dữ liệu riêng. Việc có hai bảng hoặc hai package khác nhau chưa đủ để chứng minh cần hai context.
+**Strong evidence for a bounded context** is a boundary of language and rules: domain experts in two areas define a concept differently, change at different cadences, or need to protect distinct data invariants. Having two different tables or two different packages is not enough to prove two contexts are needed.
 
-## 5. Cách tìm ranh giới từ hoạt động nghiệp vụ
+## 5. How to Find Boundaries from Business Operations
 
-### Bước 1 — Chọn hành trình tạo giá trị
+### Step 1 — Choose a Value-Creating Journey
 
-Bắt đầu bằng luồng người dùng hoặc tác vụ kinh doanh, chẳng hạn:
+Start with a user flow or business task, for example:
 
-- Khách tìm sản phẩm và xem giá.
-- Khách tạo đơn và giữ hàng.
-- Khách thanh toán, nhận xác nhận.
-- Nhân viên kho đóng gói và giao hàng.
-- Khách yêu cầu hủy, hoàn tiền hoặc trả hàng.
+- Customer searches for products and views prices.
+- Customer creates an order and reserves stock.
+- Customer pays and receives confirmation.
+- Warehouse staff packs and ships the order.
+- Customer requests cancellation, refund, or return.
 
-Mô tả **người thực hiện, mục đích, điều kiện bắt đầu, kết quả và trường hợp thất bại**. Tránh bắt đầu bằng danh sách class, endpoint hoặc bảng dữ liệu.
+Describe **who acts, the goal, starting conditions, outcomes, and failure cases**. Avoid starting with a list of classes, endpoints, or database tables.
 
-### Bước 2 — Tìm hành vi và quyết định nghiệp vụ
+### Step 2 — Identify Business Behaviors and Decisions
 
-Với mỗi hành trình, hỏi:
+For each journey, ask:
 
-- Quy tắc nào quyết định một yêu cầu được chấp nhận/từ chối?
-- Ai là nguồn xác thực cuối cùng cho một trạng thái?
-- Điều gì thay đổi khi chính sách kinh doanh thay đổi?
-- Dữ liệu nào cần được cập nhật nhất quán trong một giao dịch?
-- Hệ thống nào khác cần biết kết quả, nhưng không cần sở hữu nó?
+- Which rule decides whether a request is accepted or rejected?
+- Who is the final source of truth for a given state?
+- What changes when business policies change?
+- Which data must be updated consistently within a single transaction?
+- Which other systems need to know the result, without needing to own it?
 
-Ví dụ, “không bán quá tồn kho khả dụng” thuộc năng lực quản lý tồn kho; “đơn hàng được phép hủy đến giai đoạn nào” thuộc quản lý đơn; “không ghi nhận thu tiền hai lần cho cùng một yêu cầu” thuộc xử lý thanh toán.
+For example, "do not sell beyond available inventory" belongs to inventory management; "until which stage an order may be cancelled" belongs to order management; "do not record a payment capture twice for the same request" belongs to payment processing.
 
-### Bước 3 — Lập bản đồ năng lực
+### Step 3 — Map Capabilities
 
-Vẽ các năng lực ở cấp lớn trước, rồi chia nhỏ nếu có sự khác biệt thực sự về luật, dữ liệu, ownership hoặc nhịp thay đổi. Dùng tên mang nghĩa nghiệp vụ: `OrderManagement`, `InventoryManagement`, `PaymentProcessing`. Tránh `ControllerService`, `DatabaseService`, `CommonBusinessService`.
+Sketch capabilities at a high level first, then break them down if there are genuine differences in rules, data, ownership, or rate of change. Use business-meaningful names: `OrderManagement`, `InventoryManagement`, `PaymentProcessing`. Avoid `ControllerService`, `DatabaseService`, `CommonBusinessService`.
 
-Bản đồ nên phân biệt **năng lực cốt lõi** tạo khác biệt cạnh tranh, **năng lực hỗ trợ** và **năng lực phổ biến**. Việc phân loại này giúp quyết định nơi nên đầu tư custom logic và nơi có thể dùng nền tảng hoặc sản phẩm sẵn có.
+The map should distinguish **core capabilities** that create competitive differentiation, **supporting capabilities**, and **generic capabilities**. This classification helps decide where to invest in custom logic and where existing platforms or off-the-shelf products can be used.
 
-### Bước 4 — Dùng workshop sự kiện nghiệp vụ
+### Step 4 — Run a Business Event Workshop
 
-Có thể dùng *event storming* cùng product owner, người vận hành và kỹ sư để tìm chuỗi:
+You can run *event storming* with the product owner, operators, and engineers to uncover the sequence:
 
 ```text
-[Khách đặt hàng]
+[Customer places order]
       ↓ command
-(Tạo đơn hàng)
+(Create order)
       ↓ business event
-<Đơn hàng đã được tạo>
+<OrderPlaced>
       ↓ policy
-(Kiểm tra/giữ tồn kho)
+(Check/reserve inventory)
       ↓ event
-<Hàng đã được giữ> hoặc <Giữ hàng thất bại>
+<InventoryReserved> or <InventoryReservationFailed>
       ↓ ...
 ```
 
-Các sự kiện theo ngôn ngữ quá khứ như “Đơn đã được tạo”, “Thanh toán được ủy quyền” thể hiện sự thật đã xảy ra. Command như “Tạo đơn”, “Giữ hàng” là yêu cầu hành động, có thể bị từ chối. Sự khác biệt này hữu ích khi thiết kế hợp đồng giữa các miền.
+Past-tense events such as "OrderPlaced" and "PaymentAuthorized" represent facts that have already happened. Commands such as "Create order" and "Reserve inventory" are requests for action, which can be rejected. This distinction is useful when designing contracts between domains.
 
-Chú ý những vùng xuất hiện **từ ngữ, quy tắc, chủ sở hữu và bất biến riêng**. Đó là đầu mối tìm bounded context; chưa cần biến mỗi sự kiện, bước xử lý hoặc aggregate thành một dịch vụ.
+Pay attention to areas where **distinct terminology, rules, owners, and invariants** emerge. Those are clues for finding bounded contexts; there is no need yet to turn every event, processing step, or aggregate into a service.
 
-### Bước 5 — Kiểm tra mức độ kết dính và phụ thuộc
+### Step 5 — Check Cohesion and Coupling
 
-Nhóm các hành vi thường cần thay đổi cùng nhau (*high cohesion*), và xem xét tách các nhóm có thể phát triển độc lập (*low coupling*). Thu thập dữ liệu từ công việc thực tế: ticket, lịch sử commit, các lần release đồng bộ, lỗi do thay đổi contract, thời gian chờ nhóm khác.
+Group behaviors that typically need to change together (*high cohesion*), and consider separating groups that can evolve independently (*low coupling*). Gather evidence from real work: tickets, commit history, synchronized releases, contract-change bugs, and waiting times on other teams.
 
-Ví dụ: nếu 80% thay đổi chính sách giảm giá luôn yêu cầu cập nhật cả `PromotionService` và `PricingService`, cần tìm hiểu hai phần đang thuộc cùng một năng lực hay hợp đồng bị thiết kế sai. Không tự động gộp chúng: có thể vấn đề nằm ở logic trùng lặp hoặc thiếu mô hình giá thống nhất.
+For example, if 80% of discount policy changes always require updating both `PromotionService` and `PricingService`, investigate whether the two parts belong to the same capability or whether the contract is poorly designed. Do not automatically merge them: the problem might lie in duplicated logic or the lack of a unified pricing model.
 
-### Bước 6 — Quyết định ranh giới nhất quán dữ liệu
+### Step 6 — Decide Data Consistency Boundaries
 
-Các quy tắc bắt buộc đúng **ngay trong một giao dịch** nên được đặt gần nhau về ownership và dữ liệu. Đừng tách hai thao tác cần cùng một invariant chỉ vì chúng dùng hai bảng.
+Rules that must hold **immediately within a single transaction** should be kept close together in terms of ownership and data. Do not split two operations that share the same invariant simply because they use two tables.
 
-Ví dụ “không để một giao dịch thu tiền được ghi nhận hai lần” nên được đảm bảo trong phạm vi Payment bằng khóa idempotency và transaction phù hợp; không dựa vào lời gọi đồng bộ sang ba dịch vụ để giữ invariant đó. Những quy trình nhiều miền như đặt hàng → giữ tồn → thanh toán thường được mô hình hóa bằng trạng thái tiến trình và cơ chế phối hợp, chứ không kỳ vọng một giao dịch database ACID bao trùm mọi dịch vụ.
+For example, "prevent a payment capture transaction from being recorded twice" should be enforced within Payment using an idempotency key and appropriate transactions; do not rely on synchronous calls across three services to uphold that invariant. Cross-domain workflows such as ordering → inventory reservation → payment are typically modeled using process states and coordination mechanisms, rather than expecting an ACID database transaction to span every service.
 
-### Bước 7 — Đánh giá khả năng vận hành
+### Step 7 — Assess Operational Readiness
 
-Một ranh giới nghiệp vụ hợp lý vẫn có thể **chưa nên triển khai thành microservice** nếu tổ chức thiếu năng lực giám sát, tự động hóa triển khai, quản lý hợp đồng hoặc đội ngũ sở hữu rõ. Bắt đầu bằng module tách biệt trong modular monolith là bước hợp lý để kiểm chứng mô hình.
+A sound business boundary might still **not yet be ready to be deployed as a microservice** if the organization lacks monitoring, deployment automation, contract management, or clear team ownership. Starting with isolated modules inside a modular monolith is a reasonable step to validate the model.
 
-## 6. Ví dụ đối chiếu: thay đổi chính sách hoàn tiền
+## 6. Comparative Example: Changing the Refund Policy
 
-Yêu cầu mới: “Cho phép hoàn một phần tiền cho đơn đủ điều kiện, đồng thời cập nhật trạng thái đơn và gửi thông báo”.
+New requirement: "Allow partial refunds for eligible orders, while updating the order status and sending a notification."
 
-**Nếu chia theo lớp kỹ thuật:**
+**If sliced by technical layer:**
 
-1. `ApiService` phải thêm endpoint.
-2. `BusinessLogicService` phải thêm điều kiện tính hoàn tiền.
-3. `DatabaseService` phải thêm truy vấn/cập nhật.
-4. Có thể còn phải đồng bộ schema chung và phát hành cả ba thành phần.
+1. `ApiService` must add an endpoint.
+2. `BusinessLogicService` must add refund calculation conditions.
+3. `DatabaseService` must add queries/updates.
+4. It may also be necessary to synchronize a shared schema and release all three components.
 
-Trách nhiệm nghiệp vụ bị dàn ngang; khó phân biệt lỗi do rule, hợp đồng hay truy cập dữ liệu.
+Business responsibility is spread horizontally; it is hard to tell whether a bug originates from rules, contracts, or data access.
 
-**Nếu chia theo năng lực:**
+**If sliced by capability:**
 
-1. `Order` xác định trạng thái đơn và điều kiện nghiệp vụ để yêu cầu hoàn, có thể phát ra một yêu cầu hoàn tiền qua contract chính thức.
-2. `Payment` sở hữu hành vi hoàn tiền, tương tác với cổng thanh toán, trạng thái hoàn, idempotency và đối soát.
-3. `Order` ghi nhận kết quả hoàn vào trạng thái đơn phù hợp sau khi nhận kết quả tin cậy.
-4. `Notification` chỉ nhận sự kiện đã được công bố và gửi thông báo, không tự quyết định số tiền được hoàn.
+1. `Order` determines the order status and business eligibility to request a refund, and can emit a refund request via a formal contract.
+2. `Payment` owns the refund behavior, interacting with the payment gateway, refund status, idempotency, and reconciliation.
+3. `Order` records the refund outcome into the appropriate order state after receiving a reliable result.
+4. `Notification` only consumes the published event and sends the notification, without deciding the refund amount itself.
 
-Thay đổi sâu trong xử lý gateway có thể chỉ cần phát hành Payment; thay đổi quy tắc cho phép hủy/hoàn có thể tập trung ở Order hoặc context chính sách được xác định rõ. Contract giữa các miền vẫn có thể thay đổi, nhưng sự phụ thuộc được **chủ động thiết kế và có chủ sở hữu**.
+Deep changes in gateway handling may only require releasing Payment; changes to cancellation/refund eligibility rules can stay focused in Order or a clearly defined policy context. Contracts between domains can still evolve, but dependencies are **deliberately designed and clearly owned**.
 
-Không nên bắt đầu bằng cách áp đặt rằng mọi nghiệp vụ liên quan hoàn tiền đều phải nằm ở Payment. Quy tắc “đơn có đủ điều kiện được hoàn?” và “thực thi chuyển tiền hoàn như thế nào?” có thể thuộc các context khác nhau. Nên quyết định bằng ngôn ngữ chuyên gia và quyền sở hữu invariant.
+Do not start by assuming every refund-related rule must live in Payment. The rule "is the order eligible for a refund?" and "how is the refund transfer executed?" may belong to different contexts. Decide based on domain expert language and invariant ownership.
 
-## 7. Dữ liệu thuộc về năng lực nào?
+## 7. Which Capability Owns Which Data?
 
-Quyền sở hữu dữ liệu là một phép thử ranh giới rất quan trọng.
+Data ownership is a crucial boundary test.
 
-Một thiết kế điển hình:
+A typical design:
 
-| Context | Sở hữu dữ liệu | Context khác cần thông tin thì làm gì? |
+| Context | Data owned | What should other contexts do if they need the info? |
 |---|---|---|
-| Catalog | Sản phẩm, mô tả, phân loại | Gọi API công khai hoặc giữ bản sao chỉ đọc theo sự kiện |
-| Order | Đơn hàng, dòng hàng, trạng thái, lịch sử đơn | Gọi Order API hoặc tiêu thụ `OrderPlaced`, `OrderCancelled` |
-| Inventory | Tồn khả dụng, reservation | Gọi contract giữ/trả hàng hoặc nhận `InventoryReserved` |
-| Payment | Payment attempt, authorization, refund | Nhận event kết quả và dùng ID tham chiếu; không đọc trực tiếp bảng Payment |
-| Fulfillment | Lệnh xử lý kho, vận đơn | Tiêu thụ trạng thái đơn được xác nhận theo hợp đồng |
+| Catalog | Products, descriptions, categories | Call public API or maintain a read-only copy updated by events |
+| Order | Orders, line items, statuses, order history | Call Order API or consume `OrderPlaced`, `OrderCancelled` |
+| Inventory | Available stock, reservations | Call reserve/release contract or consume `InventoryReserved` |
+| Payment | Payment attempts, authorizations, refunds | Receive result events and use reference IDs; do not read Payment tables directly |
+| Fulfillment | Warehouse work orders, waybills | Consume confirmed order state via contract |
 
-**Nguyên tắc:** một dịch vụ sở hữu schema và quy tắc ghi dữ liệu của mình; dịch vụ khác không ghi trực tiếp vào bảng thuộc sở hữu ấy. Có thể chia sẻ cùng hạ tầng database trong giai đoạn chuyển tiếp, nhưng cần giữ quyền sở hữu logic, tài khoản/truy cập và kế hoạch giảm phụ thuộc rõ ràng. “Database per service” là một mục tiêu về **quyền sở hữu và cô lập**, không nhất thiết bắt buộc ngay lập tức mỗi dịch vụ chạy trên một máy database vật lý khác nhau.
+**Principle:** a service owns its schema and data-write rules; other services must not write directly to tables it owns. Sharing the same database infrastructure during a transition phase is possible, provided logical ownership, credentials/access controls, and a clear decoupling plan are maintained. "Database per service" is a goal about **ownership and isolation**, not necessarily an immediate mandate to run every service on a separate physical database host.
 
-Tránh tạo một `SharedDataService` phục vụ CRUD chung cho mọi miền: nó dễ tái tạo lớp dữ liệu tập trung và khiến mọi chức năng phụ thuộc vào contract kỹ thuật dùng chung.
+Avoid creating a `SharedDataService` serving generic CRUD across all domains: it easily recreates a centralized data layer and forces all features to depend on a shared technical contract.
 
-Khi cần báo cáo nhiều miền, cân nhắc read model/projection cập nhật từ event, API composition giới hạn số lần gọi hoặc kho dữ liệu phân tích. Cần công khai độ trễ cập nhật và hành vi nhất quán của từng lựa chọn. Không ngầm dùng truy vấn JOIN trực tiếp xuyên schema do các dịch vụ khác sở hữu.
+When cross-domain reporting is needed, consider read models/projections updated from events, API composition with bounded call counts, or an analytical data store. Make update latency and consistency behavior explicit for each option. Never secretly run direct SQL JOINs across schemas owned by other services.
 
-## 8. Luồng đặt hàng đi qua nhiều năng lực như thế nào?
+## 8. How Does an Order Flow Cross Multiple Capabilities?
 
-Tách theo capability **không có nghĩa** một hành trình phải thuộc duy nhất một dịch vụ. Một giao dịch thương mại có thể cần nhiều năng lực phối hợp:
+Splitting by capability **does not mean** a user journey must belong to a single service. A commercial transaction may require multiple capabilities working together:
 
 ```text
-Khách hàng
+Customer
    |
    v
-Order: tạo đơn PENDING
+Order: create PENDING order
    |
    v
-Inventory: yêu cầu giữ hàng
-   | thành công / thất bại
+Inventory: request stock reservation
+   | success / failure
    v
-Payment: yêu cầu ủy quyền thanh toán
-   | thành công / thất bại
+Payment: request payment authorization
+   | success / failure
    v
-Order: CONFIRMED hoặc CANCELED
+Order: CONFIRMED or CANCELED
    |
    v
-Notification: thông báo kết quả
+Notification: notify outcome
 ```
 
-Đây là luồng đơn giản hóa để giải thích ranh giới. Trong thực tế cần xác định thứ tự phù hợp với nghiệp vụ (giữ hàng trước hay sau ủy quyền), timeout, tồn kho hết hạn giữ, cách hủy/hoàn và khả năng lỗi ở mọi bước.
+This is a simplified flow to explain boundaries. In practice, you must determine the business-appropriate ordering (reserve stock before or after authorization), timeouts, reservation expiration, cancellation/refund flows, and failure modes at every step.
 
-Một cách triển khai là *saga*: mỗi dịch vụ thực hiện transaction cục bộ của mình; khi bước sau thất bại, tiến trình thực hiện hành động bù trừ phù hợp (thí dụ giải phóng reservation, hủy authorization). Có thể dùng **orchestration** khi một điều phối viên quản lý trạng thái toàn luồng, hoặc **choreography** khi các context phản ứng theo event. Không có cách nào tự động bảo đảm nhất quán tuyệt đối; cần chính sách rõ cho trạng thái đang xử lý và những lỗi có thể khôi phục.
+One implementation approach is a *saga*: each service executes its local transaction; when a later step fails, the process runs appropriate compensating actions (for example, releasing the reservation, voiding the authorization). You can use **orchestration**, where a coordinator manages the state of the whole flow, or **choreography**, where contexts react to events. Neither automatically guarantees absolute consistency; clear policies are required for in-flight states and recoverable errors.
 
-Những yêu cầu kỹ thuật tối thiểu cần tính đến:
+Minimum technical requirements to account for:
 
-- **Idempotency:** cùng command/event được xử lý lặp lại không gây tác động nghiệp vụ lặp (chẳng hạn thu tiền hai lần).
-- **Retry và timeout có giới hạn:** retry an toàn, có backoff; phân biệt lỗi tạm thời và lỗi nghiệp vụ vĩnh viễn.
-- **Reliable event publishing:** cân nhắc transactional outbox để tránh ghi database thành công nhưng sự kiện không được phát.
-- **Inbox/deduplication:** người tiêu thụ xử lý sự kiện lặp do cơ chế giao nhận ít nhất một lần.
-- **Correlation/tracing:** truyền correlation ID để theo dõi toàn bộ tiến trình.
-- **State reconciliation:** có khả năng đối soát giao dịch treo giữa các context.
+- **Idempotency:** processing the same command/event repeatedly causes no duplicate business effects (such as charging twice).
+- **Bounded retries and timeouts:** safe retries with backoff; distinguish transient errors from permanent business errors.
+- **Reliable event publishing:** consider transactional outbox to avoid committing to the database while failing to publish the event.
+- **Inbox/deduplication:** consumers handle duplicate events resulting from at-least-once delivery.
+- **Correlation/tracing:** propagate a correlation ID to trace the entire workflow.
+- **State reconciliation:** ability to reconcile stuck transactions across contexts.
 
-Một event contract minh họa:
+An illustrative event contract:
 
 ```json
 {
@@ -289,53 +289,53 @@ Một event contract minh họa:
 }
 ```
 
-Đây là **dữ liệu ví dụ**, không phải schema bắt buộc. Trường `eventId` hỗ trợ chống xử lý lặp, `correlationId` hỗ trợ quan sát luồng, `schemaVersion` giúp quản lý tương thích. Chỉ phát dữ liệu cần thiết cho hợp đồng, tránh gửi toàn bộ entity hoặc thông tin nhạy cảm không phục vụ người nhận.
+This is **example data**, not a mandatory schema. `eventId` supports deduplication, `correlationId` supports flow observability, and `schemaVersion` helps manage compatibility. Publish only the data required by the contract; avoid sending entire entities or sensitive data that does not serve consumers.
 
-## 9. Khi nào tách thành hai microservices, khi nào giữ cùng một ranh giới?
+## 9. When to Split into Two Microservices vs. Keep Within One Boundary?
 
-Để tránh “một microservice cho mỗi bảng”, đánh giá các tín hiệu sau:
+To avoid "one microservice per table", evaluate these signals:
 
-| Tín hiệu | Thiên về giữ cùng ranh giới | Thiên về cân nhắc tách |
+| Signal | Favors keeping within one boundary | Favors considering a split |
 |---|---|---|
-| Quy tắc và invariant | Nhiều thao tác cần transaction tức thời | Quy tắc tách biệt, chỉ trao đổi kết quả rõ nghĩa |
-| Lịch sử thay đổi | Thường phải sửa và release cùng nhau vì cùng một chính sách | Có nhu cầu thay đổi/phát hành độc lập thực sự |
-| Mô hình ngôn ngữ | Thuật ngữ và ý nghĩa thống nhất | Cùng thuật ngữ có ý nghĩa khác, nhiều rule xung đột |
-| Ownership | Cùng một nhóm chịu trách nhiệm toàn bộ, không có nhu cầu tách | Nhóm/domain owner riêng với trách nhiệm vận hành rõ |
-| Hiệu năng và tải | Mọi phần có tải tương tự, tương tác rất thường xuyên | Một phần có tải hoặc yêu cầu cô lập rất khác |
-| Tương tác dữ liệu | Nhiều JOIN và transaction xuyên ranh giới | Giao tiếp qua hợp đồng nhỏ, ít yêu cầu đồng bộ |
-| Vận hành | Năng lực monitor/release/incident còn hạn chế | Có automation, observability và on-call phù hợp |
+| Rules and invariants | Multiple operations need an immediate transaction | Separate rules, exchanging only well-defined outcomes |
+| Change history | Frequently edited and released together for the same policy | Genuine need for independent change/release |
+| Language model | Unified terminology and meaning | Same term means different things, conflicting rules |
+| Ownership | One team owns everything with no need to split | Separate team/domain owner with clear operational responsibility |
+| Performance and load | Similar load across parts, very frequent interaction | One part has vastly different load or isolation requirements |
+| Data interaction | Many cross-boundary JOINs and transactions | Communication via small contracts, low synchronization needs |
+| Operations | Limited monitoring/release/incident capabilities | Adequate automation, observability, and on-call readiness |
 
-Không chấm điểm cơ học theo số dấu tick. Quy tắc nhất quán dữ liệu, yêu cầu pháp lý, chi phí mạng hoặc khả năng hỗ trợ sản xuất có thể quan trọng hơn lợi ích phát hành độc lập.
+Do not score mechanically by counting checkmarks. Data consistency rules, regulatory requirements, network overhead, or production support capacity can outweigh the benefit of independent releases.
 
-**Độ lớn dịch vụ (granularity)** là một quyết định cần điều chỉnh qua thực nghiệm. Một dịch vụ quá lớn có thể cản trở quyền tự chủ; quá nhỏ tạo giao tiếp dày đặc, nhiều contract và sự cố liên miền. Ranh giới tốt là ranh giới phù hợp với quy tắc, vòng đời và khả năng vận hành hiện tại.
+**Service granularity** is a decision that must be tuned empirically. Too large a service can hinder autonomy; too small creates dense communication, numerous contracts, and cross-domain incidents. A good boundary fits current rules, lifecycles, and operational capabilities.
 
-## 10. Định lượng mức độ kết dính và liên kết
+## 10. Quantifying Cohesion and Coupling
 
-Phân rã theo business capability không chỉ dựa vào sơ đồ đẹp. Có thể thu thập chỉ số trong vài chu kỳ thay đổi:
+Decomposing by business capability is not just about pretty diagrams. You can collect metrics over several change cycles:
 
-**Change coupling.** Trong 90 ngày giả định, có bao nhiêu yêu cầu nghiệp vụ buộc sửa đồng thời cả Order và Payment? Phân biệt “cùng một tính năng lớn” với “sửa một rule nhỏ nhưng bắt buộc sửa contract nhiều nơi”. Tỷ lệ thay đổi đồng thời cao liên tục là tín hiệu cần khảo sát ranh giới.
+**Change coupling.** Over a hypothetical 90-day period, how many business requests forced simultaneous edits to both Order and Payment? Distinguish "a single large cross-cutting feature" from "a minor rule tweak forcing contract edits in multiple places". A persistently high rate of simultaneous changes signals a need to examine boundaries.
 
-**Deployment coupling.** Bao nhiêu lần một service phải chờ service khác được phát hành đúng version? Mục tiêu triển khai độc lập bị suy yếu khi từng release cần đồng bộ nhiều nhóm.
+**Deployment coupling.** How often must one service wait for another service to release a matching version? The goal of independent deployment erodes when every release requires multi-team synchronization.
 
-**Runtime coupling.** Đếm số lời gọi đồng bộ, fan-out, vòng phụ thuộc, timeout và p95/p99 của một hành trình. Nếu mỗi request làm phát sinh hàng chục lời gọi giữa các dịch vụ cho cùng một tác vụ, cần xem lại nơi đặt hành vi hoặc xây dựng read model.
+**Runtime coupling.** Count synchronous calls, fan-out, dependency cycles, timeouts, and p95/p99 latency for a journey. If each request triggers dozens of inter-service calls for a single task, reconsider where behavior resides or build a read model.
 
-**Data coupling.** Tìm các SQL JOIN xuyên schema, cập nhật dữ liệu chéo, direct table reads, transaction phân tán và các field bị sao chép mà không có owner rõ.
+**Data coupling.** Look for cross-schema SQL JOINs, cross-service writes, direct table reads, distributed transactions, and copied fields lacking a clear owner.
 
-**Incident coupling.** Một lỗi ở một dịch vụ khiến bao nhiêu năng lực khác ngừng hoạt động? Kiểm tra deadline, circuit breaker, bulkhead, fallback và khả năng phục vụ suy giảm có kiểm soát.
+**Incident coupling.** When one service fails, how many other capabilities stop working? Check deadlines, circuit breakers, bulkheads, fallbacks, and graceful degradation.
 
-**Team coupling.** Bao nhiêu nhóm phải họp/phê duyệt để hoàn thành một thay đổi trong một capability? Ownership không rõ khiến boundary kỹ thuật thiếu hiệu quả.
+**Team coupling.** How many teams must meet or approve changes to complete a modification within a capability? Unclear ownership undermines technical boundaries.
 
-Ví dụ giả định: sau khi tách Payment, lead time Payment giảm từ 6 ngày còn 2 ngày, nhưng p95 checkout tăng từ 500 ms lên 1.600 ms và 30% giao dịch phát sinh retry. Đây là kết quả có đánh đổi; cần xem lại contract, giao tiếp đồng bộ, tính nhất quán và chi phí trước khi coi việc tách là thành công. Không dùng số lượng microservices làm KPI kết quả.
+Hypothetical example: after extracting Payment, Payment lead time dropped from 6 days to 2 days, but checkout p95 latency rose from 500 ms to 1,600 ms and 30% of transactions incurred retries. This is a trade-off result; contracts, synchronous communication, consistency, and cost must be reviewed before declaring the split a success. Never use microservice count as an outcome KPI.
 
-## 11. Lộ trình phân rã an toàn từ monolith
+## 11. Safe Decomposition Roadmap from a Monolith
 
-Không cần tách toàn bộ hệ thống trong một lần. Một lộ trình có thể tiến hành như sau:
+You do not need to split the entire system at once. A roadmap can proceed as follows:
 
-### Giai đoạn A — Xác lập ranh giới trong code
+### Phase A — Establish Boundaries in Code
 
-Từ monolith, tạo các module nghiệp vụ tách biệt như `catalog`, `orders`, `inventory`, `payments`, mỗi module có API nội bộ rõ và quy tắc không truy cập thẳng private package hoặc bảng dữ liệu của module khác. Giữ các transaction cần nhất quán trong phạm vi thích hợp.
+Within the monolith, create distinct business modules such as `catalog`, `orders`, `inventory`, and `payments`, each with a clear internal API and rules forbidding direct access to another module's private packages or database tables. Keep transactions requiring consistency within appropriate scopes.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Monolith deployable
@@ -348,85 +348,85 @@ Monolith deployable
     └── Infrastructure
 ```
 
-Đây là **modular monolith**: phân rã ở mức tổ chức mã nguồn và mô hình, chưa chịu toàn bộ chi phí mạng. Có thể đo mức độ phụ thuộc module và mức độc lập của thay đổi trước khi quyết định tách tiến trình.
+This is a **modular monolith**: decomposition at the source code and model organization level without paying the full networking cost yet. You can measure module dependencies and change independence before deciding to separate processes.
 
-### Giai đoạn B — Xác định hợp đồng và ownership
+### Phase B — Define Contracts and Ownership
 
-Chỉ ra API/command/event được phép gọi, hệ thống sở hữu từng dữ liệu, mức nhất quán, phiên bản contract và chiến lược xử lý lỗi. Với dữ liệu đang ở một schema chung, giảm dần truy cập chéo và thay bằng interface công khai trong code trước.
+Specify allowed APIs/commands/events, the owning system for each dataset, consistency guarantees, contract versioning, and error-handling strategies. For data still residing in a shared schema, gradually eliminate cross-access and replace it with public in-code interfaces first.
 
-### Giai đoạn C — Chọn một năng lực để tách thử
+### Phase C — Pick One Capability for a Pilot Extraction
 
-Ưu tiên capability có ranh giới rõ, tác động kiểm soát được, lợi ích vận hành đo được, có owner và khả năng rollback. Các chức năng tương đối độc lập có thể dễ thử hơn một quy trình tiền tệ liên quan nhiều invariant. Tuy nhiên đừng chọn thứ “dễ tách” nếu hoàn toàn không kiểm chứng được giả thuyết giá trị.
+Prioritize a capability with a clear boundary, controllable blast radius, measurable operational benefit, clear owner, and rollback path. Relatively independent functions can be easier to pilot than a monetary workflow with complex invariants. However, do not pick something "easy to split" if it completely fails to test the value hypothesis.
 
-Có thể áp dụng *Strangler Fig Pattern*: chuyển dần một nhóm request qua route/gateway đến hệ thống mới, giữ đường cũ trong giai đoạn chuyển tiếp. Đồng bộ dữ liệu cần thiết kế rõ nguồn sự thật; tránh **dual write không điều phối** khiến dữ liệu mới/cũ lệch nhau khi một bên ghi thất bại.
+You can apply the *Strangler Fig Pattern*: gradually route a subset of requests through a router/gateway to the new system while keeping the old path during transition. Data synchronization must designate a clear source of truth; avoid **uncoordinated dual writes** that cause old and new data to diverge when one write fails.
 
-### Giai đoạn D — Đo, mở rộng hoặc dừng
+### Phase D — Measure, Expand, or Stop
 
-So sánh cùng điều kiện trước/sau: lead time, deployment independence, p95 giao dịch, error rate, sự cố, chi phí và công sức phối hợp. Nếu tách dịch vụ không cải thiện vấn đề đã xác định hoặc làm hệ thống thiếu ổn định, có thể giữ modular monolith và điều chỉnh boundary.
+Compare before/after under equivalent conditions: lead time, deployment independence, transaction p95, error rate, incidents, cost, and coordination effort. If splitting the service does not improve the identified problem or destabilizes the system, you can retain the modular monolith and adjust boundaries.
 
-### Giai đoạn E — Lặp có chọn lọc
+### Phase E — Iterate Selectively
 
-Khi ranh giới đầu tiên hoạt động ổn định, cập nhật bản đồ capability và tiếp tục với ứng viên tiếp theo. Tránh giả định rằng tất cả module nội bộ cuối cùng đều phải trở thành microservice.
+Once the first boundary runs reliably, update the capability map and proceed to the next candidate. Avoid assuming every internal module must eventually become a microservice.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-**Một service cho mỗi entity hoặc bảng.** `ProductService`, `ProductPriceService`, `ProductTagService` có thể là những service hợp lý trong bối cảnh đặc biệt, nhưng nếu hầu hết use case cần sửa/đọc tất cả để có một đối tượng có nghĩa, granularity có thể quá nhỏ.
+**One service per entity or table.** `ProductService`, `ProductPriceService`, and `ProductTagService` might be valid in special contexts, but if most use cases must modify/read all of them to work with a single meaningful object, granularity is likely too fine.
 
-**Dùng tên team hoặc sơ đồ tổ chức làm domain map.** Sơ đồ phòng ban có thể đổi thường xuyên; capability nên dựa trên trách nhiệm nghiệp vụ. Team ownership vẫn quan trọng, nhưng cần làm rõ sau khi hiểu domain.
+**Using team names or org charts as the domain map.** Department structures can change frequently; capabilities should be grounded in business responsibilities. Team ownership still matters, but should be clarified after understanding the domain.
 
-**Xem CRUD là năng lực nghiệp vụ.** Một service “tạo/sửa/xóa bản ghi” chưa cho biết nó bảo vệ quy tắc nào. Tên service và API nên phản ánh hành vi như `reserveStock`, `authorizePayment`, `cancelOrder` khi chúng thực sự là command nghiệp vụ.
+**Treating CRUD as a business capability.** A service that "creates/updates/deletes records" reveals nothing about which rules it protects. Service and API names should reflect behaviors such as `reserveStock`, `authorizePayment`, and `cancelOrder` when they are genuinely business commands.
 
-**Các dịch vụ cùng thao tác một database.** Việc chia API mà giữ mọi bảng và transaction chung khiến ownership mơ hồ, schema biến thành hợp đồng không chính thức. Cần quy định nguồn sự thật và giảm direct access.
+**Services sharing and mutating the same database.** Splitting APIs while keeping all tables and transactions shared blurs ownership and turns schemas into informal contracts. Define a source of truth and eliminate direct access.
 
-**Dùng một mô hình dữ liệu chung cho mọi context.** Shared library chứa toàn bộ domain entities làm thay đổi nội bộ lan truyền. Chỉ chia sẻ những thành phần thật sự ổn định, có phiên bản và không chiếm quyền sở hữu mô hình của các miền khác.
+**Using one shared data model for all contexts.** A shared library containing all domain entities propagates internal changes everywhere. Share only truly stable, versioned components that do not usurp model ownership from other domains.
 
-**Tách vì khả năng scale mà chưa đo tải.** Có thể điểm nghẽn nằm ở index, cache, query hoặc pipeline, không phải ranh giới deploy. Microservices không tự làm yêu cầu nhanh hơn.
+**Splitting for scalability without measuring load.** The bottleneck might lie in an index, cache, query, or pipeline rather than deployment boundaries. Microservices do not automatically make requests faster.
 
-**Coi mọi giao tiếp là đồng bộ.** Chuỗi gọi từ Order → Inventory → Payment → Notification tạo độ trễ và lỗi dây chuyền. Chọn đồng bộ khi cần kết quả ngay; chọn event/asynchronous khi quy trình cho phép và có thiết kế trạng thái rõ.
+**Making all communication synchronous.** A call chain from Order → Inventory → Payment → Notification introduces latency and cascading failures. Choose synchronous when an immediate result is required; choose events/asynchronous when the process allows it and state handling is explicitly designed.
 
-**Lạm dụng event.** Không phải mọi cập nhật trường là một business event cần phát. Công bố sự kiện có ý nghĩa nghiệp vụ, định nghĩa người phát/người tiêu thụ, khả năng lặp và thay đổi schema.
+**Overusing events.** Not every field update is a business event worth publishing. Publish events with business meaning, defining producers, consumers, duplicate handling, and schema evolution.
 
-**Tách trước khi hiểu quy tắc thất bại.** Các trường hợp thất bại, timeout, bù trừ và đối soát mới là phép thử khó nhất của ranh giới liên miền. Cần mô hình hóa sớm, nhất là thanh toán và tồn kho.
+**Splitting before understanding failure rules.** Failures, timeouts, compensations, and reconciliations are the hardest test of cross-domain boundaries. Model them early, especially for payments and inventory.
 
-## 13. Checklist thiết kế ranh giới capability
+## 13. Capability Boundary Design Checklist
 
-- [ ] Tên ranh giới mô tả hành vi/năng lực nghiệp vụ, không chỉ lớp kỹ thuật hoặc CRUD.
-- [ ] Có người chịu trách nhiệm nghiệp vụ và kỹ thuật cho ranh giới này.
-- [ ] Có mô hình, thuật ngữ và quy tắc nhất quán trong phạm vi bounded context.
-- [ ] Biết dữ liệu nào thuộc ownership của ranh giới và hệ thống khác được phép truy cập thế nào.
-- [ ] Các invariant quan trọng có thể được bảo vệ mà không phụ thuộc vào transaction phân tán tùy tiện.
-- [ ] Contract giữa các ranh giới có nghĩa nghiệp vụ, có phiên bản và chính sách lỗi.
-- [ ] Đã xem xét coupling ở thay đổi code, triển khai, runtime, dữ liệu và tổ chức.
-- [ ] Kích thước deployable phù hợp nhu cầu và năng lực vận hành, không chạy theo số lượng service.
-- [ ] Có đường thử nghiệm từ modular monolith, chỉ số đo và chiến lược rollback khi tách.
-- [ ] Luồng liên miền có idempotency, tracing, timeout và trạng thái thất bại rõ ràng.
+- [ ] Boundary names describe business behaviors/capabilities, not just technical layers or CRUD.
+- [ ] Both business and technical owners are assigned for this boundary.
+- [ ] A consistent model, terminology, and set of rules exist within the bounded context.
+- [ ] It is clear which data belongs to the boundary's ownership and how other systems may access it.
+- [ ] Critical invariants can be protected without relying on arbitrary distributed transactions.
+- [ ] Cross-boundary contracts carry business meaning, versioning, and error policies.
+- [ ] Code-change, deployment, runtime, data, and organizational coupling have been evaluated.
+- [ ] Deployable size matches operational needs and readiness rather than chasing service count.
+- [ ] There is a validation path from a modular monolith, with metrics and a rollback strategy upon extraction.
+- [ ] Cross-domain flows define idempotency, tracing, timeouts, and failure states explicitly.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Một nền tảng đặt lịch khám đang vận hành monolith với các bảng `Patient`, `Doctor`, `Appointment`, `Invoice`, `Notification`. Nhóm đề xuất tách thành năm microservices tương ứng năm bảng. Hệ thống phải xử lý những tác vụ sau:
+An appointment booking platform currently runs as a monolith with tables `Patient`, `Doctor`, `Appointment`, `Invoice`, and `Notification`. A team proposes splitting it into five microservices corresponding to the five tables. The system must handle the following tasks:
 
-1. Bệnh nhân tìm lịch trống và đặt hẹn.
-2. Phòng khám đổi giờ làm việc của bác sĩ, các lịch hẹn bị ảnh hưởng cần được xử lý.
-3. Bệnh nhân thanh toán hoặc hủy lịch, có thể phát sinh hoàn tiền.
-4. Nhân viên gửi nhắc lịch và theo dõi trường hợp bệnh nhân vắng mặt.
+1. Patients search for available slots and book appointments.
+2. Clinics change a doctor's working hours; affected appointments must be handled.
+3. Patients pay for or cancel appointments, which may trigger refunds.
+4. Staff send appointment reminders and track patient no-shows.
 
-Yêu cầu:
+Requirements:
 
-- Liệt kê các **business capabilities** có thể có, giải thích vì sao chúng không nhất thiết trùng với năm bảng.
-- Đề xuất một bản đồ bounded context ở mức khái niệm, chỉ ra owner của quy tắc “không đặt hai người vào cùng một khung giờ”.
-- Chọn một use case có **invariant cần nhất quán tức thời**, và một quy trình có thể phối hợp **bất đồng bộ**.
-- Phác thảo API hoặc event giữa ít nhất hai context, nêu cách xử lý retry/idempotency.
-- Nêu hai lý do nên **giữ modular monolith** trước, và điều kiện thực tế khiến việc tách một context thành microservice đáng giá.
-- Đề xuất ít nhất ba phép đo trước/sau để xem ranh giới có làm giảm coupling và cải thiện giá trị hay không.
+- List possible **business capabilities** and explain why they do not necessarily match the five tables.
+- Propose a conceptual bounded context map, indicating the owner of the rule "do not book two people into the same time slot".
+- Pick one use case with an **invariant requiring immediate consistency**, and one workflow that can coordinate **asynchronously**.
+- Sketch an API or event between at least two contexts, specifying how retries and idempotency are handled.
+- Give two reasons to **keep a modular monolith** first, and practical conditions under which extracting one context into a microservice becomes worthwhile.
+- Propose at least three before/after measurements to verify whether the boundary reduces coupling and improves value.
 
-Không có một đáp án duy nhất: ưu tiên quyết định có cơ sở từ quy tắc nghiệp vụ, dữ liệu, tải và tổ chức. Không đánh giá thiết kế chỉ bằng việc có bao nhiêu dịch vụ.
+There is no single right answer: prioritize decisions grounded in business rules, data, load, and organization. Do not judge a design solely by how many services it has.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **Ranh giới nghiệp vụ** gom hành vi, quy tắc và dữ liệu có ý nghĩa chung; **lớp kỹ thuật** là cách tổ chức triển khai bên trong ranh giới đó.
-- Business capability, subdomain, bounded context và microservice có liên hệ nhưng không đồng nghĩa và không bắt buộc ánh xạ 1:1.
-- Chọn boundary dựa trên sự kết dính, tính độc lập thay đổi, nhất quán dữ liệu và khả năng vận hành.
-- Luồng nghiệp vụ có thể đi qua nhiều service, nhưng mỗi service phải có ownership rõ và contract có nghĩa; các bước xuyên ranh giới cần thiết kế trạng thái, lỗi và bù trừ.
-- Modular monolith là môi trường hữu ích để xác thực ranh giới trước khi nhận thêm độ phức tạp phân tán.
+- **Business boundaries** group behaviors, rules, and data with shared meaning; **technical layers** organize implementation inside that boundary.
+- Business capability, subdomain, bounded context, and microservice are related but neither synonymous nor required to map 1:1.
+- Choose boundaries based on cohesion, change independence, data consistency, and operational capability.
+- Business flows can traverse multiple services, but each service must have clear ownership and meaningful contracts; cross-boundary steps must design for states, failures, and compensation.
+- A modular monolith is a useful proving ground to validate boundaries before taking on distributed complexity.
 
-**Mục tiêu của phân rã là giảm sự phụ thuộc không cần thiết giữa các thay đổi nghiệp vụ, chứ không phải tối đa hóa số dịch vụ được tạo ra.**
+**The goal of decomposition is to reduce unnecessary coupling between business changes, not to maximize the number of services created.**

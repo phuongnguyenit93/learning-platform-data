@@ -1,27 +1,27 @@
-# Chuyển lưu lượng, kiểm tra sức khỏe và quay lui
+# Traffic Shifting, Health Checks, and Rollback
 
-Triển khai ứng dụng Tomcat không kết thúc khi WAR đã được copy và Context chuyển sang trạng thái chạy. Một bản phát hành chỉ an toàn khi hệ thống đưa instance mới vào phục vụ theo từng bước, xác nhận ứng dụng sẵn sàng, quan sát lưu lượng thật và có thể chuyển traffic trở lại phiên bản ổn định nếu xuất hiện lỗi.
+Deploying a Tomcat application does not end once the WAR is copied and the Context switches to running. A release is safe only when the system brings new instances into service step by step, verifies application readiness, observes live traffic, and can shift traffic back to a stable version if errors appear.
 
-Ba hoạt động cần phối hợp là:
+Three activities must be coordinated:
 
-- **Health check:** xác định instance đã khởi động và có đủ điều kiện nhận request hay chưa.
-- **Traffic shifting và draining:** điều khiển load balancer đưa request mới đến instance phù hợp, đồng thời cho request đang chạy có thời gian hoàn tất.
-- **Rollback:** khôi phục artifact, cấu hình hoặc tuyến traffic trước đó khi bản phát hành không đạt tiêu chí vận hành.
+- **Health checks:** determine whether an instance has started and meets conditions to accept requests.
+- **Traffic shifting and draining:** control the load balancer to route new requests to eligible instances while giving in-flight requests time to finish.
+- **Rollback:** restore the prior artifact, configuration, or traffic route when a release fails operational criteria.
 
-Tomcat cung cấp Servlet container, Connector, Context lifecycle, JMX và access log. Readiness endpoint, chiến lược chuyển traffic và quyết định rollback thường thuộc thiết kế ứng dụng cùng nền tảng triển khai hoặc load balancer. Cần phối hợp các lớp này thay vì coi việc Tomcat báo `RUNNING` là bằng chứng duy nhất rằng phiên bản mới đã sẵn sàng cho người dùng.
+Tomcat provides the Servlet container, Connectors, Context lifecycle, JMX, and access logs. Readiness endpoints, traffic-shifting strategies, and rollback decisions typically belong to application design and the deployment platform or load balancer. Coordinate these layers rather than treating Tomcat reporting `RUNNING` as sole proof that the new version is ready for users.
 
-## 1. Mô hình triển khai có kiểm soát
+## 1. Controlled deployment model
 
-Trong một hệ thống có nhiều Tomcat instance, load balancer hoặc reverse proxy phân phối request đến các backend. Mỗi backend có thể đang ở một trong các trạng thái vận hành:
+In a multi-instance Tomcat system, a load balancer or reverse proxy distributes requests across backends. Each backend can be in one of the following operational states:
 
-| Trạng thái | Ý nghĩa | Nhận request mới? |
+| State | Meaning | Accepts new requests? |
 |---|---|---|
-| Starting | JVM/Tomcat đang khởi động, deploy ứng dụng hoặc warm-up | Không |
-| Not ready | Tiến trình chạy nhưng chưa đáp ứng điều kiện phục vụ | Không |
-| Ready | Health check đạt và backend đã được đưa vào pool | Có |
-| Draining | Đã ngừng nhận request mới, đang chờ request/connection cũ kết thúc | Không nhận traffic mới theo chính sách LB |
-| Failed | Health check hoặc tiêu chí vận hành không đạt | Không |
-| Stopped | Instance đã dừng | Không |
+| Starting | JVM/Tomcat is starting, deploying apps, or warming up | No |
+| Not ready | Process is running yet fails serving criteria | No |
+| Ready | Health checks pass and backend is in the pool | Yes |
+| Draining | Stopped accepting new requests; waiting for old requests/connections to finish | No new traffic per LB policy |
+| Failed | Health checks or release gates failed | No |
+| Stopped | Instance has stopped | No |
 
 ```mermaid
 stateDiagram-v2
@@ -36,44 +36,44 @@ stateDiagram-v2
     Stopped --> Starting: deploy new version
 ```
 
-Luồng triển khai nên giữ một tập backend đang phục vụ trong khi instance mới được chuẩn bị. Khi instance mới đạt readiness, mới đưa nó vào pool. Khi thay instance cũ, hãy chuyển nó sang draining trước khi dừng JVM hoặc thay WAR.
+The deployment flow should keep a serving backend set available while new instances are prepared. Only when a new instance passes readiness should it enter the pool. When replacing an old instance, transition it to draining before stopping the JVM or swapping the WAR.
 
-## 2. Health check: startup, readiness và liveness
+## 2. Health checks: startup, readiness, and liveness
 
-Health check trả lời những câu hỏi khác nhau. Dùng một endpoint duy nhất cho mọi mục đích dễ dẫn đến restart không cần thiết hoặc gửi traffic vào ứng dụng chưa sẵn sàng.
+Health checks answer different questions. Using a single endpoint for every purpose often triggers unnecessary restarts or routes traffic to an unready application.
 
-| Loại kiểm tra | Câu hỏi | Hành động khi thất bại |
+| Check type | Question | Action on failure |
 |---|---|---|
-| Startup | Ứng dụng đã hoàn tất khởi tạo và warm-up chưa? | Chưa đưa vào phục vụ; tiếp tục chờ trong giới hạn startup timeout |
-| Readiness | Instance có thể nhận request nghiệp vụ ngay lúc này không? | Loại instance khỏi pool; thử lại sau |
-| Liveness | Tiến trình có còn hoạt động và có khả năng tự phục hồi không? | Nền tảng có thể restart tiến trình nếu thất bại liên tục |
+| Startup | Has the application completed initialization and warm-up? | Do not put into service yet; keep waiting within startup timeout |
+| Readiness | Can the instance accept business requests right now? | Remove instance from pool; retry later |
+| Liveness | Is the process still alive and capable of self-recovery? | Platform may restart the process after consecutive failures |
 
-Tomcat không tự cung cấp đầy đủ semantics startup/readiness/liveness của Kubernetes hoặc load balancer. Thông thường ứng dụng triển khai endpoint health riêng, còn orchestrator hoặc LB gọi endpoint đó theo chu kỳ.
+Tomcat does not provide complete Kubernetes or load balancer startup/readiness/liveness semantics out of the box. Typically, the application implements dedicated health endpoints while the orchestrator or LB polls them periodically.
 
 ### 2.1. Startup check
 
-Startup check hữu ích khi Tomcat cần thời gian deploy WAR, chạy migration tương thích, nạp cache, khởi tạo metadata hoặc warm-up class/JIT. Trong giai đoạn này, process có thể đã tồn tại và port đã listen nhưng ứng dụng chưa thể phục vụ request đúng cách.
+Startup checks help when Tomcat needs time to deploy a WAR, run compatible migrations, load caches, initialize metadata, or warm up classes/JIT. During this phase, the process may already exist and listen on its port while the app cannot yet serve requests properly.
 
-Startup check nên:
+Startup checks should:
 
-- Chỉ thành công sau khi Context đã khởi tạo xong và các bước bắt buộc hoàn tất.
-- Có giới hạn thời gian đủ rộng cho cold start thực tế.
-- Phân biệt lỗi khởi động không thể phục hồi với công việc warm-up đang tiến triển.
-- Không trả thông tin cấu hình, stack trace hoặc secret ra bên ngoài.
+- Succeed only after the Context finishes initializing and mandatory steps complete.
+- Have a timeout wide enough for realistic cold starts.
+- Distinguish unrecoverable startup failures from ongoing warm-up progress.
+- Never leak configuration details, stack traces, or secrets externally.
 
 ### 2.2. Readiness check
 
-Readiness quyết định backend có được nhận request mới hay không. Endpoint readiness có thể kiểm tra:
+Readiness determines whether a backend may receive new requests. A readiness endpoint can check:
 
-- Ứng dụng đã hoàn tất bootstrap và không trong quá trình shutdown/deploy.
-- Các cấu hình bắt buộc đã được nạp và hợp lệ.
-- Connection pool hoặc client quan trọng đã được khởi tạo.
-- Dependency thiết yếu đang đáp ứng trong timeout ngắn, nếu nghiệp vụ thực sự không thể chạy khi dependency đó lỗi.
-- Instance chưa vượt ngưỡng quá tải hoặc chưa được đánh dấu draining.
+- The application finished bootstrapping and is not shutting down/deploying.
+- Mandatory configurations are loaded and valid.
+- Connection pools or critical clients are initialized.
+- Essential dependencies respond within a short timeout, if business functions truly cannot run when that dependency fails.
+- The instance has not exceeded overload thresholds or been marked draining.
 
-Readiness không nên thực hiện truy vấn nặng hoặc gọi chuỗi dài các dependency ở mỗi lần probe. Dùng timeout ngắn, cache kết quả kiểm tra phù hợp và giới hạn tần suất. Nếu database tạm thời lỗi, có thể đưa backend khỏi pool để bảo vệ request; tuy nhiên, cần cân nhắc tác động nếu mọi replica cùng fail readiness do một dependency dùng chung.
+Readiness should not run heavy queries or chain long calls across dependencies on every probe. Use short timeouts, appropriate check caching, and bounded probe rates. If a database blips briefly, pulling a backend from the pool can protect requests; however, consider the impact if all replicas fail readiness simultaneously over one shared dependency.
 
-Ví dụ Servlet endpoint tối giản:
+Minimal Servlet endpoint example:
 
 ```java
 @WebServlet("/health/ready")
@@ -98,191 +98,191 @@ public class ReadinessServlet extends HttpServlet {
 }
 ```
 
-`ApplicationState` là thành phần trạng thái do ứng dụng quản lý; ví dụ này không phải API có sẵn của Tomcat. Trong thực tế, cần bảo đảm trạng thái được cập nhật theo lifecycle listener và readiness gate, đồng thời không cho client bên ngoài đọc chi tiết nội bộ.
+`ApplicationState` is an application-managed state holder; this example is not a built-in Tomcat API. In practice, ensure state updates via lifecycle listeners and readiness gates, and prevent external clients from reading internal diagnostics.
 
 ### 2.3. Liveness check
 
-Liveness xác định tiến trình có còn hoạt động hay bị kẹt đến mức cần restart. Nó nên kiểm tra tín hiệu cục bộ, nhẹ và đáng tin cậy, ví dụ endpoint còn trả lời, event loop/worker nội bộ còn tiến triển hoặc trạng thái shutdown bất thường.
+Liveness determines whether a process is still alive or stuck badly enough to require a restart. It should inspect local, lightweight, reliable signals—such as whether the endpoint responds, internal event loops/workers make progress, or abnormal shutdown state.
 
-Không nên để liveness phụ thuộc trực tiếp vào mọi database, message broker hoặc API ngoài. Nếu database dùng chung bị gián đoạn, tất cả Tomcat có thể đồng loạt fail liveness và restart liên tục, làm sự cố nặng hơn. Dependency health thường phù hợp hơn với readiness hoặc alerting; liveness chỉ nên fail khi bản thân process không thể tiếp tục hoạt động.
+Do not tie liveness directly to every database, message broker, or external API. If a shared database experiences a transient outage, all Tomcat instances could fail liveness at once and enter a restart loop, worsening the outage. Dependency health fits readiness or alerting better; liveness should fail only when the process itself cannot continue operating.
 
-### 2.4. Phân tách endpoint và quyền truy cập
+### 2.4. Separating endpoints and access control
 
-Có thể dùng các đường dẫn `/health/startup`, `/health/ready` và `/health/live`, hoặc một endpoint có tham số/representation riêng tùy nền tảng. Không expose chi tiết nhạy cảm như JDBC URL, hostname nội bộ, tên schema, exception, token hoặc biến môi trường. Health endpoint nên chỉ trả status và mã lỗi ngắn; chi tiết chẩn đoán thuộc log và hệ thống monitoring có kiểm soát quyền.
+You can expose `/health/startup`, `/health/ready`, and `/health/live`, or a single endpoint with parameters/representations depending on your platform. Never expose sensitive details like JDBC URLs, internal hostnames, schema names, exceptions, tokens, or environment variables. Health endpoints should return only status and brief codes; diagnostic detail belongs in logs and access-controlled monitoring systems.
 
-Nếu endpoint chỉ được dùng nội bộ, giới hạn truy cập bằng network policy, listener nội bộ hoặc cơ chế xác thực phù hợp. Đừng để một endpoint readiness công khai trở thành kênh dò trạng thái hạ tầng.
+If endpoints are internal-only, restrict access via network policies, internal listeners, or appropriate authentication. Never leave a public readiness endpoint as an enumeration vector for infrastructure state.
 
-## 3. Từ trạng thái Tomcat đến readiness của ứng dụng
+## 3. From Tomcat state to application readiness
 
-Tomcat có thể khởi động Connector và deploy Context nhưng ứng dụng vẫn chưa sẵn sàng. Ví dụ:
+Tomcat may start Connectors and deploy the Context while the application is still unready. For example:
 
-- `ServletContextListener.contextInitialized()` còn đang nạp cấu hình.
-- Background warm-up chưa hoàn tất.
-- DataSource đã được khai báo nhưng kết nối database chưa thành công.
-- Cache bắt buộc chưa có dữ liệu.
-- Consumer hoặc scheduler chưa vào trạng thái hợp lệ.
-- Ứng dụng đang chạy migration hoặc kiểm tra tương thích schema.
+- `ServletContextListener.contextInitialized()` is still loading configuration.
+- Background warm-up has not completed.
+- A `DataSource` is declared yet database connectivity has not succeeded.
+- Required caches are still unpopulated.
+- Consumers or schedulers have not reached a valid state.
+- The application is running migrations or schema compatibility checks.
 
-Ứng dụng nên quản lý một readiness state rõ ràng. Một cách triển khai phổ biến là:
+Applications should manage an explicit readiness state. A common pattern is:
 
-1. Mặc định `ready=false` khi Context bắt đầu khởi tạo.
-2. Khởi tạo các thành phần bắt buộc và xác nhận dependency trong timeout giới hạn.
-3. Chạy warm-up hoặc kiểm tra nghiệp vụ tối thiểu.
-4. Chỉ đặt `ready=true` khi mọi điều kiện phục vụ đã đạt.
-5. Khi nhận tín hiệu shutdown/deploy, đặt `draining=true` và `ready=false` trước khi giải phóng tài nguyên.
+1. Default `ready=false` when Context initialization begins.
+2. Initialize mandatory components and validate dependencies within bounded timeouts.
+3. Execute warm-up or minimal business checks.
+4. Set `ready=true` only after all serving prerequisites pass.
+5. On receiving shutdown/deploy signals, set `draining=true` and `ready=false` before releasing resources.
 
-Không giữ request thread trong health endpoint để chờ bootstrap. Nếu khởi tạo thất bại, log nguyên nhân ở phía server và giữ readiness false; tùy mức độ, để container báo lỗi deployment hoặc để orchestrator thay instance.
+Never block request threads inside health endpoints waiting on bootstrap. If initialization fails, log the root cause server-side and keep readiness false; depending on severity, let the container report deployment failure or let the orchestrator replace the instance.
 
-## 4. Load balancer và chuyển lưu lượng
+## 4. Load balancers and traffic shifting
 
-Load balancer quản lý backend pool. Một backend chỉ nên được thêm vào pool sau khi startup và readiness check đạt. Khi backend lỗi hoặc cần deploy, LB phải ngừng gửi request mới đến backend đó.
+The load balancer manages the backend pool. A backend should enter the pool only after startup and readiness checks pass. When a backend fails or needs deployment, the LB must stop sending new requests to that backend.
 
-Các khả năng thường cần có:
+Typically required capabilities:
 
-- Active health check gọi readiness endpoint theo chu kỳ.
-- Passive health check dựa trên lỗi kết nối, timeout hoặc tỷ lệ response lỗi.
-- Backend enable/disable hoặc weight để điều khiển traffic.
-- Connection draining để request/connection đang hoạt động có thời gian hoàn tất.
-- Timeout và retry được cấu hình phù hợp với tính chất request.
-- Theo dõi backend nào đã nhận request, response code và latency.
+- Active health checks polling the readiness endpoint periodically.
+- Passive health checks driven by connection errors, timeouts, or error response rates.
+- Backend enable/disable or weights to control traffic.
+- Connection draining so active requests/connections have time to finish.
+- Timeouts and retries tuned to request semantics.
+- Observability into which backend received each request, response codes, and latencies.
 
-Không phải mọi load balancer đều có cùng cách định nghĩa drain. Có sản phẩm ngừng tạo connection mới nhưng vẫn cho connection cũ gửi request mới; sản phẩm khác có thể đóng connection idle hoặc gửi tín hiệu đóng. Hãy kiểm tra chính sách của LB đang dùng, đặc biệt với HTTP/2 và WebSocket.
+Not all load balancers define draining identically. Some stop opening new connections while allowing old connections to send new requests; others close idle connections or send close signals. Verify your specific LB's behavior, especially with HTTP/2 and WebSockets.
 
-### 4.1. Trình tự đưa instance mới vào pool
+### 4.1. Sequence to add a new instance to the pool
 
-1. Khởi động Tomcat instance mới với artifact và cấu hình đã được kiểm tra.
-2. Chờ startup check đạt.
-3. Gọi readiness endpoint từ góc nhìn mà LB sẽ sử dụng; xác nhận network, TLS và path hoạt động.
-4. Chạy smoke test nội bộ trên instance mới.
-5. Đưa instance vào pool với weight nhỏ hoặc trạng thái enabled.
-6. Quan sát error rate, latency, log, JVM và dependency.
-7. Tăng traffic theo từng bước khi release gate vẫn đạt.
+1. Start the new Tomcat instance with verified artifacts and configurations.
+2. Wait for startup checks to pass.
+3. Call the readiness endpoint from the LB's network perspective; confirm networking, TLS, and paths work.
+4. Run internal smoke tests on the new instance.
+5. Add the instance to the pool with low weight or enabled status.
+6. Monitor error rates, latency, logs, JVM, and dependencies.
+7. Increase traffic incrementally while release gates remain green.
 
-### 4.2. Trình tự drain instance cũ
+### 4.2. Sequence to drain an old instance
 
-1. Đặt instance thành not-ready hoặc disable backend để LB ngừng phân phối request mới.
-2. Xác nhận LB đã cập nhật trạng thái và không còn route traffic mới đến instance.
-3. Chờ active request, async request và connection cần giữ hoàn tất trong drain window.
-4. Theo dõi WebSocket, SSE, long polling và session affinity; chúng có thể sống lâu hơn request thông thường.
-5. Khi còn ít hoặc không còn công việc, dừng Context/Tomcat theo quy trình của nền tảng.
-6. Xác nhận process đã dừng, port được giải phóng và instance không còn trong pool.
+1. Mark the instance not-ready or disable the backend so the LB stops dispatching new requests.
+2. Confirm the LB updated state and no longer routes new traffic to the instance.
+3. Wait for active requests, async requests, and retained connections to complete within the drain window.
+4. Monitor WebSockets, SSE, long polling, and session affinity; these can outlive regular requests.
+5. When little or no work remains, stop the Context/Tomcat via the platform workflow.
+6. Verify the process stopped, ports are released, and the instance is out of the pool.
 
-Draining không tự động di chuyển request đang chạy sang node khác. Nếu force stop khi request còn hoạt động, client có thể nhận lỗi hoặc retry. Với request có side effect, retry có thể gây thực hiện lặp; cần idempotency key hoặc cơ chế chống xử lý trùng ở tầng nghiệp vụ.
+Draining does not automatically migrate in-flight requests to another node. Force-stopping while requests remain active causes client errors or retries. For requests with side effects, retries can trigger duplicate execution; enforce idempotency keys or deduplication at the business layer.
 
-## 5. Các chiến lược chuyển traffic
+## 5. Traffic-shifting strategies
 
 ### 5.1. Rolling deployment
 
-Rolling deployment thay từng instance hoặc từng nhóm nhỏ trong khi phần còn lại tiếp tục phục vụ.
+Rolling deployment replaces instances one by one or in small batches while the rest keep serving.
 
 ```mermaid
 flowchart TD
-    A[Pool: A1 A2 A3 đang phục vụ v1] --> B[Drain A1]
-    B --> C[Deploy v2 và kiểm tra A1]
-    C --> D[Add A1 vào pool]
+    A[Pool: A1 A2 A3 serving v1] --> B[Drain A1]
+    B --> C[Deploy v2 and verify A1]
+    C --> D[Add A1 back to pool]
     D --> E[Drain A2]
-    E --> F[Deploy v2 và kiểm tra A2]
-    F --> G[Add A2 vào pool]
-    G --> H[Drain và cập nhật A3]
-    H --> I[Pool: A1 A2 A3 phục vụ v2]
+    E --> F[Deploy v2 and verify A2]
+    F --> G[Add A2 back to pool]
+    G --> H[Drain and update A3]
+    H --> I[Pool: A1 A2 A3 serving v2]
 ```
 
-Ưu điểm là không cần nhân đôi toàn bộ hạ tầng và có thể giữ phần lớn capacity trong suốt quá trình. Rủi ro chính là hai phiên bản cùng chạy trong một khoảng thời gian. API, session format, message format và database schema phải tương thích ngược trong giai đoạn mixed-version.
+The advantage is not needing to double all infrastructure while preserving most capacity throughout. The main risk is two versions running concurrently for a period. APIs, session formats, message formats, and database schemas must stay backward-compatible during the mixed-version window.
 
-Không cập nhật đồng thời tất cả instance nếu cần duy trì khả năng phục vụ. Chọn batch size dựa trên capacity còn lại và giới hạn disruption chấp nhận được.
+Do not update all instances at once if availability must be maintained. Choose batch size based on remaining capacity and acceptable disruption limits.
 
 ### 5.2. Blue-green deployment
 
-Blue-green dùng hai nhóm backend độc lập:
+Blue-green uses two independent backend groups:
 
-- **Blue:** phiên bản hiện tại đang nhận traffic.
-- **Green:** phiên bản mới được triển khai và kiểm tra ở trạng thái chưa nhận traffic công khai.
+- **Blue:** the current version actively receiving traffic.
+- **Green:** the new version deployed and tested while not receiving public traffic.
 
-Khi Green đạt readiness và smoke test, chuyển LB từ Blue sang Green. Nếu phát hiện lỗi, chuyển traffic trở lại Blue trong khi Blue còn nguyên trạng và tương thích với dữ liệu hiện tại.
+Once Green passes readiness and smoke tests, switch the LB from Blue to Green. If bugs appear, shift traffic back to Blue while Blue remains intact and compatible with current data.
 
 ```mermaid
 flowchart LR
     U[Users] --> LB[Load balancer]
-    LB -->|Trước chuyển đổi| B[Blue pool - v1]
-    LB -.->|Green đã sẵn sàng| G[Green pool - v2]
-    G --> DB[(Database dùng chung, schema tương thích)]
+    LB -->|Before cutover| B[Blue pool - v1]
+    LB -.->|Green ready| G[Green pool - v2]
+    G --> DB[(Shared database, compatible schema)]
     B --> DB
 ```
 
-Blue-green cần capacity cho hai nhóm trong giai đoạn chuyển đổi. Nếu cả hai phiên bản cùng ghi database, schema và transaction phải tương thích. Session trong bộ nhớ cục bộ, upload đang xử lý và WebSocket không tự chuyển từ Blue sang Green; cần thiết kế shared session store, replication, sticky routing hoặc chấp nhận kết thúc kết nối theo kế hoạch.
+Blue-green requires capacity for two pools during cutover. If both versions write to the database, schemas and transactions must be compatible. Local in-memory sessions, active uploads, and WebSockets do not automatically move from Blue to Green; plan a shared session store, replication, sticky routing, or controlled connection termination.
 
 ### 5.3. Canary deployment
 
-Canary đưa phiên bản mới đến một tỷ lệ nhỏ traffic hoặc một nhóm người dùng trước khi mở rộng. Ví dụ bắt đầu với 1–5% traffic, sau đó tăng theo các mốc đã định trước nếu metric đạt yêu cầu.
+Canary exposes the new version to a small percentage of traffic or a subset of users before expanding. For example, start at 1–5% traffic, then ramp through predefined stages if metrics stay healthy.
 
-Canary cần:
+Canary requires:
 
-- Khả năng định tuyến theo weight, header, cookie hoặc cohort.
-- So sánh metric của canary với baseline cùng thời điểm.
-- Tách metric theo version/backend để không che lỗi trong số liệu tổng.
-- Điều kiện dừng và rollback được xác định trước.
-- Kiểm tra tính tương thích dữ liệu khi hai phiên bản chạy đồng thời.
+- Routing capability by weight, header, cookie, or cohort.
+- Comparing canary metrics against a baseline over the same timeframe.
+- Splitting metrics by version/backend so aggregates do not hide issues.
+- Predefined halt and rollback conditions.
+- Validating data compatibility while two versions run concurrently.
 
-Canary không có ý nghĩa nếu traffic được chia nhưng không thể xác định request nào đã vào version mới. Hãy gắn version/build ID vào metric, log hoặc response header nội bộ không nhạy cảm.
+Canary is ineffective if traffic is split yet you cannot tell which requests hit the new version. Attach version/build IDs to metrics, logs, or non-sensitive internal response headers.
 
-### 5.4. Chọn chiến lược
+### 5.4. Choosing a strategy
 
-| Chiến lược | Phù hợp khi | Điểm cần chú ý |
+| Strategy | Suitable when | Things to watch |
 |---|---|---|
-| Rolling | Có nhiều replica và capacity đủ để thay từng nhóm | Mixed-version, session và schema tương thích |
-| Blue-green | Có thể duy trì hai pool song song và cần chuyển đổi nhanh | Chi phí hạ tầng, dữ liệu dùng chung, session và rollback schema |
-| Canary | Muốn kiểm chứng trên một phần traffic thật | Phân tuyến chính xác, metric theo version và tiêu chí dừng |
+| Rolling | Multiple replicas exist with capacity to swap batches | Mixed-version, session, and schema compatibility |
+| Blue-green | Can run two pools in parallel and need rapid cutover | Infrastructure cost, shared data, sessions, and schema rollback |
+| Canary | Want validation on a slice of live traffic | Accurate routing, per-version metrics, and halt criteria |
 
-Các chiến lược có thể kết hợp. Ví dụ triển khai rolling trong nhóm canary nhỏ, rồi mở rộng rolling sau khi xác nhận.
+Strategies can be combined—for instance, rolling updates within a small canary group, then expanding rolling updates once verified.
 
-## 6. Session, keep-alive và kết nối dài khi drain
+## 6. Sessions, keep-alive, and long-lived connections during drain
 
-Một Tomcat instance có thể giữ trạng thái không thể di chuyển tự động:
+A Tomcat instance can hold state that cannot migrate automatically:
 
-- HTTP session lưu trong memory cục bộ.
-- WebSocket session và state của client.
-- SSE hoặc long-poll response đang mở.
-- Request async đang chờ callback hoặc dependency.
-- TCP keep-alive connection được proxy tái sử dụng.
+- HTTP sessions stored in local memory.
+- WebSocket sessions and client state.
+- Open SSE or long-poll responses.
+- Async requests waiting on callbacks or dependencies.
+- TCP keep-alive connections reused by proxies.
 
-### 6.1. HTTP session
+### 6.1. HTTP sessions
 
-Nếu dùng sticky session, LB cố gắng gửi request tiếp theo của một session đến cùng backend. Khi backend bị drain, cần xác định LB có tiếp tục route session cũ đến node đang drain hay chuyển sang node khác. Nếu session chỉ nằm trong memory của node cũ, chuyển traffic có thể làm người dùng mất session hoặc phải đăng nhập lại.
+With sticky sessions, the LB tries to send subsequent requests of a session to the same backend. When draining a backend, check whether the LB keeps routing old sessions to the draining node or shifts them elsewhere. If sessions reside solely in the old node's memory, shifting traffic can drop user sessions or force re-login.
 
-Các lựa chọn gồm:
+Options include:
 
-- Session replication/cluster theo cấu hình Tomcat và yêu cầu ứng dụng.
-- Shared session store bên ngoài như database hoặc cache.
-- Sticky session với drain window đủ dài để session cũ kết thúc hoặc hết hạn.
-- Chấp nhận session reset có kiểm soát nếu nghiệp vụ cho phép.
+- Session replication/clustering per Tomcat config and app requirements.
+- External shared session store such as database or cache.
+- Sticky sessions with a drain window long enough for old sessions to finish or expire.
+- Accepting controlled session resets if business rules allow.
 
-Không giả định session replication tự bật chỉ vì dùng nhiều Tomcat. Cần kiểm tra cấu hình Cluster/Manager, serialization, network và khả năng tương thích session object giữa các phiên bản.
+Never assume session replication turns on automatically just because multiple Tomcats are used. Verify Cluster/Manager settings, serialization, networking, and cross-version session object compatibility.
 
-### 6.2. WebSocket, SSE và long polling
+### 6.2. WebSockets, SSE, and long polling
 
-WebSocket giữ connection sau HTTP Upgrade; SSE và long polling có thể giữ response mở lâu. LB có thể ngừng cấp kết nối mới nhưng các kết nối cũ vẫn tồn tại. Hãy đặt drain window, chính sách reconnect và thông điệp đóng kết nối rõ ràng. Client nên reconnect với backoff và jitter để tránh tạo burst sau khi deploy.
+WebSockets keep connections open after HTTP Upgrade; SSE and long polling can keep responses open for a long time. The LB may stop opening new connections while old ones linger. Define drain windows, reconnect policies, and explicit close messages. Clients should reconnect with backoff and jitter to avoid post-deploy connection bursts.
 
-Nếu không thể chờ các kết nối dài hoàn tất, cần chấp nhận đóng có kiểm soát và bảo đảm client có thể khôi phục state hoặc tiếp tục từ cursor/offset phù hợp.
+If waiting out long-lived connections is infeasible, perform controlled closes and ensure clients can restore state or resume from an appropriate cursor/offset.
 
-### 6.3. HTTP keep-alive và HTTP/2
+### 6.3. HTTP keep-alive and HTTP/2
 
-Một backend connection keep-alive có thể được proxy tái sử dụng cho nhiều request. Với HTTP/2, một TCP connection có thể mang nhiều stream. Vì vậy, disable backend trong LB chưa chắc đồng nghĩa mọi request trên connection cũ dừng ngay. Hãy kiểm tra cách LB xử lý connection reuse, GOAWAY (nếu hỗ trợ HTTP/2), idle timeout và stream đang hoạt động.
+A backend keep-alive connection can be reused by a proxy across many requests. With HTTP/2, one TCP connection carries multiple streams. Hence, disabling a backend in the LB does not necessarily halt all requests on existing connections immediately. Verify how your LB handles connection reuse, GOAWAY (for HTTP/2), idle timeouts, and active streams.
 
-## 7. Smoke test sau khi deploy
+## 7. Smoke tests after deployment
 
-Smoke test xác nhận các đường đi quan trọng hoạt động trên đúng phiên bản vừa triển khai. Nó nên ngắn, có tính xác định và không gây side effect không thể đảo ngược.
+Smoke tests confirm critical paths work on the newly deployed build. They should be brief, deterministic, and free of irreversible side effects.
 
-Một bộ smoke test thường gồm:
+A typical smoke test suite covers:
 
-1. Health endpoint trả trạng thái đúng.
-2. Trang hoặc API quan trọng trả status và response schema mong đợi.
-3. Đăng nhập hoặc xác thực service account hoạt động.
-4. Truy vấn database chỉ đọc thành công.
-5. Tích hợp quan trọng như cache, message broker hoặc HTTP dependency đáp ứng.
-6. Tạo một giao dịch thử an toàn trong sandbox/test tenant nếu cần kiểm tra write path.
-7. Kiểm tra version/build ID để xác nhận request thực sự đến artifact mới.
+1. Health endpoints return the right status.
+2. Critical pages or APIs return expected status codes and response schemas.
+3. Login or service account authentication works.
+4. Read-only database queries succeed.
+5. Critical integrations such as caches, message brokers, or HTTP dependencies respond.
+6. A safe test transaction in a sandbox/test tenant if the write path needs checking.
+7. Checking version/build ID to confirm requests genuinely hit the new artifact.
 
-Ví dụ gọi health và endpoint nghiệp vụ bằng `curl`:
+Example checking health and business endpoints with `curl`:
 
 ```bash
 curl --fail --silent --show-error \
@@ -293,60 +293,60 @@ curl --fail --silent --show-error \
   https://orders.example.com/api/version
 ```
 
-Lệnh trên kiểm tra endpoint qua hostname công khai; nếu cần xác nhận một node cụ thể trước khi đưa vào pool, hãy dùng hostname/route nội bộ hoặc cơ chế test backend được nền tảng hỗ trợ. Không bypass TLS verification trong smoke test production.
+These commands test endpoints via the public hostname; to validate a specific node before adding it to the pool, use an internal hostname/route or platform-supported backend test mechanism. Never bypass TLS verification in production smoke tests.
 
-Smoke test không thay thế integration test, load test hoặc kiểm tra dữ liệu. Nó chỉ là gate nhanh sau khi instance khởi động và trước khi mở rộng traffic.
+Smoke tests do not replace integration tests, load tests, or data validation. They serve as a fast gate right after startup and before ramping traffic.
 
-## 8. Quan sát sau khi chuyển traffic
+## 8. Observing after traffic shifting
 
-Trong giai đoạn canary hoặc sau khi đưa instance vào pool, theo dõi tối thiểu:
+During canary or after adding an instance to the pool, monitor at minimum:
 
-| Nhóm | Metric/log cần theo dõi | Dấu hiệu cần chú ý |
+| Category | Metrics/logs to watch | Warning signs |
 |---|---|---|
-| Traffic | Request rate theo version/backend, tỷ lệ traffic thực tế | Traffic không vào node mới hoặc lệch weight |
-| HTTP | 4xx/5xx, timeout, reset, retry | 5xx/timeout tăng so với baseline |
-| Latency | p50, p95, p99 theo route | Tail latency tăng dù average ổn định |
-| Tomcat | Context state, busy threads, connection count, request processing time | Thread pool bão hòa, Connector cạn slot |
-| JVM | CPU, heap, GC pause, allocation, thread count | GC kéo dài, heap tăng liên tục, thread tăng bất thường |
-| Dependency | DB pool wait, query latency, HTTP client errors, broker lag | Dependency chậm hoặc pool cạn |
-| Application | Exception, business failure, queue depth, async timeout | Lỗi nghiệp vụ dù health endpoint vẫn xanh |
-| Deployment | Restart count, startup duration, deploy log | Context deploy lỗi hoặc restart lặp lại |
+| Traffic | Request rate by version/backend, actual traffic split | Traffic misses the new node or skews off weight |
+| HTTP | 4xx/5xx, timeouts, resets, retries | Elevated 5xx/timeouts vs. baseline |
+| Latency | p50, p95, p99 per route | Tail latency spikes even if average looks steady |
+| Tomcat | Context state, busy threads, connection count, request processing time | Thread pool saturation, Connector slot exhaustion |
+| JVM | CPU, heap, GC pauses, allocation, thread count | Long GC pauses, climbing heap, abnormal thread growth |
+| Dependencies | DB pool waits, query latency, HTTP client errors, broker lag | Slow dependencies or pool exhaustion |
+| Application | Exceptions, business failures, queue depth, async timeouts | Business failures despite green health endpoints |
+| Deployment | Restart count, startup duration, deploy logs | Context deploy errors or restart loops |
 
-Tomcat JMX và access log cung cấp một phần thông tin; application metrics và tracing bổ sung các chỉ số nghiệp vụ. Hãy gắn build/version ID vào log và metric để so sánh canary với phiên bản ổn định.
+Tomcat JMX and access logs provide part of the picture; application metrics and tracing add business indicators. Tag build/version IDs on logs and metrics to compare canary against the stable build.
 
-Định nghĩa trước cửa sổ quan sát và ngưỡng chấp nhận. Ví dụ, có thể yêu cầu error rate không vượt baseline quá một ngưỡng nhỏ, p95 không tăng quá mức cho phép, không xuất hiện lỗi nghiệp vụ nghiêm trọng và dependency pool còn capacity. Giá trị cụ thể phải dựa trên SLO, lưu lượng và baseline của hệ thống.
+Define observation windows and acceptance thresholds ahead of time—for example, error rate within a small delta of baseline, p95 within limits, zero critical business errors, and sufficient dependency pool headroom. Exact thresholds must match your system's SLOs, traffic, and baselines.
 
-## 9. Tiêu chí dừng rollout và rollback
+## 9. Criteria to halt rollout and roll back
 
-Không đợi đến khi toàn bộ người dùng bị ảnh hưởng mới quyết định rollback. Xác định release gate trước khi triển khai:
+Do not wait until all users are impacted to decide on a rollback. Define release gates prior to deployment:
 
-- Readiness không đạt trong thời gian startup cho phép.
-- Tỷ lệ 5xx, timeout hoặc connection reset vượt ngưỡng trong cửa sổ quan sát.
-- p95/p99 tăng đáng kể và kéo dài.
-- Lỗi nghiệp vụ như đơn hàng không tạo được, thanh toán sai hoặc dữ liệu mất tính nhất quán.
-- Database pool, thread pool, heap hoặc GC vượt ngưỡng an toàn.
-- Canary có lỗi cao hơn rõ rệt so với nhóm baseline.
-- Có dấu hiệu rò rỉ bảo mật hoặc migration dữ liệu sai.
+- Readiness fails within the allowed startup window.
+- 5xx, timeout, or connection reset rates exceed thresholds during the observation window.
+- Sustained significant spike in p95/p99 latency.
+- Business failures such as orders failing to create, incorrect payments, or data inconsistency.
+- Database pool, thread pool, heap, or GC crossing safety limits.
+- Canary exhibits noticeably higher errors than the baseline group.
+- Signs of security leaks or faulty data migrations.
 
-Khi gate thất bại:
+When a gate fails:
 
-1. Dừng tăng traffic hoặc dừng batch rollout tiếp theo.
-2. Đưa instance/version lỗi ra khỏi pool.
-3. Xác định phạm vi: chỉ node mới, toàn bộ version mới hay dependency dùng chung.
-4. Chuyển traffic về version ổn định nếu version đó vẫn tương thích dữ liệu hiện tại.
-5. Xác nhận readiness và smoke test trên version ổn định.
-6. Theo dõi error rate/latency cho đến khi trở về baseline.
-7. Giữ log, metric, artifact, config và deployment ID để điều tra nguyên nhân.
+1. Stop ramping traffic or pause the next rollout batch.
+2. Pull the faulty instance/version out of the pool.
+3. Scope the issue: new node only, entire new version, or shared dependency.
+4. Shift traffic back to the stable version if it remains compatible with current data.
+5. Confirm readiness and smoke tests on the stable version.
+6. Monitor error rates/latency until returning to baseline.
+7. Preserve logs, metrics, artifacts, configs, and deployment IDs for root-cause analysis.
 
-Rollback traffic thường nhanh hơn rollback dữ liệu. Không được giả định chuyển LB về bản cũ sẽ phục hồi schema database đã bị thay đổi phá vỡ tương thích.
+Traffic rollback is usually faster than data rollback. Never assume pointing the LB back to the old version restores a database schema altered by breaking changes.
 
-## 10. Rollback artifact, cấu hình và database
+## 10. Rolling back artifacts, configuration, and databases
 
-### 10.1. Artifact bất biến
+### 10.1. Immutable artifacts
 
-Giữ lại artifact đã phát hành trước đó cùng checksum, build ID và dependency manifest. Không rebuild từ nhánh source hiện tại rồi gọi đó là rollback; artifact cũ đã được xác minh giúp khôi phục đúng binary đã chạy ổn định.
+Retain previously released artifacts alongside checksums, build IDs, and dependency manifests. Never rebuild from the current source branch and call that a rollback; the verified old artifact restores the exact binary known to run stably.
 
-Ví dụ cấu trúc lưu trữ:
+Example storage layout:
 
 ```text
 releases/
@@ -355,41 +355,41 @@ releases/
 └── checksums.sha256
 ```
 
-Giữ một bản ghi cho mỗi release gồm:
+Keep a record for each release containing:
 
-- Artifact version và SHA-256.
-- Cấu hình theo môi trường hoặc version của config bundle.
-- Thời điểm deploy, người/phê duyệt và deployment ID.
-- Database migration đã áp dụng.
-- Feature flag và thay đổi routing liên quan.
+- Artifact version and SHA-256.
+- Environment-specific configuration or config bundle version.
+- Deployment timestamp, approver/operator, and deployment ID.
+- Applied database migrations.
+- Related feature flags and routing changes.
 
-### 10.2. Cấu hình có version
+### 10.2. Versioned configuration
 
-Artifact có thể rollback nhưng cấu hình mới vẫn làm bản cũ lỗi. Lưu cấu hình như một artifact có version, review diff và liên kết cấu hình với release. Khi rollback, khôi phục đồng bộ cặp artifact/config đã biết hoạt động.
+An artifact may roll back cleanly while new configuration still breaks the old build. Store configuration as a versioned artifact, review diffs, and tie configs to releases. On rollback, restore the matching known-good artifact/config pair together.
 
-Không lưu secret trực tiếp trong Git hoặc log. Khi khôi phục config, tham chiếu secret version phù hợp và kiểm tra quyền truy cập. Nếu secret đã bị xoay vòng, bản cũ có thể không còn hợp lệ; cần phối hợp rollback với chính sách credential.
+Never store plaintext secrets in Git or logs. When restoring configuration, reference the right secret version and verify access permissions. If secrets were rotated, the old version may no longer be valid; coordinate rollbacks with credential rotation policies.
 
-### 10.3. Database migration tương thích ngược
+### 10.3. Backward-compatible database migrations
 
-Database thường là phần khó rollback nhất vì dữ liệu có thể đã được ghi bởi phiên bản mới. Dùng chiến lược **expand-and-contract**:
+Databases are usually the hardest part to roll back because data may already have been written by the new build. Use the **expand-and-contract** strategy:
 
-1. Expand: thêm cột/bảng/index mới theo cách phiên bản cũ vẫn chạy được.
-2. Deploy code mới có thể đọc/ghi tương thích với schema cũ và mới trong giai đoạn chuyển tiếp.
-3. Migrate/backfill dữ liệu theo batch có kiểm soát.
-4. Chuyển toàn bộ traffic sang code mới và xác nhận dữ liệu.
-5. Chỉ contract: xóa cột cũ hoặc constraint cũ trong release sau, khi không còn code cũ cần chúng.
+1. Expand: add new columns/tables/indexes in a way the old version still runs with.
+2. Deploy new code that reads/writes compatibly with both old and new schemas during transition.
+3. Migrate/backfill data in controlled batches.
+4. Shift all traffic to the new code and validate data.
+5. Contract only later: drop old columns or constraints in a future release once no old code needs them.
 
-Không chạy migration phá hủy trước khi biết rollback code có còn tương thích hay không. Nếu migration không thể đảo ngược, chuẩn bị backup/restore, replay hoặc forward-fix plan; khôi phục database có thể gây mất các giao dịch đã ghi sau thời điểm backup.
+Never run destructive migrations before confirming whether a code rollback remains compatible. If a migration is irreversible, prepare backup/restore, replay, or forward-fix plans; database restores may lose transactions committed after the backup point.
 
-### 10.4. Session và message compatibility
+### 10.4. Session and message compatibility
 
-Hai phiên bản cùng chạy có thể đọc session hoặc message được tạo bởi phiên bản kia. Giữ schema serialization và message contract tương thích trong cửa sổ rollout/rollback. Tránh đổi tên class session, xóa field hoặc đổi format message theo cách bản cũ không đọc được.
+Coexisting versions may read sessions or messages produced by the other version. Keep serialization schemas and message contracts compatible during rollout/rollback windows. Avoid renaming session classes, removing fields, or changing message formats in ways the old version cannot parse.
 
-Với message broker, kiểm soát consumer version, retry và dead-letter queue. Khi rollback consumer, xác nhận message đã xử lý dở không bị mất hoặc xử lý lặp.
+For message brokers, manage consumer versions, retries, and dead-letter queues. When rolling back consumers, confirm in-flight messages are neither lost nor duplicated.
 
-## 11. Ví dụ quy trình blue-green trên Tomcat
+## 11. Example blue-green workflow on Tomcat
 
-Giả sử có hai pool Tomcat độc lập:
+Suppose you have two independent Tomcat pools:
 
 ```text
 Blue pool (v1):  tomcat-blue-1, tomcat-blue-2
@@ -397,109 +397,109 @@ Green pool (v2): tomcat-green-1, tomcat-green-2
 Public route:    orders.example.com -> load balancer
 ```
 
-Quy trình:
+Workflow:
 
-1. Xác nhận Blue đang healthy và lưu artifact/config version hiện tại.
-2. Deploy WAR v2 lên Green với `CATALINA_BASE` và cấu hình riêng.
-3. Chờ Context deploy thành công, startup check và readiness check đạt.
-4. Chạy smoke test trực tiếp trên Green, gồm health, version endpoint và đường đi database cần thiết.
-5. Chuyển một phần nhỏ traffic sang Green hoặc dùng route nội bộ để kiểm chứng.
-6. So sánh error rate, latency, business metrics và dependency metrics giữa Green và Blue.
-7. Nếu đạt gate, chuyển phần traffic còn lại sang Green.
-8. Đặt Blue ở trạng thái draining, chờ request và connection dài hoàn tất.
-9. Giữ Blue trong thời gian rollback đã định trước; sau đó mới dừng hoặc giải phóng tài nguyên.
+1. Confirm Blue is healthy and record its current artifact/config version.
+2. Deploy WAR v2 onto Green with its own `CATALINA_BASE` and configuration.
+3. Wait for Context deploy success, startup checks, and readiness checks to pass.
+4. Run smoke tests directly against Green, covering health, version endpoint, and critical database paths.
+5. Shift a small slice of traffic to Green or verify via an internal route.
+6. Compare error rates, latency, business metrics, and dependency metrics between Green and Blue.
+7. If gates pass, shift remaining traffic to Green.
+8. Put Blue in draining state and wait for in-flight requests and long connections to finish.
+9. Retain Blue for the defined rollback window before stopping or releasing resources.
 
-Nếu Green lỗi ở bước 5–7, disable Green trong LB và chuyển traffic về Blue. Nếu Green đã ghi dữ liệu theo schema mới, xác nhận Blue đọc được dữ liệu đó trước khi chuyển traffic. Không dừng Blue trước khi hoàn tất cửa sổ quan sát và rollback.
+If Green fails in steps 5–7, disable Green in the LB and shift traffic back to Blue. If Green already wrote data under a new schema, confirm Blue can read that data before shifting traffic back. Do not shut down Blue before completing the observation and rollback window.
 
-## 12. Ví dụ rolling deployment
+## 12. Example rolling deployment
 
-Với ba Tomcat node A, B và C:
+With three Tomcat nodes A, B, and C:
 
-| Bước | Node A | Node B | Node C | Traffic |
+| Step | Node A | Node B | Node C | Traffic |
 |---|---|---|---|---|
-| Ban đầu | v1 Ready | v1 Ready | v1 Ready | A/B/C |
+| Initial | v1 Ready | v1 Ready | v1 Ready | A/B/C |
 | 1 | Draining | v1 Ready | v1 Ready | B/C |
 | 2 | Deploy v2, Not ready | v1 Ready | v1 Ready | B/C |
-| 3 | v2 Ready | v1 Ready | v1 Ready | A/B/C (có thể canary A) |
+| 3 | v2 Ready | v1 Ready | v1 Ready | A/B/C (optionally canary A) |
 | 4 | v2 Ready | Draining | v1 Ready | A/C |
 | 5 | v2 Ready | Deploy v2, Not ready | v1 Ready | A/C |
 | 6 | v2 Ready | v2 Ready | v1 Ready | A/B/C |
-| 7 | v2 Ready | v2 Ready | Draining rồi v2 | A/B rồi A/B/C |
+| 7 | v2 Ready | v2 Ready | Draining then v2 | A/B then A/B/C |
 
-Ở mỗi bước, chỉ chuyển sang node kế tiếp khi node vừa deploy đã đạt readiness, smoke test và release gate. Nếu A v2 lỗi, dừng rollout, loại A khỏi pool và đưa A về artifact/config v1 tương thích; giữ B/C tiếp tục phục vụ.
+At each step, proceed to the next node only once the newly deployed node passes readiness, smoke tests, and release gates. If A v2 fails, halt rollout, remove A from the pool, and restore A to the compatible v1 artifact/config while keeping B/C serving.
 
-## 13. Tự động hóa health check và release gate
+## 13. Automating health checks and release gates
 
-Một pipeline triển khai có thể chia thành các stage:
+A deployment pipeline can be divided into stages:
 
 ```mermaid
 flowchart TD
-    A[Build và lưu artifact bất biến] --> B[Deploy lên node/pool mới]
-    B --> C[Chờ startup check]
+    A[Build and store immutable artifact] --> B[Deploy to new node/pool]
+    B --> C[Wait for startup check]
     C --> D{Startup pass?}
-    D -->|No| X[Stop rollout và điều tra]
+    D -->|No| X[Stop rollout and investigate]
     D -->|Yes| E[Readiness check]
     E --> F{Ready?}
     F -->|No| X
     F -->|Yes| G[Smoke test]
     G --> H{Smoke test pass?}
     H -->|No| X
-    H -->|Yes| I[Canary / shift một phần traffic]
-    I --> J[Quan sát error, latency và business metrics]
+    H -->|Yes| I[Canary / shift partial traffic]
+    I --> J[Observe errors, latency, and business metrics]
     J --> K{Release gate pass?}
-    K -->|No| R[Remove new backend và rollback traffic]
-    K -->|Yes| L[Shift phần traffic còn lại]
-    L --> M[Drain version cũ]
-    M --> N[Hoàn tất rollout]
+    K -->|No| R[Remove new backend and roll back traffic]
+    K -->|Yes| L[Shift remaining traffic]
+    L --> M[Drain old version]
+    M --> N[Complete rollout]
 ```
 
-Pipeline nên dừng tự động khi startup/readiness/smoke test thất bại. Trong giai đoạn canary, có thể yêu cầu một cửa sổ quan sát tối thiểu và số lượng request đủ lớn trước khi tăng weight. Tránh quyết định dựa trên vài request đầu tiên hoặc thời gian quan sát quá ngắn.
+Pipelines should halt automatically when startup/readiness/smoke tests fail. During canarying, require a minimum observation window and sufficient request volume before raising weights. Avoid making decisions from the first few requests or overly brief observation windows.
 
-## 14. Các lỗi triển khai thường gặp
+## 14. Common deployment issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Tomcat chạy nhưng LB không đưa node vào pool | Readiness endpoint sai path, status không phải 2xx hoặc network policy chặn probe | Gọi endpoint từ đúng network của LB; kiểm tra access log và probe config |
-| Node được đưa vào pool quá sớm | Chỉ kiểm tra TCP port hoặc process, chưa chờ ứng dụng warm-up | Dùng startup/readiness gate gắn với trạng thái ứng dụng |
-| Tất cả node đồng loạt bị đánh dấu unhealthy | Readiness phụ thuộc một database/shared service đang lỗi | Phân biệt readiness và liveness; xem dependency dùng chung và failure policy |
-| Request lỗi khi deploy | Dừng Tomcat trước khi LB drain hoàn tất | Disable backend trước, chờ active request và kết nối dài |
-| Người dùng mất session sau chuyển node | Session chỉ lưu trong memory cục bộ hoặc sticky routing thay đổi | Thiết kế session replication/shared store hoặc drain theo session |
-| WebSocket bị ngắt trong rollout | LB/Tomcat đóng connection dài | Thiết kế reconnect/backoff, drain window và khôi phục state |
-| Canary có vẻ tốt nhưng production lỗi sau full rollout | Traffic nhỏ chưa đủ đại diện hoặc metric bị gộp | Tăng dần traffic, phân tích theo route/cohort/version và theo dõi business metric |
-| Rollback code nhưng lỗi database vẫn còn | Migration phá vỡ tương thích ngược | Expand-and-contract, forward-fix hoặc restore theo kế hoạch dữ liệu |
-| Node mới có 5xx nhưng health endpoint vẫn xanh | Health check chỉ xác nhận process, không kiểm tra chức năng nghiệp vụ thiết yếu | Thêm smoke test và application metrics; giữ liveness nhẹ |
-| Traffic không về node cũ sau rollback | Connection pool, DNS/cache hoặc routing state chưa cập nhật | Kiểm tra LB config, backend connection reuse và traffic theo node |
+| Tomcat runs yet LB keeps node out of pool | Wrong readiness endpoint path, non-2xx status, or network policy blocking probe | Call endpoint from LB network; inspect access logs and probe config |
+| Node added to pool too early | Checking only TCP port or process without waiting for app warm-up | Tie startup/readiness gates to application state |
+| All nodes marked unhealthy simultaneously | Readiness depends on a failing shared database/service | Separate readiness from liveness; review shared dependencies and failure policies |
+| Requests fail during deployment | Tomcat stopped before LB finished draining | Disable backend first; wait for active requests and long connections |
+| Users lose sessions after node switch | Sessions stored in local memory only or sticky routing changed | Design session replication/shared store or session-aware draining |
+| WebSockets disconnect during rollout | LB/Tomcat closed long connections | Implement reconnect/backoff, drain windows, and state recovery |
+| Canary looks fine yet production fails at full rollout | Small traffic slice unrepresentative or aggregated metrics hid issues | Ramp traffic gradually; break down by route/cohort/version and watch business metrics |
+| Code rolled back yet DB errors persist | Migration broke backward compatibility | Use expand-and-contract, forward-fix, or restore per data plan |
+| New node serves 5xx while health endpoint stays green | Health check verifies process only, not critical business functions | Add smoke tests and app metrics; keep liveness lightweight |
+| Traffic stays off old node after rollback | Connection pools, DNS/cache, or routing state stale | Check LB config, backend connection reuse, and per-node traffic |
 
-## 15. Checklist trước, trong và sau phát hành
+## 15. Pre-, during-, and post-release checklist
 
-### Trước phát hành
+### Before release
 
-- [ ] Artifact và config có version, checksum và bản ổn định trước đó.
-- [ ] Database migration tương thích với cả version hiện tại và version mới trong cửa sổ rollout.
-- [ ] Startup, readiness và liveness có mục đích riêng.
-- [ ] Health endpoint không lộ secret hoặc chi tiết nội bộ.
-- [ ] Smoke test và release gate đã được định nghĩa.
-- [ ] LB hỗ trợ disable/weight/drain phù hợp với HTTP/2, WebSocket và session.
-- [ ] Có đủ capacity khi một hoặc nhiều node đang drain.
+- [ ] Artifacts and configs have versions, checksums, and a prior stable build.
+- [ ] Database migrations are compatible with both current and new versions during the rollout window.
+- [ ] Startup, readiness, and liveness serve distinct purposes.
+- [ ] Health endpoints leak no secrets or internal details.
+- [ ] Smoke tests and release gates are defined.
+- [ ] LB supports disabling/weighting/draining cleanly for HTTP/2, WebSockets, and sessions.
+- [ ] Sufficient capacity exists while one or more nodes drain.
 
-### Trong phát hành
+### During release
 
-- [ ] Chỉ đưa node mới vào pool sau readiness và smoke test.
-- [ ] Chuyển traffic theo từng batch hoặc weight đã định.
-- [ ] Theo dõi metric theo build/version và từng backend.
-- [ ] Dừng rollout khi gate thất bại.
-- [ ] Drain node cũ trước khi dừng Tomcat hoặc thay WAR.
-- [ ] Theo dõi request async, session, WebSocket và kết nối dài.
+- [ ] Add new nodes to the pool only after readiness and smoke tests.
+- [ ] Shift traffic in predefined batches or weights.
+- [ ] Monitor metrics per build/version and per backend.
+- [ ] Halt rollout when gates fail.
+- [ ] Drain old nodes before stopping Tomcat or swapping WARs.
+- [ ] Monitor async requests, sessions, WebSockets, and long-lived connections.
 
-### Sau phát hành
+### After release
 
-- [ ] Error rate, latency và business metrics ổn định trong cửa sổ quan sát.
-- [ ] Không còn request hoặc connection cần giữ trên node đã drain.
-- [ ] Artifact/config trước đó vẫn sẵn sàng cho rollback theo thời hạn quy định.
-- [ ] Migration dữ liệu và feature flag ở trạng thái đã ghi nhận.
-- [ ] Deployment record có version, thời điểm, kết quả và người thực hiện.
-- [ ] Có post-deployment review nếu release gate từng cảnh báo hoặc rollback.
+- [ ] Error rate, latency, and business metrics remain stable through the observation window.
+- [ ] No retained requests or connections remain on drained nodes.
+- [ ] Prior artifact/config stays ready for rollback for the required retention window.
+- [ ] Data migrations and feature flags are in their documented state.
+- [ ] Deployment record logs version, timestamp, outcome, and operator.
+- [ ] Conduct a post-deployment review if release gates triggered alerts or rollbacks.
 
-## Kết luận
+## Conclusion
 
-Triển khai Tomcat an toàn cần phối hợp health check, load balancer và quy trình rollback. Startup xác nhận ứng dụng đã khởi tạo, readiness quyết định instance có nhận traffic hay không, còn liveness giúp phát hiện process không thể tiếp tục hoạt động. Khi chuyển traffic, hãy đưa node mới vào pool sau smoke test, drain node cũ trước khi dừng và theo dõi metric theo version. Rollback phải xem xét đồng thời artifact, cấu hình, session, message và database schema; chuyển traffic về code cũ chỉ an toàn khi dữ liệu vẫn tương thích. Những bước này giúp rolling, blue-green và canary deployment có thể kiểm soát, quan sát và khôi phục khi có sự cố.
+Safe Tomcat deployment coordinates health checks, load balancers, and rollback procedures. Startup confirms the application finished initializing, readiness determines whether an instance can accept traffic, and liveness detects a process unable to keep running. When shifting traffic, add new nodes after smoke tests, drain old nodes before stopping, and monitor metrics by version. Rollbacks must consider artifacts, configuration, sessions, messages, and database schemas together; shifting traffic back to old code is safe only when data remains compatible. These practices keep rolling, blue-green, and canary deployments controllable, observable, and recoverable when incidents occur.

@@ -1,40 +1,40 @@
-# Kiểm thử dữ liệu sai, độ dài vượt giới hạn và trạng thái giao thức sai
+# Testing Malformed Data, Oversized Lengths, and Invalid Protocol States
 
-Trong một ứng dụng Netty, dữ liệu đi qua pipeline trước khi tới logic nghiệp vụ. Một frame có thể bị chia thành nhiều lần đọc TCP, nhiều frame có thể đến trong cùng một lần đọc, và peer từ xa có thể gửi dữ liệu thiếu, sai định dạng hoặc cố ý khai báo độ dài bất thường. Handler cũng có thể nhận một thông điệp hợp lệ về cú pháp nhưng không hợp lệ tại thời điểm hiện tại của phiên, chẳng hạn gửi dữ liệu trước khi xác thực.
+In a Netty application, incoming data passes through the pipeline before reaching business logic. A frame can be split across multiple TCP reads, multiple frames can arrive in a single read, and a remote peer can send truncated data, malformed data, or intentionally abnormal length declarations. A handler may also receive a syntactically valid message that is invalid at the current point in the session—such as sending data before authentication.
 
-Bài học này tập trung vào cách kiểm thử ba nhóm lỗi đó ở ranh giới decoder và handler: dữ liệu sai, độ dài vượt giới hạn và chuyển trạng thái giao thức không hợp lệ. Các ví dụ dùng Java, Netty và JUnit 5. Những kiểu như **ProtocolMessage** và **MessageType** là kiểu dữ liệu của ứng dụng minh họa; hãy thay bằng kiểu thực tế của protocol đang xây dựng.
+This lesson focuses on testing those three error categories at the decoder and handler boundaries: malformed data, oversized lengths, and invalid protocol state transitions. The examples use Java, Netty, and JUnit 5. Types such as **ProtocolMessage** and **MessageType** are illustrative application types; replace them with the actual types of the protocol you are building.
 
-## 1. Mục tiêu và nguyên tắc kiểm thử
+## 1. Testing objectives and principles
 
-Một bộ kiểm thử tốt cần chứng minh được các hành vi sau:
+A good test suite must prove the following behaviors:
 
-- Dữ liệu không đúng định dạng bị từ chối một cách xác định; decoder không tạo ra thông điệp nghiệp vụ từ một frame lỗi.
-- Độ dài được kiểm tra trước khi cấp phát bộ nhớ, sao chép payload hoặc chuyển kiểu số có thể gây tràn.
-- Frame chưa đầy đủ được giữ lại để ghép với dữ liệu đến sau trên TCP; khi kết nối kết thúc mà frame vẫn thiếu, ứng dụng nhận diện đó là dữ liệu bị cắt cụt.
-- Thông điệp đúng cú pháp nhưng sai thứ tự bị từ chối theo máy trạng thái của phiên.
-- Lỗi không làm rò rỉ **ByteBuf**, không để channel ở trạng thái nửa hợp lệ và không khiến EventLoop bị chặn.
-- Các thông điệp hợp lệ ngay tại biên giới vẫn được xử lý đúng, tránh việc kiểm tra quá chặt làm loại bỏ dữ liệu hợp lệ.
+- Malformed data is rejected deterministically; the decoder never produces a business message from an invalid frame.
+- Lengths are validated before allocating memory, copying payloads, or casting numbers in ways that could overflow.
+- Incomplete frames are retained to be joined with subsequent TCP reads; when the connection closes with a frame still incomplete, the application identifies it as truncated data.
+- Syntactically valid messages sent out of order are rejected according to the session state machine.
+- Errors do not leak **ByteBuf** instances, leave the channel in a half-valid state, or block the EventLoop.
+- Valid messages right at boundary limits are still processed properly, avoiding overly strict checks that discard valid data.
 
-Trước khi viết test, hãy xác định hợp đồng của protocol: cấu trúc header, cách biểu diễn độ dài, kích thước tối đa, các loại thông điệp, trạng thái nào được phép gửi từng loại và chính sách khi phát hiện lỗi. Test phải kiểm tra hợp đồng đã chọn, không tự đặt ra hành vi tùy ý trong từng test.
+Before writing tests, establish the protocol contract: header structure, length representation, maximum sizes, message types, which states permit each message type, and the error-handling policy. Tests must verify the chosen contract rather than inventing arbitrary expectations per test.
 
-## 2. Phân loại đầu vào lỗi và kết quả mong đợi
+## 2. Classifying invalid inputs and expected outcomes
 
-| Nhóm lỗi | Ví dụ | Hành vi cần kiểm tra |
+| Error category | Example | Behavior to verify |
 |---|---|---|
-| Header không hợp lệ | Thiếu byte header, magic number sai, version không hỗ trợ | Không phát ra message; báo lỗi hoặc đóng channel theo chính sách |
-| Độ dài sai | Độ dài âm nếu trường là số có dấu, độ dài lớn hơn giới hạn, giá trị gây tràn khi cộng header | Từ chối trước khi cấp phát hoặc đọc payload |
-| Frame không đầy đủ | Header khai báo 100 byte nhưng peer chỉ gửi 20 byte rồi đóng kết nối | Không phát ra frame hoàn chỉnh; nhận diện frame bị cắt cụt khi kết thúc stream |
-| Payload sai | Enum không tồn tại, chuỗi UTF-8 không hợp lệ, trường bắt buộc bị thiếu, checksum sai | Không chuyển dữ liệu lỗi sang tầng nghiệp vụ |
-| Trạng thái sai | Gửi DATA trước AUTH, AUTH lặp lại, gửi message sau CLOSE | Từ chối chuyển trạng thái và áp dụng chính sách đóng hoặc từ chối message |
-| Kích thước nghiệp vụ vượt mức | Frame nằm trong giới hạn transport nhưng trường tên, danh sách hoặc metadata quá lớn | Từ chối theo giới hạn riêng của trường nghiệp vụ |
+| Invalid header | Missing header bytes, wrong magic number, unsupported version | Emit no message; report error or close channel per policy |
+| Invalid length | Negative length for signed field, length above limit, overflow when adding header | Reject before allocating or reading payload |
+| Incomplete frame | Header declares 100 bytes, but peer sends 20 bytes and closes | Do not emit a complete frame; detect truncated frame at stream end |
+| Invalid payload | Unknown enum, invalid UTF-8 string, missing required field, bad checksum | Do not pass corrupted data to the business layer |
+| Invalid state | Sending DATA before AUTH, duplicate AUTH, message after CLOSE | Reject transition and apply close or message-rejection policy |
+| Excessive business size | Frame within transport limit, but username, list, or metadata field is too large | Reject according to field-specific business limits |
 
-Cần tách giới hạn của frame khỏi giới hạn của từng trường. Ví dụ, frame tối đa 64 KiB không có nghĩa một trường tên người dùng được phép dài 64 KiB. Mỗi trường có thể cần giới hạn nhỏ hơn theo mục đích sử dụng.
+Separate frame limits from per-field limits. For example, a 64 KiB maximum frame does not mean a username field is allowed to be 64 KiB long. Each field may need a smaller limit suited to its purpose.
 
-## 3. Kiểm tra độ dài an toàn trong decoder
+## 3. Safe length validation in decoders
 
-### 3.1. Kiểm tra trước khi cấp phát
+### 3.1. Validate before allocating
 
-Giả sử protocol TCP dùng header 4 byte không dấu, biểu diễn số byte payload. Decoder phải kiểm tra đủ header, đọc độ dài, so sánh với giới hạn rồi mới chuyển độ dài sang **int** hoặc lấy payload.
+Suppose a TCP protocol uses an unsigned 4-byte header representing the payload byte count. The decoder must check for enough header bytes, read the length, compare it against the limit, and only then cast the length to **int** or slice the payload.
 
 ~~~java
 final class StrictFrameDecoder extends ByteToMessageDecoder {
@@ -71,7 +71,7 @@ final class StrictFrameDecoder extends ByteToMessageDecoder {
             return;
         }
 
-        // Chỉ ép kiểu sau khi đã chứng minh giá trị nằm trong giới hạn int.
+        // Only cast after proving the value fits within int limits.
         out.add(in.readRetainedSlice((int) payloadLength));
     }
 
@@ -81,7 +81,7 @@ final class StrictFrameDecoder extends ByteToMessageDecoder {
             ByteBuf in,
             List<Object> out) {
 
-        // Khi stream kết thúc, giải mã hết frame đầy đủ còn lại.
+        // When the stream ends, decode any remaining complete frames.
         while (in.isReadable()) {
             int readerIndexBeforeDecode = in.readerIndex();
             decode(ctx, in, out);
@@ -91,7 +91,7 @@ final class StrictFrameDecoder extends ByteToMessageDecoder {
             }
         }
 
-        // Còn byte chưa tiêu thụ nghĩa là header hoặc payload cuối stream bị thiếu.
+        // Unconsumed bytes indicate a truncated header or payload at EOF.
         if (in.isReadable()) {
             throw new CorruptedFrameException("Connection ended with an incomplete frame");
         }
@@ -99,20 +99,20 @@ final class StrictFrameDecoder extends ByteToMessageDecoder {
 }
 ~~~
 
-Ví dụ trên giả định trường độ dài là số nguyên 32 bit không dấu và giới hạn payload không vượt **Integer.MAX_VALUE**. Nếu protocol quy định trường có dấu, hãy đọc bằng **readInt()** và từ chối giá trị âm. Nếu protocol dùng độ dài 64 bit, cần kiểm tra giới hạn trên kiểu **long** trước mọi phép cộng, cấp phát hoặc chuyển kiểu.
+The example assumes a 32-bit unsigned length field and a payload limit not exceeding **Integer.MAX_VALUE**. If the protocol specifies a signed field, read with **readInt()** and reject negative values. If the protocol uses a 64-bit length, check limits on **long** before any addition, allocation, or cast.
 
-Không nên viết kiểu xử lý sau:
+Avoid writing code like:
 
 ~~~java
 int length = in.readInt();
 ByteBuf payload = ctx.alloc().buffer(length);
 ~~~
 
-Đoạn mã này cấp phát trước khi xác thực độ dài. Giá trị âm có thể gây lỗi cấp phát; giá trị rất lớn có thể tiêu thụ bộ nhớ ngoài dự kiến. Các phép tính như **headerLength + payloadLength** cũng phải được kiểm tra tràn số trước khi dùng làm kích thước frame.
+This snippet allocates before validating the length. Negative values can cause allocation failures; huge values can consume unexpected amounts of memory. Calculations such as **headerLength + payloadLength** must also be checked for overflow before being used as a frame size.
 
-### 3.2. Có thể dùng decoder có sẵn của Netty
+### 3.2. Using Netty's built-in decoder
 
-Với protocol có length field tiêu chuẩn, **LengthFieldBasedFrameDecoder** thường phù hợp hơn decoder tự viết. Ví dụ, nếu trường 4 byte ở offset 0 biểu diễn số byte payload và payload tối đa là 1.024 byte:
+For protocols with standard length fields, **LengthFieldBasedFrameDecoder** is often more appropriate than a custom decoder. For example, if a 4-byte field at offset 0 represents the payload byte count and maximum payload is 1,024 bytes:
 
 ~~~java
 int maxPayloadLength = 1024;
@@ -128,15 +128,15 @@ pipeline.addLast(new LengthFieldBasedFrameDecoder(
 ));
 ~~~
 
-**maxFrameLength** tính cả header. Tham số cuối **true** yêu cầu decoder báo lỗi sớm khi phát hiện frame vượt giới hạn. Decoder có sẵn giải quyết việc tách frame theo độ dài; ứng dụng vẫn phải kiểm tra giá trị trường, encoding, quyền truy cập và trạng thái protocol ở các handler tiếp theo.
+**maxFrameLength** includes the header. Passing **true** as the last argument instructs the decoder to fail fast as soon as it detects a frame exceeding the limit. Built-in decoders handle length-based framing; the application must still validate field values, encodings, permissions, and protocol state in downstream handlers.
 
-**ByteToMessageDecoder** giữ buffer tích lũy riêng cho mỗi channel, vì vậy không đánh dấu lớp decoder này là **@Sharable** và không dùng chung một instance cho nhiều channel.
+**ByteToMessageDecoder** maintains per-channel cumulation buffers, so never annotate such decoder classes as **@Sharable** and never share one instance across multiple channels.
 
-## 4. Kiểm thử decoder bằng EmbeddedChannel
+## 4. Testing decoders with EmbeddedChannel
 
-**EmbeddedChannel** cho phép chạy pipeline trong bộ nhớ mà không cần mở socket. Đây là cách phù hợp để kiểm tra decoder, encoder và handler theo từng thông điệp. Test vẫn đi qua cơ chế gọi handler của Netty nên có thể quan sát message được phát ra, exception và trạng thái channel.
+**EmbeddedChannel** lets you run a pipeline in memory without opening sockets. It is the right approach for testing decoders, encoders, and handlers message by message. Tests still traverse Netty's handler invocation mechanism, allowing observation of emitted messages, exceptions, and channel state.
 
-### 4.1. Tạo decoder và giải phóng tài nguyên
+### 4.1. Creating the decoder and releasing resources
 
 ~~~java
 class StrictFrameDecoderTest {
@@ -162,13 +162,13 @@ class StrictFrameDecoderTest {
 }
 ~~~
 
-Test này chứng minh decoder từ chối độ dài vượt giới hạn ngay khi đọc header. Nó không cần gửi payload lớn; việc chỉ gửi header đã đủ để xác nhận decoder không đợi hoặc cấp phát theo độ dài không hợp lệ.
+This test proves that the decoder rejects an oversized length immediately upon reading the header. It does not need to send a huge payload; sending only the header is enough to verify the decoder does not wait or allocate based on an invalid length.
 
-Nếu trường độ dài được định nghĩa là số có dấu, bổ sung test cho giá trị âm. Nếu trường là số không dấu, kiểm tra các giá trị lớn nhất mà protocol có thể biểu diễn và bảo đảm chúng bị từ chối trước khi chuyển sang **int**.
+If the length field is signed, add tests for negative values. If the field is unsigned, test the maximum representable values in the protocol and ensure they are rejected before casting to **int**.
 
-### 4.2. Kiểm tra frame bị chia qua nhiều lần đọc
+### 4.2. Testing frames split across multiple reads
 
-TCP là byte stream, không bảo toàn ranh giới message. Một lần đọc có thể chỉ chứa một phần header hoặc payload. Decoder phải giữ lại dữ liệu chưa đủ và tiếp tục khi byte tiếp theo đến.
+TCP is a byte stream and does not preserve message boundaries. A single read may contain only part of a header or payload. The decoder must retain incomplete data and resume when subsequent bytes arrive.
 
 ~~~java
 @Test
@@ -177,7 +177,7 @@ void waitsForRemainingPayloadBeforeEmittingFrame() {
             new EmbeddedChannel(new StrictFrameDecoder(1024));
 
     try {
-        // Header khai báo payload dài 3 byte, nhưng lần đọc đầu chỉ có 1 byte.
+        // Header declares a 3-byte payload, but the first read only has 1 byte.
         boolean firstProducedMessage = channel.writeInbound(
                 Unpooled.buffer()
                         .writeInt(3)
@@ -187,7 +187,7 @@ void waitsForRemainingPayloadBeforeEmittingFrame() {
         assertFalse(firstProducedMessage);
         assertNull(channel.readInbound());
 
-        // Hai byte còn lại hoàn tất frame.
+        // The remaining two bytes complete the frame.
         boolean secondProducedMessage = channel.writeInbound(
                 Unpooled.wrappedBuffer(new byte[] {0x62, 0x63})
         );
@@ -206,53 +206,53 @@ void waitsForRemainingPayloadBeforeEmittingFrame() {
 }
 ~~~
 
-Test xác nhận hai điều: decoder không phát message khi payload chưa đầy đủ và phát đúng payload sau khi nhận đủ byte. Có thể mở rộng test bằng cách chia header thành từng byte, chia payload ở nhiều vị trí khác nhau hoặc gửi nhiều frame liên tiếp trong một lần ghi.
+The test verifies two facts: the decoder emits no message when the payload is incomplete, and emits the exact payload once enough bytes arrive. You can extend tests by splitting the header byte-by-byte, splitting the payload at multiple offsets, or sending multiple consecutive frames in a single write.
 
-### 4.3. Kiểm tra nhiều frame trong cùng một lần đọc
+### 4.3. Testing multiple frames in a single read
 
-Một lần đọc TCP cũng có thể chứa nhiều frame nối tiếp. Gửi hai frame đã mã hóa vào cùng một **ByteBuf**, sau đó xác nhận decoder phát ra hai message theo đúng thứ tự. Test này phát hiện decoder chỉ xử lý một frame rồi bỏ sót phần còn lại hoặc xử lý sai reader index.
+A single TCP read can also contain multiple consecutive frames. Feed two encoded frames in the same **ByteBuf**, then verify the decoder emits two messages in the right order. This test catches decoders that process only one frame and drop the rest or mishandle reader indices.
 
-### 4.4. Kiểm tra frame bị cắt cụt khi kết nối kết thúc
+### 4.4. Testing truncated frames on connection close
 
-Một frame chưa đầy đủ trong lúc kết nối còn hoạt động là tình huống bình thường; nó có thể được hoàn tất ở lần đọc sau. Nhưng nếu channel đóng mà header hoặc payload vẫn thiếu, dữ liệu đó là frame bị cắt cụt.
+An incomplete frame while the connection is open is normal; it can be completed in a later read. However, if the channel closes while the header or payload is still incomplete, that data is a truncated frame.
 
-Phần **decodeLast** trong ví dụ decoder chủ động từ chối byte còn lại khi stream kết thúc. Hãy kiểm tra tình huống này bằng cách ghi một frame chưa hoàn chỉnh rồi đóng channel, đồng thời xác nhận pipeline phát lỗi theo chính sách đã chọn. Khi test **finish()** có exception, vẫn cần bảo đảm các message và buffer còn trong channel được giải phóng.
+The **decodeLast** method in the decoder example actively rejects remaining bytes when the stream ends. Test this scenario by writing a partial frame and then closing the channel, verifying that the pipeline reports an error per the chosen policy. When testing exceptions during **finish()**, still ensure messages and buffers remaining in the channel are released.
 
-## 5. Kiểm tra payload và trường dữ liệu sai
+## 5. Testing malformed payloads and fields
 
-Sau khi decoder xác định ranh giới frame, handler hoặc codec cấp cao hơn cần xác thực nội dung. Những kiểm tra thường gặp gồm:
+After the decoder identifies frame boundaries, higher-level handlers or codecs must validate content. Common checks include:
 
-- Kiểu message có thuộc tập giá trị được protocol hỗ trợ hay không.
-- Version, magic number, reserved bits và flags có đúng quy định hay không.
-- Trường bắt buộc có hiện diện; trường tùy chọn có tuân thủ giới hạn hay không.
-- Giá trị số có nằm trong miền hợp lệ; phép tính tổng, nhân hoặc chuyển kiểu có bị tràn hay không.
-- Chuỗi có encoding hợp lệ và độ dài được tính theo byte hay ký tự đúng với đặc tả hay không.
-- Checksum hoặc chữ ký có hợp lệ nếu protocol yêu cầu hay không.
+- Whether the message type belongs to the set of protocol-supported values.
+- Whether the version, magic number, reserved bits, and flags follow the specification.
+- Whether required fields are present and optional fields obey limits.
+- Whether numeric values are in valid ranges and sums, products, or casts avoid overflow.
+- Whether strings have valid encoding and lengths are measured in bytes or characters per specification.
+- Whether checksums or signatures are valid if required by the protocol.
 
-Đối với UTF-8, **new String(bytes, StandardCharsets.UTF_8)** có thể thay thế chuỗi byte sai bằng ký tự thay thế. Nếu protocol yêu cầu từ chối UTF-8 không hợp lệ, hãy dùng **CharsetDecoder** với **CodingErrorAction.REPORT**, rồi viết test cho chuỗi bị thiếu continuation byte, continuation byte sai và chuỗi vượt giới hạn byte.
+For UTF-8, **new String(bytes, StandardCharsets.UTF_8)** may substitute malformed byte sequences with replacement characters. If the protocol requires rejecting invalid UTF-8, use **CharsetDecoder** with **CodingErrorAction.REPORT**, and write tests for missing continuation bytes, invalid continuation bytes, and overlong sequences.
 
-Một test payload lỗi nên kiểm tra cả kết quả lẫn tác động: không có message nghiệp vụ nào được phát ra, trạng thái phiên không bị thay đổi, channel được đóng hoặc message bị từ chối theo đúng hợp đồng. Tránh chỉ kiểm tra rằng một exception xuất hiện; một lỗi có thể đã được bắt và ghi log trong pipeline nhưng message sai vẫn tiếp tục tới handler sau.
+A malformed-payload test should verify both outcomes and side effects: no business message is emitted, session state is unchanged, and the channel is closed or the message rejected per contract. Avoid asserting only that an exception occurred; an exception might be caught and logged in the pipeline while the invalid message still propagates to a downstream handler.
 
-## 6. Kiểm thử trạng thái giao thức
+## 6. Testing protocol state
 
-### 6.1. Mô tả máy trạng thái trước khi viết test
+### 6.1. Defining the state machine before writing tests
 
-Ví dụ protocol có handshake xác thực trước khi trao đổi dữ liệu:
+Example protocol requiring an authentication handshake before exchanging data:
 
-| Trạng thái hiện tại | Message nhận được | Kết quả |
+| Current state | Message received | Outcome |
 |---|---|---|
-| WAIT_AUTH | AUTH hợp lệ | Chuyển sang READY |
-| WAIT_AUTH | DATA hoặc CLOSE không được phép | Từ chối và đóng channel |
-| READY | DATA hợp lệ | Xử lý dữ liệu, giữ trạng thái READY |
-| READY | AUTH lặp lại | Từ chối theo protocol |
-| READY | CLOSE hợp lệ | Đóng channel |
-| READY | Message không được hỗ trợ | Từ chối theo protocol |
+| WAIT_AUTH | Valid AUTH | Transition to READY |
+| WAIT_AUTH | Disallowed DATA or CLOSE | Reject and close channel |
+| READY | Valid DATA | Process data, remain in READY |
+| READY | Duplicate AUTH | Reject per protocol |
+| READY | Valid CLOSE | Close channel |
+| READY | Unsupported message | Reject per protocol |
 
-Bảng này là hợp đồng cho test. Với protocol thực tế, hãy bổ sung các trạng thái như HANDSHAKING, AUTHENTICATING, CLOSING hoặc FAILED nếu chúng có ý nghĩa riêng. Mỗi chuyển trạng thái cần xác định message đầu vào, điều kiện hợp lệ, trạng thái mới và hành vi khi thất bại.
+This table serves as the contract for testing. For a real protocol, add states like HANDSHAKING, AUTHENTICATING, CLOSING, or FAILED if they carry distinct meaning. Each state transition should specify the input message, validity conditions, new state, and failure behavior.
 
-### 6.2. Handler kiểm tra thứ tự message
+### 6.2. Handler validating message ordering
 
-Ví dụ dưới đây giả định **ProtocolMessage** có phương thức **getType()** và **MessageType** có các giá trị **AUTH**, **DATA**, **CLOSE**.
+The example below assumes **ProtocolMessage** has a **getType()** method and **MessageType** has values **AUTH**, **DATA**, and **CLOSE**.
 
 ~~~java
 final class SessionStateHandler
@@ -277,7 +277,7 @@ final class SessionStateHandler
                 );
             }
 
-            // Chỉ chuyển trạng thái sau khi AUTH đã được xác thực đầy đủ.
+            // Transition state only after AUTH is fully validated.
             state = State.READY;
             return;
         }
@@ -287,7 +287,7 @@ final class SessionStateHandler
         }
 
         if (message.getType() == MessageType.DATA) {
-            // Xử lý DATA sau khi kiểm tra các trường nghiệp vụ.
+            // Process DATA after validating business fields.
             return;
         }
 
@@ -306,15 +306,15 @@ final class CloseOnProtocolError extends ChannelInboundHandlerAdapter {
             ChannelHandlerContext ctx,
             Throwable cause) {
 
-        // Ứng dụng có thể ghi log an toàn trước khi đóng channel.
+        // Application can log safely before closing the channel.
         ctx.close();
     }
 }
 ~~~
 
-Đặt handler xử lý lỗi phía sau handler kiểm tra trạng thái trong inbound pipeline để exception được chuyển tiếp tới **CloseOnProtocolError**. Trong ứng dụng thật, chỉ ghi metadata cần thiết để chẩn đoán; không ghi token, mật khẩu hoặc toàn bộ payload nhạy cảm.
+Place the error-handling handler after the state-checking handler in the inbound pipeline so exceptions are forwarded to **CloseOnProtocolError**. In a real application, log only the metadata needed for diagnosis; do not log tokens, passwords, or full sensitive payloads.
 
-### 6.3. Kiểm thử message đến sai thứ tự
+### 6.3. Testing out-of-order messages
 
 ~~~java
 @Test
@@ -335,76 +335,75 @@ void closesChannelWhenDataArrivesBeforeAuthentication() {
 }
 ~~~
 
-Bổ sung test cho AUTH hợp lệ rồi DATA hợp lệ, AUTH lặp lại sau khi đã READY, CLOSE hợp lệ và message không được hỗ trợ. Test cho đường đi hợp lệ rất quan trọng: nó xác nhận handler không đóng channel nhầm khi message đúng thứ tự.
+Add tests for valid AUTH followed by valid DATA, duplicate AUTH while READY, valid CLOSE, and unsupported messages. Testing valid paths is crucial: it ensures the handler does not mistakenly close the channel when messages arrive in the right order.
 
-Với handler có nhiều chuyển trạng thái, nên kiểm tra từng cạnh của máy trạng thái. Đặc biệt chú ý trường hợp exception xảy ra giữa lúc xác thực và lúc cập nhật trạng thái: trạng thái không được chuyển sang READY nếu bước xác thực thất bại.
+For handlers with multiple state transitions, test every edge of the state machine. Pay special attention to exceptions occurring between validation and state update: the state must not transition to READY if authentication fails.
 
-## 7. Kiểm tra TCP và UDP theo đúng đặc tính transport
+## 7. Testing TCP and UDP according to transport characteristics
 
-TCP cung cấp byte stream. Vì vậy, test TCP cần bao phủ header bị chia nhỏ, payload bị chia nhỏ, nhiều frame ghép trong một lần đọc và frame chưa hoàn chỉnh khi channel đóng. **ByteToMessageDecoder** phù hợp với kiểu framing này.
+TCP provides a byte stream. Therefore, TCP tests must cover split headers, split payloads, coalesced frames in a single read, and incomplete frames on channel close. **ByteToMessageDecoder** fits this framing model.
 
-UDP bảo toàn ranh giới datagram ở tầng ứng dụng. Với UDP, mỗi datagram cần được kiểm tra độc lập: kích thước datagram, header, độ dài nội bộ và payload phải nhất quán trong chính datagram đó. Có thể dùng handler nhận **DatagramPacket** để kiểm tra; không ghép phần thiếu của datagram này với datagram tiếp theo như cách decoder TCP tích lũy byte stream. Datagram quá lớn hoặc sai định dạng cần bị loại bỏ theo chính sách của protocol.
+UDP preserves datagram boundaries at the application layer. For UDP, each datagram must be validated independently: datagram size, header, internal length, and payload must be consistent within that datagram itself. You can test with a handler receiving **DatagramPacket**; do not merge missing bytes from one datagram into the next as a TCP stream decoder accumulates bytes. Oversized or malformed datagrams must be dropped per protocol policy.
 
-**EmbeddedChannel** rất hữu ích cho logic pipeline nhưng không mô phỏng đầy đủ socket, phân mảnh IP, mất gói UDP, timeout mạng, TCP reset hay backpressure của kernel. Khi các thuộc tính transport đó ảnh hưởng đến hành vi sản phẩm, hãy bổ sung integration test với socket thực và kiểm soát điều kiện mạng trong môi trường test.
+**EmbeddedChannel** is very helpful for pipeline logic, but it does not fully simulate sockets, IP fragmentation, UDP packet loss, network timeouts, TCP resets, or kernel backpressure. When these transport properties affect product behavior, add integration tests using real sockets and controlled network conditions in the test environment.
 
-## 8. Quản lý ByteBuf và tránh rò rỉ trong test
+## 8. Managing ByteBuf and avoiding leaks in tests
 
-Netty dùng reference counting để quản lý vòng đời buffer. Test phải tuân thủ quyền sở hữu giống như code chạy thật:
+Netty uses reference counting to manage buffer lifecycles. Tests must follow the same ownership rules as production code:
 
-- Khi chuyển **ByteBuf** vào pipeline, coi quyền sở hữu đã được chuyển cho pipeline hoặc handler nhận message theo contract của handler.
-- Nếu test đọc một **ByteBuf** từ inbound queue, test phải giải phóng buffer sau khi kiểm tra.
-- **readRetainedSlice** tăng reference count; bên nhận slice phải release đúng một lần.
-- **SimpleChannelInboundHandler** tự giải phóng message được nhận sau callback theo mặc định. Nếu cần giữ message sau callback, phải **retain()** và chịu trách nhiệm release sau đó.
-- Gọi **finishAndReleaseAll()** trong phần dọn dẹp để giải phóng message còn nằm trong inbound hoặc outbound queue.
+- When passing a **ByteBuf** into the pipeline, treat ownership as transferred to the pipeline or receiving handler per the handler's contract.
+- If a test reads a **ByteBuf** from the inbound queue, the test must release that buffer after assertions.
+- **readRetainedSlice** increments the reference count; the recipient of the slice must release it once.
+- **SimpleChannelInboundHandler** automatically releases the received message after the callback by default. If you need to keep the message past the callback, call **retain()** and assume responsibility for releasing it later.
+- Call **finishAndReleaseAll()** during cleanup to free messages still sitting in inbound or outbound queues.
 
-Có thể bật Netty Resource Leak Detector ở mức nghiêm ngặt trong cấu hình test để tìm đường đi quên release. Leak detector hỗ trợ phát hiện lỗi vòng đời buffer, nhưng không thay thế việc xác định rõ ai sở hữu và ai phải giải phóng từng message.
+You can enable Netty's Resource Leak Detector at a strict level in test configurations to find missing release paths. The leak detector helps spot buffer lifecycle bugs, but it does not replace clearly tracking who owns and must release each message.
 
-Không dùng **Thread.sleep()** để chờ handler trong test EmbeddedChannel. Hãy thực thi các task đang chờ bằng **runPendingTasks()** khi cần, kiểm tra kết quả trực tiếp và dùng abstraction về clock nếu cần kiểm thử timeout. Test chạy trên EventLoop phải tránh gọi API chặn hoặc thực hiện I/O đồng bộ.
+Do not use **Thread.sleep()** to wait for handlers in `EmbeddedChannel` tests. Execute pending tasks using **runPendingTasks()** when needed, assert results directly, and use a clock abstraction when testing timeouts. Tests running on an EventLoop must avoid calling blocking APIs or performing synchronous I/O.
 
-## 9. Ma trận test biên nên có
+## 9. Recommended boundary test matrix
 
-| Đối tượng | Giá trị hoặc tình huống | Điều cần xác nhận |
+| Target | Value or scenario | What to assert |
 |---|---|---|
-| Độ dài payload | 0 | Chấp nhận hoặc từ chối đúng theo đặc tả |
-| Độ dài payload | 1 và giá trị nhỏ nhất hợp lệ | Phát đúng payload |
-| Độ dài payload | Đúng giới hạn tối đa | Chấp nhận, không cắt dữ liệu |
-| Độ dài payload | Giới hạn tối đa + 1 | Từ chối trước khi cấp phát |
-| Trường độ dài | Âm nếu là số có dấu | Từ chối |
-| Trường độ dài | Giá trị lớn nhất của kiểu wire | Từ chối an toàn nếu vượt giới hạn |
-| Header | Thiếu một phần header | Chờ thêm byte khi TCP còn mở |
-| Payload | Thiếu một phần payload | Không phát frame sớm |
-| Kết thúc stream | Header hoặc payload còn thiếu | Báo frame bị cắt cụt |
-| Payload | Encoding hoặc enum không hợp lệ | Không tới tầng nghiệp vụ |
-| Trạng thái | DATA trước AUTH | Từ chối theo chính sách |
-| Trạng thái | AUTH lặp lại | Từ chối theo chính sách |
-| Trạng thái | DATA sau AUTH hợp lệ | Tiếp tục xử lý |
-| Nhiều frame | Nhiều frame trong một lần đọc | Phát đủ và đúng thứ tự |
-| Phân mảnh TCP | Một frame qua nhiều lần đọc | Ghép đúng một frame |
+| Payload length | 0 | Accepted or rejected per specification |
+| Payload length | 1 and minimum valid value | Emits exact payload |
+| Payload length | Exact maximum limit | Accepted without truncating data |
+| Payload length | Maximum limit + 1 | Rejected before allocation |
+| Length field | Negative if signed | Rejected |
+| Length field | Maximum value of wire type | Safely rejected if over limit |
+| Header | Missing part of header | Waits for more bytes while TCP remains open |
+| Payload | Missing part of payload | Does not emit frame early |
+| Stream end | Header or payload incomplete | Reports truncated frame |
+| Payload | Invalid encoding or enum | Does not reach business layer |
+| State | DATA before AUTH | Rejected per policy |
+| State | Duplicate AUTH | Rejected per policy |
+| State | DATA after valid AUTH | Continues processing |
+| Multiple frames | Multiple frames in one read | Emits all frames in order |
+| TCP fragmentation | One frame across multiple reads | Reassembles exactly one frame |
 
-Với mỗi giới hạn, kiểm tra cả giá trị ngay dưới, đúng bằng và ngay trên giới hạn. Nếu có phép cộng độ dài header và payload, kiểm tra các giá trị gần giới hạn kiểu số để phát hiện tràn. Với protocol có nhiều loại message, áp dụng giới hạn riêng theo loại thay vì chỉ dùng một con số chung.
+For every limit, test one below, equal to, and one above the limit. When adding header and payload lengths, test values near numeric type bounds to catch integer overflow. For protocols with multiple message types, enforce type-specific limits rather than a single global number.
 
-## 10. Khi nào cần integration test hoặc fuzz test
+## 10. When are integration tests or fuzz tests needed?
 
-Unit test với **EmbeddedChannel** phù hợp để kiểm tra các trường hợp xác định và tái hiện lỗi nhanh. Nên thêm các lớp kiểm thử khác khi rủi ro của protocol yêu cầu:
+Unit tests with **EmbeddedChannel** are ideal for deterministic cases and fast bug reproduction. Add other test layers when protocol risks warrant them:
 
-- Integration test xác nhận client và server thực sự tương thích về framing, timeout, đóng kết nối và xử lý lỗi trên socket.
-- Fuzz test đưa chuỗi byte ngẫu nhiên hoặc được biến đổi vào decoder để tìm crash, vòng lặp không tiến triển, cấp phát bất thường và lỗi reader index.
-- Property-based test kiểm tra các tính chất như: encode rồi decode phải giữ nguyên message hợp lệ; decoder không phát message khi frame chưa hoàn chỉnh; độ dài vượt giới hạn luôn bị từ chối.
-- Kiểm thử tải xác nhận lượng message lỗi lớn không làm EventLoop bị chặn, bộ nhớ tăng không kiểm soát hoặc log bị bão hòa.
+- Integration tests confirm that real clients and servers agree on framing, timeouts, connection close, and socket error handling.
+- Fuzz tests feed random or mutated byte sequences into the decoder to uncover crashes, infinite loops without progress, abnormal allocations, and reader index bugs.
+- Property-based tests verify invariants such as: encoding then decoding preserves valid messages; decoders emit nothing on incomplete frames; oversized lengths are always rejected.
+- Load tests verify that high volumes of invalid messages do not block the EventLoop, cause unbounded memory growth, or saturate logs.
 
-Khi phát hiện lỗi bằng fuzz test, lưu lại input nhỏ nhất tái hiện được và chuyển nó thành regression test cố định. Mỗi lần sửa decoder hoặc state handler, regression test phải tiếp tục chứng minh lỗi cũ không quay lại.
+When a fuzz test finds a bug, save the smallest reproducing input and turn it into a permanent regression test. Whenever you modify the decoder or state handler, the regression test must continue proving the old bug does not return.
 
-## 11. Tiêu chí hoàn thành
+## 11. Completion criteria
 
-Có thể xem phần kiểm thử dữ liệu lỗi đạt yêu cầu khi bộ test chứng minh được:
+Testing for malformed data can be considered sufficient when the test suite proves that:
 
-1. Decoder từ chối header và độ dài sai trước khi tạo payload hoặc cấp phát theo kích thước không đáng tin cậy.
-2. Decoder xử lý đúng frame bị chia nhỏ và nhiều frame ghép lại trên TCP.
-3. Kết nối kết thúc giữa frame được nhận diện là dữ liệu bị cắt cụt.
-4. Payload sai encoding, enum hoặc trường nghiệp vụ không lọt xuống tầng xử lý.
-5. Máy trạng thái từ chối message sai thứ tự và vẫn chấp nhận chuỗi message hợp lệ.
-6. Mọi **ByteBuf** được giải phóng đúng quyền sở hữu; test không để lại message trong queue.
-7. Các kiểm tra không chặn EventLoop và không dựa vào thời gian chờ tùy ý.
+1. The decoder rejects invalid headers and lengths before creating payloads or allocating based on untrusted sizes.
+2. The decoder correctly handles fragmented frames and coalesced frames over TCP.
+3. Closing a connection mid-frame is recognized as truncated data.
+4. Payloads with invalid encoding, enums, or business fields never reach the processing layer.
+5. The state machine rejects out-of-order messages while still accepting valid message sequences.
+6. Every **ByteBuf** is released according to ownership rules; tests leave no messages lingering in queues.
+7. Checks do not block the EventLoop or rely on arbitrary wait durations.
 
-Những test này tạo hàng rào bảo vệ ở ranh giới mạng của ứng dụng Netty. Decoder giới hạn cấu trúc và kích thước đầu vào; handler xác nhận message phù hợp với trạng thái phiên; các test tài nguyên bảo đảm đường đi lỗi vẫn an toàn khi peer gửi dữ liệu không đáng tin cậy.
-
+These tests form a protective barrier at the network boundary of a Netty application. The decoder bounds input structure and size; the handler ensures messages fit the session state; resource tests guarantee that error paths remain safe when peers send untrusted data.

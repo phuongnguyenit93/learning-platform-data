@@ -1,607 +1,607 @@
-# Quản lý lỗi tồn đọng và rủi ro được chấp nhận
+# Managing Defect Backlogs and Accepted Risks
 
-Trong chiến lược kiểm thử `VALIDATION_TESTING_STRATEGY`, phát hiện lỗi không phải là điểm kết thúc của hoạt động kiểm thử. Nhóm cần đánh giá mức độ ảnh hưởng, quyết định cách xử lý, giao trách nhiệm, theo dõi đến khi đóng và xác định điều kiện phát hành khi vẫn còn vấn đề chưa khắc phục. Một sản phẩm có thể còn lỗi đã biết tại thời điểm phát hành; điều quan trọng là tổ chức hiểu rõ tác động, không che giấu bằng chứng và chỉ chấp nhận rủi ro thông qua đúng thẩm quyền.
+In the `VALIDATION_TESTING_STRATEGY` testing strategy, finding a defect is not the end of testing. The team must evaluate impact, decide handling approaches, assign accountability, track to closure, and determine release conditions while unresolved issues remain. A product may ship with known defects; what matters is that the organization understands the impact, hides no evidence, and accepts risks only through proper authority.
 
-**Quản lý lỗi tồn đọng và rủi ro được chấp nhận** là quá trình duy trì danh sách lỗi có kiểm soát, ưu tiên xử lý dựa trên tác động và khả năng xảy ra, theo dõi tuổi lỗi và cam kết khắc phục, đồng thời ghi nhận minh bạch các rủi ro còn lại mà tổ chức quyết định tạm thời chấp nhận. Quá trình này kết nối kết quả test với quyết định sản phẩm, phát hành và vận hành.
+**Managing defect backlogs and accepted risks** is the process of maintaining a controlled list of defects, prioritizing fixes by impact and likelihood, tracking defect age and remediation commitments, and transparently documenting residual risks the organization temporarily chooses to accept. This process links test outcomes directly to product, release, and operational decisions.
 
-Lỗi tồn đọng (defect backlog) không đơn giản là danh sách ticket chưa đóng. Nó là tập hợp các vấn đề đã biết cần được đánh giá và quản lý theo trạng thái, mức độ nghiêm trọng, ưu tiên, phạm vi ảnh hưởng, người chịu trách nhiệm và kế hoạch xử lý. Rủi ro được chấp nhận (accepted risk) cũng không có nghĩa là lỗi đã được sửa hoặc không còn nguy hiểm. Đó là quyết định có chủ đích của người có thẩm quyền, dựa trên thông tin và biện pháp kiểm soát đã được ghi nhận.
+A defect backlog is not simply a list of unclosed tickets. It is a managed inventory of known issues governed by status, severity, priority, impact scope, accountable owners, and remediation plans. Likewise, accepted risk does not mean a defect is fixed or harmless. It is a deliberate decision by an authorized role based on documented facts and compensating controls.
 
-## 1. Phân biệt defect, issue, incident và risk
+## 1. Distinguishing Defect, Issue, Incident, and Risk
 
-Các nhóm thường dùng những thuật ngữ gần nhau. Cần thống nhất ý nghĩa để không nhầm một lỗi được phát hiện trong test với một sự cố đang ảnh hưởng người dùng hoặc một rủi ro chưa xảy ra.
+Teams often use adjacent terms loosely. Align definitions so a bug caught in testing is never confused with a live user-impacting incident or an unrealized risk.
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| Defect/Bug | Sai lệch trong sản phẩm so với yêu cầu, hợp đồng, thiết kế hoặc hành vi được xác nhận | Tổng tiền đơn hàng bị tính thiếu phí vận chuyển |
-| Issue | Vấn đề cần được theo dõi; có thể là defect, câu hỏi, công việc kỹ thuật hoặc phụ thuộc | Yêu cầu chưa rõ về cách làm tròn tiền |
-| Incident | Sự kiện làm gián đoạn hoặc suy giảm dịch vụ, gây ảnh hưởng thực tế hoặc cần phản ứng vận hành | Người dùng không thể thanh toán sau khi phát hành |
-| Risk | Tình huống không chắc chắn có thể xảy ra và gây ảnh hưởng đến mục tiêu | Retry thanh toán có thể tạo giao dịch trùng trong điều kiện timeout |
-| Known error | Vấn đề đã được phân tích, nguyên nhân hoặc workaround đã biết nhưng chưa được loại bỏ hoàn toàn | Lỗi cache có cách giảm thiểu bằng cách làm mới cache thủ công |
-| Accepted risk | Rủi ro còn tồn tại đã được người có thẩm quyền quyết định chấp nhận trong phạm vi và thời hạn xác định | Cho phép rollout giới hạn trong khi chờ hoàn thiện dashboard phụ trợ |
+| Defect/Bug | Product deviation from requirements, contracts, design, or confirmed behavior | Order total omits shipping fee |
+| Issue | Item needing tracking; may be a defect, question, technical task, or dependency | Unclear requirement on currency rounding |
+| Incident | Event disrupting or degrading service, causing real impact or needing operational response | Users cannot pay after release |
+| Risk | Uncertain situation that could occur and impact objectives | Payment retry might create duplicate transactions on timeout |
+| Known error | Analyzed issue with known cause or workaround not yet fully eliminated | Cache bug mitigated via manual cache refresh |
+| Accepted risk | Remaining risk formally accepted by authorized role within defined scope and timeframe | Allow limited rollout while auxiliary dashboard finishes |
 
-Một defect có thể dẫn đến incident nếu xuất hiện trong môi trường đang dùng. Một incident có thể được giải quyết bằng workaround nhưng defect gốc vẫn còn trong backlog. Một risk có thể chưa có defect tái hiện được, nhưng vẫn cần được theo dõi nếu hậu quả tiềm tàng đáng kể.
+A defect can trigger an incident if encountered in live environments. An incident may be resolved by a workaround while the underlying defect stays in the backlog. A risk may lack a reproducible defect yet still require tracking if potential consequences are severe.
 
-Không nên dùng trạng thái “accepted” để thay thế “fixed”, “verified” hoặc “closed”. Mỗi trạng thái phải phản ánh đúng điều đã xảy ra.
+Never use "accepted" in place of "fixed," "verified," or "closed." Each status must accurately reflect what occurred.
 
-## 2. Mục tiêu quản lý lỗi tồn đọng
+## 2. Goals of Defect Backlog Management
 
-Quản lý backlog có hiệu quả giúp nhóm và các bên liên quan biết vấn đề nào cần xử lý trước, vấn đề nào đang chờ, ai chịu trách nhiệm và rủi ro nào có thể ảnh hưởng đến quyết định phát hành.
+Effective backlog management shows teams and stakeholders what needs fixing first, what is waiting, who is accountable, and which risks could affect release decisions.
 
-Các mục tiêu chính gồm:
+Primary goals include:
 
-- **Minh bạch:** mọi lỗi có ảnh hưởng đáng kể được ghi nhận, phân loại và có thể truy vết.
-- **Ưu tiên đúng:** tập trung vào tác động, khả năng xảy ra, phạm vi người dùng và nghĩa vụ bắt buộc.
-- **Trách nhiệm rõ:** mỗi lỗi có owner, hành động tiếp theo và thời điểm xem xét.
-- **Không để lỗi già đi vô chủ:** theo dõi tuổi lỗi, trạng thái chờ và lý do trì hoãn.
-- **Bảo vệ quyết định phát hành:** người quyết định biết lỗi còn mở, giới hạn kiểm thử và rủi ro tồn dư.
-- **Ngăn tái diễn:** lỗi đã sửa được xác minh và có test hồi quy phù hợp.
-- **Học hỏi liên tục:** xu hướng lỗi được dùng để cải thiện yêu cầu, thiết kế, quy trình và chiến lược test.
+- **Transparency:** every significant defect is logged, classified, and traceable.
+- **Right prioritization:** focus on impact, likelihood, user reach, and mandatory obligations.
+- **Clear accountability:** every defect has an owner, next action, and review date.
+- **Preventing orphaned aging bugs:** track defect age, wait states, and deferral reasons.
+- **Protecting release decisions:** decision makers see open defects, test limits, and residual risks.
+- **Preventing recurrence:** fixed defects are verified and backed by regression tests.
+- **Continuous learning:** defect trends guide improvements in requirements, design, workflows, and test strategy.
 
-Backlog lớn không tự động có nghĩa chất lượng thấp; số lượng có thể phụ thuộc quy mô sản phẩm, cách ghi nhận và độ chi tiết ticket. Ngược lại, backlog ít không chứng minh sản phẩm tốt nếu nhóm không ghi nhận vấn đề hoặc đóng ticket không có bằng chứng.
+A large backlog does not automatically mean poor quality; counts reflect product size, logging habits, and ticket granularity. Conversely, a tiny backlog does not prove high quality if teams under-report bugs or close tickets without evidence.
 
-## 3. Thiết lập một defect record đầy đủ
+## 3. Establishing a Complete Defect Record
 
-Một lỗi cần có đủ thông tin để người khác hiểu, đánh giá, tái hiện và quyết định cách xử lý. Ticket thiếu bối cảnh dễ bị chuyển qua lại hoặc đóng sai.
+A defect needs enough information for others to understand, evaluate, reproduce, and decide handling steps. Tickets lacking context bounce between teams or get closed wrongly.
 
-### Thông tin nhận diện
+### Identification Details
 
-- Defect ID duy nhất.
-- Tiêu đề mô tả triệu chứng và khu vực bị ảnh hưởng.
-- Sản phẩm, service, module hoặc chức năng liên quan.
-- Ngày phát hiện, người phát hiện và nguồn phát hiện (unit, integration, UAT, production monitoring...).
-- Phiên bản/build, commit hoặc release liên quan.
-- Môi trường, thiết bị, browser và cấu hình cần thiết.
+- Unique Defect ID.
+- Title stating symptom and affected area.
+- Related product, service, module, or feature.
+- Detection date, reporter, and detection source (unit, integration, UAT, production monitoring...).
+- Relevant build/version, commit, or release.
+- Required environment, device, browser, and configuration.
 
-### Bằng chứng và khả năng tái hiện
+### Evidence and Reproducibility
 
-- Điều kiện ban đầu và dữ liệu liên quan.
-- Các bước tái hiện có thứ tự.
-- Kết quả thực tế.
-- Kết quả mong đợi hoặc tham chiếu yêu cầu/hợp đồng.
-- Tần suất tái hiện và điều kiện ảnh hưởng.
-- Log, trace, screenshot, video, request/response hoặc mã giao dịch đã che dữ liệu nhạy cảm.
-- Workaround tạm thời nếu có.
+- Preconditions and relevant data.
+- Ordered reproduction steps.
+- Actual result.
+- Expected result or requirement/contract reference.
+- Reproduction frequency and triggering conditions.
+- Sanitized logs, traces, screenshots, videos, requests/responses, or transaction IDs.
+- Temporary workaround if available.
 
-### Đánh giá và quản lý
+### Assessment and Management
 
-- Severity và priority theo định nghĩa của tổ chức.
-- Phạm vi người dùng, dữ liệu và quy trình bị ảnh hưởng.
-- Tác động nghiệp vụ, bảo mật, tuân thủ, vận hành hoặc tài chính.
-- Owner, team phụ trách và người cần tham vấn.
-- Trạng thái, blocker, dependency và hành động tiếp theo.
-- Target fix version hoặc thời điểm review dự kiến.
-- Liên kết đến incident, requirement, test case, release và risk record nếu có.
+- Severity and priority per organizational definitions.
+- Affected users, data, and processes.
+- Business, security, compliance, operational, or financial impact.
+- Owner, responsible team, and consulted roles.
+- Status, blockers, dependencies, and next action.
+- Target fix version or expected review date.
+- Links to incidents, requirements, test cases, releases, and risk records if any.
 
-Không phải mọi trường đều cần điền ngay khi phát hiện. Tuy nhiên, lỗi nghiêm trọng cần được ghi nhận nhanh với thông tin tối thiểu đủ để bảo vệ người dùng và điều phối phản ứng; các chi tiết còn thiếu phải có người chịu trách nhiệm bổ sung.
+Not all fields must be populated at detection. However, severe bugs must be logged quickly with minimum info to protect users and coordinate response, with missing details assigned for follow-up.
 
-## 4. Phân loại severity và priority
+## 4. Classifying Severity and Priority
 
-Severity (mức độ nghiêm trọng) và priority (mức độ ưu tiên xử lý) trả lời hai câu hỏi khác nhau.
+Severity and priority answer two different questions.
 
-- **Severity:** nếu lỗi xảy ra, mức độ ảnh hưởng hoặc hậu quả nghiêm trọng đến đâu?
-- **Priority:** tổ chức cần xử lý lỗi sớm đến mức nào so với các công việc và rủi ro khác?
+- **Severity:** if the defect occurs, how serious is the impact or consequence?
+- **Priority:** how soon must the organization address this defect relative to other work and risks?
 
-Một lỗi có severity cao thường cần ưu tiên cao, nhưng không phải lúc nào hai giá trị cũng giống nhau. Ví dụ, lỗi làm hỏng một chức năng ít người dùng nhưng có workaround rõ có thể có severity cao ở một phạm vi hẹp và priority được sắp xếp sau một lỗi ảnh hưởng diện rộng. Ngược lại, một lỗi giao diện nhỏ nhưng xuất hiện trên trang thanh toán cho tất cả người dùng có thể có priority cao vì tác động đến chuyển đổi.
+A high-severity defect usually needs high priority, though they do not always align. For example, a bug breaking a rarely used feature with a clear workaround may carry high severity within a narrow scope yet rank lower in priority than a broad-impact bug. Conversely, a minor UI defect on the checkout page affecting every user may warrant high priority due to conversion impact.
 
-### Ví dụ thang severity
+### Example Severity Scale
 
-| Mức | Diễn giải tham khảo | Ví dụ |
+| Level | Reference Interpretation | Example |
 |---|---|---|
-| Critical/Blocker | Mất dữ liệu, giao dịch sai nghiêm trọng, vi phạm bảo mật lớn, dịch vụ thiết yếu không hoạt động hoặc không có workaround an toàn | Ghi nhận thanh toán trùng; người dùng xem dữ liệu của người khác |
-| High/Major | Chức năng quan trọng không hoạt động hoặc kết quả sai đáng kể; workaround khó hoặc có rủi ro | Không thể hoàn tất đặt hàng cho một nhóm khách hàng lớn |
-| Medium | Chức năng phụ hoặc một phần luồng bị ảnh hưởng; có workaround chấp nhận được | Bộ lọc tìm kiếm không giữ lựa chọn sau khi tải lại |
-| Low/Minor | Ảnh hưởng nhỏ, không làm sai nghiệp vụ chính | Căn lề hoặc thông báo phụ chưa nhất quán |
+| Critical/Blocker | Data loss, severe transaction errors, major security breach, critical outage, or no safe workaround | Duplicate payment recording; users viewing others' data |
+| High/Major | Key function broken or materially wrong results; difficult or risky workaround | Large customer group cannot complete orders |
+| Medium | Secondary function or partial flow affected; acceptable workaround exists | Search filter drops selection on reload |
+| Low/Minor | Minor impact, does not corrupt core business outcomes | Minor alignment or secondary message inconsistency |
 
-Đây là ví dụ, không phải hệ thống phân loại bắt buộc. Tổ chức cần định nghĩa severity theo sản phẩm, loại dữ liệu, mức độ ảnh hưởng và nghĩa vụ chuyên môn.
+This is an example, not a mandatory taxonomy. Organizations must define severity by product, data types, impact, and domain obligations.
 
-### Ví dụ thang priority
+### Example Priority Scale
 
-| Mức | Hướng xử lý tham khảo |
+| Level | Reference Handling Guidance |
 |---|---|
-| P0 | Phản ứng ngay; xem xét dừng phát hành hoặc giảm thiểu sự cố đang diễn ra |
-| P1 | Xử lý trong chu kỳ hiện tại hoặc trước mốc release đã xác định |
-| P2 | Đưa vào kế hoạch gần; review theo sprint/release và rủi ro |
-| P3 | Theo dõi backlog; xử lý khi có năng lực hoặc khi điều kiện thay đổi |
+| P0 | React immediately; evaluate halting release or mitigating ongoing incident |
+| P1 | Handle in current cycle or before defined release milestone |
+| P2 | Schedule soon; review by sprint/release and risk |
+| P3 | Monitor in backlog; address as capacity allows or conditions change |
 
-Thời hạn cụ thể cần gắn với chính sách SLA/OLA của tổ chức. Không nên hứa một thời gian cố định nếu chưa có quy trình hỗ trợ và nguồn lực tương ứng.
+Exact deadlines must tie to organizational SLA/OLA policies. Avoid promising fixed timeframes without supporting processes and capacity.
 
-### Căn cứ xác định priority
+### Basis for Determining Priority
 
-Ưu tiên nên xem xét:
+Prioritization should weigh:
 
-- Mức độ nghiêm trọng và hậu quả nếu xảy ra.
-- Số lượng và loại người dùng bị ảnh hưởng.
-- Tần suất xảy ra và khả năng tái hiện.
-- Khả năng khai thác hoặc mức phơi nhiễm bảo mật.
-- Tác động đến dữ liệu, tiền, an toàn, quyền riêng tư và tuân thủ.
-- Có workaround an toàn hay không và chi phí sử dụng workaround.
-- Mức độ ảnh hưởng đến mục tiêu release và cam kết khách hàng.
-- Phụ thuộc, chi phí sửa và khả năng phát sinh lỗi mới.
+- Severity and consequences if triggered.
+- Number and type of affected users.
+- Frequency and reproducibility.
+- Exploitability or security exposure.
+- Impact on data, money, safety, privacy, and compliance.
+- Availability of a safe workaround and cost of applying it.
+- Impact on release goals and customer commitments.
+- Dependencies, fix cost, and risk of introducing regressions.
 
-Không nên chỉ dùng số người dùng bị ảnh hưởng. Một lỗi hiếm nhưng có thể làm mất dữ liệu hoặc vi phạm pháp lý vẫn có thể cần ưu tiên cao.
+Never rely solely on affected user counts. A rare bug capable of data loss or regulatory breach may still require top priority.
 
-## 5. Triage — đánh giá và quyết định hướng xử lý
+## 5. Triage — Evaluating and Deciding Handling Direction
 
-Defect triage là hoạt động review lỗi để xác nhận thông tin, phân loại, ưu tiên và thống nhất hành động. Triage có thể diễn ra thường xuyên hoặc được kích hoạt khi có lỗi nghiêm trọng, trước release hoặc khi backlog vượt ngưỡng.
+Defect triage reviews defects to verify details, classify, prioritize, and agree on actions. Triage may run periodically or trigger on severe bugs, before releases, or when backlogs pass thresholds.
 
-### Thành phần tham gia
+### Participants
 
-Tùy phạm vi, triage có thể gồm QA/Test Lead, developer/engineering lead, product owner, business analyst, vận hành/SRE, bảo mật, hỗ trợ khách hàng và đại diện nghiệp vụ. Không cần tất cả tham gia mọi cuộc họp; chọn người có kiến thức và quyền quyết định liên quan.
+Depending on scope, triage may include QA/Test Lead, developer/engineering lead, product owner, business analyst, operations/SRE, security, customer support, and business representatives. Not everyone needs to attend every session; invite people with relevant knowledge and decision authority.
 
-### Quy trình triage tham khảo
+### Reference Triage Flow
 
-1. **Xác nhận ticket:** kiểm tra trùng lặp, thông tin tối thiểu, phiên bản và bằng chứng.
-2. **Phân loại:** defect, question, environment issue, enhancement hay incident follow-up.
-3. **Đánh giá tác động:** xác định người dùng, dữ liệu, quy trình, phạm vi và hậu quả.
-4. **Gán severity:** dùng tiêu chí đã thống nhất, có giải thích khi trường hợp đặc biệt.
-5. **Xác định priority:** cân nhắc rủi ro, workaround, release và nguồn lực.
-6. **Giao owner:** chỉ định người hoặc nhóm chịu trách nhiệm và hành động tiếp theo.
-7. **Chọn disposition:** sửa ngay, lên kế hoạch, chuyển nhóm, cần thêm thông tin, duplicate, won't fix hoặc đề xuất chấp nhận rủi ro.
-8. **Đặt mốc review:** target version, due date hoặc ngày đánh giá lại.
+1. **Validate ticket:** check duplicates, minimum info, version, and evidence.
+2. **Classify:** defect, question, environment issue, enhancement, or incident follow-up.
+3. **Assess impact:** users, data, workflows, scope, and consequences.
+4. **Assign severity:** apply agreed criteria, explaining special cases.
+5. **Determine priority:** weigh risk, workaround, release, and resources.
+6. **Assign owner:** designate person or team and next action.
+7. **Choose disposition:** fix now, schedule, route to another team, need info, duplicate, won't fix, or propose risk acceptance.
+8. **Set review milestone:** target version, due date, or re-evaluation date.
 
-### Kết quả triage có thể có
+### Possible Triage Outcomes
 
-- Confirmed defect — xác nhận là lỗi sản phẩm.
-- Needs information — cần thêm bước tái hiện, log hoặc làm rõ yêu cầu.
-- Duplicate — liên kết đến ticket gốc và giữ thông tin ảnh hưởng riêng nếu cần.
-- Not a defect — hành vi đúng theo yêu cầu đã xác nhận; cần giải thích căn cứ.
-- Change request — đề xuất thay đổi ngoài phạm vi hiện tại.
-- Environment/test issue — lỗi do môi trường hoặc test, cần giao đúng nhóm.
-- Accepted risk candidate — đề xuất đánh giá rủi ro tồn dư, chưa phải quyết định chấp nhận.
+- Confirmed defect — verified as a product flaw.
+- Needs information — requires reproduction steps, logs, or requirement clarification.
+- Duplicate — linked to primary ticket while keeping unique impact info if needed.
+- Not a defect — behavior matches confirmed requirements; explain basis.
+- Change request — proposed change outside current scope.
+- Environment/test issue — fault in environment or test; route to proper team.
+- Accepted risk candidate — proposed for residual-risk review, not yet approved.
 
-Không đóng một ticket chỉ vì chưa tái hiện được trong một lần thử. Cần ghi điều kiện đã thử, giới hạn môi trường và lý do chuyển trạng thái.
+Never close a ticket just because it didn't reproduce on one attempt. Record tested conditions, environment limits, and reason for state change.
 
-## 6. Quản lý vòng đời lỗi
+## 6. Managing the Defect Lifecycle
 
-Trạng thái cần phản ánh chính xác tiến trình xử lý. Tên trạng thái có thể khác nhau giữa công cụ, nhưng ý nghĩa và điều kiện chuyển trạng thái phải rõ.
+Statuses must accurately mirror handling progress. Names vary by tool, yet meanings and transition conditions must stay clear.
 
-| Trạng thái | Ý nghĩa | Điều kiện chuyển tiếp điển hình |
+| Status | Meaning | Typical Transition Condition |
 |---|---|---|
-| New/Open | Lỗi vừa được ghi nhận | Có đủ thông tin để triage |
-| Triaged | Đã phân loại, đánh giá và ưu tiên | Có owner và hướng xử lý |
-| Assigned | Đã giao nhóm/người phụ trách | Bắt đầu phân tích hoặc sửa |
-| In Progress | Đang điều tra hoặc thực hiện thay đổi | Có bản sửa hoặc kết luận tiếp theo |
-| Fixed/Resolved | Đã có bản sửa hoặc thay đổi được cho là xử lý nguyên nhân | Chờ kiểm thử xác minh |
-| Ready for Retest | Bản sửa có sẵn trong build/môi trường xác định | QA thực hiện retest |
-| Verified | Retest đạt và bằng chứng được lưu | Có thể đóng nếu không còn điều kiện mở |
-| Reopened | Lỗi vẫn xảy ra hoặc tái xuất hiện | Quay lại phân tích, giữ lịch sử trước đó |
-| Deferred | Được trì hoãn có lý do và mốc review | Đánh giá lại theo thời hạn/điều kiện |
-| Accepted Risk | Rủi ro được chấp nhận theo hồ sơ và thẩm quyền | Theo dõi điều kiện, thời hạn và trigger |
-| Closed | Quy trình xử lý hoàn tất theo tiêu chí | Có bằng chứng đóng hoặc quyết định hợp lệ |
+| New/Open | Newly logged defect | Sufficient info to triage |
+| Triaged | Classified, assessed, and prioritized | Has owner and direction |
+| Assigned | Assigned to team/person | Analysis or fix begins |
+| In Progress | Investigating or making changes | Fix or next finding ready |
+| Fixed/Resolved | Fix or change claimed to address cause | Awaiting test verification |
+| Ready for Retest | Fix available in defined build/environment | QA executes retest |
+| Verified | Retest passed and evidence stored | Ready to close if no open criteria remain |
+| Reopened | Defect persists or recurred | Returns to analysis keeping prior history |
+| Deferred | Postponed with rationale and review date | Re-evaluated by deadline/trigger |
+| Accepted Risk | Risk accepted with record and authority | Monitored for conditions, expiry, and triggers |
+| Closed | Handling complete per criteria | Valid closure evidence or decision exists |
 
-`Resolved` không đồng nghĩa `Verified`. Developer có thể hoàn tất thay đổi nhưng QA vẫn cần xác nhận. `Deferred` cũng không đồng nghĩa `Accepted Risk`; trì hoãn là quyết định về kế hoạch công việc, còn chấp nhận rủi ro là quyết định về mức rủi ro tồn dư và thẩm quyền.
+`Resolved` does not equal `Verified`. Developers may finish changes, yet QA must still confirm. `Deferred` also does not equal `Accepted Risk`; deferral is a work-planning decision, whereas risk acceptance is a decision on residual risk and authority.
 
-### Tiêu chí đóng lỗi
+### Defect Closure Criteria
 
-Một defect thường chỉ nên đóng khi:
+Typically close a defect only when:
 
-- Nguyên nhân hoặc điều kiện lỗi đã được xử lý theo phạm vi.
-- Bản sửa có trong build/version xác định.
-- Retest xác nhận lỗi không còn xảy ra trong điều kiện tái hiện.
-- Test hồi quy phù hợp đã chạy và đạt.
-- Không phát sinh lỗi liên quan mới hoặc tác dụng phụ đáng kể.
-- Bằng chứng và liên kết đến change/release được lưu.
+- Cause or defect condition is addressed within scope.
+- Fix exists in a specified build/version.
+- Retest confirms the bug no longer occurs under reproduction conditions.
+- Suitable regression tests ran and passed.
+- No new related bugs or significant side effects arose.
+- Evidence and links to changes/releases are stored.
 
-Với lỗi không thể tái hiện, duplicate hoặc not a defect, cần ghi căn cứ và liên kết ticket gốc hoặc yêu cầu liên quan. Không dùng trạng thái Closed để làm biến mất vấn đề chưa được giải quyết.
+For cannot-reproduce, duplicate, or not-a-defect items, document grounds and link the original ticket or requirement. Never use Closed to sweep unresolved issues under the rug.
 
-## 7. Theo dõi tuổi lỗi và lỗi tồn đọng
+## 7. Tracking Defect Age and Aging Backlogs
 
-Backlog cần được quản lý theo thời gian, không chỉ theo số lượng hiện tại. Lỗi lâu ngày có thể trở nên khó sửa hơn vì kiến trúc, dữ liệu và người hiểu bối cảnh đã thay đổi; đồng thời rủi ro có thể tăng khi sản phẩm mở rộng.
+Backlogs must be managed over time, not just by raw current counts. Aging bugs can become harder to fix as architecture, data, and contextual knowledge shift—while risks compound as the product grows.
 
-### Tuổi lỗi (defect age)
+### Defect Age
 
-Có thể tính tuổi lỗi từ ngày phát hiện đến ngày hiện tại hoặc ngày đóng. Với lỗi đang mở:
+Calculate age from detection date to current date or closure date. For open defects:
 
-`Defect age = Ngày đánh giá - Ngày phát hiện`.
+`Defect age = Evaluation date - Detection date`.
 
-Với lỗi đã đóng:
+For closed defects:
 
-`Time to close = Ngày đóng - Ngày phát hiện`.
+`Time to close = Closure date - Detection date`.
 
-Nên thống nhất cách tính theo ngày lịch hay ngày làm việc, múi giờ và cách xử lý thời gian ticket ở trạng thái chờ bên ngoài. Không nên loại bỏ thời gian chờ khỏi số liệu nếu việc chờ đó vẫn làm rủi ro tồn tại; có thể báo cáo riêng active resolution time và elapsed age.
+Agree on calendar vs. business days, timezones, and how to account for external waiting time. Do not exclude waiting time if risk persists while waiting; optionally report active resolution time alongside elapsed age.
 
-### Nhóm tuổi lỗi
+### Age Buckets
 
-Có thể chia bucket để nhìn xu hướng, ví dụ:
+Bucket bugs to see trends, e.g.:
 
-- 0–7 ngày: mới phát hiện.
-- 8–30 ngày: cần theo dõi tiến độ.
-- 31–60 ngày: cần review lý do tồn đọng.
-- Trên 60 ngày: cần quyết định rõ về sửa, thay thế, chấp nhận hoặc loại bỏ có căn cứ.
+- 0–7 days: newly discovered.
+- 8–30 days: active progress tracking.
+- 31–60 days: review why it remains open.
+- Over 60 days: explicit decision needed to fix, replace, accept, or retire with justification.
 
-Các mốc này chỉ là ví dụ. Lỗi bảo mật hoặc mất dữ liệu có thể cần phản ứng trong vài giờ; lỗi hiển thị nhỏ có thể có chu kỳ dài hơn. Dùng SLA theo mức rủi ro thay vì một hạn chung.
+These thresholds are examples. Security or data-loss bugs may demand hours; minor UI tweaks may span longer cycles. Use risk-based SLAs instead of one blanket deadline.
 
-### Phân tích backlog aging
+### Backlog Aging Analysis
 
-Review định kỳ các câu hỏi:
+Periodically review:
 
-- Có bao nhiêu lỗi theo severity/priority và tuổi?
-- Lỗi nào chưa có owner hoặc hành động tiếp theo?
-- Lỗi nào đang chờ bên ngoài và đã chờ bao lâu?
-- Có nhóm lỗi lặp lại ở cùng thành phần hoặc nguyên nhân không?
-- Có lỗi lâu ngày đang ảnh hưởng release hoặc tạo workaround tốn kém?
-- Có ticket nào cần tách, gộp hoặc cập nhật mức độ tác động?
+- How many defects exist by severity/priority and age?
+- Which defects lack an owner or next action?
+- Which defects are waiting externally and for how long?
+- Are recurring bug clusters hitting the same component or cause?
+- Are old bugs blocking releases or forcing costly workarounds?
+- Do any tickets need splitting, merging, or impact updates?
 
-### Tránh chỉ tối ưu số lượng ticket
+### Avoid Optimizing Ticket Counts Alone
 
-Đóng nhiều ticket nhỏ không nhất thiết làm giảm rủi ro tổng thể. Nhóm nên theo dõi số lỗi theo mức nghiêm trọng, thời gian tồn tại, mức phơi nhiễm, lỗi tái mở và rủi ro không có workaround. Chất lượng backlog phụ thuộc tính đầy đủ và tính chính xác, không chỉ số ticket.
+Closing lots of minor tickets does not shrink overall risk. Track counts by severity, duration, exposure, reopen rates, and unmitigated risks. Backlog health depends on completeness and accuracy—not ticket count alone.
 
-## 8. Lập kế hoạch xử lý backlog
+## 8. Planning Backlog Remediation
 
-Backlog cần được đưa vào kế hoạch sản phẩm và kỹ thuật. Nếu lỗi chỉ được xem xét khi có thời gian rảnh, các vấn đề lâu ngày có thể trở thành nợ kỹ thuật và rủi ro vận hành.
+The backlog must feed into product and engineering planning. If bugs are touched only during spare time, old issues harden into technical debt and operational hazards.
 
-### Các chiến lược xử lý
+### Handling Strategies
 
-- **Fix now:** sửa ngay khi lỗi nghiêm trọng, đang ảnh hưởng hoặc là điều kiện chặn.
-- **Schedule:** đưa vào sprint/release với owner và mục tiêu hoàn tất.
-- **Mitigate:** áp dụng biện pháp giảm thiểu tạm thời trong khi chờ sửa triệt để.
-- **Defer with review date:** trì hoãn có lý do, thời hạn và điều kiện xem xét lại.
-- **Accept risk:** ghi nhận và phê duyệt rủi ro tồn dư đúng thẩm quyền.
-- **Won't fix/retire:** quyết định không sửa vì chức năng bị loại bỏ, hành vi được xác nhận là đúng hoặc chi phí sửa không tương xứng; cần có căn cứ và người quyết định.
+- **Fix now:** fix immediately when critical, actively harming users, or blocking.
+- **Schedule:** plan into a sprint/release with owner and target completion.
+- **Mitigate:** apply interim safeguards while awaiting a thorough fix.
+- **Defer with review date:** postpone with rationale, deadline, and re-review trigger.
+- **Accept risk:** document and approve residual risk via proper authority.
+- **Won't fix/retire:** decide not to fix because the feature is retiring, behavior is confirmed valid, or fix cost is disproportionate; needs justification and decision maker.
 
-### Dành năng lực cho lỗi tồn đọng
+### Allocating Capacity for Backlog Bugs
 
-Nhóm có thể dành một phần năng lực mỗi sprint hoặc release cho defect backlog, nhưng tỷ lệ phải dựa trên lịch sử lỗi, mức độ rủi ro và mục tiêu sản phẩm. Không có một tỷ lệ phần trăm đúng cho mọi nhóm.
+Teams may reserve capacity each sprint or release for defect backlogs, calibrating ratios to defect history, risk, and product goals. No single percentage fits every team.
 
-Khi lên kế hoạch, cân nhắc:
+When planning, weigh:
 
-- Lỗi có thể gây incident hoặc vi phạm nghĩa vụ.
-- Lỗi chặn công việc hoặc làm tăng chi phí hỗ trợ.
-- Lỗi có workaround tốn kém hoặc dễ gây sai sót.
-- Lỗi lâu ngày có nguy cơ trở nên khó sửa.
-- Lỗi lặp lại cho thấy nguyên nhân hệ thống.
-- Chi phí sửa và khả năng tạo hồi quy mới.
+- Bugs likely to cause incidents or breach obligations.
+- Bugs blocking work or inflating support costs.
+- Bugs with costly or error-prone workarounds.
+- Aging bugs risking rising fix difficulty.
+- Recurring bugs pointing to systemic causes.
+- Fix cost and regression risk.
 
-### Kế hoạch khắc phục theo nhóm nguyên nhân
+### Planning Remediation by Root-Cause Cluster
 
-Nếu nhiều defect cùng xuất phát từ một nguyên nhân, ví dụ thiếu idempotency, validation không nhất quán hoặc migration không an toàn, có thể cần một initiative xử lý gốc thay vì đóng từng ticket riêng. Liên kết các lỗi vào epic/problem record để theo dõi hiệu quả thay đổi.
+If multiple defects share one root cause—such as missing idempotency, inconsistent validation, or unsafe migrations—launch an initiative targeting the root cause rather than closing tickets piecemeal. Link bugs to an epic or problem record to track effectiveness.
 
-## 9. Phân biệt trì hoãn với chấp nhận rủi ro
+## 9. Distinguishing Deferral from Risk Acceptance
 
-Đây là phân biệt quan trọng trong quyết định release.
+This distinction is critical for release decisions.
 
-**Deferred** nghĩa là tổ chức chưa xử lý lỗi ngay và dự kiến xem xét lại theo kế hoạch. Rủi ro vẫn tồn tại và chưa nhất thiết đã được đánh giá/chấp nhận chính thức.
+**Deferred** means the organization has not fixed the defect immediately and plans to revisit it later. The risk still exists and has not necessarily been formally assessed or accepted.
 
-**Accepted risk** nghĩa là người có thẩm quyền đã xem xét rủi ro còn lại, hiểu tác động, quyết định chấp nhận trong một phạm vi cụ thể và xác định biện pháp kiểm soát, thời hạn hoặc điều kiện đánh giá lại.
+**Accepted risk** means an authorized role reviewed the remaining risk, understood the impact, chose to accept it within a specific scope, and defined controls, time limits, or re-evaluation triggers.
 
-Ví dụ:
+Examples:
 
-- “Để lỗi này sang sprint sau vì nhóm đang bận” là trì hoãn, chưa phải chấp nhận rủi ro.
-- “Cho phép rollout 5% trong 48 giờ, chỉ với nhóm nội bộ, có rollback tự động khi tỷ lệ lỗi vượt ngưỡng; service owner phê duyệt và review sau 24 giờ” là một quyết định chấp nhận có điều kiện nếu quy trình cho phép.
+- "Push this bug to next sprint because the team is busy" is deferral, not risk acceptance.
+- "Allow 5% rollout for 48 hours to internal users only, with automated rollback if error rate crosses threshold; approved by service owner and reviewed in 24 hours" is conditional risk acceptance if allowed by policy.
 
-Không nên dùng accepted risk như một cách đổi nhãn để làm sạch backlog. Khi rủi ro được chấp nhận, defect gốc vẫn cần được liên kết và theo dõi nếu chưa sửa.
+Never treat accepted risk as a relabeling trick to clean the backlog. When a risk is accepted, keep the underlying defect linked and tracked if unfixed.
 
-## 10. Đánh giá và ghi nhận rủi ro tồn dư
+## 10. Assessing and Recording Residual Risk
 
-Rủi ro tồn dư (residual risk) là phần rủi ro còn lại sau khi đã áp dụng biện pháp kiểm soát hoặc giảm thiểu. Một defect chưa sửa có thể là nguồn rủi ro; workaround, giới hạn rollout hoặc monitoring có thể giảm xác suất hoặc tác động, nhưng không nhất thiết loại bỏ rủi ro.
+Residual risk is the risk remaining after controls or mitigations are applied. An unfixed defect can generate risk; workarounds, rollout caps, or monitoring cut probability or impact without necessarily eliminating the risk.
 
-### Thành phần của risk record
+### Components of a Risk Record
 
-Một hồ sơ rủi ro nên ghi:
+A risk record should document:
 
-- Risk ID và liên kết đến defect/incident/requirement.
-- Mô tả tình huống không chắc chắn và điều kiện kích hoạt.
-- Tài sản, người dùng, quy trình hoặc mục tiêu bị ảnh hưởng.
-- Khả năng xảy ra và mức độ tác động.
-- Rủi ro ban đầu (inherent risk) nếu tổ chức sử dụng cách đo này.
-- Biện pháp kiểm soát hiện có và hiệu quả của chúng.
-- Rủi ro tồn dư sau kiểm soát.
-- Workaround, giới hạn sử dụng hoặc kế hoạch giảm thiểu bổ sung.
-- Người sở hữu rủi ro (risk owner).
-- Người có thẩm quyền chấp nhận (risk acceptance authority).
-- Ngày quyết định, phạm vi, thời hạn và điều kiện review.
-- Trigger khiến quyết định phải được đánh giá lại hoặc rút lại.
+- Risk ID and links to defects/incidents/requirements.
+- Description of uncertainty and trigger conditions.
+- Affected assets, users, workflows, or goals.
+- Likelihood and impact magnitude.
+- Inherent risk if the organization tracks initial scores.
+- Existing controls and their effectiveness.
+- Residual risk after controls.
+- Workarounds, usage limits, or extra mitigation plans.
+- Risk owner.
+- Risk acceptance authority.
+- Decision date, scope, time limit, and review conditions.
+- Triggers requiring re-evaluation or revocation.
 
-### Đánh giá likelihood và impact
+### Assessing Likelihood and Impact
 
-Có thể dùng thang định tính như Low/Medium/High hoặc thang số được tổ chức chuẩn hóa. Cần mô tả tiêu chí để các nhóm không tự gán mức theo cảm tính.
+Use qualitative scales (Low/Medium/High) or standardized numerical scales. Define criteria clearly so teams do not rate by gut feel.
 
-**Likelihood** có thể dựa trên tần suất tái hiện, điều kiện kích hoạt, mức phơi nhiễm, độ phức tạp và dữ liệu lịch sử. **Impact** có thể dựa trên số người dùng, giá trị giao dịch, dữ liệu, downtime, an toàn, bảo mật, pháp lý và uy tín.
+**Likelihood** may weigh reproduction rate, trigger conditions, exposure, complexity, and historical data. **Impact** may weigh user count, transaction value, data, downtime, safety, security, legal, and reputation.
 
-Một ma trận risk rating có thể giúp phân nhóm, nhưng không nên để phép nhân số học che khuất nghĩa vụ bắt buộc. Rủi ro pháp lý, an toàn hoặc bảo mật có thể cần quy trình phê duyệt chuyên biệt ngay cả khi điểm tổng hợp không cao.
+A risk rating matrix helps group risks, but never let arithmetic scores obscure mandatory obligations. Legal, safety, or security risks may trigger specialist sign-offs even when composite scores look modest.
 
-### Rủi ro ban đầu và rủi ro tồn dư
+### Inherent Risk vs. Residual Risk
 
-Ví dụ, lỗi đồng bộ đơn hàng có khả năng gây trạng thái sai ở nhiều cửa hàng. Biện pháp giảm thiểu có thể là tạm thời tắt đồng bộ tự động, đối soát thủ công và giới hạn rollout. Rủi ro sau kiểm soát có thể giảm, nhưng vẫn còn khả năng chậm cập nhật và sai sót thao tác. Hồ sơ cần mô tả cả rủi ro trước và sau kiểm soát, cùng bằng chứng cho hiệu quả của biện pháp.
+For example, an order-sync defect risks wrong statuses across multiple stores. Mitigations may pause auto-sync, run manual reconciliation, and cap rollout. Post-control risk drops, yet delayed updates and manual errors remain possible. Document both pre- and post-control risk alongside evidence of control effectiveness.
 
-## 11. Quy trình chấp nhận rủi ro
+## 11. Risk Acceptance Process
 
-Chấp nhận rủi ro cần là quyết định có thể truy vết, không phải sự im lặng hoặc đồng thuận miệng trong cuộc họp.
+Risk acceptance must be a traceable decision—not silence or verbal agreement in a meeting.
 
-### Bước 1: Mô tả vấn đề và phạm vi
+### Step 1: Describe the Issue and Scope
 
-Nêu defect hoặc tình huống, phiên bản, môi trường, nhóm người dùng, điều kiện kích hoạt và phần nào bị ảnh hưởng. Phân biệt điều đã quan sát với giả định.
+State the defect or situation, version, environment, user groups, trigger conditions, and affected areas. Separate observed facts from assumptions.
 
-### Bước 2: Đánh giá tác động và khả năng xảy ra
+### Step 2: Assess Impact and Likelihood
 
-Xem xét hậu quả về nghiệp vụ, dữ liệu, tiền, bảo mật, quyền riêng tư, tuân thủ, vận hành và khách hàng. Dùng bằng chứng từ test, incident, log, dữ liệu lịch sử và chuyên gia.
+Evaluate consequences across business, data, money, security, privacy, compliance, operations, and customers using evidence from tests, incidents, logs, history, and specialists.
 
-### Bước 3: Xác định lựa chọn xử lý
+### Step 3: Identify Handling Options
 
-Các lựa chọn có thể gồm sửa trước release, giảm phạm vi, tắt feature, giới hạn người dùng, tăng monitoring, bổ sung thao tác kiểm soát, rollback plan, chuyển sang release sau hoặc chấp nhận rủi ro theo thẩm quyền.
+Options may include fixing pre-release, narrowing scope, disabling features, limiting users, boosting monitoring, adding manual controls, preparing rollbacks, delaying to a later release, or accepting risk per authority.
 
-### Bước 4: Đánh giá biện pháp giảm thiểu
+### Step 4: Evaluate Mitigations
 
-Với mỗi biện pháp, xác định cách thực hiện, hiệu quả dự kiến, người phụ trách và bằng chứng xác nhận. Workaround chỉ được xem là kiểm soát khi có thể thực hiện an toàn và có người chịu trách nhiệm.
+For each measure, define execution, expected efficacy, owner, and verification proof. A workaround counts as a control only if safely executable with an accountable owner.
 
-### Bước 5: Trình đúng người có thẩm quyền
+### Step 5: Present to the Right Authority
 
-Trình bày rủi ro, lựa chọn, hậu quả, giới hạn và đề xuất. Người có thẩm quyền cần có đủ thông tin và quyền theo chính sách, hợp đồng hoặc quy định. Người phát hiện lỗi hoặc developer không mặc nhiên có quyền chấp nhận rủi ro nghiệp vụ, bảo mật hoặc pháp lý.
+Present risk, options, consequences, limits, and recommendation. Decision makers need full facts and policy/contract/regulatory authority. Defect reporters and developers do not implicitly hold authority to accept business, security, or legal risks.
 
-### Bước 6: Ghi quyết định
+### Step 6: Record the Decision
 
-Ghi rõ chấp nhận, từ chối, yêu cầu giảm thiểu thêm hoặc cần đánh giá lại. Nếu chấp nhận, xác định phạm vi, thời hạn, owner, điều kiện, trigger và cách thông báo.
+Explicitly record approval, rejection, request for extra mitigation, or need for reassessment. If approved, specify scope, time limit, owner, conditions, triggers, and communication plan.
 
-### Bước 7: Theo dõi và xem xét lại
+### Step 7: Monitor and Re-Review
 
-Theo dõi tín hiệu, sự cố, điều kiện vận hành và thời hạn. Khi có thay đổi về phạm vi, tần suất, tác động hoặc biện pháp kiểm soát, đánh giá lại quyết định. Rủi ro được chấp nhận không phải giấy phép vĩnh viễn.
+Watch signals, incidents, operating conditions, and deadlines. Reassess whenever scope, frequency, impact, or control effectiveness shifts. Accepted risk is never a permanent blank check.
 
-## 12. Ai có quyền chấp nhận rủi ro?
+## 12. Who Has Authority to Accept Risk?
 
-Quyền chấp nhận phụ thuộc loại rủi ro và quy chế của tổ chức. Không có một chức danh duy nhất phù hợp với mọi tình huống.
+Authority depends on risk type and organizational governance. No single job title fits every case.
 
-| Loại rủi ro | Vai trò thường cần tham gia | Lưu ý về thẩm quyền |
+| Risk Type | Typically Involved Roles | Authority Notes |
 |---|---|---|
-| Nghiệp vụ/sản phẩm | Product owner, business owner, đại diện khách hàng | Chấp nhận trong phạm vi giá trị và quyền được giao |
-| Vận hành/độ tin cậy | Service owner, SRE/Operations, release manager | Cần xem SLO, khả năng hỗ trợ, rollback và năng lực trực |
-| Bảo mật | Security owner, CISO delegate hoặc người được ủy quyền | Ngoại lệ bảo mật phải theo chính sách; một số lỗi không được miễn trừ |
-| Quyền riêng tư/dữ liệu | Privacy/DPO hoặc vai trò tương đương, legal | Tuân thủ nghĩa vụ pháp lý và chính sách dữ liệu |
-| Hợp đồng/tài chính | Contract owner, finance, legal, customer authority | Không thể tự miễn trừ nghĩa vụ hợp đồng bằng quyết định kỹ thuật |
-| Phát hành | Release authority hoặc change advisory process | Tổng hợp bằng chứng và quyết định Go/No-Go theo quy trình |
+| Business/product | Product owner, business owner, customer rep | Accepts within assigned value scope and authority |
+| Operational/reliability | Service owner, SRE/Operations, release manager | Weighs SLOs, supportability, rollback, and on-call capacity |
+| Security | Security owner, CISO delegate, or authorized designee | Security exceptions must follow policy; some flaws are non-waivable |
+| Privacy/data | Privacy/DPO or equivalent, legal | Must satisfy statutory obligations and data policies |
+| Contractual/financial | Contract owner, finance, legal, customer authority | Engineering decisions cannot waive contract obligations |
+| Release | Release authority or change advisory process | Synthesizes evidence and decides Go/No-Go per workflow |
 
-Một rủi ro có thể cần nhiều xác nhận chuyên môn. Ví dụ, Product Owner chấp nhận tác động nghiệp vụ trong phạm vi của họ, nhưng không thể thay Security phê duyệt ngoại lệ bảo mật nếu quy chế yêu cầu Security approval. Cần xác định người quyết định cuối cùng và các phê duyệt bắt buộc trước khi trình release.
+One risk may need multiple specialist sign-offs. For instance, a Product Owner accepts business impact within their remit yet cannot override Security if policy requires Security approval. Identify the final decision maker and mandatory approvers before presenting a release.
 
-## 13. Giới hạn không được tùy tiện chấp nhận
+## 13. Boundaries Never Arbitrarily Waived
 
-Không phải mọi rủi ro đều có thể được miễn trừ. Một số yêu cầu pháp lý, hợp đồng, an toàn, bảo mật hoặc chính sách nội bộ có thể là điều kiện bắt buộc. Nếu vi phạm, người có thẩm quyền dự án không thể tự biến chúng thành lựa chọn tùy ý.
+Not every risk is waivable. Legal, contractual, safety, security, or internal policy requirements may be mandatory gates. Project authorities cannot turn mandatory violations into optional choices.
 
-Ví dụ cần chuyển đúng quy trình chuyên môn:
+Examples requiring specialist escalation:
 
-- Lỗ hổng nghiêm trọng có thể làm lộ dữ liệu hoặc chiếm quyền.
-- Xử lý dữ liệu cá nhân trái căn cứ hoặc vượt mục đích được phép.
-- Rủi ro gây mất dữ liệu không thể khôi phục trong hệ thống quan trọng.
-- Giao dịch tài chính sai hoặc không thể đối soát theo nghĩa vụ.
-- Vi phạm yêu cầu an toàn hoặc tiêu chuẩn bắt buộc.
-- Điều kiện nghiệm thu hợp đồng chưa đạt nhưng vẫn muốn ký bàn giao.
+- Severe vulnerabilities risking data leaks or privilege escalation.
+- Unlawful personal data processing or exceeding permitted purpose.
+- Unrecoverable critical data loss risks.
+- Wrong financial transactions or irreconcilable records violating obligations.
+- Breaches of safety requirements or mandatory standards.
+- Unmet contractual acceptance terms while pushing to sign off.
 
-Nếu chính sách cho phép ngoại lệ, cần có người được chỉ định, quy trình và bằng chứng cụ thể. Nếu không cho phép, phải khắc phục, giới hạn hoặc dừng phát hành. Không dùng một biên bản “chấp nhận rủi ro” chung để vượt qua nghĩa vụ bắt buộc.
+If policy permits exceptions, secure designated approvers, processes, and specific evidence. If forbidden, fix, restrict scope, or hold release. Never use a generic "risk acceptance" form to bypass mandatory obligations.
 
-## 14. Theo dõi accepted risk trong thời gian phát hành và vận hành
+## 14. Tracking Accepted Risks Across Release and Operations
 
-Sau khi chấp nhận, rủi ro cần được quản lý như một cam kết có điều kiện.
+Once accepted, manage the risk as a conditional commitment.
 
-### Xác định thời hạn
+### Setting Expiration Dates
 
-Quyết định nên có ngày hết hạn hoặc ngày review. Nếu rủi ro cần tồn tại lâu hơn, phải đánh giá lại và tái phê duyệt theo chính sách. Tránh các mục accepted risk không có thời hạn hoặc không có owner.
+Decisions must carry an expiration or review date. If the risk must persist longer, reassess and re-approve per policy. Avoid accepted risks with no expiry or owner.
 
-### Xác định trigger đánh giá lại
+### Defining Re-Evaluation Triggers
 
-Ví dụ:
+Examples:
 
-- Tỷ lệ lỗi vượt ngưỡng.
-- Có incident hoặc khiếu nại liên quan.
-- Phạm vi rollout tăng hoặc mở cho nhóm người dùng mới.
-- Có thay đổi kiến trúc, dữ liệu hoặc nhà cung cấp.
-- Workaround không còn hoạt động hoặc không có người thực hiện.
-- Phát hiện lỗ hổng mới hoặc thay đổi nghĩa vụ tuân thủ.
-- Đến ngày review hoặc hết thời hạn chấp nhận.
+- Error rate crosses threshold.
+- Related incident or complaint occurs.
+- Rollout expands or opens to new user cohorts.
+- Architecture, data, or provider changes.
+- Workaround stops working or lacks staffing.
+- New vulnerability or compliance duty emerges.
+- Review date or acceptance expiry arrives.
 
-### Theo dõi biện pháp giảm thiểu
+### Tracking Mitigations
 
-Mỗi hành động cần có owner, deadline, trạng thái và bằng chứng hoàn tất. Nếu biện pháp là monitoring, phải xác định dashboard, cảnh báo, ngưỡng, người nhận và runbook. Nếu là workaround thủ công, cần có quy trình, tần suất, người thay thế và kiểm soát sai sót.
+Every action needs an owner, deadline, status, and completion proof. If the control is monitoring, specify dashboards, alerts, thresholds, recipients, and runbooks. If a manual workaround, specify procedure, cadence, backup staff, and error checks.
 
-### Liên kết defect và risk register
+### Linking Defects and the Risk Register
 
-Defect backlog theo dõi vấn đề sản phẩm cần sửa; risk register theo dõi rủi ro và quyết định. Một defect có thể liên kết một hoặc nhiều risk record. Khi defect được sửa và verified, risk owner cần xác nhận rủi ro đã giảm hoặc đóng, không tự động xóa risk record mà không kiểm tra.
+The defect backlog tracks product issues needing fixes; the risk register tracks risks and decisions. One defect may link to one or more risk records. When a defect is fixed and verified, the risk owner confirms the risk dropped or closes it—never auto-delete risk records without inspection.
 
-## 15. Quản lý lỗi trong quyết định release
+## 15. Managing Defects in Release Decisions
 
-Trước release, nhóm cần tổng hợp lỗi tồn đọng và rủi ro còn lại thành một bức tranh đủ rõ để người có thẩm quyền quyết định.
+Before release, synthesize open bugs and residual risks into a clear picture for decision makers.
 
-### Release readiness review
+### Release Readiness Review
 
-Thông tin nên gồm:
+Information should cover:
 
-- Tổng số defect theo severity/priority và trạng thái.
-- Các lỗi critical/high còn mở, tuổi lỗi và owner.
-- Lỗi mới phát hiện trong release candidate.
-- Lỗi đã sửa nhưng chưa retest hoặc chưa chạy regression.
-- Test bị skip, flaky hoặc quarantine và rủi ro liên quan.
-- Incident gần đây và known errors còn ảnh hưởng.
-- Risk record được đề xuất chấp nhận, thời hạn và người phê duyệt.
-- Workaround, rollout restriction, monitoring và rollback plan.
-- Nghĩa vụ bắt buộc hoặc tiêu chí không được miễn trừ.
+- Total defects by severity/priority and status.
+- Open critical/high bugs, ages, and owners.
+- Bugs newly found in the release candidate.
+- Fixed bugs awaiting retest or regression.
+- Skipped, flaky, or quarantined tests and related risks.
+- Recent incidents and active known errors.
+- Risk records proposed for acceptance, time limits, and approvers.
+- Workarounds, rollout limits, monitoring, and rollback plans.
+- Mandatory obligations or non-waivable criteria.
 
-### Quy tắc Go/No-Go
+### Go/No-Go Rules
 
-Một quy trình có thể quy định:
+A workflow may specify:
 
-- No-Go nếu còn defect chặn, tiêu chí bắt buộc chưa đạt hoặc chưa có bằng chứng cho rủi ro nghiêm trọng.
-- Go nếu tiêu chí đạt, không còn rủi ro vượt ngưỡng và các phê duyệt cần thiết đã hoàn tất.
-- Go có điều kiện nếu chính sách cho phép, rủi ro được chấp nhận đúng thẩm quyền và các điều kiện kiểm soát có thể thực thi.
+- No-Go if blocking defects remain, mandatory criteria fail, or critical risks lack evidence.
+- Go if criteria pass, no risks exceed thresholds, and required approvals complete.
+- Conditional Go if permitted by policy, risks are accepted by proper authority, and controls are enforceable.
 
-Không nên quyết định chỉ dựa trên số lượng lỗi. Một lỗi critical có thể quan trọng hơn hàng trăm lỗi hiển thị nhỏ. Ngược lại, một backlog nhiều lỗi nhỏ có thể cho thấy chất lượng trải nghiệm hoặc chi phí hỗ trợ đang xấu đi và cần được xem xét.
+Never decide solely on defect counts. One critical bug can outweigh hundreds of minor UI bugs. Conversely, a backlog packed with small bugs may signal degrading UX or rising support costs worth reviewing.
 
-### Rollout giới hạn và rollback
+### Limited Rollout and Rollback
 
-Nếu phát hành có điều kiện, có thể giới hạn theo phần trăm lưu lượng, nhóm nội bộ, khu vực hoặc chức năng. Cần xác định:
+For conditional releases, limit by traffic share, internal cohorts, regions, or features. Define:
 
-- Ai được tiếp cận và ai bị giới hạn.
-- Metric và cảnh báo dùng để đánh giá.
-- Ngưỡng dừng hoặc rollback.
-- Người có quyền kích hoạt dừng.
-- Cách thông báo người dùng và hỗ trợ.
-- Cách bảo vệ dữ liệu khi rollback hoặc tắt feature.
-- Thời hạn mở rộng hoặc kết thúc thử nghiệm.
+- Who receives access and who stays excluded.
+- Metrics and alerts used for evaluation.
+- Stop or rollback thresholds.
+- Who holds authority to trigger a halt.
+- How users and support are notified.
+- How data is protected during rollback or feature shutoff.
+- Deadline to expand or end the experiment.
 
-Rollout giới hạn chỉ là biện pháp giảm thiểu khi có thể kiểm soát tác động; nó không làm biến mất defect gốc.
+Limited rollouts mitigate controllable impact; they do not erase the underlying defect.
 
-## 16. Tích hợp lỗi production và incident với defect backlog
+## 16. Integrating Production Bugs and Incidents with the Defect Backlog
 
-Incident response tập trung khôi phục dịch vụ và giảm tác động ngay lập tức. Defect management tập trung xử lý nguyên nhân và ngăn tái diễn. Hai luồng cần liên kết nhưng không thay thế nhau.
+Incident response focuses on restoring service and cutting immediate harm. Defect management focuses on fixing root causes and preventing recurrence. Both workflows link closely without replacing each other.
 
-Sau incident:
+After an incident:
 
-1. Ghi nhận incident ID, thời gian, tác động và dịch vụ/phiên bản liên quan.
-2. Khôi phục dịch vụ bằng workaround, rollback hoặc biện pháp an toàn.
-3. Tạo defect/problem record cho nguyên nhân kỹ thuật hoặc hành vi cần sửa.
-4. Liên kết log, trace, deployment, commit và dữ liệu điều tra.
-5. Xác định test thiếu hoặc test đã không phát hiện lỗi.
-6. Tạo test hồi quy ở tầng phù hợp và xác nhận sau khi sửa.
-7. Cập nhật runbook, monitoring, risk record và tài liệu nếu cần.
+1. Record incident ID, timestamps, impact, and involved services/versions.
+2. Restore service via workaround, rollback, or safe measures.
+3. Create defect/problem records for technical causes or behaviors needing fixes.
+4. Link logs, traces, deployments, commits, and investigation data.
+5. Identify missing tests or tests that missed the bug.
+6. Add regression tests at suitable layers and verify post-fix.
+7. Update runbooks, monitoring, risk records, and docs as needed.
 
-Không nên đóng defect chỉ vì incident đã được resolve. Nếu workaround vẫn đang được dùng hoặc nguyên nhân chưa được loại bỏ, defect vẫn cần được theo dõi.
+Never close a defect just because the incident resolved. If a workaround remains active or the root cause stays intact, the defect still needs tracking.
 
-### Problem management và phân tích nguyên nhân gốc
+### Problem Management and Root-Cause Analysis
 
-Với lỗi lặp lại hoặc có tác động lớn, cần tìm nguyên nhân hệ thống thay vì chỉ sửa triệu chứng. Có thể dùng 5 Whys, fishbone hoặc fault tree tùy bối cảnh. Kết quả cần chuyển thành hành động có owner, chẳng hạn thay đổi kiến trúc, thêm validation, cải thiện observability, sửa pipeline hoặc đào tạo.
+For recurring or high-impact defects, hunt systemic causes instead of patching symptoms. Use 5 Whys, fishbone, or fault trees depending on context. Translate findings into owned actions—architectural tweaks, added validation, better observability, pipeline fixes, or training.
 
-Không nên dùng phân tích nguyên nhân để quy lỗi cá nhân. Mục tiêu là hiểu điều kiện trong hệ thống và cải thiện khả năng ngăn ngừa, phát hiện và phục hồi.
+Never use root-cause analysis to blame individuals. The goal is understanding systemic conditions and boosting prevention, detection, and recovery.
 
-## 17. Chỉ số theo dõi backlog và rủi ro
+## 17. Metrics for Tracking Backlogs and Risks
 
-Metrics giúp nhìn xu hướng và phát hiện vấn đề quản lý. Không nên tối ưu một chỉ số đơn lẻ vì có thể tạo hành vi đóng ticket hình thức hoặc giảm ghi nhận lỗi.
+Metrics reveal trends and management gaps. Never optimize a single metric, which breeds cosmetic ticket closures or under-reporting.
 
-### Chỉ số backlog
+### Backlog Metrics
 
-- Tổng defect đang mở theo severity/priority.
-- Số defect mới và số defect đóng trong kỳ.
-- Defect age trung vị và phân vị cao.
-- Số lỗi quá SLA hoặc quá ngày review.
-- Tỷ lệ lỗi không có owner hoặc không có hành động tiếp theo.
-- Tỷ lệ reopen sau khi đã verified/closed.
-- Backlog theo component, nguồn phát hiện và nguyên nhân.
+- Total open defects by severity/priority.
+- Opened vs. closed defects per period.
+- Median and high-percentile defect age.
+- Bugs past SLA or review date.
+- Share of bugs lacking owners or next actions.
+- Reopen rate after verified/closed.
+- Backlog by component, detection source, and root cause.
 
-### Chỉ số xử lý
+### Handling Metrics
 
 - Mean/median time to triage.
-- Time to fix hoặc time to verify.
-- Tỷ lệ defect được giải quyết trong mục tiêu SLA.
-- Thời gian ở trạng thái blocked/deferred.
-- Tỷ lệ lỗi tái diễn sau release.
+- Time to fix or time to verify.
+- Share of bugs resolved within SLA targets.
+- Time spent blocked/deferred.
+- Post-release defect recurrence rate.
 
-### Chỉ số rủi ro
+### Risk Metrics
 
-- Số risk record đang mở theo mức residual risk.
-- Số accepted risk sắp hết hạn hoặc quá hạn review.
-- Số ngoại lệ không có mitigation owner.
-- Số incident liên quan đến risk đã chấp nhận.
-- Tỷ lệ hành động giảm thiểu hoàn tất đúng hạn.
+- Open risk records by residual risk level.
+- Accepted risks nearing expiration or overdue for review.
+- Exceptions lacking a mitigation owner.
+- Incidents tied to accepted risks.
+- On-time mitigation action completion rate.
 
-### Diễn giải thận trọng
+### Interpreting with Caution
 
-MTTR thấp có thể là tín hiệu tốt, nhưng nếu ticket được đóng quá sớm và reopen nhiều thì số liệu gây hiểu nhầm. Backlog giảm có thể do sửa lỗi hoặc do ticket bị đóng không đúng. Luôn xem số liệu cùng mẫu ticket, severity, release, lịch sử incident và chất lượng bằng chứng.
+Low MTTR looks good, yet premature closures driving high reopens make the figure misleading. A shrinking backlog may reflect real fixes or improper ticket closures. Always read metrics alongside ticket samples, severities, releases, incident history, and evidence quality.
 
-## 18. Ví dụ xuyên suốt: lỗi đồng bộ trạng thái đơn hàng
+## 18. End-to-End Example: Order-State Sync Defect
 
-Giả sử một nền tảng thương mại điện tử phát hiện một số đơn hàng vẫn ở trạng thái “đang xử lý” dù cổng thanh toán đã xác nhận thành công. Lỗi xuất hiện khi webhook đến chậm sau một lần timeout.
+Suppose an e-commerce platform discovers orders staying in "processing" even though the payment gateway confirmed success. The bug triggers when a webhook arrives late after a timeout.
 
-### Ghi nhận defect
+### Defect Logging
 
-- Tiêu đề: Đơn hàng không cập nhật trạng thái sau webhook thanh toán đến trễ.
-- Môi trường: staging, build `order-service` 3.8.2-rc.2.
-- Điều kiện: yêu cầu thanh toán timeout ở client nhưng provider xử lý thành công; webhook đến sau đó.
-- Thực tế: payment reference ở trạng thái thành công nhưng order vẫn chờ thanh toán.
-- Mong đợi: order chuyển sang trạng thái phù hợp đúng một lần và có thể đối soát.
-- Bằng chứng: order ID, payment reference, timestamp, correlation ID và trace đã che dữ liệu nhạy cảm.
+- Title: Order fails to update status after delayed payment webhook.
+- Environment: staging, `order-service` build `3.8.2-rc.2`.
+- Conditions: client payment request times out while provider succeeds; webhook arrives afterward.
+- Actual: payment reference shows succeeded while order stays pending payment.
+- Expected: order transitions to the right state exactly once and stays reconcilable.
+- Evidence: sanitized order ID, payment reference, timestamps, correlation ID, and trace.
 
-### Triage và ưu tiên
+### Triage and Prioritization
 
-Triage xác định lỗi ảnh hưởng luồng đặt hàng và có thể làm khách hàng trả tiền nhưng không nhận xác nhận đơn. Severity có thể được xếp High hoặc Critical tùy phạm vi và khả năng đối soát; priority cao vì liên quan giao dịch tài chính. Nhóm giao owner cho Payment/Order integration và yêu cầu phân tích idempotency, thứ tự event và trạng thái cuối.
+Triage confirms the bug hits checkout and leaves customers paying without order confirmation. Severity rates High or Critical depending on scope and reconciliation; priority runs high given financial transactions. Ownership goes to Payment/Order integration, requesting analysis of idempotency, event order, and final states.
 
-### Lựa chọn xử lý
+### Handling Options
 
-Nhóm có thể chọn:
+The team may choose to:
 
-- Sửa trước release bằng cơ chế xử lý webhook idempotent và đối soát trạng thái.
-- Tạm dừng phương thức thanh toán bị ảnh hưởng.
-- Giới hạn rollout nếu có thể xác định rõ phạm vi và kiểm soát rủi ro.
-- Tăng monitoring cho payment success nhưng order pending.
-- Bổ sung quy trình đối soát thủ công trong thời gian ngắn nếu được phê duyệt và có kiểm soát.
+- Fix pre-release via idempotent webhook handling and state reconciliation.
+- Temporarily pause the affected payment method.
+- Limit rollout if scope is clearly bounded and risks controlled.
+- Boost monitoring for succeeded-payment / pending-order mismatches.
+- Add a short-term manual reconciliation procedure if approved and controlled.
 
-### Nếu đề xuất chấp nhận có điều kiện
+### If Conditional Acceptance Is Proposed
 
-Giả sử tổ chức cân nhắc rollout nội bộ trong 24 giờ để thu thập thêm bằng chứng. Hồ sơ cần nêu rõ đây chỉ là nhóm người dùng nội bộ, giới hạn giao dịch, dashboard đối soát, cảnh báo khi trạng thái lệch, người trực và điều kiện dừng. Service owner và người có thẩm quyền nghiệp vụ/bảo mật liên quan phải phê duyệt theo quy trình. Nếu có nghĩa vụ tài chính hoặc hợp đồng không cho phép, không được dùng chấp nhận rủi ro để bỏ qua.
+Suppose the organization weighs an internal 24-hour rollout to gather evidence. The record must state internal-users-only scope, transaction caps, reconciliation dashboard, mismatch alerts, on-call owner, and stop triggers. Service owner and authorized business/security roles must approve per policy. If financial or contract duties forbid it, never use risk acceptance to bypass them.
 
-### Xác minh và đóng
+### Verification and Closure
 
-Sau khi sửa, QA kiểm tra webhook đến đúng thứ tự, đến trễ, gửi lặp, timeout và retry. Test xác nhận trạng thái đơn cuối cùng nhất quán, không ghi nhận trùng giao dịch và có log/trace đủ để điều tra. Sau khi regression đạt và bản sửa được triển khai, defect có thể đóng; risk record liên quan được review để xác nhận biện pháp kiểm soát không còn cần thiết hoặc cập nhật trạng thái.
+Post-fix, QA verifies in-order webhooks, late webhooks, duplicate deliveries, timeouts, and retries. Tests confirm consistent final order state, zero duplicate transactions, and logs/traces adequate for diagnosis. Once regression passes and the fix deploys, the defect closes; the linked risk record is reviewed to retire unneeded controls or update status.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-**Đánh đồng severity và priority.** Severity mô tả mức ảnh hưởng; priority mô tả thứ tự xử lý. Ghi rõ hai giá trị và căn cứ để tránh tranh luận theo cảm tính.
+**Equating severity and priority.** Severity describes impact; priority describes handling order. Record both with rationale to avoid emotional debates.
 
-**Không có owner cho lỗi tồn đọng.** Ticket không có người chịu trách nhiệm thường nằm im. Mỗi lỗi cần owner hoặc nhóm sở hữu cùng hành động tiếp theo.
+**Leaving backlog bugs unowned.** Tickets without owners sit idle. Every bug needs an accountable owner and next step.
 
-**Để backlog tăng mà không review tuổi lỗi.** Lỗi cũ có thể ảnh hưởng ngày càng rộng hoặc khó sửa. Theo dõi aging và đặt ngày đánh giá lại.
+**Letting backlogs age without reviews.** Old bugs widen in impact or grow harder to fix. Track aging and set review dates.
 
-**Đóng lỗi khi developer báo đã sửa.** Cần build/version cụ thể, retest và regression phù hợp trước khi xác nhận verified.
+**Closing when developers mark fixed.** Require exact build/version, retest, and regression before confirming verified.
 
-**Dùng Deferred như Accepted Risk.** Trì hoãn công việc không phải quyết định chấp nhận rủi ro. Hai trạng thái cần hồ sơ và điều kiện riêng.
+**Treating Deferred as Accepted Risk.** Deferring work is not accepting risk. Both statuses need distinct records and criteria.
 
-**Chấp nhận rủi ro bằng lời nói.** Đồng thuận trong cuộc họp không đủ để truy vết. Ghi risk record, người có thẩm quyền, phạm vi, thời hạn và trigger.
+**Accepting risk verbally.** Meeting consensus lacks traceability. Log a risk record, authorized acceptor, scope, deadline, and triggers.
 
-**Chấp nhận rủi ro không có hạn.** Rủi ro có thể bị quên và trở thành trạng thái lâu dài. Đặt ngày hết hạn hoặc review và điều kiện rút lại quyết định.
+**Accepting risk without expiry.** Risks get forgotten and turn permanent. Set expiration or review dates and revocation conditions.
 
-**Cho rằng workaround loại bỏ defect.** Workaround chỉ giảm tác động nếu an toàn và được thực hiện đúng. Ghi chi phí, giới hạn và người chịu trách nhiệm.
+**Assuming workarounds remove defects.** Workarounds only reduce impact when safe and followed. Document costs, limits, and owners.
 
-**Chỉ nhìn số lượng ticket.** Một lỗi nghiêm trọng có thể quan trọng hơn nhiều lỗi nhỏ. Theo dõi severity, residual risk, tuổi lỗi và tác động thực tế.
+**Watching only ticket counts.** One severe bug can outweigh many tiny ones. Track severity, residual risk, age, and real impact.
 
-**Đóng defect khi incident đã phục hồi.** Dịch vụ có thể hoạt động lại nhưng nguyên nhân gốc vẫn còn. Liên kết incident với defect/problem record và test hồi quy.
+**Closing defects when incidents recover.** Service may resume while root causes linger. Link incidents to defect/problem records and regression tests.
 
-**Dùng accepted risk để vượt yêu cầu bắt buộc.** Một số nghĩa vụ không thể được miễn trừ bởi người quản lý dự án. Chuyển đến đúng quy trình chuyên môn hoặc không phát hành.
+**Using accepted risk to override mandatory rules.** Some duties cannot be waived by project managers. Escalate to specialist workflows or hold release.
 
-## 20. Checklist quản lý lỗi tồn đọng và rủi ro được chấp nhận
+## 20. Checklist for Managing Defect Backlogs and Accepted Risks
 
-### Ghi nhận và triage
+### Logging and Triage
 
-- [ ] Defect có ID, mô tả, build, môi trường và bằng chứng phù hợp.
-- [ ] Kết quả thực tế được so sánh với yêu cầu hoặc hành vi mong đợi đã xác nhận.
-- [ ] Ticket được phân loại đúng: defect, question, environment issue, incident follow-up hoặc change request.
-- [ ] Severity và priority được xác định theo tiêu chí đã thống nhất.
-- [ ] Có owner, hành động tiếp theo và mốc review.
+- [ ] Defect has ID, description, build, environment, and proper evidence.
+- [ ] Actual results are compared against confirmed requirements or expected behavior.
+- [ ] Ticket is classified rightly: defect, question, environment issue, incident follow-up, or change request.
+- [ ] Severity and priority follow agreed criteria.
+- [ ] Owner, next action, and review milestone are assigned.
 
-### Theo dõi backlog
+### Backlog Tracking
 
-- [ ] Backlog được review định kỳ theo mức độ rủi ro.
-- [ ] Tuổi lỗi, thời gian chờ và lỗi quá SLA được theo dõi.
-- [ ] Lỗi không có owner hoặc không có hành động được xử lý.
-- [ ] Lỗi lặp lại được phân tích theo nguyên nhân hệ thống.
-- [ ] Lỗi đã sửa có retest và regression evidence trước khi đóng.
+- [ ] Backlog is reviewed periodically by risk level.
+- [ ] Defect age, wait time, and SLA breaches are tracked.
+- [ ] Unowned or stalled defects are addressed.
+- [ ] Recurring bugs are analyzed for systemic causes.
+- [ ] Fixed bugs have retest and regression evidence before closing.
 
-### Chấp nhận rủi ro
+### Risk Acceptance
 
-- [ ] Rủi ro có mô tả, likelihood, impact và residual risk.
-- [ ] Biện pháp giảm thiểu và workaround được đánh giá.
-- [ ] Risk owner và người có quyền chấp nhận được xác định.
-- [ ] Quyết định có phạm vi, lý do, thời hạn và trigger review.
-- [ ] Nghĩa vụ bắt buộc không bị miễn trừ trái quy định.
-- [ ] Rủi ro accepted được theo dõi và đánh giá lại khi điều kiện đổi.
+- [ ] Risk includes description, likelihood, impact, and residual risk.
+- [ ] Mitigations and workarounds are evaluated.
+- [ ] Risk owner and acceptance authority are identified.
+- [ ] Decision specifies scope, rationale, time limit, and review triggers.
+- [ ] Mandatory obligations are never waived unlawfully.
+- [ ] Accepted risks are monitored and re-evaluated when conditions shift.
 
-### Release và vận hành
+### Release and Operations
 
-- [ ] Báo cáo release readiness nêu rõ lỗi còn mở và test chưa chạy.
-- [ ] Go/No-Go dựa trên bằng chứng và đúng thẩm quyền.
-- [ ] Điều kiện rollout, monitoring, rollback và hỗ trợ được xác định.
-- [ ] Incident liên kết với defect, release, deployment và test hồi quy.
-- [ ] Metrics backlog và risk được review để cải thiện quy trình.
+- [ ] Release readiness reports clearly state open bugs and unexecuted tests.
+- [ ] Go/No-Go decisions rely on evidence and proper authority.
+- [ ] Rollout limits, monitoring, rollback, and support plans are defined.
+- [ ] Incidents link to defects, releases, deployments, and regression tests.
+- [ ] Backlog and risk metrics are reviewed to improve workflows.
 
-## 21. Tự kiểm tra mức độ hiểu
+## 21. Self-Check Scenarios
 
-**Tình huống 1:** Một lỗi hiển thị nhỏ có severity thấp nhưng xuất hiện trên trang thanh toán của mọi khách hàng trong ngày khuyến mãi. Priority có thể cao vì tác động kinh doanh và thời điểm, dù severity kỹ thuật không lớn. Cần giải thích cả hai đánh giá.
+**Scenario 1:** A minor visual glitch has low severity yet appears on the checkout page for every customer during a promotional sale. Priority can be high given business impact and timing, even though technical severity is modest. Both ratings need explanation.
 
-**Tình huống 2:** Developer chuyển defect sang Resolved, nhưng QA chưa có build chứa bản sửa. Lỗi chưa được verified. Giữ trạng thái chờ retest và yêu cầu build/version cùng bằng chứng trước khi đóng.
+**Scenario 2:** A developer marks a defect Resolved, yet QA has no build containing the fix. The bug is not verified. Keep it awaiting retest and require exact build/version plus evidence before closing.
 
-**Tình huống 3:** Nhóm chuyển một lỗi sang Deferred vì thiếu thời gian. Không có người phê duyệt, ngày review hoặc đánh giá tác động. Đây chưa phải accepted risk. Cần triage lại và xác định quyết định phù hợp.
+**Scenario 3:** A team marks a bug Deferred for lack of time, with no approver, review date, or impact assessment. This is not accepted risk. Re-triage and establish a proper decision.
 
-**Tình huống 4:** Một lỗi bảo mật nghiêm trọng được Product Owner đồng ý bỏ qua để kịp release. Nếu chính sách yêu cầu Security approval hoặc không cho phép ngoại lệ, quyết định này không hợp lệ. Cần chuyển đúng thẩm quyền và có thể phải dừng phát hành.
+**Scenario 4:** A Product Owner agrees to waive a severe security vulnerability to hit a release deadline. If policy requires Security approval or forbids exceptions, that waiver is invalid. Escalate to proper authority and potentially halt release.
 
-**Tình huống 5:** Một rủi ro được chấp nhận cho rollout 10% trong 24 giờ. Sau 6 giờ, tỷ lệ lỗi vượt ngưỡng đã thống nhất. Trigger đã xảy ra; nhóm phải thực hiện hành động đã định, chẳng hạn dừng rollout hoặc rollback, và đánh giá lại quyết định.
+**Scenario 5:** A risk is accepted for a 10% rollout over 24 hours. After 6 hours, error rates cross the agreed threshold. The trigger fired; the team must execute the planned action—such as halting rollout or rolling back—and reassess the decision.
 
-**Tình huống 6:** Incident được khắc phục bằng thao tác đối soát thủ công, nhưng defect gây lệch trạng thái vẫn chưa được sửa. Incident có thể được resolve, nhưng defect và risk liên quan vẫn cần owner, kế hoạch khắc phục và monitoring.
+**Scenario 6:** An incident is fixed via manual reconciliation, yet the underlying state-sync defect stays unfixed. The incident can resolve, while the linked defect and risk still need owners, a fix plan, and monitoring.
 
-Khi review backlog hoặc chuẩn bị phát hành, hãy tự hỏi: **vấn đề nào còn tồn tại, ảnh hưởng đến ai, ai chịu trách nhiệm xử lý, rủi ro còn lại là gì và ai có quyền chấp nhận trong phạm vi nào?** Nếu không thể trả lời bằng hồ sơ và bằng chứng, quyết định chưa đủ minh bạch để bảo vệ sản phẩm và người dùng.
+When reviewing backlogs or preparing releases, ask: **which issues remain, who do they affect, who owns fixing them, what residual risk stays, and who holds authority to accept it within what scope?** If records and evidence cannot answer these, decisions lack sufficient transparency to protect the product and its users.
 
-## Kết luận
+## Conclusion
 
-Quản lý lỗi tồn đọng cần một quy trình liên tục từ ghi nhận, triage, phân loại severity/priority, giao owner, theo dõi tuổi lỗi, sửa, retest đến đóng có bằng chứng. Rủi ro chưa được loại bỏ phải được đánh giá riêng, có biện pháp giảm thiểu, risk owner, người có thẩm quyền, phạm vi, thời hạn và trigger xem xét lại. Khi defect backlog, incident, risk register và quyết định release được liên kết, tổ chức có thể ưu tiên đúng vấn đề, minh bạch rủi ro tồn dư và tránh biến lỗi đã biết thành những bất ngờ trong vận hành.
+Managing defect backlogs requires a continuous workflow from logging, triage, severity/priority classification, and owner assignment through aging tracking, fixing, retesting, and evidence-backed closure. Uneliminated risks must be evaluated separately with mitigations, risk owners, authorized approvers, scope, deadlines, and review triggers. When the defect backlog, incidents, risk register, and release decisions connect cleanly, organizations prioritize the right problems, keep residual risks transparent, and avoid turning known defects into operational surprises.

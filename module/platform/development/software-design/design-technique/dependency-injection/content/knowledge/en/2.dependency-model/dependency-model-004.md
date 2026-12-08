@@ -1,58 +1,58 @@
-# Phụ thuộc nghiệp vụ, hạ tầng và cấu hình
+# Business, Infrastructure, and Configuration Dependencies
 
-Trong chương **Mô hình phụ thuộc** của Dependency Injection (DI), việc nhận diện *đối tượng đang phụ thuộc vào điều gì* quan trọng không kém việc biết *truyền phụ thuộc bằng cách nào*. DI và Inversion of Control (IoC) giúp tách mã **sử dụng** một phụ thuộc khỏi mã **tạo và lắp ghép** phụ thuộc đó. Muốn áp dụng đúng, trước hết cần phân biệt ba vai trò thường gặp: **nghiệp vụ**, **hạ tầng** và **cấu hình**.
+In the **Dependency Model** chapter of Dependency Injection (DI), recognizing *what an object depends on* is just as important as knowing *how to pass dependencies in*. DI and Inversion of Control (IoC) help separate code that **uses** a dependency from code that **creates and wires** it. To apply them properly, you first need to distinguish three common roles: **business**, **infrastructure**, and **configuration**.
 
-Sau bài này, bạn có thể phân loại các phụ thuộc trong một luồng xử lý, xác định ranh giới giữa quy tắc và chi tiết kỹ thuật, dùng constructor injection với Java thuần, đặt việc lắp ghép tại *composition root*, đồng thời cân nhắc scope và vòng đời của từng đối tượng.
+After this lesson, you will be able to classify dependencies in a processing flow, draw boundaries between rules and technical details, use constructor injection in plain Java, place wiring at the *composition root*, and reason about each object's scope and lifecycle.
 
-## 1. Phân loại theo trách nhiệm
+## 1. Classification by Responsibility
 
-Một lớp `A` có phụ thuộc vào `B` khi `A` cần hành vi hoặc dữ liệu do `B` cung cấp để thực hiện công việc của mình. Phụ thuộc có thể biểu hiện qua tham số constructor, lời gọi phương thức, giá trị cấu hình hoặc việc khởi tạo trực tiếp bằng `new`. Cách phân loại dưới đây dựa trên **trách nhiệm** của phụ thuộc, không dựa đơn thuần vào tên lớp, package hay việc nó có interface.
+A class `A` depends on `B` when `A` needs behavior or data provided by `B` to perform its work. A dependency can appear as a constructor parameter, method call, configuration value, or direct instantiation with `new`. The classification below is based on the dependency's **responsibility**, not merely its class name, package, or whether it has an interface.
 
-| Loại phụ thuộc | Câu hỏi nhận diện | Ví dụ trong ứng dụng đặt thuê xe | Lý do cần tách |
+| Dependency kind | Identifying question | Example in a car rental booking app | Reason to separate |
 | --- | --- | --- | --- |
-| **Nghiệp vụ** (*business dependency*) | "Quy tắc hoặc quyết định nào quyết định kết quả nghiệp vụ?" | `PricingPolicy` tính giảm giá thuê dài ngày; `EligibilityPolicy` quyết định khách đủ điều kiện thuê | Quy tắc có thể đổi độc lập và cần được kiểm thử theo tình huống nghiệp vụ |
-| **Hạ tầng** (*infrastructure dependency*) | "Ứng dụng dùng cơ chế kỹ thuật nào để lưu, gửi, truy cập hoặc tích hợp?" | `JdbcBookingRepository`, `EmailBookingNotifier`, HTTP client, hệ thống hàng đợi | Có thể thay cơ sở dữ liệu, kênh gửi hoặc dịch vụ ngoài mà không viết lại luồng nghiệp vụ |
-| **Cấu hình** (*configuration dependency*) | "Giá trị nào được chọn lúc triển khai/khởi động để điều chỉnh hành vi?" | Giá thuê mỗi ngày, số ngày thuê tối đa, endpoint dịch vụ, thời gian chờ | Tập trung nguồn giá trị, kiểm tra hợp lệ, tránh hard-code và đọc biến môi trường rải rác |
+| **Business** (*business dependency*) | "Which rule or decision determines the business outcome?" | `PricingPolicy` calculates long-term rental discounts; `EligibilityPolicy` decides if a customer is eligible to rent | Rules can change independently and need to be tested against business scenarios |
+| **Infrastructure** (*infrastructure dependency*) | "Which technical mechanism does the app use to store, send, access, or integrate?" | `JdbcBookingRepository`, `EmailBookingNotifier`, HTTP client, queue system | Allows swapping databases, delivery channels, or external services without rewriting the business flow |
+| **Configuration** (*configuration dependency*) | "Which values are chosen at deployment/startup to tune behavior?" | Daily rental price, maximum rental days, service endpoint, timeout | Centralizes value sources, validates them, and avoids hardcoding or scattered environment-variable reads |
 
-**Không phải ba nhóm hoàn toàn tách rời.** Ví dụ, "không cho thuê quá 30 ngày" là một **ràng buộc nghiệp vụ**; con số `30` có thể đến từ **cấu hình**. `PricingPolicy` vẫn chịu trách nhiệm áp dụng quy tắc, còn `BookingSettings` chỉ cung cấp các giá trị đầu vào. Tương tự, `BookingRepository` có thể là **cổng trừu tượng** (*port*) do tầng ứng dụng định nghĩa, dù việc lưu dữ liệu thực tế do một **adapter hạ tầng** đảm nhiệm.
+**The three groups are not completely disjoint.** For example, "do not allow rentals exceeding 30 days" is a **business constraint**; the number `30` may come from **configuration**. `PricingPolicy` still owns applying the rule, while `BookingSettings` merely supplies input values. Similarly, `BookingRepository` can be an abstract **port** defined by the application layer, even though actual persistence is handled by an **infrastructure adapter**.
 
-### 1.1. Phụ thuộc nghiệp vụ
+### 1.1. Business Dependencies
 
-Đây là các thành phần thể hiện chính sách, quy tắc hoặc thuật toán đặc thù của bài toán: tính giá, phân bổ hạn mức, kiểm tra điều kiện, áp dụng khuyến mãi. Chúng thường được mô hình hóa bằng hàm thuần, đối tượng chính sách hoặc domain service.
+These are components expressing domain-specific policies, rules, or algorithms: calculating prices, allocating quotas, checking eligibility, or applying promotions. They are often modeled as pure functions, policy objects, or domain services.
 
-Ví dụ, quy tắc "thuê từ 7 ngày được giảm 10%" thuộc `PricingPolicy`. Việc dùng `WeeklyDiscountPricing` hay `SeasonalPricing` là lựa chọn về **hành vi nghiệp vụ**. Không phải mọi quy tắc đều cần một interface: chỉ trừu tượng hóa khi có nhu cầu thay thế, biến thể rõ ràng hoặc cần cô lập trong kiểm thử.
+For instance, the rule "rentals of 7 days or more get a 10% discount" belongs to `PricingPolicy`. Choosing `WeeklyDiscountPricing` vs. `SeasonalPricing` is a choice of **business behavior**. Not every rule needs an interface: only introduce an abstraction when there is a need for substitution, clear variants, or isolation in testing.
 
-### 1.2. Phụ thuộc hạ tầng
+### 1.2. Infrastructure Dependencies
 
-Đây là các thành phần tương tác với thế giới bên ngoài hoặc cung cấp cơ chế kỹ thuật: database, file, email, HTTP, cache, đồng hồ hệ thống. Chúng thường có I/O, lỗi mạng, trạng thái hoặc tài nguyên cần quản lý.
+These are components that interact with the outside world or provide technical mechanisms: databases, files, email, HTTP, caches, or the system clock. They typically involve I/O, network errors, state, or resources requiring management.
 
-Tầng ứng dụng có thể gọi `BookingRepository.save(...)`, nhưng không cần biết triển khai bên dưới ghi vào PostgreSQL, bộ nhớ hay dịch vụ từ xa. Interface `BookingRepository` là **hợp đồng mà luồng nghiệp vụ cần**; `JdbcBookingRepository` mới là **chi tiết hạ tầng**. Đừng nhầm việc "có interface" với việc "đã tách đúng": nếu interface để lộ `Connection`, `ResultSet` hoặc HTTP status thì ranh giới vẫn phụ thuộc vào công nghệ.
+The application layer can call `BookingRepository.save(...)` without knowing whether the underlying implementation writes to PostgreSQL, memory, or a remote service. The `BookingRepository` interface is the **contract the business flow needs**; `JdbcBookingRepository` is the **infrastructure detail**. Do not confuse "having an interface" with "proper separation": if the interface exposes `Connection`, `ResultSet`, or HTTP status codes, the boundary still depends on the underlying technology.
 
-### 1.3. Phụ thuộc cấu hình
+### 1.3. Configuration Dependencies
 
-Cấu hình thường là **dữ liệu** hơn là một service. Ví dụ `BookingSettings(maxDays, pricePerDay)` là một đối tượng bất biến chứa các giá trị đã được đọc và xác thực. Mã nghiệp vụ chỉ nhận đối tượng này, không tự gọi `System.getenv` hay đọc file cấu hình ở từng nơi.
+Configuration is typically **data** rather than a service. For example, `BookingSettings(maxDays, pricePerDay)` is an immutable object holding values that have already been read and validated. Business code only receives this object rather than calling `System.getenv` or reading config files in scattered places.
 
-Không đưa mọi hằng số vào cấu hình. Một quyết định nghiệp vụ cần được xem xét, kiểm thử và có chủ sở hữu rõ ràng dù ngưỡng của nó được cấu hình. Cũng không gộp mật khẩu, token và toàn bộ biến môi trường vào một "config object" rồi truyền cho mọi lớp: chỉ cấp giá trị mà lớp thực sự cần và bảo vệ bí mật theo quy định của hệ thống.
+Do not push every constant into configuration. A business decision still needs review, testing, and clear ownership even when its thresholds are configurable. Likewise, do not bundle passwords, tokens, and all environment variables into a single "config object" passed to every class: provide only the values a class actually needs and protect secrets according to system policy.
 
-## 2. Nhìn ba loại phụ thuộc trong cùng một luồng
+## 2. Seeing All Three Dependency Kinds in One Flow
 
-Giả sử ứng dụng có use case **đặt thuê xe**:
+Suppose an application has a **car rental booking** use case:
 
-1. Kiểm tra số ngày thuê nằm trong giới hạn.
-2. Tính tổng tiền theo chính sách giảm giá thuê từ 7 ngày.
-3. Lưu thông tin đặt thuê.
-4. Gửi thông báo xác nhận.
+1. Check that the number of rental days is within the allowed limit.
+2. Calculate the total price under the 7-day-or-more discount policy.
+3. Save the booking information.
+4. Send a confirmation notification.
 
-Nếu `BookingService` vừa tự viết công thức giá, vừa tạo JDBC connection, vừa đọc biến môi trường và gửi email, lớp này sẽ thay đổi vì quá nhiều lý do. Constructor injection giúp ta chuyển trách nhiệm tạo đối tượng ra ngoài và giữ cho luồng xử lý nhận đúng những phụ thuộc nó cần.
+If `BookingService` wrote the pricing formula itself, created a JDBC connection, read environment variables, and sent emails all at once, the class would change for too many reasons. Constructor injection lets us move object creation outside and keep the flow receiving only the dependencies it needs.
 
 ```mermaid
 flowchart TB
     Root["main(): composition root"]
-    Service["BookingService<br/>Điều phối use case"]
-    Policy["PricingPolicy<br/>Quy tắc nghiệp vụ"]
-    Repo["BookingRepository<br/>Cổng lưu trữ"]
-    Notify["BookingNotifier<br/>Cổng thông báo"]
-    Settings["BookingSettings<br/>Giá trị cấu hình"]
+    Service["BookingService<br/>Coordinates use case"]
+    Policy["PricingPolicy<br/>Business rule"]
+    Repo["BookingRepository<br/>Storage port"]
+    Notify["BookingNotifier<br/>Notification port"]
+    Settings["BookingSettings<br/>Configuration values"]
     PriceImpl["WeeklyDiscountPricing"]
     RepoImpl["InMemory / JDBC adapter"]
     NotifyImpl["Console / Email adapter"]
@@ -66,16 +66,16 @@ flowchart TB
     Service --> Repo
     Service --> Notify
     Service --> Settings
-    PriceImpl -. "triển khai" .-> Policy
-    RepoImpl -. "triển khai" .-> Repo
-    NotifyImpl -. "triển khai" .-> Notify
+    PriceImpl -. "implements" .-> Policy
+    RepoImpl -. "implements" .-> Repo
+    NotifyImpl -. "implements" .-> Notify
 ```
 
-Mũi tên liền từ `BookingService` đến interface/giá trị cho biết **phụ thuộc trong mã nguồn**. `main` tạo các triển khai rồi truyền chúng vào service, hình thành **đồ thị đối tượng lúc chạy**. Đây là điểm giao giữa DI (cấp đối tượng từ bên ngoài) và IoC (service không quyết định cách khởi tạo phụ thuộc).
+Solid arrows from `BookingService` to interfaces/values indicate **source-code dependencies**. `main` creates the implementations and passes them into the service, forming the **runtime object graph**. This is the intersection of DI (supplying objects from outside) and IoC (the service does not decide how dependencies are instantiated).
 
-## 3. Ví dụ Java thuần: constructor injection và composition root
+## 3. Plain Java Example: Constructor Injection and Composition Root
 
-Ví dụ sau dùng Java 11 trở lên, lưu trong một file `DependencyKindsDemo.java` và chạy bằng `javac DependencyKindsDemo.java`, sau đó `java DependencyKindsDemo`. `InMemoryBookingRepository` cùng `ConsoleBookingNotifier` là các adapter minh họa, không yêu cầu framework hoặc DI container.
+The following example uses Java 11 or later, saved in a single file `DependencyKindsDemo.java` and run with `javac DependencyKindsDemo.java`, then `java DependencyKindsDemo`. `InMemoryBookingRepository` and `ConsoleBookingNotifier` are illustrative adapters requiring no framework or DI container.
 
 ```java
 import java.util.ArrayList;
@@ -83,7 +83,7 @@ import java.util.List;
 import java.util.Objects;
 
 public class DependencyKindsDemo {
-    // Nghiệp vụ: hợp đồng cho cách tính giá.
+    // Business: contract for price calculation.
     interface PricingPolicy {
         long quote(int days);
     }
@@ -108,7 +108,7 @@ public class DependencyKindsDemo {
         }
     }
 
-    // Dữ liệu nghiệp vụ.
+    // Business data.
     static final class Booking {
         final String customerId;
         final int days;
@@ -121,7 +121,7 @@ public class DependencyKindsDemo {
         }
     }
 
-    // Các port do use case cần; triển khai là chi tiết hạ tầng.
+    // Ports needed by the use case; implementations are infrastructure details.
     interface BookingRepository {
         void save(Booking booking);
     }
@@ -146,7 +146,7 @@ public class DependencyKindsDemo {
         }
     }
 
-    // Cấu hình: giá trị bất biến, kiểm tra một lần khi khởi tạo.
+    // Configuration: immutable value, validated once at creation.
     static final class BookingSettings {
         final int maxDays;
         final long pricePerDay;
@@ -160,7 +160,7 @@ public class DependencyKindsDemo {
         }
     }
 
-    // Application service chỉ nhận các phụ thuộc qua constructor.
+    // Application service receives all dependencies via constructor.
     static final class BookingService {
         private final PricingPolicy pricing;
         private final BookingRepository repository;
@@ -193,7 +193,7 @@ public class DependencyKindsDemo {
         }
     }
 
-    // Composition root: nơi quyết định dùng triển khai và giá trị nào.
+    // Composition root: where implementations and values are chosen.
     public static void main(String[] args) {
         BookingSettings settings = new BookingSettings(30, 350_000L);
         PricingPolicy pricing = new WeeklyDiscountPricing(settings.pricePerDay);
@@ -207,7 +207,7 @@ public class DependencyKindsDemo {
         verifyWithoutContainer();
     }
 
-    // Kiểm tra hành vi bằng Java thuần và các phụ thuộc thay thế.
+    // Verify behavior with plain Java and substitute dependencies.
     static void verifyWithoutContainer() {
         BookingSettings settings = new BookingSettings(10, 1_000L);
         InMemoryBookingRepository fakeRepository = new InMemoryBookingRepository();
@@ -231,29 +231,29 @@ public class DependencyKindsDemo {
 }
 ```
 
-Với 7 ngày và giá `350_000` VND/ngày, tổng trước giảm là `2_450_000` VND; giảm 10% còn **2_205_000 VND**. Trong kiểm tra đơn giản, mức `1_000` VND/ngày cho 7 ngày tạo kết quả **6_300 VND**. Ta kiểm tra được cả phép tính, hành vi lưu và hành vi gửi thông báo mà không khởi động database, email server hay DI container.
+With 7 days and `350_000` VND/day, the gross total is `2_450_000` VND; after a 10% discount it is **2_205_000 VND**. In the simple check, `1_000` VND/day for 7 days yields **6_300 VND**. We verify the calculation, persistence behavior, and notification behavior without starting a database, email server, or DI container.
 
-Đây là ví dụ tối giản để làm rõ phụ thuộc. Hệ thống thực tế cần cân nhắc transaction, trường hợp lưu thành công nhưng gửi thông báo thất bại, retry/outbox, định danh đặt thuê, tính đồng thời và biểu diễn tiền tệ thích hợp. Những trách nhiệm đó không nên bị che khuất bằng một lời gọi `new` bên trong `BookingService`.
+This is a minimal example to clarify dependencies. A real system needs to consider transactions, the case where saving succeeds but sending a notification fails, retries/outbox, booking identifiers, concurrency, and an appropriate monetary representation. Those responsibilities should not be hidden behind a `new` call inside `BookingService`.
 
-### Vì sao từng đối tượng nằm ở vị trí đó?
+### Why Does Each Object Sit Where It Does?
 
-| Thành phần | Vai trò | Thay đổi khi nào? |
+| Component | Role | When does it change? |
 | --- | --- | --- |
-| `WeeklyDiscountPricing` | Hiện thực chính sách giá (nghiệp vụ) | Điều kiện giảm giá hoặc công thức tính thay đổi |
-| `BookingRepository` và `BookingNotifier` | Port mô tả hành vi mà use case cần | Nhu cầu lưu hoặc thông báo của use case thay đổi |
-| `InMemoryBookingRepository`, `ConsoleBookingNotifier` | Adapter hạ tầng | Cơ chế lưu, kênh thông báo hoặc giao thức thay đổi |
-| `BookingSettings` | Đối tượng giá trị cấu hình | Ngưỡng số ngày hoặc bảng giá được lựa chọn khác |
-| `BookingService` | Điều phối thứ tự xử lý | Quy trình đặt thuê thay đổi |
-| `main` | Composition root | Cần thay triển khai, chọn cấu hình hay vòng đời đối tượng |
+| `WeeklyDiscountPricing` | Pricing policy implementation (business) | Discount conditions or calculation formula change |
+| `BookingRepository` and `BookingNotifier` | Ports describing behaviors needed by the use case | Use case's persistence or notification needs change |
+| `InMemoryBookingRepository`, `ConsoleBookingNotifier` | Infrastructure adapters | Storage mechanism, notification channel, or protocol changes |
+| `BookingSettings` | Configuration value object | Day limits or chosen price rates differ |
+| `BookingService` | Coordinates execution order | Booking workflow changes |
+| `main` | Composition root | Need to swap implementations, select configuration, or adjust object lifecycles |
 
-Phần quan trọng nhất là `BookingService` **không biết** `InMemoryBookingRepository` hay `ConsoleBookingNotifier`. Khi đưa adapter thật vào hệ thống, ta chỉ cần lắp ghép một triển khai mới đáp ứng cùng hợp đồng tại composition root, miễn là hành vi và các điều kiện của hợp đồng được giữ nguyên.
+The most important part is that `BookingService` **does not know** `InMemoryBookingRepository` or `ConsoleBookingNotifier`. When bringing real adapters into the system, you simply wire a new implementation satisfying the same contract at the composition root, provided the contract's behavior and invariants are preserved.
 
-## 4. Cấu hình được đưa vào ở đâu?
+## 4. Where Is Configuration Passed In?
 
-Trong ví dụ, `main` dùng giá trị trực tiếp để người học tập trung vào sơ đồ phụ thuộc. Khi có file cấu hình hoặc biến môi trường, hãy đọc và chuyển đổi chúng ở vùng khởi động:
+In the example, `main` uses direct literal values so learners can focus on the dependency diagram. When you have config files or environment variables, read and convert them in the startup region:
 
 ```java
-// Ví dụ đặt trong composition root, trước khi tạo BookingService:
+// Example placed in the composition root, before creating BookingService:
 String rawMaxDays = System.getenv().getOrDefault("BOOKING_MAX_DAYS", "30");
 String rawDailyPrice = System.getenv().getOrDefault("BOOKING_DAILY_PRICE", "350000");
 
@@ -263,21 +263,21 @@ BookingSettings settings = new BookingSettings(
 PricingPolicy pricing = new WeeklyDiscountPricing(settings.pricePerDay);
 ```
 
-Nếu dữ liệu cấu hình sai, ứng dụng nên báo lỗi rõ ràng ngay ở lúc khởi động, thay vì để một yêu cầu đặt thuê bất chợt thất bại. Khi nguồn giá thay đổi theo từng khách hàng, mùa hoặc thời điểm, giá đó có thể trở thành **dữ liệu nghiệp vụ phải tra cứu** qua một port riêng, không còn là một giá trị cấu hình cố định. Hãy dựa trên nguồn gốc và vòng đời của dữ liệu để quyết định.
+If configuration data is invalid, the application should fail clearly at startup rather than letting a booking request fail unexpectedly later. When price sources vary by customer, season, or timestamp, that price may become **business data to be looked up** through a dedicated port, no longer a fixed configuration value. Base your decision on the data's origin and lifecycle.
 
-## 5. Mô hình phụ thuộc và chiều phụ thuộc
+## 5. Dependency Model and Dependency Direction
 
-Một cách tổ chức phổ biến là:
+A common way to organize this is:
 
-- **Domain/application** định nghĩa hành vi cần dùng, các quy tắc và những port phù hợp với ngôn ngữ nghiệp vụ.
-- **Infrastructure** triển khai các port đó để làm việc với database, HTTP, message broker hoặc bên thứ ba.
-- **Composition root** biết cả hai phía và xây dựng các đối tượng thực tế.
+- **Domain/application** defines required behaviors, rules, and ports expressed in business language.
+- **Infrastructure** implements those ports to work with databases, HTTP, message brokers, or third parties.
+- **Composition root** knows both sides and builds the actual objects.
 
-Từ góc nhìn mã nguồn, `BookingService` trỏ tới `BookingRepository`, không trỏ tới `JdbcBookingRepository`. Từ góc nhìn lúc chạy, một instance `JdbcBookingRepository` lại được đưa vào `BookingService`. Đây chính là một cách áp dụng **Dependency Inversion Principle (DIP)** kết hợp với **Dependency Injection (DI)**:
+From a source-code perspective, `BookingService` points to `BookingRepository`, not `JdbcBookingRepository`. From a runtime perspective, a `JdbcBookingRepository` instance is passed into `BookingService`. This is one way of applying the **Dependency Inversion Principle (DIP)** together with **Dependency Injection (DI)**:
 
-**DIP** là nguyên tắc sắp xếp hướng phụ thuộc vào hợp đồng phù hợp; **DI** là kỹ thuật truyền phụ thuộc từ bên ngoài; **IoC** là ý tưởng tổng quát về chuyển quyền điều khiển việc tạo và kết nối thành phần ra khỏi mã sử dụng. Ba khái niệm liên quan, nhưng không đồng nghĩa.
+**DIP** is the principle of aligning dependency direction toward appropriate contracts; **DI** is the technique of passing dependencies from outside; **IoC** is the broader idea of moving control over creating and connecting components out of the consuming code. The three concepts are related, not synonymous.
 
-Một số dấu hiệu ranh giới chưa tốt:
+Some signs of poorly drawn boundaries:
 
 ```java
 class BadBookingService {
@@ -285,59 +285,59 @@ class BadBookingService {
         int maxDays = Integer.parseInt(System.getenv("BOOKING_MAX_DAYS"));
         // new JdbcBookingRepository(...).save(...);
         // new EmailClient(...).send(...);
-        // Tự đọc cấu hình, tự tạo adapter và tự tính quy tắc tại đây.
+        // Reads config, creates adapters, and evaluates rules all here.
     }
 }
 ```
 
-Lối viết trên khiến kiểm thử phải thiết lập môi trường, database và email ngay cả khi chỉ muốn xác minh chính sách. Khi phát hiện, hãy xác định phần nào là quy tắc, phần nào là adapter, phần nào là giá trị đầu vào rồi chuyển việc khởi tạo đến composition root.
+This style forces tests to configure environment variables, databases, and email even when only verifying pricing policy. When you spot it, identify which part is the rule, which part is the adapter, and which part is input values, then move instantiation to the composition root.
 
-## 6. Scope và vòng đời phụ thuộc
+## 6. Dependency Scope and Lifecycle
 
-Sau khi phân loại **vai trò**, cần hỏi thêm **instance đó sống bao lâu**. Hai quyết định này khác nhau:
+After classifying **roles**, ask how long **each instance lives**. These are two distinct decisions:
 
-| Đối tượng | Vòng đời gợi ý | Điều cần chú ý |
+| Object | Suggested lifecycle | What to watch out for |
 | --- | --- | --- |
-| `BookingSettings` bất biến | Một instance tại khởi động, dùng chung nếu cấu hình không đổi | Khi cần cấu hình động, xác định cơ chế cập nhật và tính nhất quán |
-| `WeeklyDiscountPricing` không giữ trạng thái của từng yêu cầu | Có thể tái sử dụng | Tránh lưu dữ liệu khách hàng/yêu cầu vào field dùng chung |
-| `BookingService` không giữ trạng thái phiên gọi | Có thể tái sử dụng khi mọi phụ thuộc đều an toàn | Chỉ cho dùng chung sau khi kiểm tra thread-safety của các phụ thuộc |
-| `Booking` | Mỗi lần đặt thuê tạo một giá trị mới | Không biến dữ liệu của các yêu cầu khác nhau thành trạng thái toàn cục |
-| Repository/database adapter | Theo thiết kế adapter, connection pool hoặc transaction | Quản lý đóng tài nguyên, connection và đồng thời; không mặc định một connection cho mọi thread |
+| Immutable `BookingSettings` | One instance at startup, shared if config does not change | When dynamic config is needed, define update mechanisms and consistency |
+| `WeeklyDiscountPricing` holding no per-request state | Can be reused | Avoid storing customer/request data in shared fields |
+| `BookingService` holding no per-call state | Can be reused when all dependencies are safe | Share only after verifying thread safety of its dependencies |
+| `Booking` | New value created per booking | Do not turn data from different requests into global state |
+| Repository/database adapter | According to adapter design, connection pool, or transaction | Manage resource closing, connections, and concurrency; do not assume one connection for all threads |
 
-Ví dụ `InMemoryBookingRepository` chứa `ArrayList` có thể dùng cho demo chạy một luồng, nhưng **không an toàn khi nhiều luồng ghi đồng thời**. Khi thay bằng triển khai thực tế, cần chính sách vòng đời và đồng bộ phù hợp. DI container có thể hỗ trợ scope như singleton/request/prototype, nhưng không tự khiến một đối tượng có trạng thái trở nên thread-safe.
+For example, `InMemoryBookingRepository` containing an `ArrayList` works for a single-threaded demo, but is **not safe when multiple threads write concurrently**. When swapping to a real implementation, appropriate lifecycle and synchronization policies are needed. A DI container can support scopes like singleton/request/prototype, but it does not automatically make a stateful object thread-safe.
 
-## 7. Nguyên tắc thiết kế và lỗi thường gặp
+## 7. Design Principles and Common Mistakes
 
-1. **Tiêm phụ thuộc bắt buộc qua constructor.** Mỗi instance `BookingService` luôn được tạo với đủ hợp đồng và cấu hình hợp lệ. Không dùng field injection cho các yêu cầu bắt buộc nếu muốn giữ invariant dễ quan sát.
-2. **Truyền đúng kiểu mà consumer cần.** `BookingService` cần `BookingRepository`, không cần `DataSource`, `EntityManager` hay cả "ApplicationContext".
-3. **Không tạo adapter ngay trong consumer.** `new JdbcBookingRepository(...)` hoặc `new HttpClient(...)` nằm rải trong use case làm tăng mức kết dính.
-4. **Không giấu phụ thuộc qua service locator.** Gọi `Container.get(BookingRepository.class)` bên trong `BookingService` vẫn khiến service phải tự tìm phụ thuộc ở runtime; constructor không còn cho thấy yêu cầu thực tế.
-5. **Không lạm dụng interface hoặc container.** Một thuật toán đơn giản, ổn định có thể là một class thông thường; Java thuần với `new` tại composition root đã đủ để thực hành DI.
-6. **Không biến cấu hình thành kho dữ liệu toàn cục.** Truyền vài giá trị cần thiết, hoặc object cấu hình có phạm vi rõ, để test dễ tạo trường hợp biên và tránh phụ thuộc ngầm.
-7. **Giữ tính nhất quán giữa các thao tác I/O.** Nếu use case lưu dữ liệu rồi gửi email, cần quyết định lỗi gửi email ảnh hưởng thế nào tới giao dịch; DI chỉ làm rõ ranh giới, không tự giải quyết lỗi phân tán.
+1. **Inject required dependencies via constructor.** Every `BookingService` instance is always created with complete contracts and valid configuration. Avoid field injection for mandatory requirements if you want easily observable invariants.
+2. **Pass the exact type the consumer needs.** `BookingService` needs `BookingRepository`, not `DataSource`, `EntityManager`, or the entire "ApplicationContext".
+3. **Do not instantiate adapters inside consumers.** `new JdbcBookingRepository(...)` or `new HttpClient(...)` scattered in use cases increases coupling.
+4. **Do not hide dependencies behind a service locator.** Calling `Container.get(BookingRepository.class)` inside `BookingService` still forces the service to look up its dependency at runtime; the constructor no longer reveals actual requirements.
+5. **Do not overuse interfaces or containers.** A simple, stable algorithm can be a plain class; plain Java with `new` at the composition root is enough to practice DI.
+6. **Do not turn configuration into a global data store.** Pass the few needed values, or a narrowly scoped config object, so tests can easily construct edge cases and avoid implicit dependencies.
+7. **Maintain consistency across I/O operations.** If a use case saves data and then sends an email, decide how an email failure affects the transaction; DI clarifies boundaries, it does not automatically solve distributed failures.
 
-## 8. Tự kiểm tra hiểu biết
+## 8. Self-Check
 
-**Tình huống 1.** Một `RefundService` sử dụng `RefundPolicy` để tính số tiền được hoàn, `PaymentGateway` để gọi nhà cung cấp thanh toán và `RefundSettings` để lấy thời hạn cho phép hoàn. Hãy phân loại từng phụ thuộc.
+**Scenario 1.** A `RefundService` uses `RefundPolicy` to calculate the refund amount, `PaymentGateway` to call the payment provider, and `RefundSettings` to read the allowed refund window. Classify each dependency.
 
-**Gợi ý đáp án:** `RefundPolicy` là nghiệp vụ; `PaymentGateway` là port hướng tới một adapter hạ tầng; `RefundSettings` là cấu hình. Thời hạn hoàn có thể là một tham số của chính sách nghiệp vụ, dù giá trị đến từ cấu hình.
+**Suggested answer:** `RefundPolicy` is business; `PaymentGateway` is a port toward an infrastructure adapter; `RefundSettings` is configuration. The refund window can be a parameter of the business policy, even though its value comes from configuration.
 
-**Tình huống 2.** Một lớp gọi `LocalDate.now()` để quyết định khách đã quá hạn thanh toán hay chưa. Cần thay đổi gì để kiểm thử được chính xác ngày hết hạn?
+**Scenario 2.** A class calls `LocalDate.now()` to decide whether a customer is overdue on payment. What should change so the exact due-date boundary can be tested?
 
-**Gợi ý đáp án:** Tiêm `java.time.Clock` hoặc một cổng thời gian phù hợp qua constructor; composition root cấp `Clock.systemDefaultZone()`, kiểm thử cấp `Clock.fixed(...)`. Việc đọc thời gian là phụ thuộc kỹ thuật; quy tắc "quá hạn" vẫn thuộc nghiệp vụ.
+**Suggested answer:** Inject `java.time.Clock` or an appropriate time port via the constructor; the composition root supplies `Clock.systemDefaultZone()`, while tests supply `Clock.fixed(...)`. Reading the time is a technical dependency; the "overdue" rule remains business logic.
 
-**Tình huống 3.** Hệ thống đổi từ email sang thông báo đẩy, nhưng logic xác nhận đặt thuê không đổi. Bạn dự kiến sửa nơi nào?
+**Scenario 3.** The system switches from email to push notifications, while booking confirmation logic stays the same. Where do you expect to make changes?
 
-**Gợi ý đáp án:** Thay adapter hiện thực `BookingNotifier` và cách lắp ghép ở composition root. `BookingService` không cần sửa nếu hợp đồng vẫn diễn tả đúng nhu cầu xác nhận đặt thuê.
+**Suggested answer:** Replace the adapter implementing `BookingNotifier` and the wiring in the composition root. `BookingService` does not need edits if the contract still accurately expresses the booking confirmation need.
 
-## 9. Checklist khi phân tích một use case mới
+## 9. Checklist When Analyzing a New Use Case
 
-Trước khi thêm constructor mới hoặc đưa DI container vào dự án, hãy trả lời:
+Before adding a new constructor or introducing a DI container to a project, answer:
 
-- Kết quả nghiệp vụ do quy tắc nào quyết định, và quy tắc đó có cần một chính sách thay thế không?
-- Có những tác vụ I/O, dịch vụ bên ngoài hoặc tài nguyên nào cần được ẩn sau port?
-- Giá trị nào đến từ lúc triển khai, và nên được parse/validate tại đâu?
-- Ai tạo đối tượng, ai sở hữu tài nguyên, và mỗi instance sống trong phạm vi nào?
-- Có thể tạo use case với fake/in-memory adapter để kiểm tra trường hợp đúng, sai và lỗi mà không cần hạ tầng thật không?
+- Which rule determines the business outcome, and does that rule need a swappable policy?
+- Which I/O operations, external services, or resources should sit behind a port?
+- Which values come from deployment time, and where should they be parsed/validated?
+- Who creates each object, who owns each resource, and within what scope does each instance live?
+- Can the use case be instantiated with fake/in-memory adapters to verify valid, invalid, and error cases without real infrastructure?
 
-Khi ba loại phụ thuộc được nhận diện theo trách nhiệm, **constructor injection** cho thấy rõ yêu cầu của mỗi lớp, **composition root** chịu trách nhiệm lắp ghép, và kiểm thử bằng **Java thuần** trở nên đơn giản. Đây là nền tảng hữu ích trước khi mở rộng sang các DI container như Spring hoặc CDI.
+When the three kinds of dependencies are identified by responsibility, **constructor injection** clearly exposes each class's requirements, the **composition root** takes charge of wiring, and testing in **plain Java** becomes straightforward. This is a solid foundation before scaling up to DI containers like Spring or CDI.

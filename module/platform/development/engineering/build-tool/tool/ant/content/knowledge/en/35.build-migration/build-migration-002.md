@@ -1,25 +1,25 @@
-# Gọi Ant từ Maven hoặc Gradle trong giai đoạn chuyển tiếp
+# Calling Ant from Maven or Gradle During a Transition Phase
 
-Khi một dự án Java đang dùng Apache Ant chuyển sang Maven hoặc Gradle, việc viết lại toàn bộ `build.xml` trong một lần thường có rủi ro: những target cũ có thể đang sinh mã nguồn, chuyển đổi tài nguyên, ký gói, gọi công cụ nội bộ hoặc chuẩn bị dữ liệu mà bản dựng mới chưa thay thế được. **Gọi Ant từ Maven hoặc Gradle** là cách giữ các bước cần thiết vẫn hoạt động trong lúc dần chuyển quyền điều phối sang công cụ mới.
+When a Java project using Apache Ant migrates to Maven or Gradle, rewriting the entire `build.xml` in a single pass is often risky: legacy targets may be generating source code, transforming resources, signing packages, invoking internal tools, or preparing data that the new build has not replaced yet. **Calling Ant from Maven or Gradle** keeps necessary steps working while gradually transferring orchestration control to the new tool.
 
-Mục tiêu của giai đoạn này là để **Maven/Gradle làm điểm vào chính của bản dựng**, còn Ant chỉ thực hiện các target legacy đã được xác định rõ. Từng target Ant cần biết đầu vào, đầu ra, thứ tự thực thi và điều kiện thất bại. Khi hành vi tương đương đã được thay thế bằng task/plugin mới, có thể gỡ bỏ điểm gọi Ant đó mà không làm gián đoạn toàn bộ quy trình.
+The objective of this transition phase is to let **Maven/Gradle serve as the primary build entry point**, while Ant executes only well-defined legacy targets. Each Ant target needs known inputs, outputs, execution order, and failure conditions. Once equivalent behavior is replaced by a new task or plugin, that Ant invocation point can be removed without disrupting the entire workflow.
 
-Bài này trình bày hai cách tích hợp thực tế: **`maven-antrun-plugin` trong Maven** và **`AntBuilder` trong Gradle**, cách truyền property và chuyển đầu ra vào lifecycle, cùng các vấn đề classpath, lỗi, CI và kế hoạch rút dần Ant.
+This lesson covers two practical integration approaches—**`maven-antrun-plugin` in Maven** and **`AntBuilder` in Gradle**—how to pass properties and feed outputs into the lifecycle, along with classpath issues, error handling, CI, and a plan for phasing out Ant.
 
-## 1. Hiểu ranh giới giữa Ant, Maven và Gradle
+## 1. Understanding the Boundaries Between Ant, Maven, and Gradle
 
-Ba hệ thống đều có thể chạy công việc build, nhưng cách tổ chức khác nhau:
+All three systems execute build work, but they organize it differently:
 
-| Công cụ | Đơn vị tổ chức chủ yếu | Cách xác định thứ tự | Vai trò trong giai đoạn chuyển đổi |
+| Tool | Primary Unit of Organization | How Order Is Determined | Role During Transition |
 |---|---|---|---|
-| Apache Ant | `target` chứa các `task` | `depends` và lệnh chọn target | Giữ hành vi legacy chưa chuyển đổi |
-| Maven | `plugin goal` gắn với `lifecycle phase` | Thứ tự phase và execution của plugin | Điều phối quy trình chuẩn hóa theo Maven |
-| Gradle | `task` trong task graph | `dependsOn`, task inputs/outputs và quan hệ tác vụ | Điều phối build theo task graph, tích hợp Ant khi cần |
+| Apache Ant | `target` containing `task` elements | `depends` and target selection commands | Preserves legacy behavior not yet migrated |
+| Maven | `plugin goal` bound to a `lifecycle phase` | Phase order and plugin execution order | Orchestrates standardized workflow via Maven |
+| Gradle | `task` in a task graph | `dependsOn`, task inputs/outputs, and task relationships | Orchestrates build via task graph, integrating Ant when needed |
 
-Ví dụ, Ant có target `generate-resources`; bản dựng Maven cần chạy nó trong phase `generate-resources`, còn Gradle cần một task như `legacyGenerateResources` được kết nối làm dependency của `processResources`.
+For instance, Ant has a `generate-resources` target; a Maven build needs to run it during the `generate-resources` phase, while Gradle needs a task such as `legacyGenerateResources` wired as a dependency of `processResources`.
 
 ```text
-                     Lựa chọn công cụ điều phối
+                     Choosing the orchestration tool
                                  |
                    +-------------+-------------+
                    |                           |
@@ -31,7 +31,7 @@ Ví dụ, Ant có target `generate-resources`; bản dựng Maven cần chạy n
                    |                           |
                    +-------------+-------------+
                                  |
-                      Ant target legacy
+                       Legacy Ant target
                         generate-resources
                                  |
                                  v
@@ -41,30 +41,30 @@ Ví dụ, Ant có target `generate-resources`; bản dựng Maven cần chạy n
                    |                           |
           Maven process-resources     Gradle processResources
                    |                           |
-             Đóng gói JAR                Đóng gói JAR
+               Package JAR                Package JAR
 ```
 
-Không phải Ant target nào cũng nên gọi từ lifecycle mới. Ưu tiên các target có **đầu ra rõ ràng và có thể chạy độc lập**, chẳng hạn tạo tài nguyên, sinh source hoặc đóng gói một asset. Những target cũ thực hiện nhiều việc trộn lẫn với nhau cần tách trách nhiệm hoặc xây dựng hợp đồng đầu vào/đầu ra trước.
+Not every Ant target should be called from the new lifecycle. Prioritize targets with **clear outputs that can run independently**, such as resource generation, source generation, or packaging a specific asset. Legacy targets that mix multiple responsibilities should have their responsibilities separated or an input/output contract established first.
 
-## 2. Chọn kiểu tích hợp trước khi viết cấu hình
+## 2. Choose an Integration Model Before Writing Configuration
 
-Có ba mô hình thường gặp:
+There are three common models:
 
-| Mô hình | Cách gọi | Khi nên dùng |
+| Model | Invocation Mechanism | When to Use |
 |---|---|---|
-| **Ant chạy trong JVM của Maven** | `maven-antrun-plugin`, bên trong `<target>` có thể gọi `<ant antfile="...">` | Muốn gắn target Ant vào lifecycle Maven mà không yêu cầu cài Ant CLI trên mọi máy |
-| **Ant chạy trong JVM của Gradle** | `ant.ant(...)` hoặc `ant.importBuild(...)` qua `AntBuilder` | Muốn sử dụng target/task Ant trong task graph Gradle |
-| **Ant là tiến trình ngoài** | Maven plugin chạy executable hoặc Gradle `Exec` gọi script `ant` | Build legacy lệ thuộc nhiều vào Ant runtime, wrapper, `ANT_OPTS`, listener hay môi trường riêng |
+| **Ant running inside Maven's JVM** | `maven-antrun-plugin`, with `<ant antfile="...">` inside `<target>` | You want to bind an Ant target to Maven's lifecycle without requiring Ant CLI on every machine |
+| **Ant running inside Gradle's JVM** | `ant.ant(...)` or `ant.importBuild(...)` via `AntBuilder` | You want to use Ant targets/tasks inside the Gradle task graph |
+| **Ant as an external process** | Maven plugin running an executable or Gradle `Exec` invoking the `ant` script | The legacy build heavily depends on a specific Ant runtime, wrapper, `ANT_OPTS`, listeners, or custom environment |
 
-Tích hợp trong JVM thường đơn giản hơn vì Maven/Gradle kiểm soát quá trình chạy. Nhưng Ant được nhúng có thể dùng **phiên bản Ant, classpath, class loader và JVM khác** với Ant CLI trước đây. Không nên suy ra hai cách chạy hoàn toàn tương đương chỉ vì cùng đọc một `build.xml`.
+In-JVM integration is usually simpler because Maven/Gradle controls execution. However, embedded Ant may use **a different Ant version, classpath, class loader, and JVM** than the standalone Ant CLI used previously. Do not assume the two execution paths are completely equivalent merely because they read the same `build.xml`.
 
-Gọi Ant bằng tiến trình ngoài giúp giữ gần hơn môi trường legacy nhưng đòi hỏi quản lý cách cài Ant, Java, mã thoát tiến trình, quoting và khác biệt hệ điều hành. Đây là phương án cần chọn có chủ đích, không phải bước mặc định cho mọi chuyển đổi.
+Invoking Ant as an external process stays closer to the legacy environment, but requires managing Ant and Java installations, process exit codes, quoting, and OS differences. This option should be chosen intentionally rather than defaulted to for every migration.
 
-## 3. Ví dụ xuyên suốt: target Ant sinh tài nguyên
+## 3. Running Example: An Ant Target That Generates Resources
 
-Giả sử dự án đã có một `build.xml` nhỏ thực hiện việc sinh file properties dùng khi đóng gói JAR. Ta muốn giữ logic này tạm thời và gọi nó từ Maven **hoặc** Gradle.
+Suppose a project already has a small `build.xml` that generates a properties file used when packaging a JAR. We want to keep this logic temporarily and invoke it from Maven **or** Gradle.
 
-Cấu trúc ban đầu:
+Initial structure:
 
 ```text
 transition-demo/
@@ -75,13 +75,13 @@ transition-demo/
 │       └── java/
 │           └── example/
 │               └── App.java
-├── pom.xml                # cấu hình khi chọn Maven
-└── build.gradle           # cấu hình khi chọn Gradle
+├── pom.xml                # configuration when choosing Maven
+└── build.gradle           # configuration when choosing Gradle
 ```
 
-Hai file `pom.xml` và `build.gradle` được trình bày như **hai lựa chọn độc lập** để minh họa; dự án thực tế nên xác định một công cụ chính trong một lần chuyển đổi cụ thể.
+The `pom.xml` and `build.gradle` files are presented as **two independent options** for illustration; a real project should designate one primary tool for a given migration.
 
-Tạo file `legacy/build.xml`:
+Create `legacy/build.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -99,14 +99,14 @@ Tạo file `legacy/build.xml`:
 </project>
 ```
 
-Ý nghĩa:
+Key points:
 
-- Target `generate-resources` chỉ tạo một file, không biết Maven hay Gradle đang gọi.
-- Property `generated.dir` **bắt buộc**, do công cụ gọi Ant truyền vào.
-- Bản dựng legacy tự tạo thư mục đầu ra khi cần.
-- File `legacy.properties` chứa thông tin công khai để quan sát kết quả; ví dụ không cần secret hay dịch vụ ngoài.
+- The `generate-resources` target only creates one file and has no awareness of whether Maven or Gradle is calling it.
+- The `generated.dir` property is **required** and passed in by the tool invoking Ant.
+- The legacy build creates the output directory itself when needed.
+- `legacy.properties` contains non-sensitive data to observe the result; the example needs no secrets or external services.
 
-Có thể tạo `src/main/java/example/App.java` nếu muốn kiểm tra JAR với source tối thiểu:
+You can create `src/main/java/example/App.java` to verify the JAR with minimal source:
 
 ```java
 package example;
@@ -118,11 +118,11 @@ public class App {
 }
 ```
 
-Trong ví dụ này, Java source không cần dùng `legacy.properties` tại runtime. File được sinh nhằm minh họa **kết nối đầu ra Ant vào quá trình đóng gói**; sau khi build, nó phải xuất hiện trên classpath tài nguyên của JAR.
+In this example, the Java source does not need to use `legacy.properties` at runtime. The generated file illustrates **wiring Ant output into packaging**; after building, it must appear on the JAR's resource classpath.
 
-### 3.1. Kiểm tra hợp đồng khi chạy Ant trực tiếp
+### 3.1. Verifying the Contract by Running Ant Directly
 
-Nếu đã cài Ant CLI và đang đứng tại thư mục `transition-demo`:
+If the Ant CLI is installed and you are in `transition-demo`:
 
 ```bash
 ant -f legacy/build.xml \
@@ -130,21 +130,21 @@ ant -f legacy/build.xml \
     generate-resources
 ```
 
-Vì `basedir` của Ant project này là thư mục `legacy`, giá trị tương đối `../build/manual-legacy` đưa kết quả về `transition-demo/build/manual-legacy`. Để tránh phụ thuộc vào cách phân giải tương đối trong ứng dụng thật, khi gọi từ Maven/Gradle ta sẽ truyền **đường dẫn tuyệt đối** tới thư mục đầu ra.
+Because `basedir` of this Ant project is the `legacy` directory, the relative value `../build/manual-legacy` places the result in `transition-demo/build/manual-legacy`. To avoid relying on relative path resolution in real applications, we will pass an **absolute path** to the output directory when calling from Maven/Gradle.
 
-Trên Windows, có thể nhập cùng lệnh thành một dòng:
+On Windows, you can enter the same command on a single line:
 
 ```text
 ant -f legacy/build.xml -Dgenerated.dir=../build/manual-legacy generate-resources
 ```
 
-Nếu bỏ `-Dgenerated.dir=...`, Ant dừng ở `<fail>` với thông báo property bắt buộc. Đây là cách thiết kế tốt: **target không âm thầm ghi file vào một vị trí ngẫu nhiên** khi chưa được cấu hình.
+If `-Dgenerated.dir=...` is omitted, Ant stops at `<fail>` with the required-property message. This is good design: **the target does not silently write files to an arbitrary location** when unconfigured.
 
-## 4. Gọi Ant từ Maven bằng `maven-antrun-plugin`
+## 4. Calling Ant from Maven Using `maven-antrun-plugin`
 
-Maven không tự hiểu các `target` trong `build.xml`. Plugin `org.apache.maven.plugins:maven-antrun-plugin` cho phép chạy task Ant trong một Maven execution. Có thể dùng task `<ant>` bên trong cấu hình plugin để thực thi một target từ buildfile legacy.
+Maven does not natively understand `target` elements in `build.xml`. The `org.apache.maven.plugins:maven-antrun-plugin` plugin lets you run Ant tasks within a Maven execution. You can use the `<ant>` task inside the plugin configuration to execute a target from the legacy buildfile.
 
-Ví dụ `pom.xml` tối thiểu, với packaging `jar`:
+Minimal `pom.xml` example with `jar` packaging:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -204,15 +204,15 @@ Ví dụ `pom.xml` tối thiểu, với packaging `jar`:
 </project>
 ```
 
-Trong POM trên:
+In the POM above:
 
-1. `maven-antrun-plugin` được gắn với phase `generate-resources`.
-2. Khi đến phase này, Maven chạy goal `antrun:run` và xử lý `<target>` được khai báo trong cấu hình plugin.
-3. Ant task `<ant>` mở `legacy/build.xml` và gọi target `generate-resources`.
-4. Property `generated.dir` được truyền tường minh dưới dạng đường dẫn do Maven quản lý, trong `target/generated-resources/legacy`.
-5. Phase `process-resources` về sau lấy thêm thư mục tài nguyên được sinh thông qua phần `<resources>` và đưa nội dung vào `target/classes`; khi đóng JAR, file sẽ được đưa vào artifact.
+1. `maven-antrun-plugin` is bound to the `generate-resources` phase.
+2. When this phase runs, Maven executes the `antrun:run` goal and processes the `<target>` declared in the plugin configuration.
+3. The Ant `<ant>` task opens `legacy/build.xml` and calls the `generate-resources` target.
+4. The `generated.dir` property is passed explicitly as a Maven-managed path under `target/generated-resources/legacy`.
+5. The subsequent `process-resources` phase picks up the generated resource directory via `<resources>` and copies its contents into `target/classes`; when the JAR is packaged, the file is included in the artifact.
 
-Sơ đồ thứ tự:
+Sequence diagram:
 
 ```text
 mvn package
@@ -236,51 +236,51 @@ compile / test / package
 target/transition-demo-1.0.0-SNAPSHOT.jar
 ```
 
-Trong Maven 3.x và plugin Antrun hiện đại, phần chứa task Ant là `<target>`. Những cấu hình Antrun rất cũ dùng `<tasks>` có thể không còn phù hợp; khi nâng plugin, hãy điều chỉnh theo schema của version được chọn.
+In Maven 3.x and modern Antrun plugin versions, the container for Ant tasks is `<target>`. Very old Antrun configurations that used `<tasks>` may no longer apply; when upgrading the plugin, align with the schema of the chosen version.
 
-### 4.1. Chạy đúng phase và kiểm tra đầu ra
+### 4.1. Running the Right Phase and Inspecting Output
 
-Từ thư mục chứa `pom.xml`:
+From the directory containing `pom.xml`:
 
 ```bash
 mvn generate-resources
 ```
 
-Lệnh này chạy tới phase `generate-resources` và tạo `target/generated-resources/legacy/legacy.properties`. Nó **chưa** thực hiện phase `process-resources`, nên chưa cần kỳ vọng file đã nằm trong `target/classes`.
+This command runs up to the `generate-resources` phase and creates `target/generated-resources/legacy/legacy.properties`. It has **not** executed `process-resources` yet, so do not expect the file to be in `target/classes` yet.
 
-Để chạy toàn bộ đến bước đóng gói:
+To run the full lifecycle through packaging:
 
 ```bash
 mvn clean package
 ```
 
-Sau khi thành công, file tài nguyên được sinh sẽ hiện diện trong `target/classes/legacy.properties` và nằm ở gốc JAR. Có thể dùng JDK để xem danh sách:
+After succeeding, the generated resource file appears in `target/classes/legacy.properties` and at the root of the JAR. You can use the JDK tool to list its contents:
 
 ```bash
 jar tf target/transition-demo-1.0.0-SNAPSHOT.jar
 ```
 
-Đầu ra danh sách cần có `legacy.properties` bên cạnh các class/resource khác được đóng gói.
+The output listing should show `legacy.properties` alongside the other packaged classes and resources.
 
-### 4.2. Vì sao không nên gắn target tạo tài nguyên vào phase `package`?
+### 4.2. Why You Should Not Bind Resource Generation to `package`
 
-Nếu Ant sinh file trong phase `package`, Maven đã đi qua `process-resources` trước đó; file có thể không được copy vào `target/classes` của cùng lượt build. Kết quả là Ant báo sinh file thành công nhưng JAR không chứa tài nguyên mới.
+If Ant generates files during the `package` phase, Maven has already passed `process-resources`; the files might not be copied into `target/classes` during the same build run. As a result, Ant reports successful generation while the JAR lacks the new resource.
 
-Chọn phase theo **đầu ra mà target tạo**:
+Choose the phase according to **the output the target produces**:
 
-| Ant target legacy làm gì? | Điểm gắn Maven thường phù hợp | Lý do |
+| What Does the Legacy Ant Target Do? | Typical Suitable Maven Binding Point | Reason |
 |---|---|---|
-| Sinh Java source | `generate-sources` | Đầu ra có thể được khai báo là source root trước phase compile |
-| Sinh tài nguyên ứng dụng | `generate-resources` | Chạy trước `process-resources` |
-| Chuẩn bị tài nguyên kiểm thử | `generate-test-resources` | Chạy trước `process-test-resources` |
-| Kiểm tra artifact cuối | `verify` | Thực hiện sau các phase đóng gói và kiểm thử thông thường |
-| Công bố artifact | Quy trình deploy/release được định nghĩa rõ | Tránh tự động phát hành trong mỗi lượt package |
+| Generate Java sources | `generate-sources` | Output can be registered as a source root before `compile` |
+| Generate application resources | `generate-resources` | Runs before `process-resources` |
+| Prepare test resources | `generate-test-resources` | Runs before `process-test-resources` |
+| Validate final artifact | `verify` | Executes after standard packaging and testing phases |
+| Publish artifact | Explicitly defined deploy/release workflow | Avoids accidental publishing on every package run |
 
-Chỉ chạy Ant target trong phase nào khi hệ quả của nó phù hợp thứ tự lifecycle đó. Một target sinh source cần **đăng ký thư mục generated source** với Maven (ví dụ qua `build-helper-maven-plugin` hoặc plugin có hỗ trợ), chứ việc tạo file `.java` tự nó chưa bảo đảm Maven compiler nhìn thấy file.
+Only run an Ant target in a given phase when its effects fit that lifecycle ordering. A source-generating target also needs to **register the generated source directory** with Maven (for example, via `build-helper-maven-plugin` or a supporting plugin); merely creating `.java` files does not guarantee the Maven compiler sees them.
 
-### 4.3. Truyền property có kiểm soát
+### 4.3. Passing Properties in a Controlled Way
 
-Cú pháp bên trong `<ant>`:
+Syntax inside `<ant>`:
 
 ```xml
 <ant antfile="${project.basedir}/legacy/build.xml"
@@ -291,23 +291,23 @@ Cú pháp bên trong `<ant>`:
 </ant>
 ```
 
-`inheritAll="false"` giảm việc truyền toàn bộ các property có thể kế thừa từ Ant project gọi sang Ant project con. Những property được khai báo bằng phần tử `<property>` ở đây được truyền rõ ràng. Một số property hệ thống hoặc user property vẫn có quy tắc ưu tiên riêng theo Ant; đừng coi `inheritAll="false"` là môi trường cô lập bảo mật tuyệt đối.
+`inheritAll="false"` reduces passing all inheritable properties from the calling Ant project to the sub-project. Properties declared via `<property>` elements here are passed explicitly. Certain system or user properties still follow Ant's precedence rules; do not treat `inheritAll="false"` as an absolute security isolation boundary.
 
-Nếu target Ant cần thêm cấu hình không nhạy cảm, truyền tên và giá trị có ý nghĩa nghiệp vụ, ví dụ:
+If the Ant target needs additional non-sensitive configuration, pass meaningful names and values, for example:
 
 ```xml
 <property name="release.channel" value="snapshot"/>
 ```
 
-Với đường dẫn, dùng `location` để Ant biểu diễn đường dẫn phù hợp. Tránh nối trực tiếp `target/generated...` với separator cố định hoặc buộc target legacy đoán working directory của Maven.
+For paths, use `location` so Ant resolves the path representation appropriately. Avoid concatenating `target/generated...` directly with hardcoded separators or forcing the legacy target to guess Maven's working directory.
 
-Không đưa token phát hành, mật khẩu hay private key vào POM hoặc property dòng lệnh `mvn -D...`; nếu bước Ant phải gọi dịch vụ có xác thực, để công cụ chuyên trách nhận credential từ môi trường được cấp quyền hoặc secret manager.
+Do not place release tokens, passwords, or private keys in the POM or in `mvn -D...` command-line properties; if an Ant step must call an authenticated service, let the dedicated tool obtain credentials from an authorized environment or secret manager.
 
-## 5. Gọi Ant từ Gradle bằng `AntBuilder`
+## 5. Calling Ant from Gradle Using `AntBuilder`
 
-Gradle có đối tượng `ant` cho phép chạy các task Ant. Trong build script Groovy DSL, có thể gọi task Ant tên `ant` (nghĩa là thực thi một Ant buildfile khác) bằng cú pháp `ant.ant(...)`.
+Gradle provides an `ant` object for running Ant tasks. In a Groovy DSL build script, you can invoke the Ant task named `ant` (which executes another Ant buildfile) using `ant.ant(...)`.
 
-Dùng lại `legacy/build.xml` ở mục 3. Với dự án dùng Java plugin, file `build.gradle`:
+Reusing `legacy/build.xml` from Section 3, for a project with the Java plugin, `build.gradle`:
 
 ```groovy
 plugins {
@@ -340,42 +340,42 @@ tasks.named('processResources') {
 }
 ```
 
-Ý nghĩa từng phần:
+Explanation of each part:
 
-- `tasks.register('legacyGenerateResources')` tạo Gradle task đại diện cho hành vi legacy; task này không chạy ở thời điểm khai báo build script.
-- `doLast { ... }` chỉ gọi Ant khi Gradle thực thi task đó.
-- `ant.ant(...)` gọi Ant task `<ant>` để chạy `legacy/build.xml`, target `generate-resources`.
-- `generatedLegacyResources` là đường dẫn đầu ra do Gradle quản lý, thường tương ứng `build/generated/legacy-resources`.
-- `inputs.file(...)` và `outputs.dir(...)` cho Gradle biết input buildfile và output directory của task.
-- `processResources` phụ thuộc task legacy và lấy thêm các file được sinh để đóng gói vào JAR.
+- `tasks.register('legacyGenerateResources')` creates a Gradle task representing the legacy behavior; it does not run during build-script configuration.
+- `doLast { ... }` invokes Ant only when Gradle executes that task.
+- `ant.ant(...)` calls Ant's `<ant>` task to execute `legacy/build.xml`, target `generate-resources`.
+- `generatedLegacyResources` is a Gradle-managed output path, typically corresponding to `build/generated/legacy-resources`.
+- `inputs.file(...)` and `outputs.dir(...)` inform Gradle of the task's input buildfile and output directory.
+- `processResources` depends on the legacy task and includes the generated files for packaging into the JAR.
 
-Bên trong Groovy DSL, `ant.ant` không phải lỗi gõ lặp: `ant` thứ nhất là đối tượng `AntBuilder` của Gradle, còn `ant(...)` thứ hai là tên task Ant gọi dự án Ant con.
+Inside Groovy DSL, `ant.ant` is not a typo: the first `ant` is Gradle's `AntBuilder` object, while the second `ant(...)` is the Ant task name that invokes a sub-project.
 
-### 5.1. Chạy task legacy và lifecycle Gradle
+### 5.1. Running the Legacy Task and the Gradle Lifecycle
 
-Từ thư mục dự án:
+From the project directory:
 
 ```bash
 ./gradlew legacyGenerateResources
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat legacyGenerateResources
 ```
 
-Giả sử repository có Gradle Wrapper, các lệnh trên dùng bản Gradle được wrapper cố định. Nếu không có wrapper, dùng lệnh `gradle legacyGenerateResources` từ bản Gradle đã cài đặt và ghi rõ phiên bản dùng để tái hiện.
+Assuming the repository has the Gradle Wrapper, these commands use the wrapper-pinned Gradle version. If no wrapper exists, run `gradle legacyGenerateResources` from an installed Gradle version and record the exact version used for reproducibility.
 
-Để đóng gói qua Gradle Java plugin:
+To package via the Gradle Java plugin:
 
 ```bash
 ./gradlew clean build
 ```
 
-Vì `processResources` có dependency tới `legacyGenerateResources`, Gradle sẽ chạy Ant target trước bước sao chép tài nguyên vào output. JAR thường được tạo trong `build/libs`. Có thể dùng `jar tf` trên tệp JAR tương ứng để tìm `legacy.properties`.
+Because `processResources` depends on `legacyGenerateResources`, Gradle runs the Ant target before copying resources into the output. The JAR is typically produced in `build/libs`. You can use `jar tf` on the corresponding JAR to check for `legacy.properties`.
 
-Chuỗi phụ thuộc dự kiến:
+Expected dependency chain:
 
 ```text
 legacyGenerateResources
@@ -390,13 +390,13 @@ legacyGenerateResources
         jar / build
 ```
 
-`processResources` là task `Copy` do Java plugin cung cấp. Nếu dự án không áp dụng plugin đó, tên task và cách tích hợp output sẽ khác; khi ấy cần kết nối task Ant với đúng consumer trong dự án thay vì dùng nguyên cấu hình mẫu.
+`processResources` is a `Copy` task provided by the Java plugin. If the project does not apply that plugin, task names and output integration differ; in that case, wire the Ant task to the actual consumer in the project rather than copying the sample configuration verbatim.
 
-### 5.2. Khai báo đầu vào/đầu ra để Gradle hiểu công việc
+### 5.2. Declaring Inputs and Outputs So Gradle Understands the Work
 
-Ở ví dụ đơn giản, output chỉ phụ thuộc vào nội dung `legacy/build.xml` và property output directory, nên `inputs.file` + `outputs.dir` minh họa hợp đồng cơ bản.
+In the simple example, the output depends only on `legacy/build.xml` and the output directory property, so `inputs.file` + `outputs.dir` demonstrates the basic contract.
 
-Dự án thực tế thường có template, source, JAR, file cấu hình hoặc tham số khác. Cần khai báo thêm **đúng những đầu vào ảnh hưởng đến output**, ví dụ:
+Real projects typically have templates, sources, JARs, configuration files, or other parameters. Declare **all inputs that actually affect the output**, for example:
 
 ```groovy
 tasks.register('legacyGenerateResources') {
@@ -406,18 +406,18 @@ tasks.register('legacyGenerateResources') {
     outputs.dir(layout.buildDirectory.dir('generated/legacy-resources'))
 
     doLast {
-        // Gọi Ant với cùng tập input và property đã khai báo ở trên.
+        // Call Ant with the same set of inputs and properties declared above.
     }
 }
 ```
 
-Không chỉ khai báo `outputs.dir` rồi cho rằng Gradle sẽ tự biết mọi tệp Ant đọc. Nếu thiếu `inputs`, Gradle có thể đánh giá task là up-to-date dù template hoặc dependency legacy đã thay đổi. Đối với task có tác dụng phụ như upload, gọi API hoặc ghi vào vị trí bên ngoài project, **không khai báo giả một output directory để ép up-to-date**; cần thiết kế hành vi theo đúng semantics tác vụ đó.
+Do not declare only `outputs.dir` and assume Gradle automatically knows every file Ant reads. Without `inputs`, Gradle may treat the task as up-to-date even when legacy templates or dependencies change. For tasks with side effects like uploads, API calls, or writing outside the project, **do not fabricate an output directory to force up-to-date behavior**; design the behavior according to the task's actual semantics.
 
-Gradle có thể bỏ qua task khi mọi điều kiện cập nhật được đáp ứng; Maven plugin execution lại có lifecycle và chính sách thực thi riêng. Không nên giả định hai công cụ có cơ chế incremental giống nhau.
+Gradle can skip a task when all up-to-date conditions are met; Maven plugin executions follow Maven's lifecycle and their own execution policies. Do not assume the two tools share identical incremental mechanisms.
 
-### 5.3. Gọi một target hay import nhiều target?
+### 5.3. Calling One Target or Importing Many Targets?
 
-Ngoài `ant.ant(...)`, Gradle hỗ trợ `ant.importBuild(...)` để import các target Ant thành Gradle task. Cách này hữu ích khi quá trình chuyển đổi cần chạy nhiều target legacy độc lập:
+Besides `ant.ant(...)`, Gradle supports `ant.importBuild(...)` to import Ant targets as Gradle tasks. This is useful when migration requires running multiple independent legacy targets:
 
 ```groovy
 ant.importBuild('legacy/build.xml') { antTargetName ->
@@ -425,56 +425,56 @@ ant.importBuild('legacy/build.xml') { antTargetName ->
 }
 ```
 
-Ví dụ target Ant tên `generate-resources` có thể được ánh xạ thành task Gradle `legacy_generate-resources`. Hàm đổi tên giúp tránh trùng với task của plugin Gradle.
+For example, an Ant target named `generate-resources` can be mapped to a Gradle task `legacy_generate-resources`. The renaming function prevents collisions with Gradle plugin tasks.
 
-Hai cách có phạm vi khác nhau:
+The two approaches serve different scopes:
 
-| `ant.ant(...)` trong task Gradle | `ant.importBuild(...)` |
+| `ant.ant(...)` Inside a Gradle Task | `ant.importBuild(...)` |
 |---|---|
-| Chọn rõ Ant target trong task bạn định nghĩa | Biến nhiều Ant target thành các task Gradle |
-| Dễ khai báo inputs/outputs trên wrapper task | Cần kiểm tra mapping, dependencies và task metadata sau import |
-| Hạn chế số target legacy xuất hiện trong Gradle task graph | Phù hợp giai đoạn cần tiếp cận nhiều target cũ |
-| Thích hợp khi muốn di chuyển từng bước | Hữu ích khi giữ cấu trúc Ant lâu hơn trong thời gian chuyển đổi |
+| Explicitly selects the Ant target inside your task | Turns multiple Ant targets into Gradle tasks |
+| Easy to declare inputs/outputs on the wrapper task | Requires inspecting mappings, dependencies, and task metadata after import |
+| Limits the number of legacy targets exposed in Gradle's task graph | Fits a phase that needs access to many legacy targets |
+| Suitable for incremental step-by-step migration | Useful when keeping the Ant structure longer during transition |
 
-Không cần dùng cả hai cơ chế để gọi cùng một target trong cùng lượt build; điều đó có thể khiến output được tạo hai lần và khó xác định ai là chủ sở hữu.
+Do not use both mechanisms to invoke the same target within the same build run; doing so can generate outputs twice and obscure ownership.
 
-## 6. So sánh Maven Antrun và Gradle AntBuilder
+## 6. Comparing Maven Antrun and Gradle AntBuilder
 
-| Tiêu chí | Maven Antrun | Gradle AntBuilder |
+| Criterion | Maven Antrun | Gradle AntBuilder |
 |---|---|---|
-| Điểm tích hợp | Plugin execution gắn Maven phase | Gradle task có `doLast` hoặc import Ant target |
-| Cú pháp chính | POM XML, `maven-antrun-plugin:run` | Groovy DSL/Kotlin DSL, AntBuilder |
-| Gọi buildfile | Ant `<ant antfile="...">` trong `<target>` | `ant.ant(antfile: ..., target: ...)` |
-| Thứ tự | Lifecycle phase và thứ tự plugin executions | Task graph, `dependsOn` và quan hệ producer/consumer |
-| Truyền đường dẫn | Maven property `${project.build.directory}`, nested Ant `<property location=...>` | `layout.buildDirectory`, `file(...)`, Ant `property(...)` |
-| Đưa output vào tài nguyên JAR | `<build><resources>...` và `process-resources` | `processResources.from(...)` cùng `dependsOn` |
-| Incremental / up-to-date | Theo cơ chế Maven/plugin; không mặc định như Gradle | Có thể khai báo inputs/outputs để Gradle theo dõi |
-| Ant runtime | Ant do plugin và dependency của nó cung cấp | Ant integration do Gradle cung cấp |
-| Khi di chuyển xong | Gỡ execution/plugin và tham chiếu resource nếu không còn cần | Gỡ wrapper task/import và các dependency/consumer liên quan |
+| Integration point | Plugin execution bound to a Maven phase | Gradle task with `doLast` or imported Ant target |
+| Primary syntax | POM XML, `maven-antrun-plugin:run` | Groovy DSL/Kotlin DSL, AntBuilder |
+| Buildfile invocation | Ant `<ant antfile="...">` inside `<target>` | `ant.ant(antfile: ..., target: ...)` |
+| Ordering | Lifecycle phases and plugin execution order | Task graph, `dependsOn`, and producer/consumer links |
+| Passing paths | Maven property `${project.build.directory}`, nested Ant `<property location=...>` | `layout.buildDirectory`, `file(...)`, Ant `property(...)` |
+| Including output in JAR resources | `<build><resources>...` and `process-resources` | `processResources.from(...)` with `dependsOn` |
+| Incremental / up-to-date | Follows Maven/plugin behavior; not automatic like Gradle | Can declare inputs/outputs for Gradle tracking |
+| Ant runtime | Ant provided by the plugin and its dependencies | Ant integration provided by Gradle |
+| When migration completes | Remove plugin execution and resource reference if no longer needed | Remove wrapper task/import and related dependencies/consumers |
 
-Từ góc độ kiến trúc, cả hai cách đều cần giữ một nguyên tắc: **Ant target tạo đầu ra; Maven/Gradle quyết định khi nào chạy và đầu ra đó được tiêu thụ ở đâu**.
+Architecturally, both approaches must uphold one principle: **the Ant target produces outputs; Maven/Gradle decides when it runs and where those outputs are consumed**.
 
-## 7. Classpath và phiên bản Ant khi tích hợp
+## 7. Classpath and Ant Version Issues During Integration
 
-Một lỗi rất thường gặp là target chạy thành công với lệnh:
+A very common failure is a target succeeding when run via:
 
 ```bash
 ant -f legacy/build.xml some-target
 ```
 
-nhưng thất bại khi gọi qua Maven/Gradle với `ClassNotFoundException` hoặc `taskdef class not found`.
+yet failing when invoked through Maven/Gradle with `ClassNotFoundException` or `taskdef class not found`.
 
-Lý do là **Ant chạy qua các đường đi khác nhau có thể không thấy cùng một classpath**.
+The reason is that **Ant running through different paths may not see the same classpath**.
 
-### 7.1. Phân biệt ba classpath
+### 7.1. Distinguishing Three Classpaths
 
-| Classpath | Phục vụ | Lưu ý |
+| Classpath | Purpose | Notes |
 |---|---|---|
-| Classpath của Ant runtime | Tìm lớp task Ant, Ant custom task, listener | Maven Antrun và Gradle AntBuilder có runtime riêng |
-| Classpath mà target dùng để biên dịch | `<javac>` tìm dependency source | Phải truyền hoặc khai báo rõ trong Ant buildfile |
-| Classpath của chương trình Java được fork | `<java fork="true">` chạy ứng dụng | Không tự động giống classpath của Maven/Gradle |
+| Ant runtime classpath | Locates Ant task classes, custom Ant tasks, listeners | Maven Antrun and Gradle AntBuilder have their own runtimes |
+| Target compilation classpath | `<javac>` locates source dependencies | Must be passed or declared explicitly in the Ant buildfile |
+| Forked Java program classpath | `<java fork="true">` runs an application | Does not automatically match Maven/Gradle's classpath |
 
-Giả sử target legacy cần task tùy biến:
+Suppose the legacy target needs a custom task:
 
 ```xml
 <taskdef name="legacyTransform"
@@ -485,28 +485,28 @@ Giả sử target legacy cần task tùy biến:
 </taskdef>
 ```
 
-Đường dẫn `legacy.lib.dir` phải được xác định và JAR phải hiện diện khi task được nạp. Trong môi trường mới, nên truyền property hoặc path cần thiết một cách tường minh thay vì dựa vào `ANT_HOME/lib` của máy phát triển.
+`legacy.lib.dir` must be defined and the JAR must be present when the task loads. In the new environment, pass required properties or paths explicitly rather than relying on `ANT_HOME/lib` on a developer machine.
 
-Với Maven Antrun, thư viện dùng bởi plugin hoặc task có thể cần cấu hình dưới `<plugin><dependencies>` và/hoặc classpath cụ thể theo cách task được nạp. Với Gradle, có thể dùng dependency configuration dành cho task Ant và cung cấp path cho `taskdef`. Cơ chế của Maven project `dependencies` và Gradle Java `implementation` **không đảm bảo** tự động cấp thư viện cho mọi custom Ant task.
+With Maven Antrun, libraries used by the plugin or task may need configuration under `<plugin><dependencies>` and/or a specific classpath depending on how the task loads. With Gradle, you can use a dedicated dependency configuration for Ant tasks and supply the path to `taskdef`. Maven project `dependencies` and Gradle Java `implementation` **do not automatically provide** libraries to every custom Ant task.
 
-### 7.2. Vì sao `-lib` hoặc `ANT_OPTS` có thể không còn tác dụng?
+### 7.2. Why `-lib` or `ANT_OPTS` May Stop Taking Effect
 
-Khi dùng Ant CLI, `-lib` thay đổi đường dẫn nạp thư viện của Ant; `ANT_OPTS` cấu hình JVM khởi chạy Ant. Nhưng Maven Antrun và Gradle AntBuilder thường chạy Ant bên trong JVM của chính công cụ điều phối, nên cấu hình từ Ant launcher riêng không được sử dụng theo cùng cách.
+With the Ant CLI, `-lib` alters Ant's library loading path and `ANT_OPTS` configures the JVM launching Ant. However, Maven Antrun and Gradle AntBuilder typically run Ant inside the orchestrator's own JVM, so launcher-specific settings from standalone Ant are not applied in the same way.
 
-Nếu legacy target thật sự phụ thuộc vào hệ thống listener, JVM flag, extension hoặc bản Ant riêng, hãy ghi lại sự phụ thuộc đó rồi chọn một trong hai hướng:
+If a legacy target genuinely relies on custom listeners, JVM flags, extensions, or a specific Ant distribution, document that dependency and choose one of two directions:
 
-1. Điều chỉnh tích hợp nhúng: khai báo dependency, property và JVM/task configuration tương thích.
-2. Gọi Ant như **tiến trình ngoài** trong một giai đoạn chuyển đổi có kiểm soát.
+1. Adjust the embedded integration: declare compatible dependencies, properties, and JVM/task settings.
+2. Invoke Ant as an **external process** during a controlled transition phase.
 
-Không thêm bừa nhiều JAR vào classpath để làm mất lỗi đầu tiên: có thể tạo xung đột phiên bản, lỗi class loader và khác biệt khó giải thích hơn.
+Do not blindly dump extra JARs onto the classpath just to silence the first error: this can introduce version conflicts, classloader errors, and harder-to-explain behavioral differences.
 
-## 8. Khi cần giữ Ant CLI như một tiến trình riêng
+## 8. When to Keep Ant CLI as a Separate Process
 
-Trong một số hệ thống cũ, target Ant phụ thuộc script nội bộ, phiên bản JVM cụ thể hoặc task nạp từ `ANT_HOME`. Khi đó có thể tạm giữ lệnh `ant` ngoài tiến trình Maven/Gradle.
+In some legacy systems, an Ant target relies on internal scripts, a specific JVM version, or tasks loaded from `ANT_HOME`. In such cases, you can temporarily keep the `ant` command outside the Maven/Gradle process.
 
-### 8.1. Mẫu Gradle `Exec`
+### 8.1. Gradle `Exec` Pattern
 
-Với môi trường Unix-like đã có lệnh `ant` trong `PATH`:
+In a Unix-like environment with `ant` in `PATH`:
 
 ```groovy
 tasks.register('legacyExternal', Exec) {
@@ -524,81 +524,81 @@ tasks.register('legacyExternal', Exec) {
 }
 ```
 
-Với Windows, command executable có thể là `ant.bat`/`ant.cmd` hoặc một script được dự án kiểm soát, tùy cách cài Ant. Phần trên minh họa **đường gọi tiến trình ngoài**, không phải cấu hình chạy giống hệt trên mọi máy.
+On Windows, the executable may be `ant.bat`/`ant.cmd` or a project-controlled script depending on how Ant is installed. The snippet above illustrates the **external-process invocation pattern**, not a configuration that runs identically on every machine.
 
-Các tham số trong `commandLine` được Gradle truyền thành danh sách đối số; không cần nối một câu lệnh dài chứa nhiều dấu nháy. Tuy nhiên, giới hạn độ dài tiến trình vẫn áp dụng và shell wrapper có thể thêm một tầng quoting.
+Arguments in `commandLine` are passed by Gradle as an argument list; there is no need to concatenate a long string with nested quotes. However, OS process length limits still apply, and shell wrappers may add another layer of quoting.
 
-Cần ghi version Ant/JDK và không phụ thuộc vào cài đặt tình cờ của developer machine. Nếu target tạo file trong thư mục cụ thể, bảo đảm đường dẫn output thuộc Gradle build directory và được khai báo trong outputs.
+Record the Ant/JDK versions and do not depend on accidental installations on a developer machine. If the target creates files in a specific directory, ensure the output path lies within Gradle's build directory and is declared in outputs.
 
-### 8.2. Maven gọi Ant CLI qua plugin thực thi
+### 8.2. Maven Calling Ant CLI via an Execution Plugin
 
-Maven có các plugin cho phép gọi executable bên ngoài (chẳng hạn `exec-maven-plugin`). Khi chọn mô hình này, cấu hình cần chỉ rõ:
+Maven has plugins for invoking external executables (such as `exec-maven-plugin`). When choosing this model, configure explicitly:
 
-- Executable hoặc script khởi động Ant.
-- Ant buildfile và target.
-- Đường dẫn input/output và property không nhạy cảm.
-- Mã thoát khác 0 phải làm Maven build thất bại.
-- Phạm vi môi trường: Java/Ant version, working directory, biến dùng cho task.
+- The executable or script launching Ant.
+- The Ant buildfile and target.
+- Input/output paths and non-sensitive properties.
+- Non-zero exit codes must fail the Maven build.
+- Environment scope: Java/Ant versions, working directory, and variables used by tasks.
 
-Nếu dùng Ant Antrun nhúng thì **không cần cài `ant` command trên máy**; nếu gọi `ant` qua executable thì cần. Nhầm lẫn hai mô hình dễ dẫn đến CI chạy được cục bộ nhưng thất bại trên runner mới.
+Embedded Maven Antrun **does not require installing the `ant` command on the machine**; invoking `ant` via an executable does. Confusing these two models often causes CI to succeed locally but fail on a fresh runner.
 
-## 9. Đồng bộ đường dẫn, property và môi trường giữa hai công cụ
+## 9. Synchronizing Paths, Properties, and Environment Between Two Tools
 
-Giai đoạn chuyển tiếp thường lộ ra các giả định cũ như “task luôn chạy ở thư mục root” hoặc “property A đã được target B tạo trước”. Nên chuyển những giả định này thành cấu hình rõ ràng.
+The transition phase often exposes old assumptions such as "the task always runs from the root directory" or "property A was already set by target B." Turn these assumptions into explicit configuration.
 
-### 9.1. Truyền đường dẫn đầu ra tuyệt đối
+### 9.1. Pass Absolute Output Paths
 
-Ưu tiên:
+Prefer:
 
 - Maven: `${project.build.directory}/generated-resources/legacy`.
 - Gradle: `layout.buildDirectory.dir('generated/legacy-resources')`.
 
-Ant nhận đường dẫn qua `generated.dir`. Trong target Ant, dùng `${generated.dir}` với `mkdir` và `echo`, không tự xác định tên thư mục `target` hay `build`.
+Ant receives the path via `generated.dir`. Inside the Ant target, use `${generated.dir}` with `mkdir` and `echo` rather than hardcoding `target` or `build`.
 
-Lợi ích: Maven/Gradle có thể đổi build directory theo cấu hình riêng mà không cần sửa Ant target, và các subproject không cùng ghi vào một output path.
+Benefit: Maven/Gradle can relocate its build directory via its own configuration without modifying the Ant target, and subprojects will not write to a shared output path.
 
-### 9.2. Đừng lạm dụng property toàn cục
+### 9.2. Do Not Overuse Global Properties
 
-Maven property, Gradle project property và Ant property có cơ chế đánh giá và độ ưu tiên khác nhau. Với Ant, nhiều property là bất biến sau khi được gán; property ở CLI hoặc được truyền từ parent có thể có ưu tiên cao.
+Maven properties, Gradle project properties, and Ant properties have different evaluation rules and precedence. In Ant, many properties are immutable once set; CLI properties or values passed from a parent project can take higher precedence.
 
-Đặt tên đầy đủ và chỉ truyền giá trị cần cho target. Ví dụ `generated.dir`, `schema.input.dir`, `release.variant` rõ ràng hơn những tên ngắn dễ đụng như `dir`, `build` hoặc `path`.
+Use descriptive names and pass only what the target needs. For example, `generated.dir`, `schema.input.dir`, and `release.variant` are clearer than collision-prone short names like `dir`, `build`, or `path`.
 
-Nếu một target còn cần thêm input path, nên bổ sung contract vào Ant:
+If a target needs additional input paths, add an explicit contract check in Ant:
 
 ```xml
 <fail unless="schema.input.dir"
       message="schema.input.dir must be provided"/>
 ```
 
-Việc kiểm tra explicit giúp lỗi xảy ra sớm và dễ hiểu khi Maven/Gradle chưa truyền đúng giá trị.
+Explicit checks fail early with clear messages when Maven/Gradle has not passed the required value.
 
-### 9.3. Khác biệt hệ điều hành
+### 9.3. Operating System Differences
 
-Ant hỗ trợ thuộc tính `location`, `<path>` và `<fileset>` để làm việc với đường dẫn linh hoạt hơn. Khi chuyển đổi, cần đặc biệt chú ý:
+Ant provides the `location` attribute, `<path>`, and `<fileset>` to handle paths portably. During migration, pay close attention to:
 
-- Ký tự `/` và `\`, dấu phân cách classpath `:`/`;`.
-- Đường dẫn có dấu cách khi gọi `<exec>` hoặc plugin chạy tiến trình.
-- Script `.sh` khác `.bat`/`.cmd`.
-- Phân biệt chữ hoa chữ thường của file system.
-- Encoding và JDK khi sinh resource có ký tự Unicode.
-- Quyền thực thi script và thứ tự các task trên CI.
+- `/` vs `\` characters and `:` vs `;` classpath separators.
+- Paths containing spaces when calling `<exec>` or process-launching plugins.
+- `.sh` scripts versus `.bat`/`.cmd` scripts.
+- Filesystem case sensitivity.
+- Encoding and JDK behavior when generating resources with Unicode characters.
+- Script executable permissions and task ordering on CI.
 
-Không cần biến Ant target thành chương trình kiểm tra hệ điều hành quá phức tạp. Cố gắng truyền path/argument bằng API của công cụ điều phối; chỉ đưa phần phụ thuộc nền tảng vào task thật sự cần nó.
+Avoid turning an Ant target into an overly complex OS-detection program. Pass paths and arguments using the orchestrator's APIs whenever possible, confining platform-specific logic to tasks that truly need it.
 
-## 10. Xử lý lỗi và bảo toàn ý nghĩa của build thất bại
+## 10. Error Handling and Preserving Build Failure Semantics
 
-Một lớp tích hợp tốt phải bảo đảm: **Ant target thất bại thì Maven/Gradle build cũng thất bại**.
+A solid integration layer must guarantee: **if the Ant target fails, the Maven/Gradle build fails too**.
 
-Trong Ant buildfile mẫu:
+In the sample Ant buildfile:
 
 ```xml
 <fail unless="generated.dir"
       message="Property generated.dir is required"/>
 ```
 
-Nếu plugin hoặc Gradle AntBuilder gọi target mà không truyền `generated.dir`, task phát sinh `BuildException`; lớp tích hợp thông thường sẽ báo lỗi và làm build dừng.
+If the plugin or Gradle AntBuilder calls the target without passing `generated.dir`, the task throws a `BuildException`; a standard integration layer surfaces the error and halts the build.
 
-Nếu target Ant gọi chương trình ngoài:
+If the Ant target calls an external program:
 
 ```xml
 <exec executable="schema-generator" failonerror="true">
@@ -607,13 +607,13 @@ Nếu target Ant gọi chương trình ngoài:
 </exec>
 ```
 
-`failonerror="true"` yêu cầu Ant coi mã thoát lỗi của chương trình ngoài là lỗi task. Nếu thiếu thiết lập này, tùy hành vi của task và command, tiến trình con có thể thất bại mà Ant vẫn tiếp tục, làm Maven/Gradle đánh dấu build thành công giả.
+`failonerror="true"` instructs Ant to treat a non-zero exit code from the external program as a task failure. Without this setting, depending on the task and command behavior, the subprocess can fail while Ant continues, causing Maven/Gradle to report a false success.
 
-Cần kiểm tra **đầu ra thực tế**, không chỉ dòng `BUILD SUCCESSFUL` hay `BUILD SUCCESS`: file sinh ra có đúng nội dung, có được copy vào artifact, có bị sinh lặp và có được xóa đúng khi clean không.
+Inspect **actual outputs**, not merely `BUILD SUCCESSFUL` or `BUILD SUCCESS`: verify that the generated file has the right content, is copied into the artifact, is not duplicated, and is properly deleted on clean.
 
-### 10.1. Thu thập log khi lỗi chỉ xảy ra ở Maven/Gradle
+### 10.1. Collecting Logs When Failures Occur Only in Maven/Gradle
 
-Lệnh thông dụng:
+Common commands:
 
 ```bash
 mvn -e package
@@ -623,113 +623,113 @@ mvn -X package
 ./gradlew legacyGenerateResources --debug
 ```
 
-- `mvn -e` đưa stack trace, `mvn -X` thêm log debug Maven.
-- `--stacktrace` của Gradle hiển thị stack trace khi có lỗi; `--info` và `--debug` tăng mức chi tiết.
-- Cần đối chiếu lỗi đầu tiên trong Ant target và lớp integration; wrapper exception của Maven/Gradle có thể chỉ là triệu chứng bao quanh `BuildException`.
+- `mvn -e` prints stack traces; `mvn -X` adds Maven debug logging.
+- Gradle's `--stacktrace` displays stack traces on failure; `--info` and `--debug` increase verbosity.
+- Correlate the root error inside the Ant target with the integration wrapper; Maven/Gradle wrapper exceptions are often just symptoms around a `BuildException`.
 
-Mức debug có thể chứa property, đường dẫn nội bộ hoặc dữ liệu nhạy cảm; chỉ ghi log cần thiết và rà soát trước khi chia sẻ.
+Debug output may include properties, internal paths, or sensitive values; capture only necessary logs and review them before sharing.
 
-Khi một Ant target chạy được bằng CLI nhưng lỗi ở Maven/Gradle, so sánh lần lượt Ant version, JDK, classpath task, working directory, property được truyền, file đầu vào và quyền ghi. Không sửa đồng thời nhiều yếu tố; mỗi lần đổi một điều kiện để xác định nguyên nhân.
+When an Ant target succeeds on the CLI but fails in Maven/Gradle, compare one by one: Ant version, JDK, task classpath, working directory, passed properties, input files, and write permissions. Avoid changing multiple factors simultaneously; vary one condition at a time to isolate the cause.
 
-## 11. Vòng đời tài nguyên: ai tạo, ai dùng, ai xóa?
+## 11. Resource Lifecycle: Who Creates, Who Consumes, Who Deletes?
 
-Một lỗi chuyển đổi phổ biến là **hai công cụ cùng ghi vào một thư mục** hoặc **không công cụ nào chịu trách nhiệm dọn output**.
+A common migration bug is **two tools writing to the same directory** or **neither tool taking responsibility for cleaning outputs**.
 
-Với ví dụ này, phân công nên rõ:
+In this example, responsibilities should be clear:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Ant target `generate-resources` | Sinh đúng `legacy.properties` vào `generated.dir` được truyền |
-| Maven Antrun / Gradle wrapper task | Chạy target và truyền cấu hình |
-| Maven `process-resources` / Gradle `processResources` | Đọc tài nguyên được sinh và đưa vào output của Java |
-| Maven `clean` / Gradle `clean` | Dọn output dưới build directory theo quy tắc công cụ |
-| Task đóng gói | Tạo JAR từ class và resource đã chuẩn bị |
+| Ant target `generate-resources` | Generates `legacy.properties` into the supplied `generated.dir` |
+| Maven Antrun / Gradle wrapper task | Invokes the target and passes configuration |
+| Maven `process-resources` / Gradle `processResources` | Reads generated resources and places them into Java output |
+| Maven `clean` / Gradle `clean` | Cleans outputs under the build directory per tool conventions |
+| Packaging task | Builds the JAR from compiled classes and prepared resources |
 
-Không nên để Ant tự xóa toàn bộ `target` hoặc `build` khi chạy như một bước bên trong lifecycle Maven/Gradle. Nếu Ant xóa thư mục output chung sau khi compile/test đã ghi dữ liệu, nó có thể phá hỏng phần build khác. Giới hạn thao tác của Ant trong thư mục con dành riêng cho target legacy.
+Do not let Ant delete the entire `target` or `build` directory when running as a step inside the Maven/Gradle lifecycle. If Ant wipes the shared output directory after compilation or tests have written files, it can corrupt other parts of the build. Restrict Ant's operations to a subdirectory dedicated to the legacy target.
 
-Tương tự, tránh để Gradle `legacyGenerateResources` và một task native mới cùng sinh `legacy.properties` với nội dung khác nhau. Hãy chọn một chủ sở hữu cho từng đầu ra tại mỗi giai đoạn chuyển đổi.
+Similarly, avoid letting Gradle's `legacyGenerateResources` and a new native task both generate `legacy.properties` with diverging contents. Assign a single owner for each output at every stage of the transition.
 
-### 11.1. Thứ tự và tính song song
+### 11.1. Ordering and Parallelism
 
-Maven xác định thứ tự theo phase và execution; Gradle xây task graph dựa trên dependency. Trong Gradle, chỉ việc đưa task output vào đường dẫn được sử dụng ở nơi khác **không luôn bảo đảm** thứ tự nếu không khai báo quan hệ producer/consumer đúng. Ví dụ đã dùng `dependsOn` và `from` để thể hiện rõ hợp đồng.
+Maven determines order by phases and executions; Gradle builds a task graph from dependencies. In Gradle, simply pointing another task to an output path **does not always guarantee** execution order unless producer/consumer relationships are properly declared. The example uses `dependsOn` and `from` to make the contract explicit.
 
-Khi nhiều module cùng build song song, mỗi module nên có output directory riêng. Không ghi chung `/tmp/generated` hoặc một thư mục ngoài repository mà không có cơ chế đồng bộ phù hợp.
+When multiple modules build in parallel, each module must have its own output directory. Never write concurrently to `/tmp/generated` or a directory outside the repository without proper synchronization.
 
-## 12. Kế hoạch thay thế Ant theo từng bước
+## 12. Step-by-Step Plan to Replace Ant
 
-Giai đoạn chuyển tiếp cần có điểm kết thúc rõ ràng. Có thể quản lý theo bảng di chuyển:
+The transition phase needs a clear exit criteria. You can track it with a migration table:
 
-| Ant target | Tác dụng | Người tiêu thụ | Cách gọi tạm | Hướng thay thế |
+| Ant Target | Purpose | Consumer | Temporary Invocation | Replacement Plan |
 |---|---|---|---|---|
-| `generate-resources` | Sinh tài nguyên | Maven/Gradle resource processing | Antrun / AntBuilder | Task/plugin sinh resource native |
-| `compile` | Biên dịch Java | Packaging | Chỉ giữ nếu có yêu cầu compiler đặc biệt | Maven Compiler Plugin / Gradle Java plugin |
-| `test` | Chạy kiểm thử | Verify/build | Chạy legacy khi chưa chuyển suite | Surefire/Failsafe hoặc Gradle Test |
-| `package-legacy` | Đóng gói custom ZIP | Release | Một target Ant riêng | Maven Assembly plugin hoặc Gradle Archive task |
-| `publish` | Upload artifact | Release pipeline | Chỉ khi thực sự cần giữ thao tác cũ | Plugin/CI release có quyền hạn và retry rõ ràng |
+| `generate-resources` | Generate resources | Maven/Gradle resource processing | Antrun / AntBuilder | Native resource-generation task/plugin |
+| `compile` | Compile Java | Packaging | Keep only if special compiler requirements exist | Maven Compiler Plugin / Gradle Java plugin |
+| `test` | Run tests | Verify/build | Run legacy while suite migration is incomplete | Surefire/Failsafe or Gradle Test |
+| `package-legacy` | Custom ZIP packaging | Release | Dedicated Ant target | Maven Assembly plugin or Gradle Archive task |
+| `publish` | Upload artifacts | Release pipeline | Only if legacy behavior must be preserved | Release plugin/CI with explicit permissions and retries |
 
-### Giai đoạn A — Khảo sát và cô lập
+### Phase A — Survey and Isolate
 
-Ghi lại các Ant target được sử dụng thật sự, tệp đầu vào, output, công cụ ngoài, property, classpath và side effect. Tách target có output rõ ràng khỏi target đang làm nhiều việc. Xác định bản Ant/JDK và command line baseline.
+Document which Ant targets are actually used, their input files, outputs, external tools, properties, classpaths, and side effects. Separate targets with clear outputs from multi-purpose targets. Record the baseline Ant/JDK versions and command lines.
 
-### Giai đoạn B — Thiết lập lớp tích hợp mỏng
+### Phase B — Establish a Thin Integration Layer
 
-Dùng Antrun hoặc AntBuilder để gọi **đúng target cần thiết**. Truyền đầu ra về build directory của Maven/Gradle và kết nối consumer trong lifecycle. Không gọi toàn bộ `legacy/build.xml` chỉ vì có target mặc định; chọn tên target tường minh để người đọc POM/Gradle script hiểu.
+Use Antrun or AntBuilder to call **only the specific target needed**. Direct outputs into the Maven/Gradle build directory and wire the consumer into the lifecycle. Do not run the entire `legacy/build.xml` simply because it has a default target; specify the target name explicitly so POM/Gradle readers understand the dependency.
 
-### Giai đoạn C — Thiết lập phép kiểm tra tương đương
+### Phase C — Establish Equivalence Checks
 
-Với từng target, so sánh bản cũ và bản tích hợp theo tiêu chí hữu ích: cấu trúc artifact, nội dung file sinh, compiler flags, test result, mã thoát, cấu hình runtime hoặc quyền truy cập tệp. Hành vi có thể khác ở những trường không ổn định như timestamp, thứ tự entry ZIP hoặc path tuyệt đối; nếu yêu cầu reproducible build, cần xử lý những yếu tố đó một cách tường minh.
+For each target, compare the legacy and integrated builds using meaningful criteria: artifact structure, generated file content, compiler flags, test results, exit codes, runtime configuration, or file permissions. Behavior may differ in unstable fields such as timestamps, ZIP entry ordering, or absolute paths; if reproducible builds are required, handle those explicitly.
 
-### Giai đoạn D — Thay từng bước bằng giải pháp native
+### Phase D — Replace Step by Step with Native Solutions
 
-Ví dụ sau khi chuyển logic tạo `legacy.properties` sang Gradle task hoặc Maven plugin riêng, gỡ execution/wrapper Ant, bỏ dependency và chỉ giữ tài nguyên do cơ chế mới tạo. Không để hai đường cùng chạy để “phòng hờ”, vì chúng sẽ tranh quyền sở hữu đầu ra và có thể che lỗi.
+For example, once `legacy.properties` generation is moved to a Gradle task or dedicated Maven plugin, remove the Antrun/AntBuilder execution, drop its dependencies, and keep only the resources produced by the new mechanism. Do not keep both paths running "just in case," as they will fight over output ownership and can mask failures.
 
-### Giai đoạn E — Gỡ hạ tầng Ant không còn dùng
+### Phase E — Remove Unused Ant Infrastructure
 
-Khi không còn target legacy nào cần thiết, xóa cấu hình Antrun/AntBuilder, thư viện custom task, script `ant` trong CI và tài liệu cũ liên quan. Nếu vẫn còn một tool Ant riêng phục vụ nghiệp vụ khác, giữ nó dưới phạm vi rõ ràng, không coi dự án đã bỏ Ant hoàn toàn.
+When no legacy targets remain necessary, delete the Antrun/AntBuilder configuration, custom task libraries, `ant` CI scripts, and obsolete documentation. If a standalone Ant tool remains for another business function, keep it under a clearly defined scope rather than claiming Ant has been completely retired.
 
-## 13. Những lỗi chuyển tiếp thường gặp
+## 13. Common Transition Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 |---|---|---|
-| Maven báo không tìm thấy Ant target | Sai `antfile`, sai tên `target` hoặc đang gọi buildfile khác | Dùng đường dẫn từ `project.basedir` và kiểm tra tên target |
-| Maven không chạy Ant khi dùng `mvn compile` | Execution gắn vào phase nằm sau `compile` | Gắn vào phase trước consumer; với resource dùng `generate-resources` |
-| Ant sinh file nhưng không có trong Maven JAR | Chưa khai báo resource directory hoặc chạy target quá muộn | Thêm `<resources>`, gắn phase trước `process-resources` |
-| Gradle task Ant chạy khi gọi trực tiếp nhưng không chạy lúc `build` | Chưa nối dependency với task tiêu thụ | `processResources.dependsOn(legacyGenerateResources)` hoặc kết nối với consumer đúng |
-| Gradle bỏ qua target khi template đổi | Thiếu input trong task metadata | Khai báo đầy đủ `inputs` và `outputs` |
-| `taskdef class not found` | Ant nhúng có classpath khác Ant CLI | Cấp JAR custom task cho đúng runtime/classloader |
-| Tệp được sinh sai thư mục | Target legacy giả định working directory hoặc build root | Truyền output tuyệt đối; dùng `location` |
-| Windows lỗi quoting hoặc script không có | Lệnh chứa đường dẫn có dấu cách hoặc phụ thuộc `ant.sh` | Dùng AntBuilder hoặc cấu hình executable phù hợp OS |
-| Build báo thành công khi công cụ con lỗi | `<exec>` không báo lỗi đúng cách | Cấu hình `failonerror="true"` và kiểm tra output |
-| Nhiều bản build cùng ghi một file | Output path chia sẻ giữa module/task | Mỗi module và target có thư mục output riêng |
-| Xóa output của Maven/Gradle khi chạy Ant | Ant target cleanup quá rộng | Chỉ dọn thư mục legacy-owned, để tool chính quản lý `clean` |
-| CI chạy Ant CLI nhưng Maven/Gradle dùng JDK khác | Sai môi trường hoặc launcher | Cố định version, log JDK, Ant và classpath thực tế |
-| Vòng lặp build | Ant gọi Maven/Gradle trong khi Maven/Gradle gọi lại Ant | Xác lập một chiều điều phối; loại lời gọi ngược |
-| Secret xuất hiện trong log của Ant | Property CLI hoặc task debug in credential | Cấp secret chỉ cho bước cần; không truyền qua property/log |
+| Maven reports Ant target not found | Wrong `antfile`, wrong `target` name, or wrong buildfile invoked | Use a path anchored at `project.basedir` and verify target name |
+| Maven skips Ant when running `mvn compile` | Execution bound to a phase after `compile` | Bind to a phase before the consumer; use `generate-resources` for resources |
+| Ant generates the file, but it is missing from the Maven JAR | Resource directory not declared or target ran too late | Add `<resources>` and bind to a phase before `process-resources` |
+| Gradle Ant task runs directly but not during `build` | Missing dependency wiring from the consumer task | Add `processResources.dependsOn(legacyGenerateResources)` or wire to the proper consumer |
+| Gradle skips target when templates change | Missing input declarations in task metadata | Declare complete `inputs` and `outputs` |
+| `taskdef class not found` | Embedded Ant has a different classpath than Ant CLI | Supply custom task JARs to the appropriate runtime/classloader |
+| Files generated in the wrong directory | Legacy target assumes working directory or build root | Pass an absolute output path; use `location` |
+| Windows quoting errors or missing script | Command contains spaces in paths or relies on `ant.sh` | Use AntBuilder or configure an OS-appropriate executable |
+| Build succeeds when a subprocess fails | `<exec>` does not propagate failure | Set `failonerror="true"` and verify outputs |
+| Multiple builds overwrite the same file | Shared output path across modules/tasks | Give each module and target a dedicated output directory |
+| Ant deletes Maven/Gradle outputs | Ant cleanup target is too broad | Clean only legacy-owned directories; let the primary tool manage `clean` |
+| CI runs Ant CLI while Maven/Gradle uses a different JDK | Mismatched environment or launcher | Pin versions and log actual JDK, Ant, and classpath |
+| Build loop | Ant invokes Maven/Gradle while Maven/Gradle invokes Ant | Establish one-way orchestration; eliminate back-calls |
+| Secrets appear in Ant logs | CLI properties or debug tasks print credentials | Supply secrets only to steps that need them; do not pass via properties/logs |
 
-## 14. Thực hành từng bước với ví dụ nhỏ
+## 14. Step-by-Step Practice with a Small Example
 
-Người học có thể thực hiện theo lộ trình:
+Learners can follow this sequence:
 
-**Lượt 1 — Chạy Ant riêng:** tạo `legacy/build.xml` như mục 3, truyền `generated.dir` và xác nhận file `legacy.properties` xuất hiện ở thư mục chỉ định. Thử bỏ property để thấy thông báo lỗi cụ thể.
+**Pass 1 — Run Ant standalone:** create `legacy/build.xml` as in Section 3, pass `generated.dir`, and confirm `legacy.properties` appears in the specified directory. Try omitting the property to observe the specific error message.
 
-**Lượt 2 — Chọn Maven:** tạo `pom.xml` như mục 4. Chạy `mvn generate-resources` để thấy Ant target được gọi trong phase phù hợp; tiếp tục `mvn clean package` rồi kiểm tra file trong JAR. Theo dõi sự khác nhau giữa thư mục `target/generated-resources/legacy` và `target/classes`.
+**Pass 2 — Choose Maven:** create `pom.xml` as in Section 4. Run `mvn generate-resources` to see the Ant target run in the appropriate phase; continue with `mvn clean package` and inspect the file inside the JAR. Observe the difference between `target/generated-resources/legacy` and `target/classes`.
 
-**Lượt 3 — Hoặc chọn Gradle:** tạo `build.gradle` như mục 5 và dùng Gradle Wrapper nếu có. Chạy `legacyGenerateResources`, sau đó `build`. Kiểm tra file xuất hiện trong `build/generated/legacy-resources` và artifact JAR. Thử thay đổi Ant buildfile để thấy tác động tới metadata `inputs/outputs`.
+**Pass 3 — Or choose Gradle:** create `build.gradle` as in Section 5 and use the Gradle Wrapper if available. Run `legacyGenerateResources`, then `build`. Verify the file appears in `build/generated/legacy-resources` and the JAR artifact. Try modifying the Ant buildfile to observe how `inputs/outputs` metadata responds.
 
-**Lượt 4 — Giả lập một vấn đề chuyển tiếp:** đổi property Ant yêu cầu từ `generated.dir` thành `new.generated.dir` nhưng chưa sửa cấu hình Maven/Gradle. Khi build thất bại, quan sát chỗ cần cập nhật hợp đồng giữa Ant target và caller. Sau đó sửa property ở cả hai phía và chạy lại.
+**Pass 4 — Simulate a transition issue:** rename the required Ant property from `generated.dir` to `new.generated.dir` without updating Maven/Gradle yet. When the build fails, observe where the contract between the Ant target and its caller needs updating. Then update the property on both sides and re-run.
 
-**Lượt 5 — Di chuyển logic:** thay `<echo>` của Ant bằng bước native trong Maven hoặc Gradle có cùng input/output. Xác nhận artifact cuối có nội dung tương đương, rồi bỏ đường gọi target legacy đó.
+**Pass 5 — Migrate the logic:** replace Ant's `<echo>` with a native Maven or Gradle step having the same inputs and outputs. Verify the final artifact has equivalent content, then remove the legacy target invocation.
 
-Không cần để Maven và Gradle chạy cùng lúc trên một bộ output. Hai hướng tích hợp được thử độc lập để thấy cách mỗi công cụ nối legacy target vào lifecycle.
+Do not run Maven and Gradle simultaneously against the same output set. Test the two integration paths independently to see how each tool wires a legacy target into its lifecycle.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Apache Ant Manual — Ant Task](https://ant.apache.org/manual/Tasks/ant.html): gọi một Ant buildfile khác, `antfile`, `target` và cách truyền property.
-- [Apache Ant Manual — Target](https://ant.apache.org/manual/targets.html): target, dependencies và điều kiện thực thi.
-- [Apache Maven Antrun Plugin](https://maven.apache.org/plugins/maven-antrun-plugin/): cách chạy Ant task trong Maven lifecycle.
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases như `generate-resources`, `process-resources`, `package` và `verify`.
-- [Gradle User Manual — Ant](https://docs.gradle.org/current/userguide/ant.html): sử dụng `AntBuilder` và `importBuild`.
-- [Gradle User Manual — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): khai báo input/output, up-to-date checks.
-- [Gradle User Manual — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): `processResources` và các task đóng gói Java.
+- [Apache Ant Manual — Ant Task](https://ant.apache.org/manual/Tasks/ant.html): calling another Ant buildfile, `antfile`, `target`, and passing properties.
+- [Apache Ant Manual — Target](https://ant.apache.org/manual/targets.html): targets, dependencies, and execution conditions.
+- [Apache Maven Antrun Plugin](https://maven.apache.org/plugins/maven-antrun-plugin/): running Ant tasks within the Maven lifecycle.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases such as `generate-resources`, `process-resources`, `package`, and `verify`.
+- [Gradle User Manual — Ant](https://docs.gradle.org/current/userguide/ant.html): using `AntBuilder` and `importBuild`.
+- [Gradle User Manual — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): declaring inputs/outputs and up-to-date checks.
+- [Gradle User Manual — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): `processResources` and Java packaging tasks.
 
-Gọi Ant từ Maven hoặc Gradle là một **cầu nối có thể tháo bỏ**. Bản dựng mới nên sở hữu thứ tự công việc, vị trí đầu ra và quy trình kiểm tra; Ant chỉ giữ một phần logic legacy có hợp đồng rõ ràng. Khi từng target được thay thế và kết quả được đối chiếu, hệ thống sẽ tiến dần tới một công cụ điều phối chính mà vẫn giữ hành vi cần thiết trong suốt giai đoạn chuyển đổi.
+Calling Ant from Maven or Gradle is a **removable bridge**. The new build should own task ordering, output locations, and verification workflows; Ant retains only legacy logic with an explicit contract. As each target is replaced and outputs are verified, the system progressively converges on a single primary orchestrator while preserving required behavior throughout the transition.

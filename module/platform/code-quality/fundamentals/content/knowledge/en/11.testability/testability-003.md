@@ -1,27 +1,27 @@
-# Đưa phụ thuộc về thời gian, ngẫu nhiên và dịch vụ ngoài vào hợp đồng rõ ràng
+# Putting Time, Randomness, and External Service Dependencies into Explicit Contracts
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, chất lượng mã nguồn được nhìn qua các thuộc tính giúp phần mềm **đáng tin cậy, dễ hiểu và dễ thay đổi**. Ở chương **Khả năng kiểm thử**, một nguyên nhân phổ biến khiến kiểm thử chậm, thất thường hoặc khó tái hiện là mã nghiệp vụ tự đọc đồng hồ, tự sinh số ngẫu nhiên và trực tiếp gọi dịch vụ ngoài. Khi đó, cùng một đầu vào nhìn thấy được có thể tạo các kết quả khác nhau tùy thời điểm, lịch sử bộ sinh số hoặc trạng thái mạng.
+In the `CODE_QUALITY_FUNDAMENTALS` module, code quality is viewed through the properties that make software **reliable, understandable, and easy to change**. In the **Testability** chapter, a common reason tests become slow, flaky, or hard to reproduce is business code reading the system clock, generating random numbers, and calling external services directly. When that happens, the same visible inputs can yield different results depending on the time of day, generator history, or network state.
 
-Ví dụ, chương trình chọn ưu đãi cho người dùng từ một danh sách do dịch vụ đối tác cung cấp, nhưng chỉ trong khoảng thời gian diễn ra chiến dịch. Kết quả phụ thuộc ít nhất ba yếu tố:
+For example, a feature picks an offer for a user from a list provided by a partner service, but only during a campaign window. The outcome depends on at least three factors:
 
-1. **Thời gian hiện tại:** chiến dịch đã bắt đầu hoặc kết thúc chưa?
-2. **Ngẫu nhiên:** chọn ưu đãi nào trong danh sách?
-3. **Dịch vụ ngoài:** hôm nay đối tác trả về ưu đãi nào, có lỗi mạng hay không?
+1. **Current time:** has the campaign started or ended?
+2. **Randomness:** which offer in the list is selected?
+3. **External service:** which offers does the partner return today, and are there network errors?
 
-Nếu ba yếu tố này nằm ẩn trong `Instant.now()`, `new Random()` và lời gọi HTTP ở giữa hàm, người kiểm thử phải chờ đúng giờ, mong nhận được nhánh ngẫu nhiên mong muốn và phụ thuộc vào mạng thật. Một cách thiết kế bền vững hơn là **biến những nguồn không kiểm soát đó thành các phụ thuộc có hợp đồng tường minh**, sau đó truyền chúng vào thành phần chứa quy tắc nghiệp vụ.
+If these three factors sit hidden inside `Instant.now()`, `new Random()`, and an HTTP call in the middle of a method, testers must wait for the right clock time, hope the random branch hits, and rely on a live network. A more sustainable design **turns those uncontrolled sources into dependencies with explicit contracts**, then passes them into the component containing business rules.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện phụ thuộc không tất định và các tác dụng phụ nằm ẩn trong mã.
-- Dùng `java.time.Clock` để kiểm soát thời gian và kiểm thử chính xác các giá trị biên.
-- Tách việc chọn ngẫu nhiên thành hợp đồng có giới hạn đầu vào, đầu ra; hiểu khi nào cần `SecureRandom`.
-- Định nghĩa cổng dịch vụ ngoài theo ngôn ngữ nghiệp vụ, gồm kết quả, lỗi, timeout và trách nhiệm retry.
-- Thiết kế kiểm thử đơn vị độc lập với mạng và kiểm thử tích hợp ở ranh giới adapter.
-- Đánh giá tính kiểm thử được mà không phải tạo abstraction cho mọi dòng mã.
+- Identify non-deterministic dependencies and hidden side effects in code.
+- Use `java.time.Clock` to control time and test exact boundary values.
+- Separate random selection into a contract with bounded inputs and outputs; understand when `SecureRandom` is needed.
+- Define external service ports in business language, including results, errors, timeouts, and retry responsibility.
+- Design network-independent unit tests and boundary integration tests for adapters.
+- Evaluate testability without creating abstractions for every line of code.
 
-## 1. Vấn đề: cùng đầu vào, kết quả vẫn thay đổi
+## 1. The Problem: Same Inputs, Different Results
 
-Xét một ví dụ Java sơ lược:
+Consider a rough Java example:
 
 ```java
 import java.time.Instant;
@@ -45,60 +45,60 @@ final class FlashOfferController {
 }
 ```
 
-`PartnerOfferHttpClient` ở đây là tên minh họa cho một client của ứng dụng, không phải lớp có sẵn trong JDK. Điều đáng chú ý là `chooseOffer` đã tự quyết định ba nguồn thông tin bên ngoài: đồng hồ, ngẫu nhiên và HTTP.
+Here, `PartnerOfferHttpClient` is an illustrative name for an application client, not a built-in JDK class. Notice that `chooseOffer` decides three external sources of information on its own: clock, randomness, and HTTP.
 
-Phân tích rủi ro:
+Risk analysis:
 
-| Phụ thuộc ẩn | Lỗi hoặc khó khăn trong kiểm thử | Điều cần làm rõ trong hợp đồng |
+| Hidden Dependency | Failure or Difficulty in Testing | What Must Be Clarified in the Contract |
 | --- | --- | --- |
-| `Instant.now()` | Ca kiểm thử sát giờ hết hạn có thể thất bại tùy thời điểm chạy | Đồng hồ nào được dùng, so sánh biên bằng hay khác, múi giờ có liên quan không? |
-| `ThreadLocalRandom.current()` | Không chủ động chọn được nhánh; lỗi có thể chỉ xuất hiện khi random chọn một phần tử hiếm gặp | Khoảng giá trị, phân phối mong muốn, giả định về thread safety |
-| `client.fetchOffers()` | Cần mạng/credential; kết quả thay đổi; timeout làm chậm bộ test | Danh sách rỗng có nghĩa gì, lỗi nào xảy ra, timeout và retry do ai xử lý? |
-| Khởi tạo client trực tiếp trong lớp | Khó thay bằng fake và khó kiểm thử riêng quy tắc | Ai tạo client, ai cấu hình và quản lý vòng đời? |
+| `Instant.now()` | Test cases near expiration can fail depending on execution time | Which clock is used, inclusive vs. exclusive boundary, does time zone matter? |
+| `ThreadLocalRandom.current()` | Cannot proactively pick a branch; bugs may appear only for rare random elements | Value range, desired distribution, thread-safety assumptions |
+| `client.fetchOffers()` | Requires network/credentials; changing responses; timeouts slow the suite | What does an empty list mean, which errors occur, who handles timeouts and retries? |
+| Instantiating client directly inside class | Hard to replace with a fake and hard to test rules in isolation | Who creates, configures, and manages the client lifecycle? |
 
-Lưu ý: **khả năng kiểm thử** không đồng nghĩa “mọi hàm phải thuần” hay “mọi đối tượng phải có interface”. Vấn đề cốt lõi là muốn kiểm chứng một quy tắc, người kiểm thử có thể **điều khiển đầu vào và quan sát kết quả** mà không cần phụ thuộc vào những yếu tố ngoài phạm vi bài kiểm thử.
+Note: **testability** does not mean "every function must be pure" or "every object must have an interface." The core idea is that to verify a rule, the tester can **control inputs and observe outcomes** without depending on factors outside the test's scope.
 
-## 2. Xem phụ thuộc là một phần của hợp đồng
+## 2. Treating Dependencies as Part of the Contract
 
-Một hợp đồng hữu ích cần nêu ít nhất:
+A useful contract should specify at least:
 
-- **Đầu vào và phạm vi hợp lệ:** ví dụ `nextInt(bound)` yêu cầu `bound > 0`; thời điểm bắt đầu phải trước thời điểm kết thúc.
-- **Đầu ra và ý nghĩa:** ví dụ danh sách ưu đãi rỗng nghĩa là không có ưu đãi hợp lệ, khác với không truy cập được dịch vụ.
-- **Tác dụng phụ:** thành phần nào được phép gọi mạng, ghi dữ liệu hoặc phát sự kiện?
-- **Lỗi:** trường hợp nào trả kết quả bình thường, trường hợp nào báo lỗi có phân loại?
-- **Thời gian và vòng đời:** timeout được áp dụng ở đâu, phụ thuộc có an toàn khi nhiều luồng cùng dùng không?
-- **Cam kết khi thử lại:** cùng một yêu cầu lặp lại có làm phát sinh giao dịch mới không?
+- **Valid inputs and ranges:** e.g. `nextInt(bound)` requires `bound > 0`; start timestamp must precede end timestamp.
+- **Outputs and semantics:** e.g. an empty offer list means no valid offers exist, distinct from being unable to reach the service.
+- **Side effects:** which component is allowed to make network calls, persist data, or emit events?
+- **Errors:** which cases return normal results versus categorized errors?
+- **Timing and lifecycle:** where are timeouts applied, and is the dependency thread-safe across concurrent threads?
+- **Retry guarantees:** does repeating the same request create a new transaction?
 
-Một hình dung về chiều phụ thuộc:
+A view of dependency direction:
 
 ```mermaid
 flowchart TD
-    A["FlashOfferService<br/>Quy tắc lựa chọn ưu đãi"]
-    B["Clock<br/>Thời điểm hiện tại"]
-    C["RandomIndex<br/>Vị trí trong danh sách"]
-    D["OfferCatalog<br/>Nguồn danh sách ưu đãi"]
+    A["FlashOfferService<br/>Offer selection rules"]
+    B["Clock<br/>Current instant"]
+    C["RandomIndex<br/>Position in list"]
+    D["OfferCatalog<br/>Offer list source"]
     E["JDK Clock.systemUTC"]
     F["ThreadLocalRandom"]
-    G["HTTP adapter của đối tác"]
+    G["Partner HTTP adapter"]
     A --> B
     A --> C
     A --> D
-    E -. "cấp thời gian" .-> B
-    F -. "triển khai" .-> C
-    G -. "triển khai" .-> D
+    E -. "supplies time" .-> B
+    F -. "implements" .-> C
+    G -. "implements" .-> D
 ```
 
-Lớp nghiệp vụ nhận các phụ thuộc qua constructor. Mã khởi tạo ứng dụng (*composition root*) chọn implementation thật; bài kiểm thử chọn đồng hồ cố định, nguồn số dự đoán được và catalog giả.
+The business class receives its dependencies via its constructor. Application startup code (*composition root*) chooses real implementations; tests choose a fixed clock, a predictable number source, and a fake catalog.
 
-**Hợp đồng nên có ý nghĩa nghiệp vụ.** Chẳng hạn, `OfferCatalog.loadOffers()` diễn đạt nhu cầu tải ưu đãi; không bắt logic chọn ưu đãi biết URL, HTTP status, header hay JSON của nhà cung cấp. Ngược lại, với thời gian, JDK đã có hợp đồng `Clock` đủ phù hợp nên không nhất thiết tự tạo `TimeProvider`.
+**Contracts should carry business meaning.** For instance, `OfferCatalog.loadOffers()` expresses the need to load offers; do not force offer-selection logic to know about URLs, HTTP status codes, headers, or vendor JSON. Conversely, for time, the JDK already provides a suitable `Clock` contract, so there is rarely a need to invent a custom `TimeProvider`.
 
-## 3. Phụ thuộc thời gian: sử dụng `Clock`
+## 3. Time Dependency: Using `Clock`
 
-### 3.1. Tránh gọi thời gian hiện tại ở nhiều điểm
+### 3.1. Avoid Reading Current Time at Multiple Points
 
-Các lời gọi `Instant.now()` nằm rải rác có thể trả các thời điểm khác nhau ngay trong một thao tác. Nếu một hàm kiểm tra bắt đầu bằng một lần gọi và kiểm tra kết thúc bằng lần gọi khác, thời gian có thể vượt qua ranh giới giữa hai lần đọc. Tùy nghiệp vụ, điều đó có thể tạo quyết định khó giải thích.
+Scattered calls to `Instant.now()` can return different instants within a single operation. If a function checks the start with one call and checks the end with another, time may cross the boundary between reads. Depending on business rules, that can yield hard-to-explain decisions.
 
-Thay vào đó, truyền `Clock` và lấy **một giá trị `Instant now = clock.instant()`** cho mỗi quyết định cần nhất quán theo một mốc thời gian:
+Instead, inject `Clock` and read **a single `Instant now = clock.instant()`** for every decision that must be consistent at one timestamp:
 
 ```java
 import java.time.Clock;
@@ -126,11 +126,11 @@ final class CampaignWindow {
 }
 ```
 
-Ví dụ chọn khoảng thời gian **[startsAt, endsAt)**: bắt đầu **bao gồm**, kết thúc **không bao gồm**. Hai giá trị này là một phần của hợp đồng; đổi `now.isBefore(endsAt)` thành `!now.isAfter(endsAt)` sẽ khiến chiến dịch còn hiệu lực tại **đúng** thời điểm kết thúc.
+This example chooses the interval **[startsAt, endsAt)**: **inclusive** start, **exclusive** end. These two bounds are part of the contract; changing `now.isBefore(endsAt)` to `!now.isAfter(endsAt)` would keep the campaign active at the **exact** end timestamp.
 
-### 3.2. Kiểm thử thời gian bằng `Clock.fixed`
+### 3.2. Testing Time with `Clock.fixed`
 
-Thay vì đặt `Thread.sleep()` hoặc đợi đúng thời điểm, dùng đồng hồ cố định:
+Instead of adding `Thread.sleep()` or waiting for a real timestamp, use a fixed clock:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -165,35 +165,35 @@ class CampaignWindowTest {
 }
 ```
 
-Ca biên có thể chạy tức thì, không phụ thuộc tốc độ máy. Một `Clock.fixed` cũng giúp tái hiện lỗi vốn chỉ xuất hiện tại một thời điểm cụ thể.
+Boundary cases run instantaneously, independent of machine speed. A `Clock.fixed` also helps reproduce bugs that previously occurred only at a specific moment.
 
-### 3.3. Múi giờ, đồng hồ và timeout là ba vấn đề khác nhau
+### 3.3. Time Zones, Clocks, and Timeouts Are Three Separate Concerns
 
-- `Instant` biểu diễn một thời điểm trên trục thời gian; phù hợp cho việc so sánh hạn cuối đã được xác định chính xác.
-- `LocalDate`, `LocalTime` và `ZonedDateTime` liên quan đến lịch và giờ địa phương; quy tắc “kết thúc lúc 23:59 ở Việt Nam” cần được diễn giải bằng `ZoneId` đã chọn rồi mới chuyển sang `Instant`.
-- Khi đổi giờ mùa hè ở các múi giờ có DST, một giờ địa phương có thể không tồn tại hoặc xuất hiện hai lần; không nên suy mọi ngày luôn có đúng 24 giờ.
-- `Clock` dùng cho **thời gian tường (wall-clock)**; giờ hệ thống có thể được hiệu chỉnh. Khi đo độ dài đã trôi qua hoặc thực hiện deadline nội bộ yêu cầu đồng hồ đơn điệu, thường dùng nguồn đo elapsed time như `System.nanoTime()` hoặc abstraction tương ứng, không suy từ `Clock.instant()` rằng thời gian luôn tăng.
+- `Instant` represents a point on the timeline; suited for comparing precisely defined deadlines.
+- `LocalDate`, `LocalTime`, and `ZonedDateTime` involve calendars and local time; a rule like "ends at 23:59 in Vietnam" must be interpreted in the chosen `ZoneId` before converting to `Instant`.
+- During Daylight Saving Time transitions in DST time zones, a local hour may be skipped or occur twice; never assume every day is always 24 hours long.
+- `Clock` is for **wall-clock time**; system time can be adjusted. When measuring elapsed duration or enforcing internal deadlines requiring a monotonic clock, use an elapsed-time source such as `System.nanoTime()` or a corresponding abstraction—do not assume `Clock.instant()` is strictly monotonic.
 
-Việc truyền `Clock` giải quyết khả năng kiểm thử quy tắc thời gian; **timeout mạng** vẫn cần được cấu hình ở HTTP client hoặc adapter, chứ không tự xuất hiện khi thêm `Clock`.
+Passing `Clock` solves testability of time-based rules; **network timeouts** still must be configured on the HTTP client or adapter and do not appear automatically when adding `Clock`.
 
-## 4. Phụ thuộc ngẫu nhiên: xác định miền giá trị và mục đích
+## 4. Randomness Dependency: Define Value Domain and Purpose
 
-Ngẫu nhiên có hai nhu cầu khác nhau:
+Randomness serves two distinct needs:
 
-1. **Ngẫu nhiên phục vụ hành vi nghiệp vụ thông thường:** chọn gợi ý, chia mẫu, tạo độ lệch thời gian (*jitter*) cho retry. Kiểm thử thường cần thay kết quả bằng giá trị cố định để đi vào từng nhánh.
-2. **Ngẫu nhiên phục vụ bảo mật:** sinh token đăng nhập, OTP, mã khôi phục, nonce hoặc khóa. Yêu cầu không chỉ là “khó đoán trong một lần chạy” mà là nguồn sinh có bảo đảm bảo mật phù hợp, thường là `SecureRandom`. Không dùng seed dự đoán được trong môi trường thật để tiện kiểm thử.
+1. **Randomness for ordinary business behavior:** picking recommendations, sampling, adding *jitter* to retries. Tests typically need fixed values to reach each branch.
+2. **Randomness for security:** generating login tokens, OTPs, recovery codes, nonces, or keys. The requirement is not merely "hard to guess in one run" but a cryptographically appropriate generator, usually `SecureRandom`. Never use a predictable seed in production just for testing convenience.
 
-Với lựa chọn một vị trí trong danh sách, hợp đồng nhỏ sau đây phù hợp:
+For picking an index in a list, this small contract fits well:
 
 ```java
 @FunctionalInterface
 interface RandomIndex {
-    // bound > 0; kết quả thuộc [0, bound).
+    // bound > 0; result lies in [0, bound).
     int nextInt(int bound);
 }
 ```
 
-Trong ứng dụng chạy thật có thể chuyển lời gọi sang nguồn ngẫu nhiên phù hợp:
+In production code, calls can delegate to an appropriate random source:
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -202,30 +202,30 @@ RandomIndex productionRandom =
         bound -> ThreadLocalRandom.current().nextInt(bound);
 ```
 
-Trong kiểm thử:
+In tests:
 
 ```java
 RandomIndex alwaysFirst = bound -> 0;
 RandomIndex alwaysLast = bound -> bound - 1;
 ```
 
-Nhờ vậy, một ca kiểm thử có thể yêu cầu chính xác nhánh chọn phần tử đầu hoặc cuối, không phải lặp hàng nghìn lần rồi hy vọng sinh được số mong muốn. Việc dùng `Random` hoặc `RandomGenerator` với seed cố định cũng có ích để tái hiện một dãy số trong những bài kiểm thử phù hợp; nhưng khi muốn kiểm tra **một nhánh cụ thể**, fake có kết quả chỉ định thường rõ nghĩa hơn. Không nên gắn khả năng kiểm thử với thuật toán/chuỗi đầu ra của một generator mà bài học không chủ đích kiểm tra.
+Thus, a test case can target the first or last element branch deterministically instead of looping thousands of times hoping to hit the desired value. Using `Random` or `RandomGenerator` with a fixed seed is also useful to replay a sequence in appropriate tests; however, when testing **one specific branch**, a fake returning a designated outcome expresses intent more clearly. Do not tie testability to the specific algorithm or output sequence of a generator the lesson is not testing.
 
-### 4.1. Không nhầm đầu vào ngẫu nhiên với tính duy nhất
+### 4.1. Do Not Confuse Random Input with Uniqueness
 
-Lấy một chỉ số ngẫu nhiên để chọn ưu đãi không bảo đảm **mỗi người chỉ nhận một ưu đãi** hay **mã giao dịch không trùng**. Nếu nghiệp vụ đòi tính duy nhất, phải có định danh và cơ chế ghi nhận/kiểm tra trùng ở nguồn dữ liệu phù hợp.
+Picking a random index to choose an offer does not guarantee **each user receives only one offer** or **transaction codes never collide**. If business rules require uniqueness, you need an identifier and a persistence/deduplication mechanism at the appropriate data store.
 
-Ngược lại, trong phép chọn ngẫu nhiên cho trải nghiệm người dùng, nếu yêu cầu “mọi lựa chọn có xác suất bằng nhau”, implementation phải phân phối phù hợp; fake luôn chọn `0` chỉ dùng trong kiểm thử nhánh, không thể chứng minh phân phối của thuật toán thật.
+Conversely, in random selection for user experience, if the requirement states "all choices have equal probability," the production implementation must distribute fairly; a fake that always picks `0` is strictly for branch testing and cannot prove the distribution of the real algorithm.
 
-### 4.2. Tách ngẫu nhiên bảo mật bằng hợp đồng riêng
+### 4.2. Isolate Security Randomness with Its Own Contract
 
-Với token bảo mật, có thể định nghĩa `TokenGenerator` diễn đạt yêu cầu về độ dài, cách mã hóa, mức độ khó đoán và vòng đời token. Adapter thật sử dụng `SecureRandom` cùng cách tạo token không làm suy yếu phân phối; kiểm thử logic gọi token generator có thể truyền một fake trả giá trị đã biết. Phần kiểm thử **chất lượng sinh token bảo mật** phải được thực hiện riêng trên implementation thật; không thay SecureRandom bằng nguồn dễ đoán ở môi trường chạy thật.
+For security tokens, define a `TokenGenerator` expressing length, encoding, unpredictability, and token lifecycle requirements. The real adapter uses `SecureRandom` with generation logic that preserves entropy; tests of logic calling the token generator can inject a fake returning a known value. Testing **security token generation quality** itself must be performed separately on the real implementation; never swap `SecureRandom` for a predictable source in production.
 
-## 5. Dịch vụ ngoài: đưa giao thức kỹ thuật ra ranh giới
+## 5. External Services: Push Technical Protocols to the Boundary
 
-Một lời gọi ngoài tiến trình có thể thất bại theo nhiều cách: timeout, mất kết nối, lỗi xác thực, quá giới hạn, dữ liệu sai định dạng hoặc dịch vụ trả lỗi nghiệp vụ. Nếu phương thức nghiệp vụ tự xử lý từng HTTP status, nó bị phụ thuộc vào chi tiết nhà cung cấp.
+An out-of-process call can fail in many ways: timeouts, dropped connections, authentication errors, rate limits, malformed payloads, or business errors from the service. If business methods handle every HTTP status directly, they become coupled to provider details.
 
-Một **port** nên mô tả điều ứng dụng cần, ví dụ:
+A **port** should describe what the application needs, for example:
 
 ```java
 import java.util.List;
@@ -234,9 +234,9 @@ record Offer(String code, String title) {}
 
 @FunctionalInterface
 interface OfferCatalog {
-    // Trả danh sách không null, phần tử không null.
-    // Danh sách rỗng nghĩa là không có ưu đãi khả dụng.
-    // Lỗi hạ tầng được ánh xạ thành CatalogUnavailableException.
+    // Returns a non-null list with non-null elements.
+    // An empty list means no offers are available.
+    // Infrastructure errors are mapped to CatalogUnavailableException.
     List<Offer> loadOffers();
 }
 
@@ -247,16 +247,16 @@ final class CatalogUnavailableException extends RuntimeException {
 }
 ```
 
-Hợp đồng phân biệt hai kết quả khác nhau:
+The contract distinguishes two different outcomes:
 
-- `List.of()` là kết quả **hợp lệ**: dịch vụ trả lời thành công nhưng không có ưu đãi để chọn.
-- `CatalogUnavailableException` là kết quả **thất bại kỹ thuật**: không thể có danh sách tin cậy tại thời điểm gọi.
+- `List.of()` is a **valid** outcome: the service responded successfully, and there are no offers to choose from.
+- `CatalogUnavailableException` is a **technical failure**: a reliable list cannot be obtained at call time.
 
-Không nên im lặng đổi mọi lỗi mạng thành danh sách rỗng, vì như vậy phần mềm sẽ hiểu sự cố nhà cung cấp là “không có ưu đãi”. Nếu nghiệp vụ **chủ động cho phép fallback**, hãy định nghĩa fallback rõ ràng, giám sát được và kiểm thử như một chính sách.
+Never silently turn all network errors into an empty list, because doing so makes the software interpret a vendor outage as "no offers available." If business rules **explicitly allow a fallback**, define the fallback clearly, make it monitorable, and test it as a policy.
 
-### 5.1. Adapter chuyển đổi lỗi và dữ liệu
+### 5.1. Adapter Translates Errors and Data
 
-Adapter chịu trách nhiệm URL, giao thức, xác thực, cấu hình timeout và chuyển đổi phản hồi thành kiểu của ứng dụng. Trong ví dụ tối giản dưới đây, `ExternalOfferClient` là một hợp đồng minh họa cho thư viện kết nối thực tế:
+The adapter handles URLs, protocols, authentication, timeout configuration, and converting responses to application types. In the minimal example below, `ExternalOfferClient` is an illustrative contract for an actual transport client library:
 
 ```java
 import java.io.IOException;
@@ -286,40 +286,40 @@ final class RemoteOfferCatalog implements OfferCatalog {
 }
 ```
 
-Với hợp đồng này, adapter chuyển các lỗi I/O được khai báo thành ngoại lệ ứng dụng; `List.copyOf` tạo bản sao danh sách không cho sửa từ phía bên gọi (giả sử các phần tử `Offer` bất biến như record ở ví dụ). Tình huống đối tác trả `null` hoặc phần tử `null` là **vi phạm hợp đồng dữ liệu** cần được quyết định xử lý và giám sát, chứ không nên mặc định coi như kết quả rỗng.
+Under this contract, the adapter translates declared I/O errors into an application exception; `List.copyOf` returns an unmodifiable list copy so callers cannot mutate it (assuming `Offer` elements are immutable like the example record). A partner returning `null` or `null` elements is a **data-contract violation** that must have a defined handling and monitoring strategy rather than defaulting to empty.
 
-Khi hiện thực HTTP thật, cần bổ sung xử lý theo loại status code, giới hạn kích thước phản hồi, timeout kết nối và phản hồi, hủy/ngắt tác vụ, xác thực, phân loại lỗi có thể thử lại và làm sạch thông tin nhạy cảm trong log. Ví dụ adapter trên minh họa **vị trí đặt trách nhiệm**, không phải một HTTP client hoàn chỉnh.
+In a real HTTP implementation, add handling by status code category, response size limits, connect and read timeouts, cancellation/interruption, authentication, retryable error classification, and sensitive-data scrubbing in logs. The adapter example above illustrates **where responsibilities live**, not a complete production HTTP client.
 
-### 5.2. Hợp đồng lỗi, retry và deadline
+### 5.2. Error Contracts, Retries, and Deadlines
 
-| Tình huống | Cách diễn đạt rõ ràng tại ranh giới | Câu hỏi cần quyết định |
+| Scenario | Clear Boundary Representation | Questions to Decide |
 | --- | --- | --- |
-| Không có dữ liệu | Danh sách rỗng hoặc kết quả `NOT_FOUND` theo nghiệp vụ | Đây là kết quả bình thường hay lỗi? |
-| Timeout/mạng không sẵn sàng | Ngoại lệ kỹ thuật hoặc kiểu kết quả lỗi đã phân loại | Có được thử lại không, tổng thời gian chờ tối đa bao nhiêu? |
-| Lỗi xác thực/cấu hình | Lỗi không nên tự retry mù quáng | Ai vận hành và nhận cảnh báo? |
-| Bị giới hạn tần suất | Lỗi riêng hoặc thông tin backoff theo hợp đồng | Có thời gian chờ được nhà cung cấp chỉ định không? |
-| Phản hồi sai dữ liệu | Lỗi hợp đồng dữ liệu, kèm chẩn đoán an toàn | Có fallback hợp lệ hay phải dừng xử lý? |
-| Phản hồi thất lạc sau khi tác dụng phụ đã thành công | Trạng thái không chắc chắn | Có idempotency key hoặc cách tra cứu kết quả để retry an toàn không? |
+| No data | Empty list or business `NOT_FOUND` result | Is this a normal outcome or an error? |
+| Timeout / network unavailable | Technical exception or categorized error result | Should it be retried, and what is the maximum total wait time? |
+| Auth / config error | Error that should not be blindly retried | Who operates and receives alerts? |
+| Rate limited | Specific error or backoff metadata per contract | Does the provider specify a wait duration? |
+| Malformed response | Data-contract error with safe diagnostics | Is there a valid fallback or must processing stop? |
+| Lost response after side effect succeeded | Uncertain state | Is there an idempotency key or status lookup to retry safely? |
 
-Một operation **chỉ đọc** và không có tác dụng phụ thường dễ retry hơn một operation ghi. Với thao tác như tạo thanh toán hoặc cấp voucher, timeout không chứng minh tác vụ trước thất bại; nếu thử lại không có cơ chế chống trùng, có thể phát sinh kết quả hai lần.
+A **read-only** operation without side effects is generally easier to retry than a write operation. For actions like charging a payment or issuing a voucher, a timeout does not prove the previous attempt failed; retrying without deduplication can produce duplicate effects.
 
-Nơi đặt retry cần tường minh: một tầng retry có giới hạn cùng deadline toàn phần thường dễ quan sát hơn nhiều tầng tự retry lồng nhau, làm số lượt gọi thực tế tăng ngoài dự kiến. Nếu retry có chờ, có thể đặt việc chờ sau một interface riêng để kiểm thử không phải `sleep` theo thời gian thật. Vẫn phải kiểm tra số lần tối đa, phân loại lỗi, cơ chế hủy và rủi ro retry đối với tác dụng phụ.
+Retry placement must be explicit: one bounded retry layer with an overall deadline is much easier to observe than multiple nested retry loops multiplying actual call counts unexpectedly. If retries involve waiting, placing the wait behind a separate interface lets tests avoid real-time `sleep`. You must still test max attempts, error classification, cancellation, and retry risks on side effects.
 
-## 6. Ví dụ tổng hợp Java: chọn ưu đãi trong thời gian chiến dịch
+## 6. Combined Java Example: Selecting an Offer Within a Campaign Window
 
-Yêu cầu nghiệp vụ của ví dụ:
+Business requirements for the example:
 
-- Chiến dịch hiệu lực trong khoảng **[startsAt, endsAt)**.
-- Ngoài khoảng đó: không tải danh sách từ dịch vụ ngoài và không sinh số ngẫu nhiên.
-- Trong thời gian hiệu lực: tải danh sách một lần; nếu rỗng thì không có ưu đãi, nếu có thì chọn một phần tử bằng chỉ số hợp lệ.
-- Khi catalog không sẵn sàng: báo lỗi hạ tầng rõ ràng để tầng gọi xử lý theo chính sách đã định.
-- Một lời gọi chọn ưu đãi chỉ **gợi ý** một phần tử. Nó không giữ chỗ, ghi nhận quyền nhận ưu đãi hay bảo đảm một ưu đãi chỉ được cấp cho một người.
+- Campaign is active during **[startsAt, endsAt)**.
+- Outside that window: do not fetch offers from the external service and do not generate random numbers.
+- During the active window: load the offer list once; if empty, no offer is returned; if non-empty, select one element via a valid index.
+- When the catalog is unavailable: raise a clear infrastructure error so the caller handles it per policy.
+- A call to choose an offer only **suggests** one item. It does not reserve inventory, grant entitlement, or guarantee an offer is issued only once per user.
 
-Quy tắc cuối cùng giúp giới hạn hợp đồng: nếu sau này phải cấp voucher duy nhất và ghi dữ liệu, cần thêm cơ chế lưu trữ có đồng bộ/idempotency; chỉ thay bộ sinh số ngẫu nhiên chưa đủ.
+This last rule bounds the contract: if later you must issue unique vouchers and persist records, you need synchronized storage/idempotency; changing the random generator alone is insufficient.
 
-### 6.1. Lớp nghiệp vụ phụ thuộc hợp đồng
+### 6.1. Business Class Depending on Contracts
 
-Ví dụ dùng JDK 17 trở lên, các kiểu `Offer`, `OfferCatalog` và `RandomIndex` đã được giới thiệu ở phần trên:
+Example using JDK 17 or newer, with `Offer`, `OfferCatalog`, and `RandomIndex` introduced above:
 
 ```java
 import java.time.Clock;
@@ -368,19 +368,19 @@ final class FlashOfferService {
 }
 ```
 
-Các điểm thiết kế cần chú ý:
+Key design points to notice:
 
-1. **Không có đồng hồ hệ thống hoặc lời gọi mạng trực tiếp trong logic:** lớp chỉ biết `Clock`, `RandomIndex` và `OfferCatalog`. Mã khởi tạo quyết định dùng implementation nào.
-2. **Đọc thời gian một lần:** điều kiện có hiệu lực được đánh giá theo một thời điểm cho một quyết định chọn ưu đãi.
-3. **Không gọi dư:** ngoài thời gian hiệu lực thì không truy cập catalog; catalog rỗng thì không gọi random.
-4. **Không giấu lỗi:** ngoại lệ catalog không bị biến thành `Optional.empty()`.
-5. **Kết quả rõ nhưng cố ý nhỏ:** `Optional.empty()` hiện bao gồm cả “chiến dịch không hoạt động” và “không có ưu đãi”. Nếu bên gọi cần phân biệt để hiển thị hoặc giám sát, đổi sang một kiểu kết quả có các trạng thái tường minh là lựa chọn tốt hơn.
+1. **No direct system clock or network calls in logic:** the class knows only `Clock`, `RandomIndex`, and `OfferCatalog`. Startup wiring chooses the implementations.
+2. **Time read once:** eligibility is evaluated against a single timestamp for one offer-selection decision.
+3. **No unnecessary calls:** outside the active window, catalog is never accessed; when catalog is empty, random is never called.
+4. **No swallowed errors:** catalog exceptions are not turned into `Optional.empty()`.
+5. **Clear yet intentionally minimal result:** `Optional.empty()` currently covers both "campaign inactive" and "no offers available." If callers must distinguish them for UI or monitoring, switching to an explicit result type with named states is better.
 
-**Thời điểm kiểm tra có hiệu lực cũng là một quyết định nghiệp vụ.** Mã này kiểm tra trước khi tải catalog. Nếu lời gọi ngoài kéo dài quá thời điểm kết thúc, kết quả vẫn có thể được trả sau khi chiến dịch hết hạn. Nếu yêu cầu “ưu đãi chỉ được phát hành trước hạn” là bắt buộc, cần định nghĩa **thời điểm quyết định cuối** và kiểm tra lại/ghi nhận trong thao tác cấp phát thực tế. Bảo đảm đó không thể suy ra từ một lần đọc `Clock` trước thao tác mạng.
+**When eligibility is checked is also a business decision.** This code checks before loading the catalog. If the external call runs past the end timestamp, a result may still be returned after the campaign ends. If "offers may only be issued before expiration" is mandatory, define a **final decision timestamp** and re-check/enforce it in the actual issuance operation. That guarantee cannot be inferred from a single `Clock` read before a network call.
 
-### 6.2. Lắp ráp ở môi trường thực
+### 6.2. Wiring in Production
 
-Mã khởi tạo ứng dụng có thể truyền:
+Application startup code can wire:
 
 ```java
 import java.time.Clock;
@@ -400,13 +400,13 @@ FlashOfferService service = new FlashOfferService(
         Instant.parse("2027-01-01T11:00:00Z"));
 ```
 
-Ở đoạn minh họa lắp ráp này, `realExternalClient` là đối tượng `ExternalOfferClient` do cấu hình hạ tầng cung cấp. Việc tạo HTTP client, đặt credential, timeout và đóng tài nguyên thuộc nơi cấu hình ứng dụng; đoạn mã này chỉ mô tả **cách nối phụ thuộc**, không phải một file Java đứng riêng có thể biên dịch nếu chưa khai báo client.
+In this wiring illustration, `realExternalClient` is an `ExternalOfferClient` supplied by infrastructure configuration. Creating the HTTP client, setting credentials, timeouts, and closing resources belong in application configuration; this snippet only depicts **how dependencies connect**, not a standalone compilable Java file without declaring the client.
 
-Không nhất thiết sử dụng framework dependency injection. Constructor injection thủ công đủ để làm phụ thuộc hiển thị rõ và thay được trong kiểm thử. Framework chỉ giúp tổ chức việc lắp ráp khi số lượng thành phần lớn.
+A dependency injection framework is not mandatory. Manual constructor injection suffices to make dependencies explicit and swappable in tests. Frameworks simply help organize wiring as component counts grow.
 
-### 6.3. Kiểm thử đơn vị với đồng hồ, ngẫu nhiên và catalog giả
+### 6.3. Unit Testing with Fixed Clock, Predictable Random, and Fake Catalog
 
-Các test sau dùng JUnit 5, kết hợp các kiểu ở phần 5–6. Chúng kiểm chứng cả **kết quả** lẫn việc **không gọi** phụ thuộc trong trường hợp không cần thiết:
+The following JUnit 5 tests combine the types from sections 5–6. They verify both **outcomes** and **not calling** dependencies when unnecessary:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -436,15 +436,15 @@ class FlashOfferServiceTest {
         OfferCatalog catalog = () -> {
             calls.incrementAndGet();
             return List.of(
-                    new Offer("A", "Giảm 10%"),
-                    new Offer("B", "Miễn phí giao hàng"));
+                    new Offer("A", "10% off"),
+                    new Offer("B", "Free shipping"));
         };
         RandomIndex last = bound -> bound - 1;
         FlashOfferService service =
                 new FlashOfferService(clock, last, catalog, START, END);
 
         assertEquals(
-                Optional.of(new Offer("B", "Miễn phí giao hàng")),
+                Optional.of(new Offer("B", "Free shipping")),
                 service.chooseOffer());
         assertEquals(1, calls.get());
     }
@@ -456,7 +456,7 @@ class FlashOfferServiceTest {
 
         OfferCatalog catalog = () -> {
             catalogCalls.incrementAndGet();
-            return List.of(new Offer("A", "Giảm 10%"));
+            return List.of(new Offer("A", "10% off"));
         };
         RandomIndex failIfUsed = bound -> {
             throw new AssertionError("Random should not be called");
@@ -499,107 +499,107 @@ class FlashOfferServiceTest {
 }
 ```
 
-Các ca trên không chờ thời gian thật và không truy cập mạng. Đồng hồ cố định kiểm tra chính xác biên bắt đầu/kết thúc; fake ngẫu nhiên buộc chọn phần tử cuối; catalog giả chủ động tạo danh sách rỗng hoặc lỗi. Lỗi do phụ thuộc ngoài được truyền lên để chính sách ở tầng gọi quyết định cách phản hồi.
+These cases do not wait for real time and do not touch the network. A fixed clock tests exact start/end boundaries; a fake random forces selecting the last element; a fake catalog actively yields an empty list or an error. External dependency errors propagate so caller-layer policy decides how to respond.
 
-Những ca khác có thể cần bổ sung theo hợp đồng thật:
+Additional cases that may be needed depending on the real contract:
 
-- Thời điểm **ngay trước** bắt đầu và **ngay trước** kết thúc.
-- Danh sách chỉ có một phần tử, danh sách lớn hoặc dữ liệu không hợp lệ từ adapter.
-- Bộ sinh chỉ số trả ra ngoài khoảng quy định: đây là **vi phạm hợp đồng RandomIndex**, cần quyết định có kiểm tra phòng vệ ở ranh giới nghiệp vụ hay được bảo vệ bằng kiểm thử implementation.
-- Cùng một yêu cầu được gửi lại: nếu chọn ngẫu nhiên mỗi lần thì kết quả có thể khác nhau. Nếu cần trả cùng ưu đãi cho cùng `requestId`, phải **lưu lựa chọn đã xác nhận** và xác định chính sách idempotency.
-- Nhiều lời gọi đồng thời: implementation của catalog và random có được chia sẻ an toàn hay không? Nếu trạng thái giữ trong fake có thể thay đổi, mỗi test cần tránh làm rò trạng thái sang test khác.
+- Timestamps **immediately before** start and **immediately before** end.
+- Single-element lists, large lists, or invalid data from the adapter.
+- Index generator returning outside the valid range: this is a **RandomIndex contract violation**; decide whether defensive checks belong at the business boundary or are guarded by testing the implementation.
+- Repeated identical requests: random selection each time can yield different results. If the same `requestId` must return the same offer, you must **persist the confirmed choice** and define an idempotency policy.
+- Concurrent calls: are the catalog and random implementations safe to share? If a fake holds mutable state, each test must avoid leaking state into other tests.
 
-### 6.4. Kiểm thử adapter tại ranh giới
+### 6.4. Testing the Adapter at the Boundary
 
-Đơn vị `FlashOfferService` không có trách nhiệm biết JSON hay HTTP status. Nhưng `RemoteOfferCatalog` vẫn cần được kiểm tra riêng:
+`FlashOfferService` is not responsible for JSON or HTTP status codes. Yet `RemoteOfferCatalog` still must be verified separately:
 
-| Bài kiểm thử adapter | Bằng chứng cần thu |
+| Adapter Test Case | Evidence to Gather |
 | --- | --- |
-| Phản hồi thành công với hai ưu đãi | Dữ liệu được ánh xạ đúng thành `Offer` và danh sách không bị thay đổi ngoài ý muốn. |
-| Phản hồi thành công nhưng rỗng | Adapter trả `List.of()`, không ném lỗi. |
-| Timeout hoặc lỗi kết nối | Adapter ánh xạ thành lỗi hạ tầng theo hợp đồng, giữ nguyên nguyên nhân hữu ích. |
-| 401/403, 429, 5xx | Lỗi được phân loại đúng, chỉ retry khi chính sách cho phép. |
-| JSON lỗi định dạng, thiếu trường, giá trị null | Không lặng lẽ dùng dữ liệu sai làm kết quả hợp lệ. |
-| Kết nối bị hủy/ngắt và request chậm | Không treo vô hạn; cơ chế hủy và timeout được thực thi phù hợp. |
+| Success response with two offers | Data maps accurately to `Offer` and the list is not unexpectedly mutated. |
+| Success response, empty | Adapter returns `List.of()`, throws no error. |
+| Timeout or connection failure | Adapter maps to contracted infrastructure error, preserving useful cause. |
+| 401/403, 429, 5xx | Errors are classified accurately; retries happen only when policy permits. |
+| Malformed JSON, missing fields, null values | Never silently accepts bad data as valid results. |
+| Cancelled/interrupted connection and slow requests | Does not hang indefinitely; cancellation and timeouts are enforced properly. |
 
-Có thể dùng HTTP stub server, môi trường hợp đồng hoặc phiên bản sandbox của đối tác, tùy mức cần kiểm chứng. **Mock interface của adapter không kiểm tra được** URL, serialize/deserialize, timeout thực, header hay quy tắc xử lý HTTP. Do đó test đơn vị và test tích hợp trả lời những câu hỏi khác nhau; cả hai cùng đóng góp vào độ tin cậy.
+You can use an HTTP stub server, contract environment, or partner sandbox depending on verification needs. **Mocking the adapter interface does not test** URLs, serialization/deserialization, real timeouts, headers, or HTTP handling rules. Hence unit tests and integration tests answer different questions; both contribute to reliability.
 
-## 7. Khi nào cần thêm một hợp đồng, khi nào không?
+## 7. When to Add a Contract, and When Not To?
 
-Nguyên tắc chung là **biến thiên nằm ở ranh giới nào thì đặt khả năng thay thế ở ranh giới đó**:
+The general principle is **where variability sits at a boundary, place substitutability at that boundary**:
 
-| Tình huống | Lựa chọn thường hợp lý | Tránh điều gì |
+| Situation | Usually Reasonable Choice | What to Avoid |
 | --- | --- | --- |
-| Cần kiểm tra hạn cuối trong Java | Inject `Clock` chuẩn JDK | Tự viết interface thời gian chỉ bọc lại một phương thức mà không có lý do |
-| Cần chọn một nhánh ngẫu nhiên trong unit test | Inject `RandomIndex` hoặc generator thích hợp | Dùng sleep/vòng lặp để “đợi” sinh đúng nhánh |
-| Cần sinh mã dùng trong bảo mật | Hợp đồng tạo token riêng, adapter dùng `SecureRandom` | Dùng seed đoán được hoặc generator thông thường trong production |
-| Nghiệp vụ đọc dữ liệu từ đối tác | Inject port như `OfferCatalog` | Để mã nghiệp vụ biết HTTP response, URL, SDK exception |
-| Chỉ có một hàm thuần không phụ thuộc ngoài | Gọi trực tiếp hàm với dữ liệu | Tạo interface cho mọi hàm chỉ để có thể mock |
-| Cần thử retry/backoff | Inject chính sách retry và nguồn chờ/thời gian phù hợp | Dùng `Thread.sleep()` trong unit test và chờ thời gian thật |
-| Có nhiều lời gọi ngoài tạo một quy trình trạng thái | Đặt rõ hợp đồng giao dịch/đối soát, idempotency và trạng thái lỗi | Cho rằng thay API client bằng mock đã bảo đảm an toàn nghiệp vụ |
+| Need to test deadlines in Java | Inject standard JDK `Clock` | Writing a custom time interface wrapping one method without reason |
+| Need to pick a random branch in unit tests | Inject `RandomIndex` or suitable generator | Using sleep/loops to "wait" for the desired branch |
+| Need to generate codes for security | Dedicated token-generation contract, adapter using `SecureRandom` | Using a predictable seed or ordinary generator in production |
+| Business logic reads data from a partner | Inject port like `OfferCatalog` | Letting business code know HTTP responses, URLs, or SDK exceptions |
+| Pure function with no external dependencies | Call the function directly with data | Creating interfaces for every function just to mock |
+| Need to test retry/backoff | Inject retry policy and appropriate wait/time source | Using `Thread.sleep()` in unit tests to wait real time |
+| Multiple external calls forming a stateful workflow | Define transaction/reconciliation, idempotency, and error-state contracts | Assuming mocking an API client guarantees business safety |
 
-**Tách phụ thuộc không có nghĩa thay toàn bộ công cụ thật bằng mock.** Mục tiêu là để mỗi bài kiểm thử tập trung vào một mức trách nhiệm: logic dùng fake, adapter dùng test tích hợp/hợp đồng, hành trình người dùng dùng ít test đầu cuối có chọn lọc.
+**Separating dependencies does not mean replacing every real tool with a mock.** The goal is for each test to focus on one layer of responsibility: logic uses fakes, adapters use integration/contract tests, and user journeys use selective end-to-end tests.
 
-## 8. Các sai lầm thường gặp và cách phát hiện
+## 8. Common Mistakes and How to Spot Them
 
-### 8.1. Truy cập nguồn không tất định vẫn còn ẩn
+### 8.1. Non-Deterministic Sources Still Hidden Deeper Down
 
-Tạo constructor nhận `Clock` nhưng ở một helper sâu bên trong vẫn gọi `LocalDate.now()`, hoặc nhận `RandomIndex` nhưng một nhánh lại gọi `Math.random()`, sẽ khiến một số đường xử lý khó kiểm soát. Khi refactor, lần theo các điểm thực sự đọc thời gian, sinh ngẫu nhiên hoặc gọi mạng ở **toàn bộ luồng nghiệp vụ đang xét**.
+Accepting `Clock` in a constructor while a deep helper still calls `LocalDate.now()`, or accepting `RandomIndex` while one branch still calls `Math.random()`, leaves some execution paths hard to control. When refactoring, trace every actual point reading time, generating randomness, or making network calls across **the entire business flow under consideration**.
 
-### 8.2. Mock quá nhiều chi tiết triển khai
+### 8.2. Over-Mocking Implementation Details
 
-Nếu test buộc service phải gọi ba phương thức nội bộ theo đúng thứ tự trong khi hợp đồng chỉ yêu cầu “chọn một ưu đãi hợp lệ”, một refactor giữ nguyên hành vi có thể làm test hỏng. Nên kiểm tra **kết quả và những tương tác quan trọng về nghiệp vụ**; chỉ kiểm tra thứ tự, số lần gọi hoặc việc không gọi khi đó là một yêu cầu thật, như không gửi yêu cầu tới đối tác khi chiến dịch đã đóng.
+If a test forces a service to call three internal methods in an exact order when the contract only requires "pick one valid offer," a behavior-preserving refactor can break the test. Verify **outcomes and business-meaningful interactions**; only assert call order, call count, or non-invocation when that is a genuine requirement, such as not querying the partner when the campaign is closed.
 
-### 8.3. Fake có hợp đồng khác implementation thật
+### 8.3. Fake Having a Different Contract from Real Implementation
 
-Fake `OfferCatalog` luôn trả dữ liệu hợp lệ có thể làm logic nghiệp vụ trông đúng, trong khi adapter thật đôi khi trả `null`, dữ liệu trùng hoặc lỗi sai định dạng. Cần xác định hợp đồng và kiểm thử adapter độc lập, tránh cho fake “cho phép” hành vi mà production cấm, hoặc ngược lại.
+A fake `OfferCatalog` always returning valid data can make business logic look right while the real adapter occasionally returns `null`, duplicates, or format errors. Define the contract and test the adapter independently so fakes never "permit" behavior production forbids, or vice versa.
 
-Với nguồn ngẫu nhiên, fake trả giá trị nằm ngoài `[0, bound)` không còn mô phỏng một implementation đúng. Nếu dùng fake đó để thử cơ chế phòng vệ, hãy ghi rõ đây là kiểm thử **vi phạm hợp đồng**, không phải một trường hợp ngẫu nhiên hợp lệ.
+With randomness, a fake returning values outside `[0, bound)` no longer models a valid implementation. If you use such a fake to test defensive handling, document clearly that it tests a **contract violation**, not a valid random outcome.
 
-### 8.4. Dùng thời gian thật để kiểm thử biên
+### 8.4. Using Real Time to Test Boundaries
 
-`Thread.sleep(1000)` không bảo đảm test bắt đúng ranh giới và dễ gây chậm/flaky trên CI. Đồng hồ cố định hoặc đồng hồ có thể điều khiển giúp xác minh lập luận về biên trực tiếp. Với các hệ thống scheduler thực sự, vẫn cần test tích hợp cho việc lên lịch, đánh thức, ngắt và độ trễ, vì `Clock` không tự thay thế bộ lập lịch.
+`Thread.sleep(1000)` does not guarantee a test hits the exact boundary and easily causes slow or flaky CI runs. A fixed or controllable clock verifies boundary reasoning directly. For real scheduled jobs, integration tests are still needed for scheduling, wakeups, cancellations, and delays, because `Clock` does not replace the scheduler itself.
 
-### 8.5. Thử lại thao tác có tác dụng phụ như thao tác đọc
+### 8.5. Retrying Side-Effecting Operations Like Reads
 
-Nếu thao tác đã ghi thành công nhưng phản hồi mất, retry mù quáng có thể tạo hai khoản thu, hai đơn hoặc hai voucher. Thiết kế phải xác định **nguồn sự thật**, định danh yêu cầu, cách truy vấn trạng thái và cơ chế chống trùng, thay vì chỉ kiểm thử rằng exception được ném đúng loại.
+If a write succeeds yet the response is lost, blind retries can create two charges, two orders, or two vouchers. Design must specify the **source of truth**, request identifier, state lookup, and deduplication mechanism, rather than merely testing that the right exception type is thrown.
 
-### 8.6. Không tính đến dùng chung và vòng đời
+### 8.6. Overlooking Sharing and Lifecycle
 
-Một fake đếm lượt gọi lưu trong biến `static`, dùng lại giữa các test chạy song song có thể làm kết quả phụ thuộc thứ tự chạy. Một generator có trạng thái không an toàn cho nhiều luồng có thể làm production sai dù mọi unit test đơn luồng đều xanh. Hợp đồng phụ thuộc nên nêu phạm vi chia sẻ, thread safety, việc khởi tạo/đóng tài nguyên và cách dữ liệu được công bố.
+A call-counting fake stored in a `static` variable and reused across parallel tests can make results depend on execution order. A stateful generator that is not thread-safe can fail in production even when all single-threaded unit tests are green. Dependency contracts should specify sharing scope, thread safety, resource initialization/closing, and data publication.
 
-## 9. Quy trình cải thiện khả năng kiểm thử trên mã hiện có
+## 9. Process for Improving Testability in Existing Code
 
-Một lộ trình thay đổi nhỏ thường hiệu quả hơn việc viết lại toàn bộ kiến trúc:
+An incremental path is usually more effective than rewriting the entire architecture:
 
-1. **Mô tả hành vi hiện có:** đầu vào, kết quả mong muốn, trường hợp biên, lỗi bên ngoài và tác dụng phụ. Xác định nơi kết quả hiện phụ thuộc vào môi trường.
-2. **Chỉ ra nguồn không kiểm soát:** đồng hồ, ngẫu nhiên, HTTP client, SDK, môi trường, biến toàn cục và cấu hình thay đổi trong lúc chạy.
-3. **Định nghĩa hợp đồng cần thiết:** dùng `Clock` khi phù hợp; tạo interface nghiệp vụ gọn cho nguồn random hoặc dịch vụ ngoài; nêu giá trị, lỗi, timeout và retry.
-4. **Truyền phụ thuộc vào ranh giới:** từ constructor hoặc tham số hàm; giữ phần lắp ráp implementation thật ở vùng khởi tạo/hạ tầng. Không để helper bên trong tạo lại phụ thuộc ẩn.
-5. **Bảo vệ hành vi bằng test:** cố định thời gian, chỉ định kết quả ngẫu nhiên, chủ động trả thành công/rỗng/lỗi từ fake; kiểm tra các nhánh nghiệp vụ quan trọng.
-6. **Kiểm chứng adapter riêng:** hợp đồng HTTP, tuần tự hóa, lỗi mạng, timeout, các tình huống ngắt/retry; dùng môi trường thử nghiệm thích hợp.
-7. **Đánh giá lại chi phí:** quy tắc có rõ hơn và test có ổn định, nhanh, dễ chẩn đoán hơn không? Có phát sinh những lớp chuyển tiếp không cần thiết không?
+1. **Describe existing behavior:** inputs, expected outcomes, edge cases, external errors, and side effects. Identify where outcomes currently depend on environment.
+2. **Identify uncontrolled sources:** clocks, randomness, HTTP clients, SDKs, environment variables, global state, and runtime-mutable configuration.
+3. **Define necessary contracts:** use `Clock` where suitable; create concise business interfaces for random sources or external services; specify values, errors, timeouts, and retries.
+4. **Inject dependencies at boundaries:** via constructors or method parameters; keep real implementation wiring at startup/infrastructure layers. Do not let inner helpers recreate hidden dependencies.
+5. **Guard behavior with tests:** fix time, dictate random outputs, return success/empty/error proactively from fakes; cover critical business branches.
+6. **Verify adapters separately:** HTTP contracts, serialization, network failures, timeouts, cancellation/retry scenarios; use appropriate test environments.
+7. **Re-evaluate costs:** are rules clearer, and are tests more stable, fast, and diagnosable? Did unnecessary pass-through layers emerge?
 
-Một chỉ số bao phủ test cao không đủ khẳng định khả năng kiểm thử tốt. Kết quả hữu ích hơn là: người phát triển có thể tạo đúng tình huống cần thử, quan sát rõ kết quả, nhận lỗi theo nguyên nhân và đổi implementation ngoài mà không làm thay đổi logic nghiệp vụ.
+High test coverage alone does not prove good testability. A more useful outcome is that developers can recreate scenarios to test, observe results clearly, diagnose failures by cause, and swap external implementations without modifying business logic.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài 1 — Thời gian sát biên.** Một ưu đãi hiệu lực từ 10:00 đến trước 11:00 UTC. Hãy viết kiểm thử tại 09:59:59.999999999, 10:00:00, 10:59:59.999999999 và 11:00:00 bằng `Clock.fixed`. Nêu khác biệt giữa thời gian UTC và yêu cầu bắt đầu lúc 10:00 theo múi giờ địa phương.
+**Exercise 1 — Tight Time Boundaries.** An offer is valid from 10:00 until before 11:00 UTC. Write tests at 09:59:59.999999999, 10:00:00, 10:59:59.999999999, and 11:00:00 using `Clock.fixed`. State the difference between UTC time and a requirement starting at 10:00 local time.
 
-**Bài 2 — Kết quả ngẫu nhiên có kiểm soát.** Với danh sách ba ưu đãi, dùng `RandomIndex` giả chọn lần lượt vị trí 0 và 2 trong hai ca kiểm thử riêng. Giải thích vì sao test này không chứng minh tính ngẫu nhiên đồng đều của implementation production.
+**Exercise 2 — Controlled Random Outcomes.** Given a list of three offers, use a fake `RandomIndex` choosing positions 0 and 2 in two separate test cases. Explain why this test does not prove uniform randomness in the production implementation.
 
-**Bài 3 — Tách adapter.** Chuyển một đoạn mã đang gọi trực tiếp HTTP để đọc ưu đãi sang `OfferCatalog`. Định nghĩa cách phân biệt dữ liệu rỗng, 429, 503 và JSON lỗi. Xác định điểm đặt timeout và chính sách retry tối đa.
+**Exercise 3 — Extracting an Adapter.** Refactor code making direct HTTP calls for offers to use `OfferCatalog`. Define how to distinguish empty data, 429, 503, and malformed JSON. Specify timeout placement and maximum retry policy.
 
-**Bài 4 — Không gọi phụ thuộc khi không cần.** Viết fake catalog có bộ đếm lượt gọi và fake random ném `AssertionError` khi bị sử dụng. Xác nhận rằng ngoài thời gian chiến dịch, `chooseOffer()` không gọi hai phụ thuộc đó.
+**Exercise 4 — Avoiding Unnecessary Dependency Calls.** Write a fake catalog counting calls and a fake random throwing `AssertionError` if invoked. Verify that outside the campaign window, `chooseOffer()` calls neither dependency.
 
-**Bài 5 — Phát hiện kết quả không xác định.** Hai lần gọi `chooseOffer()` với cùng người dùng có thể chọn hai ưu đãi khác nhau. Nếu yêu cầu nghiệp vụ đổi thành “mỗi `requestId` nhận đúng một ưu đãi duy nhất và có thể đọc lại”, hãy đề xuất trạng thái cần lưu, cơ chế ghi nhận có điều kiện và cách xử lý hai request cùng đến. Chỉ ra phần nào nằm ngoài hợp đồng `RandomIndex`.
+**Exercise 5 — Detecting Non-Deterministic Results.** Two calls to `chooseOffer()` for the same user can pick two different offers. If the business rule changes to "each `requestId` receives one unique offer that can be read back," propose the state to store, conditional recording mechanism, and handling for two concurrent arrivals. Point out what falls outside the `RandomIndex` contract.
 
-**Bài 6 — Xử lý timeout của thao tác ghi.** Một dịch vụ ngoài đã cấp voucher nhưng ứng dụng không nhận được phản hồi. Hãy mô tả vì sao client không thể kết luận thao tác thất bại, cách dùng idempotency key và cách tra cứu trạng thái trước khi retry.
+**Exercise 6 — Handling Timeouts on Write Operations.** An external service issued a voucher, yet the application lost the response. Describe why the client cannot conclude the operation failed, how to use an idempotency key, and how to look up status before retrying.
 
-**Bài 7 — Code review.** Một lớp nhận `Clock` trong constructor nhưng gọi `Instant.now()` trong helper, gọi `Math.random()` ở nhánh khuyến mãi và tự tạo `HttpClient` trong mỗi lần sử dụng. Hãy chỉ ra phụ thuộc nào còn ẩn, đề xuất refactor nhỏ nhất và những test sẽ chứng minh cải tiến.
+**Exercise 7 — Code Review.** A class accepts `Clock` in its constructor yet calls `Instant.now()` inside a helper, calls `Math.random()` in a promotional branch, and creates `new HttpClient` on every use. Identify which dependencies remain hidden, propose the minimal refactor, and list tests proving the improvement.
 
-**Tiêu chí tự đánh giá:** lời giải có thể tạo lại các tình huống cần kiểm thử mà không dựa vào thời gian, random hay mạng thật; hợp đồng đầu vào/đầu ra/lỗi rõ ràng; trách nhiệm retry và tác dụng phụ được xác định; và adapter thực tế vẫn được kiểm chứng ở lớp kiểm thử thích hợp.
+**Self-assessment criteria:** the solution can recreate testable scenarios without relying on real time, randomness, or network; input/output/error contracts are explicit; retry and side-effect responsibilities are defined; and the real adapter is still verified at an appropriate test layer.
 
-## Ghi nhớ
+## Takeaways
 
-**Khả năng kiểm thử tốt bắt đầu từ những phụ thuộc được nhìn thấy và điều khiển được.** Với thời gian, ưu tiên `Clock` và định nghĩa ranh giới hiệu lực chính xác. Với ngẫu nhiên, đưa cách sinh vào một hợp đồng phù hợp mục đích, giữ nguồn ngẫu nhiên bảo mật ở implementation an toàn. Với dịch vụ ngoài, dùng port theo nhu cầu nghiệp vụ và adapter để xử lý giao thức, timeout, dữ liệu và lỗi. Sau đó dùng fake để kiểm thử quyết định của logic, dùng test tích hợp để kiểm chứng adapter, và làm rõ cơ chế chống trùng cho thao tác có tác dụng phụ. Mục tiêu cuối cùng là mã **dễ hiểu, thay đổi an toàn và có thể xác minh bằng bằng chứng đáng tin cậy**, chứ không phải số lượng mock hay interface.
+**Good testability starts with dependencies that are visible and controllable.** For time, prefer `Clock` and define exact validity boundaries. For randomness, place generation behind a purpose-fit contract and keep security randomness on safe implementations. For external services, use business-aligned ports and adapters to handle protocols, timeouts, payloads, and errors. Then use fakes to test logic decisions, integration tests to verify adapters, and establish deduplication for side-effecting operations. The ultimate goal is code that is **easy to understand, safe to change, and verifiable with trustworthy evidence**, not a high count of mocks or interfaces.

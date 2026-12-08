@@ -1,14 +1,14 @@
-# Cache hoặc share ngoài ý muốn làm thay đổi vòng đời và dữ liệu
+# Unintended Caching or Sharing Alters Lifecycle and Data
 
-Trong module REACTIVE_PROGRAMMING, ta học cách xử lý luồng sự kiện bất đồng bộ theo hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Ta thực hành Mono, Flux, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Một lỗi thiết kế thường gặp là thêm cache hoặc share vào pipeline chỉ để giảm số lần gọi nguồn, nhưng không xem xét thay đổi về vòng đời subscription, dữ liệu được phát lại, cancellation và phạm vi ngữ cảnh.
+In the `REACTIVE_PROGRAMMING` module, we learn to process asynchronous event streams under the Publisher–Subscriber contract and Reactive Streams backpressure. We practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. A common design mistake is adding `cache` or `share` to a pipeline merely to reduce upstream calls, without examining how it changes subscription lifecycles, replayed data, cancellation, and context scoping.
 
-Các toán tử cache/share không chỉ là tối ưu hiệu năng. Chúng có thể biến một nguồn lạnh thành nguồn nóng hoặc nguồn được chia sẻ, thay đổi số lần thực thi upstream, giữ lại giá trị cũ, giữ lỗi/empty signal, làm subscriber mới nhận dữ liệu từ subscriber trước và kéo dài công việc sau khi một subscriber đã hủy. Nếu nguồn phụ thuộc tenant, người dùng, quyền truy cập hoặc request context, việc chia sẻ sai ranh giới còn có thể làm lộ dữ liệu giữa các request.
+Caching and sharing operators are not mere performance optimizations. They can turn a cold source into a hot or shared source, change how many times upstream executes, retain stale values, retain errors or empty signals, expose one subscriber's data to later subscribers, and keep work running after a subscriber cancels. If the source depends on tenant, user, permissions, or request context, sharing across the wrong boundary can even leak data between requests.
 
-Bài này phân biệt cache, replay và share trong Reactor, chỉ ra các tình huống dễ sai và cách kiểm thử vòng đời để lựa chọn chính sách phù hợp.
+This lesson distinguishes `cache`, `replay`, and `share` in Reactor, highlights common pitfalls, and shows how to test lifecycles to select the right policy.
 
-## 1. Nguồn lạnh và nguồn nóng có vòng đời khác nhau
+## 1. Cold and Hot Sources Have Different Lifecycles
 
-Một Publisher lạnh thường tạo hoặc thực hiện công việc cho mỗi subscription. Ví dụ:
+A cold Publisher typically creates or executes work for each subscription. For example:
 
 ~~~java
 AtomicInteger calls = new AtomicInteger();
@@ -18,23 +18,23 @@ Mono<String> source = Mono.fromSupplier(() ->
 );
 ~~~
 
-Hai subscriber độc lập có thể kích hoạt supplier hai lần và nhận hai kết quả khác nhau. Mỗi subscription có vòng đời riêng.
+Two independent subscribers can trigger the supplier twice and receive two different results. Each subscription has its own lifecycle.
 
-Ngược lại, nguồn nóng có thể phát dữ liệu độc lập với subscriber cụ thể. Subscriber đến sau có thể bỏ lỡ những phần tử đã phát, trừ khi nguồn có chính sách lưu và replay. Một event bus hoặc callback cảm biến là ví dụ điển hình.
+By contrast, a hot source can emit data independently of any specific subscriber. Late subscribers may miss previously emitted elements unless the source has a retention and replay policy. An event bus or sensor callback is a typical example.
 
-| Đặc điểm | Cold Publisher | Hot/shared Publisher |
+| Characteristic | Cold Publisher | Hot/Shared Publisher |
 |---|---|---|
-| Khi nào nguồn chạy? | Thường khi từng subscriber subscribe | Có thể chạy độc lập hoặc khi subscriber đầu tiên xuất hiện |
-| Nhiều subscriber | Có thể chạy nguồn riêng cho từng người | Có thể dùng chung một upstream subscription |
-| Subscriber đến muộn | Thường bắt đầu một lần thực thi mới | Chỉ nhận phần tử từ thời điểm tham gia, trừ khi có replay/cache |
-| Cancellation | Hủy subscription thường hủy phần công việc tương ứng nếu nguồn hỗ trợ | Một subscriber hủy chưa chắc làm upstream dừng nếu còn subscriber khác hoặc nguồn đã được cache |
-| Ví dụ | Truy vấn reactive được tạo theo subscription | Sinks, event stream chia sẻ, cache/replay |
+| When does the source run? | Typically when each subscriber subscribes | Can run independently or when the first subscriber arrives |
+| Multiple subscribers | May run a separate source per subscriber | May share a single upstream subscription |
+| Late subscriber | Usually starts a new execution | Receives only elements from the time it joins, unless replay/cache is configured |
+| Cancellation | Cancelling the subscription usually cancels its work if the source supports it | One subscriber cancelling may not stop upstream if other subscribers remain or the source is cached |
+| Example | Reactive query created per subscription | `Sinks`, shared event streams, `cache`/`replay` |
 
-Cold/Hot là một thuộc tính về hành vi subscription, không phải chỉ là tên kiểu Mono hay Flux. Một Flux có thể được tạo lạnh rồi chuyển thành nguồn chia sẻ bằng share hoặc cache.
+Cold vs. hot is a property of subscription behavior, not merely the `Mono` or `Flux` type name. A `Flux` can be created cold and converted into a shared source via `share` or `cache`.
 
-## 2. cache() thay đổi số lần thực thi upstream
+## 2. cache() Changes Upstream Execution Count
 
-Với Mono, cache() lưu tín hiệu kết thúc của lần thực thi đầu tiên và phát lại tín hiệu đó cho các subscriber sau. Tín hiệu được lưu có thể là giá trị, hoàn tất rỗng hoặc lỗi:
+For `Mono`, `cache()` stores the terminal signal of the first execution and replays that signal to subsequent subscribers. The stored signal may be a value, an empty completion, or an error:
 
 ~~~java
 AtomicInteger calls = new AtomicInteger();
@@ -44,9 +44,9 @@ Mono<String> cached = Mono.fromSupplier(() ->
 ).cache();
 ~~~
 
-Subscriber đầu tiên kích hoạt nguồn. Những subscriber đến sau nhận lại kết quả đã cache thay vì thực thi supplier lần nữa. Đây có thể là hành vi mong muốn với dữ liệu dùng chung và ổn định trong phạm vi cache, nhưng có thể gây lỗi nếu ta vẫn kỳ vọng mỗi request có một lần đọc độc lập.
+The first subscriber triggers the source. Later subscribers receive the cached result instead of executing the supplier again. This can be desirable for shared data that is stable within a cache scope, yet buggy if each request is still expected to perform an independent read.
 
-Ví dụ, một phương thức service trả về cùng một Mono đã cache:
+For example, a service method returning the same cached `Mono`:
 
 ~~~java
 class ProfileService {
@@ -62,41 +62,41 @@ class ProfileService {
 }
 ~~~
 
-Nếu profile thực sự là cấu hình dùng chung, ít thay đổi và có chính sách vòng đời rõ ràng, cache có thể phù hợp. Nếu repository method thực ra cần nhận user ID hoặc tenant ID, giữ một Mono cache ở cấp singleton service sẽ khiến các request chia sẻ cùng kết quả đầu tiên.
+If `profile` is genuinely shared configuration that changes infrequently and has a clear lifecycle policy, caching may fit. If the repository method actually needs a user ID or tenant ID, keeping a cached `Mono` on a singleton service will cause requests to share the first result.
 
-Điểm cần nhớ: cache() lưu tín hiệu của nguồn; nó không tự hiểu dữ liệu nào đã hết hạn theo nghiệp vụ, người dùng nào được phép nhận dữ liệu hoặc khi nào cần làm mới.
+Remember: `cache()` stores the source's signal; it does not understand business expiration, which users are authorized to read the data, or when refreshes are needed.
 
-## 3. Flux.cache() có thể giữ lịch sử lớn
+## 3. Flux.cache() Can Retain Large History
 
-Với Flux, cache có thể phát lại các phần tử đã lưu cho subscriber đến sau. Dùng cache không giới hạn trên nguồn dài hạn có thể khiến lịch sử tăng mãi:
+For `Flux`, `cache` can replay stored elements to late subscribers. Using unbounded `cache` on a long-lived source can cause retained history to grow forever:
 
 ~~~java
 Flux<Event> allEvents = eventSource.events().cache();
 ~~~
 
-Nếu nguồn phát liên tục, mọi phần tử được giữ lại có thể làm bộ nhớ tăng theo thời gian. Subscriber mới còn có thể phải nhận một lượng lớn lịch sử trước khi bắt kịp phần tử mới.
+If the source emits continuously, every element retained can increase memory consumption over time. New subscribers may also have to consume a large backlog before catching up to live elements.
 
-Nếu chỉ cần giữ một phần lịch sử gần nhất, có thể giới hạn số phần tử:
+If only a recent slice of history is needed, bound the element count:
 
 ~~~java
 Flux<Event> recentEvents = eventSource.events().cache(100);
 ~~~
 
-Subscriber đến sau nhận tối đa phần lịch sử được cấu hình cùng các phần tử tiếp theo. Giới hạn theo số phần tử không đồng nghĩa giới hạn theo byte: 100 event nhỏ và 100 event chứa payload lớn có chi phí bộ nhớ rất khác nhau.
+Late subscribers receive up to the configured history followed by subsequent elements. Bounding by element count does not equal bounding by bytes: 100 small events and 100 events with huge payloads have very different memory footprints.
 
-Một số overload hỗ trợ TTL hoặc kết hợp history và TTL. Hãy chọn đúng overload theo phiên bản Reactor của dự án và kiểm tra chính sách lưu giữ thực tế. TTL giới hạn thời gian lưu theo chính sách operator; nó không thay thế invalidation theo thay đổi nghiệp vụ hoặc kiểm soát kích thước payload.
+Some overloads support a TTL or combined history and TTL. Choose the right overload for your project's Reactor version and inspect its actual retention policy. TTL limits storage duration per operator semantics; it does not replace invalidation on business changes or payload-size control.
 
-## 4. Phân biệt cache, replay và share
+## 4. Distinguishing cache, replay, and share
 
-Ba nhóm operator có mục đích gần nhau nhưng ngữ nghĩa khác nhau:
+These three operator families serve related goals with distinct semantics:
 
-| Operator | Hành vi chính | Subscriber đến muộn |
+| Operator | Primary Behavior | Late Subscriber |
 |---|---|---|
-| cache() | Chạy nguồn và lưu tín hiệu để phát lại theo chính sách cache | Nhận tín hiệu đã lưu; với Flux có thể nhận lịch sử |
-| replay(...) | Chia sẻ nguồn và giữ lịch sử theo giới hạn replay | Nhận phần lịch sử còn được giữ rồi nhận dữ liệu mới |
-| share() | Chia sẻ một upstream subscription cho các subscriber cùng tham gia; không replay lịch sử | Thường chỉ nhận phần tử từ lúc tham gia |
+| `cache()` | Runs source and stores signals to replay per cache policy | Receives stored signals; with `Flux` may receive history |
+| `replay(...)` | Shares source and retains history within replay limits | Receives retained history followed by new data |
+| `share()` | Shares one upstream subscription among co-active subscribers; no history replay | Typically receives only elements emitted after joining |
 
-Ví dụ:
+Examples:
 
 ~~~java
 Flux<Event> cachedHistory = source.cache(50);
@@ -106,13 +106,13 @@ Flux<Event> sharedLive = source.share();
 Flux<Event> replayLatest = source.replay(1).refCount(1);
 ~~~
 
-cache(50) lưu lịch sử tối đa 50 phần tử cho subscriber đến sau. share() tập trung vào chia sẻ luồng đang hoạt động, không lưu lịch sử cho người đến muộn. replay(1).refCount(1) chia sẻ nguồn và giữ phần tử gần nhất theo chính sách replay trong vòng đời kết nối.
+`cache(50)` retains up to 50 historical elements for late subscribers. `share()` focuses on sharing an active stream without storing history for latecomers. `replay(1).refCount(1)` shares the source and retains the latest element per replay policy over the connection's lifecycle.
 
-Không chọn operator chỉ dựa trên tên gọi. Hãy xác định subscriber mới cần snapshot, một phần lịch sử hay chỉ những event trong tương lai. Đồng thời, xác định điều gì xảy ra khi subscriber cuối cùng hủy, khi nguồn hoàn tất và khi nguồn phát lỗi.
+Do not pick an operator based on its name alone. Determine whether new subscribers need a snapshot, partial history, or only future events. Also determine what happens when the last subscriber cancels, when the source completes, and when the source emits an error.
 
-## 5. share() và vòng đời refCount
+## 5. share() and refCount Lifecycle
 
-share() thường được hiểu là chia sẻ một nguồn giữa các subscriber đang hoạt động. Upstream được kết nối khi subscriber đầu tiên tham gia. Khi tất cả subscriber rời đi trước khi nguồn kết thúc, kết nối upstream có thể bị hủy; một subscriber mới có thể làm nguồn được subscribe lại theo chính sách refCount của operator.
+`share()` is commonly understood as sharing one source among active subscribers. Upstream is connected when the first subscriber joins. When all subscribers leave before the source terminates, the upstream connection may be cancelled; a new subscriber can cause the source to be re-subscribed per the operator's `refCount` policy.
 
 ~~~java
 Flux<Long> ticks = Flux.interval(Duration.ofSeconds(1))
@@ -121,15 +121,15 @@ Flux<Long> ticks = Flux.interval(Duration.ofSeconds(1))
     .share();
 ~~~
 
-Hai subscriber cùng hoạt động có thể nhận tín hiệu từ một nguồn upstream. Nếu subscriber thứ nhất hủy nhưng subscriber thứ hai vẫn còn, nguồn vẫn cần tiếp tục cho subscriber còn lại. Nếu subscriber cuối cùng hủy, share có thể hủy upstream.
+Two concurrent subscribers can receive signals from one upstream source. If the first subscriber cancels while the second remains, the source must continue for the remaining subscriber. If the last subscriber cancels, `share` can cancel upstream.
 
-Hãy phân biệt share() với autoConnect(). autoConnect(n) kết nối khi đạt số subscriber yêu cầu và không tự ngắt upstream chỉ vì subscriber downstream rời đi. Nếu cần quản lý kết nối thủ công, ConnectableFlux với connect() và Disposable cho phép chủ sở hữu quyết định khi bắt đầu và kết thúc nguồn.
+Distinguish `share()` from `autoConnect()`. `autoConnect(n)` connects once the required number of subscribers arrives and does not automatically disconnect upstream just because downstream subscribers leave. If manual connection lifecycle control is needed, `ConnectableFlux` with `connect()` and `Disposable` lets the owner decide when to start and stop the source.
 
-Vòng đời sau terminal signal cần được kiểm tra theo operator và phiên bản Reactor cụ thể. Không giả định một nguồn đã complete hoặc error sẽ tự khởi động lại như một Publisher lạnh mới. Nếu yêu cầu nghiệp vụ cần tạo một phiên nguồn mới sau khi kết thúc, hãy thiết kế factory tạo Publisher mới hoặc kiểm tra chính sách reset/reconnect được API hỗ trợ.
+Post-terminal lifecycle behavior must be verified against the specific operator and Reactor version. Do not assume a completed or errored source automatically restarts like a fresh cold Publisher. If business logic requires a fresh source session after termination, design a factory creating a new Publisher or inspect reset/reconnect policies supported by the API.
 
-## 6. Cache cả empty và error có thể gây bất ngờ
+## 6. Caching Both Empty and Error Signals Can Surprise You
 
-Một lỗi tinh vi là nghĩ cache chỉ lưu giá trị thành công. Mono cache lưu tín hiệu kết thúc của nguồn, vì vậy empty và error cũng có thể được phát lại:
+A subtle mistake is assuming `cache` only stores successful values. `Mono.cache` stores the source's terminal signal, so empty completions and errors can also be replayed:
 
 ~~~java
 AtomicInteger attempts = new AtomicInteger();
@@ -140,9 +140,9 @@ Mono<Product> cachedLookup = Mono.defer(() -> {
 }).cache();
 ~~~
 
-Nếu lần đầu repository trả về Mono.empty(), các subscriber sau có thể tiếp tục nhận empty mà không truy vấn lại. Nếu lần đầu phát lỗi tạm thời, lỗi đó cũng có thể được cache và phát lại. Đây là vấn đề khi nguồn có thể thay đổi theo thời gian hoặc lỗi có thể phục hồi.
+If the repository returns `Mono.empty()` the first time, subsequent subscribers may keep receiving empty without re-querying. If the first attempt emits a transient error, that error may also be cached and replayed. This is problematic when the source changes over time or errors are recoverable.
 
-TTL có thể giới hạn thời gian lưu tín hiệu:
+A TTL can limit signal retention duration:
 
 ~~~java
 Mono<Product> cachedLookup = Mono.defer(() ->
@@ -150,13 +150,13 @@ Mono<Product> cachedLookup = Mono.defer(() ->
 ).cache(Duration.ofSeconds(10));
 ~~~
 
-Sau khoảng TTL, subscription mới có thể kích hoạt lần tải tiếp theo theo chính sách cache. Với API có overload TTL riêng cho value, error và empty, có thể đặt thời gian khác nhau cho từng loại tín hiệu. Ví dụ, cache kết quả thành công lâu hơn lỗi hoặc empty; nhưng thời hạn phải dựa trên yêu cầu dữ liệu và khả năng phục hồi.
+After the TTL expires, a new subscription can trigger the next load per the cache policy. With APIs offering separate TTL overloads for values, errors, and empty signals, you can assign different durations per signal type—for example, caching successful results longer than errors or empty results—but durations must match data requirements and recovery expectations.
 
-Nếu empty có nghĩa “chưa tồn tại” nhưng bản ghi có thể được tạo ngay sau đó, cache empty quá lâu khiến request tiếp theo vẫn nhìn thấy trạng thái cũ. Nếu lỗi là timeout ngắn, cache lỗi lâu sẽ kéo dài sự cố dù dependency đã phục hồi.
+If empty means "not created yet" and a record may be created right after, caching empty for too long makes subsequent requests see stale state. If an error is a brief timeout, caching errors for long prolongs an outage even after the dependency recovers.
 
-## 7. Vị trí retry, fallback và cache làm thay đổi kết quả
+## 7. Ordering of retry, Fallback, and cache Changes Outcomes
 
-Thứ tự operator quyết định cache lưu kết quả trước hay sau khi retry/fallback:
+Operator ordering determines whether `cache` stores the result before or after retry/fallback:
 
 ~~~java
 Mono<Product> retryThenCache = Mono.defer(() -> repository.findBySku(sku))
@@ -168,9 +168,9 @@ Mono<Product> cacheThenRetry = Mono.defer(() -> repository.findBySku(sku))
     .retryWhen(Retry.max(2));
 ~~~
 
-Ở pipeline đầu, retry chạy trước cache. Nguồn có cơ hội được đăng ký lại theo chính sách retry; tín hiệu terminal cuối cùng sau retry được cache. Ở pipeline thứ hai, cache giữ tín hiệu đầu tiên. Nếu tín hiệu đó là error, retry phía sau có thể subscribe lại vào cache và nhận cùng lỗi đã lưu, không kích hoạt lại repository như mong muốn.
+In the first pipeline, retry runs before `cache`. The source gets a chance to be re-subscribed per the retry policy; the final terminal signal after retries is cached. In the second pipeline, `cache` stores the very first signal. If that signal is an error, the downstream retry re-subscribes to the cache and receives the exact same stored error rather than re-invoking the repository as intended.
 
-Tương tự với empty fallback:
+The same applies to empty fallbacks:
 
 ~~~java
 Mono<Product> cacheCompleteResult = primaryLookup(sku)
@@ -182,18 +182,18 @@ Mono<Product> cachePrimaryOnly = primaryLookup(sku)
     .switchIfEmpty(fallbackLookup(sku));
 ~~~
 
-Pipeline đầu cache kết quả cuối cùng sau khi đã chọn nhánh chính hoặc fallback. Pipeline thứ hai chỉ cache tín hiệu của nguồn chính; nhánh fallback nằm phía sau và có thể được thực hiện theo từng subscription downstream. Cách đặt nào đúng phụ thuộc việc muốn cache toàn bộ kết quả use case hay chỉ cache nguồn chính.
+The first pipeline caches the final outcome after selecting either primary or fallback. The second pipeline caches only the primary source's signal; the fallback branch sits downstream and can run per downstream subscription. Which placement is right depends on whether you intend to cache the entire use-case outcome or only the primary source.
 
-Nếu fallback cũng có side effect, hãy bọc factory bằng defer để nó chỉ được tạo/thực thi khi nhánh thực sự được chọn:
+If the fallback also has side effects, wrap the factory in `defer` so it is only created/executed when that branch is actually selected:
 
 ~~~java
 primaryLookup(sku)
     .switchIfEmpty(Mono.defer(() -> fallbackLookup(sku)));
 ~~~
 
-## 8. Context của subscriber có thể bị cố định bởi cache/share
+## 8. Subscriber Context Can Become Pinned by cache/share
 
-Reactor Context thuộc subscription. Nhưng khi nhiều subscriber dùng chung một upstream subscription, phần upstream chỉ chạy trong một subscription context. Nếu nguồn đọc tenant hoặc user từ Context rồi cache kết quả, subscriber đầu tiên có thể quyết định dữ liệu được cache cho tất cả subscriber sau.
+Reactor Context belongs to a subscription. However, when multiple subscribers share one upstream subscription, the upstream portion runs under a single subscription context. If the source reads tenant or user from Context and caches the result, the first subscriber can determine the cached data served to all subsequent subscribers.
 
 ~~~java
 Mono<String> tenantData = Mono.deferContextual(context -> {
@@ -202,20 +202,20 @@ Mono<String> tenantData = Mono.deferContextual(context -> {
 }).cache();
 ~~~
 
-Nếu subscriber đầu tiên đặt tenantId = tenant-a, kết quả của tenant-a có thể trở thành kết quả cache được phát cho subscriber tenant-b. Đây là lỗi cô lập dữ liệu nghiêm trọng.
+If the first subscriber sets `tenantId = tenant-a`, `tenant-a`'s result can become the cached result emitted to a `tenant-b` subscriber. This is a severe data-isolation vulnerability.
 
-Không cache một Publisher phụ thuộc tenant/user/request context ở cấp singleton nếu cache không phân vùng theo các key đó. Các lựa chọn an toàn hơn:
+Do not cache a Publisher that depends on tenant/user/request context at singleton scope unless the cache is partitioned by those keys. Safer options:
 
-- Đưa tenant ID vào tham số và dùng cache có key (tenantId, resourceId) ở tầng cache chuyên dụng.
-- Tạo Publisher/cache riêng cho từng tenant hoặc phạm vi sở hữu rõ ràng.
-- Cache dữ liệu công khai, không phụ thuộc quyền, rồi áp dụng kiểm tra quyền và lọc dữ liệu ở downstream theo từng subscriber.
-- Tránh share một upstream đã thực hiện authorization riêng cho subscriber đầu tiên.
+- Pass tenant ID as an argument and use a cache keyed by `(tenantId, resourceId)` in a dedicated cache layer.
+- Create separate Publishers/caches per tenant or an explicit ownership scope.
+- Cache public, permission-independent data, then apply authorization checks and filtering downstream per subscriber.
+- Avoid sharing an upstream that has already performed authorization specifically for the first subscriber.
 
-Context vẫn có thể được đọc ở các operator downstream sau ranh giới chia sẻ theo subscription của từng subscriber. Rủi ro nằm ở phần công việc phụ thuộc Context được đặt trước ranh giới cache/share và chỉ chạy một lần cho subscription upstream dùng chung.
+Context can still be read in downstream operators after the sharing boundary using each subscriber's own subscription. The risk lies in Context-dependent work placed before the `cache`/`share` boundary that executes only once for the shared upstream subscription.
 
-## 9. Cache object mutable làm rò thay đổi giữa subscriber
+## 9. Caching Mutable Objects Leaks Mutations Across Subscribers
 
-Cache thường phát lại cùng một giá trị object đã lưu. Nếu object có thể thay đổi, một subscriber có thể sửa dữ liệu mà subscriber sau nhận được:
+Caching typically replays the exact same stored object reference. If the object is mutable, one subscriber can modify the data observed by subsequent subscribers:
 
 ~~~java
 Mono<MutableProfile> profile = repository.loadMutableProfile().cache();
@@ -224,69 +224,69 @@ profile.subscribe(value -> value.setDisplayName("Changed by A"));
 profile.subscribe(value -> log.info("name={}", value.getDisplayName()));
 ~~~
 
-Subscriber thứ hai có thể nhìn thấy object đã bị subscriber thứ nhất sửa. Điều này tạo ra sự phụ thuộc theo thứ tự subscriber và làm kết quả khó tái lập.
+The second subscriber can observe the object modified by the first subscriber. This creates subscriber-order dependencies and makes results hard to reproduce.
 
-Ưu tiên:
+Prefer:
 
-- Dùng immutable record/value object cho dữ liệu được cache.
-- Không trả trực tiếp collection mutable có thể bị sửa.
-- Copy dữ liệu ở ranh giới nếu consumer cần quyền chỉnh sửa.
-- Giữ thao tác cập nhật đi qua command/service có kiểm soát thay vì sửa object cache tại chỗ.
+- Using immutable records/value objects for cached data.
+- Never returning mutable collections directly that callers can modify.
+- Copying data at boundaries if consumers need to modify it.
+- Routing updates through controlled commands/services rather than mutating cached objects in place.
 
-Cache nên lưu một snapshot có ngữ nghĩa rõ. Nếu dữ liệu thay đổi, tạo snapshot mới và thay thế theo chính sách invalidation, thay vì để subscriber tự sửa cùng một instance.
+A cache should hold a snapshot with clear semantics. If data changes, build a new snapshot and replace it per your invalidation policy instead of letting subscribers mutate a shared instance.
 
-## 10. Cache có thể tiếp tục tải sau khi subscriber hủy
+## 10. cache Can Keep Loading After a Subscriber Cancels
 
-Với một số cache operator, khi subscription đầu tiên đã kích hoạt quá trình tải và cache cần hoàn tất việc lưu tín hiệu, cancellation của một subscriber không nhất thiết hủy upstream. Điều này khác với một cold Publisher thông thường mà subscription duy nhất bị hủy có thể làm công việc dừng lại.
+With certain cache operators, once the first subscription triggers loading and the cache needs to finish storing the signal, cancellation by one subscriber does not necessarily cancel upstream. This differs from an ordinary cold Publisher where cancelling the sole subscription can stop the work.
 
-Hệ quả:
+Consequences:
 
-- Client có thể timeout hoặc đóng kết nối nhưng cache vẫn tiếp tục tải dữ liệu.
-- Một truy vấn chậm có thể giữ connection sau khi caller ban đầu không còn chờ.
-- Công việc có side effect không nên được đưa vào cache nếu vòng đời thực thi cần phụ thuộc trực tiếp vào subscriber.
+- A client may time out or close its connection while the cache keeps loading data.
+- A slow query can hold a connection after the original caller is no longer waiting.
+- Work with side effects should not be placed behind `cache` if execution lifecycle must remain tied directly to a single subscriber.
 
-Đây không phải lúc nào cũng là điều xấu. Với cache dùng chung, việc tiếp tục một lần tải sau khi caller đầu tiên rời đi có thể hữu ích nếu subscriber khác sắp đến hoặc dữ liệu được dùng chung. Nhưng phải có timeout, giới hạn concurrency và chính sách tải lại để tránh các công việc mồ côi kéo dài.
+This is not always undesirable. For a shared cache, letting an in-flight load finish after the first caller leaves can benefit other subscribers arriving soon or when data is shared. However, timeouts, concurrency bounds, and reload policies are required to prevent long-lived orphaned work.
 
-Với share()/refCount, cancellation có ngữ nghĩa khác: khi subscriber cuối cùng hủy trước khi nguồn terminal, upstream thường được hủy. Không áp dụng quy tắc cancellation của share cho cache hoặc ngược lại.
+With `share()`/`refCount`, cancellation semantics differ: when the last subscriber cancels before the source terminates, upstream is normally cancelled. Do not apply `share`'s cancellation rules to `cache` or vice versa.
 
-## 11. Backpressure và kích thước replay
+## 11. Backpressure and Replay Size
 
-Cache/replay thêm một lớp lưu dữ liệu giữa upstream và subscriber. Điều đó có thể làm thay đổi cách demand và tốc độ tiêu thụ tác động lên nguồn. Một subscriber đến muộn có thể phải tiêu thụ lịch sử đã lưu trước khi nhận dữ liệu mới; một nguồn nhanh có thể tạo backlog nếu subscriber không theo kịp.
+`cache`/`replay` introduces a storage layer between upstream and subscribers. That can alter how demand and consumption speed affect the source. A late subscriber may need to drain stored history before receiving live items; a fast source can build a backlog if subscribers fail to keep up.
 
-Hãy đánh giá:
+Evaluate:
 
-- Số phần tử được lưu tối đa.
-- Kích thước trung bình và kích thước cực đại của mỗi phần tử.
-- Tốc độ phát và thời gian subscriber cần để đọc replay history.
-- Số subscriber đồng thời.
-- Chính sách khi subscriber chậm hoặc hủy.
-- Nguồn có thể bị điều tiết bằng demand hay là nguồn nóng không thể dừng.
+- Maximum number of retained elements.
+- Average and peak size of each element.
+- Emission rate and time subscribers need to consume replay history.
+- Concurrent subscriber count.
+- Policy when a subscriber is slow or cancels.
+- Whether the source is demand-regulated or an unstoppable hot source.
 
-Giới hạn history theo số phần tử là một bước bảo vệ, nhưng không đủ nếu payload có kích thước không kiểm soát. Với dữ liệu lớn, có thể cần chỉ lưu ID hoặc snapshot nhỏ và để subscriber tải chi tiết theo nhu cầu.
+Bounding history by element count is one safeguard, yet insufficient if payload sizes are uncontrolled. For large data, consider caching only IDs or compact snapshots and letting subscribers load details on demand.
 
-Không dùng cache() thay cho hàng đợi bền vững hoặc event store. Nếu cần bảo toàn toàn bộ event qua restart, cần broker/log/database phù hợp. Cache trong bộ nhớ của một process không cung cấp durability.
+Never use `cache()` in place of a durable queue or event store. If all events must survive restarts, use an appropriate broker/log/database. In-memory caching within a single process provides no durability.
 
-## 12. Invalidation và tính mới của dữ liệu
+## 12. Invalidation and Data Freshness
 
-Cache chỉ đúng khi thời gian sống của dữ liệu phù hợp với yêu cầu nghiệp vụ. Một giá sản phẩm, trạng thái tồn kho hoặc quyền truy cập có thể thay đổi nhanh hơn TTL đã chọn.
+A cache is only correct when data lifetime aligns with business requirements. Product prices, inventory counts, or access permissions may change faster than a chosen TTL.
 
-Trước khi cache, hãy trả lời:
+Before caching, answer:
 
-1. Dữ liệu thay đổi bởi ai và qua những luồng nào?
-2. Chấp nhận dữ liệu cũ trong bao lâu?
-3. Có sự kiện invalidation khi cập nhật không?
-4. Empty có được cache không?
-5. Error có được cache không, và trong bao lâu?
-6. Cache có phân vùng theo tenant, user, locale hoặc quyền không?
-7. Khi nhiều request đồng thời miss cache, có cần single-flight để tránh stampede không?
+1. Who modifies the data and through which paths?
+2. How long is stale data acceptable?
+3. Are invalidation events emitted on updates?
+4. Should empty results be cached?
+5. Should errors be cached, and for how long?
+6. Is the cache partitioned by tenant, user, locale, or permissions?
+7. When multiple concurrent requests miss the cache, is single-flight needed to prevent a stampede?
 
-TTL là một cơ chế hết hạn theo thời gian. Invalidation là phản ứng với một thay đổi cụ thể. Hai cơ chế có thể được dùng cùng nhau. Nếu dữ liệu phải nhất quán ngay sau khi cập nhật, chỉ TTL có thể không đủ.
+TTL is time-based expiration. Invalidation is reacting to a specific change. Both mechanisms can work together. If data must be consistent immediately after an update, TTL alone may not be enough.
 
-Với cache cục bộ trong một instance, invalidation ở một instance không tự động xóa cache của instance khác. Hệ thống nhiều replica cần cơ chế đồng bộ hoặc cache phân tán có invalidation phù hợp.
+With an instance-local cache, invalidating one instance does not automatically evict caches on other instances. Multi-replica systems need synchronization or a distributed cache with appropriate invalidation.
 
-## 13. Kiểm thử số lần thực thi và cache signal
+## 13. Testing Execution Count and Signal Caching
 
-Dùng AtomicInteger để chứng minh cache làm nguồn chỉ chạy một lần qua nhiều subscription:
+Use `AtomicInteger` to prove that `cache` runs the source only once across multiple subscriptions:
 
 ~~~java
 @Test
@@ -308,7 +308,7 @@ void cachedMonoRunsSourceOnce() {
 }
 ~~~
 
-Kiểm thử empty caching:
+Testing empty caching:
 
 ~~~java
 @Test
@@ -327,7 +327,7 @@ void cachedEmptyIsReplayed() {
 }
 ~~~
 
-Kiểm thử error caching:
+Testing error caching:
 
 ~~~java
 @Test
@@ -351,11 +351,11 @@ void cachedErrorIsReplayed() {
 }
 ~~~
 
-Ba test này làm rõ cache lưu cả ba dạng terminal signal. Khi dùng TTL, nên kiểm thử trước và sau thời hạn bằng virtual time, tạo Publisher bên trong supplier của StepVerifier.withVirtualTime để scheduler giả lập được áp dụng đúng.
+These three tests demonstrate that `cache` stores all three terminal signal kinds. When using TTL, test before and after expiration with virtual time, creating the Publisher inside the `StepVerifier.withVirtualTime` supplier so the virtual scheduler is applied properly.
 
-## 14. Kiểm thử share() và subscriber đến muộn
+## 14. Testing share() and Late Subscribers
 
-Với share, hãy dùng nguồn có thể điều khiển để quan sát subscriber tham gia trước hay sau khi event được phát. Ví dụ với Sinks:
+For `share`, use a controllable source to observe subscribers joining before and after events are emitted. For example, using `Sinks`:
 
 ~~~java
 @Test
@@ -382,13 +382,13 @@ void shareDoesNotReplayPastValuesToLateSubscriber() {
 }
 ~~~
 
-Test này xác nhận subscriber đầu nhận cả hai event, còn subscriber đến sau event đầu chỉ nhận event phát sau khi nó tham gia. Do share không replay lịch sử, subscriber muộn không nhận lại giá trị 1. Với nguồn multicast có buffer, cần kiểm tra thêm hành vi khi không có subscriber và khi buffer đầy theo cấu hình sink.
+This test verifies that the first subscriber receives both events, whereas the subscriber joining after the first event only receives events emitted after it joined. Because `share` does not replay history, the late subscriber does not receive value `1`. For buffered multicast sources, also test behavior with zero subscribers and when the buffer fills per the sink configuration.
 
-Không dùng thời gian thực hoặc Thread.sleep để cố định thứ tự trong test. Dùng TestPublisher, Sinks, latch có giới hạn hoặc virtual time để tạo sự kiện tại thời điểm xác định.
+Do not use real wall-clock time or `Thread.sleep` to force ordering in tests. Use `TestPublisher`, `Sinks`, bounded latches, or virtual time to trigger events deterministically.
 
-## 15. Kiểm thử Context và rò dữ liệu giữa tenant
+## 15. Testing Context and Cross-Tenant Data Leakage
 
-Một test quan trọng là xác minh Publisher cache không vô tình giữ kết quả theo Context của subscriber đầu tiên:
+An important test is verifying that a cached Publisher does not inadvertently retain results from the first subscriber's Context:
 
 ~~~java
 @Test
@@ -411,48 +411,48 @@ void demonstratesContextCapturedBySharedCache() {
 }
 ~~~
 
-Đây là test mô tả hành vi nguy hiểm để người đọc nhận ra cache đang chia sẻ kết quả giữa các context. Trong ứng dụng thật, không giữ cách triển khai này cho dữ liệu tenant-specific. Hãy thêm test cho thiết kế đã sửa, ví dụ cache được phân vùng theo tenant ID hoặc tạo nguồn riêng cho mỗi tenant, và xác nhận tenant-b chỉ nhận dữ liệu của tenant-b.
+This test demonstrates the dangerous behavior so readers recognize that the cache is sharing results across contexts. In a real application, never keep this implementation for tenant-specific data. Add tests for the fixed design—for example, a cache partitioned by tenant ID or separate sources per tenant—and assert that `tenant-b` receives only `tenant-b`'s data.
 
-## 16. Chọn chính sách theo yêu cầu vòng đời
+## 16. Choosing a Policy Based on Lifecycle Requirements
 
-| Nhu cầu | Lựa chọn có thể phù hợp | Điều cần xác nhận |
+| Need | Suitable Option | What to Verify |
 |---|---|---|
-| Một kết quả dùng chung, có TTL rõ | Mono.cache(ttl) | Cache value/empty/error, invalidation và Context |
-| Giữ một số event gần nhất cho subscriber đến sau | Flux.cache(history) hoặc replay(history) | Memory, TTL, thứ tự replay |
-| Chia sẻ event trực tiếp cho subscriber đang hoạt động | share() | Subscriber đến muộn, refCount và reconnect |
-| Chỉ kết nối khi đủ số subscriber | publish().refCount(n) | Ngưỡng kết nối và cancellation |
-| Kết nối thủ công, chủ sở hữu quản lý lifecycle | publish()/replay() cùng connect() | Dispose connection và cleanup |
-| Lịch sử cần tồn tại qua restart | Broker hoặc event store bền vững | Retention, consumer offset và durability |
-| Cache theo tenant/user/resource | Cache có key và invalidation rõ | Phân vùng quyền truy cập và stale data |
+| One shared result with a clear TTL | `Mono.cache(ttl)` | Value/empty/error caching, invalidation, and Context |
+| Keep a few recent events for late subscribers | `Flux.cache(history)` or `replay(history)` | Memory, TTL, replay order |
+| Share live events among active subscribers | `share()` | Late subscribers, `refCount`, and reconnects |
+| Connect only when enough subscribers arrive | `publish().refCount(n)` | Connection threshold and cancellation |
+| Manual connection with owner-managed lifecycle | `publish()`/`replay()` with `connect()` | Connection disposal and cleanup |
+| History that must survive restarts | Broker or durable event store | Retention, consumer offsets, and durability |
+| Cache per tenant/user/resource | Keyed cache with explicit invalidation | Access-control partitioning and stale data |
 
-Không có một operator phù hợp cho mọi trường hợp. Lựa chọn phải bắt đầu từ yêu cầu: subscriber mới cần gì, dữ liệu được phép cũ bao lâu, ai sở hữu kết nối, nguồn có được hủy khi không còn subscriber và lỗi/empty được lưu như thế nào.
+No single operator fits all cases. Selection must start from requirements: what new subscribers need, how stale data may be, who owns the connection, whether the source should cancel when no subscribers remain, and how errors/empty signals are cached.
 
-## 17. Những dấu hiệu cache/share đang gây lỗi
+## 17. Symptoms That cache/share Is Causing Bugs
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Request sau nhận dữ liệu của request đầu | Cache Publisher phụ thuộc request hoặc Context | Test hai subscription với Context khác nhau |
-| Dữ liệu không cập nhật sau khi ghi | Cache giữ snapshot cũ hoặc empty cũ | Kiểm tra TTL và invalidation |
-| Dependency tiếp tục lỗi dù đã phục hồi | Error signal bị cache | Đếm số lần subscribe và kiểm tra TTL/error policy |
-| Subscriber mới không nhận event vừa phát | Dùng share không replay | Kiểm tra yêu cầu replay và thời điểm subscribe |
-| RAM tăng theo thời gian | Flux cache/replay giữ history quá lớn | Đo số phần tử, payload size và retention |
-| Request đã cancel nhưng tải nguồn vẫn chạy | Cache đã khởi động upstream và tách lifecycle khỏi caller | Theo dõi subscription upstream và timeout |
-| Dependency bị gọi nhiều lần khi subscriber đến muộn | Dùng cold Publisher không share/cache | Xác định có thực sự cần chia sẻ hay không |
-| Kết quả phụ thuộc thứ tự subscriber | Mutable object hoặc Context được chụp ở upstream | Dùng immutable data và kiểm thử nhiều subscriber |
+| Later request receives the first request's data | Cached a Publisher depending on request or Context | Test two subscriptions with distinct Contexts |
+| Data does not update after writes | Cache holds stale snapshot or stale empty | Inspect TTL and invalidation |
+| Dependency keeps failing after recovering | Error signal was cached | Count subscriptions and inspect TTL/error policy |
+| New subscriber misses recently emitted events | Used `share` without replay | Verify replay requirements and subscription timing |
+| RAM grows over time | `Flux` `cache`/`replay` retains too much history | Measure element count, payload size, and retention |
+| Request cancelled yet source load keeps running | `cache` started upstream and detached lifecycle from caller | Monitor upstream subscriptions and timeouts |
+| Dependency called multiple times when late subscribers arrive | Used cold Publisher without `share`/`cache` | Verify whether sharing is actually desired |
+| Results depend on subscriber order | Mutable object or Context captured upstream | Use immutable data and test multiple subscribers |
 
-## 18. Quy trình quyết định trước khi thêm cache hoặc share
+## 18. Decision Workflow Before Adding cache or share
 
-Trước khi thêm operator, hãy trả lời lần lượt:
+Before adding the operator, answer in order:
 
-1. **Nguồn hiện tại là cold hay hot?** Mỗi subscription có nên thực thi nguồn mới không?
-2. **Ai cần chia sẻ dữ liệu?** Mọi subscriber hay chỉ các subscriber trong cùng request/tenant?
-3. **Subscriber đến muộn cần gì?** Không nhận lịch sử, nhận snapshot mới nhất hay nhận một phần history?
-4. **Nguồn kết thúc thế nào?** Complete, error hay chạy vô hạn? Có thể reconnect sau terminal signal không?
-5. **Cancellation có phải dừng upstream không?** Nếu có, chọn share/refCount hoặc cơ chế lifecycle phù hợp và kiểm thử.
-6. **Có cache empty/error không?** Đặt TTL riêng nếu API hỗ trợ và phù hợp nghiệp vụ.
-7. **Dữ liệu có nhạy cảm hoặc mutable không?** Phân vùng theo key, dùng immutable snapshot và giữ authorization đúng ranh giới.
-8. **Backpressure và memory được kiểm soát ra sao?** Giới hạn history, payload, queue và concurrency.
-9. **Cache được invalidation khi nào?** Dựa trên TTL, event cập nhật hoặc phiên bản dữ liệu.
-10. **Test chứng minh điều gì?** Đếm subscription, kiểm tra replay, error/empty, cancellation, Context và số lần gọi nguồn.
+1. **Is the current source cold or hot?** Should each subscription execute the source anew?
+2. **Who needs to share the data?** Every subscriber, or only subscribers within the same request/tenant?
+3. **What do late subscribers need?** No history, the latest snapshot, or partial history?
+4. **How does the source terminate?** Complete, error, or run forever? Can it reconnect after a terminal signal?
+5. **Must cancellation stop upstream?** If yes, pick `share`/`refCount` or a matching lifecycle mechanism and test it.
+6. **Should empty/error signals be cached?** Configure separate TTLs if the API supports them and business rules permit.
+7. **Is the data sensitive or mutable?** Partition by key, use immutable snapshots, and enforce authorization at the right boundary.
+8. **How are backpressure and memory bounded?** Bound history, payload size, queues, and concurrency.
+9. **When is the cache invalidated?** Based on TTL, update events, or data versions.
+10. **What do tests prove?** Subscription counts, replay behavior, error/empty caching, cancellation, Context isolation, and upstream call counts.
 
-Cache và share thay đổi hợp đồng vòng đời của pipeline. cache() có thể biến kết quả đầu tiên, kể cả empty hoặc error, thành tín hiệu dùng chung; share() chia sẻ luồng đang hoạt động theo chính sách refCount; replay giữ lại một phần lịch sử cho subscriber đến sau. Khi xác định đúng phạm vi chia sẻ, TTL, invalidation, Context, cancellation và giới hạn bộ nhớ, ta mới có thể dùng các operator này như một quyết định kiến trúc có kiểm soát thay vì một tối ưu nhỏ làm thay đổi dữ liệu và hành vi của ứng dụng.
+`cache` and `share` change a pipeline's lifecycle contract. `cache()` can turn the first result—including empty or error—into a shared signal; `share()` shares an active stream under `refCount` rules; `replay` retains partial history for late subscribers. Only after specifying sharing scope, TTL, invalidation, Context handling, cancellation, and memory bounds can you use these operators as an intentional architectural decision rather than a small optimization that silently alters application data and behavior.

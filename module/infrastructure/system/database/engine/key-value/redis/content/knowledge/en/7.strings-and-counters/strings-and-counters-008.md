@@ -1,42 +1,42 @@
-# `GETDEL`, `GETEX` và cập nhật vòng đời khi đọc
+# `GETDEL`, `GETEX`, and Updating Lifecycle on Read
 
-## 1. Tại sao có những thao tác đọc đồng thời thay đổi dữ liệu?
+## 1. Why Do Some Read Operations Modify Data at the Same Time?
 
-Trong Redis, kiểu **String** lưu một giá trị nhị phân gắn với tên khóa; giá trị có thể biểu diễn chuỗi văn bản, JSON do ứng dụng tự tuần tự hóa, mã thông báo hoặc một số nguyên dùng cho bộ đếm. Các lệnh `GET` và `SET` giải quyết nhu cầu đọc và ghi cơ bản. Tuy nhiên, nhiều bài toán cache và trạng thái tạm thời còn cần thay đổi **vòng đời** của khóa ngay tại thời điểm đọc.
+In Redis, the **String** type stores a binary-safe value associated with a key name; the value can represent text, application-serialized JSON, an access token, or an integer used for a counter. `GET` and `SET` address basic reads and writes. However, many caching and temporary-state problems also require modifying the key's **lifecycle** at the exact moment it is read.
 
-Hai tình huống thường gặp:
+Two common scenarios:
 
-- Một mã chỉ được sử dụng **một lần**. Ứng dụng muốn đọc giá trị rồi xóa khóa sao cho hai request đồng thời không cùng nhận một giá trị.
-- Một session cần hết hạn sau **30 phút không hoạt động**. Mỗi lần truy cập hợp lệ, ứng dụng muốn đọc giá trị và đặt lại thời hạn sống trong cùng một thao tác Redis.
+- A code may be redeemed **only once**. The application needs to read the value and delete the key so two concurrent requests cannot both receive the same value.
+- A session should expire after **30 minutes of inactivity**. On each valid access, the application wants to read the value and reset its expiration lifetime in a single Redis operation.
 
-Redis cung cấp hai lệnh dành cho String để xử lý những tình huống đó:
+Redis provides two String commands for these scenarios:
 
-- **`GETDEL key`**: lấy giá trị String hiện tại rồi xóa khóa trong **một lệnh nguyên tử**.
-- **`GETEX key [tùy chọn]`**: lấy giá trị String hiện tại và tùy chọn cập nhật hoặc bỏ thời hạn hết hạn của chính khóa ấy trong **một lệnh nguyên tử**.
+- **`GETDEL key`**: retrieves the current String value and deletes the key in **one atomic command**.
+- **`GETEX key [options]`**: retrieves the current String value and optionally updates or removes that key's expiration in **one atomic command**.
 
-Cả hai được giới thiệu từ **Redis 6.2.0**. Chúng hữu ích với cache, token, session và các luồng xử lý Java, nhưng cần hiểu rõ rằng “nguyên tử trong Redis” không đồng nghĩa với “xử lý nghiệp vụ thành công chính xác một lần”.
+Both were introduced in **Redis 6.2.0**. They are valuable for caches, tokens, sessions, and Java workflows, though you must keep in mind that "atomic inside Redis" is not synonymous with "exactly-once business completion."
 
-Sau bài học, người học có thể đọc và giải thích cú pháp `GETDEL`, `GETEX`, so sánh với `GET` và chuỗi lệnh `GET`–`DEL`/`EXPIRE`, thiết kế TTL theo yêu cầu nghiệp vụ, nhận biết lỗi và kiểm chứng hành vi bằng `redis-cli` hoặc Java client.
+After this lesson, learners will be able to read and explain `GETDEL` and `GETEX` syntax, compare them with `GET` and `GET`–`DEL`/`EXPIRE` sequences, design TTLs per business requirements, recognize errors, and verify behavior using `redis-cli` or a Java client.
 
-## 2. Ôn lại vòng đời của một khóa String
+## 2. Reviewing the Lifecycle of a String Key
 
-Một khóa trong Redis có thể **không có thời hạn** hoặc có một mốc hết hạn xác định. Khi đến mốc đó, Redis coi khóa là hết hiệu lực; khóa có thể được loại bỏ lúc truy cập (*passive expiration*) hoặc bởi cơ chế dọn chủ động (*active expiration*). Vì vậy một lệnh đọc sau thời điểm hết hạn sẽ không nhận giá trị cũ, ngay cả khi việc thu hồi bộ nhớ vật lý diễn ra muộn hơn.
+A key in Redis can have **no expiration** or a defined expiration deadline. Once that deadline passes, Redis treats the key as expired; it may be removed upon access (*passive expiration*) or by periodic background sweeps (*active expiration*). Consequently, a read after the expiration time will never return the stale value, even if physical memory reclamation happens slightly later.
 
-Các lệnh nền tảng:
+Foundational commands:
 
-| Lệnh | Tác dụng | Ảnh hưởng đến vòng đời |
+| Command | Effect | Lifecycle Impact |
 | --- | --- | --- |
-| `GET key` | Đọc giá trị String hiện tại. | Không tự xóa hoặc gia hạn TTL. |
-| `SET key value` | Đặt một giá trị String. | Thông thường loại bỏ TTL cũ khi ghi đè, trừ tùy chọn phù hợp. |
-| `SET key value EX 60` | Ghi giá trị và đặt TTL 60 giây. | Khởi tạo thời hạn ngay khi ghi. |
-| `EXPIRE key 60` | Đặt lại TTL 60 giây nếu khóa tồn tại. | Thay đổi hạn, không trả giá trị String. |
-| `TTL key` / `PTTL key` | Hỏi thời gian sống còn lại. | Đọc TTL, không gia hạn; độ phân giải lần lượt là giây/mili giây. |
-| `PERSIST key` | Bỏ hạn hết hạn. | Khóa trở thành không có TTL nếu vẫn tồn tại. |
-| `DEL key` | Xóa khóa. | Trả số khóa được xóa, không trả giá trị trước khi xóa. |
-| **`GETDEL key`** | Lấy giá trị và xóa khóa. | Kết thúc vòng đời khi lệnh thành công trên khóa String còn hiệu lực. |
-| **`GETEX key EX 60`** | Lấy giá trị và đặt lại TTL. | Có thể gia hạn **hoặc rút ngắn** thời gian sống còn lại. |
+| `GET key` | Reads the current String value. | Neither deletes nor extends TTL. |
+| `SET key value` | Sets a String value. | Usually clears prior TTL on overwrite unless a TTL option is passed. |
+| `SET key value EX 60` | Writes value and sets 60-second TTL. | Establishes expiration at write time. |
+| `EXPIRE key 60` | Resets TTL to 60 seconds if key exists. | Updates expiration without returning the String value. |
+| `TTL key` / `PTTL key` | Queries remaining lifetime. | Reads TTL without extending; resolution in seconds/milliseconds. |
+| `PERSIST key` | Removes the expiration. | Key becomes non-expiring if it still exists. |
+| `DEL key` | Deletes the key. | Returns count of deleted keys, not the prior value. |
+| **`GETDEL key`** | Reads value and deletes key. | Ends lifecycle when command succeeds on an active String key. |
+| **`GETEX key EX 60`** | Reads value and resets TTL. | Can extend **or shorten** remaining lifetime. |
 
-Kiểm tra TTL:
+Checking TTL:
 
 ```redis
 SET lab:lifecycle "active" EX 60
@@ -44,24 +44,24 @@ TTL lab:lifecycle
 PTTL lab:lifecycle
 ```
 
-Trong một thời gian ngắn sau khi ghi, `TTL` thường trả giá trị gần 60 và `PTTL` gần 60.000. Chú ý hai giá trị đặc biệt:
+Shortly after writing, `TTL` returns around 60 and `PTTL` around 60,000. Note two special values:
 
-- **`-1`**: khóa tồn tại nhưng **không có TTL**.
-- **`-2`**: khóa **không tồn tại** (có thể chưa tạo, đã bị xóa hoặc đã hết hạn).
+- **`-1`**: the key exists but **has no TTL**.
+- **`-2`**: the key **does not exist** (never created, deleted, or already expired).
 
-Thời hạn đếm giảm theo thời gian thực. Kết quả giữa hai lần kiểm tra không phải phép đo nguyên tử với các lệnh `GETDEL`/`GETEX` được thực hiện trước đó.
+Expiration counts down in real time. A check run separately is not an atomic measurement together with an earlier `GETDEL`/`GETEX` call.
 
-## 3. `GETDEL`: đọc một lần và xóa ngay
+## 3. `GETDEL`: Read Once and Delete Immediately
 
-### Cú pháp và kết quả
+### Syntax and Result
 
 ```redis
 GETDEL key
 ```
 
-`GETDEL` có một đối số là tên khóa. Nếu khóa đang tồn tại và chứa String, Redis trả về giá trị hiện tại rồi xóa khóa trong cùng một lần thực thi lệnh. Nếu khóa không tồn tại hoặc đã hết hạn, kết quả là `nil` (được một số client Java giải mã thành `null`). Nếu khóa chứa kiểu khác String, chẳng hạn Hash hoặc List, Redis báo lỗi **`WRONGTYPE`** thay vì lấy và xóa dữ liệu kiểu đó.
+`GETDEL` takes one argument: the key name. If the key exists and holds a String, Redis returns the current value and deletes the key within the same command execution. If the key does not exist or has expired, the result is `nil` (decoded as `null` by most Java clients). If the key holds a non-String type such as a Hash or List, Redis returns a **`WRONGTYPE`** error instead of reading and deleting that type.
 
-Ví dụ trong môi trường thử nghiệm:
+Example in a test environment:
 
 ```redis
 SET lab:ticket:001 "admit-001" EX 120
@@ -72,25 +72,25 @@ TTL lab:ticket:001
 GETDEL lab:ticket:001
 ```
 
-Kết quả tiêu biểu:
+Typical output:
 
 ```text
 SET                  -> OK
-TTL                  -> số giây còn lại, gần 120
-GETDEL đầu tiên       -> "admit-001"
-GET sau đó            -> (nil)
-TTL sau đó            -> -2
-GETDEL lần thứ hai    -> (nil)
+TTL                  -> remaining seconds, close to 120
+First GETDEL         -> "admit-001"
+Subsequent GET       -> (nil)
+Subsequent TTL       -> -2
+Second GETDEL        -> (nil)
 ```
 
-Nếu bản ghi đã hết TTL trước khi thực thi `GETDEL`, lệnh trả `nil` và không cấp lại giá trị hết hạn. Nếu lệnh `GETDEL` được thực thi thành công, TTL cũng biến mất vì **cả khóa đã bị xóa**.
+If the key's TTL already expired before `GETDEL` executes, the command returns `nil` and does not serve the expired value. When `GETDEL` succeeds, the TTL also disappears because **the entire key has been deleted**.
 
-### Vì sao không thay bằng `GET` rồi `DEL`?
+### Why Not Replace It with `GET` Followed by `DEL`?
 
-Xét hai request A và B cùng dùng khóa `ticket:001`. Khi ứng dụng ghép hai lệnh riêng:
+Consider two requests A and B targeting `ticket:001`. When an app combines two separate commands:
 
 ```text
-Thời gian     Request A                 Request B
+Time          Request A                 Request B
 ---------------------------------------------------------
 t1            GET ticket:001 -> "T"
 t2                                      GET ticket:001 -> "T"
@@ -98,55 +98,55 @@ t3            DEL ticket:001 -> 1
 t4                                      DEL ticket:001 -> 0
 ```
 
-Cả A và B đều đã nhận giá trị `"T"`; việc `DEL` của B trả `0` không thể thu hồi giá trị đã lộ ở bước `GET`. Nếu cả hai request đã xử lý nghiệp vụ trước khi kiểm tra kết quả `DEL`, mã một lần có thể bị dùng hai lần.
+Both A and B already received `"T"`; B's `DEL` returning `0` cannot revoke the value already exposed by `GET`. If both requests start processing business logic before checking `DEL`'s result, a single-use code can be redeemed twice.
 
-Với một khóa String và `GETDEL`, Redis thực thi mỗi lệnh thành một thao tác đơn lẻ:
+With a String key and `GETDEL`, Redis executes each command as a single isolated operation:
 
 ```text
-Thời gian     Request A                 Request B
+Time          Request A                 Request B
 ---------------------------------------------------------
 t1            GETDEL ticket:001 -> "T"
 t2                                      GETDEL ticket:001 -> nil
 ```
 
-Nếu B được xử lý trước A thì B nhận giá trị còn A nhận `nil`; **không có hai `GETDEL` lấy cùng một phiên bản giá trị** khi không có thao tác khác tạo lại khóa ở giữa. Lệnh này có thể xem như *claim* một giá trị một lần trong phạm vi thao tác trên Redis.
+If B executes before A, B receives the value and A receives `nil`; **no two `GETDEL` calls can claim the same value version** unless another operation recreates the key in between. This acts like an atomic single-claim *pop* within Redis.
 
-Đây là **tính nguyên tử của lệnh trên một server/primary**, không bảo đảm một request xử lý nghiệp vụ thành công rồi mới xóa khóa. Khi đã nhận kết quả `GETDEL`, mã ứng dụng có thể gặp lỗi trước khi hoàn tất bước tiếp theo.
+This is **command atomicity on a single server/primary**, not a guarantee that the request completes downstream business work before deletion. Once the application receives `GETDEL`'s result, it could still crash before finishing subsequent steps.
 
-### Trường hợp nên và không nên dùng
+### Appropriate vs. Inappropriate Use Cases
 
-| Trường hợp | Có phù hợp? | Lý do |
+| Scenario | Suitable? | Reason |
 | --- | --- | --- |
-| Mã truy cập một lần, đã xác định đúng khóa token | Thường phù hợp. | Một request lấy được giá trị; request sau không còn giá trị cũ. |
-| Đọc một giá trị cấu hình rồi hủy ngay | Có thể phù hợp. | Giá trị chỉ được dùng một lần theo quy tắc ứng dụng. |
-| Cache được truy cập nhiều lần | Không phù hợp để thay `GET`. | Lần đọc đầu đã phá cache và tạo miss ở các lần sau. |
-| Hàng đợi cần retry, xác nhận xử lý và không mất việc | Thường không phù hợp. | Giá trị bị xóa trước khi công việc bên ngoài xác nhận thành công; cân nhắc Streams/queue có cơ chế ack. |
-| Thao tác trên Hash, List, Set | Không phù hợp. | `GETDEL` chỉ xử lý giá trị kiểu String. |
+| Single-use access token, given exact token key | Usually suitable. | One request claims the value; later requests see nothing. |
+| Reading a one-time config value and discarding immediately | Potentially suitable. | Value is intended to be consumed once per app rules. |
+| Cache read multiple times | Unsuitable to replace `GET`. | First read destroys the cache and causes misses afterward. |
+| Job queue needing retries, acks, and zero lost work | Usually unsuitable. | Value is deleted before external work is confirmed; consider Streams/queues with acks. |
+| Operations on Hash, List, Set | Unsuitable. | `GETDEL` only supports String values. |
 
-## 4. `GETEX`: đọc và quyết định TTL trong cùng lệnh
+## 4. `GETEX`: Read and Decide TTL in the Same Command
 
-### Cú pháp đầy đủ
+### Full Syntax
 
 ```redis
 GETEX key [EX seconds | PX milliseconds | EXAT unix-time-seconds | PXAT unix-time-milliseconds | PERSIST]
 ```
 
-Các tùy chọn thay thế nhau, dùng **tối đa một** tùy chọn:
+Options are mutually exclusive; specify **at most one**:
 
-| Cú pháp | Ảnh hưởng đến thời hạn của khóa nếu tồn tại | Bài toán ví dụ |
+| Syntax | Effect on Key Expiration If Key Exists | Example Use Case |
 | --- | --- | --- |
-| `GETEX key` | Chỉ trả về giá trị; không thay đổi TTL hiện có. | Đọc theo cú pháp `GETEX` mà không chủ động cập nhật hạn. |
-| `GETEX key EX 1800` | Đặt thời hạn 1.800 giây **tính từ lúc chạy lệnh**. | Gia hạn session 30 phút sau thao tác đọc hợp lệ. |
-| `GETEX key PX 2500` | Đặt thời hạn 2.500 mili giây tính từ lúc chạy lệnh. | Cache tồn tại thêm 2,5 giây sau khi đọc. |
-| `GETEX key EXAT 1893456000` | Đặt hạn tại mốc Unix time tính bằng **giây**. | Hạn kết thúc tuyệt đối của một dữ liệu tạm. |
-| `GETEX key PXAT 1893456000000` | Đặt hạn tại mốc Unix time tính bằng **mili giây**. | Thời điểm hết hạn tuyệt đối với độ phân giải cao hơn. |
-| `GETEX key PERSIST` | Bỏ TTL hiện có; khóa trở thành không có thời hạn. | Chuyển dữ liệu tạm sang dữ liệu được giữ tới khi xóa chủ động. |
+| `GETEX key` | Returns value only; leaves existing TTL unchanged. | Reading via `GETEX` syntax without actively updating expiration. |
+| `GETEX key EX 1800` | Sets expiration to 1,800 seconds **from command execution time**. | Extending a session 30 minutes on valid activity. |
+| `GETEX key PX 2500` | Sets expiration to 2,500 milliseconds from execution time. | Keeping a cache warm for 2.5 more seconds on read. |
+| `GETEX key EXAT 1893456000` | Sets expiration at Unix timestamp in **seconds**. | Absolute end time for temporary data. |
+| `GETEX key PXAT 1893456000000` | Sets expiration at Unix timestamp in **milliseconds**. | Absolute expiration with millisecond precision. |
+| `GETEX key PERSIST` | Removes existing TTL; key becomes non-expiring. | Promoting temporary data to retained until explicit deletion. |
 
-Hai giá trị epoch trong bảng chỉ minh họa một thời điểm tương lai, không phải khuyến nghị thời hạn cho môi trường production. Với `EX`/`PX`, thời lượng phải là số nguyên dương hợp lệ. Với `EXAT`/`PXAT`, nếu mốc được đặt đã qua, khóa có thể hết hạn ngay sau thao tác; tuyệt đối không dùng thời điểm quá khứ làm ví dụ gia hạn thực tế.
+The two epoch timestamps in the table illustrate future points in time, not recommended production lifetimes. For `EX`/`PX`, durations must be valid positive integers. For `EXAT`/`PXAT`, supplying a timestamp in the past can expire the key immediately after the command; never pass past timestamps when intending to extend lifetime.
 
-`GETEX` trả cùng dạng dữ liệu giá trị String như `GET`. Khi khóa không tồn tại hoặc đã hết hạn, kết quả là `nil`; không có khóa mới được tạo chỉ bằng `GETEX`. Với khóa mang kiểu dữ liệu khác String, Redis trả **`WRONGTYPE`**.
+`GETEX` returns the same String value format as `GET`. If the key does not exist or has expired, it returns `nil`; `GETEX` never creates a new key. On keys holding a non-String type, Redis returns **`WRONGTYPE`**.
 
-### Ví dụ: sliding TTL cho session
+### Example: Sliding TTL for Sessions
 
 ```redis
 SET lab:session:42 "user=42" EX 30
@@ -155,13 +155,13 @@ GETEX lab:session:42 EX 120
 TTL lab:session:42
 ```
 
-Giả sử `GETEX` được thực hiện khi session còn hiệu lực:
+Assuming `GETEX` runs while the session is still valid:
 
-- Nó trả về `"user=42"`.
-- TTL được cập nhật thành gần **120 giây kể từ thời điểm đọc**, chứ không cộng thêm 120 giây vào hạn cũ.
-- Nếu TTL cũ còn 300 giây, `GETEX ... EX 120` lại **rút ngắn** hạn xuống 120 giây. Vì vậy “cập nhật TTL khi đọc” không phải lúc nào cũng là “gia hạn”.
+- It returns `"user=42"`.
+- TTL updates to nearly **120 seconds from the read time**, rather than adding 120 seconds onto the remaining TTL.
+- If the previous TTL had 300 seconds left, `GETEX ... EX 120` actually **shortens** the remaining TTL to 120 seconds. Therefore, "updating TTL on read" does not always mean "extending."
 
-Ví dụ đọc rồi làm khóa trở nên vĩnh viễn:
+Example reading a key and making it persistent:
 
 ```redis
 SET lab:profile:42 "draft" EX 60
@@ -169,102 +169,102 @@ GETEX lab:profile:42 PERSIST
 TTL lab:profile:42
 ```
 
-Khi khóa còn tồn tại, `GETEX ... PERSIST` trả `"draft"`, sau đó `TTL` trả `-1`. Đây là thay đổi lớn về vòng đời: khóa không còn tự hết hạn nữa, nên cần xác định rõ cơ chế dọn dữ liệu.
+When the key exists, `GETEX ... PERSIST` returns `"draft"`, and `TTL` then returns `-1`. This is a major lifecycle shift: the key will no longer auto-expire, so define a cleanup mechanism explicitly.
 
-Nếu chỉ cần đọc mà giữ nguyên TTL, thông thường dùng `GET` đơn giản hơn. Mặc dù `GETEX key` không có tùy chọn không chủ ý thay đổi thời hạn, **`GETEX` được Redis phân loại là lệnh ghi** do nó có khả năng sửa metadata TTL; quyền ACL và các kết nối đọc replica phải được xem xét theo phân loại của lệnh.
+If you only want to read while keeping the existing TTL, plain `GET` is simpler. Even though `GETEX key` with no options does not alter expiration, **`GETEX` is classified by Redis as a write command** because it can modify TTL metadata; ACL permissions and read-replica routing must account for that classification.
 
-### `GETEX` so với `GET` rồi `EXPIRE`
+### `GETEX` vs. `GET` Followed by `EXPIRE`
 
-Chuỗi lệnh:
+The sequence:
 
 ```redis
 GET session:42
 EXPIRE session:42 1800
 ```
 
-là hai lệnh độc lập. Xen giữa chúng, request khác có thể xóa, thay thế hoặc cập nhật khóa; khi đó `EXPIRE` có thể tác động tới một phiên bản dữ liệu **khác** với phiên bản vừa đọc. Lệnh `GETEX session:42 EX 1800` trả giá trị và thay TTL của chính khóa được đọc **trong cùng một thao tác nguyên tử**, tránh cửa sổ tranh chấp giữa hai lệnh.
+consists of two independent commands. In between them, another request could delete, replace, or update the key; `EXPIRE` would then apply to a **different** version of the data than the one just read. `GETEX session:42 EX 1800` returns the value and updates the TTL of that exact key **within a single atomic operation**, closing the race window between the two commands.
 
 ```text
 GET + EXPIRE:
- A: GET(session) -> giá trị cũ
+ A: GET(session) -> old value
  B: DEL(session)
- B: SET(session, giá trị mới)
- A: EXPIRE(session, 1800)  <-- vô tình gán hạn cho giá trị mới
+ B: SET(session, new value)
+ A: EXPIRE(session, 1800)  <-- accidentally sets TTL on the new value
 
 GETEX:
- A: GETEX(session, EX 1800) -> đọc và đặt hạn cùng lúc
- B: chỉ được chạy trước hoặc sau toàn bộ lệnh của A
+ A: GETEX(session, EX 1800) -> reads and sets TTL together
+ B: can only execute before or after A's entire command
 ```
 
-`GETEX` không giải quyết tất cả vấn đề tranh chấp: nếu nghiệp vụ cần kiểm tra trạng thái hoặc phiên bản giá trị trước khi gia hạn, vẫn phải thiết kế điều kiện phù hợp, ví dụ Lua script hoặc giao dịch có `WATCH` khi cần kiểm tra và cập nhật dựa trên giá trị cũ. Cũng cần giới hạn quyền gia hạn ở các phiên đăng nhập đã được xác thực hợp lệ.
+`GETEX` does not solve every concurrency problem: if business logic must inspect a state or version inside the value before extending TTL, you still need an appropriate conditional construct such as a Lua script or a `WATCH` transaction. Also restrict session renewal to properly authenticated requests.
 
-## 5. Đọc giá trị, sửa TTL và bảo vệ hạn tuyệt đối
+## 5. Reading Values, Updating TTL, and Enforcing Absolute Deadlines
 
-### Sliding expiration và absolute expiration
+### Sliding Expiration and Absolute Expiration
 
-**Sliding expiration**: hạn tự kéo dài sau mỗi hoạt động hợp lệ. Ví dụ, đăng nhập còn hiệu lực trong 30 phút kể từ lần hoạt động gần nhất. Nếu dùng `GETEX ... EX 1800`, mỗi lượt đọc hợp lệ đặt lại đồng hồ 30 phút.
+**Sliding expiration:** the deadline extends after each valid activity. For example, a login stays active for 30 minutes from the last activity. Using `GETEX ... EX 1800`, each valid read resets the 30-minute timer.
 
-**Absolute expiration**: thời điểm kết thúc cố định, ví dụ một mã không được tồn tại sau 12:00 hôm nay dù được đọc nhiều lần. Nếu dùng `GETEX ... EX 1800` vô điều kiện, ứng dụng có thể gia hạn vượt giới hạn này.
+**Absolute expiration:** a fixed end timestamp—for instance, a code must not remain valid past 12:00 today regardless of how often it is read. Using `GETEX ... EX 1800` unconditionally could push expiration past that limit.
 
-Một thiết kế session có cả hai hạn cần xác định:
+A session policy enforcing both limits computes:
 
 ```text
-Thời điểm hết hạn mới = min(
-    thời điểm hiện tại + idle_timeout,
+New expiration time = min(
+    current time + idle_timeout,
     absolute_deadline
 )
 ```
 
-Sơ đồ:
+Diagram:
 
 ```text
-t0: đăng nhập                       absolute_deadline
+t0: login                           absolute_deadline
 |-----------------------------------------------|
         ^          ^                ^
         |          |                |
-    hoạt động    hoạt động      vẫn hoạt động
-      -> gia hạn idle, nhưng không vượt deadline tuyệt đối
+     activity   activity       still active
+      -> extends idle, but never past absolute_deadline
 ```
 
-Nếu deadline tuyệt đối nằm trong nội dung String, ứng dụng có thể cần tính toán trước và phối hợp một thao tác kiểm tra-cập nhật nguyên tử (Lua script/giao dịch được thiết kế phù hợp) để tránh sự thay đổi đồng thời của giá trị. Nếu deadline được quản lý độc lập và đã được xác thực, `GETEX ... EXAT <deadline>` hoặc `PXAT` giúp đặt chính xác mốc đó, nhưng **chính sách nghiệp vụ** vẫn phải kiểm tra trạng thái phiên.
+If the absolute deadline is stored inside the String payload, the app may need to compute it beforehand and coordinate via an atomic check-and-update (such as a properly designed Lua script or transaction) to prevent concurrent payload changes. If the deadline is managed independently and verified, `GETEX ... EXAT <deadline>` or `PXAT` sets that exact boundary, though **business policy** must still validate session status.
 
-Khi cache dữ liệu không thay đổi theo lượt đọc, kéo TTL liên tục có thể giữ dữ liệu cũ lâu hơn yêu cầu. Hãy phân biệt TTL dựa trên *thời điểm ghi/cập nhật* với TTL dựa trên *thời điểm truy cập cuối*.
+For cache entries whose underlying data does not change on read, continually extending TTL can keep stale data alive longer than acceptable. Distinguish TTL anchored to *write/update time* from TTL anchored to *last access time*.
 
-### Trường hợp không tồn tại và hết hạn đúng lúc đọc
+### Missing Keys and Keys Expiring Right Before Read
 
-Thử:
+Try:
 
 ```redis
 SET lab:brief "hello" PX 1500
 ```
 
-Sau hơn 1,5 giây thực tế:
+After more than 1.5 seconds of real time:
 
 ```redis
 GETEX lab:brief EX 60
 TTL lab:brief
 ```
 
-Kết quả dự kiến là `nil` và `-2`: `GETEX` không thể “hồi sinh” một giá trị đã hết hạn chỉ bằng yêu cầu đặt TTL mới. Muốn có giá trị mới, ứng dụng phải tạo/ghi khóa với lệnh thích hợp.
+The expected results are `nil` and `-2`: `GETEX` cannot "revive" an already-expired entry by supplying a new TTL. To obtain a new value, the application must create/write the key using a write command.
 
-## 6. Bảng lựa chọn nhanh
+## 6. Quick Selection Table
 
-| Yêu cầu | Lệnh phù hợp | Vì sao |
+| Requirement | Suitable Command | Why |
 | --- | --- | --- |
-| Chỉ đọc giá trị, giữ TTL | `GET key` | Không thay đổi dữ liệu hay metadata hạn. |
-| Đọc giá trị đúng một lần và loại bỏ khóa | `GETDEL key` | Giá trị và thao tác xóa nằm trong một lệnh. |
-| Đọc và đặt lại thời gian sống tương đối | `GETEX key EX seconds` / `PX milliseconds` | Đọc và thay TTL nguyên tử. |
-| Đọc và ấn định deadline tuyệt đối | `GETEX key EXAT epoch` / `PXAT epochMs` | Thời hạn tính theo Unix timestamp. |
-| Đọc rồi bỏ TTL cũ | `GETEX key PERSIST` | Giá trị vẫn giữ, khóa trở thành không có hạn. |
-| Chỉ cần thay TTL mà không trả giá trị | `EXPIRE`, `PEXPIRE`, `EXPIREAT`, `PEXPIREAT` | Không cần trả dữ liệu String về client. |
-| Ghi đè String và đặt TTL trong cùng lệnh | `SET key value EX seconds` / `PX milliseconds` | Tránh khoảng trống giữa tạo giá trị và đặt TTL. |
-| Thay String, đồng thời muốn nhận giá trị cũ | `SET key value GET` | Đây là thao tác **ghi giá trị mới**, khác `GETEX` và `GETDEL`. |
+| Read value only, leave TTL untouched | `GET key` | Modifies neither data nor expiration metadata. |
+| Read value once and remove the key | `GETDEL key` | Value retrieval and deletion occur in one command. |
+| Read and reset relative lifetime | `GETEX key EX seconds` / `PX milliseconds` | Atomic read and TTL update. |
+| Read and set an absolute deadline | `GETEX key EXAT epoch` / `PXAT epochMs` | Expiration specified as a Unix timestamp. |
+| Read and strip existing TTL | `GETEX key PERSIST` | Value remains; key becomes non-expiring. |
+| Update TTL without returning the value | `EXPIRE`, `PEXPIRE`, `EXPIREAT`, `PEXPIREAT` | Avoids sending String payload back to the client. |
+| Overwrite String and set TTL in one command | `SET key value EX seconds` / `PX milliseconds` | Avoids gap between creating value and setting TTL. |
+| Replace String and receive the prior value | `SET key value GET` | This **writes a new value**, unlike `GETEX` and `GETDEL`. |
 
-Chú ý `GETDEL`/`GETEX` **chỉ dùng cho kiểu String**, dù khóa String đó có thể chứa số và thường được sử dụng cùng các lệnh bộ đếm `INCR`/`DECR`. Khi cập nhật số bằng `INCR` trên khóa đang có TTL, Redis thường giữ TTL hiện tại; nếu dùng `GETEX` để đọc giá trị bộ đếm và đặt lại TTL, cần chắc chắn hành vi gia hạn là đúng với bài toán đếm.
+Note that `GETDEL` and `GETEX` **work only on the String type**, even when that String holds a number used alongside counter commands `INCR`/`DECR`. Updating a number via `INCR` on a key with a TTL preserves the existing TTL; if using `GETEX` to read a counter and reset its TTL, make sure resetting expiration matches your counting model.
 
-## 7. Ví dụ với bộ đếm và giới hạn thời gian
+## 7. Example with Counters and Time Windows
 
-Giả sử ứng dụng đếm số lượt gọi API theo một cửa sổ thời gian 60 giây. Một thiết kế đơn giản:
+Suppose an application counts API calls within a 60-second window. A simple sketch:
 
 ```redis
 SET lab:rate:api:42 0 EX 60 NX
@@ -272,21 +272,21 @@ INCR lab:rate:api:42
 TTL lab:rate:api:42
 ```
 
-`SET ... NX` chỉ khởi tạo khi khóa chưa tồn tại. `INCR` tăng giá trị và thường giữ TTL đang có. Lưu ý đây là **minh họa**: hai lệnh khởi tạo và tăng không tạo thành một nghiệp vụ nguyên tử, và hệ thống production cần thiết kế cơ chế rate limit đúng với tính đồng thời, lỗi giữa các lệnh và chính sách cửa sổ.
+`SET ... NX` initializes only if absent. `INCR` increments the value and preserves the existing TTL. Note this is **illustrative**: two separate initialize and increment commands do not form an atomic business operation, and production rate limiters must handle concurrency, mid-sequence failures, and window semantics properly.
 
-Nếu dùng:
+If instead you run:
 
 ```redis
 GETEX lab:rate:api:42 EX 60
 ```
 
-thì mỗi lần đọc lại khởi động thời hạn 60 giây. Điều đó biến bộ đếm từ cửa sổ cố định tính từ lúc khởi tạo thành một kiểu timeout tính từ lần đọc gần nhất. Nếu chủ đích là **đếm lượt gọi trong một cửa sổ cố định**, đây là thay đổi không mong muốn. Còn với session có cơ chế không hoạt động thì gia hạn khi đọc có thể là hành vi chủ đích.
+every read restarts the 60-second timer. That turns the counter from a fixed window anchored at creation into an inactivity timeout from the last read. If the intent is **counting calls in a fixed window**, that is an unintended mutation. Conversely, for an inactivity-based session, extending on read may be the exact goal.
 
-Không dùng `GETDEL` để “xem” bộ đếm đang chạy: nó **xóa bộ đếm**, khiến lần tăng tiếp theo có thể bắt đầu một giá trị mới và phá logic giới hạn.
+Never use `GETDEL` to "peek" at an active counter: it **deletes the counter**, causing the next increment to start over and break rate-limiting invariants.
 
-## 8. Ví dụ Java với Lettuce
+## 8. Java Example with Lettuce
 
-Trong ứng dụng Java kết nối Redis standalone, thư viện Lettuce có API đồng bộ cho `GETDEL` và `GETEX` ở các phiên bản hỗ trợ Redis 6.2. Ví dụ sau chỉ dành cho Redis thử nghiệm; dự án thực tế cần cấu hình xác thực, TLS và quản lý kết nối phù hợp.
+In Java applications connecting to standalone Redis, Lettuce provides synchronous APIs for `GETDEL` and `GETEX` in versions supporting Redis 6.2. This example is for test Redis only; real projects must configure authentication, TLS, and connection management appropriately.
 
 ```java
 import io.lettuce.core.GetExArgs;
@@ -300,13 +300,13 @@ public class ReadLifecycleExample {
         try (StatefulRedisConnection<String, String> conn = client.connect()) {
             var redis = conn.sync();
 
-            // Dùng một token thử nghiệm, không phải mã xác thực thật.
+            // Use a test token, never a real auth secret.
             redis.setex("lab:once:42", 120, "sample-secret");
             String first = redis.getdel("lab:once:42");
             String second = redis.getdel("lab:once:42");
             System.out.println("first=" + first + ", second=" + second);
 
-            // Đọc session rồi cập nhật TTL về 1800 giây.
+            // Read session and update TTL to 1800 seconds.
             redis.setex("lab:session:42", 60, "user=42");
             String session = redis.getex(
                     "lab:session:42",
@@ -322,50 +322,50 @@ public class ReadLifecycleExample {
 }
 ```
 
-Kết quả điển hình: lần đầu `getdel` trả `"sample-secret"`, lần hai trả `null`; `getex` trả `"user=42"` và `ttl` sau đó xấp xỉ 1.800 giây. Giá trị `null` phải được xử lý rõ trong mã ứng dụng: có thể token chưa tồn tại, đã hết hạn, hoặc đã bị request khác dùng trước.
+Typical output: the first `getdel` returns `"sample-secret"`, the second returns `null`; `getex` returns `"user=42"` and `ttl` afterward is roughly 1,800 seconds. Application code must handle `null` explicitly: the token may never have existed, may have expired, or may already have been consumed by a competing request.
 
-**Cẩn trọng về lỗi mạng và retry:** nếu `GETDEL` đã được Redis thực thi nhưng phản hồi mất trên đường truyền, client có thể tưởng thao tác thất bại; retry cùng lệnh sẽ trả `nil` dù request đầu đã lấy và xóa giá trị. Nếu ứng dụng có nghiệp vụ quan trọng, cần thiết kế cơ chế kiểm soát trạng thái và idempotency ở tầng phù hợp, không coi một lần retry là an toàn tuyệt đối. Với `GETEX`, retry có thể làm dịch mốc TTL về muộn hơn dự kiến vì mỗi lệnh thành công đặt lại hạn tương đối.
+**Caution on network errors and retries:** if `GETDEL` executed on Redis and the reply was lost in transit, the client may perceive a failure; retrying the same command returns `nil` even though the first request already claimed and deleted the value. For critical business workflows, design state tracking and idempotency at the appropriate layer rather than assuming retries are harmless. With `GETEX`, a retry can push the TTL deadline later because each successful execution resets the relative timer.
 
-### Dùng với Redis Cluster
+### Using with Redis Cluster
 
-Cả `GETDEL` và `GETEX` thao tác trên **một khóa**, vì vậy client Cluster có thể định tuyến tới primary quản lý hash slot của khóa đó. Cần dùng client có hỗ trợ Redis Cluster và máy chủ hỗ trợ hai lệnh. Chúng không tạo vấn đề `CROSSSLOT` do nhiều khóa như `MGET`, nhưng không được hiểu rằng một lệnh đơn sẽ tạo nguyên tử cho các thao tác thêm ở database khác hoặc dịch vụ bên ngoài.
+Both `GETDEL` and `GETEX` operate on **one key**, so a Cluster client routes them directly to the primary owning that key's hash slot. Use a Cluster-capable client and a server version supporting both commands. Unlike `MGET`, they do not encounter multi-key `CROSSSLOT` errors, though a single command never provides atomicity across external databases or other services.
 
-Kết nối chỉ đọc tới replica hoặc tài khoản ACL chỉ cấp `@read` có thể bị từ chối khi gọi `GETDEL`/`GETEX` vì chúng được phân loại là thao tác ghi, mặc dù kết quả trả về trông giống `GET`. Hãy định tuyến đúng primary và dùng quyền tối thiểu cần thiết.
+Read-only connections to replicas or ACL accounts granted only `@read` may reject `GETDEL`/`GETEX` because both are categorized as write commands even though they return values like `GET`. Route them to the primary and grant least-privilege permissions accordingly.
 
-## 9. Tính nguyên tử, tính bền vững và quyền truy cập
+## 9. Atomicity, Durability, and Access Control
 
-### Nguyên tử không có nghĩa chính xác một lần cho toàn bộ nghiệp vụ
+### Atomicity Does Not Mean End-to-End Exactly-Once Processing
 
-Redis xử lý từng lệnh `GETDEL` hoặc `GETEX` như một đơn vị trên server. Tuy nhiên, quy trình nghiệp vụ có thể gồm nhiều bước:
+Redis executes each `GETDEL` or `GETEX` command as a single unit on the server. However, a business flow often spans multiple steps:
 
 ```text
-GETDEL token:key   -> nhận token và xóa khỏi Redis
+GETDEL token:key   -> retrieves token and deletes it from Redis
        |
-       +--> kiểm tra điều kiện kinh doanh
+       +--> validate business rules
        |
-       +--> ghi dữ liệu vào cơ sở dữ liệu chính
+       +--> write record to primary database
        |
-       +--> gửi thông báo
+       +--> send notification
 ```
 
-Nếu tiến trình ứng dụng hỏng giữa các bước, Redis đã xóa token nhưng cơ sở dữ liệu chính có thể chưa ghi. Replication, AOF và cấu hình lưu bền còn ảnh hưởng khả năng giữ thao tác sau sự cố máy chủ/failover. Với tác vụ cần xác nhận xử lý, retry hoặc đối soát, nên sử dụng mô hình có trạng thái xử lý và acknowledgement, chẳng hạn Redis Streams hoặc hàng đợi đáng tin cậy, thay vì xem `GETDEL` là hàng đợi giao việc.
+If the application process crashes midway, Redis has already deleted the token while the primary database may not have committed the record. Replication, AOF, and persistence settings also determine whether the deletion survives server crashes or failovers. For workloads requiring processing confirmation, retries, or reconciliation, use a queue/stream with explicit status and acknowledgements—such as Redis Streams or a durable message broker—rather than treating `GETDEL` as a work queue.
 
-### Bảo mật với token một lần
+### Security for One-Time Tokens
 
-Với token nhạy cảm, không đưa giá trị thô vào log và cần cân nhắc dùng tên khóa dẫn xuất từ bản băm token thay vì nhúng bí mật trực tiếp vào key. Việc `GETDEL` hủy giá trị ngay không thay thế xác thực, chống đoán mã, chống thử lại quá nhanh, TLS hay giới hạn truy cập. Đặc biệt, nếu tra cứu khóa dựa trên tài khoản rồi xóa **trước khi** biết người dùng nhập mã đúng, kẻ tấn công có thể làm tiêu hao mã hợp lệ. Phải thiết kế thứ tự xác minh và tiêu thụ mã một cách an toàn.
+For sensitive tokens, never write raw values to logs, and consider deriving key names from a hash of the token rather than embedding secrets directly in key names. Having `GETDEL` destroy the value immediately does not replace authentication, brute-force resistance, rate limiting, TLS, or access control. In particular, if you look up and delete a key by account before verifying the user entered the right code, an attacker could burn legitimate codes. Design the verification and consumption order safely.
 
-### ACL và khả năng tương thích phiên bản
+### ACLs and Version Compatibility
 
-Chạy các lệnh kiểm tra trên môi trường có quyền thích hợp:
+Run verification commands in an environment with appropriate permissions:
 
 ```redis
 INFO server
 COMMAND INFO GETDEL GETEX
 ```
 
-`COMMAND INFO` giúp xác định tên lệnh có được máy chủ đăng ký hay không (nếu tài khoản được phép gọi lệnh kiểm tra). Với máy chủ trước Redis 6.2, hai lệnh có thể không tồn tại. Một số Redis tương thích hoặc dịch vụ được quản lý có thể có tập lệnh khác; phải kiểm tra server đang chạy, không chỉ dựa vào phiên bản thư viện Java.
+`COMMAND INFO` confirms whether the server registers these commands (provided your ACL allows inspection commands). Servers older than Redis 6.2 lack both commands. Some Redis-compatible engines or managed services may differ in command support; check the running server rather than relying solely on the Java client library version.
 
-Nếu không thể nâng cấp, một Lua script được thiết kế và kiểm thử phù hợp có thể thực hiện kiểm tra và xóa nguyên tử thay cho `GETDEL`; không nên ghép `GET` + `DEL` ở client rồi coi đó là tương đương. Ví dụ minh họa ý tưởng trên một khóa String:
+When upgrading is not possible, a properly designed and tested Lua script can perform atomic read-and-delete instead of `GETDEL`; never stitch `GET` + `DEL` on the client and treat them as equivalent. Illustrative script for a single String key:
 
 ```lua
 local value = redis.call('GET', KEYS[1])
@@ -375,28 +375,28 @@ end
 return value
 ```
 
-Script cần được gửi bằng cơ chế `EVAL`/`EVALSHA`, truyền tên khóa qua `KEYS[1]` theo hợp đồng Redis; mẫu trên không thay thế kiểm thử, ACL và các ràng buộc của môi trường. Nếu máy chủ hỗ trợ `GETDEL`, dùng lệnh gốc giúp giảm mã phải duy trì.
+Send scripts via `EVAL`/`EVALSHA`, passing the key through `KEYS[1]` per Redis conventions; this snippet does not replace testing, ACLs, or environment constraints. Where the server supports `GETDEL`, prefer the native command to reduce custom script maintenance.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and Troubleshooting
 
-| Hiện tượng | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | What to Check | Resolution |
 | --- | --- | --- |
-| `GETDEL` trả `nil` ngay lần đầu. | Khóa chưa từng tạo, đã hết TTL, bị xóa hoặc bị request khác tiêu thụ trước. | Kiểm tra đường tạo khóa, TTL, concurrency và log nghiệp vụ an toàn. |
-| `GETDEL` trả `WRONGTYPE`. | Khóa không mang kiểu String. | `TYPE key`, điều chỉnh cách lưu; không dùng `GETDEL` với Hash/List. |
-| `GETEX` làm session sống quá lâu. | Mọi lượt đọc đều kéo TTL, thiếu hạn tuyệt đối. | Chỉ gia hạn khi hoạt động hợp lệ; áp dụng absolute deadline khi cần. |
-| `GETEX ... EX 30` làm TTL giảm từ 120 về 30. | Thời lượng mới thay thế TTL còn lại chứ không cộng thêm. | Xác định chính sách trước khi gọi. |
-| `GETEX ... PERSIST` khiến khóa không tự biến mất. | Đã chủ động bỏ TTL. | Chỉ dùng khi muốn giữ khóa, kiểm tra kết quả `TTL = -1`. |
-| `GETEX` trả `nil` sau khi khóa hết hạn. | TTL đã qua, không có giá trị để gia hạn. | Ghi/tạo lại dữ liệu khi nghiệp vụ cho phép. |
-| Redis báo lệnh không tồn tại. | Phiên bản máy chủ quá cũ hoặc dịch vụ không hỗ trợ. | Dùng `INFO server`, `COMMAND INFO`; cân nhắc nâng cấp hoặc giải pháp nguyên tử phù hợp. |
-| `NOPERM` hoặc lỗi trên replica. | Thiếu quyền ghi lệnh hoặc chọn endpoint chỉ đọc. | Cấp quyền tối thiểu cho thao tác cần thiết, định tuyến primary. |
-| Sau timeout, retry `GETDEL` trả `nil`. | Lệnh trước đã thực thi nhưng phản hồi bị mất. | Thiết kế trạng thái/idempotency, không coi kết quả retry là bằng chứng chưa xử lý. |
-| Sau retry `GETEX EX 60`, TTL dài hơn kỳ vọng. | Mỗi lần thực thi thành công đặt lại hạn tính từ thời điểm đó. | Tránh retry không kiểm soát; dùng deadline tuyệt đối khi yêu cầu. |
+| `GETDEL` returns `nil` on first attempt. | Key was never created, expired, deleted, or claimed by another request. | Inspect creation path, TTL, concurrency, and safe business logs. |
+| `GETDEL` returns `WRONGTYPE`. | Key does not hold a String. | Run `TYPE key` and align storage; do not call `GETDEL` on Hash/List. |
+| `GETEX` keeps sessions alive too long. | Every read refreshes TTL with no absolute cap. | Refresh only on valid activity; enforce an absolute deadline if needed. |
+| `GETEX ... EX 30` shrinks TTL from 120 to 30. | New duration replaces remaining TTL rather than adding to it. | Confirm policy before issuing the command. |
+| `GETEX ... PERSIST` prevents key expiration. | TTL was explicitly removed. | Use only when retention is intended; verify `TTL = -1`. |
+| `GETEX` returns `nil` after key expiration. | TTL elapsed; no value remains to extend. | Recreate/rewrite data when business logic allows. |
+| Redis reports unknown command. | Server version is too old or service disables it. | Check `INFO server` and `COMMAND INFO`; upgrade or use an atomic alternative. |
+| `NOPERM` or replica error. | Missing write permission or routed to a read-only replica. | Grant least-privilege write permission and route to primary. |
+| After timeout, retrying `GETDEL` returns `nil`. | Initial command ran, but reply was lost. | Track state/idempotency; never treat retry `nil` as proof nothing ran. |
+| After retrying `GETEX EX 60`, TTL is longer than expected. | Each successful execution resets the timer from its run time. | Avoid uncontrolled retries; use absolute deadlines when required. |
 
-## 11. Bài thực hành từng bước
+## 11. Step-by-Step Practice
 
-Các ví dụ chỉ thực hiện trên Redis thử nghiệm và prefix `lab:`, tránh ảnh hưởng khóa của hệ thống đang chạy.
+Run these examples only on a test Redis instance with the `lab:` prefix to avoid touching live application keys.
 
-### Bài A — Một lần đọc một lần mất
+### Exercise A — Read Once, Gone Forever
 
 ```redis
 SET lab:redeem:7 "coupon-7" EX 120
@@ -405,9 +405,9 @@ GETDEL lab:redeem:7
 EXISTS lab:redeem:7
 ```
 
-**Giải thích:** lệnh `GETDEL` đầu trả gì? Vì sao lần hai trả `nil`? Nếu hai client cùng chạy, điều gì quyết định client nào nhận được giá trị?
+**Explain:** What does the first `GETDEL` return? Why does the second return `nil`? If two clients run concurrently, what determines which client receives the value?
 
-### Bài B — Gia hạn và rút ngắn TTL
+### Exercise B — Extending and Shortening TTL
 
 ```redis
 SET lab:sliding:1 "active" EX 300
@@ -418,9 +418,9 @@ GETEX lab:sliding:1 EX 600
 TTL lab:sliding:1
 ```
 
-**Giải thích:** vì sao TTL giảm từ gần 300 về gần 60, sau đó tăng về gần 600? Có phải `GETEX` cộng thêm thời lượng mới vào thời lượng còn lại không?
+**Explain:** Why did TTL drop from ~300 to ~60 and then rise to ~600? Does `GETEX` add the new duration onto the remaining TTL?
 
-### Bài C — Bỏ hạn và thử kiểu dữ liệu
+### Exercise C — Removing Expiration and Testing Types
 
 ```redis
 SET lab:draft:1 "draft" EX 90
@@ -431,27 +431,27 @@ GETDEL lab:hash:1
 GETEX lab:hash:1 EX 30
 ```
 
-**Giải thích:** vì sao `TTL lab:draft:1` là `-1`? Vì sao hai lệnh cuối không thể đọc dữ liệu Hash? Lỗi kiểu dữ liệu có làm xóa Hash không?
+**Explain:** Why is `TTL lab:draft:1` equal to `-1`? Why could the last two commands not read the Hash? Did the type error delete the Hash?
 
-### Bài D — Kiểm tra chính sách gia hạn session
+### Exercise D — Checking a Session Renewal Policy
 
-Thiết kế một luồng session có **idle timeout 30 phút** và **absolute timeout 8 giờ**. Xác định thời điểm đọc nào được gọi `GETEX`, điều kiện xác thực trước khi gia hạn và cách đảm bảo không vượt deadline tuyệt đối. Giải thích điều gì xảy ra khi request đến sau khi session đã hết hạn.
+Design a session flow with a **30-minute idle timeout** and an **8-hour absolute timeout**. Specify which reads may call `GETEX`, what authentication checks precede renewal, and how to guarantee the absolute deadline is never exceeded. Explain what happens when a request arrives after the session has expired.
 
-## 12. Câu hỏi tự đánh giá
+## 12. Self-Assessment Questions
 
-1. `GETDEL` khác `GET` rồi `DEL` ở đặc điểm đồng thời nào?
-2. Khi hai request cùng gọi `GETDEL` trên một khóa mà không có lệnh ghi xen vào, có bao nhiêu request nhận được giá trị cũ?
-3. `GETEX key` không có tùy chọn khác gì `GETEX key EX 60`?
-4. `GETEX key EXAT 1893456000` khác `GETEX key EX 1893456000` như thế nào?
-5. Vì sao `GETEX` có thể được xếp vào loại lệnh ghi, dù thao tác trả một giá trị?
-6. Khi `GETDEL` đã thực thi nhưng phản hồi bị mất, retry có an toàn cho nghiệp vụ đòi chính xác một lần không?
-7. Tại sao dùng `GETEX ... EX 60` cho một bộ đếm cửa sổ cố định có thể làm sai chính sách?
-8. Khi nào nên dùng `PERSIST`, và rủi ro gì xảy ra nếu dùng nó cho session hoặc cache?
-9. Vì sao `GETDEL` và `GETEX` không dùng trực tiếp được với Hash?
-10. Với session có hạn tuyệt đối, có thể áp dụng công thức nào để TTL không vượt deadline?
+1. How does `GETDEL` differ from `GET` followed by `DEL` under concurrency?
+2. When two concurrent requests call `GETDEL` on a key with no intervening write, how many receive the old value?
+3. How does `GETEX key` with no options differ from `GETEX key EX 60`?
+4. How does `GETEX key EXAT 1893456000` differ from `GETEX key EX 1893456000`?
+5. Why can `GETEX` be categorized as a write command even though it returns a value?
+6. When `GETDEL` executes but its reply is lost, is retrying safe for an exactly-once business requirement?
+7. Why can using `GETEX ... EX 60` on a fixed-window counter break the intended policy?
+8. When should `PERSIST` be used, and what risk arises if it is applied to sessions or caches?
+9. Why cannot `GETDEL` and `GETEX` be used directly on Hashes?
+10. For a session with an absolute cap, what formula ensures TTL never exceeds the deadline?
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**`GETDEL`** lấy giá trị String và xóa khóa ngay trong một lệnh; thích hợp cho dữ liệu chỉ được tiêu thụ một lần. **`GETEX`** lấy giá trị String rồi tùy chọn đặt lại TTL tương đối, TTL tuyệt đối hoặc bỏ TTL; thích hợp cho những tình huống cần thay đổi vòng đời theo lượt truy cập. Cả hai có từ Redis 6.2 và đều là những thao tác có tác động ghi, cần quyền truy cập và endpoint phù hợp.
+**`GETDEL`** reads a String value and deletes the key in one command, fitting single-consumption data. **`GETEX`** reads a String value and optionally resets a relative TTL, an absolute TTL, or removes the TTL, fitting access-driven lifecycle updates. Both require Redis 6.2+, behave as write-classified commands, and require proper ACL permissions and primary routing.
 
-Khi viết dịch vụ Java dùng Redis, hãy chọn rõ giữa TTL cố định theo lần ghi, TTL làm mới theo hoạt động và deadline tuyệt đối; kiểm soát kết nối đồng thời, xử lý `nil`/`null` và lỗi kiểu dữ liệu, đồng thời thiết kế retry và xác nhận nghiệp vụ riêng. Một lệnh nguyên tử bảo vệ thao tác **trong Redis**, nhưng không tự biến nhiều bước xử lý bên ngoài thành một giao dịch nguyên tử.
+When building Java services with Redis, explicitly choose among fixed write-time TTL, activity-refreshed sliding TTL, and absolute deadlines; guard concurrent access; handle `nil`/`null` and wrong-type errors; and design retry and business confirmation flows separately. An atomic command protects state **inside Redis**, without turning external multi-step workflows into atomic transactions.

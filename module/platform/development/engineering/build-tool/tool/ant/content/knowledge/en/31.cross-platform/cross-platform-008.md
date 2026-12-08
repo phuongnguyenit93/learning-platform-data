@@ -1,14 +1,14 @@
-# Chạy cùng buildfile trên nhiều hệ điều hành để phát hiện phụ thuộc ngầm trong Apache Ant
+# Running the Same Buildfile Across Multiple Operating Systems to Detect Implicit Dependencies in Apache Ant
 
-Apache Ant được thiết kế để mô tả quy trình build bằng XML và thực thi qua Java. Vì vậy, một `build.xml` có thể được dùng trên Windows, Linux và macOS. Tuy nhiên, **buildfile chạy được ở một máy không đồng nghĩa với quy trình build độc lập với hệ điều hành**. Một build có thể vô tình dựa vào tên đường dẫn viết hoa không đúng, ký tự phân cách riêng của Windows, lệnh shell chỉ tồn tại trên Linux, biến môi trường của máy phát triển hoặc cách hệ điều hành xử lý mã hóa và quyền thực thi.
+Apache Ant is designed to describe build workflows in XML and execute them through Java. As a result, a single `build.xml` can run across Windows, Linux, and macOS. However, **a buildfile succeeding on one machine does not guarantee the build process is OS-independent**. A build can inadvertently rely on mismatched path casing, Windows-only path separators, shell commands available only on Linux, a developer's local environment variables, or OS-specific encoding and execute-permission behavior.
 
-Chạy **cùng một buildfile** trên các hệ điều hành khác nhau là cách thực nghiệm để phát hiện những phụ thuộc ngầm đó. Bài này trình bày cách thiết lập phép thử công bằng, đọc lỗi theo từng nhóm nguyên nhân, điều chỉnh Ant theo hướng đa nền tảng và đưa phép thử vào CI.
+Running **the exact same buildfile** across different operating systems is an empirical way to surface these implicit dependencies. This guide explains how to set up a fair cross-platform test, classify failures by root cause, adapt Ant for portability, and integrate the test into CI.
 
-## 1. “Cùng buildfile” và “phụ thuộc ngầm” nghĩa là gì?
+## 1. What Do "Same Buildfile" and "Implicit Dependency" Mean?
 
-Một **buildfile** là tài liệu XML mà Ant đọc, thường có tên `build.xml`. Trong đó, `<project>` chứa các `<target>`, và mỗi target chứa task như `<javac>`, `<copy>`, `<jar>` hoặc `<exec>`.
+A **buildfile** is the XML document Ant reads, typically named `build.xml`. Inside it, `<project>` defines `<target>` elements, and each target executes tasks such as `<javac>`, `<copy>`, `<jar>`, or `<exec>`.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="example" default="package" basedir=".">
@@ -29,53 +29,53 @@ Ví dụ:
 </project>
 ```
 
-Nếu repository này có mã Java đúng cấu trúc, ta có thể gọi **cùng mục tiêu** ở các hệ điều hành:
+When a repository has matching Java sources, you can invoke **the same targets** across operating systems:
 
 ```bash
 ant -f build.xml clean package
 ```
 
-Lưu ý: ví dụ XML ở trên chưa khai báo target `clean`, nên với riêng file mẫu ấy, lệnh hợp lệ là `ant -f build.xml package`. Khi cần chạy `clean package` trong các ví dụ thực hành phía sau, ta sẽ khai báo thêm target `clean`.
+Note: the XML snippet above does not declare a `clean` target yet, so for that standalone sample the valid command is `ant -f build.xml package`. When running `clean package` in the practice examples below, we will add the `clean` target explicitly.
 
-**Phụ thuộc ngầm** là điều kiện mà build cần để thành công nhưng chưa được mô tả, kiểm tra hoặc chuẩn hóa đầy đủ. Ví dụ:
+An **implicit dependency** is a condition the build requires to succeed that has not been adequately documented, verified, or standardized. For example:
 
-- Ant tìm được `bash` vì máy cá nhân đã cài Git Bash, trong khi máy Windows CI không có `bash` trong `PATH`.
-- Đường dẫn trong `build.xml` ghi `Config/app.properties` nhưng file thật tên `config/app.properties`; một hệ thống tệp không phân biệt hoa thường có thể che lỗi.
-- Một task gọi `python3` mặc dù máy phát triển chỉ dùng `python` hoặc ngược lại.
-- Source được lưu bằng UTF-8 nhưng quá trình biên dịch lại dùng mã hóa mặc định khác.
-- Script được gọi từ một thư mục làm việc nhất định, không được khai báo trong build.
+- Ant finds `bash` because Git Bash is installed on a personal laptop, while the Windows CI runner lacks `bash` on `PATH`.
+- A path in `build.xml` says `Config/app.properties` while the real file is `config/app.properties`; a case-insensitive filesystem hides the bug.
+- A task invokes `python3` even though a developer machine uses `python`, or vice versa.
+- Sources are saved in UTF-8, yet compilation falls back to another default platform encoding.
+- A script runs assuming a specific working directory that is never declared in the build.
 
-Thử nghiệm đa nền tảng làm lộ những giả định như vậy vì mỗi hệ điều hành, shell và hệ thống tệp có những đặc điểm khác nhau.
+Cross-platform testing exposes these assumptions because each OS, shell, and filesystem behaves differently.
 
-## 2. Phân biệt những lớp phụ thuộc cần quan sát
+## 2. Distinguishing the Dependency Layers to Observe
 
-Một lỗi biểu hiện khác nhau giữa Windows, Linux và macOS không nhất thiết do bản thân Ant. Trước khi sửa, cần phân biệt:
+A failure that differs across Windows, Linux, and macOS is not necessarily caused by Ant itself. Before fixing anything, distinguish the layers:
 
-| Lớp phụ thuộc | Khác biệt có thể gặp | Triệu chứng |
+| Dependency Layer | Potential Differences | Typical Symptoms |
 | --- | --- | --- |
-| Hệ thống tệp | Phân biệt hoa/thường, đường dẫn, symlink, quyền | `File not found`, file thiếu, copy lỗi |
-| Shell và lệnh ngoài | `cmd.exe`, PowerShell, `sh`, `bash`, `cp`, `rm` | Không tìm thấy executable, exit code khác 0 |
-| JDK/JRE | Phiên bản Java, `JAVA_HOME`, compiler, locale | `javac` lỗi, class không tương thích |
-| Apache Ant và task mở rộng | Phiên bản Ant, task library, Ant installation | `taskdef` lỗi, thuộc tính/task không hỗ trợ |
-| Biến môi trường và thư mục làm việc | `PATH`, `HOME`, `TEMP`, working directory | Chỉ build thành công trên một máy |
-| Encoding và line ending | UTF-8, CRLF/LF, mã hóa mặc định | Ký tự sai, script lỗi, test so sánh thất bại |
-| Quyền và công cụ hệ thống | Executable bit, file lock, antivirus | `Permission denied`, không xóa/ghi được file |
-| Thứ tự file, timestamp và múi giờ | Liệt kê file, timestamp ZIP/JAR, timezone | Artifact/test không nhất quán |
+| Filesystem | Case sensitivity, path syntax, symlinks, permissions | `File not found`, missing files, copy errors |
+| Shell and external commands | `cmd.exe`, PowerShell, `sh`, `bash`, `cp`, `rm` | Executable not found, non-zero exit code |
+| JDK/JRE | Java version, `JAVA_HOME`, compiler, locale | `javac` errors, incompatible class versions |
+| Apache Ant and extension tasks | Ant version, task libraries, Ant installation | `taskdef` errors, unsupported attributes/tasks |
+| Environment variables and working dir | `PATH`, `HOME`, `TEMP`, working directory | Build succeeds only on one machine |
+| Encoding and line endings | UTF-8, CRLF/LF, default charset | Garbled characters, broken scripts, failed string comparisons |
+| Permissions and system tools | Execute bit, file locks, antivirus | `Permission denied`, unable to delete/write files |
+| File ordering, timestamps, and timezone | Directory listing order, ZIP/JAR timestamps, timezone | Inconsistent artifacts or tests |
 
-Điều cần tìm là **nguyên nhân nền tảng có thể tái hiện**, chứ không chỉ là một dòng log khác nhau.
+The objective is finding **reproducible platform-level causes**, not merely comparing differing log lines.
 
-## 3. Chuẩn bị phép thử để so sánh được
+## 3. Setting Up a Fair Comparison Test
 
-Nếu mỗi máy dùng một bản source khác nhau và phiên bản Java khác nhau, khó xác định lỗi xuất phát từ hệ điều hành hay từ môi trường. Vì vậy, chuẩn bị cùng một điểm xuất phát:
+If each machine checks out a different source revision and runs a different Java version, it becomes hard to tell whether a failure stems from the OS or environment drift. Establish a common baseline:
 
-1. **Dùng cùng commit của repository.** Checkout cùng revision, bao gồm `build.xml` và các file được import, thư viện versioned và script liên quan.
-2. **Thống nhất phiên bản Java và Ant.** Ví dụ cùng JDK 17, cùng phiên bản Ant được hỗ trợ. Nếu muốn kiểm tra thêm tương thích phiên bản, làm thành phép thử riêng.
-3. **Xác định task cần chạy.** Chọn cùng lệnh Ant và tập tham số `-D` trên mọi máy; thường bắt đầu từ target `clean` và một target tổng hợp như `verify` hoặc `dist`.
-4. **Chuẩn hóa nguồn đầu vào.** Kiểm tra file phụ thuộc có được commit, tải về hoặc tạo bởi một target chuẩn bị công khai; đừng dựa vào file còn sót từ build cũ.
-5. **Ghi lại môi trường.** Đường dẫn buildfile, Java/Ant version, hệ điều hành, thư mục chạy và những biến cấu hình bắt buộc.
-6. **So sánh đầu ra hợp lý.** Kiểm tra artifact được tạo, số file mong đợi và test; không mặc định mọi file ZIP/JAR phải giống hệt từng byte nếu timestamp, thứ tự entry hoặc metadata chưa được chuẩn hóa.
+1. **Use the exact same repository commit.** Check out the same revision, including `build.xml`, imported files, versioned libraries, and scripts.
+2. **Standardize Java and Ant versions.** Use the same JDK (e.g., JDK 17) and supported Ant version everywhere. If testing version compatibility too, make that a separate test axis.
+3. **Run the exact same targets.** Execute identical Ant commands and `-D` parameters across machines—typically starting from `clean` through an aggregate target like `verify` or `dist`.
+4. **Control inputs.** Verify dependencies are committed, downloaded, or generated by an explicit preparation target; never rely on leftover files from prior builds.
+5. **Record environment details.** Buildfile path, Java/Ant versions, OS, execution directory, and required configuration variables.
+6. **Compare outputs sensibly.** Verify generated artifacts, expected file counts, and tests; do not expect every ZIP/JAR to match byte-for-byte unless timestamps, entry ordering, and metadata are explicitly normalized.
 
-Các lệnh lấy thông tin thông dụng:
+Common inspection commands:
 
 ```bash
 java -version
@@ -83,19 +83,19 @@ ant -version
 ant -f build.xml -projecthelp
 ```
 
-Lệnh `ant -f build.xml -projecthelp` cho biết thông tin project và các target có mô tả; nó **không nhất thiết liệt kê mọi target** nếu có target không có thuộc tính `description`. Khi cần trace, dùng `-verbose` hoặc `-debug` cho chính lệnh đang thất bại.
+`ant -f build.xml -projecthelp` prints project info and targets that carry a `description`; it **does not necessarily list every target** if some lack `description`. When tracing a failure, add `-verbose` or `-debug` to the failing command itself.
 
-Lấy commit đang thử:
+Record the commit under test:
 
 ```bash
 git rev-parse HEAD
 ```
 
-Phép thử nên gồm cả **clean build** và **incremental build**. Clean build phát hiện đầu vào còn thiếu hoặc sự phụ thuộc vào artifact từ lần chạy trước; incremental build có thể làm lộ lỗi so sánh timestamp hoặc file khóa bởi tiến trình khác.
+Testing should cover both **clean builds** and **incremental builds**. Clean builds uncover missing inputs or accidental reliance on leftover outputs; incremental builds reveal timestamp comparison issues or file locks held by other processes.
 
-## 4. Tạo một buildfile kiểm thử nền tảng
+## 4. Creating a Baseline Cross-Platform Test Buildfile
 
-Có thể dùng một buildfile nhỏ, tránh lệ thuộc shell, làm điểm khởi đầu. Giả sử project có `src/main/java`, `src/main/resources` và cần tạo JAR:
+Start with a small buildfile free of shell dependencies. Assume a project containing `src/main/java` and `src/main/resources` that produces a JAR:
 
 ```text
 demo/
@@ -168,35 +168,35 @@ demo/
 </project>
 ```
 
-Trong project này, `src/main/resources` phải tồn tại theo cấu trúc đã nêu. Target `environment` hiển thị thông tin và xác nhận gốc mã nguồn có mặt. Target `clean`, `mkdir`, `javac`, `copy` và `jar` dùng các task Ant thay vì lệnh xóa/tạo thư mục riêng của từng OS.
+In this project, `src/main/resources` must exist per the layout shown. The `environment` target prints diagnostics and confirms the source root exists. `clean`, `mkdir`, `javac`, `copy`, and `jar` rely on Ant tasks rather than OS-specific directory deletion/creation commands.
 
-Chạy tại thư mục `demo` trên mọi hệ điều hành đã cài Java và Ant:
+Run from the `demo` directory on any OS with Java and Ant installed:
 
 ```bash
 ant -f build.xml clean verify
 ```
 
-Khi test bằng CLI, lệnh `ant -f build.xml clean verify` yêu cầu Ant chạy lần lượt các target đã truyền; target phụ thuộc của `verify` vẫn được Ant sắp xếp theo `depends`. Với build thực tế, tránh để target `clean` vô tình xóa thư mục ngoài vùng `build`; luôn đặt thư mục đầu ra rõ ràng.
+On the CLI, `ant -f build.xml clean verify` executes the passed targets in sequence, resolving `verify`'s `depends` graph as usual. In production builds, ensure `clean` never deletes outside the `build` area; always declare output paths explicitly.
 
-## 5. Lỗi đường dẫn và chữ hoa/chữ thường
+## 5. Path and Case-Sensitivity Bugs
 
-### 5.1. Không tự ghép separator của một hệ điều hành
+### 5.1. Do Not Hardcode One OS's Separator
 
-Cấu hình dễ gây lỗi:
+Error-prone setup:
 
 ```xml
 <property name="classes.dir" value="build\classes"/>
 <property name="source.file" value="src\main\java\demo\Main.java"/>
 ```
 
-Dấu gạch chéo ngược `\` gắn với cú pháp đường dẫn Windows; trên hệ điều hành khác, chuỗi đó có thể không biểu diễn các thư mục như mong muốn. Thực hành tốt hơn là dùng dấu `/` trong đường dẫn XML tương đối và thuộc tính `location` khi cần đường dẫn tệp:
+Backslashes (`\`) belong to Windows path syntax; on other systems, those strings may fail to resolve directories as intended. Better practice is using `/` in relative XML paths together with `location` for file-path properties:
 
 ```xml
 <property name="classes.dir" location="build/classes"/>
 <property name="source.dir" location="src/main/java"/>
 ```
 
-Ant/Java có cơ chế chuyển đường dẫn sang cách biểu diễn phù hợp của hệ thống đang chạy. Khi truyền classpath, dùng kiểu `<path>` thay vì nối thủ công bằng `;` hay `:`:
+Ant/Java translates paths into the representation suited to the host OS. When configuring classpaths, use `<path>` instead of joining manually with `;` or `:`:
 
 ```xml
 <path id="compile.classpath">
@@ -211,24 +211,24 @@ Ant/Java có cơ chế chuyển đường dẫn sang cách biểu diễn phù h�
 </javac>
 ```
 
-Ở Windows, các phần tử classpath được nối theo separator hệ thống; trên Unix-like, separator khác. Một chuỗi hard-code như `lib/a.jar;lib/b.jar` sẽ tạo phụ thuộc ngầm vào định dạng của một OS nếu sử dụng nơi không tự chuyển đổi.
+On Windows, classpath entries are joined with the Windows separator; on Unix-like systems, the Unix separator is used. A hardcoded string such as `lib/a.jar;lib/b.jar` introduces an implicit OS-format dependency wherever Ant does not automatically convert it.
 
-### 5.2. Phân biệt hoa/thường của hệ thống tệp
+### 5.2. Filesystem Case Sensitivity
 
-Giả sử tên file thật là `src/main/resources/config/app.properties` nhưng Ant tham chiếu:
+Suppose the real file is `src/main/resources/config/app.properties`, while Ant references:
 
 ```xml
 <copy file="src/main/resources/Config/app.properties"
       tofile="build/app.properties"/>
 ```
 
-Một hệ thống tệp không phân biệt hoa/thường có thể chấp nhận `Config` thay vì `config`. Linux thường dùng hệ thống tệp phân biệt hoa/thường, trong khi Windows thường không; macOS tùy cách định dạng ổ đĩa. Vì vậy, **không coi tất cả máy Windows hoặc macOS có cùng tính chất**, và cũng không kết luận từ tên hệ điều hành rằng phép thử hoa/thường chắc chắn giống nhau.
+A case-insensitive filesystem accepts `Config` in place of `config`. Linux commonly uses case-sensitive filesystems, whereas Windows commonly does not; macOS depends on volume formatting. Therefore, **never assume all Windows or macOS machines share identical properties**, nor infer case-sensitivity guarantees solely from OS names.
 
-Sửa tên đường dẫn trong buildfile để khớp đúng tên được version control lưu. Kiểm tra cả thư mục, tên JAR, class/package và file tài nguyên. Đừng sửa bằng cách tạo hai file chỉ khác chữ hoa, vì repository đó sẽ gặp vấn đề trên hệ thống tệp không phân biệt hoa/thường.
+Fix paths in the buildfile to match the exact names stored in version control—covering directories, JAR names, classes/packages, and resources. Never "fix" this by committing two files differing only in case, as that breaks checkouts on case-insensitive filesystems.
 
-### 5.3. Đường dẫn tuyệt đối và thư mục làm việc
+### 5.3. Absolute Paths and Working Directories
 
-Đường dẫn như `C:\Users\...\project` hoặc `/home/alice/project` là dấu hiệu phụ thuộc vào một máy. Thay bằng thuộc tính tương đối với `basedir` hoặc cho phép người vận hành truyền cấu hình:
+Paths such as `C:\Users\...\project` or `/home/alice/project` tie the build to one workstation. Replace them with paths relative to `basedir`, or let operators pass overrides:
 
 ```xml
 <project name="demo" default="show-path" basedir=".">
@@ -239,7 +239,7 @@ Sửa tên đường dẫn trong buildfile để khớp đúng tên được ver
 </project>
 ```
 
-Nếu script ngoài cần một thư mục chạy cụ thể, khai báo `dir` trên `<exec>` thay vì giả định người dùng đã `cd` đến đúng vị trí:
+If an external script requires a specific working directory, set `dir` on `<exec>` instead of assuming the user ran `cd` beforehand:
 
 ```xml
 <exec executable="git" dir="${basedir}" failonerror="true">
@@ -248,11 +248,11 @@ Nếu script ngoài cần một thư mục chạy cụ thể, khai báo `dir` tr
 </exec>
 ```
 
-Ví dụ này vẫn đòi hỏi `git` có trên `PATH`, nhưng không còn phụ thuộc vào working directory của terminal theo cách thiếu kiểm soát.
+This still requires `git` on `PATH`, yet eliminates uncontrolled dependence on the terminal's working directory.
 
-## 6. Lệnh shell và executable là phụ thuộc ngầm thường gặp
+## 6. Shell Commands and Executables as Common Implicit Dependencies
 
-Các dòng dưới đây có thể chỉ chạy được ở một nhóm máy:
+Snippets like the following may only work on a subset of machines:
 
 ```xml
 <exec executable="rm">
@@ -266,20 +266,20 @@ Các dòng dưới đây có thể chỉ chạy được ở một nhóm máy:
 </exec>
 ```
 
-Windows thường không có `rm` và `bash` như lệnh gốc. Ngược lại, `cmd /c`, `copy` hay `del` không phải giao diện shell tiêu chuẩn trên Linux/macOS. Một máy có cài Git Bash hoặc WSL có thể che giấu phụ thuộc này.
+Windows normally lacks native `rm` and `bash` commands. Conversely, `cmd /c`, `copy`, and `del` are not standard shell interfaces on Linux/macOS. Installing Git Bash or WSL locally can mask these dependencies.
 
-Với thao tác Ant đã hỗ trợ, ưu tiên task tích hợp:
+Whenever Ant supports an operation natively, prefer built-in tasks:
 
-| Mục đích | Cách phụ thuộc shell | Task Ant tương ứng |
+| Goal | Shell-Dependent Approach | Equivalent Ant Task |
 | --- | --- | --- |
-| Tạo thư mục | `mkdir -p build/classes` | `<mkdir dir="build/classes"/>` |
-| Xóa cây build | `rm -rf build` | `<delete dir="build"/>` |
-| Copy file/tập file | `cp -r ...` | `<copy>` với `<fileset>` |
-| Tạo archive | `zip`, `jar` từ shell | `<zip>`, `<jar>` |
-| Biên dịch Java | gọi `javac` bằng shell | `<javac>` |
-| Chạy Java class | gọi `java` bằng shell | `<java>` |
+| Create directories | `mkdir -p build/classes` | `<mkdir dir="build/classes"/>` |
+| Delete build tree | `rm -rf build` | `<delete dir="build"/>` |
+| Copy files/sets | `cp -r ...` | `<copy>` with `<fileset>` |
+| Create archives | shell `zip`, `jar` | `<zip>`, `<jar>` |
+| Compile Java | shell `javac` | `<javac>` |
+| Run Java class | shell `java` | `<java>` |
 
-Nếu vẫn cần một công cụ ngoài (trình tạo mã, formatter hoặc compiler khác), khai báo executable bằng property để người chạy hoặc CI cung cấp giá trị phù hợp:
+If an external tool (such as a code generator, formatter, or alternate compiler) is still required, parameterize the executable as a property so callers or CI can supply the right value:
 
 ```xml
 <project name="external-tool" default="check">
@@ -293,25 +293,25 @@ Nếu vẫn cần một công cụ ngoài (trình tạo mã, formatter hoặc co
 </project>
 ```
 
-Trên mỗi môi trường, truyền đường dẫn executable tương ứng nếu cần:
+On each environment, pass the matching executable path if needed:
 
 ```bash
 ant -f build.xml -Dtool.executable=my-tool check
 ```
 
-Tham số `-D` cho phép cấu hình mà không sửa `build.xml`. Đối với Windows, đôi khi executable thực sự có đuôi `.cmd`/`.bat`; với Unix-like có thể là file nhị phân hoặc script có quyền thực thi. Khi dùng `<exec>`, sử dụng các phần tử `<arg value="..."/>` để truyền từng đối số, tránh nối thủ công một chuỗi shell chứa khoảng trắng hoặc ký tự đặc biệt.
+`-D` allows configuration without editing `build.xml`. On Windows, an executable may carry a `.cmd`/`.bat` extension; on Unix-like systems, it may be a binary or an executable script. Inside `<exec>`, use `<arg value="..."/>` elements for individual arguments instead of concatenating shell command strings containing spaces or special characters.
 
-Không nên đặt `failonerror="false"` chỉ để phép thử đa nền tảng hiện màu xanh: làm vậy dễ khiến lỗi công cụ ngoài bị bỏ qua.
+Never set `failonerror="false"` just to make a cross-platform run turn green: doing so quietly hides external tool failures.
 
-## 7. Biến môi trường, Java và Ant: kiểm tra trước khi sử dụng
+## 7. Environment Variables, Java, and Ant: Verify Before Use
 
-Một build có thể vô tình dựa vào `JAVA_HOME`, `ANT_HOME`, `PATH` hoặc đường dẫn thư viện trong máy người viết. Ant cho phép truy cập biến môi trường bằng:
+A build can implicitly depend on `JAVA_HOME`, `ANT_HOME`, `PATH`, or local library locations. Ant can read environment variables via:
 
 ```xml
 <property environment="env"/>
 ```
 
-Ví dụ một công cụ là bắt buộc:
+Example when a tool is required:
 
 ```xml
 <project name="tool-required" default="check-tool">
@@ -325,9 +325,9 @@ Ví dụ một công cụ là bắt buộc:
 </project>
 ```
 
-Lệnh `<fail unless="...">` giúp xác định rõ giả định của build thay vì để nhiều task thất bại về sau với thông báo khó hiểu. Chú ý tên và chữ hoa/thường của biến môi trường; cách hệ điều hành lưu và tra cứu tên biến có thể khác nhau, trong khi tên property của Ant phải được tham chiếu chính xác.
+`<fail unless="...">` surfaces the build's assumptions upfront instead of letting downstream tasks fail with cryptic errors. Pay attention to environment-variable casing; operating systems store and look up names differently, while Ant property references are exact.
 
-Với Java, cần ghi lại cả runtime đang được dùng và phiên bản compiler. Ví dụ:
+For Java, record both the active runtime and compiler versions:
 
 ```bash
 java -version
@@ -335,13 +335,13 @@ javac -version
 ant -version
 ```
 
-Một số máy có nhiều JDK, nên lệnh `java` nhìn thấy từ terminal không nhất thiết phản ánh toàn bộ cấu hình Java mà Ant launcher lựa chọn. Khi điều tra, xem cả `JAVA_HOME`, `PATH` và thông tin môi trường trong log. Nếu build sử dụng task bên ngoài khai báo qua `<taskdef>`, dependency đó cũng phải được cung cấp nhất quán cho mọi OS.
+Machines with multiple JDKs installed may resolve `java` in a terminal differently from the Java installation selected by Ant's launcher. When investigating, check `JAVA_HOME`, `PATH`, and logged environment details. If the build uses external tasks loaded via `<taskdef>`, those dependencies must also be provided consistently across all OSes.
 
-**Tách thử nghiệm hệ điều hành khỏi thử nghiệm phiên bản:** lần đầu nên giữ Java và Ant thống nhất trên mọi runner. Sau khi xác định build đa nền tảng ổn định, có thể bổ sung trục phiên bản JDK/Ant nếu mục tiêu của dự án yêu cầu.
+**Separate OS testing from version testing:** keep Java and Ant versions identical across runners at first. Once cross-platform stability is confirmed, add a JDK/Ant version axis if project requirements demand it.
 
-## 8. Encoding, xuống dòng và cách tạo script
+## 8. Encoding, Line Endings, and Script Generation
 
-Mã Java chứa tiếng Việt hoặc ký tự Unicode có thể biên dịch được trên máy này nhưng lỗi trên máy khác nếu task phụ thuộc charset mặc định. Chỉ định encoding rõ ràng:
+Java files containing Vietnamese or other Unicode characters may compile on one machine and fail on another if tasks rely on the platform default charset. Specify encoding explicitly:
 
 ```xml
 <javac srcdir="src/main/java"
@@ -350,15 +350,15 @@ Mã Java chứa tiếng Việt hoặc ký tự Unicode có thể biên dịch đ
        includeantruntime="false"/>
 ```
 
-Với văn bản được ghi, lọc hoặc đọc bởi task khác, xem task đó có tham số `encoding`/`outputencoding` hay không và dùng nhất quán. Không bật cơ chế lọc văn bản lên file nhị phân chỉ để đổi line ending.
+For text written, filtered, or read by other tasks, check whether those tasks provide `encoding`/`outputencoding` attributes and apply them consistently. Never apply text filtering to binary files just to normalize line endings.
 
-Line ending cũng khác nhau:
+Line endings also differ:
 
-- Windows thường dùng CRLF (`\r\n`) trong nhiều công cụ.
-- Linux/macOS thường dùng LF (`\n`).
-- Shell script có shebang như `#!/bin/sh` có thể lỗi khi file vô tình lưu CRLF; interpreter có thể hiểu ký tự `\r` là một phần đường dẫn.
+- Windows tools commonly use CRLF (`\r\n`).
+- Linux/macOS commonly use LF (`\n`).
+- Shell scripts with a shebang such as `#!/bin/sh` fail if accidentally saved with CRLF; the kernel/interpreter can treat `\r` as part of the interpreter path.
 
-Khi cần tạo bản shell script có LF một cách chủ đích, Ant có task `<fixcrlf>`, ví dụ:
+When generating LF shell scripts intentionally, Ant offers `<fixcrlf>`, for example:
 
 ```xml
 <target name="prepare-scripts">
@@ -370,15 +370,15 @@ Khi cần tạo bản shell script có LF một cách chủ đích, Ant có task
 </target>
 ```
 
-Đây là ví dụ **chuyển đổi bản sao script**, không chỉnh trực tiếp file nguồn. Trong repository thực tế, thiết lập line ending qua version control cũng giúp hạn chế thay đổi không chủ đích. Khi chạy script trên Unix-like, quyền thực thi (`chmod +x`) và vị trí interpreter cũng cần được kiểm soát; task chuyển line ending không tự đảm bảo mọi script đều có quyền chạy.
+This example **transforms copies of scripts**, leaving source files untouched. In real repositories, configuring line endings via version control also curbs accidental drift. When running scripts on Unix-like systems, execute permissions (`chmod +x`) and interpreter paths must also be managed; line-ending conversion alone does not make scripts executable.
 
-Một số thử nghiệm liên quan locale và timezone cũng đáng chú ý: các task hoặc test tự định dạng số, ngày, tên tháng hay so sánh chuỗi có thể phụ thuộc vào cấu hình máy. Nếu artifact hoặc test cần định dạng nhất quán, hãy đặt locale/timezone theo giao diện của chương trình hoặc JVM và ghi rõ yêu cầu trong build.
+Tests sensitive to locale and timezone also merit attention: tasks or tests formatting numbers, dates, month names, or sorting strings can depend on machine settings. Whenever consistent formatting is required, configure locale/timezone explicitly on the program or JVM and document it in the build.
 
-## 9. Symlink, khóa file và hành vi hệ thống tệp
+## 9. Symlinks, File Locks, and Filesystem Behavior
 
-Symlink (liên kết tượng trưng) có thể được hỗ trợ và quản lý khác nhau theo quyền người dùng, filesystem và cách checkout. Nếu build giả định `assets/current` là symlink tới một cây khác, việc copy hoặc quét tệp có thể tạo kết quả khác ở Windows.
+Symlinks (symbolic links) differ in support and behavior depending on user privileges, filesystems, and checkout tools. If a build assumes `assets/current` is a symlink to another tree, copying or scanning files may behave differently on Windows.
 
-Với `<fileset>`, cần xác định rõ có đi theo symlink hay không:
+With `<fileset>`, specify explicitly whether to traverse symlinks:
 
 ```xml
 <fileset dir="src/main/resources"
@@ -386,49 +386,49 @@ Với `<fileset>`, cần xác định rõ có đi theo symlink hay không:
          followsymlinks="false"/>
 ```
 
-Giá trị này phù hợp nếu muốn tránh đi theo đường dẫn tượng trưng tới vùng dữ liệu ngoài phạm vi; nó cũng làm thay đổi tập tài nguyên nếu nội dung bắt buộc nằm sau link. Không nên dùng như biện pháp sửa lỗi chung khi chưa hiểu cấu trúc nguồn.
+This prevents traversing symbolic links outside the intended boundary; it also changes which resources are collected if required assets sit behind a link. Do not apply it as a blanket fix without understanding the source layout.
 
-Khóa file là một khác biệt dễ thấy: trên Windows, một file đang bị tiến trình sử dụng có thể không xóa được; trên Unix-like, cơ chế xóa file đang mở thường khác. Nếu `<delete dir="build"/>` thất bại sau khi test hoặc service chạy nền, hãy bảo đảm quy trình đã dừng tiến trình và đóng file handle. Tránh khắc phục bằng cách bỏ qua mọi lỗi xóa, vì artifact cũ có thể che khuất lỗi thật.
+File locking is another prominent difference: on Windows, a file held open by a process may resist deletion; on Unix-like systems, unlinking an open file works differently. If `<delete dir="build"/>` fails after tests or background services run, ensure processes are stopped and file handles closed. Avoid hiding failures by ignoring deletion errors, as stale artifacts mask real bugs.
 
-Ngoài ra, cần lưu ý độ dài đường dẫn, tên file dành riêng cho hệ thống, quyền truy cập và sự khác nhau của ổ đĩa gắn ngoài. Chạy trên nhiều OS phát hiện được nhiều khác biệt, nhưng không tự bảo đảm tương thích với mọi filesystem hoặc cấu hình bảo mật trên cùng OS.
+Also watch path-length limits, OS-reserved filenames, permissions, and external/mounted drives. Running across multiple OSes catches many issues, though it does not guarantee compatibility with every filesystem or security policy on a given OS.
 
-## 10. Thử cùng target trên ba hệ điều hành
+## 10. Running the Same Target Across Three Operating Systems
 
-Với project đã có target `clean` và `verify`, một phép thử thủ công có thể bắt đầu như sau:
+Once a project has `clean` and `verify` targets, manual verification can start as follows:
 
-| Nền tảng | Môi trường chạy lệnh | Lệnh Ant chung |
+| Platform | Command Environment | Common Ant Command |
 | --- | --- | --- |
-| Windows | PowerShell hoặc Command Prompt | `ant -f build.xml clean verify` |
-| Linux | Terminal / shell có Ant trên PATH | `ant -f build.xml clean verify` |
-| macOS | Terminal / shell có Ant trên PATH | `ant -f build.xml clean verify` |
+| Windows | PowerShell or Command Prompt | `ant -f build.xml clean verify` |
+| Linux | Terminal / shell with Ant on `PATH` | `ant -f build.xml clean verify` |
+| macOS | Terminal / shell with Ant on `PATH` | `ant -f build.xml clean verify` |
 
-Mục tiêu của phép thử là giữ nguyên **nội dung `build.xml` và mục tiêu được gọi**, không yêu cầu mọi bước cài đặt công cụ ở các OS phải có cú pháp giống nhau. Java và Ant cần được cài theo cách phù hợp với runner; nếu cần dependency bên ngoài, khai báo và cung cấp chúng trước khi chạy.
+The test aims to keep **`build.xml` and the invoked targets unchanged**, without requiring installation steps for Java and Ant to look identical across OSes. Install Java and Ant using each runner's standard method; if external dependencies are required, declare and provision them beforehand.
 
-Ngoài lần build sạch, thực hiện thêm:
+Beyond the clean build, run a second build:
 
 ```bash
 ant -f build.xml verify
 ```
 
-Lần chạy thứ hai giúp quan sát build tăng dần. So sánh xem có target nào luôn làm lại không cần thiết, có file nào bị giữ khóa, hoặc có behavior nào tùy thuộc timestamp không.
+This second run tests incremental behavior—revealing whether targets unnecessarily rerun, files remain locked, or tasks behave oddly due to timestamps.
 
-Ghi nhận tối thiểu cho mỗi lần chạy:
+Capture a minimum record for each run:
 
-| Trường thông tin | Ví dụ nội dung cần ghi |
+| Field | Example Entry |
 | --- | --- |
-| Commit | Cùng mã commit trên cả ba máy |
-| OS và loại filesystem | Windows + NTFS; Linux + ext4; macOS + APFS (nếu đúng thực tế) |
-| JDK, Ant | Phiên bản đầy đủ |
-| Lệnh | `ant -f build.xml clean verify` |
-| Trạng thái | Thành công / thất bại và target bị lỗi |
-| Log trọng tâm | Dòng đầu tiên mô tả nguyên nhân, đường dẫn và task liên quan |
-| Kết quả | JAR/tài nguyên/test report hiện diện đúng nhu cầu |
+| Commit | Identical commit SHA across all three machines |
+| OS and filesystem | Windows + NTFS; Linux + ext4; macOS + APFS (as actually used) |
+| JDK, Ant | Full version strings |
+| Command | `ant -f build.xml clean verify` |
+| Status | Pass / fail and failing target |
+| Key log lines | First error line, path, and task involved |
+| Output | Expected JAR/resources/test reports present |
 
-Không cần cố so sánh toàn bộ log từng byte: đường dẫn tuyệt đối, dấu phân cách, thời gian và chuỗi hệ điều hành có thể khác hợp lệ. Thay vào đó, so sánh hành vi và các điều kiện mà build hứa hẹn cung cấp.
+Do not try to diff logs byte-for-byte: absolute paths, separators, timestamps, and OS strings legitimately vary. Compare behavior and the guarantees the build promises instead.
 
-## 11. Chẩn đoán từ một lỗi chỉ xuất hiện ở một OS
+## 11. Diagnosing an OS-Specific Failure
 
-Ví dụ build thành công trên Windows nhưng thất bại trên Linux:
+Suppose a build passes on Windows yet fails on Linux:
 
 ```text
 BUILD FAILED
@@ -436,34 +436,34 @@ BUILD FAILED
 .../src/main/resources/Config/app.properties to copy.
 ```
 
-Cách điều tra:
+Investigation steps:
 
-1. Đọc đúng task và đường dẫn trong log, thay vì chỉ dựa vào `BUILD FAILED`.
-2. Kiểm tra tên file thực tế trong checkout và đường dẫn viết trong `build.xml`, đặc biệt phân biệt `Config` và `config`.
-3. Xác nhận file có được commit/truyền vào runner, không phải file tồn tại ngẫu nhiên trên máy phát triển.
-4. Sửa cấu hình nguồn để khớp tên thực hoặc bổ sung bước chuẩn bị có kiểm soát.
-5. Chạy lại **cùng target** trên máy đang lỗi, rồi trên các OS còn lại.
+1. Read the specific task and path in the log rather than stopping at `BUILD FAILED`.
+2. Check the real filename in the checkout against the path in `build.xml`, paying close attention to `Config` vs. `config`.
+3. Confirm the file is actually committed or supplied to the runner, not sitting untracked on a developer machine.
+4. Fix the configuration or source name so they match, or add an explicit preparation step.
+5. Rerun the **exact same target** on the failing OS first, then across the remaining OSes.
 
-Một ví dụ khác: Linux chạy được nhưng Windows báo executable không tìm thấy:
+Another example: Linux passes, while Windows reports an executable cannot be found:
 
 ```text
 Execute failed: java.io.IOException:
 Cannot run program "bash": CreateProcess error=2
 ```
 
-Lúc này, nguyên nhân gần nhất là task `<exec>` gọi `bash`. Nếu script chỉ dùng để copy hoặc xóa, đổi sang task Ant tích hợp. Nếu script thật sự cần Bash, hãy khai báo Bash là dependency bắt buộc và cung cấp trên runner tương ứng; không coi đó là một build hoàn toàn độc lập với shell.
+Here, the immediate cause is an `<exec>` task invoking `bash`. If the script merely copies or deletes files, replace it with built-in Ant tasks. If Bash is genuinely required, declare Bash as a mandatory dependency and provision it on Windows runners; do not label the build shell-independent.
 
-### Thêm chế độ log khi cần
+### Increasing Log Verbosity When Needed
 
 ```bash
 ant -f build.xml -verbose clean verify
 ```
 
-`-verbose` cho biết nhiều hơn về các task và đường dẫn được xử lý. Nếu chưa đủ, có thể dùng `-debug` nhưng log lớn hơn và có thể chứa chi tiết môi trường cần thận trọng khi chia sẻ. Không nên cố chữa lỗi bằng cách sửa đường dẫn theo một OS rồi bỏ qua hệ điều hành còn lại; phép thử đa nền tảng phải được chạy lại sau thay đổi.
+`-verbose` reveals more details about tasks and resolved paths. If insufficient, `-debug` adds deeper detail, though logs are larger and may expose sensitive environment data if shared externally. Never "fix" an error by rewriting a path for one OS while ignoring the rest; rerun the full cross-platform test after every change.
 
-## 12. Mẫu kiểm soát khác biệt OS khi thực sự cần thiết
+## 12. Pattern for Handling Unavoidable OS Differences
 
-Đôi khi một công cụ có file thực thi khác nhau trên Windows và Unix-like. Có thể phân nhánh rõ bằng `<condition>` với task `<os>`:
+Occasionally a tool genuinely has different executable names on Windows and Unix-like systems. Branch explicitly using `<condition>` and `<os>`:
 
 ```xml
 <project name="platform-tools" default="show-tool">
@@ -478,18 +478,18 @@ ant -f build.xml -verbose clean verify
 </project>
 ```
 
-Trong Ant, property thông thường giữ giá trị đầu tiên được đặt. Với Windows, `<condition>` đặt `tool.executable=tool.cmd`; trên hệ còn lại, `<property>` đặt giá trị mặc định `tool`. Đây chỉ là ví dụ xác định tên executable: để chạy thật, tool phải tồn tại trong `PATH` hoặc được chỉ định bằng đường dẫn hợp lệ.
+In Ant, normal properties keep the first value assigned. On Windows, `<condition>` sets `tool.executable=tool.cmd`; elsewhere, `<property>` falls back to `tool`. This example only resolves the executable name: to run successfully, the tool must still exist on `PATH` or be given by a valid path.
 
-Một nguyên tắc có ích là **cô lập phần bắt buộc khác OS vào một cấu hình rõ ràng**, để phần lớn target và tác vụ xử lý tài nguyên vẫn dùng logic chung. Không rải các điều kiện OS vào mọi task nếu Ant đã có task tích hợp mang hành vi tương đương.
+A sound principle is to **isolate unavoidable OS differences inside one clear configuration block**, keeping the bulk of targets and resource logic unified. Avoid scattering OS conditions across tasks where built-in Ant tasks already provide uniform behavior.
 
-Trong một số trường hợp, cần target dành riêng cho từng hệ điều hành. Có thể khai báo điều kiện `if`/`unless` trên target, nhưng lưu ý Ant vẫn xử lý phụ thuộc của target theo cơ chế `depends`; điều kiện chỉ chi phối việc chạy phần thân target đó. Tránh dùng điều kiện như cách che chu trình phụ thuộc hoặc bỏ qua những bước bắt buộc.
+When OS-specific targets are required, you can use `if`/`unless` on targets—keeping in mind that Ant still evaluates `depends` chains while the condition governs only whether that target's body runs. Avoid using target conditions to mask dependency cycles or silently skip mandatory steps.
 
-## 13. Tích hợp phép thử vào CI trên nhiều hệ điều hành
+## 13. Integrating Multi-OS Testing into CI
 
-Thử thủ công có ích khi chẩn đoán, nhưng CI giúp phát hiện phụ thuộc ngầm ngay khi code/buildfile được thay đổi. Một ma trận tối thiểu:
+Manual testing helps during diagnosis, while CI catches implicit dependencies whenever code or buildfiles change. A minimal matrix:
 
 ```text
-                    Cùng commit, cùng build.xml
+                    Same commit, same build.xml
                               |
                +--------------+--------------+
                |              |              |
@@ -501,10 +501,10 @@ Thử thủ công có ích khi chẩn đoán, nhưng CI giúp phát hiện phụ
                |              |              |
                +--------------+--------------+
                               |
-                    So sánh kết quả build
+                    Compare build outcomes
 ```
 
-Ví dụ cấu hình GitHub Actions ở mức tối thiểu **khi các runner đã có lệnh `ant` trong `PATH`**:
+Minimal GitHub Actions example **assuming runners already have `ant` on `PATH`**:
 
 ```yaml
 name: ant-cross-platform
@@ -534,50 +534,50 @@ jobs:
         run: ant -f build.xml clean verify
 ```
 
-Đây là mẫu thể hiện **ma trận hệ điều hành**. Project phải bảo đảm Ant và các task thư viện cần thiết có sẵn trên từng runner, tốt nhất với phiên bản được cố định trong cơ chế cấp phát tool; `setup-java` chỉ thiết lập Java, **không tự bảo đảm Ant có mặt**. Nếu runner không có Ant, cần thêm bước cài Ant nhất quán trước khi chạy các bước `ant -version` và `ant -f ...`. Cũng cần điều chỉnh tên target theo buildfile thực tế.
+This illustrates an **OS matrix**. The project must ensure Ant and any required task libraries exist on each runner, ideally pinned via tool provisioning; `setup-java` installs Java only and **does not guarantee Ant is present**. If runners lack Ant, add a consistent Ant installation step before `ant -version` and `ant -f ...`. Adjust target names to match your actual buildfile.
 
-Để khả năng chẩn đoán tốt hơn, giữ log của mỗi OS riêng; ở lần thất bại, lưu artifact/log build theo quy tắc CI của dự án. Nếu chỉ Windows thất bại, phân loại sự cố theo đường dẫn, encoding, shell, quyền và file lock trước khi thay đổi logic chung. Nếu tất cả OS đều thất bại cùng lỗi compile, nhiều khả năng nguyên nhân nằm ở source hoặc dependency chung.
+For clearer diagnostics, keep each OS's logs separate and upload logs/artifacts on failure per project CI policy. If only Windows fails, triage paths, encoding, shells, permissions, and file locks before altering shared logic. If every OS fails with the same compile error, the cause is likely in shared source code or dependencies.
 
-Với dự án dùng thêm nhiều JDK, có thể mở rộng matrix theo hai trục, chẳng hạn OS và Java 17/21. Tuy nhiên, tăng số tổ hợp sẽ làm tăng thời gian CI; phép thử đầu tiên nên giữ một phiên bản JDK thống nhất để cô lập vấn đề đa nền tảng.
+For projects supporting multiple JDKs, expand the matrix along two axes (e.g., OS and Java 17/21). Since more combinations increase CI runtime, keep a single JDK initially to isolate cross-platform OS issues.
 
-## 14. Tránh “sửa” bằng cách đưa phụ thuộc ngầm sang chỗ khác
+## 14. Avoid "Fixing" by Moving Implicit Dependencies Elsewhere
 
-Một số cách xử lý khiến build tạm thời xanh ở một máy nhưng tạo rủi ro khác:
+Quick workarounds can make one machine pass while creating fragility elsewhere:
 
-| Cách xử lý vội | Vì sao chưa giải quyết được gốc rễ | Hướng sửa bền vững |
+| Quick Workaround | Why It Misses the Root Cause | Durable Fix |
 | --- | --- | --- |
-| Đổi toàn bộ dấu `/` thành `\` | Có thể phá đường dẫn trên Unix-like | Dùng `/` và `location`/`path` của Ant |
-| Cài Bash thủ công mà không khai báo | CI khác có thể vẫn thiếu Bash | Dùng task Ant hoặc khai báo dependency công cụ rõ ràng |
-| Hard-code đường dẫn trên một laptop | Không tương thích runner khác | Dùng `basedir`, properties và input được cấu hình |
-| Bỏ qua lỗi từ `exec` hoặc `delete` | Artifact cũ có thể che build lỗi | Giải quyết nguyên nhân và thất bại rõ khi điều kiện bắt buộc thiếu |
-| Dùng tên file “gần đúng” về hoa thường | Filesystem khác có thể không tìm thấy | Đồng bộ tên trong Git, nguồn và buildfile |
-| Chỉ chạy build tăng dần | Có thể dựa vào file sinh ra từ trước | Thêm clean build trên checkout sạch |
-| So sánh hai file JAR chỉ bằng hash | Timestamp/metadata có thể khác | So sánh nội dung cần thiết và chuẩn hóa output nếu yêu cầu reproducible build |
+| Replacing all `/` with `\` | Breaks Unix-like paths | Use `/` and Ant `location`/`path` |
+| Installing Bash manually without declaring it | Other CI runners still lack Bash | Use Ant tasks or declare tool dependency explicitly |
+| Hardcoding a laptop path | Incompatible with other runners | Use `basedir`, properties, and configurable inputs |
+| Ignoring `exec` or `delete` errors | Stale artifacts mask broken builds | Fix root cause and fail loudly when required steps fail |
+| Using "close enough" filename casing | Fails on case-sensitive filesystems | Align names across Git, code, and buildfile |
+| Running only incremental builds | Can rely on prior build outputs | Add clean builds on fresh checkouts |
+| Comparing JARs solely by hash | Timestamps/metadata may vary | Compare semantic contents, or normalize outputs for reproducible builds |
 
-Trường hợp có một công cụ chỉ hỗ trợ một OS, sự phụ thuộc đó có thể là **phụ thuộc được chấp nhận**. Khi ấy, cần thể hiện rõ yêu cầu, điều kiện chạy và target nào bị giới hạn; không nên khẳng định toàn bộ pipeline hỗ trợ đa nền tảng nếu bước thiết yếu không có phương án trên các hệ còn lại.
+When a tool genuinely supports only one OS, that requirement may be an **accepted dependency**. Document the requirement, runtime constraints, and affected targets clearly; do not claim full cross-platform support if an essential step has no path on other OSes.
 
-## 15. Quy trình điều tra một phụ thuộc ngầm từ đầu đến cuối
+## 15. End-to-End Investigation Workflow for an Implicit Dependency
 
-Giả sử cùng commit build được trên Windows nhưng thất bại trên Linux và macOS. Có thể áp dụng quy trình:
+Suppose a commit builds on Windows yet fails on Linux and macOS. Apply this workflow:
 
-1. **Chốt phiên bản**: kiểm tra commit, Java, Ant, thư viện Ant và lệnh gọi là tương đương.
-2. **Lấy log có ngữ cảnh**: tìm task đầu tiên thất bại cùng đường dẫn hoặc executable liên quan.
-3. **Phân loại giả định bị vi phạm**: tên file, separator, shell, env, encoding, quyền, symlink, locale hay dữ liệu đầu vào thiếu.
-4. **Tạo phép thử nhỏ nhất**: chỉ chạy target bị lỗi, hoặc đưa task liên quan vào một buildfile thí nghiệm để cô lập nguyên nhân.
-5. **Sửa cấu hình gốc**: chuyển sang task Ant tích hợp, đường dẫn và property đúng, hoặc khai báo rõ tool dependency.
-6. **Chạy lại trên mọi OS trong ma trận**: sửa một OS có thể làm thay đổi đầu ra của OS khác.
-7. **Đưa ca lỗi vào CI**: dùng cùng lệnh kiểm chứng để lỗi tái xuất hiện sẽ được phát hiện sớm.
+1. **Pin versions**: verify commit, Java, Ant, Ant libraries, and command invocation match.
+2. **Read contextual logs**: locate the first failing task and its path or executable.
+3. **Classify the violated assumption**: filename, separator, shell, env, encoding, permissions, symlink, locale, or missing input.
+4. **Create a minimal reproduction**: run only the failing target, or extract the task into a tiny test buildfile to isolate the cause.
+5. **Fix the underlying config**: switch to built-in Ant tasks, correct paths/properties, or declare the tool dependency explicitly.
+6. **Rerun across the full OS matrix**: fixing one OS can alter outputs on another.
+7. **Lock the regression into CI**: keep the same verification command so future regressions are caught early.
 
-Ví dụ nếu target `package` thất bại vì thiếu file `src/main/resources/Config/app.properties` trên Linux, hãy xác nhận tên thực là `config/app.properties`, sửa đường dẫn trong `build.xml`, rồi chạy lại `ant -f build.xml clean package` ở ba hệ điều hành. Nếu sau đó Windows vẫn thành công và Linux/macOS thành công, sự khác biệt đã được loại bỏ trong phạm vi phép thử ấy.
+For instance, if `package` fails because `src/main/resources/Config/app.properties` is missing on Linux, confirm the actual file is `config/app.properties`, fix the path in `build.xml`, and rerun `ant -f build.xml clean package` on all three operating systems. Once Windows still passes and Linux/macOS pass as well, that discrepancy is resolved within the scope of the test.
 
-## 16. Các nguyên tắc nên duy trì
+## 16. Principles to Maintain
 
-- Dùng cùng source, `build.xml`, target và phiên bản tool khi so sánh các OS.
-- Ưu tiên task tích hợp của Ant cho công việc file, thư mục, biên dịch và đóng gói.
-- Đặt đường dẫn tương đối có chủ đích, dùng `location` và `path` khi cần chuyển đổi sang đường dẫn hệ thống.
-- Kiểm tra chính xác tên file và thư mục theo version control; không dựa vào filesystem không phân biệt hoa/thường.
-- Khai báo rõ công cụ ngoài, biến môi trường, encoding và thư mục chạy.
-- Thử cả build sạch và build tăng dần, đồng thời quan sát nội dung artifact/test report.
-- Duy trì ma trận Windows, Linux, macOS ở CI theo các nền tảng dự án thực sự cam kết hỗ trợ.
+- Compare operating systems using the same source commit, `build.xml`, targets, and tool versions.
+- Prefer built-in Ant tasks for file, directory, compilation, and packaging operations.
+- Write intentional relative paths, using `location` and `path` to resolve system paths.
+- Match filenames and directories strictly against version control; never rely on case-insensitive filesystems.
+- Declare external tools, environment variables, encodings, and working directories explicitly.
+- Test both clean and incremental builds, and inspect resulting artifacts and test reports.
+- Maintain a Windows, Linux, and macOS CI matrix aligned with the platforms your project commits to support.
 
-**Kết quả quan trọng nhất của việc chạy cùng buildfile trên nhiều hệ điều hành không chỉ là ba dòng `BUILD SUCCESSFUL`.** Giá trị lớn hơn là xác định và loại bỏ những giả định trước đây chỉ đúng trên máy của một người: đường dẫn máy cục bộ, lệnh shell có sẵn ngẫu nhiên, tên file không chuẩn, cấu hình Java/Ant không nhất quán hoặc dữ liệu build còn sót. Khi những điều kiện bắt buộc được diễn đạt rõ trong Ant và trong môi trường CI, quy trình build sẽ dễ tái hiện, dễ chẩn đoán và tin cậy hơn.
+**The biggest payoff of running the same buildfile across operating systems is not simply seeing `BUILD SUCCESSFUL` three times.** Its greater value is surfacing and eliminating assumptions that previously held true only on one developer's machine—local paths, accidentally installed shell utilities, sloppy filenames, inconsistent Java/Ant setups, or leftover build outputs. Once mandatory preconditions are expressed explicitly in Ant and CI, builds become reproducible, diagnosable, and dependable.

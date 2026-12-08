@@ -1,75 +1,75 @@
-# Phát hiện truy cập object giữa tenant
+# Detecting Cross-Tenant Object Access
 
-Trong hệ thống multi-tenant, mỗi request thường mang theo một tenant context và truy cập dữ liệu thuộc tenant đó. Một lỗi authorization có thể khiến user của tenant A đọc, sửa, xóa hoặc export object của tenant B. Đây là dạng cross-tenant access, thường xuất hiện khi ứng dụng chỉ kiểm tra người dùng đã đăng nhập mà không ràng buộc object với tenant, khi tenant ID do client tự chọn được tin tưởng, hoặc khi một service nội bộ bỏ qua policy của service gọi nó.
+In a multi-tenant system, each request typically carries a tenant context and accesses data belonging to that tenant. An authorization flaw can allow a user in tenant A to read, modify, delete, or export an object belonging to tenant B. This is cross-tenant access, often occurring when an application only checks that a user is logged in without binding the object to the tenant, when a client-supplied tenant ID is trusted, or when an internal service bypasses the caller's policy.
 
-Authorization và tenant isolation phải ngăn hành vi trái phép ngay tại đường xử lý. Monitoring và alerting bổ sung một lớp phát hiện: ghi nhận quyết định truy cập, so sánh tenant của actor với tenant sở hữu resource, nhận diện pattern bất thường và cảnh báo khi có dấu hiệu truy cập chéo tenant. Đặc biệt, cần phát hiện cả **attempt bị từ chối** và **truy cập đã thành công nhưng đáng lẽ phải bị từ chối**. Chỉ đếm HTTP 403 sẽ bỏ lỡ trường hợp nguy hiểm nhất: dữ liệu đã bị trả về.
+Authorization and tenant isolation must block unauthorized access directly on the request path. Monitoring and alerting add a detection layer: recording access decisions, comparing the actor's tenant against the resource owner's tenant, recognizing anomalous patterns, and alerting when signs of cross-tenant access appear. Crucially, you must detect both **denied attempts** and **successful accesses that should have been denied**. Counting only HTTP 403s misses the most dangerous case: data has already been returned.
 
-## 1. Mục tiêu phát hiện cross-tenant object access
+## 1. Objectives of Cross-Tenant Object Access Detection
 
-Một hệ thống giám sát tốt cần trả lời:
+A sound monitoring system should answer:
 
-- Actor nào đã truy cập hoặc cố truy cập object?
-- Tenant context của request là gì?
-- Tenant sở hữu object thực tế là gì?
-- Hành động là read, update, delete, export, download hay action nghiệp vụ khác?
-- Authorization policy đã quyết định ALLOW hay DENY, theo rule và policy version nào?
-- Request có đi qua luồng delegation, support access hoặc platform administration hợp lệ không?
-- Có bao nhiêu object/tenant bị thử trong một khoảng thời gian?
-- Nếu access thành công, dữ liệu nào đã được trả hoặc thay đổi ở mức phân loại và số lượng?
-- Sự kiện có liên quan tới request, trace, job hoặc service call nào khác không?
+- Which actor accessed or attempted to access the object?
+- What was the request's tenant context?
+- Which tenant actually owns the object?
+- Was the action a read, update, delete, export, download, or another business action?
+- Did the authorization policy decide `ALLOW` or `DENY`, and under which rule and policy version?
+- Did the request go through a legitimate delegation, support access, or platform administration flow?
+- How many objects or tenants were attempted within a given timeframe?
+- If access succeeded, what data was returned or modified in terms of classification and volume?
+- Is the event linked to other requests, traces, jobs, or service calls?
 
-Mục tiêu là phát hiện nhanh truy cập chéo tenant, giảm thời gian phơi nhiễm, hỗ trợ điều tra và cung cấp bằng chứng kiểm toán. Monitoring không thay thế object-level authorization, tenant-scoped query, database row-level security hoặc kiểm thử bảo mật.
+The objective is to detect cross-tenant access quickly, minimize exposure time, aid investigation, and provide audit evidence. Monitoring does not replace object-level authorization, tenant-scoped queries, database row-level security, or security testing.
 
-## 2. Xác định rõ các tenant và object identity
+## 2. Clearly Identifying Tenants and Object Identities
 
-Muốn phát hiện truy cập chéo tenant, hệ thống phải biết tenant của actor và tenant của resource. Không thể suy ra hai giá trị này chỉ từ URL hoặc header.
+To detect cross-tenant access, the system must know both the actor's tenant and the resource's tenant. Neither value can be inferred reliably from URLs or headers alone.
 
-| Thành phần | Ý nghĩa | Nguồn nên dùng |
+| Component | Meaning | Authoritative source |
 |---|---|---|
-| Actor subject | User, service principal hoặc workload thực hiện hành động | Principal đã xác thực từ token, session, mTLS hoặc workload identity |
-| Actor tenant | Tenant mà actor đang hoạt động trong request | Tenant context đã resolve và kiểm tra membership |
-| Resource tenant | Tenant sở hữu hoặc quản lý object được truy cập | Metadata của object lấy từ storage/domain model đáng tin cậy |
-| Requested tenant | Tenant selector trong path/header/host nếu API có | Input client sau khi được server xác minh |
-| Effective tenant | Tenant thực sự dùng để scope truy vấn và authorization | Context immutable do server tạo sau khi kiểm tra |
-| Delegation context | Lý do actor được phép truy cập ngoài tenant mặc định | Grant/policy có scope, approver, purpose và expiry |
+| Actor subject | User, service principal, or workload performing the action | Verified principal from token, session, mTLS, or workload identity |
+| Actor tenant | Tenant in which the actor is operating for this request | Resolved tenant context with verified membership |
+| Resource tenant | Tenant owning or managing the accessed object | Object metadata retrieved from trustworthy storage or domain model |
+| Requested tenant | Tenant selector in path, header, or host if exposed by the API | Client input after server-side validation |
+| Effective tenant | Tenant actually used to scope queries and authorization | Immutable server-created context after verification |
+| Delegation context | Reason an actor is allowed access outside its default tenant | Grant/policy with scope, approver, purpose, and expiration |
 
-Ví dụ, request tới /tenants/tenant-a/invoices/inv-123 không chứng minh invoice thuộc tenant A. Server phải tải hoặc truy vấn object trong phạm vi được phép và xác minh resource tenant thực tế. Nếu URL nói tenant A nhưng object thuộc tenant B, đây là tín hiệu cần được ghi nhận, kể cả khi ứng dụng trả 404 để che sự tồn tại của object.
+For example, a request to `/tenants/tenant-a/invoices/inv-123` does not prove the invoice belongs to tenant A. The server must load or query the object within an authorized scope and verify the actual resource tenant. If the URL specifies tenant A while the object belongs to tenant B, that is a signal worth recording, even if the application returns 404 to conceal object existence.
 
-Một số resource có thể được chia sẻ hợp lệ giữa tenant, ví dụ catalog công khai, template do platform quản lý hoặc dữ liệu đã được cấp quyền cross-tenant. Với loại này, cần phân loại resource ownership và policy rõ ràng; không áp dụng quy tắc so sánh tenant đơn giản cho mọi object.
+Some resources may legitimately be shared across tenants, such as public catalogs, platform-managed templates, or explicitly cross-tenant shared data. For those, establish clear resource ownership classifications and policies rather than applying a naive tenant-equality check to every object.
 
-## 3. Phân biệt attempted access và successful access
+## 3. Distinguishing Attempted Access from Successful Access
 
-Hai nhóm sự kiện có mức độ rủi ro khác nhau:
+These two event categories carry different levels of risk:
 
-| Kết quả | Ví dụ | Ý nghĩa giám sát |
+| Outcome | Example | Monitoring implication |
 |---|---|---|
-| Denied cross-tenant attempt | User tenant A yêu cầu invoice tenant B, policy từ chối | Có thể là lỗi client, thử ID ngẫu nhiên hoặc hành vi dò quét |
-| Allowed delegated access | Support agent truy cập tenant B theo grant có hiệu lực | Hợp lệ nếu đúng actor, scope, purpose và thời hạn |
-| Unexpected allow | User tenant A đọc được object tenant B mà không có grant | Sự cố nghiêm trọng, dữ liệu có thể đã bị lộ |
-| Inconsistent decision | Policy log ghi DENY nhưng response/data layer vẫn trả object | Có thể có đường bypass hoặc lỗi enforcement |
-| Missing tenant evidence | Request truy cập object nhưng không xác định được resource tenant | Blind spot cần điều tra; không nên mặc định là an toàn |
+| Denied cross-tenant attempt | Tenant A user requests tenant B invoice; policy denies | May indicate a client bug, random ID guessing, or probing |
+| Allowed delegated access | Support agent accesses tenant B under a valid grant | Legitimate if actor, scope, purpose, and timeframe match |
+| Unexpected allow | Tenant A user reads tenant B object with no valid grant | Critical incident; data may have been exposed |
+| Inconsistent decision | Policy log records `DENY` but response/data layer still returns the object | Possible bypass path or enforcement bug |
+| Missing tenant evidence | Request accesses an object without resolving resource tenant | Blind spot requiring investigation; never assume safe |
 
-Không coi mọi 403 là tấn công. Một số request bị từ chối là hành vi bình thường. Tuy nhiên, **một successful access có tenant mismatch và không có delegation hợp lệ** phải được ưu tiên cao vì có thể chứng minh kiểm soát đã thất bại.
+Do not treat every 403 as an attack. Some denied requests are normal behavior. However, **a successful access with a tenant mismatch and no valid delegation** must be treated as top priority because it proves controls failed.
 
-## 4. Nguồn telemetry cần kết hợp
+## 4. Telemetry Sources to Combine
 
-Không nên chỉ dựa vào access log của API gateway. Gateway thường không biết object ID thực tế, object owner hoặc policy decision trong domain.
+Do not rely solely on API gateway access logs. Gateways typically lack visibility into actual object IDs, object owners, or domain policy decisions.
 
-| Nguồn | Tín hiệu hữu ích | Hạn chế |
+| Source | Useful signals | Limitations |
 |---|---|---|
-| Authorization decision log | Actor, action, resource, tenant, ALLOW/DENY, policy reason | Có thể thiếu bằng chứng dữ liệu thực sự đã được đọc/ghi |
-| Domain/data access audit | Object tenant, thao tác thực tế, số bản ghi và loại dữ liệu | Cần instrument đúng service và tránh log payload |
-| API gateway/access log | Route, method, caller, status, source và volume | Thường không biết resource tenant |
-| Database/RLS audit | Tenant predicate, row access, policy violation nếu DB hỗ trợ | Không phải mọi truy vấn đều tạo audit chi tiết |
-| Service mesh/distributed trace | Quan hệ service-to-service, request/job correlation | Trace sampling có thể bỏ sót sự kiện |
-| Export/download service | Số object, bytes, data classification và destination | Cần nối với actor và tenant context |
-| Admin/support audit | Impersonation, break-glass, delegated grant và ticket | Cần phân biệt hoạt động được phê duyệt với bất thường |
+| Authorization decision log | Actor, action, resource, tenant, `ALLOW`/`DENY`, policy reason | May lack proof of whether data was actually read/written |
+| Domain/data access audit | Object tenant, actual operation, record count, data classification | Requires proper service instrumentation while avoiding payload logging |
+| API gateway / access log | Route, method, caller, status, source, volume | Usually unaware of resource tenant |
+| Database / RLS audit | Tenant predicate, row access, policy violations if DB supports it | Not every query generates granular audits |
+| Service mesh / distributed trace | Service-to-service relationships, request/job correlation | Trace sampling may drop events |
+| Export/download service | Object count, bytes, data classification, destination | Must link back to actor and tenant context |
+| Admin/support audit | Impersonation, break-glass, delegated grants, tickets | Must distinguish approved activity from anomalies |
 
-Sự kiện authorization nên được phát ra tại nơi policy thực sự quyết định. Sự kiện data access nên được phát ra khi thao tác đọc/ghi/export được thực hiện. Ghép hai nguồn giúp phát hiện trường hợp policy nói ALLOW nhưng data layer truy cập sai tenant, hoặc policy nói DENY nhưng một đường khác vẫn trả dữ liệu.
+Emit authorization events where policies are evaluated, and emit data access events where reads, writes, or exports actually execute. Joining both sources exposes cases where policy allowed access to the wrong tenant or where policy denied access yet another code path still served the data.
 
-## 5. Thiết kế security event cho tenant access
+## 5. Designing Security Events for Tenant Access
 
-Một security event nên có schema ổn định, có thể tìm kiếm và tương quan giữa nhiều service. Ví dụ:
+Security events should follow a stable schema that is searchable and correlatable across services. Example:
 
 ~~~json
 {
@@ -109,82 +109,82 @@ Một security event nên có schema ổn định, có thể tìm kiếm và tư
 }
 ~~~
 
-Các ID trong ví dụ là reference đã được pseudonymize. Không cần ghi raw invoice payload, email, token hoặc toàn bộ URL. Schema thực tế nên có:
+IDs in this example are pseudonymized references. Never record raw invoice payloads, emails, tokens, or full URLs. A practical schema should include:
 
-- Event ID duy nhất, timestamp UTC và service/environment.
-- Actor type, subject reference, authenticated client/service và actor tenant.
-- Resource type, object reference và resource tenant.
-- Action, decision, reason code, policy ID/version.
-- Request/trace/job correlation, route template và HTTP method.
-- Data classification, record count/byte count khi phù hợp.
-- Delegation/break-glass context nếu có.
-- Source IP hoặc device signal đã chuẩn hóa khi chính sách cho phép.
+- Unique event ID, UTC timestamp, and service/environment.
+- Actor type, subject reference, authenticated client/service, and actor tenant.
+- Resource type, object reference, and resource tenant.
+- Action, decision, reason code, and policy ID/version.
+- Request/trace/job correlation, route template, and HTTP method.
+- Data classification and record/byte counts where appropriate.
+- Delegation or break-glass context if applicable.
+- Normalized source IP or device signal when permitted by policy.
 
-Không đưa tenant ID từ request body vào event như thể đó là tenant đã xác minh. Ghi riêng requested tenant và effective/actor/resource tenant để phân tích được mismatch.
+Never record a tenant ID from the request body as if it were verified. Record the requested tenant separately from the effective, actor, and resource tenants so mismatches can be analyzed.
 
-## 6. Ghi cả quyết định và thao tác dữ liệu thực tế
+## 6. Recording Both Decisions and Actual Data Operations
 
-Một quyết định ALLOW chưa chắc đã tạo ra truy cập dữ liệu; một request có thể lỗi trước khi đọc object. Ngược lại, nếu authorization chỉ được kiểm tra ở gateway nhưng repository có đường khác, data access có thể xảy ra mà không có decision event tương ứng.
+An `ALLOW` decision does not guarantee data was accessed; a request might fail before reading the object. Conversely, if authorization is checked only at the gateway while a repository exposes another path, data access can occur without a matching decision event.
 
-Nên phân biệt event type:
+Separate event types clearly:
 
-| Event | Khi phát | Dùng để trả lời |
+| Event | When emitted | Answers |
 |---|---|---|
-| object.authorization.decision | Policy quyết định ALLOW/DENY | Caller có được phép theo policy không? |
-| object.read.completed | Dữ liệu đã được đọc/đưa vào response | Object nào thực sự được truy cập? |
-| object.write.completed | Thay đổi đã commit | Object nào đã bị sửa/xóa? |
-| object.export.completed | Export/download được tạo hoặc hoàn tất | Bao nhiêu dữ liệu đã rời hệ thống? |
-| tenant.context.mismatch | Requested/effective/resource tenant không nhất quán | Có dấu hiệu giả mạo hoặc lỗi context không? |
-| delegation.used | Quyền support/admin cross-tenant được dùng | Ai truy cập tenant khác, theo grant nào? |
+| `object.authorization.decision` | Policy evaluates `ALLOW`/`DENY` | Was the caller permitted by policy? |
+| `object.read.completed` | Data has been read/included in response | Which objects were actually accessed? |
+| `object.write.completed` | Changes committed | Which objects were modified or deleted? |
+| `object.export.completed` | Export/download generated or completed | How much data left the system? |
+| `tenant.context.mismatch` | Requested/effective/resource tenants disagree | Are there signs of tampering or context bugs? |
+| `delegation.used` | Cross-tenant support/admin privileges used | Who accessed another tenant, and under which grant? |
 
-Với read stream hoặc export lớn, ghi nhận thời điểm bắt đầu và hoàn tất/cancel, số record/byte thực tế và kết quả. Không ghi một sự kiện read.completed ngay khi mới nhận request nếu dữ liệu chưa được trả.
+For large read streams or exports, record start and completion/cancellation timestamps, actual record/byte counts, and final outcome. Do not emit `read.completed` upon receiving a request before data is actually returned.
 
-## 7. Những tín hiệu phát hiện quan trọng
+## 7. Key Detection Signals
 
-### Actor tenant khác resource tenant
+### Actor Tenant Differs from Resource Tenant
 
-Đây là tín hiệu trực tiếp nhất. So sánh tenant context đã xác minh của actor với tenant owner của object. Nếu khác nhau, kiểm tra delegation hoặc shared-resource policy. Không có grant hợp lệ thì tạo security finding.
+This is the most direct signal. Compare the actor's verified tenant context against the object's owner tenant. If they differ, check for valid delegation or a shared-resource policy. Without a valid grant, raise a security finding.
 
-### Nhiều object ID bị thử trong thời gian ngắn
+### Many Object IDs Attempted in a Short Period
 
-Actor thử liên tục nhiều object trong cùng resource type, đặc biệt khi nhận 404/403 xen kẽ, có thể đang dò ID hoặc tìm object thuộc tenant khác. Dùng route template và object reference pseudonymized để đếm số lượng khác biệt.
+An actor repeatedly trying different objects of the same resource type—especially receiving alternating 404s and 403s—may be enumerating IDs or probing for objects in other tenants. Use route templates and pseudonymized object references to count distinct targets.
 
-### Một actor chạm nhiều tenant bất thường
+### One Actor Touching Unusual Numbers of Tenants
 
-User bình thường thường hoạt động trong một hoặc một số tenant được cấp. Một actor bất ngờ truy cập hàng chục tenant, nhất là qua endpoint dữ liệu nhạy cảm, có thể là token misuse, lỗi tenant resolution hoặc quyền bị cấp quá rộng. Với service account và support role, baseline có thể khác.
+Normal users typically operate within one or a few assigned tenants. An actor suddenly accessing dozens of tenants, particularly on sensitive endpoints, may indicate token misuse, a tenant resolution bug, or over-privileged permissions. Baselines will differ for service accounts and support roles.
 
-### Denied attempts tăng đột biến
+### Spikes in Denied Attempts
 
-Tăng số lần TENANT_SCOPE_MISMATCH, OBJECT_OUT_OF_SCOPE hoặc TENANT_MEMBERSHIP_MISSING có thể cho thấy client lỗi, integration sai hoặc enumeration. Kết hợp số object khác nhau, số tenant khác nhau và identity để phân loại.
+Increases in `TENANT_SCOPE_MISMATCH`, `OBJECT_OUT_OF_SCOPE`, or `TENANT_MEMBERSHIP_MISSING` can indicate client bugs, faulty integrations, or enumeration. Combine distinct object counts, distinct tenant counts, and actor identity to classify.
 
-### Successful access thiếu policy evidence
+### Successful Access Missing Policy Evidence
 
-Nếu có object.read.completed nhưng không tìm thấy decision event tương ứng, cần điều tra đường bypass, instrumentation thiếu hoặc event bị mất. Với object nhạy cảm, đây là tín hiệu quan trọng ngay cả khi không có 403.
+If an `object.read.completed` event appears without a corresponding decision event, investigate bypass paths, missing instrumentation, or dropped events. For sensitive objects, this is a critical signal even without 403s.
 
-### Export/read volume bất thường
+### Abnormal Export or Read Volumes
 
-Một actor có thể chỉ truy cập object mà họ được phép xem nhưng export khối lượng lớn hoặc đọc liên tục nhiều tenant. So sánh record count, bytes, data classification, thời gian và baseline của actor/tenant.
+An actor might access only authorized objects yet export massive volumes or rapidly read across multiple authorized tenants. Compare record counts, bytes, data classifications, timing, and actor/tenant baselines.
 
-## 8. Quy tắc phát hiện và ngưỡng cảnh báo
+## 8. Detection Rules and Alert Thresholds
 
-Ngưỡng phải được hiệu chỉnh theo traffic, loại endpoint, role và mức nhạy cảm dữ liệu. Các con số dưới đây là điểm khởi đầu để thử nghiệm, không phải giá trị mặc định phù hợp cho mọi hệ thống.
+Thresholds must be tuned to traffic, endpoint type, role, and data sensitivity. The figures below are starting points for testing, not universal defaults.
 
-| Rule | Điều kiện gợi ý | Mức ưu tiên ban đầu |
+| Rule | Suggested condition | Initial priority |
 |---|---|---|
-| Cross-tenant allow without grant | Decision ALLOW hoặc data access thành công, actor tenant khác resource tenant, không có delegation hợp lệ | Critical |
-| Repeated cross-tenant deny | Từ 5 object khác nhau trong 5 phút bởi một actor | Medium/High |
-| Multi-tenant probing | Một actor thử object thuộc từ 3 tenant trở lên trong 10 phút | High |
-| Object enumeration | Từ 20 object reference khác nhau trên một route trong 2 phút | Medium/High |
-| Missing decision event | Data access nhạy cảm không có authorization decision tương ứng | High |
-| Bulk read/export anomaly | Record count/bytes vượt baseline hoặc quota của actor/tenant | Medium/High |
-| Delegation misuse | Cross-tenant access bằng grant hết hạn, sai scope hoặc thiếu purpose | Critical |
-| Repeated tenant mismatch across services | Cùng actor/client có mismatch trên nhiều service | High |
+| Cross-tenant allow without grant | `ALLOW` decision or successful data access, actor tenant != resource tenant, no valid delegation | Critical |
+| Repeated cross-tenant deny | 5+ distinct objects within 5 minutes by one actor | Medium/High |
+| Multi-tenant probing | One actor attempts objects across 3+ tenants within 10 minutes | High |
+| Object enumeration | 20+ distinct object references on one route within 2 minutes | Medium/High |
+| Missing decision event | Sensitive data access lacking a matching authorization decision | High |
+| Bulk read/export anomaly | Record count/bytes exceed actor/tenant baseline or quota | Medium/High |
+| Delegation misuse | Cross-tenant access using an expired, out-of-scope, or purposeless grant | Critical |
+| Repeated tenant mismatch across services | Same actor/client triggering mismatches across multiple services | High |
 
-Không tạo alert Critical cho mọi request 404 hoặc mọi mismatch do người dùng gõ nhầm ID. Cần kết hợp kết quả, số lượng object, tenant, data classification, quyền actor, tốc độ và lịch sử. Một lần truy cập thành công trái phép có thể quan trọng hơn hàng nghìn lần bị từ chối.
+Do not fire Critical alerts for every 404 or every user typo in an ID. Weigh outcome, object count, tenant count, data classification, actor privileges, velocity, and history. A single unauthorized successful access can matter far more than thousands of denied attempts.
 
-## 9. Ví dụ logic phát hiện
+## 9. Detection Logic Examples
 
-### Phát hiện successful cross-tenant access
+### Detecting Successful Cross-Tenant Access
 
 Pseudocode:
 
@@ -198,9 +198,9 @@ for each object.read.completed or object.write.completed:
             )
 ~~~
 
-Điều kiện delegation.is_valid phải được xác minh từ grant server-side: actor, tenant đích, resource/action scope, purpose, approver nếu cần, thời hạn và trạng thái thu hồi. Không chấp nhận một boolean isAdmin hoặc support=true do client gửi.
+The `delegation.is_valid` condition must be verified against a server-side grant: actor, target tenant, resource/action scope, purpose, approver if required, validity period, and revocation status. Never accept a client-supplied boolean like `isAdmin` or `support=true`.
 
-### Phát hiện enumeration theo actor
+### Detecting Per-Actor Enumeration
 
 ~~~sql
 SELECT
@@ -221,9 +221,9 @@ GROUP BY actor_subject_ref, route_template
 HAVING COUNT(DISTINCT object_ref) >= 5;
 ~~~
 
-Đây là SQL minh họa. Hệ thống SIEM/stream processor có thể dùng window aggregation tương đương. Bổ sung điều kiện theo tenant, client ID, resource type và severity. Tránh nhóm theo raw user-supplied ID hoặc raw URL.
+This SQL is illustrative. A SIEM or stream processor can run equivalent window aggregations. Add filters for tenant, client ID, resource type, and severity. Avoid grouping by raw user-supplied IDs or raw URLs.
 
-### Phát hiện truy cập không có decision event
+### Detecting Access Without Decision Events
 
 ~~~text
 join object_access_events with authorization_decision_events
@@ -236,37 +236,37 @@ alert if:
   and resource.classification in ("confidential", "restricted")
 ~~~
 
-Trong thực tế, join cần xử lý asynchronous trace, retries, batch access và event ordering. Nên dùng request/job ID cùng một authorization decision ID để liên kết chắc chắn hơn chỉ dựa vào timestamp.
+In practice, joins must handle asynchronous traces, retries, batch accesses, and out-of-order events. Use a request/job ID paired with an authorization decision ID for reliable correlation rather than relying solely on timestamps.
 
-## 10. Phân biệt cross-tenant hợp lệ và bất thường
+## 10. Distinguishing Legitimate vs. Abnormal Cross-Tenant Activity
 
-Một số hoạt động cần truy cập nhiều tenant:
+Certain operations legitimately span multiple tenants:
 
-- Support engineer xử lý ticket được khách hàng yêu cầu.
-- Platform operator thực hiện break-glass trong sự cố.
-- Billing service tổng hợp usage của nhiều tenant theo nhiệm vụ được cấp.
-- Shared catalog hoặc dữ liệu công khai được dùng chung.
-- Tenant A chia sẻ một resource cụ thể với tenant B.
+- Support engineers resolving customer-requested tickets.
+- Platform operators performing break-glass access during incidents.
+- Billing services aggregating usage across tenants as authorized.
+- Shared catalogs or public platform data.
+- Tenant A explicitly sharing a specific resource with tenant B.
 
-Các trường hợp này cần mô hình delegation/grant rõ ràng. Một grant nên có:
+These cases require an explicit delegation/grant model. A grant should capture:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| Grant ID | Định danh có thể audit |
-| Actor/service | Principal được phép truy cập |
-| Target tenant/resource | Phạm vi tenant/object được phép |
-| Actions | Read, update, export hoặc action cụ thể |
-| Purpose/ticket | Lý do nghiệp vụ hoặc incident |
-| Approver | Người/quy trình phê duyệt nếu cần |
-| Valid from/to | Thời hạn hiệu lực |
-| Revocation state | Có bị thu hồi hay không |
-| Policy version | Quy tắc đã dùng để cấp quyền |
+| Grant ID | Auditable identifier |
+| Actor/service | Authorized principal |
+| Target tenant/resource | Permitted tenant/object scope |
+| Actions | Read, update, export, or specific operations |
+| Purpose/ticket | Business justification or incident reference |
+| Approver | Approving person or workflow if required |
+| Valid from/to | Validity window |
+| Revocation state | Whether the grant has been revoked |
+| Policy version | Rule version under which access was granted |
 
-Alert rule phải kiểm tra grant tại thời điểm access. Không whitelist toàn bộ support role hoặc service account khỏi phát hiện cross-tenant; điều đó có thể che giấu việc credential bị lạm dụng. Nên phân biệt access hợp lệ với access ngoài scope của grant.
+Alert rules must validate grants at the time of access. Never broadly whitelist entire support roles or service accounts from cross-tenant detection; doing so hides credential misuse. Separate valid scoped access from out-of-scope grant usage.
 
-## 11. Phát sự kiện tại authorization enforcement point
+## 11. Emitting Events at Authorization Enforcement Points
 
-Event cần được tạo ở nơi ứng dụng có đủ thông tin và policy vừa được đánh giá. Ví dụ một service method có thể nhận principal, tenant context, resource metadata và action:
+Events should be emitted where the application has full context and has just evaluated policy. For example, a service method receiving principal, tenant context, resource metadata, and action:
 
 ~~~java
 public record AccessDecisionEvent(
@@ -326,13 +326,13 @@ public AccessDecision authorize(
 }
 ~~~
 
-Đây là ví dụ khái niệm, cần điều chỉnh theo model và framework. Quyền cùng tenant vẫn phải kiểm tra action/object policy; tenant match không tự cấp mọi quyền. Với delegated access, delegationPolicy phải trả về grant đã xác minh và có thể ghi grantId/purpose vào event. Với tài nguyên shared, policy cần một nhánh riêng thay vì giả định mọi khác tenant đều bị cấm.
+This is a conceptual example; adapt it to your domain model and framework. Same-tenant access must still verify action and object policies; matching tenants alone does not grant all actions. For delegated access, `delegationPolicy` should return a verified grant so `grantId` and `purpose` can be logged. For shared resources, define an explicit policy branch instead of assuming all cross-tenant reads are forbidden.
 
-Không chỉ log trong controller vì service có thể được gọi từ message consumer, scheduled job hoặc service khác. Nên đặt instrumentation tại policy/service boundary dùng chung để giảm nguy cơ một đường gọi bị bỏ sót.
+Do not instrument only controllers, since services can be invoked by message consumers, scheduled jobs, or other services. Place instrumentation at a shared policy/service boundary to prevent unmonitored entry points.
 
-## 12. Gắn event authorization với data access
+## 12. Linking Authorization Events with Data Access
 
-Để phát hiện access thành công, cần ghi nhận thao tác đã thực sự hoàn tất. Ví dụ:
+To detect successful access, record when the data operation actually finishes. Example:
 
 ~~~java
 public void recordReadCompleted(
@@ -361,15 +361,15 @@ public void recordReadCompleted(
 }
 ~~~
 
-Chỉ ghi SUCCESS sau khi thao tác dữ liệu/response đã đạt điểm hoàn tất được định nghĩa. Nếu stream bị client hủy, có thể ghi PARTIAL/CANCELLED cùng bytes/records đã gửi nếu có thể đo chính xác. Không ghi nội dung invoice vào event.
+Emit `SUCCESS` only after the data operation or response reaches its defined completion point. If a stream is cancelled by the client, emit `PARTIAL` or `CANCELLED` along with bytes/records sent if measurable. Never write invoice contents into the event.
 
-Với query trả nhiều object, event có thể ghi aggregate: tenant scope, resource type, số object, classification cao nhất và số byte. Nếu phát hiện tenant mismatch trong batch, ghi riêng các object sai phạm hoặc một finding tổng hợp có reference để điều tra.
+For multi-object queries, events can log aggregates: tenant scope, resource type, object count, highest classification, and byte count. If a tenant mismatch occurs within a batch, log the offending objects or emit a consolidated finding with investigation references.
 
-## 13. Bảo vệ dữ liệu định danh trong telemetry
+## 13. Protecting Identifiers in Telemetry
 
-Log tenant ID, user ID và object ID thô có thể tạo thêm một kho dữ liệu nhạy cảm. Nhưng nếu pseudonymize quá mạnh, đội điều tra lại không thể nối sự kiện cùng actor/object.
+Logging raw tenant IDs, user IDs, and object IDs creates another sensitive data store. Yet over-pseudonymizing makes it impossible for investigators to link events for the same actor or object.
 
-Một cách cân bằng là dùng HMAC có key quản lý tập trung để tạo reference ổn định theo scope:
+A balanced approach uses centrally managed keyed HMACs to generate scoped stable references:
 
 ~~~text
 actorRef   = HMAC-SHA-256(K_actor_v3, tenant_scope || user_id)
@@ -377,20 +377,20 @@ tenantRef  = HMAC-SHA-256(K_tenant_v3, tenant_id)
 objectRef  = HMAC-SHA-256(K_object_v3, resource_type || tenant_id || object_id)
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Có thể đếm và liên kết sự kiện cùng actor/object mà không ghi ID gốc.
-- Khó đảo ngược reference nếu không có key.
-- Key theo scope giúp tránh dùng một hash chung cho nhiều loại định danh.
-- Có thể rotate key bằng version marker như v3.
+- Events can be counted and correlated per actor or object without storing raw IDs.
+- References are hard to reverse without the key.
+- Scoped keys prevent reusing a single hash across different identifier types.
+- Key rotation is supported via version markers like `v3`.
 
-HMAC không phải mã hóa có thể giải mã. Nếu analyst cần biết object thực tế, hãy cung cấp quy trình lookup có kiểm soát trong hệ thống nguồn, yêu cầu quyền phù hợp và audit việc tra cứu. Không dùng plain SHA-256 cho ID có không gian giá trị nhỏ hoặc dễ đoán vì có thể dò ngược bằng dictionary.
+HMAC is not reversible encryption. When analysts need the underlying object, provide a controlled lookup workflow in the source system requiring proper authorization and auditing every lookup. Never use plain SHA-256 on IDs with small or predictable value spaces, as they can be reversed via dictionary attacks.
 
-Giới hạn quyền đọc telemetry, mã hóa khi truyền/lưu, retention, export và truy cập theo vai trò. Không đưa access token, cookie, payload, email hoặc thông tin thanh toán vào event chỉ để thuận tiện điều tra.
+Restrict read access to telemetry, encrypt in transit and at rest, and enforce retention, export, and role-based access controls. Never put access tokens, cookies, payloads, emails, or payment data into events merely for convenience.
 
-## 14. Correlation qua gateway, service và background job
+## 14. Correlation Across Gateways, Services, and Background Jobs
 
-Cross-tenant access có thể xảy ra trong chuỗi nhiều service:
+Cross-tenant access can span a chain of services:
 
 ~~~text
 Client
@@ -401,48 +401,48 @@ Client
   -> Async Worker
 ~~~
 
-Mỗi service có thể tạo log riêng. Để ghép được sự kiện, hãy truyền correlation context đã chuẩn hóa:
+Each service emits its own logs. To stitch events together, propagate a standardized correlation context:
 
-- Trace ID theo W3C Trace Context hoặc chuẩn tracing đã chọn.
-- Request ID do server tạo/kiểm tra.
+- Trace ID using W3C Trace Context or your chosen standard.
+- Server-generated/validated Request ID.
 - Authorization decision ID.
-- Job ID/message ID cho luồng bất đồng bộ.
-- Parent/causation ID để nối event phát sinh từ event trước.
-- Actor/service identity đã xác minh và delegation reference.
+- Job ID / message ID for asynchronous flows.
+- Parent/causation ID linking derived events to prior events.
+- Verified actor/service identity and delegation reference.
 
-Trace ID không phải credential và không chứng minh identity. Không dùng trace ID làm khóa duy nhất nếu một request có nhiều object hoặc nhiều quyết định authorization. Cần decision ID và resource reference để ghép chính xác.
+A trace ID is not a credential and does not prove identity. Do not use trace ID as the sole join key when a single request spans multiple objects or authorization decisions; use decision IDs and resource references for exact matching.
 
-Với message queue, consumer phải nhận tenant/actor context từ message envelope có nguồn gốc đáng tin cậy. Không tin tenantId chỉ vì nó nằm trong JSON message; xác minh producer identity, schema, chữ ký/ACL hoặc nguồn outbox theo kiến trúc. Ghi lại cả original actor và executing service để điều tra ai yêu cầu và workload nào thực thi.
+For message queues, consumers must receive tenant/actor context from a trusted message envelope. Never trust a `tenantId` solely because it appears inside a JSON payload; verify producer identity, schema, signatures/ACLs, or an outbox source per architecture. Record both the original actor and the executing service to track who initiated the request and which workload ran it.
 
-## 15. Metric, log, trace và audit có mục đích khác nhau
+## 15. Distinct Roles for Metrics, Logs, Traces, and Audits
 
-| Loại dữ liệu | Mục đích | Nội dung phù hợp |
+| Data type | Purpose | Appropriate content |
 |---|---|---|
-| Metrics | Theo dõi xu hướng và cảnh báo nhanh | Count theo decision, reason code, service, route template, resource type |
-| Security logs | Tìm kiếm và phân tích pattern | Actor/object pseudonym, tenant ref, action, decision, timestamp |
-| Audit trail | Chứng minh ai làm gì trên dữ liệu | Principal, resource, action, outcome, policy/grant và thời điểm theo retention |
-| Distributed traces | Theo dõi request qua service | Trace/span, decision ID, route, dependency và latency đã lọc |
+| Metrics | Trend tracking and fast alerting | Counts by decision, reason code, service, route template, resource type |
+| Security logs | Searching and pattern analysis | Actor/object pseudonyms, tenant ref, action, decision, timestamp |
+| Audit trail | Proving who did what to which data | Principal, resource, action, outcome, policy/grant, timestamp per retention |
+| Distributed traces | Following requests across services | Trace/span, decision ID, route, dependencies, sanitized latency |
 
-Không đưa raw user ID, object ID hoặc tenant ID vào metric label có cardinality cao. Điều đó có thể làm hệ thống metrics phình to hoặc mất ổn định. Dùng label có tập giá trị giới hạn như service, route template, action, decision, reason code và resource type; giữ reference chi tiết trong log/audit có kiểm soát.
+Never put raw user IDs, object IDs, or tenant IDs into high-cardinality metric labels. That bloats metrics storage and destabilizes the system. Keep metric labels bounded—service, route template, action, decision, reason code, resource type—and keep granular references in controlled logs and audits.
 
-Không coi sampled trace là audit trail. Trace có thể bị sampling hoặc retention ngắn; sự kiện bảo mật quan trọng cần kênh audit bền vững riêng.
+Never treat sampled traces as an audit trail. Traces may be sampled out or have short retention; critical security events require a dedicated durable audit pipeline.
 
-## 16. Alert severity và cách ưu tiên
+## 16. Alert Severity and Prioritization
 
-Severity nên dựa vào kết quả, độ nhạy dữ liệu, số lượng object, phạm vi tenant, actor privilege và delegation:
+Severity should reflect outcome, data sensitivity, object volume, tenant scope, actor privileges, and delegation status:
 
-| Severity | Điều kiện ví dụ | Hành động |
+| Severity | Example conditions | Action |
 |---|---|---|
-| Critical | Cross-tenant read/write/export thành công, không có grant hợp lệ; data restricted bị truy cập | Incident security ngay, bảo toàn evidence, cô lập/revoke theo playbook |
-| High | Nhiều tenant/object bị dò; grant hết hạn vẫn được dùng; thiếu decision event cho dữ liệu nhạy cảm | Điều tra ưu tiên, xác minh actor và policy path |
-| Medium | Nhiều denied mismatch, enumeration pattern, bulk read tăng bất thường | Triage theo actor/tenant/route, liên hệ owner khi cần |
-| Low/Info | Một số mismatch đơn lẻ, lỗi client hoặc hoạt động đã được giải thích | Theo dõi trend, cải thiện client/policy hoặc allowlisted workflow |
+| Critical | Successful cross-tenant read/write/export without valid grant; restricted data accessed | Immediate security incident, preserve evidence, isolate/revoke per playbook |
+| High | Multiple tenants/objects probed; expired grant used; missing decision event for sensitive data | Priority investigation, verify actor and policy path |
+| Medium | Repeated denied mismatches, enumeration patterns, unusual bulk reads | Triage by actor/tenant/route, contact owner as needed |
+| Low/Info | Isolated mismatches, client errors, or explained activity | Monitor trends, improve client/policy or allowlisted workflow |
 
-Một successful cross-tenant access trái phép nên tạo finding ngay cả khi chỉ có một object. Với denied attempts, cần aggregation và baseline để tránh alert fatigue. Không tự động khóa toàn bộ tenant chỉ từ một alert chưa được xác minh; containment cần theo playbook và mức độ chắc chắn.
+A single unauthorized successful cross-tenant access should generate a finding even for one object. For denied attempts, apply aggregation and baselines to prevent alert fatigue. Never auto-lock an entire tenant based on a single unverified alert; execute containment according to playbooks and confidence levels.
 
-## 17. Ví dụ alert query và rule
+## 17. Example Alert Queries and Rules
 
-### Alert khi access thành công giữa tenant không có grant
+### Alerting on Ungranted Successful Cross-Tenant Access
 
 ~~~sql
 SELECT
@@ -462,9 +462,9 @@ WHERE outcome = 'SUCCESS'
   AND resource_classification IN ('confidential', 'restricted');
 ~~~
 
-Trong hệ thống có shared resource hoặc delegated access, điều kiện cần join với policy/grant evidence thay vì chỉ kiểm tra grant ID có null hay không. Phải xác minh grant có hiệu lực đúng thời điểm, scope, action và resource.
+In systems with shared resources or delegated access, join with policy/grant evidence rather than merely checking whether `grant_id` is null. Verify the grant was valid at the exact time, scope, action, and resource.
 
-### Alert theo burst denied access
+### Alerting on Bursts of Denied Access
 
 ~~~sql
 SELECT
@@ -483,9 +483,9 @@ HAVING COUNT(DISTINCT object_ref) >= 5
     OR COUNT(DISTINCT resource_tenant_ref) >= 3;
 ~~~
 
-Các ngưỡng cần hiệu chỉnh theo baseline. Với batch job hợp lệ, số object có thể rất lớn; cần nhận diện workload identity và policy scope trước khi phát cảnh báo.
+Calibrate thresholds to baselines. Legitimate batch jobs may touch high object counts; identify workload identities and policy scopes before firing alerts.
 
-### Alert khi data access không có authorization evidence
+### Alerting on Data Access Without Authorization Evidence
 
 ~~~text
 for each sensitive object access event:
@@ -499,179 +499,179 @@ if any requirement is missing:
     emit "AUTHORIZATION_EVIDENCE_GAP"
 ~~~
 
-Nếu instrumentation không thể bảo đảm event ordering, dùng durable event ID/decision ID và cửa sổ correlation phù hợp. Không tạo false alert chỉ vì log đến trễ; nhưng cũng không bỏ qua gap quá thời hạn.
+If instrumentation cannot guarantee strict event ordering, use durable event IDs / decision IDs and an appropriate correlation window. Avoid false alerts from slightly delayed logs, while still catching gaps past the deadline.
 
-## 18. Phát hiện bất thường theo baseline
+## 18. Baseline-Based Anomaly Detection
 
-Ngưỡng cố định có thể không phù hợp giữa các actor. Một support engineer có thể hợp lệ truy cập nhiều tenant; một end-user bình thường có thể chỉ hoạt động trong một tenant. Nên xây baseline theo:
+Static thresholds do not fit all actors equally. A support engineer may legitimately access many tenants; a typical end user operates within one. Build baselines around:
 
 - Actor type: end-user, support, admin, service account, workload.
-- Tenant size và số lượng object bình thường.
-- Route/action: read detail, list, export, update, delete.
-- Thời gian/ngày làm việc và lịch batch.
-- Resource classification và data volume.
-- Client ID, service identity và deployment environment.
-- Grant/delegation scope và thời hạn.
+- Tenant size and normal object counts.
+- Route/action: detail read, list, export, update, delete.
+- Business hours/days and batch schedules.
+- Resource classification and data volume.
+- Client ID, service identity, and deployment environment.
+- Grant/delegation scope and validity periods.
 
-Các tín hiệu bất thường có thể gồm:
+Anomalous signals include:
 
-- Actor lần đầu truy cập tenant hoặc resource type mới.
-- Số tenant khác nhau tăng đột biến so với baseline.
-- Nhiều object ID tuần tự hoặc có pattern enumeration.
-- Tỷ lệ 404/403 tăng cao so với request thành công.
-- Export lớn ngoài giờ hoặc từ client chưa từng dùng.
-- Service account dùng quyền rộng hơn công việc thường lệ.
-- Một request tạo chuỗi truy cập object khác tenant qua nhiều service.
+- An actor accessing a new tenant or resource type for the first time.
+- Sudden spike in distinct tenants accessed compared to baseline.
+- Sequential object IDs or enumeration patterns.
+- Elevated 404/403 ratio relative to successful requests.
+- Large exports outside business hours or from an unfamiliar client.
+- A service account exercising broader permissions than its normal workload.
+- One request triggering a chain of cross-tenant object accesses across services.
 
-Machine learning hoặc anomaly detection có thể bổ sung nhưng không nên là lớp duy nhất. Rule xác định cho successful unauthorized access và grant violation cần được giữ rõ ràng, có thể giải thích và kiểm thử.
+Machine learning or anomaly detection can supplement rules but must not be the sole defense. Deterministic rules for unauthorized successful access and grant violations must remain explicit, explainable, and testable.
 
-## 19. False positives và chất lượng alert
+## 19. False Positives and Alert Quality
 
-False positive thường đến từ:
+False positives commonly arise from:
 
-- Support/admin access hợp lệ nhưng thiếu grant metadata.
-- Shared resource bị gán owner tenant không chính xác.
-- Tenant migration hoặc merge đang diễn ra.
-- Background worker thực thi thay mặt nhiều tenant nhưng event chỉ ghi service identity.
-- Data replication, analytics hoặc backup đọc dữ liệu theo phạm vi platform.
-- Event đến sai thứ tự hoặc thiếu correlation do sampling/lỗi pipeline.
-- User đổi tenant context hợp lệ nhưng client gửi selector cũ.
+- Legitimate support/admin access lacking grant metadata.
+- Shared resources assigned an incorrect owner tenant.
+- Active tenant migrations or merges.
+- Background workers executing across tenants while logging only the service identity.
+- Data replication, analytics, or backup jobs reading platform-wide data.
+- Out-of-order events or missing correlations due to sampling or pipeline errors.
+- Users legitimately switching tenant contexts while a client sends a stale selector.
 
-Không giải quyết false positive bằng cách tắt rule hoặc whitelist toàn bộ role. Hãy:
+Do not fix false positives by disabling rules or whitelisting entire roles. Instead:
 
-1. Xác minh resource ownership và business model.
-2. Bổ sung delegation/grant metadata có scope và expiry.
-3. Gắn actor type và service purpose.
-4. Sửa instrumentation để có actor tenant, resource tenant và decision ID.
-5. Tạo exception có owner, lý do, thời hạn và review.
-6. Đo precision/recall và theo dõi alert bị đóng vì nguyên nhân nào.
+1. Verify resource ownership and business models.
+2. Add scoped, expiring delegation/grant metadata.
+3. Tag actor types and service purposes.
+4. Fix instrumentation to capture actor tenant, resource tenant, and decision IDs.
+5. Create exceptions with an owner, rationale, expiration, and review schedule.
+6. Measure precision/recall and track closure reasons.
 
-Mọi allowlist nên hẹp theo actor, resource, action, tenant và thời hạn. Wildcard “support được truy cập mọi tenant” sẽ che khuất credential misuse hoặc support account bị chiếm.
+Every allowlist should be tightly scoped by actor, resource, action, tenant, and expiration. A wildcard like “support can access any tenant” masks credential misuse or compromised support accounts.
 
-## 20. Dashboard giám sát tenant isolation
+## 20. Tenant Isolation Monitoring Dashboards
 
-Một dashboard hữu ích nên có các nhóm:
+An effective dashboard should include these sections:
 
-**Tổng quan authorization**
+**Authorization overview**
 
-- ALLOW/DENY theo service, route template và action.
-- Tỷ lệ reason code như TENANT_SCOPE_MISMATCH, OBJECT_NOT_FOUND, MEMBERSHIP_MISSING.
-- Xu hướng theo thời gian và môi trường.
+- `ALLOW`/`DENY` rates by service, route template, and action.
+- Ratios of reason codes such as `TENANT_SCOPE_MISMATCH`, `OBJECT_NOT_FOUND`, and `MEMBERSHIP_MISSING`.
+- Trends across time and environments.
 
 **Cross-tenant signals**
 
-- Successful cross-tenant access không có grant.
-- Denied cross-tenant attempts theo actor/client.
-- Số object và tenant khác nhau bị thử.
-- Actor/service có hoạt động trên nhiều tenant ngoài baseline.
+- Successful cross-tenant accesses without valid grants.
+- Denied cross-tenant attempts by actor/client.
+- Distinct objects and tenants probed.
+- Actors or services operating across more tenants than their baseline.
 
 **Data exposure**
 
-- Read/export count và bytes theo classification.
-- Số object bị truy cập sau decision ALLOW.
-- Data access không có decision evidence.
-- Export bất thường và download thất bại.
+- Read/export counts and bytes by data classification.
+- Objects accessed following `ALLOW` decisions.
+- Data accesses lacking decision evidence.
+- Unusual exports and failed downloads.
 
-**Delegation và platform operations**
+**Delegation and platform operations**
 
-- Grant đang active, sắp hết hạn và đã bị revoke.
-- Cross-tenant access theo purpose/ticket/approver.
-- Break-glass access và thời gian từ mở tới đóng.
+- Active, expiring, and revoked grants.
+- Cross-tenant accesses grouped by purpose, ticket, and approver.
+- Break-glass accesses and time from open to close.
 
-Dashboard tổng quan nên dùng metric đã aggregate và label cardinality thấp. Drill-down sang log/audit dùng quyền riêng; không hiển thị raw PII hoặc object ID cho mọi người xem dashboard.
+Overview dashboards should use aggregated metrics with low-cardinality labels. Drill-downs into logs/audits require separate permissions; never expose raw PII or object IDs to every dashboard viewer.
 
-## 21. Quy trình triage khi nhận alert
+## 21. Alert Triage Workflow
 
-Khi nhận alert cross-tenant, analyst nên làm theo thứ tự:
+When receiving a cross-tenant alert, analysts should proceed in order:
 
-1. **Xác nhận loại event:** attempt bị từ chối hay data access thành công? Có object.read.completed, write.completed hoặc export event không?
-2. **Xác định actor:** user/service nào, authentication method, client ID, session/token reference và tenant context nào?
-3. **Xác định resource:** object type, tenant owner, classification, số lượng record/bytes và action.
-4. **Kiểm tra delegation:** grant có tồn tại, đúng actor/tenant/object/action, còn hiệu lực và chưa bị revoke không?
-5. **Nối request:** trace ID, decision ID, job/message ID, gateway log và service log.
-6. **Xem pattern:** actor đã thử bao nhiêu object/tenant, trong bao lâu, có enumeration hoặc export không?
-7. **Xác định data exposure:** response đã gửi bytes/records chưa, thay đổi đã commit chưa, có downstream copy/export không?
-8. **Đánh giá phạm vi:** tenant nào, resource nào, service nào, thời điểm bắt đầu và cuối.
-9. **Containment theo playbook:** revoke session/token/grant, disable credential, chặn route hoặc cô lập workload khi có đủ căn cứ.
-10. **Bảo toàn evidence:** giữ event/log/audit/trace liên quan, kiểm soát access và retention.
-11. **Thông báo và khắc phục:** theo quy trình incident response, xác định nghĩa vụ thông báo và sửa policy/code.
-12. **Theo dõi sau xử lý:** xác minh không còn access, rule đã phát hiện đúng và không có đường bypass khác.
+1. **Confirm event type:** was it a denied attempt or a successful data access? Are there `object.read.completed`, `write.completed`, or `export` events?
+2. **Identify the actor:** which user/service, authentication method, client ID, session/token reference, and tenant context?
+3. **Identify the resource:** object type, owner tenant, classification, record/byte count, and action.
+4. **Check delegation:** does a grant exist matching actor/tenant/object/action, within validity and unrevoked?
+5. **Correlate the request:** trace ID, decision ID, job/message ID, gateway logs, and service logs.
+6. **Examine the pattern:** how many objects/tenants did the actor probe, over what duration, and was there enumeration or export?
+7. **Assess data exposure:** were bytes/records sent in a response, were mutations committed, or were downstream copies/exports created?
+8. **Determine blast radius:** affected tenants, resources, services, and start/end times.
+9. **Contain per playbook:** revoke sessions/tokens/grants, disable credentials, block routes, or isolate workloads with sufficient evidence.
+10. **Preserve evidence:** retain related events, logs, audits, and traces under controlled access and retention.
+11. **Notify and remediate:** follow incident response procedures, evaluate notification obligations, and fix policies or code.
+12. **Post-remediation verification:** confirm access has stopped, rules detect properly, and no bypass paths remain.
 
-Không xóa log hoặc chỉ sửa record sau sự cố. Bảo toàn timeline, policy version, deployment version và evidence trước khi thay đổi cấu hình nếu tình huống cho phép.
+Never delete logs or merely patch records after an incident. Preserve timelines, policy versions, deployment versions, and evidence before changing configurations whenever the situation allows.
 
-## 22. Containment và phối hợp với authorization team
+## 22. Containment and Coordination with the Authorization Team
 
-Monitoring chỉ phát hiện; containment cần phối hợp giữa security operations, service owner, identity team và platform team.
+Monitoring only detects; containment requires coordination among security operations, service owners, identity teams, and platform teams.
 
-Các hành động có thể gồm:
+Possible actions include:
 
-- Thu hồi session, refresh token hoặc access token bị nghi ngờ.
-- Tạm khóa service credential hoặc workload identity có dấu hiệu bị lạm dụng.
-- Thu hồi delegation grant hoặc break-glass session.
-- Tắt tạm endpoint/export path bị ảnh hưởng theo change/incident process.
-- Siết tenant filter, repository query hoặc database row-level policy.
-- Cô lập service hoặc giới hạn egress nếu nghi ngờ lateral movement.
-- Chặn client/route có pattern enumeration, nhưng tránh gây ảnh hưởng toàn bộ tenant hợp lệ.
+- Revoke suspected sessions, refresh tokens, or access tokens.
+- Temporarily disable compromised service credentials or workload identities.
+- Revoke delegation grants or active break-glass sessions.
+- Temporarily disable affected endpoints or export paths per change/incident processes.
+- Tighten tenant filters, repository queries, or database row-level policies.
+- Isolate services or restrict egress if lateral movement is suspected.
+- Block clients/routes showing enumeration patterns without disrupting legitimate tenants.
 
-Sau containment, cần xác minh cả API layer, background consumer, scheduled task, export service, cache và data replica. Một endpoint đã được sửa không đảm bảo mọi đường đọc dữ liệu khác đều an toàn.
+After containment, verify the API layer, background consumers, scheduled tasks, export services, caches, and data replicas. Fixing one endpoint does not guarantee all other data-access paths are safe.
 
-## 23. Kiểm thử phát hiện cross-tenant access
+## 23. Testing Cross-Tenant Access Detection
 
-Test cần chứng minh cả prevention và detection. Dùng tenant A và tenant B với object riêng, user/service principal riêng và các trường hợp delegation hợp lệ.
+Tests must prove both prevention and detection. Use tenant A and tenant B with separate objects, distinct users/service principals, and valid delegation cases.
 
-| Nhóm test | Kịch bản | Kết quả mong đợi |
+| Test category | Scenario | Expected result |
 |---|---|---|
-| Same-tenant allow | User A đọc object A | ALLOW và access event có tenant match |
-| Cross-tenant deny | User A đọc object B | DENY, reason code mismatch; không có successful access event |
-| Cross-tenant success regression | Cố tình cấu hình policy sai trong test | Alert critical được phát khi object thực sự được trả |
-| Tenant selector tampering | Đổi path/header tenant A sang B | Không tạo context B nếu user không có membership |
-| Object ID enumeration | Thử nhiều object ID/tenant | Aggregation rule phát hiện burst |
-| Valid support grant | Support agent truy cập object B với grant đúng scope | Event ghi grant/purpose; không phát alert trái phép |
-| Expired/revoked grant | Dùng grant hết hạn hoặc đã revoke | DENY và alert delegation violation |
-| Shared resource | Đọc resource platform/shared theo policy | Không bị coi nhầm là cross-tenant violation |
-| Bulk export | Export lượng lớn ngoài baseline/quota | Event ghi count/bytes và rule cảnh báo |
-| Missing decision | Data access không có decision ID | Alert authorization evidence gap |
-| Async worker | Job thực thi thay mặt actor/tenant | Event giữ original actor, executing service và job ID |
-| Privacy | Kiểm tra event/log | Không có token, payload hoặc PII thô ngoài policy |
-| Pipeline failure | Audit broker/log store tạm lỗi | Có retry/buffer/durable path và alert khi mất event |
+| Same-tenant allow | User A reads object A | `ALLOW` and access event confirm matching tenant |
+| Cross-tenant deny | User A reads object B | `DENY`, mismatch reason code; no successful access event |
+| Cross-tenant success regression | Deliberately misconfigure policy in test | Critical alert fires when the object is actually returned |
+| Tenant selector tampering | Alter tenant A to B in path/header | Does not establish context B without membership |
+| Object ID enumeration | Probe multiple object IDs/tenants | Aggregation rule detects the burst |
+| Valid support grant | Support agent accesses object B under valid scoped grant | Event records grant/purpose; no false alert fires |
+| Expired/revoked grant | Use an expired or revoked grant | `DENY` and delegation violation alert |
+| Shared resource | Read platform/shared resource per policy | Not misclassified as a cross-tenant violation |
+| Bulk export | Export large volume exceeding baseline/quota | Event records count/bytes and triggers alert rule |
+| Missing decision | Data access without decision ID | Fires authorization evidence gap alert |
+| Async worker | Job runs on behalf of actor/tenant | Event preserves original actor, executing service, and job ID |
+| Privacy | Inspect events/logs | No raw tokens, payloads, or unauthorized PII present |
+| Pipeline failure | Audit broker/log store temporarily unavailable | Retries/buffering/durable path active and event-loss alert fires |
 
-Test integration nên kiểm tra event thực tế được phát ra và tới pipeline, không chỉ mock phương thức logger. Có thể dùng test container cho broker/SIEM sink hoặc fake audit publisher có thể xác nhận schema và delivery behavior.
+Integration tests should verify actual emitted events reaching the pipeline rather than merely mocking logger methods. Use test containers for brokers/SIEM sinks or fake audit publishers that validate schemas and delivery behavior.
 
-## 24. Độ tin cậy của audit pipeline
+## 24. Audit Pipeline Reliability
 
-Nếu security event bị mất, rule phát hiện sẽ không hoạt động. Với sự kiện authorization và data access quan trọng, cần định nghĩa bảo đảm delivery:
+If security events are dropped, detection rules fail silently. For critical authorization and data access events, define delivery guarantees:
 
-- Phân biệt best-effort telemetry với security audit cần độ bền cao.
-- Dùng outbox hoặc durable queue cho event gắn với giao dịch quan trọng khi phù hợp.
-- Có retry, bounded buffer và backpressure; không để logging làm treo request vô hạn.
-- Cảnh báo khi event publish thất bại, consumer lag hoặc schema bị reject.
-- Gắn event ID và idempotency để chống duplicate.
-- Giám sát clock skew và timestamp source giữa service.
-- Giữ schema version và compatibility cho event consumer.
-- Hạn chế quyền sửa/xóa audit event; dùng storage retention/immutability phù hợp.
+- Distinguish best-effort telemetry from high-durability security audits.
+- Use outboxes or durable queues for events tied to critical transactions where appropriate.
+- Implement retries, bounded buffers, and backpressure; never let logging hang requests indefinitely.
+- Alert on event publish failures, consumer lag, or schema rejections.
+- Include event IDs and idempotency to prevent duplicates.
+- Monitor clock skew and timestamp sources across services.
+- Maintain schema versioning and compatibility for event consumers.
+- Restrict modify/delete permissions on audit events using appropriate storage retention and immutability.
 
-Không âm thầm bỏ qua lỗi audit. Nếu không thể ghi security event quan trọng, hệ thống cần policy rõ: từ chối thao tác nhạy cảm, dùng durable local outbox hoặc chuyển sang chế độ hạn chế. Quyết định fail-open/fail-closed phụ thuộc mức độ rủi ro và tính sẵn sàng nghiệp vụ; phải được thiết kế, không để thư viện logging tự quyết định.
+Never silently ignore audit failures. When critical security events cannot be recorded, enforce an explicit policy: reject sensitive operations, write to a durable local outbox, or degrade to a restricted mode. Fail-open vs. fail-closed behavior depends on risk and business availability requirements; design it explicitly rather than leaving it to logging library defaults.
 
-## 25. Checklist phát hiện truy cập object giữa tenant
+## 25. Cross-Tenant Object Access Detection Checklist
 
-- [ ] Mỗi request có actor identity và tenant context đã xác minh.
-- [ ] Resource tenant được lấy từ metadata đáng tin cậy của object/data layer.
-- [ ] Requested tenant được tách khỏi effective tenant và resource tenant.
-- [ ] Authorization decision event có actor, action, resource, tenant, decision, reason và policy version.
-- [ ] Data access event ghi thao tác thực tế, outcome, classification và record/byte count.
-- [ ] Successful cross-tenant access không có grant hợp lệ tạo alert ưu tiên cao.
-- [ ] Denied mismatch được aggregation để phát hiện enumeration mà không alert quá mức.
-- [ ] Delegation/support/break-glass có grant ID, scope, purpose, approver, expiry và revocation.
-- [ ] Shared resource và platform operation có policy/metadata riêng, không whitelist rộng.
-- [ ] Object/user/tenant reference trong telemetry được pseudonymize hoặc bảo vệ theo data policy.
-- [ ] Metrics không dùng raw ID làm label cardinality cao.
-- [ ] Trace/request/decision/job ID liên kết được nhiều service và consumer.
-- [ ] Audit pipeline có delivery monitoring, retry, schema version và retention.
-- [ ] Alert severity dựa trên successful access, data classification, volume và actor context.
-- [ ] Runbook triage xác minh data exposure, delegation và phạm vi ảnh hưởng.
-- [ ] Test bao gồm cross-tenant deny/allow, enumeration, grant expiry, bulk export và missing decision.
-- [ ] Monitoring không thay thế tenant-scoped query, object authorization hoặc database isolation.
+- [ ] Every request has a verified actor identity and tenant context.
+- [ ] Resource tenant is retrieved from trustworthy object/data-layer metadata.
+- [ ] Requested tenant is separated from effective tenant and resource tenant.
+- [ ] Authorization decision events capture actor, action, resource, tenant, decision, reason, and policy version.
+- [ ] Data access events capture the actual operation, outcome, classification, and record/byte count.
+- [ ] Successful cross-tenant access without a valid grant triggers a high-priority alert.
+- [ ] Denied mismatches are aggregated to detect enumeration without excessive noise.
+- [ ] Delegation, support, and break-glass access record grant ID, scope, purpose, approver, expiration, and revocation.
+- [ ] Shared resources and platform operations use explicit policies/metadata rather than broad whitelists.
+- [ ] Object, user, and tenant references in telemetry are pseudonymized or protected per data policy.
+- [ ] Metrics do not use raw IDs as high-cardinality labels.
+- [ ] Trace, request, decision, and job IDs correlate across multiple services and consumers.
+- [ ] Audit pipeline includes delivery monitoring, retries, schema versioning, and retention.
+- [ ] Alert severity reflects successful access, data classification, volume, and actor context.
+- [ ] Triage runbooks verify data exposure, delegation validity, and blast radius.
+- [ ] Tests cover cross-tenant deny/allow, enumeration, grant expiration, bulk exports, and missing decisions.
+- [ ] Monitoring does not replace tenant-scoped queries, object authorization, or database isolation.
 
-## Kết luận
+## Conclusion
 
-Phát hiện truy cập object giữa tenant đòi hỏi telemetry biết được cả actor tenant lẫn resource tenant, ghi lại quyết định authorization và xác nhận thao tác dữ liệu thực tế. Hãy phát hiện riêng các attempt bị từ chối, các successful access không có grant, pattern enumeration, bulk read/export và khoảng trống giữa policy decision với data access. Delegation hợp lệ phải có scope, purpose, approver và expiry có thể kiểm chứng; telemetry cần pseudonymize định danh, giữ correlation và bảo vệ audit pipeline. Khi rule, dashboard, test và incident runbook được nối với enforcement point, đội vận hành có thể nhận ra cross-tenant exposure sớm và điều tra bằng evidence đáng tin cậy.
+Detecting cross-tenant object access requires telemetry that knows both the actor tenant and the resource tenant, records authorization decisions, and confirms actual data operations. Separately detect denied attempts, ungranted successful accesses, enumeration patterns, bulk reads/exports, and gaps between policy decisions and data access. Valid delegation must carry verifiable scope, purpose, approver, and expiration; telemetry must pseudonymize identifiers, maintain correlation, and protect the audit pipeline. When rules, dashboards, tests, and incident runbooks are connected to enforcement points, operations teams can spot cross-tenant exposure early and investigate with trustworthy evidence.

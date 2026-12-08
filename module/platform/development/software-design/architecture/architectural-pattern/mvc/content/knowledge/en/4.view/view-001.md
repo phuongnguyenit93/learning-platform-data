@@ -1,93 +1,93 @@
-# View biểu diễn thông tin và khả năng tương tác
+# View Presents Information and Interactivity
 
-## 1. Vai trò của View trong MVC
+## 1. The Role of View in MVC
 
-Trong kiến trúc **Model–View–Controller (MVC)**, View là thành phần chịu trách nhiệm trình bày thông tin và cung cấp các điểm tương tác cho người dùng. View biến dữ liệu đã được chuẩn bị thành nội dung dễ hiểu, chẳng hạn trang HTML, bảng dữ liệu, biểu mẫu, thông báo hoặc một vùng giao diện.
+In the **Model–View–Controller (MVC)** architecture, the View is the component responsible for presenting information and providing interaction points for users. The View transforms prepared data into understandable content, such as an HTML page, data table, form, notification, or UI region.
 
-Trong một ứng dụng web, View thường là template được máy chủ kết xuất thành HTML hoặc là các component giao diện chạy trong trình duyệt. Người dùng đọc nội dung và thao tác trên View; các thao tác đó được chuyển thành request hoặc sự kiện để Controller xử lý. Kết quả xử lý được đưa trở lại View dưới dạng dữ liệu, trạng thái hoặc phản hồi.
+In a web application, the View is typically a server-rendered template compiled into HTML or UI components running in the browser. Users read the content and interact with the View; those interactions are translated into requests or events for the Controller to handle. Processing results are returned to the View as data, state, or feedback.
 
-View có ba trách nhiệm chính:
+The View has three primary responsibilities:
 
-- **Trình bày thông tin:** chọn cấu trúc, thứ tự, nhãn, định dạng và cách hiển thị dữ liệu.
-- **Thể hiện trạng thái giao diện:** hiển thị nội dung, dữ liệu rỗng, đang tải, lỗi, thành công hoặc trạng thái không khả dụng.
-- **Tiếp nhận tương tác:** cung cấp liên kết, nút, biểu mẫu và điều khiển để người dùng yêu cầu ứng dụng thực hiện hành động.
+- **Presenting information:** choosing structure, order, labels, formatting, and display layout for data.
+- **Representing UI state:** displaying content, empty state, loading, error, success, or unavailable states.
+- **Receiving interaction:** providing links, buttons, forms, and controls so users can request the application to perform actions.
 
-View không phải nơi sở hữu quy tắc nghiệp vụ hoặc quyền quyết định cuối cùng về tính hợp lệ của một thao tác. Ví dụ, View có thể hiển thị nút “Hủy đơn hàng” khi dữ liệu cho biết đơn có thể hủy, nhưng Controller và lớp nghiệp vụ vẫn phải kiểm tra lại trạng thái và quyền của người dùng khi nhận request.
+The View does not own business rules or make the final decision on whether an operation is valid. For example, the View may display a “Cancel order” button when data indicates the order can be cancelled, but the Controller and business layer must still re-verify the user's state and permissions upon receiving the request.
 
-## 2. View nhận dữ liệu và trả tương tác như thế nào?
+## 2. How Does the View Receive Data and Return Interactions?
 
-Trong MVC phía máy chủ, Controller lấy dữ liệu từ Model hoặc lớp dịch vụ, đưa dữ liệu cần thiết vào hợp đồng dành cho View rồi chọn template. View sử dụng hợp đồng đó để tạo HTML. Khi người dùng thao tác, trình duyệt gửi request mới đến Controller.
+In server-side MVC, the Controller retrieves data from the Model or service layer, puts the required data into a contract for the View, and selects a template. The View uses that contract to generate HTML. When the user interacts, the browser sends a new request to the Controller.
 
 ```mermaid
 flowchart TD
-    A[Model / Service] -->|Dữ liệu đã chuẩn bị| B[Controller]
-    B -->|View Model và tên template| C[View]
-    C -->|HTML response| D[Trình duyệt]
+    A[Model / Service] -->|Prepared data| B[Controller]
+    B -->|View Model and template name| C[View]
+    C -->|HTML response| D[Browser]
     D -->|Click, submit, navigation| E[HTTP request]
     E --> B
     B --> G[Model / Service]
     G --> B
 ```
 
-Luồng cơ bản gồm các bước:
+The basic flow consists of the following steps:
 
-1. Controller nhận request và gọi nghiệp vụ cần thiết.
-2. Controller chuẩn bị dữ liệu dành cho màn hình, thường qua DTO hoặc View Model.
-3. View kết hợp dữ liệu với template để tạo nội dung phản hồi.
-4. Trình duyệt hiển thị nội dung và cho phép người dùng tương tác.
-5. Khi có thao tác, trình duyệt gửi request; Controller tiếp nhận và điều phối xử lý.
+1. The Controller receives the request and invokes the required business logic.
+2. The Controller prepares screen-specific data, typically via a DTO or View Model.
+3. The View combines the data with a template to produce response content.
+4. The browser renders the content and allows the user to interact.
+5. Upon interaction, the browser sends a request; the Controller receives it and coordinates processing.
 
-Với ứng dụng phía trình duyệt, View có thể được tạo từ component và cập nhật khi trạng thái client thay đổi. Dù render ở máy chủ hay trình duyệt, ranh giới trách nhiệm vẫn tương tự: View trình bày dữ liệu và gửi ý định thao tác; Controller hoặc lớp điều phối tiếp nhận ý định đó.
+For browser-side applications, the View may be composed of components and updated when client state changes. Whether rendered on the server or in the browser, the responsibility boundary remains similar: the View presents data and dispatches user intent; the Controller or coordination layer receives that intent.
 
-## 3. Những gì thuộc trách nhiệm của View
+## 3. What Belongs to the View's Responsibility
 
-### 3.1. Tổ chức nội dung và bố cục
+### 3.1. Organizing Content and Layout
 
-View quyết định cách người dùng tiếp nhận thông tin. Một trang chi tiết sản phẩm có thể chia thành tiêu đề, hình ảnh, giá, mô tả, tồn kho và khu vực hành động. Một trang quản trị có thể dùng bảng, bộ lọc, phân trang và thông báo trạng thái.
+The View determines how users perceive information. A product detail page may be divided into title, images, price, description, stock status, and action area. An admin page may use tables, filters, pagination, and status messages.
 
-Các quyết định trình bày thường thuộc View:
+Presentation decisions typically belonging to the View include:
 
-- Chọn thành phần giao diện phù hợp: tiêu đề, đoạn văn, bảng, danh sách, thẻ thông tin hay biểu mẫu.
-- Sắp xếp thông tin theo mức độ quan trọng và luồng công việc.
-- Định dạng ngày, giờ, tiền tệ hoặc số lượng theo quy ước hiển thị.
-- Hiển thị hoặc ẩn một vùng dựa trên dữ liệu và quyền đã được máy chủ xác định.
-- Chia trang thành layout, fragment hoặc component có thể tái sử dụng.
+- Choosing appropriate UI elements: headings, paragraphs, tables, lists, info cards, or forms.
+- Ordering information by importance and workflow.
+- Formatting dates, times, currency, or quantities according to display conventions.
+- Showing or hiding a region based on server-determined data and permissions.
+- Splitting pages into reusable layouts, fragments, or components.
 
-Việc định dạng để hiển thị không đồng nghĩa với việc tính toán quy tắc nghiệp vụ. View có thể hiển thị `formattedTotal` do lớp trình bày chuẩn bị, nhưng không nên tự tính lại tổng đơn hàng theo những quy tắc giá, thuế hoặc chiết khấu phức tạp.
+Formatting for display is not equivalent to computing business rules. The View can display `formattedTotal` prepared by the presentation layer, but should not recalculate the order total itself using complex pricing, tax, or discount rules.
 
-### 3.2. Hiển thị trạng thái
+### 3.2. Displaying State
 
-Một View tốt cần thể hiện rõ trạng thái hiện tại thay vì chỉ xử lý trường hợp có dữ liệu thành công. Các trạng thái phổ biến gồm:
+A good View clearly expresses the current state rather than handling only the happy path with data. Common states include:
 
-| Trạng thái | Ý nghĩa | Cách View có thể thể hiện |
+| State | Meaning | How the View can represent it |
 |---|---|---|
-| Initial | Chưa có dữ liệu hoặc chưa bắt đầu thao tác | Hướng dẫn sử dụng hoặc vùng trống có chủ đích |
-| Loading | Đang tải hoặc gửi yêu cầu | Spinner, skeleton hoặc thông báo đang xử lý |
-| Success | Đã nhận kết quả hợp lệ | Nội dung, thông báo hoàn tất hoặc dữ liệu mới |
-| Empty | Tải thành công nhưng không có mục nào | Thông báo chưa có dữ liệu và gợi ý bước tiếp theo |
-| Validation error | Dữ liệu biểu mẫu chưa hợp lệ | Lỗi cạnh trường nhập và tóm tắt lỗi |
-| Request error | Request thất bại hoặc không thể hoàn thành | Thông báo dễ hiểu và hành động thử lại nếu phù hợp |
-| Disabled / unavailable | Hành động hiện không khả dụng | Điều khiển bị vô hiệu hóa kèm lý do khi cần |
+| Initial | No data yet or operation has not started | Usage guidance or intentional blank area |
+| Loading | Loading or submitting a request | Spinner, skeleton, or processing message |
+| Success | Valid result received | Content, completion message, or updated data |
+| Empty | Loaded successfully but no items | Empty-data message and suggested next step |
+| Validation error | Form data is invalid | Inline field errors and error summary |
+| Request error | Request failed or could not complete | Clear message and retry action if appropriate |
+| Disabled / unavailable | Action is currently unavailable | Disabled control with reason when needed |
 
-Thông báo nên cho biết người dùng cần làm gì tiếp theo. Ví dụ, “Không tải được danh sách đơn hàng. Hãy thử lại.” hữu ích hơn một thông báo chung chung như “Có lỗi”. Không hiển thị chi tiết nội bộ như stack trace hoặc câu truy vấn.
+Messages should tell the user what to do next. For example, “Could not load the order list. Please try again.” is more helpful than a generic message like “An error occurred”. Do not display internal details such as stack traces or queries.
 
-### 3.3. Cung cấp khả năng tương tác
+### 3.3. Providing Interactivity
 
-View cung cấp các điều khiển phù hợp với ý định người dùng:
+The View provides controls matching user intent:
 
-- Liên kết để điều hướng đến tài nguyên hoặc trang khác.
-- Nút để yêu cầu thực hiện một hành động.
-- Biểu mẫu để thu thập dữ liệu đầu vào.
-- Bộ lọc, tìm kiếm, phân trang hoặc sắp xếp để thay đổi cách xem dữ liệu.
-- Điều khiển mở rộng, thu gọn, chọn tab hoặc hiển thị thêm thông tin.
+- Links to navigate to another resource or page.
+- Buttons to request performing an action.
+- Forms to collect input data.
+- Filters, search, pagination, or sorting to change how data is viewed.
+- Controls to expand, collapse, select tabs, or reveal additional details.
 
-Mỗi điều khiển cần có ý nghĩa và hành vi rõ ràng. Liên kết thường dùng cho điều hướng hoặc truy cập tài nguyên; nút thường dùng để thực hiện hành động. Không nên dùng một phần tử chỉ để tạo cảm giác có thể nhấn nhưng không có hành vi thực tế.
+Each control needs clear semantics and behavior. Links are typically used for navigation or accessing resources; buttons are typically used to trigger actions. Do not use an element solely to look clickable when it has no actual behavior.
 
-## 4. Hợp đồng dữ liệu giữa Controller và View
+## 4. Data Contract Between Controller and View
 
-View cần biết dữ liệu nào có thể sử dụng và ý nghĩa của từng trường. Hợp đồng này thường được biểu diễn bằng View Model, Page Model hoặc DTO dành cho màn hình.
+The View needs to know which data is available and what each field means. This contract is often represented by a View Model, Page Model, or screen-specific DTO.
 
-Ví dụ, một View danh sách sản phẩm có thể nhận:
+For example, a product list View might receive:
 
 ```java
 public record ProductListItem(
@@ -104,21 +104,21 @@ public record ProductListPageModel(
         int totalPages) {}
 ```
 
-View chỉ cần biết tên, giá đã định dạng, trạng thái còn hàng, liên kết chi tiết và thông tin phân trang. Nó không cần biết cách truy vấn cơ sở dữ liệu, cấu trúc entity hoặc cách tính giá.
+The View only needs to know the name, formatted price, availability status, detail link, and pagination metadata. It does not need to know how to query the database, entity structure, or pricing calculation logic.
 
-Một hợp đồng dữ liệu tốt nên:
+A good data contract should:
 
-- Chứa đúng những trường cần thiết để trình bày.
-- Có tên trường và kiểu dữ liệu dễ hiểu, ổn định.
-- Phân biệt dữ liệu hiển thị với dữ liệu đầu vào của biểu mẫu.
-- Không để lộ mật khẩu, token, thông tin nội bộ hoặc trường không được phép xem.
-- Biểu diễn rõ dữ liệu tùy chọn và trạng thái thiếu dữ liệu.
+- Contain exactly the fields needed for presentation.
+- Have clear, stable field names and data types.
+- Separate display data from form input data.
+- Avoid exposing passwords, tokens, internal info, or fields the user is not permitted to see.
+- Clearly represent optional data and missing-data states.
 
-Không nên mặc định truyền trực tiếp entity từ ORM cho View. Entity có thể chứa dữ liệu nhạy cảm, quan hệ lớn hoặc hành vi tải dữ liệu lười. Dùng DTO hoặc View Model giúp kiểm soát hợp đồng và giảm phụ thuộc giữa giao diện với cấu trúc lưu trữ.
+You should not pass ORM entities directly to the View by default. Entities may contain sensitive data, large relationships, or lazy-loading behavior. Using a DTO or View Model helps control the contract and reduces coupling between the UI and storage structure.
 
-## 5. Ví dụ View phía máy chủ với Spring MVC và Thymeleaf
+## 5. Server-Side View Example with Spring MVC and Thymeleaf
 
-Controller có thể chuẩn bị dữ liệu và chọn template:
+The Controller can prepare data and select a template:
 
 ```java
 @Controller
@@ -141,157 +141,157 @@ public class ProductController {
 }
 ```
 
-Template `products/list.html` có thể trình bày danh sách:
+The `products/list.html` template can render the list:
 
 ```html
 <main>
-  <h1>Danh sách sản phẩm</h1>
+  <h1>Product List</h1>
 
   <form method="get" action="/products">
-    <label for="keyword">Tìm sản phẩm</label>
+    <label for="keyword">Search products</label>
     <input id="keyword" name="keyword" type="search"
            th:value="${page.keyword}">
-    <button type="submit">Tìm kiếm</button>
+    <button type="submit">Search</button>
   </form>
 
   <p th:if="${#lists.isEmpty(page.products)}">
-    Chưa tìm thấy sản phẩm phù hợp.
+    No matching products found.
   </p>
 
   <table th:unless="${#lists.isEmpty(page.products)}">
     <thead>
-      <tr><th>Tên</th><th>Giá</th><th>Trạng thái</th><th></th></tr>
+      <tr><th>Name</th><th>Price</th><th>Status</th><th></th></tr>
     </thead>
     <tbody>
       <tr th:each="product : ${page.products}">
-        <td th:text="${product.name}">Tên sản phẩm</td>
-        <td th:text="${product.formattedPrice}">Giá</td>
-        <td th:text="${product.available ? 'Còn hàng' : 'Hết hàng'}">
-          Trạng thái
+        <td th:text="${product.name}">Product name</td>
+        <td th:text="${product.formattedPrice}">Price</td>
+        <td th:text="${product.available ? 'In stock' : 'Out of stock'}">
+          Status
         </td>
-        <td><a th:href="${product.detailUrl}">Xem chi tiết</a></td>
+        <td><a th:href="${product.detailUrl}">View details</a></td>
       </tr>
     </tbody>
   </table>
 </main>
 ```
 
-Trong ví dụ này, Controller chuẩn bị `page`, còn template chịu trách nhiệm trình bày. `th:each` lặp qua dữ liệu, `th:if` và `th:unless` chọn nội dung theo trạng thái, `th:text` đưa giá trị vào văn bản và `th:href` tạo liên kết. Các biểu thức này phục vụ trình bày; chúng không thực hiện nghiệp vụ tìm kiếm hoặc kiểm tra quyền.
+In this example, the Controller prepares `page`, while the template handles presentation. `th:each` iterates over data, `th:if` and `th:unless` choose content based on state, `th:text` inserts values as text, and `th:href` builds links. These expressions serve presentation; they do not perform search business logic or permission checks.
 
-Khi đưa dữ liệu động vào HTML, nên dùng cơ chế escape theo ngữ cảnh của template engine. Ví dụ `th:text` của Thymeleaf hiển thị nội dung dưới dạng văn bản đã được escape. Tránh dùng cơ chế chèn HTML thô cho dữ liệu do người dùng cung cấp.
+When inserting dynamic data into HTML, use the template engine's context-aware escaping mechanism. For example, Thymeleaf's `th:text` renders content as escaped text. Avoid raw HTML insertion for user-supplied data.
 
-## 6. Biểu mẫu là giao diện tương tác quan trọng
+## 6. Forms as a Key Interaction Interface
 
-Biểu mẫu giúp View thu thập dữ liệu để Controller xử lý. Một biểu mẫu thường gồm nhãn, trường nhập, hướng dẫn, thông báo lỗi và nút gửi.
+Forms enable the View to collect data for the Controller to process. A form typically consists of labels, input fields, guidance, error messages, and a submit button.
 
-Ví dụ với Thymeleaf:
+Example with Thymeleaf:
 
 ```html
 <form th:action="@{/products}" th:object="${form}" method="post">
   <div>
-    <label for="name">Tên sản phẩm</label>
+    <label for="name">Product name</label>
     <input id="name" type="text" th:field="*{name}">
     <p th:if="${#fields.hasErrors('name')}"
-       th:errors="*{name}">Tên không hợp lệ</p>
+       th:errors="*{name}">Invalid name</p>
   </div>
 
   <div>
-    <label for="price">Giá</label>
+    <label for="price">Price</label>
     <input id="price" type="number" step="0.01" th:field="*{price}">
     <p th:if="${#fields.hasErrors('price')}"
-       th:errors="*{price}">Giá không hợp lệ</p>
+       th:errors="*{price}">Invalid price</p>
   </div>
 
-  <button type="submit">Lưu sản phẩm</button>
+  <button type="submit">Save product</button>
 </form>
 ```
 
-Trong luồng này:
+In this flow:
 
-1. View hiển thị biểu mẫu và các giá trị ban đầu.
-2. Người dùng nhập dữ liệu và nhấn Lưu.
-3. Trình duyệt gửi request POST đến Controller.
-4. Controller bind dữ liệu vào đối tượng form và kiểm tra validation.
-5. Nếu có lỗi, Controller trả lại View cùng dữ liệu và lỗi để hiển thị.
-6. Nếu hợp lệ, Controller gọi lớp nghiệp vụ để thực hiện thao tác và trả phản hồi phù hợp.
+1. The View displays the form and initial values.
+2. The user enters data and clicks Save.
+3. The browser sends a POST request to the Controller.
+4. The Controller binds data to the form object and performs validation.
+5. If errors exist, the Controller returns the View with data and errors for display.
+6. If valid, the Controller invokes the business layer to perform the operation and returns an appropriate response.
 
-View có thể dùng thuộc tính HTML như `required`, `min`, `maxlength` để hỗ trợ người dùng nhập đúng. Đây là kiểm tra tiện ích ở phía trình duyệt. Máy chủ vẫn phải kiểm tra dữ liệu vì client có thể bỏ qua hoặc thay đổi các ràng buộc này.
+The View can use HTML attributes such as `required`, `min`, and `maxlength` to help users enter valid data. These are convenience checks in the browser. The server must still validate data because clients can bypass or alter these constraints.
 
-Với ứng dụng dùng cookie phiên đăng nhập, request thay đổi dữ liệu cần được bảo vệ bằng cơ chế CSRF phù hợp. Spring Security có thể tự thêm CSRF token vào biểu mẫu Thymeleaf khi tích hợp và cấu hình đúng; cần xác minh cấu hình thực tế của ứng dụng.
+For applications using session cookies, state-changing requests must be protected with an appropriate CSRF mechanism. Spring Security can automatically inject CSRF tokens into Thymeleaf forms when integrated and configured properly; verify the application's actual configuration.
 
-## 7. Phân biệt logic trình bày và logic nghiệp vụ
+## 7. Distinguishing Presentation Logic from Business Logic
 
-View có thể chứa một lượng logic nhỏ để chọn cách trình bày, nhưng không nên trở thành nơi thực hiện nghiệp vụ.
+The View may contain a small amount of logic to choose how to present content, but it should not become the place where business logic executes.
 
-| Logic phù hợp trong View | Logic nên thuộc Model hoặc lớp nghiệp vụ |
+| Logic appropriate in the View | Logic belonging in the Model or business layer |
 |---|---|
-| Hiển thị nhãn “Còn hàng” dựa trên cờ `available` | Xác định có thể bán sản phẩm hay không dựa trên tồn kho và chính sách bán |
-| Ẩn vùng không có dữ liệu | Quyết định dữ liệu nào được phép truy cập |
-| Định dạng ngày hoặc tiền tệ để đọc dễ hơn | Tính thuế, chiết khấu và tổng tiền theo quy tắc nghiệp vụ |
-| Hiển thị lỗi validation nhận từ Controller | Xác định một giao dịch có vi phạm bất biến hay không |
-| Chọn biểu tượng theo trạng thái đã được cung cấp | Quyết định chuyển trạng thái đơn hàng có hợp lệ không |
+| Displaying an “In stock” label based on the `available` flag | Determining whether a product can be sold based on inventory and sales policy |
+| Hiding a section with no data | Deciding which data is permitted to be accessed |
+| Formatting dates or currency for readability | Calculating taxes, discounts, and totals per business rules |
+| Displaying validation errors received from the Controller | Determining whether a transaction violates an invariant |
+| Choosing an icon based on a provided status | Deciding whether an order status transition is valid |
 
-Một phép kiểm tra hiển thị như `if (products.isEmpty())` là hợp lý. Một phép kiểm tra phức tạp như “khách hàng được hưởng mức chiết khấu nào dựa trên lịch sử mua hàng, hạng thành viên và chương trình khuyến mại” cần được xử lý ở lớp nghiệp vụ hoặc dịch vụ phù hợp rồi cung cấp kết quả cho View.
+A display check like `if (products.isEmpty())` is reasonable. A complex check like “which discount tier a customer qualifies for based on purchase history, membership tier, and promotions” must be handled in the business layer or an appropriate service, with the result supplied to the View.
 
-Không đặt truy vấn cơ sở dữ liệu, gọi repository hoặc tự thực hiện giao dịch trong template. Điều đó làm View khó kiểm thử và khiến dữ liệu được tải ngoài luồng điều phối của Controller.
+Do not place database queries, repository calls, or transaction execution inside templates. That makes the View hard to test and causes data loading outside the Controller's orchestration flow.
 
-## 8. Khả năng truy cập và trải nghiệm tương tác
+## 8. Accessibility and Interaction Experience
 
-View cần sử dụng được với nhiều cách tương tác và khả năng khác nhau. Một số nguyên tắc cơ bản:
+The View needs to be usable across diverse interaction methods and abilities. Some fundamental principles include:
 
-- Mỗi trường biểu mẫu cần có nhãn liên kết rõ ràng; placeholder không thay thế cho label.
-- Có thể thao tác bằng bàn phím, với thứ tự focus hợp lý và trạng thái focus dễ nhận biết.
-- Dùng phần tử HTML đúng ngữ nghĩa: `button` cho hành động, `a` cho điều hướng, `label` cho trường nhập.
-- Không chỉ dùng màu sắc để biểu thị lỗi hoặc trạng thái; bổ sung văn bản hoặc biểu tượng có nhãn.
-- Bảng dữ liệu cần có tiêu đề cột; vùng nội dung cần heading theo thứ bậc hợp lý.
-- Thông báo lỗi nên gắn với trường tương ứng và có thể được công nghệ hỗ trợ đọc màn hình nhận biết.
-- Nút hoặc điều khiển bị vô hiệu hóa cần có lý do dễ hiểu nếu người dùng cần biết cách khắc phục.
-- Nội dung cần có khả năng đọc trên màn hình nhỏ và không phụ thuộc vào thao tác rê chuột.
+- Every form field must have a clearly associated label; placeholders do not replace labels.
+- It must be operable via keyboard, with logical focus order and clearly visible focus states.
+- Use semantic HTML elements: `button` for actions, `a` for navigation, `label` for input fields.
+- Do not rely solely on color to indicate errors or status; include text or labeled icons.
+- Data tables need column headers; content sections need logically ordered headings.
+- Error messages should be associated with their corresponding fields and detectable by assistive technologies such as screen readers.
+- Disabled buttons or controls need clear explanations if users need to know how to resolve the condition.
+- Content must be readable on small screens and not depend on hover interactions.
 
-Ví dụ, một lỗi nhập liệu có thể được liên kết với trường bằng `aria-describedby`, còn vùng thông báo cập nhật bất đồng bộ có thể dùng `aria-live` phù hợp để công nghệ hỗ trợ nhận biết nội dung mới. Cần dùng thuộc tính ARIA đúng ngữ nghĩa và kiểm tra bằng bàn phím cũng như trình đọc màn hình.
+For instance, an input error can be linked to its field via `aria-describedby`, while asynchronously updated notification regions can use an appropriate `aria-live` attribute so assistive technologies announce new content. Use ARIA attributes semantically and test with both keyboard and screen readers.
 
-## 9. Bảo mật trong lớp View
+## 9. Security in the View Layer
 
-View nằm ở ranh giới trình bày dữ liệu ra bên ngoài nên có một số trách nhiệm bảo mật quan trọng:
+Because the View sits at the outward presentation boundary, it carries several critical security responsibilities:
 
-- **Escape đầu ra:** mã hóa dữ liệu theo đúng ngữ cảnh HTML text, attribute, URL hoặc JavaScript để giảm nguy cơ XSS.
-- **Không chèn HTML không tin cậy:** tránh render trực tiếp chuỗi do người dùng gửi thành markup.
-- **Giới hạn dữ liệu:** chỉ hiển thị các trường cần thiết và đã được phép cung cấp.
-- **Không xem ẩn giao diện là phân quyền:** ẩn nút hoặc đường dẫn không ngăn được request trực tiếp đến máy chủ.
-- **Bảo vệ biểu mẫu:** dùng CSRF token khi phù hợp, không đặt bí mật trong trường ẩn và không tin các giá trị do trình duyệt gửi lên.
-- **Thông báo lỗi an toàn:** không hiển thị stack trace, đường dẫn nội bộ, thông tin kết nối hoặc dữ liệu nhạy cảm.
+- **Output escaping:** encode data properly for HTML text, attribute, URL, or JavaScript contexts to mitigate XSS risks.
+- **Do not insert untrusted HTML:** avoid rendering user-submitted strings directly as markup.
+- **Limit exposed data:** display only necessary and authorized fields.
+- **Do not treat UI hiding as authorization:** hiding a button or link does not stop direct requests to the server.
+- **Protect forms:** use CSRF tokens where appropriate, never place secrets in hidden fields, and never trust browser-submitted values blindly.
+- **Safe error messages:** do not display stack traces, internal paths, connection details, or sensitive data.
 
-View có thể nhận một cờ như `canEdit` để quyết định có hiển thị nút Sửa hay không. Tuy nhiên, endpoint cập nhật vẫn phải xác thực người dùng và kiểm tra quyền trên tài nguyên ở phía máy chủ.
+The View may receive a flag such as `canEdit` to decide whether to render an Edit button. However, the update endpoint must still authenticate the user and verify resource permissions on the server side.
 
-## 10. Kiểm thử View
+## 10. Testing the View
 
-View có thể được kiểm thử độc lập bằng dữ liệu mẫu, không cần truy cập cơ sở dữ liệu thật. Mục tiêu là xác minh nội dung và trạng thái giao diện phản ánh đúng hợp đồng dữ liệu.
+The View can be tested independently using sample data without accessing a real database. The goal is to verify that UI content and states accurately reflect the data contract.
 
-| Mục tiêu | Trường hợp kiểm thử |
+| Goal | Test case |
 |---|---|
-| Hiển thị dữ liệu | Tên, giá, ngày tháng và trạng thái được đặt đúng vị trí |
-| Dữ liệu rỗng | Có thông báo phù hợp khi danh sách không có phần tử |
-| Biểu mẫu | Label, giá trị ban đầu và nút gửi được hiển thị đúng |
-| Validation | Lỗi được gắn với đúng trường và dữ liệu đã nhập được giữ lại khi phù hợp |
-| Tương tác | Liên kết và nút tạo đúng request hoặc sự kiện dự kiến |
-| Accessibility | Có thể điều hướng bằng bàn phím, nhãn rõ ràng và thông báo có ngữ nghĩa |
-| Bảo mật | Dữ liệu chứa ký tự đặc biệt được escape; nội dung không tin cậy không trở thành HTML thực thi |
+| Data display | Name, price, dates, and status appear in the right places |
+| Empty data | Appropriate message appears when the list has no items |
+| Forms | Labels, initial values, and submit button render properly |
+| Validation | Errors are attached to the right fields and entered data is preserved when appropriate |
+| Interactivity | Links and buttons produce the expected requests or events |
+| Accessibility | Keyboard navigable, clear labels, and semantic announcements |
+| Security | Data with special characters is escaped; untrusted content does not become executable HTML |
 
-Ngoài kiểm thử template, có thể dùng kiểm thử giao diện hoặc kiểm thử đầu cuối để xác minh luồng người dùng: mở trang, nhập biểu mẫu, gửi request, nhận lỗi và thấy thông báo phù hợp. Kiểm thử Controller và nghiệp vụ vẫn cần được thực hiện ở phạm vi riêng để bảo đảm request được xử lý đúng.
+Alongside template tests, UI or end-to-end tests can verify user flows: opening the page, filling out a form, submitting a request, receiving errors, and seeing appropriate feedback. Controller and business tests still need to be run in their own scopes to ensure requests are handled properly.
 
-## 11. Các lỗi thiết kế View thường gặp
+## 11. Common View Design Mistakes
 
-1. **View chứa nghiệp vụ:** template tự tính giá, tự quyết định trạng thái đơn hàng hoặc thực hiện quy tắc quyền truy cập.
-2. **View truy cập cơ sở dữ liệu:** việc lấy dữ liệu bị giấu trong lúc render, khiến hiệu năng và luồng xử lý khó kiểm soát.
-3. **Truyền entity trực tiếp:** View phụ thuộc vào cấu trúc lưu trữ và có thể làm lộ trường không cần thiết.
-4. **Không có trạng thái rỗng hoặc lỗi:** người dùng không biết hệ thống đang tải, không có dữ liệu hay request đã thất bại.
-5. **Dùng nút và liên kết sai mục đích:** gây khó hiểu cho người dùng và công nghệ hỗ trợ.
-6. **Chỉ kiểm tra dữ liệu ở trình duyệt:** request có thể được gửi trực tiếp hoặc dữ liệu có thể bị sửa trước khi đến máy chủ.
-7. **Chèn nội dung không escape:** có thể tạo lỗ hổng XSS khi hiển thị dữ liệu không tin cậy.
-8. **Ẩn điều khiển rồi xem đó là bảo mật:** endpoint vẫn phải tự kiểm tra quyền.
+1. **View containing business logic:** templates calculating prices, deciding order status, or enforcing access rules themselves.
+2. **View accessing the database:** data fetching hidden during rendering, making performance and execution flow hard to control.
+3. **Passing entities directly:** the View becomes coupled to storage structure and may expose unnecessary fields.
+4. **Missing empty or error states:** users cannot tell whether the system is loading, has no data, or failed a request.
+5. **Misusing buttons and links:** confuses users and assistive technologies.
+6. **Validating data only in the browser:** requests can be sent directly or data altered before reaching the server.
+7. **Inserting unescaped content:** can introduce XSS vulnerabilities when rendering untrusted data.
+8. **Hiding controls and treating it as security:** endpoints must still enforce authorization checks themselves.
 
-## 12. Kết luận
+## 12. Conclusion
 
-View là lớp trình bày và tương tác của MVC. Nó tổ chức nội dung, định dạng dữ liệu, biểu diễn trạng thái giao diện và cung cấp các điều khiển để người dùng gửi yêu cầu. Controller chuẩn bị dữ liệu cho View và tiếp nhận các request phát sinh từ tương tác; Model hoặc lớp nghiệp vụ quyết định trạng thái nào là hợp lệ.
+The View is the presentation and interaction layer of MVC. It organizes content, formats data, represents UI states, and provides controls for users to submit requests. The Controller prepares data for the View and receives requests arising from interactions; the Model or business layer decides which states are valid.
 
-Thiết kế View tốt cần có hợp đồng dữ liệu rõ ràng, tách logic trình bày khỏi nghiệp vụ, xử lý đầy đủ trạng thái và lỗi, hỗ trợ accessibility, escape đầu ra và không thay thế kiểm tra bảo mật phía máy chủ. Khi giữ đúng ranh giới này, giao diện dễ thay đổi, dễ kiểm thử và phối hợp ổn định với phần còn lại của ứng dụng.
+Good View design requires a clear data contract, separation of presentation logic from business logic, thorough handling of states and errors, accessibility support, output escaping, and never substituting for server-side security checks. Maintaining this boundary keeps the UI easy to change, easy to test, and reliably coordinated with the rest of the application.

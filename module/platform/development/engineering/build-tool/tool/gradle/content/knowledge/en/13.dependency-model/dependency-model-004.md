@@ -1,15 +1,15 @@
-# Configuration khai báo, phân giải và công bố trong mô hình dependency của Gradle
+# Declarable, Resolvable, and Consumable Configurations in Gradle's Dependency Model
 
-## 1. Hiểu đúng từ “configuration”: đây là một đối tượng dependency, không phải chỉ là pha build
+## 1. Understanding "Configuration": It Is a Dependency Object, Not Just a Build Phase
 
-Trong Gradle, từ **configuration** xuất hiện với hai nghĩa dễ nhầm:
+In Gradle, the word **configuration** appears with two easily confused meanings:
 
-- **Configuration phase** là một giai đoạn của vòng đời build, lúc Gradle đánh giá build scripts, đăng ký/cấu hình task và dựng mô hình cần thiết.
-- **Dependency configuration** là một **đối tượng có tên** thuộc `ConfigurationContainer` của project, dùng để khai báo dependency, chọn/đọc kết quả phân giải dependency, hoặc đưa một tập artifact và metadata ra cho bên khác sử dụng.
+- **Configuration phase**: a stage of the build lifecycle when Gradle evaluates build scripts, registers/configures tasks, and constructs the required build model.
+- **Dependency configuration**: a **named object** belonging to a project's `ConfigurationContainer`, used to declare dependencies, select/read dependency resolution results, or expose a set of artifacts and metadata for others to use.
 
-Bài này nói về **dependency configuration**, không phải chỉ giải thích configuration phase.
+This lesson is about **dependency configurations**, not just explaining the configuration phase.
 
-Ví dụ khi đọc `build.gradle.kts`:
+For example, when reading `build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -22,47 +22,47 @@ dependencies {
 }
 ~~~
 
-Hai lời gọi `api(...)` và `implementation(...)` thêm dependency vào các **configuration khai báo** do plugin `java-library` cung cấp. Đoạn trên là **snippet minh họa**: tọa độ `org.example:...` không được khẳng định là artifact công khai có thể tải được.
+The two calls `api(...)` and `implementation(...)` add dependencies to **declarable configurations** provided by the `java-library` plugin. This is an **illustrative snippet**: the `org.example:...` coordinates are not claimed to be downloadable public artifacts.
 
-Gradle **không nhất thiết tải JAR** khi gặp dòng `implementation("...")`. Việc lựa chọn phiên bản, áp dụng rules và tải dependency xảy ra khi một **configuration phân giải được** thật sự được yêu cầu giải quyết. Còn việc một project khác “nhìn thấy” JAR/dependencies của thư viện thông qua project dependency thuộc về **configuration công bố được** và mô hình variants.
+Gradle **does not necessarily download JARs** when it encounters `implementation("...")`. Version selection, rule application, and dependency downloading occur when a **resolvable configuration** is actually asked to resolve. Meanwhile, how another project "sees" the library's JARs/dependencies via a project dependency belongs to **consumable configurations** and the variant model.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt ba vai trò **declarable / resolvable / consumable** và ba cờ điều khiển tương ứng.
-2. Nhận diện `implementation`, `api`, `compileClasspath`, `runtimeClasspath`, `apiElements` và `runtimeElements`.
-3. Giải thích quan hệ giữa khai báo dependency, giải quyết dependency graph và chọn outgoing variant của project thư viện.
-4. Biết khi nào dùng `extendsFrom`, khi nào tạo configuration riêng, và vì sao không phân giải `implementation` trực tiếp.
-5. Đọc báo cáo `dependencies`, `dependencyInsight`, `resolvableConfigurations` và `outgoingVariants`.
-6. Hiểu “công bố” variant cho consumer khác với “publish” artifact lên Maven repository.
+1. Distinguish the three roles **declarable / resolvable / consumable** and their three controlling flags.
+2. Recognize `implementation`, `api`, `compileClasspath`, `runtimeClasspath`, `apiElements`, and `runtimeElements`.
+3. Explain the relationship between declaring dependencies, resolving a dependency graph, and selecting an outgoing variant of a library project.
+4. Know when to use `extendsFrom`, when to create a custom configuration, and why not to resolve `implementation` directly.
+5. Read `dependencies`, `dependencyInsight`, `resolvableConfigurations`, and `outgoingVariants` reports.
+6. Understand how "exposing/consuming" a variant for another project differs from "publishing" an artifact to a Maven repository.
 
-## 2. Vì sao Gradle cần ba vai trò riêng?
+## 2. Why Does Gradle Need Three Separate Roles?
 
-Một build dùng dependency ở hai chiều:
+A build uses dependencies in two directions:
 
-- **Chiều vào (incoming)**: project đang làm việc cần biết thư viện nào tham gia compile/runtime/test/tooling, rồi giải quyết thành các file cụ thể.
-- **Chiều ra (outgoing)**: project thư viện cung cấp những artifact, thuộc tính và thông tin dependency nào cho project khác tiêu thụ.
+- **Incoming**: the current project needs to know which libraries participate in compile/runtime/test/tooling, and resolves them into concrete files.
+- **Outgoing**: a library project exposes which artifacts, attributes, and dependency metadata other projects can consume.
 
-Không nên dùng một cấu hình “vừa để khai báo vừa để giải quyết vừa để công bố” cho mọi việc. Điều này gây khó kiểm soát, đặc biệt khi một thư viện có nhiều variants (API, runtime, test fixtures, platform, native target...).
+A single configuration should not be used to "declare, resolve, and expose" everything at once. That becomes hard to control, especially when a library has multiple variants (API, runtime, test fixtures, platform, native targets, etc.).
 
-Gradle hiện đại khuyến khích **mỗi configuration giữ một vai trò chính**:
+Modern Gradle encourages **each configuration to hold one primary role**:
 
-| Vai trò | Tiếng Anh | Dùng để | Ví dụ quen thuộc |
+| Role | Term | Used for | Familiar Examples |
 | --- | --- | --- | --- |
-| **Khai báo** | Declarable / dependency-scope | Nơi thêm dependencies và constraints; mô tả yêu cầu | `implementation`, `api`, `compileOnly`, `runtimeOnly` |
-| **Phân giải** | Resolvable | Từ yêu cầu và attributes chọn thành phần/variants, tạo graph và file collection | `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath` |
-| **Công bố** | Consumable | Đưa outgoing variant, artifacts, attributes và dependency metadata ra cho consumer | `apiElements`, `runtimeElements` |
+| **Declarable** | Declarable / dependency-scope | Where dependencies and constraints are added; describes requirements | `implementation`, `api`, `compileOnly`, `runtimeOnly` |
+| **Resolvable** | Resolvable | Resolves requirements and attributes to select components/variants, producing a graph and file collection | `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath` |
+| **Consumable** | Consumable | Exposes outgoing variants, artifacts, attributes, and dependency metadata to consumers | `apiElements`, `runtimeElements` |
 
-Ba cờ của `Configuration` mô tả khả năng:
+Three `Configuration` flags describe capabilities:
 
-- `isCanBeDeclared`: configuration được dùng làm **dependency scope** để khai báo.
-- `isCanBeResolved`: configuration có thể được **resolve** ở phía consumer.
-- `isCanBeConsumed`: configuration có thể được **consumer khác lựa chọn** như một outgoing variant.
+- `isCanBeDeclared`: the configuration is used as a **dependency scope** for declarations.
+- `isCanBeResolved`: the configuration can be **resolved** on the consumer side.
+- `isCanBeConsumed`: the configuration can be **selected by other consumers** as an outgoing variant.
 
-Tên property và helper APIs về **declarable** có ở các phiên bản Gradle hiện đại; nếu đang dùng Gradle rất cũ, xem tài liệu đúng phiên bản Wrapper vì mô hình role/DSL và cờ có thể khác. Với build mới, ưu tiên một role chính, không dựa vào các cấu hình kiểu cũ cho phép nhiều vai trò cùng lúc.
+Property names and helper APIs for **declarable** exist in modern Gradle versions; if using a very old Gradle version, check the documentation for your exact Wrapper version because role models/DSLs and flags may differ. For new builds, prefer one primary role rather than relying on legacy configurations that allow multiple roles at once.
 
-### 2.1. Ma trận điển hình
+### 2.1. Typical Role Matrix
 
 | Role | `canBeDeclared` | `canBeResolved` | `canBeConsumed` |
 | --- | :---: | :---: | :---: |
@@ -70,20 +70,20 @@ Tên property và helper APIs về **declarable** có ở các phiên bản Grad
 | Resolvable | false | true | false |
 | Consumable | false | false | true |
 
-**Không phải mọi configuration tồn tại trong thế giới thực đều đúng chính xác một hàng**: plugin cũ hoặc configuration tạo theo API legacy có thể còn mang nhiều vai trò. Điều đó giải thích được một số project cũ, nhưng **không phải mẫu thiết kế nên bắt chước**.
+**Not every configuration in the real world fits exactly one row**: older plugins or configurations created with legacy APIs may still carry multiple roles. That explains some legacy projects, but it is **not a design pattern to imitate**.
 
-Ba cờ này không biểu thị “đang có bao nhiêu thư viện”, “đã download hay chưa”, hoặc “đã publish thành công”. Chúng xác định **configuration được phép sử dụng theo cách nào**.
+These three flags do not indicate "how many libraries there are", "whether downloads happened", or "whether publishing succeeded." They determine **how the configuration is allowed to be used**.
 
-## 3. Declarable: nơi ghi yêu cầu dependency
+## 3. Declarable: Where Dependency Requirements Are Recorded
 
-Một **configuration khai báo** là nơi bạn đưa vào những yêu cầu như:
+A **declarable configuration** is where you place requirements such as:
 
-- tọa độ module `group:module:version`;
-- project dependency như `project(":library")`;
-- version constraints, platforms/BOM và các dependency attributes liên quan;
-- dependencies được kế thừa bởi các configuration khác theo quan hệ cấu hình.
+- `group:module:version` module coordinates;
+- project dependencies such as `project(":library")`;
+- version constraints, platforms/BOMs, and relevant dependency attributes;
+- dependencies inherited by other configurations through inheritance relationships.
 
-Ví dụ **`build.gradle.kts`** của một project dùng Java Library plugin:
+Example **`build.gradle.kts`** for a project using the Java Library plugin:
 
 ~~~kotlin
 plugins {
@@ -102,27 +102,27 @@ dependencies {
 }
 ~~~
 
-Ví dụ này minh họa bốn phạm vi có ý nghĩa khác nhau, sử dụng một số tọa độ dependency thực tế để dễ hình dung. Để build chạy thành công cần kết nối repository, tọa độ phiên bản còn khả dụng và tương thích với môi trường; **không dùng ví dụ này làm bản khóa phiên bản cho production**.
+This example illustrates four scopes with distinct meanings using real dependency coordinates for clarity. A successful build requires repository connectivity, available versions, and environment compatibility; **do not use this example as a production version lock**.
 
-- `api`: dependency là một phần của API mà consumer cần biết khi compile với thư viện. Nó thường tham gia cả compile/runtime của chính thư viện và compile view của consumer.
-- `implementation`: dependency cần cho implementation của thư viện; không tự động được đưa vào **compile API** của consumer, nhưng có thể là dependency runtime chuyển tiếp.
-- `compileOnly`: cần để compile project hiện tại nhưng không tự mang vào runtime của component được công bố theo cách thông thường.
-- `runtimeOnly`: cần ở runtime nhưng không cần trên compile classpath.
+- `api`: the dependency is part of the API that consumers must see when compiling against the library. It normally participates in both the library's compile/runtime and the consumer's compile view.
+- `implementation`: the dependency is needed for the library's implementation; not automatically exposed on the consumer's **compile API**, though it may be a transitive runtime dependency.
+- `compileOnly`: needed to compile the current project, not automatically carried into the published component's runtime in the standard way.
+- `runtimeOnly`: needed at runtime, not needed on the compile classpath.
 
-Khai báo một dòng `implementation(...)` **không bảo đảm** JAR được tải ngay. Gradle sẽ đưa dependency khai báo vào những configuration resolvable phù hợp và thực hiện resolution khi cần (ví dụ task `compileJava` hoặc `test` yêu cầu classpath).
+Declaring an `implementation(...)` line **does not guarantee** the JAR is downloaded immediately. Gradle flows declared dependencies into the appropriate resolvable configurations and performs resolution when needed (e.g., when `compileJava` or `test` requests a classpath).
 
-### 3.1. Vì sao không gọi resolve() trên implementation?
+### 3.1. Why Not Call `resolve()` on `implementation`?
 
-Mô hình đúng là:
+The proper model is:
 
 ~~~text
 dependencies { implementation("g:m:v") }
                   |
-                  | Khai bao yeu cau
+                  | Declare requirement
                   v
          implementation (declarable)
                   |
-                  | extendsFrom / ket noi do plugin tao
+                  | extendsFrom / plugin-created wiring
                   v
      compileClasspath / runtimeClasspath
                (resolvable)
@@ -132,66 +132,66 @@ dependencies { implementation("g:m:v") }
         Dependency graph + files
 ~~~
 
-`implementation` là **configuration khai báo**, không phải classpath được thiết kế để resolve trực tiếp. Nếu cố gọi `configurations["implementation"].resolve()` trong một project Java hiện đại, Gradle sẽ báo configuration không được phép resolve.
+`implementation` is a **declarable configuration**, not a classpath designed to be resolved directly. If you attempt to call `configurations["implementation"].resolve()` in a modern Java project, Gradle reports that the configuration is not allowed to be resolved.
 
-Thay vào đó, khi cần một classpath đã giải quyết, dùng configuration đúng vai trò: `compileClasspath`, `runtimeClasspath` hoặc một configuration resolvable do bạn tự tạo. Với các task có sẵn, **để plugin gắn classpath qua provider** thường là lựa chọn tốt hơn tự gọi `resolve()` trong build script.
+Instead, when you need a resolved classpath, use a configuration with the proper role: `compileClasspath`, `runtimeClasspath`, or a custom resolvable configuration you create. For built-in tasks, **letting the plugin wire the classpath via providers** is generally better than calling `resolve()` directly in the build script.
 
-## 4. Resolvable: biến yêu cầu thành component, variant và files
+## 4. Resolvable: Turning Requirements into Components, Variants, and Files
 
-**Configuration phân giải** là điểm xuất phát khi Gradle cần kết quả dependency resolution. Một configuration loại này bao gồm:
+A **resolvable configuration** is the starting point when Gradle needs dependency resolution results. Such a configuration combines:
 
-- yêu cầu dependency được kế thừa hoặc khai báo theo cơ chế phù hợp;
-- attributes của **consumer** (ví dụ yêu cầu Java API hay Java runtime);
-- constraints, exclusions, resolution rules và repositories liên quan;
-- kết quả là một graph các components/variants, có thể dẫn tới file artifacts được tải.
+- dependency requirements inherited or declared via the appropriate mechanism;
+- **consumer** attributes (e.g., requesting Java API or Java runtime);
+- constraints, exclusions, resolution rules, and relevant repositories;
+- the result: a graph of components/variants, which can lead to downloaded artifact files.
 
-Với Java plugin, hai configuration quan trọng là:
+With the Java plugin, two key configurations are:
 
-| Configuration | Dùng chủ yếu cho | Đặc trưng |
+| Configuration | Primarily used for | Characteristics |
 | --- | --- | --- |
-| `compileClasspath` | Compile mã nguồn Java chính | Chọn các variants phù hợp với Java API / compile usage |
-| `runtimeClasspath` | Chạy chương trình hoặc test/runtime phụ thuộc vào classpath chính | Chọn các variants phù hợp với Java runtime |
-| `testCompileClasspath` | Compile test | Có các dependencies dành cho test |
-| `testRuntimeClasspath` | Chạy test | Kết hợp code/test và runtime dependencies phù hợp |
+| `compileClasspath` | Compiling main Java source code | Selects variants matching Java API / compile usage |
+| `runtimeClasspath` | Running the program or tests/runtime relying on main outputs | Selects variants matching Java runtime |
+| `testCompileClasspath` | Compiling tests | Includes dependencies for tests |
+| `testRuntimeClasspath` | Running tests | Combines code/test and appropriate runtime dependencies |
 
-Một build có thể có nhiều resolvable configurations khác: cho code generator, annotation processor, integration test runtime, công cụ kiểm tra hoặc một source set riêng.
+A build can have many other resolvable configurations: for code generators, annotation processors, integration test runtimes, inspection tools, or separate source sets.
 
-### 4.1. Phân giải không đồng nghĩa “tải mọi thứ ngay”
+### 4.1. Resolving Does Not Mean "Download Everything Immediately"
 
-Khi cần giải quyết, Gradle tiến hành từ yêu cầu dependency, chọn phiên bản tương thích, áp dụng constraints và rules, ghép graph và chọn variants dựa trên attributes. Việc tìm artifact có thể dùng cache; nếu file chưa có hoặc cần metadata mới thì Gradle mới truy cập repository tương ứng. Vì vậy:
+When resolution is needed, Gradle starts from dependency requirements, picks compatible versions, applies constraints and rules, assembles the graph, and selects variants based on attributes. Artifact lookup can use the cache; Gradle only accesses the repository when files are missing or fresh metadata is needed. Therefore:
 
-- **Khai báo** ≠ **resolve**.
-- **Resolve** ≠ **download lại mọi file ở mỗi build**.
-- **Resolve graph** ≠ **thực thi một task**.
-- Một task có thể sử dụng classpath từ configuration resolvable và vẫn bị `UP-TO-DATE`; hai cơ chế khác nhau.
+- **Declaring** ≠ **resolving**.
+- **Resolving** ≠ **re-downloading every file on every build**.
+- **Resolving the graph** ≠ **executing a task**.
+- A task can use a classpath from a resolvable configuration and still be `UP-TO-DATE`; they are separate mechanisms.
 
-**Không nên eager-resolve** classpath lúc Gradle đang cấu hình build chỉ để “xem file nào”. Việc đó có thể làm configuration chậm, truy cập mạng sớm, gây lỗi khi build chỉ muốn chạy `help`, và ảnh hưởng khả năng sử dụng Configuration Cache. Dùng báo cáo dependency, provider-aware task APIs và công cụ chẩn đoán đúng mục đích.
+**Avoid eager-resolving** classpaths during Gradle's configuration phase just to "see what files there are." That can slow configuration, trigger premature network access, break builds when someone just runs `help`, and hurt Configuration Cache compatibility. Use dependency reports, provider-aware task APIs, and proper diagnostic tools instead.
 
-## 5. Consumable: công bố outgoing variants cho các project khác
+## 5. Consumable: Exposing Outgoing Variants to Other Projects
 
-Một **configuration công bố được** diễn đạt “project này có thứ gì để người khác sử dụng”:
+A **consumable configuration** expresses "what this project offers for others to use":
 
-- artifacts đi ra (ví dụ file JAR);
-- attributes cho biết tính chất variant (API/runtime, library/category, JVM version và các thuộc tính khác khi có);
-- dependencies/constraints được gắn với variant theo mô hình plugin;
-- capabilities và metadata khác nếu được cấu hình.
+- outgoing artifacts (e.g., JAR files);
+- attributes describing variant traits (API/runtime, library/category, JVM version, and others where applicable);
+- dependencies/constraints attached to the variant per the plugin model;
+- capabilities and other metadata if configured.
 
-Với plugin `java-library`, hai outgoing configurations quen thuộc là:
+With the `java-library` plugin, two familiar outgoing configurations are:
 
-| Configuration | Vai trò | Ý nghĩa với consumer |
+| Configuration | Role | Meaning to Consumers |
 | --- | --- | --- |
-| `apiElements` | Consumable | Biểu diễn **API variant** của library, dùng cho consumer cần compile against library |
-| `runtimeElements` | Consumable | Biểu diễn **runtime variant** của library, có phần phụ thuộc runtime cần thiết |
+| `apiElements` | Consumable | Represents the library's **API variant**, for consumers needing to compile against the library |
+| `runtimeElements` | Consumable | Represents the library's **runtime variant**, including necessary runtime dependencies |
 
-Khi project `:app` khai báo `implementation(project(":library"))` và cần compile:
+When project `:app` declares `implementation(project(":library"))` and needs to compile:
 
-1. Consumer resolve `:app:compileClasspath` với tập attributes phù hợp Java API.
-2. Gradle tìm các variants mà `:library` công bố.
-3. Với nhu cầu compile API, Gradle thường chọn `apiElements`.
-4. Khi `:app:runtimeClasspath` được resolve, consumer yêu cầu runtime usage và thường chọn `runtimeElements`.
-5. Artifacts và dependencies của variant được chọn tham gia classpath theo quy tắc của plugin.
+1. The consumer resolves `:app:compileClasspath` with attributes suited for Java API.
+2. Gradle inspects the variants exposed by `:library`.
+3. For compile API needs, Gradle normally selects `apiElements`.
+4. When `:app:runtimeClasspath` is resolved, the consumer requests runtime usage and normally selects `runtimeElements`.
+5. The selected variant's artifacts and dependencies participate in the classpath according to plugin rules.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Producer :library                           Consumer :app
@@ -205,19 +205,19 @@ runtimeElements(consumable) <----- matches -- runtimeClasspath (resolvable)
                                (declarable dependency request)
 ~~~
 
-**Quan trọng:** consumer không “resolve `apiElements` của chính mình” để lấy thư viện. Nó resolve configuration **incoming** của mình, Gradle tìm outgoing variant phù hợp của **producer**. `apiElements` và `runtimeElements` không phải nơi người dùng thêm dependency một cách tùy tiện.
+**Important:** A consumer does not "resolve its own `apiElements`" to obtain a library. It resolves its **incoming** configuration, and Gradle finds the matching outgoing variant on the **producer**. `apiElements` and `runtimeElements` are not places for users to arbitrarily add dependencies.
 
-### 5.1. Consumable khác với publish lên Maven
+### 5.1. Consumable Differs from Publishing to Maven
 
-“Công bố” ở đây có nghĩa **expose một variant để consumer lựa chọn**. Nó **không tự đồng nghĩa** đã upload JAR lên Maven Central, Nexus hay Artifactory.
+"Exposing/consuming" here means **exposing a variant for consumers to select**. It does **not automatically mean** uploading a JAR to Maven Central, Nexus, or Artifactory.
 
-- Project dependency `project(":library")` có thể tiêu thụ variants ngay trong cùng build mà không cần publish từ trước.
-- Muốn phát hành ra Maven repository thường dùng plugin `maven-publish`, tạo publication từ software component phù hợp và cấu hình nơi publish.
-- Khi publishing, Gradle có thể biểu diễn variants trong **Gradle Module Metadata**, trong khi Maven POM có mô hình scope ít chi tiết hơn. Không nên coi mỗi consumable configuration là một Maven publication riêng mặc định.
+- A project dependency `project(":library")` can consume variants directly within the same build without prior publishing.
+- Publishing to a Maven repository normally uses the `maven-publish` plugin, creating a publication from an appropriate software component and configuring the publish destination.
+- During publishing, Gradle can represent variants in **Gradle Module Metadata**, whereas a Maven POM has a less granular scope model. Do not assume every consumable configuration becomes a separate Maven publication by default.
 
-### 5.2. Ví dụ snippet công bố bằng maven-publish
+### 5.2. Example Snippet Publishing with `maven-publish`
 
-Trong project thư viện đã áp dụng plugin `java-library`, có thể áp dụng thêm `maven-publish` và khai báo publication:
+In a library project with the `java-library` plugin applied, you can also apply `maven-publish` and declare a publication:
 
 ~~~kotlin
 import org.gradle.api.publish.maven.MavenPublication
@@ -239,13 +239,13 @@ publishing {
 }
 ~~~
 
-Đây là **build script minh họa** hợp lệ về mô hình publish. Muốn publish lên server thật cần thêm repository, authentication, group/artifact/version chính sách phù hợp; không ghi secret trong script. Có thể dùng task `publishToMavenLocal` để thử publish vào local Maven repository khi môi trường phù hợp. Không nhầm `from(components["java"])` với `from` của `CopySpec`: hai API khác nhau hoàn toàn.
+This is an **illustrative build script** valid for the publishing model. Publishing to a real server requires adding repositories, authentication, and appropriate group/artifact/version policies; never put secrets in scripts. You can run `publishToMavenLocal` to test publishing to the local Maven repository when the environment is suitable. Do not confuse `from(components["java"])` with `CopySpec`'s `from`: they are completely different APIs.
 
-## 6. Một dự án Java 17+ chạy được để thấy ba vai trò phối hợp
+## 6. A Runnable Java 17+ Project Showing All Three Roles Working Together
 
-Đây là ví dụ **không cần tải dependency ngoài**: một project Java Library cung cấp class, một Java Application tiêu thụ class đó qua project dependency. Cần một bản Gradle Wrapper hợp lệ và JDK 17+ tương thích với phiên bản Gradle của bạn.
+This example **requires no external dependency downloads**: a Java Library project provides a class, and a Java Application consumes it via a project dependency. A valid Gradle Wrapper and JDK 17+ compatible with your Gradle version are required.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ~~~text
 gradle-configuration-roles/
@@ -269,7 +269,7 @@ rootProject.name = "gradle-configuration-roles"
 include(":library", ":app")
 ~~~
 
-**Root `build.gradle.kts`:** có thể để rỗng cho ví dụ này; không cần tự thêm `allprojects` hoặc `subprojects`.
+**Root `build.gradle.kts`:** can be left empty for this example; no need to add `allprojects` or `subprojects`.
 
 **`library/build.gradle.kts`:**
 
@@ -325,9 +325,9 @@ public final class Main {
 }
 ~~~
 
-Hai class này tương thích Java 17+ (và không dùng API ngoài JDK). Người học tạo toàn bộ file theo cấu trúc trên, dùng Gradle Wrapper của một project mới hoặc của môi trường đang có.
+Both classes are Java 17+ compatible (and use no APIs outside the JDK). Create all files following the structure above, using a Gradle Wrapper from a new project or your existing environment.
 
-### 6.2. Chạy
+### 6.2. Running
 
 Linux/macOS:
 
@@ -341,60 +341,60 @@ Windows PowerShell:
 .\gradlew.bat -q :app:run
 ~~~
 
-Dòng do ứng dụng Java in ra:
+Line printed by the Java application:
 
 ~~~text
 Xin chao, Gradle!
 ~~~
 
-Lệnh `-q` giảm log Gradle; các warning từ môi trường hoặc JVM vẫn có thể xuất hiện. Kết quả trên là **stdout của ứng dụng** trong ví dụ.
+`-q` reduces Gradle logs; environment or JVM warnings may still appear. The result above is the **application's stdout** in the example.
 
-### 6.3. Điều gì xảy ra với ba role?
+### 6.3. What Happens with the Three Roles?
 
-1. `:app` **khai báo** `implementation(project(":library"))`; đây là dependency request.
-2. Khi `:app:compileJava` cần classpath, Gradle **resolve** `:app:compileClasspath`.
-3. Vì compilation cần Java API, Gradle chọn outgoing **`apiElements`** thích hợp do `:library` công bố.
-4. Khi `:app:run` cần chạy chương trình, plugin ứng dụng dùng classpath runtime; Gradle **resolve** `:app:runtimeClasspath` và chọn outgoing **`runtimeElements`** phù hợp từ `:library`.
-5. Gradle bảo đảm các artifact đầu ra cần thiết của `:library` được tạo theo task dependency graph trước khi bên tiêu thụ sử dụng. Vì vậy lệnh gọi `:app:run` không đòi hỏi bạn chạy `:library:jar` thủ công.
+1. `:app` **declares** `implementation(project(":library"))`; this is a dependency request.
+2. When `:app:compileJava` needs a classpath, Gradle **resolves** `:app:compileClasspath`.
+3. Because compilation needs the Java API, Gradle selects the matching outgoing **`apiElements`** exposed by `:library`.
+4. When `:app:run` needs to execute the program, the Application plugin uses the runtime classpath; Gradle **resolves** `:app:runtimeClasspath` and selects the matching outgoing **`runtimeElements`** from `:library`.
+5. Gradle ensures `:library`'s required output artifacts are built according to the task dependency graph before the consumer uses them. Calling `:app:run` therefore does not require running `:library:jar` manually.
 
-**Không cần repository Maven** trong ví dụ: dependency trỏ tới một project trong chính multi-project build. Đây là lý do ví dụ phù hợp để nghiên cứu variant selection mà không phụ thuộc internet.
+**No Maven repository is needed** in this example: the dependency points to a project within the same multi-project build. This makes the example suitable for studying variant selection offline without internet access.
 
-## 7. Quan sát vai trò bằng các task báo cáo của Gradle
+## 7. Observing Roles Using Gradle Reporting Tasks
 
-Từ ví dụ mục 6, chạy:
+From the section 6 example, run:
 
 ~~~bash
-# Cac configuration phan giai duoc cua project app
+# Resolvable configurations of the app project
 ./gradlew :app:resolvableConfigurations --console=plain
 
-# Cac outgoing variants cua project library
+# Outgoing variants of the library project
 ./gradlew :library:outgoingVariants --console=plain
 
-# Cay dependency khi app can compile
+# Dependency tree when app compiles
 ./gradlew :app:dependencies --configuration compileClasspath --console=plain
 
-# Cay dependency khi app can run
+# Dependency tree when app runs
 ./gradlew :app:dependencies --configuration runtimeClasspath --console=plain
 
-# Tim dependency project library trong runtimeClasspath
+# Find the project library dependency in runtimeClasspath
 ./gradlew :app:dependencyInsight --configuration runtimeClasspath --dependency library --console=plain
 ~~~
 
-Lệnh báo cáo và định dạng output có thể khác giữa các phiên bản Gradle/plug-ins. Nếu một task report chưa được hỗ trợ trên Gradle Wrapper đang dùng, tra tài liệu đúng phiên bản hoặc dùng `dependencies` / `dependencyInsight` để chẩn đoán thay vì thay đổi nội dung build.
+Reporting commands and output formats may vary across Gradle versions and plugins. If a reporting task is unsupported in your Gradle Wrapper version, check the docs for that version or use `dependencies` / `dependencyInsight` to diagnose instead of modifying build content.
 
-Bạn nên quan sát:
+You should observe:
 
-- `:app:dependencies --configuration compileClasspath` có project dependency `project :library`.
-- `:app:dependencies --configuration runtimeClasspath` cũng có project dependency `project :library`.
-- `:library:outgoingVariants` cho biết các variants như `apiElements` và `runtimeElements` cùng attributes/artifacts liên quan. Đây là **phía producer**.
-- `:app:resolvableConfigurations` cho thấy những configuration mà consumer có thể giải quyết và attributes chúng mang theo.
-- `dependencyInsight` giúp xem đường đi, phiên bản/variant lựa chọn và lý do trong những trường hợp report hỗ trợ.
+- `:app:dependencies --configuration compileClasspath` shows the project dependency `project :library`.
+- `:app:dependencies --configuration runtimeClasspath` also shows `project :library`.
+- `:library:outgoingVariants` displays variants such as `apiElements` and `runtimeElements` along with their associated attributes and artifacts. This is the **producer side**.
+- `:app:resolvableConfigurations` shows the configurations the consumer can resolve and the attributes they request.
+- `dependencyInsight` shows paths, selected versions/variants, and reasons where supported by the report.
 
-**Không đọc output rồi kết luận** mọi configuration `apiElements` và `runtimeElements` đều chứa cùng dependencies. Tùy plugin và các `api`/`implementation`/`runtimeOnly` declarations, metadata đi với API variant và runtime variant có thể khác nhau.
+**Do not read the output and conclude** that `apiElements` and `runtimeElements` always contain the same dependencies. Depending on plugins and `api`/`implementation`/`runtimeOnly` declarations, metadata attached to the API variant and runtime variant can differ.
 
-### 7.1. In flags trong script: chỉ để học, không dùng làm build logic thường trực
+### 7.1. Printing Flags in a Script: For Learning Only, Not Permanent Build Logic
 
-Nếu dùng Gradle hiện đại hỗ trợ property `isCanBeDeclared`, có thể **tạm thời thêm** đoạn sau vào cuối `library/build.gradle.kts` để tự xem flags:
+If using a modern Gradle version that supports `isCanBeDeclared`, you can **temporarily add** the following snippet to the end of `library/build.gradle.kts` to inspect the flags yourself:
 
 ~~~kotlin
 listOf(
@@ -415,7 +415,7 @@ listOf(
 }
 ~~~
 
-Sau đó chạy `./gradlew -q :library:help --no-configuration-cache`. Các configuration tương ứng của Java Library plugin trong mô hình role hiện đại thường cho các nhóm kết quả:
+Then run `./gradlew -q :library:help --no-configuration-cache`. The corresponding configurations of the Java Library plugin in the modern role model typically yield:
 
 ~~~text
 api: declared=true, resolved=false, consumed=false
@@ -426,18 +426,18 @@ apiElements: declared=false, resolved=false, consumed=true
 runtimeElements: declared=false, resolved=false, consumed=true
 ~~~
 
-**Hai điểm cần chú ý:** các dòng trên chỉ là phần được `println` trong script in, không gồm output của Gradle; thứ tự theo list đã khai báo. Khối này được chạy trong **configuration phase** để quan sát flags, và lời gọi `named(...).get()` có thể realize các configuration. Vì thế, **loại bỏ sau thí nghiệm**; không thêm logging và eager lookup như vậy vào mọi build production. Với Gradle cũ không hỗ trợ `isCanBeDeclared`, cần dùng APIs/report phù hợp phiên bản thay vì sao chép snippet nguyên xi.
+**Two important notes:** the lines above are only what `println` prints in the script, excluding Gradle output; the order follows the declared list. This block runs during the **configuration phase** to observe flags, and calling `named(...).get()` realizes the configurations. Therefore, **remove it after the experiment**; do not leave such logging and eager lookups in production builds. On older Gradle versions without `isCanBeDeclared`, use version-appropriate APIs/reports rather than copying the snippet verbatim.
 
-## 8. api và implementation: khác nhau ở phía consumer như thế nào?
+## 8. `api` and `implementation`: How Do They Differ on the Consumer Side?
 
-Trong `java-library`, hai declaration scopes thường bị dùng nhầm:
+In `java-library`, two declaration scopes are frequently confused:
 
-- `api`: dependency là một phần của API công khai được consumer cần ở compile time.
-- `implementation`: dependency phục vụ nội bộ library, không nhằm xuất hiện trên compile classpath của consumer chỉ vì library phụ thuộc vào nó.
+- `api`: the dependency is part of the public API needed by consumers at compile time.
+- `implementation`: the dependency serves the library internally and is not meant to appear on the consumer's compile classpath just because the library depends on it.
 
-Giả sử project `:library` có public method trả về một type thuộc thư viện thứ ba. Nếu code của `:app` cần import hoặc gọi method đó, dependency chứa type này nên được cân nhắc là `api`. Nếu thư viện thứ ba chỉ dùng trong thân method riêng của `:library`, thường phù hợp với `implementation`.
+Suppose `:library` has a public method returning a type from a third-party library. If `:app` code must import or call that method, the dependency containing that type should be considered for `api`. If the third-party library is only used inside private method bodies of `:library`, `implementation` is usually appropriate.
 
-Ví dụ tình huống minh họa:
+Illustrative scenario:
 
 ~~~text
 :library
@@ -453,24 +453,24 @@ Ví dụ tình huống minh họa:
   (including runtime dependencies arising from implementation)
 ~~~
 
-Đây là nguyên tắc mô hình dependency, không phải khẳng định `implementation` luôn bị loại hoàn toàn khỏi mọi graph. Việc một dependency hiện diện ở **runtime** khác việc nó được phơi bày trên **compile API**.
+This is a dependency-model principle, not a claim that `implementation` is always excluded from every graph. A dependency being present at **runtime** is different from it being exposed on the **compile API**.
 
-Khi gặp `NoClassDefFoundError` lúc runtime hoặc `cannot find symbol` lúc compile, hãy kiểm tra **đúng resolvable configuration** tại thời điểm tương ứng, thay vì thêm ngẫu nhiên dependency vào mọi scope.
+When encountering `NoClassDefFoundError` at runtime or `cannot find symbol` at compile time, inspect the **right resolvable configuration** for that phase rather than randomly adding dependencies to every scope.
 
-## 9. Tự tạo declarable và resolvable configurations khi có công cụ riêng
+## 9. Creating Custom Declarable and Resolvable Configurations for Dedicated Tools
 
-Mặc dù plugin Java cung cấp phần lớn những configuration thông thường, đôi lúc bạn cần classpath riêng cho code generator, plugin tool, script phụ trợ hoặc một nhóm source. Không nên dùng `implementation` của ứng dụng như một “sọt chung” cho mọi công cụ build.
+Although the Java plugin provides most common configurations, sometimes you need a separate classpath for a code generator, plugin tool, helper script, or custom source set. Do not treat the application's `implementation` as a catch-all bin for every build tool.
 
-Với Gradle hiện đại có các role-specific APIs, ý tưởng thường là:
+In modern Gradle with role-specific APIs, the pattern is typically:
 
-1. Tạo configuration **dependency scope** chứa yêu cầu của công cụ.
-2. Tạo configuration **resolvable** thể hiện classpath cần giải quyết.
-3. Nối resolvable configuration với declaration scope bằng `extendsFrom`.
-4. Đưa file collection/provider vào task cần nó; không resolve ngay khi script đang cấu hình.
+1. Create a **dependency scope** configuration to hold the tool's requirements.
+2. Create a **resolvable** configuration representing the classpath to resolve.
+3. Connect the resolvable configuration to the declaration scope via `extendsFrom`.
+4. Pass the file collection/provider to the task that needs it; do not resolve during script configuration.
 
-### 9.1. Ví dụ Kotlin DSL minh họa cấu hình có vai trò rõ
+### 9.1. Kotlin DSL Example Illustrating Clear Role Configurations
 
-Đây là **snippet cho Gradle có hỗ trợ `dependencyScope` và `resolvable`**. Nó khai báo một công cụ ở một scope riêng; muốn resolve thật phải dùng module có thật và repository phù hợp.
+This is a **snippet for Gradle versions supporting `dependencyScope` and `resolvable`**. It declares a tool in an isolated scope; actually resolving it requires a real module and suitable repository.
 
 ~~~kotlin
 val generatorDependencies = configurations.dependencyScope("generatorDependencies")
@@ -488,26 +488,26 @@ dependencies {
 }
 ~~~
 
-Tọa độ `org.example:code-generator:1.0` là **placeholder minh họa**, không phải artifact được bảo đảm tồn tại. Chỉ nên thử resolution khi thay bằng dependency thực tế.
+The coordinates `org.example:code-generator:1.0` are an **illustrative placeholder**, not an artifact guaranteed to exist. Only attempt resolution after substituting a real dependency.
 
-**Diễn giải:**
+**Explanation:**
 
-- `generatorDependencies`: nơi thêm dependency yêu cầu, không dùng trực tiếp để gọi `resolve()`.
-- `generatorClasspath`: nơi Gradle sẽ resolve những yêu cầu kế thừa, có thể gắn vào `JavaExec` hoặc custom task phù hợp.
-- `extendsFrom(generatorDependencies.get())` thiết lập quan hệ kế thừa dependencies; `get()` ở đây lấy đối tượng configuration khi đang cấu hình, **không resolve artifacts** của scope.
-- `generatorClasspath` **không tự trở thành consumable variant** chỉ vì nhận dependencies từ scope kia.
+- `generatorDependencies`: where to add required dependencies; not used directly for `resolve()`.
+- `generatorClasspath`: where Gradle resolves the inherited requirements, which can be wired into `JavaExec` or an appropriate custom task.
+- `extendsFrom(generatorDependencies.get())` establishes dependency declaration inheritance; `get()` here retrieves the configuration object during configuration and **does not resolve artifacts** in the scope.
+- `generatorClasspath` **does not automatically become a consumable variant** just by receiving dependencies from that scope.
 
-Trong một task thật, hãy cấu hình `classpath` bằng provider/configuration phù hợp, tránh đọc `generatorClasspath.get().files` sớm. Nếu phải dùng `JavaExec` để chạy main class của công cụ, cần API classpath, main class và dependencies phù hợp; snippet trên chỉ làm rõ **mô hình configuration**, chưa phải task chạy độc lập.
+In a real task, configure `classpath` using an appropriate provider/configuration and avoid reading `generatorClasspath.get().files` eagerly. If using `JavaExec` to run a tool's main class, you need the classpath API, main class, and appropriate dependencies; the snippet above only clarifies the **configuration model**, not a standalone runnable task.
 
-### 9.2. Khi cần consumable custom variant
+### 9.2. When a Custom Consumable Variant Is Needed
 
-Ví dụ một project muốn project khác dùng bộ tài liệu đã đóng gói, không phải JAR Java thông thường. Khi đó có thể tạo configuration **consumable** chứa outgoing artifact của một task archive, kèm attributes và capability phù hợp để consumer lựa chọn. Tuy nhiên, thiết kế custom variant đúng còn liên quan tới `Category`, `Usage`, `DocsType` hoặc attributes riêng, artifact dependencies, compatibility/disambiguation và publication metadata.
+For example, suppose a project wants another project to consume packaged documentation rather than a standard Java JAR. You can create a **consumable** configuration carrying the outgoing artifact of an archive task, with matching attributes and capability so consumers can select it. However, designing a proper custom variant also involves `Category`, `Usage`, `DocsType`, or custom attributes, artifact dependencies, compatibility/disambiguation rules, and publication metadata.
 
-**Không dùng** `configurations.create("docs")` rồi bật cả `canBeResolved`, `canBeConsumed` và `canBeDeclared` để “cho chắc”. Vai trò nên tách biệt. Với nhu cầu chỉ phát hành một JAR tiêu chuẩn, **dùng `java-library` và `maven-publish`** thay vì tự tái tạo `apiElements`/`runtimeElements`.
+**Do not** use `configurations.create("docs")` and enable `canBeResolved`, `canBeConsumed`, and `canBeDeclared` all at once "just to be sure." Roles should be separated. When you only need to publish a standard JAR, **use `java-library` and `maven-publish`** instead of reinventing `apiElements`/`runtimeElements`.
 
-### 9.3. API cũ: configuration tạo bằng creating
+### 9.3. Legacy API: Configurations Created with `creating`
 
-Một số script cũ dùng:
+Some older scripts use:
 
 ~~~kotlin
 val legacyToolClasspath by configurations.creating {
@@ -516,15 +516,15 @@ val legacyToolClasspath by configurations.creating {
 }
 ~~~
 
-Mẫu này có thể xuất hiện trong tài liệu hoặc project cũ. Với Gradle có cơ chế **declarable role** riêng, phải kiểm tra thêm `canBeDeclared` và ý nghĩa legacy defaults; chỉ hai cờ ở trên không đủ để chứng minh configuration là một resolvable-only scope đúng mẫu hiện đại.
+This pattern can appear in older documentation or legacy projects. In Gradle versions with a dedicated **declarable role**, you must also check `canBeDeclared` and legacy defaults; those two flags alone do not prove the configuration is a modern resolvable-only scope.
 
-Khi xây build mới, ưu tiên helpers phân vai rõ như `dependencyScope`, `resolvable` và `consumable` nếu phiên bản Gradle hỗ trợ, tránh sao chép cấu hình đa vai trò từ bài viết cũ.
+When writing new builds, prefer explicit role helpers such as `dependencyScope`, `resolvable`, and `consumable` if supported by your Gradle version, and avoid copying multi-role configurations from old articles.
 
-## 10. extendsFrom truyền gì và không truyền gì?
+## 10. What Does `extendsFrom` Propagate and Not Propagate?
 
-`extendsFrom` tạo quan hệ kế thừa dependency declarations từ configuration cha sang con. Trong plugin Java, các cấu hình classpath nối với declaration scopes theo cách Gradle đã định nghĩa.
+`extendsFrom` creates dependency declaration inheritance from a parent configuration to a child. In the Java plugin, classpath configurations connect to declaration scopes in the way Gradle defines.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 generatorDependencies (declarable)
@@ -537,38 +537,38 @@ generatorClasspath (resolvable)
 Dependency resolution
 ~~~
 
-Những điều **đúng**:
+What **is true**:
 
-- Resolvable configuration có thể dùng dependencies và constraints kế thừa để xây graph.
-- Có thể tổ chức nhiều dependency scopes để chia sẻ tập yêu cầu với các classpaths khác nhau khi hợp lý.
-- Quan hệ kế thừa **không tự gọi resolution**; cần một consumer/task/report yêu cầu kết quả.
+- A resolvable configuration can use inherited dependencies and constraints to build a graph.
+- Multiple dependency scopes can be organized to share requirement sets across different classpaths when sensible.
+- Inheritance **does not trigger resolution by itself**; a consumer/task/report must ask for the result.
 
-Những điều **không nên suy ra**:
+What you **should not infer**:
 
-- `extendsFrom` không biến configuration khai báo thành configuration resolve được.
-- `extendsFrom` không tự biến configuration con thành consumable variant.
-- `extendsFrom` không có nghĩa là mọi thuộc tính resolution/attributes, artifact và vai trò được sao chép y hệt theo một quy tắc chung.
-- `extendsFrom` không thay cho variant-aware matching giữa **consumer** và **producer**.
-- Không nên thiết kế vòng kế thừa hoặc dùng quan hệ này để trộn mọi scopes vào mọi classpath.
+- `extendsFrom` does not turn a declarable configuration into a resolvable one.
+- `extendsFrom` does not automatically turn a child configuration into a consumable variant.
+- `extendsFrom` does not mean all resolution properties/attributes, artifacts, and roles are copied identically by a single blanket rule.
+- `extendsFrom` does not replace variant-aware matching between **consumer** and **producer**.
+- Do not design inheritance cycles or use this relationship to mix every scope into every classpath.
 
-Nếu cần hiểu vì sao một module xuất hiện trong runtime nhưng không có trong compile, hãy đọc các scope declaration và quan hệ extendsFrom của plugin/source set liên quan, rồi dùng report dependency đúng configuration.
+If you need to understand why a module appears at runtime but not at compile time, inspect the declaration scopes and `extendsFrom` relationships of the relevant plugin/source set, then run a dependency report for the right configuration.
 
-## 11. Variant-aware dependency resolution: attributes quyết định lựa chọn
+## 11. Variant-Aware Dependency Resolution: Attributes Drive Selection
 
-Điều rất quan trọng: Gradle hiện đại không chỉ “tìm file JAR có cùng tên”. Nó xem **consumer đang cần gì** và **producer đang cung cấp những variants nào**.
+Crucially, modern Gradle does not just "look for a JAR file with the same name." It inspects **what the consumer needs** and **which variants the producer offers**.
 
-Một số attributes thường gặp trong Java ecosystem:
+Common attributes in the Java ecosystem:
 
-| Thuộc tính/khái niệm | Vai trò |
+| Attribute / Concept | Role |
 | --- | --- |
-| `org.gradle.usage` | Phân biệt nhu cầu Java API hoặc Java runtime |
-| `org.gradle.category` | Phân loại library, platform, documentation... |
-| `org.gradle.libraryelements` | Dạng library như JAR/classes tùy plugin và môi trường |
-| `org.gradle.jvm.version` | Khả năng tương thích JVM/bytecode theo thông tin variant |
-| `capability` | Nhận diện khả năng mà component/variant cung cấp |
-| `artifact type` / transform | Có thể liên quan lựa chọn hoặc biến đổi artifact để dùng được |
+| `org.gradle.usage` | Distinguishes Java API vs. Java runtime needs |
+| `org.gradle.category` | Categorizes library, platform, documentation, etc. |
+| `org.gradle.libraryelements` | Library representation such as JAR or classes depending on plugin and environment |
+| `org.gradle.jvm.version` | JVM/bytecode compatibility per variant metadata |
+| `capability` | Identifies a capability provided by a component/variant |
+| `artifact type` / transform | Can participate in selecting or transforming artifacts for consumption |
 
-**Sơ đồ lựa chọn:**
+**Selection flow:**
 
 ~~~text
 Consumer resolves runtimeClasspath
@@ -588,164 +588,164 @@ Compatibility + disambiguation rules
 Selected variant(s) + graph + artifacts
 ~~~
 
-Nếu producer công bố các variants không tương thích với consumer, Gradle có thể báo **No matching variant**. Nếu nhiều variants đều đáp ứng nhưng Gradle không thể chọn duy nhất, có thể báo **ambiguous variant selection**.
+If a producer exposes variants incompatible with the consumer, Gradle may report **No matching variant**. If multiple variants satisfy the request and Gradle cannot pick a unique winner, it may report **ambiguous variant selection**.
 
-Không khắc phục bằng cách bật `canBeConsumed = true` cho một configuration tùy ý rồi hy vọng Gradle tự hiểu. Phải đọc **attributes yêu cầu** và **attributes được cung cấp**, cùng quy tắc tương thích/disambiguation; sau đó sửa đúng producer hoặc consumer, hay dùng plugin cung cấp model phù hợp.
+Do not work around this by setting `canBeConsumed = true` on an arbitrary configuration and hoping Gradle figures it out. Read the **requested attributes** and **provided attributes** along with compatibility/disambiguation rules; then fix the right producer or consumer, or use a plugin that provides the proper model.
 
-## 12. Báo cáo dependency giúp trả lời câu hỏi gì?
+## 12. What Questions Do Dependency Reports Answer?
 
-### 12.1. dependencies: một configuration đang chứa graph nào?
+### 12.1. `dependencies`: Which Graph Does a Configuration Contain?
 
 ~~~bash
 ./gradlew :app:dependencies --configuration compileClasspath
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Dùng khi muốn biết:
+Use when you want to know:
 
-- dependency trực tiếp và dependency chuyển tiếp nào đang có;
-- vì sao runtime classpath khác compile classpath;
-- các version conflict thường thể hiện ra sao trong graph;
-- project dependencies có tham gia không.
+- which direct and transitive dependencies are present;
+- why the runtime classpath differs from the compile classpath;
+- how version conflicts show up in the graph;
+- whether project dependencies participate.
 
-Một báo cáo không luôn kể đầy đủ **lý do variant được chọn**; khi cần xem chi tiết, dùng `dependencyInsight` hoặc các báo cáo variant.
+A single report does not always tell the full story of **why a variant was selected**; when details are needed, use `dependencyInsight` or variant reports.
 
-### 12.2. dependencyInsight: tại sao component/version được chọn?
+### 12.2. `dependencyInsight`: Why Was a Component/Version Selected?
 
 ~~~bash
 ./gradlew :app:dependencyInsight --configuration runtimeClasspath --dependency library
 ~~~
 
-Trong build dùng external dependencies, `--dependency` có thể là một tên module phù hợp; report hỗ trợ chỉ ra đường dependency, constraints/conflicts và lý do version selection. Có thể cần tùy chọn bổ sung như `--all-variants` tùy phiên bản và trạng thái resolution.
+In builds using external dependencies, `--dependency` can be a matching module name; the report helps show dependency paths, constraints/conflicts, and version selection reasons. Additional options like `--all-variants` may be needed depending on the Gradle version and resolution state.
 
-### 12.3. outgoingVariants: producer cung cấp cái gì?
+### 12.3. `outgoingVariants`: What Does the Producer Expose?
 
 ~~~bash
 ./gradlew :library:outgoingVariants
 ~~~
 
-Dùng để xem các variants/artifacts và attributes phía outgoing. Đây là điểm tốt để điều tra “consumer muốn runtime nhưng producer chỉ có API” hay custom variant không mang attributes mong đợi.
+Use to inspect outgoing variants/artifacts and attributes. This is a great starting point when investigating "consumer wants runtime but producer only has API" or custom variants missing expected attributes.
 
-### 12.4. resolvableConfigurations: consumer đang yêu cầu gì?
+### 12.4. `resolvableConfigurations`: What Is the Consumer Requesting?
 
 ~~~bash
 ./gradlew :app:resolvableConfigurations
 ~~~
 
-Dùng để xem cấu hình incoming có thể resolve và các attributes (nếu được Gradle/plugin báo cáo). Từ đó đối chiếu với `outgoingVariants` để hiểu variant matching.
+Use to inspect resolvable incoming configurations and their attributes (when reported by Gradle/plugins). Compare these against `outgoingVariants` to understand variant matching.
 
-Nếu project quá lớn, thu hẹp theo module và configuration cần thiết; không chạy `dependencies` trên mọi cấu hình rồi giả định mọi phần đều đáng tin để chia sẻ công khai. Dependency report có thể lộ tên repository/module nội bộ.
+If the project is very large, narrow down to the necessary module and configuration; do not run `dependencies` across every configuration and assume every section is safe to share publicly. Dependency reports can reveal internal repository or module names.
 
-## 13. Lỗi hay gặp và hướng xử lý
+## 13. Common Errors and Remediation
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common Cause | Fix |
 | --- | --- | --- |
-| `Resolving dependency configuration 'implementation' is not allowed` | `implementation` chỉ khai báo, không resolve | Dùng `compileClasspath`/`runtimeClasspath` hoặc resolvable configuration riêng |
-| `Dependencies can not be declared against ...` | Đã thêm dependency vào configuration không có role declarable | Thêm vào dependency scope phù hợp, nối qua `extendsFrom` nếu cần |
-| `No matching variant of project :library was found` | Attributes/usage/JVM constraints không tương thích outgoing variants | So sánh `resolvableConfigurations` và `outgoingVariants` |
-| `Cannot choose between variants` | Nhiều outgoing variants cùng khớp mà không phân giải được | Bổ sung attributes/compatibility rules đúng hoặc điều chỉnh plugin/model |
-| Compile thành công nhưng runtime thiếu class | Scope runtime hoặc dependency chuyển tiếp không đúng | Xem `runtimeClasspath`, `runtimeOnly` và `runtimeElements` |
-| App không compile được type từ library API | Dependency dùng `implementation` trong library nhưng type lộ qua public signature | Cân nhắc `api` đối với dependency thật sự thuộc public API |
-| Tự tạo configuration rồi vẫn không lấy được file | Configuration chỉ khai báo/consumable, chưa resolvable | Tách role, tạo resolvable scope |
-| Artifact đã build nhưng consumer không thấy | Chưa công bố outgoing variant hoặc task/artifact metadata chưa nối | Dùng plugin phù hợp hoặc cấu hình consumable variant đúng |
-| Lệnh `publish` không tồn tại hoặc không đẩy JAR | Consumable configuration không tự tạo publication | Áp dụng `maven-publish` và tạo publication/repository |
-| `dependencyInsight` trả báo cáo không mong đợi | Chọn sai project/configuration hoặc module pattern | Kiểm tra đúng `:app` và `compileClasspath`/`runtimeClasspath` |
-| Configuration cache không tái sử dụng được | Script eager-resolve hoặc dùng API không tương thích | Tránh resolution trong configuration phase, dùng provider và report |
-| Dep xuất hiện “hai lần” ở graph | Các declarations/extendsFrom/transitivity hoặc report nhiều paths | Đọc graph và selected versions trước khi kết luận xung đột |
-| Copy code Gradle cũ sai role flags | API và default legacy khác model hiện đại | Xem phiên bản Wrapper; dùng role-specific APIs khi có |
+| `Resolving dependency configuration 'implementation' is not allowed` | `implementation` is declarable only, not resolvable | Use `compileClasspath`/`runtimeClasspath` or a custom resolvable configuration |
+| `Dependencies can not be declared against ...` | Added a dependency to a configuration without the declarable role | Add to a proper dependency scope and wire via `extendsFrom` if needed |
+| `No matching variant of project :library was found` | Attributes/usage/JVM constraints are incompatible with outgoing variants | Compare `resolvableConfigurations` and `outgoingVariants` |
+| `Cannot choose between variants` | Multiple outgoing variants match without disambiguation | Add proper attributes/compatibility rules or adjust the plugin/model |
+| Compilation succeeds, but runtime misses classes | Incorrect runtime scope or transitive dependencies | Inspect `runtimeClasspath`, `runtimeOnly`, and `runtimeElements` |
+| App cannot compile a type from the library's API | Dependency used `implementation` in library while type is exposed in public signature | Consider `api` for dependencies truly part of the public API |
+| Created a custom configuration, yet still cannot get files | Configuration is only declarable/consumable, not resolvable | Separate roles and create a resolvable scope |
+| Artifact built, but consumer does not see it | Outgoing variant not exposed or task/artifact metadata unwired | Use the right plugin or configure a proper consumable variant |
+| `publish` task does not exist or does not upload JAR | A consumable configuration does not create a publication by itself | Apply `maven-publish` and configure a publication/repository |
+| `dependencyInsight` gives unexpected report | Wrong project/configuration or module pattern selected | Verify the right `:app` project and `compileClasspath`/`runtimeClasspath` |
+| Configuration cache cannot be reused | Script eager-resolves or uses incompatible APIs | Avoid resolution in the configuration phase; use providers and reports |
+| Dependency appears "twice" in the graph | Multiple declarations/`extendsFrom`/transitivity or multi-path reporting | Read the graph and selected versions before assuming a conflict |
+| Copied old Gradle code with wrong role flags | Legacy APIs and defaults differ from the modern model | Check Wrapper version; use role-specific APIs where available |
 
-### 13.1. Trình tự debug một lỗi variant
+### 13.1. Order for Debugging a Variant Error
 
-1. Xác định **consumer** đang resolve cấu hình nào: `compileClasspath` hay `runtimeClasspath`?
-2. Chạy `resolvableConfigurations` hoặc xem attributes được hiển thị trong lỗi.
-3. Xác định **producer** là project nào hoặc external module nào.
-4. Chạy `outgoingVariants` nếu producer là một project trong build; với external module, xem metadata của module.
-5. So sánh usage, category, JVM version/capability và các attributes liên quan.
-6. Kiểm tra plugin và source set có đang cung cấp variant mà consumer cần hay không.
-7. Chỉ sửa scopes/attributes thực sự sai; không bật mọi cờ để ép resolution.
-8. Chạy lại `dependencies` / `dependencyInsight` của đúng configuration để xác nhận graph được chọn đúng.
+1. Identify which configuration the **consumer** is resolving: `compileClasspath` or `runtimeClasspath`?
+2. Run `resolvableConfigurations` or read the attributes shown in the error message.
+3. Identify whether the **producer** is an in-build project or an external module.
+4. Run `outgoingVariants` if the producer is an in-build project; for external modules, inspect the module's metadata.
+5. Compare usage, category, JVM version/capability, and relevant attributes.
+6. Check whether the plugin and source set actually supply the variant the consumer needs.
+7. Fix only the scopes/attributes that are genuinely wrong; do not enable every flag to force resolution.
+8. Re-run `dependencies` / `dependencyInsight` on the right configuration to confirm the selected graph is correct.
 
-## 14. Các ngộ nhận cần tránh
+## 14. Misconceptions to Avoid
 
-**Ngộ nhận 1 — “Configuration là một thư mục chứa JAR”.** Không đúng. Nó là một phần của mô hình dependency; resolvable configuration có thể dẫn đến graph và files, nhưng bản thân configuration không chỉ là directory.
+**Misconception 1 — "A configuration is a folder containing JARs."** False. It is part of the dependency model; a resolvable configuration can yield a graph and files, but a configuration itself is not just a directory.
 
-**Ngộ nhận 2 — “Mọi configuration đều resolve được”.** Không đúng. `implementation` và `api` thường là nơi khai báo; `runtimeElements` dùng để công bố, không phải nơi hỏi `files` của chính producer.
+**Misconception 2 — "Every configuration can be resolved."** False. `implementation` and `api` are normally for declaration; `runtimeElements` is for exposing outputs, not for asking the producer for `files`.
 
-**Ngộ nhận 3 — “canBeConsumed nghĩa là đã upload”.** Không đúng. Nó cho phép producer công bố variant; publishing ngoài repository là bước khác.
+**Misconception 3 — "`canBeConsumed` means uploaded."** False. It lets a producer expose a variant for selection; publishing to an external repository is a separate step.
 
-**Ngộ nhận 4 — “api và implementation không ảnh hưởng consumer”.** Sai. `api` thường được đưa ra compile API của consumer; `implementation` không nhằm phơi bày compile detail, nhưng vẫn có vai trò runtime.
+**Misconception 4 — "`api` and `implementation` do not affect consumers."** False. `api` is exposed on the consumer's compile API; `implementation` is not meant to expose compile details, yet still plays a role at runtime.
 
-**Ngộ nhận 5 — “Khai báo xong là Gradle tải ngay tất cả JAR”.** Không đúng. Dependency resolution và file download được tiến hành khi cần, có cache và metadata liên quan.
+**Misconception 5 — "Declaring a dependency makes Gradle immediately download all JARs."** False. Dependency resolution and file downloads occur when needed, involving caching and metadata.
 
-**Ngộ nhận 6 — “extendsFrom làm hai configurations giống nhau hoàn toàn”.** Không. Nó kế thừa các dependency declarations và constraints có liên quan theo cơ chế Gradle, không biến đổi vai trò hoặc bảo đảm attributes giống nhau.
+**Misconception 6 — "`extendsFrom` makes two configurations completely identical."** No. It inherits relevant dependency declarations and constraints per Gradle's mechanism; it does not change roles or guarantee identical attributes.
 
-**Ngộ nhận 7 — “Bật cả ba flags giúp tương thích ngược tốt hơn”.** Các legacy configurations có thể làm vậy, nhưng thiết kế mới nên phân vai rõ để giảm ambiguity và tương tác không mong muốn.
+**Misconception 7 — "Enabling all three flags improves backward compatibility."** Legacy configurations might do that, but new designs should separate roles clearly to avoid ambiguity and unwanted interactions.
 
-**Ngộ nhận 8 — “Phải custom configuration cho mọi thư viện”.** Không. Plugin Java/Java Library đã cung cấp scopes/classpaths/variants phổ biến; hãy tái sử dụng trước.
+**Misconception 8 — "You must create custom configurations for every library."** No. The Java / Java Library plugins already provide standard scopes, classpaths, and variants; reuse them first.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài 1.** `dependencies { implementation("g:m:1") }` là khai báo hay phân giải?  
-**Đáp án:** khai báo một dependency request trên declarable scope, chưa có nghĩa đã tải artifact.
+**Exercise 1.** Is `dependencies { implementation("g:m:1") }` declaration or resolution?  
+**Answer:** declaring a dependency request on a declarable scope; it does not mean the artifact has been downloaded.
 
-**Bài 2.** `runtimeClasspath` có role chính nào?  
-**Đáp án:** resolvable; dùng để xác định dependencies/files cho runtime.
+**Exercise 2.** What is the primary role of `runtimeClasspath`?  
+**Answer:** resolvable; used to determine dependencies/files for runtime.
 
-**Bài 3.** `runtimeElements` có phải nơi thêm dependency của ứng dụng không?  
-**Đáp án:** không; đây thường là consumable outgoing variant của producer.
+**Exercise 3.** Is `runtimeElements` where an application adds its dependencies?  
+**Answer:** no; it is normally a consumable outgoing variant of a producer.
 
-**Bài 4.** Project `:app` compile phụ thuộc `project(":library")` thường chọn variant nào?  
-**Đáp án:** Java API variant như `apiElements` từ `:library`, khi attributes phù hợp.
+**Exercise 4.** When `:app` compiles against `project(":library")`, which variant is typically chosen?  
+**Answer:** a Java API variant such as `apiElements` from `:library`, when attributes match.
 
-**Bài 5.** Project `:app` chạy ứng dụng sẽ chọn variant nào của `:library`?  
-**Đáp án:** runtime variant như `runtimeElements`, khi consumer resolve runtimeClasspath.
+**Exercise 5.** When `:app` runs the application, which variant of `:library` is selected?  
+**Answer:** a runtime variant such as `runtimeElements`, when the consumer resolves `runtimeClasspath`.
 
-**Bài 6.** Tại sao không gọi `configurations["implementation"].resolve()`?  
-**Đáp án:** implementation là declaration scope không được thiết kế để resolve; phải dùng classpath resolvable phù hợp.
+**Exercise 6.** Why shouldn't you call `configurations["implementation"].resolve()`?  
+**Answer:** `implementation` is a declaration scope not designed for resolution; use an appropriate resolvable classpath instead.
 
-**Bài 7.** Bạn có tool dependency chỉ phục vụ code generation. Có nên thêm nó vào `implementation` của app?  
-**Đáp án:** thường không; tạo dedicated declarable scope và resolvable tooling classpath, tránh làm dependency của công cụ lọt vào classpath app.
+**Exercise 7.** You have a tool dependency used only for code generation. Should you add it to the app's `implementation`?  
+**Answer:** usually no; create a dedicated declarable scope and resolvable tooling classpath to prevent tool dependencies from leaking onto the app classpath.
 
-**Bài 8.** Muốn xem library xuất ra những variants nào, dùng lệnh nào?  
-**Đáp án:** `./gradlew :library:outgoingVariants`.
+**Exercise 8.** Which command shows which variants `library` exposes?  
+**Answer:** `./gradlew :library:outgoingVariants`.
 
-**Bài 9.** Đã tạo `runtimeElements` nhưng chưa áp dụng `maven-publish`. JAR đã được upload lên Maven chưa?  
-**Đáp án:** chưa. Outgoing variant và publication là các khái niệm khác nhau.
+**Exercise 9.** You created `runtimeElements` but haven't applied `maven-publish`. Has the JAR been uploaded to Maven?  
+**Answer:** no. Outgoing variants and publications are different concepts.
 
-**Bài 10.** `extendsFrom` có tự bật `canBeConsumed` không?  
-**Đáp án:** không; role flags và quan hệ kế thừa dependency declarations là những cấu hình riêng.
+**Exercise 10.** Does `extendsFrom` automatically enable `canBeConsumed`?  
+**Answer:** no; role flags and dependency declaration inheritance are separate configurations.
 
-**Bài 11.** External library xuất hiện khi chạy nhưng không có trên compile classpath của consumer. Đây chắc chắn là lỗi?  
-**Đáp án:** không nhất thiết. Dependency implementation/runtime-only có thể cần lúc chạy nhưng không là một phần của public compile API. Xem việc API của thư viện thực sự dùng type nào.
+**Exercise 11.** An external library appears at runtime but is absent from the consumer's compile classpath. Is this definitely a bug?  
+**Answer:** not necessarily. An `implementation` or `runtimeOnly` dependency may be needed at runtime without being part of the public compile API. Check which types the library's API actually uses.
 
-**Bài 12.** `dependencyInsight` nên chạy trên `implementation` hay `runtimeClasspath` khi debug runtime?  
-**Đáp án:** chọn resolvable `runtimeClasspath` của đúng project.
+**Exercise 12.** Should `dependencyInsight` be run against `implementation` or `runtimeClasspath` when debugging runtime issues?  
+**Answer:** choose the resolvable `runtimeClasspath` of the right project.
 
-## 16. Checklist khi thiết kế configuration
+## 16. Checklist When Designing Configurations
 
-- [ ] Phân biệt đang nói về dependency configuration hay Gradle configuration phase.
-- [ ] Xác định role chính của configuration: declarable, resolvable hay consumable.
-- [ ] Không gọi resolve trên declaration-only configuration.
-- [ ] Dùng `api`/`implementation`/`runtimeOnly` đúng ý nghĩa với consumer.
-- [ ] Không bật cả ba role flags để giải quyết triệu chứng.
-- [ ] Nếu tạo classpath riêng, tạo declarable dependency scope và resolvable classpath đúng cách.
-- [ ] Chỉ dùng `extendsFrom` để kế thừa declarations cần thiết, không coi là sao chép toàn bộ thuộc tính.
-- [ ] Với producer custom variant, khai báo attributes/artifacts/capabilities phù hợp consumer.
-- [ ] Dùng `dependencies`/`dependencyInsight` để chẩn đoán graph và version selection.
-- [ ] Dùng `outgoingVariants` và `resolvableConfigurations` để so sánh hai đầu variant matching.
-- [ ] Không eager-resolve classpath trong configuration phase chỉ để log/debug.
-- [ ] Phân biệt outgoing variant với Maven publication; giữ credentials ngoài source.
-- [ ] Kiểm tra phiên bản Gradle Wrapper trước khi dùng APIs role-specific mới.
+- [ ] Distinguish whether you are talking about a dependency configuration or the Gradle configuration phase.
+- [ ] Identify the primary role of the configuration: declarable, resolvable, or consumable.
+- [ ] Do not call resolve on a declaration-only configuration.
+- [ ] Use `api`/`implementation`/`runtimeOnly` accurately with respect to consumers.
+- [ ] Do not enable all three role flags to mask symptoms.
+- [ ] If creating a custom classpath, create a declarable dependency scope and a resolvable classpath properly.
+- [ ] Only use `extendsFrom` to inherit needed declarations; do not treat it as copying all properties.
+- [ ] For a producer custom variant, declare attributes/artifacts/capabilities suited to consumers.
+- [ ] Use `dependencies`/`dependencyInsight` to diagnose the graph and version selection.
+- [ ] Use `outgoingVariants` and `resolvableConfigurations` to compare both ends of variant matching.
+- [ ] Do not eager-resolve classpaths during the configuration phase just for logging/debugging.
+- [ ] Distinguish outgoing variants from Maven publications; keep credentials out of source files.
+- [ ] Check the Gradle Wrapper version before using newer role-specific APIs.
 
-## 17. Tài liệu chính thức
+## 17. Official References
 
-- [Gradle — Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): các vai trò configuration, declarable/resolvable/consumable và cách khai báo.
-- [Gradle — Declaring Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies.html): dependency requests và các declaration scopes.
-- [Gradle — Dependency Resolution](https://docs.gradle.org/current/userguide/dependency_resolution.html): cách Gradle tạo graph và chọn các thành phần.
-- [Gradle — Variant-aware Resolution](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): attributes, producer variants và matching.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`/`implementation` và outgoing variants cho Java libraries.
-- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies`, `dependencyInsight` và báo cáo phù hợp.
-- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): cách phát hành software component/artifact tới Maven repository.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): tác động của build model, configuration và việc tránh resolution sớm.
+- [Gradle — Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): configuration roles, declarable/resolvable/consumable, and declaration syntax.
+- [Gradle — Declaring Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies.html): dependency requests and declaration scopes.
+- [Gradle — Dependency Resolution](https://docs.gradle.org/current/userguide/dependency_resolution.html): how Gradle constructs the graph and selects components.
+- [Gradle — Variant-aware Resolution](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): attributes, producer variants, and matching.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`/`implementation` and outgoing variants for Java libraries.
+- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies`, `dependencyInsight`, and relevant reports.
+- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): publishing software components/artifacts to a Maven repository.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): impact on the build model, configuration, and avoiding early resolution.
 
-**Tóm tắt:** ba câu hỏi xác định role là **“Tôi khai báo cần gì?” → declarable; “Tôi cần giải quyết ra thành phần/files nào?” → resolvable; “Tôi cung cấp variant/artifact gì cho project khác?” → consumable.** Hiểu ba chiều này sẽ giúp đọc dependency graph, chọn đúng `api`/`implementation` và sửa lỗi variant thay vì thử bật/tắt cờ tùy tiện.
+**Summary:** Three questions determine the role: **"What do I declare I need?" → declarable; "Which components/files do I need resolved?" → resolvable; "Which variant/artifact do I expose to other projects?" → consumable.** Understanding these three dimensions helps you read dependency graphs, choose `api`/`implementation` accurately, and fix variant errors instead of toggling flags at random.

@@ -1,241 +1,241 @@
-# IOPS, throughput, latency và giới hạn ở phía instance trên Alibaba Cloud
+# IOPS, Throughput, Latency, and Instance-Side Limits on Alibaba Cloud
 
-## 1. Bối cảnh: hiệu năng lưu trữ không chỉ là dung lượng
+## 1. Context: Storage Performance Is Not Just Capacity
 
-Trong chương **Lưu trữ khối và tệp** của module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud với ECS, VPC, OSS, cơ sở dữ liệu, container và các dịch vụ tích hợp khác. Khi chọn một ổ đĩa hoặc hệ thống tệp, câu hỏi đầu tiên thường là **cần bao nhiêu GiB/TiB?**. Tuy nhiên, một ổ có đủ dung lượng vẫn có thể làm ứng dụng chậm vì không đáp ứng được **IOPS**, **throughput** hoặc **latency**, hoặc vì **ECS instance giới hạn tốc độ I/O trước khi đĩa đạt mức tối đa**.
+In the **Block and File Storage** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud using ECS, VPC, OSS, databases, containers, and other integrated services. When selecting a disk or file system, the first question is often **how many GiB/TiB are needed?** However, a volume with plenty of capacity can still slow an application down if it cannot meet **IOPS**, **throughput**, or **latency** requirements, or because the **ECS instance throttles I/O before the disk reaches its maximum**.
 
-Một số tình huống tiêu biểu:
+Typical scenarios include:
 
-- Một cơ sở dữ liệu trên ECS có hàng nghìn thao tác đọc ngẫu nhiên nhỏ, khiến IOPS hoặc độ trễ trở thành giới hạn chính.
-- Một worker xử lý ảnh tải lên OSS và ghi file tạm cần throughput cao cho các luồng ghi/đọc tuần tự.
-- Một cụm ECS chia sẻ file qua Apsara File Storage NAS cần tính cả hiệu năng dịch vụ NAS, kết nối mạng và metadata operation.
-- Một ứng dụng Spring Boot lưu log vào cloud disk thấy latency tăng khi backup chạy cùng lúc.
-- Đội vận hành mua cloud disk với thông số rất cao nhưng chỉ đo được một phần tốc độ vì instance ECS hoặc hệ điều hành không tạo đủ tải.
+- A database on ECS performs thousands of small random reads, making IOPS or latency the primary bottleneck.
+- An image-processing worker uploading to OSS and writing temporary files needs high throughput for sequential read/write streams.
+- An ECS cluster sharing files over Apsara File Storage NAS must account for NAS service performance, network connectivity, and metadata operations.
+- A Spring Boot application writing logs to a cloud disk sees latency spike when backups run concurrently.
+- Operations purchases a high-spec cloud disk yet measures only a fraction of its speed because the ECS instance or OS does not generate sufficient load.
 
-Bài học này giúp bạn:
+This lesson helps you:
 
-1. Phân biệt chính xác **IOPS**, **throughput**, **latency**, **I/O size**, **queue depth** và **concurrency**.
-2. Giải thích vì sao hiệu năng thực tế bị chặn bởi nhiều giới hạn nối tiếp: ứng dụng, OS, instance, đĩa, mạng hoặc hệ thống file.
-3. Tính toán các quan hệ gần đúng và nhận biết khi nào không thể suy IOPS ra throughput chỉ từ một con số.
-4. Đọc thông số Alibaba Cloud **ESSD/cloud disk**, chọn mức hiệu năng dựa trên workload; nhận diện những điểm khác khi dùng **NAS**.
-5. Thiết kế benchmark **fio** an toàn, diễn giải kết quả, tìm nguyên nhân latency cao và lập kế hoạch mở rộng.
-6. Cân bằng SLO, độ tin cậy, tính khả dụng, chi phí và khả năng mở rộng mà không chọn sai tài nguyên.
+1. Accurately distinguish **IOPS**, **throughput**, **latency**, **I/O size**, **queue depth**, and **concurrency**.
+2. Explain why actual performance is constrained by multiple sequential limits: application, OS, instance, disk, network, or file system.
+3. Calculate approximate relationships and recognize when IOPS cannot be extrapolated to throughput from a single number.
+4. Read Alibaba Cloud **ESSD/cloud disk** specifications, choose performance tiers based on workload, and identify differences when using **NAS**.
+5. Design safe **fio** benchmarks, interpret results, diagnose high latency, and plan scaling.
+6. Balance SLOs, reliability, availability, cost, and scalability without misallocating resources.
 
-**Phạm vi:** Bài ưu tiên các mô hình lưu trữ khối và tệp của Alibaba Cloud sử dụng với ECS. Số liệu công bố phụ thuộc loại ESSD, size, mức hiệu năng, ECS family/size, region, AZ và cấu hình sản phẩm. Mọi ví dụ số ở đây đều là **số giả định để tính toán**, không phải bảng giá, quota hay cam kết hiệu năng chính thức. Khi triển khai phải kiểm tra tài liệu và thông số đang hiển thị trong Console/API.
+**Scope:** This lesson prioritizes Alibaba Cloud block and file storage models used with ECS. Published figures depend on ESSD type, size, performance level, ECS family/size, region, AZ, and product configuration. All numeric examples here are **hypothetical numbers for calculation practice**, not official pricing, quotas, or performance SLAs. When deploying, verify documentation and parameters shown in the Console/API.
 
-## 2. Sơ đồ đường đi của một thao tác I/O
+## 2. Diagram of an I/O Operation's Path
 
-Trước khi thay loại đĩa, cần xác định toàn bộ những chặng mà một lần đọc/ghi đi qua.
+Before swapping disk categories, trace every stage a read or write passes through.
 
 ~~~mermaid
 flowchart LR
-    APP["Ứng dụng / database / JVM"] --> FS["Filesystem hoặc DB engine"]
-    FS --> OS["Kernel page cache và I/O scheduler"]
+    APP["Application / database / JVM"] --> FS["Filesystem or DB engine"]
+    FS --> OS["Kernel page cache and I/O scheduler"]
     OS --> DEVICE["Block device / driver"]
-    DEVICE --> ECS["Giới hạn I/O của ECS instance"]
-    ECS --> DISK["Cloud disk ESSD"]
-    DISK --> STORE["Hạ tầng lưu trữ Alibaba Cloud"]
+    DEVICE --> ECS["ECS instance I/O limits"]
+    ECS --> DISK["ESSD cloud disk"]
+    DISK --> STORE["Alibaba Cloud storage infrastructure"]
 ~~~
 
-Đây là **sơ đồ logic**, không phải khẳng định thứ tự nội bộ hoặc việc mọi thao tác luôn chạm tới cloud disk. Nếu dữ liệu đã nằm trong **page cache** của hệ điều hành, thao tác đọc có thể hoàn tất mà không cần đọc từ cloud disk. Nếu ứng dụng dùng **NAS**, đường I/O khác:
+This is a **logical diagram**, not an assertion about exact internal ordering or that every operation hits the cloud disk. If data is already in the OS **page cache**, a read can complete without reading from the cloud disk. If the application uses **NAS**, the I/O path differs:
 
 ~~~mermaid
 flowchart LR
-    APP["Ứng dụng"] --> FS["Client NFS/SMB và cache"]
-    FS --> NET["ENI / giới hạn network ECS"]
+    APP["Application"] --> FS["NFS/SMB client and cache"]
+    FS --> NET["ENI / ECS network limits"]
     NET --> VPC["VPC, vSwitch, route, security"]
     VPC --> NAS["Apsara File Storage NAS"]
-    NAS --> SERVER["Dịch vụ file/metadata/storage backend"]
+    NAS --> SERVER["File/metadata/storage backend service"]
 ~~~
 
-Vì vậy, cùng một ứng dụng có thể nhanh khi đọc từ cache, chậm khi đọc cold data từ đĩa, và chậm hơn nữa khi truy cập file share qua mạng. Đọc đúng **điểm đo** là bước đầu tiên của đánh giá hiệu năng.
+Consequently, the same application can be fast when reading from cache, slower when reading cold data from disk, and slower still when accessing a network file share. Identifying the right **measurement point** is the first step in performance evaluation.
 
-## 3. IOPS: số thao tác I/O mỗi giây
+## 3. IOPS: I/O Operations per Second
 
-**IOPS (Input/Output Operations Per Second)** là số lượng thao tác đọc/ghi I/O được hoàn tất trong một giây ở một lớp đo cụ thể.
+**IOPS (Input/Output Operations Per Second)** is the number of read/write I/O operations completed in one second at a specific measurement layer.
 
-Ví dụ:
+Examples:
 
-- Một ổ xử lý 8.000 thao tác đọc kích thước 4 KiB mỗi giây → kết quả benchmark khoảng **8.000 IOPS** cho kiểu tải đó.
-- Một database phát sinh 20.000 thao tác I/O kích thước 8 KiB/giây → nhu cầu IOPS của workload cao, nhưng chưa cho biết disk type nào đủ.
-- Một tác vụ copy file kích thước lớn tạo 400 thao tác I/O 1 MiB mỗi giây → IOPS chỉ 400 nhưng lượng dữ liệu truyền rất lớn.
+- A disk handles 8,000 4 KiB read operations per second → benchmark result is around **8,000 IOPS** for that load pattern.
+- A database generates 20,000 8 KiB I/O operations/second → workload IOPS demand is high, though this alone does not tell which disk type suffices.
+- A large file copy generates 400 1 MiB I/O operations per second → IOPS is only 400, yet the data transfer volume is very large.
 
-**IOPS phải đi kèm điều kiện đo**:
+**IOPS must always be accompanied by test conditions**:
 
-| Thuộc tính | Ví dụ và tác động |
+| Attribute | Examples and Impact |
 | --- | --- |
-| Read/write mix | 100% read, 100% write hoặc 70/30 |
+| Read/write mix | 100% read, 100% write, or 70/30 |
 | I/O size | 4 KiB, 16 KiB, 64 KiB, 1 MiB |
 | Access pattern | Random, sequential, mixed |
-| Queue depth | Có bao nhiêu I/O đang chờ/chạy đồng thời |
-| Concurrency | Bao nhiêu thread/process thực hiện I/O |
-| Cache | Cached hay direct I/O |
+| Queue depth | How many I/Os are queued/in-flight concurrently |
+| Concurrency | How many threads/processes issue I/O |
+| Cache | Cached vs. direct I/O |
 | Data layout | Filesystem, raw device, filesystem metadata, database |
-| Độ dài phép đo | Spike vài giây hay chạy ổn định nhiều phút |
-| Đơn vị quan sát | IOPS ứng dụng, OS, cloud disk hay NAS |
+| Measurement duration | A few-second spike vs. multi-minute steady run |
+| Observation point | Application, OS, cloud disk, or NAS IOPS |
 
-### 3.1. IOPS ứng dụng không luôn bằng IOPS physical disk
+### 3.1. Application IOPS does not always equal physical disk IOPS
 
-Một lệnh ghi nhỏ của ứng dụng có thể được gộp thành nhiều lần ghi lớn hoặc ngược lại. Filesystem journal, copy-on-write, database write-ahead log, page cache, RAID và các cơ chế bên dưới có thể làm số thao tác physical khác số lời gọi read/write của ứng dụng.
+A small write from an application may be coalesced into larger writes or split into multiple operations. Filesystem journals, copy-on-write, database write-ahead logs, page cache, RAID, and underlying mechanisms can cause physical operations to differ from application read/write calls.
 
-Ví dụ một ứng dụng ghi 1.000 record mỗi giây không nhất thiết tạo đúng 1.000 I/O trên cloud disk. Database có thể gom nhiều record vào page rồi flush tuần tự, đồng thời ghi WAL.
+For instance, an application writing 1,000 records per second does not necessarily issue exactly 1,000 I/Os to the cloud disk. The database may batch multiple records into pages and flush sequentially while also writing WAL entries.
 
-Khi phân tích, cần phân biệt:
+When analyzing, distinguish:
 
-- **Application logical operations:** giao dịch, truy vấn, lần gọi API.
-- **OS block I/O:** thao tác kernel báo cho block device.
-- **Cloud disk IOPS:** thao tác tại lớp đĩa được dịch vụ giám sát.
-- **Backend physical I/O:** nội bộ hệ thống lưu trữ, thường không nhìn thấy trực tiếp.
+- **Application logical operations:** transactions, queries, API calls.
+- **OS block I/O:** operations reported by the kernel to the block device.
+- **Cloud disk IOPS:** operations at the disk layer monitored by the service.
+- **Backend physical I/O:** internal storage system operations, usually not directly visible.
 
-### 3.2. IOPS cao có luôn tốt?
+### 3.2. Is high IOPS always better?
 
-Không. Đối với workload tuần tự cần throughput, IOPS cao có thể không phải mục tiêu. Một hệ thống đạt 100.000 IOPS nhưng latency p99 cao vẫn có thể khiến giao dịch thanh toán chậm. Một hệ thống NAS được tối ưu truy xuất file lớn lại nên đo throughput và metadata latency hơn là lấy một số IOPS khối làm đại diện.
+No. For sequential workloads needing throughput, high IOPS may not be the goal. A system achieving 100,000 IOPS with high p99 latency can still slow down payment transactions. A NAS system optimized for large-file access should be evaluated on throughput and metadata latency rather than using a single block IOPS figure.
 
-## 4. Throughput: lượng dữ liệu truyền trong một giây
+## 4. Throughput: Data Transferred in One Second
 
-**Throughput** là lượng dữ liệu hoàn tất truyền đọc/ghi theo thời gian, thường biểu diễn bằng **MB/s, MiB/s, GB/s hoặc GiB/s**. Với storage, throughput liên quan đến lượng dữ liệu được đọc/ghi thực tế, không phải kích thước tổng ổ đĩa.
+**Throughput** is the amount of data read/written per unit of time, typically expressed in **MB/s, MiB/s, GB/s, or GiB/s**. For storage, throughput relates to the actual volume of data transferred, not the total size of the disk.
 
-Các công thức gần đúng khi kích thước I/O tương đối đồng nhất:
+Approximate formulas when I/O sizes are relatively uniform:
 
 \[
 Throughput \approx IOPS \times AverageIOSize
 \]
 
-Nếu tính size bằng **KiB** và throughput bằng **MiB/s**:
+When size is in **KiB** and throughput in **MiB/s**:
 
 \[
 Throughput_{\text{MiB/s}}\approx\frac{IOPS\times IOSize_{\text{KiB}}}{1024}
 \]
 
-Ví dụ cùng **8.000 IOPS**:
+Example at the same **8,000 IOPS**:
 
-| Kích thước mỗi I/O | Throughput xấp xỉ |
+| Size per I/O | Approximate Throughput |
 | --- | ---: |
-| 4 KiB | 31,25 MiB/s |
-| 8 KiB | 62,5 MiB/s |
+| 4 KiB | 31.25 MiB/s |
+| 8 KiB | 62.5 MiB/s |
 | 16 KiB | 125 MiB/s |
 | 64 KiB | 500 MiB/s |
-| 1 MiB | 8.000 MiB/s theo phép nhân, **không có nghĩa đĩa có thể đạt được** |
+| 1 MiB | 8,000 MiB/s by multiplication, **does not mean the disk can achieve it** |
 
-Hàng cuối cố tình minh họa tính giới hạn của công thức: nếu cloud disk, ECS, mạng hoặc phần mềm chỉ hỗ trợ **mức throughput thấp hơn**, hệ thống không thể giữ cùng 8.000 IOPS khi I/O size tăng lên 1 MiB.
+The final row deliberately illustrates the formula's boundary: if the cloud disk, ECS, network, or software only supports a **lower throughput level**, the system cannot sustain 8,000 IOPS when I/O size increases to 1 MiB.
 
-### 4.1. MB và MiB không hoàn toàn giống nhau
+### 4.1. MB and MiB are not identical
 
-- **1 MB = 1.000.000 byte**, thường dùng trong mô tả băng thông thập phân.
-- **1 MiB = 1.048.576 byte**, thường xuất hiện trong công cụ Linux.
-- **1 GB = 1.000.000.000 byte**, khác **1 GiB = 1.073.741.824 byte**.
+- **1 MB = 1,000,000 bytes**, commonly used in decimal bandwidth specs.
+- **1 MiB = 1,048,576 bytes**, commonly shown in Linux tools.
+- **1 GB = 1,000,000,000 bytes**, different from **1 GiB = 1,073,741,824 bytes**.
 
-Cần chuẩn hóa đơn vị trước khi so benchmark fio, CloudMonitor và bảng thông số sản phẩm. Chênh lệch đơn vị không giải thích mọi sai khác, nhưng có thể gây nhầm lẫn khi đang gần quota.
+Normalize units before comparing `fio` benchmarks, CloudMonitor, and product spec sheets. Unit differences do not explain every discrepancy, but they cause confusion near quota boundaries.
 
-### 4.2. Sequential throughput và random I/O
+### 4.2. Sequential throughput vs. random I/O
 
-**Sequential read/write** đọc/ghi các vùng dữ liệu liên tiếp, thường hiệu quả cho copy, backup, scan, xử lý media. **Random read/write** truy cập các vùng phân tán, thường gặp ở database/index và một số workload nhiều file nhỏ.
+**Sequential read/write** accesses contiguous regions of data, typically efficient for copies, backups, scans, and media processing. **Random read/write** accesses scattered locations, common in databases/indexes and many small-file workloads.
 
-Hai workload có cùng lượng GB/ngày không nhất thiết cần cùng loại đĩa:
+Two workloads transferring the same GB/day do not necessarily need the same disk type:
 
-- Copy một file 100 GiB ưu tiên throughput và tốc độ truyền liên tục.
-- Database đọc ngẫu nhiên hàng triệu page 4 KiB ưu tiên IOPS và latency.
-- Một pipeline ML đọc nhiều file nhỏ cần cả khả năng xử lý metadata và read-ahead/cache.
+- Copying a 100 GiB file prioritizes throughput and sustained transfer rate.
+- A database randomly reading millions of 4 KiB pages prioritizes IOPS and latency.
+- An ML pipeline reading many small files needs both metadata handling and read-ahead/caching.
 
-### 4.3. Không nhầm storage throughput với network throughput
+### 4.3. Do not confuse storage throughput with network throughput
 
-Khi copy file từ ECS sang OSS hoặc NAS, kết quả có thể bị giới hạn bởi **network bandwidth** hoặc cơ chế protocol/SDK. Cloud disk 1 GiB/s trên giấy không bảo đảm upload OSS đạt 1 GiB/s. Phải kiểm tra cả ENI/network limit, số kết nối, TLS, packet loss, congestion và giới hạn của dịch vụ đích.
+When copying files from ECS to OSS or NAS, results can be bounded by **network bandwidth** or protocol/SDK behavior. A 1 GiB/s cloud disk on paper does not guarantee 1 GiB/s uploads to OSS. Check ENI/network limits, connection counts, TLS, packet loss, congestion, and destination service limits.
 
-## 5. Latency: thời gian hoàn thành một yêu cầu I/O
+## 5. Latency: Time to Complete an I/O Request
 
-**Latency** là thời gian từ lúc một yêu cầu I/O được gửi tại điểm đo tới lúc nhận kết quả. Thường biểu diễn theo **millisecond (ms)** hoặc **microsecond (µs)**.
+**Latency** is the elapsed time from when an I/O request is submitted at the measurement point until its result is received, typically expressed in **milliseconds (ms)** or **microseconds (µs)**.
 
-- **Average latency:** trung bình, hữu ích nhưng có thể che khuất các đợt chậm.
-- **p50:** trung vị; 50% request có latency không vượt giá trị này.
-- **p95/p99:** độ trễ ở các phân vị cao, quan trọng với API nhạy thời gian.
-- **Read/write latency:** thường khác nhau; fsync và ghi bền vững có thể đắt hơn ghi vào cache.
+- **Average latency:** mean value, useful yet can hide slow outliers.
+- **p50:** median; 50% of requests have latency at or below this value.
+- **p95/p99:** high-percentile latency, critical for latency-sensitive APIs.
+- **Read/write latency:** often differs; `fsync` and durable writes can cost more than cached writes.
 
-Ví dụ:
+Example:
 
-| Metric benchmark | Giá trị minh họa |
+| Benchmark Metric | Illustrative Value |
 | --- | ---: |
-| Read latency p50 | 0,8 ms |
-| Read latency p95 | 2,3 ms |
-| Read latency p99 | 12,0 ms |
-| Average latency | 1,4 ms |
+| Read latency p50 | 0.8 ms |
+| Read latency p95 | 2.3 ms |
+| Read latency p99 | 12.0 ms |
+| Average latency | 1.4 ms |
 
-Dù average 1,4 ms trông ổn, một chuỗi truy cập phụ thuộc tuần tự 20 lần I/O mà gặp tail latency vẫn có thể khiến request API chậm rõ rệt.
+Even though a 1.4 ms average looks healthy, a sequential chain of 20 dependent I/Os encountering tail latency can noticeably slow down an API request.
 
-### 5.1. Tổng latency ở ứng dụng gồm nhiều phần
+### 5.1. Total application latency consists of many components
 
-Một request database có thể mất thời gian:
+A database request may spend time across:
 
 \[
 T_{\text{app}}=T_{\text{queue}}+T_{\text{CPU}}+T_{\text{network}}+T_{\text{storage}}+T_{\text{locks}}+\dots
 \]
 
-Vì vậy **query latency cao không đồng nghĩa disk latency cao**. Query có thể bị lock wait, GC, network timeout, lỗi index hoặc overload của database connection pool.
+Therefore, **high query latency does not automatically mean high disk latency**. A query may suffer from lock waits, GC, network timeouts, missing indexes, or database connection pool saturation.
 
-### 5.2. Độ trễ tăng mạnh khi hàng đợi bão hòa
+### 5.2. Latency spikes sharply when queues saturate
 
-Khi lượng request I/O tiến gần năng lực xử lý tối đa, hàng đợi dài lên và tail latency có thể tăng mạnh, kể cả khi throughput tăng rất ít. Điều này giải thích vì sao một cloud disk có throughput cao chưa chắc xử lý giao dịch ngẫu nhiên ổn định ở p99.
+As I/O request rates approach maximum processing capacity, queues grow and tail latency can surge even while throughput barely increases. This explains why a high-throughput cloud disk may still struggle to keep p99 steady under random transactions.
 
-Sơ đồ đơn giản:
+Simple diagram:
 
 ~~~mermaid
 flowchart LR
-    A["I/O requests"] --> Q["Hàng đợi"]
+    A["I/O requests"] --> Q["Queue"]
     Q --> S["Disk / instance capacity"]
     S --> DONE["Completed I/O"]
-    Q -. "Khi tốc độ đến vượt tốc độ xử lý" .-> LAT["Queue time và p99 tăng"]
+    Q -. "When arrival rate exceeds service rate" .-> LAT["Queue time and p99 increase"]
 ~~~
 
-### 5.3. Queue depth và định luật Little
+### 5.3. Queue depth and Little's Law
 
-**Queue depth (QD)** là số thao tác I/O đồng thời đang chờ hoặc đang xử lý tại điểm đo. Nó có quan hệ gần đúng với IOPS hoàn tất và latency:
+**Queue depth (QD)** is the number of concurrent I/O operations waiting or in progress at the measurement point. It relates approximately to completed IOPS and latency:
 
 \[
 L=\lambda W
 \]
 
-Trong đó:
+Where:
 
-- **L**: số I/O trung bình đang ở trong hệ thống/hàng đợi theo phạm vi đo.
-- **\(\lambda\)**: throughput theo số **I/O hoàn tất/giây**.
-- **W**: thời gian trung bình một I/O ở trong phạm vi đang đo, đơn vị giây.
+- **L**: average number of I/Os in the system/queue within the measurement scope.
+- **\(\lambda\)**: throughput in **completed I/Os per second**.
+- **W**: average time an I/O spends within the measured scope, in seconds.
 
-Ví dụ, nếu hoàn tất **10.000 IOPS**, average latency **2 ms = 0,002 s**, số request đồng thời bình quân tương ứng:
-
-\[
-L\approx10.000\times0,002=20
-\]
-
-Đây là **mối quan hệ đo lường**, không phải lời khuyên cố định cấu hình QD=20. QD trong fio, số job, khả năng song song, cache và độ dài phép đo đều ảnh hưởng kết quả. QD quá thấp có thể không khai thác hết throughput; QD quá cao có thể khiến latency p99 xấu dù IOPS không tăng.
-
-## 6. Ba chỉ số liên hệ với nhau thế nào?
-
-**Không thể tối ưu IOPS, throughput và latency bằng một nút duy nhất.** Cần hiểu workload và giới hạn tương ứng.
-
-Giả sử một tài nguyên có:
-
-- Trần IOPS theo điều kiện: 20.000 IOPS.
-- Trần throughput: 250 MiB/s.
-- Một giới hạn khác từ ECS hoặc ứng dụng chưa được tính đến.
-
-Với I/O 4 KiB:
+For example, if completing **10,000 IOPS** with an average latency of **2 ms = 0.002 s**, the average number of concurrent requests is:
 
 \[
-20.000 \times 4/1024 \approx78,125\ \text{MiB/s}
+L\approx10,000\times0.002=20
 \]
 
-Đây là mức theo trần IOPS với I/O nhỏ; throughput 250 MiB/s chưa bị chạm.
+This is a **measurement relationship**, not advice to hardcode `QD=20`. `fio` QD, job count, parallelism, caching, and measurement duration all influence results. A QD that is too low may underutilize throughput; a QD that is too high can degrade p99 latency without increasing IOPS.
 
-Với I/O 64 KiB:
+## 6. How Do the Three Metrics Relate?
+
+**You cannot optimize IOPS, throughput, and latency with a single knob.** You must understand the workload and its corresponding limits.
+
+Suppose a resource has:
+
+- Conditional IOPS ceiling: 20,000 IOPS.
+- Throughput ceiling: 250 MiB/s.
+- Other ECS or application limits not yet factored in.
+
+With 4 KiB I/O:
 
 \[
-250\times1024/64=4.000\ \text{IOPS}
+20,000 \times 4/1024 \approx78.125\ \text{MiB/s}
 \]
 
-Ở 64 KiB, mức 250 MiB/s tương ứng khoảng 4.000 IOPS. Nếu trần throughput có hiệu lực, không thể đồng thời duy trì 20.000 IOPS × 64 KiB.
+This is IOPS-ceiling-bound for small I/Os; the 250 MiB/s throughput ceiling is not reached.
 
-### 6.1. Mô hình giới hạn đơn giản
+With 64 KiB I/O:
 
-Với một loại I/O tương đối đồng nhất:
+\[
+250\times1024/64=4,000\ \text{IOPS}
+\]
+
+At 64 KiB, 250 MiB/s corresponds to about 4,000 IOPS. If the throughput cap applies, you cannot simultaneously sustain 20,000 IOPS × 64 KiB.
+
+### 6.1. Simple upper-bound model
+
+For a relatively uniform I/O type:
 
 \[
 IOPS_{\text{effective}}\le
@@ -243,286 +243,286 @@ IOPS_{\text{effective}}\le
 IOPS_{\text{instance}},\frac{BW_{\text{instance}}}{IOSize},IOPS_{\text{workload}}\right)
 \]
 
-Biểu thức giả định các tham số đang dùng **cùng đơn vị**, cùng kiểu tải và khoảng thời gian đo. Đây là mô hình **giới hạn trên**, không phải công thức đảm bảo IOPS: latency, queue depth, CPU, cache, filesystem, network và từng tính năng dịch vụ có thể khiến hiệu năng thực thấp hơn.
+This expression assumes parameters share the **same units**, load pattern, and measurement window. It is an **upper-bound model**, not a guaranteed IOPS formula: latency, queue depth, CPU, cache, filesystem, network, and specific service features can make actual performance lower.
 
-Nói cách khác, **mua cloud disk nhanh hơn chỉ có ích nếu phần khác của đường I/O đủ năng lực và workload có thể sử dụng**.
+In other words, **buying a faster cloud disk only helps if the rest of the I/O path has enough capacity and the workload can utilize it**.
 
-## 7. Alibaba Cloud block storage: các loại cloud disk và hiệu năng
+## 7. Alibaba Cloud Block Storage: Cloud Disk Types and Performance
 
-Cloud disk là lưu trữ khối gắn vào ECS, được hệ điều hành nhận dưới dạng block device. Alibaba Cloud cung cấp nhiều thế hệ và loại disk, gồm các họ **ESSD** và các biến thể tối ưu chi phí hoặc cơ chế tự điều chỉnh; loại được hỗ trợ phụ thuộc region, AZ, instance family và điều kiện dịch vụ.
+Cloud disks are block storage attached to ECS and recognized by the OS as block devices. Alibaba Cloud offers multiple generations and categories, including the **ESSD** family and cost-optimized or auto-scaling performance variants; supported types depend on region, AZ, instance family, and service conditions.
 
-Các khái niệm thường gặp:
+Common concepts:
 
-| Thuộc tính | Ý nghĩa khi chọn cloud disk |
+| Attribute | Meaning When Selecting a Cloud Disk |
 | --- | --- |
-| **Capacity (GiB)** | Dung lượng logic của disk |
-| **Disk category** | Loại cloud disk, ví dụ ESSD hoặc biến thể |
-| **Performance level (PL)** | Mức hiệu năng của các loại ESSD hỗ trợ PL |
-| **Baseline IOPS** | Năng lực thao tác cơ sở theo loại/size/PL |
-| **Baseline throughput** | Tốc độ truyền cơ sở theo loại/size/PL |
-| **Provisioned performance** | Phần năng lực cấu hình thêm khi disk type hỗ trợ |
-| **Burst performance** | Khả năng vượt baseline trong điều kiện/thời gian được phép |
-| **Instance-level limitation** | Trần theo ECS áp dụng ngoài trần riêng của disk |
-| **IOPS/throughput metrics** | Hiệu năng thực tế đang dùng, cần so với công bố |
-| **Encryption / snapshots** | Kiểm soát an toàn và phục hồi dữ liệu |
+| **Capacity (GiB)** | Logical capacity of the disk |
+| **Disk category** | Cloud disk type, e.g., ESSD or variant |
+| **Performance level (PL)** | Performance tier for PL-enabled ESSD categories |
+| **Baseline IOPS** | Base operational capability by type/size/PL |
+| **Baseline throughput** | Base transfer rate by type/size/PL |
+| **Provisioned performance** | Additional configurable capacity when supported by the disk type |
+| **Burst performance** | Ability to exceed baseline under allowed conditions/durations |
+| **Instance-level limitation** | ECS-level ceiling applied in addition to the disk's own ceiling |
+| **IOPS/throughput metrics** | Observed live performance, to compare against specifications |
+| **Encryption / snapshots** | Data security and recovery controls |
 
-**Không mặc định mọi loại disk đều có cùng công thức tính IOPS hoặc cách mua PL.** Một số ESSD có thông số hiệu năng phụ thuộc dung lượng và PL; những biến thể AutoPL/Entry có cách tính baseline, provisioning, burst và giá khác nhau.
+**Do not assume every disk type shares the same IOPS formula or PL purchasing model.** Some ESSDs derive performance from capacity and PL; AutoPL/Entry variants differ in baseline calculation, provisioning, bursting, and pricing.
 
-### 7.1. ESSD và performance level
+### 7.1. ESSD and performance levels
 
-Với những loại **Enhanced SSD (ESSD)** sử dụng **Performance Level (PL)**, các mức như **PL0, PL1, PL2, PL3** biểu thị các nhóm hiệu năng khác nhau. Giới hạn IOPS/throughput có thể được xác định theo:
+For **Enhanced SSD (ESSD)** disks using **Performance Levels (PL)**, levels such as **PL0, PL1, PL2, PL3** denote distinct performance tiers. IOPS/throughput limits may be determined by:
 
-- Dung lượng disk.
+- Disk capacity.
 - Performance level.
-- Công thức giới hạn hoặc bảng thông số của loại disk.
-- Khả năng tương thích với instance type.
-- Các quy định sản phẩm tại region và thời điểm mua.
+- Formula limits or spec tables for the disk type.
+- Compatibility with the instance type.
+- Product rules at the region and time of purchase.
 
-Một disk PL cao **không tự bảo đảm** benchmark sẽ chạm hiệu năng quảng bá nếu workload không đủ QD, dùng sai I/O pattern hoặc instance ECS có trần thấp hơn.
+A high-PL disk **does not guarantee** benchmarks will reach advertised specs if the workload lacks sufficient QD, uses an unfavorable I/O pattern, or the ECS instance has a lower ceiling.
 
-### 7.2. ESSD AutoPL và hiệu năng tự động/đặt trước
+### 7.2. ESSD AutoPL and automatic/provisioned performance
 
-**ESSD AutoPL** là lựa chọn liên quan đến việc linh hoạt sử dụng hiệu năng theo cơ chế baseline, provisioned performance và burst được sản phẩm hỗ trợ. Khi đánh giá cần hiểu:
+**ESSD AutoPL** allows flexible performance utilization through baseline, provisioned performance, and burst mechanisms supported by the product. When evaluating, understand:
 
-- Baseline performance của disk theo size/loại.
-- Quyền cấu hình **provisioned IOPS** hoặc mức năng lực thêm theo chính sách sản phẩm.
-- Điều kiện dùng **burst** và chi phí liên quan.
-- Hiệu năng quan sát được là burst ngắn hay bền vững.
-- Khả năng ECS instance đáp ứng mức provisioned của disk.
+- The disk's baseline performance by size/category.
+- Ability to configure **provisioned IOPS** or extra performance per product policy.
+- Conditions for using **burst** and associated costs.
+- Whether observed performance is a brief burst or sustained.
+- Whether the ECS instance can meet the disk's provisioned level.
 
-Không được hiểu “AutoPL” đồng nghĩa hiệu năng không giới hạn hoặc luôn không tính phí burst. Kiểm tra bảng giá, hạn mức provisioned/burst và trạng thái thực tế trên Console.
+Never interpret "AutoPL" as unlimited performance or always-free bursting. Check current pricing, provisioned/burst quotas, and live status in the Console.
 
-### 7.3. Dung lượng và hiệu năng có thể liên hệ
+### 7.3. Capacity and performance can be linked
 
-Một số loại cloud disk dùng công thức trong đó IOPS/throughput tăng theo dung lượng, đến một giới hạn trần. Vì vậy tăng dung lượng **có thể** tăng baseline performance ở loại disk đó, nhưng không phải mọi loại disk và mọi PL đều hành xử giống nhau.
+Some cloud disk types use a formula where IOPS/throughput increases with capacity up to a ceiling. Thus increasing capacity **can** raise baseline performance on those disk types, though not all disk types and PLs behave identically.
 
-**Ví dụ giả định minh họa công thức**, không phải công thức chính thức ESSD:
-
-~~~text
-Giả sử một disk type có:
-  baseline IOPS = min(2.000 + 20 × capacity_GiB, 12.000)
-
-Khi capacity = 100 GiB:
-  min(2.000 + 20 × 100, 12.000) = 4.000 IOPS
-
-Khi capacity = 600 GiB:
-  min(2.000 + 20 × 600, 12.000) = 12.000 IOPS
-~~~
-
-Khi thiết kế thực tế, **phải thay toàn bộ công thức trên** bằng tài liệu/Console của disk type định mua. Không nên tăng capacity chỉ để đổi lấy IOPS khi dịch vụ có khả năng provision IOPS trực tiếp phù hợp hơn, hoặc khi instance ECS mới là giới hạn.
-
-## 8. Giới hạn ở phía ECS instance là gì?
-
-Đây là trọng tâm của bài học. ECS instance có các chỉ tiêu về **cloud disk I/O** và **network throughput**, ngoài thông số của riêng đĩa. Những chỉ tiêu này phụ thuộc **instance family, instance size và tính năng**.
-
-Ví dụ tổng quát:
+**Hypothetical example illustrating a formula**—not an official ESSD formula:
 
 ~~~text
-Cloud disk A: tối đa giả định 50.000 IOPS
-Cloud disk B: tối đa giả định 50.000 IOPS
+Suppose a disk type has:
+  baseline IOPS = min(2,000 + 20 × capacity_GiB, 12,000)
 
-ECS instance: khả năng cloud disk I/O tổng giả định 60.000 IOPS
+When capacity = 100 GiB:
+  min(2,000 + 20 × 100, 12,000) = 4,000 IOPS
 
-Tổng lý thuyết theo hai disk: 100.000 IOPS
-Mức chịu được theo ECS: tối đa khoảng 60.000 IOPS
-Trước khi xét workload, queue depth, CPU và những giới hạn khác
+When capacity = 600 GiB:
+  min(2,000 + 20 × 600, 12,000) = 12,000 IOPS
 ~~~
 
-Con số chỉ để học cách suy luận. Dù từng disk quảng bá 50.000 IOPS, việc gắn hai disk không có nghĩa cộng được 100.000 IOPS nếu ECS chỉ cấp 60.000 IOPS cho đường I/O liên quan.
+In real design, **replace the entire formula above** with documentation/Console figures for the specific disk type being purchased. Do not inflate capacity solely for IOPS when direct IOPS provisioning is more suitable, or when the ECS instance itself is the bottleneck.
 
-### 8.1. Trần riêng của disk và trần tổng của instance
+## 8. What Are ECS Instance-Side Limits?
 
-Cần phân biệt:
+This is the core focus of the lesson. An ECS instance has limits for **cloud disk I/O** and **network throughput**, independent of the disk's own specs. These limits depend on the **instance family, instance size, and features**.
 
-1. **Per-disk IOPS limit:** một disk riêng tối đa bao nhiêu thao tác mỗi giây.
-2. **Per-disk throughput limit:** một disk riêng tối đa bao nhiêu dữ liệu mỗi giây.
-3. **Instance disk IOPS limit:** các disk gắn vào ECS cạnh tranh năng lực I/O theo thông số ECS.
-4. **Instance storage bandwidth/throughput limit:** tốc độ truyền tổng được ECS hỗ trợ cho cloud disk.
-5. **Per-volume/per-device queue, driver và OS bottleneck:** giới hạn phía khách hàng.
-6. **Burst vs baseline:** trần ngắn hạn có thể khác khả năng duy trì.
+General example:
 
-Một hệ thống có thể đồng thời chạm hai giới hạn: disk đạt trần IOPS và ECS đạt trần throughput. Phải dựa trên **kết quả benchmark và các metric đo cùng thời điểm**.
+~~~text
+Cloud disk A: hypothetical max 50,000 IOPS
+Cloud disk B: hypothetical max 50,000 IOPS
 
-### 8.2. Mô hình nút cổ chai
+ECS instance: hypothetical aggregate cloud disk I/O capability 60,000 IOPS
+
+Theoretical sum across two disks: 100,000 IOPS
+Sustainable by ECS: max around 60,000 IOPS
+Before considering workload, queue depth, CPU, and other limits
+~~~
+
+Numbers are solely for learning how to reason. Even if each disk advertises 50,000 IOPS, attaching two disks does not yield 100,000 IOPS if the ECS instance only allocates 60,000 IOPS to the storage I/O path.
+
+### 8.1. Per-disk ceilings vs. instance aggregate ceilings
+
+Distinguish between:
+
+1. **Per-disk IOPS limit:** max operations per second for a single disk.
+2. **Per-disk throughput limit:** max data per second for a single disk.
+3. **Instance disk IOPS limit:** disks attached to the ECS compete for I/O capacity per ECS specs.
+4. **Instance storage bandwidth/throughput limit:** total transfer rate supported by the ECS for cloud disks.
+5. **Per-volume/per-device queues, drivers, and OS bottlenecks:** guest-side limits.
+6. **Burst vs. baseline:** short-term ceilings can differ from sustained capacity.
+
+A system can hit two limits simultaneously: a disk hitting its IOPS cap and ECS hitting its throughput cap. Base conclusions on **benchmark results and metrics collected over the same timeframe**.
+
+### 8.2. Bottleneck model
 
 ~~~mermaid
 flowchart TD
-    APP["Workload và cấu hình fio / ứng dụng"] --> OS["OS, filesystem, block queue"]
-    OS --> INST{"Instance-level limits\nIOPS và storage bandwidth"}
-    INST --> VOL{"Disk limits\nIOPS và throughput"}
-    VOL --> RESULT["Hiệu năng quan sát được"]
-    INST -. "Nếu thấp hơn" .-> CAP1["ECS chặn trước"]
-    VOL -. "Nếu thấp hơn" .-> CAP2["Disk chặn trước"]
+    APP["Workload and fio / app config"] --> OS["OS, filesystem, block queue"]
+    OS --> INST{"Instance-level limits\nIOPS and storage bandwidth"}
+    INST --> VOL{"Disk limits\nIOPS and throughput"}
+    VOL --> RESULT["Observed performance"]
+    INST -. "If lower" .-> CAP1["ECS caps first"]
+    VOL -. "If lower" .-> CAP2["Disk caps first"]
 ~~~
 
-Một benchmark dưới thông số quảng bá không tự chứng minh disk có lỗi. Nếu thiếu dữ liệu ở điểm đo instance, cần đọc chi tiết hiệu năng ECS và kiểm tra điều kiện workload/queue depth.
+A benchmark scoring below advertised specs does not prove a disk is faulty. If instance-level data is missing, check ECS performance details and inspect workload/queue-depth settings.
 
-### 8.3. Kích thước instance có thể làm đổi trần I/O
+### 8.3. Instance size can change the I/O ceiling
 
-Trong cùng một family, **ecs.g*.large** và **ecs.g*.8xlarge** có thể có mức cloud disk IOPS và bandwidth khác nhau. Càng nhiều vCPU/RAM không phải lúc nào cũng tỷ lệ chính xác với I/O, nhưng size có thể ảnh hưởng network, số ENI, queue và storage I/O.
+Within the same family, **ecs.g\*.large** and **ecs.g\*.8xlarge** can have different cloud disk IOPS and bandwidth limits. More vCPU/RAM does not always scale I/O proportionally, yet instance size can affect networking, ENI count, queues, and storage I/O.
 
-Do đó khi chọn size, cần đối chiếu cả:
+When sizing instances, cross-check all of:
 
-- vCPU, RAM và architecture.
-- **Cloud disk IOPS baseline/burst và storage bandwidth.**
+- vCPU, RAM, and architecture.
+- **Cloud disk baseline/burst IOPS and storage bandwidth.**
 - Network bandwidth/PPS.
-- Số disk/ENI/địa chỉ IP có thể gắn.
-- Loại ESSD và những tính năng nâng cao ECS hỗ trợ.
-- Khả năng cung cấp type ở region/AZ.
+- Attachable disk/ENI/IP address counts.
+- Supported ESSD categories and advanced ECS features.
+- Type availability in the target region/AZ.
 
-Nếu ứng dụng chạm trần disk throughput nhưng CPU chỉ 15%, tăng instance có thể là một hướng **nếu trần instance đang nhỏ hơn disk**. Nếu disk đã là giới hạn, tăng vCPU/RAM không tự làm disk nhanh hơn.
+If an application hits the disk throughput ceiling at only 15% CPU, scaling up the instance can help **if the instance ceiling is currently lower than the disk ceiling**. If the disk is already the bottleneck, adding vCPU/RAM will not automatically make the disk faster.
 
-### 8.4. Một số ECS chia sẻ/nghiêng ngân sách network và storage
+### 8.4. Some ECS instances share/tilt network and storage budgets
 
-Một số instance family/size mới có tùy chọn điều chỉnh **network và storage bandwidth**, cho phép ưu tiên năng lực mạng hoặc cloud disk trong một ngân sách tài nguyên có giới hạn. Khả năng này phụ thuộc family/type; không được giả định mọi ECS đều có tùy chọn.
+Certain newer instance families/sizes include an option to adjust **network and storage bandwidth**, prioritizing network capacity or cloud disk capacity within a bounded resource budget. This depends on family/type; never assume every ECS instance offers it.
 
-Với ứng dụng vừa đọc file từ ESSD vừa upload OSS hoặc gửi dữ liệu qua VPC, cần đánh giá **đánh đổi** giữa bandwidth storage và network. Nếu tối ưu storage khiến network bottleneck, kết quả end-to-end có thể tệ hơn.
+For applications simultaneously reading files from ESSD and uploading to OSS or sending traffic across a VPC, evaluate the **trade-off** between storage and network bandwidth. Optimizing storage at the expense of starving the network can worsen end-to-end performance.
 
-### 8.5. Khi gắn nhiều cloud disk có tăng tốc không?
+### 8.5. Does attaching multiple cloud disks increase speed?
 
-Có thể tăng tổng throughput/IOPS nếu ứng dụng phân phối I/O trên nhiều disk và instance còn headroom. Nhưng cần cân nhắc:
+Total throughput/IOPS can increase if the application distributes I/O across multiple disks and the instance still has headroom. Consider:
 
-- Chạy nhiều volume độc lập hay ghép RAID/LVM trên Linux?
-- Workload có thể tách data, WAL, temp và logs để giảm tranh chấp không?
-- ECS đang chạm trần tổng I/O chưa?
-- RAID0 không tăng độ tin cậy; lỗi một thành phần có thể làm mất toàn bộ tập dữ liệu.
-- Backup/snapshot và consistency group/khôi phục được thiết kế thế nào?
+- Running independent volumes vs. striping with RAID/LVM on Linux.
+- Whether the workload can separate data, WAL, temp, and logs to reduce contention.
+- Whether the ECS instance has already hit its aggregate I/O ceiling.
+- RAID0 does not increase reliability; failure of one member can destroy the entire dataset.
+- How backups/snapshots and consistency groups/recovery are designed.
 
-**Nhiều disk không phải giải pháp mặc định cho mọi I/O bottleneck.** Trước tiên hãy biết limit của từng volume và instance.
+**Multiple disks are not the default answer to every I/O bottleneck.** First establish per-volume and per-instance limits.
 
-## 9. NAS/file storage: IOPS không phải toàn bộ câu chuyện
+## 9. NAS/File Storage: IOPS Is Not the Whole Story
 
-**Apsara File Storage NAS** cung cấp hệ thống tệp được chia sẻ qua mạng, thường dùng với NFS và một số giao thức/khả năng khác theo loại dịch vụ. Các ECS ở nhiều vSwitch/AZ có thể truy cập NAS theo điều kiện mạng, mount target và thiết kế dịch vụ được hỗ trợ.
+**Apsara File Storage NAS** provides network-shared file systems, typically over NFS and other protocols/features depending on product type. ECS instances across multiple vSwitches/AZs can access NAS under supported network, mount target, and service designs.
 
-Khác cloud disk, NAS có các lớp:
+Unlike cloud disks, NAS involves additional layers:
 
-- NFS/SMB client và network stack của OS.
-- Mount target, VPC route, Security Group/ACL.
-- Network bandwidth và latency phía ECS.
-- Năng lực dịch vụ NAS và cơ chế phân phối file/metadata.
-- Concurrent clients, số request tới mỗi file/directory, file locking.
-- Cache, read-ahead, writeback, attribute cache và consistency semantics.
+- OS NFS/SMB client and network stack.
+- Mount target, VPC routes, Security Groups/ACLs.
+- ECS-side network bandwidth and latency.
+- NAS service capacity and file/metadata distribution mechanisms.
+- Concurrent clients, requests per file/directory, file locking.
+- Caching, read-ahead, writeback, attribute caching, and consistency semantics.
 
-### 9.1. Thông số nên đo cho NAS
+### 9.1. Metrics to measure for NAS
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Read/write throughput | MiB/s đọc/ghi ứng dụng nhận được |
-| File operation latency | Thời gian của open/read/write/close hoặc fsync, theo kiểu workload |
+| Read/write throughput | MiB/s read/written as observed by the application |
+| File operation latency | Duration of open/read/write/close or fsync by workload |
 | Metadata operations | create, stat, lookup, rename, delete, directory listing |
-| Concurrent clients/requests | Bao nhiêu ECS/process đang truy cập |
-| NFS retransmissions/timeouts | Có lỗi network hoặc dịch vụ gây chờ không |
-| Client network throughput | ECS ENI có là giới hạn không |
-| Cache hit/miss | Client có đang đo cache thay vì truy xuất NAS không |
-| Capacity/quota/file count | Giới hạn dung lượng, số file, mount target và loại NAS |
+| Concurrent clients/requests | How many ECS instances/processes access NAS simultaneously |
+| NFS retransmissions/timeouts | Whether network or service issues cause stalls |
+| Client network throughput | Whether the ECS ENI is the bottleneck |
+| Cache hit/miss | Whether the client is measuring cache instead of NAS |
+| Capacity/quota/file count | Limits on capacity, file counts, mount targets, and NAS type |
 
-Một hệ thống xử lý một triệu file rất nhỏ có thể nghẽn **metadata** dù tổng GiB đọc/ghi thấp. Một hệ thống media đọc vài file lớn thường phụ thuộc throughput; một hệ thống dùng lock chung có thể phụ thuộc latency và concurrency.
+A system processing one million tiny files can bottleneck on **metadata** even with low total GiB read/written. A media system reading a few huge files typically depends on throughput; a system relying on shared locks may depend on latency and concurrency.
 
-### 9.2. Cloud disk và NAS khác về điểm gắn
+### 9.2. How cloud disks and NAS differ at the attachment layer
 
-| Thuộc tính | Cloud disk (ESSD) | NAS |
+| Attribute | Cloud disk (ESSD) | NAS |
 | --- | --- | --- |
-| Mô hình | Block device gắn vào instance theo khả năng | Shared filesystem qua mạng |
-| Filesystem | Được OS tạo trên block device | Được dịch vụ NAS cung cấp |
-| Chia sẻ đa máy | Phụ thuộc khả năng attach, filesystem cluster và điều kiện sản phẩm; không mặc định mount RW đồng thời | Mục đích chính là chia sẻ file nhiều client |
-| Giới hạn hiệu năng | Disk + ECS instance I/O + OS | NAS service + client network + NFS/SMB + OS |
-| Trường hợp điển hình | OS disk, database disk, temp/data một máy | Dữ liệu file dùng chung, nội dung phục vụ đa ECS |
-| Consistency/locking | Theo filesystem và mô hình đĩa | Theo giao thức và cấu hình client/server |
-| Rủi ro | Mất dữ liệu nếu thao tác nhầm volume/partition; snapshot không phải backup tự động | Lỗi route/mount/lock/retransmit hoặc truy cập sai quyền |
+| Model | Block device attached to an instance per capability | Shared filesystem over network |
+| Filesystem | Created by the OS on the block device | Provided by the NAS service |
+| Multi-machine sharing | Depends on attach support, cluster filesystem, and product rules; not concurrent RW by default | Primarily designed for multi-client file sharing |
+| Performance limits | Disk + ECS instance I/O + OS | NAS service + client network + NFS/SMB + OS |
+| Typical use cases | OS disk, database disk, single-machine temp/data | Shared file data, content served across multiple ECS |
+| Consistency/locking | Per filesystem and disk model | Per protocol and client/server configuration |
+| Risks | Data loss from touching wrong volume/partition; snapshots are not automatic backups | Route/mount/lock/retransmit errors or misconfigured permissions |
 
-Đừng mặc định có thể mount cùng một cloud disk read-write trên nhiều ECS bằng filesystem thông thường. Việc multi-attach, cluster filesystem và tính nhất quán cần hỗ trợ chuyên biệt và thiết kế riêng.
+Never assume you can mount the same cloud disk read-write across multiple ECS instances using an ordinary filesystem. Multi-attach, cluster filesystems, and coherence require specialized support and dedicated design.
 
-### 9.3. OSS không phải ổ POSIX thông thường
+### 9.3. OSS is not a regular POSIX drive
 
-**Object Storage Service (OSS)** lưu object qua API và quyền bucket/object. Nó không phải network filesystem POSIX hay cloud disk để thay tương đương trong mọi workload. Dùng OSS cho ảnh, backup, static content, data lake hoặc artifact khi mô hình object phù hợp.
+**Object Storage Service (OSS)** stores objects via APIs with bucket/object permissions. It is not a POSIX network filesystem or drop-in replacement for cloud disks across every workload. Use OSS for images, backups, static content, data lakes, or artifacts where the object model fits.
 
-Một lớp FUSE/gateway có thể trình bày OSS như thư mục, nhưng semantics của rename, append, locking, listing, consistency và hiệu năng thao tác file nhỏ có thể khác filesystem thực. Database cần đồng bộ fsync/locking không nên tự đặt trực tiếp lên một mount giả POSIX từ OSS mà chưa có kiến trúc chính thức hỗ trợ.
+A FUSE/gateway layer can present OSS as a directory, yet semantics around rename, append, locking, listing, consistency, and small-file performance differ from real filesystems. Databases requiring synchronous `fsync`/locking should not be placed directly onto a pseudo-POSIX OSS mount without an officially supported architecture.
 
-## 10. Năm kịch bản benchmark và cách diễn giải
+## 10. Five Benchmark Scenarios and How to Interpret Them
 
-Giả sử có một ECS gắn disk và một NAS mount. Thay vì hỏi “đĩa đạt bao nhiêu IOPS?”, đặt các câu hỏi theo ứng dụng:
+Suppose an ECS instance has an attached disk and a NAS mount. Instead of asking "how many IOPS does the disk get?", ask application-aligned questions:
 
-| Bài thử | Pattern | Chỉ số chính | Tại sao |
+| Test | Pattern | Key Metrics | Why |
 | --- | --- | --- | --- |
-| Random read nhỏ | 4 KiB, random, nhiều job/QD | Read IOPS, p95/p99 latency | DB index/OLTP-like |
-| Random write nhỏ | 4–16 KiB, random, direct I/O | Write IOPS, p99 latency | WAL/temp hoặc ứng dụng random write |
-| Sequential read/write | 1 MiB, tuần tự | Throughput MiB/s, latency | Backup, scan, media |
-| NAS nhiều file nhỏ | create/stat/open/close/rename | Metadata ops/s, latency | Artifact repository, web assets |
-| NAS file lớn | đọc/ghi file lớn song song | Throughput aggregate và client network | Dữ liệu dùng chung nhiều ECS |
+| Small random read | 4 KiB, random, multiple jobs/QD | Read IOPS, p95/p99 latency | DB index/OLTP-like |
+| Small random write | 4–16 KiB, random, direct I/O | Write IOPS, p99 latency | WAL/temp or random-write apps |
+| Sequential read/write | 1 MiB, sequential | Throughput MiB/s, latency | Backups, scans, media |
+| NAS many small files | create/stat/open/close/rename | Metadata ops/s, latency | Artifact repositories, web assets |
+| NAS large files | Parallel read/write of large files | Aggregate throughput and client network | Multi-ECS shared datasets |
 
-Các bài thử không hoàn toàn thay thế workload thật. Fio có thể cho biết giới hạn storage I/O, nhưng database thực chịu ảnh hưởng SQL, index, buffer cache, locks và transaction commits.
+Synthetic tests never completely replace real workloads. `fio` reveals storage I/O limits, whereas real databases are shaped by SQL, indexes, buffer caches, locks, and transaction commits.
 
-### 10.1. Khi nào một kết quả benchmark có ý nghĩa?
+### 10.1. When is a benchmark result meaningful?
 
-Chỉ nên so hai phương án khi đồng nhất:
+Two options should only be compared when holding constant:
 
-- ECS family/type và architecture (trừ khi đang chủ đích so chúng).
-- Loại disk, capacity/PL/provisioned configuration, filesystem, mount options.
-- File thử, I/O size, access pattern, read/write ratio, QD, số job.
-- Nhiệt độ tải: warmup, duration, caching và background activities.
-- Khu vực region/AZ, đường mạng, thời điểm đo.
-- Thông số CPU/RAM, application runtime/DB settings khi đo application-level.
+- ECS family/type and architecture (unless deliberately comparing them).
+- Disk category, capacity/PL/provisioned settings, filesystem, mount options.
+- Test file, I/O size, access pattern, read/write ratio, QD, job count.
+- Load temperature: warmup, duration, caching, and background activity.
+- Region/AZ, network path, time of test.
+- CPU/RAM specs and application runtime/DB settings for application-level tests.
 
-**Đo một lần rồi kết luận thường thiếu tin cậy.** Lặp lại và báo cả average/p95/p99; ghi chú nếu có burst/credit làm kết quả đầu thử khác phần chạy bền vững.
+**Measuring once and drawing conclusions is usually unreliable.** Repeat runs and report average/p95/p99; note whether burst/credits made the start of a run look better than sustained throughput.
 
-## 11. Cách kiểm tra thiết bị và mount trên Linux ECS
+## 11. Checking Devices and Mounts on Linux ECS
 
-Dưới đây là các lệnh **chỉ đọc thông tin** hoặc xem thống kê. Chúng giúp xác định đúng disk, filesystem và tình trạng I/O trước khi thử tải.
+The commands below are **read-only** or inspect statistics. They help identify the exact disk, filesystem, and I/O state before load testing.
 
 ~~~bash
-# Xem block devices, kích thước, filesystem và mountpoints
+# View block devices, sizes, filesystems, and mountpoints
 lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS
 
-# Dung lượng và kiểu filesystem
+# Capacity and filesystem type
 df -hT
 
-# Kiểm tra kiểu mount và tùy chọn (gồm NFS nếu có)
+# Check mount types and options (including NFS if present)
 findmnt -o TARGET,SOURCE,FSTYPE,OPTIONS
 
-# Kiến trúc và thông số CPU của instance
+# Instance CPU architecture and specs
 lscpu
 
-# Thống kê I/O nếu có bộ công cụ sysstat
+# I/O statistics if sysstat is installed
 iostat -xz 1 5
 
-# Tình trạng memory, cache và swap
+# Memory, cache, and swap status
 free -h
 
-# Theo dõi tiến trình
+# Inspect processes
 top -b -n 1
 ~~~
 
-Nếu hệ điều hành dùng phiên bản tiện ích khác, trường **MOUNTPOINTS** có thể không được hỗ trợ trong lsblk; dùng **MOUNTPOINT** hoặc xem help của lệnh. Không suy ra cloud disk nào là system/data disk chỉ từ tên thiết bị **/dev/vdb**; tên thiết bị có thể thay đổi theo image, driver và instance type. Sử dụng ID/serial, mapping từ Console và mountpoint để xác nhận.
+If the OS ships an older utility version, `MOUNTPOINTS` may not be supported by `lsblk`; use `MOUNTPOINT` or check command help. Never infer which cloud disk is a system or data disk solely from `/dev/vdb`; device names vary by image, driver, and instance type. Use disk ID/serial, Console mapping, and mountpoint to confirm.
 
-### 11.1. Các con số trong iostat nói gì?
+### 11.1. What do the numbers in `iostat` tell us?
 
-Một số trường phổ biến:
+Common fields:
 
-- **r/s, w/s:** số I/O đọc/ghi mỗi giây ở lớp thiết bị OS.
-- **rMB/s, wMB/s:** lượng dữ liệu/giây; tên cột có thể khác theo phiên bản.
-- **r_await, w_await:** độ trễ chờ/hoàn tất I/O trung bình từ góc độ hệ điều hành.
-- **aqu-sz:** độ sâu hàng đợi trung bình (tên cột có thể khác).
-- **%util:** phần thời gian thiết bị được quan sát bận; với thiết bị song song/NVMe hiện đại, không diễn giải %util=100 là công suất vật lý tối đa chắc chắn.
+- **r/s, w/s:** read/write I/Os per second at the OS device layer.
+- **rMB/s, wMB/s:** data transferred per second; column names vary by version.
+- **r_await, w_await:** average I/O wait/completion latency from the OS perspective.
+- **aqu-sz:** average queue depth (column name may vary).
+- **%util:** fraction of time the device was observed busy; on modern parallel/NVMe devices, do not interpret `%util=100` as a guaranteed physical ceiling.
 
-Các chỉ số OS không tự nói rõ phần trễ phát sinh ở filesystem, driver, ECS, mạng hay dịch vụ cloud disk. Cần kết hợp metric cloud và application trace.
+OS counters alone do not separate latency arising in the filesystem, driver, ECS, network, or cloud disk service. Combine them with cloud metrics and application traces.
 
-## 12. Benchmark bằng fio mà không làm hỏng dữ liệu
+## 12. Benchmarking with `fio` Without Corrupting Data
 
-**fio (Flexible I/O Tester)** là công cụ phổ biến để tạo các pattern I/O có kiểm soát. Tuy nhiên, fio **có thể ghi đè dữ liệu** nếu chọn nhầm block device hoặc file; benchmark tạo tải cao còn có thể gây chậm production. Bài này chỉ minh họa benchmark trên **file thử nghiệm riêng** trong một filesystem test đã được cấp phép.
+**fio (Flexible I/O Tester)** is a standard tool for generating controlled I/O patterns. However, `fio` **can overwrite data** if pointed at the wrong block device or file; heavy benchmarks can also slow down production. This lesson illustrates benchmarking strictly on a **dedicated test file** inside an authorized test filesystem.
 
-**Quy tắc an toàn bắt buộc:**
+**Mandatory safety rules:**
 
-1. Chỉ thử trên **sandbox hoặc data disk riêng**, được phép tạo và xóa dữ liệu thử.
-2. Kiểm tra mountpoint, filesystem, free space, owner và quota trước khi ghi.
-3. **Không chạy fio write trực tiếp vào /dev/vda, /dev/vdb, partition hoặc device đang lưu dữ liệu có giá trị.**
-4. Không nhắm vào root filesystem sản xuất hay thư mục database đang hoạt động.
-5. Phải hiểu rằng file benchmark có thể chiếm nhiều GiB, gây IOPS/bandwidth cao và phát sinh phí.
-6. Không mở benchmark quá nhiều client trên NAS mà không xác định mức tải được phép.
-7. Ghi lại disk type, instance type, PL, provisioned performance, mount options và thời gian đo.
+1. Test only in a **sandbox or on a dedicated data disk** where creating and deleting test data is permitted.
+2. Check mountpoint, filesystem, free space, owner, and quotas before writing.
+3. **Never run `fio` writes directly against `/dev/vda`, `/dev/vdb`, partitions, or devices holding valuable data.**
+4. Never target a production root filesystem or active database directory.
+5. Remember that benchmark files can consume many GiB, generate high IOPS/bandwidth, and incur charges.
+6. Never launch excessive concurrent clients against NAS without confirming allowable load.
+7. Record disk category, instance type, PL, provisioned performance, mount options, and test timestamp.
 
-### 12.1. Tiền kiểm trước khi dùng fio
+### 12.1. Pre-flight check before using `fio`
 
-Các lệnh dưới đây chỉ để xem trạng thái và xác nhận mountpoint:
+The commands below only inspect status and confirm the mountpoint:
 
 ~~~bash
 findmnt /mnt/bench
@@ -531,11 +531,11 @@ lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT
 command -v fio
 ~~~
 
-Nếu **/mnt/bench** không phải filesystem kiểm thử hoặc không có đủ dung lượng trống, **không chạy** ví dụ dưới đây. Người học chỉ được thay nó bằng mountpoint đã được kiểm tra và phê duyệt. **Không tự tạo file trên root disk khi mountpoint test không tồn tại.**
+If **`/mnt/bench`** is not a test filesystem or lacks sufficient free space, **do not run** the examples below. Replace it only with a verified, approved mountpoint. **Never create test files on the root disk if the test mountpoint does not exist.**
 
-### 12.2. Chuẩn bị file thử riêng
+### 12.2. Preparing a dedicated test file
 
-Sau khi xác nhận môi trường test có đủ chỗ và hỗ trợ direct I/O:
+After confirming the test environment has space and supports direct I/O:
 
 ~~~bash
 fio \
@@ -550,13 +550,13 @@ fio \
   --group_reporting
 ~~~
 
-Lệnh tạo hoặc ghi vào **fixture.bin** trong vùng thử nghiệm. **Nó sẽ ghi đè nội dung file cùng tên nếu đã tồn tại**: chỉ chạy khi file đó thuộc dữ liệu thử và không chứa dữ liệu cần giữ. Tệp kích thước 2 GiB ở đây là ví dụ, phải điều chỉnh theo free space và giới hạn của môi trường.
+This creates or writes **`fixture.bin`** inside the test area. **It will overwrite an existing file of the same name**: run only when that file belongs to test data and holds nothing worth preserving. The 2 GiB size here is an example and must be adjusted to free space and environment limits.
 
-Một file test quá nhỏ so với bộ nhớ/cache hay workload có thể khiến kết quả không đại diện. Thử nghiệm có **direct=1** nhằm giảm ảnh hưởng page cache thông thường nhưng không loại bỏ mọi cache hoặc tối ưu của hạ tầng lưu trữ.
+A test file too small relative to memory/cache or workload can yield unrepresentative results. **`direct=1`** attempts to bypass normal OS page caching, though it does not eliminate all caches or storage-infrastructure optimizations.
 
-### 12.3. Đo random read 4 KiB
+### 12.3. Measuring 4 KiB random read
 
-Trên **file thử đã được chuẩn bị**, không chạy trên device thật:
+On the **prepared test file**, never on a live device:
 
 ~~~bash
 fio \
@@ -575,20 +575,20 @@ fio \
   --group_reporting
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **rw=randread:** đọc ngẫu nhiên.
-- **bs=4k:** mỗi I/O kích thước 4 KiB.
-- **readonly:** bảo vệ tránh tác vụ fio vô tình ghi trong phép thử đọc.
-- **direct=1:** cố gắng bỏ qua page cache thông thường.
-- **iodepth=32:** mức queue depth mục tiêu cho mỗi job; đạt được bao nhiêu còn tùy I/O engine và kernel.
-- **numjobs=4:** bốn job thử tải.
-- **runtime=60, time_based:** chạy trong khoảng thời gian giới hạn.
-- **group_reporting:** gom báo cáo các job.
+- **rw=randread:** random reads.
+- **bs=4k:** 4 KiB per I/O.
+- **readonly:** safeguard against accidental writes during a read test.
+- **direct=1:** attempts to bypass standard page cache.
+- **iodepth=32:** target queue depth per job; actual achieved depth depends on I/O engine and kernel.
+- **numjobs=4:** four worker jobs generating load.
+- **runtime=60, time_based:** run for a fixed duration.
+- **group_reporting:** aggregate reporting across jobs.
 
-Với các tùy chọn trên, tổng số I/O đồng thời lý thuyết có thể lớn hơn 32 vì có bốn job. Vì vậy **phải ghi cả iodepth và numjobs** khi so kết quả; chỉ ghi “fio 4K random” là không đủ.
+With these settings, theoretical total concurrent I/O can exceed 32 because there are four jobs. Therefore **record both `iodepth` and `numjobs`** when comparing results; writing just "fio 4K random" is insufficient.
 
-### 12.4. Đo sequential read throughput
+### 12.4. Measuring sequential read throughput
 
 ~~~bash
 fio \
@@ -606,17 +606,17 @@ fio \
   --group_reporting
 ~~~
 
-Phép thử này ưu tiên quan sát **read bandwidth (MiB/s)**. So với phép thử 4 KiB random, nó có thể có IOPS thấp hơn nhưng throughput cao hơn nhiều.
+This test focuses on observing **read bandwidth (MiB/s)**. Compared to the 4 KiB random test, it may exhibit lower IOPS yet much higher throughput.
 
-### 12.5. Khi nào cần đo write?
+### 12.5. When do you need to measure writes?
 
-Đo **write IOPS** hoặc **sequential write throughput** chỉ khi có môi trường thử độc lập và được phép ghi. Dùng một file benchmark chuyên dụng; không thay **filename** thành tên block device. Kiểm tra filesystem, quota, snapshot/backup, mức độ ảnh hưởng tới NAS/client khác và hệ thống đo phí. Nếu dữ liệu thử bị mất, phải có khả năng tái tạo hoàn toàn.
+Measure **write IOPS** or **sequential write throughput** only in an isolated test environment with write authorization. Use a dedicated benchmark file; never replace `filename` with a block device path. Check filesystem, quotas, snapshots/backups, impact on NAS/other clients, and billing. If test data is lost, it must be completely regenerable.
 
-Không chạy **randwrite** lên file của database còn sống để “kiểm tra sức chịu tải”. Tải ghi ngẫu nhiên có thể phá cấu trúc hoặc gây corruption, kể cả khi bạn không chủ ý ghi dữ liệu ứng dụng.
+Never run **`randwrite`** against a live database file to "stress test" it. Random write traffic can break structures or cause corruption even if you did not intend to write application records.
 
-### 12.6. Đọc báo cáo fio đúng cách
+### 12.6. Interpreting `fio` output properly
 
-Một kết quả có thể hiển thị:
+Output typically displays:
 
 ~~~text
 read: IOPS=..., BW=...MiB/s
@@ -628,485 +628,485 @@ iodepth distribution: ...
 Disk stats: ...
 ~~~
 
-- **IOPS:** số thao tác hoàn tất mỗi giây.
+- **IOPS:** operations completed per second.
 - **BW:** bandwidth/throughput.
-- **slat:** thời gian submit I/O tại client.
-- **clat:** completion latency sau submit I/O theo ngữ cảnh fio.
-- **lat:** tổng latency mà fio quan sát theo cách đo của nó.
-- **Percentiles:** tail latency; quan trọng với database/API.
-- **Iodepth distribution:** queue depth thực tế theo fio, giúp xem engine có tạo đủ đồng thời không.
+- **slat:** client-side I/O submission time.
+- **clat:** completion latency after submission in `fio`'s context.
+- **lat:** total latency observed by `fio` per its accounting.
+- **Percentiles:** tail latency; vital for databases/APIs.
+- **Iodepth distribution:** actual queue depth observed by `fio`, verifying whether the engine maintained sufficient concurrency.
 
-Không diễn giải **clat** là độ trễ “chỉ riêng đĩa vật lý”. Nó có thể bao gồm chờ ở những lớp bên dưới điểm submit, và không phản ánh thời gian của toàn bộ request ứng dụng.
+Do not interpret **`clat`** as "physical disk latency alone." It can include waiting in layers below submission and does not reflect full application request time.
 
-## 13. Benchmark NAS: file lớn, nhiều file nhỏ và metadata
+## 13. Benchmarking NAS: Large Files, Many Small Files, and Metadata
 
-Khi đo NAS, ngoài read/write bandwidth còn phải đánh giá **metadata và network**. Một ứng dụng tạo hàng nghìn file ảnh nhỏ trong các thư mục khác nhau có workload rất khác ứng dụng đọc một file video lớn.
+When measuring NAS, in addition to read/write bandwidth you must evaluate **metadata and networking**. An application creating thousands of small image files across directories has a completely different workload from one reading a large video file.
 
-### 13.1. Những điều cần ghi trước benchmark NAS
+### 13.1. What to record before a NAS benchmark
 
-- Loại NAS, filesystem và mount target.
-- ECS type, region/AZ/vSwitch, số client và đường mạng.
-- NFS protocol version, mount options như read/write size, cache và timeout theo tài liệu dịch vụ.
-- File size, số file, độ sâu thư mục, phần trăm create/delete/rename/list.
-- Độ nóng của cache (warm/cold), local page cache và thư mục metadata.
-- Total bytes, ops/s, p95 latency, retransmissions và error rate.
+- NAS type, filesystem, and mount target.
+- ECS type, region/AZ/vSwitch, client count, and network path.
+- NFS protocol version and mount options such as read/write size, cache, and timeouts per service documentation.
+- File size, file count, directory depth, percentage of create/delete/rename/list ops.
+- Cache temperature (warm/cold), local page cache, and directory metadata state.
+- Total bytes, ops/s, p95 latency, retransmissions, and error rate.
 
-Không tùy tiện thay mount options như **sync/async**, cache hoặc timeouts trên một NAS đang phục vụ production, vì có thể tác động đến consistency, dữ liệu và độ ổn định.
+Never arbitrarily change mount options like **sync/async**, caching, or timeouts on a production NAS, as this can impact consistency, data integrity, and stability.
 
-### 13.2. I/O tuần tự trên NAS
+### 13.2. Sequential I/O on NAS
 
-Có thể dùng fio trên **file thử** nằm trong thư mục mount NAS được cấp phép, nhưng phải ghi rõ đó là phép đo **NFS/client path**, không phải cloud disk ESSD. Khi nhiều ECS cùng benchmark NAS, throughput được chia theo chính sách dịch vụ; tổng throughput NAS và giới hạn network từng client đều quan trọng.
+`fio` can be run on a **test file** inside an authorized NAS mount directory, but clearly label it as an **NFS/client path** measurement rather than an ESSD cloud disk measurement. When multiple ECS instances benchmark NAS simultaneously, throughput is shared under service policies; both total NAS throughput and individual client network limits matter.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
-NAS service có throughput tổng đủ cao.
-Client A (ECS nhỏ): network hiệu dụng 200 MiB/s.
-Client B (ECS lớn): network hiệu dụng 800 MiB/s.
+NAS service has high aggregate throughput.
+Client A (small ECS): effective network 200 MiB/s.
+Client B (large ECS): effective network 800 MiB/s.
 
-Cùng đọc file lớn:
-Client A có thể bị ECS network giới hạn ở khoảng 200 MiB/s.
-Client B có thể đạt cao hơn nếu NAS và workload đáp ứng.
+Reading large files concurrently:
+Client A may be capped by ECS networking around 200 MiB/s.
+Client B can achieve higher rates if NAS and workload support it.
 ~~~
 
-Các mức 200/800 MiB/s chỉ để minh họa mô hình giới hạn, **không phải thông số của một loại ECS hay NAS cụ thể**.
+The 200/800 MiB/s figures only illustrate the limiting model, **not specifications of any specific ECS or NAS type**.
 
-### 13.3. Metadata-heavy workload
+### 13.3. Metadata-heavy workloads
 
-Đối với hàng triệu file rất nhỏ, một phép thử phù hợp có thể tạo nhiều file trong thư mục sandbox, đo **create/stat/open/read/close/rename/delete** và tính p95 latency. Có thể dùng công cụ phù hợp như fs_mark hoặc ứng dụng mô phỏng, miễn môi trường cho phép và dữ liệu thử được cô lập.
+For millions of tiny files, a suitable test creates numerous files in a sandbox directory and measures **create/stat/open/read/close/rename/delete** alongside p95 latency. Tools like `fs_mark` or workload simulators can be used if permitted and test data is isolated.
 
-Một phép thử fio duy nhất với file 2 GiB **không đo được** mọi giới hạn metadata hoặc cách xử lý lock của NAS. Nếu ứng dụng dùng file locking, thêm bài thử concurrency/locking đúng giao thức, không suy kết quả từ bulk throughput.
+A single `fio` test on a 2 GiB file **does not measure** metadata limits or NAS lock handling. If the application relies on file locking, add protocol-accurate concurrency/locking tests rather than extrapolating from bulk throughput.
 
-### 13.4. Kiểm tra lỗi NFS từ client
+### 13.4. Checking NFS errors from the client
 
-Các công cụ Linux có thể hỗ trợ:
+Linux tools that can assist:
 
 ~~~bash
-# Liệt kê mount NFS nếu hệ điều hành có nfs-utils
+# List NFS mounts if nfs-utils is installed
 mount -t nfs,nfs4
 
-# Client-side NFS statistics khi có công cụ
+# Client-side NFS statistics when available
 nfsstat -c
 
-# Một số hệ thống cung cấp nfsiostat
+# Some systems provide nfsiostat
 nfsiostat 1 5
 
-# Kiểm tra đường IP và network interface
+# Check IP paths and network interfaces
 ip addr
 ip route
 ~~~
 
-Các lệnh phụ thuộc distro và package đã cài. Khi NAS timeout, phải kiểm tra **route, VPC, Security Group, port/protocol, mount target và dịch vụ NAS**, không tự động tăng PL của cloud disk ECS.
+Exact commands depend on distro and installed packages. When NAS times out, inspect **routes, VPC, Security Groups, ports/protocols, mount targets, and the NAS service**—do not blindly upgrade the ECS cloud disk's PL.
 
-## 14. Bài toán số 1: disk IOPS cao nhưng instance thấp
+## 14. Case Study 1: High Disk IOPS but Low Instance Limit
 
-Giả sử một ECS có hai cloud disk:
+Suppose an ECS instance has two cloud disks:
 
-| Thành phần | IOPS tối đa giả định | Throughput tối đa giả định |
+| Component | Hypothetical Max IOPS | Hypothetical Max Throughput |
 | --- | ---: | ---: |
-| Disk A | 50.000 | 250 MiB/s |
-| Disk B | 50.000 | 250 MiB/s |
-| ECS instance (aggregate) | 65.000 | 300 MiB/s |
+| Disk A | 50,000 | 250 MiB/s |
+| Disk B | 50,000 | 250 MiB/s |
+| ECS instance (aggregate) | 65,000 | 300 MiB/s |
 
-Đây là **các con số hoàn toàn giả định**, không phải tên type hoặc quota thật.
+These are **purely hypothetical numbers**, not real instance types or quotas.
 
-### 14.1. Nếu I/O size là 4 KiB
+### 14.1. If I/O size is 4 KiB
 
-Tổng IOPS tối đa riêng của hai disk là **100.000**, nhưng ECS có trần **65.000**. Nếu workload phân tán tốt và có đủ concurrency:
-
-\[
-IOPS_{\text{aggregate}}\leq\min(50.000+50.000,\ 65.000)=65.000
-\]
-
-Throughput tại 65.000 IOPS × 4 KiB:
+The sum of both disks' individual max IOPS is **100,000**, yet the ECS ceiling is **65,000**. If the workload is well distributed with sufficient concurrency:
 
 \[
-65.000\times4/1024\approx253,9\ \text{MiB/s}
+IOPS_{\text{aggregate}}\leq\min(50,000+50,000,\ 65,000)=65,000
 \]
 
-Mức này dưới trần throughput ECS giả định 300 MiB/s. Với pattern 4 KiB, **IOPS instance** có thể là giới hạn chính.
+Throughput at 65,000 IOPS × 4 KiB:
 
-### 14.2. Nếu I/O size là 1 MiB
+\[
+65,000\times4/1024\approx253.9\ \text{MiB/s}
+\]
 
-Tổng trần throughput riêng của hai disk là 500 MiB/s, nhưng ECS chỉ có 300 MiB/s:
+This is below the hypothetical 300 MiB/s ECS throughput ceiling. With a 4 KiB pattern, **instance IOPS** can be the primary limit.
+
+### 14.2. If I/O size is 1 MiB
+
+The combined disk throughput ceiling is 500 MiB/s, while ECS allows only 300 MiB/s:
 
 \[
 BW_{\text{aggregate}}\leq\min(250+250,\ 300)=300\ \text{MiB/s}
 \]
 
-Với I/O size 1 MiB, throughput 300 MiB/s tương ứng tối đa khoảng **300 IOPS**, nếu không có overhead hoặc giới hạn khác. Khi I/O lớn, **storage bandwidth của ECS** có thể quyết định, không phải IOPS.
+With 1 MiB I/O size, 300 MiB/s corresponds to at most roughly **300 IOPS**, ignoring overhead or other constraints. With large I/Os, **ECS storage bandwidth** can be decisive rather than IOPS.
 
-### 14.3. Ý nghĩa kiến trúc
+### 14.3. Architectural implications
 
-- Thêm disk thứ ba không chắc tăng tốc nếu ECS đã chạm trần 65.000 IOPS hoặc 300 MiB/s.
-- Tăng performance level của từng disk có thể không giúp nếu nút cổ chai là phía ECS.
-- Thay ECS instance type có storage I/O limit cao hơn có thể giúp **khi disk/workload chưa bị giới hạn khác**.
-- Cần đo cả read/write latency và p99, không chỉ hai con số IOPS/throughput.
+- Adding a third disk is unlikely to speed things up if ECS has already hit its 65,000 IOPS or 300 MiB/s ceiling.
+- Raising each disk's performance level may not help if the bottleneck sits on the ECS side.
+- Switching to an ECS instance type with higher storage I/O limits can help **when disks/workloads have no other bottlenecks**.
+- Measure read/write latency and p99 as well, not only the two numbers IOPS/throughput.
 
-## 15. Bài toán số 2: chọn cấu hình cho database trên ECS
+## 15. Case Study 2: Sizing Storage for a Database on ECS
 
-Một ứng dụng OLTP có khoảng **2.000 giao dịch/giây** ở giờ cao điểm. Giả định rất đơn giản, mỗi giao dịch thực hiện trung bình:
+An OLTP application runs roughly **2,000 transactions/second** at peak. Under a simplified assumption, each transaction averages:
 
-- 4 I/O đọc ngẫu nhiên 8 KiB thực sự chạm disk.
-- 1 I/O ghi log 8 KiB chạm disk.
-- Chưa tính checkpoint, background compaction, replication và các I/O khác.
+- 4 random 8 KiB read I/Os actually hitting disk.
+- 1 8 KiB log write I/O hitting disk.
+- Excluding checkpoints, background compaction, replication, and other I/Os.
 
-Số I/O tính toán:
-
-\[
-IOPS_{\text{demand}}=2.000\times(4+1)=10.000
-\]
-
-Nếu thêm dự phòng 30% để thiết kế:
+Calculated I/O count:
 
 \[
-IOPS_{\text{planned}}\approx10.000\times1,30=13.000
+IOPS_{\text{demand}}=2,000\times(4+1)=10,000
 \]
 
-Nếu mọi I/O đều 8 KiB thì throughput gần đúng:
+Adding 30% design headroom:
 
 \[
-10.000\times8/1024\approx78,125\ \text{MiB/s}
+IOPS_{\text{planned}}\approx10,000\times1.30=13,000
 \]
 
-**Những giả định này không tự phản ánh database thật**: buffer cache làm giảm số read I/O vật lý, WAL có tính tuần tự, checkpoint làm tăng burst write, replication và backup thay đổi lưu lượng. Một giao dịch có thể chờ nhiều I/O tuần tự; vì vậy **p99 latency và fsync durability** có thể quan trọng hơn việc disk đáp ứng 13.000 IOPS trên giấy.
-
-### 15.1. Quy trình sizing thực tế
-
-1. Đo DB buffer hit ratio, read/write IOPS, transaction commit latency và p95/p99 query latency.
-2. Đọc thông số storage IOPS/throughput của **ECS instance type** đang dùng.
-3. Đọc thông số ESSD/PL và giới hạn theo capacity.
-4. Kiểm tra filesystem, database configuration, WAL log, checkpoint và queue depth.
-5. Benchmark random read/write hỗn hợp, cùng workload database thật trên sandbox.
-6. Chọn disk/type đáp ứng peak có dự phòng và giá phù hợp, có kế hoạch tăng capacity.
-7. Kiểm tra HA, backup, snapshot consistency và recovery.
-
-Với database production, cân nhắc **ApsaraDB RDS** nếu mong giảm gánh quản trị backup, HA, patching và năng lực lưu trữ theo dịch vụ managed. Không dùng kết quả benchmark một cloud disk ECS để suy ra thông số của RDS.
-
-## 16. Bài toán số 3: chuyển dữ liệu tuần tự hoặc xử lý media
-
-Một worker cần đọc hoặc ghi **600 GiB** trong vòng một giờ. Nếu bỏ qua overhead, throughput tối thiểu:
+If all I/Os are 8 KiB, approximate throughput is:
 
 \[
-BW_{\text{required}}=\frac{600\times1024}{3600}\approx170,7\ \text{MiB/s}
+10,000\times8/1024\approx78.125\ \text{MiB/s}
 \]
 
-Tuy nhiên, một hệ thống chỉ đáp ứng đúng 170,7 MiB/s trên lý thuyết rất dễ trễ deadline vì:
+**These assumptions do not automatically match a real database**: buffer caches reduce physical read I/Os, WAL writes are sequential, checkpoints create write bursts, and replication/backups alter traffic. A single transaction may wait on multiple sequential I/Os; thus **p99 latency and `fsync` durability** can matter more than meeting 13,000 IOPS on paper.
 
-- File metadata, fsync, compression, checksums và overhead filesystem.
-- Tải đồng thời từ ứng dụng khác.
-- Thời gian khởi động/đóng file.
-- Network bottleneck nếu copy tới OSS/NAS hoặc region khác.
-- Sự khác biệt giữa baseline và burst performance.
+### 15.1. Practical sizing workflow
 
-Một phương án thử nghiệm có thể đặt mục tiêu **250 MiB/s bền vững** để có buffer, nhưng đó là **quyết định kỹ thuật giả định** cần kiểm tra bằng benchmark trên hạ tầng thật.
+1. Measure DB buffer hit ratio, read/write IOPS, transaction commit latency, and p95/p99 query latency.
+2. Check storage IOPS/throughput specifications of the **ECS instance type** in use.
+3. Check ESSD/PL specifications and capacity-dependent limits.
+4. Inspect filesystem, database configuration, WAL logs, checkpoints, and queue depth.
+5. Benchmark mixed random read/write along with realistic database load in a sandbox.
+6. Choose a disk/type covering peak with headroom at appropriate cost, with a plan for capacity growth.
+7. Verify HA, backups, snapshot consistency, and recovery.
 
-### 16.1. Khi nào chia workload ra nhiều ECS?
+For production databases, consider **ApsaraDB RDS** to reduce operational overhead for backups, HA, patching, and managed storage capacity. Never use benchmark results from an ECS cloud disk to extrapolate RDS specs.
 
-Nếu 600 GiB gồm nhiều file độc lập, có thể dùng nhiều worker ECS đọc các file riêng từ OSS/NAS, nhưng throughput tổng còn phụ thuộc dịch vụ nguồn, network, concurrent connections, chi phí data transfer và cơ chế đồng bộ. Nếu chỉ có một file lớn trên một volume có giới hạn throughput cụ thể, thêm worker không tự làm volume đó nhanh hơn.
+## 16. Case Study 3: Sequential Data Transfer or Media Processing
 
-## 17. Khi hiệu năng thấp: xác định nút cổ chai theo lớp
+A worker must read or write **600 GiB** within one hour. Ignoring overhead, minimum throughput is:
 
-Một quy trình điều tra tốt đi từ **symptom và dữ liệu đo** đến từng giới hạn.
+\[
+BW_{\text{required}}=\frac{600\times1024}{3600}\approx170.7\ \text{MiB/s}
+\]
 
-### 17.1. Bảng triệu chứng
+However, a system sized strictly for 170.7 MiB/s on paper easily misses its deadline due to:
 
-| Triệu chứng | Giả thuyết | Cách kiểm tra |
+- File metadata, `fsync`, compression, checksums, and filesystem overhead.
+- Concurrent load from other applications.
+- File open/close startup overhead.
+- Network bottlenecks when copying to OSS/NAS or another region.
+- Differences between baseline and burst performance.
+
+A test plan might target **250 MiB/s sustained** for buffer, though that is a **hypothetical engineering choice** requiring benchmark verification on real infrastructure.
+
+### 16.1. When to split workloads across multiple ECS instances?
+
+If the 600 GiB consists of many independent files, multiple ECS workers can read separate files from OSS/NAS, though aggregate throughput still depends on the source service, network, concurrent connections, data transfer costs, and synchronization. If there is only one huge file on a throughput-capped volume, adding workers will not make that single volume faster.
+
+## 17. When Performance Is Low: Pinpointing Bottlenecks by Layer
+
+A sound investigation starts from **symptoms and measured data** and narrows down to each boundary.
+
+### 17.1. Symptom table
+
+| Symptom | Hypothesis | How to Verify |
 | --- | --- | --- |
-| IOPS luôn gần mức trần disk | Disk-level IOPS limit | Đọc metric disk và thông số ESSD đúng type/PL |
-| Hai disk tổng IOPS không vượt một mức thấp | Instance-level aggregate IOPS limit | Đối chiếu ECS IOPS limit và quan sát cả disk |
-| Throughput kẹt ở một ngưỡng với I/O lớn | Disk hoặc ECS bandwidth cap | So thông số throughput và I/O size |
-| QD cao, p99 tăng nhưng IOPS không tăng | Saturation, lock/driver limit hoặc storage bottleneck | iostat, fio distribution, latency histogram |
-| CPU cao, storage IOPS thấp | Ứng dụng/CPU không tạo đủ I/O | CPU profile, run queue, thread contention |
-| fio nhanh nhưng DB chậm | DB locks, cache, checkpoint, connection pool | Tracing, DB metrics, query plan, fsync |
-| fio đọc nhanh bất thường | Đọc từ cache hoặc file test quá nhỏ | Kiểm tra direct I/O, file size, cold/warm test |
-| NAS chậm trên một ECS nhưng máy khác nhanh | ECS network, NFS client/mount, route hoặc cache | So instance type, network metrics, NFS stats |
-| NAS tạo nhiều file nhỏ chậm | Metadata/locking/namespace contention | Đo ops/s và p95 metadata latency |
-| Ứng dụng chậm khi backup chạy | I/O contention, snapshot/export load | So thời điểm backup, disk metrics và queue |
-| Chỉ sau khi nâng ECS vẫn chậm | Disk-level limit hoặc bottleneck khác | Kiểm tra lại cả chuỗi |
-| Chỉ lỗi một AZ | Capacity, network path, mount target hoặc config | So cấu hình theo AZ và region |
-| Latency p99 cao ngắt quãng | Burst limit, GC, noisy neighbor, queueing | Dùng histogram theo thời gian, so với events |
+| IOPS pinned near disk ceiling | Disk-level IOPS limit | Inspect disk metrics and exact ESSD type/PL specs |
+| Aggregate IOPS across two disks caps low | Instance-level aggregate IOPS limit | Check ECS IOPS limit and observe both disks |
+| Throughput stalls at a cap on large I/O | Disk or ECS bandwidth cap | Compare throughput specs and I/O size |
+| High QD, rising p99, flat IOPS | Saturation, lock/driver limit, or storage bottleneck | `iostat`, `fio` distribution, latency histogram |
+| High CPU, low storage IOPS | App/CPU cannot generate enough I/O | CPU profile, run queue, thread contention |
+| `fio` fast yet DB slow | DB locks, cache, checkpoints, connection pool | Tracing, DB metrics, query plans, `fsync` |
+| `fio` reads abnormally fast | Reading from cache or test file too small | Check direct I/O, file size, cold/warm test |
+| NAS slow on one ECS, fast on another | ECS network, NFS client/mount, route, or cache | Compare instance types, network metrics, NFS stats |
+| NAS slow creating many small files | Metadata/locking/namespace contention | Measure ops/s and p95 metadata latency |
+| App slows during backups | I/O contention, snapshot/export load | Correlate backup schedule, disk metrics, and queues |
+| Slow even after upgrading ECS | Disk-level limit or another bottleneck | Re-check the entire path |
+| Failures in only one AZ | Capacity, network path, mount target, or config | Compare configs across AZs and regions |
+| Intermittent high p99 latency | Burst limit, GC, noisy neighbor, queueing | Use time-series histograms correlated with events |
 
-### 17.2. Sơ đồ điều tra
+### 17.2. Investigation flowchart
 
 ~~~mermaid
 flowchart TD
-    START["Ứng dụng chậm / I/O timeout"] --> MEASURE{"Đã đo ứng dụng, OS, cloud metrics?"}
-    MEASURE -->|Chưa| GET["Thu thập RPS/latency, iostat, disk/instance metrics"]
-    MEASURE -->|Rồi| TYPE{"Block disk hay NAS?"}
-    TYPE -->|ESSD| DISK{"Chạm disk IOPS/throughput?"}
-    DISK -->|Có| UPDISK["Đánh giá disk PL, type hoặc provisioned IOPS"]
-    DISK -->|Không| INST{"Chạm ECS instance I/O limits?"}
-    INST -->|Có| UPINST["Đánh giá ECS size/family hoặc phân tải"]
-    INST -->|Không| APP["Kiểm tra QD, cache, filesystem, CPU, DB, GC"]
-    TYPE -->|NAS| NAS{"Network ECS hay NAS/mount/metadata?"}
-    NAS --> NET["Đo ENI, NFS stats, client concurrency, file pattern"]
+    START["App slow / I/O timeout"] --> MEASURE{"Measured app, OS, and cloud metrics?"}
+    MEASURE -->|No| GET["Collect RPS/latency, iostat, disk/instance metrics"]
+    MEASURE -->|Yes| TYPE{"Block disk or NAS?"}
+    TYPE -->|ESSD| DISK{"Hitting disk IOPS/throughput?"}
+    DISK -->|Yes| UPDISK["Evaluate disk PL, type, or provisioned IOPS"]
+    DISK -->|No| INST{"Hitting ECS instance I/O limits?"}
+    INST -->|Yes| UPINST["Evaluate ECS size/family or load splitting"]
+    INST -->|No| APP["Check QD, cache, filesystem, CPU, DB, GC"]
+    TYPE -->|NAS| NAS{"ECS network or NAS/mount/metadata?"}
+    NAS --> NET["Measure ENI, NFS stats, client concurrency, file pattern"]
 ~~~
 
-Một hệ thống có thể có **nhiều giới hạn đồng thời**. Chẳng hạn ECS chạm network bandwidth trong lúc NAS service đang có metadata contention; phải xử lý từng nút cổ chai theo thứ tự ảnh hưởng tới SLO.
+A system can hit **multiple limits concurrently**. For instance, ECS may saturate network bandwidth while the NAS service experiences metadata contention; address bottlenecks in order of impact on SLOs.
 
-### 17.3. Thử giả thuyết một biến tại một thời điểm
+### 17.3. Test hypotheses one variable at a time
 
-Nếu nghi ECS instance limit:
+If suspecting an ECS instance limit:
 
-1. Đo cùng workload trên disk và ECS hiện tại.
-2. Chọn một instance type có cloud disk I/O cao hơn nhưng tương thích OS và disk.
-3. Giữ disk type, dung lượng, fio pattern, QD và các yếu tố khác càng giống càng tốt.
-4. So kết quả bền vững và latency, ghi cả giá.
-5. Nếu gần như không đổi, xem lại disk-level limit, CPU/OS, network hoặc phương pháp thử.
+1. Measure the same workload on the current disk and ECS instance.
+2. Select an instance type with higher cloud disk I/O that remains compatible with the OS and disk.
+3. Keep disk category, capacity, `fio` pattern, QD, and other variables as identical as possible.
+4. Compare sustained results and latency, recording price as well.
+5. If almost unchanged, re-examine disk-level limits, CPU/OS, network, or test methodology.
 
-Nếu nghi disk-level limit, giữ ECS đủ mạnh và so hai loại disk/PL. **Không đổi ECS và disk cùng lúc rồi khẳng định đã xác định nguyên nhân** vì kết quả không còn cô lập biến.
+If suspecting a disk-level limit, keep a sufficiently strong ECS instance and compare two disk categories/PLs. **Never change ECS and disk at the same time and claim root cause** because variables are no longer isolated.
 
-## 18. Giám sát và SLO cho lưu trữ
+## 18. Storage Monitoring and SLOs
 
-### 18.1. Các chỉ số nên có trên dashboard
+### 18.1. Metrics to include on dashboards
 
-**Lớp ứng dụng:**
+**Application layer:**
 - p50/p95/p99 request/transaction latency.
-- Throughput nghiệp vụ, error rate, timeout, retry.
-- Database commit latency hoặc job completion time.
-- Số request đang chờ, queue backlog.
+- Business throughput, error rate, timeouts, retries.
+- Database commit latency or job completion time.
+- Queued requests, queue backlog.
 
-**Lớp hệ điều hành:**
-- read/write IOPS, MB/s, await, queue depth, %util.
-- CPU, iowait, memory, page faults và swap.
-- Filesystem free space, inode usage, IO errors.
-- Kernel log nếu có disk reset, filesystem error hoặc NFS timeout.
+**Operating system layer:**
+- read/write IOPS, MB/s, `await`, queue depth, `%util`.
+- CPU, `iowait`, memory, page faults, and swap.
+- Filesystem free space, inode usage, I/O errors.
+- Kernel logs for disk resets, filesystem errors, or NFS timeouts.
 
-**Lớp Alibaba Cloud:**
-- Cloud disk IOPS/throughput metrics theo loại resource.
-- ECS instance disk I/O, network bandwidth/PPS khi dịch vụ cung cấp.
-- Tình trạng disk/capacity/ESSD PL/provisioned/burst.
-- NAS throughput và các metric phù hợp loại NAS.
-- CloudMonitor alarms, audit thay đổi cấu hình và backup/snapshot activity.
+**Alibaba Cloud layer:**
+- Cloud disk IOPS/throughput metrics per resource type.
+- ECS instance disk I/O and network bandwidth/PPS where provided.
+- Disk/capacity/ESSD PL/provisioned/burst status.
+- NAS throughput and NAS-type-specific metrics.
+- CloudMonitor alarms, configuration-change audits, and backup/snapshot activity.
 
-Tên metric trong Console và granularity có thể khác theo sản phẩm/region. Kiểm tra đơn vị **ops/s**, **bytes/s**, **MB/s**, **ms** trước khi gộp dashboard.
+Metric names and granularity in the Console can vary by product/region. Check units (**ops/s**, **bytes/s**, **MB/s**, **ms**) before combining dashboards.
 
-### 18.2. Chọn SLO có ý nghĩa
+### 18.2. Choosing meaningful SLOs
 
-Ví dụ hệ thống giao dịch đặt:
+Example targets for a transactional system:
 
 ~~~text
-- p99 latency commit tại ứng dụng < 50 ms ở tải thiết kế.
-- Error rate commit < 0,1% trong kỳ đo.
-- Disk IOPS/throughput có headroom tại peak.
-- Không có sustained queue depth khiến p99 xấu.
-- Cảnh báo khi free space xuống dưới ngưỡng vận hành.
+- Application commit p99 latency < 50 ms at design load.
+- Commit error rate < 0.1% over the measurement window.
+- Disk IOPS/throughput retains headroom at peak.
+- No sustained queue depth that degrades p99.
+- Alerts when free space drops below operational thresholds.
 ~~~
 
-Các ngưỡng là **ví dụ học thuật**, không phải SLA của ESSD. Một vài ms disk latency không thể bảo đảm p99 commit <50 ms nếu còn network/locks/replication. Phải đo end-to-end và kiểm tra nguyên nhân khi vi phạm.
+These thresholds are **academic examples**, not ESSD SLAs. A few milliseconds of disk latency cannot guarantee `<50 ms` commit p99 if network/locks/replication also contribute. Measure end-to-end and investigate breaches.
 
-### 18.3. Cảnh báo theo headroom, không chỉ hết quota
+### 18.3. Alert on headroom, not just quota exhaustion
 
-Một hệ thống đang dùng 95% giới hạn storage IOPS có thể chưa báo lỗi nhưng không còn năng lực cho spike. Đặt cảnh báo sớm dựa trên:
+A system running at 95% of its storage IOPS limit may not throw errors yet, but has no margin left for spikes. Configure early alerts based on:
 
-- Tỷ lệ sử dụng trần disk/instance.
-- Latency p95/p99 tăng trong nhiều kỳ.
-- Queue depth tăng dài hạn.
-- Capacity và inode còn lại.
-- Thất bại backup/replication hoặc NFS retransmit tăng.
-- Chi phí provisioned IOPS/burst tăng ngoài dự kiến.
+- Utilization ratio of disk/instance ceilings.
+- Rising p95/p99 latency over multiple intervals.
+- Sustained queue depth growth.
+- Remaining capacity and inodes.
+- Backup/replication failures or rising NFS retransmits.
+- Unexpected increases in provisioned IOPS/burst costs.
 
-Một alarm **CPU iowait cao** chỉ là tín hiệu điều tra, không đủ để khẳng định ESSD thiếu IOPS.
+A **high CPU iowait** alarm is only an investigation signal, not proof that ESSD lacks IOPS.
 
-## 19. Độ tin cậy, snapshot, backup và an toàn dữ liệu
+## 19. Reliability, Snapshots, Backups, and Data Safety
 
-Hiệu năng cao không có ý nghĩa nếu đánh đổi mất dữ liệu. Khi chọn disk/NAS, cần kết hợp:
+High performance means nothing if traded for data loss. When selecting disks/NAS, combine:
 
-- **Durability** của loại lưu trữ và mô hình redundancy được dịch vụ công bố.
-- **Availability** của ECS, AZ, disk attachment và network path.
-- **Backup** có kiểm thử phục hồi.
-- **Snapshot** theo khả năng cloud disk/NAS; phải hiểu point-in-time và consistency.
-- **Encryption at rest/in transit** theo khả năng dịch vụ và quản lý key phù hợp.
-- **RAM/SG/NAS access control**, phân quyền ứng dụng và audit.
-- **Kế hoạch RPO/RTO** phù hợp hệ thống.
+- **Durability** of the storage type and redundancy model published by the service.
+- **Availability** of ECS, AZ, disk attachment, and network paths.
+- **Backups** with verified restore tests.
+- **Snapshots** per cloud disk/NAS capabilities; understand point-in-time and consistency guarantees.
+- **Encryption at rest/in transit** per service capabilities and sound key management.
+- **RAM/SG/NAS access control**, application authorization, and auditing.
+- **RPO/RTO plans** matching system criticality.
 
-### 19.1. Snapshot không mặc định nhất quán với database
+### 19.1. Snapshots are not database-consistent by default
 
-Một snapshot ở mức block có thể không tương đương backup giao dịch nhất quán của database nếu application buffer/cache và WAL chưa được xử lý đúng. Với database, cần kỹ thuật ứng dụng như quiesce, flush, snapshot coordination hoặc backup engine phù hợp, và **thử restore**.
+A block-level snapshot may not equal a transactionally consistent database backup if application buffers/caches and WAL are not handled properly. For databases, apply application-level techniques such as quiesce, flush, snapshot coordination, or an appropriate backup engine, and **test restores**.
 
-### 19.2. Disk đầy và inode đầy
+### 19.2. Full disks and exhausted inodes
 
-Một disk có throughput tốt nhưng đầy dung lượng có thể làm database/application lỗi. Với filesystem nhiều file nhỏ, **inode** hoặc quota có thể cạn trước khi hết số GiB mà người vận hành mong đợi. Đặt metric free space và inode phù hợp, cân nhắc log rotation và lifecycle policy.
+A high-throughput disk can still break a database/application if it runs out of space. On filesystems with many small files, **inodes** or quotas can run out before GiB capacity is exhausted. Monitor both free space and inode counts, and implement log rotation and lifecycle policies.
 
-### 19.3. Local disk không phải cloud disk cùng semantics
+### 19.3. Local disks do not share cloud disk semantics
 
-Một số ECS instance family cung cấp **local SSD/NVMe** với hiệu năng cao nhưng vòng đời dữ liệu, khả năng gắn/thay thế và độ bền khác cloud disk ESSD. Không thiết kế dữ liệu duy nhất trên local disk mà không replication/backup. Đọc chính sách vòng đời local disk khi instance bị lỗi, rebuild hoặc thay type.
+Some ECS instance families offer high-performance **local SSD/NVMe** storage, whose data lifecycle, detach/replace behavior, and durability differ from ESSD cloud disks. Never place unique critical data on local disks without replication/backups. Read local disk lifecycle policies covering instance failures, rebuilds, and type changes.
 
-## 20. Chi phí và trade-off khi tăng hiệu năng
+## 20. Cost and Trade-Offs When Scaling Performance
 
-Các khoản chi phí có thể gồm:
+Cost line items may include:
 
-| Hạng mục | Yếu tố quyết định |
+| Item | Determining Factors |
 | --- | --- |
 | Cloud disk | Disk category, size, PL, provisioned performance/burst |
-| ECS compute | Family, size, architecture, hình thức thanh toán |
-| NAS | Loại NAS, capacity, throughput/performance tier, traffic và yêu cầu dịch vụ |
-| Snapshots/backup | Dung lượng snapshot, retention và các dịch vụ bảo vệ |
-| Network | Public bandwidth, NAT/CEN/cross-region và egress nếu có |
+| ECS compute | Family, size, architecture, billing method |
+| NAS | NAS type, capacity, throughput/performance tier, traffic, and service requirements |
+| Snapshots/backups | Snapshot size, retention, and protection services |
+| Network | Public bandwidth, NAT/CEN/cross-region, and egress if applicable |
 | Monitoring/logging | Retention, sampling, metric/log volume |
-| HA | Replicas, multi-AZ/region và cơ chế chuyển đổi |
+| HA | Replicas, multi-AZ/region, and failover mechanisms |
 
-### 20.1. “Mua đĩa nhanh hơn” có thể không tối ưu
+### 20.1. "Buying a faster disk" may not be optimal
 
-Giả sử disk hiện quảng bá 50.000 IOPS, ECS chỉ cho phép 30.000 IOPS. Trả thêm tiền nâng disk lên 100.000 IOPS nhưng không đổi ECS có thể mang lại **rất ít lợi ích**. Ngược lại, tăng size ECS tốn tiền nhưng vẫn vô ích nếu disk đang bị giới hạn ở 15.000 IOPS.
+Suppose the current disk advertises 50,000 IOPS while the ECS instance only permits 30,000 IOPS. Paying extra to upgrade the disk to 100,000 IOPS without changing the ECS instance yields **very little benefit**. Conversely, upsizing ECS is expensive and pointless if the disk itself is capped at 15,000 IOPS.
 
-Hãy lập bảng **hiệu năng hữu ích/giá** thay vì so đơn giá disk riêng lẻ.
+Build a table of **useful performance per cost** rather than comparing disk unit prices in isolation.
 
 ### 20.2. Cost per workload
 
-Một cách đo:
+One way to measure:
 
 \[
 CostPerJob=\frac{Cost_{\text{ECS}}+Cost_{\text{disk}}+Cost_{\text{network}}+\dots}{SuccessfulJobs}
 \]
 
-Hoặc:
+Or:
 
 \[
 CostPerTiBProcessed=\frac{TotalCostInPeriod}{TiBProcessed}
 \]
 
-Cùng lúc phải đáp ứng SLO latency, error rate và durability. Lựa chọn rẻ hơn theo giờ nhưng chạy chậm, phải retry nhiều hoặc không đạt hạn chót có thể đắt hơn tính theo công việc hoàn tất.
+At the same time, latency SLOs, error rates, and durability must be satisfied. An option that is cheaper per hour yet runs slowly, retries heavily, or misses deadlines can cost more per completed unit of work.
 
-### 20.3. Burst không phải miễn phí vô hạn
+### 20.3. Burst is neither infinite nor free
 
-Với các disk type có **provisioned IOPS** hoặc **burst**, cần kiểm tra bảng phí hiện hành và cách đo sử dụng. Tải vượt baseline có thể có tính phí riêng hoặc bị giới hạn bởi chính sách sản phẩm; không dự toán bằng cách nhân mức burst tối đa với toàn bộ thời gian như một mức bảo đảm.
+For disk categories offering **provisioned IOPS** or **burst**, check current pricing tables and metering rules. Load exceeding baseline may incur separate fees or product limits; never budget by multiplying max burst across the entire month as if it were a guaranteed baseline.
 
-## 21. Bài thực hành: xác định nút cổ chai I/O của ECS và NAS
+## 21. Practical Exercise: Identifying I/O Bottlenecks on ECS and NAS
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Một nhóm vận hành ứng dụng Java Spring Boot xử lý file và lưu metadata vào database trên ECS. Ứng dụng dùng:
+A team operates a Java Spring Boot application processing files and storing metadata in a database on ECS. The application uses:
 
-- Một **ESSD data disk** để lưu dữ liệu tạm và log.
-- Một **Apsara File Storage NAS** chia sẻ file kết quả giữa hai ECS.
-- **OSS** để lưu bản xuất cuối cùng.
-- **ALB** để nhận request web.
-- CloudMonitor và hệ thống log để quan sát.
+- An **ESSD data disk** for temporary data and logs.
+- **Apsara File Storage NAS** sharing output files between two ECS instances.
+- **OSS** for storing final exports.
+- **ALB** to receive web requests.
+- CloudMonitor and logging systems for observability.
 
-Nhóm nhận thấy thời gian xử lý một batch tăng từ 5 phút lên 12 phút khi tải tăng. Nhiệm vụ là xác định phần nghẽn do IOPS, throughput, latency, ECS instance limit, NAS network hay logic ứng dụng.
+The team observes batch processing time rising from 5 minutes to 12 minutes as load grows. Your task is to isolate whether the bottleneck stems from IOPS, throughput, latency, ECS instance limits, NAS networking, or application logic.
 
-### 21.2. Dữ liệu bài tập (giả định)
+### 21.2. Exercise data (hypothetical)
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 | --- | ---: |
-| Data disk advertised max IOPS | 60.000 |
+| Data disk advertised max IOPS | 60,000 |
 | Data disk advertised throughput | 350 MiB/s |
-| ECS instance max aggregate disk IOPS | 30.000 |
+| ECS instance max aggregate disk IOPS | 30,000 |
 | ECS instance max storage bandwidth | 200 MiB/s |
-| Tải random read trung bình | 4 KiB |
-| Tải sequential write | 1 MiB |
-| NAS client network effective limit giả định | 150 MiB/s |
-| File batch cần xử lý | 400 GiB |
+| Average random read load | 4 KiB |
+| Sequential write load | 1 MiB |
+| Hypothetical NAS client effective network limit | 150 MiB/s |
+| Batch file volume to process | 400 GiB |
 
-Những số liệu trên được **cố ý đặt giả định** để luyện suy luận; chúng không gắn với SKU Alibaba Cloud cụ thể.
+These figures are **deliberately hypothetical** for reasoning practice; they do not correspond to specific Alibaba Cloud SKUs.
 
-### 21.3. Phần A — Tính giới hạn
+### 21.3. Part A — Calculating limits
 
-1. Với random read 4 KiB, giới hạn nào đến trước: disk IOPS hay ECS instance IOPS?
-2. Throughput tại 30.000 IOPS × 4 KiB là bao nhiêu MiB/s?
-3. Với sequential write 1 MiB, giới hạn throughput nào đến trước?
-4. Nếu NAS chỉ cấp hiệu dụng 150 MiB/s cho client, tăng PL của ESSD có giải quyết NAS read chậm không?
-5. Nếu đổi ECS có storage bandwidth 400 MiB/s nhưng disk vẫn giới hạn 350 MiB/s, nên dự đoán trần là bao nhiêu?
+1. For 4 KiB random reads, which limit hits first: disk IOPS or ECS instance IOPS?
+2. What is the throughput at 30,000 IOPS × 4 KiB in MiB/s?
+3. For 1 MiB sequential writes, which throughput limit hits first?
+4. If NAS only delivers an effective 150 MiB/s to the client, will upgrading ESSD PL fix slow NAS reads?
+5. If switching to an ECS instance with 400 MiB/s storage bandwidth while the disk remains capped at 350 MiB/s, what ceiling should be predicted?
 
-**Đáp án định hướng:**
+**Reference answers:**
 
-- Random 4 KiB: trần **ECS 30.000 IOPS** đến trước disk 60.000 IOPS.
-- Throughput xấp xỉ **30.000 × 4 / 1024 = 117,19 MiB/s**; đây là trần tính toán, không phải số benchmark được đảm bảo.
-- Sequential 1 MiB: ECS **200 MiB/s** thấp hơn disk 350 MiB/s, nên ECS là trần trên.
-- NAS 150 MiB/s qua mạng: tăng ESSD PL không giải quyết một cách trực tiếp; phải kiểm tra NAS và client network.
-- Khi ECS nâng lên 400 MiB/s, disk 350 MiB/s có thể trở thành trần tiếp theo, nếu không có giới hạn khác.
+- 4 KiB random: the **ECS 30,000 IOPS** ceiling hits before the disk's 60,000 IOPS.
+- Throughput approximately **30,000 × 4 / 1024 = 117.19 MiB/s**; this is a calculated upper bound, not a guaranteed benchmark number.
+- 1 MiB sequential: ECS **200 MiB/s** is lower than the disk's 350 MiB/s, so ECS is the upper bound.
+- NAS 150 MiB/s over network: upgrading ESSD PL will not directly resolve this; investigate NAS and client networking.
+- When ECS is upgraded to 400 MiB/s, the disk's 350 MiB/s becomes the next ceiling, assuming no other limits intervene.
 
-### 21.4. Phần B — Thiết kế benchmark
+### 21.4. Part B — Designing benchmarks
 
-Thiết kế ít nhất ba phép đo trên **sandbox**:
+Design at least three measurements in a **sandbox**:
 
-| Bài đo | Môi trường | Cấu hình gợi ý | Chỉ số cần thu |
+| Test | Environment | Suggested Config | Metrics to Collect |
 | --- | --- | --- | --- |
-| B1 | ESSD test file | fio randread, 4 KiB, QD khác nhau | IOPS, clat p95/p99, queue depth |
-| B2 | ESSD test file | fio sequential read, 1 MiB | MiB/s, CPU, storage bandwidth |
-| B3 | NAS test directory | Đọc file lớn trên một và nhiều ECS | MiB/s, NFS stats, network và latency |
-| B4 | NAS test directory | Tạo/đọc nhiều file nhỏ | Metadata ops/s, p95, retransmissions |
+| B1 | ESSD test file | `fio randread`, 4 KiB, varying QD | IOPS, `clat` p95/p99, queue depth |
+| B2 | ESSD test file | `fio` sequential read, 1 MiB | MiB/s, CPU, storage bandwidth |
+| B3 | NAS test directory | Reading large files on one and multiple ECS | MiB/s, NFS stats, network, and latency |
+| B4 | NAS test directory | Creating/reading many small files | Metadata ops/s, p95, retransmissions |
 
-Yêu cầu ghi rõ test file path, không ghi vào live DB, không dùng raw device, có thời gian thử nghiệm được phê duyệt và có đủ dung lượng.
+Explicitly specify test file paths, do not write to live DBs, do not use raw devices, obtain an approved test window, and confirm adequate free space.
 
-### 21.5. Phần C — Đề xuất cải thiện
+### 21.5. Part C — Improvement proposals
 
-Giải thích khi nào nên:
+Explain when to:
 
-- Tăng **ESSD PL/provisioned performance**.
-- Thay **ECS instance type** có I/O limit cao hơn.
-- Tách WAL/data/temp lên các disk khác nhau.
-- Chuyển dữ liệu dùng chung sang NAS hoặc thay loại NAS phù hợp workload.
-- Chuyển object lớn sang OSS và dùng SDK/lifecycle phù hợp.
-- Tối ưu batch chunk size, concurrency, cache, read-ahead và parallel upload.
-- Giảm tail latency bằng cách bớt queue depth thay vì cố tăng IOPS vô hạn.
+- Increase **ESSD PL/provisioned performance**.
+- Switch to an **ECS instance type** with higher I/O limits.
+- Separate WAL/data/temp across distinct disks.
+- Move shared data to NAS or switch to a NAS tier suited to the workload.
+- Move large objects to OSS using appropriate SDKs/lifecycle policies.
+- Optimize batch chunk size, concurrency, caching, read-ahead, and parallel uploads.
+- Reduce tail latency by lowering queue depth rather than endlessly increasing IOPS.
 
-Mỗi đề xuất phải có **giả thuyết**, **metric xác minh**, **ước tính chi phí** và **phương án rollback**.
+Each proposal must include a **hypothesis**, **verification metrics**, **cost estimate**, and **rollback plan**.
 
-### 21.6. Tiêu chí hoàn thành
+### 21.6. Completion criteria
 
-Bài thực hành đạt khi người học:
+The exercise passes when the learner:
 
-- Dùng đúng đơn vị IOPS, KiB/MiB/s, ms.
-- Tính được giới hạn theo min(disk, instance, workload) và IO size.
-- Tách đường **ESSD block** với đường **NAS network file**.
-- Có benchmark với pattern và queue depth ghi rõ, không phá dữ liệu.
-- Phân biệt latency ứng dụng, OS và disk, kiểm tra p99.
-- Có dashboard/alert và kế hoạch phục hồi/backup.
-- Kết luận có bằng chứng chứ không chỉ “thấy disk đang chậm thì mua PL cao hơn”.
+- Uses units correctly: IOPS, KiB/MiB/s, ms.
+- Computes bounds using `min(disk, instance, workload)` and I/O size.
+- Separates the **ESSD block** path from the **NAS network file** path.
+- Designs non-destructive benchmarks with explicitly documented patterns and queue depths.
+- Distinguishes application, OS, and disk latencies and checks p99.
+- Includes dashboards/alerts and backup/recovery plans.
+- Draws evidence-based conclusions rather than simply "the disk looks slow so buy a higher PL."
 
-## 22. Những ngộ nhận thường gặp
+## 22. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Disk 100.000 IOPS thì mọi ứng dụng đều đạt 100.000 IOPS” | Phụ thuộc IO size, QD, latency, read/write mix, ECS và pattern |
-| “IOPS cao đồng nghĩa throughput cao” | Throughput xấp xỉ IOPS × IO size, có trần độc lập |
-| “Average latency tốt là đủ” | p95/p99 có thể gây timeout trong request nhiều bước |
-| “Thêm một disk là cộng đôi tốc độ” | Có thể bị ECS aggregate I/O limit hoặc ứng dụng không chia tải |
-| “Tăng vCPU/RAM là tăng disk I/O vô hạn” | ECS có giới hạn I/O riêng; từng family/size khác nhau |
-| “Nâng ESSD PL giải quyết mọi vấn đề” | Vô ích nếu giới hạn nằm ở ECS, network, DB logic hoặc NAS |
-| “NAS và ESSD có cùng cơ chế đo IOPS” | NAS chịu network, metadata, NFS và service limits |
-| “fio nhanh tức database cũng nhanh” | Query plan, WAL, lock, cache và transaction làm workload khác |
-| “Cùng kết quả throughput thì latency giống nhau” | QD, concurrency và tail latency có thể hoàn toàn khác |
-| “Snapshot là backup database nhất quán tức thì” | Cần ứng dụng phối hợp và kiểm thử khôi phục |
-| “OSS có thể thay cloud disk POSIX cho mọi phần mềm” | Object semantics khác block/file filesystem |
-| “Burst performance là khả năng liên tục và miễn phí” | Burst có điều kiện, hạn mức và billing theo sản phẩm |
+| "A 100,000 IOPS disk delivers 100,000 IOPS to every app" | Depends on I/O size, QD, latency, read/write mix, ECS, and pattern |
+| "High IOPS automatically means high throughput" | Throughput ≈ IOPS × I/O size, with independent caps |
+| "Good average latency is enough" | p95/p99 can cause timeouts across multi-step requests |
+| "Adding another disk doubles speed" | Can be bounded by ECS aggregate I/O limits or unsharded app I/O |
+| "Adding vCPU/RAM infinitely scales disk I/O" | ECS has distinct I/O limits varying by family and size |
+| "Upgrading ESSD PL solves every problem" | Useless if the limit is ECS, network, DB logic, or NAS |
+| "NAS and ESSD share the same IOPS measurement mechanics" | NAS is subject to network, metadata, NFS, and service limits |
+| "Fast `fio` means fast database" | Query plans, WAL, locks, caches, and transactions shape real DB load |
+| "Identical throughput means identical latency" | QD, concurrency, and tail latency can differ completely |
+| "Snapshots are instant database-consistent backups" | Requires application coordination and restore testing |
+| "OSS can replace POSIX cloud disks for all software" | Object semantics differ from block/file filesystems |
+| "Burst performance is continuous and free" | Bursting has conditions, quotas, and product-specific billing |
 
-## 23. Checklist vận hành trước production
+## 23. Pre-Production Operations Checklist
 
-- [ ] Đã xác định workload I/O: random/sequential, block size, read/write mix và concurrency.
-- [ ] Đã đo **IOPS, throughput, average và p95/p99 latency** bằng cùng phương pháp.
-- [ ] Đã xác định loại cloud disk/NAS, capacity, PL và provisioned/burst settings.
-- [ ] Đã tra **per-disk** và **per-ECS-instance** IOPS/throughput limits.
-- [ ] Đã kiểm tra disk throughput/IOPS là **baseline hay burst** và chi phí kèm theo.
-- [ ] Đã kiểm tra đường NAS: mount target, NFS version, ENI/network limit, metadata và retransmits.
-- [ ] Đã đo filesystem, cache, database configuration, CPU, memory và queue depth.
-- [ ] Đã thử benchmark trên **file test an toàn**, không trên raw device có dữ liệu.
-- [ ] Đã kiểm tra nhiều disk có cùng chạm trần ECS aggregate hay không.
-- [ ] Đã kiểm tra disk free space, inode, snapshot, backup và restore.
-- [ ] Đã cấu hình SG/RAM/encryption phù hợp cho storage và ứng dụng.
-- [ ] Đã tính chi phí ECS + disk + NAS + snapshot + network + monitoring.
-- [ ] Đã kiểm tra SLO/latency và rollback sau thay đổi disk/instance type.
-- [ ] Đã lập dashboard/alerts cho saturation, capacity, tail latency và lỗi I/O.
-- [ ] Đã ghi owner, phiên bản cấu hình và ngày rà soát lại performance.
+- [ ] Workload I/O characterized: random/sequential, block size, read/write mix, and concurrency.
+- [ ] **IOPS, throughput, average, and p95/p99 latency** measured consistently.
+- [ ] Cloud disk/NAS category, capacity, PL, and provisioned/burst settings identified.
+- [ ] **Per-disk** and **per-ECS-instance** IOPS/throughput limits verified.
+- [ ] Verified whether disk throughput/IOPS is **baseline or burst**, along with associated costs.
+- [ ] NAS path verified: mount target, NFS version, ENI/network limits, metadata, and retransmits.
+- [ ] Filesystem, caching, database settings, CPU, memory, and queue depth measured.
+- [ ] Benchmarks run on **safe test files**, never on raw devices holding data.
+- [ ] Checked whether multiple disks jointly hit the ECS aggregate ceiling.
+- [ ] Disk free space, inodes, snapshots, backups, and restore procedures verified.
+- [ ] Appropriate SG/RAM/encryption configured for storage and applications.
+- [ ] Full cost calculated: ECS + disk + NAS + snapshots + network + monitoring.
+- [ ] SLOs/latency and rollback verified after disk/instance type changes.
+- [ ] Dashboards/alerts set up for saturation, capacity, tail latency, and I/O errors.
+- [ ] Owner, config version, and next performance review date recorded.
 
-## 24. Nguồn tham khảo và cách xác minh thông số chính thức
+## 24. References and How to Verify Official Specifications
 
-Khi cần triển khai trên Alibaba Cloud, nên đối chiếu **tài liệu phiên bản hiện hành** của các phần sau:
+When deploying on Alibaba Cloud, cross-check the **current documentation** for the following areas:
 
-1. **Elastic Compute Service (ECS) — Instance families / instance type specifications:** số vCPU, RAM, disk IOPS, disk bandwidth, network bandwidth, số disk/ENI, quota theo instance.
-2. **Elastic Block Storage (EBS) — Cloud disk categories / ESSD performance:** đặc tính ESSD, performance level, baseline IOPS, throughput, capacity và hiệu năng tùy loại disk.
-3. **ESSD AutoPL — Baseline, provisioned IOPS and burst:** cách đặt hiệu năng, điều kiện giới hạn và billing riêng.
-4. **ECS — Storage I/O performance:** giới hạn cloud disk I/O của instance family/size, đặc biệt khi gắn nhiều disk.
-5. **ECS — Network and storage bandwidth configuration:** tùy chọn điều chỉnh chia sẻ bandwidth trên các type đủ điều kiện.
-6. **Apsara File Storage NAS — Performance / file system types:** throughput, latency, metadata và điều kiện mount; xem các tính năng cụ thể của NAS loại đang dùng.
-7. **NAS — NFS mount best practices và troubleshooting:** mount options, network path, retransmissions, concurrent client và quyền truy cập.
-8. **CloudMonitor — ECS/EBS/NAS metrics:** tên metric, đơn vị, granularity và cơ chế cảnh báo.
-9. **Snapshots, Backup và Data Security:** consistency, encryption, vòng đời và thử nghiệm khôi phục.
-10. **Pricing Calculator và Billing:** đơn giá cloud disk theo capacity/PL/provisioned, NAS tier, snapshot, ECS và network theo region.
+1. **Elastic Compute Service (ECS) — Instance families / instance type specifications:** vCPU, RAM, disk IOPS, disk bandwidth, network bandwidth, disk/ENI counts, per-instance quotas.
+2. **Elastic Block Storage (EBS) — Cloud disk categories / ESSD performance:** ESSD characteristics, performance levels, baseline IOPS, throughput, capacity-performance relations by disk type.
+3. **ESSD AutoPL — Baseline, provisioned IOPS, and burst:** configuring performance, limits, and separate billing.
+4. **ECS — Storage I/O performance:** cloud disk I/O limits by instance family/size, especially with multiple attached disks.
+5. **ECS — Network and storage bandwidth configuration:** bandwidth-sharing adjustment options on eligible instance types.
+6. **Apsara File Storage NAS — Performance / file system types:** throughput, latency, metadata, and mount conditions; review specific features of the NAS type used.
+7. **NAS — NFS mount best practices and troubleshooting:** mount options, network paths, retransmissions, concurrent clients, and access permissions.
+8. **CloudMonitor — ECS/EBS/NAS metrics:** metric names, units, granularity, and alerting mechanisms.
+9. **Snapshots, Backup, and Data Security:** consistency, encryption, lifecycle, and restore testing.
+10. **Pricing Calculator and Billing:** cloud disk unit rates by capacity/PL/provisioned, NAS tiers, snapshots, ECS, and network by region.
 
-Trang tài liệu tổng hợp để bắt đầu tra cứu: **https://www.alibabacloud.com/help/**. Chọn đúng sản phẩm, region và loại tài nguyên thay vì sao chép thông số từ một family khác. Các giá trị minh họa trong bài **không phải giới hạn SLA hoặc giá mua được bảo đảm**.
+Starting documentation portal: **https://www.alibabacloud.com/help/**. Select the exact product, region, and resource type rather than copying specs from another family. Illustrative values in this lesson are **not SLAs or guaranteed purchase specs**.
 
-**Kết luận:** Hiệu năng lưu trữ là kết quả của cả chuỗi **ứng dụng → filesystem/OS → giới hạn ECS instance → cloud disk**, hoặc **ứng dụng → NFS/client/network → NAS**. IOPS đo số thao tác, throughput đo lượng dữ liệu và latency đo thời gian hoàn tất; chúng liên hệ nhưng không thay thế nhau. Khi chọn ESSD, NAS và ECS, chỉ tăng tài nguyên sau khi xác định đúng nút cổ chai, kiểm thử an toàn, giữ dự phòng p99 latency và kiểm soát độ tin cậy lẫn chi phí.
+**Conclusion:** Storage performance is the product of the entire chain **application → filesystem/OS → ECS instance limits → cloud disk**, or **application → NFS/client/network → NAS**. IOPS measures operation rate, throughput measures data transfer rate, and latency measures completion time; they are related but not interchangeable. When selecting ESSD, NAS, and ECS, scale resources only after isolating the true bottleneck, test safely, preserve p99 latency headroom, and manage both reliability and cost.

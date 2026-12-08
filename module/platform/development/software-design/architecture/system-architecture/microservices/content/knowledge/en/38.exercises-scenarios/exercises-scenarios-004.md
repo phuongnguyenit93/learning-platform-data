@@ -1,40 +1,40 @@
-# Ngăn gửi trùng thông báo bằng Outbox và consumer lặp an toàn
+# Preventing Duplicate Notifications Using Outbox and Idempotent Consumers
 
-> **Ngữ cảnh:** Software Design Architecture → System Architecture → Microservices → Bài tập và tình huống. README hướng dẫn thiết kế luồng thông báo đáng tin cậy khi một nghiệp vụ được commit trong database và cần phát event sang broker để gửi email, SMS, push hoặc webhook. Trọng tâm là Transactional Outbox, relay theo polling hoặc CDC, delivery at-least-once, consumer idempotency/Inbox, xử lý timeout từ provider, ordering, retry, DLQ, replay, quan sát và kiểm thử lỗi.
+> **Context:** Software Design Architecture → System Architecture → Microservices → Exercises and Scenarios. This README guides designing reliable notification flows when a business action commits to a database and must emit an event to a broker for sending email, SMS, push, or webhooks. Emphasis is placed on Transactional Outbox, polling or CDC relays, at-least-once delivery, consumer idempotency/Inbox, handling provider timeouts, ordering, retries, DLQs, replay, observability, and fault testing.
 
-## 1. Bài toán: một hành động nghiệp vụ có thể tạo nhiều thông báo
+## 1. The Problem: One Business Action Can Produce Multiple Notifications
 
-Giả sử khách hàng đặt đơn hàng. Order Service ghi đơn vào PostgreSQL rồi phát `OrderPlaced` lên Kafka để Notification Service gửi email xác nhận.
+Suppose a customer places an order. Order Service writes the order to PostgreSQL and emits `OrderPlaced` to Kafka so Notification Service sends a confirmation email.
 
-Một cách triển khai ngây thơ:
+A naive implementation:
 
-1. Mở transaction database.
-2. Insert Order.
-3. Gọi Kafka producer.
-4. Commit database.
+1. Open a database transaction.
+2. Insert the Order.
+3. Call the Kafka producer.
+4. Commit the database.
 
-Cách này có hai failure window:
+This approach has two failure windows:
 
-- Kafka nhận event nhưng database commit thất bại. Consumer gửi email cho một đơn hàng không tồn tại.
-- Database commit thành công nhưng process chết trước khi gửi Kafka. Đơn hàng tồn tại nhưng không có event và khách hàng không nhận email.
+- Kafka receives the event, but the database commit fails. The consumer sends an email for a non-existent order.
+- The database commit succeeds, but the process crashes before sending to Kafka. The order exists without an event, and the customer never gets an email.
 
-Nếu đổi thứ tự, commit database trước rồi publish event, cửa sổ lỗi vẫn còn: process có thể chết sau commit và trước publish. Nếu publish trước rồi commit, consumer có thể thấy event trước khi dữ liệu nghiệp vụ bền vững.
+Reversing the order—committing the database first and publishing afterward—still leaves a failure window: the process can crash after commit and before publish. Publishing first and committing afterward lets consumers see events before business data is durable.
 
-Đây là vấn đề **dual write**: hai hệ thống độc lập (database và message broker) cần được cập nhật như một thao tác logic, nhưng không có một transaction nguyên tử chung bảo đảm cả hai cùng thành công hoặc cùng thất bại.
+This is the **dual-write problem**: two independent systems (database and message broker) must be updated as one logical operation, yet no shared atomic transaction guarantees both succeed or fail together.
 
-Một vấn đề khác xuất hiện khi relay hoặc consumer retry:
+Another problem arises when relays or consumers retry:
 
-- Relay gửi event thành công nhưng mất response hoặc chết trước khi đánh dấu event đã publish.
-- Broker đã lưu message nhưng publisher không nhận được acknowledgement.
-- Consumer xử lý nghiệp vụ xong nhưng chết trước khi commit offset/ack.
-- Provider email nhận yêu cầu nhưng response timeout, khiến client không biết email đã được nhận hay chưa.
-- Broker redeliver cùng message sau rebalance, network failure hoặc retry.
+- The relay sends an event successfully but loses the response or crashes before marking the event published.
+- The broker stores the message, but the publisher never receives the acknowledgement.
+- The consumer finishes business processing but crashes before committing the offset/ack.
+- The email provider receives the request, but the response times out, leaving the client uncertain whether the email was accepted.
+- The broker redelivers the same message after a rebalance, network failure, or retry.
 
-Vì vậy, hệ thống phân tán thường phải chấp nhận **một message có thể được giao nhiều lần**. Mục tiêu thiết kế là mỗi business effect chỉ xảy ra một lần theo định nghĩa nghiệp vụ, dù message được nhận nhiều lần.
+Consequently, distributed systems usually must accept that **a message can be delivered multiple times**. The design goal is that each business effect occurs only once per business definition, even if the message is received multiple times.
 
-## 2. Hai cơ chế phối hợp: Outbox ở producer, Inbox ở consumer
+## 2. Two Coordinated Mechanisms: Outbox on Producer, Inbox on Consumer
 
-Transactional Outbox giải quyết việc ghi trạng thái nghiệp vụ và ý định phát event trong cùng database transaction. Consumer Inbox hoặc idempotency store giải quyết việc một event được giao nhiều lần.
+Transactional Outbox solves writing business state and publication intent in the same database transaction. Consumer Inbox or an idempotency store handles duplicate event deliveries.
 
 ~~~text
 Client
@@ -67,24 +67,24 @@ Notification Dispatcher
 Email / SMS / Push Provider
 ~~~
 
-Hai phần có vai trò khác nhau:
+Each part plays a distinct role:
 
-- **Outbox:** không để event bị mất giữa lúc commit dữ liệu nghiệp vụ và lúc publish.
-- **Inbox/idempotent consumer:** không áp dụng cùng một business effect nhiều lần khi broker giao trùng.
-- **Provider idempotency:** giảm rủi ro gửi lặp khi một request tới nhà cung cấp đã được chấp nhận nhưng response bị mất.
-- **Reconciliation:** phát hiện trạng thái không rõ giữa hệ thống nội bộ và provider.
+- **Outbox:** prevents losing events between committing business data and publishing.
+- **Inbox/idempotent consumer:** prevents applying the same business effect multiple times when the broker delivers duplicates.
+- **Provider idempotency:** reduces duplicate-send risk when a provider request is accepted but the response is lost.
+- **Reconciliation:** detects unknown states between internal systems and providers.
 
-Outbox không tự làm consumer idempotent. Inbox cũng không thể bảo đảm email chỉ được gửi đúng một lần nếu nhà cung cấp không có cơ chế idempotency hoặc tra cứu trạng thái.
+Outbox does not automatically make consumers idempotent. Inbox alone cannot guarantee an email is sent only once if the provider lacks idempotency or status lookup.
 
-## 3. Transactional Outbox hoạt động thế nào?
+## 3. How Does Transactional Outbox Work?
 
-Trong cùng một transaction database, service ghi:
-1. Thay đổi nghiệp vụ (ví dụ Order).
-2. Một bản ghi Outbox mô tả event cần phát.
+Inside a single database transaction, the service writes:
+1. The business change (e.g., Order).
+2. An Outbox record describing the event to emit.
 
-Nếu transaction rollback, cả Order và Outbox đều rollback. Nếu commit, cả hai cùng tồn tại bền vững. Một relay độc lập đọc Outbox và publish event lên broker.
+If the transaction rolls back, both Order and Outbox roll back. If it commits, both persist durably. An independent relay reads the Outbox and publishes events to the broker.
 
-Ví dụ:
+Example:
 
 ~~~text
 BEGIN;
@@ -99,13 +99,13 @@ INSERT INTO outbox_events (
 COMMIT;
 ~~~
 
-Điểm quan trọng là service không cần một distributed transaction giữa PostgreSQL và Kafka. Database transaction chỉ bảo đảm **business state và publication intent** cùng commit. Việc chuyển intent thành message diễn ra bất đồng bộ và có thể retry.
+The key insight is that the service does not need a distributed transaction across PostgreSQL and Kafka. The database transaction guarantees only that **business state and publication intent** commit together. Turning that intent into a broker message happens asynchronously and is retryable.
 
-Nếu broker tạm ngừng, Outbox giữ event để relay gửi lại khi broker phục hồi. Nếu service chết ngay sau commit, relay khác vẫn có thể tiếp tục từ bản ghi bền vững.
+If the broker is temporarily down, the Outbox retains events for the relay to resend upon recovery. If the service dies right after commit, another relay instance can still continue from the durable record.
 
-## 4. Mô hình dữ liệu Outbox
+## 4. Outbox Data Model
 
-Một bảng tổng quát có thể gồm:
+A general-purpose table might look like:
 
 ~~~sql
 CREATE TABLE outbox_events (
@@ -130,34 +130,34 @@ CREATE INDEX idx_outbox_unpublished
     WHERE published_at IS NULL;
 ~~~
 
-Các cột có ý nghĩa:
+Column meanings:
 
-| Cột | Mục đích |
+| Column | Purpose |
 | --- | --- |
-| `event_id` | ID ổn định duy nhất của event, dùng cho dedup |
-| `aggregate_type` | Loại aggregate tạo event |
-| `aggregate_id` | ID aggregate, ví dụ order ID |
-| `aggregate_version` | Version/sequence để kiểm soát thứ tự nếu cần |
-| `event_type` | Tên sự kiện đã xảy ra |
-| `schema_version` | Phiên bản contract |
-| `payload` | Nội dung event đã serialize |
-| `headers` | Metadata được allowlist, ví dụ correlation ID |
-| `occurred_at` | Thời điểm nghiệp vụ xảy ra |
-| `created_at` | Thời điểm ghi Outbox |
-| `published_at` | Thời điểm relay đánh dấu đã publish |
-| `attempts` | Số lần thử publish |
-| `next_attempt_at` | Thời điểm được phép thử lại |
-| `last_error_code` | Mã lỗi cuối, không lưu secret hoặc payload nhạy cảm |
+| `event_id` | Unique stable event ID used for dedup |
+| `aggregate_type` | Aggregate type that emitted the event |
+| `aggregate_id` | Aggregate ID, e.g., order ID |
+| `aggregate_version` | Version/sequence for ordering control if needed |
+| `event_type` | Name of the event that occurred |
+| `schema_version` | Contract version |
+| `payload` | Serialized event content |
+| `headers` | Allowlisted metadata, e.g., correlation ID |
+| `occurred_at` | Business occurrence timestamp |
+| `created_at` | Timestamp when Outbox row was written |
+| `published_at` | Timestamp when relay marked published |
+| `attempts` | Publish attempt count |
+| `next_attempt_at` | Earliest allowed retry timestamp |
+| `last_error_code` | Last error code; never store secrets or sensitive payloads |
 
-Schema thực tế có thể khác. Một số hệ thống tách bảng trạng thái relay, lưu payload dưới dạng text/bytea, dùng partitioning hoặc CDC. Chọn cấu trúc phù hợp database và throughput.
+Actual schemas can vary. Some systems use a separate relay-status table, store payloads as text/bytea, or use partitioning or CDC. Pick a structure suited to your database and throughput.
 
-`event_id` phải được tạo một lần khi transaction tạo event và giữ nguyên qua mọi lần retry. Không tạo ID mới mỗi lần relay gửi lại; nếu làm vậy, consumer sẽ tưởng mỗi lần giao là một event mới.
+`event_id` must be generated once when the transaction creates the event and remain unchanged across all retries. Never generate a new ID on relay retries; otherwise, consumers will mistake every redelivery for a brand-new event.
 
-Không nên lưu object JPA tùy ý hoặc toàn bộ entity graph vào payload. Hãy tạo event contract rõ ràng, chứa thông tin cần thiết cho consumer và có schema version.
+Avoid dumping arbitrary JPA objects or full entity graphs into the payload. Define an explicit event contract containing what consumers need, with a schema version.
 
-## 5. Tạo Outbox cùng transaction nghiệp vụ trong Java/Spring
+## 5. Creating Outbox Rows in the Business Transaction in Java/Spring
 
-Ví dụ entity đơn giản:
+Simple entity example:
 
 ~~~java
 @Entity
@@ -257,13 +257,13 @@ public class OrderApplicationService {
 }
 ~~~
 
-Ví dụ giả định `orders` và `outbox` dùng cùng datasource và cùng transaction manager. Cần bảo đảm hai repository tham gia **cùng một database transaction**. Nếu Outbox được ghi vào database khác, atomicity không còn được bảo đảm.
+This assumes `orders` and `outbox` share the same datasource and transaction manager. Ensure both repositories participate in **the same database transaction**. If Outbox writes to a separate database, atomicity is lost.
 
-Không publish Kafka trực tiếp trong method này rồi nghĩ rằng `@Transactional` sẽ bao trùm cả broker. Spring transaction của JPA không tự tạo một transaction nguyên tử với Kafka. Một transaction synchronization hoặc `afterCommit` có thể giúp trigger relay sớm, nhưng không thay thế Outbox bền vững: process vẫn có thể chết sau commit và trước callback.
+Do not publish directly to Kafka inside this method assuming `@Transactional` covers the broker. A Spring JPA transaction does not automatically form an atomic transaction with Kafka. Transaction synchronization or `afterCommit` hooks can trigger the relay sooner, but cannot replace a durable Outbox: the process can still crash after commit and before the callback runs.
 
-## 6. Event contract nên biểu diễn sự kiện đã xảy ra
+## 6. Event Contracts Should Represent Facts That Have Happened
 
-Ví dụ event:
+Example event:
 
 ~~~json
 {
@@ -284,23 +284,23 @@ Ví dụ event:
 }
 ~~~
 
-Đây là payload minh họa. Event cần:
-- ID duy nhất, ổn định qua retry.
-- Event type và schema version.
-- Thời điểm xảy ra theo business semantics.
-- Aggregate identity/version nếu ordering cần thiết.
-- Payload tối thiểu đủ cho consumer.
-- Correlation/causation metadata nếu có mục đích.
-- Data classification và retention.
-- Producer owner và contract compatibility.
+Illustrative payload. Events need:
+- A unique ID stable across retries.
+- Event type and schema version.
+- Occurrence timestamp with business semantics.
+- Aggregate identity/version if ordering is needed.
+- Minimal payload sufficient for consumers.
+- Correlation/causation metadata when purposeful.
+- Data classification and retention rules.
+- Producer ownership and contract compatibility.
 
-Một `OrderPlaced` event nên thể hiện đơn đã được tạo thành công. Không dùng event như `SendEmailNow` nếu đó chỉ là một lệnh kỹ thuật, trừ khi command semantics được thiết kế rõ. Consumer có thể quyết định kênh và template theo policy của Notification domain.
+An `OrderPlaced` event expresses that the order was created. Avoid events like `SendEmailNow` when that is merely a technical command, unless command semantics are explicitly intended. Consumers can decide channels and templates per Notification domain policies.
 
-Không đưa access token, password, payment card data hoặc toàn bộ customer profile vào event. Event có thể được lưu ở broker lâu, replay nhiều lần và được nhiều consumer đọc.
+Never put access tokens, passwords, payment card data, or full customer profiles into events. Events can reside in the broker for long retention periods, be replayed repeatedly, and be read by multiple consumers.
 
-## 7. Polling relay: đọc Outbox rồi publish
+## 7. Polling Relay: Reading Outbox and Publishing
 
-Một relay polling định kỳ tìm các event chưa publish, gửi lên broker và cập nhật trạng thái. Pseudocode:
+A polling relay periodically queries unpublished events, sends them to the broker, and updates their status. Pseudocode:
 
 ~~~text
 loop:
@@ -312,19 +312,19 @@ loop:
   wait briefly
 ~~~
 
-Trình tự phải là:
+The sequence must be:
 1. Claim event.
 2. Publish.
-3. Chờ broker xác nhận theo semantics đã cấu hình.
-4. Đánh dấu Outbox đã publish.
+3. Wait for broker acknowledgement per configured semantics.
+4. Mark Outbox row published.
 
-Nếu đánh dấu trước khi publish, process có thể chết và event bị mất. Nếu publish xong rồi chết trước khi đánh dấu, event có thể được gửi lại. Đây là lý do consumer phải idempotent.
+Marking before publishing risks losing events on crash. Publishing and crashing before marking can resend the event—which is why consumers must be idempotent.
 
-### 7.1. Claim an toàn khi có nhiều relay
+### 7.1. Safe Claiming With Multiple Relays
 
-Nhiều relay có thể cùng chạy để tăng throughput. Nếu không khóa hoặc claim row, hai relay có thể đọc cùng event và publish đồng thời.
+Multiple relays can run concurrently for throughput. Without row locking or claiming, two relays could read and publish the same event simultaneously.
 
-Với PostgreSQL, một pattern thường dùng là transaction ngắn với `FOR UPDATE SKIP LOCKED`:
+With PostgreSQL, a common pattern is a short transaction using `FOR UPDATE SKIP LOCKED`:
 
 ~~~sql
 BEGIN;
@@ -337,74 +337,74 @@ ORDER BY created_at, event_id
 FOR UPDATE SKIP LOCKED
 LIMIT 100;
 
--- Claim/update lease hoặc giữ lock trong transaction publish
--- theo thiết kế relay.
+-- Claim/update lease or hold lock during publish transaction
+-- according to relay design.
 
 COMMIT;
 ~~~
 
-Đoạn trên chỉ minh họa phần lấy hàng. Không giữ transaction và row locks mở lâu trong khi chờ broker nếu throughput hoặc lock contention là vấn đề. Có thể dùng claim lease (`claimed_by`, `lease_until`) rồi publish ngoài transaction, với cơ chế lease expiry và xử lý worker chết.
+The snippet only illustrates row fetching. Avoid holding database transactions and row locks open while waiting on the broker if throughput or lock contention is a concern. Instead, acquire a claim lease (`claimed_by`, `lease_until`) and publish outside the transaction, with lease expiry and dead-worker reclamation.
 
-Một lease cần:
+A lease needs:
 - Worker ID.
-- Thời điểm hết hạn.
-- Số lần claim.
-- Cách reclaim sau khi worker crash.
-- Cách tránh worker cũ cập nhật trạng thái sau khi lease đã được worker khác nhận.
-- Không đánh dấu published khi broker chưa xác nhận.
+- Expiration timestamp.
+- Claim attempt counter.
+- Reclamation logic after worker crash.
+- Fencing so an old worker cannot overwrite state after another worker took over the lease.
+- Never marking published without broker confirmation.
 
-`SKIP LOCKED` là tính năng cụ thể của một số database, không phải SQL portable. Với MySQL hoặc hệ khác, chọn locking/claim strategy tương ứng.
+`SKIP LOCKED` is database-specific, not universally portable SQL. For MySQL or other engines, choose the corresponding locking/claiming strategy.
 
-### 7.2. Không giả định batch publish là nguyên tử
+### 7.2. Do Not Assume Batch Publishing Is Atomic
 
-Nếu một batch có 100 event, broker có thể nhận 97 và 3 event lỗi. Relay cần theo dõi acknowledgement theo từng event hoặc theo semantics batch API; không đánh dấu cả batch published chỉ vì request tổng thể trả về.
+If a batch has 100 events, the broker might accept 97 and reject 3. The relay must track acknowledgements per event or per batch API semantics; never mark an entire batch published merely because the batch call returned.
 
-## 8. Polling relay: retry và backoff
+## 8. Polling Relay: Retries and Backoff
 
-Khi broker unavailable hoặc lỗi tạm thời:
-- Giữ Outbox event chưa publish.
-- Tăng `attempts`.
-- Đặt `next_attempt_at` theo exponential backoff.
-- Thêm jitter để nhiều relay không retry đồng thời.
-- Ghi `last_error_code` đã chuẩn hóa.
-- Đưa alert khi tuổi event chưa publish vượt ngưỡng nghiệp vụ.
+When the broker is unavailable or returns transient errors:
+- Leave the Outbox event unpublished.
+- Increment `attempts`.
+- Set `next_attempt_at` using exponential backoff.
+- Add jitter so multiple relays do not retry in lockstep.
+- Record a normalized `last_error_code`.
+- Alert when unpublished event age exceeds business thresholds.
 
-Ví dụ backoff:
+Example backoff:
 
 \[
 delay_n = \min(delay_{max}, delay_{base} \times 2^n) + jitter
 \]
 
-Các tham số cần giới hạn. Không retry liên tục mỗi vài mili giây khi broker đang outage; điều đó tạo load và log storm. Không retry vô hạn mà không có cảnh báo hoặc cơ chế xử lý poison event.
+All parameters must be bounded. Do not tight-loop retries every few milliseconds during a broker outage; that causes load and log storms. Do not retry infinitely without alerts or poison-event handling.
 
-Phân biệt:
-- Lỗi tạm thời: timeout, throttling, leader election, network interruption.
-- Lỗi cấu hình/quyền: topic không tồn tại, ACL sai, credential hết hạn.
-- Lỗi dữ liệu: payload serialize sai, schema không hợp lệ.
-- Lỗi logic: event không phù hợp contract.
+Distinguish error classes:
+- Transient errors: timeouts, throttling, leader elections, network interruptions.
+- Config/permission errors: missing topic, bad ACLs, expired credentials.
+- Data errors: malformed serialization, invalid schema.
+- Logic errors: event violates contract.
 
-Lỗi tạm thời có thể retry. Lỗi cấu hình cần alert và sửa. Payload lỗi không nên bị retry nóng vô hạn; cần quarantine/parking state và quy trình điều tra, nhưng không được âm thầm bỏ event.
+Transient errors are retryable. Config errors require alerting and fixing. Invalid payloads should not hot-loop forever; move them to a quarantine/parking state with an investigation process, without silently dropping events.
 
-## 9. Cửa sổ duplicate của Outbox relay
+## 9. The Outbox Relay Duplicate Window
 
-Một tình huống quan trọng:
+A critical scenario:
 
-1. Relay gửi event `E1`.
-2. Broker ghi event thành công.
-3. Broker gửi acknowledgement nhưng network bị đứt trước khi relay nhận.
-4. Relay timeout, không biết broker đã nhận hay chưa.
-5. Relay thử lại `E1`.
-6. Broker có thể chứa hai bản giao cùng event ID.
+1. Relay sends event `E1`.
+2. Broker persists the event successfully.
+3. Broker sends an acknowledgement, but the network drops before the relay receives it.
+4. Relay times out, unsure whether the broker received it.
+5. Relay retries `E1`.
+6. Broker may now hold two deliveries sharing the same event ID.
 
-Một tình huống khác: relay nhận acknowledgement, nhưng process chết trước khi cập nhật `published_at`. Khi khởi động lại, event được gửi lại.
+Another scenario: the relay receives the acknowledgement, then crashes before updating `published_at`. Upon restart, the event is sent again.
 
-Không thể loại bỏ hoàn toàn cửa sổ này chỉ bằng thứ tự cập nhật database và broker nếu không có transaction chung được hỗ trợ end-to-end. Thiết kế phổ biến là **at-least-once publication + idempotent consumption**.
+You cannot eliminate this window solely by ordering database and broker updates without an end-to-end shared transaction. The standard design is **at-least-once publication + idempotent consumption**.
 
-Broker producer idempotence có thể giảm duplicate do retry trong một producer session/semantics cụ thể, nhưng không thay thế event identity và consumer dedup qua process restart, relay reprocessing hoặc nhiều publisher.
+Broker producer idempotence can reduce duplicates from retries within a specific producer session/semantics, but does not replace event identity and consumer deduplication across process restarts, relay reprocessing, or multiple publishers.
 
-## 10. CDC relay: dùng Change Data Capture
+## 10. CDC Relay: Using Change Data Capture
 
-Thay vì polling bảng Outbox, có thể dùng CDC đọc transaction log của database (ví dụ PostgreSQL WAL hoặc MySQL binlog) rồi chuyển event sang broker.
+Instead of polling the Outbox table, CDC reads the database transaction log (e.g., PostgreSQL WAL or MySQL binlog) and forwards events to the broker.
 
 ~~~text
 Business transaction
@@ -422,46 +422,46 @@ Business transaction
        Kafka topic
 ~~~
 
-Ưu điểm:
-- Giảm polling queries và row-lock contention.
-- Có thể giữ thứ tự commit trong phạm vi connector/partition phù hợp.
-- Tận dụng log stream của database.
-- Phù hợp throughput cao hoặc nhiều bảng Outbox.
+Advantages:
+- Reduces polling queries and row-lock contention.
+- Preserves commit order within appropriate connector/partition scopes.
+- Leverages the database's log stream.
+- Fits high throughput or multiple Outbox tables.
 
-Nghĩa vụ bổ sung:
-- Connector lifecycle và offset management.
+Additional operational responsibilities:
+- Connector lifecycle and offset management.
 - Replication slot/binlog retention.
-- Schema history và schema evolution.
-- Snapshot initial load.
-- Connector lag và restart.
-- WAL/binlog disk growth khi connector dừng.
-- Duplicate sau restart hoặc offset replay.
-- Routing/partitioning và transform.
-- Monitoring và backup cấu hình.
+- Schema history and schema evolution.
+- Initial snapshot loading.
+- Connector lag and restarts.
+- WAL/binlog disk growth if the connector stops.
+- Duplicates after restarts or offset replays.
+- Routing/partitioning and transformations.
+- Monitoring and configuration backups.
 
-CDC cũng không làm delivery exactly-once đến mọi consumer. Connector có thể phát lại sau khi restart hoặc khi offset chưa được commit; consumer vẫn cần idempotency.
+CDC does not make delivery exactly-once to every consumer either. Connectors can replay after restarts or uncommitted offsets; consumers still require idempotency.
 
-### 10.1. Polling hay CDC?
+### 10.1. Polling or CDC?
 
-| Tiêu chí | Polling relay | CDC relay |
+| Criterion | Polling Relay | CDC Relay |
 | --- | --- | --- |
-| Độ phức tạp ban đầu | Thường thấp hơn | Cao hơn |
-| Tải database | Query/claim/update theo batch | Đọc transaction log |
-| Ordering | Phải thiết kế query/partition/aggregate | Có thể tận dụng log order, nhưng còn partition semantics |
-| Throughput | Phù hợp thấp đến vừa, có thể scale | Phù hợp workload lớn nếu connector được vận hành tốt |
-| Vận hành | Worker, retry, lease, cleanup | Connector, offsets, replication slots, schema history |
-| Latency | Theo polling interval và batch | Gần realtime theo log stream |
-| Recovery | Reclaim rows và retry | Replay từ offset/checkpoint, quản lý log retention |
+| Initial complexity | Typically lower | Higher |
+| Database load | Batched queries/claims/updates | Reads transaction log |
+| Ordering | Must design queries/partitions/aggregates | Leverages log order, still subject to partition semantics |
+| Throughput | Good for low-to-medium; scalable | Suited to high workloads if connectors are well-operated |
+| Operations | Workers, retries, leases, cleanup | Connectors, offsets, replication slots, schema history |
+| Latency | Based on polling interval and batches | Near real-time from log stream |
+| Recovery | Reclaim rows and retry | Replay from offset/checkpoint, manage log retention |
 
-Chọn theo throughput, latency, database capability và năng lực vận hành. Đừng chọn CDC chỉ vì nó có vẻ hiện đại nếu nhóm chưa có năng lực quản lý connector và transaction log retention.
+Choose based on throughput, latency, database capabilities, and operational maturity. Do not adopt CDC solely because it sounds modern if the team cannot manage connectors and transaction-log retention.
 
-## 11. Consumer idempotency: cùng event, cùng business effect
+## 11. Consumer Idempotency: Same Event, Same Business Effect
 
-Consumer có thể nhận cùng event nhiều lần. Một consumer idempotent bảo đảm xử lý lại cùng event không tạo thêm business effect ngoài ý muốn.
+Consumers can receive the same event multiple times. An idempotent consumer ensures reprocessing the same event produces no unintended extra business effects.
 
-Ví dụ Notification Service nhận `OrderPlaced`. Nếu cùng event được giao ba lần, nó chỉ nên tạo một notification job theo policy, thay vì ba job gửi email.
+For example, Notification Service receives `OrderPlaced`. If the same event is delivered three times, it should create one notification job per policy rather than three email jobs.
 
-Một cách phổ biến là **Inbox table** với unique key theo consumer và event ID:
+A common approach is an **Inbox table** keyed uniquely by consumer and event ID:
 
 ~~~sql
 CREATE TABLE inbox_events (
@@ -474,18 +474,18 @@ CREATE TABLE inbox_events (
 );
 ~~~
 
-Consumer thực hiện trong một database transaction:
-1. Insert Inbox record.
-2. Nếu unique conflict, event đã được xử lý hoặc đang được ghi nhận; bỏ qua duplicate theo policy.
-3. Nếu insert mới, ghi business effect hoặc notification job.
-4. Commit cả Inbox và business effect cùng nhau.
-5. Chỉ sau khi transaction thành công mới ack/commit message offset.
+Inside one database transaction, the consumer:
+1. Inserts the Inbox record.
+2. On unique conflict, the event has already been processed or recorded; ignore the duplicate per policy.
+3. On a new insert, persists the business effect or notification job.
+4. Commits Inbox and business effect together.
+5. Acks/commits the message offset only after the transaction succeeds.
 
-Nếu transaction rollback, Inbox record và business effect cùng rollback, broker có thể giao lại event. Nếu transaction commit nhưng ack bị mất, broker giao lại; unique key giúp consumer nhận ra duplicate.
+If the transaction rolls back, Inbox and business effect roll back together, allowing broker redelivery. If the transaction commits and the ack is lost, the broker redelivers and the unique key catches the duplicate.
 
-## 12. Consumer Inbox trong Java/Spring
+## 12. Consumer Inbox in Java/Spring
 
-Ví dụ service xử lý event:
+Example event-handling service:
 
 ~~~java
 @Service
@@ -521,7 +521,7 @@ public class OrderPlacedConsumer {
 }
 ~~~
 
-`insertIfAbsent` cần được triển khai bằng thao tác database nguyên tử, không phải `SELECT` rồi `INSERT` ở hai câu lệnh không khóa. Với PostgreSQL:
+`insertIfAbsent` must be implemented as an atomic database operation, not an unlocked `SELECT` followed by `INSERT`. In PostgreSQL:
 
 ~~~sql
 INSERT INTO inbox_events (
@@ -531,13 +531,13 @@ VALUES (:consumer, :eventId, 'RECEIVED')
 ON CONFLICT (consumer_name, event_id) DO NOTHING;
 ~~~
 
-Kiểm tra số row được insert. Nếu bằng 0, unique conflict cho biết event đã có. Nếu bằng 1, transaction hiện tại sở hữu lần xử lý đầu tiên.
+Check the affected row count. Zero means a unique conflict occurred because the event already exists; one means the current transaction owns first-time processing.
 
-Một entity Inbox có thể dùng `status=RECEIVED/PROCESSED/FAILED`, nhưng state machine cần rõ. Nếu insert Inbox và đánh dấu PROCESSED trước khi business effect hoàn tất ở một transaction khác, event có thể bị bỏ qua vĩnh viễn sau crash. Ưu tiên ghi dedup record và effect cùng transaction khi chúng cùng database.
+An Inbox entity might track `status=RECEIVED/PROCESSED/FAILED`, but the state machine must be airtight. If an Inbox row is committed as `PROCESSED` before the business effect finishes in another transaction, a crash can skip the event permanently. Prefer committing the dedup record and effect in the same transaction when they share a database.
 
-## 13. Vì sao `SELECT` rồi `INSERT` không đủ?
+## 13. Why `SELECT` Then `INSERT` Is Insufficient
 
-Một cách ngây thơ:
+A naive check:
 
 ~~~java
 if (!inbox.existsByEventId(event.eventId())) {
@@ -546,7 +546,7 @@ if (!inbox.existsByEventId(event.eventId())) {
 }
 ~~~
 
-Hai consumer thread có thể chạy đồng thời:
+Two consumer threads can race concurrently:
 
 ~~~text
 Consumer A: SELECT -> not found
@@ -557,15 +557,15 @@ Consumer A: create job
 Consumer B: create job
 ~~~
 
-Cả hai cùng thấy chưa có record. Chỉ unique constraint ở database mới là hàng rào cuối cùng chống race condition.
+Both see no existing record. Only a database unique constraint serves as the final barrier against race conditions.
 
-Có thể xử lý duplicate key exception, nhưng trong một số ORM/transaction manager, exception có thể đánh dấu transaction rollback-only. Dùng `INSERT ... ON CONFLICT DO NOTHING` hoặc API tương đương giúp điều khiển kết quả rõ hơn.
+You can catch duplicate-key exceptions, though in some ORM/transaction managers an exception marks the transaction rollback-only. Using `INSERT ... ON CONFLICT DO NOTHING` or an equivalent atomic API provides cleaner control flow.
 
-**Không chỉ kiểm tra ở memory, cache hoặc ConcurrentHashMap.** Những cơ chế đó không hoạt động xuyên process, restart, nhiều replica hoặc region.
+**Never rely solely on in-memory checks, caches, or `ConcurrentHashMap`.** Those do not hold across processes, restarts, multiple replicas, or regions.
 
-## 14. Transaction boundary của consumer
+## 14. Consumer Transaction Boundaries
 
-Cần xác định chính xác thứ gì nằm trong một transaction:
+Be exact about what lives inside the transaction:
 
 ~~~text
 Broker delivers event
@@ -581,26 +581,26 @@ COMMIT
 ACK / commit broker offset
 ~~~
 
-Nếu consumer commit broker offset trước database commit, process có thể chết và message không được giao lại dù business effect chưa lưu.
+If the consumer commits the broker offset before the database commits, a crash prevents redelivery even though the business effect was never saved.
 
-Nếu database commit trước broker ack, process có thể chết ở giữa; message được giao lại nhưng Inbox dedup giúp bỏ qua effect lần hai.
+If the database commits before the broker ack, a crash in between triggers redelivery, and Inbox dedup safely ignores the second attempt.
 
-Đây là lựa chọn phổ biến: **DB effect commit trước, broker ack sau**, chấp nhận redelivery và xử lý bằng idempotency.
+This is the standard choice: **commit DB effects first, ACK broker afterward**, accepting redelivery and handling it via idempotency.
 
-Transaction manager của Spring Kafka và JPA có thể được cấu hình theo nhiều cách, nhưng không mặc định mọi transaction đều nguyên tử qua broker và database. Hãy xác định transaction boundary thật, ack mode, offset commit timing và failure behavior theo version/config đang dùng.
+Spring Kafka and JPA transaction managers can be configured in various ways, but never assume transactions automatically span both broker and database atomically. Verify the exact transaction boundary, ack mode, offset commit timing, and failure behavior for your versions and configuration.
 
-## 15. Notification job và dispatcher tách khỏi event consumer
+## 15. Separating Notification Jobs and Dispatchers From Event Consumers
 
-Không nên giữ Kafka consumer thread mở trong khi chờ provider email/SMS lâu hoặc retry nhiều lần. Một thiết kế bền vững:
+Avoid blocking Kafka consumer threads while waiting on slow email/SMS providers or retrying multiple times. A resilient design:
 
-1. Consumer ghi Inbox + Notification Job trong một transaction.
-2. Dispatcher claim job đang PENDING.
-3. Dispatcher gọi provider.
-4. Lưu kết quả hoặc trạng thái không xác định.
-5. Retry có kiểm soát nếu lỗi tạm thời.
-6. Cập nhật delivery receipt khi có callback.
+1. Consumer writes Inbox + Notification Job in one transaction.
+2. Dispatcher claims `PENDING` jobs.
+3. Dispatcher calls the provider.
+4. Saves the outcome or unknown status.
+5. Retries in a controlled manner on transient failures.
+6. Updates delivery receipts when callbacks arrive.
 
-Ví dụ bảng:
+Example table:
 
 ~~~sql
 CREATE TABLE notification_jobs (
@@ -622,132 +622,132 @@ CREATE TABLE notification_jobs (
 );
 ~~~
 
-Unique key business phải được chọn theo định nghĩa thông báo. Có thể một Order cần một email xác nhận và một push; đó là hai job hợp lệ vì channel khác nhau. Nếu cùng event cần gửi một email cho nhiều recipient, recipient reference là một phần của uniqueness scope.
+Business unique keys must align with notification definitions. An Order may legitimately need both a confirmation email and a push notification; those are two valid jobs because the channels differ. If the same event sends an email to multiple recipients, the recipient reference belongs in the uniqueness scope.
 
-Không phải mọi hệ thống cần bảng job riêng. Nếu consumer có thể thực hiện một effect ngắn và idempotent trong cùng transaction, Inbox + effect có thể đủ. Với provider call bên ngoài, tách job thường giúp kiểm soát retry và trạng thái không rõ tốt hơn.
+Not every system needs a separate job table. If a consumer executes a fast, idempotent effect inside the same DB transaction, Inbox + effect can suffice. For external provider calls, separating jobs gives much better control over retries and unknown outcomes.
 
-## 16. Provider timeout: đã nhận yêu cầu hay chưa?
+## 16. Provider Timeouts: Did They Receive the Request?
 
-Một tình huống khó:
+A tricky scenario:
 
-1. Dispatcher gửi email request với idempotency key `N-123`.
-2. Provider nhận và tạo message.
-3. Response bị mất trên mạng.
-4. Dispatcher timeout và không biết provider đã nhận hay chưa.
-5. Nếu gửi lại mà provider không hỗ trợ idempotency, khách hàng có thể nhận email hai lần.
+1. Dispatcher sends an email request with idempotency key `N-123`.
+2. Provider accepts and creates the message.
+3. The response is lost on the network.
+4. Dispatcher times out without knowing whether the provider accepted it.
+5. Resending without provider idempotency could deliver the email twice.
 
-Inbox chỉ ngăn consumer tạo job hai lần. Nó không tự bảo đảm provider không xử lý một HTTP request lặp.
+Inbox only stops the consumer from creating two jobs. It cannot prevent a provider from processing a retried HTTP request twice.
 
-Ưu tiên theo thứ tự:
-- Dùng provider API có idempotency key ổn định.
-- Retry cùng key cho cùng một logical notification.
-- Nếu provider hỗ trợ query status theo client reference, tra cứu trước khi gửi lại.
-- Lưu provider message ID và kết quả theo job.
-- Nếu không có idempotency/status lookup, xác định chính sách trade-off giữa duplicate và lost notification.
-- Với webhook callback, dedup callback bằng provider event ID.
+Follow this priority order:
+- Use provider APIs supporting stable idempotency keys.
+- Retry with the same key for the same logical notification.
+- If the provider supports status lookup by client reference, query before resending.
+- Persist provider message IDs and outcomes on the job.
+- If neither idempotency nor lookup exists, define a policy trading off duplicate vs. lost notifications.
+- For webhook callbacks, deduplicate by provider event ID.
 
-Không tạo idempotency key mới cho mỗi lần retry. Key cần đại diện cho **một notification intent** và giữ nguyên suốt vòng đời retry.
+Never generate a new idempotency key for each retry. The key must represent **one notification intent** and remain fixed across all retry attempts.
 
-Nếu provider không có cơ chế chống lặp, không thể khẳng định exactly-once delivery. Hãy công bố semantics thực tế và có reconciliation/support workflow cho trạng thái UNKNOWN.
+If the provider offers no deduplication mechanism, you cannot claim exactly-once delivery. Document actual semantics and maintain a reconciliation/support workflow for `UNKNOWN` states.
 
-## 17. Phân biệt event ID, notification ID và provider message ID
+## 17. Distinguishing Event ID, Notification ID, and Provider Message ID
 
-| Identifier | Định danh | Ví dụ |
+| Identifier | Identifies | Example |
 | --- | --- | --- |
-| `event_id` | Một sự kiện nghiệp vụ được tạo bởi producer | `OrderPlaced` |
-| `notification_id` / `job_id` | Một ý định gửi thông báo cụ thể | Email xác nhận đơn |
-| `provider_idempotency_key` | Một thao tác gửi logic tới provider | Key ổn định qua retry |
-| `provider_message_id` | Message ID do provider trả về | ID tra cứu trạng thái |
-| `provider_event_id` | Callback/delivery event do provider phát | Delivered/Bounced |
-| `correlation_id` | Workflow liên quan | Checkout flow |
+| `event_id` | A business event emitted by a producer | `OrderPlaced` |
+| `notification_id` / `job_id` | A specific notification intent | Order confirmation email |
+| `provider_idempotency_key` | One logical send operation to provider | Key stable across retries |
+| `provider_message_id` | Message ID returned by provider | ID for status lookups |
+| `provider_event_id` | Callback/delivery event emitted by provider | Delivered/Bounced |
+| `correlation_id` | Related workflow | Checkout flow |
 
-Một event có thể tạo nhiều notification jobs: email, push và SMS. Vì vậy không dùng event ID làm uniqueness key duy nhất nếu mỗi channel/recipient là một effect riêng. Ngược lại, không dùng provider message ID làm dedup key cho event đầu vào vì ID này chỉ xuất hiện sau khi provider đã nhận.
+One event can spawn multiple notification jobs: email, push, and SMS. Do not use `event_id` as the sole uniqueness key if each channel/recipient is a separate effect. Conversely, never use `provider_message_id` to deduplicate incoming events, as that ID exists only after provider acceptance.
 
-## 18. Idempotency key nên dựa trên semantics nghiệp vụ
+## 18. Idempotency Keys Should Reflect Business Semantics
 
-Một số lựa chọn:
-- Event ID nếu một event chỉ tạo một effect cho consumer.
-- `(consumer_name, event_id)` nếu mỗi consumer xử lý độc lập.
-- `(event_id, channel, recipient, template)` nếu một event tạo nhiều notification intents.
-- Business command ID nếu client retry cùng một command.
-- Provider idempotency key nếu gọi API bên ngoài.
+Options include:
+- Event ID if one event produces one consumer effect.
+- `(consumer_name, event_id)` if each consumer processes independently.
+- `(event_id, channel, recipient, template)` if one event creates multiple notification intents.
+- Business command ID if clients retry commands.
+- Provider idempotency key for external API calls.
 
-Không dùng:
-- Timestamp hiện tại.
-- Random UUID tạo mới trong mỗi lần retry.
-- Trace ID (sampling/replay có thể thay đổi).
-- Payload hash nếu hai event khác nhau hợp lệ có cùng payload.
-- Order ID đơn lẻ nếu một order hợp lệ có nhiều notification cùng loại ở các thời điểm khác nhau.
+Avoid using:
+- Current timestamps.
+- Random UUIDs generated per retry.
+- Trace IDs (sampling/replay can alter them).
+- Payload hashes when two distinct valid events share identical payloads.
+- A bare Order ID if an order can legitimately trigger multiple notifications of the same type over time.
 
-Idempotency scope phải trả lời: **hai request nào được coi là cùng một hành động logic?** Đây là quyết định nghiệp vụ, không chỉ là quyết định database.
+The idempotency scope must answer: **which two requests represent the same logical action?** This is a business decision, not purely a database one.
 
-## 19. Ordering: chống duplicate chưa giải quyết sai thứ tự
+## 19. Ordering: Preventing Duplicates Does Not Fix Out-of-Order Delivery
 
-Giả sử một Order phát:
+Suppose an Order emits:
 1. `OrderPlaced` version 1.
 2. `OrderPaid` version 2.
 3. `OrderCancelled` version 3.
 
-Nếu relay hoặc broker giao `OrderCancelled` trước `OrderPaid`, consumer có thể gửi thông báo sai thứ tự hoặc hiển thị trạng thái cũ.
+If the relay or broker delivers `OrderCancelled` before `OrderPaid`, consumers could send misleading notifications or show stale state.
 
-Các biện pháp:
-- Ghi `aggregate_version`/sequence trong Outbox.
-- Dùng aggregate ID làm partition key nếu cần ordering theo aggregate.
-- Đảm bảo relay không publish event sau trước event trước cùng aggregate.
-- Consumer lưu version đã xử lý và phát hiện gap/out-of-order.
-- Có policy buffer/retry/defer event khi thiếu version.
-- Thiết kế notification theo state hiện tại nếu semantics cho phép, nhưng không tự suy diễn event cũ thành trạng thái mới.
+Mitigations:
+- Record `aggregate_version`/sequence in the Outbox.
+- Use aggregate ID as the partition key when per-aggregate ordering is needed.
+- Ensure relays do not publish later events ahead of earlier ones for the same aggregate.
+- Consumers store processed versions and detect gaps/out-of-order arrivals.
+- Buffer/retry/defer events when versions are missing.
+- Base notifications on current state where semantics allow, without inferring stale events as newer state.
 
-Ordering toàn hệ thống thường tốn kém và không cần thiết. Nhiều domain chỉ cần thứ tự trong một aggregate. Kafka bảo đảm ordering trong một partition, không tự bảo đảm thứ tự trên nhiều partition hoặc giữa các topic.
+Global ordering is expensive and rarely necessary. Most domains only require per-aggregate ordering. Kafka guarantees order within a single partition, not across multiple partitions or topics.
 
-Nếu nhiều relay claim event cùng aggregate song song, thứ tự query `created_at` không đủ. Cần partition relay theo aggregate, lock aggregate stream, sequence gate hoặc một cơ chế tương đương.
+If multiple relays claim events for the same aggregate concurrently, querying by `created_at` is insufficient. Partition relays by aggregate, lock aggregate streams, use sequence gates, or apply an equivalent mechanism.
 
-## 20. Retry consumer và poison messages
+## 20. Consumer Retries and Poison Messages
 
-Retry cần phân loại:
-- **Transient:** broker/database timeout, network reset, provider throttling.
-- **Permanent:** schema không hợp lệ, thiếu field bắt buộc, unsupported event version.
-- **Business rejection:** event hợp lệ nhưng không thỏa policy; có thể ghi trạng thái từ chối thay vì retry.
-- **Unknown:** chưa xác định, cần giới hạn retry và đưa vào điều tra.
+Classify retries carefully:
+- **Transient:** broker/database timeouts, network resets, provider throttling.
+- **Permanent:** invalid schema, missing required fields, unsupported event version.
+- **Business rejection:** valid event that violates current policy; record rejection rather than retrying.
+- **Unknown:** undetermined outcome; bound retries and escalate for investigation.
 
-Một policy có thể:
-1. Retry ngắn trong process với giới hạn nhỏ.
-2. Retry topic có delay/backoff.
-3. Dead-letter queue sau số lần thử hoặc tuổi tối đa.
-4. Ghi error code và event ID để điều tra.
-5. Có replay tool với quyền/audit.
-6. Giữ nguyên event ID khi replay cùng logical event.
+A typical policy:
+1. Short bounded in-process retries.
+2. Delayed/backoff retry topics.
+3. Dead-letter queue after max attempts or max age.
+4. Log error codes and event IDs for investigation.
+5. Audited replay tooling with access control.
+6. Preserve the original event ID when replaying the same logical event.
 
-Không retry vô hạn một poison message ở đầu partition nếu nó chặn mọi message sau. Nhưng chuyển DLQ cũng có thể làm mất thứ tự nghiệp vụ; cần quyết định theo aggregate và event semantics.
+Do not infinitely retry a poison message at the head of a partition if it blocks all subsequent messages. Moving to a DLQ, however, can break business ordering; decide based on aggregate and event semantics.
 
-DLQ không phải thùng rác. Nó cần owner, retention, alert, dashboard, runbook và quy trình sửa/replay. Không xóa message chỉ để giảm lag.
+A DLQ is not a trash bin. It requires an owner, retention policy, alerts, dashboards, runbooks, and a fix/replay process. Never delete messages merely to clear lag.
 
-## 21. Inbox retention và dedup horizon
+## 21. Inbox Retention and Deduplication Horizon
 
-Nếu xóa Inbox record quá sớm, broker có thể replay event cũ sau đó và consumer sẽ xử lý lại.
+Deleting Inbox records too early allows later broker replays to reprocess old events.
 
-Retention cần ít nhất bao phủ:
-- Broker topic retention và khả năng replay.
+Retention must cover at least:
+- Broker topic retention and replay window.
 - Retry topic/DLQ retention.
-- Thời gian outage tối đa được hỗ trợ.
-- Thời gian backup/restore có thể đưa consumer về trạng thái cũ.
-- Provider callback/reconciliation window.
+- Maximum supported outage duration.
+- Backup/restore windows that might roll a consumer back.
+- Provider callback/reconciliation windows.
 - Business/legal audit requirements.
 
-Không nhất thiết giữ mọi Inbox row vĩnh viễn. Có thể archive, partition hoặc compact theo policy, nhưng dedup horizon phải nhất quán với khả năng replay.
+You do not necessarily keep every Inbox row forever. You can archive, partition, or compact per policy, provided the deduplication horizon aligns with replay capabilities.
 
-Với consumer có volume cao, cần tính storage growth:
+For high-volume consumers, estimate storage growth:
 - Events/day.
-- Kích thước row/index.
-- Số consumer group logic.
+- Row/index size.
+- Number of logical consumer groups.
 - Retention days.
-- Backup và replication overhead.
+- Backup and replication overhead.
 
-Có thể giữ compact tombstone/dedup ledger hoặc trạng thái theo aggregate nếu semantics cho phép. Không xóa record chỉ dựa trên `processed_at` mà không xem event có thể được replay từ đâu.
+Compact tombstones/dedup ledgers or per-aggregate state can help if semantics permit. Never purge records based solely on `processed_at` without checking how far back events can be replayed.
 
-## 22. Inbox state machine và xử lý crash
+## 22. Inbox State Machine and Crash Handling
 
-Một state machine đơn giản:
+A simple state machine:
 
 ~~~text
 ABSENT
@@ -763,26 +763,26 @@ PROCESSED
   +--> duplicate delivery: ignore
 ~~~
 
-Nếu xử lý trong một transaction, `RECEIVED` và `PROCESSED` có thể không cần commit ở hai bước riêng. Có thể insert và update cùng transaction hoặc chỉ lưu record đã processed.
+When handled in a single transaction, `RECEIVED` and `PROCESSED` need not commit in two separate steps; insert and update together or write only the processed record.
 
-Nếu cần xử lý dài:
-- Transaction đầu claim event và tạo durable job.
-- Dispatcher xử lý job theo lease.
-- Job có trạng thái PENDING/IN_PROGRESS/SUCCEEDED/RETRY/UNKNOWN.
-- Lease có expiry để reclaim khi worker chết.
-- Mỗi side effect cần idempotency key.
-- Trạng thái không rõ cần reconciliation thay vì đánh dấu success giả.
+For longer-running work:
+- First transaction claims the event and creates a durable job.
+- Dispatcher processes jobs via leases.
+- Jobs track `PENDING`/`IN_PROGRESS`/`SUCCEEDED`/`RETRY`/`UNKNOWN`.
+- Leases expire so crashed workers can be reclaimed.
+- Every side effect carries an idempotency key.
+- Unknown outcomes go to reconciliation rather than false success.
 
-Không để một Inbox row `RECEIVED` tồn tại mãi mà không có owner/recovery rule. Cần alert cho stuck processing và cơ chế xác định có thể retry an toàn hay không.
+Never leave an Inbox row stuck in `RECEIVED` indefinitely without an owner or recovery rule. Alert on stuck processing and define safe retry criteria.
 
-## 23. Khi consumer cần cập nhật database và phát event tiếp
+## 23. When a Consumer Must Update a Database and Emit Another Event
 
-Một consumer có thể nhận `OrderPlaced`, tạo notification job, đồng thời phát `NotificationScheduled`. Đây lại là dual write nếu update Inbox/job và publish event trực tiếp.
+A consumer might receive `OrderPlaced`, create a notification job, and emit `NotificationScheduled`. Updating Inbox/jobs and publishing directly creates another dual-write problem.
 
-Giải pháp:
-- Cùng transaction ghi Inbox + business state + Outbox mới.
-- Relay phát event mới.
-- Consumer downstream tiếp tục idempotent.
+Solution:
+- Write Inbox + business state + new Outbox row in the same transaction.
+- Relay publishes the new event.
+- Downstream consumers remain idempotent.
 
 ~~~text
 Incoming event
@@ -798,11 +798,11 @@ COMMIT
 Relay publishes NotificationScheduled
 ~~~
 
-Outbox có thể được dùng ở nhiều service. Mỗi service sở hữu Outbox của database mình; không tạo một bảng chung mà mọi service ghi trực tiếp.
+Outbox can be used across multiple services. Each service owns its own Outbox in its own database; never create one shared table written to by every service.
 
-## 24. Khi notification cần gọi provider: thêm outbound outbox/job
+## 24. When Notification Must Call a Provider: Adding Outbound Outbox/Jobs
 
-Nếu dispatcher gọi provider ngay sau khi đọc job, vẫn cần xử lý provider timeout và crash. Một mô hình:
+If the dispatcher calls the provider after reading a job, you must still handle provider timeouts and crashes. One model:
 
 ~~~text
 Kafka OrderPlaced
@@ -825,18 +825,18 @@ Dispatcher claims job
 Provider callback / reconciliation
 ~~~
 
-Job cần các trạng thái có nghĩa:
-- `PENDING`: chưa bắt đầu.
-- `IN_PROGRESS`: worker đang xử lý, có lease.
-- `SENT/ACCEPTED`: provider xác nhận đã nhận theo semantics API.
-- `DELIVERED`: có delivery receipt nếu provider cung cấp.
-- `FAILED_PERMANENT`: lỗi không retry được.
-- `RETRY_WAIT`: lỗi tạm thời, chờ backoff.
-- `UNKNOWN`: request có thể đã được provider nhận nhưng không có kết quả chắc chắn.
+Jobs need meaningful states:
+- `PENDING`: not yet started.
+- `IN_PROGRESS`: claimed by a worker with a lease.
+- `SENT/ACCEPTED`: provider acknowledged receipt per API semantics.
+- `DELIVERED`: delivery receipt received if supported by provider.
+- `FAILED_PERMANENT`: non-retryable failure.
+- `RETRY_WAIT`: transient failure awaiting backoff.
+- `UNKNOWN`: request may have been accepted by provider, outcome uncertain.
 
-Phân biệt `ACCEPTED` và `DELIVERED`: provider chấp nhận request không đồng nghĩa email đã vào inbox hoặc SMS đã tới thiết bị. Dashboard cần dùng đúng semantics.
+Distinguish `ACCEPTED` from `DELIVERED`: provider acceptance does not guarantee the email reached an inbox or the SMS reached a handset. Dashboards must reflect accurate semantics.
 
-## 25. Java/Spring: dispatcher có lease
+## 25. Java/Spring: Lease-Based Dispatcher
 
 Pseudocode:
 
@@ -887,24 +887,24 @@ public class NotificationDispatcher {
 }
 ~~~
 
-Đây là skeleton minh họa, không phải code production hoàn chỉnh. Các thao tác `claimBatch`, `markAccepted`, `scheduleRetry` cần conditional update theo lease token/version để worker hết lease không ghi đè trạng thái của worker mới.
+Illustrative skeleton, not production-ready code. `claimBatch`, `markAccepted`, and `scheduleRetry` need conditional updates checked against the lease token/version so an expired worker cannot overwrite a newer worker's state.
 
-Không giữ một database transaction mở trong khi chờ network provider nếu có thể tránh. Claim job trong transaction ngắn, gọi provider ngoài transaction, rồi cập nhật kết quả bằng transaction mới. Idempotency key ở provider bảo vệ trường hợp worker chết sau provider acceptance nhưng trước khi lưu kết quả.
+Avoid holding database transactions open while waiting on provider network calls. Claim the job in a short transaction, invoke the provider outside the transaction, and persist the outcome in a new transaction. The provider idempotency key protects against crashes occurring between provider acceptance and result persistence.
 
-## 26. Kafka consumer acknowledgment và Spring configuration
+## 26. Kafka Consumer Acknowledgment and Spring Configuration
 
-Với Spring Kafka, cần hiểu:
-- Ack mode (`RECORD`, `BATCH`, manual modes).
+With Spring Kafka, understand:
+- Ack modes (`RECORD`, `BATCH`, manual modes).
 - Offset commit timing.
 - Listener exception handling.
-- Retry topics hoặc error handler.
-- Concurrency và partition assignment.
+- Retry topics or error handlers.
+- Concurrency and partition assignment.
 - Rebalance behavior.
-- Transaction manager được sử dụng.
+- Transaction managers in use.
 - Dead-letter publishing.
-- Consumer group ID và offset reset policy.
+- Consumer group ID and offset reset policy.
 
-Một cấu hình khái niệm:
+Conceptual configuration:
 
 ~~~yaml
 spring:
@@ -917,7 +917,7 @@ spring:
       ack-mode: record
 ~~~
 
-Property names và semantics phụ thuộc Spring Kafka/Spring Boot version. Với container-managed offset commit, `enable-auto-commit=false` thường là cấu hình phù hợp để listener container kiểm soát ack. Không copy cấu hình mà chưa kiểm tra phiên bản và error handler.
+Property names and semantics depend on Spring Kafka/Spring Boot versions. With container-managed offset commits, `enable-auto-commit=false` is generally appropriate so the listener container controls acknowledgements. Never copy configuration without checking version specifics and error handlers.
 
 Listener:
 
@@ -931,108 +931,108 @@ public void onOrderPlaced(OrderPlaced event) {
 }
 ~~~
 
-`consumer.handle` nên thực hiện Inbox + Notification Job trong một transaction. Cần kiểm tra transaction propagation giữa listener container và service; `@Transactional` trên method không tự quyết định thời điểm broker offset commit nếu listener container được cấu hình khác.
+`consumer.handle` should perform Inbox + Notification Job persistence in one transaction. Verify transaction propagation between the listener container and service; `@Transactional` on a method does not automatically govern broker offset commits if the listener container is configured otherwise.
 
-Một integration test phải chứng minh:
-1. DB transaction rollback thì offset chưa được commit theo policy.
-2. DB commit rồi process chết trước ack thì redelivery không tạo job thứ hai.
-3. Duplicate event ID được bỏ qua.
-4. Event ID khác nhau với cùng order có thể tạo effect hợp lệ nếu nghiệp vụ yêu cầu.
+An integration test must prove:
+1. If the DB transaction rolls back, the offset is not committed per policy.
+2. If DB commits and the process crashes before ack, redelivery does not create a second job.
+3. Duplicate event IDs are ignored.
+4. Distinct event IDs for the same order can create valid effects when business rules require.
 
-## 27. Event identity và schema evolution
+## 27. Event Identity and Schema Evolution
 
-Dedup dựa trên event ID chỉ đáng tin khi producer bảo đảm identity ổn định.
+Event-ID deduplication is trustworthy only if producers keep identity stable.
 
-Quy tắc:
-- Sinh event ID khi business transaction tạo Outbox row.
-- Lưu ID vào Outbox và payload/header.
-- Mọi lần relay retry dùng cùng ID.
-- CDC restart/replay không thay ID.
-- DLQ/replay cùng logical event giữ ID gốc.
-- Nếu tạo một event mới do nghiệp vụ phát sinh lại, tạo ID mới và có causation/reference tới event trước.
-- Không dùng offset đơn lẻ làm event identity toàn cục.
-- Không dùng payload hash thay ID nếu hai event hợp lệ có payload giống nhau.
+Rules:
+- Generate `event_id` when the business transaction writes the Outbox row.
+- Persist the ID in both Outbox and payload/headers.
+- Every relay retry uses the same ID.
+- CDC restarts/replays never change the ID.
+- DLQ/replays of the same logical event keep the original ID.
+- If a business action legitimately generates a new event later, assign a new ID and link causation/references to the prior event.
+- Never use raw offsets alone as global event identity.
+- Never use payload hashes as IDs if two distinct valid events can share identical payloads.
 
 Schema evolution:
-- Consumer phải xử lý field optional/unknown theo contract.
-- Producer không đổi semantics mà giữ schema version cũ.
-- Consumer lưu event ID và schema version để debug.
-- Replay cũ phải tương thích hoặc có upcaster/translator.
-- Không thay đổi event ID khi upcast payload.
+- Consumers must tolerate optional/unknown fields per contract.
+- Producers must not alter semantics while keeping an old schema version.
+- Consumers should log/store event ID and schema version for debugging.
+- Replays of older events must remain compatible or pass through an upcaster/translator.
+- Never change the `event_id` when upcasting a payload.
 
-## 28. Ordering và partitioning cho Outbox relay
+## 28. Ordering and Partitioning for the Outbox Relay
 
-Nếu business requirement cần order events theo aggregate:
-- Ghi `aggregate_version` trong transaction.
-- Broker message key là aggregate ID.
-- Relay publish theo version tăng dần cho mỗi aggregate.
-- Chỉ đánh dấu/advance cursor sau khi publish được xác nhận theo policy.
-- Consumer phát hiện version gap và defer hoặc reconcile.
+If business requirements demand per-aggregate event ordering:
+- Record `aggregate_version` inside the transaction.
+- Use aggregate ID as the broker message key.
+- Relay publishes in ascending version order per aggregate.
+- Advance cursors/mark published only after confirmed publication per policy.
+- Consumers detect version gaps and defer or reconcile.
 
-Một query lấy 100 event theo `created_at` có thể lấy event version 5 của Order A trước version 4 nếu hai relay chạy song song hoặc timestamp không phản ánh commit order. Dùng sequence do aggregate/database cấp trong cùng transaction, không chỉ dựa vào wall clock.
+A query fetching 100 events ordered by `created_at` could fetch Order A's version 5 before version 4 if two relays run concurrently or timestamps do not reflect commit order. Use aggregate/database-assigned sequences within the same transaction rather than relying solely on wall-clock time.
 
-Có thể partition Outbox theo hash aggregate ID hoặc chia relay workers theo shard. Phải tránh hai worker cùng publish cùng aggregate song song nếu ordering là yêu cầu cứng.
+Partition the Outbox by aggregate ID hash or shard relay workers accordingly. Prevent two workers from publishing the same aggregate simultaneously when strict ordering is a hard requirement.
 
-Nếu không có yêu cầu thứ tự, không thêm cơ chế global serialization đắt đỏ. Hãy ghi rõ event nào có thể xử lý độc lập.
+If ordering is not required, avoid adding costly global serialization mechanisms. Explicitly document which events can be processed independently.
 
-## 29. Exactly-once: cần nói rõ phạm vi
+## 29. Exactly-Once: Specify the Exact Scope
 
-“Exactly once” có thể được dùng cho nhiều nghĩa:
-- Producer không ghi duplicate vào broker.
-- Broker chỉ deliver một lần.
-- Consumer chỉ commit effect một lần.
-- Provider chỉ gửi một email một lần.
-- Người nhận chỉ nhìn thấy một thông báo một lần.
+"Exactly once" is used to mean several different things:
+- Producer does not write duplicates to the broker.
+- Broker delivers only once.
+- Consumer commits effects only once.
+- Provider sends an email only once.
+- Recipient sees a notification only once.
 
-Đây là các ranh giới khác nhau. Broker transaction hoặc idempotent producer có thể cung cấp guarantees trong phạm vi Kafka transaction/producer semantics, nhưng không tự mở rộng sang database và email provider.
+These are distinct boundaries. Broker transactions or idempotent producers provide guarantees within Kafka transaction/producer semantics, but do not automatically extend across databases and email providers.
 
-Một mục tiêu thực tế:
-- Business state + Outbox intent: atomic trong database transaction.
-- Broker publication: at-least-once với stable event ID.
-- Consumer DB effect: effectively-once nhờ Inbox unique key và transaction.
-- Provider call: at-least-once attempt với provider idempotency key nếu hỗ trợ.
-- Final delivery: theo guarantee và receipt của provider, có reconciliation.
+A realistic set of guarantees:
+- Business state + Outbox intent: atomic inside the database transaction.
+- Broker publication: at-least-once with a stable event ID.
+- Consumer DB effect: effectively-once via Inbox unique key and transaction.
+- Provider call: at-least-once attempt using a provider idempotency key if supported.
+- Final delivery: subject to provider guarantees and receipts, backed by reconciliation.
 
-Hãy ghi rõ guarantee theo từng boundary. Tránh tuyên bố “email exactly once” nếu provider không cung cấp idempotency hoặc query semantics đủ mạnh.
+State guarantees explicitly at each boundary. Avoid claiming "exactly-once email" if the provider lacks strong idempotency or status-lookup semantics.
 
-## 30. Transactional Outbox và saga
+## 30. Transactional Outbox and Sagas
 
-Outbox thường là một thành phần của saga hoặc event-driven workflow:
-- Order Service ghi Order + `OrderPlaced`.
-- Inventory Service reserve stock và ghi Inbox + state + `InventoryReserved`.
-- Payment Service authorize và ghi Inbox + state + `PaymentAuthorized`.
-- Order Service cập nhật trạng thái dựa trên event tiếp theo.
+Outbox is commonly a building block in sagas or event-driven workflows:
+- Order Service writes Order + `OrderPlaced`.
+- Inventory Service reserves stock and writes Inbox + state + `InventoryReserved`.
+- Payment Service authorizes and writes Inbox + state + `PaymentAuthorized`.
+- Order Service updates state from incoming events.
 
-Mỗi service dùng Outbox để phát event sau commit và Inbox để xử lý duplicate. Saga vẫn cần:
+Each service uses Outbox to emit events post-commit and Inbox to handle duplicates. Sagas still require:
 - Idempotent commands.
-- Compensation khi một bước thất bại.
-- Timeout và deadline.
-- Correlation/causation.
-- State machine rõ.
-- Reconciliation cho outcome không xác định.
+- Compensation on step failures.
+- Timeouts and deadlines.
+- Correlation/causation tracking.
+- Explicit state machines.
+- Reconciliation for unknown outcomes.
 
-Outbox không tự giải quyết business compensation. Nó chỉ giúp không mất publication intent và hỗ trợ delivery bền vững.
+Outbox does not solve business compensation. It only preserves publication intent and supports durable delivery.
 
-## 31. Notification dedup theo nghiệp vụ
+## 31. Business-Level Notification Deduplication
 
-Một order có thể tạo nhiều thông báo hợp lệ:
-- Email xác nhận đơn.
-- Push khi thanh toán thành công.
-- SMS khi đơn được giao.
-- Email hóa đơn.
-- Thông báo hủy/hoàn tiền.
+One order can legitimately spawn multiple notifications:
+- Order confirmation email.
+- Payment success push.
+- Shipment delivery SMS.
+- Invoice email.
+- Cancellation/refund notice.
 
-Nếu chỉ dùng `order_id` làm unique key, có thể chặn nhầm các thông báo hợp lệ. Nếu chỉ dùng `event_id`, retry của một event có thể tạo duplicate khi producer tạo event mới do retry command không idempotent.
+Keying uniqueness solely by `order_id` can accidentally block legitimate notifications. Keying solely by `event_id` can still produce duplicates if a non-idempotent command retry causes the producer to emit a second event.
 
-Xác định uniqueness key theo notification intent:
+Define uniqueness keys by notification intent:
 - Event ID.
 - Notification type/template.
 - Channel.
 - Recipient reference.
-- Locale hoặc version nếu cần.
-- Business sequence/version nếu cùng loại notification có thể phát nhiều lần hợp lệ.
+- Locale or version if applicable.
+- Business sequence/version if the same notification type can legitimately repeat over time.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_notification_intent
@@ -1044,283 +1044,283 @@ ON notification_jobs (
 );
 ~~~
 
-Chỉ thêm cột vào unique key khi nó thật sự phân biệt hai intent hợp lệ. Không dùng email address thô làm key nếu privacy policy yêu cầu tokenized reference; có thể dùng recipient ID ổn định hoặc hash có key theo policy.
+Include columns in the unique key only when they distinguish genuinely distinct intents. Avoid raw email addresses in keys if privacy policy mandates tokenized references; use a stable recipient ID or keyed hash per policy.
 
-## 32. Xử lý event trùng do producer command retry
+## 32. Handling Duplicate Events Caused by Producer Command Retries
 
-Outbox bảo đảm event được lưu nếu business transaction commit. Nhưng client có thể gửi cùng command nhiều lần do HTTP timeout:
+Outbox ensures an event is stored when the business transaction commits. However, clients can submit the same command multiple times due to HTTP timeouts:
 
-1. Client gửi PlaceOrder.
-2. Server commit Order và Outbox.
-3. Response bị mất.
-4. Client retry PlaceOrder.
-5. Server tạo Order thứ hai và Outbox thứ hai nếu command không idempotent.
+1. Client sends `PlaceOrder`.
+2. Server commits Order and Outbox.
+3. Response is lost.
+4. Client retries `PlaceOrder`.
+5. Server creates a second Order and second Outbox row if the command is not idempotent.
 
-Do đó, producer cũng cần idempotency cho command:
-- Client gửi `Idempotency-Key` hoặc command ID.
-- Server lưu command receipt/response trong transaction.
-- Unique constraint theo caller scope + key.
-- Cùng key và cùng request semantics trả lại kết quả cũ.
-- Cùng key nhưng payload khác phải bị từ chối hoặc xử lý theo policy.
-- Order + Outbox chỉ được tạo một lần cho logical command.
+Therefore, producers also need command idempotency:
+- Clients send an `Idempotency-Key` or command ID.
+- Server persists command receipt/response inside the transaction.
+- Unique constraint scoped by caller + key.
+- Same key with identical request semantics returns the stored outcome.
+- Same key with a different payload is rejected or handled per policy.
+- Order + Outbox are created at most once per logical command.
 
-Outbox xử lý dual write sau khi nghiệp vụ đã quyết định tạo event; nó không ngăn business command duplicate ở đầu vào.
+Outbox solves dual-writes after the domain decides to emit an event; it does not prevent duplicate incoming business commands.
 
-## 33. Observability: đo tuổi Outbox, duplicate và delivery lag
+## 33. Observability: Measuring Outbox Age, Duplicates, and Delivery Lag
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `outbox_pending_count` | Số event chưa publish |
-| `outbox_oldest_pending_age_seconds` | Tuổi event chưa publish lâu nhất |
-| `outbox_publish_attempts_total` | Số lần relay thử publish |
-| `outbox_publish_failures_total` | Lỗi publish theo loại |
-| `outbox_publish_latency_seconds` | Thời gian từ claim đến acknowledgement |
-| `inbox_duplicates_total` | Số event bị dedup |
-| `inbox_processing_failures_total` | Lỗi xử lý consumer |
-| `notification_jobs_pending` | Job chưa dispatch |
-| `notification_job_age_seconds` | Tuổi job chờ gửi |
-| `provider_timeout_total` | Timeout khi gọi provider |
-| `provider_unknown_outcome_total` | Kết quả provider chưa rõ |
-| `notification_accepted_total` | Provider chấp nhận request |
-| `notification_delivered_total` | Delivery receipt nếu có |
-| `notification_bounced_total` | Bounce/failure receipt |
+| `outbox_pending_count` | Unpublished event count |
+| `outbox_oldest_pending_age_seconds` | Age of oldest unpublished event |
+| `outbox_publish_attempts_total` | Relay publish attempts |
+| `outbox_publish_failures_total` | Publish failures by error class |
+| `outbox_publish_latency_seconds` | Time from claim to broker acknowledgement |
+| `inbox_duplicates_total` | Events caught by deduplication |
+| `inbox_processing_failures_total` | Consumer processing errors |
+| `notification_jobs_pending` | Jobs awaiting dispatch |
+| `notification_job_age_seconds` | Age of pending jobs |
+| `provider_timeout_total` | Timeouts calling providers |
+| `provider_unknown_outcome_total` | Uncertain provider outcomes |
+| `notification_accepted_total` | Requests accepted by providers |
+| `notification_delivered_total` | Delivery receipts if available |
+| `notification_bounced_total` | Bounce/failure receipts |
 
-Metric labels nên có dimension hữu hạn như service, event type đã kiểm soát, channel, outcome và provider. Không dùng event ID, order ID, recipient ID hoặc message ID làm metric label.
+Metric labels must have bounded cardinality such as service, controlled event type, channel, outcome, and provider. Never use event ID, order ID, recipient ID, or message ID as metric labels.
 
-Log/traces có thể chứa event ID/job ID ở mức access-controlled để điều tra. Dashboard cần phân biệt:
-- Broker publish thành công.
-- Consumer xử lý event thành công.
-- Notification job được tạo.
-- Provider chấp nhận.
-- Provider báo delivered.
+Logs/traces can carry event IDs/job IDs under access control for investigation. Dashboards should distinguish:
+- Broker publish succeeded.
+- Consumer processed event.
+- Notification job created.
+- Provider accepted.
+- Provider reported delivered.
 
-Một metric tên `notification_sent_total` mơ hồ nếu không định nghĩa "sent" là request đã gửi, provider accepted hay delivered.
+A metric named `notification_sent_total` is ambiguous unless "sent" is explicitly defined as request dispatched, provider accepted, or delivered.
 
-## 34. Alert và runbook
+## 34. Alerts and Runbooks
 
-Alert nên tập trung vào hành động cần thực hiện:
-- Outbox oldest pending age vượt business threshold.
-- Outbox backlog tăng liên tục.
-- Relay publish failures tăng.
-- CDC connector lag hoặc replication slot WAL growth cao.
-- Consumer lag/oldest message age vượt ngưỡng.
+Alerts should focus on actionable conditions:
+- Outbox oldest pending age exceeds business threshold.
+- Outbox backlog growing continuously.
+- Relay publish failures rising.
+- CDC connector lag or replication-slot WAL growth high.
+- Consumer lag/oldest message age exceeding threshold.
 - Inbox processing stuck.
-- Notification job UNKNOWN tăng.
-- Provider throttling hoặc timeout tăng.
-- DLQ có message mới.
-- Dedup rate tăng bất thường (có thể chỉ ra ack/offset/relay issue).
+- `UNKNOWN` notification jobs rising.
+- Provider throttling or timeouts increasing.
+- New messages entering DLQ.
+- Unusual spike in dedup rates (may indicate ack/offset/relay issues).
 
-Runbook cần:
-1. Xác định service, topic, event type và thời điểm bắt đầu.
-2. Kiểm tra DB availability, Outbox backlog và tuổi event.
-3. Kiểm tra broker topic/ACL/partition health.
-4. Kiểm tra relay worker/lease hoặc CDC connector/offset.
-5. Xác định lỗi tạm thời hay permanent.
-6. Kiểm tra consumer lag và Inbox transaction errors.
-7. Kiểm tra provider status và UNKNOWN jobs.
-8. Không xóa Outbox/Inbox records để làm dashboard xanh.
-9. Replay bằng event ID gốc và có audit.
-10. Đối soát business effect và provider receipts sau recovery.
+Runbooks should cover:
+1. Identify affected service, topic, event type, and start time.
+2. Check DB availability, Outbox backlog, and event age.
+3. Check broker topic/ACL/partition health.
+4. Check relay workers/leases or CDC connectors/offsets.
+5. Classify errors as transient or permanent.
+6. Check consumer lag and Inbox transaction errors.
+7. Check provider status and `UNKNOWN` jobs.
+8. Never delete Outbox/Inbox records just to turn dashboards green.
+9. Replay using original event IDs with auditing.
+10. Reconcile business effects and provider receipts post-recovery.
 
-## 35. Kiểm thử Outbox: kiểm tra failure windows
+## 35. Testing Outbox: Verifying Failure Windows
 
-Một bộ test có giá trị nên mô phỏng các điểm chết:
+A strong test suite simulates failure points:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Order insert lỗi | Không có Outbox event |
-| Outbox insert lỗi | Order transaction rollback |
-| Transaction rollback | Không có business state và event |
-| Commit thành công, relay chưa chạy | Outbox vẫn tồn tại |
-| Broker unavailable | Event vẫn pending, retry sau |
-| Broker nhận event, relay chết trước mark | Event có thể publish lại, consumer dedup |
-| Relay mark sau ack | Không mất event do mark sớm |
-| Hai relay cùng chạy | Không mất event; duplicate được kiểm soát |
-| Consumer DB rollback | Inbox/effect rollback cùng nhau |
-| Consumer commit, ack bị mất | Redelivery không tạo effect thứ hai |
-| Hai consumer thread cùng event | Unique key chỉ cho một lần xử lý |
-| Provider accepted, response timeout | Retry cùng idempotency key hoặc chuyển UNKNOWN |
-| DLQ replay | Event identity được giữ, duplicate an toàn |
+| Order insert fails | No Outbox event |
+| Outbox insert fails | Order transaction rolls back |
+| Transaction rollback | Neither business state nor event persists |
+| Commit succeeds, relay has not run | Outbox row remains durable |
+| Broker unavailable | Event stays pending, retries later |
+| Broker receives event, relay crashes before marking | Event may republish; consumer deduplicates |
+| Relay marks after ack | No lost events from premature marking |
+| Two relays run concurrently | No lost events; duplicates handled cleanly |
+| Consumer DB rollback | Inbox/effect roll back together |
+| Consumer commits, ack lost | Redelivery produces no second effect |
+| Two consumer threads receive same event | Unique key allows single execution |
+| Provider accepts, response times out | Retry with same idempotency key or transition to `UNKNOWN` |
+| DLQ replay | Event identity preserved, duplicates safe |
 
-Không chỉ mock mọi dependency. Dùng integration test với database engine thực tế hoặc Testcontainers để kiểm tra unique constraints, transaction isolation, row locks và `ON CONFLICT` semantics.
+Do not mock every dependency. Use integration tests with real database engines or Testcontainers to validate unique constraints, transaction isolation, row locks, and `ON CONFLICT` semantics.
 
-## 36. Kiểm thử consumer idempotency
+## 36. Testing Consumer Idempotency
 
-Một test có thể:
-1. Tạo event `E1`.
-2. Gọi consumer lần đầu.
-3. Assert có một Inbox row và một Notification Job.
-4. Gọi consumer lần hai cùng `E1`.
-5. Assert vẫn chỉ có một job.
-6. Gọi với event `E2` khác nhưng cùng order.
-7. Assert kết quả theo business uniqueness policy.
-8. Chạy hai invocation song song với cùng `E1`.
-9. Assert unique constraint ngăn duplicate.
-10. Buộc rollback sau Inbox insert và trước job insert.
-11. Retry event và assert job được tạo đúng một lần.
+A test can:
+1. Create event `E1`.
+2. Invoke consumer once.
+3. Assert one Inbox row and one Notification Job exist.
+4. Invoke consumer a second time with the same `E1`.
+5. Assert still only one job exists.
+6. Invoke with a different event `E2` for the same order.
+7. Assert outcome matches business uniqueness policy.
+8. Run two parallel invocations with the same `E1`.
+9. Assert the unique constraint prevents duplicates.
+10. Force a rollback after Inbox insert and before job insert.
+11. Retry the event and assert the job is created exactly once.
 
-Điều quan trọng là kiểm tra database state sau commit/rollback, không chỉ kiểm tra method được gọi bao nhiêu lần trong Mockito. Test song song cần dùng barrier/latch để tạo race có chủ đích.
+Verify database state after commits/rollbacks rather than only counting Mockito method invocations. Concurrent tests should use barriers/latches to trigger intentional race conditions.
 
-## 37. Kiểm thử provider timeout và callback
+## 37. Testing Provider Timeouts and Callbacks
 
-Provider adapter cần test:
-- Request đầu được provider chấp nhận nhưng client timeout.
-- Retry cùng idempotency key trả lại cùng provider result hoặc trạng thái đã có.
-- Provider từ chối key reuse với payload khác.
-- Provider callback đến hai lần.
-- Callback đến trước khi worker lưu provider message ID.
-- Callback đến trễ sau khi job đã retry.
-- Provider báo delivered rồi webhook replay.
-- Provider báo bounce/failed sau trạng thái accepted.
-- Query status trả UNKNOWN hoặc không hỗ trợ.
+Provider adapters should be tested for:
+- First request accepted by provider, client times out.
+- Retry with the same idempotency key returns the same provider result or existing status.
+- Provider rejects reusing the key with a different payload.
+- Provider callback arrives twice.
+- Callback arrives before the worker saves the provider message ID.
+- Callback arrives late after the job already retried.
+- Provider reports delivered, then webhook replays.
+- Provider reports bounce/failed after accepted status.
+- Status lookup returns `UNKNOWN` or is unsupported.
 
-Webhook callback cần signature verification, timestamp/replay protection và Inbox riêng theo provider event ID. Không tin callback chỉ vì URL endpoint được gọi.
+Webhook callbacks require signature verification, timestamp/replay protection, and a dedicated Inbox keyed by provider event ID. Never trust callbacks solely because the endpoint URL was called.
 
-## 38. Reconciliation cho trạng thái không xác định
+## 38. Reconciliation for Unknown States
 
-Khi provider outcome UNKNOWN:
-- Không tự đánh dấu FAILED nếu provider có thể đã gửi.
-- Không tạo notification mới với idempotency key khác.
-- Query provider status theo client reference nếu hỗ trợ.
-- Đợi callback trong một khoảng thời gian định nghĩa.
-- So khớp provider logs/receipt với internal job.
-- Escalate hoặc xử lý thủ công khi vượt SLA.
-- Ghi audit cho quyết định resend/close.
+When provider outcome is `UNKNOWN`:
+- Do not automatically mark `FAILED` if the provider may have sent it.
+- Do not create a new notification with a different idempotency key.
+- Query provider status by client reference if supported.
+- Wait for callbacks within a defined window.
+- Match provider logs/receipts against internal jobs.
+- Escalate or handle manually when SLA expires.
+- Record audits for resend/close decisions.
 
-Reconciliation job có thể:
-1. Tìm job UNKNOWN quá thời hạn.
+A reconciliation job can:
+1. Find `UNKNOWN` jobs past deadline.
 2. Query provider status.
-3. Nếu accepted/delivered, cập nhật trạng thái.
-4. Nếu provider xác nhận không tồn tại, schedule retry với key phù hợp.
-5. Nếu vẫn không rõ, giữ UNKNOWN và tạo work item.
+3. If accepted/delivered, update status.
+4. If provider confirms non-existence, schedule retry with an appropriate key.
+5. If still unclear, retain `UNKNOWN` and create an operational work item.
 
-Không gửi lại một thông báo nhạy cảm hoặc có chi phí cao chỉ vì không thấy response. Cần cân nhắc hậu quả duplicate so với missed notification.
+Never resend sensitive or costly notifications merely because a response was missed. Weigh duplicate consequences against missed-notification consequences.
 
-## 39. Partitioning và cleanup Outbox
+## 39. Outbox Partitioning and Cleanup
 
-Outbox có thể tăng liên tục. Cần:
-- Xóa/archival event đã publish sau retention.
-- Giữ event chưa publish và event đang retry.
-- Partition theo thời gian nếu volume lớn.
-- Index chỉ cho pending rows nếu database hỗ trợ.
-- Batch delete để tránh transaction quá lớn.
-- VACUUM/maintenance theo database.
-- Không xóa khi relay còn lease hoặc CDC cần log/schema metadata.
-- Có audit/retention cho event phục vụ compliance.
+Outbox tables grow continuously. You need:
+- Deletion/archival of published events after retention.
+- Preservation of unpublished and retrying events.
+- Time-based partitioning for high volumes.
+- Partial indexes covering only pending rows if supported by the DB.
+- Batched deletes to avoid oversized transactions.
+- Database-appropriate `VACUUM`/maintenance.
+- Never delete rows while relays hold active leases or CDC still needs log/schema metadata.
+- Compliance-aligned retention/auditing for events.
 
-Với CDC, xóa Outbox row không nhất thiết xóa ngay WAL/binlog đã được connector đọc; replication slot lag có thể giữ transaction log và làm disk tăng. Theo dõi cả table growth và log retention.
+With CDC, deleting Outbox rows does not immediately free WAL/binlog segments retained by connectors; replication slot lag can retain transaction logs and grow disk usage. Monitor both table growth and log retention.
 
-Inbox cleanup phải dài ít nhất dedup/replay horizon. Nếu consumer có thể replay topic 30 ngày, không xóa Inbox sau 7 ngày trừ khi có một cơ chế dedup khác bảo đảm.
+Inbox cleanup retention must be at least as long as the dedup/replay horizon. If a consumer can replay a 30-day topic, do not purge Inbox after 7 days unless another dedup mechanism guarantees safety.
 
-## 40. Backpressure và throughput
+## 40. Backpressure and Throughput
 
-Khi producer phát event nhanh hơn relay/consumer xử lý:
-- Outbox backlog tăng.
-- Database storage tăng.
-- Consumer lag tăng.
-- Notification jobs chờ lâu.
-- Provider quota bị vượt.
+When producers emit events faster than relays/consumers can process them:
+- Outbox backlog grows.
+- Database storage grows.
+- Consumer lag grows.
+- Notification jobs queue up.
+- Provider quotas are exceeded.
 
-Cần:
-- Batch size có giới hạn.
-- Worker concurrency theo broker/DB/provider capacity.
-- Rate limit theo provider/channel.
-- Queue depth và oldest age alert.
-- Backpressure ở consumer.
-- Retry với jitter.
-- Circuit breaker cho provider.
-- Admission control khi backlog quá lớn.
-- Capacity forecast và load test.
+Controls needed:
+- Bounded batch sizes.
+- Worker concurrency matched to broker/DB/provider capacity.
+- Rate limits per provider/channel.
+- Queue depth and oldest-age alerts.
+- Consumer backpressure.
+- Retries with jitter.
+- Circuit breakers for providers.
+- Admission control during extreme backlogs.
+- Capacity forecasts and load tests.
 
-Tăng concurrency không phải lúc nào cũng giải quyết backlog; có thể làm DB lock contention hoặc provider throttling tăng. Đo bottleneck trước khi scale.
+Increasing concurrency does not always clear backlogs; it can worsen DB lock contention or provider throttling. Measure the bottleneck before scaling.
 
-## 41. Multi-tenant và fairness
+## 41. Multi-Tenancy and Fairness
 
-Nếu một tenant phát lượng lớn event, tenant khác không nên bị starvation:
-- Partition/queue strategy theo tenant hoặc workload class.
-- Per-tenant rate limits có bounded cardinality.
-- Quotas cho notification types.
-- Fair scheduling ở dispatcher.
-- Provider limits và priority policy.
-- Monitoring backlog theo tenant tier ở nơi phù hợp.
-- Không đưa raw tenant ID làm metric label nếu cardinality lớn.
+If one tenant emits massive event volumes, other tenants must not starve:
+- Partitioning/queuing strategies by tenant or workload class.
+- Per-tenant rate limits with bounded cardinality.
+- Quotas per notification type.
+- Fair scheduling in dispatchers.
+- Provider limits and priority policies.
+- Backlog monitoring by tenant tier where appropriate.
+- Never use raw tenant IDs as metric labels if cardinality is large.
 
-Tenant isolation phải áp dụng cho cả Outbox, Inbox, notification payload và provider credentials. Không cho consumer dùng một id từ event để truy cập dữ liệu tenant khác mà chưa xác thực ownership.
+Tenant isolation must apply across Outbox, Inbox, notification payloads, and provider credentials. Never let a consumer use an ID from an event to access another tenant's data without ownership verification.
 
-## 42. Security và privacy
+## 42. Security and Privacy
 
-Outbox/Inbox thường chứa dữ liệu được lưu bền vững và có thể replay. Cần:
-- Chỉ lưu payload tối thiểu cần cho consumer.
-- Mã hóa dữ liệu nhạy cảm khi lưu và truyền.
-- Không lưu access token, password hoặc full payment credentials.
-- Redact payload trong logs.
-- Giới hạn quyền đọc Outbox/Inbox theo service.
-- Audit thao tác replay, purge và manual resend.
-- Xác thực chữ ký provider webhook.
-- Bảo vệ notification recipient và template content.
-- Áp dụng retention/deletion policy.
-- Không đưa PII vào metric labels hoặc baggage.
+Outbox/Inbox hold durable, replayable data. Enforce:
+- Storing only the minimal payload needed by consumers.
+- Encrypting sensitive data at rest and in transit.
+- Never storing access tokens, passwords, or full payment credentials.
+- Redacting payloads in logs.
+- Restricting Outbox/Inbox read permissions per service.
+- Auditing replay, purge, and manual resend actions.
+- Verifying provider webhook signatures.
+- Protecting notification recipients and template content.
+- Enforcing retention/deletion policies.
+- Keeping PII out of metric labels or baggage.
 
-Nếu payload cần dữ liệu có thể thay đổi như địa chỉ email hiện tại, quyết định dùng snapshot tại thời điểm event hay lookup profile khi gửi phải là business rule rõ. Snapshot giúp tái hiện intent; lookup mới có thể phản ánh dữ liệu hiện tại nhưng làm notification thay đổi theo thời gian và thêm runtime dependency.
+If payloads need mutable details like a current email address, deciding whether to snapshot at event time or look up the profile at send time must be an explicit business rule. Snapshots reproduce historical intent; fresh lookups reflect current contact data but cause notifications to vary over time and add a runtime dependency.
 
-## 43. Outbox event payload: snapshot hay reference?
+## 43. Outbox Event Payloads: Snapshot or Reference?
 
-Hai lựa chọn:
+Two options:
 
-**Snapshot event:** chứa các giá trị nghiệp vụ cần tại thời điểm xảy ra, ví dụ order number, locale và display total. Ưu điểm là replay tái tạo đúng nội dung theo thời điểm; nhược điểm là payload lớn hơn và có thể chứa PII.
+**Snapshot event:** carries business values needed at occurrence time, such as order number, locale, and display total. Pros: replays reproduce exact historical content; cons: larger payloads and potential PII.
 
-**Reference event:** chứa order ID và consumer gọi Order API để lấy dữ liệu. Ưu điểm payload nhỏ; nhược điểm là consumer phụ thuộc availability của producer và dữ liệu hiện tại có thể đã thay đổi.
+**Reference event:** carries the order ID, and consumers call the Order API to fetch data. Pros: small payloads; cons: consumers depend on producer availability and live data may have changed.
 
-Có thể kết hợp: snapshot một số field bất biến/được chốt và reference cho dữ liệu không cần lưu. Quyết định phải tính privacy, retention, replay, consistency và provider latency.
+Both can be combined: snapshot immutable/finalized fields and reference fields better fetched live. Decisions must weigh privacy, retention, replay, consistency, and provider latency.
 
-Không phát một event chỉ chứa ID rồi giả định API luôn sẵn sàng khi consumer replay sau nhiều ngày. Cũng không snapshot toàn bộ entity graph nếu consumer chỉ cần ba field.
+Never emit ID-only events assuming the API will always be available when a consumer replays days later. Conversely, avoid snapshotting entire entity graphs when consumers need only three fields.
 
-## 44. Khi nào dùng transactional messaging hoặc broker transactions?
+## 44. When to Use Transactional Messaging or Broker Transactions
 
-Một số broker hỗ trợ producer transactions, idempotent producer hoặc consume-transform-produce transaction trong phạm vi broker. Chúng có thể giải quyết một số failure windows giữa input offset và output record khi tất cả liên quan nằm trong broker semantics.
+Some brokers support producer transactions, idempotent producers, or consume-transform-produce transactions within broker scope. These close certain failure windows between input offsets and output records when all state stays within broker semantics.
 
-Nhưng business database thường vẫn là một resource khác. Nếu consumer cập nhật PostgreSQL và commit Kafka offset, vẫn cần phối hợp hoặc idempotency. Broker transaction không tự làm một email provider tham gia transaction.
+However, the business database is usually a separate resource. When a consumer updates PostgreSQL and commits a Kafka offset, coordination or idempotency is still necessary. Broker transactions cannot pull an external email provider into an atomic transaction.
 
-Có thể dùng:
+Common combinations:
 - Outbox + broker producer.
 - CDC + Kafka.
-- Broker transaction cho consume-transform-produce thuần broker.
-- Inbox/unique constraints cho DB effects.
-- Provider idempotency cho external effects.
+- Broker transactions for pure broker-to-broker consume-transform-produce.
+- Inbox/unique constraints for DB effects.
+- Provider idempotency for external effects.
 
-Chọn theo transaction boundary thật và đọc guarantee cụ thể của broker/client version. Không suy rộng một tính năng exactly-once của broker thành exactly-once toàn hệ thống.
+Choose according to true transaction boundaries and verify the exact guarantees of your broker/client versions. Never extrapolate a broker's internal exactly-once feature into system-wide exactly-once guarantees.
 
-## 45. Ví dụ end-to-end: gửi email xác nhận Order
+## 45. End-to-End Example: Sending an Order Confirmation Email
 
-**Bước 1 – Place order**
-- Client gửi command với idempotency key.
-- Order Service ghi command receipt, Order và Outbox `OrderPlaced` trong một transaction.
-- Response trả về order ID.
+**Step 1 – Place order**
+- Client sends command with an idempotency key.
+- Order Service writes command receipt, Order, and `OrderPlaced` Outbox row in one transaction.
+- Response returns the order ID.
 
-**Bước 2 – Publish**
-- Relay/CDC phát event với stable `event_id`.
-- Nếu publish retry, event ID giữ nguyên.
-- Outbox chỉ được coi đã publish theo acknowledgement/CDC checkpoint semantics.
+**Step 2 – Publish**
+- Relay/CDC emits the event with a stable `event_id`.
+- On publish retries, the event ID stays identical.
+- Outbox marks published only per broker acknowledgement/CDC checkpoint semantics.
 
-**Bước 3 – Consume**
-- Notification Service nhận event.
-- Trong một transaction, insert Inbox unique `(consumer, event_id)`.
-- Nếu mới, tạo Notification Job với unique intent key.
-- Commit DB, sau đó ack offset.
+**Step 3 – Consume**
+- Notification Service receives the event.
+- In one transaction, inserts unique Inbox `(consumer, event_id)`.
+- If new, creates a Notification Job with a unique intent key.
+- Commits DB, then acks offset.
 
-**Bước 4 – Dispatch**
-- Worker claim job bằng lease.
-- Gọi email provider với idempotency key ổn định của job.
-- Lưu provider message ID và trạng thái accepted.
-- Nếu timeout không rõ, đánh UNKNOWN và reconcile.
+**Step 4 – Dispatch**
+- Worker claims job via lease.
+- Calls email provider with the job's stable idempotency key.
+- Saves provider message ID and `ACCEPTED` state.
+- On uncertain timeout, marks `UNKNOWN` and reconciles.
 
-**Bước 5 – Delivery**
-- Provider callback được xác thực.
-- Inbox callback dedup theo provider event ID.
-- Cập nhật DELIVERED/BOUNCED theo semantics provider.
-- Dashboard tách accepted và delivered.
+**Step 5 – Delivery**
+- Provider callback is verified.
+- Callback Inbox deduplicates by provider event ID.
+- Updates `DELIVERED`/`BOUNCED` per provider semantics.
+- Dashboards separate `ACCEPTED` from `DELIVERED`.
 
 ~~~text
 HTTP command
@@ -1351,142 +1351,142 @@ Dispatcher -- idempotency_key=J1 --> Email Provider
 Provider callback --> callback inbox --> delivery state
 ~~~
 
-## 46. Các quyết định thiết kế cần ghi trong ADR
+## 46. Design Decisions to Record in an ADR
 
-Một ADR cho notification pipeline nên trả lời:
+An ADR for the notification pipeline should answer:
 
-- Database nào là nguồn sự thật của Outbox?
-- Outbox được relay bằng polling hay CDC?
-- Event ID được tạo ở đâu và giữ ổn định thế nào?
-- Ordering cần theo aggregate nào?
-- Broker acknowledgement nào được coi là publish success?
-- Relay retry/backoff/lease ra sao?
-- Consumer Inbox uniqueness scope là gì?
-- Inbox và business effect có cùng transaction không?
-- Offset/ack commit timing thế nào?
-- Notification intent uniqueness key gồm những gì?
-- Provider có idempotency/status lookup không?
-- Outcome UNKNOWN được xử lý thế nào?
-- DLQ/replay và retention ra sao?
-- Ai sở hữu runbook, dashboards, alert và reconciliation?
-- Security/privacy/retention policy nào áp dụng?
+- Which database is the source of truth for the Outbox?
+- Is the Outbox relayed via polling or CDC?
+- Where are event IDs generated and how are they kept stable?
+- Which aggregates require ordering?
+- Which broker acknowledgements count as publish success?
+- How do relay retries, backoff, and leases work?
+- What is the Consumer Inbox uniqueness scope?
+- Do Inbox and business effects share a transaction?
+- What is the offset/ack commit timing?
+- What comprises the notification intent uniqueness key?
+- Does the provider support idempotency or status lookup?
+- How are `UNKNOWN` outcomes handled?
+- How are DLQs, replays, and retention managed?
+- Who owns runbooks, dashboards, alerts, and reconciliation?
+- Which security, privacy, and retention policies apply?
 
-Ghi cả assumptions và giới hạn. Nếu provider không hỗ trợ idempotency, ADR phải nói rõ duplicate risk còn lại.
+Document assumptions and limitations as well. If the provider lacks idempotency, the ADR must explicitly record the residual duplicate risk.
 
-## 47. Checklist triển khai Outbox
+## 47. Outbox Implementation Checklist
 
-- [ ] Business state và Outbox row được ghi trong cùng DB transaction.
-- [ ] Outbox nằm cùng datasource/transaction manager với business data.
-- [ ] Event ID ổn định qua retry và replay.
-- [ ] Event contract có type/version/owner.
-- [ ] Payload tối thiểu, không chứa secret/PII dư thừa.
-- [ ] Relay có claim/lease hoặc CDC offset management rõ.
-- [ ] Publish acknowledgement được xử lý đúng.
-- [ ] Chỉ mark published sau khi xác nhận publish theo policy.
-- [ ] Retry có backoff/jitter và phân loại lỗi.
-- [ ] Nhiều relay không gây mất event hoặc race không kiểm soát.
-- [ ] Ordering theo aggregate được xác định nếu nghiệp vụ cần.
-- [ ] Outbox backlog/oldest age có dashboard và alert.
-- [ ] Retention/partition/cleanup có policy.
-- [ ] CDC replication slot/WAL retention được giám sát nếu dùng CDC.
-- [ ] Failure windows được integration test.
+- [ ] Business state and Outbox row are written in the same DB transaction.
+- [ ] Outbox shares the same datasource/transaction manager as business data.
+- [ ] Event IDs remain stable across retries and replays.
+- [ ] Event contracts specify type, version, and owner.
+- [ ] Payloads are minimal and free of unnecessary secrets/PII.
+- [ ] Relays have explicit claim/lease logic or CDC offset management.
+- [ ] Publish acknowledgements are handled properly.
+- [ ] Marked published only after confirmed publication per policy.
+- [ ] Retries use backoff/jitter and error classification.
+- [ ] Concurrent relays cannot drop events or race uncontrollably.
+- [ ] Per-aggregate ordering is enforced where business requires.
+- [ ] Outbox backlog/oldest age have dashboards and alerts.
+- [ ] Retention/partitioning/cleanup policies are defined.
+- [ ] CDC replication slots/WAL retention are monitored if using CDC.
+- [ ] Failure windows are covered by integration tests.
 
-## 48. Checklist consumer idempotency và notification
+## 48. Consumer Idempotency and Notification Checklist
 
-- [ ] Inbox có unique constraint theo consumer và event ID.
-- [ ] Insert dedup là thao tác atomic ở database.
-- [ ] Inbox record và business effect cùng transaction khi có thể.
-- [ ] Broker ack/offset commit diễn ra sau DB commit theo policy.
-- [ ] Duplicate event không tạo thêm notification job.
-- [ ] Unique intent key phản ánh channel/template/recipient semantics.
-- [ ] Notification job có state machine và lease.
-- [ ] Provider retry dùng cùng idempotency key.
-- [ ] Provider timeout không rõ chuyển UNKNOWN/reconciliation.
-- [ ] Webhook callback có signature verification và dedup.
-- [ ] Retry/DLQ có owner, retention và replay process.
-- [ ] Inbox retention bao phủ replay horizon.
-- [ ] Event ordering/version gap được xử lý nếu cần.
-- [ ] Business effect và provider delivery được phân biệt.
-- [ ] Test concurrent duplicate và crash windows.
+- [ ] Inbox has a unique constraint by consumer and event ID.
+- [ ] Dedup inserts are atomic database operations.
+- [ ] Inbox records and business effects share a transaction where possible.
+- [ ] Broker acks/offset commits occur after DB commits per policy.
+- [ ] Duplicate events do not spawn extra notification jobs.
+- [ ] Unique intent keys reflect channel/template/recipient semantics.
+- [ ] Notification jobs have explicit state machines and leases.
+- [ ] Provider retries reuse the same idempotency key.
+- [ ] Uncertain provider timeouts transition to `UNKNOWN`/reconciliation.
+- [ ] Webhook callbacks enforce signature verification and deduplication.
+- [ ] Retries/DLQs have owners, retention, and replay procedures.
+- [ ] Inbox retention covers the replay horizon.
+- [ ] Event ordering/version gaps are handled where needed.
+- [ ] Business effects and provider deliveries are tracked distinctly.
+- [ ] Concurrent duplicates and crash windows are tested.
 
-## 49. Anti-pattern thường gặp
+## 49. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách xử lý |
+| Anti-pattern | Consequence | Remedy |
 | --- | --- | --- |
-| Commit DB rồi publish trực tiếp | Event có thể mất khi process chết | Transactional Outbox |
-| Publish rồi mới commit DB | Consumer thấy event của transaction rollback | Ghi Outbox cùng business state |
-| Mark Outbox published trước broker ack | Mất event | Publish, nhận ack rồi mark |
-| Tạo event ID mới mỗi lần retry | Dedup không nhận ra duplicate | Stable event ID |
-| Consumer SELECT rồi INSERT | Race condition giữa replicas | Unique constraint + atomic insert |
-| Ack trước DB commit | Message mất khi DB rollback | DB commit rồi ack |
-| DB commit rồi ack bị mất | Redelivery | Inbox idempotency |
-| Chỉ dùng in-memory set | Restart/scale làm mất dedup | Durable Inbox |
-| Gọi provider trong Kafka listener lâu | Consumer thread/partition bị giữ | Persist job, dispatcher riêng |
-| Retry provider với key mới | Có thể gửi trùng | Stable provider idempotency key |
-| Timeout coi là thất bại chắc chắn | Gửi lại khi provider đã nhận | UNKNOWN + status lookup/reconcile |
-| Dùng order ID làm mọi dedup key | Chặn nhầm notification hợp lệ | Intent key theo business semantics |
-| Xóa Inbox quá sớm | Replay tạo effect lại | Retention theo replay horizon |
-| DLQ không có owner | Event bị bỏ quên | Alert, runbook, replay governance |
-| Reset offset về latest | Bỏ qua notification | Replay có kiểm soát và đối soát |
-| Dùng timestamp làm ordering | Clock/parallel relay gây đảo thứ tự | Aggregate sequence/version |
-| Tuyên bố exactly-once toàn hệ thống | Guarantee vượt phạm vi thực tế | Ghi rõ semantics từng boundary |
-| Log toàn bộ payload | Lộ PII và tăng chi phí | Structured logs, redaction |
-| Retry vô hạn | Poison message chặn pipeline | Backoff, DLQ và repair workflow |
+| Commit DB then publish directly | Events lost if process crashes | Transactional Outbox |
+| Publish then commit DB | Consumers observe events from rolled-back transactions | Write Outbox alongside business state |
+| Mark Outbox published before broker ack | Lost events | Publish, await ack, then mark |
+| Generate new event ID per retry | Dedup fails to catch duplicates | Stable event ID |
+| Consumer `SELECT` then `INSERT` | Race condition across replicas | Unique constraint + atomic insert |
+| Ack before DB commit | Lost message on DB rollback | Commit DB then ack |
+| Commit DB then lose ack | Redelivery | Inbox idempotency |
+| In-memory dedup set only | Restarts/scaling lose dedup state | Durable Inbox |
+| Slow provider calls inside Kafka listener | Consumer threads/partitions blocked | Persist job, dispatch separately |
+| Retry provider with new key | Risk of duplicate sends | Stable provider idempotency key |
+| Treat timeout as definite failure | Resends when provider already accepted | `UNKNOWN` + status lookup/reconcile |
+| Use Order ID for all dedup keys | Blocks legitimate distinct notifications | Intent key per business semantics |
+| Purge Inbox too early | Replays re-apply effects | Retention covering replay horizon |
+| Ownerless DLQ | Events forgotten | Alerts, runbooks, replay governance |
+| Reset offset to latest | Skips notifications | Controlled replay and reconciliation |
+| Order by timestamp | Clock skew/parallel relays reorder events | Aggregate sequence/version |
+| Claim system-wide exactly-once | Guarantees exceed reality | Document semantics per boundary |
+| Log full payloads | Exposes PII and inflates log costs | Structured logs, redaction |
+| Infinite retries | Poison messages block pipelines | Backoff, DLQ, repair workflow |
 
-## 50. Câu hỏi thường gặp
+## 50. Frequently Asked Questions
 
-**Outbox có bảo đảm event chỉ được gửi đúng một lần không?**
+**Does Outbox guarantee an event is sent only once?**
 
-Không. Outbox bảo đảm business state và publication intent cùng commit. Relay có thể publish lại nếu không biết broker đã nhận hay chưa. Consumer cần idempotency để duplicate không tạo thêm business effect.
+No. Outbox ensures business state and publication intent commit together. The relay may republish if it cannot confirm broker receipt. Consumers require idempotency so duplicates do not repeat business effects.
 
-**Tại sao không dùng `@Transactional` rồi gửi Kafka trong cùng method?**
+**Why not use `@Transactional` and send to Kafka inside the same method?**
 
-Transaction JPA thường chỉ bao phủ database. Broker publish là một resource khác; nếu không có distributed transaction được cấu hình và hỗ trợ đúng, hai thao tác vẫn có failure window. Outbox lưu ý định phát event trong database transaction.
+A JPA transaction usually covers only the database. Broker publishing is a separate resource; without a properly configured and supported distributed transaction, a failure window remains between the two operations. Outbox stores publication intent inside the database transaction.
 
-**Inbox có cần unique constraint không?**
+**Does Inbox need a unique constraint?**
 
-Có. Kiểm tra tồn tại rồi insert có race giữa nhiều consumer threads/replicas. Unique key ở database là cơ chế atomic chống xử lý đồng thời cùng event.
+Yes. Checking existence then inserting races across concurrent consumer threads/replicas. A database unique key provides atomic protection against concurrent processing of the same event.
 
-**Có thể đánh dấu Inbox trước rồi xử lý business effect sau không?**
+**Can we mark Inbox first and process the business effect later?**
 
-Chỉ khi có state machine, lease và recovery workflow rõ. Nếu Inbox commit nhưng effect chưa xảy ra, redelivery có thể bị bỏ qua vĩnh viễn. Khi có thể, ghi Inbox và effect trong cùng transaction.
+Only with an explicit state machine, leases, and recovery workflow. If Inbox commits before the effect occurs, redeliveries could be permanently skipped. Whenever possible, write Inbox and business effects in the same transaction.
 
-**Nếu consumer gửi email trực tiếp thì Inbox có đủ không?**
+**If a consumer sends emails directly, is Inbox enough?**
 
-Không đủ để bảo đảm provider không gửi trùng khi response timeout. Inbox ngăn tạo effect nội bộ hai lần; provider idempotency key hoặc status lookup cần thiết để giảm duplicate bên ngoài.
+Not enough to guarantee the provider will not send duplicates on response timeouts. Inbox stops duplicate internal effects; provider idempotency keys or status lookups are required to curb external duplicates.
 
-**Polling relay hay CDC tốt hơn?**
+**Is a polling relay or CDC better?**
 
-Polling thường đơn giản hơn và đủ cho tải thấp/vừa. CDC có thể hiệu quả với throughput/latency lớn nhưng thêm vận hành connector, offsets và transaction log retention. Chọn theo năng lực và workload.
+Polling is usually simpler and sufficient for low-to-medium loads. CDC excels at high throughput/low latency, at the cost of operating connectors, offsets, and transaction-log retention. Choose based on team capability and workload.
 
-**Có nên giữ Outbox row mãi mãi?**
+**Should Outbox rows be kept forever?**
 
-Không nhất thiết. Có thể archive/cleanup event đã publish sau retention phù hợp. Event chưa publish hoặc đang retry phải được bảo vệ; Inbox retention phải bao phủ khả năng replay.
+Not necessarily. Published events can be archived/cleaned up after an appropriate retention period. Unpublished or retrying events must be preserved, and Inbox retention must cover the replay window.
 
-**Một event tạo nhiều thông báo thì dedup thế nào?**
+**How should deduplication work if one event generates multiple notifications?**
 
-Dùng notification intent key gồm các chiều phân biệt effect hợp lệ, ví dụ event ID, channel, template và recipient reference. Không dùng một key quá rộng khiến email và push hợp lệ bị coi là duplicate.
+Use a notification intent key covering all dimensions distinguishing valid effects—such as event ID, channel, template, and recipient reference. Avoid overly broad keys that treat distinct valid email and push notifications as duplicates.
 
-**Kafka exactly-once có thay Inbox không?**
+**Does Kafka exactly-once replace Inbox?**
 
-Không trong mọi kiến trúc. Kafka transaction có thể phối hợp offset và output record trong phạm vi broker, nhưng không tự atomically commit PostgreSQL và provider API. Inbox vẫn hữu ích cho database effects và replay.
+Not across all architectures. Kafka transactions coordinate offsets and output records within the broker, but do not atomically commit PostgreSQL and external provider APIs. Inbox remains valuable for database effects and replays.
 
-**Nếu provider không hỗ trợ idempotency thì sao?**
+**What if the provider does not support idempotency?**
 
-Không thể bảo đảm exactly-once delivery qua timeout. Dùng client reference/status lookup nếu có, callback reconciliation, trạng thái UNKNOWN và chính sách quyết định resend dựa trên rủi ro duplicate/lost notification.
+You cannot guarantee exactly-once delivery across timeouts. Use client references/status lookups if available, callback reconciliation, `UNKNOWN` states, and resend policies weighing duplicate vs. lost-notification risks.
 
-**Có nên retry message vô hạn cho tới khi gửi được không?**
+**Should messages be retried infinitely until delivered?**
 
-Không. Phân loại lỗi, dùng backoff/jitter, giới hạn attempts/age, DLQ hoặc parking workflow cho lỗi permanent và có owner điều tra. Retry vô hạn có thể tạo poison loop.
+No. Classify errors, use backoff/jitter, cap attempts/age, route permanent errors to DLQs or parking workflows, and assign an investigation owner. Infinite retries create poison loops.
 
-**Làm sao biết notification đã gửi thành công?**
+**How do you know a notification succeeded?**
 
-Phân biệt dispatcher đã gửi request, provider đã accepted, provider báo delivered và thiết bị/người dùng thực sự nhìn thấy. Chỉ tuyên bố mức mà provider receipt và hệ thống có thể chứng minh.
+Distinguish dispatcher sent, provider accepted, provider reported delivered, and user/device actually viewed. Claim only the guarantee level provable from provider receipts and system records.
 
-**Có cần Outbox cho mọi event trong mọi service không?**
+**Does every event in every service need an Outbox?**
 
-Nếu event cần bảo đảm không mất so với transaction nghiệp vụ, Outbox hoặc cơ chế tương đương là lựa chọn phù hợp. Với telemetry/best-effort events, có thể không cần. Quyết định dựa trên business impact và delivery guarantee.
+If an event must never be lost relative to a business transaction, Outbox or an equivalent mechanism is appropriate. For best-effort telemetry events, it may not be necessary. Decide based on business impact and delivery guarantees.
 
 ---
 
-**Nguyên lý ghi nhớ:** *Ghi business state và Outbox intent trong cùng transaction; relay phát at-least-once với event ID ổn định; consumer ghi Inbox và business effect nguyên tử để duplicate không lặp tác động; provider call dùng idempotency key và reconciliation cho outcome không rõ. Thiết kế theo failure windows thực tế, vì “exactly once” chỉ có ý nghĩa khi nói rõ ranh giới nào được bảo đảm.*
+**Core Principle:** *Write business state and Outbox intent in the same transaction; relay at-least-once with a stable event ID; record consumer Inbox and business effects atomically so duplicates do not repeat side effects; use idempotency keys on provider calls and reconcile unknown outcomes. Design for real failure windows, because "exactly once" is meaningful only when you specify which boundary is guaranteed.*

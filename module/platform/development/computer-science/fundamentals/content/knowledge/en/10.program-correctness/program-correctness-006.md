@@ -1,26 +1,26 @@
-# Chứng minh thuật toán đệ quy bằng quy nạp
+# Proving Recursive Algorithms by Induction
 
-Một hàm đệ quy gọi lại chính nó để giải bài toán nhỏ hơn. Khi hàm trả kết quả đúng ở một vài ví dụ, ta vẫn chưa biết nó có đúng với **mọi đầu vào hợp lệ** hay không. Đặc biệt, một lỗi trong điều kiện dừng hoặc cách giảm kích thước bài toán có thể chỉ xuất hiện ở đầu vào lớn hoặc trường hợp biên.
+A recursive function calls itself to solve a smaller problem. When a function returns the right result on a few examples, we still do not know whether it works for **all valid inputs**. In particular, a bug in the stopping condition or problem-size reduction may surface only on large inputs or boundary cases.
 
-**Quy nạp toán học** cung cấp một phương pháp chứng minh có hệ thống: xác lập kết quả ở trường hợp cơ sở, giả sử những lời gọi trên bài toán nhỏ hơn là đúng, rồi chứng minh lời gọi hiện tại cũng đúng. Để chứng minh một thuật toán đệ quy **đúng hoàn toàn**, ta còn phải chỉ ra rằng quá trình đệ quy **thực sự kết thúc**.
+**Mathematical induction** provides a systematic proof method: establish the result in the base case, assume calls on smaller problems are right, and then prove the current call is also right. To prove a recursive algorithm **totally correct**, we must also show that the recursion **actually terminates**.
 
-Bài thuộc chương **Độ đúng chương trình** của **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung kết nối tư duy tính toán, logic, thuật toán, cấu trúc dữ liệu, độ phức tạp với hành vi chương trình trên hệ điều hành, mạng và cơ sở dữ liệu. Trọng tâm là **cách lập luận về độ đúng**, không chỉ cách viết cú pháp đệ quy.
+This lesson belongs to the **Program Correctness** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. Its content connects computational thinking, logic, algorithms, data structures, and complexity to program behavior on operating systems, networks, and databases. The focus is **how to reason about correctness**, not merely how to write recursive syntax.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **tính đúng bộ phận** (*partial correctness*), **tính dừng** (*termination*) và **tính đúng hoàn toàn** (*total correctness*).
-2. Viết **hợp đồng hàm** với miền đầu vào, tiền điều kiện, hậu điều kiện và giả định của thuật toán.
-3. Sử dụng **quy nạp thường**, **quy nạp mạnh** và **quy nạp theo cấu trúc** cho các kiểu đệ quy khác nhau.
-4. Chứng minh mỗi lời gọi đệ quy áp dụng cho một bài toán **nhỏ hơn theo một độ đo được xác định rõ**.
-5. Chứng minh độ đúng của những thuật toán đệ quy như giai thừa, tính tổng, tìm kiếm nhị phân, merge sort và thuật toán Euclid.
-6. Phân biệt **chứng minh độ đúng** với **phân tích thời gian/bộ nhớ** và với **kiểm thử trên một tập dữ liệu hữu hạn**.
-7. Nhận diện các lỗi suy luận thường gặp: giả thiết quy nạp quá yếu, trường hợp cơ sở thiếu, không giảm kích thước và bỏ qua dữ liệu bị thay đổi.
+1. Distinguish **partial correctness**, **termination**, and **total correctness**.
+2. Write a **function contract** with input domain, preconditions, postconditions, and algorithmic assumptions.
+3. Apply **weak/ordinary induction**, **strong induction**, and **structural induction** to different types of recursion.
+4. Prove that every recursive call applies to a problem **smaller under a clearly defined measure**.
+5. Prove correctness of recursive algorithms such as factorial, summation, binary search, merge sort, and Euclid's algorithm.
+6. Distinguish **correctness proofs** from **time/space analysis** and from **testing on a finite dataset**.
+7. Recognize common reasoning mistakes: overly weak inductive hypotheses, missing base cases, failing to shrink size, and ignoring mutated data.
 
-## 2. Đệ quy nhìn từ hợp đồng chương trình
+## 2. Recursion Viewed Through Program Contracts
 
-Hãy xét hàm tính giai thừa:
+Consider the factorial function:
 
 ```python
 def factorial(n: int) -> int:
@@ -29,54 +29,54 @@ def factorial(n: int) -> int:
     return n * factorial(n - 1)
 ```
 
-Với `n = 4`, hàm thực hiện các lời gọi `factorial(4)`, `factorial(3)`, `factorial(2)`, `factorial(1)`, `factorial(0)` rồi trả kết quả ngược trở lại. Trực giác cho thấy `4! = 24`. Nhưng để chứng minh hàm **đúng**, cần xác định:
+For `n = 4`, the function executes calls `factorial(4)`, `factorial(3)`, `factorial(2)`, `factorial(1)`, `factorial(0)` and returns results back up. Intuition suggests `4! = 24`. Yet to prove the function **correct**, we must specify:
 
-- **Đầu vào hợp lệ:** `n` là số nguyên không âm.
-- **Đầu ra mong muốn:** `factorial(n) = n!`, với `0! = 1`.
-- **Điều kiện dừng:** trường hợp `n = 0` không gọi đệ quy nữa.
-- **Điều kiện tiến triển:** khi `n > 0`, lời gọi con nhận `n - 1`, nhỏ hơn n.
+- **Valid input:** `n` is a non-negative integer.
+- **Desired output:** `factorial(n) = n!`, with `0! = 1`.
+- **Stopping condition:** case `n = 0` makes no further recursive calls.
+- **Progress condition:** when `n > 0`, the sub-call receives `n - 1`, smaller than n.
 
-Nếu cho phép `n = -1` mà không có kiểm tra, chuỗi lời gọi `-1, -2, -3, ...` sẽ không gặp trường hợp `n = 0`. Vì thế, một lời chứng minh chỉ đúng trên `n ≥ 0` **không** chứng minh chương trình đúng với mọi số nguyên.
+If `n = -1` were allowed without checking, the call sequence `-1, -2, -3, ...` would never reach `n = 0`. Therefore, a proof valid only on `n ≥ 0` **does not** prove the program right for all integers.
 
-### 2.1. Tiền điều kiện và hậu điều kiện
+### 2.1. Preconditions and Postconditions
 
-Một **tiền điều kiện** (*precondition*) mô tả trạng thái đầu vào được phép giả định. Một **hậu điều kiện** (*postcondition*) nêu điều phải đúng khi chương trình hoàn thành theo hợp đồng.
+A **precondition** describes the input state allowed to be assumed. A **postcondition** states what must hold when the program completes per contract.
 
-Ví dụ:
-
-```text
-Hàm: factorial(n)
-Tiền điều kiện: n là số nguyên, n >= 0
-Hậu điều kiện: trả về n!
-Tính dừng: với mọi n hợp lệ, số lời gọi là hữu hạn
-```
-
-Có thể viết dưới dạng gợi nhớ của **bộ ba Hoare**:
+Example:
 
 ```text
-{ n là số nguyên không âm }  factorial(n)  { result = n! }
+Function: factorial(n)
+Precondition: n is an integer, n >= 0
+Postcondition: returns n!
+Termination: for every valid n, the number of calls is finite
 ```
 
-Ký pháp này không tự chứng minh chương trình đúng. Nó giúp xác định **điều phải chứng minh**; cần thêm lập luận về các bước tính toán và tính dừng.
+This can be written in a form reminiscent of a **Hoare triple**:
 
-### 2.2. Lời gọi đệ quy được chứng minh như một giả thiết có điều kiện
+```text
+{ n is a non-negative integer }  factorial(n)  { result = n! }
+```
 
-Trong chứng minh, ta không nói “hàm gọi chính nó nên chắc chắn đúng”. Ta nói:
+This notation does not by itself prove the program right. It clarifies **what must be proven**; reasoning about computation steps and termination is still needed.
 
-> Giả sử lời gọi trên **bài toán nhỏ hơn và hợp lệ** trả đúng kết quả. Khi đó, các bước còn lại của lời gọi hiện tại có tạo ra kết quả đúng không?
+### 2.2. Recursive Calls Are Proven as a Conditional Hypothesis
 
-Giả thiết quy nạp **không được áp dụng tùy ý** cho lời gọi cùng kích thước, lớn hơn, hoặc ra ngoài miền tiền điều kiện. Đây là nguyên tắc quan trọng nhất của lập luận về đệ quy.
+In a proof, we do not say “the function calls itself so it must be right”. We say:
 
-## 3. Tính đúng bộ phận khác tính đúng hoàn toàn
+> Suppose calls on **smaller and valid problems** return the right result. Then, do the remaining steps of the current call produce the right result?
 
-Hai khẳng định sau không tương đương:
+The inductive hypothesis **must not be applied arbitrarily** to calls of the same size, larger size, or outside the precondition domain. This is the single most important rule of reasoning about recursion.
 
-1. **Tính đúng bộ phận:** nếu chương trình kết thúc bình thường, kết quả của nó thỏa hậu điều kiện.
-2. **Tính dừng:** chương trình thực sự kết thúc trên mọi đầu vào thỏa tiền điều kiện.
+## 3. Partial Correctness Differs from Total Correctness
 
-**Tính đúng hoàn toàn = tính đúng bộ phận + tính dừng** trong mô hình thực thi và hợp đồng đã nêu.
+These two statements are not equivalent:
 
-Ví dụ:
+1. **Partial correctness:** if the program terminates normally, its result satisfies the postcondition.
+2. **Termination:** the program actually terminates on every input satisfying the precondition.
+
+**Total correctness = partial correctness + termination** within the stated execution model and contract.
+
+Example:
 
 ```python
 def bad_factorial(n: int) -> int:
@@ -85,40 +85,40 @@ def bad_factorial(n: int) -> int:
     return n * bad_factorial(n)
 ```
 
-Nếu `n > 0`, hàm gọi lại chính nó **với n không đổi**. Không thể dùng giả thiết quy nạp cho `n - 1` vì mã nguồn không tạo lời gọi đó. Với mọi đầu vào dương, hàm không kết thúc bình thường trong mô hình đệ quy lý tưởng; ở Python thực tế, nó sẽ đụng giới hạn độ sâu lời gọi và phát sinh ngoại lệ.
+If `n > 0`, the function calls itself **with n unchanged**. We cannot apply the inductive hypothesis to `n - 1` because the source code does not make that call. On any positive input, the function does not terminate normally in an ideal recursion model; in real Python, it hits the recursion depth limit and raises an exception.
 
-Một phát biểu tính đúng bộ phận có thể trở nên **đúng một cách rỗng** khi chương trình không bao giờ trả kết quả. Vì thế, một chứng minh đáng tin cậy không được bỏ qua tính dừng.
+A partial-correctness statement can become **vacuously true** when a program never returns a result. Thus a trustworthy proof must not omit termination.
 
-### 3.1. “Kết thúc” trong toán học và trong môi trường thực thi
+### 3.1. “Termination” in Mathematics and in Execution Environments
 
-Một chứng minh toán học có thể cho thấy thuật toán có **số bước hữu hạn** với mọi đầu vào hợp lệ. Điều đó chưa bảo đảm chương trình chạy thành công trong một môi trường có:
+A mathematical proof may show an algorithm takes **finitely many steps** on every valid input. That does not guarantee the program runs successfully in an environment with:
 
-- Giới hạn **độ sâu ngăn xếp**.
-- Giới hạn **bộ nhớ** hoặc thời gian.
-- Kiểu số nguyên có **độ rộng cố định** và nguy cơ tràn.
-- Lỗi I/O, mạng, hệ điều hành hoặc dữ liệu bị thay đổi đồng thời.
+- **Stack depth** limits.
+- **Memory** or time limits.
+- **Fixed-width** integer types and overflow risk.
+- I/O, network, OS errors, or concurrently mutated data.
 
-Khi chứng minh, hãy nêu rõ **mô hình tính toán** (chẳng hạn số nguyên toán học không tràn, đủ tài nguyên, dữ liệu đầu vào bất biến). Sau đó mới đánh giá các bảo đảm bổ sung ở mức triển khai.
+When proving, state the **computation model** clearly (such as non-overflowing mathematical integers, sufficient resources, immutable input data). Only then evaluate additional implementation-level guarantees.
 
-## 4. Nhắc lại quy nạp toán học
+## 4. Review of Mathematical Induction
 
-### 4.1. Quy nạp thường (*ordinary/weak induction*)
+### 4.1. Ordinary / Weak Induction
 
-Muốn chứng minh mệnh đề `P(n)` đúng với mọi số nguyên `n ≥ n₀`, ta thực hiện:
+To prove proposition `P(n)` holds for all integers `n ≥ n₀`, perform:
 
-**Bước cơ sở:** chứng minh `P(n₀)` đúng.
+**Base step:** prove `P(n₀)` holds.
 
-**Bước quy nạp:** với một `n ≥ n₀` bất kỳ, **giả sử `P(n)` đúng** rồi chứng minh `P(n+1)` đúng.
+**Inductive step:** for an arbitrary `n ≥ n₀`, **assume `P(n)` holds** and prove `P(n+1)` holds.
 
-Ví dụ, chứng minh:
+Example, prove:
 
 ```text
-1 + 2 + ... + n = n(n+1)/2 với n >= 0
+1 + 2 + ... + n = n(n+1)/2 for n >= 0
 ```
 
-- Cơ sở `n = 0`: tổng rỗng bằng 0; công thức cũng cho 0.
-- Giả sử công thức đúng ở n.
-- Ở `n+1`:
+- Base `n = 0`: the empty sum equals 0; the formula also gives 0.
+- Assume the formula holds at n.
+- At `n+1`:
 
 ```text
 1 + 2 + ... + n + (n+1)
@@ -126,131 +126,131 @@ Ví dụ, chứng minh:
 = (n+1)(n+2)/2.
 ```
 
-Vậy công thức đúng với mọi `n ≥ 0`. Trong chứng minh thuật toán, cách lập luận tương tự giúp chuyển từ **đúng ở lời gọi con** sang **đúng ở lời gọi cha**.
+Thus the formula holds for all `n ≥ 0`. In algorithm proofs, analogous reasoning transitions from **right on sub-calls** to **right on the parent call**.
 
-### 4.2. Quy nạp mạnh (*strong induction*)
+### 4.2. Strong Induction
 
-Với quy nạp mạnh, để chứng minh `P(n)`, ta được giả sử:
+With strong induction, to prove `P(n)`, we may assume:
 
 ```text
-P(n₀), P(n₀+1), ..., P(n-1) đều đúng.
+P(n₀), P(n₀+1), ..., P(n-1) all hold.
 ```
 
-Điều này hữu ích khi một lời gọi tại kích thước n không nhất thiết chỉ gọi kích thước `n - 1`, mà có thể gọi **nhiều kích thước nhỏ hơn**, chẳng hạn hai nửa trong merge sort hoặc `n - 1` và `n - 2` trong Fibonacci.
+This is useful when a call at size n does not necessarily invoke size `n - 1` alone, and instead can invoke **multiple smaller sizes**, such as two halves in merge sort or `n - 1` and `n - 2` in Fibonacci.
 
-Quy nạp thường và mạnh có sức chứng minh tương đương trên số tự nhiên khi dùng đúng cách. Quy nạp mạnh chỉ giúp **viết giả thiết phù hợp hơn** với các thuật toán chia để trị hoặc nhiều nhánh.
+Weak and strong induction have equal proving power on natural numbers when used properly. Strong induction simply lets us **write hypotheses better suited** to divide-and-conquer or multi-branch algorithms.
 
-### 4.3. Quy nạp theo cấu trúc (*structural induction*)
+### 4.3. Structural Induction
 
-Không phải mọi dữ liệu đệ quy đều được mô tả tốt bằng một số n. Danh sách, cây nhị phân và biểu thức cú pháp có **cấu trúc được tạo từ các cấu trúc con**.
+Not all recursive data is best described by a single number n. Lists, binary trees, and syntax expressions have **structure built from substructures**.
 
-Ví dụ, một cây nhị phân có thể là:
+For example, a binary tree can be:
 
 ```text
 Tree = Empty
      | Node(value, left_tree, right_tree)
 ```
 
-Muốn chứng minh một tính chất cho mọi cây hữu hạn:
+To prove a property for every finite tree:
 
-1. Chứng minh tính chất đúng với `Empty`.
-2. Giả sử đúng cho `left_tree` và `right_tree`.
-3. Chứng minh đúng cho `Node(value, left_tree, right_tree)`.
+1. Prove the property holds for `Empty`.
+2. Assume it holds for `left_tree` and `right_tree`.
+3. Prove it holds for `Node(value, left_tree, right_tree)`.
 
-Đây là **quy nạp theo cách xây dựng dữ liệu**. Nó rất tự nhiên cho các thuật toán duyệt cây, đếm nút và tính chiều cao.
+This is **induction along data construction**. It fits tree traversals, node counting, and height computation very naturally.
 
-## 5. Mối liên hệ giữa lời gọi đệ quy và bước quy nạp
+## 5. Relationship Between Recursive Calls and Inductive Steps
 
-Có thể đặt các thành phần của mã và chứng minh cạnh nhau:
+Code and proof elements can be placed side by side:
 
-| Trong thuật toán đệ quy | Trong chứng minh |
+| In a recursive algorithm | In the proof |
 | --- | --- |
-| Trường hợp cơ sở không gọi đệ quy | **Bước cơ sở** |
-| Lời gọi trên đầu vào nhỏ hơn | **Giả thiết quy nạp** áp dụng cho đầu vào con |
-| Ghép kết quả các lời gọi con | **Bước quy nạp** |
-| Kích thước giảm về miền có thứ tự tốt | **Chứng minh tính dừng** |
-| Kiểm tra đầu vào hợp lệ | **Tiền điều kiện** cho mọi lời gọi |
-| Kiểm tra hoặc trả giá trị mong muốn | **Hậu điều kiện** |
+| Base case with no recursive call | **Base step** |
+| Call on smaller input | **Inductive hypothesis** applied to child input |
+| Combining sub-call results | **Inductive step** |
+| Size decreasing toward a well-ordered domain | **Termination proof** |
+| Validating input eligibility | **Precondition** for every call |
+| Checking or returning desired value | **Postcondition** |
 
-Một sơ đồ suy luận:
+A reasoning diagram:
 
 ```mermaid
 flowchart TD
-    A["Bài toán kích thước n"] --> B{"Là trường hợp cơ sở?"}
-    B -->|Có| C["Tính trực tiếp và chứng minh đúng"]
-    B -->|Không| D["Sinh bài toán con nhỏ hơn"]
-    D --> E["Áp dụng giả thiết quy nạp cho lời gọi con"]
-    E --> F["Ghép kết quả; chứng minh hậu điều kiện"]
-    F --> G["Chứng minh độ đo giảm và không có đệ quy vô hạn"]
+    A["Problem of size n"] --> B{"Is it a base case?"}
+    B -->|Yes| C["Compute directly and prove right"]
+    B -->|No| D["Generate smaller subproblems"]
+    D --> E["Apply inductive hypothesis to sub-calls"]
+    E --> F["Combine results; prove postcondition"]
+    F --> G["Prove measure decreases and no infinite recursion"]
 ```
 
-Sơ đồ nhấn mạnh hai nghĩa vụ độc lập: **kết quả đúng nếu con đúng**, và **chuỗi lời gọi phải đi đến cơ sở**.
+The diagram emphasizes two independent obligations: **result is right if sub-calls are right**, and **call chains must reach a base case**.
 
-## 6. Khuôn mẫu chứng minh một thuật toán đệ quy
+## 6. Template for Proving a Recursive Algorithm
 
-Một cách trình bày có thể dùng lại:
+A reusable presentation structure:
 
-### 6.1. Xác định phát biểu cần chứng minh
+### 6.1. Define the Statement to Prove
 
-Nêu rõ `P(x)`: “Với đầu vào hợp lệ x, hàm trả kết quả thỏa đặc tả S(x)”.
+State `P(x)` explicitly: “For valid input x, the function returns a result satisfying specification S(x)”.
 
-Nếu x là mảng, nên nói rõ mảng được phép rỗng hay không, có được sửa tại chỗ không, có cần giữ thứ tự của các phần tử bằng nhau không.
+If x is an array, state clearly whether the array may be empty, whether it may be modified in place, and whether relative order of equal elements must be preserved.
 
-### 6.2. Chọn một độ đo giảm
+### 6.2. Choose a Decreasing Measure
 
-Định nghĩa `μ(x)` là **độ đo** (*ranking function/variant*), thường là số nguyên không âm:
+Define `μ(x)` as a **measure** (*ranking function/variant*), typically a non-negative integer:
 
 ```text
 μ(x) >= 0.
-Mỗi lời gọi con x' thỏa μ(x') < μ(x).
+Every sub-call x' satisfies μ(x') < μ(x).
 ```
 
-Ví dụ:
+Examples:
 
-- Giai thừa: `μ(n) = n`.
-- Tìm kiếm nhị phân: `μ(lo, hi) = hi - lo`.
+- Factorial: `μ(n) = n`.
+- Binary search: `μ(lo, hi) = hi - lo`.
 - Merge sort: `μ(a) = len(a)`.
-- Đếm nút của cây: `μ(tree) = số nút`.
-- Euclid: với `b > 0`, `μ(a,b) = b`, vì số dư nhỏ hơn b.
+- Counting tree nodes: `μ(tree) = node count`.
+- Euclid: when `b > 0`, `μ(a,b) = b`, since remainder is smaller than b.
 
-Vì không có chuỗi giảm vô hạn trong tập số nguyên không âm, đệ quy sẽ đến một trường hợp cơ sở, nếu mỗi bước thực hiện công việc hữu hạn.
+Since no infinite descending chain exists in non-negative integers, recursion will reach a base case provided each step does finite work.
 
-### 6.3. Chứng minh trường hợp cơ sở
+### 6.3. Prove Base Cases
 
-Kiểm tra mã ở mọi đầu vào có thể dừng trực tiếp. Ví dụ, nếu hàm có hai nhánh cơ sở `n = 0` và `n = 1`, cần chứng minh **cả hai**; bỏ sót một nhánh có thể để lại lỗ hổng.
+Inspect the code on every input that can halt directly. For instance, if a function has two base branches `n = 0` and `n = 1`, prove **both**; missing one branch can leave a hole.
 
-### 6.4. Nêu giả thiết quy nạp đúng miền
+### 6.4. State the Domain-Accurate Inductive Hypothesis
 
-Giả sử hàm **đúng cho những đầu vào con nhỏ hơn**, đáp ứng tiền điều kiện. Nếu chương trình tạo lời gọi con sai kiểu, ngoài phạm vi, hoặc bằng chính kích thước hiện tại, không được sử dụng giả thiết ấy.
+Assume the function is **right for smaller sub-inputs** satisfying the precondition. If the program makes a sub-call with wrong type, out of range, or the exact same size, that hypothesis may not be used.
 
-### 6.5. Chứng minh bước quy nạp
+### 6.5. Prove the Inductive Step
 
-Phân tích từng nhánh rẽ:
+Analyze every branch:
 
-- Thuật toán tạo **những bài toán con nào**?
-- Theo giả thiết, kết quả của các lời gọi con có thuộc tính gì?
-- Các bước còn lại **biến kết quả con thành kết quả đúng của bài toán gốc** như thế nào?
-- Có phần tử bị bỏ sót, tính hai lần hoặc thay đổi ngoài ý muốn không?
+- Which **subproblems** does the algorithm create?
+- By the hypothesis, what properties do sub-call results have?
+- How do the remaining steps **turn sub-results into the right result for the original problem**?
+- Is any element omitted, double-counted, or unintentionally mutated?
 
-### 6.6. Hoàn tất chứng minh dừng và kết luận
+### 6.6. Complete the Termination Proof and Conclude
 
-Chỉ ra độ đo giảm, không âm, và mọi chuỗi lời gọi đều đến cơ sở. Kết luận tính đúng **hoàn toàn** trong phạm vi đầu vào, mô hình số học và tài nguyên đã được nêu.
+Show the measure decreases, stays non-negative, and every call chain reaches a base case. Conclude **total** correctness within the stated input range, arithmetic model, and resources.
 
-## 7. Ví dụ 1: chứng minh hàm giai thừa
+## 7. Example 1: Proving the Factorial Function
 
-**Bài toán:** với `n` nguyên không âm, tính `n!`:
+**Problem:** for non-negative integer `n`, compute `n!`:
 
 ```text
 0! = 1
-n! = n × (n-1)! nếu n >= 1
+n! = n × (n-1)! if n >= 1
 ```
 
-Cài đặt có kiểm tra đầu vào:
+Implementation with input validation:
 
 ```python
 def factorial(n: int) -> int:
     if isinstance(n, bool) or not isinstance(n, int) or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
 
     if n == 0:
         return 1
@@ -263,62 +263,62 @@ assert factorial(4) == 24
 assert factorial(6) == 720
 ```
 
-### 7.1. Phát biểu quy nạp
+### 7.1. Inductive Statement
 
-`P(n)`: “`factorial(n)` trả về đúng `n!` với `n ≥ 0`”.
+`P(n)`: “`factorial(n)` returns exact `n!` for `n ≥ 0`”.
 
-**Cơ sở `n = 0`:** hàm trả 1, đúng bằng `0!`.
+**Base `n = 0`:** the function returns 1, which equals `0!`.
 
-**Giả thiết quy nạp:** với `n ≥ 1`, giả sử `factorial(n-1) = (n-1)!`. Đầu vào con `n-1` là số nguyên không âm, nên hợp lệ.
+**Inductive hypothesis:** for `n ≥ 1`, assume `factorial(n-1) = (n-1)!`. Sub-input `n-1` is a non-negative integer, hence valid.
 
-**Bước quy nạp:** hàm trả:
+**Inductive step:** the function returns:
 
 ```text
 n × factorial(n-1)
-= n × (n-1)!        (giả thiết quy nạp)
-= n!                (định nghĩa giai thừa)
+= n × (n-1)!        (inductive hypothesis)
+= n!                (definition of factorial)
 ```
 
-Vì thế, `P(n)` đúng nếu `P(n-1)` đúng. Kết hợp với cơ sở, suy ra `P(n)` đúng với mọi `n ≥ 0`.
+Therefore `P(n)` holds if `P(n-1)` holds. Combined with the base case, `P(n)` holds for all `n ≥ 0`.
 
-### 7.2. Chứng minh dừng
+### 7.2. Termination Proof
 
-Với `n > 0`, lời gọi con nhận `n-1`. Dãy:
+For `n > 0`, the sub-call receives `n-1`. The sequence:
 
 ```text
 n, n-1, n-2, ..., 1, 0
 ```
 
-giảm nghiêm ngặt và gồm các số nguyên không âm. Sau đúng n lần giảm, ta tới `n=0`, nhánh cơ sở không gọi thêm. Vì vậy hàm dừng trong mô hình có đủ tài nguyên.
+strictly decreases and consists of non-negative integers. After exactly n decrements, we reach `n=0`, a base branch making no further calls. Thus the function halts in a model with sufficient resources.
 
-### 7.3. Chi phí thuật toán
+### 7.3. Algorithm Cost
 
-Từ mã:
+From the code:
 
 ```text
 T(0) = O(1)
-T(n) = T(n-1) + O(1), với n >= 1
+T(n) = T(n-1) + O(1), for n >= 1
 ```
 
-Nếu mỗi phép nhân được xem là thao tác có chi phí hằng số, `T(n) = O(n)`, ngăn xếp đệ quy `O(n)`. **Đó là phân tích độ phức tạp**, tách biệt với chứng minh trả đúng `n!`.
+If each multiplication is viewed as a constant-cost operation, `T(n) = O(n)` and recursion stack is `O(n)`. **That is complexity analysis**, separate from proving it returns exact `n!`.
 
-Với số nguyên rất lớn, phép nhân có chi phí phụ thuộc số bit; tổng chi phí theo bit không còn đơn giản là `O(n)`. Ở Python, n lớn còn có thể gặp giới hạn đệ quy, dù công thức toán học đúng.
+For very large integers, multiplication cost depends on bit count; total bit-level cost is no longer simply `O(n)`. In Python, large n can also hit the recursion limit, even though the mathematical formula holds.
 
-## 8. Ví dụ 2: tính tổng từ 1 đến n
+## 8. Example 2: Summing from 1 to n
 
-Ta muốn tính:
+We want to compute:
 
 ```text
-S(n) = 1 + 2 + ... + n, với n >= 0.
+S(n) = 1 + 2 + ... + n, for n >= 0.
 S(0) = 0.
 ```
 
-Hàm đệ quy:
+Recursive function:
 
 ```python
 def sum_to(n: int) -> int:
     if isinstance(n, bool) or not isinstance(n, int) or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
     if n == 0:
         return 0
     return n + sum_to(n - 1)
@@ -329,15 +329,15 @@ assert sum_to(1) == 1
 assert sum_to(5) == 15
 ```
 
-Muốn chứng minh **hậu điều kiện mạnh hơn**:
+We want to prove a **stronger postcondition**:
 
 ```text
 sum_to(n) = n(n+1)/2.
 ```
 
-**Cơ sở:** `sum_to(0) = 0 = 0×1/2`.
+**Base:** `sum_to(0) = 0 = 0×1/2`.
 
-**Bước quy nạp:** giả sử `sum_to(n-1) = (n-1)n/2` với `n ≥ 1`. Khi đó:
+**Inductive step:** assume `sum_to(n-1) = (n-1)n/2` for `n ≥ 1`. Then:
 
 ```text
 sum_to(n)
@@ -346,28 +346,28 @@ sum_to(n)
 = n(n+1)/2.
 ```
 
-**Tính dừng:** độ đo n giảm 1 đến 0. Vậy hàm trả đúng công thức với mọi đầu vào hợp lệ.
+**Termination:** measure n decreases by 1 down to 0. Hence the function returns the exact formula for all valid inputs.
 
-### 8.1. Tại sao cần ghi rõ phát biểu quy nạp?
+### 8.1. Why State the Inductive Statement Explicitly?
 
-Nếu chỉ phát biểu “`sum_to(n)` trả về **một số nguyên**”, giả thiết ấy quá yếu để chứng minh công thức tổng. Giả thiết quy nạp cần **đủ mạnh để suy ra hậu điều kiện** của bước cha.
+If we only state “`sum_to(n)` returns **an integer**”, that hypothesis is too weak to prove the sum formula. The inductive hypothesis must be **strong enough to imply the postcondition** of the parent step.
 
-Trong chứng minh nhiều thuộc tính cùng lúc, có thể phải **tăng cường phát biểu** bằng cách chứng minh thêm bất biến hoặc tính chất phụ. Đây là một kỹ năng chung của chứng minh đệ quy và chứng minh bất biến vòng lặp.
+When proving multiple properties at once, we may need to **strengthen the statement** by additionally proving an invariant or auxiliary property. This is a common skill shared between recursion proofs and loop-invariant proofs.
 
-## 9. Ví dụ 3: tìm kiếm nhị phân đệ quy
+## 9. Example 3: Recursive Binary Search
 
-**Bài toán:** cho mảng `a` đã **sắp tăng không giảm** và giá trị `target`, trả về **một chỉ số** có `a[index] = target`, hoặc `None` nếu không tồn tại.
+**Problem:** given an array `a` **sorted non-decreasingly** and a value `target`, return **an index** with `a[index] = target`, or `None` if absent.
 
-Ta sử dụng khoảng **nửa mở** `[lo, hi)`: bao gồm lo nhưng không bao gồm hi.
+We use the **half-open** interval `[lo, hi)`: including lo and excluding hi.
 
-### 9.1. Cài đặt
+### 9.1. Implementation
 
 ```python
 from collections.abc import Sequence
 
 
 def binary_search(a: Sequence[int], target: int) -> int | None:
-    """Đòi hỏi a tăng không giảm; trả một vị trí hoặc None."""
+    """Requires a non-decreasing; returns an index or None."""
     def search(lo: int, hi: int) -> int | None:
         if lo >= hi:
             return None
@@ -392,71 +392,71 @@ index = binary_search(duplicates, 2)
 assert index is not None and duplicates[index] == 2
 ```
 
-Đây là thuật toán **tìm một vị trí**, không bảo đảm vị trí đầu tiên của các phần tử trùng. Hàm cũng **không tự kiểm tra** tiền điều kiện đã sắp xếp; dùng nó với mảng chưa sắp xếp làm mất cơ sở của chứng minh.
+This algorithm **finds an index**, not guaranteeing the first occurrence among duplicates. The function also **does not self-check** the sorted precondition; calling it on an unsorted array invalidates the proof basis.
 
-### 9.2. Bất biến của bài toán con
+### 9.2. Subproblem Invariant
 
-Với lời gọi `search(lo, hi)`, ta cần mệnh đề:
+For call `search(lo, hi)`, we need the proposition:
 
-> Trong một mảng đã sắp xếp, `search(lo, hi)` trả về một chỉ số j trong `[lo, hi)` có `a[j]=target` nếu tồn tại; nếu không, trả `None`.
+> In a sorted array, `search(lo, hi)` returns an index j in `[lo, hi)` with `a[j]=target` if one exists; otherwise it returns `None`.
 
-Đây là một phát biểu **mạnh hơn** việc chỉ nói lời gọi ngoài cùng tìm đúng: nó áp dụng cho **mọi khoảng con hợp lệ**. Nhờ vậy, ta được dùng nó khi đệ quy vào nửa trái hoặc nửa phải.
+This statement is **stronger** than merely saying the outermost call works: it applies to **every valid sub-interval**. That lets us invoke it when recursing into the left or right half.
 
-### 9.3. Quy nạp mạnh theo độ dài khoảng
+### 9.3. Strong Induction on Interval Length
 
-Đặt `k = hi - lo`.
+Let `k = hi - lo`.
 
-**Cơ sở `k = 0`:** khoảng rỗng, không có chỉ số cần tìm; hàm trả `None`, đúng.
+**Base `k = 0`:** the interval is empty, so no target index exists; the function returns `None`, right.
 
-**Bước quy nạp:** xét khoảng có `k > 0` và giả sử mệnh đề đúng với mọi khoảng có độ dài nhỏ hơn k.
+**Inductive step:** consider an interval with `k > 0` and assume the proposition holds for all intervals of length smaller than k.
 
-Chọn `mid` nằm trong khoảng.
+Pick `mid` inside the interval.
 
-- Nếu `a[mid] == target`, trả mid; kết quả hiển nhiên là một vị trí hợp lệ.
-- Nếu `a[mid] < target`, do mảng tăng không giảm nên với mọi `j ≤ mid` trong khoảng, `a[j] ≤ a[mid] < target`. Không có nghiệm ở nửa trái hoặc mid. Bài toán còn lại đúng là `[mid+1, hi)`.
-- Nếu `a[mid] > target`, với mọi `j ≥ mid` trong khoảng, `a[j] ≥ a[mid] > target`. Không có nghiệm ở mid hay nửa phải. Bài toán còn lại đúng là `[lo, mid)`.
+- If `a[mid] == target`, return mid; the result is clearly a valid index.
+- If `a[mid] < target`, since the array is non-decreasing, for all `j ≤ mid` in the interval, `a[j] ≤ a[mid] < target`. No solution exists in the left half or at mid. The remaining subproblem is exactly `[mid+1, hi)`.
+- If `a[mid] > target`, for all `j ≥ mid` in the interval, `a[j] ≥ a[mid] > target`. No solution exists at mid or in the right half. The remaining subproblem is exactly `[lo, mid)`.
 
-Hai khoảng con có độ dài **nhỏ hơn k**, nên theo giả thiết quy nạp, lời gọi con trả kết quả đúng hoặc `None` theo đúng tình trạng của khoảng ấy.
+Both sub-intervals have length **smaller than k**, so by the inductive hypothesis, the sub-call returns the right index or `None` matching that interval's contents.
 
-Do các phần bị loại **chắc chắn không chứa target**, kết quả của lời gọi con cũng là kết quả đúng của lời gọi cha. Vậy mệnh đề đúng cho k.
+Because discarded portions **definitely do not contain target**, the sub-call's result is also the right result for the parent call. Thus the proposition holds for k.
 
-### 9.4. Chứng minh dừng và độ phức tạp
+### 9.4. Termination Proof and Complexity
 
-Với `lo < hi`:
+For `lo < hi`:
 
 ```text
 mid = lo + floor((hi-lo)/2).
 ```
 
-Khi gọi nửa trái `[lo,mid)`, độ dài nhỏ hơn `hi-lo`. Khi gọi nửa phải `[mid+1,hi)`, độ dài cũng nhỏ hơn. Độ đo `k≥0` giảm nghiêm ngặt, nên đệ quy dừng.
+When calling the left half `[lo,mid)`, length is smaller than `hi-lo`. When calling the right half `[mid+1,hi)`, length is also smaller. Measure `k≥0` strictly decreases, so recursion terminates.
 
-Độ dài khoảng bị giảm xấp xỉ một nửa ở mỗi bước. Với phép truy cập mảng và so sánh hằng số:
+Interval length shrinks by roughly half at each step. With constant-time array access and comparison:
 
 ```text
 T(n) = T(floor(n/2)) + O(1) = O(log n)
 ```
 
-Độ sâu ngăn xếp cũng `O(log n)`. Không nhầm **hàm đúng vì chứng minh loại bỏ phần tử an toàn** với **hàm nhanh vì kích thước khoảng giảm khoảng một nửa**: đây là hai lập luận khác nhau.
+Stack depth is also `O(log n)`. Do not confuse **the function is right because discarding elements is proven safe** with **the function is fast because interval size roughly halves**: those are two separate arguments.
 
-## 10. Ví dụ 4: merge sort và hai thuộc tính phải chứng minh
+## 10. Example 4: Merge Sort and Two Properties to Prove
 
-**Merge sort** (*sắp xếp trộn*) chia mảng thành hai phần, đệ quy sắp xếp từng phần, rồi trộn hai phần đã sắp xếp.
+**Merge sort** splits an array into two parts, recursively sorts each part, and merges the two sorted parts.
 
-Một chứng minh **chỉ nói đầu ra có thứ tự tăng** là **chưa đủ**: thuật toán trả mảng rỗng cho mọi đầu vào cũng “đã sắp xếp” nhưng làm mất dữ liệu!
+A proof **only stating the output is ascending** is **insufficient**: an algorithm returning an empty array for every input is also “sorted” yet loses data!
 
-Hậu điều kiện đầy đủ cần ít nhất:
+A complete postcondition requires at least:
 
-1. **Sorted:** đầu ra tăng không giảm.
-2. **Permutation:** đầu ra là một **hoán vị theo số lần xuất hiện** của đầu vào; không mất, không thêm, không nhân bản phần tử.
+1. **Sorted:** output is non-decreasing.
+2. **Permutation:** output is a **multiset permutation** of the input; no elements lost, added, or duplicated.
 
-### 10.1. Hàm trộn hai dãy đã sắp xếp
+### 10.1. Merging Two Sorted Sequences
 
 ```python
 from collections.abc import Sequence
 
 
 def merge(left: Sequence[int], right: Sequence[int]) -> list[int]:
-    """Tiền điều kiện: left, right đã tăng không giảm."""
+    """Precondition: left, right are non-decreasing."""
     i, j = 0, 0
     result: list[int] = []
 
@@ -489,73 +489,73 @@ assert merge_sort([5, 1, 4, 1, 3]) == [1, 1, 3, 4, 5]
 assert merge_sort([9, 7, 5, 3, 1]) == [1, 3, 5, 7, 9]
 ```
 
-### 10.2. Chứng minh bổ trợ: `merge` đúng
+### 10.2. Supporting Proof: `merge` Is Right
 
-Với hai dãy đã sắp xếp `L` và `R`, ta chứng minh `merge(L,R)` tạo một dãy tăng không giảm và chứa đúng tất cả phần tử của hai dãy.
+Given two sorted sequences `L` and `R`, we prove `merge(L,R)` creates a non-decreasing sequence containing all elements of both sequences.
 
-Một **bất biến vòng lặp** trong hàm `merge`:
+A **loop invariant** in `merge`:
 
-> Sau mỗi vòng, `result` chứa đúng `i` phần tử đầu của L và `j` phần tử đầu của R, theo thứ tự tăng không giảm; mọi phần tử còn lại chưa lấy không nhỏ hơn phần tử cuối của result (nếu result không rỗng).
+> After each iteration, `result` contains the first `i` elements of L and first `j` elements of R in non-decreasing order; every unpicked remaining element is no smaller than the last element of result (if result is non-empty).
 
-**Khởi tạo:** `result=[]` và `i=j=0`; bất biến đúng.
+**Initialization:** `result=[]` and `i=j=0`; invariant holds.
 
-**Duy trì:** vì L và R đều đã sắp, hai phần tử đầu chưa lấy là hai ứng viên nhỏ nhất trong các phần tử còn lại. Chọn phần tử nhỏ hơn hoặc bằng, nối vào result và tăng đúng một chỉ số. Bất biến vẫn đúng.
+**Maintenance:** since both L and R are sorted, the two first unpicked elements are the two smallest candidates among remaining elements. Pick the smaller-or-equal one, append to result, and increment exactly one index. Invariant stays true.
 
-**Kết thúc:** khi một dãy hết phần tử, phần còn lại của dãy kia đã sắp và không nhỏ hơn phần tử cuối của result. Nối phần đuôi cho kết quả có thứ tự; mọi phần tử đầu vào được lấy đúng một lần.
+**Termination:** when one sequence runs out, the remainder of the other sequence is already sorted and no smaller than the last element of result. Appending the tail yields an ordered result; every input element is taken exactly once.
 
-Vậy `merge` đúng với hai dãy đầu vào đã sắp. Đây là **bổ đề** (*lemma*) cần dùng trong chứng minh đệ quy của `merge_sort`.
+Thus `merge` is right for two sorted inputs. This is the **lemma** needed inside the inductive proof of `merge_sort`.
 
-### 10.3. Quy nạp mạnh theo kích thước n
+### 10.3. Strong Induction on Size n
 
-Đặt `P(n)`: “Với mọi mảng `values` độ dài n, `merge_sort(values)` trả một dãy tăng không giảm và là hoán vị của `values`”.
+Let `P(n)`: “For every array `values` of length n, `merge_sort(values)` returns a non-decreasing sequence that is a permutation of `values`”.
 
-**Cơ sở `n=0`, `n=1`:** hàm trả bản sao đầu vào. Dãy rỗng hoặc một phần tử đã sắp; không có phần tử nào thay đổi.
+**Base `n=0`, `n=1`:** the function returns a copy of the input. Empty or one-element sequences are already sorted; no element changes.
 
-**Bước quy nạp:** xét `n≥2`, giả sử `P(k)` đúng với mọi `k<n`.
+**Inductive step:** consider `n≥2`, assuming `P(k)` holds for all `k<n`.
 
-Mảng được chia ở `mid = floor(n/2)`. Hai nửa có độ dài:
+The array is split at `mid = floor(n/2)`. The two halves have lengths:
 
 ```text
-floor(n/2) và ceil(n/2).
+floor(n/2) and ceil(n/2).
 ```
 
-Vì `n≥2`, cả hai độ dài đều **nhỏ hơn n**. Theo giả thiết, lời gọi con trả hai dãy đã sắp và giữ đúng số lần xuất hiện của từng phần tử trong từng nửa.
+Since `n≥2`, both lengths are **strictly smaller than n**. By the hypothesis, sub-calls return two sorted sequences preserving occurrence counts of each element within each half.
 
-Theo bổ đề `merge`, trộn chúng cho một dãy tăng không giảm, chứa đúng các phần tử từ hai nửa. Vì hai nửa là một phân hoạch của mảng ban đầu, kết quả cũng chứa đúng các phần tử ban đầu với cùng số lần lặp.
+By the `merge` lemma, merging them gives a non-decreasing sequence containing the exact elements from both halves. Since the two halves partition the original array, the output also contains the exact original elements with the same multiplicities.
 
-Vậy `P(n)` đúng.
+Thus `P(n)` holds.
 
-### 10.4. Chứng minh dừng
+### 10.4. Termination Proof
 
-Độ đo là `n=len(values)`. Ở `n≤1` không có lời gọi con. Ở `n≥2`, cả hai lời gọi con có độ dài nguyên không âm **nhỏ hơn n**. Mọi nhánh đệ quy đều dừng, và số nhánh hữu hạn. Vì thế toàn bộ thuật toán kết thúc.
+The measure is `n=len(values)`. At `n≤1`, there are no sub-calls. At `n≥2`, both sub-calls have non-negative integer lengths **strictly smaller than n**. Every recursive branch halts, and the number of branches is finite. Thus the entire algorithm terminates.
 
-### 10.5. Tính ổn định và chi phí
+### 10.5. Stability and Cost
 
-Quy tắc `left[i] <= right[j]` ưu tiên phần tử từ nửa trái khi **khóa bằng nhau**. Nếu các phần tử có khóa sắp xếp và danh tính riêng, quy tắc ưu tiên trái giúp **giữ thứ tự tương đối** của các phần tử có cùng khóa, tức tính **ổn định** (*stable sort*), miễn các lời gọi con cũng ổn định.
+The rule `left[i] <= right[j]` prefers the left half when **keys are equal**. If elements have sort keys and distinct identities, left-preference **preserves relative order** of equal-key elements, i.e., **stability** (*stable sort*), provided sub-calls are also stable.
 
-Đối với mã ví dụ chỉ chứa số nguyên, ta quan sát được số lần xuất hiện của giá trị; muốn kiểm thử tính ổn định cần dùng phần tử mang **khóa và định danh**.
+In example code containing only integers, we observe value occurrence counts; testing stability requires elements carrying **key and identifier**.
 
-Với phép so sánh hằng số, phương trình thời gian:
+With constant-cost comparisons, the time recurrence:
 
 ```text
 T(n) = T(floor(n/2)) + T(ceil(n/2)) + O(n)
      = O(n log n).
 ```
 
-Bộ nhớ phụ của cách cài đặt dùng mảng trung gian và lát cắt đạt `O(n)` ở mức lưu trữ đỉnh, với ngăn xếp đệ quy `O(log n)`; chi phí sao chép lát cắt cũng đã góp vào tổng thời gian. Không được lấy công thức của một biến thể sắp xếp **tại chỗ** rồi gán nguyên xi cho mọi cách cài đặt merge sort.
+Auxiliary memory of this implementation using intermediate arrays and slices reaches `O(n)` peak storage, with recursion stack `O(log n)`; slice-copying cost also contributes to total time. One must not take formulas of an **in-place** variant and assign them verbatim to every merge sort implementation.
 
-## 11. Ví dụ 5: thuật toán Euclid tìm ước chung lớn nhất
+## 11. Example 5: Euclid's Algorithm for Greatest Common Divisor
 
-**Bài toán:** với hai số nguyên `a,b≥0`, không đồng thời bằng 0, tính **ước chung lớn nhất** `gcd(a,b)`.
+**Problem:** given two integers `a,b≥0`, not both 0, compute the **greatest common divisor** `gcd(a,b)`.
 
-Thuật toán Euclid dùng quy tắc:
+Euclid's algorithm uses the rules:
 
 ```text
-gcd(a, 0) = a, với a > 0.
-gcd(a, b) = gcd(b, a mod b), với b > 0.
+gcd(a, 0) = a, for a > 0.
+gcd(a, b) = gcd(b, a mod b), for b > 0.
 ```
 
-### 11.1. Cài đặt
+### 11.1. Implementation
 
 ```python
 def gcd_euclid(a: int, b: int) -> int:
@@ -564,7 +564,7 @@ def gcd_euclid(a: int, b: int) -> int:
         or not isinstance(a, int) or not isinstance(b, int)
         or a < 0 or b < 0 or (a == 0 and b == 0)
     ):
-        raise ValueError("a,b phải là số nguyên không âm, không cùng 0")
+        raise ValueError("a,b must be non-negative integers, not both 0")
 
     if b == 0:
         return a
@@ -577,46 +577,46 @@ assert gcd_euclid(0, 7) == 7
 assert gcd_euclid(13, 13) == 13
 ```
 
-### 11.2. Bổ đề cốt lõi
+### 11.2. Core Lemma
 
-Với `b>0`, viết phép chia có dư:
+For `b>0`, write division with remainder:
 
 ```text
-a = qb + r, với 0 <= r < b.
+a = qb + r, with 0 <= r < b.
 ```
 
-Một số nguyên dương d là **ước chung** của a và b khi và chỉ khi **a chia hết cho d và b chia hết cho d**. Vì:
+A positive integer d is a **common divisor** of a and b if and only if **a is divisible by d and b is divisible by d**. Because:
 
 ```text
 r = a - qb
 a = qb + r
 ```
 
-nếu a và b đều chia hết cho d thì r cũng chia hết cho d; ngược lại, nếu b và r đều chia hết cho d thì a cũng chia hết cho d. Do đó, **tập ước chung dương** của `(a,b)` và `(b,r)` bằng nhau. Hai cặp có cùng ước chung lớn nhất:
+if both a and b are divisible by d, then r is also divisible by d; conversely, if both b and r are divisible by d, then a is also divisible by d. Therefore, the **set of positive common divisors** of `(a,b)` and `(b,r)` are equal. Both pairs share the same greatest common divisor:
 
 ```text
 gcd(a,b) = gcd(b, a mod b).
 ```
 
-Đây là phần then chốt của chứng minh **tính đúng**; không thể chỉ nói “gọi đệ quy tới khi b bằng 0” mà bỏ qua vì sao kết quả được bảo toàn.
+This is the key to proving **correctness**; one cannot just say “recurse until b equals 0” while skipping why the answer is preserved.
 
-### 11.3. Quy nạp và tính dừng
+### 11.3. Induction and Termination
 
-Ta có thể sử dụng quy nạp mạnh theo `b` khi `b≥0`.
+We can use strong induction on `b` for `b≥0`.
 
-**Cơ sở `b=0`:** vì đầu vào không cùng 0 nên `a>0`, hàm trả a, chính là `gcd(a,0)`.
+**Base `b=0`:** since inputs are not both 0, `a>0`, and the function returns a, which equals `gcd(a,0)`.
 
-**Bước quy nạp `b>0`:** đặt `r=a mod b`, nên `0≤r<b`. Giả sử hàm đúng với cặp đầu vào có đối số thứ hai nhỏ hơn b. Khi đó lời gọi `gcd_euclid(b,r)` trả `gcd(b,r)`; theo bổ đề, giá trị bằng `gcd(a,b)`. Vậy bước hiện tại trả đúng.
+**Inductive step `b>0`:** let `r=a mod b`, so `0≤r<b`. Assume the function is right for input pairs with second argument smaller than b. Then call `gcd_euclid(b,r)` returns `gcd(b,r)`; by the lemma, this equals `gcd(a,b)`. Thus the current step returns the right value.
 
-**Tính dừng:** đối số thứ hai tạo một chuỗi số nguyên không âm giảm nghiêm ngặt khi nó dương:
+**Termination:** the second argument forms a strictly decreasing sequence of non-negative integers while positive:
 
 ```text
 b > r >= 0.
 ```
 
-Sau hữu hạn bước, đối số thứ hai bằng 0. Vì vậy hàm kết thúc.
+After finitely many steps, the second argument equals 0. Hence the function terminates.
 
-Ví dụ:
+Example:
 
 ```text
 gcd(48,18)
@@ -626,25 +626,25 @@ gcd(48,18)
 → 6.
 ```
 
-Số bước chia lấy dư của Euclid có chặn logarithmic theo kích thước đầu vào trong mô hình tính mỗi phép chia là một thao tác; **chi phí bit** của phép chia số nguyên lớn cần phân tích riêng.
+Euclid's modulo-division step count has a logarithmic bound in input size in a model counting each division as one operation; **bit complexity** of dividing large integers requires separate analysis.
 
-## 12. Quy nạp theo cấu trúc: đếm số nút cây nhị phân
+## 12. Structural Induction: Counting Nodes in a Binary Tree
 
-Nhiều thuật toán làm việc trên **cấu trúc dữ liệu đệ quy**: cây cú pháp, cây thư mục, cây biểu thức, cây tìm kiếm nhị phân.
+Many algorithms operate on **recursive data structures**: syntax trees, directory trees, expression trees, binary search trees.
 
-Định nghĩa một cây nhị phân hữu hạn gồm:
+Define a finite binary tree consisting of:
 
-- `Empty`: cây rỗng.
-- `Node(v, L, R)`: nút chứa v với cây con trái L và phải R.
+- `Empty`: empty tree.
+- `Node(v, L, R)`: node holding v with left subtree L and right subtree R.
 
-Đặt số nút:
+Define node count:
 
 ```text
 size(Empty) = 0
 size(Node(v,L,R)) = 1 + size(L) + size(R)
 ```
 
-### 12.1. Cài đặt bằng Python
+### 12.1. Python Implementation
 
 ```python
 from dataclasses import dataclass
@@ -668,40 +668,40 @@ assert tree_size(None) == 0
 assert tree_size(tree) == 4
 ```
 
-### 12.2. Chứng minh theo cấu trúc
+### 12.2. Structural Proof
 
-Mệnh đề: với mọi cây nhị phân **hữu hạn, không có chu trình**, `tree_size` trả đúng số nút.
+Proposition: for every **finite, acyclic** binary tree, `tree_size` returns the exact node count.
 
-**Cơ sở:** cây `None` có 0 nút và hàm trả 0.
+**Base:** tree `None` has 0 nodes and the function returns 0.
 
-**Giả thiết cấu trúc:** hai cây con L, R đã được đếm đúng.
+**Structural hypothesis:** both subtrees L, R are already counted rightly.
 
-**Bước cấu trúc:** cây có gốc mới gồm **một nút gốc** và tất cả các nút của L, R. Vì cây thực sự không có nút dùng chung giữa hai cây con, tổng số nút bằng `1+size(L)+size(R)`. Hàm trả đúng tổng này nhờ giả thiết cho hai lời gọi con.
+**Structural step:** the newly rooted tree consists of **one root node** plus all nodes of L and R. Because a true tree shares no nodes between its two subtrees, total nodes equal `1+size(L)+size(R)`. The function returns this exact sum using the hypothesis for the two sub-calls.
 
-**Tính dừng:** mọi cây con thực sự có **ít nút hơn** cây cha. Chuỗi đi xuống các cây con hữu hạn cuối cùng gặp `None`; vậy hàm dừng trong mô hình không giới hạn ngăn xếp.
+**Termination:** every proper subtree has **fewer nodes** than the parent tree. Any descending chain of finite subtrees eventually hits `None`; thus the function halts in an unbounded-stack model.
 
-### 12.3. Một giả định quan trọng: cây không phải đồ thị tùy ý
+### 12.3. An Important Assumption: Trees Are Not Arbitrary Graphs
 
-Nếu một đối tượng có thể tham chiếu ngược về **chính nó** hoặc đến một tổ tiên, cấu trúc có **chu trình** và hàm đệ quy trên có thể chạy mãi. Nếu hai nhánh cùng trỏ đến **một nút chia sẻ**, ta đang xử lý một **đồ thị có hướng** chứ không phải cây theo mô hình “mỗi nút xuất hiện đúng một nơi”; hàm có thể đếm cùng nút nhiều lần.
+If an object can reference back to **itself** or an ancestor, the structure has a **cycle** and the recursive function above can run forever. If two branches point to **a shared node**, we are handling a **directed graph** rather than a tree under the “each node appears in exactly one place” model; the function may count the same node multiple times.
 
-Muốn đếm **nút phân biệt** của một đồ thị, cần định nghĩa bài toán khác và có thể phải dùng tập `visited`. **Không được lấy chứng minh cho cây rồi áp dụng cho đồ thị có chu trình hoặc nút dùng chung.**
+To count **distinct nodes** of a graph, define a different problem and likely use a `visited` set. **Never take a tree proof and apply it to graphs with cycles or shared nodes.**
 
-## 13. Đệ quy nhiều lời gọi: Fibonacci và giả thiết quy nạp mạnh
+## 13. Multi-Call Recursion: Fibonacci and Strong Induction
 
-Xét dãy Fibonacci:
+Consider the Fibonacci sequence:
 
 ```text
 F(0) = 0
 F(1) = 1
-F(n) = F(n-1) + F(n-2), với n >= 2.
+F(n) = F(n-1) + F(n-2), for n >= 2.
 ```
 
-Hàm đệ quy trực tiếp:
+Direct recursive function:
 
 ```python
 def fib(n: int) -> int:
     if isinstance(n, bool) or not isinstance(n, int) or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
     if n <= 1:
         return n
     return fib(n - 1) + fib(n - 2)
@@ -712,19 +712,19 @@ assert fib(1) == 1
 assert fib(7) == 13
 ```
 
-### 13.1. Chứng minh tính đúng
+### 13.1. Correctness Proof
 
-Đặt `P(n)`: “`fib(n)` trả về `F(n)`”.
+Let `P(n)`: “`fib(n)` returns `F(n)`”.
 
-**Hai cơ sở:** `n=0` và `n=1` trả đúng 0 và 1.
+**Two base cases:** `n=0` and `n=1` rightly return 0 and 1.
 
-**Bước quy nạp mạnh:** với `n≥2`, giả sử mọi `fib(k)` đúng khi `0≤k<n`. Hai lời gọi `fib(n-1)` và `fib(n-2)` có đầu vào hợp lệ nhỏ hơn n, nên trả `F(n-1)` và `F(n-2)`. Hàm cộng chúng, được `F(n)` đúng theo định nghĩa.
+**Strong inductive step:** for `n≥2`, assume every `fib(k)` is right when `0≤k<n`. Both calls `fib(n-1)` and `fib(n-2)` have valid inputs smaller than n, so they return `F(n-1)` and `F(n-2)`. The function adds them, obtaining `F(n)` by definition.
 
-**Tính dừng:** ở mỗi lời gọi không cơ sở, cả `n-1` và `n-2` đều nhỏ hơn n, không âm; các nhánh cuối cùng tới n bằng 0 hoặc 1. Vì mỗi nút chỉ sinh tối đa hai lời gọi và độ sâu bị chặn bởi n, cây lời gọi hữu hạn.
+**Termination:** in every non-base call, both `n-1` and `n-2` are smaller than n and non-negative; branches eventually reach n equal to 0 or 1. Because each node spawns at most two calls and depth is bounded by n, the call tree is finite.
 
-### 13.2. Đúng nhưng có thể rất chậm
+### 13.2. Right Yet Potentially Very Slow
 
-Hàm naïve này tính lại nhiều giá trị:
+This naive function recomputes many values:
 
 ```text
 fib(5)
@@ -736,56 +736,56 @@ fib(5)
     └── fib(1)
 ```
 
-`fib(3)` được tính lặp lại. Phương trình thời gian:
+`fib(3)` is computed repeatedly. The time recurrence:
 
 ```text
 T(n) = T(n-1) + T(n-2) + O(1)
 ```
 
-cho thời gian tăng **theo hàm mũ** (xấp xỉ `Θ(φ^n)` với `φ=(1+√5)/2` trong mô hình thao tác hằng số). Ngăn xếp theo một nhánh sâu nhất dùng `O(n)`.
+yields **exponential** growth (roughly `Θ(φ^n)` with `φ=(1+√5)/2` in a constant-cost operation model). Stack along a deepest branch uses `O(n)`.
 
-Sử dụng **memoization** có thể giảm số bài toán con được tính từ rất nhiều xuống n+1, cho thời gian `O(n)` trong mô hình phép cộng hằng số và cần bộ nhớ lưu kết quả. Nhưng lưu cache là **tối ưu hiệu năng**; tính đúng vẫn dựa trên quan hệ truy hồi và giả thiết quy nạp.
+Using **memoization** can cut computed subproblems from exponentially many down to n+1, giving `O(n)` time in a constant-cost addition model and requiring memory to store results. Yet caching is a **performance optimization**; correctness still rests on the recurrence relation and inductive hypothesis.
 
-## 14. Những cách chọn độ đo giảm khi đệ quy không đơn giản
+## 14. Choosing a Decreasing Measure When Recursion Is Not Simple
 
-Không phải thuật toán nào cũng có tham số n giảm trực tiếp 1 đơn vị. Điều cần chứng minh là **không có chuỗi lời gọi giảm vô hạn** theo một quan hệ được sắp tốt (*well-founded relation*).
+Not every algorithm has a parameter n decreasing directly by 1 unit. What must be proven is **no infinite descending call chain** under a **well-founded relation**.
 
-### 14.1. Độ dài cấu trúc
+### 14.1. Structural Length
 
-Với đệ quy trên danh sách:
-
-```text
-solve([head] + tail) gọi solve(tail).
-```
-
-Độ dài tail ít hơn một so với danh sách ban đầu.
-
-Với đệ quy trên cây hữu hạn, **số nút của cây con** nhỏ hơn số nút cây cha, nếu đó là cây theo cấu trúc đã định nghĩa.
-
-### 14.2. Một khoảng chỉ số
-
-Với tìm kiếm nhị phân, không cần giá trị `target` giảm; khoảng tìm kiếm `hi-lo` giảm. Đây là lý do định nghĩa đúng khoảng `[lo,hi)` giúp chứng minh dễ hơn.
-
-### 14.3. Độ đo nhiều thành phần
-
-Có thuật toán thay đổi hai biến mà **không biến nào giảm trong mọi bước**, nhưng có thể dùng thứ tự từ điển (*lexicographic order*):
+For recursion over lists:
 
 ```text
-μ(state) = (a, b), với a,b là số nguyên không âm.
+solve([head] + tail) calls solve(tail).
 ```
 
-Mỗi bước phải làm:
+The length of tail is one less than the original list.
 
-- `a' < a`; hoặc
-- `a' = a` và `b' < b`.
+For recursion over finite trees, **node count of a subtree** is strictly smaller than that of the parent tree, provided it is a tree under the defined structure.
 
-Khi đó cặp giảm theo thứ tự từ điển trên `ℕ×ℕ`, một quan hệ không có chuỗi giảm vô hạn. Không đủ nếu chỉ nói “tổng thể có vẻ tiến triển”; cần nêu **thứ tự và độ đo cụ thể**.
+### 14.2. An Index Interval
 
-### 14.4. Đệ quy tương hỗ (*mutual recursion*)
+For binary search, `target` need not decrease; the search interval `hi-lo` decreases. That is why defining `[lo,hi)` cleanly makes the proof easier.
 
-Đôi khi hàm A gọi B và B gọi A. Có thể chứng minh **hai mệnh đề đồng thời** bằng quy nạp.
+### 14.3. Multi-Component Measure
 
-Ví dụ:
+Some algorithms modify two variables where **neither decreases on every step**, yet lexicographic order can be used:
+
+```text
+μ(state) = (a, b), with a,b non-negative integers.
+```
+
+Each step must satisfy:
+
+- `a' < a`; or
+- `a' = a` and `b' < b`.
+
+Then the pair decreases under lexicographic order on `ℕ×ℕ`, a relation with no infinite descending chains. Saying “overall it seems to progress” is insufficient; state the **exact ordering and measure**.
+
+### 14.4. Mutual Recursion
+
+Sometimes function A calls B and B calls A. One can prove **two propositions simultaneously** by induction.
+
+Example:
 
 ```python
 def is_even_rec(n: int) -> bool:
@@ -800,41 +800,41 @@ def is_odd_rec(n: int) -> bool:
     return is_even_rec(n - 1)
 ```
 
-Với **tiền điều kiện n nguyên không âm** ở cả hai hàm, ta chứng minh đồng thời:
+With **precondition n non-negative integer** on both functions, we prove simultaneously:
 
 ```text
-E(n): is_even_rec(n) đúng khi và chỉ khi n chẵn.
-O(n): is_odd_rec(n) đúng khi và chỉ khi n lẻ.
+E(n): is_even_rec(n) is True iff n is even.
+O(n): is_odd_rec(n) is True iff n is odd.
 ```
 
-Hai cơ sở ở `n=0` đúng. Ở `n>0`, mỗi hàm gọi hàm kia với `n-1`, nên dùng giả thiết cho cả E và O ở kích thước nhỏ hơn. Độ đo n giảm, vì vậy cả hai chuỗi lời gọi đều dừng. Nếu chỉ chứng minh E mà không biết gì về O, bước quy nạp sẽ thiếu căn cứ.
+Both base cases at `n=0` hold. For `n>0`, each function calls the other with `n-1`, using hypotheses for both E and O at smaller size. Measure n decreases, so both call chains halt. Proving E alone without knowing anything about O leaves the inductive step ungrounded.
 
-## 15. Phân biệt chứng minh, kiểm thử và đánh giá thực nghiệm
+## 15. Distinguishing Proof, Testing, and Empirical Evaluation
 
-Ba hoạt động bổ sung cho nhau nhưng không thay thế được nhau:
+Three activities complement rather than replace each other:
 
-| Hoạt động | Chứng minh hoặc kiểm tra điều gì? | Giới hạn |
+| Activity | What does it prove or check? | Limitations |
 | --- | --- | --- |
-| **Chứng minh toán học** | Một mệnh đề đúng cho **mọi đầu vào trong miền đã giả định**, nếu lập luận hợp lệ | Có thể sai nếu mô hình không phản ánh chương trình/hạ tầng thật |
-| **Kiểm thử** | Chương trình thực thi đúng trên **các trường hợp đã chạy** | Không tự chứng minh mọi đầu vào đều đúng |
-| **Đo hiệu năng** | Thời gian, bộ nhớ và số thao tác quan sát được trong một môi trường | Không tự chứng minh tính đúng hoặc chặn worst-case |
+| **Mathematical proof** | A proposition holds for **all inputs in the assumed domain**, if reasoning is valid | Can fail if model does not mirror real program/infrastructure |
+| **Testing** | Program executes rightly on **the run cases** | Does not automatically prove all inputs work |
+| **Benchmarking** | Observed time, memory, and operation counts in an environment | Does not automatically prove correctness or worst-case bounds |
 
-### 15.1. Các ca kiểm thử phù hợp với đệ quy
+### 15.1. Test Cases Suited to Recursion
 
-Với một hàm đệ quy, nên kiểm tra:
+For a recursive function, check:
 
-1. **Trường hợp cơ sở** và trường hợp ngay sau cơ sở.
-2. **Đầu vào rỗng**, một phần tử và những biên đặc biệt của miền.
-3. **Đầu vào sai** với chính sách lỗi được đặc tả.
-4. **Độ sâu lớn** để quan sát rủi ro tài nguyên.
-5. **Cấu trúc lệch** như cây chỉ có một nhánh, hoặc dữ liệu trùng trong sắp xếp.
-6. **Tính chất tổng quát**: sắp xếp không làm mất phần tử; kết quả tìm kiếm phải trỏ đúng giá trị; ước chung lớn nhất phải chia hết cả hai đầu vào.
+1. **Base cases** and cases right after base cases.
+2. **Empty input**, single element, and special domain boundaries.
+3. **Invalid inputs** per specified error policy.
+4. **Large depth** to observe resource risks.
+5. **Skewed structures** such as single-branch trees, or duplicates in sorting.
+6. **General properties**: sorting loses no elements; search result points to right value; gcd divides both inputs.
 
-### 15.2. Kiểm thử tính chất (*property-based testing*)
+### 15.2. Property-Based Testing
 
-Một số bất biến có thể kiểm thử với nhiều đầu vào sinh tự động.
+Certain invariants can be tested across many automatically generated inputs.
 
-Ví dụ với merge sort:
+Example with merge sort:
 
 ```python
 from collections import Counter
@@ -852,67 +852,67 @@ verify_sort([5, 1, 5, -2, 0])
 verify_sort([1, 2, 3, 4])
 ```
 
-Đây là những **điều kiện phải có** ở kết quả. Ngay cả khi kiểm thử thành công với hàng nghìn mảng, một chứng minh đệ quy vẫn cần giải thích tại sao **mọi** lời gọi con đúng và vì sao bước ghép giữ những điều kiện đó.
+These are **necessary conditions** on output. Even if tests pass on thousands of arrays, a recursive proof still needs to explain why **every** sub-call is right and why combining preserves those conditions.
 
-### 15.3. Kiểm thử không được ngầm đổi tiền điều kiện
+### 15.3. Testing Must Not Silently Change Preconditions
 
-Nếu binary search đòi mảng đã sắp xếp mà kiểm thử lại cấp một mảng chưa sắp, kết quả sai không phải phản ví dụ cho **định lý đã phát biểu**; đó là đầu vào nằm **ngoài tiền điều kiện**.
+If binary search demands a sorted array and a test passes an unsorted array, a wrong result is not a counterexample to the **stated theorem**; it is an input **outside the precondition**.
 
-Trong sản phẩm thực, cần quyết định rõ: hàm sẽ **từ chối** dữ liệu chưa sắp, **tự sắp** trước khi tìm, hay **đòi người gọi bảo đảm**. Chứng minh áp dụng cho phương án nào thì hợp đồng và mã phải phản ánh phương án đó.
+In real products, decide explicitly whether the function **rejects** unsorted data, **sorts first** before searching, or **requires the caller to guarantee** sortedness. Whichever option the proof applies to, contract and code must reflect that option.
 
-## 16. Những lỗi phổ biến trong chứng minh quy nạp cho đệ quy
+## 16. Common Mistakes in Inductive Proofs for Recursion
 
-| Sai lầm | Vì sao không hợp lệ? | Cách sửa |
+| Mistake | Why invalid? | Fix |
 | --- | --- | --- |
-| “Hàm đúng vì đã chạy thử n=0..10.” | Chỉ xác minh hữu hạn trường hợp. | Phát biểu `P(n)`, chứng minh cơ sở và bước quy nạp. |
-| Bỏ qua đầu vào âm khi hàm vẫn cho phép gọi. | Đệ quy có thể không dừng. | Đặt tiền điều kiện và xử lý đầu vào sai. |
-| Giả sử lời gọi con đúng với **mọi** đầu vào mà không chứng minh. | Đây là lý luận vòng tròn. | Chỉ giả sử đúng với đầu vào **nhỏ hơn hợp lệ**. |
-| Không chứng minh kích thước giảm. | Có thể gọi lại cùng trạng thái vô hạn. | Chọn độ đo không âm giảm nghiêm ngặt. |
-| Chỉ chứng minh hàm “trả một số”. | Hậu điều kiện quá yếu. | Chứng minh **đúng giá trị hoặc thuộc tính mong muốn**. |
-| Chỉ chứng minh đầu ra đã sắp xếp. | Hàm có thể làm mất hoặc nhân bản phần tử. | Chứng minh cả sorted và permutation. |
-| Bỏ sót một nhánh điều kiện. | Nhánh chưa phân tích có thể sai. | Xét mọi nhánh và mọi trường hợp cơ sở. |
-| Dùng giả thiết cho bài toán con không thỏa tiền điều kiện. | Giả thiết quy nạp không áp dụng. | Chứng minh đầu vào con còn hợp lệ. |
-| Nhầm chứng minh đúng bộ phận với chứng minh dừng. | Chương trình có thể không trả kết quả. | Lập luận riêng về độ đo giảm. |
-| Dùng chứng minh trên cây cho đồ thị có chu trình. | Có thể lặp vô hạn hoặc đếm trùng. | Xác định cấu trúc dữ liệu thật; bổ sung `visited` khi cần. |
-| Dùng số nguyên toán học nhưng triển khai bị tràn. | Mô hình và chương trình lệch nhau. | Nêu rõ kiểu số, kiểm tra miền/khả năng tràn. |
-| Chỉ xét kết quả trả, bỏ qua trạng thái bị sửa. | Chương trình có thể gây tác động phụ ngoài hợp đồng. | Thêm hậu điều kiện về trạng thái và tính bất biến đầu vào. |
+| “Function is right because I tested n=0..10.” | Only verifies finitely many cases. | State `P(n)`, prove base and inductive step. |
+| Ignoring negative inputs when calls still allow them. | Recursion may never halt. | Set preconditions and handle bad inputs. |
+| Assuming sub-calls are right for **all** inputs without proof. | Circular reasoning. | Assume right only on **valid smaller** inputs. |
+| Failing to prove size decreases. | May recurse on same state infinitely. | Pick a strictly decreasing non-negative measure. |
+| Proving only that function “returns a number”. | Postcondition too weak. | Prove **exact value or desired property**. |
+| Proving only that output is sorted. | Function may drop or duplicate elements. | Prove both sorted and permutation. |
+| Omitting a conditional branch. | Unanalyzed branch could be wrong. | Check all branches and all base cases. |
+| Applying hypothesis to a subproblem failing precondition. | Inductive hypothesis does not apply. | Prove sub-inputs remain valid. |
+| Confusing partial correctness proof with termination proof. | Program may never return a result. | Argue separately using a decreasing measure. |
+| Applying a tree proof to cyclic graphs. | May loop infinitely or double-count. | Identify true data structure; add `visited` when needed. |
+| Using mathematical integers when implementation overflows. | Model and program diverge. | Specify numeric types, check ranges/overflow risk. |
+| Checking only return value while ignoring mutated state. | Program may cause out-of-contract side effects. | Add postconditions on state and input immutability. |
 
-## 17. Mở rộng: các lời gọi con có chia sẻ trạng thái không?
+## 17. Extension: Do Sub-Calls Share Mutable State?
 
-Trong nhiều hàm đệ quy cơ bản, ta giả sử mỗi lời gọi nhận dữ liệu riêng hoặc dữ liệu chỉ đọc. Nhưng có những thuật toán **sửa trạng thái tại chỗ**, như quay lui, duyệt đồ thị với tập `visited` hoặc sắp xếp trực tiếp một đoạn mảng.
+In many basic recursive functions, we assume each call receives its own data or read-only data. Yet some algorithms **mutate state in place**, such as backtracking, graph traversal with a `visited` set, or sorting an array slice directly.
 
-Khi đó, mệnh đề quy nạp phải thể hiện đủ **trạng thái trước và sau**.
+Then, the inductive statement must fully express **pre-state and post-state**.
 
-Ví dụ một hàm sắp xếp tại chỗ cần chứng minh:
+For example, an in-place sorting function must prove:
 
 ```text
-Trước lời gọi: đoạn a[lo:hi] chứa một đa tập phần tử X.
-Sau lời gọi: đoạn đó tăng không giảm,
-             chứa đúng đa tập X,
-             các phần tử ngoài đoạn không đổi.
+Before call: slice a[lo:hi] holds a multiset of elements X.
+After call:  that slice is non-decreasing,
+             holds exact multiset X,
+             elements outside the slice are unchanged.
 ```
 
-Nếu chỉ chứng minh đoạn được sắp, lời gọi đệ quy có thể **ghi đè dữ liệu bên ngoài** và vi phạm hợp đồng toàn hàm. Với đệ quy quay lui, còn phải chứng minh **mọi thay đổi tạm được hoàn tác** trước khi trở về lời gọi cha, trừ những kết quả được chủ ý lưu riêng.
+If we prove only that the slice gets sorted, recursive calls could **overwrite external data** and violate the whole-function contract. In backtracking recursion, one must also prove **all temporary changes are undone** before returning to the parent call, except results intentionally saved separately.
 
-### 17.1. Phạm vi hợp đồng và tính đúng trong hệ thống nhiều tiến trình
+### 17.1. Contract Scope and Correctness in Multi-Process Systems
 
-Một lời chứng minh cho hàm thuần túy trên danh sách bất biến **không tự bảo đảm** kết quả vẫn đúng nếu danh sách bị tiến trình khác thay đổi khi hàm đang chạy.
+A proof for a pure function on an immutable list **does not automatically guarantee** the result stays right if another process mutates the list while the function runs.
 
-Trong hệ thống có **cơ sở dữ liệu hoặc mạng**, còn phải xác định:
+In systems with **databases or networks**, one must also specify:
 
-- Đầu vào được đọc từ **một bản chụp nhất quán** hay thay đổi theo thời gian?
-- Kết quả được ghi vào đâu, và ghi có **nguyên tử** không?
-- Nếu yêu cầu được gửi lại vì mất phản hồi, thao tác có **idempotent** không?
-- Lỗi I/O và ngoại lệ có nằm trong **hợp đồng** không?
-- Nếu hàm cần tài nguyên vô hạn trong mô hình toán học nhưng thực tế có hạn, hệ thống xử lý thế nào?
+- Is input read from a **consistent snapshot** or changing over time?
+- Where is output written, and is writing **atomic**?
+- If a request is retried due to a lost response, is the operation **idempotent**?
+- Are I/O errors and exceptions covered in the **contract**?
+- If the function needs unbounded resources in the mathematical model yet resources are finite in reality, how does the system handle it?
 
-Chứng minh đệ quy là một phần của **độ đúng chương trình**, nhưng một dịch vụ thực tế còn cần đặc tả và kiểm chứng các ranh giới tích hợp.
+Recursive proofs are part of **program correctness**, yet a real service also needs specifications and verification at integration boundaries.
 
-## 18. Bài tập luyện chứng minh có đáp án gợi ý
+## 18. Practice Proof Exercises with Guided Answers
 
-### Bài 1 — Chứng minh hàm tính lũy thừa
+### Exercise 1 — Proving an Exponentiation Function
 
-**Đề:** Với `x` là số nguyên và `n≥0`, xét:
+**Prompt:** Given integer `x` and `n≥0`, consider:
 
 ```python
 def power(x: int, n: int) -> int:
@@ -921,13 +921,13 @@ def power(x: int, n: int) -> int:
     return x * power(x, n - 1)
 ```
 
-Hãy chứng minh tính đúng và tính dừng.
+Prove correctness and termination.
 
-**Gợi ý:** `P(n)`: “`power(x,n) = x^n` với mọi x nguyên”. Cơ sở `n=0` trả 1; bước quy nạp từ `power(x,n-1)=x^(n-1)` suy ra `x×x^(n-1)=x^n`. Độ đo n giảm tới 0. Cần hiểu `0^0` theo **quy ước của phép lũy thừa số nguyên trong chương trình**: nếu hợp đồng không chấp nhận trường hợp này, phải bổ sung tiền điều kiện hoặc quy tắc lỗi; hàm minh họa hiện trả 1.
+**Hint:** `P(n)`: “`power(x,n) = x^n` for all integers x”. Base `n=0` returns 1; inductive step from `power(x,n-1)=x^(n-1)` gives `x×x^(n-1)=x^n`. Measure n decreases to 0. Note `0^0` follows the **integer exponentiation convention in the program**: if the contract rejects this case, add preconditions or error rules; the sample function currently returns 1.
 
-### Bài 2 — Tìm lỗi đệ quy không dừng
+### Exercise 2 — Finding a Non-Terminating Recursion Bug
 
-**Đề:** Hàm:
+**Prompt:** Function:
 
 ```python
 def count_down(n: int) -> int:
@@ -936,125 +936,125 @@ def count_down(n: int) -> int:
     return 1 + count_down(n)
 ```
 
-có thể chứng minh dừng với `n>0` không?
+can it be proven to halt for `n>0`?
 
-**Đáp án:** Không, vì đối số không giảm. Sửa lời gọi thành `count_down(n-1)`, định nghĩa miền `n≥0`, rồi chứng minh theo độ đo n. Cần tiếp tục kiểm tra hậu điều kiện mong muốn (ví dụ trả n) chứ không chỉ chứng minh dừng.
+**Answer:** No, because the argument does not decrease. Fix the call to `count_down(n-1)`, define domain `n≥0`, then prove by measure n. Also continue checking the desired postcondition (e.g., returning n) rather than proving halting alone.
 
-### Bài 3 — Giả thiết quy nạp đủ mạnh
+### Exercise 3 — Sufficiently Strong Inductive Hypothesis
 
-**Đề:** Muốn chứng minh merge sort đúng, chỉ chứng minh `sorted(result)` có đủ không?
+**Prompt:** To prove merge sort right, is proving `sorted(result)` alone enough?
 
-**Đáp án:** Không. Một chương trình có thể trả `[]` cho mọi đầu vào và thỏa điều kiện sắp xếp. Phải chứng minh thêm **kích thước và số lần xuất hiện của các phần tử được bảo toàn** (hoán vị), và rằng bước trộn giữ cả hai tính chất.
+**Answer:** No. A program could return `[]` for every input and satisfy sortedness. One must also prove **size and element occurrence counts are preserved** (permutation), and that the merge step preserves both properties.
 
-### Bài 4 — Binary search bỏ nhánh có an toàn?
+### Exercise 4 — Is Pruning a Branch in Binary Search Safe?
 
-**Đề:** Với mảng đã sắp xếp tăng không giảm, `a[mid] < target`. Vì sao có thể bỏ qua các chỉ số `lo..mid`?
+**Prompt:** On a non-decreasing array, `a[mid] < target`. Why can indices `lo..mid` be discarded?
 
-**Đáp án:** Với mọi `j≤mid`, `a[j]≤a[mid]<target`; không phần tử nào trong khoảng đó bằng target. Vì vậy chỉ cần tìm ở `[mid+1,hi)`. Nếu mảng không sắp, lập luận không còn hợp lệ.
+**Answer:** For every `j≤mid`, `a[j]≤a[mid]<target`; no element in that range equals target. Thus we need only search `[mid+1,hi)`. If the array is unsorted, the argument no longer holds.
 
-### Bài 5 — Quy nạp mạnh cho Fibonacci
+### Exercise 5 — Strong Induction for Fibonacci
 
-**Đề:** Vì sao `fib(n)` cần hai cơ sở và thường dùng quy nạp mạnh?
+**Prompt:** Why does `fib(n)` need two base cases and typically use strong induction?
 
-**Đáp án:** Công thức truy hồi ở `n≥2` phụ thuộc đồng thời `n-1` và `n-2`. Hai cơ sở là `F(0)=0`, `F(1)=1`. Quy nạp mạnh cho phép giả sử kết quả đúng ở cả hai kích thước nhỏ hơn trước khi chứng minh ở n.
+**Answer:** The recurrence at `n≥2` depends simultaneously on `n-1` and `n-2`. The two base cases are `F(0)=0`, `F(1)=1`. Strong induction allows assuming results are right at both smaller sizes before proving at n.
 
-### Bài 6 — Cấu trúc cây và chu trình
+### Exercise 6 — Tree Structure and Cycles
 
-**Đề:** Hàm `tree_size` đúng cho cây nhị phân hữu hạn. Có thể dùng nguyên xi nó trên một nút mà `root.left` tham chiếu lại `root` không?
+**Prompt:** Function `tree_size` is right for finite binary trees. Can it be used verbatim on a node where `root.left` points back to `root`?
 
-**Đáp án:** Không. Mô hình cây yêu cầu không có chu trình. Lời gọi `tree_size(root.left)` trở về cùng nút, độ đo số nút của “cây con” không giảm; chứng minh dừng bị phá vỡ. Nếu bài toán là đồ thị, cần thiết kế duyệt có `visited` và định nghĩa rõ cách đếm nút phân biệt.
+**Answer:** No. The tree model requires acyclicity. Call `tree_size(root.left)` returns to the same node, so the “subtree” node-count measure does not decrease; the termination proof breaks. If the problem is a graph, design a traversal with `visited` and clearly define distinct node counting.
 
-### Bài 7 — Chứng minh thuật toán Euclid
+### Exercise 7 — Proving Euclid's Algorithm
 
-**Đề:** Với `a=119`, `b=34`, hãy ghi các bước Euclid và xác định độ đo dừng.
+**Prompt:** For `a=119`, `b=34`, list Euclid's steps and identify the termination measure.
 
-**Đáp án:**
+**Answer:**
 
 ```text
 gcd(119,34) → gcd(34,17) → gcd(17,0) → 17.
 ```
 
-Độ đo là đối số thứ hai b khi b>0. Mỗi bước tạo số dư r thỏa `0≤r<b`. Bổ đề tập ước chung bảo đảm `gcd(a,b)=gcd(b,r)`.
+Measure is the second argument b when b>0. Each step produces remainder r satisfying `0≤r<b`. The common-divisor-set lemma guarantees `gcd(a,b)=gcd(b,r)`.
 
-### Bài 8 — Phân biệt đúng toán học và giới hạn runtime
+### Exercise 8 — Distinguishing Mathematical Rightness from Runtime Limits
 
-**Đề:** Chứng minh `factorial(n)=n!` với mọi n nguyên không âm. Vì sao điều đó không bảo đảm Python tính được `factorial(10^6)` theo bản đệ quy trong bài?
+**Prompt:** Given `factorial(n)=n!` is proven for all non-negative integers n. Why does that not guarantee Python can compute `factorial(10^6)` using the recursive version in this lesson?
 
-**Đáp án:** Chứng minh quy nạp cho thuật toán theo mô hình toán học không giới hạn ngăn xếp, nhưng Python có **giới hạn độ sâu đệ quy** và tài nguyên hữu hạn. Đầu vào rất lớn có thể phát sinh `RecursionError` hoặc cạn tài nguyên. Để xử lý quy mô đó, có thể dùng cách lặp hoặc kỹ thuật phù hợp và chứng minh lại cho cài đặt mới.
+**Answer:** The inductive proof covers the algorithm under a mathematical model with unbounded stack, whereas Python has a **recursion depth limit** and finite resources. Very large inputs can raise `RecursionError` or exhaust resources. To handle that scale, use iteration or suitable techniques and re-prove for the new implementation.
 
-### Bài 9 — Bất biến với trạng thái bị thay đổi
+### Exercise 9 — Invariants with Mutable State
 
-**Đề:** Một hàm `reverse_in_place(a,lo,hi)` đảo ngược đoạn mảng tại chỗ bằng cách đổi hai đầu rồi đệ quy vào đoạn trong. Hậu điều kiện “đoạn đã đảo ngược” có đủ không?
+**Prompt:** Function `reverse_in_place(a,lo,hi)` reverses an array slice in place by swapping both ends and recursing inward. Is the postcondition “the slice is reversed” sufficient?
 
-**Đáp án:** Cần cụ thể hơn: sau khi hoàn thành, mỗi vị trí trong đoạn có giá trị tương ứng ở vị trí đối xứng trước khi gọi; **mọi phần tử ngoài đoạn không đổi**. Độ đo có thể là độ dài đoạn `hi-lo`, giảm 2 khi còn ít nhất hai phần tử. Cơ sở cần xử lý đoạn dài 0 hoặc 1. Nếu không phát biểu rõ “ngoài đoạn không đổi”, chương trình có thể sửa nhầm dữ liệu không được phép.
+**Answer:** More specificity is needed: upon completion, each position in the slice holds the value originally at its symmetric position before the call; **all elements outside the slice are unchanged**. Measure can be slice length `hi-lo`, decreasing by 2 whenever at least two elements remain. Base cases must handle length 0 or 1. Without stating “outside slice unchanged”, the program could accidentally corrupt disallowed data.
 
-## 19. Mẫu trình bày chứng minh để tái sử dụng
+## 19. Reusable Proof Presentation Template
 
 ```text
-1. Bài toán và hợp đồng
-   - Đầu vào, miền hợp lệ, trường hợp biên.
-   - Đầu ra và mọi tác động phụ được phép.
-   - Mô hình số học và tài nguyên (nếu cần).
+1. Problem and contract
+   - Inputs, valid domain, edge cases.
+   - Output and all permitted side effects.
+   - Arithmetic and resource model (if needed).
 
-2. Mệnh đề cần chứng minh
-   - P(x): hàm trả kết quả thỏa hậu điều kiện nào?
-   - Có cần một mệnh đề mạnh hơn cho mọi bài toán con không?
+2. Proposition to prove
+   - P(x): returned result satisfies which postcondition?
+   - Is a stronger statement needed for all subproblems?
 
-3. Độ đo quy nạp / dừng
-   - μ(x) nằm trong miền có thứ tự tốt.
-   - Mỗi lời gọi con x' thỏa μ(x') < μ(x).
+3. Induction / termination measure
+   - μ(x) lies in a well-ordered domain.
+   - Every sub-call x' satisfies μ(x') < μ(x).
 
-4. Trường hợp cơ sở
-   - Liệt kê đầy đủ mọi nhánh không gọi đệ quy.
-   - Đối chiếu từng nhánh với hậu điều kiện.
+4. Base cases
+   - List completely all non-recursive branches.
+   - Check each branch against postcondition.
 
-5. Giả thiết quy nạp
-   - Giả sử lời gọi con đúng với đầu vào nhỏ hơn, hợp lệ.
-   - Không giả sử sẵn điều đang phải chứng minh tại chính x.
+5. Inductive hypothesis
+   - Assume sub-calls are right on smaller, valid inputs.
+   - Never assume what is being proven at x itself.
 
-6. Bước quy nạp
-   - Xét mọi nhánh và lời gọi con.
-   - Chứng minh điều kiện để áp dụng giả thiết.
-   - Chứng minh bước ghép hoặc cập nhật tạo kết quả đúng.
-   - Nếu có trạng thái mutable, chứng minh các tác động phụ.
+6. Inductive step
+   - Examine all branches and sub-calls.
+   - Prove conditions to apply the hypothesis.
+   - Prove combining or updating produces the right result.
+   - If mutable state exists, prove side effects.
 
-7. Chứng minh tính dừng
-   - Độ đo giảm nghiêm ngặt và không giảm vô hạn.
-   - Mỗi bước và số nhánh sinh ra hữu hạn.
+7. Termination proof
+   - Measure decreases strictly and cannot decrease infinitely.
+   - Each step and branch count is finite.
 
-8. Kết luận
-   - Đúng bộ phận + tính dừng => đúng hoàn toàn,
-     trong phạm vi tiền điều kiện/mô hình đã nêu.
+8. Conclusion
+   - Partial correctness + termination => total correctness,
+     within stated preconditions/model.
 
-9. Phân tích chi phí (riêng)
-   - Phương trình thời gian, bộ nhớ ngăn xếp.
-   - Độ phức tạp phép toán trên dữ liệu lớn nếu liên quan.
+9. Cost analysis (separate)
+   - Time recurrence, stack space.
+   - Operation complexity on large data if relevant.
 ```
 
-Mẫu này không buộc mọi chứng minh phải dài. Hàm đơn giản có thể chứng minh bằng vài đoạn; thuật toán có nhiều nhánh, trạng thái dùng chung hoặc dữ liệu không thuần cây cần phát biểu chặt chẽ hơn.
+This template does not force every proof to be long. Simple functions can be proven in a few paragraphs; algorithms with multiple branches, shared state, or non-tree structures require tighter phrasing.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-| Nội dung | Quy tắc cốt lõi |
+| Topic | Core rule |
 | --- | --- |
-| **Tính đúng bộ phận** | Nếu chương trình kết thúc theo hợp đồng thì kết quả đúng. |
-| **Tính dừng** | Mọi lời gọi hợp lệ cuối cùng đạt trường hợp cơ sở. |
-| **Tính đúng hoàn toàn** | Đúng bộ phận **và** dừng. |
-| **Bước cơ sở** | Chứng minh trực tiếp những đầu vào không đệ quy nữa. |
-| **Giả thiết quy nạp** | Chỉ dùng cho bài toán con **nhỏ hơn và hợp lệ**. |
-| **Bước quy nạp** | Dựa vào kết quả con để chứng minh kết quả lời gọi cha. |
-| **Quy nạp mạnh** | Cho phép dùng tính đúng của mọi kích thước nhỏ hơn. |
-| **Quy nạp cấu trúc** | Phù hợp với cây, danh sách, biểu thức có cấu trúc đệ quy. |
-| **Độ đo dừng** | Không âm hoặc thuộc quan hệ sắp tốt; giảm mỗi lời gọi. |
-| **Merge sort** | Cần chứng minh cả **sắp xếp** và **bảo toàn phần tử**. |
-| **Binary search** | Tính đúng dựa trên **tiền điều kiện đã sắp xếp**. |
-| **Euclid** | Dùng bổ đề bảo toàn tập ước chung và số dư giảm. |
-| **Kiểm thử** | Hỗ trợ phát hiện lỗi; không tự thay thế chứng minh cho mọi đầu vào. |
+| **Partial correctness** | If program terminates per contract, result is right. |
+| **Termination** | Every valid call eventually reaches a base case. |
+| **Total correctness** | Partial correctness **and** termination. |
+| **Base step** | Directly prove inputs that no longer recurse. |
+| **Inductive hypothesis** | Use only for **smaller and valid** subproblems. |
+| **Inductive step** | Use sub-results to prove parent call result. |
+| **Strong induction** | Allows using correctness for all smaller sizes. |
+| **Structural induction** | Fits trees, lists, recursively structured expressions. |
+| **Termination measure** | Non-negative or in well-ordered relation; decreases every call. |
+| **Merge sort** | Must prove both **sorting** and **element preservation**. |
+| **Binary search** | Correctness rests on **sorted precondition**. |
+| **Euclid** | Uses common-divisor-set preservation lemma and decreasing remainder. |
+| **Testing** | Aids bug detection; does not replace proofs for all inputs. |
 
-## 21. Kết luận
+## 21. Conclusion
 
-Chứng minh thuật toán đệ quy bằng quy nạp là cách nối một chuỗi các lời gọi “bài toán nhỏ hơn” thành một bảo đảm đúng cho **mọi bài toán trong phạm vi đã nêu**. Mỗi chứng minh cần ba trụ cột: **cơ sở đúng**, **bước quy nạp hợp lệ** và **một độ đo giảm để bảo đảm dừng**.
+Proving recursive algorithms by induction connects a chain of “smaller problem” calls into a correctness guarantee for **every problem within the stated scope**. Every proof needs three pillars: **right base cases**, **valid inductive step**, and **a decreasing measure ensuring termination**.
 
-Qua các ví dụ giai thừa, tổng, tìm kiếm nhị phân, merge sort, Euclid, cây và Fibonacci, ta thấy **giả thiết quy nạp phải phù hợp với hợp đồng thật của hàm**. Có thuật toán chỉ cần chứng minh giá trị trả về; có thuật toán phải chứng minh đồng thời tính có thứ tự, bảo toàn dữ liệu, tính bất biến hoặc trạng thái sau lời gọi. Chứng minh độ đúng và phân tích độ phức tạp bổ sung cho nhau nhưng **trả lời hai câu hỏi khác nhau**.
+Through examples of factorial, summation, binary search, merge sort, Euclid, trees, and Fibonacci, we see **the inductive hypothesis must match the function's true contract**. Some algorithms need only prove the return value; others must simultaneously prove ordering, data preservation, invariants, or post-call state. Correctness proofs and complexity analysis complement each other yet **answer two different questions**.
 
-Trong phần mềm thực tế, một lập luận toán học đáng tin cậy còn phải đi cùng các giả định được nói rõ về **kiểu dữ liệu, giới hạn tài nguyên, đầu vào, trạng thái chia sẻ và những tác động bên ngoài**. Khi biết cách phát biểu hợp đồng, chọn độ đo giảm và chứng minh bước ghép, người học có nền tảng để đánh giá và thiết kế các thuật toán đệ quy ngày càng phức tạp.
+In real software, trustworthy mathematical reasoning must also pair with explicitly stated assumptions about **data types, resource limits, inputs, shared state, and external effects**. Knowing how to state contracts, pick decreasing measures, and prove combining steps gives learners the foundation to evaluate and design increasingly complex recursive algorithms.

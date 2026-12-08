@@ -1,136 +1,136 @@
-# Level-triggered, edge-triggered và ý nghĩa khi dùng transport native
+# Level-Triggered, Edge-Triggered, and Their Implications for Native Transports
 
-## 1. Bài toán: dữ liệu còn trong socket nhưng server không đọc tiếp
+## 1. The Problem: Data Remains in the Socket Yet the Server Stops Reading
 
-Một TCP client gửi 8 KiB dữ liệu. Server nhận thông báo socket **có thể đọc**, nhưng chỉ đọc 4 KiB rồi quay lại đợi sự kiện mới. Nếu cơ chế thông báo là **level-triggered (LT)**, hệ điều hành vẫn nhận thấy socket còn dữ liệu và thường tiếp tục báo có thể đọc. Nếu cơ chế thông báo là **edge-triggered (ET)**, chương trình có thể không nhận thêm thông báo chỉ vì 4 KiB cũ vẫn nằm trong buffer: nếu không có chuyển biến liên quan, việc đợi sự kiện mới có thể kéo dài vô thời hạn.
+A TCP client sends 8 KiB of data. The server receives a notification that the socket is **readable**, reads only 4 KiB, and goes back to wait for a new event. If the notification mechanism is **level-triggered (LT)**, the operating system still sees unread data in the socket and will typically keep reporting it readable. If the mechanism is **edge-triggered (ET)**, the program may not receive another notification simply because the old 4 KiB is still sitting in the buffer: without a relevant state transition, waiting for a new event could stall indefinitely.
 
-Sự khác biệt này ảnh hưởng trực tiếp tới thiết kế vòng lặp I/O của một hệ thống nhiều kết nối. Đây cũng là một lý do framework **Netty** phải quản lý thao tác đọc/ghi, đăng ký sự kiện và lịch xử lý thay cho business handler.
+This difference directly affects the I/O loop design of a multi-connection system. It is also one reason why the **Netty** framework must manage read/write operations, event registration, and scheduling on behalf of business handlers.
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, người học xây dựng client/server bất đồng bộ với **EventLoop**, **Channel**, **ChannelPipeline**, codec và transport **TCP/UDP**, đồng thời quản lý **ByteBuf**, reference counting, backpressure, TLS và kiểm thử **EmbeddedChannel**. Bài này thuộc chương **Transport**, tập trung vào:
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, learners build asynchronous clients/servers with **EventLoop**, **Channel**, **ChannelPipeline**, codecs, and **TCP/UDP** transports, while managing **ByteBuf**, reference counting, backpressure, TLS, and **EmbeddedChannel** tests. This lesson belongs to the **Transport** chapter and focuses on:
 
-- Sự kiện **readiness** của socket được phát ra theo **mức trạng thái** hay **cạnh thay đổi**.
-- Hệ quả khi dùng transport native **epoll** trên Linux và **kqueue** trên macOS/BSD.
-- Vì sao thao tác đọc/ghi không chặn cần xử lý **partial I/O**, **EAGAIN/EWOULDBLOCK**, giới hạn công việc mỗi vòng và cơ chế đọc lại.
-- Lý do **không nên tự áp dụng quy tắc đọc socket thô** vào một Netty business handler đã nhận dữ liệu qua pipeline.
+- Whether socket **readiness** events are emitted by **state level** or **change edge**.
+- Consequences when using native **epoll** on Linux and **kqueue** on macOS/BSD.
+- Why non-blocking read/write operations must handle **partial I/O**, **EAGAIN/EWOULDBLOCK**, per-turn work limits, and re-read mechanisms.
+- Why **you should not apply raw socket reading rules directly** inside a Netty business handler that receives data through the pipeline.
 
-**Phạm vi phiên bản:** Những đoạn cấu hình **EpollMode.EDGE_TRIGGERED / LEVEL_TRIGGERED** trong bài dùng API **Netty 4.1.x**. Ở **Netty 4.2.x**, tài liệu API ghi transport epoll dùng **level-triggered**, còn **EpollChannelOption.EPOLL_MODE** đã deprecated và không còn thay đổi chế độ. Đây là khác biệt có thể ảnh hưởng hành vi; phải đối chiếu đúng phiên bản đang triển khai.
+**Version scope:** Configuration snippets using **EpollMode.EDGE_TRIGGERED / LEVEL_TRIGGERED** in this lesson use **Netty 4.1.x** APIs. In **Netty 4.2.x**, API docs state the epoll transport uses **level-triggered**, while **EpollChannelOption.EPOLL_MODE** is deprecated and no longer changes the mode. This difference can affect behavior; always verify against the exact version deployed.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi học, bạn có thể giải thích và thực hành:
+After studying, you will be able to explain and practice:
 
-1. Phân biệt **readiness**, **message boundary** và **completion** của thao tác I/O.
-2. Mô phỏng được LT và ET khi socket chỉ được đọc một phần.
-3. Viết được quy tắc **đọc đến khi hết dữ liệu sẵn có** đối với ET ở tầng native, đồng thời biết giữ tính công bằng giữa các Channel.
-4. Xác định đúng cách Netty 4.1 cấu hình epoll mode trước khi Channel đăng ký với EventLoop.
-5. Lựa chọn transport phù hợp, kiểm tra **AUTO_READ**, backpressure, codec và kết quả kiểm thử trên socket thật.
+1. Distinguishing **readiness**, **message boundaries**, and **completion** of I/O operations.
+2. Simulating LT and ET when a socket is only partially read.
+3. Writing the rule of **draining available data** for ET at the native layer, while preserving fairness across Channels.
+4. Identifying how Netty 4.1 configures epoll mode before a Channel registers with an EventLoop.
+5. Choosing an appropriate transport, verifying **AUTO_READ**, backpressure, codecs, and real-socket test results.
 
-## 2. Readiness là gì?
+## 2. What Is Readiness?
 
-Trong I/O không chặn (*non-blocking I/O*), socket có thể tạm thời không đọc hoặc ghi thêm được. Thay vì gọi **read()** rồi đứng chờ trong mỗi thread, EventLoop đăng ký với cơ chế thông báo của hệ điều hành để biết khi nào thao tác có khả năng tiến triển.
+In *non-blocking I/O*, a socket may temporarily be unable to read or write more bytes. Instead of calling **read()** and blocking inside each thread, the EventLoop registers with the OS notification mechanism to learn when an operation can make progress.
 
-- **Read-ready**: socket có thể đọc mà không phải chờ theo cách blocking thông thường; với TCP, trạng thái này có thể xuất hiện khi có byte chờ đọc, có EOF hoặc có điều kiện lỗi cần xử lý.
-- **Write-ready**: socket hiện có khả năng nhận thêm dữ liệu gửi; không có nghĩa một message đã được chuyển đến peer.
-- **Accept-ready**: listening socket có kết nối mới chờ được chấp nhận; không có nghĩa handler nghiệp vụ đã xử lý một request.
+- **Read-ready:** the socket can be read without blocking in the usual way; for TCP, this state can appear when bytes await reading, on EOF, or when an error condition needs handling.
+- **Write-ready:** the socket is currently able to accept more outgoing data; this does not mean a message has been delivered to the peer.
+- **Accept-ready:** a listening socket has a new connection waiting to be accepted; this does not mean a business handler has processed a request.
 
-**Một tín hiệu read-ready không đồng nghĩa một thông điệp ứng dụng hoàn chỉnh.** TCP là dòng byte; message có thể bị chia qua nhiều lần read hoặc nhiều message cùng nằm trong một lần read. UDP giữ ranh giới từng datagram đã được nhận, nhưng vẫn có thể bị drop hoặc truncation tùy kích thước buffer và transport.
+**A read-ready signal does not mean a complete application message.** TCP is a byte stream; a message may be split across multiple reads or multiple messages may arrive in a single read. UDP preserves boundaries of each received datagram, yet packets can still be dropped or truncated depending on buffer sizes and transport.
 
-Đối với Netty, **ChannelFuture** trả về từ **writeAndFlush(...)** thể hiện kết quả ghi theo ngữ nghĩa pipeline/transport; nó không phải read-ready, cũng không phải ACK nghiệp vụ. Ba khái niệm **sẵn sàng**, **hoàn tất ghi cục bộ** và **peer đã xử lý request** phải được tách riêng.
+In Netty, the **ChannelFuture** returned by **writeAndFlush(...)** represents write completion per pipeline/transport semantics; it is neither read-ready nor a business ACK. The three concepts — **readiness**, **local write completion**, and **peer request processing** — must be kept separate.
 
-## 3. Level-triggered: tiếp tục thông báo khi điều kiện vẫn đúng
+## 3. Level-Triggered: Keeps Notifying While the Condition Holds
 
-**Level-triggered (LT)** xem một socket là sẵn sàng **chừng nào điều kiện readiness vẫn tồn tại**. Ví dụ, khi còn byte chưa đọc trong buffer nhận, vòng chờ I/O tiếp theo có thể lại thấy socket read-ready, ngay cả khi chưa có byte mới đến từ mạng.
-
-~~~text
-Giả sử socket đã nhận 8 KiB dữ liệu.
-
-Thời điểm      Buffer nhận còn lại          Kết quả quan sát trong LT
-----------     ------------------------     ---------------------------
-t0             8 KiB                         read-ready
-t1             Server đọc 4 KiB               còn 4 KiB
-t2             Server đợi sự kiện tiếp        vẫn có thể nhận read-ready
-t3             Server đọc thêm 4 KiB          còn 0 KiB
-t4             Server đợi sự kiện tiếp        không còn read-ready do byte cũ
-~~~
-
-Trong Linux **epoll**, hành vi mặc định của **epoll ở cấp hệ điều hành khi không đặt EPOLLET** là LT. Lúc này có thể hình dung bộ phân phối sự kiện đang theo dõi điều kiện **“socket hiện có thể đọc hay không?”**.
-
-Ưu điểm của LT là dễ suy luận khi một vòng đọc dừng trước khi vét hết dữ liệu: còn dữ liệu sẵn có thì nguồn sự kiện có thể tiếp tục được báo. Đổi lại, nếu không điều tiết interest phù hợp, một socket luôn writable hoặc luôn còn dữ liệu có thể xuất hiện lặp đi lặp lại trong danh sách ready.
-
-**LT không sửa được logic ứng dụng thiếu framing, không tự làm handler thread-safe và không cung cấp backpressure đầu cuối.** Nếu handler đọc một đoạn byte rồi giả định đó là trọn message TCP, logic vẫn sai.
-
-## 4. Edge-triggered: ưu tiên thông báo khi trạng thái thay đổi
-
-**Edge-triggered (ET)** tập trung vào **sự kiện chuyển biến** của trạng thái I/O. Với Linux epoll có **EPOLLET**, không thể dựa vào việc buffer vẫn còn dữ liệu để chắc chắn sẽ được báo read-ready thêm một lần nữa.
+**Level-triggered (LT)** treats a socket as ready **as long as the readiness condition persists**. For example, while unread bytes remain in the receive buffer, the next I/O wait iteration can report the socket read-ready again even if no new bytes arrived from the network.
 
 ~~~text
-Giả sử socket đã nhận 8 KiB dữ liệu.
+Suppose the socket has received 8 KiB of data.
 
-Thời điểm      Buffer nhận còn lại          Kết quả quan sát trong ET
+Time           Remaining receive buffer     Observed result in LT
 ----------     ------------------------     ---------------------------
-t0             8 KiB                         có notification read-ready
-t1             Server đọc 4 KiB               còn 4 KiB
-t2             Server đợi một edge mới        có thể không được đánh thức
-t3             Không có dữ liệu mới đến       4 KiB cũ vẫn chờ đọc
+t0             8 KiB                        read-ready
+t1             Server reads 4 KiB           4 KiB remains
+t2             Server waits for next event  can still receive read-ready
+t3             Server reads another 4 KiB   0 KiB remains
+t4             Server waits for next event  no longer read-ready from old bytes
 ~~~
 
-Sự cố dễ mắc phải là **mất cơ hội xử lý**, không phải hệ điều hành đã “xóa” 4 KiB còn lại. Dữ liệu vẫn có thể đang ở socket buffer; chính ứng dụng đã quay lại chờ một sự kiện mà nó không được bảo đảm sẽ đến.
+In Linux **epoll**, the default OS-level behavior **without EPOLLET** is LT. You can picture the event dispatcher checking the condition **"is the socket currently readable?"**.
 
-**Một lưu ý tinh tế:** ET **không có nghĩa chỉ được đúng một notification trong suốt thời gian socket đang ready**. Hệ điều hành có thể phát thêm các sự kiện trong nhiều tình huống, ví dụ khi byte mới đến. Lỗi nằm ở giả định **“nếu chưa đọc hết, lần sau chắc chắn sẽ có một notification khác”**. Không được dựa vào điều đó.
+The advantage of LT is easier reasoning when a read loop stops before draining all data: while data remains available, the event source can continue being reported. Conversely, if interest is not managed properly, a socket that is always writable or still has data can appear repeatedly in the ready list.
 
-### Sơ đồ đối chiếu
+**LT does not fix application logic lacking framing, does not automatically make handlers thread-safe, and does not provide end-to-end backpressure.** If a handler reads a slice of bytes and assumes it is a whole TCP message, the logic is still broken.
+
+## 4. Edge-Triggered: Focuses on Notifying State Transitions
+
+**Edge-triggered (ET)** focuses on **transitions** in I/O state. With Linux epoll using **EPOLLET**, you cannot rely on bytes still sitting in the buffer to guarantee another read-ready notification.
+
+~~~text
+Suppose the socket has received 8 KiB of data.
+
+Time           Remaining receive buffer     Observed result in ET
+----------     ------------------------     ---------------------------
+t0             8 KiB                        read-ready notification arrives
+t1             Server reads 4 KiB           4 KiB remains
+t2             Server waits for a new edge  may never be woken up
+t3             No new data arrives          old 4 KiB still waits unread
+~~~
+
+The common pitfall is a **missed processing opportunity**, not that the OS "deleted" the remaining 4 KiB. The data may still sit in the socket buffer; the application itself went back to waiting for an event that is not guaranteed to arrive.
+
+**A subtle point:** ET **does not mean strictly one notification for the entire time a socket is ready**. The OS may emit additional events in various cases, such as when new bytes arrive. The bug lies in assuming **"if I didn't drain it all, there will definitely be another notification next time."** You must not depend on that.
+
+### Comparison sequence diagram
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant K as Kernel socket buffer
-    participant L as Vòng chờ LT
-    participant E as Vòng chờ ET
-    C->>K: Gửi 8 KiB
+    participant L as LT wait loop
+    participant E as ET wait loop
+    C->>K: Sends 8 KiB
     K-->>L: Read-ready
     L->>K: Read 4 KiB
-    Note over K: Còn 4 KiB
-    K-->>L: Có thể tiếp tục read-ready
-    K-->>E: Edge báo read-ready
-    E->>K: Read 4 KiB rồi dừng
-    Note over E: Chờ edge khác có thể treo
-    Note over K: 4 KiB còn lại chưa được đọc
+    Note over K: 4 KiB remains
+    K-->>L: Can continue reporting read-ready
+    K-->>E: Edge signals read-ready
+    E->>K: Read 4 KiB then stop
+    Note over E: Waiting for another edge may hang
+    Note over K: Remaining 4 KiB stays unread
 ~~~
 
-Hai nhánh trong sơ đồ là **hai giả lập riêng biệt trên cùng dữ liệu đầu vào**, không phải hai EventLoop cùng đọc một socket trong chương trình thật.
+The two branches in the diagram are **two separate simulations on the same input data**, not two EventLoops reading the same socket in one real program.
 
-## 5. Quy tắc quan trọng với ET: đọc/ghi đến khi không thể tiến triển
+## 5. Crucial Rule for ET: Read/Write Until Progress Stops
 
-Khi trực tiếp dùng **EPOLLET** trong Linux, mô hình đáng tin cậy là:
+When using **EPOLLET** directly on Linux, the reliable pattern is:
 
-1. Đặt file descriptor ở chế độ **non-blocking**.
-2. Khi nhận read-ready, tiếp tục **read/recv** cho đến khi không còn dữ liệu sẵn có và thao tác trả **EAGAIN** hoặc **EWOULDBLOCK**, hoặc đạt một trạng thái kết thúc như EOF/lỗi.
-3. Khi có dữ liệu chờ ghi, tiếp tục **write/send** cho đến khi đã ghi đủ hoặc thao tác trả EAGAIN/EWOULDBLOCK; giữ phần chưa ghi trong hàng đợi, có giới hạn bộ nhớ.
-4. Chỉ quay lại ngủ đợi sự kiện tiếp theo khi đã xử lý trạng thái đọc/ghi chưa hoàn thành một cách an toàn, hoặc có cơ chế ghi nhớ và tự lên lịch xử lý phần việc còn lại.
+1. Set the file descriptor to **non-blocking** mode.
+2. When receiving read-ready, keep calling **read/recv** until no more data is available and the call returns **EAGAIN** or **EWOULDBLOCK**, or reaches a terminal state like EOF/error.
+3. When data is waiting to be written, keep calling **write/send** until finished or the call returns EAGAIN/EWOULDBLOCK; keep unwritten bytes in a memory-bounded queue.
+4. Only return to sleep waiting for the next event once incomplete read/write states are safely handled, or a mechanism remembers and schedules the remaining work.
 
-**EAGAIN/EWOULDBLOCK** thường biểu thị rằng một thao tác non-blocking hiện **không thể hoàn thành ngay**; bản thân chúng không phải lỗi mạng nghiêm trọng. **EINTR** (nếu gặp ở API native) có thể cần retry phù hợp. Với TCP, **read trả 0** không đồng nghĩa **EOF** trong Java NIO non-blocking; **read trả -1** mới là dấu hiệu đóng phía đọc theo quy ước Java NIO.
+**EAGAIN/EWOULDBLOCK** normally indicates that a non-blocking operation **cannot complete right now**; by itself it is not a fatal network error. **EINTR** (if encountered in native APIs) may require an appropriate retry. For TCP, **read returning 0** is not **EOF** in Java NIO non-blocking mode; **read returning -1** is the Java NIO convention indicating the read side closed.
 
-### Mã giả của một read loop native
+### Pseudocode of a native read loop
 
 ~~~c
-// Minh họa POSIX/Linux: fd đã ở chế độ O_NONBLOCK.
-// Xử lý EPOLLIN; không phải mã có thể copy nguyên vào Java Netty.
+// POSIX/Linux illustration: fd is already in O_NONBLOCK mode.
+// Handles EPOLLIN; not code to copy verbatim into Java Netty.
 for (;;) {
     ssize_t n = recv(fd, buffer, capacity, 0);
 
     if (n > 0) {
         process_bytes(buffer, (size_t) n);
-        continue;                // Còn khả năng có dữ liệu chờ.
+        continue;                // More data may still be waiting.
     }
     if (n == 0) {
-        handle_peer_eof();       // Với TCP: peer đóng chiều ghi.
+        handle_peer_eof();       // For TCP: peer closed its write side.
         break;
     }
     if (errno == EINTR) {
-        continue;                // Syscall bị ngắt, thử lại.
+        continue;                // Interrupted syscall, retry.
     }
     if (errno == EAGAIN || errno == EWOULDBLOCK) {
-        break;                   // Tạm hết dữ liệu sẵn có.
+        break;                   // Temporarily out of available data.
     }
 
     handle_socket_error(errno);
@@ -138,84 +138,84 @@ for (;;) {
 }
 ~~~
 
-**Không áp dụng nguyên xi mã giả TCP trên cho UDP:** với datagram socket, payload có thể dài **0 byte** và vẫn là một datagram hợp lệ; một lần **recv** thông thường nhận một datagram. Trong chế độ ET, cần xử lý các datagram chờ nhận cho đến khi chạm điều kiện không thể nhận tiếp, đồng thời tuân thủ chính sách kích thước datagram. Chỉ dừng vì nhận được một datagram rỗng sẽ là lỗi.
+**Do not apply the TCP pseudocode above verbatim to UDP:** with datagram sockets, a payload can be **0 bytes** long and still be a valid datagram; a single **recv** normally receives one datagram. In ET mode, process pending datagrams until hitting the cannot-receive-more condition while respecting datagram size policies. Stopping merely because an empty datagram arrived would be a bug.
 
-### Partial write và event ghi
+### Partial write and write events
 
-Giả sử ứng dụng muốn ghi 64 KiB nhưng socket chỉ nhận được 12 KiB trong lần ghi đầu. **52 KiB còn lại phải được giữ** cùng offset đúng để ghi tiếp khi socket đủ khả năng. Trong ET, một lần thông báo write-ready không bảo đảm có thể gửi toàn bộ dữ liệu trong một syscall.
+Suppose the application wants to write 64 KiB, yet the socket only accepts 12 KiB on the first write. **The remaining 52 KiB must be kept** with the right offset to continue when the socket can write again. In ET, one write-ready notification does not guarantee sending all data in a single syscall.
 
 ~~~text
-Message cần gửi: [================================] 64 KiB
-Lần write #1:   [======]                            12 KiB
-Chưa gửi:               [==========================] 52 KiB
-Lần tiếp theo:          tiếp tục từ offset 12 KiB
+Message to send: [================================] 64 KiB
+Write #1:        [======]                            12 KiB
+Unsent:                  [==========================] 52 KiB
+Next attempt:            continue from offset 12 KiB
 ~~~
 
-Đăng ký theo dõi writable liên tục dù **không còn dữ liệu chờ** có thể gây nhiều lần thức dậy không cần thiết, nhất là với LT vì socket thường xuyên writable. Trong chương trình dùng epoll trực tiếp, chỉ bật quan tâm sự kiện ghi khi cần thiết và tắt/điều chỉnh phù hợp sau khi gửi hết; để framework Netty quản lý nếu đang dùng API Channel.
+Keeping writable interest enabled continuously when **no data is pending** can cause unnecessary wakeups, especially under LT because sockets are usually writable. In programs using epoll directly, enable write-event interest only when needed and disable/adjust it once flushed; if using Netty's Channel API, let the framework manage this.
 
-### Accept cũng có quy tắc tương tự
+### Accept follows a similar rule
 
-Listening socket dùng EPOLLET có thể nhận nhiều kết nối chờ accept trong một lần báo ready. Vòng accept native phải tiếp nhận **đến khi tạm hết kết nối sẵn có** (thường được báo bằng EAGAIN/EWOULDBLOCK) hoặc lưu trạng thái và lên lịch xử lý tiếp đúng cách. Chỉ accept một kết nối rồi ngủ chờ edge mới có thể khiến kết nối khác còn đọng trong hàng đợi.
+A listening socket using EPOLLET may receive multiple pending connections in a single ready notification. The native accept loop must accept connections **until temporarily none remain** (usually signaled by EAGAIN/EWOULDBLOCK) or store state and schedule continuation properly. Accepting only one connection and sleeping for a new edge can leave other connections stranded in the queue.
 
-## 6. Bài toán thứ hai: drain đến EAGAIN có thể làm đói kết nối khác
+## 6. The Second Problem: Draining to EAGAIN Can Starve Other Connections
 
-Nếu một client liên tục gửi dữ liệu, việc cố đọc “đến khi hết” trên cùng socket có thể kéo dài và chiếm CPU EventLoop. Một server phục vụ nhiều Channel cần bảo đảm **fairness**: không để một kết nối bận rộn độc chiếm vòng lặp.
+If one client continuously sends data, trying to read "until empty" on that same socket can run too long and monopolize the EventLoop CPU. A server serving many Channels must ensure **fairness**: do not let one busy connection starve the loop.
 
-Hai mục tiêu phải đồng thời thỏa mãn:
+Two goals must be satisfied simultaneously:
 
-- **Không bỏ quên dữ liệu trong ET:** khi dừng đọc trước EAGAIN, EventLoop hoặc framework phải **ghi nhớ Channel còn việc** và tự sắp lịch tiếp tục, hoặc dùng cơ chế điều chỉnh interest/re-arm hợp lệ.
-- **Không giữ EventLoop quá lâu:** giới hạn thời gian, số lần đọc hoặc số byte xử lý mỗi lượt, rồi nhường CPU cho Channel/tác vụ khác.
+- **Do not abandon data in ET:** when stopping reads before EAGAIN, the EventLoop or framework must **remember the Channel still has work** and schedule continuation itself, or use valid interest-adjustment/re-arm mechanisms.
+- **Do not hold the EventLoop too long:** bound time, read iterations, or bytes processed per turn, then yield CPU to other Channels/tasks.
 
-Trong Netty, những phần này thuộc trách nhiệm của **transport, RecvByteBufAllocator, EventLoop và cơ chế read scheduling**. Business handler thường nhận **ByteBuf** hoặc **message đã decode** và không cần tự viết vòng epoll_wait/recv.
+In Netty, these responsibilities belong to the **transport, RecvByteBufAllocator, EventLoop, and read-scheduling mechanisms**. Business handlers usually receive **ByteBuf** or **decoded messages** and do not write epoll_wait/recv loops themselves.
 
-**Đừng đồng nhất “handler xử lý hết message đang có” với “kernel socket đã được drain tới EAGAIN”.** Handler đứng ở tầng pipeline; transport phía dưới đã nhận byte, chọn số lần đọc và chuyển inbound events lên trên theo chính sách của Netty.
+**Do not equate "the handler processed all currently decoded messages" with "the kernel socket was drained to EAGAIN."** Handlers sit at the pipeline layer; the transport underneath received bytes, chose how many reads to perform, and passed inbound events upward per Netty's policies.
 
-## 7. Ba transport phổ biến trong Netty và khác biệt phiên bản
+## 7. Three Common Netty Transports and Version Differences
 
-| Transport | Môi trường | Cơ chế nền | Điều ứng dụng cần nhớ |
+| Transport | Environment | Underlying mechanism | What the app must remember |
 | --- | --- | --- | --- |
-| **NIO transport** | Java/JDK trên nhiều hệ điều hành | Java NIO **Selector**, SocketChannel, DatagramChannel | Portable; API ứng dụng không có công tắc trực tiếp chọn EPOLLET |
-| **epoll native** | Linux, khi có native library tương thích | Native **epoll**, socket và thao tác I/O Linux | Hành vi LT/ET phụ thuộc phiên bản Netty và cấu hình |
-| **kqueue native** | macOS/BSD được hỗ trợ, khi có native library tương thích | Native **kqueue/kevent** | Cơ chế filter/flag riêng như **EV_CLEAR**; không đồng nhất 1:1 với EpollMode |
+| **NIO transport** | Java/JDK across many OSes | Java NIO **Selector**, SocketChannel, DatagramChannel | Portable; application API has no direct switch for EPOLLET |
+| **epoll native** | Linux, when compatible native library exists | Native **epoll**, Linux sockets and I/O ops | LT/ET behavior depends on Netty version and configuration |
+| **kqueue native** | Supported macOS/BSD, when compatible native library exists | Native **kqueue/kevent** | Own filter/flag mechanisms like **EV_CLEAR**; not 1:1 identical with EpollMode |
 
-Trong Java NIO, **Selector** cung cấp mức trừu tượng portable. JDK có thể dùng cơ chế kernel khác nhau theo nền tảng, nhưng ứng dụng dùng **NioEventLoopGroup** không tự quyết định thông qua **EpollChannelOption.EPOLL_MODE**.
+In Java NIO, **Selector** provides a portable abstraction. The JDK may use different kernel mechanisms per platform, yet apps using **NioEventLoopGroup** do not control this directly via **EpollChannelOption.EPOLL_MODE**.
 
-### 7.1. Netty 4.1.x: epoll native mặc định EDGE_TRIGGERED
+### 7.1. Netty 4.1.x: native epoll defaults to EDGE_TRIGGERED
 
-Trong API **Netty 4.1.x**:
+In the **Netty 4.1.x** API:
 
-- **EpollMode.EDGE_TRIGGERED** tương ứng dùng **EPOLLET**.
-- **EpollMode.LEVEL_TRIGGERED** tương ứng không dùng **EPOLLET**.
-- **EpollChannelConfig** mô tả mặc định là **EDGE_TRIGGERED**.
-- Tài liệu API khuyến nghị **LEVEL_TRIGGERED** nếu muốn sử dụng **AUTO_READ=false** hoặc giới hạn số message đọc mỗi lượt với hành vi chính xác theo các cơ chế được tài liệu nêu.
-- Mode của Channel phải được cấu hình **trước khi Channel được đăng ký**; không nên đổi mode tùy tiện sau khi server chạy.
+- **EpollMode.EDGE_TRIGGERED** corresponds to using **EPOLLET**.
+- **EpollMode.LEVEL_TRIGGERED** corresponds to not using **EPOLLET**.
+- **EpollChannelConfig** documents the default as **EDGE_TRIGGERED**.
+- API docs recommend **LEVEL_TRIGGERED** if you want to use **AUTO_READ=false** or limit messages read per turn with exact documented behavior.
+- Channel mode must be configured **before the Channel is registered**; do not arbitrarily change mode after the server is running.
 
-Điểm này đặc biệt quan trọng khi triển khai **backpressure inbound**: nếu dừng đọc khi buffer kernel còn dữ liệu, không được giả định bật đọc lại hoặc chờ thêm edge sẽ có hành vi giống LT trên mọi cấu hình. Netty có logic nội bộ xử lý readiness, nhưng yêu cầu về mode và cấu hình đọc vẫn phải theo đúng tài liệu phiên bản đang sử dụng.
+This is especially important when implementing **inbound backpressure**: if pausing reads while data remains in the kernel buffer, do not assume re-enabling reads or waiting for another edge behaves identically to LT across every configuration. Netty has internal logic to manage readiness, yet mode and read-config rules must follow the exact docs for the version in use.
 
-### 7.2. Netty 4.2.x: tài liệu hiện hành nêu epoll luôn LEVEL_TRIGGERED
+### 7.2. Netty 4.2.x: current docs state epoll is always LEVEL_TRIGGERED
 
-Ở nhánh **Netty 4.2.x**, tài liệu API **EpollChannelConfig** và **EpollChannelOption** ghi:
+In the **Netty 4.2.x** branch, Javadoc for **EpollChannelConfig** and **EpollChannelOption** states:
 
-- Mặc định **LEVEL_TRIGGERED**.
-- **EpollMode** và **EPOLL_MODE** đã deprecated; việc đặt tùy chọn này không thay đổi mode.
+- Default is **LEVEL_TRIGGERED**.
+- **EpollMode** and **EPOLL_MODE** are deprecated; setting this option no longer changes the mode.
 
-Vì vậy, không nên mang nguyên một đoạn hướng dẫn “đổi từ ET sang LT bằng EPOLL_MODE” của Netty 4.1 sang Netty 4.2 và tưởng nó vẫn tác động tới runtime. **Hãy kiểm tra version thực tế và Javadoc đúng nhánh** khi dùng native transport.
+Therefore, do not copy a Netty 4.1 guide saying "switch ET to LT with EPOLL_MODE" over to Netty 4.2 assuming it still affects runtime. **Check the actual version and Javadoc for the exact branch** when using native transport.
 
-### 7.3. kqueue và EV_CLEAR
+### 7.3. kqueue and EV_CLEAR
 
-**kqueue** trên các nền tảng BSD/macOS sử dụng bộ lọc sự kiện (**EVFILT_READ**, **EVFILT_WRITE**) cùng những cờ riêng. **EV_CLEAR** đặt lại trạng thái sự kiện sau khi ứng dụng lấy sự kiện ra, có tính chất gần với một số cách suy luận của ET; **EV_ONESHOT** chỉ trả một lần rồi gỡ đăng ký. Tuy nhiên, ngữ nghĩa cụ thể còn phụ thuộc filter và hệ điều hành.
+**kqueue** on BSD/macOS platforms uses event filters (**EVFILT_READ**, **EVFILT_WRITE**) with dedicated flags. **EV_CLEAR** resets event state after the application retrieves the event, sharing some reasoning traits with ET; **EV_ONESHOT** returns once and deregisters. However, exact semantics still depend on the filter and operating system.
 
-Netty **KQueueEventLoopGroup** quản lý phần này bên dưới **Channel**; API kqueue của Netty 4.1 không có cặp **EpollMode.EDGE_TRIGGERED/LEVEL_TRIGGERED** tương đương để ứng dụng bật/tắt như epoll. Không lấy quy tắc **EPOLLET** áp cứng cho **mọi** filter kqueue.
+Netty's **KQueueEventLoopGroup** manages this beneath **Channel**; Netty 4.1's kqueue API has no **EpollMode.EDGE_TRIGGERED/LEVEL_TRIGGERED** toggle equivalent for the app to flip like epoll. Do not force **EPOLLET** rules rigidly onto **every** kqueue filter.
 
-### 7.4. Native không tự động nhanh hơn trong mọi workload
+### 7.4. Native is not automatically faster on every workload
 
-Transport native có thể có lợi từ tích hợp sâu với hệ điều hành, các tùy chọn socket riêng và giảm một số overhead. Dù vậy, hiệu năng phụ thuộc message size, traffic pattern, số Channel đang hoạt động, codec, TLS, GC, allocator, tốc độ client và cấu hình kernel. **Không suy ra “ET luôn nhanh hơn LT” chỉ vì ET có thể giảm số lần notification lặp lại.**
+Native transport can benefit from tighter OS integration, dedicated socket options, and reduced overhead. Even so, performance depends on message size, traffic pattern, active Channel count, codecs, TLS, GC, allocators, client speed, and kernel tuning. **Do not conclude "ET is always faster than LT" simply because ET can reduce repeated notifications.**
 
-## 8. Ví dụ Netty 4.1: chọn level-triggered cho epoll TCP server
+## 8. Netty 4.1 Example: Selecting Level-Triggered for an Epoll TCP Server
 
-Ví dụ sau dành cho **Linux có Netty 4.1.x** và module native epoll cùng classifier đúng kiến trúc hệ thống. Nó chọn **LEVEL_TRIGGERED** rõ ràng cho cả listening Channel và child Channel, sau đó xử lý giao thức TCP có khung **4 byte chiều dài (big-endian) + payload**.
+The example below targets **Linux with Netty 4.1.x** and the native epoll module with matching architecture classifier. It explicitly chooses **LEVEL_TRIGGERED** for both the listening Channel and child Channels, then handles a TCP protocol framed with **4-byte big-endian length + payload**.
 
-Nhờ framing, **handler nhận trọn một frame** ngay cả khi TCP read của transport chỉ đưa vào một phần dữ liệu mỗi lượt. Đặt **write buffer watermark** giúp thấy tín hiệu điều tiết outbound, nhưng hệ thống triển khai thật vẫn cần giới hạn số lượng công việc/bộ nhớ ở tầng ứng dụng.
+Thanks to framing, **the handler receives one complete frame** even when transport TCP reads only deliver partial data per turn. Setting a **write buffer watermark** exposes outbound throttling signals, though real deployed systems still need application-level limits on work/memory.
 
 **EpollLevelEchoServer.java**
 
@@ -247,8 +247,8 @@ public final class EpollLevelEchoServer {
             extends SimpleChannelInboundHandler<ByteBuf> {
         @Override
         protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-            // Inbound handler mặc định auto-release msg sau callback.
-            // retain() giữ một tham chiếu cho lần ghi outbound.
+            // Inbound handler auto-releases msg after callback by default.
+            // retain() keeps a reference for the outbound write.
             ctx.writeAndFlush(msg.retain())
                .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
         }
@@ -264,7 +264,7 @@ public final class EpollLevelEchoServer {
     public static void main(String[] args) throws InterruptedException {
         if (!Epoll.isAvailable()) {
             throw new IllegalStateException(
-                "Không chạy được epoll native", Epoll.unavailabilityCause());
+                "Unable to run native epoll", Epoll.unavailabilityCause());
         }
 
         EventLoopGroup boss = new EpollEventLoopGroup(1);
@@ -273,10 +273,10 @@ public final class EpollLevelEchoServer {
             ServerBootstrap server = new ServerBootstrap()
                 .group(boss, workers)
                 .channel(EpollServerSocketChannel.class)
-                // Listening Channel: mode được đặt trước đăng ký.
+                // Listening Channel: mode is set before registration.
                 .option(EpollChannelOption.EPOLL_MODE,
                     EpollMode.LEVEL_TRIGGERED)
-                // Mỗi accepted Channel: cũng cấu hình trước đăng ký.
+                // Each accepted Channel: also configured before registration.
                 .childOption(EpollChannelOption.EPOLL_MODE,
                     EpollMode.LEVEL_TRIGGERED)
                 .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK,
@@ -298,7 +298,7 @@ public final class EpollLevelEchoServer {
                 new InetSocketAddress("127.0.0.1", 9000))
                 .sync()
                 .channel();
-            System.out.println("Epoll LT echo tại 127.0.0.1:9000");
+            System.out.println("Epoll LT echo at 127.0.0.1:9000");
             listening.closeFuture().sync();
         } finally {
             boss.shutdownGracefully().sync();
@@ -308,87 +308,87 @@ public final class EpollLevelEchoServer {
 }
 ~~~
 
-### Giải thích những điểm dễ nhầm
+### Explaining easily confused points
 
-1. **Epoll.isAvailable()** kiểm tra native transport có thể sử dụng ở runtime hiện tại. Muốn chạy, dependency phải bao gồm **netty-transport-native-epoll** đúng phiên bản và native classifier thích hợp; chỉ thêm Netty NIO core không đủ.
-2. **.option(...)** áp dụng cho listening Channel; **.childOption(...)** áp dụng cho socket Channel sau khi accept. Muốn kiểm soát mode cả hai nơi trong Netty 4.1, cần đặt ở hai cấp như ví dụ.
-3. **EpollMode.LEVEL_TRIGGERED** phải có trước lúc Channel đăng ký. Không nên đổi mode sau khi Channel đã active rồi kỳ vọng API cho phép.
-4. **LengthFieldBasedFrameDecoder** giải mã khung TCP theo trường độ dài; việc một frame bị chia qua nhiều read không làm handler nhận message thiếu. Ngưỡng **MAX_FRAME_BYTES** bao gồm 4 byte header.
-5. **SimpleChannelInboundHandler<ByteBuf>** mặc định tự release inbound message. Vì echo dùng lại cùng ByteBuf làm phản hồi, phải gọi **retain()** trước khi gửi và để outbound pipeline tiếp quản reference ấy.
-6. **bind(...).sync()** chỉ chạy trong **main thread**, không nằm trong handler trên EventLoop. Trong **channelRead0** không gọi **sync()/await()**, truy vấn DB đồng bộ hoặc sleep dài.
-7. **WriteBufferWaterMark** khiến **Channel.isWritable()** có thể chuyển sang false/true theo mức byte chờ ghi, nhưng không tự giới hạn mọi queue ở tầng business. Đây là tín hiệu để ứng dụng điều tiết nguồn phát.
+1. **`Epoll.isAvailable()`** verifies whether native transport can be used in the current runtime. To run, dependencies must include **`netty-transport-native-epoll`** with the right version and native classifier; adding only Netty NIO core is insufficient.
+2. **`.option(...)`** applies to the listening Channel; **`.childOption(...)`** applies to socket Channels after accept. To control mode at both levels in Netty 4.1, set it at both levels as shown.
+3. **`EpollMode.LEVEL_TRIGGERED`** must be set before Channel registration. Do not change mode after a Channel becomes active expecting the API to permit it.
+4. **`LengthFieldBasedFrameDecoder`** decodes TCP frames via a length field; a frame split across multiple reads does not cause the handler to receive an incomplete message. **`MAX_FRAME_BYTES`** includes the 4-byte header.
+5. **`SimpleChannelInboundHandler<ByteBuf>`** auto-releases inbound messages by default. Because echo reuses the same ByteBuf as the reply, **`retain()`** must be called before sending so the outbound pipeline takes over that reference.
+6. **`bind(...).sync()`** runs only on the **main thread**, not inside EventLoop handlers. Inside **`channelRead0`**, never call **`sync()/await()`**, synchronous DB queries, or long sleeps.
+7. **`WriteBufferWaterMark`** causes **`Channel.isWritable()`** to transition between false/true based on pending write bytes, yet does not cap business-layer queues by itself. It is a signal for the application to throttle producers.
 
-**Đây là ví dụ riêng cho Netty 4.1.x.** Nếu chạy Netty 4.2.x, hãy bỏ cách chọn mode qua **EPOLL_MODE** và dùng API của phiên bản đó; theo Javadoc 4.2, epoll vận hành LT. Nếu chạy Windows hoặc hệ điều hành không có epoll, dùng **NioEventLoopGroup + NioServerSocketChannel** hoặc transport native tương ứng nếu được hỗ trợ.
+**This example is specific to Netty 4.1.x.** On Netty 4.2.x, remove mode selection via **`EPOLL_MODE`** and use that version's API; per 4.2 Javadoc, epoll operates in LT mode. On Windows or OSes without epoll, use **`NioEventLoopGroup + NioServerSocketChannel`** or a matching supported native transport.
 
-## 9. AUTO_READ, giới hạn số lần đọc và backpressure
+## 9. AUTO_READ, Read Limits, and Backpressure
 
-### 9.1. AUTO_READ điều khiển việc Netty chủ động tiếp tục đọc
+### 9.1. AUTO_READ controls whether Netty proactively keeps reading
 
-Trong Netty, **ChannelConfig.isAutoRead()** thường mặc định là **true**: framework chủ động lên lịch đọc dữ liệu từ Channel. Khi đặt **AUTO_READ=false**, ứng dụng có thể điều khiển bằng **ctx.read()** hoặc **channel.read()** ở những thời điểm thích hợp.
+In Netty, **`ChannelConfig.isAutoRead()`** defaults to **`true`**: the framework proactively schedules reads from the Channel. When **`AUTO_READ=false`**, the app can manually trigger reads with **`ctx.read()`** or **`channel.read()`** at appropriate moments.
 
 ~~~java
-// Mã minh họa trong một handler; dùng trên EventLoop của Channel.
+// Illustrative snippet inside a handler; executed on the Channel's EventLoop.
 ctx.channel().config().setAutoRead(false);
-// ... chờ năng lực xử lý của ứng dụng hồi phục ...
+// ... wait for application processing capacity to recover ...
 ctx.channel().config().setAutoRead(true);
 ~~~
 
-Ở Netty 4.1 native epoll, Javadoc khuyến nghị **LEVEL_TRIGGERED** nếu muốn **AUTO_READ=false** hoặc giới hạn số message đọc mỗi lượt có hành vi chính xác như mô tả. Vì thế, nếu bạn muốn điều tiết đọc có chủ đích, hãy thống nhất **mode, phiên bản và policy đọc**, thay vì chỉ tắt AUTO_READ rồi giả định luôn có một edge mới để tiếp tục.
+In Netty 4.1 native epoll, Javadoc recommends **`LEVEL_TRIGGERED`** if you want **`AUTO_READ=false`** or per-turn read message limits to behave strictly as documented. Thus, if you want deliberate read throttling, align **mode, version, and read policy**, rather than just toggling AUTO_READ off and assuming another edge will always arrive later.
 
-Khi chuyển từ true sang false, các byte **đã vào socket buffer** không biến mất; chúng vẫn có thể chờ ở kernel. Nhưng nếu ứng dụng chặn quá lâu, kernel receive buffer có thể đầy; TCP có cơ chế điều khiển luồng, còn UDP có thể **drop datagram** khi hàng đợi nhận quá tải. **AUTO_READ không phải công tắc điều khiển nghẽn ở đầu nhận của mọi giao thức.**
+When switching from true to false, bytes **already in the socket buffer** do not vanish; they can remain waiting in the kernel. However, if the app stalls reading too long, the kernel receive buffer can fill up; TCP applies flow control, whereas UDP may **drop datagrams** when the receive queue overflows. **`AUTO_READ` is not an end-to-end receive congestion switch for every protocol.**
 
-### 9.2. Không chặn EventLoop để đợi buffer
+### 9.2. Never block the EventLoop waiting for buffers
 
-Đây là anti-pattern:
+This is an anti-pattern:
 
 ~~~java
-// SAI: không bao giờ quay vòng kiểu này trong ChannelHandler.
+// WRONG: never busy-spin like this inside a ChannelHandler.
 while (!ctx.channel().isWritable()) {
-    // Chờ bận, chiếm EventLoop và chặn các Channel khác.
+    // Busy-wait consumes the EventLoop and starves other Channels.
 }
 ~~~
 
-Thay vào đó, quan sát **channelWritabilityChanged(...)**, dừng/giảm nguồn phát, giới hạn số byte/message đang pending, rồi **chủ động khởi động lại** khi có khả năng gửi tiếp. Không tạo queue vô hạn hoặc giữ vô hạn **ChannelFuture/ByteBuf** để “đợi vận chuyển rảnh”.
+Instead, observe **`channelWritabilityChanged(...)`**, pause/throttle producers, bound pending bytes/messages, and **actively resume** when writable again. Never create unbounded queues or retain infinite **`ChannelFuture`/`ByteBuf`** objects to "wait until transport is free."
 
-### 9.3. Phân biệt readiness của kernel với isWritable của Netty
+### 9.3. Distinguishing kernel readiness from Netty's isWritable
 
-| Tín hiệu | Phát sinh tại đâu? | Không nên kết luận điều gì? |
+| Signal | Originating at | What NOT to conclude |
 | --- | --- | --- |
-| **EPOLLIN / EVFILT_READ** | Kernel thông báo khả năng đọc | Đã nhận một frame ứng dụng trọn vẹn |
-| **EPOLLOUT / EVFILT_WRITE** | Kernel thông báo khả năng ghi | Peer đã nhận và xử lý dữ liệu |
-| **Channel.isWritable()** | Netty dựa trên điều kiện writability/hàng đợi outbound | Socket chắc chắn gửi hết payload ngay lập tức |
-| **ChannelFuture success** | Netty hoàn tất một thao tác I/O | Có ACK nghiệp vụ từ phía nhận |
-| **AUTO_READ=false** | Cấu hình điều tiết đọc của Channel | Dữ liệu đã được loại bỏ hoặc upstream đã dừng gửi |
+| **EPOLLIN / EVFILT_READ** | Kernel notifies read capability | A complete application frame arrived |
+| **EPOLLOUT / EVFILT_WRITE** | Kernel notifies write capability | Peer received and processed data |
+| **Channel.isWritable()** | Netty based on writability/outbound queue condition | Socket will definitely flush entire payload immediately |
+| **ChannelFuture success** | Netty completed an I/O operation | Business ACK received from peer |
+| **AUTO_READ=false** | Channel read-throttling config | Data was discarded or upstream stopped sending |
 
-Một ứng dụng cần backpressure phải điều tiết **từ nguồn tạo message tới đường gửi**. Việc bật/tắt OP_WRITE hoặc chọn LT/ET chỉ giải quyết một khía cạnh của I/O loop; nó không thay thế giới hạn queue, timeout, drop/reject policy và đo tải.
+An application needing backpressure must throttle **from the message producer down to the send path**. Toggling OP_WRITE or picking LT/ET addresses only one aspect of the I/O loop; it does not replace bounded queues, timeouts, drop/reject policies, and load measurement.
 
-## 10. UDP, TLS và ByteBuf có phụ thuộc LT/ET không?
+## 10. Do UDP, TLS, and ByteBuf Depend on LT/ET?
 
-### UDP: một receive tương ứng với một datagram, nhưng có thể còn nhiều datagram chờ
+### UDP: one receive equals one datagram, yet multiple datagrams may be waiting
 
-Đối với **NioDatagramChannel**, **EpollDatagramChannel** hoặc **KQueueDatagramChannel**, tầng Netty giao dữ liệu đã nhận cho pipeline dưới dạng **DatagramPacket**. Một UDP datagram được nhận có ranh giới riêng; hai datagram độc lập không phải được tự động ghép thành một message ứng dụng.
+For **`NioDatagramChannel`**, **`EpollDatagramChannel`**, or **`KQueueDatagramChannel`**, Netty delivers received data to the pipeline as **`DatagramPacket`**. One received UDP datagram has its own boundary; two independent datagrams are not automatically merged into one application message.
 
-Trong native ET, nếu hàng đợi có **nhiều datagram**, read loop cần tiếp tục xử lý đến khi không còn datagram sẵn có hoặc ghi nhớ việc còn chờ. Không thể nói “đã đọc một datagram nên đã drain xong socket”. Với UDP, cũng cần lưu ý **zero-length datagram**, cắt ngắn khi buffer không đủ, mất gói và tốc độ sender cao.
+In native ET, if the queue holds **multiple datagrams**, the read loop must continue processing until no datagrams remain or remember pending work. You cannot assume "I read one datagram so the socket is drained." With UDP, also consider **zero-length datagrams**, truncation when buffers are too small, packet loss, and high sender rates.
 
-### TLS: muốn giải mã hoàn chỉnh phải nhận đủ ciphertext
+### TLS: full decryption requires receiving enough ciphertext
 
-**SslHandler** trong pipeline xử lý mã hóa/giải mã TLS và handshake. Dưới tầng TLS vẫn là TCP byte stream; ET/LT là cơ chế thông báo readiness của socket, **không phải cơ chế xác định ranh giới TLS record**.
+**`SslHandler`** in the pipeline handles TLS encryption/decryption and handshakes. Underneath TLS is still a TCP byte stream; ET/LT is a socket readiness notification mechanism, **not a TLS record boundary mechanism**.
 
-Nếu transport đọc thiếu dữ liệu rồi không tiếp tục, **SslHandler** có thể chưa nhận đủ bytes để giải mã hoặc hoàn thành handshake. Tuy nhiên, trong ứng dụng Netty bình thường, framework quản lý vòng đọc; handler nghiệp vụ không nên trực tiếp thao tác epoll để “đẩy TLS chạy tiếp”.
+If transport stops reading early without continuing, **`SslHandler`** might not receive enough bytes to decrypt or finish a handshake. In normal Netty applications, however, the framework manages the read loop; business handlers should not directly poke epoll to "push TLS forward."
 
-### ByteBuf: reference counting không thay đổi theo LT/ET
+### ByteBuf: reference counting does not change with LT/ET
 
-**ByteBuf** của Netty có thể dùng heap/direct memory và có **reference counting**. Chọn ET hay LT **không thay đổi** quy tắc ownership: handler inbound có thể tự release message; khi giữ hoặc chuyển message sang tác vụ khác, phải **retain/copy** phù hợp; khi hết sở hữu thì **release** đúng một lần cho mỗi tham chiếu.
+Netty's **`ByteBuf`** may use heap/direct memory and uses **reference counting**. Picking ET or LT **does not alter** ownership rules: inbound handlers may auto-release messages; when retaining or passing messages to another task, use **`retain`/`copy`** properly; when finished with ownership, **`release`** exactly once per reference.
 
-Những lỗi như **Double release**, **IllegalReferenceCountException** hoặc **direct memory leak** là lỗi quản lý buffer, không được chữa bằng cách đổi trigger mode. Giới hạn bộ nhớ và tình trạng quá tải cần xử lý độc lập.
+Errors such as **Double release**, **`IllegalReferenceCountException`**, or **direct memory leaks** are buffer-management bugs and cannot be cured by switching trigger modes. Memory limits and overload conditions must be handled independently.
 
-## 11. Kiểm thử: EmbeddedChannel kiểm thử pipeline, socket thật kiểm thử readiness
+## 11. Testing: EmbeddedChannel Tests Pipeline, Real Sockets Test Readiness
 
-**EmbeddedChannel** rất hữu ích để kiểm thử **decoder/encoder/handler** mà không cần hệ điều hành mở socket. Nhưng nó **không sử dụng epoll_wait/kevent** để nhận dữ liệu nên **không kiểm chứng trực tiếp LT hay ET**. Vì vậy cần phân biệt hai cấp kiểm thử.
+**`EmbeddedChannel`** is great for testing **decoders/encoders/handlers** without opening OS sockets. However, it **does not use epoll_wait/kevent** to receive data and thus **does not directly verify LT or ET**. Therefore, distinguish two testing levels.
 
-### 11.1. Unit test framing bằng EmbeddedChannel
+### 11.1. Unit testing framing with EmbeddedChannel
 
-Test JUnit 5 dưới đây đặt cùng package với **EpollLevelEchoServer** để truy cập **EchoHandler**. Nó kiểm tra một TCP frame bị chia thành nhiều lần chuyển byte vào pipeline vẫn được phản hồi đúng:
+The JUnit 5 test below sits in the same package as **`EpollLevelEchoServer`** to access **`EchoHandler`**. It verifies that a TCP frame split across multiple inbound byte writes still produces the exact expected reply:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -412,10 +412,10 @@ class EpollLevelEchoServerTest {
 
         ByteBuf reply = null;
         try {
-            // Frame khai báo payload 5 byte: HELLO.
+            // Frame declares a 5-byte payload: HELLO.
             ch.writeInbound(Unpooled.wrappedBuffer(
                 new byte[] {0, 0, 0, 5, 'H'}));
-            assertNull(ch.readOutbound()); // Chưa đủ frame.
+            assertNull(ch.readOutbound()); // Incomplete frame.
 
             ch.writeInbound(Unpooled.copiedBuffer(
                 "ELLO", StandardCharsets.UTF_8));
@@ -428,7 +428,7 @@ class EpollLevelEchoServerTest {
             assertNull(ch.readOutbound());
         } finally {
             if (reply != null) {
-                reply.release(); // Test sở hữu outbound buffer.
+                reply.release(); // Test owns the outbound buffer.
             }
             ch.finishAndReleaseAll();
         }
@@ -436,96 +436,96 @@ class EpollLevelEchoServerTest {
 }
 ~~~
 
-Test này chứng minh **framing và ByteBuf ownership**, không chứng minh một socket native đang dùng LT/ET. Cần thêm test cho frame quá dài, nhiều frame trong một lần read và lỗi decoder.
+This test proves **framing and ByteBuf ownership**, not whether a native socket is using LT/ET. Add tests for oversized frames, multiple frames in one read, and decoder errors.
 
-### 11.2. Integration test trên Linux native epoll
+### 11.2. Integration testing on Linux native epoll
 
-Để kiểm tra vấn đề readiness thực tế, chạy TCP server trên **Linux**, chọn đúng phiên bản Netty và native library, rồi dùng client socket thật. Một ma trận kiểm thử có thể gồm:
+To verify real readiness behavior, run the TCP server on **Linux** with the matching Netty version and native library, using real client sockets. A test matrix can include:
 
-| Ca kiểm thử | Thao tác | Điều cần quan sát |
+| Test case | Action | What to observe |
 | --- | --- | --- |
-| Burst nhiều frame | Gửi nhiều frame nhỏ liên tiếp, có thể gộp trong một lần send | Không mất frame, mỗi frame có phản hồi đúng |
-| Một frame bị chia nhỏ | Gửi header và payload qua nhiều lần send | Decoder chỉ phát message khi đủ byte |
-| Dừng đọc rồi khôi phục | Với bản test có AUTO_READ=false, cấp lại quyền đọc sau một khoảng | Không bỏ sót dữ liệu đã tồn tại trong socket buffer |
-| Client đọc chậm | Client ngừng đọc response một thời gian | Queue, isWritable, memory và latency không tăng vô hạn |
-| Chuyển LT/ET ở Netty 4.1 | Hai cấu hình riêng ngay lúc khởi tạo Channel | Hành vi phù hợp policy đọc; không tự coi ET là mặc định mọi phiên bản |
-| TLS handshake | Lặp lại với SslHandler và client TLS | Handshake thành công, timeout được xử lý rõ |
-| Đa kết nối | Tăng dần số Channel đang hoạt động và traffic rate | P95/p99 latency, CPU, GC, lỗi và fairness |
+| Burst of many frames | Send many small frames consecutively, possibly coalesced in one send | No lost frames, each frame gets proper reply |
+| Split single frame | Send header and payload across multiple sends | Decoder emits message only when enough bytes arrive |
+| Pause and resume reading | With a test using AUTO_READ=false, re-enable reading after a delay | No data left stranded forever in socket buffer |
+| Slow-reading client | Client stops reading responses for a while | Queues, isWritable, memory, and latency do not grow unbounded |
+| Switch LT/ET in Netty 4.1 | Two separate configs at Channel initialization | Behavior matches read policy; do not assume ET is default across all versions |
+| TLS handshake | Repeat with SslHandler and TLS client | Handshake succeeds, timeouts handled cleanly |
+| Multi-connection | Gradually increase active Channels and traffic rate | P95/p99 latency, CPU, GC, errors, and fairness |
 
-Không có phép đo nào cho phép tuyên bố “LT/ET nhanh hơn” một cách tuyệt đối. Cần **cùng workload**, **cùng JVM/config/codec/TLS**, môi trường kernel tương đương, warmup và số liệu **throughput, p95/p99 latency, CPU, GC, memory, retransmit/drop**. Với ET, cần đặc biệt theo dõi tình huống **kẹt đọc dù socket còn dữ liệu**.
+No measurement permits declaring "LT/ET is faster" unconditionally. You need **the same workload**, **the same JVM/config/codecs/TLS**, equivalent kernel environment, warmup, and metrics for **throughput, p95/p99 latency, CPU, GC, memory, retransmits/drops**. With ET, watch especially for **read stalls despite data still in the socket**.
 
-### 11.3. Giới hạn của phép đo qua metric ứng dụng
+### 11.3. Limits of measuring via application metrics
 
-Số lần callback **channelRead(...)** không bằng số lần kernel báo **EPOLLIN** hoặc **kevent**. Netty có thể đọc nhiều lần, gộp/sắp lịch xử lý và decoder có thể phát nhiều message từ một ByteBuf. Muốn khảo sát chính xác sự kiện kernel cần công cụ đo tại transport/kernel phù hợp và hiểu ảnh hưởng của chính công cụ quan sát đến hiệu năng.
+The count of **`channelRead(...)`** callbacks does not equal the count of kernel **`EPOLLIN`** or **`kevent`** notifications. Netty can perform multiple reads, coalesce/schedule processing, and decoders can emit multiple messages from one ByteBuf. Examining exact kernel events requires transport/kernel instrumentation tools and accounting for the observer effect on performance.
 
-## 12. Những hiểu lầm thường gặp
+## 12. Common Misconceptions
 
-**“ET nghĩa là kernel sẽ chỉ báo đúng một sự kiện cho mỗi kết nối.”** Sai. Có thể có nhiều edge/event khác nhau; điều quan trọng là **không được trông chờ có thêm notification cho dữ liệu đã tồn tại nhưng chưa drain**.
+**"ET means the kernel will only emit strictly one event per connection."** False. Multiple edges/events can occur; the key rule is **never expect another notification for existing un-drained data**.
 
-**“LT đảm bảo ứng dụng không bao giờ mất dữ liệu.”** Sai. LT chỉ mô tả readiness notification; ứng dụng vẫn có thể sai framing, đầy buffer, bị timeout, mất UDP datagram hoặc đóng Channel sai.
+**"LT guarantees the application never loses data."** False. LT only describes readiness notifications; apps can still have framing bugs, buffer overflows, timeouts, lost UDP datagrams, or premature Channel closes.
 
-**“EAGAIN là kết nối bị lỗi.”** Sai. Trong thao tác non-blocking, nó thường báo hiện chưa thể đọc/ghi thêm, để EventLoop thử lại vào thời điểm hợp lý.
+**"EAGAIN means the connection failed."** False. In non-blocking operations, it normally indicates no more reading/writing is possible right now, so the EventLoop retries at an appropriate time.
 
-**“Đọc đến EAGAIN nghĩa là xử lý hết mọi message trong handler nghiệp vụ.”** Sai. Kernel read loop và application-level decoding/processing là hai tầng khác nhau. Tải nghiệp vụ phải được giới hạn để tránh chặn EventLoop.
+**"Draining to EAGAIN means processing every message in the business handler."** False. The kernel read loop and application-level decoding/processing are two separate layers. Business workload must be bounded to avoid stalling the EventLoop.
 
-**“Dùng epoll nghĩa là mặc định ET ở mọi phiên bản Netty.”** Sai. **Netty 4.1.x** mô tả default EDGE_TRIGGERED; **Netty 4.2.x** mô tả epoll LEVEL_TRIGGERED và tùy chọn EPOLL_MODE không còn tác dụng.
+**"Using epoll means ET is default in all Netty versions."** False. **Netty 4.1.x** documents default EDGE_TRIGGERED; **Netty 4.2.x** documents epoll LEVEL_TRIGGERED and EPOLL_MODE no longer has any effect.
 
-**“kqueue chỉ là epoll đổi tên.”** Sai. kqueue có filter và flag riêng, chẳng hạn **EV_CLEAR**; Netty quản lý khác biệt native ở tầng transport.
+**"kqueue is just renamed epoll."** False. kqueue has its own filters and flags, such as **EV_CLEAR**; Netty manages native differences at the transport layer.
 
-**“Bật AUTO_READ=false là backpressure toàn diện.”** Sai. Cần xác định khi nào bật lại, giới hạn queue và bộ nhớ, và hiểu khác biệt TCP/UDP.
+**"Setting AUTO_READ=false is complete backpressure."** False. You must decide when to re-enable it, bound queues and memory, and understand TCP vs. UDP differences.
 
-**“writeAndFlush thành công nghĩa là peer đã xử lý thông điệp.”** Sai. Future phản ánh thao tác ghi cục bộ theo ngữ nghĩa Netty; ACK nghiệp vụ phải được định nghĩa riêng.
+**"writeAndFlush succeeding means the peer processed the message."** False. The future reflects local write execution per Netty semantics; business ACKs must be defined separately.
 
-**“ET luôn có throughput cao hơn LT.”** Sai. Workload, công bằng lịch xử lý, allocator, TLS, kernel, JVM và mức quá tải quyết định kết quả thực tế.
+**"ET always achieves higher throughput than LT."** False. Workload, scheduling fairness, allocators, TLS, kernel, JVM, and overload levels determine actual results.
 
-## 13. Bài tập và câu hỏi tự đánh giá
+## 13. Exercises and Self-Assessment Questions
 
-### Bài tập A — Giải thích hiện tượng kẹt đọc
+### Exercise A — Explain the stalled-read phenomenon
 
-Một server EPOLLET nhận 10 KiB, đọc đúng 4 KiB rồi gọi **epoll_wait**. Không có dữ liệu mới đến. Hãy:
+An EPOLLET server receives 10 KiB, reads exactly 4 KiB, and calls **epoll_wait**. No new data arrives.
 
-1. Nêu trạng thái 6 KiB còn lại.
-2. Giải thích vì sao server có thể tiếp tục ngủ dù socket còn dữ liệu.
-3. Sửa thuật toán bằng cách đọc đến EAGAIN hoặc ghi nhớ công việc còn lại và tự lên lịch.
-4. Giải thích vì sao cách sửa phải cân nhắc fairness khi một client luôn gửi nhanh.
+1. State the status of the remaining 6 KiB.
+2. Explain why the server may stay asleep despite data still in the socket.
+3. Fix the algorithm by reading until EAGAIN or recording remaining work and self-scheduling.
+4. Explain why the fix must consider fairness when one client sends continuously fast.
 
-### Bài tập B — Cấu hình Netty 4.1
+### Exercise B — Configure Netty 4.1
 
-Tạo server **EpollServerSocketChannel** có một boss EventLoop, nhiều worker EventLoop và dùng **EpollMode.LEVEL_TRIGGERED**. Giải thích nơi dùng **option** và **childOption**. Thay **AUTO_READ** bằng điều khiển thủ công trong một thí nghiệm có giới hạn; xác minh kênh được đọc lại đúng và không giữ dữ liệu mãi trong socket buffer.
+Create an **EpollServerSocketChannel** server with one boss EventLoop, multiple worker EventLoops, and **EpollMode.LEVEL_TRIGGERED**. Explain where **option** and **childOption** are used. Replace **AUTO_READ** with manual control in a bounded experiment; verify the channel continues reading properly and does not strand data in the socket buffer.
 
-### Bài tập C — Phân biệt khác biệt phiên bản
+### Exercise C — Distinguish version differences
 
-Đọc tài liệu API epoll của **Netty 4.1** và **4.2**. Lập bảng nhỏ cho **mặc định**, **EpollMode**, **EPOLL_MODE** và **quy định về thay đổi mode sau đăng ký**. Trình bày vì sao không nên sao chép nguyên cấu hình tối ưu hóa từ một nhánh Netty sang nhánh khác.
+Read the epoll API docs for **Netty 4.1** and **4.2**. Build a small table comparing **default**, **EpollMode**, **EPOLL_MODE**, and **rules on changing mode after registration**. Explain why optimization configs should not be blindly copied from one Netty branch to another.
 
-### Bài tập D — TCP vs UDP
+### Exercise D — TCP vs. UDP
 
-Với TCP, giải thích vì sao một lần read có thể chỉ là một phần frame. Với UDP, giải thích vì sao mỗi datagram là một ranh giới độc lập, nhưng ở ET có thể còn **nhiều datagram đang chờ** trong socket. Nêu hệ quả nếu UDP receiver dừng sau một datagram mà không có cơ chế xử lý tiếp.
+For TCP, explain why one read may be only part of a frame. For UDP, explain why each datagram has an independent boundary, yet in ET there may be **multiple datagrams waiting** in the socket. State the consequence if a UDP receiver stops after one datagram without continuing.
 
-### Bài tập E — Bảo vệ EventLoop dưới tải
+### Exercise E — Protecting the EventLoop under load
 
-Thiết kế một sơ đồ có **Channel.isWritable**, queue giới hạn, **channelWritabilityChanged** và **ByteBuf.release/retain**. Cho tình huống client đọc rất chậm; nêu cách giảm nguồn phát và khi nào được đọc lại. Giải thích vì sao không nên dùng **Thread.sleep**, **sync/await** hoặc busy-spin trong handler.
+Design a diagram featuring **Channel.isWritable**, bounded queues, **channelWritabilityChanged**, and **ByteBuf.release/retain**. Given a very slow-reading client, explain how to throttle producers and when reads can resume. Explain why **Thread.sleep**, **sync/await**, or busy-spinning must not be used in handlers.
 
-### Câu hỏi ngắn
+### Short Questions
 
-1. **Readiness** khác **ChannelFuture completion** ở điểm nào?
-2. LT có thể báo lại khi byte cũ vẫn còn trong receive buffer không?
-3. Với ET, khi nào một non-blocking read loop nên ngừng đọc?
-4. **EAGAIN/EWOULDBLOCK** có phải luôn là lỗi gây đóng kết nối không?
-5. Vì sao chỉ đọc một kết nối mới trong một lần accept-ready có thể gây vấn đề với ET?
-6. Nếu server luôn đọc đến EAGAIN, rủi ro fairness nào có thể xuất hiện?
-7. Cấu hình **EPOLL_MODE** của Netty 4.1 khác 4.2 ra sao?
-8. Vì sao **EmbeddedChannel** không thể chứng minh sự khác biệt LT/ET ở kernel?
-9. **AUTO_READ**, **WriteBufferWaterMark** và **ChannelFuture** phục vụ ba trách nhiệm khác nhau thế nào?
-10. Tại sao thay đổi LT/ET không thể sửa lỗi reference counting của ByteBuf?
+1. How does **readiness** differ from **ChannelFuture completion**?
+2. Can LT notify again when old bytes still sit in the receive buffer?
+3. Under ET, when should a non-blocking read loop stop reading?
+4. Is **EAGAIN/EWOULDBLOCK** always a fatal error that closes the connection?
+5. Why can accepting only one new connection per accept-ready event cause issues under ET?
+6. If a server always drains to EAGAIN, what fairness risk can arise?
+7. How does Netty 4.1's **EPOLL_MODE** config differ from 4.2?
+8. Why can **EmbeddedChannel** not prove kernel-level LT/ET differences?
+9. How do **AUTO_READ**, **WriteBufferWaterMark**, and **ChannelFuture** serve three different responsibilities?
+10. Why can switching LT/ET not fix ByteBuf reference-counting bugs?
 
-**Tiêu chí hoàn thành:** Người học mô tả chính xác **LT báo theo điều kiện còn tồn tại**, **ET không bảo đảm báo lại dữ liệu chưa drain**, biết yêu cầu đọc/ghi không chặn tới trạng thái tạm hết khả năng I/O hoặc có cơ chế lên lịch tiếp, và chỉ áp dụng cấu hình **epoll native** đúng **phiên bản Netty**, đồng thời giữ đúng nguyên tắc backpressure và giới hạn công việc EventLoop.
+**Completion criterion:** The learner accurately explains that **LT notifies based on persisting state** while **ET does not guarantee re-notification for un-drained data**, understands the requirement for non-blocking reads/writes to proceed until temporarily unable or self-schedule continuation, and applies **native epoll** configuration strictly matching the **Netty version**, while upholding backpressure and EventLoop work-limit principles.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- **Linux man-pages — epoll(7):** https://man7.org/linux/man-pages/man7/epoll.7.html — mô tả LT/ET, EPOLLET, nonblocking và EAGAIN.
-- **Netty 4.1 — EpollChannelConfig:** https://netty.io/4.1/api/io/netty/channel/epoll/EpollChannelConfig.html — default EDGE_TRIGGERED, khuyến nghị LEVEL_TRIGGERED với AUTO_READ=false và quy định đặt mode trước đăng ký.
-- **Netty 4.1 — EpollMode:** https://netty.io/4.1/api/io/netty/channel/epoll/EpollMode.html — hai giá trị EDGE_TRIGGERED và LEVEL_TRIGGERED.
-- **Netty 4.2 — EpollChannelConfig:** https://netty.io/4.2/api/io/netty/channel/epoll/EpollChannelConfig.html — epoll dùng LEVEL_TRIGGERED, tùy chọn thay mode deprecated/no-op.
-- **Netty — Native transports:** https://netty.io/wiki/native-transports.html — cách chọn epoll/kqueue và dependency native theo nền tảng.
-- **Netty 4.1 — KQueueChannelConfig:** https://netty.io/4.1/api/io/netty/channel/kqueue/KQueueChannelConfig.html — cấu hình native kqueue được Netty cung cấp.
-- **FreeBSD — kqueue(2):** https://man.freebsd.org/cgi/man.cgi?query=kqueue&sektion=2 — tham khảo bộ lọc và các cờ như EV_CLEAR, EV_ONESHOT.
+- **Linux man-pages — epoll(7):** https://man7.org/linux/man-pages/man7/epoll.7.html — describes LT/ET, EPOLLET, nonblocking, and EAGAIN.
+- **Netty 4.1 — EpollChannelConfig:** https://netty.io/4.1/api/io/netty/channel/epoll/EpollChannelConfig.html — default EDGE_TRIGGERED, recommends LEVEL_TRIGGERED with AUTO_READ=false, and rule to set mode before registration.
+- **Netty 4.1 — EpollMode:** https://netty.io/4.1/api/io/netty/channel/epoll/EpollMode.html — EDGE_TRIGGERED and LEVEL_TRIGGERED values.
+- **Netty 4.2 — EpollChannelConfig:** https://netty.io/4.2/api/io/netty/channel/epoll/EpollChannelConfig.html — epoll uses LEVEL_TRIGGERED, mode-changing option deprecated/no-op.
+- **Netty — Native transports:** https://netty.io/wiki/native-transports.html — choosing epoll/kqueue and native dependencies per platform.
+- **Netty 4.1 — KQueueChannelConfig:** https://netty.io/4.1/api/io/netty/channel/kqueue/KQueueChannelConfig.html — native kqueue configuration provided by Netty.
+- **FreeBSD — kqueue(2):** https://man.freebsd.org/cgi/man.cgi?query=kqueue&sektion=2 — reference for filters and flags such as EV_CLEAR, EV_ONESHOT.

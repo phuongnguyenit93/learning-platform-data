@@ -1,86 +1,86 @@
-# Admin endpoint bị public ngoài ý muốn
+# Unintentionally public admin endpoints
 
-Trong chương **Security misconfiguration** của module `SECURITY_API_SECURITY`, admin endpoint là bất kỳ API hoặc giao diện nào có thể thay đổi cấu hình, quản lý tài khoản, xem dữ liệu vận hành nhạy cảm, chạy tác vụ quản trị hoặc điều khiển trạng thái hệ thống. Endpoint quản trị bị public ngoài ý muốn khi nó có thể được truy cập từ mạng hoặc danh tính không nằm trong phạm vi dự kiến. Nguyên nhân thường không nằm ở một dòng code duy nhất mà xuất phát từ cấu hình gateway, reverse proxy, port management, route mapping, security filter chain, môi trường triển khai hoặc thay đổi hạ tầng.
+In the **Security misconfiguration** chapter of the `SECURITY_API_SECURITY` module, an admin endpoint is any API or interface capable of changing configurations, managing accounts, viewing sensitive operational data, running administrative jobs, or controlling system state. An administrative endpoint becomes unintentionally public when it can be reached from a network or identity outside its intended scope. The root cause rarely lies in a single line of code; it typically stems from gateway settings, reverse proxies, management ports, route mappings, security filter chains, deployment environments, or infrastructure changes.
 
-Một endpoint có tên `/admin` không tự nhiên an toàn vì khó đoán; một endpoint không có chữ `admin` vẫn có thể thực hiện hành động quản trị. Cần xác định toàn bộ bề mặt quản trị, quyết định rõ ai được truy cập từ đâu, áp dụng xác thực và phân quyền ở server, rồi kiểm tra từ góc nhìn mạng thực tế. Không coi việc ẩn link trên giao diện, đổi URL hoặc chỉ chặn ở frontend là biện pháp bảo vệ.
+An endpoint named `/admin` is not naturally safe simply because it seems hard to guess; an endpoint without `admin` in its name can still perform administrative actions. You must identify the entire administrative surface, explicitly decide who may access it from where, enforce server-side authentication and authorization, and verify from realistic network vantage points. Never treat hiding links in the UI, renaming URLs, or blocking only in the frontend as security controls.
 
-## 1. Vì sao admin endpoint bị public là rủi ro cao?
+## 1. Why are public admin endpoints high risk?
 
-Endpoint quản trị thường có quyền rộng hơn API nghiệp vụ thông thường. Nếu bị lộ, attacker có thể thay đổi cấu hình, tạo hoặc nâng quyền tài khoản, xem secret, đọc log chứa dữ liệu nhạy cảm, chạy lệnh vận hành, trigger export, dừng dịch vụ hoặc thay đổi trạng thái hệ thống.
+Administrative endpoints typically hold broader privileges than regular business APIs. If exposed, attackers can alter configurations, create or escalate accounts, view secrets, read logs containing sensitive data, execute operational commands, trigger exports, shut down services, or modify system state.
 
-Ví dụ các chức năng thường cần bảo vệ chặt:
+Examples of functions that normally require strict protection:
 
-| Nhóm chức năng | Ví dụ endpoint | Tác động nếu truy cập trái phép |
+| Function group | Endpoint example | Impact of unauthorized access |
 |---|---|---|
-| Quản lý danh tính | `POST /internal/users/{id}/roles` | Nâng quyền, tạo tài khoản quản trị |
-| Cấu hình hệ thống | `PATCH /ops/configuration` | Thay đổi behavior hoặc vô hiệu hóa kiểm soát |
-| Quản lý secret | `GET /ops/secrets` | Lộ credential và token dịch vụ |
-| Vận hành | `POST /ops/jobs/{id}/retry` | Trigger tác vụ tốn tài nguyên hoặc side effect |
-| Dữ liệu | `POST /ops/exports` | Trích xuất dữ liệu lớn hoặc dữ liệu nhiều tenant |
-| Hệ thống | `POST /ops/cache/flush` | Gây gián đoạn, tăng tải đột biến |
-| Chẩn đoán | `GET /actuator/env`, `GET /debug/heapdump` | Lộ biến môi trường, cấu hình, dữ liệu trong memory |
-| Feature control | `PATCH /admin/features/{name}` | Bật chức năng chưa sẵn sàng hoặc bypass quy trình |
+| Identity management | `POST /internal/users/{id}/roles` | Privilege escalation, creating admin accounts |
+| System configuration | `PATCH /ops/configuration` | Altering behavior or disabling controls |
+| Secret management | `GET /ops/secrets` | Exposing service credentials and tokens |
+| Operations | `POST /ops/jobs/{id}/retry` | Triggering resource-heavy jobs or side effects |
+| Data | `POST /ops/exports` | Extracting bulk data or cross-tenant data |
+| System | `POST /ops/cache/flush` | Causing outages or sudden load spikes |
+| Diagnostics | `GET /actuator/env`, `GET /debug/heapdump` | Exposing environment variables, configs, in-memory data |
+| Feature control | `PATCH /admin/features/{name}` | Enabling unready features or bypassing workflows |
 
-Tên và path trong bảng là ví dụ. Một endpoint chỉ đọc cũng có thể có tác động lớn nếu trả credential, topology, thông tin khách hàng hoặc dữ liệu phục vụ khai thác bước tiếp theo.
+Names and paths in this table are illustrative. Even a read-only endpoint can have major impact if it returns credentials, topology, customer information, or data enabling follow-on exploitation.
 
-### 1.1. Phân biệt public API và admin API
+### 1.1. Distinguishing public APIs and admin APIs
 
-Public API là API được thiết kế để phục vụ người dùng hoặc đối tác theo contract công khai. “Public” ở đây nói về khả năng tiếp cận theo thiết kế, không có nghĩa mọi request đều được phép. Admin API là bề mặt điều khiển dành cho operator hoặc service có quyền cụ thể.
+A public API is designed to serve users or partners under a public contract. “Public” here refers to intended reachability, not that every request is permitted. An admin API is a control surface intended for operators or services with specific privileges.
 
-Một API nội bộ không tự động an toàn chỉ vì nó không được tài liệu hóa công khai. Nó vẫn có thể bị truy cập qua route gateway cấu hình nhầm, ingress, service mesh, SSRF, compromised workload hoặc credential bị lộ. Mạng nội bộ là một lớp giới hạn đường đi, không thay thế xác thực và authorization.
+An internal API is not automatically safe just because it lacks public documentation. It can still be reached via misconfigured gateway routes, ingresses, service meshes, SSRF, compromised workloads, or leaked credentials. An internal network is a path-restriction layer, not a replacement for authentication and authorization.
 
-### 1.2. Tách bốn câu hỏi bảo mật
+### 1.2. Separating four security questions
 
-Với từng admin operation, cần trả lời riêng:
+For each admin operation, answer separately:
 
-1. **Exposure:** request có thể đi tới endpoint từ những mạng hoặc entry point nào?
-2. **Authentication:** server xác minh danh tính operator/service bằng cách nào?
-3. **Authorization:** danh tính đó có quyền thực hiện đúng action trên đúng resource hay không?
-4. **Audit:** hệ thống ghi nhận ai đã làm gì, ở đâu, vào thời điểm nào và kết quả ra sao?
+1. **Exposure:** from which networks or entry points can requests reach the endpoint?
+2. **Authentication:** how does the server verify the operator's or service's identity?
+3. **Authorization:** does that identity hold permission for the exact action on the exact resource?
+4. **Audit:** how does the system record who did what, where, when, and with what outcome?
 
-Chỉ kiểm soát một câu hỏi không giải quyết được ba câu còn lại. Ví dụ, chỉ bind endpoint vào private interface giảm khả năng tiếp cận từ Internet nhưng không ngăn một workload nội bộ bị xâm nhập gọi endpoint quản trị.
+Addressing only one question does not solve the other three. For example, binding an endpoint solely to a private interface reduces Internet reachability, yet does not prevent a compromised internal workload from invoking the administrative endpoint.
 
-## 2. Lập inventory toàn bộ bề mặt quản trị
+## 2. Inventorying the entire administrative surface
 
-Trước khi thay đổi cấu hình, hãy lập danh sách endpoint và giao diện quản trị từ nhiều nguồn. Tìm theo annotation hoặc path `/admin` là chưa đủ vì các endpoint như actuator, debug, metrics, GraphQL mutation, job controller hoặc API nội bộ có thể không mang tên quản trị.
+Before changing configurations, build a list of administrative endpoints and interfaces from multiple sources. Searching for annotations or `/admin` paths is insufficient because endpoints such as actuators, debug routes, metrics, GraphQL mutations, job controllers, or internal APIs may not carry administrative names.
 
-Inventory nên bao gồm:
+An inventory should include:
 
-- REST controller và route quản trị.
-- Spring Boot Actuator hoặc endpoint health/metrics/diagnostic tùy chỉnh.
-- Swagger/OpenAPI UI, GraphiQL, GraphQL introspection và mutation quản trị.
-- Debug, profiling, heap dump, thread dump, config và environment endpoint.
-- Job scheduler, retry queue, replay event và data export/import.
-- Admin UI, support console và endpoint backend của giao diện đó.
-- Internal service API, service mesh admin port và management port.
-- Kubernetes dashboard, internal control API và endpoint của operator/agent.
-- Webhook, callback hoặc endpoint nhận lệnh vận hành.
+- Administrative REST controllers and routes.
+- Spring Boot Actuator or custom health/metrics/diagnostic endpoints.
+- Swagger/OpenAPI UI, GraphiQL, GraphQL introspection, and administrative mutations.
+- Debug, profiling, heap dump, thread dump, config, and environment endpoints.
+- Job schedulers, retry queues, event replay, and data export/import endpoints.
+- Admin UIs, support consoles, and their backing API endpoints.
+- Internal service APIs, service mesh admin ports, and management ports.
+- Kubernetes dashboards, internal control APIs, and operator/agent endpoints.
+- Webhooks, callbacks, or endpoints accepting operational commands.
 
-Với mỗi operation, ghi lại:
+For each operation, document:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to answer |
 |---|---|
-| Operation ID | Tên ổn định trong API contract là gì? |
-| Method/path | Method và route thực tế sau rewrite là gì? |
-| Owner | Team hoặc service nào chịu trách nhiệm? |
-| Mục đích | Chức năng quản trị cụ thể là gì? |
-| Data/action | Đọc dữ liệu nào, thay đổi trạng thái nào, gọi downstream nào? |
-| Principal | Operator, support agent hay workload identity nào được dùng? |
-| Permission | Scope/role/action cụ thể nào cần thiết? |
-| Network exposure | Gateway, ingress, VPN, private network hay localhost? |
-| Environment | Production, staging, test hay local? |
-| Audit | Sự kiện nào được ghi và lưu ở đâu? |
-| Test | Bài test nào chứng minh endpoint không public ngoài ý muốn? |
+| Operation ID | What is the stable identifier in the API contract? |
+| Method/path | What are the actual method and route after rewrites? |
+| Owner | Which team or service is responsible? |
+| Purpose | What is the specific administrative function? |
+| Data/action | What data is read, what state is modified, and what downstreams are called? |
+| Principal | Which operator, support agent, or workload identity is used? |
+| Permission | Which specific scope/role/action is required? |
+| Network exposure | Gateway, ingress, VPN, private network, or localhost? |
+| Environment | Production, staging, test, or local? |
+| Audit | Which events are recorded and where are they stored? |
+| Test | Which test proves the endpoint is not unintentionally public? |
 
-Đánh dấu rõ endpoint `public-by-design`, `admin-private`, `service-only` hoặc `disabled`. Mỗi ngoại lệ cần có owner và lý do. Endpoint chưa được phân loại không nên mặc định được public.
+Clearly mark endpoints as `public-by-design`, `admin-private`, `service-only`, or `disabled`. Every exception needs an owner and justification. Unclassified endpoints must never default to public.
 
-## 3. Những con đường khiến admin endpoint bị lộ
+## 3. Pathways that expose admin endpoints
 
-### 3.1. Gateway hoặc reverse proxy route nhầm
+### 3.1. Gateway or reverse proxy misrouting
 
-Một route quản trị có thể bị đưa vào public listener khi cấu hình gateway dùng wildcard như `/api/*`, `/**` hoặc forward toàn bộ traffic tới service. Một route mới được thêm vào service cũng có thể tự động được public do rule tổng quát đã tồn tại.
+An administrative route can land on a public listener when gateway configuration uses wildcards such as `/api/*`, `/**`, or forwards all traffic to a service. Newly added service routes can also become public automatically through existing catch-all rules.
 
-Ví dụ cấu hình nguy hiểm về mặt ý tưởng:
+Conceptual example of a dangerous configuration:
 
 ```text
 Public listener :443
@@ -93,51 +93,51 @@ Application routes
   /actuator/**
 ```
 
-Nếu service không có security rule riêng, route `/admin/**` hoặc `/actuator/**` có thể tiếp cận từ Internet dù team nghĩ chúng chỉ dùng nội bộ.
+If the service lacks its own security rules, `/admin/**` or `/actuator/**` becomes reachable from the Internet even if the team believes they are internal-only.
 
-Kiểm tra cả route match order, path rewrite, trailing slash, URL encoding, duplicate slash và method. Gateway có thể chuẩn hóa path khác với application; một rule chặn `/admin` nhưng cho phép `/admin/`, `%61dmin` hoặc route sau rewrite có thể tạo lỗ hổng nếu hai lớp diễn giải khác nhau.
+Inspect route match order, path rewrites, trailing slashes, URL encoding, duplicate slashes, and methods. Gateways may normalize paths differently from applications; a rule blocking `/admin` yet allowing `/admin/`, `%61dmin`, or a post-rewrite route can create a vulnerability if the two layers interpret paths differently.
 
-### 3.2. Management port được mở ra interface ngoài dự kiến
+### 3.2. Management ports opened on unintended interfaces
 
-Nhiều framework cho phép chạy management endpoint trên port riêng. Port riêng không đồng nghĩa private. Nếu process bind vào mọi interface (`0.0.0.0` hoặc `::`) và firewall/security group mở port, endpoint có thể được truy cập từ mạng ngoài.
+Many frameworks allow running management endpoints on a separate port. A separate port does not mean private. If the process binds to all interfaces (`0.0.0.0` or `::`) and firewalls/security groups open that port, the endpoints become reachable from external networks.
 
-Kiểm tra cả IPv4 và IPv6 binding, container port mapping, Kubernetes Service, LoadBalancer, NodePort, host networking và firewall rule. Đừng chỉ kiểm tra port chính của ứng dụng.
+Check both IPv4 and IPv6 bindings, container port mappings, Kubernetes Services, LoadBalancers, NodePorts, host networking, and firewall rules. Never inspect only the main application port.
 
-### 3.3. Cấu hình staging/debug bị đưa lên production
+### 3.3. Staging/debug configurations deployed to production
 
-Profile `dev`, `test` hoặc `debug` có thể bật endpoint, verbose error, mock authentication hoặc expose toàn bộ actuator. Nếu biến môi trường, profile activation hoặc Helm values sai, cấu hình này có thể chạy trong production.
+`dev`, `test`, or `debug` profiles may enable endpoints, verbose errors, mock authentication, or full actuator exposure. If environment variables, profile activation, or Helm values are wrong, those settings can run in production.
 
-Không dựa vào tên profile để khẳng định trạng thái an toàn. Kiểm tra effective configuration tại runtime và đảm bảo production policy được áp dụng ngay cả khi profile bị chọn sai.
+Do not rely solely on a profile name to assume safety. Inspect effective runtime configuration and ensure production policies apply even if an incorrect profile is selected.
 
-### 3.4. Security filter chain không match endpoint quản trị
+### 3.4. Security filter chains failing to match admin endpoints
 
-Trong ứng dụng có nhiều security filter chain, thứ tự và matcher quyết định chain nào xử lý request. Một chain chuyên cho API có thể không match `/actuator/**`, hoặc chain mặc định có thể vô tình cho phép request chưa xác thực. Khi thêm endpoint mới, matcher cũ có thể không bao phủ nó.
+In applications with multiple security filter chains, ordering and matchers determine which chain handles a request. An API-focused chain may fail to match `/actuator/**`, or a default chain may accidentally permit unauthenticated requests. When new endpoints are added, older matchers may not cover them.
 
-Với Spring Security, cần kiểm tra `securityMatcher`, `requestMatchers`, thứ tự `@Order` và chain fallback. Đảm bảo mọi request đều đi qua một chain có quy tắc xác thực rõ ràng; không để endpoint rơi vào vùng không có policy.
+In Spring Security, check `securityMatcher`, `requestMatchers`, `@Order` ordering, and fallback chains. Ensure every request traverses a chain with explicit authentication rules; never leave endpoints in an uncovered gap.
 
-### 3.5. CORS hoặc ẩn UI bị hiểu nhầm là authorization
+### 3.5. Confusing CORS or UI hiding with authorization
 
-CORS là chính sách trình duyệt về việc JavaScript từ origin nào được đọc response. CORS không ngăn `curl`, script server-side hoặc client không phải browser gọi endpoint. Ẩn nút admin, không render menu hoặc không công bố route trong OpenAPI cũng không chặn request trực tiếp.
+CORS is a browser policy controlling which origins' JavaScript may read responses. CORS does not prevent `curl`, server-side scripts, or non-browser clients from calling endpoints. Hiding admin buttons, omitting menu items, or leaving routes out of OpenAPI likewise does not block direct requests.
 
-Admin endpoint vẫn phải xác thực và phân quyền ở server. Nếu dùng cookie/session cho admin UI, cần xem xét CSRF; nếu dùng bearer token, cần bảo vệ token và kiểm tra authorization như mọi API khác.
+Admin endpoints must still enforce server-side authentication and authorization. If the admin UI uses cookies/sessions, address CSRF; if using bearer tokens, protect tokens and enforce authorization like any other API.
 
-### 3.6. IP allowlist bị bypass hoặc cấu hình sai
+### 3.6. IP allowlists bypassed or misconfigured
 
-IP allowlist có thể là lớp bảo vệ bổ sung, nhưng cần biết IP nào đang được tin cậy. Khi ứng dụng đứng sau proxy, không đọc `X-Forwarded-For` hoặc `X-Real-IP` từ request bất kỳ để quyết định quyền; chỉ tin header được ghi đè bởi proxy đã xác minh. Nếu client có thể tự gửi header đó, attacker có thể giả địa chỉ được allowlist.
+An IP allowlist can serve as an extra layer of protection, provided you know which IP is actually trusted. Behind a proxy, do not read `X-Forwarded-For` or `X-Real-IP` from arbitrary requests to make access decisions; trust only headers overwritten by verified proxies. If clients can supply those headers directly, attackers can spoof allowlisted addresses.
 
-IP allowlist cũng không xác minh danh tính operator và có thể bị chia sẻ bởi NAT/VPN hoặc thay đổi theo hạ tầng. Kết hợp network segmentation với authentication mạnh và permission cụ thể.
+IP allowlists also do not verify operator identity and may be shared via NAT/VPN or change with infrastructure. Combine network segmentation with strong authentication and fine-grained permissions.
 
-### 3.7. Internal endpoint bị truy cập qua đường gián tiếp
+### 3.7. Internal endpoints reached via indirect paths
 
-Endpoint không public trực tiếp vẫn có thể bị gọi thông qua SSRF, compromised service, open proxy, webhook hoặc chức năng URL fetch. Nếu admin service tin mọi request đến từ subnet nội bộ, một SSRF trong service khác có thể trở thành đường truy cập quản trị.
+Endpoints not directly public can still be called through SSRF, compromised services, open proxies, webhooks, or URL-fetch features. If an admin service trusts any request originating from an internal subnet, an SSRF vulnerability in another service can turn into administrative access.
 
-Không chỉ kiểm tra public ingress. Xác định service nào có thể kết nối tới admin port và giới hạn egress/ingress theo workload identity hoặc network policy.
+Do not inspect only public ingresses. Identify which services are allowed to connect to admin ports and restrict egress/ingress via workload identity or network policies.
 
-## 4. Thiết kế admin plane riêng
+## 4. Designing a dedicated admin plane
 
-Với hệ thống có nhiều chức năng quản trị, nên tách admin plane khỏi public application plane ở mức kiến trúc và vận hành. Tách riêng giúp giảm khả năng một thay đổi route public vô tình mở endpoint quản trị.
+For systems with substantial administrative functionality, separate the admin plane from the public application plane architecturally and operationally. Separation reduces the risk that a public route change inadvertently opens administrative endpoints.
 
-Một mô hình tham khảo:
+A reference model:
 
 ```mermaid
 flowchart LR
@@ -153,105 +153,105 @@ flowchart LR
     API --> SYS
 ```
 
-Các lớp có thể gồm:
+Layers can include:
 
-- DNS/hostname riêng cho admin console.
-- Listener hoặc gateway riêng với route allowlist.
-- Private network, VPN hoặc identity-aware proxy để giới hạn entry point.
-- Workload/service identity cho lời gọi nội bộ.
-- Security policy riêng cho admin API.
-- Audit pipeline độc lập và cảnh báo thao tác nhạy cảm.
+- Separate DNS/hostname for the admin console.
+- Separate listener or gateway with a strict route allowlist.
+- Private network, VPN, or identity-aware proxy to restrict entry points.
+- Workload/service identities for internal calls.
+- Dedicated security policies for the admin API.
+- Independent audit pipeline and alerting for sensitive actions.
 
-Không nhất thiết phải triển khai một cluster riêng cho mọi hệ thống. Điều quan trọng là admin endpoint có ranh giới exposure, identity và authorization rõ ràng, không phụ thuộc vào route wildcard của public API.
+Deploying a separate cluster is not required for every system. What matters is that admin endpoints have explicit exposure, identity, and authorization boundaries independent of public API wildcard routes.
 
-### 4.1. Network restriction là defense in depth
+### 4.1. Network restriction is defense in depth
 
-Chỉ mở admin API qua VPN/private gateway có thể giảm đáng kể bề mặt tấn công. Tuy nhiên, VPN account bị chiếm hoặc workload trong private network bị xâm nhập vẫn có thể gọi endpoint. Do đó, mỗi request cần xác minh principal và permission.
+Exposing the admin API solely over a VPN or private gateway significantly shrinks the attack surface. However, a compromised VPN account or hijacked workload inside the private network can still call endpoints. Every request must therefore verify principal and permissions.
 
-Network policy nên giới hạn source workload/namespace/security group cụ thể thay vì cho phép toàn bộ private CIDR nếu có thể. Đối với service-to-service, dùng workload identity hoặc mTLS kết hợp authorization theo action và resource.
+Network policies should restrict sources to specific workloads, namespaces, or security groups rather than permitting the entire private CIDR where possible. For service-to-service traffic, combine workload identity or mTLS with action- and resource-level authorization.
 
-### 4.2. Không để public và admin listener dùng chung policy mơ hồ
+### 4.2. Avoid ambiguous shared policies on public and admin listeners
 
-Nếu phải dùng chung application process, tách rõ route matcher, authentication mechanism và authorization rule. Nếu dùng port riêng, kiểm soát bind address, service exposure và firewall riêng. Tách port không tự tạo security boundary nếu cả hai port vẫn đi qua cùng ingress hoặc cùng security chain permissive.
+If sharing an application process is unavoidable, clearly separate route matchers, authentication mechanisms, and authorization rules. If using a separate port, govern its bind address, service exposure, and firewall rules independently. Port separation alone does not create a security boundary if both ports share the same ingress or permissive security chain.
 
-## 5. Authentication cho admin endpoint
+## 5. Authentication for admin endpoints
 
-Admin endpoint cần xác minh danh tính rõ ràng. Tùy kiến trúc, có thể dùng OIDC/OAuth 2.0 cho operator, mTLS hoặc workload identity cho service, và cơ chế step-up cho hành động nhạy cảm.
+Admin endpoints require explicit identity verification. Depending on the architecture, use OIDC/OAuth 2.0 for operators, mTLS or workload identity for services, and step-up mechanisms for sensitive actions.
 
-### 5.1. Không dùng shared secret chung cho mọi operator
+### 5.1. Do not share a single secret across all operators
 
-Tài khoản cá nhân giúp truy vết và thu hồi quyền theo người. Tránh một tài khoản `admin/admin`, API key dùng chung trong wiki hoặc token không có owner. Credential cần được quản lý trong secret manager, có rotation và quy trình thu hồi.
+Individual accounts support traceability and per-person revocation. Avoid a shared `admin/admin` account, a shared API key in a wiki, or ownerless tokens. Credentials must be stored in a secret manager with rotation and revocation procedures.
 
-Với con người, dùng identity provider tập trung, MFA và chính sách session phù hợp. Với workload, dùng danh tính máy có audience, issuer, expiry và scope rõ; tránh nhúng credential dài hạn vào image hoặc source code.
+For humans, use a centralized identity provider, MFA, and appropriate session policies. For workloads, use machine identities with explicit audience, issuer, expiry, and scopes; avoid embedding long-lived credentials in images or source code.
 
-### 5.2. MFA và step-up authentication
+### 5.2. MFA and step-up authentication
 
-MFA nên được yêu cầu cho admin console và các thao tác có tác động lớn. Với thao tác như thay đổi quyền, đọc secret, export dữ liệu nhạy cảm hoặc xoay vòng credential, có thể yêu cầu step-up authentication gần thời điểm hành động.
+Require MFA for admin consoles and high-impact operations. For actions such as changing permissions, reading secrets, exporting sensitive data, or rotating credentials, require recent step-up authentication close to the time of the action.
 
-Không chỉ kiểm tra một claim `amr` hoặc `mfa=true` nếu issuer không đáng tin hoặc token quá cũ. Xác minh issuer/audience/signature/expiry và semantics của authentication context theo identity provider. Step-up phải gắn với phiên hoặc giao dịch cụ thể.
+Do not simply check an `amr` or `mfa=true` claim if the issuer is untrusted or the token is stale. Verify issuer, audience, signature, expiration, and authentication context semantics per your identity provider. Step-up must bind to the specific session or transaction.
 
-### 5.3. Token có audience và scope phù hợp
+### 5.3. Tokens with proper audience and scopes
 
-Token dành cho public API không nên tự động có quyền gọi admin API. Admin API nên yêu cầu audience/resource server riêng hoặc scope quản trị cụ thể. Service token chỉ có quyền đúng operation cần thiết, không dùng scope tổng quát như `admin:*` nếu không có lý do.
+Tokens issued for the public API must not automatically work against the admin API. Require a dedicated audience/resource server or explicit administrative scopes for the admin API. Service tokens should grant only needed operations rather than broad scopes like `admin:*` without justification.
 
-Kiểm tra issuer, audience, thời hạn, chữ ký, algorithm allowlist và claim cần thiết. Không chấp nhận token chỉ vì nó được ký bởi cùng một issuer nếu audience không dành cho admin service.
+Verify issuer, audience, expiration, signature, algorithm allowlist, and required claims. Reject tokens signed by the same issuer if their audience is not the admin service.
 
 ### 5.4. Service-to-service authentication
 
-Lời gọi giữa service cần có danh tính workload đáng tin, ví dụ mTLS hoặc token workload được cấp ngắn hạn. Admin API phải phân biệt service nào được gọi operation nào. “Request đến từ cluster” không phải một principal.
+Inter-service calls require trustworthy workload identities, such as mTLS or short-lived workload tokens. The admin API must distinguish which service is allowed to call which operation. “Request came from inside the cluster” is not a principal.
 
-Nếu dùng mTLS, xác minh certificate chain, SAN/identity và trust domain. Không chỉ kiểm tra có certificate bất kỳ. Authorization vẫn cần ánh xạ service identity tới permission cụ thể.
+With mTLS, verify the certificate chain, SAN/identity, and trust domain. Do not check merely for the presence of any certificate. Authorization must still map service identities to specific permissions.
 
-## 6. Authorization theo chức năng và tài nguyên
+## 6. Function- and resource-based authorization
 
-Authentication trả lời ai đang gọi; authorization quyết định người đó có được thực hiện hành động này hay không. Admin API không nên có một quyền `isAdmin` duy nhất cho mọi operation nếu các chức năng có mức nhạy cảm khác nhau.
+Authentication answers who is calling; authorization decides whether they may perform the action. Admin APIs should not rely on a single `isAdmin` flag for every operation when functions carry varying sensitivity levels.
 
-### 6.1. Least privilege theo action
+### 6.1. Least privilege by action
 
-Tách quyền theo chức năng, ví dụ:
+Separate permissions by function, for example:
 
-| Permission | Phạm vi |
+| Permission | Scope |
 |---|---|
-| `ops:health:read` | Xem trạng thái health tổng quát |
-| `ops:metrics:read` | Xem metric được phép công bố |
-| `ops:jobs:retry` | Retry job thuộc phạm vi được giao |
-| `ops:users:manage` | Quản lý user trong phạm vi tổ chức |
-| `ops:roles:grant` | Cấp/thu hồi role; có thể cần phê duyệt bổ sung |
-| `ops:secrets:rotate` | Xoay vòng secret được chỉ định |
-| `ops:config:write` | Thay đổi nhóm cấu hình cụ thể |
-| `ops:data:export` | Tạo export trong phạm vi được cấp |
+| `ops:health:read` | View overall health status |
+| `ops:metrics:read` | View approved operational metrics |
+| `ops:jobs:retry` | Retry jobs within assigned scope |
+| `ops:users:manage` | Manage users within an organization's scope |
+| `ops:roles:grant` | Grant/revoke roles; may require extra approval |
+| `ops:secrets:rotate` | Rotate designated secrets |
+| `ops:config:write` | Modify specific configuration groups |
+| `ops:data:export` | Create exports within granted scope |
 
-Tên scope chỉ là ví dụ. Mỗi permission cần có owner, resource scope và quy tắc cấp quyền. Không suy ra quyền quản trị từ email domain, tên nhóm hoặc một header do client gửi.
+These scope names are examples. Each permission requires an owner, resource scope, and granting rules. Never infer admin rights from email domains, group names, or client-supplied headers.
 
-### 6.2. Object-level authorization vẫn áp dụng cho admin
+### 6.2. Object-level authorization still applies to admins
 
-Operator có thể chỉ được quản lý một tenant, một region, một nhóm dịch vụ hoặc một tập project. Không để role `support` hoặc `ops` tự động truy cập mọi tenant. Kiểm tra resource scope và relationship trên từng object.
+Operators may only manage a single tenant, region, service group, or project set. Do not let `support` or `ops` roles automatically access all tenants. Enforce resource scopes and relationships per object.
 
-Ví dụ một support agent được phép xem trạng thái đơn hàng của tenant A nhưng không được đọc nội dung payment hoặc secret của tenant B. Admin API vẫn phải áp dụng tenant boundary và property-level authorization.
+For example, a support agent authorized to view order statuses for tenant A must not read payment details or secrets for tenant B. Admin APIs must still enforce tenant boundaries and property-level authorization.
 
-### 6.3. Tách read và write
+### 6.3. Separating read and write
 
-Quyền xem metrics không đồng nghĩa quyền thay đổi config. Quyền xem user không đồng nghĩa quyền reset MFA hoặc grant role. Tách permission read/write và tách các hành động có tác động cao thành operation riêng để giảm quyền mặc định.
+Permission to view metrics does not imply permission to modify configurations. Permission to view users does not imply permission to reset MFA or grant roles. Separate read/write permissions and split high-impact actions into distinct operations to minimize default privileges.
 
 ### 6.4. Break-glass access
 
-Trường hợp khẩn cấp có thể cần quyền tạm thời vượt quyền thường ngày. Break-glass cần:
+Emergencies may require temporary privileges beyond daily permissions. Break-glass access requires:
 
-- Điều kiện kích hoạt rõ và lý do/ticket bắt buộc.
-- Xác thực mạnh và step-up.
-- Phạm vi quyền tối thiểu và thời hạn ngắn.
-- Audit bất biến, cảnh báo tức thời và review sau sự kiện.
-- Thu hồi tự động khi hết hạn.
+- Clear activation criteria and a mandatory reason/ticket.
+- Strong authentication and step-up verification.
+- Minimal permission scope and short duration.
+- Immutable auditing, real-time alerts, and post-incident review.
+- Automatic revocation upon expiration.
 
-Không dùng break-glass làm tài khoản admin dùng chung hoặc cách bỏ qua quy trình cấp quyền thông thường.
+Never use break-glass as a shared admin account or a shortcut around normal access approvals.
 
-## 7. Cấu hình Spring Boot Actuator an toàn
+## 7. Configuring Spring Boot Actuator securely
 
-Spring Boot Actuator cung cấp endpoint vận hành như health, info, metrics, env, configprops, beans, mappings, heapdump và loggers tùy phiên bản/cấu hình. Một số endpoint có thể tiết lộ thông tin nhạy cảm hoặc cho phép thay đổi trạng thái. Chỉ expose endpoint thực sự cần thiết.
+Spring Boot Actuator exposes operational endpoints such as health, info, metrics, env, configprops, beans, mappings, heapdump, and loggers depending on version and configuration. Some endpoints expose sensitive data or allow state changes. Expose only what is truly needed.
 
-### 7.1. Chỉ expose endpoint cần dùng
+### 7.1. Expose only required endpoints
 
-Ví dụ cấu hình cơ bản:
+Basic configuration example:
 
 ```yaml
 management:
@@ -264,13 +264,13 @@ management:
       show-details: "when-authorized"
 ```
 
-Không dùng `include: "*"` trong production nếu chưa có đánh giá từng endpoint. Không expose `env`, `configprops`, `heapdump`, `threaddump`, `mappings` hoặc `loggers` ra public chỉ để tiện debug. Tên và tính năng endpoint có thể khác theo phiên bản và dependency; kiểm tra đúng phiên bản Spring Boot đang chạy.
+Do not use `include: "*"` in production without evaluating every endpoint. Do not expose `env`, `configprops`, `heapdump`, `threaddump`, `mappings`, or `loggers` publicly just for debugging convenience. Endpoint names and capabilities vary by version and dependencies; check the exact Spring Boot version in use.
 
-Health check công khai hoặc dùng cho load balancer nên trả thông tin tối thiểu. Chi tiết component, dependency hoặc thông tin nội bộ chỉ dành cho principal vận hành có quyền.
+Public or load-balancer health checks should return minimal information. Component details, dependencies, or internal metadata should be reserved for authorized operational principals.
 
-### 7.2. Tách management port và giới hạn mạng
+### 7.2. Separating the management port and restricting network access
 
-Có thể cấu hình management port riêng:
+You can configure a dedicated management port:
 
 ```yaml
 management:
@@ -278,11 +278,11 @@ management:
     port: 8081
 ```
 
-Port riêng chỉ giúp tách listener. Cần cấu hình network để chỉ monitoring system hoặc admin gateway được kết nối. Nếu bind vào loopback, hãy xác minh topology: trong container, sidecar hoặc probe từ pod khác, loopback có thể làm endpoint không thể truy cập theo thiết kế. Không bind vào mọi interface rồi giả định port không được publish là đủ; kiểm tra service/ingress/firewall thực tế.
+A separate port isolates only the listener. Configure network controls so only monitoring systems or the admin gateway can connect. If binding to loopback, verify topology: in containers, sidecars or probes from other pods may fail to reach loopback if designed across pods. Never bind to all interfaces assuming an unpublished port is safe; verify actual services, ingresses, and firewalls.
 
-### 7.3. SecurityFilterChain riêng cho Actuator
+### 7.3. Dedicated SecurityFilterChain for Actuator
 
-Ví dụ minh họa với Spring Security 6 và JWT resource server:
+Illustrative example using Spring Security 6 and a JWT resource server:
 
 ```java
 @Bean
@@ -293,8 +293,8 @@ SecurityFilterChain actuatorSecurity(HttpSecurity http) throws Exception {
         .authorizeHttpRequests(auth -> auth
             .requestMatchers(EndpointRequest.to("health", "info")).permitAll()
             .anyRequest().hasAuthority("SCOPE_ops:admin"))
-        // Chỉ bỏ qua CSRF cho management endpoints khi dùng bearer token
-        // trong Authorization header và không dùng cookie/session/browser auth.
+        // Exempt CSRF for management endpoints only when using bearer tokens
+        // in the Authorization header and not cookie/session/browser auth.
         .csrf(csrf -> csrf.ignoringRequestMatchers(EndpointRequest.toAnyEndpoint()))
         .oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))
         .build();
@@ -312,25 +312,25 @@ SecurityFilterChain applicationSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Ví dụ cần được điều chỉnh theo cách ứng dụng xác thực và chính sách health endpoint. `EndpointRequest` matcher giúp gắn policy với Actuator endpoint thay vì chỉ so sánh path. Chain đầu phải có thứ tự trước chain ứng dụng; chain fallback vẫn cần quy tắc rõ cho mọi request còn lại. Nếu dùng cookie/session cho browser admin UI, đánh giá CSRF riêng; không tắt CSRF toàn cục chỉ để làm ví dụ API ngắn hơn.
+Adapt this example to your application's authentication model and health endpoint policy. The `EndpointRequest` matcher binds policies to Actuator endpoints rather than relying solely on raw paths. The first chain must be ordered before the application chain; the fallback chain must still define explicit rules for remaining requests. If using cookies/sessions for a browser admin UI, evaluate CSRF separately; never disable CSRF globally just to shorten API examples.
 
-CSRF exemption trong ví dụ chỉ phù hợp khi Actuator chain dùng bearer token được client chủ động đặt trong `Authorization` header và không chấp nhận credential tự động gửi từ browser như cookie hoặc HTTP Basic. Nếu endpoint có thể được gọi bằng session/cookie hoặc cơ chế browser tự gửi credential, giữ CSRF protection và cấu hình token/origin policy phù hợp. Không sao chép exemption này sang chain ứng dụng.
+The CSRF exemption in this example is appropriate only when the Actuator chain uses bearer tokens explicitly set by the client in the `Authorization` header and rejects browser auto-sent credentials such as cookies or HTTP Basic. If endpoints can be invoked via sessions/cookies or browser-managed credentials, keep CSRF protection and configure appropriate token/origin policies. Do not copy this exemption into the application chain.
 
-`health` và `info` chỉ nên `permitAll` nếu response đã được giới hạn thông tin và việc công khai phù hợp với threat model. Nếu không, yêu cầu authentication hoặc giới hạn qua monitoring network. `SCOPE_ops:admin` là authority ví dụ; cấu hình converter phải ánh xạ claim scope thực tế thành authority mà Spring Security kiểm tra.
+`health` and `info` should use `permitAll` only when their responses are trimmed and public visibility fits the threat model. Otherwise, require authentication or restrict them via the monitoring network. `SCOPE_ops:admin` is an illustrative authority; configure the converter to map actual scope claims to the authorities checked by Spring Security.
 
-### 7.4. Không để endpoint diagnostic tiết lộ secret
+### 7.4. Prevent diagnostic endpoints from leaking secrets
 
-Ngay cả khi Actuator được bảo vệ, cần hạn chế nội dung trả về. Không đưa password, token, private key, connection string hoặc secret vào `info`, health detail, error message hay custom diagnostic endpoint. Masking là lớp bổ sung; tốt nhất không đưa secret vào diagnostic payload ngay từ đầu.
+Even when Actuator is protected, restrict its payload contents. Never place passwords, tokens, private keys, connection strings, or secrets in `info`, health details, error messages, or custom diagnostic endpoints. Masking is a secondary safeguard; best practice is keeping secrets out of diagnostic payloads altogether.
 
-## 8. Bảo vệ admin route tại gateway và reverse proxy
+## 8. Protecting admin routes at the gateway and reverse proxy
 
-Gateway là một lớp kiểm soát exposure quan trọng. Cấu hình nên theo allowlist route, không forward toàn bộ service path ra public.
+The gateway is a key exposure-control layer. Configuration should follow a route allowlist rather than forwarding all service paths to the public.
 
-### 8.1. Tách listener và route table
+### 8.1. Separating listeners and route tables
 
-Có thể dùng public listener chỉ khai báo các route nghiệp vụ; admin listener khai báo route quản trị và yêu cầu identity/network policy khác. Nếu buộc dùng chung listener, route admin cần rule rõ, thứ tự match được kiểm tra và security policy tại application vẫn phải enforce.
+Use a public listener that declares only business routes, and an admin listener that declares administrative routes with separate identity/network policies. If sharing a listener is unavoidable, give admin routes explicit rules, verify matching order, and still enforce security policies at the application.
 
-Ví dụ policy dạng khái niệm:
+Conceptual policy example:
 
 ```text
 PUBLIC_GATEWAY:
@@ -355,210 +355,210 @@ ADMIN_GATEWAY:
     - operation-specific scope
 ```
 
-Đây là ví dụ minh họa; syntax thực tế phụ thuộc gateway. Rule `deny` ở public gateway không thay thế authorization ở application và không nên là lớp duy nhất bảo vệ admin operation.
+This is an illustrative example; actual syntax depends on the gateway. A `deny` rule on the public gateway does not replace application authorization and must not be the sole protection for admin operations.
 
-### 8.2. Kiểm tra path normalization và rewrite
+### 8.2. Checking path normalization and rewrites
 
-Kiểm thử các biến thể path mà gateway và backend có thể diễn giải khác nhau:
+Test path variants that gateways and backends may interpret differently:
 
-- `/admin`, `/admin/` và chữ hoa/thường nếu router phân biệt.
-- Double slash, dot segment và encoded slash.
-- Percent encoding hoặc ký tự Unicode trong path.
-- HTTP method khác nhau trên cùng route.
-- Rewrite từ `/ops` sang `/internal/admin`.
-- Header override hoặc route được chọn qua host/path tùy chỉnh.
+- `/admin`, `/admin/`, and case variations if routers are case-sensitive.
+- Double slashes, dot segments, and encoded slashes.
+- Percent encoding or Unicode characters in paths.
+- Different HTTP methods on the same route.
+- Rewrites from `/ops` to `/internal/admin`.
+- Header overrides or routes selected via custom host/path headers.
 
-Không dựa vào regex path đơn giản nếu gateway và framework chuẩn hóa khác nhau. Quy định một canonical path và test end-to-end qua đúng proxy chain production.
+Do not rely on simple path regexes if the gateway and framework normalize paths differently. Standardize on a single canonical path and test end-to-end through the production-like proxy chain.
 
-### 8.3. Trust proxy header đúng cách
+### 8.3. Trusting proxy headers properly
 
-Chỉ chấp nhận forwarded headers từ proxy được tin cậy và cấu hình proxy ghi đè giá trị do client gửi. Không dùng `X-Forwarded-For`, `X-Forwarded-Host` hoặc `X-Forwarded-Proto` trực tiếp cho quyết định authorization nếu nguồn header chưa được xác minh.
+Accept forwarded headers only from trusted proxies and configure proxies to overwrite client-supplied values. Never use `X-Forwarded-For`, `X-Forwarded-Host`, or `X-Forwarded-Proto` directly in authorization decisions if the header's origin is unverified.
 
-Đặc biệt, không dùng forwarded IP làm bằng chứng duy nhất rằng caller là operator. Network identity và user/service identity là hai lớp khác nhau.
+In particular, never treat a forwarded IP as sole proof that a caller is an operator. Network identity and user/service identity are distinct layers.
 
-## 9. Triển khai trên Kubernetes và cloud
+## 9. Deploying on Kubernetes and cloud platforms
 
-Trong Kubernetes, admin endpoint có thể bị public qua Service type `LoadBalancer`/`NodePort`, Ingress, Gateway API, port-forward, hostNetwork hoặc service mesh route. Kiểm tra manifest và trạng thái runtime; một service tên `internal-admin` vẫn có thể được expose ra ngoài.
+In Kubernetes, admin endpoints can become public via `LoadBalancer`/`NodePort` Services, Ingresses, Gateway APIs, port-forwarding, `hostNetwork`, or service mesh routes. Inspect both manifests and runtime state; a service named `internal-admin` can still be externally exposed.
 
-### 9.1. Service và Ingress
+### 9.1. Services and Ingress
 
-- Public Ingress chỉ trỏ tới service nghiệp vụ cần công khai.
-- Admin service dùng `ClusterIP` hoặc private load balancer theo kiến trúc.
-- Không tạo `NodePort` hoặc public LoadBalancer cho management port nếu không có nhu cầu được duyệt.
-- Kiểm tra cả IPv4/IPv6 ingress, cloud security group và firewall rule.
-- Tránh route wildcard tới mọi port của pod.
+- Point public Ingresses strictly to business services intended to be public.
+- Use `ClusterIP` or private load balancers for admin services per architecture.
+- Never create `NodePort` or public `LoadBalancer` services for management ports without explicit approval.
+- Audit both IPv4/IPv6 ingresses, cloud security groups, and firewall rules.
+- Avoid wildcard routes targeting all ports of a pod.
 
-`ClusterIP` chỉ giới hạn exposure theo network model của cluster; nó không thay thế authentication. Pod khác trong cluster có thể gọi service nếu network policy cho phép.
+`ClusterIP` restricts exposure only within the cluster's network model; it does not replace authentication. Other pods in the cluster can reach the service if network policies allow.
 
-### 9.2. NetworkPolicy và workload identity
+### 9.2. NetworkPolicy and workload identity
 
-NetworkPolicy có thể giới hạn ingress chỉ từ namespace/pod selector hoặc CIDR được phê duyệt. Kiểm tra CNI có enforce policy hay không; một YAML NetworkPolicy tồn tại không bảo đảm cluster đang thực thi nếu CNI không hỗ trợ hoặc policy chưa match pod.
+NetworkPolicies can restrict ingress to approved namespaces, pod selectors, or CIDRs. Verify whether the CNI actually enforces policies; having a NetworkPolicy YAML does not guarantee enforcement if the CNI lacks support or selectors fail to match pods.
 
-Kết hợp network policy với workload identity/mTLS và authorization theo operation. Không dùng service account có quyền cluster-admin cho mọi workload. RBAC Kubernetes và authorization của ứng dụng là hai phạm vi riêng: quyền gọi Kubernetes API không tự động là quyền gọi admin API của ứng dụng, và ngược lại.
+Combine network policies with workload identity/mTLS and per-operation authorization. Avoid granting `cluster-admin` service accounts to workloads. Kubernetes RBAC and application authorization are separate domains: permission to call the Kubernetes API does not imply permission to call the application's admin API, and vice versa.
 
-### 9.3. ConfigMap, Secret và deployment drift
+### 9.3. ConfigMaps, Secrets, and deployment drift
 
-Quản lý admin exposure trong manifest/Helm/Kustomize/IaC có review. Tránh cấu hình production được tạo bằng cách kế thừa values dev có `exposure.include: "*"` hoặc bật debug. Secret không nên nằm trong ConfigMap hoặc log startup.
+Manage admin exposure in reviewed manifests/Helm/Kustomize/IaC. Prevent production configs from inheriting dev values containing `exposure.include: "*"` or debug flags. Secrets should never reside in ConfigMaps or startup logs.
 
-CI/CD có thể kiểm tra manifest để phát hiện:
+CI/CD can inspect manifests to detect:
 
-- Admin Service dùng `LoadBalancer`/`NodePort` không được phê duyệt.
-- Ingress public trỏ tới management service.
-- Management port được publish ra host.
-- Actuator expose endpoint nhạy cảm.
-- Debug profile hoặc permissive security config trong production overlay.
-- NetworkPolicy bị thiếu hoặc selector không match workload.
+- Unapproved `LoadBalancer`/`NodePort` admin Services.
+- Public Ingresses pointing to management services.
+- Management ports published to hosts.
+- Actuators exposing sensitive endpoints.
+- Debug profiles or permissive security configs in production overlays.
+- Missing NetworkPolicies or selectors failing to match workloads.
 
-Static manifest scan là bước đầu; cần kiểm tra live resources sau deploy vì cloud controller, admission policy hoặc thao tác thủ công có thể làm cấu hình runtime khác repo.
+Static manifest scanning is only the first step; inspect live resources after deployment because cloud controllers, admission policies, or manual edits can make runtime state differ from the repo.
 
-## 10. Admin UI, API documentation và GraphQL
+## 10. Admin UI, API documentation, and GraphQL
 
-Admin UI là client của admin API, không phải lớp authorization. Nếu UI không hiển thị nút “Delete user” nhưng endpoint vẫn cho mọi authenticated user gọi, hệ thống vẫn có lỗ hổng.
+An admin UI is merely a client of the admin API, not an authorization layer. If the UI hides a “Delete user” button while the endpoint permits any authenticated user to call it, a vulnerability still exists.
 
-### 10.1. Swagger/OpenAPI và GraphiQL
+### 10.1. Swagger/OpenAPI and GraphiQL
 
-API documentation UI hoặc GraphiQL có thể để lộ route, schema và mutation. Chúng không nhất thiết phải tắt trong mọi môi trường, nhưng nên giới hạn theo môi trường, identity và network. Introspection có thể được bật theo policy; dù tắt introspection, authorization trên resolver vẫn phải đầy đủ.
+API documentation UIs or GraphiQL can reveal routes, schemas, and mutations. They do not need to be disabled in every environment, but should be restricted by environment, identity, and network. Introspection can follow policy; even with introspection disabled, resolver-level authorization must still be complete.
 
-### 10.2. GraphQL admin mutation
+### 10.2. GraphQL admin mutations
 
-GraphQL có thể dùng một endpoint duy nhất cho public và admin query. Khi đó không thể chỉ chặn path `/admin/**`; cần kiểm tra quyền ở resolver/service cho từng mutation và field nhạy cảm. Test alias, fragment, nested resolver và batch để không có nhánh nào bỏ qua policy.
+GraphQL often uses a single endpoint for both public and admin queries. You cannot simply block `/admin/**`; authorization must be checked in resolvers/services for each sensitive mutation and field. Test aliases, fragments, nested resolvers, and batching so no branch bypasses policy.
 
-### 10.3. CSRF và session cho browser admin UI
+### 10.3. CSRF and sessions for browser admin UIs
 
-Nếu admin UI dùng cookie tự động gửi theo browser, cần CSRF protection cho thao tác thay đổi trạng thái, cookie `Secure`, `HttpOnly`, `SameSite` phù hợp và kiểm tra origin theo thiết kế. CORS không thay thế CSRF. Nếu dùng bearer token lưu trong browser, đánh giá nguy cơ XSS và cách bảo vệ token.
+If an admin UI relies on cookies automatically sent by browsers, enforce CSRF protection on state-changing actions, appropriate `Secure`, `HttpOnly`, and `SameSite` cookie attributes, and origin checks per design. CORS does not replace CSRF. If using bearer tokens stored in the browser, assess XSS risk and token protection.
 
-## 11. Audit và kiểm soát thao tác quản trị
+## 11. Auditing and controlling administrative actions
 
-Mọi admin action có tác động cần audit. Một bản ghi nên cho biết:
+Every impactful admin action requires auditing. An audit record should capture:
 
-- Actor hoặc workload identity.
-- Tenant, project hoặc resource scope liên quan.
-- Action/operation và resource ID.
-- Thời điểm, source gateway hoặc correlation ID.
-- Kết quả allow/deny và policy decision code.
-- Lý do/ticket nếu là break-glass hoặc thao tác cần phê duyệt.
-- Giá trị trước/sau ở dạng đã redaction nếu cần điều tra.
+- Actor or workload identity.
+- Relevant tenant, project, or resource scope.
+- Action/operation and resource ID.
+- Timestamp, source gateway, or correlation ID.
+- Allow/deny outcome and policy decision code.
+- Justification/ticket for break-glass or approval-required operations.
+- Redacted before/after values where needed for investigation.
 
-Không ghi password, token, private key, OTP hoặc toàn bộ secret trong audit. Bảo vệ audit store khỏi sửa/xóa bởi chính admin đang bị giám sát; dùng quyền ghi riêng, retention phù hợp và cảnh báo khi audit pipeline bị gián đoạn.
+Never record passwords, tokens, private keys, OTPs, or full secrets in audit logs. Protect audit stores from modification or deletion by the very admins being monitored; use write-only/restricted permissions, proper retention, and alerts on audit pipeline disruptions.
 
-Với thao tác rủi ro cao như grant admin role, rotate signing key, export dữ liệu nhiều tenant hoặc thay đổi network policy, cân nhắc approval hai người (four-eyes), step-up authentication và thông báo real-time. Không cần áp dụng cùng quy trình nặng cho mọi thao tác read-only; phân loại theo tác động và khả năng đảo ngược.
+For high-risk operations such as granting admin roles, rotating signing keys, exporting multi-tenant data, or altering network policies, consider two-person approval (four-eyes), step-up authentication, and real-time notifications. Low-risk read-only actions do not require identical heavyweight workflows; classify by impact and reversibility.
 
-## 12. Kiểm thử admin endpoint không bị public ngoài ý muốn
+## 12. Testing that admin endpoints are not unintentionally public
 
-Kiểm thử phải diễn ra từ đúng các vantage point: Internet/public network, mạng người dùng nội bộ, admin VPN, workload namespace và service identity. Chỉ gọi endpoint từ localhost không chứng minh exposure ngoài thực tế.
+Testing must occur from realistic vantage points: Internet/public network, internal user network, admin VPN, workload namespaces, and service identities. Calling endpoints solely from localhost does not prove real-world exposure.
 
-### 12.1. Kiểm thử từ bên ngoài
+### 12.1. External testing
 
-Trong staging hoặc môi trường kiểm thử được phép, thử truy cập mọi admin hostname, path và port từ một mạng không tin cậy. Kết quả mong đợi là không route được hoặc bị từ chối trước khi lộ dữ liệu. Không thực hiện scan tùy tiện trên hệ thống không thuộc phạm vi kiểm thử.
+In staging or authorized test environments, attempt to access every admin hostname, path, and port from an untrusted network. Expected results are unroutability or rejection before any data leaks. Never run arbitrary scans against systems outside authorized testing scope.
 
-Kiểm tra:
+Verify:
 
-- Admin route không xuất hiện trên public gateway.
-- Management port không mở qua public IP, LoadBalancer hoặc NodePort.
-- Các biến thể path/rewrite không vượt rule.
-- HTTP method không được bảo vệ riêng không thể thay đổi trạng thái.
-- Health response công khai không tiết lộ dependency, host, version hoặc secret ngoài mức cho phép.
+- Admin routes do not exist on the public gateway.
+- Management ports are closed on public IPs, LoadBalancers, and NodePorts.
+- Path/rewrite variants do not bypass rules.
+- Unprotected HTTP methods cannot alter state.
+- Public health responses do not disclose dependencies, hosts, versions, or secrets beyond policy.
 
-### 12.2. Kiểm thử authentication và authorization
+### 12.2. Testing authentication and authorization
 
-Với mỗi operation, chạy các trường hợp:
+For each operation, execute these cases:
 
-| Caller | Kết quả mong đợi |
+| Caller | Expected result |
 |---|---|
-| Không có credential | `401` hoặc từ chối theo contract |
-| Token sai chữ ký/issuer/audience/expiry | Từ chối |
-| User đã đăng nhập nhưng không có admin scope | `403` hoặc `404` theo policy |
-| Operator có scope read nhưng gọi write | Từ chối |
-| Operator có scope nhưng sai tenant/resource | Từ chối |
-| Workload identity không được cấp operation | Từ chối |
-| Break-glass grant hết hạn/đã thu hồi | Từ chối |
-| Operator đủ quyền và MFA context hợp lệ | Chỉ action được cấp mới thành công |
+| No credentials | `401` or rejected per contract |
+| Token with invalid signature/issuer/audience/expiry | Rejected |
+| Authenticated user without admin scope | `403` or `404` per policy |
+| Operator with read scope calling write operation | Rejected |
+| Operator with scope targeting wrong tenant/resource | Rejected |
+| Workload identity not granted the operation | Rejected |
+| Expired/revoked break-glass grant | Rejected |
+| Authorized operator with valid MFA context | Only granted actions succeed |
 
-Test không chỉ kiểm tra status code. Xác minh không có side effect, event, job hoặc thay đổi database khi request bị từ chối.
+Tests must go beyond status codes. Verify that no side effects, events, jobs, or database mutations occur when a request is rejected.
 
-### 12.3. Kiểm thử cấu hình runtime
+### 12.3. Testing runtime configuration
 
-Sau deploy, kiểm tra effective exposure:
+Post-deployment, verify effective exposure:
 
-- Liệt kê listener, bind address và port thực tế.
-- Kiểm tra gateway/Ingress route table đã render.
-- Kiểm tra Service type, endpoints, security group và NetworkPolicy.
-- Xác minh Actuator endpoint được expose đúng danh sách.
-- Kiểm tra profile và environment variable production.
-- Xác minh security filter chain thực sự match từng admin route.
-- Kiểm tra audit event được tạo khi allow và deny.
+- List active listeners, bind addresses, and ports.
+- Inspect rendered gateway/Ingress route tables.
+- Inspect Service types, endpoints, security groups, and NetworkPolicies.
+- Verify the exact list of exposed Actuator endpoints.
+- Check production profiles and environment variables.
+- Confirm security filter chains actually match each admin route.
+- Verify audit events are emitted for both allow and deny outcomes.
 
-Có thể tự động hóa bằng deployment smoke test và policy-as-code. Cần giữ kết quả kiểm tra như release evidence, có timestamp, môi trường và commit/deployment ID.
+Automate these via deployment smoke tests and policy-as-code. Retain test results as release evidence with timestamps, environments, and commit/deployment IDs.
 
-### 12.4. Ma trận kiểm thử tối thiểu
+### 12.4. Minimal test matrix
 
-| Bề mặt | Kiểm tra | Kết quả mong đợi |
+| Surface | Check | Expected result |
 |---|---|---|
-| Public gateway | Gọi `/admin`, `/ops`, `/actuator` | Không expose hoặc từ chối |
-| Management port | Kết nối từ public network | Không thể kết nối |
-| Path rewrite | Encoded slash, trailing slash, rewrite | Không bypass policy |
-| Actuator | Gọi endpoint nhạy cảm không credential | Từ chối |
-| Security chain | Route mới không có matcher cụ thể | Fallback vẫn yêu cầu xác thực |
-| Authorization | Read-only scope gọi write operation | Từ chối |
-| Tenant scope | Operator A truy cập resource tenant B | Từ chối nếu không có grant |
-| Proxy headers | Client giả `X-Forwarded-For` | Không thay đổi danh tính/allowlist decision |
-| Kubernetes | Admin service bị tạo LoadBalancer ngoài ý muốn | CI/runtime policy phát hiện |
-| Audit | Admin action allow/deny | Event có actor, action, result và correlation ID |
+| Public gateway | Request `/admin`, `/ops`, `/actuator` | Not exposed or rejected |
+| Management port | Connect from public network | Connection refused/unreachable |
+| Path rewrite | Encoded slash, trailing slash, rewrite | No policy bypass |
+| Actuator | Call sensitive endpoint without credentials | Rejected |
+| Security chain | New route without specific matcher | Fallback still requires authentication |
+| Authorization | Read-only scope calls write operation | Rejected |
+| Tenant scope | Operator A accesses tenant B resource | Rejected without explicit grant |
+| Proxy headers | Client spoofs `X-Forwarded-For` | Does not alter identity/allowlist decision |
+| Kubernetes | Admin service unintentionally gets LoadBalancer | Caught by CI/runtime policy |
+| Audit | Admin action allow/deny | Event logs actor, action, result, and correlation ID |
 
-## 13. Xử lý khi phát hiện admin endpoint bị public
+## 13. Responding when an admin endpoint is found public
 
-Khi phát hiện endpoint quản trị đang public ngoài ý muốn, xử lý theo thứ tự ưu tiên:
+When an admin endpoint is discovered to be unintentionally public, respond in priority order:
 
-1. Chặn exposure tại gateway, load balancer hoặc firewall để giảm khả năng truy cập ngay.
-2. Xác minh endpoint có yêu cầu authentication/authorization hay đang mở hoàn toàn.
-3. Thu thập access log, audit log, gateway log và deployment history trong khoảng thời gian liên quan.
-4. Xác định request trái phép, actor, IP/source, resource và side effect đã xảy ra.
-5. Thu hồi hoặc xoay vòng credential có khả năng bị lộ; vô hiệu hóa token/session đáng ngờ.
-6. Kiểm tra thay đổi tài khoản, role, config, secret, export, job và dữ liệu.
-7. Sửa policy tại application và infrastructure, bổ sung regression test.
-8. Deploy lại và xác minh từ public network cùng các mạng nội bộ không được phép.
+1. Block exposure immediately at the gateway, load balancer, or firewall to stop further access.
+2. Determine whether the endpoint enforced authentication/authorization or was completely open.
+3. Collect access logs, audit logs, gateway logs, and deployment history for the exposure window.
+4. Identify unauthorized requests, actors, source IPs, affected resources, and executed side effects.
+5. Revoke or rotate potentially exposed credentials; invalidate suspicious tokens/sessions.
+6. Audit changes to accounts, roles, configurations, secrets, exports, jobs, and data.
+7. Fix policies in both application and infrastructure, and add regression tests.
+8. Redeploy and verify from both the public network and unauthorized internal networks.
 
-Không xóa log hoặc chỉ đóng port rồi kết luận sự cố đã kết thúc. Cần đánh giá xem endpoint đã bị truy cập trước khi phát hiện và có dữ liệu/credential nào bị lộ hay không.
+Never delete logs or simply close a port and declare the incident over. Assess whether the endpoint was accessed prior to discovery and whether any data or credentials were compromised.
 
-## 14. Lỗi cấu hình thường gặp
+## 14. Common misconfigurations
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Dựa vào path khó đoán | Attacker có thể dò route hoặc tìm trong bundle/log | Authentication và authorization server-side |
-| Ẩn admin link trên UI | Endpoint vẫn gọi trực tiếp được | Bảo vệ từng operation ở backend |
-| Chỉ dùng CORS | Non-browser client vẫn gọi được | CORS riêng; authn/authz đầy đủ |
-| Public gateway forward wildcard | Route quản trị mới tự động bị expose | Route allowlist và deny admin paths |
-| Management port bind mọi interface | Port phụ bị mở ra mạng ngoài | Bind/network policy/firewall và test runtime |
-| Actuator expose `*` | Lộ config, metrics hoặc endpoint điều khiển | Chỉ expose endpoint cần và bảo vệ detail |
-| Security filter chain không match route | Request rơi vào policy permissive | Matcher/ordering/fallback rõ và integration test |
-| Tin `X-Forwarded-For` từ client | Giả mạo source IP | Chỉ tin proxy đã xác minh và ghi đè header |
-| Cho mọi service trong cluster gọi admin API | Compromised workload có thể quản trị hệ thống | Workload identity, mTLS và permission hẹp |
-| Dùng role `admin` cho mọi chức năng | Quyền quá rộng và khó audit | Scope theo action/resource, least privilege |
-| Không audit thao tác quản trị | Khó điều tra và quy trách nhiệm | Audit bền vững, cảnh báo và retention |
-| Chỉ test ở localhost | Bỏ sót exposure qua ingress/cloud | Test từ public và các network vantage point |
+| Relying on obscure paths | Attackers can probe routes or find them in bundles/logs | Server-side authentication and authorization |
+| Hiding admin links in UI | Endpoints can still be called directly | Protect every operation at the backend |
+| Using CORS alone | Non-browser clients can still invoke APIs | Separate CORS; enforce full authn/authz |
+| Public gateway wildcard forwarding | New admin routes are exposed automatically | Route allowlists and explicit deny on admin paths |
+| Management port bound to all interfaces | Secondary port opened to external networks | Proper bind, network policy, firewall, and runtime tests |
+| Actuator exposing `*` | Leaks config, metrics, or control endpoints | Expose only needed endpoints and protect details |
+| Security filter chain missing routes | Requests fall into permissive policies | Clear matchers/ordering/fallbacks and integration tests |
+| Trusting client `X-Forwarded-For` | Source IP spoofing | Trust only verified proxies that overwrite headers |
+| Letting any cluster service call admin API | Compromised workloads can administer the system | Workload identity, mTLS, and narrow permissions |
+| Using one `admin` role for everything | Overly broad privileges and poor auditability | Action/resource-scoped permissions, least privilege |
+| Not auditing admin actions | Difficult investigation and attribution | Durable auditing, alerts, and retention |
+| Testing only on localhost | Misses ingress/cloud exposure | Test from public and multiple network vantage points |
 
-## 15. Checklist review trước khi phát hành
+## 15. Pre-release review checklist
 
-- [ ] Có inventory đầy đủ REST, Actuator, debug, GraphQL, admin UI, job và internal API.
-- [ ] Mỗi endpoint được phân loại public, admin-private, service-only hoặc disabled.
-- [ ] Admin API có owner, principal, permission và network exposure được ghi rõ.
-- [ ] Public gateway dùng route allowlist; không forward wildcard tới admin service.
-- [ ] Management port, IPv4/IPv6 bind, container port và cloud exposure được kiểm tra.
-- [ ] Admin plane có entry point riêng hoặc security policy riêng được kiểm chứng.
-- [ ] Mọi admin request đều xác thực danh tính; không dựa vào private network đơn thuần.
-- [ ] Token có issuer/audience/scope phù hợp; operator dùng MFA/step-up theo rủi ro.
-- [ ] Permission được tách theo action và resource; object/tenant scope vẫn được kiểm tra.
-- [ ] Break-glass có thời hạn, lý do, audit và tự động thu hồi.
-- [ ] Actuator chỉ expose endpoint cần thiết; health/info không lộ chi tiết nhạy cảm.
-- [ ] SecurityFilterChain matcher, thứ tự và fallback đã được integration test.
-- [ ] CORS, CSRF, cookie và browser session được cấu hình theo đúng threat model.
-- [ ] Proxy header chỉ được tin từ proxy đã xác minh.
-- [ ] Kubernetes Service, Ingress, NetworkPolicy, workload identity và RBAC được review.
-- [ ] OpenAPI/GraphQL/admin UI không bị xem là lớp authorization.
-- [ ] Mọi admin action quan trọng có audit, correlation ID và cảnh báo phù hợp.
-- [ ] Có test từ public network, unauthorized principal và sai scope/tenant.
-- [ ] CI/runtime policy phát hiện route hoặc port quản trị bị expose ngoài dự kiến.
+- [ ] Maintain a complete inventory of REST, Actuator, debug, GraphQL, admin UI, job, and internal APIs.
+- [ ] Classify every endpoint as `public`, `admin-private`, `service-only`, or `disabled`.
+- [ ] Document owner, principal, permission, and network exposure for each admin API.
+- [ ] Public gateway uses a route allowlist; no wildcard forwarding to admin services.
+- [ ] Management ports, IPv4/IPv6 bindings, container ports, and cloud exposures are verified.
+- [ ] Admin plane has an isolated entry point or verified dedicated security policy.
+- [ ] Every admin request authenticates identity; never rely on private networks alone.
+- [ ] Tokens carry appropriate issuer/audience/scopes; operators use MFA/step-up per risk.
+- [ ] Permissions are split by action and resource; object/tenant scopes remain enforced.
+- [ ] Break-glass grants are time-bound, justified, audited, and automatically revoked.
+- [ ] Actuator exposes only required endpoints; health/info do not leak sensitive details.
+- [ ] `SecurityFilterChain` matchers, ordering, and fallbacks are verified by integration tests.
+- [ ] CORS, CSRF, cookies, and browser sessions match the threat model.
+- [ ] Proxy headers are trusted only from verified proxies.
+- [ ] Kubernetes Services, Ingresses, NetworkPolicies, workload identities, and RBAC are reviewed.
+- [ ] OpenAPI/GraphQL/admin UI are never treated as authorization layers.
+- [ ] Critical admin actions emit audit events, correlation IDs, and appropriate alerts.
+- [ ] Tests cover public networks, unauthorized principals, and wrong scopes/tenants.
+- [ ] CI/runtime policies detect unexpectedly exposed admin routes or ports.
 
-## Kết luận
+## Conclusion
 
-Admin endpoint bị public ngoài ý muốn thường là kết quả của nhiều lớp cấu hình không đồng bộ: gateway, management port, security chain, cloud exposure và quyền của workload. Hãy lập inventory trước, tách rõ admin plane, giới hạn entry point ở network layer, xác thực và phân quyền từng operation ở application, đồng thời ghi audit mọi hành động quan trọng. Kiểm thử từ public network và kiểm tra cấu hình runtime sau deploy giúp phát hiện drift trước khi endpoint quản trị trở thành đường vào hệ thống.
+Unintentionally public admin endpoints usually result from misaligned layers of configuration: gateways, management ports, security filter chains, cloud exposure, and workload permissions. Start with an inventory, separate the admin plane, restrict entry points at the network layer, enforce per-operation authentication and authorization in the application, and audit every critical action. Testing from public networks and inspecting runtime configurations post-deployment catch drift before administrative endpoints become entry points into the system.

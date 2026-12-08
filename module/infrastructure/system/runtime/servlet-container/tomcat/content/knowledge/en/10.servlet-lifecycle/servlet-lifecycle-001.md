@@ -1,23 +1,23 @@
-# Đăng ký Servlet bằng descriptor, annotation và API
+# Registering Servlets with Descriptors, Annotations, and APIs
 
-Tomcat cần biết những Servlet nào thuộc ứng dụng web, tên định danh của chúng, URL pattern nào dẫn tới từng Servlet và các tham số khởi tạo cần truyền khi Servlet được tạo. Thông tin này có thể được khai báo trong deployment descriptor `web.xml`, đặt gần lớp Java bằng annotation hoặc đăng ký động qua Servlet API trong giai đoạn khởi tạo ứng dụng.
+Tomcat needs to know which Servlets belong to a web application, their identifying names, which URL patterns route to each Servlet, and which initialization parameters to pass when a Servlet is created. This information can be declared in the `web.xml` deployment descriptor, placed directly on the Java class using annotations, or registered dynamically via the Servlet API during the application initialization phase.
 
-Ba cách đăng ký đều dẫn tới cùng mục tiêu: tạo cấu hình Servlet trong một Web Application Context để container quản lý vòng đời và định tuyến request tới Servlet tương ứng. Chọn cách phù hợp giúp cấu hình dễ đọc, tránh mapping xung đột và kiểm soát được thời điểm khởi tạo.
+All three registration methods lead to the same goal: creating Servlet configurations within a Web Application Context so the container can manage their lifecycle and route requests to the appropriate Servlet. Choosing the right approach keeps configuration readable, avoids conflicting mappings, and controls initialization timing.
 
-## 1. Servlet registration là gì?
+## 1. What is Servlet registration?
 
-Đăng ký Servlet (*Servlet registration*) là quá trình cung cấp metadata cho container. Một đăng ký thường xác định:
+Servlet registration is the process of providing metadata to the container. A registration typically specifies:
 
-- Tên Servlet trong phạm vi ứng dụng web.
-- Lớp Java triển khai Servlet.
-- Một hoặc nhiều URL pattern.
-- Các init parameter.
-- Thời điểm khởi tạo qua `load-on-startup`.
-- Servlet có hỗ trợ xử lý bất đồng bộ hay không.
-- Cấu hình multipart nếu Servlet nhận file upload.
-- Một số thuộc tính bảo mật và vai trò chạy.
+- The Servlet name within the scope of the web application.
+- The Java class implementing the Servlet.
+- One or more URL patterns.
+- Init parameters.
+- Initialization timing via `load-on-startup`.
+- Whether the Servlet supports asynchronous processing.
+- Multipart configuration if the Servlet receives file uploads.
+- Security attributes and execution roles.
 
-Ví dụ một ứng dụng có endpoint:
+For example, an application with endpoints:
 
 | URL | Servlet |
 |---|---|
@@ -25,25 +25,25 @@ Ví dụ một ứng dụng có endpoint:
 | `/orders/*` | `OrderServlet` |
 | `/reports/*` | `ReportServlet` |
 
-Tomcat phải nạp metadata này khi khởi tạo Context, tạo các Wrapper tương ứng và đăng ký URL mapping. Khi request tới, Mapper sử dụng các mapping đã đăng ký để chọn Wrapper cần chạy.
+Tomcat must load this metadata when initializing the Context, create the corresponding Wrappers, and register the URL mappings. When a request arrives, the Mapper uses the registered mappings to select the Wrapper to execute.
 
-Servlet registration thuộc phạm vi một ứng dụng web. Hai ứng dụng khác nhau có thể cùng có Servlet tên `HealthServlet` hoặc cùng khai báo URL pattern `/health` vì chúng nằm trong hai Context độc lập.
+Servlet registration is scoped to a single web application. Two different applications can both have a Servlet named `HealthServlet` or both declare the URL pattern `/health` because they reside in two independent Contexts.
 
-## 2. Ba cách đăng ký chính
+## 2. Three main registration methods
 
-| Cách đăng ký | Nơi khai báo | Phù hợp khi |
+| Registration method | Where declared | Best suited when |
 |---|---|---|
-| Deployment descriptor | `WEB-INF/web.xml` | Muốn quản lý cấu hình tập trung, tường minh và dễ kiểm tra khi triển khai |
-| Annotation | Trên lớp Java như `@WebServlet` | Cấu hình đơn giản, gắn metadata trực tiếp với lớp Servlet |
-| Servlet API | `ServletContext.addServlet()` trong giai đoạn startup | Framework hoặc ứng dụng cần tạo đăng ký dựa trên điều kiện lúc khởi tạo |
+| Deployment descriptor | `WEB-INF/web.xml` | You want centralized, explicit configuration that is easy to inspect at deployment time |
+| Annotation | On the Java class such as `@WebServlet` | Configuration is simple and metadata stays directly attached to the Servlet class |
+| Servlet API | `ServletContext.addServlet()` during startup | A framework or application needs to create registrations conditionally at startup |
 
-Có thể dùng nhiều cách trong cùng một ứng dụng. Tuy nhiên, nên chọn một nguồn cấu hình chính cho mỗi Servlet và URL pattern để tránh khó xác định cấu hình cuối cùng.
+Multiple approaches can be used within the same application. However, you should choose one primary configuration source per Servlet and URL pattern to avoid ambiguity in determining the final effective configuration.
 
-## 3. Cách 1: đăng ký bằng deployment descriptor web.xml
+## 3. Method 1: registering via the web.xml deployment descriptor
 
-`web.xml` nằm trong thư mục `WEB-INF` của ứng dụng web. Descriptor mô tả các thành phần triển khai như Servlet, Filter, Listener, URL mapping, security constraint và tham số cấu hình.
+`web.xml` resides in the `WEB-INF` directory of the web application. The descriptor describes deployment components such as Servlets, Filters, Listeners, URL mappings, security constraints, and configuration parameters.
 
-Ví dụ dưới đây dùng Servlet 6.0 descriptor, phù hợp với Tomcat 10.1 triển khai API Jakarta Servlet 6.0:
+The example below uses a Servlet 6.0 descriptor, suitable for Tomcat 10.1 implementing the Jakarta Servlet 6.0 API:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -76,25 +76,25 @@ Ví dụ dưới đây dùng Servlet 6.0 descriptor, phù hợp với Tomcat 10.
 </web-app>
 ```
 
-Phần tử `servlet` khai báo Servlet và metadata. Phần tử `servlet-mapping` liên kết tên Servlet với URL pattern. Tách hai phần này giúp người vận hành có thể đọc danh sách Servlet và mapping tập trung.
+The `servlet` element declares the Servlet and its metadata. The `servlet-mapping` element binds the Servlet name to a URL pattern. Separating these two parts allows operators to read the list of Servlets and mappings centrally.
 
-### Các trường quan trọng trong servlet declaration
+### Key elements in a servlet declaration
 
-| Phần tử | Ý nghĩa |
+| Element | Meaning |
 |---|---|
-| `servlet-name` | Tên định danh duy nhất của Servlet trong ứng dụng |
-| `servlet-class` | Tên đầy đủ của lớp triển khai Servlet |
-| `init-param` | Tham số khởi tạo dạng tên/giá trị |
-| `load-on-startup` | Yêu cầu container khởi tạo Servlet khi Context khởi động |
-| `async-supported` | Khai báo Servlet cho phép xử lý bất đồng bộ |
-| `multipart-config` | Giới hạn và thư mục tạm cho multipart upload |
-| `run-as` | Vai trò bảo mật mà Servlet sử dụng trong môi trường có container-managed security |
+| `servlet-name` | Unique identifying name of the Servlet within the application |
+| `servlet-class` | Fully qualified name of the Servlet implementation class |
+| `init-param` | Name/value initialization parameter |
+| `load-on-startup` | Instructs the container to initialize the Servlet when the Context starts |
+| `async-supported` | Declares that the Servlet supports asynchronous processing |
+| `multipart-config` | Size limits and temporary directory for multipart uploads |
+| `run-as` | Security role used by the Servlet in an environment with container-managed security |
 
-Tên Servlet phải nhất quán giữa `servlet-name` và phần `servlet-name` trong `servlet-mapping`. Nếu hai tên không khớp, mapping không thể tham chiếu tới declaration mong muốn.
+The Servlet name must be consistent between `servlet-name` in the declaration and `servlet-name` in `servlet-mapping`. If the two names do not match, the mapping cannot reference the intended declaration.
 
-### Khai báo nhiều URL pattern
+### Declaring multiple URL patterns
 
-Một Servlet có thể phục vụ nhiều URL:
+One Servlet can serve multiple URLs:
 
 ```xml
 <servlet-mapping>
@@ -104,11 +104,11 @@ Một Servlet có thể phục vụ nhiều URL:
 </servlet-mapping>
 ```
 
-Cả hai pattern đều trỏ tới cùng một Servlet. Điều này hữu ích khi hai nhóm URL dùng chung logic xử lý. Nếu các URL có chính sách bảo mật hoặc hành vi khác nhau, nên cân nhắc tách Servlet hoặc Filter để cấu hình rõ ràng.
+Both patterns point to the same Servlet. This is useful when two URL groups share the same processing logic. If the URLs require different security policies or behavior, consider separating them into distinct Servlets or Filters for clearer configuration.
 
-### Đọc init parameter trong Servlet
+### Reading init parameters in a Servlet
 
-Giá trị khai báo bằng `init-param` được lấy qua `ServletConfig`:
+Values declared via `init-param` are retrieved through `ServletConfig`:
 
 ```java
 public class ReportServlet extends HttpServlet {
@@ -127,15 +127,15 @@ public class ReportServlet extends HttpServlet {
 }
 ```
 
-Init parameter thuộc về một Servlet cụ thể. Nếu muốn chia sẻ tham số cho toàn bộ ứng dụng web, có thể dùng `context-param` trong `web.xml` và đọc qua `ServletContext.getInitParameter()`.
+An init parameter belongs to a specific Servlet. If you want to share parameters across the entire web application, use `context-param` in `web.xml` and read it via `ServletContext.getInitParameter()`.
 
-## 4. load-on-startup và thời điểm tạo Servlet
+## 4. load-on-startup and Servlet creation timing
 
-Nếu không khai báo `load-on-startup`, Servlet thường được khởi tạo khi request đầu tiên cần tới nó. Đây là khởi tạo lười (*lazy initialization*).
+If `load-on-startup` is not declared, a Servlet is typically initialized when the first request needing it arrives. This is lazy initialization.
 
-Nếu khai báo giá trị không âm, container khởi tạo Servlet trong quá trình khởi động ứng dụng. Các giá trị nhỏ hơn thường được khởi tạo trước các giá trị lớn hơn. Khi nhiều Servlet có cùng giá trị, không nên dựa vào thứ tự khởi tạo cụ thể giữa chúng.
+If a non-negative value is declared, the container initializes the Servlet during application startup. Smaller values are typically initialized before larger values. When multiple Servlets share the same value, you should not rely on a specific initialization order between them.
 
-Ví dụ:
+Example:
 
 ```xml
 <servlet>
@@ -151,15 +151,15 @@ Ví dụ:
 </servlet>
 ```
 
-Khởi tạo khi startup giúp phát hiện sớm lỗi cấu hình, thiếu thư viện hoặc dependency không sẵn sàng. Đổi lại, thời gian khởi động Context có thể tăng và lỗi khởi tạo có thể làm ứng dụng không deploy thành công.
+Initializing at startup helps catch configuration errors, missing libraries, or unavailable dependencies early. In return, Context startup time may increase, and initialization failures may prevent the application from deploying successfully.
 
-Không nên dùng `load-on-startup` để thực hiện công việc nền kéo dài hoặc giữ kết nối không cần thiết. Nếu cần khởi động tài nguyên dùng chung, hãy quản lý vòng đời rõ ràng bằng Listener hoặc cơ chế khởi tạo phù hợp.
+Do not use `load-on-startup` to run long background jobs or hold unnecessary connections. If you need to start shared resources, manage their lifecycle explicitly with a Listener or an appropriate initialization mechanism.
 
-## 5. Cách 2: đăng ký Servlet bằng annotation
+## 5. Method 2: registering Servlets with annotations
 
-Annotation giúp đặt metadata ngay trên lớp Java. Với Jakarta Servlet, annotation phổ biến là `@WebServlet`.
+Annotations place metadata directly on the Java class. In Jakarta Servlet, the common annotation is `@WebServlet`.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.web;
@@ -201,43 +201,43 @@ public class ReportServlet extends HttpServlet {
 }
 ```
 
-Các thuộc tính chính:
+Key attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `name` | Tên đăng ký Servlet; nếu bỏ qua, tên mặc định thường là tên lớp đầy đủ |
-| `urlPatterns` | Danh sách URL pattern |
-| `value` | Alias của `urlPatterns`; chỉ dùng một trong hai |
-| `loadOnStartup` | Giá trị khởi tạo lúc startup |
-| `asyncSupported` | Cho phép Servlet tham gia async processing |
-| `initParams` | Các tham số khởi tạo |
-| `displayName` | Tên hiển thị trong công cụ quản trị |
+| `name` | Servlet registration name; if omitted, the default name is typically the fully qualified class name |
+| `urlPatterns` | List of URL patterns |
+| `value` | Alias for `urlPatterns`; use only one of the two |
+| `loadOnStartup` | Startup initialization order value |
+| `asyncSupported` | Allows the Servlet to participate in async processing |
+| `initParams` | Initialization parameters |
+| `displayName` | Display name in administration tools |
 
-Một lớp Servlet có thể khai báo nhiều URL pattern trong một annotation. Không nên khai báo cả `value` và `urlPatterns` trong cùng một `@WebServlet`, vì hai thuộc tính này là alias cho cùng thông tin.
+A Servlet class can declare multiple URL patterns in a single annotation. Do not declare both `value` and `urlPatterns` in the same `@WebServlet`, as both attributes are aliases for the same information.
 
-### Namespace javax và jakarta
+### javax and jakarta namespaces
 
-Namespace Servlet phụ thuộc phiên bản Tomcat:
+The Servlet namespace depends on the Tomcat version:
 
-| Nền tảng | Import API |
+| Platform | API Import |
 |---|---|
-| Tomcat 9 và Servlet 4.0 | `javax.servlet.*` |
-| Tomcat 10.1 và Servlet 6.0 | `jakarta.servlet.*` |
-| Tomcat 11 và Servlet 6.1 | `jakarta.servlet.*` |
+| Tomcat 9 and Servlet 4.0 | `javax.servlet.*` |
+| Tomcat 10.1 and Servlet 6.0 | `jakarta.servlet.*` |
+| Tomcat 11 and Servlet 6.1 | `jakarta.servlet.*` |
 
-Ví dụ annotation ở trên dùng `jakarta.servlet`, phù hợp với Tomcat 10.1 trở lên. Nếu ứng dụng chạy trên Tomcat 9, cần dùng import `javax.servlet` và descriptor theo Servlet 4.0. Chỉ đổi import không đủ nếu các thư viện phụ thuộc hoặc descriptor cũng đang dùng namespace khác.
+The annotation example above uses `jakarta.servlet`, which fits Tomcat 10.1 and later. If the application runs on Tomcat 9, use `javax.servlet` imports and a Servlet 4.0 descriptor. Simply changing imports is not enough if dependent libraries or the descriptor still use a different namespace.
 
-### Các annotation liên quan
+### Related annotations
 
-Ngoài `@WebServlet`, ứng dụng có thể dùng:
+Beyond `@WebServlet`, an application can use:
 
-- `@WebInitParam`: khai báo init parameter cho Servlet.
-- `@MultipartConfig`: cấu hình Servlet nhận multipart request.
-- `@ServletSecurity`: khai báo security constraint cho Servlet.
-- `@WebFilter`: đăng ký Filter.
-- `@WebListener`: đăng ký Listener.
+- `@WebInitParam`: declares init parameters for a Servlet.
+- `@MultipartConfig`: configures a Servlet to accept multipart requests.
+- `@ServletSecurity`: declares security constraints for a Servlet.
+- `@WebFilter`: registers a Filter.
+- `@WebListener`: registers a Listener.
 
-Ví dụ cấu hình upload:
+Upload configuration example:
 
 ```java
 import jakarta.servlet.annotation.MultipartConfig;
@@ -252,44 +252,44 @@ import jakarta.servlet.http.HttpServlet;
     fileSizeThreshold = 1024 * 1024
 )
 public class UploadServlet extends HttpServlet {
-    // Xử lý Part trong doPost()
+    // Handle Part in doPost()
 }
 ```
 
-Thư mục tạm phải tồn tại hoặc được tạo theo yêu cầu của container, và tài khoản chạy Tomcat phải có quyền cần thiết. Không dùng thư mục upload công khai làm thư mục tạm nếu chưa kiểm soát quyền truy cập và chính sách dọn file.
+The temporary directory must exist or be created as required by the container, and the account running Tomcat must have the necessary permissions. Do not use a public upload directory as a temporary directory without controlling access permissions and file cleanup policies.
 
-## 6. Annotation scanning và metadata-complete
+## 6. Annotation scanning and metadata-complete
 
-Tomcat phát hiện annotation trong các lớp ứng dụng khi xử lý metadata của web application. Việc quét này giúp container tìm `@WebServlet`, `@WebFilter`, `@WebListener` và các annotation triển khai khác.
+Tomcat discovers annotations in application classes when processing web application metadata. This scanning allows the container to find `@WebServlet`, `@WebFilter`, `@WebListener`, and other deployment annotations.
 
-Trong descriptor, thuộc tính `metadata-complete` có thể điều khiển việc xử lý metadata:
+In the descriptor, the `metadata-complete` attribute can control metadata processing:
 
 ```xml
 <web-app
     xmlns="https://jakarta.ee/xml/ns/jakartaee"
     version="6.0"
     metadata-complete="true">
-    <!-- Khai báo triển khai tường minh -->
+    <!-- Explicit deployment declarations -->
 </web-app>
 ```
 
-Khi `metadata-complete="true"`, descriptor được xem là đầy đủ và container không xử lý annotation hoặc web-fragment metadata theo quy tắc của Servlet specification. Vì vậy, một Servlet chỉ được khai báo bằng `@WebServlet` có thể không được đăng ký nếu ứng dụng bật chế độ này.
+When `metadata-complete="true"`, the descriptor is considered complete and the container does not process annotations or web-fragment metadata per the Servlet specification rules. Therefore, a Servlet declared only via `@WebServlet` may not be registered if the application enables this mode.
 
-Chỉ bật `metadata-complete` khi muốn quản lý deployment metadata hoàn toàn bằng descriptor và đã khai báo đầy đủ các thành phần cần thiết. Nếu ứng dụng dựa vào annotation hoặc thư viện cung cấp `web-fragment.xml`, hãy kiểm tra ảnh hưởng trước khi bật.
+Only enable `metadata-complete` when you want to manage deployment metadata entirely through the descriptor and have explicitly declared all required components. If the application relies on annotations or libraries providing `web-fragment.xml`, verify the impact before enabling it.
 
-Việc quét annotation cũng có thể ảnh hưởng thời gian khởi động, nhất là ứng dụng có nhiều JAR. Nên loại trừ hoặc giới hạn quét theo cấu hình được hỗ trợ khi có bằng chứng startup scan là nút thắt; tránh tắt annotation scanning một cách tùy tiện vì có thể làm mất Servlet, Filter hoặc Listener.
+Annotation scanning can also affect startup time, especially in applications with many JARs. Exclude or limit scanning via supported configurations only when there is evidence that startup scanning is a bottleneck; avoid disabling annotation scanning arbitrarily, as doing so can cause Servlets, Filters, or Listeners to be missed.
 
-## 7. Web fragment và thứ tự kết hợp metadata
+## 7. Web fragments and metadata merging order
 
-Thư viện trong `WEB-INF/lib` có thể chứa deployment metadata riêng tại:
+Libraries in `WEB-INF/lib` can contain their own deployment metadata at:
 
 ```text
 META-INF/web-fragment.xml
 ```
 
-Web fragment cho phép thư viện tự khai báo Servlet, Filter, Listener hoặc cấu hình liên quan. Container kết hợp metadata từ `web.xml`, annotation và các web fragment để tạo cấu hình cuối cùng của ứng dụng.
+Web fragments allow libraries to self-declare Servlets, Filters, Listeners, or related configurations. The container merges metadata from `web.xml`, annotations, and web fragments to produce the final application configuration.
 
-Khi thứ tự fragment quan trọng, descriptor hỗ trợ `absolute-ordering`:
+When fragment order matters, the descriptor supports `absolute-ordering`:
 
 ```xml
 <absolute-ordering>
@@ -299,15 +299,15 @@ Khi thứ tự fragment quan trọng, descriptor hỗ trợ `absolute-ordering`:
 </absolute-ordering>
 ```
 
-Thứ tự tương đối có thể được khai báo trong `web-fragment.xml` bằng `ordering`. Việc sắp xếp fragment giúp kiểm soát thứ tự kết hợp metadata và các thành phần cần được nạp.
+Relative ordering can be declared inside `web-fragment.xml` using `ordering`. Ordering fragments helps control the metadata merging sequence and which components get loaded.
 
-Khi dùng fragment từ nhiều thư viện, cần kiểm tra tên fragment, thứ tự và mapping có xung đột không. Một thư viện có thể đăng ký Filter hoặc Servlet mà ứng dụng không nhận ra nếu chỉ đọc `web.xml`.
+When using fragments from multiple libraries, check fragment names, ordering, and whether any mappings conflict. A library may register a Filter or Servlet that the application overlooks if you only read `web.xml`.
 
-## 8. Cách 3: đăng ký động bằng ServletContext API
+## 8. Method 3: dynamic registration via the ServletContext API
 
-Servlet API cung cấp `ServletContext.addServlet()` để thêm Servlet trong giai đoạn khởi tạo ứng dụng. Cách này thường được framework hoặc thư viện sử dụng khi cần đăng ký Servlet dựa trên cấu hình hoặc môi trường.
+The Servlet API provides `ServletContext.addServlet()` to add Servlets during the application initialization phase. This approach is commonly used by frameworks or libraries when Servlets need to be registered based on configuration or runtime environment conditions.
 
-Ví dụ đăng ký trong `ServletContextListener`:
+Example registration in a `ServletContextListener`:
 
 ```java
 package com.example.bootstrap;
@@ -356,25 +356,25 @@ public class ServletRegistrationListener
 }
 ```
 
-Đăng ký động cần diễn ra trong giai đoạn khởi tạo Context. Không gọi `addServlet()` từ phương thức xử lý request hoặc sau khi ứng dụng đã hoàn tất startup. Nếu tên Servlet đã tồn tại, `addServlet()` trả về `null`; nếu URL pattern đã được Servlet khác sử dụng, `addMapping()` trả về tập hợp pattern bị xung đột.
+Dynamic registration must occur during the Context initialization phase. Do not call `addServlet()` from a request-handling method or after the application has finished startup. If the Servlet name already exists, `addServlet()` returns `null`; if a URL pattern is already used by another Servlet, `addMapping()` returns the set of conflicting patterns.
 
-Các thuộc tính có thể cấu hình qua `ServletRegistration.Dynamic` gồm:
+Properties configurable via `ServletRegistration.Dynamic` include:
 
-- URL mapping qua `addMapping()`.
-- Init parameter qua `setInitParameter()` hoặc `setInitParameters()`.
-- Startup order qua `setLoadOnStartup()`.
-- Async support qua `setAsyncSupported()`.
-- Multipart config qua `setMultipartConfig()`.
-- Security metadata qua `setServletSecurity()`.
-- Run-as role qua `setRunAsRole()`.
+- URL mappings via `addMapping()`.
+- Init parameters via `setInitParameter()` or `setInitParameters()`.
+- Startup order via `setLoadOnStartup()`.
+- Async support via `setAsyncSupported()`.
+- Multipart config via `setMultipartConfig()`.
+- Security metadata via `setServletSecurity()`.
+- Run-as role via `setRunAsRole()`.
 
-Nếu có xung đột mapping, hãy xử lý rõ ràng thay vì bỏ qua tập hợp được trả về. Nếu một số pattern đã được đăng ký bởi descriptor hoặc annotation, việc đăng ký động không tự động ghi đè chúng.
+If mapping conflicts occur, handle them explicitly rather than ignoring the returned set. If some patterns were already registered by a descriptor or annotation, dynamic registration does not automatically overwrite them.
 
-## 9. ServletContainerInitializer cho thư viện và framework
+## 9. ServletContainerInitializer for libraries and frameworks
 
-Một thư viện cần tích hợp vào ứng dụng có thể dùng `ServletContainerInitializer` để đăng ký thành phần trong lúc container khởi tạo ứng dụng. Container phát hiện implementation thông qua Java Service Provider mechanism.
+A library that needs to integrate into an application can use `ServletContainerInitializer` to register components while the container is initializing the application. The container discovers implementations via the Java Service Provider mechanism.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.bootstrap;
@@ -414,36 +414,36 @@ public class ReportsInitializer
 }
 ```
 
-Trong JAR chứa initializer, khai báo provider tại:
+In the JAR containing the initializer, declare the provider at:
 
 ```text
 META-INF/services/jakarta.servlet.ServletContainerInitializer
 ```
 
-Nội dung file là tên đầy đủ của implementation:
+The file content is the fully qualified name of the implementation:
 
 ```text
 com.example.bootstrap.ReportsInitializer
 ```
 
-Đối với ứng dụng dùng Servlet API cũ, tên service provider và import phải dùng namespace `javax.servlet`. Không trộn initializer biên dịch cho `javax.servlet` vào môi trường chỉ có `jakarta.servlet`.
+For applications using older Servlet APIs, the service provider name and imports must use the `javax.servlet` namespace. Do not mix an initializer compiled for `javax.servlet` into an environment that only provides `jakarta.servlet`.
 
-Nếu dùng annotation `@HandlesTypes`, container có thể cung cấp tập lớp phù hợp cho tham số `classes` trong `onStartup()`. Cơ chế này hữu ích để framework tìm lớp có annotation hoặc implement interface mà không yêu cầu ứng dụng khai báo từng Servlet.
+If the `@HandlesTypes` annotation is used, the container can supply a set of matching classes to the `classes` parameter in `onStartup()`. This mechanism is useful for frameworks to locate annotated classes or interface implementations without requiring the application to declare each Servlet individually.
 
-## 10. So sánh cấu hình cuối cùng và xử lý xung đột
+## 10. Comparing the final configuration and resolving conflicts
 
-Một ứng dụng có thể nhận metadata từ nhiều nguồn. Khi đó cần xác định cấu hình cuối cùng mà container sử dụng.
+An application may receive metadata from multiple sources. In that case, you need to determine the final configuration used by the container.
 
-Một số nguyên tắc thực hành:
+Practical principles:
 
-- Descriptor có thể bổ sung hoặc ghi đè metadata annotation theo quy tắc của Servlet specification.
-- `metadata-complete="true"` thay đổi việc container xử lý annotation và web fragment.
-- Web fragment có thể đóng góp Servlet, Filter và Listener từ thư viện.
-- Servlet API dynamic registration thêm metadata trong giai đoạn startup; API trả về kết quả khi tên hoặc mapping xung đột.
-- Một URL pattern không nên được cấu hình cho nhiều Servlet khác nhau trong cùng Context.
-- Tên Servlet phải duy nhất trong phạm vi ứng dụng.
+- Descriptors can supplement or override annotation metadata according to Servlet specification rules.
+- `metadata-complete="true"` changes how the container processes annotations and web fragments.
+- Web fragments can contribute Servlets, Filters, and Listeners from libraries.
+- Dynamic Servlet API registration adds metadata during startup; the API returns results when names or mappings conflict.
+- A URL pattern should not be configured for multiple different Servlets in the same Context.
+- Servlet names must be unique within the scope of the application.
 
-Ví dụ lỗi mapping:
+Example mapping error:
 
 ```xml
 <servlet-mapping>
@@ -457,72 +457,71 @@ Ví dụ lỗi mapping:
 </servlet-mapping>
 ```
 
-Hai Servlet cùng nhận một pattern sẽ gây cấu hình không hợp lệ hoặc xung đột khi triển khai. Hãy chọn một Servlet sở hữu pattern đó, hoặc thiết kế mapping riêng cho từng endpoint.
+Two Servlets claiming the same pattern will cause an invalid configuration or conflict at deployment. Choose one Servlet to own that pattern, or design separate mappings for each endpoint.
 
-Để dễ vận hành, có thể áp dụng quy ước:
+For easier operations, you can apply a convention:
 
-| Thành phần | Nguồn đăng ký ưu tiên |
+| Component | Preferred registration source |
 |---|---|
-| Servlet nghiệp vụ chính của ứng dụng | `web.xml` hoặc `@WebServlet`, chọn một nguồn làm chuẩn |
-| Servlet do framework tạo | `ServletContainerInitializer` hoặc API startup |
-| Filter bảo mật và logging | Descriptor hoặc cơ chế bootstrap được quản lý tập trung |
-| Tham số theo môi trường | Environment/configuration provider; tránh hard-code secret trong annotation |
-| Mapping dùng chung của thư viện | Web fragment hoặc initializer có tài liệu rõ ràng |
+| Core business Servlets of the application | `web.xml` or `@WebServlet`, choosing one as the standard source |
+| Framework-created Servlets | `ServletContainerInitializer` or startup API |
+| Security and logging Filters | Descriptor or centrally managed bootstrap mechanism |
+| Environment-specific parameters | Environment/configuration provider; avoid hard-coding secrets in annotations |
+| Shared library mappings | Clearly documented web fragment or initializer |
 
-Không có yêu cầu mọi ứng dụng phải dùng một phương thức duy nhất. Điều quan trọng là đội ngũ có thể tìm ra nguồn khai báo, kiểm tra xung đột và dự đoán kết quả sau deploy.
+There is no requirement that every application use a single method. What matters is that the team can locate declaration sources, check for conflicts, and predict the post-deployment outcome.
 
-## 11. Kiểm tra đăng ký Servlet sau khi triển khai
+## 11. Verifying Servlet registration after deployment
 
-Sau khi deploy WAR, hãy kiểm tra cả log khởi động và hành vi endpoint.
+After deploying a WAR, check both startup logs and endpoint behavior.
 
-Checklist cơ bản:
+Basic checklist:
 
-1. Xác nhận Tomcat đã nạp đúng Context.
-2. Kiểm tra log có lỗi class loading, annotation scanning hoặc deployment descriptor không.
-3. Xác nhận Servlet được khởi tạo nếu dùng `load-on-startup`.
-4. Gọi từng URL pattern đã khai báo.
-5. Kiểm tra init parameter được đọc đúng.
-6. Thử async endpoint nếu bật `async-supported`.
-7. Thử multipart upload nếu có `@MultipartConfig` hoặc `multipart-config`.
-8. Kiểm tra mapping không xung đột với Servlet do framework hoặc thư viện đăng ký.
-9. Xác nhận namespace API khớp phiên bản Tomcat.
+1. Confirm Tomcat loaded the right Context.
+2. Check logs for class loading, annotation scanning, or deployment descriptor errors.
+3. Confirm the Servlet initialized if using `load-on-startup`.
+4. Invoke each declared URL pattern.
+5. Verify init parameters are read properly.
+6. Test async endpoints if `async-supported` is enabled.
+7. Test multipart uploads if `@MultipartConfig` or `multipart-config` is configured.
+8. Verify mappings do not conflict with Servlets registered by frameworks or libraries.
+9. Confirm the API namespace matches the Tomcat version.
 
-Có thể kiểm tra endpoint bằng curl:
+You can test endpoints using curl:
 
 ```bash
 curl -i http://localhost:8080/myapp/health
 curl -i http://localhost:8080/myapp/reports/monthly
 ```
 
-Nếu nhận 404, kiểm tra context path và servlet mapping. Nếu nhận 405, URL có thể đã vào đúng Servlet nhưng HTTP method chưa được xử lý. Nếu Context không khởi động, xem log để tìm lỗi descriptor, class name, dependency hoặc đăng ký động.
+If you receive 404, check the context path and servlet mapping. If you receive 405, the URL may have reached the right Servlet, but the HTTP method is not handled. If the Context fails to start, inspect the logs for descriptor, class name, dependency, or dynamic registration errors.
 
-## 12. Xử lý lỗi thường gặp
+## 12. Common troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Servlet annotation không có hiệu lực | `metadata-complete="true"`, annotation scanning hoặc class packaging sai | `web.xml`, cấu trúc WAR, log startup |
-| `ClassNotFoundException` khi deploy | Sai tên lớp, thiếu JAR hoặc namespace không tương thích | `WEB-INF/classes`, `WEB-INF/lib`, import API |
-| 404 dù Servlet đã compile | URL pattern hoặc Context path không khớp | `servlet-mapping`, `@WebServlet`, URL thực tế |
-| Servlet không khởi tạo khi startup | Thiếu hoặc sai `load-on-startup` | Descriptor, annotation và startup log |
-| `addServlet()` trả về null | Tên Servlet đã được đăng ký | Tìm declaration trong descriptor, annotation, fragment hoặc initializer |
-| `addMapping()` báo conflict | URL pattern đã thuộc Servlet khác | Kiểm tra mapping trong mọi nguồn metadata |
-| Async request ném `IllegalStateException` | Servlet hoặc một Filter trên chain không hỗ trợ async | `async-supported` ở Servlet và Filter |
-| Tomcat không nhận API class | Ứng dụng dùng `javax.servlet` trên container Jakarta hoặc ngược lại | Phiên bản Tomcat, dependency và namespace |
-| Framework không được khởi tạo | Thiếu service provider hoặc initializer không được phát hiện | `META-INF/services`, JAR packaging và startup log |
+| Servlet annotation has no effect | `metadata-complete="true"`, annotation scanning, or incorrect class packaging | `web.xml`, WAR structure, startup logs |
+| `ClassNotFoundException` on deploy | Wrong class name, missing JAR, or incompatible namespace | `WEB-INF/classes`, `WEB-INF/lib`, API imports |
+| 404 even though Servlet compiled | URL pattern or Context path mismatch | `servlet-mapping`, `@WebServlet`, actual URL |
+| Servlet does not initialize on startup | Missing or wrong `load-on-startup` | Descriptor, annotation, and startup logs |
+| `addServlet()` returns null | Servlet name is already registered | Search declarations in descriptor, annotations, fragments, or initializers |
+| `addMapping()` reports conflict | URL pattern already belongs to another Servlet | Check mappings across all metadata sources |
+| Async request throws `IllegalStateException` | Servlet or a Filter in the chain does not support async | `async-supported` on both Servlet and Filters |
+| Tomcat does not recognize API class | Application uses `javax.servlet` on a Jakarta container or vice versa | Tomcat version, dependencies, and namespace |
+| Framework does not initialize | Missing service provider or initializer not discovered | `META-INF/services`, JAR packaging, and startup logs |
 
-Khi có nhiều nguồn đăng ký, hãy tìm cả `web.xml`, annotation, `web-fragment.xml` và initializer. Chỉ kiểm tra một file có thể bỏ sót Servlet được framework thêm vào lúc startup.
+When multiple registration sources exist, check `web.xml`, annotations, `web-fragment.xml`, and initializers. Inspecting only one file can miss Servlets added by frameworks at startup.
 
-## 13. Quy trình lựa chọn phương thức đăng ký
+## 13. Process for choosing a registration method
 
-Có thể quyết định theo nhu cầu:
+You can decide based on your needs:
 
-- Dùng **web.xml** khi cần cấu hình tập trung, dễ review và kiểm soát triển khai bằng file descriptor.
-- Dùng **@WebServlet** khi Servlet đơn giản và metadata nên nằm cạnh lớp Java.
-- Dùng **ServletContext API** khi cần tạo đăng ký động dựa trên cấu hình hoặc điều kiện lúc startup.
-- Dùng **ServletContainerInitializer** khi phát triển thư viện hoặc framework cần tự tích hợp với ứng dụng web.
-- Dùng **web-fragment.xml** khi một thư viện cần đóng gói metadata triển khai cùng JAR.
+- Use **web.xml** when you need centralized configuration that is easy to review and control via descriptor files.
+- Use **@WebServlet** when the Servlet is simple and metadata belongs next to the Java class.
+- Use **ServletContext API** when you need dynamic registration based on startup configuration or conditions.
+- Use **ServletContainerInitializer** when building a library or framework that needs to integrate automatically with web applications.
+- Use **web-fragment.xml** when a library needs to package deployment metadata inside its JAR.
 
-Dù chọn cách nào, hãy bảo đảm tên Servlet, URL pattern, namespace API, thời điểm đăng ký và các tham số khởi tạo đều nhất quán. Sau khi triển khai, kiểm tra log startup và gọi thử từng endpoint để xác nhận Mapper đã định tuyến request tới đúng Wrapper.
+Whichever method you choose, ensure the Servlet name, URL pattern, API namespace, registration timing, and initialization parameters are all consistent. After deployment, inspect startup logs and test each endpoint to confirm the Mapper routes requests to the right Wrapper.
 
-Đăng ký Servlet là bước khai báo để Tomcat quản lý và gọi Servlet trong vòng đời ứng dụng. Descriptor cung cấp cấu hình tập trung, annotation gắn metadata với mã nguồn, còn Servlet API cho phép framework và ứng dụng đăng ký động trong startup. Hiểu ranh giới và thứ tự kết hợp của ba cách này giúp triển khai ứng dụng rõ ràng, hạn chế xung đột mapping và dễ chẩn đoán lỗi trên production.
-
+Servlet registration is the declaration step enabling Tomcat to manage and invoke Servlets across the application lifecycle. Descriptors provide centralized configuration, annotations attach metadata to source code, and the Servlet API allows frameworks and applications to register dynamically at startup. Understanding the boundaries and merging order of these three approaches leads to clearer deployments, fewer mapping conflicts, and easier production troubleshooting.

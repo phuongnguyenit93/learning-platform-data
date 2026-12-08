@@ -1,32 +1,32 @@
-# Import dự án Maven vào IDE từ POM thay vì tự ghép classpath
+# Import a Maven Project into an IDE from the POM Instead of Manually Assembling the Classpath
 
-**Một dự án Java sử dụng Maven phải được mở trong IDE như một *Maven project* từ `pom.xml`, không phải như một Java project rỗng rồi thêm từng file `.jar` vào `Build Path` hoặc `Project Structure`.** `pom.xml` là nguồn khai báo của dependencies, versions, source roots, resources, test classpath, plugins, compiler release, modules và profiles. IDE có nhiệm vụ đọc Maven model và đồng bộ mô hình này thành modules, libraries, Java SDK, source/test roots, build/run configurations; Maven CLI là mốc đối chiếu độc lập khi IDE và build cho kết quả khác nhau.
+**A Java project using Maven must be opened in an IDE as a *Maven project* from `pom.xml`, not as an empty Java project with individual `.jar` files manually added to `Build Path` or `Project Structure`.** `pom.xml` is the source of declarations for dependencies, versions, source roots, resources, the test classpath, plugins, compiler release, modules, and profiles. The IDE's job is to read the Maven model and synchronize this model into modules, libraries, the Java SDK, source/test roots, and build/run configurations; the Maven CLI serves as an independent baseline when the IDE and the build produce different results.
 
-Bài thuộc nhóm **IDE và CI**. Nội dung hướng dẫn quy trình mở đúng dự án từ POM trong **IntelliJ IDEA, Eclipse m2e và Visual Studio Code (Java extensions)**; phân biệt classpath `compile`/`test`/`runtime`, xử lý Maven Wrapper, JDK, repositories/settings, multi-module và active profiles; thực hành với một project **Java 17 + Maven 3.9.x** có dependency Apache Commons Lang, JUnit Jupiter, resource file và plugin chạy Java dùng đúng runtime classpath. Cuối cùng ta chẩn đoán lỗi “IDE đỏ nhưng `mvn verify` xanh” và lỗi “IDE chạy được nhưng CI `mvn verify` đỏ”, rồi đặt checklist đồng bộ IDE–CLI–CI.
+This lesson belongs to the **IDE and CI** group. It guides you through properly opening a project from the POM in **IntelliJ IDEA, Eclipse m2e, and Visual Studio Code (Java extensions)**; distinguishing `compile`/`test`/`runtime` classpaths; handling the Maven Wrapper, JDK, repositories/settings, multi-module projects, and active profiles; and practicing with a **Java 17 + Maven 3.9.x** project featuring Apache Commons Lang, JUnit Jupiter, a resource file, and a plugin running Java with the proper runtime classpath. Finally, we diagnose "red in IDE but green in `mvn verify`" and "works in IDE but red in CI `mvn verify`" errors, and establish an IDE–CLI–CI synchronization checklist.
 
-**Nguyên tắc xuyên suốt:** sửa **`pom.xml` trước**, đồng bộ/reload dự án sau; **không sửa riêng classpath trong IDE để chữa tạm**. IntelliJ IDEA documentation còn nêu rõ dependencies thêm thủ công trong project/module settings có thể bị xóa khi đồng bộ Maven project. Một build chỉ chạy được trên máy developer nhờ “External Libraries” thêm bằng tay chưa phải cấu hình đáng tin cho đồng đội hoặc CI.
+**Guiding principle:** edit **`pom.xml` first**, then synchronize/reload the project; **do not manually patch the classpath inside the IDE as a temporary fix**. IntelliJ IDEA documentation also explicitly states that dependencies added manually in project/module settings may be removed during a Maven project sync. A build that only runs on a developer's machine thanks to manually added "External Libraries" is not a reliable configuration for teammates or CI.
 
-## 1. Vì sao không tự ghép classpath?
+## 1. Why Not Assemble the Classpath Manually?
 
-Ở Java, `classpath` là tập thư mục/classes/JAR mà compiler hoặc JVM có thể tìm thấy. Khi xây một project đơn giản, bạn có thể chạy:
+In Java, the `classpath` is the set of directories/classes/JARs that the compiler or JVM can find. When building a simple project, you can run:
 
 ```bash
 javac -cp lib/dependency.jar -d out src/main/java/example/Main.java
 java -cp out:lib/dependency.jar example.Main
 ```
 
-Tuy nhiên command trên dùng dấu `:` làm classpath separator kiểu Unix; Windows thường dùng `;`. Khi dependencies và modules tăng, có ít nhất sáu rủi ro:
+However, the command above uses `:` as the Unix-style classpath separator; Windows typically uses `;`. As dependencies and modules grow, there are at least six risks:
 
-1. **Không có phiên bản được khai báo rõ.** File `lib/commons-lang3.jar` không thể hiện Maven GAV và version một cách máy đọc được.
-2. **Bỏ sót transitive dependencies.** Library A có thể cần B/C; tự thêm A chưa chắc đủ.
-3. **Nhầm classpath theo mục đích.** JUnit, Mockito là test-scope dependencies, không nên đi vào runtime artifact.
-4. **IDE khác CI.** Những JAR chỉ được cấu hình trong IntelliJ/Eclipse/VS Code workspace không tự tồn tại trên CI.
-5. **Không thống nhất compiler/toolchain.** IDE dùng JDK khác `maven-compiler-plugin` và sinh bytecode/annotation processing khác.
-6. **Khó tái lập và review.** Một thay đổi Build Path trong `.idea`/`.classpath` khó phản ánh đúng nhu cầu thực của build.
+1. **No explicitly declared version.** A file like `lib/commons-lang3.jar` does not express its Maven GAV and version in a machine-readable way.
+2. **Missing transitive dependencies.** Library A may require B/C; manually adding A alone may not be sufficient.
+3. **Mixing up classpaths by purpose.** JUnit and Mockito are test-scope dependencies and should not end up in the runtime artifact.
+4. **IDE differs from CI.** JARs configured only in an IntelliJ/Eclipse/VS Code workspace do not automatically exist on CI.
+5. **Inconsistent compiler/toolchain.** The IDE may use a different JDK from `maven-compiler-plugin` and produce different bytecode or annotation processing output.
+6. **Hard to reproduce and review.** A Build Path change in `.idea`/`.classpath` poorly reflects actual build requirements.
 
-Maven giải quyết bằng **khai báo dependencies và build rules trong POM**, áp dụng dependency resolution/mediation và tạo classpath cho những plugins/test runners tương ứng. IDE có Maven integration để phản ánh mô hình đó; không nên trở thành “nguồn sự thật thứ hai”.
+Maven solves this by **declaring dependencies and build rules in the POM**, applying dependency resolution/mediation, and constructing classpaths for the respective plugins/test runners. The IDE has Maven integration to reflect that model; it should not become a "second source of truth."
 
-### 1.1. Dòng chảy đúng
+### 1.1. The Correct Flow
 
 ```text
 git clone / checkout
@@ -55,58 +55,58 @@ Maven effective model & dependency resolution
   compile + tests     dependencies, Java SDK, tests
 ```
 
-IDE có thể sử dụng builder/test runner riêng để tăng tốc, nhưng **Maven model phải là cơ sở**. Khi cần chắc chắn artifact kết quả tương đương CI, chạy `mvn clean verify` hoặc cấu hình IDE delegate build/test cho Maven.
+An IDE may use its own builder/test runner for speed, but **the Maven model must be the foundation**. When you need to be certain the resulting artifact matches CI, run `mvn clean verify` or configure the IDE to delegate builds/tests to Maven.
 
-## 2. Maven thực sự đọc những gì khi import?
+## 2. What Does Maven Actually Read During Import?
 
-Những điểm quan trọng trong một dự án Maven:
+Important elements in a Maven project:
 
-- **`pom.xml`:** groupId, artifactId, version, packaging, dependencies, plugin executions, properties, build configuration.
-- **Parent POM:** cấu hình kế thừa; có thể ở `../pom.xml`, trong local repository hoặc remote repository.
-- **`dependencyManagement` hoặc BOM:** quản lý versions/scopes/exclusions cho dependencies sẽ được khai ở nơi dùng; **không tự thêm dependency vào classpath** khi chỉ nằm trong dependencyManagement.
-- **`<dependencies>`:** khai dependencies thực sự tham gia resolution và classpaths theo scope.
-- **`<modules>`:** danh sách reactor modules ở aggregator POM; khác với `<parent>` quyết định inheritance.
-- **`settings.xml`:** mirrors, proxy, credentials, active settings profiles, local repository; không commit secrets.
-- **`.mvn`/Maven Wrapper:** hướng dẫn Maven version/build opts; wrapper chỉ pin Maven distribution, không tự pin Java toolchain nếu không có giải pháp bổ sung.
-- **JDK và toolchains:** Maven runtime JDK và Java compiler target; IDE project SDK/JDK for importer/runner có thể khác nhau.
-- **Active Maven profiles và `-D` properties:** đổi dependencies, modules, source roots hoặc plugins; profile khác nhau có thể khiến IDE và CI lệch model.
-- **Maven plugin/extension output:** generated sources, processed resources, annotation processors, compiler/test configuration.
+- **`pom.xml`:** groupId, artifactId, version, packaging, dependencies, plugin executions, properties, and build configuration.
+- **Parent POM:** inherited configuration; may reside at `../pom.xml`, in the local repository, or in a remote repository.
+- **`dependencyManagement` or BOM:** manages versions/scopes/exclusions for dependencies where they are used; **does not automatically add a dependency to the classpath** just by being listed in `dependencyManagement`.
+- **`<dependencies>`:** declares the dependencies that actually participate in resolution and classpaths according to their scope.
+- **`<modules>`:** lists reactor modules in an aggregator POM; distinct from `<parent>`, which determines inheritance.
+- **`settings.xml`:** mirrors, proxy, credentials, active settings profiles, and local repository; do not commit secrets.
+- **`.mvn`/Maven Wrapper:** specifies the Maven version/build opts; the wrapper only pins the Maven distribution and does not automatically pin the Java toolchain without additional configuration.
+- **JDK and toolchains:** the Maven runtime JDK and the Java compiler target; the IDE project SDK and the JDK for the importer/runner may differ.
+- **Active Maven profiles and `-D` properties:** alter dependencies, modules, source roots, or plugins; mismatched profiles can cause IDE and CI models to diverge.
+- **Maven plugin/extension output:** generated sources, processed resources, annotation processors, and compiler/test configuration.
 
-Maven tạo **effective POM** từ các nguồn đó. Một IDE nhận diện Maven project cần hiểu effective model, không chỉ parse vài thẻ `<dependency>` thô trong một POM duy nhất.
+Maven builds the **effective POM** from these sources. An IDE recognizing a Maven project needs to understand the effective model, not just parse a few raw `<dependency>` tags in a single POM.
 
-### 2.1. POM chứ không phải file .classpath/.iml
+### 2.1. The POM, Not `.classpath`/`.iml` Files
 
-Trong Eclipse, classpath được m2e quản lý trong project metadata/`.classpath`; trong IntelliJ, modules/libraries có representation trong IDE workspace; ở VS Code, Java language server sử dụng imported model. Các metadata này có thể được tái tạo hoặc đồng bộ. Không nên sửa trực tiếp generated metadata để “thắng” `pom.xml` vì lần reload tiếp theo có thể làm mất thay đổi.
+In Eclipse, the classpath is managed by m2e in project metadata/`.classpath`; in IntelliJ, modules/libraries have representations in the IDE workspace; in VS Code, the Java language server uses the imported model. This metadata can be regenerated or synchronized. You should not manually edit generated metadata to "override" `pom.xml`, because the next reload can discard those changes.
 
-Bảng so sánh:
+Comparison table:
 
-| Quyết định | Đúng: khai ở Maven/POM hoặc toolchain | Sai: chỉ chỉnh trong IDE |
+| Decision | Right: declare in Maven/POM or toolchain | Wrong: configure only in IDE |
 | --- | --- | --- |
-| Thêm Apache Commons Lang | `<dependency>org.apache.commons:commons-lang3</dependency>` | Add JAR file trong Project Structure |
-| JUnit | JUnit dependency `scope=test` | Đưa JUnit JAR vào global library không khai POM |
-| Java 17 | `maven.compiler.release=17`, chọn JDK tương ứng | Chỉ đổi language level trong editor |
-| Generated code | Annotation processor/plugin và generated source configuration | Mark thư mục generated bằng tay mà không tạo nó khi CI build |
-| Repository nội bộ | Settings/mirror và quyền truy cập hợp lệ | Download JAR thủ công và bỏ vào `lib/` |
-| Multi-module | Root `<modules>` và các child POM/dependency coordinates | Tự tạo modules IDE với đường dẫn khác reactor |
+| Add Apache Commons Lang | `<dependency>org.apache.commons:commons-lang3</dependency>` | Add JAR file in Project Structure |
+| JUnit | JUnit dependency `scope=test` | Put JUnit JAR in a global library without declaring it in the POM |
+| Java 17 | `maven.compiler.release=17`, select corresponding JDK | Only change the language level in the editor |
+| Generated code | Annotation processor/plugin and generated source configuration | Manually mark a generated directory without generating it during CI builds |
+| Internal repository | Valid settings/mirror and access credentials | Manually download JARs and drop them into `lib/` |
+| Multi-module | Root `<modules>` and child POM/dependency coordinates | Manually create IDE modules with paths different from the reactor |
 
-## 3. Scope quyết định classpath như thế nào?
+## 3. How Does Scope Determine the Classpath?
 
-Theo Apache Maven dependency mechanism, scope ảnh hưởng dependency resolution, transitivity và việc một dependency có mặt trên **compile, runtime hoặc test classpath**.
+According to the Apache Maven dependency mechanism, scope affects dependency resolution, transitivity, and whether a dependency is present on the **compile, runtime, or test classpath**.
 
-| Scope | Compile main | Runtime main | Test compile/run | Ghi chú |
+| Scope | Main compile | Main runtime | Test compile/run | Notes |
 | --- | --- | --- | --- | --- |
-| `compile` | Có | Có | Có | Mặc định; thường transitive |
-| `provided` | Có | Không do Maven runtime classpath thông thường | Có | Runtime/container/JDK dự kiến cung cấp; không tự áp khi chạy app standalone |
-| `runtime` | Không dùng để compile main | Có | Có | Ví dụ implementation chỉ cần khi thực thi |
-| `test` | Không | Không | Có | JUnit, Mockito; không phát hành cùng main runtime |
-| `system` | Theo local systemPath | Theo path đã chỉ định | Theo path đã chỉ định | Đặc biệt, không khuyến nghị; Maven không resolve từ repo chuẩn |
-| `import` | Không phải dependency thông thường | Không | Không | Chỉ dùng `type=pom` trong `dependencyManagement` để import BOM |
+| `compile` | Yes | Yes | Yes | Default; usually transitive |
+| `provided` | Yes | Not on standard Maven runtime classpath | Yes | Expected to be provided by runtime/container/JDK; not automatically applied when running a standalone app |
+| `runtime` | Not used to compile main | Yes | Yes | For example, an implementation only needed at execution time |
+| `test` | No | No | Yes | JUnit, Mockito; not distributed with main runtime |
+| `system` | Per local systemPath | Per specified path | Per specified path | Special, not recommended; Maven does not resolve from standard repos |
+| `import` | Not a regular dependency | No | No | Only used with `type=pom` in `dependencyManagement` to import a BOM |
 
-Một JAR có thể xuất hiện trong **test classpath** mà không xuất hiện trong **main runtime classpath**. Ví dụ thư viện JUnit trong `src/test/java` là hợp lệ, nhưng import JUnit trong `src/main/java` sẽ không compile nếu chỉ khai `scope=test` — đó là dấu hiệu đúng của Maven chứ không phải IDE bị lỗi.
+A JAR can appear on the **test classpath** without appearing on the **main runtime classpath**. For instance, using JUnit in `src/test/java` is valid, whereas importing JUnit in `src/main/java` will fail to compile if only `scope=test` is declared—that is Maven working correctly, not an IDE bug.
 
-### 3.1. Compile, test và runtime là ba bài toán khác nhau
+### 3.1. Compile, Test, and Runtime Are Three Different Concerns
 
-Ví dụ:
+Example:
 
 ```xml
 <dependencies>
@@ -124,24 +124,24 @@ Ví dụ:
 </dependencies>
 ```
 
-- `commons-lang3` không khai scope, mặc định `compile`; `src/main/java`, `src/test/java` và chương trình đang chạy đều có thể dùng.
-- `junit-jupiter` chỉ dùng trong test; không đi vào runtime classpath khi chạy main theo mặc định.
-- Nếu IDE thêm JUnit vào **main** classpath thủ công để sửa lỗi import sai, CLI vẫn báo lỗi đúng và team mất thời gian tìm nguyên nhân.
-- Nếu IDE chỉ thêm Commons Lang từ một path local, `mvn test` trên CI sẽ báo `package org.apache.commons.lang3 does not exist` vì POM không khai dependency.
+- `commons-lang3` omits scope, so it defaults to `compile`; `src/main/java`, `src/test/java`, and the running program can all use it.
+- `junit-jupiter` is only for tests; it does not enter the runtime classpath when running main by default.
+- If the IDE manually adds JUnit to the **main** classpath to fix a bad import, the CLI will still rightly report an error and the team wastes time tracking down the root cause.
+- If the IDE only adds Commons Lang from a local path, `mvn test` on CI will fail with `package org.apache.commons.lang3 does not exist` because the POM does not declare the dependency.
 
-### 3.2. Transitive dependencies và version mediation
+### 3.2. Transitive Dependencies and Version Mediation
 
-Maven tự resolve dependencies của dependencies (theo scope, optional/exclusions và dependency mediation). Khi nhiều đường transitively đưa vào phiên bản khác nhau, Maven có luật chọn dependency gần nhất trong graph (*nearest definition*) và thứ tự khai báo ở mức gần bằng nhau có thể quan trọng.
+Maven automatically resolves dependencies of dependencies (respecting scope, optional/exclusions, and dependency mediation). When multiple paths transitively bring in different versions, Maven follows the rule of selecting the nearest definition in the graph (*nearest definition*), and declaration order at equal depth can matter.
 
-IDE nên hiển thị **Maven-resolved** dependency tree. Để điều tra từ Maven CLI:
+The IDE should display the **Maven-resolved** dependency tree. To inspect from the Maven CLI:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Với multi-module chạy từ root, lệnh có thể in tree cho từng module. Không dựa vào thứ tự các JAR trong `.idea/libraries` hoặc `Referenced Libraries` để giải quyết version conflicts; thay bằng `dependencyManagement`/BOM/exclusions có chủ đích rồi reimport.
+For multi-module projects run from the root, this command can print the tree for each module. Do not rely on the ordering of JARs in `.idea/libraries` or `Referenced Libraries` to resolve version conflicts; instead use deliberate `dependencyManagement`/BOM/exclusions and then reimport.
 
-### 3.3. DependencyManagement và BOM không tự add dependency
+### 3.3. `dependencyManagement` and BOMs Do Not Automatically Add Dependencies
 
 ```xml
 <dependencyManagement>
@@ -155,7 +155,7 @@ Với multi-module chạy từ root, lệnh có thể in tree cho từng module.
 </dependencyManagement>
 ```
 
-Chỉ cấu hình version như trên **không đưa commons-lang3 vào classpath**. Một child module phải khai:
+Configuring a version like above **does not put commons-lang3 on the classpath**. A child module must declare:
 
 ```xml
 <dependencies>
@@ -166,21 +166,21 @@ Chỉ cấu hình version như trên **không đưa commons-lang3 vào classpath
 </dependencies>
 ```
 
-Khi đang import IDE và chỉ thấy commons-lang3 trong parent dependencyManagement mà không thấy ở module đang code, hãy kiểm `<dependencies>` thực tế. Không thêm JAR trong IDE để “bù” dependency chưa khai.
+When importing in the IDE and you only see `commons-lang3` in the parent `dependencyManagement` but not in the module you are coding, check the actual `<dependencies>`. Do not add JARs in the IDE to "compensate" for an undeclared dependency.
 
-## 4. Ví dụ Maven 3.9.x + Java 17 hoàn chỉnh
+## 4. Complete Maven 3.9.x + Java 17 Example
 
-Ta tạo một project **đủ nhỏ để kiểm classpath rõ ràng nhưng có dependency thật**:
+We create a project **small enough to inspect the classpath clearly while having real dependencies**:
 
-- Java application dùng `org.apache.commons.lang3.StringUtils` từ Commons Lang3 ở compile/runtime scope.
-- JUnit Jupiter trong test scope, với **4 test methods**.
-- `src/main/resources/app.properties` được Maven Resources Plugin copy vào `target/classes`.
-- Exec Maven Plugin chạy Java main với **runtime classpath do Maven giải quyết**, không tự ghép `lib/*.jar`.
-- Compiler Plugin dùng `--release 17`.
-- Maven Dependency Plugin hỗ trợ xem dependency tree/Classpath.
-- Output Java là **hai dòng ASCII cố định**, giúp kiểm IDE–CLI trên nhiều hệ điều hành.
+- A Java application using `org.apache.commons.lang3.StringUtils` from Commons Lang3 at compile/runtime scope.
+- JUnit Jupiter in test scope, with **4 test methods**.
+- `src/main/resources/app.properties` copied into `target/classes` by the Maven Resources Plugin.
+- Exec Maven Plugin running Java main with the **runtime classpath resolved by Maven**, without manually assembling `lib/*.jar`.
+- Compiler Plugin using `--release 17`.
+- Maven Dependency Plugin supporting dependency tree/classpath inspection.
+- Java output consisting of **two fixed ASCII lines**, making it easy to verify IDE–CLI parity across operating systems.
 
-### 4.1. Cây thư mục
+### 4.1. Directory Tree
 
 ```text
 ide-pom-import-lab/
@@ -198,9 +198,9 @@ ide-pom-import-lab/
                 └── AppTest.java
 ```
 
-Thư mục `target` được Maven tạo; **không tạo thủ công rồi commit**. Không có `lib` hay classpath file tự viết. Sau khi mở root POM, IDE phải hiểu `src/main/java` là production source root, `src/test/java` là test source root, `src/main/resources` là resources và `target` là generated build output.
+The `target` directory is created by Maven; **do not create and commit it manually**. There is no `lib` directory or hand-written classpath file. After opening the root POM, the IDE must recognize `src/main/java` as the production source root, `src/test/java` as the test source root, `src/main/resources` as resources, and `target` as generated build output.
 
-### 4.2. POM đầy đủ
+### 4.2. Complete POM
 
 File `ide-pom-import-lab/pom.xml`:
 
@@ -286,11 +286,11 @@ File `ide-pom-import-lab/pom.xml`:
 </project>
 ```
 
-**Tại sao POM này đủ dùng trong cả ba IDE?** Nó khai Maven-standard source roots; compiler release; tất cả library dependencies với version/scope; unit test runner version; resources lifecycle; và plugin chạy Java với runtime classpath đúng. Không có IDE-specific `.iml`, `.classpath`, `.vscode/settings.json` hay đường dẫn `C:\Users\...\libs` bắt buộc cho build.
+**Why is this POM sufficient in all three IDEs?** It declares Maven-standard source roots, the compiler release, all library dependencies with versions/scopes, the unit test runner version, the resources lifecycle, and the plugin to run Java with the proper runtime classpath. No IDE-specific `.iml`, `.classpath`, `.vscode/settings.json`, or `C:\Users\...\libs` paths are required for the build.
 
-Plugin `exec-maven-plugin:java` chạy main trong JVM của Maven với project dependencies theo `classpathScope`. Nó không tạo một OS process `java` riêng như `exec:exec`; do đó có khác biệt về thread/process behavior so với chạy CLI thuần, nhưng đủ chính xác để minh họa **Maven-managed classpath**. `runtime` scope mặc định bao gồm compile/runtime dependencies, **không bao gồm JUnit test-scope**.
+The `exec-maven-plugin:java` goal runs main inside Maven's JVM with project dependencies according to `classpathScope`. It does not spawn a separate OS `java` process like `exec:exec`; therefore, thread/process behavior differs from running via pure CLI, but it accurately demonstrates a **Maven-managed classpath**. The `runtime` scope by default includes compile/runtime dependencies and **excludes JUnit test-scope dependencies**.
 
-### 4.3. Source: App.java
+### 4.3. Source: `App.java`
 
 File `src/main/java/vn/example/ide/App.java`:
 
@@ -336,15 +336,15 @@ public final class App {
 }
 ```
 
-Chú ý:
+Notes:
 
-- `org.apache.commons.lang3.StringUtils` **không** thuộc JDK; nếu POM thiếu dependency, compile sẽ fail cả ở CLI lẫn IDE đã import chuẩn.
-- `StringUtils.normalizeSpace` loại khoảng trắng thừa; `Locale.ROOT` tránh kết quả uppercase phụ thuộc ngôn ngữ máy.
-- `App.class.getResourceAsStream("/app.properties")` đọc resource từ **classpath**, không phụ thuộc working directory.
-- Dùng `try-with-resources` để đóng stream; có lỗi rõ nếu resource bị thiếu.
-- Đây là executable `main` trong Java class, nhưng main JAR không mặc định có manifest `Main-Class`; `exec:java` vẫn chạy được vì khai `mainClass`.
+- `org.apache.commons.lang3.StringUtils` is **not** part of the JDK; if the POM lacks this dependency, compilation will fail both on the CLI and in a properly imported IDE.
+- `StringUtils.normalizeSpace` collapses extra whitespace; `Locale.ROOT` prevents machine-locale-dependent uppercasing results.
+- `App.class.getResourceAsStream("/app.properties")` reads the resource from the **classpath**, independent of the working directory.
+- Uses `try-with-resources` to close the stream and fails clearly if the resource is missing.
+- This is an executable `main` in a Java class, though the main JAR does not have a `Main-Class` manifest entry by default; `exec:java` still runs because `mainClass` is configured.
 
-### 4.4. Resource: app.properties
+### 4.4. Resource: `app.properties`
 
 File `src/main/resources/app.properties`:
 
@@ -352,11 +352,11 @@ File `src/main/resources/app.properties`:
 label=from-resources
 ```
 
-Maven Resources Plugin mặc định copy file này vào `target/classes/app.properties` khi chạy `process-resources`. Trong IDE được import chuẩn, `src/main/resources` là một resource root tương ứng, giúp debug/run nhận được `app.properties`.
+The Maven Resources Plugin copies this file to `target/classes/app.properties` by default when `process-resources` runs. In a properly imported IDE, `src/main/resources` is the corresponding resource root, allowing debug/run sessions to find `app.properties`.
 
-**Không dùng `new FileInputStream("src/main/resources/app.properties")` cho runtime library code** chỉ để chữa lỗi khi IDE launch từ workspace root. Cách đó phụ thuộc current working directory và sẽ fail khi chạy JAR trên máy khác. Dùng ClassLoader/Class resource API và khai resources đúng Maven conventions.
+**Do not use `new FileInputStream("src/main/resources/app.properties")` in runtime library code** just to patch an issue when the IDE launches from the workspace root. That approach depends on the current working directory and will fail when running the JAR on another machine. Use the ClassLoader/Class resource API and declare resources following Maven conventions.
 
-### 4.5. Tests: AppTest.java
+### 4.5. Tests: `AppTest.java`
 
 File `src/test/java/vn/example/ide/AppTest.java`:
 
@@ -393,11 +393,11 @@ class AppTest {
 }
 ```
 
-Có **4 methods `@Test`**. JUnit Jupiter là dependency test-scope, nên có mặt trong test compiler/test runtime nhưng **không** nằm trong `main` compile/runtime classpath. Surefire 3.5.2 chạy test class theo convention `*Test`.
+There are **4 `@Test` methods**. JUnit Jupiter is a test-scope dependency, so it is present in test compilation/test runtime but **not** on the `main` compile/runtime classpath. Surefire 3.5.2 executes test classes matching the `*Test` convention.
 
-### 4.6. Lệnh build và stdout thực tế cần đối chiếu
+### 4.6. Build Commands and Actual Stdout to Compare
 
-Tại root project:
+At the project root:
 
 ```bash
 java -version
@@ -406,44 +406,44 @@ mvn -B clean verify
 mvn -q exec:java
 ```
 
-Lệnh `mvn -B clean verify` sẽ compile Java 17, copy resources, compile test, chạy bốn JUnit tests và package main JAR. Khi plugins/dependencies resolve được và code được chép đúng, Maven dự kiến kết thúc `BUILD SUCCESS`.
+The command `mvn -B clean verify` will compile Java 17, copy resources, compile tests, run the four JUnit tests, and package the main JAR. When plugins/dependencies resolve and code is copied properly, Maven is expected to finish with `BUILD SUCCESS`.
 
-**Hai dòng stdout chính xác do `App.main` in ra** (với `-q`, Maven không in INFO logs thông thường; lỗi/extension logs ngoài App có thể vẫn xuất hiện):
+**The exact two stdout lines printed by `App.main`** (with `-q`, Maven suppresses normal INFO logs; errors or extension logs outside App may still appear):
 
 ```text
 normalized=HELLO MAVEN
 label=from-resources
 ```
 
-`mvn -q exec:java` yêu cầu project đã compile trước đó (ở đây `verify` đã chạy). Từ thư mục project sạch chỉ có POM/source mà chưa build, dùng:
+`mvn -q exec:java` requires the project to have already been compiled (here `verify` has already run). From a clean project directory containing only POM/source without a prior build, use:
 
 ```bash
 mvn -q compile exec:java
 ```
 
-vì `exec:java` tự nó **không thay việc compile source**. Với `exec:java` có `classpathScope=runtime`, Commons Lang3 có mặt, còn JUnit test library không được đưa vào classpath của main.
+because `exec:java` by itself **does not replace compiling sources**. Since `exec:java` uses `classpathScope=runtime`, Commons Lang3 is present while the JUnit test library is excluded from main's classpath.
 
-### 4.7. Vì sao không chạy java -cp target/classes một cách tùy ý?
+### 4.7. Why Not Arbitrarily Run `java -cp target/classes`?
 
-Sau `mvn verify`, thử:
+After `mvn verify`, try:
 
 ```bash
 java -cp target/classes vn.example.ide.App
 ```
 
-Lệnh này chỉ đưa **project output directory** vào classpath, **không có Commons Lang3 JAR**. Với `App.normalize`, JVM có thể báo `NoClassDefFoundError: org/apache/commons/lang3/StringUtils` khi method đó cần load library. Đây là một **negative example có chủ đích** của classpath thiếu.
+This command only puts the **project output directory** on the classpath, **without the Commons Lang3 JAR**. With `App.normalize`, the JVM may throw `NoClassDefFoundError: org/apache/commons/lang3/StringUtils` when that method needs to load the library. This is an **intentional negative example** of an incomplete classpath.
 
-Chữa đúng: chạy bằng `mvn exec:java` hoặc xây một **runtime classpath từ Maven Dependency Plugin**, hoặc đóng gói executable/shaded distribution phù hợp. **Không lấy đường dẫn tùy ý tới JAR trong `~/.m2/repository` rồi hardcode vào IDE**; làm như vậy tạo cấu hình chỉ chạy trên máy một người.
+Proper fix: run with `mvn exec:java`, construct a **runtime classpath from the Maven Dependency Plugin**, or package an appropriate executable/shaded distribution. **Do not grab arbitrary JAR paths in `~/.m2/repository` and hardcode them into the IDE**; doing so creates a configuration that only works on one person's machine.
 
-### 4.8. Maven Dependency Plugin kiểm cây dependency
+### 4.8. Maven Dependency Plugin to Inspect the Dependency Tree
 
-Từ root:
+From the root:
 
 ```bash
 mvn -B dependency:tree
 ```
 
-Vì POM đã pin Maven Dependency Plugin 3.8.1, command cho thấy direct dependency `commons-lang3` và `junit-jupiter` (cùng transitive JUnit components), scopes và versions thực sự được giải quyết. Nếu muốn output machine-readable để diff/CI:
+Because the POM pins Maven Dependency Plugin 3.8.1, the command shows direct dependencies `commons-lang3` and `junit-jupiter` (along with transitive JUnit components), as well as the actually resolved scopes and versions. If you want machine-readable output for diffing/CI:
 
 ```bash
 mvn -B dependency:tree \
@@ -451,158 +451,158 @@ mvn -B dependency:tree \
   -DoutputFile=target/dependency-tree.json
 ```
 
-Trên Windows PowerShell dùng một dòng:
+On Windows PowerShell use a single line:
 
 ```powershell
 mvn.cmd -B dependency:tree -DoutputType=json -DoutputFile=target/dependency-tree.json
 ```
 
-Maven Dependency Plugin 3.8.1 hỗ trợ JSON output cho `dependency:tree`. Đây là bằng chứng Maven resolver chọn gì, không phải kết quả người dùng đã tick trong IDE Project Structure.
+Maven Dependency Plugin 3.8.1 supports JSON output for `dependency:tree`. This is evidence of what the Maven resolver selected, not what a user manually ticked in IDE Project Structure.
 
-## 5. Import dự án vào IntelliJ IDEA
+## 5. Importing the Project into IntelliJ IDEA
 
-IntelliJ IDEA có Maven integration. Tên menu có thể thay đổi nhẹ theo phiên bản/giao diện; mục tiêu là **đăng ký root `pom.xml` làm một Maven project có thể sync**, không chỉ mở folder và đặt JAR classpath thủ công.
+IntelliJ IDEA has built-in Maven integration. Menu names may vary slightly by version/UI; the goal is to **register the root `pom.xml` as a syncable Maven project**, not merely open a folder and configure JAR classpaths manually.
 
-### 5.1. Từ repository đã clone
+### 5.1. From a Cloned Repository
 
-1. Clone/checkout project bằng Git và xác nhận root có `pom.xml`.
-2. Chọn **File → Open**, chọn thư mục `ide-pom-import-lab` hoặc chính `pom.xml` theo phiên bản IDEA.
-3. Mở project như một **Maven project**; cho IDE thực hiện Maven import/index/dependency resolution.
-4. Nếu được hỏi, chọn **Project SDK / Maven importer JDK** phù hợp Java 17+, và Maven distribution đúng dự án (Maven Wrapper khi repo có cấu hình).
-5. Mở **Maven tool window**; kiểm thấy `ide-pom-import-lab`, `Lifecycle`, `Plugins`, `Dependencies`.
-6. Trong Project view, kiểm `src/main/java`/`src/test/java`/`src/main/resources` được nhận dạng phù hợp; `target` là build output.
-7. Mở `App.java`; import `StringUtils` không đỏ khi Maven dependencies đã resolve.
-8. Mở `AppTest.java`; `org.junit.jupiter.api.Test` chỉ cần hiện diện trên **test classpath**.
-9. Chạy Maven lifecycle `clean verify` từ Maven tool window/terminal. Dùng Run Configuration với `vn.example.ide.App` để so stdout.
+1. Clone/checkout the project with Git and verify the root contains `pom.xml`.
+2. Choose **File → Open**, selecting the `ide-pom-import-lab` directory or `pom.xml` directly depending on your IDEA version.
+3. Open the project as a **Maven project**; let the IDE run Maven import/indexing/dependency resolution.
+4. If prompted, choose a **Project SDK / Maven importer JDK** compatible with Java 17+, and the Maven distribution matching the project (Maven Wrapper if configured in the repo).
+5. Open the **Maven tool window**; verify `ide-pom-import-lab`, `Lifecycle`, `Plugins`, and `Dependencies` appear.
+6. In the Project view, check that `src/main/java`/`src/test/java`/`src/main/resources` are recognized appropriately and `target` is marked as build output.
+7. Open `App.java`; the `StringUtils` import should not be red once Maven dependencies have resolved.
+8. Open `AppTest.java`; `org.junit.jupiter.api.Test` only needs to be present on the **test classpath**.
+9. Run the Maven lifecycle `clean verify` from the Maven tool window or terminal. Use a Run Configuration for `vn.example.ide.App` to compare stdout.
 
-**Dấu hiệu import đúng:** module Maven xuất hiện trong Maven tool window, dependencies hiển thị từ POM, editor hiểu JDK/sources/tests/resources và Maven CLI build pass.
+**Signs of a proper import:** the Maven module appears in the Maven tool window, dependencies are displayed from the POM, the editor recognizes the JDK/sources/tests/resources, and the Maven CLI build passes.
 
-### 5.2. Sau khi thêm hoặc đổi dependency trong pom.xml
+### 5.2. After Adding or Changing a Dependency in `pom.xml`
 
-Ví dụ thêm một `<dependency>` hoặc đổi version:
+For example, adding a `<dependency>` or changing a version:
 
-- Sửa `pom.xml` — **đây là bước quyết định**.
-- Dùng thông báo **Sync Maven Changes** hoặc **Reload/Sync All Maven Projects** trong Maven tool window (tên nút thay đổi theo bản IDE).
-- Kiểm plugin import hoàn tất và dependency đã hiện ở Maven tool window.
-- Nếu code vẫn đỏ, thử `mvn -B clean test` trong terminal IDE/terminal hệ điều hành để phân biệt lỗi Maven resolution và lỗi IDE index.
-- Không vào `Project Structure → Modules → Dependencies` thêm JAR thủ công để “che lỗi”, vì Maven sync có thể gỡ thư viện thêm thủ công.
+- Edit `pom.xml`—**this is the decisive step**.
+- Use the **Sync Maven Changes** notification or **Reload/Sync All Maven Projects** in the Maven tool window (button name varies by IDE version).
+- Verify the plugin import completes and the dependency appears in the Maven tool window.
+- If code is still red, try `mvn -B clean test` in the IDE terminal or OS terminal to distinguish Maven resolution errors from IDE index issues.
+- Do not go to `Project Structure → Modules → Dependencies` to manually add JARs to "mask the error," as Maven sync may remove manually added libraries.
 
-JetBrains IDEA documentation hiện hành mô tả Maven project model là nguồn chính và nhắc rằng dependencies thêm trong Project Structure không tương ứng POM có thể bị xóa khi sync.
+Current JetBrains IDEA documentation describes the Maven project model as the primary source and warns that dependencies added in Project Structure that do not correspond to the POM may be removed on sync.
 
-### 5.3. JDK cho IDE không chỉ có một nút
+### 5.3. There Is More Than One JDK Setting in the IDE
 
-Trong IntelliJ có thể phân biệt:
+In IntelliJ you can distinguish:
 
-- **Project SDK:** JDK IDE dùng cho source analysis/run/test configurations.
-- **Module SDK / language level:** khả năng của từng module, thường đi theo Maven compiler config nếu import chính xác.
-- **JDK for Maven importer:** JDK chạy quá trình import Maven model.
-- **JRE/JDK for Maven runner:** JDK dùng khi chạy Maven goals từ IDE.
-- **Maven distribution:** Bundled Maven, external Maven installation hoặc Maven Wrapper.
+- **Project SDK:** the JDK the IDE uses for source analysis and run/test configurations.
+- **Module SDK / language level:** per-module capabilities, usually following the Maven compiler config when properly imported.
+- **JDK for Maven importer:** the JDK that executes the Maven model import process.
+- **JRE/JDK for Maven runner:** the JDK used when running Maven goals from the IDE.
+- **Maven distribution:** Bundled Maven, external Maven installation, or Maven Wrapper.
 
-Đặt tất cả cùng Java 17 (hoặc toolchain được project hỗ trợ) giúp giảm khác biệt. `maven.compiler.release=17` **không tự biến một JDK 11 thành JDK 17**; phải cài/chọn JDK hỗ trợ. Nếu Maven runtime JDK quá cũ, build fail trước khi project compile, dù editor đang đặt language level 17.
+Setting all of these to Java 17 (or a project-supported toolchain) minimizes discrepancies. `maven.compiler.release=17` **does not magically turn a JDK 11 into a JDK 17**; you must install/select a supporting JDK. If the Maven runtime JDK is too old, the build fails before the project even compiles, even if the editor language level is set to 17.
 
-### 5.4. IDE builder so với Maven builder
+### 5.4. IDE Builder vs. Maven Builder
 
-IntelliJ có builder/runner nội bộ và lựa chọn ủy quyền build/run cho Maven. Hai chế độ có thể khác nhau nếu project phụ thuộc plugin goals sinh mã/resource, APT hoặc packaging đặc biệt. Để xuất bản sản phẩm, luôn dùng **`mvn clean verify` hoặc release pipeline Maven** làm căn cứ cuối.
+IntelliJ has its own internal builder/runner as well as an option to delegate build/run actions to Maven. The two modes can behave differently if the project relies on plugin goals that generate code/resources, APT, or special packaging. For producing release artifacts, always use **`mvn clean verify` or the Maven release pipeline** as the final authority.
 
-Nếu Run trong IntelliJ chạy tốt nhưng `mvn test` fail, hãy tìm configuration chỉ tồn tại trong IDE: manual classpath, working directory, JDK, environment variables, annotation processing, hoặc test runner khác.
+If Run in IntelliJ succeeds while `mvn test` fails, look for configurations that exist only in the IDE: manual classpath entries, working directory, JDK, environment variables, annotation processing, or a different test runner.
 
-## 6. Import dự án vào Eclipse với m2e
+## 6. Importing the Project into Eclipse with m2e
 
-**Eclipse m2e** đọc POM và quản lý classpath/build path thông qua Maven integration. Hãy chọn wizard Maven, không chọn “Existing Projects into Workspace” cho một thư mục chỉ có `pom.xml` rồi tự thêm external JAR.
+**Eclipse m2e** reads the POM and manages the classpath/build path via Maven integration. Choose the Maven wizard rather than "Existing Projects into Workspace" for a directory that only has `pom.xml` and then manually adding external JARs.
 
-Các bước thông dụng:
+Common steps:
 
-1. Mở Eclipse có **Maven Integration for Eclipse (m2e)**.
-2. Chọn **File → Import → Maven → Existing Maven Projects**.
-3. Chọn root directory chứa `pom.xml`.
-4. Eclipse tìm root/child POMs; chọn các projects cần import rồi Finish.
-5. Chờ m2e resolve dependencies và update Java Build Path.
-6. Mở **Project Explorer**: kiểm `Maven Dependencies` container thay vì một danh sách external JAR thêm bằng tay.
-7. Kiểm `Java Build Path`, `JRE System Library`/JDK 17 và `src/main/java`/`src/test/java` root types.
-8. Chạy **Run As → Maven test/verify** (hoặc Maven Run Configuration với `clean verify`), đối chiếu Maven CLI.
-9. Chạy `App.main` như Java Application nếu classpath Maven đã sync, so hai dòng stdout.
+1. Open Eclipse with **Maven Integration for Eclipse (m2e)**.
+2. Choose **File → Import → Maven → Existing Maven Projects**.
+3. Select the root directory containing `pom.xml`.
+4. Eclipse detects root/child POMs; select the projects to import and click Finish.
+5. Wait for m2e to resolve dependencies and update the Java Build Path.
+6. Open **Project Explorer**: verify the `Maven Dependencies` container is used rather than a list of manually added external JARs.
+7. Check `Java Build Path`, `JRE System Library`/JDK 17, and `src/main/java`/`src/test/java` root types.
+8. Run **Run As → Maven test/verify** (or a Maven Run Configuration with `clean verify`), and compare against the Maven CLI.
+9. Run `App.main` as a Java Application once the Maven classpath has synced, and compare the two stdout lines.
 
-Sau khi sửa `pom.xml` hoặc chuyển Git branch:
+After editing `pom.xml` or switching Git branches:
 
-- Chọn project → **Maven → Update Project…** (shortcut thường **Alt+F5**).
-- Chọn các Maven modules bị ảnh hưởng; để m2e đồng bộ dependency container và project configuration.
-- Nếu source/resource artifacts chưa sinh, chạy goals cần thiết theo build lifecycle; chỉ m2e import không nhất thiết gọi mọi custom generator plugin.
-- Dùng **Refresh**/Project Clean có kiểm soát khi Eclipse hiển thị stale state.
-- Không chỉnh thủ công `.classpath` để thêm JAR ngoài POM; m2e có thể ghi lại classpath ở lần cập nhật sau.
+- Select the project → **Maven → Update Project…** (shortcut is usually **Alt+F5**).
+- Select the affected Maven modules; let m2e synchronize the dependency container and project configuration.
+- If source/resource artifacts have not been generated yet, run the necessary lifecycle goals; m2e import alone does not necessarily invoke every custom generator plugin.
+- Use **Refresh**/Project Clean deliberately when Eclipse shows stale state.
+- Do not manually edit `.classpath` to add JARs outside the POM; m2e can overwrite the classpath on the next update.
 
-Theo FAQ m2e, action Update Project configuration có default goals liên quan `process-resources` tùy preferences; không suy diễn rằng Eclipse import luôn chạy toàn bộ `verify` hoặc generator đặc biệt. Nếu Maven CLI build xanh mà Eclipse báo **“Plugin execution not covered by lifecycle configuration”**, cần m2e connector/lifecycle mapping phù hợp, không có nghĩa dependency JAR đã thiếu hoặc Maven CLI bị lỗi.
+According to the m2e FAQ, the Update Project configuration action has default goals related to `process-resources` depending on preferences; do not assume Eclipse import always executes all of `verify` or special generators. If the Maven CLI build is green while Eclipse reports **"Plugin execution not covered by lifecycle configuration,"** you need an appropriate m2e connector/lifecycle mapping; it does not mean a dependency JAR is missing or that the Maven CLI is broken.
 
-### 6.1. Eclipse và nhiều module
+### 6.1. Eclipse and Multi-Module Projects
 
-Với reactor, hãy import từ **root POM** để m2e nhận diện các child modules, project references và dependencies. Nếu chỉ import một child module, Maven có thể tìm parent POM ở local repository hoặc đường `relativePath` chưa tồn tại, dẫn đến lỗi. Đừng tự copy compiled child JAR vào build path; import sibling modules hoặc chạy Maven reactor/local install đúng cách.
+For a reactor, import from the **root POM** so m2e recognizes child modules, project references, and dependencies. If you only import a single child module, Maven may look for the parent POM in the local repository or at a `relativePath` that does not exist, causing errors. Do not manually copy compiled child JARs onto the build path; import sibling modules or run the Maven reactor/local install properly.
 
-## 7. Import vào Visual Studio Code với Java extensions
+## 7. Importing into Visual Studio Code with Java Extensions
 
-VS Code không phải IDE Java đầy đủ theo mặc định. Để làm việc hiệu quả với Maven, cần **Extension Pack for Java** (bao gồm Java language support, debugger/test tools) và **Maven for Java**. Theo tài liệu Microsoft, có thể mở folder chứa `pom.xml`; Java extensions sẽ nhận diện và import Java project/module trong workspace.
+VS Code is not a full Java IDE by default. To work effectively with Maven, you need **Extension Pack for Java** (which includes Java language support and debugger/test tools) and **Maven for Java**. Per Microsoft documentation, you can open the folder containing `pom.xml`; the Java extensions will recognize and import the Java project/modules in the workspace.
 
-Quy trình:
+Workflow:
 
-1. Cài các Java extensions phù hợp (từ marketplace/extension policy của tổ chức).
-2. Chọn **File → Open Folder…**, trỏ tới root `ide-pom-import-lab` chứa `pom.xml`.
-3. Chờ Java language server và Maven for Java extension hoàn thành import/indexing và dependency resolution.
-4. Mở panel **JAVA PROJECTS** và panel **MAVEN**; kiểm project và Maven dependencies/modules được hiển thị.
-5. Nếu thêm module hoặc đổi POM mà project chưa hiện, mở Command Palette → **Java: Import Java projects in workspace**.
-6. Đảm bảo VS Code Java runtime settings và Maven runner dùng JDK được dự án chấp thuận (Java 17 ở ví dụ).
-7. Chạy `mvn -B clean verify` trong terminal của VS Code; chạy class `App` bằng Java Run/Debug và kiểm output.
-8. Đừng cấu hình `java.project.referencedLibraries` bằng các local `lib/*.jar` để thay thế dependencies của Maven project — tính năng đó phục vụ unmanaged Java projects; Maven project phải để extension/Maven quản lý classpath.
+1. Install the appropriate Java extensions (per your organization's marketplace/extension policy).
+2. Choose **File → Open Folder…**, pointing to the `ide-pom-import-lab` root containing `pom.xml`.
+3. Wait for the Java language server and the Maven for Java extension to finish importing/indexing and dependency resolution.
+4. Open the **JAVA PROJECTS** panel and the **MAVEN** panel; verify the project and its Maven dependencies/modules appear.
+5. If you add a module or edit the POM and the project doesn't show up, open the Command Palette → **Java: Import Java projects in workspace**.
+6. Ensure VS Code Java runtime settings and the Maven runner use the project-approved JDK (Java 17 in this example).
+7. Run `mvn -B clean verify` in VS Code's terminal; run `App` via Java Run/Debug and check the output.
+8. Do not configure `java.project.referencedLibraries` with local `lib/*.jar` paths to replace Maven project dependencies—that setting is for unmanaged Java projects; a Maven project must let the extension/Maven manage the classpath.
 
-Maven for Java extension cho phép xem Maven projects, module trees, chạy goals qua context menu và nhận biết `pom.xml`. Nếu VS Code chỉ hiển thị file Java đơn lẻ với thông báo “unmanaged project”, khả năng cao là bạn mở **sai folder** hoặc Java import chưa hoàn tất.
+The Maven for Java extension lets you view Maven projects and module trees, run goals via the context menu, and recognize `pom.xml`. If VS Code only shows standalone Java files with an "unmanaged project" message, you most likely opened the **wrong folder** or the Java import has not completed.
 
-### 7.1. Khi VS Code import nhưng code vẫn có dấu lỗi
+### 7.1. When VS Code Imports but Code Still Shows Errors
 
-Lần lượt xác nhận:
+Verify in order:
 
-- Root `pom.xml` đã nằm trong opened workspace chưa?
-- Java language server/JDK đúng phiên bản chưa?
-- Maven extension thực sự đang import project hay chỉ có editor Java syntax?
-- Lệnh `mvn clean test` trên cùng folder có chạy được không?
-- `settings.xml`, proxy, mirror hoặc offline setting có ngăn dependency resolution không?
-- Active Maven profiles trên terminal có khác với IDE importer không?
+- Is the root `pom.xml` inside the opened workspace?
+- Are the Java language server/JDK versions correct?
+- Is the Maven extension actually importing the project, or is only Java syntax editing active?
+- Does `mvn clean test` run cleanly in the same folder?
+- Are `settings.xml`, a proxy, a mirror, or an offline setting blocking dependency resolution?
+- Do the active Maven profiles in the terminal differ from the IDE importer?
 
-Các lệnh khôi phục Java workspace/index chỉ nên là **bước sau khi đã kiểm POM/toolchain/dependency**, vì reset caches không sửa POM thiếu dependency hoặc repository 401/403.
+Commands to reset the Java workspace/index should only be **a follow-up step after checking the POM/toolchain/dependencies**, because clearing caches will not fix a POM missing a dependency or a 401/403 repository error.
 
-## 8. Phân biệt Maven CLI và IDE run/debug classpaths
+## 8. Distinguishing Maven CLI and IDE Run/Debug Classpaths
 
-Một Java Maven project có nhiều cách chạy cùng class `App`:
+A Java Maven project has multiple ways to run the same `App` class:
 
-| Cách | Classpath thường được sử dụng | Điểm cần nhớ |
+| Method | Classpath typically used | Key point to remember |
 | --- | --- | --- |
-| `mvn test` | Maven Surefire test classpath | Gồm test classes, main classes, compile/runtime/test deps |
-| `mvn exec:java` | Exec Maven Plugin classpathScope (ví dụ runtime) | Tự resolve project dependencies theo POM |
-| Run/Debug `App` trong IDE | IDE-imported model project dependencies | Phải sync Maven; IDE có thể áp working dir/env riêng |
-| `java -cp target/classes ...` | **Chỉ** project classes nếu không thêm deps | Dễ NoClassDefFoundError |
-| `java -jar target/*.jar` | Theo manifest/Class-Path và packaging | Plain Maven JAR không có Main-Class và không chứa toàn bộ deps |
-| CI `mvn -B clean verify` | Maven lifecycle theo POM/settings/JDK | Là mốc giao hàng; không tin riêng IDE green check |
+| `mvn test` | Maven Surefire test classpath | Includes test classes, main classes, compile/runtime/test deps |
+| `mvn exec:java` | Exec Maven Plugin `classpathScope` (e.g., `runtime`) | Resolves project dependencies from the POM |
+| Run/Debug `App` in IDE | IDE-imported model project dependencies | Must sync Maven; IDE may apply custom working dir/env |
+| `java -cp target/classes ...` | **Only** project classes if no deps are added | Prone to `NoClassDefFoundError` |
+| `java -jar target/*.jar` | Per manifest/`Class-Path` and packaging | Plain Maven JAR has no `Main-Class` and does not bundle all deps |
+| CI `mvn -B clean verify` | Maven lifecycle per POM/settings/JDK | The delivery benchmark; do not trust an IDE green check alone |
 
-### 8.1. Tại sao IDE Run được mà java -jar fail?
+### 8.1. Why Does IDE Run Succeed While `java -jar` Fails?
 
-Có hai lý do phổ biến:
+There are two common reasons:
 
-1. Plain JAR từ Maven JAR Plugin thường **không khai `Main-Class`** nếu chưa cấu hình manifest.
-2. Main JAR không tự gói Commons Lang3 và transitive dependencies. Java runtime classpath cần các JAR đó nếu không dùng executable/fat JAR packaging.
+1. A plain JAR from the Maven JAR Plugin typically **does not declare `Main-Class`** unless the manifest is configured.
+2. The main JAR does not bundle Commons Lang3 and its transitive dependencies. The Java runtime classpath needs those JARs unless you use executable/fat JAR packaging.
 
-IDE Run Configuration có thể tự xây classpath từ Maven model, nên chạy được; `java -jar` không tự mang toàn bộ Maven dependencies. Đây không phải lỗi import. Muốn distribution chạy bằng một file, cấu hình Maven Shade Plugin hoặc application packaging thích hợp, nhưng đó là **bài toán phát hành riêng**, không sửa bằng cách thêm JAR thủ công trong IDE.
+An IDE Run Configuration can construct the classpath automatically from the Maven model, so it works; `java -jar` does not automatically carry all Maven dependencies. This is not an import error. If you want a single-file runnable distribution, configure the Maven Shade Plugin or appropriate application packaging, but that is a **separate packaging/release concern**, not fixed by manually adding JARs in the IDE.
 
-### 8.2. Test classpath có resources khác main
+### 8.2. The Test Classpath Has Different Resources Than Main
 
-Maven resource roots tiêu chuẩn:
+Standard Maven resource roots:
 
 ```text
 src/main/resources    -> target/classes
 src/test/resources    -> target/test-classes
 ```
 
-Test classpath thường chứa cả `target/classes` và `target/test-classes`, còn runtime main không chứa test resources. Nếu bạn đặt `app.properties` ở `src/test/resources`, `AppTest` có thể pass nhưng main chạy qua exec:java không thấy file. Hãy đặt cấu hình runtime ở `src/main/resources` theo yêu cầu và kiểm đúng packaging.
+The test classpath usually contains both `target/classes` and `target/test-classes`, whereas the main runtime does not contain test resources. If you put `app.properties` in `src/test/resources`, `AppTest` may pass while running main via `exec:java` will fail to find the file. Place runtime configuration in `src/main/resources` as required and verify proper packaging.
 
-## 9. Multi-module Reactor: import root, không tạo modules bằng tay
+## 9. Multi-Module Reactor: Import Root, Do Not Create Modules Manually
 
-Một repository thực tế:
+A realistic repository:
 
 ```text
 workspace-parent/
@@ -616,7 +616,7 @@ workspace-parent/
     └── src/test/java/...
 ```
 
-Root POM **fragment minh họa** (không phải toàn bộ runnable example của phần 4):
+Illustrative **root POM fragment** (not the full runnable example from section 4):
 
 ```xml
 <groupId>vn.example</groupId>
@@ -629,7 +629,7 @@ Root POM **fragment minh họa** (không phải toàn bộ runnable example củ
 </modules>
 ```
 
-Một child `app` thường có parent:
+A child `app` typically has a parent:
 
 ```xml
 <parent>
@@ -641,7 +641,7 @@ Một child `app` thường có parent:
 <artifactId>app</artifactId>
 ```
 
-và dependency vào sibling:
+and a dependency on its sibling:
 
 ```xml
 <dependency>
@@ -651,40 +651,40 @@ và dependency vào sibling:
 </dependency>
 ```
 
-**Root `<modules>` là aggregation; child `<parent>` mới là inheritance.** Import root POM giúp IDE tìm tất cả reactor modules và maps sibling dependency tới module output thay vì luôn tải một JAR version cũ trong local repo.
+**Root `<modules>` is aggregation; child `<parent>` is inheritance.** Importing the root POM helps the IDE discover all reactor modules and map sibling dependencies to module outputs instead of always fetching an older JAR version from the local repo.
 
-Nếu chỉ mở `app` như standalone project rồi thêm `core/target/classes` bằng tay, dự án có thể chạy trên máy hiện tại nhưng sai khi Git clone/CI build. Đúng hơn: import root, khai `core` dependency trong child POM và để Maven/IDE resolve reactor.
+If you only open `app` as a standalone project and manually add `core/target/classes`, the project might run on your current machine but break upon Git clone or CI build. Instead: import the root, declare the `core` dependency in the child POM, and let Maven/the IDE resolve the reactor.
 
-### 9.1. Dùng Maven CLI kiểm toàn reactor
+### 9.1. Using the Maven CLI to Verify the Entire Reactor
 
 ```bash
 mvn -B clean verify
 ```
 
-Từ root chạy full reactor; Maven sắp xếp thứ tự theo dependency graph. Với nhu cầu chạy riêng `app` và dependencies trong reactor:
+From the root, this runs the full reactor; Maven orders builds according to the dependency graph. When you need to run `app` and its reactor dependencies specifically:
 
 ```bash
 mvn -B -pl :app -am test
 ```
 
-`-pl` chọn module theo artifactId, `-am` dựng thêm reactor dependencies cần thiết. **Kết quả của selected modules không tự chứng minh full reactor đã pass**, nên CI release vẫn kiểm tập modules bắt buộc.
+`-pl` selects the module by artifactId, and `-am` builds the required reactor dependencies. **Passing on selected modules does not automatically prove the full reactor passes**, so release CI still verifies all required modules.
 
-### 9.2. Parent không resolve
+### 9.2. Unresolvable Parent
 
-Triệu chứng:
+Symptom:
 
 ```text
 Non-resolvable parent POM
 Could not find artifact vn.example:workspace-parent:pom:1.0.0
 ```
 
-Đầu tiên kiểm đường `relativePath`, parent version và việc mở đúng root. Nếu parent là published POM thì kiểm Maven repository/settings/mirror; nếu parent là local source sibling thì import/sử dụng reactor root. **Không tải một parent POM bất kỳ** rồi chèn vào global IDE library: parent model thuộc Maven resolution, không phải Java classpath.
+First check `relativePath`, the parent version, and whether you opened the root properly. If the parent is a published POM, check Maven repository/settings/mirrors; if the parent is a local sibling source, import/use the reactor root. **Do not download an arbitrary parent POM** and drop it into a global IDE library: the parent model belongs to Maven resolution, not the Java classpath.
 
-## 10. Maven Wrapper, JDK và settings.xml
+## 10. Maven Wrapper, JDK, and `settings.xml`
 
-### 10.1. Maven Wrapper dùng làm gì?
+### 10.1. What Is the Maven Wrapper For?
 
-Một repository có Maven Wrapper thường chứa:
+A repository with the Maven Wrapper typically contains:
 
 ```text
 mvnw                 # Unix/macOS
@@ -692,64 +692,64 @@ mvnw.cmd             # Windows
 .mvn/wrapper/maven-wrapper.properties
 ```
 
-Đây là các file ví dụ khi Wrapper đã được thiết lập, không phải yêu cầu của project bài thực hành. Khi tồn tại, developer có thể dùng:
+These are example files when the Wrapper is configured, not a requirement of the lab project. When present, developers can run:
 
 ```bash
 ./mvnw -B clean verify
 ```
 
-hoặc PowerShell/cmd:
+or in PowerShell/cmd:
 
 ```powershell
 .\mvnw.cmd -B clean verify
 ```
 
-Wrapper giúp sử dụng **Maven distribution** được dự án quy định (có thể tải khi chưa cache). Nó **không tự cài/chọn JDK 17**; IDE và CI vẫn phải có Java runtime/toolchain tương thích. Tùy phiên bản IDE, chọn Maven Wrapper làm Maven home/distribution để build trong IDE giống CLI.
+The Wrapper enforces the **Maven distribution** specified by the project (downloading it if not yet cached). It **does not automatically install or select JDK 17**; the IDE and CI must still provide a compatible Java runtime/toolchain. Depending on your IDE version, select the Maven Wrapper as the Maven home/distribution so IDE builds match the CLI.
 
-### 10.2. Có ba nơi JDK dễ lệch
+### 10.2. Three Places Where JDKs Commonly Diverge
 
-Ví dụ lỗi: `java -version` trong terminal là Java 17, nhưng IDEA Project SDK là Java 21 và Maven Runner JRE là Java 11; khi import plugin có thể thất bại hoặc generated classes khác.
+Example failure: `java -version` in the terminal is Java 17, but IDEA's Project SDK is Java 21 and the Maven Runner JRE is Java 11; during import, plugins may fail or generated classes may differ.
 
-Đối chiếu:
+Check:
 
 ```bash
 java -version
 mvn --version
 ```
 
-`mvn --version` hiển thị **Java version Maven thực sự đang chạy** (có thể khác `java -version` do JAVA_HOME), Maven home và OS. Chọn JDK để import/run/test trong IDE phù hợp. POM `<release>17</release>` giới hạn public Java API/target bytecode nhưng vẫn cần JDK **hỗ trợ release 17**.
+`mvn --version` shows the **Java version Maven is actually running on** (which can differ from `java -version` due to `JAVA_HOME`), along with Maven home and OS. Select matching JDKs for import/run/test in the IDE. POM `<release>17</release>` restricts public Java APIs/target bytecode, yet still requires a JDK that **supports release 17**.
 
-Đối với tổ chức có nhiều JDK, dùng Maven Toolchains Plugin hoặc Maven Enforcer Plugin nếu cần bảo đảm toolchain/policy cụ thể. **Không chấp nhận IDE “vẫn chạy” như bằng chứng build đúng JDK release.**
+For organizations with multiple JDKs, use the Maven Toolchains Plugin or Maven Enforcer Plugin when a specific toolchain/policy must be enforced. **Do not accept "it runs in the IDE" as proof of building with the right JDK release.**
 
-### 10.3. Settings/mirror/repositories
+### 10.3. Settings / Mirrors / Repositories
 
-Khi import POM, IDE/Maven có thể cần tải dependencies từ Maven Central hoặc repository nội bộ:
+When importing a POM, the IDE/Maven may need to download dependencies from Maven Central or internal repositories:
 
-- `~/.m2/settings.xml` hoặc settings file CI chỉ định qua `-s`.
-- `servers` chứa credentials theo ID.
-- `mirrors` chuyển download qua proxy/nội bộ; `proxies` mô tả proxy.
-- `localRepository` thay vị trí dependency cache.
-- `profiles` trong settings có thể thêm repositories/activation khác nhau.
+- `~/.m2/settings.xml` or a settings file specified by CI via `-s`.
+- `servers` containing credentials keyed by ID.
+- `mirrors` redirecting downloads through a proxy/internal repo; `proxies` configuring HTTP proxies.
+- `localRepository` changing the dependency cache location.
+- `profiles` in settings adding different repositories/activations.
 
-Một project IDE có dependency lỗi vì **401/403/network/PKIX** thường không được chữa bằng việc copy JAR vào Module Dependencies. Sửa đúng mirror/settings/proxy/truststore/credentials, không commit passwords/token vào POM, và kiểm cùng settings path giữa IDE importer và Maven CLI.
+An IDE project with dependency errors caused by **401/403/network/PKIX** should not be fixed by copying JARs into Module Dependencies. Fix the mirror/settings/proxy/truststore/credentials properly, never commit passwords/tokens into the POM, and verify the IDE importer and Maven CLI use the same settings path.
 
-### 10.4. Offline mode và cache
+### 10.4. Offline Mode and Cache
 
-`mvn -o verify` chỉ hoạt động khi dependencies/plugins đã có trong local repository. Nếu máy chưa từng resolve Apache Commons Lang/JUnit/Compiler Plugin, offline mode có thể fail. Khi Maven CLI online resolve được nhưng IDE không, kiểm IDE đã bật **Work offline** chưa. Khi CLI offline fail nhưng IDE Run dùng cached external libs, đó là khác biệt môi trường, không tự coi POM hợp lệ trong build sạch.
+`mvn -o verify` only works when dependencies/plugins are already present in the local repository. If a machine has never resolved Apache Commons Lang, JUnit, or the Compiler Plugin, offline mode will fail. When Maven CLI resolves online but the IDE does not, check whether the IDE has **Work offline** enabled. When offline CLI fails while IDE Run uses cached external libs, that is an environmental discrepancy, not proof that the POM is valid in a clean build.
 
-Một lần download failure có thể bị Maven cache negative result (`.lastUpdated`), khiến lần sau không thử lại ngay tùy update policy. Sau khi sửa mạng/repository, có thể chạy `mvn -U clean verify` để yêu cầu Maven kiểm update/snapshot metadata tương ứng; không xóa cả `~/.m2/repository` như bước đầu.
+A download failure can cause Maven to cache a negative result (`.lastUpdated`), preventing an immediate retry depending on the update policy. After fixing the network/repository, you can run `mvn -U clean verify` to ask Maven to check for updated/snapshot metadata accordingly; do not delete the entire `~/.m2/repository` as a first step.
 
-## 11. Active Maven profiles và IDE–CI parity
+## 11. Active Maven Profiles and IDE–CI Parity
 
-POM profiles có thể:
+POM profiles can:
 
-- Bật thêm source roots/modules/dependencies.
-- Đổi compiler properties.
-- Thay resource filtering/plugin executions.
-- Đưa generated sources vào build.
-- Bật database/container integration test hoặc production packaging.
+- Enable additional source roots, modules, or dependencies.
+- Change compiler properties.
+- Alter resource filtering or plugin executions.
+- Include generated sources in the build.
+- Enable database/container integration tests or production packaging.
 
-Ví dụ fragment **minh họa, không thuộc POM runnable**:
+**Illustrative fragment, not part of the runnable POM**:
 
 ```xml
 <profiles>
@@ -762,9 +762,9 @@ Ví dụ fragment **minh họa, không thuộc POM runnable**:
 </profiles>
 ```
 
-Nếu CI gọi `mvn -Pintegration verify` mà IDE importer chưa bật profile đó, editor có thể báo thiếu class hoặc runtime env khác. Hãy kiểm **active profiles của IDE Maven integration** và CLI, không thêm JAR cho một dependency chỉ xuất hiện trong profile khác.
+If CI invokes `mvn -Pintegration verify` while the IDE importer has not enabled that profile, the editor may report missing classes or a different runtime environment. Check **active profiles in the IDE Maven integration** and the CLI rather than manually adding a JAR for a dependency that only exists in another profile.
 
-Lệnh trợ giúp:
+Helper commands:
 
 ```bash
 mvn -B help:active-profiles
@@ -772,11 +772,11 @@ mvn -B help:effective-pom -Doutput=target/effective-pom.xml
 mvn -B help:effective-settings
 ```
 
-**Cảnh báo:** `help:effective-settings` có thể trình bày các thuộc tính settings nhạy cảm (thường che mật khẩu nhưng không nên giả định mọi dữ liệu đều an toàn). Không đăng công khai logs chứa repository URL nội bộ, username, token hoặc các env vars. Effective POM giúp xác định dependencies/plugins thực sau khi áp parent/profiles/properties; không sửa file generated effective POM để giải quyết build.
+**Warning:** `help:effective-settings` may display sensitive settings attributes (it usually masks passwords, but do not assume all data is safe). Do not publicly post logs containing internal repository URLs, usernames, tokens, or env vars. The effective POM helps determine the actual dependencies/plugins after applying parent/profiles/properties; do not edit the generated effective POM file to fix the build.
 
-### 11.1. Kỷ luật cấu hình
+### 11.1. Configuration Discipline
 
-Các yếu tố quan trọng phải nhất quán giữa IDE và CI:
+Key elements that must remain consistent between the IDE and CI:
 
 ```text
 Git commit / branch
@@ -790,19 +790,19 @@ Build command and test selection
 Environment variables needed by plugins/tests
 ```
 
-Nếu một yếu tố khác, trước tiên xác minh **đó có phải khác biệt chủ đích**. Không kết luận IDE hỏng khi một profile đang làm Maven model khác.
+If one element differs, first verify **whether the difference is intentional**. Do not conclude the IDE is broken when a profile is legitimately altering the Maven model.
 
-## 12. Generated sources và annotation processors
+## 12. Generated Sources and Annotation Processors
 
-Một số project dùng **Lombok, MapStruct, QueryDSL, OpenAPI Generator, JAXB** hoặc plugin sinh Java code. Đây là điểm dễ gây sai khác:
+Some projects use **Lombok, MapStruct, QueryDSL, OpenAPI Generator, JAXB**, or plugins that generate Java code. This is a common source of divergence:
 
-- Maven CLI có goal `generate-sources`, `process-sources`, `compile` và processor configuration.
-- IDE import POM có thể biết generated source directory hoặc cần thêm connector/annotation processing setting.
-- IDE builder không nhất thiết chạy mọi plugin execution như Maven lifecycle.
-- Nếu generated sources nằm trong `target/generated-sources`, không commit chúng tùy tiện hoặc đánh dấu thủ công như cách duy nhất để code compile trên máy mình.
-- Đưa generator dependency/version/goal/execution vào POM, xác định phase chuẩn và cấu hình compiler annotation processor path khi cần.
+- Maven CLI has `generate-sources`, `process-sources`, `compile` goals, and processor configuration.
+- IDE POM import may recognize the generated source directory or may require an additional connector/annotation processing setting.
+- The IDE builder does not necessarily run every plugin execution the way the Maven lifecycle does.
+- If generated sources live under `target/generated-sources`, do not commit them arbitrarily or rely on manually marking the folder as the sole way code compiles on your machine.
+- Put generator dependencies/versions/goals/executions into the POM, bind standard phases, and configure compiler annotation processor paths when needed.
 
-Ví dụ **fragment** cho một generator plugin, không phải runnable config:
+Example **fragment** for a generator plugin, not a runnable config:
 
 ```xml
 <execution>
@@ -814,89 +814,89 @@ Ví dụ **fragment** cho một generator plugin, không phải runnable config:
 </execution>
 ```
 
-Tên goal `generate` không thuộc mọi generator plugin và fragment trên chỉ minh họa cách bind phase. Trong dự án thật phải dùng goal/parameters **chính xác theo plugin cụ thể**. IDE import không thể tự suy đoán những outputs mà POM chưa khai.
+The goal name `generate` does not apply to every generator plugin, and the fragment above only illustrates phase binding. In a real project, use the **exact** goal/parameters of the specific plugin. IDE import cannot guess outputs that the POM does not declare.
 
-### 12.1. Làm gì khi m2e báo lifecycle mapping error?
+### 12.1. What to Do When m2e Reports a Lifecycle Mapping Error?
 
-Nếu plugin execution không có m2e connector, Eclipse có thể báo `Plugin execution not covered by lifecycle configuration` dù `mvn clean verify` chạy được. Cách xử lý là:
+If a plugin execution lacks an m2e connector, Eclipse may report `Plugin execution not covered by lifecycle configuration` even though `mvn clean verify` succeeds. To handle this:
 
-1. Đọc plugin goal phase và output dự kiến.
-2. Xác định m2e connector/lifecycle mapping phù hợp, theo tài liệu plugin/m2e.
-3. Nếu plugin sinh nguồn, cần giải pháp khiến Eclipse hiểu generated sources hoặc cho Maven chạy generator đúng lúc.
-4. Không thêm output JAR vào IDE build path thủ công để che một generated-source/lifecycle vấn đề.
+1. Read the plugin goal phase and expected output.
+2. Identify the appropriate m2e connector/lifecycle mapping according to plugin/m2e documentation.
+3. If the plugin generates sources, configure Eclipse to recognize the generated sources or have Maven run the generator at the right time.
+4. Do not manually add output JARs to the IDE build path to mask a generated-source/lifecycle issue.
 
-### 12.2. IntelliJ annotation processing
+### 12.2. IntelliJ Annotation Processing
 
-Maven Compiler Plugin có thể điều khiển annotation processors. Nếu Maven CLI thành công nhưng IntelliJ builder báo các generated symbols không tồn tại, kiểm **annotation processing**/Maven import settings và tương thích processor với JDK. Có thể delegate build to Maven cho dự án yêu cầu plugin code generation phức tạp. Không chuyển một `test` dependency sang `compile` chỉ vì IDE annotation processing cấu hình sai.
+Maven Compiler Plugin can control annotation processors. If the Maven CLI succeeds while IntelliJ's builder reports missing generated symbols, check **annotation processing**/Maven import settings and processor compatibility with the JDK. You can delegate builds to Maven for projects with complex plugin code generation. Do not promote a `test` dependency to `compile` just because IDE annotation processing is misconfigured.
 
-## 13. Khi build xanh nhưng editor đỏ: chẩn đoán theo lớp
+## 13. When the Build Is Green but the Editor Is Red: Layer-by-Layer Diagnosis
 
-Có ba tầng dễ nhầm:
+There are three layers that are easy to confuse:
 
 1. **Maven model/resolution**: POM, parent, profiles, dependency tree, repositories.
-2. **IDE import/index/model**: project link, Maven sync, source roots, JDK, extension/m2e connector.
+2. **IDE import/index/model**: project linking, Maven sync, source roots, JDK, extensions/m2e connectors.
 3. **Execution environment**: run configuration, working dir, VM args, runtime deps, resources, environment variables.
 
-Một error đỏ ở editor **không tự chứng minh Maven build fail**; và Maven build xanh không chắc IDE Run Configuration dùng cùng JDK/profile/working directory.
+A red error in the editor **does not automatically mean the Maven build fails**; and a green Maven build does not guarantee an IDE Run Configuration uses the same JDK, profile, or working directory.
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý dựa trên POM |
+| Symptom | Common cause | POM-based resolution |
 | --- | --- | --- |
-| IDE không thấy Maven tool window/modules | Mở Java folder/unmanaged project thay vì import `pom.xml` | File → Open root POM, link/import Maven project |
-| `StringUtils` đỏ trong editor, CLI xanh | Chưa Maven sync, IDE offline/index stale | Sync/reload; kiểm Maven tool window, settings |
-| CLI fail `package ... does not exist`, IDE chạy được | IDE có JAR thêm bằng tay không có trong POM | Khai dependency GAV/version/scope trong POM |
-| JUnit import đỏ trong `src/test/java` | Thiếu `junit-jupiter` `test` hoặc test source root sai | Khai dependency test, sync, kiểm root |
-| JUnit có trong `src/main/java` nhưng compile fail | Dùng test-scope dependency trong main code | Sửa source/kiến trúc, không nâng scope bừa |
-| Project dùng Java 17 nhưng IDE dùng JDK 11 | Importer/Project SDK/runner khác Maven | Đặt JDK phù hợp ở cả ba nơi |
-| `release version 17 not supported` | Maven Compiler chạy với JDK quá cũ | Kiểm `mvn --version` và JAVA_HOME |
-| `NoClassDefFoundError StringUtils` khi `java -cp target/classes` | Runtime classpath chỉ có classes của app | Dùng Maven exec:java hoặc runtime classpath đúng |
-| Test đọc `app.properties` pass nhưng main fail | Resource chỉ nằm trong `src/test/resources` | Chuyển runtime resource vào `src/main/resources` |
-| POM khai dependencyManagement nhưng IDE thiếu JAR | Chưa có dependency trong `<dependencies>` | Khai dependency thực ở module dùng |
-| Eclipse báo lifecycle mapping warning | m2e thiếu connector cho plugin goal | Cấu hình connector/mapping, không copy JAR |
-| VS Code hiển thị unmanaged Java project | Mở sai folder/Java import chưa hoàn tất | Open root POM, Java: Import Java projects |
-| Cùng GAV nhưng Java class khác | Version mediation, local cache hoặc dependency shading | `dependency:tree`, lock versions/exclusions |
-| CI download fail 401/403 | Không có credentials/mirror/settings phù hợp | Sửa settings/secret store; không hardcode token |
-| Maven offline cannot resolve artifact | Local repo thiếu dependency/plugin | Tắt offline và resolve đúng; tránh xóa toàn cache |
-| Parent POM not found | Wrong relativePath/module selection/repo | Import root, khai parent version/path đúng |
-| IDE và CI tests chọn khác | IDE runner khác Surefire includes/profiles/JDK | Chạy Maven verify và kiểm test reports |
-| Annotation-generated class đỏ trong IDE | APT/import/generator khác Maven | Khai processor/generator đúng POM và sync |
-| IDE auto-completion lẫn version khác | JAR global/manual classpath còn trong project | Gỡ manual libs, reload Maven model |
-| Build chạy trên máy nhưng fail trong CI sạch | Hidden local dependency, undeclared env/toolchain | Checkout sạch, build qua Maven Wrapper, fix POM |
-| IDE và CLI cùng fail | POM/dependency/build thật sự lỗi | Bắt đầu từ Maven error, không reset IDE liên tục |
+| IDE shows no Maven tool window/modules | Opened a Java folder/unmanaged project instead of importing `pom.xml` | File → Open root POM, link/import Maven project |
+| `StringUtils` red in editor, CLI green | Maven not synced yet, IDE offline/stale index | Sync/reload; check Maven tool window, settings |
+| CLI fails `package ... does not exist`, IDE runs | IDE has manually added JAR missing from POM | Declare dependency GAV/version/scope in POM |
+| JUnit imports red in `src/test/java` | Missing `junit-jupiter` `test` or wrong test source root | Declare test dependency, sync, verify roots |
+| JUnit used in `src/main/java` fails compile | Using test-scope dependency in main code | Fix source/architecture, do not blindly widen scope |
+| Project uses Java 17 but IDE uses JDK 11 | Importer/Project SDK/runner differs from Maven | Set matching JDK in all three places |
+| `release version 17 not supported` | Maven Compiler running on too old a JDK | Check `mvn --version` and `JAVA_HOME` |
+| `NoClassDefFoundError StringUtils` on `java -cp target/classes` | Runtime classpath has only app classes | Use Maven `exec:java` or proper runtime classpath |
+| Test reading `app.properties` passes, main fails | Resource is only in `src/test/resources` | Move runtime resource to `src/main/resources` |
+| POM declares `dependencyManagement`, IDE lacks JAR | Dependency missing from `<dependencies>` | Declare actual dependency in the consuming module |
+| Eclipse reports lifecycle mapping warning | m2e lacks connector for plugin goal | Configure connector/mapping, do not copy JARs |
+| VS Code shows unmanaged Java project | Wrong folder opened or Java import incomplete | Open root POM, `Java: Import Java projects` |
+| Same GAV but different Java class | Version mediation, local cache, or dependency shading | `dependency:tree`, lock versions/exclusions |
+| CI download fails 401/403 | Missing credentials/mirror/settings | Fix settings/secret store; never hardcode tokens |
+| Maven offline cannot resolve artifact | Local repo missing dependency/plugin | Disable offline and resolve properly; avoid wiping full cache |
+| Parent POM not found | Wrong `relativePath`/module selection/repo | Import root, declare proper parent version/path |
+| IDE and CI select different tests | IDE runner differs from Surefire includes/profiles/JDK | Run Maven `verify` and inspect test reports |
+| Annotation-generated class red in IDE | APT/import/generator differs from Maven | Declare processor/generator in POM and sync |
+| IDE auto-completion mixes another version | Stale global/manual classpath JAR in project | Remove manual libs, reload Maven model |
+| Works locally, fails on clean CI | Hidden local dependency, undeclared env/toolchain | Clean checkout, build via Maven Wrapper, fix POM |
+| Both IDE and CLI fail | Genuine POM/dependency/build error | Start from the Maven error, stop resetting IDE repeatedly |
 
-### 13.1. Thứ tự chữa lỗi hiệu quả
+### 13.1. Effective Troubleshooting Order
 
 ```text
-(1) Kiểm repo root và pom.xml
+(1) Check repo root and pom.xml
   -> (2) java -version + mvn --version
   -> (3) mvn -B clean verify
   -> (4) mvn dependency:tree
-  -> (5) kiểm Maven profiles/settings/parent
+  -> (5) check Maven profiles/settings/parent
   -> (6) IDE Maven Sync/Update Project
   -> (7) source/test/resource roots + JDK
   -> (8) run/debug classpath/working dir/env
-  -> (9) IDE index cache reset chỉ khi có bằng chứng cần
+  -> (9) reset IDE index cache only when evidence warrants it
 ```
 
-Không bắt đầu bằng **xóa `~/.m2/repository`, xóa `.idea`/`.classpath` hoặc thêm `*.jar` ngẫu nhiên**. Những thao tác này dễ che nguyên nhân, phá metadata team hoặc khiến Maven tải lại gigabytes dependencies.
+Do not start by **deleting `~/.m2/repository`, deleting `.idea`/`.classpath`, or adding random `*.jar` files**. Such actions hide root causes, break team metadata, or force Maven to re-download gigabytes of dependencies.
 
-## 14. IDE và CI: để pipeline làm trọng tài
+## 14. IDE and CI: Let the Pipeline Be the Arbiter
 
-Một CI pipeline đáng tin cần:
+A reliable CI pipeline must:
 
-- Checkout một **commit/tag xác định**, không lấy project state riêng của một IDE.
-- Dùng JDK/Maven versions được hỗ trợ; tốt hơn dùng Maven Wrapper/toolchain khi có.
-- Áp Maven settings/mirrors/credentials dưới CI secret management.
-- Build từ POM bằng `mvn -B clean verify` (hoặc `./mvnw -B clean verify`).
-- Thu Surefire/Failsafe XML test reports/coverage khi có.
-- Cache Maven repository có kiểm soát, không cache IDE-specific classpath như nguồn thư viện.
-- Không cần file `.idea` hoặc `.classpath` để compile/test/package.
-- Coi build fail nếu required Maven dependency/profile/plugins không resolve.
-- Chặn lệnh `-DskipTests`/`-Dmaven.test.skip=true` ngoài policy cho phép.
-- Không dùng IDE Run Configuration thành “build script” duy nhất.
+- Check out a **specific commit/tag**, not an IDE's local project state.
+- Use supported JDK/Maven versions; prefer Maven Wrapper/toolchains when available.
+- Apply Maven settings/mirrors/credentials under CI secret management.
+- Build from the POM with `mvn -B clean verify` (or `./mvnw -B clean verify`).
+- Collect Surefire/Failsafe XML test reports and coverage when configured.
+- Cache the Maven repository selectively, not IDE-specific classpaths as library sources.
+- Never require `.idea` or `.classpath` files to compile/test/package.
+- Fail the build if required Maven dependencies, profiles, or plugins fail to resolve.
+- Block `-DskipTests`/`-Dmaven.test.skip=true` outside approved policy.
+- Never treat an IDE Run Configuration as the sole "build script."
 
-### 14.1. Một ví dụ CI job tối giản
+### 14.1. A Minimal CI Job Example
 
-Fragment shell **trên Linux runner có Java 17/Maven**, không phụ thuộc nhà cung cấp CI:
+Shell fragment **on a Linux runner with Java 17/Maven**, independent of CI provider:
 
 ```bash
 #!/usr/bin/env sh
@@ -907,7 +907,7 @@ mvn --version
 mvn -B --no-transfer-progress clean verify
 ```
 
-Nếu dự án đã có Maven Wrapper:
+If the project already has the Maven Wrapper:
 
 ```bash
 #!/usr/bin/env sh
@@ -917,11 +917,11 @@ java -version
 ./mvnw -B --no-transfer-progress clean verify
 ```
 
-Các script trên là **fragments dùng trong CI**, không tự clone repository hoặc cài JDK; CI job phải cung cấp checkout/JDK/environment hợp lệ. `--no-transfer-progress` giảm nhiễu download progress, không đổi dependency resolution.
+These scripts are **fragments used inside CI**, and do not clone the repository or install the JDK themselves; the CI job must provide a valid checkout/JDK/environment. `--no-transfer-progress` reduces download progress noise without changing dependency resolution.
 
-### 14.2. CI không cần “classpath IDE” nghĩa là gì?
+### 14.2. What Does "CI Does Not Need an IDE Classpath" Mean?
 
-Trong full clean checkout:
+In a full clean checkout:
 
 ```text
 repo/
@@ -931,21 +931,21 @@ repo/
 └── src/test/java/...
 ```
 
-Maven tự biết source roots, dependencies, test scope, resource processing và plugins; `target` được tạo lại. Không cần copy `.iml`, `.classpath`, `lib/commons-lang3.jar` hoặc global editor settings từ máy developer.
+Maven automatically knows source roots, dependencies, test scope, resource processing, and plugins; `target` is regenerated. There is no need to copy `.iml`, `.classpath`, `lib/commons-lang3.jar`, or global editor settings from a developer's machine.
 
-Tuy nhiên CI **vẫn** cần môi trường ngoại vi chính đáng: JDK, Maven distribution, repository network/auth và secrets nếu tests/plugins yêu cầu. “POM là nguồn sự thật” không có nghĩa có thể build mà không có toolchain hoặc không có quyền tải dependencies.
+However, CI **still** needs legitimate peripheral environment inputs: JDK, Maven distribution, repository network/auth, and secrets if tests/plugins require them. "The POM is the source of truth" does not mean you can build without a toolchain or repository download access.
 
-## 15. Bài tập trước–sau: phát hiện cấu hình chỉ chạy trong IDE
+## 15. Before–After Exercises: Catching IDE-Only Configurations
 
-### Trường hợp A — thêm JAR thủ công (sai)
+### Case A — Manually Adding a JAR (Wrong)
 
-Developer mở empty Java project trong IDE, tải `commons-lang3-3.14.0.jar` về ổ đĩa và thêm vào Build Path. Code `StringUtils.normalizeSpace` compile khi IDE build. Đồng đội clone Git nhưng không có cùng file/path; `mvn clean verify` trên CI fail.
+A developer opens an empty Java project in the IDE, downloads `commons-lang3-3.14.0.jar` to disk, and adds it to the Build Path. `StringUtils.normalizeSpace` compiles when the IDE builds. A teammate clones Git without the same local file/path; `mvn clean verify` fails on CI.
 
-Dấu hiệu: `pom.xml` **không** có dependency Commons Lang3 hoặc thậm chí IDE project không liên kết root Maven project.
+Signs: `pom.xml` **lacks** the Commons Lang3 dependency, or the IDE project isn't even linked to the root Maven project.
 
-**Sửa:** thêm dependency `org.apache.commons:commons-lang3:3.14.0` vào POM, import/reload Maven, xóa manual JAR entry. Test bằng một clean workspace trên máy khác hoặc CI.
+**Fix:** add the dependency `org.apache.commons:commons-lang3:3.14.0` to the POM, import/reload Maven, and remove the manual JAR entry. Test in a clean workspace on another machine or CI.
 
-### Trường hợp B — khai dependency ở POM (đúng)
+### Case B — Declaring the Dependency in the POM (Right)
 
 ```xml
 <dependency>
@@ -955,135 +955,135 @@ Dấu hiệu: `pom.xml` **không** có dependency Commons Lang3 hoặc thậm ch
 </dependency>
 ```
 
-Khi Maven resolve dependencies:
+When Maven resolves dependencies:
 
-- CLI Compiler Plugin dùng Commons Lang3 khi compile.
-- Surefire có Commons Lang3 và JUnit trên test classpath.
-- Exec Maven Plugin `runtime` có Commons Lang3 để chạy `App`.
-- IntelliJ/Eclipse/VS Code sync POM để hiển thị đúng `StringUtils` và tests.
-- CI build từ POM không cần JAR path riêng.
+- The CLI Compiler Plugin uses Commons Lang3 during compilation.
+- Surefire has Commons Lang3 and JUnit on the test classpath.
+- Exec Maven Plugin `runtime` has Commons Lang3 to run `App`.
+- IntelliJ/Eclipse/VS Code sync the POM to resolve `StringUtils` and tests cleanly.
+- CI builds from the POM with no separate JAR path required.
 
-### Trường hợp C — chỉ sửa IDE SDK (chưa đủ)
+### Case C — Only Changing the IDE SDK (Insufficient)
 
-Developer thấy `String.isBlank` đỏ, đổi language level IntelliJ lên 17 nhưng `mvn --version` báo Maven đang dùng Java 11. Mặc dù IDE editor thôi báo lỗi, Maven Compiler Plugin với `<release>17</release>` không thể chạy đúng bằng JDK 11.
+A developer sees `String.isBlank` in red, sets IntelliJ's language level to 17, yet `mvn --version` reports Maven is running on Java 11. Although the IDE editor stops showing errors, Maven Compiler Plugin with `<release>17</release>` cannot run properly on JDK 11.
 
-**Sửa:** cài/chọn JDK 17+ cho Maven CLI/IDE importer/runner và nhất quán compiler release. Không bỏ `<release>17</release>` khỏi POM chỉ để build qua trên máy có Java 11 khi dự án yêu cầu Java 17.
+**Fix:** install/select JDK 17+ for the Maven CLI, IDE importer, and runner, keeping compiler release consistent. Do not remove `<release>17</release>` from the POM just to pass on a machine with Java 11 when the project requires Java 17.
 
-### Trường hợp D — profile trên CI nhưng không bật trong IDE
+### Case D — Profile Active on CI but Disabled in the IDE
 
-Dependency `jdbc-driver` chỉ có trong profile `integration`. CI chạy `-Pintegration` nhưng IDE không active profile; import class trong module integration đỏ.
+The `jdbc-driver` dependency only exists inside the `integration` profile. CI runs `-Pintegration` while the IDE does not activate the profile; imports in the integration module turn red.
 
-**Sửa:** bật Maven profile tương ứng trong IDE, xem effective POM và khôi phục source roots/plugins/generator đúng; không copy jdbc-driver JAR bằng tay.
+**Fix:** enable the corresponding Maven profile in the IDE, inspect the effective POM, and restore proper source roots/plugins/generators; do not copy the `jdbc-driver` JAR manually.
 
-### Trường hợp E — dependency xung đột
+### Case E — Dependency Conflict
 
-Hai direct dependencies transitively đưa vào các versions khác nhau của cùng thư viện. IDE auto-import một class có API của version X nhưng Maven resolver chọn Y do nearest definition. IDE Run có thể chạy trên stale cached classpath; CI `NoSuchMethodError`.
+Two direct dependencies transitively bring in different versions of the same library. The IDE auto-imports a class whose API belongs to version X, whereas the Maven resolver selects Y via nearest definition. IDE Run may execute against a stale cached classpath; CI fails with `NoSuchMethodError`.
 
-**Sửa:** inspect `mvn dependency:tree`, xác định version mediation, dùng `dependencyManagement`/BOM và exclusions phù hợp; sync và re-run tests. Không điều chỉnh classpath order thủ công trong IDE.
+**Fix:** inspect `mvn dependency:tree`, identify version mediation, and apply appropriate `dependencyManagement`/BOM and exclusions; sync and re-run tests. Do not manually reorder the classpath in the IDE.
 
-## 16. Thực hành kiểm chứng theo từng IDE
+## 16. Verification Lab Across IDEs
 
-Một buổi lab hoàn chỉnh nên làm theo thứ tự:
+A complete lab session should proceed in order:
 
-1. Tạo source/POM/resource/test ở mục 4.
-2. Từ terminal **ngoài IDE**, chạy `mvn -B clean verify`, xác nhận 4 JUnit tests pass.
-3. Chạy `mvn -q exec:java`, đối chiếu đúng hai dòng `normalized=HELLO MAVEN` và `label=from-resources`.
-4. Chạy `mvn -B dependency:tree`, thấy Commons Lang3 compile và JUnit test.
-5. Mở root POM trong IntelliJ, Eclipse m2e hoặc VS Code Java extension.
-6. Đợi sync/reload và kiểm source/test/resources roots cùng external Maven dependencies.
-7. Run `App.main` bằng IDE, đối chiếu stdout; chạy `AppTest`, đối chiếu test pass.
-8. Sửa POM có chủ đích (chẳng hạn thay `commons-lang3` version theo repository policy) rồi sync; xác minh IDE phản ánh version mới.
-9. **Hoàn nguyên** POM nếu chỉ thử nghiệm version change; chạy lại clean verify.
-10. Thử chạy `java -cp target/classes vn.example.ide.App` để thấy runtime classpath thiếu, không “sửa” bằng hardcode `lib`.
-11. Tạo một clean checkout/CI job với Java17/Maven settings, chạy verify mà không copy IDE metadata.
-12. Ghi lại nếu có khác biệt trong JDK/profiles/settings/run working directory; sửa từ Maven model hoặc toolchain.
+1. Create the source/POM/resource/test files from section 4.
+2. From a terminal **outside the IDE**, run `mvn -B clean verify` and confirm 4 JUnit tests pass.
+3. Run `mvn -q exec:java` and verify the exact two lines `normalized=HELLO MAVEN` and `label=from-resources`.
+4. Run `mvn -B dependency:tree` and observe Commons Lang3 at compile scope and JUnit at test scope.
+5. Open the root POM in IntelliJ, Eclipse m2e, or VS Code with Java extensions.
+6. Wait for sync/reload and check source/test/resource roots along with external Maven dependencies.
+7. Run `App.main` via the IDE and compare stdout; run `AppTest` and confirm tests pass.
+8. Intentionally edit the POM (e.g., change the `commons-lang3` version per repository policy) and sync; verify the IDE reflects the new version.
+9. **Revert** the POM if the version change was only experimental; re-run `clean verify`.
+10. Try running `java -cp target/classes vn.example.ide.App` to observe the missing runtime classpath without "fixing" it by hardcoding `lib`.
+11. Run a clean checkout/CI job with Java 17/Maven settings and execute verify without copying IDE metadata.
+12. Document any differences in JDK/profiles/settings/run working directory; fix from the Maven model or toolchain.
 
-Không cần mở ba IDE cùng lúc để hiểu bài: cùng một source/POM có thể được import độc lập vào từng IDE. Kết quả đúng dựa trên Maven model, không phụ thuộc tên icon/toolbar của một IDE version cụ thể.
+You do not need to open all three IDEs at once to complete this lesson: the same source/POM can be imported independently into each IDE. Correct behavior depends on the Maven model, not on the exact icon or toolbar name of a specific IDE version.
 
-## 17. Câu hỏi kiểm tra và đáp án
+## 17. Review Questions and Answers
 
-**Câu 1.** Vì sao không tự thêm `commons-lang3.jar` vào Project Structure rồi coi xong?
+**Q1.** Why shouldn't you manually add `commons-lang3.jar` in Project Structure and call it done?
 
-**Đáp án:** Classpath thủ công chỉ tồn tại ở IDE/máy hiện tại và có thể bị Maven sync gỡ. Khai dependency GAV/scope trong `pom.xml` để mọi IDE/CLI/CI resolve nhất quán.
+**Answer:** A manual classpath only exists in that IDE/machine and may be removed by a Maven sync. Declare the dependency GAV/scope in `pom.xml` so every IDE, CLI, and CI resolves consistently.
 
-**Câu 2.** `dependencyManagement` đã có `commons-lang3` có đồng nghĩa nó nằm trong module classpath không?
+**Q2.** If `dependencyManagement` contains `commons-lang3`, does that mean it is on the module classpath?
 
-**Đáp án:** Không. DependencyManagement quản lý version/config cho dependency khi được khai trong `dependencies`; không tự add JAR.
+**Answer:** No. `dependencyManagement` manages version/configuration for a dependency when it is declared in `<dependencies>`; it does not add the JAR by itself.
 
-**Câu 3.** Vì sao JUnit ở test scope mà `AppTest.java` compile được?
+**Q3.** Why does `AppTest.java` compile even though JUnit is in test scope?
 
-**Đáp án:** Maven test classpath có test dependencies. `src/main/java` không nên import JUnit test dependency.
+**Answer:** The Maven test classpath includes test dependencies. `src/main/java` should not import a test-scope dependency like JUnit.
 
-**Câu 4.** Lệnh nào là mốc đối chiếu giữa IDE và CI cho project mẫu?
+**Q4.** Which command serves as the comparison baseline between IDE and CI for the sample project?
 
-**Đáp án:** `mvn -B clean verify` từ project root với Java 17+ và Maven/settings đúng; sau đó `mvn -q exec:java` để xem stdout.
+**Answer:** `mvn -B clean verify` from the project root with Java 17+ and proper Maven/settings; then `mvn -q exec:java` to verify stdout.
 
-**Câu 5.** Vì sao `java -cp target/classes vn.example.ide.App` báo thiếu StringUtils?
+**Q5.** Why does `java -cp target/classes vn.example.ide.App` report a missing `StringUtils`?
 
-**Đáp án:** Classpath chỉ có project classes, không có external dependency Commons Lang3. Dùng Maven-managed runtime classpath/exec plugin hoặc packaging hợp lệ.
+**Answer:** That classpath only includes project classes, without the external Commons Lang3 dependency. Use a Maven-managed runtime classpath, the exec plugin, or proper packaging.
 
-**Câu 6.** Sau khi đổi dependency trong IntelliJ, phải thao tác gì?
+**Q6.** After changing a dependency in IntelliJ, what actions must you take?
 
-**Đáp án:** Sửa POM, Sync Maven Changes/Reload Maven project, kiểm Maven tool window và chạy Maven CLI nếu nghi lệch.
+**Answer:** Edit the POM, run Sync Maven Changes / Reload Maven Project, check the Maven tool window, and run the Maven CLI if you suspect a mismatch.
 
-**Câu 7.** Eclipse import Maven project qua wizard nào?
+**Q7.** Which wizard does Eclipse use to import a Maven project?
 
-**Đáp án:** `File → Import → Maven → Existing Maven Projects`, chọn root POM; sau đổi POM dùng `Maven → Update Project`.
+**Answer:** `File → Import → Maven → Existing Maven Projects`, selecting the root POM; after POM edits, use `Maven → Update Project`.
 
-**Câu 8.** VS Code nhận Maven project từ đâu?
+**Q8.** How does VS Code recognize a Maven project?
 
-**Đáp án:** Open Folder chứa `pom.xml` với Java/Maven extensions; dùng `Java: Import Java projects in workspace` khi cần cập nhật.
+**Answer:** Open Folder containing `pom.xml` with Java/Maven extensions installed; run `Java: Import Java projects in workspace` when an update is needed.
 
-**Câu 9.** `maven.compiler.release=17` có tự cài JDK 17 không?
+**Q9.** Does `maven.compiler.release=17` automatically install JDK 17?
 
-**Đáp án:** Không. Cần JDK hỗ trợ release 17 ở Maven và IDE toolchain. Maven Wrapper cũng không tự giải quyết yêu cầu JDK.
+**Answer:** No. You need a JDK supporting release 17 in both Maven and the IDE toolchain. The Maven Wrapper does not satisfy JDK requirements automatically either.
 
-**Câu 10.** Root `<modules>` và child `<parent>` giống nhau không?
+**Q10.** Are root `<modules>` and child `<parent>` the same thing?
 
-**Đáp án:** Không. `<modules>` xác định reactor aggregation; `<parent>` xác định POM inheritance. Nên import root multi-module project.
+**Answer:** No. `<modules>` defines reactor aggregation; `<parent>` defines POM inheritance. You should import the multi-module project root.
 
-**Câu 11.** Tại sao IDE test pass nhưng Maven Surefire không tìm tests?
+**Q11.** Why might IDE tests pass while Maven Surefire finds no tests?
 
-**Đáp án:** IDE runner và Maven Surefire có thể dùng test inclusion/profile/JDK/config khác. Kiểm `src/test/java`, Surefire version/patterns và Maven test reports.
+**Answer:** The IDE runner and Maven Surefire may use different test inclusions, profiles, JDKs, or configs. Check `src/test/java`, Surefire version/patterns, and Maven test reports.
 
-**Câu 12.** Nếu CI fail 401 khi resolve dependency, nên thêm JAR local vào IDE?
+**Q12.** If CI fails with 401 while resolving a dependency, should you add a local JAR to the IDE?
 
-**Đáp án:** Không. Cần cấu hình credentials/mirror/repository settings phù hợp và an toàn; JAR local chỉ che lỗi.
+**Answer:** No. Configure proper and secure credentials/mirrors/repository settings; a local JAR only masks the error.
 
-**Câu 13.** Plugin generator chạy ở `generate-sources` nhưng IDE không thấy generated class; xử lý?
+**Q13.** A generator plugin runs in `generate-sources`, yet the IDE does not see the generated classes; how do you handle it?
 
-**Đáp án:** Xác nhận Maven goal chạy, cấu hình IDE connector/annotation processing hoặc delegate Maven build; không thêm random output path làm giải pháp duy nhất.
+**Answer:** Confirm the Maven goal runs, configure the IDE connector/annotation processing or delegate the build to Maven; do not add a random output path as the sole fix.
 
-**Câu 14.** Khi project dùng `.mvn/wrapper`, tại sao Maven CLI với `mvn` có thể khác `./mvnw`?
+**Q14.** When a project uses `.mvn/wrapper`, why might `mvn` on the CLI behave differently from `./mvnw`?
 
-**Đáp án:** Maven Wrapper chọn distribution được pin, còn `mvn` dùng bản cài toàn hệ thống; có thể khác version. Phải chuẩn hóa công cụ ở IDE/CI.
+**Answer:** The Maven Wrapper uses the pinned distribution, whereas `mvn` uses the system-wide installation, which may be a different version. Standardize tooling across IDE and CI.
 
-**Câu 15.** Một module không dùng `commons-lang3` trực tiếp nhưng parent khai trong `dependencyManagement`. Nó có tự tải về không?
+**Q15.** A module does not directly use `commons-lang3`, while the parent declares it in `dependencyManagement`. Will it be downloaded automatically?
 
-**Đáp án:** Không, trừ khi dependency được khai thực sự hoặc được đưa vào theo mô hình dependencies thích hợp. Kiểm effective POM/module dependency tree.
+**Answer:** No, unless the dependency is actually declared or pulled in through appropriate dependency declarations. Check the effective POM and module dependency tree.
 
-## 18. Checklist nghiệm thu
+## 18. Acceptance Checklist
 
-- [ ] Source ở `src/main/java`, tests ở `src/test/java`, resources ở `src/main/resources`.
-- [ ] Root `pom.xml` có đúng dependencies, versions/scopes, plugins, compiler release và module declarations.
-- [ ] IDE được mở từ **Maven project/root POM**, không phải unmanaged Java project.
-- [ ] IDE Maven dependencies được resolve theo POM; không có JAR thủ công cần thiết.
-- [ ] Project JDK, Maven importer/runner JDK và CLI JDK hỗ trợ Java 17.
-- [ ] `mvn -B clean verify` pass từ một clean checkout.
-- [ ] `mvn -B dependency:tree` phản ánh đúng Commons Lang3 compile và JUnit test.
-- [ ] `mvn -q exec:java` in đúng hai dòng `normalized=HELLO MAVEN` và `label=from-resources`.
-- [ ] Test `AppTest` có 4 unit methods chạy thành công dưới Surefire và IDE runner.
-- [ ] IntelliJ sync/reload Maven sau khi sửa POM; không sửa `Project Structure` thay cho POM.
-- [ ] Eclipse m2e nhập root POM qua Existing Maven Projects và dùng Update Project khi cần.
-- [ ] VS Code Java extensions nhận root POM, import Maven modules và dependencies tự động.
-- [ ] Parent POM, active profiles, repositories/settings, Maven Wrapper và JDK thống nhất với CI.
-- [ ] Generated sources/annotation processors được quản lý bằng Maven plugins/config.
-- [ ] Khi IDE/CLI lệch nhau, kiểm Maven resolution trước rồi mới xem caches/editor.
-- [ ] CI chỉ dựa vào POM và công cụ build được khai báo, không cần file IDE metadata.
-- [ ] Không có hardcoded personal JAR path, credentials hoặc local repository paths trong POM.
-- [ ] Không lấy “IDE chạy được” làm bằng chứng project có thể build/release trên CI.
+- [ ] Sources are in `src/main/java`, tests in `src/test/java`, resources in `src/main/resources`.
+- [ ] Root `pom.xml` has the right dependencies, versions/scopes, plugins, compiler release, and module declarations.
+- [ ] The IDE is opened from the **Maven project/root POM**, not as an unmanaged Java project.
+- [ ] IDE Maven dependencies are resolved from the POM; no manual JARs are required.
+- [ ] Project SDK, Maven importer/runner JDK, and CLI JDK support Java 17.
+- [ ] `mvn -B clean verify` passes from a clean checkout.
+- [ ] `mvn -B dependency:tree` accurately reflects Commons Lang3 compile and JUnit test scopes.
+- [ ] `mvn -q exec:java` prints the exact two lines `normalized=HELLO MAVEN` and `label=from-resources`.
+- [ ] `AppTest` has 4 unit methods passing under both Surefire and the IDE runner.
+- [ ] IntelliJ syncs/reloads Maven after POM edits; `Project Structure` is not edited in place of the POM.
+- [ ] Eclipse m2e imports the root POM via Existing Maven Projects and uses Update Project when needed.
+- [ ] VS Code Java extensions recognize the root POM and import Maven modules and dependencies automatically.
+- [ ] Parent POM, active profiles, repositories/settings, Maven Wrapper, and JDK match CI.
+- [ ] Generated sources/annotation processors are managed by Maven plugins/config.
+- [ ] When IDE and CLI diverge, check Maven resolution first before inspecting caches/editor state.
+- [ ] CI relies only on the POM and declared build tools, requiring no IDE metadata files.
+- [ ] No hardcoded personal JAR paths, credentials, or local repository paths exist in the POM.
+- [ ] "Runs in the IDE" is not treated as proof that the project can build/release on CI.
 
-## 19. Tài liệu chính thức
+## 19. Official References
 
 - [Apache Maven — POM Reference](https://maven.apache.org/pom.html)
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)

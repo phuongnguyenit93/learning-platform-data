@@ -1,271 +1,271 @@
-# Phân biệt thay đổi cần khởi động lại với thay đổi hỗ trợ nạp lại
+# Distinguishing Changes Requiring a Restart from Changes Supporting Reload
 
-Khi vận hành Apache Tomcat, không phải mọi thay đổi cấu hình đều cần khởi động lại toàn bộ tiến trình. Một số thay đổi chỉ có hiệu lực khi ứng dụng web được reload hoặc redeploy; một số thao tác có thể áp dụng ngay qua JMX hoặc cơ chế cấu hình động của ứng dụng; còn các thay đổi gắn với JVM và cấu trúc máy chủ thường cần restart Tomcat.
+When operating Apache Tomcat, not every configuration change requires restarting the entire process. Some changes only take effect when a web application is reloaded or redeployed; some operations can apply immediately via JMX or the application's dynamic configuration mechanism; whereas changes tied to the JVM and server structure generally require a Tomcat restart.
 
-Phân loại đúng phạm vi thay đổi giúp giảm thời gian gián đoạn, tránh reload không cần thiết và hạn chế rủi ro làm mất request hoặc session. Bài học này phân biệt bốn thao tác: cập nhật runtime, reload một Context, redeploy ứng dụng và restart toàn bộ Tomcat; sau đó đưa ra bảng quyết định và quy trình triển khai an toàn.
+Properly classifying change scope reduces downtime, avoids unnecessary reloads, and limits the risk of dropping requests or sessions. This lesson distinguishes four operations: runtime update, Context reload, application redeploy, and full Tomcat restart; then provides a decision table and a safe deployment workflow.
 
-## 1. Bốn mức độ áp dụng thay đổi
+## 1. Four Levels of Applying Changes
 
-Trước khi sửa cấu hình, cần xác định thay đổi thuộc phạm vi nào.
+Before editing configuration, determine which scope the change belongs to.
 
-| Thao tác | Phạm vi ảnh hưởng | Điều xảy ra |
+| Operation | Impact scope | What happens |
 |---|---|---|
-| **Runtime update** | Một thuộc tính hoặc chức năng đang chạy | Thay đổi được áp dụng qua JMX, API quản trị hoặc cơ chế cấu hình động mà không dừng Context hay JVM |
-| **Context reload** | Một ứng dụng web | Tomcat dừng và khởi động lại Context, tạo lại classloader và khởi tạo lại các thành phần của ứng dụng |
-| **Application redeploy** | Một ứng dụng web và artifact triển khai | Tomcat gỡ ứng dụng cũ rồi triển khai WAR/thư mục hoặc Context descriptor mới |
-| **Tomcat restart** | Toàn bộ một instance | Dừng JVM Tomcat rồi khởi chạy lại, nạp lại cấu hình máy chủ, JVM option và toàn bộ ứng dụng |
+| **Runtime update** | A running attribute or feature | Change is applied via JMX, admin API, or dynamic config mechanism without stopping Context or JVM |
+| **Context reload** | One web application | Tomcat stops and restarts the Context, recreates its classloader, and reinitializes application components |
+| **Application redeploy** | One web application and deployment artifact | Tomcat removes the old application and deploys the new WAR/directory or Context descriptor |
+| **Tomcat restart** | An entire instance | Stops the Tomcat JVM and launches it again, reloading server configuration, JVM options, and all applications |
 
-### 1.1. Runtime update
+### 1.1. Runtime Update
 
-Runtime update là thay đổi được áp dụng vào đối tượng đang chạy mà không cần restart. Ví dụ:
+A runtime update is a change applied to a running object without restarting. Examples:
 
-- Thay mức log của một logger thông qua JMX hoặc API của logging framework.
-- Thay feature flag nếu ứng dụng có cơ chế đọc cấu hình động.
-- Cập nhật một số thuộc tính connection pool khi implementation của pool hỗ trợ thay đổi lúc chạy.
-- Nạp lại cấu hình TLS của một SSLHostConfig thông qua thao tác JMX được phiên bản Tomcat hỗ trợ.
+- Changing a logger's log level via JMX or a logging framework API.
+- Toggling a feature flag if the application supports reading dynamic configuration.
+- Updating certain connection pool attributes when the pool implementation supports runtime changes.
+- Reloading TLS configuration of an `SSLHostConfig` via a JMX operation supported by the Tomcat version.
 
-Runtime update phụ thuộc vào thành phần cụ thể. Việc một thuộc tính xuất hiện trong server.xml hoặc được expose dưới dạng JMX attribute không đảm bảo nó có thể thay đổi an toàn khi đang chạy. Cần kiểm tra tài liệu của đúng phiên bản, loại Connector, pool hoặc logging framework.
+Runtime updates depend on the specific component. An attribute appearing in `server.xml` or being exposed as a JMX attribute does not guarantee it can be safely changed while running. Check documentation for the exact version, Connector type, pool, or logging framework.
 
-Một thay đổi qua JMX thường chỉ thay trạng thái trong bộ nhớ. Nếu không cập nhật nguồn cấu hình bền vững, lần restart tiếp theo có thể đưa giá trị cũ trở lại.
+A change via JMX usually alters only in-memory state. If you do not update the persistent configuration source, the next restart may revert to the old value.
 
-### 1.2. Context reload
+### 1.2. Context Reload
 
-Context là một ứng dụng web được triển khai trong Tomcat. Reload Context có nghĩa là dừng ứng dụng đó rồi khởi động lại bên trong cùng JVM Tomcat.
+A Context is a web application deployed in Tomcat. Reloading a Context means stopping that application and starting it again inside the same Tomcat JVM.
 
-Trong quá trình reload, Tomcat thường:
+During a reload, Tomcat typically:
 
-1. Ngừng tiếp nhận request mới cho Context theo quá trình lifecycle.
-2. Gọi các callback dừng ứng dụng và giải phóng tài nguyên.
-3. Dừng các servlet, filter, listener và thành phần liên quan.
-4. Giải phóng classloader cũ của web application.
-5. Đọc lại cấu hình ứng dụng và tạo classloader mới.
-6. Khởi tạo lại các thành phần ứng dụng rồi đưa Context về trạng thái phục vụ.
+1. Stops accepting new requests for the Context per lifecycle rules.
+2. Invokes application shutdown callbacks and releases resources.
+3. Stops servlets, filters, listeners, and related components.
+4. Releases the web application's old classloader.
+5. Re-reads application configuration and creates a new classloader.
+6. Reinitializes application components and returns the Context to serving state.
 
-Connector, Engine và các Context khác trong cùng instance vẫn chạy. Tuy nhiên, request đang xử lý trong ứng dụng được reload có thể bị gián đoạn; người dùng có thể phải gửi lại request.
+Connectors, the Engine, and other Contexts in the same instance keep running. However, in-flight requests inside the reloaded application may be disrupted; users may have to retry requests.
 
-Reload phù hợp khi cần đọc lại cấu hình hoặc class của một ứng dụng mà không cần khởi động lại toàn bộ Tomcat. Nó vẫn là một thao tác gián đoạn đối với chính ứng dụng đó.
+Reloading is suitable when re-reading configuration or classes for a single application without restarting all of Tomcat. It remains a disruptive operation for that application itself.
 
-### 1.3. Application redeploy
+### 1.3. Application Redeploy
 
-Redeploy là triển khai lại ứng dụng. Quá trình này thường bao gồm việc gỡ Context cũ và triển khai artifact mới hoặc Context descriptor mới.
+Redeploy means deploying the application anew. This process typically removes the old Context and deploys a new artifact or new Context descriptor.
 
-Redeploy thường cần thiết khi thay:
+Redeploy is usually needed when replacing:
 
-- WAR mới.
-- Bộ class hoặc JAR của ứng dụng.
-- Cấu trúc thư mục ứng dụng.
-- Context descriptor hoặc metadata triển khai.
-- Các file được đóng gói trong artifact mà ứng dụng cần đọc khi khởi tạo.
+- A new WAR.
+- The application's set of classes or JARs.
+- Application directory structure.
+- Context descriptor or deployment metadata.
+- Files packaged in the artifact that the application reads at initialization.
 
-Reload và redeploy có thể trông giống nhau ở góc độ người dùng vì cả hai đều làm ứng dụng ngừng phục vụ trong một khoảng thời gian. Khác biệt chính là nguồn ứng dụng được nạp lại: reload khởi động lại Context hiện tại; redeploy có thể thay cả artifact hoặc cấu hình triển khai.
+Reload and redeploy can look similar from a user's perspective because both make the application unavailable briefly. The main difference is the source being reloaded: reload restarts the existing Context; redeploy can swap both the artifact and deployment configuration.
 
-### 1.4. Tomcat restart
+### 1.4. Tomcat Restart
 
-Restart là dừng và khởi chạy lại tiến trình Tomcat. Toàn bộ JVM và cây container được tạo lại.
+Restart means stopping and starting the Tomcat process again. The entire JVM and container tree are rebuilt.
 
-Restart thường cần khi thay đổi:
+Restart is usually required when changing:
 
-- JVM, Java runtime hoặc JVM arguments.
-- CATALINA_HOME hoặc thư viện nền tảng của Tomcat.
-- Cấu hình cấp Server/Service/Connector/Engine/Host trong server.xml.
-- Các thuộc tính chỉ được đọc trong giai đoạn bootstrap.
-- Cấu hình khởi động, biến môi trường hoặc đường dẫn mà tiến trình chỉ đọc khi start.
+- JVM, Java runtime, or JVM arguments.
+- `CATALINA_HOME` or core Tomcat libraries.
+- Server/Service/Connector/Engine/Host-level configuration in `server.xml`.
+- Properties read only during the bootstrap phase.
+- Startup configuration, environment variables, or paths read by the process only at start.
 
-Nếu nhiều ứng dụng cùng nằm trong một instance, restart sẽ ảnh hưởng tất cả ứng dụng trong instance đó. Trong cụm nhiều node, có thể giảm gián đoạn bằng cách restart lần lượt từng node sau khi đưa node ra khỏi load balancer.
+If multiple applications share one instance, a restart affects all applications in that instance. In a multi-node cluster, disruption can be reduced by restarting nodes one at a time after removing each node from the load balancer.
 
-## 2. Cấu hình được nạp ở giai đoạn nào?
+## 2. At Which Stage Is Configuration Read?
 
-Tomcat không có một cơ chế duy nhất tự động nạp lại mọi file cấu hình. Mỗi loại cấu hình được đọc ở một thời điểm và bởi một thành phần khác nhau.
+Tomcat does not have a single mechanism that automatically reloads every configuration file. Each configuration type is read at a different time and by a different component.
 
-Có thể chia thành ba nhóm:
+They can be grouped into three categories:
 
-1. **Bootstrap và JVM:** được đọc khi tiến trình khởi chạy.
-2. **Server và Context configuration:** được đọc khi Tomcat tạo cây container hoặc tạo ứng dụng web.
-3. **Application runtime configuration:** do ứng dụng, thư viện hoặc dịch vụ cấu hình quản lý.
+1. **Bootstrap and JVM:** read when the process launches.
+2. **Server and Context configuration:** read when Tomcat builds the container tree or creates a web application.
+3. **Application runtime configuration:** managed by the application, libraries, or a configuration service.
 
 ~~~mermaid
 flowchart TD
-    A["Khởi chạy tiến trình JVM"] --> B["Đọc Java, JVM options, CATALINA_HOME/BASE"]
+    A["Launch JVM process"] --> B["Read Java, JVM options, CATALINA_HOME/BASE"]
     B --> C["Bootstrap Tomcat"]
-    C --> D["Đọc server.xml và tạo Server/Service/Connector/Engine/Host"]
-    D --> E["Triển khai Context"]
-    E --> F["Đọc Context descriptor, web.xml, annotations, class và JAR"]
-    F --> G["Khởi tạo servlet, filter, listener và resource"]
-    G --> H["Ứng dụng phục vụ request"]
-    H --> I["Runtime update nếu thành phần hỗ trợ"]
-    H --> J["Context reload hoặc redeploy"]
+    C --> D["Read server.xml and create Server/Service/Connector/Engine/Host"]
+    D --> E["Deploy Context"]
+    E --> F["Read Context descriptor, web.xml, annotations, classes, and JARs"]
+    F --> G["Initialize servlets, filters, listeners, and resources"]
+    G --> H["Application serves requests"]
+    H --> I["Runtime update if component supports it"]
+    H --> J["Context reload or redeploy"]
     H --> K["Tomcat restart"]
     I --> H
     J --> E
     K --> A
 ~~~
 
-Sơ đồ này thể hiện thời điểm đọc cấu hình theo khái niệm. Chi tiết watcher, deployer và khả năng cập nhật runtime phụ thuộc phiên bản Tomcat cùng cấu hình của instance.
+This diagram shows conceptually when configuration is read. Exact watcher, deployer, and runtime update capabilities depend on the Tomcat version and instance configuration.
 
-### 2.1. Cấu hình JVM và bootstrap
+### 2.1. JVM and Bootstrap Configuration
 
-Những thông tin sau thường được xác định trước hoặc trong lúc khởi chạy tiến trình:
+The following are typically determined before or during process launch:
 
-- JAVA_HOME, đường dẫn Java executable và phiên bản Java.
-- JAVA_OPTS, CATALINA_OPTS và các JVM argument như -Xms, -Xmx, GC option.
-- System property truyền bằng -D.
-- CATALINA_HOME, CATALINA_BASE và các đường dẫn khởi động.
-- Các thư viện nền tảng trong CATALINA_HOME và classpath bootstrap.
-- Cấu hình bootstrap như catalina.properties.
+- `JAVA_HOME`, Java executable path, and Java version.
+- `JAVA_OPTS`, `CATALINA_OPTS`, and JVM arguments such as `-Xms`, `-Xmx`, GC options.
+- System properties passed with `-D`.
+- `CATALINA_HOME`, `CATALINA_BASE`, and startup paths.
+- Core libraries in `CATALINA_HOME` and the bootstrap classpath.
+- Bootstrap configuration such as `catalina.properties`.
 
-Nếu thay đổi file setenv.sh, setenv.bat hoặc biến môi trường của service, tiến trình đang chạy không tự nhận giá trị mới. Cần restart để JVM mới nhận các tham số đó.
+If you change `setenv.sh`, `setenv.bat`, or service environment variables, the running process does not automatically pick up the new values. A restart is required for a new JVM to receive those parameters.
 
-### 2.2. Cấu hình cấp Server
+### 2.2. Server-Level Configuration
 
-conf/server.xml mô tả cây container của một instance: Server, Service, Connector, Engine, Host, Realm, Valve và các thành phần liên quan.
+`conf/server.xml` describes the container tree of an instance: Server, Service, Connector, Engine, Host, Realm, Valve, and related components.
 
-Tomcat đọc file này khi khởi tạo instance. Vì vậy, sửa server.xml trên đĩa không có nghĩa Connector hoặc Host đang chạy tự thay đổi.
+Tomcat reads this file when initializing the instance. Therefore, editing `server.xml` on disk does not mean a running Connector or Host changes automatically.
 
-Ví dụ thay đổi thường cần restart:
+Examples of changes usually requiring restart:
 
-- Đổi port của Connector.
-- Thêm hoặc xóa Connector.
-- Đổi ProtocolHandler.
-- Thay cấu trúc Service hoặc Engine.
-- Thay cấu hình Executor được Connector dùng.
-- Thay cấu trúc Host hoặc thành phần container chỉ được tạo trong bootstrap.
+- Changing a Connector's port.
+- Adding or removing a Connector.
+- Changing `ProtocolHandler`.
+- Changing Service or Engine structure.
+- Changing Executor configuration used by a Connector.
+- Changing Host structure or container components created only at bootstrap.
 
-Một số thuộc tính có thể được cập nhật bằng JMX hoặc setter runtime ở một số phiên bản và thành phần. Khi đó cần phân biệt hai việc: giá trị trong bộ nhớ đã đổi chưa và cấu hình trên đĩa đã được cập nhật chưa. Nếu chỉ thay runtime, lần restart có thể khôi phục giá trị từ server.xml.
+Some attributes can be updated via JMX or runtime setters in certain versions and components. In those cases, distinguish two things: whether the in-memory value changed, and whether the configuration on disk was updated. If only changed at runtime, the next restart may restore values from `server.xml`.
 
-### 2.3. Cấu hình mặc định cho web application
+### 2.3. Default Configuration for Web Applications
 
-Hai file thường gặp ở cấp instance:
+Two files commonly seen at the instance level:
 
-- conf/web.xml: deployment descriptor mặc định được áp dụng làm cấu hình nền cho các web application.
-- conf/context.xml: cấu hình Context mặc định được dùng khi tạo các Context.
+- `conf/web.xml`: default deployment descriptor applied as baseline configuration for web applications.
+- `conf/context.xml`: default Context configuration used when creating Contexts.
 
-Đây là cấu hình đầu vào cho quá trình tạo ứng dụng. Khi thay đổi các file mặc định này, những Context đã chạy không nhất thiết tự đọc lại ngay. Cần reload hoặc redeploy các Context chịu ảnh hưởng; với nhiều ứng dụng, cần lập danh sách phạm vi áp dụng trước khi thực hiện.
+These are inputs to the application creation process. When editing these default files, already-running Contexts do not necessarily re-read them immediately. Affected Contexts must be reloaded or redeployed; with multiple applications, list the affected scope before executing.
 
-Cách Tomcat phát hiện thay đổi và kích hoạt deploy lại phụ thuộc autoDeploy, cấu hình Host, watched resources và phiên bản. Không nên dựa vào việc sửa file rồi chờ mà không xác minh trạng thái ứng dụng.
+How Tomcat detects changes and triggers redeployment depends on `autoDeploy`, Host settings, watched resources, and version. Do not rely on editing a file and waiting without verifying application state.
 
-### 2.4. Cấu hình riêng của một Context
+### 2.4. Per-Context Configuration
 
-Một ứng dụng có thể có Context descriptor riêng, thường đặt trong thư mục cấu hình Host, ví dụ:
+An application can have its own Context descriptor, typically placed in the Host configuration directory, e.g.:
 
 ~~~text
 CATALINA_BASE/conf/Catalina/localhost/orders.xml
 ~~~
 
-Ứng dụng cũng có thể đóng gói Context descriptor trong META-INF/context.xml, tùy cách triển khai.
+An application can also package a Context descriptor in `META-INF/context.xml`, depending on the deployment method.
 
-Các thuộc tính Context thường được đọc khi Context được tạo. Thay đổi descriptor cần Context được tạo lại hoặc redeploy để chắc chắn áp dụng. Nếu Host đang bật cơ chế theo dõi descriptor, Tomcat có thể tự redeploy khi phát hiện thay đổi; nếu không, cần thực hiện có kiểm soát bằng công cụ quản trị hoặc restart phù hợp.
+Context attributes are typically read when the Context is created. Changing the descriptor requires recreating or redeploying the Context to ensure it takes effect. If the Host has descriptor watching enabled, Tomcat may automatically redeploy when changes are detected; otherwise, execute it in a controlled manner via admin tools or an appropriate restart.
 
-### 2.5. Cấu hình bên trong ứng dụng
+### 2.5. Configuration Inside the Application
 
-Các file sau thuộc phạm vi ứng dụng:
+The following belong to the application scope:
 
-- WEB-INF/web.xml.
-- Servlet/filter/listener annotation.
-- WEB-INF/classes/.
-- WEB-INF/lib/.
-- File cấu hình mà ứng dụng đọc trong init() hoặc khi khởi động.
-- Cấu hình framework và resource được tạo trong quá trình khởi tạo Context.
+- `WEB-INF/web.xml`.
+- Servlet/filter/listener annotations.
+- `WEB-INF/classes/`.
+- `WEB-INF/lib/`.
+- Config files read by the application inside `init()` or at startup.
+- Framework configuration and resources created during Context initialization.
 
-Những thành phần này thường được đọc khi ứng dụng được deploy hoặc reload. Nếu thay class hoặc JAR, cần reload/redeploy để classloader mới nạp phiên bản mới. Không thể thay một class đã được JVM nạp rồi kỳ vọng instance đang chạy tự đổi bytecode.
+These components are usually read when the application is deployed or reloaded. If replacing classes or JARs, a reload/redeploy is needed so a new classloader loads the new version. You cannot replace a class already loaded by the JVM and expect the running instance to swap bytecode on its own.
 
-Một số framework có cơ chế refresh riêng cho bean hoặc cấu hình. Khả năng đó là tính năng của framework và ứng dụng; không đồng nghĩa Tomcat tự refresh toàn bộ application context.
+Some frameworks have their own refresh mechanism for beans or configuration. That capability is a feature of the framework and application; it does not mean Tomcat automatically refreshes the entire application context.
 
-## 3. Bảng quyết định: restart, reload hay runtime update?
+## 3. Decision Table: Restart, Reload, or Runtime Update?
 
-Bảng sau là hướng dẫn vận hành tổng quát. Luôn kiểm tra tài liệu của phiên bản Tomcat và thành phần thực tế trước khi áp dụng.
+The following table is a general operational guide. Always check documentation for the exact Tomcat version and component before applying.
 
-| Loại thay đổi | Cách áp dụng thường dùng | Phạm vi |
+| Change type | Common application method | Scope |
 |---|---|---|
-| Java runtime hoặc phiên bản JDK | Restart tiến trình | Toàn instance |
-| JAVA_OPTS, CATALINA_OPTS, heap, GC | Restart tiến trình | Toàn instance |
-| setenv.sh / setenv.bat | Restart tiến trình | Toàn instance |
-| CATALINA_HOME hoặc thư viện Tomcat | Chuyển bộ cài và restart | Các instance dùng bộ cài |
-| conf/server.xml | Restart, trừ thuộc tính có hỗ trợ runtime được xác nhận | Toàn instance hoặc thành phần server |
-| conf/catalina.properties | Restart | Toàn instance/classloader |
-| conf/logging.properties cấp bootstrap | Restart để áp dụng đầy đủ; mức log có thể đổi riêng qua JMX nếu hỗ trợ | Logger/instance |
-| Connector port, ProtocolHandler | Restart thường là lựa chọn an toàn | Connector/instance |
-| TLS certificate/keystore | Reload SSLHostConfig qua JMX nếu phiên bản hỗ trợ; nếu không thì restart theo hướng dẫn | HTTPS Connector/Host |
-| conf/web.xml | Reload/redeploy các Context bị ảnh hưởng | Nhiều ứng dụng |
-| conf/context.xml mặc định | Reload/redeploy các Context bị ảnh hưởng | Nhiều ứng dụng |
-| Context descriptor riêng | Redeploy hoặc reload Context | Một ứng dụng |
-| WEB-INF/web.xml | Reload/redeploy Context | Một ứng dụng |
-| Servlet/filter/listener class hoặc annotation | Reload/redeploy Context | Một ứng dụng |
-| JAR trong WEB-INF/lib | Redeploy/reload Context | Một ứng dụng |
-| File trong WEB-INF/classes | Reload/redeploy; chỉ tự động nếu cơ chế reload được cấu hình | Một ứng dụng |
-| WAR mới | Redeploy | Một ứng dụng |
-| JSP trong exploded deployment | Có thể được Jasper biên dịch lại theo cấu hình và chế độ hoạt động | Một ứng dụng |
-| Static resource trong exploded deployment | Có thể được phục vụ từ file mới; cần xem cache | Tài nguyên ứng dụng |
-| Feature flag qua config service | Runtime update nếu ứng dụng hỗ trợ refresh | Chức năng ứng dụng |
-| Log level của logger hỗ trợ JMX/API | Runtime update | Logger |
-| Connection pool | Runtime update nếu pool hỗ trợ; nếu không reload Context | Resource/ứng dụng |
-| Thông tin cấu hình chỉ đọc trong init() | Reload/redeploy Context | Một ứng dụng |
+| Java runtime or JDK version | Restart process | Entire instance |
+| JAVA_OPTS, CATALINA_OPTS, heap, GC | Restart process | Entire instance |
+| setenv.sh / setenv.bat | Restart process | Entire instance |
+| CATALINA_HOME or Tomcat libraries | Switch installation and restart | Instances using that installation |
+| conf/server.xml | Restart, except attributes confirmed to support runtime updates | Entire instance or server component |
+| conf/catalina.properties | Restart | Entire instance/classloader |
+| conf/logging.properties at bootstrap level | Restart to apply fully; log levels can be changed via JMX if supported | Logger/instance |
+| Connector port, ProtocolHandler | Restart is usually the safe option | Connector/instance |
+| TLS certificate/keystore | Reload `SSLHostConfig` via JMX if supported by version; otherwise restart per docs | HTTPS Connector/Host |
+| conf/web.xml | Reload/redeploy affected Contexts | Multiple applications |
+| Default conf/context.xml | Reload/redeploy affected Contexts | Multiple applications |
+| Custom Context descriptor | Redeploy or reload Context | Single application |
+| WEB-INF/web.xml | Reload/redeploy Context | Single application |
+| Servlet/filter/listener class or annotation | Reload/redeploy Context | Single application |
+| JAR in WEB-INF/lib | Redeploy/reload Context | Single application |
+| File in WEB-INF/classes | Reload/redeploy; automatic only if reload mechanism is configured | Single application |
+| New WAR | Redeploy | Single application |
+| JSP in exploded deployment | Can be recompiled by Jasper depending on config and operating mode | Single application |
+| Static resource in exploded deployment | Can be served from the new file; check caching | Application resources |
+| Feature flag via config service | Runtime update if application supports refresh | Application feature |
+| Log level of logger supporting JMX/API | Runtime update | Logger |
+| Connection pool | Runtime update if pool supports it; otherwise reload Context | Resource/application |
+| Config info read only in `init()` | Reload/redeploy Context | Single application |
 
-### 3.1. Vì sao không nên coi bảng là quy tắc tuyệt đối?
+### 3.1. Why Not Treat the Table as an Absolute Rule?
 
-Cùng một loại thay đổi có thể có cách áp dụng khác nhau theo phiên bản và cách cấu hình. Ví dụ:
+The same type of change can have different application methods depending on version and configuration. For example:
 
-- Một thuộc tính Connector có thể có setter JMX nhưng việc đổi giá trị khi đang phục vụ request vẫn cần đánh giá tác động.
-- Một pool có thể cho phép tăng giới hạn connection khi chạy, nhưng đổi JDBC driver hoặc cách tạo DataSource có thể cần reload Context.
-- File logging của ứng dụng có thể được framework tự theo dõi, trong khi cấu hình JULI cấp bootstrap được đọc theo lifecycle khác.
-- Tomcat có thể tự redeploy WAR khi autoDeploy bật, nhưng không vì thế mà mọi thay đổi trong server.xml cũng được áp dụng tự động.
+- A Connector attribute might have a JMX setter, yet changing its value while serving requests still requires impact assessment.
+- A pool might allow raising connection limits while running, whereas changing the JDBC driver or DataSource construction may require reloading the Context.
+- An application logging file might be auto-watched by its framework, while bootstrap-level JULI configuration is read on a different lifecycle.
+- Tomcat might auto-redeploy a WAR when `autoDeploy` is on, yet changes in `server.xml` are not automatically applied.
 
-Nếu chưa có bằng chứng rằng thành phần hỗ trợ runtime update an toàn, hãy chọn reload/redeploy hoặc restart theo phạm vi cấu hình được đọc.
+Without evidence that a component safely supports runtime updates, choose reload/redeploy or restart according to the scope at which the configuration is read.
 
-## 4. Reload một Context trong Tomcat
+## 4. Reloading a Context in Tomcat
 
-### 4.1. Khi nào nên reload?
+### 4.1. When Should You Reload?
 
-Reload phù hợp khi:
+Reloading is appropriate when:
 
-- Cần đọc lại cấu hình Context hoặc cấu hình ứng dụng.
-- Cần nạp lại servlet, filter, listener hoặc class mới.
-- Cần tạo lại DataSource hay resource được khởi tạo cùng ứng dụng.
-- Cần giải phóng trạng thái ứng dụng bị lỗi mà không restart toàn instance.
-- Muốn áp dụng thay đổi trong một web application trong khi các Context khác tiếp tục chạy.
+- Context configuration or application configuration needs to be re-read.
+- New servlets, filters, listeners, or classes need to be loaded.
+- A DataSource or resource initialized alongside the application needs to be recreated.
+- Faulty application state needs to be cleared without restarting the whole instance.
+- Applying changes in one web application while other Contexts continue running.
 
-Reload không phù hợp nếu thay đổi liên quan đến JVM, CATALINA_HOME, server.xml hoặc các thành phần bootstrap.
+Reloading is inappropriate when changes involve the JVM, `CATALINA_HOME`, `server.xml`, or bootstrap components.
 
-### 4.2. Dùng Tomcat Manager
+### 4.2. Using Tomcat Manager
 
-Nếu ứng dụng Manager được cài và cho phép, có thể dùng giao diện quản trị hoặc text API để reload Context. Ví dụ endpoint text API có dạng:
+If the Manager application is installed and permitted, you can use its admin UI or text API to reload a Context. For example, a text API endpoint looks like:
 
 ~~~text
 /manager/text/reload?path=/orders
 ~~~
 
-Trong đó /orders là context path của ứng dụng. Đường dẫn thực tế phụ thuộc cách triển khai; ứng dụng ROOT dùng context path rỗng.
+Here `/orders` is the application's context path. Actual paths depend on deployment; the ROOT application uses an empty context path.
 
-Chỉ người vận hành có quyền phù hợp mới được gọi thao tác này. Không công khai Manager ra Internet; giới hạn truy cập bằng mạng quản trị, xác thực và phân quyền. Trước khi reload, hãy bảo đảm load balancer hoặc gateway có thể ngừng gửi request đến ứng dụng trong thời gian cần thiết.
+Only operators with appropriate permissions should invoke this action. Do not expose Manager to the Internet; restrict access via an administrative network, authentication, and authorization. Before reloading, ensure the load balancer or gateway can stop routing requests to the application for the required duration.
 
-### 4.3. Reload qua JMX
+### 4.3. Reloading via JMX
 
-Tomcat expose nhiều MBean để quan sát và quản lý container. Tùy phiên bản, có thể thao tác trên MBean Context hoặc thành phần tương ứng để reload ứng dụng.
+Tomcat exposes many MBeans for observing and managing the container. Depending on the version, you can invoke operations on the Context MBean or corresponding component to reload the application.
 
-Khi dùng JMX:
+When using JMX:
 
-- Xác định đúng MBean và operation trong tài liệu của phiên bản đang chạy.
-- Xác minh target là Context cần thao tác.
-- Bảo vệ JMX bằng xác thực, phân quyền và mạng quản trị.
-- Ghi lại thay đổi và kết quả operation.
-- Kiểm tra Context đã quay lại trạng thái sẵn sàng sau thao tác.
+- Identify the exact MBean and operation in the documentation for the running version.
+- Verify the target is the intended Context.
+- Protect JMX with authentication, authorization, and an administrative network.
+- Record the change and operation result.
+- Verify the Context returns to ready state after the operation.
 
-JMX không phải cơ chế tự động lưu mọi thay đổi về file cấu hình. Nếu thay một attribute runtime, hãy cập nhật nguồn cấu hình chính thức để giá trị không mất sau restart.
+JMX is not a mechanism that automatically persists all changes back to configuration files. If changing a runtime attribute, update the authoritative configuration source so the value is not lost on restart.
 
-### 4.4. reloadable và tự động reload
+### 4.4. reloadable and Automatic Reload
 
-Tomcat có thuộc tính Context reloadable. Khi bật, Tomcat theo dõi thay đổi trong một số vị trí như WEB-INF/classes và WEB-INF/lib, rồi reload ứng dụng khi phát hiện thay đổi phù hợp.
+Tomcat has the Context attribute `reloadable`. When enabled, Tomcat monitors changes in certain locations like `WEB-INF/classes` and `WEB-INF/lib`, and reloads the application when relevant changes are detected.
 
-Thuộc tính này hữu ích trong môi trường phát triển, nhưng có thể tạo overhead do theo dõi file và gây reload ngoài dự kiến. Với production, thường nên triển khai artifact có phiên bản và chủ động kiểm soát thời điểm reload/redeploy.
+This attribute is helpful in development environments, but can add file-watching overhead and trigger unexpected reloads. In production, it is generally better to deploy versioned artifacts and explicitly control when reload/redeploy happens.
 
-autoDeploy và deployOnStartup của Host là cơ chế triển khai ứng dụng. Chúng liên quan đến việc Tomcat phát hiện WAR, thư mục ứng dụng hoặc Context descriptor; không nên nhầm chúng với một cơ chế reload tất cả cấu hình của Tomcat.
+Host's `autoDeploy` and `deployOnStartup` are application deployment mechanisms. They relate to Tomcat discovering WARs, application directories, or Context descriptors; do not confuse them with a mechanism that reloads all Tomcat configuration.
 
-## 5. Những thay đổi có thể áp dụng động
+## 5. Changes That Can Be Applied Dynamically
 
-### 5.1. Thay mức logging
+### 5.1. Changing Logging Levels
 
-Nếu logger backend hỗ trợ thay mức log lúc chạy, người vận hành có thể nâng một package từ INFO lên DEBUG qua JMX hoặc API của framework mà không reload ứng dụng.
+If the logging backend supports changing log levels at runtime, operators can raise a package from `INFO` to `DEBUG` via JMX or the framework's API without reloading the application.
 
-Ví dụ minh họa bằng cấu hình runtime giả định:
+Illustrative example with hypothetical runtime configuration:
 
 ~~~text
 com.example.orders = DEBUG
@@ -273,303 +273,302 @@ org.apache.catalina = INFO
 root logger = WARN
 ~~~
 
-Tên logger và cách thay đổi phụ thuộc hệ thống logging. Sau khi điều tra xong, cần đưa mức log về giá trị phù hợp để tránh tạo quá nhiều log, ảnh hưởng hiệu năng hoặc ghi dữ liệu nhạy cảm.
+Logger names and change mechanisms depend on the logging system. Once investigation is complete, restore appropriate log levels to avoid excessive log volume, performance impact, or logging sensitive data.
 
-Nếu muốn mức log được duy trì sau restart, hãy cập nhật file cấu hình hoặc hệ thống quản lý logging làm nguồn chính thức.
+If you want the log level to persist across restarts, update the configuration file or authoritative logging config system.
 
-### 5.2. Thay feature flag và cấu hình nghiệp vụ
+### 5.2. Changing Feature Flags and Business Configuration
 
-Một ứng dụng có thể đọc feature flag từ database, config server hoặc dịch vụ quản lý cấu hình. Nếu ứng dụng có cơ chế refresh, thay đổi có thể có hiệu lực mà không cần reload Context.
+An application can read feature flags from a database, config server, or configuration management service. If the application has a refresh mechanism, changes can take effect without reloading the Context.
 
-Ví dụ:
+Examples:
 
-- Bật một tính năng cho nhóm người dùng thử nghiệm.
-- Thay giới hạn nghiệp vụ được đọc định kỳ.
-- Thay endpoint của một dịch vụ downstream nếu client hỗ trợ đổi cấu hình.
-- Thay ngưỡng cảnh báo trong hệ thống giám sát.
+- Enabling a feature for a pilot user group.
+- Changing a business limit polled periodically.
+- Changing a downstream service endpoint if the client supports configuration updates.
+- Changing alerting thresholds in a monitoring system.
 
-Đây là năng lực do ứng dụng thiết kế. Nếu ứng dụng chỉ đọc file trong init() hoặc chỉ tạo client một lần khi khởi động, thay file hoặc biến môi trường không làm đối tượng đang chạy tự cập nhật.
+This capability is designed into the application. If the application only reads a file in `init()` or builds a client once at startup, editing the file or environment variable will not automatically update the running object.
 
-### 5.3. Thay cấu hình connection pool
+### 5.3. Changing Connection Pool Configuration
 
-Một số connection pool có MBean hoặc API cho phép điều chỉnh thuộc tính như giới hạn active connection, idle connection hoặc thời gian chờ khi đang chạy.
+Some connection pools provide MBeans or APIs to adjust attributes such as active connection limits, idle connections, or wait timeouts while running.
 
-Trước khi thay đổi, kiểm tra:
+Before changing, check:
 
-- Pool implementation và phiên bản.
-- Thuộc tính có hỗ trợ setter runtime không.
-- Giá trị mới có hiệu lực ngay hay chỉ áp dụng cho connection tạo sau đó.
-- Có cần đóng các connection cũ hay không.
-- Mức tải database và tổng giới hạn connection của toàn hệ thống.
+- Pool implementation and version.
+- Whether the attribute supports a runtime setter.
+- Whether the new value takes effect immediately or only for newly created connections.
+- Whether old connections need to be closed.
+- Database load and total connection limits across the entire system.
 
-Nếu đổi driver, URL kết nối, credential, factory hoặc cấu trúc DataSource, thường cần tạo lại resource; reload Context là cách áp dụng rõ ràng hơn.
+If changing the driver, connection URL, credentials, factory, or DataSource structure, the resource usually needs to be recreated; reloading the Context is the clearer approach.
 
-### 5.4. Nạp lại TLS certificate
+### 5.4. Reloading TLS Certificates
 
-Một số phiên bản Tomcat cung cấp thao tác JMX để reload cấu hình SSLHostConfig của Connector, chẳng hạn operation reloadSslHostConfig hoặc thao tác reload các SSL host config. Khả năng cụ thể phụ thuộc phiên bản và Connector.
+Some Tomcat versions provide JMX operations to reload a Connector's `SSLHostConfig` settings, such as `reloadSslHostConfig` or operations to reload SSL host configs. Exact capabilities depend on version and Connector.
 
-Quy trình khái quát:
+General workflow:
 
-1. Cài certificate và private key/keystore mới đúng vị trí, quyền truy cập và định dạng.
-2. Xác minh certificate chain, hostname, thời hạn và cấu hình keystore.
-3. Dùng thao tác reload được phiên bản hỗ trợ hoặc restart theo hướng dẫn.
-4. Kiểm tra handshake từ client và certificate thực tế được máy chủ trình bày.
-5. Theo dõi log TLS và giữ phương án quay lại certificate trước đó.
+1. Install the new certificate and private key/keystore in the right path, permissions, and format.
+2. Verify the certificate chain, hostname, expiration, and keystore configuration.
+3. Run the reload operation supported by the version or restart per documentation.
+4. Test the handshake from a client and inspect the actual certificate presented by the server.
+5. Monitor TLS logs and retain a rollback option to the previous certificate.
 
-Chỉ thay file keystore trên đĩa không bảo đảm Connector đang chạy sẽ tự đọc lại. Không gửi private key hoặc mật khẩu keystore vào log hay lệnh dòng lệnh dễ bị ghi lại.
+Merely replacing the keystore file on disk does not guarantee the running Connector will automatically re-read it. Do not pass private keys or keystore passwords into logs or shell commands that are easily recorded.
 
-## 6. JSP và static resource: các trường hợp dễ nhầm
+## 6. JSPs and Static Resources: Easily Confused Cases
 
-### 6.1. JSP trong exploded deployment
+### 6.1. JSPs in Exploded Deployment
 
-JSP được Jasper dịch thành servlet Java và biên dịch. Trong môi trường phát triển, Jasper có thể kiểm tra timestamp và biên dịch lại JSP khi file thay đổi, tùy cấu hình như development mode và cơ chế kiểm tra.
+JSPs are translated by Jasper into Java servlets and compiled. In development environments, Jasper can check timestamps and recompile JSPs when files change, depending on settings like development mode and checking intervals.
 
-Điều này không có nghĩa mọi thay đổi trong ứng dụng đều được reload tự động. Thay class Java, JAR hoặc deployment descriptor vẫn cần cơ chế reload/redeploy phù hợp.
+This does not mean every change in the application is automatically reloaded. Changing Java classes, JARs, or deployment descriptors still requires an appropriate reload/redeploy mechanism.
 
-Trong production, nên dùng quy trình build và phát hành có kiểm soát; có thể precompile JSP nếu quy trình yêu cầu.
+In production, use a controlled build and release process; JSPs can be precompiled if required by the workflow.
 
-### 6.2. Static resource trong thư mục đã giải nén
+### 6.2. Static Resources in Unpacked Directories
 
-Với exploded deployment, file CSS, JavaScript hoặc hình ảnh có thể được đọc từ hệ thống file. Thay file có thể được phản ánh ở request tiếp theo nếu Tomcat và cache không giữ bản cũ.
+With exploded deployment, CSS, JavaScript, or image files may be read from the filesystem. File edits may appear on subsequent requests if Tomcat and caches are not holding stale versions.
 
-Cần kiểm tra các lớp cache:
+Check all caching layers:
 
-- Cache tài nguyên của Tomcat.
-- Cache của reverse proxy hoặc CDN.
-- Cache của trình duyệt.
-- Cache versioning trong URL hoặc tên file.
+- Tomcat's resource cache.
+- Reverse proxy or CDN caches.
+- Browser cache.
+- Cache versioning in URLs or filenames.
 
-Với ứng dụng đóng gói trong WAR, sửa trực tiếp nội dung bên trong file WAR không phải cách triển khai an toàn. Hãy build artifact mới và redeploy.
+For applications packaged as WARs, editing contents directly inside the WAR file is not a safe deployment practice. Build a new artifact and redeploy.
 
-## 7. Session, request đang chạy và tác động khi reload
+## 7. Sessions, In-Flight Requests, and Reload Impact
 
-Reload/redeploy là thao tác có ảnh hưởng đến người dùng. Trước khi thực hiện, cần hiểu các rủi ro:
+Reload/redeploy is a user-impacting operation. Before executing, understand the risks:
 
-- Request đang xử lý có thể thất bại hoặc bị ngắt.
-- Kết nối WebSocket hoặc tác vụ async gắn với Context có thể bị đóng.
-- Session có thể mất hoặc được khôi phục tùy Manager, cấu hình persistence/replication và khả năng serialize dữ liệu session.
-- Các object trong session không serialize được có thể không được giữ qua quá trình dừng hoặc redeploy.
-- Thread, executor hoặc connection do ứng dụng tạo nhưng không giải phóng đúng cách có thể giữ classloader cũ và gây memory leak.
+- In-flight requests may fail or be aborted.
+- WebSocket connections or async tasks tied to the Context may be closed.
+- Sessions may be lost or restored depending on the Manager, persistence/replication settings, and serializability of session data.
+- Non-serializable objects in sessions may not survive shutdown or redeploy.
+- Threads, executors, or connections created by the application and not properly released can pin the old classloader and cause memory leaks.
 
-Không được mặc định Context reload luôn giữ nguyên session. Hãy thiết kế ứng dụng để session có thể được phục hồi hoặc người dùng có thể đăng nhập lại nếu cần.
+Never assume a Context reload always preserves sessions. Design the application so sessions can be recovered or users can re-authenticate if needed.
 
-Trong hệ thống nhiều node, nên:
+In multi-node systems:
 
-1. Đưa node cần thay đổi ra khỏi load balancer hoặc đánh dấu không nhận request mới.
-2. Chờ request đang chạy hoàn tất trong giới hạn drain đã định.
-3. Thực hiện reload/redeploy hoặc restart node.
-4. Kiểm tra health endpoint, log và kết nối downstream.
-5. Đưa node trở lại load balancer.
-6. Lặp lại với node tiếp theo.
+1. Remove the node undergoing change from the load balancer or mark it not to accept new requests.
+2. Wait for in-flight requests to finish within the configured drain window.
+3. Reload/redeploy or restart the node.
+4. Check health endpoints, logs, and downstream connections.
+5. Return the node to the load balancer.
+6. Repeat for the next node.
 
-Nếu chỉ có một instance, hãy chọn cửa sổ bảo trì và thông báo phù hợp với mức độ ảnh hưởng.
+If there is only a single instance, choose a maintenance window and communicate proportionally to the impact.
 
-## 8. Quy trình quyết định trước khi áp dụng thay đổi
+## 8. Decision Workflow Before Applying a Change
 
-Một quy trình ngắn có thể tránh phần lớn lỗi do chọn sai thao tác.
+A short workflow prevents most mistakes caused by choosing the wrong operation.
 
-### Bước 1: Xác định nguồn cấu hình
+### Step 1: Identify the Configuration Source
 
-Ghi lại thay đổi nằm ở đâu:
+Note where the change lives:
 
 - JVM/service environment.
-- CATALINA_HOME.
-- CATALINA_BASE/conf/server.xml.
-- Cấu hình mặc định trong conf.
+- `CATALINA_HOME`.
+- `CATALINA_BASE/conf/server.xml`.
+- Default configuration in `conf`.
 - Context descriptor.
-- File hoặc artifact trong ứng dụng.
-- Cấu hình động của framework hoặc config service.
-- JMX attribute hoặc operation.
+- Files or artifacts inside the application.
+- Dynamic configuration of a framework or config service.
+- JMX attribute or operation.
 
-Không chỉ dựa vào tên file. Cần biết thành phần nào đọc file đó và đọc vào thời điểm nào.
+Do not rely on filename alone. Know which component reads that file and when it reads it.
 
-### Bước 2: Xác định thời điểm đọc và phạm vi
+### Step 2: Determine Read Timing and Scope
 
-Tự hỏi:
+Ask yourself:
 
-- Giá trị chỉ được đọc khi JVM start?
-- Giá trị được đọc khi Tomcat tạo Server hoặc Connector?
-- Giá trị được đọc khi Context deploy?
-- Ứng dụng có cơ chế refresh riêng không?
-- Có MBean hoặc API được tài liệu xác nhận hỗ trợ thay đổi runtime không?
+- Is the value read only at JVM start?
+- Is the value read when Tomcat creates the Server or Connector?
+- Is the value read when the Context deploys?
+- Does the application have its own refresh mechanism?
+- Is there an MBean or API documented to support runtime updates?
 
-Nếu chưa rõ, kiểm tra tài liệu đúng phiên bản hoặc thử nghiệm trên môi trường staging.
+If unclear, check documentation for the exact version or test in a staging environment.
 
-### Bước 3: Chọn thao tác nhỏ nhất có thể áp dụng an toàn
+### Step 3: Choose the Smallest Safely Applicable Operation
 
-- Runtime update nếu có hỗ trợ rõ ràng và đã kiểm thử.
-- Context reload nếu chỉ một ứng dụng cần nạp lại cấu hình/class.
-- Redeploy nếu artifact hoặc metadata triển khai thay đổi.
-- Restart nếu thay đổi gắn với JVM, bootstrap hoặc cấu trúc Server.
+- Runtime update if explicitly supported and tested.
+- Context reload if only one application needs to reload configuration/classes.
+- Redeploy if the artifact or deployment metadata changed.
+- Restart if the change involves the JVM, bootstrap, or Server structure.
 
-Chọn thao tác nhỏ hơn giúp giảm phạm vi ảnh hưởng, nhưng không được bỏ qua tính nhất quán và khả năng rollback.
+Choosing a smaller operation reduces blast radius, but never sacrifice consistency or rollback capability.
 
-### Bước 4: Chuẩn bị và thực hiện
+### Step 4: Prepare and Execute
 
-Trước khi thay đổi:
+Before making the change:
 
-- Lưu bản cấu hình hiện tại và phiên bản artifact.
-- Kiểm tra cú pháp cấu hình; configtest hỗ trợ phát hiện một số lỗi trong cấu hình Tomcat.
-- Ghi nhận health check, log và metric baseline.
-- Xác định cách drain traffic và cửa sổ triển khai.
-- Chuẩn bị thao tác rollback tương ứng.
+- Save the current configuration and artifact version.
+- Validate configuration syntax; `configtest` helps catch several issues in Tomcat configuration.
+- Record health checks, logs, and baseline metrics.
+- Define traffic draining and the deployment window.
+- Prepare the corresponding rollback action.
 
-Thực hiện đúng Context, Connector hoặc instance đã xác định. Tránh restart toàn bộ cluster khi chỉ cần thay một ứng dụng trên một node.
+Target the exact Context, Connector, or instance identified. Avoid restarting an entire cluster when only one application on one node needs an update.
 
-### Bước 5: Xác minh sau thay đổi
+### Step 5: Verify After the Change
 
-Không kết thúc chỉ vì lệnh reload hoặc restart trả về thành công. Hãy kiểm tra:
+Do not stop merely because the reload or restart command returned success. Check:
 
-1. Tiến trình và Connector còn hoạt động.
-2. Context có trạng thái sẵn sàng.
-3. Health endpoint trả về kết quả mong đợi.
-4. Log không có lỗi deploy, classloading hoặc resource initialization.
-5. Request thực tế đi qua đúng phiên bản ứng dụng.
-6. TLS certificate, logger, pool hoặc thuộc tính runtime đã nhận giá trị mới.
-7. Latency, error rate, CPU, heap và connection pool không xấu đi.
+1. The process and Connectors are active.
+2. The Context is in ready state.
+3. Health endpoints return expected results.
+4. Logs contain no deployment, classloading, or resource initialization errors.
+5. Real requests hit the right application version.
+6. TLS certificates, loggers, pools, or runtime attributes reflect the new values.
+7. Latency, error rates, CPU, heap, and connection pools have not degraded.
 
-Nếu kết quả không đạt, dừng rollout và thực hiện rollback theo kế hoạch.
+If verification fails, halt the rollout and execute the planned rollback.
 
-## 9. Ví dụ thực tế
+## 9. Real-World Scenarios
 
-### Tình huống A: đổi HTTP port từ 8080 sang 8081
+### Scenario A: Changing HTTP Port from 8080 to 8081
 
-Thay đổi nằm trong conf/server.xml, thuộc tính Connector port.
+The change is in `conf/server.xml`, Connector `port` attribute.
 
-- File được đọc khi Tomcat khởi tạo Connector.
-- Sửa file không tự chuyển socket đang lắng nghe sang cổng mới.
-- Cần restart instance hoặc dùng cơ chế thay Connector được phiên bản hỗ trợ và đã kiểm thử.
-- Sau khi restart, xác minh cổng mới, firewall, reverse proxy và health check.
+- The file is read when Tomcat initializes the Connector.
+- Editing the file does not automatically move the listening socket to the new port.
+- Requires restarting the instance or using a Connector replacement mechanism supported and tested for your version.
+- After restarting, verify the new port, firewall, reverse proxy, and health checks.
 
-### Tình huống B: sửa một servlet class trong ứng dụng orders
+### Scenario B: Fixing a Servlet Class in the orders Application
 
-Thay đổi nằm trong WEB-INF/classes.
+The change is in `WEB-INF/classes`.
 
-- Class đã nạp trong classloader cũ không tự được thay bằng file class mới.
-- Cần reload hoặc redeploy Context orders.
-- Context khác trong cùng Tomcat không cần restart nếu không bị ảnh hưởng.
-- Kiểm tra class mới được nạp, request trả hành vi mới và log không có lỗi linkage.
+- Classes already loaded in the old classloader are not automatically replaced by new class files.
+- Requires reloading or redeploying the `orders` Context.
+- Other Contexts in the same Tomcat do not need restarting if unaffected.
+- Verify the new class is loaded, requests return the updated behavior, and logs show no linkage errors.
 
-### Tình huống C: đổi log level của package nghiệp vụ
+### Scenario C: Changing Log Level of a Business Package
 
-Nếu logging framework hỗ trợ thay đổi logger lúc chạy:
+If the logging framework supports changing logger levels at runtime:
 
-- Dùng JMX hoặc API quản trị của framework.
-- Không cần reload Context hoặc restart Tomcat.
-- Cập nhật cấu hình nguồn để giá trị được duy trì sau restart.
-- Đặt lại log level sau khi hoàn tất điều tra.
+- Use JMX or the framework's admin API.
+- No need to reload the Context or restart Tomcat.
+- Update the source configuration so the value persists across restarts.
+- Reset the log level once investigation finishes.
 
-### Tình huống D: đổi heap từ 1 GB lên 2 GB
+### Scenario D: Increasing Heap from 1 GB to 2 GB
 
-Thay đổi nằm trong JVM option, ví dụ -Xmx.
+The change is in JVM options, such as `-Xmx`.
 
-- JVM đã khởi chạy không thể nhận heap maximum mới bằng cách sửa setenv.sh.
-- Cần restart tiến trình Tomcat.
-- Kiểm tra RAM máy, native memory, số instance, thời gian GC và khả năng khởi động sau thay đổi.
-- Nếu chạy nhiều node, có thể restart lần lượt từng node.
+- An already-running JVM cannot adopt a new maximum heap size simply by editing `setenv.sh`.
+- Requires restarting the Tomcat process.
+- Check host RAM, native memory, instance count, GC pauses, and startup stability after the change.
+- If running multiple nodes, restart them one by one.
 
-### Tình huống E: cập nhật keystore HTTPS
+### Scenario E: Updating an HTTPS Keystore
 
-Thay file keystore không đảm bảo Connector đang chạy tự đọc nội dung mới.
+Replacing the keystore file does not guarantee the running Connector automatically reads the new contents.
 
-- Kiểm tra phiên bản và Connector có hỗ trợ reload SSLHostConfig qua JMX không.
-- Nếu có, thực hiện reload theo tài liệu và xác minh certificate bằng TLS handshake.
-- Nếu không, lên lịch restart phù hợp.
-- Giữ certificate cũ để rollback nếu handshake hoặc chain validation lỗi.
+- Check whether your version and Connector support reloading `SSLHostConfig` via JMX.
+- If yes, execute reload per documentation and verify the certificate via TLS handshake.
+- If not, schedule an appropriate restart.
+- Keep the old certificate for rollback in case handshake or chain validation fails.
 
-### Tình huống F: thay conf/web.xml mặc định
+### Scenario F: Modifying Default conf/web.xml
 
-File này ảnh hưởng đến cấu hình nền của nhiều web application.
+This file affects baseline configuration across multiple web applications.
 
-- Các Context đang chạy không nhất thiết tự đọc lại.
-- Xác định các ứng dụng chịu ảnh hưởng.
-- Reload/redeploy các Context đó hoặc restart instance nếu thay đổi có phạm vi rộng và quy trình yêu cầu.
-- Kiểm tra servlet, filter và security constraint sau khi áp dụng.
+- Running Contexts do not necessarily re-read it automatically.
+- Identify affected applications.
+- Reload/redeploy those Contexts or restart the instance if the change is broad and process dictates.
+- Verify servlets, filters, and security constraints after applying.
 
-## 10. Các lỗi vận hành thường gặp
+## 10. Common Operational Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Sửa server.xml nhưng port không đổi | Chưa restart hoặc thuộc tính không hỗ trợ runtime update | Xác minh cấu hình đang dùng và restart theo kế hoạch |
-| Reload Context nhưng class cũ vẫn chạy | Reload nhầm Context, artifact cũ hoặc classloader cũ còn được giữ | Xác minh Context path, WAR và log deploy |
-| Thay setenv.sh nhưng heap không đổi | JVM hiện tại không đọc lại biến khởi động | Restart và kiểm tra command line của JVM mới |
-| Đổi log level nhưng sau restart bị quay lại | Chỉ đổi trạng thái runtime, chưa cập nhật nguồn cấu hình | Cập nhật file hoặc config service chính thức |
-| Keystore mới nhưng client vẫn thấy certificate cũ | Connector chưa reload SSLHostConfig hoặc reload sai Host | Kiểm tra MBean, SNI/Host và certificate thực tế |
-| autoDeploy bật nhưng thay đổi không được nhận | Thay đổi không nằm trong watched resource hoặc deployer không phát hiện | Kiểm tra Host config, autoDeploy, resource được theo dõi và log |
-| Reload liên tục gây CPU tăng | reloadable hoặc watcher kích hoạt quá thường xuyên | Tắt cơ chế theo dõi không cần thiết, dùng deploy có kiểm soát |
-| Reload xong ứng dụng báo lỗi class | Dependency không tương thích hoặc classloader cũ bị giữ | Kiểm tra JAR, thread, ThreadLocal và resource chưa đóng |
-| Session bị mất sau deploy | Session persistence/replication không được cấu hình hoặc attribute không serialize | Thiết kế session độc lập và kiểm thử quy trình rollout |
+| Edited server.xml but port did not change | Not restarted yet or attribute does not support runtime update | Verify active config and restart as planned |
+| Reloaded Context but old classes still run | Reloaded wrong Context, old artifact, or old classloader retained | Verify Context path, WAR, and deploy logs |
+| Edited setenv.sh but heap did not change | Running JVM does not re-read startup variables | Restart and inspect new JVM command line |
+| Changed log level but reverted after restart | Only updated runtime state without updating source config | Update authoritative file or config service |
+| New keystore deployed but clients see old certificate | Connector has not reloaded `SSLHostConfig` or reloaded wrong Host | Check MBean, SNI/Host, and actual certificate |
+| autoDeploy enabled but change not picked up | Change is outside watched resources or deployer did not detect it | Check Host config, `autoDeploy`, watched resources, and logs |
+| Continuous reloads spike CPU | `reloadable` or watchers triggering too frequently | Disable unneeded watchers, use controlled deploys |
+| Application throws class errors after reload | Incompatible dependencies or old classloader retained | Check JARs, threads, `ThreadLocal`, and unclosed resources |
+| Sessions lost after deploy | Session persistence/replication not configured or attributes non-serializable | Design independent sessions and test rollout procedure |
 
-## 11. Bài lab: so sánh restart và reload
+## 11. Lab: Comparing Restart and Reload
 
-Mục tiêu là quan sát sự khác nhau giữa thay đổi trong JVM, thay đổi của Context và thay đổi runtime.
+The objective is to observe the difference between JVM changes, Context changes, and runtime changes.
 
-### Bước 1: Chuẩn bị ứng dụng
+### Step 1: Prepare the Application
 
-Triển khai một ứng dụng thử nghiệm có:
+Deploy a test application having:
 
-- Endpoint /health trả về phiên bản ứng dụng.
-- Một servlet ghi log trong init() và destroy().
-- Một feature flag được đọc khi ứng dụng khởi tạo.
-- Một logger có thể điều chỉnh mức log qua framework nếu hỗ trợ.
+- A `/health` endpoint returning the application version.
+- A servlet logging in `init()` and `destroy()`.
+- A feature flag read at application initialization.
+- A logger whose level can be adjusted via the framework if supported.
 
-Ghi nhận thời điểm startup, Context state, heap và response ban đầu.
+Record startup timestamp, Context state, heap, and initial response.
 
-### Bước 2: Thay cấu hình ứng dụng
+### Step 2: Change Application Configuration
 
-Đổi feature flag trong file mà ứng dụng chỉ đọc khi khởi tạo.
+Change the feature flag in the file the application reads only at initialization.
 
-- Gọi endpoint trước reload và ghi lại response.
-- Reload Context.
-- Gọi endpoint sau reload.
-- So sánh log init()/destroy() và response.
+- Call the endpoint before reload and record the response.
+- Reload the Context.
+- Call the endpoint after reload.
+- Compare `init()`/`destroy()` logs and responses.
 
-Kết quả mong đợi: Context được khởi động lại và đọc giá trị mới; các Context khác vẫn phục vụ.
+Expected result: the Context restarts and reads the new value; other Contexts continue serving.
 
-### Bước 3: Thử runtime update
+### Step 3: Try a Runtime Update
 
-Nếu ứng dụng có API refresh feature flag, đổi giá trị qua API đó.
+If the application has an API to refresh the feature flag, change the value through that API.
 
-- Gọi endpoint trước và sau thay đổi.
-- Không reload Context.
-- Kiểm tra thời điểm ứng dụng nhận giá trị mới.
+- Call the endpoint before and after the change.
+- Do not reload the Context.
+- Check when the application picks up the new value.
 
-Kết quả mong đợi: giá trị thay đổi theo cơ chế refresh do ứng dụng triển khai. Nếu ứng dụng không có cơ chế đó, việc sửa file không tự tạo ra runtime update.
+Expected result: the value changes per the refresh mechanism implemented by the application. If the application has no such mechanism, editing a file does not automatically trigger a runtime update.
 
-### Bước 4: Thử thay JVM option
+### Step 4: Try Changing a JVM Option
 
-Thay -Xmx trong cấu hình khởi động của môi trường lab.
+Change `-Xmx` in the lab environment's startup configuration.
 
-- Ghi nhận heap max hiện tại.
-- Chỉ sửa file JVM option và kiểm tra tiến trình đang chạy: giá trị chưa đổi.
+- Record current max heap.
+- Edit only the JVM option file and check the running process: the value has not changed.
 - Restart Tomcat.
-- Kiểm tra heap max của JVM mới.
+- Check max heap of the new JVM.
 
-Kết quả mong đợi: thay đổi chỉ có hiệu lực sau khi tạo JVM mới.
+Expected result: the change takes effect only after creating a new JVM.
 
-### Bước 5: Ghi kết quả
+### Step 5: Record Results
 
-Lập bảng cho từng thay đổi:
+Create a table for each change:
 
-| Thay đổi | Cơ chế đã dùng | Phạm vi gián đoạn | Kết quả xác minh |
+| Change | Mechanism used | Disruption scope | Verification result |
 |---|---|---|---|
-| Feature flag qua API | Runtime update | Không dừng Context | Giá trị mới được đọc |
-| File cấu hình ứng dụng | Context reload | Một Context | init() chạy lại |
-| JVM heap option | Tomcat restart | Toàn instance | JVM mới có heap max mới |
+| Feature flag via API | Runtime update | No Context stop | New value is read |
+| Application config file | Context reload | Single Context | `init()` runs again |
+| JVM heap option | Tomcat restart | Entire instance | New JVM has new max heap |
 
-Không thực hiện thử nghiệm trên production hoặc dùng dữ liệu thật trong lab.
+Do not run experiments in production or use real data in the lab.
 
-## 12. Kết quả cần đạt sau bài học
+## 12. Learning Outcomes
 
-Sau khi hoàn thành bài này, người học cần có thể:
+After completing this lesson, learners should be able to:
 
-- Phân biệt runtime update, Context reload, application redeploy và Tomcat restart.
-- Xác định file cấu hình được đọc ở giai đoạn JVM bootstrap, server startup hay Context deployment.
-- Nhận diện thay đổi của JVM, server.xml, Context descriptor và ứng dụng.
-- Biết khi nào có thể dùng JMX, Manager hoặc cơ chế refresh của ứng dụng.
-- Hiểu giới hạn của autoDeploy, reloadable và các watched resources.
-- Đánh giá tác động đến request đang chạy, session, WebSocket và resource.
-- Lập kế hoạch áp dụng, xác minh và rollback thay đổi trong một instance hoặc cluster.
+- Distinguish runtime update, Context reload, application redeploy, and Tomcat restart.
+- Determine whether a configuration file is read during JVM bootstrap, server startup, or Context deployment.
+- Identify changes belonging to the JVM, `server.xml`, Context descriptors, and the application.
+- Know when JMX, Manager, or application refresh mechanisms can be used.
+- Understand the limits of `autoDeploy`, `reloadable`, and watched resources.
+- Assess impacts on in-flight requests, sessions, WebSockets, and resources.
+- Plan execution, verification, and rollback of changes in an instance or cluster.
 
-Nguyên tắc vận hành là xác định thành phần đọc cấu hình, thời điểm đọc và phạm vi ảnh hưởng trước khi chọn thao tác. Khi một thay đổi được tài liệu xác nhận hỗ trợ runtime update, hãy kiểm tra cả trạng thái trong bộ nhớ và nguồn cấu hình bền vững. Với các thay đổi cần reload hoặc restart, hãy chủ động drain traffic, xác minh sức khỏe sau thao tác và giữ khả năng rollback.
-
+The operational principle is to identify the component reading the configuration, when it reads it, and the blast radius before choosing an operation. When a change is documented as supporting runtime updates, check both in-memory state and the persistent configuration source. For changes requiring reload or restart, proactively drain traffic, verify health afterward, and preserve rollback capability.

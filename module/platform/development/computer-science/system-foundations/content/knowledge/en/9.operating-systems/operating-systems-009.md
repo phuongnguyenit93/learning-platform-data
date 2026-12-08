@@ -1,22 +1,22 @@
-# Tính đồng thời và khả năng bị ngắt trong hoạt động của nhân
+# Concurrency and Preemptibility in Kernel Execution
 
-## Vì sao nhân hệ điều hành phải quan tâm đến tính đồng thời?
+## Why Must the Kernel Care About Concurrency?
 
-Nhân hệ điều hành (kernel) điều phối CPU, bộ nhớ, thiết bị và các tiến trình. Nhiều sự kiện có thể xảy ra trong lúc một đoạn mã kernel đang chạy: một CPU khác có thể truy cập cùng dữ liệu; thiết bị có thể phát interrupt; bộ lập lịch có thể chuyển CPU sang luồng khác; hoặc một luồng kernel có thể bị đánh thức bởi sự kiện bất đồng bộ. Vì vậy, kernel phải được thiết kế để xử lý nhiều luồng thực thi có thể xen kẽ hoặc chạy đồng thời trên nhiều CPU.
+The operating system kernel coordinates the CPU, memory, devices, and processes. Many events can occur while a piece of kernel code is running: another CPU may access the same data; a device may raise an interrupt; the scheduler may switch the CPU to another thread; or a kernel thread may be woken by an asynchronous event. The kernel must therefore be designed to handle multiple execution flows that can interleave or run concurrently across multiple CPUs.
 
-**Tính đồng thời (concurrency)** là khả năng nhiều hoạt động cùng tiến triển trong một khoảng thời gian. Chúng có thể thay phiên nhau trên một CPU hoặc thực sự chạy song song trên nhiều CPU. **Tính song song (parallelism)** là việc nhiều hoạt động thực thi cùng lúc trên các đơn vị xử lý khác nhau. Một hệ thống đơn nhân vẫn có concurrency nhờ ngắt và chuyển ngữ cảnh; một hệ thống đa nhân có thể có cả concurrency lẫn parallelism.
+**Concurrency** is the ability of multiple activities to make progress over an overlapping time period. They may take turns on a single CPU or run truly in parallel on multiple CPUs. **Parallelism** is multiple activities executing simultaneously on separate processing units. A uniprocessor system still exhibits concurrency due to interrupts and context switches; a multiprocessor system exhibits both concurrency and parallelism.
 
-Tính đồng thời giúp kernel phản hồi thiết bị, phục vụ nhiều tiến trình và tận dụng nhiều lõi. Nó cũng tạo ra các vấn đề khó: dữ liệu có thể bị cập nhật đồng thời, một đoạn mã có thể bị gọi lại trước khi lần chạy trước kết thúc, và một thao tác tưởng như đơn lẻ có thể bị chia cắt bởi interrupt hoặc preemption.
+Concurrency lets the kernel respond to devices, serve multiple processes, and utilize multiple cores. It also introduces hard problems: data can be updated concurrently, code can be re-entered before a prior invocation finishes, and an operation that looks atomic in source code can be split by an interrupt or preemption.
 
-Bài học tập trung vào cách kernel tổ chức các ngữ cảnh thực thi, khi nào một đoạn mã có thể bị ngắt, cách bảo vệ dữ liệu chia sẻ và cách tìm lỗi race condition, deadlock hoặc độ trễ interrupt. Các ví dụ cụ thể dùng thuật ngữ và API Linux để minh họa; chi tiết triển khai có thể thay đổi theo kiến trúc CPU, phiên bản kernel và cấu hình preemption.
+This lesson focuses on how the kernel organizes execution contexts, when code can be interrupted or preempted, how shared data is protected, and how to diagnose race conditions, deadlocks, and interrupt latency. Concrete examples use Linux terminology and APIs; implementation details may vary across CPU architectures, kernel versions, and preemption configurations.
 
-## 1. Concurrency, parallelism và các ngữ cảnh thực thi
+## 1. Concurrency, Parallelism, and Execution Contexts
 
-### Xen kẽ trên một CPU và chạy song song trên nhiều CPU
+### Interleaving on One CPU vs. Running in Parallel on Multiple CPUs
 
-Trên một CPU, scheduler có thể tạm dừng luồng A để chạy luồng B. Một interrupt cũng có thể tạm dừng luồng đang chạy để xử lý sự kiện thiết bị. Các hoạt động không chạy cùng một thời điểm vật lý nhưng vẫn xen kẽ, nên trạng thái chia sẻ phải được bảo vệ như trong hệ thống đa CPU.
+On a single CPU, the scheduler can pause thread A to run thread B. An interrupt can also pause a running thread to service a device event. Even though activities do not run at the exact same physical instant, they interleave, so shared state must be protected just as in multi-CPU systems.
 
-Trên hệ thống đa CPU, CPU 0 và CPU 1 có thể cùng chạy mã kernel. Cả hai có thể truy cập một cấu trúc dữ liệu chung trong RAM. Việc mỗi CPU có thanh ghi và stack riêng không tự bảo vệ dữ liệu dùng chung.
+On a multi-CPU system, CPU 0 and CPU 1 can run kernel code simultaneously. Both can access a shared data structure in RAM. Having separate per-CPU registers and stacks does not automatically protect shared data.
 
 ~~~mermaid
 sequenceDiagram
@@ -29,226 +29,226 @@ sequenceDiagram
     C1->>C1: Compute 10 + 1
     C0->>M: Write counter = 11
     C1->>M: Write counter = 11
-    Note over C0,M: Hai lần tăng nhưng giá trị cuối chỉ là 11
+    Note over C0,M: Two increments yet final value is only 11
 ~~~
 
-Ví dụ cho thấy hai thao tác tăng có thể làm mất một cập nhật nếu việc đọc, tính toán và ghi không được đồng bộ. Đây là lost update, một dạng race condition.
+This example shows two increments losing an update when reading, computing, and writing are unsynchronized. This is a lost update, a form of race condition.
 
-### Các execution context thường gặp trong kernel
+### Common Kernel Execution Contexts
 
-Một đoạn mã kernel có thể chạy trong nhiều ngữ cảnh khác nhau. Ngữ cảnh quyết định mã có được phép ngủ (sleep), chờ tài nguyên hoặc gọi những API nào.
+A piece of kernel code can execute in several different contexts. Context determines whether the code may sleep, wait on resources, or call particular APIs.
 
-| Ngữ cảnh | Cách bắt đầu | Có thể bị scheduler chuyển sang luồng khác? | Có được sleep? |
+| Context | How it begins | Can the scheduler switch to another thread? | Can it sleep? |
 |---|---|---|---|
-| Process context | System call, kernel thread, workqueue | Có, nếu điểm chạy và cấu hình cho phép | Có thể, nếu không giữ spinlock hoặc ở vùng cấm sleep |
-| Hard IRQ context | CPU nhận interrupt phần cứng | Không được block như process context | Không |
-| Softirq context | Kernel xử lý công việc deferred dạng softirq | Không được block như process context | Không |
-| Threaded IRQ | Handler chạy trong kernel thread | Có | Có, theo quy tắc của thread và lock đang giữ |
-| NMI context | Non-maskable interrupt trên kiến trúc hỗ trợ | Bị giới hạn nghiêm ngặt | Không |
+| Process context | System call, kernel thread, workqueue | Yes, if execution point and config allow | Possibly, if not holding a spinlock or inside a non-sleepable region |
+| Hard IRQ context | CPU receives hardware interrupt | Cannot block like process context | No |
+| Softirq context | Kernel runs softirq deferred work | Cannot block like process context | No |
+| Threaded IRQ | Handler runs in a kernel thread | Yes | Yes, subject to thread and held-lock rules |
+| NMI context | Non-maskable interrupt on supporting architectures | Strictly restricted | No |
 
-Bảng trên mô tả nguyên tắc chung. Một số chi tiết phụ thuộc cấu hình kernel, kiến trúc và loại handler. Điểm quan trọng là không được giả định mọi hàm kernel đều chạy trong process context.
+The table above outlines general principles. Exact details depend on kernel configuration, architecture, and handler type. The key takeaway is never to assume every kernel function runs in process context.
 
-**Process context** có một tiến trình hoặc kernel thread làm ngữ cảnh hiện tại. Mã có thể dùng current để tham chiếu task hiện hành và có thể chờ I/O, mutex hoặc sự kiện nếu đang ở trạng thái cho phép sleep.
+**Process context** has an associated process or kernel thread as its current context. Code can reference `current` for the running task and may wait on I/O, mutexes, or events when in a sleepable state.
 
-**Hard interrupt context** được kích hoạt khi CPU nhận interrupt. Handler cần xử lý nhanh, xác nhận hoặc ghi nhận sự kiện thiết bị, lấy dữ liệu tối thiểu và lên lịch phần việc có thể làm sau. Nó không được chờ một mutex, chờ I/O đồng bộ hoặc gọi hàm có thể ngủ.
+**Hard interrupt context** is triggered when the CPU receives an interrupt. The handler must execute quickly, acknowledge or record the device event, retrieve minimal data, and schedule deferrable work. It must not wait on a mutex, wait for synchronous I/O, or invoke sleepable functions.
 
-NMI có thể ngắt cả một số vùng mà maskable IRQ đã bị disable; vì vậy, local IRQ disable không phải cách bảo vệ dữ liệu trước NMI. Mã chạy trong NMI cần dùng primitive và cấu trúc dữ liệu được thiết kế riêng cho ngữ cảnh này, tránh lấy lock có thể đang bị giữ bởi luồng mà NMI vừa ngắt.
+An NMI can interrupt regions where maskable IRQs are disabled; hence local IRQ disabling does not protect data against NMIs. Code running in NMI context must use primitives and data structures designed specifically for NMI safety, avoiding locks that might be held by the interrupted thread.
 
-**Softirq context** là một dạng xử lý deferred trong kernel, thường phục vụ các công việc cần thông lượng cao như xử lý mạng. Nó vẫn là ngữ cảnh không được sleep. Khi cần thao tác có thể block, kernel thường chuyển phần việc đó sang workqueue hoặc threaded handler.
+**Softirq context** is a deferred kernel processing context, commonly used for high-throughput work such as networking. It remains a non-sleepable context. When blocking operations are required, the kernel moves that work to a workqueue or threaded handler.
 
-**Threaded IRQ** cho phép phần xử lý nặng hơn chạy trong kernel thread có thể được scheduler quản lý. Cấu hình này giúp giảm thời gian ở hard IRQ context, nhưng không có nghĩa có thể bỏ qua đồng bộ hoặc tùy tiện sleep trong mọi callback.
+**Threaded IRQs** allow heavier processing to run in a kernel thread managed by the scheduler. This reduces time spent in hard IRQ context, though it does not eliminate the need for synchronization or allow sleeping arbitrarily in every callback.
 
-### Interrupt, exception, system call và preemption
+### Interrupts, Exceptions, System Calls, and Preemption
 
-Các sự kiện này đều có thể chuyển luồng điều khiển, nhưng nguồn gốc và ý nghĩa khác nhau:
+These events can all divert control flow, yet their origins and semantics differ:
 
-- **Interrupt:** thường là sự kiện bất đồng bộ từ thiết bị hoặc bộ điều khiển interrupt; nó có thể đến giữa lúc CPU thực thi một lệnh.
-- **Exception:** sự kiện đồng bộ phát sinh từ lệnh đang thực thi, chẳng hạn page fault, divide error hoặc breakpoint.
-- **System call:** tiến trình chủ động yêu cầu dịch vụ kernel thông qua cơ chế chuyển quyền điều khiển do CPU cung cấp.
-- **Preemption:** kernel tạm dừng một task có thể chạy tiếp để scheduler chọn task khác, thường nhằm đáp ứng ưu tiên hoặc chia sẻ CPU.
+- **Interrupt:** typically an asynchronous event from a device or interrupt controller; it can arrive between CPU instructions.
+- **Exception:** a synchronous event generated by the executing instruction, such as a page fault, divide error, or breakpoint.
+- **System call:** a process intentionally requests a kernel service through a CPU-provided privilege-transition mechanism.
+- **Preemption:** the kernel pauses a runnable task so the scheduler can select another task, typically to respect priority or share CPU time.
 
-Một system call không đồng nghĩa với một interrupt thiết bị. Một page fault cũng không giống IRQ từ card mạng. Phân biệt nguồn sự kiện giúp chọn đúng quy tắc đồng bộ và cách chẩn đoán.
+A system call is not synonymous with a device interrupt. A page fault is likewise distinct from a network card IRQ. Distinguishing event sources guides both synchronization rules and diagnostics.
 
-## 2. Interrupt đi vào kernel và phần việc được trì hoãn
+## 2. How Interrupts Enter the Kernel and Deferred Work
 
-### Đường đi khái quát của một hardware interrupt
+### General Path of a Hardware Interrupt
 
-Khi thiết bị cần CPU chú ý, nó phát tín hiệu interrupt hoặc thông báo qua cơ chế interrupt controller. CPU hoàn tất hoặc dừng tại ranh giới lệnh phù hợp, lưu trạng thái cần thiết và chuyển tới interrupt vector/entry tương ứng. Kernel xác định handler, xử lý sự kiện rồi khôi phục luồng trước đó hoặc chuyển sang công việc khác theo quy tắc kiến trúc.
+When a device needs CPU attention, it asserts an interrupt signal or sends a message via an interrupt controller. The CPU completes or stops at an appropriate instruction boundary, saves necessary state, and jumps to the corresponding interrupt vector/entry. The kernel identifies the handler, services the event, and resumes the prior flow or switches to other work per architectural rules.
 
-Một chuỗi xử lý khái quát:
+General sequence:
 
-1. Thiết bị phát interrupt hoặc cập nhật trạng thái trong thanh ghi/buffer.
-2. Interrupt controller định tuyến interrupt tới CPU đích theo cấu hình.
-3. CPU chuyển sang entry code của kernel và lưu trạng thái cần thiết.
-4. Kernel chạy hard IRQ handler để xác nhận nguồn và xử lý phần việc khẩn cấp.
-5. Phần việc còn lại được lên lịch cho softirq, threaded IRQ hoặc workqueue.
-6. Kernel kết thúc interrupt và tiếp tục luồng đã bị ngắt hoặc chạy task khác.
+1. Device raises an interrupt or updates status in registers/buffers.
+2. Interrupt controller routes the interrupt to a target CPU per configuration.
+3. CPU jumps to kernel entry code and saves necessary state.
+4. Kernel runs the hard IRQ handler to acknowledge the source and perform urgent work.
+5. Remaining work is scheduled onto softirq, threaded IRQ, or workqueue.
+6. Kernel finishes the interrupt and resumes the interrupted flow or schedules another task.
 
-Chi tiết acknowledge, mask/unmask và thứ tự truy cập thanh ghi phụ thuộc thiết bị, bus và interrupt controller. Driver phải tuân theo tài liệu phần cứng và API kernel, không tự giả định một thứ tự chung cho mọi thiết bị.
+Details of acknowledgment, masking/unmasking, and register access order depend on the device, bus, and interrupt controller. Drivers must follow hardware manuals and kernel APIs rather than assuming one universal order across all hardware.
 
 ~~~mermaid
 flowchart TD
-    A[Thiết bị phát IRQ] --> B[Interrupt controller định tuyến]
-    B --> C[CPU vào interrupt entry]
+    A[Device raises IRQ] --> B[Interrupt controller routes]
+    B --> C[CPU enters interrupt entry]
     C --> D[Hard IRQ handler]
-    D --> E{Còn việc nặng hoặc có thể sleep?}
-    E -->|Không| F[Hoàn tất IRQ]
-    E -->|Có| G[Đánh dấu và lên lịch deferred work]
-    G --> H[Softirq, threaded IRQ hoặc workqueue]
-    H --> I[Hoàn tất xử lý]
+    D --> E{Heavy or sleepable work remaining?}
+    E -->|No| F[Complete IRQ]
+    E -->|Yes| G[Mark and schedule deferred work]
+    G --> H[Softirq, threaded IRQ, or workqueue]
+    H --> I[Finish processing]
     I --> F
-    F --> J[Khôi phục hoặc lập lịch task]
+    F --> J[Restore or schedule task]
 ~~~
 
-### Top half và bottom half
+### Top Half and Bottom Half
 
-Trong cách diễn đạt truyền thống, **top half** là phần xử lý chạy ngay trong hard interrupt handler. Nó cần ngắn, xác nhận sự kiện và làm những việc không thể trì hoãn. **Bottom half** là phần xử lý được hoãn lại để giảm thời gian giữ CPU trong interrupt context.
+In traditional terminology, the **top half** is the work executing immediately in the hard interrupt handler. It must be brief, acknowledge the event, and do what cannot be deferred. The **bottom half** is the deferred work postponed to keep CPU time in interrupt context short.
 
-Linux có nhiều cơ chế deferred work, mỗi cơ chế có ngữ cảnh và giới hạn riêng:
+Linux offers several deferred work mechanisms, each with its own context and constraints:
 
-| Cơ chế | Ngữ cảnh | Có được sleep? | Dùng khi nào? |
+| Mechanism | Context | Can sleep? | When to use |
 |---|---|---|---|
-| Hard IRQ handler | Hard interrupt | Không | Acknowledge thiết bị, đọc trạng thái, ghi nhận sự kiện, schedule phần còn lại |
-| Softirq | Deferred interrupt context | Không | Công việc cần thông lượng cao, ví dụ một số đường xử lý network |
-| Tasklet | Cơ chế deferred lịch sử dựa trên softirq | Không | Cơ chế cũ, không nên mặc định là lựa chọn cho driver mới nếu workqueue/threaded IRQ phù hợp hơn |
-| Workqueue | Kernel worker thread | Có thể | Công việc có thể block, cần mutex hoặc thao tác chậm |
-| Threaded IRQ | Kernel thread gắn với IRQ | Có thể trong thread handler | Thiết bị có thể xử lý phần lớn công việc trong thread |
+| Hard IRQ handler | Hard interrupt | No | Acknowledge device, read status, record event, schedule remaining work |
+| Softirq | Deferred interrupt context | No | High-throughput work, e.g., parts of network processing |
+| Tasklet | Historical deferred mechanism built on softirq | No | Legacy mechanism; avoid by default in new drivers if workqueues/threaded IRQs fit better |
+| Workqueue | Kernel worker thread | Yes | Work that can block, need mutexes, or perform slow operations |
+| Threaded IRQ | Kernel thread bound to IRQ | Yes inside thread handler | Devices that can run most handling inside a thread |
 
-Trong driver hiện đại, lựa chọn cơ chế phải xét yêu cầu latency, khả năng sleep, khả năng chạy song song và API được kernel phiên bản đó hỗ trợ. Tasklet vẫn tồn tại trong nhiều hệ thống nhưng là cơ chế cũ trong thiết kế mới; workqueue hoặc threaded IRQ thường phù hợp hơn khi cần ngữ cảnh có thể sleep.
+In modern drivers, choosing a mechanism requires considering latency requirements, sleepability, concurrency, and APIs supported by the target kernel version. Tasklets remain in many existing systems but are considered legacy in new designs; workqueues or threaded IRQs are usually preferable when a sleepable context is needed.
 
-### Hard IRQ handler cần làm gì?
+### What Should a Hard IRQ Handler Do?
 
-Handler thường thực hiện lượng công việc tối thiểu:
+The handler typically performs the minimum work needed:
 
-- Xác định interrupt có thuộc thiết bị của driver hay không, nhất là khi dùng shared IRQ.
-- Đọc trạng thái hoặc nguyên nhân interrupt theo đúng quy trình của thiết bị.
-- Acknowledge hoặc mask nguồn interrupt nếu giao thức phần cứng yêu cầu.
-- Lấy dữ liệu/descriptor tối thiểu hoặc cập nhật trạng thái an toàn.
-- Đánh dấu công việc cần xử lý sau và schedule cơ chế deferred phù hợp.
-- Trả kết quả cho kernel để báo đã xử lý hay không xử lý interrupt.
+- Check whether the interrupt belongs to this driver's device, especially for shared IRQs.
+- Read interrupt status or cause following the device's protocol.
+- Acknowledge or mask the interrupt source if required by the hardware protocol.
+- Extract minimal data/descriptors or safely update state.
+- Mark deferred work and schedule the appropriate deferred mechanism.
+- Return a status telling the kernel whether the interrupt was handled.
 
-Một handler chạy trong hard IRQ không được gọi hàm có thể ngủ, không chờ mutex, không đợi I/O đồng bộ và không thực hiện công việc kéo dài không cần thiết. Nếu phải chờ thiết bị, cấp phát bộ nhớ có thể block hoặc thực hiện thao tác nặng, hãy thiết kế đường xử lý deferred.
+A handler running in hard IRQ context must not call sleepable functions, wait on mutexes, wait for synchronous I/O, or run unnecessary lengthy loops. If waiting on devices, performing blocking allocations, or heavy work is required, design a deferred path.
 
-### Edge-triggered và level-triggered interrupt
+### Edge-Triggered and Level-Triggered Interrupts
 
-Với **edge-triggered interrupt**, thiết bị báo sự kiện bằng một cạnh tín hiệu. Nếu handler hoặc phần cứng bỏ lỡ cạnh, sự kiện có thể không tự lặp lại; driver phải xử lý trạng thái pending và cơ chế acknowledge đúng cách.
+With **edge-triggered interrupts**, a device signals an event via a signal edge. If the handler or hardware misses an edge, the event may not repeat automatically; the driver must handle pending status and acknowledgment properly.
 
-Với **level-triggered interrupt**, tín hiệu giữ ở trạng thái active cho tới khi nguyên nhân được xử lý hoặc được mask/acknowledge. Nếu handler kết thúc mà nguồn vẫn active, interrupt có thể được phát lại liên tục. Điều này có thể tạo interrupt storm.
+With **level-triggered interrupts**, the signal stays active until the cause is serviced or masked/acknowledged. If the handler exits while the source remains active, the interrupt can fire continuously, causing an interrupt storm.
 
-Đây là khác biệt ở giao diện phần cứng. Driver cần đọc tài liệu thiết bị, cấu hình trigger type đúng và xử lý nguyên nhân trước khi cho phép interrupt tiếp tục. Không nên sao chép thứ tự thao tác từ một driver khác mà không kiểm tra đặc tính phần cứng.
+This is a hardware-interface distinction. Drivers must read hardware specifications, configure the correct trigger type, and clear the cause before re-enabling interrupts. Do not copy operation ordering blindly from another driver without checking hardware characteristics.
 
-## 3. Kernel preemption và khả năng bị ngắt
+## 3. Kernel Preemption and Interruptibility
 
-### Preemption là gì?
+### What Is Preemption?
 
-Preemption cho phép kernel tạm dừng một task đang chạy để scheduler chọn task khác. Trong kernel có preemption, một đoạn mã kernel chạy trong process context có thể bị tạm dừng ở những điểm được phép, rồi tiếp tục sau đó. Điều này cải thiện độ phản hồi nhưng làm tăng số tình huống cần bảo vệ dữ liệu chia sẻ.
+Preemption lets the kernel pause a running task so the scheduler can run another task. In a preemptible kernel, kernel code running in process context can be paused at permitted points and resumed later. This improves responsiveness while increasing the scenarios where shared data needs protection.
 
-Một số cấu hình kernel có mức preemption khác nhau: kernel có thể ít preemptible, preemptible ở nhiều vùng hơn, hoặc dùng mô hình real-time với các thay đổi sâu hơn về locking và interrupt handling. Vì vậy, không nên dựa vào giả định “kernel code luôn chạy đến hết hàm mà không bị ngắt”.
+Kernel configurations offer varying preemption levels: kernels may be minimally preemptible, preemptible across more regions, or use a real-time model with deeper changes to locking and interrupt handling. Therefore, never rely on the assumption that "kernel code always runs to function completion without interruption."
 
-**Preemption khác interrupt.** Preemption là quyết định lập lịch task; hardware interrupt là sự kiện bất đồng bộ từ phần cứng. Một interrupt có thể xảy ra khi task đang chạy và có thể khiến scheduler chọn task khác sau khi xử lý interrupt. Nhưng không phải mọi interrupt đều dẫn đến context switch.
+**Preemption differs from interrupts.** Preemption is a task-scheduling decision; a hardware interrupt is an asynchronous hardware event. An interrupt can arrive while a task runs and may lead the scheduler to pick another task afterward, yet not every interrupt triggers a context switch.
 
-### Các thao tác disable/enable có ý nghĩa khác nhau
+### Disable/Enable Operations Have Different Scopes
 
-Kernel có những cơ chế ngăn một loại gián đoạn trong một vùng ngắn. Chúng không thay thế lẫn nhau:
+The kernel provides mechanisms to prevent certain interruptions over short regions. They are not interchangeable:
 
-| Cơ chế | Ngăn điều gì? | Không bảo vệ điều gì? |
+| Mechanism | What does it prevent? | What does it NOT protect against? |
 |---|---|---|
-| Disable preemption | Ngăn scheduler preempt task hiện tại trong vùng tương ứng | Không ngăn CPU khác truy cập dữ liệu; không tự ngăn hard IRQ |
-| Disable local IRQ | Ngăn/hoãn một số maskable interrupt trên CPU hiện tại | Không ngăn CPU khác chạy; không khóa dữ liệu chia sẻ trên SMP |
-| Disable bottom half | Ngăn hoặc trì hoãn softirq ở CPU hiện tại theo API | Không tự khóa CPU khác và không thay thế lock |
-| Spinlock | Tuần tự hóa các bên cùng dùng lock, kể cả trên CPU khác | Không tự chặn mọi interrupt nếu không dùng biến thể phù hợp |
+| Disable preemption | Prevents the scheduler from preempting the current task in that region | Does not block other CPUs from accessing data; does not automatically block hard IRQs |
+| Disable local IRQ | Blocks/defers maskable interrupts on the current CPU | Does not stop other CPUs; does not serialize shared data across SMP |
+| Disable bottom half | Blocks or defers softirqs on the current CPU per API | Does not lock other CPUs and does not replace locks |
+| Spinlock | Serializes contenders using the lock, including across CPUs | Does not automatically block interrupts unless using an IRQ-safe variant |
 
-Tên API và chi tiết lồng nhau phụ thuộc kiến trúc/kernel. Về nguyên tắc, disable IRQ chỉ có tác dụng cục bộ trên CPU đang chạy lệnh đó. Nếu CPU 0 disable IRQ rồi sửa biến toàn cục, CPU 1 vẫn có thể truy cập biến ấy cùng lúc.
+Exact API names and nesting rules vary by architecture and kernel. In principle, disabling IRQs only affects the local CPU running that instruction. If CPU 0 disables IRQs and updates a global variable, CPU 1 can still access that variable concurrently.
 
-### Preempt count và vùng không thể sleep
+### Preempt Count and Non-Sleepable Regions
 
-Kernel theo dõi một số trạng thái như preemption disable, interrupt disable và softirq context bằng cơ chế nội bộ (thường được phản ánh qua preempt count hoặc trạng thái tương đương). Khi task ở vùng không được sleep, gọi hàm có thể block có thể gây lỗi “sleeping while atomic”, deadlock hoặc cảnh báo từ kernel.
+The kernel tracks states such as preemption disable, interrupt disable, and softirq context internally (typically reflected via a preempt count or equivalent state). Calling a blocking function inside a non-sleepable region can trigger "sleeping while atomic" errors, deadlocks, or kernel warnings.
 
-Không nên dùng disable preemption/IRQ như cách chung để “làm cho code an toàn”. Các vùng này phải ngắn, có mục đích rõ và được ghép cặp đúng. Nếu cần bảo vệ dữ liệu chia sẻ giữa nhiều CPU, dùng primitive đồng bộ phù hợp; nếu cần chờ điều kiện, dùng wait queue/completion trong process context.
+Do not use preemption/IRQ disabling as a blanket way to "make code safe." Keep such regions short, purposeful, and properly paired. To protect data shared across multiple CPUs, use appropriate synchronization primitives; to wait on a condition, use wait queues or completions in process context.
 
-### PREEMPT_RT và threaded interrupt
+### PREEMPT_RT and Threaded Interrupts
 
-Các kernel có cấu hình PREEMPT_RT chuyển nhiều xử lý interrupt sang thread và thay đổi ngữ nghĩa của một số primitive khóa để giảm latency. Một số spinlock thông thường có thể trở thành lock có khả năng sleep theo mô hình RT, trong khi raw_spinlock vẫn giữ đặc tính không sleep cho các vùng rất thấp cần thiết.
+Kernels configured with PREEMPT_RT move many interrupt handlers into threads and alter the semantics of certain locking primitives to reduce latency. Normal spinlocks can become sleepable locks under the RT model, while `raw_spinlock` retains non-sleepable semantics for the lowest-level critical sections.
 
-Vì thế, driver cần tuân theo hợp đồng API thay vì dựa vào tên hàm một cách máy móc. Nếu mã phải hỗ trợ cả kernel thường và PREEMPT_RT, hãy đọc tài liệu locking của phiên bản mục tiêu và kiểm thử trên cấu hình tương ứng.
+Consequently, drivers must follow API contracts rather than guessing from function names alone. If code must support both standard kernels and PREEMPT_RT, consult the locking documentation for the target kernel version and test under matching configurations.
 
-## 4. Race condition, critical section và tính nguyên tử
+## 4. Race Conditions, Critical Sections, and Atomicity
 
-### Race condition xuất hiện khi kết quả phụ thuộc thứ tự xen kẽ
+### Race Conditions Arise When Outcomes Depend on Interleaving
 
-Race condition xảy ra khi hai hoặc nhiều luồng thực thi truy cập trạng thái chung, ít nhất một bên ghi, và kết quả phụ thuộc vào thứ tự hoặc thời điểm thực hiện. Không phải mọi truy cập đồng thời đều sai: đọc một dữ liệu bất biến có thể an toàn. Rủi ro xuất hiện khi các thao tác không được phối hợp theo một hợp đồng đồng bộ rõ ràng.
+A race condition occurs when two or more execution flows access shared state, at least one writes, and the outcome depends on execution order or timing. Not all concurrent accesses are bugs: reading immutable data is safe. Risk arises when operations are not coordinated under a clear synchronization contract.
 
-Ví dụ bộ đếm:
+Counter example:
 
 ~~~c
-/* Pseudocode: không an toàn nếu nhiều CPU cùng gọi */
+/* Pseudocode: unsafe if multiple CPUs call concurrently */
 counter = counter + 1;
 ~~~
 
-Một phép tăng ở mức ngôn ngữ thường gồm đọc, tính toán và ghi. Nếu hai CPU cùng đọc giá trị 10 rồi cùng ghi 11, một lần tăng bị mất. Tương tự, mẫu check-then-act có thể sai:
+A language-level increment typically involves reading, computing, and writing. If two CPUs both read 10 and both write 11, one increment is lost. Similarly, check-then-act patterns can fail:
 
 ~~~c
 if (queue_is_empty(q)) {
-    /* Một CPU khác có thể thêm phần tử ngay sau lần kiểm tra. */
+    /* Another CPU may enqueue an item right after this check. */
     wait_for_item(q);
 }
 ~~~
 
-Nếu không có lock hoặc giao thức wait queue đúng, luồng có thể bỏ lỡ sự kiện giữa bước kiểm tra và bước ngủ. Đây là lost wakeup.
+Without a lock or proper wait-queue protocol, a thread can miss the event between checking and sleeping. This is a lost wakeup.
 
-### Critical section
+### Critical Section
 
-**Critical section** là vùng mã truy cập dữ liệu chia sẻ và cần được bảo vệ để các thao tác quan trọng không xen kẽ theo cách phá vỡ invariant.
+A **critical section** is a region of code accessing shared data that must be protected so key operations cannot interleave in ways that break invariants.
 
-Một critical section tốt cần:
+A good critical section should:
 
-- Bảo vệ đúng invariant của dữ liệu, không chỉ một câu lệnh đơn lẻ.
-- Có phạm vi nhỏ và thời gian giữ lock ngắn.
-- Không thực hiện I/O chậm, cấp phát có thể block hoặc gọi callback không kiểm soát khi đang giữ spinlock.
-- Có quy tắc thứ tự lock nhất quán.
-- Mọi đường thoát, gồm lỗi và return sớm, đều giải phóng lock đúng cách.
+- Protect the actual data invariant, not just an isolated statement.
+- Keep scope narrow and hold times brief.
+- Never perform slow I/O, blocking allocations, or arbitrary external callbacks while holding a spinlock.
+- Follow a consistent lock ordering.
+- Release locks cleanly along all exit paths, including errors and early returns.
 
-Không phải lúc nào cũng cần lock. Dữ liệu bất biến sau khi publish, dữ liệu riêng theo CPU hoặc một thuật toán atomic/RCU phù hợp có thể giảm tranh chấp. Tuy nhiên, các cách đó cần chứng minh được lifetime, memory ordering và invariant.
+Locks are not always required. Immutable post-publish data, per-CPU data, or properly designed atomic/RCU algorithms can reduce contention. However, those approaches require proving lifetime, memory ordering, and invariants.
 
-### Atomic operation
+### Atomic Operations
 
-Atomic operation bảo đảm một thao tác trên đối tượng được quan sát như một đơn vị không bị xé nhỏ bởi các cập nhật cạnh tranh theo ngữ nghĩa API. Ví dụ atomic increment có thể giải quyết lost update cho một bộ đếm đơn giản.
+An atomic operation guarantees that an operation on an object is observed as an indivisible unit without tearing under concurrent updates per API semantics. For instance, atomic increment solves lost updates on a standalone counter.
 
 ~~~c
-/* Ví dụ khái niệm; API thực tế tùy kernel/ngôn ngữ */
+/* Conceptual example; actual API depends on kernel/language */
 atomic_inc(&event_count);
 value = atomic_read(&event_count);
 ~~~
 
-Atomic operation không tự làm cho một chuỗi nhiều bước trở thành nguyên tử. Nếu cần cập nhật hai trường phải nhất quán với nhau, chỉ dùng atomic cho từng trường có thể vẫn tạo ra trạng thái trung gian không hợp lệ. Khi đó cần lock, compare-and-exchange loop được thiết kế đúng, hoặc một giao thức đồng bộ khác.
+Atomic operations do not automatically make a multi-step sequence atomic. If two fields must stay mutually consistent, updating each atomically can still expose an invalid intermediate state. In that case, use a lock, a properly designed compare-and-exchange loop, or another synchronization protocol.
 
-Atomicity cũng không đồng nghĩa với memory ordering. Một thao tác có thể không bị xé nhỏ nhưng vẫn cần quy định khi nào các lần đọc/ghi khác trở nên nhìn thấy được giữa các CPU.
+Atomicity also does not imply full memory ordering. An operation may be indivisible yet still require ordering rules specifying when other reads/writes become visible across CPUs.
 
-### Vì sao volatile không thay thế atomic hoặc lock?
+### Why `volatile` Does Not Replace Atomics or Locks
 
-volatile trong C chủ yếu giới hạn một số tối ưu hóa đối với truy cập volatile theo quy tắc của compiler. Nó không tự cung cấp mutual exclusion, không biến phép tăng thành atomic, không tạo quan hệ happens-before giữa các CPU và không bảo vệ nhiều trường liên quan với nhau.
+In C, `volatile` primarily restricts certain compiler optimizations on volatile accesses per language rules. It does not provide mutual exclusion, make increments atomic, establish happens-before relationships across CPUs, or protect multi-field invariants.
 
-Đối với dữ liệu chia sẻ giữa thread trong C, cần dùng atomic của ngôn ngữ hoặc primitive đồng bộ phù hợp. Trong kernel, dùng API locking/atomic và quy ước memory access của kernel; không tự thêm volatile với kỳ vọng giải quyết race condition.
+For data shared between threads in C, use language atomics or appropriate synchronization primitives. In the kernel, use kernel locking/atomic APIs and memory-access conventions; never sprinkle `volatile` hoping to fix a race condition.
 
-## 5. Các primitive đồng bộ trong kernel
+## 5. Synchronization Primitives in the Kernel
 
-Không có một primitive phù hợp cho mọi ngữ cảnh. Lựa chọn phụ thuộc vào bên nào có thể truy cập dữ liệu: process context, hard IRQ, softirq hay nhiều CPU; đoạn mã có cần sleep không; reader/writer có tỷ lệ thế nào; và cần bảo vệ dữ liệu hay cả lifetime của đối tượng.
+No single primitive fits every context. Selection depends on which contexts access the data—process context, hard IRQ, softirq, or multiple CPUs—whether code may sleep, the reader/writer ratio, and whether data values or object lifetimes need protection.
 
-| Primitive | Đặc điểm | Ngữ cảnh thường dùng | Lưu ý |
+| Primitive | Characteristics | Typical context | Notes |
 |---|---|---|---|
-| Spinlock | Bên thua tiếp tục quay chờ lock | Nhiều CPU, vùng ngắn không sleep | Không giữ lâu; không sleep khi đang giữ |
-| Mutex | Chủ sở hữu chờ bằng cách sleep | Process context | Không dùng trong hard IRQ/softirq |
-| Read-write semaphore | Nhiều reader hoặc một writer | Process context | Writer có thể phải chờ reader; cân nhắc starvation |
-| Atomic operation | Cập nhật nguyên tử trên đối tượng hỗ trợ | Bộ đếm/flag/trạng thái đơn giản | Không bảo vệ invariant nhiều biến |
-| Completion | Một bên báo sự kiện, bên kia chờ | Process context chờ kết quả | Handler có thể complete; waiter mới là bên sleep |
-| Wait queue | Chờ một điều kiện trở thành đúng | Process context và event-driven kernel code | Điều kiện phải được kiểm tra trong vòng lặp theo API |
-| Seqcount/seqlock | Reader đọc snapshot và retry nếu writer cập nhật | Dữ liệu đọc nhiều, ghi ngắn | Reader có thể retry; writer phải được serialize |
-| RCU | Reader truy cập dữ liệu trong read-side critical section; writer publish và trì hoãn reclaim | Read-mostly data | Phải quản lý lifetime và grace period |
-| Per-CPU data | Mỗi CPU có bản dữ liệu riêng | Bộ đếm/thống kê hoặc trạng thái theo CPU | Cần xử lý khi tổng hợp và khi dữ liệu được truy cập từ CPU khác |
+| Spinlock | Contender spins waiting for the lock | Multi-CPU, short non-sleepable regions | Never hold long; never sleep while holding |
+| Mutex | Contender waits by sleeping | Process context | Do not use in hard IRQ/softirq |
+| Read-write semaphore | Multiple readers or one writer | Process context | Writers may wait on readers; consider starvation |
+| Atomic operation | Atomic update on supported objects | Simple counters/flags/states | Does not protect multi-variable invariants |
+| Completion | One side signals an event, another waits | Process context waiting for results | Handlers can complete; waiters sleep |
+| Wait queue | Wait until a condition becomes true | Process context and event-driven kernel code | Condition must be checked in a loop per API |
+| Seqcount/seqlock | Readers take a snapshot and retry if writer updated | Read-mostly, short writes | Readers may retry; writers must be serialized |
+| RCU | Readers read inside read-side critical section; writers publish and defer reclaim | Read-mostly data | Must manage lifetimes and grace periods |
+| Per-CPU data | Each CPU holds its own copy | Per-CPU counters/stats or state | Handle aggregation and cross-CPU reads properly |
 
 ### Spinlock
 
-Spinlock bảo vệ vùng mã ngắn khi không thể sleep. Nếu CPU khác đang giữ lock, CPU hiện tại quay chờ cho tới khi lock được giải phóng. Vì vậy, không giữ spinlock trong lúc chờ thiết bị, gọi sleepable API, copy dữ liệu lớn hoặc thực hiện công việc có thời gian không xác định.
+Spinlocks guard short code regions where sleeping is disallowed. If another CPU holds the lock, the current CPU spins until it is released. Therefore, never hold a spinlock while waiting for devices, calling sleepable APIs, copying large buffers, or executing unbounded work.
 
 ~~~c
 struct shared_state {
@@ -260,7 +260,7 @@ static struct shared_state state;
 
 static void init_shared_state(void)
 {
-    /* Gọi trước khi nhiều CPU/ngữ cảnh truy cập. */
+    /* Call before multiple CPUs/contexts access it. */
     spin_lock_init(&state.lock);
 }
 
@@ -275,131 +275,131 @@ static void increment_total(void)
 }
 ~~~
 
-Đoạn ví dụ cho thấy process context bảo vệ vùng dùng chung với interrupt handler bằng biến thể irqsave. Trong code thực, lock và dữ liệu cần được khởi tạo đúng vòng đời; không được giả định một ví dụ ngắn thay thế toàn bộ xử lý lỗi hoặc memory lifetime.
+This snippet shows process context protecting shared state against an interrupt handler using the irqsave variant. In real drivers, locks and data must follow proper device lifetimes; do not treat a brief snippet as replacing full error handling or memory lifetime management.
 
-### Vì sao có spin_lock_irqsave?
+### Why Does `spin_lock_irqsave` Exist?
 
-Giả sử process context trên CPU 0 giữ spinlock. Nếu hard IRQ cùng CPU 0 xảy ra và handler cố lấy đúng lock đó, handler sẽ quay chờ. Nhưng process context chỉ tiếp tục sau khi interrupt handler kết thúc. Cả hai chờ nhau mãi: deadlock.
+Suppose process context on CPU 0 holds a spinlock. If a hard IRQ arrives on the same CPU 0 and its handler tries to acquire that exact lock, the handler spins waiting. Yet process context cannot resume until the interrupt handler finishes. Both wait forever: deadlock.
 
-spin_lock_irqsave lưu trạng thái interrupt trước đó và disable local IRQ trong khi lấy/giữ lock. Điều đó ngăn handler trên cùng CPU chen vào vùng critical section. Sau khi unlock, spin_unlock_irqrestore khôi phục trạng thái IRQ đã lưu.
+`spin_lock_irqsave` saves prior interrupt state and disables local IRQs while acquiring and holding the lock. This prevents a handler on the same CPU from entering the critical section. Upon unlocking, `spin_unlock_irqrestore` restores the saved IRQ state.
 
-Nếu handler cũng lấy lock trên CPU khác, spinlock vẫn cần để tuần tự hóa truy cập giữa CPU. Disable local IRQ đơn lẻ không đủ cho trường hợp đa CPU.
+If the handler can also acquire the lock on another CPU, the spinlock itself is still required to serialize across CPUs. Disabling local IRQs alone is insufficient on multi-CPU systems.
 
-### Chọn biến thể khóa theo các execution context
+### Choosing Lock Variants by Execution Context
 
-| Các bên cùng truy cập | Cách bảo vệ thường gặp trong Linux | Vì sao |
+| Concurrent accessors | Common Linux protection pattern | Why |
 |---|---|---|
-| Process context với process context | spin_lock hoặc mutex tùy có được sleep | Chọn spinlock cho vùng ngắn không sleep; mutex cho vùng có thể block |
-| Process context với softirq trên cùng CPU | spin_lock_bh ở process context, softirq dùng lock tương ứng | Ngăn softirq cục bộ chen vào lúc process giữ lock; spinlock bảo vệ giữa CPU |
-| Process context với hard IRQ | spin_lock_irqsave ở process context; handler dùng spin_lock phù hợp | Ngăn IRQ cục bộ gây deadlock và serialize giữa CPU |
-| Hard IRQ với hard IRQ trên các CPU | Spinlock với quy tắc IRQ phù hợp ở mọi bên | Bảo vệ dữ liệu dùng chung giữa CPU |
-| Process context chỉ có thể ngủ | mutex hoặc rwsem | Waiter có thể sleep thay vì busy-wait |
+| Process context vs. process context | `spin_lock` or `mutex` depending on sleepability | Spinlock for short non-sleepable regions; mutex when blocking is allowed |
+| Process context vs. softirq on same CPU | `spin_lock_bh` in process context, matching lock in softirq | Prevents local softirq preemption while holding lock; spinlock protects across CPUs |
+| Process context vs. hard IRQ | `spin_lock_irqsave` in process context; `spin_lock` in handler | Prevents local IRQ deadlock and serializes across CPUs |
+| Hard IRQ vs. hard IRQ across CPUs | Spinlock with matching IRQ rules on all sides | Protects shared data across CPUs |
+| Process context only, sleepable | `mutex` or `rwsem` | Waiters can sleep instead of busy-waiting |
 
-Các mẫu trên là hướng dẫn phổ biến, không phải công thức dùng máy móc. Nếu nhiều ngữ cảnh khác nhau cùng truy cập, phải xét tất cả đường gọi, nested interrupt, lock ordering, PREEMPT_RT và hợp đồng của API driver. Không được gọi spin_lock_irqsave bên trong handler rồi mặc định nó giải quyết mọi tình huống; cần biết trạng thái IRQ và lock đã được giữ ở đâu.
+These patterns are common guidelines, not mechanical formulas. When multiple contexts access data, inspect all call paths, nested interrupts, lock ordering, PREEMPT_RT, and driver API contracts. Never blindly call `spin_lock_irqsave` inside a handler assuming it solves everything; know the IRQ state and where locks are already held.
 
-spin_lock_bh chỉ vô hiệu hóa bottom-half processing trên CPU hiện tại trong vùng tương ứng; nó không chặn hard IRQ. Nếu cùng dữ liệu còn được truy cập từ hard IRQ, phải dùng thiết kế khóa có xét cả hard IRQ, thường là irqsave ở process context.
+`spin_lock_bh` only disables bottom-half processing on the local CPU for that region; it does not block hard IRQs. If the same data is also accessed from hard IRQs, use a locking design that covers hard IRQs, typically irqsave in process context.
 
-### Mutex và read-write semaphore
+### Mutex and Read-Write Semaphore
 
-Mutex phù hợp khi critical section có thể kéo dài hoặc cần chờ tài nguyên. Khi mutex đang được giữ, task khác có thể sleep thay vì quay chờ. Mutex thường có quy tắc ownership: task lấy mutex là task phải nhả nó; không dùng mutex trong hard IRQ hoặc softirq context.
+A mutex suits critical sections that may take longer or need to wait on resources. When held, other tasks can sleep instead of spinning. Mutexes usually enforce ownership: the task locking a mutex must unlock it; never use mutexes in hard IRQ or softirq context.
 
-Read-write semaphore phù hợp với dữ liệu có nhiều reader và ít writer trong process context. Nhiều reader có thể đồng thời giữ read lock, trong khi writer cần quyền độc quyền. Chi phí quản lý và khả năng writer phải chờ khiến nó không phải lúc nào cũng nhanh hơn mutex.
+A read-write semaphore fits data in process context with many readers and rare writers. Multiple readers can hold read locks concurrently, whereas writers require exclusive access. Management overhead and potential writer starvation mean it is not always faster than a plain mutex.
 
-### Completion và wait queue
+### Completion and Wait Queue
 
-Completion biểu diễn một sự kiện cần được báo hoàn tất. Một task trong process context có thể đợi completion; interrupt handler hoặc worker có thể đánh dấu complete theo API. Nếu cần đợi dữ liệu hoặc điều kiện thay đổi liên tục, wait queue cho phép task ngủ cho tới khi điều kiện được thỏa.
+A completion represents a single event waiting to be signaled. A task in process context waits on completion; an interrupt handler or worker signals completion per the API. When waiting repeatedly for data or changing conditions, a wait queue lets tasks sleep until a condition holds.
 
-Nguyên tắc quan trọng là **điều kiện là nguồn sự thật**. Task phải kiểm tra điều kiện theo mẫu mà wait queue API yêu cầu; không chỉ đợi một tín hiệu rời rạc rồi giả định dữ liệu luôn còn đó. Điều này tránh lost wakeup và xử lý đúng trường hợp sự kiện xảy ra trước khi task bắt đầu chờ.
+A vital principle is that **the condition is the source of truth**. Tasks must test the condition in the loop pattern required by the wait queue API, rather than merely waiting for a raw wakeup signal and assuming data is still present. This avoids lost wakeups and handles events that happen before the task begins waiting.
 
-### Seqcount và seqlock
+### Seqcount and Seqlock
 
-Seqcount cho phép reader đọc một snapshot có thể bị writer cập nhật. Reader lấy sequence value trước và sau khi đọc; nếu writer đã bắt đầu hoặc hoàn tất cập nhật trong khoảng đó, reader retry. Writer phải được serialize bằng cơ chế phù hợp.
+Seqcount lets readers read a snapshot that a writer may update concurrently. Readers sample a sequence counter before and after reading; if a writer started or completed an update in between, the reader retries. Writers must be serialized using an appropriate mechanism.
 
-Seqlock kết hợp sequence counter với khóa writer theo cách triển khai của kernel. Reader không chặn writer nhưng có thể phải đọc lại nhiều lần nếu writer hoạt động thường xuyên. Cơ chế này phù hợp với dữ liệu nhỏ, reader nhiều và chấp nhận snapshot retry; nó không tự bảo vệ lifetime của con trỏ mà reader dereference.
+Seqlock combines a sequence counter with a writer lock per kernel implementation. Readers never block writers, though they may retry repeatedly under frequent writes. This suits small data structures with heavy reads and brief writes where snapshot retries are acceptable; it does not itself protect the lifetime of pointers dereferenced by readers.
 
 ### RCU
 
-Read-Copy-Update (RCU) là cơ chế đồng bộ cho workload đọc nhiều. Writer tạo phiên bản mới, publish con trỏ tới phiên bản mới theo API RCU, rồi chờ grace period trước khi giải phóng bản cũ. Reader trong read-side critical section có thể đọc mà không cần lấy một spinlock thông thường.
+Read-Copy-Update (RCU) is a synchronization mechanism tailored for read-mostly workloads. Writers build a new version, publish a pointer to it using RCU APIs, and wait for a grace period before freeing the old version. Readers inside an RCU read-side critical section can read without acquiring a traditional spinlock.
 
-RCU không phải “không cần đồng bộ”. Writer vẫn phải serialize các cập nhật nếu nhiều writer có thể chạy đồng thời; reader phải tuân thủ quy tắc RCU; đối tượng cũ chỉ được reclaim sau grace period. Nếu reader cần giữ tham chiếu sau read-side section, cần cơ chế lifetime bổ sung.
+RCU does not mean "synchronization-free." Writers must still serialize concurrent updates if multiple writers exist; readers must obey RCU rules; old objects can only be reclaimed after a grace period. If a reader needs to retain a reference beyond the read-side section, additional lifetime mechanisms are required.
 
-### Per-CPU data
+### Per-CPU Data
 
-Per-CPU data giảm tranh chấp bằng cách mỗi CPU cập nhật bản riêng. Ví dụ, bộ đếm packet có thể được tăng ở CPU xử lý packet rồi tổng hợp định kỳ. Cách này giảm cache-line bouncing nhưng việc đọc tổng cần xử lý cập nhật đồng thời, migration và interrupt context đúng cách.
+Per-CPU data minimizes contention by giving each CPU its own copy to update. For example, packet counters can be incremented on the CPU processing the packet and summed periodically. This eliminates cache-line bouncing, though reading totals must handle concurrent updates, task migration, and interrupt contexts properly.
 
-Per-CPU không tự an toàn nếu cùng một CPU có thể bị re-enter bởi interrupt hoặc softirq và cả hai cập nhật cùng một slot. Cần xem xét preemption/IRQ và API per-CPU phù hợp với ngữ cảnh truy cập.
+Per-CPU data is not automatically safe if the same CPU can be re-entered by an interrupt or softirq updating the same slot. Account for preemption/IRQs and use per-CPU APIs appropriate to the accessing contexts.
 
-## 6. Memory ordering và khả năng nhìn thấy dữ liệu giữa CPU
+## 6. Memory Ordering and Cross-CPU Data Visibility
 
-CPU và compiler có thể sắp xếp lại một số thao tác đọc/ghi nếu việc đó vẫn giữ ngữ nghĩa của chương trình đơn luồng. Nhưng với nhiều CPU, thứ tự quan sát có thể khác điều mà người viết mã trực giác mong đợi. Một CPU có thể ghi dữ liệu rồi đặt cờ báo sẵn sàng; CPU khác đọc thấy cờ nhưng chưa quan sát được dữ liệu nếu thiếu cơ chế đồng bộ phù hợp.
+CPUs and compilers can reorder certain reads and writes as long as single-threaded semantics remain intact. Across multiple CPUs, however, observed order may differ from a programmer's intuition. One CPU may write data and set a ready flag, while another CPU sees the flag before observing the newly written data if proper synchronization is missing.
 
-### Ví dụ publish dữ liệu và cờ ready
+### Example: Publishing Data and a Ready Flag
 
 ~~~c
-/* Pseudocode minh họa vấn đề ordering */
+/* Pseudocode illustrating an ordering issue */
 payload = 42;
 ready = 1;
 
-/* CPU khác */
+/* Another CPU */
 if (ready == 1)
     use(payload);
 ~~~
 
-Nếu không có quy tắc memory ordering, compiler hoặc CPU có thể làm cho thứ tự quan sát giữa hai CPU khác với thứ tự trong mã nguồn. CPU đọc có thể thấy ready trước khi thấy payload mới. Đây không đơn thuần là lost update; đây là vấn đề visibility và ordering.
+Without memory ordering rules, the compiler or CPU can cause another CPU to observe ordering different from source order. The reading CPU might observe `ready` before observing the updated `payload`. This is not simply a lost update; it is a visibility and ordering issue.
 
-### Acquire và release
+### Acquire and Release
 
-Một cơ chế publish/consume thường dùng quan hệ release/acquire:
+A common publish/consume pattern uses release/acquire semantics:
 
-- Writer ghi payload, sau đó publish trạng thái bằng thao tác release.
-- Reader quan sát trạng thái bằng thao tác acquire; nếu acquire đọc giá trị đã được publish bởi release tương ứng, các thao tác trước release trở nên nhìn thấy theo quan hệ đồng bộ.
+- The writer writes the payload, then publishes state using a release operation.
+- The reader observes state using an acquire operation; if the acquire reads the value published by the matching release, operations prior to the release become visible per the synchronization relation.
 
-Trong kernel, lock/unlock, atomic API và các primitive đồng bộ có quy tắc memory ordering riêng. Dùng đúng API thường dễ kiểm chứng hơn tự đặt barrier rời rạc.
+In the kernel, lock/unlock, atomic APIs, and synchronization primitives carry their own memory ordering rules. Using proper primitives is generally easier to verify than placing standalone barriers manually.
 
 ~~~c
-/* Pseudocode theo ý tưởng acquire/release */
+/* Pseudocode illustrating acquire/release */
 WRITE_ONCE(payload, 42);
 smp_store_release(&ready, 1);
 
-/* CPU khác */
+/* Another CPU */
 if (smp_load_acquire(&ready))
     value = READ_ONCE(payload);
 ~~~
 
-Ví dụ chỉ minh họa thứ tự publish. Cần dùng API và kiểu dữ liệu đúng với kernel mục tiêu; READ_ONCE/WRITE_ONCE hạn chế một số tối ưu hóa và truy cập compiler nhưng không tự thay thế acquire/release, lock hoặc quy tắc lifetime.
+This snippet illustrates publication order only. Use APIs and types matching the target kernel; `READ_ONCE`/`WRITE_ONCE` constrain certain compiler optimizations and accesses, yet do not replace acquire/release, locks, or lifetime rules.
 
-### Memory barrier
+### Memory Barriers
 
-Memory barrier giới hạn việc sắp xếp lại các thao tác bộ nhớ theo một thứ tự xác định. Kernel có các dạng barrier cho compiler/CPU và các API chuyên biệt cho thiết bị. Không nên thêm barrier tùy tiện: barrier phải gắn với một giao thức producer-consumer cụ thể, nếu không rất dễ tạo cảm giác an toàn giả.
+Memory barriers restrict memory-operation reordering along specific constraints. The kernel provides compiler/CPU barriers and specialized device barriers. Never sprinkle barriers arbitrarily: a barrier must belong to a specific producer-consumer protocol, or it creates a false sense of security.
 
-| Cơ chế | Mục đích chính | Giới hạn |
+| Mechanism | Primary purpose | Limitations |
 |---|---|---|
-| Lock/unlock | Mutual exclusion và ordering theo hợp đồng lock | Chỉ bảo vệ bên cùng tuân thủ lock |
-| Atomic acquire/release | Publish trạng thái và đồng bộ dữ liệu liên quan | Cần xác định đúng cặp producer/consumer |
-| READ_ONCE/WRITE_ONCE | Kiểm soát cách compiler truy cập một biến | Không tự tạo mutual exclusion hoặc full ordering |
-| CPU memory barrier | Đặt ràng buộc thứ tự truy cập bộ nhớ | Phải dùng đúng loại barrier và giao thức |
-| DMA barrier/API | Đồng bộ thứ tự giữa CPU và thiết bị DMA theo nền tảng | Không thay thế DMA mapping/cache maintenance API |
+| Lock/unlock | Mutual exclusion and ordering per lock contract | Only protects parties following the same lock |
+| Atomic acquire/release | Publish state and order associated data | Must pair producer and consumer correctly |
+| READ_ONCE/WRITE_ONCE | Control compiler memory accesses for a variable | Does not provide mutual exclusion or full ordering |
+| CPU memory barrier | Constrain hardware memory access ordering | Must choose the right barrier type and protocol |
+| DMA barrier/API | Synchronize ordering between CPU and DMA devices per platform | Does not replace DMA mapping/cache maintenance APIs |
 
-### CPU và thiết bị DMA
+### CPUs and DMA Devices
 
-Thiết bị có thể đọc/ghi RAM qua DMA độc lập với CPU. Driver phải dùng DMA API để map/unmap buffer, quản lý cache coherency và tuân thủ thứ tự descriptor/data theo tài liệu thiết bị. Trên một số kiến trúc, CPU và device không tự nhìn thấy cập nhật cache theo cùng cách; chỉ dùng spinlock giữa hai CPU không giải quyết được coherency với thiết bị.
+Devices can read/write RAM via DMA independently of the CPU. Drivers must use DMA APIs to map/unmap buffers, manage cache coherency, and respect descriptor/data ordering per hardware manuals. On some architectures, CPUs and devices do not automatically observe cache updates identically; a spinlock between two CPUs alone does not enforce device coherency.
 
-Một ring descriptor thường có giao thức: driver điền dữ liệu, publish descriptor/ownership bit theo barrier phù hợp, rồi thông báo thiết bị; khi nhận completion, driver đọc trạng thái theo thứ tự yêu cầu trước khi sử dụng dữ liệu. Các API DMA và barrier của kernel giúp diễn đạt hợp đồng này. Không tự thay bằng volatile hoặc giả định kiến trúc x86 luôn đại diện cho mọi nền tảng.
+A descriptor ring typically follows a protocol: the driver populates data, publishes the descriptor/ownership bit with the right barrier, and notifies the device; upon completion, the driver reads status in the required order before consuming data. Kernel DMA and barrier APIs express this contract. Never substitute `volatile` or assume x86 behavior applies across all architectures.
 
-## 7. Deadlock, lock ordering và priority inversion
+## 7. Deadlocks, Lock Ordering, and Priority Inversion
 
-### Deadlock là gì?
+### What Is a Deadlock?
 
-Deadlock xảy ra khi một nhóm task không thể tiếp tục vì mỗi task đang chờ tài nguyên do task khác giữ. Một mô hình kinh điển có bốn điều kiện có thể cùng tồn tại:
+A deadlock occurs when a group of tasks cannot proceed because each waits for a resource held by another task in the group. A classic model lists four conditions that can hold together:
 
-1. **Mutual exclusion:** tài nguyên chỉ một bên được giữ tại một thời điểm.
-2. **Hold and wait:** task giữ một tài nguyên trong khi chờ tài nguyên khác.
-3. **No preemption:** tài nguyên không thể bị cưỡng bức thu hồi an toàn.
-4. **Circular wait:** tồn tại vòng chờ A giữ lock 1, chờ lock 2; B giữ lock 2, chờ lock 1.
+1. **Mutual exclusion:** a resource can only be held by one party at a time.
+2. **Hold and wait:** a task holds one resource while waiting for another.
+3. **No preemption:** resources cannot be safely taken away forcibly.
+4. **Circular wait:** a cycle exists where A holds lock 1 and waits for lock 2, while B holds lock 2 and waits for lock 1.
 
-Trong kernel, deadlock có thể xảy ra giữa mutex, spinlock, completion, wait queue, IRQ handler và các callback. Không phải lúc nào cũng có hai thread rõ ràng: một task có thể giữ lock rồi bị interrupt trên cùng CPU; handler lại chờ chính lock đó.
+In the kernel, deadlocks can involve mutexes, spinlocks, completions, wait queues, IRQ handlers, and callbacks. It does not always require two threads: a single task can hold a lock, get interrupted on the same CPU, and have the handler try to acquire that exact lock.
 
-### Ví dụ đảo thứ tự lấy lock
+### Example: Inverted Lock Ordering
 
 ~~~c
 /* CPU 0 */
@@ -411,37 +411,37 @@ mutex_lock(&lock_b);
 mutex_lock(&lock_a);
 ~~~
 
-Nếu CPU 0 lấy được lock_a và CPU 1 lấy được lock_b, cả hai có thể chờ vô hạn. Một quy tắc đơn giản để tránh vòng chờ là định nghĩa thứ tự toàn cục: mọi đường đi phải lấy lock_a trước lock_b.
+If CPU 0 acquires `lock_a` and CPU 1 acquires `lock_b`, both can wait forever. A simple rule to avoid circular wait is defining a global lock order: every code path must acquire `lock_a` before `lock_b`.
 
-Quy tắc này phải áp dụng cho mọi đường gọi, kể cả error path, callback và handler. Khi cần nhiều lock, ghi rõ thứ tự trong thiết kế và không thay đổi thứ tự tùy tiện ở một hàm con.
+This rule must hold across all paths, including error paths, callbacks, and handlers. When multiple locks are needed, document the order in the design and never invert it ad hoc in a helper function.
 
-### Những nguyên tắc giảm deadlock
+### Guidelines to Reduce Deadlocks
 
-- Không sleep khi đang giữ spinlock hoặc ở hard IRQ/softirq context.
-- Tránh gọi hàm ngoài module hoặc callback không kiểm soát khi đang giữ lock.
-- Giữ critical section ngắn và chỉ làm công việc cần bảo vệ.
-- Xác định lock ordering và tuân thủ nhất quán.
-- Không chờ completion hoặc wait queue trong khi giữ lock mà bên đánh thức cần lấy chính lock đó.
-- Xem xét đường interrupt/reentrancy khi process context chia sẻ lock với handler.
-- Xử lý mọi đường lỗi để lock luôn được nhả đúng cách.
+- Never sleep while holding a spinlock or inside hard IRQ/softirq context.
+- Avoid invoking external module functions or untrusted callbacks while holding a lock.
+- Keep critical sections brief and limited to protected work.
+- Define lock ordering and follow it consistently.
+- Never wait on a completion or wait queue while holding a lock that the waker must acquire.
+- Account for interrupt/reentrancy paths when process context shares locks with handlers.
+- Handle every error path so locks are always released properly.
 
-### Priority inversion
+### Priority Inversion
 
-Priority inversion xảy ra khi task ưu tiên cao phải chờ lock do task ưu tiên thấp giữ. Nếu task ưu tiên trung bình liên tục chiếm CPU, task thấp có thể không chạy đủ nhanh để nhả lock; task ưu tiên cao vì vậy bị trì hoãn gián tiếp bởi task trung bình.
+Priority inversion occurs when a high-priority task must wait for a lock held by a low-priority task. If medium-priority tasks keep occupying the CPU, the low-priority task may fail to run soon enough to release the lock; the high-priority task is thus indirectly delayed by medium-priority tasks.
 
-Một số cơ chế mutex có priority inheritance: khi task ưu tiên cao chờ lock, ưu tiên của owner có thể được nâng tạm thời để nó chạy và nhả lock. Linux có RT-mutex phục vụ các trường hợp cần priority inheritance. Cơ chế này giảm một dạng inversion nhưng không sửa critical section quá dài, deadlock hay thiết kế lock không hợp lý.
+Some mutex mechanisms support priority inheritance: when a high-priority task waits on a lock, the owner's priority can be temporarily boosted so it runs and releases the lock. Linux provides RT-mutexes for cases needing priority inheritance. This mitigates one form of inversion, though it does not fix overly long critical sections, deadlocks, or poor lock design.
 
-### Lockdep và phát hiện lỗi khóa
+### Lockdep and Lock-Bug Detection
 
-Linux lockdep theo dõi quan hệ phụ thuộc giữa các lớp lock và có thể cảnh báo khi phát hiện khả năng đảo thứ tự, recursive locking hoặc một số mẫu deadlock. Lockdep không chứng minh chương trình hoàn toàn không deadlock: nó chỉ phát hiện những đường đi và quan hệ đã quan sát được trong quá trình chạy.
+Linux lockdep tracks dependency graphs across lock classes and can warn about potential order inversions, recursive locking, or deadlock patterns. Lockdep does not prove a program is completely deadlock-free: it only checks paths and lock relationships observed at runtime.
 
-Khi xử lý cảnh báo lockdep, đọc toàn bộ stack trace và chuỗi lock acquisition; xác định lock class, thứ tự lấy lock, ngữ cảnh IRQ và các đường gọi lồng nhau. Không tắt cảnh báo chỉ để làm log sạch.
+When investigating a lockdep warning, read the full stack trace and lock acquisition chain; identify lock classes, acquisition orders, IRQ contexts, and nested paths. Never silence warnings just to clean up logs.
 
-## 8. Ví dụ thực hành: chia sẻ trạng thái giữa process context và interrupt handler
+## 8. Practical Example: Sharing State Between Process Context and an Interrupt Handler
 
-Giả sử driver có bộ đếm số sự kiện nhận từ thiết bị. Hard IRQ handler tăng bộ đếm; một ioctl hoặc sysfs operation trong process context đọc giá trị để hiển thị. Cả hai bên cùng truy cập biến nên cần một hợp đồng đồng bộ.
+Suppose a driver maintains a counter of events received from a device. The hard IRQ handler increments the counter; an ioctl or sysfs operation in process context reads it for display. Both sides access the variable, requiring a clear synchronization contract.
 
-### Mẫu khóa dùng chung
+### Shared Lock Pattern
 
 ~~~c
 struct device_state {
@@ -452,7 +452,7 @@ struct device_state {
 
 static void device_state_init(struct device_state *state)
 {
-    /* Gọi sau khi state được cấp phát và trước khi đăng ký handler. */
+    /* Call after state is allocated and before registering the handler. */
     spin_lock_init(&state->lock);
     mutex_init(&state->io_lock);
 }
@@ -481,18 +481,18 @@ static unsigned long read_event_count(struct device_state *state)
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- IRQ handler dùng spin_lock vì nó chạy trong hard IRQ context và cần vùng bảo vệ ngắn.
-- Process context dùng spin_lock_irqsave để ngăn hard IRQ trên cùng CPU chen vào khi process đang giữ lock.
-- Spinlock tuần tự hóa cập nhật/đọc giữa nhiều CPU.
-- flags lưu trạng thái IRQ trước đó để khôi phục chính xác bằng spin_unlock_irqrestore.
+- The IRQ handler uses `spin_lock` because it runs in hard IRQ context and keeps the critical section short.
+- Process context uses `spin_lock_irqsave` to prevent a hard IRQ on the same CPU from preempting while process context holds the lock.
+- The spinlock serializes updates and reads across multiple CPUs.
+- `flags` preserves prior IRQ state so `spin_unlock_irqrestore` restores it accurately.
 
-Đây là ví dụ minh họa mẫu đồng bộ. Trong driver thật, phải khởi tạo lock trong vòng đời device, xác minh handler thực sự dùng cùng lock, xử lý shared IRQ đúng cách và bảo vệ lifetime của device_state cho tới khi IRQ được giải phóng đồng bộ. Không dùng con trỏ state sau khi tài nguyên đã bị giải phóng.
+This illustrates the synchronization pattern. Real drivers must initialize locks within device lifecycles, confirm handlers actually use the same lock, handle shared IRQs properly, and protect `device_state` lifetime until the IRQ is synchronously freed. Never dereference `state` after freeing the resource.
 
-### Chuyển công việc có thể sleep sang threaded IRQ
+### Moving Sleepable Work to a Threaded IRQ
 
-Nếu sau khi nhận IRQ, driver cần truy cập bus chậm hoặc gọi API có thể sleep, phần việc đó không được thực hiện trong hard IRQ handler. Có thể đăng ký threaded IRQ để primary handler xác định sự kiện và đánh thức thread handler.
+If after receiving an IRQ, a driver needs to access a slow bus or call sleepable APIs, that work must not run in the hard IRQ handler. Register a threaded IRQ so a primary handler checks the event and wakes a thread handler.
 
 ~~~c
 static irqreturn_t device_irq_top(int irq, void *data)
@@ -517,20 +517,20 @@ static irqreturn_t device_irq_thread(int irq, void *data)
     return IRQ_HANDLED;
 }
 
-/* Đăng ký minh họa:
+/* Illustrative registration:
  * request_threaded_irq(irq, device_irq_top, device_irq_thread,
  *                      IRQF_ONESHOT, "example", state);
  */
 ~~~
 
-Primary handler phải tuân thủ yêu cầu phần cứng và xác nhận interrupt đúng cách. IRQF_ONESHOT có thể giữ nguồn IRQ được mask trong lúc thread handler chạy theo semantics của IRQ subsystem; lựa chọn flag và cách acknowledge phụ thuộc thiết bị. Thread handler chạy trong process context nên có thể dùng mutex nếu các điều kiện khác cho phép.
+The primary handler must satisfy hardware requirements and acknowledge interrupts properly. `IRQF_ONESHOT` keeps the IRQ source masked while the thread handler executes per IRQ subsystem semantics; flag selection and acknowledgment depend on hardware. The thread handler runs in process context and may use a mutex when other constraints permit.
 
-### Producer-consumer và wait queue
+### Producer-Consumer and Wait Queues
 
-Một driver có thể có IRQ producer ghi nhận dữ liệu vào ring buffer, còn process context consumer đọc dữ liệu. Producer cập nhật trạng thái và đánh thức waiter; consumer ngủ khi buffer rỗng. Cần dùng lock để bảo vệ chỉ số buffer và wait queue để chờ điều kiện.
+A driver might have an IRQ producer pushing data into a ring buffer while a process-context consumer reads data. The producer updates state and wakes waiters; the consumer sleeps when the buffer is empty. Use a lock to guard buffer indices and a wait queue to wait on the condition.
 
 ~~~c
-/* Pseudocode rút gọn, không phải driver hoàn chỉnh */
+/* Abbreviated pseudocode, not a complete driver */
 spin_lock_irqsave(&state->lock, flags);
 ring_push(&state->ring, event);
 spin_unlock_irqrestore(&state->lock, flags);
@@ -539,7 +539,7 @@ wake_up_interruptible(&state->readers);
 
 /* Process context */
 ret = wait_event_interruptible(state->readers,
-                              ring_has_data_or_stopping(state));
+                               ring_has_data_or_stopping(state));
 if (ret)
     return ret;
 
@@ -549,65 +549,65 @@ if (!ring_empty(&state->ring))
 spin_unlock_irqrestore(&state->lock, flags);
 ~~~
 
-Trong ví dụ, ring_has_data_or_stopping là helper kiểm tra điều kiện theo cách race-safe, chẳng hạn lấy cùng lock để đọc chỉ số hoặc dùng snapshot lockless đã được thiết kế và chứng minh đúng. Nó không được đọc tùy tiện các trường đang thay đổi. Ví dụ nhấn mạnh điều kiện và dữ liệu được bảo vệ bằng lock. Driver thật phải xử lý buffer đầy, nhiều producer/consumer, tín hiệu dừng, copy_to_user có thể fault/sleep, thứ tự wakeup và việc task kiểm tra lại điều kiện sau khi thức dậy. Không giữ spinlock khi copy_to_user hoặc thực hiện thao tác có thể sleep.
+In this example, `ring_has_data_or_stopping` is a helper checking the condition in a race-safe manner, such as acquiring the same lock to read indices or using a properly proven lockless snapshot. It must not read mutating fields arbitrarily. The example emphasizes protecting both the condition and shared data with the lock. Real drivers must handle full buffers, multiple producers/consumers, stop signals, `copy_to_user` faulting/sleeping, wakeup ordering, and re-checking conditions upon waking. Never hold a spinlock during `copy_to_user` or any sleepable operation.
 
-## 9. Độ trễ interrupt, thông lượng và khả năng mở rộng
+## 9. Interrupt Latency, Throughput, and Scalability
 
-### Vì sao handler cần ngắn?
+### Why Must Handlers Stay Short?
 
-Thời gian CPU ở hard IRQ context là thời gian các công việc khác trên CPU phải chờ hoặc bị trì hoãn. Handler kéo dài làm tăng latency cho task, các interrupt khác và đường xử lý thời gian thực. Nếu thiết bị phát interrupt nhanh hơn khả năng xử lý, interrupt có thể dồn hàng hoặc tạo interrupt storm.
+CPU time spent in hard IRQ context delays other work on that CPU. Long handlers raise latency for tasks, other interrupts, and real-time paths. If a device generates interrupts faster than they can be serviced, interrupts can pile up or trigger an interrupt storm.
 
-Một số nguồn làm tăng latency:
+Common sources of increased latency:
 
-- Handler thực hiện quá nhiều công việc hoặc lặp polling lâu.
-- Interrupt bị mask/disable quá lâu.
-- Critical section hoặc spinlock bị giữ lâu.
-- Nhiều CPU tranh chấp cùng cache line/lock.
-- IRQ affinity đặt interrupt lên CPU đang quá tải.
-- Softirq backlog hoặc worker queue tăng.
-- Thiết bị phát quá nhiều interrupt nhỏ thay vì batching.
-- Scheduler và priority configuration không phù hợp với workload.
+- Handlers doing too much work or polling in long loops.
+- Interrupts masked/disabled for too long.
+- Critical sections or spinlocks held too long.
+- Multiple CPUs contending on the same cache line or lock.
+- IRQ affinity pinning interrupts onto an already overloaded CPU.
+- Growing softirq backlogs or worker queues.
+- Devices raising too many small interrupts instead of batching.
+- Scheduler and priority settings mismatched to the workload.
 
-### Affinity, batching và NAPI
+### Affinity, Batching, and NAPI
 
-IRQ affinity cho phép định tuyến một interrupt tới một CPU hoặc tập CPU phù hợp. Phân phối IRQ có thể cải thiện locality và giảm tải một CPU, nhưng cấu hình kém có thể làm CPU khác nhàn rỗi trong khi CPU xử lý IRQ bị bão hòa.
+IRQ affinity routes an interrupt to a chosen CPU or CPU set. Distributing IRQs can improve locality and relieve a single overloaded CPU, though poor placement can leave some CPUs idle while saturating the IRQ-handling CPU.
 
-Batching gộp nhiều sự kiện hoặc packet vào một lần xử lý để giảm overhead trên mỗi sự kiện. Điều này thường tăng thông lượng nhưng có thể tăng latency chờ đủ batch.
+Batching groups multiple events or packets into one processing pass to cut per-event overhead. This usually boosts throughput while potentially adding latency waiting to accumulate a batch.
 
-Trong Linux networking, NAPI kết hợp interrupt với polling: thiết bị báo có công việc, driver schedule poll, rồi xử lý một batch packet trong giới hạn budget. Khi backlog được xử lý, cơ chế có thể bật lại interrupt. Cách này giúp giảm interrupt-per-packet dưới tải cao nhưng vẫn cần quản lý budget, queue và latency.
+In Linux networking, NAPI combines interrupts with polling: the device signals pending work, the driver schedules a poll, and then processes a batch of packets within a budget. Once the backlog drains, interrupts can be re-enabled. This curbs interrupt-per-packet overhead under high load while still requiring careful tuning of budgets, queues, and latency.
 
-### Lock contention và cache-line bouncing
+### Lock Contention and Cache-Line Bouncing
 
-Trên SMP, một lock hoặc biến toàn cục được nhiều CPU cập nhật có thể khiến cache line di chuyển qua lại giữa các core. Chi phí này làm giảm thông lượng ngay cả khi critical section ngắn. Các hướng giảm tranh chấp gồm:
+On SMP systems, a shared lock or global variable updated by multiple CPUs causes cache lines to bounce between cores. This cost degrades throughput even when critical sections are brief. Approaches to reduce contention include:
 
-- Dùng per-CPU counters và tổng hợp theo lô.
-- Chia nhỏ lock theo shard hoặc theo queue khi invariant cho phép.
-- Giảm công việc bên trong critical section.
-- Dùng RCU hoặc seqcount cho workload đọc nhiều phù hợp.
-- Tránh false sharing giữa các biến độc lập nằm cùng cache line khi đo đạc cho thấy đó là nút thắt.
+- Using per-CPU counters aggregated in batches.
+- Sharding locks by shard or queue where invariants allow.
+- Shrinking work done inside critical sections.
+- Using RCU or seqcount for suitable read-mostly workloads.
+- Avoiding false sharing between independent variables sharing a cache line when profiling points to it.
 
-Không nên chọn lock-free chỉ vì tên gọi có vẻ nhanh. Thuật toán lock-free cần xử lý ABA, memory reclamation, memory ordering và starvation; một mutex/spinlock đơn giản có thể dễ chứng minh đúng hơn và đủ nhanh.
+Do not pick lock-free designs merely because the name sounds fast. Lock-free algorithms require handling ABA, memory reclamation, memory ordering, and starvation; a straightforward mutex or spinlock is often easier to prove correct and plenty fast.
 
-### Cân bằng latency và throughput
+### Balancing Latency and Throughput
 
-Tối ưu kernel thường là cân bằng:
+Kernel tuning is typically a balance:
 
-| Lựa chọn | Có thể cải thiện | Chi phí/đánh đổi |
+| Choice | What it can improve | Cost / trade-off |
 |---|---|---|
-| Deferred work | Giảm thời gian hard IRQ | Tăng độ trễ đến lúc xử lý xong |
-| Batching | Tăng throughput, giảm overhead | Có thể tăng thời gian chờ batch |
-| Nhiều lock nhỏ | Giảm contention không liên quan | Tăng độ phức tạp và nguy cơ deadlock |
-| Per-CPU state | Giảm chia sẻ cache line | Cần tổng hợp và xử lý đồng bộ khi đọc |
-| IRQ affinity | Tăng locality, phân bố tải | Cấu hình sai có thể tạo CPU hotspot |
-| Critical section ngắn | Giảm thời gian chờ lock | Có thể phải tách giao dịch thành nhiều bước có invariant rõ |
+| Deferred work | Cuts hard IRQ time | Raises latency until processing finishes |
+| Batching | Boosts throughput, cuts overhead | Can increase batch wait latency |
+| Finer-grained locks | Cuts unrelated contention | Increases complexity and deadlock risk |
+| Per-CPU state | Eliminates cache-line sharing | Needs aggregation and synchronized reads |
+| IRQ affinity | Improves locality, spreads load | Misconfiguration can create CPU hotspots |
+| Shorter critical sections | Reduces lock wait times | May require splitting updates with clear invariants |
 
-Không tối ưu dựa trên một con số đơn lẻ. Cần đo cả latency phân vị (p50/p95/p99), throughput, CPU utilization, lock contention, IRQ rate và backlog dưới tải đại diện.
+Never optimize based on a single metric. Measure percentile latencies (p50/p95/p99), throughput, CPU utilization, lock contention, IRQ rates, and backlogs under representative load.
 
-## 10. Quan sát và chẩn đoán trên Linux
+## 10. Observing and Diagnosing on Linux
 
-Các công cụ sau giúp tìm dấu hiệu về interrupt, softirq, preemption, lock contention và race. Tên option hoặc tracer có thể thay đổi theo kernel, quyền truy cập và cấu hình build.
+These tools help pinpoint signs of interrupt load, softirqs, preemption delays, lock contention, and races. Exact options or tracers can vary by kernel version, permissions, and build configuration.
 
-### Kiểm tra interrupt và softirq
+### Checking Interrupts and Softirqs
 
 ~~~bash
 cat /proc/interrupts
@@ -615,9 +615,9 @@ cat /proc/softirqs
 watch -n 1 cat /proc/interrupts
 ~~~
 
-/proc/interrupts cho thấy số interrupt theo CPU và tên handler; /proc/softirqs cho thấy số lần xử lý từng loại softirq theo CPU. Số đếm tăng nhanh bất thường có thể gợi ý IRQ storm, phân phối affinity không đều hoặc workload dồn vào một CPU. Cần đối chiếu với tải và loại thiết bị trước khi kết luận.
+`/proc/interrupts` shows interrupt counts per CPU and handler name; `/proc/softirqs` shows invocation counts per softirq type per CPU. Rapidly climbing counts can hint at an IRQ storm, uneven affinity, or load concentrated on one CPU. Cross-reference with actual traffic and device type before concluding.
 
-### Xem thread và CPU
+### Inspecting Threads and CPUs
 
 ~~~bash
 ps -eLo pid,tid,cls,rtprio,pri,psr,stat,comm
@@ -625,60 +625,60 @@ top -H
 mpstat -P ALL 1
 ~~~
 
-Các lệnh giúp quan sát thread, scheduling class, CPU đang chạy và mức tải từng CPU. Một thread ưu tiên cao bị block trên lock có thể không tiêu thụ CPU nhưng vẫn gây latency cho công việc phụ thuộc.
+These commands display threads, scheduling classes, active CPUs, and per-CPU load. A high-priority thread blocked on a lock may show zero CPU usage yet still introduce latency for dependent work.
 
-### Tracer và công cụ chuyên biệt
+### Tracers and Specialized Tools
 
-- **ftrace/tracefs:** ghi nhận scheduler events, IRQ entry/exit, softirq và function tracing khi kernel hỗ trợ.
-- **irqsoff/preemptoff tracer:** tìm vùng tắt interrupt hoặc vùng không preemptible kéo dài; tên tracer khả dụng phụ thuộc kernel config.
-- **lockstat:** phân tích contention và thời gian chờ lock nếu kernel được build hỗ trợ.
-- **lockdep:** phát hiện một số quan hệ khóa nguy hiểm và khả năng deadlock.
-- **KCSAN:** phát hiện một số data race bằng instrumentation lấy mẫu; không bảo đảm phát hiện mọi race.
-- **perf:** đo CPU cycles, cache misses, scheduling và một số sự kiện phần cứng.
-- **ftrace function_graph:** giúp xem call duration và đường gọi trong phạm vi được cấu hình.
+- **ftrace/tracefs:** records scheduler events, IRQ entry/exit, softirqs, and function tracing when enabled in the kernel.
+- **irqsoff/preemptoff tracers:** detect prolonged interrupt-disabled or non-preemptible regions; availability depends on kernel config.
+- **lockstat:** analyzes lock contention and wait times if compiled into the kernel.
+- **lockdep:** detects dangerous lock ordering relationships and potential deadlocks.
+- **KCSAN:** detects certain data races using sampling instrumentation; does not guarantee catching every race.
+- **perf:** measures CPU cycles, cache misses, scheduling events, and hardware counters.
+- **ftrace function_graph:** inspects call durations and call trees within a configured scope.
 
-Các công cụ instrumentation có overhead. Bật tracing quá rộng trên hệ thống tải cao có thể làm thay đổi timing và tạo dữ liệu rất lớn. Nên bắt đầu từ phạm vi hẹp, lưu timestamp và tái hiện trên môi trường kiểm thử khi có thể.
+Instrumentation tools carry overhead. Enabling broad tracing on heavily loaded systems can alter timing and generate massive trace volumes. Start narrow, capture timestamps, and reproduce in test environments whenever possible.
 
-### Quy trình điều tra race hoặc latency
+### Process for Investigating a Race or Latency Issue
 
-1. Xác định dữ liệu chia sẻ và mọi ngữ cảnh có thể đọc/ghi: process, hard IRQ, softirq, threaded IRQ, workqueue và CPU khác.
-2. Ghi lại invariant cần giữ, không chỉ tên biến. Ví dụ: head/tail của ring buffer phải nhất quán.
-3. Vẽ đường gọi và thứ tự lấy lock, bao gồm callback và error path.
-4. Kiểm tra vùng nào có thể sleep, vùng nào disable IRQ/preemption và lock nào được dùng.
-5. Dùng lockdep/KCSAN/tracing phù hợp để thu thập bằng chứng.
-6. Tái hiện dưới tải và nhiều CPU; thay đổi một yếu tố mỗi lần.
-7. Sau khi sửa, kiểm tra cả correctness lẫn latency/throughput để chắc rằng giải pháp không tạo bottleneck mới.
+1. Identify the shared data and every context that can read/write it: process, hard IRQ, softirq, threaded IRQ, workqueue, and other CPUs.
+2. Document the invariants to uphold, not just variable names—for example, ring buffer head/tail consistency.
+3. Map call paths and lock acquisition orders, including callbacks and error paths.
+4. Check which regions can sleep, which disable IRQs/preemption, and which locks are held.
+5. Use lockdep/KCSAN/tracing appropriately to gather evidence.
+6. Reproduce under load across multiple CPUs; vary one factor at a time.
+7. After fixing, verify both correctness and latency/throughput to ensure no new bottleneck was introduced.
 
-### Bảng triệu chứng và hướng kiểm tra
+### Symptom and Investigation Guide
 
-| Triệu chứng | Nguyên nhân có thể | Bằng chứng cần tìm |
+| Symptom | Possible cause | Evidence to look for |
 |---|---|---|
-| Bộ đếm thỉnh thoảng bị thiếu | Lost update hoặc race | KCSAN, đường truy cập không cùng lock/atomic |
-| Hệ thống treo khi có tải | Deadlock hoặc lock ordering | Lockdep, stack trace, task blocked trên lock |
-| CPU tăng cao trong lúc xử lý IRQ | IRQ storm hoặc handler quá dài | /proc/interrupts, ftrace IRQ entry/exit |
-| Một CPU quá tải, CPU khác nhàn | IRQ affinity hoặc queue locality lệch | IRQ count theo CPU, mpstat, queue mapping |
-| Độ trễ tăng đột biến | Lock contention, IRQ-off section hoặc backlog | lockstat, irqsoff/preemptoff, softirq counters |
-| Lỗi chỉ xuất hiện trên đa nhân | Race hoặc memory ordering | KCSAN, stress test SMP, kiểm tra acquire/release |
-| “sleeping while atomic” | Sleepable API được gọi khi giữ spinlock/disable preemption hoặc trong IRQ | Stack trace, lock context, đường gọi sleepable API |
-| Lỗi khi rút thiết bị/unload driver | Lifetime race giữa IRQ/workqueue và dữ liệu device | Đồng bộ disable/free IRQ, cancel/flush work, refcount |
+| Counter occasionally misses increments | Lost update or race | KCSAN, access paths lacking matching lock/atomic |
+| System hangs under load | Deadlock or lock ordering | Lockdep, stack traces, tasks blocked on locks |
+| High CPU usage during IRQ handling | IRQ storm or overly long handler | `/proc/interrupts`, ftrace IRQ entry/exit |
+| One CPU saturated while others sit idle | Skewed IRQ affinity or queue locality | Per-CPU IRQ counts, mpstat, queue mappings |
+| Sudden latency spikes | Lock contention, long IRQ-off section, or backlog | lockstat, irqsoff/preemptoff, softirq counters |
+| Bug only reproduces on multi-core | Race condition or memory ordering | KCSAN, SMP stress testing, acquire/release audit |
+| "sleeping while atomic" | Sleepable API called with spinlock held, preemption disabled, or in IRQ | Stack trace, lock context, sleepable call path |
+| Crash on device removal / driver unload | Lifetime race between IRQ/workqueue and device data | Proper IRQ disable/free sync, cancel/flush work, refcounts |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-1. Giải thích vì sao hệ thống một CPU vẫn có race condition dù không có hai lệnh chạy song song vật lý.
-2. Phân biệt process context, hard IRQ, softirq và threaded IRQ theo khả năng sleep.
-3. Mô tả một tình huống process context giữ spinlock rồi bị interrupt handler trên cùng CPU cố lấy lock đó. Vì sao cần irqsave?
-4. Khi nào mutex phù hợp hơn spinlock? Nêu một ví dụ công việc cần sleep.
-5. Giải thích vì sao atomic increment bảo vệ bộ đếm đơn giản nhưng không đủ để cập nhật hai trường có invariant chung.
-6. So sánh seqcount và RCU về cách reader quan sát dữ liệu và cách writer thu hồi phiên bản cũ.
-7. Vì sao disable local IRQ trên CPU 0 không ngăn CPU 1 truy cập biến toàn cục?
-8. Đề xuất cách chuyển thao tác đọc thiết bị có thể sleep ra khỏi hard IRQ handler.
-9. Một hệ thống có p99 latency tăng khi tải mạng cao. Hãy chọn ba nguồn dữ liệu Linux để phân biệt IRQ storm, softirq backlog và lock contention.
-10. Giải thích vì sao lock-free không mặc nhiên nhanh hơn hoặc đơn giản hơn spinlock.
+1. Explain why a single-CPU system can still suffer race conditions even without two instructions running physically in parallel.
+2. Distinguish process context, hard IRQ, softirq, and threaded IRQ by whether they can sleep.
+3. Describe a scenario where process context holds a spinlock and an interrupt handler on the same CPU tries to acquire it. Why is `irqsave` needed?
+4. When is a mutex more appropriate than a spinlock? Give an example of sleepable work.
+5. Explain why atomic increment protects a simple counter yet is insufficient for updating two fields sharing an invariant.
+6. Compare seqcount and RCU in how readers observe data and how writers reclaim old versions.
+7. Why does disabling local IRQs on CPU 0 not stop CPU 1 from accessing a global variable?
+8. Propose how to move a sleepable device-read operation out of a hard IRQ handler.
+9. A system shows rising p99 latency under high network load. Pick three Linux data sources to distinguish an IRQ storm, a softirq backlog, and lock contention.
+10. Explain why lock-free code is not automatically faster or simpler than a spinlock.
 
-## Kết luận
+## Conclusion
 
-Kernel luôn phải xử lý nhiều nguồn thực thi: task, interrupt, softirq, worker và CPU khác. Tính đồng thời có thể xuất hiện ngay cả trên một CPU do các hoạt động xen kẽ; trên SMP, nhiều CPU còn có thể truy cập cùng dữ liệu tại một thời điểm. Vì vậy, mọi cấu trúc dữ liệu chia sẻ cần có invariant và quy tắc đồng bộ rõ ràng.
+The kernel must continually handle multiple execution sources: tasks, interrupts, softirqs, workers, and other CPUs. Concurrency can occur even on a single CPU due to interleaved execution; on SMP systems, multiple CPUs can access the exact same data simultaneously. Every shared data structure therefore requires explicit invariants and synchronization rules.
 
-Interrupt handler phải làm nhanh và không sleep; công việc nặng được chuyển sang softirq, threaded IRQ hoặc workqueue phù hợp. Preemption disable, local IRQ disable và spinlock giải quyết những vấn đề khác nhau. Mutex, atomic, wait queue, completion, seqcount, RCU và per-CPU data cũng có hợp đồng riêng về ngữ cảnh, memory ordering và lifetime.
+Interrupt handlers must be fast and never sleep; heavier work is offloaded to softirqs, threaded IRQs, or workqueues as appropriate. Disabling preemption, disabling local IRQs, and spinlocks solve different problems. Mutexes, atomics, wait queues, completions, seqcounts, RCU, and per-CPU data each have distinct contracts regarding context, memory ordering, and lifetimes.
 
-Khi điều tra lỗi, hãy bắt đầu từ câu hỏi: **những ngữ cảnh nào có thể cùng truy cập dữ liệu này, và điều gì bảo đảm invariant không bị phá vỡ?** Từ đó lần theo lock, interrupt, preemption và thứ tự bộ nhớ. Cách tiếp cận này giúp phân biệt race condition, lost wakeup, deadlock và latency bottleneck, đồng thời tạo ra giải pháp có thể kiểm chứng trên cấu hình kernel thực tế.
+When investigating a bug, start by asking: **which contexts can access this data concurrently, and what guarantees the invariant stays intact?** From there, trace locks, interrupts, preemption, and memory ordering. This approach distinguishes race conditions, lost wakeups, deadlocks, and latency bottlenecks, leading to solutions verifiable on real kernel configurations.

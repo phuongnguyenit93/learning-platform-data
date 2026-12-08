@@ -1,28 +1,28 @@
-# Loại trừ phụ thuộc bắc cầu: lý do và rủi ro
+# Excluding Transitive Dependencies: Reasons and Risks
 
-Trong Gradle, một dependency có thể kéo theo nhiều dependency khác. Những thư viện được thêm vào theo cách đó gọi là **phụ thuộc bắc cầu** (transitive dependencies). Chúng giúp ứng dụng sử dụng thư viện mà không phải tự khai báo mọi thành phần nền tảng, nhưng đôi khi một dependency bắc cầu không phù hợp với ứng dụng: nó trùng chức năng với thư viện khác, gây xung đột, không cần thiết, hoặc cần được thay bằng một phiên bản đã được kiểm soát.
+In Gradle, one dependency can pull in many other dependencies. Libraries added in this way are called **transitive dependencies**. They let an application use a library without having to declare every underlying component itself, yet sometimes a transitive dependency does not fit the application: it duplicates functionality from another library, causes a conflict, is unnecessary, or needs to be replaced by a controlled version.
 
-Gradle cho phép loại trừ dependency bắc cầu bằng quy tắc **exclude**. Tuy nhiên, loại trừ một module khỏi một nhánh dependency không nhất thiết loại bỏ module đó khỏi toàn bộ graph. Nếu một nhánh khác vẫn cần module ấy, nó có thể tiếp tục xuất hiện. Loại trừ quá rộng còn có thể làm thiếu lớp ở thời điểm biên dịch hoặc chạy chương trình.
+Gradle allows excluding transitive dependencies using **exclude** rules. However, excluding a module from one dependency branch does not necessarily remove that module from the entire graph. If another branch still needs that module, it can continue to appear. Overly broad exclusions can also cause missing classes at compile time or runtime.
 
-## 1. Phụ thuộc bắc cầu hình thành như thế nào?
+## 1. How Do Transitive Dependencies Form?
 
-Giả sử ứng dụng khai báo thư viện A. Thư viện A lại cần thư viện B để hoạt động. Khi Gradle phân giải dependency, B được đưa vào graph dù build script của ứng dụng không khai báo trực tiếp B.
+Suppose an application declares library A. Library A in turn needs library B to function. When Gradle resolves dependencies, B is added to the graph even though the application's build script does not declare B directly.
 
 ~~~text
-Ứng dụng
-└── thư viện A
-    └── thư viện B
+Application
+└── library A
+    └── library B
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **Ứng dụng** khai báo A như dependency trực tiếp.
-- **Thư viện A** khai báo B trong metadata của nó.
-- **Thư viện B** là dependency bắc cầu của ứng dụng.
+- **Application** declares A as a direct dependency.
+- **Library A** declares B in its metadata.
+- **Library B** is a transitive dependency of the application.
 
-Một thư viện có thể có nhiều dependency bắc cầu, và mỗi dependency đó lại có thể kéo theo các module khác. Vì vậy, một khai báo ngắn trong build script có thể tạo ra một graph khá lớn.
+A library can have many transitive dependencies, and each of those dependencies can pull in other modules. Thus, a short declaration in a build script can produce a sizable graph.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 dependencies {
@@ -30,43 +30,43 @@ dependencies {
 }
 ~~~
 
-Nếu metadata của **library-a** khai báo phụ thuộc vào **org.example:library-b:2.0.0**, Gradle sẽ xem xét và phân giải B khi xây dựng classpath của configuration phù hợp.
+If **library-a**'s metadata declares a dependency on **org.example:library-b:2.0.0**, Gradle evaluates and resolves B when building the classpath for the corresponding configuration.
 
-Dependency bắc cầu thường cần thiết. Không nên mặc định rằng mọi dependency không xuất hiện trực tiếp trong build script đều có thể loại bỏ. Trước khi thêm exclude, hãy xác định thư viện nào khai báo dependency đó và thành phần nào thực sự sử dụng nó.
+Transitive dependencies are normally necessary. Do not assume that any dependency absent from your build script directly can simply be removed. Before adding an exclude, determine which library declared that dependency and which components actually use it.
 
-## 2. Khi nào nên loại trừ dependency bắc cầu?
+## 2. When Should You Exclude a Transitive Dependency?
 
-Một số lý do có thể hợp lý:
+Several reasons can be valid:
 
-### Tránh một thành phần không mong muốn hoặc không cần thiết
+### Avoiding an Unwanted or Unnecessary Component
 
-Một thư viện có thể khai báo thêm adapter, integration hoặc provider mà ứng dụng không sử dụng. Nếu đã xác nhận thành phần đó không cần thiết trong các đường chạy của ứng dụng, có thể loại trừ để giảm dependency graph.
+A library may declare extra adapters, integrations, or providers that the application does not use. Once you have confirmed that component is not needed on the application's execution paths, you can exclude it to trim the dependency graph.
 
-### Tránh nạp nhiều implementation cho cùng một chức năng
+### Avoiding Loading Multiple Implementations for the Same Functionality
 
-Ví dụ, ứng dụng có thể dùng một logging backend nhưng một thư viện kéo thêm backend khác. Nhiều binding hoặc provider cùng lúc có thể gây cảnh báo, lựa chọn backend không như mong đợi hoặc hành vi khó đoán. Khi đã xác định backend chuẩn của ứng dụng, có thể loại bỏ adapter không phù hợp và khai báo đúng implementation cần dùng.
+For example, an application may use one logging backend while a library pulls in another backend. Multiple bindings or providers at the same time can cause warnings, unexpected backend selection, or unpredictable behavior. Once the application's standard backend is chosen, you can remove the incompatible adapter and declare the exact implementation needed.
 
-### Thay dependency bắc cầu bằng dependency được quản lý riêng
+### Replacing a Transitive Dependency with a Separately Managed Dependency
 
-Một thư viện cũ có thể kéo theo module mà ứng dụng muốn thay bằng phiên bản đã được phê duyệt. Trong trường hợp đó, nhóm có thể loại trừ dependency từ nhánh gây ra nó rồi khai báo dependency thay thế hoặc đặt constraint để Gradle chọn phiên bản phù hợp.
+An older library may pull in a module that the application wants to replace with an approved version. In that case, the team can exclude the dependency from the branch introducing it and then declare the replacement dependency or add a constraint so Gradle picks the right version.
 
-Cần nhớ rằng **exclude không tự thêm thư viện thay thế**. Nếu ứng dụng hoặc thư viện vẫn cần API đó, phải cung cấp một dependency tương thích theo cách khác.
+Remember that **exclude does not automatically add a replacement library**. If the application or library still needs that API, you must supply a compatible dependency by other means.
 
-### Giảm thành phần không cần thiết trong môi trường triển khai
+### Reducing Unnecessary Components in the Deployment Environment
 
-Một số dependency có thể chỉ phục vụ integration không dùng trong ứng dụng, hoặc chứa thành phần không cần trong môi trường triển khai cụ thể. Việc loại bỏ có thể giảm kích thước classpath hoặc số artifact cần phân phối, nhưng phải kiểm tra cả đường chạy, reflection, service provider và cấu hình runtime.
+Some dependencies may serve only integrations unused in the application, or contain components unnecessary in a specific deployment environment. Removing them can shrink classpath size or reduce the number of artifacts to distribute, though you must test execution paths, reflection, service providers, and runtime configuration.
 
-### Xử lý dependency không tương thích
+### Resolving an Incompatible Dependency
 
-Một dependency bắc cầu có thể gây xung đột với kiến trúc hoặc chính sách của ứng dụng. Exclude có thể là một phần của giải pháp khi nhóm đã xác định module đó không cần thiết hoặc đã có thành phần thay thế tương thích.
+A transitive dependency may conflict with the application's architecture or policy. Exclude can be part of the solution when the team has verified the module is unnecessary or a compatible replacement already exists.
 
-Nếu vấn đề thực chất là **phiên bản** của module không phù hợp, hãy cân nhắc constraint, platform hoặc dependency management để chọn phiên bản đúng. Exclude toàn bộ module có thể loại bỏ cả API cần thiết.
+If the problem is actually an unsuitable **version** of the module, consider constraints, platforms, or dependency management to select the right version. Excluding the entire module can strip away a needed API.
 
-## 3. Exclude theo một dependency cụ thể
+## 3. Excluding on a Specific Dependency
 
-Cách thường dùng là thêm quy tắc exclude ngay trong khai báo dependency đã kéo theo module không mong muốn.
+The common approach is adding an exclude rule directly inside the dependency declaration that pulls in the unwanted module.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 dependencies {
@@ -79,7 +79,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ~~~groovy
 dependencies {
@@ -89,16 +89,16 @@ dependencies {
 }
 ~~~
 
-Quy tắc này yêu cầu Gradle loại module **org.example:legacy-adapter** khỏi nhánh dependency do **library-a** đưa vào configuration đó.
+This rule instructs Gradle to exclude module **org.example:legacy-adapter** from the dependency branch introduced by **library-a** in that configuration.
 
-Hai thông tin dùng để nhận diện module:
+Two pieces of information identify the module:
 
-- **group** là group ID của module.
-- **module** là tên module hoặc artifact.
+- **group** is the module's group ID.
+- **module** is the module or artifact name.
 
-Không cần chỉ định version trong exclude. Quy tắc nhận diện theo group và module, vì vậy nó có thể loại các phiên bản của module đó trên nhánh bị áp dụng.
+You do not need to specify a version in an exclude. The rule matches by group and module, so it excludes any version of that module on the targeted branch.
 
-Có thể chỉ định một trong hai thuộc tính nếu cần, nhưng nên chỉ rõ cả group và module để phạm vi loại trừ chính xác hơn:
+You can specify just one of the two properties if needed, but it is best to specify both group and module so the exclusion scope is more precise:
 
 ~~~kotlin
 dependencies {
@@ -108,11 +108,11 @@ dependencies {
 }
 ~~~
 
-Sau khi thêm exclude, hãy kiểm tra graph thực tế để xác nhận module đã biến mất khỏi configuration mục tiêu và ứng dụng vẫn hoạt động.
+After adding an exclude, inspect the actual graph to confirm the module disappeared from the target configuration and the application still works.
 
-## 4. Loại trừ nhiều dependency bắc cầu
+## 4. Excluding Multiple Transitive Dependencies
 
-Một dependency có thể kéo theo nhiều module không mong muốn. Có thể thêm nhiều quy tắc exclude trong cùng một khai báo:
+One dependency can pull in multiple unwanted modules. You can add multiple exclude rules inside the same declaration:
 
 ~~~kotlin
 dependencies {
@@ -134,13 +134,13 @@ dependencies {
 }
 ~~~
 
-Chỉ thêm những quy tắc đã có lý do rõ ràng. Nếu loại trừ nhiều module cùng lúc, khi build hỏng sẽ khó xác định module nào là nguyên nhân. Có thể thay đổi từng quy tắc, quan sát graph và chạy kiểm thử sau mỗi thay đổi.
+Add only rules that have a clear reason. If you exclude multiple modules at once, when the build breaks it is harder to tell which module caused it. You can change one rule at a time, observe the graph, and run tests after each change.
 
-## 5. Loại trừ ở cấp configuration
+## 5. Excluding at the Configuration Level
 
-Gradle cũng cho phép đặt exclude rule trên một configuration. Khi đó, quy tắc có phạm vi rộng hơn và được áp dụng cho các dependency thuộc configuration đó.
+Gradle also allows placing an exclude rule on a configuration. In that case, the rule has broader scope and applies to dependencies belonging to that configuration.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 configurations.configureEach {
@@ -151,7 +151,7 @@ configurations.configureEach {
 }
 ~~~
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ~~~groovy
 configurations.configureEach {
@@ -159,27 +159,27 @@ configurations.configureEach {
 }
 ~~~
 
-Cách này hữu ích khi nhóm có chính sách chung và muốn loại module khỏi nhiều dependency trong configuration. Tuy nhiên, nó có thể ảnh hưởng đến các nhánh dependency khác mà người viết build script không nghĩ tới.
+This approach is useful when a team has a global policy and wants to eliminate a module across many dependencies in a configuration. However, it can affect other dependency branches that the build script author did not anticipate.
 
-Nếu chỉ một thư viện cụ thể kéo theo module không mong muốn, nên bắt đầu bằng exclude trên dependency đó. Dùng exclude cấp configuration khi thực sự muốn áp dụng quy tắc rộng cho configuration tương ứng và đã kiểm tra tác động.
+If only one specific library pulls in the unwanted module, start by excluding on that dependency. Use configuration-level excludes when you genuinely want to apply a broad rule to the corresponding configuration and have verified the impact.
 
-Cần xác định rõ configuration nào đang bị ảnh hưởng. Ví dụ, **compileClasspath**, **runtimeClasspath**, **testCompileClasspath** và **testRuntimeClasspath** phục vụ các mục đích khác nhau. Một thay đổi có thể làm dependency biến mất ở configuration này nhưng vẫn xuất hiện ở configuration khác.
+Be clear about which configuration is affected. For instance, **compileClasspath**, **runtimeClasspath**, **testCompileClasspath**, and **testRuntimeClasspath** serve different purposes. A change can make a dependency vanish from one configuration while still appearing in another.
 
-## 6. Vì sao exclude ở một nhánh nhưng module vẫn xuất hiện?
+## 6. Why Does a Module Still Appear After Excluding on One Branch?
 
-Đây là đặc điểm quan trọng của dependency graph. Exclude trên một dependency áp dụng cho nhánh mà dependency đó đưa vào. Nếu module vẫn được yêu cầu thông qua một đường khác, Gradle có thể giữ module trong graph.
+This is a key property of dependency graphs. An exclude on one dependency applies to the branch introduced by that dependency. If the module is still requested through another path, Gradle may keep the module in the graph.
 
-Giả sử graph ban đầu như sau:
+Suppose the initial graph looks like this:
 
 ~~~text
-Ứng dụng
-├── thư viện A
+Application
+├── library A
 │   └── logging-api
-└── thư viện B
+└── library B
     └── logging-api
 ~~~
 
-Ứng dụng thêm exclude trên A:
+The application adds an exclude on A:
 
 ~~~kotlin
 dependencies {
@@ -191,25 +191,25 @@ dependencies {
 }
 ~~~
 
-Nhánh từ A không còn đưa **logging-api** vào graph, nhưng nhánh từ B vẫn yêu cầu module này:
+The branch from A no longer brings **logging-api** into the graph, yet the branch from B still requests this module:
 
 ~~~text
-Ứng dụng
-├── thư viện A
+Application
+├── library A
 │   └── logging-api  [excluded on this path]
-└── thư viện B
+└── library B
     └── logging-api  [still requested]
 ~~~
 
-Vì vậy, **logging-api** vẫn có thể xuất hiện trong classpath.
+Consequently, **logging-api** can still appear on the classpath.
 
-Nếu thật sự muốn loại module khỏi configuration, cần xác định tất cả các đường đưa module vào graph và áp dụng quy tắc phù hợp trên các đường đó, hoặc dùng exclude ở cấp configuration nếu chính sách yêu cầu loại bỏ trên toàn configuration. Trước khi làm vậy, phải xác nhận không có thành phần nào cần module đó.
+If you genuinely want to remove the module from the configuration, identify all paths bringing the module into the graph and apply appropriate rules on those paths, or use a configuration-level exclude if policy requires removing it across the entire configuration. Before doing so, confirm no component still needs that module.
 
-Một dependency được khai báo trực tiếp ở nơi khác cũng không bị quy tắc exclude gắn với một dependency cụ thể tự động xóa bỏ. Ví dụ, nếu ứng dụng tự khai báo **logging-api** như dependency trực tiếp, exclude trong **library-a** không thay thế hoặc hủy khai báo trực tiếp đó.
+A dependency declared directly elsewhere is also not automatically removed by an exclude rule attached to a specific dependency. For instance, if the application declares **logging-api** itself as a direct dependency, an exclude inside **library-a** does not replace or cancel that direct declaration.
 
-## 7. Exclude khác gì với tắt toàn bộ dependency bắc cầu?
+## 7. How Does Exclude Differ from Disabling All Transitive Dependencies?
 
-Có một cách khác để hạn chế dependency bắc cầu: đặt **transitive = false** cho một dependency. Cách này khác với exclude một module cụ thể.
+There is another way to restrict transitive dependencies: setting **transitive = false** on a dependency. This differs from excluding a specific module.
 
 Kotlin DSL:
 
@@ -231,25 +231,25 @@ dependencies {
 }
 ~~~
 
-Khi đó Gradle không đưa các dependency bắc cầu của **library-a** vào graph thông qua dependency declaration này.
+Then Gradle does not bring **library-a**'s transitive dependencies into the graph through this dependency declaration.
 
-So sánh:
+Comparison:
 
-| Cách | Phạm vi tác động | Khi nên cân nhắc |
+| Method | Scope of Impact | When to Consider |
 |---|---|---|
-| **exclude(group, module)** | Loại module được chỉ định khỏi nhánh dependency áp dụng quy tắc | Chỉ một hoặc vài dependency bắc cầu không cần thiết |
-| **configuration exclude** | Loại module khỏi phạm vi configuration được cấu hình | Có chính sách chung cho configuration |
-| **transitive = false** | Không lấy toàn bộ dependency bắc cầu của dependency đó | Nhóm tự quản lý đầy đủ các dependency cần thiết |
+| **exclude(group, module)** | Removes the specified module from the dependency branch where the rule is applied | Only one or a few unnecessary transitive dependencies |
+| **configuration exclude** | Removes the module from the scope of the configured configuration | When there is a broad policy for the configuration |
+| **transitive = false** | Skips all transitive dependencies of that dependency | The team manually manages all required dependencies |
 
-Không nên dùng **transitive = false** chỉ để xử lý một thư viện gây xung đột nếu các dependency còn lại của thư viện vẫn cần thiết. Cách này có thể khiến nhiều lớp bị thiếu và tạo ra lỗi khó truy nguyên.
+Do not use **transitive = false** just to handle one conflicting library if the library's remaining dependencies are still needed. That approach can leave many classes missing and produce hard-to-trace errors.
 
-## 8. Exclude không phải là cách nâng cấp một dependency
+## 8. Exclude Is Not a Way to Upgrade a Dependency
 
-Giả sử **library-a** kéo theo **org.example:shared:1.2.0**, nhưng ứng dụng muốn dùng **shared:1.5.0**.
+Suppose **library-a** pulls in **org.example:shared:1.2.0**, yet the application wants to use **shared:1.5.0**.
 
-Một cách làm dễ gây hiểu nhầm là loại **shared** khỏi nhánh của A rồi cho rằng Gradle sẽ tự tìm một bản thay thế. Thực tế, exclude chỉ loại module khỏi nhánh đó; nó không tự tạo ra dependency mới.
+A misleading approach is excluding **shared** from A's branch and assuming Gradle will automatically find a replacement. In fact, exclude only removes the module from that branch; it does not create a new dependency by itself.
 
-Nếu ứng dụng vẫn cần module **shared**, có thể khai báo dependency trực tiếp với phiên bản mong muốn:
+If the application still needs the **shared** module, you can declare the dependency directly with the desired version:
 
 ~~~kotlin
 dependencies {
@@ -261,9 +261,9 @@ dependencies {
 }
 ~~~
 
-Tuy nhiên, cách này chỉ phù hợp khi phiên bản mới tương thích với **library-a**. Hãy kiểm tra API mà A sử dụng và chạy kiểm thử. Trong nhiều trường hợp, không cần exclude: chỉ cần khai báo version constraint hoặc dùng platform để Gradle chọn phiên bản tương thích.
+However, this works only when the new version is compatible with **library-a**. Inspect the API used by A and run tests. In many cases, no exclude is needed: simply declare a version constraint or use a platform so Gradle picks the compatible version.
 
-Ví dụ constraint:
+Constraint example:
 
 ~~~kotlin
 dependencies {
@@ -271,41 +271,41 @@ dependencies {
 
     constraints {
         implementation("org.example:shared:1.5.0") {
-            because("Ứng dụng cần phiên bản shared đã được kiểm thử")
+            because("Application needs the tested version of shared")
         }
     }
 }
 ~~~
 
-Constraint chỉ tác động khi module **shared** đã được yêu cầu trong graph. Nó không tự thêm module vào graph. Với yêu cầu nghiêm ngặt hơn, có thể dùng **strictly** trong rich version constraint, nhưng cần hiểu rằng xung đột không thỏa mãn có thể làm build thất bại.
+A constraint applies only when the **shared** module is already requested in the graph. It does not add the module to the graph itself. For stricter requirements, you can use **strictly** in a rich version constraint, while understanding that an unsatisfiable conflict can fail the build.
 
-## 9. Những rủi ro khi loại trừ dependency bắc cầu
+## 9. Risks When Excluding Transitive Dependencies
 
-### Thiếu lớp khi biên dịch
+### Missing Classes at Compile Time
 
-Nếu mã nguồn ứng dụng trực tiếp sử dụng một lớp được cung cấp bởi module đã loại trừ, compiler có thể báo lỗi như:
+If application source code directly uses a class provided by an excluded module, the compiler may report errors such as:
 
 ~~~text
 package org.example.api does not exist
 cannot find symbol
 ~~~
 
-Nguyên nhân là lớp không còn trên compile classpath. Cần xác định module nào cung cấp lớp và quyết định có nên khai báo dependency trực tiếp hay không.
+The cause is that the class is no longer on the compile classpath. Identify which module supplies the class and decide whether to declare the dependency directly.
 
-### Thiếu lớp khi chạy
+### Missing Classes at Runtime
 
-Một số dependency chỉ được dùng khi thực thi. Ứng dụng có thể biên dịch thành công nhưng thất bại khi chạy với lỗi:
+Some dependencies are used only during execution. The application may compile successfully yet fail at runtime with errors:
 
 ~~~text
 java.lang.NoClassDefFoundError
 java.lang.ClassNotFoundException
 ~~~
 
-Điều này thường xảy ra khi thư viện chỉ nạp lớp ở một nhánh chức năng ít được chạy trong kiểm thử thông thường, hoặc dùng reflection để nạp lớp theo tên.
+This often occurs when a library loads classes only on a feature branch rarely exercised by ordinary tests, or uses reflection to load classes by name.
 
-### Không tương thích ở thời điểm liên kết
+### Incompatibility at Link Time
 
-Ngay cả khi đã thay bằng một module khác, API hoặc ABI có thể không tương thích. Lỗi có thể xuất hiện dưới dạng:
+Even after substituting another module, the API or ABI may be incompatible. Errors can surface as:
 
 ~~~text
 java.lang.NoSuchMethodError
@@ -313,131 +313,131 @@ java.lang.AbstractMethodError
 java.lang.NoSuchFieldError
 ~~~
 
-Những lỗi này thường cho thấy bytecode được biên dịch dựa trên một API khác với API thực tế có trong runtime. Việc thay dependency phải dựa trên tương thích phiên bản, không chỉ dựa trên việc tên module giống nhau.
+These errors usually indicate bytecode was compiled against a different API than the one actually present at runtime. Substituting a dependency must be based on version compatibility, not merely on matching module names.
 
-### Mất service provider hoặc integration
+### Losing Service Providers or Integrations
 
-Một thư viện có thể được phát hiện thông qua Java Service Provider Interface (SPI), file metadata trong JAR hoặc cấu hình framework. Loại module cung cấp provider có thể khiến chức năng không hoạt động dù ứng dụng không trực tiếp import lớp của module đó.
+A library may be discovered via the Java Service Provider Interface (SPI), metadata files inside a JAR, or framework configuration. Excluding the module providing the provider can cause features to stop working even if the application does not directly import classes from that module.
 
-Ví dụ, một driver, logging backend, serializer, plugin hoặc provider có thể được framework phát hiện lúc chạy. Kiểm thử compile thành công không đủ để xác nhận những integration này vẫn hoạt động.
+For example, a driver, logging backend, serializer, plugin, or provider may be discovered by a framework at runtime. Successful compilation tests are not enough to confirm those integrations still work.
 
-### Quy tắc loại trừ bị bỏ qua bởi một đường dependency khác
+### Exclusion Rule Bypassed by Another Dependency Path
 
-Nếu chỉ exclude ở một dependency nhưng module vẫn được yêu cầu qua nhánh khác, module tiếp tục xuất hiện. Điều này khiến người phát triển tưởng đã loại bỏ được dependency nhưng classpath thực tế vẫn chứa nó.
+If you exclude on only one dependency while the module is still requested through another branch, the module continues to appear. This misleads developers into thinking the dependency was removed when the actual classpath still contains it.
 
-### Ảnh hưởng ngoài phạm vi dự định
+### Unintended Impact Outside the Intended Scope
 
-Exclude ở cấp configuration có thể ảnh hưởng đến nhiều thư viện khác nhau. Một module vốn không được dùng bởi A nhưng lại cần cho B hoặc test runtime có thể bị loại bỏ ngoài ý muốn.
+Configuration-level excludes can affect many different libraries. A module unused by A yet needed by B or test runtime can be removed unintentionally.
 
-### Khó bảo trì khi metadata thư viện thay đổi
+### Hard to Maintain When Library Metadata Changes
 
-Một thư viện được nâng cấp có thể thay đổi dependency graph. Exclude từng phù hợp có thể trở nên không cần thiết, hoặc ngược lại một dependency mới có thể xuất hiện. Các quy tắc loại trừ cần được xem xét lại khi nâng cấp thư viện cha.
+Upgrading a library can alter the dependency graph. A previously appropriate exclude may become unnecessary, or conversely a new dependency may appear. Exclusion rules should be reviewed when upgrading parent libraries.
 
-## 10. Cách điều tra dependency trước khi thêm exclude
+## 10. How to Investigate Dependencies Before Adding an Exclude
 
-Đừng bắt đầu bằng cách thêm nhiều quy tắc loại trừ rồi thử build. Trước tiên hãy xác định module, đường dependency và configuration bị ảnh hưởng.
+Do not start by adding multiple exclusion rules and trying to build. First identify the module, dependency paths, and affected configurations.
 
-### Xem cây dependency
+### Viewing the Dependency Tree
 
-Dùng task **dependencies** để xem toàn bộ graph của configuration:
+Use the **dependencies** task to view the full graph of a configuration:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Có thể kiểm tra classpath biên dịch:
+You can check the compile classpath:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration compileClasspath
 ~~~
 
-Hoặc classpath chạy kiểm thử:
+Or the test runtime classpath:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration testRuntimeClasspath
 ~~~
 
-Nếu dự án chỉ có một project, có thể bỏ prefix **:app**.
+If the project has only one project, you can omit the **:app** prefix.
 
-Trong cây dependency, tìm group và module cần loại trừ. Xác định những thư viện nào đưa module đó vào graph, và xem có nhiều đường dependency hay không.
+In the dependency tree, locate the group and module to exclude. Determine which libraries bring that module into the graph, and check whether multiple dependency paths exist.
 
-### Dùng dependencyInsight để truy nguồn
+### Using dependencyInsight to Trace the Source
 
-Lệnh **dependencyInsight** tập trung vào một module:
+The **dependencyInsight** command focuses on a single module:
 
 ~~~bash
 ./gradlew :app:dependencyInsight --dependency logging-api --configuration runtimeClasspath
 ~~~
 
-Kết quả giúp trả lời:
+The output helps answer:
 
-- Module được yêu cầu bởi dependency nào?
-- Có bao nhiêu đường dẫn dẫn đến module?
-- Phiên bản nào được chọn?
-- Có constraint hoặc conflict resolution nào tác động không?
-- Module có còn xuất hiện trong configuration sau khi áp dụng exclude không?
+- Which dependencies request the module?
+- How many paths lead to the module?
+- Which version was selected?
+- Do any constraints or conflict resolutions affect it?
+- Does the module still appear in the configuration after applying the exclude?
 
-Nếu module vẫn xuất hiện, hãy đọc các đường dẫn trong kết quả để xác định dependency nào còn đưa nó vào graph.
+If the module still appears, read the paths in the output to determine which dependency still brings it into the graph.
 
-### Kiểm tra đúng configuration
+### Checking the Right Configuration
 
-Một module có thể bị loại khỏi **runtimeClasspath** nhưng vẫn xuất hiện trong **testRuntimeClasspath**, hoặc ngược lại. Hãy kiểm tra configuration đúng với lỗi đang gặp.
+A module may be excluded from **runtimeClasspath** yet still appear in **testRuntimeClasspath**, or vice versa. Inspect the configuration corresponding to the error you are seeing.
 
-Ví dụ:
+For example:
 
-- Lỗi import hoặc compile thường liên quan đến **compileClasspath**.
-- Lỗi thiếu lớp khi ứng dụng chạy thường liên quan đến **runtimeClasspath**.
-- Lỗi chỉ xảy ra khi chạy test có thể liên quan đến **testRuntimeClasspath**.
+- Import or compile errors usually relate to **compileClasspath**.
+- Missing-class errors when the application runs usually relate to **runtimeClasspath**.
+- Errors occurring only when running tests may relate to **testRuntimeClasspath**.
 
-Không kết luận rằng dependency đã được loại bỏ hoàn toàn chỉ từ kết quả của một configuration.
+Do not conclude a dependency was completely removed based only on the output of a single configuration.
 
-## 11. Quy trình an toàn khi thêm exclude
+## 11. Safe Workflow When Adding an Exclude
 
-Một thay đổi exclude nên có lý do, bằng chứng và kiểm thử tương ứng.
+An exclude change should have a reason, evidence, and corresponding tests.
 
-**Bước 1: Xác định module cần loại bỏ**
+**Step 1: Identify the module to exclude**
 
-Ghi lại group, module và lý do. Tránh chỉ dựa vào tên JAR hoặc một thông báo cảnh báo mà chưa tìm nguồn dependency.
+Record the group, module, and reason. Avoid relying solely on a JAR filename or a warning message without finding the dependency source.
 
-**Bước 2: Tìm các đường dependency**
+**Step 2: Find the dependency paths**
 
-Chạy **dependencies** và **dependencyInsight** trên configuration bị ảnh hưởng. Xác định dependency nào đưa module vào graph và có bao nhiêu đường dẫn.
+Run **dependencies** and **dependencyInsight** on the affected configuration. Identify which dependencies bring the module into the graph and how many paths exist.
 
-**Bước 3: Xác định module có thực sự không cần thiết không**
+**Step 3: Determine whether the module is genuinely unnecessary**
 
-Kiểm tra thư viện cha có sử dụng API của module hay không. Xem xét reflection, SPI, provider, plugin, driver và cấu hình runtime. Nếu module cần thiết, hãy chọn phiên bản tương thích hoặc thay thư viện cha thay vì xóa mù quáng.
+Check whether parent libraries use the module's API. Consider reflection, SPI, providers, plugins, drivers, and runtime configuration. If the module is needed, pick a compatible version or replace the parent library rather than deleting blindly.
 
-**Bước 4: Chọn phạm vi exclude nhỏ nhất**
+**Step 4: Choose the narrowest exclude scope**
 
-Ưu tiên exclude trên dependency cụ thể. Chỉ dùng exclude cấp configuration khi cần loại module khỏi toàn bộ configuration và đã xác nhận phạm vi tác động.
+Prefer excluding on a specific dependency. Use a configuration-level exclude only when you need to remove the module across the entire configuration and have verified the impact scope.
 
-**Bước 5: Kiểm tra graph sau thay đổi**
+**Step 5: Verify the graph after changes**
 
-Chạy lại:
+Re-run:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Và:
+And:
 
 ~~~bash
 ./gradlew :app:dependencyInsight --dependency logging-api --configuration runtimeClasspath
 ~~~
 
-Xác nhận module có còn xuất hiện qua nhánh khác hay không.
+Confirm whether the module still appears through any other branch.
 
-**Bước 6: Chạy kiểm thử liên quan**
+**Step 6: Run relevant tests**
 
-Chạy biên dịch, unit test, integration test và các bài kiểm thử khởi động hoặc gọi chức năng phụ thuộc vào thư viện đã loại trừ. Nếu ứng dụng có service provider hoặc plugin runtime, hãy kiểm tra các đường chạy đó.
+Run compilation, unit tests, integration tests, and tests that start the application or invoke features tied to the excluded library. If the application has service providers or runtime plugins, verify those execution paths.
 
-**Bước 7: Ghi lại lý do**
+**Step 7: Document the reason**
 
-Có thể đặt lời giải thích ngay trong build script hoặc trong ghi chú thay đổi để người bảo trì hiểu vì sao exclude tồn tại. Nếu lý do đã hết hiệu lực sau khi nâng cấp thư viện cha, hãy xem xét xóa quy tắc cũ.
+You can place an explanation directly in the build script or in change notes so maintainers understand why the exclude exists. If the reason becomes obsolete after upgrading the parent library, consider removing the old rule.
 
-## 12. Ví dụ hoàn chỉnh
+## 12. Complete Example
 
-Giả sử ứng dụng dùng **report-client**, thư viện này kéo theo một adapter cũ mà ứng dụng không sử dụng. Sau khi kiểm tra metadata và xác nhận adapter không cần cho các chức năng đang dùng, nhóm quyết định loại trừ module đó.
+Suppose an application uses **report-client**, which pulls in a legacy adapter that the application does not use. After checking metadata and confirming the adapter is not needed for the features in use, the team decides to exclude that module.
 
 Kotlin DSL:
 
@@ -452,7 +452,7 @@ dependencies {
 }
 ~~~
 
-Trước thay đổi, cây dependency giả định:
+Before the change, hypothetical dependency tree:
 
 ~~~text
 runtimeClasspath
@@ -461,7 +461,7 @@ runtimeClasspath
     └── com.example.integration:legacy-adapter:1.0.0
 ~~~
 
-Sau thay đổi, nhánh đó không còn adapter:
+After the change, that branch no longer contains the adapter:
 
 ~~~text
 runtimeClasspath
@@ -469,7 +469,7 @@ runtimeClasspath
     └── com.example:report-core:2.1.0
 ~~~
 
-Tuy nhiên, nếu một thư viện khác cũng phụ thuộc vào **legacy-adapter**, module có thể vẫn xuất hiện:
+However, if another library also depends on **legacy-adapter**, the module may still appear:
 
 ~~~text
 runtimeClasspath
@@ -479,33 +479,33 @@ runtimeClasspath
     └── legacy-adapter  [still requested]
 ~~~
 
-Khi đó cần xác định **other-client** có thực sự cần adapter không. Nếu cần, không nên loại module khỏi toàn configuration chỉ để đạt được một cây dependency ngắn hơn. Có thể nâng cấp hoặc cấu hình lại thư viện đó, chọn phiên bản khác, hoặc chấp nhận module là dependency dùng chung.
+In that case, determine whether **other-client** actually needs the adapter. If it does, do not exclude the module from the entire configuration just to achieve a shorter dependency tree. You can upgrade or reconfigure that library, pick a different version, or accept the module as a shared dependency.
 
-Các sơ đồ trên là ví dụ minh họa. Cây dependency thực tế phải được lấy từ lệnh Gradle trên dự án đang làm việc.
+The diagrams above are illustrative examples. The actual dependency tree must be obtained from Gradle commands on the working project.
 
-## 13. Những hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Exclude một lần sẽ xóa module khỏi toàn bộ dự án | Exclude trên dependency cụ thể có phạm vi theo nhánh; đường khác vẫn có thể đưa module vào graph |
-| Module không được import trực tiếp thì có thể xóa | Framework, reflection, SPI hoặc thư viện cha có thể cần module lúc chạy |
-| Exclude là cách thay version cũ bằng version mới | Exclude chỉ loại module trên nhánh; muốn thay phiên bản cần dependency, constraint hoặc platform phù hợp |
-| Build biên dịch thành công chứng minh exclude an toàn | Lỗi có thể chỉ xuất hiện trong runtime hoặc một chức năng ít được kiểm thử |
-| Configuration exclude luôn an toàn hơn | Quy tắc rộng có thể ảnh hưởng các dependency khác trong configuration |
-| Tắt transitive dependency giống exclude một module | **transitive = false** loại toàn bộ dependency bắc cầu của dependency đó |
-| Cây dependency ngắn hơn đồng nghĩa ứng dụng tốt hơn | Graph nhỏ hơn không có ý nghĩa nếu thiếu chức năng hoặc làm runtime lỗi |
+| Excluding once deletes the module from the whole project | Excluding on a specific dependency is scoped to that branch; other paths can still bring the module into the graph |
+| A module not imported directly can safely be deleted | Frameworks, reflection, SPI, or parent libraries may need the module at runtime |
+| Exclude is a way to replace an old version with a new version | Exclude only removes the module on that branch; to change versions use an appropriate dependency, constraint, or platform |
+| A successful compile proves the exclude is safe | Failures may appear only at runtime or in an under-tested feature |
+| Configuration exclude is always safer | Broad rules can affect other dependencies in the configuration |
+| Disabling transitive dependencies is the same as excluding one module | **transitive = false** removes all transitive dependencies of that dependency |
+| A shorter dependency tree means a better application | A smaller graph means nothing if features break or runtime fails |
 
-## 14. Những nguyên tắc cần nhớ
+## 14. Key Principles to Remember
 
-- Dependency bắc cầu được đưa vào graph thông qua metadata của thư viện mà ứng dụng sử dụng.
-- Dùng **exclude(group, module)** khi đã xác định một module cụ thể không cần thiết trên một nhánh dependency.
-- Exclude trên một dependency không bảo đảm module biến mất khỏi mọi nhánh khác.
-- Exclude cấp configuration có phạm vi rộng và cần được dùng có chủ đích.
-- **transitive = false** tắt toàn bộ dependency bắc cầu của một dependency; chỉ dùng khi nhóm tự quản lý đầy đủ các thư viện cần thiết.
-- Exclude không tự cung cấp dependency thay thế và không phải công cụ nâng cấp phiên bản.
-- Thiếu dependency có thể gây lỗi biên dịch, lỗi nạp lớp, lỗi liên kết hoặc mất provider ở runtime.
-- Dùng **dependencies** và **dependencyInsight** để truy nguồn module trước và sau thay đổi.
-- Kiểm tra compile, runtime và test configurations phù hợp; chạy cả integration test khi dependency liên quan đến framework hoặc provider.
-- Ghi lại lý do và xem xét lại exclude khi nâng cấp thư viện cha.
+- Transitive dependencies are brought into the graph through the metadata of libraries the application uses.
+- Use **exclude(group, module)** when you have verified a specific module is unnecessary on a dependency branch.
+- An exclude on one dependency does not guarantee the module disappears from all other branches.
+- Configuration-level excludes have broad scope and must be used intentionally.
+- **transitive = false** disables all transitive dependencies of a dependency; use it only when the team manually manages all needed libraries.
+- Exclude does not automatically supply a replacement dependency and is not a version upgrade tool.
+- Missing dependencies can cause compile errors, class-loading errors, linkage errors, or lost providers at runtime.
+- Use **dependencies** and **dependencyInsight** to trace a module before and after changes.
+- Inspect the appropriate compile, runtime, and test configurations; run integration tests as well when dependencies involve frameworks or providers.
+- Document the reason and revisit excludes when upgrading parent libraries.
 
-Loại trừ dependency bắc cầu là một công cụ quản lý graph hữu ích khi được dùng có căn cứ. Xác định đúng module, hiểu đường dependency và kiểm tra hành vi runtime giúp tránh tình trạng build vẫn thành công nhưng ứng dụng thiếu chức năng khi triển khai.
+Excluding transitive dependencies is a useful graph-management tool when used with evidence. Identifying the right module, understanding dependency paths, and verifying runtime behavior help prevent situations where the build succeeds yet the application lacks functionality upon deployment.

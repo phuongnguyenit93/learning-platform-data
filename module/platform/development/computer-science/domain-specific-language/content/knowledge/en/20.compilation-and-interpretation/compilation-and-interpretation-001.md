@@ -1,10 +1,10 @@
-# Thông dịch DSL
+# DSL Interpretation
 
-## 1. Thông dịch DSL là gì?
+## 1. What Is DSL Interpretation?
 
-Thông dịch DSL (Domain-Specific Language) là quá trình đọc một chương trình viết bằng ngôn ngữ chuyên biệt, phân tích cấu trúc của nó và thực hiện các thao tác tương ứng trong môi trường chạy. Thành phần thực hiện công việc này thường được gọi là **interpreter** (bộ thông dịch).
+DSL (Domain-Specific Language) interpretation is the process of reading a program written in a specialized language, analyzing its structure, and executing the corresponding operations in a runtime environment. The component that performs this work is typically called an **interpreter**.
 
-Ví dụ, một DSL dùng để mô tả quy tắc xét duyệt đơn hàng có thể viết:
+For example, a DSL used to describe order review rules might be written as:
 
 ~~~text
 rule large-order {
@@ -13,39 +13,39 @@ rule large-order {
 }
 ~~~
 
-Interpreter tiếp nhận văn bản trên, nhận diện rule, điều kiện và hành động, rồi đánh giá điều kiện bằng dữ liệu của đơn hàng. Nếu điều kiện đúng, nó gọi hành động yêu cầu xét duyệt thủ công.
+The interpreter receives the text above, recognizes the rule, condition, and action, and then evaluates the condition using the order's data. If the condition is true, it invokes the action to request manual review.
 
-Thông dịch không đơn giản là đọc từng dòng văn bản rồi thực hiện ngay. Một interpreter hoàn chỉnh thường có các giai đoạn:
+Interpretation is not simply reading each line of text and executing it immediately. A complete interpreter typically has the following stages:
 
-1. Đọc nguồn DSL và nhận diện token.
-2. Phân tích token thành cây cú pháp hoặc biểu diễn trung gian.
-3. Kiểm tra tên, kiểu và ràng buộc tĩnh nếu ngôn ngữ hỗ trợ.
-4. Liên kết các hàm, module và capability mà chương trình được phép sử dụng.
-5. Đánh giá biểu thức và thực thi câu lệnh trong runtime.
-6. Thu thập kết quả, lỗi và thông tin phục vụ debug hoặc audit.
+1. Reading the DSL source and recognizing tokens.
+2. Parsing tokens into a syntax tree or intermediate representation.
+3. Checking names, types, and static constraints if the language supports them.
+4. Linking the functions, modules, and capabilities that the program is allowed to use.
+5. Evaluating expressions and executing statements at runtime.
+6. Collecting results, errors, and information for debugging or auditing.
 
-Interpreter là một phần quan trọng của kiến trúc DSL vì nó quyết định ý nghĩa thực tế của chương trình, cách truy cập dữ liệu, cách gọi hành động và giới hạn an toàn khi thực thi.
+The interpreter is a critical part of DSL architecture because it determines the actual meaning of the program, how data is accessed, how actions are invoked, and the safety boundaries during execution.
 
-## 2. Thông dịch và biên dịch khác nhau thế nào?
+## 2. How Do Interpretation and Compilation Differ?
 
-Biên dịch (compilation) chuyển chương trình nguồn sang một dạng đích trước khi chương trình được chạy. Dạng đích có thể là mã máy, mã bytecode, mã của ngôn ngữ chủ hoặc một biểu diễn trung gian. Thông dịch thường đánh giá biểu diễn của chương trình trong một runtime thay vì tạo một executable độc lập trước.
+Compilation transforms the source program into a target form before the program is run. The target form can be machine code, bytecode, host-language source code, or an intermediate representation. Interpretation typically evaluates a representation of the program within a runtime instead of producing a standalone executable beforehand.
 
-| Tiêu chí | Thông dịch | Biên dịch |
+| Criterion | Interpretation | Compilation |
 |---|---|---|
-| Thời điểm xử lý | Có thể phân tích và thực thi trong cùng quy trình chạy | Thường có bước chuyển đổi trước khi chạy |
-| Đầu ra | Kết quả thực thi, trạng thái runtime hoặc bytecode tạm | Mã máy, bytecode, mã nguồn đích hoặc artifact |
-| Tính linh hoạt | Có thể nhận chương trình mới và chạy ngay | Cần biên dịch lại khi nguồn hoặc phụ thuộc thay đổi |
-| Phát hiện lỗi | Có thể phát hiện khi parse, kiểm tra hoặc đi vào nhánh thực thi | Có thể phát hiện nhiều lỗi trước khi chạy |
-| Hiệu năng | Phụ thuộc interpreter, tối ưu hóa và chi phí runtime | Mã đích có thể được tối ưu mạnh trước hoặc trong lúc chạy |
-| Tính di động | Runtime cần có mặt trên môi trường đích | Artifact phụ thuộc vào loại mã đích và runtime tương ứng |
+| Processing time | Can parse and execute within the same run flow | Usually has a transformation step before running |
+| Output | Execution results, runtime state, or temporary bytecode | Machine code, bytecode, target source code, or artifact |
+| Flexibility | Can receive a new program and run it immediately | Requires recompilation when source or dependencies change |
+| Error detection | Can detect errors during parsing, checking, or when entering an execution branch | Can detect many errors before running |
+| Performance | Depends on the interpreter, optimizations, and runtime overhead | Target code can be heavily optimized beforehand or at runtime |
+| Portability | The runtime must be present on the target environment | The artifact depends on the target code type and corresponding runtime |
 
-Sự phân biệt này không tuyệt đối. Một interpreter có thể biên dịch DSL thành bytecode rồi thực thi bằng virtual machine. Một hệ thống biên dịch cũng có thể dùng interpreter để chạy một số biểu thức hoặc giai đoạn đánh giá.
+This distinction is not absolute. An interpreter can compile a DSL into bytecode and then execute it with a virtual machine. A compiled system can also use an interpreter to run certain expressions or evaluation phases.
 
-Vì vậy, cần phân biệt **mô hình thực thi** với **các bước triển khai**. Một hệ thống được gọi là thông dịch DSL nếu runtime chịu trách nhiệm diễn giải ý nghĩa chương trình và điều phối việc thực thi, ngay cả khi nó có bước chuyển AST sang bytecode nội bộ.
+Therefore, we need to distinguish between the **execution model** and the **implementation steps**. A system is called a DSL interpreter if the runtime is responsible for interpreting the program's meaning and orchestrating execution, even if it includes a step that translates the AST into internal bytecode.
 
-## 3. Pipeline của một interpreter
+## 3. Pipeline of an Interpreter
 
-Một pipeline thông dịch điển hình:
+A typical interpretation pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -59,17 +59,17 @@ flowchart TD
     H --> I["Results and diagnostics"]
 ~~~
 
-### 3.1. Đọc và phân tích nguồn
+### 3.1. Reading and Parsing the Source
 
-Lexer chuyển ký tự thành token. Parser sử dụng grammar để tạo AST (Abstract Syntax Tree). AST biểu diễn cấu trúc có ý nghĩa của chương trình, chẳng hạn khai báo rule, biểu thức so sánh, lời gọi hàm và hành động.
+The lexer turns characters into tokens. The parser uses a grammar to construct an AST (Abstract Syntax Tree). The AST represents the meaningful structure of the program, such as rule declarations, comparison expressions, function calls, and actions.
 
-Ví dụ:
+For example:
 
 ~~~text
 let payable = subtotal - discount;
 ~~~
 
-có thể được biểu diễn khái quát thành:
+can be represented conceptually as:
 
 ~~~text
 VariableDeclaration
@@ -81,31 +81,31 @@ VariableDeclaration
       right: Identifier(discount)
 ~~~
 
-Interpreter làm việc với cấu trúc này thay vì phải phân tích lại chuỗi ký tự mỗi lần thực thi.
+The interpreter works with this structure instead of having to re-parse the character string on every execution.
 
-### 3.2. Kiểm tra và liên kết
+### 3.2. Checking and Linking
 
-Trước khi chạy, hệ thống có thể kiểm tra tên đã khai báo, kiểu biểu thức, chữ ký hàm và quyền truy cập. Sau đó, linker hoặc registry liên kết tên hàm trong AST với implementation thực tế.
+Before running, the system can check declared names, expression types, function signatures, and access permissions. Then, a linker or registry binds function names in the AST to their actual implementations.
 
-Ví dụ, lời gọi requireManualReview có thể được liên kết với một function handle do ứng dụng chủ đăng ký. Nếu hàm không tồn tại hoặc không được phép dùng trong policy hiện tại, hệ thống nên báo lỗi trước khi thực thi rule.
+For example, the call `requireManualReview` can be bound to a function handle registered by the host application. If the function does not exist or is not permitted under the current policy, the system should report an error before executing the rule.
 
-### 3.3. Thực thi
+### 3.3. Execution
 
-Interpreter duyệt AST hoặc chạy bytecode trong một runtime context. Context cung cấp biến, dữ liệu đầu vào, hàm tích hợp, cấu hình, quyền và giới hạn tài nguyên. Kết quả có thể là một giá trị, một tập thay đổi hoặc một chuỗi hành động.
+The interpreter traverses the AST or runs bytecode inside a runtime context. The context provides variables, input data, built-in functions, configuration, permissions, and resource limits. The result can be a value, a set of changes, or a sequence of actions.
 
-## 4. Các kiến trúc thông dịch phổ biến
+## 4. Common Interpretation Architectures
 
-### 4.1. Tree-walk interpreter
+### 4.1. Tree-Walk Interpreter
 
-Tree-walk interpreter duyệt trực tiếp AST. Mỗi loại node có một quy tắc đánh giá riêng. Ví dụ:
+A tree-walk interpreter traverses the AST directly. Each node type has its own evaluation rule. For example:
 
-- Literal trả về giá trị tương ứng.
-- Identifier tra cứu giá trị trong môi trường hiện tại.
-- Binary expression đánh giá hai toán hạng rồi áp dụng toán tử.
-- Function call đánh giá đối số rồi gọi hàm tương ứng.
-- If statement đánh giá điều kiện và chạy nhánh phù hợp.
+- A literal returns its corresponding value.
+- An identifier looks up its value in the current environment.
+- A binary expression evaluates both operands and applies the operator.
+- A function call evaluates its arguments and invokes the corresponding function.
+- An `if` statement evaluates the condition and executes the appropriate branch.
 
-Một cách tổ chức thường gặp là dùng visitor:
+A common way to organize this is using a visitor:
 
 ~~~java
 interface ExpressionVisitor<T> {
@@ -120,35 +120,35 @@ interface Expression {
 }
 ~~~
 
-Interpreter triển khai visitor để đánh giá từng node. Kiểu trả về T có thể là Value hoặc một kiểu giá trị runtime cụ thể.
+The interpreter implements the visitor to evaluate each node. The return type `T` can be `Value` or a specific runtime value type.
 
-Ưu điểm:
+Advantages:
 
-- Kiến trúc đơn giản, dễ triển khai cho DSL nhỏ.
-- Dễ ánh xạ lỗi runtime về node nguồn.
-- Dễ thêm loại biểu thức và quy tắc đánh giá.
-- Không cần tạo mã đích hoặc máy ảo riêng.
+- Simple architecture, easy to implement for a small DSL.
+- Easy to map runtime errors back to source nodes.
+- Easy to add new expression types and evaluation rules.
+- No need to generate target code or build a dedicated virtual machine.
 
-Đánh đổi:
+Trade-offs:
 
-- Mỗi lần chạy thường phải duyệt AST.
-- Nhiều lớp node và lời gọi visitor có thể tạo overhead.
-- Tối ưu hóa trên luồng lệnh khó hơn so với bytecode.
-- Cần chú ý quản lý đệ quy khi biểu thức hoặc block lồng sâu.
+- Every execution typically has to traverse the AST.
+- Many node classes and visitor calls can create overhead.
+- Optimization over the instruction stream is harder compared to bytecode.
+- Recursion management needs attention when expressions or blocks are deeply nested.
 
-Tree-walk phù hợp với DSL cấu hình, rule engine, biểu thức nghiệp vụ hoặc ngôn ngữ có tập câu lệnh vừa phải.
+Tree-walk is well suited for configuration DSLs, rule engines, business expressions, or languages with a moderate set of statements.
 
-### 4.2. Bytecode interpreter và virtual machine
+### 4.2. Bytecode Interpreter and Virtual Machine
 
-Thay vì duyệt AST trực tiếp, hệ thống có thể chuyển AST thành bytecode. Bytecode là tập lệnh cấp cao được thiết kế cho một máy ảo riêng.
+Instead of traversing the AST directly, the system can translate the AST into bytecode. Bytecode is a high-level instruction set designed for a dedicated virtual machine.
 
-Ví dụ biểu thức:
+For example, the expression:
 
 ~~~text
 total = subtotal - discount
 ~~~
 
-có thể được chuyển thành các lệnh giả định:
+can be translated into hypothetical instructions:
 
 ~~~text
 LOAD subtotal
@@ -157,59 +157,59 @@ SUBTRACT
 STORE total
 ~~~
 
-Virtual machine (VM) đọc và thực hiện từng lệnh. VM thường có:
+The virtual machine (VM) reads and executes each instruction. A VM typically has:
 
-- Instruction set: tập lệnh được hỗ trợ.
-- Program counter: vị trí lệnh tiếp theo.
-- Operand stack hoặc register: nơi lưu giá trị trung gian.
-- Call stack: thông tin lời gọi hàm và khung thực thi.
-- Runtime values: mô hình giá trị của DSL.
-- Exception hoặc error mechanism: cơ chế xử lý lỗi.
+- Instruction set: the supported instructions.
+- Program counter: the position of the next instruction.
+- Operand stack or registers: where intermediate values are stored.
+- Call stack: function call information and execution frames.
+- Runtime values: the DSL's value model.
+- Exception or error mechanism: error-handling mechanism.
 
-Ưu điểm của bytecode:
+Advantages of bytecode:
 
-- Biểu diễn gọn và có thể thực thi nhiều lần.
-- Có thể tối ưu hóa trước khi chạy.
-- Tách parser khỏi engine thực thi.
-- Dễ lưu cache hoặc đóng gói chương trình đã phân tích.
-- Có thể áp dụng giới hạn số lệnh và kiểm tra bytecode trước khi chạy.
+- Compact representation that can be executed repeatedly.
+- Can be optimized before running.
+- Decouples the parser from the execution engine.
+- Easy to cache or package parsed programs.
+- Can enforce instruction limits and verify bytecode before running.
 
-Đánh đổi:
+Trade-offs:
 
-- Phải thiết kế instruction set và VM.
-- Debug cần ánh xạ lệnh bytecode về node hoặc vị trí nguồn.
-- Cần quản lý tương thích phiên bản bytecode.
-- Việc kiểm thử và tối ưu VM phức tạp hơn tree-walk.
+- Must design the instruction set and VM.
+- Debugging requires mapping bytecode instructions back to AST nodes or source locations.
+- Must manage bytecode version compatibility.
+- Testing and optimizing a VM is more complex than tree-walk.
 
-### 4.3. Interpreter kết hợp (hybrid)
+### 4.3. Hybrid Interpreter
 
-Một hệ thống có thể dùng tree-walk cho giai đoạn đầu, sau đó biên dịch những biểu thức hoặc rule được gọi thường xuyên thành bytecode. Cách này giữ được sự đơn giản khi phát triển và mở đường cho tối ưu hóa khi cần.
+A system can use tree-walk initially, and then compile frequently invoked expressions or rules into bytecode. This approach preserves simplicity during development while paving the way for optimization when needed.
 
-Một kiến trúc hybrid có thể:
+A hybrid architecture can:
 
-1. Parse DSL thành AST.
-2. Thực thi trực tiếp AST cho chương trình nhỏ hoặc lần chạy đầu.
-3. Theo dõi tần suất sử dụng node hoặc rule.
-4. Biên dịch vùng nóng thành bytecode.
-5. Cache bytecode theo source version và runtime version.
-6. Chạy bytecode cho những lần thực thi sau.
+1. Parse the DSL into an AST.
+2. Execute the AST directly for small programs or initial runs.
+3. Track the invocation frequency of nodes or rules.
+4. Compile hot paths into bytecode.
+5. Cache bytecode keyed by source version and runtime version.
+6. Run bytecode for subsequent executions.
 
-Không phải DSL nào cũng cần hybrid. Chỉ nên bổ sung nhiều tầng thực thi khi có yêu cầu hiệu năng hoặc khả năng triển khai cụ thể.
+Not every DSL needs a hybrid approach. Only add multiple execution tiers when specific performance or deployment requirements call for it.
 
-## 5. Môi trường thực thi (runtime environment)
+## 5. Runtime Environment
 
-Runtime environment là tập hợp trạng thái và dịch vụ mà chương trình DSL nhìn thấy khi chạy. Nó có thể chứa:
+The runtime environment is the set of state and services visible to the DSL program when it runs. It may contain:
 
-- Biến cục bộ và biến toàn cục.
-- Dữ liệu đầu vào, chẳng hạn order hoặc customer.
-- Hàm tích hợp và operator.
-- Module, type và object registry.
-- Cấu hình theo tenant hoặc môi trường.
-- Clock, locale và timezone nếu DSL cần.
-- Quyền truy cập capability.
-- Budget thời gian, bộ nhớ và số bước thực thi.
+- Local and global variables.
+- Input data, such as `order` or `customer`.
+- Built-in functions and operators.
+- Module, type, and object registries.
+- Per-tenant or per-environment configuration.
+- Clock, locale, and timezone if the DSL requires them.
+- Capability access permissions.
+- Time, memory, and execution step budgets.
 
-Ví dụ một rule sử dụng dữ liệu đơn hàng:
+For example, a rule using order data:
 
 ~~~text
 rule priority-customer {
@@ -218,13 +218,13 @@ rule priority-customer {
 }
 ~~~
 
-Interpreter cần có cách cung cấp customer, order và hàm setPriority vào runtime. Không nên để các tên này tự động truy cập mọi dữ liệu trong ứng dụng chủ. Context nên chỉ cung cấp đúng dữ liệu và hành động mà chương trình được phép sử dụng.
+The interpreter needs a way to provide `customer`, `order`, and the `setPriority` function into the runtime. These names should not automatically have access to all data in the host application. The context should provide only the exact data and actions the program is permitted to use.
 
-## 6. Môi trường biến và scope
+## 6. Variable Environment and Scope
 
-Interpreter cần theo dõi giá trị của các biến trong khi chương trình chạy. Cấu trúc thường dùng là environment (môi trường), ánh xạ tên hoặc symbol sang giá trị.
+The interpreter needs to track variable values while the program runs. A common structure is an **environment**, which maps names or symbols to values.
 
-Ví dụ:
+For example:
 
 ~~~text
 let threshold = 100;
@@ -235,13 +235,13 @@ function isLarge(value) {
 }
 ~~~
 
-Khi gọi isLarge, interpreter tạo môi trường cho tham số value và biến minimum. Hàm có thể truy cập threshold từ scope bên ngoài nếu DSL dùng lexical scoping.
+When calling `isLarge`, the interpreter creates an environment for the parameter `value` and variable `minimum`. The function can access `threshold` from the outer scope if the DSL uses lexical scoping.
 
-### 6.1. Lexical scope
+### 6.1. Lexical Scope
 
-Lexical scope xác định phạm vi biến dựa trên vị trí khai báo trong mã nguồn. Hàm hoặc block có thể nhìn thấy các khai báo trong scope bao quanh theo quy tắc của ngôn ngữ.
+Lexical scope determines variable visibility based on declaration position in the source code. A function or block can see declarations in enclosing scopes according to the language's rules.
 
-Ví dụ:
+For example:
 
 ~~~text
 let rate = 5;
@@ -252,17 +252,17 @@ function calculate(amount) {
 }
 ~~~
 
-Trong hàm calculate, rate được tìm trong scope bên ngoài nếu không có khai báo cục bộ cùng tên.
+Inside `calculate`, `rate` is looked up in the outer scope if there is no local declaration with the same name.
 
-### 6.2. Dynamic scope
+### 6.2. Dynamic Scope
 
-Dynamic scope xác định biến dựa trên chuỗi lời gọi hàm tại thời điểm chạy. Cách này ít phổ biến hơn trong DSL hiện đại vì cùng một hàm có thể nhận giá trị khác nhau tùy caller, khiến hành vi khó dự đoán.
+Dynamic scope resolves variables based on the runtime call chain. This approach is less common in modern DSLs because the same function can receive different values depending on the caller, making behavior hard to predict.
 
-Nếu DSL hỗ trợ dynamic scope, quy tắc tra cứu phải được mô tả rõ và có kiểm thử. Với rule và policy nghiệp vụ, lexical scope thường dễ hiểu và dễ phân tích hơn.
+If a DSL supports dynamic scope, lookup rules must be clearly documented and tested. For business rules and policies, lexical scope is generally easier to understand and analyze.
 
 ### 6.3. Shadowing
 
-Shadowing xảy ra khi khai báo bên trong che khuất tên ở scope bên ngoài:
+Shadowing occurs when an inner declaration hides a name from an outer scope:
 
 ~~~text
 let limit = 100;
@@ -273,23 +273,23 @@ function evaluate() {
 }
 ~~~
 
-Trong hàm, limit tham chiếu tới giá trị 50. Interpreter cần lưu môi trường theo scope để phân giải đúng tên. DSL cũng cần quyết định có cho phép shadowing hay báo lỗi khi tên bị khai báo lại.
+Inside the function, `limit` refers to the value `50`. The interpreter needs to store environments by scope to resolve names properly. The DSL must also decide whether to allow shadowing or report an error when a name is redeclared.
 
-## 7. Mô hình giá trị runtime
+## 7. Runtime Value Model
 
-Interpreter cần một mô hình biểu diễn giá trị của DSL. Một tập giá trị phổ biến gồm:
+The interpreter needs a model to represent DSL values. A common set of values includes:
 
 - Boolean.
-- Integer và Decimal.
+- Integer and Decimal.
 - String.
-- Date, Time và Duration.
-- List, Map và Tuple.
-- Object hoặc record theo schema.
-- Null, None hoặc Option.
-- Function hoặc callable.
-- Giá trị miền như Money, CustomerId hoặc OrderStatus.
+- Date, Time, and Duration.
+- List, Map, and Tuple.
+- Object or record conforming to a schema.
+- Null, None, or Option.
+- Function or callable.
+- Domain values such as `Money`, `CustomerId`, or `OrderStatus`.
 
-Có thể dùng một kiểu Value tổng quát:
+A general `Value` type can be used:
 
 ~~~java
 sealed interface Value
@@ -303,77 +303,77 @@ record StringValue(String value) implements Value {}
 record NullValue() implements Value {}
 ~~~
 
-Đây là mô hình minh họa. Một implementation thực tế có thể dùng tagged union, class hierarchy hoặc kiểu dữ liệu của ngôn ngữ chủ.
+This is an illustrative model. A real implementation can use a tagged union, a class hierarchy, or data types from the host language.
 
-Việc dùng một mô hình giá trị thống nhất giúp interpreter định nghĩa rõ cách so sánh, chuyển kiểu, tuần tự hóa và báo lỗi. Tránh để mọi biểu thức trả về Object tùy ý nếu runtime cần kiểm soát kiểu và quyền truy cập.
+Using a unified value model helps the interpreter clearly define comparison, type conversion, serialization, and error reporting. Avoid letting every expression return an arbitrary `Object` if the runtime needs to control types and access permissions.
 
-### 7.1. Null và giá trị thiếu
+### 7.1. Null and Missing Values
 
-DSL cần phân biệt giá trị null, trường không tồn tại và dữ liệu chưa được cung cấp nếu những trạng thái này có ý nghĩa khác nhau. Ví dụ, trường discountRate có thể:
+A DSL needs to distinguish between a `null` value, a nonexistent field, and unprovided data if these states carry different meanings. For example, the `discountRate` field could:
 
-- Không tồn tại trong schema.
-- Tồn tại nhưng không có giá trị.
-- Có giá trị bằng 0.
+- Not exist in the schema.
+- Exist but have no value.
+- Have a value equal to `0`.
 
-Nếu gộp cả ba thành null, rule có thể đưa ra quyết định sai. Mô hình Option, Maybe hoặc kết quả tra cứu có trạng thái rõ ràng giúp giảm nhập nhằng.
+If all three are collapsed into `null`, a rule can make the wrong decision. An `Option`, `Maybe`, or a lookup result with an explicit status helps reduce ambiguity.
 
-## 8. Đánh giá biểu thức
+## 8. Expression Evaluation
 
-Interpreter đánh giá biểu thức theo quy tắc của DSL. Ví dụ:
+The interpreter evaluates expressions according to the DSL's rules. For example:
 
 ~~~text
 let payable = subtotal - discount;
 let approved = payable <= creditLimit and customer.isActive;
 ~~~
 
-Để đánh giá biểu thức thứ hai, interpreter cần:
+To evaluate the second expression, the interpreter needs to:
 
-1. Tra cứu payable và creditLimit.
-2. Thực hiện phép so sánh và nhận Boolean.
-3. Đánh giá customer.isActive theo quy tắc truy cập thuộc tính.
-4. Kết hợp hai Boolean bằng toán tử and.
+1. Look up `payable` and `creditLimit`.
+2. Perform the comparison and obtain a Boolean.
+3. Evaluate `customer.isActive` according to property access rules.
+4. Combine the two Booleans using the `and` operator.
 
-### 8.1. Thứ tự đánh giá
+### 8.1. Evaluation Order
 
-DSL cần quy định thứ tự đánh giá toán hạng và đối số hàm. Ví dụ, với phép cộng, thông thường vế trái được đánh giá trước vế phải. Với lời gọi hàm, các đối số có thể được đánh giá từ trái sang phải.
+The DSL must specify the evaluation order of operands and function arguments. For example, with addition, the left-hand side is usually evaluated before the right-hand side. With function calls, arguments may be evaluated from left to right.
 
-Thứ tự rõ ràng quan trọng khi biểu thức có side effect. Nếu một biểu thức ghi log hoặc cập nhật trạng thái, thay đổi thứ tự có thể làm kết quả khác nhau.
+An explicit order matters when expressions have side effects. If an expression writes logs or updates state, changing the order can produce different results.
 
-### 8.2. Short-circuit evaluation
+### 8.2. Short-Circuit Evaluation
 
-Với toán tử and và or, DSL có thể dùng short-circuit:
+For the `and` and `or` operators, the DSL can use short-circuiting:
 
-- Với A and B, nếu A là false thì không cần đánh giá B.
-- Với A or B, nếu A là true thì không cần đánh giá B.
+- For `A and B`, if `A` is `false`, `B` does not need to be evaluated.
+- For `A or B`, if `A` is `true`, `B` does not need to be evaluated.
 
-Ví dụ:
+For example:
 
 ~~~text
 customer != null and customer.isActive
 ~~~
 
-Nếu vế trái false, interpreter không đánh giá customer.isActive. Điều này có thể tránh truy cập thuộc tính trên giá trị null. Nếu DSL chọn đánh giá cả hai vế, hành vi và yêu cầu kiểm tra null sẽ khác; cần quy định rõ.
+If the left-hand side is `false`, the interpreter does not evaluate `customer.isActive`. This can prevent property access on a `null` value. If the DSL chooses to evaluate both sides, the behavior and null-checking requirements will differ; this must be specified clearly.
 
-### 8.3. So sánh và số học
+### 8.3. Comparison and Arithmetic
 
-Runtime phải định nghĩa các phép toán hợp lệ cho từng kiểu. Ví dụ, phép cộng hai Money chỉ hợp lệ nếu cùng loại tiền hoặc có quy tắc chuyển đổi được chỉ định. Phép chia có thể trả về Decimal hoặc một kiểu tỷ lệ tùy DSL.
+The runtime must define valid operations for each type. For example, adding two `Money` values is only valid if they have the same currency or a specified conversion rule exists. Division may return a `Decimal` or a ratio type depending on the DSL.
 
-Không nên dùng phép tính floating point cho các đại lượng tài chính nếu yêu cầu độ chính xác thập phân. Cần quy định độ chính xác, làm tròn và cách xử lý chia cho 0.
+Floating-point arithmetic should not be used for financial quantities when decimal precision is required. Precision, rounding, and division-by-zero handling must be specified.
 
-## 9. Thực thi câu lệnh và điều khiển luồng
+## 9. Statement Execution and Control Flow
 
-Ngoài biểu thức, interpreter phải xử lý câu lệnh và luồng điều khiển:
+Besides expressions, the interpreter must handle statements and control flow:
 
-- Khai báo biến.
-- Gán giá trị.
-- If/else.
-- Vòng lặp.
-- Return, break và continue.
-- Gọi hàm.
-- Khai báo hoặc thực thi rule.
-- Xử lý lỗi.
+- Variable declarations.
+- Assignments.
+- `If`/`else`.
+- Loops.
+- `Return`, `break`, and `continue`.
+- Function calls.
+- Rule declarations or executions.
+- Error handling.
 
-Ví dụ:
+For example:
 
 ~~~text
 if order.total > threshold {
@@ -383,26 +383,26 @@ if order.total > threshold {
 }
 ~~~
 
-Interpreter đánh giá điều kiện, sau đó thực thi một nhánh theo kết quả. Với vòng lặp, cần có cơ chế giới hạn số vòng hoặc số bước để chương trình không chạy vô hạn.
+The interpreter evaluates the condition and then executes one branch based on the result. For loops, there must be a mechanism to limit the iteration count or step count so that the program cannot run infinitely.
 
-### 9.1. Return và luồng điều khiển
+### 9.1. Return and Control Flow
 
-Một lệnh return làm kết thúc hàm hiện tại và trả giá trị về caller. Trong interpreter, có thể biểu diễn return bằng một control signal riêng thay vì dùng exception chung. Tương tự, break và continue cần được xử lý tại vòng lặp gần nhất theo quy tắc scope.
+A `return` statement terminates the current function and returns a value to the caller. In an interpreter, `return` can be represented using a dedicated control signal instead of a generic exception. Similarly, `break` and `continue` must be handled at the nearest enclosing loop according to scoping rules.
 
-Điều này giúp luồng điều khiển lồng nhau có thể được thực thi đúng mà không làm lẫn lỗi runtime với tín hiệu điều khiển bình thường.
+This allows nested control flow to execute properly without confusing runtime errors with normal control signals.
 
-## 10. Hàm tích hợp và liên kết với ngôn ngữ chủ
+## 10. Built-in Functions and Host Language Binding
 
-DSL thường cần gọi các hàm do ứng dụng chủ cung cấp, chẳng hạn:
+A DSL often needs to call functions provided by the host application, such as:
 
-- Đọc thuộc tính từ dữ liệu nghiệp vụ.
-- Tính toán hoặc chuyển đổi giá trị.
-- Gửi thông báo.
-- Tạo yêu cầu phê duyệt.
-- Ghi nhận sự kiện.
-- Truy vấn một nguồn dữ liệu được cấp quyền.
+- Reading properties from business data.
+- Computing or transforming values.
+- Sending notifications.
+- Creating approval requests.
+- Recording events.
+- Querying an authorized data source.
 
-Các hàm này thường được đăng ký trong function registry:
+These functions are typically registered in a function registry:
 
 ~~~java
 public interface DslFunction {
@@ -411,35 +411,35 @@ public interface DslFunction {
 }
 ~~~
 
-Khi interpreter gặp function call, nó tra cứu tên trong registry, kiểm tra số lượng và kiểu đối số, sau đó gọi implementation.
+When the interpreter encounters a function call, it looks up the name in the registry, validates argument count and types, and then invokes the implementation.
 
-Không nên để DSL gọi tùy ý mọi phương thức public của ứng dụng chủ. Một registry tường minh tạo ranh giới API, giúp kiểm soát quyền, ghi log và thay đổi implementation mà không làm DSL phụ thuộc trực tiếp vào cấu trúc ứng dụng.
+The DSL should not be allowed to arbitrarily invoke any public method of the host application. An explicit registry creates an API boundary, helping control permissions, record logs, and change implementations without coupling the DSL directly to application structure.
 
-### 10.1. Binding và adapter
+### 10.1. Binding and Adapters
 
-Binding là cơ chế ánh xạ một hàm hoặc kiểu trong DSL tới implementation ở runtime. Adapter có thể chuyển kiểu dữ liệu giữa DSL và ngôn ngữ chủ.
+Binding is the mechanism that maps a DSL function or type to a runtime implementation. An adapter can convert data types between the DSL and the host language.
 
-Ví dụ, DSL dùng Money<VND> trong khi ứng dụng chủ dùng một class Money riêng. Adapter chịu trách nhiệm chuyển đổi và kiểm tra tính hợp lệ. Ranh giới này cần xác định rõ:
+For example, the DSL uses `Money<VND>` while the host application uses its own `Money` class. The adapter is responsible for converting and validating. This boundary needs to clearly define:
 
-- Kiểu đầu vào và đầu ra.
-- Quy tắc chuyển đổi.
-- Exception được ánh xạ thành lỗi DSL nào.
-- Side effect có thể xảy ra.
-- Quyền và budget được áp dụng.
+- Input and output types.
+- Conversion rules.
+- Which DSL error each exception maps to.
+- Side effects that may occur.
+- Permissions and budgets applied.
 
-## 11. Hàm người dùng và call stack
+## 11. User-Defined Functions and the Call Stack
 
-Nếu DSL cho phép người dùng định nghĩa hàm, interpreter cần xử lý lời gọi lồng nhau và đệ quy.
+If the DSL allows users to define functions, the interpreter must handle nested calls and recursion.
 
-Mỗi lần gọi hàm thường tạo một **call frame** chứa:
+Each function call typically creates a **call frame** containing:
 
-- Tham số và biến cục bộ.
-- Môi trường lexical hoặc tham chiếu tới closure.
-- Vị trí lệnh hoặc node đang thực thi.
-- Địa chỉ quay về sau khi hàm kết thúc.
-- Thông tin phục vụ debug và trace.
+- Parameters and local variables.
+- Lexical environment or reference to a closure.
+- Position of the currently executing instruction or node.
+- Return address after the function finishes.
+- Information for debugging and tracing.
 
-Ví dụ:
+For example:
 
 ~~~text
 function calculateFee(order) {
@@ -450,15 +450,15 @@ function calculateFee(order) {
 let fee = calculateFee(currentOrder);
 ~~~
 
-Khi gọi calculateFee, interpreter tạo frame với order được gán đối số currentOrder. Biến subtotal nằm trong frame đó. Khi return, frame được tháo khỏi call stack và kết quả được trả về nơi gọi.
+When calling `calculateFee`, the interpreter creates a frame with `order` bound to the `currentOrder` argument. The variable `subtotal` resides in that frame. On `return`, the frame is popped from the call stack and the result is returned to the call site.
 
-Đệ quy cần giới hạn độ sâu hoặc sử dụng kỹ thuật thực thi phù hợp để tránh stack overflow. Nếu DSL không cần đệ quy, có thể cấm hoặc giới hạn để giảm rủi ro.
+Recursion needs a depth limit or an appropriate execution technique to avoid stack overflow. If the DSL does not need recursion, it can be disallowed or restricted to reduce risk.
 
-## 12. Closure và hàm bậc cao
+## 12. Closures and Higher-Order Functions
 
-Closure là hàm đi kèm môi trường tại nơi nó được tạo ra. Closure cho phép hàm sử dụng biến bên ngoài ngay cả khi scope tạo hàm đã kết thúc.
+A closure is a function bundled with the environment at the place where it was created. Closures allow a function to use outer variables even after the scope that created the function has exited.
 
-Ví dụ:
+For example:
 
 ~~~text
 function makeThresholdChecker(limit) {
@@ -469,41 +469,41 @@ let isLargeOrder = makeThresholdChecker(1000000);
 let result = isLargeOrder(order.total);
 ~~~
 
-Lambda giữ lại giá trị limit từ lần gọi makeThresholdChecker. Interpreter cần biểu diễn closure bằng:
+The lambda retains the value of `limit` from the call to `makeThresholdChecker`. The interpreter needs to represent a closure with:
 
-- Mã hoặc AST của thân hàm.
-- Tham số.
-- Environment được capture.
-- Thông tin kiểu hoặc chữ ký nếu DSL hỗ trợ kiểm tra kiểu.
+- The code or AST of the function body.
+- Parameters.
+- The captured environment.
+- Type or signature information if the DSL supports type checking.
 
-Nếu closure capture biến có thể thay đổi, cần quy định capture theo giá trị hay theo tham chiếu. Quy tắc này ảnh hưởng hành vi khi biến ngoài thay đổi sau khi closure được tạo.
+If a closure captures mutable variables, it must be specified whether capture is by value or by reference. This rule affects behavior when an outer variable changes after the closure is created.
 
-## 13. Lỗi runtime trong quá trình thông dịch
+## 13. Runtime Errors During Interpretation
 
-Một chương trình có thể parse thành công và vượt qua kiểm tra tĩnh nhưng vẫn gặp lỗi khi chạy:
+A program can parse successfully and pass static checks yet still encounter errors at runtime:
 
-- Chia cho 0.
-- Truy cập trường không tồn tại trong dữ liệu thực tế.
-- Chuyển kiểu thất bại.
-- Gọi hàm tích hợp với dữ liệu không hợp lệ.
-- Vượt giới hạn vòng lặp hoặc độ sâu đệ quy.
-- Dịch vụ ngoài timeout hoặc từ chối yêu cầu.
-- Thiếu quyền truy cập capability.
+- Division by zero.
+- Accessing a field that does not exist in actual data.
+- Type conversion failure.
+- Calling a built-in function with invalid data.
+- Exceeding loop limits or recursion depth.
+- External service timeout or request rejection.
+- Missing capability permissions.
 
-Interpreter nên phân biệt lỗi do chương trình DSL với lỗi hạ tầng hoặc lỗi từ ứng dụng chủ. Ví dụ, lỗi gọi một hàm không tồn tại có thể là lỗi liên kết chương trình; timeout khi gọi dịch vụ thanh toán là lỗi tích hợp runtime.
+The interpreter should distinguish errors caused by the DSL program from infrastructure errors or host application errors. For example, calling a nonexistent function may be a program linking error; a timeout when calling a payment service is a runtime integration error.
 
-### 13.1. Diagnostic runtime
+### 13.1. Runtime Diagnostics
 
-Thông tin lỗi runtime nên gồm:
+Runtime error information should include:
 
-- Mã lỗi ổn định.
-- Thông điệp dễ hiểu.
-- Vị trí nguồn của biểu thức hoặc câu lệnh.
-- Rule, function hoặc action đang chạy.
-- Call stack hoặc execution trace nếu có.
-- Correlation ID để liên kết với log của ứng dụng chủ.
+- A stable error code.
+- A clear, understandable message.
+- Source location of the expression or statement.
+- Currently executing rule, function, or action.
+- Call stack or execution trace if available.
+- Correlation ID to link with host application logs.
 
-Ví dụ:
+For example:
 
 ~~~text
 RUNTIME-014: Division by zero.
@@ -512,61 +512,61 @@ RUNTIME-014: Division by zero.
   called from rule monthly-report
 ~~~
 
-Stack trace nên được giới hạn và loại bỏ thông tin nhạy cảm. Với lỗi tích hợp, có thể đính kèm nguyên nhân gốc nhưng không đưa token, thông tin xác thực hoặc dữ liệu cá nhân vào message.
+Stack traces should be bounded and stripped of sensitive information. For integration errors, the root cause can be attached without putting tokens, credentials, or personal data into the message.
 
-### 13.2. Xử lý lỗi trong DSL
+### 13.2. Error Handling in the DSL
 
-DSL có thể cung cấp cấu trúc try/catch hoặc result type để người viết xử lý lỗi có thể dự đoán. Tuy nhiên, không nên cho phép chương trình bắt và che giấu mọi lỗi hệ thống. Các lỗi bảo mật, lỗi cấu hình runtime hoặc vi phạm giới hạn có thể cần dừng thực thi ngay.
+The DSL can provide `try`/`catch` constructs or result types so authors can handle predictable errors. However, programs should not be allowed to catch and hide all system errors. Security errors, runtime configuration errors, or limit violations may need to halt execution immediately.
 
-## 14. Tính xác định và side effect
+## 14. Determinism and Side Effects
 
-Một interpreter có thể chạy cùng một chương trình nhiều lần. Để kết quả dễ dự đoán, cần quy định cách xử lý thời gian, số ngẫu nhiên, dữ liệu ngoài và side effect.
+An interpreter may run the same program multiple times. For predictable results, it must specify how time, random numbers, external data, and side effects are handled.
 
-### 14.1. Deterministic execution
+### 14.1. Deterministic Execution
 
-Thực thi xác định (deterministic execution) có nghĩa cùng chương trình và cùng đầu vào theo hợp đồng sẽ tạo cùng kết quả quan sát được.
+Deterministic execution means the same program and the same inputs under the contract will produce the same observable results.
 
-Điều này dễ đạt hơn nếu:
+This is easier to achieve if:
 
-- Hàm DSL thuần không thay đổi trạng thái.
-- Clock và random được truyền vào như dependency tường minh.
-- Thứ tự duyệt collection được xác định.
-- Quy tắc số học và làm tròn ổn định.
-- Dữ liệu ngoài được snapshot hoặc version hóa.
+- Pure DSL functions do not mutate state.
+- Clock and random generators are passed in as explicit dependencies.
+- Collection iteration order is deterministic.
+- Arithmetic and rounding rules are stable.
+- External data is snapshotted or versioned.
 
-Không phải DSL nào cũng cần hoàn toàn deterministic. Workflow có side effect thường cần gọi dịch vụ bên ngoài. Nhưng các side effect nên được khai báo hoặc kiểm soát qua capability thay vì phát sinh ngầm từ mọi biểu thức.
+Not every DSL needs to be completely deterministic. Workflows with side effects often need to call external services. However, side effects should be declared or controlled via capabilities rather than arising implicitly from arbitrary expressions.
 
-### 14.2. Side effect và transaction
+### 14.2. Side Effects and Transactions
 
-Một action có thể cập nhật đơn hàng, gửi email hoặc tạo yêu cầu phê duyệt. Nếu chương trình thất bại giữa chừng, hệ thống cần quyết định thay đổi nào được giữ lại.
+An action may update an order, send an email, or create an approval request. If the program fails partway through, the system must decide which changes are retained.
 
-Các lựa chọn gồm:
+Options include:
 
-- Thực thi trong transaction nếu mọi thao tác nằm trong một hệ thống hỗ trợ transaction.
-- Tạo execution plan trước, sau đó ứng dụng chủ quyết định commit.
-- Dùng outbox hoặc workflow state để xử lý side effect phân tán.
-- Thiết kế action idempotent để có thể thử lại an toàn.
+- Executing inside a transaction if all operations reside in a system that supports transactions.
+- Producing an execution plan first, after which the host application decides whether to commit.
+- Using an outbox or workflow state to handle distributed side effects.
+- Designing idempotent actions so retries are safe.
 
-Interpreter không tự tạo được transaction phân tán chỉ bằng cách bao các lời gọi hàm trong một block. Hợp đồng transaction cần do runtime và hệ thống tích hợp phối hợp thực hiện.
+An interpreter cannot automatically create a distributed transaction merely by wrapping function calls in a block. The transaction contract must be coordinated by the runtime and integrated systems.
 
-## 15. Bảo mật khi thông dịch DSL
+## 15. Security When Interpreting a DSL
 
-Nếu người dùng có thể gửi chương trình DSL để thực thi, interpreter phải xem mã nguồn là đầu vào không tin cậy. Việc chạy trong process của ứng dụng chủ có thể tạo rủi ro nếu DSL được phép truy cập class, file, network hoặc reflection tùy ý.
+If users can submit DSL programs for execution, the interpreter must treat the source code as untrusted input. Running inside the host application process creates risk if the DSL is allowed to arbitrarily access classes, files, networks, or reflection.
 
-Một interpreter an toàn nên:
+A secure interpreter should:
 
-1. Chỉ export các hàm và kiểu được phê duyệt.
-2. Không cho DSL gọi tùy ý API hoặc reflection của ngôn ngữ chủ.
-3. Áp dụng capability cho file, mạng, database và các tài nguyên khác.
-4. Giới hạn số bước, thời gian, bộ nhớ, call depth và kích thước dữ liệu.
-5. Kiểm tra input và output ở ranh giới binding.
-6. Cô lập tenant và execution context.
-7. Ghi audit event cho các hành động nhạy cảm.
-8. Có cơ chế dừng hoặc hủy một lần thực thi.
+1. Export only approved functions and types.
+2. Prevent the DSL from arbitrarily calling host-language APIs or reflection.
+3. Enforce capabilities for files, networks, databases, and other resources.
+4. Limit steps, time, memory, call depth, and data sizes.
+5. Validate inputs and outputs at the binding boundary.
+6. Isolate tenants and execution contexts.
+7. Record audit events for sensitive actions.
+8. Provide a mechanism to stop or cancel an execution.
 
-### 15.1. Resource limits
+### 15.1. Resource Limits
 
-Một vòng lặp không kết thúc có thể chiếm CPU:
+An infinite loop can consume CPU:
 
 ~~~text
 while true {
@@ -574,28 +574,28 @@ while true {
 }
 ~~~
 
-Runtime có thể dùng instruction budget, deadline hoặc cancellation token để dừng chương trình. Giới hạn cần được kiểm tra thường xuyên trong vòng lặp và các lời gọi hàm.
+The runtime can use an instruction budget, deadline, or cancellation token to stop the program. Limits must be checked frequently inside loops and function calls.
 
-### 15.2. Cô lập
+### 15.2. Isolation
 
-Nếu một chương trình DSL không đáng tin cậy có thể chạy mã host tùy ý, giới hạn trong interpreter không còn đủ. Khi cần chạy extension hoặc mã tùy ý, nên dùng process/container isolation và chính sách hệ điều hành phù hợp.
+If an untrusted DSL program can run arbitrary host code, limits inside the interpreter are no longer enough. When running extensions or arbitrary code is needed, use process/container isolation and appropriate operating system policies.
 
-Một DSL chỉ cung cấp biểu thức và hàm tích hợp có allowlist sẽ dễ kiểm soát hơn nhiều so với việc cho phép truy cập toàn bộ runtime của ngôn ngữ chủ.
+A DSL that only exposes expressions and allowlisted built-in functions is much easier to control than one that allows access to the entire host-language runtime.
 
-## 16. Hiệu năng và tối ưu hóa
+## 16. Performance and Optimization
 
-Hiệu năng thông dịch phụ thuộc vào kích thước AST, số lần thực thi, chi phí tra cứu biến, lời gọi hàm và tương tác với hệ thống bên ngoài.
+Interpretation performance depends on AST size, execution frequency, variable lookup cost, function calls, and interactions with external systems.
 
-Một số tối ưu hóa phổ biến:
+Some common optimizations:
 
-- **Parse cache:** lưu AST theo source hash và phiên bản grammar.
-- **Compiled-plan cache:** lưu bytecode hoặc execution plan theo chương trình và cấu hình tương thích.
-- **Constant folding:** tính trước biểu thức chỉ chứa hằng số.
-- **Inline hoặc specialize:** tối ưu một số lời gọi hoặc kiểu thường dùng.
-- **Index symbol:** dùng symbol ID thay vì tra cứu chuỗi tên ở mỗi lần đánh giá.
-- **Reuse runtime structures:** tái sử dụng cấu trúc bất biến giữa các lần chạy.
+- **Parse cache:** stores ASTs by source hash and grammar version.
+- **Compiled-plan cache:** stores bytecode or execution plans by program and compatible configuration.
+- **Constant folding:** precomputes expressions containing only constants.
+- **Inlining or specialization:** optimizes frequently used calls or types.
+- **Symbol indexing:** uses symbol IDs instead of string name lookups on every evaluation.
+- **Reusing runtime structures:** reuses immutable structures across runs.
 
-Ví dụ:
+For example:
 
 ~~~text
 let minimum = 100 * 10;
@@ -604,23 +604,23 @@ when order.total > minimum {
 }
 ~~~
 
-Nếu 100 và 10 là hằng số, compiler hoặc interpreter có thể tính trước minimum thành 1000. Việc tối ưu cần bảo toàn ngữ nghĩa, bao gồm kiểu số, overflow và quy tắc làm tròn.
+If `100` and `10` are constants, the compiler or interpreter can precompute `minimum` as `1000`. Optimizations must preserve semantics, including numeric types, overflow, and rounding rules.
 
-Không nên cache kết quả của một biểu thức phụ thuộc dữ liệu hoặc trạng thái thay đổi nếu không có key và invalidation policy chính xác. Cache AST thường an toàn hơn cache kết quả runtime.
+Do not cache the result of an expression that depends on mutable data or state without a precise cache key and invalidation policy. Caching the AST is generally safer than caching runtime results.
 
-## 17. Debugging, tracing và quan sát thực thi
+## 17. Debugging, Tracing, and Execution Observability
 
-Interpreter nên cung cấp thông tin để hiểu chương trình đã chạy như thế nào:
+The interpreter should provide information to understand how a program ran:
 
-- Breakpoint tại rule hoặc câu lệnh.
-- Step into, step over và step out nếu runtime hỗ trợ.
-- Xem giá trị biến trong scope hiện tại.
-- Theo dõi call stack.
-- Trace các rule đã được đánh giá và kết quả điều kiện.
-- Đo thời gian của từng bước.
-- Correlate execution với request hoặc workflow.
+- Breakpoints at rules or statements.
+- Step into, step over, and step out if supported by the runtime.
+- Inspecting variable values in the current scope.
+- Viewing the call stack.
+- Tracing evaluated rules and condition outcomes.
+- Measuring execution time for each step.
+- Correlating execution with a request or workflow.
 
-Ví dụ trace:
+Example trace:
 
 ~~~text
 Execution: exec-42
@@ -631,128 +631,128 @@ Action: requireManualReview(order.id)
 Status: completed
 ~~~
 
-Trace giúp người vận hành hiểu tại sao một rule kích hoạt. Cần kiểm soát mức chi tiết để tránh ghi quá nhiều dữ liệu, làm chậm runtime hoặc lộ thông tin nhạy cảm.
+Traces help operators understand why a rule fired. Detail levels must be controlled to avoid logging excessive data, slowing down the runtime, or exposing sensitive information.
 
-## 18. Đóng gói và triển khai interpreter
+## 18. Packaging and Deploying an Interpreter
 
-Interpreter có thể được triển khai theo nhiều mô hình:
+An interpreter can be deployed under several models:
 
-### 18.1. Embedded interpreter
+### 18.1. Embedded Interpreter
 
-Interpreter chạy bên trong ứng dụng chủ dưới dạng thư viện. Ứng dụng cung cấp dữ liệu và hàm tích hợp qua API.
+The interpreter runs inside the host application as a library. The application provides data and built-in functions via APIs.
 
-Phù hợp khi:
+Suitable when:
 
-- DSL cần truy cập dữ liệu của ứng dụng.
-- Số lượng chương trình thực thi được kiểm soát.
-- Cần độ trễ thấp và tích hợp trực tiếp.
+- The DSL needs access to application data.
+- The number of executed programs is controlled.
+- Low latency and direct integration are needed.
 
-Rủi ro chính là mã DSL chạy cùng process với ứng dụng, nên phải giới hạn API và tài nguyên.
+The main risk is that DSL code runs in the same process as the application, so APIs and resources must be restricted.
 
-### 18.2. Interpreter service
+### 18.2. Interpreter Service
 
-Interpreter chạy như một dịch vụ riêng. Ứng dụng gửi chương trình hoặc định danh chương trình cùng dữ liệu đầu vào qua API.
+The interpreter runs as a separate service. Applications send the program or program identifier along with input data over an API.
 
-Ưu điểm:
+Advantages:
 
-- Có thể scale và quản lý runtime độc lập.
-- Dễ cô lập tiến trình.
-- Có thể áp dụng quota, authentication và audit ở ranh giới dịch vụ.
+- Can scale and manage the runtime independently.
+- Easy to isolate processes.
+- Can enforce quotas, authentication, and auditing at the service boundary.
 
-Đánh đổi:
+Trade-offs:
 
-- Tăng độ trễ mạng.
-- Cần version API và schema dữ liệu.
-- Phải xử lý timeout, retry và lỗi dịch vụ.
+- Increases network latency.
+- Requires API and data schema versioning.
+- Must handle timeouts, retries, and service errors.
 
-### 18.3. Offline validation và runtime execution
+### 18.3. Offline Validation and Runtime Execution
 
-Một mô hình khác là kiểm tra chương trình trước khi publish, sau đó runtime chỉ thực thi artifact đã được xác nhận. Cách này giúp phát hiện lỗi sớm và giảm chi phí parse khi chạy.
+Another model is validating programs before publishing, after which the runtime executes only verified artifacts. This helps catch errors early and reduces parse overhead at runtime.
 
-Artifact cần gắn với phiên bản DSL, schema, function registry và runtime tương thích. Nếu các thành phần này thay đổi, hệ thống cần kiểm tra lại hoặc biên dịch lại artifact.
+Artifacts must be tied to compatible DSL versions, schemas, function registries, and runtimes. If these components change, the system must revalidate or recompile the artifact.
 
-## 19. Kiểm thử interpreter
+## 19. Testing an Interpreter
 
-Interpreter cần được kiểm thử theo từng tầng và theo hành vi quan sát được.
+An interpreter should be tested across layers and by observable behavior.
 
-### 19.1. Unit test cho biểu thức
+### 19.1. Unit Tests for Expressions
 
-Kiểm tra literal, toán tử, so sánh, truy cập thuộc tính, lời gọi hàm và short-circuit. Mỗi test xác nhận giá trị và kiểu runtime mong đợi.
+Test literals, operators, comparisons, property access, function calls, and short-circuiting. Each test verifies the expected runtime value and type.
 
-### 19.2. Test câu lệnh và luồng điều khiển
+### 19.2. Statement and Control-Flow Tests
 
-Kiểm tra if/else, vòng lặp, return, break, continue và các block lồng nhau.
+Test `if`/`else`, loops, `return`, `break`, `continue`, and nested blocks.
 
-### 19.3. Test scope và closure
+### 19.3. Scope and Closure Tests
 
-Kiểm tra lexical scope, shadowing, biến capture và vòng đời của môi trường.
+Test lexical scope, shadowing, captured variables, and environment lifetimes.
 
-### 19.4. Test tích hợp binding
+### 19.4. Binding Integration Tests
 
-Xác nhận hàm host nhận đúng đối số, chuyển đổi kiểu đúng, lỗi được ánh xạ chính xác và capability được kiểm soát.
+Verify that host functions receive the correct arguments, types are converted properly, errors are mapped accurately, and capabilities are enforced.
 
-### 19.5. Test giới hạn và hủy
+### 19.5. Limit and Cancellation Tests
 
-Chạy chương trình lặp vô hạn, đệ quy sâu hoặc tạo dữ liệu lớn để xác nhận budget, deadline và cancellation hoạt động.
+Run programs with infinite loops, deep recursion, or large data allocations to verify that budgets, deadlines, and cancellation work.
 
-### 19.6. Test tính xác định và hồi quy
+### 19.6. Determinism and Regression Tests
 
-Với chương trình không có side effect hoặc dependency biến động, chạy nhiều lần cùng đầu vào và xác nhận kết quả giống nhau. Lưu các chương trình DSL đại diện làm test hồi quy khi thay đổi interpreter.
+For programs without side effects or volatile dependencies, run multiple times with the same inputs and verify identical results. Save representative DSL programs as regression tests when modifying the interpreter.
 
-## 20. Quy trình thực thi một chương trình DSL
+## 20. Execution Flow of a DSL Program
 
-Một quy trình thực tế có thể được mô tả như sau:
+A practical flow can be described as follows:
 
-1. **Nhận chương trình.** Xác định source, phiên bản DSL và nguồn cung cấp.
-2. **Parse.** Tạo AST và báo lỗi từ vựng hoặc cú pháp nếu có.
-3. **Validate.** Kiểm tra tên, kiểu, cấu trúc và ràng buộc tĩnh.
-4. **Resolve dependencies.** Liên kết module, hàm, kiểu và phiên bản thư viện.
-5. **Authorize.** Xác nhận chương trình được phép dùng capability cần thiết.
-6. **Prepare runtime context.** Cung cấp input, biến, clock, cấu hình và budget.
-7. **Execute.** Duyệt AST hoặc chạy bytecode, ghi nhận trace và side effect.
-8. **Handle result.** Trả kết quả, diagnostic hoặc execution status.
-9. **Audit and cleanup.** Ghi nhận hành động cần thiết và giải phóng tài nguyên.
+1. **Receive program.** Identify source, DSL version, and provenance.
+2. **Parse.** Build the AST and report lexical or syntax errors if any.
+3. **Validate.** Check names, types, structure, and static constraints.
+4. **Resolve dependencies.** Link modules, functions, types, and library versions.
+5. **Authorize.** Verify that the program is allowed to use the required capabilities.
+6. **Prepare runtime context.** Provide inputs, variables, clock, configuration, and budget.
+7. **Execute.** Traverse the AST or run bytecode, recording traces and side effects.
+8. **Handle result.** Return the result, diagnostics, or execution status.
+9. **Audit and cleanup.** Record required actions and release resources.
 
-Với chương trình được chạy nhiều lần, có thể tách parse/validate khỏi execute và cache artifact bất biến. Tuy nhiên, mỗi lần chạy vẫn cần context, quyền và dữ liệu đầu vào riêng.
+For programs executed repeatedly, parsing/validation can be separated from execution and immutable artifacts can be cached. However, each run still needs its own context, permissions, and input data.
 
-## 21. Những lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-### Thực thi trực tiếp từ chuỗi nguồn
+### Executing Directly from Source Strings
 
-Nếu mỗi lần chạy đều tìm kiếm chuỗi và thực hiện thao tác ngay, logic phân tích, kiểm tra và thực thi bị trộn lẫn. Hãy tạo AST hoặc biểu diễn trung gian để có ranh giới rõ ràng.
+If every execution searches strings and immediately runs operations, parsing, validation, and execution logic become mixed together. Build an AST or intermediate representation to establish clear boundaries.
 
-### Cho phép truy cập tùy ý API của host
+### Allowing Arbitrary Access to Host APIs
 
-Điều này khiến DSL có thể vượt khỏi miền nghiệp vụ và gây rủi ro bảo mật. Dùng function registry, capability và allowlist.
+This allows the DSL to escape its business domain and creates security risks. Use a function registry, capabilities, and allowlists.
 
-### Không có giới hạn tài nguyên
+### Missing Resource Limits
 
-Vòng lặp vô hạn, đệ quy sâu hoặc dữ liệu lớn có thể làm cạn CPU và bộ nhớ. Áp dụng budget, deadline và cancellation.
+Infinite loops, deep recursion, or large data allocations can exhaust CPU and memory. Enforce budgets, deadlines, and cancellation.
 
-### Không định nghĩa thứ tự đánh giá
+### Undefined Evaluation Order
 
-Biểu thức có side effect có thể cho kết quả khác nếu thứ tự không rõ. Hãy quy định thứ tự toán hạng, đối số và short-circuit.
+Expressions with side effects can yield different results if order is unclear. Specify operand, argument, and short-circuit order.
 
-### Không ánh xạ lỗi về mã nguồn
+### Not Mapping Errors Back to Source Code
 
-Lỗi trong AST hoặc bytecode khó sửa nếu không biết vị trí DSL ban đầu. Giữ source span và source map xuyên suốt pipeline.
+Errors in AST or bytecode are hard to fix without knowing the original DSL location. Preserve source spans and source maps throughout the pipeline.
 
-### Cache sai phạm vi
+### Caching at the Wrong Scope
 
-Cache kết quả phụ thuộc user, tenant hoặc dữ liệu thay đổi có thể trả về kết quả cũ hoặc rò rỉ dữ liệu giữa người dùng. Phân biệt cache parse artifact với cache kết quả thực thi.
+Caching results that depend on user, tenant, or changing data can return stale results or leak data across users. Separate parse-artifact caching from execution-result caching.
 
-### Không quản lý side effect
+### Unmanaged Side Effects
 
-Nếu một action cập nhật hệ thống rồi lần chạy thất bại, trạng thái có thể không nhất quán. Xác định transaction, idempotency và retry policy tại ranh giới tích hợp.
+If an action updates a system and the run then fails, state can become inconsistent. Define transactions, idempotency, and retry policies at the integration boundary.
 
-### Trộn lỗi chương trình với lỗi hạ tầng
+### Mixing Program Errors with Infrastructure Errors
 
-Một lỗi kiểu hoặc thiếu hàm khác với timeout của dịch vụ ngoài. Phân loại lỗi giúp retry và thông báo cho người dùng đúng cách.
+A type error or missing function is different from an external service timeout. Classifying errors helps handle retries and notify users properly.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Thông dịch DSL là quá trình phân tích một chương trình chuyên biệt và thực hiện ý nghĩa của nó trong runtime. Interpreter có thể duyệt trực tiếp AST, chạy bytecode trên virtual machine hoặc kết hợp nhiều cách tiếp cận. Dù chọn kiến trúc nào, hệ thống cần có mô hình giá trị, môi trường biến, quy tắc đánh giá biểu thức, cơ chế gọi hàm và cách xử lý lỗi rõ ràng.
+DSL interpretation is the process of analyzing a specialized program and executing its meaning at runtime. An interpreter can traverse the AST directly, run bytecode on a virtual machine, or combine multiple approaches. Whichever architecture is chosen, the system needs a clear value model, variable environments, expression evaluation rules, function-call mechanisms, and error handling.
 
-Một interpreter dùng trong ứng dụng thực tế còn phải quản lý scope, closure, side effect, tính xác định, giới hạn tài nguyên, capability và khả năng quan sát thực thi. Các ranh giới giữa DSL và ứng dụng chủ nên được thể hiện bằng binding hoặc function registry có hợp đồng ổn định.
+An interpreter used in production applications must also manage scope, closures, side effects, determinism, resource limits, capabilities, and execution observability. Boundaries between the DSL and the host application should be expressed through bindings or function registries with stable contracts.
 
-Khi xây dựng interpreter, hãy bắt đầu từ ngữ nghĩa cần hỗ trợ, chọn kiến trúc đơn giản đáp ứng được yêu cầu, giữ liên kết từ runtime về vị trí nguồn và bổ sung giới hạn an toàn ngay trong thiết kế. Điều đó giúp DSL có thể thực thi nhất quán, dễ debug và kiểm soát được khi được dùng trong hệ thống lớn.
+When building an interpreter, start from the semantics that need to be supported, choose the simplest architecture that meets requirements, maintain links from runtime back to source locations, and build safety limits directly into the design. That keeps the DSL executing consistently, easy to debug, and controllable when used in large systems.

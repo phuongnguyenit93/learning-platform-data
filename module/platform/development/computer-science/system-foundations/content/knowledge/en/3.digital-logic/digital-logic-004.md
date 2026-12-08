@@ -1,343 +1,343 @@
-# Latch, flip-flop, thanh ghi và cách lưu một bit
+# Latches, Flip-Flops, Registers, and How One Bit Is Stored
 
-Một mạch số không chỉ tính toán kết quả từ đầu vào hiện tại. Nhiều mạch còn phải ghi nhớ một giá trị để sử dụng ở thời điểm sau. Ví dụ, bộ đếm cần nhớ số lần đã đếm, CPU cần giữ toán hạng và địa chỉ lệnh, còn bộ điều khiển cần nhớ đang ở bước nào của quy trình. Khả năng ghi nhớ đó bắt đầu từ một phần tử rất nhỏ: mạch lưu được **một bit**.
+A digital circuit does not only compute results from current inputs. Many circuits must also remember a value for use at a later time. For example, a counter needs to remember how many times it has counted, a CPU needs to hold operands and instruction addresses, and a controller needs to remember which step of a process it is in. That ability to remember begins with a tiny element: a circuit that can store **one bit**.
 
-Hai nhóm phần tử lưu trữ cơ bản là **latch** và **flip-flop**. Cả hai đều có thể giữ trạng thái nhị phân, nhưng khác nhau ở thời điểm cho phép dữ liệu đi vào. Latch nhạy theo mức tín hiệu điều khiển; flip-flop thường lấy mẫu dữ liệu tại một cạnh clock. Ghép nhiều phần tử một bit lại với nhau sẽ tạo thành **thanh ghi** (*register*) để lưu một từ nhị phân.
+The two basic categories of storage elements are **latches** and **flip-flops**. Both can hold a binary state, but they differ in when they allow data to enter. A latch is sensitive to the control signal level; a flip-flop typically samples data at a clock edge. Grouping multiple one-bit elements together forms a **register** to store a binary word.
 
-Bài học này đi từ nguyên lý lưu một bit, các loại latch và flip-flop, bảng hoạt động, yêu cầu thời gian đến cách xây dựng thanh ghi và ứng dụng trong CPU.
+This lesson moves from the principle of storing one bit, types of latches and flip-flops, operating tables, and timing requirements to building registers and their applications in a CPU.
 
-## 1. Lưu một bit nghĩa là gì?
+## 1. What Does Storing One Bit Mean?
 
-Một bit chỉ có hai giá trị logic: 0 hoặc 1. Để lưu bit, mạch phải duy trì được một trong hai trạng thái ngay cả khi tín hiệu đầu vào thay đổi hoặc không còn tác động.
+A bit has only two logic values: 0 or 1. To store a bit, a circuit must maintain one of the two states even after input signals change or stop asserting.
 
-Một mạch tổ hợp như AND hay XOR không tự ghi nhớ đầu vào cũ. Khi đầu vào thay đổi, đầu ra thay đổi theo hàm logic của đầu vào hiện tại. Muốn lưu trạng thái, mạch cần một cơ chế hồi tiếp và một phần tử có hai trạng thái ổn định.
+A combinational circuit like AND or XOR does not remember old inputs on its own. When an input changes, the output changes according to the Boolean function of the current inputs. To store state, a circuit needs a feedback mechanism and an element with two stable states.
 
-### Mạch hai trạng thái ổn định
+### A circuit with two stable states
 
-Một cách hình dung là nối chéo hai cổng đảo để đầu ra của mỗi cổng tác động ngược lại đầu vào của cổng kia. Cấu trúc hồi tiếp dương này có thể duy trì một trong hai trạng thái:
+One way to visualize this is cross-coupling two inverters so that each inverter's output feeds back into the other's input. This positive feedback structure can maintain either of two states:
 
-- Q = 1 và Q̅ = 0.
-- Q = 0 và Q̅ = 1.
+- Q = 1 and Q̅ = 0.
+- Q = 0 and Q̅ = 1.
 
-Khi mạch đã ổn định, Q và Q̅ là hai giá trị bù nhau. Tác động điều khiển thích hợp có thể chuyển mạch từ trạng thái này sang trạng thái kia. Sau khi tác động kết thúc, hồi tiếp giữ trạng thái mới.
+Once the circuit has stabilized, Q and Q̅ are complementary values. Appropriate control actions can switch the circuit from one state to the other. After the control action ends, feedback holds the new state.
 
-Đây là nguyên lý nền tảng của các mạch chốt hai trạng thái (*bistable circuits*). Latch và flip-flop là những phần tử lưu trữ được xây dựng từ các cấu trúc như vậy cùng với logic điều khiển.
+This is the fundamental principle of **bistable circuits**. Latches and flip-flops are storage elements built from such structures combined with control logic.
 
-### Vì sao mạch cần hồi tiếp?
+### Why does a circuit need feedback?
 
-Nếu không có hồi tiếp lưu trạng thái, đầu ra chỉ phản ánh đầu vào hiện tại. Hồi tiếp cho phép kết quả trước đó tiếp tục ảnh hưởng đến đầu ra sau khi đầu vào điều khiển đã thay đổi. Chính đặc điểm này tạo ra bộ nhớ.
+Without state-holding feedback, the output only reflects current inputs. Feedback allows the prior result to continue influencing the output after control inputs have changed. This property is what creates memory.
 
-Trong mạch tích hợp, các phần tử lưu trữ được tạo từ transistor. Ví dụ, một ô SRAM 6 transistor dùng hai inverter mắc hồi tiếp chéo cùng các transistor truy cập để lưu một bit khi còn được cấp nguồn. Đây là một ứng dụng của nguyên lý hai trạng thái ổn định, dù cấu trúc ô SRAM và latch logic không hoàn toàn giống nhau.
+In integrated circuits, storage elements are built from transistors. For example, a 6-transistor SRAM cell uses two cross-coupled inverters along with access transistors to store one bit while powered. This is an application of the bistable principle, though the structure of an SRAM cell and a logic latch are not identical.
 
-## 2. SR latch: phần tử lưu trữ cơ bản
+## 2. SR Latch: The Basic Storage Element
 
-**SR latch** có hai đầu vào điều khiển:
+An **SR latch** has two control inputs:
 
-- **S (Set):** yêu cầu đặt trạng thái Q thành 1.
-- **R (Reset):** yêu cầu đặt trạng thái Q thành 0.
+- **S (Set):** requests setting state Q to 1.
+- **R (Reset):** requests resetting state Q to 0.
 
-Đầu ra thường gồm Q và Q̅. Một SR latch có thể được tạo bằng hai cổng NOR mắc hồi tiếp chéo hoặc hai cổng NAND với đầu vào điều khiển tích cực mức thấp.
+Outputs typically include Q and Q̅. An SR latch can be built using two cross-coupled NOR gates or two NAND gates with active-low control inputs.
 
-### 2.1. SR latch dùng cổng NOR
+### 2.1. SR latch using NOR gates
 
-Với cấu trúc NOR, S và R tích cực mức cao. Bảng hoạt động:
+With the NOR structure, S and R are active-high. Truth/operation table:
 
-| S | R | Q kế tiếp | Ý nghĩa |
+| S | R | Next Q | Meaning |
 |---:|---:|---|---|
-| 0 | 0 | Giữ Q trước đó | Hold |
+| 0 | 0 | Hold previous Q | Hold |
 | 1 | 0 | 1 | Set |
 | 0 | 1 | 0 | Reset |
-| 1 | 1 | Không hợp lệ | Cả hai đầu ra bị ép về 0 trong lúc tác động |
+| 1 | 1 | Invalid | Both outputs are forced to 0 while asserted |
 
-Khi S = 0 và R = 0, hai cổng NOR duy trì trạng thái qua hồi tiếp. Khi S = 1, latch được đặt; khi R = 1, latch được xóa.
+When S = 0 and R = 0, the two NOR gates maintain the state through feedback. When S = 1, the latch is set; when R = 1, the latch is cleared.
 
-Trường hợp S = R = 1 không hợp lệ vì Q và Q̅ cùng bị ép xuống 0, không còn là hai giá trị bù nhau. Khi cả hai đầu vào trở lại 0, trạng thái cuối có thể phụ thuộc vào độ trễ thực tế của hai cổng. Vì vậy, thiết kế không được chủ động sử dụng tổ hợp đầu vào này.
+The S = R = 1 case is invalid because Q and Q̅ are both forced to 0, no longer complementary. When both inputs return to 0, the final state may depend on the actual delays of the two gates. Therefore, a design must not deliberately use this input combination.
 
-### 2.2. SR latch dùng cổng NAND
+### 2.2. SR latch using NAND gates
 
-Một SR latch khác dùng hai cổng NAND. Trong cấu trúc này, đầu vào thường được ký hiệu S̅ và R̅ để nhấn mạnh chúng **tích cực mức thấp**:
+Another SR latch uses two NAND gates. In this structure, the inputs are commonly denoted S̅ and R̅ to emphasize that they are **active-low**:
 
-| S̅ | R̅ | Q kế tiếp | Ý nghĩa |
+| S̅ | R̅ | Next Q | Meaning |
 |---:|---:|---|---|
-| 0 | 0 | Không hợp lệ | Cả hai đầu ra bị ép lên 1 trong lúc tác động |
+| 0 | 0 | Invalid | Both outputs are forced to 1 while asserted |
 | 0 | 1 | 1 | Set |
 | 1 | 0 | 0 | Reset |
-| 1 | 1 | Giữ Q trước đó | Hold |
+| 1 | 1 | Hold previous Q | Hold |
 
-Hai phiên bản NOR và NAND có bảng đầu vào khác nhau vì mức kích hoạt khác nhau. Khi đọc sơ đồ hoặc datasheet, cần kiểm tra đầu vào tích cực mức cao hay thấp; không nên chỉ nhìn tên S và R rồi giả định cùng một quy ước.
+The NOR and NAND versions have different input tables because their active levels differ. When reading a schematic or datasheet, check whether the inputs are active-high or active-low; do not assume the same convention just from seeing the names S and R.
 
-### 2.3. Ưu điểm và giới hạn của SR latch
+### 2.3. Advantages and limitations of the SR latch
 
-SR latch có cấu trúc đơn giản và minh họa rõ cách một mạch hồi tiếp lưu trạng thái. Tuy nhiên:
+The SR latch has a simple structure and clearly illustrates how a feedback circuit stores state. However:
 
-- Hai đầu vào có thể tạo ra tổ hợp không hợp lệ.
-- Không có tín hiệu clock để phối hợp thời điểm cập nhật với các phần tử khác.
-- Nếu đầu vào thay đổi không đúng trình tự, trạng thái sau cùng có thể khó dự đoán.
+- Two inputs can create an invalid combination.
+- There is no clock signal to coordinate update timing with other elements.
+- If inputs change in an improper sequence, the final state can be unpredictable.
 
-Vì vậy, các thiết kế số đồng bộ thường dùng latch có điều khiển hoặc flip-flop để quản lý thời điểm dữ liệu được chấp nhận.
+Therefore, synchronous digital designs typically use gated latches or flip-flops to manage when data is accepted.
 
-## 3. D latch: lưu dữ liệu theo mức Enable
+## 3. D Latch: Storing Data by Enable Level
 
-**D latch** có đầu vào dữ liệu D và tín hiệu cho phép E (Enable). Nó loại bỏ tổ hợp Set/Reset không hợp lệ của SR latch bằng cách dùng một đầu vào dữ liệu duy nhất cùng logic điều khiển.
+A **D latch** has a data input D and an enable signal E (Enable). It eliminates the invalid Set/Reset combination of the SR latch by using a single data input together with control logic.
 
-Với D latch tích cực mức cao:
+For an active-high D latch:
 
-- Khi E = 1, latch **mở** (*transparent*): Q theo D sau độ trễ lan truyền.
-- Khi E = 0, latch **đóng**: Q giữ giá trị đã có ngay trước khi latch đóng.
+- When E = 1, the latch is **transparent** (open): Q follows D after propagation delay.
+- When E = 0, the latch is **closed**: Q holds the value it had right before the latch closed.
 
-Bảng hoạt động:
+Operation table:
 
-| E | D | Q kế tiếp | Ý nghĩa |
+| E | D | Next Q | Meaning |
 |---:|---:|---|---|
-| 0 | X | Giữ Q trước đó | Đóng, không nhận dữ liệu |
-| 1 | 0 | 0 | Theo dữ liệu |
-| 1 | 1 | 1 | Theo dữ liệu |
+| 0 | X | Hold previous Q | Closed, does not accept data |
+| 1 | 0 | 0 | Follows data |
+| 1 | 1 | 1 | Follows data |
 
-Ký hiệu X nghĩa là giá trị D không ảnh hưởng đến Q trong hàng đó.
+The symbol X means the value of D does not affect Q in that row.
 
-### Minh họa theo thời gian
+### Timing illustration
 
     Enable:  ____/‾‾‾‾‾‾‾\________
     D:       __0___1___0___1______
     Q:       __0___1___0___1______
-                      giữ giá trị cuối
+                      holds last value
 
-Khi Enable ở mức 1, mọi thay đổi hợp lệ của D có thể truyền ra Q. Khi Enable chuyển về 0, Q giữ giá trị cuối cùng. Do đó, latch nhạy theo **mức** Enable, không chỉ tại cạnh chuyển mức.
+While Enable is at level 1, any valid change on D can propagate to Q. When Enable returns to 0, Q holds the last value. Thus, a latch is sensitive to the **level** of Enable, not just a transition edge.
 
-### D latch được dùng khi nào?
+### When is a D latch used?
 
-D latch phù hợp với các mạch cần lưu dữ liệu trong một khoảng điều khiển. Một số thiết kế dùng latch hai pha hoặc latch có xung điều khiển để tổ chức datapath. Tuy nhiên, phải phân tích cẩn thận thời gian mở, đóng và khả năng dữ liệu truyền qua nhiều tầng latch.
+D latches suit circuits that need to store data during a controlled interval. Some designs use two-phase latches or pulsed latches to organize a datapath. However, opening and closing times and the possibility of data racing through multiple latch stages must be analyzed carefully.
 
-Nếu một thiết kế vô tình để Enable luôn ở mức kích hoạt, latch không còn giữ dữ liệu theo mong muốn mà Q tiếp tục theo D. Đây là lỗi thường gặp khi tín hiệu điều khiển hoặc logic tạo Enable bị cấu hình sai.
+If a design accidentally leaves Enable permanently asserted, the latch no longer holds data as intended and Q continues to follow D. This is a common bug when control signals or Enable-generation logic are misconfigured.
 
-## 4. Flip-flop: lấy mẫu tại cạnh clock
+## 4. Flip-Flop: Sampling at a Clock Edge
 
-**Flip-flop** là phần tử lưu trạng thái thường cập nhật đầu ra tại một cạnh xác định của tín hiệu clock. Với D flip-flop kích hoạt cạnh lên:
+A **flip-flop** is a state-storage element that typically updates its output at a specific edge of a clock signal. For a rising-edge-triggered D flip-flop:
 
-- Tại cạnh lên của clock, phần tử lấy mẫu D.
-- Sau độ trễ clock-to-Q, đầu ra Q chuyển sang giá trị đã lấy mẫu.
-- Giữa hai cạnh lên, Q giữ nguyên, trừ khi có tín hiệu điều khiển bất đồng bộ tác động.
+- At the rising edge of the clock, the element samples D.
+- After the clock-to-Q delay, output Q transitions to the sampled value.
+- Between two rising edges, Q stays constant, unless an asynchronous control signal acts.
 
-Mô hình hoạt động:
+Operating model:
 
-    Tại cạnh clock kích hoạt: Q mới = D được lấy mẫu
-    Giữa các cạnh clock:      Q giữ giá trị trước đó
+    At active clock edge: new Q = sampled D
+    Between clock edges:  Q holds previous value
 
 ### 4.1. D flip-flop
 
-D flip-flop là loại phổ biến vì hành vi đơn giản: giá trị D tại cạnh clock kích hoạt trở thành trạng thái Q tiếp theo.
+The D flip-flop is widely used because of its simple behavior: the value of D at the active clock edge becomes the next state Q.
 
-| D tại cạnh clock | Q sau cạnh clock |
+| D at clock edge | Q after clock edge |
 |---:|---:|
 | 0 | 0 |
 | 1 | 1 |
 
-Khác với D latch, D flip-flop không cho D truyền liên tục đến Q trong toàn bộ khoảng clock ở một mức. Nó chỉ lấy mẫu tại cạnh được quy định.
+Unlike a D latch, a D flip-flop does not let D pass continuously to Q throughout the entire interval when the clock is at one level. It samples only at the designated edge.
 
-### 4.2. Cạnh lên và cạnh xuống
+### 4.2. Rising edge and falling edge
 
-Flip-flop có thể được kích hoạt bởi:
+Flip-flops can be triggered by:
 
-- **Cạnh lên (positive/rising edge):** clock chuyển từ 0 lên 1.
-- **Cạnh xuống (negative/falling edge):** clock chuyển từ 1 xuống 0.
+- **Rising edge (positive edge):** clock transitions from 0 to 1.
+- **Falling edge (negative edge):** clock transitions from 1 to 0.
 
-Ký hiệu cạnh kích hoạt thường được thể hiện bằng dấu tam giác ở chân clock của ký hiệu flip-flop; một vòng tròn nhỏ có thể biểu thị cực tính đảo hoặc kích hoạt cạnh xuống tùy ký hiệu chuẩn được dùng.
+The edge-trigger symbol is usually shown as a triangle on the flip-flop's clock pin; a small circle (bubble) may indicate inverted polarity or falling-edge triggering depending on the symbol standard used.
 
-### 4.3. Tạo flip-flop từ latch
+### 4.3. Building a flip-flop from latches
 
-Một cách triển khai khái niệm là ghép hai latch nhạy theo hai pha clock ngược nhau, gọi là cấu trúc **master-slave**. Master nhận dữ liệu trong một pha, slave nhận trạng thái từ master ở pha còn lại. Nhờ vậy, đầu ra chỉ thay đổi tại một cạnh clock theo thiết kế.
+One conceptual implementation chains two latches sensitive to opposite clock phases, called a **master-slave** structure. The master accepts data during one phase, and the slave receives the state from the master during the other phase. Consequently, the output changes only at one designed clock edge.
 
-Đây là mô hình giải thích nguyên lý. Flip-flop trong mạch tích hợp thực tế có thể dùng nhiều cấu trúc transistor khác nhau, không nhất thiết được triển khai đúng bằng hai khối latch rời như sơ đồ khái niệm.
+This is a conceptual model explaining the principle. Flip-flops in actual integrated circuits may use various transistor topologies and are not necessarily implemented as two discrete latch blocks as drawn conceptually.
 
-## 5. Các loại flip-flop thường gặp
+## 5. Common Types of Flip-Flops
 
-Ngoài D flip-flop, giáo trình logic số thường giới thiệu SR, JK và T flip-flop. Chúng khác nhau ở cách đầu vào điều khiển trạng thái kế tiếp.
+Besides the D flip-flop, digital logic courses typically introduce SR, JK, and T flip-flops. They differ in how inputs control the next state.
 
 ### 5.1. SR flip-flop
 
-SR flip-flop lấy mẫu đầu vào S và R tại cạnh clock kích hoạt. Với quy ước S và R tích cực mức cao:
+An SR flip-flop samples inputs S and R at the active clock edge. Under the active-high S and R convention:
 
-| S | R | Q kế tiếp | Ý nghĩa |
+| S | R | Next Q | Meaning |
 |---:|---:|---|---|
-| 0 | 0 | Q | Giữ |
+| 0 | 0 | Q | Hold |
 | 0 | 1 | 0 | Reset |
 | 1 | 0 | 1 | Set |
-| 1 | 1 | Không hợp lệ | Trạng thái cấm theo loại SR cơ bản |
+| 1 | 1 | Invalid | Forbidden state in the basic SR type |
 
-Tổ hợp S = R = 1 vẫn là trạng thái không hợp lệ của SR flip-flop cơ bản.
+The S = R = 1 combination remains invalid for a basic SR flip-flop.
 
 ### 5.2. JK flip-flop
 
-JK flip-flop cải thiện SR flip-flop bằng cách quy định trường hợp cả hai đầu vào đều bằng 1 là đảo trạng thái:
+A JK flip-flop improves on the SR flip-flop by defining the case where both inputs equal 1 as toggling the state:
 
-| J | K | Q kế tiếp | Ý nghĩa |
+| J | K | Next Q | Meaning |
 |---:|---:|---|---|
-| 0 | 0 | Q | Giữ |
+| 0 | 0 | Q | Hold |
 | 0 | 1 | 0 | Reset |
 | 1 | 0 | 1 | Set |
 | 1 | 1 | Q̅ | Toggle |
 
-Khi J = K = 1, mỗi cạnh clock kích hoạt làm Q đảo từ 0 sang 1 hoặc từ 1 sang 0. JK flip-flop có thể dùng trong thiết kế bộ đếm và các mạch điều khiển.
+When J = K = 1, each active clock edge flips Q from 0 to 1 or from 1 to 0. JK flip-flops can be used in counter designs and control circuits.
 
 ### 5.3. T flip-flop
 
-T flip-flop có một đầu vào T:
+A T flip-flop has a single input T:
 
-| T | Q kế tiếp | Ý nghĩa |
+| T | Next Q | Meaning |
 |---:|---|---|
-| 0 | Q | Giữ |
-| 1 | Q̅ | Đảo trạng thái |
+| 0 | Q | Hold |
+| 1 | Q̅ | Toggle state |
 
-T flip-flop thường được dùng để xây dựng bộ đếm. Nếu T luôn bằng 1, Q đổi trạng thái sau mỗi cạnh clock kích hoạt.
+T flip-flops are commonly used to build counters. If T is held at 1, Q changes state after every active clock edge.
 
-### 5.4. Phương trình đặc trưng
+### 5.4. Characteristic equations
 
-Các phương trình sau mô tả trạng thái kế tiếp của những flip-flop cơ bản:
+The following equations describe the next state of the basic flip-flops:
 
-| Loại | Phương trình đặc trưng |
+| Type | Characteristic Equation |
 |---|---|
 | D | Q(next) = D |
 | T | Q(next) = Q XOR T |
 | JK | Q(next) = (J AND NOT Q) OR (NOT K AND Q) |
-| SR | Q(next) = S OR ((NOT R) AND Q), với S = R = 1 bị cấm |
+| SR | Q(next) = S OR ((NOT R) AND Q), with S = R = 1 forbidden |
 
-Phương trình SR chỉ áp dụng cho các tổ hợp hợp lệ theo quy ước S/R tích cực mức cao. Các biến thể tích cực mức thấp cần đổi phương trình hoặc bảng đầu vào tương ứng.
+The SR equation applies only to valid combinations under the active-high S/R convention. Active-low variants require adjusting the equation or input table accordingly.
 
-## 6. Latch và flip-flop khác nhau ở đâu?
+## 6. Where Do Latches and Flip-Flops Differ?
 
-| Tiêu chí | Latch | Flip-flop |
+| Criterion | Latch | Flip-Flop |
 |---|---|---|
-| Cách điều khiển | Nhạy theo mức Enable | Thường nhạy theo cạnh clock |
-| Khi tín hiệu điều khiển đang kích hoạt | Dữ liệu có thể truyền qua latch | Đầu ra thường không theo D liên tục |
-| Thời điểm cập nhật | Trong khoảng latch mở | Tại cạnh clock được chọn |
-| Độ phức tạp thời gian | Phải quản lý cửa sổ trong suốt và thời gian đóng/mở | Phải đáp ứng setup/hold quanh cạnh clock |
-| Ứng dụng | Mạch chốt dữ liệu, thiết kế latch-based và một số giao tiếp | Thanh ghi đồng bộ, bộ đếm, pipeline và bộ điều khiển |
+| Control mechanism | Sensitive to Enable level | Typically sensitive to clock edge |
+| While control signal is active | Data can pass through the latch | Output typically does not follow D continuously |
+| Update instant | While the latch is open | At the selected clock edge |
+| Timing complexity | Must manage transparency window and open/close timing | Must satisfy setup/hold around the clock edge |
+| Applications | Data latching circuits, latch-based designs, and some interfaces | Synchronous registers, counters, pipelines, and controllers |
 
-Không nên nói latch không có clock trong mọi trường hợp. Latch có thể được điều khiển bằng một pha clock hoặc tín hiệu Enable sinh từ clock; điểm phân biệt là nó nhạy theo mức trong cửa sổ kích hoạt. Flip-flop thường được xem là phần tử nhạy cạnh.
+One should not say a latch never has a clock in all cases. A latch can be driven by a clock phase or a clock-derived Enable signal; the distinguishing feature is level sensitivity during the active window. A flip-flop is typically regarded as an edge-sensitive element.
 
-## 7. Các yêu cầu thời gian của flip-flop
+## 7. Flip-Flop Timing Requirements
 
-Flip-flop chỉ có thể lấy mẫu dữ liệu tin cậy nếu dữ liệu ổn định quanh cạnh clock. Hai yêu cầu cơ bản là **setup time** và **hold time**.
+A flip-flop can sample data reliably only if data is stable around the clock edge. Two basic requirements are **setup time** and **hold time**.
 
-- **Setup time (t_setup):** khoảng thời gian tối thiểu dữ liệu D phải ổn định trước cạnh clock kích hoạt.
-- **Hold time (t_hold):** khoảng thời gian tối thiểu dữ liệu D phải tiếp tục ổn định sau cạnh clock kích hoạt.
-- **Clock-to-Q delay (t_cq):** khoảng thời gian từ cạnh clock đến khi Q phản ánh giá trị mới.
+- **Setup time (t_setup):** the minimum time data D must remain stable before the active clock edge.
+- **Hold time (t_hold):** the minimum time data D must continue to remain stable after the active clock edge.
+- **Clock-to-Q delay (t_cq):** the time from the clock edge until Q reflects the new value.
 
     Clock:  ______/‾‾‾‾‾‾‾
-                  ↑ cạnh lấy mẫu
-    D:      ======== ổn định ========
+                  ↑ sampling edge
+    D:      ======== stable ========
              <setup>  ^  <hold>
                       |
-                 cạnh clock
+                 clock edge
 
-Nếu D thay đổi quá gần cạnh lấy mẫu, flip-flop có thể không xác định ngay được trạng thái 0 hay 1. Nó có thể rơi vào **metastability**: đầu ra tạm thời nằm ngoài mức logic hợp lệ và cần thời gian để ổn định.
+If D changes too close to the sampling edge, the flip-flop may fail to immediately resolve to 0 or 1. It can enter **metastability**: the output temporarily sits outside valid logic levels and needs time to settle.
 
-Metastability không thể bị loại bỏ hoàn toàn bằng cách tăng setup/hold trên giấy hoặc chỉ chọn một giá trị timeout. Trong thiết kế đồng bộ, cần phân tích đường truyền dữ liệu và clock. Khi đưa tín hiệu bất đồng bộ vào một miền clock, thường dùng mạch đồng bộ hóa, chẳng hạn hai D flip-flop nối tiếp, để giảm xác suất trạng thái metastable lan đến logic sử dụng.
+Metastability cannot be completely eliminated by increasing setup/hold on paper or simply picking a timeout value. In synchronous design, data and clock paths must be analyzed. When bringing an asynchronous signal into a clock domain, a synchronizer circuit—such as two D flip-flops in series—is typically used to reduce the probability of a metastable state propagating into downstream logic.
 
-### Đồng bộ tín hiệu bất đồng bộ
+### Synchronizing asynchronous signals
 
-Một nút nhấn, tín hiệu từ thiết bị ngoài hoặc tín hiệu từ miền clock khác có thể thay đổi không theo cạnh clock của mạch nhận. Một bộ đồng bộ hai tầng thường có dạng:
+A push button, signal from an external device, or signal from another clock domain may change independently of the receiving circuit's clock edges. A two-stage synchronizer typically takes the form:
 
-    Tín hiệu ngoài
+    External signal
          |
          v
-    [D flip-flop 1] ---> [D flip-flop 2] ---> Logic sử dụng
+    [D flip-flop 1] ---> [D flip-flop 2] ---> Downstream logic
           ^                    ^
           |                    |
-        Clock chung của miền nhận
+        Shared clock of receiving domain
 
-Tầng đầu có thể gặp metastability khi lấy mẫu. Tầng thứ hai lấy mẫu muộn hơn, tạo thêm thời gian để đầu ra tầng đầu ổn định. Cách này giảm xác suất lỗi lan truyền xuống mức rất thấp trong điều kiện thiết kế phù hợp, nhưng không tạo ra bảo đảm xác suất bằng 0.
+The first stage may experience metastability while sampling. The second stage samples later, providing additional time for the first stage's output to stabilize. This reduces the probability of error propagation to a very low level under proper design conditions, though it does not give a zero-probability guarantee.
 
-## 8. Reset và Enable
+## 8. Reset and Enable
 
-Nhiều latch và flip-flop có thêm đầu vào điều khiển để đưa trạng thái về giá trị xác định hoặc quyết định có nạp dữ liệu mới hay không.
+Many latches and flip-flops include additional control inputs to force the state to a known value or decide whether to load new data.
 
-### Reset đồng bộ
+### Synchronous reset
 
-Reset đồng bộ chỉ được lấy mẫu tại cạnh clock kích hoạt. Khi reset đang được khẳng định tại cạnh đó, flip-flop chuyển về trạng thái reset. Nếu reset thay đổi giữa hai cạnh, trạng thái Q thường chưa thay đổi cho đến cạnh clock tiếp theo.
+A synchronous reset is sampled only at the active clock edge. When reset is asserted at that edge, the flip-flop moves to the reset state. If reset changes between two edges, state Q typically does not change until the next clock edge.
 
-### Reset bất đồng bộ
+### Asynchronous reset
 
-Reset bất đồng bộ có thể tác động lên trạng thái mà không cần chờ cạnh clock. Cách này hữu ích khi cần đưa mạch về trạng thái an toàn ngay cả khi clock chưa chạy. Tuy nhiên, việc nhả reset cần được thiết kế cẩn thận để tránh vi phạm yêu cầu thời gian hoặc làm các flip-flop rời reset không đồng bộ với nhau.
+An asynchronous reset can force the state without waiting for a clock edge. This is useful when the circuit must be placed in a safe state even before the clock is running. However, releasing an asynchronous reset must be designed carefully to avoid timing violations or causing flip-flops to exit reset out of sync with one another.
 
 ### Enable
 
-Enable cho phép thanh ghi hoặc flip-flop nhận dữ liệu mới khi được kích hoạt. Khi Enable không kích hoạt, phần tử giữ trạng thái cũ.
+Enable allows a register or flip-flop to accept new data when asserted. When Enable is inactive, the element holds its old state.
 
-Với D flip-flop có enable đồng bộ:
+For a D flip-flop with synchronous enable:
 
-| Enable | D | Q kế tiếp |
+| Enable | D | Next Q |
 |---:|---:|---|
 | 0 | X | Q |
 | 1 | 0 | 0 |
 | 1 | 1 | 1 |
 
-Enable giúp tránh ghi lại dữ liệu khi không cần thiết và có thể hỗ trợ giảm hoạt động chuyển mạch trong mạch. Nó không giống reset: Enable quyết định có nạp dữ liệu mới hay giữ giá trị, còn reset đưa trạng thái về giá trị đã quy định.
+Enable avoids rewriting data unnecessarily and can help reduce switching activity in the circuit. It is not the same as reset: Enable decides whether to load new data or hold the value, whereas reset forces the state to a predefined value.
 
-## 9. Thanh ghi: ghép nhiều phần tử lưu một bit
+## 9. Registers: Combining Multiple One-Bit Storage Elements
 
-**Thanh ghi** (*register*) là nhóm phần tử lưu trữ dùng để giữ một từ nhị phân. Một thanh ghi 8 bit có thể được tạo từ tám D flip-flop, một thanh ghi 32 bit từ 32 D flip-flop.
+A **register** is a group of storage elements used to hold a binary word. An 8-bit register can be built from eight D flip-flops, and a 32-bit register from 32 D flip-flops.
 
-Các flip-flop trong một thanh ghi thường dùng chung clock và có thể có chung tín hiệu enable hoặc reset. Mỗi flip-flop lưu một bit riêng.
+Flip-flops in a register typically share a common clock and may share enable or reset signals. Each flip-flop stores a separate bit.
 
-    D[7:0] ──> ┌────────────────────────────┐ ──> Q[7:0]
-              │ 8 D flip-flop dùng chung   │
-    Clock ───>│ clock và tín hiệu điều khiển│
-    Reset ───>│                            │
-              └────────────────────────────┘
+    D[7:0] ──> ┌──────────────────────────────┐ ──> Q[7:0]
+               │ 8 D flip-flops sharing       │
+    Clock ───> │ clock and control signals    │
+    Reset ───> │                              │
+               └──────────────────────────────┘
 
-Khi cạnh clock kích hoạt xuất hiện và Enable = 1, cả tám bit được lấy mẫu và lưu đồng thời. Khi Enable = 0, toàn bộ thanh ghi giữ từ dữ liệu cũ.
+When the active clock edge arrives and Enable = 1, all eight bits are sampled and stored simultaneously. When Enable = 0, the entire register holds the old data word.
 
-### 9.1. Thanh ghi song song
+### 9.1. Parallel registers
 
-Thanh ghi song song nạp tất cả bit cùng lúc. Ví dụ, thanh ghi 4 bit có thể nạp 1011 tại một cạnh clock. Sau cạnh đó, đầu ra Q[3:0] giữ 1011 cho đến khi có lần nạp hoặc reset tiếp theo.
+A parallel register loads all bits at the same time. For example, a 4-bit register can load 1011 on one clock edge. After that edge, output Q[3:0] holds 1011 until the next load or reset.
 
-Thanh ghi song song thường dùng để giữ:
+Parallel registers are commonly used to hold:
 
-- Toán hạng của ALU.
-- Kết quả trung gian.
-- Địa chỉ bộ nhớ.
-- Lệnh đang thực thi.
-- Trạng thái điều khiển.
+- ALU operands.
+- Intermediate results.
+- Memory addresses.
+- The currently executing instruction.
+- Control state.
 
-### 9.2. Thanh ghi dịch
+### 9.2. Shift registers
 
-**Thanh ghi dịch** (*shift register*) chuyển dữ liệu giữa các vị trí bit theo mỗi cạnh clock. Dữ liệu có thể dịch sang trái hoặc phải, đồng thời nhận bit mới ở một đầu.
+A **shift register** moves data between bit positions on each clock edge. Data can shift left or right while accepting a new bit at one end.
 
-Các kiểu giao tiếp thường gặp:
+Common interface types:
 
-| Kiểu | Ý nghĩa |
+| Type | Meaning |
 |---|---|
-| SISO | Serial-In, Serial-Out: nạp nối tiếp, xuất nối tiếp |
-| SIPO | Serial-In, Parallel-Out: nạp nối tiếp, xuất song song |
-| PISO | Parallel-In, Serial-Out: nạp song song, xuất nối tiếp |
-| PIPO | Parallel-In, Parallel-Out: nạp và xuất song song |
+| SISO | Serial-In, Serial-Out |
+| SIPO | Serial-In, Parallel-Out |
+| PISO | Parallel-In, Serial-Out |
+| PIPO | Parallel-In, Parallel-Out |
 
-Thanh ghi dịch có thể dùng để chuyển đổi nối tiếp/song song, tạo độ trễ theo chu kỳ hoặc dịch bit trong thuật toán. Cách dịch và vị trí bit mới phụ thuộc sơ đồ mạch và quy ước đánh số bit.
+Shift registers can be used for serial/parallel conversion, creating cycle delays, or shifting bits in algorithms. Shift direction and new bit placement depend on the circuit schematic and bit-numbering convention.
 
-## 10. Thanh ghi trong CPU
+## 10. Registers in a CPU
 
-CPU sử dụng nhiều thanh ghi để giữ dữ liệu và trạng thái cần thiết cho quá trình thực thi. Một số ví dụ:
+A CPU uses many registers to hold the data and state needed for execution. Some examples:
 
-- **General-purpose registers:** giữ toán hạng và kết quả trung gian.
-- **Program Counter (PC):** giữ địa chỉ lệnh tiếp theo hoặc địa chỉ lệnh theo quy ước của kiến trúc.
-- **Instruction Register:** trong một số mô hình CPU, giữ lệnh đang được giải mã hoặc thực thi.
-- **Status/Flag Register:** lưu các cờ như zero, carry, sign hoặc trạng thái điều khiển.
-- **Control registers:** lưu các thiết lập phục vụ quản lý CPU, bộ nhớ hoặc đặc quyền.
+- **General-purpose registers:** hold operands and intermediate results.
+- **Program Counter (PC):** holds the address of the next instruction or current instruction per the architecture's convention.
+- **Instruction Register:** in some CPU models, holds the instruction being decoded or executed.
+- **Status/Flag Register:** stores flags such as zero, carry, sign, or control status.
+- **Control registers:** store settings for managing the CPU, memory, or privilege levels.
 
-Trong một chu kỳ thực thi đơn giản:
+In a simple execution cycle:
 
-1. CPU đọc giá trị từ các thanh ghi nguồn.
-2. Mạch tổ hợp như ALU thực hiện phép tính.
-3. Kết quả được đưa đến đầu vào thanh ghi đích.
-4. Tại cạnh clock thích hợp, thanh ghi nhận giá trị mới.
-5. Trạng thái mới được dùng trong chu kỳ tiếp theo.
+1. The CPU reads values from source registers.
+2. Combinational circuits such as the ALU perform the computation.
+3. The result is routed to the destination register's input.
+4. At the appropriate clock edge, the register captures the new value.
+5. The new state is used in the next cycle.
 
-Như vậy, latch và flip-flop là phần tử lưu bit ở mức mạch; thanh ghi là nhóm phần tử lưu bit; còn kiến trúc CPU quy định vai trò và cách chương trình sử dụng các thanh ghi.
+Thus, latches and flip-flops are bit-storage elements at the circuit level; registers are groups of bit-storage elements; and the CPU architecture defines the roles and how programs use the registers.
 
-## 11. Ví dụ HDL: mô tả D flip-flop và thanh ghi
+## 11. HDL Example: Describing a D Flip-Flop and Register
 
-Ngôn ngữ mô tả phần cứng như SystemVerilog cho phép mô tả hành vi phần tử lưu trữ. Ví dụ D flip-flop với reset đồng bộ tích cực mức thấp:
+Hardware description languages such as SystemVerilog allow describing storage element behavior. Example of a D flip-flop with active-low synchronous reset:
 
     module dff_sync_reset (
         input  logic clk,
@@ -353,9 +353,9 @@ Ngôn ngữ mô tả phần cứng như SystemVerilog cho phép mô tả hành v
         end
     endmodule
 
-Reset trong ví dụ chỉ được kiểm tra tại cạnh lên của clock nên đây là reset đồng bộ. Toán tử gán không chặn <= thường được dùng trong khối tuần tự của SystemVerilog để mô tả cập nhật trạng thái.
+Reset in this example is checked only at the rising clock edge, so this is a synchronous reset. The nonblocking assignment operator <= is typically used in SystemVerilog sequential blocks to describe state updates.
 
-Ví dụ thanh ghi 8 bit có enable và reset đồng bộ:
+Example of an 8-bit register with enable and synchronous reset:
 
     module register8 (
         input  logic       clk,
@@ -372,48 +372,48 @@ Ví dụ thanh ghi 8 bit có enable và reset đồng bộ:
         end
     endmodule
 
-Khi reset được kích hoạt tại cạnh clock, thanh ghi về 0. Nếu reset không kích hoạt và en = 1, thanh ghi nạp d. Nếu en = 0, không có phép gán mới nên q giữ giá trị trước đó.
+When reset is asserted at the clock edge, the register clears to 0. If reset is inactive and en = 1, the register loads d. If en = 0, no new assignment occurs, so q holds its previous value.
 
-Reset bất đồng bộ sẽ cần đưa tín hiệu reset vào danh sách sự kiện, ví dụ always_ff @(posedge clk or negedge rst_n). Khi mô tả phần cứng thực, cần tuân theo quy tắc tổng hợp và thư viện cell của công nghệ mục tiêu.
+An asynchronous reset would require adding the reset signal to the event list, for example always_ff @(posedge clk or negedge rst_n). When describing real hardware, follow the synthesis rules and cell library of the target technology.
 
-## 12. Latch trong thiết kế và lỗi suy luận latch
+## 12. Latches in Design and Latch Inference Bugs
 
-Trong HDL, một khối logic được mô tả thiếu phép gán cho một số nhánh có thể khiến công cụ tổng hợp suy luận latch để giữ giá trị cũ. Ví dụ:
+In HDL, a logic block described with missing assignments in some branches can cause the synthesis tool to infer a latch to preserve the old value. For example:
 
     always_comb begin
         if (enable)
             q = d;
     end
 
-Khi enable = 0, q không được gán giá trị mới. Để giữ hành vi đã mô tả, công cụ có thể suy luận phần tử lưu trữ thay vì mạch tổ hợp thuần. Điều này thường là lỗi nếu người viết dự định tạo logic tổ hợp.
+When enable = 0, q is not assigned a new value. To preserve the described behavior, the tool may infer a storage element instead of pure combinational logic. This is usually a bug if the author intended to create combinational logic.
 
-Với logic tổ hợp, cần gán đầu ra trong mọi nhánh, thường bằng cách đặt giá trị mặc định trước câu lệnh điều kiện. Với logic tuần tự, nên mô tả rõ latch hoặc flip-flop theo cấu trúc và quy ước của ngôn ngữ HDL.
+For combinational logic, assign outputs in all branches, typically by setting default values before conditional statements. For sequential logic, explicitly describe latches or flip-flops according to HDL constructs and conventions.
 
-Không phải mọi latch đều xấu. Latch có thể được dùng có chủ đích trong thiết kế latch-based, mạch tiết kiệm công suất hoặc giao tiếp theo mức. Điều cần tránh là latch được suy luận ngoài ý muốn và làm thay đổi thời điểm dữ liệu được cập nhật.
+Not all latches are bad. Latches can be used intentionally in latch-based designs, low-power circuits, or level-sensitive interfaces. What must be avoided are unintended inferred latches that alter when data gets updated.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-- **Latch và flip-flop đều lưu trạng thái nhưng không cập nhật giống nhau.** Latch nhạy theo mức Enable; flip-flop thường nhạy theo cạnh clock.
-- **D latch không phải D flip-flop.** Khi Enable mở, D latch có thể cho dữ liệu truyền đến Q; D flip-flop chỉ lấy mẫu tại cạnh kích hoạt.
-- **Q̅ không phải lúc nào cũng bảo đảm là NOT Q trong trạng thái bất hợp lệ.** Với SR latch khi cả hai đầu vào cùng được kích hoạt, quan hệ bù có thể bị phá vỡ.
-- **SR latch NAND và SR latch NOR có cực tính đầu vào khác nhau.** Cần đọc ký hiệu gạch trên đầu vào hoặc bảng chân trị.
-- **Clock không phải tín hiệu dữ liệu.** Clock quy định thời điểm cập nhật trạng thái; D là giá trị được lấy mẫu.
-- **Metastability không thể bị loại bỏ tuyệt đối.** Mạch đồng bộ hóa chỉ giảm xác suất trạng thái không ổn định lan đến logic tiếp theo.
-- **Enable khác reset.** Enable quyết định có nạp dữ liệu hay giữ giá trị; reset đưa phần tử về trạng thái xác định.
-- **Thanh ghi không phải một ô nhớ duy nhất.** Nó thường là tập hợp nhiều phần tử lưu bit có điều khiển chung.
-- **Không phải mọi latch đều là lỗi thiết kế.** Latch có thể được dùng có chủ đích, nhưng latch suy luận ngoài ý muốn cần được kiểm tra.
+- **Latches and flip-flops both store state, but they do not update the same way.** Latches are sensitive to the Enable level; flip-flops are typically sensitive to a clock edge.
+- **A D latch is not a D flip-flop.** When Enable is open, a D latch can pass data to Q; a D flip-flop samples only at the active edge.
+- **Q̅ is not always guaranteed to be NOT Q in invalid states.** In an SR latch when both inputs are asserted together, the complementary relationship can be broken.
+- **NAND SR latches and NOR SR latches have different input polarities.** Always check the overbar notation on inputs or the truth table.
+- **A clock is not a data signal.** The clock specifies when state updates occur; D is the value being sampled.
+- **Metastability cannot be completely eliminated.** Synchronizer circuits only reduce the probability of an unstable state propagating to downstream logic.
+- **Enable differs from reset.** Enable decides whether to load data or hold a value; reset drives the element to a defined state.
+- **A register is not a single memory cell.** It is typically a collection of multiple bit-storage elements with shared control.
+- **Not every latch is a design bug.** Latches can be used intentionally, whereas unintentionally inferred latches must be examined.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao mạch hồi tiếp chéo có thể duy trì một bit sau khi đầu vào điều khiển thay đổi?
-2. SR latch dùng NOR có tổ hợp đầu vào nào không hợp lệ? Vì sao?
-3. SR latch dùng NAND khác SR latch dùng NOR ở cực tính đầu vào như thế nào?
-4. D latch hoạt động ra sao khi Enable = 1 và khi Enable = 0?
-5. D flip-flop lấy mẫu dữ liệu tại thời điểm nào?
-6. JK flip-flop xử lý trường hợp J = K = 1 như thế nào?
-7. Setup time, hold time và clock-to-Q delay mô tả những khoảng thời gian nào?
-8. Vì sao hai flip-flop nối tiếp thường được dùng để đồng bộ tín hiệu bất đồng bộ?
-9. Một thanh ghi 32 bit cần tối thiểu bao nhiêu phần tử lưu một bit nếu được xây dựng từ D flip-flop?
-10. Vì sao một khối always_comb thiếu phép gán ở một nhánh có thể làm công cụ tổng hợp suy luận latch?
+1. Why can a cross-coupled feedback circuit maintain one bit after control inputs change?
+2. Which input combination is invalid in a NOR SR latch? Why?
+3. How does a NAND SR latch differ from a NOR SR latch in input polarity?
+4. How does a D latch behave when Enable = 1 and when Enable = 0?
+5. At what moment does a D flip-flop sample data?
+6. How does a JK flip-flop handle the J = K = 1 case?
+7. What time intervals do setup time, hold time, and clock-to-Q delay describe?
+8. Why are two flip-flops in series commonly used to synchronize an asynchronous signal?
+9. At minimum, how many one-bit storage elements does a 32-bit register need if built from D flip-flops?
+10. Why can an always_comb block missing an assignment in one branch cause the synthesis tool to infer a latch?
 
-Khi trả lời được các câu hỏi này, người học có thể giải thích nguyên lý lưu một bit, phân biệt latch với flip-flop, đọc bảng hoạt động của các phần tử lưu trữ, hiểu các ràng buộc thời gian và mô tả cách ghép nhiều bit thành thanh ghi dùng trong mạch số và CPU.
+Once able to answer these questions, learners can explain the principle of storing one bit, distinguish latches from flip-flops, read operating tables for storage elements, understand timing constraints, and describe how multiple bits are combined into registers used in digital circuits and CPUs.

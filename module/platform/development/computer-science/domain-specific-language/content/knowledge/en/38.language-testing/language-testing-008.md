@@ -1,61 +1,61 @@
-# Kiểm thử tích hợp
+# Integration Testing
 
-Trong một hệ thống sử dụng ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL), các thành phần hiếm khi hoạt động độc lập. Parser tạo cú pháp cho semantic analyzer; semantic analyzer resolve kiểu và tham chiếu; compiler hoặc generator tạo artifact; runtime thực thi artifact; API, database, plugin và hệ thống ngoài cung cấp dữ liệu hoặc dịch vụ. Một thành phần có thể vượt qua unit test nhưng toàn bộ luồng vẫn thất bại do contract giữa hai thành phần không khớp, cấu hình môi trường sai hoặc artifact được sinh ra không tương thích với runtime.
+In a system using a Domain-Specific Language (DSL), components rarely operate in isolation. The parser produces syntax for the semantic analyzer; the semantic analyzer resolves types and references; the compiler or generator emits artifacts; the runtime executes artifacts; APIs, databases, plugins, and external systems supply data or services. An individual component may pass unit tests while the overall flow still fails due to contract mismatches between two components, misconfigured environments, or generated artifacts incompatible with the runtime.
 
-**Kiểm thử tích hợp (integration testing)** xác minh nhiều thành phần phối hợp đúng khi được kết nối qua các interface và môi trường thực tế hoặc gần thực tế. Trong DSL, kiểm thử tích hợp có thể bao phủ đường đi từ source text đến kết quả thực thi, từ khai báo API đến HTTP endpoint, từ schema đến database, hoặc từ plugin manifest đến extension được host gọi.
+**Integration testing** verifies that multiple components work together properly when wired through real or near-real interfaces and environments. For DSLs, integration testing can span paths from source text to execution results, from API declarations to HTTP endpoints, from schemas to databases, or from plugin manifests to host-invoked extensions.
 
-Mục tiêu là phát hiện lỗi ở ranh giới: dữ liệu truyền giữa các tầng có đúng định dạng không, dependency có được resolve đúng không, transaction có giữ invariant không, generated code có compile và chạy được không, event có được phát và xử lý đúng không, và lỗi từ hệ thống phụ thuộc có được chuyển thành kết quả phù hợp không. Một bộ integration test tốt tạo bằng chứng rằng các thành phần thật sự làm việc cùng nhau theo contract đã công bố.
+The goal is to uncover bugs at boundaries: whether data passed between layers matches expected formats, dependencies resolve accurately, transactions preserve invariants, generated code compiles and runs, events are published and processed properly, and errors from dependent systems translate into appropriate outcomes. A strong integration test suite provides evidence that components genuinely collaborate per published contracts.
 
-## 1. Kiểm thử tích hợp là gì?
+## 1. What Is Integration Testing?
 
-Unit test thường kiểm tra một hàm hoặc một đơn vị nhỏ trong isolation. Integration test kiểm tra tương tác giữa hai hay nhiều thành phần có contract cụ thể.
+Unit tests typically inspect a function or small unit in isolation. Integration tests inspect interactions across two or more components sharing concrete contracts.
 
-Ví dụ trong DSL compiler:
+Example in a DSL compiler:
 
-1. Đọc file DSL.
-2. Parse thành syntax tree.
-3. Resolve symbol và type.
-4. Tạo intermediate representation.
+1. Read the DSL file.
+2. Parse into a syntax tree.
+3. Resolve symbols and types.
+4. Build an intermediate representation.
 5. Generate Java source.
-6. Compile source.
-7. Nạp artifact vào runtime.
-8. Thực thi và kiểm tra kết quả.
+6. Compile the source.
+7. Load the artifact into the runtime.
+8. Execute and verify results.
 
-Một test chỉ gọi parser và kiểm tra AST là unit hoặc component test. Một test chạy từ DSL source qua generator, compiler và runtime xác minh nhiều ranh giới nên là integration test.
+A test invoking only the parser and checking the AST is a unit or component test. A test running from DSL source through the generator, compiler, and runtime exercises multiple boundaries and is an integration test.
 
-Ví dụ khác: API DSL sinh endpoint cho CreateOrder. Integration test có thể khởi động HTTP server, gửi JSON request, xác thực input, gọi service, ghi database và kiểm tra response cùng trạng thái lưu trữ.
+Another example: an API DSL generates an endpoint for `CreateOrder`. An integration test starts an HTTP server, sends a JSON request, validates input, invokes the service, writes to a database, and checks both the response and persisted state.
 
-Integration test không nhất thiết phải kết nối mọi hệ thống production. Mục đích là kiểm tra các contract quan trọng với mức độ chân thực phù hợp. Một số dependency có thể dùng database thật trong container; một số dịch vụ bên ngoài có thể dùng test server hoặc contract stub.
+Integration tests do not necessarily connect to every production system. Their purpose is verifying key contracts with an appropriate level of realism. Some dependencies can use real databases inside containers; external services may use test servers or contract stubs.
 
-## 2. Vì sao DSL cần kiểm thử tích hợp?
+## 2. Why Do DSLs Need Integration Testing?
 
-DSL thường có nhiều tầng và có thể sinh ra code hoặc cấu hình được hệ thống khác tiêu thụ. Lỗi có thể không nằm trong một hàm riêng lẻ mà xuất hiện khi các tầng kết hợp.
+DSLs typically span multiple layers and often emit code or configurations consumed by other systems. Faults may not reside inside a single function, surfacing only when layers combine.
 
-Các ví dụ:
+Examples:
 
-- Parser chấp nhận syntax nhưng AST builder bỏ mất annotation.
-- Type checker resolve đúng symbol nhưng generator dùng tên đã bị normalize sai.
-- Generator tạo Java source hợp lệ về cú pháp nhưng thiếu dependency runtime.
-- Schema generator tạo OpenAPI khác với behavior của HTTP handler.
-- Plugin đăng ký thành công nhưng host truyền context không đúng version.
-- Migration SQL chạy được trên database rỗng nhưng thất bại khi nâng cấp dữ liệu thật.
-- Event publisher gửi payload có field khác với consumer schema.
-- Cache trả artifact cũ sau khi một dependency DSL thay đổi.
+- The parser accepts syntax, yet the AST builder drops annotations.
+- The type checker resolves symbols properly, yet the generator uses wrongly normalized names.
+- The generator produces syntactically valid Java source that lacks runtime dependencies.
+- The schema generator produces OpenAPI differing from HTTP handler behavior.
+- A plugin registers cleanly, yet the host passes an incompatible context version.
+- Migration SQL runs on an empty database yet fails when upgrading real data.
+- An event publisher emits payloads whose fields differ from consumer schemas.
+- Caches return stale artifacts after a DSL dependency changes.
 
-Kiểm thử tích hợp giúp phát hiện:
-- Contract mismatch.
-- Cấu hình và wiring sai.
-- Dependency resolution sai.
-- Serialization/deserialization không tương thích.
-- Transaction và persistence issue.
-- Lifecycle và ordering bug.
-- Sai khác giữa generated artifact và runtime.
-- Lỗi retry, timeout, cancellation và resource cleanup.
-- Khác biệt giữa môi trường local, CI và production.
+Integration testing detects:
+- Contract mismatches.
+- Incorrect configuration and wiring.
+- Faulty dependency resolution.
+- Incompatible serialization/deserialization.
+- Transaction and persistence issues.
+- Lifecycle and ordering bugs.
+- Discrepancies between generated artifacts and runtimes.
+- Bugs in retries, timeouts, cancellations, and resource cleanup.
+- Differences across local, CI, and production environments.
 
-## 3. Ranh giới tích hợp trong một hệ thống DSL
+## 3. Integration Boundaries in a DSL System
 
-Trước khi viết test, cần xác định các ranh giới có nguy cơ cao.
+Before writing tests, identify high-risk boundaries.
 
 ~~~mermaid
 flowchart TD
@@ -71,63 +71,63 @@ flowchart TD
     J --> K[IDE and tooling]
 ~~~
 
-Các ranh giới thường gặp:
+Common boundaries:
 
-| Ranh giới | Điều cần xác minh |
+| Boundary | What to verify |
 |---|---|
-| Source → Parser | Encoding, syntax, source locations |
-| Parser → Semantic analyzer | AST shape, node identity, annotations |
-| Analyzer → Generator | Type, symbol, dependency metadata |
-| Generator → Build | Output path, source set, resource registration |
-| Build → Runtime | Dependency và version compatibility |
-| DSL API → HTTP framework | Route, binding, validation, error mapping |
-| Domain model → Database | Mapping, schema, transaction và constraint |
-| Plugin → Host | Extension contract, lifecycle và permissions |
-| Event producer → Consumer | Schema, ordering, delivery và idempotency |
-| CLI → Deployment provider | Credentials, target, result và audit |
+| Source -> Parser | Encoding, syntax, source locations |
+| Parser -> Semantic analyzer | AST shape, node identity, annotations |
+| Analyzer -> Generator | Types, symbols, dependency metadata |
+| Generator -> Build | Output paths, source sets, resource registration |
+| Build -> Runtime | Dependencies and version compatibility |
+| DSL API -> HTTP framework | Routes, binding, validation, error mapping |
+| Domain model -> Database | Mapping, schemas, transactions, and constraints |
+| Plugin -> Host | Extension contracts, lifecycle, and permissions |
+| Event producer -> Consumer | Schemas, ordering, delivery, and idempotency |
+| CLI -> Deployment provider | Credentials, targets, results, and audits |
 
-Không cần một test khổng lồ cho mọi thứ. Có thể viết test theo từng boundary và một số end-to-end flow đại diện.
+You do not need one monolithic test for everything. Write focused tests per boundary plus select representative end-to-end flows.
 
-## 4. Phân biệt unit, component, integration và end-to-end test
+## 4. Distinguishing Unit, Component, Integration, and End-to-End Tests
 
-Các loại test có phạm vi khác nhau:
+Each test level has a distinct scope:
 
-| Loại test | Phạm vi | Dependency |
+| Test type | Scope | Dependencies |
 |---|---|---|
-| Unit test | Hàm hoặc class nhỏ | Thường fake/mock |
-| Component test | Một thành phần với interface của nó | Có thể dùng dependency thật cục bộ |
-| Integration test | Nhiều thành phần được kết nối | Một phần hạ tầng thật hoặc test implementation |
-| End-to-end test | Luồng nghiệp vụ qua hệ thống gần hoàn chỉnh | Nhiều dịch vụ thật trong test environment |
-| Contract test | Một phía xác minh thỏa contract | Provider hoặc consumer được kiểm tra riêng |
+| Unit test | Small function or class | Typically fakes/mocks |
+| Component test | Single component with its interface | May use real local dependencies |
+| Integration test | Multiple wired components | Mix of real infrastructure or test implementations |
+| End-to-end test | Business flow across a nearly complete system | Multiple real services in a test environment |
+| Contract test | One side verifying contract compliance | Provider or consumer tested separately |
 
-Ví dụ:
-- Unit test kiểm tra hàm tính biểu thức.
-- Component test kiểm tra parser và AST factory.
-- Integration test kiểm tra parser, analyzer và generator.
-- End-to-end test gửi request qua API, ghi database và đọc kết quả.
-- Contract test xác minh OpenAPI client và server đồng thuận về request/response.
+Examples:
+- Unit test checks an expression evaluation function.
+- Component test checks the parser and AST factory.
+- Integration test checks the parser, analyzer, and generator.
+- End-to-end test sends a request via API, writes to the database, and reads results.
+- Contract test verifies OpenAPI client and server agree on requests/responses.
 
-Các loại test bổ sung cho nhau. Integration test không thay thế unit test vì test rộng thường khó định vị lỗi. Unit test cũng không thay thế integration test vì mock có thể che giấu contract mismatch.
+These test levels complement one another. Integration tests do not replace unit tests because wide tests make fault localization harder. Unit tests do not replace integration tests because mocks can hide contract mismatches.
 
-## 5. Chọn phạm vi integration test
+## 5. Choosing Integration Test Scope
 
-Một integration test nên có mục tiêu cụ thể. Ví dụ:
+An integration test should have a clear objective. Examples:
 
-- DSL source được parse và resolve qua module import.
-- Generated Java code compile với runtime API hiện hành.
-- Endpoint được sinh ra xử lý request hợp lệ và lỗi validation.
-- Repository lưu và tải lại aggregate đúng semantics.
-- Plugin được discover, load, register và invoke.
-- Event được publish, serialize, consume và deduplicate.
-- Build task nhận generated source như một input đúng.
+- DSL source parses and resolves across module imports.
+- Generated Java code compiles against the current runtime API.
+- Generated endpoints handle valid requests and validation errors.
+- Repositories save and reload aggregates with accurate semantics.
+- Plugins are discovered, loaded, registered, and invoked.
+- Events are published, serialized, consumed, and deduplicated.
+- Build tasks recognize generated sources as valid inputs.
 
-Nên chọn phạm vi theo ranh giới có rủi ro, tần suất thay đổi và mức độ ảnh hưởng khi lỗi. Một test không cần boot toàn bộ hệ thống nếu chỉ cần xác minh generator output và compiler integration.
+Select scope based on boundary risk, change frequency, and failure impact. A test does not need to boot the full application if it only needs to verify generator output and compiler integration.
 
-## 6. Thiết kế test fixture cho DSL
+## 6. Designing Test Fixtures for DSLs
 
-Test fixture là source, model, configuration hoặc dữ liệu được dùng để thiết lập test.
+Test fixtures are sources, models, configurations, or data prepared to set up tests.
 
-Một cấu trúc có thể là:
+Example layout:
 
 ~~~text
 src/test/resources/integration/
@@ -153,29 +153,29 @@ src/test/resources/integration/
       plugin.yml
 ~~~
 
-Fixture cần:
-- Nhỏ và tập trung vào một behavior.
-- Có tên mô tả ý nghĩa.
-- Dễ đọc và dễ cập nhật.
-- Không phụ thuộc path tuyệt đối trên máy.
-- Không chứa credential thật hoặc dữ liệu nhạy cảm.
-- Có expected result hoặc assertion rõ.
-- Được version cùng test để thay đổi có review.
+Fixtures must be:
+- Small and focused on a single behavior.
+- Descriptively named.
+- Easy to read and update.
+- Independent of local machine absolute paths.
+- Free of real credentials or sensitive data.
+- Paired with clear expected results or assertions.
+- Versioned alongside tests so changes get reviewed.
 
-Không nên dùng một fixture khổng lồ cho mọi test. Khi một fixture chứa nhiều tính năng, lỗi có thể khó định vị và thay đổi nhỏ dễ làm nhiều test thất bại không liên quan.
+Avoid one giant fixture covering all tests. When one fixture mixes numerous features, failures become hard to pinpoint and small edits break unrelated tests.
 
-## 7. Test harness và môi trường tích hợp
+## 7. Test Harnesses and Integration Environments
 
-Test harness chuẩn bị thành phần cần thiết, chạy test và dọn dẹp tài nguyên. Nó có thể:
-- Khởi động ứng dụng hoặc embedded server.
-- Tạo database/schema riêng.
-- Nạp DSL source và plugin.
-- Cấu hình clock, locale và environment.
-- Cung cấp test credentials.
-- Ghi log và artifact khi thất bại.
-- Dừng process và xóa resource sau test.
+A test harness prepares required components, runs tests, and cleans up resources. It can:
+- Start the application or an embedded server.
+- Provision isolated databases/schemas.
+- Load DSL sources and plugins.
+- Configure clocks, locales, and environments.
+- Supply test credentials.
+- Capture logs and artifacts on failure.
+- Stop processes and clean resources post-test.
 
-Một harness Java có thể dùng JUnit extension hoặc test fixture object:
+A Java harness can use JUnit extensions or fixture objects:
 
 ~~~java
 final class DslIntegrationEnvironment implements AutoCloseable {
@@ -202,13 +202,13 @@ final class DslIntegrationEnvironment implements AutoCloseable {
 }
 ~~~
 
-Đây là ví dụ khái niệm. Implementation nên đảm bảo cleanup cả khi constructor hoặc test thất bại giữa chừng. Tài nguyên cần được đóng theo thứ tự ngược với thứ tự khởi tạo.
+This is a conceptual example. Implementations should ensure cleanup runs even if constructors or tests fail midway. Resources should close in reverse initialization order.
 
-## 8. Kiểm thử đường đi từ DSL source đến runtime
+## 8. Testing the Path from DSL Source to Runtime
 
-Một flow quan trọng là kiểm tra source DSL tạo ra hành vi runtime mong đợi.
+A critical flow verifies that DSL source yields expected runtime behavior.
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 entity Order {
@@ -223,17 +223,17 @@ rule "order.total" {
 }
 ~~~
 
-Integration test có thể:
-1. Nạp source fixture.
-2. Parse và kiểm tra diagnostics.
-3. Resolve entity và rule.
-4. Compile hoặc generate runtime representation.
-5. Nạp artifact vào runtime.
-6. Tạo input model.
-7. Thực thi rule.
-8. Assert total và trace.
+An integration test can:
+1. Load the source fixture.
+2. Parse and inspect diagnostics.
+3. Resolve entities and rules.
+4. Compile or generate runtime representations.
+5. Load artifacts into the runtime.
+6. Construct input models.
+7. Execute the rule.
+8. Assert `total` and execution trace.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 @Test
@@ -262,13 +262,13 @@ void generatedRuleCalculatesOrderTotal() {
 }
 ~~~
 
-Test này kiểm tra contract giữa parser, compiler, runtime và domain object. Khi fail, cần log phase và diagnostics để biết lỗi nằm ở đâu.
+This test verifies contracts across the parser, compiler, runtime, and domain objects. On failure, log the phase and diagnostics to pinpoint where it broke.
 
-## 9. Kiểm thử parser và semantic analyzer cùng nhau
+## 9. Testing Parser and Semantic Analyzer Together
 
-Parser có thể tạo AST đúng cấu trúc nhưng semantic analyzer diễn giải sai import, scope hoặc type.
+The parser may construct a structurally sound AST while the semantic analyzer misinterprets imports, scopes, or types.
 
-Một integration test có thể sử dụng nhiều file:
+An integration test can span multiple files:
 
 ~~~text
 module catalog {
@@ -288,30 +288,30 @@ module order {
 }
 ~~~
 
-Test cần xác minh:
-- Import được resolve đến đúng module.
-- Product reference dùng đúng symbol identity.
-- Type của product field được xác định.
-- Source location của lỗi được giữ.
-- Circular import được phát hiện theo policy.
-- Cache/index không dùng symbol từ revision cũ.
+Tests must verify:
+- Imports resolve to the exact target module.
+- `Product` references use the right symbol identity.
+- Types of `product` fields are resolved accurately.
+- Source locations of errors are preserved.
+- Circular imports are detected per policy.
+- Caches/indexes do not serve symbols from older revisions.
 
-Nên có test cho cả success path và failure path. Ví dụ đổi import thành module không tồn tại và xác nhận diagnostic có code, source span và message phù hợp.
+Include tests for both success and failure paths. For example, point an import to a non-existent module and confirm diagnostics carry appropriate codes, source spans, and messages.
 
-## 10. Kiểm thử generator và build integration
+## 10. Testing Generators and Build Integration
 
-Generator không chỉ cần tạo text. Output cần được build system nhận diện và compiler/runtime tiêu thụ được.
+Generators must do more than emit text. Outputs must be recognized by the build system and consumable by compilers/runtimes.
 
-Một flow:
-1. Nạp DSL model.
-2. Chạy generator vào temporary output directory.
-3. Kiểm tra artifact manifest.
-4. Đăng ký generated source/resource với build model.
-5. Compile generated source.
-6. Chạy test hoặc runtime smoke test.
-7. Xác minh checksum/provenance nếu contract yêu cầu.
+A flow:
+1. Load the DSL model.
+2. Run the generator into a temporary output directory.
+3. Inspect the artifact manifest.
+4. Register generated sources/resources with the build model.
+5. Compile generated sources.
+6. Run tests or runtime smoke tests.
+7. Verify checksums/provenance if required by contract.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -332,28 +332,28 @@ void generatedJavaCompilesAgainstRuntimeApi() {
 }
 ~~~
 
-Test này phát hiện lỗi mà snapshot text đơn thuần không phát hiện, chẳng hạn import thiếu, kiểu không tương thích hoặc method signature sai.
+This test catches errors that pure text snapshots miss, such as missing imports, incompatible types, or wrong method signatures.
 
-## 11. Golden file và snapshot test
+## 11. Golden Files and Snapshot Tests
 
-Golden test so sánh output hiện tại với file kỳ vọng. Nó hữu ích cho generated source, schema, manifest và documentation.
+Golden tests compare current outputs against expected files. They are useful for generated sources, schemas, manifests, and documentation.
 
-Ví dụ:
+Example:
 - Input: DSL model.
 - Actual: OpenAPI document.
-- Expected: openapi.expected.yml.
+- Expected: `openapi.expected.yml`.
 
-Khi output khác, test báo diff. Golden file nên được cập nhật có chủ đích sau khi review thay đổi.
+On mismatch, tests report diffs. Golden files should be updated deliberately after reviewing changes.
 
-Không nên chỉ assert toàn bộ file string nếu output có metadata không ổn định như timestamp hoặc absolute path. Có thể normalize phần không quan trọng hoặc parse output thành cấu trúc rồi so sánh semantics.
+Avoid asserting raw file strings when outputs include unstable metadata such as timestamps or absolute paths. Normalize non-essential metadata or parse outputs into structures for semantic comparison.
 
-Golden test cho thấy output thay đổi; nó không chứng minh output chạy được. Nên kết hợp với compile test, schema validation hoặc runtime test.
+Golden tests show when outputs change; they do not prove outputs work. Combine with compile tests, schema validation, or runtime tests.
 
-## 12. Kiểm thử API được sinh từ DSL
+## 12. Testing APIs Generated from DSLs
 
-Một DSL API có thể sinh route, request model, response model và validation logic. Integration test nên khởi động HTTP server thật trong test process và gửi request qua transport.
+An API DSL may generate routes, request models, response models, and validation logic. Integration tests should boot a real HTTP server inside the test process and send requests over transport.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -379,84 +379,84 @@ void createOrderEndpointPersistsOrder() {
 }
 ~~~
 
-Test này xác minh route mapping, JSON binding, validation, service wiring, persistence và response mapping. Nó nên dùng database test riêng và không gọi production service.
+This test verifies route mapping, JSON binding, validation, service wiring, persistence, and response mapping. It should use an isolated test database and never call production services.
 
-Cũng cần kiểm tra request sai:
-- Field bắt buộc bị thiếu.
-- Type không đúng.
-- Unknown field theo policy.
-- Collection vượt maxItems.
-- Resource không tồn tại.
-- Caller thiếu quyền.
-- Database conflict.
+Also test invalid requests:
+- Missing required fields.
+- Wrong types.
+- Unknown fields per policy.
+- Collections exceeding `maxItems`.
+- Non-existent resources.
+- Callers lacking permissions.
+- Database conflicts.
 
-## 13. Kiểm thử serialization và schema compatibility
+## 13. Testing Serialization and Schema Compatibility
 
-DSL có thể sinh JSON Schema, OpenAPI hoặc message schema. Cần xác minh serializer và deserializer dùng cùng semantics.
+DSLs may emit JSON Schema, OpenAPI, or message schemas. Verify serializers and deserializers share the same semantics.
 
-Các trường hợp quan trọng:
-- Required và optional.
+Important cases:
+- Required vs. optional.
 - Nullable.
-- Default value.
-- Enum value.
+- Default values.
+- Enum values.
 - Decimal precision.
-- Date/time và timezone.
-- Nested object.
-- Unknown field.
-- Version discriminator.
-- Polymorphic payload.
+- Date/time and timezones.
+- Nested objects.
+- Unknown fields.
+- Version discriminators.
+- Polymorphic payloads.
 
-Một test có thể:
-1. Sinh schema từ DSL.
-2. Validate fixture hợp lệ bằng schema.
-3. Validate fixture không hợp lệ và kiểm tra lỗi.
-4. Serialize object runtime.
-5. Deserialize lại.
-6. So sánh semantics của object.
+A test can:
+1. Generate the schema from DSL.
+2. Validate valid fixtures against the schema.
+3. Validate invalid fixtures and check errors.
+4. Serialize runtime objects.
+5. Deserialize back.
+6. Compare object semantics.
 
-Không nên chỉ kiểm tra schema file tồn tại. Schema cần được parser/validator độc lập chấp nhận và phải phản ánh đúng runtime contract.
+Do not merely check that the schema file exists. The schema must be accepted by independent parsers/validators and match the runtime contract.
 
-## 14. Kiểm thử database integration
+## 14. Testing Database Integration
 
-Nếu DSL mô tả entity, query, migration hoặc repository, database integration test giúp xác minh mapping và semantics thực tế.
+If the DSL describes entities, queries, migrations, or repositories, database integration tests verify real mappings and semantics.
 
-Các vấn đề thường gặp:
+Common concerns:
 - Column type mapping.
 - Nullability.
-- Primary/foreign key.
-- Unique/check constraint.
+- Primary/foreign keys.
+- Unique/check constraints.
 - Decimal precision.
-- Date/time timezone.
-- Index và query plan.
-- Transaction rollback.
-- Locking và concurrent update.
-- Migration từ schema cũ.
+- Date/time timezones.
+- Indexes and query plans.
+- Transaction rollbacks.
+- Locking and concurrent updates.
+- Migrations from older schemas.
 
-Có thể dùng database thật trong container để tránh khác biệt giữa embedded database và production engine. Nếu chỉ dùng in-memory database, cần hiểu rõ các tính năng không tương thích.
+Use real databases in containers to avoid discrepancies between embedded databases and production engines. If using in-memory databases, understand unsupported features clearly.
 
-Test nên tạo database/schema riêng hoặc namespace riêng. Không dùng chung database developer hay production.
+Tests should create isolated databases/schemas or namespaces. Never share developer or production databases.
 
-## 15. Migration integration test
+## 15. Migration Integration Tests
 
-Migration cần kiểm tra cả database mới và database đã có dữ liệu.
+Migrations must test both fresh databases and databases containing existing data.
 
-Hai luồng cơ bản:
+Two fundamental flows:
 
 **Fresh install**
-1. Tạo database rỗng.
-2. Chạy toàn bộ migration.
-3. Kiểm tra schema cuối.
-4. Seed dữ liệu.
-5. Chạy repository hoặc query test.
+1. Create an empty database.
+2. Run all migrations.
+3. Inspect the resulting schema.
+4. Seed data.
+5. Run repository or query tests.
 
 **Upgrade**
-1. Tạo schema ở version cũ.
-2. Seed dữ liệu đại diện.
-3. Chạy migration tiếp theo.
-4. Kiểm tra schema và dữ liệu sau migration.
-5. Kiểm tra rollback hoặc recovery nếu hệ thống hỗ trợ.
+1. Create the schema at an older version.
+2. Seed representative data.
+3. Run subsequent migrations.
+4. Inspect post-migration schema and data.
+5. Test rollback or recovery if supported by the system.
 
-Ví dụ kiểm tra:
+Example verification:
 
 ~~~sql
 SELECT version
@@ -464,165 +464,165 @@ FROM schema_migrations
 ORDER BY version;
 ~~~
 
-Migration test nên xác minh dữ liệu cũ không bị mất hoặc chuyển sai. Chỉ kiểm tra migration command trả exit code 0 là chưa đủ.
+Migration tests must confirm existing data is neither lost nor mis-transformed. Checking only that migration commands exit with code 0 is insufficient.
 
-## 16. Transaction và concurrency
+## 16. Transactions and Concurrency
 
-Một integration test có thể cần xác minh nhiều thao tác trong transaction:
+Integration tests may need to verify multiple operations within transactions:
 
-- Tạo parent và child cùng transaction.
-- Rollback khi một bước thất bại.
-- Unique constraint khi hai request đồng thời.
-- Optimistic locking khi hai client cập nhật cùng resource.
-- Isolation level và visibility.
-- Idempotency của command.
+- Creating parent and child records in the same transaction.
+- Rollback when one step fails.
+- Unique constraints under two concurrent requests.
+- Optimistic locking when two clients update the same resource.
+- Isolation levels and visibility.
+- Command idempotency.
 
-Ví dụ hai request cùng tạo một username. Cả hai có thể vượt qua validation “username chưa tồn tại” nếu kiểm tra diễn ra trước insert. Database unique constraint cần đảm bảo chỉ một request thành công.
+For instance, two requests attempt to create the same username. Both may pass "username does not exist yet" validation if checks happen before insert. Database unique constraints must guarantee only one request succeeds.
 
-Concurrency test cần đồng bộ hóa thread/barrier thay vì dùng sleep để đoán timing. Kết quả cần kiểm tra theo invariant, không phụ thuộc thread nào thắng.
+Concurrency tests should synchronize via thread barriers rather than relying on sleeps to guess timing. Outcomes should be checked via invariants regardless of which thread wins.
 
-## 17. Kiểm thử plugin integration
+## 17. Testing Plugin Integration
 
-Plugin system có nhiều ranh giới: manifest, discovery, dependency resolver, classloader/module layer, lifecycle và extension registry.
+Plugin systems span multiple boundaries: manifests, discovery, dependency resolvers, classloader/module layers, lifecycles, and extension registries.
 
-Một integration test có thể:
-1. Đặt plugin package vào test repository.
-2. Khởi tạo host plugin manager.
-3. Discover manifest.
-4. Resolve dependency và compatibility.
-5. Load plugin.
-6. Invoke extension point.
-7. Kiểm tra kết quả.
-8. Disable plugin.
-9. Xác nhận extension bị unregister và tài nguyên được giải phóng.
+An integration test can:
+1. Place plugin packages into a test repository.
+2. Initialize the host plugin manager.
+3. Discover manifests.
+4. Resolve dependencies and compatibility.
+5. Load plugins.
+6. Invoke extension points.
+7. Verify results.
+8. Disable plugins.
+9. Confirm extensions unregister and resources are released.
 
-Cần có fixture plugin thành công và plugin lỗi:
-- Manifest thiếu field.
-- Version không tương thích.
-- Dependency conflict.
-- Duplicate extension ID.
-- Initialize ném exception.
-- Stop timeout.
-- Extension trả output không hợp lệ.
+Include both valid and faulty plugin fixtures:
+- Manifest missing fields.
+- Incompatible versions.
+- Dependency conflicts.
+- Duplicate extension IDs.
+- `Initialize` throwing exceptions.
+- Stop timeouts.
+- Extensions returning invalid outputs.
 
-Không nên kiểm tra riêng registry mà bỏ qua discovery và lifecycle nếu mục tiêu là bảo đảm plugin thực sự cài đặt được.
+Do not test the registry alone while skipping discovery and lifecycle if the goal is ensuring plugins actually install and work.
 
-## 18. Kiểm thử event-driven integration
+## 18. Testing Event-Driven Integration
 
-Một DSL có thể sinh event schema hoặc workflow xử lý message. Integration test nên xác minh:
-- Event được serialize đúng.
-- Producer gửi đúng topic/queue.
-- Consumer nhận và deserialize được.
-- Schema version tương thích.
-- Ordering hoặc partition key đúng.
-- Retry và dead-letter behavior.
-- Duplicate delivery được xử lý.
-- Idempotency giữ invariant.
-- Correlation ID được truyền qua các service.
+DSLs may generate event schemas or message-handling workflows. Integration tests should verify:
+- Events serialize properly.
+- Producers send to the right topics/queues.
+- Consumers receive and deserialize messages.
+- Schema versions are compatible.
+- Ordering or partition keys are accurate.
+- Retry and dead-letter behaviors work.
+- Duplicate deliveries are handled.
+- Idempotency preserves invariants.
+- Correlation IDs propagate across services.
 
-Với broker thật trong container, test có thể xác minh protocol và serialization thực tế. Với test nhanh hơn, embedded broker hoặc test server có thể đủ nếu contract cần kiểm tra không phụ thuộc behavior đặc thù của broker.
+With real brokers in containers, tests verify actual protocol and serialization. For faster tests, embedded brokers or test servers suffice when contracts under test do not depend on broker-specific quirks.
 
-Không nên giả định message chỉ được giao một lần. Nhiều hệ thống có at-least-once delivery; consumer cần idempotent hoặc deduplicate theo event ID.
+Never assume messages are delivered only once. Many systems provide at-least-once delivery; consumers must be idempotent or deduplicate by event ID.
 
-## 19. Kiểm thử external service và test double
+## 19. Testing External Services and Test Doubles
 
-Không phải dependency nào cũng nên gọi thật trong mọi test. Các lựa chọn:
+Not every dependency should be called live in every test. Options:
 
-- **Fake:** implementation đơn giản có behavior phù hợp cho test.
-- **Stub:** trả response định trước.
-- **Mock:** xác minh tương tác hoặc lời gọi cụ thể.
-- **Simulator:** mô phỏng protocol/state machine.
-- **Sandbox service:** môi trường thử nghiệm do nhà cung cấp cung cấp.
-- **Real dependency:** dịch vụ thật trong môi trường test được kiểm soát.
+- **Fake:** lightweight implementation with test-appropriate behavior.
+- **Stub:** returns preconfigured responses.
+- **Mock:** verifies interactions or specific calls.
+- **Simulator:** models protocols/state machines.
+- **Sandbox service:** test environment provided by a vendor.
+- **Real dependency:** actual service in a controlled test environment.
 
-Chọn theo câu hỏi cần trả lời. Nếu cần xác minh HTTP serialization, dùng test server thật có thể tốt hơn mock method. Nếu cần xác minh behavior của payment provider, sandbox có thể cần thiết nhưng vẫn không thay thế contract test.
+Choose based on the question being answered. To verify HTTP serialization, a local test server beats mocking methods. To verify payment provider behavior, sandboxes help, though they still do not replace contract tests.
 
-Test double có thể che giấu khác biệt protocol. Nên có một số test contract hoặc sandbox test định kỳ với dependency thật.
+Test doubles can mask protocol mismatches. Maintain periodic contract or sandbox tests against real dependencies.
 
-## 20. Contract testing giữa consumer và provider
+## 20. Contract Testing Between Consumers and Providers
 
-Contract test xác minh hai phía đồng ý về interface. Consumer mô tả request/response hoặc message schema mong đợi; provider chạy test để xác nhận đáp ứng contract.
+Contract testing verifies that both sides agree on an interface. Consumers specify expected requests/responses or message schemas; providers run tests confirming compliance.
 
-Trong DSL:
-- DSL API generator sinh OpenAPI contract.
-- Client generator dùng contract đó.
-- Server implementation cần đáp ứng schema.
-- Consumer contract test gửi request và kiểm tra response.
-- Provider verification chạy cùng contract trên server.
+In a DSL:
+- DSL API generator emits an OpenAPI contract.
+- Client generator consumes that contract.
+- Server implementation must satisfy the schema.
+- Consumer contract tests send requests and inspect responses.
+- Provider verification runs the same contract against the server.
 
-Contract cần bao gồm:
-- Method/path/topic.
-- Request shape.
+Contracts should specify:
+- Methods/paths/topics.
+- Request shapes.
 - Required/optional/nullability.
-- Status code hoặc event outcome.
-- Response schema.
-- Error model.
-- Headers và versioning.
-- Behavior quan trọng như idempotency.
+- Status codes or event outcomes.
+- Response schemas.
+- Error models.
+- Headers and versioning.
+- Critical behaviors such as idempotency.
 
-Contract test giảm rủi ro integration drift giữa team, nhưng không chứng minh toàn bộ workflow nghiệp vụ đúng.
+Contract tests reduce cross-team integration drift, though they do not prove full business workflows are correct.
 
-## 21. Kiểm thử security integration
+## 21. Testing Security Integration
 
-Security thường phụ thuộc nhiều tầng phối hợp. Test cần xác minh:
-- Authentication filter truyền identity đúng.
-- Authorization policy được áp dụng cho resource.
+Security typically depends on multiple layers working together. Tests must verify:
+- Authentication filters propagate identities properly.
+- Authorization policies are enforced per resource.
 - Tenant isolation.
-- Generated endpoint không bỏ qua validation.
-- SQL query dùng parameter binding.
-- Secret được lấy từ provider.
-- Plugin chỉ dùng capability được cấp.
-- Audit event được ghi cho thao tác nhạy cảm.
-- File upload không cho path traversal.
-- Error response không tiết lộ nội bộ.
+- Generated endpoints do not bypass validation.
+- SQL queries use parameter binding.
+- Secrets are fetched from providers.
+- Plugins only exercise granted capabilities.
+- Audit events are recorded for sensitive operations.
+- File uploads block path traversal.
+- Error responses do not leak internal details.
 
-Ví dụ tenant test:
-1. Tạo user thuộc tenant A và resource của tenant B.
-2. Gửi request từ user A tham chiếu resource B.
-3. Xác nhận request bị từ chối theo policy.
-4. Xác nhận dữ liệu tenant B không bị trả về.
-5. Xác nhận không có side effect ngoài ý muốn.
+Tenant test example:
+1. Create a user in tenant A and a resource in tenant B.
+2. Send a request from user A referencing resource B.
+3. Confirm the request is rejected per policy.
+4. Confirm tenant B data is not returned.
+5. Confirm no unintended side effects occurred.
 
-Security test nên kiểm tra cả response và trạng thái hệ thống sau request.
+Security tests should inspect both responses and post-request system state.
 
-## 22. Kiểm thử error mapping và failure propagation
+## 22. Testing Error Mapping and Failure Propagation
 
-Một thành phần có thể phát ra exception riêng. Tầng tích hợp cần chuyển thành error model ổn định.
+Components may throw internal exceptions. Integration layers must translate them into stable error models.
 
-Ví dụ:
-- Parse error → 400 với source location.
-- Validation error → 400 hoặc 422 theo API convention.
-- Authorization error → 403 hoặc 404 theo policy.
-- Optimistic lock conflict → 409.
-- Dependency unavailable → 503 hoặc retryable failure.
-- Internal bug → 500 với correlation ID, không lộ stack trace.
+Examples:
+- Parse error -> `400` with source location.
+- Validation error -> `400` or `422` per API convention.
+- Authorization error -> `403` or `404` per policy.
+- Optimistic lock conflict -> `409`.
+- Dependency unavailable -> `503` or retryable failure.
+- Internal bug -> `500` with correlation ID, without exposing stack traces.
 
-Integration test nên kích hoạt lỗi thật ở từng boundary và xác minh:
+Integration tests should trigger real faults at each boundary and verify:
 - Status/result.
-- Error code.
-- Không lộ dữ liệu nhạy cảm.
-- Transaction rollback.
+- Error codes.
+- No sensitive data leaks.
+- Transaction rollbacks.
 - Resource cleanup.
-- Retry có hoặc không theo policy.
-- Diagnostic được gắn đúng request/task.
+- Retry vs. no-retry per policy.
+- Diagnostics attached to the right request/task.
 
-Không nên chỉ assert exception type nếu API consumer nhận HTTP response hoặc event result.
+Avoid asserting only exception types when API consumers receive HTTP responses or event outcomes.
 
-## 23. Determinism: clock, random và external facts
+## 23. Determinism: Clocks, Randomness, and External Facts
 
-Integration test dễ flaky nếu phụ thuộc thời gian hiện tại, random hoặc dữ liệu bên ngoài thay đổi.
+Integration tests turn flaky if tied to wall-clock time, randomness, or mutable external data.
 
-Các dependency nên được inject:
-- Clock.
-- Random seed.
-- Locale.
-- Timezone.
+Dependencies to inject:
+- Clocks.
+- Random seeds.
+- Locales.
+- Timezones.
 - Feature flags.
-- Exchange rate hoặc reference data.
-- External API response.
-- Environment configuration.
+- Exchange rates or reference data.
+- External API responses.
+- Environment configurations.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 Clock fixedClock = Clock.fixed(
@@ -634,40 +634,40 @@ ApplicationContext context =
     TestApplication.create(fixedClock);
 ~~~
 
-Với DSL có hàm now(), nên có cách truyền evaluation time để test được thời điểm chính xác. Test boundary trước, tại và sau effective date giúp tránh lỗi timezone và daylight saving.
+For DSLs featuring `now()`, provide a way to pass evaluation time so exact moments can be tested. Testing boundaries right before, at, and after effective dates helps catch timezone and daylight saving bugs.
 
-## 24. Test data và data isolation
+## 24. Test Data and Data Isolation
 
-Test data cần độc lập giữa test và có thể tái tạo.
+Test data must remain isolated across tests and reproducible.
 
-Các chiến lược:
-- Tạo database/schema riêng cho test.
-- Transaction rollback sau mỗi test khi phù hợp.
-- Seed fixture qua builder hoặc factory.
-- Dùng ID ngẫu nhiên có kiểm soát.
-- Dùng namespace theo test run.
-- Dọn resource trong finally/close.
-- Không phụ thuộc thứ tự test.
-- Không dùng shared mutable singleton cho dữ liệu test.
+Strategies:
+- Create dedicated test databases/schemas.
+- Roll back transactions after each test when appropriate.
+- Seed fixtures via builders or factories.
+- Use controlled randomized IDs.
+- Isolate namespaces per test run.
+- Clean up resources in `finally`/`close`.
+- Avoid execution-order dependencies.
+- Never use shared mutable singletons for test data.
 
-Transaction rollback thuận tiện nhưng không bao phủ mọi side effect như message publish, external HTTP call hoặc sequence behavior. Với các trường hợp đó cần cleanup hoặc test resource riêng.
+Transaction rollbacks are convenient yet do not cover external side effects like message publishing, external HTTP calls, or sequences. Those require explicit cleanup or dedicated test resources.
 
-Test parallel cần có database/schema hoặc tenant riêng để không đè dữ liệu của nhau.
+Parallel tests need separate databases/schemas or tenants to avoid overwriting each other's data.
 
-## 25. Kiểm thử asynchronous workflow
+## 25. Testing Asynchronous Workflows
 
-Một workflow DSL có thể kích hoạt job hoặc event xử lý bất đồng bộ. Test không nên dùng sleep cố định rồi giả định xử lý xong.
+A DSL workflow may trigger background jobs or async events. Tests should not sleep for fixed durations and assume completion.
 
-Có thể dùng:
-- Awaitility hoặc polling có timeout.
-- Completion future.
-- Test event listener.
+Alternatives:
+- Awaitility or bounded polling.
+- Completion futures.
+- Test event listeners.
 - Queue inspection.
-- Correlation ID.
-- Barrier/latch.
-- Deterministic scheduler trong test.
+- Correlation IDs.
+- Barriers/latches.
+- Deterministic test schedulers.
 
-Ví dụ:
+Example:
 
 ~~~java
 await()
@@ -680,28 +680,28 @@ await()
     );
 ~~~
 
-Timeout cần đủ ngắn để test fail nhanh nhưng đủ dài cho môi trường CI. Khi timeout, log cần có workflow ID, trạng thái hiện tại và event cuối cùng để chẩn đoán.
+Timeouts must be short enough for fast failure yet long enough for CI environments. On timeout, logs should include the workflow ID, current state, and last event for diagnosis.
 
-## 26. Kiểm thử build và deployment integration
+## 26. Testing Build and Deployment Integration
 
-DSL build/deployment có thể sinh task, artifact và rollout plan. Integration test nên kiểm tra:
-- Task graph có dependency đúng.
-- Generated source/resource được build system nhận.
-- Artifact được đóng gói đúng.
-- Manifest có version và checksum.
-- Deployment provider nhận đúng target.
-- Dry-run không tạo side effect.
-- Approval gate được enforce.
-- Health check sau deploy được gọi.
-- Failure kích hoạt rollback/compensation theo policy.
+Build/deployment DSLs may generate tasks, artifacts, and rollout plans. Integration tests should verify:
+- Task graphs have accurate dependencies.
+- Generated sources/resources are picked up by the build system.
+- Artifacts are packaged properly.
+- Manifests include versions and checksums.
+- Deployment providers receive the right targets.
+- Dry-runs produce no side effects.
+- Approval gates are enforced.
+- Post-deploy health checks run.
+- Failures trigger rollback/compensation per policy.
 
-Không nhất thiết deploy production trong test. Có thể dùng local container, mock deployment endpoint hoặc staging sandbox. Nhưng test cần dùng cùng artifact format và provider contract như production.
+Tests do not have to deploy to production. Local containers, mock deployment endpoints, or staging sandboxes work—provided tests use the same artifact formats and provider contracts as production.
 
-## 27. Testcontainers và môi trường hạ tầng tạm thời
+## 27. Testcontainers and Ephemeral Infrastructure
 
-Testcontainers là một cách phổ biến để chạy dependency như PostgreSQL, Redis, Kafka hoặc service khác trong container khi test. Lợi ích là test gần behavior thật hơn in-memory substitute.
+Testcontainers is a common way to run dependencies like PostgreSQL, Redis, Kafka, or other services in containers during tests. The benefit is behavior far closer to production than in-memory substitutes.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 @Testcontainers
@@ -718,61 +718,61 @@ class OrderRepositoryIntegrationTest {
 }
 ~~~
 
-Cần pin image version, tránh dùng tag thay đổi liên tục nếu muốn kết quả reproducible. Test cần chờ service ready, áp dụng migration và dọn container sau suite.
+Pin image versions rather than using floating tags to ensure reproducible results. Tests must wait for readiness, run migrations, and tear down containers after the suite.
 
-Container không phải lúc nào cũng phù hợp: startup có thể tốn thời gian, CI có thể không cho chạy Docker và test quá nhiều container làm pipeline chậm. Có thể dùng shared test service cho một số suite, nhưng cần cô lập dữ liệu và version.
+Containers are not always suitable: startup adds overhead, CI might restrict Docker, and spinning up too many containers slows pipelines. Shared test services can serve some suites if data and versions remain isolated.
 
-## 28. Chạy integration test trong CI
+## 28. Running Integration Tests in CI
 
-Một CI pipeline có thể chia tầng:
+A CI pipeline can be layered as:
 
-1. Compile và static checks.
+1. Compilation and static checks.
 2. Unit tests.
 3. Component tests.
-4. Integration tests theo module.
+4. Module-level integration tests.
 5. Contract tests.
 6. End-to-end smoke tests.
-7. Security hoặc migration tests.
-8. Package artifact và publish test report.
+7. Security or migration tests.
+8. Artifact packaging and test report publishing.
 
-Integration test nên chạy trên môi trường được kiểm soát:
-- Toolchain version pin.
-- Dependency image/version pin.
-- Locale/timezone cố định.
-- Environment variable được khai báo.
-- Secret test tách khỏi production.
-- Network access giới hạn.
-- Test report và log được lưu.
-- Cleanup luôn chạy kể cả khi job fail.
+Integration tests should run in controlled environments:
+- Pinned toolchain versions.
+- Pinned dependency images/versions.
+- Fixed locales/timezones.
+- Explicitly declared environment variables.
+- Test secrets separated from production.
+- Restricted network access.
+- Retained test reports and logs.
+- Cleanup always executed even when jobs fail.
 
-Có thể chạy integration suite nặng theo nightly hoặc trước release, nhưng các test bao phủ ranh giới quan trọng nên có mặt trong pull request pipeline với thời gian hợp lý.
+Heavy integration suites can run nightly or pre-release, while tests covering critical boundaries should run in pull request pipelines within reasonable time limits.
 
-## 29. Parallel test execution
+## 29. Parallel Test Execution
 
-Chạy test song song giúp giảm thời gian, nhưng có thể tạo xung đột:
-- Cùng port.
-- Cùng database/schema.
-- Cùng file output.
-- Cùng plugin registry.
-- Shared cache bị mutate.
-- Test dùng static singleton.
-- External service rate limit.
+Running tests in parallel cuts execution time but can introduce conflicts:
+- Port collisions.
+- Shared database/schema.
+- Shared output files.
+- Shared plugin registry.
+- Mutated shared caches.
+- Static singletons.
+- External service rate limits.
 
-Cách giảm xung đột:
-- Port động.
-- Database/schema riêng.
-- Temporary directory riêng.
-- Test-specific namespace.
-- Immutable fixture.
-- Không dùng shared mutable state.
-- Resource lock cho test cần độc quyền.
-- Giới hạn concurrency với dependency yếu.
+Mitigations:
+- Dynamic ports.
+- Isolated databases/schemas.
+- Dedicated temporary directories.
+- Test-specific namespaces.
+- Immutable fixtures.
+- Zero shared mutable state.
+- Resource locks for exclusive tests.
+- Bounded concurrency for fragile dependencies.
 
-Nếu test chỉ pass khi chạy tuần tự, đó có thể là dấu hiệu state leakage hoặc thiếu isolation.
+If tests pass only sequentially, that signals state leakage or missing isolation.
 
-## 30. Test pyramid và test portfolio
+## 30. The Test Pyramid and Test Portfolio
 
-Một chiến lược hợp lý có nhiều test ở các mức khác nhau:
+A balanced strategy distributes tests across layers:
 
 ~~~mermaid
 flowchart TD
@@ -781,106 +781,106 @@ flowchart TD
     C --> D[Few end-to-end tests]
 ~~~
 
-Unit test thường nhanh và rẻ nên số lượng nhiều. Integration test ít hơn nhưng bao phủ contract và các boundary quan trọng. End-to-end test ít nhất vì môi trường rộng, dễ flaky và khó chẩn đoán.
+Unit tests are fast and cheap, so they form the largest share. Integration tests are fewer yet cover critical contracts and boundaries. End-to-end tests are fewest because broad environments are slower, flakier, and harder to diagnose.
 
-Không nên áp dụng tỷ lệ cứng cho mọi dự án. Một DSL generator có thể cần nhiều compile integration tests; một API service có thể cần nhiều database integration tests. Portfolio nên phản ánh rủi ro kiến trúc.
+Never apply rigid ratios blindly across projects. A DSL generator may need heavy compile integration testing; an API service may need heavy database integration testing. The portfolio should match architectural risk.
 
-## 31. Tránh flaky integration test
+## 31. Avoiding Flaky Integration Tests
 
-Flaky test cho kết quả không ổn định dù code không thay đổi. Nguyên nhân thường gặp:
-- Dựa vào sleep.
-- Race condition.
-- Thứ tự test.
+Flaky tests give inconsistent outcomes without code changes. Common causes:
+- Relying on fixed sleeps.
+- Race conditions.
+- Test ordering dependencies.
 - Shared state.
-- Port cố định.
-- Clock/timezone.
-- Network không ổn định.
-- Dữ liệu ngoài thay đổi.
-- Retry che giấu bug.
-- Cleanup không đầy đủ.
+- Hardcoded ports.
+- System clocks/timezones.
+- Unstable networks.
+- Mutating external data.
+- Retries hiding real bugs.
+- Incomplete cleanup.
 
-Cách xử lý:
-- Dùng synchronization primitive.
-- Inject clock và random seed.
-- Tạo dữ liệu riêng.
-- Chờ điều kiện với timeout.
-- Pin dependency.
-- Thu thập log khi fail.
-- Không retry test failure một cách mù quáng.
-- Chạy test độc lập và song song để tìm shared state.
-- Phân biệt infrastructure failure với product failure.
+Remedies:
+- Use synchronization primitives.
+- Inject clocks and random seeds.
+- Provision isolated data.
+- Poll conditions with timeouts.
+- Pin dependencies.
+- Collect logs on failure.
+- Never blindly retry failing tests.
+- Run tests standalone and in parallel to expose shared state.
+- Distinguish infrastructure failures from product failures.
 
-Một test flaky không nên được đánh dấu thành công chỉ vì lần retry sau pass. Cần tìm nguyên nhân và giữ lại thông tin của lần fail đầu.
+A flaky test must not be marked green simply because a retry passed. Find the root cause and preserve first-failure diagnostics.
 
-## 32. Quan sát và chẩn đoán khi test thất bại
+## 32. Observability and Diagnostics on Test Failure
 
-Khi integration test fail, cần có đủ thông tin để định vị boundary:
+When integration tests fail, capture enough context to locate the failing boundary:
 
-- Test name và scenario.
+- Test name and scenario.
 - Correlation/request ID.
-- DSL file và source span.
+- DSL file and source span.
 - Plugin ID/version.
-- Generated artifact path.
+- Generated artifact paths.
 - Database migration version.
-- Event/message ID.
-- Service endpoint và response status.
-- Log của các component.
-- Timing và retry count.
+- Event/message IDs.
+- Service endpoints and response statuses.
+- Component logs.
+- Timings and retry counts.
 - Environment/tool versions.
 
-Không log credential, access token hoặc dữ liệu cá nhân nhạy cảm. Có thể log hash hoặc synthetic ID để liên kết sự kiện.
+Never log credentials, access tokens, or sensitive personal data. Log hashes or synthetic IDs to correlate events.
 
-Test harness nên lưu artifact khi thất bại, ví dụ generated source, compiler diagnostics, server log và database schema snapshot. Những artifact này giúp tái hiện lỗi sau khi CI job kết thúc.
+Test harnesses should archive failure artifacts—such as generated source, compiler diagnostics, server logs, and database schema snapshots—to aid post-CI debugging.
 
-## 33. Kiểm thử tương thích giữa version
+## 33. Testing Cross-Version Compatibility
 
-DSL compiler, generator, runtime, plugin và schema có thể được phát hành độc lập. Integration test nên xác minh các tổ hợp version được hỗ trợ.
+DSL compilers, generators, runtimes, plugins, and schemas may be released independently. Integration tests should verify supported version combinations.
 
-Ví dụ ma trận:
+Example matrix:
 
-| DSL compiler | Runtime | Plugin | Kết quả mong đợi |
+| DSL compiler | Runtime | Plugin | Expected outcome |
 |---|---|---|---|
 | 3.2 | 5.1 | 2.4 | Supported |
-| 3.2 | 5.0 | 2.4 | Supported nếu contract cho phép |
-| 3.2 | 4.0 | 2.4 | Rejected nếu runtime API quá cũ |
-| 4.0 | 5.1 | 2.4 | Rejected nếu plugin chưa hỗ trợ DSL 4 |
+| 3.2 | 5.0 | 2.4 | Supported if allowed by contract |
+| 3.2 | 4.0 | 2.4 | Rejected if runtime API is too old |
+| 4.0 | 5.1 | 2.4 | Rejected if plugin lacks DSL 4 support |
 
-Không cần test mọi tổ hợp có thể có. Chọn các boundary version, version mới nhất được hỗ trợ và tổ hợp không tương thích quan trọng.
+You do not need to test every conceivable permutation. Choose version boundaries, latest supported versions, and key incompatible combinations.
 
-Test cần xác nhận resolver từ chối sớm với diagnostic rõ ràng, thay vì để lỗi class loading hoặc runtime xuất hiện muộn.
+Tests must confirm the resolver rejects incompatible combinations early with clear diagnostics instead of failing late with class-loading or runtime errors.
 
-## 34. Kiểm thử backward compatibility và migration
+## 34. Testing Backward Compatibility and Migration
 
-Khi DSL schema hoặc generated artifact thay đổi, cần kiểm tra:
-- Source cũ còn parse được không.
-- Migration có giữ semantics không.
-- Generated API cũ có được consumer hiện tại dùng không.
-- Database migration giữ dữ liệu không.
-- Plugin API cũ có adapter không.
-- Event consumer có đọc schema cũ không.
+When DSL schemas or generated artifacts change, verify:
+- Old sources still parse.
+- Migrations preserve semantics.
+- Existing consumers can use generated APIs.
+- Database migrations preserve existing data.
+- Adapters support legacy plugin APIs.
+- Event consumers can read legacy schemas.
 
-Một migration test nên giữ fixture từ version trước, chạy migration và so sánh semantic result. Không chỉ so sánh text vì formatter hoặc canonicalization có thể thay đổi output mà không đổi ý nghĩa.
+Migration tests should preserve fixtures from prior versions, run migrations, and compare semantic outcomes. Do not compare text verbatim when formatters or canonicalization alter formatting without changing meaning.
 
-Nếu migration không thể tự động chuyển đổi một construct, test nên xác nhận diagnostic hướng dẫn rõ thay vì âm thầm bỏ qua.
+If a construct cannot migrate automatically, tests must confirm clear guiding diagnostics instead of silently skipping it.
 
-## 35. Kiểm thử hiệu năng ở ranh giới tích hợp
+## 35. Testing Performance at Integration Boundaries
 
-Integration test không chỉ xác minh functional behavior. Một số boundary cần kiểm tra hiệu năng:
-- Parse và resolve workspace lớn.
-- Generator với nhiều entity.
-- API endpoint có query nhiều quan hệ.
+Integration tests verify more than functional behavior. Certain boundaries require performance checks:
+- Parsing and resolving large workspaces.
+- Generators handling many entities.
+- API endpoints querying deep relationships.
 - Batch event processing.
 - Plugin initialization.
-- Serialization payload lớn.
-- Database migration trên dữ liệu nhiều bản ghi.
+- Large payload serialization.
+- Database migrations over populated tables.
 
-Performance integration test cần workload ổn định, warm-up và threshold phù hợp. Không nên dùng một ngưỡng quá chặt trên CI dùng chung vì noise phần cứng có thể tạo false failure.
+Performance integration tests need stable workloads, warm-up, and sensible thresholds. Avoid tight thresholds on shared CI where hardware noise triggers false failures.
 
-Có thể theo dõi trend p50/p95, throughput, memory và cache hit thay vì chỉ một con số thời gian duy nhất.
+Track p50/p95 trends, throughput, memory, and cache hit rates rather than relying on a single raw timing number.
 
-## 36. Ví dụ Java: kiểm thử tích hợp DSL end-to-end
+## 36. Java Example: End-to-End DSL Integration Test
 
-Một test có thể biên dịch DSL fixture, khởi động runtime và kiểm tra API:
+A test can compile a DSL fixture, boot the runtime, and verify the API:
 
 ~~~java
 @Test
@@ -915,44 +915,44 @@ void dslDefinitionProducesWorkingHttpEndpoint() throws Exception {
 }
 ~~~
 
-Test này đi qua compiler, generated endpoint, HTTP server, request binding, application service và persistence. Có thể bổ sung test request invalid để kiểm tra validation error và xác nhận database không thay đổi.
+This test traverses the compiler, generated endpoint, HTTP server, request binding, application service, and persistence. Supplement with invalid request tests to verify validation errors and confirm the database remains unchanged.
 
-## 37. Quy trình xây dựng integration test
+## 37. Workflow for Building Integration Tests
 
-Một quy trình có thể áp dụng:
+A practical workflow:
 
-1. **Xác định boundary:** chọn các component và contract cần xác minh.
-2. **Nêu scenario:** mô tả input, action và observable outcome.
-3. **Chọn mức chân thực:** real dependency, container, sandbox hay test double.
-4. **Tạo fixture:** DSL source, config, data và expected output nhỏ.
-5. **Xây harness:** start service, database, plugin hoặc runtime.
-6. **Cô lập state:** workspace, database, port và resource riêng.
-7. **Thực thi qua public boundary:** gọi API/interface như consumer thật.
-8. **Assert output và side effect:** response, database, event, artifact và diagnostics.
-9. **Kiểm tra failure path:** timeout, conflict, invalid input và dependency outage.
-10. **Cleanup:** giải phóng process, container, listener, file và data.
-11. **Thu thập diagnostics:** lưu log và artifact khi fail.
-12. **Tích hợp CI:** chạy đúng suite ở pull request, nightly hoặc release gate.
-13. **Theo dõi flakiness và runtime:** tìm nguyên nhân test không ổn định.
-14. **Giữ contract fixtures theo version:** bảo vệ compatibility lâu dài.
+1. **Identify boundaries:** choose components and contracts to verify.
+2. **Specify scenarios:** describe inputs, actions, and observable outcomes.
+3. **Choose realism level:** real dependencies, containers, sandboxes, or test doubles.
+4. **Create fixtures:** small DSL sources, configs, data, and expected outputs.
+5. **Build harnesses:** start services, databases, plugins, or runtimes.
+6. **Isolate state:** dedicated workspaces, databases, ports, and resources.
+7. **Exercise public boundaries:** invoke APIs/interfaces like real consumers.
+8. **Assert outputs and side effects:** responses, database state, events, artifacts, and diagnostics.
+9. **Test failure paths:** timeouts, conflicts, invalid inputs, and dependency outages.
+10. **Clean up:** release processes, containers, listeners, files, and data.
+11. **Collect diagnostics:** retain logs and artifacts on failure.
+12. **Integrate into CI:** run appropriate suites on PRs, nightlies, or release gates.
+13. **Monitor flakiness and duration:** diagnose unstable tests.
+14. **Maintain versioned contract fixtures:** protect long-term compatibility.
 
-## 38. Nguyên tắc thiết kế
+## 38. Design Principles
 
-- **Kiểm tra ranh giới có rủi ro:** ưu tiên nơi dữ liệu hoặc control flow chuyển giữa component.
-- **Dùng interface công khai:** test nên tương tác như consumer thật.
-- **Giữ fixture nhỏ:** một scenario nên làm rõ một behavior chính.
-- **Chọn dependency chân thực vừa đủ:** database hoặc broker thật khi behavior phụ thuộc implementation cụ thể.
-- **Không lạm dụng mock:** mock không chứng minh protocol và wiring thực tế đúng.
-- **Test generated artifact bằng compiler/runtime:** text output đúng hình thức chưa đủ.
-- **Kiểm tra cả response và side effect:** đặc biệt với database, event và deployment.
-- **Cô lập dữ liệu và tài nguyên:** test phải chạy độc lập và song song an toàn.
-- **Inject clock và external facts:** giảm phụ thuộc thời gian và môi trường.
-- **Test failure path:** lỗi dependency, transaction, retry và cleanup cũng là contract.
-- **Giữ test deterministic:** tránh sleep, shared state và external data không pin.
-- **Dùng contract tests giữa team:** phát hiện consumer/provider drift.
-- **Test version boundary:** xác minh tổ hợp compiler, runtime, plugin và schema.
-- **Thu thập diagnostics khi fail:** giúp tìm đúng boundary gây lỗi.
-- **Đặt integration suite trong CI có chọn lọc:** cân bằng độ tin cậy và thời gian phản hồi.
-- **Kết hợp nhiều cấp test:** unit, component, integration và end-to-end bổ sung cho nhau.
+- **Test risky boundaries:** prioritize where data or control flow crosses components.
+- **Use public interfaces:** tests should interact like real consumers.
+- **Keep fixtures small:** one scenario should clarify one primary behavior.
+- **Choose realistic-enough dependencies:** real databases or brokers when behavior relies on implementation specifics.
+- **Avoid over-mocking:** mocks do not prove real protocols or wiring work.
+- **Test generated artifacts with compilers/runtimes:** well-formatted text alone is not enough.
+- **Verify both responses and side effects:** especially for databases, events, and deployments.
+- **Isolate data and resources:** tests must run safely standalone and in parallel.
+- **Inject clocks and external facts:** minimize timing and environment dependencies.
+- **Test failure paths:** dependency errors, transactions, retries, and cleanup are part of the contract.
+- **Keep tests deterministic:** avoid sleeps, shared state, and unpinned external data.
+- **Use cross-team contract tests:** catch consumer/provider drift.
+- **Test version boundaries:** verify combinations of compiler, runtime, plugins, and schemas.
+- **Capture failure diagnostics:** pinpoint the exact failing boundary.
+- **Schedule CI integration suites selectively:** balance confidence against feedback time.
+- **Combine test levels:** unit, component, integration, and end-to-end tests complement each other.
 
-Kiểm thử tích hợp chứng minh các thành phần DSL phối hợp đúng qua những hợp đồng mà người dùng và hệ thống phụ thuộc thực sự sử dụng. Khi test đi qua boundary thực, dùng fixture có kiểm soát, cô lập database và external resource, xác minh generated artifact trong runtime, kiểm tra cả thành công lẫn thất bại và thu thập diagnostics đủ rõ, hệ thống có thể phát hiện sớm lỗi wiring, compatibility, persistence và lifecycle trước khi chúng xuất hiện trong môi trường triển khai.
+Integration testing proves that DSL components cooperate accurately across the contracts actually relied upon by users and dependent systems. When tests cross real boundaries, use controlled fixtures, isolate databases and external resources, validate generated artifacts inside the runtime, test both success and failure paths, and capture clear diagnostics, teams catch wiring, compatibility, persistence, and lifecycle bugs before they reach production.

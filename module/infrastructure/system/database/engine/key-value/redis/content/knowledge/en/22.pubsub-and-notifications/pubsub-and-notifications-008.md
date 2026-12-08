@@ -1,35 +1,35 @@
-# So sánh Pub/Sub, Streams và hàng đợi tác vụ trong Redis
+# Comparing Pub/Sub, Streams, and Task Queues in Redis
 
-## 1. Một thông điệp, ba cách thiết kế hệ thống khác nhau
+## 1. One message, three different system designs
 
-Redis là cơ sở dữ liệu khóa–giá trị có String, Hash, Set, Sorted Set, Streams, TTL, cơ chế replication, clustering và nhiều Java client. Ngoài việc lưu và đọc dữ liệu, Redis còn có thể truyền **thông báo trực tiếp**, giữ **nhật ký sự kiện** hoặc cung cấp nguyên liệu để triển khai **hàng đợi tác vụ**. Ba nhu cầu này nhìn giống nhau vì cùng có producer và consumer, nhưng **hợp đồng giao nhận không giống nhau**.
+Redis is a key–value database offering Strings, Hashes, Sets, Sorted Sets, Streams, TTLs, replication, clustering, and various Java clients. Beyond storing and reading data, Redis can transmit **live notifications**, maintain **event logs**, or supply primitives to build **task queues**. These three needs look similar because all have producers and consumers, yet **their delivery contracts are fundamentally different**.
 
-Xét hệ thống bán khóa học trực tuyến:
+Consider an online course platform:
 
-1. Giảng viên bấm “Bắt đầu phát trực tiếp”, các trình duyệt đang mở cần thấy thông báo ngay. Người không trực tuyến không cần nhận lại thông báo cũ.
-2. Khi thanh toán thành công, dịch vụ học tập, dịch vụ email và dịch vụ thống kê **đều** cần quan sát sự kiện; dịch vụ tạm dừng phải có cơ hội đọc bù.
-3. Người dùng tải video lên; công việc chuyển mã cần được **một trong nhiều worker** nhận, có thể retry khi worker chết và không được xử lý mất kiểm soát.
+1. An instructor clicks "Start live stream"; open browsers need the alert immediately. Offline users do not need old alerts later.
+2. When a payment succeeds, the learning service, email service, and analytics service **all** need to observe the event; a temporarily paused service must be able to catch up.
+3. A user uploads a video; transcoding must be picked up by **one of several workers**, retried if that worker crashes, and never processed erratically.
 
-Ba mô hình ban đầu cần cân nhắc:
+Three initial patterns to weigh:
 
-| Mục đích | Hướng phù hợp |
+| Goal | Suitable approach |
 | --- | --- |
-| Phát ngay cho những người **đang lắng nghe** | **Redis Pub/Sub** |
-| Ghi sự kiện có ID để đọc lại, nhiều nhóm tiêu thụ độc lập | **Redis Streams** |
-| Phân phối từng công việc cho một worker, có trạng thái hoàn thành và retry | **Task queue**, có thể xây bằng **Redis List**, **Streams consumer group**, hoặc hệ thống queue chuyên dụng |
+| Broadcast immediately to those **currently listening** | **Redis Pub/Sub** |
+| Append ID-ordered events for replay by multiple independent consumer groups | **Redis Streams** |
+| Dispatch each job to one worker with completion tracking and retries | **Task queue**, buildable with **Redis Lists**, **Streams consumer groups**, or a dedicated queue system |
 
-**Không nên đồng nhất “task queue” với một kiểu dữ liệu Redis riêng.** Đây là *mô hình xử lý công việc*; Redis List và Streams đều có thể tham gia triển khai queue, nhưng khác nhau về khả năng ack, quan sát, replay và recovery.
+**Never equate "task queue" with a single Redis data type.** It is a *work-processing pattern*; both Redis Lists and Streams can implement queues, differing in ACK, observability, replay, and recovery capabilities.
 
-**Mục tiêu học tập**
+**Learning objectives**
 
-- Phân biệt fan-out với competing consumers, dữ liệu tạm thời với dữ liệu đọc lại được.
-- Hiểu cú pháp `PUBLISH`, `SUBSCRIBE`, `PSUBSCRIBE`; `XADD`, `XREAD`, `XREADGROUP`, `XACK`, `XPENDING`, `XAUTOCLAIM`; `LPUSH`, `BRPOP`, `BLMOVE`, `LREM`.
-- Mô tả thời điểm một message có thể mất, bị giao lặp hoặc còn pending.
-- Chọn cách làm fan-out, queue, retry, dead-letter và retention có căn cứ.
-- Tích hợp Java client đúng với blocking, ack và idempotency.
-- Hiểu ảnh hưởng của TTL, memory, Redis Cluster, replication và failover.
+- Distinguish fan-out from competing consumers, and ephemeral signals from replayable data.
+- Understand `PUBLISH`, `SUBSCRIBE`, `PSUBSCRIBE`; `XADD`, `XREAD`, `XREADGROUP`, `XACK`, `XPENDING`, `XAUTOCLAIM`; `LPUSH`, `BRPOP`, `BLMOVE`, `LREM`.
+- Identify when messages can be lost, delivered twice, or left pending.
+- Make informed design choices for fan-out, queuing, retries, dead-lettering, and retention.
+- Integrate Java clients properly with blocking calls, ACKs, and idempotency.
+- Understand the impact of TTLs, memory, Redis Cluster, replication, and failover.
 
-## 2. Tư duy cốt lõi: thông báo, nhật ký và nhiệm vụ
+## 2. Core mindset: notifications, logs, and tasks
 
 ```text
                  PRODUCER
@@ -43,57 +43,57 @@ Ba mô hình ban đầu cần cân nhắc:
       SUB B       Group B     Worker 2
       SUB C                    Worker 3
 
-   Mỗi SUB        Mỗi group    Mỗi job thường
-   đang online    đọc độc lập  được giao cho
-   đều nhận       và có cursor một worker
+   Every online   Each group    Each job is
+   SUB receives   reads with    normally handed
+   the message    own cursor    to one worker
 ```
 
-### Fan-out và competing consumers
+### Fan-out vs. competing consumers
 
-**Fan-out** là phát một thông tin cho nhiều người nhận: dashboard, email notifier và analytics có thể đều thấy sự kiện của cùng một đơn hàng.
+**Fan-out** broadcasts one piece of information to multiple recipients: dashboards, email notifiers, and analytics may all observe the same order event.
 
-**Competing consumers** là nhiều worker cùng làm chung một tập công việc: một job chuyển mã được một worker thực hiện tại một thời điểm, không phải mọi worker đều chuyển mã một lần.
+**Competing consumers** share a single pool of work across multiple workers: one transcoding job runs on one worker at a time, not duplicated across every worker.
 
-Một **Pub/Sub channel** tự nhiên thực hiện fan-out tới subscriber đang kết nối. **Nhiều consumer trong cùng một Stream consumer group** tự nhiên chia sẻ công việc của group. Nếu cần **cả fan-out lẫn xử lý độc lập**, tạo **nhiều consumer group** trên cùng Stream: mỗi group nhận tập entry theo tiến độ riêng, còn các worker trong một group chia nhau xử lý.
+A **Pub/Sub channel** naturally performs fan-out to connected subscribers. **Multiple consumers in one Stream consumer group** naturally share work within that group. If you need **both fan-out and independent processing**, create **multiple consumer groups** on the same Stream: each group tracks its own progress, while workers inside a group split the work.
 
-### Độ bền và ACK là hai trục khác nhau
+### Durability and ACK are two separate axes
 
-**Lưu message** (message retention) không đồng nghĩa **đã xử lý message**. Redis Streams có thể còn giữ entry đã được `XACK`; ngược lại, một entry chưa được `XACK` có thể mất payload nếu bị trim/xóa theo chính sách. List có thể giữ job trong key Redis nhưng không tự có một Pending Entries List như Streams.
+**Retaining messages** (message retention) does not mean **messages were processed**. Redis Streams can keep entries already `XACK`ed; conversely, an un-`XACK`ed entry can lose its payload if trimmed/deleted by policy. A List can hold jobs in a Redis key without having a Pending Entries List like Streams.
 
-Trong ứng dụng thật phải tách rõ:
+Real applications must separate five states:
 
-- *Accepted*: producer được Redis xác nhận lệnh ghi.
-- *Delivered*: Redis đã đưa message cho consumer.
-- *Processed*: nghiệp vụ đã xử lý thành công.
-- *Acknowledged*: consumer đã báo hoàn tất theo giao thức queue/group.
-- *Durable*: dữ liệu đã được lưu an toàn ở mức đáp ứng RPO/RTO của hệ thống.
+- *Accepted*: producer received Redis confirmation of the write command.
+- *Delivered*: Redis sent the message to a consumer.
+- *Processed*: business logic succeeded.
+- *Acknowledged*: consumer reported completion per the queue/group protocol.
+- *Durable*: data is persisted safely enough to meet the system's RPO/RTO.
 
-Không gộp năm trạng thái này thành một cờ `success`.
+Never collapse all five states into one `success` boolean.
 
-## 3. Pub/Sub: truyền thông báo trực tiếp cho subscriber đang kết nối
+## 3. Pub/Sub: live notifications for connected subscribers
 
-Pub/Sub trong Redis dùng các **channel**. Producer gọi:
+Pub/Sub in Redis uses **channels**. Producers call:
 
 ```redis
 PUBLISH lab:events:live '{"type":"lesson.started","lessonId":"42"}'
 ```
 
-Subscriber đang lắng nghe một channel:
+A subscriber listening to a channel:
 
 ```redis
 SUBSCRIBE lab:events:live
 ```
 
-Một subscriber có thể đăng ký nhiều channel hoặc pattern:
+A subscriber can register multiple channels or patterns:
 
 ```redis
 SUBSCRIBE lab:events:live lab:events:alerts
 PSUBSCRIBE lab:events:*
 ```
 
-`PSUBSCRIBE` dùng pattern kiểu glob, không phải regex SQL. Một client đăng ký cả channel chính xác lẫn pattern phù hợp có thể nhận nhiều thông báo cho cùng lần publish vì đó là các subscription độc lập.
+`PSUBSCRIBE` uses glob patterns, not SQL regexes. A client subscribed to both an exact channel and a matching pattern can receive multiple notifications for one publish because those are independent subscriptions.
 
-### Thử bằng hai cửa sổ redis-cli
+### Testing with two redis-cli windows
 
 **Terminal A — subscriber:**
 
@@ -101,7 +101,7 @@ PSUBSCRIBE lab:events:*
 redis-cli
 ```
 
-Sau khi kết nối:
+Once connected:
 
 ```redis
 SUBSCRIBE lab:events:live
@@ -113,80 +113,80 @@ SUBSCRIBE lab:events:live
 redis-cli
 ```
 
-Sau khi kết nối:
+Once connected:
 
 ```redis
 PUBLISH lab:events:live '{"type":"lesson.started","lessonId":"42"}'
 ```
 
-Nếu Terminal A đã đăng ký trước, nó nhận một message cùng channel và payload. Hãy thử đóng subscriber, publish lần thứ hai, rồi subscribe lại: **message của lúc vắng mặt không được phát lại**.
+If Terminal A subscribed first, it receives a message with channel and payload. Try closing the subscriber, publishing a second time, and re-subscribing: **the message sent while absent is not replayed**.
 
-Trong RESP2, kết nối ở chế độ subscribed bị giới hạn các lệnh được phép gửi; thông thường ứng dụng dùng **một connection dành riêng để nhận** và một connection khác để publish/đọc dữ liệu. RESP3 mở rộng khả năng gửi lệnh trong trạng thái subscribed, nhưng không làm Pub/Sub thành hàng đợi lưu bền.
+In RESP2, a connection in subscribed mode is restricted in allowed commands; typically applications use **one dedicated connection for receiving** and another for publishing/reading data. RESP3 expands command capabilities while subscribed, yet does not turn Pub/Sub into a durable queue.
 
-### PUBLISH trả về điều gì?
+### What does PUBLISH return?
 
-`PUBLISH` trả số subscriber được Redis ghi nhận theo ngữ nghĩa lệnh và cấu hình cluster. **Nó không xác nhận callback Java đã xử lý thành công**, không phải số người dùng cuối đã hiển thị thông báo, và không tạo biên nhận có thể retry.
+`PUBLISH` returns the subscriber count tallied by Redis per command semantics and cluster config. **It does not confirm Java callbacks succeeded**, is not the number of end users who saw an alert, and creates no retryable receipt.
 
-Ví dụ:
+Example:
 
 ```redis
 PUBLISH lab:events:live "ping"
 ```
 
-Giá trị trả `0` có thể đơn giản là chưa có subscriber hiện hành phù hợp. **Đây không phải lỗi Redis** và Redis không cất `ping` để gửi khi một subscriber mới kết nối.
+Returning `0` simply means no matching active subscribers exist right now. **This is not a Redis error**, and Redis does not save `ping` to send when a new subscriber connects later.
 
-## 4. Giới hạn giao nhận Pub/Sub: nhanh nhưng không có replay
+## 4. Pub/Sub delivery limits: fast, with no replay
 
-Redis Pub/Sub thường được mô tả với ngữ nghĩa giao nhận **at-most-once**:
+Redis Pub/Sub provides **at-most-once** delivery semantics:
 
-- Redis phát message tới những subscriber đang hoạt động.
-- Không có consumer cursor/pending list dành cho từng subscriber.
-- Không có `XACK`, retry hay lưu tồn hàng đợi built-in để đợi một subscriber offline.
-- Nếu subscriber mất kết nối, chậm hoặc xử lý lỗi sau khi nhận, message có thể **mất đối với subscriber đó**.
-- Không có cơ chế hỏi “những message tôi bỏ lỡ 5 phút trước là gì?” chỉ bằng channel.
+- Redis sends messages only to active subscribers.
+- No per-subscriber consumer cursor or pending list exists.
+- No `XACK`, retries, or built-in queue retention for offline subscribers.
+- If a subscriber disconnects, lags, or errors after receiving, the message can be **lost for that subscriber**.
+- There is no way to ask "what messages did I miss 5 minutes ago?" using the channel alone.
 
-Thông báo có thứ tự theo cách Redis xử lý/publish trong luồng tương ứng, nhưng không suy ra thứ tự tuyệt đối của mọi sự kiện nghiệp vụ phát từ nhiều nguồn, qua nhiều channel hoặc node, cũng không nên phụ thuộc vào việc tất cả callback Java xử lý theo đúng thứ tự nếu ứng dụng tự dispatch bất đồng bộ.
+Notifications arrive in Redis's processing/publish order for a given stream of commands, yet never infer absolute ordering across multiple producers, channels, or nodes, nor rely on Java callbacks finishing in order if dispatched asynchronously.
 
-### Khi nào nên dùng Pub/Sub?
+### When should you use Pub/Sub?
 
-- Báo trạng thái UI theo thời gian thực khi người dùng đang trực tuyến.
-- Phát tín hiệu làm mới cache, biết rằng client phải có đường tải lại từ nguồn tin cậy.
-- Thông báo có thể bỏ lỡ và được khôi phục bằng cách đọc lại trạng thái hiện tại.
-- Các sự kiện chỉ mang tính gợi ý, đo đạc không yêu cầu giữ lịch sử.
+- Real-time UI status updates while users are online.
+- Cache-refresh signals where clients have a fallback path to reload from an authoritative source.
+- Droppable alerts recoverable by reading current state.
+- Suggestive events or telemetry not requiring full historical retention.
 
-### Khi nào không nên dùng Pub/Sub làm kênh duy nhất?
+### When should Pub/Sub NOT be the sole channel?
 
-- Đơn hàng thanh toán, phát hành hóa đơn hoặc thao tác tiền.
-- Công việc phải được xử lý sau khi worker khởi động lại.
-- Audit log, replay lịch sử, theo dõi message chưa ACK.
-- Hệ thống phải chứng minh một event đã được dịch vụ nhận và xử lý.
+- Paid orders, invoicing, or monetary operations.
+- Tasks that must run after workers restart.
+- Audit logs, history replay, tracking un-ACKed messages.
+- Systems required to prove an event was received and processed by a service.
 
-Một thiết kế phổ biến là **ghi trạng thái bền vững trước**, rồi `PUBLISH` tín hiệu “hãy làm mới”. Subscriber mất tín hiệu có thể đọc trạng thái hiện tại về sau. Nếu **cả sự kiện** phải được bảo toàn, cần log/queue có retention chứ không chỉ Pub/Sub.
+A common pattern is **persisting durable state first**, then `PUBLISH`ing a "please refresh" signal. Subscribers that miss the signal can fetch current state later. If **the event itself** must be preserved, use a retention-backed log/queue instead of Pub/Sub alone.
 
-## 5. Sharded Pub/Sub trong Redis Cluster
+## 5. Sharded Pub/Sub in Redis Cluster
 
-Redis Cluster có **global Pub/Sub** và **sharded Pub/Sub** (từ Redis 7.0 với các lệnh phù hợp). Sharded Pub/Sub dùng:
+Redis Cluster offers **global Pub/Sub** and **sharded Pub/Sub** (from Redis 7.0+ with appropriate commands). Sharded Pub/Sub uses:
 
 ```redis
 SSUBSCRIBE lab:live:shard:42
 SPUBLISH lab:live:shard:42 "lesson-started"
 ```
 
-Chúng khác `SUBSCRIBE`/`PUBLISH` thông thường. Một sharded channel được gắn với **hash slot**; cơ chế phân phối message giới hạn phạm vi trong shard theo mô hình Cluster, giúp tránh phát lan rộng toàn cluster khi lưu lượng rất lớn.
+These differ from ordinary `SUBSCRIBE`/`PUBLISH`. A sharded channel maps to a **hash slot**; message delivery stays scoped within the shard per Cluster rules, avoiding cluster-wide broadcast overhead at massive scale.
 
-**Lưu ý:**
+**Notes:**
 
-- `SSUBSCRIBE`/ `SPUBLISH` cần phiên bản và client hỗ trợ.
-- Một sharded channel không tự lưu message hoặc cung cấp ACK/replay.
-- Không được tự coi `PUBLISH` và `SPUBLISH` là cùng một channel delivery domain.
-- Tên channel, định tuyến theo slot, ACL channel pattern và client cluster-aware cần được kiểm thử.
-- Các dịch vụ Redis được quản lý có thể có giới hạn tính năng và định tuyến riêng.
+- `SSUBSCRIBE`/`SPUBLISH` require compatible server and client versions.
+- A sharded channel still does not persist messages or provide ACKs/replay.
+- Never assume `PUBLISH` and `SPUBLISH` share the same channel delivery domain.
+- Channel names, slot routing, ACL channel patterns, and cluster-aware clients must be tested directly.
+- Managed Redis services may impose specific feature and routing constraints.
 
-Số subscriber nhìn thấy từ các lệnh quan sát Pub/Sub trong Cluster có thể mang tính node-local; không nên coi `PUBSUB NUMSUB` hoặc kết quả `PUBLISH` là một số đo toàn cục chính xác cho số người dùng đã nhận thông báo.
+Subscriber counts from Cluster Pub/Sub introspection commands can be node-local; never treat `PUBSUB NUMSUB` or `PUBLISH` return values as an exact global user delivery metric.
 
-## 6. Streams: lưu entry có ID và cho phép đọc lại
+## 6. Streams: storing ID-indexed entries for replay
 
-**Redis Streams** lưu chuỗi entry có thứ tự theo ID. Mỗi entry chứa các cặp field/value và tồn tại trong key Stream cho tới khi có thao tác xóa, trim, hết hạn hoặc key bị mất theo điều kiện vận hành.
+**Redis Streams** store an ordered sequence of entries by ID. Each entry holds field/value pairs and remains in the Stream key until deleted, trimmed, expired, or lost under operational failure.
 
 ```redis
 XADD lab:stream:orders * type order.created orderId 42 eventId evt-001
@@ -195,63 +195,63 @@ XLEN lab:stream:orders
 XRANGE lab:stream:orders - +
 ```
 
-`XADD ... *` để Redis sinh ID tăng dần theo quy tắc Stream, thường có dạng `milliseconds-sequence`. `XRANGE` đọc tăng dần, `XREVRANGE` đọc giảm dần. `XLEN` trả số entry **đang còn lưu**, không phải tổng số event từng được sản xuất.
+`XADD ... *` lets Redis auto-generate monotonically increasing Stream IDs, typically `milliseconds-sequence`. `XRANGE` reads ascending; `XREVRANGE` reads descending. `XLEN` returns the count of **currently stored** entries, not all events ever produced.
 
-Khác Pub/Sub, một consumer có thể đọc lại entry còn tồn tại sau khi nó **mất kết nối**, bằng việc lưu cursor ID hoặc dùng consumer group.
+Unlike Pub/Sub, a consumer can re-read surviving entries after **disconnecting** by persisting its cursor ID or using a consumer group.
 
-### Đọc không có consumer group với XREAD
+### Reading without a consumer group via XREAD
 
 ```redis
 XREAD COUNT 10 STREAMS lab:stream:orders 0-0
 ```
 
-Lệnh đọc entry có ID **lớn hơn** `0-0`, không tạo pending state và không `XACK`. Để theo dõi thông điệp mới sau ID cuối đã xử lý:
+Reads entries with IDs **strictly greater than** `0-0`, creating no pending state and requiring no `XACK`. To watch for new messages after the last processed ID:
 
 ```redis
 XREAD BLOCK 2000 COUNT 10 STREAMS lab:stream:orders 1700000000000-0
 ```
 
-ID minh họa phải được thay bằng ID cuối **thực tế** trong ứng dụng. `BLOCK 2000` yêu cầu Redis đợi tối đa 2.000 mili giây khi chưa có entry phù hợp. `XREAD` không tạo cursor được Redis lưu riêng cho client; nếu muốn resume an toàn, ứng dụng phải lưu và khôi phục last-processed ID.
+Replace the placeholder ID with your application's **actual** last ID. `BLOCK 2000` instructs Redis to wait up to 2,000 milliseconds if no matching entry exists yet. `XREAD` stores no server-side client cursor; safe resuming requires the app to persist and restore its last-processed ID.
 
-**Cảnh báo:** `XREAD ... STREAMS key $` dùng `$` làm mốc mới nhất lúc bắt đầu chờ, không phải “đọc lại toàn bộ lịch sử”. Nếu lần đầu reconnect dùng `$`, ứng dụng có thể bỏ qua những entry xuất hiện khi nó offline.
+**Warning:** `XREAD ... STREAMS key $` sets `$` to the latest point at wait-start time, not "read all history". Using `$` upon reconnect skips entries added while offline.
 
-## 7. Streams consumer group: chia việc và ghi nhận pending
+## 7. Streams consumer groups: sharing work and tracking pending entries
 
-Consumer group cho phép nhiều worker cùng chia nhau xử lý các entry của **một Stream**; Redis lưu trạng thái giao hàng và các ID đang pending.
+Consumer groups allow multiple workers to split processing of **one Stream**; Redis tracks delivery state and pending IDs.
 
-### Tạo group
+### Creating a group
 
 ```redis
 XGROUP CREATE lab:stream:orders group:email 0 MKSTREAM
 ```
 
-`0` có nghĩa group mới có thể nhận lại các entry còn lưu từ đầu khi tiêu thụ. Nếu dùng `$`, group bắt đầu từ những entry **được thêm sau thời điểm tạo group**, bỏ qua lịch sử cũ đối với luồng delivery mới.
+`0` lets the new group receive surviving entries from the beginning when consuming. Using `$` starts the group only on entries **added after group creation**, skipping older history for new deliveries.
 
-`MKSTREAM` cho phép tạo key Stream rỗng nếu chưa tồn tại. Lệnh `XGROUP CREATE` báo lỗi nếu group cùng tên đã tồn tại; chỉ khởi tạo trong provisioning hoặc xử lý lỗi group tồn tại có kiểm soát.
+`MKSTREAM` creates an empty Stream key if missing. `XGROUP CREATE` errors if the group name already exists; initialize during provisioning or handle the already-exists error cleanly.
 
-### Đọc qua group
+### Reading via a group
 
 ```redis
 XREADGROUP GROUP group:email worker-a COUNT 2 BLOCK 2000 STREAMS lab:stream:orders >
 ```
 
-Trong đó:
+Here:
 
-- `group:email`: tên consumer group.
-- `worker-a`: tên consumer cụ thể, nên ổn định theo vòng đời worker.
-- `>`: yêu cầu những entry **group chưa giao tới consumer nào** theo cách đọc mới.
-- `COUNT 2`: số entry tối đa trong một phản hồi của lệnh.
-- `BLOCK 2000`: chờ tối đa 2 giây khi không có entry mới.
+- `group:email`: consumer group name.
+- `worker-a`: specific consumer name, kept stable across worker lifecycles.
+- `>`: requests entries **not yet delivered to any consumer in this group**.
+- `COUNT 2`: maximum entries returned in one command reply.
+- `BLOCK 2000`: wait up to 2 seconds if no new entries exist.
 
-Khi entry được giao qua `XREADGROUP`, Redis theo dõi nó trong **Pending Entries List (PEL)** của group cho đến khi được xác nhận. Sau khi hoàn thành nghiệp vụ:
+When an entry is delivered via `XREADGROUP`, Redis tracks it in the group's **Pending Entries List (PEL)** until acknowledged. After business processing finishes:
 
 ```redis
 XACK lab:stream:orders group:email <entry-id>
 ```
 
-`<entry-id>` là placeholder, cần dùng ID **do `XREADGROUP` trả về**. Lệnh `XACK` xóa tham chiếu pending của group cho ID đó; **không xóa entry khỏi Stream**.
+`<entry-id>` is a placeholder for the ID **returned by `XREADGROUP`**. `XACK` removes the group's pending reference for that ID; it **does not delete the entry from the Stream**.
 
-### Hai worker trong cùng một group
+### Two workers in the same group
 
 ```text
 Stream orders:  E1   E2   E3   E4   E5
@@ -261,17 +261,17 @@ Stream orders:  E1   E2   E3   E4   E5
                   /       \
               worker-a  worker-b
 
-E1 được giao cho worker-a thì không tự giao E1 cho worker-b
-qua XREADGROUP ... > của cùng group.
+If E1 is delivered to worker-a, E1 will not be delivered again
+to worker-b via XREADGROUP ... > in the same group.
 ```
 
-Đây là **work sharing trong group**, không phải broadcast từng entry đến **mọi worker**. Khi worker-a chết hoặc xử lý lâu, nhóm phải có cơ chế **claim pending**, không chỉ tiếp tục đọc `>` trên worker-b rồi mặc định Redis giao lại E1.
+This is **work sharing within a group**, not broadcasting every entry to **every worker**. If `worker-a` crashes or stalls, the group needs a **pending-claim mechanism** rather than expecting `worker-b` reading `>` to magically receive E1.
 
-## 8. Pending, retry và khôi phục công việc bằng XAUTOCLAIM
+## 8. Pending entries, retries, and recovery with XAUTOCLAIM
 
-Khi worker nhận một entry rồi chết trước `XACK`, entry có thể vẫn nằm trong PEL của group. Redis **không tự biết công việc đã thật sự hoàn thành ở hệ thống bên ngoài hay chưa**.
+If a worker reads an entry and crashes before `XACK`, that entry stays in the group's PEL. Redis **does not know on its own whether external systems finished the job**.
 
-Quan sát group:
+Inspecting groups:
 
 ```redis
 XPENDING lab:stream:orders group:email
@@ -279,77 +279,77 @@ XINFO GROUPS lab:stream:orders
 XINFO CONSUMERS lab:stream:orders group:email
 ```
 
-Các lệnh này giúp quan sát tổng pending, consumer, trạng thái delivery và những con số thống kê theo khả năng/phiên bản Redis. Khi worker đã mất, có thể chuyển ownership của các entry idle đủ lâu:
+These commands expose total pending counts, consumers, delivery counts, and stats per Redis version/capability. When a worker dies, transfer ownership of entries idle long enough:
 
 ```redis
 XAUTOCLAIM lab:stream:orders group:email worker-b 60000 0-0 COUNT 10
 ```
 
-- `60000` là **thời gian idle tối thiểu 60.000 ms**, không phải thời gian blocking.
-- `0-0` là cursor bắt đầu quét các pending IDs; phản hồi có cursor để tiếp tục quét.
-- `worker-b` là consumer nhận ownership mới của các entry được claim.
-- `COUNT 10` giới hạn lượng work của một vòng theo ngữ nghĩa lệnh; cần kiểm tra cursor trả về và tiếp tục khi phù hợp.
+- `60000` is the **minimum idle time of 60,000 ms**, not a blocking duration.
+- `0-0` is the starting cursor to scan pending IDs; the reply returns the next scan cursor.
+- `worker-b` is the consumer taking new ownership of claimed entries.
+- `COUNT 10` bounds work per scan round per command semantics; inspect the returned cursor and continue when needed.
 
-`XAUTOCLAIM` có từ Redis 6.2. `XCLAIM` cho phép claim ID xác định; chọn cách phù hợp với recovery worker. Redis 8.8 còn có những cơ chế nack/release mở rộng trên các triển khai hỗ trợ, nhưng không giả định các lệnh mới hiện diện ở mọi Redis version.
+`XAUTOCLAIM` arrived in Redis 6.2. `XCLAIM` claims explicit IDs; choose whichever fits your recovery worker. Redis 8.8 also adds extended nack/release primitives on supported deployments, though never assume newer commands exist across every Redis version.
 
-### Cần ACK lúc nào?
+### When should you call XACK?
 
 ```text
 XREADGROUP
     |
     v
-Validate payload và idempotency key
+Validate payload and idempotency key
     |
     v
-Thực hiện tác vụ nghiệp vụ (có thể ghi SQL / gọi service)
+Execute business task (e.g., write SQL / call service)
     |
-    +--- Lỗi tạm thời ---> Để pending hoặc xử lý retry có kiểm soát
+    +--- Transient error ---> Keep pending or handle controlled retry
     |
-    +--- Lỗi vĩnh viễn -> Ghi DLQ + đối soát, rồi xử lý ACK theo policy
+    +--- Permanent error ---> Write DLQ + reconcile, then ACK per policy
     |
     v
-XACK sau khi side effect đã được ghi nhận an toàn
+XACK after side effect is safely persisted
 ```
 
-Không `XACK` trước khi hoàn thành tác vụ chỉ để giảm số pending: nếu worker chết sau ACK nhưng trước khi làm xong, group không còn trạng thái chờ cho entry đó. Ngược lại, nếu side effect thành công rồi worker chết **trước khi ACK**, một consumer khác có thể xử lý lại entry. Vì vậy **idempotency vẫn bắt buộc** với công việc có tác dụng ngoài Redis.
+Never `XACK` before finishing the work just to shrink pending counts: if the worker dies after ACK but before finishing, the group loses track of that entry. Conversely, if the side effect succeeded and the worker dies **before ACK**, another consumer can reprocess the entry. Hence **idempotency remains mandatory** for work with external side effects.
 
-### Poison message và dead-letter queue
+### Poison messages and dead-letter queues
 
-Message sai schema hoặc luôn gây lỗi sẽ bị xử lý lặp mãi nếu chỉ claim rồi retry. Cần quy định:
+Malformed messages or persistent failures loop forever if blindly claimed and retried. Define:
 
-1. Số attempt tối đa, lỗi transient và permanent.
-2. Backoff/delay và thời hạn xử lý.
-3. Nơi giữ thông tin lỗi, payload đã được làm sạch, event ID, stacktrace phù hợp.
-4. Dead-letter Stream/key hoặc hệ thống DLQ riêng.
-5. Thao tác xác nhận message gốc sau khi đã ghi nhận DLQ theo hợp đồng.
+1. Maximum attempts, distinguishing transient vs. permanent errors.
+2. Backoff/delays and processing deadlines.
+3. Storage for error details, sanitized payloads, event IDs, and relevant stack traces.
+4. A dedicated dead-letter Stream/key or separate DLQ system.
+5. ACKing the original message once safely recorded in the DLQ per contract.
 
-`XPENDING` cung cấp thông tin delivery/idle; không thể mặc định một lần `XAUTOCLAIM` thành công là tác vụ chắc chắn sẽ xử lý thành công. Một vòng recovery phải có metrics, rate limit và xử lý duplicate.
+`XPENDING` tracks delivery/idle metadata; a successful `XAUTOCLAIM` never guarantees the retry will succeed. Recovery loops need metrics, rate limits, and duplicate handling.
 
-## 9. Retention của Streams: có lịch sử nhưng không tự vô hạn hay bất biến
+## 9. Stream retention: keeps history, yet neither infinite nor immutable
 
-Streams có thể giữ entry rất lâu **nếu key còn tồn tại, memory/durability phù hợp và không bị trim/xóa**. Producer thường chủ động giới hạn độ dài:
+Streams can hold entries long-term **as long as the key exists, memory/durability suffice, and entries aren't trimmed/deleted**. Producers routinely bound Stream length:
 
 ```redis
 XADD lab:stream:bounded MAXLEN ~ 10000 * type lesson.viewed lessonId 42
 XLEN lab:stream:bounded
 ```
 
-Ký hiệu `~` là **trimming gần đúng**, cho phép Redis cắt theo ranh giới cấu trúc hiệu quả hơn; `XLEN` không được bảo đảm luôn bằng 10.000. Redis cũng hỗ trợ `XTRIM` theo `MAXLEN` hoặc `MINID` trong phiên bản tương ứng.
+The `~` denotes **approximate trimming**, letting Redis trim along efficient structural boundaries; `XLEN` is not guaranteed to stay fixed at 10,000. Redis also supports `XTRIM` with `MAXLEN` or `MINID` in matching versions.
 
 ```redis
 XTRIM lab:stream:bounded MAXLEN ~ 5000
 EXPIRE lab:stream:bounded 86400
 ```
 
-`EXPIRE` đặt TTL cho **toàn key Stream**; nó không tự đặt TTL 24 giờ cho từng entry. Nếu key hết hạn, nhóm consumer, pending và dữ liệu liên quan tới key đó không còn để đọc lại theo cách trước.
+`EXPIRE` sets a TTL on the **entire Stream key**; it does not give each entry an individual 24-hour TTL. Once the key expires, consumer groups, pending entries, and data for that key vanish.
 
-**Rủi ro lớn:** việc cắt/xóa entry quá sớm có thể làm payload biến mất trong khi consumer group vẫn còn pending ID (tùy cơ chế/phiên bản và chính sách xóa). Khi đó worker có thể thấy pending reference nhưng không lấy lại được nội dung nghiệp vụ.
+**Major risk:** trimming/deleting entries too early can erase payloads while a consumer group still holds pending IDs (depending on mechanism, version, and deletion policy). Workers then see pending references whose business payload is gone.
 
-Redis 8.2 bổ sung các cơ chế kiểm soát xóa kết hợp trạng thái consumer group như `XACKDEL`/`XDELEX` và các chính sách tham chiếu phù hợp, nhưng chúng **không thay thế** việc thiết kế retention, quan sát lag và tương thích phiên bản. Đối với kho kiểm toán pháp lý, nên dùng hệ thống lưu trữ có yêu cầu bất biến/bền vững tương ứng, không chỉ dựa vào một Stream có trim.
+Redis 8.2 adds deletion controls integrated with consumer-group state such as `XACKDEL`/`XDELEX` and reference policies, yet these **do not replace** retention planning, lag monitoring, and version compatibility checks. For legal/compliance audits, use an immutable/durable store meeting retention mandates rather than relying solely on a trimmed Stream.
 
-## 10. Hàng đợi tác vụ cơ bản bằng Redis List
+## 10. Basic task queues with Redis Lists
 
-Redis List có thể hoạt động như một queue đơn giản:
+A Redis List can serve as a simple queue:
 
 ```redis
 LPUSH lab:queue:ready job-001
@@ -358,31 +358,31 @@ LLEN lab:queue:ready
 BRPOP lab:queue:ready 5
 ```
 
-Trong mô hình này:
+In this setup:
 
-- Producer dùng `LPUSH` thêm job ở bên trái.
-- Worker dùng `BRPOP` lấy job ở bên phải; các phần tử được lấy theo thứ tự FIFO trong ví dụ này.
-- `5` là timeout đợi tối đa **5 giây** khi List rỗng; hết hạn trả nil, không có job.
-- Nhiều worker cùng `BRPOP` trên một queue sẽ tranh công việc; một phần tử **chỉ được pop bởi một lời gọi thành công**.
+- Producers push jobs onto the left via `LPUSH`.
+- Workers pop jobs from the right via `BRPOP`, yielding FIFO order here.
+- `5` waits up to **5 seconds** if the List is empty, returning nil on timeout.
+- Multiple workers calling `BRPOP` compete for work; each element is **popped by only one successful caller**.
 
-Đây là **competing-consumer queue** tối giản, không phải fan-out: hai worker không đều nhận `job-001`.
+This is a minimal **competing-consumer queue**, not fan-out: two workers will not both receive `job-001`.
 
-### Vì sao List pop trực tiếp dễ mất việc?
+### Why direct List popping easily loses jobs
 
 ```text
 T1 Redis List: [job-001, job-002]
-T2 worker-a BRPOP -> nhận job-001; job-001 bị xóa khỏi List
-T3 worker-a chết trước khi chuyển mã video
-T4 Redis List: chỉ còn job-002
+T2 worker-a BRPOP -> gets job-001; job-001 removed from List
+T3 worker-a crashes before transcoding video
+T4 Redis List: only job-002 remains
 ```
 
-Redis không có bản ghi pending tự động cho `BRPOP`, nên `job-001` đã biến mất khỏi ready queue. Một hệ thống **không được phép mất job** cần mở rộng mô hình bằng processing list/lease/ack hoặc dùng Streams consumer group.
+Redis keeps no automatic pending record for `BRPOP`, so `job-001` disappears from the ready queue. Systems that **must not lose jobs** need to extend this with a processing list/lease/ack or move to Streams consumer groups.
 
-Các lệnh List này không tạo event log có ID ổn định, cũng không cho phép consumer mới replay những job đã pop và ACK. Nếu sản phẩm cần audit tiến độ và history của mỗi job, List đơn có thể không đủ.
+List commands also create no stable-ID event log and do not let new consumers replay already-popped and ACKed jobs. If the product needs job history and progress auditing, a plain List is insufficient.
 
-## 11. Reliable queue bằng BLMOVE: từ ready sang processing
+## 11. Reliable queues with BLMOVE: from ready to processing
 
-Redis 6.2+ có `LMOVE` và `BLMOVE`; `BLMOVE` là biến thể blocking. Mẫu **reliable queue với Lists** di chuyển job **nguyên tử trong Redis** từ danh sách đang chờ sang danh sách đang xử lý:
+Redis 6.2+ provides `LMOVE` and blocking `BLMOVE`. The **reliable queue with Lists** pattern moves jobs **atomically inside Redis** from a ready list to a processing list:
 
 ```redis
 LPUSH lab:queue:ready job-101
@@ -391,123 +391,123 @@ LPUSH lab:queue:ready job-102
 BLMOVE lab:queue:ready lab:queue:processing RIGHT LEFT 5
 ```
 
-`BLMOVE source destination RIGHT LEFT timeout` lấy phần tử **bên phải** source và đẩy vào **bên trái** destination bằng một lệnh. Khi ready rỗng, chờ tối đa 5 giây, hoặc dùng `0` để chờ không giới hạn (phải chú ý timeout client và shutdown).
+`BLMOVE source destination RIGHT LEFT timeout` pops the **rightmost** element from source and pushes it to the **left** of destination in one command. When `ready` is empty, it waits up to 5 seconds, or `0` to wait indefinitely (mind client timeouts and shutdowns).
 
-Sau khi xử lý thành công, worker xóa job khỏi processing list:
+After finishing work, the worker removes the job from the processing list:
 
 ```redis
 LREM lab:queue:processing 1 job-101
 ```
 
-**Đây là ACK do ứng dụng tự quy ước**, không phải `XACK`. Lệnh `LREM` trả số phần tử bị xóa; `1` có nghĩa xóa nhiều nhất một phần tử bằng giá trị được chỉ định theo chiều tìm kiếm của lệnh.
+**This is an application-convention ACK**, not `XACK`. `LREM` returns the count of removed elements; `1` removes at most one matching element in the command's search direction.
 
-### Điều đã cải thiện
+### What improved
 
-Nếu worker crash giữa lúc nhận và ACK, job vẫn nằm trong **processing list** thay vì biến mất ngay khỏi Redis. Một tiến trình recovery có thể kiểm tra processing list và quyết định đưa job về ready hoặc đánh dấu lỗi.
+If a worker crashes between popping and ACKing, the job remains in the **processing list** instead of vanishing from Redis. A recovery process can inspect the processing list and decide whether to requeue or fail it.
 
-### Điều vẫn phải tự xây
+### What you still must build yourself
 
-- **Job ID duy nhất:** nếu hai job có cùng string payload, `LREM` có thể xóa nhầm phần tử; sử dụng ID bất biến và dữ liệu job ở key riêng/bao bọc payload.
-- **Ownership:** Redis List không tự biết job nào thuộc worker nào hoặc worker còn sống hay không.
-- **Lease/deadline:** cần lưu `startedAt`, `leaseUntil`, heartbeat hoặc processing list riêng theo worker.
-- **Retry:** khi quá hạn, một watchdog cần chuyển lại job an toàn, tránh claim đồng thời hoặc hai worker cùng làm.
-- **DLQ:** job hỏng liên tục cần chuyển sang hàng đợi lỗi theo chính sách.
-- **Observability:** `LLEN` đếm phần tử, không cung cấp Pending Entries List/idle/retry count giống Streams.
-- **Cluster:** `BLMOVE` là lệnh đa key; source/destination phải thỏa điều kiện **cùng hash slot** trong Redis Cluster tiêu chuẩn.
+- **Unique job IDs:** if two jobs share the exact string payload, `LREM` could remove the wrong one; use immutable IDs and store job details in separate keys or wrap them in the payload.
+- **Ownership:** Redis Lists do not know which worker owns which job or whether that worker is alive.
+- **Leases/deadlines:** store `startedAt`, `leaseUntil`, heartbeats, or per-worker processing lists.
+- **Retries:** when leases expire, a watchdog must safely requeue jobs without concurrent double-claims.
+- **DLQ:** repeatedly failing jobs must move to a dead-letter list per policy.
+- **Observability:** `LLEN` counts items, offering no Pending Entries List / idle time / delivery count like Streams.
+- **Cluster:** `BLMOVE` is a multi-key command; source and destination must satisfy **same hash slot** constraints in standard Redis Cluster.
 
-Ví dụ Redis Cluster:
+Redis Cluster example:
 
 ```text
 jobs:{video}:ready
 jobs:{video}:processing:worker-a
 ```
 
-Hai key có cùng `{video}` nằm trong một slot. Nhưng dồn mọi job toàn hệ thống vào cùng một hash tag có thể tạo hot shard. Phân vùng theo đơn vị workload và cân nhắc ràng buộc move giữa các key.
+Both keys share `{video}` and live in one slot. However, forcing all system jobs into one hash tag creates a hot shard. Partition by workload unit and account for cross-key move constraints.
 
-**Không mặc định dùng `BRPOPLPUSH` cho code mới:** từ Redis 6.2, `BLMOVE RIGHT LEFT` là cách kế thừa cho thao tác tương đương; `BRPOPLPUSH` đã được đánh dấu deprecated trên các bản mới.
+**Do not default to `BRPOPLPUSH` in new code:** since Redis 6.2, `BLMOVE RIGHT LEFT` supersedes it; `BRPOPLPUSH` is deprecated in newer versions.
 
-## 12. List queue và Stream consumer group khác nhau ở chỗ nào?
+## 12. How do List queues and Stream consumer groups differ?
 
-| Khả năng | List `BRPOP` | List `BLMOVE` + processing | Stream consumer group |
+| Capability | List `BRPOP` | List `BLMOVE` + processing | Stream consumer group |
 | --- | --- | --- | --- |
-| Cấp một job cho một worker | Có | Có | Có trong **một** group |
-| Chặn khi chưa có job | `BRPOP timeout` | `BLMOVE timeout` | `XREADGROUP BLOCK ms` |
-| Không xóa hẳn job khi bắt đầu xử lý | Không | Có, chuyển sang processing | Có, entry vẫn nằm trong Stream |
-| Pending/ACK do Redis hỗ trợ sẵn | Không | Không; tự `LREM` và quản lý | Có, `XPENDING` và `XACK` |
-| Recovery worker chết | Không tự có | Tự xây watchdog/lease/requeue | Có `XCLAIM`/`XAUTOCLAIM`, vẫn cần worker recovery |
-| Replay toàn bộ lịch sử còn lưu | Không | Không có log sự kiện tự nhiên | Có, `XRANGE`/`XREAD` nếu chưa trim |
-| Nhiều nhóm xử lý độc lập | Cần tạo nhiều queue/nhân message | Cần nhân bản queue/logic | Một Stream có thể có nhiều group |
-| Theo dõi retry, idle của message | Tự xây | Tự xây | Có PEL và metadata delivery |
-| Bộ nhớ/chi phí vận hành | Thường đơn giản nhất | Cần thêm list/metadata | Phong phú tính năng, nhiều trạng thái cần vận hành |
+| Deliver one job to one worker | Yes | Yes | Yes within **one** group |
+| Block when empty | `BRPOP timeout` | `BLMOVE timeout` | `XREADGROUP BLOCK ms` |
+| Keep job while processing | No | Yes, moved to processing list | Yes, entry remains in Stream |
+| Built-in Redis pending/ACK | No | No; manual `LREM` & tracking | Yes, `XPENDING` and `XACK` |
+| Dead-worker recovery | None built-in | Custom watchdog/lease/requeue | `XCLAIM`/`XAUTOCLAIM`, still needs recovery worker |
+| Replay retained history | No | No natural event log | Yes, `XRANGE`/`XREAD` until trimmed |
+| Multiple independent consumer groups | Must duplicate queues/messages | Must duplicate queues/logic | One Stream supports multiple groups |
+| Track retries & message idle time | Custom-built | Custom-built | PEL and delivery metadata |
+| Memory / operational complexity | Usually simplest | Requires extra lists/metadata | Feature-rich, more state to operate |
 
-List không phải sai hoặc lỗi thời. Nó hợp với queue **đơn giản, giới hạn quy mô** và có thể có recovery tự xây rõ ràng. Streams thường hợp hơn khi cần quan sát pending, nhiều group, audit/replay và cơ chế claim.
+Lists are neither wrong nor obsolete. They fit **simple, bounded-scale** queues with clear custom recovery. Streams fit better when pending inspection, multiple groups, audit/replay, and claiming are needed.
 
-Ngược lại, nếu hệ thống có yêu cầu phức tạp như trì hoãn job theo lịch, retry chính sách đa cấp, ưu tiên, phân phối vùng địa lý, giới hạn concurrency và workflow nhiều bước, **Streams vẫn chưa phải một queue framework hoàn chỉnh**. Có thể cân nhắc một job library như BullMQ (tùy nền tảng), hoặc message broker chuyên dụng; mọi lựa chọn vẫn cần thiết kế idempotency và kiểm thử failover.
+Conversely, if requirements demand scheduled delayed jobs, multi-tier retry policies, priorities, geo-routing, concurrency caps, and multi-step workflows, **Streams alone are still not a complete job framework**. Consider a job library (platform-dependent) or a dedicated message broker; every choice still requires idempotency and failover testing.
 
-## 13. Bảng quyết định tổng hợp Pub/Sub, Streams và task queues
+## 13. Comprehensive decision matrix: Pub/Sub, Streams, and task queues
 
-| Câu hỏi | Pub/Sub | Streams | Task queue bằng List |
+| Question | Pub/Sub | Streams | List-based task queue |
 | --- | --- | --- | --- |
-| Có message storage sau khi publish không? | **Không** | **Có**, tới khi trim/xóa/hết hạn/mất dữ liệu | Có khi job chưa pop hoặc còn processing |
-| Consumer offline có tự nhận message cũ? | **Không** | Có thể, nếu entry còn và cursor/group đúng | Chưa pop thì còn ready; job đang processing cần recovery |
-| Broadcast cho nhiều người nhận? | Tự nhiên với active subscribers | Nhiều group hoặc độc lập đọc cursor | Phải nhân bản job vào nhiều queue |
-| Nhiều worker xử lý một tập job? | Không phải semantics queue; mọi subscriber đều nhận | Cùng group chia entry | Nhiều worker cùng pop/BLMOVE |
-| Có ACK built-in? | Không | Có: `XACK` trong group | Không, `LREM` do app tự quy ước |
-| Có ID lịch sử và truy vấn khoảng? | Không | Có, `XRANGE`/`XREVRANGE` | Không ở mức List |
-| Có retry/claim pending hỗ trợ? | Không | Có primitive PEL/`XAUTOCLAIM` | Tự thiết kế processing/lease |
-| Có thể mất message khi consumer crash? | Có, và không replay | Có thể khôi phục theo group nếu entry còn | Pop trực tiếp có thể mất; BLMOVE giúp giữ lại |
-| Có thể bị xử lý trùng? | Callback/client logic có thể tạo trùng; Pub/Sub không tự replay | Có khi redelivery/recovery/timeout | Có khi requeue/retry |
-| Thích hợp cho tín hiệu realtime có thể bỏ lỡ? | **Rất phù hợp** | Có thể dùng nếu cần lưu thêm | Thường không cần |
-| Thích hợp cho sự kiện cần đọc bù? | Không | **Phù hợp** | Cần tự xây log |
-| Thích hợp cho task phải có ACK/retry? | Không | **Phù hợp** | Chỉ khi có reliable queue/recovery |
+| Stored after publish? | **No** | **Yes**, until trimmed/deleted/expired/lost | Yes while unpopped or in processing |
+| Offline consumer gets old messages? | **No** | Possible while entries exist with proper cursor/group | Ready jobs remain; processing jobs need recovery |
+| Broadcast to multiple recipients? | Native for active subscribers | Multiple groups or independent cursors | Must duplicate jobs into separate queues |
+| Multiple workers sharing one job pool? | Not queue semantics; all subscribers receive | Shared within a consumer group | Multiple workers calling pop/BLMOVE |
+| Built-in ACK? | No | Yes: `XACK` per group | No; app-convention `LREM` |
+| Historical IDs and range queries? | No | Yes, `XRANGE`/`XREVRANGE` | No at List level |
+| Pending retry/claim support? | No | PEL/`XAUTOCLAIM` primitives | Custom processing/lease design |
+| Can messages be lost on consumer crash? | Yes, with no replay | Recoverable per group while entry survives | Direct pop loses them; BLMOVE retains them |
+| Can duplicate processing occur? | Callbacks/client logic can duplicate; Pub/Sub doesn't replay | Yes on redelivery/recovery/timeouts | Yes on requeue/retry |
+| Good for droppable real-time signals? | **Ideal** | Usable if retention also needed | Usually unnecessary |
+| Good for events needing catch-up? | No | **Suitable** | Must build a custom log |
+| Good for tasks requiring ACK/retry? | No | **Suitable** | Only with reliable queue + recovery |
 
-**Nguyên tắc ngắn:** cần *ngay bây giờ* → Pub/Sub; cần *còn đó để đọc lại* → Streams; cần *một worker làm xong công việc* → Queue, ưu tiên Streams consumer group nếu muốn sẵn primitive pending/ack/reclaim, hoặc List khi kiến trúc đơn giản và chấp nhận tự xây recovery.
+**Quick rule:** need it *right now* → Pub/Sub; need it *preserved for re-reading* → Streams; need *one worker to finish a job* → Queue, preferring Streams consumer groups for built-in pending/ack/reclaim primitives, or Lists when simple and custom recovery is acceptable.
 
-## 14. At-most-once, at-least-once và exactly-once
+## 14. At-most-once, at-least-once, and exactly-once
 
-Ba thuật ngữ phổ biến về giao nhận cần được hiểu theo **phạm vi nào** đang được bảo đảm:
+Three common delivery terms must be understood by **what scope** is guaranteed:
 
-| Mô hình | Ý nghĩa | Đánh đổi |
+| Model | Meaning | Trade-off |
 | --- | --- | --- |
-| **At-most-once** | Message được giao tối đa một lần theo hợp đồng giao nhận; có thể không đến. | Tránh redelivery tự động, có thể mất message. |
-| **At-least-once** | Message có thể được giao lại để có cơ hội xử lý thành công; do đó **có thể trùng**. | Cần dedup/idempotency. |
-| **Exactly-once effect** | Một hành động nghiệp vụ tạo tác dụng đúng một lần dù có retry. | Cần cơ chế giao dịch/idempotency ở nơi side effect xảy ra; không tự có chỉ vì dùng Redis. |
+| **At-most-once** | Message delivered at most once per contract; may never arrive. | Avoids automatic redelivery; risks losing messages. |
+| **At-least-once** | Message can be redelivered so processing gets a chance to succeed; thus **duplicates possible**. | Requires deduplication / idempotency. |
+| **Exactly-once effect** | A business action produces its effect once despite retries. | Requires transactions/idempotency where side effects happen; never comes free just from Redis. |
 
 ### Pub/Sub
 
-Redis Pub/Sub có ngữ nghĩa **at-most-once** về message delivery. Subscriber offline không có pending để đọc bù. Nếu publisher nhận phản hồi đã có subscriber, **không suy ra subscriber đã commit SQL, gửi email hoặc hiển thị giao diện thành công**.
+Redis Pub/Sub has **at-most-once** message delivery semantics. Offline subscribers have no pending backlog to catch up on. If a publisher sees subscribers were targeted, **never infer subscribers committed SQL, sent emails, or updated UIs**.
 
 ### Streams
 
-Streams giữ entry và consumer group theo dõi pending, vì vậy có thể **xây mô hình at-least-once** bằng `XREADGROUP`, `XPENDING`/`XAUTOCLAIM` và `XACK`. Tuy nhiên:
+Streams persist entries and consumer groups track pending items, enabling you to **build an at-least-once pipeline** using `XREADGROUP`, `XPENDING`/`XAUTOCLAIM`, and `XACK`. However:
 
-- Nếu consumer `XACK` trước khi hoàn thành side effect, công việc có thể bị mất logic.
-- Nếu hoàn thành side effect rồi chết trước ACK, công việc có thể được xử lý lại.
-- Nếu entry bị trim/xóa quá sớm, quá hạn TTL hay Redis mất dữ liệu chưa durable, recovery có thể thất bại.
-- Nếu không chạy recovery worker, pending có thể treo mãi dù cơ chế claim tồn tại.
+- Calling `XACK` before finishing the side effect can logically lose work.
+- Finishing the side effect and crashing before `XACK` can re-run the work.
+- Early trimming, TTL expiration, or non-durable Redis data loss can defeat recovery.
+- Without running a recovery worker, pending entries sit stuck forever despite claim primitives existing.
 
 ### List queues
 
-`BRPOP` trực tiếp là mô hình **remove-on-delivery**, dễ mất job khi worker chết. `BLMOVE` sang processing list giữ lại job để có thể retry, nhưng at-least-once thực tế phụ thuộc watchdog, lease, timeout và việc đưa job về ready đúng cách.
+Direct `BRPOP` is **remove-on-delivery**, dropping jobs on worker crashes. `BLMOVE` into a processing list preserves jobs for retries, yet practical at-least-once still depends on watchdogs, leases, timeouts, and safe requeuing.
 
-**Exactly-once không được suy ra từ “một Redis command nguyên tử”.** Nếu một tác vụ gửi email hoặc ghi database rồi client timeout trước ACK, kết quả bên ngoài Redis có thể đã xảy ra. Người triển khai phải quyết định side effect có được phép lặp lại hay không.
+**Exactly-once cannot be inferred from "one atomic Redis command".** If a task sends an email or writes a database and the client times out before ACK, the external side effect may already have occurred. Implementers must decide whether repeating that effect is safe.
 
-## 15. Idempotency: cách chịu được message bị giao lặp
+## 15. Idempotency: surviving duplicate deliveries
 
-Giả sử hai worker lần lượt nhận cùng `eventId = evt-002` do một lần retry/reclaim:
+Suppose two workers sequentially receive the same `eventId = evt-002` due to a retry/reclaim:
 
 ```text
-Worker A: đọc evt-002
-Worker A: ghi SQL tạo invoice 42
-Worker A: chết trước XACK
+Worker A: reads evt-002
+Worker A: writes SQL creating invoice 42
+Worker A: crashes before XACK
 Worker B: XAUTOCLAIM evt-002
-Worker B: muốn tạo invoice 42 lần nữa   <-- nguy hiểm
+Worker B: tries creating invoice 42 again   <-- danger
 ```
 
-Một cách tiếp cận là dùng **operationId/eventId ổn định** và một **unique constraint** trong database sở hữu side effect:
+One approach uses a **stable `operationId`/`eventId`** and a **unique constraint** in the database owning the side effect:
 
 ```sql
--- Ví dụ minh họa, cú pháp cụ thể tùy database:
+-- Illustrative example; exact syntax varies by database:
 CREATE TABLE processed_events (
     consumer_name VARCHAR(100) NOT NULL,
     event_id VARCHAR(150) NOT NULL,
@@ -515,32 +515,32 @@ CREATE TABLE processed_events (
 );
 ```
 
-Trong **một transaction của database đích**, consumer:
+Within **one transaction of the target database**, the consumer:
 
-1. Thử tạo marker `(consumer_name, event_id)` theo constraint unique.
-2. Nếu đã có marker được commit, coi event là duplicate và không tạo lại side effect.
-3. Nếu chưa có, thực hiện side effect và ghi marker **cùng transaction**.
-4. Chỉ sau khi database commit thành công mới `XACK` ở Redis.
+1. Attempts to insert marker `(consumer_name, event_id)` guarded by the unique constraint.
+2. If the committed marker already exists, treats the event as a duplicate and skips the side effect.
+3. If absent, executes the side effect and inserts the marker **in the same transaction**.
+4. Only after the database commit succeeds does it call `XACK` in Redis.
 
-**Tính đúng đắn phụ thuộc vào việc marker và side effect nằm cùng đơn vị giao dịch.** Nếu ghi Redis marker rồi gọi HTTP ở lệnh khác, process có thể chết giữa hai bước; nếu ghi HTTP trước rồi Redis marker sau, retry có thể gọi HTTP trùng. Khi không có transaction chung, cần idempotency key được dịch vụ đích chấp nhận, outbox/saga hoặc đối soát nghiệp vụ.
+**Correctness depends on the marker and side effect sharing one transactional unit.** Writing a Redis marker and then calling HTTP separately risks crashing in between; calling HTTP first and writing a Redis marker second risks duplicate HTTP calls on retry. When no shared transaction exists, use an idempotency key supported by the downstream service, outbox/saga patterns, or business reconciliation.
 
-### Khi một message có nhiều người xử lý
+### When one message has multiple processors
 
-Nếu cùng một Stream được dùng cho `group:email` và `group:analytics`, cả hai group đều phải xử lý `evt-002`. Không dùng một marker `eventId` **chung cho mọi group** khiến email xử lý xong lại làm analytics hiểu nhầm đã xử lý. Idempotency key cần phản ánh **effect/consumer scope**.
+If one Stream serves both `group:email` and `group:analytics`, both groups must process `evt-002`. Never share a single `eventId` marker **across all groups** such that email completion tricks analytics into thinking it ran. Idempotency keys must encode the **effect/consumer scope**.
 
-### Producer có thể ghi trùng trước khi consumer đọc
+### Producers can write duplicates before consumers read
 
-Producer gọi `XADD` rồi timeout có thể đã thêm entry nhưng không nhận ID. Nếu gửi lại `XADD ... *`, Stream có thể có **hai entry với hai ID khác nhau** cho một `eventId`. Đặt ID nghiệp vụ bên trong payload và thiết kế chống trùng ở producer/consumer phù hợp; **Stream ID** không tự là idempotency key xuyên retry khi mỗi lần dùng `*`.
+A producer calling `XADD` that times out might have added the entry without seeing the ID. Retrying `XADD ... *` inserts **two entries with different IDs** for one `eventId`. Put a business ID inside the payload and deduplicate across retries; **Stream IDs** are not idempotency keys across retries when `*` is used.
 
-## 16. Khi cần cả fan-out và tác vụ xử lý độc lập
+## 16. When you need both fan-out and independent task processing
 
-Cùng một sự kiện `order.paid` phải phục vụ ba mục tiêu:
+One `order.paid` event must serve three goals:
 
-1. Giao diện cập nhật trạng thái đơn hàng ngay.
-2. Email service gửi thư xác nhận sau khi khôi phục từ sự cố.
-3. Analytics service cập nhật thống kê mà không phụ thuộc email.
+1. UI updates order status immediately.
+2. Email service sends confirmation even after recovering from an outage.
+3. Analytics service updates metrics independently of email.
 
-### Phương án A — Chỉ Pub/Sub
+### Option A — Pub/Sub only
 
 ```text
 PUBLISH orders:paid
@@ -549,9 +549,9 @@ PUBLISH orders:paid
     +--------> Analytics service
 ```
 
-Phù hợp cho **Websocket gateway** nếu nó có thể phục hồi trạng thái bằng cách đọc lại database. **Không đủ** cho email/analytics khi việc bỏ sót event là không chấp nhận được.
+Works for the **Websocket gateway** if it can recover state by querying the database. **Insufficient** for email/analytics where dropping events is unacceptable.
 
-### Phương án B — Một Stream, nhiều consumer group
+### Option B — One Stream, multiple consumer groups
 
 ```text
 XADD orders:events * type order.paid eventId evt-002 ...
@@ -563,9 +563,9 @@ XADD orders:events * type order.paid eventId evt-002 ...
     +---- group:notifications -> worker-gateway-1
 ```
 
-Mỗi group có cursor/PEL độc lập, vì vậy email chậm không bắt analytics phải chờ. Bên trong `group:email`, hai email workers **chia** các entry; chúng không cùng gửi một email cho mọi entry theo ý tưởng fan-out.
+Each group has an independent cursor/PEL, so slow email processing never stalls analytics. Inside `group:email`, two email workers **split** entries rather than both emailing every customer like fan-out.
 
-Với notification gateway, có thể dùng Stream để đọc sự kiện đáng lưu rồi **chủ động Pub/Sub** tín hiệu realtime:
+For the notification gateway, read durable events from the Stream and **explicitly Pub/Sub** real-time signals:
 
 ```text
 Database commit -> Outbox/Event relay -> Stream orders:events
@@ -577,17 +577,17 @@ Database commit -> Outbox/Event relay -> Stream orders:events
                                    online WebSocket nodes
 ```
 
-Pub/Sub ở đây là **lớp báo nhanh**, Streams là **lớp giữ event**. UI mất một push có thể gọi API tải trạng thái mới; service email có thể đọc bù Stream.
+Here Pub/Sub is the **fast alert layer** and Streams is the **event store**. A UI missing a push calls the API for fresh state; the email service catches up via the Stream.
 
-### Điểm khó: nguyên tử giữa SQL và XADD
+### Hard problem: atomicity between SQL and XADD
 
-Nếu nghiệp vụ thanh toán được commit trong SQL nhưng tiến trình chết **trước `XADD`**, việc chỉ gọi hai hệ thống lần lượt có thể làm mất event. Một cách tiếp cận thường dùng là **transactional outbox**: ghi trạng thái đơn hàng và record outbox trong cùng transaction SQL, sau đó relay có retry đưa event vào Redis Streams. Relay và consumer vẫn cần xử lý duplicate.
+If payment commits in SQL and the process crashes **before `XADD`**, sequential calls across two systems can lose the event. A standard approach is the **transactional outbox**: write the order state and outbox record in the same SQL transaction, then have a retryable relay push events to Redis Streams. Both relay and consumers must still handle duplicates.
 
-Không mặc định Redis Streams giải quyết giao dịch phân tán với database chỉ nhờ một `XADD`.
+Never assume Redis Streams solve distributed database transactions with a single `XADD`.
 
-## 17. Thứ tự xử lý, partition và các job phụ thuộc nhau
+## 17. Processing order, partitioning, and dependent jobs
 
-**Thứ tự lưu trong Stream không đồng nghĩa thứ tự hoàn thành ở worker.** Nếu `E1` được giao worker A và `E2` giao worker B, B có thể hoàn thành `E2` trước A.
+**Storage order in a Stream does not mean completion order across workers.** If `E1` goes to worker A and `E2` goes to worker B, B may finish `E2` before A finishes `E1`.
 
 ```text
 Stream IDs:        E1 --------> E2 --------> E3
@@ -596,35 +596,35 @@ Processing time:   800 ms      20 ms       100 ms
 Completion:        E2, E3, E1
 ```
 
-Tương tự, List queue FIFO mô tả **thứ tự pop**, không cam kết thứ tự hoàn thành khi nhiều worker chạy song song.
+Similarly, a FIFO List queue governs **pop order**, not completion order when multiple workers run in parallel.
 
-### Khi cần thứ tự theo thực thể
+### When per-entity ordering is needed
 
-Ví dụ mỗi order phải tuân trạng thái `CREATED → PAID → SHIPPED`:
+For instance, each order must follow `CREATED → PAID → SHIPPED`:
 
-- Phân vùng theo `orderId` để các event cùng order được đưa đến cùng stream/shard/worker có thứ tự.
-- Hoặc duy trì `version`/sequence cho mỗi order và dùng conditional update trong nguồn dữ liệu chính.
-- Giảm parallelism cho cùng thực thể, tăng parallelism giữa các thực thể khác nhau.
-- Với retry, tránh việc message cũ cập nhật ngược trạng thái mới.
+- Partition by `orderId` so events for the same order reach the same ordered stream/shard/worker.
+- Or maintain a per-order `version`/sequence and use conditional updates in the primary store.
+- Limit parallelism within an entity while keeping parallelism high across different entities.
+- On retries, prevent older messages from regressing newer state.
 
-Không so sánh ID của các **Stream key khác nhau** rồi mặc định suy ra một thứ tự nghiệp vụ toàn cục. ID có ý nghĩa thứ tự bên trong Stream tương ứng, không cung cấp total order xuyên shard.
+Never compare IDs from **different Stream keys** to infer a global business order. IDs define order within their own Stream, not a cross-shard total order.
 
-### Pub/Sub và thứ tự
+### Pub/Sub and ordering
 
-Một publisher gửi `PUBLISH E1` rồi `PUBLISH E2` theo một kết nối tuần tự có thể quan sát thứ tự tương ứng ở subscriber đang online; nhưng nhiều publisher, nhiều channel/shard, failover và callback async của Java làm bài toán thứ tự nghiệp vụ khác đi. Nếu thứ tự là invariant quan trọng, nên có **sequence/version** độc lập và kiểm tra ở nơi xử lý.
+One publisher sending `PUBLISH E1` then `PUBLISH E2` sequentially over one connection may be observed in order by online subscribers; however, multiple publishers, multiple channels/shards, failovers, and async Java callbacks change business ordering. Whenever order is an invariant, carry an independent **sequence/version** and enforce it at processing time.
 
-## 18. Backpressure, blocking và giới hạn tải
+## 18. Backpressure, blocking, and load limits
 
-Một producer nhanh hơn consumer liên tục sẽ tạo **backlog** nếu message được lưu lại.
+A producer persistently faster than consumers creates a **backlog** when messages are stored.
 
-| Cơ chế | Khi consumer chậm | Cách phát hiện/điều tiết |
+| Mechanism | When consumer is slow | How to detect / regulate |
 | --- | --- | --- |
-| Pub/Sub | Subscriber có thể bị dồn output buffer, mất kết nối hoặc mất message; không có backlog durable để tự khôi phục. | Theo dõi buffer, reconnect, dropped notifications, throughput; không dùng làm queue bắt buộc. |
-| Streams | Entry và pending tăng nếu không có retention/backpressure phù hợp. | `XLEN`, `XINFO GROUPS`, `XPENDING`, lag nếu được hỗ trợ, memory. |
-| List trực tiếp | Ready length có thể tăng; job đã pop không còn trong ready. | `LLEN ready`, tốc độ producer/consumer. |
-| List reliable | Ready và processing đều cần giám sát. | `LLEN ready`, `LLEN processing`, tuổi job, lease timeout. |
+| Pub/Sub | Output buffer grows, connections may drop or lose messages; no durable backlog to recover. | Monitor buffers, disconnects, dropped alerts, throughput; don't use as a mandatory queue. |
+| Streams | Entries and pending counts grow without proper retention/backpressure. | `XLEN`, `XINFO GROUPS`, `XPENDING`, lag where supported, memory. |
+| Direct List | Ready length grows; popped jobs leave ready queue. | `LLEN ready`, producer/consumer rates. |
+| Reliable List | Both ready and processing must be watched. | `LLEN ready`, `LLEN processing`, job age, lease timeouts. |
 
-### Blocking không có nghĩa dùng được vô hạn
+### Blocking does not mean wait forever safely
 
 ```redis
 BRPOP lab:queue:ready 5
@@ -632,59 +632,59 @@ BLMOVE lab:queue:ready lab:queue:processing RIGHT LEFT 5
 XREADGROUP GROUP group:email worker-a COUNT 10 BLOCK 5000 STREAMS lab:stream:orders >
 ```
 
-- `BRPOP`/`BLMOVE`: timeout được biểu diễn bằng **giây** (các bản Redis hỗ trợ số thập phân theo quy tắc của lệnh).
-- `XREADGROUP BLOCK`: timeout được biểu diễn bằng **mili giây**.
-- `0` trong các ví dụ blocking có thể có nghĩa chờ **không giới hạn**; cần chiến lược shutdown/đóng kết nối.
-- Java command timeout **không nên ngắn hơn** blocking timeout mà server được yêu cầu trong đường hoạt động bình thường, nếu không sẽ gây lỗi client không cần thiết.
+- `BRPOP`/`BLMOVE`: timeout is in **seconds** (Redis versions support fractional values per command rules).
+- `XREADGROUP BLOCK`: timeout is in **milliseconds**.
+- `0` in blocking commands may mean wait **indefinitely**; require explicit shutdown/connection-closing strategies.
+- Java command timeouts **must not be shorter** than the server blocking timeout on normal paths, or clients throw spurious timeout errors.
 
-Không busy-loop liên tục với `XREADGROUP` không `BLOCK` khi không có message; cần delay hoặc chọn lệnh blocking. Đặt `COUNT`/batch size phù hợp, giới hạn concurrency và có shutdown policy để không làm worker chết giữa xử lý và ACK mà không có log.
+Never busy-loop `XREADGROUP` without `BLOCK` when empty; add backoff or use blocking commands. Size `COUNT`/batches carefully, cap concurrency, and implement clean shutdowns so workers never die mid-processing without logging.
 
-### Xử lý backlog tăng nhanh
+### Handling rapidly growing backlogs
 
-1. Kiểm tra producer rate, consumer throughput và thời gian side effect.
-2. Tăng worker trong giới hạn hệ thống đích; không chỉ tăng số kết nối Redis.
-3. Giảm kích thước payload, batch hoặc sử dụng reference tới blob ở storage chuyên dụng.
-4. Với Streams, điều chỉnh retention sau khi xác định tốc độ tiêu thụ chậm nhất; không trim bừa để “sửa” `XLEN`.
-5. Với task queue, áp admission control, rate limit, priority/delay/DLQ theo yêu cầu.
+1. Inspect producer rates, consumer throughput, and downstream side-effect latency.
+2. Scale workers within downstream limits rather than blindly multiplying Redis connections.
+3. Shrink payloads, batch work, or store large blobs in object storage by reference.
+4. For Streams, adjust retention after measuring the slowest consumer; never blindly trim just to "fix" `XLEN`.
+5. For task queues, apply admission control, rate limits, priorities/delays, and DLQs per requirements.
 
-## 19. Durability, TTL, eviction và Redis Cluster
+## 19. Durability, TTL, eviction, and Redis Cluster
 
-### Redis dữ liệu bền tới đâu?
+### How durable is Redis data?
 
-Pub/Sub message **không trở thành dữ liệu stored** chỉ vì Redis đã bật AOF/RDB; khi không có subscriber, không có message để replay.
+Pub/Sub messages **do not become stored data** just because AOF/RDB are enabled; when no subscriber exists, no messages remain to replay.
 
-Streams và List chứa **dữ liệu Redis keys** có thể được persistence qua RDB/AOF nếu deployment được cấu hình phù hợp. Tuy nhiên:
+Streams and Lists are **Redis key data structures** persistable via RDB/AOF if configured. However:
 
-- Ghi được primary xác nhận **không chứng minh** đã bền trên mọi replica/đĩa.
-- Replication thường bất đồng bộ; failover có thể gây mất một số ghi chưa được sao chép.
-- AOF fsync policy và snapshot interval ảnh hưởng RPO; cần kiểm chứng recovery.
-- `MAXLEN`, `XTRIM`, `XDEL`, `EXPIRE`, `DEL` hoặc eviction vẫn có thể loại dữ liệu.
-- Với `maxmemory` và chính sách eviction, key queue/Stream có thể bị ảnh hưởng tùy chính sách; cần cấu hình và giám sát để dữ liệu nghiệp vụ không bị loại bất ngờ.
+- Primary write acknowledgment **does not prove** durability on all replicas/disks.
+- Replication is typically asynchronous; failovers can drop un-replicated writes.
+- AOF fsync policies and snapshot intervals govern RPO; verify recovery experimentally.
+- `MAXLEN`, `XTRIM`, `XDEL`, `EXPIRE`, `DEL`, or eviction can still remove data.
+- Under `maxmemory` eviction policies, queue/Stream keys may be evicted depending on policy; configure and monitor so critical business data is not unexpectedly evicted.
 
-Nếu hệ thống yêu cầu không mất event qua mọi sự cố, phải mô tả RPO/RTO cụ thể, backup/restore, replay và source of truth. **Không gọi Redis Streams “durable tuyệt đối”** mà chưa kiểm tra persistence.
+If zero data loss across any failure is required, specify concrete RPO/RTO, backup/restore, replay, and source-of-truth plans. **Never call Redis Streams "absolutely durable"** without verifying persistence configuration.
 
-### TTL key khác retention theo entry/job
+### Key TTL differs from per-entry/job retention
 
 ```redis
 EXPIRE lab:stream:orders 86400
 EXPIRE lab:queue:ready 86400
 ```
 
-Hai lệnh này làm hết hạn **toàn key**, không đặt TTL cho riêng event cũ nhất hoặc job cũ nhất. Nếu giữ được một log trong 30 ngày nhưng muốn xóa từng message sau khi đủ các group đã xử lý, cần chính sách retention/xóa theo điều kiện cụ thể. Queue List cũng phải có cách dọn processing/DLQ key mà không xóa job chưa hoàn tất.
+Both commands expire **the entire key**, not individual oldest events or jobs. If keeping a log for 30 days while deleting individual processed entries once all groups finish, implement targeted retention/deletion policies. List queues must also clean processing/DLQ keys without wiping unfinished jobs.
 
 ### Redis Cluster
 
-- **Pub/Sub thường:** cơ chế phân phối theo thiết kế Pub/Sub cluster, không nên đánh đồng với Redis key Hash slot. **Sharded Pub/Sub** dùng shard channel và slot riêng theo khả năng Redis 7+.
-- **Streams:** mỗi Stream **key** thuộc một hash slot. Tăng node không tự chia một Stream key cực nóng thành nhiều node; có thể shard theo tenant/order/topic khi cần.
-- **List reliable:** `BLMOVE source destination` cần keys tương thích hash slot trong Redis Cluster.
-- **Đa Stream trong một lệnh:** `XREAD`/`XREADGROUP` với nhiều Stream keys phải xem giới hạn đa key trong Cluster; cách thường đơn giản là mỗi lời gọi tập trung một Stream/shard.
-- **ACL:** giới hạn quyền publish/subscribe channel, lệnh `XADD`/`XREADGROUP`/`XACK` và pattern key theo vai trò; không dùng wildcard quá rộng cho tenant nhạy cảm.
+- **Standard Pub/Sub:** follows Cluster Pub/Sub propagation, distinct from Redis key hash slots. **Sharded Pub/Sub** uses shard channels and slots on Redis 7+.
+- **Streams:** each Stream **key** belongs to one hash slot. Adding nodes does not automatically split one hot Stream key across nodes; shard keys by tenant/order/topic when needed.
+- **Reliable Lists:** `BLMOVE source destination` requires keys compatible with the same hash slot in Redis Cluster.
+- **Multi-Stream commands:** `XREAD`/`XREADGROUP` across multiple Stream keys are subject to Cluster multi-key slot constraints; keeping each call scoped to one Stream/shard is usually simplest.
+- **ACLs:** restrict channel publish/subscribe permissions, `XADD`/`XREADGROUP`/`XACK` commands, and key patterns per role; avoid broad wildcards for sensitive tenants.
 
-Từng instance Java phải dùng Redis client **cluster-aware**, định tuyến đúng slot, xử lý `MOVED`/`ASK` và reconnect. Khi consumer group/processing list chạy trên node có failover, cần kịch bản resume, retry và kiểm soát duplicate.
+Every Java instance must use a **cluster-aware** Redis client that routes slots, handles `MOVED`/`ASK`, and reconnects cleanly. When nodes running consumer groups or processing lists fail over, ensure resume, retry, and duplicate-control paths are tested.
 
-## 20. Java Jedis: subscriber realtime và publisher
+## 20. Java Jedis: real-time subscriber and publisher
 
-Ví dụ dưới đây chỉ dành cho **thông báo realtime có thể bỏ lỡ**. Ứng dụng dùng Jedis và Redis thử nghiệm.
+The following example is strictly for **droppable real-time notifications**, using Jedis and a test Redis instance.
 
 ### Subscriber.java
 
@@ -727,26 +727,26 @@ public class LivePublisher {
 }
 ```
 
-**Cách thử:** chạy `LiveSubscriber` trước, để nó giữ kết nối, rồi chạy `LivePublisher` trên một tiến trình khác. Thử ngắt subscriber và publish một message; khi subscriber reconnect, nó không nhận lại message vừa bỏ lỡ.
+**How to test:** launch `LiveSubscriber` first, keep it connected, then run `LivePublisher` in another process. Stop the subscriber and publish a message; when the subscriber reconnects, it will not receive the missed message.
 
-**Lưu ý khi chuyển sang production:**
+**Notes for production:**
 
-- Subscriber cần connection dành riêng hoặc cơ chế listener được thư viện hỗ trợ; không dùng chung một kết nối đang bị chặn cho request GET/SET ngẫu nhiên.
-- Xử lý lỗi callback, reconnect, unsubscribe khi shutdown và giám sát kênh subscription.
-- Một publisher gọi `publish` thành công **không xác nhận** Java listener đã xử lý nghiệp vụ xong.
-- Khi cần tải lại trạng thái sau reconnect, subscriber phải truy vấn nguồn dữ liệu khác.
-- Cấu hình TLS, ACL, timeout, kết nối và client lifecycle theo hạ tầng thực.
+- Subscribers need dedicated connections or library-managed listener setups; never share a blocked socket with ad-hoc GET/SET requests.
+- Handle callback errors, reconnects, shutdown unsubscribes, and subscription monitoring.
+- A publisher succeeding on `publish` **does not confirm** Java listeners finished business logic.
+- To reload state after reconnect, subscribers must query another data source.
+- Configure TLS, ACLs, timeouts, connections, and lifecycles per production infrastructure.
 
-## 21. Java Lettuce: worker có consumer group và ACK
+## 21. Java Lettuce: worker with consumer group and ACK
 
-Ví dụ này dùng Lettuce để đọc event có thể phục hồi bằng **Redis Stream consumer group**. Bước provisioning group thực hiện **một lần** trên Redis thử nghiệm:
+This example uses Lettuce to read recoverable events via a **Redis Stream consumer group**. Provision the group **once** on test Redis:
 
 ```redis
 XGROUP CREATE lab:stream:orders group:email 0 MKSTREAM
 XADD lab:stream:orders * type order.paid orderId 42 eventId evt-002
 ```
 
-Nếu đã tạo group trong bài trước, dùng tên group mới hoặc kiểm tra tình trạng hiện có; đừng xóa Stream chứa dữ liệu người khác. `MKSTREAM` không có nghĩa Redis tự tạo group khi một consumer chạy `XREADGROUP`.
+If the group already exists from an earlier exercise, pick a new group name or inspect current state; never wipe Streams holding others' data. `MKSTREAM` does not make `XREADGROUP` auto-create missing consumer groups.
 
 ### StreamEmailWorker.java
 
@@ -804,15 +804,15 @@ public class StreamEmailWorker {
 }
 ```
 
-Đoạn Java **minh họa cơ chế delivery và ACK**, không phải chương trình gửi email thực tế. `processEvent` chỉ kiểm tra có `eventId`, nên trong hệ thống thật phải thay bằng logic xác thực, idempotency, ghi side effect và log. Nếu method này ném exception, worker không nên ACK; cần retry/claim trong recovery worker riêng với giới hạn thời gian và số lần thử.
+This Java snippet **illustrates delivery and ACK mechanics**, not a complete email-sending service. `processEvent` only checks for `eventId`, so real systems must replace it with validation, idempotency, side-effect persistence, and logging. If it throws, do not ACK; handle retries/claims in a recovery worker with time and attempt caps.
 
-Với Lettuce, `XReadArgs.StreamOffset.lastConsumed(streamKey)` tương ứng `>` của `XREADGROUP`. Đọc **pending của chính consumer** là một chế độ khác và không được giải quyết chỉ bằng việc gọi `>` lần nữa. Recovery worker có thể dùng `XPENDING`/`XAUTOCLAIM` theo phiên bản Redis/Lettuce đang chạy.
+In Lettuce, `XReadArgs.StreamOffset.lastConsumed(streamKey)` corresponds to `>` in `XREADGROUP`. Reading **a consumer's own pending entries** uses a different offset mode and is not achieved by calling `>` again. Recovery workers can use `XPENDING`/`XAUTOCLAIM` per your Redis/Lettuce version.
 
-**Thời gian chờ:** ví dụ `block(2000)` tối đa 2.000 ms trên server; Java command timeout cần đủ dài để không biến lần chờ bình thường thành timeout kết nối. Không đưa một connection đang block vào pool dùng cho các request latency thấp nếu chưa thiết kế tách workload.
+**Blocking timeout:** `block(2000)` waits up to 2,000 ms on the server; configure Java command timeouts longer than the block duration so normal waits don't trigger client timeouts. Keep blocking connections out of pools serving low-latency requests unless workloads are isolated.
 
-## 22. Mô hình payload, versioning và lựa chọn key
+## 22. Payload modeling, versioning, and key design
 
-Đừng gửi event chỉ gồm chuỗi `"OK"` rồi kỳ vọng consumer biết nó thuộc đơn hàng nào. Một message thực thường cần:
+Never emit an event consisting merely of `"OK"` and expect consumers to guess which order it belongs to. Real messages typically carry:
 
 ```json
 {
@@ -831,38 +831,38 @@ Với Lettuce, `XReadArgs.StreamOffset.lastConsumed(streamKey)` tương ứng `>
 }
 ```
 
-### Vai trò các trường
+### Field roles
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `eventId` | Chống trùng/đối soát, giữ nguyên qua producer retry. |
-| `type` | Định tuyến handler, phân biệt `order.created` và `order.paid`. |
-| `schemaVersion` | Reader biết cách parse và migrate payload. |
-| `tenantId` | Phân vùng dữ liệu và kiểm tra authorization. |
-| `aggregateId` | Giữ thứ tự theo thực thể, phân vùng, truy vết. |
-| `occurredAt` | Thời gian nghiệp vụ; khác thời điểm Redis nhận event. |
-| `correlationId` | Theo dõi một workflow qua nhiều dịch vụ. |
-| `payload` | Dữ liệu tối thiểu để consumer làm việc hoặc reference tới object store. |
+| `eventId` | Deduplication/reconciliation, preserved across producer retries. |
+| `type` | Handler routing, distinguishing `order.created` from `order.paid`. |
+| `schemaVersion` | Lets readers parse and migrate payload versions. |
+| `tenantId` | Data partitioning and authorization checks. |
+| `aggregateId` | Per-entity ordering, partitioning, tracing. |
+| `occurredAt` | Business timestamp; differs from when Redis received the event. |
+| `correlationId` | Traces a workflow across multiple services. |
+| `payload` | Minimal data needed by consumers, or references to object storage. |
 
-Trong Pub/Sub, có thể encode event thành JSON String; với Streams, dùng các cặp field/value phẳng hoặc lưu một trường `payload` chứa JSON, theo schema đã thỏa thuận; với List task queue, thường lưu **job ID** và lấy metadata từ key/database riêng để ACK/retry an toàn.
+In Pub/Sub, encode events as JSON strings; in Streams, use flat field/value pairs or a `payload` field holding JSON per agreed schema; in List task queues, commonly store **job IDs** and fetch metadata from a separate key/database for safe ACKs and retries.
 
-**Không đặt thông tin bí mật, token, dữ liệu thanh toán hoặc dữ liệu cá nhân quá mức trong event** chỉ vì Redis có ACL. Người nhận, log, DLQ, retention, backup và đội vận hành cũng phải tuân chính sách bảo vệ dữ liệu.
+**Never store secrets, tokens, full payment credentials, or excessive personal data in events** merely because Redis has ACLs. Recipients, logs, DLQs, retention, backups, and operations teams must all comply with data-protection policies.
 
-### Gợi ý đặt tên key
+### Key naming suggestions
 
 ```text
-course:live:events                  # Pub/Sub channel realtime
+course:live:events                  # Real-time Pub/Sub channel
 orders:{tenant42}:events            # Stream per tenant/shard
 jobs:{video}:ready                  # List ready queue
-jobs:{video}:processing:worker-a    # List processing
-jobs:{video}:dead-letter            # Queue/List lỗi
+jobs:{video}:processing:worker-a    # Processing list
+jobs:{video}:dead-letter            # Error queue/list
 ```
 
-Các pattern này là ví dụ, không phải một schema bắt buộc. Hash tag trong tên key chỉ hữu ích khi cần giữ các lệnh đa key trong cùng slot; không chọn một tag chung cho toàn hệ thống gây hot slot.
+These patterns are examples, not mandatory schemas. Hash tags in keys are helpful only when multi-key commands must share a slot; never put the entire system under one shared tag causing a hot slot.
 
-## 23. Quan sát và chẩn đoán hệ thống message
+## 23. Monitoring and diagnosing messaging systems
 
-### Những lệnh kiểm tra hữu ích
+### Useful inspection commands
 
 ```redis
 PUBSUB CHANNELS
@@ -877,44 +877,44 @@ INFO memory
 INFO commandstats
 ```
 
-| Chỉ số | Điều muốn biết | Bẫy diễn giải |
+| Metric | What you want to know | Interpretation trap |
 | --- | --- | --- |
-| Subscriber count | Có bao nhiêu kết nối đang subscribe? | Không phải số người dùng đã xử lý message, và Cluster có góc nhìn node-local. |
-| Pub/Sub disconnects | Có mất kênh realtime? | Một subscriber reconnect không nhận bù message cũ. |
-| Stream `XLEN` | Có bao nhiêu entry còn được giữ? | Không phải toàn bộ event từng phát hoặc số chưa ACK. |
-| Group lag/last-delivered | Group đang chậm đến đâu? | Có thể khác pending; tùy Redis version/cách tạo group. |
-| `XPENDING` và oldest pending age | Worker có nhận nhưng chưa ACK? | Không tự chứng minh worker đang làm tiến triển. |
-| Ready queue length | Có bao nhiêu job chưa pop? | Không bao gồm job trong processing list. |
-| Processing queue length và lease age | Có bao nhiêu job đang xử lý/chờ recovery? | Cần metadata ứng dụng để biết worker chết. |
-| Retry/DLQ count | Có bao nhiêu job lỗi lặp hoặc bị cách ly? | Không nên tự động retry vô hạn. |
-| p95/p99 processing time | Worker tốn bao lâu để xử lý? | Khác latency đưa message tới consumer. |
-| Redis memory/evictions | Có nguy cơ hết RAM hoặc mất dữ liệu không? | Cần xem chính sách maxmemory và persistence. |
+| Subscriber count | How many connections are subscribed? | Not users who processed messages; node-local in Cluster. |
+| Pub/Sub disconnects | Was the real-time link lost? | Reconnecting subscribers receive no missed backfill. |
+| Stream `XLEN` | How many entries remain stored? | Not total events ever emitted or un-ACKed count. |
+| Group lag / last-delivered | How far behind is the group? | Differs from pending; depends on Redis version / group creation. |
+| `XPENDING` and oldest pending age | Did workers read without ACKing? | Does not prove workers are making progress. |
+| Ready queue length | How many unpopped jobs remain? | Excludes jobs sitting in processing lists. |
+| Processing length & lease age | How many jobs are running / awaiting recovery? | Needs app metadata to spot dead workers. |
+| Retry / DLQ count | How many jobs fail repeatedly or are quarantined? | Never retry endlessly automatically. |
+| p95/p99 processing time | How long do workers take? | Distinct from message delivery latency. |
+| Redis memory / evictions | Risk of OOM or lost data? | Inspect maxmemory and persistence configs. |
 
-### Các dấu hiệu cần cảnh báo
+### Warning signs to alert on
 
-**Pub/Sub:** subscriber liên tục reconnect, output buffer phình, message bỏ lỡ làm UI stale; giải pháp là hỗ trợ refresh từ nguồn tin cậy và giới hạn tốc độ publish.
+**Pub/Sub:** subscribers reconnecting constantly, growing output buffers, stale UIs from missed messages; fix by supporting source refreshes and rate-limiting publishes.
 
-**Streams:** pending tăng đều, nhiều entry idle lâu, nhóm không ACK, độ dài Stream tăng vượt ngân sách; cần kiểm tra handler, reclaim, retention và poison messages.
+**Streams:** rising pending counts, aging idle entries, groups not ACKing, Stream length exceeding budget; inspect handlers, reclaiming, retention, and poison messages.
 
-**List queue:** ready không giảm hoặc processing tăng mãi; cần kiểm tra worker, watchdog, timeout và jobId. Không coi `LLEN ready = 0` là “không còn công việc” khi processing còn hàng nghìn job.
+**List queues:** ready not draining or processing growing endlessly; inspect workers, watchdogs, timeouts, and jobIds. Never equate `LLEN ready = 0` with "no work left" while processing holds thousands of jobs.
 
-**Toàn hệ thống:** timeout, failover, `CROSSSLOT`, ACL, memory fragmentation, AOF/durability và độ trễ hệ thống đích. `MONITOR` có thể hỗ trợ thử nghiệm nhưng không dùng lâu dài trên production vì overhead và rủi ro lộ dữ liệu.
+**System-wide:** timeouts, failovers, `CROSSSLOT`, ACLs, memory fragmentation, AOF/durability health, and downstream latency. `MONITOR` can assist lab debugging, yet avoid running it long-term in production due to overhead and data exposure risks.
 
-## 24. Bài thực hành theo tình huống
+## 24. Scenario-based practice labs
 
-### Bài A — Phân biệt Pub/Sub và Stream khi consumer offline
+### Lab A — Comparing Pub/Sub and Stream when consumers go offline
 
-1. Mở một subscriber `SUBSCRIBE lab:practice:news`, sau đó publish `"event-1"`.
-2. Đóng subscriber, publish `"event-2"`, rồi subscribe lại.
-3. Ghi nhận subscriber có nhận lại event-2 hay không.
-4. Tạo Stream khác bằng `XADD lab:practice:news:stream * type event id 1` và thêm entry thứ hai.
-5. Dùng `XRANGE lab:practice:news:stream - +` để đọc lại cả hai entry.
+1. Start a subscriber `SUBSCRIBE lab:practice:news`, then publish `"event-1"`.
+2. Close the subscriber, publish `"event-2"`, then re-subscribe.
+3. Note whether the subscriber receives `event-2`.
+4. Create a Stream with `XADD lab:practice:news:stream * type event id 1` and add a second entry.
+5. Run `XRANGE lab:practice:news:stream - +` to read both entries back.
 
-**Đáp án:** Pub/Sub không replay event-2 cho subscriber offline; Stream giữ entry còn tồn tại để client có thể đọc lại.
+**Answer:** Pub/Sub does not replay `event-2` for offline subscribers; Stream retains entries so clients can re-read them.
 
-### Bài B — Hai group và hai worker
+### Lab B — Two groups and two workers
 
-Trên Redis thử nghiệm, tạo Stream và hai group độc lập:
+On test Redis, create a Stream and two independent groups:
 
 ```redis
 XGROUP CREATE lab:practice:orders group:email 0 MKSTREAM
@@ -924,23 +924,23 @@ XADD lab:practice:orders * type order.paid orderId 42 eventId evt-101
 
 1. `XREADGROUP GROUP group:email worker-a COUNT 10 STREAMS lab:practice:orders >`.
 2. `XREADGROUP GROUP group:analytics worker-x COUNT 10 STREAMS lab:practice:orders >`.
-3. Kiểm tra mỗi group có thể nhận cùng `evt-101`.
-4. Trong `group:email`, thử đọc `>` bằng worker-b rồi nhận xét vì sao entry vừa giao worker-a không được giao mới tới worker-b.
-5. ACK chỉ ở `group:email`, xem `XPENDING` của cả hai group và giải thích sự khác nhau.
+3. Verify both groups can receive the same `evt-101`.
+4. Within `group:email`, try reading `>` with `worker-b` and explain why the entry already handed to `worker-a` is not newly delivered to `worker-b`.
+5. ACK only in `group:email`, inspect `XPENDING` on both groups, and explain the difference.
 
-**Đáp án:** group email và analytics có cursor/PEL độc lập; ACK ở một group **không** ACK group còn lại.
+**Answer:** email and analytics groups maintain independent cursors/PELs; ACKing in one group **does not** ACK the other.
 
-### Bài C — Worker crash, pending và claim
+### Lab C — Worker crash, pending entries, and claiming
 
-1. Tạo Stream và group test như bài B.
-2. Đọc một entry bằng worker-a nhưng **chưa XACK**.
-3. Kiểm tra `XPENDING` thấy entry đang pending.
-4. Chờ đủ ngưỡng idle kiểm thử (ví dụ 1.000 ms), dùng `XAUTOCLAIM key group worker-b 1000 0-0 COUNT 10`.
-5. Kiểm tra ownership mới và `XACK` sau khi xử lý thành công.
+1. Create a test Stream and group as in Lab B.
+2. Read one entry with `worker-a` **without calling XACK**.
+3. Verify `XPENDING` shows the entry pending.
+4. Wait past a test idle threshold (e.g., 1,000 ms) and run `XAUTOCLAIM key group worker-b 1000 0-0 COUNT 10`.
+5. Verify new ownership and call `XACK` after successful processing.
 
-**Thảo luận:** nếu worker-a đã gọi HTTP thành công trước khi crash, worker-b cần làm gì để không tạo side effect lần hai? Vì sao không nên chọn `min-idle-time` nhỏ hơn nhiều so với thời gian xử lý bình thường?
+**Discussion:** if `worker-a` already made a successful HTTP call before crashing, what must `worker-b` do to avoid triggering the side effect twice? Why shouldn't `min-idle-time` be set far shorter than normal processing duration?
 
-### Bài D — Từ queue đơn giản sang reliable List queue
+### Lab D — From simple queue to reliable List queue
 
 ```redis
 LPUSH lab:practice:queue:ready job-1
@@ -950,74 +950,74 @@ LLEN lab:practice:queue:ready
 LLEN lab:practice:queue:processing
 ```
 
-1. Quan sát job chuyển **nguyên tử** từ ready sang processing.
-2. Giả lập worker crash trước `LREM`.
-3. Thiết kế watchdog tìm job đã quá lease và requeue có kiểm soát.
-4. Giải thích vì sao `LREM processing 1 job-1` không đủ an toàn khi nhiều job có payload trùng và tại sao jobId phải duy nhất.
-5. So sánh số bước tự xây với `XPENDING`/`XAUTOCLAIM` của Streams.
+1. Observe the job moving **atomically** from ready to processing.
+2. Simulate a worker crash before `LREM`.
+3. Design a watchdog locating expired leases and requeuing safely.
+4. Explain why `LREM processing 1 job-1` is unsafe if duplicate payloads exist and why `jobId` must be unique.
+5. Compare how much custom work you built against Streams' `XPENDING`/`XAUTOCLAIM`.
 
-### Bài E — Chọn công nghệ theo yêu cầu
+### Lab E — Choosing technology by requirement
 
-Chọn **một giải pháp ban đầu** và chỉ ra tình huống phải nâng cấp:
+Pick **one starting solution** and note when an upgrade would be needed:
 
-| Tình huống | Gợi ý quyết định |
+| Scenario | Recommended decision |
 | --- | --- |
-| Bật banner “giảng viên đang live” cho những tab đang mở | Pub/Sub hoặc Sharded Pub/Sub; có API đọc trạng thái hiện tại khi reconnect. |
-| Gửi email sau thanh toán, cần retry sau outage | Streams consumer group hoặc queue chuyên dụng, có idempotency. |
-| 10 worker cùng chuyển mã video, chỉ một worker chạy mỗi job | Task queue bằng Streams group hoặc List reliable, có retry/lease/DLQ. |
-| Ba dịch vụ độc lập cùng cần xử lý mỗi order event | Một Stream với ba consumer group, hoặc broker tương đương. |
-| Audit 1 năm có yêu cầu pháp lý | Kho sự kiện bền vững/immutable phù hợp; Streams chỉ là một phần pipeline khi đáp ứng retention/durability. |
-| Đẩy số lượt xem tức thời, bỏ lỡ được và có API đọc lại | Pub/Sub làm tín hiệu; số đếm chính lưu trong Redis/DB. |
+| Show "instructor is live" banner on open tabs | Pub/Sub or Sharded Pub/Sub; provide API to read current state on reconnect. |
+| Send post-payment email requiring retry after outage | Streams consumer group or dedicated queue, with idempotency. |
+| 10 workers transcoding videos; only one runs each job | Task queue via Streams group or reliable List, with retries/leases/DLQ. |
+| Three independent services all need every order event | One Stream with three consumer groups, or equivalent broker. |
+| 1-year legal compliance audit | Durable/immutable event store; Streams only as part of a pipeline if retention/durability fit. |
+| Push live view counts; droppable, with read-back API | Pub/Sub as signal; authoritative counts stored in Redis/DB. |
 
-### Bài F — Thiết kế hệ thống end-to-end
+### Lab F — Designing an end-to-end system
 
-Thiết kế hệ thống “đơn hàng thanh toán → ghi nhận → gửi email → cập nhật dashboard”:
+Design "order paid → record → send email → update dashboard":
 
-- Xác định **source of truth** cho đơn hàng và event producer dùng outbox khi cần.
-- Chọn Stream key, consumer group, worker name và event schema.
-- Nêu thời điểm gọi `XACK`, chiến lược idempotency, retry và DLQ.
-- Thiết kế kênh Pub/Sub báo UI làm mới và cách UI đồng bộ lại nếu mất tín hiệu.
-- Đặt giới hạn retention dựa trên **consumer chậm nhất**, cấu hình Redis persistence và backup.
-- Dự kiến metric/cảnh báo cho lag, pending, lỗi handler, reconnect và dữ liệu bị trim quá sớm.
+- Identify the **source of truth** for orders and have producers use an outbox when needed.
+- Choose Stream keys, consumer groups, worker names, and event schema.
+- Specify when `XACK` is called, plus idempotency, retry, and DLQ strategies.
+- Design the Pub/Sub channel notifying UI refreshes and how UIs resync if a signal is missed.
+- Set retention limits based on the **slowest consumer**, plus Redis persistence and backups.
+- Plan metrics/alerts for lag, pending counts, handler errors, reconnects, and premature trimming.
 
-## 25. Câu hỏi tự đánh giá
+## 25. Self-assessment questions
 
-1. Pub/Sub khác Streams ở điểm nào khi consumer mất kết nối trong 10 phút?
-2. Vì sao `PUBLISH` trả số subscriber lớn hơn 0 không chứng minh email đã gửi thành công?
-3. Một message được gửi tới ba subscriber Pub/Sub có tương đương một job được ba worker cùng queue tiêu thụ không?
-4. `XREAD` và `XREADGROUP` có cùng cơ chế pending/ACK không?
-5. `>` trong `XREADGROUP` nghĩa là gì? Vì sao nó không tự trả pending của worker chết?
-6. `XACK` có xóa entry khỏi Stream không?
-7. Vì sao cần `XPENDING` và `XAUTOCLAIM` khi consumer group có nhiều worker?
-8. Với một Stream có hai group, ACK ở group A ảnh hưởng trạng thái pending của group B không?
-9. Điều gì xảy ra nếu `XTRIM` xóa payload khi một group còn pending entry?
-10. Vì sao `LPUSH` + `BRPOP` không đủ an toàn với job phải chạy chắc chắn?
-11. `BLMOVE` bảo vệ bước nào, và những bước retry/lease nào vẫn do ứng dụng tự làm?
-12. Vì sao jobId riêng quan trọng khi dùng `LREM` làm ACK của List queue?
-13. At-least-once có cho phép xử lý trùng không? Exactly-once effect cần điều kiện gì ở nguồn side effect?
-14. Nếu producer timeout sau `XADD`, việc gửi lại với ID `*` có nguy cơ gì?
-15. Khi các worker xử lý song song, thứ tự `XADD` có bảo đảm thứ tự hoàn thành không?
-16. Khi nào nên dùng Sharded Pub/Sub thay vì global Pub/Sub trong Redis Cluster?
-17. TTL trên key Stream có phải TTL cho từng entry không?
-18. Vì sao Redis có AOF không biến Pub/Sub thành hàng đợi durable?
-19. Với backlog tăng, nên đo gì trước khi tăng số worker hoặc trim Stream?
-20. Trường hợp nào nên chọn một queue framework/broker chuyên dụng thay vì chỉ dùng Redis List/Streams?
+1. How does Pub/Sub differ from Streams when a consumer disconnects for 10 minutes?
+2. Why doesn't `PUBLISH` returning > 0 prove an email was sent?
+3. Is a message delivered to three Pub/Sub subscribers equivalent to one job consumed by three workers on a queue?
+4. Do `XREAD` and `XREADGROUP` share the same pending/ACK mechanism?
+5. What does `>` mean in `XREADGROUP`? Why doesn't it automatically return pending jobs from a dead worker?
+6. Does `XACK` delete an entry from the Stream?
+7. Why are `XPENDING` and `XAUTOCLAIM` needed in multi-worker consumer groups?
+8. On a Stream with two groups, does ACKing in group A affect pending state in group B?
+9. What happens if `XTRIM` deletes payloads while a group still holds pending entries?
+10. Why isn't `LPUSH` + `BRPOP` safe enough for jobs that must run reliably?
+11. Which step does `BLMOVE` protect, and which retry/lease steps must the app still implement?
+12. Why is a unique `jobId` critical when using `LREM` as a List-queue ACK?
+13. Does at-least-once permit duplicate processing? What conditions are required for an exactly-once effect where side effects happen?
+14. If a producer times out after `XADD`, what is the risk of retrying with ID `*`?
+15. When workers process in parallel, does `XADD` order guarantee completion order?
+16. When should Sharded Pub/Sub replace global Pub/Sub in Redis Cluster?
+17. Is a TTL on a Stream key equivalent to a per-entry TTL?
+18. Why doesn't enabling Redis AOF turn Pub/Sub into a durable queue?
+19. When backlogs grow, what should you measure before adding workers or trimming Streams?
+20. When should you choose a dedicated queue framework/broker instead of relying solely on Redis Lists/Streams?
 
-## 26. Tổng kết
+## 26. Summary
 
-**Redis Pub/Sub** phục vụ thông báo trực tiếp cho những subscriber đang kết nối. Nó đơn giản, có khả năng fan-out tự nhiên, nhưng **at-most-once**, không lưu message, không có ACK và không replay cho subscriber offline.
+**Redis Pub/Sub** serves live notifications for connected subscribers. It is simple and offers native fan-out, yet is **at-most-once**, stores no messages, has no ACKs, and provides no replay for offline subscribers.
 
-**Redis Streams** lưu event thành các entry có ID, cho phép đọc lại lịch sử còn giữ và có **consumer group** để phân phối công việc. `XREADGROUP` ghi nhận pending, `XACK` xác nhận đã xử lý, `XPENDING` và `XAUTOCLAIM` hỗ trợ quan sát/khôi phục. Nhiều group có thể xử lý cùng một sự kiện độc lập. Khả năng này tạo nền cho **at-least-once**, không tự mang lại exactly-once, durability tuyệt đối hoặc retention vô hạn.
+**Redis Streams** persist events as ID-indexed entries, allow re-reading surviving history, and offer **consumer groups** to distribute work. `XREADGROUP` tracks pending entries, `XACK` confirms completion, and `XPENDING`/`XAUTOCLAIM` support monitoring and recovery. Multiple groups can process the same event stream independently. This provides a foundation for **at-least-once**, without automatically granting exactly-once, absolute durability, or infinite retention.
 
-**Task queue bằng Redis List** gọn và dễ hiểu cho competing consumers. `BRPOP` trực tiếp có thể làm mất job khi worker chết; `BLMOVE` sang processing list giữ công việc để recovery, nhưng cần tự xây lease, retry, ACK, dead-letter và observability. Khi yêu cầu queue phức tạp, cân nhắc Streams group hoặc hệ thống queue/broker chuyên dụng.
+**Redis List task queues** are compact and straightforward for competing consumers. Direct `BRPOP` can lose jobs when workers crash; `BLMOVE` into a processing list retains jobs for recovery, though leases, retries, ACKs, dead-lettering, and observability must be built manually. For complex queuing demands, consider Streams groups or a dedicated queue/broker system.
 
-Trong ứng dụng Java, hãy chọn công nghệ theo **fan-out hay chia việc, có cần replay hay không, cách ACK/retry, độ bền, thứ tự, quy mô và chi phí vận hành**. Với mọi thao tác có side effect quan trọng, phải thêm **idempotency**, kiểm tra kết quả chưa rõ khi timeout, retention và kế hoạch phục hồi. **Một message đến Redis không đồng nghĩa nghiệp vụ đã xử lý xong.**
+In Java applications, choose based on **fan-out vs. work sharing, replay needs, ACK/retry contracts, durability, ordering, scale, and operational cost**. For any critical side effects, add **idempotency**, handle ambiguous timeout outcomes, plan retention, and verify recovery paths. **A message reaching Redis does not mean business processing succeeded.**
 
-### Tài liệu tham khảo
+### References
 
-- Redis Docs — [Pub/Sub](https://redis.io/docs/latest/develop/pubsub/): delivery at-most-once, subscription, giới hạn subscriber.
-- Redis Docs — [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/): ID, consumer group, pending, claim, retention.
-- Redis Docs — [BLMOVE](https://redis.io/docs/latest/commands/blmove/): lệnh reliable List queue, tham số và timeout.
+- Redis Docs — [Pub/Sub](https://redis.io/docs/latest/develop/pubsub/): at-most-once delivery, subscriptions, subscriber limits.
+- Redis Docs — [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/): IDs, consumer groups, pending, claiming, retention.
+- Redis Docs — [BLMOVE](https://redis.io/docs/latest/commands/blmove/): reliable List queue command, arguments, and timeouts.
 - Redis Docs — [XREADGROUP](https://redis.io/docs/latest/commands/xreadgroup/), [XACK](https://redis.io/docs/latest/commands/xack/), [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/).
-- Redis Docs — [Redis streaming with Lettuce](https://redis.io/docs/latest/develop/use-cases/streaming/java-lettuce/): ví dụ consumer group, ACK, recovery và Java.
-- Redis Docs — [Sharded Pub/Sub](https://redis.io/docs/latest/develop/pubsub/): cơ chế shard channels trong Redis Cluster.
+- Redis Docs — [Redis streaming with Lettuce](https://redis.io/docs/latest/develop/use-cases/streaming/java-lettuce/): consumer group, ACK, recovery, and Java examples.
+- Redis Docs — [Sharded Pub/Sub](https://redis.io/docs/latest/develop/pubsub/): shard channels in Redis Cluster.

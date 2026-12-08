@@ -1,17 +1,17 @@
-# Bổ sung product interface và phương thức tạo trong AbstractFactory
+# Adding a Product Interface and Creation Method in AbstractFactory
 
-> **Chương:** Thêm loại sản phẩm  
-> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về Abstract Factory trong Design Pattern.  
-> **Mục tiêu:** Biết cách thêm **một loại sản phẩm mới** vào họ đối tượng, hiểu vì sao phải mở rộng *product interface* và hợp đồng của `AbstractFactory`, đồng thời đánh giá tác động đến các *concrete factory* và mã sử dụng.
+> **Chapter:** Adding Product Types  
+> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning about Abstract Factory in Design Patterns.  
+> **Goal:** Know how to add **a new product type** to an object family, understand why the *product interface* and the `AbstractFactory` contract must be extended, and evaluate the impact on *concrete factories* and client code.
 
-## 1. Bối cảnh: từ hai loại sản phẩm sang ba loại
+## 1. Context: from two product types to three
 
-Một ứng dụng giao diện đa nền tảng cung cấp hai họ widget:
+A cross-platform UI application provides two widget families:
 
-- **Windows:** `WindowsButton` và `WindowsCheckbox`.
-- **macOS:** `MacButton` và `MacCheckbox`.
+- **Windows:** `WindowsButton` and `WindowsCheckbox`.
+- **macOS:** `MacButton` and `MacCheckbox`.
 
-Mỗi màn hình dùng một đối tượng `GUIFactory` để yêu cầu các sản phẩm cùng họ. Ban đầu hợp đồng của factory chỉ có hai phương thức:
+Each screen uses a `GUIFactory` object to request products of the same family. Initially, the factory contract has only two methods:
 
 ```java
 interface Button {
@@ -28,32 +28,32 @@ interface GUIFactory {
 }
 ```
 
-Nhờ vậy, màn hình đăng nhập có thể tạo nút và ô chọn mà không phải biết lớp cụ thể theo hệ điều hành:
+As a result, the login screen can create a button and a checkbox without needing to know the OS-specific concrete classes:
 
 ```java
 Button loginButton = factory.createButton();
 Checkbox rememberMe = factory.createCheckbox();
 ```
 
-Yêu cầu mới xuất hiện: màn hình cần thêm **ô nhập tên người dùng** (`TextField`), vẫn phải mang phong cách của hệ điều hành đang dùng. Nếu Button và Checkbox của màn hình thuộc họ Windows, TextField cũng phải là `WindowsTextField`; tương tự với họ macOS.
+A new requirement arrives: the screen needs to add a **username input field** (`TextField`), which must still match the style of the current operating system. If the screen's Button and Checkbox belong to the Windows family, TextField must also be `WindowsTextField`; similarly for the macOS family.
 
-| Họ giao diện | Button | Checkbox | TextField mới |
+| UI Family | Button | Checkbox | New TextField |
 | --- | --- | --- | --- |
 | Windows | `WindowsButton` | `WindowsCheckbox` | `WindowsTextField` |
 | macOS | `MacButton` | `MacCheckbox` | `MacTextField` |
 
-Đây là thao tác **thêm loại sản phẩm** (*adding a product type*) vào mỗi họ. Nó khác với việc **thêm họ sản phẩm** (chẳng hạn Linux):
+This is the operation of **adding a product type** to each family. It differs from **adding a product family** (such as Linux):
 
-| Hướng mở rộng | Thay đổi trong ma trận | Ảnh hưởng chính |
+| Extension Direction | Change in Matrix | Main Impact |
 | --- | --- | --- |
-| Thêm họ Linux | Thêm một **hàng** với `LinuxButton`, `LinuxCheckbox`… | Tạo factory Linux và các sản phẩm Linux |
-| Thêm loại TextField | Thêm một **cột** với `WindowsTextField`, `MacTextField`… | Mở rộng hợp đồng factory và cập nhật **mọi factory hiện có** |
+| Adding Linux family | Add a **row** with `LinuxButton`, `LinuxCheckbox`… | Create a Linux factory and Linux products |
+| Adding TextField type | Add a **column** with `WindowsTextField`, `MacTextField`… | Extend the factory contract and update **every existing factory** |
 
-Sự khác biệt này giải thích một đánh đổi quan trọng của Abstract Factory: mẫu thiết kế rất thuận tiện khi cần chọn nguyên **một họ sản phẩm**, nhưng việc thêm **một loại sản phẩm** có thể gây thay đổi trên nhiều lớp.
+This difference explains an important trade-off of Abstract Factory: the pattern is very convenient when selecting an entire **product family**, whereas adding a **product type** can cause changes across many classes.
 
-## 2. Bước 1 — Định nghĩa product interface mới
+## 2. Step 1 — Define the new product interface
 
-Đầu tiên, xác định **những thao tác chung mà mã sử dụng cần từ TextField**, không đưa chi tiết Windows hoặc macOS vào hợp đồng.
+First, identify **the common operations that client code needs from TextField**, without putting Windows or macOS details into the contract.
 
 ```java
 interface TextField {
@@ -63,33 +63,33 @@ interface TextField {
 }
 ```
 
-Ý nghĩa của từng phương thức:
+Meaning of each method:
 
-- `render()`: minh họa khả năng hiển thị của ô nhập.
-- `setText(String)`: cập nhật chuỗi người dùng nhập.
-- `getText()`: đọc lại giá trị hiện tại.
+- `render()`: demonstrates the rendering capability of the input field.
+- `setText(String)`: updates the string entered by the user.
+- `getText()`: reads back the current value.
 
-Trong ứng dụng thực, widget có thể cần sự kiện thay đổi văn bản, xử lý focus, kiểm tra dữ liệu hoặc các thuộc tính accessibility. Ví dụ này chỉ giữ ba thao tác chung để làm rõ cấu trúc tạo đối tượng.
+In a real application, the widget might need text-change events, focus handling, data validation, or accessibility attributes. This example keeps only three common operations to highlight the object creation structure.
 
-**Không** cần sửa `Button` hoặc `Checkbox` chỉ vì thêm `TextField`. Mỗi *product interface* đại diện cho một **loại sản phẩm**, còn việc phối hợp nhiều loại cùng họ là trách nhiệm của factory.
+You **do not** need to modify `Button` or `Checkbox` just because `TextField` is added. Each *product interface* represents one **product type**, while coordinating multiple types of the same family is the factory's responsibility.
 
-### Xác định phần nào được phép khác nhau
+### Identifying what is allowed to vary
 
-Hai implementation `WindowsTextField` và `MacTextField` có thể khác về cách render, skin, focus hoặc tích hợp hệ điều hành. Tuy nhiên, cả hai đều phải tuân theo `TextField` để mã màn hình có thể sử dụng một kiểu chung.
+The two implementations `WindowsTextField` and `MacTextField` can differ in rendering, skinning, focus, or OS integration. However, both must conform to `TextField` so that screen code can use a single common type.
 
-Đây là ranh giới trừu tượng quan trọng:
+This is the key abstraction boundary:
 
 ```text
-Mã màn hình -> TextField (hợp đồng chung)
+Screen code -> TextField (shared contract)
                       ^
            +----------+----------+
            |                     |
     WindowsTextField         MacTextField
 ```
 
-## 3. Bước 2 — Tạo concrete product mới cho từng họ
+## 3. Step 2 — Create the new concrete product for each family
 
-Sau khi có `TextField`, bổ sung một implementation cho **mỗi họ đã được hỗ trợ**:
+Once `TextField` exists, add an implementation for **each supported family**:
 
 ```java
 final class WindowsTextField implements TextField {
@@ -131,27 +131,27 @@ final class MacTextField implements TextField {
 }
 ```
 
-Hai lớp cùng triển khai `TextField`, nên client dùng được `setText()` và `getText()` thông qua interface. Chúng khác nhau ở phần render để mô phỏng phong cách nền tảng. Các lệnh `System.out.println` **chỉ là mô phỏng**, không phải thư viện vẽ GUI thật.
+Both classes implement `TextField`, so the client can use `setText()` and `getText()` through the interface. They differ in rendering to simulate platform style. The `System.out.println` statements are **only a simulation**, not a real GUI rendering library.
 
-Nếu một họ đang hỗ trợ Button và Checkbox nhưng chưa có TextField, họ đó **chưa hoàn chỉnh** theo hợp đồng mở rộng mới.
+If a family currently supports Button and Checkbox but does not yet have TextField, that family is **incomplete** under the newly extended contract.
 
-## 4. Bước 3 — Bổ sung phương thức tạo vào AbstractFactory
+## 4. Step 3 — Add the creation method to AbstractFactory
 
-Thêm `createTextField()` vào cùng interface đang khai báo `createButton()` và `createCheckbox()`:
+Add `createTextField()` to the same interface that declares `createButton()` and `createCheckbox()`:
 
 ```java
 interface GUIFactory {
     Button createButton();
     Checkbox createCheckbox();
 
-    // Phương thức mới: sản phẩm thứ ba của cùng họ giao diện
+    // New method: third product of the same UI family
     TextField createTextField();
 }
 ```
 
-Hợp đồng này quy định rằng **mọi concrete factory tuân theo `GUIFactory` phải biết tạo cả ba loại sản phẩm**. Phương thức trả về interface `TextField` thay vì một kiểu cụ thể như `WindowsTextField`, nhờ đó client không phải nhận biết hệ điều hành.
+This contract specifies that **every concrete factory conforming to `GUIFactory` must know how to create all three product types**. The method returns the `TextField` interface rather than a concrete type like `WindowsTextField`, so the client does not have to be OS-aware.
 
-Tiếp theo, mở rộng từng concrete factory:
+Next, extend each concrete factory:
 
 ```java
 final class WindowsFactory implements GUIFactory {
@@ -189,18 +189,18 @@ final class MacFactory implements GUIFactory {
 }
 ```
 
-Điểm phải kiểm tra khi review:
+Points to check during review:
 
-1. `WindowsFactory.createTextField()` trả về `WindowsTextField`.
-2. `MacFactory.createTextField()` trả về `MacTextField`.
-3. Factory **không chọn nền tảng lại cho từng phương thức**: đối tượng factory được chọn trước, và mọi phương thức tạo trong nó thuộc cùng họ.
-4. Toàn bộ implementation của `GUIFactory` trong codebase đều được cập nhật.
+1. `WindowsFactory.createTextField()` returns `WindowsTextField`.
+2. `MacFactory.createTextField()` returns `MacTextField`.
+3. The factory **does not re-select the platform per method**: the factory object is chosen upfront, and every creation method on it belongs to the same family.
+4. All implementations of `GUIFactory` in the codebase are updated.
 
-Nếu vô tình trả `new MacTextField()` từ `WindowsFactory`, mã vẫn có thể biên dịch vì cả hai đều là `TextField`, nhưng **bất biến cùng họ bị vi phạm**. Do đó, ngoài kiểm tra kiểu trả về, cần có kiểm thử tính nhất quán họ sản phẩm.
+If you accidentally return `new MacTextField()` from `WindowsFactory`, the code still compiles because both are `TextField`, yet **the same-family invariant is violated**. Therefore, in addition to return-type checks, you need tests for product-family consistency.
 
-## 5. Bước 4 — Sử dụng sản phẩm mới trong client
+## 5. Step 4 — Use the new product in the client
 
-Màn hình đăng nhập giữ tham chiếu `GUIFactory` mà ứng dụng đã chọn một lần:
+The login screen holds the `GUIFactory` reference that the application selected once:
 
 ```java
 final class LoginForm {
@@ -223,15 +223,15 @@ final class LoginForm {
 }
 ```
 
-Client chỉ phụ thuộc vào ba **product interface** và một **factory interface**. Khi tạo `new LoginForm(new WindowsFactory())`, cả ba sản phẩm đều thuộc họ Windows; khi truyền `new MacFactory()`, chúng thuộc họ macOS.
+The client depends only on three **product interfaces** and one **factory interface**. When instantiating `new LoginForm(new WindowsFactory())`, all three products belong to the Windows family; when passing `new MacFactory()`, they belong to the macOS family.
 
-Một màn hình chưa cần TextField vẫn có thể chỉ gọi hai phương thức cũ. **Không bắt buộc mọi client đều dùng sản phẩm mới**, nhưng mọi implementation của hợp đồng factory mở rộng phải cung cấp cách tạo sản phẩm đó.
+A screen that does not yet need TextField can still call only the two old methods. **Not every client is required to use the new product**, but every implementation of the extended factory contract must provide a way to create it.
 
-## 6. Ví dụ Java hoàn chỉnh có thể biên dịch
+## 6. Complete compilable Java example
 
-Ví dụ dưới đây tập hợp các thành phần vào **một tệp** để có thể kiểm tra luồng từ factory đến client. Những lớp lồng được dùng chỉ để ví dụ tự chứa; trong dự án thật, các interface và concrete class thường nằm trong các tệp riêng.
+The example below gathers all components into **a single file** so you can verify the flow from factory to client. Nested classes are used solely to make the example self-contained; in a real project, interfaces and concrete classes usually reside in separate files.
 
-Lưu tệp là `AddingProductTypeDemo.java`:
+Save the file as `AddingProductTypeDemo.java`:
 
 ```java
 public class AddingProductTypeDemo {
@@ -243,14 +243,14 @@ public class AddingProductTypeDemo {
         void render();
     }
 
-    // Product interface mới
+    // New product interface
     interface TextField {
         void render();
         void setText(String text);
         String getText();
     }
 
-    // Abstract factory: thêm phương thức cho loại sản phẩm mới
+    // Abstract factory: add method for the new product type
     interface GUIFactory {
         Button createButton();
         Checkbox createCheckbox();
@@ -370,14 +370,14 @@ public class AddingProductTypeDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK:
+Compile and run with the JDK:
 
 ```bash
 javac AddingProductTypeDemo.java
 java AddingProductTypeDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 === Windows ===
@@ -390,9 +390,9 @@ macOS Checkbox
 macOS Button
 ```
 
-Hãy quan sát: trong `LoginForm` không xuất hiện nhánh `if` chọn Windows/macOS và không trực tiếp khởi tạo lớp `WindowsTextField` hay `MacTextField`. Factory cụ thể quyết định phiên bản nào được tạo.
+Observe: inside `LoginForm`, there is no `if` branch selecting Windows/macOS and no direct instantiation of `WindowsTextField` or `MacTextField`. The concrete factory decides which variant is created.
 
-## 7. Sơ đồ thay đổi hợp đồng tạo sản phẩm
+## 7. Diagram of the product-creation contract change
 
 ```mermaid
 classDiagram
@@ -429,36 +429,36 @@ classDiagram
     MacFactory ..> MacTextField : creates
 ```
 
-Sơ đồ nhấn mạnh mối quan hệ mới: `createTextField()` được khai báo **một lần** trong `GUIFactory`, nhưng **mỗi factory cụ thể** phải triển khai cách tạo TextField của họ mình. Hai product interface cũ (`Button`, `Checkbox`) và các phương thức tạo tương ứng vẫn tồn tại.
+The diagram highlights the new relationship: `createTextField()` is declared **once** in `GUIFactory`, but **every concrete factory** must implement how to create the TextField for its own family. The two existing product interfaces (`Button`, `Checkbox`) and their corresponding creation methods still exist.
 
-## 8. Tác động khi thay đổi hợp đồng AbstractFactory
+## 8. Impact of changing the AbstractFactory contract
 
-Thêm một phương thức trừu tượng vào `GUIFactory` là thay đổi về **hợp đồng API**, vì vậy cần xem xét tác động đến các lớp triển khai.
+Adding an abstract method to `GUIFactory` is an **API contract** change, so you must consider its impact on implementing classes.
 
-| Thành phần | Thay đổi bắt buộc? | Giải thích |
+| Component | Change required? | Explanation |
 | --- | --- | --- |
-| `TextField` | Có, tạo mới | Định nghĩa những thao tác chung |
-| `WindowsTextField` và `MacTextField` | Có, tạo mới | Hiện thực sản phẩm cho từng họ |
-| `GUIFactory` | Có | Thêm `createTextField()` |
-| `WindowsFactory`, `MacFactory` | Có | Hiện thực phương thức mới, trả đúng họ |
-| `Button` và `Checkbox` | Không | Hai kiểu sản phẩm cũ không bị thay đổi yêu cầu |
-| Client muốn dùng TextField | Có | Gọi factory để lấy sản phẩm mới |
-| Client chỉ dùng Button/Checkbox | Không nhất thiết | Các lời gọi hiện có tiếp tục sử dụng hợp đồng cũ |
+| `TextField` | Yes, newly created | Defines the shared operations |
+| `WindowsTextField` and `MacTextField` | Yes, newly created | Product implementations for each family |
+| `GUIFactory` | Yes | Add `createTextField()` |
+| `WindowsFactory`, `MacFactory` | Yes | Implement the new method, returning the right family |
+| `Button` and `Checkbox` | No | Requirements for the two existing product types are unchanged |
+| Clients wanting to use TextField | Yes | Call the factory to obtain the new product |
+| Clients only using Button/Checkbox | Not necessarily | Existing calls continue using the old contract |
 
-### Tác động tại thời điểm biên dịch
+### Compile-time impact
 
-Trong Java, nếu khai báo `createTextField()` là **phương thức trừu tượng** của interface, mọi lớp cụ thể `implements GUIFactory` sẽ phải cung cấp implementation. Khi biên dịch lại một factory cũ chưa cập nhật, trình biên dịch có thể báo lỗi tương tự:
+In Java, if `createTextField()` is declared as an **abstract method** on the interface, every concrete class that `implements GUIFactory` must provide an implementation. When recompiling an un-updated old factory, the compiler may report an error similar to:
 
 ```text
 WindowsFactory is not abstract and does not override
 abstract method createTextField() in GUIFactory
 ```
 
-Đây là một tín hiệu hữu ích để tìm những factory chưa hoàn tất nâng cấp. Nhưng nó cũng là rủi ro cho hệ thống có plugin, thư viện hoặc các factory do nhóm khác duy trì: họ cần cập nhật implementation để biên dịch với interface mới. Với mã nhị phân cũ, trường hợp gọi phương thức mới trên một implementation chưa có phương thức tương ứng có thể dẫn đến `AbstractMethodError` khi chạy. Vì vậy, không được coi việc thêm phương thức trừu tượng là thay đổi tương thích hoàn toàn với mọi implementation bên ngoài.
+This is a useful signal for finding factories that have not completed the upgrade. However, it is also a risk for systems with plugins, libraries, or factories maintained by other teams: they must update their implementations to compile against the new interface. With older compiled binaries, calling the new method on an implementation that lacks the corresponding method can result in an `AbstractMethodError` at runtime. Therefore, adding an abstract method must not be treated as a change that is completely compatible with all external implementations.
 
-### Có nên dùng phương thức `default` để tránh sửa các factory cũ?
+### Should you use a `default` method to avoid modifying old factories?
 
-Một cách dễ nghĩ đến là:
+An easy idea to think of is:
 
 ```java
 interface GUIFactory {
@@ -472,17 +472,17 @@ interface GUIFactory {
 }
 ```
 
-Cách này có thể giúp factory cũ biên dịch mà không cần ngay lập tức triển khai phương thức mới, nhưng **đã làm yếu lời hứa của hợp đồng**: client gọi `createTextField()` có thể nhận exception thay vì một sản phẩm hợp lệ. Nếu mọi họ giao diện bắt buộc phải có TextField, cách rõ ràng hơn là yêu cầu các factory cung cấp đầy đủ và kiểm thử chúng.
+This approach may allow old factories to compile without immediately implementing the new method, but it **weakens the contract's promise**: a client calling `createTextField()` can receive an exception instead of a valid product. If every UI family is required to have a TextField, the clearer approach is to require factories to provide it in full and test them.
 
-Trong hệ thống lớn cần triển khai dần hoặc giữ tương thích với bên thứ ba, có thể cân nhắc một interface mở rộng như `GUIFactoryWithTextField extends GUIFactory`, adapter hoặc cơ chế kiểm tra khả năng hỗ trợ. Đổi lại, mã sử dụng phải xử lý sự khác biệt giữa factory có và không có loại sản phẩm mới. Đây là **quyết định thiết kế ở ranh giới API**, không phải yêu cầu mặc định của Abstract Factory.
+In large systems that need gradual rollout or third-party compatibility, you can consider an extended interface such as `GUIFactoryWithTextField extends GUIFactory`, an adapter, or a capability-checking mechanism. In return, client code must handle the difference between factories that have and do not have the new product type. This is an **API-boundary design decision**, not a default requirement of Abstract Factory.
 
-## 9. Kiểm thử sau khi bổ sung product type
+## 9. Testing after adding a product type
 
-Chỉ xác nhận mã biên dịch là chưa đủ: nếu `WindowsFactory` tạo nhầm `MacTextField`, Java vẫn chấp nhận kiểu trả về `TextField`. Kiểm thử nên bao phủ cả **cấu trúc họ sản phẩm** lẫn **hành vi của sản phẩm mới**.
+Confirming that the code compiles is not enough: if `WindowsFactory` mistakenly creates `MacTextField`, Java still accepts the `TextField` return type. Testing should cover both **product family structure** and **behavior of the new product**.
 
-### Kiểm thử tính đúng họ
+### Testing family correctness
 
-Giả sử những lớp concrete trong ví dụ Java được đặt trong cùng một tệp như ở mục 6. Có thể thêm đoạn kiểm tra sau vào `main` hoặc một hàm kiểm thử riêng:
+Suppose the concrete classes in the Java example are placed in the same file as in Section 6. You can add the following check to `main` or a dedicated test method:
 
 ```java
 GUIFactory windows = new WindowsFactory();
@@ -501,11 +501,11 @@ if (!(mac.createButton() instanceof MacButton)
 }
 ```
 
-Đây là kiểm tra dành cho nội bộ triển khai factory, nơi có thể biết các concrete class. **Mã client sản phẩm không nên phải dùng `instanceof`** để chọn logic theo nền tảng; làm như vậy sẽ phá vỡ mục đích tách biệt khỏi lớp cụ thể.
+This is a check intended for internal factory implementations, where concrete classes can be known. **Production client code should not need to use `instanceof`** to pick platform-specific logic; doing so defeats the purpose of decoupling from concrete classes.
 
-### Kiểm thử hợp đồng chung
+### Testing the shared contract
 
-Các TextField của mọi họ phải duy trì giá trị văn bản qua cùng những thao tác:
+TextFields across all families must preserve text values through the same operations:
 
 ```java
 TextField[] fields = {
@@ -521,23 +521,23 @@ for (TextField field : fields) {
 }
 ```
 
-Trong ứng dụng GUI thật, tiếp tục kiểm tra khả năng nhập, focus, nhãn trường, keyboard navigation, disabled state và các quy ước riêng của từng nền tảng. Những kiểm thử đó khác với kiểm thử cấu trúc factory, nhưng đều cần thiết khi đưa tính năng vào sản phẩm.
+In a real GUI application, continue testing input handling, focus, field labels, keyboard navigation, disabled state, and platform-specific conventions. Those tests differ from factory-structure tests, yet all are necessary when shipping a feature to production.
 
-### Checklist review khi thêm loại sản phẩm
+### Review checklist when adding a product type
 
-1. Có *product interface* mới mô tả đúng hành vi chung, tránh phụ thuộc nền tảng chưa?
-2. Mỗi họ đang được hỗ trợ đã có một concrete product tương ứng chưa?
-3. Phương thức tạo trong `AbstractFactory` có trả về **interface chung** không?
-4. Mọi concrete factory đã triển khai phương thức mới và tạo **đúng họ** chưa?
-5. Client đã lấy sản phẩm qua factory được cấp, thay vì `new` trực tiếp từng loại theo nền tảng chưa?
-6. Các hệ thống sử dụng interface factory từ thư viện/plugin có cần phối hợp nâng cấp không?
-7. Kiểm thử tính cùng họ và hợp đồng sản phẩm mới đã bao phủ mọi concrete factory chưa?
+1. Is there a new *product interface* that accurately describes shared behavior without platform dependencies?
+2. Does each supported family have a corresponding concrete product?
+3. Does the creation method in `AbstractFactory` return the **shared interface**?
+4. Have all concrete factories implemented the new method and do they create the **right family**?
+5. Does the client obtain products through the supplied factory rather than calling `new` directly per platform?
+6. Do systems using the factory interface from libraries/plugins need coordinated upgrades?
+7. Do same-family tests and new-product contract tests cover every concrete factory?
 
-## 10. Những sai lầm thường gặp
+## 10. Common mistakes
 
-### Sai lầm 1 — Chỉ tạo lớp mới nhưng quên khai báo trong factory
+### Mistake 1 — Only creating the new classes and forgetting to declare them in the factory
 
-Có `WindowsTextField` và `MacTextField` chưa đủ nếu màn hình vẫn phải tự viết:
+Having `WindowsTextField` and `MacTextField` is not enough if the screen still has to write:
 
 ```java
 TextField field = isWindows
@@ -545,79 +545,79 @@ TextField field = isWindows
         : new MacTextField();
 ```
 
-Cách này đưa quyết định chọn phiên bản trở lại client. Muốn giữ cấu trúc Abstract Factory, thêm `createTextField()` vào hợp đồng factory và để concrete factory quyết định.
+This puts the variant-selection decision back into the client. To preserve the Abstract Factory structure, add `createTextField()` to the factory contract and let the concrete factory decide.
 
-### Sai lầm 2 — Trả về lớp cụ thể từ factory interface
+### Mistake 2 — Returning a concrete class from the factory interface
 
 ```java
-// Sai về mức trừu tượng cho factory dùng chung nhiều họ:
+// Wrong abstraction level for a factory shared across multiple families:
 WindowsTextField createTextField();
 ```
 
-Nếu phương thức trên nằm trong `GUIFactory`, nó vô tình ràng buộc toàn bộ factory vào họ Windows. Hợp đồng đúng phải là:
+If the method above is placed in `GUIFactory`, it accidentally binds the entire factory to the Windows family. The proper contract must be:
 
 ```java
 TextField createTextField();
 ```
 
-Một concrete factory có thể dùng kiểu trả về cụ thể hơn khi override hợp lệ trong Java, nhưng **interface dùng chung** vẫn nên khai báo kiểu sản phẩm trừu tượng.
+A concrete factory may use a more specific covariant return type when validly overriding in Java, but **the shared interface** should still declare the abstract product type.
 
-### Sai lầm 3 — Cập nhật một factory và bỏ quên factory khác
+### Mistake 3 — Updating one factory and forgetting the other
 
-`WindowsFactory` có `createTextField()` không có nghĩa `MacFactory` đã hoàn tất. Với phương thức trừu tượng, lỗi có thể được phát hiện khi biên dịch lại, nhưng với cơ chế `default` hoặc adapter, nguy cơ xuất hiện khi chạy cần được kiểm thử.
+`WindowsFactory` having `createTextField()` does not mean `MacFactory` is complete. With abstract methods, omissions can be caught on recompilation, whereas with `default` methods or adapters, runtime risks must be tested.
 
-### Sai lầm 4 — Tạo nhầm sản phẩm thuộc họ khác
+### Mistake 4 — Mistakenly creating a product from another family
 
 ```java
-// Sai về tính nhất quán, dù đúng kiểu TextField:
+// Wrong for consistency, even though the TextField type matches:
 public TextField createTextField() {
-    return new MacTextField(); // nằm trong WindowsFactory
+    return new MacTextField(); // placed inside WindowsFactory
 }
 ```
 
-Factory phải tạo toàn bộ sản phẩm thuộc **cùng một họ**, vì đó là lý do sử dụng Abstract Factory ngay từ đầu.
+A factory must create all products belonging to **the same family**, because that is the reason for using Abstract Factory in the first place.
 
-### Sai lầm 5 — Mở rộng factory quá lớn
+### Mistake 5 — Growing the factory too large
 
-Nếu mọi tính năng mới đều buộc phải thêm phương thức vào một interface trung tâm, số lượng loại sản phẩm có thể khiến factory trở nên cồng kềnh. Hãy nhóm những sản phẩm **thực sự có quan hệ họ và cần được lựa chọn cùng nhau**. Những sản phẩm độc lập có thể phù hợp với các factory riêng hoặc một chiến lược tạo đối tượng khác.
+If every new feature forces adding a method to one central interface, the number of product types can make the factory unwieldy. Group products that **truly have a family relationship and need to be selected together**. Independent products may be better suited to separate factories or a different object-creation strategy.
 
-## 11. Luyện tập: thêm một loại sản phẩm nữa
+## 11. Practice: adding another product type
 
-Giả sử thiết kế mới yêu cầu thêm `Slider` để chỉnh âm lượng. Hãy triển khai lần lượt:
+Suppose a new design requires adding `Slider` to adjust volume. Implement it step by step:
 
-1. Tạo interface `Slider` với `render()`, `setValue(int)` và `getValue()`; đặt quy tắc giá trị từ 0 đến 100.
-2. Tạo `WindowsSlider` và `MacSlider` thực thi cùng interface, tự bảo đảm ràng buộc giá trị.
-3. Thêm `Slider createSlider()` vào `GUIFactory`.
-4. Cập nhật `WindowsFactory`, `MacFactory` để trả về đúng implementation cùng họ.
-5. Trong màn hình Cài đặt, lấy Slider từ factory đã có thay vì tự kiểm tra hệ điều hành.
-6. Viết kiểm thử các trường hợp đặt 0, 100 và giá trị ngoài khoảng cho cả hai họ; xác nhận Slider cùng họ với Button và Checkbox.
+1. Create the `Slider` interface with `render()`, `setValue(int)`, and `getValue()`; enforce a value rule from 0 to 100.
+2. Create `WindowsSlider` and `MacSlider` implementing the same interface, enforcing the value constraint themselves.
+3. Add `Slider createSlider()` to `GUIFactory`.
+4. Update `WindowsFactory` and `MacFactory` to return the matching same-family implementation.
+5. In the Settings screen, obtain Slider from the existing factory instead of checking the operating system yourself.
+6. Write tests for setting 0, 100, and out-of-range values for both families; verify that Slider belongs to the same family as Button and Checkbox.
 
-**Câu hỏi suy nghĩ:**
+**Reflection questions:**
 
-- Vì sao chỉ thêm `WindowsSlider` và `MacSlider` là chưa đủ để client dùng chúng qua Abstract Factory?
-- Khi thêm `createSlider()`, những concrete factory nào bị ảnh hưởng?
-- Vì sao thêm một loại sản phẩm mới thường tốn nhiều thay đổi hơn thêm một họ mới trong kiến trúc Abstract Factory?
-- Khi nào nên tách một factory lớn thành các factory nhỏ hơn?
+- Why is simply adding `WindowsSlider` and `MacSlider` not enough for the client to use them via Abstract Factory?
+- When adding `createSlider()`, which concrete factories are affected?
+- Why does adding a new product type usually require more changes than adding a new family in an Abstract Factory architecture?
+- When should a large factory be split into smaller factories?
 
-## 12. Điểm cốt lõi cần ghi nhớ
+## 12. Key points to remember
 
-Khi bổ sung **một loại sản phẩm** vào Abstract Factory, hãy lần theo đủ bốn mắt xích:
+When adding **a product type** to Abstract Factory, trace all four links in the chain:
 
 ```text
-Product interface mới (TextField)
+New product interface (TextField)
               |
               v
-Concrete product của từng họ
+Concrete products for each family
     WindowsTextField / MacTextField
               |
               v
-AbstractFactory thêm createTextField()
+AbstractFactory adds createTextField()
               |
               v
-Mọi ConcreteFactory triển khai createTextField()
+Every ConcreteFactory implements createTextField()
               |
               v
-Client nhận TextField từ factory đã chọn
+Client receives TextField from the selected factory
 ```
 
-Quan hệ giữa các bước quan trọng hơn tên lớp cụ thể: **interface sản phẩm** định nghĩa client có thể làm gì với một loại widget; **phương thức tạo trên AbstractFactory** cam kết mọi họ có thể cung cấp widget đó; **concrete factory** hiện thực cam kết bằng phiên bản cùng họ. Nếu thiếu bất kỳ mắt xích nào, hệ thống có nguy cơ không biên dịch, không hỗ trợ đầy đủ loại sản phẩm mới hoặc làm mất tính nhất quán giữa các đối tượng.
+The relationships between the steps matter more than concrete class names: **the product interface** defines what the client can do with a widget type; **the creation method on AbstractFactory** commits every family to providing that widget; **the concrete factory** fulfills that commitment with a same-family variant. If any link is missing, the system risks failing to compile, lacking full support for the new product type, or losing consistency among objects.

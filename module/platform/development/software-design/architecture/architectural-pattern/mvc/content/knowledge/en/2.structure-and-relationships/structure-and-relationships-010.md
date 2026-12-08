@@ -1,143 +1,143 @@
-# Tiêu chí nhận diện ranh giới bị vi phạm
+# Criteria for Identifying Boundary Violations
 
-Trong ứng dụng theo mô hình **Model–View–Controller (MVC)**, Model quản lý trạng thái và quy tắc của ứng dụng, View chịu trách nhiệm trình bày, còn Controller tiếp nhận tương tác và điều phối luồng xử lý. Ba vai trò này cần phối hợp để hoàn thành một request, vì vậy việc chúng gọi hoặc trao đổi dữ liệu với nhau là bình thường. Vấn đề xuất hiện khi một vai trò bắt đầu sở hữu công việc thuộc về vai trò khác, phụ thuộc vào chi tiết triển khai của phần khác hoặc làm cho một thay đổi cục bộ lan rộng qua nhiều thành phần.
+In an application built on the **Model–View–Controller (MVC)** pattern, the Model manages application state and rules, the View is responsible for presentation, and the Controller receives interactions and coordinates the processing flow. These three roles must collaborate to complete a request, so calling each other or exchanging data is normal. Problems arise when one role starts owning work belonging to another role, depends on another part's implementation details, or causes a local change to ripple across multiple components.
 
-Nhận diện ranh giới bị vi phạm là bước quan trọng khi thiết kế và đánh giá MVC. Nếu chỉ nhìn tên package hoặc tên lớp, ta có thể thấy các thư mục `controller`, `model`, `view` được tách riêng nhưng trách nhiệm bên trong vẫn trộn lẫn. Ngược lại, một ứng dụng có ít lớp vẫn có thể có ranh giới tốt nếu mỗi thành phần có mục đích rõ ràng và giao tiếp qua hợp đồng ổn định.
+Identifying boundary violations is an essential step when designing and evaluating MVC. Looking only at package or class names, we might see separate `controller`, `model`, and `view` folders while responsibilities inside remain tangled. Conversely, an application with few classes can still have healthy boundaries if each component has a clear purpose and communicates through stable contracts.
 
-Bài học này trình bày các tiêu chí có thể dùng để quan sát mã nguồn, lần theo một request, nhận diện dấu hiệu bất thường và quyết định nơi cần chuyển trách nhiệm. Các ví dụ tập trung vào ứng dụng web Java, biểu mẫu, xử lý lỗi, bảo mật và kiểm thử trong MVC.
+This lesson presents criteria you can use to inspect source code, trace a request, spot abnormal signs, and decide where responsibilities should be moved. Examples focus on Java web applications, forms, error handling, security, and testing in MVC.
 
-## 1. Ranh giới trong MVC có ý nghĩa gì?
+## 1. What Do Boundaries Mean in MVC?
 
-Ranh giới là đường phân chia trách nhiệm, quyền quyết định và sự phụ thuộc giữa các thành phần. Nó trả lời ba câu hỏi:
+A boundary is the dividing line of responsibility, decision-making authority, and dependency between components. It answers three questions:
 
-1. Thành phần nào chịu trách nhiệm cho một quyết định hoặc quy tắc?
-2. Thành phần nào được phép biết những chi tiết của thành phần khác?
-3. Các thành phần trao đổi với nhau thông qua dữ liệu và hợp đồng nào?
+1. Which component is responsible for a decision or rule?
+2. Which details of another component is a given component allowed to know?
+3. Through what data and contracts do components exchange information?
 
-Ví dụ, khi người dùng gửi biểu mẫu tạo đơn hàng:
+For example, when a user submits an order creation form:
 
-- Controller biết request HTTP đến từ URL nào, tham số nào được gửi và phản hồi web nào cần trả về.
-- Model hoặc dịch vụ nghiệp vụ quyết định đơn hàng có hợp lệ không, giá được tính thế nào và trạng thái nào được phép chuyển đổi.
-- View quyết định cách trình bày thông tin đơn hàng, trường biểu mẫu và thông báo lỗi.
+- The Controller knows which URL the HTTP request arrived from, which parameters were sent, and which web response to return.
+- The Model or business service decides whether the order is valid, how prices are calculated, and which state transitions are allowed.
+- The View decides how to present order info, form fields, and error messages.
 
-Controller cần gọi nghiệp vụ và nhận kết quả để phản hồi. View cần nhận dữ liệu do Controller cung cấp. Sự phối hợp này không phải vi phạm ranh giới. Vi phạm xảy ra khi Controller tự quyết định chính sách giảm giá, View tự truy vấn tồn kho, hoặc Model phải biết `HttpServletRequest` để thực hiện quy tắc đặt hàng.
+The Controller needs to invoke business logic and receive results to respond. The View needs to receive data supplied by the Controller. This collaboration is not a boundary violation. A violation occurs when the Controller decides discount policies itself, the View queries inventory itself, or the Model has to know `HttpServletRequest` to enforce ordering rules.
 
-Có thể hình dung luồng trách nhiệm thông thường như sau:
+A normal responsibility flow can be visualized as follows:
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> V[View]
-    V -->|Tương tác / request| C[Controller]
-    C -->|Command / dữ liệu đầu vào| M[Model và nghiệp vụ]
-    M -->|Kết quả nghiệp vụ| C
-    C -->|Dữ liệu trình bày| V
+    U[User] --> V[View]
+    V -->|Interaction / request| C[Controller]
+    C -->|Command / input data| M[Model and business logic]
+    M -->|Business result| C
+    C -->|Presentation data| V
     V --> U
-    M <--> R[Repository / kho dữ liệu]
+    M <--> R[Repository / data store]
 ~~~
 
-Sơ đồ là cách khái quát hóa một ứng dụng web. Framework có thể tổ chức chi tiết khác nhau: một số framework để View gửi request đến Controller qua trình duyệt, một số cung cấp đối tượng Model để Controller đưa dữ liệu sang View. Điều cần giữ là trách nhiệm nghiệp vụ không bị buộc vào chi tiết giao diện hoặc giao thức HTTP.
+The diagram generalizes a web application. Frameworks may organize details differently: some frameworks let the View send requests to the Controller through the browser, while some provide a Model object for the Controller to pass data to the View. What must be preserved is that business responsibilities do not get tied to UI details or the HTTP protocol.
 
-## 2. Những tiêu chí cốt lõi để đánh giá ranh giới
+## 2. Core Criteria for Evaluating Boundaries
 
-Không có một chỉ số đơn lẻ nào đủ để kết luận thiết kế MVC tốt hay xấu. Hãy kết hợp các tiêu chí dưới đây và quan sát tác động thực tế của chúng.
+No single metric is sufficient to declare an MVC design good or bad. Combine the criteria below and observe their practical impact.
 
-### 2.1. Trách nhiệm và lý do thay đổi
+### 2.1. Responsibility and Reasons to Change
 
-Một thành phần nên tập trung vào một nhóm trách nhiệm có liên quan. Khi một lớp thường xuyên thay đổi vì những nguyên nhân không liên quan, đó là dấu hiệu trách nhiệm đang bị trộn.
+A component should focus on a cohesive set of related responsibilities. When a class changes frequently for unrelated reasons, that is a sign responsibilities are mixed.
 
-Ví dụ, `OrderController` thay đổi khi:
+For example, `OrderController` changes when:
 
-- URL hoặc phương thức HTTP thay đổi.
-- Quy tắc tính giá thay đổi.
-- Cấu trúc bảng cơ sở dữ liệu thay đổi.
-- Bố cục HTML thay đổi.
+- URLs or HTTP methods change.
+- Pricing calculation rules change.
+- Database table structures change.
+- HTML layouts change.
 
-Một Controller phải thay đổi vì tất cả những lý do trên có thể đang làm quá nhiều việc. Controller có thể cần điều chỉnh khi hợp đồng request hoặc cách điều phối thay đổi, nhưng không nên trở thành nơi sở hữu chính sách giá và chi tiết lưu trữ.
+A Controller that has to change for all those reasons is likely doing too much. A Controller may need adjustments when request contracts or coordination change, but it should not become the owner of pricing policies and storage details.
 
-Hãy tự hỏi: **Nếu chỉ thay đổi một quy tắc nghiệp vụ, những thành phần nào buộc phải sửa?** Nếu câu trả lời thường xuyên bao gồm nhiều Controller và View, quy tắc có thể đang nằm sai chỗ hoặc bị sao chép.
+Ask yourself: **If only one business rule changes, which components are forced to change?** If the answer frequently includes multiple Controllers and Views, the rule may be in the wrong place or duplicated.
 
-### 2.2. Mức độ phụ thuộc vào chi tiết của thành phần khác
+### 2.2. Depth of Dependency on Another Component's Details
 
-Một thành phần có ranh giới rõ nên phụ thuộc vào hợp đồng cần thiết, không cần biết cách thành phần khác thực hiện công việc bên trong.
+A component with clear boundaries should depend on necessary contracts without needing to know how another component performs its internal work.
 
-Các dấu hiệu phụ thuộc quá sâu gồm:
+Signs of overly deep dependency include:
 
-- Model nhận trực tiếp `HttpServletRequest`, `HttpSession` hoặc kiểu dữ liệu đặc thù của framework web.
-- View gọi repository hoặc tự mở kết nối cơ sở dữ liệu.
-- Controller thao tác trực tiếp với cấu trúc bảng, câu SQL hoặc chi tiết ánh xạ ORM.
-- Logic nghiệp vụ tạo HTML, tên template hoặc mã trạng thái HTTP.
-- Nhiều lớp phải truy cập thuộc tính nội bộ của nhau để hoàn thành một thao tác.
+- The Model directly accepts `HttpServletRequest`, `HttpSession`, or web-framework-specific data types.
+- The View invokes repositories or opens database connections itself.
+- The Controller directly manipulates table structures, SQL statements, or ORM mapping details.
+- Business logic produces HTML, template names, or HTTP status codes.
+- Multiple classes must access each other's internal fields to complete one operation.
 
-Việc sử dụng một interface hoặc DTO không tự động tạo ra ranh giới tốt. Hợp đồng đó cũng cần ổn định, có ý nghĩa và chỉ công khai dữ liệu mà bên gọi thực sự cần.
+Using an interface or DTO does not automatically create a good boundary. That contract also needs to be stable, meaningful, and expose only the data the caller actually needs.
 
-### 2.3. Mức độ tập trung của dữ liệu và quy tắc
+### 2.3. Centralization of Data and Rules
 
-Trạng thái quan trọng cần có nơi quản lý nhất quán. Nếu cùng một quy tắc được triển khai ở nhiều Controller, nhiều View hoặc nhiều kênh truy cập, các bản sao có thể lệch nhau.
+Important state requires a consistent place of management. If the same rule is implemented across multiple Controllers, multiple Views, or multiple entry channels, those copies can diverge.
 
-Ví dụ, điều kiện một đơn hàng chỉ được hủy khi đang ở trạng thái `PENDING` nên được bảo vệ bởi Model hoặc dịch vụ nghiệp vụ. Nếu trang web kiểm tra điều kiện này nhưng API lại tự cập nhật trạng thái mà không kiểm tra, ứng dụng có hai cách hiểu khác nhau về cùng một quy tắc.
+For example, the rule that an order can only be cancelled when in `PENDING` status should be protected by the Model or business service. If the website checks this condition while the API updates the status directly without checking, the application has two conflicting interpretations of the same rule.
 
-Hãy hỏi: **Nếu quy tắc thay đổi, có một nơi rõ ràng để cập nhật và kiểm thử không?** Nếu phải tìm nhiều bản sao hoặc dựa vào việc giao diện đã ẩn nút thao tác, ranh giới dữ liệu và nghiệp vụ có thể chưa đúng.
+Ask: **If a rule changes, is there one clear place to update and test it?** If you have to hunt down multiple copies or rely on the UI hiding an action button, data and business boundaries may be wrong.
 
-### 2.4. Hợp đồng dữ liệu giữa các thành phần
+### 2.4. Data Contracts Between Components
 
-Dữ liệu đi qua ranh giới cần có hình dạng và ý nghĩa rõ. Request web, đối tượng nghiệp vụ, bản ghi ORM và dữ liệu dùng để hiển thị phục vụ những mục đích khác nhau.
+Data crossing a boundary needs a clear shape and meaning. Web requests, business objects, ORM records, and display data serve different purposes.
 
-Ví dụ:
+For example:
 
-| Dữ liệu | Mục đích | Thành phần thường sử dụng |
+| Data | Purpose | Component typically using it |
 |---|---|---|
-| Request parameter | Dữ liệu thô do client gửi | Ranh giới HTTP / Controller |
-| Form object hoặc request DTO | Hợp đồng đầu vào, gồm các trường client được phép gửi | Binding và validation |
-| Command | Ý định nghiệp vụ đã được chuyển thành dữ liệu có cấu trúc | Dịch vụ nghiệp vụ / Model |
-| Entity hoặc domain object | Trạng thái và quy tắc của miền nghiệp vụ | Model |
-| View model | Dữ liệu đã được chuẩn bị để trình bày | Controller và View |
+| Request parameter | Raw data sent by client | HTTP boundary / Controller |
+| Form object or request DTO | Input contract listing fields the client is allowed to send | Binding and validation |
+| Command | Business intent turned into structured data | Business service / Model |
+| Entity or domain object | State and rules of the business domain | Model |
+| View model | Data prepared for presentation | Controller and View |
 
-Không phải ứng dụng nào cũng cần đủ năm loại đối tượng. Một ứng dụng nhỏ có thể dùng chung một số kiểu dữ liệu. Tiêu chí là không để dữ liệu trình bày hoặc chi tiết HTTP vô tình trở thành hợp đồng lâu dài của Model.
+Not every application needs all five object types. A small application can share some data types. The criterion is avoiding letting presentation data or HTTP details accidentally become the long-term contract of the Model.
 
-Ví dụ, không nên gửi nguyên một entity có nhiều trường nội bộ sang trình duyệt chỉ vì View cần hiển thị tên và trạng thái đơn hàng. Một view model chỉ chứa các trường cần thiết thường giúp giảm phụ thuộc và tránh lộ dữ liệu ngoài ý muốn.
+For instance, do not send an entire entity with many internal fields to the browser just because the View needs to display the order name and status. A view model containing only needed fields generally reduces coupling and prevents unintended data leaks.
 
-### 2.5. Quyền sở hữu tác dụng phụ và giao dịch
+### 2.5. Ownership of Side Effects and Transactions
 
-Các thao tác như ghi cơ sở dữ liệu, gửi email, phát sự kiện, cập nhật tồn kho hoặc gọi dịch vụ bên ngoài đều là tác dụng phụ. Cần xác định rõ thành phần nào điều phối chúng và phạm vi nào phải nhất quán.
+Operations such as writing to the database, sending emails, publishing events, updating stock, or calling external services are all side effects. Clearly define which component coordinates them and which scope must remain consistent.
 
-Controller không nên tự chia một nghiệp vụ thành nhiều câu lệnh ghi rời rạc nếu điều đó làm mất tính nguyên tử. Model hoặc application service thường là nơi điều phối trường hợp sử dụng và ranh giới giao dịch.
+The Controller should not split a business operation into separate discrete writes if doing so breaks atomicity. The Model or application service is usually where the use case and transaction boundary are coordinated.
 
-Ví dụ, tạo đơn hàng có thể cần giữ tồn kho và lưu đơn hàng. Nếu hai thao tác thành công hoặc thất bại độc lập, ứng dụng có thể tạo đơn mà không giữ được hàng. Việc xác định transaction boundary, xử lý cạnh tranh và phục hồi lỗi cần thuộc thiết kế nghiệp vụ và lưu trữ, không nên bị quyết định ngẫu nhiên bởi cách một Controller trả response.
+For example, creating an order may need both reserving stock and saving the order. If those two operations succeed or fail independently, the application might create an order without reserving inventory. Defining transaction boundaries, handling contention, and recovering from errors belong to business and storage design—not left to chance by how a Controller returns a response.
 
-### 2.6. Khả năng kiểm thử độc lập
+### 2.6. Independent Testability
 
-Ranh giới tốt giúp kiểm thử một trách nhiệm mà không phải khởi động toàn bộ hệ thống.
+Good boundaries make it possible to test one responsibility without booting the entire system.
 
-- Có thể kiểm tra quy tắc chuyển trạng thái đơn hàng bằng đối tượng nghiệp vụ và dữ liệu đầu vào.
-- Có thể kiểm tra Controller bằng mock dịch vụ để xác minh việc điều phối, binding và phản hồi.
-- Có thể kiểm tra View bằng dữ liệu mẫu để xác minh cách hiển thị và escape đầu ra.
-- Có thể kiểm tra tích hợp để xác nhận repository và transaction hoạt động đúng với cơ sở dữ liệu.
+- Order state transition rules can be tested using domain objects and input data.
+- Controllers can be tested with mocked services to verify coordination, binding, and responses.
+- Views can be tested with sample data to verify display and output escaping.
+- Integration tests can confirm repositories and transactions work properly with the database.
 
-Nếu muốn kiểm tra một quy tắc giá đơn giản mà phải dựng Servlet container, template engine, cơ sở dữ liệu và session, đó là dấu hiệu quy tắc đang phụ thuộc vào quá nhiều chi tiết.
+If testing a simple pricing rule requires spinning up a Servlet container, template engine, database, and session, that indicates the rule depends on too many details.
 
-### 2.7. Ranh giới tin cậy và bảo mật
+### 2.7. Trust and Security Boundaries
 
-Ranh giới kiến trúc cũng là nơi dữ liệu đi từ vùng ít tin cậy sang vùng được ứng dụng kiểm soát. Dữ liệu từ trình duyệt không đáng tin chỉ vì nó đã được binding thành một đối tượng Java.
+An architectural boundary is also where data crosses from a less-trusted zone into an application-controlled zone. Data from the browser is not trustworthy merely because it was bound into a Java object.
 
-Các câu hỏi cần đặt ra:
+Questions to ask:
 
-- Dữ liệu nào được phép đến từ client?
-- Trường nào phải được xác định lại từ nguồn tin cậy ở máy chủ?
-- Quyền truy cập tài nguyên được kiểm tra ở đâu?
-- Dữ liệu động được escape tại nơi nào trước khi đưa vào HTML?
-- Câu truy vấn được tham số hóa ở lớp truy cập dữ liệu như thế nào?
+- Which fields are permitted to come from the client?
+- Which fields must be re-derived from trusted server sources?
+- Where are resource access permissions checked?
+- Where is dynamic data escaped before being inserted into HTML?
+- How are queries parameterized in the data access layer?
 
-Ẩn nút trên View không thay thế kiểm tra quyền tại máy chủ. DTO đầu vào giúp giới hạn trường được bind, nhưng không thay thế xác thực, phân quyền hoặc kiểm tra quy tắc nghiệp vụ.
+Hiding a button in the View does not replace server-side permission checks. Input DTOs restrict which fields are bound, but do not replace authentication, authorization, or business rule checks.
 
-## 3. Các dấu hiệu thường gặp khi ranh giới bị vi phạm
+## 3. Common Signs of Boundary Violations
 
-Các dấu hiệu dưới đây là **code smell** để bắt đầu điều tra, không phải quy tắc cứng rằng cứ xuất hiện là thiết kế sai. Cần xem xét tần suất, mức độ phức tạp và tác động khi thay đổi.
+The signs below are **code smells** to start an investigation, not rigid rules declaring a design wrong on sight. Consider frequency, complexity, and impact when changes occur.
 
-### 3.1. Fat Controller: Controller chứa nghiệp vụ
+### 3.1. Fat Controller: Controller Contains Business Logic
 
-Controller có nhiều nhánh điều kiện, công thức tính tiền, quy tắc phân quyền theo nghiệp vụ, truy vấn và cập nhật dữ liệu. Phương thức xử lý request dài đến mức khó nhận ra luồng chính.
+The Controller contains many conditional branches, pricing formulas, business authorization rules, queries, and data updates. Request-handling methods grow so long that the main flow becomes hard to spot.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PostMapping("/orders")
@@ -165,108 +165,108 @@ public String create(OrderForm form) {
 }
 ~~~
 
-Controller trên vừa đọc dữ liệu, kiểm tra tồn kho, tính giảm giá, tạo đơn và thay đổi tồn kho. Các quy tắc này khó dùng lại cho API hoặc tác vụ nền, và khó kiểm thử độc lập.
+The Controller above reads data, checks stock, calculates discounts, creates an order, and mutates stock. These rules are hard to reuse in an API or background job, and hard to test independently.
 
-Hướng điều chỉnh là chuyển thao tác tạo đơn vào một dịch vụ nghiệp vụ. Controller giữ phần tiếp nhận request, chuyển dữ liệu thành command, gọi dịch vụ và chọn phản hồi.
+The corrective direction is to move the order-creation operation into a business service. The Controller keeps request reception, converting data into a command, invoking the service, and choosing the response.
 
-### 3.2. Smart View: View tự quyết định nghiệp vụ
+### 3.2. Smart View: View Decides Business Logic Itself
 
-View không chỉ trình bày dữ liệu mà còn:
+The View does not merely present data; it also:
 
-- Tính giá cuối cùng hoặc tự áp dụng mã giảm giá.
-- Tự quyết định người dùng có được phép thực hiện thao tác hay không.
-- Gọi repository hoặc truy vấn dữ liệu.
-- Tự thay đổi trạng thái nghiệp vụ khi người dùng nhấn nút.
+- Computes final prices or applies coupon codes itself.
+- Decides on its own whether the user is allowed to perform an action.
+- Calls repositories or queries data.
+- Mutates business state itself when the user clicks a button.
 
-Một biểu thức điều kiện để ẩn hoặc hiện phần tử theo dữ liệu đã được Controller cung cấp là bình thường. Vấn đề là khi View trở thành nơi quyết định quy tắc có hiệu lực. Ví dụ, View có thể ẩn nút hủy đơn khi trạng thái không phù hợp để cải thiện trải nghiệm, nhưng Model vẫn phải từ chối lệnh hủy không hợp lệ.
+A conditional expression to show or hide an element based on data already provided by the Controller is normal. The problem arises when the View becomes the place deciding whether a rule is valid. For example, a View can hide the cancel button when the status does not permit cancellation to improve UX, but the Model must still reject invalid cancel commands.
 
-### 3.3. Anemic Model hoặc Model chỉ làm nhiệm vụ chuyển tiếp
+### 3.3. Anemic Model or Model Serving Only as Pass-Through
 
-Một dấu hiệu khác là các lớp Model chỉ chứa getter/setter hoặc dữ liệu thô, trong khi mọi quy tắc bị dồn vào Controller hoặc một lớp tiện ích tổng quát. Điều này có thể làm trạng thái nghiệp vụ dễ bị thay đổi từ nhiều nơi.
+Another sign is Model classes containing only getters/setters or raw data, while all rules are pushed into Controllers or a catch-all utility class. This can make business state vulnerable to being mutated from many places.
 
-Tuy nhiên, không nên kết luận mọi entity ít hành vi đều sai. Có ứng dụng sử dụng mô hình transaction script hoặc application service với entity đơn giản và vẫn có ranh giới tốt. Cần đánh giá xem quy tắc có được tập trung, bảo vệ và kiểm thử nhất quán hay không, thay vì bắt buộc mọi entity phải có nhiều phương thức.
+However, do not conclude that every entity with little behavior is wrong. Some applications use transaction scripts or application services with simple entities and still maintain sound boundaries. Evaluate whether rules are centralized, protected, and tested consistently, rather than forcing every entity to have many methods.
 
-### 3.4. Model phụ thuộc vào HTTP hoặc giao diện
+### 3.4. Model Depends on HTTP or UI
 
-Nếu lớp nghiệp vụ cần biết URL, session, cookie, template hoặc mã trạng thái HTTP để quyết định có cho phép thao tác hay không, chi tiết trình bày đã rò vào Model.
+If a business class needs to know URLs, sessions, cookies, templates, or HTTP status codes to decide whether an operation is allowed, presentation details have leaked into the Model.
 
-Ví dụ không phù hợp:
+Improper example:
 
 ~~~java
 public Order create(HttpServletRequest request) {
     String customerId = request.getSession()
             .getAttribute("customerId").toString();
-    // Thực hiện quy tắc tạo đơn...
+    // Execute order creation rules...
 }
 ~~~
 
-Model nên nhận dữ liệu có ý nghĩa nghiệp vụ như `customerId` và `CreateOrderCommand`. Controller hoặc lớp xác thực ở ranh giới web chịu trách nhiệm lấy danh tính từ ngữ cảnh request và truyền thông tin đã xác thực vào trường hợp sử dụng.
+The Model should receive business-meaningful data such as `customerId` and `CreateOrderCommand`. The Controller or authentication layer at the web boundary is responsible for extracting identity from the request context and passing verified details into the use case.
 
-### 3.5. Controller hoặc View biết cấu trúc lưu trữ quá sâu
+### 3.5. Controller or View Knows Storage Structure Too Deeply
 
-Controller viết SQL, điều khiển transaction thủ công hoặc truy cập trực tiếp các trường nội bộ của ORM để xây dựng phản hồi. View nhận một entity lớn rồi truy cập sâu vào quan hệ lazy-loaded, khiến lúc render có thể phát sinh nhiều truy vấn ngoài dự kiến.
+The Controller writes SQL, manually manages transactions, or directly accesses internal ORM fields to build responses. The View receives a large entity and traverses deep into lazy-loaded relationships, causing unexpected extra queries during rendering.
 
-Hãy xem xét việc đưa truy cập dữ liệu vào repository và chuẩn bị dữ liệu hiển thị ở tầng điều phối phù hợp. Tránh để template vô tình quyết định lúc nào cần tải dữ liệu từ cơ sở dữ liệu.
+Consider moving data access into repositories and preparing display data in the appropriate coordination layer. Avoid letting templates accidentally decide when data is loaded from the database.
 
-### 3.6. Quy tắc bị sao chép giữa nhiều điểm vào
+### 3.6. Rules Duplicated Across Multiple Entry Points
 
-Trang web, API và tác vụ nền đều có đoạn mã riêng để tính giá hoặc kiểm tra trạng thái đơn hàng. Một quy tắc thay đổi đòi hỏi cập nhật nhiều nơi.
+The website, API, and background job each have separate code snippets to calculate prices or check order statuses. Changing one rule requires updating multiple places.
 
-Đây là dấu hiệu quy tắc chưa có chủ sở hữu rõ. Hãy gom quy tắc về Model hoặc dịch vụ nghiệp vụ mà các điểm vào có thể gọi chung.
+This indicates the rule lacks a clear owner. Consolidate the rule into a Model or business service that all entry points can share.
 
-### 3.7. Lỗi nghiệp vụ bị gắn chặt với phản hồi HTTP
+### 3.7. Business Errors Coupled to HTTP Responses
 
-Model trả về `HttpServletResponse`, mã 404 hoặc chuỗi HTML để biểu thị lỗi không tìm thấy sản phẩm. Điều đó khiến cùng một nghiệp vụ khó dùng từ API, tác vụ nền hoặc ứng dụng khác.
+The Model returns `HttpServletResponse`, status 404, or HTML strings to indicate a product-not-found error. This makes the same business logic difficult to reuse from an API, background job, or another application.
 
-Model nên biểu diễn kết quả hoặc lỗi bằng khái niệm có ý nghĩa trong ứng dụng, chẳng hạn `ProductNotFound` hoặc `OrderRuleViolation`. Controller ánh xạ lỗi đó sang HTTP status, trang lỗi hoặc JSON tùy điểm truy cập.
+The Model should express results or errors using application-meaningful concepts, such as `ProductNotFound` or `OrderRuleViolation`. The Controller maps those errors to HTTP statuses, error pages, or JSON depending on the entry channel.
 
-### 3.8. Phụ thuộc vòng và thay đổi lan truyền
+### 3.8. Circular Dependencies and Cascading Changes
 
-Ví dụ, Controller gọi View helper, View helper gọi lại dịch vụ nghiệp vụ, rồi dịch vụ lại gọi thành phần web để lấy session. Một thay đổi nhỏ có thể buộc sửa nhiều lớp và làm phát sinh vòng phụ thuộc.
+For instance, the Controller calls a View helper, the View helper calls back into a business service, and the service calls a web component to read the session. A small change can force edits across many classes and introduce circular dependencies.
 
-Hãy lần theo đồ thị phụ thuộc. Thành phần điều phối ở ranh giới web có thể gọi vào nghiệp vụ; Model không nên gọi ngược lên Controller hoặc View. Khi cần thông tin từ bên ngoài, truyền nó qua tham số hoặc một interface phù hợp.
+Trace the dependency graph. Coordination components at the web boundary can call into business logic; the Model should not call back up to the Controller or View. When external information is needed, pass it via parameters or an appropriate interface.
 
-## 4. Phân biệt phối hợp hợp lệ với vi phạm ranh giới
+## 4. Distinguishing Valid Collaboration from Boundary Violations
 
-Không phải mọi tương tác chéo đều là vấn đề. MVC vốn là mô hình phối hợp nhiều vai trò.
+Not every cross-component interaction is a problem. MVC is inherently a pattern coordinating multiple roles.
 
-| Tình huống | Đánh giá | Lý do |
+| Scenario | Assessment | Reason |
 |---|---|---|
-| Controller gọi `OrderService.create(command)` | Hợp lệ | Controller điều phối và chuyển lệnh nghiệp vụ |
-| Controller nhận kết quả rồi chuẩn bị view model | Hợp lệ | Đây là dữ liệu dành cho phản hồi |
-| View hiển thị lỗi validation đã được cung cấp | Hợp lệ | View trình bày kết quả kiểm tra |
-| View ẩn nút theo quyền hoặc trạng thái đã được cung cấp | Hợp lệ như hỗ trợ trải nghiệm | Máy chủ vẫn phải kiểm tra quyền và quy tắc khi nhận lệnh |
-| Model dùng repository để đọc và lưu trạng thái | Hợp lệ | Model cần cơ chế lưu trữ để thực hiện trường hợp sử dụng |
-| Model đọc trực tiếp `HttpServletRequest` | Dấu hiệu vi phạm | Nghiệp vụ phụ thuộc vào giao thức web |
-| View gọi repository để lấy giá | Dấu hiệu vi phạm | Trình bày sở hữu truy cập dữ liệu |
-| Controller tự tính chính sách giảm giá | Dấu hiệu vi phạm | Quy tắc nghiệp vụ nằm ở ranh giới request |
-| Entity ORM được trả thẳng ra API mà không xem xét trường dữ liệu | Cần đánh giá | Có thể làm lộ dữ liệu và gắn hợp đồng API với cấu trúc lưu trữ |
+| Controller calls `OrderService.create(command)` | Valid | Controller coordinates and passes business command |
+| Controller receives result and prepares view model | Valid | That is data intended for the response |
+| View renders provided validation errors | Valid | View presents validation results |
+| View hides button based on provided permissions or status | Valid as UX support | Server must still check permissions and rules when receiving commands |
+| Model uses repository to read and save state | Valid | Model needs a persistence mechanism to fulfill the use case |
+| Model reads `HttpServletRequest` directly | Violation sign | Business logic depends on web protocol |
+| View calls repository to fetch prices | Violation sign | Presentation owns data access |
+| Controller calculates discount policy itself | Violation sign | Business rule lives at the request boundary |
+| ORM entity returned straight to API without reviewing fields | Needs evaluation | May leak data and couple API contract to storage structure |
 
-Điểm phân biệt quan trọng là **ai có quyền quyết định**. Controller có thể kiểm tra định dạng request để báo lỗi sớm, nhưng Model vẫn phải bảo vệ bất biến nghiệp vụ. View có thể ẩn một thao tác không phù hợp, nhưng máy chủ phải từ chối lệnh nếu client tự gửi request.
+The key distinction is **who holds decision-making authority**. The Controller can validate request format to report errors early, but the Model must still protect business invariants. The View can hide an inappropriate action, but the server must reject the command if a client crafts the request manually.
 
-## 5. Ví dụ chẩn đoán một chức năng đặt hàng
+## 5. Diagnostic Example: An Ordering Feature
 
-Giả sử ứng dụng có ba cách tạo đơn: trang web, API cho ứng dụng di động và tác vụ nhập đơn từ file. Sau một thời gian, nhóm phát triển nhận thấy mỗi luồng có công thức tính tổng tiền hơi khác nhau.
+Suppose an application has three ways to create orders: a web page, a mobile app API, and a file-import batch job. After some time, the team notices each flow has a slightly different formula for computing the total amount.
 
-### Bước 1: Lần theo cùng một trường hợp sử dụng
+### Step 1: Trace the Same Use Case
 
-Vẽ lại luồng xử lý của cả ba điểm vào và đánh dấu nơi mỗi quy tắc được thực hiện. Nếu web tính giảm giá trong Controller, API tính trong một helper riêng và tác vụ nền tính trong batch processor, quy tắc đã bị phân tán.
+Draw out the processing flows of all three entry points and mark where each rule is executed. If the web flow calculates discounts in the Controller, the API calculates them in a separate helper, and the background job calculates them in a batch processor, the rule has been fragmented.
 
 ~~~mermaid
 flowchart TD
-    W[Web Controller] --> W1[Tính giảm giá]
-    A[API Controller] --> A1[Tính giảm giá khác]
-    B[Batch Import] --> B1[Tính giảm giá riêng]
+    W[Web Controller] --> W1[Calculate discount]
+    A[API Controller] --> A1[Calculate different discount]
+    B[Batch Import] --> B1[Calculate custom discount]
     W1 --> D[(Order Repository)]
     A1 --> D
     B1 --> D
 ~~~
 
-Sơ đồ cho thấy ba điểm vào đang tự sở hữu cùng một quy tắc. Kết quả là dữ liệu lưu xuống có thể không nhất quán dù cùng một sản phẩm và mã giảm giá.
+The diagram shows three entry points each owning the same rule separately. As a result, persisted data can be inconsistent even for the same product and coupon code.
 
-### Bước 2: Xác định quy tắc thuộc về đâu
+### Step 2: Determine Where the Rule Belongs
 
-Chính sách giảm giá là quy tắc nghiệp vụ. Đặt nó trong một thành phần nghiệp vụ dùng chung, ví dụ `PricingPolicy` được `OrderService` sử dụng. Các Controller và batch processor chỉ chuyển dữ liệu đầu vào phù hợp.
+Discount policy is a business rule. Place it in a shared business component, such as `PricingPolicy` used by `OrderService`. Controllers and the batch processor only pass appropriate input data.
 
 ~~~mermaid
 flowchart TD
@@ -277,9 +277,9 @@ flowchart TD
     S --> R[(Order Repository)]
 ~~~
 
-### Bước 3: Thiết lập hợp đồng đầu vào rõ ràng
+### Step 3: Establish Clear Input Contracts
 
-Mỗi điểm vào có thể có DTO riêng vì hình dạng request khác nhau. Sau khi kiểm tra định dạng và xác thực danh tính, chúng chuyển thành command chung có ý nghĩa nghiệp vụ.
+Each entry point can have its own DTO because request shapes differ. After format validation and identity verification, they convert into a shared command with business meaning.
 
 ~~~java
 public record CreateOrderCommand(
@@ -290,9 +290,9 @@ public record CreateOrderCommand(
 ) {}
 ~~~
 
-Command không cần biết dữ liệu đến từ biểu mẫu HTML, JSON hay file CSV. Nó biểu diễn ý định tạo đơn với các thông tin mà nghiệp vụ cần.
+The command does not need to know whether data arrived from an HTML form, JSON, or a CSV file. It expresses the intent to create an order with the details required by business logic.
 
-### Bước 4: Đưa quy tắc vào dịch vụ nghiệp vụ
+### Step 4: Move Rules Into the Business Service
 
 ~~~java
 public class OrderService {
@@ -326,116 +326,116 @@ public class OrderService {
 }
 ~~~
 
-Đây là mã minh họa về ranh giới. Trong hệ thống có nhiều thao tác ghi hoặc cập nhật tồn kho đồng thời, cần bổ sung transaction phù hợp, cơ chế chống đặt vượt tồn kho và xử lý tranh chấp. Việc kiểm tra tồn kho đơn thuần rồi mới lưu có thể gặp race condition nếu nhiều request chạy cùng lúc.
+This code illustrates boundaries. In a system with multiple concurrent writes or inventory updates, add appropriate transactions, oversell prevention, and contention handling. Checking stock naively before saving can hit race conditions if multiple requests run simultaneously.
 
-### Bước 5: Để mỗi Controller chuyển kết quả thành phản hồi riêng
+### Step 5: Let Each Controller Convert the Result Into Its Own Response
 
-Web có thể chuyển hướng đến trang chi tiết đơn hàng. API có thể trả JSON với mã 201. Batch processor có thể ghi nhận kết quả cho từng dòng dữ liệu. Các cách phản hồi khác nhau không làm thay đổi cách tính giá hoặc quy tắc tạo đơn.
+The web flow can redirect to the order detail page. The API can return JSON with status 201. The batch processor can record outcomes per data row. Different response styles do not alter how prices are calculated or how orders are created.
 
-Đây là kết quả mong đợi khi ranh giới rõ: nhiều điểm vào có thể dùng chung nghiệp vụ nhưng vẫn giữ cách giao tiếp phù hợp với từng kênh.
+This is the expected outcome when boundaries are clear: multiple entry points share business logic while preserving communication styles tailored to each channel.
 
-## 6. Tiêu chí xem xét dữ liệu đi qua từng ranh giới
+## 6. Criteria for Reviewing Data Crossing Each Boundary
 
-Khi kiểm tra một luồng request, hãy xem dữ liệu tại từng chặng thay đổi ra sao.
+When inspecting a request flow, examine how data transforms at each leg.
 
-### Từ client đến Controller
+### From Client to Controller
 
-- Chỉ nhận các trường mà chức năng cho phép.
-- Chuyển kiểu dữ liệu và kiểm tra định dạng, giới hạn kích thước, trường bắt buộc.
-- Xác thực danh tính và kiểm tra quyền tại máy chủ theo tài nguyên đang thao tác.
-- Không tin giá, vai trò, chủ sở hữu hoặc trạng thái nhạy cảm do client tự khai báo.
+- Accept only fields permitted by the feature.
+- Convert types and check formats, size limits, and required fields.
+- Authenticate identity and check server-side permissions against the target resource.
+- Do not trust prices, roles, owners, or sensitive statuses declared by the client.
 
-### Từ Controller đến Model
+### From Controller to Model
 
-- Chuyển dữ liệu thô thành command hoặc tham số có ý nghĩa nghiệp vụ.
-- Không truyền `HttpServletRequest`, đối tượng template hoặc chi tiết giao diện xuống Model.
-- Truyền thông tin người dùng đã được xác thực nếu nghiệp vụ cần biết chủ thể thực hiện.
-- Để Model kiểm tra lại các bất biến nghiệp vụ, kể cả khi Controller đã validation.
+- Convert raw data into commands or business-meaningful parameters.
+- Do not pass `HttpServletRequest`, template objects, or UI details down into the Model.
+- Pass authenticated actor details if business logic needs to know who is performing the action.
+- Let the Model re-verify business invariants, even when the Controller already ran validation.
 
-### Từ Model đến kho dữ liệu
+### From Model to Data Store
 
-- Repository chịu trách nhiệm chi tiết truy vấn và ánh xạ lưu trữ.
-- Dùng truy vấn có tham số thay vì nối chuỗi dữ liệu đầu vào vào SQL.
-- Xác định transaction boundary cho các thao tác cần nhất quán.
-- Xem xét đồng thời, khóa hoặc cơ chế cập nhật có điều kiện khi nhiều request cùng sửa trạng thái.
+- Repositories are responsible for query details and persistence mapping.
+- Use parameterized queries rather than concatenating input data into SQL.
+- Define transaction boundaries for operations requiring consistency.
+- Account for concurrency, locks, or conditional updates when multiple requests mutate the same state.
 
-### Từ Controller đến View
+### From Controller to View
 
-- Cung cấp dữ liệu vừa đủ cho màn hình.
-- Dùng view model khi cấu trúc hiển thị khác với entity nghiệp vụ.
-- Chuyển lỗi thành thông báo và mã lỗi phù hợp với kênh giao tiếp.
-- Đảm bảo View escape dữ liệu động theo đúng ngữ cảnh HTML.
+- Provide just enough data for the screen.
+- Use a view model when display structure differs from business entities.
+- Translate errors into messages and error codes suitable for the communication channel.
+- Ensure the View escapes dynamic data according to the proper HTML context.
 
-## 7. Quy trình thực tế để tìm và sửa ranh giới bị vi phạm
+## 7. Practical Process for Finding and Fixing Boundary Violations
 
-Không cần bắt đầu bằng việc đổi tên hoặc di chuyển hàng loạt lớp. Hãy chọn một chức năng cụ thể và làm theo trình tự sau.
+You do not need to start by renaming or moving classes en masse. Pick a concrete feature and follow this sequence.
 
-1. **Chọn một luồng người dùng:** Ví dụ tạo đơn, cập nhật hồ sơ hoặc hủy đơn. Ghi lại request, kết quả và các tác dụng phụ.
-2. **Lần theo đường đi của dữ liệu:** Từ URL và tham số, qua Controller, Model, repository rồi đến View hoặc response.
-3. **Đánh dấu nơi ra quyết định:** Ghi rõ lớp nào quyết định quy tắc nghiệp vụ, lớp nào chỉ chuyển dữ liệu và lớp nào trình bày.
-4. **Tìm dấu hiệu phụ thuộc sai chiều:** Tìm kiểu HTTP trong Model, truy vấn trong View, quy tắc nghiệp vụ trong Controller và vòng phụ thuộc.
-5. **Xác định một chủ sở hữu cho mỗi quy tắc:** Chọn nơi phù hợp với ý nghĩa của quy tắc, sau đó để các điểm vào gọi chung.
-6. **Thiết lập hợp đồng dữ liệu:** Tách dữ liệu request, command nghiệp vụ và dữ liệu trình bày khi các mục đích khác nhau rõ ràng.
-7. **Chuyển một trách nhiệm mỗi lần:** Giữ hành vi bên ngoài ổn định trong khi chuyển quy tắc hoặc tác dụng phụ sang thành phần phù hợp.
-8. **Kiểm thử ở từng ranh giới:** Kiểm tra quy tắc nghiệp vụ, điều phối Controller, hiển thị View và tích hợp lưu trữ.
-9. **Đánh giá lại thay đổi:** Một thay đổi nghiệp vụ tương tự có còn buộc sửa nhiều màn hình hoặc nhiều điểm vào không?
+1. **Choose a user flow:** for example creating an order, updating a profile, or cancelling an order. Record the request, outcome, and side effects.
+2. **Trace the data path:** from URL and parameters, through Controller, Model, repository, and finally to View or response.
+3. **Mark decision points:** note which class decides business rules, which merely passes data, and which presents.
+4. **Look for wrong-way dependencies:** look for HTTP types in the Model, queries in Views, business rules in Controllers, and circular dependencies.
+5. **Assign one owner per rule:** pick the place matching the rule's meaning, then have entry points call that shared spot.
+6. **Establish data contracts:** separate request data, business commands, and presentation data when purposes clearly differ.
+7. **Move one responsibility at a time:** keep external behavior stable while moving rules or side effects into the right component.
+8. **Test at each boundary:** verify business rules, Controller coordination, View rendering, and storage integration.
+9. **Re-evaluate changes:** would a similar business change still force edits across multiple screens or multiple entry points?
 
-Khi refactor, nên giữ một đường đi hoạt động được sau mỗi thay đổi nhỏ. Điều đó giúp xác định lỗi phát sinh ở bước nào và tránh việc chuyển trách nhiệm quá rộng cùng lúc.
+When refactoring, keep a working path after every small change. That makes it easier to spot which step introduced a bug and avoids shifting too many responsibilities at once.
 
-## 8. Ma trận kiểm tra nhanh
+## 8. Quick Inspection Matrix
 
-Bảng dưới đây có thể dùng trong code review hoặc khi khảo sát một module MVC.
+The table below can be used during code reviews or when auditing an MVC module.
 
-| Câu hỏi | Dấu hiệu ranh giới tốt | Dấu hiệu cần điều tra |
+| Question | Sign of good boundary | Sign needing investigation |
 |---|---|---|
-| Controller làm gì? | Tiếp nhận, chuyển đổi, điều phối và chọn phản hồi | Chứa công thức, chính sách hoặc truy vấn phức tạp |
-| View làm gì? | Trình bày dữ liệu và lỗi đã được chuẩn bị | Tự quyết định nghiệp vụ hoặc đọc dữ liệu |
-| Model làm gì? | Bảo vệ trạng thái và quy tắc ứng dụng | Phụ thuộc HTTP, HTML hoặc template |
-| Dữ liệu đi qua các lớp thế nào? | Có hợp đồng rõ theo mục đích | Entity, request và view data bị dùng lẫn lộn |
-| Quy tắc được đặt ở đâu? | Có chủ sở hữu rõ, các kênh dùng chung | Bị sao chép trong nhiều điểm vào |
-| Tác dụng phụ được điều phối thế nào? | Có nơi quản lý transaction và lỗi | Ghi dữ liệu rải rác trong Controller hoặc View |
-| Có thể kiểm thử độc lập không? | Quy tắc có thể kiểm tra không cần web server | Mọi test phải dựng toàn bộ ứng dụng |
-| Bảo mật được thực thi ở đâu? | Kiểm tra quyền ở máy chủ, escape đầu ra, truy vấn an toàn | Dựa vào giao diện hoặc dữ liệu client tự khai báo |
+| What does the Controller do? | Receives, converts, coordinates, and selects response | Contains formulas, policies, or complex queries |
+| What does the View do? | Presents prepared data and errors | Decides business rules or reads data itself |
+| What does the Model do? | Protects application state and rules | Depends on HTTP, HTML, or templates |
+| How does data cross layers? | Explicit contracts by purpose | Entities, request data, and view data mixed together |
+| Where do rules live? | Clear owner shared across channels | Duplicated across multiple entry points |
+| How are side effects coordinated? | Clear place managing transactions and errors | Data writes scattered across Controllers or Views |
+| Can it be tested independently? | Rules testable without a web server | Every test must boot the full application |
+| Where is security enforced? | Server-side permission checks, escaped output, safe queries | Relies on UI or client-supplied data |
 
-Không nên dùng bảng như một thang điểm máy móc. Một dấu hiệu đơn lẻ có thể là lựa chọn có chủ đích trong ứng dụng nhỏ. Hãy ưu tiên những vấn đề gây lỗi thực tế, làm quy tắc không nhất quán hoặc khiến thay đổi lan rộng.
+Do not use this table as a mechanical scorecard. A single smell may be an intentional trade-off in a small application. Prioritize issues causing real bugs, inconsistent rules, or wide-spreading edits.
 
-## 9. Những ngộ nhận khi đánh giá ranh giới
+## 9. Common Misconceptions When Evaluating Boundaries
 
-### “Mỗi vai trò phải là một lớp duy nhất”
+### "Each Role Must Be a Single Class"
 
-MVC mô tả vai trò kiến trúc, không quy định số lượng lớp. Model có thể gồm entity, service, repository và policy. Controller có thể có nhiều lớp theo nhóm chức năng. View có thể gồm nhiều template và component. Quan trọng là mỗi phần có trách nhiệm và hợp đồng rõ.
+MVC describes architectural roles, not class counts. The Model can consist of entities, services, repositories, and policies. Controllers can span multiple classes grouped by feature. Views can include many templates and components. What matters is that each part has clear responsibilities and contracts.
 
-### “Tách package là đã tách trách nhiệm”
+### "Separating Packages Means Separating Responsibilities"
 
-Một lớp tên `OrderService` đặt trong package `model` vẫn có thể phụ thuộc vào `HttpServletRequest`. Một template đặt trong package `view` vẫn có thể gọi repository. Cần xem nội dung và hướng phụ thuộc, không chỉ nhìn cấu trúc thư mục.
+A class named `OrderService` inside package `model` can still depend on `HttpServletRequest`. A template in package `view` can still invoke a repository. Inspect actual content and dependency direction, not just folder structure.
 
-### “Controller không được chứa bất kỳ logic nào”
+### "Controller Must Contain Zero Logic"
 
-Controller cần có logic điều phối: chọn nhánh phản hồi, chuyển đổi dữ liệu request, xử lý lỗi binding và chọn redirect hoặc view. Điều cần tránh là để Controller sở hữu chính sách nghiệp vụ và chi tiết lưu trữ.
+The Controller needs coordination logic: choosing response branches, converting request data, handling binding errors, and picking redirects or views. What to avoid is letting the Controller own business policies and storage details.
 
-### “Validation chỉ cần thực hiện một lần”
+### "Validation Only Needs to Happen Once"
 
-Validation ở ranh giới request kiểm tra dữ liệu có đúng cấu trúc và định dạng không. Model vẫn phải bảo vệ bất biến nghiệp vụ vì một trường hợp sử dụng có thể được gọi từ nhiều kênh khác nhau. Hai lớp kiểm tra này có mục đích khác nhau.
+Validation at the request boundary checks whether data has valid structure and format. The Model must still protect business invariants because a use case can be called from multiple channels. These two checks serve different purposes.
 
-### “DTO luôn tốt hơn entity”
+### "DTOs Are Always Better Than Entities"
 
-DTO hữu ích khi hợp đồng bên ngoài khác với trạng thái nội bộ hoặc cần giới hạn dữ liệu được gửi/nhận. Với một ứng dụng rất nhỏ, dùng chung một kiểu dữ liệu có thể hợp lý. Quyết định nên dựa trên rủi ro phụ thuộc, bảo mật và chi phí thay đổi, không phải số lượng lớp.
+DTOs are useful when external contracts differ from internal state or when restricting sent/received data. In a very small app, sharing a data type may be reasonable. Base the decision on coupling risk, security, and cost of change—not class count.
 
-## 10. Checklist trước khi kết luận ranh giới bị vi phạm
+## 10. Checklist Before Concluding a Boundary Violation
 
-Trước khi đề xuất refactor, hãy xác nhận các điểm sau:
+Before proposing a refactor, confirm the following:
 
-- [ ] Đã lần theo một luồng request thực tế từ đầu vào đến phản hồi.
-- [ ] Đã phân biệt kiểm tra định dạng request với quy tắc nghiệp vụ.
-- [ ] Đã xác định nơi sở hữu từng quy tắc và trạng thái quan trọng.
-- [ ] Đã kiểm tra Controller có phụ thuộc quá sâu vào lưu trữ hoặc chính sách nghiệp vụ không.
-- [ ] Đã kiểm tra View có truy cập dữ liệu hoặc quyết định nghiệp vụ không.
-- [ ] Đã kiểm tra Model có phụ thuộc HTTP, session hoặc chi tiết trình bày không.
-- [ ] Đã xem xét hợp đồng DTO, command và view model có phù hợp với mục đích không.
-- [ ] Đã xác định nơi quản lý transaction và các tác dụng phụ liên quan.
-- [ ] Đã xem xét quyền truy cập, dữ liệu không đáng tin cậy và cách escape đầu ra.
-- [ ] Đã xác định cách kiểm thử riêng từng trách nhiệm sau khi điều chỉnh.
+- [ ] Traced an actual request flow from input to response.
+- [ ] Distinguished request format checks from business rules.
+- [ ] Identified the owner of each important rule and state.
+- [ ] Checked whether the Controller depends too deeply on storage or business policies.
+- [ ] Checked whether the View accesses data or decides business logic.
+- [ ] Checked whether the Model depends on HTTP, sessions, or presentation details.
+- [ ] Reviewed whether DTO, command, and view model contracts match their purposes.
+- [ ] Identified where transactions and related side effects are managed.
+- [ ] Reviewed access permissions, untrusted data, and output escaping.
+- [ ] Identified how to test each responsibility separately after adjustments.
 
-## Kết luận
+## Conclusion
 
-Ranh giới MVC được xem là rõ khi mỗi thành phần có trách nhiệm và quyền quyết định phù hợp, phụ thuộc vào hợp đồng cần thiết, trao đổi dữ liệu có mục đích và có thể được kiểm thử trong phạm vi hợp lý. Các dấu hiệu như Fat Controller, Smart View, Model phụ thuộc HTTP, truy vấn nằm trong template, quy tắc bị sao chép và lỗi nghiệp vụ gắn với mã HTTP đều cho thấy cần điều tra sâu hơn. Hãy lần theo một luồng request, xác định nơi ra quyết định và quyền sở hữu dữ liệu, sau đó chuyển từng trách nhiệm về đúng thành phần. Cách đánh giá dựa trên tác động thay đổi và hành vi thực tế giúp MVC duy trì được sự tách biệt giữa nghiệp vụ, trình bày và tiếp nhận tương tác khi ứng dụng phát triển.
+MVC boundaries are considered clear when each component holds appropriate responsibilities and decision authority, depends only on needed contracts, exchanges data purposefully, and can be tested within a reasonable scope. Signs such as Fat Controller, Smart View, Model depending on HTTP, queries inside templates, duplicated rules, and business errors tied to HTTP codes all signal a need for deeper investigation. Trace a request flow, identify decision points and data ownership, and then move each responsibility back to its proper component. Evaluating based on change impact and actual behavior keeps MVC effective at separating business logic, presentation, and interaction handling as the application grows.

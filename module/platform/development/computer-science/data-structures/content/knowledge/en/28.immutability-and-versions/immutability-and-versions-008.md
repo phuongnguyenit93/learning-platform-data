@@ -1,102 +1,102 @@
-# Cây đoạn nhiều phiên bản cho truy vấn lịch sử
+# Persistent Segment Trees for Historical Queries
 
-**Cây đoạn nhiều phiên bản** (*persistent segment tree*) là cấu trúc dữ liệu cho phép giữ lại nhiều trạng thái của cùng một mảng sau các lần cập nhật. Mỗi phiên bản có một gốc cây riêng; khi cập nhật một phiên bản, ta tạo các node mới trên đường đi từ gốc đến lá bị thay đổi và dùng lại toàn bộ node không bị ảnh hưởng. Nhờ vậy, phiên bản cũ vẫn nguyên vẹn, còn phiên bản mới chỉ cần thêm O(log n) node.
+A **persistent segment tree** is a data structure that preserves multiple states of the same array across updates. Each version has its own tree root; when updating a version, we create new nodes along the path from the root to the modified leaf and reuse all unaffected nodes. As a result, old versions remain intact, while a new version requires only O(log n) additional nodes.
 
-Cấu trúc này đặc biệt hữu ích cho truy vấn lịch sử: “Tổng đoạn [l,r) ở trạng thái sau lần cập nhật thứ 5 là bao nhiêu?”, “Giá trị tại vị trí i trước khi sửa là gì?”, hoặc “Hai nhánh lịch sử có chung trạng thái ban đầu nào?”. Thay vì sao chép toàn bộ mảng cho mỗi phiên bản, persistent segment tree chia sẻ phần lớn cấu trúc giữa các phiên bản.
+This structure is particularly useful for historical queries: "What was the range sum of `[l,r)` in the state after the 5th update?", "What was the value at index `i` before modification?", or "Which initial state do two history branches share?". Instead of copying the entire array for every version, a persistent segment tree shares most of its structure across versions.
 
-Ý tưởng cốt lõi là **bất biến** (*immutability*): node đã được tạo thì không sửa nội dung. Một cập nhật tạo đường node mới, nhưng các nhánh không đổi tiếp tục trỏ đến node cũ. Mỗi root là một snapshot logic hoàn chỉnh của mảng tại một thời điểm.
+The core idea is **immutability**: once a node is created, its contents are never modified. An update creates a path of new nodes, while unchanged branches continue pointing to old nodes. Each root is a complete logical snapshot of the array at a point in time.
 
-Bài thuộc chương **Bất biến và phiên bản** của học phần cấu trúc dữ liệu. Ta sẽ xây dựng cây đoạn tổng, áp dụng path copying, quản lý root theo phiên bản, truy vấn một phiên bản bất kỳ, phân tích bộ nhớ và so sánh với sao chép toàn bộ mảng, rollback và các cấu trúc persistent khác.
+This lesson belongs to the **Immutability and Versions** chapter of the data structures module. We will build a sum segment tree, apply path copying, manage version roots, query any version, analyze memory, and compare with full array copying, rollback, and other persistent structures.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích persistence và phân biệt partial, full persistence ở mức khái niệm.
-- Mô tả vì sao cây đoạn phù hợp để tạo nhiều phiên bản bằng path copying.
-- Giải thích node bất biến, root phiên bản và structural sharing.
-- Xây dựng cây đoạn ban đầu cho mảng.
-- Tạo phiên bản mới khi gán một phần tử tại vị trí i.
-- Truy vấn tổng đoạn trên bất kỳ phiên bản cũ hoặc mới nào.
-- Phân tích số node mới mỗi lần cập nhật và tổng bộ nhớ.
-- Phân biệt cập nhật trên một nhánh lịch sử với cập nhật từ bất kỳ phiên bản nào.
-- Nhận biết lỗi thường gặp khi vô tình sửa node dùng chung.
-- So sánh persistent segment tree với snapshot toàn mảng, rollback và cây đoạn thông thường.
+- Explain persistence and distinguish partial from full persistence conceptually.
+- Describe why segment trees are well suited to creating multiple versions via path copying.
+- Explain immutable nodes, version roots, and structural sharing.
+- Build an initial segment tree for an array.
+- Create a new version when assigning an element at index `i`.
+- Query range sums on any old or new version.
+- Analyze new nodes per update and total memory.
+- Distinguish updating on one history line from updating from any version.
+- Recognize common bugs when accidentally mutating shared nodes.
+- Compare persistent segment trees with full-array snapshots, rollback, and standard segment trees.
 
-## 1. Bài toán lưu lịch sử trạng thái
+## 1. The State History Problem
 
-Giả sử một mảng số nguyên được cập nhật nhiều lần:
+Suppose an integer array is updated multiple times:
 
-- Phiên bản 0: trạng thái ban đầu.
-- Phiên bản 1: sửa vị trí 2.
-- Phiên bản 2: sửa vị trí 5 dựa trên phiên bản 1.
-- Phiên bản 3: quay lại phiên bản 0 rồi sửa vị trí 1.
+- Version 0: initial state.
+- Version 1: modify index 2.
+- Version 2: modify index 5 based on version 1.
+- Version 3: go back to version 0 and modify index 1.
 
-Ta muốn giữ khả năng truy vấn bất kỳ phiên bản nào sau khi đã tạo các phiên bản khác.
+We want to keep the ability to query any version after creating subsequent versions.
 
-Nếu chỉ có một mảng mutable, cập nhật sẽ ghi đè giá trị cũ. Muốn giữ lịch sử, cách đơn giản là sao chép cả mảng trước mỗi cập nhật. Nhưng nếu mảng có n phần tử và có q lần cập nhật, cách đó cần O(nq) bộ nhớ cho các bản sao.
+If there is only one mutable array, updates overwrite old values. To retain history, the simple approach is to copy the whole array before each update. Yet if the array has `n` elements and there are `q` updates, that approach requires O(nq) memory for the copies.
 
-Persistent segment tree tận dụng cấu trúc phân cấp của cây đoạn. Một cập nhật điểm chỉ ảnh hưởng đến một lá và các tổ tiên của nó; các nhánh khác vẫn giữ nguyên. Ta chỉ tạo bản sao cho đường bị ảnh hưởng.
+A persistent segment tree leverages the hierarchical structure of a segment tree. A point update affects only one leaf and its ancestors; other branches stay untouched. We create copies only for the affected path.
 
-### Ví dụ nhỏ
+### Small Example
 
-Mảng ban đầu:
+Initial array:
 
 \[
 A_0=[2,4,6,8].
 \]
 
-Tạo phiên bản 1 bằng cách gán A[1]=10:
+Create version 1 by assigning `A[1]=10`:
 
 \[
 A_1=[2,10,6,8].
 \]
 
-Tạo phiên bản 2 từ phiên bản 1 bằng cách gán A[3]=1:
+Create version 2 from version 1 by assigning `A[3]=1`:
 
 \[
 A_2=[2,10,6,1].
 \]
 
-Ba phiên bản cùng tồn tại. Truy vấn tổng đoạn [0,4) lần lượt trả 20, 26 và 19. Phiên bản 0 vẫn trả về 20 dù hai cập nhật đã diễn ra.
+All three versions coexist. Querying the sum on range `[0,4)` returns 20, 26, and 19 respectively. Version 0 still returns 20 even though two updates have occurred.
 
-## 2. Persistence và tính bất biến
+## 2. Persistence and Immutability
 
-Một cấu trúc dữ liệu là **persistent** khi các phiên bản trước vẫn có thể được sử dụng sau khi cập nhật tạo phiên bản mới.
+A data structure is **persistent** when previous versions remain usable after updates create new versions.
 
-Có thể phân biệt:
+We can distinguish:
 
-- **Partial persistence:** đọc được mọi phiên bản, nhưng chỉ cập nhật phiên bản mới nhất.
-- **Full persistence:** có thể cập nhật từ bất kỳ phiên bản nào, tạo ra các nhánh lịch sử.
-- **Confluent persistence:** có thể kết hợp nhiều phiên bản thành một phiên bản mới; đây là dạng mạnh hơn và cần thiết kế riêng.
+- **Partial persistence:** every version can be read, but only the latest version can be updated.
+- **Full persistence:** updates can start from any version, creating history branches.
+- **Confluent persistence:** multiple versions can be combined into a new version; this is a stronger form and requires dedicated design.
 
-Persistent segment tree dùng path copying tự nhiên hỗ trợ full persistence: một lần update nhận root bất kỳ và trả về root mới. Các root cũ không thay đổi.
+A persistent segment tree using path copying naturally supports full persistence: an update takes any root and returns a new root. Old roots do not change.
 
-### Bất biến của node
+### Node Immutability
 
-Với cây đoạn tổng, mỗi node lưu:
+For a sum segment tree, each node stores:
 
-- Khoảng chỉ số mà node đại diện.
-- Tổng các phần tử trong khoảng đó.
-- Con trỏ đến node con trái và phải.
+- The index range the node represents.
+- The sum of elements in that range.
+- Pointers to left and right child nodes.
 
-Node bất biến nghĩa là sau khi tạo:
+An immutable node means that after creation:
 
-- `sum` không bị sửa.
-- Con trỏ `left` và `right` không bị thay đổi.
-- Không có cập nhật nào ghi đè dữ liệu của node đang được phiên bản khác dùng.
+- `sum` is never modified.
+- `left` and `right` pointers are never changed.
+- No update overwrites data of a node used by another version.
 
-Khi cần thay đổi một nhánh, ta tạo node mới với con trỏ đến các node con thích hợp. Node cũ vẫn tồn tại để phục vụ các root cũ.
+When a branch needs to change, we create new nodes with pointers to the appropriate child nodes. Old nodes remain alive to serve old roots.
 
-## 3. Cây đoạn cơ sở
+## 3. Baseline Segment Tree
 
-Với mảng A có n phần tử, cây đoạn gốc quản lý khoảng chỉ số nửa mở [0,n).
+For an array `A` with `n` elements, the root segment tree manages the half-open index interval `[0,n)`.
 
-- Lá biểu diễn một phần tử A[i].
-- Node nội bộ quản lý hợp của hai khoảng con.
-- Với bài toán tổng đoạn, `sum(node) = sum(left) + sum(right)`.
+- Leaves represent a single element `A[i]`.
+- Internal nodes manage the union of their two child intervals.
+- For the range sum problem, `sum(node) = sum(left) + sum(right)`.
 
-Ví dụ A=[2,4,6,8]:
+Example `A=[2,4,6,8]`:
 
 ~~~text
                  [0,4) sum=20
@@ -107,36 +107,36 @@ Ví dụ A=[2,4,6,8]:
         2         4        6          8
 ~~~
 
-Cây cân bằng có chiều cao O(log n). Một truy vấn tổng đoạn tiêu chuẩn chỉ thăm O(log n) node biên và các node phủ trọn đoạn; thời gian O(log n) cho một truy vấn đoạn trên cây đoạn.
+The balanced tree has height O(log n). A standard range sum query visits O(log n) boundary nodes and fully covered nodes; time is O(log n) for a range query on the segment tree.
 
-### Quy ước khoảng nửa mở
+### Half-Open Interval Convention
 
-Bài này dùng khoảng [l,r): gồm l nhưng không gồm r.
+This lesson uses the interval `[l,r)`: includes `l` and excludes `r`.
 
-- Toàn mảng là [0,n).
-- Một phần tử ở i là [i,i+1).
-- Đoạn rỗng khi l=r.
-- Điều kiện hợp lệ là 0≤l≤r≤n.
+- The entire array is `[0,n)`.
+- A single element at `i` is `[i,i+1)`.
+- An empty range is when `l=r`.
+- Valid condition is `0≤l≤r≤n`.
 
-Quy ước này giúp chia khoảng tại mid mà không bị trùng phần tử: [lo,mid) và [mid,hi).
+This convention allows splitting at `mid` without overlapping elements: `[lo,mid)` and `[mid,hi)`.
 
-## 4. Path copying: sao chép đường cập nhật
+## 4. Path Copying: Copying the Update Path
 
-Giả sử muốn gán A[i]=x.
+Suppose we want to assign `A[i]=x`.
 
-Trong cây đoạn, chỉ một đường từ root đến lá i bị ảnh hưởng:
+In a segment tree, only one path from the root to leaf `i` is affected:
 
-1. Tạo node mới cho root.
-2. Xác định i thuộc nửa trái hay nửa phải.
-3. Đệ quy cập nhật đúng một node con và nhận về con trỏ mới.
-4. Con trỏ còn lại tiếp tục trỏ đến node cũ.
-5. Tính lại sum của node mới từ hai con.
-6. Trả root mới.
+1. Create a new node for the root.
+2. Determine whether `i` belongs to the left half or right half.
+3. Recursively update the corresponding child node and obtain a new pointer.
+4. The other pointer continues pointing to the old node.
+5. Recompute `sum` of the new node from its two children.
+6. Return the new root.
 
-Các node không nằm trên đường đi được chia sẻ giữa phiên bản cũ và mới.
+Nodes not on the path are shared between old and new versions.
 
 ~~~text
-Trước update tại vị trí 1:
+Before update at index 1:
 
           R0
          /  \
@@ -144,105 +144,105 @@ Trước update tại vị trí 1:
       / \    / \
      C   D  E   F
 
-Sau update, chỉ đường R-A-D được tạo mới:
+After update, only path R-A-D is newly created:
 
           R1
          /  \
-       A'     B  <--- dùng lại
+       A'     B  <--- reused
       / \
      C  D'
 
-R0 vẫn trỏ đến A, B.
-R1 dùng A', B.
-C, B, E, F được chia sẻ.
+R0 still points to A, B.
+R1 uses A', B.
+C, B, E, F are shared.
 ~~~
 
-Với cây cân bằng, đường từ root đến lá có O(log n) node. Vì vậy, mỗi point update chỉ tạo O(log n) node mới, thay vì sao chép toàn bộ O(n) node.
+With a balanced tree, the root-to-leaf path has O(log n) nodes. Thus, each point update creates only O(log n) new nodes instead of copying all O(n) nodes.
 
-### Structural sharing
+### Structural Sharing
 
-**Structural sharing** là việc nhiều phiên bản cùng trỏ đến một node bất biến. Đây là lý do bộ nhớ giảm: node không thay đổi được dùng chung, node thay đổi được thay bằng bản mới.
+**Structural sharing** is when multiple versions jointly point to an immutable node. This is why memory decreases: unchanged nodes are shared, and changed nodes are replaced by new instances.
 
-Chia sẻ chỉ an toàn khi node thực sự bất biến. Nếu một phiên bản sửa trực tiếp node B dùng chung, phiên bản khác cũng bị thay đổi theo.
+Sharing is safe only when nodes are truly immutable. If one version directly mutates shared node B, other versions are also altered.
 
-## 5. Cập nhật điểm và tạo root mới
+## 5. Point Updates and Creating a New Root
 
-Định nghĩa thao tác:
+Define the operation:
 
 \[
 update(root, lo, hi, i, x)\rightarrow root'.
 \]
 
-Điều kiện:
+Conditions:
 
-- root quản lý khoảng [lo,hi).
-- i thuộc khoảng đó.
-- x là giá trị mới cần gán tại i.
+- `root` manages the range `[lo,hi)`.
+- `i` belongs to that range.
+- `x` is the new value to assign at `i`.
 
-Nếu hi−lo=1, đây là lá; tạo lá mới có sum=x.
+If `hi−lo=1`, this is a leaf; create a new leaf with `sum=x`.
 
-Nếu là node nội bộ:
+If it is an internal node:
 
-- mid=(lo+hi)//2.
-- Nếu i<mid, cập nhật con trái; giữ nguyên con phải.
-- Ngược lại, cập nhật con phải; giữ nguyên con trái.
-- Tạo node mới với tổng bằng tổng hai con mới/cũ.
+- `mid=(lo+hi)//2`.
+- If `i<mid`, update the left child; keep the right child intact.
+- Otherwise, update the right child; keep the left child intact.
+- Create a new node with sum equal to the sum of the two new/old children.
 
-Không sửa node cũ. Kết quả là một root mới đại diện cho toàn bộ mảng sau cập nhật.
+Never modify old nodes. The result is a new root representing the entire array after the update.
 
-### Gán giá trị và cộng delta
+### Value Assignment vs. Delta Addition
 
-Có hai API thường gặp:
+There are two common APIs:
 
-- **Point assignment:** gán A[i]=x. Đây là API trong bài.
-- **Point addition:** A[i]+=delta. Muốn dùng cách này, cần đọc giá trị cũ tại i hoặc truyền giá trị mới đã tính từ tầng gọi.
+- **Point assignment:** assign `A[i]=x`. This is the API used in this lesson.
+- **Point addition:** `A[i]+=delta`. To use this approach, you must read the old value at `i` or pass the precomputed new value from the caller.
 
-Với assignment, lá mới lưu trực tiếp x. Các node tổ tiên tính lại tổng. Cả hai loại đều chỉ cần O(log n) node mới.
+With assignment, the new leaf stores `x` directly. Ancestor nodes recompute sums. Both variants require only O(log n) new nodes.
 
-## 6. Truy vấn một phiên bản bất kỳ
+## 6. Querying Any Version
 
-Vì mỗi phiên bản có root riêng, truy vấn nhận root của phiên bản cần đọc:
+Because each version has its own root, querying takes the root of the version to read:
 
 \[
 query(root,l,r)\rightarrow sum(A_{version}[l:r]).
 \]
 
-Quy tắc đệ quy:
+Recursive rules:
 
-- Nếu node rỗng hoặc khoảng node không giao [l,r), trả 0.
-- Nếu khoảng node nằm trọn trong [l,r), trả sum của node.
-- Nếu giao một phần, truy vấn hai con rồi cộng kết quả.
+- If the node is empty or the node's range does not intersect `[l,r)`, return 0.
+- If the node's range lies completely within `[l,r)`, return the node's `sum`.
+- If it partially intersects, query both children and add the results.
 
-Truy vấn chỉ đọc node, không tạo node mới và không sửa trạng thái.
+Querying only reads nodes, creates no new nodes, and modifies no state.
 
-### Ví dụ truy vấn lịch sử
+### Historical Query Example
 
-Với:
+With:
 
-- A0=[2,4,6,8]
-- A1=[2,10,6,8]
-- A2=[2,10,6,1]
+- `A0=[2,4,6,8]`
+- `A1=[2,10,6,8]`
+- `A2=[2,10,6,1]`
 
-Ta có:
+We have:
 
-| Phiên bản | Root | Query [0,4) | Query [1,3) |
+| Version | Root | Query [0,4) | Query [1,3) |
 |---|---|---:|---:|
 | 0 | root0 | 20 | 10 |
 | 1 | root1 | 26 | 16 |
 | 2 | root2 | 19 | 16 |
 
-Cùng một hàm query hoạt động trên cả ba root. Không cần rollback về trạng thái cũ trước khi truy vấn.
+The same `query` function operates on all three roots. No rollback to an old state is needed before querying.
 
-## 7. Quản lý phiên bản và phân nhánh lịch sử
+## 7. Version Management and History Branching
 
-Có thể lưu một danh sách `roots`, trong đó `roots[v]` là root của phiên bản v.
+We can store a list `roots`, where `roots[v]` is the root of version `v`.
 
-- `roots[0]` là cây ban đầu.
-- Khi cập nhật phiên bản mới nhất, dùng `roots[-1]` làm nguồn.
-- Khi muốn phân nhánh từ lịch sử, chọn bất kỳ `roots[v]`.
-- Root trả về được thêm vào danh sách để tạo một phiên bản mới.
+- `roots[0]` is the initial tree.
+- When updating the latest version, use `roots[-1]` as the source.
+- When branching from history, pick any `roots[v]`.
+- The returned root is appended to the list to create a new version.
 
-Ví dụ:
+Example:
 
 ~~~text
                  root0
@@ -255,26 +255,26 @@ Ví dụ:
               |
             root3
 
-root2 vẫn là nhánh độc lập từ root0.
-root3 được tạo từ root1.
+root2 remains an independent branch from root0.
+root3 is created from root1.
 ~~~
 
-Đây là full persistence: phiên bản mới có thể được tạo từ bất kỳ root cũ nào. Thứ tự phiên bản là thứ tự tạo, không nhất thiết là một chuỗi tuyến tính duy nhất.
+This is full persistence: a new version can be created from any old root. Version ordering is creation order, not necessarily a single linear chain.
 
 ### Version ID
 
-Một API có thể cấp version ID tăng dần:
+An API can assign monotonically increasing version IDs:
 
-- `update(version_id, i, value)` đọc root nguồn.
-- Tạo root mới.
-- Lưu root mới tại version ID tiếp theo.
-- Trả về ID mới.
+- `update(version_id, i, value)` reads the source root.
+- Creates a new root.
+- Stores the new root at the next version ID.
+- Returns the new ID.
 
-Không nên ghi đè `roots[version_id]` cũ. Nếu muốn loại bỏ lịch sử, đó là thao tác quản lý vòng đời phiên bản riêng và cần bảo đảm không còn client nào sử dụng root đó.
+Do not overwrite old `roots[version_id]`. Pruning history is a separate version-lifecycle operation and must ensure no client is still using that root.
 
-## 8. Cài đặt persistent segment tree trong Python
+## 8. Python Implementation of a Persistent Segment Tree
 
-Ví dụ dùng node bất biến với `dataclass(frozen=True)` (Python 3.7 trở lên). Mỗi lần cập nhật tạo node mới trên đường đi và dùng lại node con không thay đổi.
+The example uses immutable nodes with `dataclass(frozen=True)` (Python 3.7 or higher). Each update creates new nodes along the path and reuses unchanged child nodes.
 
 ~~~python
 from dataclasses import dataclass
@@ -382,7 +382,7 @@ v0 = 0
 
 v1 = tree.update(v0, 1, 10)  # [2, 10, 6, 8]
 v2 = tree.update(v1, 3, 1)   # [2, 10, 6, 1]
-v3 = tree.update(v0, 0, 7)   # nhánh mới từ v0: [7, 4, 6, 8]
+v3 = tree.update(v0, 0, 7)   # new branch from v0: [7, 4, 6, 8]
 
 assert tree.query(v0, 0, 4) == 20
 assert tree.query(v1, 0, 4) == 26
@@ -397,175 +397,175 @@ assert tree.query(v3, 1, 3) == 10
 assert tree.query(v0, 2, 2) == 0
 ~~~
 
-### Đọc code theo bất biến
+### Reading the Code via Invariants
 
-- `Node` là frozen nên không thể gán lại `total`, `left` hoặc `right`.
-- `_build` tạo cây ban đầu.
-- `_update` chỉ tạo node mới trên một đường; con không thay đổi được dùng lại.
-- `roots` lưu một root cho mỗi phiên bản.
-- `query` chỉ đọc root được chọn.
-- `update(version, ...)` có thể nhận bất kỳ version ID nào, nên ví dụ hỗ trợ phân nhánh.
+- `Node` is frozen, so `total`, `left`, or `right` cannot be reassigned.
+- `_build` creates the initial tree.
+- `_update` creates new nodes on a single path only; unchanged children are reused.
+- `roots` stores one root per version.
+- `query` only reads the selected root.
+- `update(version, ...)` can accept any version ID, so the example supports branching.
 
-Python dùng tham chiếu object để chia sẻ node. Trong ngôn ngữ quản lý bộ nhớ thủ công, cần bảo đảm node cũ còn sống chừng nào còn root hoặc node khác trỏ tới nó.
+Python uses object references to share nodes. In languages with manual memory management, ensure old nodes stay alive as long as another root or node points to them.
 
-## 9. Độ phức tạp thời gian
+## 9. Time Complexity
 
-Với n phần tử và cây cân bằng:
+With `n` elements and a balanced tree:
 
-| Thao tác | Thời gian |
+| Operation | Time |
 |---|---:|
-| Build ban đầu | O(n) |
-| Query tổng đoạn | O(log n) |
-| Point assignment tạo phiên bản mới | O(log n) |
-| Lấy root theo version ID | O(1) |
-| Lưu một root mới | O(1) |
+| Initial build | O(n) |
+| Range sum query | O(log n) |
+| Point assignment creating new version | O(log n) |
+| Fetch root by version ID | O(1) |
+| Store a new root | O(1) |
 
-Một point update tạo O(log n) node mới vì chỉ có một đường từ gốc đến lá bị sao chép. Query tiêu chuẩn trên segment tree thăm O(log n) node biên/canonical nodes cho một đoạn liên tục.
+A point update creates O(log n) new nodes because only a single root-to-leaf path is copied. A standard segment tree query visits O(log n) boundary/canonical nodes for a contiguous range.
 
-Nếu dùng thao tác khác như range update với lazy propagation, chi phí và cách sao chép node sẽ khác; cần clone mọi node có lazy tag hoặc con trỏ bị thay đổi. Không thể tái sử dụng code point update ở trên như thể nó hỗ trợ range update.
+If using other operations such as range updates with lazy propagation, node-copying costs and mechanics differ; every node whose lazy tag or pointers change must be cloned. Do not reuse the point-update code above as if it supports range updates.
 
-## 10. Độ phức tạp bộ nhớ
+## 10. Memory Complexity
 
-Cây đoạn ban đầu có O(n) node. Mỗi lần point update tạo O(log n) node mới. Với q phiên bản mới được tạo bằng q lần cập nhật:
+The initial segment tree has O(n) nodes. Each point update creates O(log n) new nodes. With `q` new versions created by `q` updates:
 
-Với cách chia đôi khoảng đến khi mỗi lá chứa một phần tử, cây ban đầu có đúng 2n−1 node. Độ sâu lớn nhất là O(log n), nên mỗi update tạo tối đa O(log n) node dọc theo một đường root-to-leaf.
+With interval halving until each leaf holds one element, the initial tree has exactly `2n−1` nodes. Maximum depth is O(log n), so each update creates at most O(log n) nodes along one root-to-leaf path.
 
 \[
 Space=O(n+q\log n).
 \]
 
-Nếu chỉ tạo q truy vấn mà không cập nhật, không có node mới được tạo. Nếu cập nhật nhiều lần từ các root khác nhau, cận tổng vẫn là O(n+q log n) vì mỗi update thêm tối đa O(log n) node.
+If only `q` queries are performed without updates, no new nodes are created. If updating repeatedly from different roots, the total bound remains `O(n+q log n)` because each update adds at most O(log n) nodes.
 
-### So sánh với sao chép toàn bộ mảng
+### Comparison with Copying the Entire Array
 
-| Cách lưu lịch sử | Bộ nhớ cho q lần cập nhật |
+| History storage method | Memory for q updates |
 |---|---:|
-| Sao chép mảng mỗi lần | O(nq) |
+| Copy array every time | O(nq) |
 | Persistent segment tree | O(n+q log n) |
-| Chỉ giữ trạng thái mới nhất | O(n) |
+| Keep only latest state | O(n) |
 
-Khi q lớn và n lớn, path copying có thể tiết kiệm đáng kể. Tuy nhiên, mỗi node có overhead con trỏ và object; với mảng nhỏ hoặc số phiên bản ít, bản sao mảng có thể đơn giản và nhanh hơn trong thực tế.
+When `q` and `n` are large, path copying can save substantially. However, each node has pointer and object overhead; for small arrays or few versions, array copies can be simpler and faster in practice.
 
-## 11. Vì sao node cũ không được sửa?
+## 11. Why Must Old Nodes Not Be Mutated?
 
-Giả sử root0 và root1 cùng trỏ đến node B. Nếu update root1 sửa trực tiếp `B.total`, root0 cũng quan sát giá trị mới vì cả hai root cùng tham chiếu một object.
+Suppose `root0` and `root1` both point to node B. If updating `root1` directly modifies `B.total`, `root0` also observes the new value because both roots reference the same object.
 
-Điều đó phá vỡ ý nghĩa snapshot: root0 không còn đại diện cho trạng thái cũ.
+That breaks snapshot semantics: `root0` no longer represents the old state.
 
-Bất biến yêu cầu:
+Immutability requires:
 
-- Node đã được chia sẻ chỉ đọc.
-- Mọi thay đổi tạo node mới.
-- Node mới có thể trỏ đến node cũ không đổi.
-- Root phiên bản là điểm vào duy nhất xác định trạng thái.
+- Shared nodes are read-only.
+- Every change creates new nodes.
+- New nodes can point to unchanged old nodes.
+- The version root is the sole entry point defining state.
 
-Trong code Python, `frozen=True` giúp chặn phép gán thuộc tính sau khi khởi tạo. Nhưng bất biến là quy tắc thiết kế rộng hơn: nếu node chứa một list mutable và code sửa list đó, `frozen=True` không tự làm nội dung list trở nên bất biến. Vì vậy ví dụ chỉ dùng tham chiếu node bất biến.
+In Python code, `frozen=True` helps block attribute assignment after initialization. Yet immutability is a broader design rule: if a node holds a mutable list and code mutates that list, `frozen=True` does not make the list's contents immutable. Hence the example uses only immutable node references.
 
-## 12. Những biến thể và mở rộng
+## 12. Variants and Extensions
 
-### Persistent segment tree cho min/max/gcd
+### Persistent Segment Tree for Min/Max/GCD
 
-Cấu trúc cây không chỉ lưu tổng. Có thể lưu:
+The tree structure does not only store sums. It can store:
 
-- Minimum hoặc maximum của đoạn.
-- GCD của đoạn.
-- XOR của đoạn.
-- Một phép kết hợp có tính kết hợp (associative operation).
+- Minimum or maximum of a range.
+- GCD of a range.
+- XOR of a range.
+- Any associative combining operation.
 
-Điều kiện là mỗi node có thể tính giá trị tổng hợp từ hai node con. Khi đó path copying giữ nguyên nguyên lý.
+The condition is that each node can compute its aggregate value from its two child nodes. Path copying then preserves the exact same principle.
 
-### Persistent frequency tree
+### Persistent Frequency Tree
 
-Một biến thể lưu tần suất khóa trong từng đoạn giá trị. Nó thường được dùng cho truy vấn thống kê như kth smallest hoặc số phần tử nhỏ hơn x trong một prefix. Mỗi phiên bản biểu diễn phân bố tần suất tại một thời điểm.
+One variant stores key frequencies across value ranges. It is commonly used for statistical queries like k-th smallest or count of elements smaller than `x` in a prefix. Each version represents the frequency distribution at a point in time.
 
-### Lazy propagation
+### Lazy Propagation
 
-Persistent segment tree hỗ trợ range update bằng cách sao chép các node được thăm và giữ lazy tag riêng cho từng phiên bản. Phải cẩn thận không sửa tag hoặc con trỏ trên node được chia sẻ. Một thao tác range update thường tạo O(log n) node với một số cấu trúc lazy chuẩn, nhưng chi tiết phụ thuộc loại cập nhật và cách đẩy tag; cần phân tích riêng thay vì áp dụng máy móc.
+Persistent segment trees support range updates by copying visited nodes and keeping separate lazy tags per version. Care must be taken not to mutate tags or pointers on shared nodes. A range update typically creates O(log n) nodes in certain standard lazy structures, though details depend on update types and how tags are pushed; analyze separately rather than applying mechanically.
 
-## 13. So sánh với snapshot, rollback và cây đoạn mutable
+## 13. Comparison with Snapshots, Rollback, and Mutable Segment Trees
 
-| Kỹ thuật | Giữ được phiên bản cũ? | Tạo nhánh từ phiên bản cũ? | Ý tưởng bộ nhớ |
+| Technique | Keeps old versions? | Branches from old version? | Memory idea |
 |---|---|---|---|
-| Mutable segment tree | Không | Không | O(n) cho trạng thái hiện tại |
-| Sao chép toàn mảng | Có | Có | O(n) mỗi phiên bản |
-| Rollback + log thay đổi | Trong phạm vi log và thứ tự rollback | Thường cần điều phối tuần tự | O(số thay đổi được ghi) |
-| Persistent segment tree | Có | Có | O(n+q log n) cho q point updates |
+| Mutable segment tree | No | No | O(n) for current state |
+| Full array copy | Yes | Yes | O(n) per version |
+| Rollback + change log | Within log and rollback order | Usually requires sequential coordination | O(recorded changes) |
+| Persistent segment tree | Yes | Yes | O(n+q log n) for q point updates |
 
-### Snapshot toàn mảng
+### Full-Array Snapshot
 
-Dễ hiểu và dễ triển khai. Mỗi phiên bản độc lập, không cần lo node chia sẻ. Đổi lại, sao chép O(n) phần tử mỗi lần cập nhật.
+Easy to understand and implement. Every version is independent with no shared nodes to worry about. In return, O(n) elements are copied per update.
 
 ### Rollback
 
-Rollback lưu lại giá trị cũ trước khi sửa, rồi khôi phục theo thứ tự ngược. Kỹ thuật này hữu ích trong thuật toán offline hoặc DFS trên không gian trạng thái. Nhưng thường chỉ duy trì một trạng thái mutable đang hoạt động cùng log; muốn truy cập ngẫu nhiên nhiều phiên bản đồng thời cần quản lý checkpoint và thứ tự thao tác cẩn thận.
+Rollback saves old values before mutating, then restores them in reverse order. This technique is useful in offline algorithms or DFS over state spaces. However, it typically maintains only one active mutable state alongside a log; random access to multiple concurrent versions requires careful checkpoint and operation-order management.
 
-### Persistent segment tree
+### Persistent Segment Tree
 
-Giữ nhiều root cùng lúc, cho phép truy vấn lịch sử và phân nhánh trực tiếp. Đổi lại, cần quản lý vòng đời node, root và bộ nhớ chia sẻ.
+Retains multiple roots simultaneously, enabling direct historical queries and branching. In return, node lifetimes, roots, and shared memory must be managed.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-1. **Sửa node cũ tại chỗ:** mọi phiên bản đang chia sẻ node đó đều bị thay đổi.
-2. **Sao chép cả hai nhánh ở mỗi update:** làm mất lợi ích structural sharing và có thể tăng chi phí lên O(n).
-3. **Chỉ lưu root mới nhất:** không còn cách truy vấn các phiên bản trước.
-4. **Cập nhật nhầm root nguồn:** một nhánh lịch sử có thể bắt đầu từ phiên bản không mong muốn.
-5. **Nhầm assignment với addition:** `A[i]=x` khác `A[i]+=delta`.
-6. **Dùng khoảng đóng ở một hàm và nửa mở ở hàm khác:** dễ lệch chỉ số hoặc tính thừa phần tử.
-7. **Không kiểm tra version ID:** có thể truy vấn root không tồn tại.
-8. **Không kiểm tra i hoặc [l,r):** truy cập ngoài miền hoặc trả kết quả sai.
-9. **Không tạo node mới cho tổ tiên:** tổng của phiên bản mới không được cập nhật đầy đủ.
-10. **Dùng mutable payload bên trong node frozen:** thuộc tính ngoài bất biến nhưng dữ liệu lồng bên trong vẫn có thể thay đổi.
-11. **Giả định query tạo phiên bản:** query chỉ đọc, không cần thêm root.
-12. **Tưởng bộ nhớ chỉ O(log n):** mỗi update chỉ tạo O(log n) node, nhưng tổng bộ nhớ còn có cây ban đầu và tất cả node của các update trước.
-13. **Nhầm số version với số nhánh:** nhiều version có thể cùng bắt nguồn từ một root cũ.
-14. **Dùng persistent segment tree khi chỉ cần trạng thái hiện tại:** mutable segment tree có thể đơn giản và tiết kiệm hơn.
-15. **Áp dụng path copying không kiểm soát với lazy propagation:** cần sao chép tag/node trước khi thay đổi.
+1. **Mutating old nodes in place:** all versions sharing that node are altered.
+2. **Copying both branches on every update:** loses structural sharing benefits and can blow up cost to O(n).
+3. **Storing only the latest root:** leaves no way to query previous versions.
+4. **Updating the wrong source root:** a history branch may start from an unintended version.
+5. **Confusing assignment with addition:** `A[i]=x` differs from `A[i]+=delta`.
+6. **Using closed intervals in one function and half-open in another:** causes off-by-one index bugs or over-counting elements.
+7. **Not validating version IDs:** may query a non-existent root.
+8. **Not validating `i` or `[l,r)`:** out-of-bounds access or wrong results.
+9. **Not creating new nodes for ancestors:** sums in the new version are not fully updated.
+10. **Using mutable payloads inside frozen nodes:** outer attributes are immutable while nested data can still change.
+11. **Assuming queries create versions:** queries are read-only and need not add roots.
+12. **Thinking memory is only O(log n):** each update creates O(log n) nodes, but total memory also includes the initial tree and all nodes from prior updates.
+13. **Confusing version count with branch count:** multiple versions can originate from the same old root.
+14. **Using a persistent segment tree when only current state is needed:** a mutable segment tree can be simpler and more economical.
+15. **Applying path copying blindly with lazy propagation:** tags/nodes must be cloned before modification.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Câu 1.** Persistent data structure khác mutable data structure ở điểm cốt lõi nào?
+**Question 1.** What is the core difference between a persistent data structure and a mutable data structure?
 
-**Câu 2.** Vì sao point update trên persistent segment tree chỉ cần tạo O(log n) node mới?
+**Question 2.** Why does a point update on a persistent segment tree only need to create O(log n) new nodes?
 
-**Câu 3.** Với A0=[2,4,6,8], tạo A1 bằng cách gán A1[1]=10. Tổng [0,4) của A0 và A1 lần lượt là bao nhiêu?
+**Question 3.** With `A0=[2,4,6,8]`, create `A1` by assigning `A1[1]=10`. What are the `[0,4)` sums of `A0` and `A1` respectively?
 
-**Câu 4.** Nếu root0 và root1 cùng trỏ đến node B, điều gì xảy ra nếu sửa B tại chỗ?
+**Question 4.** If `root0` and `root1` both point to node B, what happens if B is mutated in place?
 
-**Câu 5.** Vì sao node bất biến cho phép structural sharing an toàn?
+**Question 5.** Why do immutable nodes enable safe structural sharing?
 
-**Câu 6.** Trong API dùng roots[v], làm thế nào để tạo một nhánh mới từ phiên bản 0 sau khi đã có phiên bản 2?
+**Question 6.** In an API using `roots[v]`, how do you create a new branch from version 0 after version 2 already exists?
 
-**Câu 7.** Với cây ban đầu có n lá và q lần point update, tổng bộ nhớ là bao nhiêu?
+**Question 7.** With an initial tree of `n` leaves and `q` point updates, what is the total memory?
 
-**Câu 8.** Query [l,r) có tạo node mới không? Vì sao?
+**Question 8.** Does `query [l,r)` create new nodes? Why or why not?
 
-**Câu 9.** Phân biệt partial persistence và full persistence.
+**Question 9.** Distinguish partial persistence from full persistence.
 
-**Câu 10.** Khi nào sao chép toàn mảng có thể là lựa chọn tốt hơn persistent segment tree?
+**Question 10.** When might full-array copying be a better choice than a persistent segment tree?
 
-**Câu 11.** Vì sao `frozen=True` không tự bảo đảm mọi dữ liệu lồng trong node đều bất biến?
+**Question 11.** Why does `frozen=True` not automatically guarantee all nested data inside a node is immutable?
 
-**Câu 12.** Muốn hỗ trợ range update với lazy propagation, cần lưu ý gì khi path copying?
+**Question 12.** To support range updates with lazy propagation, what must be watched during path copying?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. Persistent giữ các phiên bản cũ có thể truy vấn sau cập nhật; mutable thường ghi đè trạng thái hiện tại.
-2. Chỉ một đường root-to-leaf có thể thay đổi; cây cân bằng có chiều cao O(log n), các nhánh khác được chia sẻ.
-3. A0 có tổng 20; A1=[2,10,6,8] có tổng 26.
-4. Root0 cũng nhìn thấy thay đổi qua node B, nên snapshot cũ bị phá vỡ.
-5. Node đã tạo không đổi, vì vậy mọi root cùng trỏ đến nó đều quan sát cùng một nội dung ổn định.
-6. Gọi update với version=0; root mới được thêm thành một version ID mới, không ghi đè roots[0].
-7. O(n+q log n).
-8. Không. Query chỉ đọc các node và cộng kết quả.
-9. Partial persistence cho phép đọc mọi phiên bản nhưng chỉ cập nhật phiên bản mới nhất; full persistence cho phép cập nhật từ bất kỳ phiên bản nào.
-10. Khi n nhỏ, q ít hoặc overhead node/con trỏ lớn hơn chi phí copy mảng.
-11. Nó ngăn gán lại field, nhưng một list/dict mutable được tham chiếu từ field vẫn có thể bị sửa.
-12. Mọi node hoặc lazy tag bị thay đổi phải được clone; không được đẩy tag bằng cách sửa node được chia sẻ.
+1. Persistent keeps old versions queryable after updates; mutable typically overwrites the current state.
+2. Only one root-to-leaf path can change; a balanced tree has height O(log n), and other branches are shared.
+3. `A0` has sum 20; `A1=[2,10,6,8]` has sum 26.
+4. `root0` also sees the change through node B, breaking the old snapshot.
+5. Created nodes never change, so every root pointing to them observes the same stable content.
+6. Call `update` with `version=0`; the new root is appended as a new version ID without overwriting `roots[0]`.
+7. `O(n+q log n)`.
+8. No. Queries only read nodes and sum results.
+9. Partial persistence allows reading all versions but only updating the latest version; full persistence allows updating from any version.
+10. When `n` is small, `q` is small, or node/pointer overhead exceeds array-copying cost.
+11. It prevents field reassignment, yet a mutable list/dict referenced from a field can still be mutated.
+12. Every modified node or lazy tag must be cloned; never push tags by mutating shared nodes.
 
-## Ghi nhớ
+## Key Takeaways
 
-Persistent segment tree giữ nhiều phiên bản của một mảng bằng cách lưu root riêng cho mỗi phiên bản. Node bất biến không bị sửa sau khi tạo; point update dùng path copying để tạo node mới trên đường từ root đến lá, còn các nhánh không đổi được chia sẻ với phiên bản cũ.
+A persistent segment tree maintains multiple versions of an array by storing a separate root for each version. Immutable nodes are never modified after creation; point updates use path copying to create new nodes along the path from root to leaf, while unchanged branches are shared with old versions.
 
-Với cây đoạn tổng trên n phần tử, build cần O(n), query đoạn O(log n), point update tạo phiên bản mới O(log n). Sau q lần cập nhật, tổng bộ nhớ là O(n+q log n). Vì update nhận root nguồn bất kỳ, cấu trúc hỗ trợ full persistence và có thể tạo nhánh lịch sử.
+For a sum segment tree over `n` elements, build takes O(n), range query takes O(log n), and point update creating a new version takes O(log n). After `q` updates, total memory is `O(n+q log n)`. Because `update` accepts any source root, the structure supports full persistence and can create history branches.
 
-Bảo đảm lịch sử phụ thuộc vào việc không sửa node dùng chung. Dùng khoảng nửa mở [l,r), kiểm tra version/index hợp lệ, phân biệt assignment với addition và sao chép lazy tag/node đúng cách nếu mở rộng sang range update. Persistent segment tree phù hợp khi cần truy vấn lịch sử hoặc nhiều nhánh trạng thái; nếu chỉ cần trạng thái mới nhất, cây đoạn mutable thường đơn giản hơn.
+History guarantees depend on never mutating shared nodes. Use half-open intervals `[l,r)`, validate versions and indices, distinguish assignment from addition, and clone lazy tags/nodes properly if extending to range updates. Persistent segment trees fit when historical queries or multiple state branches are needed; if only the latest state is needed, a mutable segment tree is usually simpler.

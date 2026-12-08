@@ -1,115 +1,115 @@
-# Kiểm tra ràng buộc sớm để cắt nhánh
+# Early Constraint Checking for Branch Pruning
 
-Trong **quay lui (backtracking)**, ta xây một lời giải từng bước, thử những lựa chọn có thể thực hiện, đi sâu vào một nhánh rồi hoàn tác để thử lựa chọn tiếp theo. Cách làm này rất tự nhiên cho xếp quân hậu, tìm tập con, tô màu đồ thị, sắp lịch có ràng buộc hay giải các câu đố. Tuy nhiên, nếu **đợi tới khi dựng xong cả lời giải mới kiểm tra hợp lệ**, chương trình sẽ tốn rất nhiều công sức khám phá những nhánh vốn đã chắc chắn không thể tạo ra đáp án đúng.
+In **backtracking**, we build a solution step by step, try feasible choices, explore a branch deeper, and then undo to try the next choice. This approach is natural for placing queens, finding subsets, graph coloring, constrained scheduling, or puzzle solving. However, if **waiting until a complete solution is constructed before checking validity**, a program wastes immense effort exploring branches already guaranteed unable to yield a valid answer.
 
-Một trong những kỹ thuật hiệu quả nhất là **kiểm tra ràng buộc sớm để cắt nhánh (early constraint checking / pruning)**: ngay khi một lời giải bộ phận không còn khả năng được mở rộng thành lời giải hợp lệ, dừng nhánh đó và trở lại thử lựa chọn khác. Điểm quan trọng nhất là **chứng minh nhánh bị bỏ thực sự vô vọng**. Cắt nhánh dựa trên phỏng đoán có thể làm chương trình chạy nhanh nhưng trả thiếu nghiệm, sai tối ưu hoặc sai số cách.
+One of the most effective techniques is **early constraint checking / pruning**: as soon as a partial solution can no longer be extended into a valid solution, stop that branch and return to try another choice. The most important point is **proving the discarded branch is genuinely hopeless**. Pruning based on guesswork may make a program fast yet return missing solutions, wrong optima, or incorrect counts.
 
-Bài học thuộc nhóm **Quay lui** của Computer Science Algorithms. Ta sẽ phân biệt kiểm tra hợp lệ tức thời và kiểm tra khả năng hoàn tất; làm rõ các bất biến trong cây tìm kiếm; so sánh bản kiểm tra muộn với bản kiểm tra sớm cho **N-Queens**; xây dựng **cận khả thi hai phía cho bài đếm tập con có tổng T** dù số âm xuất hiện; chứng minh tính đúng, phân tích giới hạn hiệu năng, triển khai Java 17+ và kiểm thử vét cạn độc lập.
+This lesson belongs to the **Backtracking** module of Computer Science Algorithms. We will distinguish immediate validity checks from completion-feasibility checks; clarify search-tree invariants; compare late-checking vs. early-checking versions of **N-Queens**; construct **two-sided feasibility bounds for counting subsets with sum T** even with negative numbers; prove correctness, analyze performance limits, implement in Java 17+, and exhaustively cross-verify independently.
 
-## 1. Cấu trúc của một lời giải quay lui
+## 1. Structure of a Backtracking Solution
 
-Gọi state là một lời giải bộ phận đã cố định một số quyết định. Tại mỗi mức đệ quy, thuật toán làm bốn việc:
+Let `state` be a partial solution with some decisions already fixed. At each recursion level, the algorithm does four things:
 
-1. **Xác định lựa chọn tiếp theo:** đặt một quân hậu vào cột nào của hàng hiện tại, hoặc lấy/bỏ một phần tử của mảng.
-2. **Kiểm tra ràng buộc liên quan:** lựa chọn mới có vi phạm điều kiện bất biến không; nếu chưa vi phạm, phần còn lại còn khả năng đạt mục tiêu không?
-3. **Đi sâu:** cập nhật trạng thái, gọi đệ quy cho phần chưa xử lý.
-4. **Hoàn tác:** đưa trạng thái về đúng giá trị trước khi thử lựa chọn để xét nhánh khác.
+1. **Identify the next choices:** which column to place a queen in on the current row, or take/skip an array element.
+2. **Check relevant constraints:** does the new choice violate an invariant; if not yet violated, can the remaining part still reach the goal?
+3. **Explore deeper:** update state and recurse on the remaining unprocessed part.
+4. **Undo:** restore state to its exact value before trying the choice in order to examine another branch.
 
-Một khung giả mã:
+A pseudocode skeleton:
 
 ~~~text
 search(state):
-    nếu state đã chắc chắn không thể hoàn tất:
-        return                       // cắt nhánh an toàn
+    if state is provably unable to complete:
+        return                       // safe pruning
 
-    nếu state đã là lời giải hoàn chỉnh:
-        nếu hợp lệ: ghi nhận lời giải
+    if state is a complete solution:
+        if valid: record solution
         return
 
-    cho mỗi lựa chọn c:
-        nếu c vi phạm điều kiện cục bộ bắt buộc:
-            continue                 // không đi sâu nhánh này
+    for each choice c:
+        if c violates a mandatory local condition:
+            continue                 // do not explore this branch
 
-        áp dụng c
-        search(state sau c)
-        hoàn tác c
+        apply c
+        search(state after c)
+        undo c
 ~~~
 
-Vị trí của kiểm tra phụ thuộc bài toán: có thể **trước khi áp dụng lựa chọn**, hoặc ngay **đầu hàm đệ quy** sau khi lựa chọn đã được áp dụng. Mẫu nào cũng được nếu mọi nhánh cần loại đều bị phát hiện và thao tác hoàn tác không làm hỏng nhánh khác.
+Where checks are placed depends on the problem: either **before applying a choice**, or right at the **start of the recursive function** after the choice has been applied. Either pattern works provided every branch needing elimination is caught and undo never corrupts other branches.
 
-**Điểm dễ nhầm:** chỉ vì trạng thái hiện tại chưa sai không có nghĩa nó chắc chắn hoàn tất được; ngược lại, khi một điều kiện **bắt buộc** đã vi phạm theo cách không thể sửa bởi phần tương lai, ta có quyền dừng ngay.
+**Common confusion:** just because the current state is not yet wrong does not mean it can definitely be completed; conversely, once a **mandatory** condition has been violated in a way future steps cannot repair, we have the right to stop immediately.
 
-## 2. Phân biệt ba loại kiểm tra
+## 2. Distinguishing Three Types of Checks
 
-| Loại kiểm tra | Câu hỏi | Phản ứng | Ví dụ |
+| Check type | Question | Action | Example |
 | --- | --- | --- | --- |
-| Hợp lệ cục bộ | Quyết định vừa thử đã xung đột với quyết định trước đó chưa? | Từ chối lựa chọn ngay | Hai quân hậu cùng đường chéo |
-| Khả thi tương lai | Dù chưa xung đột, có còn cách nào thỏa mục tiêu cuối không? | Loại cả nhánh nếu cận chứng minh bất khả thi | Không thể đạt tổng T kể cả dùng tất cả số dương hoặc âm còn lại |
-| Tối ưu hóa | Nhánh còn khả năng tốt hơn nghiệm tối ưu hiện có không? | Cắt khi cận tốt nhất của nhánh vẫn không cải thiện incumbent | Bài minimization có lower bound không nhỏ hơn best cost hiện có |
+| Local validity | Does the just-tried decision already conflict with prior decisions? | Reject the choice immediately | Two queens on the same diagonal |
+| Future feasibility | Even without conflict yet, is there any way to satisfy the final goal? | Discard entire branch if bounds prove infeasibility | Impossible to reach sum T even using all remaining positive or negative numbers |
+| Optimization | Can the branch still outperform the current best solution? | Prune when branch's best bound still fails to improve incumbent | Minimization problem with lower bound no smaller than current best cost |
 
-Loại thứ ba thường được gọi **branch and bound**, có điểm chung là cắt nhánh nhưng mục tiêu và chứng minh khác với chỉ kiểm tra hợp lệ. Bài này chủ yếu tập trung vào **đúng/sai và khả thi**, rồi giải thích cách mở rộng sang tối ưu.
+The third type is typically called **branch and bound**, sharing the idea of pruning yet differing in goal and proof from pure validity checking. This lesson focuses primarily on **validity and feasibility**, then explains extending to optimization.
 
-Một điều kiện kiểm tra sớm hợp lệ phải thỏa:
+A valid early check must satisfy:
 
-> Nếu thuật toán loại state, **không tồn tại** một dãy lựa chọn hợp lệ từ state đó tới lời giải đầy đủ cần tính.
+> If the algorithm discards `state`, there **exists no** valid sequence of choices from `state` to a complete solution to be counted.
 
-Đây là chiều quan trọng để **không làm mất đáp án**. Điều kiện cắt không cần phát hiện mọi trạng thái vô vọng; bỏ sót một số nhánh xấu chỉ ảnh hưởng tốc độ, không làm sai kết quả.
+This is the critical direction for **never losing answers**. A pruning condition does not need to catch every hopeless state; missing some bad branches only affects speed, never correctness.
 
-## 3. Thế nào là ràng buộc có tính duy trì qua quá trình mở rộng?
+## 3. What Makes a Constraint Persistent Under Extension?
 
-Một **vi phạm bền vững** là lỗi mà việc thêm quyết định sau không thể xóa đi. Ví dụ đã đặt hai quân hậu vào cùng một đường chéo thì thêm quân thứ ba không làm hai quân đầu hết xung đột. Vì vậy mọi nhánh chứa cặp xung đột đó đều vô hiệu.
+A **monotone/persistent violation** is an error that adding subsequent decisions cannot erase. For example, once two queens are placed on the same diagonal, placing a third queen does not make the first two stop attacking each other. Thus every branch containing that conflicting pair is invalid.
 
-Trái lại, không phải mọi đại lượng có vẻ “đang sai” đều là vi phạm bền vững. Chẳng hạn tổng các phần tử đã chọn hiện bằng 7, mục tiêu là 4, nhưng các phần tử còn lại có −3: ta vẫn có thể đạt 4. Điều kiện “currentSum > target” là **không an toàn** nếu dữ liệu có số âm.
+By contrast, not every quantity that looks "currently off" is a persistent violation. For instance, chosen elements sum to 7, target is 4, yet remaining elements include −3: we can still hit 4. The condition `currentSum > target` is **unsafe** when data contains negative numbers.
 
-Với bài cần đếm **tất cả** nghiệm, kiểm tra sớm phải giữ lại mọi nghiệm hợp lệ. Với bài chỉ cần **một nghiệm**, thuật toán có thể dừng ngay sau khi tìm thấy nghiệm, nhưng đó là **early termination do đạt mục tiêu**, không phải chứng minh các nhánh khác vô vọng. Với bài tối ưu, chỉ được bỏ nhánh khi có chứng minh nó không thể tạo lời giải tốt hơn theo hàm mục tiêu đã chọn.
+For problems counting **all** solutions, early checking must preserve all valid solutions. For problems needing only **one solution**, the algorithm can stop immediately after finding one, yet that is **goal-reached early termination**, not proving other branches hopeless. For optimization, discard a branch only with proof it cannot yield a better solution under the chosen objective.
 
-## 4. Ví dụ 1 — Đặc tả N-Queens
+## 4. Example 1 — N-Queens Specification
 
-Cho bàn cờ n×n. Cần đặt n quân hậu sao cho:
+Given an n×n chessboard. Place n queens such that:
 
-- Mỗi hàng có đúng một hậu.
-- Mỗi cột có đúng một hậu.
-- Không có hai quân nào trên cùng một đường chéo.
+- Each row has exactly one queen.
+- Each column has exactly one queen.
+- No two queens lie on the same diagonal.
 
-Ta sẽ **đếm số cách đặt** chứ không chỉ tìm một cách. Các quân hậu không được phân biệt danh tính; một cách đặt được xác định bằng cột của quân hậu ở từng hàng.
+We will **count the placements**, not merely find one placement. Queens have no distinct identities; a placement is uniquely determined by each row's queen column.
 
-Đặt:
-
-~~~text
-columnAtRow[r] = cột đặt quân hậu của hàng r.
-~~~
-
-Ta đặt theo thứ tự hàng **r=0,1,...,n−1**. Như vậy điều kiện mỗi hàng có một hậu đã được cấu trúc tìm kiếm bảo đảm. Dùng usedColumn[c] để không chọn lại một cột đã dùng, nên điều kiện mỗi cột có một hậu cũng được bảo đảm ngay trong việc **sinh ứng viên**.
-
-Còn lại ràng buộc đường chéo. Có hai chiến lược:
-
-- **Kiểm tra muộn:** sinh hết các hoán vị cột không trùng, khi r=n mới kiểm tra toàn bộ đường chéo.
-- **Kiểm tra sớm:** trước khi đặt quân vào (r,c), hỏi cặp đường chéo đi qua ô đó đã có hậu chưa. Nếu có, **bỏ ứng viên ngay**; nếu không, đặt rồi đệ quy.
-
-Cả hai phải đếm đúng như nhau. Bản kiểm tra sớm chỉ thay đổi phần nào của cây tìm kiếm được khám phá, không thay đổi định nghĩa nghiệm.
-
-## 5. Biểu diễn đường chéo để kiểm tra O(1)
-
-Với tọa độ hàng r, cột c, hai họ đường chéo được xác định bởi:
+Let:
 
 ~~~text
-r - c = hằng số      (một hướng đường chéo)
-r + c = hằng số      (hướng đường chéo kia)
+columnAtRow[r] = column where the queen of row r is placed.
 ~~~
 
-Các giá trị r−c có thể âm, nên đổi về chỉ số mảng không âm:
+We place queens in row order **r=0,1,...,n−1**. Thus one-queen-per-row is guaranteed by the search structure. Using `usedColumn[c]` avoids reusing a column, so one-queen-per-column is guaranteed right during **candidate generation**.
+
+What remains is the diagonal constraint. There are two strategies:
+
+- **Late checking:** generate all duplicate-free column permutations, and only when r=n check all diagonals.
+- **Early checking:** before placing a queen at (r,c), ask whether either diagonal passing through that cell already has a queen. If yes, **skip the candidate immediately**; if no, place and recurse.
+
+Both must count the exact same number. Early checking only changes which part of the search tree is explored, not the definition of a solution.
+
+## 5. Representing Diagonals for O(1) Checks
+
+With row r, column c coordinates, the two families of diagonals are defined by:
+
+~~~text
+r - c = constant      (one diagonal direction)
+r + c = constant      (the other diagonal direction)
+~~~
+
+Values of r−c can be negative, so shift to non-negative array indices:
 
 ~~~text
 downIndex = r - c + n - 1
 upIndex   = r + c
 ~~~
 
-Với 0≤r,c<n và n≥1, cả hai chỉ số thuộc [0,2n−2]. Có thể lưu hai mảng boolean kích thước 2n−1:
+For 0≤r,c<n and n≥1, both indices lie in [0,2n−2]. Two boolean arrays of size 2n−1 suffice:
 
-- down[d] cho biết đã có hậu trên đường chéo r−c+n−1=d.
-- up[u] cho biết đã có hậu trên đường chéo r+c=u.
+- `down[d]` indicates whether a queen already sits on diagonal r−c+n−1=d.
+- `up[u]` indicates whether a queen already sits on diagonal r+c=u.
 
-Một ô (r,c) được chọn nếu đồng thời:
+A cell (r,c) is selectable when simultaneously:
 
 ~~~text
 usedColumn[c] == false
@@ -117,24 +117,24 @@ down[r-c+n-1] == false
 up[r+c] == false
 ~~~
 
-Khi đặt hậu, gán cả ba dấu thành true; khi hoàn tác, gán về false. Việc dùng mảng boolean thay vì so sánh vị trí mới với từng quân hậu trước đó giảm chi phí kiểm tra xung đột của một ứng viên từ O(r) xuống **O(1)**.
+When placing a queen, set all three flags to true; when undoing, set them back to false. Using boolean arrays instead of comparing the new cell against every prior queen reduces per-candidate conflict checking from O(r) to **O(1)**.
 
-**Chú ý hai hiệu ứng khác nhau:** việc kiểm tra sớm giảm **số nhánh thực sự đi sâu**, còn mảng đánh dấu giúp giảm **chi phí kiểm tra mỗi ứng viên**. Đây là hai tối ưu riêng và đều cần tính trong phân tích thời gian.
+**Notice two separate effects:** early checking reduces the **number of branches actually explored**, while marker arrays reduce the **cost of checking each candidate**. These are two distinct optimizations, both accounted for in time analysis.
 
-## 6. So sánh hai cây tìm kiếm trên N-Queens
+## 6. Comparing the Two Search Trees on N-Queens
 
-Ở bản kiểm tra muộn, mỗi hàng vẫn không được dùng lại cột cũ. Vì vậy các lá của cây là toàn bộ **n! hoán vị** của các cột. Ở lá, hàm kiểm tra đường chéo quét các hàng để quyết định có ghi nhận nghiệm hay không.
+In the late-checking version, each row still cannot reuse a column. Hence the leaves of the tree are all **n! permutations** of the columns. At each leaf, the diagonal checker scans rows to decide whether to record a solution.
 
-Ở bản kiểm tra sớm, ta không gọi đệ quy khi cột đã được dùng hoặc một đường chéo đã có hậu. Mọi nút đã đi sâu đều chứa một cách đặt bộ phận **không xung đột**. Điều này loại được nhiều nhánh trước khi tới lá.
+In the early-checking version, we do not recurse when a column is already used or either diagonal already has a queen. Every node entered holds a **conflict-free** partial placement. This eliminates many branches before reaching leaves.
 
-Ví dụ với n=4, hai nghiệm có thể biểu diễn bằng các dãy cột:
+For example, with n=4, the two solutions can be represented by column sequences:
 
 ~~~text
 [1, 3, 0, 2]
 [2, 0, 3, 1]
 ~~~
 
-Dãy [1,3,0,2] có bàn cờ:
+Sequence [1,3,0,2] gives board:
 
 ~~~text
 . Q . .
@@ -143,139 +143,139 @@ Q . . .
 . . Q .
 ~~~
 
-Đường chéo hoặc cột bị đánh dấu từ các hàng trước đủ để đánh giá mỗi ô ở hàng tiếp theo. Nếu thử một ô trùng đường chéo, việc đặt thêm hậu về sau **không thể sửa** xung đột cũ, nên có thể cắt ngay.
+Columns or diagonals marked from earlier rows suffice to evaluate every cell in the next row. Trying a cell on a marked diagonal cannot be fixed by placing later queens, so it can be pruned immediately.
 
-**Trường hợp n=0:** ví dụ Java quy ước có **một cách đặt rỗng**, vì có đúng một dãy quyết định độ dài 0 thỏa mọi điều kiện. Với n=2 hoặc n=3 không có nghiệm. Hãy nêu rõ quy ước n=0 của API thay vì mặc định một nghĩa không có trong đề.
+**Case n=0:** the Java example adopts the convention of **one empty placement**, since there is one length-0 decision sequence satisfying all conditions. For n=2 or n=3 there are no solutions. State an API's n=0 convention explicitly rather than assuming an unstated meaning.
 
-## 7. Bất biến của phiên bản N-Queens kiểm tra sớm
+## 7. Invariant of the Early-Checking N-Queens Version
 
-Ở đầu lời gọi search(row), khi đã đặt hậu cho các hàng 0..row−1:
+At the entry of `search(row)`, having placed queens for rows 0..row−1:
 
-1. Mỗi hàng đã xử lý có đúng một quân hậu.
-2. Không có hai hàng đã xử lý dùng chung cột.
-3. Không có hai quân hậu đã đặt cùng đường chéo r−c hoặc r+c.
-4. usedColumn, down và up mô tả **đúng các cột và đường chéo** đang bị chiếm; những vị trí không bị chiếm có giá trị false.
-5. Mọi hàng từ row tới n−1 chưa có hậu.
+1. Each processed row has exactly one queen.
+2. No two processed rows share a column.
+3. No two placed queens share a diagonal r−c or r+c.
+4. `usedColumn`, `down`, and `up` accurately reflect **the occupied columns and diagonals**; unoccupied positions are false.
+5. All rows from `row` to n−1 have no queen yet.
 
-Bất biến đúng tại gốc vì chưa đặt quân nào. Khi thử cột c an toàn, đặt ba dấu true tạo trạng thái mới giữ cả năm điều kiện. Sau khi đệ quy về, hoàn tác ba dấu trả trạng thái của lời gọi hiện tại **đúng như trước lần thử**.
+The invariant holds at the root because no queen is placed. Trying a safe column c and setting three flags to true preserves all five conditions. After recursion returns, undoing the three flags restores the caller's state **exactly as before the trial**.
 
-Khi row=n, tất cả n hàng đều có hậu và bất biến bảo đảm mọi ràng buộc đều đúng; không cần quét lại đường chéo ở lá. Vì vậy mỗi lời gọi lá của bản kiểm tra sớm tương ứng một nghiệm hợp lệ.
+When `row=n`, all n rows have queens and the invariant ensures every constraint holds; no rescan of diagonals at the leaf is needed. Thus every leaf call in the early-checking version corresponds to a valid solution.
 
-Một lỗi khó phát hiện là **quên hoàn tác một cờ**: nhánh sau sẽ bị đánh giá như thể vẫn tồn tại một quân hậu của nhánh trước, dẫn tới đếm thiếu nghiệm. Kiểm tra tính đối xứng giữa thao tác **mark** và **unmark** là một phần quan trọng của QA backtracking.
+A subtle bug is **forgetting to undo one flag**: later branches are evaluated as if a phantom queen from the prior branch still exists, leading to undercounting solutions. Checking symmetry between **mark** and **unmark** is crucial in backtracking QA.
 
-## 8. Chứng minh cắt nhánh N-Queens không mất nghiệm
+## 8. Proving Early Pruning in N-Queens Loses No Solutions
 
-Ta chứng minh cả hai chiều.
+We prove both directions.
 
-**Không nhận nghiệm sai (soundness):** bản kiểm tra sớm chỉ đặt hậu ở cột chưa dùng và trên hai đường chéo chưa bị chiếm. Theo bất biến, sau n hàng ta có một cấu hình hợp lệ. Mỗi cấu hình được sinh duy nhất bởi chuỗi lựa chọn cột theo các hàng, nên không đếm trùng từ việc hoán đổi thứ tự đặt các hàng.
+**Soundness (no invalid solutions accepted):** early checking only places queens on unused columns and unoccupied diagonals. By the invariant, after n rows we have a valid configuration. Each configuration is generated uniquely by the sequence of column choices per row, so there is no double-counting from permuting row placement order.
 
-**Không bỏ sót nghiệm (completeness):** xét một cấu hình N-Queens hợp lệ bất kỳ, với cột ở mỗi hàng là c_0,c_1,...,c_{n−1}. Ở hàng 0, c_0 là một lựa chọn không xung đột, nên nhánh tương ứng được duyệt. Giả sử nhánh đi đúng cấu hình tới hàng r−1, thì ô (r,c_r) không trùng cột hay đường chéo với các hậu trước vì cấu hình hoàn chỉnh vốn hợp lệ. Do đó thuật toán không cắt lựa chọn c_r và sẽ đi tới hàng r+1. Theo quy nạp, nhánh của cấu hình đó tới được lá.
+**Completeness (no valid solutions missed):** take any valid N-Queens configuration with columns c_0,c_1,...,c_{n−1} per row. At row 0, c_0 is a conflict-free choice, so its branch is explored. Assuming the branch follows the configuration correctly up to row r−1, cell (r,c_r) shares no column or diagonal with prior queens because the complete configuration is valid. Therefore the algorithm does not prune c_r and advances to row r+1. By induction, that configuration's branch reaches the leaf.
 
-Kết quả: bản kiểm tra sớm **đếm đúng tập nghiệm** của bản sinh hoán vị rồi kiểm tra ở lá; nó chỉ loại các tiền tố **không thể là tiền tố của một lời giải hợp lệ**.
+Result: early checking **counts the exact same solution set** as generating column permutations and checking at leaves; it only discards prefixes that **cannot be prefixes of any valid solution**.
 
-Điều kiện đủ của chứng minh là **xung đột giữa hai quân đã đặt không thể biến mất khi thêm quân mới**. Điều này không phụ thuộc vào cách bố trí các hàng còn lại.
+The sufficient condition of the proof is that **conflict between two placed queens cannot disappear when adding new queens**. This holds independently of how remaining rows are arranged.
 
-## 9. Đo hiệu quả bằng số nút, không chỉ thời gian đồng hồ
+## 9. Measuring Efficiency by Node Count, Not Only Wall-Clock Time
 
-Chương trình Java đếm một **visitedNode** mỗi lần vào hàm đệ quy. Với n=8:
+The Java program counts one `visitedNode` each time a recursive call is entered. For n=8:
 
-| Phiên bản | Số nút đệ quy đã thăm | Số nghiệm |
+| Version | Visited recursive nodes | Solutions |
 | --- | ---: | ---: |
-| Chỉ kiểm tra đường chéo ở lá, sinh hoán vị cột | 109.601 | 92 |
-| Kiểm tra đường chéo trước khi đệ quy | 2.057 | 92 |
+| Diagonal check only at leaves, column permutations | 109,601 | 92 |
+| Diagonal check before recursing | 2,057 | 92 |
 
-Phiên bản kiểm tra sớm còn đếm **3.452 ứng viên cột còn trống nhưng bị từ chối do xung đột đường chéo**. Một ứng viên bị từ chối như thế không tạo lời gọi đệ quy mới, nên không nằm trong số visitedNode của bản tối ưu.
+The early-checking version also counts **3,452 free-column candidates rejected due to diagonal conflicts**. Such a rejected candidate does not spawn a recursive call, so it is not included in the optimized version's `visitedNode` count.
 
-Với bản sinh hoán vị cột, tổng nút đệ quy đến hết độ sâu n có thể viết:
+For column-permutation generation, total recursive nodes down to depth n can be written:
 
 ~~~text
 visitedNodes(n) = sum_{r=0..n} P(n,r),
 P(n,r) = n! / (n-r)!.
 
-Với n=8:
+For n=8:
 1+8+56+336+1680+6720+20160+40320+40320 = 109601.
 ~~~
 
-**Không được nói 109.601 là số lá:** số **lá** của bản sinh hoán vị là 8! = 40.320. 109.601 là tổng cả nút trong lẫn lá, bao gồm gốc.
+**Do not call 109,601 the number of leaves:** the number of **leaves** for permutation generation is 8! = 40,320. 109,601 is the total of internal nodes plus leaves, including the root.
 
-Nút ít hơn thường là một dấu hiệu cải thiện mạnh, nhưng không luôn đồng nghĩa thời gian thực tế giảm theo đúng cùng tỉ lệ: mỗi phép kiểm tra cận có chi phí riêng, cache/JIT và thao tác đánh dấu khác nhau. Hãy đo cả **số nút, số kiểm tra, số lá hợp lệ và thời gian thực tế** nếu cần đánh giá hệ thống.
+Fewer nodes usually signal a strong improvement, yet do not always translate to an identical wall-clock speedup ratio: each bound check has its own cost, cache/JIT behavior, and flagging overhead differ. Measure **node counts, check counts, valid leaves, and real runtime** when evaluating systems.
 
-## 10. Độ phức tạp của N-Queens với sinh hoán vị cột
+## 10. Complexity of N-Queens with Column Permutations
 
-Một cách đặt n quân mỗi hàng một hậu và không trùng cột có n! phương án hoàn chỉnh. Số tiền tố độ dài r là P(n,r). Bản kiểm tra muộn đi qua toàn bộ các tiền tố này.
+Placements of n queens, one per row with distinct columns, total n! complete options. Length-r prefixes number P(n,r). The late-checking version visits all of these prefixes.
 
-Trong mã minh họa:
+In the demo code:
 
-- Mỗi nút chưa kết thúc duyệt c từ 0 tới n−1, nên có thể làm O(n) thao tác kiểm tra usedColumn ở nút đó.
-- Bản kiểm tra muộn tại mỗi lá còn quét O(n) hậu để kiểm tra đường chéo.
-- Tổng thời gian của cách sinh hoán vị và quét cột có **cận trên O(n·n!)** trong mô hình thao tác boolean/so sánh O(1); bản pruned không tệ hơn cận này nhưng có thể thăm ít nút hơn rất nhiều.
-- Mảng columnAtRow, usedColumn và hai mảng đường chéo đều có kích thước O(n). Độ sâu stack tối đa O(n), do đó **bộ nhớ phụ O(n)** cho mỗi phiên bản.
+- Every non-terminal node loops c from 0 to n−1, performing O(n) `usedColumn` checks at that node.
+- The late-checking version scans O(n) queens at each leaf to check diagonals.
+- Total time for permutation generation and column scanning has an **upper bound of O(n·n!)** under O(1) boolean/comparison operations; the pruned version is no worse than this bound and often visits far fewer nodes.
+- `columnAtRow`, `usedColumn`, and the two diagonal arrays are all O(n) in size. Maximum stack depth is O(n), hence **O(n) auxiliary space** for either version.
 
-Nếu đổi thuật toán sinh ứng viên, dùng bitmask, hoặc dùng một chiến lược tìm kiếm khác, cận và hằng số có thể thay đổi. Quan trọng nhất: **cắt nhánh là tối ưu hiệu năng trên cây tìm kiếm này, không phải chứng minh rằng bài toán N-Queens luôn giải được trong thời gian đa thức**.
+Changing candidate generation, using bitmasks, or using a different search strategy can alter bounds and constants. Most importantly: **pruning optimizes performance on this search tree; it is not a proof that N-Queens can always be solved in polynomial time**.
 
-Chương trình giới hạn n trong [0,10] để việc chạy ví dụ đối chiếu bằng hoán vị không kéo dài không kiểm soát; giới hạn đó thuộc **API trình diễn**, không phải định nghĩa toán học của N-Queens.
+The program restricts n to [0,10] so the permutation reference run completes quickly; that bound belongs to the **demo API**, not the mathematical definition of N-Queens.
 
-## 11. Ví dụ 2 — Đếm tập con có tổng đúng bằng target
+## 11. Example 2 — Counting Subsets Summing to Target
 
-Cho mảng int values[0..n−1] và số target kiểu long. Hãy **đếm số tập con của các vị trí** có tổng đúng target. Với mỗi phần tử ở vị trí i, có hai quyết định: **bỏ qua** hoặc **chọn**.
+Given `int values[0..n−1]` and `long target`. **Count the number of index subsets** summing to exact target. For each element at position i, there are two decisions: **skip** or **take**.
 
-Ta xem hai phần tử cùng giá trị nhưng ở chỉ số khác nhau là **hai lựa chọn riêng biệt**. Ví dụ values=[0,0], target=0 có 4 tập con theo chỉ số: {}, {0}, {1}, {0,1}. Nếu đếm theo đa tập giá trị không phân biệt vị trí thì đó là bài toán khác.
+We treat two elements with equal values at different indices as **two distinct choices**. For example, `values=[0,0]`, `target=0` has 4 index subsets: {}, {0}, {1}, {0,1}. Counting by value multiset ignoring positions is a different problem.
 
-Trạng thái đệ quy:
+Recursive state:
 
 ~~~text
 search(i, currentSum)
 
-i là chỉ số đầu tiên chưa quyết định.
-currentSum là tổng những giá trị đã chọn ở các vị trí < i.
+i is the first undecided index.
+currentSum is the sum of chosen values at positions < i.
 
-Nhánh 1: bỏ values[i]  -> search(i+1, currentSum).
-Nhánh 2: lấy values[i] -> search(i+1, currentSum+values[i]).
-Khi i=n: ghi một nghiệm nếu currentSum=target.
+Branch 1: skip values[i] -> search(i+1, currentSum).
+Branch 2: take values[i] -> search(i+1, currentSum+values[i]).
+When i=n: record a solution if currentSum=target.
 ~~~
 
-Bản kiểm tra ở lá duyệt **2^n tập con**, có 2^(n+1)−1 nút trong cây nhị phân đầy đủ. Nó rất đơn giản và dùng được làm **oracle** cho n nhỏ.
+The leaf-only version visits **2^n subsets**, with 2^(n+1)−1 nodes in the full binary tree. It is simple and serves as an **oracle** for small n.
 
-Bản tối ưu sẽ không sửa lựa chọn lấy/bỏ; nó sẽ đưa thêm một kiểm tra **khả năng đạt target từ những phần tử còn lại** để bỏ nhánh vô vọng sớm hơn.
+The optimized version does not change the take/skip choices; it adds a check for **reachability of target from the remaining elements** to discard hopeless branches earlier.
 
-## 12. Phản ví dụ: không thể cắt chỉ vì tổng hiện tại đã vượt target
+## 12. Counterexample: Cannot Prune Just Because Current Sum Exceeds Target
 
-Nếu tất cả values[i] đều không âm và chỉ cần đếm tập con có tổng đúng target≥0, thì khi currentSum>target, chọn thêm phần tử không thể làm tổng giảm: đó là một phép cắt an toàn.
+If all `values[i]` are non-negative and counting subsets summing to exact `target≥0`, then when `currentSum>target`, choosing more elements cannot reduce the sum: that is a safe prune.
 
-Nhưng với **số âm**, lập luận này sai:
+With **negative numbers**, however, that reasoning fails:
 
 ~~~text
 values = [7, -3]
 target = 4
 
-Sau khi chọn 7:
+After choosing 7:
 currentSum = 7 > 4.
-Nếu cắt ngay, ta bỏ mất nhánh hợp lệ lấy tiếp -3.
+If pruning immediately, we lose the valid branch that takes -3 next.
 
-Tập con {7,-3} có tổng 4.
+Subset {7,-3} sums to 4.
 ~~~
 
-Tương tự, không được cắt chỉ vì currentSum<target khi vẫn còn số dương có thể được chọn. Một điều kiện pruning có vẻ “tự nhiên” chỉ an toàn sau khi đã xác nhận **giả thiết dữ liệu** khiến giá trị có tính đơn điệu.
+Similarly, do not prune just because `currentSum<target` when positive numbers remain available. A "natural-looking" pruning condition is safe only after verifying the **data assumptions** giving monotonicity.
 
-Để không phụ thuộc vào dấu của các phần tử, ta xây **cận dưới và cận trên của mọi phần đóng góp có thể có trong tương lai**.
+To avoid depending on element signs, we build **lower and upper bounds on all possible future contributions**.
 
-## 13. Tạo hai mảng cận phần còn lại
+## 13. Building Two Remaining-Bounds Arrays
 
-Khi đang ở trạng thái search(i, currentSum), ta chưa quyết định các phần tử từ i tới n−1. Mỗi phần tử có thể đóng góp **0 nếu bỏ** hoặc **values[k] nếu lấy**.
+At state `search(i, currentSum)`, elements from i to n−1 are undecided. Each element can contribute **0 if skipped** or **values[k] if taken**.
 
-Do đó tổng đóng góp nhỏ nhất có thể từ các phần tử chưa xét (khi bỏ mọi số dương và lấy mọi số âm) là:
+Hence the minimum possible contribution from undecided elements (skipping all positives and taking all negatives) is:
 
 ~~~text
 minRest[i] = sum_{k=i..n-1} min(0, values[k]).
 ~~~
 
-Tổng đóng góp lớn nhất có thể (khi lấy mọi số dương và bỏ mọi số âm) là:
+The maximum possible contribution (taking all positives and skipping all negatives) is:
 
 ~~~text
 maxRest[i] = sum_{k=i..n-1} max(0, values[k]).
 ~~~
 
-Hai mảng tính trong **O(n)** từ phải sang trái:
+Both arrays are computed in **O(n)** from right to left:
 
 ~~~text
 minRest[n] = 0
@@ -286,179 +286,179 @@ for i = n-1 ... 0:
     maxRest[i] = maxRest[i+1] + max(0, values[i])
 ~~~
 
-Với trạng thái đã có currentSum, mọi tổng cuối cùng có thể đạt đều nằm trong đoạn:
+From a state already at `currentSum`, every achievable final sum lies in the interval:
 
 ~~~text
 [currentSum + minRest[i], currentSum + maxRest[i]].
 ~~~
 
-Vì vậy cắt ngay khi:
+Thus prune immediately when:
 
 ~~~text
 target < currentSum + minRest[i]
-HOẶC
+OR
 target > currentSum + maxRest[i].
 ~~~
 
-Đây là phép cắt **an toàn cho cả số âm, số 0 và số dương**. Hai cận đạt được riêng rẽ bằng một lựa chọn lấy/bỏ cụ thể; tuy nhiên không phải mọi số nguyên giữa hai cận đều nhất thiết đạt được. Điều kiện “target nằm trong khoảng” chỉ nói **chưa thể loại**, không chứng minh tồn tại một tập con.
+This pruning is **safe for negative, zero, and positive numbers alike**. Both endpoints are individually achievable by specific take/skip choices; however, not every integer between the bounds is necessarily achievable. "Target lies in the interval" only says **cannot yet eliminate**, not that a subset definitely exists.
 
-## 14. Chứng minh phép cắt theo cận không bỏ nghiệm
+## 14. Proving Bound-Based Pruning Never Drops Solutions
 
-Giả sử từ trạng thái (i,currentSum) có một cách chọn các phần tử chưa xét để đạt target. Mỗi phần tử chưa xét đóng góp hoặc 0 hoặc values[k].
+Suppose from state `(i,currentSum)` there is a selection of undecided elements reaching target. Each undecided element contributes either 0 or `values[k]`.
 
-Với mọi k:
-
-~~~text
-min(0, values[k]) <= đóng góp của k <= max(0, values[k]).
-~~~
-
-Cộng các bất đẳng thức qua mọi k từ i tới n−1:
+For all k:
 
 ~~~text
-minRest[i] <= tổng đóng góp tương lai <= maxRest[i].
+min(0, values[k]) <= contribution of k <= max(0, values[k]).
 ~~~
 
-Cộng currentSum vào ba vế:
+Summing these inequalities across all k from i to n−1:
+
+~~~text
+minRest[i] <= future contribution sum <= maxRest[i].
+~~~
+
+Adding `currentSum` to all three parts:
 
 ~~~text
 currentSum+minRest[i]
-   <= tổng cuối cùng
+   <= final sum
    <= currentSum+maxRest[i].
 ~~~
 
-Nếu tổng cuối cùng phải bằng target, **target bắt buộc nằm trong khoảng đó**. Lấy phản chứng: nếu target nằm ngoài khoảng thì không có lựa chọn lấy/bỏ nào đưa tổng tới target, nên cắt nhánh không làm mất nghiệm.
+If the final sum must equal target, **target must lie in that interval**. By contradiction: if target lies outside the interval, no take/skip choice can bring the sum to target, so pruning the branch loses no solutions.
 
-Bản kiểm tra sớm vẫn xét **cả hai nhánh** tại những trạng thái chưa được chứng minh vô vọng. Khi i=n, hai cận phần còn lại bằng 0, nên chỉ trạng thái có currentSum=target được ghi nghiệm. Vì vậy không có nghiệm sai cũng không bỏ sót nghiệm đúng.
+Early checking still explores **both branches** at states not yet proven hopeless. When `i=n`, both remaining bounds are 0, so only states with `currentSum=target` record a solution. Thus neither invalid solutions are accepted nor valid ones missed.
 
-**Phân biệt cần/đủ:** thuộc khoảng là điều kiện **cần** để đạt target, không phải điều kiện **đủ**. Một phép cắt sound có thể yếu (bỏ qua vài nhánh vô vọng) nhưng vẫn chính xác.
+**Necessary vs. sufficient:** lying in the interval is a **necessary** condition to reach target, not a **sufficient** condition. A sound pruning rule may be weak (letting some hopeless branches through) while remaining exact.
 
-## 15. Tính tay cận cho dữ liệu có cả số âm và số dương
+## 15. Hand-Calculating Bounds with Mixed Negative and Positive Data
 
-Xét:
+Consider:
 
 ~~~text
 values = [7, -3, 2, 5, -2]
 target = 4
 ~~~
 
-Nếu chọn phần tử đầu tiên 7, ta đến trạng thái i=1, currentSum=7. Các phần tử còn lại [-3,2,5,-2] có:
+If choosing the first element 7, we reach `i=1, currentSum=7`. Remaining elements `[-3,2,5,-2]` have:
 
 ~~~text
 minRest[1] = -3 + (-2) = -5
 maxRest[1] = 2 + 5 = 7
 
-Tổng cuối nằm trong [7-5, 7+7] = [2,14].
-target=4 nằm trong khoảng, nên CHƯA được cắt.
+Final sum lies in [7-5, 7+7] = [2,14].
+target=4 lies inside, so NOT pruned yet.
 ~~~
 
-Nếu sau đó **bỏ −3**, ta có i=2,currentSum=7, phần còn lại [2,5,-2]:
+If next **skipping −3**, we reach `i=2, currentSum=7`, remaining `[2,5,-2]`:
 
 ~~~text
 minRest[2] = -2
 maxRest[2] = 2+5 = 7
 
-Tổng cuối phải nằm trong [7-2, 7+7] = [5,14].
-target=4 nhỏ hơn 5, nên cắt nhánh tại đây là AN TOÀN.
+Final sum must lie in [7-2, 7+7] = [5,14].
+target=4 is less than 5, so pruning here is SAFE.
 ~~~
 
-Nếu chọn −3, tổng tạm thành 4 và còn các số [2,5,-2]. Không được dừng với một nghiệm ngay chỉ vì tạm bằng target: nếu cần **đếm mọi tập con**, còn những cách chọn/bỏ phần tử tiếp theo, kể cả các cặp bù nhau 2 và −2, có thể tạo thêm các tập con khác tổng 4.
+If taking −3, temporary sum becomes 4 with `[2,5,-2]` remaining. Do not stop with one solution merely upon temporarily hitting target: when **counting all subsets**, subsequent take/skip choices—including canceling pairs like 2 and −2—can create additional subsets summing to 4.
 
-Với dữ liệu trên, cả hai thuật toán trong mã Java đếm được **3 tập con theo chỉ số** có tổng 4. Bản duyệt hết thăm 63 nút của cây nhị phân đủ 5 quyết định; bản dùng cận chỉ thăm 31 nút.
+On this data, both algorithms in the Java code count **3 index subsets** summing to 4. Exhaustive search visits 63 nodes in the full 5-decision binary tree; the bounded version visits only 31 nodes.
 
-## 16. Mẫu vòng đời trạng thái khi cắt theo cận
+## 16. State Lifecycle Pattern When Pruning by Bounds
 
-Giả mã cho phiên bản có cận:
+Pseudocode for the bounded version:
 
 ~~~text
 dfs(i, currentSum):
-    nếu target < currentSum + minRest[i]:
+    if target < currentSum + minRest[i]:
         return
-    nếu target > currentSum + maxRest[i]:
+    if target > currentSum + maxRest[i]:
         return
 
-    nếu i == n:
-        ghi 1 nghiệm
+    if i == n:
+        record 1 solution
         return
 
     dfs(i+1, currentSum)
     dfs(i+1, currentSum + values[i])
 ~~~
 
-Điểm đặt kiểm tra **trước base case** giúp chính hai cận minRest[n]=maxRest[n]=0 xác định xem một lá có trúng target hay không. Đây là lựa chọn triển khai có chủ đích; đặt base case trước rồi kiểm tra currentSum==target ở lá cũng đúng.
+Placing the bound check **before the base case** lets `minRest[n]=maxRest[n]=0` determine whether a leaf hits target. This is an intentional implementation choice; checking the base case first and comparing `currentSum==target` at the leaf is equally valid.
 
-Không cần một mảng boolean cho tập con nếu **chỉ đếm số nghiệm** và currentSum đủ để xác định kết quả. Nếu đề yêu cầu **in từng tập con**, cần lưu thêm danh sách chỉ số đã chọn hoặc một mảng take[i]; sau mỗi nhánh lấy phần tử, phải hoàn tác lựa chọn trước khi thử nhánh khác.
+No boolean array for the subset is needed when **only counting solutions** and `currentSum` suffices to decide the outcome. If required to **print each subset**, maintain a list of chosen indices or a `take[i]` array; after every take branch, undo the choice before trying another branch.
 
-Số cách có thể lên tới 2^n. Chương trình minh họa giới hạn n≤20 và dùng long để đếm, nên nằm an toàn trong miền long. Với n lớn hơn, nếu cần đếm chính xác mọi nghiệm và số cách có thể vượt long, cần xem xét BigInteger hoặc modulo theo đặc tả.
+Counts can reach 2^n. The demo program caps `n≤20` and uses `long` for counting, staying safely within `long` range. For larger n, if exact counts of all solutions can exceed `long`, consider `BigInteger` or modulo per specification.
 
-## 17. Độ phức tạp của bài đếm tập con có cắt sớm
+## 17. Complexity of Subset Counting with Early Pruning
 
-Bản leaf-only thực hiện đúng 2^n lá và **2^(n+1)−1 nút**, do đó thời gian Θ(2^n) và bộ nhớ stack O(n).
+The leaf-only version executes 2^n leaves and **2^(n+1)−1 nodes**, hence Θ(2^n) time and O(n) stack space.
 
-Bản dùng cận:
+The bounded version:
 
-- Tiền xử lý minRest/maxRest: O(n) thời gian, O(n) bộ nhớ.
-- Mỗi trạng thái thăm thực hiện O(1) phép cộng, so sánh và quyết định cắt.
-- Nếu không cắt được nhánh nào, cây vẫn có thể có Θ(2^n) nút.
-- Nếu cận loại được nhiều nhánh, thời gian thực tế có thể giảm đáng kể nhưng **không có bảo đảm giảm bậc độ phức tạp trường hợp xấu nhất**.
-- Bộ nhớ phụ O(n) cho hai mảng cận và O(n) stack, không phải O(2^n), vì duyệt DFS và không lưu toàn bộ cây.
+- Preprocessing `minRest`/`maxRest`: O(n) time, O(n) space.
+- Each visited state performs O(1) additions, comparisons, and pruning checks.
+- If no branch is pruned, the tree still has Θ(2^n) nodes.
+- When bounds prune many branches, actual runtime can drop sharply yet **there is no guarantee of reducing worst-case complexity order**.
+- Auxiliary space is O(n) for the two bound arrays and O(n) for the stack, not O(2^n), because DFS does not store the entire tree.
 
-Ví dụ values toàn số 0, target=0: mọi nhánh đều có tổng cuối bằng 0; không thể cắt nhánh nào mà vẫn đếm đúng **2^n nghiệm** theo chỉ số. Với n=4 có 16 nghiệm. Đó là một ví dụ cho thấy **output/count bản chất lớn** khiến pruning không phải phép biến bài toán tổng quát thành đa thức.
+For example, `values` all zeros, `target=0`: every branch ends at sum 0; no branch can be pruned while still counting all **2^n index solutions**. With n=4 there are 16 solutions. This illustrates how **inherently large output/counts** prevent pruning from turning a general exponential problem into polynomial time.
 
-Nên đánh giá hiệu quả cắt nhánh trên nhiều kiểu dữ liệu: số âm/dương xen kẽ, nhiều số 0, target nằm ngoài cận ngay từ gốc, target gần biên và target khó đạt nhưng vẫn nằm trong khoảng cận.
+Evaluate pruning effectiveness across varied inputs: alternating negatives/positives, many zeros, target outside root bounds, target near boundaries, and unreachable targets still inside the bound interval.
 
-## 18. Ràng buộc cục bộ, cận khả thi và thứ tự thử lựa chọn
+## 18. Local Constraints, Feasibility Bounds, and Trial Ordering
 
-Có ba phương diện tối ưu độc lập:
+There are three independent optimization dimensions:
 
-**Kiểm tra cục bộ mạnh:** N-Queens dùng usedColumn và hai dấu đường chéo, loại xung đột ngay khi thử đặt hậu. Nếu có cấu trúc phù hợp, có thể kiểm tra trong O(1) thay vì duyệt tất cả quyết định trước.
+**Strong local checks:** N-Queens uses `usedColumn` and two diagonal flags, rejecting conflicts immediately on trial placement. With suitable structures, checks take O(1) instead of scanning all prior decisions.
 
-**Cận tương lai hợp lệ:** bài tập con dùng hai tổng suffix cho phần còn lại. Một cận càng chặt thì càng dễ cắt, nhưng tính cận quá đắt có thể làm tốc độ tổng giảm. Luôn cân bằng công sức kiểm tra với số nhánh được cứu.
+**Valid future bounds:** subset counting uses two suffix sums for remaining elements. Tighter bounds prune more easily, yet expensive bound computations can slow overall speed. Always balance checking work against branches saved.
 
-**Heuristic thứ tự duyệt:** thử lựa chọn nhiều khả năng hợp lệ trước, hoặc thử biến có ít giá trị hợp lệ nhất (MRV — minimum remaining values) trong các bài CSP. Thứ tự hợp lý thường giúp **tìm một nghiệm** sớm hơn; khi phải **đếm tất cả**, thay thứ tự không tự động thay số nghiệm, nhưng có thể thay khả năng phát hiện xung đột và hiệu quả của các cận bổ sung.
+**Traversal ordering heuristics:** trying likely valid choices first, or picking variables with Minimum Remaining Values (MRV) in CSPs. Smart ordering often helps **find one solution** faster; when **counting all**, reordering does not automatically change solution count, though it can affect early conflict detection and the effectiveness of auxiliary bounds.
 
-Heuristic chỉ quyết định **đi đâu trước**, không được xem là bằng chứng được **bỏ luôn các nhánh còn lại**. Muốn dừng hoặc loại các nhánh, vẫn cần điều kiện logic phù hợp với yêu cầu tìm một nghiệm, đếm tất cả hay tối ưu.
+Heuristics only decide **where to go first**, never serving as proof to **permanently skip remaining branches**. Stopping or discarding branches still requires logical conditions matching one-solution, count-all, or optimization requirements.
 
-## 19. Tăng sức mạnh của kiểm tra sớm mà vẫn đúng
+## 19. Strengthening Early Checks While Staying Sound
 
-Trong N-Queens, sau khi đặt một phần quân hậu có thể xem trước những hàng chưa đi tới: nếu một hàng tương lai **không còn bất kỳ ô nào** thỏa cột/đường chéo với các hậu đã đặt, thì chắc chắn không có cách hoàn tất. Vì đặt thêm hậu chỉ **loại** thêm ô hợp lệ, nhánh đó có thể bị loại an toàn.
+In N-Queens, after placing some queens one can look ahead at unvisited rows: if a future row **has zero squares left** compatible in column/diagonals with placed queens, completion is impossible. Because placing more queens only **eliminates** more valid squares, that branch can be safely pruned.
 
-Tuy nhiên, việc mỗi hàng còn ít nhất một ô trống **không đủ** để bảo đảm có một cách đặt chung: các hàng có thể cần cùng một cột. Những thuật toán constraint programming mạnh hơn có thể dùng **forward checking** và **constraint propagation** để phát hiện bế tắc sớm hơn, đôi khi xét cả quan hệ all-different.
+However, every row having at least one empty square **does not suffice** to guarantee a joint placement: rows might compete for the same column. Stronger constraint programming algorithms use **forward checking** and **constraint propagation** to detect dead ends sooner, sometimes reasoning over all-different constraints.
 
-Trong subset-sum, các cận minRest/maxRest bỏ qua khả năng **không thể ghép đúng từng giá trị rời rạc**; do đó có thể yếu. Nếu tập giá trị nhỏ, có thể dùng DP khả đạt cho suffix để kiểm tra chính xác hơn, nhưng xây bảng trạng thái có thể tốn nhiều RAM/thời gian và không phù hợp khi miền tổng lớn.
+In subset-sum, `minRest`/`maxRest` bounds ignore whether **discrete values can combine to hit exact targets**; thus they can be loose. When value ranges are small, suffix reachability DP can check more tightly, yet building DP tables can cost significant RAM/time and fails when sum ranges are huge.
 
-**Nguyên tắc:** tăng độ mạnh của điều kiện cắt bằng một **suy luận đúng về mọi phần tiếp theo**, không bằng trực giác rằng “nhánh này có vẻ khó thắng”.
+**Principle:** strengthen pruning via **sound deductions over all continuations**, never via intuition that "this branch looks unlikely to win".
 
-## 20. Trường hợp bài toán chỉ tìm một nghiệm hoặc cần tối ưu
+## 20. When Finding Only One Solution or Optimizing
 
-Nếu cần **một nghiệm bất kỳ**, backtracking có thể trả về true ngay sau khi tìm thấy nghiệm. Đường tìm kiếm chưa xét không cần chứng minh vô vọng vì yêu cầu đã hoàn thành. Nhưng nếu báo “không có nghiệm”, phải chứng minh toàn bộ những nhánh còn lại đã được xét hoặc bị cắt an toàn.
+If needing **any single solution**, backtracking can return true immediately upon finding one. Unexamined search paths need not be proven hopeless because the goal is already met. However, if reporting "no solution", one must prove all remaining branches were examined or safely pruned.
 
-Nếu cần **đếm tất cả nghiệm**, không được dừng khi thấy nghiệm đầu tiên. Phải đi hết mọi nhánh chưa bị loại bởi lý do logic.
+If needing to **count all solutions**, do not stop at the first solution. Traverse every branch not logically eliminated.
 
-Nếu cần **tối ưu** một giá trị f:
+If needing to **optimize** an objective f:
 
-- Với minimization, giữ giá trị tốt nhất đã tìm được là incumbent.
-- Với mỗi nhánh chưa hoàn tất, tính một **lower bound** LB mà mọi lời giải hoàn tất của nhánh đều phải có f≥LB.
-- Nếu chỉ cần giá trị tối ưu và không cần tất cả nghiệm tối ưu, có thể cắt khi **LB≥incumbent**.
-- Với maximization, dùng **upper bound** UB và cắt khi UB≤incumbent.
+- For minimization, track the best found value as `incumbent`.
+- For each incomplete branch, compute a **lower bound** LB such that every complete solution in that branch has f≥LB.
+- If only needing the optimal value and not all optimal solutions, prune when **LB≥incumbent**.
+- For maximization, use an **upper bound** UB and prune when UB≤incumbent.
 
-Nếu đề yêu cầu **liệt kê mọi nghiệm tối ưu**, điều kiện cắt khi bằng nhau phải xem lại: cắt ở LB=incumbent có thể bỏ những nghiệm tối ưu khác. Khi đó cần điều kiện nghiêm ngặt hơn hoặc xử lý đếm nghiệm hòa.
+If required to **enumerate all optimal solutions**, equality pruning must be reconsidered: pruning at LB=incumbent can drop tied optimal solutions. Stricter inequality or tie-counting is then required.
 
-Đừng nhầm **cận khả thi** của subset-sum với **cận tối ưu** của branch and bound. Một cái chứng minh target không thể đạt; cái kia chứng minh nhánh không thể cải thiện mục tiêu.
+Do not confuse **feasibility bounds** of subset-sum with **optimality bounds** of branch and bound. One proves target is unreachable; the other proves the branch cannot improve the objective.
 
-## 21. Mã Java 17+ hoàn chỉnh có hai oracle độc lập
+## 21. Complete Java 17+ Code with Two Independent Oracles
 
-Chương trình **EarlyBacktrackingPruning.java** cài đặt bốn hàm công khai:
+Program **EarlyBacktrackingPruning.java** implements four public functions:
 
-- queensLeafOnly(n): sinh **mọi hoán vị cột** rồi kiểm tra đường chéo chỉ tại lá.
-- queensEarly(n): cùng cấu trúc hàng/cột nhưng **kiểm tra đường chéo trước khi đặt**, duy trì dấu cột và hai hướng đường chéo.
-- subsetsLeafOnly(values,target): xét mọi nhánh lấy/bỏ, chỉ so tổng tại lá.
-- subsetsEarly(values,target): tạo cận minRest/maxRest cho suffix rồi loại mọi state không thể đạt target.
+- `queensLeafOnly(n)`: generates **all column permutations** and checks diagonals only at leaves.
+- `queensEarly(n)`: same row/column structure, **checking diagonals before placing**, maintaining column and two diagonal flags.
+- `subsetsLeafOnly(values,target)`: explores all take/skip branches, comparing sums only at leaves.
+- `subsetsEarly(values,target)`: builds `minRest`/`maxRest` suffix bounds and discards every state unable to reach target.
 
-Cả bốn trả record Stats(solutions,visitedNodes,rejected), cho phép phân biệt **đúng đắn (cùng số nghiệm)** và **hiệu năng tìm kiếm (số nút đã thăm)**. Ở queensEarly, rejected đếm ứng viên cột chưa dùng nhưng xung đột đường chéo trước khi đi sâu. Ở subsetsEarly, rejected đếm trạng thái đã vào đệ quy nhưng bị cận tương lai loại. Hai số rejected dùng cách đếm khác nhau; không so trực tiếp chúng với nhau.
+All four return `record Stats(solutions,visitedNodes,rejected)`, separating **correctness (matching solution counts)** from **search efficiency (visited nodes)**. In `queensEarly`, `rejected` counts unused-column candidates rejected for diagonal conflicts prior to recursion. In `subsetsEarly`, `rejected` counts recursive states entered and eliminated by future bounds. These two `rejected` counters measure different things; do not compare them directly against each other.
 
-Phiên bản N-Queens kiểm tra từ n=0 tới 10 để phù hợp ví dụ sinh hoán vị. Phiên bản tập con chấp nhận mảng không null với tối đa 20 phần tử, để oracle vét cạn còn dùng được trong môi trường học tập. Đây là **giới hạn API minh họa**, không phải giới hạn toán học của phương pháp.
+N-Queens tests n=0 to 10 to fit permutation reference runs. Subsets accepts non-null arrays up to 20 elements so the brute-force oracle stays practical in a learning environment. These are **demo API limits**, not mathematical limits of the methods.
 
-Bài toán tập con dùng int[] cho dữ liệu và long cho tổng/target. Với n≤20 và mỗi số thuộc int, tổng tuyệt đối của bất cứ tập con nào nhỏ hơn miền long rất nhiều; các phép cộng và cận trong chương trình được biểu diễn chính xác. Đầu vào không bị thay đổi. N-Queens chỉ trả số nghiệm và thống kê, không lưu tất cả bàn cờ; nếu cần in các bàn cờ phải lưu cột từng hàng theo đường quay lui.
+The subset problem uses `int[]` for data and `long` for sums/target. With n≤20 and `int` entries, absolute subset sums fall far inside `long` range; additions and bounds in the program are exact. Inputs are not modified. N-Queens returns counts and statistics without storing boards; printing boards requires saving row columns along the backtracking path.
 
 ~~~java
 import java.util.Arrays;
@@ -737,14 +737,14 @@ public final class EarlyBacktrackingPruning {
 }
 ~~~
 
-Lưu tệp với tên đúng của lớp công khai:
+Save the file under the public class name:
 
 ~~~bash
 javac EarlyBacktrackingPruning.java
 java EarlyBacktrackingPruning
 ~~~
 
-Stdout chính xác của chương trình:
+Exact stdout of the program:
 
 ~~~text
 N-Queens(4) = 2
@@ -761,102 +761,102 @@ Verified 36080 subset cases: PASS
 Edge cases and input validation: PASS
 ~~~
 
-Chương trình đã được chạy trên Java có hỗ trợ cú pháp Java 17+ (record, class, mảng và đệ quy). Các dòng PASS là kết quả của các phép so sánh chạy thật, không phải thông báo mặc định khi không kiểm tra.
+The program has been run on Java supporting Java 17+ syntax (records, classes, arrays, and recursion). The PASS lines are the result of actual executed comparisons, not default messages printed without checking.
 
-## 22. Kiểm thử tính đầy đủ của số nghiệm
+## 22. Testing Completeness of Solution Counts
 
-**N-Queens:** chương trình so hai cách tìm kiếm cho n=0..9 với bảng số nghiệm đã biết:
+**N-Queens:** the program compares both search approaches for n=0..9 against the table of known solution counts:
 
 ~~~text
 n                 0  1  2  3  4   5  6   7   8    9
-số nghiệm         1  1  0  0  2  10  4  40  92  352
+solutions         1  1  0  0  2  10  4  40  92  352
 ~~~
 
-Mỗi n cần thỏa đồng thời:
+Each n must simultaneously satisfy:
 
-1. queensLeafOnly(n).solutions trùng số nghiệm đã biết.
-2. queensEarly(n).solutions trùng số nghiệm đó.
-3. Số nút của bản cắt sớm **không lớn hơn** bản sinh hoán vị rồi kiểm tra ở lá.
+1. `queensLeafOnly(n).solutions` matches the known count.
+2. `queensEarly(n).solutions` matches that count.
+3. Node count of the early-pruned version is **no greater than** the permutation-then-leaf-check version.
 
-Có **10 kích cỡ** được kiểm tra. Hai phiên bản không cần có số visitedNodes bằng nhau; chính sự khác nhau này phản ánh hiệu quả loại bỏ nhánh.
+There are **10 sizes** verified. The two versions need not have identical `visitedNodes`; that difference reflects branch elimination effectiveness.
 
-**Subset-sum:** chương trình sinh mọi mảng độ dài n=0..7 trên tập giá trị {-2,0,3}. Số mảng là:
+**Subset-sum:** the program generates all arrays of length n=0..7 over value alphabet `{-2,0,3}`. Array count is:
 
 ~~~text
 3^0 + 3^1 + ... + 3^7
 = 1 + 3 + 9 + 27 + 81 + 243 + 729 + 2187
-= 3280 mảng.
+= 3280 arrays.
 ~~~
 
-Với mỗi mảng thử tất cả target nguyên từ −5 tới 5 (11 giá trị), tổng số phép đối chiếu:
+For each array, test all integer targets from −5 to 5 (11 values), totaling comparisons:
 
 ~~~text
-3280 × 11 = 36080 trường hợp.
+3280 × 11 = 36080 cases.
 ~~~
 
-Mỗi trường hợp so số nghiệm của subsetsLeafOnly với subsetsEarly và kiểm tra số nút của bản cắt sớm không vượt bản không cắt. Bản oracle sinh đầy đủ các nhánh nhị phân và chỉ xét tổng ở lá, độc lập với công thức cận suffix của bản tối ưu.
+Each case compares the solution count of `subsetsLeafOnly` with `subsetsEarly` and checks that early-pruned node count does not exceed unpruned node count. The oracle generates all binary branches and checks sums only at leaves, independently of the suffix bound formulas of the optimized version.
 
-Các ca biên bổ sung gồm: mảng rỗng/target=0 có một tập con rỗng; mảng rỗng/target khác 0 có không nghiệm; bốn số 0 tạo 16 tập con theo vị trí; các cực trị Integer.MAX_VALUE/Integer.MIN_VALUE; từ chối n âm với N-Queens hoặc input null với tập con.
+Additional edge cases include: empty array/target=0 having one empty subset; empty array/nonzero target having zero solutions; four zeros yielding 16 index subsets; `Integer.MAX_VALUE`/`Integer.MIN_VALUE` extremes; rejecting negative n for N-Queens or null input for subsets.
 
-**Giới hạn kiểm thử:** 10 kích cỡ N-Queens và 36.080 trường hợp tập con chỉ là một tập hữu hạn. Chúng hỗ trợ phát hiện bug triển khai; chứng minh ở mục 8 và 14 vẫn cần để đảm bảo cắt nhánh đúng trên toàn bộ đầu vào thuộc hợp đồng.
+**Testing limits:** 10 N-Queens sizes and 36,080 subset cases are still a finite set. They help uncover implementation bugs; the proofs in Sections 8 and 14 remain necessary to guarantee sound pruning across all contract-compliant inputs.
 
-## 23. Những lỗi phổ biến khi kiểm tra ràng buộc sớm
+## 23. Common Mistakes in Early Constraint Checking
 
-1. **Cắt chỉ vì lời giải bộ phận chưa đạt mục tiêu.** Trong nhiều bài, các quyết định còn lại vẫn có thể bù thêm hoặc trừ đi phần thiếu/thừa.
-2. **Giả sử mọi giá trị không âm.** Cắt currentSum>target khi có số âm là sai; [7,−3] với target=4 là phản ví dụ.
-3. **Dùng cận sai chiều.** Muốn loại khi target nhỏ hơn min khả đạt hoặc lớn hơn max khả đạt, không phải loại khi target chỉ nằm ngoài một cận tùy ý.
-4. **Nhầm cận cần với điều kiện đủ.** Target nằm giữa min và max không bảo đảm tồn tại tập con chính xác; vẫn phải tìm tiếp.
-5. **Không giữ đúng tập phần tử còn lại.** minRest[i] và maxRest[i] chỉ tính từ chỉ số i tới n−1, không gồm các phần tử đã quyết định.
-6. **Cắt trước khi ghi một nghiệm đã hoàn chỉnh mà không xét base case phù hợp.** Phải bảo đảm lá đúng target được ghi, lá sai không được ghi.
-7. **Dừng khi thấy tổng bằng target trong bài đếm tất cả tập con.** Các phần tử 0 hoặc cặp bù dương/âm còn lại có thể tạo thêm nghiệm.
-8. **Tính các phần tử trùng theo giá trị thay vì theo vị trí.** Nếu đề đếm tập con theo chỉ số, mỗi quyết định lấy/bỏ ở vị trí khác nhau là một khả năng riêng.
-9. **Chỉ đánh dấu một họ đường chéo của N-Queens.** Cần cả r−c và r+c, ngoài cột đã dùng.
-10. **Quên dịch r−c về chỉ số không âm.** Chỉ số âm gây lỗi mảng; phải cộng n−1.
-11. **Quên hoàn tác khi quay lui.** Dấu dùng cột/đường chéo còn sót sẽ tạo xung đột giả trong nhánh khác.
-12. **Đếm nhầm số node và số lá.** N-Queens n=8 có 40.320 lá hoán vị nhưng 109.601 nút nếu tính cả các tiền tố.
-13. **Dùng một heuristic như chứng minh.** Thử lựa chọn có vẻ tốt trước không có nghĩa được bỏ những lựa chọn khác.
-14. **Tối ưu theo một mục tiêu rồi so với mục tiêu khác.** Cận của bài minimization cần là lower bound thực, không phải giá trị ước lượng lạc quan thiếu chứng minh.
-15. **Quên đo chi phí check.** Một phép kiểm tra nặng có thể làm tổng thời gian chậm hơn dù số nút giảm.
-16. **Không xét miền số/overflow.** Cận tính sai vì tràn số có thể cắt mất nghiệm hợp lệ dù lập luận toán học đúng.
-17. **Không bảo đảm input contract.** n âm, mảng null hoặc kích thước ngoài giới hạn demo phải được xử lý rõ ràng.
-18. **Chỉ kiểm thử trường hợp có nghiệm.** Cần cả trường hợp vô nghiệm, nhiều nghiệm, một nghiệm rỗng và giá trị biên.
-19. **Kết luận pruning luôn cho thời gian đa thức.** Trong trường hợp xấu, quay lui vẫn có thể duyệt cây kích thước hàm mũ hoặc giai thừa.
+1. **Pruning merely because the partial solution has not yet reached the goal.** In many problems, remaining decisions can still add or subtract the deficit/excess.
+2. **Assuming all values are non-negative.** Pruning `currentSum>target` when negatives exist is wrong; `[7,−3]` with target=4 is a counterexample.
+3. **Using bounds in the wrong direction.** Reject when target is below minimum achievable or above maximum achievable, not outside an arbitrary bound.
+4. **Confusing a necessary bound with a sufficient condition.** Target lying between min and max does not guarantee an exact subset exists; search must continue.
+5. **Mis-indexing remaining elements.** `minRest[i]` and `maxRest[i]` sum only from index i to n−1, excluding already decided elements.
+6. **Pruning before recording a complete solution without handling the base case consistently.** Ensure leaves hitting target are recorded and non-matching leaves are not.
+7. **Stopping upon hitting sum==target when counting all subsets.** Remaining zeros or canceling positive/negative pairs can form more solutions.
+8. **Counting duplicates by value rather than by position.** If counting index subsets, each take/skip decision at different positions is a distinct possibility.
+9. **Tracking only one diagonal family in N-Queens.** Both r−c and r+c are needed, in addition to used columns.
+10. **Forgetting to shift r−c to non-negative indices.** Negative indices crash array access; add n−1.
+11. **Forgetting to undo on backtrack.** Leftover column/diagonal flags create false conflicts in other branches.
+12. **Confusing node count with leaf count.** N-Queens n=8 has 40,320 permutation leaves yet 109,601 nodes when counting prefixes too.
+13. **Treating a heuristic as a proof.** Trying good-looking choices first does not justify dropping other choices.
+14. **Optimizing one objective while bounding with another.** A minimization bound must be a true lower bound, not an unproven optimistic estimate.
+15. **Forgetting to measure check overhead.** A heavy check can worsen total runtime even while cutting node counts.
+16. **Ignoring numeric range/overflow.** Overflowed bounds can prune away valid solutions despite sound math.
+17. **Failing to enforce the input contract.** Negative n, null arrays, or out-of-range demo sizes must be handled explicitly.
+18. **Testing only solvable cases.** Also test unsolvable, multi-solution, single empty solution, and boundary values.
+19. **Concluding pruning always yields polynomial time.** In the worst case, backtracking can still traverse exponential or factorial trees.
 
-## 24. Quy trình áp dụng cắt nhánh an toàn cho bài mới
+## 24. Process for Applying Safe Pruning to a New Problem
 
-Có thể dùng checklist sau cho mọi bài quay lui:
+Use this checklist for any backtracking problem:
 
-1. **Xác định yêu cầu:** tìm một nghiệm, đếm mọi nghiệm, liệt kê tất cả hay tìm nghiệm tối ưu?
-2. **Định nghĩa state:** những lựa chọn nào đã cố định, còn những biến nào chưa quyết định?
-3. **Viết bất biến:** phần đã chọn luôn thỏa ràng buộc gì, dấu hoặc cấu trúc dữ liệu phụ đang mô tả điều gì?
-4. **Liệt kê lựa chọn hợp lệ:** ứng viên nào vi phạm điều kiện không thể sửa ngay khi được đặt?
-5. **Tìm cận tương lai:** với mọi cách hoàn tất, giá trị mục tiêu có nằm trong một miền bắt buộc không?
-6. **Chứng minh chiều loại bỏ:** nếu kiểm tra nói “không thể”, tại sao mọi phần mở rộng đều không tạo lời giải?
-7. **Đặt điểm cắt hợp lý:** trước khi đệ quy hoặc ngay đầu hàm; xử lý base case nhất quán.
-8. **Hoàn tác đầy đủ:** mọi biến đánh dấu, tổng, danh sách lựa chọn và trạng thái tạm phải trở về giá trị cũ sau nhánh.
-9. **Giữ thông tin để khôi phục:** nếu cần in lời giải, lưu quyết định đã chọn; nếu chỉ cần đếm, có thể giữ bộ đếm.
-10. **So với oracle nhỏ:** bản thử tất cả không cắt là tham chiếu thuận tiện để phát hiện mất nghiệm.
-11. **Đo số nút và chi phí kiểm tra:** xác minh tối ưu có cải thiện thực tế trên dữ liệu điển hình và biên.
-12. **Phân tích worst-case:** trình bày trung thực rằng pruning có thể giảm lớn trong thực tế nhưng không tự động đổi hàm mũ thành đa thức.
+1. **Identify requirements:** one solution, count all, enumerate all, or find optimal?
+2. **Define state:** which choices are fixed, which variables remain undecided?
+3. **Write invariants:** what constraints does the chosen portion always satisfy, and what do auxiliary flags/structures represent?
+4. **List valid choices:** which candidates immediately violate unrecoverable conditions when placed?
+5. **Find future bounds:** across all completions, must the target metric stay within a forced range?
+6. **Prove the elimination direction:** when a check says "impossible", why can no extension produce a solution?
+7. **Place checks sensibly:** before recursing or at function entry; handle base cases consistently.
+8. **Undo completely:** every flag, sum, choice list, and temporary state must return to prior values after the branch.
+9. **Retain reconstruction info:** if printing solutions, track chosen decisions; if counting only, a counter suffices.
+10. **Compare with a small oracle:** an unpruned try-everything version is a handy reference for catching lost solutions.
+11. **Measure nodes and check cost:** verify the optimization actually helps on typical and edge inputs.
+12. **Analyze worst-case:** state honestly that pruning can cut practical work greatly without turning exponential into polynomial.
 
-**Một cách tự hỏi hiệu quả:** “Tôi có thể tạo một phản ví dụ chỉ với 2–4 quyết định trong đó kiểm tra này loại mất nghiệm không?”. Nếu có, điều kiện chưa đủ an toàn; cần siết giả thiết hoặc tìm cận chính xác hơn.
+**An effective sanity check:** "Can I construct a tiny 2–4 decision counterexample where this check eliminates a valid solution?". If yes, the condition is unsafe; tighten assumptions or find a sounder bound.
 
-## 25. Bài tập tự luyện
+## 25. Self-Practice Exercises
 
-**Bài 1 — Vẽ cây N-Queens nhỏ:** với n=4, đặt hậu theo hàng. Vẽ những ứng viên cột bị loại ở các mức đầu và tìm hai nghiệm [1,3,0,2], [2,0,3,1]. Giải thích mỗi lần cắt dựa trên xung đột cột hay đường chéo nào.
+**Exercise 1 — Drawing a small N-Queens tree:** for n=4, place queens by row. Draw the column candidates rejected at early levels and locate `[1,3,0,2]` and `[2,0,3,1]`. Explain each prune by column or diagonal conflict.
 
-**Bài 2 — Bắt lỗi hoàn tác:** bỏ một câu lệnh unmark của mảng đường chéo trong queensEarly. Dùng bảng số nghiệm n=0..9 để tìm kích cỡ đầu tiên gây sai; giải thích vì sao trạng thái giữa hai nhánh bị nhiễm.
+**Exercise 2 — Catching an undo bug:** remove one unmark statement for a diagonal array in `queensEarly`. Using the n=0..9 solution count table, find the smallest size that fails; explain how state leaks across branches.
 
-**Bài 3 — Tổng với số âm:** với values=[7,−3,2,5,−2], target=4, ghi minRest/maxRest tại mọi i, rồi vẽ một phần cây. Xác định nhánh bị loại bởi cận dưới và nhánh bị loại bởi cận trên.
+**Exercise 3 — Sums with negative numbers:** with `values=[7,−3,2,5,−2]`, `target=4`, record `minRest`/`maxRest` at every i, and draw part of the tree. Identify branches pruned by the lower bound and by the upper bound.
 
-**Bài 4 — Tập con nhiều số 0:** với values=[0,0,0,0], target=0, kiểm tra có 16 nghiệm theo chỉ số. Giải thích vì sao currentSum==target ở mức chưa tới n chưa đủ để dừng và đếm một nghiệm.
+**Exercise 4 — Subsets with many zeros:** with `values=[0,0,0,0]`, `target=0`, verify there are 16 index solutions. Explain why `currentSum==target` before index n is insufficient to stop and count one solution.
 
-**Bài 5 — Thêm khả năng khôi phục:** mở rộng subsetsEarly để trả từng danh sách chỉ số tạo ra tổng target; bảo đảm kết quả phân biệt các phần tử trùng giá trị nhưng khác vị trí và danh sách lựa chọn được hoàn tác đúng.
+**Exercise 5 — Adding solution reconstruction:** extend `subsetsEarly` to return each index list summing to target; ensure results distinguish duplicate values at different positions and the choice list is properly undone.
 
-**Bài 6 — Điều kiện không âm:** viết phép cắt currentSum>target cho phiên bản chỉ nhận toàn số không âm. So sánh với minRest/maxRest trong cùng miền dữ liệu; thử target âm, target=0 và mảng nhiều số 0.
+**Exercise 6 — Non-negative condition:** write `currentSum>target` pruning for a version accepting only non-negative integers. Compare with `minRest`/`maxRest` on that domain; test negative target, target=0, and arrays with many zeros.
 
-**Bài 7 — Ràng buộc tương lai:** trong N-Queens, sau khi đặt một hậu, kiểm tra trước liệu có hàng tương lai nào không còn ô hợp lệ hay không. Chứng minh đây là **điều kiện cần** để hoàn tất, nhưng một ô hợp lệ ở mỗi hàng chưa phải điều kiện đủ.
+**Exercise 7 — Forward constraints:** in N-Queens, after placing a queen, check ahead whether any future row has zero valid squares left. Prove this is a **necessary condition** to complete, yet one valid square per row is not sufficient.
 
-**Bài 8 — Branch and bound:** với bài tối thiểu hóa tổng chi phí của một lịch, đề xuất lower bound cho phần chưa xếp. Chứng minh khi nào có thể cắt nếu lower bound bằng nghiệm tốt nhất đã biết và khi nào không được cắt vì đề cần **liệt kê mọi nghiệm tối ưu**.
+**Exercise 8 — Branch and bound:** for minimizing total schedule cost, propose a lower bound for unscheduled items. Prove when pruning is safe if the lower bound equals the best known solution and when it is unsafe because the problem asks to **enumerate all optimal solutions**.
 
-**Tổng kết:** kiểm tra ràng buộc sớm là một trong những cách hiệu quả nhất để tăng tốc quay lui, nhưng **giá trị của nó phụ thuộc vào chứng minh an toàn**. N-Queens có xung đột cột/đường chéo không thể sửa được sau khi đặt; subset-sum có cận thấp nhất/cao nhất cho mọi tổng tương lai, kể cả khi dữ liệu có số âm. Chỉ nên bỏ một nhánh khi biết **không có phần mở rộng nào của nhánh đó góp được lời giải cần tìm**. Kết hợp bất biến, hoàn tác chính xác, oracle vét cạn và phép đo số nút sẽ biến một mẹo cắt nhánh thành một kỹ thuật có thể tin cậy.
+**Summary:** early constraint checking is one of the most effective ways to speed up backtracking, yet **its value depends on a safety proof**. N-Queens has column/diagonal conflicts that cannot be repaired after placement; subset-sum has lowest/highest bounds for all future sums, even with negative data. Discard a branch only when knowing **no extension of that branch can contribute a required solution**. Combining invariants, exact undo, exhaustive oracles, and node-count measurements turns a pruning trick into a reliable engineering technique.

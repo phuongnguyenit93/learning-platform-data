@@ -1,66 +1,66 @@
-# Phân tích failure domain và điểm lỗi đơn
+# Failure Domain and Single Point of Failure Analysis
 
-> **Chương:** Thiết kế độ tin cậy  
+> **Chapter:** Reliability Design  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Bối cảnh:** Thiết kế và vận hành ứng dụng trên Alibaba Cloud qua RAM, VPC, ECS, OSS, RDS, ACK, cân bằng tải, serverless và các dịch vụ tích hợp; bảo đảm khả năng mở rộng, quan sát, bảo mật và kiểm soát chi phí.
+> **Context:** Designing and operating applications on Alibaba Cloud across RAM, VPC, ECS, OSS, RDS, ACK, load balancing, serverless, and integrated services; ensuring scalability, observability, security, and cost control.
 >
-> **Ví dụ xuyên suốt:** Hệ thống đặt hàng Java/Spring Boot chạy trên Container Service for Kubernetes (ACK), nhận traffic qua DNS và Application Load Balancer (ALB), dùng ApsaraDB RDS lưu đơn hàng, OSS lưu hóa đơn và hàng đợi xử lý sự kiện.
+> **Running Example:** A Java/Spring Boot order placement system running on Container Service for Kubernetes (ACK), receiving traffic via DNS and Application Load Balancer (ALB), using ApsaraDB RDS for order storage, OSS for invoices, and a queue for event processing.
 
-## 1. Vì sao tăng số bản sao chưa chắc tăng độ tin cậy?
+## 1. Why Does Increasing Replicas Not Guarantee Higher Reliability?
 
-Giả sử một đội triển khai có ba Pod checkout-api và tuyên bố ứng dụng đã có high availability. Nhưng cả ba Pod chạy trên cùng một ECS node, trong cùng availability zone (AZ); chúng lại dùng một RDS database đơn. Khi node, AZ hoặc database gặp sự cố, **mọi Pod có thể mất khả năng phục vụ cùng lúc**. Đây là sai lầm phổ biến: đếm replicas mà không kiểm tra các thành phần có chia sẻ **failure domain** hay không.
+Suppose a team deploys three `checkout-api` Pods and declares the application has high availability. However, all three Pods run on the same ECS node, in the same availability zone (AZ), and share a single RDS database. When that node, AZ, or database fails, **all Pods can lose serving capability simultaneously**. This is a common mistake: counting replicas without checking whether components share a **failure domain**.
 
-Một hệ thống khác có nhiều AZ nhưng chỉ dùng chung một credential STS không thể refresh, một KMS key bị vô hiệu hóa, một cấu hình NetworkPolicy lỗi hoặc một GitOps commit sai triển khai đồng loạt. Những nguyên nhân này vẫn ảnh hưởng nhiều bản sao bất kể chúng nằm trên host và AZ khác nhau.
+Another system spans multiple AZs but shares a single non-refreshable STS credential, a disabled KMS key, a misconfigured NetworkPolicy, or a bad GitOps commit deployed simultaneously everywhere. These causes still impact multiple replicas regardless of their placement across different hosts and AZs.
 
-Cần hỏi:
+Questions to ask:
 
-1. Thành phần nào có thể hỏng cùng nhau bởi **một nguyên nhân**?
-2. Thành phần nào hỏng sẽ làm chức năng người dùng mất hoàn toàn?
-3. Lỗi của một thành phần có lan sang các thành phần khác không?
-4. Phần còn lại có đủ **capacity** phục vụ sau khi một miền lỗi bị mất không?
-5. Cơ chế failover và phục hồi đã được **diễn tập có bằng chứng** chưa?
+1. Which components can fail together from **a single cause**?
+2. Which component failure completely breaks a user-facing function?
+3. Does one component's failure cascade into other components?
+4. Does the remaining portion have sufficient **capacity** to serve after losing a failure domain?
+5. Have failover and recovery mechanisms been **drilled with evidence**?
 
-Bài học giúp phân tích **failure domain**, **single point of failure (SPOF)**, lỗi tương quan và cách cô lập blast radius, từ đó lựa chọn thiết kế phù hợp với sản phẩm Alibaba Cloud.
+This lesson helps analyze **failure domains**, **single points of failure (SPOF)**, correlated failures, and how to isolate blast radius, enabling appropriate design choices with Alibaba Cloud products.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt failure domain, fault isolation, SPOF, common-mode failure và blast radius.
-- Vẽ dependency graph theo đường phục vụ request và đường khôi phục.
-- Tìm các minimal cut sets và xây bảng rủi ro kiến trúc.
-- Tính toán availability đơn giản với giả định độc lập rõ ràng.
-- Thiết kế multi-AZ trên ECS/ACK, ALB và RDS; chọn redundancy OSS phù hợp.
-- Nhận diện SPOF logic ở RAM, KMS, DNS, NAT, CI/CD, queue và phụ thuộc bên thứ ba.
-- Tách biệt HA, backup, replication và disaster recovery (DR).
-- Thiết kế capacity N-1, health checks, circuit breakers, timeout, graceful degradation.
-- Thực hiện game day an toàn và đo kết quả theo SLI/SLO, RTO/RPO.
-- Cân bằng độ tin cậy, latency, chi phí và giới hạn tuân thủ.
+- Distinguish failure domain, fault isolation, SPOF, common-mode failure, and blast radius.
+- Draw dependency graphs from both the request-serving path and recovery path perspectives.
+- Identify minimal cut sets and build an architectural risk register.
+- Perform basic availability calculations under explicit independence assumptions.
+- Design multi-AZ setups on ECS/ACK, ALB, and RDS; select appropriate OSS redundancy.
+- Identify logical SPOFs in RAM, KMS, DNS, NAT, CI/CD, queues, and third-party dependencies.
+- Separate HA, backup, replication, and disaster recovery (DR).
+- Design N-1 capacity, health checks, circuit breakers, timeouts, and graceful degradation.
+- Conduct safe game days and measure results against SLI/SLO, RTO/RPO.
+- Balance reliability, latency, cost, and compliance constraints.
 
-## 2. Những khái niệm nền tảng
+## 2. Foundational Concepts
 
-| Thuật ngữ | Giải thích | Ví dụ |
+| Term | Explanation | Example |
 |---|---|---|
-| **Failure domain** | Một tập tài nguyên có thể cùng bị ảnh hưởng từ nguyên nhân lỗi chung | Các Pod ở một node hoặc tài nguyên trong một AZ |
-| **SPOF** | Một điểm lỗi đơn có thể khiến một chức năng thiết yếu mất hoàn toàn | Database đơn mà mọi request checkout phải ghi |
-| **Common-mode failure** | Nhiều bản sao hỏng vì cùng một nguyên nhân | Một cấu hình sai được rollout đến toàn bộ Pods |
-| **Blast radius** | Phạm vi người dùng hoặc dịch vụ bị ảnh hưởng | Một node, một AZ, một region, mọi tenant |
-| **Fault isolation** | Ngăn sự cố ở một miền ảnh hưởng đến miền khác | Phân tán node/AZ và cô lập namespace/tài nguyên |
-| **Fault containment** | Hạn chế lỗi lan rộng | Timeout, rate limit, bulkhead, circuit breaker |
-| **Redundancy** | Có thành phần thay thế về tài nguyên hoặc dữ liệu | Nhiều ECS nodes/RDS standby/OSS ZRS |
-| **Failover** | Chuyển hoạt động sang thành phần lành | RDS primary-secondary switchover |
-| **Graceful degradation** | Vẫn cung cấp một phần chức năng đúng khi dependency hỏng | Đặt hàng hoạt động dù email xác nhận bị trì hoãn |
-| **Quorum** | Tối thiểu số thành phần đồng thuận để tiếp tục | Hệ thống cần 2 trong 3 nodes |
-| **HA** | Thiết kế giảm gián đoạn khi lỗi | Multi-zone workload và database failover |
-| **DR** | Phục hồi sau sự cố quy mô lớn | Khôi phục toàn region khác |
-| **RPO/RTO** | Mức mất dữ liệu và thời gian phục hồi mục tiêu | Tối đa 5 phút dữ liệu và 30 phút outage |
-| **SLI/SLO** | Chỉ số và mục tiêu chất lượng dịch vụ | 99,9% thao tác đặt hàng hợp lệ thành công |
+| **Failure domain** | A set of resources that can be simultaneously impacted by a shared cause of failure | Pods on a single node or resources within a single AZ |
+| **SPOF** | A single point of failure whose loss completely disables an essential function | A single database that every checkout request must write to |
+| **Common-mode failure** | Multiple replicas failing due to the exact same root cause | A bad configuration rolled out to all Pods simultaneously |
+| **Blast radius** | Scope of users or services affected by an incident | One node, one AZ, one region, or all tenants |
+| **Fault isolation** | Preventing a failure in one domain from impacting another domain | Spreading across nodes/AZs and isolating namespaces/resources |
+| **Fault containment** | Limiting how far failures propagate | Timeouts, rate limits, bulkheads, circuit breakers |
+| **Redundancy** | Having alternative components for compute or data | Multiple ECS nodes / RDS standby / OSS ZRS |
+| **Failover** | Switching operations over to a healthy component | RDS primary-secondary switchover |
+| **Graceful degradation** | Continuing to provide partial correct functionality when a dependency fails | Order placement works even if confirmation emails are delayed |
+| **Quorum** | Minimum number of agreeing components required to continue | A system requiring 2 out of 3 nodes |
+| **HA** | Design that minimizes disruption during failures | Multi-zone workloads and database failover |
+| **DR** | Recovery after a large-scale disaster | Recovering to a completely different region |
+| **RPO/RTO** | Target data loss tolerance and recovery time objective | Maximum 5 minutes of data and 30 minutes of outage |
+| **SLI/SLO** | Service quality indicators and objectives | 99.9% of valid order operations succeed |
 
-Một kiến trúc chịu được lỗi **một Pod** không có nghĩa chịu được lỗi **một node**. Một kiến trúc chịu được lỗi **một AZ** không bảo đảm chịu được lỗi **toàn region**. Khả năng chịu lỗi phải luôn được phát biểu theo **failure scenario cụ thể**.
+An architecture that tolerates the loss of **one Pod** does not automatically tolerate the loss of **one node**. An architecture that tolerates the loss of **one AZ** does not guarantee tolerance for **an entire region**. Fault tolerance must always be stated in terms of **specific failure scenarios**.
 
-## 3. Các tầng failure domain trên Alibaba Cloud
+## 3. Failure Domain Layers on Alibaba Cloud
 
-### 3.1. Fault domains vật lý và logic
+### 3.1. Physical and Logical Fault Domains
 
 ~~~mermaid
 flowchart TD
@@ -72,62 +72,62 @@ flowchart TD
     AZB --> N4["ACK node B2"]
     N1 --> P1["checkout Pod A"]
     N3 --> P2["checkout Pod B"]
-    REGION --> COMMON["Phụ thuộc logic dùng chung"]
+    REGION --> COMMON["Shared logical dependencies"]
     COMMON --> IAM["RAM / KMS / DNS"]
     COMMON --> DB["RDS / ACR / config"]
 ~~~
 
-Các lớp thường cần xét:
+Layers typically requiring evaluation:
 
-1. **Process/Pod:** JVM crash, OOM, thread starvation, config sai.
-2. **VM/node/physical host:** ECS instance, host và mạng cục bộ.
-3. **Rack/switch/storage path:** nhiều VM có thể phụ thuộc phần cứng hoặc network chung.
-4. **Availability Zone:** khu vực hạ tầng độc lập trong một region, được thiết kế để cô lập sự cố cấp AZ.
-5. **Region:** nhiều AZ cùng region vẫn chịu một số rủi ro chung.
-6. **Account/IAM/control plane:** sự cố quyền, quota, API hoặc thao tác quản trị có thể ảnh hưởng nhiều AZ/region.
-7. **Software/data/configuration:** bad release, lỗi migration, key bị thu hồi, xóa dữ liệu đã replicate.
-8. **Third party:** DNS registrar, IdP, payment provider, nhà cung cấp kết nối.
+1. **Process/Pod:** JVM crash, OOM, thread starvation, misconfiguration.
+2. **VM/node/physical host:** ECS instance, underlying host, and local networking.
+3. **Rack/switch/storage path:** multiple VMs may share underlying hardware or network paths.
+4. **Availability Zone:** independent infrastructure zone within a region, designed to isolate AZ-level failures.
+5. **Region:** multiple AZs in the same region still share certain regional risks.
+6. **Account/IAM/control plane:** permission, quota, API, or administrative operation issues can span multiple AZs/regions.
+7. **Software/data/configuration:** bad release, migration error, revoked key, or replicated data deletion.
+8. **Third party:** DNS registrar, IdP, payment provider, connectivity carrier.
 
-Theo tài liệu Alibaba Cloud, các AZ trong một region kết nối qua mạng nội bộ nhưng được thiết kế cách ly lỗi; **mức hỗ trợ AZ thay đổi theo sản phẩm**. Không thể giả định mọi dịch vụ có cùng các AZ chỉ vì ECS hỗ trợ. [ECS Regions and zones](https://www.alibabacloud.com/help/en/ecs/user-guide/regions-and-zones).
+Per Alibaba Cloud documentation, AZs within a region are connected via internal networking but designed for fault isolation; **AZ support varies by product**. One cannot assume every service supports the same AZs just because ECS does. [ECS Regions and zones](https://www.alibabacloud.com/help/en/ecs/user-guide/regions-and-zones).
 
-### 3.2. Multi-host, multi-zone và multi-region
+### 3.2. Multi-host, Multi-zone, and Multi-region
 
-| Phân bố | Lỗi có thể chịu tốt hơn | Lỗi còn tiềm ẩn |
+| Distribution | Better-tolerated failures | Remaining latent failures |
 |---|---|---|
-| Hai Pods cùng node | Một Pod/process hỏng | Node, AZ, region, config chung |
-| Hai nodes khác host cùng AZ | Một host/node hỏng | Mất AZ, network zone, DB chung |
-| Nodes hai AZ cùng region | Mất một AZ nếu đủ capacity | Mất region, IAM, DNS, config chung |
-| Nhiều regions | Mất một region nếu có DR/cutover đúng | Lỗi logic chung, operator, dữ liệu sai được replicate |
-| Nhiều accounts/regions | Một số lỗi IAM/account riêng lẻ | IdP/CI/CD/PKI, tổ chức vận hành dùng chung |
+| Two Pods on the same node | Single Pod/process crash | Node, AZ, region, shared config |
+| Two nodes on different hosts in the same AZ | Single host/node failure | Loss of AZ, network zone, shared DB |
+| Nodes across two AZs in the same region | Loss of one AZ if capacity is sufficient | Loss of region, IAM, DNS, shared config |
+| Multiple regions | Loss of one region with proper DR/cutover | Shared logic bugs, operator error, replicated bad data |
+| Multiple accounts/regions | Certain isolated IAM/account failures | Shared IdP/CI/CD/PKI, shared operations organization |
 
-**Multi-AZ không tự động là multi-region.** **Multi-region không tự động là active-active.** Một region chính và region dự phòng có thể có RTO dài nếu chưa dựng sẵn tài nguyên, replication và quy trình điều hướng traffic.
+**Multi-AZ does not automatically mean multi-region.** **Multi-region does not automatically mean active-active.** A primary and standby region can experience a long RTO if resources, replication, and traffic steering procedures are not prepared in advance.
 
-### 3.3. Failure domain không chỉ là phần cứng
+### 3.3. Failure Domains Are Not Just Hardware
 
-Một người duy nhất có quyền khôi phục KMS key hoặc thay DNS record cũng có thể là SPOF vận hành. Một pipeline deploy cùng image lỗi lên cả ba AZ có thể tạo **common-mode failure**. Một tính năng dùng chung payment provider có thể ảnh hưởng toàn bộ khách hàng dù cloud infrastructure hoàn toàn khỏe.
+A single person holding permission to recover a KMS key or update a DNS record can also be an operational SPOF. A pipeline deploying the same buggy image across all three AZs can create a **common-mode failure**. A feature relying on a shared payment provider can impact all customers even when cloud infrastructure is completely healthy.
 
-Vì vậy phân tích phải gồm **con người, quy trình, cấu hình, dữ liệu, permission và nhà cung cấp ngoài cloud**.
+Therefore, analysis must include **people, processes, configuration, data, permissions, and off-cloud providers**.
 
-## 4. Bắt đầu từ hành trình người dùng và mục tiêu chất lượng
+## 4. Start From User Journeys and Quality Objectives
 
-Không tìm SPOF bằng cách đếm tài nguyên trước; hãy xác định chức năng quan trọng:
+Do not hunt for SPOFs by counting resources first; define critical functions first:
 
-| Hành trình | Điều kiện thành công | Tác động khi mất |
+| Journey | Success condition | Impact when lost |
 |---|---|---|
-| Checkout | Đặt đơn hợp lệ, ghi bền vững và xác nhận đúng | Doanh thu và giao dịch |
-| Đăng nhập | Xác thực được tài khoản và mở phiên | Không truy cập được ứng dụng |
-| Xem catalog | Có dữ liệu sản phẩm trong thời gian chấp nhận | Giảm trải nghiệm, có thể dùng cache |
-| Tải hóa đơn | Chỉ người có quyền tải đúng hóa đơn | Ảnh hưởng dữ liệu và tuân thủ |
-| Gửi thông báo | Event được xử lý trong deadline | Có thể xử lý trễ nếu business cho phép |
-| Admin operations | Người trực có thể quan sát và can thiệp | Tăng MTTR trong incident |
+| Checkout | Place valid order, persist durably, and confirm accurately | Revenue and transactions |
+| Login | Authenticate account and establish session | Unable to access application |
+| Browse catalog | Serve product data within acceptable latency | Degraded experience; cache can be used |
+| Download invoice | Only authorized users download the right invoice | Data and compliance impact |
+| Send notifications | Events processed within deadline | Can be delayed if business permits |
+| Admin operations | On-call operators can observe and intervene | Increases MTTR during incidents |
 
-Ví dụ SLO checkout là **99,9% các thao tác hợp lệ thành công trong 30 ngày**. Hãy vẽ đường đi tất cả request phải qua, và ghi rõ phụ thuộc **bắt buộc** hoặc **có thể degrade**.
+For example, the checkout SLO is **99.9% of valid operations succeed over 30 days**. Map the path every request traverses, explicitly marking dependencies as **mandatory** or **degradable**.
 
-**Một RDS đơn có thể là SPOF của checkout**, nhưng email notification có thể không phải SPOF nếu việc gửi được tách ra bằng transactional outbox và không chặn xác nhận đơn. SPOF luôn phụ thuộc định nghĩa của **chức năng cần bảo vệ**.
+**A single RDS instance can be a SPOF for checkout**, whereas email notification may not be a SPOF if delivery is decoupled via a transactional outbox and does not block order confirmation. Whether something is a SPOF always depends on the definition of **the function being protected**.
 
-## 5. Vẽ dependency graph theo hai góc nhìn
+## 5. Drawing Dependency Graphs From Two Perspectives
 
-### 5.1. Serving graph
+### 5.1. Serving Graph
 
 ~~~mermaid
 flowchart LR
@@ -141,16 +141,16 @@ flowchart LR
     API --> AUTH["RAM / KMS / IdP"]
 ~~~
 
-Với từng nút, ghi:
+For each node, document:
 
-- Có bao nhiêu bản sao và chúng nằm ở host/AZ/region nào?
-- Nếu nút lỗi, có đường phục vụ thay thế không?
-- Các bản sao có thực sự độc lập hay cùng một upstream dependency?
-- Khi failover, mất bao lâu và có mất dữ liệu?
-- Một bản sao còn lại có đủ throughput/connection capacity?
-- Sự cố có được phát hiện bằng SLI và có owner xử lý?
+- How many replicas exist and in which hosts/AZs/regions are they placed?
+- If the node fails, is there an alternative serving path?
+- Are replicas genuinely independent or do they share an upstream dependency?
+- During failover, how long does it take and is data lost?
+- Does a single surviving replica have enough throughput/connection capacity?
+- Is the failure detected by SLIs and does it have an assigned owner?
 
-### 5.2. Recovery graph
+### 5.2. Recovery Graph
 
 ~~~mermaid
 flowchart LR
@@ -167,112 +167,112 @@ flowchart LR
     ALB --> REC["User journey recovered"]
 ~~~
 
-Một ACR repository **không nhất thiết nằm trên đường request của Pod đang chạy**, nhưng là dependency khi cần pull image cho node mới. Nếu registry không truy cập được, khả năng scale-out hoặc recovery có thể thất bại dù traffic hiện tại chưa lỗi.
+An ACR repository **is not necessarily on the request path of running Pods**, yet it is a dependency whenever new nodes must pull images. If the registry becomes unreachable, scale-out or recovery can fail even while current traffic is not yet broken.
 
-Cũng vậy, GitOps, RAM, KMS, DNS và backup có thể không được gọi ở mỗi request nhưng vẫn quyết định RTO.
+Similarly, GitOps, RAM, KMS, DNS, and backups may not be invoked on every request, yet they still dictate RTO.
 
-## 6. Dùng fault tree để phát hiện SPOF
+## 6. Using Fault Trees to Uncover SPOFs
 
-### 6.1. Top event: không thể đặt hàng
+### 6.1. Top Event: Unable to Place an Order
 
 ~~~mermaid
 flowchart TD
-    T["Checkout thất bại"] --> OR{"Một trong các nhánh gây lỗi?"}
-    OR --> NET["Không vào được API"]
-    OR --> APP["API không xử lý được"]
-    OR --> DATA["Không commit được order"]
-    NET --> DNS["DNS sai"]
-    NET --> ROUTE["ALB / Ingress lỗi"]
-    APP --> POD["Không còn Pod Ready"]
-    APP --> AUTH["Auth/secret dependency lỗi"]
-    DATA --> RDS["RDS không hoạt động"]
-    DATA --> PERM["Quyền DB bị thu hồi"]
+    T["Checkout failed"] --> OR{"Any branch causes failure?"}
+    OR --> NET["Cannot reach API"]
+    OR --> APP["API cannot process"]
+    OR --> DATA["Cannot commit order"]
+    NET --> DNS["DNS misconfigured"]
+    NET --> ROUTE["ALB / Ingress failed"]
+    APP --> POD["No Ready Pods remaining"]
+    APP --> AUTH["Auth/secret dependency failed"]
+    DATA --> RDS["RDS unavailable"]
+    DATA --> PERM["DB permissions revoked"]
 ~~~
 
-Fault tree biểu diễn quan hệ **OR/AND** giữa các lỗi. Nếu một điều kiện đơn đủ làm mất chức năng, đó có thể là SPOF; nếu cần hai lỗi độc lập đồng thời thì đó là một cơ chế redundancy có ý nghĩa.
+Fault trees represent **OR/AND** relationships between failures. If a single condition suffices to disable a function, it is potentially a SPOF; if two independent simultaneous failures are required, that represents meaningful redundancy.
 
-### 6.2. Minimal cut set
+### 6.2. Minimal Cut Sets
 
-**Cut set** là tập các lỗi cùng đủ để gây top event; **minimal cut set** là tập mà bỏ đi bất kỳ một lỗi sẽ không còn đủ gây top event.
+A **cut set** is a set of failures that together suffice to cause the top event; a **minimal cut set** is a set where removing any single failure renders it no longer sufficient to cause the top event.
 
-Các trường hợp minh họa:
+Illustrative cases:
 
-- Hệ thống có duy nhất RDS instance bắt buộc: **{RDS unavailable}** là cut set một phần tử.
-- Hai Pods độc lập, mỗi Pod đủ tải: **{Pod A down, Pod B down}** là cut set hai phần tử.
-- Hai Pods cùng một node: **{node down}** quay lại cut set một phần tử.
-- Hai AZ chạy một config sai đồng loạt: **{bad config rollout}** có thể là cut set một phần tử.
+- System with a single mandatory RDS instance: **{RDS unavailable}** is a single-element cut set.
+- Two independent Pods, each sufficient for load: **{Pod A down, Pod B down}** is a two-element cut set.
+- Two Pods on the same node: **{node down}** collapses back into a single-element cut set.
+- Two AZs running the same bad config simultaneously: **{bad config rollout}** can be a single-element cut set.
 
-Không đánh giá redundancy bằng “có hai bản sao” mà bằng **những minimal cut sets còn tồn tại** và xác suất lỗi tương quan.
+Do not evaluate redundancy by "having two replicas," but by **the minimal cut sets that remain** and the probability of correlated failures.
 
-### 6.3. Sổ kiểm kê nguyên nhân lỗi
+### 6.3. Failure Cause Inventory
 
-| Top event | Nguyên nhân đơn | Ảnh hưởng | Kiểm soát |
+| Top event | Single cause | Impact | Control |
 |---|---|---|---|
-| Không vào checkout | DNS record bị cấu hình sai | Toàn bộ client | IaC review, staged DNS change, synthetic checks |
-| Không có capacity | Mọi Pods cùng node bị mất | Cả service | Multi-node/multi-AZ scheduling |
-| Không ghi order | RDS primary đơn hỏng | Giao dịch | HA RDS multi-zone, app reconnect |
-| Không tải hóa đơn | Bucket OSS LRS mất AZ | Chức năng invoice | OSS ZRS khi phù hợp |
-| Không giải mã secret | KMS key disabled | Nhiều services | Permission/key governance, recovery plan |
-| Scale-out thất bại | ACR/pull network không hoạt động | RTO/elasticity | Registry access, image retention |
-| Các vùng hỏng đồng loạt | Bad release/config rollout | Hầu hết người dùng | Canary/phased rollout |
+| Cannot reach checkout | Misconfigured DNS record | All clients | IaC review, staged DNS changes, synthetic checks |
+| No compute capacity | All Pods lost on same node | Entire service | Multi-node/multi-AZ scheduling |
+| Cannot write order | Single RDS primary fails | Transactions | HA RDS multi-zone, app reconnect |
+| Cannot download invoice | OSS LRS bucket loses AZ | Invoice feature | OSS ZRS where appropriate |
+| Cannot decrypt secret | KMS key disabled | Multiple services | Permission/key governance, recovery plan |
+| Scale-out fails | ACR/pull network unreachable | RTO/elasticity | Registry access, image retention |
+| Multiple zones fail together | Bad release/config rollout | Most users | Canary/phased rollout |
 
-## 7. Công thức availability cơ bản và giả định
+## 7. Basic Availability Formulas and Assumptions
 
-### 7.1. Thành phần nối tiếp
+### 7.1. Series Components
 
-Nếu ba thành phần đều **bắt buộc** và các sự kiện lỗi có thể giả định độc lập:
+If three components are all **mandatory** and failure events can be assumed independent:
 
 \[
 A_{\text{system}}=A_1A_2A_3
 \]
 
-Với mỗi thành phần đạt **99,9%**:
+With each component achieving **99.9%**:
 
 \[
-0{,}999^3 \approx 0{,}997003
+0.999^3 \approx 0.997003
 \]
 
-Tức **99,7003%**. Đường request có càng nhiều phụ thuộc bắt buộc, availability toàn chuỗi có thể giảm.
+That is **99.7003%**. The more mandatory dependencies on the request path, the lower the end-to-end availability can drop.
 
-### 7.2. Hai bản sao song song
+### 7.2. Two Parallel Replicas
 
-Nếu hai instance độc lập, mỗi instance có availability \(A\), **một instance đủ capacity** và failover hoạt động:
+If two independent instances each have availability \(A\), **one instance has sufficient capacity**, and failover works:
 
 \[
 A_{\text{parallel}} = 1-(1-A)^2
 \]
 
-Với \(A=0{,}99\), kết quả bằng **99,99%**. Nhưng nếu cả hai Pods chung AZ, lỗi AZ làm chúng cùng hỏng, nên giả định độc lập không còn đúng.
+With \(A=0.99\), the result is **99.99%**. However, if both Pods share an AZ, an AZ failure breaks both together, invalidating the independence assumption.
 
-### 7.3. Quorum hai trong ba
+### 7.3. Two-of-Three Quorum
 
-Với ba node độc lập, yêu cầu ít nhất hai node:
+With three independent nodes requiring at least two healthy nodes:
 
 \[
 A_{2/3}=3A^2(1-A)+A^3 = 3A^2-2A^3
 \]
 
-Với \(A=0{,}99\), kết quả **99,9702%**. Quorum thật còn chịu ảnh hưởng network partitions, consensus, leader election, dữ liệu và phân bố địa lý.
+With \(A=0.99\), the result is **99.9702%**. Real-world quorum is further affected by network partitions, consensus, leader election, data state, and geographic distribution.
 
 ### 7.4. MTBF/MTTR
 
-Trong mô hình repairable component đơn giản:
+In a simple repairable-component model:
 
 \[
 A\approx \frac{MTBF}{MTBF+MTTR}
 \]
 
-**MTBF** là mean time between failures, **MTTR** là mean time to repair/restore theo định nghĩa được dùng. Giảm số lần hỏng giúp cải thiện độ tin cậy; giảm thời gian phát hiện và khôi phục giúp giảm downtime.
+**MTBF** is mean time between failures, and **MTTR** is mean time to repair/restore under the chosen definition. Reducing failure frequency improves reliability; reducing detection and recovery time reduces downtime.
 
-**Cảnh báo:** các công thức là ví dụ toán học có điều kiện, **không dùng để suy ra SLA thực tế** khi các lỗi cùng AZ/region, cấu hình và account có tương quan. Failover có thể cần thời gian, và replica còn lại có thể quá tải.
+**Warning:** these formulas are conditional mathematical illustrations, **not meant to derive real-world SLAs** when failures across AZs/regions, configuration, and accounts are correlated. Failover takes time, and surviving replicas can become overloaded.
 
-## 8. Kiến trúc có nhiều replicas nhưng vẫn còn điểm lỗi đơn
+## 8. Architectures With Many Replicas That Still Have Single Points of Failure
 
-Giả sử:
+Suppose:
 
 ~~~mermaid
 flowchart LR
-    U["Client"] --> ALB["ALB chỉ AZ A"]
+    U["Client"] --> ALB["AZ-A-only ALB"]
     ALB --> N["1 ACK node"]
     N --> P1["Pod 1"]
     N --> P2["Pod 2"]
@@ -283,31 +283,31 @@ flowchart LR
     P1 --> O[("OSS LRS")]
 ~~~
 
-Các SPOF hoặc rủi ro:
+SPOFs or risks:
 
-1. Ba Pods chung node → mất node làm mất toàn bộ API.
-2. Node và ALB cùng AZ A → mất AZ A làm mất toàn bộ đường phục vụ.
-3. RDS Basic không có standby HA như RDS High-availability Edition.
-4. OSS LRS bảo vệ trước một số lỗi phần cứng, không đủ bảo đảm khi toàn AZ ngừng.
-5. Một GitOps config sai có thể làm cả ba Pods lỗi.
-6. Queue/email/purchase dependencies còn phải được phân loại bắt buộc/tùy chọn.
-7. Chưa có phương án khi một region hoặc tài khoản bị sự cố.
+1. All three Pods share one node → losing the node takes down the entire API.
+2. Node and ALB are both in AZ A → losing AZ A takes down the entire serving path.
+3. RDS Basic lacks HA standby unlike RDS High-availability Edition.
+4. OSS LRS protects against certain hardware faults, which is insufficient if an entire AZ goes down.
+5. A single bad GitOps config can break all three Pods.
+6. Queue/email/purchase dependencies must still be classified as mandatory or optional.
+7. No plan exists when an entire region or account experiences an incident.
 
-**Không kết luận mọi ALB logical instance đơn là SPOF.** ALB là managed service có multi-zone architecture; cần kiểm tra instance settings, server groups, health checks và các backend. Tương tự, một endpoint RDS có thể trỏ đến cụm HA; phải kiểm tra edition và placement.
+**Do not conclude every single logical ALB instance is a SPOF.** ALB is a managed service with a multi-zone architecture; you must inspect instance settings, server groups, health checks, and backends. Likewise, a single RDS endpoint may front an HA cluster; you must verify the edition and placement.
 
-## 9. Thiết kế multi-AZ chịu mất một AZ
+## 9. Multi-AZ Design to Survive an AZ Loss
 
-Một cải tiến có thể gồm:
+Improvements may include:
 
-- ALB cấu hình hai hoặc nhiều AZ theo khả năng của region.
-- ACK node pools ở vSwitches thuộc AZ khác nhau, có khả năng phân bố cân bằng.
-- checkout-api replicas được phân tán theo hostname và zone.
-- Capacity dự phòng để một AZ còn đủ sức phục vụ khi AZ còn lại lỗi.
-- RDS High-availability/Cluster Edition với primary/standby theo AZ phù hợp.
-- OSS ZRS ở region/storage class hỗ trợ nếu yêu cầu chịu mất AZ.
-- Messaging và cache có HA/capacity riêng, không tự giả định cùng khả năng với ECS.
-- Secret/IAM/DNS/GitOps/ACR có đường phục hồi và thay đổi được kiểm soát.
-- Backup/PITR và DR region riêng cho lỗi không thể giải quyết bằng HA.
+- ALB configured across two or more AZs depending on regional availability.
+- ACK node pools placed in vSwitches belonging to distinct AZs with balanced distribution capability.
+- `checkout-api` replicas spread by hostname and zone.
+- Spare capacity so one surviving AZ can handle full load when the other AZ fails.
+- RDS High-availability/Cluster Edition with primary/standby placed across appropriate AZs.
+- OSS ZRS in supported regions/storage classes if AZ loss survival is required.
+- Messaging and cache with their own HA/capacity, rather than assuming they match ECS capabilities.
+- Secret/IAM/DNS/GitOps/ACR with recovery paths and controlled change processes.
+- Backup/PITR and a separate DR region for failures HA cannot solve.
 
 ~~~mermaid
 flowchart TD
@@ -316,53 +316,53 @@ flowchart TD
     ALB --> B["AZ B: ACK nodes / checkout Pods"]
     A --> DB["RDS multi-zone HA"]
     B --> DB
-    A --> OSS["OSS ZRS trong region"]
+    A --> OSS["OSS ZRS in region"]
     B --> OSS
     A --> Q["Durable queue + outbox"]
     B --> Q
     DB --> BACKUP["PITR/Backup + DR plan"]
 ~~~
 
-Một hệ thống **không đạt mục tiêu chịu mất AZ** nếu một AZ vẫn phụ thuộc duy nhất vào thành phần khác nằm ở AZ bị mất, hoặc AZ còn lại thiếu network/capacity/permission.
+A system **fails to achieve AZ-loss tolerance** if one AZ still uniquely depends on a component located in the lost AZ, or if the surviving AZ lacks networking/capacity/permissions.
 
-## 10. ECS: host-level isolation và deployment sets
+## 10. ECS: Host-Level Isolation and Deployment Sets
 
-Alibaba Cloud ECS có **deployment sets** để điều khiển placement của instances trên physical hosts/racks/switches theo chiến lược high availability hoặc low latency, tùy instance family và zone được hỗ trợ.
+Alibaba Cloud ECS provides **deployment sets** to control placement of instances across physical hosts/racks/switches using high availability or low latency strategies, depending on supported instance families and zones.
 
-- Spread qua host/rack giúp giảm nguy cơ lỗi phần cứng chung trong AZ.
-- Spread qua AZ giúp giảm nguy cơ lỗi toàn một AZ.
-- Yêu cầu placement càng nghiêm, có thể càng khó cấp đủ capacity ở AZ/instance family cụ thể.
-- Một instance type không hỗ trợ deployment set strategy phải có lựa chọn khác.
+- Spreading across hosts/racks reduces shared hardware failure risk within an AZ.
+- Spreading across AZs reduces the risk of losing an entire AZ.
+- Stricter placement constraints can make it harder to provision sufficient capacity in specific AZs or instance families.
+- Instance types that do not support a deployment set strategy must have an alternative plan.
 
-[Tài liệu ECS deployment sets](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-43).
+[ECS deployment sets documentation](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-43).
 
-### 10.1. Checklist ECS
+### 10.1. ECS Checklist
 
-| Câu hỏi | Vì sao quan trọng |
+| Question | Why it matters |
 |---|---|
-| Có mấy instances và AZ nào? | Biết miền lỗi thực tế |
-| Những instance cùng host/rack không? | Phát hiện lỗi phần cứng chung |
-| Autoscaling có thể tạo instance ở AZ còn lại? | Bảo đảm capacity phục hồi |
-| Security Group/role có đúng cho instance mới? | Tránh instance được tạo nhưng không phục vụ được |
-| Có image/snapshot/IaC và backup dữ liệu không? | Giảm thời gian tái tạo |
-| Local disk chứa state quan trọng không? | Tránh mất dữ liệu khi host chết |
-| ALB health checks có gỡ instance không khỏe? | Giảm lỗi tới người dùng |
+| How many instances exist and in which AZs? | Reveals the actual failure domain |
+| Are instances on the same host/rack? | Detects shared hardware failure risk |
+| Can Auto Scaling launch instances in the surviving AZ? | Ensures recovery capacity |
+| Are Security Groups/roles correct for new instances? | Prevents instances launching without being able to serve |
+| Do images/snapshots/IaC and data backups exist? | Reduces rebuild time |
+| Do local disks hold critical state? | Prevents data loss when a host dies |
+| Do ALB health checks remove unhealthy instances? | Reduces errors reaching users |
 
-## 11. ACK: phân phối Pods theo failure domain
+## 11. ACK: Distributing Pods Across Failure Domains
 
-### 11.1. Deployment replicas không phải topology guarantee
+### 11.1. Deployment Replicas Are Not a Topology Guarantee
 
-Replicas: 3 biểu thị mong muốn ba Pod hoạt động, **không bảo đảm** chúng ở ba AZ hay ba nodes. ACK hỗ trợ multi-zone node pools và node topology labels; kết hợp với scheduler topology spread constraints có thể cải thiện phân bố.
+`replicas: 3` expresses a desired count of three running Pods; it **does not guarantee** they run across three AZs or three nodes. ACK supports multi-zone node pools and node topology labels; combining these with scheduler topology spread constraints improves distribution.
 
-Thông thường node có:
+Typically nodes carry:
 
-- **kubernetes.io/hostname** — phân biệt node.
-- **topology.kubernetes.io/zone** — phân biệt availability zone.
-- **topology.kubernetes.io/region** — phân biệt region.
+- **kubernetes.io/hostname** — distinguishes nodes.
+- **topology.kubernetes.io/zone** — distinguishes availability zones.
+- **topology.kubernetes.io/region** — distinguishes regions.
 
-[Tài liệu ACK cluster HA](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/cluster-high-availability-architecture-recommend-configuration).
+[ACK cluster HA documentation](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/cluster-high-availability-architecture-recommend-configuration).
 
-### 11.2. Deployment YAML minh họa
+### 11.2. Illustrative Deployment YAML
 
 ~~~yaml
 apiVersion: apps/v1
@@ -422,22 +422,22 @@ spec:
             periodSeconds: 10
 ~~~
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-1. Image digest và domain là placeholder, phải thay bằng artifact thật.
-2. Node pools phải có hai AZ với node labels đúng và đủ CPU/memory.
-3. Nếu chỉ có một AZ đủ điều kiện, DoNotSchedule có thể khiến Pods Pending.
-4. Theo hai AZ, bốn replicas có thể được chia 2–2. Khi một AZ mất, còn hai Pods, nên **hai Pods còn lại phải có đủ capacity** nếu yêu cầu là không giảm throughput.
-5. Soft hostname spread không bảo đảm mỗi Pod khác node; muốn hard isolation phải đánh giá thêm pod anti-affinity hoặc DoNotSchedule.
-6. Readiness/liveness chỉ hoạt động nếu Spring Boot Actuator được cài và bật probes.
-7. Readiness nên xác nhận khả năng xử lý request; liveness không nên restart mọi Pod chỉ vì DB ngừng ngắn hạn.
-8. Resource requests/limits, quota và rolling update strategy phải được hiệu chỉnh theo tải thực tế.
+1. The image digest and domain are placeholders and must be replaced with real artifacts.
+2. Node pools must span two AZs with accurate node labels and adequate CPU/memory.
+3. If only one AZ is eligible, `DoNotSchedule` can leave Pods Pending.
+4. Across two AZs, four replicas may split 2–2. When one AZ is lost, two Pods remain, so **those two remaining Pods must have enough capacity** if the requirement is zero throughput drop.
+5. Soft hostname spread does not guarantee each Pod sits on a separate node; hard isolation requires evaluating pod anti-affinity or `DoNotSchedule`.
+6. Readiness/liveness probes only work if Spring Boot Actuator is installed and probes are enabled.
+7. Readiness should verify request-serving capability; liveness should not restart every Pod just because the DB has a brief hiccup.
+8. Resource requests/limits, quotas, and rolling update strategy must be tuned to actual load.
 
-### 11.3. Pod anti-affinity
+### 11.3. Pod Anti-Affinity
 
-Pod anti-affinity giúp ưu tiên hoặc bắt buộc không đặt các Pod giống nhau lên cùng node/zone. **requiredDuringSchedulingIgnoredDuringExecution** có thể khiến Pod Pending khi thiếu eligible nodes; **preferredDuringSchedulingIgnoredDuringExecution** không bảo đảm kết quả tuyệt đối.
+Pod anti-affinity expresses preferences or hard requirements not to co-locate identical Pods on the same node/zone. **requiredDuringSchedulingIgnoredDuringExecution** can leave Pods Pending when eligible nodes are scarce; **preferredDuringSchedulingIgnoredDuringExecution** does not guarantee strict separation.
 
-Đừng dùng hard anti-affinity theo zone với ba replicas trong khi chỉ có hai zones eligible nếu mục tiêu là ba Pods đều Ready: replica thứ ba có thể không schedule được.
+Do not use hard zone anti-affinity with three replicas when only two eligible zones exist if all three Pods must be Ready: the third replica will not schedule.
 
 ### 11.4. PodDisruptionBudget
 
@@ -454,73 +454,73 @@ spec:
       app: checkout-api
 ~~~
 
-Với bốn Pods, PDB muốn tối thiểu ba Pods available khi thực hiện **voluntary evictions** tuân theo Eviction API, ví dụ một số thao tác drain node. **PDB không chống được mất điện, lỗi AZ hoặc node đột ngột chết**. Khi mất AZ khiến hai Pods mất, PDB vẫn không thể giữ ba Pods.
+With four Pods, this PDB seeks at least three Pods available during **voluntary evictions** obeying the Eviction API, such as certain node drain operations. **PDB does not prevent power loss, AZ failures, or sudden node deaths.** When an AZ outage takes down two Pods, the PDB still cannot preserve three Pods.
 
-Nếu PDB quá chặt, vận hành/drain/upgrade có thể bị chặn lâu. Phải cân bằng với rollout strategy và đủ capacity.
+If a PDB is overly strict, operations/drains/upgrades can be blocked indefinitely. Balance it against rollout strategy and sufficient capacity.
 
-### 11.5. Autoscaling và giới hạn quota
+### 11.5. Autoscaling and Quota Limits
 
-HPA/cluster autoscaler không tự giải quyết mọi sự cố:
+HPA/cluster autoscaler do not automatically solve every incident:
 
-- Không đủ IP ở vSwitch → Pod/ENI không cấp được.
-- AZ lành không đủ vCPU quota hoặc instance types → node không tạo được.
-- Registry ACR inaccessible → image mới không pull được.
-- RDS connection limit đầy → thêm Pod làm lỗi nặng hơn.
-- Metrics pipeline không còn hoạt động → HPA ra quyết định kém.
-- Scale-out mất thời gian lâu hơn RTO.
+- Exhausted IPs in a vSwitch → Pods/ENIs cannot be allocated.
+- Insufficient vCPU quota or instance types in the healthy AZ → new nodes cannot be provisioned.
+- Inaccessible ACR registry → new images cannot be pulled.
+- Exhausted RDS connection limit → adding Pods worsens failures.
+- Broken metrics pipeline → HPA makes poor scaling decisions.
+- Scale-out takes longer than RTO.
 
-Để chịu mất AZ, cần **headroom đã đo**, không chỉ một rule autoscaling chưa từng được diễn tập.
+Surviving an AZ loss requires **measured headroom**, not merely an unverified autoscaling rule.
 
-## 12. ALB: multi-zone, health checks và giới hạn
+## 12. ALB: Multi-Zone, Health Checks, and Limitations
 
-Alibaba Cloud Application Load Balancer hỗ trợ multi-zone. Khi region hỗ trợ nhiều AZ, tài liệu khuyến nghị cấu hình ít nhất hai AZ để tăng availability; các vSwitches phải tương ứng với AZ được chọn. [ALB overview](https://www.alibabacloud.com/help/en/slb/application-load-balancer/what-is-alb).
+Alibaba Cloud Application Load Balancer supports multi-zone deployment. When a region supports multiple AZs, documentation recommends configuring at least two AZs to increase availability; vSwitches must correspond to the selected AZs. [ALB overview](https://www.alibabacloud.com/help/en/slb/application-load-balancer/what-is-alb).
 
-Một review ALB:
+An ALB review checklist:
 
-1. Instance thực sự bật hai AZ hay chỉ một?
-2. Đã cấp đủ IP trong mỗi ALB vSwitch?
-3. Server groups có backend ở các AZ lành?
-4. Health checks đúng port/path, timeout, thresholds?
-5. Security Group cho phép probe/traffic theo topology?
-6. Có session stickiness làm traffic dồn vào backend không?
-7. Khi một AZ mất, các backend còn lại có đủ RPS không?
-8. Có đo 5xx/latency ở ALB và checkout business SLI không?
+1. Are two AZs actually enabled on the instance, or only one?
+2. Are sufficient IPs reserved in each ALB vSwitch?
+3. Do server groups have backends in healthy AZs?
+4. Do health checks target the right port/path, timeouts, and thresholds?
+5. Do Security Groups allow probes and traffic matching the topology?
+6. Does session stickiness skew traffic onto specific backends?
+7. When one AZ is lost, do surviving backends have enough RPS capacity?
+8. Are 5xx/latency measured at ALB alongside checkout business SLIs?
 
-### 12.1. Health check không thay business health
+### 12.1. Health Checks Do Not Replace Business Health
 
-Ứng dụng có thể trả 200 tại một đường health nhưng vẫn không commit được orders. Vì thế dùng cả **readiness** và **business SLI**.
+An application can return 200 on a health path while still failing to commit orders. Therefore, use both **readiness** and **business SLIs**.
 
-Đặc tính quan trọng theo tài liệu ALB: khi tất cả backend trong một server group bị coi unhealthy, ALB có thể **tiếp tục forward request theo thuật toán (fail-open)** thay vì từ chối toàn bộ. Không giả định mọi request tự động bị loại khi toàn bộ backend unhealthy. [ALB Health Checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check).
+Important behavior per ALB documentation: when all backends in a server group are marked unhealthy, ALB may **continue forwarding requests according to the scheduling algorithm (fail-open)** instead of rejecting everything. Do not assume all requests are automatically blocked when all backends fail health checks. [ALB Health Checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check).
 
-## 13. RDS: điểm lỗi đơn ở đường ghi dữ liệu
+## 13. RDS: Single Point of Failure on the Write Path
 
-RDS là managed service, nhưng availability phụ thuộc **engine, edition và topology**. Ví dụ RDS MySQL:
+RDS is a managed service, but availability depends on **engine, edition, and topology**. For example, RDS MySQL:
 
-- **Basic Edition** không có standby high-availability như HA edition.
-- **High-availability Edition** có primary/secondary; có thể single-zone hoặc multi-zone.
-- **Cluster Edition** có mô hình cluster và khả năng đọc riêng, tùy phiên bản/engine.
-- Multi-zone primary/secondary giúp chịu lỗi AZ tốt hơn single-zone.
-- Khi switchover, kết nối DB có thể bị đóng và ứng dụng phải reconnect.
+- **Basic Edition** does not have high-availability standby like the HA edition.
+- **High-availability Edition** has primary/secondary and can be single-zone or multi-zone.
+- **Cluster Edition** uses a cluster model with separate read capabilities, depending on version/engine.
+- Multi-zone primary/secondary provides better AZ fault tolerance than single-zone.
+- During switchover, DB connections may be closed and applications must reconnect.
 
-[Tài liệu RDS high availability](https://www.alibabacloud.com/help/en/rds/product-overview/high-availability-and-disaster-recovery), [RDS MySQL HA edition](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition).
+[RDS high availability documentation](https://www.alibabacloud.com/help/en/rds/product-overview/high-availability-and-disaster-recovery), [RDS MySQL HA edition](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition).
 
-### 13.1. Rà soát RDS
+### 13.1. RDS Review
 
-| Thiết kế | Rủi ro | Biện pháp |
+| Design | Risk | Mitigation |
 |---|---|---|
-| Một RDS Basic instance | Lỗi instance/AZ ảnh hưởng writes | HA edition và DR theo BIA |
-| HA nhưng cùng AZ | Chịu lỗi host, chưa bảo vệ toàn AZ | Primary/secondary khác AZ |
-| Có read replica | Replica read-only không tự là write standby | Xem topology/failover semantics |
-| App pin IP primary | Sau failover app không reconnect | Dùng endpoint phù hợp và connection handling |
-| Quá nhiều DB connections | Mở rộng Pods gây quá tải DB | Pool sizing, limits, monitoring |
-| Cùng một DB password lộ/thu hồi | Nhiều services lỗi cùng lúc | Secrets governance, scoped identity |
-| Replication nhưng không backup | Lỗi logic lan sang standby | PITR, retention, restore drill |
+| Single RDS Basic instance | Instance/AZ failure impacts writes | HA edition and DR per BIA |
+| HA in the same AZ | Survives host failure, not entire AZ outage | Primary/secondary in separate AZs |
+| Having a read replica | Read-only replica is not automatically a write standby | Check topology/failover semantics |
+| App pins primary IP | App fails to reconnect after failover | Use managed endpoint and connection handling |
+| Excessive DB connections | Scaling Pods overwhelms the DB | Pool sizing, limits, monitoring |
+| Single shared DB password leaked/revoked | Multiple services fail together | Secrets governance, scoped identity |
+| Replication without backups | Logical errors replicate to standby | PITR, retention, restore drills |
 
-### 13.2. Xử lý kết nối Java
+### 13.2. Java Connection Handling
 
-Khi RDS failover, dùng connection pool có timeout/validation phù hợp, retry có giới hạn với các thao tác idempotent, và kiểm tra transaction semantics. Không retry mù các giao dịch thanh toán hay order creation khi chưa có idempotency key.
+During RDS failover, use a connection pool with proper timeouts/validation, bounded retries for idempotent operations, and check transaction semantics. Do not blindly retry payments or order creation without an idempotency key.
 
-Ví dụ Spring Boot YAML, với dữ liệu môi trường đã được cấp an toàn:
+Spring Boot YAML example, with environment values supplied securely:
 
 ~~~yaml
 spring:
@@ -534,37 +534,37 @@ spring:
       validation-timeout: 1000
 ~~~
 
-Các chuỗi chỉ là placeholder. **Không lưu password trong source**; triển khai thực phải nạp từ secret store/identity và cấu hình environment chính xác. Các giá trị pool và timeout phải điều chỉnh theo workload/RDS instance limits.
+These strings are placeholders only. **Never store passwords in source code**; real deployments must load them from a secret store/identity and configure environments accurately. Pool sizes and timeouts must be tuned for the workload and RDS instance limits.
 
-RDS HA giúp giảm gián đoạn do primary lỗi nhưng **không thay backup/PITR**. Một DELETE sai hoặc migration hỏng có thể replicate sang secondary.
+RDS HA reduces disruption from primary failure, **but does not replace backup/PITR**. An erroneous DELETE or broken migration can replicate straight to the secondary.
 
-## 14. OSS: LRS, ZRS và DR region
+## 14. OSS: LRS, ZRS, and DR Region
 
-Với Object Storage Service:
+For Object Storage Service:
 
-- **LRS (Locally Redundant Storage):** dữ liệu được nhân bản trên các thiết bị trong một AZ; phù hợp chịu lỗi thiết bị nhưng không bảo đảm truy cập nếu AZ mất.
-- **ZRS (Zone-Redundant Storage):** dữ liệu phân tán giữa các AZ trong một region hỗ trợ; chịu lỗi AZ tốt hơn.
-- **CRR (Cross-Region Replication):** sao chép giữa regions cho kịch bản DR region, có replication lag và không thay backup history/versioning.
+- **LRS (Locally Redundant Storage):** data is replicated across devices within a single AZ; protects against device failures but does not guarantee access if that AZ is lost.
+- **ZRS (Zone-Redundant Storage):** data is distributed across multiple AZs in supported regions; tolerates AZ outages better.
+- **CRR (Cross-Region Replication):** replicates across regions for regional DR scenarios; incurs replication lag and does not replace backup history/versioning.
 
-[Tài liệu OSS Storage Redundancy](https://www.alibabacloud.com/help/en/oss/user-guide/overview-of-storage-redundancy-types/).
+[OSS Storage Redundancy documentation](https://www.alibabacloud.com/help/en/oss/user-guide/overview-of-storage-redundancy-types/).
 
-Ví dụ checkout Pods và RDS đã multi-zone, nhưng hóa đơn ở bucket OSS LRS thuộc failure domain của AZ A. Nếu AZ A ngừng, chức năng tải hóa đơn vẫn có thể hỏng dù application còn hoạt động ở AZ B.
+For example, checkout Pods and RDS may be multi-zone, while invoices sit in an OSS LRS bucket in AZ A's failure domain. If AZ A goes down, invoice download can still fail even though the application continues running in AZ B.
 
-**Durability khác availability:** data copies có thể còn nguyên nhưng dịch vụ tạm không truy cập được. Đồng thời ZRS/CRR không thay thế versioning và backup khi dữ liệu bị ghi đè/xóa nhầm.
+**Durability differs from availability:** data copies may remain intact while the service is temporarily inaccessible. Likewise, ZRS/CRR do not replace versioning and backups when data is accidentally overwritten or deleted.
 
-## 15. VPC, NAT, DNS và đường đi mạng
+## 15. VPC, NAT, DNS, and Network Paths
 
-Những lỗi ít dễ thấy:
+Subtle failure modes:
 
-- Hai vSwitch nhưng cùng một AZ.
-- ALB multi-zone nhưng backend chạy cùng một AZ.
-- vSwitch CIDR cạn IP khi autoscaler tạo Pod mới.
-- Một Security Group rule chung chặn mọi backend.
-- Một egress proxy/NAT path không có phương án dự phòng phù hợp.
-- DNS record, domain registrar hoặc TLS certificate lỗi.
-- Một third-party allowlist IP chỉ nhận egress từ AZ chính.
+- Two vSwitches located in the same AZ.
+- Multi-zone ALB pointing to backends running in a single AZ.
+- vSwitch CIDR exhausting IPs when the autoscaler launches new Pods.
+- A shared Security Group rule blocking all backends.
+- A single egress proxy/NAT path lacking an appropriate redundancy plan.
+- Misconfigured DNS records, domain registrar, or expired TLS certificates.
+- A third-party IP allowlist permitting egress only from the primary AZ.
 
-### 15.1. Kiểm tra traffic path
+### 15.1. Inspecting Traffic Paths
 
 ~~~text
 Client -> DNS -> ALB/WAF -> ACK service -> RDS/OSS/Queue
@@ -574,54 +574,54 @@ ACK Pod -> RAM/STS/KMS -> credentials
 ACK Pod -> DNS/NAT/private endpoints -> ACR/External APIs
 ~~~
 
-Đánh giá mỗi bước về lỗi một thành phần, một AZ, region và cấu hình chung.
+Evaluate every hop for single-component, single-AZ, regional, and shared-configuration failures.
 
-Managed NAT/ALB/DNS có thể có HA nội bộ; đừng kết luận chúng là SPOF vật lý chỉ từ số resource logical. Cần xem **cam kết/dạng HA thực tế, phụ thuộc route và access model**.
+Managed NAT/ALB/DNS may have built-in HA; do not assume they are physical SPOFs solely from the number of logical resources. Examine **actual HA guarantees/models, route dependencies, and access models**.
 
-### 15.2. DNS failover có thời gian thực
+### 15.2. DNS Failover Takes Real Time
 
-DNS failover có thể cần thời gian do TTL/cache/client behavior; không tự động tức thời khi đổi record. Khi chuyển region, còn cần xác minh dữ liệu ở region đích nhất quán và không có hai writers gây split-brain.
+DNS failover takes time due to TTL/caches/client behavior; it is never instantaneous upon updating a record. When switching regions, also verify that target region data is consistent and two writers cannot cause split-brain.
 
-## 16. RAM, KMS, control plane và common-mode failure
+## 16. RAM, KMS, Control Plane, and Common-Mode Failures
 
-Một số SPOF logic quan trọng:
+Important logical SPOFs:
 
-| Thành phần | Kịch bản | Hậu quả |
+| Component | Scenario | Consequence |
 |---|---|---|
-| RAM role | Policy bị đổi khiến tất cả Pods mất quyền OSS | Nhiều AZ cùng lỗi |
-| STS token | Không refresh được credential | Ứng dụng dừng khi credential hết hạn |
-| KMS key | Key bị vô hiệu hóa hoặc mất quyền decrypt | Secrets và dữ liệu mã hóa không dùng được |
-| IdP | Token validation/issuer không truy cập được | Đăng nhập/auth lỗi hàng loạt |
-| CI/CD | Bad image deploy tới mọi AZ | Common-mode software failure |
-| GitOps | Sai config đồng bộ tất cả namespaces | Toàn hệ thống hỏng |
-| DNS/Certificate | Expired cert hoặc DNS sai | Client không vào được |
-| ACR | Không pull được khi node mới được tạo | Giảm recovery/scaling capacity |
-| Operations | Chỉ một người biết cách restore | MTTR tăng khi người đó vắng mặt |
+| RAM role | Policy change strips OSS access from all Pods | Multiple AZs fail together |
+| STS token | Credential refresh fails | App stops when credentials expire |
+| KMS key | Key disabled or decrypt permission lost | Secrets and encrypted data become unusable |
+| IdP | Token validation/issuer unreachable | Widespread login/auth failures |
+| CI/CD | Bad image deployed to all AZs | Common-mode software failure |
+| GitOps | Bad config synced across all namespaces | Entire system breaks |
+| DNS/Certificate | Expired cert or wrong DNS | Clients cannot connect |
+| ACR | Pull fails when new nodes launch | Degrades recovery/scaling capacity |
+| Operations | Only one person knows how to restore | MTTR spikes when that person is unavailable |
 
-Phải phân biệt **data plane** đang xử lý request và **control plane** tạo/đổi tài nguyên. Một control-plane outage có thể không làm Pods đang chạy chết ngay nhưng khiến hệ thống không thể heal, scale hoặc đổi routing.
+Distinguish the **data plane** serving requests from the **control plane** creating/modifying resources. A control-plane outage might not immediately kill running Pods, yet it prevents the system from self-healing, scaling, or updating routes.
 
-Để giảm correlated risk:
+To reduce correlated risk:
 
-- RAM roles và secrets theo least privilege.
-- Quy trình rotate key/cert đã thử, không đổi đồng loạt thiếu guardrails.
-- Tách quyền deploy và sửa audit/config ở những nơi thích hợp.
-- Phased rollout, canary, code review và IaC change sets.
-- Break-glass access có audit và hơn một operator được đào tạo.
-- Kiểm tra recovery graph thay vì chỉ current traffic graph.
+- Follow least privilege for RAM roles and secrets.
+- Use tested key/cert rotation procedures rather than unguarded global swaps.
+- Separate deploy permissions from audit/config modification where appropriate.
+- Use phased rollouts, canaries, code reviews, and IaC change sets.
+- Maintain audited break-glass access with more than one trained operator.
+- Test the recovery graph, not only the current traffic graph.
 
-## 17. Queue và phụ thuộc bất đồng bộ
+## 17. Queues and Asynchronous Dependencies
 
-Queue có thể giúp **giảm coupling**, nhưng vẫn có fault domains riêng:
+Queues can help **decouple components**, yet still carry their own fault domains:
 
-- Dịch vụ queue có HA theo edition/scope lỗi cần bảo vệ không?
-- Producer có cần queue success trước khi xác nhận order?
-- Event có lưu bền vững, TTL/retention, DLQ?
-- Consumer replicas có phân bố qua AZ?
-- Retry có gây trùng hóa đơn hoặc thanh toán?
-- Khi queue lỗi, app có thể ghi outbox rồi phát lại không?
-- Có metrics queue age/backlog/consumer errors không?
+- Does the queue service have HA matching the edition/failure scope being protected against?
+- Does the producer require queue success before confirming an order?
+- Are events persisted durably with TTL/retention and a DLQ?
+- Are consumer replicas distributed across AZs?
+- Could retries cause duplicate invoices or double payments?
+- If the queue fails, can the app write to an outbox and replay later?
+- Are queue age, backlog, and consumer error metrics monitored?
 
-### 17.1. Transactional outbox
+### 17.1. Transactional Outbox
 
 ~~~text
 POST /orders
@@ -629,32 +629,32 @@ POST /orders
       insert orders
       insert outbox_events (eventId, orderId, type)
   -> commit
-  -> trả xác nhận đặt hàng
+  -> return order confirmation
 
 Worker:
-  -> đọc outbox chưa phát
-  -> gửi event với eventId bất biến
-  -> đánh dấu đã phát
-  -> consumer xử lý idempotent
+  -> read unpublished outbox rows
+  -> publish event with immutable eventId
+  -> mark published
+  -> consumer processes idempotently
 ~~~
 
-Cách này giúp checkout không phải chờ broker ngay lúc commit. Nhưng cần idempotency và reconciliation; **không tự bảo đảm exactly-once end-to-end** khi worker retry.
+This prevents checkout from blocking on the broker at commit time. However, it requires idempotency and reconciliation; it **does not automatically guarantee end-to-end exactly-once delivery** when workers retry.
 
-## 18. Cô lập lỗi ở Java: timeout, retry, circuit breaker
+## 18. Fault Containment in Java: Timeouts, Retries, and Circuit Breakers
 
-### 18.1. Timeout
+### 18.1. Timeouts
 
-Nếu inventory service bị chậm, không để vô hạn số request checkout giữ threads và connections. Đặt connection/read/request timeouts với ngân sách tổng hợp theo SLO.
+If the inventory service slows down, never let unbounded checkout requests hold threads and connections. Configure connection, read, and request timeouts within an overall budget aligned to the SLO.
 
-### 18.2. Retry có giới hạn
+### 18.2. Bounded Retries
 
-Dùng backoff+jitter và chỉ retry cho thao tác có thể lặp an toàn. Nếu gateway, service, SDK và DB driver đều retry ba lần, một request có thể tạo rất nhiều truy cập downstream (**retry amplification**), làm sự cố nhỏ thành outage lớn.
+Use backoff + jitter and retry only operations safe to repeat. If the gateway, service, SDK, and DB driver each retry three times, one request can trigger a flood of downstream calls (**retry amplification**), turning a minor blip into a major outage.
 
-### 18.3. Circuit breaker và bulkhead
+### 18.3. Circuit Breakers and Bulkheads
 
-Circuit breaker tạm ngắt gọi một dependency đang lỗi để giảm áp lực. Bulkhead tách thread pools/concurrency để lỗi inventory không làm nghẽn auth/catalog. Khi dependency phục hồi, hệ thống phải mở lại có kiểm soát.
+A circuit breaker temporarily stops calling a failing dependency to relieve pressure. A bulkhead isolates thread pools/concurrency so inventory failures do not starve auth or catalog endpoints. When the dependency recovers, reopen traffic in a controlled manner.
 
-Ví dụ Resilience4j, chỉ có tác dụng khi ứng dụng đã tích hợp module/decorator phù hợp:
+Resilience4j example, which only takes effect when the application integrates the corresponding modules/decorators:
 
 ~~~yaml
 resilience4j:
@@ -673,152 +673,152 @@ resilience4j:
         waitDuration: 200ms
 ~~~
 
-Các ngưỡng là ví dụ, cần đo theo traffic và lỗi thật. Circuit breaker **không tạo database thay thế**. Nếu order phải commit vào RDS, fallback không được giả vờ thành công khi chưa lưu dữ liệu.
+Thresholds are illustrative and must be calibrated to real traffic and error patterns. A circuit breaker **does not conjure a backup database**. If an order must commit to RDS, a fallback must never pretend success without persisting the data.
 
-### 18.4. Readiness và liveness
+### 18.4. Readiness and Liveness
 
-- Readiness xác định có nên nhận traffic mới.
-- Liveness xác định process bị hỏng cần restart.
-- Startup probe giúp ứng dụng khởi động lâu.
-- Graceful shutdown tránh cắt request đang xử lý.
+- Readiness determines whether a Pod should receive new traffic.
+- Liveness determines whether a process is wedged and needs a restart.
+- Startup probe protects slow-starting applications.
+- Graceful shutdown prevents severing in-flight requests.
 
-**Đừng để liveness phụ thuộc quá trực tiếp vào DB availability.** Khi DB chậm trong vài giây, mọi Pods có thể cùng restart, khiến sự cố thêm nghiêm trọng.
+**Never tie liveness too directly to DB availability.** If the DB slows down for a few seconds, all Pods can restart simultaneously, worsening the outage.
 
-## 19. Capacity N-1 sau khi một AZ lỗi
+## 19. N-1 Capacity After Losing an AZ
 
-Multi-AZ chỉ có ý nghĩa nếu phần còn lại đủ năng lực.
+Multi-AZ is only meaningful if the surviving portion has sufficient capacity.
 
-Ví dụ tổng tải là **1.000 requests/giây**:
+For example, total load is **1,000 requests/second**:
 
-- Bình thường AZ A phục vụ 500 RPS, AZ B phục vụ 500 RPS.
-- Nếu mỗi AZ chỉ chịu được 650 RPS thì khi mất AZ A, B thiếu 350 RPS.
-- Hệ thống còn Pod và ALB “healthy” nhưng có thể trả 429/5xx vì quá tải.
-- Muốn chịu trọn 1.000 RPS khi mất một AZ, AZ B phải có capacity sẵn hoặc mở rộng kịp SLO.
+- Normally AZ A serves 500 RPS and AZ B serves 500 RPS.
+- If each AZ can only sustain 650 RPS, losing AZ A leaves B short by 350 RPS.
+- The system still has "healthy" Pods and ALB, yet returns 429/5xx due to overload.
+- To sustain the full 1,000 RPS upon losing one AZ, AZ B must already hold that capacity or scale fast enough to meet the SLO.
 
-Với ba AZ chia đều, khi mất một AZ, mỗi AZ còn lại từ 1/3 tổng tải phải lên 1/2 tổng tải, tức tăng **50% so với lượng tải bình thường ở từng AZ**, theo giả định phân bố đồng đều.
+With three evenly balanced AZs, losing one AZ shifts each surviving AZ from 1/3 of total load to 1/2 of total load—a **50% load increase over normal per-AZ traffic**, assuming uniform distribution.
 
-Cần kiểm tra cả:
+Also check:
 
-- Node vCPU/memory, Pod resource requests và image pull.
-- vSwitch IP addresses, ENI và quota.
+- Node vCPU/memory, Pod resource requests, and image pulls.
+- vSwitch IP addresses, ENIs, and quotas.
 - NAT/ALB network throughput.
-- RDS max connections và DB throughput.
-- Queue consumers, backlog và storage write capacity.
-- Thời gian autoscaling so với RTO và peak traffic.
+- RDS max connections and DB throughput.
+- Queue consumers, backlog, and storage write capacity.
+- Autoscaling time relative to RTO and peak traffic.
 
-**N-1 là yêu cầu vận hành**, không chỉ một phép cộng resource count.
+**N-1 is an operational requirement**, not merely arithmetic on resource counts.
 
-## 20. Khi nào tự động failover, khi nào cần thủ công?
+## 20. When to Fail Over Automatically vs. Manually?
 
-Tự động failover hữu ích khi đã xác định rõ failure mode, backup/replica nhất quán, capacity đủ và cơ chế tránh split-brain.
+Automatic failover is helpful when failure modes are well-defined, backups/replicas are consistent, capacity is sufficient, and split-brain safeguards exist.
 
-Cần cân nhắc phê duyệt/kiểm tra thủ công khi:
+Consider manual approval/verification when:
 
-- Dữ liệu bị corrupt hoặc ransomware có thể lan sang replica.
-- Không biết nguồn dữ liệu nào authoritative.
-- Cross-region failover có thể vi phạm data residency.
-- Payment transactions cần đối soát.
-- Hai regions có thể cùng nhận write.
-- IAM/control plane đang ở trạng thái không đáng tin.
+- Data corruption or ransomware could replicate to the standby.
+- It is unclear which data source is authoritative.
+- Cross-region failover could violate data residency rules.
+- Payment transactions require reconciliation.
+- Two regions could both accept writes.
+- IAM/control plane is in an untrusted state.
 
-**HA không thay backup/PITR.** Replication có thể đồng bộ thao tác xóa sai ngay lập tức; backup với retention và game day cần xử lý các failure mode logic.
+**HA does not replace backup/PITR.** Replication can propagate an accidental deletion immediately; backups with retention and game days are required for logical failure modes.
 
-## 21. Phân tích điểm lỗi đơn theo từng thành phần
+## 21. Component-by-Component Single Point of Failure Analysis
 
-| ID | Thành phần | Failure domain | Kịch bản | Phương án | Bằng chứng |
+| ID | Component | Failure domain | Scenario | Mitigation | Evidence |
 |---|---|---|---|---|---|
-| FD-01 | Checkout Pods | Node | Tất cả replicas cùng node | Topology spread/anti-affinity | Pod placement |
-| FD-02 | ACK nodes | AZ | Chỉ có node pool một zone | Multi-zone node pools | Node topology |
-| FD-03 | ALB | AZ/edge | Single-zone hoặc backend dồn một AZ | Multi-zone ALB và backend | ALB/server group config |
-| FD-04 | RDS | Instance/AZ | Basic hoặc HA same-zone | HA multi-zone + reconnect | RDS config + failover test |
-| FD-05 | OSS | AZ/region | LRS không đủ cho AZ outage | ZRS, CRR/backup theo BIA | Bucket redundancy |
-| FD-06 | Queue | Shared service | Producer bị block khi broker lỗi | Outbox, durable queue, DLQ | Replay test |
-| FD-07 | ACR | Recovery | New Pods không pull được | Network+permission+retention | Scale-out smoke test |
-| FD-08 | RAM/KMS | Logic/account | Key/policy thay sai | Governance, separation, rotation | Audit/test |
-| FD-09 | Network/DNS | Route/config | Sai CNAME/SG/NAT | Phased change, synthetic | Routing test |
-| FD-10 | Inventory API | Microservice | Lỗi lan sang checkout threads | Timeout, circuit breaker | Latency injection |
-| FD-11 | CI/CD | Global release | Bad image rollout all AZ | Canary/phased deployment | Rollback drill |
+| FD-01 | Checkout Pods | Node | All replicas on one node | Topology spread/anti-affinity | Pod placement |
+| FD-02 | ACK nodes | AZ | Single-zone node pool only | Multi-zone node pools | Node topology |
+| FD-03 | ALB | AZ/edge | Single-zone or backends concentrated in one AZ | Multi-zone ALB and backends | ALB/server group config |
+| FD-04 | RDS | Instance/AZ | Basic or same-zone HA | HA multi-zone + reconnect | RDS config + failover test |
+| FD-05 | OSS | AZ/region | LRS insufficient for AZ outage | ZRS, CRR/backup per BIA | Bucket redundancy |
+| FD-06 | Queue | Shared service | Producer blocked when broker fails | Outbox, durable queue, DLQ | Replay test |
+| FD-07 | ACR | Recovery | New Pods cannot pull images | Network + permissions + retention | Scale-out smoke test |
+| FD-08 | RAM/KMS | Logic/account | Key/policy misconfigured | Governance, separation, rotation | Audit/test |
+| FD-09 | Network/DNS | Route/config | Bad CNAME/SG/NAT | Phased change, synthetic checks | Routing test |
+| FD-10 | Inventory API | Microservice | Failure exhausts checkout threads | Timeouts, circuit breaker | Latency injection |
+| FD-11 | CI/CD | Global release | Bad image rolled out to all AZs | Canary/phased deployment | Rollback drill |
 | FD-12 | External payment | Third party | Provider outage | Business fallback/manual flow | Provider failure simulation |
-| FD-13 | Human operator | Process | Chỉ một người có DR access | Runbook, training, break-glass | Game day |
-| FD-14 | Logs/metrics | Monitoring | Không phát hiện lỗi AZ | Multi-source alert + no-data | Alert test |
-| FD-15 | Business data | Logical | Delete nhầm replicate mọi nơi | PITR/versioning/backup | Restore drill |
+| FD-13 | Human operator | Process | Only one person holds DR access | Runbook, training, break-glass | Game day |
+| FD-14 | Logs/metrics | Monitoring | AZ outage goes undetected | Multi-source alerts + no-data | Alert test |
+| FD-15 | Business data | Logical | Accidental delete replicates everywhere | PITR/versioning/backup | Restore drill |
 
-Một risk register nên gắn thêm owner, severity, số người dùng bị ảnh hưởng, thời hạn và kết quả retest. Không chỉ ghi “HA enabled”.
+A risk register should also record owner, severity, affected user count, due dates, and retest results—never just "HA enabled."
 
-## 22. Giới hạn blast radius của thay đổi
+## 22. Limiting the Blast Radius of Changes
 
-Các nguyên nhân chung có thể làm cả hệ thống hỏng mặc dù phần cứng trải rộng:
+Common causes that can break the entire system despite hardware spread:
 
-- Deploy một image lỗi lên mọi AZ đồng thời.
-- Dùng một migration xóa cột mà mọi service đang cần.
-- Thay RAM policy làm tất cả Pods mất quyền.
-- Đổi NetworkPolicy khiến toàn bộ traffic health check bị chặn.
-- Xoay KMS key hoặc chứng chỉ chưa chuẩn bị client compatibility.
+- Deploying a buggy image to all AZs simultaneously.
+- Running a migration that drops a column every running service still reads.
+- Changing a RAM policy so all Pods lose permissions.
+- Updating a NetworkPolicy so all health check traffic is blocked.
+- Rotating a KMS key or certificate without preparing client compatibility.
 
-Biện pháp:
+Countermeasures:
 
-1. **Canary deployment:** thử một cohort nhỏ, quan sát SLI trước mở rộng.
-2. **Phased AZ rollout:** không cập nhật cùng lúc toàn bộ zones.
-3. **Blue/green hoặc gradual traffic shift:** có đường quay lại được kiểm chứng.
-4. **Feature flag có kill switch:** giảm blast radius logic.
-5. **IaC/ROS change review:** xem trước thay đổi tài nguyên, quyền và network.
-6. **Expand–migrate–contract** cho database schema để image cũ còn tương thích.
-7. **Runbook rollback:** ghi rõ phần nào có thể revert và phần nào cần phục hồi dữ liệu riêng.
+1. **Canary deployment:** validate on a small cohort and watch SLIs before expanding.
+2. **Phased AZ rollout:** never update all zones simultaneously.
+3. **Blue/green or gradual traffic shifting:** maintain a verified path back.
+4. **Feature flags with kill switches:** limit logical blast radius.
+5. **IaC/ROS change review:** preview resource, permission, and network changes.
+6. **Expand–migrate–contract** for database schemas so older images remain compatible.
+7. **Rollback runbooks:** clearly distinguish what can be reverted vs. what needs separate data recovery.
 
-Rollback image GitOps **không tự rollback** RDS migration, queue state hay file OSS đã ghi đè.
+A GitOps image rollback **does not automatically roll back** RDS migrations, queue state, or overwritten OSS files.
 
-## 23. Observability theo miền lỗi
+## 23. Observability by Failure Domain
 
-| SLI/metric | Phát hiện gì? |
+| SLI/metric | What it detects |
 |---|---|
-| Checkout business success ratio | Người dùng vẫn đặt hàng thành công? |
-| 5xx/latency phân theo AZ/region | Lỗi cục bộ hay lan rộng? |
-| ALB healthy targets | Còn bao nhiêu backend có thể nhận traffic? |
-| Pod Ready/Pending theo zone | Replicas phân bố và schedule được? |
-| Node CPU/memory/ENI/IP pressure | AZ còn lại còn headroom? |
-| RDS switchover/DB connection errors | App có chịu được DB failover? |
-| OSS object access errors/latency | Tài liệu còn truy cập được? |
-| Queue lag/DLQ/retry rate | Sự kiện có đang tồn đọng? |
-| ACR image pull errors | Cluster có phục hồi được sau node failure? |
-| STS/KMS errors | Credential/key có trở thành nguyên nhân chung? |
-| DNS/TLS synthetic journeys | Client ngoài thật có vào được? |
-| Telemetry completeness | Có mất metrics từ một AZ không? |
+| Checkout business success ratio | Are users still successfully placing orders? |
+| 5xx/latency broken down by AZ/region | Is the failure localized or widespread? |
+| ALB healthy targets | How many backends can still receive traffic? |
+| Pod Ready/Pending by zone | Are replicas distributed and scheduling cleanly? |
+| Node CPU/memory/ENI/IP pressure | Does the surviving AZ still have headroom? |
+| RDS switchover/DB connection errors | Is the app surviving DB failover? |
+| OSS object access errors/latency | Are documents still accessible? |
+| Queue lag/DLQ/retry rate | Are events piling up? |
+| ACR image pull errors | Can the cluster recover after node failures? |
+| STS/KMS errors | Have credentials/keys become a common-mode failure? |
+| DNS/TLS synthetic journeys | Can external clients actually get through? |
+| Telemetry completeness | Are metrics missing from an AZ? |
 
-**No data không đồng nghĩa Healthy.** Khi AZ mất, chính scraper hoặc log collector của AZ có thể ngừng gửi dữ liệu. Dashboard cần phân biệt lỗi người dùng, không có traffic và mất telemetry.
+**No data does not mean Healthy.** When an AZ fails, that AZ's own scrapers or log collectors may stop reporting. Dashboards must distinguish user errors, absence of traffic, and telemetry loss.
 
-Mức alert nên theo **tác động người dùng/SLO burn rate**, kết hợp infrastructure alerts để điều tra. Metric labels tránh orderId/customerId/traceId có cardinality cao; logs và traces dùng những ID này để tìm chi tiết khi cần.
+Alerting should focus on **user impact/SLO burn rate**, paired with infrastructure alerts for diagnosis. Avoid high-cardinality metric labels like `orderId`, `customerId`, or `traceId`; keep those IDs in logs and traces for detailed drill-downs.
 
-## 24. Game day để xác minh chịu lỗi
+## 24. Game Days to Verify Fault Tolerance
 
-### 24.1. Quy tắc an toàn
+### 24.1. Safety Rules
 
-Chỉ thực hiện fault injection trên **staging/lab được phê duyệt**, có traffic test và dữ liệu không nhạy cảm. Không cố tình phá AZ thật, xóa production DB, vô hiệu hóa KMS key đang dùng hoặc tấn công dịch vụ bên thứ ba.
+Conduct fault injection only in **approved staging/lab environments** with synthetic traffic and non-sensitive data. Never intentionally break a real AZ, delete a production DB, disable an active KMS key, or attack third-party services.
 
-Mỗi test có:
+Each test must define:
 
-- Failure scenario và phạm vi.
-- Mức tải test, SLI/SLO, RTO/RPO kỳ vọng.
-- Người phụ trách, kênh liên lạc, cách dừng và rollback.
-- Cách tạo lỗi, dữ liệu/thành phần được phép ảnh hưởng.
-- Thời điểm bắt đầu/kết thúc theo UTC.
-- Kết quả thực đo và bằng chứng.
-- Finding, remediation và retest.
+- Failure scenario and scope.
+- Test load, expected SLI/SLO, RTO/RPO.
+- Owner, communication channels, stop conditions, and rollback steps.
+- Injection method and authorized target data/components.
+- Start/end timestamps in UTC.
+- Measured results and evidence.
+- Findings, remediation, and retest.
 
-### 24.2. Ma trận test
+### 24.2. Test Matrix
 
-| Kịch bản | Thử trên lab | Điều cần xác nhận |
+| Scenario | Lab test | What to verify |
 |---|---|---|
-| Một Pod crash | Delete một Pod test | Deployment tự phục hồi, SLI phù hợp |
-| Một node drain | Drain node test có kiểm soát | Pods reschedule, PDB và capacity |
-| Mất capacity một AZ | Cô lập pool lab hoặc scheduling tương đương | AZ còn lại vẫn phục vụ mục tiêu |
-| Inventory API bị chậm | Latency injection test | Timeout/circuit breaker, không nghẽn request pool |
-| RDS failover | Switchover có phê duyệt | Java reconnect, transaction consistent |
-| ACR unreachable | Mô phỏng fail pull | Pods cũ chạy, scale-out failure được alert |
-| Queue consumer down | Dừng worker test | Outbox/DLQ giữ event, idempotency khi replay |
-| Bad deployment | Canary image lỗi trong lab | Tự dừng/revert theo guardrail |
-| Restore dữ liệu | Khôi phục RDS/OSS lab | RPO/RTO, data integrity đúng |
+| Single Pod crash | Delete a test Pod | Deployment self-heals, SLIs hold |
+| Single node drain | Controlled drain of test node | Pods reschedule, PDB and capacity hold |
+| Loss of one AZ's capacity | Isolate lab pool or equivalent scheduling | Surviving AZ meets serving targets |
+| Slow Inventory API | Latency injection test | Timeouts/circuit breakers protect request pool |
+| RDS failover | Approved switchover | Java reconnects, transactions remain consistent |
+| ACR unreachable | Simulate pull failure | Existing Pods keep serving, scale-out failure alerts |
+| Queue consumer down | Stop test worker | Outbox/DLQ retain events, replay is idempotent |
+| Bad deployment | Faulty canary image in lab | Halts/reverts automatically per guardrails |
+| Data restore | Restore lab RDS/OSS | RPO/RTO and data integrity match expectations |
 
-### 24.3. Báo cáo test
+### 24.3. Test Report
 
 ~~~yaml
 experimentId: FD-CHECKOUT-EXAMPLE
@@ -837,18 +837,18 @@ measurements:
   lostCommittedOrders: 0
 result: PASS_FOR_TESTED_SCOPE_ONLY
 owner: platform-team
-notes: "Ví dụ minh họa, không phải kết quả thử thật."
+notes: "Illustrative example, not an actual test result."
 ~~~
 
-“Pod đã được tạo lại” chỉ là **một** tín hiệu. Phải kiểm tra business requests, dữ liệu bị mất/trùng, lỗi 5xx, latency và thời gian phục hồi.
+"A new Pod was recreated" is only **one** signal. You must verify business requests, lost/duplicate data, 5xx errors, latency, and recovery time.
 
-## 25. Bài thực hành: cải tiến checkout từ single-AZ thành multi-AZ
+## 25. Lab Exercise: Evolving Checkout From Single-AZ to Multi-AZ
 
-**Bài toán giả định:** checkout-api có ba Pods trên một ACK node ở AZ A; ALB chỉ dùng vSwitch A; RDS Basic, OSS LRS, một queue và một registry ACR. Tải bình thường 1.000 RPS.
+**Hypothetical problem:** `checkout-api` has three Pods on one ACK node in AZ A; ALB uses only vSwitch A; RDS Basic, OSS LRS, one queue, and one ACR registry. Normal load is 1,000 RPS.
 
-### Nhiệm vụ A — Vẽ graph và nhận diện SPOF
+### Task A — Draw Graphs and Identify SPOFs
 
-Vẽ serving graph và recovery graph. Liệt kê ít nhất bảy failure modes. Với mỗi mode ghi:
+Draw the serving graph and recovery graph. List at least seven failure modes. For each mode record:
 
 ~~~text
 Failure domain:
@@ -862,17 +862,17 @@ Owner:
 Validation test:
 ~~~
 
-### Nhiệm vụ B — Đề xuất thiết kế
+### Task B — Propose the Architecture
 
-- ALB multi-zone với backend targets qua AZ A/B.
-- ACK node pools qua hai AZ, workload topology spread và PDB.
-- RDS multi-zone HA nếu BIA yêu cầu ghi DB khi mất AZ.
-- OSS ZRS ở region hỗ trợ, có backup/versioning theo rủi ro dữ liệu.
-- Queue/outbox, timeout, retry, idempotency và phân tách workload.
-- RAM/KMS, DNS/NAT, ACR, GitOps và capacity recovery path.
-- Theo dõi SLI/SLO theo region/AZ và nguồn synthetic.
+- Multi-zone ALB with backend targets across AZ A/B.
+- ACK node pools across two AZs, workload topology spread, and PDB.
+- Multi-zone RDS HA if the BIA requires DB writes during an AZ outage.
+- OSS ZRS in a supported region, with backup/versioning matched to data risk.
+- Queue/outbox, timeouts, retries, idempotency, and workload isolation.
+- RAM/KMS, DNS/NAT, ACR, GitOps, and capacity recovery paths.
+- Per-region/AZ SLI/SLO monitoring and synthetic probes.
 
-### Nhiệm vụ C — Kiểm tra placement trên ACK
+### Task C — Inspect Placement on ACK
 
 ~~~bash
 kubectl get nodes -L topology.kubernetes.io/zone
@@ -882,34 +882,34 @@ kubectl -n checkout get pdb
 kubectl -n checkout get events --sort-by=.lastTimestamp
 ~~~
 
-Chạy chỉ trong cluster được cấp quyền, không xuất secrets hoặc nội dung configuration nhạy cảm vào báo cáo.
+Run only against authorized clusters, and never export secrets or sensitive configuration into reports.
 
-### Nhiệm vụ D — Tính availability
+### Task D — Calculate Availability
 
-Với hai thành phần nối tiếp độc lập có availability 99,9% và 99,95%:
+Given two independent series components with availabilities of 99.9% and 99.95%:
 
 \[
-A=0{,}999 \times 0{,}9995 = 0{,}9985005
+A=0.999 \times 0.9995 = 0.9985005
 \]
 
-Tương đương **99,85005%** trong mô hình giả định. Giải thích vì sao chỉ tăng Pod replicas không khắc phục được độ sẵn sàng của RDS hoặc DNS.
+Equivalent to **99.85005%** in the assumed model. Explain why adding Pod replicas cannot fix the availability of RDS or DNS.
 
-### Nhiệm vụ E — Tính N-1 capacity
+### Task E — Calculate N-1 Capacity
 
-Giả sử hai AZ, mỗi AZ có capacity tối đa 650 RPS và bình thường chia đều 500 RPS. Khi mất AZ A, B không đủ phục vụ 1.000 RPS, thiếu 350 RPS. Đề xuất capacity hoặc mức degrade có thể chấp nhận được.
+Suppose two AZs each have a maximum capacity of 650 RPS and normally split load evenly at 500 RPS each. When AZ A is lost, B cannot serve 1,000 RPS—it is short by 350 RPS. Propose required capacity or acceptable degradation levels.
 
-### Nhiệm vụ F — Chạy một thử nghiệm
+### Task F — Execute One Experiment
 
-Trên staging, dừng một Pod hoặc drain node test, đo:
+In staging, terminate one Pod or drain a test node and measure:
 
-1. Số request lỗi và error ratio.
-2. Thời gian Pod mới Ready.
-3. Traffic cân bằng và capacity node còn lại.
+1. Failed request count and error ratio.
+2. Time until replacement Pod is Ready.
+3. Traffic balance and remaining node capacity.
 4. DB/queue connectivity.
-5. Không có mất hoặc nhân đôi giao dịch.
-6. Recovery time và điều kiện PASS/FAIL.
+5. Zero lost or duplicated transactions.
+6. Recovery time and PASS/FAIL criteria.
 
-### Nhiệm vụ G — Tạo báo cáo
+### Task G — Produce the Assessment Report
 
 ~~~yaml
 assessment: failure-domain-checkout
@@ -932,102 +932,102 @@ findings:
     mitigation: increase-warm-capacity-or-approve-degraded-mode
     owner: sre
 decision: NEEDS_REVIEW
-notes: "Dữ liệu minh họa."
+notes: "Illustrative data."
 ~~~
 
-**Tiêu chí nghiệm thu:** graph đầy đủ, rủi ro có owner và evidence, hiểu đúng SPOF/failure domain, tính availability có giả định, capacity N-1 đủ, kiến trúc theo khả năng thực của Alibaba Cloud và có một game day được phép.
+**Acceptance criteria:** complete graphs, risks with owners and evidence, accurate understanding of SPOF/failure domains, availability calculation with explicit assumptions, sufficient N-1 capacity, architecture aligned with actual Alibaba Cloud capabilities, and one authorized game day.
 
-## 26. Những sai lầm phổ biến
+## 26. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Pitfall | Consequence | How to avoid |
 |---|---|---|
-| Ba Pods cùng node được gọi là HA | Một node vẫn làm mất toàn bộ | Spread theo host/AZ |
-| ALB multi-zone nhưng backend single-zone | AZ backend là SPOF | Kiểm tra server group topology |
-| RDS HA cùng AZ được xem là cross-AZ | Vẫn rủi ro AZ failure | Kiểm tra primary/secondary zones |
-| OSS có nhiều bản sao được coi là multi-region | LRS/ZRS không tự bảo vệ mất region | CRR/DR khi BIA yêu cầu |
-| Read replica bị coi là writable standby | Write path không được bảo vệ | Phân biệt RDS editions và failover |
-| Có replica nhưng không đủ capacity | Traffic overload khi mất AZ | N-1 load test |
-| PDB được hiểu là chống AZ failure | Involuntary failure không bị PDB ngăn | Topology/capacity |
-| Liveness phụ thuộc trực tiếp DB | DB lag gây restart storm | Thiết kế probe đúng |
-| Retry quá nhiều tầng | Khuếch đại lỗi downstream | Budgets, backoff, circuit breaker |
-| Bad release deploy mọi zone | Common-mode software outage | Canary/phased rollout |
-| Replication được dùng thay backup | Xóa nhầm cũng replicate | PITR/versioning/restore drills |
-| RTO tính lúc restore DB xong | Người dùng vẫn chưa dùng được | End-to-end recovery criterion |
-| Một RAM role có quyền toàn bộ | Credential/policy gây lỗi diện rộng | Least privilege và tách scope |
-| Metrics AZ mất nhưng dashboard vẫn xanh | Không phát hiện lỗi thật | No-data + synthetic monitoring |
-| DR runbook chỉ một người biết | Tăng MTTR | Game day và cross-training |
+| Calling three Pods on one node "HA" | A single node still takes everything down | Spread across hosts/AZs |
+| Multi-zone ALB with single-zone backends | Backend AZ remains a SPOF | Inspect server group topology |
+| Treating same-AZ RDS HA as cross-AZ | Still exposed to AZ failure | Verify primary/secondary zones |
+| Treating multi-copy OSS as multi-region | LRS/ZRS do not automatically protect against region loss | Add CRR/DR when BIA requires |
+| Treating a read replica as a writable standby | Write path remains unprotected | Distinguish RDS editions and failover |
+| Having replicas without sufficient capacity | Traffic overload upon losing an AZ | Run N-1 load tests |
+| Assuming PDB protects against AZ failure | Involuntary failures are not stopped by PDBs | Plan topology and capacity |
+| Tying liveness directly to the DB | DB lag triggers a restart storm | Design probes properly |
+| Retrying across too many layers | Amplifies downstream failures | Use retry budgets, backoff, circuit breakers |
+| Deploying a bad release to all zones at once | Common-mode software outage | Use canary/phased rollouts |
+| Using replication instead of backups | Accidental deletes replicate too | Use PITR/versioning/restore drills |
+| Measuring RTO when DB restore finishes | Users still cannot use the app | Use end-to-end recovery criteria |
+| One RAM role holding broad permissions | Single credential/policy breaks everything | Apply least privilege and scope separation |
+| Dashboards stay green when an AZ drops metrics | Real outage goes unnoticed | Add no-data and synthetic monitoring |
+| Only one person knows the DR runbook | Increases MTTR | Run game days and cross-train |
 
-## 27. Checklist trước khi phát hành
+## 27. Pre-Release Checklist
 
-| Nhóm | Cần chứng minh |
+| Area | Must prove |
 |---|---|
-| Business | User journeys, SLO, BIA, RTO/RPO có owner |
-| Inventory | Mọi dependency được gắn fault domain |
-| ECS/ACK | Nodes/Pods phân tán đúng AZ/host |
-| Capacity | Mất một AZ còn throughput theo mục tiêu |
-| ALB | Multi-zone, backend distribution, health checks |
-| RDS | HA edition/topology, reconnect, backup/PITR |
-| OSS | LRS/ZRS/CRR chọn theo failure scenario |
+| Business | User journeys, SLOs, BIA, and RTO/RPO have assigned owners |
+| Inventory | Every dependency is mapped to its fault domains |
+| ECS/ACK | Nodes/Pods are properly spread across AZs/hosts |
+| Capacity | Surviving AZ meets target throughput after losing one AZ |
+| ALB | Multi-zone setup, backend distribution, health checks |
+| RDS | Appropriate HA edition/topology, reconnect handling, backup/PITR |
+| OSS | LRS/ZRS/CRR chosen based on failure scenarios |
 | Queue | Durable outbox/replay/idempotency |
-| Network/DNS | Routing, egress, certificate và failover paths |
-| RAM/KMS | Quyền/key lifecycle, break-glass recovery |
-| CI/CD | Phased rollout và rollback được diễn tập |
-| Monitoring | SLI theo AZ/region, no-data, synthetic |
-| Security | Blast radius quyền và dữ liệu được giới hạn |
-| DR | Kịch bản mất region và restore riêng khi cần |
-| Testing | Game day lab có actual results |
-| Cost | Dự phòng không vượt mức rủi ro/giá trị được duyệt |
-| Governance | Findings, risk owner, retest dates |
+| Network/DNS | Routing, egress, certificates, and failover paths |
+| RAM/KMS | Permission/key lifecycle, break-glass recovery |
+| CI/CD | Phased rollouts and rollbacks are drilled |
+| Monitoring | Per-AZ/region SLIs, no-data alerts, synthetic checks |
+| Security | Blast radius of permissions and data is bounded |
+| DR | Region-loss scenario and isolated restore capability when needed |
+| Testing | Lab game days with measured actual results |
+| Cost | Redundancy aligns with approved risk/business value |
+| Governance | Findings, risk owners, and retest dates tracked |
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. Failure domain khác SPOF ở điểm nào?
-2. Ba Pods trên một node có chịu được lỗi node không?
-3. Multi-AZ có chống mất toàn region không?
-4. Vì sao bad config có thể làm các replicas ở AZ khác nhau cùng hỏng?
-5. Một cut set gồm một lỗi có ý nghĩa gì?
-6. Với hai bản sao độc lập 99% và một bản sao đủ tải, availability song song là bao nhiêu?
-7. Hệ thống có ba phụ thuộc bắt buộc 99,9%, availability theo mô hình độc lập là bao nhiêu?
-8. PDB áp dụng voluntary hay involuntary disruptions?
-9. Khi DoNotSchedule với zone spread nhưng chỉ một zone eligible, điều gì có thể xảy ra?
-10. Vì sao ALB multi-zone không tự bảo đảm backend multi-zone?
-11. ALB làm gì nếu tất cả backend đều unhealthy theo cơ chế fail-open?
-12. Vì sao RDS HA same-zone khác RDS HA multi-zone?
-13. Khi RDS switchover, Java cần xử lý gì?
-14. OSS ZRS bảo vệ failure domain nào? Có thay versioning không?
-15. Vì sao ACR là dependency recovery dù Pods đang chạy vẫn phục vụ?
-16. Một KMS key bị disable có thể gây lỗi toàn hệ thống thế nào?
-17. Transactional outbox giảm SPOF của event broker như thế nào?
-18. Retry amplification nguy hiểm ra sao?
-19. Một AZ đủ 650 RPS có thể gánh tổng 1.000 RPS khi AZ kia chết không?
-20. Khi mất telemetry của một AZ, dashboard nên thể hiện gì?
-21. Vì sao auto failover cross-region cần xét split-brain?
-22. SLO có thay RPO/RTO không?
-23. Chỉ một người có quyền restore có phải là SPOF vận hành?
-24. Chỉ có backup nhưng chưa restore test đã chứng minh recovery chưa?
+1. How does a failure domain differ from a SPOF?
+2. Can three Pods on one node survive a node failure?
+3. Does multi-AZ protect against losing an entire region?
+4. Why can a bad config break replicas located in different AZs simultaneously?
+5. What does a single-element cut set signify?
+6. With two independent 99% replicas where one suffices for load, what is parallel availability?
+7. If a system has three mandatory 99.9% dependencies, what is its availability under the independence model?
+8. Does a PDB apply to voluntary or involuntary disruptions?
+9. When `DoNotSchedule` is set for zone spread but only one zone is eligible, what can happen?
+10. Why does a multi-zone ALB not automatically guarantee multi-zone backends?
+11. Under fail-open behavior, what does ALB do if every backend is unhealthy?
+12. How does same-zone RDS HA differ from multi-zone RDS HA?
+13. During an RDS switchover, what must the Java application handle?
+14. Which failure domain does OSS ZRS protect against, and does it replace versioning?
+15. Why is ACR a recovery dependency even while running Pods continue serving?
+16. How can a disabled KMS key cause a system-wide outage?
+17. How does a transactional outbox reduce the SPOF of an event broker?
+18. Why is retry amplification dangerous?
+19. Can a surviving AZ capped at 650 RPS absorb 1,000 RPS total when the other AZ dies?
+20. When telemetry from one AZ disappears, what should dashboards reflect?
+21. Why must cross-region auto-failover account for split-brain?
+22. Do SLOs replace RPO/RTO?
+23. Is having only one person authorized to restore an operational SPOF?
+24. Does simply having backups without running a restore test prove recoverability?
 
-## 29. Kết luận
+## 29. Conclusion
 
-**Phân tích failure domain** tìm những thành phần có thể cùng hỏng vì một nguyên nhân. **Phân tích SPOF** tìm những điều kiện lỗi đơn khiến một hành trình quan trọng mất chức năng. Hai việc cần được thực hiện từ đường đi của người dùng, không chỉ từ số instances trên console.
+**Failure domain analysis** uncovers components that can fail together from a single root cause. **SPOF analysis** uncovers single failure conditions that disable a critical user journey. Both must start from the user request path rather than merely counting instances in the console.
 
-Với Alibaba Cloud, phương án thực tế là kết hợp ECS/ACK placement theo host/AZ, ALB multi-zone và backend health, RDS HA phù hợp, OSS redundancy theo phạm vi sự cố, capacity N-1, bảo vệ IAM/KMS/DNS/ACR và thiết kế ứng dụng có timeout, idempotency, rollback. Khi mục tiêu cần chịu mất region hoặc lỗi dữ liệu logic, phải bổ sung **DR/backup/PITR**, không dựa vào HA multi-zone.
+On Alibaba Cloud, a practical approach combines host/AZ placement on ECS/ACK, multi-zone ALB with backend health checks, appropriate RDS HA, OSS redundancy matched to failure scope, N-1 capacity, protection for IAM/KMS/DNS/ACR, and application design featuring timeouts, idempotency, and rollbacks. When requirements demand surviving region loss or logical data corruption, **DR/backup/PITR** must be added rather than relying solely on multi-zone HA.
 
-Kiến trúc đáng tin cậy là kiến trúc đã **diễn tập sự cố có kiểm soát** và có bằng chứng người dùng tiếp tục được phục vụ ở mức đã cam kết.
+A reliable architecture is one that has undergone **controlled failure drills** and possesses evidence that users continue to be served at the committed level.
 
-## Tài liệu tham khảo
+## References
 
-1. [Alibaba Cloud ECS — Regions and zones](https://www.alibabacloud.com/help/en/ecs/user-guide/regions-and-zones): phân biệt region, AZ và fault isolation.
-2. [Alibaba Cloud ECS — Deployment sets](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-43): phân tán host/rack/switch.
-3. [Alibaba Cloud ACK — Cluster high-availability architecture](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/cluster-high-availability-architecture-recommend-configuration): multi-zone nodes, topology labels.
+1. [Alibaba Cloud ECS — Regions and zones](https://www.alibabacloud.com/help/en/ecs/user-guide/regions-and-zones): distinguishing regions, AZs, and fault isolation.
+2. [Alibaba Cloud ECS — Deployment sets](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-43): spreading across hosts, racks, and switches.
+3. [Alibaba Cloud ACK — Cluster high-availability architecture](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/cluster-high-availability-architecture-recommend-configuration): multi-zone nodes and topology labels.
 4. [Alibaba Cloud ALB — Overview](https://www.alibabacloud.com/help/en/slb/application-load-balancer/what-is-alb): multi-zone ALB.
-5. [Alibaba Cloud ALB — Create/manage instances](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-alb-instances): zone và vSwitch planning.
-6. [Alibaba Cloud ALB — Health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check): backend health và fail-open.
-7. [Alibaba Cloud RDS — High availability and DR](https://www.alibabacloud.com/help/en/rds/product-overview/high-availability-and-disaster-recovery): topology RDS.
-8. [Alibaba Cloud RDS MySQL — High-availability Edition](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition): primary/secondary, failover.
-9. [Alibaba Cloud RDS MySQL — Disaster recovery](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/instance-disaster-recovery): multi-zone và cross-region.
+5. [Alibaba Cloud ALB — Create/manage instances](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-alb-instances): zone and vSwitch planning.
+6. [Alibaba Cloud ALB — Health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check): backend health and fail-open behavior.
+7. [Alibaba Cloud RDS — High availability and DR](https://www.alibabacloud.com/help/en/rds/product-overview/high-availability-and-disaster-recovery): RDS topologies.
+8. [Alibaba Cloud RDS MySQL — High-availability Edition](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition): primary/secondary and failover.
+9. [Alibaba Cloud RDS MySQL — Disaster recovery](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/instance-disaster-recovery): multi-zone vs. cross-region.
 10. [Alibaba Cloud OSS — Storage redundancy](https://www.alibabacloud.com/help/en/oss/user-guide/overview-of-storage-redundancy-types/): LRS/ZRS.
-11. [Alibaba Cloud OSS — Data protection overview](https://www.alibabacloud.com/help/en/oss/user-guide/data-protection-overview): versioning, backup và cross-region replication.
+11. [Alibaba Cloud OSS — Data protection overview](https://www.alibabacloud.com/help/en/oss/user-guide/data-protection-overview): versioning, backup, and cross-region replication.
 12. [Kubernetes — Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/): scheduler distribution.
-13. [Kubernetes — PodDisruptionBudget](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): giới hạn voluntary disruptions.
-14. [Google SRE Workbook — Implementing SLOs](https://sre.google/workbook/implementing-slos/): mục tiêu và thước đo trải nghiệm.
-15. [Google SRE Book — Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/): lỗi lan truyền và retry amplification.
+13. [Kubernetes — PodDisruptionBudget](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): bounding voluntary disruptions.
+14. [Google SRE Workbook — Implementing SLOs](https://sre.google/workbook/implementing-slos/): objectives and user-experience metrics.
+15. [Google SRE Book — Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/): cascading faults and retry amplification.

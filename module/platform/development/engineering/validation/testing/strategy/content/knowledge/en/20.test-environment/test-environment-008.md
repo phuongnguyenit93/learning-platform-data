@@ -1,478 +1,478 @@
-# Phân bổ năng lực cho kiểm thử tải hoặc chạy đồng thời
+# Allocating Capacity for Load Testing or Concurrent Execution
 
-Kiểm thử tải và chạy nhiều bộ kiểm thử cùng lúc đều cần tài nguyên, nhưng chúng đặt ra hai bài toán khác nhau. Kiểm thử tải cần tạo ra lượng công việc có kiểm soát để đo năng lực của hệ thống được kiểm tra. Chạy đồng thời nhiều bộ kiểm thử cần phân chia tài nguyên giữa các job để chúng không vô tình làm nhiễu kết quả hoặc gây quá tải môi trường dùng chung.
+Load testing and executing multiple test suites concurrently both consume resources, yet pose two distinct problems. Load testing must generate controlled workloads to measure the capacity of the system under test. Concurrent execution of multiple test suites must partition resources among jobs so they do not unintentionally skew results or overload shared environments.
 
-Nếu chỉ tăng số người dùng ảo hoặc số job chạy song song mà không lập ngân sách tài nguyên, bộ phát tải có thể trở thành nút thắt, database có thể hết kết nối, các test suite có thể tranh CPU hoặc dữ liệu, và kết quả đo không còn phản ánh đúng mục tiêu. Vì vậy, chiến lược môi trường cần xác định **tài nguyên nào được cấp, cho workload nào, trong thời gian nào, với giới hạn và mức dự phòng ra sao**.
+Simply increasing virtual users or parallel jobs without resource budgeting can turn the load generator into a bottleneck, exhaust database connections, cause test suites to contend for CPU or data, and invalidate measurements. Thus, the environment strategy must specify **which resources are allocated, to which workload, for what duration, with what limits and headroom**.
 
-## 1. Phân biệt hai bài toán năng lực
+## 1. Distinguishing Two Capacity Problems
 
-### 1.1. Năng lực tạo và điều phối tải
+### 1.1. Capacity to Generate and Orchestrate Load
 
-Đây là tài nguyên cần để tạo request, phiên người dùng, sự kiện hoặc tác vụ nền theo workload đã thiết kế. Nó có thể gồm:
+This covers resources needed to generate requests, user sessions, events, or background tasks per the designed workload. It may include:
 
-- Máy hoặc container chạy load generator.
-- CPU, bộ nhớ, mạng và số kết nối của generator.
-- Worker, thread, event loop hoặc virtual user.
-- Bộ điều phối, agent phân tán và nơi lưu kết quả.
-- Dữ liệu đầu vào, file và token cần cho mỗi phiên.
+- Machines or containers running load generators.
+- Generator CPU, memory, network, and connection counts.
+- Workers, threads, event loops, or virtual users.
+- Orchestrators, distributed agents, and result storage.
+- Input data, files, and tokens needed per session.
 
-Nếu generator không đủ năng lực, nó có thể phát ít request hơn cấu hình, tạo độ trễ ở phía client hoặc bỏ lỡ lịch gửi. Khi đó, nhóm có thể kết luận nhầm rằng hệ thống đích còn dư năng lực.
+If a generator lacks capacity, it may send fewer requests than configured, introduce client-side latency, or miss schedule pacing. Teams may then mistakenly conclude the target system has spare capacity.
 
-### 1.2. Năng lực của hệ thống được kiểm tra
+### 1.2. Capacity of the System Under Test
 
-Đây là tài nguyên của hệ thống đích (system under test — SUT) mà bài kiểm thử muốn đánh giá:
+This covers resources of the target system (system under test — SUT) being evaluated:
 
-- CPU, bộ nhớ, disk I/O và băng thông mạng.
-- Instance, pod, worker và thread pool.
-- Kết nối database, connection pool, lock và I/O.
-- Cache, message broker, partition và consumer.
-- Quota, rate limit và giới hạn của dịch vụ bên ngoài.
-- Tài nguyên lưu trữ, hàng đợi và tác vụ nền.
+- CPU, memory, disk I/O, and network bandwidth.
+- Instances, pods, workers, and thread pools.
+- Database connections, connection pools, locks, and I/O.
+- Caches, message brokers, partitions, and consumers.
+- Quotas, rate limits, and external service limits.
+- Storage, queues, and background tasks.
 
-Trong kiểm thử tải, tài nguyên của SUT là đối tượng đo. Nhóm cần ghi lại cấu hình và giới hạn của nó để hiểu kết quả. Nếu mục tiêu là đo năng lực tối đa, không nên vô tình giới hạn SUT bởi một quota ngoài dự kiến.
+In load testing, SUT resources are the subject of measurement. Teams must record its configuration and limits to interpret results. If the goal is measuring maximum capacity, avoid accidentally capping the SUT via an unintended quota.
 
-### 1.3. Năng lực chạy song song các bộ kiểm thử
+### 1.3. Capacity for Concurrent Test Suites
 
-Đây là ngân sách để nhiều test job cùng hoạt động trên runner hoặc môi trường dùng chung. Ví dụ, pipeline có thể chạy đồng thời kiểm thử API, giao diện trình duyệt, migration dữ liệu và một bài tải. Các job cạnh tranh CPU, bộ nhớ, database connection, browser instance, tài khoản thử nghiệm, hàng đợi và quota bên ngoài.
+This is the budget allowing multiple test jobs to run together on shared runners or environments. For example, a pipeline may simultaneously run API tests, browser UI tests, data migrations, and a load test. Jobs compete for CPU, memory, database connections, browser instances, test accounts, queues, and external quotas.
 
-Ba lớp tài nguyên trên có liên quan nhưng cần được lập ngân sách riêng. Một hệ thống có thể có SUT đủ lớn nhưng load generator quá nhỏ; hoặc runner đủ mạnh nhưng môi trường kiểm thử dùng chung bị các job khác chiếm tài nguyên.
+These three resource tiers are interconnected yet require separate budgeting. A system may have an adequately sized SUT while the load generator is undersized; or runners may be powerful while the shared test environment is saturated by other jobs.
 
-## 2. Xác định mục tiêu và ranh giới phân bổ
+## 2. Defining Allocation Objectives and Boundaries
 
-Trước khi chia tài nguyên, hãy làm rõ câu hỏi cần trả lời:
+Before partitioning resources, clarify the questions to answer:
 
-- Cần đo tải bình thường, giờ cao điểm, burst, stress hay khả năng chịu tải kéo dài?
-- Cần chạy bao nhiêu test suite đồng thời?
-- Các job có dùng chung database, broker, cache hoặc tài khoản không?
-- Mục tiêu là đo năng lực riêng của một dịch vụ hay toàn bộ hành trình?
-- Có cần tạo tranh chấp tài nguyên có chủ đích để kiểm tra hành vi đồng thời không?
-- Kết quả cần phản ánh cấu hình production hay chỉ cần kiểm tra tính đúng đắn trong môi trường tích hợp?
-- Có quota, chi phí cloud hoặc giới hạn nhà cung cấp nào phải tuân thủ?
+- Do we need to measure normal load, peak hours, bursts, stress, or sustained soak capacity?
+- How many test suites must run concurrently?
+- Do jobs share databases, brokers, caches, or accounts?
+- Is the goal measuring capacity of one service or an end-to-end journey?
+- Is intentional resource contention needed to test concurrency behavior?
+- Do results need to reflect production config or simply check correctness in an integration environment?
+- What quotas, cloud costs, or vendor limits must be respected?
 
-Phân biệt tải có chủ đích với tranh chấp ngoài ý muốn. Khi kiểm tra race condition, nhiều thao tác phải cùng tác động lên một tài nguyên để tạo cạnh tranh. Nhưng khi đo latency của API tìm kiếm, một job UI chạy nặng trên cùng runner có thể làm méo kết quả mà không thuộc workload mục tiêu.
+Distinguish intentional load from unintended contention. When testing race conditions, multiple operations must act on one resource to create contention. When measuring search API latency, however, a heavy UI job on the same runner can distort numbers outside the target workload.
 
-Ranh giới phân bổ nên xác định rõ:
+Allocation boundaries should clearly specify:
 
-1. Tài nguyên nào thuộc generator, runner và bộ điều phối?
-2. Tài nguyên nào thuộc SUT và các phụ thuộc?
-3. Tài nguyên nào được chia sẻ với nhóm khác?
-4. Những giới hạn nào là cứng, giới hạn nào có thể điều chỉnh?
-5. Ai có quyền cấp, thay đổi hoặc thu hồi tài nguyên?
+1. Which resources belong to generators, runners, and orchestrators?
+2. Which resources belong to the SUT and dependencies?
+3. Which resources are shared with other teams?
+4. Which limits are hard, and which are adjustable?
+5. Who has authority to grant, alter, or reclaim resources?
 
-## 3. Lập danh mục tài nguyên cần quản lý
+## 3. Inventorying Resources to Manage
 
-Không chỉ đếm CPU và bộ nhớ. Một bài kiểm thử có thể bị giới hạn bởi nhiều loại tài nguyên khác nhau.
+Do not count only CPU and memory. A test run can be constrained by many resource types.
 
-| Nhóm tài nguyên | Ví dụ | Dấu hiệu thiếu hoặc tranh chấp |
+| Resource Group | Examples | Signs of Shortage or Contention |
 |---|---|---|
-| CPU | vCPU, core, quota container | CPU throttling, run queue cao, generator không đạt tốc độ gửi |
-| Bộ nhớ | RAM, heap, browser memory | OOM, GC kéo dài, container bị kill |
-| Mạng | Băng thông, packet rate, kết nối đồng thời | Latency mạng tăng, packet drop, socket cạn |
-| Lưu trữ | IOPS, throughput, dung lượng, inode | I/O wait cao, truy vấn hoặc ghi file chậm |
-| Database | Connection pool, CPU, lock, transaction | Hết connection, lock wait, deadlock, truy vấn chậm |
-| Cache | Dung lượng, connection, eviction rate | Cache miss tăng, eviction liên tục, hot key |
-| Message broker | Partition, consumer, throughput, queue depth | Backlog tăng, consumer lag, phân phối tải không đều |
-| Runtime | Thread pool, worker, event loop, file descriptor | Thread starvation, queue nội bộ, cạn handle |
-| Công cụ kiểm thử | Virtual user, browser, agent, license | Không tạo đủ phiên hoặc job phải chờ license |
-| Dịch vụ bên ngoài | API quota, rate limit, sandbox transaction | HTTP 429, quota cạn, dịch vụ từ chối |
-| Dữ liệu và danh tính | Tài khoản, tenant, test record, token | Va chạm dữ liệu, khóa tài khoản, ghi đè trạng thái |
+| CPU | vCPU, cores, container quotas | CPU throttling, high run queue, generator failing target send rate |
+| Memory | RAM, heap, browser memory | OOM, prolonged GC pauses, container kills |
+| Network | Bandwidth, packet rate, concurrent sockets | Increased network latency, packet drops, socket exhaustion |
+| Storage | IOPS, throughput, disk space, inodes | High I/O wait, slow queries or file writes |
+| Database | Connection pool, CPU, locks, transactions | Connection exhaustion, lock waits, deadlocks, slow queries |
+| Cache | Memory size, connections, eviction rate | Rising cache misses, constant evictions, hot keys |
+| Message broker | Partitions, consumers, throughput, queue depth | Growing backlog, consumer lag, uneven load distribution |
+| Runtime | Thread pools, workers, event loops, file descriptors | Thread starvation, internal queuing, handle exhaustion |
+| Test tools | Virtual users, browsers, agents, licenses | Unable to spawn enough sessions or jobs waiting on licenses |
+| External services | API quotas, rate limits, sandbox transactions | HTTP 429, exhausted quotas, vendor rejections |
+| Data and identities | Accounts, tenants, test records, tokens | Data collisions, account lockouts, state overwrites |
 
-Mỗi tài nguyên cần có đơn vị đo, giới hạn hiện tại, nguồn cấp và người sở hữu. Ví dụ, "database có 500 kết nối" cần làm rõ đó là giới hạn toàn database hay connection pool của một dịch vụ, và bao nhiêu kết nối đã được dành cho tác vụ nền.
+Every resource needs a unit of measure, current limit, source, and owner. For instance, "database allows 500 connections" must clarify whether that is the cluster-wide limit or one service's connection pool, and how many connections background tasks reserve.
 
-## 4. Ước lượng nhu cầu trước khi phân bổ
+## 4. Estimating Demand Before Allocation
 
-### 4.1. Với kiểm thử tải
+### 4.1. For Load Testing
 
-Ước lượng dựa trên workload model:
+Estimate from the workload model:
 
-- Arrival rate: số request hoặc sự kiện đến trong một giây/phút.
-- Concurrency: số phiên hoặc công việc đang hoạt động cùng lúc.
-- Think time: thời gian người dùng chờ giữa các hành động.
-- Throughput mục tiêu: số giao dịch cần hoàn tất.
-- Request mix: tỷ lệ giữa các endpoint hoặc hành trình.
-- Payload: kích thước request/response và dữ liệu đọc/ghi.
-- Thời lượng: warm-up, ramp-up, steady state, ramp-down và soak.
+- Arrival rate: requests or events arriving per second/minute.
+- Concurrency: sessions or tasks active simultaneously.
+- Think time: time users pause between actions.
+- Target throughput: transactions to complete.
+- Request mix: proportions across endpoints or journeys.
+- Payloads: request/response sizes and read/write volumes.
+- Duration: warm-up, ramp-up, steady state, ramp-down, and soak.
 
-Không suy ra số virtual user trực tiếp từ một con số RPS mà không xét think time và thời gian phản hồi. Trong hệ thống ổn định, định luật Little cho quan hệ trung bình:
+Do not derive virtual user counts directly from an RPS figure without factoring think time and response time. In a steady-state system, Little's Law gives the average relationship:
 
 \[
 L = \lambda W
 \]
 
-Trong đó \(L\) là số công việc trung bình trong hệ thống, \(\lambda\) là tốc độ công việc hoàn tất/đến trong điều kiện ổn định, và \(W\) là thời gian trung bình một công việc ở trong hệ thống. Đây là ước lượng để kiểm tra tính hợp lý, không thay thế việc đo workload thực tế.
+Where \(L\) is the average number of tasks in the system, \(\lambda\) is the arrival/completion rate in steady state, and \(W\) is the average time a task spends in the system. This serves as a sanity check, not a substitute for measuring actual workloads.
 
-### 4.2. Với nhiều test job chạy đồng thời
+### 4.2. For Concurrent Test Jobs
 
-Mỗi job có hồ sơ tài nguyên riêng. Ví dụ:
+Each job has a distinct resource profile. For example:
 
-- API regression thường cần CPU và kết nối dịch vụ/database.
-- UI automation cần browser process, RAM, CPU và đôi khi GPU.
-- Integration test cần database, broker, schema hoặc namespace riêng.
-- Batch test cần CPU, I/O và dung lượng dữ liệu lớn.
-- Load test cần generator đủ mạnh, ngoài tài nguyên của SUT.
+- API regression typically needs CPU and service/database connections.
+- UI automation needs browser processes, RAM, CPU, and sometimes GPU.
+- Integration tests need databases, brokers, and separate schemas or namespaces.
+- Batch tests need CPU, I/O, and large data volumes.
+- Load tests need sufficiently strong generators separate from SUT resources.
 
-Ước lượng theo mức sử dụng quan sát được từ lần chạy thử, sau đó bổ sung dự phòng cho biến động. Không nên dùng mức yêu cầu tối thiểu của công cụ làm ngân sách cho workload thực tế.
+Estimate from observed usage in pilot runs, then add headroom for variance. Do not use a tool's minimum system requirements as the budget for real workloads.
 
-### 4.3. Tách yêu cầu tối thiểu, mục tiêu và giới hạn
+### 4.3. Separating Minimum Request, Target, and Limit
 
-Với mỗi job, ghi ba mức:
+For each job, record three levels:
 
-- **Request/minimum:** mức tối thiểu để job có thể chạy ổn định.
-- **Target:** mức tài nguyên dự kiến cần trong workload bình thường.
-- **Limit/maximum:** giới hạn cứng để job không chiếm hết tài nguyên dùng chung.
+- **Request/minimum:** baseline needed for the job to run stably.
+- **Target:** expected resources needed under normal workloads.
+- **Limit/maximum:** hard cap preventing the job from starving shared resources.
 
-Request quá thấp có thể khiến job bị throttling; limit quá thấp có thể làm test thất bại vì môi trường; không đặt limit có thể khiến một job chiếm hết node hoặc pool. Cần kiểm tra các giá trị này bằng số liệu thực nghiệm.
+Setting requests too low invites throttling; setting limits too low causes environment-induced test failures; omitting limits lets one job monopolize an entire node or pool. Validate these figures empirically.
 
-## 5. Tính ngân sách tài nguyên có dự phòng
+## 5. Calculating Resource Budgets with Headroom
 
-Với mỗi loại tài nguyên \(r\), có thể lập ngân sách theo nguyên tắc:
+For each resource type \(r\), budget using the principle:
 
 \[
 B_r = C_r - O_r - H_r
 \]
 
-Trong đó:
+Where:
 
-- \(C_r\): năng lực khả dụng của pool hoặc môi trường.
-- \(O_r\): phần dành cho hệ điều hành, nền tảng, agent và dịch vụ quản lý.
-- \(H_r\): phần dự phòng để hấp thụ biến động và tránh chạy sát giới hạn.
-- \(B_r\): phần có thể phân bổ cho workload kiểm thử.
+- \(C_r\): available capacity of the pool or environment.
+- \(O_r\): overhead reserved for OS, platform, agents, and management services.
+- \(H_r\): headroom reserved to absorb bursts and avoid running at capacity ceilings.
+- \(B_r\): allocatable budget for test workloads.
 
-Với các job \(i\), tổng phần phân bổ cho cùng loại tài nguyên không nên vượt ngân sách:
+Across jobs \(i\), total allocation of the same resource type must not exceed budget:
 
 \[
 \sum_i A_{i,r} \leq B_r
 \]
 
-Đây là mô hình lập kế hoạch đơn giản. Thực tế cần xét tài nguyên có thể co giãn, mức sử dụng theo thời gian, quota theo namespace và các giới hạn phụ thuộc lẫn nhau. Không nên dùng một tỷ lệ dự phòng cố định cho mọi môi trường; hãy xác định từ số liệu, độ biến động và mức rủi ro.
+This is a simple planning model. Real scenarios must factor elastic resources, time-varying utilization, namespace quotas, and interdependent limits. Do not apply a fixed headroom percentage blindly across every environment; calibrate from data, variance, and risk.
 
-### 5.1. Phân bổ theo trọng số
+### 5.1. Weighted Allocation
 
-Khi nhiều job cùng dùng một pool, có thể chia ngân sách theo trọng số ưu tiên:
+When multiple jobs share a pool, budget can be divided by priority weights:
 
 \[
 A_i = B \times \frac{w_i}{\sum_j w_j}
 \]
 
-Trong đó \(w_i\) là trọng số của job. Trọng số có thể dựa trên mức quan trọng, thời hạn, mức tài nguyên tối thiểu hoặc giá trị của kết quả. Đây là điểm khởi đầu cho việc lập kế hoạch; sau đó phải kiểm tra giới hạn tối thiểu/tối đa của từng job.
+Where \(w_i\) is the job's weight. Weights can reflect criticality, deadlines, minimum resource needs, or result value. Use this as a planning starting point, then verify each job's min/max bounds.
 
-Không nên chỉ chia đều nếu các job có nhu cầu khác nhau. Một browser suite có thể tiêu thụ nhiều RAM hơn một API suite; bài tải có thể cần generator riêng; một job migration có thể cần quyền khóa tài nguyên trong một khoảng ngắn.
+Do not split resources equally if job demands differ. A browser suite consumes far more RAM than an API suite; a load test needs dedicated generators; a migration job may require exclusive locks briefly.
 
-### 5.2. Giữ headroom
+### 5.2. Maintaining Headroom
 
-Headroom là phần năng lực chưa cấp để hấp thụ biến động, tác vụ nền, tăng tải ngắn hạn hoặc sai số ước lượng. Nếu mọi pool luôn được cấp đến 100%, một job tăng đột ngột có thể làm tất cả job khác chậm hoặc thất bại.
+Headroom is unallocated capacity left to absorb variance, background jobs, brief spikes, or estimation errors. If every pool runs at 100% allocation, a sudden spike in one job degrades or fails all neighboring jobs.
 
-Headroom cần được đặt riêng cho từng tài nguyên. CPU còn dư không giúp ích nếu database connection pool đã cạn; RAM còn dư không giải quyết được quota API đã hết.
+Headroom must be budgeted per resource type. Spare CPU does not help when database connection pools are exhausted; spare RAM cannot overcome exhausted API quotas.
 
-## 6. Phân bổ năng lực cho load generator
+## 6. Allocating Capacity for Load Generators
 
-Generator phải tạo được workload đúng như cấu hình. Khi phân tán tải trên nhiều máy hoặc agent, cần xác minh tổng tốc độ thực tế, không chỉ số virtual user đã khai báo.
+Generators must produce the exact configured workload. When distributing load across multiple machines or agents, verify actual total send rate, not merely configured virtual user counts.
 
-### 6.1. Kiểm tra nút thắt ở phía generator
+### 6.1. Checking Generator-Side Bottlenecks
 
-Theo dõi:
+Monitor:
 
-- CPU và CPU throttling của generator.
-- RAM, heap, GC và số browser/process.
-- Network throughput, packet drop và socket.
-- File descriptor, ephemeral port và số kết nối đồng thời.
-- Event loop lag, thread pool và queue nội bộ.
-- Tỷ lệ request gửi thực tế so với tốc độ mục tiêu.
-- Lỗi phát sinh từ client và thời gian chờ trước khi request đến SUT.
+- Generator CPU and CPU throttling.
+- RAM, heap, GC, and browser/process counts.
+- Network throughput, packet drops, and sockets.
+- File descriptors, ephemeral ports, and concurrent connections.
+- Event loop lag, thread pools, and internal queues.
+- Actual sent request rate vs. target rate.
+- Client-side errors and queuing time before requests leave for the SUT.
 
-Nếu generator bị bão hòa, latency phía client có thể tăng dù SUT vẫn còn khả năng xử lý. Khi đó cần tăng số agent, giảm chi phí của script, tối ưu dữ liệu hoặc phân phối workload.
+If the generator saturates, client-measured latency rises even while the SUT retains spare capacity. Scale out agents, trim script overhead, optimize data, or rebalance workloads.
 
-### 6.2. Phân tán tải
+### 6.2. Distributing Load
 
-Có thể dùng nhiều generator khi một máy không đủ khả năng tạo tải. Khi phân tán:
+Use multiple generators when one host cannot drive required load. When distributing:
 
-- Xác định tổng arrival rate và phần tải mỗi agent chịu trách nhiệm.
-- Đồng bộ đồng hồ để so sánh thời điểm và latency.
-- Tránh tất cả agent dùng chung một tài khoản, khóa hoặc bản ghi.
-- Kiểm tra tổng băng thông và giới hạn mạng.
-- Thu thập metric từng agent và tổng hợp theo cùng khoảng thời gian.
-- Xác minh không có agent nào bị nghẽn hoặc gửi thiếu tải.
+- Define total arrival rate and each agent's share.
+- Synchronize clocks to compare timestamps and latency.
+- Avoid all agents sharing a single account, lock, or record.
+- Check aggregate bandwidth and network limits.
+- Collect per-agent metrics and aggregate over matching intervals.
+- Confirm no single agent bottlenecks or under-delivers load.
 
-Không nên tăng số agent mà không đo. Nhiều generator có thể cùng tranh tài nguyên mạng hoặc tạo áp lực lên một dịch vụ phụ thuộc theo cách không có trong mục tiêu.
+Do not add agents blindly without measuring. Multiple generators can contend on shared network links or hammer a dependent service in unintended ways.
 
-### 6.3. Xác minh tải thực tế
+### 6.3. Verifying Actual Load
 
-Trước bài đo chính thức, chạy pilot ở mức tải thấp rồi tăng dần. So sánh:
+Before official runs, execute pilots at low load and ramp up. Compare:
 
-- Tốc độ cấu hình với tốc độ request gửi được.
-- Throughput SUT hoàn tất với arrival rate.
-- Latency phía client và thời gian xử lý phía server.
-- CPU/RAM/network của generator và SUT.
-- Số phiên, số kết nối và lỗi client.
+- Configured rate vs. actual sent request rate.
+- SUT completed throughput vs. arrival rate.
+- Client-side latency vs. server processing time.
+- Generator vs. SUT CPU/RAM/network usage.
+- Active sessions, connections, and client errors.
 
-Nếu generator không duy trì được profile đã định, không sử dụng kết quả đó để kết luận về năng lực SUT.
+If generators fail to sustain the planned profile, do not use those results to judge SUT capacity.
 
-## 7. Phân bổ tài nguyên cho nhiều test job chạy đồng thời
+## 7. Allocating Resources for Concurrent Test Jobs
 
-### 7.1. Chọn chiến lược chia sẻ
+### 7.1. Choosing a Sharing Strategy
 
-Có một số cách phân bổ thường gặp:
+Common allocation approaches:
 
-| Chiến lược | Cách hoạt động | Phù hợp khi | Rủi ro cần kiểm soát |
+| Strategy | How It Works | Suitable When | Risks to Control |
 |---|---|---|---|
-| Phân vùng tĩnh | Mỗi nhóm/job có quota hoặc pool riêng | Cần kết quả ổn định, tải có thể dự đoán | Có thể để tài nguyên nhàn rỗi ở pool này trong khi pool khác thiếu |
-| Chia sẻ theo trọng số | Job nhận phần tài nguyên theo mức ưu tiên hoặc nhu cầu | Workload biến động và có nhiều nhóm | Cần theo dõi fairness và giới hạn tối đa |
-| Đặt lịch theo khung giờ | Job nặng chạy ở thời điểm riêng | Môi trường hoặc phụ thuộc không thể chia sẻ an toàn | Thời gian chờ và nguy cơ lịch bị dồn |
-| Semaphore/lock | Giới hạn số job cùng dùng một tài nguyên hoặc chỉ cho một job truy cập | Migration, dữ liệu dùng chung, sandbox quota | Lock bị giữ lâu hoặc job bị kẹt |
-| Tự động co giãn | Tăng/giảm runner theo hàng đợi và ngân sách | Nền tảng có autoscaling và quota rõ | Khởi động chậm, chi phí tăng hoặc scale không kịp |
-| Kết hợp | Pool riêng cho job nặng, phần còn lại chia sẻ | Nhiều loại workload khác nhau | Cần quy tắc điều phối và quan sát rõ |
+| Static partitioning | Each team/job has dedicated quotas or pools | Need stable results and predictable load | Resources sit idle in one pool while another starves |
+| Weighted sharing | Jobs receive shares by priority or demand | Variable workloads across multiple teams | Requires monitoring fairness and max limits |
+| Time-window scheduling | Heavy jobs run in dedicated slots | Environments or dependencies unsafe to share | Wait times and scheduling backlogs |
+| Semaphores/locks | Cap concurrent jobs on a resource or allow exclusive access | Migrations, shared data, sandbox quotas | Stale locks or stalled jobs |
+| Autoscaling | Scale runners dynamically by queue and budget | Platform supports scaling with clear quotas | Cold starts, cost spikes, or scaling lag |
+| Hybrid | Dedicated pools for heavy jobs, shared pool for others | Diverse workload mixes | Needs clear scheduling rules and visibility |
 
-Chọn chiến lược theo độ nhạy của kết quả và mức độ chia sẻ. Một bài đo latency cần môi trường ít nhiễu hơn một bộ smoke test thông thường.
+Choose strategies based on result sensitivity and sharing degree. Latency benchmarks need quieter environments than routine smoke suites.
 
-### 7.2. Xác định giới hạn đồng thời
+### 7.2. Defining Concurrency Limits
 
-Giới hạn số job không nên chỉ dựa vào số runner. Một runner có thể chạy nhiều process, mỗi process tạo nhiều kết nối và browser. Cần xác định giới hạn theo tài nguyên thực:
+Concurrency caps must not count runner counts alone. One runner can spawn multiple processes, each opening multiple connections and browsers. Cap by actual resources:
 
-- Số job tối đa trên mỗi node.
-- Tổng CPU và RAM được cấp.
-- Số browser/worker đồng thời.
-- Số database connection và transaction.
-- Số consumer hoặc message đang xử lý.
-- Số yêu cầu đến sandbox hoặc API bên ngoài.
-- Số phiên dùng chung dữ liệu hoặc tài khoản.
+- Max jobs per node.
+- Total allocated CPU and RAM.
+- Concurrent browsers/workers.
+- Database connections and transactions.
+- Active consumers or in-flight messages.
+- Requests hitting external sandboxes or APIs.
+- Sessions sharing data or accounts.
 
-Có thể dùng semaphore để giới hạn tài nguyên khan hiếm. Ví dụ, chỉ cho phép hai suite cùng sử dụng sandbox thanh toán, dù runner còn dư CPU.
+Use semaphores to throttle scarce resources. For example, allow only two suites to touch the payment sandbox simultaneously even if runners have idle CPU.
 
-### 7.3. Ưu tiên và fairness
+### 7.3. Priority and Fairness
 
-Không phải job nào cũng có mức quan trọng giống nhau. Pipeline của pull request có thể cần phản hồi nhanh; soak test có thể chạy nhiều giờ; kiểm thử phát hành có thể cần ưu tiên cao trong một cửa sổ xác định.
+Not all jobs carry equal urgency. Pull request pipelines need rapid feedback; soak tests run for hours; release checks need top priority within release windows.
 
-Chính sách điều phối nên quy định:
+Scheduling policies should specify:
 
-- Mức ưu tiên theo loại job hoặc thời điểm phát hành.
-- Giới hạn tài nguyên tối đa để tránh chiếm độc quyền.
-- Cách xử lý job chờ lâu.
-- Khi nào có thể tạm dừng hoặc hủy job ít ưu tiên.
-- Cách tránh một nhóm liên tục chiếm toàn bộ pool.
-- Cách thông báo khi tài nguyên không đủ hoặc lịch bị trì hoãn.
+- Priority tiers by job type or release phase.
+- Maximum resource caps to prevent starvation/monopolies.
+- Handling of long-queued jobs.
+- Conditions for pausing or preempting low-priority jobs.
+- Safeguards preventing one team from consuming the entire pool.
+- Notification rules when capacity runs short or schedules slip.
 
-Ưu tiên cao không có nghĩa được bỏ qua giới hạn an toàn hoặc làm sai lệch kết quả của job khác.
+High priority never justifies bypassing safety limits or corrupting another job's measurements.
 
-## 8. Cô lập môi trường và dữ liệu khi chạy đồng thời
+## 8. Isolating Environments and Data During Concurrent Runs
 
-Chạy song song an toàn cần cô lập những tài nguyên có trạng thái dùng chung:
+Safe parallelism requires isolating shared mutable state:
 
-- Namespace, container hoặc project riêng.
-- Database schema, database hoặc tenant riêng.
-- Queue/topic và consumer group riêng khi phù hợp.
-- Bucket, thư mục hoặc prefix riêng cho tệp.
-- Tài khoản, token và dữ liệu riêng cho từng job.
-- Port, browser profile và session riêng.
-- Định danh run ID để truy vết dữ liệu và log.
+- Dedicated namespaces, containers, or projects.
+- Dedicated database schemas, databases, or tenants.
+- Dedicated queues/topics and consumer groups where appropriate.
+- Dedicated buckets, directories, or file prefixes.
+- Dedicated accounts, tokens, and data per job.
+- Dedicated ports, browser profiles, and sessions.
+- Run ID tags to trace data and logs.
 
-Không phải lúc nào cũng cần cô lập hoàn toàn. Nếu mục tiêu là kiểm tra khả năng xử lý đồng thời trên cùng một bản ghi, dữ liệu phải được chia sẻ có chủ đích. Khi đó cần xác định số worker, thứ tự thao tác, điều kiện tranh chấp và bất biến mong đợi.
+Complete isolation is not always required. When testing concurrency handling on a single record, data must be shared deliberately. Define worker counts, operation ordering, contention conditions, and expected invariants.
 
-Phân biệt:
+Distinguish:
 
-- **Chia sẻ có chủ đích:** nhiều request cùng cập nhật một tài nguyên để kiểm tra locking, isolation, idempotency hoặc race condition.
-- **Chia sẻ ngoài ý muốn:** hai test suite dùng chung tài khoản hoặc bản ghi, làm một suite thay đổi dữ liệu của suite kia.
+- **Intentional sharing:** multiple requests mutate one resource to test locking, isolation, idempotency, or race conditions.
+- **Accidental sharing:** two test suites share an account or record, causing one suite to corrupt the other's data.
 
-Trường hợp thứ hai thường tạo flaky test và kết quả khó tái lập. Hãy đặt quy tắc đặt tên, cấp phát và dọn dữ liệu rõ ràng.
+Accidental sharing breeds flaky tests and irreproducible failures. Enforce strict naming, allocation, and data cleanup conventions.
 
-## 9. Bảo vệ tính hợp lệ của kết quả kiểm thử
+## 9. Protecting Test Result Validity
 
-Khi nhiều job cùng chạy, cần kiểm tra xem chúng có làm thay đổi điều kiện đo hay không.
+When multiple jobs run concurrently, verify they do not alter measurement conditions.
 
-### 9.1. Tránh nhiễu từ workload không liên quan
+### 9.1. Avoiding Interference from Unrelated Workloads
 
-Trong bài đo hiệu năng, các job không thuộc profile mục tiêu có thể làm tăng CPU, I/O, network hoặc tải database. Cần:
+During performance measurements, out-of-profile jobs can inflate CPU, I/O, network, or database load. You should:
 
-- Dùng pool riêng hoặc tạm dừng workload cạnh tranh khi cần đo chính xác.
-- Ghi nhận tất cả job đang chạy trong thời gian đo.
-- Theo dõi tài nguyên cả trên generator và SUT.
-- Lặp lại bài đo nếu có sự kiện ngoài dự kiến.
-- Không so sánh kết quả từ hai lần chạy có điều kiện môi trường khác biệt mà không nêu rõ.
+- Use dedicated pools or pause competing workloads during precise measurements.
+- Log all jobs running concurrently during measurement windows.
+- Monitor resources on both generators and the SUT.
+- Repeat measurements if unexpected events occur.
+- Never compare runs across differing environment conditions without explicitly stating so.
 
-### 9.2. Phân biệt tải nền dự kiến và tải gây nhiễu
+### 9.2. Distinguishing Expected Background Load from Interference
 
-Một hệ thống production có thể luôn có scheduler, consumer, backup hoặc tác vụ nền. Nếu chúng là một phần của điều kiện sử dụng thật, nên đưa chúng vào mô hình. Nếu chúng chỉ xuất hiện do một test suite khác, cần cô lập hoặc ghi nhận như yếu tố gây nhiễu.
+Production systems may continuously run schedulers, consumers, backups, or background tasks. If they belong to real operating conditions, incorporate them into the load model. If they originate purely from another test suite, isolate them or document them as noise.
 
-### 9.3. Đồng bộ thời gian và truy vết
+### 9.3. Time Synchronization and Traceability
 
-Để phân tích nhiều job:
+To analyze multi-job runs:
 
-- Dùng thời gian đồng bộ giữa runner và SUT.
-- Gắn run ID, job ID và correlation ID vào log hoặc metric.
-- Thu thập số liệu theo cùng khoảng thời gian.
-- Ghi phiên bản ứng dụng, cấu hình và dataset.
-- Lưu trạng thái trước/sau của dữ liệu quan trọng.
+- Synchronize clocks across runners and SUT.
+- Tag logs and metrics with run ID, job ID, and correlation ID.
+- Aggregate figures across matching time windows.
+- Record application versions, configuration, and datasets.
+- Capture before/after states of critical data.
 
-Nếu không thể phân biệt request của các job, nhóm khó biết workload nào gây ra latency, lỗi hoặc backlog.
+Without separating requests by job, teams cannot tell which workload triggered latency, errors, or backlogs.
 
-## 10. Ví dụ: phân bổ năng lực cho môi trường kiểm thử thương mại điện tử
+## 10. Example: Capacity Allocation for an E-Commerce Test Environment
 
-Giả sử nhóm có một pool runner dùng chung với tổng ngân sách 40 vCPU và 96 GB RAM. Nền tảng runner và agent quản lý cần 4 vCPU/8 GB; nhóm giữ 8 vCPU/16 GB làm headroom. Phần còn lại có thể phân bổ tối đa 28 vCPU/72 GB cho các job kiểm thử theo kế hoạch.
+Suppose a team operates a shared runner pool with a total budget of 40 vCPU and 96 GB RAM. The runner platform and management agents need 4 vCPU/8 GB; the team reserves 8 vCPU/16 GB as headroom. The remaining allocatable budget is up to 28 vCPU/72 GB for planned test jobs.
 
-Ví dụ phân bổ ban đầu:
+Initial allocation example:
 
-| Job | CPU | RAM | Mục tiêu |
+| Job | CPU | RAM | Objective |
 |---|---:|---:|---|
-| Load generator cho hành trình mua hàng | 12 vCPU | 24 GB | Tạo workload theo arrival rate đã định |
-| API regression | 8 vCPU | 16 GB | Chạy kiểm thử API và hợp đồng |
-| UI automation | 4 vCPU | 12 GB | Chạy browser worker giới hạn |
-| Batch/import test | 4 vCPU | 8 GB | Kiểm tra xử lý dữ liệu theo lô |
-| Tổng job | 28 vCPU | 60 GB | Nằm trong ngân sách workload |
+| Purchase journey load generator | 12 vCPU | 24 GB | Drive workload at planned arrival rate |
+| API regression | 8 vCPU | 16 GB | Run API and contract tests |
+| UI automation | 4 vCPU | 12 GB | Run bounded browser workers |
+| Batch/import tests | 4 vCPU | 8 GB | Verify batch data processing |
+| Job total | 28 vCPU | 60 GB | Within workload budget |
 
-Phần RAM còn lại trong ngân sách workload và headroom không tự động được cấp cho job khác; cần theo dõi tải thực tế và các giới hạn database, mạng, browser, license. Nếu load generator cần nhiều hơn 12 vCPU để đạt tốc độ mục tiêu, nhóm phải tăng pool hoặc phân tán generator sau khi kiểm chứng, không chỉ tăng số virtual user trong cấu hình.
+Unallocated RAM inside the workload budget and headroom is not automatically handed to other jobs; monitor actual load alongside database, network, browser, and license limits. If the load generator needs more than 12 vCPU to hit target rate, expand the pool or distribute generators after verification rather than simply cranking up virtual users in config.
 
-SUT của bài tải nằm trong một môi trường riêng có cấu hình đã ghi nhận. Trong khoảng steady state, nhóm tạm dừng các bài regression và UI không thuộc workload mục tiêu trên SUT đó. Các kiểm thử API và UI có thể chạy trên môi trường tích hợp khác để không làm nhiễu phép đo. Nếu mục tiêu là kiểm tra khả năng chia sẻ tài nguyên trong điều kiện thực tế, nhóm có thể chạy đồng thời nhưng phải đưa tải nền đó vào profile và ghi nhận riêng.
+The load test's SUT sits in a dedicated environment with recorded configuration. During steady state, the team pauses out-of-profile regression and UI suites against that SUT. API and UI tests can target a separate integration environment so measurements stay clean. If the objective is testing resource sharing under realistic conditions, concurrent runs are allowed provided that background load is modeled into the profile and tracked separately.
 
-### 10.1. Điều chỉnh khi có nhiều job chờ
+### 10.1. Tuning When Jobs Queue
 
-Nếu API regression tăng thời gian chạy, nhóm không nên tự động cấp thêm CPU mà chưa kiểm tra database connection và service quota. Nếu UI suite bị OOM, có thể giảm số browser song song hoặc tăng RAM cho pool UI. Nếu load generator CPU cao nhưng SUT còn dư, cần tăng năng lực generator. Nếu SUT CPU bão hòa đúng mức tải mục tiêu, tăng generator không giải quyết được giới hạn của SUT.
+If API regression duration climbs, do not blindly add CPU before checking database connections and service quotas. If the UI suite OOMs, lower browser concurrency or raise RAM for the UI pool. If generator CPU pegs while the SUT sits idle, boost generator capacity. Once SUT CPU saturates at target load, scaling generators further cannot bypass SUT limits.
 
-### 10.2. Tiêu chí xác nhận phân bổ phù hợp
+### 10.2. Criteria Confirming Proper Allocation
 
-- Generator đạt tốc độ gửi đã cấu hình và không bị bão hòa.
-- SUT được chạy trong cấu hình mục tiêu đã ghi.
-- Các job khác không làm nhiễu steady state ngoài dự kiến.
-- Database, broker, cache và quota có đủ năng lực theo profile.
-- Job chạy song song không ghi đè dữ liệu của nhau.
-- Metric có thể phân biệt theo job và theo dịch vụ.
-- Headroom còn đủ để hấp thụ biến động.
+- Generators sustain configured send rates without saturation.
+- SUT runs under its recorded target configuration.
+- Other jobs do not unexpectedly distort steady state.
+- Databases, brokers, caches, and quotas hold adequate capacity per profile.
+- Parallel jobs do not overwrite each other's data.
+- Metrics distinguish per-job and per-service load.
+- Headroom remains sufficient to absorb variance.
 
-## 11. Theo dõi và điều chỉnh trong lúc chạy
+## 11. Monitoring and Tuning During Execution
 
-Phân bổ tài nguyên không phải quyết định một lần. Cần theo dõi và điều chỉnh theo số liệu.
+Resource allocation is not a one-time decision. Monitor and tune from telemetry.
 
-### 11.1. Chỉ số phía runner và generator
+### 11.1. Runner and Generator Metrics
 
-- CPU usage, throttling và run queue.
-- RAM, heap, GC và số process/browser.
-- Network throughput, packet loss và socket.
-- Tốc độ request gửi thực tế.
-- Số virtual user hoạt động và lỗi phía client.
-- Thời gian chờ trong queue của runner.
-- Thời gian khởi động và teardown của job.
+- CPU usage, throttling, and run queues.
+- RAM, heap, GC, and process/browser counts.
+- Network throughput, packet loss, and sockets.
+- Actual sent request rates.
+- Active virtual users and client-side errors.
+- Runner queue wait times.
+- Job startup and teardown durations.
 
-### 11.2. Chỉ số phía SUT và phụ thuộc
+### 11.2. SUT and Dependency Metrics
 
-- Latency p50/p90/p95/p99 theo endpoint hoặc hành trình.
-- Throughput hoàn tất và error rate.
-- CPU, RAM, I/O và network.
-- Connection pool, lock wait, deadlock và truy vấn chậm.
-- Queue depth, consumer lag và thời gian xử lý nền.
-- Cache hit/miss, eviction và hot key.
-- Rate limit, quota và lỗi từ nhà cung cấp.
-- Saturation và thời gian phục hồi sau tải.
+- Latency p50/p90/p95/p99 per endpoint or journey.
+- Completed throughput and error rates.
+- CPU, RAM, I/O, and network.
+- Connection pools, lock waits, deadlocks, and slow queries.
+- Queue depth, consumer lag, and background processing times.
+- Cache hit/miss rates, evictions, and hot keys.
+- Rate limits, quotas, and vendor errors.
+- Saturation and post-load recovery time.
 
-### 11.3. Quy tắc điều chỉnh
+### 11.3. Tuning Rules
 
-Khi kết quả bất thường:
+When results look anomalous:
 
-1. Xác định job và tài nguyên đang bão hòa.
-2. Kiểm tra generator có phát đủ tải không.
-3. Kiểm tra job cạnh tranh, tác vụ nền và thay đổi cấu hình.
-4. Xác định nút thắt nằm ở runner, SUT hay phụ thuộc.
-5. Thay đổi một yếu tố tại một thời điểm nếu mục tiêu là phân tích nguyên nhân.
-6. Ghi lại cấu hình mới và chạy lại profile có thể so sánh.
+1. Identify the saturating job and resource.
+2. Verify generators are actually driving full load.
+3. Check competing jobs, background tasks, and config changes.
+4. Pinpoint whether the bottleneck sits in runners, SUT, or dependencies.
+5. Change one variable at a time when isolating root causes.
+6. Record the new configuration and rerun comparable profiles.
 
-Không nên thay đồng thời CPU, số worker, database pool và arrival rate rồi kết luận một thay đổi đã giải quyết vấn đề. Cần giữ lịch sử cấu hình để so sánh.
+Never tweak CPU, worker counts, database pools, and arrival rates simultaneously and claim a single change fixed the issue. Keep configuration history for comparisons.
 
-## 12. Lập lịch và điều phối kiểm thử đồng thời
+## 12. Scheduling and Orchestrating Concurrent Tests
 
-Một lịch kiểm thử tốt cần xét cả mức ưu tiên và tài nguyên khan hiếm:
+A solid test schedule balances priority with scarce resources:
 
-- Smoke test và kiểm thử pull request có thể chạy thường xuyên với giới hạn nhỏ.
-- Regression lớn có thể chia shard và chạy song song nếu dữ liệu được cô lập.
-- Migration hoặc test làm thay đổi schema dùng chung thường cần khóa hoặc môi trường riêng.
-- Load, stress và soak test nên có cửa sổ đã đặt trước nếu chúng ảnh hưởng đến SUT hoặc dịch vụ phụ thuộc.
-- Kiểm thử dùng sandbox có quota cần giới hạn số job đồng thời.
-- Triển khai phiên bản mới không nên diễn ra giữa bài đo nếu không thuộc mục tiêu.
+- Smoke suites and PR checks can run frequently under small footprints.
+- Large regressions can shard and run in parallel if data is isolated.
+- Migrations or tests mutating shared schemas usually need locks or dedicated environments.
+- Load, stress, and soak tests should reserve dedicated windows if they impact the SUT or dependencies.
+- Tests hitting quota-limited sandboxes must cap concurrency.
+- New deployments should not occur mid-benchmark unless explicitly part of the test objective.
 
-Scheduler nên kiểm tra khả năng cấp phát trước khi khởi chạy. Nếu không đủ tài nguyên, job nên chờ, chạy ở pool khác hoặc bị từ chối với lý do rõ ràng thay vì khởi động rồi thất bại ngẫu nhiên.
+Schedulers should check capacity availability before launching jobs. When capacity lacks, jobs should wait, route to another pool, or fail cleanly with clear reasons instead of launching and flaking randomly.
 
-Với job dài, cần có quy tắc hủy an toàn, lưu trạng thái, giải phóng lock và dọn dữ liệu. Không để job bị treo giữ tài nguyên vô thời hạn.
+For long-running jobs, define safe cancellation rules, state persistence, lock releases, and data cleanup. Never allow hung jobs to hold resources indefinitely.
 
-## 13. Tiêu chí bắt đầu, dừng và kết thúc
+## 13. Entry, Emergency Stop, and Exit Criteria
 
-### 13.1. Tiêu chí bắt đầu
+### 13.1. Entry Criteria
 
-- Ngân sách tài nguyên và pool được xác nhận.
-- Runner/generator đủ năng lực theo pilot.
-- SUT ở phiên bản và cấu hình đã ghi nhận.
-- Dataset, tài khoản, queue và namespace đã chuẩn bị.
-- Các job cạnh tranh đã được lên lịch hoặc cô lập.
-- Metric và log có thể thu thập.
-- Có giới hạn dừng để bảo vệ môi trường và phụ thuộc.
+- Resource budgets and pools confirmed.
+- Runners/generators proven adequate via pilot runs.
+- SUT at recorded versions and configuration.
+- Datasets, accounts, queues, and namespaces prepared.
+- Competing jobs scheduled out or isolated.
+- Metrics and logs actively collecting.
+- Stop thresholds configured to protect environments and dependencies.
 
-### 13.2. Điều kiện dừng khẩn cấp
+### 13.2. Emergency Stop Conditions
 
-Có thể cần dừng khi:
+Abort execution when:
 
-- Generator hoặc SUT vượt ngưỡng tài nguyên nguy hiểm.
-- Error rate hoặc latency vượt giới hạn an toàn đã định.
-- Database, broker hoặc dịch vụ dùng chung bị ảnh hưởng ngoài phạm vi.
-- Quota hoặc chi phí cloud tiến gần giới hạn.
-- Dữ liệu thật hoặc tài khoản không đúng môi trường bị tác động.
-- Không thể thu thập metric cần thiết để diễn giải kết quả.
+- Generators or SUT breach dangerous resource ceilings.
+- Error rates or latencies exceed defined safety thresholds.
+- Shared databases, brokers, or services experience out-of-scope impact.
+- Cloud quotas or costs approach caps.
+- Real data or wrong-environment accounts are impacted.
+- Metrics required to interpret results stop collecting.
 
-### 13.3. Tiêu chí kết thúc
+### 13.3. Exit Criteria
 
-- Các workload mục tiêu đã chạy đủ thời lượng và mức tải.
-- Tốc độ phát tải thực tế được xác nhận.
-- Dữ liệu và trạng thái sau chạy được kiểm tra.
-- Metric phía generator, SUT và phụ thuộc được lưu.
-- Các job đã giải phóng tài nguyên và lock.
-- Kết quả, giới hạn và sai lệch môi trường được ghi nhận.
-- Mọi dữ liệu tạm đã được dọn theo quy trình.
+- Target workloads ran for full planned duration and load levels.
+- Actual load generation rates confirmed.
+- Post-run data and states verified.
+- Generator, SUT, and dependency metrics saved.
+- Jobs released all resources and locks.
+- Results, limits, and environment discrepancies documented.
+- All temporary data cleaned per procedure.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Chỉ cấp tài nguyên cho SUT mà quên generator:** generator bão hòa khiến tải thực tế thấp hơn mục tiêu.
-- **Dùng số virtual user làm đại diện duy nhất:** không phản ánh arrival rate, think time và request mix.
-- **Chạy tất cả test suite song song:** có thể làm nhiễu phép đo, cạn database connection hoặc ghi đè dữ liệu.
-- **Chia đều tài nguyên cho mọi job:** bỏ qua nhu cầu khác nhau giữa API, UI, batch và load generator.
-- **Không giữ headroom:** một biến động nhỏ có thể làm cả pool mất ổn định.
-- **Chỉ theo dõi CPU:** bottleneck có thể nằm ở RAM, I/O, mạng, database, broker hoặc quota.
-- **Không phân biệt giới hạn runner và SUT:** tăng runner không giải quyết được SUT đã bão hòa.
-- **Chia sẻ dữ liệu ngoài ý muốn:** tạo flaky test và kết quả không thể tái lập.
-- **Không đo tải gửi thực tế:** tin vào cấu hình công cụ dù generator không đạt tốc độ.
-- **Không có lịch và chủ sở hữu:** job nặng có thể chạy trùng thời điểm với triển khai hoặc bài đo khác.
-- **Điều chỉnh nhiều biến cùng lúc:** khó xác định nguyên nhân cải thiện hoặc suy giảm.
-- **Không dọn tài nguyên sau chạy:** lock, queue, browser và dữ liệu tạm ảnh hưởng lần kiểm thử tiếp theo.
+- **Sizing only the SUT while forgetting generators:** saturated generators drive less load than intended.
+- **Using virtual user count as the sole proxy:** ignores arrival rate, think time, and request mix.
+- **Running every test suite in parallel:** distorts measurements, exhausts database connections, or overwrites data.
+- **Splitting resources equally across all jobs:** ignores vastly different footprints among API, UI, batch, and load generators.
+- **Omitting headroom:** minor variance destabilizes the entire pool.
+- **Monitoring only CPU:** bottlenecks hide in RAM, I/O, networking, databases, brokers, or quotas.
+- **Confusing runner limits with SUT limits:** adding runners cannot fix a saturated SUT.
+- **Unintentional data sharing:** creates flaky tests and irreproducible results.
+- **Failing to measure actual sent load:** trusting tool config even when generators lag behind rate.
+- **Lacking schedules and owners:** heavy jobs collide with deployments or other benchmarks.
+- **Changing multiple variables simultaneously:** obscures which change improved or degraded metrics.
+- **Skipping post-run cleanup:** leftover locks, queues, browsers, and temp data corrupt subsequent runs.
 
-## 15. Checklist phân bổ năng lực
+## 15. Capacity Allocation Checklist
 
-- [ ] Mục tiêu tải hoặc chạy song song được xác định.
-- [ ] Đã tách tài nguyên generator, runner và SUT.
-- [ ] Có danh mục CPU, RAM, network, I/O, database, broker, cache, quota và dữ liệu.
-- [ ] Nhu cầu từng workload được ước lượng từ profile và pilot.
-- [ ] Request, target, limit và headroom được xác định cho tài nguyên quan trọng.
-- [ ] Tổng phân bổ không vượt ngân sách khả dụng của từng loại tài nguyên.
-- [ ] Generator được kiểm tra để bảo đảm tạo đủ tải.
-- [ ] Giới hạn số job đồng thời dựa trên tài nguyên thực, không chỉ số runner.
-- [ ] Dữ liệu, tài khoản, namespace và queue được cô lập hoặc chia sẻ có chủ đích.
-- [ ] Job ưu tiên, lịch chạy, semaphore và cơ chế hủy được quy định.
-- [ ] Có metric riêng cho từng job và cho SUT.
-- [ ] Có điều kiện bắt đầu, dừng khẩn cấp và kết thúc.
-- [ ] Kết quả không bị nhiễu bởi job ngoài profile hoặc khác biệt môi trường không được ghi nhận.
-- [ ] Có quy trình giải phóng tài nguyên và dọn dữ liệu sau chạy.
+- [ ] Load or parallel execution objectives are defined.
+- [ ] Generator, runner, and SUT resources are budgeted separately.
+- [ ] Inventory covers CPU, RAM, network, I/O, database, broker, cache, quotas, and data.
+- [ ] Demand per workload is estimated from profiles and pilots.
+- [ ] Requests, targets, limits, and headroom are defined for critical resources.
+- [ ] Total allocations never exceed available budget per resource type.
+- [ ] Generators are verified capable of driving full target load.
+- [ ] Concurrency caps reflect actual resources rather than runner counts alone.
+- [ ] Data, accounts, namespaces, and queues are isolated or intentionally shared.
+- [ ] Job priorities, schedules, semaphores, and cancellation mechanisms are defined.
+- [ ] Separate metrics exist per job and for the SUT.
+- [ ] Entry, emergency stop, and exit criteria exist.
+- [ ] Results are free from interference by out-of-profile jobs or undocumented environment differences.
+- [ ] Post-run resource release and data cleanup procedures exist.
 
-## 16. Luồng phân bổ và xác minh năng lực
+## 16. Capacity Allocation and Verification Flow
 
 ~~~mermaid
 flowchart TD
-    A["Xác định mục tiêu và workload"]
-    B["Tách generator, runner, SUT và phụ thuộc"]
-    C["Kiểm kê tài nguyên và giới hạn"]
-    D["Ước lượng nhu cầu từng job"]
-    E["Trừ overhead và giữ headroom"]
-    F["Phân bổ quota, pool, lịch và mức đồng thời"]
-    G["Chạy pilot và đo mức sử dụng"]
-    H{"Đạt tải mục tiêu và không gây nhiễu?"}
-    I["Điều chỉnh generator, quota hoặc lịch"]
-    J["Chạy chính thức và thu thập bằng chứng"]
-    K["Dọn tài nguyên, đánh giá và cập nhật ngân sách"]
+    A["Define objectives and workloads"]
+    B["Separate generators, runners, SUT, and dependencies"]
+    C["Inventory resources and limits"]
+    D["Estimate demand per job"]
+    E["Subtract overhead and reserve headroom"]
+    F["Allocate quotas, pools, schedules, and concurrency"]
+    G["Run pilot and measure utilization"]
+    H{"Meets target load without interference?"}
+    I["Adjust generators, quotas, or schedule"]
+    J["Execute official run and collect evidence"]
+    K["Clean up resources, review, and update budgets"]
     A --> B --> C --> D --> E --> F --> G --> H
-    H -->|Không| I --> G
-    H -->|Có| J --> K
-    K -. "Workload hoặc nền tảng thay đổi" .-> A
+    H -->|No| I --> G
+    H -->|Yes| J --> K
+    K -. "Workload or platform changes" .-> A
 ~~~
 
-Phân bổ năng lực tốt giúp bài kiểm thử tạo đúng workload, các job dùng chung không tranh chấp ngoài dự kiến và hệ thống đích được đo trong điều kiện đã xác định. Khi ngân sách được lập theo từng loại tài nguyên, có headroom, giới hạn đồng thời, cơ chế cô lập và metric theo từng job, nhóm có thể phân biệt nút thắt của generator với giới hạn của SUT, giữ kết quả có thể tái lập và sử dụng tài nguyên kiểm thử hiệu quả hơn.
+Sound capacity allocation enables tests to generate accurate workloads, shared jobs to avoid unintended contention, and target systems to be measured under well-defined conditions. When budgets span each resource type with headroom, concurrency caps, isolation mechanisms, and per-job metrics, teams can separate generator bottlenecks from SUT limits, keep results reproducible, and utilize test resources efficiently.

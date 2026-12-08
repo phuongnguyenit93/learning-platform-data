@@ -1,30 +1,30 @@
-# collect: gom vào cấu trúc dữ liệu và giới hạn bộ nhớ
+# collect: Collecting into Data Structures and Memory Limits
 
-## collect chuyển một luồng thành một kết quả tổng hợp
+## collect turns a stream into a single aggregated result
 
-Trong Project Reactor, `Flux<T>` biểu diễn một chuỗi có thể phát nhiều phần tử theo thời gian. Các toán tử `collect...` tiêu thụ những phần tử đó, đưa chúng vào một cấu trúc dữ liệu hoặc bộ tích lũy, rồi phát kết quả tổng hợp dưới dạng `Mono`. Ví dụ, `collectList()` biến `Flux<Order>` thành `Mono<List<Order>>`; `collectMap()` tạo một `Map`; `collectMultimap()` nhóm nhiều giá trị theo khóa.
+In Project Reactor, `Flux<T>` represents a sequence that can emit multiple elements over time. The `collect...` operators consume those elements, place them into a data structure or accumulator, and emit the aggregated result as a `Mono`. For example, `collectList()` turns a `Flux<Order>` into a `Mono<List<Order>>`; `collectMap()` builds a `Map`; `collectMultimap()` groups multiple values by key.
 
-Đây là cách thuận tiện khi cần một kết quả hoàn chỉnh để trả về API, tạo báo cáo, lập chỉ mục hoặc thực hiện phép tính trên một tập dữ liệu hữu hạn. Tuy nhiên, collect có một đặc điểm quan trọng: toán tử phải tích lũy dữ liệu cho đến khi nguồn hoàn tất mới phát cấu trúc kết quả. Nếu nguồn lớn hoặc không bao giờ kết thúc, bộ sưu tập có thể tăng liên tục và chiếm hết bộ nhớ.
+This is convenient when you need a complete result to return from an API, generate a report, build an index, or perform computations over a finite dataset. However, collecting has an important characteristic: the operator must accumulate data until the source completes before emitting the resulting structure. If the source is large or never terminates, the collection can grow continuously and exhaust memory.
 
-Trong module `REACTIVE_PROGRAMMING`, việc dùng `Mono` và `Flux` không chỉ là nối các toán tử. Cần xem xét cả vòng đời nguồn, demand, backpressure và lượng dữ liệu đang được giữ trong bộ nhớ. Vì vậy, khi chọn `collect`, hãy xác định rõ dữ liệu có hữu hạn không, số phần tử tối đa là bao nhiêu, mỗi phần tử có kích thước thế nào và kết quả có cần được giữ toàn bộ hay không.
+In the `REACTIVE_PROGRAMMING` module, using `Mono` and `Flux` is not just about chaining operators. You also need to consider source lifecycle, demand, backpressure, and the amount of data held in memory. Therefore, when choosing `collect`, determine clearly whether the data is finite, what the maximum number of elements is, how large each element can be, and whether the entire result needs to be retained.
 
-Các ví dụ dùng `record` để rút gọn mô hình dữ liệu; `record` có từ Java 16. `List.copyOf` có từ Java 10. Nếu dự án dùng Java cũ hơn, thay bằng lớp dữ liệu và cách tạo bản sao danh sách tương ứng.
+The examples use `record` to keep data models concise; `record` has been available since Java 16. `List.copyOf` has been available since Java 10. If your project uses an older Java version, substitute regular data classes and corresponding list-copying utilities.
 
-## Những toán tử collect thường dùng
+## Commonly used collect operators
 
-| Toán tử | Kiểu kết quả | Cách tích lũy | Lưu ý về bộ nhớ |
+| Operator | Return type | Accumulation behavior | Memory notes |
 |---|---|---|---|
-| `collectList()` | `Mono<List<T>>` | Giữ tất cả phần tử theo thứ tự phát | Tăng theo tổng số phần tử |
-| `collectSortedList()` | `Mono<List<T>>` | Giữ tất cả phần tử rồi sắp xếp | Cần giữ toàn bộ dữ liệu trước khi phát kết quả |
-| `collectMap(keyExtractor)` | `Mono<Map<K,T>>` | Lưu một giá trị cho mỗi khóa | Tăng theo số khóa khác nhau; khóa trùng được cập nhật |
-| `collectMultimap(keyExtractor)` | `Mono<Map<K, Collection<T>>>` | Lưu nhiều giá trị cho mỗi khóa | Tổng số giá trị vẫn tăng theo số phần tử nguồn |
-| `collect(supplier, accumulator)` | `Mono<C>` | Dùng cấu trúc và hàm tích lũy do ứng dụng cung cấp | Giới hạn bộ nhớ phụ thuộc logic accumulator |
+| `collectList()` | `Mono<List<T>>` | Keeps all elements in emission order | Grows with total number of elements |
+| `collectSortedList()` | `Mono<List<T>>` | Keeps all elements and then sorts them | Must retain all data before emitting the result |
+| `collectMap(keyExtractor)` | `Mono<Map<K,T>>` | Stores one value per key | Grows with the number of distinct keys; duplicate keys overwrite |
+| `collectMultimap(keyExtractor)` | `Mono<Map<K, Collection<T>>>` | Stores multiple values per key | Total number of values still grows with source elements |
+| `collect(supplier, accumulator)` | `Mono<C>` | Uses an application-supplied structure and accumulator function | Memory bounds depend on accumulator logic |
 
-Các toán tử trên chỉ phát một kết quả khi nguồn hoàn tất bình thường. Nếu nguồn phát lỗi trước khi hoàn tất, lỗi được truyền xuống và không có collection hoàn chỉnh được phát ra. Với nguồn rỗng, `collectList()` phát một `List` rỗng; nó không hoàn tất bằng `Mono.empty()`.
+These operators emit a single result only when the source completes normally. If the source emits an error before completing, the error is propagated downstream and no completed collection is emitted. For an empty source, `collectList()` emits an empty `List`; it does not complete with `Mono.empty()`.
 
-## Gom toàn bộ phần tử bằng collectList
+## Collecting all elements with collectList
 
-`collectList()` là lựa chọn đơn giản khi cần giữ tất cả phần tử của một nguồn hữu hạn:
+`collectList()` is a simple choice when you need to retain all elements of a finite source:
 
 ```java
 import java.util.List;
@@ -36,20 +36,20 @@ Mono<List<String>> allNames = Flux.just("An", "Bình", "Chi")
     .collectList();
 ```
 
-Khi subscriber đăng ký, `Flux` phát từng tên; `collectList()` thêm mỗi tên vào danh sách nội bộ. Chỉ sau khi nguồn phát `onComplete`, toán tử mới phát `List<String>` cho subscriber của `Mono`. Danh sách giữ thứ tự các phần tử đã được phát.
+When a subscriber subscribes, `Flux` emits each name; `collectList()` appends each name to an internal list. Only after the source emits `onComplete` does the operator emit the `List<String>` to the `Mono`'s subscriber. The list preserves the order in which elements were emitted.
 
-Đối với nguồn hữu hạn, kích thước đã biết và được kiểm soát, cách này dễ đọc. Ví dụ, tải một trang dữ liệu đã giới hạn từ repository rồi chuyển thành danh sách có thể phù hợp. Ngược lại, không nên áp dụng trực tiếp `collectList()` lên luồng sự kiện dài hạn, message consumer không có điểm kết thúc hoặc `Flux.interval` không giới hạn.
+For a finite source whose size is known and controlled, this approach is easy to read. For instance, loading a bounded page of data from a repository and converting it into a list can be appropriate. Conversely, do not apply `collectList()` directly to a long-lived event stream, an unbounded message consumer, or an unbounded `Flux.interval`.
 
 ```java
-// Nguy hiểm nếu orders là nguồn không giới hạn hoặc có thể rất lớn:
+// Dangerous if orders is unbounded or potentially very large:
 Mono<List<Order>> everyOrder = orderEvents.collectList();
 ```
 
-Trong trường hợp này, danh sách không được phát cho đến khi nguồn hoàn tất. Nếu nguồn chạy vô hạn, nó không bao giờ hoàn tất và danh sách tiếp tục tích lũy. Backpressure không giải quyết được vấn đề này: dù nguồn tôn trọng demand, `collectList()` vẫn yêu cầu và giữ các phần tử cần thiết để tạo danh sách cuối cùng.
+In this case, the list is not emitted until the source completes. If the source runs indefinitely, it never completes and the list keeps accumulating. Backpressure does not solve this problem: even if the source respects demand, `collectList()` continues requesting and storing all elements needed to build the final list.
 
-## Gom thành Map bằng collectMap
+## Collecting into a Map with collectMap
 
-`collectMap` tạo một ánh xạ từ khóa đến giá trị. Ứng dụng cung cấp hàm lấy khóa và có thể cung cấp thêm hàm chuyển phần tử thành giá trị:
+`collectMap` builds a mapping from key to value. The application provides a key-extraction function and can optionally provide a function to map an element to a value:
 
 ```java
 import java.util.Map;
@@ -62,20 +62,20 @@ Mono<Map<String, User>> usersById = userSource
     .collectMap(User::id);
 ```
 
-Nếu muốn giữ một phần dữ liệu làm giá trị, có thể truyền cả hai hàm:
+If you only want to keep part of the data as the value, you can pass both functions:
 
 ```java
 Mono<Map<String, String>> namesById = userSource
     .collectMap(User::id, User::name);
 ```
 
-Nếu nhiều phần tử có cùng khóa, giá trị được phát sau cùng cho khóa đó thay thế giá trị trước. Vì vậy, `collectMap` phù hợp khi mỗi khóa chỉ cần một giá trị đại diện, chẳng hạn bản ghi mới nhất trong một lô. Nó không phù hợp nếu cần giữ mọi bản ghi trùng khóa.
+If multiple elements share the same key, the later value emitted for that key replaces the earlier value. Thus, `collectMap` is suitable when each key needs only one representative value, such as the latest record in a batch. It is not suitable if you need to keep every record with duplicate keys.
 
-`collectMap` làm giảm số lượng đối tượng được giữ so với `collectList` khi nhiều phần tử trùng khóa, nhưng nó không tự đặt giới hạn số khóa. Nếu nguồn có hàng triệu khóa khác nhau, `Map` vẫn có thể tăng đến kích thước rất lớn. Hãy xác định giới hạn số khóa, phân trang nguồn hoặc xử lý từng lô nếu dữ liệu không được bảo đảm nhỏ.
+`collectMap` reduces the number of retained objects compared to `collectList` when many elements have duplicate keys, but it does not bound the number of keys by itself. If the source has millions of distinct keys, the `Map` can still grow very large. Bound the number of keys, paginate the source, or process in batches if the data is not guaranteed to be small.
 
-## Gom nhiều giá trị theo khóa bằng collectMultimap
+## Collecting multiple values per key with collectMultimap
 
-`collectMultimap` lưu nhiều giá trị cho một khóa. Ví dụ, gom các dòng đơn hàng theo mã đơn:
+`collectMultimap` stores multiple values for a single key. For example, grouping order lines by order ID:
 
 ```java
 import java.util.Collection;
@@ -89,13 +89,13 @@ Mono<Map<String, Collection<OrderLine>>> linesByOrder = orderLines
     .collectMultimap(OrderLine::orderId);
 ```
 
-Khác với `collectMap`, các dòng cùng `orderId` đều được giữ lại trong collection tương ứng. Điều này tiện cho báo cáo hoặc xử lý theo nhóm, nhưng tổng số phần tử vẫn bằng số phần tử nguồn được giữ. Nếu nguồn rất lớn, `collectMultimap` có thể tiêu tốn nhiều bộ nhớ hơn `collectMap` vì không loại bỏ các giá trị trùng khóa.
+Unlike `collectMap`, all lines sharing the same `orderId` are retained in the corresponding collection. This is convenient for reporting or per-group processing, but the total number of retained elements still equals the number of source elements. If the source is very large, `collectMultimap` can consume more memory than `collectMap` because it does not deduplicate values with the same key.
 
-Chỉ nên gom toàn bộ bằng `collectMultimap` khi nguồn hữu hạn và kích thước nhóm được kiểm soát. Nếu cần xử lý từng nhóm khi dữ liệu tiếp tục đến, cân nhắc `groupBy` hoặc `window` kết hợp xử lý nhóm có giới hạn; không nên đợi toàn bộ nguồn kết thúc mới tạo map nếu nghiệp vụ có thể xử lý theo từng phần.
+Only collect everything with `collectMultimap` when the source is finite and group sizes are bounded. If you need to process each group as data continues arriving, consider `groupBy` or `window` combined with bounded group processing; do not wait for the entire source to finish to build a map if business logic can process incrementally.
 
-## Gom rồi sắp xếp bằng collectSortedList
+## Collecting and sorting with collectSortedList
 
-`collectSortedList()` tích lũy toàn bộ phần tử rồi sắp xếp trước khi phát danh sách. Có thể dùng thứ tự tự nhiên hoặc truyền comparator:
+`collectSortedList()` accumulates all elements and then sorts them before emitting the list. It can use natural ordering or take a comparator:
 
 ```java
 import java.util.Comparator;
@@ -107,13 +107,13 @@ Mono<List<OrderLine>> sortedLines = orderLines
     .collectSortedList(Comparator.comparing(OrderLine::sku));
 ```
 
-Toán tử này không phải phép sắp xếp streaming có thể phát phần tử ngay khi thấy một giá trị nhỏ hơn. Muốn bảo đảm thứ tự toàn cục, nó phải biết toàn bộ dữ liệu trước khi phát danh sách. Do đó, bộ nhớ tăng theo số phần tử và thời gian sắp xếp cũng tăng theo kích thước tập dữ liệu.
+This operator is not a streaming sort that can emit an element as soon as it sees a smaller value. To guarantee global order, it must know all the data before emitting the list. As a result, memory grows with the number of elements and sorting time also grows with the dataset size.
 
-Nếu dữ liệu quá lớn để giữ trong bộ nhớ, hãy phân trang và sắp xếp ở tầng cơ sở dữ liệu, dùng thuật toán external sort hoặc xử lý theo từng cửa sổ có thứ tự cục bộ nếu nghiệp vụ cho phép. Sắp xếp từng batch không đồng nghĩa với sắp xếp toàn cục toàn bộ nguồn.
+If the data is too large to hold in memory, paginate and sort at the database layer, use an external sort algorithm, or process in locally ordered windows if business rules allow. Sorting each batch is not equivalent to globally sorting the entire source.
 
-## Tùy chỉnh cấu trúc tích lũy bằng collect
+## Customizing the accumulation structure with collect
 
-Khi các toán tử dựng sẵn không đáp ứng định dạng kết quả, `collect(containerSupplier, accumulator)` cho phép tạo cấu trúc dữ liệu và định nghĩa cách thêm từng phần tử. Supplier tạo container cho subscription; accumulator cập nhật container khi phần tử đến:
+When built-in operators do not match the desired result format, `collect(containerSupplier, accumulator)` lets you create a data structure and define how each element is added. The supplier creates the container for the subscription; the accumulator updates the container as elements arrive:
 
 ```java
 import java.util.ArrayList;
@@ -128,13 +128,13 @@ Mono<List<String>> normalizedNames = Flux.just("An", "Bình", "Chi")
     );
 ```
 
-Container được tạo riêng cho mỗi subscription. Không dùng một `ArrayList` static hoặc một collection dùng chung trong supplier, vì nhiều subscription có thể ghi vào cùng cấu trúc và làm lẫn dữ liệu. Accumulator cũng nên là phép cập nhật đồng bộ, ngắn gọn và không thực hiện I/O chặn.
+A separate container is created for each subscription. Do not use a static `ArrayList` or a shared collection in the supplier, because multiple subscriptions could write to the same structure and mix data. The accumulator should also be a synchronous, concise update and avoid blocking I/O.
 
-`collect` không tự giới hạn dung lượng. Nếu accumulator cứ thêm phần tử, collection vẫn tăng không giới hạn. Muốn đặt giới hạn, cần kiểm tra trước khi thêm và định nghĩa rõ điều gì xảy ra khi vượt ngưỡng: phát lỗi, bỏ phần tử, thay thế dữ liệu cũ hoặc ghi ra nơi lưu trữ ngoài bộ nhớ. Không nên âm thầm bỏ dữ liệu nếu nghiệp vụ yêu cầu đầy đủ.
+`collect` does not limit capacity automatically. If the accumulator keeps adding elements, the collection grows without bound. To enforce a limit, check before adding and clearly define what happens when the threshold is exceeded: emit an error, drop elements, evict old data, or spill to off-heap/external storage. Do not silently drop data if business rules require completeness.
 
-## Đặt giới hạn số phần tử trước khi collect
+## Bounding the number of elements before collect
 
-Một cách đơn giản để bảo vệ `collectList()` là giới hạn số phần tử trước khi gom. Nếu nghiệp vụ yêu cầu tối đa `maxItems` phần tử và phải báo lỗi khi nguồn vượt giới hạn, có thể lấy tối đa `maxItems + 1` để phát hiện trường hợp quá ngưỡng:
+A simple way to protect `collectList()` is to limit the number of elements before collecting. If business rules allow at most `maxItems` elements and must fail with an error when the source exceeds the limit, you can take up to `maxItems + 1` to detect the overflow condition:
 
 ```java
 import java.util.List;
@@ -143,27 +143,27 @@ import reactor.core.publisher.Mono;
 
 Mono<List<Event>> collectAtMost(Flux<Event> source, int maxItems) {
     if (maxItems < 0) {
-        return Mono.error(new IllegalArgumentException("maxItems phải không âm"));
+        return Mono.error(new IllegalArgumentException("maxItems must be non-negative"));
     }
 
     return source
         .take((long) maxItems + 1L)
         .collectList()
         .flatMap(items -> items.size() > maxItems
-            ? Mono.error(new IllegalStateException("Số phần tử vượt giới hạn"))
+            ? Mono.error(new IllegalStateException("Element count exceeded limit"))
             : Mono.just(List.copyOf(items)));
 }
 ```
 
-Nếu nguồn có không quá `maxItems` phần tử, danh sách được trả về. Nếu có thêm phần tử, toán tử đọc đến phần tử thứ `maxItems + 1`, sau đó `take` hủy upstream và hàm phát lỗi thay vì trả một danh sách bị cắt cụt mà không thông báo. Với `maxItems = 0`, nguồn rỗng trả danh sách rỗng; nguồn có phần tử sẽ bị báo vượt giới hạn.
+If the source has no more than `maxItems` elements, the list is returned. If there are more elements, the operator reads up to element `maxItems + 1`, after which `take` cancels upstream and the function emits an error instead of silently returning a truncated list. With `maxItems = 0`, an empty source returns an empty list; a source with elements will fail as exceeding the limit.
 
-Giới hạn này bảo vệ số lượng phần tử, không bảo vệ chính xác số byte. Nếu một `Event` có thể chứa payload rất lớn, ngay cả vài trăm phần tử cũng có thể chiếm nhiều bộ nhớ. Khi cần giới hạn theo byte, ứng dụng phải ước lượng kích thước payload, kiểm tra tổng kích thước trong accumulator hoặc giới hạn kích thước từng payload ở tầng nhận dữ liệu.
+This limit protects element count, not exact byte count. If an `Event` can contain a very large payload, even a few hundred elements can occupy substantial memory. When a byte limit is needed, the application must estimate payload sizes, check the total size in the accumulator, or bound individual payload sizes at the ingestion layer.
 
-Nếu yêu cầu nghiệp vụ là chỉ lấy tối đa `maxItems` và chấp nhận bỏ phần còn lại, có thể dùng `source.take(maxItems).collectList()`. Cần thể hiện rõ chính sách này vì `take` hủy upstream sau ngưỡng và danh sách trả về là một phần dữ liệu, không phải toàn bộ nguồn.
+If the business requirement is simply to take at most `maxItems` and accept discarding the rest, you can use `source.take(maxItems).collectList()`. Make this policy explicit because `take` cancels upstream after the threshold and the returned list is partial data, not the whole source.
 
-## Xử lý theo lô bằng buffer thay vì gom toàn bộ
+## Processing in batches with buffer instead of collecting everything
 
-Khi nguồn có thể lớn hoặc kéo dài, thường nên xử lý từng nhóm có kích thước giới hạn. `buffer(batchSize)` gom tối đa `batchSize` phần tử thành một `List`, phát danh sách đó xuống dưới rồi tiếp tục gom nhóm kế tiếp:
+When a source can be large or long-lived, it is usually better to process bounded groups. `buffer(batchSize)` collects up to `batchSize` elements into a `List`, emits that list downstream, and continues collecting the next group:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -174,9 +174,9 @@ Flux<Integer> savedBatchSizes = events
         .thenReturn(batch.size()), 1);
 ```
 
-Mỗi batch chứa tối đa 500 phần tử. `concatMap` chỉ xử lý một batch tại một thời điểm, chờ thao tác lưu hoàn tất rồi mới xử lý batch kế tiếp. Nhờ đó, ứng dụng tránh tạo hàng loạt thao tác lưu đồng thời và có thể giải phóng tham chiếu đến batch đã xử lý trước khi tiếp tục. `saveAll` trong ví dụ được giả định trả về `Mono<Void>`; `thenReturn` phát số phần tử đã lưu sau khi thao tác hoàn tất.
+Each batch contains at most 500 elements. `concatMap` processes one batch at a time, waiting for the save operation to complete before moving to the next batch. This prevents creating a surge of concurrent save operations and allows references to processed batches to be released before continuing. `saveAll` in the example is assumed to return `Mono<Void>`; `thenReturn` emits the number of saved elements after the operation completes.
 
-Nếu tốc độ nguồn thấp, chờ đủ 500 phần tử có thể làm batch đầu tiên phải đợi lâu. `bufferTimeout(maxSize, maxTime)` phát batch khi đạt kích thước tối đa hoặc khi hết thời gian:
+If the source rate is low, waiting for 500 elements can force the first batch to wait a long time. `bufferTimeout(maxSize, maxTime)` emits a batch when either the maximum size is reached or the time window expires:
 
 ```java
 import java.time.Duration;
@@ -188,20 +188,20 @@ Flux<Integer> savedCounts = events
         .thenReturn(batch.size()), 1);
 ```
 
-Với ví dụ này, batch có tối đa 500 phần tử và batch chưa đầy được phát khi cửa sổ thời gian đến hạn. Cách này cân bằng giữa kích thước lô và độ trễ. Nó vẫn không bảo đảm giới hạn byte nếu từng phần tử có kích thước không đồng đều. Khi nguồn hoàn tất, `buffer(500)` và `bufferTimeout(...)` cũng có thể phát batch cuối chưa đủ 500 phần tử trước tín hiệu hoàn tất; các phần tử trong batch cuối không bị loại bỏ chỉ vì nhóm chưa đầy.
+In this example, a batch has at most 500 elements and a partial batch is emitted when the time window expires. This balances batch size and latency. It still does not guarantee a byte limit if individual elements vary in size. When the source completes, `buffer(500)` and `bufferTimeout(...)` can also emit a final batch with fewer than 500 elements before the completion signal; elements in the final batch are not dropped just because the group is not full.
 
-Không đặt `collectList()` sau pipeline batch nếu mục tiêu là giải phóng dữ liệu theo từng lô:
+Do not put `collectList()` after a batched pipeline if the goal is to release data batch by batch:
 
 ```java
-// Gom lại mọi batch thành một danh sách lớn, làm mất lợi ích giới hạn bộ nhớ:
+// Re-collects all batches into one large list, losing the memory-bounding benefit:
 Mono<List<List<Event>>> allBatches = events.buffer(500).collectList();
 ```
 
-Hãy lưu, gửi hoặc tổng hợp từng batch rồi chỉ phát kết quả nhỏ như số bản ghi thành công, mã lô hoặc thống kê. Nếu cần trả về tất cả kết quả chi tiết, hãy cân nhắc phân trang hoặc lưu kết quả vào kho dữ liệu thay vì giữ toàn bộ trong RAM.
+Save, send, or aggregate each batch and emit only small results such as the count of successful records, batch IDs, or statistics. If all detailed results must be returned, consider pagination or persisting results to a data store instead of keeping everything in RAM.
 
-## Dùng window để xử lý từng luồng con
+## Using window to process inner streams
 
-`window(maxSize)` chia nguồn thành các `Flux` con, mỗi window chứa tối đa số phần tử được chỉ định. Khác với `buffer`, window phát một publisher con thay vì một `List` đã gom sẵn. Điều này cho phép xử lý các phần tử trong cửa sổ bằng pipeline riêng mà không cần tạo một collection trước:
+`window(maxSize)` splits the source into inner `Flux` streams, each window containing at most the specified number of elements. Unlike `buffer`, `window` emits an inner publisher instead of an already collected `List`. This enables processing elements in the window with its own pipeline without creating a collection upfront:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -214,13 +214,13 @@ Flux<Integer> processedCounts = events
             .thenReturn(batch.size())), 1);
 ```
 
-Ở đây, mỗi window có tối đa 500 phần tử; chỉ window hiện tại được thu thành danh sách rồi gửi lưu. `concatMap` tuần tự hóa việc xử lý các window. Tuy nhiên, `collectList()` bên trong window vẫn giữ tối đa một window; nếu tăng kích thước window, bộ nhớ cần thiết cũng tăng.
+Here, each window has at most 500 elements; only the current window is collected into a list and persisted. `concatMap` serializes window processing. However, `collectList()` inside a window still retains up to one window in memory; increasing the window size also increases required memory.
 
-Window hữu ích khi cần áp dụng các toán tử reactive lên từng nhóm con, ví dụ đếm, lọc hoặc kết hợp sự kiện trong một khoảng. `buffer` thường đơn giản hơn khi chỉ cần một collection để gửi đến API bulk. Cả hai đều cần kích thước cửa sổ hữu hạn nếu muốn kiểm soát lượng dữ liệu tích lũy.
+`window` is useful when you need to apply reactive operators to each subgroup, such as counting, filtering, or combining events within an interval. `buffer` is usually simpler when you just need a collection to send to a bulk API. Both require finite window sizes if you want to control accumulated data.
 
-## Reduce: chỉ giữ kết quả tổng hợp thay vì mọi phần tử
+## Reduce: keeping only the aggregated result instead of every element
 
-Nếu mục tiêu là tính tổng, đếm, tìm giá trị lớn nhất hoặc tạo một thống kê nhỏ, không cần gom mọi phần tử vào danh sách. `reduce` giữ một giá trị tích lũy và cập nhật nó khi phần tử mới đến:
+If the goal is computing a sum, count, maximum, or small statistic, there is no need to collect every element into a list. `reduce` holds a single accumulated value and updates it as new elements arrive:
 
 ```java
 import java.math.BigDecimal;
@@ -237,49 +237,49 @@ Mono<PaymentStats> stats = payments.reduce(
 );
 ```
 
-Ở đây, bộ tích lũy chỉ giữ số lượng và tổng tiền, nên bộ nhớ phụ thuộc kích thước đối tượng thống kê chứ không phụ thuộc số lượng thanh toán. `reduce` chỉ phát một kết quả sau khi nguồn hoàn tất. Với nguồn rỗng, overload có giá trị khởi tạo phát chính giá trị khởi tạo đó.
+Here, the accumulator only holds a count and a total amount, so memory depends on the size of the stats object rather than the number of payments. `reduce` emits one result only after the source completes. On an empty source, the overload with an initial value emits that initial value.
 
-Nếu cần phát trạng thái tích lũy sau mỗi phần tử, `scan` có thể phát các giá trị trung gian. Hãy dùng accumulator bất biến hoặc quản lý rõ việc sao chép nếu trạng thái có thể bị quan sát ở nhiều thời điểm. Tránh phát cùng một collection mutable rồi tiếp tục thay đổi nó, vì subscriber có thể nhìn thấy nội dung đã thay đổi sau khi tín hiệu được phát.
+If you need to emit the accumulated state after each element, `scan` can emit intermediate values. Use an immutable accumulator or explicitly manage copying if state can be observed at multiple points in time. Avoid emitting the same mutable collection and continuing to mutate it, as a subscriber could observe modified contents after the signal was emitted.
 
-## Backpressure không tự giới hạn kích thước collection
+## Backpressure does not automatically bound collection size
 
-Một nhầm lẫn phổ biến là cho rằng Reactive Streams có backpressure nên `collectList()` sẽ tự giữ bộ nhớ ở mức thấp. Backpressure điều tiết số phần tử được phép phát qua subscription; nó không đặt giới hạn tổng số phần tử mà một toán tử tích lũy phải giữ. `collectList()` tiếp tục yêu cầu và lưu dữ liệu cho đến khi nguồn hoàn tất.
+A common misconception is thinking that because Reactive Streams has backpressure, `collectList()` will automatically keep memory low. Backpressure regulates how many elements are allowed to be emitted across a subscription; it does not impose a limit on the total number of elements an accumulating operator must hold. `collectList()` continues requesting and storing data until the source completes.
 
-Tương tự, `limitRate(100)` điều chỉnh các đợt `request` upstream, nhưng không làm cho `collectList()` chỉ giữ 100 phần tử. Nếu nguồn phát 100.000 phần tử và downstream yêu cầu kết quả cuối, collection vẫn có thể chứa cả 100.000 phần tử.
+Similarly, `limitRate(100)` tunes the upstream `request` batches, but it does not cause `collectList()` to hold only 100 elements. If the source emits 100,000 elements and downstream requests the final result, the collection can still contain all 100,000 elements.
 
-Để đánh giá bộ nhớ thực tế, cần tính cả:
+To assess actual memory usage, account for:
 
-- Số phần tử trong collection do `collect` giữ.
-- Kích thước trung bình và kích thước cực đại của từng phần tử.
-- Buffer hoặc prefetch của các toán tử nằm trước và sau điểm gom.
-- Số batch hoặc publisher con có thể đang chờ xử lý do concurrency.
-- Hàng đợi của client, driver hoặc nguồn sự kiện bên ngoài.
+- The number of elements held in the collection by `collect`.
+- Average and peak sizes of individual elements.
+- Buffers or prefetch of operators before and after the collection point.
+- The number of batches or inner publishers that may be waiting due to concurrency.
+- Queues in external clients, drivers, or event sources.
 
-`buffer(500)` giới hạn kích thước từng danh sách ở 500 phần tử, nhưng nếu downstream chậm và có nhiều batch đang xếp hàng, tổng bộ nhớ vẫn có thể tăng. Dùng `concatMap` với prefetch được kiểm soát, giới hạn concurrency và nguồn tôn trọng backpressure để giữ số batch đang hoạt động ở mức dự kiến. Nếu nguồn là hot hoặc adapter không thể tạm dừng phát, cần thêm chính sách overflow rõ ràng như drop, latest, error hoặc một hàng đợi có giới hạn.
+`buffer(500)` limits each list to 500 elements, but if downstream is slow and many batches are queued, total memory can still grow. Use `concatMap` with controlled prefetch, bounded concurrency, and backpressure-respecting sources to keep active batches predictable. If the source is hot or an adapter cannot pause emission, add an explicit overflow policy such as drop, latest, error, or a bounded queue.
 
-## Chọn cách gom theo đặc điểm dữ liệu
+## Choosing how to collect based on data characteristics
 
-| Bài toán | Cách tiếp cận | Giới hạn cần xác định |
+| Problem | Approach | Bounds to define |
 |---|---|---|
-| Tập hữu hạn nhỏ, cần trả toàn bộ phần tử | `collectList()` | Số phần tử và tổng kích thước dữ liệu |
-| Cần một giá trị cho mỗi khóa | `collectMap()` | Số khóa khác nhau và quy tắc xử lý khóa trùng |
-| Cần giữ mọi giá trị theo khóa | `collectMultimap()` | Số khóa và tổng số giá trị trong các nhóm |
-| Cần sắp xếp toàn bộ tập hữu hạn | `collectSortedList()` | Kích thước tập dữ liệu có thể giữ trong RAM |
-| Cần cấu trúc tích lũy riêng | `collect(supplier, accumulator)` | Quy tắc giới hạn và overflow trong accumulator |
-| Cần xử lý dữ liệu lớn theo lô | `buffer(size)` hoặc `bufferTimeout(size, time)` | Kích thước batch, thời gian chờ và số batch chờ |
-| Cần xử lý từng nhóm như một publisher | `window(size)` | Kích thước window và concurrency xử lý window |
-| Chỉ cần số liệu tổng hợp | `reduce()` hoặc `count()` | Kích thước trạng thái tích lũy |
+| Small finite set, need to return all elements | `collectList()` | Element count and total data size |
+| Need one value per key | `collectMap()` | Number of distinct keys and duplicate-key handling rule |
+| Need to keep all values per key | `collectMultimap()` | Number of keys and total values across groups |
+| Need to sort an entire finite set | `collectSortedList()` | Dataset size that can fit in RAM |
+| Need a custom accumulation structure | `collect(supplier, accumulator)` | Capacity limit and overflow rules in the accumulator |
+| Need to process large data in batches | `buffer(size)` or `bufferTimeout(size, time)` | Batch size, wait time, and pending batch count |
+| Need to process each group as a publisher | `window(size)` | Window size and window processing concurrency |
+| Only need summary metrics | `reduce()` or `count()` | Size of the accumulated state |
 
-## Quy trình kiểm tra trước khi dùng collect
+## Pre-collect verification checklist
 
-Trước khi gom một `Flux` thành collection, hãy trả lời các câu hỏi sau:
+Before collecting a `Flux` into a collection, answer the following questions:
 
-1. Nguồn có chắc chắn hoàn tất không? Nếu là luồng sự kiện dài hạn, `collect` toàn bộ sẽ không phát kết quả.
-2. Số phần tử tối đa là bao nhiêu? Nếu không có giới hạn, hãy đặt cap, phân trang hoặc xử lý theo lô.
-3. Mỗi phần tử có thể lớn đến đâu? Giới hạn số lượng không đồng nghĩa giới hạn byte.
-4. Có thật sự cần giữ mọi phần tử không? Nếu chỉ cần tổng, số lượng hoặc thống kê, dùng `reduce`/`count`.
-5. Dữ liệu có cần xử lý theo nhóm không? Dùng `buffer` hoặc `window` với kích thước hữu hạn.
-6. Có bao nhiêu batch hoặc publisher phụ có thể hoạt động đồng thời? Giới hạn concurrency và prefetch để kiểm soát hàng đợi.
-7. Khi vượt giới hạn sẽ xảy ra điều gì? Chọn phát lỗi, bỏ dữ liệu theo chính sách, thay thế dữ liệu cũ hoặc ghi ra kho lưu trữ ngoài bộ nhớ.
+1. Is the source guaranteed to complete? For a long-lived event stream, full `collect` will never emit a result.
+2. What is the maximum number of elements? If unbounded, add a cap, paginate, or process in batches.
+3. How large can each element be? Bounding element count does not mean bounding bytes.
+4. Do you truly need to keep every element? If you only need sums, counts, or statistics, use `reduce`/`count`.
+5. Does the data need group-by-group processing? Use `buffer` or `window` with finite sizes.
+6. How many batches or inner publishers can be active concurrently? Limit concurrency and prefetch to control queues.
+7. What happens when the limit is exceeded? Choose to emit an error, drop elements according to policy, evict old data, or write to external storage.
 
-`collect` là công cụ hữu ích khi kết quả tổng hợp có kích thước dự đoán được. Khi dữ liệu có thể lớn hoặc tiếp tục đến, hãy chọn cách tích lũy có giới hạn, chia batch để xử lý và giải phóng từng phần, hoặc chỉ giữ một trạng thái tổng hợp nhỏ. Quản lý collection cùng demand, buffer và concurrency giúp pipeline Reactor tránh tăng bộ nhớ không kiểm soát mà vẫn giữ được ý nghĩa dữ liệu của nghiệp vụ.
+`collect` is useful when the aggregated result has a predictable size. When data can be large or keeps arriving, choose bounded accumulation, split into batches to process and release incrementally, or retain only a small summary state. Managing collections alongside demand, buffers, and concurrency helps Reactor pipelines avoid unbounded memory growth while preserving business data semantics.

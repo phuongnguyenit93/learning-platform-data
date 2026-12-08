@@ -1,9 +1,9 @@
-# Kiểm tra kiểu tĩnh, kiểm tra kiểu động và thời điểm phát hiện lỗi
+# Static Type Checking, Dynamic Type Checking, and Error Detection Timing
 
-> **Chương:** Ngôn ngữ lập trình  
-> **Trọng tâm:** Hiểu kiểu dữ liệu được kiểm tra khi nào và bằng chứng nào giúp một chương trình được coi là hợp lệ; phân biệt kiểm tra trước khi chạy với kiểm tra tại thời điểm chạy; đồng thời nhận ra giới hạn của cả hai khi dữ liệu đi qua API, cơ sở dữ liệu, mạng và các thành phần bên ngoài.
+> **Chapter:** Programming Languages  
+> **Focus:** Understanding when data types are checked and what evidence deems a program valid; distinguishing pre-execution checking from runtime checking; and recognizing the limits of both when data passes through APIs, databases, networks, and external components.
 
-Hãy hình dung một hệ thống thư viện nhận yêu cầu mượn sách:
+Imagine a library system receiving a book loan request:
 
 ```json
 {
@@ -12,45 +12,45 @@ Hãy hình dung một hệ thống thư viện nhận yêu cầu mượn sách:
 }
 ```
 
-Trường `quantity` đang là **chuỗi** `"3"`, trong khi chương trình cần một **số nguyên** để kiểm tra số bản mượn. Lỗi này có thể được phát hiện:
+The `quantity` field is a **string** `"3"`, whereas the program needs an **integer** to check copy counts. This mismatch can be caught:
 
-- **Trước khi chương trình chạy**, nếu mã nguồn dùng giá trị chuỗi ở vị trí yêu cầu số nguyên và công cụ kiểm tra kiểu phân tích được đường đi đó.
-- **Khi thực thi một phép toán**, nếu kiểu giá trị thực tế không hỗ trợ thao tác, chẳng hạn cộng trực tiếp chuỗi với số nguyên trong Python.
-- **Tại ranh giới nhận dữ liệu**, khi hệ thống chủ động xác thực JSON theo hợp đồng và từ chối `quantity` không phải số nguyên.
-- **Muộn hơn nữa**, nếu chương trình âm thầm chuyển đổi hoặc bỏ qua sai khác kiểu, rồi tạo ra kết quả nghiệp vụ không đúng.
+- **Before the program runs**, if source code passes a string where an integer is required and a type checker can analyze that path.
+- **When executing an operation**, if the actual runtime type does not support the operation, such as directly adding a string and an integer in Python.
+- **At the data ingress boundary**, when the system explicitly validates JSON against a contract and rejects a non-integer `quantity`.
+- **Much later**, if the program silently coerces or ignores the mismatch and produces corrupted business results.
 
-Không có một cơ chế kiểm tra kiểu duy nhất tự giải quyết mọi tình huống. Điều quan trọng là hiểu **mỗi cơ chế biết được điều gì, vào lúc nào, theo giả định nào**.
+No single type-checking mechanism solves every situation on its own. What matters is understanding **what each mechanism knows, when it knows it, and under which assumptions**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích kiểu dữ liệu, phép toán hợp lệ, lỗi kiểu (*type error*) và hợp đồng dữ liệu.
-2. Phân biệt **kiểm tra kiểu tĩnh** (*static type checking*) với **kiểm tra kiểu động** (*dynamic type checking*).
-3. Phân biệt trục **tĩnh/động** với **biên dịch/thông dịch**, **kiểu mạnh/yếu** và **kiểu tường minh/suy luận kiểu**.
-4. Xác định lỗi cú pháp, lỗi kiểu, lỗi khi thực thi, lỗi dữ liệu và lỗi logic có thể được phát hiện ở những giai đoạn nào.
-5. Đọc ví dụ về kiểu tĩnh trong Java/TypeScript, kiểu động trong Python và kiểm tra kiểu tùy chọn trong Python.
-6. Giải thích cơ chế kiểm tra khi chạy vẫn tồn tại trong nhiều ngôn ngữ có hệ thống kiểu tĩnh.
-7. Sử dụng **union type**, **type narrowing**, **generic**, **type inference** và **gradual typing** ở mức nền tảng.
-8. Hiểu vì sao kiểu tĩnh không chứng minh toàn bộ chương trình đúng, và kiểu động không đồng nghĩa mọi lỗi đều bị phát hiện muộn.
-9. Thiết kế kiểm tra đầu vào tại **ranh giới tin cậy** với dữ liệu JSON, HTTP, SQL và thông điệp qua mạng.
-10. Lựa chọn sự kết hợp kiểm tra kiểu, kiểm thử và ràng buộc dữ liệu phù hợp với bài toán thực tế.
+1. Explain data types, valid operations, type errors, and data contracts.
+2. Distinguish **static type checking** from **dynamic type checking**.
+3. Separate the **static/dynamic** axis from **compiled/interpreted**, **strong/weak typing**, and **explicit/inferred typing**.
+4. Identify at which stages syntax errors, type errors, runtime errors, data errors, and logic errors can be detected.
+5. Read examples of static typing in Java/TypeScript, dynamic typing in Python, and optional type checking in Python.
+6. Explain runtime checks that still exist in many statically typed languages.
+7. Apply **union types**, **type narrowing**, **generics**, **type inference**, and **gradual typing** at a foundational level.
+8. Understand why static types do not prove full program correctness, and why dynamic types do not mean every error is discovered late.
+9. Design input validation at **trust boundaries** for JSON, HTTP, SQL, and network messages.
+10. Choose an appropriate combination of type checking, testing, and data constraints for real problems.
 
-## 2. Kiểu dữ liệu diễn tả điều gì?
+## 2. What Does a Data Type Express?
 
-Một **kiểu dữ liệu** (*type*) cung cấp một tập quy tắc về giá trị và các phép toán có thể áp dụng cho giá trị đó. Trong những mô hình kiểu khác nhau, nó cũng có thể thể hiện cấu trúc, khả năng, hành vi, quyền sở hữu hoặc những ràng buộc tinh vi hơn.
+A **data type** (*type*) supplies a set of rules about values and the operations applicable to them. In richer type models, it can also express structure, capabilities, behavior, ownership, or finer-grained constraints.
 
-Ví dụ:
+Examples:
 
-| Kiểu | Giá trị minh họa | Thao tác hợp lệ thường gặp |
+| Type | Illustrative values | Common valid operations |
 | --- | --- | --- |
-| Số nguyên | `3`, `-1` | Cộng, trừ, so sánh, đếm. |
-| Chuỗi | `"BK-127"` | Ghép chuỗi, tìm đoạn con, lấy độ dài. |
-| Boolean | `True`, `False` | Kiểm tra điều kiện, phủ định logic. |
-| Danh sách số nguyên | `[1, 2, 3]` | Duyệt, lấy phần tử, tính tổng khi kiểu và giá trị phù hợp. |
-| Đối tượng Book | `Book(id, title)` | Đọc thuộc tính hoặc gọi những phương thức đã định nghĩa. |
+| Integer | `3`, `-1` | Addition, subtraction, comparison, counting. |
+| String | `"BK-127"` | Concatenation, substring search, length. |
+| Boolean | `True`, `False` | Conditional branching, logical negation. |
+| List of integers | `[1, 2, 3]` | Iteration, indexing, summing when types and values fit. |
+| Book object | `Book(id, title)` | Reading attributes or calling defined methods. |
 
-Trong Python:
+In Python:
 
 ```python
 so_ban = 3
@@ -60,46 +60,46 @@ assert so_ban + 2 == 5
 assert ma_sach + "-A" == "BK-127-A"
 ```
 
-Nhưng:
+However:
 
 ```python
-# Trong Python, biểu thức này gây TypeError khi được thực thi:
+# In Python, this expression raises TypeError when executed:
 # 3 + "2"
 ```
 
-Toán tử `+` có thể dùng cho cả cộng số và ghép chuỗi, nhưng điều đó **không có nghĩa** mọi cặp kiểu đều được cộng với nhau.
+The `+` operator works for both numeric addition and string concatenation, yet that **does not mean** any pair of types can be added together.
 
-### 2.1. Kiểu khác với giá trị hợp lệ về nghiệp vụ
+### 2.1. Type vs. Business-Valid Value
 
-Giả sử chương trình khai báo `quantity` là số nguyên. Những giá trị `-3`, `0`, `2` đều thuộc kiểu số nguyên, nhưng chính sách mượn sách có thể quy định:
+Suppose a program declares `quantity` as an integer. Values `-3`, `0`, and `2` are all valid integers, yet library lending policy may specify:
 
 \[
 1\le\text{quantity}\le5.
 \]
 
-Hệ thống kiểu thông thường có thể xác nhận “đây là số nguyên”, nhưng **chưa chắc** xác nhận “nằm trong khoảng 1 đến 5”. Quy tắc miền giá trị cần kiểm tra riêng, trừ khi dùng một cơ chế kiểu/ràng buộc đủ biểu đạt và có công cụ kiểm chứng thích hợp.
+A standard type system can confirm "this is an integer", yet **cannot necessarily confirm** "it lies between 1 and 5". Domain range rules require separate validation unless an expressive refinement/constraint system and verifier are used.
 
-### 2.2. Kiểu là một phần của hợp đồng giữa các thành phần
+### 2.2. Types Are Part of Contracts Between Components
 
-Khi một hàm nhận `quantity: int` và trả `total: int`, nó mô tả mong đợi giữa **người gọi** và **hàm**.
+When a function takes `quantity: int` and returns `total: int`, it documents expectations between **caller** and **callee**.
 
-Khi một API nhận JSON qua mạng, hợp đồng còn có thể yêu cầu:
+When an API receives JSON over the network, the contract may also require:
 
-- Trường `quantity` phải xuất hiện.
-- Giá trị phải là số nguyên, không phải chuỗi hoặc số thực.
-- Giá trị phải trong một khoảng cụ thể.
-- `book_id` phải có định dạng hợp lệ và trỏ tới đầu sách tồn tại.
-- Người gọi phải có quyền thực hiện thao tác.
+- Field `quantity` must be present.
+- Value must be an integer, not a string or float.
+- Value must fall within a specific range.
+- `book_id` must have a valid format and reference an existing book.
+- The caller must be authorized to perform the action.
 
-**Kiểm tra kiểu** giúp bảo vệ một phần hợp đồng; **xác thực dữ liệu và quy tắc nghiệp vụ** bảo vệ những phần còn lại.
+**Type checking** protects part of the contract; **data validation and business rules** protect the rest.
 
-## 3. Kiểm tra kiểu tĩnh và kiểm tra kiểu động
+## 3. Static Type Checking vs. Dynamic Type Checking
 
-### 3.1. Kiểm tra kiểu tĩnh
+### 3.1. Static Type Checking
 
-**Kiểm tra kiểu tĩnh** xem xét cấu trúc chương trình **trước khi thực thi những đường đi đang được kiểm tra**, dùng kiểu khai báo, kiểu suy luận và các quy tắc của hệ thống kiểu.
+**Static type checking** inspects program structure **before executing the checked paths**, using declared types, inferred types, and type-system rules.
 
-Ví dụ TypeScript:
+TypeScript example:
 
 ```typescript
 function double(quantity: number): number {
@@ -108,19 +108,19 @@ function double(quantity: number): number {
 
 const ok = double(3);
 
-// Công cụ kiểm tra kiểu TypeScript báo lỗi:
+// TypeScript type checker reports an error:
 // const wrong = double("3");
 ```
 
-Khi phân tích lời gọi `double("3")`, bộ kiểm tra kiểu biết tham số cần `number` nhưng đối số là `string`. Nó có thể thông báo **trước khi lời gọi được chạy**.
+Analyzing the call `double("3")`, the checker sees the parameter expects `number` while the argument is `string`. It can report this **before the call ever runs**.
 
-Điều này đặc biệt có ích khi lỗi nằm trong một nhánh chưa được kiểm thử hoặc khi người lập trình đổi chữ ký một hàm được gọi từ nhiều nơi.
+This is particularly valuable when the bug sits in an untested branch or when a developer changes the signature of a widely called function.
 
-### 3.2. Kiểm tra kiểu động
+### 3.2. Dynamic Type Checking
 
-**Kiểm tra kiểu động** sử dụng thông tin về giá trị/đối tượng trong **quá trình thực thi**. Tại một phép toán hoặc lời gọi, runtime có thể kiểm tra kiểu thực tế rồi chấp nhận hay từ chối thao tác.
+**Dynamic type checking** uses information about values/objects **during execution**. At an operation or call, the runtime checks actual types and either allows or rejects the operation.
 
-Ví dụ Python:
+Python example:
 
 ```python
 def double(quantity):
@@ -131,9 +131,9 @@ assert double(3) == 6
 assert double("3") == "33"
 ```
 
-Trong Python, `"3" * 2` **không phát sinh lỗi kiểu**: đó là phép lặp chuỗi và cho kết quả `"33"`. Nếu nghiệp vụ mong một số bản sách bằng 6 thì đây là **lỗi logic/ngữ nghĩa**, dù chương trình vẫn thực thi hợp lệ theo quy tắc kiểu Python.
+In Python, `"3" * 2` **raises no type error**: it is string repetition and evaluates to `"33"`. If the business expected a copy count of 6, this is a **logic/semantic bug**, even though the program executes validly under Python's type rules.
 
-Nếu cố thực hiện:
+If we instead try:
 
 ```python
 def add_one(quantity):
@@ -142,126 +142,126 @@ def add_one(quantity):
 
 assert add_one(3) == 4
 
-# Khi gọi add_one("3"), Python sẽ phát sinh TypeError
-# ở phép cộng giữa str và int.
+# Calling add_one("3") raises TypeError in Python
+# on addition between str and int.
 ```
 
-Điểm khác biệt: với kiểu động, phép toán được kiểm tra theo **kiểu giá trị thực tế khi nó được chạy**. Nếu không bao giờ đi qua phép toán gây lỗi, có thể không quan sát thấy lỗi ấy trong lần chạy hiện tại.
+The key difference: under dynamic checking, an operation is checked against **actual value types when it runs**. If execution never reaches the faulty operation, that bug may go unobserved during that run.
 
-### 3.3. Bảng so sánh ở mức nền tảng
+### 3.3. Foundational Comparison Table
 
-| Khía cạnh | Kiểm tra kiểu tĩnh | Kiểm tra kiểu động |
+| Aspect | Static type checking | Dynamic type checking |
 | --- | --- | --- |
-| Thời điểm điển hình | Trước khi thực thi mã được kiểm tra: lúc biên dịch, phân tích hoặc chạy công cụ riêng. | Khi mã chạy và thực hiện thao tác có yêu cầu kiểu. |
-| Căn cứ | Kiểu khai báo/suy luận, cấu trúc cú pháp và quan hệ kiểu. | Kiểu và hành vi của đối tượng/giá trị thực tế. |
-| Ưu điểm nổi bật | Có thể tìm nhiều lỗi ở đường đi chưa thực thi; hỗ trợ tái cấu trúc và công cụ phát triển. | Xử lý linh hoạt những giá trị được quyết định tại thời điểm chạy; runtime kiểm soát thao tác thực tế. |
-| Giới hạn | Bị ràng buộc bởi thông tin và tính biểu đạt của hệ thống kiểu; không chứng minh mọi yêu cầu nghiệp vụ. | Lỗi có thể chỉ bộc lộ khi đường đi và giá trị cụ thể xuất hiện. |
-| Cần kiểm thử không? | **Có.** | **Có.** |
-| Cần kiểm tra đầu vào ngoài hệ thống không? | **Có.** | **Có.** |
+| Typical timing | Before executing checked code: compile time, analysis, or separate tool run. | When code runs and executes type-sensitive operations. |
+| Basis | Declared/inferred types, syntactic structure, and type relations. | Actual runtime objects/values and their behavior. |
+| Key advantages | Can uncover errors on unexecuted paths; aids refactoring and IDE tooling. | Flexibly handles values determined at runtime; runtime governs real operations. |
+| Limitations | Bounded by available info and type expressiveness; does not prove all business rules. | Errors may surface only when specific paths and values occur. |
+| Are tests still needed? | **Yes.** | **Yes.** |
+| Is external input validation still needed? | **Yes.** | **Yes.** |
 
-“Kiểu tĩnh” và “kiểu động” mô tả **cơ chế kiểm tra**, không phải thước đo xếp hạng toàn diện ngôn ngữ nào tốt hơn.
+"Static typing" and "dynamic typing" describe **checking mechanisms**, not an overall ranking of which language is better.
 
-## 4. Đừng nhầm tĩnh/động với biên dịch/thông dịch
+## 4. Do Not Confuse Static/Dynamic with Compiled/Interpreted
 
-Một ngộ nhận phổ biến:
+A common misconception:
 
-> “Ngôn ngữ biên dịch thì kiểu tĩnh; ngôn ngữ thông dịch thì kiểu động.”
+> "Compiled languages are statically typed; interpreted languages are dynamically typed."
 
-Mệnh đề này **không đúng**.
+This statement is **false**.
 
-**Biên dịch** là quá trình chuyển đổi chương trình sang một biểu diễn khác, chẳng hạn mã máy hoặc bytecode. **Thông dịch** là một cách thực thi biểu diễn chương trình. Hệ thống hiện đại có thể kết hợp nhiều giai đoạn: biên dịch trước, bytecode, trình thông dịch, JIT và tối ưu lúc chạy.
+**Compilation** translates a program into another representation, such as machine code or bytecode. **Interpretation** is a way of executing a program representation. Modern runtimes combine multiple stages: ahead-of-time compilation, bytecode, interpreters, JITs, and runtime optimization.
 
-**Kiểm tra kiểu** là một bài toán khác: xác định những phép toán hoặc cách kết hợp giá trị nào được phép theo một tập quy tắc.
+**Type checking** is a separate question: determining which operations or value combinations are permitted under a set of rules.
 
-### 4.1. Những ví dụ đối chiếu
+### 4.1. Contrasting Examples
 
-| Công nghệ/ngôn ngữ | Kiểm tra kiểu thường dùng | Quá trình thực thi thường gặp |
+| Technology/Language | Typical type checking | Typical execution pipeline |
 | --- | --- | --- |
-| **Java** | Chủ yếu kiểu tĩnh, với kiểm tra khi chạy cho những thao tác nhất định. | Biên dịch sang bytecode, JVM có thể thông dịch và/hoặc JIT. |
-| **TypeScript** | Kiểm tra kiểu tĩnh trên mã TypeScript. | Thường chuyển sang JavaScript, rồi chạy trên JavaScript runtime. |
-| **Python** | Chủ yếu kiểu động; có thể dùng công cụ kiểm tra chú thích kiểu tĩnh tùy chọn. | Thường biên dịch sang bytecode rồi thực thi qua runtime Python. |
-| **C#** | Kiểm tra kiểu tĩnh cùng một số cơ chế động. | Biên dịch qua các biểu diễn trung gian và thực thi bởi runtime thích hợp. |
-| **JavaScript** | Chủ yếu kiểu động. | Có runtime sử dụng thông dịch, JIT và tối ưu hóa lúc chạy. |
+| **Java** | Primarily static, with runtime checks for specific operations. | Compiles to bytecode; JVM may interpret and/or JIT-compile. |
+| **TypeScript** | Static type checking on TypeScript code. | Usually transpiled to JavaScript, then executed on a JS runtime. |
+| **Python** | Primarily dynamic; optional static checkers for type hints. | Usually compiled to bytecode and executed by the Python runtime. |
+| **C#** | Static type checking alongside some dynamic mechanisms. | Compiles through intermediate representations and runs on a suitable runtime. |
+| **JavaScript** | Primarily dynamic. | Runtimes use interpreters, JITs, and runtime optimizations. |
 
-Việc Python có giai đoạn tạo bytecode **không biến Python thành ngôn ngữ có kiểm tra kiểu tĩnh bắt buộc**. Việc Java chạy trên JVM có JIT **không làm mất hệ thống kiểu tĩnh của Java**.
+Python having a bytecode compilation stage **does not turn Python into a mandatory statically typed language**. Java running on a JVM with a JIT **does not eliminate Java's static type system**.
 
-### 4.2. Sơ đồ các giai đoạn có thể có
+### 4.2. Diagram of Possible Stages
 
 ```mermaid
 flowchart TD
-    S["Mã nguồn"] --> P["Phân tích từ vựng và cú pháp"]
-    P --> T{"Có bước kiểm tra kiểu tĩnh?"}
-    T -->|Có| C["Kiểm tra quan hệ kiểu theo quy tắc ngôn ngữ"]
-    T -->|Không hoặc tùy chọn| E["Sinh/chuẩn bị biểu diễn thực thi"]
-    C -->|Hợp lệ| E
-    C -->|Lỗi| R["Chẩn đoán trước khi chạy mã liên quan"]
-    E --> X["Thực thi"]
-    X --> D{"Kiểm tra giá trị/kiểu tại runtime"}
-    D -->|Được phép| O["Tạo kết quả hoặc tiếp tục"]
-    D -->|Vi phạm| F["Lỗi khi chạy"]
+    S["Source code"] --> P["Lexical and syntactic analysis"]
+    P --> T{"Static type-checking step?"}
+    T -->|Yes| C["Check type relations per language rules"]
+    T -->|No or optional| E["Emit/prepare execution representation"]
+    C -->|Valid| E
+    C -->|Error| R["Diagnostics before running affected code"]
+    E --> X["Execution"]
+    X --> D{"Runtime value/type checks"}
+    D -->|Allowed| O["Produce result or continue"]
+    D -->|Violated| F["Runtime error"]
 ```
 
-Sơ đồ là mô hình khái quát. Không phải mọi trình biên dịch đều có đúng từng bước hoặc cùng thứ tự; một số hệ thống thực thi có kiểm tra tĩnh **không bắt buộc**, còn các thao tác runtime có thể được kiểm tra liên tục.
+This diagram is a general model. Not every compiler has these exact steps or order; some systems have **optional** static checking while runtime operations are checked continuously.
 
-## 5. Có những loại lỗi nào và thường lộ ra khi nào?
+## 5. What Kinds of Errors Exist and When Do They Surface?
 
-Trước khi hỏi “kiểu tĩnh hay động sẽ bắt lỗi”, cần xác định **đó là loại lỗi gì**.
+Before asking "will static or dynamic typing catch this?", ask **what kind of error it is**.
 
-| Loại lỗi | Ví dụ | Thời điểm có thể phát hiện |
+| Error category | Example | When it can be detected |
 | --- | --- | --- |
-| **Cú pháp** (*syntax*) | Thiếu dấu đóng hoặc cấu trúc câu lệnh không hợp lệ. | Khi parser xử lý mã nguồn, thường trước khi chạy mã liên quan. |
-| **Kiểu tĩnh** | Truyền chuỗi vào tham số được xác định chỉ nhận số. | Khi checker phân tích mã; tùy ngôn ngữ/chế độ. |
-| **Kiểu khi chạy** | Gọi phương thức không tồn tại trên giá trị thực tế; cast không hợp lệ. | Khi thao tác tương ứng được thực thi. |
-| **Giá trị/tiền điều kiện** | Chia cho 0, chỉ số vượt phạm vi, số lượng âm. | Khi chạy hoặc khi có công cụ phân tích/chứng minh được điều kiện trước đó. |
-| **Logic nghiệp vụ** | Cho mượn hai bản khi còn một bản, tính phí sai. | Qua kiểm thử, đặc tả, kiểm chứng hoặc hậu quả trong vận hành. |
-| **Tài nguyên/môi trường** | Tệp không tồn tại, mạng timeout, DB không kết nối. | Thường khi truy cập tài nguyên; có thể phát hiện sớm bằng kiểm tra môi trường. |
-| **Đồng thời** | Hai request cùng cập nhật làm mất bản ghi. | Khi có lịch xen kẽ thích hợp; có thể phát hiện qua phân tích/kiểm thử đặc thù. |
+| **Syntax** | Missing closing delimiter or invalid statement structure. | When the parser processes source code, typically before running it. |
+| **Static type** | Passing a string to a parameter typed strictly as number. | When the checker analyzes code; depends on language/mode. |
+| **Runtime type** | Calling a missing method on an actual value; invalid cast. | When the corresponding operation executes. |
+| **Value/precondition** | Division by zero, index out of range, negative quantity. | At runtime, or earlier if analysis/proof tools can verify the condition. |
+| **Business logic** | Issuing two loans when one copy remains; wrong fee calculation. | Through tests, specifications, verification, or production symptoms. |
+| **Resource/environment** | File missing, network timeout, DB unreachable. | Usually upon resource access; possibly earlier via environment checks. |
+| **Concurrency** | Two concurrent requests overwrite and lose an update. | Under suitable interleavings; detectable via specialized analysis/testing. |
 
-### 5.1. Lỗi cú pháp không đồng nghĩa lỗi kiểu
+### 5.1. Syntax Errors Are Not Type Errors
 
 ```python
-# Không phải mã Python hợp lệ:
+# Not valid Python code:
 # if quantity > 0
 #     print(quantity)
 ```
 
-Parser không thể xử lý câu điều kiện thiếu dấu `:`. Đây là **lỗi cú pháp**.
+The parser cannot process a conditional missing `:`. That is a **syntax error**.
 
-Trong khi:
+Whereas:
 
 ```python
 def f(x):
     return x + 1
 ```
 
-đúng cú pháp. Nó có thể trả kết quả với `x=2` và gây `TypeError` khi `x="2"`. Vấn đề ở **thao tác trên kiểu thực tế**, không ở việc thiếu dấu câu.
+is syntactically valid. It returns a number when `x=2` and raises `TypeError` when `x="2"`. The issue lies in **operations on actual types**, not missing punctuation.
 
-### 5.2. Lỗi kiểu không đồng nghĩa lỗi logic
+### 5.2. Type Correctness Does Not Mean Logic Correctness
 
 ```python
 def tinh_thanh_tien(so_luong: int, don_gia: int) -> int:
-    return so_luong + don_gia  # Sai công thức, nhưng cả hai là int.
+    return so_luong + don_gia  # Wrong formula, though both are int.
 ```
 
-Hàm có thể hoàn toàn phù hợp với chú thích kiểu `int -> int`, nhưng phép cộng là công thức sai nếu mục đích là **nhân số lượng với đơn giá**.
+The function conforms completely to `int -> int` annotations, yet addition is the wrong formula if the intent is **quantity × unit price**.
 
-Hệ thống kiểu cơ bản không thể suy ra từ tên hàm rằng phải dùng phép nhân; nó kiểm tra **điều kiện kiểu**, không biết tự động mọi yêu cầu nghiệp vụ.
+A basic type system cannot deduce from a function name that multiplication was intended; it verifies **type constraints**, not arbitrary business requirements.
 
-### 5.3. Phát hiện lỗi sớm là một mục tiêu, không phải bảo đảm tuyệt đối
+### 5.3. Early Error Detection Is a Goal, Not an Absolute Guarantee
 
-Nếu một hệ thống kiểu tĩnh đủ thông tin để kết luận chương trình vi phạm một quy tắc kiểu, lỗi có thể được phát hiện trước khi chạy. Nhưng một chương trình **qua được checker** vẫn có thể:
+If a static type system has enough information to prove code violates a type rule, it can report the error before execution. Yet a program that **passes the checker** can still:
 
-- Lỗi khi dữ liệu ngoài không đúng hợp đồng.
-- Sai công thức toán học.
-- Truy cập vị trí không tồn tại.
-- Gặp dữ liệu `null/None` ở chỗ chưa được kiểm soát.
-- Gặp tranh chấp đồng thời hoặc thất bại I/O.
+- Fail when external data breaks the contract.
+- Use the wrong mathematical formula.
+- Index an out-of-bounds position.
+- Hit `null/None` at an unchecked point.
+- Suffer concurrency races or I/O failures.
 
-Không nên hiểu “type check pass” là “chương trình đã được chứng minh hoàn toàn đúng”.
+Do not read "type check passed" as "the program is proven completely bug-free".
 
-## 6. Cơ chế kiểm tra kiểu tĩnh qua ví dụ TypeScript
+## 6. Static Type Checking Illustrated in TypeScript
 
-### 6.1. Hợp đồng kiểu đơn giản
+### 6.1. A Simple Type Contract
 
 ```typescript
 function loanCount(quantity: number): number {
@@ -270,15 +270,15 @@ function loanCount(quantity: number): number {
 
 const valid = loanCount(3);
 
-// Type error nếu checker hoạt động:
+// Type error if checker is active:
 // const invalid = loanCount("3");
 ```
 
-Trong lời gọi `loanCount("3")`, checker thấy đối số `string` không phù hợp `number`, **không cần gọi hàm**.
+In `loanCount("3")`, the checker sees a `string` argument incompatible with `number`, **without needing to call the function**.
 
-Tuy nhiên, chú thích kiểu không bảo đảm giá trị `quantity` là một **số nguyên không âm**: TypeScript `number` bao gồm cả số thực và các giá trị số đặc biệt của JavaScript. Muốn “số bản nguyên và không âm”, cần kiểm tra bổ sung.
+However, the annotation does not guarantee `quantity` is a **non-negative integer**: TypeScript's `number` includes floating-point values and JavaScript's special numeric values (`NaN`, `Infinity`). Enforcing "non-negative integer copy count" requires additional checks.
 
-### 6.2. Kiểm tra kiểu khi truy cập cấu trúc
+### 6.2. Checking Structural Field Access
 
 ```typescript
 type Book = {
@@ -293,21 +293,21 @@ function label(book: Book): string {
 
 const book: Book = {
   id: "BK-127",
-  title: "Cấu trúc dữ liệu",
+  title: "Data Structures",
   available: 3,
 };
 
 const text = label(book);
 
-// Type error: field "available" cần number.
+// Type error: field "available" requires number.
 // const wrong: Book = { id: "BK-128", title: "A", available: "3" };
 ```
 
-Checker có thể phát hiện trường thiếu hoặc trường có kiểu sai tại những vị trí mà hệ thống kiểu biết cấu trúc được yêu cầu.
+The checker detects missing fields or mismatched field types wherever the type system knows the expected structure.
 
-### 6.3. TypeScript thường không đưa kiểm tra kiểu vào JavaScript đầu ra
+### 6.3. TypeScript Usually Erases Type Checks from Emitted JavaScript
 
-Một ví dụ TypeScript:
+A TypeScript example:
 
 ```typescript
 function increment(x: number): number {
@@ -315,7 +315,7 @@ function increment(x: number): number {
 }
 ```
 
-Sau khi chuyển sang JavaScript thông thường, thông tin kiểu được xóa ở dạng tương đương:
+After compiling to plain JavaScript, type annotations are erased into an equivalent form:
 
 ```javascript
 function increment(x) {
@@ -323,11 +323,11 @@ function increment(x) {
 }
 ```
 
-Vì vậy nếu một nguồn ngoài gửi chuỗi `"3"` tới hàm JavaScript khi chạy, `"3" + 1` có thể cho `"31"` theo luật JavaScript thay vì số 4. **Chỉ có khai báo kiểu TypeScript không tự biến runtime JavaScript thành một hệ thống xác thực dữ liệu ngoài.**
+Therefore, if an external caller sends `"3"` to the JavaScript function at runtime, `"3" + 1` yields `"31"` under JS rules instead of 4. **TypeScript type declarations alone do not turn the JavaScript runtime into an automatic external-data validator.**
 
-Lưu ý: công cụ và cài đặt dự án có thể cho phép hoặc chặn sinh file khi phát hiện lỗi kiểu; không được mặc định mọi lỗi TypeScript đều ngăn phát hành/chạy nếu quy trình build không cấu hình ràng buộc đó.
+Note: project tooling and build settings determine whether code emission is blocked on type errors; never assume every TypeScript error prevents deployment/execution unless your build pipeline enforces it.
 
-### 6.4. Một lỗi chưa chạy vẫn có thể được báo
+### 6.4. Unexecuted Bugs Can Still Be Flagged
 
 ```typescript
 function rarelyCalled(x: number): number {
@@ -335,16 +335,16 @@ function rarelyCalled(x: number): number {
 }
 
 if (false) {
-  // Checker vẫn có thể nhận ra kiểu đối số không hợp lệ:
+  // Checker can still flag the invalid argument type:
   // rarelyCalled("never");
 }
 ```
 
-Mục tiêu của kiểm tra kiểu tĩnh là phân tích **mã** thay vì chỉ các nhánh đã được kích hoạt trong một lần chạy. Thông báo chính xác còn phụ thuộc cấu hình và khả năng phân tích của checker, nhưng không cần đợi nhánh gây lỗi được thực thi.
+Static type checking analyzes **source code** rather than only branches triggered during one run. Exact diagnostics depend on checker settings and reachability rules, yet you do not have to wait for the broken branch to execute.
 
-## 7. Kiểm tra kiểu động qua ví dụ Python
+## 7. Dynamic Type Checking Illustrated in Python
 
-### 7.1. Tính hợp lệ được quyết định trên đối tượng thực tế
+### 7.1. Validity Determined on Actual Objects
 
 ```python
 def cong(a, b):
@@ -359,14 +359,14 @@ try:
 except TypeError:
     pass
 else:
-    raise AssertionError("Phải có lỗi kiểu")
+    raise AssertionError("Expected a type error")
 ```
 
-Hàm `cong` có thể dùng được với nhiều kiểu hỗ trợ `+`. Khi nhận cặp `int` và `str`, runtime từ chối phép toán.
+`cong` works with any types supporting `+`. When passed `int` and `str`, the runtime rejects the operation.
 
-Đây là hình thức **đa hình dựa trên thao tác** thường gắn với phong cách *duck typing*: điều quan trọng là đối tượng hỗ trợ hành vi cần dùng, không nhất thiết phải kế thừa đúng một lớp định danh.
+This illustrates **operation-based polymorphism** often associated with *duck typing*: what matters is whether objects support the needed behavior, not inheriting from one named class.
 
-### 7.2. Duck typing vừa linh hoạt vừa cần hợp đồng
+### 7.2. Duck Typing Is Flexible Yet Needs Contracts
 
 ```python
 def tong_do_dai(cac_gia_tri):
@@ -380,11 +380,11 @@ assert tong_do_dai(["A", "BC"]) == 3
 assert tong_do_dai([(1, 2), [3]]) == 3
 ```
 
-Hàm không yêu cầu phần tử nhất thiết là `str`; nó yêu cầu chúng hỗ trợ `len` cho kết quả thích hợp.
+The function does not require elements to be `str`; it requires them to support `len` returning a summable length.
 
-Nhưng nếu phần tử là số nguyên `10`, `len(10)` gây `TypeError` khi thực thi. Tính linh hoạt không đồng nghĩa thao tác có nghĩa với mọi loại dữ liệu.
+Yet if an element is integer `10`, `len(10)` raises `TypeError` at runtime. Flexibility does not mean an operation makes sense for every kind of data.
 
-### 7.3. Chỉ một nhánh mới chứa lỗi
+### 7.3. Only One Branch Contains the Bug
 
 ```python
 def chuyen_doi(x, su_dung: bool):
@@ -393,45 +393,45 @@ def chuyen_doi(x, su_dung: bool):
     return 0
 
 
-assert chuyen_doi("sai-kieu", False) == 0
+assert chuyen_doi("wrong-type", False) == 0
 
-# Gọi chuyen_doi("sai-kieu", True) sẽ gây TypeError.
+# Calling chuyen_doi("wrong-type", True) raises TypeError.
 ```
 
-Với `su_dung=False`, runtime không đi vào phép cộng gây lỗi. Một lần chạy thành công **không chứng minh** nhánh còn lại cũng hợp lệ.
+With `su_dung=False`, execution skips the failing addition. One successful run **does not prove** the other branch is valid.
 
-### 7.4. Kiểm tra tường minh khi chạy
+### 7.4. Explicit Runtime Checks
 
 ```python
 def tang_so_ban(quantity: object) -> int:
     if type(quantity) is not int:
-        raise TypeError("quantity phải là số nguyên Python")
+        raise TypeError("quantity must be a Python integer")
     if quantity < 0:
-        raise ValueError("quantity không được âm")
+        raise ValueError("quantity must not be negative")
     return quantity + 1
 
 
 assert tang_so_ban(3) == 4
 ```
 
-Ở đây việc dùng `type(quantity) is int` là lựa chọn có chủ đích: trong Python, `bool` là một lớp con của `int`, nên `isinstance(True, int)` trả True. Với hợp đồng số lượng, ta thường **không muốn** `True` được hiểu thành 1 bản sách.
+Using `type(quantity) is int` here is deliberate: in Python, `bool` subclasses `int`, so `isinstance(True, int)` returns `True`. For a copy-count contract, we usually **do not want** `True` interpreted as 1 book copy.
 
-Kiểm tra `type(...) is int` là lựa chọn nghiêm ngặt cho kiểu `int` dựng sẵn; nếu nghiệp vụ chấp nhận các kiểu số nguyên khác, cần thiết kế quy tắc khác thay vì áp dụng máy móc.
+Checking `type(...) is int` is a strict choice for built-in `int`; if business rules accept other integer types, design the check accordingly rather than applying it blindly.
 
-### 7.5. Kiểm tra động có thể được thực hiện chủ động ở ranh giới
+### 7.5. Dynamic Checks Can Run Proactively at Boundaries
 
-Không bắt buộc đợi `TypeError` xảy ra sâu trong thuật toán. Một chương trình kiểu động có thể kiểm tra:
+You do not have to wait for `TypeError` deep inside an algorithm. A dynamically typed program can check:
 
-1. Kiểu và cấu trúc ngay khi nhận dữ liệu.
-2. Giá trị hợp lệ theo nghiệp vụ.
-3. Quyền và tham chiếu tới đối tượng tồn tại.
-4. Những bất biến trước khi cập nhật.
+1. Types and structure immediately on data ingress.
+2. Business-valid value ranges.
+3. Permissions and existence of referenced records.
+4. Invariants before mutating state.
 
-Nhờ vậy lỗi dữ liệu có thể được phát hiện **rất sớm ở thời điểm chạy**, trước khi gây tác dụng phụ trong hệ thống.
+Thus data errors can be caught **very early at runtime**, before causing side effects in the system.
 
-## 8. Chú thích kiểu Python không tự kiểm tra tham số khi chạy
+## 8. Python Type Hints Do Not Automatically Check Parameters at Runtime
 
-Python hỗ trợ **type hints** (*chú thích kiểu*) để con người, IDE và những công cụ như mypy hoặc Pyright có thể phân tích chương trình.
+Python supports **type hints** so humans, IDEs, and tools like mypy or Pyright can analyze programs.
 
 ```python
 def add_one(quantity: int) -> int:
@@ -441,45 +441,45 @@ def add_one(quantity: int) -> int:
 assert add_one(3) == 4
 ```
 
-Chú thích `quantity: int` và `-> int` thể hiện hợp đồng dự kiến. Nhưng runtime Python thông thường **không tự chặn lời gọi** chỉ vì đối số không khớp annotation:
+`quantity: int` and `-> int` document the intended contract. Yet standard Python runtime **does not reject calls** merely because arguments mismatch annotations:
 
 ```python
 def echo(quantity: int) -> int:
-    return quantity  # Không có kiểm tra kiểu tự động ở đây.
+    return quantity  # No automatic type checking happens here.
 
 
 assert echo("3") == "3"
 ```
 
-Lời gọi `echo("3")` không thực hiện phép toán bắt buộc số nguyên và có thể trả về chuỗi. Dù annotation ghi `-> int`, runtime không tự chuyển hoặc từ chối chuỗi.
+Calling `echo("3")` performs no integer-only operation and returns the string. Even though the annotation says `-> int`, the runtime neither converts nor rejects the string.
 
-### 8.1. Hai tầng kiểm tra tách biệt
+### 8.1. Two Distinct Verification Layers
 
-Một dự án Python có thể chọn:
+A Python project can combine:
 
-| Tầng | Công cụ hoặc cơ chế | Nó làm gì? |
+| Layer | Tool or mechanism | What it does |
 | --- | --- | --- |
-| Phân tích trước chạy | mypy, Pyright hoặc checker tương đương. | Phát hiện một số quan hệ kiểu không nhất quán trong mã được phân tích. |
-| Thực thi | Runtime Python. | Thực hiện phép toán dựa trên các đối tượng thực tế; có thể phát sinh `TypeError`. |
-| Xác thực ranh giới | Kiểm tra thủ công hoặc thư viện schema. | Xác định dữ liệu ngoài phù hợp hợp đồng hay không. |
-| Kiểm thử | Unit/property/integration tests. | Kiểm tra kết quả nghiệp vụ, tác dụng phụ và trường hợp biên. |
+| Pre-execution analysis | mypy, Pyright, or similar checker. | Detects type inconsistencies across analyzed code. |
+| Execution | Python runtime. | Runs operations on actual objects; can raise `TypeError`. |
+| Boundary validation | Manual checks or schema libraries. | Checks whether external data obeys the contract. |
+| Testing | Unit/property/integration tests. | Verifies business outputs, side effects, and edge cases. |
 
-Các tầng bổ trợ nhau. Viết annotation **mà không chạy checker** không đồng nghĩa đang có bước kiểm tra kiểu tĩnh trong quy trình phát triển.
+These layers complement one another. Writing annotations **without running a checker** does not mean static type checking is actually happening in your workflow.
 
-### 8.2. Ví dụ checker có thể phát hiện
+### 8.2. Example a Checker Can Catch
 
 ```python
 def tinh_tong(quantity: int, unit_price: int) -> int:
     return quantity * unit_price
 
 
-# Checker tĩnh thường cảnh báo tại lời gọi này:
+# Static checkers normally flag this call:
 # total = tinh_tong("3", 120_000)
 ```
 
-Nhưng nếu dữ liệu đến từ `json.loads`, kiểu được mô tả quá rộng hoặc có chứa `Any`, checker có thể không đủ bằng chứng để biết giá trị runtime chính xác. Cần xác thực khi nhận dữ liệu.
+However, if data comes from `json.loads`, has overly broad types, or involves `Any`, the checker lacks evidence about concrete runtime values. Validation on ingress remains essential.
 
-### 8.3. Chú thích kiểu không giống ràng buộc runtime
+### 8.3. Type Annotations Are Not Runtime Constraints
 
 ```python
 from dataclasses import dataclass
@@ -491,71 +491,71 @@ class Book:
     copies: int
 
 
-book = Book(title="Thuật toán", copies="3")
+book = Book(title="Algorithms", copies="3")
 assert book.copies == "3"
 ```
 
-`dataclass` mặc định không tự thực thi đầy đủ quy tắc kiểu từ annotation. Có thể bổ sung `__post_init__` hoặc dùng thư viện xác thực với hợp đồng rõ ràng; lúc đó **cơ chế kiểm tra bổ sung**, chứ không phải annotation đơn thuần, mới bảo vệ dữ liệu khi chạy.
+By default, `dataclass` does not enforce annotation types at runtime. You can add `__post_init__` or use a validation library with explicit contracts; in that case, **the added checking code**—not the annotations themselves—protects runtime data.
 
-### 8.4. Python là ví dụ của kiểu kiểm tra tăng dần (*gradual typing*)
+### 8.4. Python Illustrates Gradual Typing
 
-Chương trình có thể bắt đầu với mã động rồi dần thêm annotation vào những phần quan trọng. Checker phân tích các phần mà nó biết kiểu và chấp nhận những vùng chưa có thông tin đầy đủ theo chính sách tương ứng.
+A program can begin with dynamic code and progressively add annotations to critical parts. Checkers analyze annotated regions while permitting unannotated parts under configured policies.
 
-Điều này giúp áp dụng kiểm tra tĩnh từng bước, nhưng mức bảo đảm phụ thuộc **độ phủ annotation**, **chế độ nghiêm ngặt** và những chỗ dựa vào kiểu không xác định.
+This allows incremental adoption of static checks, though assurance depends on **annotation coverage**, **strictness mode**, and places relying on untyped `Any`.
 
-## 9. Suy luận kiểu không đồng nghĩa kiểu động
+## 9. Type Inference Does Not Mean Dynamic Typing
 
-**Suy luận kiểu** (*type inference*) là việc công cụ suy ra kiểu từ biểu thức và ngữ cảnh, thay vì yêu cầu người lập trình khai báo mọi kiểu bằng tay.
+**Type inference** means tooling deduces types from expressions and context instead of requiring the programmer to annotate every binding manually.
 
-Trong TypeScript:
+In TypeScript:
 
 ```typescript
-const quantity = 3;       // Checker có thể suy ra kiểu số phù hợp.
-const bookId = "BK-127";  // Có thông tin kiểu chuỗi/literal.
+const quantity = 3;       // Checker infers appropriate numeric type.
+const bookId = "BK-127";  // String/literal type information.
 
-// Checker báo lỗi vì cộng number với string không cho
-// ra kết quả number theo hợp đồng kiểu nếu khai báo rõ:
+// Checker errors because adding number and string does not yield
+// a number under explicit type contract:
 // const nextQuantity: number = quantity + bookId;
 ```
 
-Trong Java:
+In Java:
 
 ```java
-var quantity = 3; // Biến cục bộ được suy luận là int.
-// quantity = "three"; // Lỗi biên dịch: không thể gán String cho int.
+var quantity = 3; // Local variable inferred as int.
+// quantity = "three"; // Compile error: cannot assign String to int.
 ```
 
-Từ khóa `var` trong ví dụ Java **không biến biến thành kiểu động**. Trình biên dịch suy ra kiểu tại chỗ khai báo, rồi áp dụng quy tắc kiểu tĩnh cho những phép gán tiếp theo.
+The `var` keyword in Java **does not make the variable dynamically typed**. The compiler infers its type at declaration and applies static type rules to all subsequent uses.
 
-### 9.1. Tường minh và suy luận là một trục khác
+### 9.1. Explicit vs. Inferred Is an Orthogonal Axis
 
-| Câu hỏi | Các khả năng |
+| Question | Possibilities |
 | --- | --- |
-| Kiểm tra kiểu lúc nào? | Trước khi chạy (tĩnh), khi chạy (động), hoặc kết hợp. |
-| Kiểu được viết ra sao? | Tường minh, suy luận, hoặc kết hợp. |
-| Mã được thực thi ra sao? | Biên dịch trước, thông dịch, bytecode, JIT hoặc kết hợp. |
+| When are types checked? | Before running (static), while running (dynamic), or hybrid. |
+| How are types written? | Explicit, inferred, or mixed. |
+| How is code executed? | AOT compiled, interpreted, bytecode, JIT, or hybrid. |
 
-Một ngôn ngữ có thể **suy luận kiểu mạnh mẽ mà vẫn kiểm tra tĩnh**. Việc thiếu chữ `int` cạnh mỗi biến **không đủ** để kết luận chương trình dùng kiểu động.
+A language can have **strong type inference while remaining statically checked**. Missing `int` beside every variable **is not sufficient** to conclude a program is dynamically typed.
 
-### 9.2. Suy luận không có nghĩa đoán đúng ý định nghiệp vụ
+### 9.2. Inference Does Not Guess Business Intent
 
 ```typescript
 const quantity = 3;
 const unitPrice = 120000;
-const total = quantity + unitPrice; // Kiểu number hợp lệ.
+const total = quantity + unitPrice; // Valid number type.
 ```
 
-Checker có thể suy ra `total` là `number`. Nhưng nếu muốn tính thành tiền, công thức phải là `quantity * unitPrice`. Suy luận kiểu bảo vệ tính tương thích toán tử, không tự đoán phép tính cần dùng.
+The checker infers `total` is `number`. Yet if the intent is line-item total, the formula must be `quantity * unitPrice`. Type inference enforces operator compatibility, not business formulas.
 
-## 10. Kiểu danh nghĩa, kiểu cấu trúc và khả năng tương thích
+## 10. Nominal Typing, Structural Typing, and Compatibility
 
-Các hệ thống kiểu khác nhau định nghĩa “hai giá trị có cùng kiểu hay không” bằng những tiêu chí khác nhau.
+Different type systems define "do two values have compatible types?" using different criteria.
 
-### 10.1. Kiểu danh nghĩa (*nominal typing*)
+### 10.1. Nominal Typing
 
-Một mô hình kiểu danh nghĩa dùng **tên khai báo và quan hệ kế thừa/thực thi giao diện** để xác định tính tương thích.
+A nominal type model uses **declared names and explicit inheritance/interface implementation** to determine compatibility.
 
-Ví dụ Java:
+Java example:
 
 ```java
 class BookId {
@@ -568,18 +568,18 @@ class UserId {
     UserId(String value) { this.value = value; }
 }
 
-// BookId id = new UserId("U-01"); // Không tương thích kiểu.
+// BookId id = new UserId("U-01"); // Incompatible types.
 ```
 
-Dù cả `BookId` và `UserId` đều chứa một chuỗi, chúng là hai lớp khác nhau và không tự động có quan hệ gán được cho nhau.
+Even though both `BookId` and `UserId` wrap a string, they are separate classes and cannot be assigned to one another automatically.
 
-Điều này có thể ngăn việc truyền nhầm **ID người dùng** vào vị trí cần **ID đầu sách**.
+This prevents accidentally passing a **user ID** where a **book ID** is expected.
 
-### 10.2. Kiểu cấu trúc (*structural typing*)
+### 10.2. Structural Typing
 
-Một hệ thống kiểu cấu trúc quan tâm tới **những thành phần mà giá trị có**, thay vì chỉ tên khai báo.
+A structural type system looks at **which members a value has**, rather than only its declared type name.
 
-Ví dụ TypeScript:
+TypeScript example:
 
 ```typescript
 type HasId = { id: string };
@@ -593,21 +593,21 @@ function printId(value: HasId): string {
   return value.id;
 }
 
-const book: Book = { id: "BK-127", title: "Thuật toán" };
-printId(book); // Hợp lệ về cấu trúc: Book có id: string.
+const book: Book = { id: "BK-127", title: "Algorithms" };
+printId(book); // Structurally valid: Book has id: string.
 ```
 
-Kiểu cấu trúc có lợi khi nhiều đối tượng khác nhau cùng hỗ trợ một giao diện thao tác. Nhưng nếu cả `BookId` và `UserId` chỉ là alias của `string`, checker có thể không phân biệt chúng; dự án có thể cần **kiểu nhãn (branded type)**, wrapper hoặc chiến lược định danh khác.
+Structural typing helps when diverse objects support a common operational shape. Yet if `BookId` and `UserId` are mere aliases for `string`, the checker will not tell them apart; a project may need **branded types**, wrappers, or nominal identifiers.
 
-### 10.3. Kiểu cấu trúc không chứng minh dữ liệu có đúng nguồn
+### 10.3. Structural Typing Does Not Prove Data Provenance
 
-Hai object đều có trường `id: string` chưa chắc là cùng loại thực thể nghiệp vụ. Một mã đầu sách và mã người dùng có thể cùng cấu trúc chuỗi nhưng khác ý nghĩa.
+Two objects both having `id: string` may still represent distinct business entities. A book code and user code can share a string structure while differing in meaning.
 
-Hệ thống kiểu có thể được thiết kế để phân biệt **ngữ nghĩa danh tính**, nhưng phải biểu đạt điều đó trong kiểu/hợp đồng, không mong checker tự suy từ tên biến.
+Type systems can be structured to distinguish **identity semantics**, provided you encode it in types/contracts rather than expecting the checker to guess from variable names.
 
-## 11. Kiểu hợp (*union*) và thu hẹp kiểu (*type narrowing*)
+## 11. Union Types and Type Narrowing
 
-Một giá trị thực tế có thể thuộc **một trong nhiều loại**. Kiểu hợp giúp biểu diễn điều đó:
+A real value may belong to **one of several types**. Union types represent this directly:
 
 ```typescript
 function formatId(id: string | number): string {
@@ -618,23 +618,23 @@ function formatId(id: string | number): string {
 }
 ```
 
-Ở nhánh `typeof id === "number"`, checker biết `id` là `number`; ở nhánh còn lại, nó biết `id` là `string` trong phạm vi đã phân tích. Quá trình thu hẹp từ một kiểu rộng sang kiểu cụ thể dựa trên điều kiện được gọi là **type narrowing**.
+Inside the `typeof id === "number"` branch, the checker knows `id` is `number`; in the remaining branch, it knows `id` is `string` within the analyzed scope. Narrowing a broad type to a more specific type via control-flow checks is called **type narrowing**.
 
-### 11.1. Vì sao không thể gọi mọi phương thức trên union?
+### 11.1. Why Can't You Call Every Method on a Union?
 
 ```typescript
 function unsafe(id: string | number): string {
-  // Không hợp lệ nếu không thu hẹp:
+  // Invalid without narrowing:
   // return id.toUpperCase();
   return String(id);
 }
 ```
 
-`toUpperCase` không được định nghĩa cho `number`. Checker từ chối lời gọi trên union khi không có bằng chứng rằng giá trị là chuỗi, nhờ đó giảm khả năng lỗi lúc chạy.
+`toUpperCase` is not defined on `number`. The checker rejects calling it on the union unless there is proof the value is a string, reducing runtime errors.
 
-### 11.2. Kiểu kết quả mô tả thành công và thất bại
+### 11.2. Result Types Expressing Success and Failure
 
-Thay vì hàm luôn trả đối tượng Book hoặc ném lỗi ngầm, ta có thể biểu diễn kết quả thành hai nhánh:
+Instead of returning either a Book object or throwing implicitly, a function can express outcomes as two branches:
 
 ```typescript
 type Result<T> =
@@ -647,96 +647,96 @@ function describe(result: Result<Book>): string {
   if (result.ok) {
     return result.value.title;
   }
-  return "Lỗi: " + result.error;
+  return "Error: " + result.error;
 }
 ```
 
-Trường `ok` là **nhãn phân biệt** (*discriminant*), giúp checker xác định nhánh kết quả. Cách này biểu diễn rõ những trường hợp dự kiến như “không tìm thấy sách”, thay vì dùng một kiểu kết quả không nói gì về thất bại.
+The `ok` field is a **discriminant**, letting the checker determine which variant holds. This explicitly models expected cases like "book not found" instead of using a result type silent about failure.
 
-### 11.3. Thu hẹp dựa trên kiểm tra thực tế nhưng vẫn có giới hạn
+### 11.3. Narrowing Relies on Runtime Checks Yet Has Limits
 
-Các điều kiện kiểm tra khi chạy như `typeof` hoặc `instanceof` có thể cung cấp bằng chứng cho checker. Tuy nhiên nếu đối tượng bị sửa bất ngờ qua một alias khác hoặc checker cho phép một kiểu chuyển không an toàn, lập luận có thể không còn đúng ở runtime.
+Runtime checks such as `typeof` or `instanceof` supply evidence to the checker. However, if an object is unexpectedly mutated via another alias or an unsafe cast bypasses rules, static reasoning may no longer hold at runtime.
 
-Trong mã nhiều tác dụng phụ hoặc làm việc với dữ liệu mutable dùng chung, nên giảm thời gian giữa **kiểm tra** và **sử dụng**, kiểm soát quyền sở hữu và giữ bất biến.
+In code with heavy side effects or shared mutable data, minimize the gap between **check** and **use**, control ownership, and maintain invariants.
 
-## 12. `null`, `None` và lỗi “có thể không có giá trị”
+## 12. `null`, `None`, and "Potentially Missing Value" Bugs
 
-Một kiểu đối tượng có thể có hoặc không có giá trị là nguồn lỗi rất phổ biến:
+A type that may either hold a value or be absent is a frequent source of bugs:
 
 ```python
 def tim_ten_sach(ma: str) -> str | None:
     if ma == "BK-127":
-        return "Nhập môn thuật toán"
+        return "Introduction to Algorithms"
     return None
 
 
 ten = tim_ten_sach("BK-999")
 
-# Nếu gọi ten.upper() khi ten is None, Python gây AttributeError.
+# Calling ten.upper() when ten is None raises AttributeError in Python.
 ```
 
-### 12.1. Python dùng kiểm tra tường minh
+### 12.1. Python Uses Explicit Checks
 
 ```python
 ten = tim_ten_sach("BK-999")
 
 if ten is None:
-    thong_bao = "Không tìm thấy"
+    thong_bao = "Not found"
 else:
     thong_bao = ten.upper()
 
-assert thong_bao == "Không tìm thấy"
+assert thong_bao == "Not found"
 ```
 
-Nếu dùng annotation `str | None` và một checker thích hợp, công cụ có thể cảnh báo khi gọi phương thức chuỗi trước khi loại trừ `None`.
+With `str | None` and an appropriate checker, tooling warns if string methods are called before ruling out `None`.
 
-### 12.2. TypeScript với `strictNullChecks`
+### 12.2. TypeScript with `strictNullChecks`
 
-Khi bật `strictNullChecks`, TypeScript phân biệt `string` và `string | null`:
+When `strictNullChecks` is enabled, TypeScript distinguishes `string` from `string | null`:
 
 ```typescript
 function findTitle(id: string): string | null {
-  return id === "BK-127" ? "Thuật toán" : null;
+  return id === "BK-127" ? "Algorithms" : null;
 }
 
 const title = findTitle("BK-999");
 
-// Với strictNullChecks, dòng dưới không an toàn:
+// Under strictNullChecks, this line is unsafe:
 // title.toUpperCase();
 
-const shown = title === null ? "Không thấy" : title.toUpperCase();
+const shown = title === null ? "Not found" : title.toUpperCase();
 ```
 
-Nếu cấu hình tắt các kiểm tra null phù hợp, checker có thể cho phép thao tác vốn rủi ro. **Mức bảo đảm phụ thuộc cấu hình**, không chỉ việc tệp có đuôi `.ts`.
+If strict null checks are disabled in configuration, the checker may permit risky calls. **Guarantees depend on configuration**, not just the `.ts` file extension.
 
-### 12.3. “Không có” khác với các giá trị hợp lệ
+### 12.3. "Absent" Differs from Valid Values
 
-Với số lượng sách, `0` có nghĩa **đã biết không còn bản**. Nó khác `None`/`null` có thể dùng để biểu thị **chưa biết**, **chưa đo** hoặc **không áp dụng** tùy hợp đồng.
+For book inventory, `0` means **known to have zero copies**. That differs from `None`/`null`, which can represent **unknown**, **uncounted**, or **not applicable** depending on the contract.
 
 ```python
 def hien_thi_so_luong(n: int | None) -> str:
     if n is None:
-        return "Chưa kiểm kê"
+        return "Not inventoried"
     return str(n)
 
 
 assert hien_thi_so_luong(0) == "0"
-assert hien_thi_so_luong(None) == "Chưa kiểm kê"
+assert hien_thi_so_luong(None) == "Not inventoried"
 ```
 
-Không nên dùng `n or 10` trong Python để mặc định số lượng vì số 0 là falsy và sẽ bị thay bằng 10.
+Avoid `n or 10` in Python to default quantities, because `0` is falsy and would silently become `10`.
 
-### 12.4. Kiểu null-safe không giải quyết mọi dữ liệu lỗi
+### 12.4. Null-Safe Types Do Not Solve All Bad Data
 
-Một kiểu không chứa `null` vẫn có thể nhận đối tượng **sai cấu trúc từ nguồn ngoài** nếu code dùng ép kiểu không an toàn hoặc bỏ qua xác thực.
+A non-nullable type can still receive **malformed objects from external sources** if code uses unsafe casts or skips validation.
 
-Vì vậy, bảo vệ null hữu ích nhưng không thay thế việc kiểm tra **schema, miền giá trị, định danh tồn tại và phân quyền**.
+Null safety is helpful, yet does not replace checking **schema, value domains, record existence, and permissions**.
 
-## 13. Generic và đa hình tham số
+## 13. Generics and Parametric Polymorphism
 
-**Generic** cho phép biểu diễn một thuật toán hoặc container làm việc với nhiều kiểu mà vẫn giữ **quan hệ giữa các kiểu**.
+**Generics** let an algorithm or container operate across multiple types while preserving **type relationships**.
 
-Ví dụ TypeScript:
+TypeScript example:
 
 ```typescript
 function first<T>(items: T[]): T | undefined {
@@ -747,11 +747,11 @@ const firstNumber = first([2, 4, 6]);
 const firstString = first(["A", "B"]);
 ```
 
-Kiểu `T` biểu thị một kiểu chưa biết cụ thể nhưng **được dùng nhất quán** trong chữ ký. Khi truyền mảng số, checker suy ra `T` là số; khi truyền mảng chuỗi, `T` là chuỗi.
+`T` represents an unspecified type **used consistently** across the signature. Given an array of numbers, the checker infers `T` is number; given strings, `T` is string.
 
-Trả `T | undefined` vì danh sách có thể rỗng. Đây là **một lựa chọn chữ ký an toàn hơn** so với cam kết luôn trả `T` trong khi không kiểm tra đầu vào rỗng.
+Returning `T | undefined` reflects that the array might be empty. That is a **safer signature choice** than promising `T` unconditionally without validating non-emptiness.
 
-### 13.1. Generic trong Python
+### 13.1. Generics in Python
 
 ```python
 from typing import TypeVar
@@ -768,44 +768,44 @@ assert first_or_none(["A", "B"]) == "A"
 assert first_or_none([]) is None
 ```
 
-Đây là một chữ ký hữu ích cho công cụ kiểm tra kiểu Python. Runtime không tự từ chối mọi cách gọi không khớp annotation nếu thân hàm có thể thực thi được với đối số thực tế.
+This signature helps Python type checkers. Runtime does not block calls violating annotations if the body can still execute on the passed arguments.
 
-### 13.2. Generic khác kiểu `Any`
+### 13.2. Generics Differ from `Any`
 
-Với generic `T`, công cụ có thể theo dõi quan hệ “đầu vào chứa T thì đầu ra là T hoặc không có”. Với kiểu quá rộng như `Any`, nhiều thao tác được chấp nhận mà không còn chứng minh quan hệ cụ thể nào giữa các vị trí.
+With generic `T`, tools track "input contains T, so output is T or absent". With overly broad `Any`, operations pass without verifying relationships across positions.
 
-Chọn generic khi **những vị trí trong chữ ký có ràng buộc cùng kiểu**; chọn kiểu linh hoạt khi thật sự cần nhưng phải hiểu mức bảo đảm giảm đi.
+Choose generics when **positions in a signature share a type constraint**; use flexible dynamic types only when truly needed and while accounting for reduced static assurance.
 
-### 13.3. Kiểu tổng quát không chứng minh điều kiện trên giá trị
+### 13.3. Generics Do Not Prove Value-Level Constraints
 
-`first_or_none([1,2,3])` trả số nguyên theo chữ ký, nhưng hệ thống kiểu không tự chứng minh “danh sách có ít nhất một phần tử”. Một số ngôn ngữ/thư viện cung cấp kiểu `NonEmptyList` hoặc các cơ chế khác để diễn đạt điều ấy.
+`first_or_none([1,2,3])` returns an integer by signature, yet the type system does not prove "the list has at least one element". Some languages/libraries offer `NonEmptyList` or other mechanisms to express that property.
 
-Độ mạnh của kiểm tra phụ thuộc khả năng **biểu diễn bất biến trong kiểu**, không chỉ có hay không dùng generic.
+Checking strength depends on **how invariants are encoded in types**, not merely whether generics are used.
 
-## 14. `Any`, `unknown`, ép kiểu và những lối thoát kiểm tra
+## 14. `Any`, `unknown`, Type Assertions, and Checking Escape Hatches
 
-### 14.1. `Any` trong TypeScript
+### 14.1. `Any` in TypeScript
 
 ```typescript
 let raw: any = "3";
 
-// Kiểm tra tĩnh có thể không chặn phép dùng không an toàn:
+// Static checking may allow this unsafe usage:
 const value: number = raw;
 ```
 
-`any` chủ động giảm hoặc bỏ qua nhiều kiểm tra kiểu. Khi dùng nó, checker không còn đủ cơ sở để bảo đảm `value` thực sự là số tại runtime.
+`any` disables or bypasses substantial type checking. When used, the checker can no longer assure `value` is actually a number at runtime.
 
-Một chương trình có đuôi `.ts` nhưng lan truyền `any` khắp các tầng vẫn có thể gặp rất nhiều lỗi kiểu lúc chạy.
+A `.ts` codebase that spreads `any` across layers can still suffer numerous runtime type errors.
 
-### 14.2. `unknown` đòi kiểm tra trước khi sử dụng
+### 14.2. `unknown` Requires Checking Before Use
 
 ```typescript
 function parseQuantity(raw: unknown): number {
   if (typeof raw !== "number") {
-    throw new TypeError("quantity phải là số");
+    throw new TypeError("quantity must be a number");
   }
   if (!Number.isInteger(raw) || raw < 0) {
-    throw new RangeError("quantity phải là số nguyên không âm");
+    throw new RangeError("quantity must be a non-negative integer");
   }
   return raw;
 }
@@ -813,37 +813,37 @@ function parseQuantity(raw: unknown): number {
 const quantity = parseQuantity(3);
 ```
 
-Giá trị `unknown` có thể thuộc bất kỳ kiểu nào, nhưng checker **không cho dùng tùy tiện** như một số hoặc chuỗi trước khi kiểm tra. Điều này hữu ích tại ranh giới dữ liệu chưa tin cậy.
+An `unknown` value can be anything, yet the checker **forbids using it arbitrarily** as a number or string before checking. This is valuable at untrusted data boundaries.
 
-### 14.3. Ép kiểu tĩnh không tự kiểm tra runtime
+### 14.3. Static Casts Do Not Validate at Runtime
 
 ```typescript
 type Book = { id: string; title: string };
 
-// Không nên coi đây là xác thực JSON:
+// Do not treat this as JSON validation:
 // const book = externalValue as Book;
 ```
 
-Một phép `as Book` trong TypeScript chủ yếu hướng dẫn checker cách diễn giải kiểu. Nó **không tự chèn mã** để kiểm tra thực tế đối tượng có trường `id` và `title` kiểu chuỗi khi chạy.
+`as Book` in TypeScript primarily instructs the checker how to treat the type. It **does not emit runtime code** to verify the object actually has string fields `id` and `title`.
 
-Nếu nguồn dữ liệu ngoài không đáng tin, dùng **hàm kiểm tra hoặc thư viện validator** thực sự chạy, và chỉ chuyển dữ liệu vào vùng đã xác nhận sau khi kiểm tra.
+For untrusted external sources, run a **real validation function or validator library** and admit data into typed core logic only after checks succeed.
 
-### 14.4. Kiểm tra tĩnh có những giả định về thế giới ngoài
+### 14.4. Static Checking Makes Assumptions About the Outside World
 
-Checker có thể tin:
+A checker may trust:
 
-- Khai báo kiểu của một thư viện.
-- Chữ ký mà người viết đã gán cho một hàm.
-- Kiểu dữ liệu sau phép ép kiểu.
-- Những giả định về object đã được kiểm tra.
+- Type declarations of a library.
+- Signatures written by developers.
+- Asserted types after a cast.
+- Assumptions about already-checked objects.
 
-Nếu khai báo sai, hoặc runtime trả dữ liệu không đúng hợp đồng, chương trình có thể lỗi dù checker trước đó thông qua. Đây là **lỗ hổng thông tin giữa mô hình kiểu và giá trị thực tế**, không phải bằng chứng mọi kiểm tra tĩnh đều vô ích.
+If declarations are inaccurate or runtime returns data breaking the contract, the program can fail despite passing the checker. This is an **information gap between the type model and real values**, not evidence that static checking is pointless.
 
-## 15. Ngôn ngữ kiểu tĩnh vẫn có lỗi kiểu lúc chạy
+## 15. Statically Typed Languages Still Have Runtime Type Errors
 
-Nhiều ngôn ngữ có kiểm tra kiểu tĩnh **vẫn cần kiểm tra khi thực thi** vì kiểu thực tế của đối tượng có thể chỉ được biết lúc đó, hoặc vì phép toán dùng dữ liệu ngoài.
+Many statically typed languages **still need runtime checks** because an object's exact type may only be known at runtime, or because operations consume external data.
 
-### 15.1. Java và downcast
+### 15.1. Java and Downcasting
 
 ```java
 Object value = "BK-127";
@@ -854,48 +854,48 @@ if (value instanceof String) {
 }
 ```
 
-Kiểu tĩnh của `value` là `Object`. Thực tế nó đang tham chiếu một `String`. Kiểm tra `instanceof` cung cấp bằng chứng để thực hiện cast hợp lệ.
+The static type of `value` is `Object`, while at runtime it refers to a `String`. The `instanceof` check supplies evidence for a safe cast.
 
-Nếu thực hiện cast sai:
+If an invalid cast is attempted:
 
 ```java
 Object value = Integer.valueOf(3);
-// Dòng này biên dịch được theo luật cast nhưng sẽ ném
-// ClassCastException khi chạy:
+// Compiles under cast rules, but throws
+// ClassCastException at runtime:
 // String bookId = (String) value;
 ```
 
-Trình biên dịch biết một phép cast **có thể** hợp lệ về mặt kiểu khai báo nhưng không biết chắc object thực tế thuộc lớp đích khi chạy. JVM thực hiện kiểm tra tương ứng.
+The compiler knows a cast **might** be valid statically, yet cannot be certain of the concrete runtime class. The JVM checks it at runtime.
 
-### 15.2. Java vẫn có thể lỗi null và giới hạn mảng
+### 15.2. Java Can Still Throw Null and Array-Bounds Exceptions
 
 ```java
 String title = null;
-// title.length();  // NullPointerException khi chạy.
+// title.length();  // NullPointerException at runtime.
 
 int[] counts = {1, 2, 3};
-// int x = counts[10]; // ArrayIndexOutOfBoundsException khi chạy.
+// int x = counts[10]; // ArrayIndexOutOfBoundsException at runtime.
 ```
 
-Java có kiểu tĩnh không đồng nghĩa mọi thao tác được bảo đảm không lỗi khi thực thi. Null, chỉ số ngoài biên, I/O và nhiều điều kiện phụ thuộc giá trị vẫn cần kiểm tra hoặc xử lý.
+Java being statically typed does not guarantee operations cannot fail at runtime. Nulls, out-of-bounds indices, I/O, and value-dependent conditions still need checking or handling.
 
-### 15.3. Một số kiểm tra runtime bảo vệ bất biến riêng
+### 15.3. Some Runtime Checks Protect Language Invariants
 
-Ví dụ Java có kiểm tra kiểu mảng tại runtime đối với những phép gán nhất định. Cơ chế đó giúp từ chối việc đặt object sai lớp vào mảng, dù khai báo và quan hệ kiểu có thể cho phép một đường thao tác ở thời điểm biên dịch.
+For example, Java checks array element types at runtime on certain assignments. That rejects storing the wrong object class into an array even when declared types permitted the operation statically.
 
-Như vậy, “kiểu tĩnh” không có nghĩa “runtime không bao giờ kiểm tra kiểu”. Cách kết hợp các bước là lựa chọn thiết kế của ngôn ngữ và trình chạy.
+Thus, "static typing" does not mean "runtime never checks types". How checks are split is a design choice of the language and runtime.
 
-### 15.4. Khác biệt giữa lỗi an toàn kiểu và lỗi nghiệp vụ
+### 15.4. Type-Safety Errors vs. Business Errors
 
-`ClassCastException` có thể là lỗi kiểu khi chạy. Nhưng một giao dịch tạo hai phiếu mượn cho một bản sách dù tất cả giá trị đều có kiểu hợp lệ là **lỗi bất biến nghiệp vụ**, không phải lỗi cast.
+`ClassCastException` is a runtime type error. Yet a transaction issuing two loans for a single available copy when every value has the right type is a **business-invariant error**, not a cast error.
 
-Để kết luận chương trình đúng, phải xem cả **kiểu, giá trị, trạng thái và điều kiện hệ thống**.
+To conclude a program is correct, you must inspect **types, values, state, and system conditions**.
 
-## 16. Ranh giới tin cậy: kiểu khai báo không tự xác thực JSON
+## 16. Trust Boundaries: Type Declarations Do Not Validate JSON
 
-Dữ liệu đi qua **mạng, tệp, hệ thống khác hoặc thông tin người dùng nhập** thường xuất phát từ nơi mà checker của chương trình không thể bảo đảm cấu trúc thực tế.
+Data arriving across **networks, files, external systems, or user input** originates outside the checker's control over actual runtime structure.
 
-Ví dụ, một server TypeScript có thể định nghĩa:
+For example, a TypeScript server may define:
 
 ```typescript
 type LoanRequest = {
@@ -904,7 +904,7 @@ type LoanRequest = {
 };
 ```
 
-Nhưng một client vẫn có thể gửi:
+Yet a client can still send:
 
 ```json
 {
@@ -913,9 +913,9 @@ Nhưng một client vẫn có thể gửi:
 }
 ```
 
-Không thể suy từ chữ ký `LoanRequest` rằng mọi byte JSON nhận được **đã có đúng kiểu**. Cần kiểm tra giá trị thực tế sau khi parse.
+You cannot conclude from `LoanRequest` that incoming JSON bytes **automatically conform to those types**. You must validate actual parsed values.
 
-### 16.1. Xác thực đầu vào TypeScript bằng `unknown`
+### 16.1. Validating Input in TypeScript Using `unknown`
 
 ```typescript
 type LoanRequest = {
@@ -926,22 +926,22 @@ type LoanRequest = {
 function parseLoanRequest(value: unknown): LoanRequest {
   if (typeof value !== "object" || value === null ||
       Array.isArray(value)) {
-    throw new TypeError("Yêu cầu phải là một object");
+    throw new TypeError("Request must be an object");
   }
 
   if (!("bookId" in value) || !("quantity" in value)) {
-    throw new TypeError("Thiếu trường bắt buộc");
+    throw new TypeError("Missing required field");
   }
 
   const bookId = value.bookId;
   const quantity = value.quantity;
 
   if (typeof bookId !== "string" || bookId.trim() === "") {
-    throw new TypeError("bookId phải là chuỗi không rỗng");
+    throw new TypeError("bookId must be a non-empty string");
   }
   if (typeof quantity !== "number" ||
       !Number.isInteger(quantity) || quantity < 1 || quantity > 5) {
-    throw new RangeError("quantity phải là số nguyên từ 1 đến 5");
+    throw new RangeError("quantity must be an integer from 1 to 5");
   }
 
   return { bookId, quantity };
@@ -953,16 +953,16 @@ const checked = parseLoanRequest({
 });
 ```
 
-Phân tách rõ:
+Notice the clear separation:
 
-1. Giá trị được nhận ban đầu là `unknown`.
-2. Kiểm tra runtime xác định object và các trường tồn tại.
-3. Kiểm tra kiểu trường và **miền giá trị**.
-4. Chỉ sau đó tạo `LoanRequest` để dùng trong phần còn lại của chương trình.
+1. Input enters as `unknown`.
+2. Runtime checks verify object shape and field presence.
+3. Checks validate field types and **value ranges**.
+4. Only then is `LoanRequest` constructed for downstream code.
 
-Trong ứng dụng thật, cần cân nhắc chuẩn hóa mã, giới hạn độ dài chuỗi, trường không được phép, kích thước payload và các điều kiện bảo mật. Hàm trên là ví dụ nhỏ về nguyên lý xác thực, **không phải validator hoàn chỉnh cho mọi loại JSON**.
+Real applications also consider ID normalization, string length limits, disallowed fields, payload size limits, and security checks. This function illustrates validation principles, **not a complete validator for arbitrary JSON**.
 
-### 16.2. Python: `json.loads` không biết hợp đồng nghiệp vụ
+### 16.2. Python: `json.loads` Knows Nothing About Business Contracts
 
 ```python
 import json
@@ -974,9 +974,9 @@ assert data["quantity"] == "3"
 assert type(data["quantity"]) is str
 ```
 
-Parser JSON xác định **cú pháp JSON hợp lệ** và tạo giá trị Python tương ứng. Nó **không thể tự biết** hệ thống thư viện yêu cầu `quantity` là số nguyên từ 1 đến 5.
+The JSON parser validates **valid JSON syntax** and constructs corresponding Python values. It **cannot infer** that the library requires `quantity` to be an integer from 1 to 5.
 
-Một hàm xác thực tường minh:
+An explicit validation function:
 
 ```python
 from dataclasses import dataclass
@@ -990,17 +990,17 @@ class LoanRequest:
 
 def parse_loan_request(value: object) -> LoanRequest:
     if not isinstance(value, dict):
-        raise TypeError("Yêu cầu phải là JSON object")
+        raise TypeError("Request must be a JSON object")
 
     book_id = value.get("book_id")
     quantity = value.get("quantity")
 
     if not isinstance(book_id, str) or not book_id.strip():
-        raise ValueError("book_id phải là chuỗi không rỗng")
+        raise ValueError("book_id must be a non-empty string")
     if type(quantity) is not int:
-        raise TypeError("quantity phải là số nguyên")
+        raise TypeError("quantity must be an integer")
     if not 1 <= quantity <= 5:
-        raise ValueError("quantity phải trong [1, 5]")
+        raise ValueError("quantity must be in [1, 5]")
 
     return LoanRequest(book_id=book_id, quantity=quantity)
 
@@ -1010,86 +1010,86 @@ assert parse_loan_request(
 ) == LoanRequest("BK-127", 3)
 ```
 
-Ở đây dùng `type(quantity) is int` để **không nhận Boolean** như số lượng, vì Python có `isinstance(True, int) == True`. Một số validator thực tế có chế độ **chuyển đổi tự động** chuỗi `"3"` thành số 3; việc chọn chấp nhận hay từ chối là quyết định hợp đồng cần nêu rõ.
+Using `type(quantity) is int` **rejects Booleans** as quantities, since Python has `isinstance(True, int) == True`. Some real-world validators offer **coercion mode** converting `"3"` to `3`; choosing to accept or reject strings is an explicit contract decision.
 
-### 16.3. Chuyển kiểu không phải lúc nào cũng là xác thực
+### 16.3. Type Conversion Is Not Always Validation
 
 ```python
 assert int("3") == 3
 ```
 
-Việc chuyển từ chuỗi sang số có thể hợp lý trong giao diện nhập liệu. Nhưng nếu hợp đồng API quy định trường phải là **JSON number**, tự động chuyển đổi chuỗi có thể che giấu lỗi của client và khiến các thành phần khác nhau diễn giải dữ liệu khác nhau.
+Parsing a string to an integer makes sense in text form input. Yet if an API contract specifies a **JSON number**, silently coercing strings can hide client bugs and cause components to interpret payloads differently.
 
-Hãy quyết định rõ:
+Decide explicitly:
 
-- Hệ thống **từ chối** dữ liệu không đúng kiểu gốc?
-- Hay hệ thống **chuẩn hóa** những kiểu đầu vào được cho phép?
-- Nếu chuẩn hóa, có công bố quy tắc và kiểm thử các trường hợp mơ hồ không?
+- Does the system **reject** data of the wrong wire type?
+- Or does it **normalize** documented input formats?
+- If normalizing, are rules published and ambiguous edge cases tested?
 
-Không nên để ngôn ngữ tự ép kiểu quyết định thay một chính sách nghiệp vụ chưa được phát biểu.
+Never let implicit language coercion decide an unstated business policy.
 
-### 16.4. Xác thực không đồng nghĩa phân quyền
+### 16.4. Validation Is Not Authorization
 
-Một `LoanRequest` có `bookId` đúng định dạng và `quantity=2` vẫn có thể bị từ chối nếu:
+A `LoanRequest` with well-formed `bookId` and `quantity=2` can still be rejected if:
 
-- Tài khoản không có quyền mượn.
-- Đầu sách không tồn tại hoặc đã ngừng lưu hành.
-- Không còn đủ bản khả dụng.
-- Người dùng vượt hạn mức.
+- The account lacks borrowing permission.
+- The book does not exist or is retired.
+- Not enough available copies remain.
+- The user exceeds borrowing quotas.
 
-Những điều kiện này đòi hỏi kiểm tra **nguồn trạng thái có thẩm quyền** và cơ chế cập nhật an toàn. Không thể suy ra chúng chỉ từ kiểu `string` và `number`.
+These checks require consulting **authoritative state** and safe updates. They cannot be deduced from `string` and `number` types alone.
 
-## 17. Dữ liệu qua API, cơ sở dữ liệu và hệ thống phân tán
+## 17. Data Crossing APIs, Databases, and Distributed Systems
 
-### 17.1. Truyền dữ liệu qua mạng
+### 17.1. Sending Data Across a Network
 
-Một kiểu trong chương trình không tự được truyền qua đường mạng cùng đối tượng. Bên gửi phải **tuần tự hóa** dữ liệu; bên nhận phải **phân tích và diễn giải lại** theo giao thức.
+In-memory program types do not travel across a wire automatically with their objects. The sender must **serialize** data; the receiver must **parse and interpret** it per protocol.
 
-Ví dụ quy trình:
+Typical flow:
 
 ```text
-Client tạo LoanRequest theo kiểu của client
+Client constructs LoanRequest in client types
     |
     v
-Tuần tự hóa thành JSON bytes
+Serialize to JSON bytes
     |
     v
-HTTP / mạng / proxy
+HTTP / network / proxy
     |
     v
-Server parse JSON thành giá trị runtime
+Server parses JSON into runtime values
     |
     v
-Xác thực schema và miền giá trị
+Validate schema and value ranges
     |
     v
-Kiểm tra quyền, tồn kho và bất biến
+Check permissions, inventory, and invariants
     |
     v
-Ghi giao dịch hoặc trả lỗi nghiệp vụ
+Commit transaction or return business error
 ```
 
-Kiểu phía client có thể giúp phát hiện lỗi **trong mã client**, nhưng bên server phải bảo vệ mình ngay cả khi client sai, cũ, bị sửa hoặc không đáng tin.
+Client types catch bugs **in analyzed client code**, yet the server must protect itself even when clients are buggy, outdated, modified, or untrusted.
 
-### 17.2. Một schema có nhiều lớp ràng buộc
+### 17.2. A Schema Has Multiple Constraint Layers
 
-Với lượt mượn sách:
+For a book loan request:
 
-| Lớp | Điều kiện cần kiểm tra | Ví dụ thất bại |
+| Layer | Condition to verify | Failure example |
 | --- | --- | --- |
-| Cú pháp | Payload là JSON hợp lệ. | Thiếu dấu ngoặc kép. |
-| Hình dạng/schema | `bookId` là chuỗi; `quantity` là số. | `"quantity": "3"`. |
-| Miền giá trị | Số lượng là số nguyên từ 1 đến 5. | `"quantity": -2` hoặc `3.5`. |
-| Tham chiếu | `bookId` tồn tại và còn hiệu lực. | Mã sách đã bị xóa. |
-| Quyền | Người gọi có quyền mượn. | Tài khoản đang khóa. |
-| Bất biến đa bản ghi | Không tạo nhiều phiếu hơn số bản khả dụng. | Hai yêu cầu cùng mượn bản cuối. |
-| Hậu điều kiện | Ghi phiếu, cập nhật nguồn trạng thái nhất quán. | Trừ tồn kho nhưng chưa tạo phiếu. |
+| Syntax | Payload is valid JSON. | Missing quotation mark. |
+| Shape/schema | `bookId` is string; `quantity` is number. | `"quantity": "3"`. |
+| Value range | Quantity is an integer from 1 to 5. | `"quantity": -2` or `3.5`. |
+| Referential | `bookId` exists and is active. | Deleted book ID. |
+| Authorization | Caller is permitted to borrow. | Suspended account. |
+| Multi-record invariant | Do not create more loans than available copies. | Two requests both borrow the last copy. |
+| Postcondition | Loan recorded and authoritative state updated consistently. | Inventory decremented without creating loan. |
 
-Một chương trình được checker tĩnh chấp nhận vẫn có thể vi phạm những tầng cuối.
+A program accepted by a static type checker can still violate the bottom layers.
 
-### 17.3. Cơ sở dữ liệu có hệ thống kiểu và ràng buộc riêng
+### 17.3. Databases Have Their Own Type Systems and Constraints
 
-Một cơ sở dữ liệu quan hệ thường có loại cột như integer, text, timestamp, và các ràng buộc như:
+Relational databases define column types like integer, text, timestamp, and constraints such as:
 
 ```sql
 CREATE TABLE loans (
@@ -1100,145 +1100,145 @@ CREATE TABLE loans (
 );
 ```
 
-Đây là mô hình minh họa. Cơ sở dữ liệu có thể kiểm tra **kiểu/miền giá trị khi ghi**, độc lập với kiểu ở ngôn ngữ ứng dụng. Những hệ quản trị khác nhau có quy tắc ép kiểu, mức nghiêm ngặt và thời điểm kiểm tra ràng buộc khác nhau.
+This is an illustrative schema. Databases validate **types/domains on write**, independently of application-language types. Different DBMSs have different coercion rules, strictness modes, and constraint timing.
 
-**Không nên chỉ kiểm tra ở giao diện.** Một tiến trình nhập dữ liệu, migration hoặc dịch vụ khác có thể ghi trực tiếp vào cùng cơ sở dữ liệu. Ràng buộc tại nguồn lưu trữ giúp bảo vệ toàn vẹn dù ứng dụng phía trên bị lỗi.
+**Never validate only in the UI.** A batch import, migration, or another service could write directly to the same database. Storage-layer constraints protect integrity even if upstream applications have bugs.
 
-### 17.4. Kiểu đúng không giải quyết tranh chấp đồng thời
+### 17.4. Valid Types Do Not Resolve Concurrency Races
 
-Giả sử hai request đều nhận:
+Suppose two requests both send:
 
 ```json
 {"bookId": "BK-127", "quantity": 1}
 ```
 
-Cả hai đều đúng schema và hợp lệ trong phạm vi kiểu. Nếu kho chỉ còn một bản, việc **kiểm tra tồn kho và tạo phiếu** phải phối hợp trong giao dịch hoặc cơ chế tương đương để không cho cả hai cùng thành công.
+Both match the schema and are completely type-valid. If only one copy remains in stock, **checking inventory and creating the loan** must coordinate in a transaction or equivalent mechanism so both cannot succeed simultaneously.
 
-Lỗi này **không phải** do dữ liệu có kiểu sai; nó là lỗi về trạng thái và lịch thực thi.
+This bug is **not** caused by bad data types; it is a bug in state synchronization and execution interleaving.
 
-## 18. Hệ thống kiểu bảo đảm tới đâu?
+## 18. How Far Do Type-System Guarantees Reach?
 
-Một chương trình được kiểm tra kiểu tĩnh thành công thường có một tập bảo đảm **theo mô hình và giả định của checker**. Mức bảo đảm khác nhau giữa các ngôn ngữ và chế độ.
+A statically well-typed program holds a set of guarantees **under the checker's model and assumptions**. Strength varies by language and configuration.
 
-### 18.1. Tính đúng kiểu không phải tính đúng toàn bộ
+### 18.1. Type Correctness Is Not Total Correctness
 
-Xét:
+Consider:
 
 ```typescript
 function discountedTotal(quantity: number, price: number): number {
-  return quantity + price; // Đúng kiểu; sai nếu nghiệp vụ cần nhân.
+  return quantity + price; // Type-valid; wrong if multiplication is needed.
 }
 ```
 
-Checker có thể chấp nhận vì cộng hai số trả số. Nhưng nếu quy tắc nghiệp vụ là “thành tiền = số lượng × đơn giá”, hàm sai.
+The checker accepts adding two numbers to return a number. Yet if the rule is "total = quantity × price", the function is wrong.
 
-Hệ thống kiểu thông thường không chứng minh:
+Standard type systems do not prove:
 
-- Công thức nghiệp vụ chính xác.
-- Thuật toán trả kết quả tối ưu.
-- Chương trình kết thúc với mọi đầu vào.
-- Không có race condition.
-- Không có lỗi cấu hình hoặc I/O.
+- Correct business formulas.
+- Optimal algorithm results.
+- Termination on all inputs.
+- Absence of race conditions.
+- Absence of configuration or I/O failures.
 
-### 18.2. Checker có thể phải bảo thủ
+### 18.2. Checkers May Need to Be Conservative
 
-Giả sử một đoạn chương trình sử dụng cấu trúc dữ liệu rất động. Một bộ kiểm tra tĩnh có thể **từ chối một chương trình thực tế chạy an toàn**, vì không đủ bằng chứng để xác nhận nó.
+Suppose code manipulates highly dynamic structures. A static checker may **reject a program that runs safely in practice** because it lacks sufficient proof to verify it.
 
-Ví dụ TypeScript:
+TypeScript example:
 
 ```typescript
 function process(x: string | number): number {
-  // Dòng dưới không được chấp nhận nếu chưa chứng minh x là number:
+  // Rejected unless x is proven to be number:
   // return x * 2;
   return typeof x === "number" ? x * 2 : Number(x) * 2;
 }
 ```
 
-Nhánh kiểm tra có thể diễn đạt rõ điều kiện cho phép nhân số. Tuy nhiên nhánh chuyển chuỗi bằng `Number(x)` có thể cho `NaN` nếu đầu vào không chuyển được; checker biết kết quả có kiểu `number` nhưng **chưa biết đó có phải số hữu hạn hợp lệ**.
+The explicit check establishes the condition allowing numeric multiplication. Yet the `Number(x)` fallback can still yield `NaN` for non-numeric strings; the checker knows the result has type `number`, **not whether it is a valid finite number**.
 
-### 18.3. Kiểm tra tĩnh có thể có “lối thoát”
+### 18.3. Static Checking Can Have Escape Hatches
 
-Một số hệ thống cung cấp `any`, cast không được kiểm tra, lời gọi mã native, phản xạ hoặc cơ chế tương tự. Những lối thoát này tăng khả năng biểu đạt nhưng làm giảm bảo đảm nếu dùng sai.
+Some systems offer `any`, unchecked casts, native calls, reflection, or similar features. Escape hatches boost expressiveness while weakening guarantees if misused.
 
-Mức bảo đảm của một chương trình phải xét:
+Evaluating program assurance requires checking:
 
-1. Quy tắc kiểu của ngôn ngữ.
-2. Các vùng không được kiểm tra hoặc kiểm tra không nghiêm ngặt.
-3. Những giả định về thư viện và mã bên ngoài.
-4. Dữ liệu runtime thực tế.
+1. Language type rules.
+2. Unchecked or loosely checked regions.
+3. Assumptions about external libraries and foreign code.
+4. Actual runtime inputs.
 
-### 18.4. Soundness: không nên dùng như một nhãn chung chung
+### 18.4. Soundness: Avoid Using It as a Blanket Label
 
-Trong lý thuyết ngôn ngữ, **tính đúng đắn của hệ thống kiểu** (*type soundness*) thường được nghiên cứu dưới những định lý hình thức, chẳng hạn chương trình được gán kiểu hợp lệ sẽ không rơi vào **một lớp trạng thái sai kiểu nhất định** theo ngữ nghĩa đã định.
+In language theory, **type soundness** is typically studied via formal theorems stating that well-typed programs never enter **a specific class of ill-typed states** under defined semantics.
 
-Điều này đòi hỏi phát biểu:
+Stating this requires specifying:
 
-- Ngôn ngữ con và những phép toán nào được xét.
-- Hệ thống kiểu có quy tắc gì.
-- Ngữ nghĩa thực thi là gì.
-- “Không sai kiểu” nghĩa cụ thể là gì.
+- Which language subset and operations are considered.
+- What rules the type system enforces.
+- What execution semantics apply.
+- Exactly what "ill-typed error" means.
 
-Không thể chuyển câu “hệ thống kiểu sound” thành “chương trình không thể crash, không thể sai logic hoặc không thể gặp lỗi môi trường”. Một định lý kiểu chỉ bảo đảm **thuộc tính mà nó thực sự chứng minh**.
+You cannot turn "the type system is sound" into "the program cannot crash, cannot have logic bugs, or cannot fail environmentally". A type theorem guarantees **only the properties it actually proves**.
 
-### 18.5. Không thể tự động chứng minh mọi tính chất tùy ý
+### 18.5. Arbitrary Behavioral Properties Cannot Be Decided Automatically
 
-Trong ngôn ngữ đủ biểu đạt, nhiều câu hỏi về hành vi chương trình không thể được quyết định chính xác cho mọi chương trình bằng một thuật toán tổng quát. Vì vậy checker thực tế phải chọn **tập tính chất có thể kiểm tra**, đôi khi chấp nhận một số chương trình không an toàn qua lối thoát hoặc từ chối một số chương trình thực tế an toàn vì thiếu bằng chứng.
+In expressive languages, many questions about program behavior are undecidable by any general algorithm across all programs. Practical checkers therefore select a **tractable set of checkable properties**, sometimes allowing unsafe escape hatches or rejecting safe code lacking simple proofs.
 
-Đây là lý do **kiểm tra kiểu, phân tích tĩnh, kiểm thử và chứng minh hình thức** là các công cụ bổ sung, mỗi công cụ có phạm vi riêng.
+That is why **type checking, static analysis, testing, and formal verification** complement one another, each with its own scope.
 
-## 19. Kiểm tra kiểu không đồng nghĩa kiểm tra “mạnh hay yếu”
+## 19. Type Checking Is Not "Strong vs. Weak" Typing
 
-Các mô tả “kiểu mạnh” (*strong typing*) và “kiểu yếu” (*weak typing*) được dùng không nhất quán trong nhiều tài liệu. Người viết có thể dùng chúng để nói về:
+The terms **strong typing** and **weak typing** are used inconsistently across sources to refer to:
 
-- Mức cho phép chuyển đổi kiểu ngầm.
-- Khả năng thực hiện thao tác trên bit/vùng nhớ mà không kiểm tra.
-- Mức hệ thống kiểu ngăn biểu diễn không hợp lệ.
-- Mức độ nghiêm ngặt của một trình kiểm tra.
+- Permissiveness of implicit conversions.
+- Ability to operate on raw bits/memory without checks.
+- Degree to which the type system blocks invalid representations.
+- Checker strictness.
 
-Vì không có một trục duy nhất được mọi ngôn ngữ thống nhất, **nên nói rõ cơ chế cụ thể** thay vì chỉ gọi một ngôn ngữ là “mạnh” hay “yếu”.
+Because no single axis is universally agreed upon, **specify the exact mechanism** instead of labeling a language simply "strong" or "weak".
 
-### 19.1. Ví dụ phép cộng làm rõ khác biệt
+### 19.1. Addition Example Clarifying Differences
 
 ```python
 # Python:
-# 2 + "3" -> TypeError khi chạy.
+# 2 + "3" -> TypeError at runtime.
 ```
 
 ```javascript
 // JavaScript:
-const value = 2 + "3"; // "23" do ép kiểu theo quy tắc +.
+const value = 2 + "3"; // "23" via coercion rules for +.
 ```
 
-Hai ngôn ngữ đều có hành vi kiểu động trong nhiều thao tác, nhưng **quy tắc chuyển đổi** khác nhau. Nói “Python có kiểu động nhưng nghiêm về phép cộng số/chuỗi” có thông tin cụ thể hơn câu “Python mạnh hơn JavaScript”.
+Both languages exhibit dynamic typing on many operations, yet **conversion rules** differ. Saying "Python is dynamically typed but strict about adding numbers and strings" is far more informative than "Python is stronger than JavaScript".
 
-### 19.2. Có ép kiểu không, có an toàn không, có phát hiện sớm không là những câu hỏi khác nhau
+### 19.2. Coercion, Safety, and Early Detection Are Separate Questions
 
-Một ngôn ngữ có thể:
+A language may:
 
-- Kiểm tra tĩnh nhưng cho cast cần kiểm tra runtime.
-- Kiểm tra động nhưng từ chối nhiều phép trộn kiểu.
-- Cho phép chuyển đổi ngầm với quy tắc chi tiết.
-- Có công cụ phân tích tĩnh tùy chọn dù runtime là động.
+- Check statically while allowing casts checked at runtime.
+- Check dynamically while rejecting mixed-type operations.
+- Perform implicit conversions under detailed rules.
+- Offer optional static tools despite dynamic runtime execution.
 
-**Phân loại đúng phải dựa trên quy tắc thực sự của ngôn ngữ và cấu hình công cụ.**
+**Accurate classification rests on actual language rules and tool configuration.**
 
-## 20. Lỗi kiểu và hiệu năng: đừng rút gọn quá mức
+## 20. Type Errors and Performance: Avoid Oversimplification
 
-Người mới học đôi khi cho rằng “kiểu tĩnh thì luôn nhanh hơn kiểu động”. Kết luận này quá rộng.
+Beginners sometimes assume "statically typed is always faster than dynamically typed". That generalization is too broad.
 
-Hiệu năng còn phụ thuộc:
+Performance also depends on:
 
-- Trình biên dịch và khả năng tối ưu.
-- Cấu trúc dữ liệu.
-- Thuật toán và độ phức tạp.
-- Cấp phát bộ nhớ và bộ gom rác.
-- Chi phí boxing/unboxing hoặc chuyển đổi biểu diễn.
-- Cách runtime tối ưu mã thường chạy (JIT).
-- I/O, mạng, truy vấn DB và mức độ song song.
+- Compiler quality and optimization passes.
+- Data structures.
+- Algorithms and asymptotic complexity.
+- Memory allocation and garbage collection.
+- Boxing/unboxing or representation conversion overhead.
+- Runtime optimization of hot code (JIT).
+- I/O, network, DB queries, and parallelism.
 
-Kiểu tĩnh có thể cung cấp thông tin hữu ích cho tối ưu hóa, nhưng **không đủ** để bảo đảm mọi chương trình tĩnh chạy nhanh hơn mọi chương trình động.
+Static types supply helpful information for optimization, yet **do not guarantee** every statically typed program outruns every dynamically typed one.
 
-### 20.1. Lỗi hiệu năng có thể xảy ra với chương trình đúng kiểu
+### 20.1. Performance Bugs Can Occur in Well-Typed Programs
 
 ```python
 def co_trung_cham(a: list[int]) -> bool:
@@ -1249,79 +1249,73 @@ def co_trung_cham(a: list[int]) -> bool:
     return False
 ```
 
-Hàm có thể đúng kiểu và đúng kết quả, nhưng trong trường hợp không có phần tử trùng, số lần so sánh tăng theo \(O(n^2)\).
+The function is well-typed and functionally right, yet when no duplicates exist, comparisons grow as \(O(n^2)\).
 
-Việc dùng kiểu `list[int]` không tự làm thuật toán thành \(O(n)\). Muốn cải thiện, có thể dùng cấu trúc tập hợp/bảng băm theo những giả định phù hợp.
+Annotating `list[int]` does not turn an algorithm into \(O(n)\). Improving it requires a set/hash-table structure under appropriate assumptions.
 
-### 20.2. Chi phí kiểm tra runtime có thể đáng giá
+### 20.2. Runtime Check Overhead Can Be Worth Paying
 
-Thao tác xác thực JSON lúc nhận request tốn thời gian xử lý, nhưng nó có thể ngăn dữ liệu sai đi sâu vào chương trình, gây lỗi khó truy vết hoặc làm hỏng trạng thái.
+Validating JSON on request ingress takes CPU time, yet stops bad data before it penetrates core logic, causes obscure bugs, or corrupts state.
 
-Tối ưu hiệu năng không có nghĩa bỏ qua kiểm tra kiểu cần thiết. Nên **đo đúng tải**, xác định ranh giới kiểm tra hợp lý và tránh lặp kiểm tra một cách không cần thiết khi đã có bằng chứng đáng tin cậy.
+Optimizing performance does not mean deleting necessary checks. **Measure real workloads**, place validation at sensible boundaries, and avoid redundant re-checking once data is verified.
 
-## 21. Một quy trình đầy đủ từ mã nguồn tới dữ liệu sản xuất
+## 21. End-to-End Workflow from Source Code to Production Data
 
-Đối với một hệ thống quản lý thư viện, có thể kết hợp các cơ chế theo thứ tự sau:
+For a library management system, mechanisms can combine in sequence:
 
-1. **Thiết kế hợp đồng dữ liệu:** `bookId` là chuỗi, `quantity` là số nguyên 1–5, người dùng phải có quyền mượn.
+1. **Design data contracts:** `bookId` is a string, `quantity` is integer 1–5, caller must have borrowing privileges.
+2. **Pre-run code checking:** run appropriate static checkers for TypeScript, Java, or annotated Python.
+3. **Build and test:** run unit, integration, and boundary tests rather than trusting a "green build" alone.
+4. **API ingress validation:** after parsing JSON, verify fields and value domains; never cast `unknown` to a typed object blindly.
+5. **Business checks:** confirm book existence, account status, and allowed limits.
+6. **Protect writes:** database transactions and constraints ensure final state never violates invariants.
+7. **Operational monitoring:** log non-sensitive diagnostics, categorizing data bugs, code bugs, and environment failures to improve the system.
 
-2. **Kiểm tra mã trước khi chạy:** dùng checker tĩnh phù hợp với TypeScript, Java hoặc Python có annotation.
+### 21.1. Division of Responsibilities
 
-3. **Xây dựng và kiểm thử:** chạy các bài test đơn vị, tích hợp và tình huống biên, không chỉ dựa vào “build xanh”.
-
-4. **Xác thực tại API:** sau khi parse JSON, kiểm tra trường và miền giá trị; không gán `unknown` thành object có kiểu chỉ bằng cast.
-
-5. **Kiểm tra nghiệp vụ:** xác định mã sách còn tồn tại, tài khoản hợp lệ và lượng sách cho phép.
-
-6. **Bảo vệ thao tác ghi:** giao dịch/ràng buộc cơ sở dữ liệu bảo đảm không có trạng thái cuối vi phạm bất biến.
-
-7. **Giám sát vận hành:** log đủ thông tin không nhạy cảm, phân loại lỗi dữ liệu, lỗi mã và lỗi môi trường để cải tiến hệ thống.
-
-### 21.1. Ví dụ phân chia trách nhiệm
-
-| Thành phần | Câu hỏi nó có thể trả lời tốt |
+| Component | Question it answers well |
 | --- | --- |
-| Compiler/type checker | “Mã đã biết này có dùng giá trị theo hợp đồng kiểu đã khai báo không?” |
-| Runtime | “Đối tượng thực tế có hỗ trợ thao tác đang thực hiện không?” |
-| Schema validator | “Payload hiện tại có hình dạng và miền giá trị đã cam kết không?” |
-| Business rules | “Người dùng và đầu sách có thỏa điều kiện mượn không?” |
-| Database constraints/transactions | “Trạng thái được ghi có giữ được toàn vẹn khi nhiều thao tác đồng thời không?” |
-| Tests và verification | “Triển khai có trả đúng kết quả và bảo vệ bất biến trong những trường hợp được kiểm tra/chứng minh không?” |
+| Compiler/type checker | "Does known code use values according to declared type contracts?" |
+| Runtime | "Does the actual object support the operation being executed?" |
+| Schema validator | "Does this payload match the promised shape and value range?" |
+| Business rules | "Do user and book satisfy lending eligibility?" |
+| Database constraints/transactions | "Does persisted state stay consistent under concurrent operations?" |
+| Tests and verification | "Does the implementation return expected results and preserve invariants on checked/proven cases?" |
 
-Đặt trách nhiệm ở đúng tầng tránh hai cực đoan: **chỉ tin checker**, hoặc **bỏ hoàn toàn checker vì còn cần runtime validation**.
+Assigning responsibility to the right layer avoids two extremes: **blindly trusting the type checker**, or **abandoning static checks because runtime validation is still needed**.
 
-### 21.2. Phát hiện càng gần nguồn sai càng dễ giải thích
+### 21.2. Detecting Closer to the Source Makes Errors Easier to Explain
 
-Nếu `quantity` là chuỗi, lỗi có thể được báo ngay tại API:
+If `quantity` arrives as a string, the API can report immediately:
 
-> “Trường quantity phải là số nguyên từ 1 đến 5.”
+> "Field quantity must be an integer from 1 to 5."
 
-Điều đó thường dễ xử lý hơn để dữ liệu đi sâu vào công thức, phát sinh một lỗi cộng số/chuỗi ở nơi không biết request nào tạo ra nó.
+That is far easier to debug than letting bad data enter a formula and fail with a string/number addition error far from the originating request.
 
-Nhưng thông báo phải chính xác và bảo mật: không nên in toàn bộ token xác thực hoặc dữ liệu nhạy cảm vào log chỉ để giải thích lỗi kiểu.
+Still, messages must remain accurate and secure: never log raw auth tokens or sensitive payloads merely to explain a type error.
 
-## 22. Bảng quyết định: lỗi được phát hiện trước chạy hay khi chạy?
+## 22. Decision Table: Caught Before Running or at Runtime?
 
-Hãy xem một số tình huống cụ thể, giả sử các checker được bật và mã nằm trong phạm vi kiểm tra.
+Consider concrete scenarios, assuming checkers are enabled and code is within checked scope.
 
-| Tình huống | Kiểm tra tĩnh có thể phát hiện? | Kiểm tra khi chạy hoặc bước khác |
+| Scenario | Can static checking catch it? | Runtime checking or other steps |
 | --- | --- | --- |
-| Gọi `double("3")` trong TypeScript, tham số cần `number`. | **Có**, thông thường phát hiện tại lời gọi. | Nếu vẫn phát hành mã JS, runtime có thể chạy theo quy tắc JS hoặc gây hậu quả sai. |
-| Gọi `double("3")` trong Python không có annotation, hàm dùng `x * 2`. | Không có hợp đồng kiểu tĩnh để phân tích theo cách thường dùng. | Runtime trả `"33"`; cần test nghiệp vụ để biết sai. |
-| Gọi `add_one("3")` trong Python, hàm dùng `x + 1`. | Checker có thể cảnh báo **nếu** có annotation/cách suy luận phù hợp. | `TypeError` khi phép cộng được thực thi. |
-| Giá trị JSON `quantity` là chuỗi trong server TypeScript. | Checker chỉ biết kiểu của **biến tĩnh**; không tự biết bytes JSON ngoài. | Validator runtime có thể phát hiện ngay khi nhận. |
-| TypeScript truy cập `title.toUpperCase()` với kiểu hợp chuỗi/`null` trong chế độ strict null. | **Có**, nếu chưa thu hẹp null. | Nếu vượt qua checker bằng cast/không kiểm tra, có thể lỗi lúc chạy. |
-| Java ép `Object` thực sự chứa `Integer` thành `String`. | Cast có thể hợp lệ ở mức biên dịch. | `ClassCastException` khi thực hiện cast. |
-| Công thức `quantity + price` thay vì nhân. | **Không thường xuyên**, vì kiểu có thể hoàn toàn hợp lệ. | Test/specification kiểm tra kết quả để phát hiện. |
-| Hai yêu cầu tạo hai phiếu cho một bản sách. | Hệ thống kiểu cơ bản không đủ mô tả lịch đồng thời. | Ràng buộc DB, test cạnh tranh, kiểm chứng bất biến. |
-| Mã sai cú pháp. | Parser phát hiện trước bước kiểm tra kiểu/việc chạy mã liên quan. | Không nhất thiết cần thực thi. |
-| Tệp đầu vào không tồn tại. | Checker không biết chắc trạng thái filesystem thực tế. | Thao tác I/O thường báo lỗi khi chạy. |
+| Calling `double("3")` in TypeScript when parameter expects `number`. | **Yes**, normally flagged at the call site. | If JS is still emitted, runtime executes per JS rules or fails logically. |
+| Calling `double("3")` in unannotated Python using `x * 2`. | No static type contract to analyze normally. | Runtime returns `"33"`; business tests catch the bug. |
+| Calling `add_one("3")` in Python using `x + 1`. | Checker can warn **if** annotated or inferable. | `TypeError` when addition runs. |
+| JSON `quantity` arrives as string in TypeScript server. | Checker only knows **static variable** types, not external JSON bytes. | Runtime validator catches it on ingress. |
+| TypeScript accesses `title.toUpperCase()` on `string \| null` under strict null mode. | **Yes**, if null has not been narrowed away. | If bypassed via cast/unchecked code, fails at runtime. |
+| Java casts `Object` holding `Integer` to `String`. | Cast may be valid at compile time. | `ClassCastException` when the cast runs. |
+| Formula uses `quantity + price` instead of multiplication. | **Usually no**, since types are completely valid. | Tests/specs checking outputs catch it. |
+| Two requests issue two loans for one copy. | Basic type systems do not model concurrent schedules. | DB constraints, concurrency tests, invariant checks. |
+| Code has a syntax error. | Parser catches it before type checking or execution. | Does not require execution. |
+| Input file does not exist. | Checker cannot know live filesystem state. | I/O operation reports failure at runtime. |
 
-Khi phân tích, hãy tránh câu “lỗi đó **chắc chắn** chỉ được phát hiện lúc chạy” nếu có thể thiết kế validator hoặc công cụ phân tích chuyên dụng để phát hiện sớm hơn. **Thời điểm phát hiện phụ thuộc cả công cụ, cấu hình và cách xây dựng quy trình**, không chỉ tên ngôn ngữ.
+When analyzing, avoid saying "that error can **only** be caught at runtime" when custom validators or static analyzers could detect an issue earlier. **Detection timing depends on tooling, configuration, and pipeline design**, not just the language name.
 
-### 22.1. Một câu hỏi đôi: lỗi kiểu hay lỗi đặc tả?
+### 22.1. Double Check: Type Error or Specification Error?
 
-Hãy xét:
+Consider:
 
 ```python
 def double(x):
@@ -1331,106 +1325,106 @@ def double(x):
 assert double("3") == "33"
 ```
 
-Theo ngữ nghĩa Python, đây là phép lặp chuỗi **hợp lệ**, không phải `TypeError`. Nhưng nếu đặc tả nói “nhận **số bản sách là số nguyên**, trả về số nguyên gấp đôi”, lời gọi với chuỗi phải bị **từ chối theo hợp đồng** hoặc được xử lý theo quy tắc chuyển đổi đã nêu.
+Under Python semantics, this is **valid** string repetition, not `TypeError`. Yet if the specification says "accept **integer book copies**, return double the integer", passing a string must be **rejected per contract** or handled per documented conversion rules.
 
-Vì vậy:
+Therefore:
 
 \[
-\text{Hành vi hợp lệ theo ngôn ngữ}
+\text{Valid behavior per language}
 \ \not\Rightarrow\
-\text{Hành vi đúng theo bài toán}.
+\text{Correct behavior per specification}.
 \]
 
-### 22.2. Một câu hỏi ba: dữ liệu sai từ đâu và ai phát hiện?
+### 22.2. Triple Check: Where Did Bad Data Originate and Who Catches It?
 
-Giả sử client TypeScript khai báo `quantity: number`, nhưng một người dùng gửi request HTTP trực tiếp với `"quantity": "3"`. Ta cần phân biệt:
+Suppose a TypeScript client declares `quantity: number`, yet a user sends an HTTP request directly with `"quantity": "3"`. Distinguish:
 
-1. Kiểu TypeScript bảo vệ **các lời gọi trong mã TypeScript được phân tích**.
-2. HTTP không truyền một chứng chỉ rằng payload đã qua checker.
-3. Server cần xác thực **giá trị thực tế**, bất kể client viết bằng ngôn ngữ gì.
+1. TypeScript types protect **calls inside analyzed TypeScript code**.
+2. HTTP carries no certificate proving payloads passed a checker.
+3. The server must validate **actual values**, regardless of what language the client used.
 
-Đây là nền tảng của nguyên tắc **không tin dữ liệu ngoài chỉ vì tên kiểu hoặc chữ ký hàm ở phía gửi**.
+This underpins the principle: **never trust external data merely because of sender-side type names or signatures**.
 
-## 23. Chọn chiến lược kiểm tra kiểu theo nhu cầu dự án
+## 23. Choosing a Type-Checking Strategy for Project Needs
 
-Không có quy tắc “mọi dự án phải dùng một cách giống nhau”. Có thể đánh giá các yếu tố:
+There is no rule that "every project must use the same approach". Evaluate key factors:
 
-### 23.1. Quy mô và độ thay đổi của mã
+### 23.1. Codebase Size and Churn
 
-Trong hệ thống có hàng nghìn lời gọi hàm, kiểu tĩnh hỗ trợ phát hiện những chỗ dùng chữ ký cũ sau khi thay đổi API. Công cụ IDE có thể cung cấp gợi ý và điều hướng dựa trên cấu trúc kiểu.
+In systems with thousands of call sites, static types catch callers using stale signatures after API changes. IDEs provide refactoring and navigation driven by type structure.
 
-Trong một script nhỏ thăm dò dữ liệu, kiểu động có thể giúp thử nhanh các cấu trúc chưa ổn định. Nhưng nếu script chuyển thành dịch vụ chạy lâu dài, việc bổ sung annotation, kiểm tra đầu vào và test hồi quy thường đem lại giá trị.
+In a small exploratory data script, dynamic typing enables rapid iteration on unstable schemas. Yet once a script grows into a long-lived service, adding annotations, input validation, and regression tests pays off.
 
-### 23.2. Dữ liệu có cấu trúc cố định hay biến đổi?
+### 23.2. Fixed vs. Varying Data Structures
 
-Một API công khai có schema rõ thường hưởng lợi từ kiểu và bộ sinh client dựa trên schema. Một công cụ xử lý nhiều loại JSON có thể cần biểu diễn `unknown` hoặc một cây dữ liệu động, rồi dần xác thực các nút trước khi dùng.
+A public API with a stable schema benefits from types and schema-generated clients. A tool processing arbitrary JSON shapes may model ingress as `unknown` or dynamic trees, progressively validating nodes before use.
 
-Tính linh hoạt của dữ liệu không buộc phải bỏ kiểm tra: ta có thể **giữ kiểu chưa xác định ở ranh giới**, kiểm tra rồi chuyển sang kiểu cụ thể trong phần lõi.
+Data flexibility does not require abandoning checks: **keep types `unknown` at boundaries**, validate, and pass concrete types into core logic.
 
-### 23.3. Lỗi gây hậu quả lớn hay nhỏ?
+### 23.3. High-Consequence vs. Low-Consequence Failures
 
-Một chương trình minh họa chỉ in số ra terminal có chi phí lỗi khác với hệ thống thanh toán hoặc quản lý tồn kho. Với tác vụ có hậu quả lớn, nên cân nhắc:
+A demo printing numbers to a terminal has different failure costs than a payment or inventory service. For high-consequence workloads, combine:
 
-- Hệ thống kiểu diễn đạt nhiều bất biến hơn, khi phù hợp.
-- Kiểm tra schema và miền giá trị ở ranh giới.
-- Test theo thuộc tính và ca biên.
-- Ràng buộc dữ liệu và giao dịch.
-- Giám sát/phục hồi khi môi trường ngoài thất bại.
+- Expressive types capturing invariants where appropriate.
+- Schema and range validation at boundaries.
+- Property-based and edge-case tests.
+- Database constraints and transactions.
+- Monitoring/recovery for external failures.
 
-Không nên xem kiểm tra kiểu là biện pháp duy nhất trong các hệ thống cần tin cậy.
+Never treat type checking as the sole safeguard in high-reliability systems.
 
-### 23.4. Đường phát triển tăng dần cho Python
+### 23.4. Gradual Adoption Path for Python
 
-Một dự án Python hiện có có thể:
+An existing Python project can:
 
-1. Ghi kiểu cho những **giao diện công khai** quan trọng.
-2. Thêm checker tĩnh trong quy trình CI và cấu hình mức nghiêm ngặt phù hợp.
-3. Giảm `Any` không cần thiết ở luồng xử lý nghiệp vụ.
-4. Xác thực dữ liệu khi nhận JSON, tệp hoặc kết quả dịch vụ ngoài.
-5. Tách hàm tính toán thuần khỏi I/O và tác dụng phụ để dễ kiểm thử.
-6. Bổ sung test cho những lỗi đã từng xảy ra.
+1. Annotate critical **public interfaces**.
+2. Add a static checker to CI with an appropriate strictness level.
+3. Reduce unnecessary `Any` across business flows.
+4. Validate JSON, files, and external service responses on ingress.
+5. Separate pure calculation functions from I/O and side effects for easier testing.
+6. Add tests for past bugs.
 
-Đây không phải việc “biến Python thành Java”; nó tận dụng **khả năng kiểm tra tĩnh tùy chọn** và giữ hành vi runtime Python.
+This is not "turning Python into Java"; it leverages **optional static analysis** while keeping Python's runtime behavior.
 
-### 23.5. Quy trình cần chặn những lỗi đã xác nhận
+### 23.5. Pipelines Must Block Confirmed Errors
 
-Nếu tổ chức chọn checker tĩnh để ngăn lỗi trước khi phát hành, cần bảo đảm:
+If a team relies on a static checker to catch bugs before release, ensure:
 
-- Checker thực sự **được chạy** trên phần mã liên quan.
-- Cấu hình không vô tình bỏ qua mọi lỗi quan trọng.
-- Build/CI được thiết kế để **không phát hành** khi có lỗi loại đã chọn.
-- Những ngoại lệ như `Any`, cast hoặc bỏ qua cảnh báo có lý do và được rà soát.
+- The checker actually **runs** on the relevant code.
+- Configuration does not silently ignore important errors.
+- Build/CI is configured to **fail release** when selected error classes occur.
+- Exceptions such as `Any`, casts, or warning suppressions are justified and reviewed.
 
-Không thể tuyên bố hệ thống đã được type-check chỉ vì dự án có tệp cấu hình checker mà chưa từng thực thi nó.
+You cannot claim a system is type-checked merely because a config file sits in the repo unused.
 
-## 24. Những ngộ nhận thường gặp
+## 24. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why it is wrong | Accurate understanding |
 | --- | --- | --- |
-| “Kiểu tĩnh nghĩa là chương trình được biên dịch, kiểu động nghĩa là được thông dịch.” | Hai trục khác nhau; Python có bytecode, JVM có JIT. | Phân biệt checker với cơ chế thực thi. |
-| “Kiểu động là không có kiểu.” | Các đối tượng Python có kiểu và phép toán được kiểm tra khi chạy. | Kiểu động là cách kiểm tra theo giá trị thực tế. |
-| “Kiểu tĩnh thì không bao giờ có lỗi runtime.” | Null, cast, I/O, chỉ số, dữ liệu ngoài và lỗi logic vẫn tồn tại. | Nêu bảo đảm cụ thể của checker. |
-| “Checker pass nghĩa là chương trình đúng.” | Công thức toán học và bất biến có thể sai dù kiểu hợp lệ. | Kết hợp test, đặc tả và ràng buộc. |
-| “Viết `quantity: int` trong Python tự chặn mọi chuỗi.” | Annotation không tự tạo kiểm tra tham số runtime. | Dùng checker và validation khi cần. |
-| “Suy luận kiểu nghĩa là kiểu động.” | Java `var` và TypeScript suy luận kiểu nhưng vẫn kiểm tra tĩnh. | Tách cú pháp khai báo khỏi thời điểm kiểm tra. |
-| “TypeScript đảm bảo JSON từ mạng có đúng schema.” | Kiểu TypeScript không tự chạy như validator JSON. | Dùng `unknown` và xác thực runtime. |
-| “`as Book` có nghĩa đã kiểm tra object.” | Cast/assertion TypeScript không tự xác thực cấu trúc lúc chạy. | Kiểm tra các trường trước khi dùng. |
-| “`Any` vẫn có bảo đảm như kiểu cụ thể.” | `Any` cho phép nhiều thao tác không được kiểm chứng. | Giới hạn `Any` và dùng `unknown` khi dữ liệu chưa tin cậy. |
-| “Một số có kiểu `number` thì là số nguyên không âm.” | Có số thực, số âm và các giá trị không hữu hạn. | Kiểm tra miền giá trị. |
-| “`None` hoặc `null` bằng 0.” | Thiếu giá trị và giá trị 0 có nghĩa khác nhau. | Biểu diễn và kiểm tra riêng. |
-| “Kiểu tĩnh luôn làm chương trình nhanh hơn.” | Hiệu năng chịu ảnh hưởng nhiều tầng, nhất là I/O và thuật toán. | Đo với workload thật. |
-| “Không có annotation thì không có cách kiểm tra dữ liệu.” | Runtime có `isinstance`, schema validator và các kiểm tra nghiệp vụ. | Chọn kiểm tra tại ranh giới thích hợp. |
-| “Có annotation thì không cần test.” | Checker không biết mọi đặc tả và dữ liệu môi trường. | Dùng test cho hành vi và các trường hợp biên. |
-| “Ngôn ngữ kiểu tĩnh không bao giờ dùng kiểm tra động.” | Java vẫn kiểm tra downcast và nhiều điều kiện runtime. | Xem từng thao tác, không gán nhãn tuyệt đối. |
-| “Kiểu mạnh/yếu có một định nghĩa duy nhất.” | Thuật ngữ được dùng theo nhiều tiêu chí khác nhau. | Nói rõ việc ép kiểu, kiểm tra, chuyển đổi hay an toàn bộ nhớ. |
-| “Phát hiện lỗi muộn là lỗi của riêng kiểu động.” | Dữ liệu ngoài, điều kiện môi trường và race cũng có thể lỗi muộn trong ngôn ngữ kiểu tĩnh. | Xác định tầng chịu trách nhiệm phát hiện. |
-| “Ép chuỗi `"3"` thành số luôn tốt.” | Có thể che giấu client sai hợp đồng hoặc gây khác biệt ngữ nghĩa. | Quy định rõ cho phép chuẩn hóa hay yêu cầu đúng kiểu gốc. |
+| "Static typing means compiled; dynamic typing means interpreted." | Two distinct axes; Python uses bytecode, JVM uses JIT. | Separate type checkers from execution engines. |
+| "Dynamic typing means no types." | Python objects have runtime types checked on operations. | Dynamic typing checks operations against actual values. |
+| "Static typing prevents all runtime errors." | Nulls, casts, I/O, bounds, external data, and logic bugs remain. | State exact checker guarantees. |
+| "Passing the type checker proves correctness." | Formulas and invariants can fail despite valid types. | Combine tests, specs, and constraints. |
+| "Writing `quantity: int` in Python blocks strings automatically." | Annotations do not generate runtime parameter checks. | Use checkers and validation where needed. |
+| "Type inference means dynamic typing." | Java `var` and TypeScript infer types statically. | Separate annotation syntax from check timing. |
+| "TypeScript guarantees network JSON matches the schema." | TS types do not execute as runtime JSON validators. | Use `unknown` and runtime validation. |
+| "`as Book` validates the object." | TS casts/assertions do not inspect fields at runtime. | Validate properties before use. |
+| "`Any` gives the same guarantees as a concrete type." | `Any` permits unchecked operations. | Restrict `Any` and use `unknown` for untrusted data. |
+| "A `number` is a non-negative integer." | Includes floats, negatives, and non-finite values. | Validate numeric domain explicitly. |
+| "`None` or `null` equals 0." | Missing value and zero mean different things. | Represent and check them separately. |
+| "Static typing always makes programs faster." | Performance depends on many layers, especially I/O and algorithms. | Benchmark realistic workloads. |
+| "Without annotations, data cannot be validated." | Runtime has `isinstance`, schema validators, and domain checks. | Validate at appropriate boundaries. |
+| "With annotations, tests are unnecessary." | Checkers do not know all business specs or environment conditions. | Test behavior and edge cases. |
+| "Statically typed languages never check types dynamically." | Java checks downcasts and array writes at runtime. | Inspect each operation rather than labeling absolutely. |
+| "Strong/weak typing has one universal definition." | Used inconsistently across criteria. | Specify exact coercion, checking, and safety rules. |
+| "Late bug discovery is unique to dynamic typing." | External data, environment faults, and races fail late in static languages too. | Identify the layer responsible for detection. |
+| "Coercing `"3"` to a number is always helpful." | Masks client contract violations and causes semantic drift. | Decide explicitly between normalizing and rejecting. |
 
-## 25. Bài tập vận dụng có hướng giải
+## 25. Practice Exercises with Guided Solutions
 
-### Bài 1 — Phân biệt hai loại kiểm tra
+### Exercise 1 — Distinguish Two Checking Mechanisms
 
-Cho hai hàm:
+Given two functions:
 
 ```typescript
 function square(x: number): number {
@@ -1444,15 +1438,15 @@ function square(x: number): number {
 def square(x):
     return x * x
 
-# Lời gọi sau gây TypeError khi chạy vì cả hai toán hạng là str:
+# This call raises TypeError at runtime since both operands are str:
 # square("4")
 ```
 
-Hãy chỉ ra trường hợp nào được phát hiện như lỗi kiểu và khi nào.
+Identify which case is flagged as a type error and when.
 
-**Hướng giải:** lời gọi TypeScript `square("4")` với checker đang hoạt động không phù hợp tham số `number`, nên có thể bị báo **trước chạy**. Trong Python, `"4" * "4"` là phép nhân giữa hai chuỗi và phát sinh `TypeError` nếu gọi hàm với chuỗi `"4"`. Đây là phép toán khác với ví dụ `"4" * 2`, vốn trả `"44"`. Muốn kiểm tra lỗi Python bằng test, phải xác nhận ngoại lệ được ném ra thay vì viết một phép `assert` mong nhận giá trị trả về.
+**Guided solution:** In TypeScript with an active checker, `square("4")` mismatches parameter `number` and is flagged **before running**. In Python, `"4" * "4"` attempts multiplying two strings and raises `TypeError` if called with `"4"`. Note this differs from `"4" * 2`, which returns `"44"`. To verify the Python error in a test, assert that the exception is raised rather than asserting a return value.
 
-**Thử sửa test Python:**
+**Fixing the Python test:**
 
 ```python
 def square(x):
@@ -1463,14 +1457,14 @@ try:
 except TypeError:
     pass
 else:
-    raise AssertionError("Phải phát sinh TypeError")
+    raise AssertionError("Expected TypeError")
 ```
 
-Bài tập minh họa vì sao phải đọc **kiểu của cả hai toán hạng** và không đoán từ tên `square`.
+This exercise shows why you must inspect **both operands' types** rather than guessing from the function name `square`.
 
-### Bài 2 — Runtime hợp lệ nhưng sai nghiệp vụ
+### Exercise 2 — Valid Runtime, Wrong Business Logic
 
-Xét:
+Consider:
 
 ```python
 def double(x):
@@ -1479,11 +1473,11 @@ def double(x):
 result = double("3")
 ```
 
-**Câu hỏi:** `result` bằng gì? Có `TypeError` không? Nếu nghiệp vụ cần `int` thì lỗi nằm ở đâu?
+**Question:** What is `result`? Is `TypeError` raised? If business logic expects `int`, where is the bug?
 
-**Đáp án:** `result == "33"` và không có `TypeError`. Theo Python, lặp chuỗi hai lần là hợp lệ. Nhưng hợp đồng “số bản sách phải là số nguyên, trả gấp đôi” bị vi phạm. Có thể thêm kiểm tra kiểu/miền ngay đầu hàm hoặc trước khi gọi.
+**Answer:** `result == "33"` with no `TypeError`. Repeating a string twice is valid in Python. Yet the contract "book copies must be integer, returning double" is violated. Add a type/domain check at the start of the function or before calling it.
 
-### Bài 3 — Chú thích kiểu Python có kiểm tra lúc chạy không?
+### Exercise 3 — Do Python Type Hints Check at Runtime?
 
 ```python
 def return_as_int(x: int) -> int:
@@ -1492,68 +1486,68 @@ def return_as_int(x: int) -> int:
 result = return_as_int("A")
 ```
 
-**Đáp án:** lời gọi Python thông thường vẫn có thể trả `"A"` dù annotation ghi `int`. Một checker tĩnh có thể cảnh báo tại lời gọi; nhưng annotation không tự phát sinh `TypeError` khi runtime chỉ trả lại đối tượng.
+**Answer:** Standard Python still returns `"A"` despite the `int` annotation. A static checker warns at the call site, yet annotations do not automatically raise `TypeError` when runtime simply returns the object.
 
-### Bài 4 — Suy luận kiểu Java
+### Exercise 4 — Java Type Inference
 
 ```java
 var quantity = 3;
 // quantity = "3";
 ```
 
-**Câu hỏi:** vì sao có `var` nhưng biến không trở thành kiểu động?
+**Question:** Why doesn't `var` make this variable dynamically typed?
 
-**Đáp án:** trình biên dịch suy luận `quantity` có kiểu `int`. Phép gán tiếp theo một chuỗi `String` không phù hợp `int` và bị từ chối khi biên dịch. **Không viết tường minh tên kiểu** khác với **thay đổi kiểu tùy ý lúc chạy**.
+**Answer:** The compiler infers `quantity` has static type `int`. Assigning a `String` fails compatibility and is rejected at compile time. **Omitting explicit type names** differs from **changing types arbitrarily at runtime**.
 
-### Bài 5 — JSON sai kiểu trong ứng dụng TypeScript
+### Exercise 5 — Mistyped JSON in a TypeScript App
 
-Một server TypeScript có:
+A TypeScript server has:
 
 ```typescript
 type Request = { quantity: number };
 ```
 
-Nhưng HTTP client gửi:
+Yet an HTTP client sends:
 
 ```json
 {"quantity": "3"}
 ```
 
-**Đáp án:** kiểu `Request` chỉ mô tả một hợp đồng ở mức mã TypeScript; nó không tự xác thực JSON từ bên ngoài. Server nên parse dữ liệu thành giá trị chưa tin cậy, kiểm tra `quantity` là số nguyên hợp lệ, rồi mới dùng như `Request`. Nếu chỉ ép kiểu, kết quả runtime vẫn có thể là chuỗi.
+**Answer:** `Request` only describes a contract inside TypeScript source code; it does not validate external JSON. The server should parse into an untrusted `unknown` value, validate `quantity` as a valid integer, and only then treat it as `Request`. A bare cast leaves the runtime value as a string.
 
-### Bài 6 — Union và thu hẹp
+### Exercise 6 — Unions and Narrowing
 
-Cho:
+Given:
 
 ```typescript
 function title(x: string | null): string {
   // return x.toUpperCase();
-  return x === null ? "Không có" : x.toUpperCase();
+  return x === null ? "Missing" : x.toUpperCase();
 }
 ```
 
-**Câu hỏi:** vì sao câu lệnh return đã chú thích có thể bị checker từ chối khi bật strict null?
+**Question:** Why is the commented return rejected by the checker under strict null mode?
 
-**Đáp án:** `x` có thể là `null`, không hỗ trợ `toUpperCase`. Nhánh `x === null` cho checker bằng chứng để chỉ gọi phương thức chuỗi khi `x` là `string`.
+**Answer:** `x` might be `null`, which does not support `toUpperCase`. The `x === null` branch proves to the checker that `x` is `string` on the remaining path.
 
-### Bài 7 — `unknown` hay `any`?
+### Exercise 7 — `unknown` or `any`?
 
-Một hàm nhận giá trị từ JSON chưa kiểm chứng. Nên khai báo `unknown` hay `any` trong TypeScript nếu muốn bắt buộc người xử lý kiểm tra trước khi sử dụng?
+A function receives unvalidated JSON values. Should TypeScript declare `unknown` or `any` to force callers to validate before use?
 
-**Đáp án:** `unknown` thích hợp hơn. Nó cho phép biểu diễn “chưa biết kiểu” nhưng yêu cầu kiểm tra/thu hẹp trước các phép toán cụ thể. `any` có thể bỏ qua nhiều bảo đảm kiểu, dễ để dữ liệu sai đi sâu vào chương trình.
+**Answer:** `unknown` is better. It represents "type not yet known" while requiring checks/narrowing before specific operations. `any` skips checks and lets bad data propagate unchecked.
 
-### Bài 8 — Java cast khi chạy
+### Exercise 8 — Java Runtime Cast
 
 ```java
 Object value = Integer.valueOf(7);
 // String s = (String) value;
 ```
 
-**Câu hỏi:** tại sao câu cast có thể vượt qua kiểm tra tĩnh nhưng lại lỗi khi chạy?
+**Question:** Why does the cast pass static checking yet fail at runtime?
 
-**Đáp án:** kiểu khai báo `Object` chưa xác định lớp thực tế của object, còn phép cast về `String` được cú pháp/luật kiểu cho phép kiểm tra runtime. Đối tượng thực tế là `Integer` nên cast thất bại và phát sinh `ClassCastException`.
+**Answer:** Static type `Object` does not determine the concrete runtime class, and casting to `String` is syntactically/statically allowed pending runtime check. Because the actual object is an `Integer`, the cast fails with `ClassCastException`.
 
-### Bài 9 — Kiểu đúng nhưng công thức sai
+### Exercise 9 — Right Types, Wrong Formula
 
 ```typescript
 function total(qty: number, price: number): number {
@@ -1561,37 +1555,37 @@ function total(qty: number, price: number): number {
 }
 ```
 
-Nếu đặc tả là “thành tiền = số lượng × đơn giá”, checker có phát hiện lỗi không?
+If the specification is "total = quantity × unit price", will the checker catch the error?
 
-**Đáp án:** trong hệ thống kiểu cơ bản, thường không: phép cộng hai `number` trả `number`, đúng hợp đồng kiểu. Cần test đầu vào, ví dụ `qty=3`, `price=120000`, kỳ vọng `360000` nhưng hàm trả `120003`.
+**Answer:** In standard type systems, normally no: adding two `number`s returns `number`, matching the type signature. Tests are needed—e.g., `qty=3`, `price=120000` expects `360000`, whereas the function returns `120003`.
 
-### Bài 10 — `0` khác với chưa có giá trị
+### Exercise 10 — `0` Differs from Absent Value
 
-Ứng dụng cần lưu số bản sách còn lại. Hãy chọn kiểu kết quả cho hàm tìm số lượng có thể **chưa kiểm kê**.
+An app stores remaining book copies. Choose a return type for a lookup where inventory might **not yet be counted**.
 
-**Hướng giải:** dùng kiểu thể hiện cả số nguyên và trạng thái chưa biết, ví dụ Python `int | None` hoặc TypeScript `number | null`; kiểm tra riêng `0`. Tránh dùng `value or default` trong Python, vì `0` sẽ bị thay bằng mặc định.
+**Guided solution:** Use a type representing both integer and unknown state, such as Python `int | None` or TypeScript `number | null`, checking `0` distinctly. Avoid `value or default` in Python, since `0` would be overwritten by the default.
 
-### Bài 11 — Không có lỗi kiểu nhưng có race condition
+### Exercise 11 — No Type Error, Yet a Race Condition
 
-Hai yêu cầu mượn cùng đầu sách đều gửi `quantity=1` đúng kiểu. Kho chỉ còn một bản. Vì sao có thể vẫn tạo hai phiếu?
+Two loan requests for the same book both send valid `quantity=1`. Only one copy remains in stock. Why could two loans still be created?
 
-**Hướng giải:** lỗi nằm ở **thứ tự kiểm tra và cập nhật trạng thái dùng chung**, không ở kiểu số lượng. Cần cơ chế cập nhật/ghi giao dịch bảo vệ bất biến, đồng thời kiểm thử tình huống cạnh tranh.
+**Guided solution:** The bug lies in **the ordering of checking and updating shared state**, not in the type of `quantity`. Transactional/atomic updates protecting the invariant are needed, along with concurrency tests.
 
-### Bài 12 — Phát hiện lỗi ở giai đoạn nào?
+### Exercise 12 — At Which Stage Is the Error Caught?
 
-Phân loại các ví dụ:
+Classify each example:
 
-1. Thiếu dấu `:` trong câu lệnh `if` của Python.
-2. Gọi hàm Java với kiểu tham số không phù hợp tại nơi trình biên dịch thấy rõ.
-3. Python gọi `len(3)`.
-4. Chương trình đã qua checker nhưng trả phí mượn sai.
-5. Server gặp lỗi kết nối DB.
+1. Missing `:` in a Python `if` statement.
+2. Calling a Java method with an incompatible parameter type visible to the compiler.
+3. Python calling `len(3)`.
+4. A checker-approved program returning the wrong loan fee.
+5. Server failing to connect to the DB.
 
-**Đáp án định hướng:** (1) parser/cú pháp; (2) kiểm tra tĩnh/biên dịch; (3) `TypeError` khi lời gọi chạy; (4) kiểm thử logic, đặc tả hoặc kiểm chứng; (5) I/O/runtime. Một hệ thống có thêm phân tích chuyên dụng có thể phát hiện vài tình huống sớm hơn, nhưng không nên gộp mọi loại lỗi thành “lỗi kiểu”.
+**Guided answer:** (1) parser/syntax; (2) static/compile-time type check; (3) `TypeError` when the call runs; (4) logic testing, specification, or verification; (5) I/O/runtime. Specialized tools may catch some earlier, yet do not lump every error into "type errors".
 
-### Bài 13 — Generic giữ quan hệ kiểu
+### Exercise 13 — Generics Preserve Type Relationships
 
-Xét:
+Consider:
 
 ```typescript
 function first<T>(items: T[]): T | undefined {
@@ -1599,13 +1593,13 @@ function first<T>(items: T[]): T | undefined {
 }
 ```
 
-**Câu hỏi:** generic giúp gì so với một hàm luôn trả `any`?
+**Question:** What does generics offer over a function returning `any`?
 
-**Đáp án:** checker có thể theo dõi phần tử trả về có liên quan tới kiểu của mảng đầu vào; đồng thời `undefined` diễn đạt trường hợp mảng rỗng. `any` làm mất nhiều thông tin và dễ che giấu những thao tác không phù hợp.
+**Answer:** The checker tracks that the returned element shares the input array's element type, while `undefined` expresses the empty-array case. `any` discards type info and hides invalid downstream uses.
 
-### Bài 14 — Validator Python và Boolean
+### Exercise 14 — Python Validator and Booleans
 
-Tại sao đoạn sau chưa đủ nghiêm ngặt cho dữ liệu `quantity`?
+Why isn't this check strict enough for `quantity`?
 
 ```python
 def valid(quantity):
@@ -1614,66 +1608,66 @@ def valid(quantity):
 assert valid(True) is True
 ```
 
-**Đáp án:** `bool` là lớp con của `int` trong Python, nên `True` được nhận như số 1. Nếu hợp đồng JSON yêu cầu số lượng phải là số nguyên chứ không phải Boolean, có thể dùng `type(quantity) is int` và kiểm tra khoảng phù hợp.
+**Answer:** `bool` subclasses `int` in Python, so `True` behaves like integer 1. If a JSON contract requires an integer rather than a Boolean, use `type(quantity) is int` alongside range checks.
 
-### Bài 15 — Kiểm tra kiểu có thể từ chối mã thực tế chạy được
+### Exercise 15 — Type Checkers Can Reject Programs That Run Today
 
-Một checker TypeScript nhìn thấy biến `x: string | number`. Trong thực tế, các test hiện tại chỉ gửi số. Vì sao checker có thể từ chối `x.toFixed(2)`?
+A TypeScript checker sees `x: string | number`. Currently, tests only pass numbers. Why might the checker reject `x.toFixed(2)`?
 
-**Đáp án:** chữ ký cho phép cả chuỗi, không chỉ các giá trị mà test đã tình cờ sử dụng. Checker cần bằng chứng rằng `x` là số tại vị trí gọi. Viết nhánh `typeof x === "number"` hoặc sửa hợp đồng nếu thực sự chỉ chấp nhận số.
+**Answer:** The signature permits strings as well, not only the values tests happened to supply. The checker requires proof that `x` is a number at the call site. Add a `typeof x === "number"` guard or tighten the signature if only numbers are allowed.
 
-### Bài 16 — Từ kiểu tới bất biến cơ sở dữ liệu
+### Exercise 16 — From Types to Database Invariants
 
-Một bảng lưu `quantity INTEGER NOT NULL` nhưng nghiệp vụ yêu cầu 1–5. Ràng buộc nào còn thiếu?
+A table stores `quantity INTEGER NOT NULL` while business rules require 1–5. What constraint is missing?
 
-**Hướng giải:** thêm ràng buộc kiểu miền giá trị, ví dụ `CHECK (quantity BETWEEN 1 AND 5)` trong hệ quản trị hỗ trợ; kiểm tra ở API để báo lỗi dễ hiểu; quản lý bất biến liên bảng và đồng thời bằng giao dịch/ràng buộc phù hợp.
+**Guided solution:** Add a range constraint such as `CHECK (quantity BETWEEN 1 AND 5)` in a supporting DBMS; validate at the API for clear error messages; enforce cross-table and concurrency invariants via appropriate transactions/constraints.
 
-### Bài 17 — Cấp kiểm tra cho một request mượn sách
+### Exercise 17 — Validation Layers for a Loan Request
 
-Hãy sắp các bước: kiểm tra quyền, parse JSON, kiểm tra kiểu `quantity`, tạo phiếu mượn, kiểm tra tồn kho có thẩm quyền, xác thực hợp đồng số lượng.
+Order these steps: check authorization, parse JSON, check `quantity` type, create loan record, check authoritative inventory, validate quantity bounds.
 
-**Hướng giải:** parse JSON → kiểm tra hình dạng/kiểu → kiểm tra miền giá trị → kiểm tra quyền và tồn kho từ nguồn có thẩm quyền → thực hiện ghi có phối hợp giao dịch → trả kết quả. Khi nhiều request chạy đồng thời, một lần đọc tồn kho sớm không đủ: bước ghi vẫn phải giữ bất biến.
+**Guided solution:** parse JSON → check shape/types → check value bounds → verify authorization and authoritative inventory → commit transactionally → return result. Under concurrency, an early inventory read is insufficient: the write step must enforce the invariant.
 
-### Bài 18 — Giới hạn của thuật ngữ “kiểu mạnh”
+### Exercise 18 — Limits of "Strong Typing"
 
-Bạn thấy nhận định: “Python kiểu mạnh nên không bao giờ có lỗi kiểu, còn Java kiểu tĩnh nên không bao giờ lỗi runtime.” Hãy chỉ ra ít nhất hai sai sót.
+Someone claims: "Python is strongly typed so it never has type errors, and Java is statically typed so it never has runtime errors." Point out at least two flaws.
 
-**Đáp án:** Python có thể ném `TypeError` lúc chạy, ví dụ `3 + "4"`. Java có thể ném `ClassCastException`, `NullPointerException` hoặc lỗi I/O lúc chạy. “Kiểu mạnh” là thuật ngữ có nhiều cách dùng; nên mô tả **cơ chế chuyển đổi/kiểm tra** cụ thể và **lớp lỗi được ngăn**.
+**Answer:** Python can raise `TypeError` at runtime, e.g., `3 + "4"`. Java can throw `ClassCastException`, `NullPointerException`, or I/O errors at runtime. "Strong typing" has multiple definitions; specify exact **conversion/checking rules** and **prevented error classes** instead.
 
-## 26. Bảng kiểm khi chọn hoặc đánh giá một hệ thống kiểm tra kiểu
+## 26. Checklist for Choosing or Evaluating a Type-Checking Strategy
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing criterion |
 | --- | --- |
-| Hợp đồng kiểu của hàm có rõ không? | Biết kiểu tham số, giá trị trả về và trường hợp không có kết quả. |
-| Có phân biệt kiểu tĩnh và động không? | Nêu đúng lúc checker phân tích và lúc runtime kiểm tra. |
-| Có nhầm kiểu với cơ chế chạy không? | Không suy từ “bytecode”, “JIT” hay “biên dịch” ra loại kiểm tra kiểu. |
-| Kiểu được suy luận hay viết rõ? | Hiểu suy luận vẫn có thể là kiểu tĩnh. |
-| Checker có thực sự chạy không? | Có công cụ, phạm vi, cấu hình và chính sách chặn lỗi. |
-| Có `Any`, cast hoặc vùng bỏ qua cảnh báo không? | Có lý do sử dụng và kiểm soát mức bảo đảm. |
-| Giá trị thiếu có được biểu diễn không? | Phân biệt null/None với 0 hoặc chuỗi rỗng. |
-| Union có được thu hẹp trước khi dùng không? | Có kiểm tra nhánh và tránh thao tác không được mọi kiểu hỗ trợ. |
-| Có generic nào cần giữ quan hệ kiểu? | Không làm mất thông tin bằng `Any` không cần thiết. |
-| Dữ liệu ngoài có được kiểm tra ở runtime không? | Parse, xác thực trường, kiểu và miền trước khi xử lý. |
-| Có dựa vào ép kiểu ngầm không? | Quy định chính sách chuyển đổi rõ, tránh nhận dữ liệu sai ngoài ý muốn. |
-| Có quy tắc nghiệp vụ không thể diễn tả bằng kiểu đơn giản? | Có validation, test và bất biến phù hợp. |
-| Có đồng thời và giao dịch không? | Có kiểm soát tranh chấp tại nguồn trạng thái có thẩm quyền. |
-| Có kiểm thử hành vi không? | Kiểm tra cả kết quả đúng, dữ liệu biên và lỗi môi trường. |
-| Có phân loại lỗi trong log không? | Phân biệt cú pháp, kiểu, validation, quyền, nghiệp vụ, I/O. |
-| Có bảo vệ dữ liệu nhạy cảm không? | Không ghi token và payload riêng tư không cần thiết vào thông báo lỗi. |
-| Có đo hiệu năng thực tế không? | Không kết luận “kiểu tĩnh nhanh hơn” chỉ từ nhãn ngôn ngữ. |
+| Are function type contracts clear? | Parameter types, return types, and absence cases are explicit. |
+| Are static and dynamic checking distinguished? | Accurately identifies pre-run checker analysis vs. runtime checks. |
+| Are types separated from execution mechanism? | Does not infer type checking solely from "bytecode", "JIT", or "compiled". |
+| Are inferred vs. explicit types clear? | Understands inference can still be statically checked. |
+| Is the checker actually executed? | Tooling, scope, strictness, and CI error-blocking policy are active. |
+| Are `Any`, casts, or suppressions controlled? | Usage is justified and assurance impact is understood. |
+| Are missing values modeled properly? | Distinguishes `null`/`None` from `0` or empty string. |
+| Are unions narrowed before use? | Branches guard operations not supported by all member types. |
+| Do generics preserve needed relationships? | Avoids erasing info with unnecessary `Any`. |
+| Is external data validated at runtime? | Parses and validates fields, types, and ranges before processing. |
+| Are implicit coercions governed? | Clear conversion policy avoids accepting malformed data silently. |
+| Are non-type business rules covered? | Validation, tests, and invariants enforce domain rules. |
+| Are concurrency and transactions handled? | Contention is controlled at the authoritative state store. |
+| Is behavior tested? | Tests cover right outputs, boundary cases, and environment failures. |
+| Are errors categorized in logs? | Separates syntax, type, validation, auth, business, and I/O errors. |
+| Is sensitive data protected? | Avoids leaking tokens or private payloads in error messages. |
+| Is real performance measured? | Does not assume "static is faster" from language labels alone. |
 
-## 27. Tổng kết
+## 27. Summary
 
-**Kiểm tra kiểu tĩnh** phân tích chương trình trước khi chạy những đường đi đang được xem xét, sử dụng khai báo, suy luận và quy tắc kiểu để loại bỏ nhiều phép dùng giá trị không phù hợp. **Kiểm tra kiểu động** xem xét đối tượng và thao tác thực tế trong quá trình thực thi, cho phép hành vi linh hoạt nhưng có thể chỉ bộc lộ lỗi khi một đường đi cụ thể xảy ra.
+**Static type checking** analyzes code before executing checked paths, using declarations, inference, and type rules to prevent many mismatched operations. **Dynamic type checking** inspects actual objects and operations during execution, offering flexibility while potentially revealing bugs only when specific paths run.
 
-Các kết luận then chốt:
+Key takeaways:
 
-- **Tĩnh/động khác biên dịch/thông dịch.** Java, TypeScript, Python và JavaScript có thể dùng những bước thực thi khác nhau; cách kiểm tra kiểu không được quyết định chỉ bằng việc có bytecode hoặc JIT.
-- **Suy luận kiểu khác kiểu động.** Java `var` hoặc TypeScript suy luận kiểu vẫn có quy tắc kiểm tra tĩnh.
-- **Annotation Python không tự xác thực runtime.** Muốn phát hiện lỗi trước chạy cần công cụ checker; muốn bảo vệ dữ liệu ngoài cần validator chạy thực sự.
-- **TypeScript không tự kiểm tra JSON.** Kiểu `LoanRequest` và phép `as` không thay cho việc xác thực cấu trúc, kiểu trường và giá trị khi nhận payload.
-- **Ngôn ngữ kiểu tĩnh vẫn có kiểm tra khi chạy.** Java có thể gặp lỗi cast, null, chỉ số và I/O; TypeScript sau khi chuyển sang JavaScript vẫn chịu ngữ nghĩa runtime của JavaScript.
-- **Không phải mọi lỗi đều là lỗi kiểu.** Một công thức sai, tồn kho âm hoặc hai request cùng mượn bản cuối có thể xảy ra với dữ liệu hoàn toàn đúng kiểu.
-- **Hiệu quả cao nhất đến từ nhiều tầng bảo vệ.** Kiểm tra tĩnh, validation động, kiểm thử, ràng buộc cơ sở dữ liệu và cơ chế đồng thời bổ sung nhau.
+- **Static/dynamic differs from compiled/interpreted.** Java, TypeScript, Python, and JavaScript use varied execution pipelines; type checking is not determined merely by bytecode or JIT presence.
+- **Type inference differs from dynamic typing.** Java `var` and TypeScript inference remain statically checked.
+- **Python annotations do not validate at runtime.** Early detection needs a static checker; external data protection requires actual runtime validators.
+- **TypeScript does not validate JSON automatically.** `LoanRequest` types and `as` casts do not replace inspecting payload shape, field types, and ranges.
+- **Statically typed languages still check at runtime.** Java can hit cast, null, index, and I/O errors; TypeScript compiled to JavaScript runs under JavaScript's runtime semantics.
+- **Not every error is a type error.** Wrong formulas, negative inventory, or two requests borrowing the last copy can occur with perfectly typed data.
+- **Best assurance comes from layered defense.** Static checking, runtime validation, testing, database constraints, and concurrency control reinforce one another.
 
-Khi gặp một lỗi trong chương trình, hãy hỏi: **“Đây là lỗi cú pháp, sai kiểu, sai giá trị hay sai nghiệp vụ? Công cụ nào có đủ thông tin để phát hiện? Nó có thể phát hiện trước khi chạy không, hay cần nhìn giá trị và trạng thái thực tế? Và làm thế nào để chặn lỗi ở ranh giới sớm nhất có thể mà vẫn giữ đúng hợp đồng?”**. Trả lời những câu hỏi ấy giúp chọn hệ thống kiểm tra phù hợp và thiết kế phần mềm có thể tin cậy hơn, thay vì dựa vào nhãn “kiểu tĩnh” hoặc “kiểu động” một cách đơn giản.
+Whenever a bug arises, ask: **"Is this a syntax, type, value, or business error? Which tool has enough information to detect it? Can it be caught before running, or does it require inspecting actual values and state? And how do we block it at the earliest boundary while preserving the contract?"** Answering those questions helps you choose effective checking tools and build trustworthy software rather than relying on simplistic "static" or "dynamic" labels.

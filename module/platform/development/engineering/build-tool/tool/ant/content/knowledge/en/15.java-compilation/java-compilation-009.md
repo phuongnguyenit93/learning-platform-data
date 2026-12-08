@@ -1,14 +1,14 @@
-# Biên dịch Java module bằng modulepath và modulesourcepath
+# Compiling Java Modules Using modulepath and modulesourcepath
 
-Từ Java 9, nền tảng Java có hệ thống module (Java Platform Module System, JPMS). Một ứng dụng có thể được chia thành các module có tên, mỗi module khai báo những package được cung cấp ra bên ngoài và những module mà nó cần sử dụng. Khi biên dịch một dự án theo cấu trúc này, compiler phải biết hai nhóm vị trí: nơi chứa các module đã được biên dịch hoặc đóng gói để làm dependency, và nơi chứa mã nguồn của các module đang được biên dịch.
+Starting in Java 9, the Java platform has a module system (Java Platform Module System, JPMS). An application can be divided into named modules, where each module declares which packages it exposes externally and which modules it needs to use. When compiling a project with this structure, the compiler must know two groups of locations: where compiled or packaged modules are located as dependencies, and where the source code of the modules being compiled resides.
 
-Apache Ant hỗ trợ hai khái niệm đó trong task `<javac>` bằng `modulepath` và `modulesourcepath`. **`modulepath` chỉ nơi tìm các module phụ thuộc; `modulesourcepath` chỉ nơi tìm mã nguồn của nhiều module.** Hai thuộc tính có vai trò khác nhau, và cần được cấu hình đúng với cấu trúc thư mục của dự án.
+Apache Ant supports these two concepts in the `<javac>` task via `modulepath` and `modulesourcepath`. **`modulepath` specifies where to find dependent modules; `modulesourcepath` specifies where to find the source code of multiple modules.** These two attributes have different roles and must be configured to match the project's directory structure.
 
-## 1. Java module và module-info.java
+## 1. Java Modules and module-info.java
 
-Một module Java là một đơn vị có tên, được mô tả bằng file `module-info.java`. File này nằm ở gốc thư mục mã nguồn của module và khai báo tên module cùng những quan hệ phụ thuộc hoặc khả năng truy cập.
+A Java module is a named unit described by a `module-info.java` file. This file sits at the root of the module's source directory and declares the module name along with dependency relationships or accessibility rules.
 
-Ví dụ một module tên `com.acme.model`:
+Example of a module named `com.acme.model`:
 
 ```text
 src/
@@ -20,7 +20,7 @@ src/
                 └── Person.java
 ```
 
-Nội dung `module-info.java`:
+Contents of `module-info.java`:
 
 ```java
 module com.acme.model {
@@ -28,13 +28,13 @@ module com.acme.model {
 }
 ```
 
-Khai báo trên có nghĩa:
+The declaration above means:
 
-- Tên module là `com.acme.model`.
-- Package `com.acme.model` được export để module khác có thể sử dụng các kiểu public trong package đó.
-- Những package khác của module, nếu có, không tự động trở thành API công khai cho module khác.
+- The module name is `com.acme.model`.
+- Package `com.acme.model` is exported so other modules can use public types in that package.
+- Any other packages in the module, if present, do not automatically become public APIs for other modules.
 
-Một module khác có thể khai báo phụ thuộc:
+Another module can declare a dependency:
 
 ```java
 module com.acme.service {
@@ -43,37 +43,37 @@ module com.acme.service {
 }
 ```
 
-`requires com.acme.model` cho biết module `com.acme.service` cần module `com.acme.model`. Compiler phải tìm được module được yêu cầu và phải thấy package cần dùng được export phù hợp.
+`requires com.acme.model` states that module `com.acme.service` needs module `com.acme.model`. The compiler must locate the required module and see that the needed packages are exported appropriately.
 
-### 1.1. Một số chỉ thị thường gặp trong module-info.java
+### 1.1. Common Directives in module-info.java
 
-| Chỉ thị | Ý nghĩa |
+| Directive | Meaning |
 |---|---|
-| `module name { ... }` | Khai báo module có tên |
-| `requires other.module;` | Khai báo phụ thuộc vào module khác |
-| `requires transitive other.module;` | Khai báo phụ thuộc và truyền khả năng đọc module đó tới module phụ thuộc vào module hiện tại |
-| `requires static other.module;` | Khai báo dependency cần khi biên dịch nhưng có thể không bắt buộc ở runtime theo ngữ nghĩa của `static` |
-| `exports package.name;` | Cho phép module khác truy cập các kiểu public trong package |
-| `exports package.name to other.module;` | Chỉ export package cho các module được chỉ định |
-| `opens package.name;` | Cho phép truy cập reflective sâu vào package theo quy tắc module |
-| `uses service.Type;` | Khai báo module sử dụng một service |
-| `provides service.Type with impl.Type;` | Khai báo implementation cung cấp cho một service |
+| `module name { ... }` | Declares a named module |
+| `requires other.module;` | Declares a dependency on another module |
+| `requires transitive other.module;` | Declares a dependency and passes readability of that module to modules depending on the current module |
+| `requires static other.module;` | Declares a dependency required at compile time that may be optional at runtime per `static` semantics |
+| `exports package.name;` | Allows other modules to access public types in the package |
+| `exports package.name to other.module;` | Exports the package only to the specified modules |
+| `opens package.name;` | Allows deep reflective access to the package per module rules |
+| `uses service.Type;` | Declares that the module uses a service |
+| `provides service.Type with impl.Type;` | Declares an implementation provided for a service |
 
-Trong bài này, các chỉ thị quan trọng nhất khi biên dịch là `requires` và `exports`: `requires` xác định dependency module, còn `exports` xác định package nào module khác được phép sử dụng.
+In this article, the most important directives during compilation are `requires` and `exports`: `requires` identifies module dependencies, while `exports` specifies which packages other modules are allowed to use.
 
-## 2. Phân biệt modulepath và modulesourcepath
+## 2. Distinguishing modulepath and modulesourcepath
 
-Hai thuộc tính của Ant tương ứng với hai tùy chọn compiler của `javac`:
+These two Ant attributes correspond to two `javac` compiler options:
 
-| Ant `<javac>` | Tùy chọn `javac` | Mục đích |
+| Ant `<javac>` | `javac` Option | Purpose |
 |---|---|---|
-| `modulepath` | `--module-path` hoặc `-p` | Tìm các module đã có sẵn để làm dependency của lần biên dịch |
-| `modulesourcepath` | `--module-source-path` | Tìm mã nguồn của các module được biên dịch cùng nhau |
+| `modulepath` | `--module-path` or `-p` | Locate existing compiled modules to serve as compilation dependencies |
+| `modulesourcepath` | `--module-source-path` | Locate source code of modules being compiled together |
 
-Có thể hình dung:
+You can visualize this as:
 
 ```text
-                 javac của Ant
+                  Ant's javac
                        |
           +------------+------------+
           |                         |
@@ -81,36 +81,36 @@ Có thể hình dung:
      modulepath               modulesourcepath
           |                         |
           v                         v
-  Module đã biên dịch       Source của các module
-  hoặc JAR module            đang được biên dịch
+  Compiled modules          Sources of modules
+  or module JARs            being compiled
           |                         |
           +------------+------------+
                        |
                        v
-               Kiểm tra requires,
-               exports và biên dịch
+               Check requires,
+               exports and compile
                        |
                        v
                  destdir output
 ```
 
-`modulepath` không phải nơi khai báo thư mục source của nhiều module. `modulesourcepath` cũng không phải nơi chứa các JAR dependency đã đóng gói. Nếu nhầm hai vai trò, compiler có thể báo không tìm thấy module hoặc không tìm thấy mã nguồn module.
+`modulepath` is not where you declare source directories of multiple modules. Likewise, `modulesourcepath` is not where packaged dependency JARs live. Confusing these two roles can cause the compiler to report that a module or module source code cannot be found.
 
-### 2.1. Module path chứa những gì?
+### 2.1. What Does the Module Path Contain?
 
-Module path có thể chứa:
+The module path can contain:
 
-- Modular JAR có `module-info.class`.
-- Thư mục exploded module, tức thư mục chứa module đã biên dịch và file descriptor `module-info.class`.
-- JAR không có descriptor module nhưng được xử lý như automatic module khi đặt trên module path.
+- Modular JARs containing `module-info.class`.
+- Exploded module directories, i.e., directories containing compiled modules and the `module-info.class` descriptor file.
+- JARs without a module descriptor that are treated as automatic modules when placed on the module path.
 
-Một JAR không có `module-info.class` có thể trở thành automatic module. Tên module tự động có thể được lấy từ thuộc tính `Automatic-Module-Name` trong manifest hoặc suy ra từ tên file JAR. Tên suy ra từ tên file có thể kém ổn định khi đổi tên archive; nếu cần dùng lâu dài như dependency module, nên kiểm tra tên module thực tế và ưu tiên metadata tên module ổn định hoặc một bản modular phù hợp.
+A JAR without `module-info.class` can become an automatic module. Its automatic module name may be taken from the `Automatic-Module-Name` manifest attribute or derived from the JAR filename. Names derived from filenames can be fragile when archives are renamed; if used long-term as a module dependency, inspect the actual module name and prefer stable module name metadata or a proper modular build.
 
-### 2.2. Module source path chứa những gì?
+### 2.2. What Does the Module Source Path Contain?
 
-Module source path chứa các thư mục mã nguồn được tổ chức theo module. Mỗi module thường có thư mục riêng, bên trong có `module-info.java` và cây thư mục package.
+The module source path contains source directories organized by module. Each module typically has its own directory containing `module-info.java` and its package directory tree.
 
-Ví dụ:
+Example:
 
 ```text
 src/
@@ -122,19 +122,19 @@ src/
     └── com/acme/service/PersonService.java
 ```
 
-Khi dùng pattern `src/*`, dấu `*` đại diện cho tên từng module trong module source path. Đây là quy ước của `--module-source-path`, không phải wildcard để tìm bất kỳ file `.java` nào trong mọi thư mục.
+When using the pattern `src/*`, `*` represents the name of each module in the module source path. This is a convention of `--module-source-path`, not a wildcard for finding arbitrary `.java` files in any directory.
 
-## 3. Yêu cầu về JDK và phiên bản Ant
+## 3. JDK and Ant Version Requirements
 
-Java module thuộc JPMS, được đưa vào nền tảng từ Java 9. Vì vậy, cần dùng JDK có hỗ trợ module compilation để biên dịch mã nguồn chứa `module-info.java`.
+Java modules belong to JPMS, introduced to the platform in Java 9. Therefore, a JDK supporting module compilation is needed to compile sources containing `module-info.java`.
 
-Trong task `<javac>` của Ant, các thuộc tính sau được hỗ trợ từ Ant 1.9.7:
+In Ant's `<javac>` task, the following attributes have been supported since Ant 1.9.7:
 
-- `modulepath` và `modulepathref`.
-- `modulesourcepath` và `modulesourcepathref`.
-- Các phần tử lồng `<modulepath>` và `<modulesourcepath>`.
+- `modulepath` and `modulepathref`.
+- `modulesourcepath` and `modulesourcepathref`.
+- Nested elements `<modulepath>` and `<modulesourcepath>`.
 
-Nếu dùng Ant cũ hơn, các thuộc tính này có thể không được nhận diện. Hãy kiểm tra phiên bản bằng:
+If using an older Ant version, these attributes may not be recognized. Check versions with:
 
 ```bash
 ant -version
@@ -142,13 +142,13 @@ java -version
 javac -version
 ```
 
-Nên bảo đảm `ant`, `java` và `javac` đến từ môi trường JDK phù hợp. Nếu Ant được khởi động bằng một Java runtime khác với JDK compiler dự kiến, hãy kiểm tra `JAVA_HOME`, `PATH` và cách task `<javac>` chọn compiler.
+Ensure `ant`, `java`, and `javac` come from the appropriate JDK environment. If Ant is launched with a Java runtime different from the expected compiler JDK, inspect `JAVA_HOME`, `PATH`, and how the `<javac>` task selects the compiler.
 
-## 4. Biên dịch một module với modulepath
+## 4. Compiling a Single Module with modulepath
 
-Nếu dự án chỉ có một module source cần biên dịch, có thể dùng `srcdir` như task javac truyền thống và khai báo `modulepath` cho các module phụ thuộc.
+If a project has only a single module source to compile, you can use `srcdir` like a traditional javac task and declare `modulepath` for dependent modules.
 
-Giả sử cấu trúc:
+Suppose the layout is:
 
 ```text
 single-module-app/
@@ -169,7 +169,7 @@ module com.acme.app {
 }
 ```
 
-Module `com.acme.logging` nằm trong `lib/com.acme.logging.jar`. Ta khai báo module path trong Ant:
+The `com.acme.logging` module resides in `lib/com.acme.logging.jar`. We declare the module path in Ant:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -198,19 +198,19 @@ Module `com.acme.logging` nằm trong `lib/com.acme.logging.jar`. Ta khai báo m
 </project>
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ant compile
 ```
 
-Ant gọi compiler với source tree của module `com.acme.app`, đưa JAR `com.acme.logging.jar` vào module path và ghi kết quả vào thư mục exploded module `build/mods/com.acme.app`. Với một module, `srcdir` là thư mục source của module; `modulepath` cung cấp các module mà `requires` tham chiếu.
+Ant invokes the compiler with the source tree of module `com.acme.app`, places the JAR `com.acme.logging.jar` onto the module path, and writes outputs into the exploded module directory `build/mods/com.acme.app`. For a single module, `srcdir` is the module's source directory; `modulepath` supplies the modules referenced by `requires`.
 
-Các giá trị `source` và `target` trong ví dụ là 17 để minh họa dự án dùng Java 17. Hãy chọn mức ngôn ngữ phù hợp với JDK và phiên bản Ant của dự án. Với các phiên bản Ant hỗ trợ thuộc tính `release` của javac, có thể ưu tiên `release` để biên dịch theo API của một phiên bản Java mục tiêu.
+The `source` and `target` values in the example are 17 to illustrate a project using Java 17. Choose language levels appropriate for your project's JDK and Ant versions. With Ant versions supporting javac's `release` attribute, you can prefer `release` to compile against a target Java version's APIs.
 
-### 4.1. Khai báo modulepath trực tiếp
+### 4.1. Declaring modulepath Directly
 
-Với một dependency, có thể viết:
+For a single dependency, you can write:
 
 ```xml
 <javac srcdir="src/com.acme.app"
@@ -221,9 +221,9 @@ Với một dependency, có thể viết:
        includeantruntime="false"/>
 ```
 
-### 4.2. Khai báo modulepath bằng nested element
+### 4.2. Declaring modulepath with a Nested Element
 
-Nếu cần nhiều module dependency, nested `<modulepath>` dễ mở rộng hơn:
+If multiple module dependencies are needed, a nested `<modulepath>` is easier to extend:
 
 ```xml
 <javac srcdir="src/com.acme.app"
@@ -238,13 +238,13 @@ Nếu cần nhiều module dependency, nested `<modulepath>` dễ mở rộng h�
 </javac>
 ```
 
-Có thể khai báo Path riêng với `id` rồi dùng `modulepathref`, như ví dụ đầy đủ ở trên, nếu nhiều target cần cùng module path.
+You can declare a separate Path with an `id` and use `modulepathref`, as in the complete example above, if multiple targets need the same module path.
 
-## 5. Biên dịch nhiều module cùng lúc bằng modulesourcepath
+## 5. Compiling Multiple Modules Together with modulesourcepath
 
-Khi repository có nhiều module source và muốn compiler xử lý chúng trong cùng một lượt, dùng `modulesourcepath`. Thuộc tính này cho compiler biết mẫu thư mục chứa mã nguồn của các module.
+When a repository contains multiple module sources and you want the compiler to process them in the same pass, use `modulesourcepath`. This attribute tells the compiler the directory pattern containing the modules' source code.
 
-Ví dụ dự án có hai module:
+Example project with two modules:
 
 ```text
 multi-module-app/
@@ -261,7 +261,7 @@ multi-module-app/
 └── build/
 ```
 
-Module descriptor của `com.acme.model`:
+Module descriptor of `com.acme.model`:
 
 ```java
 module com.acme.model {
@@ -269,7 +269,7 @@ module com.acme.model {
 }
 ```
 
-Module descriptor của `com.acme.service`:
+Module descriptor of `com.acme.service`:
 
 ```java
 module com.acme.service {
@@ -279,7 +279,7 @@ module com.acme.service {
 }
 ```
 
-Ở đây `com.acme.service` cần module source `com.acme.model` và module đã đóng gói `com.acme.logging`. Cấu hình Ant:
+Here `com.acme.service` needs source module `com.acme.model` and packaged module `com.acme.logging`. Ant configuration:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -308,23 +308,23 @@ module com.acme.service {
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant compile-modules
 ```
 
-Ant chuyển `modulesourcepath` cho compiler để tìm source của các module dưới `src`. Dấu `*` được thay bằng tên module tương ứng. Compiler đọc các file `module-info.java`, phân tích `requires` và biên dịch các module nguồn trong cùng lượt. `modulepathref` cung cấp module bên ngoài `com.acme.logging`.
+Ant passes `modulesourcepath` to the compiler to locate module sources beneath `src`. The `*` is substituted with each module's name. The compiler reads the `module-info.java` files, analyzes `requires`, and compiles the source modules in the same pass. `modulepathref` provides the external `com.acme.logging` module.
 
-### 5.1. Vì sao không dùng srcdir trong ví dụ nhiều module?
+### 5.1. Why Is srcdir Not Used in the Multi-Module Example?
 
-`srcdir` truyền thống mô tả một cây source thông thường. Khi biên dịch nhiều module có tên, compiler cần biết ranh giới giữa các module source để đọc đúng `module-info.java` và quan hệ module. `modulesourcepath` diễn đạt cấu trúc đó.
+Traditional `srcdir` describes a regular source tree. When compiling multiple named modules, the compiler needs to know the boundaries between module sources to read `module-info.java` and module relationships correctly. `modulesourcepath` expresses that structure.
 
-Trong Ant, `srcdir` không bắt buộc nếu đã khai báo `modulesourcepath`. Nếu vừa dùng `srcdir` vừa dùng `modulesourcepath`, hãy xác định rõ dự án cần thêm source root nào; tránh cấu hình hai đường dẫn với giả định chúng có cùng ý nghĩa.
+In Ant, `srcdir` is optional if `modulesourcepath` is declared. If both `srcdir` and `modulesourcepath` are used, identify clearly which extra source roots the project needs; avoid configuring both paths under the assumption that they mean the same thing.
 
-### 5.2. Thư mục đầu ra theo module
+### 5.2. Output Directories by Module
 
-Với `destdir="build/mods"`, compiler tạo các thư mục đầu ra riêng cho từng module, ví dụ:
+With `destdir="build/mods"`, the compiler creates separate output directories for each module, for example:
 
 ```text
 build/
@@ -337,13 +337,13 @@ build/
         └── com/acme/service/PersonService.class
 ```
 
-Mỗi thư mục con là một exploded module: nó chứa `module-info.class` và các class thuộc module đó. Thư mục `build/mods` là nơi chứa các module đã biên dịch; khi một bước khác cần dùng chúng như dependency, có thể đưa thư mục này vào module path theo cấu trúc module tương ứng.
+Each subdirectory is an exploded module: it contains `module-info.class` and the classes belonging to that module. The `build/mods` directory holds the compiled modules; when another step needs to use them as dependencies, this directory can be placed on the module path according to the corresponding module layout.
 
-## 6. Dùng modulepathref và modulesourcepathref
+## 6. Using modulepathref and modulesourcepathref
 
-Khi buildfile có nhiều target hoặc nhiều task dùng cùng module path, nên khai báo Path có `id` rồi tham chiếu lại.
+When a buildfile has multiple targets or tasks using the same module path, declare a Path with an `id` and reference it.
 
-Ví dụ khai báo module path:
+Example declaring a module path:
 
 ```xml
 <path id="external.modulepath">
@@ -352,7 +352,7 @@ Ví dụ khai báo module path:
 </path>
 ```
 
-Tham chiếu bằng thuộc tính `modulepathref`:
+Referencing via the `modulepathref` attribute:
 
 ```xml
 <javac srcdir="src/com.acme.app"
@@ -363,7 +363,7 @@ Tham chiếu bằng thuộc tính `modulepathref`:
        includeantruntime="false"/>
 ```
 
-Hoặc dùng nested element:
+Or using a nested element:
 
 ```xml
 <javac srcdir="src/com.acme.app"
@@ -375,7 +375,7 @@ Hoặc dùng nested element:
 </javac>
 ```
 
-Với module source path, có thể khai báo Path riêng:
+For the module source path, a separate Path can be declared:
 
 ```xml
 <path id="all.module.sources">
@@ -383,7 +383,7 @@ Với module source path, có thể khai báo Path riêng:
 </path>
 ```
 
-Sau đó dùng:
+Then use:
 
 ```xml
 <javac modulesourcepathref="all.module.sources"
@@ -393,13 +393,13 @@ Sau đó dùng:
        includeantruntime="false"/>
 ```
 
-Hoặc nested `<modulesourcepath refid="all.module.sources"/>`. Trong ví dụ, Path chứa pattern `src/*` theo quy tắc module source path; không phải một danh sách JAR.
+Or nested `<modulesourcepath refid="all.module.sources"/>`. In the example, the Path contains the `src/*` pattern per module source path rules; it is not a list of JARs.
 
-## 7. Hiểu pattern của modulesourcepath
+## 7. Understanding modulesourcepath Patterns
 
-`modulesourcepath` là một path-like structure. Với cấu trúc module source đều đặn, có thể dùng dấu `*` làm vị trí tên module.
+`modulesourcepath` is a path-like structure. For a uniform module source layout, `*` can mark the module name position.
 
-Ví dụ:
+Example:
 
 ```xml
 <javac modulesourcepath="src/*"
@@ -409,9 +409,9 @@ Ví dụ:
        includeantruntime="false"/>
 ```
 
-Compiler diễn giải `*` là phần tên module trong cấu trúc source. Với module `com.acme.model`, thư mục tương ứng là `src/com.acme.model`; với `com.acme.service`, thư mục tương ứng là `src/com.acme.service`.
+The compiler interprets `*` as the module name portion in the source layout. For module `com.acme.model`, the corresponding directory is `src/com.acme.model`; for `com.acme.service`, the corresponding directory is `src/com.acme.service`.
 
-Pattern module source path cũng có thể dùng các lựa chọn trong dấu ngoặc nhọn để biểu diễn nhiều vị trí source có cấu trúc đều đặn. Ví dụ tài liệu Ant mô tả các pattern có dạng:
+Module source path patterns can also use brace alternatives to represent multiple uniformly structured source locations. For example, Ant documentation shows patterns of the form:
 
 ```xml
 <javac modulesourcepath="${src}/*/{gen,classes}"
@@ -421,36 +421,36 @@ Pattern module source path cũng có thể dùng các lựa chọn trong dấu n
        includeantruntime="false"/>
 ```
 
-Ý nghĩa của pattern này phụ thuộc cấu trúc source thật của dự án. Dấu `*` là marker tên module; các lựa chọn trong `{...}` giúp mô tả những nhánh thư mục thay thế. Không nên nhầm nó với wildcard FileSet `**/*.java`.
+The meaning of this pattern depends on the project's actual source layout. `*` is the module name marker; choices inside `{...}` describe alternative directory branches. Do not confuse this with FileSet wildcards like `**/*.java`.
 
-Nếu các module không có cấu trúc đồng nhất, hãy dùng nhiều source path cụ thể hoặc tổ chức lại cây source để pattern dễ hiểu. Một `modulesourcepath` rõ ràng giúp compiler xác định đúng module source và giảm lỗi do quét nhầm thư mục.
+If modules do not share a uniform layout, use multiple specific source paths or reorganize the source tree so the pattern stays easy to understand. A clear `modulesourcepath` helps the compiler identify the right module sources and reduces errors from scanning wrong directories.
 
-## 8. Phân biệt modulepath với classpath
+## 8. Distinguishing modulepath from classpath
 
-Java vẫn hỗ trợ classpath truyền thống. Khi biên dịch ứng dụng không dùng module descriptor, dependency thường được đặt trong `classpath`. Với mã nguồn thuộc named module, dependency được khai báo bằng `requires` và phải được tìm thấy theo quy tắc module path.
+Java still supports the traditional classpath. When compiling an application without module descriptors, dependencies are normally placed on the `classpath`. For source code belonging to a named module, dependencies are declared with `requires` and must be resolved according to module path rules.
 
-| Tiêu chí | `classpath` | `modulepath` |
+| Criterion | `classpath` | `modulepath` |
 |---|---|---|
-| Đối tượng | Class và tài nguyên trên classpath; mã thường thuộc unnamed module | Named module hoặc automatic module |
-| Cách khai báo dependency | Mã nguồn tham chiếu class có trên classpath | `module-info.java` khai báo `requires` |
-| Kiểm soát truy cập package | Không có ranh giới module JPMS giữa các JAR trên classpath | Package phải được module export phù hợp |
-| Cách cấu hình Ant | `<classpath>` hoặc `classpathref` trong task | `<modulepath>` hoặc `modulepathref` trong `<javac>` |
-| Tùy chọn javac | `--class-path` hoặc `-classpath` | `--module-path` hoặc `-p` |
+| Target items | Classes and resources on the classpath; code typically belongs to the unnamed module | Named modules or automatic modules |
+| How dependencies are declared | Source code references classes available on the classpath | `module-info.java` declares `requires` |
+| Package access control | No JPMS module boundaries between JARs on the classpath | Packages must be exported appropriately by the module |
+| Ant configuration | `<classpath>` or `classpathref` in the task | `<modulepath>` or `modulepathref` in `<javac>` |
+| javac option | `--class-path` or `-classpath` | `--module-path` or `-p` |
 
-Một JAR thông thường có thể được đặt trên classpath và trở thành một phần của unnamed module. Nếu đặt JAR không có `module-info.class` lên module path, Java có thể coi nó là automatic module. Hai cách này có ngữ nghĩa khác nhau; không nên chuyển dependency từ classpath sang module path mà không kiểm tra tên module và khả năng truy cập package.
+A regular JAR can be placed on the classpath and become part of the unnamed module. If a JAR without `module-info.class` is placed on the module path, Java can treat it as an automatic module. These two approaches have different semantics; do not move a dependency from classpath to module path without checking its module name and package accessibility.
 
-### 8.1. Khi nào dùng classpath, khi nào dùng modulepath?
+### 8.1. When to Use classpath vs. When to Use modulepath?
 
-- Dự án chưa dùng `module-info.java` và chưa chuyển sang JPMS: thường dùng classpath.
-- Module khai báo `requires`: cung cấp module được yêu cầu trên module path hoặc trong tập module source đang biên dịch.
-- Module phụ thuộc vào JAR chưa modular: có thể dùng automatic module trên module path hoặc giữ dependency ở classpath tùy cách thiết kế và khả năng tương thích.
-- Cần biên dịch nhiều module source trong cùng lượt: dùng `modulesourcepath` cho source và `modulepath` cho dependency module đã có sẵn.
+- Project does not use `module-info.java` and has not migrated to JPMS: typically use classpath.
+- Module declares `requires`: supply the required module on the module path or within the set of module sources being compiled.
+- Module depends on non-modular JARs: can use automatic modules on the module path or keep dependencies on classpath depending on design and compatibility.
+- Need to compile multiple module sources in the same pass: use `modulesourcepath` for sources and `modulepath` for existing module dependencies.
 
-## 9. Biên dịch từng module riêng biệt
+## 9. Compiling Each Module Separately
 
-Không phải dự án nào cũng cần biên dịch tất cả module cùng lúc. Một lựa chọn khác là biên dịch module nền trước, sau đó đưa output của nó lên module path khi biên dịch module phụ thuộc.
+Not every project needs to compile all modules at once. Another option is compiling a base module first, then putting its output on the module path when compiling dependent modules.
 
-Giả sử có hai module:
+Suppose there are two modules:
 
 ```text
 src/
@@ -458,7 +458,7 @@ src/
 └── com.acme.service/
 ```
 
-Ta có thể chia thành hai target:
+We can split this into two targets:
 
 ```xml
 <property name="src.root" location="src"/>
@@ -487,27 +487,27 @@ Ta có thể chia thành hai target:
 </target>
 ```
 
-Trong cách này, module `com.acme.model` được biên dịch trước. Thư mục output của nó trở thành một exploded module trên module path khi biên dịch `com.acme.service`.
+In this approach, module `com.acme.model` is compiled first. Its output directory becomes an exploded module on the module path when compiling `com.acme.service`.
 
-Cách biên dịch từng module riêng có thể hữu ích khi các module có chu kỳ build rõ ràng hoặc cần cache output độc lập. Đổi lại, buildfile phải quản lý thứ tự target và output của từng module. Nếu muốn compiler phân tích nhiều module source trong cùng lượt, `modulesourcepath` thường diễn đạt mục tiêu trực tiếp hơn.
+Compiling each module separately can be useful when modules have clear build lifecycles or when outputs need independent caching. In return, the buildfile must manage target ordering and each module's output. If you want the compiler to analyze multiple module sources in one pass, `modulesourcepath` usually expresses the intent more directly.
 
-## 10. Lỗi thường gặp khi dùng modulepath và modulesourcepath
+## 10. Common Errors When Using modulepath and modulesourcepath
 
-| Thông báo hoặc hiện tượng | Nguyên nhân có thể có | Hướng xử lý |
+| Message or Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `module not found: ...` | Module được `requires` không nằm trong module path hoặc tập module source | Kiểm tra `modulepath`, `modulesourcepath`, tên module và đường dẫn JAR |
-| `package ... is not visible` | Package cần dùng không được module cung cấp export | Kiểm tra `exports` trong `module-info.java` của module cung cấp |
-| `package ... is declared in module ..., which does not export it` | Module có package nhưng không export package cho module gọi | Thêm `exports` phù hợp hoặc dùng API công khai khác |
-| Không tìm thấy `module-info.java` hoặc module source | Pattern `modulesourcepath` không khớp cấu trúc thư mục | Kiểm tra vị trí thư mục module, tên module và pattern có `*` |
-| Ant báo không nhận diện thuộc tính `modulepath` | Phiên bản Ant quá cũ | Dùng Ant 1.9.7 trở lên và kiểm tra task javac đang được nạp |
-| Compiler báo lỗi cú pháp module | Dùng JDK/compiler cũ hoặc mức source không hỗ trợ module | Dùng JDK 9+ và cấu hình mức source phù hợp |
-| Module chạy được khi compile nhưng lỗi lúc runtime | Runtime module path khác compile module path hoặc thiếu dependency | Đồng bộ module path khi chạy và kiểm tra module descriptor |
-| `FindException` hoặc lỗi đọc module | JAR/module descriptor hỏng, module path chứa archive không hợp lệ hoặc module trùng tên | Kiểm tra JAR, `module-info.class`, tên module và các phần tử trên module path |
-| `ResolutionException` hoặc split package | Nhiều module chứa cùng package hoặc đồ thị module không thể giải quyết | Xác định module sở hữu package và điều chỉnh ranh giới module |
+| `module not found: ...` | Required module in `requires` is not on the module path or in module sources | Check `modulepath`, `modulesourcepath`, module names, and JAR paths |
+| `package ... is not visible` | Needed package is not exported by the providing module | Check `exports` in the providing module's `module-info.java` |
+| `package ... is declared in module ..., which does not export it` | Module contains the package but does not export it to the calling module | Add appropriate `exports` or use another public API |
+| `module-info.java` or module source not found | `modulesourcepath` pattern does not match directory layout | Check module directory location, module name, and `*` pattern |
+| Ant reports unrecognized `modulepath` attribute | Ant version is too old | Use Ant 1.9.7 or later and verify which javac task is loaded |
+| Compiler reports module syntax error | Using older JDK/compiler or source level does not support modules | Use JDK 9+ and configure an appropriate source level |
+| Module compiles fine but fails at runtime | Runtime module path differs from compile module path or missing dependencies | Align module path at runtime and inspect module descriptors |
+| `FindException` or error reading module | Corrupted JAR/module descriptor, invalid archive on module path, or duplicate module name | Check JARs, `module-info.class`, module names, and items on the module path |
+| `ResolutionException` or split package | Multiple modules contain the same package or module graph cannot be resolved | Determine which module owns the package and adjust module boundaries |
 
-### 10.1. Lỗi module not found
+### 10.1. Module Not Found Error
 
-Giả sử `module-info.java` có:
+Suppose `module-info.java` has:
 
 ```java
 module com.acme.service {
@@ -515,38 +515,38 @@ module com.acme.service {
 }
 ```
 
-Nhưng Ant không đưa `com.acme.logging.jar` vào `modulepath`. Compiler sẽ không tìm thấy module được yêu cầu. Hãy kiểm tra:
+But Ant did not include `com.acme.logging.jar` in `modulepath`. The compiler will fail to find the required module. Check:
 
-1. File JAR có tồn tại ở vị trí đã khai báo không?
-2. JAR có phải modular JAR hoặc automatic module hợp lệ không?
-3. Tên module thực tế có đúng `com.acme.logging` không?
-4. Path đã được truyền đúng vào thuộc tính `modulepath` hoặc `modulepathref` chưa?
-5. Có vô tình đặt JAR chỉ trong `classpath` trong khi source dùng `requires` không?
+1. Does the JAR file exist at the declared location?
+2. Is the JAR a valid modular JAR or automatic module?
+3. Is the actual module name exact (`com.acme.logging`)?
+4. Was the Path passed properly to `modulepath` or `modulepathref`?
+5. Was the JAR accidentally placed only on `classpath` while the source uses `requires`?
 
-Có thể dùng công cụ `jar` để xem module descriptor:
+You can use the `jar` tool to inspect the module descriptor:
 
 ```bash
 jar --describe-module --file lib/com.acme.logging.jar
 ```
 
-Lệnh này giúp kiểm tra tên module và thông tin module mà JAR công bố. Với JAR không có descriptor tường minh, kết quả có thể cho biết module tự động được suy ra.
+This command checks the module name and module metadata published by the JAR. For JARs without an explicit descriptor, output can show the automatically derived module name.
 
-### 10.2. Lỗi package không được export
+### 10.2. Unexported Package Error
 
-Nếu module dependency có package `com.acme.logging.internal` nhưng chỉ export `com.acme.logging.api`, module gọi không được phép sử dụng package nội bộ đó theo quy tắc truy cập module.
+If a dependency module contains package `com.acme.logging.internal` but exports only `com.acme.logging.api`, the calling module is not permitted to use that internal package under module access rules.
 
-Hãy xem `module-info.java` của module cung cấp. Chỉ export package thật sự là API cần chia sẻ. Việc thêm `exports` cho package nội bộ chỉ để làm hết lỗi compile có thể làm lộ implementation detail và tạo phụ thuộc khó bảo trì.
+Review `module-info.java` of the providing module. Export only packages that truly represent shared APIs. Adding `exports` for internal packages just to silence compile errors exposes implementation details and creates hard-to-maintain dependencies.
 
-### 10.3. Pattern module source path không khớp
+### 10.3. Mismatched Module Source Path Pattern
 
-Nếu cấu trúc thật là:
+If the actual layout is:
 
 ```text
 src/modules/com.acme.model/module-info.java
 src/modules/com.acme.service/module-info.java
 ```
 
-thì pattern `src/*` không trỏ đến đúng vị trí. Cần dùng:
+then the pattern `src/*` does not point to the right location. You must use:
 
 ```xml
 <javac modulesourcepath="src/modules/*"
@@ -556,27 +556,27 @@ thì pattern `src/*` không trỏ đến đúng vị trí. Cần dùng:
        includeantruntime="false"/>
 ```
 
-Luôn đối chiếu pattern với vị trí thật của thư mục module, không chỉ với thư mục gốc repository.
+Always verify the pattern against the real location of the module directories, not just the repository root.
 
-## 11. Kiểm tra lệnh compiler mà Ant thực hiện
+## 11. Inspecting the Compiler Command Ant Executes
 
-Khi cần biết Ant đã truyền module path và module source path ra sao, có thể tăng mức log:
+When you need to see how Ant passes module path and module source path, increase the logging level:
 
 ```bash
 ant -verbose compile-modules
 ant -debug compile-modules
 ```
 
-Mức log chi tiết giúp xem các file source được chọn, compiler được sử dụng và thông tin task. Tùy compiler adapter và cách Ant gọi javac, cách hiển thị lệnh có thể khác nhau.
+Detailed log levels show selected source files, the compiler used, and task details. Depending on the compiler adapter and how Ant invokes javac, command display formatting may vary.
 
-Để đối chiếu trực tiếp với JDK, hai tùy chọn javac tương ứng là:
+To compare directly with the JDK, the two corresponding javac options are:
 
 ```text
 --module-path
 --module-source-path
 ```
 
-Ví dụ khái niệm với source root `src` và module dependency trong `lib`:
+Conceptual example with source root `src` and module dependencies in `lib`:
 
 ```bash
 javac --module-path lib --module-source-path 'src/*' -d build/mods \
@@ -586,60 +586,60 @@ javac --module-path lib --module-source-path 'src/*' -d build/mods \
   src/com.acme.service/com/acme/service/PersonService.java
 ```
 
-Trên Windows PowerShell, có thể viết:
+On Windows PowerShell, you can write:
 
 ```powershell
 javac --module-path lib --module-source-path "src/*" -d build/mods src/com.acme.model/module-info.java src/com.acme.model/com/acme/model/Person.java src/com.acme.service/module-info.java src/com.acme.service/com/acme/service/PersonService.java
 ```
 
-Khi chạy trực tiếp trong shell, cần giữ pattern module source path như một đối số để shell không tự mở rộng `*` thành danh sách thư mục. Trong Ant, truyền giá trị cho thuộc tính `modulesourcepath` giúp task quản lý path theo cơ chế của Ant.
+When running directly in a shell, keep the module source path pattern as a single argument so the shell does not expand `*` into a list of directories. In Ant, passing the value to `modulesourcepath` lets the task manage paths via Ant's own mechanism.
 
-## 12. Quy trình tổ chức build module trong Ant
+## 12. Workflow for Organizing Module Builds in Ant
 
-Một quy trình thực tế có thể chia thành các bước:
+A practical workflow can be broken into steps:
 
-1. Xác định cấu trúc module source và vị trí `module-info.java`.
-2. Kiểm tra mỗi module khai báo `requires` và `exports` đúng.
-3. Phân loại dependency thành module source đang biên dịch cùng lượt và module đã đóng gói.
-4. Đưa module đã đóng gói vào `modulepath`.
-5. Đưa cây source của nhiều module vào `modulesourcepath`.
-6. Chọn `destdir` làm thư mục output chung; compiler tạo output riêng cho từng module.
-7. Chạy target compile và đọc thông báo module resolution nếu có lỗi.
-8. Dùng cùng tập module và phiên bản dependency phù hợp khi chạy hoặc đóng gói ứng dụng.
+1. Define the module source layout and `module-info.java` locations.
+2. Verify each module declares `requires` and `exports` properly.
+3. Classify dependencies into source modules compiled together and packaged modules.
+4. Put packaged modules on `modulepath`.
+5. Put the multi-module source tree on `modulesourcepath`.
+6. Choose `destdir` as the common output directory; the compiler creates separate outputs per module.
+7. Run the compile target and inspect module resolution messages if errors occur.
+8. Use the same module set and compatible dependency versions when running or packaging the application.
 
-Sơ đồ tổng quát:
+Overview diagram:
 
 ```mermaid
 flowchart TD
-    A["module-info.java và source của từng module"] --> B["modulesourcepath"]
-    C["JAR module và exploded module dependency"] --> D["modulepath"]
+    A["module-info.java and sources of each module"] --> B["modulesourcepath"]
+    C["Module JARs and exploded module dependencies"] --> D["modulepath"]
     B --> E["Ant javac"]
     D --> E
-    E --> F["Kiểm tra requires và exports"]
-    F --> G["Biên dịch các module"]
-    G --> H["destdir: output theo từng module"]
+    E --> F["Check requires and exports"]
+    F --> G["Compile modules"]
+    G --> H["destdir: per-module output"]
 ```
 
-## 13. Nguyên tắc cấu hình dễ bảo trì
+## 13. Principles for Maintainable Configuration
 
-- Dùng JDK 9 trở lên cho mã nguồn JPMS và Ant 1.9.7 trở lên để dùng các thuộc tính module path trong task javac.
-- Dùng `modulepath` cho module dependency đã có sẵn; dùng `modulesourcepath` cho cây source của nhiều module.
-- Đặt `module-info.java` ở gốc source của từng module.
-- Đặt tên thư mục module nhất quán với tên module được khai báo trong descriptor để dễ đọc và dễ tìm.
-- Khai báo `requires` đúng với dependency thật; không đưa mọi JAR vào module path một cách tùy tiện.
-- Export package công khai cần thiết, hạn chế export package nội bộ.
-- Tái sử dụng Path qua `id`, `modulepathref` và `modulesourcepathref` khi nhiều target cần cùng cấu hình.
-- Chọn `destdir` riêng cho output module để tránh trộn class của nhiều module vào một thư mục chung.
-- Đồng bộ dependency và module path giữa compile, test và runtime.
-- Kiểm tra tên module của automatic module trước khi dùng trong `requires`.
+- Use JDK 9 or later for JPMS sources and Ant 1.9.7 or later to use module path attributes in the javac task.
+- Use `modulepath` for existing module dependencies; use `modulesourcepath` for the source tree of multiple modules.
+- Place `module-info.java` at the source root of each module.
+- Name module directories consistently with the module name declared in the descriptor for readability and easy lookup.
+- Declare `requires` matching true dependencies; do not dump every JAR onto the module path indiscriminately.
+- Export necessary public packages and limit exporting internal packages.
+- Reuse Paths via `id`, `modulepathref`, and `modulesourcepathref` when multiple targets share the same configuration.
+- Choose a dedicated `destdir` for module outputs to avoid mixing classes of multiple modules into one shared directory.
+- Align dependencies and module paths across compile, test, and runtime.
+- Check the module name of automatic modules before using them in `requires`.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Trong Apache Ant, `modulepath` và `modulesourcepath` phục vụ hai phần khác nhau của quá trình biên dịch Java module. `modulepath` tương ứng với `--module-path`, cung cấp các module dependency đã có sẵn. `modulesourcepath` tương ứng với `--module-source-path`, giúp compiler tìm source của nhiều module theo cấu trúc thư mục có tên module.
+In Apache Ant, `modulepath` and `modulesourcepath` serve two different parts of Java module compilation. `modulepath` corresponds to `--module-path`, providing existing module dependencies. `modulesourcepath` corresponds to `--module-source-path`, helping the compiler find sources for multiple modules under a module-named directory structure.
 
-Với một module source, có thể dùng `srcdir` kết hợp `modulepath`. Với nhiều module source cần biên dịch cùng lượt, dùng `modulesourcepath` và đặt output trong `destdir`; thêm `modulepath` khi các module đó phụ thuộc vào JAR hoặc module đã biên dịch bên ngoài. Khi cấu hình đúng ranh giới source, dependency và module descriptor, Ant có thể điều phối compiler kiểm tra quan hệ `requires`/`exports` và tạo output riêng cho từng module một cách nhất quán.
+For a single module source, you can use `srcdir` combined with `modulepath`. For multiple module sources compiled in the same pass, use `modulesourcepath` and place outputs in `destdir`; add `modulepath` when those modules depend on external JARs or precompiled modules. When source, dependency, and module descriptor boundaries are configured properly, Ant can coordinate the compiler to validate `requires`/`exports` relationships and produce separate per-module outputs consistently.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Javac Task](https://ant.apache.org/manual/Tasks/javac.html)
 - [Oracle — The javac Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html)

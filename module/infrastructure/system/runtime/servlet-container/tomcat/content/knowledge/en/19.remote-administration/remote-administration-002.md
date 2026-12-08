@@ -1,40 +1,40 @@
-# Host Manager và quản lý máy chủ ảo
+# Host Manager and Virtual Host Management
 
-Một tiến trình Apache Tomcat có thể phục vụ nhiều website hoặc ứng dụng Java dưới những **tên miền (virtual host)** khác nhau mà không cần mỗi tên miền có một JVM riêng. Trong kiến trúc Tomcat, thành phần `Engine` định tuyến request đến một `Host` dựa trên tên host, còn `Context` xác định web application trong host đó. **Host Manager** là ứng dụng quản trị đi kèm một số bản phân phối Tomcat, cho phép người vận hành xem, tạo, khởi động, dừng và loại bỏ các virtual host theo quyền được cấp.
+A single Apache Tomcat process can serve multiple websites or Java applications under different **domain names (virtual hosts)** without needing a separate JVM for each domain. In Tomcat's architecture, the `Engine` component routes a request to a `Host` based on the hostname, while `Context` identifies a web application within that host. **Host Manager** is an administrative application bundled with some Tomcat distributions that allows operators to view, create, start, stop, and remove virtual hosts according to granted permissions.
 
-Khả năng quản lý từ xa rất mạnh: một thao tác thêm host có thể thay đổi thư mục triển khai ứng dụng, còn thao tác dừng hoặc xóa host có thể làm gián đoạn nhiều web application. Vì vậy, học Host Manager phải đi cùng bảo vệ giao diện quản trị, kiểm soát tài khoản, hiểu cách chọn host qua HTTP Host header, phân biệt TLS/SNI, quyền filesystem và quy trình thay đổi cấu hình bền vững.
+Remote management capabilities are powerful: adding a host can alter application deployment directories, while stopping or removing a host can disrupt multiple web applications. Therefore, learning Host Manager must go hand in hand with protecting the administrative interface, controlling accounts, understanding host selection via the HTTP Host header, distinguishing TLS/SNI, filesystem permissions, and durable configuration change workflows.
 
-Bài này sử dụng thuật ngữ và ví dụ của Tomcat 9/10/10.1/11 ở mức khái niệm chung. **Tham số Host Manager, mặc định Host và API có thể thay đổi theo nhánh Tomcat**; khi vận hành thực tế cần đối chiếu tài liệu Host Manager và `server.xml` của bản đang chạy. Các tên miền `*.example.test` là tên miền minh họa, không phải hệ thống production.
+This lesson uses terminology and examples from Tomcat 9/10/10.1/11 at a general conceptual level. **Host Manager parameters, Host defaults, and APIs may vary across Tomcat branches**; in real operations, always cross-check the Host Manager documentation and `server.xml` of the running version. The `*.example.test` domains are illustrative domains, not production systems.
 
-## 1. Mục tiêu và phạm vi học
+## 1. Objectives and Learning Scope
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích phân cấp `Service → Engine → Host → Context` của Tomcat.
-- Phân biệt **virtual host** với **context path**, cổng Connector và một Tomcat instance độc lập.
-- Hiểu cách DNS, HTTP Host header, `defaultHost` và `Alias` quyết định host được chọn.
-- Biết Host Manager HTML và Text API làm gì, yêu cầu role nào và rủi ro bảo mật.
-- Tạo cấu hình Host minh họa, bố trí appBase và deploy WAR vào host thích hợp.
-- Phân biệt thay đổi cấu hình tạm trong runtime với cấu hình được lưu bền vững.
-- Kiểm chứng routing bằng `curl`, quan sát log và xử lý các lỗi 401/403/404/500.
-- Xây dựng quy trình quản trị có giới hạn mạng, MFA/VPN hoặc bastion, kiểm toán và rollback.
+- Explain Tomcat's `Service → Engine → Host → Context` hierarchy.
+- Distinguish a **virtual host** from a **context path**, Connector port, and an independent Tomcat instance.
+- Understand how DNS, the HTTP Host header, `defaultHost`, and `Alias` determine the selected host.
+- Know what Host Manager HTML and Text API do, which roles they require, and their security risks.
+- Create an illustrative Host configuration, organize `appBase`, and deploy WARs into the appropriate host.
+- Distinguish temporary runtime configuration changes from persistently saved configurations.
+- Verify routing with `curl`, inspect logs, and troubleshoot 401/403/404/500 errors.
+- Build an administration process with network restrictions, MFA/VPN or bastion, auditing, and rollback.
 
-**Không nên coi Host Manager là một ứng dụng phải mở công khai cho Internet.** Nhu cầu quản trị từ xa không đồng nghĩa cho phép bất kỳ máy khách nào kết nối trực tiếp đến endpoint quản lý host.
+**Do not treat Host Manager as an application that must be publicly exposed to the Internet.** Remote administration needs do not mean allowing arbitrary clients to connect directly to the host management endpoint.
 
-## 2. Kiến trúc Service, Engine, Host và Context
+## 2. Service, Engine, Host, and Context Architecture
 
-Tomcat tổ chức chức năng phục vụ web theo các thành phần logic:
+Tomcat organizes web-serving responsibilities into logical components:
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary Responsibility | Example |
 |---|---|---|
-| `Server` | Thành phần cao nhất quản lý vòng đời instance | Một tiến trình Tomcat |
-| `Service` | Liên kết Connector và một Engine | Service `Catalina` |
-| `Connector` | Nhận TCP/TLS, phân tích HTTP, chuyển request vào container | 8080 hoặc 8443 |
-| `Engine` | Chọn Host theo tên host của request | Engine `Catalina` |
-| `Host` | Đại diện virtual host, quản lý tập Context của hostname đó | `shop.example.test` |
-| `Context` | Đại diện một web application cụ thể và context path | `/orders`, `/` |
+| `Server` | Top-level component managing instance lifecycle | A single Tomcat process |
+| `Service` | Connects Connectors and one Engine | Service `Catalina` |
+| `Connector` | Accepts TCP/TLS, parses HTTP, passes requests into container | 8080 or 8443 |
+| `Engine` | Selects a Host based on the request hostname | Engine `Catalina` |
+| `Host` | Represents a virtual host, manages the set of Contexts for that hostname | `shop.example.test` |
+| `Context` | Represents a specific web application and context path | `/orders`, `/` |
 
-Mô hình đơn giản:
+Simplified model:
 
 ```mermaid
 flowchart TB
@@ -56,80 +56,80 @@ flowchart TB
     H2 --> A3
 ```
 
-Các host bên trong cùng Engine thường dùng chung Connector của Service. **Thêm Host không tự mở cổng TCP mới**, không tự tạo JVM mới và cũng không tự tạo DNS record. Host là đơn vị routing và triển khai ứng dụng trong Tomcat, không phải ranh giới cô lập hệ điều hành.
+Hosts inside the same Engine typically share the Service's Connectors. **Adding a Host does not automatically open a new TCP port**, does not create a new JVM, and does not create DNS records. A Host is a unit of routing and application deployment within Tomcat, not an operating-system isolation boundary.
 
-## 3. Virtual host khác gì context path?
+## 3. How Does a Virtual Host Differ from a Context Path?
 
-Hai URL sau không chỉ khác context path:
+The following two URLs do not differ only in context path:
 
 ```text
 http://shop.example.test:8080/orders
 http://api.example.test:8080/orders
 ```
 
-Chúng có hostname khác nhau nên có thể được Engine chuyển tới **hai Host khác nhau**. Mỗi Host lại có thể có ứng dụng được ánh xạ tới `/orders`, độc lập về deployment và lifecycle.
+They have different hostnames, so the Engine can route them to **two different Hosts**. Each Host can in turn have an application mapped to `/orders`, independent in deployment and lifecycle.
 
-Trong khi đó:
+Meanwhile:
 
 ```text
 http://shop.example.test:8080/
 http://shop.example.test:8080/orders
 ```
 
-có cùng hostname; Engine chọn cùng Host rồi Host lựa chọn Context gốc (`/`) hoặc Context `/orders`.
+share the same hostname; the Engine selects the same Host, and the Host then selects the root Context (`/`) or the `/orders` Context.
 
-| Tình huống | Thay đổi ở lớp nào? |
+| Scenario | Which Layer Changes? |
 |---|---|
-| Khác hostname nhưng cùng port | Có thể chọn Host khác |
-| Cùng hostname, khác context path | Chọn Context khác trong một Host |
-| Khác port | Có thể vào Connector khác; chưa chắc là Host khác |
-| Thêm `Alias` cho Host | Nhiều hostname trỏ về một Host |
-| Thêm `Host` | Tạo tập virtual host mới |
-| Thêm `orders.war` vào appBase | Có thể tạo Context `/orders` trong Host được deploy |
+| Different hostname, same port | Can select a different Host |
+| Same hostname, different context path | Selects a different Context within one Host |
+| Different port | May enter a different Connector; not necessarily a different Host |
+| Adding an `Alias` to a Host | Multiple hostnames point to one Host |
+| Adding a `Host` | Creates a new virtual host container |
+| Adding `orders.war` to appBase | Can create Context `/orders` in the deployed Host |
 
-Một virtual host có thể chứa nhiều webapp. Ngược lại, cùng một WAR có thể được triển khai trên nhiều Host, nhưng đó thường là các Context khác nhau với cấu hình, session và vòng đời riêng.
+A virtual host can contain multiple webapps. Conversely, the same WAR can be deployed on multiple Hosts, though these are usually separate Contexts with their own configurations, sessions, and lifecycles.
 
-## 4. Tomcat chọn Host theo HTTP Host header
+## 4. Tomcat Selects the Host by HTTP Host Header
 
-Khi request HTTP/1.1 đi vào Connector, Tomcat sử dụng tên máy chủ từ request để lựa chọn virtual host trong Engine. Ví dụ:
+When an HTTP/1.1 request enters a Connector, Tomcat uses the hostname from the request to select a virtual host in the Engine. For example:
 
 ```http
 GET /orders HTTP/1.1
 Host: shop.example.test:8080
 ```
 
-Trình tự khái quát:
+General sequence:
 
-1. Connector nhận request và xác định tên host từ thông tin giao thức.
-2. Engine tìm Host có `name` hoặc `Alias` phù hợp.
-3. Nếu không tìm được Host tương ứng, Engine có thể chuyển request tới Host được khai báo làm `defaultHost`.
-4. Trong Host đã chọn, mapper tìm Context theo request path.
-5. Context chuyển request qua pipeline, Filter, Servlet, authentication và authorization phù hợp.
+1. The Connector receives the request and determines the hostname from protocol information.
+2. The Engine looks for a Host with a matching `name` or `Alias`.
+3. If no matching Host is found, the Engine may route the request to the Host declared as `defaultHost`.
+4. Within the selected Host, the mapper looks up the Context by request path.
+5. The Context passes the request through the appropriate pipeline, Filters, Servlets, authentication, and authorization.
 
 ```mermaid
 flowchart TD
-    REQ["HTTP request tới Connector"]
-    NAME["Đọc host name của request"]
-    MATCH{"Có Host name/Alias khớp?"}
-    HOST["Chọn Host tương ứng"]
-    DEFAULT["Chọn Engine defaultHost"]
-    CONTEXT["Tìm Context theo URI path"]
-    SERVLET["Xử lý ứng dụng"]
+    REQ["HTTP request to Connector"]
+    NAME["Read request host name"]
+    MATCH{"Matching Host name/Alias?"}
+    HOST["Select matching Host"]
+    DEFAULT["Select Engine defaultHost"]
+    CONTEXT["Find Context by URI path"]
+    SERVLET["Process application"]
     REQ --> NAME --> MATCH
-    MATCH -->|"Có"| HOST --> CONTEXT
-    MATCH -->|"Không"| DEFAULT --> CONTEXT
+    MATCH -->|"Yes"| HOST --> CONTEXT
+    MATCH -->|"No"| DEFAULT --> CONTEXT
     CONTEXT --> SERVLET
 ```
 
-**Host header là dữ liệu do client gửi** và có thể bị giả mạo. Do đó, Host mapping không thay thế authentication/authorization. Ứng dụng cũng không nên tự xây dựng password-reset URL, redirect tuyệt đối hoặc liên kết nhạy cảm từ Host header chưa được xác thực/chuẩn hóa; điều đó có thể gây **Host header injection**.
+**The Host header is client-supplied data** and can be spoofed. Therefore, Host mapping does not replace authentication/authorization. Applications also should not build password-reset URLs, absolute redirects, or sensitive links from an unvalidated/unnormalized Host header; doing so can cause **Host header injection**.
 
-## 5. defaultHost và Alias: hai cơ chế khác nhau
+## 5. `defaultHost` and `Alias`: Two Different Mechanisms
 
-`defaultHost` là thuộc tính của Engine, chỉ tên Host mặc định khi request không khớp virtual host được cấu hình. Nó không phải một cơ chế chặn hostname lạ.
+`defaultHost` is an Engine attribute specifying the default Host name when a request does not match any configured virtual host. It is not a mechanism for blocking unknown hostnames.
 
-`Alias` là tên thay thế được gắn vào **một Host cụ thể**. Các alias sẽ chuyển request tới cùng Host đó.
+`Alias` is an alternate name attached to **a specific Host**. Aliases route requests to that same Host.
 
-Ví dụ:
+Example:
 
 ```xml
 <Engine name="Catalina" defaultHost="localhost">
@@ -146,40 +146,40 @@ Ví dụ:
 </Engine>
 ```
 
-Theo ví dụ:
+In this example:
 
-- `shop.example.test` và `www.shop.example.test` đến cùng Host.
-- `unknown.example.test` có thể rơi vào Host `localhost` vì Engine dùng `defaultHost="localhost"`.
-- `Alias` không tự tạo DNS record hoặc certificate TLS hợp lệ cho tên alias.
-- Cần bảo đảm Host mặc định không vô tình chứa ứng dụng quản trị hay chức năng nhạy cảm.
+- `shop.example.test` and `www.shop.example.test` go to the same Host.
+- `unknown.example.test` may fall through to Host `localhost` because the Engine uses `defaultHost="localhost"`.
+- `Alias` does not automatically create DNS records or a valid TLS certificate for the alias name.
+- Ensure the default Host does not inadvertently host administrative applications or sensitive functions.
 
-Nếu muốn từ chối hostname không được hỗ trợ, cần cấu hình reverse proxy/gateway, Host/alias mapping và chính sách ứng dụng phù hợp thay vì chỉ dựa vào defaultHost.
+If you want to reject unsupported hostnames, configure the reverse proxy/gateway, Host/alias mapping, and appropriate application policy rather than relying solely on `defaultHost`.
 
-## 6. Thuộc tính quan trọng của Host trong server.xml
+## 6. Important Host Attributes in `server.xml`
 
-Các thuộc tính Host thường được vận hành viên xem xét:
+Host attributes commonly reviewed by operators:
 
-| Thuộc tính | Tác dụng | Lưu ý |
+| Attribute | Effect | Notes |
 |---|---|---|
-| `name` | Hostname chính | Phải phù hợp tên request, thường dùng FQDN |
-| `appBase` | Thư mục cơ sở để deploy ứng dụng | Có thể tương đối với `CATALINA_BASE` hoặc tuyệt đối |
-| `autoDeploy` | Kiểm soát khả năng kiểm tra/hot-deploy khi server đang chạy | Tắt khi muốn kiểm soát thay đổi bằng pipeline |
-| `deployOnStartup` | Cho phép deploy ứng dụng lúc Host khởi động | Khác với autoDeploy runtime |
-| `unpackWARs` | Kiểm soát giải nén WAR khi deploy | Ảnh hưởng quyền ghi và hành vi tài nguyên |
-| `deployXML` | Kiểm soát việc sử dụng context descriptor có trong ứng dụng theo cấu hình | Cần cân nhắc với WAR không tin cậy |
-| `xmlBase` | Vị trí context descriptor của Host | Mặc định theo cấu trúc config của Engine/Host |
-| `createDirs` | Liên quan việc tạo thư mục deployment cần thiết | Phụ thuộc quyền filesystem |
-| `Alias` | Định nghĩa một hoặc nhiều hostname phụ | Cần DNS/TLS đồng bộ |
+| `name` | Primary hostname | Must match request hostname; typically uses FQDN |
+| `appBase` | Base directory for deploying applications | Can be relative to `CATALINA_BASE` or absolute |
+| `autoDeploy` | Controls checking/hot-deploy while server is running | Disable when enforcing pipeline-controlled changes |
+| `deployOnStartup` | Allows deploying applications when the Host starts | Different from runtime `autoDeploy` |
+| `unpackWARs` | Controls unpacking WARs on deploy | Affects write permissions and resource behavior |
+| `deployXML` | Controls using context descriptors inside applications per config | Review carefully with untrusted WARs |
+| `xmlBase` | Location of the Host's context descriptors | Defaults according to Engine/Host config structure |
+| `createDirs` | Controls creating needed deployment directories | Depends on filesystem permissions |
+| `Alias` | Defines one or more secondary hostnames | Requires synchronized DNS/TLS |
 
-Không dùng một giá trị mặc định được nhớ từ bản Tomcat khác để quyết định an toàn. Kiểm tra đúng phiên bản nhánh, cấu hình global `conf/context.xml`, ứng dụng và mức độ tin cậy của WAR.
+Do not rely on a memorized default value from another Tomcat version for security decisions. Verify the exact branch version, global `conf/context.xml`, application behavior, and trust level of the WAR.
 
-**Lưu ý về quyền:** `unpackWARs="true"` cùng deployment động có thể đòi hỏi Tomcat được ghi thư mục appBase. Mô hình immutable đặt WAR/Context dưới quyền deployer thường nên phân tách bước giải nén/deploy và không cấp quyền ghi toàn bộ code cho tài khoản chạy Tomcat.
+**Permission note:** `unpackWARs="true"` combined with dynamic deployment may require Tomcat to write to `appBase`. An immutable model placing WARs/Contexts under deployer ownership usually separates unpacking/deployment steps and avoids granting write access to all code to the Tomcat runtime account.
 
-## 7. DNS, virtual host và HTTP Host header liên hệ ra sao?
+## 7. How Do DNS, Virtual Hosts, and the HTTP Host Header Relate?
 
-DNS giúp client xác định IP cần kết nối nhưng **DNS không phải cấu hình Host của Tomcat**. Một DNS record `shop.example.test → 192.0.2.10` chỉ giúp client tới đúng địa chỉ mạng. Tomcat vẫn phải có Host name/alias phù hợp để định tuyến request.
+DNS helps clients resolve the IP to connect to, but **DNS is not Tomcat Host configuration**. A DNS record `shop.example.test → 192.0.2.10` only directs the client to the right network address. Tomcat still needs a matching Host name/alias to route the request.
 
-Quy trình:
+Flow:
 
 ```mermaid
 flowchart LR
@@ -192,18 +192,18 @@ flowchart LR
     DNS --> CLIENT --> CONN --> ENGINE --> HOST --> CONTEXT
 ```
 
-Điều cần phân biệt:
+Distinctions to keep clear:
 
-- **DNS A/AAAA/CNAME** quyết định cách client đến một IP hoặc tên khác.
-- **HTTP Host header** cho biết logical hostname mà client muốn truy cập.
-- **Tomcat Host name/Alias** quyết định logical virtual host trong Engine.
-- **TLS SNI** là tên do TLS client gửi trong handshake để chọn certificate/TLS configuration trước khi HTTP request được giải mã.
+- **DNS A/AAAA/CNAME** determines how a client reaches an IP or another name.
+- **HTTP Host header** indicates the logical hostname the client wants to access.
+- **Tomcat Host name/Alias** determines the logical virtual host inside the Engine.
+- **TLS SNI** is the name sent by the TLS client during the handshake to select a certificate/TLS configuration before the HTTP request is decrypted.
 
-Ví dụ một DNS record đã thay nhưng Tomcat vẫn trả nội dung từ Host mặc định: cần kiểm tra Host header, alias, Host mapper và proxy thay vì chỉ tiếp tục sửa DNS.
+For example, if a DNS record has changed yet Tomcat still serves content from the default Host, check the Host header, aliases, Host mapper, and proxy rather than continuing to tweak DNS.
 
-## 8. Virtual host không tự đồng nghĩa TLS virtual host
+## 8. Virtual Host Does Not Automatically Mean TLS Virtual Host
 
-Khi Connector nhận HTTPS trực tiếp, TLS handshake diễn ra **trước** khi Tomcat xử lý HTTP Host header. Vì vậy, chọn server certificate dựa trên TLS SNI/`SSLHostConfig` là bước riêng với lựa chọn `Host`.
+When a Connector accepts HTTPS directly, the TLS handshake occurs **before** Tomcat processes the HTTP Host header. Therefore, selecting a server certificate based on TLS SNI/`SSLHostConfig` is a separate step from selecting the `Host`.
 
 ```mermaid
 sequenceDiagram
@@ -212,69 +212,69 @@ sequenceDiagram
     participant E as Engine
     participant H as Host
     B->>T: TLS ClientHello, SNI=shop.example.test
-    T-->>B: Certificate cho tên phù hợp
-    B->>B: Kiểm tra CA, SAN, thời hạn
+    T-->>B: Certificate for matching name
+    B->>B: Verify CA, SAN, validity period
     B->>T: GET /orders, Host: shop.example.test
-    T->>E: HTTP request sau TLS handshake
-    E->>H: Map hostname và Context
-    H-->>B: HTTP response qua TLS
+    T->>E: HTTP request after TLS handshake
+    E->>H: Map hostname and Context
+    H-->>B: HTTP response over TLS
 ```
 
-Thêm Host bằng Host Manager **không tự**:
+Adding a Host with Host Manager **does not automatically**:
 
-- Cấp certificate mới cho hostname.
-- Cấu hình SNI hay `SSLHostConfig` của Connector.
-- Thêm trust anchor vào client.
-- Đảm bảo tên alias có trong Subject Alternative Name (SAN).
-- Cấu hình backend HTTPS nếu proxy đứng trước Tomcat.
+- Issue a new certificate for the hostname.
+- Configure SNI or the Connector's `SSLHostConfig`.
+- Add a trust anchor to clients.
+- Ensure the alias name is in the Subject Alternative Name (SAN).
+- Configure backend HTTPS if a proxy sits in front of Tomcat.
 
-Nếu TLS kết thúc ở reverse proxy, certificate mà trình duyệt thấy thuộc proxy; việc thêm Host trong Tomcat chỉ ảnh hưởng định tuyến phía sau proxy nếu Host header được chuyển tiếp phù hợp.
+If TLS terminates at a reverse proxy, the certificate seen by the browser belongs to the proxy; adding a Host in Tomcat only affects routing behind the proxy if the Host header is forwarded appropriately.
 
-## 9. Host Manager là gì?
+## 9. What Is Host Manager?
 
-Host Manager là **web application quản trị virtual host** của Tomcat. Nó khác với ứng dụng **Manager** dùng để quản lý các web application/Context trong một Host.
+Host Manager is Tomcat's **virtual host administration web application**. It is distinct from the **Manager** application used to manage web applications/Contexts within a Host.
 
-Các endpoint thường gặp nếu ứng dụng được cài đặt:
+Common endpoints if the application is installed:
 
-- `/host-manager/html`: giao diện quản trị Host bằng HTML.
-- `/host-manager/text/`: giao diện lệnh dạng text dành cho automation.
-- `/manager/html` và `/manager/text/`: quản lý web applications/Context, **không phải** Host Manager.
+- `/host-manager/html`: HTML interface for managing Hosts.
+- `/host-manager/text/`: text command interface for automation.
+- `/manager/html` and `/manager/text/`: manage web applications/Contexts, **not** Host Manager.
 
-Host Manager có thể cung cấp các thao tác như:
+Host Manager can provide operations such as:
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 |---|---|
-| **List** | Xem danh sách virtual host đã biết |
-| **Add** | Thêm virtual host mới và thuộc tính liên quan |
-| **Start** | Khởi động Host đang ở trạng thái dừng |
-| **Stop** | Dừng Host, ảnh hưởng các ứng dụng trong Host đó |
-| **Remove** | Loại Host khỏi container runtime |
-| **Persist** | Cố lưu thay đổi cấu hình Host vào cấu hình Tomcat theo khả năng hỗ trợ |
+| **List** | View known virtual hosts |
+| **Add** | Add a new virtual host and related attributes |
+| **Start** | Start a Host currently in a stopped state |
+| **Stop** | Stop a Host, affecting applications inside that Host |
+| **Remove** | Remove a Host from the container runtime |
+| **Persist** | Attempt to save Host configuration changes to Tomcat config where supported |
 
-**Host Manager không phải panel quản trị hệ điều hành**: nó không thay cho quản lý DNS, firewall, JDK, service account, proxy, PKI hay CI/CD.
+**Host Manager is not an OS control panel**: it does not replace DNS, firewall, JDK, service account, proxy, PKI, or CI/CD management.
 
-Ứng dụng Host Manager có thể không được cài trong image/container tối giản. Truy cập `/host-manager/html` báo 404 không nhất thiết là lỗi Tomcat: có thể đơn giản là ứng dụng không được phân phối/deploy.
+The Host Manager application may not be installed in minimal images/containers. Receiving a 404 for `/host-manager/html` is not necessarily a Tomcat bug: the application may simply not be distributed/deployed.
 
-## 10. Các role của Host Manager: admin-gui và admin-script
+## 10. Host Manager Roles: `admin-gui` and `admin-script`
 
-Host Manager phân biệt hai loại quyền quản trị chính:
+Host Manager distinguishes two primary administrative roles:
 
-| Role | Mục đích | Nguy cơ khi bị lạm dụng |
+| Role | Purpose | Risk When Abused |
 |---|---|---|
-| `admin-gui` | Sử dụng giao diện HTML | Người dùng có thể thao tác Host qua browser |
-| `admin-script` | Sử dụng Text API/automation | Script hoặc API client có thể tự động thay đổi Host |
+| `admin-gui` | Use the HTML interface | User can manipulate Hosts via browser |
+| `admin-script` | Use the Text API/automation | Scripts or API clients can automatically modify Hosts |
 
-Các role này **khác** `manager-gui` và `manager-script` của ứng dụng Manager.
+These roles are **different from** the `manager-gui` and `manager-script` roles of the Manager application.
 
-Cần áp dụng least privilege:
+Apply least privilege:
 
-- Không cấp cả `admin-gui` và `admin-script` cho cùng một tài khoản nếu không cần; dùng tài khoản riêng cho người vận hành và automation.
-- Không dùng `admin-script` cho tài khoản dùng duyệt web thường ngày: giảm nguy cơ CSRF hoặc credential exposure ảnh hưởng automation endpoint.
-- Không cấp `manager-script` chỉ vì người dùng cần xem Host.
-- Có quy trình duyệt, rotate/revoke credentials và audit cho account quản trị.
-- Không dùng credential ứng dụng nghiệp vụ hoặc tài khoản mặc định cho Host Manager.
+- Do not grant both `admin-gui` and `admin-script` to the same account unless necessary; use separate accounts for human operators and automation.
+- Do not use `admin-script` on accounts used for everyday web browsing: this reduces the risk of CSRF or credential exposure affecting the automation endpoint.
+- Do not grant `manager-script` just because a user needs to view Hosts.
+- Maintain approval, credential rotation/revocation, and auditing processes for admin accounts.
+- Do not use business application credentials or default accounts for Host Manager.
 
-Ví dụ user/role minh họa trong Tomcat UserDatabase (không phải credential production):
+Illustrative user/role example in Tomcat UserDatabase (not production credentials):
 
 ```xml
 <tomcat-users>
@@ -289,13 +289,13 @@ Ví dụ user/role minh họa trong Tomcat UserDatabase (không phải credentia
 </tomcat-users>
 ```
 
-Ví dụ không phải cấu hình hoàn chỉnh của Realm; role chỉ có hiệu lực khi Realm của Tomcat thực sự tham chiếu đúng nguồn user/role. Không dùng password mẫu hoặc lưu mật khẩu plaintext trong repository. Cần tuân thủ chính sách credential hashing, secret management và authentication thực tế của môi trường.
+This example is not a complete Realm configuration; roles only take effect when Tomcat's Realm actually references the right user/role store. Do not use sample passwords or store plaintext passwords in repositories. Follow the environment's actual credential hashing, secret management, and authentication policies.
 
-## 11. Mặc định bảo vệ Host Manager: hạn chế IP nguồn
+## 11. Default Host Manager Protection: Source IP Restriction
 
-Nhiều bản phân phối Tomcat cấu hình ứng dụng Host Manager chỉ cho phép truy cập từ loopback qua một Valve trong Context, nhằm tránh phơi bày giao diện quản trị ra mạng.
+Many Tomcat distributions configure the Host Manager application to allow access only from loopback via a Context Valve, preventing exposure of the admin interface on the network.
 
-Ví dụ dạng Context minh họa:
+Illustrative Context example:
 
 ```xml
 <Context privileged="true">
@@ -304,91 +304,91 @@ Ví dụ dạng Context minh họa:
 </Context>
 ```
 
-Các biểu thức chính xác và vị trí cấu hình phụ thuộc bản Tomcat. Một policy `RemoteAddrValve` dựa trên địa chỉ nguồn mà Tomcat thấy; nếu Tomcat ở sau reverse proxy, địa chỉ đó có thể là proxy chứ không phải người dùng thực.
+Exact expressions and configuration locations depend on the Tomcat version. A `RemoteAddrValve` policy evaluates the source address seen by Tomcat; if Tomcat sits behind a reverse proxy, that address may be the proxy rather than the real user.
 
-**Không đơn giản xóa Valve để truy cập từ xa.** Phương án quản trị an toàn hơn thường là dùng bastion, SSH tunnel, VPN hoặc kênh quản trị có hạn chế mạng mạnh, rồi giữ giới hạn nguồn cùng HTTPS/authorization phù hợp.
+**Do not simply delete the Valve for remote access.** Safer administration methods typically use a bastion, SSH tunnel, VPN, or heavily restricted management channel, while preserving source restrictions along with HTTPS and proper authorization.
 
-Ví dụ SSH tunnel từ máy quản trị đã được xác thực tới một host bastion/Tomcat cho phép SSH, khi Tomcat chỉ lắng nghe loopback bên máy đích:
+Example SSH tunnel from an authenticated admin workstation to an authorized bastion/Tomcat host when Tomcat listens only on loopback on the target machine:
 
 ```bash
 ssh -L 18080:127.0.0.1:8080 ops@example-bastion.test
 ```
 
-Sau khi tunnel được thiết lập và được phép, trình duyệt trên máy quản trị truy cập `http://127.0.0.1:18080/host-manager/html`. Tùy topology, `127.0.0.1:8080` phía bên kia tunnel là loopback **của host SSH endpoint**, không tự động là loopback của một Tomcat node nằm ở host khác. Cần cấu hình đích tunnel theo topology thực và không mở local forwarding cho mạng không tin cậy.
+Once the tunnel is established and permitted, the browser on the admin workstation accesses `http://127.0.0.1:18080/host-manager/html`. Depending on topology, `127.0.0.1:8080` at the far end of the tunnel is the loopback **of the SSH endpoint host**, not automatically the loopback of a Tomcat node on another host. Configure the tunnel destination according to actual topology and do not open local forwarding to untrusted networks.
 
-Nếu proxy chuyển tiếp header `X-Forwarded-For`, không được tin header do client tự gửi làm căn cứ mở whitelist. Chỉ cấu hình `RemoteIpValve` với proxy tin cậy và chính sách chặn spoofing, nếu thật sự cần dùng địa chỉ client từ proxy.
+If a proxy forwards the `X-Forwarded-For` header, do not trust client-supplied headers as the basis for whitelisting. Only configure `RemoteIpValve` with trusted proxies and anti-spoofing policies if using client addresses from the proxy is genuinely required.
 
-## 12. Phân biệt authentication và network authorization
+## 12. Distinguishing Authentication from Network Authorization
 
-Bảo vệ Host Manager cần nhiều lớp:
+Protecting Host Manager requires multiple layers:
 
 ```mermaid
 flowchart TD
     ADMIN["Operator/Automation"]
-    NET{"Có thuộc mạng/VPN/bastion được phép?"}
-    TLS{"Kênh HTTPS hoặc tunnel an toàn?"}
-    VALVE{"Có qua IP restriction Valve?"}
-    AUTH{"Realm xác thực được danh tính?"}
-    ROLE{"Có admin-gui hoặc admin-script phù hợp?"}
-    ACTION["Thao tác Host Manager"]
-    DENY["Từ chối/ghi nhận audit"]
+    NET{"In allowed network/VPN/bastion?"}
+    TLS{"Secure HTTPS or tunnel channel?"}
+    VALVE{"Passes IP restriction Valve?"}
+    AUTH{"Realm authenticates identity?"}
+    ROLE{"Has appropriate admin-gui or admin-script?"}
+    ACTION["Host Manager action"]
+    DENY["Deny/record audit"]
     ADMIN --> NET
-    NET -->|"Không"| DENY
-    NET -->|"Có"| TLS
-    TLS -->|"Không"| DENY
-    TLS -->|"Có"| VALVE
-    VALVE -->|"Không"| DENY
-    VALVE -->|"Có"| AUTH
-    AUTH -->|"Không"| DENY
-    AUTH -->|"Có"| ROLE
-    ROLE -->|"Không"| DENY
-    ROLE -->|"Có"| ACTION
+    NET -->|"No"| DENY
+    NET -->|"Yes"| TLS
+    TLS -->|"No"| DENY
+    TLS -->|"Yes"| VALVE
+    VALVE -->|"No"| DENY
+    VALVE -->|"Yes"| AUTH
+    AUTH -->|"No"| DENY
+    AUTH -->|"Yes"| ROLE
+    ROLE -->|"No"| DENY
+    ROLE -->|"Yes"| ACTION
 ```
 
-**Role không thay thế firewall; firewall không thay thế role.** Một operator ở VPN vẫn cần đúng role và một script có credential hợp lệ vẫn không nên được chạy từ bất kỳ địa chỉ Internet nào.
+**Roles do not replace firewalls; firewalls do not replace roles.** An operator on VPN still needs the right role, and a script with valid credentials still should not be able to run from any Internet address.
 
-Nếu cần audit nghiêm ngặt, kết hợp log Host Manager, reverse proxy/bastion access log, hệ thống change request và logging ứng dụng, nhưng tuyệt đối không ghi mật khẩu hay Authorization header nguyên văn.
+Where strict auditing is required, combine Host Manager logs, reverse proxy/bastion access logs, change request records, and application logging, while never logging passwords or raw Authorization headers.
 
-## 13. Sử dụng giao diện HTML Host Manager
+## 13. Using the Host Manager HTML Interface
 
-Nếu ứng dụng được cài và tài khoản có `admin-gui`, giao diện HTML cho phép xem danh sách host và thực hiện các thao tác được hỗ trợ.
+If the application is installed and the account has `admin-gui`, the HTML interface lets you view the host list and perform supported actions.
 
-Quy trình an toàn trên **môi trường staging**:
+Safe workflow in a **staging environment**:
 
-1. Đảm bảo kết nối tới Host Manager qua kênh quản trị đã bảo vệ, như SSH tunnel hoặc VPN.
-2. Truy cập `/host-manager/html` trên endpoint quản trị.
-3. Xác thực bằng user có role `admin-gui`.
-4. Xem danh sách host, name, aliases, appBase và trạng thái.
-5. Đối chiếu cấu hình hiện tại với cấu hình dự kiến trong change request.
-6. Thử thêm một virtual host mới chỉ trong môi trường kiểm thử.
-7. Kiểm tra routing và deployment của host mới.
-8. Nếu dùng thao tác Persist, kiểm tra file cấu hình đã được cập nhật đúng và backup trước đó.
-9. Dọn host thử nghiệm theo quy trình và xác nhận host không còn được định tuyến.
+1. Ensure connection to Host Manager goes through a protected management channel such as an SSH tunnel or VPN.
+2. Access `/host-manager/html` on the management endpoint.
+3. Authenticate with a user holding the `admin-gui` role.
+4. Review the host list, names, aliases, `appBase`, and status.
+5. Compare current configuration with the expected configuration in the change request.
+6. Test adding a new virtual host only in a test environment.
+7. Verify routing and deployment of the new host.
+8. If using the Persist action, verify the config file was updated properly and backed up beforehand.
+9. Clean up the test host per procedure and verify the host is no longer routed.
 
-Không thao tác Stop/Remove trên host đang nhận lưu lượng production mà không có maintenance/canary/rollback plan. Một Host có thể chứa nhiều Context nên phạm vi tác động lớn hơn chỉ một WAR.
+Do not perform Stop/Remove on a host receiving production traffic without a maintenance/canary/rollback plan. A Host can contain multiple Contexts, so the blast radius is larger than a single WAR.
 
-Giao diện HTML có thể có cơ chế chống CSRF và session management tùy bản Tomcat. Dù vậy, không mở quản trị trên cùng phiên browser thông thường để truy cập website không tin cậy nếu có thể tách profile/operator workstation.
+The HTML interface may have CSRF protection and session management depending on the Tomcat version. Even so, do not open admin sessions in the same regular browser session used to visit untrusted websites if you can separate browser profiles or operator workstations.
 
-## 14. Text API: xem danh sách host
+## 14. Text API: Listing Hosts
 
-Text API phù hợp cho automation có kiểm soát. Những lệnh phổ biến thuộc không gian `/host-manager/text/`. Bắt đầu bằng tác vụ **chỉ đọc**:
+The Text API suits controlled automation. Common commands live under `/host-manager/text/`. Start with a **read-only** task:
 
 ```bash
-# Chạy qua kênh quản trị nội bộ/tunnel đã bảo vệ.
-# curl sẽ yêu cầu nhập mật khẩu, tránh đưa password vào history.
+# Run over a protected internal/tunneled management channel.
+# curl will prompt for password, keeping it out of shell history.
 curl --fail-with-body --basic --user host-automation \
   http://127.0.0.1:18080/host-manager/text/list
 ```
 
-`--fail-with-body` có trong các phiên bản curl mới; với curl cũ có thể dùng `-i` và tự kiểm tra HTTP status. Lệnh giả định tunnel tới Host Manager ở `127.0.0.1:18080` đã được thiết lập. Endpoint management này không nên truy cập qua HTTP qua mạng không tin cậy.
+`--fail-with-body` is available in newer curl versions; with older curl, use `-i` and check the HTTP status yourself. The command assumes a tunnel to Host Manager at `127.0.0.1:18080` is already established. This management endpoint should not be accessed over HTTP across untrusted networks.
 
-Đầu ra thường là text thể hiện tình trạng thành công/lỗi, tiếp theo danh sách host và thuộc tính/trạng thái theo format của phiên bản Tomcat. **Automation không nên parse dựa vào ví dụ output chưa kiểm chứng**. Hãy đọc response thật của bản Tomcat mục tiêu và kiểm tra status cùng thông điệp kết quả.
+Output is typically text indicating success/error status, followed by the list of hosts and attributes/states formatted per the Tomcat version. **Automation should not parse based on unverified sample output**. Inspect the real response of the target Tomcat version and check both status and result message.
 
-Khi Script account không có `admin-script`, có thể gặp HTTP 403 dù username/password hợp lệ.
+When a script account lacks `admin-script`, HTTP 403 may be returned even with valid username/password.
 
-## 15. Text API: thêm virtual host có kiểm soát
+## 15. Text API: Controlled Virtual Host Addition
 
-Host Manager thường hỗ trợ một thao tác `add` để thêm Host động. Ví dụ **mang tính hướng dẫn trong staging**, không tự chạy trên production:
+Host Manager typically supports an `add` operation to add a Host dynamically. **Illustrative staging example**, do not run directly on production:
 
 ```bash
 curl --basic --user host-automation \
@@ -402,36 +402,36 @@ curl --basic --user host-automation \
   http://127.0.0.1:18080/host-manager/text/add
 ```
 
-Các tham số chính:
+Key parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `name` | Tên virtual host chính |
-| `appBase` | Thư mục deployment của Host |
-| `aliases` | Danh sách tên thay thế, định dạng phân tách theo API phiên bản |
-| `autoDeploy` | Kiểm soát deploy trong lúc runtime |
-| `deployOnStartup` | Kiểm soát deploy khi Host khởi động |
-| `deployXML` | Kiểm soát deploy context XML theo chính sách |
-| `unpackWARs` | Kiểm soát việc bung WAR |
-| `manager` | Tùy API/phiên bản, liên quan việc tạo/triển khai Manager cho host mới |
+| `name` | Primary virtual host name |
+| `appBase` | Host deployment directory |
+| `aliases` | List of alternate names, separated per the API version format |
+| `autoDeploy` | Controls deployment during runtime |
+| `deployOnStartup` | Controls deployment on Host startup |
+| `deployXML` | Controls context XML deployment per policy |
+| `unpackWARs` | Controls WAR unpacking |
+| `manager` | Depending on API/version, relates to creating/deploying Manager for the new host |
 
-Các tham số và giá trị `on/off` ở trên là mẫu thường gặp trong Host Manager Text API; phải đối chiếu cách diễn giải, giá trị mặc định và biến thể cú pháp của **phiên bản đang chạy**. Một số phiên bản có thêm tham số hoặc không hỗ trợ tùy chọn như ví dụ. Không coi response HTTP 200 đơn thuần là bằng chứng thành công: Text API có thể trả thông báo trạng thái nghiệp vụ trong response body.
+The parameters and `on/off` values above are common patterns in the Host Manager Text API; always verify the exact interpretation, defaults, and syntax variants for **the running version**. Some versions have extra parameters or do not support options as shown. Do not treat a bare HTTP 200 response as proof of success: the Text API can return a business status message inside the response body.
 
-**Điểm rủi ro:** thao tác `add` có thể yêu cầu Tomcat tạo appBase hoặc ghi file theo cấu hình. Nếu service account không có quyền cần thiết, thất bại là điều bình thường của mô hình immutable. Trong production, cấu hình Host bằng artifact được quản lý và deploy qua pipeline có thể phù hợp hơn việc cấp quyền ghi rộng cho Host Manager.
+**Risk point:** the `add` operation may require Tomcat to create `appBase` or write files per configuration. If the service account lacks required permissions, failure is normal in an immutable model. In production, configuring Hosts via managed artifacts and deploying through pipelines may be more appropriate than granting broad write permissions to Host Manager.
 
-## 16. Start, stop, remove và persist: các hành động khác nhau
+## 16. Start, Stop, Remove, and Persist: Distinct Actions
 
-Những tác vụ quản trị có ý nghĩa rất khác nhau:
+Administrative tasks have very different effects:
 
-| Lệnh/ý niệm | Tác động chính | Cần chú ý |
+| Command/Concept | Primary Impact | Caution |
 |---|---|---|
-| `list` | Quan sát danh sách Host | Thường chỉ đọc |
-| `start` | Bắt đầu vòng đời Host đã tồn tại | Có thể khởi động Context và mở dịch vụ |
-| `stop` | Dừng Host | Các ứng dụng trong Host có thể ngừng nhận request |
-| `remove` | Loại Host khỏi runtime container | Ảnh hưởng mapping; không mặc định xóa toàn bộ dữ liệu trên đĩa |
-| `persist` | Cố lưu cấu hình Host runtime vào file cấu hình được hỗ trợ | Có thể yêu cầu quyền ghi `server.xml` và khả năng persistence của Tomcat |
+| `list` | Observe list of Hosts | Normally read-only |
+| `start` | Start an existing Host's lifecycle | May start Contexts and open services |
+| `stop` | Stop a Host | Applications in that Host stop serving requests |
+| `remove` | Remove Host from container runtime | Affects mapping; does not delete all disk data by default |
+| `persist` | Attempt to save runtime Host config to supported config file | May require write permission on `server.xml` and Tomcat persistence support |
 
-Ví dụ URL dạng khái niệm của Text API:
+Conceptual Text API URL examples:
 
 ```text
 /host-manager/text/start?name=preview.example.test
@@ -440,45 +440,45 @@ Ví dụ URL dạng khái niệm của Text API:
 /host-manager/text/persist
 ```
 
-Đây là endpoint **thay đổi trạng thái**. Không đặt chúng thành thẻ ảnh, link công khai, cron không kiểm soát hoặc health check. Không dùng `curl` để gửi các lệnh thay đổi host khi chưa có change request và môi trường thử nghiệm phù hợp.
+These are **state-changing** endpoints. Do not place them in image tags, public links, uncontrolled cron jobs, or health checks. Do not use `curl` to send host-modifying commands without an approved change request and proper test environment.
 
-**Stop không đồng nghĩa Remove**; **Remove không đồng nghĩa xóa appBase trên đĩa**; **Persist không đồng nghĩa rollout đồng bộ sang mọi Tomcat node**. Sau mỗi thao tác cần kiểm tra phản hồi, Host list, HTTP routing và log.
+**Stop does not mean Remove**; **Remove does not mean deleting `appBase` on disk**; **Persist does not mean synchronized rollout across all Tomcat nodes**. After each operation, check the response, Host list, HTTP routing, and logs.
 
-## 17. Runtime configuration và cấu hình bền vững
+## 17. Runtime Configuration vs. Persistent Configuration
 
-Thay đổi Host qua Host Manager có thể tồn tại trong **runtime memory của Tomcat**, trong khi cấu hình `server.xml` chưa thay đổi. Khi restart, Tomcat có thể xây dựng lại Host từ cấu hình bền vững và làm mất host được tạo động nếu chưa được persist.
+Host changes via Host Manager may exist only in **Tomcat's runtime memory**, while `server.xml` remains unchanged. On restart, Tomcat rebuilds Hosts from persistent configuration, losing dynamically created hosts if they were not persisted.
 
 ```mermaid
 flowchart TD
     ADD["Host Manager: add"]
-    LIVE["Host được thêm trong runtime"]
-    PERSIST{"Persist thành công?"}
-    FILE["Cấu hình được ghi vào nguồn bền vững"]
-    TEMP["Chỉ có trong runtime"]
+    LIVE["Host added in runtime"]
+    PERSIST{"Persist succeeded?"}
+    FILE["Configuration written to persistent source"]
+    TEMP["Exists in runtime only"]
     RESTART["Tomcat restart"]
-    KEEP["Host được tạo lại từ cấu hình"]
-    GONE["Host có thể biến mất"]
+    KEEP["Host recreated from config"]
+    GONE["Host may disappear"]
     ADD --> LIVE --> PERSIST
-    PERSIST -->|"Có"| FILE --> RESTART --> KEEP
-    PERSIST -->|"Không/chưa làm"| TEMP --> RESTART --> GONE
+    PERSIST -->|"Yes"| FILE --> RESTART --> KEEP
+    PERSIST -->|"No/not done"| TEMP --> RESTART --> GONE
 ```
 
-**Không nên cấp quyền ghi `server.xml` cho user chạy Tomcat chỉ để dễ Persist** nếu mô hình hardening yêu cầu Tomcat không được sửa cấu hình. Cách tiếp cận kiểm soát tốt hơn có thể là:
+**Do not grant `server.xml` write permission to the Tomcat user just to make Persist convenient** if your hardening model forbids Tomcat from modifying its own config. A better-controlled approach can be:
 
-1. Host Manager được dùng thử thay đổi trên staging.
-2. Cấu hình `Host` tương ứng được ghi trong repository hạ tầng.
-3. CI/CD kiểm tra thay đổi và triển khai file cấu hình.
-4. Tomcat được restart/rolling restart theo kế hoạch.
-5. Routing, TLS, Context, access log được kiểm chứng.
-6. Có bản cấu hình cũ cho rollback.
+1. Use Host Manager to test changes in staging.
+2. Record the corresponding `Host` configuration in the infrastructure repository.
+3. Have CI/CD validate the change and deploy the configuration file.
+4. Perform a planned restart/rolling restart of Tomcat.
+5. Verify routing, TLS, Contexts, and access logs.
+6. Keep the previous configuration for rollback.
 
-Một số phiên bản/thiết lập có thể từ chối Persist do hạn chế quyền hoặc khả năng lưu. Cần ghi rõ lỗi thay vì tự nới ACL cấu hình trên production.
+Some versions/setups may reject Persist due to permission limits or persistence capabilities. Log the exact error rather than loosening config ACLs in production.
 
-## 18. Cấu hình Host tĩnh bằng server.xml
+## 18. Static Host Configuration via `server.xml`
 
-Với hệ thống cần tính lặp lại và kiểm toán, cấu hình Host tĩnh trong `server.xml` thường dễ quản lý qua IaC hơn.
+For systems requiring repeatability and auditability, static Host configuration in `server.xml` is usually easier to manage via IaC.
 
-Ví dụ **đoạn cấu hình**, không phải file `server.xml` hoàn chỉnh:
+Illustrative **configuration snippet**, not a complete `server.xml`:
 
 ```xml
 <Engine name="Catalina" defaultHost="localhost">
@@ -506,22 +506,22 @@ Ví dụ **đoạn cấu hình**, không phải file `server.xml` hoàn chỉnh:
 </Engine>
 ```
 
-Cần kiểm tra:
+Check the following:
 
-- `defaultHost` trỏ đúng Host đã khai báo.
-- Các Host name/alias không vô tình trùng nhau.
-- appBase tồn tại, đường dẫn đúng và permissions phù hợp với tài khoản chạy Tomcat.
-- Các ứng dụng cần `getRealPath()` hoặc tài nguyên giải nén có tương thích với `unpackWARs=false` không.
-- Chính sách deploy XML/Context, access logging và TLS đã được thiết kế rõ.
-- Khi sửa cấu hình, có backup, kiểm tra XML và restart phù hợp.
+- `defaultHost` points to a declared Host.
+- Host names/aliases do not accidentally collide.
+- `appBase` exists, paths are accurate, and permissions fit the Tomcat runtime account.
+- Applications needing `getRealPath()` or unpacked resources are compatible with `unpackWARs=false`.
+- XML/Context deploy policies, access logging, and TLS are clearly designed.
+- When editing configuration, take backups, validate XML, and perform an appropriate restart.
 
-Không cố đặt một `Host` ở ngoài `Engine` hoặc coi Host là một Connector. Phân cấp container trong Tomcat phải nhất quán.
+Do not try to place a `Host` outside an `Engine` or treat a Host as a Connector. Container hierarchy in Tomcat must remain consistent.
 
-## 19. appBase: nơi ứng dụng của Host được tìm thấy
+## 19. `appBase`: Where a Host's Applications Are Found
 
-`appBase` xác định thư mục mà Host dùng để deploy ứng dụng, không phải thư mục chứa DNS record hoặc private key TLS.
+`appBase` defines the directory a Host uses to deploy applications, not a directory for DNS records or TLS private keys.
 
-Ví dụ:
+Example:
 
 ```text
 /srv/tomcat-shop/webapps/
@@ -533,18 +533,18 @@ Ví dụ:
   v1.war
 ```
 
-Trong Host `shop.example.test`:
+In Host `shop.example.test`:
 
-- `ROOT.war` thường ánh xạ thành Context root `/`.
-- `orders.war` thường ánh xạ thành `/orders`.
+- `ROOT.war` typically maps to the root Context `/`.
+- `orders.war` typically maps to `/orders`.
 
-Trong Host `api.example.test`, file `v1.war` thường thành Context `/v1`. Cùng tên WAR ở hai appBase không phải cùng một Context object.
+In Host `api.example.test`, `v1.war` typically becomes Context `/v1`. Identical WAR filenames in two `appBase` directories are not the same Context object.
 
-**Không đặt appBase của host này lồng một cách tùy tiện bên trong appBase của host khác.** Tomcat có thể quét/triển khai không đúng ý khi cây thư mục chồng nhau. Các thư mục deploy nên tách biệt, có owner và quyền rõ ràng.
+**Do not arbitrarily nest one host's `appBase` inside another host's `appBase`.** Tomcat may scan or deploy unexpectedly when directory trees overlap. Deployment directories should be separate with clear ownership and permissions.
 
-## 20. Context descriptor theo từng virtual host
+## 20. Per-Virtual-Host Context Descriptors
 
-Tomcat có thể quản lý Context descriptor riêng theo Engine và Host, thường theo mẫu:
+Tomcat can manage separate Context descriptors by Engine and Host, typically following this pattern:
 
 ```text
 CATALINA_BASE/conf/
@@ -555,46 +555,46 @@ CATALINA_BASE/conf/
       v1.xml
 ```
 
-Tên `Catalina` là Engine name trong ví dụ; tên thư mục tiếp theo là Host name. File descriptor theo Context giúp quản lý một ứng dụng cụ thể, ví dụ docBase, JNDI Resource hoặc session configuration theo ứng dụng.
+`Catalina` is the Engine name in this example; the next directory name is the Host name. Per-Context descriptor files help manage a specific application, such as `docBase`, JNDI Resources, or per-application session configuration.
 
-Ví dụ một descriptor giản lược:
+Simplified descriptor example:
 
 ```xml
 <Context docBase="/srv/releases/orders-2026-11.war"
          reloadable="false">
-    <!-- Resource và cấu hình Context được quản lý tại đây. -->
+    <!-- Context resources and configuration are managed here. -->
 </Context>
 ```
 
-Trong mô hình này, tên file descriptor có ý nghĩa đối với context path theo quy tắc Tomcat. Không tự đặt `path` vào mọi Context descriptor bên ngoài rồi giả định Tomcat sẽ dùng như mong muốn. Cần tuân thủ quy tắc deployment naming của phiên bản Tomcat.
+In this model, the descriptor filename determines the context path according to Tomcat's rules. Do not arbitrarily set `path` in external Context descriptors assuming Tomcat will use it as desired. Follow the deployment naming rules of your Tomcat version.
 
-Để deploy có kiểm soát, nên phân biệt:
+For controlled deployment, distinguish:
 
 - **Host configuration:** logical hostname, appBase, autoDeploy, aliases.
-- **Context configuration:** app cụ thể, docBase, JNDI, session/loader.
-- **Application artifact:** WAR và dependency.
-- **Proxy/DNS/TLS configuration:** tuyến truy cập từ phía người dùng.
+- **Context configuration:** specific app, docBase, JNDI, session/loader.
+- **Application artifact:** WAR and dependencies.
+- **Proxy/DNS/TLS configuration:** user-facing access path.
 
-## 21. Manager và Host Manager: tránh nhầm thao tác
+## 21. Manager vs. Host Manager: Avoiding Mixed-Up Operations
 
-Hai ứng dụng quản trị có quyền khác nhau:
+The two administrative applications have different privileges:
 
-| Tiêu chí | Tomcat Manager | Tomcat Host Manager |
+| Criterion | Tomcat Manager | Tomcat Host Manager |
 |---|---|---|
-| Đối tượng quản trị | Web application/Context | Virtual host/Host |
-| Giao diện HTML thường gặp | `/manager/html` | `/host-manager/html` |
-| Text API thường gặp | `/manager/text/` | `/host-manager/text/` |
-| Role GUI | `manager-gui` | `admin-gui` |
-| Role script | `manager-script` | `admin-script` |
-| Thao tác điển hình | Deploy/undeploy/reload WAR | Add/remove/start/stop Host |
+| Managed target | Web application/Context | Virtual host/Host |
+| Common HTML UI | `/manager/html` | `/host-manager/html` |
+| Common Text API | `/manager/text/` | `/host-manager/text/` |
+| GUI role | `manager-gui` | `admin-gui` |
+| Script role | `manager-script` | `admin-script` |
+| Typical actions | Deploy/undeploy/reload WAR | Add/remove/start/stop Host |
 
-Thao tác `Manager deploy` vào một Host có thể không ảnh hưởng Host khác. Ngược lại, thao tác `Host Manager stop` có thể dừng tất cả ứng dụng trong Host đích.
+A `Manager deploy` into one Host may not affect other Hosts. Conversely, a `Host Manager stop` can stop every application inside the target Host.
 
-Không cấp toàn bộ role Manager và Host Manager cho cùng một service account nếu không thực sự cần; tách theo chức năng và kiểm toán.
+Do not grant all Manager and Host Manager roles to the same service account unless genuinely needed; separate by function and auditability.
 
-## 22. Reverse proxy và Host header forwarding
+## 22. Reverse Proxy and Host Header Forwarding
 
-Production thường có Nginx, Apache httpd, ingress hoặc load balancer phía trước Tomcat:
+Production typically places Nginx, Apache httpd, an ingress, or a load balancer in front of Tomcat:
 
 ```mermaid
 flowchart LR
@@ -610,23 +610,23 @@ flowchart LR
     E --> A
 ```
 
-Proxy cần chuyển **logical host** tới Tomcat theo chính sách routing. Nếu proxy luôn gửi Host là `127.0.0.1:8080`, Engine có thể chọn defaultHost thay vì Host mong muốn. Ngược lại, forwarding mọi giá trị Host từ Internet mà không kiểm tra có thể gây Host header injection hoặc làm lộ Host nội bộ.
+The proxy needs to forward the **logical host** to Tomcat according to routing policy. If the proxy always sends `Host: 127.0.0.1:8080`, the Engine may select `defaultHost` instead of the intended Host. Conversely, blindly forwarding every Host value from the Internet without validation can cause Host header injection or expose internal Hosts.
 
-Nguyên tắc:
+Principles:
 
-1. Edge proxy chỉ chấp nhận hostname được phê duyệt.
-2. Mỗi hostname được route tới backend phù hợp.
-3. Proxy gửi Host header đã được validate/cố định theo route, nếu cần Tomcat tự chọn Host.
-4. TLS certificate phía edge phù hợp với hostname public.
-5. Backend network chỉ cho trusted proxy truy cập.
-6. Các header Forwarded/X-Forwarded-* chỉ được tin từ proxy đã xác thực và chống spoofing.
-7. Host Manager không được route công khai chỉ vì host nghiệp vụ chạy trên cùng Connector.
+1. The edge proxy only accepts approved hostnames.
+2. Each hostname is routed to the appropriate backend.
+3. The proxy sends a validated/route-fixed Host header if Tomcat is expected to select the Host.
+4. Edge TLS certificates match the public hostnames.
+5. Backend networks accept connections only from trusted proxies.
+6. `Forwarded`/`X-Forwarded-*` headers are trusted only from authenticated proxies with anti-spoofing.
+7. Host Manager is never routed publicly just because business hosts share the same Connector.
 
-Nếu một API có nhiều Host logic nhưng reverse proxy route riêng từng backend, vẫn cần kiểm tra Host selection và defaultHost để không lẫn dữ liệu tenant.
+If an API has multiple logical Hosts while the reverse proxy routes each to a separate backend, you still need to check Host selection and `defaultHost` to prevent tenant data mix-ups.
 
-## 23. Kiểm tra mapping bằng curl trước khi đổi DNS
+## 23. Verifying Mapping with `curl` Before Changing DNS
 
-Khi kiểm tra Host trên một Tomcat staging lắng nghe `127.0.0.1:8080`, có thể gửi Host header trực tiếp:
+When testing Hosts on a staging Tomcat listening on `127.0.0.1:8080`, you can send the Host header directly:
 
 ```bash
 curl -i -H 'Host: shop.example.test' \
@@ -636,9 +636,9 @@ curl -i -H 'Host: api.example.test' \
   http://127.0.0.1:8080/v1/
 ```
 
-Phép thử này kiểm tra HTTP Host mapping trong Tomcat, **không kiểm tra DNS hoặc TLS hostname verification**.
+This test verifies HTTP Host mapping in Tomcat; **it does not test DNS or TLS hostname verification**.
 
-Để kiểm tra HTTPS trực tiếp bằng cả hostname/SNI và IP mong muốn (với certificate và CA tin cậy đã được cấu hình), có thể dùng:
+To test HTTPS directly with both hostname/SNI and target IP (with configured certificates and trusted CA), use:
 
 ```bash
 curl -i --resolve shop.example.test:8443:127.0.0.1 \
@@ -648,22 +648,22 @@ curl -i --resolve api.example.test:8443:127.0.0.1 \
   https://api.example.test:8443/
 ```
 
-`--resolve` cho curl dùng IP được chỉ định mà vẫn giữ hostname URL để kiểm tra certificate/SNI theo cấu hình TLS; không dùng `-k` để bỏ xác minh chứng chỉ rồi kết luận HTTPS an toàn.
+`--resolve` tells curl to use the specified IP while preserving the URL hostname to verify the certificate/SNI per TLS configuration; do not use `-k` to skip certificate verification and conclude HTTPS is secure.
 
-Các bài test cần đối chiếu response đặc trưng của Context và log; HTTP 200 chưa chứng minh client được route đúng Host nếu cả hai Host trả cùng nội dung. Dùng endpoint hoặc header chẩn đoán nội bộ không lộ dữ liệu nhạy cảm để phân biệt.
+Tests must compare Context-specific responses and logs; HTTP 200 does not prove a client was routed to the right Host if both Hosts return identical content. Use an internal diagnostic endpoint or header that does not leak sensitive data to tell them apart.
 
-## 24. Xác minh host và Context thực tế trong log
+## 24. Verifying Actual Host and Context in Logs
 
-Khi Host routing sai, kiểm tra nhiều lớp:
+When Host routing fails, inspect multiple layers:
 
-- Access log tại edge/proxy: hostname public, backend được chọn, status.
-- Access log trong Tomcat: request host, URI, virtual host và Context nếu log pattern hỗ trợ.
-- Catalina/Host deploy logs: Host đã start chưa, appBase có scan đúng không, WAR/Context được triển khai hay không.
-- Host Manager Text API `list`: Host đã được đăng ký và trạng thái.
-- Network: Connector bind, DNS, proxy route và firewall.
-- TLS: SNI/certificate ở edge hoặc Connector tương ứng.
+- Edge/proxy access log: public hostname, selected backend, status.
+- Tomcat access log: request host, URI, virtual host, and Context if supported by the log pattern.
+- Catalina/Host deploy logs: whether the Host started, `appBase` scanned properly, and WAR/Context deployed.
+- Host Manager Text API `list`: registered Hosts and status.
+- Network: Connector bind, DNS, proxy route, and firewall.
+- TLS: SNI/certificate at edge or corresponding Connector.
 
-Một `AccessLogValve` có thể được đặt ở Engine, Host hoặc Context, với phạm vi ghi log khác nhau. Ví dụ cấu hình một Host có access log riêng:
+An `AccessLogValve` can be placed at Engine, Host, or Context level with different logging scopes. Example configuring a dedicated access log for one Host:
 
 ```xml
 <Host name="shop.example.test"
@@ -681,31 +681,31 @@ Một `AccessLogValve` có thể được đặt ở Engine, Host hoặc Context
 </Host>
 ```
 
-Vị trí ghi log phải writable bởi tài khoản chạy Tomcat, có rotation/retention phù hợp. Nếu đặt nhiều Valve, tránh log trùng ngoài ý muốn. Không log thông tin đăng nhập, session ID hoặc Authorization header.
+Log directories must be writable by the Tomcat runtime account, with appropriate rotation/retention. If placing multiple Valves, avoid unintended duplicate logs. Do not log credentials, session IDs, or Authorization headers.
 
-## 25. Quyền filesystem và hardening khi tạo Host
+## 25. Filesystem Permissions and Hardening When Creating Hosts
 
-Một Host có thể yêu cầu appBase riêng. Nếu tài khoản chạy Tomcat có quyền ghi quá rộng, một vụ xâm nhập WAR có thể thay WAR hoặc tạo tài nguyên triển khai mới.
+A Host may require its own `appBase`. If the Tomcat runtime account has overly broad write permissions, a compromised WAR could overwrite WARs or create new deployment resources.
 
-Mô hình được khuyến nghị cho production kiểm soát bằng CI/CD:
+Recommended model for CI/CD-controlled production:
 
-| Đường dẫn | Chủ sở hữu lý tưởng | Quyền Tomcat |
+| Path | Ideal Owner | Tomcat Permissions |
 |---|---|---|
-| `CATALINA_HOME/bin`, `lib` | root/installer/deployer | Chỉ đọc/thực thi cần thiết |
-| `CATALINA_BASE/conf`, `server.xml` | ops/deployer | Đọc, không ghi |
-| appBase/WAR đã phê duyệt | CI/deployer | Đọc; không ghi nếu deployment immutable |
-| `logs`, `work`, `temp` | Service account hoặc policy riêng | Ghi theo nhu cầu |
-| TLS keystore/private key | PKI/ops | Đọc đúng file cần thiết |
-| Host Manager app | Package/deployer | Không ghi artifact |
-| File upload của ứng dụng | Phân vùng dữ liệu riêng | Ghi đúng vùng, không đặt trong appBase |
+| `CATALINA_HOME/bin`, `lib` | root/installer/deployer | Read/execute only as needed |
+| `CATALINA_BASE/conf`, `server.xml` | ops/deployer | Read, no write |
+| Approved `appBase`/WARs | CI/deployer | Read; no write for immutable deployments |
+| `logs`, `work`, `temp` | Service account or dedicated policy | Write as needed |
+| TLS keystore/private key | PKI/ops | Read only required files |
+| Host Manager app | Package/deployer | Do not write artifacts |
+| Application file uploads | Separate data partition | Write to dedicated area, not inside `appBase` |
 
-Nếu muốn Host Manager tự thêm appBase, tạo Manager cho host mới hoặc Persist cấu hình, thao tác có thể vướng mô hình read-only. Đây là **trade-off kiến trúc**: không tự nâng Tomcat lên root hoặc cấp quyền sửa `server.xml` chỉ để Host Manager tiện hơn.
+If you want Host Manager to auto-create `appBase`, create Manager for new hosts, or Persist config, operations may conflict with a read-only model. This is an **architectural trade-off**: do not elevate Tomcat to root or grant write access to `server.xml` just to make Host Manager more convenient.
 
-Nếu cần admin động, hãy cung cấp một control plane có phân quyền, audit và workflow được phê duyệt, thay vì mở rộng quyền của web-facing JVM.
+If dynamic administration is required, provide a control plane with RBAC, auditing, and approved workflows rather than expanding permissions of the web-facing JVM.
 
-## 26. Nhiều node Tomcat: Host Manager không tự đồng bộ cluster
+## 26. Multiple Tomcat Nodes: Host Manager Does Not Auto-Sync Clusters
 
-Trong một hệ thống có ba node Tomcat phía sau load balancer, Host Manager trên **node A** chỉ thao tác container của node A, trừ khi có hệ thống bên ngoài chủ động triển khai/cấu hình các node khác.
+In a system with three Tomcat nodes behind a load balancer, Host Manager on **node A** only operates on node A's container unless an external system actively deploys/configures the other nodes.
 
 ```mermaid
 flowchart TB
@@ -717,115 +717,115 @@ flowchart TB
     LB --> A
     LB --> B
     LB --> C
-    CFG -. "Đồng bộ config + WAR" .-> A
-    CFG -. "Đồng bộ config + WAR" .-> B
-    CFG -. "Đồng bộ config + WAR" .-> C
+    CFG -. "Sync config + WAR" .-> A
+    CFG -. "Sync config + WAR" .-> B
+    CFG -. "Sync config + WAR" .-> C
 ```
 
-Nếu thêm một Host chỉ ở node A nhưng load balancer tiếp tục gửi request đến B/C, người dùng có thể gặp kết quả không nhất quán: Host mặc định, 404, certificate mismatch hoặc ứng dụng khác.
+If a Host is added only on node A while the load balancer continues sending requests to B/C, users may experience inconsistent results: default Host, 404, certificate mismatch, or another application.
 
-Các yếu tố cần triển khai đồng bộ:
+Elements that must be deployed consistently:
 
-- DNS và route ở edge/load balancer.
-- Host name/alias và defaultHost của mỗi node.
-- appBase/Context/WAR phiên bản tương ứng.
-- TLS/SNI ở vị trí thực sự kết thúc HTTPS.
-- Session strategy: sticky session, replication hoặc external session store nếu cần.
-- Access logging và monitoring per host.
-- Cấu hình proxy trust và firewall.
+- DNS and edge/load-balancer routes.
+- Host name/alias and `defaultHost` on each node.
+- Matching `appBase`/Context/WAR versions.
+- TLS/SNI where HTTPS actually terminates.
+- Session strategy: sticky sessions, replication, or external session store if needed.
+- Per-host access logging and monitoring.
+- Proxy trust configuration and firewalls.
 
-**Host Manager không phải một distributed control plane.** Với production cluster, ưu tiên pipeline áp dụng cấu hình từng node và có kiểm tra drift/rollback.
+**Host Manager is not a distributed control plane.** For production clusters, prefer pipelines that apply configuration per node with drift checks and rollback.
 
-## 27. Troubleshooting theo triệu chứng
+## 27. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Path |
 |---|---|---|
-| `/host-manager/html` trả 404 | Host Manager chưa được cài/deploy, sai Context hoặc chưa start | Kiểm tra package/webapp và deploy logs |
-| Trả 401 hoặc hiện cửa sổ đăng nhập | Chưa cung cấp credential hoặc Realm không xác thực | Realm/user credentials, authentication flow |
-| Trả 403 | Thiếu `admin-gui`/`admin-script` hoặc bị IP restriction Valve chặn | Role và nguồn IP thực tế |
-| Host có trong list nhưng request vào defaultHost | Host header sai, alias thiếu hoặc proxy không forward đúng | `curl -H 'Host: ...'`, proxy route, Engine config |
-| Thêm Host báo lỗi appBase | Đường dẫn không tồn tại, không có quyền tạo/đọc/ghi hoặc tham số không phù hợp | Filesystem, ACL, Tomcat logs |
-| Thêm Host runtime thành công, restart thì biến mất | Chưa Persist hoặc cấu hình bền vững khác runtime | `server.xml`, quy trình IaC |
-| Stop Host khiến nhiều ứng dụng mất truy cập | Host chứa nhiều Context | Xem phạm vi Host trước khi Stop |
-| Remove Host nhưng file vẫn tồn tại | Loại host runtime không đồng nghĩa xóa artifact/dữ liệu | AppBase, backup và quy trình cleanup riêng |
-| HTTP vào đúng Host nhưng HTTPS lỗi certificate | TLS SNI/certificate riêng với HTTP Host mapping | TLS endpoint, SSLHostConfig, SAN |
-| `curl --resolve` thành công, DNS vẫn sai | DNS record, TTL hoặc proxy chưa đổi | DNS authoritative/cache và edge route |
-| 502 từ reverse proxy | Backend down, sai port, TLS hoặc timeout | Proxy logs và Connector status |
-| Host Manager thao tác được trên node A nhưng không trên node B | Cấu hình hoặc role/manager không đồng nhất | IaC rollout, deploy và node inventory |
-| Persist thất bại | Không có quyền sửa file hoặc Tomcat không hỗ trợ đường ghi mong muốn | Logs, `server.xml`, filesystem policy |
-| Host thêm được nhưng app trả 404 | Không có Context đúng path, WAR không deploy hoặc docBase sai | appBase, deployOnStartup/autoDeploy, context logs |
-| Alias chạy ở HTTP nhưng không qua HTTPS | DNS/proxy/certificate SAN/SNI thiếu cho alias | Cert chain, edge routing và SSLHostConfig |
-| Đăng nhập GUI thành công nhưng Text API bị từ chối | Tài khoản chỉ có `admin-gui` | Phân biệt admin-gui và admin-script |
+| `/host-manager/html` returns 404 | Host Manager not installed/deployed, wrong Context, or not started | Check package/webapp and deploy logs |
+| Returns 401 or login prompt | Credentials not provided or Realm did not authenticate | Realm/user credentials, authentication flow |
+| Returns 403 | Missing `admin-gui`/`admin-script` or blocked by IP restriction Valve | Roles and actual source IP |
+| Host appears in list but requests hit `defaultHost` | Wrong Host header, missing alias, or proxy not forwarding properly | `curl -H 'Host: ...'`, proxy route, Engine config |
+| Adding Host reports `appBase` error | Path does not exist, lacks create/read/write permission, or invalid parameter | Filesystem, ACL, Tomcat logs |
+| Runtime Host add succeeds, disappears after restart | Not persisted or persistent config differs from runtime | `server.xml`, IaC workflow |
+| Stopping Host breaks access to multiple apps | Host contains multiple Contexts | Review Host scope before Stop |
+| Removed Host yet files remain on disk | Removing runtime host does not delete artifacts/data | `appBase`, backups, and separate cleanup process |
+| HTTP hits right Host but HTTPS fails certificate check | TLS SNI/certificate is separate from HTTP Host mapping | TLS endpoint, `SSLHostConfig`, SAN |
+| `curl --resolve` works, DNS still wrong | DNS record, TTL, or proxy not updated | Authoritative/cached DNS and edge route |
+| 502 from reverse proxy | Backend down, wrong port, TLS, or timeout | Proxy logs and Connector status |
+| Host Manager works on node A but not node B | Inconsistent configuration or roles/manager across nodes | IaC rollout, deploy, and node inventory |
+| Persist fails | Lacks file write permission or Tomcat does not support desired write path | Logs, `server.xml`, filesystem policy |
+| Host added but app returns 404 | No Context at path, WAR not deployed, or wrong `docBase` | `appBase`, `deployOnStartup`/`autoDeploy`, context logs |
+| Alias works on HTTP but not HTTPS | Missing DNS/proxy/certificate SAN/SNI for alias | Cert chain, edge routing, and `SSLHostConfig` |
+| GUI login succeeds but Text API is denied | Account only has `admin-gui` | Distinguish `admin-gui` vs. `admin-script` |
 
-Phân biệt **mã HTTP do proxy trả** với **mã do Host Manager/Tomcat trả**. Luôn đối chiếu log ở đúng tầng; không sửa bảo mật để “hết 403” trước khi xác định request bị chặn do role hay policy mạng.
+Distinguish **HTTP codes returned by the proxy** from **codes returned by Host Manager/Tomcat**. Always cross-check logs at the proper layer; do not weaken security settings to "clear a 403" before determining whether the request was blocked by role or network policy.
 
-## 28. Quy trình thay đổi production có kiểm soát
+## 28. Controlled Production Change Process
 
-Một quy trình quản trị Host an toàn có thể triển khai như sau:
+A safe Host management process can be implemented as follows:
 
-1. **Ghi nhận yêu cầu:** hostname/aliases, mục đích, chủ sở hữu, appBase, URL Context và thời hạn vận hành.
-2. **Xác minh tên miền:** DNS ownership, certificate/SNI, route của proxy và nguy cơ trùng Host.
-3. **Thiết kế quyền:** ai được dùng GUI/Text API; có cần Host Manager hay cấu hình qua CI/CD là đủ.
-4. **Chuẩn bị artifact:** WAR, Context descriptor, JNDI Resource và file permissions.
-5. **Thử trên staging:** Host mapping với `curl -H 'Host: ...'`, TLS với `--resolve`, smoke test nghiệp vụ.
-6. **Chuẩn bị rollback:** bản `server.xml` cũ, artifact cũ, cấu hình proxy và DNS.
-7. **Triển khai từng bước:** thay đổi cấu hình trên node có kiểm soát; tránh Stop/Remove host đang nhận tải mà không drain traffic.
-8. **Kiểm chứng:** trạng thái Host, Context, TLS, access log, lỗi 4xx/5xx và health checks.
-9. **Kiểm tra persistence:** restart/canary restart để đảm bảo Host thực sự tồn tại sau khởi động.
-10. **Hoàn tất audit:** ghi thời điểm, actor, change ID, kết quả kiểm thử và cấu hình cuối.
+1. **Capture request:** hostname/aliases, purpose, owner, `appBase`, Context URLs, and operational lifetime.
+2. **Verify domain:** DNS ownership, certificate/SNI, proxy routes, and Host collision risk.
+3. **Design permissions:** who uses GUI/Text API; whether Host Manager is needed or CI/CD config suffices.
+4. **Prepare artifacts:** WAR, Context descriptor, JNDI Resources, and file permissions.
+5. **Test in staging:** Host mapping with `curl -H 'Host: ...'`, TLS with `--resolve`, business smoke tests.
+6. **Prepare rollback:** old `server.xml`, old artifacts, proxy config, and DNS.
+7. **Roll out incrementally:** apply config changes on controlled nodes; avoid Stop/Remove on loaded hosts without draining traffic.
+8. **Verify:** Host state, Contexts, TLS, access logs, 4xx/5xx errors, and health checks.
+9. **Check persistence:** restart/canary restart to ensure the Host genuinely survives startup.
+10. **Complete audit:** record timestamp, actor, change ID, test results, and final configuration.
 
-Nếu hostname quản trị phải truy cập từ xa, dùng VPN/bastion/SSH tunnel, MFA (ở lớp điều khiển phù hợp), tài khoản tách biệt và giới hạn mạng. Đừng tự động biến Host Manager thành public route chỉ để giảm thao tác SSH.
+If administrative hostnames must be accessed remotely, use VPN/bastion/SSH tunnels, MFA (at the appropriate control layer), separate accounts, and network restrictions. Never turn Host Manager into a public route merely to avoid SSH steps.
 
-## 29. Bài thực hành: tạo và xác minh virtual host trên staging
+## 29. Lab Exercise: Creating and Verifying a Virtual Host on Staging
 
-Bài thực hành tập trung vào **quan sát routing**, không cần mở quyền quản trị công khai.
+This lab focuses on **observing routing** without exposing administrative interfaces publicly.
 
-### Chuẩn bị
+### Preparation
 
-- Một Tomcat staging có Host mặc định hoạt động.
-- Hai tên thử nghiệm `shop.example.test` và `api.example.test`.
-- Hai WAR đơn giản với endpoint trả dấu hiệu phân biệt, ví dụ `name=shop` và `name=api`.
-- Người vận hành có quyền thay cấu hình của staging, không dùng credential production.
-- Nếu Host Manager không cài, có thể cấu hình hai `Host` bằng `server.xml` thay vì cài một giao diện quản trị mới.
+- A staging Tomcat with a working default Host.
+- Two test names `shop.example.test` and `api.example.test`.
+- Two simple WARs with endpoints returning distinguishing markers, e.g., `name=shop` and `name=api`.
+- An operator authorized to modify staging configuration, without using production credentials.
+- If Host Manager is not installed, configure two `Host` elements in `server.xml` rather than installing a new admin interface.
 
-### Thực hiện
+### Execution
 
-1. Xem `Engine name` và `defaultHost` của staging.
-2. Tạo appBase riêng cho hai Host bằng pipeline/deployer.
-3. Cấu hình hai Host với hai hostname khác nhau và `autoDeploy`/`deployOnStartup` theo kế hoạch.
-4. Khởi động lại staging nếu dùng cấu hình tĩnh; nếu thử Host Manager, chỉ dùng qua loopback/tunnel và role phù hợp.
-5. Deploy `ROOT.war` khác nhau vào từng appBase.
-6. Gửi hai request `curl -H 'Host: ...'` đến cùng Connector 8080.
-7. Gửi request với hostname không tồn tại để quan sát hành vi `defaultHost`.
-8. Thêm Alias cho shop, thử lại với hostname alias.
-9. Nếu có HTTPS, dùng `curl --resolve` để kiểm tra hostname/certificate/SNI riêng.
-10. Kiểm tra danh sách Host qua giao diện được cấp phép, log deploy và access log.
-11. Diễn tập restart để xác minh Host tồn tại từ cấu hình bền vững.
-12. Xóa cấu hình thử nghiệm, xác nhận file/routing trở lại trạng thái ban đầu và ghi kết quả.
+1. Inspect the staging `Engine name` and `defaultHost`.
+2. Create separate `appBase` directories for the two Hosts via pipeline/deployer.
+3. Configure two Hosts with distinct hostnames and planned `autoDeploy`/`deployOnStartup`.
+4. Restart staging if using static configuration; if testing Host Manager, use it only over loopback/tunnel with the proper role.
+5. Deploy different `ROOT.war` files into each `appBase`.
+6. Send two `curl -H 'Host: ...'` requests to the same Connector 8080.
+7. Send a request with a nonexistent hostname to observe `defaultHost` behavior.
+8. Add an `Alias` for shop, then retry with the alias hostname.
+9. If HTTPS is available, use `curl --resolve` to check hostname/certificate/SNI separately.
+10. Inspect the Host list through an authorized interface, deploy logs, and access logs.
+11. Rehearse a restart to confirm Hosts persist from durable configuration.
+12. Remove test configuration, verify files/routing return to their initial state, and record results.
 
-**Kết quả kỳ vọng:** cùng IP/port có thể phục vụ hai ứng dụng khác nhau do Host header chọn Host; Host Manager và cấu hình tĩnh có thể quản trị Host; thêm Host không tự cấp DNS hoặc certificate; và thay đổi chỉ trong runtime có thể mất sau restart nếu không persist.
+**Expected outcome:** the same IP/port can serve two different applications because the Host header selects the Host; both Host Manager and static config can manage Hosts; adding a Host does not auto-provision DNS or certificates; and runtime-only changes can disappear after a restart if not persisted.
 
-## 30. Checklist Host Manager và virtual host cho production
+## 30. Production Checklist for Host Manager and Virtual Hosts
 
-- [ ] Phân biệt Connector, Engine, Host và Context; hiểu Host khác Context path.
-- [ ] Engine có `defaultHost` hợp lệ, không để host mặc định vô tình lộ nội dung nhạy cảm.
-- [ ] Mỗi hostname/alias đã được phê duyệt và DNS/proxy route nhất quán.
-- [ ] Không dùng Host header như bằng chứng xác thực danh tính người dùng.
-- [ ] Tách TLS SNI/SSLHostConfig khỏi HTTP virtual host mapping.
-- [ ] Certificate SAN bao phủ hostname/alias mà client thực sự truy cập.
-- [ ] Host Manager chỉ tồn tại khi có nhu cầu; không public trực tiếp qua Internet.
-- [ ] Giữ IP restriction Valve và chỉ cho phép từ bastion/VPN/tunnel có kiểm soát.
-- [ ] Tài khoản `admin-gui` và `admin-script` phân tách theo công việc.
-- [ ] Không cấp role Manager/Host Manager rộng hơn nhu cầu.
-- [ ] Có audit log/correlation và bảo vệ credential quản trị.
-- [ ] appBase của các Host tách biệt, có owner/permission đúng và không chồng cây deploy.
-- [ ] Quyết định rõ `autoDeploy`, `deployOnStartup`, `unpackWARs` và `deployXML`.
-- [ ] Không cấp quyền ghi `server.xml` cho Tomcat một cách tùy tiện chỉ vì muốn Persist.
-- [ ] Phân biệt Host Manager với Manager và tác động Stop/Remove đến nhiều Context.
-- [ ] Xác minh cấu hình runtime và cấu hình bền vững sau restart.
-- [ ] Cấu hình Host/Context/WAR/edge nhất quán trên mọi Tomcat node.
-- [ ] Có staging test bằng Host header, `--resolve` và HTTP/TLS check.
-- [ ] Có kế hoạch drain traffic, canary, rollback và thay đổi đã được phê duyệt.
-- [ ] Chỉ giữ đúng các endpoint quản trị cần thiết trong bề mặt mạng tin cậy.
+- [ ] Distinguish Connector, Engine, Host, and Context; understand Host vs. Context path.
+- [ ] Engine has a valid `defaultHost` that does not inadvertently expose sensitive content.
+- [ ] Every hostname/alias is approved and DNS/proxy routes are consistent.
+- [ ] Host header is never used as proof of user identity.
+- [ ] TLS SNI/`SSLHostConfig` is separated from HTTP virtual host mapping.
+- [ ] Certificate SANs cover all hostnames/aliases clients actually access.
+- [ ] Host Manager exists only when needed; never exposed directly on the Internet.
+- [ ] IP restriction Valve is kept and allows only controlled bastion/VPN/tunnels.
+- [ ] `admin-gui` and `admin-script` accounts are separated by task.
+- [ ] Manager/Host Manager roles are not granted beyond actual need.
+- [ ] Audit logging/correlation and administrative credential protection are in place.
+- [ ] Host `appBase` directories are separated with proper ownership/permissions and no overlapping deploy trees.
+- [ ] `autoDeploy`, `deployOnStartup`, `unpackWARs`, and `deployXML` are explicitly decided.
+- [ ] Write access to `server.xml` is not casually granted to Tomcat just to enable Persist.
+- [ ] Host Manager is distinguished from Manager, and Stop/Remove impact on multiple Contexts is understood.
+- [ ] Runtime configuration and persistent configuration are verified after restart.
+- [ ] Host/Context/WAR/edge configurations are consistent across all Tomcat nodes.
+- [ ] Staging tests cover Host header, `--resolve`, and HTTP/TLS checks.
+- [ ] Traffic drain, canary, rollback plans, and change approvals are in place.
+- [ ] Only required administrative endpoints remain on the trusted network surface.
 
-**Host là đơn vị virtual hosting của Tomcat; Host Manager là công cụ quản trị những đơn vị đó.** Hiểu cách Engine chọn Host từ hostname, cách Host chứa Context, cách cấu hình được persist, và cách DNS/TLS/proxy nằm ngoài Host Manager giúp quản trị nhiều website trên cùng Tomcat một cách rõ ràng. Khi kết hợp giới hạn mạng, role tối thiểu, file permissions và quy trình thay đổi có kiểm toán, quản trị từ xa vẫn có thể thực hiện mà không biến Host Manager thành điểm yếu của toàn bộ server.
+**A Host is Tomcat's unit of virtual hosting; Host Manager is the tool for managing those units.** Understanding how the Engine selects a Host from a hostname, how a Host contains Contexts, how configurations persist, and how DNS/TLS/proxies sit outside Host Manager makes operating multiple websites on one Tomcat straightforward. Combined with network restrictions, least-privilege roles, file permissions, and audited change processes, remote administration can be carried out without turning Host Manager into a server-wide vulnerability.

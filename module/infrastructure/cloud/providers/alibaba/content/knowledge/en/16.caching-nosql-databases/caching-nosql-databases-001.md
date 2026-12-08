@@ -1,48 +1,48 @@
-# Lựa chọn cache, document store, wide-column và search engine trên Alibaba Cloud
+# Choosing Cache, Document Store, Wide-Column, and Search Engine on Alibaba Cloud
 
-Một nền tảng thương mại điện tử thường có bốn kiểu truy cập dữ liệu khác nhau: đọc giá sản phẩm theo ID hàng nghìn lần mỗi giây, lưu đặc điểm sản phẩm có cấu trúc linh hoạt, ghi hàng tỷ sự kiện thiết bị, và tìm kiếm sản phẩm bằng từ khóa có xếp hạng. Dùng một cơ sở dữ liệu cho mọi nhu cầu có thể làm tăng độ trễ, chi phí, độ phức tạp lập chỉ mục và rủi ro vận hành.
+An e-commerce platform typically has four distinct data access patterns: reading product prices by ID thousands of times per second, storing product attributes with a flexible structure, ingesting billions of device events, and searching products by keywords with ranking. Using a single database for every requirement can increase latency, cost, indexing complexity, and operational risk.
 
-Trên Alibaba Cloud, các lựa chọn tiêu biểu gồm **Tair (Redis OSS-compatible)** cho cache/key-value, **ApsaraDB for MongoDB** cho document BSON, **Tablestore Wide Column** hoặc **LindormTable** cho dữ liệu rộng theo khóa, cùng **Alibaba Cloud Elasticsearch** và **Alibaba Cloud OpenSearch** cho search/indexing. Những dịch vụ này có thể bổ sung nhau; không phải mọi hệ thống cần dùng cả sáu, và **RDS vẫn phù hợp làm nguồn dữ liệu giao dịch quan hệ**.
+On Alibaba Cloud, representative choices include **Tair (Redis OSS-compatible)** for cache/key-value, **ApsaraDB for MongoDB** for BSON documents, **Tablestore Wide Column** or **LindormTable** for key-oriented wide data, along with **Alibaba Cloud Elasticsearch** and **Alibaba Cloud OpenSearch** for search/indexing. These services can complement each other; not every system needs to use all six, and **RDS remains well suited as the transactional relational data source**.
 
-Bài thuộc chương **Cache và cơ sở dữ liệu NoSQL** của mô-đun **CLOUD_PROVIDERS_ALIBABA**. Nội dung liên hệ các ứng dụng Spring Boot trên ECS/ACK/Function Compute, VPC, RAM, RDS, OSS, tích hợp sự kiện, bảo mật, scaling, observability và kiểm soát chi phí.
+This lesson belongs to the **Caching and NoSQL Databases** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The content connects Spring Boot applications on ECS/ACK/Function Compute, VPC, RAM, RDS, OSS, event integration, security, scaling, observability, and cost control.
 
-> **Phạm vi:** tham chiếu tài liệu chính thức Alibaba Cloud công bố đến 11/2026. Region, edition, phiên bản engine, quota, backup và giá phải được kiểm tra lại trước production. Các hostname, UID, tài khoản, dung lượng và giá trong ví dụ là giả định, không phải cấu hình cấp thật. Lab chỉ thực hiện trên môi trường được ủy quyền.
+> **Scope:** References official Alibaba Cloud documentation published through 11/2026. Region, edition, engine version, quotas, backup, and pricing must be re-verified before production. Hostnames, UIDs, accounts, capacities, and prices in the examples are hypothetical, not real provisioned configurations. Labs should only be performed on authorized environments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **cache/key-value**, **document store**, **wide-column/wide-table** và **search engine** bằng data model và access pattern.
-2. Ánh xạ từng mô hình tới **Tair, MongoDB, Tablestore, Lindorm, Elasticsearch, OpenSearch** và nhận diện trường hợp RDS vẫn là lựa chọn tốt hơn.
-3. Viết workload profile gồm **read/write QPS, payload, p95/p99, consistency, TTL, data growth, availability, RPO/RTO, query shape và cost**.
-4. Thiết kế **cache-aside, TTL, invalidation, chống stampede/hot key** và đo hiệu quả Tair.
-5. Thiết kế document/index MongoDB, phân biệt **replica set, shard key, sharded cluster, transactions và change streams**.
-6. Chọn partition/primary key/index cho wide-column, phân biệt **local/global secondary index** và search index có độ trễ.
-7. Chọn search solution theo **full-text/tokenization, fuzzy, relevance, facets, log analytics** và giải thích index lag.
-8. Thiết kế **canonical store + derived read models**, đồng bộ thay đổi, bảo mật, kiểm thử failure và tính TCO.
+1. Distinguish **cache/key-value**, **document store**, **wide-column/wide-table**, and **search engine** by data model and access pattern.
+2. Map each model to **Tair, MongoDB, Tablestore, Lindorm, Elasticsearch, OpenSearch** and identify cases where RDS is still the better choice.
+3. Write a workload profile covering **read/write QPS, payload, p95/p99, consistency, TTL, data growth, availability, RPO/RTO, query shape, and cost**.
+4. Design **cache-aside, TTL, invalidation, stampede/hot-key protection** and measure Tair effectiveness.
+5. Design MongoDB documents/indexes, distinguishing **replica set, shard key, sharded cluster, transactions, and change streams**.
+6. Choose partition/primary keys/indexes for wide-column stores, distinguishing **local/global secondary indexes** and search indexes that have latency.
+7. Select a search solution based on **full-text/tokenization, fuzzy matching, relevance, facets, log analytics** and explain index lag.
+8. Design **canonical store + derived read models**, change synchronization, security, failure testing, and TCO calculation.
 
-## 2. Bắt đầu từ workload, không bắt đầu từ tên sản phẩm
+## 2. Start from the Workload, Not from the Product Name
 
-| Đặc điểm | Câu hỏi thiết kế | Ví dụ |
+| Characteristic | Design Question | Example |
 | --- | --- | --- |
-| Access pattern | Lookup key, query nested field, range scan hay full-text? | GET product ID, tìm áo màu xanh |
-| Latency | p95/p99 response và deadline? | p99 dưới 20 ms |
-| Dung lượng | Tổng GB/TB, record size, tốc độ tăng? | 3 TB, tăng 100 GB/tháng |
-| Throughput | Reads/writes per second và burst? | 80.000 reads/s, 5.000 writes/s |
-| Consistency | Có bắt buộc read-after-write hoặc multi-record transaction? | Số dư tài khoản phải đúng |
-| Query flexibility | Query mới có thường xuất hiện? | Filter nhiều thuộc tính, xếp hạng |
-| Data retention | TTL, multi-version, backup, xóa theo chính sách? | Telemetry giữ 90 ngày |
-| Security | Private endpoint, RAM/ACL, DB user, TLS, audit? | Đơn hàng chứa PII |
-| Cost | Giữ node nóng, read/write bill, storage/index copies? | Cost/1 triệu requests |
+| Access pattern | Key lookup, nested field query, range scan, or full-text? | GET product ID, search blue shirt |
+| Latency | p95/p99 response and deadline? | p99 under 20 ms |
+| Capacity | Total GB/TB, record size, growth rate? | 3 TB, growing 100 GB/month |
+| Throughput | Reads/writes per second and bursts? | 80,000 reads/s, 5,000 writes/s |
+| Consistency | Is read-after-write or multi-record transaction mandatory? | Account balance must be accurate |
+| Query flexibility | Do new queries appear frequently? | Multi-attribute filters, ranking |
+| Data retention | TTL, multi-version, backup, policy-based deletion? | Telemetry retained for 90 days |
+| Security | Private endpoint, RAM/ACL, DB user, TLS, audit? | Orders contain PII |
+| Cost | Keeping hot nodes, read/write billing, storage/index copies? | Cost per 1 million requests |
 
-**Quan trọng:** một dữ liệu có thể xuất hiện ở nhiều kho nhưng phải xác định đâu là **source of truth**, đâu là cache, projection hoặc search index có thể tái dựng.
+**Important:** A piece of data can appear in multiple stores, but you must define which one is the **source of truth** and which ones are caches, projections, or search indexes that can be rebuilt.
 
 ~~~mermaid
 flowchart TB
-  API["orders-api chạy ECS / ACK / FC"] --> RDS["RDS: giao dịch gốc"]
+  API["orders-api on ECS / ACK / FC"] --> RDS["RDS: canonical transactions"]
   API --> MONGO["MongoDB: catalog documents"]
-  API --> TAIR["Tair: cache nóng có TTL"]
-  API --> WIDE["Tablestore / Lindorm: event hoặc feed theo key"]
+  API --> TAIR["Tair: hot cache with TTL"]
+  API --> WIDE["Tablestore / Lindorm: key-based events or feeds"]
   RDS --> CDC["Outbox / CDC / MQ"]
   MONGO --> CHANGE["Change streams / event pipeline"]
   CDC --> SEARCH["Elasticsearch / OpenSearch"]
@@ -50,69 +50,69 @@ flowchart TB
   API --> SEARCH
 ~~~
 
-Hình là **một kiến trúc tham chiếu**, không phải chỉ dẫn phải mua tất cả các sản phẩm. Một ứng dụng CRUD nhỏ có thể chỉ cần RDS; thêm kho NoSQL đồng nghĩa thêm **sync lag, drift, IAM, logs, backup, on-call và chi phí**.
+The diagram is **a reference architecture**, not an instruction to buy all products. A small CRUD application may only need RDS; adding NoSQL stores means adding **sync lag, drift, IAM, logs, backup, on-call overhead, and cost**.
 
-## 3. Ma trận so sánh bốn mô hình
+## 3. Comparison Matrix of the Four Models
 
-| Thuộc tính | Cache/key-value | Document store | Wide-column/wide-table | Search/index engine |
+| Attribute | Cache/key-value | Document store | Wide-column/wide-table | Search/index engine |
 | --- | --- | --- | --- | --- |
-| Sản phẩm | Tair Redis OSS-compatible | ApsaraDB for MongoDB | Tablestore Wide Column, LindormTable | Alibaba Cloud Elasticsearch, Alibaba Cloud OpenSearch |
-| Data model | Key → value / Redis String, Hash, List, Set, ZSet | BSON documents, embedded fields/arrays | Ordered row/partition keys, sparse attributes, time versions | Inverted index, text analyzers, columnar/vector tùy sản phẩm |
-| Mẫu đọc chính | GET/SET và các cấu trúc Redis | Document ID, filter field, aggregation | GetRow/GetRange, key prefix, secondary indexes | Search words/relevance, aggregations/facets |
-| Thế mạnh | Latency cực thấp, làm nhẹ database | Schema linh hoạt và query document | Dữ liệu cực lớn, high-ingest/key-oriented access | Search relevance, fuzzy, tokenize, log exploration |
-| Điểm phải cân nhắc | Expire/evict, hot key, consistency | Shard key, index cost, document size | Partition skew, index coverage, consistency | Index lag, heap/shard tuning, chi phí giữ index |
-| Nguồn dữ liệu gốc? | Thường không khi chỉ dùng cache | Có thể | Có thể | Thường là **read model dẫn xuất** |
+| Product | Tair Redis OSS-compatible | ApsaraDB for MongoDB | Tablestore Wide Column, LindormTable | Alibaba Cloud Elasticsearch, Alibaba Cloud OpenSearch |
+| Data model | Key → value / Redis String, Hash, List, Set, ZSet | BSON documents, embedded fields/arrays | Ordered row/partition keys, sparse attributes, time versions | Inverted index, text analyzers, columnar/vector depending on product |
+| Primary read pattern | GET/SET and Redis data structures | Document ID, field filter, aggregation | GetRow/GetRange, key prefix, secondary indexes | Search words/relevance, aggregations/facets |
+| Strengths | Ultra-low latency, offloads database | Flexible schema and document queries | Massive data, high-ingest/key-oriented access | Search relevance, fuzzy matching, tokenization, log exploration |
+| Trade-offs to consider | Expiration/eviction, hot keys, consistency | Shard key, index cost, document size | Partition skew, index coverage, consistency | Index lag, heap/shard tuning, cost of maintaining indexes |
+| Canonical data source? | Usually not when used only as a cache | Possible | Possible | Usually a **derived read model** |
 
-**Không đồng nhất NoSQL với “không có SQL” hoặc “không có transaction”.** Tablestore và Lindorm có những giao diện SQL/index nhất định; MongoDB có atomicity cấp document và hỗ trợ transactions khi phù hợp. Nhưng chúng không mặc nhiên cung cấp đầy đủ JOIN/foreign key/ACID transaction của RDBMS.
+**Do not equate NoSQL with "no SQL" or "no transactions."** Tablestore and Lindorm provide certain SQL/index interfaces; MongoDB has document-level atomicity and supports transactions when appropriate. However, they do not inherently provide the full JOIN/foreign key/ACID transaction capabilities of an RDBMS.
 
-### 3.1 Cây lựa chọn ngắn
+### 3.1 Short Decision Tree
 
 ~~~mermaid
 flowchart TD
-  START["Workload có đặc điểm gì?"] --> TRANS{"Giao dịch nhiều bảng, FK, ACID làm yêu cầu cốt lõi?"}
-  TRANS -->|Có| RDB["RDS / PolarDB trước"]
-  TRANS -->|Không| FT{"Từ khóa, relevance, fuzzy, facets là chính?"}
-  FT -->|Có| ES["Elasticsearch / OpenSearch"]
-  FT -->|Không| KEY{"Lookup theo key cực nhanh, dữ liệu tái tạo được?"}
-  KEY -->|Có| CACHE["Tair cache"]
-  KEY -->|Không| LARGE{"Rất nhiều rows, key/range/TTL và ingest lớn?"}
-  LARGE -->|Có| WIDE["Tablestore / LindormTable"]
-  LARGE -->|Không| DOC{"Document schema linh hoạt và nested query?"}
-  DOC -->|Có| MONGO["MongoDB"]
-  DOC -->|Không| TEST["PoC RDS + index rồi đo"]
+  START["What are the workload characteristics?"] --> TRANS{"Multi-table transactions, FKs, ACID as core requirements?"}
+  TRANS -->|Yes| RDB["RDS / PolarDB first"]
+  TRANS -->|No| FT{"Keywords, relevance, fuzzy matching, facets primary?"}
+  FT -->|Yes| ES["Elasticsearch / OpenSearch"]
+  FT -->|No| KEY{"Ultra-fast key lookup, rebuildable data?"}
+  KEY -->|Yes| CACHE["Tair cache"]
+  KEY -->|No| LARGE{"Very large row count, key/range/TTL and high ingest?"}
+  LARGE -->|Yes| WIDE["Tablestore / LindormTable"]
+  LARGE -->|No| DOC{"Flexible document schema and nested queries?"}
+  DOC -->|Yes| MONGO["MongoDB"]
+  DOC -->|No| TEST["PoC RDS + indexes and measure"]
 ~~~
 
-Cây này chỉ chọn **ứng viên đầu tiên**. Với một sản phẩm cần nhiều access patterns, có thể dùng RDS hoặc MongoDB làm canonical và xây thêm cache/search read model. Lựa chọn cuối cần **benchmark, failure test, security review và cost model**.
+This tree only selects the **first candidate**. For a product needing multiple access patterns, you can use RDS or MongoDB as the canonical store and build additional cache/search read models. The final choice requires **benchmarks, failure tests, security reviews, and a cost model**.
 
-## 4. Tair (Redis OSS-compatible): cache và dữ liệu nóng
+## 4. Tair (Redis OSS-compatible): Cache and Hot Data
 
-**Tair (Redis OSS-compatible)** là managed service tương thích Redis protocol; có **Redis Open-Source Edition** và **Tair Enterprise Edition**. Các cấu trúc phổ biến gồm String, Hash, List, Set, Sorted Set, Stream; Enterprise có các extension tùy series. Không mặc định mọi series/version hỗ trợ mọi command hoặc data structure mở rộng.
+**Tair (Redis OSS-compatible)** is a managed service compatible with the Redis protocol; it offers **Redis Open-Source Edition** and **Tair Enterprise Edition**. Common data structures include String, Hash, List, Set, Sorted Set, and Stream; Enterprise provides extensions depending on the series. Not every series/version supports all commands or extended data structures by default.
 
-### 4.1 Những workload thường phù hợp
+### 4.1 Typical Suitable Workloads
 
-| Nghiệp vụ | Key/data structure | Lưu ý |
+| Use Case | Key/Data Structure | Notes |
 | --- | --- | --- |
-| Product detail theo ID | String hoặc Hash, product:{id} | TTL + invalidate khi cập nhật |
-| Session | String/Hash với expiry | Bảo vệ token/PII và revoke |
-| Rate limiting | INCR/EXPIRE hoặc Lua atomic script | Định nghĩa window và failure mode |
+| Product detail by ID | String or Hash, product:{id} | TTL + invalidate on update |
+| Session | String/Hash with expiry | Protect tokens/PII and support revocation |
+| Rate limiting | INCR/EXPIRE or atomic Lua script | Define window and failure mode |
 | Leaderboard | Sorted Set | Hot key, memory, ZSET cardinality |
-| Feature flags | String/Hash | Có default khi cache không sẵn sàng |
-| Queue/Stream nhẹ | Redis Stream | Durability, backlog, consumer semantics; cân nhắc MQ |
+| Feature flags | String/Hash | Provide default when cache is unavailable |
+| Lightweight queue/stream | Redis Stream | Durability, backlog, consumer semantics; consider MQ |
 
-**Không mặc định dùng Tair cache làm nơi duy nhất lưu đơn hàng đã thanh toán.** Khi cache bị evict/expire/failover, phải có canonical source hoặc yêu cầu durability đặc biệt được thiết kế và kiểm thử.
+**Do not use Tair cache by default as the sole store for paid orders.** When the cache experiences eviction/expiration/failover, there must be a canonical source or specifically designed and tested durability guarantees.
 
-### 4.2 Chọn edition theo storage media và mục tiêu
+### 4.2 Choosing an Edition by Storage Media and Goals
 
-| Nhóm | Đặc điểm chung | Phù hợp |
+| Group | General Characteristics | Suitable For |
 | --- | --- | --- |
-| Redis Open-Source Edition | Redis semantics chuẩn phổ biến | Ứng dụng Redis hiện có, không cần extension |
-| Tair Enterprise DRAM | Tối ưu độ trễ, data structures nâng cao | Hot data, throughput cao |
-| Enterprise persistent memory | Cân bằng memory/capacity, một số command giới hạn | Dữ liệu lớn hơn, tương thích đã xác minh |
-| Enterprise ESSD/SSD | Tối ưu dung lượng/giá, không phải mọi truy cập đều latency giống DRAM | Warm/cold-like workloads |
+| Redis Open-Source Edition | Standard common Redis semantics | Existing Redis apps not needing extensions |
+| Tair Enterprise DRAM | Optimized latency, advanced data structures | Hot data, high throughput |
+| Enterprise persistent memory | Balances memory/capacity, some command limits | Larger datasets with verified compatibility |
+| Enterprise ESSD/SSD | Optimized capacity/price, not all accesses match DRAM latency | Warm/cold-like workloads |
 
-Theo hướng dẫn lựa chọn Tair cập nhật tháng 8/2026, phải so sánh **latency, persistence và tổng chi phí**, không chỉ giá/GiB. **Redis 4.0-compatible đã kết thúc dịch vụ ngày 25/09/2026**, không chọn làm phiên bản mới.
+According to the Tair selection guide updated August 2026, you must compare **latency, persistence, and total cost**, not just price/GiB. **Redis 4.0-compatible reached end of service on 25/09/2026**; do not choose it as a new version.
 
-### 4.3 Cache-aside và invalidation
+### 4.3 Cache-Aside and Invalidation
 
 ~~~mermaid
 sequenceDiagram
@@ -132,39 +132,39 @@ sequenceDiagram
   API-->>Client: Product data
 ~~~
 
-Khi UPDATE sản phẩm, một cách phổ biến là **commit RDS trước, sau đó DEL cache key**. Tuy nhiên xóa cache **không nguyên tử** với DB commit; request đọc đồng thời có thể ghi lại phiên bản cũ. Với yêu cầu consistency cao, dùng version/updated_at hoặc outbox invalidation và quy định khoảng staleness chấp nhận được. Đừng dùng cache để xác nhận số dư/tồn kho cuối cùng nếu transaction bắt buộc chính xác.
+When updating a product, a common pattern is **commit RDS first, then DEL the cache key**. However, cache deletion is **not atomic** with the DB commit; a concurrent read request can write back the older version. For strict consistency requirements, use version/updated_at or outbox invalidation and define an acceptable staleness window. Do not use cache to validate final balances/inventory if transactions require exact accuracy.
 
 ~~~redis
-# Chỉ chạy trong instance Tair lab được ủy quyền.
+# Run only in an authorized lab Tair instance.
 SETEX product:demo:123 120 "{\"id\":\"123\",\"price\":199000}"
 GET product:demo:123
 TTL product:demo:123
 DEL product:demo:123
 ~~~
 
-### 4.4 Các sự cố cache đặc trưng
+### 4.4 Classic Cache Failure Modes
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Phenomenon | Cause | Mitigation |
 | --- | --- | --- |
-| Cache penetration | Request key không tồn tại → luôn miss | Negative cache TTL ngắn, validate input, Bloom filter |
-| Cache stampede/breakdown | Hot key hết hạn, nhiều request đổ vào DB | Singleflight/lock, stale-while-revalidate |
-| Cache avalanche | Nhiều keys hết hạn cùng lúc, backend quá tải | TTL jitter, staggered warmup, backpressure |
-| Hot key | Một shard/key nhận QPS rất lớn | Local cache, hot-key analysis, phân bố requests |
-| Big key | Một value/hash/list quá lớn | Chia object, giới hạn cardinality, tránh lệnh nặng |
-| Eviction | Hết memory, keys bị đẩy ra | Sizing, eviction policy, alerts |
-| Stale value | Cache chưa được invalidate | TTL, version, CDC/outbox invalidation |
+| Cache penetration | Requests for nonexistent keys → always miss | Short negative cache TTL, input validation, Bloom filter |
+| Cache stampede/breakdown | Hot key expires, many requests hit DB | Singleflight/lock, stale-while-revalidate |
+| Cache avalanche | Many keys expire simultaneously, backend overloaded | TTL jitter, staggered warmup, backpressure |
+| Hot key | One shard/key receives massive QPS | Local cache, hot-key analysis, distribute requests |
+| Big key | A single value/hash/list is too large | Split objects, bound cardinality, avoid heavy commands |
+| Eviction | Out of memory, keys evicted | Sizing, eviction policy, alerts |
+| Stale value | Cache not invalidated | TTL, versioning, CDC/outbox invalidation |
 
-### 4.5 Vận hành và đo đạc
+### 4.5 Operations and Measurement
 
-HA replicas, failover, sharding và backup phụ thuộc kiến trúc instance. Replica giúp phục hồi lỗi nhưng **không thay backup**; shard tăng capacity nhưng một hot slot vẫn có thể nghẽn. Redis Cluster multi-key/Lua operations có thể yêu cầu keys cùng hash slot.
+HA replicas, failover, sharding, and backups depend on instance architecture. Replicas help recover from failures but **do not replace backups**; sharding increases capacity, yet a single hot slot can still bottleneck. Redis Cluster multi-key/Lua operations may require keys to reside in the same hash slot.
 
-Chỉ truy cập qua **VPC/private endpoint**, whitelist/credentials/TLS phù hợp với instance; không để mật khẩu trong Git. Theo dõi **cache hit rate, latency p95/p99, used memory, evictions, expire distribution, connected clients, slow commands, replication events**, và quan trọng nhất **RDS QPS khi cache outage**. Hit rate cao không đủ nếu cache trả dữ liệu giá sai hoặc p99 rất xấu.
+Access only via **VPC/private endpoint**, with instance-appropriate whitelists/credentials/TLS; never store passwords in Git. Monitor **cache hit rate, p95/p99 latency, used memory, evictions, expire distribution, connected clients, slow commands, replication events**, and most importantly **RDS QPS during a cache outage**. A high hit rate is not enough if the cache serves wrong prices or p99 is poor.
 
-## 5. ApsaraDB for MongoDB: document store linh hoạt
+## 5. ApsaraDB for MongoDB: Flexible Document Store
 
-**ApsaraDB for MongoDB** hỗ trợ giao thức MongoDB để lưu tài liệu **BSON**, gồm các object lồng nhau, array và các thuộc tính khác nhau theo từng document. Sản phẩm phù hợp cho catalog, hồ sơ người dùng, nội dung CMS, metadata, cấu hình ứng dụng hoặc một nghiệp vụ có aggregate tự nhiên theo document.
+**ApsaraDB for MongoDB** supports the MongoDB protocol for storing **BSON** documents, including nested objects, arrays, and attributes that vary per document. It fits catalogs, user profiles, CMS content, metadata, application configs, or domains with natural document aggregates.
 
-### 5.1 Ví dụ model sản phẩm
+### 5.1 Product Model Example
 
 ~~~json
 {
@@ -185,24 +185,24 @@ Chỉ truy cập qua **VPC/private endpoint**, whitelist/credentials/TLS phù h�
 }
 ~~~
 
-Với **electronics**, attributes có thể chứa CPU/RAM/warranty thay vì fabric/fit. MongoDB không yêu cầu mọi document có bộ field giống nhau, nhưng điều đó **không có nghĩa miễn schema governance**. Cần version field, validation, mandatory business constraints, index và quy tắc chuyển đổi version.
+For **electronics**, attributes might contain CPU/RAM/warranty instead of fabric/fit. MongoDB does not require every document to have the exact same set of fields, but that **does not mean skipping schema governance**. You need version fields, validation, mandatory business constraints, indexes, and version migration rules.
 
-### 5.2 Embed hay reference?
+### 5.2 Embed or Reference?
 
-| Tình huống | Cân nhắc embed | Cân nhắc reference |
+| Scenario | Consider Embedding | Consider Referencing |
 | --- | --- | --- |
-| Product có vài variants luôn đọc cùng | Tốt, lấy một lần | Không bắt buộc |
-| User có vài số liên hệ | Có thể phù hợp | Tách nếu ownership/PII khác nhau |
-| Order có hàng triệu audit events | **Không** nhét tất cả vào order document | Collection log riêng theo orderId/time |
-| Seller được nhiều product chia sẻ | Snapshot vài field cần ổn định | sellerId reference để tránh data duplication quá nhiều |
-| Giao dịch xuyên aggregates | Không giải quyết chỉ bằng embed nếu nhiều nguồn | Transaction phù hợp hoặc RDS làm canonical |
+| Product with a few variants always read together | Good, fetched in one read | Not mandatory |
+| User with a few contact numbers | Potentially suitable | Separate if ownership/PII differs |
+| Order with millions of audit events | **Do not** stuff all into the order document | Separate log collection by orderId/time |
+| Seller shared across many products | Snapshot a few stable fields | sellerId reference to avoid excessive data duplication |
+| Cross-aggregate transactions | Cannot solve via embedding alone across multiple sources | Appropriate transactions or RDS as canonical |
 
-Embed giảm round-trip đọc aggregate nhưng document quá lớn gây **large update, write amplification và giới hạn BSON document size**. Reference tách vòng đời nhưng tăng số queries và rủi ro ứng dụng cần tự join/enrich.
+Embedding reduces read round-trips for an aggregate, but oversized documents cause **large updates, write amplification, and BSON document size limits**. Referencing separates lifecycles, but increases query count and requires the application to join/enrich.
 
-### 5.3 Truy vấn MongoDB theo index
+### 5.3 Querying MongoDB with Indexes
 
 ~~~javascript
-// Chỉ chạy trên MongoDB lab. Giá trị và collection là giả định.
+// Run only on a lab MongoDB instance. Values and collections are hypothetical.
 db.products.insertOne({
   _id: "p-123",
   category: "clothing",
@@ -212,51 +212,51 @@ db.products.insertOne({
   updatedAt: new Date()
 });
 
-// Query thường thấy: equality category + range price.
+// Common query: category equality + price range.
 db.products.createIndex({category: 1, price: 1});
 db.products.find(
   {category: "clothing", price: {$gte: 100000, $lte: 300000}},
   {_id: 1, name: 1, price: 1}
 ).limit(20);
 
-// Kiểm tra query planner và scanned documents.
+// Inspect query planner and scanned documents.
 db.products.find({category: "clothing"}).explain("executionStats");
 ~~~
 
-Index (category, price) hữu ích cho query có category equality rồi price range, nhưng **không tự tối ưu mọi truy vấn**. Nhiều indexes làm tăng storage và chi phí write. Kiểm tra **IXSCAN/COLLSCAN, totalDocsExamined, p95, disk IOPS**, không chỉ nhìn câu SQL-like query chạy được.
+An index on `(category, price)` helps queries with category equality followed by a price range, but **does not automatically optimize every query**. Too many indexes increase storage and write costs. Check **IXSCAN/COLLSCAN, totalDocsExamined, p95, and disk IOPS**, not just whether the query runs.
 
-### 5.4 Các kiến trúc MongoDB
+### 5.4 MongoDB Topologies
 
-| Kiểu | Thành phần | Khi chọn |
+| Type | Components | When to Choose |
 | --- | --- | --- |
-| Standalone | Một node | Lab, development hoặc dữ liệu non-critical; không HA |
-| Replica set | Primary, secondaries và failover | Production chưa cần dữ liệu chia nhiều shards |
-| Sharded cluster | mongos routers, config servers và shards (thường mỗi shard là replica set) | Dung lượng/write/read throughput vượt một replica set |
+| Standalone | Single node | Lab, development, or non-critical data; no HA |
+| Replica set | Primary, secondaries, and failover | Production before data needs sharding across shards |
+| Sharded cluster | mongos routers, config servers, and shards (typically each shard is a replica set) | Storage/write/read throughput exceeds one replica set |
 
-Tài liệu MongoDB Alibaba Cloud cập nhật **09/2026** phân biệt rõ ba topology. Với sharding, **mongos** định tuyến queries; cần shard key đủ cardinality và phân phối writes tốt. Nếu dùng shard key tuần tự tăng hoặc một tenant chiếm quá lớn tải, một shard/partition có thể thành hotspot; thêm shard nodes không tự sửa model.
+Alibaba Cloud MongoDB documentation updated **09/2026** clearly distinguishes these three topologies. With sharding, **mongos** routes queries; you need a shard key with sufficient cardinality and good write distribution. If you use a monotonically increasing shard key or one tenant dominates load, a shard/partition can become a hotspot; adding shard nodes alone will not fix the model.
 
-### 5.5 Consistency, transactions và durability
+### 5.5 Consistency, Transactions, and Durability
 
-- Các thao tác cập nhật trên **một document** có atomicity hữu ích khi gom đúng aggregate.
-- MongoDB hỗ trợ **multi-document transactions** trên các topology/versions thích hợp, nhưng cross-shard transaction tăng overhead; kiểm tra transaction limits và performance.
-- **Read concern, write concern, read preference** thay đổi read visibility và durability/failover trade-offs. Không coi mọi secondary read là mới nhất.
-- Replica set **không thay backup**: accidental DELETE vẫn có thể replicate; lên lịch backup, retention/PITR theo edition và diễn tập restore.
-- **Change streams** (theo điều kiện topology/version) cho phép subscribe insert/update/delete phục vụ sync cache/search; cần resume token, checkpoint, duplicate handling và full rebuild khi oplog window không đủ.
+- Updates to a **single document** provide useful atomicity when aggregates are modeled properly.
+- MongoDB supports **multi-document transactions** on suitable topologies/versions, though cross-shard transactions add overhead; check transaction limits and performance.
+- **Read concern, write concern, and read preference** alter read visibility and durability/failover trade-offs. Do not assume every secondary read reflects the latest state.
+- A replica set **does not replace backups**: accidental DELETEs still replicate; schedule backups, retention/PITR per edition, and practice restores.
+- **Change streams** (subject to topology/version support) let you subscribe to inserts/updates/deletes to sync caches/search; they require resume tokens, checkpoints, duplicate handling, and full rebuilds when the oplog window is insufficient.
 
-### 5.6 Khi nào không nên dùng MongoDB?
+### 5.6 When Should You Avoid MongoDB?
 
-Nếu nghiệp vụ chính là nhiều **JOIN, foreign key, transaction nhiều bảng, báo cáo SQL và ràng buộc quan hệ**, RDS/PolarDB có thể đơn giản hơn. Nếu chỉ cần cache key-value dễ tái tạo, Tair thường phù hợp hơn. Nếu tìm kiếm dạng **relevance + tokenizer/fuzzy nhiều field**, nên đánh giá search engine chuyên dụng thay vì cố đẩy mọi trường hợp vào document index.
+If your core domain involves heavy **JOINs, foreign keys, multi-table transactions, SQL reporting, and relational constraints**, RDS/PolarDB can be simpler. If you only need rebuildable key-value caching, Tair is usually better suited. If search requires **relevance + tokenizers/fuzzy matching across many fields**, evaluate a dedicated search engine instead of forcing every case into document indexes.
 
-## 6. Tablestore Wide Column: truy cập theo khóa ở quy mô lớn
+## 6. Tablestore Wide Column: Large-Scale Key Access
 
-**Tablestore Wide Column** là mô hình wide-column/Bigtable-like, lưu table theo **row key gồm 1–4 primary key columns** và các attribute columns linh hoạt. **Primary key column đầu tiên là partition key**; các hàng có thể mang số lượng và loại attribute khác nhau. Mô hình hỗ trợ multi-version, TTL, query theo key và nhiều loại index.
+**Tablestore Wide Column** is a wide-column/Bigtable-like model that stores tables by a **row key of 1–4 primary key columns** and flexible attribute columns. **The first primary key column is the partition key**; rows can carry varying numbers and types of attributes. The model supports multi-versioning, TTL, key-based queries, and multiple index types.
 
-### 6.1 Ví dụ bảng sự kiện theo tenant/device
+### 6.1 Tenant/Device Event Table Example
 
 ~~~text
 Logical table: device_events
 
-Primary key columns (có thứ tự):
+Primary key columns (ordered):
   tenant_id   (partition key)
   device_id
   event_time_desc
@@ -270,104 +270,104 @@ Sample rows:
   tenantB | device032 | 2026-11-29T09:50:00 | geolocation=..., firmware=2.1
 ~~~
 
-**Đây là mô hình logic**, không phải định nghĩa table API chạy nguyên xi. Kiểu cột primary key thực tế của Tablestore hỗ trợ các kiểu phù hợp (như Integer/String/Binary); nếu muốn sort thời gian giảm dần, cần thiết kế encoding/key (ví dụ reverse timestamp integer) chứ không giả định string _desc làm dữ liệu tự đảo chiều.
+**This is a logical model**, not a literal runnable table API definition. Actual Tablestore primary key column types support appropriate types (such as Integer/String/Binary); if you want descending time sorting, you must design the encoding/key (for example, reverse timestamp integer) rather than assuming a `_desc` string automatically reverses order.
 
-### 6.2 Thiết kế partition key là quyết định lớn nhất
+### 6.2 Partition Key Design Is the Biggest Decision
 
-Nếu tenantA có 90% traffic, đặt **tenant_id** làm partition key duy nhất ở hàng đầu có thể khiến tải tập trung, dù Tablestore tự chia tài nguyên. Một chiến lược có thể là dùng **hash bucket** hoặc phân tách tenant/device phù hợp:
+If tenantA generates 90% of traffic, placing **tenant_id** alone as the leading partition key can concentrate load even though Tablestore splits resources automatically. One strategy is using **hash buckets** or separating tenant/device appropriately:
 
 ~~~text
 Partition key concept: bucket = hash(tenant_id + device_id) mod N
 Row key concept:        bucket, tenant_id, device_id, reverse_timestamp
 
 Read device history:
-  client tính bucket,
-  GetRange theo prefix bucket + tenant_id + device_id.
+  client computes bucket,
+  GetRange by prefix bucket + tenant_id + device_id.
 
 Trade-off:
-  Query toàn tenant phải fan-out qua N buckets.
+  Tenant-wide queries must fan out across N buckets.
 ~~~
 
-**Không chọn N hoặc partitioning bằng cảm tính**. Đo histogram keys/hot partitions, read/write QPS theo tenant, kích thước row và khả năng range scan; kiểm tra các giới hạn primary-key và scan trong tài liệu sản phẩm. Nếu workload chủ yếu tra cứu **một thiết bị theo thời gian**, thiết kế key khác với workload “xem mọi sự kiện của tenant trong một khoảng giờ”.
+**Do not pick N or partitioning by guesswork.** Measure key histograms/hot partitions, read/write QPS per tenant, row sizes, and range scan behavior; check primary-key and scan limits in the product documentation. If the workload mainly looks up **a single device over time**, key design differs from a workload that "views all events of a tenant within an hour."
 
-### 6.3 Primary index, secondary index và search index
+### 6.3 Primary Index, Secondary Index, and Search Index
 
-| Cơ chế | Query | Consistency và chi phí |
+| Mechanism | Query | Consistency and Cost |
 | --- | --- | --- |
-| Primary key | GetRow/GetRange theo key/prefix/range | Tối ưu access định sẵn; chọn read consistency theo API |
-| **Local secondary index** | Thêm chiều lookup trong cùng partition key | Index đồng bộ và hỗ trợ **strong consistency** theo docs |
-| **Global secondary index** | Lookup theo field khác, có thể đổi partition key | **Asynchronous propagation**, eventual consistency |
-| **Search index** | Text/fuzzy/multidimensional/geo/aggregations | Inverted index, **eventual consistency**, lưu/index/storage/requests |
-| SQL mapping trên data table | SQL-like query với optimizer/index selection | Không phải SQL transaction/full JOIN của RDBMS |
+| Primary key | GetRow/GetRange by key/prefix/range | Optimized for predefined access; choose read consistency per API |
+| **Local secondary index** | Adds lookup dimensions within the same partition key | Synchronous index and supports **strong consistency** per docs |
+| **Global secondary index** | Lookup by other fields, can change partition key | **Asynchronous propagation**, eventual consistency |
+| **Search index** | Text/fuzzy/multidimensional/geo/aggregations | Inverted index, **eventual consistency**, storage/index/request charges |
+| SQL mapping on data table | SQL-like query with optimizer/index selection | Not RDBMS SQL transactions/full JOINs |
 
-Theo tài liệu **Tablestore index selection** năm 2026, global secondary indexes cập nhật bất đồng bộ, local indexes đồng bộ. Search index dùng **eventual consistency**; query mapping có chế độ **strong** nhằm tránh dùng search index khi cần latest values. Do đó một query “chạy được bằng SQL” không chứng minh **strong consistency cho mọi execution plan**.
+According to the **Tablestore index selection** documentation (2026), global secondary indexes update asynchronously, whereas local indexes update synchronously. Search indexes use **eventual consistency**; SQL mapping offers a **strong** mode to avoid using search indexes when the latest values are required. Thus, a query that "works in SQL" does not prove **strong consistency across all execution plans**.
 
-### 6.4 Tablestore có thể thay riêng một search engine không?
+### 6.4 Can Tablestore Alone Replace a Search Engine?
 
-**Có thể**, nếu bảng nguồn là Tablestore và mục tiêu là filter nhiều thuộc tính, prefix, geo hoặc full-text cơ bản, không cần **relevance ranking/advanced analyzers** như một search product chuyên dụng. Nếu cần TF-IDF/BM25-like relevance tuning, autocomplete phức tạp, language-specific analyzer, search UI ranking hoặc log search ecosystem, hãy thử Elasticsearch/OpenSearch trước.
+**Yes**, if the source table is already in Tablestore and the goal is multi-attribute filtering, prefix matching, geo, or basic full-text without needing **relevance ranking/advanced analyzers** like a dedicated search product. If you need TF-IDF/BM25-style relevance tuning, complex autocomplete, language-specific analyzers, search UI ranking, or a log search ecosystem, test Elasticsearch/OpenSearch first.
 
-### 6.5 TTL, multi-version và giới hạn SQL
+### 6.5 TTL, Multi-Version, and SQL Limitations
 
-TTL giúp xóa/cho hết hạn dữ liệu cũ theo chính sách; **không phải backup, retention legal hold hoặc bằng chứng xóa tức thời**. Multi-version giữ nhiều phiên bản cell theo cấu hình; số phiên bản lớn tăng storage/read complexity. Tablestore SQL query **không hỗ trợ transaction semantics của RDBMS** và phải có mapping/index phù hợp; không dùng chỉ vì developer quen câu SELECT.
+TTL expires/deletes old data by policy; **it is not a backup, legal retention hold, or proof of instant deletion**. Multi-versioning retains multiple cell versions as configured; high version counts increase storage/read complexity. Tablestore SQL queries **do not support RDBMS transaction semantics** and require proper mapping/indexes; do not use it merely because developers are familiar with `SELECT`.
 
-### 6.6 Quyền và chi phí
+### 6.6 Permissions and Cost
 
-Tablestore hỗ trợ **RAM identity policies, Resource Directory Control Policies, Network ACLs và Instance Policies**, phù hợp để giới hạn API/instance/table. Chi phí thay đổi theo instance type, storage, read/write operations, index/search usage, traffic và các dịch vụ liên quan. Trước production cần đo **read/write units, index storage, query scan fan-out, TTL cleanup và cross-region requests** trên workload thật.
+Tablestore supports **RAM identity policies, Resource Directory Control Policies, Network ACLs, and Instance Policies**, suitable for restricting API/instance/table access. Cost varies by instance type, storage, read/write operations, index/search usage, traffic, and related services. Before production, measure **read/write units, index storage, query scan fan-out, TTL cleanup, and cross-region requests** on real workloads.
 
-## 7. LindormTable: wide-table trong nền tảng đa mô hình
+## 7. LindormTable: Wide-Table in a Multi-Model Platform
 
-**Lindorm** là cloud-native multi-model database có **wide table engine (LindormTable)**, time-series, search, streaming và các engine khác. Tài liệu 2026 mô tả khả năng tương thích **HBase API, Cassandra Query Language (CQL), SQL**, cùng những khả năng multi-model/hot-cold tiering tùy cấu hình.
+**Lindorm** is a cloud-native multi-model database featuring a **wide table engine (LindormTable)**, time-series, search, streaming, and other engines. Its 2026 documentation describes compatibility with **HBase API, Cassandra Query Language (CQL), SQL**, along with multi-model/hot-cold tiering capabilities depending on configuration.
 
-| Nhu cầu | Tablestore Wide Column | LindormTable |
+| Need | Tablestore Wide Column | LindormTable |
 | --- | --- | --- |
-| Key-value/range dữ liệu cực lớn | Phù hợp với API managed và billing theo usage | Phù hợp với wide-table engine và capacity được cấp |
-| HBase/Cassandra ecosystem | Model Bigtable-like; không mặc định thay trực tiếp mọi HBase client | Tương thích HBase/CQL phù hợp cho migration/integration |
-| Nhiều mô hình chung nền tảng | Wide Column + search index/time-series model riêng | Wide-table/time series/search/stream engine cùng Lindorm |
-| Chi phí | Theo model/request/storage/index | Cần tính resources/engines/capacity/storage riêng |
-| Index và consistency | Local/global/search index theo docs | Global secondary/multi-dimensional indexes, consistency mode |
-| Dùng khi | Ứng dụng cần NoSQL managed key access, không muốn gánh cluster capacity | Workload lớn cần ecosystem HBase/Cassandra hoặc nhiều engines phối hợp |
+| Ultra-large key-value/range data | Fits managed API and usage-based billing | Fits wide-table engine and provisioned capacity |
+| HBase/Cassandra ecosystem | Bigtable-like model; not a drop-in replacement for every HBase client | HBase/CQL compatibility well suited for migration/integration |
+| Multiple models on one platform | Wide Column + separate search index/time-series models | Wide-table/time-series/search/stream engines within Lindorm |
+| Cost | By model/request/storage/index | Must account for separate resources/engines/capacity/storage |
+| Indexes and consistency | Local/global/search indexes per docs | Global secondary/multi-dimensional indexes, consistency modes |
+| When to use | Apps needing managed NoSQL key access without managing cluster capacity | Large workloads needing HBase/Cassandra ecosystem or coordinated multi-engines |
 
-**Không gọi hai sản phẩm là tương đương 100%.** Tablestore và Lindorm có API, quota, data model, consistency và billing khác nhau. Đặc biệt một workload HBase đã dùng **coprocessor, Phoenix SQL, TTL cell, filter scan** phải chạy compatibility test trước migration sang Lindorm, còn chuyển sang Tablestore có thể cần thiết kế lại client/data access.
+**Do not call the two products 100% equivalent.** Tablestore and Lindorm differ in APIs, quotas, data models, consistency, and billing. In particular, an HBase workload using **coprocessors, Phoenix SQL, cell TTLs, or filter scans** must undergo compatibility testing before migrating to Lindorm, while moving to Tablestore may require redesigning the client/data access layer.
 
-### 7.1 Hot/cold tiering và query model
+### 7.1 Hot/Cold Tiering and Query Model
 
-LindormTable dùng kiến trúc tách compute/storage, hỗ trợ dynamic columns, TTL, secondary indexes và multi-engine query trong điều kiện dịch vụ. Dữ liệu telemetry/feed nhiều tỷ hàng có thể hưởng lợi từ tiering, nhưng:
+LindormTable uses a decoupled compute/storage architecture, supporting dynamic columns, TTL, secondary indexes, and multi-engine queries within service terms. Multi-billion-row telemetry/feed datasets can benefit from tiering, however:
 
-- **Hot data** phải định nghĩa theo access frequency/latency SLO.
-- **Cold data** có thể đổi latency và phí khi đọc lại; kiểm tra storage policy.
-- Cross-engine/federated query không phải transaction cross-engine.
-- HBase/CQL compatibility cần kiểm thử data types, consistency, batch operations và client retry.
-- Phân bố row key vẫn quan trọng; một tenant/hot prefix có thể gây skew.
+- **Hot data** must be defined by access frequency and latency SLOs.
+- **Cold data** can trade off latency and re-read costs; check storage policies.
+- Cross-engine/federated queries are not cross-engine transactions.
+- HBase/CQL compatibility requires testing data types, consistency, batch operations, and client retries.
+- Row key distribution remains critical; a hot tenant/prefix can still cause skew.
 
-### 7.2 Khi nào ưu tiên Tablestore thay Lindorm?
+### 7.2 When to Prefer Tablestore Over Lindorm?
 
-Nếu quy mô vừa/large nhưng access pattern đơn giản GetRow/GetRange, muốn **API managed và ít quyết định engine capacity**, Tablestore thường là ứng viên dễ PoC. Nếu dự án có hệ sinh thái **HBase/Cassandra, time-series + wide-table/search** và cần phối hợp nhiều engine, Lindorm đáng đưa vào shortlist. Quyết định cần so **cùng throughput, storage retention, maintenance, API migration cost và bill thực tế**, không chỉ nhìn nhãn “wide-column”.
+If scale is medium/large with simple GetRow/GetRange access patterns and you want a **managed API with fewer engine capacity decisions**, Tablestore is often an easier PoC candidate. If the project comes from an **HBase/Cassandra ecosystem, time-series + wide-table/search** and needs multi-engine coordination, Lindorm belongs on the shortlist. Decisions should compare **equivalent throughput, storage retention, maintenance, API migration cost, and actual bills**, rather than just looking at the "wide-column" label.
 
-## 8. Search engine: Alibaba Cloud Elasticsearch và OpenSearch
+## 8. Search Engines: Alibaba Cloud Elasticsearch and OpenSearch
 
-**Search engine** tối ưu việc tìm tài liệu theo **từ/cụm từ**, độ liên quan, tokenization, fuzzy matching, autocomplete, filtering và aggregation. Khác với một key-value GET, truy vấn search có thể cần quét logic hàng triệu documents đã được lập **inverted index**, xếp hạng theo mức phù hợp, phân trang và thống kê facets.
+**Search engines** optimize finding documents by **terms/phrases**, relevance, tokenization, fuzzy matching, autocomplete, filtering, and aggregation. Unlike a key-value GET, a search query may logically scan millions of documents built into an **inverted index**, rank by relevance, paginate, and compute facets.
 
-Alibaba Cloud có hai lựa chọn liên quan nhưng **không cùng sản phẩm**:
+Alibaba Cloud offers two related options that are **not the same product**:
 
-1. **Alibaba Cloud Elasticsearch**: dịch vụ managed dựa trên Elasticsearch/Lucene ecosystem, dùng Elasticsearch REST APIs, Kibana, Logstash/Beats theo edition/version. Phù hợp ứng dụng muốn hệ sinh thái Elasticsearch, log analytics, quan sát, search tự tùy biến.
-2. **Alibaba Cloud OpenSearch**: **nền tảng tìm kiếm thương mại riêng của Alibaba Cloud**, gồm các edition cho industry algorithm/search, high-performance retrieval, vector retrieval, retrieval engine và conversational search. **Không nhầm Alibaba Cloud OpenSearch với dự án mã nguồn mở OpenSearch** và không mặc định REST APIs, analyzers hay query DSL tương thích Elasticsearch.
+1. **Alibaba Cloud Elasticsearch**: A managed service based on the Elasticsearch/Lucene ecosystem, using Elasticsearch REST APIs, Kibana, and Logstash/Beats depending on edition/version. Fits applications wanting the Elasticsearch ecosystem, log analytics, observability, and customizable search.
+2. **Alibaba Cloud OpenSearch**: **Alibaba Cloud's own commercial search platform**, offering editions for industry algorithms/search, high-performance retrieval, vector retrieval, retrieval engine, and conversational search. **Do not confuse Alibaba Cloud OpenSearch with the open-source OpenSearch project** and do not assume Elasticsearch-compatible REST APIs, analyzers, or query DSL by default.
 
-### 8.1 Khi nào cần search engine?
+### 8.1 When Do You Need a Search Engine?
 
-| Query/feature | RDS/Mongo/Tablestore index thường | Elasticsearch/OpenSearch |
+| Query/Feature | RDS/Mongo/Tablestore Standard Indexes | Elasticsearch/OpenSearch |
 | --- | --- | --- |
-| GET theo ID đã biết | Rất phù hợp | Thường không cần search engine |
-| Exact match status/category | Index thông thường có thể đủ | Phù hợp nhưng có thể là overkill |
-| Tìm “ao khoac chong nuoc” ra sản phẩm có dấu tiếng Việt | Phải xây text search/tokenizer phù hợp | Analyzer/search pipeline là trọng tâm |
-| Typo, synonym, ngram, autocomplete | Không tự có đủ ở mọi database | Tập trung hỗ trợ nhiều cơ chế tùy edition |
-| Relevance ranking theo trường và điểm | Cần custom logic | Có scoring/ranking features theo engine |
-| Facet: brand/price/color/category | Có thể query/aggregate | Inverted indexes và aggregations phù hợp |
-| Log search và time histogram | DB có thể chịu tải lớn | Elasticsearch + Kibana/Elastic Stack phù hợp |
-| Vector/hybrid semantic search | Cần extension/tính năng riêng | OpenSearch Vector Search hoặc ES edition hỗ trợ |
+| GET by known ID | Very suitable | Usually unnecessary |
+| Exact match status/category | Standard indexes may suffice | Suitable, though potentially overkill |
+| Searching "ao khoac chong nuoc" to match accented Vietnamese products | Must build custom text search/tokenizer | Analyzers/search pipelines are core |
+| Typos, synonyms, n-grams, autocomplete | Not inherently available in every database | Focused support across mechanisms by edition |
+| Field-weighted relevance ranking and scoring | Requires custom logic | Built-in engine scoring/ranking features |
+| Facets: brand/price/color/category | Queryable/aggregatable | Inverted indexes and aggregations fit well |
+| Log search and time histograms | DB can suffer heavy load | Elasticsearch + Kibana/Elastic Stack fits well |
+| Vector/hybrid semantic search | Requires specific extensions/features | OpenSearch Vector Search or supported ES edition |
 
-**Search thường là read model được xây từ dữ liệu gốc**. Không dùng search index làm cơ sở duy nhất kết luận một đơn hàng đã thanh toán hay một giao dịch ngân hàng đã commit, vì **refresh/ingestion lag** và tính nhất quán có thể khác dữ liệu nguồn.
+**Search is usually a read model built from canonical data.** Never use a search index as the sole basis to conclude an order is paid or a bank transaction is committed, because **refresh/ingestion lag** and consistency can differ from the source data.
 
-### 8.2 Khái niệm inverted index
+### 8.2 Inverted Index Concept
 
 ~~~text
 Documents:
@@ -375,7 +375,7 @@ Documents:
   product-2: "Giày chạy bộ"
   product-3: "Áo thun thể thao"
 
-Inverted index (khái niệm):
+Inverted index (conceptual):
   "áo"     -> [product-1, product-3]
   "khoác"  -> [product-1]
   "chạy"   -> [product-2]
@@ -383,14 +383,14 @@ Inverted index (khái niệm):
 Query "áo khoác":
   Analyze query → tokens
   Lookup postings + score + filter
-  Rank product-1 cao hơn product-3 (tùy analyzer/ranking)
+  Rank product-1 higher than product-3 (depending on analyzer/ranking)
 ~~~
 
-Kết quả thực tế phụ thuộc **language analyzer, tokenization, stemming, synonyms, diacritics, boosting và relevance configuration**. Không mặc định analyzer built-in đã tối ưu tiếng Việt; cần PoC với các tập truy vấn tiếng Việt không dấu/có dấu, tên thương hiệu và các lỗi chính tả phổ biến.
+Actual results depend on **language analyzers, tokenization, stemming, synonyms, diacritics, boosting, and relevance configuration**. Do not assume built-in analyzers are already optimal for Vietnamese; run a PoC with accented/unaccented Vietnamese queries, brand names, and common typos.
 
-### 8.3 Elasticsearch mapping và match query (minh họa)
+### 8.3 Elasticsearch Mapping and Match Query (Illustrative)
 
-Ví dụ thao tác qua **Kibana Dev Tools** trên **Elasticsearch lab** được ủy quyền, với version cung cấp REST API tương thích:
+Example operations via **Kibana Dev Tools** on an authorized **Elasticsearch lab** with a version providing compatible REST APIs:
 
 ~~~http
 PUT /products_lab
@@ -424,61 +424,61 @@ GET /products_lab/_search
 }
 ~~~
 
-Đây là ví dụ **cú pháp Elasticsearch thông dụng**, không phải Alibaba Cloud OpenSearch API. **text** phù hợp phân tích từ khóa; **keyword** phù hợp exact filtering/aggregations. Không tự động dùng field text cho high-cardinality aggregation nếu chưa hiểu mapping. Search index có thể chưa hiển thị document mới ngay do **refresh interval**; cần kiểm thử mức **indexing lag**.
+This illustrates **common Elasticsearch syntax**, not the Alibaba Cloud OpenSearch API. **`text`** suits keyword analysis; **`keyword`** suits exact filtering/aggregations. Do not blindly use a `text` field for high-cardinality aggregations without understanding mappings. A search index may not surface a new document immediately due to the **refresh interval**; test the **indexing lag**.
 
-### 8.4 Các thành phần ES cần sizing
+### 8.4 ES Components Requiring Sizing
 
-| Thành phần | Vai trò | Điều kiện phải đo |
+| Component | Role | Conditions to Measure |
 | --- | --- | --- |
-| Data nodes | Lưu shards và phục vụ search/index | CPU, heap, storage, IOPS, search/index latency |
-| Master-eligible nodes | Điều phối cluster state/shard metadata | Availability/quorum, sizing và dedicated master khi production |
-| Shards và replicas | Chia dữ liệu và chịu lỗi | Shard size/count, rebalancing, replica cost |
-| Kibana | UI quản trị và phân tích | Auth/RBAC, private access, chi phí nodes |
-| Logstash/Beats | Ingest/transform/log pipelines | Backpressure, mapping, retry, version compatibility |
-| Lifecycle/retention | Xóa/rollover hot/warm indexes theo policy | Storage growth, snapshot/restore và compliance |
+| Data nodes | Store shards and serve search/indexing | CPU, heap, storage, IOPS, search/index latency |
+| Master-eligible nodes | Coordinate cluster state/shard metadata | Availability/quorum, sizing, and dedicated masters for production |
+| Shards and replicas | Partition data and tolerate faults | Shard size/count, rebalancing, replica cost |
+| Kibana | Management and analytics UI | Auth/RBAC, private access, node cost |
+| Logstash/Beats | Ingest/transform/log pipelines | Backpressure, mapping, retries, version compatibility |
+| Lifecycle/retention | Delete/rollover hot/warm indexes by policy | Storage growth, snapshot/restore, and compliance |
 
-Tài liệu Alibaba Cloud Elasticsearch **09/2026** đề xuất cluster production có kiến trúc HA/zone phù hợp; cấu hình lab **2 data nodes, không dedicated master** chỉ nhằm thử nghiệm và có rủi ro split-brain/availability. **Không sao chép topology rẻ nhất của tutorial sang production** mà không phân tích SLO.
+Alibaba Cloud Elasticsearch documentation (**09/2026**) recommends production clusters have appropriate HA/zone architectures; a lab topology with **2 data nodes and no dedicated masters** is only for testing and carries split-brain/availability risks. **Do not copy the cheapest tutorial topology into production** without analyzing SLOs.
 
-### 8.5 Alibaba Cloud OpenSearch: khi nào nên ưu tiên?
+### 8.5 Alibaba Cloud OpenSearch: When to Prioritize It?
 
-**Alibaba Cloud OpenSearch** hướng tới dịch vụ tìm kiếm hoàn chỉnh hơn, có thể cung cấp **industry algorithm, retrieval, vector/hybrid retrieval, search guidance và tuning** tùy edition. Hệ thống product search có nhu cầu **gợi ý truy vấn, hiểu từ khóa ngành, ranking/merchandising** nên thử OpenSearch song song với Elasticsearch.
+**Alibaba Cloud OpenSearch** targets a more turnkey search service, potentially offering **industry algorithms, retrieval, vector/hybrid retrieval, search guidance, and tuning** depending on the edition. Product search systems requiring **query suggestions, industry keyword understanding, and ranking/merchandising** should evaluate OpenSearch alongside Elasticsearch.
 
-- Với **Elasticsearch**, đội ngũ thường tự chịu nhiều trách nhiệm mapping, analyzers, index pipeline và relevance tuning, đổi lại có quyền tùy chỉnh sâu theo engine.
-- Với **OpenSearch**, một số edition cung cấp năng lực search theo kịch bản, phù hợp khi muốn giảm công tự xây ranking/search service; cần hiểu API và pricing của edition.
-- Nếu đang dùng Elastic Stack để phân tích logs và làm anomaly exploration, **Elasticsearch** thường phù hợp hơn việc đưa logs vào OpenSearch thương mại mà không kiểm tra use case.
-- Nếu muốn **vector retrieval/RAG**, cả hai nhóm có các sản phẩm/edition liên quan, nhưng phải so **embedding model, vector dimensions, hybrid ranking, update latency, filter expression, scale và giá** bằng PoC.
+- With **Elasticsearch**, teams usually take more responsibility for mappings, analyzers, index pipelines, and relevance tuning, in exchange for deep engine customization.
+- With **OpenSearch**, certain editions offer scenario-based search capabilities, suited when reducing custom ranking/search service effort; understand the edition's API and pricing.
+- If you already use the Elastic Stack for log analytics and anomaly exploration, **Elasticsearch** is generally a better fit than pushing logs into commercial OpenSearch without validating the use case.
+- For **vector retrieval/RAG**, both families have relevant products/editions, but you must compare **embedding models, vector dimensions, hybrid ranking, update latency, filter expressions, scale, and price** via a PoC.
 
-**Không dùng giá quảng cáo, tên “real-time” hay demo chỉ có vài trăm tài liệu làm bằng chứng SLO 100 triệu documents.**
+**Never use promotional pricing, the "real-time" label, or a demo with a few hundred documents as proof of a 100-million-document SLO.**
 
-## 9. Tablestore Search Index hay Elasticsearch/OpenSearch?
+## 9. Tablestore Search Index or Elasticsearch/OpenSearch?
 
-Tablestore Wide Column có **Search Index** dựa trên inverted indexes và columnar storage, hỗ trợ multi-condition, fuzzy, full-text, geo, aggregation và một số tính năng nâng cao tùy edition. Đây có thể là giải pháp **ít thành phần hơn** khi canonical store đã là Tablestore và không cần engine search chuyên biệt.
+Tablestore Wide Column includes a **Search Index** based on inverted indexes and columnar storage, supporting multi-condition, fuzzy, full-text, geo, aggregations, and advanced features depending on edition. This can be a **fewer-moving-parts** solution when the canonical store is already Tablestore and a specialized search engine is unnecessary.
 
-| Tiêu chí | Tablestore Search Index | Elasticsearch | Alibaba Cloud OpenSearch |
+| Criterion | Tablestore Search Index | Elasticsearch | Alibaba Cloud OpenSearch |
 | --- | --- | --- | --- |
-| Dữ liệu gốc | Tablestore table | Index được ingest từ DB/log/stream | Documents đồng bộ/upload theo API/data source |
-| Loại truy vấn chủ đạo | Multi-dimensional/keyword/full-text, geo, aggregation | Search + analytics, custom scoring/analyzer | Industry/product search, retrieval, relevance theo edition |
-| Read-after-write | Search index **eventually consistent** | Refresh/index lag | Theo pipeline/edition, cần đo |
-| Ranking chuyên sâu | Có giới hạn so với search engine tùy workload | Tùy chỉnh sâu hơn với analyzer/score/query DSL | Các edition có search/ranking capabilities theo ngành |
-| Kỹ năng vận hành | Tablestore API/index schema | ES mappings, shards, heap, Kibana | OpenSearch edition/schema/API/ranking setup |
-| Trả tiền | Data table + search index + reads/writes/storage | Cluster compute/storage + ingest/ops | Theo edition/resources/requests tương ứng |
-| Di trú dữ liệu | Có thể ít pipeline nếu table đang ở Tablestore | Cần ingest/CDC/rebuild | Cần data source sync/connector/rebuild |
+| Canonical data | Tablestore table | Index ingested from DB/logs/streams | Documents synced/uploaded via API/data source |
+| Primary query types | Multi-dimensional/keyword/full-text, geo, aggregations | Search + analytics, custom scoring/analyzers | Industry/product search, retrieval, relevance by edition |
+| Read-after-write | Search index is **eventually consistent** | Refresh/index lag | Depends on pipeline/edition; must measure |
+| Deep ranking | Limited compared to dedicated search engines depending on workload | Deeper customization with analyzers/scoring/query DSL | Editions offer industry-specific search/ranking capabilities |
+| Operational skills | Tablestore API/index schema | ES mappings, shards, heap, Kibana | OpenSearch edition/schema/API/ranking setup |
+| Billing | Data table + search index + reads/writes/storage | Cluster compute/storage + ingest/ops | By corresponding edition/resources/requests |
+| Data migration | Potentially fewer pipelines if tables are in Tablestore | Needs ingest/CDC/rebuild | Needs data source sync/connector/rebuild |
 
-**Quy tắc:** nếu truy vấn **theo key hoặc filter** đã đủ thì không thêm search engine; nếu cần full-text/fuzzy nhưng table gốc là Tablestore, PoC Search Index trước; nếu cần **relevance ranking mạnh, language analyzer phức tạp hoặc log analytics**, thử Elasticsearch/OpenSearch chuyên dụng.
+**Rule of thumb:** If **key or filter queries** suffice, do not add a search engine; if you need full-text/fuzzy matching and the source table is Tablestore, PoC Search Index first; if you need **strong relevance ranking, complex language analyzers, or log analytics**, evaluate dedicated Elasticsearch/OpenSearch.
 
-### 9.1 Một rủi ro quan trọng: số liệu tổng hợp từ index
+### 9.1 An Important Risk: Aggregated Numbers from Indexes
 
-Tablestore có những chế độ SQL mapping mà optimizer **chọn search index khi coverage đủ**; index này có eventual consistency, và một số aggregate có thể là **approximate**. Khi cần số liệu kế toán chính xác tại thời điểm vừa ghi, phải đặt consistency/accuracy theo tài liệu và chọn query path có semantics phù hợp; không khẳng định mọi COUNT/SUM từ search index là authoritative.
+Tablestore has SQL mapping modes where the optimizer **selects a search index when coverage is sufficient**; this index is eventually consistent, and certain aggregates can be **approximate**. When exact accounting figures are needed immediately after writing, configure consistency/accuracy per the docs and choose a query path with appropriate semantics; do not claim every COUNT/SUM from a search index is authoritative.
 
-Tương tự, Elasticsearch/OpenSearch thường không phải nguồn số liệu tài chính canonical. Báo cáo doanh thu “chốt sổ” nên dựa trên RDS/warehouse có định nghĩa consistency rõ ràng; search có thể phục vụ dashboard gần thời gian thực với **lag indicator**.
+Similarly, Elasticsearch/OpenSearch is generally not the canonical financial source. "End-of-period" revenue reports should rely on RDS/data warehouses with clearly defined consistency; search can power near-real-time dashboards with a **lag indicator**.
 
-## 10. Kiến trúc chọn nhiều datastore mà không làm mất kiểm soát
+## 10. Multi-Datastore Architecture Without Losing Control
 
-Ví dụ một dịch vụ bán hàng:
+Example e-commerce service:
 
 ~~~mermaid
 flowchart LR
-  WEB["Web / Mobile"] --> API["Spring Boot API trên ACK"]
+  WEB["Web / Mobile"] --> API["Spring Boot API on ACK"]
   API --> DB["RDS: orders/payments source of truth"]
   API --> DOC["MongoDB: product catalog source"]
   API --> CACHE["Tair: product detail TTL cache"]
@@ -493,206 +493,206 @@ flowchart LR
   UPDATE --> CACHE
 ~~~
 
-**Luồng đọc:** tìm sản phẩm bằng search engine để lấy danh sách IDs, sau đó có thể đọc MongoDB/Tair để lấy **giá/stock authoritative hoặc gần-authoritative** theo yêu cầu. **Luồng ghi:** cập nhật canonical, phát outbox/change event, cập nhật read model bất đồng bộ; không đặt hy vọng “gọi đồng thời ba databases chắc chắn commit hết”.
+**Read flow:** Search for products via the search engine to obtain a list of IDs, then optionally read MongoDB/Tair for **authoritative or near-authoritative price/stock** as required. **Write flow:** Update the canonical store, emit an outbox/change event, and update read models asynchronously; do not hope that "calling three databases simultaneously guarantees all commit."
 
-### 10.1 Tránh dual write không có transaction chung
+### 10.1 Avoid Dual Writes Without a Shared Transaction
 
-Một kiến trúc lỗi:
-
-~~~text
-1. API ghi RDS thành công
-2. API ghi Elasticsearch lỗi
-3. API trả 500 và client retry
-4. RDS phát sinh thêm side effect, search vẫn thiếu document
-~~~
-
-Cách tốt hơn:
+A broken architecture:
 
 ~~~text
-1. Begin transaction trên canonical database
-2. Update record + INSERT outbox event cùng transaction
-3. Commit transaction thành công
-4. Worker/MQ đọc outbox, publish/sync index
-5. Consumer UPSERT search với document ID ổn định và version
-6. Acknowledge/checkpoint sau khi projection ghi thành công
-7. Background reconciliation phát hiện drift và rebuild khi cần
+1. API writes to RDS successfully
+2. API write to Elasticsearch fails
+3. API returns 500 and client retries
+4. RDS incurs another side effect while search is still missing the document
 ~~~
 
-Nếu canonical là MongoDB, đánh giá **change streams và resume tokens**; nếu RDS, đánh giá **transactional outbox** hoặc **DTS/CDC** theo loại source/destination được hỗ trợ. **DTS không hỗ trợ mặc định mọi cặp database và region**; kiểm tra compatibility matrix, failure mode và billing trước khi quyết định.
+Better approach:
 
-### 10.2 At-least-once và idempotent projection
+~~~text
+1. Begin transaction on canonical database
+2. Update record + INSERT outbox event in the same transaction
+3. Commit transaction successfully
+4. Worker/MQ reads outbox, publishes/syncs index
+5. Consumer UPSERTs search with a stable document ID and version
+6. Acknowledge/checkpoint after projection write succeeds
+7. Background reconciliation detects drift and rebuilds when needed
+~~~
 
-Event có thể được gửi lại sau retry/restart. Consumer cần:
+If MongoDB is canonical, evaluate **change streams and resume tokens**; if RDS, evaluate **transactional outbox** or **DTS/CDC** depending on supported source/destination types. **DTS does not support every database pair and region by default**; verify the compatibility matrix, failure modes, and billing before committing.
 
-- **Document ID ổn định:** ví dụ product_id, không tạo ID mới mỗi retry.
-- **Monotonic version hoặc updated_at được chuẩn hóa:** bỏ qua event cũ đến sau event mới.
-- **UPSERT/replace theo version:** không ghép string dễ tạo duplicates.
-- **Dead-letter/failure destination:** lưu event lỗi schema/permission; có người xử lý replay.
-- **Backfill/reindex procedure:** tạo index mới từ canonical, so count/sample và chuyển alias theo change plan.
-- **Lưu sync lag:** timestamp change mới nhất tại canonical và timestamp đã apply vào search.
+### 10.2 At-Least-Once Delivery and Idempotent Projections
 
-Không đưa toàn bộ thông tin cá nhân vào search index nếu search không cần; chỉ index các field được phép, xác định quy tắc **delete propagation** và quản lý retention.
+Events can be redelivered after retries/restarts. Consumers need:
 
-### 10.3 Chọn mức nhất quán cho từng yêu cầu
+- **Stable document IDs:** e.g., `product_id`, never generating a new ID on every retry.
+- **Monotonic version or normalized `updated_at`:** ignore older events arriving after newer ones.
+- **Versioned UPSERT/replace:** avoid string concatenation that easily produces duplicates.
+- **Dead-letter/failure destination:** store schema/permission error events with a replay workflow.
+- **Backfill/reindex procedure:** create a new index from canonical data, compare counts/samples, and switch aliases under a change plan.
+- **Track sync lag:** latest change timestamp at canonical vs. timestamp applied in search.
 
-| Nghiệp vụ | Có thể chấp nhận lag? | Nguồn nên dùng |
+Do not push full personal information into search indexes if search does not need it; index only permitted fields, define **delete propagation** rules, and manage retention.
+
+### 10.3 Choosing Consistency Levels per Requirement
+
+| Operation | Is Lag Acceptable? | Recommended Source |
 | --- | --- | --- |
-| Chi tiết sản phẩm có TTL 30 giây | Có thể, tùy thông tin | Tair cache + Mongo/RDS canonical |
-| Giá cuối cùng tại bước thanh toán | Thường **không** chấp nhận cache stale | Canonical DB transaction/check |
-| Kết quả search sản phẩm vừa đăng | Có thể lag vài giây nếu UX chấp nhận | Search index + trạng thái indexing |
-| Số dư, điểm thưởng đã tiêu | Phải có invariants và transaction | RDS/engine có consistency đáp ứng |
-| Device telemetry lịch sử | Eventual/range theo timestamp có thể hợp lý | Tablestore/Lindorm với retention |
-| Audit pháp lý/khôi phục mất dữ liệu | Cần độ bền/retention cụ thể | Canonical audit store + immutable backup policy |
+| Product details with 30-second TTL | Potentially, depending on info | Tair cache + Mongo/RDS canonical |
+| Final price at checkout | Usually **cannot** accept stale cache | Canonical DB transaction/check |
+| Search results for newly listed product | Few seconds lag acceptable if UX allows | Search index + indexing status |
+| Balance, redeemed reward points | Must enforce invariants and transactions | RDS/engine meeting consistency needs |
+| Historical device telemetry | Eventual/range by timestamp can be reasonable | Tablestore/Lindorm with retention |
+| Legal audit / data loss recovery | Needs specific durability/retention | Canonical audit store + immutable backup policy |
 
-Không áp một nhãn **strong** hoặc **eventual** cho toàn bộ một sản phẩm. Cần ghi rõ **operation, index/path, read/write concern, replica topology và cache path**.
+Do not slap a single **strong** or **eventual** label onto an entire product. Specify the **operation, index/path, read/write concern, replica topology, and cache path**.
 
-## 11. HA, consistency và khả năng phục hồi theo sản phẩm
+## 11. HA, Consistency, and Recovery by Product
 
-Mỗi datastore có cách chịu lỗi, giữ dữ liệu và cho phép đọc bản sao khác nhau. “Managed”, “replica” và “multi-zone” **không đồng nghĩa dữ liệu chắc chắn không mất** khi ứng dụng xóa nhầm hay logic ghi sai.
+Each datastore handles faults, preserves data, and serves replica reads differently. "Managed," "replica," and "multi-zone" **do not mean data cannot be lost** when an application deletes data by mistake or writes faulty logic.
 
-| Sản phẩm | Đơn vị phục hồi chính | Cần kiểm tra | Rủi ro cần test |
+| Product | Primary Recovery Unit | What to Check | Risks to Test |
 | --- | --- | --- | --- |
-| Tair | Primary/replica, cluster shards, backup theo edition | Persistence policy, replication lag, failover, cache warm-up | Lost/evicted keys, cold-miss storm |
-| MongoDB | Replica set, shards/config servers, backup/PITR | Write concern, read concern, oplog, shard availability | Failed transaction, stale secondary reads, rebalancing |
-| Tablestore | Managed partitions/replication, version/TTL | API consistency, index sync, backup/export | Hot partition, scan fan-out, stale index |
+| Tair | Primary/replica, cluster shards, edition-specific backups | Persistence policy, replication lag, failover, cache warm-up | Lost/evicted keys, cold-miss storm |
+| MongoDB | Replica set, shards/config servers, backup/PITR | Write concern, read concern, oplog, shard availability | Failed transactions, stale secondary reads, rebalancing |
+| Tablestore | Managed partitions/replication, versioning/TTL | API consistency, index sync, backup/export | Hot partitions, scan fan-out, stale indexes |
 | Lindorm | Wide-table shards/replicas, engine-specific DR | Engine consistency mode, hot/cold policy, backup | Data skew, cross-engine delays |
-| Elasticsearch | Shards/replicas và snapshots, cluster state | Shard allocation, zone distribution, disk watermark, snapshot | Red/yellow health, index lost/rebuild |
+| Elasticsearch | Shards/replicas and snapshots, cluster state | Shard allocation, zone distribution, disk watermark, snapshot | Red/yellow health, lost index/rebuild |
 | OpenSearch | Edition-specific managed replicas/index retention | Sync lag, data source, rebuild, quotas | Search unavailable, ranking drift |
 
-### 11.1 RPO/RTO và cấp độ dữ liệu gốc
+### 11.1 RPO/RTO and Canonical Data Tiers
 
-- **RPO (Recovery Point Objective):** mức dữ liệu tối đa có thể mất theo thời gian; ví dụ RPO 5 phút.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu phục hồi; ví dụ 30 phút.
-- **Backup snapshot** chỉ hữu ích nếu có recovery procedure và restore test, không phải vì lịch backup đang xanh.
-- **Replica** tăng khả dụng nhưng có thể nhân bản xóa nhầm; search replica không thay snapshot hoặc canonical source.
-- **Index có thể tái dựng** vẫn cần RTO đo được; tái index hàng trăm triệu documents có thể mất thời gian dài và tăng chi phí read từ nguồn gốc.
+- **RPO (Recovery Point Objective):** Maximum acceptable data loss measured in time; e.g., 5-minute RPO.
+- **RTO (Recovery Time Objective):** Target recovery time; e.g., 30 minutes.
+- **Backup snapshots** are only useful if there is a recovery procedure and restore tests, not merely because the backup schedule shows green.
+- **Replicas** improve availability but replicate accidental deletions; search replicas do not replace snapshots or canonical sources.
+- **Rebuildable indexes** still need a measurable RTO; reindexing hundreds of millions of documents can take a long time and spike read costs on the canonical source.
 
-### 11.2 Dữ liệu nóng và dữ liệu lạnh
+### 11.2 Hot Data and Cold Data
 
-Tair phù hợp dữ liệu nóng cần độ trễ thấp nhưng storage media của Enterprise có đánh đổi khác nhau. Tablestore/Lindorm có TTL/tiering cho lịch sử lớn. Elasticsearch có lifecycle hot/warm/cold theo edition/version; không nên giữ logs vĩnh viễn trên data nodes nóng. Một kiến trúc thường dùng **OSS làm lưu trữ dữ liệu/backup lâu hạn**, cộng index phục vụ phần dữ liệu còn cần tìm kiếm nhanh.
+Tair fits hot data needing low latency, though Enterprise storage media have different trade-offs. Tablestore/Lindorm offer TTL/tiering for massive histories. Elasticsearch has hot/warm/cold lifecycles depending on edition/version; do not keep logs indefinitely on hot data nodes. A common architecture uses **OSS for long-term data/backup storage**, paired with indexes serving only data that still needs fast search.
 
-## 12. Bảo mật: VPC, RAM, database users và quyền ứng dụng
+## 12. Security: VPC, RAM, Database Users, and Application Permissions
 
-### 12.1 Không phải mọi sản phẩm xác thực bằng cùng một cơ chế
+### 12.1 Not Every Product Authenticates the Same Way
 
-| Hệ thống | Kiểm soát cloud | Kiểm soát request dữ liệu |
+| System | Cloud Control | Data Request Control |
 | --- | --- | --- |
-| Tair | RAM để quản lý instance, VPC/whitelist | Redis protocol password/ACL hoặc cơ chế auth được series hỗ trợ |
-| MongoDB | RAM để quản lý RDS-like instance, network whitelist | MongoDB database users/roles và TLS |
-| Tablestore | RAM/STS, Control Policy, Instance Policy, Network ACL | Signed requests theo RAM policy và instance/table scope |
-| Lindorm | RAM quản trị + network | Engine-specific usernames/roles hoặc auth theo endpoint |
-| Elasticsearch | RAM quản trị cluster, VPC/whitelist | Elasticsearch/X-Pack users và index/field RBAC |
-| Alibaba Cloud OpenSearch | RAM và access settings của edition | API credentials/permissions theo edition |
+| Tair | RAM to manage instances, VPC/whitelist | Redis protocol password/ACL or auth mechanism supported by series |
+| MongoDB | RAM to manage RDS-like instances, network whitelist | MongoDB database users/roles and TLS |
+| Tablestore | RAM/STS, Control Policy, Instance Policy, Network ACL | Signed requests per RAM policy and instance/table scope |
+| Lindorm | RAM administration + network | Engine-specific usernames/roles or auth per endpoint |
+| Elasticsearch | RAM cluster administration, VPC/whitelist | Elasticsearch/X-Pack users and index/field RBAC |
+| Alibaba Cloud OpenSearch | RAM and edition access settings | Edition-specific API credentials/permissions |
 
-**RAM FullAccess trên control plane không phải database superuser chung**, và cấp database password không tự mở private network. Với Tablestore, **RAM có thể là cơ chế data-plane authorization chính**; với MongoDB/Tair/ES thường cần **cơ chế user/password/role của engine** riêng. Đọc đúng tài liệu từng sản phẩm trước khi cấp quyền.
+**RAM FullAccess on the control plane is not a universal database superuser**, and granting a database password does not open private networking. With Tablestore, **RAM can be the primary data-plane authorization mechanism**; with MongoDB/Tair/ES you typically need **engine-native user/password/role mechanisms**. Read the exact documentation for each product before granting permissions.
 
-### 12.2 Mẫu kiến trúc an toàn
+### 12.2 Secure Architecture Pattern
 
 ~~~mermaid
 flowchart TB
   CLIENT["Client HTTPS"] --> ALB["ALB / API gateway"]
-  ALB --> APP["Spring Boot trên ACK/ECS"]
-  APP --> ROLE["RAM role / RRSA / STS cho cloud APIs"]
-  ROLE --> OTS["Tablestore API qua chính sách hẹp"]
+  ALB --> APP["Spring Boot on ACK/ECS"]
+  APP --> ROLE["RAM role / RRSA / STS for cloud APIs"]
+  ROLE --> OTS["Tablestore API via narrow policy"]
   APP --> SECRET["KMS / Secrets Manager"]
-  SECRET --> CREDS["DB/Redis/Search credentials tạm quản lý"]
+  SECRET --> CREDS["Managed/temporary DB/Redis/Search credentials"]
   CREDS --> MONGO["MongoDB private VPC"]
   CREDS --> TAIR["Tair private VPC"]
   CREDS --> ES["Elasticsearch private VPC"]
   APP --> AUDIT["Logs / ActionTrail / CloudMonitor"]
 ~~~
 
-**Không lưu secrets trong Dockerfile, Git, CI logs hoặc URL public.** Dùng IAM/STS cho cloud APIs khi hỗ trợ; cấp database account có quyền đúng database/collection/index. Tách accounts production/staging. Với ACK, kiểm soát **ServiceAccount, RBAC, RRSA** và secret mount; không cho mọi Pod đọc toàn bộ Redis credentials.
+**Never store secrets in Dockerfiles, Git, CI logs, or public URLs.** Use IAM/STS for cloud APIs where supported; grant database accounts privileges scoped only to the required database/collection/index. Separate production/staging accounts. With ACK, control **ServiceAccounts, RBAC, RRSA**, and secret mounts; do not let every Pod read all Redis credentials.
 
-### 12.3 Checklist network và encryption
+### 12.3 Network and Encryption Checklist
 
-1. Chọn **region và VPC/vSwitch** đúng với ECS/ACK/FC; ưu tiên **private endpoints**.
-2. Giới hạn **security group, IP whitelist, network ACL** đúng source CIDR và target port.
-3. Không dùng **0.0.0.0/0** hoặc public endpoint cho dữ liệu nhạy cảm chỉ để xử lý lỗi kết nối.
-4. Bật **TLS** và xác minh CA/hostname theo dịch vụ/client; không tắt verify để “chạy được”.
-5. Chọn **encryption at rest/KMS** và backup theo phân loại dữ liệu; kiểm tra hỗ trợ engine/edition.
-6. Cấp quyền read-only/reporting và write/admin tách biệt; audit thay đổi policy/index/role.
-7. Có **secret rotation**, định kỳ rà soát access, thử login/authorization từ nguồn không được phép.
+1. Choose the right **region and VPC/vSwitch** matching ECS/ACK/FC; prefer **private endpoints**.
+2. Restrict **security groups, IP whitelists, and network ACLs** to exact source CIDRs and target ports.
+3. Never use **0.0.0.0/0** or public endpoints for sensitive data just to troubleshoot connection errors.
+4. Enable **TLS** and verify CA/hostname per service/client; do not disable verification just to "make it work."
+5. Enable **encryption at rest/KMS** and backups per data classification; verify engine/edition support.
+6. Separate read-only/reporting roles from write/admin roles; audit policy/index/role changes.
+7. Implement **secret rotation**, periodically review access, and test login/authorization from unauthorized sources.
 
-### 12.4 Search có thể làm lộ dữ liệu qua index
+### 12.4 Search Can Leak Data via Indexes
 
-Search index thường chứa bản sao thông tin từ DB. Một field không hiển thị trên UI vẫn có thể tồn tại trong **_source/search API** hoặc logs. Vì vậy phải:
+Search indexes often hold copies of database records. A field hidden in the UI may still exist in **`_source`/search APIs** or logs. Therefore, you must:
 
-- Xác định **field-level indexing/return policy** và PII data minimization.
-- Không đưa email, token, số thẻ, địa chỉ nhạy cảm vào search nếu không cần.
-- Thiết kế **authorization filters theo tenant/owner ở backend**, không chỉ filter theo biến client gửi.
-- Xóa hoặc ẩn dữ liệu khi người dùng yêu cầu; cập nhật cả index, cache, snapshots/retention theo policy.
-- Có ES X-Pack RBAC/custom users; tránh dùng **elastic superuser** cho ứng dụng runtime.
+- Define **field-level indexing/return policies** and PII data minimization.
+- Exclude emails, tokens, card numbers, and sensitive addresses from search if unnecessary.
+- Enforce **backend tenant/owner authorization filters**, never relying solely on client-submitted filter variables.
+- Delete or hide data upon user request; update indexes, caches, and snapshots/retention per policy.
+- Configure ES X-Pack RBAC/custom users; avoid using the **`elastic` superuser** in runtime applications.
 
-## 13. Sizing: đo số lượng truy vấn thay vì nhìn GB
+## 13. Sizing: Measure Query Volume Instead of Just Looking at GB
 
-### 13.1 Cache hit ratio và tải lên database
+### 13.1 Cache Hit Ratio and Database Load
 
-Giả sử API nhận **2.000 reads/s**, trong đó phần lớn là product lookup:
-
-~~~text
-Nếu Tair hit ratio = 90%:
-  Cache hits = 2.000 × 0,90 = 1.800/s
-  DB fallbacks = 2.000 × 0,10 = 200/s
-
-Nếu Tair outage:
-  DB fallbacks có thể tăng gần 2.000/s (10× tải miss bình thường)
-~~~
-
-**Rủi ro:** DB và connection pool có thể không chịu nổi load gấp 10. Phải tính **throttling, fallback policy, stale cache, rate limit và warmup**. Nếu cache miss có RDS SELECT tốn nhiều I/O, tỷ lệ hit 90% có thể vẫn chưa đạt mục tiêu.
-
-### 13.2 Wide-column: tính raw ingest trước index/replication
-
-Giả sử IoT có **10.000 events/giây** và mỗi event trung bình **500 byte payload**:
+Assume an API receives **2,000 reads/s**, mostly product lookups:
 
 ~~~text
-Raw ingest = 10.000 × 500 = 5.000.000 B/s ≈ 5 MB/s
-Mỗi ngày = 5 MB/s × 86.400 s = 432.000 MB ≈ 432 GB/ngày
-30 ngày ≈ 12,96 TB raw payload
+If Tair hit ratio = 90%:
+  Cache hits = 2,000 × 0.90 = 1,800/s
+  DB fallbacks = 2,000 × 0.10 = 200/s
+
+If Tair outage:
+  DB fallbacks can surge near 2,000/s (10× normal miss load)
 ~~~
 
-Đây là **cận raw payload**, chưa cộng primary keys, attribute encoding, replica, multi-versions, indexes, metadata, backup, compression và operation charges. Nếu retention 90 ngày thì khối raw gần **38,9 TB**, trước các overhead hoặc compression. Cần chọn TTL, phân bố partition key và tính khả năng query trong vùng peak.
+**Risk:** The DB and connection pool may not survive a 10× load spike. Design **throttling, fallback policies, stale caches, rate limits, and warm-up**. If a cache miss triggers an I/O-heavy RDS SELECT, a 90% hit rate may still miss your target.
 
-### 13.3 MongoDB: index và shard key
+### 13.2 Wide-Column: Calculate Raw Ingest Before Indexing/Replication
 
-Một collection 200 GB với 8 secondary indexes có thể dùng nhiều dung lượng hơn rất nhiều so với data-only size, đồng thời tăng write amplification. Không ước lượng bằng một tỷ lệ cố định nếu chưa có **indexStats và mẫu dữ liệu thật**.
+Assume IoT ingests **10,000 events/second** with an average **500-byte payload**:
 
-Đo:
+~~~text
+Raw ingest = 10,000 × 500 = 5,000,000 B/s ≈ 5 MB/s
+Daily = 5 MB/s × 86,400 s = 432,000 MB ≈ 432 GB/day
+30 days ≈ 12.96 TB raw payload
+~~~
 
-- Read/write QPS theo query shape và p95/p99.
-- Index hit và documents examined.
-- Primary CPU, IOPS, disk latency, memory working set.
-- Replica lag, write concern failures và failover duration.
-- Distribution theo shard key, chunk moves và hot shards.
-- Kích thước trung bình/max của BSON documents và sự tăng trưởng arrays.
+This is a **raw payload lower bound**, before adding primary keys, attribute encoding, replicas, multi-versions, indexes, metadata, backups, compression, and operation charges. With 90-day retention, raw volume approaches **38.9 TB** before overhead or compression. Choose TTL, partition key distribution, and query capacity within peak windows.
 
-### 13.4 Search engine: dữ liệu index khác kích thước nguồn
+### 13.3 MongoDB: Indexes and Shard Keys
 
-Search disk phụ thuộc mapping, analyzer, token count, doc_values, stored fields, shards/replicas và compression. Tính toán:
+A 200 GB collection with 8 secondary indexes can consume far more space than data-only size while increasing write amplification. Do not estimate with a fixed ratio without **`indexStats` and representative sample data**.
+
+Measure:
+
+- Read/write QPS by query shape and p95/p99.
+- Index hits and documents examined.
+- Primary CPU, IOPS, disk latency, and memory working set.
+- Replica lag, write concern failures, and failover duration.
+- Distribution across shard keys, chunk moves, and hot shards.
+- Average/max BSON document size and array growth.
+
+### 13.4 Search Engine: Indexed Data Differs from Source Size
+
+Search disk usage depends on mappings, analyzers, token counts, `doc_values`, stored fields, shards/replicas, and compression. Estimate:
 
 ~~~text
 Total usable indexed data ≈ Primary index bytes × (1 + replica_count)
                           + cluster metadata / translogs / snapshots / headroom
 
-Không dùng raw JSON size làm đúng bằng index disk bytes.
-Không chạy data nodes quá sát đầy disk watermark.
+Do not equate raw JSON size with index disk bytes.
+Do not run data nodes close to disk watermarks.
 ~~~
 
-Số **shards quá nhiều** tiêu tốn heap/cluster state; shards quá lớn làm rebalancing/recovery chậm. Phải benchmark **query concurrency, indexing throughput, p95/p99, memory, disk**, không chỉ một truy vấn search đẹp trong demo.
+**Too many shards** consume heap/cluster state; overly large shards slow down rebalancing/recovery. Benchmark **query concurrency, indexing throughput, p95/p99, memory, and disk**, not just one pretty demo search query.
 
-## 14. Chi phí: Total Cost of Ownership (TCO)
+## 14. Cost: Total Cost of Ownership (TCO)
 
-| Sản phẩm | Billable dimension quan trọng | Khoản dễ bỏ sót |
+| Product | Key Billable Dimensions | Easily Overlooked Items |
 | --- | --- | --- |
-| Tair | Instance capacity/type, edition/storage media, backup/traffic tùy gói | Warm idle memory, shard/replica overhead, persistence |
-| MongoDB | Instance/node class, replica/shards, disk, backup và transfer | Extra secondary indexes, change stream consumers, PITR |
-| Tablestore | Instance/storage, read/write, secondary/search index usage | Fan-out scans, index writes, storage nhiều versions |
+| Tair | Instance capacity/type, edition/storage media, backup/traffic per plan | Warm idle memory, shard/replica overhead, persistence |
+| MongoDB | Instance/node class, replicas/shards, disk, backup, and transfer | Extra secondary indexes, change stream consumers, PITR |
+| Tablestore | Instance/storage, reads/writes, secondary/search index usage | Fan-out scans, index writes, multi-version storage |
 | Lindorm | Compute/storage/engine capacity, tiered storage, data transfer | Multi-engine resources, cross-region replication |
 | Elasticsearch | Data/master/Kibana nodes, disk, snapshots, traffic | Replicas, Logstash, high heap/storage overhead |
-| OpenSearch | Edition/instance/compute-storage/query hoặc QPS quota tùy sản phẩm | Data sync, ranking features, vector indices |
-| Multi-store pipeline | MQ/DTS/EventBridge/FC/OSS/logging | Duplicate storage, reindex, incident/on-call và reconciliation |
+| OpenSearch | Edition/instance/compute-storage/queries or QPS quota per product | Data sync, ranking features, vector indices |
+| Multi-store pipeline | MQ/DTS/EventBridge/FC/OSS/logging | Duplicate storage, reindexing, incident/on-call, and reconciliation |
 
-### 14.1 Một công thức so sánh
+### 14.1 A Comparison Formula
 
 ~~~text
 TCO_month =
@@ -706,24 +706,24 @@ TCO_month =
   + Operations_incident_and_migration_cost
 ~~~
 
-**Đừng so bảng giá một node Tair với bảng giá một node MongoDB** khi workload thực sự đòi ba replica, search index và CDC. Chỉ so **cùng workload, region, SLO, retention, HA, throughput và thời gian đo**. Với tài nguyên cluster tính giờ, ngừng gửi requests **không đồng nghĩa dừng hóa đơn**; Tablestore/những dịch vụ tính usage vẫn có thể có phí instance/storage/index.
+**Do not compare the price list of a single Tair node with a single MongoDB node** when the workload truly demands three replicas, a search index, and CDC. Only compare **identical workloads, regions, SLOs, retention, HA, throughput, and measurement periods**. For hourly provisioned clusters, stopping requests **does not stop billing**; usage-billed services like Tablestore can also incur instance/storage/index charges.
 
-### 14.2 Unit economics
+### 14.2 Unit Economics
 
-- **Cache:** USD/1 triệu cache hits và mức DB reads tránh được; thêm chi phí khi cache miss storm.
-- **Document:** USD/1 triệu document queries + writes ở cùng index coverage, kèm backup.
-- **Wide-column:** USD/1 triệu writes + range reads + TB-month retention, gồm index.
-- **Search:** USD/1 triệu searches ở p95 SLO với cùng index size và freshness; gồm indexing, replicas, snapshots.
-- **Pipeline:** USD/1 triệu events được đồng bộ **thành công**, không chỉ được tiếp nhận.
+- **Cache:** USD per 1 million cache hits and DB reads avoided; factor in cache-miss storm costs.
+- **Document:** USD per 1 million document queries + writes at the same index coverage, plus backups.
+- **Wide-column:** USD per 1 million writes + range reads + TB-month retention, including indexes.
+- **Search:** USD per 1 million searches at p95 SLO with the same index size and freshness; includes indexing, replicas, snapshots.
+- **Pipeline:** USD per 1 million events synced **successfully**, not merely ingested.
 
-Đo các đơn vị này bằng bills và usage metrics thật; **không gán mức giá giả cho Alibaba Cloud mà không có điều kiện sản phẩm**.
+Measure these units using actual bills and usage metrics; **do not assign hypothetical Alibaba Cloud prices without product terms**.
 
-## 15. Quy trình lựa chọn có tiêu chí và bằng chứng
+## 15. Evidence-Driven Selection Process
 
-### Bước 1 — Viết workload profile
+### Step 1 — Write a Workload Profile
 
 ~~~yaml
-# Phiếu đánh giá nội bộ, KHÔNG phải payload của Alibaba Cloud API.
+# Internal evaluation sheet, NOT an Alibaba Cloud API payload.
 workload: product-catalog-search
 region: ap-southeast-1
 source_of_truth: mongodb
@@ -750,83 +750,83 @@ security:
   audit_required: true
 ~~~
 
-Các chỉ số trong phiếu là **giả định của doanh nghiệp**, không phải SLA nhà cung cấp. Trước production phải xác nhận business stakeholders chấp nhận mức lag và RPO/RTO này.
+The figures in this sheet are **business assumptions**, not provider SLAs. Before production, confirm with business stakeholders that this lag and RPO/RTO are acceptable.
 
-### Bước 2 — Loại lựa chọn không đạt yêu cầu cứng
+### Step 2 — Eliminate Options Failing Hard Requirements
 
-Một ứng viên chỉ được tiếp tục khi:
+A candidate advances only if it:
 
-- Hỗ trợ trong **region/account/edition** dự kiến.
-- Đáp ứng **consistency và data protection** của thao tác nghiệp vụ.
-- Có access pattern/query thích hợp, không bắt buộc full scan ở tải cao.
-- Có private access/least privilege, backup/restore và metrics đáp ứng yêu cầu.
-- Có plan xử lý hot key, hot partition, shard/index lag và khả năng mở rộng.
+- Is supported in the target **region/account/edition**.
+- Meets the **consistency and data protection** requirements of business operations.
+- Supports the access patterns/queries without requiring full scans under high load.
+- Provides private access/least privilege, backup/restore, and required metrics.
+- Has a scaling and mitigation plan for hot keys, hot partitions, and shard/index lag.
 
-Với profile ví dụ: **MongoDB** có thể giữ catalog, **Tair** cache GET theo ID, **Elasticsearch/OpenSearch** phục vụ search UX; **Tablestore Search Index** đáng thử nếu cân nhắc thay canonical model sang Tablestore. Chưa có lý do để mua Lindorm chỉ vì số document lớn.
+For the example profile: **MongoDB** can hold the catalog, **Tair** caches GET by ID, and **Elasticsearch/OpenSearch** serves search UX; **Tablestore Search Index** is worth testing if considering changing the canonical model to Tablestore. There is no reason yet to buy Lindorm solely because document counts are high.
 
-### Bước 3 — Chấm điểm sau PoC
+### Step 3 — Score After PoC
 
-| Tiêu chí | Trọng số minh họa | Điểm 1 | Điểm 5 |
+| Criterion | Illustrative Weight | Score 1 | Score 5 |
 | --- | --- | --- | --- |
-| Fit của access pattern | 30% | Scan nhiều/custom query nặng | Query trực tiếp và ổn định |
-| Consistency/recovery | 20% | Không đạt RPO, restore chưa được thử | Có backup/restore drill đạt |
-| Latency/peak throughput | 20% | SLO FAIL | Đạt SLO cả khi burst |
-| Security/operations | 15% | Phải mở public/quyền quá rộng | VPC, IAM, logs, alert đầy đủ |
-| Total cost | 15% | Vượt ngân sách | Cost per operation tốt và dự đoán được |
+| Access pattern fit | 30% | Heavy scans / expensive custom queries | Direct and stable queries |
+| Consistency/recovery | 20% | Fails RPO, untested restores | Passing backup/restore drills |
+| Latency/peak throughput | 20% | SLO FAIL | Meets SLO even under bursts |
+| Security/operations | 15% | Requires public exposure/broad permissions | Full VPC, IAM, logs, alerts |
+| Total cost | 15% | Over budget | Good, predictable cost per operation |
 
-Điểm số là công cụ hỗ trợ quyết định, **không được dùng để che điều kiện cứng FAIL** như sai số dư tài khoản, quyền public trái phép hoặc thiếu phương án restore.
+Scores are decision aids, **not to be used to mask hard FAIL conditions** such as inaccurate account balances, unauthorized public exposure, or missing restore plans.
 
-### Bước 4 — So sánh bằng workload thực tế
+### Step 4 — Compare Under Realistic Workloads
 
-1. Nạp mẫu dữ liệu đại diện: kích thước trung bình/p99, phân phối tenant/hot keys, tiếng Việt có dấu và không dấu.
-2. Chạy steady load, burst và peak 5–10 lần; đo request success, p95/p99 và timeout.
-3. Cố ý gây lỗi có kiểm soát ở lab: cache outage, Mongo failover, Tablestore index lag, search shard failure.
-4. Đo **evictions, hot partitions, query scanned rows, shard skew, sync lag, relevance**.
-5. Thử backup/restore, reindex, RBAC và access từ client không được whitelist.
-6. Lấy bill/usage, tính cost per million successful requests và phác họa risk register.
+1. Load representative sample data: average/p99 sizes, tenant/hot-key distributions, accented and unaccented Vietnamese.
+2. Run steady load, bursts, and 5–10× peaks; measure request success, p95/p99, and timeouts.
+3. Inject controlled faults in the lab: cache outage, Mongo failover, Tablestore index lag, search shard failure.
+4. Measure **evictions, hot partitions, scanned rows, shard skew, sync lag, and relevance**.
+5. Test backup/restore, reindexing, RBAC, and access from non-whitelisted clients.
+6. Pull bills/usage, calculate cost per million successful requests, and draft a risk register.
 
-### Bước 5 — Điều kiện chuyển production
+### Step 5 — Production Readiness Gate
 
 ~~~text
-GO khi:
-  SLO latency/throughput được đo ở steady + peak
-  Không có public endpoint hoặc quyền dư thừa chưa được duyệt
-  Business freshness và consistency đáp ứng ngưỡng
-  Backup/rebuild + recovery drill có chứng cứ
-  Sync lag, errors, hot key/partition, disk alerts đã hoạt động
-  TCO và on-call owner được phê duyệt
+GO when:
+  Latency/throughput SLOs are measured at steady + peak
+  No unapproved public endpoints or excessive permissions exist
+  Business freshness and consistency meet thresholds
+  Backup/rebuild + recovery drills have evidence
+  Sync lag, errors, hot key/partition, and disk alerts are active
+  TCO and on-call owners are approved
 ~~~
 
-## 16. Runbook: phân tầng lỗi cache, document, wide-column và search
+## 16. Runbook: Layered Troubleshooting for Cache, Document, Wide-Column, and Search
 
-| Triệu chứng | Lớp nghi ngờ | Cần kiểm tra |
+| Symptom | Suspected Layer | What to Check |
 | --- | --- | --- |
-| Tair hit ratio tụt mạnh | TTL batch, cache key change, eviction | TTL histogram, used memory, releases |
-| RDS quá tải khi cache lỗi | Cache stampede/cold misses | DB fallback QPS, timeout, rate limiter |
-| Tair báo ERR illegal address | Source IP whitelist sai | ECS/ACK actual source IP, VPC, whitelist |
-| Tair connect TCP được nhưng AUTH lỗi | Redis credentials/TLS | Auth mode, user/password, certificate |
-| Redis CLUSTER CROSSSLOT | Multi-key operation khác slots | Hash tags, CLUSTER KEYSLOT, proxy capabilities |
-| Mongo query chậm | Thiếu index hoặc document quá lớn | explain, scanned docs, latency/IOPS |
-| Mongo sharded cluster vẫn hotspot | Shard key/tenant skew | Shard key distribution, mongos routing |
-| Mongo đọc dữ liệu cũ | Secondary read/replica lag | Read preference/concern, replication metrics |
-| Tablestore read costs tăng | Query scan fan-out/thiếu index | Row-key design, operation count, index |
-| Tablestore vừa ghi nhưng search chưa thấy | Search index eventual consistency | Index sync/lag, query path |
+| Sharp drop in Tair hit ratio | TTL batch, cache key change, eviction | TTL histogram, used memory, releases |
+| RDS overloaded when cache fails | Cache stampede/cold misses | DB fallback QPS, timeouts, rate limiter |
+| Tair reports ERR illegal address | Incorrect source IP whitelist | Actual ECS/ACK source IP, VPC, whitelist |
+| Tair TCP connects but AUTH fails | Redis credentials/TLS | Auth mode, user/password, certificate |
+| Redis CLUSTER CROSSSLOT | Multi-key operation across slots | Hash tags, CLUSTER KEYSLOT, proxy capabilities |
+| Slow Mongo query | Missing index or oversized documents | explain, scanned docs, latency/IOPS |
+| Mongo sharded cluster still has hotspot | Shard key/tenant skew | Shard key distribution, mongos routing |
+| Mongo reads stale data | Secondary read/replica lag | Read preference/concern, replication metrics |
+| Tablestore read costs spike | Query scan fan-out/missing index | Row-key design, operation counts, indexes |
+| Tablestore just wrote but search misses it | Search index eventual consistency | Index sync/lag, query path |
 | Lindorm wide-table hotspot | Row-key partition skew | Partition metrics, key distribution |
-| Elasticsearch cluster yellow/red | Unassigned shards, primary mất | Cluster health, disk, shard allocation |
+| Elasticsearch cluster yellow/red | Unassigned shards, lost primary | Cluster health, disk, shard allocation |
 | ES disk watermark | Too many indices/replicas, storage growth | Shard sizes, lifecycle, disk alarms |
-| Search không thấy product mới | CDC pipeline/index refresh lag | Outbox offsets, document ID/version |
-| Tìm kiếm tiếng Việt sai | Analyzer/synonym/normalizer | Analyze API, query dataset và expected results |
-| OpenSearch API 403 hoặc 429 | Auth/edition/quota | IAM, endpoint, rate limits, SDK |
-| Bill tăng dù không có traffic | Warm instances, search nodes, index/snapshot storage | Billing detail, retention, resource cleanup |
+| Search misses newly created product | CDC pipeline/index refresh lag | Outbox offsets, document ID/version |
+| Incorrect Vietnamese search results | Analyzer/synonym/normalizer | Analyze API, query dataset, and expected results |
+| OpenSearch API 403 or 429 | Auth/edition/quota | IAM, endpoint, rate limits, SDK |
+| Bill rises with no traffic | Warm instances, search nodes, index/snapshot storage | Billing details, retention, resource cleanup |
 
-### 16.1 Thứ tự chẩn đoán
+### 16.1 Diagnostic Order
 
 ~~~text
 Account + region + product + instance + edition + version
   ↓
 Network: VPC, DNS, whitelist, endpoint, TLS
   ↓
-Authentication/authorization: RAM hay database user/index role?
+Authentication/authorization: RAM or database user/index role?
   ↓
 Workload: query shape, key, p95/p99, QPS, error rate?
   ↓
@@ -837,237 +837,237 @@ Correctness: source of truth, cache/index version, checkpoint?
 Recovery: bounded retry, fallback, restore, reindex, rollback?
 ~~~
 
-**Không sửa bằng cách mở 0.0.0.0/0, cấp database superuser cho mọi ứng dụng, tắt TLS hoặc xóa index production không có backup.**
+**Never fix issues by opening 0.0.0.0/0, granting database superuser to every app, disabling TLS, or deleting production indexes without backups.**
 
-### 16.2 Đặc điểm whitelist và TLS của Tair
+### 16.2 Tair Whitelist and TLS Specifics
 
-Tài liệu Tair cập nhật **24/08/2026** cho biết mặc định không cho phép các IP chưa được cấp; có thể dùng whitelist hoặc liên kết ECS security group tùy cấu hình. **Gỡ IP khỏi whitelist có thể chỉ ảnh hưởng các kết nối mới**, trong khi persistent sessions cũ vẫn còn hoạt động đến lúc ngắt. Trong sự cố mất quyền truy cập phải xử lý **cả credential, connection pool và sessions**, không chỉ chỉnh whitelist.
+Tair documentation updated **24/08/2026** notes that ungranted IPs are denied by default; whitelists or ECS security group associations can be used depending on configuration. **Removing an IP from the whitelist may only affect new connections**, while existing persistent sessions remain active until closed. During an access revocation incident, handle **credentials, connection pools, and active sessions**, not just the whitelist.
 
-Tair hỗ trợ **password-only, username/password và VPC password-free** theo mode; password-free có ràng buộc riêng và phải được bảo mật xem xét. Cấu hình **TLS** tùy edition/topology, có thể cần thay endpoint và **restart instance gây gián đoạn ngắn**. Xác minh tài liệu TLS của đúng edition, CA và client behavior trước khi bật trên production.
+Tair supports **password-only, username/password, and VPC password-free** modes depending on configuration; password-free carries specific constraints and requires security review. **TLS** configuration varies by edition/topology, may change endpoints, and **restarts the instance causing a brief interruption**. Verify the TLS documentation for the exact edition, CA, and client behavior before enabling in production.
 
-## 17. Bài thực hành: đánh giá bốn workload
+## 17. Hands-On Labs: Evaluating Four Workloads
 
-**Môi trường:** nhóm phát triển Spring Boot trên ACK tại Singapore. Có RDS cho đơn hàng, OSS cho ảnh, tài nguyên cache/document/search ở **lab**, các nguồn dữ liệu hoàn toàn giả. Không tạo clusters production hoặc mua gói dài hạn chỉ để làm bài tập.
+**Environment:** A team developing Spring Boot on ACK in Singapore. RDS holds orders, OSS holds images, cache/document/search resources are in **lab**, and all data is synthetic. Do not provision production clusters or buy long-term plans solely for exercises.
 
-### Lab A — Tair để tăng tốc product detail
+### Lab A — Tair to Accelerate Product Details
 
-1. Định nghĩa workload **1.000 GET/s**, **30 UPDATE/s**, p95 dưới 50 ms; canonical data nằm trong RDS/MongoDB.
-2. Chọn Tair edition phù hợp, cấu hình **VPC/private endpoint, whitelist và auth/TLS** theo instance.
-3. Thực hiện GET cache miss rồi SETEX key 60 giây; đo hai lần truy cập và TTL.
-4. Cập nhật canonical record rồi DEL cache key, kiểm tra request tiếp theo đọc đúng bản mới.
-5. Kiểm thử có giới hạn 100 đồng thời request cùng key vừa hết hạn, quan sát miss storm.
-6. Thêm **singleflight/TTL jitter**, so p95/p99 và DB fallback QPS.
-7. Mô phỏng cache outage: có fallback bounded và circuit breaker hay backend bị ngập?
+1. Define a workload of **1,000 GET/s**, **30 UPDATE/s**, p95 under 50 ms; canonical data resides in RDS/MongoDB.
+2. Choose an appropriate Tair edition, configure **VPC/private endpoint, whitelist, and auth/TLS** per instance.
+3. Perform a GET cache miss followed by a 60-second SETEX; measure two consecutive accesses and TTL.
+4. Update the canonical record then DEL the cache key, verifying the next request reads the new version.
+5. Run a bounded test of 100 concurrent requests on the same freshly expired key and observe the miss storm.
+6. Add **singleflight/TTL jitter**, and compare p95/p99 and DB fallback QPS.
+7. Simulate a cache outage: verify bounded fallback and circuit breaker prevent backend flooding.
 
-**Kết quả cần nộp:** hit rate, DB reads avoided, stale-read window, memory use, lỗi khi Tair mất kết nối và estimate cost.
+**Deliverables:** hit rate, DB reads avoided, stale-read window, memory usage, errors when Tair disconnects, and cost estimate.
 
-### Lab B — MongoDB documents cho catalog
+### Lab B — MongoDB Documents for Catalog
 
-1. Tạo **products** collection với categories clothing/electronics khác nhau về thuộc tính.
-2. Chọn embedded variants nhỏ và reference cho reviews/events lớn.
-3. Tạo compound index (category, price), chạy query có/không index rồi dùng **explain executionStats**.
-4. Quan sát response time và documents examined ở dataset có phân phối không đều.
-5. Thử trường hợp secondary read có độ trễ và mô tả read concern/write concern cần thiết.
-6. Với workload scale-out giả định, đề xuất shard key và giải thích cách đo skew.
-7. Thiết kế change stream consumer cập nhật search, checkpoint resume token và replay idempotent.
+1. Create a **products** collection with clothing/electronics categories having different attributes.
+2. Choose small embedded variants and references for unbounded reviews/events.
+3. Create a compound index `(category, price)`, run queries with/without the index, and inspect **`explain("executionStats")`**.
+4. Observe response time and `docsExamined` on a skewed dataset.
+5. Test lagged secondary reads and describe required read/write concerns.
+6. For a hypothetical scale-out workload, propose a shard key and explain how to measure skew.
+7. Design a change stream consumer updating search, checkpointing resume tokens, and replaying idempotently.
 
-**Kết quả:** document schema, index rationale, query plan, topology lựa chọn, rollback/backup và dữ liệu nào không nên embed.
+**Deliverables:** document schema, index rationale, query plans, chosen topology, rollback/backup plan, and what data should not be embedded.
 
-### Lab C — Telemetry trên Tablestore hoặc Lindorm
+### Lab C — Telemetry on Tablestore or Lindorm
 
-1. Giả định **1.000 thiết bị**, mỗi thiết bị phát **1 event/giây**, giữ **30 ngày**.
-2. Thiết kế primary key cho truy vấn lịch sử **theo device trong 24 giờ**, có time ordering.
-3. Phân tích hot partition khi một tenant chiếm 80% lượng events và cách chia bucket.
-4. Giải thích query theo primary key khác query theo attribute chưa có index.
-5. Với Tablestore, so local/global/search index về consistency và cost; với Lindorm, giải thích vì sao chọn wide-table engine thay time-series engine.
-6. Tính raw ingest nếu mỗi event 250 byte:
+1. Assume **1,000 devices**, each emitting **1 event/second**, retained for **30 days**.
+2. Design a primary key for **24-hour per-device history** queries with time ordering.
+3. Analyze hot partitions when one tenant generates 80% of events and how to bucket.
+4. Explain how primary-key queries differ from queries on unindexed attributes.
+5. For Tablestore, compare local/global/search indexes on consistency and cost; for Lindorm, explain why to choose the wide-table engine vs. time-series engine.
+6. Calculate raw ingest if each event is 250 bytes:
 
 ~~~text
-1.000 events/s × 250 bytes × 86.400 seconds
-= 21.600.000.000 bytes ≈ 21,6 GB/ngày
-30 ngày ≈ 648 GB raw payload, chưa tính indexes, versions, replicas và compression.
+1,000 events/s × 250 bytes × 86,400 seconds
+= 21,600,000,000 bytes ≈ 21.6 GB/day
+30 days ≈ 648 GB raw payload, excluding indexes, versions, replicas, and compression.
 ~~~
 
-**Kết quả:** key design, read/write capacity, TTL/retention, index strategy và ước lượng chi phí với các overhead phải đo.
+**Deliverables:** key design, read/write capacity, TTL/retention, index strategy, and cost estimate with measurable overheads.
 
-### Lab D — Product search trên Elasticsearch/OpenSearch
+### Lab D — Product Search on Elasticsearch/OpenSearch
 
-1. Tạo dataset **10.000 sản phẩm giả**, có tiếng Việt có dấu/không dấu, synonyms, tên thương hiệu và lỗi chính tả.
-2. Định nghĩa queries **exact category, full-text name, price range, brand facet** và expected results.
-3. Trên Elasticsearch lab, kiểm thử **text vs keyword mapping** và analyzer phù hợp.
-4. Với OpenSearch thương mại, dùng **API/edition riêng**, không gửi nguyên Elasticsearch DSL mà chưa xác minh compatibility.
-5. Đồng bộ insert/update/delete từ canonical store, đo **index freshness**.
-6. Test search engine outage: API giảm chức năng search có kiểm soát nhưng vẫn phục vụ checkout từ canonical DB?
-7. Đánh giá **precision@k, recall@k, click relevance** bên cạnh p95 search latency.
+1. Create a dataset of **10,000 synthetic products**, including accented/unaccented Vietnamese, synonyms, brand names, and typos.
+2. Define queries for **exact category, full-text name, price range, brand facets**, and expected results.
+3. On an Elasticsearch lab, test **`text` vs. `keyword` mappings** and suitable analyzers.
+4. For commercial OpenSearch, use its **specific API/edition**—do not send raw Elasticsearch DSL without verifying compatibility.
+5. Sync inserts/updates/deletes from the canonical store and measure **index freshness**.
+6. Test a search engine outage: ensure the API degrades search gracefully while still serving checkout from the canonical DB.
+7. Evaluate **precision@k, recall@k, and click relevance** alongside p95 search latency.
 
-**Kết quả:** lựa chọn sản phẩm/edition, tài liệu index schema, query relevance, sync pipeline, TCO và reindex rollback plan.
+**Deliverables:** product/edition choice, index schema docs, query relevance, sync pipeline, TCO, and reindex rollback plan.
 
-### 17.1 Tiêu chí đánh giá bài thực hành
+### 17.1 Lab Evaluation Criteria
 
-| Tiêu chí | Chưa đạt | Đạt |
+| Criterion | Needs Work | Passing |
 | --- | --- | --- |
-| Lý do chọn sản phẩm | Chỉ nói nhanh/rẻ | Có access pattern, consistency và SLO |
-| Data model/index | Không giải thích key/schema | Có query plan hoặc key distribution |
-| HA/recovery | Chỉ nói managed | Có failover, backup/rebuild và RPO/RTO |
-| Bảo mật | Public hoặc quyền admin | Private VPC, least privilege, TLS |
-| Độ đúng | Không xét stale/duplicate | Có idempotency, versions, reconciliation |
-| Chi phí | Chỉ so unit price | Có usage model, TCO, monitoring |
+| Product rationale | Only says "fast/cheap" | Includes access patterns, consistency, and SLOs |
+| Data model/indexes | No key/schema explanation | Includes query plans or key distribution |
+| HA/recovery | Only says "managed" | Includes failover, backup/rebuild, and RPO/RTO |
+| Security | Public or admin permissions | Private VPC, least privilege, TLS |
+| Correctness | Ignores staleness/duplicates | Includes idempotency, versions, reconciliation |
+| Cost | Compares unit price only | Includes usage model, TCO, monitoring |
 
-## 18. Bài tập tình huống và đáp án định hướng
+## 18. Scenario Exercises and Guided Answers
 
-### A. Website thương mại điện tử có 20.000 reads/giây
+### A. E-Commerce Site with 20,000 Reads/Second
 
-Danh mục sản phẩm nằm trong MongoDB, mỗi giây có **20.000 requests** chi tiết product. Có 50 updates/giây; search text không phải phần của endpoint này.
+The product catalog lives in MongoDB, receiving **20,000 requests/second** for product details and 50 updates/second; text search is not part of this endpoint.
 
-1. Chọn Tair, MongoDB hay search engine cho tầng tăng tốc và giải thích.
-2. Nếu hit rate 95%, còn bao nhiêu DB reads/giây?
-3. Nếu Tair outage, DB cần chịu bao nhiêu reads/giây trước backpressure?
-4. Thiết kế invalidation khi giá thay đổi, tránh bán sai giá khi checkout.
-5. Đề xuất key TTL, jitter và alert.
+1. Choose Tair, MongoDB, or a search engine for the acceleration tier and explain why.
+2. At a 95% hit rate, how many DB reads/second remain?
+3. During a Tair outage, how many reads/second could hit the DB before backpressure?
+4. Design invalidation when prices change to prevent charging wrong prices at checkout.
+5. Propose key TTL, jitter, and alerts.
 
-**Gợi ý:** 20.000 × 5% = **1.000 DB reads/s**; khi cache mất có thể gần **20.000/s**. Dữ liệu giá cuối tại checkout cần kiểm tra canonical source; cached product detail chỉ là đọc nhanh.
+**Hint:** 20,000 × 5% = **1,000 DB reads/s**; during cache loss it can approach **20,000/s**. Final pricing at checkout must validate against the canonical source; cached product details are only for fast reads.
 
-### B. Catalog có 100 loại sản phẩm và thuộc tính khác nhau
+### B. Catalog with 100 Product Types and Varying Attributes
 
-Một category có size/color/material, một category có CPU/RAM/battery, mỗi product có vài variants. Ứng dụng cần filter category + range price, đọc chi tiết theo product ID và sau này thêm full-text typo search.
+One category has size/color/material, another has CPU/RAM/battery, and each product has several variants. The app needs category + price-range filtering, lookup by product ID, and later full-text typo search.
 
-1. Nêu lợi thế của MongoDB document model so với bảng có nhiều cột nullable.
-2. Khi nào embed variants, khi nào tách reviews?
-3. Thiết kế index cho category/price và search layer.
-4. Có cần Elasticsearch ngay trong giai đoạn đầu nếu chỉ có 5.000 sản phẩm không?
-5. Nếu chuyển sang sharded cluster, cần kiểm chứng shard key bằng metrics nào?
+1. State the advantages of the MongoDB document model over a table with many nullable columns.
+2. When to embed variants vs. separate reviews?
+3. Design indexes for category/price and the search layer.
+4. Is Elasticsearch needed immediately in phase one with only 5,000 products?
+5. If moving to a sharded cluster, which metrics validate the shard key?
 
-**Gợi ý:** schema linh hoạt giúp biểu diễn attributes; index theo query shape, PoC RDS/Mongo text capability trước khi thêm search service nếu workload nhỏ. Tách reviews khi growth không giới hạn.
+**Hint:** A flexible schema represents attributes cleanly; index by query shape, PoC RDS/Mongo text capabilities before adding a search service if the workload is small. Separate reviews when growth is unbounded.
 
-### C. IoT 10.000 events/s và giữ dữ liệu 90 ngày
+### C. IoT 10,000 Events/s with 90-Day Retention
 
-Một hệ thống sensor ghi mỗi event 500 byte, truy vấn theo device/time-range, ít query text.
+A sensor system writes 500-byte events, querying by device/time-range with minimal text queries.
 
-1. Chọn Tablestore, Lindorm, MongoDB hoặc Elasticsearch làm nguồn gốc chính.
-2. Tính raw bytes/ngày và 90 ngày.
-3. Nêu nguy cơ hot partition và cách thiết kế key.
-4. Nếu cần query theo location/temperature, phải bổ sung gì?
-5. Có nên tạo full-text engine chỉ vì cần lookup theo device ID?
+1. Choose Tablestore, Lindorm, MongoDB, or Elasticsearch as the primary source.
+2. Calculate raw bytes/day and for 90 days.
+3. Identify hot partition risks and key design.
+4. If queries by location/temperature are needed later, what must be added?
+5. Should you spin up a full-text engine solely for device ID lookups?
 
-**Gợi ý:** 10.000 × 500 × 86.400 = **432 GB/ngày raw**; 90 ngày ≈ **38,88 TB raw**. Wide-column/time-series storage là ứng viên, search nếu có query yêu cầu; phân vùng và TTL quan trọng.
+**Hint:** 10,000 × 500 × 86,400 = **432 GB/day raw**; 90 days ≈ **38.88 TB raw**. Wide-column/time-series storage is the primary candidate, adding search only if query requirements demand it; partitioning and TTL are critical.
 
-### D. Search chưa thấy sản phẩm vừa tạo
+### D. Search Does Not Show a Newly Created Product
 
-MongoDB đã ghi product mới, API chi tiết có thể GET theo ID, nhưng search chưa hiển thị trong 3 giây đầu.
+MongoDB has written a new product and the detail API returns it by ID, yet search does not show it in the first 3 seconds.
 
-1. Vì sao không kết luận MongoDB bị mất dữ liệu?
-2. Phân biệt change stream lag, MQ backlog và Elasticsearch refresh lag.
-3. UX nào phù hợp khi sản phẩm vừa tạo mà search chưa có?
-4. Làm sao tránh event update cũ ghi đè document mới?
-5. Đề xuất reconciliation và reindex procedure.
+1. Why should you not conclude MongoDB lost data?
+2. Distinguish change stream lag, MQ backlog, and Elasticsearch refresh lag.
+3. What UX is suitable when a newly created product is not yet in search?
+4. How do you prevent an older update event from overwriting a newer document?
+5. Propose a reconciliation and reindexing procedure.
 
-**Gợi ý:** search index là projection eventual, dùng stable ID/version, theo dõi lag và cho API chi tiết đọc canonical. Có fallback/status “đang lập chỉ mục” nếu business chấp nhận.
+**Hint:** The search index is an eventual projection; use stable IDs/versions, monitor lag, and serve the detail API from canonical storage. Provide a fallback or "indexing" status if the business accepts it.
 
-### E. Tablestore search index trả COUNT khác bảng gốc
+### E. Tablestore Search Index Returns Different COUNT Than Base Table
 
-Một báo cáo sử dụng SQL mapping tối ưu qua search index. Sau batch update lớn, COUNT thấp hơn dữ liệu gốc.
+A report uses SQL mapping optimized via a search index. After a large batch update, `COUNT` is lower than the base table.
 
-1. Giải thích eventual consistency và index lag.
-2. Khi nào dùng strong-consistency data-table query?
-3. Vì sao query plan/accuracy flags ảnh hưởng kết quả?
-4. Có nên dùng COUNT này để chốt tiền phải trả của khách hàng?
+1. Explain eventual consistency and index lag.
+2. When should strong-consistency data-table queries be used?
+3. Why do query plans/accuracy flags affect results?
+4. Should this `COUNT` be used to settle customer payouts?
 
-**Gợi ý:** không dùng index eventual để chốt giao dịch tài chính; query canonical path với consistency đáp ứng yêu cầu, hoặc dùng warehouse/reporting job đã có snapshot/epoch rõ.
+**Hint:** Never use an eventual index to settle financial transactions; query the canonical path with required consistency, or use a warehouse/reporting job with explicit snapshots/epochs.
 
-### F. Cache và search cùng lỗi mạng
+### F. Cache and Search Both Have Network Errors
 
-Một deployment mới làm sai whitelist Tair và ES RBAC. Ứng dụng trả 500 cho cả trang catalog và checkout dù RDS còn khỏe.
+A new deployment misconfigures the Tair whitelist and ES RBAC. The app returns 500 for both catalog and checkout pages even though RDS is healthy.
 
-1. Tại sao security exceptions không nên bị nuốt hoặc khắc phục bằng cách mở public?
-2. Thiết kế fallback: product details về canonical DB có giới hạn; search trả 503 có thông báo hợp lý.
-3. Cần circuit breaker/rate limit thế nào để tránh DB quá tải?
-4. Những metrics nào phân biệt lỗi auth, network, query và dependency outage?
+1. Why should security exceptions not be swallowed or "fixed" by opening public access?
+2. Design fallbacks: product details fall back to canonical DB with limits; search returns 503 with a clear message.
+3. How should circuit breakers/rate limits prevent DB overload?
+4. Which metrics distinguish auth, network, query, and dependency outage errors?
 
-**Gợi ý:** cô lập phụ thuộc tùy nghiệp vụ, đặt allowlist cụ thể, phục hồi credentials/role theo pipeline; checkout nên ưu tiên tính đúng và sẵn sàng theo SLO.
+**Hint:** Isolate dependencies by business criticality, enforce specific allowlists, restore credentials/roles via pipeline; checkout should prioritize correctness and availability per SLO.
 
-## 19. Những ngộ nhận thường gặp
+## 19. Common Misconceptions
 
-| Ngộ nhận | Điều đúng hơn |
+| Misconception | More Accurate Reality |
 | --- | --- |
-| “NoSQL luôn nhanh hơn SQL.” | Tốc độ phụ thuộc **access pattern, indexes, workload, partitioning và hardware** |
-| “Redis/Tair có replica nên cache không bao giờ mất dữ liệu.” | Eviction, TTL, failover và sai logic vẫn có thể làm mất hoặc lỗi dữ liệu |
-| “Cache-aside tự nhất quán với RDS.” | Invalidation không nguyên tử với DB commit, phải định nghĩa stale window |
-| “MongoDB không có schema nên không cần validation.” | Cần data contract, indexes, schema version và migration |
-| “MongoDB không hỗ trợ transaction.” | Có transactions ở topology/versions phù hợp, nhưng có chi phí và giới hạn |
-| “Thêm shard sẽ sửa mọi truy vấn MongoDB chậm.” | Shard key/index/query plan vẫn là yếu tố then chốt |
-| “Wide-column nghĩa là một JSON blob khổng lồ.” | Data model là primary key, sparse attributes, version/TTL và range access |
-| “Tablestore SQL có đầy đủ ACID/JOIN như RDS.” | Có SQL query interface nhưng giới hạn và consistency theo access path |
-| “Global secondary index và local index luôn cùng consistency.” | Tablestore local đồng bộ/strong, global asynchronous/eventual theo docs |
-| “Search index trả ngay bản ghi vừa ghi.” | Index pipeline có lag/refresh, phải đo freshness |
-| “Elasticsearch và Alibaba Cloud OpenSearch là cùng một engine.” | Hai sản phẩm khác nhau; cũng đừng nhầm OpenSearch thương mại với dự án mã nguồn mở cùng tên |
-| “Search index có thể làm nguồn duy nhất cho thanh toán.” | Nên dùng database canonical đáp ứng transaction/invariants |
-| “Một cache key TTL 60 giây có nghĩa mọi người luôn thấy dữ liệu mới trong 60 giây.” | TTL chỉ giới hạn thời gian tồn tại của một entry; concurrent fills/invalidation có thể làm stale và cần kiểm chứng |
-| “Bật replica là đã có disaster recovery.” | Replicas không thay backup/PITR/restore test và đa region |
-| “Private endpoint nghĩa là không cần auth.” | VPC, whitelist, database user/role, TLS và audit là các lớp riêng |
-| “Serverless database luôn không mất phí khi idle.” | Storage, reserved capacity, indexes, snapshots và resources có thể vẫn tính phí |
-| “Tìm được một sản phẩm trong demo là đủ để đánh giá search.” | Phải đo relevance trên tập queries, typo, tiếng Việt, latency và cost |
+| "NoSQL is always faster than SQL." | Speed depends on **access patterns, indexes, workload, partitioning, and hardware** |
+| "Redis/Tair has replicas so cached data is never lost." | Eviction, TTL, failover, and logic bugs can still lose or corrupt data |
+| "Cache-aside is automatically consistent with RDS." | Invalidation is not atomic with DB commits; you must define a stale window |
+| "MongoDB is schemaless so validation is unnecessary." | You still need data contracts, indexes, schema versions, and migrations |
+| "MongoDB does not support transactions." | Transactions exist on appropriate topologies/versions, with cost and limits |
+| "Adding shards fixes every slow MongoDB query." | Shard keys, indexes, and query plans remain decisive |
+| "Wide-column means one giant JSON blob." | The data model uses primary keys, sparse attributes, versions/TTL, and range access |
+| "Tablestore SQL has full ACID/JOINs like RDS." | It provides a SQL query interface with limits and path-dependent consistency |
+| "Global secondary indexes and local indexes always have the same consistency." | Tablestore local is synchronous/strong, while global is asynchronous/eventual per docs |
+| "Search indexes return newly written records immediately." | Indexing pipelines have lag/refresh intervals; freshness must be measured |
+| "Elasticsearch and Alibaba Cloud OpenSearch are the same engine." | Two distinct products; also do not confuse commercial OpenSearch with the open-source project of the same name |
+| "A search index can be the sole source for payments." | Use a canonical database supporting transactions/invariants |
+| "A 60-second cache TTL means everyone always sees data within 60 seconds." | TTL only caps an entry's lifetime; concurrent fills/invalidation can cause staleness and must be verified |
+| "Enabling replicas provides disaster recovery." | Replicas do not replace backups/PITR/restore drills and multi-region DR |
+| "Private endpoints mean authentication is unnecessary." | VPC, whitelists, database users/roles, TLS, and auditing are separate layers |
+| "Serverless databases always cost zero when idle." | Storage, reserved capacity, indexes, snapshots, and resources may still incur charges |
+| "Finding one product in a demo is enough to evaluate search." | Measure relevance across query sets, typos, Vietnamese, latency, and cost |
 
-## 20. Checklist vận hành trước khi chọn production
+## 20. Pre-Production Operational Checklist
 
-- [ ] Đã viết **workload profile** với queries, QPS peak, p95/p99, data volume/growth, retention.
-- [ ] Đã nêu rõ **canonical source of truth** và các cache/read models có thể xây lại.
-- [ ] Đã xác định yêu cầu **consistency cho từng operation/index**, không chỉ cho sản phẩm.
-- [ ] Đã PoC RDS/index cơ bản trước khi thêm nhiều NoSQL services.
-- [ ] Tair có TTL, eviction policy, hot-key handling, cache-miss protection và monitoring.
-- [ ] Với Tair, auth/whitelist/private VPC/TLS đúng edition, đã kiểm thử reconnect và incident revocation.
-- [ ] MongoDB có document boundaries, validation, index theo query, replica/shard key review.
-- [ ] MongoDB backup/restore, read/write concerns, transaction limits và change stream resume đã được xét.
-- [ ] Tablestore/Lindorm key distribution/partitioning được kiểm chứng bằng dữ liệu thực; không có hot partition nghiêm trọng.
-- [ ] Tablestore local/global/search indexes được chọn theo consistency/freshness, không dùng eventual COUNT cho nghiệp vụ yêu cầu chính xác tức thời.
-- [ ] Lindorm engine/API compatibility, scaling và storage tier đã được PoC nếu di trú HBase/Cassandra.
-- [ ] Search engine có mapping/analyzer, ranking metrics, aliases/reindex rollback và lifecycle retention.
-- [ ] Đã phân biệt chính xác Elasticsearch với Alibaba Cloud OpenSearch và API của từng edition.
-- [ ] Search index có ingestion/CDC pipeline, stable document ID, version check, retry và reconciliation.
-- [ ] Search chỉ chứa các dữ liệu cần cho truy vấn và có **tenant/field-level authorization** phù hợp.
-- [ ] Tất cả data planes dùng VPC, least privilege, secret management, TLS và audit; không mở public chỉ để sửa timeout.
-- [ ] RPO/RTO được phê duyệt và đã **thử backup/restore/reindex**, không chỉ có replication.
-- [ ] Có dashboards và alerts cho cache miss storms, Mongo slow queries, wide-table hotspots, shard health, indexing lag.
-- [ ] Có bounded retry, circuit breaker, timeout, backpressure và degradation khi một datastore lỗi.
-- [ ] Đã đối chiếu **cost/1 triệu transactions**, replication/index copies, network, CDC, logging và retention.
-- [ ] Tài nguyên lab/PoC không cần thiết đã được dọn đúng quy trình, có owner và budget alert.
+- [ ] Written a **workload profile** with queries, peak QPS, p95/p99, data volume/growth, and retention.
+- [ ] Explicitly defined the **canonical source of truth** vs. rebuildable caches/read models.
+- [ ] Defined **consistency requirements per operation/index**, not just per product.
+- [ ] PoC'd basic RDS/indexes before adding multiple NoSQL services.
+- [ ] Tair has TTL, eviction policy, hot-key handling, cache-miss protection, and monitoring.
+- [ ] For Tair, auth/whitelist/private VPC/TLS match the edition, with tested reconnect and incident revocation.
+- [ ] MongoDB has document boundaries, validation, query-aligned indexes, and replica/shard key review.
+- [ ] MongoDB backup/restore, read/write concerns, transaction limits, and change stream resume handling are addressed.
+- [ ] Tablestore/Lindorm key distribution/partitioning verified with realistic data; no severe hot partitions.
+- [ ] Tablestore local/global/search indexes chosen by consistency/freshness; no eventual `COUNT` for immediate accuracy needs.
+- [ ] Lindorm engine/API compatibility, scaling, and storage tiers PoC'd if migrating HBase/Cassandra.
+- [ ] Search engine has mappings/analyzers, ranking metrics, aliases/reindex rollback, and lifecycle retention.
+- [ ] Accurately distinguished Elasticsearch from Alibaba Cloud OpenSearch and each edition's APIs.
+- [ ] Search index has ingestion/CDC pipeline, stable document IDs, version checks, retries, and reconciliation.
+- [ ] Search stores only query-needed data and enforces **tenant/field-level authorization**.
+- [ ] All data planes use VPC, least privilege, secret management, TLS, and auditing; no public exposure just to fix timeouts.
+- [ ] RPO/RTO approved and **backup/restore/reindex drills tested**, not just replication.
+- [ ] Dashboards and alerts cover cache miss storms, Mongo slow queries, wide-table hotspots, shard health, and indexing lag.
+- [ ] Bounded retries, circuit breakers, timeouts, backpressure, and degradation are in place when a datastore fails.
+- [ ] Verified **cost per 1 million transactions**, replication/index copies, network, CDC, logging, and retention.
+- [ ] Unnecessary lab/PoC resources cleaned up properly, with owners and budget alerts configured.
 
-## 21. Tài liệu chính thức tham khảo
+## 21. Official Reference Documentation
 
-Các nguồn Alibaba Cloud dưới đây được đối chiếu theo thông tin đến tháng **11/2026**. Kiểm tra lại **region, edition, version, compatibility, limits và pricing** trong tài khoản trước khi cấu hình production.
+The Alibaba Cloud sources below were verified against information published through **11/2026**. Re-check **region, edition, version, compatibility, limits, and pricing** in your account before configuring production.
 
-### Tair và Redis-compatible cache
+### Tair and Redis-Compatible Cache
 
-- [Tair — What is Tair (Redis OSS-compatible)?](https://www.alibabacloud.com/help/en/redis/product-overview/what-is-apsaradb-for-redis) — Redis compatibility và editions.
-- [Tair — Product selection guide](https://www.alibabacloud.com/help/en/redis/product-overview/select-an-apsaradb-for-redis-instance/) — DRAM, NVM, ESSD, HA và cost trade-offs.
-- [Tair — Configure IP whitelist](https://www.alibabacloud.com/help/en/redis/user-guide/configure-whitelists) — default deny, source IP và SG association.
-- [Tair — Enable TLS encryption](https://www.alibabacloud.com/help/en/redis/user-guide/enable-tls-encryption) — edition/version support, certificate và restart caveat.
-- [Tair — Authentication methods](https://www.alibabacloud.com/help/en/redis/user-guide/logon-methods) — password-only, username/password và VPC password-free.
-- [Tair — Redis 4.0 EOS](https://www.alibabacloud.com/help/en/redis/product-overview/end-of-full-support-for-redis-4-0) — kết thúc dịch vụ 25/09/2026.
+- [Tair — What is Tair (Redis OSS-compatible)?](https://www.alibabacloud.com/help/en/redis/product-overview/what-is-apsaradb-for-redis) — Redis compatibility and editions.
+- [Tair — Product selection guide](https://www.alibabacloud.com/help/en/redis/product-overview/select-an-apsaradb-for-redis-instance/) — DRAM, NVM, ESSD, HA, and cost trade-offs.
+- [Tair — Configure IP whitelist](https://www.alibabacloud.com/help/en/redis/user-guide/configure-whitelists) — default deny, source IP, and SG association.
+- [Tair — Enable TLS encryption](https://www.alibabacloud.com/help/en/redis/user-guide/enable-tls-encryption) — edition/version support, certificates, and restart caveats.
+- [Tair — Authentication methods](https://www.alibabacloud.com/help/en/redis/user-guide/logon-methods) — password-only, username/password, and VPC password-free.
+- [Tair — Redis 4.0 EOS](https://www.alibabacloud.com/help/en/redis/product-overview/end-of-full-support-for-redis-4-0) — end of service on 25/09/2026.
 
-### MongoDB document store
+### MongoDB Document Store
 
-- [ApsaraDB for MongoDB — Features and capabilities](https://www.alibabacloud.com/help/en/mongodb/product-overview/functions-and-features) — standalone, replica set, sharding, HA và security.
+- [ApsaraDB for MongoDB — Features and capabilities](https://www.alibabacloud.com/help/en/mongodb/product-overview/functions-and-features) — standalone, replica set, sharding, HA, and security.
 - [ApsaraDB for MongoDB — Sharded cluster instances](https://www.alibabacloud.com/help/en/mongodb/product-overview/sharded-cluster-instances) — mongos, shards, config server.
 - [ApsaraDB for MongoDB — Product architecture](https://www.alibabacloud.com/help/en/mongodb/product-overview/architecture/) — backup/HA/monitoring services.
-- [ApsaraDB for MongoDB — Change streams best practices](https://www.alibabacloud.com/help/en/mongodb/use-cases/change-stream-introduction-and-best-practices) — CDC và resume mechanism.
+- [ApsaraDB for MongoDB — Change streams best practices](https://www.alibabacloud.com/help/en/mongodb/use-cases/change-stream-introduction-and-best-practices) — CDC and resume mechanisms.
 
-### Tablestore và Lindorm wide-column
+### Tablestore and Lindorm Wide-Column
 
 - [Tablestore — Wide Column Model](https://www.alibabacloud.com/help/en/tablestore/overview-of-widecolumn/) — row/column/time, primary keys, TTL.
-- [Tablestore — Secondary and search index selection](https://www.alibabacloud.com/help/en/tablestore/use-cases/index-selection-best-practices) — local/global consistency và query coverage.
+- [Tablestore — Secondary and search index selection](https://www.alibabacloud.com/help/en/tablestore/use-cases/index-selection-best-practices) — local/global consistency and query coverage.
 - [Tablestore — Search Index overview](https://www.alibabacloud.com/help/en/tablestore/table-store-service/search-index-introduction-of-tablestore/) — inverted index, query/aggregation/geo.
-- [Tablestore — Choose SQL query method](https://www.alibabacloud.com/help/en/tablestore/select-a-query-method-when-i-use-sql-to-query-data) — strong/eventual mapping và index routing.
+- [Tablestore — Choose SQL query method](https://www.alibabacloud.com/help/en/tablestore/select-a-query-method-when-i-use-sql-to-query-data) — strong/eventual mapping and index routing.
 - [Tablestore — Authorization management](https://www.alibabacloud.com/help/en/tablestore/table-store-service/access-control-of-tablestore/) — RAM, Control Policy, Network ACL, Instance Policy.
 - [Lindorm — What is Lindorm?](https://www.alibabacloud.com/help/en/lindorm/product-overview/product-introduction-overview) — multi-model architecture, compatible APIs.
 - [Lindorm — Engines and selection](https://www.alibabacloud.com/help/en/lindorm/product-overview/select-data-engines) — wide-table, time-series, search, streaming.
-- [Lindorm — Architecture](https://www.alibabacloud.com/help/en/lindorm/product-overview/architecture) — LindormTable partitioning, replicas và storage.
+- [Lindorm — Architecture](https://www.alibabacloud.com/help/en/lindorm/product-overview/architecture) — LindormTable partitioning, replicas, and storage.
 
-### Tìm kiếm, dữ liệu dẫn xuất và khôi phục
+### Search, Derived Data, and Recovery
 
-- [Alibaba Cloud Elasticsearch — Product overview](https://www.alibabacloud.com/help/en/es/product-overview/what-is-alibaba-cloud-elasticsearch) — Lucene/Elastic Stack và use cases.
+- [Alibaba Cloud Elasticsearch — Product overview](https://www.alibabacloud.com/help/en/es/product-overview/what-is-alibaba-cloud-elasticsearch) — Lucene/Elastic Stack and use cases.
 - [Alibaba Cloud Elasticsearch — High availability](https://www.alibabacloud.com/help/en/es/product-overview/high-availability) — replication, zones, backup.
 - [Alibaba Cloud Elasticsearch — Access control](https://www.alibabacloud.com/help/en/es/security-and-compliance/access-control-methods-for-elasticsearch-clusters) — VPC/whitelist, authentication, X-Pack RBAC.
-- [Alibaba Cloud Elasticsearch — Snapshot backup and restore](https://www.alibabacloud.com/help/en/es/user-guide/create-automatic-snapshots-and-restore-data-from-automatic-snapshots) — giới hạn backup/retention.
+- [Alibaba Cloud Elasticsearch — Snapshot backup and restore](https://www.alibabacloud.com/help/en/es/user-guide/create-automatic-snapshots-and-restore-data-from-automatic-snapshots) — backup/retention limits.
 - [Alibaba Cloud OpenSearch — Product introduction](https://www.alibabacloud.com/help/en/open-search/what-is-opensearch-2) — industry search, retrieval, vector/AI editions.
-- [Data Transmission Service — Supported databases](https://www.alibabacloud.com/help/en/dts/product-overview/supported-databases/) — danh sách cặp source/destination được hỗ trợ.
-- [Data Transmission Service — Synchronization scenarios](https://www.alibabacloud.com/help/en/dts/user-guide/data-synchronization-scenarios) — full + incremental sync, migration và CDC.
+- [Data Transmission Service — Supported databases](https://www.alibabacloud.com/help/en/dts/product-overview/supported-databases/) — supported source/destination pairs.
+- [Data Transmission Service — Synchronization scenarios](https://www.alibabacloud.com/help/en/dts/user-guide/data-synchronization-scenarios) — full + incremental sync, migration, and CDC.

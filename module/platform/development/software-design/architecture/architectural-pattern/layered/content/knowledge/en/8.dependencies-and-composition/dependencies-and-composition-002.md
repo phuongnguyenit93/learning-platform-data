@@ -1,22 +1,22 @@
-# Phụ thuộc trực tiếp từ trên xuống trong kiến trúc phân tầng truyền thống
+# Top-Down Direct Dependencies in Traditional Layered Architecture
 
-Bài học này thuộc chương **Tổ chức phụ thuộc và lắp ráp ứng dụng** của module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, trong chương trình **học tổ chức phần mềm theo kiến trúc phân tầng**. Kiến trúc phân tầng chia phần mềm thành các nhóm trách nhiệm có mức trừu tượng khác nhau. Trong cách tổ chức truyền thống, mã ở tầng cao hơn thường tham chiếu trực tiếp đến tầng thấp hơn để sử dụng dịch vụ mà tầng dưới cung cấp. Hướng phụ thuộc này tạo nên một trật tự dễ đọc: tầng trình bày gọi tầng ứng dụng/nghiệp vụ, tầng ứng dụng sử dụng mô hình nghiệp vụ và các thành phần truy cập dữ liệu.
+This lesson belongs to the **Dependency Organization and Application Composition** chapter of the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, in the **Learning Software Organization with Layered Architecture** curriculum. Layered architecture divides software into groups of responsibilities at different levels of abstraction. In the traditional organization, code in a higher layer typically references lower layers directly to use services provided by the layers below. This dependency direction creates an easy-to-read order: the presentation layer calls the application/business layer, and the application layer uses the business model and data access components.
 
-“Phụ thuộc từ trên xuống” mô tả quan hệ giữa mã nguồn và kiểu dữ liệu mà một tầng biết đến. Nó có liên quan đến luồng gọi khi chương trình chạy, nhưng hai khái niệm không hoàn toàn giống nhau. Việc Spring inject một implementation qua constructor cũng không tự động đảo ngược hướng phụ thuộc mã nguồn; vị trí khai báo interface mới quyết định module nào phải phụ thuộc vào module nào.
+"Top-down dependency" describes the relationship between source code and the data types a layer knows about. It is related to the call flow when the program runs, though the two concepts are not entirely identical. Having Spring inject an implementation via constructor also does not automatically reverse the source-code dependency direction; where the interface is declared determines which module must depend on which module.
 
-Sau bài học, bạn có thể đọc sơ đồ phụ thuộc của một ứng dụng phân tầng truyền thống, phân biệt dependency ở thời điểm biên dịch với lời gọi lúc chạy, giải thích quy tắc tầng đóng và tầng mở, và nhận diện lợi ích cũng như chi phí của việc để tầng trên phụ thuộc trực tiếp vào tầng dưới.
+After this lesson, you will be able to read the dependency diagram of a traditional layered application, distinguish compile-time dependencies from runtime calls, explain closed and open layer rules, and recognize the benefits as well as costs of having upper layers depend directly on lower layers.
 
-## 1. Phụ thuộc từ trên xuống nghĩa là gì?
+## 1. What Does Top-Down Dependency Mean?
 
-Giả sử ứng dụng được tổ chức thành các tầng logic: presentation, application, domain và data access. Mỗi tầng cung cấp một nhóm trách nhiệm cho tầng ở phía trên. Trong cách phân tầng truyền thống, tầng phía trên có thể import kiểu, gọi phương thức hoặc giữ tham chiếu đến thành phần ở tầng phía dưới.
+Suppose an application is organized into logical layers: presentation, application, domain, and data access. Each layer provides a set of responsibilities to the layer above it. In traditional layering, an upper layer may import types, invoke methods, or hold references to components in lower layers.
 
-Ví dụ, `OrderController` gọi `PlaceOrderService`; `PlaceOrderService` gọi các đối tượng domain và một thành phần truy cập dữ liệu như `OrderDao`. Có thể biểu diễn các quan hệ mã nguồn như sau:
+For example, `OrderController` calls `PlaceOrderService`; `PlaceOrderService` calls domain objects and a data access component such as `OrderDao`. These source-code relationships can be represented as follows:
 
 ```mermaid
 flowchart TD
     P["Presentation\nOrderController"]
     A["Application\nPlaceOrderService"]
-    D["Domain\nOrder và quy tắc nghiệp vụ"]
+    D["Domain\nOrder and business rules"]
     DA["Data access\nOrderDao / JdbcOrderDao"]
     DB[(Database)]
     P --> A
@@ -25,19 +25,19 @@ flowchart TD
     DA --> DB
 ```
 
-Trong sơ đồ này, mũi tên thể hiện **mã ở đầu mũi tên phụ thuộc vào mã ở cuối mũi tên**. Application có thể phụ thuộc đồng thời vào domain và data access vì nó điều phối ca sử dụng: gọi quy tắc nghiệp vụ, tải dữ liệu cần thiết và lưu kết quả. Domain không cần biết controller, Spring MVC hay JDBC. Data access không cần gọi ngược lên controller để hoàn thành một truy vấn.
+In this diagram, arrows indicate that **code at the arrow tail depends on code at the arrow head**. Application may depend simultaneously on domain and data access because it orchestrates the use case: invoking business rules, loading required data, and saving results. Domain does not need to know about controllers, Spring MVC, or JDBC. Data access does not need to call back up to the controller to complete a query.
 
-Đây là một cách tổ chức cụ thể, không phải quy định rằng mọi hệ thống phải có đúng bốn tầng hoặc đúng một sơ đồ như trên. Một ứng dụng đơn giản có thể gộp application và domain; hệ thống khác có thể chia thêm tầng tích hợp hoặc dịch vụ. Điều cần giữ là trách nhiệm của từng tầng và quy tắc phụ thuộc được mô tả rõ.
+This is one specific way of organizing, not a rule that every system must have exactly four layers or follow the exact diagram above. A simple application may merge application and domain; other systems may add integration or service layers. What must be preserved is that each layer's responsibilities and dependency rules are clearly described.
 
-## 2. Phân biệt dependency mã nguồn và luồng gọi lúc chạy
+## 2. Distinguishing Source-Code Dependency from Runtime Call Flow
 
-Hai góc nhìn thường trùng hướng nhưng trả lời hai câu hỏi khác nhau.
+The two perspectives often align in direction, yet answer two different questions.
 
-**Dependency mã nguồn (compile-time dependency)** xuất hiện khi một module hoặc package cần biết kiểu của module/package khác để biên dịch. Ví dụ, `PlaceOrderService` import `OrderDao` và gọi `orderDao.insert(...)`; do đó mã application phụ thuộc vào kiểu `OrderDao`. Thay đổi chữ ký interface này có thể khiến application phải biên dịch lại.
+**Source-code dependency (compile-time dependency)** occurs when one module or package needs to know types from another module/package to compile. For example, `PlaceOrderService` imports `OrderDao` and calls `orderDao.insert(...)`; thus application code depends on the `OrderDao` type. Changing this interface signature may require application to be recompiled.
 
-**Luồng gọi lúc chạy (runtime call flow)** mô tả đối tượng nào gọi phương thức của đối tượng nào trong một lần xử lý. Khi có request, controller gọi application service; service gọi DAO; DAO gửi SQL đến database. Kết quả thường quay trở lại theo đường trả về.
+**Runtime call flow** describes which object invokes methods on which object during an execution. On an incoming request, the controller calls the application service; the service calls the DAO; the DAO sends SQL to the database. Results typically travel back along the return path.
 
-Một sơ đồ dependency mã nguồn có thể trông như sau:
+A source-code dependency diagram might look like this:
 
 ```mermaid
 flowchart LR
@@ -47,7 +47,7 @@ flowchart LR
     JdbcAdapter["data-access JDBC adapter"] --> DataAccessApi
 ```
 
-Sơ đồ runtime của cùng ví dụ có thể là:
+The runtime diagram for the same example might be:
 
 ```mermaid
 sequenceDiagram
@@ -59,20 +59,20 @@ sequenceDiagram
     participant DB as Database
     Browser->>C: HTTP request
     C->>S: execute(command)
-    S->>D: kiểm tra quy tắc và tạo đơn
+    S->>D: validate rules and create order
     S->>DAO: insert(order)
     DAO->>DB: INSERT / UPDATE
-    DB-->>DAO: kết quả lưu
-    DAO-->>S: kết quả thao tác
+    DB-->>DAO: save result
+    DAO-->>S: operation result
     S-->>C: PlaceOrderResult
     C-->>Browser: HTTP response
 ```
 
-Sơ đồ thứ nhất cho biết mã nào cần biết kiểu của mã nào. Sơ đồ thứ hai cho biết các đối tượng tương tác trong một lần chạy. Đừng suy ra mọi dependency chỉ từ một trace runtime: một thành phần có thể được gọi qua interface, callback hoặc event, và dependency mã nguồn phụ thuộc vào nơi khai báo hợp đồng.
+The first diagram shows which code needs to know the types of which code. The second shows which objects interact during a run. Do not infer every dependency solely from a runtime trace: a component may be invoked through an interface, callback, or event, and source-code dependency depends on where the contract is declared.
 
-## 3. Ví dụ Java/Spring với phụ thuộc trực tiếp xuống tầng truy cập dữ liệu
+## 3. Java/Spring Example with Direct Dependency Down to the Data Access Layer
 
-Một cách triển khai truyền thống là để application service phụ thuộc trực tiếp vào interface truy cập dữ liệu được khai báo trong package/module data access. Spring cung cấp implementation cụ thể khi khởi tạo ứng dụng.
+A traditional implementation lets the application service depend directly on a data access interface declared in the data access package/module. Spring supplies the concrete implementation at application startup.
 
 ```java
 // package com.example.orders.dataaccess
@@ -128,49 +128,49 @@ public class JdbcOrderDao implements OrderDao {
 
     @Override
     public Optional<OrderData> findById(UUID id) {
-        // Truy vấn và ánh xạ hàng dữ liệu thành OrderData được lược bớt.
+        // Query execution and row mapping to OrderData are omitted.
         return findOrderRow(id);
     }
 }
 ```
 
-Các kiểu domain, command, result và phần truy vấn trong ví dụ đã được lược bớt. `OrderData` là kiểu dữ liệu của tầng data access; application chuyển kết quả domain thành kiểu này trước khi gọi DAO. Vì `OrderDao` và `OrderData` được khai báo ở phía data access, application import các kiểu đó và có dependency mã nguồn xuống tầng data access. `JdbcOrderDao` hiện thực interface và được Spring phát hiện qua `@Repository`. Constructor injection giúp service nhận một implementation mà không tự tạo `new JdbcOrderDao(...)`.
+The domain, command, result types, and query logic in the example are omitted. `OrderData` is a data type of the data access layer; application converts the domain result into this type before calling the DAO. Because `OrderDao` and `OrderData` are declared on the data access side, application imports those types and has a source-code dependency down to the data access layer. `JdbcOrderDao` implements the interface and is discovered by Spring via `@Repository`. Constructor injection allows the service to receive an implementation without creating `new JdbcOrderDao(...)` itself.
 
-Khi request chạy, Spring inject `JdbcOrderDao` vào `PlaceOrderService`; service gọi `insert`; DAO dùng `JdbcTemplate` để gửi câu SQL. Đây là dependency từ trên xuống ở mức hợp đồng, dù đối tượng cụ thể được lắp ráp bởi container.
+When a request runs, Spring injects `JdbcOrderDao` into `PlaceOrderService`; the service calls `insert`; the DAO uses `JdbcTemplate` to send the SQL statement. This is a top-down dependency at the contract level, even though the concrete object is assembled by the container.
 
-### Composition root lắp ráp các thành phần
+### The Composition Root Assembles Components
 
-Ứng dụng thường có một điểm khởi tạo hoặc cấu hình nơi framework tìm bean, đọc cấu hình và tạo đồ thị đối tượng. Đây là *composition root* của ứng dụng. Trong Spring Boot, component scanning và auto-configuration thường đảm nhận nhiều phần của việc lắp ráp; cấu hình tường minh có thể dùng `@Configuration` và `@Bean`.
+An application typically has an initialization or configuration point where the framework discovers beans, reads configuration, and builds the object graph. This is the application's *composition root*. In Spring Boot, component scanning and auto-configuration often handle much of the wiring; explicit configuration can use `@Configuration` and `@Bean`.
 
-Composition root cần biết các implementation và cấu hình để tạo ứng dụng chạy được. Việc nó phụ thuộc vào nhiều module là bình thường vì nhiệm vụ của nó chính là lắp ráp. Không nên để mọi tầng tự khởi tạo implementation của tầng dưới, vì khi đó cấu hình, vòng đời và thay thế thành phần sẽ phân tán khắp mã nguồn.
+The composition root needs to know concrete implementations and configuration to create a runnable application. It is normal for it to depend on multiple modules because its job is precisely assembly. Every layer should not instantiate lower-layer implementations on its own, because configuration, lifecycle, and component replacement would then be scattered across the codebase.
 
-## 4. Tầng đóng và tầng mở trong cách phụ thuộc từ trên xuống
+## 4. Closed and Open Layers in Top-Down Dependencies
 
-Trong kiến trúc phân tầng, nhóm cần xác định tầng trên có được phép bỏ qua tầng trung gian hay không.
+In layered architecture, the team needs to decide whether an upper layer is allowed to skip intermediate layers.
 
-### Phân tầng đóng (closed layering)
+### Closed Layering
 
-Với quy tắc tầng đóng, một tầng chỉ được gọi tầng liền kề ngay bên dưới. Ví dụ trong mô hình ba tầng `Presentation -> Business -> Data Access`, presentation chỉ gọi business; nó không gọi trực tiếp DAO. Nếu presentation cần dữ liệu, business sẽ cung cấp use case hoặc query phù hợp.
+Under the closed-layer rule, a layer may only call the layer immediately below it. For example, in a three-layer model `Presentation -> Business -> Data Access`, presentation only calls business; it does not call the DAO directly. If presentation needs data, business provides an appropriate use case or query.
 
-Khi tách business thành application orchestration và domain model, cần định nghĩa rõ tầng nào là hàng xóm của tầng nào. Một thiết kế có thể cho application gọi domain và data access; domain vẫn độc lập với persistence. Không nên suy ra rằng domain bắt buộc phải gọi DAO chỉ để tạo thành một chuỗi bốn tầng.
+When splitting business into application orchestration and domain model, it is necessary to define clearly which layer is a neighbor of which. A design may allow application to call domain and data access while domain remains independent of persistence. One should not deduce that domain must call the DAO just to form a four-layer chain.
 
-Lợi ích là các tầng trung gian giữ được vai trò điều phối, kiểm tra quyền, chuyển đổi dữ liệu và áp dụng quy tắc. Nhược điểm là có thể phát sinh nhiều lời gọi chuyển tiếp hoặc lớp chỉ truyền dữ liệu nếu ranh giới được chia quá vụn.
+The benefit is that intermediate layers preserve their roles of orchestration, authorization checks, data transformation, and rule enforcement. The drawback is that numerous pass-through calls or data-forwarding classes may arise if boundaries are sliced too finely.
 
-### Phân tầng mở (open layering)
+### Open Layering
 
-Với quy tắc tầng mở, một tầng được phép gọi bất kỳ tầng thấp hơn nào nếu cần. Presentation có thể gọi một dịch vụ truy vấn ở tầng dưới mà không phải đi qua mọi tầng trung gian; hoặc application có thể gọi data access trực tiếp thay vì buộc mọi thao tác phải đi qua domain service.
+Under the open-layer rule, a layer is permitted to call any lower layer if needed. Presentation may call a query service in a lower layer without passing through every intermediate layer; or application may call data access directly rather than forcing every operation through a domain service.
 
-Điều này có thể giảm lớp chuyển tiếp không cần thiết, nhưng cũng làm tăng nguy cơ bỏ qua trách nhiệm của tầng trung gian. Ví dụ, nếu controller truy cập DAO trực tiếp, nhiều endpoint có thể tự thực hiện kiểm tra quyền, transaction hoặc mapping theo cách khác nhau.
+This can reduce unnecessary pass-through classes, but it also increases the risk of bypassing intermediate layer responsibilities. For instance, if controllers access DAOs directly, different endpoints might handle authorization checks, transactions, or mapping inconsistently.
 
-### Quy tắc hỗn hợp
+### Mixed Rules
 
-Không nhất thiết phải chọn một chế độ cho toàn bộ hệ thống. Nhóm có thể đặt quy tắc đóng giữa presentation và application để mọi tương tác đi qua use case, nhưng cho phép application truy cập data access bên cạnh domain. Cũng có thể cho phép một query handler đọc projection trực tiếp từ DAO trong khi các thao tác thay đổi aggregate phải đi qua domain model.
+It is not necessary to pick one mode for the entire system. A team can enforce a closed rule between presentation and application so every interaction passes through a use case, while allowing application to access data access alongside domain. It is also possible to allow a query handler to read projections directly from a DAO while state-changing aggregate operations must go through the domain model.
 
-Điều quan trọng là ghi rõ ngoại lệ và lý do. “Tầng mở” không có nghĩa mọi tầng được gọi mọi nơi; “tầng đóng” cũng không tự động làm kiến trúc tốt nếu các tầng chỉ chuyển tiếp dữ liệu mà không giữ trách nhiệm thực.
+What matters is documenting exceptions and their rationale. "Open layering" does not mean every layer can call anything anywhere; "closed layering" also does not automatically make an architecture good if layers merely forward data without holding real responsibility.
 
-## 5. Cách biểu diễn dependency trong package và module Java
+## 5. Representing Dependencies in Java Packages and Modules
 
-Ở một dự án nhỏ, các tầng có thể được biểu diễn bằng package trong cùng một Gradle/Maven module:
+In a small project, layers can be represented as packages within the same Gradle/Maven module:
 
 ```text
 orders-app/
@@ -186,102 +186,102 @@ orders-app/
         └── jdbc/JdbcOrderDao.java
 ```
 
-Package giúp con người đọc và review hướng phụ thuộc, nhưng Java package không tự động cấm package trên import package dưới theo một quy tắc kiến trúc. Nhóm có thể dùng convention, review hoặc kiểm tra kiến trúc tự động để phát hiện vi phạm.
+Packages help humans read and review dependency directions, but Java packages do not automatically prevent an upper package from importing a lower package according to an architectural rule. Teams can use conventions, reviews, or automated architecture tests to detect violations.
 
-Với dự án lớn hơn, các tầng hoặc nhóm trách nhiệm có thể được tách thành Gradle/Maven module. Khi đó dependency khai báo trong build file có thể thực thi một phần quy tắc:
+For larger projects, layers or groups of responsibilities can be split into Gradle/Maven modules. Then dependencies declared in build files can enforce part of the rules:
 
 ```text
 orders-presentation -> orders-application
 orders-application  -> orders-domain
 orders-application  -> orders-dataaccess-api
 orders-dataaccess-jdbc -> orders-dataaccess-api
-orders-boot -> các module cần lắp ráp
+orders-boot -> modules needed for composition
 ```
 
-Build module giúp ngăn một số phụ thuộc không được khai báo và tạo ranh giới rõ hơn. Ví dụ trên dùng `OrderData` thuộc data access để adapter không phải import domain model. Nếu adapter dùng trực tiếp kiểu domain để mapping, nó sẽ tạo thêm dependency từ data access sang domain; đây là một cạnh phụ thuộc cần được chủ động chấp nhận hoặc loại bỏ nếu nhóm muốn giữ quy tắc một chiều nghiêm ngặt. Tuy nhiên, nếu tất cả module được đóng gói vào một ứng dụng Spring Boot và chạy trong cùng JVM, chúng vẫn có thể là một đơn vị triển khai. Ranh giới module mã nguồn không tự động là ranh giới process hoặc tier triển khai.
+Build modules help block undeclared dependencies and create clearer boundaries. The example above uses `OrderData` belonging to data access so the adapter does not have to import the domain model. If the adapter uses domain types directly for mapping, it adds a dependency from data access to domain; that is a dependency edge that must be deliberately accepted or eliminated if the team wants to preserve strict unidirectional rules. However, if all modules are packaged into one Spring Boot application and run in the same JVM, they may still be a single deployment unit. Source-code module boundaries are not automatically process or deployment-tier boundaries.
 
-## 6. Spring Dependency Injection có đảo ngược dependency không?
+## 6. Does Spring Dependency Injection Invert Dependencies?
 
-Không thể kết luận hướng phụ thuộc chỉ từ việc dùng constructor injection. Dependency Injection (DI) là cách cung cấp một object mà một thành phần cần, thay vì để thành phần đó tự tạo implementation. Hướng phụ thuộc mã nguồn phụ thuộc vào **kiểu được tham chiếu và nơi khai báo kiểu đó**.
+One cannot conclude the dependency direction solely from using constructor injection. Dependency Injection (DI) is a way to supply an object that a component needs, rather than having that component instantiate the implementation itself. Source-code dependency direction depends on **which type is referenced and where that type is declared**.
 
-Trong ví dụ trên:
+In the example above:
 
-- `PlaceOrderService` import `OrderDao` từ package data access.
-- `JdbcOrderDao` implement `OrderDao`.
-- Spring tạo `JdbcOrderDao` và inject vào `PlaceOrderService`.
+- `PlaceOrderService` imports `OrderDao` from the data access package.
+- `JdbcOrderDao` implements `OrderDao`.
+- Spring instantiates `JdbcOrderDao` and injects it into `PlaceOrderService`.
 
-Application vẫn phụ thuộc xuống hợp đồng của data access. DI chỉ tách việc khởi tạo object khỏi service; nó không thay đổi dependency graph ở thời điểm biên dịch.
+Application still depends downward on data access's contract. DI only separates object instantiation from the service; it does not change the compile-time dependency graph.
 
-Một cách tổ chức khác là đặt interface `OrderRepository` trong module application hoặc domain/core, rồi để adapter data access phụ thuộc vào interface đó và implement nó. Khi ấy dependency mã nguồn hướng từ adapter ra phía trong, dù lúc chạy application vẫn gọi interface và implementation nằm ở adapter. Đây là một lựa chọn đảo ngược phụ thuộc, khác với mô hình truyền thống đang học. Cần phân biệt rõ hai cách để không gọi mọi constructor injection là Dependency Inversion Principle.
+Another way to organize is placing the `OrderRepository` interface inside the application or domain/core module, then having the data access adapter depend on that interface and implement it. Then source-code dependencies point from the adapter inward, even though at runtime application still calls the interface and the implementation resides in the adapter. That is a dependency inversion choice, different from the traditional model being studied. These two approaches must be clearly distinguished so that not every constructor injection is mistakenly called the Dependency Inversion Principle.
 
 ```mermaid
 flowchart LR
-    subgraph Traditional["Phụ thuộc truyền thống"]
-        A1["Application"] --> I1["OrderDao interface\ntrong data access"]
+    subgraph Traditional["Traditional dependency"]
+        A1["Application"] --> I1["OrderDao interface\nin data access"]
         Impl1["JdbcOrderDao"] --> I1
     end
-    subgraph Inverted["Đảo ngược dependency"]
+    subgraph Inverted["Inverted dependency"]
         Core["Application / Core\nOrderRepository interface"]
         Adapter["Data access adapter\nJpaOrderRepository"]
         Adapter --> Core
     end
 ```
 
-Ở sơ đồ đảo ngược, application/core định nghĩa hợp đồng mà nó cần; adapter ở phía ngoài phụ thuộc vào hợp đồng đó. Lúc chạy, composition root cung cấp adapter cho application. Luồng gọi vẫn có thể đi từ application đến adapter, nhưng dependency mã nguồn hướng về core. Đây là sự khác nhau quan trọng giữa **hướng gọi lúc chạy** và **hướng dependency khi biên dịch**.
+In the inverted diagram, application/core defines the contract it needs; the outer adapter depends on that contract. At runtime, the composition root supplies the adapter to application. The call flow can still travel from application to the adapter, but source-code dependencies point toward core. This is an important difference between **runtime call direction** and **compile-time dependency direction**.
 
-## 7. Lợi ích và chi phí của phụ thuộc trực tiếp từ trên xuống
+## 7. Benefits and Costs of Top-Down Direct Dependencies
 
-| Khía cạnh | Lợi ích | Chi phí/rủi ro |
+| Aspect | Benefits | Costs / Risks |
 |---|---|---|
-| Dễ đọc | Hướng phụ thuộc đơn giản, dễ lần theo từ giao diện xuống lưu trữ | Sơ đồ có thể trở nên quá tuyến tính khi hệ thống có nhiều ngoại lệ |
-| Tổ chức nhóm | Tầng dưới cung cấp dịch vụ cho tầng trên | Thay đổi hợp đồng tầng dưới có thể ảnh hưởng nhiều caller phía trên |
-| Triển khai | Dễ bắt đầu với một ứng dụng đơn khối và ít abstraction | Application có thể bị gắn với framework hoặc công nghệ persistence |
-| Kiểm thử | Có thể thay DAO/repository bằng fake hoặc mock nếu hợp đồng tách biệt | Nếu phụ thuộc class cụ thể hoặc static API, thay thế và kiểm thử khó hơn |
-| Tối ưu dữ liệu | Tầng trên có thể tận dụng trực tiếp khả năng truy vấn của tầng dưới | Caller có thể lạm dụng truy vấn, bỏ qua quy tắc nghiệp vụ hoặc tạo phụ thuộc rải rác |
+| Readability | Simple dependency direction, easy to trace from UI down to storage | Diagrams can become overly linear when the system has many exceptions |
+| Team organization | Lower layers provide services to upper layers | Changes to lower-layer contracts can affect many upper callers |
+| Implementation | Easy to start with a monolith and few abstractions | Application can become coupled to frameworks or persistence technologies |
+| Testing | DAOs/repositories can be swapped with fakes or mocks if contracts are separated | If depending on concrete classes or static APIs, replacement and testing are harder |
+| Data optimization | Upper layers can directly leverage query capabilities of lower layers | Callers may overuse queries, bypass business rules, or scatter dependencies |
 
-Mô hình truyền thống thường phù hợp khi hệ thống có quy mô vừa phải, công nghệ lưu trữ ổn định, đội ngũ cần cấu trúc dễ hiểu và chi phí thay đổi dependency thấp. Khi ứng dụng cần thay database, hỗ trợ nhiều adapter, cô lập domain khỏi framework hoặc phát triển nhiều nhóm song song, việc đảo ngược dependency hoặc tạo cổng rõ ràng có thể mang lại lợi ích lớn hơn.
+The traditional model is often suitable when the system is moderate in size, storage technology is stable, the team needs an easy-to-follow structure, and the cost of changing dependencies is low. When the application needs to swap databases, support multiple adapters, isolate domain from frameworks, or have multiple teams developing in parallel, inverting dependencies or creating explicit ports can yield greater benefits.
 
-Không nên tách mỗi tầng thành một microservice chỉ vì chúng phụ thuộc theo thứ tự. Layer là ranh giới logic trong thiết kế; service/process là ranh giới triển khai và vận hành. Tách dịch vụ kéo theo giao tiếp mạng, lỗi phân tán, bảo mật giữa dịch vụ, giám sát và quản lý dữ liệu riêng.
+Do not split every layer into a microservice simply because they depend sequentially. Layers are logical design boundaries; services/processes are deployment and operational boundaries. Splitting services introduces network communication, distributed failures, inter-service security, monitoring, and separate data management.
 
-## 8. Kiểm thử và kiểm soát hướng phụ thuộc
+## 8. Testing and Enforcing Dependency Direction
 
-### Kiểm thử theo từng tầng
+### Layer-by-Layer Testing
 
-- **Presentation:** kiểm tra controller nhận request, chuyển dữ liệu và gọi đúng application service; không cần kiểm tra SQL ở đây.
-- **Application:** kiểm tra điều phối use case, thứ tự các lời gọi, kết quả nghiệp vụ và transaction boundary. Có thể thay DAO bằng fake/mock khi test logic điều phối.
-- **Domain:** kiểm tra invariant và hành vi nghiệp vụ độc lập với Spring hoặc database.
-- **Data access:** kiểm tra SQL, mapping, transaction participation và constraint bằng database kiểm thử phù hợp.
+- **Presentation:** verify the controller receives requests, converts data, and calls the right application service; no need to test SQL here.
+- **Application:** verify use case orchestration, call ordering, business outcomes, and transaction boundaries. DAOs can be replaced with fakes/mocks when testing orchestration logic.
+- **Domain:** verify invariants and business behavior independently of Spring or a database.
+- **Data access:** verify SQL, mapping, transaction participation, and constraints with an appropriate test database.
 
-### Kiểm tra quy tắc kiến trúc
+### Checking Architecture Rules
 
-Với codebase có nhiều package/module, nhóm có thể kiểm tra dependency bằng ArchUnit, cấu hình build hoặc một architecture test. Ví dụ quy tắc mong muốn:
+In a codebase with multiple packages/modules, the team can verify dependencies using ArchUnit, build configuration, or an architecture test. Example desired rules:
 
-- Package presentation được phụ thuộc application, không import trực tiếp `dataaccess.jdbc`.
-- Domain không phụ thuộc presentation, Spring MVC hoặc JDBC.
-- Application không phụ thuộc vào module boot/composition root.
-- Chỉ module data access implementation được phụ thuộc driver/database library.
+- Presentation package may depend on application, must not import `dataaccess.jdbc` directly.
+- Domain does not depend on presentation, Spring MVC, or JDBC.
+- Application does not depend on the boot/composition root module.
+- Only data access implementation modules may depend on driver/database libraries.
 
-Quy tắc cần khớp mô hình thực tế. Nếu nhóm chủ động chọn application phụ thuộc vào `dataaccess-api`, test kiến trúc không nên cấm toàn bộ package data access; thay vào đó, có thể cho phép API nhưng cấm phụ thuộc vào implementation JDBC cụ thể. Kiểm tra kiến trúc có ích khi nó mã hóa quyết định đã thống nhất, không phải khi nó áp đặt một mẫu chung bất kể bối cảnh.
+Rules must match the actual model. If the team intentionally chose for application to depend on `dataaccess-api`, architecture tests should not ban the entire data access package; instead, they can allow the API while forbidding dependencies on concrete JDBC implementations. Architecture checks are useful when they encode agreed decisions, not when they impose a generic template regardless of context.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-1. **Để tầng dưới gọi ngược controller hoặc UI.** Data access không nên phụ thuộc presentation để trả kết quả. Hãy trả kết quả qua lời gọi, callback hoặc cơ chế sự kiện có ranh giới được thiết kế rõ.
-2. **Controller truy cập thẳng DAO ở mọi nơi.** Cách này có thể bỏ qua điều phối use case, authorization hoặc transaction. Chỉ cho phép truy cập trực tiếp nếu quy tắc tầng mở của dự án nêu rõ trường hợp đó.
-3. **Cho rằng DI làm đảo ngược dependency.** Constructor injection không đổi nơi khai báo interface. Hãy kiểm tra import, package và module dependency.
-4. **Để domain phụ thuộc framework persistence chỉ vì tiện.** Có thể dùng entity JPA làm domain object trong ứng dụng đơn giản, nhưng cần hiểu domain khi đó phụ thuộc annotation, vòng đời và cách hoạt động của ORM.
-5. **Tạo nhiều tầng chuyển tiếp không có trách nhiệm.** Các lớp chỉ nhận tham số rồi gọi nguyên xi xuống dưới làm tăng số bước mà không tạo ranh giới có giá trị.
-6. **Nhầm layer với tier triển khai.** Nhiều tầng logic có thể chạy trong cùng một JVM; không cần một máy chủ riêng cho mỗi tầng.
-7. **Không kiểm soát ngoại lệ của tầng mở.** Nếu mọi tầng có thể bỏ qua tầng trung gian, các đường gọi sẽ khó đoán và logic chung dễ bị lặp. Cần quy tắc và kiểm thử kiến trúc rõ ràng.
+1. **Having lower layers call back up to controllers or UI.** Data access should not depend on presentation to return results. Return results via calls, callbacks, or event mechanisms with clearly designed boundaries.
+2. **Controllers accessing DAOs directly everywhere.** This can bypass use case orchestration, authorization, or transactions. Only allow direct access if the project's open-layer rules explicitly state that case.
+3. **Assuming DI inverts dependencies.** Constructor injection does not change where interfaces are declared. Check imports, packages, and module dependencies.
+4. **Letting domain depend on persistence frameworks just for convenience.** Using JPA entities as domain objects can be acceptable in simple applications, but understand that domain then depends on ORM annotations, lifecycles, and behavior.
+5. **Creating multiple pass-through layers with no responsibility.** Classes that merely take parameters and forward them verbatim downward increase step count without creating valuable boundaries.
+6. **Confusing layers with deployment tiers.** Multiple logical layers can run in the same JVM; a separate server is not needed for each layer.
+7. **Failing to govern open-layer exceptions.** If any layer can bypass intermediate layers, call paths become unpredictable and shared logic easily gets duplicated. Clear rules and architecture tests are needed.
 
-## 10. Cách đọc một dependency graph
+## 10. How to Read a Dependency Graph
 
-Khi review một sơ đồ hoặc dự án Java, hãy thực hiện lần lượt:
+When reviewing a diagram or Java project, proceed in order:
 
-1. Xác định các tầng logic và trách nhiệm mà mỗi tầng sở hữu.
-2. Đọc mũi tên theo quy ước: mũi tên chỉ lời gọi runtime hay dependency mã nguồn? Sơ đồ phải ghi rõ.
-3. Kiểm tra tầng cao có phụ thuộc xuống tầng thấp đúng theo chính sách đóng/mở của dự án không.
-4. Kiểm tra tầng thấp có import hoặc gọi trực tiếp tầng cao không; nếu có, xác định đó là vi phạm hay một callback/event được thiết kế có chủ đích.
-5. Xem interface được khai báo ở module nào. Constructor injection không đủ để kết luận dependency đã được đảo ngược.
-6. Xem composition root có lắp ráp implementation ở một nơi dễ tìm và dễ cấu hình không.
+1. Identify the logical layers and the responsibilities each layer owns.
+2. Read arrows by convention: do arrows denote runtime calls or source-code dependencies? The diagram must make this clear.
+3. Check whether higher layers depend downward on lower layers in accordance with the project's closed/open policy.
+4. Check whether lower layers import or directly call higher layers; if so, determine whether it is a violation or an intentionally designed callback/event.
+5. See which module declares the interfaces. Constructor injection is not sufficient to conclude dependencies have been inverted.
+6. Check whether the composition root wires implementations in an easy-to-find and easy-to-configure location.
 
-Ví dụ, nếu `OrderController` phụ thuộc `PlaceOrderService`, service phụ thuộc `OrderDao` trong package data access, và `JdbcOrderDao` thực hiện SQL, đó là hướng phụ thuộc truyền thống từ trên xuống. Nếu interface repository được chuyển vào module core và adapter JDBC implement interface đó, dependency mã nguồn đã được đảo ngược ở ranh giới persistence dù luồng gọi lúc chạy vẫn đi từ application đến adapter. Hiểu đúng sự khác nhau này giúp nhóm chọn cấu trúc phù hợp thay vì chỉ dựa vào tên pattern hoặc annotation của framework.
+For example, if `OrderController` depends on `PlaceOrderService`, the service depends on `OrderDao` in the data access package, and `JdbcOrderDao` executes SQL, that is the traditional top-down dependency direction. If the repository interface is moved into the core module and the JDBC adapter implements that interface, source-code dependencies have been inverted at the persistence boundary even though the runtime call flow still travels from application to the adapter. Understanding this difference helps the team choose an appropriate structure instead of relying solely on pattern names or framework annotations.

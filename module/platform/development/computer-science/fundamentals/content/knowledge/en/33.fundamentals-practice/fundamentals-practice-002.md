@@ -1,49 +1,49 @@
-# Lần vết thuật toán bằng tay và tìm trường hợp biên trước khi viết mã
+# Hand-Tracing Algorithms and Finding Edge Cases Before Writing Code
 
-Một thuật toán có thể trông hợp lý khi đọc từ trên xuống nhưng vẫn sai khi danh sách rỗng, khi phần tử nằm cuối danh sách hoặc khi điều kiện lặp chỉ lệch một đơn vị. **Lần vết bằng tay** (manual tracing) là cách mô phỏng từng phép gán, phép so sánh và bước chuyển trạng thái trên dữ liệu nhỏ. **Tìm trường hợp biên** (edge-case analysis) là cách chủ động chọn những đầu vào dễ làm lộ giả định sai trước khi viết chương trình.
+An algorithm can look reasonable when read top-to-bottom and still fail when a list is empty, when an element is at the end of the list, or when a loop condition is off by one. **Manual tracing** (hand-tracing) is the practice of simulating each assignment, comparison, and state transition on small data. **Edge-case analysis** is the practice of deliberately choosing inputs likely to expose false assumptions before writing a program.
 
-Trong phần **Thực hành nền tảng** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**, hai kỹ năng này kết nối tư duy thuật toán với cách máy tính thật sự thực thi chương trình: biến giữ trạng thái, biểu thức điều kiện quyết định nhánh chạy, chỉ số xác định vị trí dữ liệu và vòng lặp chỉ dừng khi điều kiện dừng được thỏa mãn. Chúng cũng giúp thiết kế kiểm thử cho mã xử lý tệp, tìm kiếm dữ liệu, truy vấn kết quả đã sắp xếp hoặc tính toán số liệu.
+In the **Fundamentals Practice** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, these two skills connect algorithmic thinking to how a computer actually executes a program: variables hold state, conditional expressions determine which branch runs, indices locate data positions, and loops terminate only when the stopping condition is met. They also help design tests for code that processes files, searches data, queries sorted results, or computes numerical figures.
 
-## 1. Mục tiêu và quy ước
+## 1. Objectives and Conventions
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Diễn giải thuật toán thành **đầu vào, điều kiện tiên quyết, trạng thái, quy tắc cập nhật, điều kiện dừng và đầu ra**.
-- Lập bảng lần vết chính xác từng vòng lặp, kể cả nhánh không được chạy và lệnh trả kết quả sớm.
-- Giải thích một **bất biến vòng lặp** (loop invariant) đơn giản và kiểm tra thuật toán có tiến đến điểm dừng hay không.
-- Tự tạo trường hợp biên cho kích thước dữ liệu, vị trí phần tử, giá trị đặc biệt, điều kiện so sánh và giới hạn chỉ số.
-- Viết một bộ kiểm thử nhỏ có kết quả mong đợi xác định **từ yêu cầu bài toán**, trước khi chạy mã.
+- Interpret an algorithm in terms of **inputs, preconditions, state, update rules, stopping condition, and outputs**.
+- Build an accurate step-by-step trace table for each loop iteration, including unexecuted branches and early return statements.
+- Explain a simple **loop invariant** and verify whether an algorithm makes progress toward termination.
+- Construct edge cases for data size, element position, special values, comparison conditions, and index bounds.
+- Write a small test suite with expected results determined **from the problem requirements**, before running code.
 
-Các ví dụ sử dụng mảng A có độ dài n; chỉ số bắt đầu từ **0**. Nếu n > 0 thì chỉ số hợp lệ là 0, 1, ..., n − 1. Ký hiệu **[lo, hi)** là khoảng chứa lo nhưng **không chứa** hi; độ dài khoảng bằng hi − lo. Phép **//** lấy phần nguyên của phép chia. Các thuật toán trước tiên được mô tả bằng mã giả; ở phần sau có mã Python tương ứng.
+Examples use an array A of length n; indices start at **0**. If n > 0, valid indices are 0, 1, ..., n − 1. The notation **[lo, hi)** denotes a half-open interval containing lo but **excluding** hi; the interval length is hi − lo. The operator **//** computes integer floor division. Algorithms are first described in pseudocode; corresponding Python code appears later.
 
-## 2. Lập “hợp đồng” cho thuật toán trước khi lần vết
+## 2. Establishing a "Contract" for an Algorithm Before Tracing
 
-Xét yêu cầu: *Tìm vị trí xuất hiện đầu tiên của x trong mảng A; nếu không có x, trả về −1.*
+Consider the requirement: *Find the first position where x appears in array A; if x is absent, return −1.*
 
-| Thành phần | Câu trả lời cần xác định |
+| Component | Question to Determine |
 |---|---|
-| Đầu vào | Mảng A và giá trị x cần tìm |
-| Điều kiện tiên quyết | Có thể so sánh từng phần tử của A với x; **không yêu cầu** A đã sắp xếp |
-| Đầu ra | Chỉ số nhỏ nhất i sao cho A[i] = x, hoặc −1 nếu không tồn tại |
-| Trạng thái thay đổi | Chỉ số i của phần tử đang xét |
-| Điều kiện kết thúc | Tìm thấy x hoặc đã kiểm tra hết n phần tử |
-| Trường hợp đặc biệt | A rỗng trả về −1; có nhiều x phải trả về vị trí **đầu tiên** |
+| Input | Array A and target value x |
+| Precondition | Elements of A can be compared with x; A is **not required** to be sorted |
+| Output | Smallest index i such that A[i] = x, or −1 if no such index exists |
+| Changing state | Index i of the element currently being inspected |
+| Termination condition | x is found, or all n elements have been checked |
+| Special cases | Empty A returns −1; multiple occurrences of x must return the **first** position |
 
-Hợp đồng này quan trọng vì thuật toán trả về một vị trí bất kỳ của x có thể vẫn “tìm thấy x” nhưng **không đáp ứng** yêu cầu vị trí đầu tiên. Tương tự, trả về 0 khi không tìm thấy x là sai vì 0 là một chỉ số hợp lệ.
+This contract matters because an algorithm returning an arbitrary position of x may still "find x" yet **fail to satisfy** the first-position requirement. Likewise, returning 0 when x is not found is wrong because 0 is a valid index.
 
-Để lần vết, thực hiện theo nhịp sau:
+To trace, follow this rhythm:
 
-1. Ghi **trạng thái ban đầu**: giá trị mọi biến sẽ thay đổi, giá trị đầu vào và phạm vi chỉ số hợp lệ.
-2. Đọc đúng **điều kiện** của vòng lặp hoặc nhánh; nếu điều kiện sai, không giả vờ thực hiện thân lặp.
-3. Với mỗi vòng, ghi **trạng thái trước**, phép so sánh, nhánh được chọn và **trạng thái sau**. Đặc biệt ghi rõ có lệnh trả kết quả hoặc phát sinh lỗi truy cập hay không.
-4. Khi dừng, kiểm tra giá trị trả về có đúng hợp đồng, đồng thời giải thích **vì sao** điều kiện dừng được kích hoạt.
-5. Lặp lại với dữ liệu cố ý khác nhau: rỗng, một phần tử, giá trị ở đầu/cuối, không có kết quả, dữ liệu trùng.
+1. Record the **initial state**: values of all variables that will change, input values, and valid index range.
+2. Read the exact **condition** of the loop or branch; if the condition is false, do not pretend to execute the loop body.
+3. For each iteration, record the **state before**, comparison, chosen branch, and **state after**. Specifically note whether a return statement executes or an out-of-bounds access occurs.
+4. Upon stopping, verify that the returned value matches the contract and explain **why** the stopping condition was triggered.
+5. Repeat with intentionally varied data: empty, single-element, value at start/end, no match, duplicates.
 
-Không được âm thầm sửa mã trong lúc lần vết. Nếu phát hiện lỗi, ghi lại vết gây lỗi trước, sau đó mới đề xuất bản sửa; như vậy bạn xác định được chính xác nguyên nhân.
+Never silently edit the code while tracing. If you spot a bug, record the trace that triggers the bug first, then propose a fix; that way you identify the exact root cause.
 
-## 3. Ví dụ 1 — Tìm kiếm tuần tự: lệnh trả về sớm
+## 3. Example 1 — Linear Search: Early Return
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 search_first(A, x):
@@ -53,24 +53,24 @@ search_first(A, x):
     return -1
 ~~~
 
-Chọn A = [8, 3, 3, 10], x = 3. Khi vòng lặp bắt đầu, i = 0. Mỗi dòng trong bảng ứng với **một lần xét phần tử**, không phải một dòng mã.
+Choose A = [8, 3, 3, 10], x = 3. When the loop starts, i = 0. Each row in the table corresponds to **one element check**, not one line of code.
 
-| Bước | i | A[i] | A[i] == 3? | Hành động |
+| Step | i | A[i] | A[i] == 3? | Action |
 |---|---:|---:|---|---|
-| 1 | 0 | 8 | Sai | Chuyển sang i = 1 |
-| 2 | 1 | 3 | Đúng | Trả về **1**, kết thúc |
+| 1 | 0 | 8 | False | Advance to i = 1 |
+| 2 | 1 | 3 | True | Return **1**, terminate |
 
-Không có bước i = 2, dù A[2] cũng bằng 3: lệnh **return** kết thúc hàm ngay lập tức. Đây là chi tiết quyết định tính “đầu tiên” của kết quả.
+There is no step i = 2, even though A[2] also equals 3: the **return** statement terminates the function immediately. This detail enforces the "first" property of the result.
 
-**Bất biến cần giữ:** trước khi xét phần tử ở chỉ số i, tất cả chỉ số nhỏ hơn i đã được kiểm tra và đều không chứa x. Khi gặp A[i] = x, i vì thế là chỉ số khớp nhỏ nhất. Nếu vòng lặp kết thúc mà chưa trả về, không phần tử nào khớp và −1 là đúng.
+**Invariant to maintain:** before inspecting the element at index i, all indices smaller than i have been checked and none contain x. When A[i] = x is encountered, i is therefore the smallest matching index. If the loop ends without returning, no element matches and −1 is correct.
 
-Tiếp tục lần vết với A = [8, 3, 3, 10], x = 5: bốn phép so sánh đều sai; vòng lặp kết thúc rồi mới chạy lệnh return −1. Với A = [], n = 0 nên thân vòng lặp **không chạy lần nào**, hàm trả về −1 mà không truy cập A[0].
+Continue tracing with A = [8, 3, 3, 10], x = 5: all four comparisons are false; the loop finishes before executing `return -1`. With A = [], n = 0 so the loop body **executes zero times**, and the function returns −1 without accessing A[0].
 
-Mỗi phần tử chỉ được xét tối đa một lần nên thời gian trường hợp xấu nhất là **O(n)**, bộ nhớ phụ là **O(1)**. Độ phức tạp này không cho biết có lỗi biên hay không; bảng lần vết giúp kiểm tra hành vi của từng lần thực thi.
+Each element is inspected at most once, so worst-case time complexity is **O(n)** and auxiliary space is **O(1)**. Complexity alone does not tell us whether boundary bugs exist; a trace table checks execution behavior step by step.
 
-## 4. Ví dụ 2 — Tích lũy kết quả qua nhiều vòng lặp
+## 4. Example 2 — Accumulating Results Across Iterations
 
-Không phải thuật toán nào cũng dừng ngay khi tìm thấy phần tử. Hãy tính tổng các số nguyên **dương và chẵn** trong A:
+Not every algorithm stops as soon as it finds a matching element. Let us sum the **positive and even** integers in A:
 
 ~~~text
 sum_positive_even(A):
@@ -81,31 +81,31 @@ sum_positive_even(A):
     return total
 ~~~
 
-Với A = [−2, 0, 4, 7, 6], cả hai điều kiện đều phải đúng. Hãy ghi giá trị total **trước và sau** từng vòng:
+With A = [−2, 0, 4, 7, 6], both conditions must hold. Record `total` **before and after** each iteration:
 
-| Bước | value | value > 0? | Chẵn? | total trước | total sau |
+| Step | value | value > 0? | Even? | total before | total after |
 |---|---:|---|---|---:|---:|
-| Khởi tạo | — | — | — | — | 0 |
-| 1 | −2 | Sai | Có | 0 | 0 |
-| 2 | 0 | Sai | Có | 0 | 0 |
-| 3 | 4 | Đúng | Có | 0 | 4 |
-| 4 | 7 | Đúng | Không | 4 | 4 |
-| 5 | 6 | Đúng | Có | 4 | **10** |
+| Init | — | — | — | — | 0 |
+| 1 | −2 | False | Yes | 0 | 0 |
+| 2 | 0 | False | Yes | 0 | 0 |
+| 3 | 4 | True | Yes | 0 | 4 |
+| 4 | 7 | True | No | 4 | 4 |
+| 5 | 6 | True | Yes | 4 | **10** |
 
-Kết quả là 10. Số 0 là số chẵn nhưng **không dương**, và −2 cũng chẵn nhưng không dương. Nếu đổi điều kiện thành **OR**, kết quả sẽ sai theo hợp đồng.
+The result is 10. Zero is even but **not positive**, and −2 is also even but not positive. Changing the condition to **OR** would violate the contract.
 
-**Bất biến:** sau khi xử lý k phần tử đầu, total bằng tổng chính xác các số dương chẵn trong A[0:k]. Ban đầu k = 0 và tổng của tập rỗng là 0. Mỗi bước chỉ cộng phần tử khi phần tử thỏa cả hai điều kiện nên bất biến tiếp tục đúng. Khi k = n, bất biến chính là điều cần tính.
+**Invariant:** after processing the first k elements, `total` equals the exact sum of positive even numbers in A[0:k]. Initially k = 0 and the sum of an empty set is 0. Each step adds an element only when it satisfies both conditions, so the invariant continues to hold. When k = n, the invariant is the desired output.
 
-Các đầu vào cần thử ngay: A = [] cho 0; A = [0] cho 0; A = [−4, −2] cho 0; A = [2] cho 2; A = [1, 3, 5] cho 0. Những ví dụ này phân biệt rõ “chẵn” với “dương chẵn”, đồng thời kiểm tra việc khởi tạo giá trị tích lũy.
+Inputs to test right away: A = [] yields 0; A = [0] yields 0; A = [−4, −2] yields 0; A = [2] yields 2; A = [1, 3, 5] yields 0. These examples distinguish "even" from "positive even" while testing accumulator initialization.
 
-## 5. Ví dụ 3 — Tìm kiếm nhị phân: khoảng nửa mở và trùng lặp
+## 5. Example 3 — Binary Search: Half-Open Intervals and Duplicates
 
-Giả sử A **đã được sắp xếp tăng dần** và có thể chứa các giá trị bằng nhau. Ta vẫn muốn tìm **vị trí đầu tiên** có giá trị x. Để xử lý phần tử trùng nhau, dùng cách tìm vị trí đầu tiên có giá trị **lớn hơn hoặc bằng x**, rồi kiểm tra có thực sự bằng x không.
+Suppose A **is sorted in ascending order** and may contain equal values. We still want the **first position** with value x. To handle duplicates, find the first position with value **greater than or equal to x**, then check whether it actually equals x.
 
 ~~~text
 first_index_sorted(A, x):
     lo = 0
-    hi = len(A)                # hi không thuộc khoảng đang xét
+    hi = len(A)                # hi is outside the candidate interval
 
     while lo < hi:
         mid = lo + (hi - lo) // 2
@@ -119,39 +119,39 @@ first_index_sorted(A, x):
     return -1
 ~~~
 
-Lưu ý rằng **hi bắt đầu bằng n**, không phải n − 1. Trong khi chạy, chỉ truy cập A[mid] với lo ≤ mid < hi ≤ n; không truy cập A[hi]. Cách tính trung điểm lo + (hi − lo) // 2 còn tránh phép cộng lo + hi quá lớn trong ngôn ngữ dùng số nguyên có giới hạn cố định.
+Note that **hi starts at n**, not n − 1. During execution, only A[mid] is accessed with lo ≤ mid < hi ≤ n; A[hi] is never accessed. Computing the midpoint as `lo + (hi - lo) // 2` also avoids overflow from `lo + hi` in languages with fixed-width integers.
 
-Lần vết A = [1, 3, 3, 6, 9, 12], x = 3. Giá trị lo, hi ở hai cột đầu là **trước khi cập nhật**; hai cột cuối là **sau khi cập nhật**.
+Trace A = [1, 3, 3, 6, 9, 12], x = 3. The values of lo and hi in the first two columns are **before updating**; the last two columns are **after updating**.
 
-| Vòng | lo | hi | mid | A[mid] | So với x = 3 | lo mới | hi mới |
+| Iteration | lo | hi | mid | A[mid] | Comparison with x = 3 | new lo | new hi |
 |---|---:|---:|---:|---:|---|---:|---:|
 | 1 | 0 | 6 | 3 | 6 | 6 ≥ 3 ⇒ hi = mid | 0 | 3 |
 | 2 | 0 | 3 | 1 | 3 | 3 ≥ 3 ⇒ hi = mid | 0 | 1 |
 | 3 | 0 | 1 | 0 | 1 | 1 < 3 ⇒ lo = mid + 1 | 1 | 1 |
 
-Lúc này lo = hi = 1 nên vòng lặp dừng. Vì A[1] = 3, hàm trả về **1**. Nếu chỉ dừng khi thấy A[mid] = x ở vòng 2 thì tình cờ tìm được 1 ở ví dụ này; với mảng trùng lặp dài hơn, cách dừng đó không bảo đảm tìm được **vị trí đầu tiên**. Nhánh hi = mid giữ lại chính mid để tiếp tục tìm ở phía trái.
+At this point lo = hi = 1, so the loop stops. Since A[1] = 3, the function returns **1**. Stopping immediately upon seeing A[mid] = x in iteration 2 happens to find 1 in this example; on longer arrays with duplicates, stopping early fails to guarantee the **first position**. The branch `hi = mid` retains `mid` itself so searching continues to the left.
 
-Có thể diễn đạt bất biến như sau: **mọi vị trí trước lo chứa giá trị nhỏ hơn x, và mọi vị trí từ hi trở đi chứa giá trị lớn hơn hoặc bằng x**. Khoảng [lo, hi) vẫn chứa những vị trí chưa được phân loại. Ban đầu chưa loại vị trí nào. Vì A tăng dần, một lần so sánh A[mid] đủ để loại cả nửa khoảng tương ứng mà không bỏ sót vị trí đầu tiên có thể đạt A[i] ≥ x.
+The invariant can be stated as: **every index before lo holds a value strictly less than x, and every index from hi onward holds a value greater than or equal to x**. The interval [lo, hi) still contains unclassified indices. Initially no index is excluded. Because A is ascending, a single comparison against A[mid] suffices to discard the corresponding half-interval without skipping the first index that could satisfy A[i] ≥ x.
 
-**Vì sao chắc chắn dừng?** Khi lo < hi, mid luôn nằm trong [lo, hi). Nếu A[mid] < x thì lo tăng ít nhất 1; ngược lại hi giảm ít nhất 1. Độ dài hi − lo vì vậy **giảm nghiêm ngặt** sau mỗi vòng và không thể âm. Khi hai biên gặp nhau, lo chính là vị trí đầu tiên có A[i] ≥ x, hoặc bằng n nếu mọi giá trị đều nhỏ hơn x.
+**Why is termination guaranteed?** When lo < hi, `mid` always lies in [lo, hi). If A[mid] < x, `lo` increases by at least 1; otherwise `hi` decreases by at least 1. The interval length `hi - lo` therefore **strictly decreases** on every iteration and cannot become negative. When the two bounds meet, `lo` is the first index where A[i] ≥ x, or n if all values are smaller than x.
 
-Bước kiểm tra cuối **lo < len(A)** không được bỏ: nếu x lớn hơn mọi phần tử, lo sẽ bằng n, mà A[n] nằm ngoài mảng. Nếu A rỗng, lo = hi = 0, vòng lặp không chạy và kết quả là −1.
+The final check **lo < len(A)** must not be omitted: if x is larger than every element, `lo` ends at n, and A[n] is out of bounds. If A is empty, lo = hi = 0, the loop never runs, and the result is −1.
 
-| A | x | Kết quả mong đợi | Lý do kiểm tra |
+| A | x | Expected Result | Reason for Testing |
 |---|---:|---:|---|
-| [] | 3 | −1 | Mảng rỗng |
-| [3] | 3 | 0 | Một phần tử, tìm thấy |
-| [3] | 2 | −1 | Một phần tử, không tìm thấy |
-| [1, 3, 3, 6, 9, 12] | 3 | 1 | Giá trị xuất hiện nhiều lần |
-| [1, 3, 3, 6, 9, 12] | 4 | −1 | Giá trị nằm giữa hai phần tử nhưng không tồn tại |
-| [1, 3, 3, 6, 9, 12] | 12 | 5 | Giá trị ở cuối mảng |
-| [1, 3, 3, 6, 9, 12] | 100 | −1 | lo cuối cùng bằng n |
+| [] | 3 | −1 | Empty array |
+| [3] | 3 | 0 | Single element, found |
+| [3] | 2 | −1 | Single element, not found |
+| [1, 3, 3, 6, 9, 12] | 3 | 1 | Value appears multiple times |
+| [1, 3, 3, 6, 9, 12] | 4 | −1 | Value lies between elements but does not exist |
+| [1, 3, 3, 6, 9, 12] | 12 | 5 | Value at end of array |
+| [1, 3, 3, 6, 9, 12] | 100 | −1 | Final lo equals n |
 
-Tìm kiếm nhị phân chạy **O(log n)** thời gian và dùng **O(1)** bộ nhớ phụ. **Điều kiện tiên quyết A tăng dần là bắt buộc**: nếu A chưa sắp xếp, việc loại nửa khoảng là không hợp lệ. Đầu vào chưa sắp xếp cần được xử lý theo yêu cầu hệ thống (ví dụ từ chối, sắp xếp bản sao hoặc chuyển sang tìm kiếm tuần tự), chứ không thể coi là một kết quả kiểm thử bình thường của thuật toán nhị phân trên dữ liệu hợp lệ.
+Binary search runs in **O(log n)** time and uses **O(1)** auxiliary memory. **The precondition that A is ascending is mandatory**: if A is unsorted, discarding half an interval is invalid. Unsorted inputs must be handled per system requirements (e.g., rejected, sorted on a copy, or routed to linear search), rather than treated as normal test cases for binary search on valid data.
 
-## 6. Bắt lỗi sai một đơn vị bằng đầu vào nhỏ nhất
+## 6. Catching Off-by-One Errors with Minimal Inputs
 
-Một bài toán khác: *Có hai phần tử kề nhau bằng nhau trong A hay không?* Mã giả sau có lỗi:
+Another problem: *Are there two adjacent equal elements in A?* The following pseudocode contains a bug:
 
 ~~~text
 has_adjacent_equal_bug(A):
@@ -161,9 +161,9 @@ has_adjacent_equal_bug(A):
     return false
 ~~~
 
-Hãy lần vết với A = [5]. Vì n = 1, vòng đầu có i = 0; biểu thức cần A[0] và **A[1]**. Nhưng chỉ số hợp lệ duy nhất là 0. Thuật toán **lỗi truy cập ngoài phạm vi** trước khi kịp trả về false. Với A = [2, 3], vòng đầu so sánh hai phần tử khác nhau; đến vòng i = 1, thuật toán lại truy cập A[2] và lỗi.
+Trace with A = [5]. Since n = 1, the first iteration has i = 0; the expression needs A[0] and **A[1]**. Yet the only valid index is 0. The algorithm triggers an **out-of-bounds access error** before it can return false. With A = [2, 3], the first iteration compares two different elements; at i = 1, the algorithm again accesses A[2] and fails.
 
-Cặp kề nhau cuối cùng trong một mảng n phần tử có chỉ số **n − 2 và n − 1**. Vì vậy chỉ số bắt đầu cặp phải thỏa i + 1 < n, tương đương i < n − 1:
+The last adjacent pair in an n-element array has indices **n − 2 and n − 1**. Thus the starting index of a pair must satisfy i + 1 < n, equivalently i < n − 1:
 
 ~~~text
 has_adjacent_equal(A):
@@ -173,47 +173,47 @@ has_adjacent_equal(A):
     return false
 ~~~
 
-Nếu n < 2 thì dãy chỉ số lặp là rỗng, kết quả false. Với [2, 3], chỉ có i = 0 và kết quả false; với [2, 2], phép so sánh đầu tiên trả về true. Trong Python, vòng tương đương là **for i in range(len(A) - 1)**: cận trên của range không được lấy.
+If n < 2, the loop index sequence is empty and the result is false. With [2, 3], only i = 0 runs and the result is false; with [2, 2], the first comparison returns true. In Python, the equivalent loop is **for i in range(len(A) - 1)**: the upper bound of `range` is excluded.
 
-Bài học ở đây là một **trường hợp biên tốt phải kích hoạt biểu thức đáng ngờ**. Mảng nhiều phần tử có cặp trùng ở đầu có thể trả về true sớm, che mất lỗi A[i + 1]. Mảng một phần tử hoặc hai phần tử khác nhau phơi bày lỗi ngay lập tức.
+The lesson here is that a **good edge case must exercise the suspicious expression**. A large array with a duplicate pair near the front may return true early, hiding the `A[i + 1]` bug. A single-element array or two distinct elements exposes the bug immediately.
 
-## 7. Tìm trường hợp biên có hệ thống
+## 7. Finding Edge Cases Systematically
 
-Không cần nghĩ ra những mảng ngẫu nhiên thật dài. Trước tiên hãy nhìn **điều kiện rẽ nhánh, cận vòng lặp, phép gán và điều kiện tiên quyết**, rồi chọn một đầu vào ở mỗi phía của ranh giới.
+You do not need to invent huge random arrays. First inspect **branch conditions, loop bounds, assignments, and preconditions**, then pick an input on each side of every boundary.
 
-| Ranh giới cần kiểm tra | Dữ liệu đại diện | Câu hỏi phải trả lời |
+| Boundary to Check | Representative Data | Questions to Answer |
 |---|---|---|
-| Kích thước | n = 0, 1, 2, nhiều phần tử | Có đọc phần tử đầu/cuối khi mảng rỗng không? Vòng lặp có ít nhất một bước không? |
-| Vị trí kết quả | Đầu, giữa, cuối, không tồn tại | Có bỏ sót phần tử đầu/cuối? Có trả về sai giá trị mặc định? |
-| Tính duy nhất | Không có, một, nhiều giá trị khớp; toàn giá trị giống nhau | Cần phần tử đầu tiên, cuối cùng hay bất kỳ? |
-| Giá trị so sánh | Nhỏ hơn, bằng, lớn hơn ngưỡng | Có nhầm < với ≤, > với ≥ hay AND với OR? |
-| Giá trị đặc biệt | 0, âm, dương; min/max nếu miền dữ liệu có giới hạn | Khởi tạo biến tích lũy có làm sai kết quả? Có chia cho 0? |
-| Trạng thái vòng lặp | Không chạy vòng nào, chạy đúng một vòng, nhiều vòng | Điều kiện dừng có bảo đảm tiến triển? |
-| Ràng buộc đầu vào | Hợp lệ sát ranh giới, không hợp lệ | Thuật toán dựa vào giả định nào: mảng đã sắp xếp, chỉ toàn số nguyên, dữ liệu không rỗng...? |
-| Giới hạn biểu diễn | Chỉ số lớn, tổng lớn trong kiểu số nguyên cố định | Có tràn số hoặc mất chính xác theo ngôn ngữ đang dùng không? |
+| Size | n = 0, 1, 2, many elements | Does it read the first/last element when empty? Does the loop take at least one step? |
+| Result position | Start, middle, end, absent | Does it skip the first/last element? Does it return a wrong default value? |
+| Uniqueness | None, one, multiple matches; all identical values | Do we need the first, last, or any matching element? |
+| Comparison values | Less than, equal to, greater than threshold | Are `<` and `≤`, `>` and `≥`, or `AND` and `OR` confused? |
+| Special values | 0, negative, positive; min/max if domain is bounded | Does accumulator initialization skew the result? Could division by 0 occur? |
+| Loop state | Zero iterations, exactly one iteration, many iterations | Does the stopping condition guarantee progress? |
+| Input constraints | Valid right at boundary, invalid | What assumptions does the algorithm rely on: sorted array, integers only, non-empty data...? |
+| Representation limits | Large indices, large sums in fixed integer types | Can overflow or precision loss occur in the target language? |
 
-**Phân biệt ba loại đầu vào:**
+**Distinguish three kinds of inputs:**
 
-- **Trường hợp thông thường hợp lệ:** ví dụ tìm 3 trong [1, 3, 6].
-- **Trường hợp biên vẫn hợp lệ:** ví dụ tìm 3 trong [], [3], hoặc [3, 3] khi hợp đồng cho phép mảng rỗng và phần tử trùng.
-- **Đầu vào vi phạm điều kiện tiên quyết:** ví dụ dùng tìm kiếm nhị phân trên [6, 1, 3]. Cần xác định chính sách xử lý riêng; không được âm thầm kỳ vọng thuật toán bảo đảm kết quả đúng.
+- **Normal valid cases:** e.g., searching for 3 in [1, 3, 6].
+- **Valid edge cases:** e.g., searching for 3 in [], [3], or [3, 3] when the contract allows empty arrays and duplicate elements.
+- **Precondition-violating inputs:** e.g., running binary search on [6, 1, 3]. A separate handling policy must be defined; you cannot silently expect the algorithm to guarantee correct results.
 
-Một cách chọn nhanh các ca thử là **phân lớp tương đương**: đầu vào trong cùng một lớp dự kiến có hành vi giống nhau, còn giá trị sát ranh giới giữa các lớp dễ bộc lộ lỗi. Với điều kiện value > 0, hãy thử −1, 0, 1. Với chỉ số i + 1 < n, hãy thử n = 0, 1, 2. Với điều kiện A[mid] < x, hãy thử A[mid] nhỏ hơn, bằng và lớn hơn x.
+A quick way to pick test cases is **equivalence partitioning**: inputs in the same partition are expected to behave alike, while values right on the boundary between partitions readily expose bugs. For `value > 0`, test −1, 0, 1. For `i + 1 < n`, test n = 0, 1, 2. For `A[mid] < x`, test `A[mid]` less than, equal to, and greater than `x`.
 
-Khi chọn trường hợp biên, ghi **kết quả mong đợi trước khi chạy mã**. Nếu kết quả mong đợi chỉ được chép lại từ chương trình đang kiểm thử thì một lỗi trong chương trình có thể trở thành “đáp án đúng” giả.
+When selecting edge cases, write down the **expected result before running the code**. If expected results are merely copied from the program under test, a bug in the program can turn into a false "correct answer".
 
-## 8. Quy trình thực hành trước khi viết mã
+## 8. Practice Workflow Before Writing Code
 
-Một quy trình ngắn có thể áp dụng cho bài luyện tập, bài phỏng vấn hoặc tính năng thật:
+A concise workflow applicable to exercises, interviews, or production features:
 
-1. **Đặc tả:** ghi rõ đầu vào, đầu ra, chỉ số, định dạng, dữ liệu hợp lệ và ý nghĩa của trường hợp “không tìm thấy”.
-2. **Chọn dữ liệu nhỏ:** ít phần tử nhưng đủ để mọi nhánh quan trọng xảy ra; viết đáp án mong đợi từ đặc tả.
-3. **Lần vết:** lập bảng trạng thái trước/sau mỗi vòng, ghi rõ phép so sánh, nhánh, giá trị trả về hoặc lỗi.
-4. **Kiểm tra bất biến và điều kiện dừng:** sau mỗi bước, thông tin nào vẫn đúng? Có đại lượng nào giảm hoặc tăng về phía điểm dừng?
-5. **Tạo ma trận trường hợp biên:** rỗng, một phần tử, hai phần tử, trùng, không tìm thấy, đầu/cuối, ngưỡng bằng nhau; bổ sung ca theo điều kiện tiên quyết cụ thể.
-6. **Viết mã và kiểm thử:** hiện thực đúng mã giả đã phân tích; đối chiếu đầu ra thực tế với đáp án dự kiến. Nếu khác nhau, tái hiện trường hợp bằng bảng lần vết để tìm bước đầu tiên lệch.
+1. **Specify:** state inputs, outputs, indexing, format, valid data, and the meaning of "not found".
+2. **Choose small data:** few elements, yet enough to trigger every important branch; derive expected answers from the specification.
+3. **Hand-trace:** build a table of before/after state per iteration, recording comparisons, branches, return values, or errors.
+4. **Check invariant and termination:** after each step, what remains true? What quantity decreases or increases toward the stopping point?
+5. **Build an edge-case matrix:** empty, single-element, two-element, duplicates, not found, start/end, equal threshold; add cases specific to preconditions.
+6. **Code and test:** implement the analyzed pseudocode faithfully; compare actual output against expected output. If they differ, reproduce the case via a trace table to locate the first diverging step.
 
-Để minh họa phần cuối, đây là phiên bản Python của tìm kiếm nhị phân ở mục 5, kèm một bộ kiểm thử đơn giản:
+To illustrate the final step, here is the Python version of binary search from Section 5, accompanied by a simple test suite:
 
 ~~~python
 def first_index_sorted(a: list[int], x: int) -> int:
@@ -245,13 +245,13 @@ for a, x, expected in cases:
     assert actual == expected, (a, x, expected, actual)
 ~~~
 
-Chạy hết các khẳng định mà không có lỗi là bằng chứng tốt cho **những ca đã thử**, nhưng chưa phải chứng minh đúng cho mọi mảng. Lập luận bất biến, điều kiện tiên quyết và tính giảm của hi − lo giải thích vì sao thuật toán có thể tổng quát hóa vượt ra ngoài vài ví dụ.
+Passing all assertions is good evidence for **the tested cases**, though not a proof of correctness for every array. Reasoning from the invariant, precondition, and strict decrease of `hi - lo` explains why the algorithm generalizes beyond a handful of examples.
 
-Trong hệ thống thật, lỗi biên có thể xuất hiện ở lớp khác: dữ liệu từ cơ sở dữ liệu không có thứ tự như giả định, dữ liệu đầu vào dùng số thực thay cho số nguyên, hoặc kiểu số nguyên cố định không chứa nổi kết quả cộng. Đặc tả và kiểm thử cần nhất quán với cách dữ liệu được biểu diễn, kiểm tra và truyền giữa các thành phần của chương trình.
+In real systems, edge-case bugs can appear at other layers: database rows may not arrive in the assumed order, inputs may use floating-point numbers instead of integers, or fixed-width integers may overflow during addition. Specifications and tests must stay consistent with how data is represented, validated, and passed between program components.
 
-## 9. Bài tập tự luyện
+## 9. Self-Practice Exercises
 
-**Bài 1 — Theo dõi bộ đếm.** Cho mã giả đếm số lần dãy giảm giữa hai phần tử kề nhau:
+**Exercise 1 — Tracking a Counter.** Given pseudocode that counts how many times adjacent elements decrease:
 
 ~~~text
 count_drops(A):
@@ -262,9 +262,9 @@ count_drops(A):
     return count
 ~~~
 
-Hãy lập bảng i, A[i − 1], A[i], điều kiện và count sau vòng, với A = [5, 4, 4, 1]. Dự đoán kết quả cho A = [] và A = [7]. Vì sao vòng lặp bắt đầu từ i = 1?
+Build a table of `i`, `A[i − 1]`, `A[i]`, condition, and `count` after each iteration for A = [5, 4, 4, 1]. Predict the result for A = [] and A = [7]. Why does the loop start at i = 1?
 
-**Bài 2 — Phân biệt kết quả cuối và kết quả đầu.** Xét mã giả:
+**Exercise 2 — Distinguishing Last Result from First Result.** Consider the pseudocode:
 
 ~~~text
 find_index(A, x):
@@ -275,11 +275,11 @@ find_index(A, x):
     return result
 ~~~
 
-Với A = [4, 2, 4, 4] và x = 4, hãy ghi result sau từng vòng. Thuật toán có thỏa yêu cầu “vị trí đầu tiên” hay không? Đề xuất thay đổi nhỏ nhất để thỏa yêu cầu.
+With A = [4, 2, 4, 4] and x = 4, record `result` after each iteration. Does the algorithm satisfy the "first position" requirement? Propose the smallest change to satisfy the requirement.
 
-**Bài 3 — Lần vết giá trị không tồn tại.** Với A = [1, 3, 3, 6, 9, 12], x = 4, hãy lần vết từng cặp (lo, hi) của first_index_sorted và giải thích tại sao không được trả về lo dù vị trí đó là vị trí chèn hợp lệ.
+**Exercise 3 — Tracing a Non-Existent Value.** With A = [1, 3, 3, 6, 9, 12], x = 4, trace every `(lo, hi)` pair in `first_index_sorted` and explain why `lo` must not be returned even though it is a valid insertion position.
 
-**Bài 4 — Sửa lỗi khởi tạo.** Đặc tả: trả về phần tử lớn nhất của A; nếu A rỗng, trả về None. Mã giả lỗi:
+**Exercise 4 — Fixing an Initialization Bug.** Specification: return the largest element of A; if A is empty, return None. Buggy pseudocode:
 
 ~~~text
 maximum_bug(A):
@@ -290,26 +290,26 @@ maximum_bug(A):
     return best
 ~~~
 
-Chọn đầu vào nhỏ nhất làm lộ lỗi. Sửa mã giả để đúng cả với mảng rỗng và mảng chỉ có số âm. Nêu một bất biến của bản sửa.
+Choose the smallest input that exposes the bug. Fix the pseudocode so it works for both empty arrays and all-negative arrays. State an invariant for the fixed version.
 
-### Gợi ý đáp án và cách kiểm chứng
+### Answer Hints and Verification
 
-**Bài 1:** Bảng lần vết là:
+**Exercise 1:** The trace table is:
 
-| i | A[i − 1] | A[i] | A[i] < A[i − 1]? | count sau vòng |
+| i | A[i − 1] | A[i] | A[i] < A[i − 1]? | count after iteration |
 |---|---:|---:|---|---:|
-| Khởi tạo | — | — | — | 0 |
-| 1 | 5 | 4 | Đúng | 1 |
-| 2 | 4 | 4 | Sai | 1 |
-| 3 | 4 | 1 | Đúng | **2** |
+| Init | — | — | — | 0 |
+| 1 | 5 | 4 | True | 1 |
+| 2 | 4 | 4 | False | 1 |
+| 3 | 4 | 1 | True | **2** |
 
-Kết quả là 2. Hai mảng [] và [7] đều trả về 0 vì không tồn tại cặp kề nhau. Bắt đầu từ i = 1 bảo đảm A[i − 1] là phần tử có chỉ số hợp lệ.
+The result is 2. Both [] and [7] return 0 because no adjacent pair exists. Starting at i = 1 ensures `A[i − 1]` is a valid index.
 
-**Bài 2:** result lần lượt là 0, 0, 2, 3; kết quả cuối là **3**, tức vị trí **cuối cùng**, trái với yêu cầu vị trí đầu tiên là 0. Sửa bằng cách **return i ngay khi A[i] == x** và giữ return −1 sau vòng lặp; không cần biến result. Trường hợp A = [] hoặc không có x vẫn trả −1.
+**Exercise 2:** `result` takes values 0, 0, 2, 3; the final result is **3**, which is the **last** position, violating the first-position requirement of 0. Fix by **returning i immediately when `A[i] == x`** and keeping `return -1` after the loop; the `result` variable is unnecessary. Empty A or absent x still returns −1.
 
-**Bài 3:** Các trạng thái sau cập nhật là (0, 3), (2, 3), (3, 3). Khi dừng, lo = 3 nhưng A[3] = 6 ≠ 4; phải trả về **−1**. Giá trị 3 chỉ là vị trí có thể chèn 4 để giữ thứ tự tăng dần.
+**Exercise 3:** The post-update states are (0, 3), (2, 3), (3, 3). At termination, lo = 3 but A[3] = 6 ≠ 4; it must return **−1**. The value 3 is only the index where 4 could be inserted while preserving ascending order.
 
-**Bài 4:** A = [−1] đã làm lộ lỗi vì mã trả 0 trong khi phần tử lớn nhất là −1; A = [] cũng sai vì theo đặc tả phải trả None. Một bản sửa:
+**Exercise 4:** A = [−1] already exposes the bug because the code returns 0 while the largest element is −1; A = [] also fails because the specification requires None. One fix:
 
 ~~~text
 maximum(A):
@@ -322,19 +322,19 @@ maximum(A):
     return best
 ~~~
 
-Bất biến: sau khi duyệt xong k phần tử đầu (k ≥ 1), best là giá trị lớn nhất trong đúng k phần tử đó. Thử thêm [−5, −2, −8] cho kết quả −2 và [7] cho kết quả 7.
+Invariant: after scanning the first k elements (k ≥ 1), `best` is the largest value among those exact k elements. Also test [−5, −2, −8] returning −2 and [7] returning 7.
 
-## 10. Bảng tự kiểm trước khi chuyển từ giấy sang mã
+## 10. Self-Check Table Before Moving from Paper to Code
 
-| Câu hỏi | Dấu hiệu đã kiểm tra |
+| Question | Sign It Has Been Checked |
 |---|---|
-| Đặc tả đã rõ chưa? | Biết đúng giá trị trả về cho dữ liệu rỗng, có trùng, không tìm thấy |
-| Bắt đầu đúng chưa? | Biến tích lũy và hai cận được khởi tạo theo hợp đồng |
-| Truy cập an toàn chưa? | Mọi A[i], A[i + 1], A[mid] đều có chỉ số hợp lệ tại lúc thực hiện |
-| Cập nhật trạng thái đúng chưa? | Bảng ghi rõ nhánh và giá trị sau từng phép gán |
-| Vòng lặp chắc chắn dừng chưa? | Có điều kiện dừng và trạng thái tiến đến điều kiện ấy |
-| Trả về đúng lúc chưa? | Không bỏ qua phần tử cần tìm; không tiếp tục sau lệnh return |
-| Đã thử biên chưa? | Có n = 0, 1, 2 và các ranh giới do điều kiện của bài tạo ra |
-| Kết quả kỳ vọng độc lập chưa? | Đáp án được suy từ yêu cầu, trước khi chạy chương trình |
+| Is the specification clear? | Exact return values are known for empty data, duplicates, and not found |
+| Does it start right? | Accumulators and both bounds are initialized per contract |
+| Are accesses safe? | Every `A[i]`, `A[i + 1]`, `A[mid]` has a valid index at the moment of execution |
+| Are state updates right? | Table explicitly lists branches and values after each assignment |
+| Is loop termination guaranteed? | Stopping condition exists and state makes progress toward it |
+| Does it return at the right time? | Does not skip needed elements; does not continue after `return` |
+| Have boundaries been tested? | Includes n = 0, 1, 2 and boundaries created by the problem conditions |
+| Are expected results independent? | Answers derived from requirements before running the program |
 
-**Thói quen nên giữ:** mỗi khi gặp vòng lặp mới, hãy chọn một đầu vào nhỏ, ghi từng trạng thái và đặt câu hỏi “trường hợp nào làm điều kiện này vừa đúng hoặc vừa sai?”. Một bảng vài dòng thường tìm ra lỗi chỉ số, lỗi khởi tạo và sai điều kiện dừng sớm hơn nhiều so với việc thử hàng loạt đầu vào không có chủ đích.
+**Habit to keep:** whenever you encounter a new loop, pick a small input, record each state, and ask "what input makes this condition barely true or barely false?". A few rows in a table usually catch indexing bugs, initialization errors, and faulty stopping conditions far earlier than running lots of unguided inputs.

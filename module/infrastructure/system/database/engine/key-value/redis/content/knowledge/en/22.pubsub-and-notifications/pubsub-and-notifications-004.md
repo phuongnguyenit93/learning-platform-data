@@ -1,29 +1,29 @@
-# Sharded Pub/Sub và điều kiện sử dụng trong Redis Cluster
+# Sharded Pub/Sub and Usage Conditions in Redis Cluster
 
-Redis Pub/Sub cho phép một publisher phát thông điệp đến những client đang đăng ký nhận trên một channel. Cơ chế này phù hợp với thông báo tức thời, tín hiệu thay đổi cấu hình hoặc làm mới giao diện, nhưng **không phải hàng đợi bền vững**: một subscriber đang offline có thể bỏ lỡ thông điệp. Trong Redis Cluster, Pub/Sub truyền thống còn có một đặc điểm quan trọng: thông điệp được phổ biến ở phạm vi **toàn cluster**, tạo thêm lưu lượng giữa các node ngay cả khi phần lớn node không có subscriber liên quan.
+Redis Pub/Sub allows a publisher to emit messages to clients actively subscribed to a channel. This mechanism fits real-time notifications, configuration-change signals, or UI refreshes, but **it is not a durable queue**: an offline subscriber can miss messages. In Redis Cluster, traditional Pub/Sub also has an important characteristic: messages propagate **cluster-wide**, creating additional inter-node traffic even when most nodes have no relevant subscribers.
 
-Từ **Redis 7.0**, **Sharded Pub/Sub** đưa ra một mô hình khác: channel được ánh xạ vào **hash slot**, từ đó xác định **shard** chịu trách nhiệm truyền thông điệp. Subscriber đăng ký trên các node thuộc shard tương ứng; publisher gửi bằng `SPUBLISH` và subscriber dùng `SSUBSCRIBE`. Thay vì lan truyền tới mọi node trong cluster như global Pub/Sub, thông điệp được phân phối trong phạm vi shard phụ trách channel.
+Starting in **Redis 7.0**, **Sharded Pub/Sub** introduces a different model: channels are mapped to **hash slots**, which determines the **shard** responsible for delivering messages. Subscribers register on nodes belonging to that shard; publishers send via `SPUBLISH` and subscribers listen via `SSUBSCRIBE`. Instead of propagating to every node in the cluster like global Pub/Sub, messages are distributed strictly within the shard owning the channel.
 
-Bài thuộc chương **Pub/Sub và thông báo** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`. Bên cạnh cú pháp, chúng ta sẽ học cách chọn channel/hash tag, định tuyến Redis Cluster, xử lý resharding/failover, lập trình Java, ACL, đo hiệu năng và quyết định khi nào phải thay Sharded Pub/Sub bằng Redis Streams.
+This lesson belongs to the **Pub/Sub and Notifications** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. Alongside syntax, we will cover choosing channels/hash tags, Redis Cluster routing, handling resharding/failover, Java programming, ACLs, performance measurement, and deciding when Sharded Pub/Sub must be replaced by Redis Streams.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Giải thích Sharded Pub/Sub khác global Pub/Sub và Redis Streams như thế nào.
-2. Sử dụng đúng `SSUBSCRIBE`, `SPUBLISH`, `SUNSUBSCRIBE` và các lệnh quan sát `PUBSUB SHARD*`.
-3. Xác định hash slot của channel, quan hệ slot–shard và cách Redis client chọn node.
-4. Thiết kế channel theo tenant/đơn hàng/partition mà không tạo hot shard.
-5. Nhận diện đặc tính **at-most-once**, không lưu bền, không ACK, không replay.
-6. Xây subscriber Java có reconnect/resubscribe, giám sát và phương án khôi phục khi bỏ lỡ notification.
+1. Explain how Sharded Pub/Sub differs from global Pub/Sub and Redis Streams.
+2. Correctly use `SSUBSCRIBE`, `SPUBLISH`, `SUNSUBSCRIBE`, and the `PUBSUB SHARD*` inspection commands.
+3. Determine a channel's hash slot, the slot–shard relationship, and how Redis clients select nodes.
+4. Design channels by tenant/order/partition without creating hot shards.
+5. Identify **at-most-once** behavior—no persistence, no ACKs, and no replay.
+6. Build a Java subscriber with reconnect/resubscribe, monitoring, and recovery for missed notifications.
 
-## 1. Nhắc lại mô hình Pub/Sub truyền thống
+## 1. Reviewing the traditional Pub/Sub model
 
-Redis có ba nhóm vai trò:
+Redis has three role groups:
 
-- **Publisher** gửi message tới một channel.
-- **Subscriber** đăng ký một hoặc nhiều channel để nhận message **khi đang kết nối**.
-- **Redis server** phân phối thông điệp đến những subscriber đang hoạt động, không lưu mỗi thông điệp thành Redis key hay giữ backlog cho subscriber đã ngắt mạng.
+- **Publisher** sends messages to a channel.
+- **Subscriber** subscribes to one or more channels to receive messages **while connected**.
+- **Redis server** distributes messages to active subscribers without saving each message as a Redis key or keeping a backlog for disconnected subscribers.
 
-Lệnh của global Pub/Sub:
+Global Pub/Sub commands:
 
 ```text
 SUBSCRIBE channel [channel ...]
@@ -33,23 +33,23 @@ PUNSUBSCRIBE [pattern ...]
 PUBLISH channel message
 ```
 
-Ví dụ:
+Example:
 
 ```bash
-# Terminal A: để kết nối mở và chờ thông điệp.
+# Terminal A: keep the connection open and wait for messages.
 redis-cli SUBSCRIBE lab:pubsub:004:global
 ```
 
 ```bash
-# Terminal B: phát thông điệp.
+# Terminal B: publish a message.
 redis-cli PUBLISH lab:pubsub:004:global "config-changed"
 ```
 
-Nếu Terminal A vẫn kết nối và subscription hợp lệ, nó có thể nhận thông điệp. `PUBLISH` trả số lượng subscriber mà Redis xác định đã nhận fan-out của thông điệp tại thời điểm xử lý, **không phải số consumer đã xử lý nghiệp vụ thành công**.
+If Terminal A remains connected and its subscription is valid, it can receive the message. `PUBLISH` returns the number of subscribers Redis determined received the fan-out at processing time, **not the number of consumers that successfully completed business logic**.
 
-### 1.1. Global Pub/Sub trong Cluster
+### 1.1. Global Pub/Sub in Cluster
 
-Với cơ chế truyền thống, Redis Cluster phổ biến các thông điệp Pub/Sub ở phạm vi **toàn cluster** để các subscriber có thể nhận chúng bất kể node mà subscriber đang kết nối.
+With the traditional mechanism, Redis Cluster propagates Pub/Sub messages **cluster-wide** so subscribers receive them regardless of which node they are connected to.
 
 ```mermaid
 flowchart LR
@@ -57,53 +57,53 @@ flowchart LR
     A --> B["Shard B"]
     A --> C["Shard C"]
     A --> D["Shard D"]
-    B --> S1["Subscriber tại B"]
-    D --> S2["Subscriber tại D"]
-    C --> X["Node không có subscriber"]
+    B --> S1["Subscriber at B"]
+    D --> S2["Subscriber at D"]
+    C --> X["Node with no subscribers"]
 ```
 
-Đây là hình minh họa việc lan truyền toàn cụm, không mô tả mọi chi tiết giao thức cluster bus. Vấn đề về khả năng mở rộng là **node không cần message vẫn có thể phải tham gia việc lan truyền**, làm tăng chi phí khi số node và tốc độ phát thông báo lớn.
+This illustrates cluster-wide propagation, not every detail of the cluster bus protocol. The scalability issue is that **nodes with no need for the message may still participate in forwarding**, raising overhead when node counts and notification rates grow.
 
-## 2. Sharded Pub/Sub là gì?
+## 2. What is Sharded Pub/Sub?
 
-Sharded Pub/Sub giữ giao diện publish/subscribe theo thời gian thực nhưng **phân vùng channel** theo hash slot Redis Cluster.
+Sharded Pub/Sub preserves the real-time publish/subscribe interface while **partitioning channels** by Redis Cluster hash slot.
 
 ```text
 Sharded channel
     -> hash slot (0..16383)
-        -> shard sở hữu slot
-            -> node primary và các replica thuộc shard
-                -> subscriber đang kết nối với shard này
+        -> shard owning the slot
+            -> primary node and replicas of that shard
+                -> subscribers connected to this shard
 ```
 
-Publisher dùng `SPUBLISH`; subscriber dùng `SSUBSCRIBE`. Redis chỉ lan truyền thông điệp sharded trong **shard sở hữu channel**, thay vì phát thông điệp tới tất cả các shard khác.
+Publishers use `SPUBLISH`; subscribers use `SSUBSCRIBE`. Redis propagates sharded messages only within **the shard owning the channel**, rather than broadcasting to all other shards.
 
 ```mermaid
 flowchart LR
-    P["SPUBLISH orders:{tenant42:order7}:updates"] --> A["Shard A — owner của channel slot"]
-    A --> SA["Subscriber tại primary A"]
-    A --> RA["Subscriber tại replica của A"]
-    B["Shard B"] --- NB["Không nhận broadcast này"]
-    C["Shard C"] --- NC["Không nhận broadcast này"]
+    P["SPUBLISH orders:{tenant42:order7}:updates"] --> A["Shard A — owner of channel slot"]
+    A --> SA["Subscriber on primary A"]
+    A --> RA["Subscriber on replica of A"]
+    B["Shard B"] --- NB["Does not receive this broadcast"]
+    C["Shard C"] --- NC["Does not receive this broadcast"]
 ```
 
-Khi ứng dụng có hàng nghìn notification channel, chia đều chúng trên nhiều shard có thể giảm lưu lượng giữa node và làm việc publish/subscribe phù hợp hơn với kiến trúc Redis Cluster. **Không có nghĩa mỗi message tự được sao chép tới mọi node hoặc được lưu lại để replay.**
+When an application has thousands of notification channels, spreading them evenly across multiple shards reduces inter-node traffic and aligns publish/subscribe better with Redis Cluster architecture. **It does not mean every message is automatically replicated to every node or stored for replay.**
 
-### 2.1. Redis 7.0+ và điều kiện triển khai
+### 2.1. Redis 7.0+ and deployment prerequisites
 
-Sharded Pub/Sub được giới thiệu trong **Redis 7.0**. Muốn dùng thực tế phải kiểm tra:
+Sharded Pub/Sub was introduced in **Redis 7.0**. Before using it in practice, verify:
 
-1. Redis server/bản phân phối hỗ trợ `SSUBSCRIBE`, `SPUBLISH` và `SUNSUBSCRIBE`.
-2. ACL của tài khoản ứng dụng cho phép **các lệnh** và **channel** cần thiết.
-3. Redis client, connector Java và proxy/managed service biết định tuyến **shard channel**; hỗ trợ global Pub/Sub **không tự bảo đảm** hỗ trợ sharded Pub/Sub.
-4. Với Cluster, ứng dụng có thể xác định shard sở hữu slot, xử lý topology thay đổi và phục hồi subscription khi mất kết nối.
-5. Có cơ chế giải quyết message bị bỏ lỡ nếu nghiệp vụ cần dữ liệu mới nhất hoặc không được phép mất sự kiện.
+1. The Redis server/distribution supports `SSUBSCRIBE`, `SPUBLISH`, and `SUNSUBSCRIBE`.
+2. Application account ACLs permit the required **commands** and **channels**.
+3. The Redis client, Java connector, and proxy/managed service know how to route **shard channels**; global Pub/Sub support **does not automatically guarantee** sharded Pub/Sub support.
+4. For Cluster, the application can locate the slot-owning shard, handle topology changes, and restore subscriptions after disconnects.
+5. A mechanism exists to recover missed messages if business logic needs the latest state or cannot lose events.
 
-**Bằng chứng quan trọng nhất là bài kiểm thử end-to-end trên đúng môi trường/identity**, không chỉ việc nhìn thấy `redis_version` trong `INFO server`.
+**The strongest evidence is an end-to-end test in the exact target environment/identity**, not just seeing `redis_version` in `INFO server`.
 
-## 3. Ba lệnh chính: SSUBSCRIBE, SPUBLISH, SUNSUBSCRIBE
+## 3. The three main commands: SSUBSCRIBE, SPUBLISH, SUNSUBSCRIBE
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```text
 SSUBSCRIBE shardchannel [shardchannel ...]
@@ -111,58 +111,58 @@ SPUBLISH shardchannel message
 SUNSUBSCRIBE [shardchannel ...]
 ```
 
-| Lệnh | Vai trò | Đặc điểm |
+| Command | Role | Characteristics |
 | --- | --- | --- |
-| `SSUBSCRIBE` | Đăng ký nhận message từ shard channel | Kết nối vào chế độ nhận thông điệp |
-| `SPUBLISH` | Phát một message tới shard channel | Trả số subscriber nhận fan-out theo phạm vi tương ứng |
-| `SUNSUBSCRIBE` | Bỏ đăng ký shard channel | Không xóa channel hay dữ liệu bền vững nào |
+| `SSUBSCRIBE` | Subscribe to messages from shard channels | Puts connection into message-receiving mode |
+| `SPUBLISH` | Emit a message to a shard channel | Returns subscriber count in fan-out within corresponding scope |
+| `SUNSUBSCRIBE` | Unsubscribe from shard channels | Deletes no channel or durable data |
 
-Các lệnh này **khác** `SUBSCRIBE`, `PUBLISH` và `UNSUBSCRIBE`. Redis phân biệt hai không gian subscription; cùng một chuỗi tên channel không biến chúng thành cùng luồng:
+These commands **differ** from `SUBSCRIBE`, `PUBLISH`, and `UNSUBSCRIBE`. Redis separates the two subscription spaces; sharing the same channel string does not merge them into one stream:
 
 ```text
-SUBSCRIBE updates        <- nhận từ PUBLISH updates
-SSUBSCRIBE updates       <- nhận từ SPUBLISH updates
+SUBSCRIBE updates        <- receives from PUBLISH updates
+SSUBSCRIBE updates       <- receives from SPUBLISH updates
 ```
 
-**Không mặc định** `SPUBLISH updates` sẽ tới client chỉ gọi `SUBSCRIBE updates`. Tương tự, `PUBLISH updates` không thay thế `SPUBLISH updates` đối với subscriber sharded.
+**Do not assume** `SPUBLISH updates` reaches a client that only called `SUBSCRIBE updates`. Likewise, `PUBLISH updates` does not substitute for `SPUBLISH updates` for sharded subscribers.
 
-### 3.1. Không có SPSUBSCRIBE theo pattern
+### 3.1. There is no pattern-based SPSUBSCRIBE
 
-Global Pub/Sub có `PSUBSCRIBE pattern` để đăng ký theo mẫu tên channel. Sharded Pub/Sub không cung cấp một lệnh tương đương `SPSUBSCRIBE` để đăng ký mọi shard channel khớp pattern.
+Global Pub/Sub has `PSUBSCRIBE pattern` to subscribe by channel-name patterns. Sharded Pub/Sub provides no `SPSUBSCRIBE` equivalent to subscribe to all shard channels matching a pattern.
 
-Nếu muốn nhận thông báo từ nhiều channel, ứng dụng phải **đăng ký chính xác những shard channel cần thiết** và tổ chức kết nối/routing theo shard. Không dùng `PSUBSCRIBE orders:*` rồi mong nhận message từ `SPUBLISH`.
+To receive notifications from multiple channels, the application must **explicitly subscribe to the required shard channels** and organize connections/routing per shard. Do not call `PSUBSCRIBE orders:*` expecting to receive messages from `SPUBLISH`.
 
-### 3.2. Không tồn tại “tạo channel” theo kiểu CREATE
+### 3.2. There is no "create channel" command like CREATE
 
-Pub/Sub channel không phải key Redis. Không cần `SET` hoặc `CREATE` để tạo channel trước khi publish:
+Pub/Sub channels are not Redis keys. There is no need to run `SET` or `CREATE` to create a channel before publishing:
 
-- `SPUBLISH` có thể gửi tới một channel hiện chưa có subscriber; không có backlog tự lưu.
-- `SSUBSCRIBE` đăng ký tên channel, không tạo bản ghi trong String/Hash/Stream.
-- `DEL`, `EXPIRE` và `TTL` là lệnh quản lý **key**, không dùng để quản lý vòng đời từng thông điệp Pub/Sub.
+- `SPUBLISH` can publish to a channel with no current subscribers; no backlog is saved automatically.
+- `SSUBSCRIBE` registers the channel name without creating a String/Hash/Stream entry.
+- `DEL`, `EXPIRE`, and `TTL` are **key** management commands, not tools to manage the lifecycle of individual Pub/Sub messages.
 
-## 4. Thực hành nhanh trên Redis 7+ chưa bật Cluster
+## 4. Quick hands-on on Redis 7+ without Cluster enabled
 
-Các lệnh Sharded Pub/Sub có thể được kiểm tra trên một Redis 7+ hỗ trợ chúng, kể cả khi chỉ có một server; lợi ích giảm lan truyền giữa các shard thể hiện rõ nhất trong Redis Cluster.
+Sharded Pub/Sub commands can be tested on any Redis 7+ instance supporting them, even a single server; the benefit of reduced inter-shard propagation shows up most clearly in Redis Cluster.
 
-### 4.1. Terminal A: đăng ký shard channel
+### 4.1. Terminal A: subscribe to a shard channel
 
-Mở một terminal và chạy:
+Open a terminal and run:
 
 ```bash
 redis-cli SSUBSCRIBE lab:spub:004:updates
 ```
 
-Để terminal này mở. Khi đăng ký thành công, `redis-cli` hiển thị phản hồi xác nhận subscription, sau đó chờ message. Định dạng hiển thị phụ thuộc RESP và phiên bản client.
+Keep this terminal open. Upon successful subscription, `redis-cli` displays the subscription confirmation and waits for messages. Output formatting depends on RESP and client version.
 
-### 4.2. Terminal B: publish thông điệp
+### 4.2. Terminal B: publish a message
 
 ```bash
 redis-cli SPUBLISH lab:spub:004:updates "version-2"
 ```
 
-Terminal A sẽ nhận message nếu subscription còn hoạt động và thông điệp được chuyển tới node đúng. Trong môi trường lab một server và một subscriber, `SPUBLISH` thường trả số `1`.
+Terminal A will receive the message if the subscription is still active and the message reaches the right node. In a single-server lab with one subscriber, `SPUBLISH` typically returns `1`.
 
-Đọc phản hồi ví dụ:
+Reading an example reply:
 
 ```text
 smessage
@@ -170,35 +170,35 @@ lab:spub:004:updates
 version-2
 ```
 
-Nội dung chỉ minh họa hình thức `smessage` mà client có thể biểu diễn. Không dùng văn bản định dạng trên làm parser cho giao thức RESP trong Java.
+This text merely illustrates how a client might display an `smessage`. Do not treat formatted CLI text as a RESP protocol parser in Java.
 
-### 4.3. Bỏ đăng ký
+### 4.3. Unsubscribing
 
-Trong một phiên `redis-cli` tương tác vẫn giữ cùng kết nối:
+In an interactive `redis-cli` session retaining the same connection:
 
 ```redis
 SUNSUBSCRIBE lab:spub:004:updates
 ```
 
-Nếu subscriber chạy bằng lệnh `redis-cli SSUBSCRIBE ...` độc lập và không có cách gõ thêm lệnh vào cùng phiên, có thể dừng phiên bằng Ctrl+C; việc đóng kết nối cũng kết thúc subscription.
+If the subscriber ran as a standalone `redis-cli SSUBSCRIBE ...` command without a way to type further commands in that session, terminate it with Ctrl+C; closing the connection also ends the subscription.
 
-Sau khi không còn subscriber, phát thêm thông điệp:
+With no subscribers remaining, publish another message:
 
 ```bash
 redis-cli SPUBLISH lab:spub:004:updates "version-3"
 ```
 
-`SPUBLISH` có thể trả `0` khi không có subscriber được tính trong phạm vi shard. Điều đó **không khiến Redis lưu lại message để gửi khi subscriber trở lại**.
+`SPUBLISH` can return `0` when no subscribers are counted within the shard scope. That **does not cause Redis to save the message for when the subscriber returns**.
 
-## 5. Shard channel được ánh xạ vào hash slot ra sao?
+## 5. How are shard channels mapped to hash slots?
 
-Redis Cluster có **16.384 hash slot**, đánh số từ `0` đến `16383`. Một Redis key được ánh xạ vào slot theo quy tắc băm của Cluster. **Sharded Pub/Sub áp dụng cùng quy tắc tính slot cho tên shard channel.**
+Redis Cluster has **16,384 hash slots**, numbered `0` through `16383`. A Redis key maps to a slot using the Cluster hashing rule. **Sharded Pub/Sub applies the exact same slot calculation rule to shard channel names.**
 
 ```text
 channel name -> hash slot -> owner shard
 ```
 
-Ví dụ:
+Example:
 
 ```text
 events:{tenant42:order7}:status
@@ -206,24 +206,24 @@ events:{tenant42:order7}:payment
 events:{tenant42:order8}:status
 ```
 
-Hai channel đầu có cùng **hash tag** `{tenant42:order7}` nên cùng slot. Channel thứ ba có tag khác; không được mặc định cùng slot với hai channel đầu.
+The first two channels share the **hash tag** `{tenant42:order7}` and therefore map to the same slot. The third channel has a different tag; do not assume it shares a slot with the first two.
 
-### 5.1. Hash tag và ngữ nghĩa phân vùng
+### 5.1. Hash tags and partitioning semantics
 
-Redis Cluster dùng nội dung trong cặp ngoặc nhọn `{...}` đầu tiên hợp lệ làm hash tag theo quy tắc key-slot. Với tên channel:
+Redis Cluster hashes the content inside the first valid `{...}` pair as the hash tag per key-slot rules. Given channel names:
 
 ```text
 orders:{tenant42:order7}:created
 orders:{tenant42:order7}:updated
 ```
 
-Hai tên được băm theo cùng phần `tenant42:order7`. Điều này có thể hữu ích nếu một nhóm subscriber chỉ xử lý thông báo theo một aggregate/đơn hàng và ta muốn các channel đó tập trung ở một shard.
+Both names hash by the same substring `tenant42:order7`. This can be useful if a subscriber group processes notifications for one aggregate/order and you want those channels co-located on a single shard.
 
-**Không vì thế kết luận hai message trên hai channel được xử lý nguyên tử hoặc có thứ tự nghiệp vụ chung.** Hash tag chỉ xác định locality/routing; nó không tạo transaction hay thứ tự toàn cục.
+**Do not conclude from this that two messages on two channels are processed atomically or share a business order.** Hash tags determine locality/routing only; they create neither transactions nor global ordering.
 
-### 5.2. Kiểm tra hash slot
+### 5.2. Inspecting hash slots
 
-Trong Redis Cluster được phép chạy lệnh quản trị:
+In a Redis Cluster where admin commands are permitted:
 
 ```bash
 redis-cli -p 7000 CLUSTER KEYSLOT 'orders:{tenant42:order7}:created'
@@ -231,38 +231,38 @@ redis-cli -p 7000 CLUSTER KEYSLOT 'orders:{tenant42:order7}:updated'
 redis-cli -p 7000 CLUSTER KEYSLOT 'orders:{tenant42:order8}:created'
 ```
 
-Hai dòng đầu phải có cùng slot. Dòng thứ ba có thể khác; không cần biết trước số slot bằng tay.
+The first two lines must yield the same slot. The third line may differ; there is no need to compute slot numbers manually.
 
-`CLUSTER KEYSLOT` tính slot của một chuỗi tên theo thuật toán key-slot; dùng nó để **kiểm chứng hash tag**, không để chứng minh server đã có subscriber hoặc message đã được giao.
+`CLUSTER KEYSLOT` computes the slot of a string using the key-slot algorithm; use it to **verify hash tags**, not to prove the server has subscribers or delivered messages.
 
-**Lưu ý:** port `7000` chỉ là ví dụ cluster lab. Trong managed Redis, cổng và quyền chạy `CLUSTER` có thể khác. Trên Redis standalone chưa bật Cluster, lệnh có thể không phù hợp.
+**Note:** port `7000` is merely a cluster lab example. In managed Redis, ports and `CLUSTER` command permissions may differ. On standalone Redis without Cluster enabled, the command may not be appropriate.
 
-## 6. Node nào nhận SSUBSCRIBE và SPUBLISH?
+## 6. Which node receives SSUBSCRIBE and SPUBLISH?
 
-Sharded Pub/Sub không có một channel server duy nhất độc lập với topology. Với mỗi channel:
+Sharded Pub/Sub does not rely on a single topology-independent channel server. For each channel:
 
-1. Client tính hash slot của tên channel.
-2. Cluster xác định **shard sở hữu slot**.
-3. Client mở hoặc sử dụng kết nối tới **một node thuộc shard đó** theo quy tắc được Redis/client hỗ trợ.
-4. Subscription được duy trì trên kết nối đến shard, và message chỉ được lan truyền trong phạm vi shard đó.
+1. The client computes the hash slot of the channel name.
+2. Cluster identifies the **shard owning the slot**.
+3. The client opens or reuses a connection to **a node belonging to that shard** per rules supported by Redis/the client.
+4. The subscription stays on that shard connection, and messages propagate only within that shard.
 
-Redis cho phép subscriber nhận shard channel bằng kết nối đến những node trong shard sở hữu slot, gồm primary và replica theo cơ chế cluster. Publisher cần định tuyến `SPUBLISH` đúng shard/slot; cluster-aware client thường có cơ chế routing/redirect, nhưng không phải mọi Redis Pub/Sub adapter đều xử lý được.
+Redis allows subscribers to receive shard channels by connecting to nodes within the slot-owning shard, including primary and replicas per cluster rules. Publishers must route `SPUBLISH` to the proper shard/slot; cluster-aware clients generally handle routing/redirects, though not every Redis Pub/Sub adapter supports this.
 
-### 6.1. Sai shard không phải lỗi payload
+### 6.1. Wrong shard is not a payload error
 
-Nếu client gửi subscription hoặc publish trên node không phù hợp, nó có thể gặp phản hồi chuyển hướng hoặc lỗi routing tùy lệnh, topology, node và client. Không nên giải quyết bằng cách **phát cùng message lên tất cả các primary**:
+If a client sends a subscription or publish to an inappropriate node, it may receive a redirect reply or routing error depending on the command, topology, node, and client. Never work around this by **publishing the same message to every primary**:
 
-- Có thể gửi trùng.
-- Không bảo đảm subscription nhận đúng.
-- Làm mất lợi ích của Sharded Pub/Sub.
+- Can cause duplicate deliveries.
+- Does not guarantee subscriptions receive properly.
+- Defeats the purpose of Sharded Pub/Sub.
 
-Thay vào đó, hãy sử dụng cluster-aware client hỗ trợ **sharded channel routing** hoặc tự quản lý kết nối theo slot bằng một adapter được kiểm thử.
+Instead, use a cluster-aware client supporting **sharded channel routing**, or manage per-slot connections with a tested adapter.
 
-### 6.2. Đăng ký nhiều channel có hash slot khác nhau
+### 6.2. Subscribing to multiple channels across different hash slots
 
-Không gửi `SSUBSCRIBE a b c` với ba channel ở ba shard khác nhau rồi mặc định một connection sẽ tự nhận tất cả. Redis subscriber kết nối tới một node/shard; nhiều client library cần **phân tách subscription theo shard/connection**.
+Do not issue `SSUBSCRIBE a b c` with three channels on three different shards and expect one connection to automatically receive all of them. A Redis subscriber connects to one node/shard; many client libraries must **split subscriptions across shards/connections**.
 
-Lựa chọn an toàn:
+Safe approach:
 
 ```text
 Channels -> compute slots -> group by owner shard
@@ -271,108 +271,108 @@ Channels -> compute slots -> group by owner shard
   shard C: connection C -> SSUBSCRIBE channelC1 channelC2
 ```
 
-Các channel trong cùng một shard không nhất thiết có **cùng slot**, nhưng vẫn cần tuân thủ ràng buộc cú pháp/routing của phiên bản Redis và API client. Nếu client không hỗ trợ đăng ký nhiều slot trong một lệnh, đăng ký từng channel theo quy trình phù hợp. Kiểm chứng bằng smoke test, không dựa vào suy luận từ tên command.
+Channels within the same shard do not necessarily share the **same slot**, yet must still satisfy syntax/routing constraints of the Redis version and client API. If a client cannot subscribe to multiple slots in one command, subscribe channel-by-channel using the appropriate workflow. Verify with a smoke test rather than guessing from command names.
 
-## 7. So sánh Sharded Pub/Sub và global Pub/Sub
+## 7. Comparing Sharded Pub/Sub and global Pub/Sub
 
-| Tiêu chí | Global Pub/Sub | Sharded Pub/Sub |
+| Criterion | Global Pub/Sub | Sharded Pub/Sub |
 | --- | --- | --- |
-| Redis version | Có trong Redis từ lâu | Redis **7.0+** |
+| Redis version | Long present in Redis | Redis **7.0+** |
 | Publish | `PUBLISH` | `SPUBLISH` |
 | Subscribe | `SUBSCRIBE` | `SSUBSCRIBE` |
 | Unsubscribe | `UNSUBSCRIBE` | `SUNSUBSCRIBE` |
-| Đăng ký theo pattern | `PSUBSCRIBE` | **Không có pattern subscribe tương đương** |
-| Phân phối trong Cluster | Phạm vi toàn cluster | Trong **owner shard** của channel |
-| Định tuyến theo slot | Không dựa trên slot channel để chọn subscriber | Có, băm tên channel thành slot |
-| Message persistence | Không | Không |
-| ACK và replay | Không | Không |
-| Offline subscriber | Có thể mất message | Có thể mất message |
-| Ứng dụng phù hợp | Broadcast đơn giản, hệ thống nhỏ hoặc tải thông báo thấp | Notification theo partition/shard với lưu lượng lớn |
+| Pattern subscription | `PSUBSCRIBE` | **No pattern subscribe equivalent** |
+| Distribution in Cluster | Cluster-wide scope | Within the channel's **owner shard** |
+| Slot-based routing | Does not use channel slot to pick subscriber | Yes, hashes channel name to slot |
+| Message persistence | No | No |
+| ACK and replay | No | No |
+| Offline subscriber | Can lose messages | Can lose messages |
+| Suitable use cases | Simple broadcasts, small systems, or low notification volume | Partitioned/sharded notifications at high throughput |
 
-Điểm khác biệt **không nằm ở cú pháp có thêm chữ S**. Đó là **phạm vi lan truyền thông điệp và yêu cầu routing của client**.
+The difference **is not just adding an S to the command names**. It is **message propagation scope and client routing requirements**.
 
-### 7.1. Chuyển đổi không tự động
+### 7.1. Migration is not automatic
 
-Nếu hệ thống hiện dùng:
+If a system currently uses:
 
 ```text
 PUBLISH updates message
 SUBSCRIBE updates
 ```
 
-thì không thể chỉ thay phía producer bằng `SPUBLISH` rồi giữ nguyên `SUBSCRIBE`. Cần chuyển **cả publisher và subscriber** sang `SPUBLISH`/`SSUBSCRIBE`, kiểm tra quyền ACL và kế hoạch chuyển đổi khi nhiều phiên bản ứng dụng cùng chạy.
+you cannot swap only the producer to `SPUBLISH` while leaving `SUBSCRIBE` unchanged. **Both publisher and subscriber** must move to `SPUBLISH`/`SSUBSCRIBE`, with ACL permissions checked and a rollout plan when multiple app versions run concurrently.
 
-Trong một giai đoạn migration, có thể chủ đích **dual-publish** vào cả hai cơ chế, nhưng điều này dễ tạo trùng ở subscriber đã chuyển đổi hoặc tăng gấp đôi lưu lượng. Phải có kế hoạch versioning và thời điểm cắt chuyển rõ ràng.
+During a migration window, you can intentionally **dual-publish** to both mechanisms, though this risks duplicates on migrated subscribers or doubles traffic. Define clear versioning and a cutover schedule.
 
-## 8. Đặc tính truyền tải: at-most-once và không có backlog
+## 8. Delivery characteristics: at-most-once and no backlog
 
-Cả global Pub/Sub và Sharded Pub/Sub đều là cơ chế **fire-and-forget** với phân phối theo phiên đăng ký đang hoạt động. Theo ý nghĩa ứng dụng, chúng có đặc tính **at-most-once**: Redis không có cơ chế lưu message để subscriber offline quay lại nhận, không có delivery acknowledgment nghiệp vụ và không tự phát lại khi client xử lý lỗi.
+Both global Pub/Sub and Sharded Pub/Sub are **fire-and-forget** mechanisms delivering to active subscription sessions. From an application standpoint, they provide **at-most-once** semantics: Redis has no mechanism to retain messages for returning offline subscribers, no business delivery acknowledgments, and no automatic redelivery on client errors.
 
-Ví dụ:
+Example:
 
 ```text
 T0: subscriber A SSUBSCRIBE alerts:{tenant42}
 T1: publisher SPUBLISH alerts:{tenant42} "message-1"
-T2: subscriber A mất kết nối
+T2: subscriber A disconnects
 T3: publisher SPUBLISH alerts:{tenant42} "message-2"
-T4: subscriber A reconnect + SSUBSCRIBE lại
+T4: subscriber A reconnects + re-SSUBSCRIBEs
 ```
 
-Subscriber A có thể nhận `message-1` nhưng **không có cách dùng SSUBSCRIBE để replay `message-2`** đã phát trong lúc offline.
+Subscriber A can receive `message-1`, but **has no way via SSUBSCRIBE to replay `message-2`** emitted while offline.
 
-### 8.1. SPUBLISH trả số người nhận có phải delivery receipt?
+### 8.1. Is the recipient count returned by SPUBLISH a delivery receipt?
 
-**Không.** Integer trả về từ `SPUBLISH` phản ánh số subscriber đang được tính trong hoạt động publish/fan-out, không phải:
+**No.** The integer returned by `SPUBLISH` reflects the subscriber count tallied during the publish/fan-out operation, not:
 
-- Số microservice đã hoàn tất xử lý message.
-- Số database transaction đã commit.
-- Số message được lưu bền vào ổ đĩa.
-- Xác nhận mọi client nhận và giải mã thành công payload.
+- How many microservices finished processing the message.
+- How many database transactions committed.
+- How many messages were durably persisted to disk.
+- Confirmation that every client received and successfully decoded the payload.
 
-Subscriber có thể bị ngắt kết nối ngay sau khi Redis đếm nó, hoặc ứng dụng có thể crash trước khi xử lý. Nếu cần xác nhận xử lý, phải **thiết kế protocol xác nhận riêng**, hoặc dùng Redis Streams/queue có trạng thái.
+A subscriber can disconnect right after Redis counts it, or the app can crash before processing. If processing confirmation is required, **design a dedicated acknowledgment protocol** or use Redis Streams / stateful queues.
 
-### 8.2. Thông điệp không phải Redis key
+### 8.2. Messages are not Redis keys
 
-`SPUBLISH` không tự tạo một `events:*` key chứa thông điệp để bạn `GET` sau đó. `XLEN` của một Stream cũng không thay đổi chỉ vì có sharded message. Hai kỹ thuật có thể kết hợp trong một hệ thống, nhưng chúng **độc lập**.
+`SPUBLISH` does not create an `events:*` key holding the message for a later `GET`. Nor does a Stream's `XLEN` change simply because a sharded message was published. Both techniques can coexist in one system, but they are **independent**.
 
-## 9. Khi nào nên chọn Sharded Pub/Sub?
+## 9. When should you choose Sharded Pub/Sub?
 
-Một lựa chọn phù hợp nếu **tất cả** các điều kiện sau cơ bản được đáp ứng:
+It is a good fit if **all** of the following conditions basically hold:
 
-1. **Người nhận chỉ cần notification tức thời**, không cần lịch sử/replay.
-2. **Mất một notification được chấp nhận** hoặc có cơ chế đồng bộ trạng thái bù (ví dụ đọc lại trạng thái hiện tại từ DB/Redis).
-3. Hệ thống dùng Redis Cluster có lưu lượng Pub/Sub đáng kể, khiến việc broadcast toàn cluster tạo overhead.
-4. Có khả năng **partition channel** theo tenant/aggregate/đơn vị phù hợp để phân tán đều trên shard.
-5. Java client hỗ trợ **Redis 7+ Sharded Pub/Sub**, routing và resubscribe khi failover.
-6. Hệ thống có monitoring và phương án xử lý **subscription gap**.
+1. **Recipients only need real-time notifications**, not history/replay.
+2. **Losing a notification is acceptable** or compensated by state reconciliation (e.g., periodically reading current state from DB/Redis).
+3. The system runs Redis Cluster with substantial Pub/Sub traffic where cluster-wide broadcasts add overhead.
+4. Channels can be **partitioned** cleanly by tenant/aggregate/unit to spread load evenly across shards.
+5. The Java client supports **Redis 7+ Sharded Pub/Sub**, routing, and failover re-subscription.
+6. The system has monitoring and recovery plans for **subscription gaps**.
 
-**Ví dụ phù hợp:** service theo dõi cấu hình chỉ gửi tín hiệu “config version đã đổi”. Nếu subscriber lỡ tín hiệu, nó có thể **định kỳ đọc version hiện tại** và phục hồi trạng thái mà không cần replay từng thông điệp.
+**Good example:** a config-watcher service emitting "config version changed". If a subscriber misses the signal, it **periodically checks the current version** and catches up without replaying individual messages.
 
-**Ví dụ không phù hợp:** sự kiện thanh toán yêu cầu xử lý **ít nhất một lần** và phải có dấu xác nhận. Nếu subscriber offline rồi bỏ mất sự kiện, Sharded Pub/Sub không giúp phục hồi. Nên cân nhắc Redis Streams với consumer groups, một message broker bền vững hoặc transactional outbox.
+**Bad example:** payment events requiring **at-least-once** processing and audit confirmation. If an offline subscriber drops the event, Sharded Pub/Sub cannot recover it. Consider Redis Streams with consumer groups, a durable message broker, or a transactional outbox.
 
-## 10. Phân biệt Pub/Sub với Redis Streams và cache invalidation
+## 10. Distinguishing Pub/Sub from Redis Streams and cache invalidation
 
-| Yêu cầu | Sharded Pub/Sub | Redis Streams | Client-side caching/tracking |
+| Requirement | Sharded Pub/Sub | Redis Streams | Client-side caching / tracking |
 | --- | --- | --- | --- |
-| Gửi tín hiệu tức thời | Phù hợp | Có thể nhưng chi phí/semantics khác | Dùng cho invalidation cache |
-| Lưu lịch sử message | Không | Có, theo retention | Không |
-| Subscriber offline có thể đọc lại | Không | Có nếu entry vẫn được giữ | Không replay chắc chắn |
-| Consumer group và PEL | Không | Có | Không |
-| XACK/xử lý retry | Không | Có, do ứng dụng thiết kế | Không |
-| Hash slot/shard locality | Có | Stream là key thuộc slot | Tracking gắn connection/key |
-| Mục đích chính | Broadcast tín hiệu đến subscriber online | Event log/hàng đợi có định danh entry | Giữ cache JVM nhất quán hơn |
+| Send real-time signals | Suitable | Possible, but different cost/semantics | Used for cache invalidation |
+| Store message history | No | Yes, per retention | No |
+| Offline subscriber can re-read | No | Yes while entries remain | No guaranteed replay |
+| Consumer groups and PEL | No | Yes | No |
+| XACK / retry handling | No | Yes, designed by application | No |
+| Hash slot / shard locality | Yes | Stream is a key belonging to a slot | Tracking tied to connection/key |
+| Primary purpose | Broadcast signals to online subscribers | Event log / ID-indexed queue | Keep JVM caches more consistent |
 
-**Client tracking không tự chuyển sang SPUBLISH.** `CLIENT TRACKING` là một cơ chế invalidation riêng do Redis hỗ trợ; `SSUBSCRIBE` không thay thế việc cấu hình tracking, RESP3 push hoặc redirect.
+**Client tracking does not automatically translate to SPUBLISH.** `CLIENT TRACKING` is a distinct invalidation mechanism built into Redis; `SSUBSCRIBE` does not replace configuring tracking, RESP3 push, or redirects.
 
-Nếu dùng Sharded Pub/Sub để **tự phát cache invalidation** ở tầng ứng dụng, phải xác định rõ cách xử lý notification mất:
+If using Sharded Pub/Sub to **manually emit application-level cache invalidations**, define explicitly how lost notifications are handled:
 
-- Cache có TTL/refresh định kỳ không?
-- Có version trên dữ liệu nguồn để phát hiện stale không?
-- Khi subscription bị gián đoạn, có flush cache chịu ảnh hưởng trước khi nhận read traffic lại không?
+- Do caches have TTLs / periodic refreshes?
+- Does source data carry a version to detect staleness?
+- When subscriptions are interrupted, are affected caches flushed before serving read traffic again?
 
-## 11. Thiết kế channel name và hash tag
+## 11. Designing channel names and hash tags
 
-Tên channel nên phản ánh **phạm vi phân phối**, không chỉ mục đích nghiệp vụ:
+Channel names should reflect **distribution scope**, not just business intent:
 
 ```text
 cache:{tenant42}:invalidate
@@ -381,46 +381,46 @@ device:{tenant42:device19}:telemetry-notice
 config:{region-south}:version-changed
 ```
 
-Các nguyên tắc:
+Principles:
 
-1. Dùng **namespace** ổn định, ví dụ `cache:`, `orders:` hoặc `config:`.
-2. Chọn hash tag phù hợp với **đơn vị partition**. Cùng tag → cùng slot, thuận tiện nếu các channel thực sự cần ở gần nhau.
-3. **Không dồn mọi tenant** vào một hash tag chung như `{all-tenants}`; tất cả channel đó có thể tập trung vào một slot/shard.
-4. Không tạo vô số channel động mà không quản lý subscription/lifecycle; số lượng channel và subscriber có overhead.
-5. Không đưa token, mật khẩu hoặc PII trực tiếp vào tên channel/payload nếu không có lý do chính đáng.
-6. Thiết lập version hóa schema payload, ví dụ `notificationVersion=1` hoặc format JSON có trường `type`/`version`.
+1. Use stable **namespaces**, such as `cache:`, `orders:`, or `config:`.
+2. Choose hash tags aligned with the **partition unit**. Same tag → same slot, helpful when channels genuinely belong together.
+3. **Never dump all tenants** into one shared tag like `{all-tenants}`; all such channels would pile onto one slot/shard.
+4. Avoid spawning unbounded dynamic channels without managing subscription/lifecycles; channels and subscribers carry overhead.
+5. Do not put tokens, passwords, or PII directly in channel names/payloads without strong justification.
+6. Version payload schemas, e.g., `notificationVersion=1` or JSON containing `type`/`version` fields.
 
-### 11.1. Hash tag hẹp hay rộng?
+### 11.1. Narrow or broad hash tags?
 
-| Cách đặt | Hệ quả có thể có | Khi cân nhắc |
+| Naming scheme | Possible consequence | When to consider |
 | --- | --- | --- |
-| `orders:{tenant42}:updated` | Tất cả đơn hàng tenant42 cùng slot | Tenant ít tải, cần locality |
-| `orders:{tenant42:order7}:updated` | Mỗi đơn hàng có thể phân tán slot khác nhau | Nhiều đơn hàng, muốn chia tải |
-| `orders:{tenant42:partition3}:updated` | Partition có giới hạn, quản lý subscriber dễ hơn | Consumer xử lý theo tập partition |
-| `orders:all:updated` không có tag | Redis băm toàn tên, một channel thuộc một slot | Global feed nhỏ hoặc cần một channel |
+| `orders:{tenant42}:updated` | All orders for tenant42 share one slot | Low-traffic tenant needing locality |
+| `orders:{tenant42:order7}:updated` | Each order can spread across different slots | Many orders, wanting load distribution |
+| `orders:{tenant42:partition3}:updated` | Bounded partitions, easier subscriber management | Consumers processing partition sets |
+| `orders:all:updated` without tag | Redis hashes full name; one channel maps to one slot | Small global feed or single channel needed |
 
-Hash tag quyết định hash slot, **không** bảo đảm cân bằng tải hoàn hảo: việc phân bố channel còn phụ thuộc tốc độ gửi, số subscriber trên channel, kích thước message và phân bố key trong cluster.
+Hash tags determine the hash slot; they **do not** guarantee perfect load balancing: channel distribution also depends on publish rate, subscriber count per channel, message size, and key placement across the cluster.
 
-### 11.2. Một channel nổi tiếng vẫn có thể là hot channel
+### 11.2. One popular channel can still become a hot channel
 
-Nếu hàng trăm nghìn client cùng subscribe một channel `notifications:all-users`, nó vẫn thuộc **một shard**, dù cluster có nhiều primary. Sharded Pub/Sub không tự chia **một channel** thành nhiều shard.
+If hundreds of thousands of clients all subscribe to one channel `notifications:all-users`, it still belongs to **one shard**, regardless of how many primaries the cluster has. Sharded Pub/Sub does not automatically split **a single channel** across multiple shards.
 
-Muốn phân tán, hãy chia channel theo partition/tenant/nhóm hợp lý và để subscriber đăng ký các partition cần thiết. Tuy nhiên điều đó làm việc quản lý subscription và thứ tự tổng thể phức tạp hơn.
+To distribute load, split channels across sensible partitions/tenants/groups and have subscribers listen to the needed partitions. Note that this makes subscription management and overall ordering more complex.
 
-## 12. Thứ tự message và vấn đề multiple publisher
+## 12. Message ordering and multiple publishers
 
-Pub/Sub không có **message ID tăng bền vững** như Redis Streams. Subscriber nhận message trên một kết nối theo thứ tự Redis/phương thức client giao đến, nhưng ứng dụng không nên coi đó là một **thứ tự toàn cục xuyên mọi channel, shard và connection**.
+Pub/Sub has no **monotonically persisted message ID** like Redis Streams. Subscribers receive messages on a single connection in the order delivered by Redis/client transport, yet the application must not treat that as a **global total order across all channels, shards, and connections**.
 
-Ví dụ:
+Example:
 
 ```text
 Publisher A: event-1 -> channel orders:{tenant42:order7}
 Publisher B: event-2 -> channel orders:{tenant42:order8}
 ```
 
-Hai channel có thể ở hai shard; subscriber nhận qua hai kết nối. Thứ tự callback Java được gọi **không** phản ánh thứ tự nghiệp vụ sự kiện phát sinh ở các service.
+Two channels may sit on two shards; the subscriber receives them over two connections. Java callback execution order **does not** reflect the business origination order across services.
 
-Nếu cần kiểm tra thứ tự theo một aggregate, message nên có:
+When per-aggregate ordering is needed, messages should carry:
 
 ```json
 {
@@ -431,125 +431,125 @@ Nếu cần kiểm tra thứ tự theo một aggregate, message nên có:
 }
 ```
 
-Trong đó `version` phải do nguồn nghiệp vụ kiểm soát (ví dụ transaction DB), không phải chỉ do publisher tự tăng trong bộ nhớ. Subscriber so sánh version để tránh một notification cũ ghi đè trạng thái mới.
+Here `version` must be controlled by the business source (e.g., DB transaction), not merely incremented in publisher memory. Subscribers compare versions to prevent an older notification from overwriting newer state.
 
-**Ngay cả với version, Pub/Sub không trở thành cơ chế replay.** Nếu thiếu version 13 nhưng nhận 14, subscriber có thể đọc **trạng thái mới nhất** từ nguồn thay vì cố chờ Redis tự phát lại.
+**Even with versions, Pub/Sub does not become a replay mechanism.** If version 13 is missed and 14 arrives, the subscriber can fetch the **latest state** from the source instead of waiting for Redis to resend 13.
 
-## 13. Resharding: khi slot đổi owner
+## 13. Resharding: when a slot changes owner
 
-Redis Cluster cho phép chuyển slot giữa các primary khi scale hoặc rebalance. Vì Sharded Pub/Sub gắn channel với **slot**, việc thay owner slot ảnh hưởng tới nơi client cần kết nối.
-
-```mermaid
-flowchart TD
-    A["Channel events:{tenant42:order7}"] --> S["Hash slot cố định theo tên"]
-    S --> O["Trước reshard: shard A sở hữu slot"]
-    S --> N["Sau reshard: shard B sở hữu slot"]
-    O --> C["Subscription/route cũ cần được xem lại"]
-    N --> R["Cluster-aware client cập nhật topology"]
-    R --> U["Đăng ký lại đúng shard nếu cần"]
-    U --> G["Đồng bộ lại trạng thái đã bỏ lỡ"]
-```
-
-**Điều bất biến:** slot được tính từ tên channel. **Điều có thể đổi:** node/shard đang sở hữu slot.
-
-### 13.1. Trách nhiệm của Java client
-
-- Nhận diện các sự kiện topology change/redirect từ cluster-aware driver.
-- Không cache vĩnh viễn mapping `channel → node` từ lúc khởi động.
-- Khôi phục connection và subscription ở shard mới theo hợp đồng client.
-- Không ngầm cho rằng subscription trước reshard tiếp tục hoạt động mãi.
-- Nếu cần trạng thái mới nhất, **resync** sau khoảng gián đoạn.
-
-Một client có thể tự động hỗ trợ nhiều bước trên, nhưng cần kiểm thử **phiên bản thực tế**. “Đã hỗ trợ Redis Cluster” chưa chắc đồng nghĩa “đã xử lý được Sharded Pub/Sub sau slot migration”.
-
-### 13.2. Không dùng reshard như cơ chế load balance từng message
-
-Resharding chuyển **quyền sở hữu slot**, không chuyển một nửa message của cùng channel cho shard A và nửa còn lại cho shard B. Muốn phân chia tải của một channel nóng, phải đổi **thiết kế channel/partition**, không chỉ thêm primary.
-
-## 14. Failover, reconnect và mất subscription
-
-Một subscriber có thể mất kết nối khi:
-
-- Primary/replica bị restart hoặc failover.
-- Cluster thay đổi topology.
-- Network timeout, load balancer đóng idle connection.
-- Java process bị deploy/GC pause dài hoặc mất mạng.
-- ACL/credential được thay đổi.
-
-**Subscriber reconnect không được suy là đã hồi phục đầy đủ chỉ vì TCP đã mở lại.** Cần bảo đảm:
-
-1. Client xác định shard hiện tại của channel.
-2. Tạo/khôi phục connection đến node phù hợp.
-3. Thực hiện lại `SSUBSCRIBE` khi subscription cũ không còn hiệu lực.
-4. Chỉ đánh dấu “subscription healthy” sau khi có **xác nhận subscribe** đúng channel.
-5. Đồng bộ lại trạng thái có thể đã thay đổi trong khoảng downtime.
-6. Theo dõi metric cho số lần reconnect, subscription gap và lỗi handler.
-
-### 14.1. Sơ đồ phục hồi subscriber
+Redis Cluster allows moving slots between primaries during scaling or rebalancing. Because Sharded Pub/Sub binds channels to **slots**, changing a slot's owner affects where clients must connect.
 
 ```mermaid
 flowchart TD
-    A["Phát hiện disconnect/topology change"] --> B["Đánh dấu subscription not-ready"]
-    B --> C["Reconnect với backoff + jitter"]
-    C --> D["Cập nhật cluster topology/slot mapping"]
-    D --> E["SSUBSCRIBE lại các channel đang cần"]
-    E --> F{"Được xác nhận?"}
-    F -->|Không| C
-    F -->|Có| G["Resync trạng thái từ nguồn"]
-    G --> H["Subscription ready; xử lý message mới"]
+    A["Channel events:{tenant42:order7}"] --> S["Fixed hash slot from name"]
+    S --> O["Before reshard: shard A owns slot"]
+    S --> N["After reshard: shard B owns slot"]
+    O --> C["Old subscription/route must be revisited"]
+    N --> R["Cluster-aware client refreshes topology"]
+    R --> U["Re-subscribe to the right shard if needed"]
+    U --> G["Resync missed state"]
 ```
 
-Đây là thuật toán ở **tầng ứng dụng/client**, không phải tính năng replay tự động của Redis.
+**Invariant:** the slot computed from the channel name. **Mutable:** the node/shard currently owning that slot.
 
-### 14.2. Không đảm bảo “resubscribe rồi không mất message”
+### 13.1. Responsibilities of the Java client
 
-Ngay cả một khoảng ngắt ngắn cũng có thể khiến notification bị mất. Nếu một sự kiện bắt buộc phải được xử lý ít nhất một lần, đừng xây guarantee đó bằng reconnect liên tục. Chuyển sang **Redis Streams**, broker bền vững hoặc một cơ chế đối soát dữ liệu nguồn.
+- Detect topology change/redirect events from the cluster-aware driver.
+- Never permanently cache `channel → node` mappings from startup.
+- Restore connections and subscriptions on the new shard per the client contract.
+- Never silently assume pre-reshard subscriptions stay valid indefinitely.
+- When the latest state is needed, **resync** after interruptions.
 
-### 14.3. Backoff để tránh reconnect storm
+A client may automate several of these steps, so test your **exact deployed version**. "Supports Redis Cluster" does not automatically guarantee "handles Sharded Pub/Sub across slot migrations".
 
-Khi một primary vừa failover, hàng chục nghìn subscriber reconnect cùng lúc có thể tạo áp lực lên cluster.
+### 13.2. Do not use resharding to load-balance individual messages
+
+Resharding transfers **slot ownership**, not half of a single channel's messages to shard A and half to shard B. To split load on a hot channel, change the **channel/partition design**, not just the number of primaries.
+
+## 14. Failover, reconnect, and lost subscriptions
+
+A subscriber can lose connectivity when:
+
+- A primary/replica restarts or fails over.
+- Cluster topology changes.
+- Network timeouts occur or load balancers drop idle connections.
+- The Java process undergoes deploy, long GC pauses, or network outages.
+- ACLs/credentials change.
+
+**A reconnecting subscriber must not be assumed fully recovered merely because TCP reconnected.** Ensure:
+
+1. The client identifies the channel's current owning shard.
+2. Opens/restores a connection to an appropriate node.
+3. Re-issues `SSUBSCRIBE` when old subscriptions are no longer valid.
+4. Marks "subscription healthy" only after receiving **subscribe confirmations** for the required channels.
+5. Resyncs state that may have changed during downtime.
+6. Tracks metrics for reconnects, subscription gaps, and handler errors.
+
+### 14.1. Subscriber recovery flowchart
+
+```mermaid
+flowchart TD
+    A["Detect disconnect / topology change"] --> B["Mark subscription not-ready"]
+    B --> C["Reconnect with backoff + jitter"]
+    C --> D["Refresh cluster topology / slot mapping"]
+    D --> E["Re-SSUBSCRIBE to required channels"]
+    E --> F{"Confirmed?"}
+    F -->|No| C
+    F -->|Yes| G["Resync state from source"]
+    G --> H["Subscription ready; process new messages"]
+```
+
+This is **application/client-layer logic**, not an automatic Redis replay feature.
+
+### 14.2. Never promise "resubscribe guarantees zero lost messages"
+
+Even a brief interruption can cause missed notifications. If an event must be processed at least once, do not rely on aggressive reconnect loops for that guarantee. Move to **Redis Streams**, a durable broker, or authoritative data reconciliation.
+
+### 14.3. Backoff to prevent reconnect storms
+
+Right after a primary failover, tens of thousands of subscribers reconnecting simultaneously can overwhelm the cluster.
 
 ```text
 delay(attempt) = min(maxDelay, baseDelay * 2^(attempt - 1)) + jitter
 ```
 
-Giới hạn attempts/in-flight connections, log lỗi được chuẩn hóa và đặt circuit breaker khi cần. Không để mỗi handler tự mở một connection mới vô hạn.
+Cap attempts and in-flight connections, standardize error logging, and apply circuit breakers where needed. Never let individual handlers spawn unbounded new connections.
 
-## 15. Bảo mật: Pub/Sub channel và ACL
+## 15. Security: Pub/Sub channels and ACLs
 
-Khả năng đọc/ghi Redis key **không tự đồng nghĩa** quyền phát/nhận mọi Pub/Sub channel. Redis ACL hỗ trợ phân quyền command và **mẫu tên channel** theo cú pháp phù hợp với phiên bản triển khai.
+Permission to read/write Redis keys **does not automatically grant** permission to publish/subscribe on arbitrary Pub/Sub channels. Redis ACLs support command permissions and **channel name patterns** according to the deployed version's syntax.
 
-Ví dụ chính sách mong muốn:
+Desired policy example:
 
 ```text
-Publisher của tenant42:
-  cho phép SPUBLISH trên orders:{tenant42:*} hoặc namespace được duyệt
-  không cho SSUBSCRIBE kênh tenant khác nếu không cần
+Publisher for tenant42:
+  allowed to SPUBLISH on orders:{tenant42:*} or approved namespace
+  denied SSUBSCRIBE on other tenants' channels unless needed
 
-Subscriber của tenant42:
-  cho phép SSUBSCRIBE trên tập channel được cấp
-  không cho SUBSCRIBE/PUBLISH global nếu không dùng
+Subscriber for tenant42:
+  allowed to SSUBSCRIBE on granted channel set
+  denied global SUBSCRIBE/PUBLISH if unused
 ```
 
-Đây là **yêu cầu thiết kế**, không phải một lệnh `ACL SETUSER` có thể copy chạy trực tiếp. Khi triển khai, dùng ACL key/channel rules và command permissions theo cú pháp Redis hiện tại, hạn chế quyền ở mức tối thiểu.
+This illustrates **design intent**, not a literal `ACL SETUSER` command to copy-paste and run. When implementing, apply ACL key/channel rules and command permissions per current Redis syntax, enforcing least privilege.
 
-### 15.1. Những điều cần kiểm tra
+### 15.1. Security checklist
 
-- ACL có cho phép `SPUBLISH`/`SSUBSCRIBE`/`SUNSUBSCRIBE` và `PUBSUB SHARD*` (nếu cần metrics)?
-- Channel pattern trong ACL có khớp tên/hình thức hash tag thực tế không?
-- Tên channel có lấy tenant từ context đã xác thực, thay vì input do người dùng tùy ý nhập?
-- Payload có chứa bí mật, token, dữ liệu người dùng hoặc thông tin tài chính không?
-- Kết nối dùng TLS/authentication khi deployment yêu cầu, và không log credentials?
+- Do ACLs permit `SPUBLISH`/`SSUBSCRIBE`/`SUNSUBSCRIBE` and `PUBSUB SHARD*` (if metrics need them)?
+- Do channel patterns in ACLs match the actual names and hash tag formats?
+- Are channel names derived from authenticated tenant context rather than arbitrary user input?
+- Are payloads free of secrets, tokens, user PII, or financial data?
+- Do connections use TLS/authentication where required by deployment, without logging credentials?
 
-**Sharded không có nghĩa private.** Khả năng một channel chỉ được phân phối trong một shard là đặc điểm **routing/performance**, không phải cơ chế phân quyền tenant.
+**Sharded does not mean private.** Restricting a channel to one shard is a **routing/performance** characteristic, not a tenant isolation boundary.
 
-### 15.2. Không dùng Pub/Sub làm chứng cứ kiểm toán
+### 15.2. Do not use Pub/Sub as audit evidence
 
-Vì thông điệp không được lưu bền, Pub/Sub không thay thế audit log, outbox, database history hoặc hệ thống event có retention. Nếu cần chứng minh ai gửi thông báo và ai đã xử lý, phải lưu bằng một hệ thống có audit và ngữ nghĩa xác nhận riêng.
+Because messages are not durably persisted, Pub/Sub cannot replace audit logs, outboxes, database history, or retention-backed event stores. If you need proof of who sent a notification and who processed it, persist records in a system with proper auditing and confirmation semantics.
 
-## 16. Theo dõi channel và subscriber bằng PUBSUB SHARD*
+## 16. Monitoring channels and subscribers with PUBSUB SHARD*
 
-Redis 7+ cung cấp các lệnh quan sát Sharded Pub/Sub, phổ biến là:
+Redis 7+ provides Sharded Pub/Sub inspection commands, commonly:
 
 ```text
 PUBSUB SHARDCHANNELS [pattern]
@@ -563,7 +563,7 @@ redis-cli PUBSUB SHARDCHANNELS
 redis-cli PUBSUB SHARDCHANNELS 'orders:*'
 ```
 
-Cho phép liệt kê các shard channel đang hoạt động mà node/shard được truy vấn biết đến, có thể dùng pattern để lọc tên. **Đây là lệnh quan sát**, khác việc đăng ký theo pattern: `PUBSUB SHARDCHANNELS 'orders:*'` **không** làm client subscribe vào `orders:*`.
+Lists active shard channels known to the queried node/shard, optionally filtered by pattern. **This is an inspection command**, distinct from pattern subscribing: `PUBSUB SHARDCHANNELS 'orders:*'` **does not** subscribe the client to `orders:*`.
 
 ### 16.2. SHARDNUMSUB
 
@@ -571,76 +571,76 @@ Cho phép liệt kê các shard channel đang hoạt động mà node/shard đư
 redis-cli PUBSUB SHARDNUMSUB lab:spub:004:updates
 ```
 
-Trả số subscriber được thống kê cho shard channel ở phạm vi tương ứng. Trong Cluster, kết quả có **phạm vi node/shard theo quy tắc lệnh và nơi truy vấn**, không nên cộng/diễn giải tùy tiện như số người dùng online duy nhất toàn hệ thống.
+Returns subscriber counts tallied for the shard channel within the corresponding scope. In Cluster, results are **scoped to the queried node/shard per command rules**; never sum or interpret them casually as system-wide unique online users.
 
-Một người dùng có nhiều connection/subscription hoặc một ứng dụng có nhiều instance có thể tạo nhiều subscription. Vì thế `SHARDNUMSUB` **không phải số người dùng đã đăng nhập**.
+One user with multiple connections/subscriptions or an app with multiple instances creates multiple subscriptions. Thus `SHARDNUMSUB` is **not the count of logged-in users**.
 
-### 16.3. Phân biệt lệnh quan sát của global và sharded
+### 16.3. Distinguishing global and sharded inspection commands
 
-| Truy vấn | Mục đích |
+| Query | Purpose |
 | --- | --- |
-| `PUBSUB CHANNELS` | Channel đang hoạt động của global Pub/Sub theo ngữ nghĩa lệnh |
-| `PUBSUB NUMSUB channel` | Thống kê subscriber của global channel |
-| `PUBSUB SHARDCHANNELS` | Liệt kê shard channel |
-| `PUBSUB SHARDNUMSUB channel` | Thống kê subscriber của shard channel |
+| `PUBSUB CHANNELS` | Active global Pub/Sub channels per command semantics |
+| `PUBSUB NUMSUB channel` | Subscriber statistics for global channels |
+| `PUBSUB SHARDCHANNELS` | List shard channels |
+| `PUBSUB SHARDNUMSUB channel` | Subscriber statistics for shard channels |
 
-Đừng dùng `PUBSUB NUMSUB` để xác nhận `SSUBSCRIBE` hoạt động. Hai không gian subscription là khác nhau.
+Never use `PUBSUB NUMSUB` to verify `SSUBSCRIBE` activity. The two subscription spaces are separate.
 
-## 17. Hiệu năng và giới hạn mở rộng
+## 17. Performance and scaling limits
 
-Sharded Pub/Sub giảm overhead truyền message qua các shard **không liên quan**. Nhưng không có nghĩa sử dụng CPU/memory/mạng luôn thấp hơn trong mọi tình huống.
+Sharded Pub/Sub eliminates overhead from propagating messages across **unrelated** shards. That does not guarantee lower CPU/memory/network usage in every scenario.
 
-Chi phí cần đo:
+Costs to measure:
 
-- Số message **mỗi giây** theo channel và theo shard.
-- Kích thước payload và số subscriber nhận mỗi message.
-- Số connection duy trì subscription trên primary/replica.
-- Băng thông cluster bus trong giai đoạn global Pub/Sub và sau migration.
-- CPU, network throughput, output buffer, p95/p99 publish latency.
-- Tỷ lệ reconnect, slow subscriber và timeout ở Java.
-- Hot shard/hot channel, resharding/failover và topology refresh.
+- Messages **per second** per channel and per shard.
+- Payload size and subscriber count per message.
+- Number of connections maintaining subscriptions on primaries/replicas.
+- Cluster bus bandwidth during global Pub/Sub and post-migration.
+- CPU, network throughput, output buffers, p95/p99 publish latency.
+- Reconnect rates, slow subscribers, and Java timeouts.
+- Hot shards/hot channels, resharding/failover behavior, and topology refreshes.
 
-### 17.1. Slow subscribers và output buffers
+### 17.1. Slow subscribers and output buffers
 
-Nếu subscriber đọc quá chậm, dữ liệu chưa gửi hết có thể làm tăng output buffer trên kết nối. Redis có cấu hình giới hạn buffer cho client thuộc nhóm Pub/Sub; khi vượt giới hạn, kết nối có thể bị đóng theo cấu hình.
+If a subscriber reads too slowly, unsent data accumulates in its connection's output buffer. Redis enforces buffer limits on Pub/Sub clients; exceeding configured limits can cause Redis to close the connection.
 
-**Không thể bảo đảm message được lưu chờ vô hạn** chỉ bằng cách tăng buffer. Tăng giới hạn thiếu kiểm soát có thể đẩy áp lực RAM từ Java sang Redis.
+**You cannot guarantee unbounded message buffering** merely by raising buffer limits. Uncontrolled limit increases push RAM pressure from Java onto Redis.
 
-Ứng dụng cần:
+Applications should:
 
-1. Handler nhận message phải nhẹ, không chặn lâu event loop.
-2. Chuyển xử lý nặng sang worker queue có giới hạn, hoặc chỉ đọc trạng thái mới nhất.
-3. Có chính sách backpressure/drop/coalescing phù hợp với loại notification.
-4. Giám sát CPU/memory/network của cả Redis và JVM.
+1. Keep message callbacks light without blocking the event loop.
+2. Hand heavy processing off to bounded worker queues, or simply fetch the latest state.
+3. Apply backpressure/drop/coalescing policies suited to the notification type.
+4. Monitor CPU, memory, and network across both Redis and the JVM.
 
-### 17.2. Không nhầm fan-out và throughput nghiệp vụ
+### 17.2. Do not confuse fan-out with business throughput
 
-Một `SPUBLISH` có thể gửi tới nhiều subscriber; đó là **fan-out**, không phải mỗi subscriber phải hoàn tất một job riêng. Nếu nghiệp vụ cần load balancing kiểu “một job chỉ tới một trong N worker”, Pub/Sub không cung cấp consumer-group semantics đó. Mọi subscriber cùng channel đều có thể nhận cùng message.
+One `SPUBLISH` can reach many subscribers; that is **fan-out**, not each subscriber completing a distinct job. If business logic needs load balancing ("one job goes to only one of N workers"), Pub/Sub does not offer those consumer-group semantics. Every subscriber on the same channel can receive the same message.
 
-## 18. Java: mô hình publisher và subscriber
+## 18. Java: publisher and subscriber models
 
-Trong Java có Lettuce, Jedis và các adapter của Spring Data Redis. API để xử lý Sharded Pub/Sub thay đổi theo **phiên bản client**; việc một client hỗ trợ `publish`/`subscribe` truyền thống không bảo đảm nó cung cấp API `spublish`/`ssubscribe` và cluster routing đúng.
+In Java, developers use Lettuce, Jedis, and Spring Data Redis adapters. APIs for Sharded Pub/Sub vary by **client version**; traditional `publish`/`subscribe` support does not guarantee `spublish`/`ssubscribe` APIs and proper cluster routing.
 
-Một kiến trúc đề xuất:
+Recommended architecture:
 
 ```mermaid
 flowchart LR
     B["Business service"] --> P["NotificationPublisher"]
     P --> C["Cluster-aware Redis client"]
-    C --> S["Shard sở hữu channel"]
+    C --> S["Shard owning channel"]
     S --> R["ShardedSubscriber"]
     R --> Q["Bounded dispatcher"]
-    Q --> H["Handler ngắn / đọc trạng thái mới"]
+    Q --> H["Short handler / read latest state"]
     R --> M["Subscription monitor + resync"]
 ```
 
-### 18.1. Interface Java tách nghiệp vụ khỏi Redis command
+### 18.1. Java interfaces decoupling business logic from Redis commands
 
 ```java
 public interface ShardedNotificationPublisher {
     /**
-     * Không trả delivery receipt nghiệp vụ.
-     * Giá trị là số subscriber do Redis báo trong publish.
+     * Does not return a business delivery receipt.
+     * Return value is the subscriber count reported by Redis on publish.
      */
     long publish(String channel, String payload);
 }
@@ -656,11 +656,11 @@ public interface NotificationHandler {
 }
 ```
 
-Các interface trên là hợp đồng **do ứng dụng định nghĩa**, không phải API có sẵn của Spring Data Redis. Adapter bên dưới có thể dùng Lettuce/Jedis hỗ trợ Redis 7+ Sharded Pub/Sub với routing và callback tương ứng.
+These interfaces are **application-defined contracts**, not built-in Spring Data Redis APIs. Underlying adapters can use Lettuce/Jedis versions supporting Redis 7+ Sharded Pub/Sub with matching routing and callbacks.
 
-### 18.2. Ví dụ publisher với raw command Spring Data Redis
+### 18.2. Publisher example with Spring Data Redis raw command
 
-Để thấy rõ payload lệnh, ví dụ sau minh họa cách gửi `SPUBLISH` trên **một Redis endpoint phù hợp**, không giả định Redis core Pub/Sub API `convertAndSend` chính là Sharded Pub/Sub:
+To make the command payload explicit, the following example illustrates sending `SPUBLISH` to **an appropriately routed Redis endpoint**, without assuming Spring Data Redis's core `convertAndSend` targets Sharded Pub/Sub:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -696,9 +696,9 @@ public final class ShardedPublisher {
 }
 ```
 
-**Phạm vi của ví dụ:** cách gọi raw `connection.execute(...)` và kiểu phản hồi có thể khác giữa phiên bản Spring Data Redis, Lettuce/Jedis và RESP decoder. Đoạn này dành cho **lab/endpoint đã định tuyến đúng shard**; một Redis Cluster cần adapter được kiểm chứng hỗ trợ **shard-aware routing**. Gửi raw command qua một proxy/kết nối bất kỳ không tự đảm bảo route đúng. `count` không được dùng làm bằng chứng subscriber đã lưu kết quả nghiệp vụ.
+**Scope of this example:** raw `connection.execute(...)` invocation and return types may vary across Spring Data Redis, Lettuce/Jedis, and RESP decoder versions. This snippet targets a **lab or endpoint already routed to the right shard**; Redis Cluster requires an adapter verified to support **shard-aware routing**. Sending raw commands over an arbitrary proxy/connection does not automatically guarantee correct routing. `count` must never be treated as proof subscribers persisted business outcomes.
 
-### 18.3. Pseudocode subscriber Java cho Cluster
+### 18.3. Java subscriber pseudocode for Cluster
 
 ```text
 desiredChannels = {
@@ -731,58 +731,58 @@ onShutdown:
     closeSubscriberConnections()
 ```
 
-Đây là pseudocode có chủ đích để tránh ràng buộc vào API Sharded Pub/Sub chưa được xác minh trên bản Lettuce/Jedis của dự án. Trong production phải đặt rõ giới hạn queue, xác thực payload, timeout và lifecycle để không leak connection.
+This is intentionally pseudocode to avoid tying you to unverified Sharded Pub/Sub APIs in your project's specific Lettuce/Jedis version. In production, enforce queue bounds, payload validation, timeouts, and clean lifecycles to prevent connection leaks.
 
-### 18.4. Không chặn event loop trong callback
+### 18.4. Do not block the event loop inside callbacks
 
-Callback nhận message không nên gọi HTTP/SQL chậm rồi giữ thread I/O của Redis client quá lâu. Có thể:
+Message callbacks must not run slow HTTP/SQL calls that hold the Redis client's I/O thread too long. Instead:
 
-- Chỉ gửi một tín hiệu làm mới cache hoặc phiên bản.
-- Dùng hàng đợi xử lý trong JVM **có giới hạn** để chống tràn bộ nhớ.
-- Coalesce các notification cùng key thành “đã thay đổi, cần refresh một lần”.
-- Nếu notification quan trọng và cần durable retry, **ghi vào Streams hoặc message broker bền vững** thay vì chỉ queue trong RAM JVM.
+- Emit only a signal to refresh cache or version.
+- Use a **bounded** in-JVM processing queue to prevent out-of-memory errors.
+- Coalesce notifications for the same key into "changed, needs one refresh".
+- If notifications are critical and require durable retries, **write to Streams or a durable message broker** rather than queuing solely in JVM RAM.
 
-## 19. Chọn giải pháp theo nghiệp vụ
+## 19. Choosing a solution by business requirement
 
-| Tình huống | Có nên dùng Sharded Pub/Sub? | Lý do |
+| Scenario | Should you use Sharded Pub/Sub? | Reason |
 | --- | --- | --- |
-| Gửi “config version đã đổi” tới các service đang online | **Có**, khi có resync/poll fallback | Message chỉ là tín hiệu đọc lại nguồn |
-| Gửi refresh notification tới nhiều cache node | **Có thể**, nếu xử lý cache stale khi disconnect | At-most-once, cần TTL/version |
-| Phát tín hiệu UI realtime có thể bỏ lỡ | **Có thể** | Không cần replay lịch sử |
-| Một notification tới mọi worker trên một shard | Có | Fan-out cho tất cả subscriber trong shard |
-| Một job chỉ một worker nhận và phải ACK | **Không** | Cần queue/consumer group |
-| Thanh toán bắt buộc xử lý ít nhất một lần | **Không** nếu chỉ dùng Pub/Sub | Không bền, không pending/ACK |
-| Audit sự kiện nhiều ngày | **Không** | Không retention/replay |
-| Công việc cần thứ tự nghiệp vụ qua nhiều shard | Không đủ một mình | Không có thứ tự toàn cục |
-| Hệ thống không dùng Redis Cluster và thông báo ít | Thường không cần | Global Pub/Sub có thể đơn giản hơn |
-| Cluster lớn đang chịu overhead global PUBLISH | **Nên đánh giá** | Shard locality có thể giảm cluster-wide traffic |
+| Send "config version changed" to online services | **Yes**, with resync/poll fallback | Message is only a hint to re-read source |
+| Send refresh notifications to multiple cache nodes | **Maybe**, if stale cache on disconnect is handled | At-most-once; needs TTL/version |
+| Emit droppable real-time UI signals | **Maybe** | No history replay needed |
+| One notification to all workers on a shard | Yes | Fan-out to all subscribers on the shard |
+| One job received by only one worker with ACK | **No** | Needs a queue / consumer group |
+| Payments requiring at-least-once processing | **No** with Pub/Sub alone | Non-durable, no pending/ACK |
+| Multi-day event auditing | **No** | No retention/replay |
+| Work requiring business ordering across shards | Insufficient alone | No global ordering |
+| Non-Cluster systems with low notification volume | Usually unnecessary | Global Pub/Sub may be simpler |
+| Large Cluster suffering global PUBLISH overhead | **Worth evaluating** | Shard locality can cut cluster-wide traffic |
 
-Lựa chọn cuối cùng cần xét yêu cầu về tính sẵn có, khả năng mất message được chấp nhận và năng lực client. Không chọn Sharded Pub/Sub chỉ vì tên công nghệ mới hơn.
+Final choice depends on availability requirements, acceptable message loss, and client capabilities. Do not adopt Sharded Pub/Sub simply because the technology name sounds newer.
 
-## 20. Triển khai migration từ global Pub/Sub sang Sharded Pub/Sub
+## 20. Executing migration from global Pub/Sub to Sharded Pub/Sub
 
-Nếu ứng dụng hiện có `PUBLISH`/`SUBSCRIBE`, một kế hoạch chuyển đổi có thể gồm:
+If an application currently uses `PUBLISH`/`SUBSCRIBE`, a migration plan may include:
 
-1. **Đo hiện trạng:** số channel, subscriber, message/s, network/CPU và tần suất disconnect.
-2. **Chốt hợp đồng channel:** tên, hash tag, partition, payload version, ACL và policy khi mất notification.
-3. **Xác nhận Redis 7+ và client:** thử `SSUBSCRIBE`/`SPUBLISH` trong cluster staging với role và ACL thật.
-4. **Triển khai subscriber mới:** kết nối đúng shard, resubscribe và state resync hoạt động khi failover.
-5. **Phát trong giai đoạn chuyển tiếp:** nếu dual-publish, đánh dấu nguồn/schema/version và tránh xử lý trùng ngoài ý muốn.
-6. **Cutover publisher:** chuyển traffic sang `SPUBLISH` sau khi toàn bộ subscriber cần thiết đã sẵn sàng.
-7. **Theo dõi:** delivery gap, reconnect, node traffic và hot shard; có kế hoạch quay lại cơ chế cũ nếu cần.
-8. **Dọn cấu hình cũ:** gỡ `SUBSCRIBE`/`PSUBSCRIBE` dư thừa, thu hồi ACL không còn dùng.
+1. **Measure baseline:** channel counts, subscribers, messages/s, network/CPU, and disconnect rates.
+2. **Finalize channel contract:** names, hash tags, partitions, payload versions, ACLs, and lost-notification policies.
+3. **Verify Redis 7+ and client:** test `SSUBSCRIBE`/`SPUBLISH` in staging Cluster with real roles and ACLs.
+4. **Deploy new subscribers:** connect to the right shards, verify resubscribe and state resync on failover.
+5. **Dual-publish during transition:** if dual-publishing, tag source/schema/version and avoid unintended duplicate side effects.
+6. **Cut over publishers:** switch traffic to `SPUBLISH` once all required subscribers are ready.
+7. **Monitor:** delivery gaps, reconnects, node traffic, and hot shards; maintain a rollback plan if needed.
+8. **Clean up legacy config:** remove redundant `SUBSCRIBE`/`PSUBSCRIBE` listeners and revoke unused ACLs.
 
-### 20.1. Rủi ro dual-publish
+### 20.1. Dual-publish risks
 
-Một subscriber hỗ trợ cả global và sharded có thể nhận **hai tín hiệu nghiệp vụ giống nhau** trong migration. Nếu notification chỉ có nghĩa “dữ liệu đã đổi”, xử lý lặp bằng cách đọc version hiện tại thường an toàn hơn. Nếu payload mang tác dụng phụ như “tăng bộ đếm một lần”, dual-publish có thể gây sai lệch nghiêm trọng.
+A subscriber listening to both global and sharded channels can receive **two identical business signals** during migration. If a notification merely means "data changed", handling repeats by reading the current version is generally safe. If payloads trigger side effects like "increment counter once", dual-publishing can cause serious inaccuracies.
 
-**Đừng dùng dual-publish để giả vờ có exactly-once.** Nó chỉ là chiến lược chuyển tiếp/độ tương thích, vẫn cần idempotency theo event/operation ID khi có tác dụng nghiệp vụ.
+**Do not use dual-publish to simulate exactly-once.** It is strictly a migration/compatibility tactic; idempotency by event/operation ID is still required for business side effects.
 
-## 21. Lab Redis Cluster: routing và fan-out
+## 21. Redis Cluster lab: routing and fan-out
 
-Lab này cần Redis **7.0+** với Cluster có ít nhất hai shard và quyền chạy `CLUSTER KEYSLOT`, `SPUBLISH`, `SSUBSCRIBE`. Không thực hiện resharding hoặc failover trên cluster production để thử bài học.
+This lab requires Redis **7.0+** with Cluster having at least two shards and permissions to run `CLUSTER KEYSLOT`, `SPUBLISH`, and `SSUBSCRIBE`. Never run resharding or failover on a production cluster for practice.
 
-### Bài A — Tính hash slot
+### Exercise A — Computing hash slots
 
 ```bash
 redis-cli -p 7000 CLUSTER KEYSLOT 'lab:spub:{tenant42:order7}:a'
@@ -790,72 +790,72 @@ redis-cli -p 7000 CLUSTER KEYSLOT 'lab:spub:{tenant42:order7}:b'
 redis-cli -p 7000 CLUSTER KEYSLOT 'lab:spub:{tenant42:order8}:a'
 ```
 
-Ghi lại ba slot. Hai channel đầu cùng slot; channel thứ ba có tag khác. Dùng `CLUSTER SLOTS` hoặc `CLUSTER SHARDS` trên cluster hỗ trợ để xác định owner shard của mỗi slot.
+Record the three slots. The first two channels share a slot; the third has a different tag. Use `CLUSTER SLOTS` or `CLUSTER SHARDS` on supported clusters to identify the owner shard of each slot.
 
-### Bài B — Subscribe ở đúng shard
+### Exercise B — Subscribing on the right shard
 
-Mở kết nối subscriber đến một node thuộc shard sở hữu slot của `lab:spub:{tenant42:order7}:a`:
+Open a subscriber connection to a node in the shard owning the slot for `lab:spub:{tenant42:order7}:a`:
 
 ```text
 SSUBSCRIBE lab:spub:{tenant42:order7}:a
 ```
 
-Trong cửa sổ khác, dùng publisher được định tuyến đúng slot/shard:
+In another window, use a publisher routed to the right slot/shard:
 
 ```text
 SPUBLISH lab:spub:{tenant42:order7}:a hello-from-cluster
 ```
 
-Quan sát `smessage` ở subscriber và số nhận từ `SPUBLISH`. Không tự kết luận command đã được định tuyến đúng chỉ vì kết nối TCP đang mở; cần quan sát subscription acknowledgement và thông điệp thử.
+Observe `smessage` on the subscriber and the count returned by `SPUBLISH`. Never conclude a command routed properly just because the TCP socket is open; verify the subscription acknowledgment and test message.
 
-### Bài C — Kết nối ở replica cùng shard
+### Exercise C — Connecting to a replica in the same shard
 
-Trong Redis Cluster lab có replica, thử `SSUBSCRIBE` trên node replica thuộc shard sở hữu channel (nếu client/endpoint cho phép) và phát message từ primary/shard đúng. Theo dõi fan-out trong phạm vi shard. Đừng dùng phép thử này làm bằng chứng mọi managed service sẽ cho phép kết nối trực tiếp replica.
+In a Redis Cluster lab with replicas, try `SSUBSCRIBE` on a replica node belonging to the channel's shard (if client/endpoint permits) and publish from the appropriate primary/shard. Observe fan-out within the shard. Do not use this experiment as proof that every managed service permits direct replica connections.
 
-### Bài D — Khác biệt giữa PUBLISH và SPUBLISH
+### Exercise D — Difference between PUBLISH and SPUBLISH
 
-Mở hai kết nối độc lập:
+Open two independent connections:
 
 ```text
 Connection A: SUBSCRIBE  lab:spub:004:separate
 Connection B: SSUBSCRIBE lab:spub:004:separate
 ```
 
-Trong lab, phát:
+In the lab, publish:
 
 ```text
 PUBLISH  lab:spub:004:separate from-global
 SPUBLISH lab:spub:004:separate from-sharded
 ```
 
-Xác minh A nhận `from-global` và B nhận `from-sharded`, không tự động nhận chéo. Nếu Cluster yêu cầu route khác nhau, dùng cluster-aware publisher hoặc kết nối node phù hợp.
+Verify A receives `from-global` and B receives `from-sharded`, with no automatic crossover. If Cluster requires different routing, use a cluster-aware publisher or connect to the appropriate node.
 
-### Bài E — Quan sát subscriber
+### Exercise E — Inspecting subscribers
 
-Trên node/shard liên quan:
+On the relevant node/shard:
 
 ```bash
 redis-cli -p 7000 PUBSUB SHARDCHANNELS
 redis-cli -p 7000 PUBSUB SHARDNUMSUB 'lab:spub:{tenant42:order7}:a'
 ```
 
-Nếu node 7000 không thuộc shard của channel, kết quả có thể không phản ánh subscriber trên shard khác. Hãy truy vấn đúng node/shard và so sánh với `PUBSUB CHANNELS`/`PUBSUB NUMSUB` của global Pub/Sub.
+If node 7000 does not belong to the channel's shard, results may not reflect subscribers on other shards. Query the right node/shard and compare with global Pub/Sub's `PUBSUB CHANNELS`/`PUBSUB NUMSUB`.
 
-### Bài F — Gián đoạn subscriber
+### Exercise F — Subscriber interruption
 
-Trong một cluster **test được phép mô phỏng mất kết nối**:
+In a **test cluster where disconnect simulation is allowed**:
 
-1. Subscriber nhận message `v1`.
-2. Ngắt kết nối subscriber.
-3. Publisher gửi `v2`.
-4. Subscriber reconnect và `SSUBSCRIBE` lại.
-5. Publisher gửi `v3`.
+1. Subscriber receives message `v1`.
+2. Disconnect the subscriber.
+3. Publisher sends `v2`.
+4. Subscriber reconnects and runs `SSUBSCRIBE` again.
+5. Publisher sends `v3`.
 
-Kỳ vọng `v2` **không được replay** chỉ nhờ resubscribe. Hãy thiết kế đọc lại một `configVersion`/Hash nguồn để khôi phục trạng thái hiện tại thay vì kỳ vọng nhận lại notification cũ.
+Expect `v2` **not to be replayed** simply by resubscribing. Design a read of a source `configVersion`/Hash to restore current state instead of expecting missed notifications back.
 
-### Bài G — Phân tải bằng nhiều channel
+### Exercise G — Load distribution with multiple channels
 
-Tạo thiết kế channel:
+Design channels:
 
 ```text
 orders:{tenant42:partition0}:updated
@@ -864,44 +864,44 @@ orders:{tenant42:partition2}:updated
 orders:{tenant42:partition3}:updated
 ```
 
-Tính slot của từng channel và xem owner shard. Đánh giá liệu bốn partition đã phân đều workload chưa; lưu ý một số partition có thể nằm cùng shard hoặc có lượng message rất khác nhau.
+Compute the slot of each channel and check its owner shard. Evaluate whether the four partitions distribute workload evenly; note that some partitions can still land on the same shard or carry uneven message volumes.
 
-### Bài H — Không thao tác phá hoại
+### Exercise H — Avoid destructive cleanup
 
-Channel Pub/Sub không phải Redis key nên **không cần `DEL`** để dọn. Khi kết thúc lab, gọi `SUNSUBSCRIBE` trên chính subscriber hoặc đóng kết nối thử nghiệm. Không chạy `FLUSHDB`/`FLUSHALL`/`CLUSTER RESET` hoặc reshard node production để “xóa channel”.
+Pub/Sub channels are not Redis keys, so **do not run `DEL`** to clean up. When finishing the lab, call `SUNSUBSCRIBE` on the subscriber itself or close test connections. Never run `FLUSHDB`/`FLUSHALL`/`CLUSTER RESET` or reshard production nodes to "delete channels".
 
-## 22. Chẩn đoán sự cố trong production
+## 22. Troubleshooting in production
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `ERR unknown command SPUBLISH` | Redis cũ/bản phân phối không hỗ trợ | Xác minh phiên bản và command |
-| Global subscriber không nhận SPUBLISH | Hai hệ thống Pub/Sub riêng | Chuyển sang `SSUBSCRIBE` |
-| Sharded subscriber không nhận PUBLISH | Không cùng kiểu subscription | Dùng `SPUBLISH` cho shard channel |
-| Client kết nối sai node | Routing/slot mapping không đúng | Kiểm tra slot, owner shard, client routing |
-| Sau reshard bị mất message | Subscription/route cũ không còn phù hợp | Refresh topology, resubscribe, state resync |
-| Sau failover không nhận thông báo | Connection bị đóng, subscription mất | Reconnect đúng shard, subscribe lại |
-| `SPUBLISH` trả 0 | Không có subscriber đang được tính ở phạm vi phù hợp | Kiểm tra subscription, ACL, node/shard |
-| `SHARDNUMSUB` ít hơn mong đợi | Đang hỏi nhầm node/shard hoặc connection không còn | Kiểm tra phạm vi metric và subscription health |
-| Một shard quá tải | Quá nhiều channel nóng/subscriber/payload | Partition lại channel, giảm fan-out |
-| Redis output buffer tăng | Subscriber đọc chậm, payload lớn | Bounded dispatch, giảm payload, xem buffer limits |
-| Không nhận được thông báo khi offline | Đây là semantics của Pub/Sub | Redis Streams hoặc resync nguồn |
-| `NOPERM` | ACL command/channel không cho phép | Cấp quyền tối thiểu chính xác |
-| Java callback chạy trễ | Event loop bị chặn, queue ứng dụng dài | Tách xử lý nặng và giới hạn hàng đợi |
-| Sai thứ tự giữa hai channel | Khác shard/connection/publisher | Version theo aggregate, không suy global order |
+| `ERR unknown command SPUBLISH` | Older Redis / unsupported distribution | Verify version and command support |
+| Global subscriber misses SPUBLISH | Two separate Pub/Sub systems | Switch to `SSUBSCRIBE` |
+| Sharded subscriber misses PUBLISH | Mismatched subscription type | Use `SPUBLISH` for shard channels |
+| Client connects to wrong node | Incorrect routing/slot mapping | Check slot, owner shard, client routing |
+| Messages lost after reshard | Old subscription/route no longer valid | Refresh topology, resubscribe, resync state |
+| No notifications after failover | Connection closed, subscription lost | Reconnect to right shard, re-subscribe |
+| `SPUBLISH` returns 0 | No subscriber counted in matching scope | Check subscriptions, ACLs, node/shard |
+| `SHARDNUMSUB` lower than expected | Querying wrong node/shard or connection dropped | Check metric scope and subscription health |
+| One shard overloaded | Too many hot channels/subscribers/payloads | Repartition channels, reduce fan-out |
+| Redis output buffer growing | Slow subscriber reading, large payloads | Bounded dispatch, smaller payloads, review buffer limits |
+| Notifications missed while offline | Native Pub/Sub semantics | Redis Streams or source resync |
+| `NOPERM` | ACL forbids command or channel | Grant exact least-privilege permissions |
+| Java callbacks delayed | Blocked event loop, deep app queue | Offload heavy work and bound queues |
+| Out-of-order across two channels | Different shards/connections/publishers | Version per aggregate; never assume global order |
 
-### 22.1. Những metric quan trọng
+### 22.1. Important metrics
 
 - `spublish_requests_total`, `spublish_errors_total`, latency p50/p95/p99.
-- Số lượng `ssubscribe` xác nhận thành công, số desired channels và active channels.
-- `shard_subscription_disconnects_total`, reconnect attempts, thời gian gián đoạn.
-- `notification_resync_total` và số lần phát hiện version mismatch.
-- Messages/s, bytes/s và subscribers/channel/shard.
-- Queue backlog, handler latency và các notification bị coalesce/drop ở JVM.
-- Redis CPU, memory, network, client output buffer và cluster bus traffic.
+- Count of confirmed `ssubscribe` calls, desired channels vs. active channels.
+- `shard_subscription_disconnects_total`, reconnect attempts, outage duration.
+- `notification_resync_total` and version mismatch detections.
+- Messages/s, bytes/s, and subscribers per channel/shard.
+- Queue backlog, handler latency, and coalesced/dropped notifications in JVM.
+- Redis CPU, memory, network, client output buffers, and cluster bus traffic.
 
-Những metric ở trên là **tên metric ứng dụng gợi ý**, không phải tên metric mặc định do Redis tự xuất. Tùy bản triển khai có thể thu thập qua client instrumentation và hệ thống quan sát.
+The metric names above are **suggested application metric names**, not built-in metrics emitted automatically by Redis. Depending on deployment, collect them via client instrumentation and observability tools.
 
-### 22.2. Lệnh quan sát Redis
+### 22.2. Redis inspection commands
 
 ```bash
 redis-cli INFO clients
@@ -911,57 +911,57 @@ redis-cli PUBSUB SHARDNUMSUB lab:spub:004:updates
 redis-cli SLOWLOG GET 10
 ```
 
-Trong Cluster phải đọc ở **đúng node/shard** phù hợp. `SLOWLOG` không đo thời gian Java callback hoàn thành, network RTT hoặc khoảng thời gian subscriber offline.
+In Cluster, run these on the **appropriate node/shard**. `SLOWLOG` does not measure Java callback completion time, network RTT, or subscriber offline gaps.
 
-## 23. Những hiểu nhầm phổ biến
+## 23. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Sharded Pub/Sub chỉ là PUBLISH đổi tên.” | Khác cả **phạm vi phân phối và routing theo hash slot** |
-| “Redis Cluster tự lưu lại sharded message để replay.” | Pub/Sub **không bền vững**, không backlog |
-| “Có Redis 6 là dùng được SPUBLISH.” | Sharded Pub/Sub cần Redis **7.0+** và tính năng được hỗ trợ |
-| “SUBSCRIBE cũng nhận được SPUBLISH cùng tên.” | Global và sharded là hai cơ chế subscription khác |
-| “PSUBSCRIBE pattern nhận mọi shard channel.” | Không có sharded pattern subscribe tương đương |
-| “SPUBLISH trả 3 nghĩa là 3 worker đã xử lý xong.” | Chỉ phản ánh subscriber trong fan-out, không có ACK |
-| “SSUBSCRIBE tạo Redis key chứa channel.” | Channel không phải key và không có TTL riêng |
-| “Mọi channel nhận cùng một thứ tự trên mọi shard.” | Không có thứ tự toàn cục xuyên các connection/shard |
-| “Hash tag luôn giúp phân tải tốt hơn.” | Tag quá rộng có thể gom tải vào một slot/shard |
-| “Một channel nóng tự được chia trên nhiều primary.” | Một channel gắn một slot/owner shard |
-| “Client hỗ trợ Cluster nghĩa là chắc chắn hỗ trợ sharded subscriptions.” | Cần kiểm thử tính năng/routing cụ thể |
-| “Sau reconnect sẽ nhận lại message bị bỏ lỡ.” | Phải resync nguồn; Redis không replay |
-| “PUBSUB NUMSUB đếm sharded subscribers.” | Dùng `PUBSUB SHARDNUMSUB` đúng phạm vi |
-| “ACL key pattern tự bảo vệ channel của tenant.” | Cần ACL **channel permissions** và auth tenant |
-| “Sharded Pub/Sub phù hợp xử lý thanh toán không mất event.” | Nên dùng cơ chế bền vững như Streams/outbox |
-| “Publish ở bất kỳ node nào cũng không cần cluster routing.” | Cần route đúng owner shard/slot theo client |
-| “Sharded Pub/Sub thay thế Redis client tracking.” | Tracking là cơ chế invalidation riêng |
-| “Resharding không ảnh hưởng subscriber đang mở.” | Slot owner có thể đổi, cần khả năng khôi phục |
-| “Bật lại subscription là toàn bộ hệ thống đã đồng bộ.” | Có thể thiếu notification trong gap |
+| "Sharded Pub/Sub is just PUBLISH renamed." | Differs in both **distribution scope and hash-slot routing** |
+| "Redis Cluster automatically saves sharded messages for replay." | Pub/Sub is **non-durable** with no backlog |
+| "Redis 6 supports SPUBLISH." | Sharded Pub/Sub requires Redis **7.0+** and feature support |
+| "SUBSCRIBE also receives SPUBLISH on the same name." | Global and sharded are two separate subscription spaces |
+| "PSUBSCRIBE pattern receives all shard channels." | There is no sharded pattern-subscribe equivalent |
+| "SPUBLISH returning 3 means 3 workers finished." | Reflects only subscribers in fan-out; no ACK |
+| "SSUBSCRIBE creates a Redis key holding the channel." | Channels are not keys and have no independent TTL |
+| "All channels arrive in identical order across all shards." | No global ordering across connections/shards |
+| "Hash tags always improve load distribution." | Overly broad tags concentrate load onto one slot/shard |
+| "One hot channel auto-splits across all primaries." | One channel binds to one slot/owner shard |
+| "Cluster-capable clients automatically support sharded subscriptions." | Must test specific feature and routing behavior |
+| "After reconnecting, missed messages arrive again." | Must resync from source; Redis does not replay |
+| "PUBSUB NUMSUB counts sharded subscribers." | Use `PUBSUB SHARDNUMSUB` in the proper scope |
+| "ACL key patterns automatically protect tenant channels." | Need ACL **channel permissions** and tenant auth |
+| "Sharded Pub/Sub fits zero-loss payment processing." | Use durable mechanisms like Streams/outbox |
+| "Publishing on any node needs no cluster routing." | Must route to the owning shard/slot per client |
+| "Sharded Pub/Sub replaces Redis client tracking." | Tracking is a separate invalidation mechanism |
+| "Resharding does not affect open subscribers." | Slot owners can change; recovery handling is needed |
+| "Re-enabling a subscription syncs the entire system." | Notifications during the gap may be missing |
 
-## 24. Câu hỏi ôn tập và tình huống thiết kế
+## 24. Review questions and design scenarios
 
-1. Sharded Pub/Sub được giới thiệu từ phiên bản Redis nào? Khác global Pub/Sub ở phạm vi lan truyền thông điệp ra sao?
-2. Nêu vai trò của `SSUBSCRIBE`, `SPUBLISH` và `SUNSUBSCRIBE`. Chúng có khác `SUBSCRIBE`/`PUBLISH` không?
-3. Một client gọi `SUBSCRIBE updates`. Nó có nhận `SPUBLISH updates "v2"` không? Vì sao?
-4. Có dùng `PSUBSCRIBE orders:*` để nhận mọi `SPUBLISH` vào shard channel không? Đề xuất cách tổ chức thay thế.
-5. Tên channel `orders:{tenant42:order7}:status` và `orders:{tenant42:order7}:payment` có cùng slot không? Vì sao?
-6. Số slot trong Redis Cluster là bao nhiêu? Tên channel có hash tag ảnh hưởng routing thế nào?
-7. Vì sao một subscriber sharded cần biết owner shard của channel? Redis client có thể cần làm gì sau resharding?
-8. Vì sao `SPUBLISH` trả số subscriber không phải delivery receipt hay ACK?
-9. Nếu publisher gửi message khi subscriber offline, sau khi `SSUBSCRIBE` lại có nhận bù không?
-10. Khi nào nên dùng Redis Streams thay Sharded Pub/Sub cho hệ thống xử lý đơn hàng?
-11. Một channel `notifications:all` có 200.000 subscriber. Sharding Redis có tự phân tán message của channel đó đều lên tất cả primary không?
-12. Một cluster có nhiều channel tenant, mỗi tenant có tải khác nhau. Chọn hash tag theo tenant hay theo aggregate/partition như thế nào?
-13. Vì sao `PUBSUB SHARDNUMSUB` cần được hiểu trong ngữ cảnh node/shard thay vì là số người dùng duy nhất toàn cluster?
-14. Một subscriber Java reconnect sau failover. Những bước nào phải làm trước khi báo subscription healthy?
-15. Nêu hai lý do khiến subscriber nhận thiếu notification dù application server không crash.
-16. Với ứng dụng cache invalidation, nếu mất một thông điệp `v2`, có thể dùng version và resync như thế nào?
-17. Một message cập nhật trạng thái đơn hàng đến từ hai shard khác nhau. Có thể dựa vào thứ tự callback Java để suy thứ tự nghiệp vụ không?
-18. Đề xuất contract payload gồm `type`, `aggregateId`, `version` và `occurredAt`. Field nào nên được phát sinh từ nguồn dữ liệu tin cậy?
-19. Tại sao ACL channel và ACL key phải xem xét riêng khi làm ứng dụng nhiều tenant?
-20. Một batch notification chuyển đổi từ global sang sharded bằng dual-publish. Nguy cơ duplicate là gì?
-21. Với Redis Cluster có slot migration, test nào giúp xác nhận Java client vẫn định tuyến `SPUBLISH` và `SSUBSCRIBE` đúng?
-22. Những metric nào cần để phát hiện hot shard, slow subscriber và subscription gaps?
-23. Vì sao việc tăng output buffer không biến Pub/Sub thành một hàng đợi bền vững?
-24. Thiết kế một cơ chế notification thay đổi cấu hình có thể bỏ lỡ message nhưng vẫn khôi phục đúng trạng thái từ Redis Hash/DB sau reconnect.
+1. Which Redis version introduced Sharded Pub/Sub? How does it differ from global Pub/Sub in message propagation scope?
+2. State the roles of `SSUBSCRIBE`, `SPUBLISH`, and `SUNSUBSCRIBE`. Do they differ from `SUBSCRIBE`/`PUBLISH`?
+3. A client calls `SUBSCRIBE updates`. Will it receive `SPUBLISH updates "v2"`? Why?
+4. Can `PSUBSCRIBE orders:*` receive all `SPUBLISH` messages sent to shard channels? Propose an alternative organization.
+5. Do channel names `orders:{tenant42:order7}:status` and `orders:{tenant42:order7}:payment` share the same slot? Why?
+6. How many slots exist in Redis Cluster? How do channel hash tags affect routing?
+7. Why must a sharded subscriber know the channel's owning shard? What might a Redis client need to do after resharding?
+8. Why is the subscriber count returned by `SPUBLISH` not a delivery receipt or ACK?
+9. If a publisher emits a message while a subscriber is offline, does re-calling `SSUBSCRIBE` replay it?
+10. When should you choose Redis Streams over Sharded Pub/Sub for an order-processing system?
+11. A single channel `notifications:all` has 200,000 subscribers. Does Redis sharding automatically spread that channel's messages across all primaries?
+12. A cluster has many tenant channels with uneven loads. How do you choose hash tags per tenant vs. per aggregate/partition?
+13. Why must `PUBSUB SHARDNUMSUB` be interpreted per node/shard rather than as cluster-wide unique users?
+14. A Java subscriber reconnects after failover. What steps must finish before reporting the subscription healthy?
+15. Give two reasons a subscriber can miss notifications even though the application server never crashed.
+16. For cache invalidation, if a `v2` message is lost, how can versions and resync recover consistency?
+17. Order-status updates arrive from two different shards. Can you infer business order from Java callback order?
+18. Propose a payload contract with `type`, `aggregateId`, `version`, and `occurredAt`. Which field should be generated by an authoritative data store?
+19. Why must channel ACLs and key ACLs be configured separately in multi-tenant applications?
+20. A notification flow migrates from global to sharded via dual-publishing. What is the duplication risk?
+21. In a Redis Cluster with slot migrations, what test confirms the Java client still routes `SPUBLISH` and `SSUBSCRIBE` properly?
+22. Which metrics detect hot shards, slow subscribers, and subscription gaps?
+23. Why doesn't raising output buffers turn Pub/Sub into a durable queue?
+24. Design a configuration-change notification mechanism that tolerates lost messages while recovering exact state from a Redis Hash/DB after reconnect.
 
-**Ghi nhớ:** **Sharded Pub/Sub (Redis 7.0+)** ánh xạ **tên channel vào hash slot**, từ đó chọn **shard sở hữu slot** và giới hạn phạm vi lan truyền message. Dùng `SSUBSCRIBE`/`SPUBLISH`/`SUNSUBSCRIBE`, quan sát bằng `PUBSUB SHARDCHANNELS`/`PUBSUB SHARDNUMSUB` và kiểm chứng routing của client khi Cluster reshard hoặc failover. Global `PUBLISH`/`SUBSCRIBE` là cơ chế **khác**, không tự tương thích với sharded channels. Dù phân phối hiệu quả hơn, Sharded Pub/Sub vẫn **at-most-once, không lưu bền, không ACK và không replay**: chỉ dùng cho notification có thể mất hoặc có đường **resync nguồn dữ liệu**; nếu cần xử lý sự kiện chắc chắn, hãy sử dụng Redis Streams, outbox hoặc message broker phù hợp. Trong Java, quản lý subscriber connections theo shard, reconnect với backoff, resubscribe và theo dõi subscription health thay vì coi kết nối TCP là bằng chứng hệ thống đã đồng bộ.
+**Remember:** **Sharded Pub/Sub (Redis 7.0+)** hashes **channel names to hash slots**, selecting the **slot-owning shard** and scoping message propagation accordingly. Use `SSUBSCRIBE`/`SPUBLISH`/`SUNSUBSCRIBE`, inspect with `PUBSUB SHARDCHANNELS`/`PUBSUB SHARDNUMSUB`, and verify client routing across Cluster resharding and failovers. Global `PUBLISH`/`SUBSCRIBE` is a **separate mechanism**, incompatible with sharded channels. Despite more efficient distribution, Sharded Pub/Sub remains **at-most-once, non-durable, with no ACKs and no replay**: use it only for droppable notifications or alongside a **source-data resync** path; whenever reliable event processing is required, use Redis Streams, an outbox, or an appropriate message broker. In Java, manage subscriber connections per shard, reconnect with backoff, resubscribe, and track subscription health instead of treating an open TCP socket as proof of system synchronization.

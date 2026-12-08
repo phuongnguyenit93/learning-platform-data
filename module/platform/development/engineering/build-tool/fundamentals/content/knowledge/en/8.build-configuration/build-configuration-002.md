@@ -1,22 +1,22 @@
-# Mô hình dự án, thuộc tính và các giá trị mặc định
+# Project Model, Properties, and Default Values
 
-Khi đọc một file `build.gradle`, ta thường thấy những khai báo như `group`, `version`, `repositories`, `dependencies`, `tasks` hoặc khối `java { ... }`. Những tên này không phải các dòng cấu hình rời rạc. Chúng là những phần của **mô hình dự án (Project model)** mà Gradle tạo ra trong quá trình cấu hình build.
+When reading a `build.gradle` file, we often see declarations such as `group`, `version`, `repositories`, `dependencies`, `tasks`, or a `java { ... }` block. These names are not isolated lines of configuration. They are parts of the **Project model** that Gradle constructs during build configuration.
 
-Mô hình dự án cung cấp nơi để plugin và build script mô tả danh tính của project, thư mục làm việc, task, dependency, repository và các tùy chọn chuyên biệt. Mỗi project có các thuộc tính mặc định; plugin có thể bổ sung model và đặt thêm quy ước. Khi cần thay đổi một giá trị mặc định, lập trình viên cần biết giá trị đó đến từ Gradle core, từ plugin hay từ cấu hình riêng của project.
+The project model provides a place for plugins and build scripts to describe the project's identity, working directories, tasks, dependencies, repositories, and specialized options. Each project has default properties; plugins can extend the model and establish additional conventions. When a default value needs to be changed, a developer needs to know whether that value comes from Gradle core, a plugin, or project-specific configuration.
 
-## 1. Mô hình dự án là gì?
+## 1. What Is the Project Model?
 
-Gradle biểu diễn một build bằng các đối tượng có trách nhiệm riêng. Ba đối tượng quan trọng là:
+Gradle represents a build with objects that have distinct responsibilities. Three key objects are:
 
-| Đối tượng | Vai trò |
+| Object | Role |
 |---|---|
-| `Gradle` | Đại diện cho tiến trình build và cung cấp thông tin ở cấp build, listener và lifecycle |
-| `Settings` | Mô tả cấu trúc build: root project, các project con và các build được liên kết |
-| `Project` | Đại diện cho một project trong build; chứa thuộc tính, plugin, task, dependency, repository và extension của project đó |
+| `Gradle` | Represents the build execution and provides build-level information, listeners, and lifecycle hooks |
+| `Settings` | Describes the build structure: the root project, subprojects, and included builds |
+| `Project` | Represents a project in the build; holds properties, plugins, tasks, dependencies, repositories, and extensions for that project |
 
-File `settings.gradle` hoặc `settings.gradle.kts` được đánh giá trong ngữ cảnh `Settings`. File `build.gradle` hoặc `build.gradle.kts` của mỗi project được đánh giá trong ngữ cảnh `Project` tương ứng.
+A `settings.gradle` or `settings.gradle.kts` file is evaluated in the context of `Settings`. Each project's `build.gradle` or `build.gradle.kts` file is evaluated in the context of the corresponding `Project`.
 
-Với một build đơn giản, thường có một root project. Với build nhiều module, root project chứa nhiều project con. Mỗi project có một đối tượng `Project` riêng và có thể có build script riêng.
+In a simple build, there is usually one root project. In a multi-module build, the root project contains multiple subprojects. Each project has its own `Project` instance and may have its own build script.
 
 ```mermaid
 flowchart TD
@@ -30,13 +30,13 @@ flowchart TD
     C --> C1["Plugin, tasks, dependencies, extensions"]
 ```
 
-Sơ đồ minh họa một build nhiều project. Các project cùng thuộc một build có thể tham chiếu lẫn nhau bằng project dependency. Root project là một project thực sự, không chỉ là thư mục chứa các project con.
+The diagram illustrates a multi-project build. Projects belonging to the same build can reference each other using project dependencies. The root project is a real project, not merely a directory holding subprojects.
 
-## 2. Khai báo cấu trúc build bằng Settings
+## 2. Declaring Build Structure with Settings
 
-### 2.1. Root project và project con
+### 2.1. Root Project and Subprojects
 
-Gradle đọc `settings.gradle` để xác định những project tham gia build. Ví dụ:
+Gradle reads `settings.gradle` to determine which projects participate in the build. Example:
 
 ```groovy
 rootProject.name = 'shop-platform'
@@ -44,9 +44,9 @@ rootProject.name = 'shop-platform'
 include 'domain', 'service', 'web'
 ```
 
-Khai báo này tạo root project có tên `shop-platform` và ba project con với các path `:domain`, `:service` và `:web`. Theo quy ước mặc định, Gradle tìm thư mục project con tương ứng dưới root directory.
+This declaration creates a root project named `shop-platform` and three subprojects with paths `:domain`, `:service`, and `:web`. By default convention, Gradle looks for the corresponding subproject directories under the root directory.
 
-Một cấu trúc thư mục thường gặp:
+A common directory structure:
 
 ```text
 shop-platform/
@@ -60,13 +60,13 @@ shop-platform/
     └── build.gradle
 ```
 
-`include` thêm project vào build; nó không tự áp dụng Java plugin hay tạo dependency giữa các project. Những việc đó được cấu hình riêng trong build script.
+`include` adds projects to the build; it does not automatically apply the Java plugin or create dependencies between projects. Those are configured separately in build scripts.
 
-### 2.2. Đặt tên và đường dẫn project
+### 2.2. Naming and Project Paths
 
-Tên root project mặc định thường lấy từ tên thư mục root nếu `rootProject.name` không được đặt. Nên đặt tên rõ ràng trong `settings.gradle` để tên build không thay đổi chỉ vì thư mục checkout được đổi tên.
+The root project name defaults to the root directory name if `rootProject.name` is not set. It should be set explicitly in `settings.gradle` so the build name does not change simply because the checkout directory is renamed.
 
-Project con có thể được đặt ở vị trí khác với thư mục mặc định:
+A subproject can be placed in a location other than the default directory:
 
 ```groovy
 rootProject.name = 'shop-platform'
@@ -75,13 +75,13 @@ include 'domain', 'service'
 project(':service').projectDir = file('apps/order-service')
 ```
 
-Trong ví dụ này, Gradle vẫn nhận diện project bằng path `:service`, nhưng nội dung project nằm trong `apps/order-service`. Project path là định danh trong build; project directory là vị trí vật lý của build script và nội dung project.
+In this example, Gradle still identifies the project by the path `:service`, while the project contents reside in `apps/order-service`. The project path is the identifier within the build; the project directory is the physical location of the build script and project contents.
 
-Đối với project lồng nhau, path có thể có nhiều thành phần, ví dụ `:backend:order`. Khi include project lồng nhau, Gradle dùng path để định danh quan hệ trong cây project. Không nên suy luận rằng path và đường dẫn vật lý luôn giống nhau nếu build đã tùy chỉnh `projectDir`.
+For nested projects, the path can have multiple segments, such as `:backend:order`. When nested projects are included, Gradle uses the path to identify relationships in the project tree. Do not assume the path and physical directory path always match if the build has customized `projectDir`.
 
-### 2.3. Project dependency
+### 2.3. Project Dependencies
 
-Sau khi các project đã được include, một project có thể phụ thuộc vào project khác:
+Once projects are included, one project can depend on another:
 
 ```groovy
 // service/build.gradle
@@ -94,27 +94,27 @@ dependencies {
 }
 ```
 
-Khai báo trên cho biết `service` sử dụng output và dependency phù hợp được công bố bởi project `domain`. Gradle có thể xác định task cần thiết của project được phụ thuộc và đưa artifact của nó vào dependency graph.
+This declaration indicates that `service` uses the outputs and appropriate dependencies exposed by the `domain` project. Gradle can determine the required tasks of the depended-on project and place its artifact into the dependency graph.
 
-`include` và `project(...)` có ý nghĩa khác nhau: `include` xác định project nào thuộc build; `project(...)` khai báo quan hệ dependency giữa các project.
+`include` and `project(...)` have different meanings: `include` specifies which projects belong to the build; `project(...)` declares a dependency relationship between projects.
 
-## 3. Các thuộc tính nhận diện một Project
+## 3. Identifying Properties of a Project
 
-Mỗi đối tượng `Project` có những thuộc tính giúp xác định project đang cấu hình.
+Each `Project` object has properties that help identify the project being configured.
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `name` | Tên project, thường lấy từ phần cuối của project path |
-| `path` | Định danh project trong build, ví dụ `:` hoặc `:service` |
-| `rootProject` | Đối tượng root project của build hiện tại |
-| `rootDir` | Thư mục gốc của build hiện tại |
-| `projectDir` | Thư mục vật lý của project đang xét |
-| `buildDir` | Thư mục build truyền thống của project; API này đã được thay thế dần bằng layout API |
-| `group` | Nhóm định danh artifact hoặc project |
-| `version` | Phiên bản project/artifact |
-| `description` | Mô tả ngắn của project |
+| `name` | Project name, usually derived from the last segment of the project path |
+| `path` | Project identifier within the build, e.g., `:` or `:service` |
+| `rootProject` | The root project object of the current build |
+| `rootDir` | The root directory of the current build |
+| `projectDir` | The physical directory of the project under consideration |
+| `buildDir` | Traditional build directory of the project; this API has been progressively replaced by the layout API |
+| `group` | Artifact or project identifier group |
+| `version` | Project/artifact version |
+| `description` | Short description of the project |
 
-Trong cấu hình mới, nên dùng `layout.buildDirectory` để làm việc với thư mục đầu ra thay vì dựa vào API `buildDir` cũ:
+In modern configurations, use `layout.buildDirectory` to work with the output directory instead of relying on the legacy `buildDir` API:
 
 ```groovy
 tasks.register('showProjectInfo') {
@@ -131,37 +131,37 @@ tasks.register('showProjectInfo') {
 }
 ```
 
-Chạy task trong project tương ứng:
+Run the task in the corresponding project:
 
 ```bash
 ./gradlew :service:showProjectInfo
 ```
 
-Tên task và path project được ghép lại bằng dấu `:`. Nếu task nằm ở root project, có thể gọi `./gradlew showProjectInfo`.
+The project path and task name are joined with a `:` separator. If the task is in the root project, you can invoke `./gradlew showProjectInfo`.
 
-## 4. Giá trị mặc định của Project
+## 4. Default Values of a Project
 
-Không phải thuộc tính nào cũng cần được gán ngay trong build script. Gradle cung cấp một số giá trị mặc định để project có thể tham gia build ngay cả khi cấu hình còn tối giản.
+Not every property needs to be assigned immediately in a build script. Gradle provides several default values so a project can participate in a build even with minimal configuration.
 
-### 4.1. Các giá trị mặc định thường gặp
+### 4.1. Common Default Values
 
-| Thuộc tính hoặc quy ước | Giá trị mặc định thường gặp | Ý nghĩa |
+| Property or Convention | Common Default Value | Meaning |
 |---|---|---|
-| Tên root project | Tên thư mục root nếu không đặt `rootProject.name` | Giúp nhận diện build |
-| Tên project con | Tên project theo path/include | Có thể khác thư mục vật lý khi cấu hình `projectDir` |
-| `group` | Chuỗi rỗng (`''`) | Chưa gán group định danh |
-| `version` | `unspecified` | Chưa gán phiên bản project |
-| `description` | `null` | Chưa có mô tả |
-| `projectDir` | Thư mục theo quy ước project | Có thể thay đổi trong Settings |
-| Thư mục build | Thư mục `build` trong project theo layout mặc định | Nơi chứa đầu ra được tạo trong build |
+| Root project name | Root directory name if `rootProject.name` is unset | Helps identify the build |
+| Subproject name | Project name based on path/include | May differ from physical directory when `projectDir` is configured |
+| `group` | Empty string (`''`) | Identifying group not yet assigned |
+| `version` | `unspecified` | Project version not yet assigned |
+| `description` | `null` | No description yet |
+| `projectDir` | Directory based on project convention | Can be changed in Settings |
+| Build directory | `build` directory inside the project by default layout | Location holding outputs generated during the build |
 
-Các giá trị này có thể được in ra để quan sát. Đặc biệt, `version` mặc định là `unspecified`; nếu artifact được phát hành ra ngoài, nên gán phiên bản có ý nghĩa thay vì để giá trị mặc định đó đi theo sản phẩm.
+These values can be printed for inspection. In particular, `version` defaults to `unspecified`; if artifacts are published externally, a meaningful version should be assigned instead of letting that default value ship with the product.
 
-### 4.2. Gradle core và plugin cung cấp các mặc định khác nhau
+### 4.2. Gradle Core and Plugins Provide Different Defaults
 
-Gradle core cung cấp mô hình project, task container, dependency configurations API và các API cơ bản. Tuy nhiên, các quy ước như `src/main/java`, task `compileJava`, `test`, `jar` hoặc configuration `implementation` đến từ Java plugin và các plugin liên quan.
+Gradle core provides the project model, task container, dependency configurations API, and foundational APIs. However, conventions such as `src/main/java`, the `compileJava`, `test`, and `jar` tasks, or the `implementation` configuration come from the Java plugin and related plugins.
 
-Ví dụ:
+Example:
 
 ```groovy
 plugins {
@@ -169,7 +169,7 @@ plugins {
 }
 ```
 
-Sau khi áp dụng Java plugin, project có các source set và task Java theo quy ước. Các thư mục nguồn mặc định gồm:
+After applying the Java plugin, the project gains Java source sets and tasks by convention. The default source directories include:
 
 ```text
 src/main/java
@@ -178,13 +178,13 @@ src/test/java
 src/test/resources
 ```
 
-Nếu không áp dụng Java plugin, Gradle core không tự biến một thư mục `src/main/java` thành source set Java và không tự tạo các task `compileJava`, `test` hay `jar` theo quy ước Java plugin.
+Without applying the Java plugin, Gradle core does not automatically turn a `src/main/java` directory into a Java source set or create `compileJava`, `test`, or `jar` tasks according to Java plugin conventions.
 
-Plugin cũng có thể cung cấp extension với giá trị mặc định. Ví dụ Java plugin cung cấp extension `java`, nơi cấu hình toolchain, source compatibility và các tùy chọn liên quan. Những giá trị mặc định đó là quy ước của plugin, không phải tất cả đều là thuộc tính nền tảng của `Project`.
+Plugins can also provide extensions with default values. For example, the Java plugin provides the `java` extension, where toolchains, source compatibility, and related options are configured. Those default values are plugin conventions, not all fundamental properties of `Project`.
 
-### 4.3. Thư mục đầu ra mặc định
+### 4.3. Default Output Directories
 
-Gradle dùng thư mục `build/` trong project làm nơi chứa các file được tạo. Java plugin tiếp tục chia nhỏ thư mục này cho từng loại đầu ra, ví dụ:
+Gradle uses the `build/` directory inside a project to store generated files. The Java plugin further subdivides this directory by output type, for example:
 
 ```text
 service/
@@ -200,30 +200,30 @@ service/
         └── service-1.0.0.jar
 ```
 
-Đường dẫn cụ thể phụ thuộc plugin và cấu hình. Không nên hard-code đường dẫn đầu ra trong task tự viết nếu có thể dùng layout API:
+Exact paths depend on plugins and configuration. Do not hard-code output paths in custom tasks when you can use the layout API:
 
 ```groovy
 def generatedFile = layout.buildDirectory.file('generated/info.txt')
 ```
 
-Layout API trả về provider, giúp cấu hình đường dẫn theo cách lười và có thể thay đổi thư mục build tập trung mà không phải sửa mọi task.
+The layout API returns a provider, enabling lazy path configuration and centralized build directory changes without having to edit every task.
 
-## 5. Thuộc tính project và các nguồn giá trị
+## 5. Project Properties and Value Sources
 
-### 5.1. Project property là gì?
+### 5.1. What Is a Project Property?
 
-Project property là một giá trị cấu hình có tên mà build script có thể đọc để điều khiển hành vi build. Ví dụ:
+A project property is a named configuration value that a build script can read to control build behavior. Examples:
 
-- `releaseVersion`: phiên bản phát hành.
-- `targetEnvironment`: môi trường mục tiêu.
-- `enableIntegrationTests`: có chạy nhóm integration test hay không.
-- `artifactLabel`: nhãn dùng khi tạo artifact.
+- `releaseVersion`: release version.
+- `targetEnvironment`: target environment.
+- `enableIntegrationTests`: whether to run the integration test suite.
+- `artifactLabel`: label used when creating artifacts.
 
-Project property phù hợp với các giá trị cấu hình không nhạy cảm cần truyền từ máy lập trình viên hoặc CI vào build. Nó giúp build script không phải gắn cứng các giá trị có thể thay đổi theo môi trường.
+Project properties are suitable for non-sensitive configuration values that need to be passed from a developer machine or CI into a build. They prevent build scripts from hard-coding values that vary across environments.
 
-### 5.2. Khai báo trong gradle.properties
+### 5.2. Declaring in `gradle.properties`
 
-Một file `gradle.properties` ở root project có thể chứa các cặp key-value:
+A `gradle.properties` file in the root project can contain key-value pairs:
 
 ```properties
 releaseVersion=1.4.0
@@ -231,7 +231,7 @@ targetEnvironment=dev
 enableIntegrationTests=false
 ```
 
-Trong build script, có thể đọc project property qua Provider API:
+In a build script, project properties can be read via the Provider API:
 
 ```groovy
 def releaseVersion = providers.gradleProperty('releaseVersion')
@@ -241,66 +241,66 @@ def targetEnvironment = providers.gradleProperty('targetEnvironment')
     .getOrElse('dev')
 ```
 
-`providers.gradleProperty(...)` trả về `Provider<String>`. Provider biểu diễn một giá trị có thể được cung cấp sau và được đánh giá khi cần. `getOrElse(...)` cho phép cung cấp giá trị mặc định khi property không tồn tại.
+`providers.gradleProperty(...)` returns a `Provider<String>`. A Provider represents a value that can be supplied later and evaluated when needed. `getOrElse(...)` supplies a default value when the property does not exist.
 
-Với cách này, build script có thể chạy ngay cả khi người dùng chưa khai báo property. Khi CI truyền giá trị phát hành, build sẽ dùng giá trị được cung cấp thay cho mặc định.
+With this approach, the build script can run even when the user has not declared the property. When CI passes a release value, the build uses the provided value instead of the default.
 
-### 5.3. Truyền property từ dòng lệnh
+### 5.3. Passing Properties from the Command Line
 
-Có thể ghi đè project property bằng tham số `-P`:
+A project property can be overridden with the `-P` flag:
 
 ```bash
 ./gradlew build -PreleaseVersion=2.0.0 -PtargetEnvironment=staging
 ```
 
-Đây là cách thuận tiện để thử cấu hình hoặc truyền giá trị từ pipeline. Cần giữ cách viết thống nhất giữa tên property trong command line và tên mà build script đọc.
+This is a convenient way to test configuration or pass values from a pipeline. Keep consistent spelling between the property name on the command line and the name read by the build script.
 
-Gradle cũng hỗ trợ project property qua system property có tiền tố `org.gradle.project.`:
+Gradle also supports project properties via system properties prefixed with `org.gradle.project.`:
 
 ```bash
 ./gradlew build -Dorg.gradle.project.releaseVersion=2.0.0
 ```
 
-Ngoài ra, CI có thể cung cấp project property qua biến môi trường theo quy ước `ORG_GRADLE_PROJECT_`:
+Additionally, CI can supply project properties via environment variables following the `ORG_GRADLE_PROJECT_` convention:
 
 ```text
 ORG_GRADLE_PROJECT_releaseVersion=2.0.0
 ORG_GRADLE_PROJECT_targetEnvironment=staging
 ```
 
-Khi dùng biến môi trường, Gradle ánh xạ phần tên sau tiền tố thành tên project property. Cách này hữu ích trong CI vì không phải ghi giá trị cấu hình vào file trong repository.
+When using environment variables, Gradle maps the name after the prefix to the project property name. This is useful in CI because configuration values do not have to be written into repository files.
 
-### 5.4. Thứ tự ưu tiên của gradle.properties
+### 5.4. Precedence of `gradle.properties`
 
-Gradle có thể đọc `gradle.properties` từ nhiều vị trí. Khi cùng một property được khai báo ở nhiều nơi, nguồn có độ ưu tiên cao hơn sẽ quyết định giá trị cuối cùng. Với các file `gradle.properties`, thứ tự ưu tiên từ cao xuống thấp là:
+Gradle can read `gradle.properties` from multiple locations. When the same property is declared in multiple places, the higher-precedence source determines the final value. For `gradle.properties` files, the precedence order from highest to lowest is:
 
-1. `gradle.properties` trong Gradle User Home, thường là `~/.gradle/gradle.properties`.
-2. `gradle.properties` ở root project.
-3. `gradle.properties` trong thư mục cài đặt Gradle.
+1. `gradle.properties` in Gradle User Home, typically `~/.gradle/gradle.properties`.
+2. `gradle.properties` in the root project.
+3. `gradle.properties` in the Gradle installation directory.
 
-Các project property được truyền bằng `-P` hoặc system property `org.gradle.project.*` có thể ghi đè giá trị từ các file này; tham số dòng lệnh `-P` là cách rõ ràng để chủ động chọn giá trị cho một lần chạy.
+Project properties passed via `-P` or `org.gradle.project.*` system properties can override values from these files; the `-P` command-line flag is an explicit way to choose a value for a single run.
 
-Điều này có ý nghĩa thực tế khi một máy lập trình viên có file `~/.gradle/gradle.properties` đặt `targetEnvironment=local`. Nếu root project cũng khai báo `targetEnvironment=dev`, giá trị ở Gradle User Home có thể được sử dụng trên máy đó. Một thành viên khác không có thiết lập cá nhân sẽ dùng giá trị ở root project. Khi điều tra sự khác biệt local/CI, cần kiểm tra cả Gradle User Home và cấu hình CI, không chỉ file trong repository.
+This has practical implications when a developer's machine has `~/.gradle/gradle.properties` setting `targetEnvironment=local`. If the root project also declares `targetEnvironment=dev`, the value in Gradle User Home may be used on that machine. Another team member without personal settings will use the value in the root project. When investigating local/CI differences, inspect both Gradle User Home and CI configuration, not just files in the repository.
 
-### 5.5. Phân biệt project property với system property
+### 5.5. Distinguishing Project Properties from System Properties
 
-Project property và JVM system property là hai loại cấu hình khác nhau:
+Project properties and JVM system properties are two distinct kinds of configuration:
 
-| Loại | Cách truyền | Cách đọc thường dùng |
+| Kind | How Passed | Common Way to Read |
 |---|---|---|
 | Gradle project property | `-Pname=value` | `providers.gradleProperty('name')` |
-| JVM system property | `-Dname=value` | `providers.systemProperty('name')` hoặc `System.getProperty('name')` |
-| Biến môi trường | `NAME=value` trước khi chạy Gradle | `providers.environmentVariable('NAME')` hoặc `System.getenv('NAME')` |
+| JVM system property | `-Dname=value` | `providers.systemProperty('name')` or `System.getProperty('name')` |
+| Environment variable | `NAME=value` before running Gradle | `providers.environmentVariable('NAME')` or `System.getenv('NAME')` |
 
-Lưu ý: `-Dorg.gradle.project.name=value` là một system property đặc biệt mà Gradle ánh xạ thành project property `name`. Còn `-Dname=value` thông thường là JVM system property tên `name`.
+Note: `-Dorg.gradle.project.name=value` is a special system property that Gradle maps to project property `name`. Meanwhile, a regular `-Dname=value` is a JVM system property named `name`.
 
-Khi một giá trị cần ảnh hưởng đến task output, nên đưa nó vào property đầu vào của task thay vì đọc trực tiếp từ môi trường trong `@TaskAction`. Việc đó giúp Gradle nhận biết thay đổi và quyết định đúng về `UP-TO-DATE` hoặc build cache.
+When a value affects task output, pass it into a task input property instead of reading it directly from the environment inside `@TaskAction`. Doing so helps Gradle detect changes and make accurate `UP-TO-DATE` or build cache decisions.
 
-## 6. Extra properties và extension properties
+## 6. Extra Properties and Extension Properties
 
-### 6.1. Extra properties
+### 6.1. Extra Properties
 
-Gradle cho phép thêm giá trị tùy ý vào đối tượng project bằng extra properties. Trong Groovy DSL:
+Gradle allows adding arbitrary values to a project object using extra properties. In Groovy DSL:
 
 ```groovy
 ext {
@@ -311,11 +311,11 @@ ext {
 println "Service: ${project.ext.serviceLabel}"
 ```
 
-Extra properties hữu ích cho một giá trị nhỏ được chia sẻ trong phạm vi build script. Tuy nhiên, chúng không thay thế một mô hình cấu hình có kiểu và có tài liệu rõ ràng. Nếu một plugin hoặc convention plugin cần cung cấp một nhóm tùy chọn lâu dài, nên tạo extension phù hợp thay vì tích lũy nhiều extra property không có cấu trúc.
+Extra properties are useful for small values shared within a build script. However, they do not replace a typed, well-documented configuration model. If a plugin or convention plugin needs to expose a long-lived group of options, create an appropriate extension rather than accumulating unstructured extra properties.
 
-### 6.2. Extension do plugin cung cấp
+### 6.2. Plugin-Provided Extensions
 
-Extension là đối tượng cấu hình mà plugin thêm vào project. Ví dụ, Java plugin tạo extension `java`:
+An extension is a configuration object that a plugin adds to a project. For example, the Java plugin creates the `java` extension:
 
 ```groovy
 plugins {
@@ -329,31 +329,31 @@ java {
 }
 ```
 
-Trong ví dụ, `java` là extension do plugin cung cấp. Khối `toolchain` cấu hình một phần model của Java plugin. Khi áp dụng Spring Boot plugin, project có thể có extension `springBoot`; plugin khác cũng có thể cung cấp extension riêng.
+In this example, `java` is an extension provided by the plugin. The `toolchain` block configures part of the Java plugin's model. When applying the Spring Boot plugin, the project may have a `springBoot` extension; other plugins can also provide their own extensions.
 
-Extension giúp cấu hình được tổ chức theo chức năng. Người đọc có thể nhận ra `java { ... }` là cấu hình Java plugin thay vì một thuộc tính tùy ý của project.
+Extensions keep configuration organized by feature. Readers can recognize `java { ... }` as Java plugin configuration rather than an arbitrary project property.
 
-### 6.3. Phân biệt các loại property
+### 6.3. Distinguishing Property Types
 
-Các khái niệm có tên gần nhau nhưng nguồn gốc và mục đích khác nhau:
+Concepts with similar names have different origins and purposes:
 
-| Khái niệm | Nguồn tạo ra | Ví dụ |
+| Concept | Origin | Example |
 |---|---|---|
-| Thuộc tính Project | Gradle core | `name`, `path`, `group`, `version` |
-| Gradle project property | File, dòng lệnh, system property đặc biệt hoặc environment variable theo quy ước | `releaseVersion` |
-| Extra property | Build script thêm vào project | `ext.serviceLabel` |
-| Extension property | Plugin tạo extension và các thuộc tính có kiểu | `java.toolchain.languageVersion` |
-| Task property | Task type khai báo input/output/configuration | `targetEnvironment` của một task tự viết |
+| Project property (attribute) | Gradle core | `name`, `path`, `group`, `version` |
+| Gradle project property | File, command line, special system property, or convention environment variable | `releaseVersion` |
+| Extra property | Added to project by build script | `ext.serviceLabel` |
+| Extension property | Plugin creates an extension and typed properties | `java.toolchain.languageVersion` |
+| Task property | Task type declares inputs/outputs/configuration | `targetEnvironment` of a custom task |
 
-Khi đọc một dòng như `version = '1.0.0'`, hãy xác định đó là thuộc tính Project. Khi đọc `providers.gradleProperty('releaseVersion')`, đó là cách lấy một Gradle project property. Khi đọc `java { ... }`, đó là extension của plugin. Phân biệt đúng nguồn giúp tránh nhầm lẫn khi một tên thuộc tính xuất hiện ở nhiều phạm vi.
+When reading a line like `version = '1.0.0'`, identify it as a `Project` property. When reading `providers.gradleProperty('releaseVersion')`, that retrieves a Gradle project property. When reading `java { ... }`, that is a plugin extension. Distinguishing sources accurately prevents confusion when a property name appears in multiple scopes.
 
-## 7. Thiết lập giá trị mặc định và cho phép ghi đè
+## 7. Setting Defaults and Allowing Overrides
 
-### 7.1. Mặc định là gì?
+### 7.1. What Is a Default?
 
-Giá trị mặc định là giá trị được dùng khi người dùng không cung cấp cấu hình riêng. Ví dụ, build có thể dùng môi trường `dev` khi không có `targetEnvironment`, hoặc dùng phiên bản snapshot khi không có `releaseVersion`.
+A default value is used when the user does not supply custom configuration. For example, a build might use the `dev` environment when `targetEnvironment` is absent, or use a snapshot version when `releaseVersion` is absent.
 
-Trong Gradle, có thể kết hợp Provider với `orElse`:
+In Gradle, a Provider can be combined with `orElse`:
 
 ```groovy
 def targetEnvironment = providers.gradleProperty('targetEnvironment')
@@ -363,11 +363,11 @@ def releaseVersion = providers.gradleProperty('releaseVersion')
     .orElse('0.1.0-SNAPSHOT')
 ```
 
-Người dùng không cần cung cấp hai property này để build script có thể cấu hình. Nếu truyền `-PtargetEnvironment=staging`, giá trị staging sẽ được sử dụng.
+Users do not have to supply these two properties for the build script to configure. If `-PtargetEnvironment=staging` is passed, the staging value is used.
 
-### 7.2. Mặc định trong task property
+### 7.2. Defaults in Task Properties
 
-Với task tự viết, có thể đặt convention cho property. Ví dụ:
+For custom tasks, you can set a convention on a property. Example:
 
 ```groovy
 import org.gradle.api.DefaultTask
@@ -390,7 +390,7 @@ abstract class PrintEnvironment extends DefaultTask {
 }
 ```
 
-Convention cung cấp giá trị mặc định khi chưa có giá trị tường minh. Build script vẫn có thể ghi đè:
+A convention supplies a default value when no explicit value has been set. The build script can still override it:
 
 ```groovy
 tasks.register('printEnvironment', PrintEnvironment) {
@@ -400,13 +400,13 @@ tasks.register('printEnvironment', PrintEnvironment) {
 }
 ```
 
-Đặt convention trong task type có ích khi nhiều project sử dụng cùng task và cần chung một mặc định. Đặt provider trong build script có ích khi giá trị phụ thuộc cấu hình của project hoặc môi trường chạy. Cần tránh đặt hai nguồn mặc định mâu thuẫn khiến người đọc khó biết giá trị nào đang có hiệu lực.
+Setting a convention in the task type is useful when multiple projects use the same task and need a shared default. Setting a provider in the build script is useful when the value depends on project configuration or the execution environment. Avoid defining two conflicting default sources that make it hard for readers to tell which value is in effect.
 
-### 7.3. Mặc định không có nghĩa là giá trị đúng cho mọi môi trường
+### 7.3. Default Does Not Mean Right for Every Environment
 
-Một mặc định tiện lợi khi phát triển local có thể nguy hiểm nếu vô tình dùng trong phát hành. Ví dụ, `targetEnvironment=dev` có thể hợp lý khi chạy task tạo cấu hình để thử nghiệm. Nhưng pipeline production nên truyền rõ `targetEnvironment=prod` và kiểm tra giá trị này.
+A default convenient for local development can be dangerous if accidentally used in a release. For instance, `targetEnvironment=dev` may make sense when running a config-generation task for testing. However, a production pipeline should explicitly pass `targetEnvironment=prod` and validate that value.
 
-Với những giá trị bắt buộc, không nên tự tạo mặc định giả. Có thể yêu cầu property phải tồn tại:
+For required values, do not invent a fake default. You can require the property to exist:
 
 ```groovy
 def releaseVersion = providers.gradleProperty('releaseVersion')
@@ -417,22 +417,22 @@ if (releaseVersion == null || releaseVersion.trim().isEmpty()) {
 }
 ```
 
-Đoạn mã này phù hợp khi build phát hành cần phiên bản do pipeline hoặc người dùng cung cấp. Nếu build local có thể chạy mà không cần phiên bản phát hành, nên đặt kiểm tra trong task hoặc bước phát hành thay vì làm mọi task của project thất bại ngay khi cấu hình.
+This snippet is appropriate when a release build requires a version supplied by the pipeline or user. If local builds should run without a release version, place the check in the release task or step rather than failing every task in the project during configuration.
 
-### 7.4. Không lưu bí mật vào project properties được commit
+### 7.4. Do Not Store Secrets in Committed Project Properties
 
-Các giá trị như tên môi trường, phiên bản hoặc feature flag thường không phải bí mật. Token, mật khẩu và khóa riêng là dữ liệu nhạy cảm; không nên ghi chúng vào `gradle.properties` được commit lên Git hoặc đưa vào log.
+Values such as environment names, versions, or feature flags are generally not secrets. Tokens, passwords, and private keys are sensitive data; do not write them into a `gradle.properties` committed to Git or print them into logs.
 
-CI nên cấp bí mật qua secret store và expose cho bước cần thiết. Nếu bí mật chỉ dùng để xác thực thao tác publish, hãy giới hạn nó trong task hoặc bước publish và không đưa nó vào artifact. Cũng cần tránh in toàn bộ environment hoặc system properties trong log khi chẩn đoán build.
+CI should supply secrets through a secret store and expose them only to steps that need them. If a secret is only used to authenticate a publish operation, scope it to the publish task or step and do not include it in artifacts. Also avoid dumping the entire environment or system properties into logs when diagnosing builds.
 
-## 8. Cấu hình chung cho nhiều project
+## 8. Shared Configuration Across Multiple Projects
 
-Với build nhiều module, có những giá trị cần thống nhất như group, version, repository hoặc Java toolchain. Root project có thể cấu hình chúng cho các project con.
+In multi-module builds, values such as group, version, repositories, or Java toolchains often need to be unified. The root project can configure them for subprojects.
 
-Ví dụ:
+Example:
 
 ```groovy
-// build.gradle ở root project
+// build.gradle in root project
 allprojects {
     group = 'com.example.shop'
     version = providers.gradleProperty('releaseVersion')
@@ -446,15 +446,15 @@ subprojects {
 }
 ```
 
-`allprojects` áp dụng cấu hình cho root project và các project con. `subprojects` chỉ áp dụng cho project con. Trong ví dụ, mọi project có cùng group và version; repository Maven Central được khai báo cho các project con.
+`allprojects` applies configuration to the root project and all subprojects. `subprojects` applies only to subprojects. In the example, every project shares the same group and version; the Maven Central repository is declared for subprojects.
 
-Với build lớn, nên cân nhắc convention plugin để đóng gói cấu hình dùng chung. Convention plugin giúp định nghĩa quy ước theo vai trò, chẳng hạn plugin cho Java library hoặc Spring Boot service. Cách này giữ build script của từng module ngắn và làm rõ module nào áp dụng chính sách nào.
+For larger builds, consider convention plugins to package shared configuration. Convention plugins define conventions by role, such as a plugin for Java libraries or Spring Boot services. This keeps each module's build script short and makes it clear which module applies which policy.
 
-Không nên đưa mọi cấu hình vào `allprojects` hoặc `subprojects` chỉ vì có thể làm vậy. Cấu hình toàn cục quá rộng có thể khiến một module nhận plugin, repository hoặc dependency không cần thiết. Hãy chọn phạm vi cấu hình theo trách nhiệm thực tế của project.
+Do not put all configuration into `allprojects` or `subprojects` just because you can. Overly broad global configuration can cause a module to receive unnecessary plugins, repositories, or dependencies. Scope configuration according to each project's actual responsibilities.
 
-## 9. Ví dụ hoàn chỉnh: project nhiều module với thuộc tính và mặc định
+## 9. Complete Example: Multi-Module Project with Properties and Defaults
 
-Giả sử build có một module `domain` và một module `service`. Root project quản lý group, version và repository; module `service` phụ thuộc vào `domain`.
+Suppose a build has a `domain` module and a `service` module. The root project manages group, version, and repositories; the `service` module depends on `domain`.
 
 ```text
 shop-platform/
@@ -536,65 +536,65 @@ tasks.register('printBuildSettings') {
 }
 ```
 
-Chạy các lệnh:
+Run the commands:
 
 ```bash
-# Xem thông tin cấu hình của service
+# View configuration info for service
 ./gradlew :service:printBuildSettings
 
-# Ghi đè môi trường và phiên bản cho lần chạy này
+# Override environment and version for this run
 ./gradlew :service:printBuildSettings -PtargetEnvironment=staging -PreleaseVersion=2.0.0
 
-# Build các project theo task graph
+# Build projects according to the task graph
 ./gradlew build
 ```
 
-Ví dụ cho thấy mỗi thành phần có một trách nhiệm:
+This example shows each component has a clear responsibility:
 
-- `settings.gradle` xác định root project và các project con.
-- `gradle.properties` cung cấp giá trị cấu hình ban đầu.
-- Root `build.gradle` đặt group/version và repository dùng chung.
-- Plugin bổ sung các task, configuration, source set và extension cần cho từng loại project.
-- Module `service` khai báo dependency tới `domain` và có task đọc project property với mặc định.
-- Tham số `-P` ghi đè giá trị mặc định cho một lần chạy.
+- `settings.gradle` defines the root project and subprojects.
+- `gradle.properties` provides initial configuration values.
+- Root `build.gradle` sets shared group/version and repositories.
+- Plugins add the tasks, configurations, source sets, and extensions needed for each project type.
+- The `service` module declares its dependency on `domain` and defines a task reading a project property with a default.
+- The `-P` flag overrides the default value for a single run.
 
-## 10. Một số lệnh và cách kiểm tra mô hình
+## 10. Commands and Ways to Inspect the Model
 
-Khi cần hiểu project model của một build, các lệnh sau hữu ích:
+When you need to understand a build's project model, the following commands are helpful:
 
 ```bash
-# Liệt kê project trong build
+# List projects in the build
 ./gradlew projects
 
-# Liệt kê task có sẵn
+# List available tasks
 ./gradlew tasks --all
 
-# Xem thông tin chi tiết của một task
+# View detailed info for a task
 ./gradlew help --task build
 
-# Xem dependency graph
+# View the dependency graph
 ./gradlew :service:dependencies
 
-# Chạy task in thông tin project
+# Run a task that prints project info
 ./gradlew :service:printBuildSettings
 ```
 
-`projects` giúp xác nhận cấu trúc được tạo từ `settings.gradle`. `tasks --all` cho thấy plugin đã thêm những task nào. `dependencies` cho biết các dependency configuration được phân giải ra sao. Những lệnh này giúp đối chiếu mô hình mà ta nghĩ build đang có với mô hình Gradle thực sự cấu hình.
+`projects` confirms the structure created from `settings.gradle`. `tasks --all` shows which tasks plugins have added. `dependencies` shows how dependency configurations are resolved. These commands let you compare the model you think the build has against the model Gradle actually configures.
 
-## 11. Liên hệ với mô hình project của Maven
+## 11. Relation to Maven's Project Model
 
-Gradle và Maven đều có mô hình project, thuộc tính và giá trị mặc định, nhưng cách thể hiện khác nhau.
+Gradle and Maven both have a project model, properties, and default values, though they express them differently.
 
-| Khía cạnh | Gradle | Maven |
+| Aspect | Gradle | Maven |
 |---|---|---|
-| Mô hình project | Đối tượng `Project` trong build | Project Object Model (POM) |
-| Cấu hình chính | `build.gradle` hoặc `build.gradle.kts` | `pom.xml` |
-| Danh tính artifact | `group`, `name`/artifact và `version` | `groupId`, `artifactId`, `version` |
-| Thuộc tính tùy chỉnh | Gradle project properties, extension và task properties | `<properties>` trong POM |
-| Cấu hình nhiều module | `settings.gradle` với `include` | Parent POM với `<modules>` |
-| Giá trị mặc định | Gradle core và plugin conventions | POM inheritance, Super POM và plugin defaults |
+| Project model | `Project` objects in the build | Project Object Model (POM) |
+| Primary configuration | `build.gradle` or `build.gradle.kts` | `pom.xml` |
+| Artifact identity | `group`, `name`/artifact, and `version` | `groupId`, `artifactId`, and `version` |
+| Custom properties | Gradle project properties, extensions, and task properties | `<properties>` in POM |
+| Multi-module setup | `settings.gradle` with `include` | Parent POM with `<modules>` |
+| Default values | Gradle core and plugin conventions | POM inheritance, Super POM, and plugin defaults |
 
-Ví dụ thuộc tính Maven:
+Maven properties example:
 
 ```xml
 <properties>
@@ -604,20 +604,20 @@ Ví dụ thuộc tính Maven:
 </properties>
 ```
 
-Maven cung cấp các thuộc tính chuẩn như `${project.groupId}`, `${project.artifactId}` và `${project.version}` để tham chiếu thông tin project. Một số giá trị có thể được kế thừa từ parent POM hoặc Super POM. Khi cần thay đổi mặc định, hãy kiểm tra nguồn kế thừa và cấu hình plugin liên quan.
+Maven provides standard properties such as `${project.groupId}`, `${project.artifactId}`, and `${project.version}` to reference project information. Some values may be inherited from a parent POM or the Super POM. When you need to change a default, inspect inheritance sources and the relevant plugin configuration.
 
-Trong Gradle, model linh hoạt hơn thông qua đối tượng Project, plugin và extension. Trong Maven, POM có cấu trúc XML và các giá trị được hợp nhất qua cơ chế inheritance/profile. Dù dùng công cụ nào, vẫn cần xác định giá trị đến từ cấu hình hiện tại, từ parent/convention hay từ mặc định của công cụ.
+In Gradle, the model is more flexible through `Project` objects, plugins, and extensions. In Maven, the POM has an XML structure and values are merged through inheritance/profile mechanisms. Regardless of which tool is used, you still need to determine whether a value comes from the current configuration, from a parent/convention, or from tool defaults.
 
-## 12. Cách suy nghĩ khi đọc cấu hình build
+## 12. How to Think When Reading Build Configuration
 
-Khi gặp một giá trị trong build script, hãy lần lượt xác định:
+When encountering a value in a build script, determine step by step:
 
-1. Nó thuộc đối tượng nào: `Settings`, `Project`, extension, task hay project property?
-2. Thành phần nào tạo ra nó: Gradle core, plugin, convention plugin hay build script của project?
-3. Nếu không khai báo, giá trị mặc định là gì?
-4. Có nguồn nào ghi đè giá trị đó như command line, Gradle User Home, root `gradle.properties` hoặc CI environment không?
-5. Giá trị có ảnh hưởng đến task output không, và nếu có thì nó đã được mô hình hóa thành input chưa?
+1. Which object does it belong to: `Settings`, `Project`, an extension, a task, or a project property?
+2. Which component created it: Gradle core, a plugin, a convention plugin, or the project's build script?
+3. If undeclared, what is its default value?
+4. Is there any source overriding that value, such as the command line, Gradle User Home, root `gradle.properties`, or CI environment?
+5. Does the value affect task output, and if so, has it been modeled as an input?
 
-Ví dụ, `version` là thuộc tính của Project; `java.toolchain.languageVersion` thuộc extension của Java plugin; `releaseVersion` có thể là Gradle project property; `targetEnvironment` trong một task có thể là task input. Những giá trị này có thể cùng xuất hiện trong một build nhưng được quản lý bởi các phần khác nhau của model.
+For example, `version` is a `Project` property; `java.toolchain.languageVersion` belongs to the Java plugin's extension; `releaseVersion` may be a Gradle project property; `targetEnvironment` in a task may be a task input. These values can coexist in the same build while being managed by different parts of the model.
 
-Hiểu mô hình dự án và các giá trị mặc định giúp ta biết cấu hình nào thực sự có hiệu lực, tại sao hai máy có thể cho kết quả khác nhau và nên đặt một giá trị ở cấp project, plugin, task hay môi trường CI. Đây là nền tảng để xây dựng cấu hình build dễ đọc, nhất quán và có thể kiểm soát khi dự án phát triển thành nhiều module.
+Understanding the project model and default values helps determine which configuration is actually in effect, why two machines might yield different results, and whether a value belongs at the project, plugin, task, or CI environment level. This is the foundation for building readable, consistent, and controllable build configuration as a project grows into multiple modules.

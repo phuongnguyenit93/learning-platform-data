@@ -1,486 +1,486 @@
-# Quản lý nợ kiểm thử và kế hoạch xử lý dài hạn
+# Managing Test Debt and Long-Term Remediation Plans
 
-Trong quá trình phát triển, nhóm thường phải đưa ra lựa chọn để đáp ứng tiến độ: giữ lại một ca kiểm thử chậm, trì hoãn tự động hóa một luồng quan trọng, chấp nhận dữ liệu thử khó bảo trì hoặc tạm thời bỏ qua một kiểm tra đang không ổn định. Những lựa chọn này có thể hợp lý trong ngắn hạn, nhưng nếu không được ghi nhận và xử lý, chúng tích lũy thành **nợ kiểm thử (test debt)**. Nợ kiểm thử làm tăng chi phí thay đổi, kéo dài thời gian phản hồi, giảm độ tin cậy của kết quả và khiến nhóm khó biết sản phẩm đang được xác minh đến mức nào.
+During development, teams often make trade-offs to meet schedules: keeping a slow test case, deferring automation of a critical flow, accepting hard-to-maintain test data, or temporarily skipping an unstable check. These choices may be reasonable in the short term, yet if left unrecorded and unaddressed, they accumulate into **test debt**. Test debt raises the cost of change, lengthens feedback loops, lowers confidence in results, and makes it hard for teams to know how thoroughly the product is verified.
 
-Quản lý nợ kiểm thử là quá trình nhận diện, ghi nhận, đánh giá, ưu tiên và xử lý có kế hoạch những thiếu hụt hoặc vấn đề trong tài sản, quy trình và môi trường kiểm thử. Mục tiêu không phải loại bỏ mọi khoản nợ ngay lập tức. Nhóm cần hiểu khoản nợ nào đang tạo rủi ro lớn, chi phí trì hoãn ra sao, ai chịu trách nhiệm và khi nào cần xử lý. Một kế hoạch dài hạn tốt liên kết công việc giảm nợ với lộ trình sản phẩm, ngân sách kỹ thuật, rủi ro và mục tiêu chất lượng.
+Managing test debt is the process of systematically identifying, recording, evaluating, prioritizing, and remediating gaps or issues in test assets, processes, and environments. The goal is not to eliminate every debt item immediately. Teams need to understand which debt creates major risk, what the cost of delay looks like, who owns it, and when it must be addressed. A solid long-term plan aligns debt reduction with the product roadmap, engineering budget, risks, and quality objectives.
 
-## 1. Nợ kiểm thử là gì?
+## 1. What is test debt?
 
-Nợ kiểm thử là phần chi phí hoặc rủi ro kiểm thử bị đẩy sang tương lai do quyết định hiện tại hoặc do tài sản kiểm thử không được duy trì. Khoản nợ có thể xuất hiện dưới dạng kiểm tra còn thiếu, kiểm thử khó sửa, môi trường không tái tạo được, dữ liệu không đáng tin hoặc bằng chứng không còn phù hợp với phiên bản sản phẩm.
+Test debt is the testing cost or risk deferred to the future due to current decisions or unmaintained test assets. Debt can appear as missing checks, fragile tests, irreproducible environments, untrustworthy data, or evidence no longer matching the current product version.
 
-Ví dụ:
+Examples:
 
-- Một tính năng thanh toán được phát hành với kiểm thử thủ công nhưng chưa có kiểm thử hồi quy tự động. Mỗi lần sửa liên quan, nhóm phải thực hiện lại nhiều bước bằng tay.
-- Một bộ kiểm thử UI dùng selector mong manh và sleep cố định. Khi giao diện thay đổi nhỏ, nhiều ca thất bại dù hành vi sản phẩm đúng.
-- Một API thay đổi schema nhưng test fixture và tài liệu hợp đồng không được cập nhật. Kết quả kiểm thử không còn phản ánh cách consumer thực sự sử dụng API.
-- Một nhóm tạm thời bỏ qua kiểm tra phân quyền vì thiếu tài khoản theo vai trò. Về sau, nhóm không có bằng chứng đủ tin cậy cho các quyền nhạy cảm.
-- Một suite chạy quá lâu khiến lập trình viên thường bỏ qua hoặc trì hoãn chạy trước khi merge.
+- A payment feature ships with manual testing without automated regression tests. Every related fix forces the team to repeat many manual steps.
+- A UI test suite relies on brittle selectors and fixed sleeps. Minor layout edits break multiple cases even when product behavior is correct.
+- An API changes schema, yet test fixtures and contract docs remain unupdated. Test results no longer reflect how consumers actually use the API.
+- A team temporarily skips authorization checks due to missing role-based accounts. Later, the team lacks reliable evidence for sensitive permissions.
+- A suite runs so slowly that developers routinely skip or delay running it before merge.
 
-Nợ kiểm thử không chỉ là “chưa có automation”. Một bộ kiểm thử tự động lớn nhưng không ổn định, không có oracle đáng tin cậy hoặc không gắn với rủi ro cũng có thể chứa nhiều nợ. Ngược lại, một hoạt động kiểm thử thủ công được thiết kế tốt, có phạm vi rõ và phù hợp với mục tiêu không tự động trở thành nợ.
+Test debt is not simply "lacking automation." A large automated suite that is unstable, lacks reliable oracles, or is disconnected from risk can carry heavy debt. Conversely, a well-designed manual testing activity with clear scope and purpose does not automatically become debt.
 
-## 2. Phân biệt nợ kiểm thử với các loại nợ và vấn đề khác
+## 2. Distinguishing test debt from other debt and issues
 
-Nợ kiểm thử có liên hệ với nợ kỹ thuật nhưng cần được theo dõi theo góc nhìn riêng.
+Test debt connects to technical debt yet needs dedicated tracking.
 
-| Khái niệm | Trọng tâm | Ví dụ |
+| Concept | Focus | Example |
 |---|---|---|
-| Nợ kỹ thuật (technical debt) | Chi phí tương lai do thiết kế hoặc triển khai phần mềm chưa tối ưu | Module phụ thuộc chặt, mã trùng lặp, cấu trúc khó mở rộng |
-| Nợ kiểm thử (test debt) | Chi phí hoặc rủi ro do thiếu hụt, chất lượng thấp hoặc lỗi thời trong kiểm thử | Thiếu hồi quy cho quy tắc tính phí, suite flaky, test data không tái tạo |
-| Defect/lỗi sản phẩm | Hành vi hiện tại không đáp ứng yêu cầu | Đơn hàng bị tính thuế sai |
-| Rủi ro sản phẩm | Sự kiện lỗi có thể xảy ra và hậu quả tiềm tàng | Retry có thể tạo giao dịch trùng |
-| Công việc kiểm thử đang chờ | Hoạt động đã được lên kế hoạch nhưng chưa thực hiện | Chưa chạy kiểm thử tương thích trên trình duyệt mới |
+| Technical debt | Future cost from suboptimal software design or implementation | Tightly coupled modules, duplicated code, hard-to-extend structure |
+| Test debt | Cost or risk from gaps, low quality, or staleness in testing | Missing billing-rule regression, flaky suite, irreproducible test data |
+| Product defect / bug | Current behavior failing to meet requirements | Order calculates tax incorrectly |
+| Product risk | Potential failure event and its consequences | Retries could create duplicate transactions |
+| Pending test work | Planned activity not yet executed | Compatibility tests not yet run on a new browser |
 
-Một defect có thể tạo ra nợ kiểm thử nếu nhóm chỉ sửa lỗi mà không bổ sung kiểm tra ngăn tái diễn. Một khoản technical debt có thể làm phát sinh test debt nếu module khó kiểm tra hoặc không có seam để thay thế phụ thuộc. Tuy nhiên, không nên gộp tất cả vào một danh sách chung vì cách xử lý, người sở hữu và tiêu chí hoàn thành có thể khác nhau.
+A defect can create test debt if the team fixes the bug without adding checks to prevent recurrence. Technical debt can generate test debt when modules are hard to test or lack seams to substitute dependencies. Still, do not lump everything into one shared list because remediation approaches, owners, and completion criteria differ.
 
-Nợ kiểm thử cũng khác với việc kiểm thử chưa hoàn tất trong một chu kỳ. Một hoạt động bị hoãn có thời hạn, người phụ trách và lý do rõ có thể chỉ là công việc đang chờ. Nó trở thành nợ cần quản lý khi việc trì hoãn làm tăng chi phí tương lai, tạo rủi ro hoặc tiếp tục bị đẩy qua nhiều chu kỳ mà không có kế hoạch đáng tin cậy.
+Test debt also differs from incomplete testing within a cycle. A deferred activity with a clear deadline, owner, and rationale may simply be pending work. It becomes manageable debt when deferral inflates future costs, creates risk, or slips across cycles without a credible plan.
 
-## 3. Các loại nợ kiểm thử thường gặp
+## 3. Common types of test debt
 
-Phân loại giúp nhóm nhận diện nguyên nhân và chọn biện pháp xử lý phù hợp. Một khoản nợ có thể thuộc nhiều loại.
+Categorization helps teams pinpoint root causes and choose appropriate remedies. One debt item may span multiple categories.
 
-### 3.1. Nợ về độ bao phủ và phạm vi
+### 3.1. Coverage and scope debt
 
-- Thiếu kiểm thử cho yêu cầu hoặc rủi ro quan trọng.
-- Chỉ kiểm tra luồng chính, bỏ qua trường hợp biên, lỗi và quyền truy cập.
-- Thiếu kiểm thử hồi quy sau khi sửa defect.
-- Không có kiểm thử cho migration, tương thích hoặc khôi phục dữ liệu.
-- Ma trận truy vết giữa yêu cầu, rủi ro và test case không đầy đủ.
+- Missing tests for key requirements or risks.
+- Testing only happy paths while skipping boundary, error, and permission cases.
+- Missing regression tests after defect fixes.
+- Missing tests for migrations, compatibility, or data recovery.
+- Incomplete traceability matrix across requirements, risks, and test cases.
 
-### 3.2. Nợ về chất lượng và độ ổn định của test
+### 3.2. Test quality and stability debt
 
-- Flaky test thường xuyên pass/fail không nhất quán.
-- Assertion yếu, chỉ kiểm tra mã phản hồi hoặc trạng thái bề mặt.
-- Test phụ thuộc thứ tự, dữ liệu dùng chung hoặc thời gian thực.
-- Test có oracle sai hoặc expected result đã lỗi thời.
-- Nhiều ca trùng lặp nhưng không bổ sung bằng chứng.
+- Flaky tests passing and failing inconsistently.
+- Weak assertions checking only status codes or surface states.
+- Tests dependent on execution order, shared data, or wall-clock time.
+- Tests with wrong oracles or outdated expected results.
+- Redundant cases adding no new evidence.
 
-### 3.3. Nợ về tốc độ và khả năng vận hành
+### 3.3. Speed and operability debt
 
-- Suite quá chậm hoặc thường xuyên xếp hàng trong CI.
-- Setup môi trường và tải dữ liệu tốn nhiều thời gian.
-- Test chạy tuần tự dù có thể cô lập và chạy song song.
-- Báo cáo đến muộn hoặc khó xác định ca gây lỗi.
-- Quá nhiều bước thủ công làm chậm phản hồi.
+- Overly slow suites or frequent CI queuing.
+- Time-consuming environment setup and data loading.
+- Tests running sequentially despite being isolatable for parallelism.
+- Late reports or difficulty pinpointing failing cases.
+- Excessive manual steps slowing down feedback.
 
-### 3.4. Nợ về dữ liệu, môi trường và công cụ
+### 3.4. Data, environment, and tooling debt
 
-- Test data thiếu tính đại diện, chứa dữ liệu cũ hoặc khó tái tạo.
-- Không có cơ chế setup/reset/cleanup đáng tin cậy.
-- Môi trường khác biệt lớn so với bối cảnh cần xác minh.
-- Chứng chỉ, secret, quyền truy cập hoặc dependency không được quản lý tốt.
-- Công cụ kiểm thử đã lỗi thời, không còn được hỗ trợ hoặc thiếu license.
+- Unrepresentative test data, stale datasets, or hard-to-reproduce inputs.
+- Unreliable setup/reset/cleanup mechanisms.
+- Environments differing starkly from the target verification context.
+- Poorly managed certificates, secrets, permissions, or dependencies.
+- Outdated, unsupported, or under-licensed testing tools.
 
-### 3.5. Nợ về bảo trì và kiến thức
+### 3.5. Maintenance and knowledge debt
 
-- Test không có người sở hữu.
-- Tên, cấu trúc và tài liệu test khó hiểu.
-- Helper, fixture hoặc framework tự xây dựng quá phức tạp.
-- Quyết định bỏ qua kiểm thử không được ghi lại.
-- Kiến thức chỉ nằm trong một cá nhân và không có hướng dẫn chuyển giao.
+- Unowned tests.
+- Cryptic test names, structures, and documentation.
+- Overly complex custom helpers, fixtures, or frameworks.
+- Undocumented decisions to skip tests.
+- Knowledge trapped in one individual without handover docs.
 
-### 3.6. Nợ về oracle và bằng chứng
+### 3.6. Oracle and evidence debt
 
-- Không xác định rõ kết quả đúng dựa trên nguồn nào.
-- Test chỉ xác nhận thao tác hoàn tất mà không kiểm tra bất biến nghiệp vụ.
-- Log và báo cáo không gắn với build, dữ liệu hoặc môi trường.
-- Không lưu được đầu vào hoặc seed để tái hiện lỗi.
-- Kết quả test không đủ để hỗ trợ quyết định phát hành.
+- Unclear source of truth for expected outcomes.
+- Tests confirming operation completion without verifying business invariants.
+- Logs and reports untied to builds, data, or environments.
+- Inability to save inputs or seeds for bug reproduction.
+- Test results insufficient to support release decisions.
 
-## 4. Nguồn hình thành nợ kiểm thử
+## 4. How test debt accumulates
 
-Nợ kiểm thử thường tích lũy qua nhiều quyết định nhỏ thay vì một sự kiện duy nhất.
+Test debt usually builds through many small decisions rather than a single event.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Áp lực phát hành khiến nhóm cắt giảm kiểm thử mà không tạo kế hoạch bù đắp.
-- Thay đổi yêu cầu nhưng không cập nhật test case, dữ liệu và oracle.
-- Kiến trúc hoặc API thay đổi nhanh hơn khả năng bảo trì suite.
-- Tự động hóa quá sớm khi hành vi và giao diện chưa ổn định.
-- Thiếu kỹ năng hoặc thời gian dành cho thiết kế test có thể bảo trì.
-- Môi trường dùng chung, dữ liệu tranh chấp hoặc phụ thuộc ngoài không được kiểm soát.
-- CI được mở rộng nhưng không đo queue time, flaky rate và chi phí vận hành.
-- Nhóm chỉ đo số lượng test hoặc code coverage mà không đánh giá chất lượng tín hiệu.
-- Không có cơ chế sở hữu, rà soát và đóng khoản nợ.
-- Defect được sửa nhưng không cập nhật kiểm thử ngăn tái diễn.
+- Release pressure causing teams to cut testing without a backfill plan.
+- Requirement changes without updating test cases, data, and oracles.
+- Architecture or APIs evolving faster than suite maintenance capacity.
+- Automating too early before behavior and UI stabilize.
+- Insufficient skills or time dedicated to maintainable test design.
+- Shared environments, data contention, or uncontrolled external dependencies.
+- Scaling CI without tracking queue time, flaky rate, and operational cost.
+- Measuring only test counts or code coverage without judging signal quality.
+- Lack of ownership, review, and closure mechanisms for debt items.
+- Fixing defects without adding regression checks to prevent recurrence.
 
-Việc xác định nguyên nhân gốc quan trọng hơn chỉ ghi lại triệu chứng. Nếu suite chậm do môi trường khởi động lâu, viết lại assertion không giải quyết nguyên nhân. Nếu thiếu test do không có oracle nghiệp vụ, tăng số lượng test tự động có thể làm nợ lớn hơn.
+Identifying root causes matters more than logging symptoms. If a suite is slow due to slow environment startup, rewriting assertions will not fix the cause. If tests are missing due to unclear business oracles, adding more automated tests may worsen debt.
 
-## 5. Nhận diện và kiểm kê nợ kiểm thử
+## 5. Identifying and inventorying test debt
 
-Nhóm nên kiểm tra nợ kiểm thử từ nhiều nguồn:
+Teams should inspect test debt across multiple sources:
 
-- Kết quả CI: thời gian chạy, queue time, retry, flaky test, job bị bỏ qua.
-- Lịch sử defect và incident: lỗi lọt qua, lỗi tái diễn, khu vực thường phát sinh sự cố.
-- Test suite: test lỗi thời, trùng lặp, assertion yếu, test không còn liên kết với yêu cầu.
-- Quy trình phát triển: bước kiểm tra thường bị bỏ qua hoặc phải thực hiện thủ công lặp lại.
-- Môi trường và dữ liệu: setup thất bại, tài nguyên mồ côi, cấu hình khác biệt.
-- Phản hồi của nhóm: thời gian điều tra, khó khăn khi sửa test, thiếu tài liệu hoặc quyền truy cập.
-- Đánh giá rủi ro: khu vực quan trọng chưa có bằng chứng hoặc mức kiểm thử chưa phù hợp.
+- CI results: runtime, queue time, retries, flaky tests, skipped jobs.
+- Defect and incident history: escaped bugs, recurring bugs, incident-prone areas.
+- Test suites: outdated tests, duplicates, weak assertions, unlinked tests.
+- Development workflow: frequently bypassed checks or repetitive manual steps.
+- Environments and data: setup failures, orphaned resources, configuration drift.
+- Team feedback: investigation time, difficulty modifying tests, missing docs or permissions.
+- Risk assessments: critical areas lacking evidence or mismatched test depth.
 
-Một phiên kiểm kê nên có đại diện từ phát triển, QA, vận hành và chủ sở hữu nghiệp vụ khi cần. Có thể rà soát theo thành phần, hành trình người dùng, loại kiểm thử hoặc pipeline.
+An inventory session should involve development, QA, operations, and business owners as needed. Reviews can be organized by component, user journey, test type, or pipeline.
 
-### 5.1. Viết khoản nợ có thể hành động
+### 5.1. Writing actionable debt items
 
-Một khoản nợ cần mô tả cụ thể:
+A debt item needs concrete details:
 
-1. Tình trạng hiện tại và phạm vi bị ảnh hưởng.
-2. Hành vi hoặc bằng chứng đang thiếu/kém chất lượng.
-3. Nguyên nhân hoặc quyết định dẫn đến tình trạng đó.
-4. Tác động hiện tại và chi phí có thể phát sinh.
-5. Rủi ro nếu tiếp tục trì hoãn.
-6. Biện pháp xử lý và tiêu chí hoàn thành.
+1. Current state and affected scope.
+2. Missing or degraded behavior or evidence.
+3. Root cause or decision leading to this state.
+4. Current impact and accruing costs.
+5. Risk of continued deferral.
+6. Remediation approach and completion criteria.
 
-Ví dụ mô tả chưa tốt: “Cần cải thiện test thanh toán”.
+Poor description example: "Improve payment tests."
 
-Ví dụ có thể hành động: “Các ca retry thanh toán hiện dùng chung một đơn hàng và không xác minh số giao dịch cuối cùng. Khi chạy song song, kết quả không ổn định và có nguy cơ bỏ sót giao dịch trùng. Cần tạo dữ liệu riêng theo test run, kiểm tra idempotency và đối soát số giao dịch trong integration suite.”
+Actionable example: "Payment retry cases currently share one order record and fail to verify final transaction counts. Under parallel runs, results are unstable and risk missing duplicate transactions. Need per-run isolated data, idempotency checks, and transaction-count reconciliation in the integration suite."
 
-## 6. Cấu trúc sổ theo dõi nợ kiểm thử
+## 6. Structure of a test debt register
 
-Sổ nợ kiểm thử (test debt register) là nơi ghi nhận các khoản nợ, đánh giá, chủ sở hữu và kế hoạch xử lý. Có thể dùng bảng tính, công cụ quản lý công việc hoặc hệ thống quản lý chất lượng.
+A test debt register captures debt items, assessments, owners, and remediation plans. It can live in a spreadsheet, work tracker, or quality management system.
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| Debt ID | Mã định danh duy nhất |
-| Tiêu đề | Mô tả ngắn, cụ thể |
-| Loại nợ | Bao phủ, độ ổn định, tốc độ, dữ liệu/môi trường, bảo trì, oracle/bằng chứng |
-| Thành phần/phạm vi | Module, API, hành trình, suite hoặc pipeline liên quan |
-| Mô tả hiện trạng | Bằng chứng về vấn đề đang tồn tại |
-| Nguyên nhân | Quyết định hoặc điều kiện dẫn đến khoản nợ |
-| Rủi ro liên quan | Risk ID hoặc hậu quả nếu không xử lý |
-| Mức độ/ưu tiên | Mức ưu tiên và căn cứ |
-| Chi phí hiện tại | Thời gian chạy, điều tra, thao tác thủ công hoặc sửa chữa |
-| Chi phí xử lý ước tính | Nỗ lực, phụ thuộc và nguồn lực cần thiết |
-| Chủ sở hữu | Người chịu trách nhiệm theo dõi đến khi đóng |
-| Kế hoạch | Các bước, mốc thời gian và phụ thuộc |
-| Tiêu chí hoàn thành | Bằng chứng để xác nhận nợ đã được xử lý |
-| Rủi ro còn lại | Phần chưa thể loại bỏ sau xử lý |
-| Trạng thái/ngày rà soát | Mới, đã ưu tiên, đang xử lý, bị chặn, đã đóng; thời điểm cập nhật |
+| Debt ID | Unique identifier |
+| Title | Brief, concrete description |
+| Debt category | Coverage, stability, speed, data/environment, maintenance, oracle/evidence |
+| Component / scope | Related module, API, journey, suite, or pipeline |
+| Current state | Evidence of the existing problem |
+| Root cause | Decision or condition creating the debt |
+| Related risks | Risk ID or consequences if unaddressed |
+| Severity / priority | Priority level and rationale |
+| Current cost | Runtime, investigation, manual effort, or rework cost |
+| Estimated fix cost | Required effort, dependencies, and resources |
+| Owner | Person responsible for tracking to closure |
+| Plan | Steps, milestones, and dependencies |
+| Completion criteria | Evidence confirming the debt is resolved |
+| Residual risk | Uneliminated portion after remediation |
+| Status / review date | New, prioritized, in progress, blocked, closed; update timestamp |
 
-Không nên biến register thành một danh sách dài không có chủ sở hữu. Mỗi khoản nợ đang hoạt động cần người chịu trách nhiệm, ngày rà soát tiếp theo và quyết định rõ về thứ tự ưu tiên.
+Do not let the register become a long list with no owners. Every active debt item needs an accountable owner, a next review date, and an explicit priority decision.
 
-## 7. Đánh giá mức độ và ưu tiên nợ kiểm thử
+## 7. Evaluating severity and prioritizing test debt
 
-Không phải khoản nợ nào cũng cần xử lý ngay. Nhóm cần đánh giá cả tác động của nợ và chi phí tiếp tục mang nó.
+Not every debt item needs immediate resolution. Teams must weigh both the impact of the debt and the cost of carrying it.
 
-Các yếu tố nên xem xét:
+Factors to consider:
 
-- **Rủi ro sản phẩm:** Nợ có làm giảm khả năng phát hiện lỗi nghiêm trọng không?
-- **Tần suất sử dụng:** Vấn đề ảnh hưởng đến mỗi pull request, mỗi lần phát hành hay chỉ một hoạt động hiếm?
-- **Mức độ cản trở:** Nó làm chậm phát triển, điều tra hoặc quyết định phát hành đến đâu?
-- **Khả năng tích lũy:** Chi phí có tăng theo số lượng tính năng, dữ liệu hoặc thay đổi không?
-- **Phạm vi ảnh hưởng:** Một nhóm hay nhiều nhóm phụ thuộc vào tài sản này?
-- **Khả năng khắc phục:** Có thể xử lý trong phạm vi nhỏ hay cần thay đổi kiến trúc/môi trường?
-- **Chi phí trì hoãn:** Nếu chờ thêm một quý hoặc một phiên bản, chi phí và rủi ro tăng ra sao?
-- **Cửa sổ cơ hội:** Có thay đổi kiến trúc, migration hoặc dự án nền tảng nào giúp xử lý thuận lợi hơn không?
-- **Yêu cầu bắt buộc:** Có nghĩa vụ bảo mật, an toàn, tuân thủ hoặc hợp đồng cần đáp ứng không?
+- **Product risk:** does the debt weaken detection of severe failures?
+- **Usage frequency:** does it impact every pull request, every release, or a rare activity?
+- **Friction level:** how much does it slow development, investigation, or release decisions?
+- **Compounding effect:** does cost grow with more features, data, or changes?
+- **Blast radius:** does one team or multiple teams depend on this asset?
+- **Fixability:** can it be fixed locally or does it require architectural/environment changes?
+- **Cost of delay:** if deferred another quarter or release, how do cost and risk grow?
+- **Opportunity windows:** are there upcoming refactors, migrations, or platform projects making remediation easier?
+- **Mandatory requirements:** are there security, safety, compliance, or contractual obligations?
 
-### 7.1. Ma trận ưu tiên tham khảo
+### 7.1. Reference prioritization matrix
 
-| Mức | Đặc điểm | Hướng xử lý |
+| Level | Characteristics | Course of Action |
 |---|---|---|
-| P0 – Khẩn cấp | Làm mất khả năng phát hiện rủi ro nghiêm trọng, gây nguy cơ an toàn/dữ liệu hoặc làm cổng phát hành không đáng tin | Xử lý ngay hoặc áp dụng biện pháp giảm thiểu trước khi tiếp tục hoạt động bị ảnh hưởng |
-| P1 – Cao | Gây flaky thường xuyên, lỗi lọt ở luồng quan trọng hoặc chi phí vận hành lớn | Đưa vào chu kỳ gần nhất với người phụ trách và mốc cụ thể |
-| P2 – Trung bình | Làm chậm một phần quy trình hoặc gây chi phí bảo trì đáng kể nhưng có biện pháp tạm thời | Lập kế hoạch theo quý hoặc gắn với thay đổi liên quan |
-| P3 – Thấp | Tác động nhỏ, phạm vi hẹp hoặc chi phí trì hoãn thấp | Theo dõi và xử lý khi có cơ hội phù hợp |
+| P0 – Critical | Eliminates detection of severe risk, creates safety/data hazard, or makes release gates untrustworthy | Fix immediately or apply mitigations before continuing affected work |
+| P1 – High | Causes frequent flakiness, escaped bugs in critical flows, or high operational cost | Schedule in the nearest cycle with an owner and firm milestone |
+| P2 – Medium | Slows part of the workflow or creates notable maintenance cost, with temporary workarounds | Plan quarterly or tie to related changes |
+| P3 – Low | Minor impact, narrow scope, or low cost of delay | Monitor and address opportunistically |
 
-Đây là ví dụ về cách phân loại, không phải quy tắc chung cho mọi tổ chức. Rủi ro rất nghiêm trọng có thể cần xử lý dù khoản nợ chỉ xuất hiện ở một ca ít chạy. Ngược lại, một test chậm vài giây có thể không đáng ưu tiên nếu không ảnh hưởng đáng kể đến phản hồi.
+This is a classification example, not a universal rule. A critical risk may need addressing even if the debt sits in a rarely run case. Conversely, a test running a few seconds slow may not merit priority if it barely affects feedback.
 
-### 7.2. Ước lượng chi phí trì hoãn
+### 7.2. Estimating cost of delay
 
-Có thể ước lượng chi phí trì hoãn bằng cách xem xét:
+Cost of delay can be estimated by looking at:
 
-- Thời gian thủ công lặp lại mỗi chu kỳ.
-- Thời gian điều tra flaky test hoặc cảnh báo giả.
-- Chi phí chạy lại pipeline và thời gian chờ của nhóm.
-- Xác suất và hậu quả của lỗi có thể lọt qua.
-- Số nhóm hoặc sản phẩm bị ảnh hưởng.
-- Chi phí sửa sau này khi số lượng phụ thuộc tăng.
+- Repetitive manual hours per cycle.
+- Time investigating flaky tests or false alarms.
+- Pipeline rerun costs and team wait times.
+- Probability and consequence of potential escaped defects.
+- Number of affected teams or products.
+- Higher future fix costs as dependencies grow.
 
-Ví dụ, một bộ kiểm thử thủ công mất 4 giờ cho mỗi lần phát hành và phát hành hai lần mỗi tháng sẽ tiêu tốn khoảng 8 giờ thao tác mỗi tháng. Con số này chưa bao gồm thời gian điều phối và rủi ro bỏ sót. Nếu tự động hóa phù hợp mất 3 ngày và cần bảo trì 2 giờ mỗi tháng, nhóm có thể so sánh thời gian đầu tư với lợi ích dài hạn. Tuy nhiên, nếu luồng có tác động tài chính lớn, giảm rủi ro có thể quan trọng hơn tiết kiệm thời gian.
+For example, a manual regression suite taking 4 hours per release across two monthly releases consumes ~8 labor hours monthly, excluding coordination overhead and missed-bug risk. If targeted automation takes 3 days upfront and 2 monthly maintenance hours, the team can weigh investment against multi-month savings—while factoring in that for high financial impact flows, risk reduction can outweigh time savings.
 
-Không cần giả vờ rằng mọi lợi ích đều quy đổi chính xác thành tiền. Hãy nêu giả định, khoảng ước lượng và yếu tố định tính để người ra quyết định hiểu căn cứ.
+Do not pretend every benefit converts cleanly into dollars. State assumptions, estimate ranges, and qualitative factors so decision-makers understand the rationale.
 
-## 8. Chọn chiến lược xử lý cho từng loại nợ
+## 8. Choosing remediation strategies by debt type
 
-Một khoản nợ có thể được xử lý theo nhiều cách. Không phải lúc nào cũng cần viết thêm test; đôi khi cần sửa oracle, thay môi trường hoặc loại bỏ ca không còn giá trị.
+A debt item can be resolved in several ways. Writing more tests is not always the answer; sometimes you must fix oracles, change environments, or remove obsolete cases.
 
-### 8.1. Bổ sung kiểm thử còn thiếu
+### 8.1. Adding missing tests
 
-Phù hợp khi yêu cầu hoặc rủi ro quan trọng chưa có bằng chứng. Cần xác định test level, test oracle, dữ liệu, trường hợp biên và liên kết với yêu cầu/rủi ro. Ưu tiên kiểm tra gần nơi logic được thực hiện, sau đó bổ sung kiểm thử tích hợp hoặc đầu cuối khi cần xác nhận phối hợp.
+Appropriate when key requirements or risks lack evidence. Define test level, test oracle, data, boundary cases, and requirement/risk links. Prioritize checks close to where logic executes, adding integration or end-to-end checks when coordination needs verification.
 
-### 8.2. Sửa hoặc thiết kế lại flaky test
+### 8.2. Fixing or redesigning flaky tests
 
-Điều tra nguyên nhân như dữ liệu dùng chung, thời gian, sleep cố định, race condition hoặc phụ thuộc ngoài. Sửa nguyên nhân gốc, giữ bằng chứng trước/sau và xác nhận ổn định qua số lần chạy phù hợp. Không chỉ tăng retry hoặc tăng timeout để che vấn đề.
+Investigate causes like shared data, timing, fixed sleeps, race conditions, or external dependencies. Fix root causes, preserve before/after evidence, and verify stability across adequate repeat runs. Never mask issues merely by adding retries or inflating timeouts.
 
-### 8.3. Tái cấu trúc test suite
+### 8.3. Refactoring the test suite
 
-Tách test lớn thành các ca có mục tiêu rõ, loại bỏ trùng lặp có căn cứ, chuyển kiểm tra xuống cấp độ nhanh hơn khi phù hợp và chuẩn hóa helper/fixture. Cần bảo đảm phạm vi rủi ro vẫn được bao phủ sau khi thay đổi.
+Split monolithic tests into focused cases, prune justified duplicates, shift checks to faster layers where suitable, and standardize helpers/fixtures. Ensure risk coverage remains intact afterward.
 
-### 8.4. Cải thiện test data và môi trường
+### 8.4. Improving test data and environments
 
-Tạo factory, seed có phiên bản, namespace riêng, cơ chế reset và môi trường dùng một lần. Kiểm soát secret, chứng chỉ, quyền truy cập và dependency. Đo setup time để xác nhận cải tiến có tác động.
+Build factories, versioned seeds, isolated namespaces, reset mechanisms, and ephemeral environments. Manage secrets, certificates, permissions, and dependencies. Measure setup time to verify improvements took effect.
 
-### 8.5. Cải thiện oracle và assertion
+### 8.5. Improving oracles and assertions
 
-Đối chiếu expected result với quy tắc nghiệp vụ hoặc nguồn độc lập. Thay assertion bề mặt bằng kiểm tra bất biến và trạng thái cuối quan trọng. Nếu chưa có oracle đủ tin cậy, cần làm rõ yêu cầu hoặc bổ sung người có chuyên môn xác nhận.
+Cross-check expected results against business rules or authoritative sources. Replace superficial checks with business invariant and critical final-state assertions. If no trustworthy oracle exists, clarify requirements or bring in domain experts.
 
-### 8.6. Tự động hóa có chọn lọc
+### 8.6. Selective automation
 
-Tự động hóa các thao tác lặp lại, có kết quả xác định và giá trị phản hồi cao. Giữ kiểm thử thủ công hoặc thăm dò cho hoạt động cần phán đoán, khám phá hoặc đánh giá trải nghiệm. Không dùng tỷ lệ tự động hóa làm mục tiêu thay thế cho mức bao phủ rủi ro.
+Automate repetitive tasks with deterministic outcomes and high feedback value. Keep manual or exploratory testing for activities requiring judgment, discovery, or UX assessment. Do not substitute automation percentage targets for risk coverage.
 
-### 8.7. Thay thế hoặc loại bỏ test lỗi thời
+### 8.7. Replacing or removing obsolete tests
 
-Nếu một ca không còn phù hợp với hành vi sản phẩm, hãy xác minh rằng yêu cầu đã thay đổi và không còn rủi ro cần kiểm tra trước khi xóa. Nếu ca bị trùng lặp, xác định ca hoặc lớp kiểm thử khác đang cung cấp bằng chứng tương đương. Ghi lại lý do loại bỏ và cập nhật liên kết truy vết.
+If a case no longer matches product behavior, verify requirements changed and no remaining risk exists before deleting. If redundant, identify which other case or layer provides equivalent evidence. Log removal rationale and update traceability links.
 
-### 8.8. Chấp nhận có thời hạn
+### 8.8. Time-bound acceptance
 
-Một số khoản nợ không thể xử lý ngay. Có thể chấp nhận tạm thời nếu rủi ro còn lại được hiểu, có biện pháp bù đắp, người có thẩm quyền chấp thuận và ngày rà soát. Chấp nhận không có thời hạn hoặc không có chủ sở hữu thường khiến nợ bị lãng quên.
+Some debt cannot be fixed immediately. Temporary acceptance is valid if residual risk is understood, compensating controls exist, an authorized role approves, and a review date is set. Indefinite or unowned acceptance usually causes debt to be forgotten.
 
-## 9. Xây dựng kế hoạch xử lý dài hạn
+## 9. Building a long-term remediation plan
 
-Kế hoạch dài hạn cần chia khoản nợ thành các đợt có thể thực hiện, gắn với lộ trình sản phẩm và năng lực nhóm. Một kế hoạch tổng quát có thể gồm các bước:
+A long-term plan breaks debt into executable phases aligned with the product roadmap and team capacity. A general plan includes:
 
-1. **Thiết lập đường cơ sở:** Đo hiện trạng về phạm vi, flaky rate, feedback time, chi phí thủ công và lỗi lọt.
-2. **Lập danh mục:** Ghi từng khoản nợ, nguyên nhân, rủi ro, chi phí và chủ sở hữu.
-3. **Ưu tiên:** Chọn khoản nợ có tác động lớn và chi phí trì hoãn cao.
-4. **Xác định mục tiêu:** Nêu kết quả mong đợi, không chỉ liệt kê task.
-5. **Chia giai đoạn:** Xử lý biện pháp khẩn cấp, cải thiện nền tảng, mở rộng phạm vi và tối ưu hóa.
-6. **Phân bổ nguồn lực:** Dành năng lực cố định hoặc ngân sách theo quý cho công việc giảm nợ.
-7. **Liên kết với roadmap:** Kết hợp xử lý nợ với refactor, migration, thay đổi API hoặc nâng cấp hạ tầng.
-8. **Đo kết quả:** So sánh với đường cơ sở và kiểm tra chất lượng bằng chứng sau cải tiến.
-9. **Rà soát lại:** Điều chỉnh ưu tiên khi rủi ro, sản phẩm hoặc dữ liệu vận hành thay đổi.
+1. **Establish baseline:** measure current coverage, flaky rate, feedback time, manual cost, and defect escapes.
+2. **Build inventory:** log each item, root cause, risk, cost, and owner.
+3. **Prioritize:** select items with high impact and high cost of delay.
+4. **Define goals:** state expected outcomes rather than listing bare tasks.
+5. **Phase the work:** sequence urgent mitigations, platform stabilization, coverage expansion, and optimization.
+6. **Allocate resources:** dedicate fixed capacity or quarterly budget to debt reduction.
+7. **Align with roadmap:** bundle debt fixes with refactors, migrations, API edits, or infra upgrades.
+8. **Measure outcomes:** compare against baseline and verify post-fix evidence quality.
+9. **Re-evaluate:** adjust priorities as risks, product, or operational data evolve.
 
-Kế hoạch cần thể hiện cả công việc chủ động và công việc giảm nợ phát sinh trong quá trình phát triển. Nếu chỉ xử lý nợ cũ nhưng liên tục tạo nợ mới với tốc độ cao hơn, tổng nợ sẽ không giảm.
+The plan must cover both proactive work and ongoing debt emerging during development. Fixing old debt while creating new debt faster will never shrink total debt.
 
-## 10. Chia kế hoạch thành các giai đoạn
+## 10. Phasing the plan into stages
 
-Một lộ trình tham khảo:
+A reference roadmap:
 
-| Giai đoạn | Mục tiêu | Công việc điển hình | Bằng chứng hoàn thành |
+| Phase | Objective | Typical Work | Completion Evidence |
 |---|---|---|---|
-| 0. Kiểm soát rủi ro tức thời | Ngăn nợ tạo nguy cơ nghiêm trọng | Bổ sung kiểm tra tối thiểu, chặn thao tác nguy hiểm, xác nhận rủi ro còn lại | Rủi ro khẩn cấp có biện pháp và người chấp nhận |
-| 1. Ổn định nền tảng | Khôi phục niềm tin vào pipeline | Sửa flaky test, dữ liệu dùng chung, setup/reset và báo cáo lỗi | Flaky rate giảm, test có thể tái hiện, cleanup đạt |
-| 2. Khôi phục bằng chứng | Bao phủ các yêu cầu/rủi ro quan trọng còn thiếu | Bổ sung test oracle, regression, contract và kiểm thử quyền | Rủi ro ưu tiên có test result và traceability |
-| 3. Giảm chi phí vận hành | Rút ngắn phản hồi và bảo trì | Song song hóa, tối ưu setup, loại trùng lặp, cải thiện helper | P95 feedback time và effort bảo trì giảm |
-| 4. Duy trì và phòng ngừa | Ngăn nợ tái tích lũy | Quality gate, review, debt budget, định kỳ rà soát | Nợ mới được ghi nhận, ưu tiên và xử lý trong SLA nội bộ |
+| 0. Immediate risk containment | Prevent debt from causing severe hazards | Add minimal checks, block risky actions, confirm residual risk | Critical risks have mitigations and authorized sign-off |
+| 1. Platform stabilization | Restore trust in the pipeline | Fix flaky tests, shared data, setup/reset, and error reporting | Flaky rate drops, tests reproduce reliably, cleanup passes |
+| 2. Evidence restoration | Cover missing critical requirements/risks | Add test oracles, regression, contracts, and authorization checks | Priority risks have test results and traceability |
+| 3. Operational cost reduction | Shorten feedback and maintenance | Parallelize, optimize setup, remove duplicates, improve helpers | P95 feedback time and maintenance effort drop |
+| 4. Sustainment and prevention | Prevent debt re-accumulation | Quality gates, reviews, debt budgets, periodic audits | New debt logged, prioritized, and resolved within internal SLAs |
 
-Không nhất thiết phải hoàn thành toàn bộ một giai đoạn trước khi bắt đầu giai đoạn khác. Một khoản nợ nghiêm trọng có thể được xử lý song song với việc ổn định nền tảng. Lộ trình cần phản ánh phụ thuộc và năng lực thực tế.
+You do not need to finish an entire phase before starting the next. A critical debt item can run parallel to platform stabilization. Roadmaps must reflect real dependencies and capacity.
 
-## 11. Đặt mục tiêu và tiêu chí hoàn thành cho khoản nợ
+## 11. Setting goals and completion criteria for debt items
 
-Mỗi khoản nợ cần tiêu chí hoàn thành có thể xác minh. Tránh tiêu chí như “test tốt hơn” hoặc “đã refactor”.
+Each debt item requires verifiable completion criteria. Avoid vague goals like "better tests" or "refactored."
 
-Ví dụ:
+Examples:
 
-| Khoản nợ | Tiêu chí hoàn thành minh họa |
+| Debt Item | Illustrative Completion Criteria |
 |---|---|
-| Thiếu hồi quy cho thanh toán | Các trường hợp retry, timeout, giao dịch trùng và trạng thái cuối có test; kết quả gắn với build và risk ID |
-| Flaky UI test | Nguyên nhân gốc được sửa; chạy lặp trong điều kiện kiểm soát đạt ngưỡng ổn định đã thống nhất; không còn retry che giấu fail |
-| Suite chậm | P95 feedback time giảm so với baseline trong cùng nhóm job mà không giảm phạm vi rủi ro bắt buộc |
-| Test data dùng chung | Mỗi worker có namespace hoặc dữ liệu riêng; chạy song song không tranh chấp; cleanup được xác minh |
-| Oracle lỗi thời | Expected result có nguồn nghiệp vụ được xác nhận; assertion kiểm tra kết quả có ý nghĩa |
-| Test không có chủ sở hữu | Người sở hữu và tài liệu vận hành được xác định; quy trình cập nhật khi sản phẩm thay đổi rõ ràng |
+| Missing payment regression | Retry, timeout, duplicate transaction, and final-state cases have tests; results linked to build and risk ID |
+| Flaky UI tests | Root cause fixed; repeated runs under controlled conditions meet agreed stability threshold; no retries hiding failures |
+| Slow suite | P95 feedback time drops vs. baseline on same job set without shrinking mandatory risk scope |
+| Shared test data | Each worker has isolated namespace/data; parallel runs show zero contention; cleanup verified |
+| Outdated oracle | Expected results have confirmed business source; assertions verify meaningful outcomes |
+| Unowned tests | Owner and operational docs assigned; update process on product change is clear |
 
-Tiêu chí nên gồm cả chất lượng và vận hành. Một test mới được viết nhưng không chạy trong CI hoặc không ai chịu trách nhiệm vẫn có thể trở thành nợ tiếp theo.
+Criteria should cover both quality and operability. A newly written test not running in CI or lacking an owner becomes tomorrow's debt.
 
-## 12. Phân bổ năng lực và ngân sách giảm nợ
+## 12. Allocating capacity and debt-reduction budget
 
-Nếu công việc giảm nợ chỉ được làm khi còn thời gian, nó thường bị đẩy lùi bởi tính năng mới. Nhóm nên dành năng lực rõ ràng cho bảo trì và cải thiện kiểm thử.
+If debt reduction happens only "when spare time exists," it always loses to new features. Teams must dedicate explicit capacity to test maintenance and improvement.
 
-Một số cách:
+Approaches:
 
-- Dành một phần năng lực mỗi sprint hoặc mỗi quý cho các khoản nợ ưu tiên.
-- Tạo epic hoặc initiative riêng để nhóm theo dõi tiến độ dài hạn.
-- Gắn công việc giảm nợ với thay đổi sản phẩm liên quan để giảm chi phí chuyển ngữ cảnh.
-- Đưa sửa lỗi flaky nghiêm trọng vào tiêu chí hoàn thành của nhóm sở hữu test.
-- Bố trí chuyên gia nền tảng cho test infrastructure, data và CI khi nhiều nhóm cùng phụ thuộc.
-- Dự trù chi phí license, runner, môi trường và lưu trữ artifact.
+- Reserve a share of capacity every sprint or quarter for priority debt.
+- Create dedicated epics or initiatives to track long-term progress.
+- Pair debt cleanup with related product changes to cut context switching.
+- Include fixing critical flaky tests in the owning team's definition of done.
+- Assign platform specialists for shared test infrastructure, data, and CI across dependent teams.
+- Budget for licenses, runners, environments, and artifact storage.
 
-Không cần áp dụng một tỷ lệ ngân sách cố định cho mọi tổ chức. Tỷ lệ phù hợp phụ thuộc tốc độ thay đổi, mức nợ hiện tại, mức rủi ro và độ trưởng thành của quy trình. Điều quan trọng là nguồn lực phải được nhìn thấy trong kế hoạch và được bảo vệ trước các ưu tiên ngắn hạn.
+Do not enforce a rigid budget percentage across all organizations. Suitable allocation depends on change rate, current debt levels, risk, and process maturity. What matters is making resources visible in plans and protected from short-term pressures.
 
-### 12.1. Cân bằng nợ cũ và nợ mới
+### 12.1. Balancing old debt vs. new debt
 
-Nhóm có thể theo dõi:
+Teams can track:
 
-- Nợ được tạo mới trong kỳ.
-- Nợ được xử lý hoặc đóng trong kỳ.
-- Tổng nợ theo mức ưu tiên và loại.
-- Tuổi trung vị và tuổi P90 của khoản nợ đang mở.
-- Tỷ lệ khoản nợ quá hạn so với kế hoạch.
+- New debt created in the period.
+- Debt resolved or closed in the period.
+- Total debt by priority and category.
+- Median and P90 age of open debt items.
+- Percentage of debt items overdue against plan.
 
-Nếu số khoản nợ mới tăng liên tục, cần tìm nguyên nhân trong quy trình: entry criteria không rõ, review test thiếu, lịch phát hành không có thời gian kiểm chứng hoặc môi trường không được duy trì. Không chỉ tăng số giờ sửa nợ mà bỏ qua cơ chế tạo ra nợ.
+If new debt keeps climbing, examine process causes: unclear entry criteria, weak test reviews, release schedules lacking verification time, or unmaintained environments. Do not just add fix hours while ignoring debt-creation mechanisms.
 
-## 13. Quản trị và quyền quyết định
+## 13. Governance and decision authority
 
-Quản lý nợ kiểm thử cần phân định trách nhiệm.
+Test debt management requires clear accountability.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| Chủ sở hữu sản phẩm/nghiệp vụ | Xác định hậu quả nghiệp vụ và ưu tiên rủi ro |
-| QA/test lead | Điều phối kiểm kê, đánh giá bằng chứng và đề xuất kế hoạch xử lý |
-| Nhóm phát triển | Sửa test, cải thiện khả năng kiểm thử và ngăn tái diễn |
-| Chủ sở hữu test infrastructure | Quản lý framework, runner, môi trường và dữ liệu dùng chung |
-| Vận hành/SRE | Đánh giá tác động vận hành, khả năng quan sát và phục hồi |
-| Quản lý kỹ thuật | Phân bổ năng lực, giải quyết phụ thuộc và theo dõi roadmap |
-| Người có thẩm quyền chấp nhận rủi ro | Phê duyệt khoản nợ chưa thể xử lý và thời hạn xem xét lại |
+| Product / business owner | Define business consequences and risk priorities |
+| QA / test lead | Coordinate inventory, evaluate evidence, and propose remediation plans |
+| Development team | Fix tests, improve testability, and prevent recurrence |
+| Test infrastructure owner | Manage shared frameworks, runners, environments, and data |
+| Operations / SRE | Assess operational impact, observability, and recovery |
+| Engineering manager | Allocate capacity, resolve dependencies, and track roadmap |
+| Risk-accepting authority | Approve deferred debt and set re-evaluation deadlines |
 
-Một khoản nợ có thể cần nhiều nhóm tham gia, nhưng phải có một người chịu trách nhiệm điều phối đến khi đóng. Người thực hiện sửa chữa không nhất thiết là người có quyền chấp nhận rủi ro còn lại.
+A debt item may involve several teams, yet one owner must coordinate it until closed. Implementers of fixes are not necessarily authorized to accept residual risk.
 
-### 13.1. Cơ chế chấp nhận nợ có kiểm soát
+### 13.1. Controlled debt acceptance mechanism
 
-Khi quyết định trì hoãn, cần ghi:
+When deciding to defer, record:
 
-- Lý do và lợi ích của việc trì hoãn.
-- Rủi ro hiện tại và hậu quả nếu xảy ra.
-- Biện pháp bù đắp tạm thời, như kiểm thử thủ công bổ sung hoặc giám sát tăng cường.
-- Người có thẩm quyền chấp nhận.
-- Chủ sở hữu xử lý và mốc thời gian.
-- Điều kiện buộc phải xử lý sớm hơn, ví dụ có incident hoặc thay đổi kiến trúc.
+- Rationale and benefit of deferral.
+- Current risk and potential consequences.
+- Temporary compensating controls, such as extra manual checks or heightened monitoring.
+- Authorized approver.
+- Remediation owner and target timeline.
+- Triggers forcing earlier remediation, such as incidents or architectural shifts.
 
-Không nên chấp nhận vô thời hạn một khoản nợ làm mất bằng chứng về an toàn, bảo mật hoặc nghĩa vụ bắt buộc. Nếu rủi ro vượt ngưỡng chấp nhận, cần dừng hoặc giới hạn hoạt động bị ảnh hưởng cho đến khi có biện pháp phù hợp.
+Never indefinitely accept debt that removes evidence for safety, security, or mandatory obligations. If risk exceeds acceptable thresholds, halt or limit affected operations until proper controls exist.
 
-## 14. Đo lường hiệu quả xử lý nợ kiểm thử
+## 14. Measuring effectiveness of test debt remediation
 
-Đo lường cần cho biết khoản nợ đã giảm và tác động có cải thiện hay không. Một số chỉ số hữu ích:
+Measurement must show whether debt declined and outcomes improved. Useful metrics include:
 
-### 14.1. Chỉ số danh mục nợ
+### 14.1. Debt portfolio metrics
 
-- Số khoản nợ đang mở theo loại và mức ưu tiên.
-- Tổng effort ước tính để xử lý.
-- Tuổi trung vị/P90 của khoản nợ.
-- Tỷ lệ khoản nợ có chủ sở hữu và ngày rà soát.
-- Tỷ lệ khoản nợ được đóng đúng mốc kế hoạch.
-- Số nợ mới so với số nợ được xử lý trong kỳ.
+- Open debt items by category and priority.
+- Total estimated effort to resolve.
+- Median/P90 age of debt items.
+- Share of debt items with owners and review dates.
+- Share of debt closed on schedule.
+- Newly created vs. resolved debt per period.
 
-### 14.2. Chỉ số chất lượng kiểm thử
+### 14.2. Test quality metrics
 
-- Flaky failure rate và retry recovery rate.
-- Tỷ lệ cảnh báo giả đã xác nhận.
-- Số lỗi lọt qua các giai đoạn và lỗi tái diễn.
-- Tỷ lệ rủi ro ưu tiên có bằng chứng kiểm thử phù hợp.
-- Tỷ lệ test có oracle, dữ liệu và chủ sở hữu rõ.
-- Tỷ lệ test bị skip/quarantine và thời gian tồn tại của chúng.
+- Flaky failure rate and retry recovery rate.
+- Confirmed false-alarm rate.
+- Defects escaping across phases and recurring bugs.
+- Share of prioritized risks backed by adequate test evidence.
+- Share of tests with clear oracles, data, and owners.
+- Share of skipped/quarantined tests and their lifespan.
 
-### 14.3. Chỉ số hiệu quả quy trình
+### 14.3. Process efficiency metrics
 
 - P50/P90/P95 feedback time.
-- Queue time, setup time và execution time.
-- Thời gian triage và tái hiện lỗi.
-- Thời gian bảo trì test theo sprint hoặc quý.
-- Tỷ lệ pipeline bị chặn do môi trường so với lỗi sản phẩm.
-- Thời gian từ khi phát hiện khoản nợ đến khi có quyết định và chủ sở hữu.
+- Queue time, setup time, and execution time.
+- Triage and reproduction time.
+- Test maintenance hours per sprint or quarter.
+- Share of pipelines blocked by environment vs. product bugs.
+- Time from debt discovery to decision and owner assignment.
 
-Không nên tối ưu một chỉ số riêng lẻ. Flaky rate có thể giảm vì nhóm cách ly quá nhiều test; execution time có thể giảm vì bỏ các ca quan trọng. Cần đọc chỉ số cùng phạm vi bao phủ, rủi ro, lỗi lọt và chất lượng bằng chứng.
+Do not optimize one metric in isolation. Flaky rates can drop by quarantining too many tests; execution time can drop by cutting vital cases. Read metrics alongside coverage, risk, escaped bugs, and evidence quality.
 
-## 15. Tích hợp quản lý nợ vào quy trình thay đổi
+## 15. Integrating debt management into the change workflow
 
-Nợ kiểm thử cần được xem xét khi thay đổi sản phẩm hoặc quy trình có thể tạo thêm chi phí tương lai.
+Test debt must be examined whenever product or process changes create future costs.
 
-Trước khi merge hoặc phát hành, nhóm có thể hỏi:
+Before merging or releasing, teams can ask:
 
-- Thay đổi này có tạo rủi ro mới chưa được kiểm thử không?
-- Có test cũ nào cần cập nhật hoặc loại bỏ không?
-- Có dữ liệu, môi trường hoặc oracle mới cần duy trì không?
-- Nếu phải hoãn một kiểm tra, khoản nợ có được ghi nhận và phê duyệt không?
-- Có thể bổ sung kiểm tra ở cấp độ thấp hơn để phản hồi sớm không?
-- Có ảnh hưởng đến thời gian pipeline hoặc độ ổn định không?
+- Does this change create untested new risks?
+- Do old tests need updating or removal?
+- Are there new data, environments, or oracles to maintain?
+- If a check must be deferred, is the debt logged and approved?
+- Can lower-layer checks be added for earlier feedback?
+- Does it affect pipeline duration or stability?
 
-Trong review, nên yêu cầu thay đổi có rủi ro đáng kể đi kèm bằng chứng phù hợp. Nếu chấp nhận chưa có test, ghi rõ khoản nợ và thời điểm xử lý. Khi sửa defect, cân nhắc bổ sung regression test để tránh tái diễn.
+In reviews, require high-risk changes to carry matching evidence. If accepted temporarily without tests, log the debt and target fix window. When fixing defects, consider adding regression tests to prevent recurrence.
 
-Có thể đưa một số quy tắc vào Definition of Done:
+Rules can be placed into the Definition of Done:
 
-- Test mới có mục tiêu, oracle và dữ liệu rõ.
-- Test liên quan được cập nhật khi hành vi thay đổi.
-- Flaky test mới được điều tra trước khi trở thành cổng chặn chính.
-- Bỏ test cần có lý do và đánh giá tác động đến rủi ro.
-- Nợ phát sinh có ID, chủ sở hữu và kế hoạch.
+- New tests have clear objectives, oracles, and data.
+- Related tests update when behavior changes.
+- New flaky tests are investigated before becoming main blocking gates.
+- Removing tests requires rationale and risk impact assessment.
+- Incurred debt has an ID, owner, and plan.
 
-## 16. Ví dụ kế hoạch dài hạn cho hệ thống thương mại điện tử
+## 16. Example long-term plan for an e-commerce platform
 
-Giả sử một nền tảng thương mại điện tử có các vấn đề sau:
+Suppose an e-commerce platform faces these issues:
 
-| ID | Khoản nợ | Ưu tiên | Tác động hiện tại |
+| ID | Debt Item | Priority | Current Impact |
 |---|---|---|---|
-| TD-01 | Kiểm thử thanh toán retry thiếu kiểm tra giao dịch trùng | P0 | Nguy cơ tài chính và khó đối soát |
-| TD-02 | UI regression flaky do sleep cố định và selector mong manh | P1 | Tăng retry, giảm niềm tin vào pipeline |
-| TD-03 | Test data đơn hàng dùng chung giữa worker | P1 | Chạy song song không ổn định |
-| TD-04 | Thiếu kiểm thử tương thích trên nhóm trình duyệt được hỗ trợ | P2 | Có nguy cơ lỗi giao diện ở một số người dùng |
-| TD-05 | Tài liệu test và owner của báo cáo đối soát chưa rõ | P2 | Chậm điều tra khi có thay đổi |
+| TD-01 | Payment retry tests omit duplicate transaction checks | P0 | Financial hazard and hard reconciliation |
+| TD-02 | UI regression flaky from fixed sleeps and brittle selectors | P1 | High retries, eroding pipeline trust |
+| TD-03 | Order test data shared across workers | P1 | Unstable parallel runs |
+| TD-04 | Missing compatibility tests on supported browser matrix | P2 | Risk of UI errors for segments of users |
+| TD-05 | Unclear test docs and ownership for reconciliation reports | P2 | Slow investigation during changes |
 
-Một kế hoạch theo quý có thể như sau:
+A quarterly plan could look like:
 
-| Thời gian | Mục tiêu | Công việc | Tiêu chí kết quả |
+| Timeframe | Objective | Tasks | Outcome Criteria |
 |---|---|---|---|
-| Tuần 1–2 | Giảm rủi ro thanh toán tức thời | Thêm kiểm tra idempotency, retry, số giao dịch và đối soát; review oracle với nghiệp vụ | Có bằng chứng cho các tình huống ưu tiên; rủi ro còn lại được ghi nhận |
-| Tuần 3–4 | Ổn định pipeline UI | Thay sleep bằng chờ điều kiện, cải thiện selector, phân loại flaky và xử lý nguyên nhân | Flaky rate giảm theo ngưỡng đã thống nhất, attempt đầu được lưu |
-| Tháng 2 | Cô lập test data | Dùng testRunId, namespace theo worker, cleanup và kiểm tra chạy song song | Không còn tranh chấp dữ liệu trong bộ kiểm thử mục tiêu |
-| Tháng 2–3 | Khôi phục bằng chứng tương thích | Chọn tổ hợp trình duyệt theo dữ liệu hỗ trợ, thêm smoke và regression phù hợp | Các tổ hợp ưu tiên có kết quả và liên kết phạm vi |
-| Tháng 3 | Củng cố vận hành | Bổ sung tài liệu, owner, dashboard và quy trình review nợ | Mỗi khoản nợ đang mở có owner, trạng thái và ngày rà soát |
+| Weeks 1–2 | Cut immediate payment risk | Add idempotency, retry, count, and reconciliation checks; review oracles with business | Evidence exists for priority scenarios; residual risks logged |
+| Weeks 3–4 | Stabilize UI pipeline | Replace sleeps with conditional waits, improve selectors, classify and fix flaky causes | Flaky rate drops to agreed threshold; first-attempt results saved |
+| Month 2 | Isolate test data | Use testRunId, per-worker namespaces, cleanup, and parallel run verification | Zero data contention in target test suite |
+| Months 2–3 | Restore compatibility evidence | Select browser combinations by support usage data; add targeted smoke and regression | Priority combinations have results and scope links |
+| Month 3 | Strengthen operations | Add docs, owners, dashboards, and debt review process | Every open debt item has an owner, status, and review date |
 
-Lộ trình này xử lý rủi ro nghiêm trọng trước, sau đó cải thiện độ ổn định và khả năng vận hành. Nhóm cần đo baseline trước khi bắt đầu và so sánh sau mỗi giai đoạn. Nếu có incident thanh toán mới, thứ tự ưu tiên cần được xem xét lại ngay thay vì chờ hết quý.
+This roadmap handles critical risks first, then improves stability and operability. Measure baselines before starting and compare after each phase. If a new payment incident occurs, re-evaluate priorities immediately instead of waiting for quarter-end.
 
-## 17. Ví dụ tính toán và theo dõi lợi ích
+## 17. Example calculation and benefit tracking
 
-Giả sử một bộ hồi quy thủ công cho luồng hoàn tiền cần 3 người, mỗi người mất 2 giờ trước mỗi lần phát hành. Với 3 lần phát hành mỗi tháng, công việc lặp lại là:
+Suppose manual regression for a refund flow takes 3 people 2 hours each before every release. At 3 releases per month, recurring labor is:
 
 \[
-3 \text{ người} \times 2 \text{ giờ} \times 3 \text{ lần} = 18 \text{ giờ/tháng}
+3 \text{ people} \times 2 \text{ hours} \times 3 \text{ releases} = 18 \text{ hours/month}
 \]
 
-Nhóm ước lượng tự động hóa phần kiểm tra dữ liệu và API mất 5 ngày công ban đầu, sau đó 3 giờ bảo trì mỗi tháng. Có thể so sánh effort đầu tư với thời gian tiết kiệm trong nhiều tháng, đồng thời tính thêm giá trị phát hiện lỗi sớm và giảm thao tác sai.
+The team estimates automating data and API checks takes 5 person-days upfront, plus 3 monthly maintenance hours. Investment can be weighed against multi-month time savings while factoring in early bug detection and fewer manual errors.
 
-Tuy nhiên, không nên kết luận rằng tự động hóa toàn bộ UI là lựa chọn tốt nhất. Có thể kiểm tra quy tắc hoàn tiền ở API và unit level, còn đánh giá trải nghiệm người dùng vẫn cần kiểm tra thủ công ở một số trường hợp. Kế hoạch xử lý nợ cần chỉ rõ phần nào được tự động hóa, phần nào được duy trì thủ công và rủi ro nào còn lại.
+However, do not conclude that automating the entire UI is optimal. Refund logic can be verified at API and unit levels, while UX evaluation may still warrant manual checks in select cases. Debt plans must specify what is automated, what stays manual, and what residual risks remain.
 
-## 18. Duy trì phòng ngừa nợ mới
+## 18. Sustaining prevention of new debt
 
-Sau khi giảm nợ hiện tại, nhóm cần ngăn các nguyên nhân cũ tái xuất hiện.
+After paying down existing debt, prevent old causes from returning.
 
-Các cơ chế phòng ngừa:
+Prevention mechanisms:
 
-- Review test cùng với review mã và yêu cầu.
-- Có tiêu chuẩn cho tên test, assertion, dữ liệu, setup/cleanup và báo cáo.
-- Định nghĩa ownership cho suite, framework, môi trường và dữ liệu.
-- Theo dõi feedback time, flaky rate và test bị quarantine.
-- Định kỳ rà soát test lỗi thời, trùng lặp và không còn gắn với rủi ro.
-- Đưa kiểm tra chất lượng test vào CI khi có thể.
-- Đào tạo nhóm về test design, oracle, isolation và diagnosis.
-- Ghi nhận quyết định trì hoãn kiểm thử trong risk/debt register.
-- Đưa thời gian bảo trì vào kế hoạch thay đổi và release.
+- Review tests alongside code and requirements.
+- Enforce standards for test naming, assertions, data, setup/cleanup, and reporting.
+- Define ownership for suites, frameworks, environments, and data.
+- Monitor feedback time, flaky rates, and quarantined tests.
+- Periodically audit outdated, redundant, or unlinked tests.
+- Put test quality checks into CI where feasible.
+- Train the team on test design, oracles, isolation, and diagnosis.
+- Log deferred testing decisions in the risk/debt register.
+- Include maintenance time in change and release plans.
 
-Một nhóm trưởng thành không nhất thiết có zero test debt. Họ biết khoản nợ nào đang tồn tại, vì sao chấp nhận, tác động là gì và khi nào sẽ xem xét lại.
+A mature team does not necessarily have zero test debt. It knows what debt exists, why it was accepted, what impact it carries, and when it will be revisited.
 
-## 19. Những sai lầm thường gặp
+## 19. Common mistakes
 
-- **Đồng nhất nợ kiểm thử với thiếu automation:** Bỏ qua flaky test, oracle yếu, dữ liệu và môi trường khó bảo trì.
-- **Chỉ ghi số lượng khoản nợ:** Không đánh giá rủi ro, tuổi nợ, chi phí trì hoãn hoặc chủ sở hữu.
-- **Ưu tiên khoản dễ làm thay vì khoản quan trọng:** Làm đẹp dashboard nhưng không giảm rủi ro sản phẩm.
-- **Không có thời gian xử lý dài hạn:** Nợ luôn thua tính năng mới và tiếp tục tích lũy.
-- **Dùng retry để che flaky test:** Tỷ lệ pass cuối tăng nhưng tín hiệu ban đầu bị mất.
-- **Xóa test không ổn định mà không thay thế bằng chứng:** Làm giảm độ bao phủ rủi ro.
-- **Coi test pass là đã xóa nợ:** Không kiểm tra chất lượng oracle, phạm vi và khả năng duy trì.
-- **Không ghi nợ phát sinh từ quyết định phát hành:** Không ai biết vì sao kiểm thử bị hoãn.
-- **Chấp nhận nợ vô thời hạn:** Rủi ro không được rà soát và có thể trở thành bình thường mới.
-- **Không đo baseline:** Không thể biết kế hoạch có thực sự cải thiện hay không.
-- **Tối ưu tốc độ bằng cách giảm kiểm thử quan trọng:** Thời gian ngắn hơn nhưng bằng chứng yếu hơn.
-- **Không xử lý nguyên nhân gốc:** Cùng loại nợ tái xuất hiện sau mỗi sprint.
+- **Equating test debt solely with missing automation:** ignoring flaky tests, weak oracles, data, and hard-to-maintain environments.
+- **Counting debt items only:** failing to assess risk, age, cost of delay, or ownership.
+- **Prioritizing easy fixes over vital ones:** polishing dashboards without lowering product risk.
+- **No long-term time allocation:** debt perpetually loses to new features and keeps growing.
+- **Using retries to hide flaky tests:** boosting final pass rates while losing initial failure signals.
+- **Deleting unstable tests without replacing evidence:** shrinking risk coverage.
+- **Treating passing tests as zero debt:** ignoring oracle quality, scope, and maintainability.
+- **Failing to log debt from release trade-offs:** leaving future teams clueless why checks were deferred.
+- **Accepting debt indefinitely:** risks go unreviewed and become the new normal.
+- **Skipping baselines:** unable to verify whether plans genuinely improved things.
+- **Optimizing speed by cutting key tests:** shorter runs with weaker evidence.
+- **Not addressing root causes:** the same debt category reappears every sprint.
 
-## 20. Checklist quản lý nợ kiểm thử và kế hoạch dài hạn
+## 20. Checklist for test debt management and long-term plans
 
-Trước khi phê duyệt kế hoạch, nhóm có thể sử dụng checklist sau:
+Before approving a plan, teams can use this checklist:
 
-- [ ] Nợ kiểm thử được định nghĩa và phân biệt với defect, technical debt và công việc đang chờ.
-- [ ] Các loại nợ về bao phủ, độ ổn định, tốc độ, dữ liệu, môi trường, oracle và bảo trì đã được xem xét.
-- [ ] Mỗi khoản nợ có mô tả cụ thể, nguyên nhân và bằng chứng.
-- [ ] Rủi ro sản phẩm và chi phí trì hoãn được đánh giá.
-- [ ] Khoản nợ có ID, chủ sở hữu, mức ưu tiên và ngày rà soát.
-- [ ] Có tiêu chí hoàn thành và bằng chứng cần thu thập.
-- [ ] Kế hoạch xử lý phân giai đoạn theo rủi ro và phụ thuộc.
-- [ ] Có năng lực hoặc ngân sách dành cho giảm nợ trong các chu kỳ tiếp theo.
-- [ ] Kế hoạch cân bằng nợ cũ với việc ngăn nợ mới.
-- [ ] Ngoại lệ được chấp nhận đúng thẩm quyền, có biện pháp bù đắp và thời hạn.
-- [ ] Có baseline và chỉ số theo dõi sau cải tiến.
-- [ ] Không đánh đổi phạm vi rủi ro bắt buộc chỉ để giảm thời gian chạy.
-- [ ] Test bị xóa, thay thế hoặc cách ly có đánh giá tác động và lưu lý do.
-- [ ] Kết quả được rà soát định kỳ và cập nhật khi sản phẩm thay đổi.
+- [ ] Test debt is defined and distinguished from defects, technical debt, and pending work.
+- [ ] Debt types across coverage, stability, speed, data, environments, oracles, and maintenance are reviewed.
+- [ ] Each debt item has a concrete description, root cause, and evidence.
+- [ ] Product risk and cost of delay are evaluated.
+- [ ] Debt items have IDs, owners, priorities, and review dates.
+- [ ] Completion criteria and required evidence are specified.
+- [ ] Remediation plan is phased by risk and dependencies.
+- [ ] Capacity or budget is reserved for debt reduction in upcoming cycles.
+- [ ] Plan balances paying down old debt with preventing new debt.
+- [ ] Exceptions are accepted with proper authority, compensating controls, and deadlines.
+- [ ] Baselines and post-improvement metrics exist.
+- [ ] Mandatory risk coverage is not traded away purely for runtime speed.
+- [ ] Removed, replaced, or quarantined tests undergo impact assessment with rationale saved.
+- [ ] Outcomes are reviewed periodically and updated as the product evolves.
 
-Quản lý nợ kiểm thử và lập kế hoạch xử lý dài hạn giúp nhóm duy trì khả năng xác minh sản phẩm khi tốc độ thay đổi tăng lên. Khi khoản nợ được mô tả bằng bằng chứng, ưu tiên theo rủi ro và chi phí trì hoãn, gắn với người sở hữu cùng tiêu chí hoàn thành, nhóm có thể giảm dần chi phí bảo trì, cải thiện thời gian phản hồi và giữ được độ tin cậy của quyết định chất lượng qua nhiều chu kỳ phát triển.
+Managing test debt and building long-term remediation plans helps teams preserve product verification capability as change velocity grows. When debt is backed by evidence, prioritized by risk and cost of delay, and tied to clear owners and completion criteria, teams can steadily lower maintenance costs, improve feedback times, and keep quality decisions trustworthy across many development cycles.

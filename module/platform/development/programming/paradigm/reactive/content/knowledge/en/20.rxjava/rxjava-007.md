@@ -1,33 +1,33 @@
-# Chiến lược áp lực ngược khi chuyển Observable sang Flowable
+# Backpressure Strategies When Converting Observable to Flowable
 
-Trong chương **RxJava**, bài học này giải quyết tình huống một nguồn `Observable` phát dữ liệu nhanh hơn tốc độ mà subscriber có thể xử lý. `Observable` không có cơ chế demand của Reactive Streams, trong khi `Flowable` hỗ trợ subscriber yêu cầu số phần tử bằng `request(n)`. Khi chuyển đổi giữa hai kiểu nguồn, ứng dụng phải chọn cách xử lý phần tử đến trong lúc downstream chưa sẵn sàng nhận thêm.
+In the **RxJava** chapter, this lesson addresses the situation where an `Observable` source emits data faster than a subscriber can process it. `Observable` has no Reactive Streams demand mechanism, whereas `Flowable` lets a subscriber request a number of elements via `request(n)`. When converting between the two source types, the application must choose how to handle incoming elements while downstream is not yet ready to receive more.
 
-Bài học thuộc module **REACTIVE_PROGRAMMING**. Module hướng dẫn: “Học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Thực hành Mono, Flux, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.” Trong RxJava, các chiến lược backpressure giúp xác định dữ liệu nào được giữ, bỏ, thay thế hoặc chuyển thành lỗi khi adapter đưa một nguồn `Observable` vào thế giới `Flowable`.
+This lesson belongs to the **REACTIVE_PROGRAMMING** module. The module guide states: “Learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure mechanisms. Practice Mono, Flux, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem.” In RxJava, backpressure strategies determine which data is retained, dropped, replaced, or turned into an error when an adapter brings an `Observable` source into the `Flowable` world.
 
-Các ví dụ dùng API RxJava 3 với package `io.reactivex.rxjava3`. Với RxJava 2, tên package tương ứng bắt đầu bằng `io.reactivex`; hãy dùng nhất quán phiên bản thư viện trong dự án.
+The examples use RxJava 3 APIs with package `io.reactivex.rxjava3`. For RxJava 2, the corresponding package names begin with `io.reactivex`; use one library version consistently within a project.
 
-## 1. Vì sao Observable cần chiến lược backpressure?
+## 1. Why Does Observable Need a Backpressure Strategy?
 
-`Observable<T>` phát các tín hiệu `onNext`, `onError` và `onComplete`, nhưng subscriber không gửi demand để yêu cầu một số lượng phần tử cụ thể. Nguồn có thể tiếp tục phát theo nhịp của nó.
+`Observable<T>` emits `onNext`, `onError`, and `onComplete` signals, but subscribers do not send demand to request a specific number of elements. The source can continue emitting at its own pace.
 
-`Flowable<T>` triển khai hợp đồng Reactive Streams. Sau khi nhận `Subscription`, subscriber gọi `request(n)` để báo số phần tử muốn nhận. Publisher phải tôn trọng demand và không phát vượt quá số lượng đã được yêu cầu.
+`Flowable<T>` implements the Reactive Streams contract. After receiving a `Subscription`, the subscriber calls `request(n)` to declare how many elements it wants to receive. The Publisher must honor demand and not emit beyond the requested amount.
 
-Sự khác biệt trở nên quan trọng khi producer nhanh hơn consumer. Ví dụ, cảm biến có thể phát 20.000 mẫu mỗi giây trong khi màn hình chỉ cập nhật được 30 lần mỗi giây. Nếu giữ mọi mẫu trong một hàng đợi không giới hạn, bộ nhớ có thể tăng liên tục. Nếu bỏ tùy tiện, dữ liệu phân tích có thể mất tính chính xác.
+The difference becomes critical when the producer is faster than the consumer. For example, a sensor might emit 20,000 samples per second while a screen can only refresh 30 times per second. If every sample is kept in an unbounded queue, memory can grow continuously. If samples are dropped arbitrarily, analytics data can lose accuracy.
 
 ```mermaid
 flowchart LR
-    A["Observable<br/>Producer phát nhanh"] --> B["Adapter<br/>toFlowable(strategy)"]
-    B --> C["Flowable<br/>quản lý demand"]
-    C --> D["Subscriber<br/>request(n), xử lý chậm"]
-    B --> E["Chính sách khi thiếu demand"]
+    A["Observable<br/>Fast producer"] --> B["Adapter<br/>toFlowable(strategy)"]
+    B --> C["Flowable<br/>manages demand"]
+    C --> D["Subscriber<br/>request(n), slow processing"]
+    B --> E["Policy when demand is lacking"]
     E --> F["Buffer / Drop / Latest / Error"]
 ```
 
-Chiến lược backpressure là quyết định nghiệp vụ về cách ứng xử khi downstream chưa thể nhận thêm. Không có một chiến lược tốt nhất cho mọi nguồn; lựa chọn phụ thuộc vào việc ứng dụng có cần giữ mọi sự kiện, chỉ cần trạng thái mới nhất hay cần phát hiện quá tải ngay lập tức.
+A backpressure strategy is a business decision about how to behave when downstream cannot yet accept more. There is no single best strategy for every source; the choice depends on whether the application needs to keep every event, only needs the newest state, or needs to detect overload immediately.
 
-## 2. Chuyển Observable thành Flowable
+## 2. Converting Observable to Flowable
 
-RxJava cung cấp `toFlowable(BackpressureStrategy)` để chuyển một `Observable` thành `Flowable` và chỉ định cách adapter xử lý phần tử khi downstream thiếu demand.
+RxJava provides `toFlowable(BackpressureStrategy)` to convert an `Observable` into a `Flowable` and specify how the adapter handles elements when downstream lacks demand.
 
 ```java
 Observable<Integer> source =
@@ -37,23 +37,23 @@ Flowable<Integer> flow =
     source.toFlowable(BackpressureStrategy.BUFFER);
 ```
 
-Sau chuyển đổi, downstream làm việc với `Flowable` và có thể điều khiển demand. Chiến lược được chọn quyết định adapter làm gì với các phần tử mà nguồn Observable phát ra trong lúc chưa có demand tương ứng.
+After conversion, downstream works with a `Flowable` and can control demand. The chosen strategy determines what the adapter does with elements emitted by the source Observable while there is no matching demand.
 
-Năm chiến lược chính:
+The five main strategies:
 
-| Chiến lược | Hành vi khi downstream chưa nhận kịp | Đánh đổi chính |
+| Strategy | Behavior when downstream cannot keep up | Main trade-off |
 |---|---|---|
-| `BUFFER` | Giữ các phần tử đang chờ trong hàng đợi | Có thể tốn nhiều bộ nhớ |
-| `DROP` | Bỏ các phần tử không thể chuyển tiếp ngay | Có thể mất sự kiện |
-| `LATEST` | Giữ phần tử mới nhất đang chờ, thay thế phần tử chờ cũ | Mất các giá trị trung gian |
-| `ERROR` | Phát `MissingBackpressureException` | Báo quá tải sớm |
-| `MISSING` | Không áp dụng chính sách tại adapter | Cần tự chọn xử lý ở bước downstream |
+| `BUFFER` | Holds pending elements in a queue | Can consume significant memory |
+| `DROP` | Drops elements that cannot be forwarded immediately | Can lose events |
+| `LATEST` | Keeps the newest pending element, replacing older pending ones | Loses intermediate values |
+| `ERROR` | Emits `MissingBackpressureException` | Signals overload early |
+| `MISSING` | Applies no policy at the adapter | Must handle backpressure explicitly downstream |
 
-Chọn chiến lược ngay tại ranh giới chuyển đổi để người đọc pipeline thấy rõ chính sách được áp dụng cho nguồn không hỗ trợ demand.
+Choose the strategy right at the conversion boundary so readers of the pipeline clearly see the policy applied to a non-demand-aware source.
 
-## 3. BUFFER: giữ các phần tử cho đến khi downstream yêu cầu
+## 3. BUFFER: Retaining Elements Until Downstream Requests
 
-`BackpressureStrategy.BUFFER` đưa các phần tử chưa được tiêu thụ vào hàng đợi. Khi subscriber phát sinh demand, các phần tử được chuyển tiếp theo thứ tự đã nhận.
+`BackpressureStrategy.BUFFER` places unconsumed elements into a queue. When the subscriber generates demand, elements are forwarded in the order received.
 
 ```java
 Flowable<SensorReading> readings =
@@ -65,13 +65,13 @@ readings
     .subscribe(this::analyze, this::reportError);
 ```
 
-Chiến lược này phù hợp khi từng sự kiện đều có ý nghĩa và ứng dụng chấp nhận lưu chúng trong bộ nhớ cho đến khi consumer xử lý. Tuy nhiên, `BUFFER` ở `toFlowable` là hàng đợi không giới hạn. Nếu producer liên tục nhanh hơn consumer, hàng đợi có thể tăng đến khi cạn bộ nhớ.
+This strategy fits when every single event is meaningful and the application accepts storing them in memory until the consumer processes them. However, `BUFFER` in `toFlowable` uses an unbounded queue. If the producer is persistently faster than the consumer, the queue can grow until memory is exhausted.
 
-Không nên chọn `BUFFER` chỉ vì muốn “không mất dữ liệu” mà không tính tốc độ phát, thời gian consumer bị chậm, kích thước mỗi phần tử và ngân sách bộ nhớ. Một hàng đợi trong RAM cũng không bảo đảm dữ liệu tồn tại khi tiến trình dừng đột ngột.
+Do not choose `BUFFER` simply out of a desire “not to lose data” without calculating emission rate, how long the consumer can lag, per-element size, and memory budget. An in-RAM queue also does not guarantee data survives an unexpected process shutdown.
 
-### Giới hạn hàng đợi sau khi dùng MISSING
+### Bounding the queue after using MISSING
 
-Nếu cần tự đặt dung lượng và chính sách khi hàng đợi đầy, có thể dùng `MISSING` ở adapter rồi áp dụng toán tử backpressure có giới hạn lên Flowable:
+If you need to configure capacity and full-queue behavior yourself, use `MISSING` at the adapter and then apply a bounded backpressure operator on the Flowable:
 
 ```java
 Flowable<SensorReading> boundedReadings =
@@ -84,15 +84,15 @@ Flowable<SensorReading> boundedReadings =
         );
 ```
 
-Hàng đợi giữ tối đa 1.024 phần tử đang chờ theo cấu hình. Khi vượt giới hạn, callback overflow được gọi và chính sách `ERROR` kết thúc luồng bằng lỗi quá tải. Nhờ vậy, hệ thống phát hiện tình trạng không thể giữ thêm dữ liệu thay vì tiếp tục tăng bộ nhớ không giới hạn.
+The queue holds at most 1,024 pending elements as configured. When the limit is exceeded, the overflow callback fires and the `ERROR` policy terminates the stream with an overload error. This lets the system detect when it can no longer retain more data instead of growing memory indefinitely.
 
-Nếu nghiệp vụ cho phép bỏ dữ liệu cũ hoặc mới khi hàng đợi đầy, có thể chọn `DROP_OLDEST` hoặc `DROP_LATEST` theo semantics của API phiên bản đang dùng. Hãy ghi nhận số phần tử bị loại để vận hành có thể phát hiện việc mất dữ liệu.
+If business logic allows dropping old or new data when the queue is full, you can choose `DROP_OLDEST` or `DROP_LATEST` per the API semantics of the version in use. Record the number of discarded elements so operations can detect data loss.
 
-Nếu yêu cầu là lưu mọi sự kiện một cách bền vững, hãy cân nhắc broker, log bền vững hoặc hàng đợi lưu trữ có giới hạn và cơ chế xác nhận. Buffer trong bộ nhớ chỉ là một phần của chiến lược, không thay thế lưu trữ bền vững.
+If the requirement is durable storage of every event, consider a broker, persistent log, or bounded persistent queue with acknowledgments. In-memory buffering is only one part of a strategy, not a replacement for durable storage.
 
-## 4. DROP: bỏ phần tử khi consumer chưa sẵn sàng
+## 4. DROP: Discarding Elements When Consumer Is Not Ready
 
-`BackpressureStrategy.DROP` bỏ những phần tử được phát đến khi downstream chưa có demand để nhận chúng. Phần tử mới không được xếp hàng chờ.
+`BackpressureStrategy.DROP` discards elements emitted while downstream has no demand to receive them. New elements are not queued.
 
 ```java
 Flowable<MousePosition> positions =
@@ -102,9 +102,9 @@ Flowable<MousePosition> positions =
 positions.subscribe(this::updatePointer, this::reportError);
 ```
 
-Đối với vị trí con trỏ, một số sự kiện trung gian có thể không cần thiết. Nếu giao diện chưa xử lý xong vị trí trước, bỏ một vị trí cũ có thể chấp nhận được vì sự kiện kế tiếp sẽ cung cấp vị trí mới hơn.
+For pointer positions, some intermediate events may be unnecessary. If the UI has not finished handling an earlier position, dropping an older position can be acceptable because a subsequent event will provide a newer position.
 
-Có thể quan sát phần tử bị bỏ bằng toán tử `onBackpressureDrop` khi dùng chiến lược `MISSING`:
+You can observe dropped elements with the `onBackpressureDrop` operator when using the `MISSING` strategy:
 
 ```java
 Flowable<Event> visibleEvents =
@@ -115,13 +115,13 @@ Flowable<Event> visibleEvents =
         );
 ```
 
-Callback nhận phần tử bị bỏ, cho phép ghi metric hoặc log có kiểm soát. Tránh ghi toàn bộ payload nhạy cảm vào log; thường chỉ cần loại sự kiện, số lượng và mã tương quan.
+The callback receives the dropped element, allowing controlled metrics or logging. Avoid logging full sensitive payloads; usually only event type, counts, and correlation IDs are needed.
 
-DROP phù hợp với dữ liệu có thể bỏ qua theo yêu cầu nghiệp vụ như cập nhật giao diện, vị trí con trỏ hoặc tín hiệu trạng thái trung gian. Không nên dùng cho giao dịch, lệnh thanh toán hoặc sự kiện audit nếu mỗi sự kiện đều phải được xử lý.
+DROP fits data that may be skipped by business rules, such as UI updates, pointer positions, or intermediate status signals. Do not use it for transactions, payment commands, or audit events if every event must be processed.
 
-## 5. LATEST: chỉ giữ trạng thái mới nhất đang chờ
+## 5. LATEST: Keeping Only the Most Recent Pending State
 
-`BackpressureStrategy.LATEST` giữ phần tử mới nhất trong khi downstream chưa có demand. Nếu thêm phần tử đến trước khi consumer sẵn sàng, giá trị đang chờ bị thay bằng giá trị mới hơn.
+`BackpressureStrategy.LATEST` keeps the newest element while downstream lacks demand. If additional elements arrive before the consumer is ready, the pending value is replaced by the newer one.
 
 ```java
 Flowable<Temperature> currentTemperature =
@@ -133,18 +133,18 @@ currentTemperature
     .subscribe(this::refreshDashboard);
 ```
 
-Dashboard thường quan tâm nhiệt độ hiện tại hơn mọi mẫu trung gian. Nếu consumer đang bận, giữ giá trị mới nhất giúp màn hình cập nhật bằng trạng thái gần hiện tại khi có demand tiếp theo.
+A dashboard usually cares about the current temperature more than every intermediate sample. When the consumer is busy, keeping the newest value lets the screen update with near-current state on the next demand.
 
-`LATEST` khác với `DROP`:
+`LATEST` differs from `DROP`:
 
-- `DROP` bỏ phần tử đến khi downstream chưa nhận kịp.
-- `LATEST` thay thế phần tử đang chờ bằng phần tử mới nhất, vì vậy sau khoảng bận consumer vẫn có một giá trị để nhận.
+- `DROP` discards elements arriving while downstream has not caught up.
+- `LATEST` replaces the pending element with the newest element, so after a busy period the consumer still has one value to receive.
 
-Chiến lược này không giữ lịch sử. Nếu downstream cần tính trung bình, phát hiện đỉnh hoặc phân tích chuỗi biến động, bỏ các mẫu trung gian có thể làm thay đổi kết quả. Hãy xác định xem dữ liệu là trạng thái có thể thay thế hay sự kiện cần xử lý đầy đủ.
+This strategy does not keep history. If downstream needs to compute averages, detect peaks, or analyze fluctuation sequences, dropping intermediate samples can alter results. Determine whether the data represents replaceable state or events requiring full processing.
 
-## 6. ERROR: phát lỗi khi không thể đáp ứng demand
+## 6. ERROR: Signaling an Error When Demand Cannot Be Met
 
-`BackpressureStrategy.ERROR` báo lỗi khi nguồn phát một phần tử mà downstream chưa có demand phù hợp. Adapter phát `MissingBackpressureException` để biểu thị rằng luồng không thể tiếp tục theo hợp đồng backpressure.
+`BackpressureStrategy.ERROR` raises an error when the source emits an element while downstream lacks matching demand. The adapter emits `MissingBackpressureException` to indicate the stream cannot continue under the backpressure contract.
 
 ```java
 Flowable<Command> commands =
@@ -152,15 +152,15 @@ Flowable<Command> commands =
         .toFlowable(BackpressureStrategy.ERROR);
 ```
 
-Chiến lược này phù hợp khi việc consumer không theo kịp cần được phát hiện ngay và tầng ứng dụng có thể xử lý tình trạng quá tải. Ví dụ, một hệ thống xử lý lệnh có thể từ chối request mới, trả trạng thái quá tải hoặc kích hoạt cơ chế giảm tải ở upstream.
+This strategy fits when a lagging consumer must be detected immediately and the application layer can handle the overload condition. For instance, a command-processing system can reject new requests, return an overload status, or trigger load shedding upstream.
 
-ERROR không tự làm producer chậm lại. Nó làm vấn đề trở nên rõ ràng bằng một tín hiệu lỗi. Nếu tầng trên chỉ retry ngay mà không có backoff hoặc giảm tải, hệ thống có thể tiếp tục tạo thêm áp lực.
+ERROR does not slow the producer down on its own. It makes the problem visible through an error signal. If upper layers immediately retry without backoff or load shedding, the system can create even more pressure.
 
-Khi nhận `MissingBackpressureException`, hãy xem xét tốc độ producer, demand, queue và vị trí xử lý downstream. Không nên bắt lỗi rồi bỏ qua như thể dữ liệu đã được xử lý thành công.
+Upon receiving `MissingBackpressureException`, examine producer rate, demand, queues, and downstream processing stages. Do not catch and ignore the error as if data had been processed successfully.
 
-## 7. MISSING: để chính sách cho toán tử downstream quyết định
+## 7. MISSING: Deferring the Policy to a Downstream Operator
 
-`BackpressureStrategy.MISSING` không thêm cách xử lý phần tử vượt demand ở ranh giới chuyển đổi. Nó hữu ích khi muốn áp dụng một toán tử backpressure cụ thể sau khi chuyển sang Flowable.
+`BackpressureStrategy.MISSING` adds no handling for elements exceeding demand at the conversion boundary. It is useful when you want to apply a specific backpressure operator after converting to Flowable.
 
 ```java
 Flowable<Metric> metrics =
@@ -169,23 +169,23 @@ Flowable<Metric> metrics =
         .onBackpressureLatest();
 ```
 
-Trong ví dụ này, adapter không chọn chính sách; `onBackpressureLatest()` thực hiện việc giữ giá trị mới nhất ở downstream. Có thể thay bằng `onBackpressureDrop()`, `onBackpressureBuffer(...)` hoặc `onBackpressureError()` theo yêu cầu.
+In this example, the adapter picks no policy; `onBackpressureLatest()` retains the latest value downstream. You can substitute `onBackpressureDrop()`, `onBackpressureBuffer(...)`, or `onBackpressureError()` as needed.
 
-Không nên để một Flowable dùng MISSING đi thẳng đến một consumer mà không hiểu hành vi của upstream và downstream. MISSING không có nghĩa là nguồn đã được điều tiết theo demand. Nó chuyển trách nhiệm chọn chính sách sang phần còn lại của pipeline.
+Do not let a Flowable using MISSING pass straight to a consumer without understanding upstream and downstream behavior. MISSING does not mean the source is regulated by demand. It delegates policy selection to the rest of the pipeline.
 
-## 8. Các toán tử backpressure sau khi đã có Flowable
+## 8. Backpressure Operators Once You Have a Flowable
 
-Ngoài strategy của `toFlowable`, RxJava có các toán tử trên Flowable để chọn cách xử lý khi downstream không theo kịp:
+In addition to `toFlowable` strategies, RxJava has Flowable operators for choosing how to handle downstream falling behind:
 
-| Toán tử | Hành vi |
+| Operator | Behavior |
 |---|---|
-| `onBackpressureBuffer()` | Đệm phần tử đang chờ; overload mặc định không giới hạn cần được dùng thận trọng |
-| `onBackpressureBuffer(capacity, ...)` | Đặt giới hạn buffer và chính sách khi tràn |
-| `onBackpressureDrop()` | Bỏ phần tử không thể chuyển tiếp |
-| `onBackpressureLatest()` | Giữ phần tử mới nhất đang chờ |
-| `onBackpressureError()` | Phát lỗi khi upstream vượt khả năng tiếp nhận |
+| `onBackpressureBuffer()` | Buffers pending elements; default unbounded overload must be used cautiously |
+| `onBackpressureBuffer(capacity, ...)` | Sets buffer limit and overflow policy |
+| `onBackpressureDrop()` | Drops elements that cannot be forwarded |
+| `onBackpressureLatest()` | Keeps the newest pending element |
+| `onBackpressureError()` | Emits an error when upstream exceeds intake capacity |
 
-Ví dụ áp dụng chính sách bỏ và quan sát phần tử bị bỏ:
+Example applying a drop policy and observing dropped elements:
 
 ```java
 Flowable<ClickEvent> clicks =
@@ -196,7 +196,7 @@ Flowable<ClickEvent> clicks =
         );
 ```
 
-Ví dụ buffer có dung lượng giới hạn và phát lỗi khi đầy:
+Example of a capacity-bounded buffer that errors when full:
 
 ```java
 Flowable<AuditEvent> auditEvents =
@@ -209,11 +209,11 @@ Flowable<AuditEvent> auditEvents =
         );
 ```
 
-Việc chọn toán tử downstream làm rõ chính sách, nhưng không thay đổi đặc tính cơ bản của nguồn Observable: nó không nhận demand để tự giảm tốc độ phát. Khi producer có khả năng điều khiển tốc độ, giải pháp tốt hơn có thể là yêu cầu upstream tạm dừng, điều tiết ở adapter hoặc dùng nguồn Flowable ngay từ đầu.
+Choosing a downstream operator makes the policy explicit, but it does not change the underlying property of the Observable source: it does not receive demand to slow down emission. When the producer can be rate-controlled, a better solution may be asking upstream to pause, throttling in the adapter, or using a Flowable source from the start.
 
-## 9. observeOn và prefetch không thay thế chiến lược backpressure
+## 9. observeOn and Prefetch Do Not Replace a Backpressure Strategy
 
-`observeOn` chuyển việc xử lý downstream sang scheduler khác và dùng bộ đệm nội bộ để tách tốc độ phát với tốc độ xử lý. Với Flowable, toán tử này tôn trọng demand và có cơ chế prefetch để yêu cầu trước một số phần tử. Tham số buffer size có thể điều chỉnh lượng phần tử được lấy trước.
+`observeOn` shifts downstream processing onto another scheduler and uses an internal buffer to decouple emission rate from processing rate. On Flowable, this operator honors demand and uses prefetching to request a batch of elements ahead. The buffer size parameter tunes how many elements are fetched ahead.
 
 ```java
 Flowable<Event> events =
@@ -224,35 +224,35 @@ Flowable<Event> events =
         .onBackpressureDrop();
 ```
 
-Trong ví dụ, nguồn Observable được chuyển đổi với chính sách LATEST; `observeOn` đưa bước downstream sang scheduler computation và dùng prefetch 128. `observeOn` không làm cho nguồn Observable ban đầu hỗ trợ demand. Chính sách ở ranh giới chuyển đổi vẫn phải được lựa chọn theo ý nghĩa dữ liệu.
+In the example, the Observable source is converted with the LATEST policy; `observeOn` moves the downstream step to the computation scheduler and uses a prefetch of 128. `observeOn` does not make the original Observable source support demand. The policy at the conversion boundary must still be chosen based on data semantics.
 
-Không nên thêm nhiều hàng đợi mà không hiểu tổng dung lượng. Adapter, `onBackpressureBuffer` và `observeOn` đều có thể giữ dữ liệu đang chờ. Khi kết hợp chúng, hãy tính tổng lượng phần tử có thể tồn tại trong bộ nhớ và xác định cách ứng dụng phản ứng khi tải tăng.
+Do not stack multiple queues without understanding total capacity. The adapter, `onBackpressureBuffer`, and `observeOn` can all retain pending data. When combining them, calculate the total elements that can reside in memory and define how the application responds when load rises.
 
-## 10. Chọn chiến lược theo ý nghĩa dữ liệu
+## 10. Choosing a Strategy by Data Meaning
 
-Hãy bắt đầu từ câu hỏi: nếu consumer chậm, dữ liệu nào được phép mất?
+Start with the question: if the consumer is slow, which data is allowed to be lost?
 
-| Loại dữ liệu | Chiến lược thường phù hợp | Lý do |
+| Data type | Usually suitable strategy | Reason |
 |---|---|---|
-| Trạng thái mới nhất của cảm biến hoặc dashboard | `LATEST` | Giá trị mới thay thế trạng thái cũ |
-| Sự kiện giao diện có thể bỏ qua | `DROP` | Không cần xử lý mọi cập nhật trung gian |
-| Dữ liệu cần giữ tạm trong tải ngắn | `BUFFER` có giới hạn | Chấp nhận queue trong ngân sách xác định |
-| Lệnh mà quá tải phải được báo rõ | `ERROR` | Không âm thầm bỏ hoặc giữ vô hạn |
-| Cần chọn operator cụ thể ở downstream | `MISSING` kết hợp toán tử backpressure | Chính sách được đặt rõ tại bước xử lý |
+| Latest state of a sensor or dashboard | `LATEST` | New values supersede old state |
+| Skippable UI events | `DROP` | No need to process every intermediate update |
+| Data needing temporary buffering during short bursts | Bounded `BUFFER` | Accepts queuing within a defined budget |
+| Commands where overload must be reported explicitly | `ERROR` | Neither silently drops nor buffers indefinitely |
+| Need to pick a specific downstream operator | `MISSING` combined with a backpressure operator | Policy is placed explicitly at the processing step |
 
-Một vài nguyên tắc thực tế:
+A few practical guidelines:
 
-- Nếu mọi sự kiện đều phải được xử lý, ưu tiên nguồn có thể điều tiết theo demand hoặc cơ chế queue bền vững.
-- Nếu dùng buffer trong RAM, đặt dung lượng tối đa, metric overflow và hành vi khi đầy.
-- Nếu dữ liệu chỉ biểu diễn trạng thái hiện tại, LATEST thường phù hợp hơn lưu mọi trạng thái cũ.
-- Nếu bỏ dữ liệu là chấp nhận được, ghi nhận số lượng bị bỏ để theo dõi chất lượng xử lý.
-- Nếu chọn ERROR, phải có tầng xử lý lỗi có chủ đích; retry vô hạn không phải giải pháp cho quá tải.
+- If every event must be processed, prefer a demand-regulatable source or a durable queuing mechanism.
+- If using an in-RAM buffer, set a maximum capacity, overflow metrics, and full-buffer behavior.
+- If data only represents current state, LATEST is usually better than storing every stale state.
+- If dropping data is acceptable, record the dropped count to monitor processing quality.
+- If choosing ERROR, have a purposeful error-handling layer; infinite retry is not a solution for overload.
 
-## 11. Kiểm thử backpressure bằng TestSubscriber
+## 11. Testing Backpressure With TestSubscriber
 
-`TestSubscriber` cho phép thiết lập demand ban đầu và yêu cầu thêm phần tử trong test. Điều này giúp quan sát chính sách của adapter mà không cần tạo tải thực tế.
+`TestSubscriber` lets you configure initial demand and request additional elements in tests. This makes it possible to observe adapter policies without generating real-world load.
 
-Ví dụ kiểm tra BUFFER: nguồn phát năm giá trị, subscriber ban đầu không yêu cầu phần tử nào, sau đó yêu cầu theo từng đợt:
+Example testing BUFFER: the source emits five values, the subscriber initially requests none, and then requests in batches:
 
 ```java
 TestSubscriber<Integer> buffered = new TestSubscriber<>(0L);
@@ -271,7 +271,7 @@ buffered.assertValues(1, 2, 3, 4, 5);
 buffered.assertComplete();
 ```
 
-Kiểm thử LATEST: khi chưa có demand, nguồn phát năm giá trị; sau đó subscriber yêu cầu một phần tử và nhận giá trị mới nhất đang chờ:
+Testing LATEST: with zero demand, the source emits five values; then the subscriber requests one element and receives the newest pending value:
 
 ```java
 TestSubscriber<Integer> latest = new TestSubscriber<>(0L);
@@ -287,7 +287,7 @@ latest.assertValue(5);
 latest.assertComplete();
 ```
 
-Kiểm thử ERROR: subscriber chưa yêu cầu dữ liệu, nên nguồn phát ngay lập tức vượt demand:
+Testing ERROR: the subscriber has not requested data yet, so the source immediately exceeds demand:
 
 ```java
 TestSubscriber<Integer> failing = new TestSubscriber<>(0L);
@@ -299,7 +299,7 @@ Observable.range(1, 5)
 failing.assertError(MissingBackpressureException.class);
 ```
 
-Có thể kiểm tra DROP bằng callback đếm phần tử bị bỏ:
+You can test DROP using a callback counting dropped elements:
 
 ```java
 AtomicInteger dropped = new AtomicInteger();
@@ -316,31 +316,31 @@ assertEquals(5, dropped.get());
 dropSubscriber.assertComplete();
 ```
 
-Các test trên dùng nguồn đồng bộ hữu hạn để làm rõ hành vi khi demand bằng không. Với nguồn bất đồng bộ hoặc hot source, cần kiểm soát thời điểm phát và đồng bộ test để kết quả không phụ thuộc tốc độ máy chạy.
+The tests above use finite synchronous sources to clarify behavior at zero demand. With asynchronous or hot sources, control emission timing and synchronize tests so results do not depend on machine speed.
 
-## 12. Những lỗi thường gặp khi chuyển Observable sang Flowable
+## 12. Common Mistakes When Converting Observable to Flowable
 
-- **Cho rằng đổi kiểu là producer tự chậm lại.** `toFlowable` tạo ranh giới xử lý backpressure; Observable gốc vẫn không nhận demand.
-- **Dùng BUFFER không giới hạn cho luồng vô hạn.** Nếu producer nhanh hơn consumer trong thời gian dài, queue có thể làm cạn bộ nhớ.
-- **Dùng DROP cho dữ liệu phải kiểm toán.** Phần tử đã bị bỏ không thể được xử lý lại từ buffer.
-- **Dùng LATEST cho chuỗi sự kiện cần lịch sử.** Các giá trị trung gian có thể bị thay thế trước khi consumer nhận.
-- **Dùng ERROR nhưng không xử lý quá tải.** `MissingBackpressureException` phải được quan sát và chuyển thành hành động phù hợp.
-- **Chọn MISSING rồi quên toán tử phía sau.** MISSING không tự giải quyết chênh lệch tốc độ; cần xác định rõ operator xử lý.
-- **Nghĩ observeOn giải quyết mọi backpressure.** Nó có prefetch và queue riêng, nhưng không làm Observable nguồn hỗ trợ demand.
-- **Tạo nhiều queue mà không tính tổng bộ nhớ.** Buffer ở adapter, toán tử và scheduler có thể cộng dồn.
-- **Không kiểm thử với demand bằng không.** Test luôn yêu cầu vô hạn phần tử sẽ khó phát hiện lỗi chính sách khi consumer chậm.
+- **Assuming changing the type automatically slows the producer.** `toFlowable` creates a backpressure-handling boundary; the original Observable still receives no demand.
+- **Using unbounded BUFFER for infinite streams.** If the producer outpaces the consumer over a long period, the queue can exhaust memory.
+- **Using DROP for data that must be audited.** Dropped elements cannot be reprocessed from the buffer.
+- **Using LATEST for event sequences needing history.** Intermediate values can be overwritten before the consumer receives them.
+- **Using ERROR without handling overload.** `MissingBackpressureException` must be observed and turned into appropriate action.
+- **Choosing MISSING and forgetting the downstream operator.** MISSING does not resolve rate mismatches on its own; explicitly specify a handling operator.
+- **Thinking observeOn solves all backpressure.** It has its own prefetch and queue, but does not make the source Observable support demand.
+- **Creating multiple queues without calculating total memory.** Buffers in the adapter, operators, and schedulers can add up.
+- **Not testing with zero demand.** Tests that always request unbounded elements rarely catch policy bugs when consumers are slow.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercise
 
-Một ứng dụng nhận hai luồng từ thư viện cũ. Luồng thứ nhất là số đo nhiệt độ, nơi dashboard chỉ cần giá trị mới nhất. Luồng thứ hai là sự kiện thanh toán, nơi mỗi sự kiện cần được xử lý và đối soát.
+An application receives two streams from a legacy library. The first stream is temperature readings, where a dashboard only needs the latest value. The second stream is payment events, where every event must be processed and reconciled.
 
-Hãy thiết kế cách chuyển đổi:
+Design the conversions:
 
-1. Chuyển luồng nhiệt độ từ Observable sang Flowable bằng chiến lược phù hợp để giữ trạng thái mới nhất.
-2. Chuyển luồng thanh toán bằng chính sách có giới hạn để phát hiện quá tải; giải thích vì sao buffer RAM không phải giải pháp lưu trữ bền vững.
-3. Chỉ ra trường hợp nào có thể dùng DROP và trường hợp nào không được phép bỏ sự kiện.
-4. Giải thích vai trò của MISSING khi muốn áp dụng `onBackpressureBuffer` hoặc `onBackpressureDrop` ở downstream.
-5. Viết test với `TestSubscriber(0L)` để xác nhận hành vi của BUFFER, LATEST và ERROR.
-6. Đề xuất metric cần theo dõi: số phần tử bị bỏ, số lần buffer overflow, số lỗi backpressure và độ trễ xử lý.
+1. Convert the temperature stream from Observable to Flowable using an appropriate strategy to retain the latest state.
+2. Convert the payment stream using a bounded policy to detect overload; explain why a RAM buffer is not a durable storage solution.
+3. Identify when DROP can be used and when dropping events is prohibited.
+4. Explain the role of MISSING when wanting to apply `onBackpressureBuffer` or `onBackpressureDrop` downstream.
+5. Write tests with `TestSubscriber(0L)` to verify BUFFER, LATEST, and ERROR behavior.
+6. Propose metrics to monitor: dropped element count, buffer overflow count, backpressure error count, and processing latency.
 
-Sau khi hoàn thành, hãy giải thích sự khác nhau giữa demand của Flowable và tốc độ phát của Observable, cũng như lý do chiến lược backpressure phải phản ánh ý nghĩa của dữ liệu.
+After completing this, explain the difference between Flowable demand and Observable emission rate, as well as why a backpressure strategy must reflect the meaning of the data.

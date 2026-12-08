@@ -1,161 +1,161 @@
-# Đường tăng và điều kiện cải thiện ghép cặp
+# Augmenting Paths and Conditions for Improving a Matching
 
-## 1. Từ bài toán ghép cặp đến câu hỏi “có thể ghép thêm không?”
+## 1. From the Matching Problem to "Can We Match More?"
 
-Cho một đồ thị vô hướng G=(V,E). Một **ghép cặp (matching)** M là tập các cạnh sao cho **không có hai cạnh được chọn nào chung đỉnh**. Mỗi đỉnh thuộc đúng một cạnh M được gọi là **đỉnh đã ghép (matched)**; đỉnh chưa thuộc cạnh nào trong M được gọi là **đỉnh tự do (free, unmatched hoặc exposed)**.
+Given an undirected graph G=(V,E). A **matching** M is a set of edges such that **no two chosen edges share a vertex**. Any vertex belonging to an edge in M is called a **matched vertex**; a vertex not belonging to any edge in M is called a **free (unmatched, or exposed) vertex**.
 
-Bài toán **ghép cặp tối đa (maximum-cardinality matching)** yêu cầu chọn M có **số cạnh lớn nhất**. Đây là một trong những mô hình cơ sở của **ghép cặp và phân công**: ghép sinh viên với vị trí thực tập, người làm với ca trực, yêu cầu với tài nguyên hoặc các cặp tương thích giữa hai nhóm.
+The **maximum-cardinality matching** problem asks for a matching M with the **largest number of edges**. This is one of the foundational models in **matching and assignment**: pairing students with internships, workers with shifts, requests with resources, or compatible pairs between two groups.
 
-Với **đồ thị hai phía (bipartite graph)**, V được chia thành hai tập không giao nhau L và R; mọi cạnh nối một đỉnh thuộc L với một đỉnh thuộc R. Ví dụ:
+For a **bipartite graph**, V is partitioned into two disjoint sets L and R; every edge connects a vertex in L with a vertex in R. For example:
 
 ~~~text
 L = {L0, L1, L2}
 R = {R0, R1}
 
-Các cạnh cho phép:
+Allowed edges:
 L0 -- R0
 L1 -- R0
 L2 -- R1
 ~~~
 
-Một ghép cặp hợp lệ là:
+A valid matching is:
 
 ~~~text
 M = {(L0,R0), (L2,R1)}
 |M| = 2
 ~~~
 
-Đỉnh L1 còn tự do; tuy nhiên không thể ghép thêm L1 vì nó chỉ nối với R0, mà R0 đang ghép với L0. Số cạnh tối đa là 2 vì phía R chỉ có 2 đỉnh.
+Vertex L1 remains free; however, we cannot match L1 because it only connects to R0, and R0 is already matched with L0. The maximum edge count is 2 because the R side only has 2 vertices.
 
-**Câu hỏi trọng tâm của bài học:** đang có một ghép cặp M hợp lệ, làm thế nào biết liệu có thể tăng số cạnh được chọn từ |M| lên |M|+1 mà vẫn giữ ràng buộc mỗi đỉnh xuất hiện nhiều nhất một lần?
+**Central question of this lesson:** given a valid matching M, how do we know whether we can increase the number of chosen edges from |M| to |M|+1 while keeping the constraint that each vertex appears at most once?
 
-Câu trả lời là **đường tăng (augmenting path)**. Đây là ý tưởng cốt lõi của các thuật toán tìm maximum matching, định lý Berge và các thuật toán DFS/BFS trên đồ thị hai phía.
+The answer is an **augmenting path**. This is the core idea behind maximum matching algorithms, Berge's lemma, and DFS/BFS algorithms on bipartite graphs.
 
-### Ba khái niệm cần tách biệt
+### Three Concepts to Keep Separate
 
-- **Matching hợp lệ:** không hai cạnh M chung đỉnh; chưa nói tối ưu.
-- **Matching cực đại theo phép thêm (maximal matching):** không thể thêm **một cạnh riêng lẻ** vào M mà vẫn hợp lệ.
-- **Matching có kích thước tối đa (maximum matching):** không tồn tại matching nào có nhiều cạnh hơn M.
+- **Valid matching:** no two edges of M share a vertex; does not claim optimality.
+- **Maximal matching (maximal by addition):** no **single edge** can be added to M while remaining valid.
+- **Maximum matching (maximum-cardinality matching):** no matching exists with more edges than M.
 
-Mọi maximum matching đều là maximal, nhưng một maximal matching **có thể không maximum**. Đường tăng là công cụ phát hiện sự khác biệt.
+Every maximum matching is maximal, but a maximal matching **need not be maximum**. Augmenting paths are the tool that detects the difference.
 
-## 2. Đường xen kẽ và đường tăng
+## 2. Alternating Paths and Augmenting Paths
 
-Cho một matching M hiện tại. Một **đường xen kẽ (alternating path)** là một đường đơn có các cạnh **luân phiên thuộc M và không thuộc M**.
+Given a current matching M. An **alternating path** is a simple path whose edges **alternate between belonging to M and not belonging to M**.
 
-Ví dụ:
+Example:
 
 ~~~text
 L1 -- R0 -- L0 -- R1
 
-Trang thai canh theo thu tu:
-L1--R0 : khong thuoc M
-R0--L0 : thuoc M
-L0--R1 : khong thuoc M
+Edge states in order:
+L1--R0 : not in M
+R0--L0 : in M
+L0--R1 : not in M
 ~~~
 
-Cấu trúc trên là alternating path vì các cạnh luân phiên:
+The structure above is an alternating path because the edges alternate:
 
 ~~~text
 unmatched, matched, unmatched
 ~~~
 
-Một **đường tăng đối với M (M-augmenting path)** là alternating path có **hai đầu đều là đỉnh free**. Trong đồ thị hai phía, nếu đi từ một đỉnh free thuộc L thì đường kết thúc tại một đỉnh free thuộc R.
+An **M-augmenting path** is an alternating path whose **both endpoints are free vertices**. In a bipartite graph, starting from a free vertex in L leads to ending at a free vertex in R.
 
-Một đường tăng có dạng:
+An augmenting path has the form:
 
 ~~~text
 Free-L -- unmatched -- R -- matched -- L
        -- unmatched -- R -- ... -- Free-R
 ~~~
 
-Nó bắt đầu bằng cạnh **chưa ghép** và kết thúc bằng cạnh **chưa ghép**, nên có **số cạnh lẻ**.
+It begins with an **unmatched** edge and ends with an **unmatched** edge, so it has an **odd number of edges**.
 
-### Vì sao hai đầu phải free?
+### Why Must Both Endpoints Be Free?
 
-Nếu đầu đường đang matched và ta tùy ý đảo trạng thái tất cả các cạnh trên đường, đỉnh đầu hoặc cuối có thể mất cạnh ghép thay vì tăng số cạnh. Tính chất “hai đầu đều free” bảo đảm sau khi đảo cạnh:
+If an endpoint of the path were matched and we arbitrarily flipped the status of all edges on the path, the start or end vertex could lose its matched edge instead of increasing the edge count. The "both endpoints free" property ensures that after flipping edges:
 
-- Mỗi đỉnh **bên trong đường** vẫn có đúng một cạnh thuộc matching mới.
-- Hai đỉnh **đầu mút** từ free trở thành matched.
-- Không đỉnh nào có hai cạnh thuộc matching mới.
-- Tổng số cạnh matching **tăng đúng 1**.
+- Every **internal vertex on the path** still has exactly one edge in the new matching.
+- Both **endpoint vertices** transition from free to matched.
+- No vertex ends up with two edges in the new matching.
+- The total number of matching edges **increases by exactly 1**.
 
-Một alternating path không có hai đầu free **không nhất thiết** là đường tăng. Đừng kết luận một matching cải thiện chỉ vì nhìn thấy dãy cạnh luân phiên.
+An alternating path without both endpoints free **is not necessarily** an augmenting path. Do not conclude a matching can be improved just because you see an alternating sequence of edges.
 
-### Đường có thể dài hơn một cạnh
+### Paths Can Be Longer Than One Edge
 
-Một cạnh nối trực tiếp hai đỉnh free chính là đường tăng dài 1 cạnh, nhưng đây chỉ là trường hợp đơn giản nhất. Một matching **maximal** có thể không có cạnh free–free nào, trong khi vẫn tồn tại đường tăng dài 3, 5, 7,... cạnh.
+A direct edge connecting two free vertices is itself an augmenting path of length 1, but that is only the simplest case. A **maximal** matching may have no free–free edge at all, while still having augmenting paths of length 3, 5, 7,... edges.
 
-Đây là lý do chiến lược “cứ thêm cạnh nối hai đỉnh còn rảnh” không bảo đảm tìm matching maximum.
+This is why the strategy of "just keep adding an edge between two available vertices" does not guarantee finding a maximum matching.
 
-## 3. Phép đảo cạnh (flip) làm matching tăng đúng một đơn vị
+## 3. Flipping Edges Increases the Matching by Exactly One
 
-Cho M là matching và P là một augmenting path theo M. Ta xây matching mới bằng cách **bỏ các cạnh trên P đang thuộc M và thêm các cạnh trên P chưa thuộc M**.
+Let M be a matching and P be an M-augmenting path. We construct a new matching by **removing the edges on P currently in M and adding the edges on P not currently in M**.
 
-Phép này được viết bằng **hiệu đối xứng (symmetric difference)**:
+This operation is written using the **symmetric difference**:
 
 ~~~text
 M' = M △ E(P)
    = (M \ E(P)) union (E(P) \ M)
 ~~~
 
-Nghĩa là với mỗi cạnh của P:
+Meaning for each edge of P:
 
-- Cạnh đang thuộc M → bỏ khỏi M.
-- Cạnh đang không thuộc M → thêm vào M.
-- Cạnh không thuộc P → giữ nguyên trạng thái.
+- Edge currently in M → remove from M.
+- Edge not currently in M → add to M.
+- Edge not on P → keep unchanged.
 
-Giả sử P có 2k+1 cạnh, trong đó k cạnh đã ghép và k+1 cạnh chưa ghép:
+Suppose P has 2k+1 edges, with k matched edges and k+1 unmatched edges:
 
 ~~~text
-Truoc flip:
+Before flip:
     k matched edges on P
     k+1 unmatched edges on P
 
-Sau flip:
+After flip:
     k+1 matched edges on P
     k unmatched edges on P
 
 |M'| = |M| - k + (k+1) = |M| + 1
 ~~~
 
-**Điểm dễ nhầm:** ta không “thêm toàn bộ đường tăng” vào matching cũ. Làm vậy sẽ khiến các đỉnh bên trong đường nằm trên hai cạnh M, vi phạm định nghĩa matching. Phải **đảo** trạng thái đã ghép/chưa ghép dọc đường.
+**Common mistake:** we do not "add the whole augmenting path" to the old matching. Doing so would put internal vertices on two M-edges, violating the matching definition. You must **flip** the matched/unmatched status along the path.
 
-### Chứng minh M' vẫn là matching
+### Proof That M' Is Still a Matching
 
-Ở đỉnh bên trong P, đường P đi vào và đi ra bằng hai cạnh, một cạnh matched và một cạnh unmatched. Sau flip, nó mất cạnh matched cũ và nhận cạnh unmatched kia: vẫn chỉ có một cạnh ghép.
+At an internal vertex of P, the path P enters and leaves via two edges, one matched and one unmatched. After flipping, it loses its old matched edge and gains the other unmatched edge: it still has only one matched edge.
 
-Hai đầu P free ban đầu, nên chưa tham gia bất kỳ cạnh matching nào; sau flip mỗi đầu nhận đúng một cạnh. Những đỉnh ngoài P không đổi.
+The two endpoints of P were initially free, so they did not participate in any matching edge; after flipping, each endpoint receives exactly one edge. Vertices outside P do not change.
 
-Vì P là đường đơn, không đỉnh nào bị xử lý hai lần bên trong. Do đó M' hợp lệ và tăng kích thước đúng 1.
+Because P is a simple path, no internal vertex is processed twice. Therefore M' is valid and increases in size by exactly 1.
 
-### Tại sao “cải thiện” ở đây là tăng số cạnh?
+### Why Does "Improvement" Here Mean Increasing Edge Count?
 
-Bài đang xét **maximum-cardinality matching**, nghĩa là mục tiêu tăng **số cặp**. Nếu mỗi cặp có chi phí/trọng số riêng và mục tiêu là tối ưu tổng chi phí, khái niệm “cải thiện” có thêm điều kiện về **cost**; chỉ tăng số cạnh không đảm bảo tối ưu trọng số. Phần 17 phân biệt các bài toán đó.
+This lesson studies **maximum-cardinality matching**, meaning the goal is to increase the **number of pairs**. If each pair has its own cost/weight and the goal is to optimize total cost, "improvement" carries an additional **cost** condition; merely increasing edge count does not guarantee weight optimality. Section 17 distinguishes these problems.
 
-## 4. Ví dụ: matching đã cực đại nhưng chưa tối đa
+## 4. Example: Maximal Matching That Is Not Maximum
 
-Xét hai phía:
+Consider the bipartition:
 
 ~~~text
 L = {L0, L1}
 R = {R0, R1}
 
-Canh:
+Edges:
 L0--R0
 L0--R1
 L1--R0
 ~~~
 
-Giả sử ban đầu ta tham lam chọn:
+Suppose initially we greedily choose:
 
 ~~~text
 M = {(L0,R0)}
 ~~~
 
-Khi đó L1 và R1 đều free. Nhưng **không có cạnh trực tiếp L1–R1**, nên không thể đơn giản thêm một cạnh nối hai đỉnh free. Matching có kích thước 1 là **maximal**: từng cạnh chưa chọn đều chạm một đỉnh đã ghép.
+Then both L1 and R1 are free. However, **there is no direct edge L1–R1**, so we cannot simply add an edge connecting the two free vertices. The matching of size 1 is **maximal**: every unchosen edge touches an already matched vertex.
 
-Tuy nhiên tồn tại đường tăng:
+Yet an augmenting path exists:
 
 ~~~text
 L1 -- R0 -- L0 -- R1
@@ -165,60 +165,60 @@ U = unmatched
 M = matched
 ~~~
 
-Hai đầu L1 và R1 free. Khi flip:
+Both endpoints L1 and R1 are free. Flipping yields:
 
 ~~~text
-Bo:     (L0,R0)
-Them:   (L1,R0), (L0,R1)
+Remove: (L0,R0)
+Add:    (L1,R0), (L0,R1)
 ~~~
 
-Matching mới:
+New matching:
 
 ~~~text
 M' = {(L0,R1), (L1,R0)}
 |M'| = 2
 ~~~
 
-Vì cả hai phía đều có hai đỉnh, không matching nào có hơn 2 cạnh. Do đó M' **maximum**, đồng thời cũng là **perfect matching** trên đồ thị này.
+Since both sides have two vertices, no matching can have more than 2 edges. Hence M' is **maximum**, and is also a **perfect matching** on this graph.
 
-**Bài học quan trọng:** đường tăng cho phép **phân công lại** một người/tài nguyên đã ghép, không chỉ tìm cặp mới giữa hai người/tài nguyên còn trống. Mục tiêu là tăng tổng số cặp, kể cả phải thay đổi các cặp đã chọn.
+**Key takeaway:** an augmenting path allows **reassigning** an already matched person/resource, rather than only pairing two still-free people/resources. The goal is to increase the total number of pairs, even if existing choices must be changed.
 
-### Diễn giải như bài phân công
+### Interpretation as an Assignment Problem
 
-Ban đầu người L0 nhận công việc R0, còn người L1 chưa có việc; R1 đang trống. L1 chỉ làm được R0; L0 có thể làm R0 hoặc R1. Phân công tối ưu là **chuyển L0 sang R1** và giao R0 cho L1. Đường tăng chính là chuỗi thay đổi phân công hợp lệ.
+Initially person L0 gets job R0, while person L1 has no job; R1 is vacant. L1 can only do R0; L0 can do R0 or R1. The optimal assignment **moves L0 to R1** and gives R0 to L1. The augmenting path is precisely the valid chain of reassignments.
 
-## 5. Định lý Berge: không còn đường tăng ⇔ matching maximum
+## 5. Berge's Lemma: No Augmenting Path ⇔ Matching Is Maximum
 
-**Định lý Berge (Berge's lemma):** một matching M của đồ thị vô hướng là **matching có kích thước tối đa** khi và chỉ khi **không tồn tại đường tăng** đối với M.
+**Berge's lemma:** a matching M of an undirected graph is a **maximum-cardinality matching** if and only if **there exists no augmenting path** with respect to M.
 
-Định lý này đúng cho **đồ thị vô hướng tổng quát**, không chỉ đồ thị hai phía. Tuy nhiên cách **tìm** đường tăng trong đồ thị tổng quát khó hơn vì có chu trình lẻ; thuật toán BFS hai phía ở bài này chỉ áp dụng cho bipartite graph.
+This theorem holds for **general undirected graphs**, not just bipartite graphs. However, **finding** augmenting paths in general graphs is harder due to odd cycles; the bipartite BFS algorithm in this lesson applies only to bipartite graphs.
 
-### Chiều thứ nhất: có đường tăng ⇒ chưa tối đa
+### First Direction: Augmenting Path Exists ⇒ Not Maximum
 
-Nếu tồn tại đường tăng P, phép flip dọc P tạo M' hợp lệ với |M'|=|M|+1. Như vậy M chưa thể là maximum.
+If an augmenting path P exists, flipping along P creates a valid M' with |M'|=|M|+1. Thus M cannot yet be maximum.
 
-Chiều này là hệ quả trực tiếp của định nghĩa và phép đảo cạnh ở phần 3.
+This direction follows directly from the definition and the flip operation in section 3.
 
-### Chiều thứ hai: chưa tối đa ⇒ có đường tăng
+### Second Direction: Not Maximum ⇒ Augmenting Path Exists
 
-Giả sử M **không maximum**. Khi đó tồn tại một matching M* với |M*|>|M|.
+Suppose M is **not maximum**. Then there exists a matching M* with |M*|>|M|.
 
-Xét đồ thị chỉ chứa các cạnh thuộc **hiệu đối xứng M △ M***. Trong đồ thị ấy, mỗi đỉnh có bậc không quá 2 vì:
+Consider the graph containing only edges in the **symmetric difference M △ M***. In that graph, every vertex has degree at most 2 because:
 
-- M là matching: mỗi đỉnh thuộc nhiều nhất một cạnh M.
-- M* cũng là matching: mỗi đỉnh thuộc nhiều nhất một cạnh M*.
+- M is a matching: each vertex belongs to at most one M-edge.
+- M* is also a matching: each vertex belongs to at most one M*-edge.
 
-Các thành phần liên thông của hiệu đối xứng vì vậy chỉ có thể là **đường đi** hoặc **chu trình** có các cạnh luân phiên M, M*; chu trình luân phiên phải có độ dài chẵn.
+The connected components of the symmetric difference can therefore only be **paths** or **cycles** whose edges alternate between M and M*; alternating cycles must have even length.
 
-Trong một chu trình luân phiên, số cạnh M và M* bằng nhau. Trong một đường luân phiên, số cạnh M* và M có thể bằng nhau hoặc chênh lệch 1.
+In an alternating cycle, the numbers of M-edges and M*-edges are equal. In an alternating path, the counts of M*-edges and M-edges can be equal or differ by 1.
 
-Vì tổng số cạnh M* lớn hơn tổng số cạnh M, ít nhất một thành phần phải là **đường có nhiều hơn 1 cạnh M* so với M**. Đường này bắt đầu và kết thúc bằng cạnh M*, trong khi không đầu mút nào được ghép bởi M (nếu có thì M-cạnh sẽ xuất hiện ở thành phần đó). Do vậy đây là **đường tăng theo M**.
+Because the total number of M*-edges exceeds the total number of M-edges, at least one component must be a **path with 1 more M*-edge than M-edge**. This path begins and ends with an M*-edge, while neither endpoint is matched by M (otherwise an M-edge would appear in that component). Hence it is an **M-augmenting path**.
 
-Mâu thuẫn với giả sử “không có đường tăng”. Suy ra nếu không tồn tại đường tăng thì M là maximum.
+This contradicts the assumption "no augmenting path exists". Therefore if no augmenting path exists, M is maximum.
 
-### Ý nghĩa thuật toán
+### Algorithmic Implication
 
-Ta có một cơ chế **cải thiện lặp** và một **tiêu chuẩn dừng đủ mạnh**:
+We have an **iterative improvement** mechanism and a **sufficiently strong stopping criterion**:
 
 ~~~text
 while exists M-augmenting path:
@@ -229,81 +229,81 @@ At termination:
     => M is maximum by Berge's lemma
 ~~~
 
-Cần phân biệt **chứng minh rằng một matching tối đa** với **cách tìm đường tăng hiệu quả**. Trên đồ thị hai phía, việc tìm đường tăng có thể làm bằng BFS/DFS đơn giản; trên graph tổng quát, phải xử lý blossom.
+Distinguish **proving that a matching is maximum** from **how to find augmenting paths efficiently**. On bipartite graphs, finding an augmenting path can be done with simple BFS/DFS; on general graphs, blossoms must be handled.
 
-## 6. Hướng đi xen kẽ trong đồ thị hai phía
+## 6. Alternating Traversal Directions in Bipartite Graphs
 
-Cho một bipartite graph G=(L∪R,E) và matching M. Để tìm đường tăng từ một đỉnh L còn free:
+Given a bipartite graph G=(L∪R,E) and matching M. To find an augmenting path from a free vertex in L:
 
-- Từ **L sang R**, chỉ đi theo cạnh **chưa thuộc M**.
-- Từ **R sang L**, chỉ đi theo **cạnh đang thuộc M** của R (nếu có).
-- Khi đi tới một R **free**, ta vừa tìm được điểm kết thúc của đường tăng.
+- From **L to R**, traverse only edges **not in M**.
+- From **R to L**, traverse only the **edge currently in M** incident to R (if any).
+- Reaching a **free R** means we have found the end of an augmenting path.
 
-Có thể tưởng tượng tạo một **đồ thị có hướng phụ thuộc M**:
+You can picture constructing an **M-dependent directed graph**:
 
 ~~~text
 Unmatched edge L--R :  L -> R
 Matched edge   L--R :  R -> L
 ~~~
 
-Một đường từ L free tới R free trong đồ thị hướng này chính là một **đường tăng** theo matching hiện tại.
+A path from a free L to a free R in this directed graph is an **augmenting path** under the current matching.
 
-### Vì sao không đi L→R qua cạnh đã matched?
+### Why Not Go L→R Along a Matched Edge?
 
-Nếu đi từ L qua chính cạnh matching của L rồi tiếp tục từ R về L theo cạnh matched, ta có thể quay lại vị trí cũ và không tuân theo quy tắc xen kẽ cần thiết.
+Going from L along L's own matched edge and then returning from R to L along the matched edge would bounce back to the same place and violate the required alternation rule.
 
-Trong BFS cài bằng **chỉ queue các đỉnh L**, mỗi bước mở rộng tương đương:
+In a BFS implemented with a **queue of L vertices only**, each expansion step corresponds to:
 
 ~~~text
-L (dang duyet)
+L (being processed)
     -- unmatched --> R
 
-Neu R matched voi L':
+If R is matched with L':
     R -- matched --> L'
-    enqueue L' neu chua tham
-Neu R free:
-    tim thay augmenting path
+    enqueue L' if unvisited
+If R is free:
+    augmenting path found
 ~~~
 
-Như vậy một vòng xử lý từ L có thể đi qua **hai cạnh xen kẽ** để tới L mới. Đây vẫn là BFS theo **số cạnh đường tăng**, vì mỗi lần chuyển từ một L sang L khác đi qua đúng hai cạnh.
+Thus one iteration from L can traverse **two alternating edges** to reach a new L. This is still BFS by **augmenting-path edge count**, because every transition from one L to another L traverses exactly two edges.
 
-### BFS đa nguồn từ tất cả L free
+### Multi-Source BFS from All Free L Vertices
 
-Có thể khởi tạo queue bằng **mọi đỉnh free thuộc L**, thay vì lần lượt chạy BFS từ từng L free. Khi đó BFS tìm một đường tăng từ **bất kỳ** nguồn free ở L đến một đích free ở R.
+We can initialize the queue with **all free vertices in L**, instead of running BFS separately from each free L. Then BFS finds an augmenting path from **any** free source in L to a free destination in R.
 
-Trong mỗi lần BFS:
+During each BFS pass:
 
-- Mỗi L được enqueue tối đa một lần.
-- Mỗi R được đánh dấu tối đa một lần.
-- Ta lưu đủ predecessor để dựng đúng dãy cạnh xen kẽ.
-- Khi tìm được một R free, dừng tìm và flip **một** đường tăng.
-- Sau khi flip, chạy BFS mới vì matching và hướng các cạnh đã thay đổi.
+- Each L is enqueued at most once.
+- Each R is marked at most once.
+- We store enough predecessor info to reconstruct the exact alternating edge sequence.
+- Once a free R is found, stop searching and flip **one** augmenting path.
+- After flipping, run a fresh BFS because the matching and edge orientations have changed.
 
-BFS này **không phải toàn bộ thuật toán Hopcroft–Karp**. Hopcroft–Karp tìm nhiều đường tăng ngắn nhất đôi một không giao đỉnh trong mỗi pha để giảm số pha; bài này tập trung tìm và flip **một đường** mỗi lượt.
+This BFS is **not the full Hopcroft–Karp algorithm**. Hopcroft–Karp finds multiple vertex-disjoint shortest augmenting paths per phase to reduce the number of phases; this lesson focuses on finding and flipping **one path** per pass.
 
-## 7. Lưu predecessor để dựng lại đường tăng
+## 7. Storing Predecessors to Reconstruct the Augmenting Path
 
-Để tăng matching thật sự, chỉ tìm thấy R free là chưa đủ. Phải biết đường đi **theo đúng cạnh nào** và flip chính xác.
+To actually augment the matching, merely spotting a free R is not enough. We must know **which exact edges** the path took and flip them accurately.
 
-Với cấu trúc:
+With the representation:
 
 ~~~text
-matchLeft[l] = r neu L_l dang ghep voi R_r, nguoc lai -1
-matchRight[r] = l neu R_r dang ghep voi L_l, nguoc lai -1
+matchLeft[l] = r if L_l is matched with R_r, else -1
+matchRight[r] = l if R_r is matched with L_l, else -1
 ~~~
 
-Ta lưu thêm trong một lượt BFS:
+We additionally store during a BFS pass:
 
 ~~~text
 parentRight[r] = l
-    // tu L_l di qua canh unmatched den R_r
+    // from L_l traversed unmatched edge to R_r
 
 viaRight[l] = r
-    // neu L_l duoc tham tu matched edge R_r -> L_l
-    // neu L_l la root free, viaRight[l] = -1
+    // if L_l was visited via matched edge R_r -> L_l
+    // if L_l is a free root, viaRight[l] = -1
 ~~~
 
-Khi tìm thấy R free cuối đường, ta truy ngược:
+When a free R at the end of the path is found, trace backward:
 
 ~~~text
 right = freeRight
@@ -318,31 +318,31 @@ while right != -1:
     right = previousRight
 ~~~
 
-Những lần gán trên tương đương việc flip dọc đường tăng. Ta cập nhật theo từng cặp mới từ **phía đích về đầu**, và biến previousRight được lấy từ predecessor của BFS đã dựng trước đó, không lấy từ mảng matchLeft vừa bị thay đổi.
+These assignments correspond to flipping along the augmenting path. We update each new pair from the **destination back to the start**, and `previousRight` is read from the BFS predecessors recorded earlier, not from the `matchLeft` array currently being overwritten.
 
-### Ví dụ truy vết
+### Backtracking Trace Example
 
-Với đường L1→R0→L0→R1:
+For the path L1→R0→L0→R1:
 
 ~~~text
 parentRight[R1] = L0
 viaRight[L0]    = R0
 
 parentRight[R0] = L1
-viaRight[L1]    = -1  (root free)
+viaRight[L1]    = -1  (free root)
 ~~~
 
-Bắt đầu right=R1:
+Starting at `right=R1`:
 
-1. Gán L0↔R1, chuyển right=R0.
-2. Gán L1↔R0, chuyển right=-1.
-3. Dừng. Matching bây giờ có hai cạnh và không đỉnh nào trùng.
+1. Assign L0↔R1, move `right=R0`.
+2. Assign L1↔R0, move `right=-1`.
+3. Stop. The matching now has two edges and no vertex collisions.
 
-**Không được chỉ lưu một đỉnh cha chung chung** rồi tùy ý chọn cạnh nếu có nhiều cạnh song song trong một graph không nhãn cạnh. Ở bài **matching không trọng số trên bipartite graph**, một cặp endpoints xác định **quan hệ ghép** và không cần lưu edge id nếu các cạnh trùng endpoints được xem tương đương. Nhưng nếu mỗi cạnh có identity, nhãn hoặc trọng số riêng, cần lưu đúng edge id trong predecessor/luồng.
+**Do not store only a generic parent vertex** and arbitrarily pick an edge if parallel edges exist in an edge-labeled graph. In **unweighted bipartite matching**, an endpoint pair determines the **pairing relation** and edge IDs are unnecessary if duplicate-endpoint edges are treated as equivalent. However, if each edge has a distinct identity, label, or weight, you must store the exact edge ID in predecessors/flow.
 
-## 8. Thuật toán tìm matching maximum bằng BFS lặp
+## 8. Finding a Maximum Matching via Iterative BFS
 
-Mô hình cụ thể:
+Concrete model:
 
 ~~~text
 Input:
@@ -352,11 +352,11 @@ Input:
     0 <= right < nRight
 
 Output:
-    matching maximum cardinality
+    maximum cardinality matching
     matchLeft, matchRight
 ~~~
 
-Bắt đầu bằng matching rỗng, matchLeft và matchRight toàn -1.
+Start with an empty matching, `matchLeft` and `matchRight` all `-1`.
 
 ~~~text
 maximumMatching():
@@ -374,7 +374,7 @@ maximumMatching():
     return M
 ~~~
 
-Trong một lần findAugmentingPathByBFS:
+Inside one `findAugmentingPathByBFS`:
 
 ~~~text
 queue = all free left vertices
@@ -405,21 +405,21 @@ while queue not empty:
 return NOT_FOUND
 ~~~
 
-Lặp BFS từ đầu sau mỗi lần flip vì **trạng thái cạnh matched/unmatched đã đổi**.
+Restart BFS from scratch after every flip because **matched/unmatched edge states have changed**.
 
-### Tiêu chuẩn dừng
+### Stopping Criterion
 
-Nếu BFS bắt đầu từ **tất cả L free** mà không tìm được R free nào qua các bước xen kẽ, không tồn tại đường tăng từ phía L sang R. Vì mọi đường tăng trong bipartite graph phải có hai đầu free khác phía, **không còn đường tăng nào**. Theo định lý Berge, matching hiện tại là **maximum**.
+If BFS starting from **all free L vertices** finds no free R via valid alternating steps, no augmenting path exists from L to R. Since every augmenting path in a bipartite graph must have free endpoints on opposite sides, **no augmenting path remains**. By Berge's lemma, the current matching is **maximum**.
 
-Đây là điều kiện dừng mạnh hơn “không thấy cạnh nối trực tiếp hai đỉnh free”. Chỉ kiểm cạnh trực tiếp có thể bỏ sót đường tăng dài 3,5,... cạnh.
+This is a stronger stopping condition than "no direct edge connecting two free vertices". Checking only direct edges can miss augmenting paths of length 3, 5,... edges.
 
-### Số lần cải thiện tối đa
+### Maximum Number of Improvements
 
-Mỗi lần flip tăng |M| đúng 1, và |M|≤min(nLeft,nRight). Vì bắt đầu từ matching rỗng, có nhiều nhất **min(nLeft,nRight)** lượt tăng thành công. Sau đó cần thêm một lần BFS không tìm thấy đường tăng để xác nhận tối ưu, trừ khi đã có chứng chỉ khác như matching ghép hết một phía.
+Each flip increases |M| by exactly 1, and |M|≤min(nLeft,nRight). Starting from an empty matching, there are at most **min(nLeft,nRight)** successful augmentations. Afterward at most one failed BFS is needed to confirm optimality, unless another certificate such as saturating one side already holds.
 
-## 9. Khi không cải thiện được: ví dụ Hall
+## 9. When No Further Improvement Exists: Hall Example
 
-Xét:
+Consider:
 
 ~~~text
 L = {L0,L1,L2}
@@ -431,111 +431,111 @@ L1--R0
 L2--R1
 ~~~
 
-BFS và flip có thể thu được:
+BFS and flips can produce:
 
 ~~~text
 M = {(L0,R0), (L2,R1)}
 |M|=2
 ~~~
 
-L1 còn free. Đường xen kẽ bắt đầu từ L1:
+L1 remains free. Alternating paths starting from L1:
 
 ~~~text
 L1 --unmatched--> R0 --matched--> L0
 ~~~
 
-Từ L0 không có R free nào khác: chỉ có cạnh tới R0, hiện đang matched với L0 và không được đi xuôi thêm. Vì vậy **không có đường tăng** từ L1.
+From L0 there is no other free R: it only has an edge to R0, which is currently matched with L0 and cannot be traversed forward again. Thus **no augmenting path exists** from L1.
 
-Đồ thị có 3 đỉnh L và chỉ 2 đỉnh R nên không thể có matching ghép cả ba đỉnh L. Giá trị tối đa là 2; thuật toán đã đạt được.
+The graph has 3 L vertices and only 2 R vertices, so no matching can match all three L vertices. The maximum value is 2; the algorithm has achieved it.
 
-### Tập reachable theo đường xen kẽ
+### Alternating Reachable Sets
 
-Sau khi thuật toán dừng, chạy một lượt BFS cuối từ tất cả đỉnh L free theo quy tắc xen kẽ:
+After the algorithm halts, run one final BFS from all free L vertices following alternating rules:
 
 ~~~text
 Z_L = {L0,L1}
 Z_R = {R0}
 ~~~
 
-L1 là free root. Từ L1 qua cạnh chưa ghép tới R0; từ R0 theo cạnh matched đi tới L0. Không thể đi tới R1.
+L1 is a free root. From L1 via an unmatched edge to R0; from R0 via its matched edge to L0. R1 cannot be reached.
 
-Các tập này không chỉ dùng để kết luận “không tăng được”; chúng còn cho ta **chứng chỉ định lý Hall** và **minimum vertex cover** trong đồ thị hai phía.
+These sets not only confirm "cannot increase further"; they also give us a **Hall's theorem certificate** and a **minimum vertex cover** in bipartite graphs.
 
-## 10. Định lý Hall: điều kiện ghép hết phía trái
+## 10. Hall's Theorem: Condition for Matching the Entire Left Side
 
-**Định lý Hall (marriage theorem):** đồ thị hai phía G=(L∪R,E) có một matching ghép được **mọi đỉnh L** khi và chỉ khi với mọi tập con S⊆L:
+**Hall's theorem (marriage theorem):** a bipartite graph G=(L∪R,E) has a matching covering **every vertex in L** if and only if for every subset S⊆L:
 
 ~~~text
 |N(S)| >= |S|
 ~~~
 
-Trong đó N(S) là tập những đỉnh R có ít nhất một hàng xóm trong S.
+where N(S) is the set of R vertices having at least one neighbor in S.
 
-### Ví dụ vi phạm Hall
+### Hall Violation Example
 
-Ở phần 9, chọn:
+In section 9, choose:
 
 ~~~text
 S = {L0,L1}
 N(S) = {R0}
 ~~~
 
-Ta có |S|=2 và |N(S)|=1. Hai đỉnh L0,L1 đều chỉ chấp nhận R0, trong khi một R chỉ có thể ghép cho một L. Vì vậy không thể ghép hết L.
+We have |S|=2 and |N(S)|=1. Both L0 and L1 accept only R0, whereas one R can match with only one L. Hence all of L cannot be matched.
 
-Đây là **nguyên nhân cấu trúc**, không phải do thứ tự lựa chọn tham lam kém.
+This is a **structural cause**, not the fault of poor greedy selection order.
 
-### Lấy một tập vi phạm Hall từ BFS cuối
+### Extracting a Hall-Violating Set from the Final BFS
 
-Nếu matching đã maximum nhưng vẫn còn L free, đặt Z_L,Z_R là các đỉnh reachable theo đường xen kẽ từ **tất cả L free**.
+If the matching is already maximum yet free L vertices remain, let Z_L, Z_R be the vertices reachable via alternating paths from **all free L vertices**.
 
-Trong một đồ thị hai phía, từ mỗi L trong Z_L, mọi R kề với nó đều thuộc Z_R:
+In a bipartite graph, for every L in Z_L, every adjacent R belongs to Z_R:
 
-- Nếu cạnh L–R là unmatched, BFS đi trực tiếp L→R.
-- Nếu cạnh L–R là matched và L được tới qua đường xen kẽ, R đã được thăm để dẫn tới L. Đối với L free root không có matched edge.
+- If the edge L–R is unmatched, BFS moves directly L→R.
+- If the edge L–R is matched and L was reached via an alternating path, R was already visited to reach L. Free root L vertices have no matched edge.
 
-Vì không còn đường tăng, mọi R trong Z_R đều **đang matched**. Hơn nữa, mỗi R trong Z_R matched với một L thuộc Z_L. Do còn ít nhất một L free trong Z_L, số đỉnh L reachable **lớn hơn** số đỉnh R reachable.
+Because no augmenting path remains, every R in Z_R is **currently matched**. Moreover, every R in Z_R is matched to an L belonging to Z_L. Since at least one free L belongs to Z_L, the number of reachable L vertices is **strictly greater** than the number of reachable R vertices.
 
-Do đó:
+Therefore:
 
 ~~~text
 N(Z_L) = Z_R
 |Z_R| < |Z_L|
 ~~~
 
-Z_L là một **chứng chỉ vi phạm Hall**: không thể ghép hết L.
+Z_L is a **Hall violation certificate**: it is impossible to match all of L.
 
-Ví dụ ta lấy được Z_L={L0,L1}, Z_R={R0}, đúng điều kiện 1<2.
+In the example we get Z_L={L0,L1}, Z_R={R0}, satisfying 1<2.
 
-### Hall không nói rằng matching maximum là perfect
+### Hall Does Not Say a Maximum Matching Is Perfect
 
-Nếu |L|>|R|, không thể ghép hết L. Nếu |L|≤|R| và Hall đúng, tồn tại matching ghép hết L, nhưng chưa chắc mọi R đều matched nếu |R|>|L|.
+If |L|>|R|, all of L cannot be matched. If |L|≤|R| and Hall holds, a matching covering L exists, though not every R is necessarily matched if |R|>|L|.
 
-Một **perfect matching** theo định nghĩa phổ biến ghép **mọi đỉnh của toàn đồ thị**; đối với bipartite graph điều này cần |L|=|R| và điều kiện Hall thích hợp. Matching “ghép hết phía L” (left-perfect hoặc left-saturating) là một khái niệm khác khi hai phía có kích thước không bằng nhau.
+A **perfect matching** under the standard definition matches **every vertex of the entire graph**; for a bipartite graph this requires |L|=|R| and the corresponding Hall condition. A "left-covering" matching (left-perfect or left-saturating) is a different notion when the two sides have unequal sizes.
 
-## 11. Định lý Kőnig: chứng chỉ qua minimum vertex cover
+## 11. Kőnig's Theorem: Certificate via Minimum Vertex Cover
 
-Một **vertex cover** là tập đỉnh C sao cho **mọi cạnh của đồ thị** đều có ít nhất một đầu thuộc C. Một **minimum vertex cover** là vertex cover có số đỉnh nhỏ nhất.
+A **vertex cover** is a vertex set C such that **every edge of the graph** has at least one endpoint in C. A **minimum vertex cover** is a vertex cover with the smallest number of vertices.
 
-**Định lý Kőnig:** trong mọi đồ thị hai phía:
+**Kőnig's theorem:** in every bipartite graph:
 
 ~~~text
 maximum matching cardinality
     = minimum vertex cover cardinality
 ~~~
 
-Đây là một định lý đặc biệt quan trọng khi ghép cặp và phân công.
+This is an especially important theorem in matching and assignment.
 
-### Xây vertex cover từ BFS cuối
+### Building a Vertex Cover from the Final BFS
 
-Sau khi matching maximum, dùng Z_L,Z_R là tập reachable theo đường xen kẽ từ tất cả L free, rồi đặt:
+Once the matching is maximum, let Z_L, Z_R be the reachable sets via alternating paths from all free L vertices, and set:
 
 ~~~text
 C = (L \ Z_L) union Z_R
 ~~~
 
-Tập C là một **minimum vertex cover**.
+The set C is a **minimum vertex cover**.
 
-Với ví dụ Hall ở phần 9:
+For the Hall example in section 9:
 
 ~~~text
 L = {L0,L1,L2}
@@ -546,72 +546,72 @@ C = {L2} union {R0}
   = {L2,R0}
 ~~~
 
-Mọi cạnh đều được phủ:
+Every edge is covered:
 
-- L0–R0 và L1–R0 được phủ bởi R0.
-- L2–R1 được phủ bởi L2.
+- L0–R0 and L1–R0 are covered by R0.
+- L2–R1 is covered by L2.
 
-|C|=2=|M|, nên C tối ưu.
+|C|=2=|M|, so C is optimal.
 
-### Tại sao C che phủ mọi cạnh?
+### Why Does C Cover Every Edge?
 
-Giả sử có một cạnh L–R **không được phủ** bởi C. Khi đó L∈Z_L (nên không thuộc L\Z_L) và R∉Z_R. Nhưng từ L reachable, BFS xen kẽ sẽ tới R qua cạnh unmatched; nếu cạnh là matched thì R đã reachable trước khi L được đi tới qua cạnh matched. Mâu thuẫn.
+Suppose some edge L–R is **not covered** by C. Then L∈Z_L (so not in L\Z_L) and R∉Z_R. Yet from reachable L, alternating BFS would reach R via an unmatched edge; if the edge were matched, R would already be reachable before L was reached via that matched edge. Contradiction.
 
-Vậy C phủ mọi cạnh.
+Thus C covers every edge.
 
-### Tại sao C có kích thước bằng matching?
+### Why Does C Have the Same Size as the Matching?
 
-Mỗi cạnh matching ghép một L với một R. Nếu L reachable, cạnh matched của nó đi tới một R reachable; khi ấy C chọn R. Nếu L không reachable, C chọn L. Không có cạnh matching nào có cả hai đầu thuộc C theo cách xây này. Vì C chọn đúng **một đầu của mỗi cạnh matching**, ta được |C|=|M|.
+Each matching edge pairs one L with one R. If L is reachable, its matched edge leads to a reachable R; then C chooses R. If L is not reachable, C chooses L. No matching edge has both endpoints in C under this construction. Because C picks **exactly one endpoint of each matching edge**, we obtain |C|=|M|.
 
-Mọi vertex cover phải có kích thước ít nhất |M| vì các cạnh matching đôi một không chung đỉnh. Vì C đạt đúng cận dưới này, C là **minimum vertex cover**.
+Any vertex cover must have size at least |M| since matching edges are pairwise vertex-disjoint. Because C meets this lower bound, C is a **minimum vertex cover**.
 
-**Lưu ý:** công thức C=(L\Z_L)∪Z_R chỉ đúng khi Z được dựng theo **cạnh xen kẽ từ các L free trong matching maximum**. Chạy BFS trên graph vô hướng gốc rồi áp công thức sẽ sai.
+**Note:** the formula C=(L\Z_L)∪Z_R is only valid when Z is built along **alternating edges from free L vertices in a maximum matching**. Running BFS on the original undirected graph and applying the formula will be wrong.
 
-## 12. Các loại ghép cặp và điều kiện dừng
+## 12. Matching Types and Stopping Conditions
 
-| Khái niệm | Điều kiện | Ví dụ ý nghĩa |
+| Concept | Condition | Meaning Example |
 | --- | --- | --- |
-| Matching hợp lệ | Không hai cạnh chung đỉnh | Phân công không trùng người/công việc |
-| Maximal matching | Không thêm một cạnh đơn lẻ được | Một bước tham lam kẹt |
-| Maximum matching | Không matching nào lớn hơn | Số cặp tối đa toàn cục |
-| Augmenting path | Đường xen kẽ, hai đầu free | Chứng cứ có thể tăng |M| thêm 1 |
-| Left-perfect matching | Mọi L đều matched | Mỗi người được giao một công việc |
-| Right-perfect matching | Mọi R đều matched | Mọi vị trí được lấp |
-| Perfect matching | Mọi đỉnh L∪R đều matched | Không đỉnh nào còn free |
-| Minimum vertex cover | Số đỉnh phủ mọi cạnh nhỏ nhất | Chứng chỉ tối ưu bằng Kőnig |
+| Valid matching | No two edges share a vertex | Conflict-free person/task assignment |
+| Maximal matching | No single edge can be added | A greedy step got stuck |
+| Maximum matching | No larger matching exists | Global maximum pair count |
+| Augmenting path | Alternating path, both endpoints free | Witness that |M| can increase by 1 |
+| Left-perfect matching | Every L is matched | Every person gets a job |
+| Right-perfect matching | Every R is matched | Every slot is filled |
+| Perfect matching | Every vertex in L∪R is matched | No vertex remains free |
+| Minimum vertex cover | Fewest vertices covering all edges | Optimality certificate via Kőnig |
 
-### Một thuật toán có thể dừng theo cách nào?
+### How Can an Algorithm Terminate?
 
-- **Chứng chỉ chính xác nhất:** không còn augmenting path theo matching hiện tại → maximum (Berge).
-- **Cận trên đạt được:** nếu đã ghép đủ min(|L|,|R|) cặp thì matching chắc chắn maximum, có thể dừng sớm mà không cần BFS cuối.
-- **Không có cạnh free–free trực tiếp:** chỉ cho biết matching maximal; **không đủ** để kết luận maximum.
-- **Không còn vertex free ở L:** matching left-perfect và đã chạm cận |L|; maximum.
-- **Không còn vertex free ở R:** right-perfect và đã chạm cận |R|; maximum.
+- **Exact certificate:** no augmenting path remains under the current matching → maximum (Berge).
+- **Upper bound reached:** if min(|L|,|R|) pairs are already matched, the matching is certainly maximum, and can stop early without a final BFS.
+- **No direct free–free edge:** only indicates the matching is maximal; **insufficient** to conclude maximum.
+- **No free vertex left in L:** matching is left-perfect and reached bound |L|; maximum.
+- **No free vertex left in R:** right-perfect and reached bound |R|; maximum.
 
-Nếu graph trống nLeft=0, khái niệm “mọi L đều matched” đúng theo logic mệnh đề phổ quát trên tập rỗng; một API có thể trả leftPerfect=true. Điều này **không tự động** có nghĩa matching là perfect trên toàn graph nếu vẫn còn đỉnh R.
+If the graph is empty with nLeft=0, "every L is matched" holds vacuously over the empty set; an API may return `leftPerfect=true`. This does **not automatically** mean the matching is perfect on the whole graph if R vertices still exist.
 
-## 13. Độ phức tạp của thuật toán BFS từng đường tăng
+## 13. Complexity of Per-Path BFS Augmentation
 
-Gọi:
+Let:
 
 ~~~text
-L = so dinh phia trai
-R = so dinh phia phai
+L = number of left vertices
+R = number of right vertices
 V = L+R
-E = so canh giua hai phia
-K = kich thuoc matching maximum
+E = number of edges between the two sides
+K = size of maximum matching
 ~~~
 
-Xây adjacency list O(V+E). Mỗi lượt BFS đa nguồn duyệt mỗi L reachable tối đa một lần, mỗi cạnh L→R liên quan tối đa một lần và một R được thăm tối đa một lần:
+Building the adjacency list takes O(V+E). Each multi-source BFS visits each reachable L at most once, each relevant L→R edge at most once, and each R at most once:
 
 ~~~text
 Time per BFS: O(V+E)
 Path reconstruction/flip: O(V)
 ~~~
 
-Sau mỗi đường tăng, kích thước matching tăng đúng 1. Có đúng K lượt thành công khi bắt đầu từ matching rỗng, cộng tối đa một lượt thất bại để xác nhận tối ưu.
+After each augmenting path, matching size increases by exactly 1. There are exactly K successful passes starting from an empty matching, plus at most one failed pass to confirm optimality.
 
-Vì vậy:
+Therefore:
 
 ~~~text
 Total time = O((K+1)*(V+E))
@@ -625,34 +625,34 @@ Extra memory (without step log):
     => O(V+E)
 ~~~
 
-Trong nhiều tài liệu, độ phức tạp được đơn giản thành O(VE) hoặc O(L·E) đối với cách tìm đường tăng từng lượt trên graph hai phía, với các giả định về số đỉnh/cạnh không cô lập. Công thức **O((K+1)(V+E))** giữ cả trường hợp ít cạnh và nhiều đỉnh cô lập.
+In many texts, complexity is simplified to O(VE) or O(L·E) for per-iteration augmenting path search on bipartite graphs under non-isolated vertex/edge assumptions. The formula **O((K+1)(V+E))** covers sparse edges and many isolated vertices as well.
 
-### Bộ nhớ log
+### Log Memory
 
-Mã Java bên dưới lưu từng đường tăng để giải thích kết quả. Với K đường tăng, mỗi đường có tối đa O(V) đỉnh, log chiếm thêm O(KV). Bởi vậy **bộ nhớ của cả demo có log** là O(V+E+KV), không phải chỉ O(V+E).
+The Java code below stores each augmenting path to explain the results. With K augmenting paths, each of length up to O(V) vertices, the log takes an extra O(KV). Hence **total memory of the demo with logging** is O(V+E+KV), not just O(V+E).
 
-### Khi nào dùng Hopcroft–Karp?
+### When to Use Hopcroft–Karp?
 
-Hopcroft–Karp tối ưu bằng cách dùng **BFS xây tầng và DFS tìm nhiều đường tăng ngắn nhất đôi một không chung đỉnh** trong mỗi pha, đạt O(E√V) cho đồ thị hai phía (cận thường nêu với E>0). Trên graph lớn, Hopcroft–Karp có thể nhanh hơn lặp BFS tìm **một** đường mỗi lần.
+Hopcroft–Karp optimizes by using **layered BFS and DFS to find multiple vertex-disjoint shortest augmenting paths** per phase, achieving O(E√V) for bipartite graphs (bound usually stated for E>0). On large graphs, Hopcroft–Karp can be faster than repeating BFS to find **one** path at a time.
 
-Không được gọi chương trình BFS-từng-đường của bài là Hopcroft–Karp: thuật toán trong bài vẫn có cận xấu nhất dựa vào **K lần tăng**, chứ không phải số pha O(√V).
+Do not call the per-path BFS program in this lesson Hopcroft–Karp: the algorithm here still has a worst-case bound based on **K augmentations**, rather than O(√V) phases.
 
-## 14. Java 17 – tìm đường tăng, flip và chứng chỉ maximum
+## 14. Java 17 – Finding Augmenting Paths, Flipping, and Maximum Certificate
 
-Chương trình dưới đây giải **maximum-cardinality matching trên đồ thị hai phía không trọng số**. Mỗi cạnh input là một cặp (left,right); không dùng một ma trận trọng số hoặc công thức tối ưu chi phí.
+The program below solves **maximum-cardinality matching on unweighted bipartite graphs**. Each input edge is a `(left,right)` pair; no weight matrix or cost-optimization formula is used.
 
-Bộ giải:
+The solver:
 
-1. Xác thực số đỉnh hai phía và endpoints của từng cạnh.
-2. Dựng adjacency list từ L sang R; cho phép cạnh trùng endpoints.
-3. Khởi tạo matchLeft/matchRight=-1.
-4. Chạy BFS đa nguồn từ mọi đỉnh L free, theo cạnh unmatched L→R và cạnh matched R→L.
-5. Lưu parentRight và viaRight; nếu tìm R free thì dựng đường, flip và tăng |M| thêm 1.
-6. Lặp cho tới khi không còn đường tăng.
-7. BFS xen kẽ cuối để lấy Z_L,Z_R và dựng **minimum vertex cover** bằng Kőnig.
-8. Trả các mảng matching, từng đường tăng, độ phủ đỉnh và trạng thái ghép hết phía trái.
+1. Validates partition sizes and edge endpoints.
+2. Builds the adjacency list from L to R; parallel endpoint pairs are allowed.
+3. Initializes `matchLeft/matchRight = -1`.
+4. Runs multi-source BFS from all free L vertices, along unmatched edges L→R and matched edges R→L.
+5. Records `parentRight` and `viaRight`; if a free R is found, reconstructs the path, flips it, and increments |M| by 1.
+6. Repeats until no augmenting path remains.
+7. Runs a final alternating BFS to compute Z_L, Z_R and build a **minimum vertex cover** via Kőnig's theorem.
+8. Returns the matching arrays, each augmenting path, the vertex cover, and the all-left-matched status.
 
-**Tên tệp:** MatchingAugmentingPathDemo.java. Dùng JDK 17 trở lên.
+**Filename:** `MatchingAugmentingPathDemo.java`. Uses JDK 17 or later.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -958,14 +958,14 @@ public class MatchingAugmentingPathDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac MatchingAugmentingPathDemo.java
 java MatchingAugmentingPathDemo
 ~~~
 
-**Stdout chính xác** với thứ tự input và BFS của chương trình:
+**Exact stdout** given the input order and BFS of the program:
 
 ~~~text
 reroute size = 2
@@ -996,11 +996,11 @@ invalid edge: endpoint out of range
 invalid size: partition sizes must be nonnegative
 ~~~
 
-### Giải thích việc cập nhật trong Java
+### Explanation of Updates in Java
 
-Ở lượt thứ nhất, augmentOnce nhận queue [L0,L1] và khám phá L0→R0, là một đường tăng 1 cạnh. L0 ghép với R0, matching có size=1.
+In the first pass, `augmentOnce` initializes the queue `[L0,L1]` and discovers `L0→R0`, a 1-edge augmenting path. L0 matches with R0, matching has `size=1`.
 
-Ở lượt thứ hai, chỉ còn L1 free:
+In the second pass, only L1 is free:
 
 ~~~text
 L1 --unmatched--> R0
@@ -1008,7 +1008,7 @@ R0 --matched----> L0
 L0 --unmatched--> R1 (free)
 ~~~
 
-predecessor được lưu:
+Predecessors recorded:
 
 ~~~text
 parentRight[R0] = L1
@@ -1017,56 +1017,56 @@ parentRight[R1] = L0
 viaRight[L1] = -1
 ~~~
 
-Truy ngược từ R1 rồi flip, kết quả matchLeft=[1,0]. Chương trình lấy được matching maximum size=2 và minimum vertex cover size=2 theo định lý Kőnig.
+Backtracking from R1 and flipping yields `matchLeft=[1,0]`. The program obtains maximum matching `size=2` and minimum vertex cover `size=2` by Kőnig's theorem.
 
-Với ví dụ Hall, không có augmenting path sau matching size=2. BFS cuối từ L1 free cho Z_L={L0,L1}, Z_R={R0}; tập {L0,L1} là Hall witness vì chỉ có một hàng xóm R0. Vertex cover dựng được là {L2,R0}, có size=2 bằng matching.
+For the Hall example, no augmenting path exists after matching `size=2`. Final BFS from free L1 gives `Z_L={L0,L1}`, `Z_R={R0}`; the set `{L0,L1}` is a Hall witness because it has only one neighbor R0. The constructed vertex cover is `{L2,R0}`, of `size=2`, equal to the matching.
 
-**Cạnh trùng:** ví dụ duplicate có cặp L0–R0 lặp trong input. visitedRight ngăn BFS thăm lặp vô ích; cặp trùng không giúp ghép cùng một L/R nhiều lần. **Disconnected:** đỉnh L1 cô lập khiến không thể ghép hết L; cover {L0,L2} vẫn hợp lệ. **Rectangular:** phía R có 3 đỉnh và phía L chỉ 2 đỉnh, match toàn L là tối ưu dù R0 còn free.
+**Duplicate edges:** the duplicate example repeats pair `L0–R0` in input. `visitedRight` prevents pointless repeated BFS visits; duplicate pairs do not allow matching the same L/R multiple times. **Disconnected:** isolated vertex L1 prevents matching all of L; cover `{L0,L2}` remains valid. **Rectangular:** R has 3 vertices while L has only 2, so matching all of L is optimal even though R0 remains free.
 
-**Input rỗng:** nếu L=R=0, matching rỗng là tối đa; mệnh đề “tất cả L được ghép” đúng theo logic rỗng, nên allLeftMatched=true. Nếu L có 2 đỉnh nhưng R rỗng, matching size=0 và allLeftMatched=false. Nếu một ứng dụng muốn xem trường hợp L=0 là không hợp lệ, phải thay đổi hợp đồng API và xác thực nLeft>0 thay vì âm thầm đổi ý nghĩa output.
+**Empty input:** if L=R=0, the empty matching is maximum; "all L matched" is vacuously true, so `allLeftMatched=true`. If L has 2 vertices and R is empty, matching `size=0` and `allLeftMatched=false`. If an application wants to treat L=0 as invalid, the API contract must change and validate `nLeft>0` instead of silently changing output semantics.
 
-### Tính an toàn API
+### API Safety
 
-Chương trình clone matchLeft/matchRight trước khi trả kết quả để tách chúng khỏi các mảng nội bộ solver. Vì record chứa int[] Java có thể bị người gọi sửa sau khi trả về, Result **chưa bất biến sâu hoàn toàn**; một API production nên che giấu mảng hoặc trả bản sao trên mỗi getter nếu cần bảo toàn dữ liệu.
+The program clones `matchLeft`/`matchRight` before returning to decouple them from internal solver arrays. Because Java records holding `int[]` can still be mutated by callers after return, `Result` is **not deeply immutable**; a production API should hide the arrays or return copies per getter if immutability must be enforced.
 
-Kết quả thứ tự đường tăng và matching cụ thể có thể khác khi đổi thứ tự cạnh/free roots. **Số cặp tối đa không đổi**; có thể có nhiều matching maximum và nhiều min vertex cover.
+Augmenting path order and the specific matching can vary when edge order or free root order changes. **The maximum number of pairs does not change**; multiple maximum matchings and multiple min vertex covers may exist.
 
-## 15. Chứng minh thuật toán tìm maximum matching là đúng
+## 15. Proof of Correctness for Maximum Matching
 
-**Bất biến 1 – matching luôn hợp lệ.** Ban đầu matching rỗng nên hợp lệ. Mỗi augmentOnce khi tìm được đường tăng chỉ đảo cạnh theo một alternating path có hai đầu free; theo chứng minh phần 3, matching mới vẫn không có hai cạnh chung đỉnh.
+**Invariant 1 – the matching is always valid.** Initially the matching is empty, hence valid. Each `augmentOnce` that finds an augmenting path only flips edges along an alternating path with two free endpoints; by the proof in section 3, the new matching still has no two edges sharing a vertex.
 
-**Bất biến 2 – mỗi lượt thành công tăng đúng 1.** Đường tăng có k+1 cạnh unmatched và k cạnh matched. Sau flip, size tăng đúng 1. Do đó biến size bằng số lượt thành công kể từ matching rỗng.
+**Invariant 2 – each successful pass increases size by exactly 1.** An augmenting path has k+1 unmatched edges and k matched edges. After flipping, size increases by exactly 1. Thus `size` equals the number of successful passes since the empty matching.
 
-**Bất biến 3 – BFS tìm thấy đường tăng nếu có.** Mọi đường tăng từ L free đi xen kẽ unmatched L→R và matched R→L. BFS khởi tạo mọi L free và khám phá đúng các chuyển trạng thái ấy. Dùng visited bảo đảm mỗi đỉnh chỉ được khám phá một lần, nhưng không mất tính reachable vì các bước theo hướng xen kẽ chỉ phụ thuộc việc đỉnh đã reachable hay chưa. Nếu tồn tại đường tới một R free, BFS sẽ tìm được R free.
+**Invariant 3 – BFS finds an augmenting path if one exists.** Every augmenting path from a free L alternates unmatched L→R and matched R→L. BFS starts at all free L vertices and explores precisely those transitions. Using `visited` ensures each vertex is explored at most once without losing reachability, because alternating steps depend only on whether a vertex has been reached. If a path to a free R exists, BFS will find a free R.
 
-**Bất biến 4 – đường được dựng là đường đơn xen kẽ.** parentRight ghi L đến R bằng unmatched edge; viaRight ghi R đến L bằng matched edge. Các đỉnh được đánh dấu khi enqueue/discover, tránh tạo chu trình trong predecessor. Khi truy từ R free về L root free, dãy cạnh đúng luân phiên và hai đầu free.
+**Invariant 4 – the reconstructed path is a simple alternating path.** `parentRight` records L to R via an unmatched edge; `viaRight` records R to L via a matched edge. Vertices are marked upon enqueue/discovery, preventing cycles in predecessors. Tracing from a free R back to a free root L produces a properly alternating edge sequence with free endpoints.
 
-**Tính dừng.** Mỗi lần augment tăng size thêm 1; size≤min(L,R). Vì thế vòng lặp có tối đa min(L,R) lần thành công, rồi kết thúc khi BFS không thấy đường tăng.
+**Termination.** Each augmentation increases `size` by 1; `size≤min(L,R)`. Hence the loop executes at most `min(L,R)` successful iterations and terminates when BFS finds no augmenting path.
 
-**Tính tối ưu.** Khi BFS không còn tìm được R free, không tồn tại augmenting path. Theo định lý Berge, matching hiện tại là maximum. Định lý Kőnig cũng cho một chứng chỉ độc lập: matching size bằng số đỉnh minimum vertex cover được dựng từ BFS xen kẽ cuối.
+**Optimality.** When BFS can no longer find a free R, no augmenting path exists. By Berge's lemma, the current matching is maximum. Kőnig's theorem also provides an independent certificate: matching size equals the vertex count of the minimum vertex cover built from the final alternating BFS.
 
-### Bất biến kiểm tra thêm
+### Additional Verification Invariants
 
-Sau mỗi lượt, phải có:
+After every pass, the following must hold:
 
 ~~~text
 count(matchLeft[l] != -1) = size
 count(matchRight[r] != -1) = size
 ~~~
 
-Với mọi L đã ghép với R:
+For every L matched with R:
 
 ~~~text
 matchLeft[l] = r  <=>  matchRight[r] = l
 ~~~
 
-Từng cặp ghép phải có cạnh L–R thật trong input. Nếu một trong các bất biến này sai, phần reconstruct/flip hoặc predecessor của BFS có lỗi, dù kết quả size có thể tình cờ đúng.
+Every matched pair must correspond to a real L–R edge in the input. If any of these invariants fails, reconstruction/flipping or BFS predecessors have a bug, even if `size` happens to match by coincidence.
 
-## 16. So sánh với DFS Kuhn và Hopcroft–Karp
+## 16. Comparison with Kuhn's DFS and Hopcroft–Karp
 
-### DFS tăng luồng kiểu Kuhn
+### Kuhn-Style Augmenting DFS
 
-Một cách đơn giản tìm đường tăng trong đồ thị hai phía là duyệt lần lượt từng L và dùng DFS để thử ghép nó với R:
+A simple way to find augmenting paths in bipartite graphs is to iterate over each L and use DFS to attempt matching it with an R:
 
 ~~~text
 tryKuhn(l):
@@ -1083,53 +1083,53 @@ tryKuhn(l):
     return false
 ~~~
 
-Bản trực quan này khám phá chuỗi thay đổi ghép cặp tương tự đường tăng. Cần reset visited đúng theo mỗi lần tìm đường tăng, và đồng bộ matchLeft nếu lưu cả hai phía.
+This intuitive version explores chains of pairing changes analogous to augmenting paths. You must reset `visited` properly per search, and sync `matchLeft` if storing both sides.
 
-Kuhn thường có thời gian O(L·E) với những giả định phù hợp khi thử tối đa L đỉnh trái; thực tế dễ cài với input vừa phải. Dùng DFS đệ quy quá sâu trên một graph lớn có thể tràn stack Java.
+Kuhn typically runs in O(L·E) time under standard assumptions when trying at most L left vertices; in practice it is easy to implement for moderate inputs. Deep recursive DFS on large graphs can overflow the Java call stack.
 
-### BFS từng đường của bài
+### Per-Path BFS in This Lesson
 
-BFS đa nguồn cho **một đường tăng có ít cạnh nhất** trong residual alternating digraph, ghi được đường cụ thể, có thể dùng min vertex cover sau khi dừng. Cận O((K+1)(V+E)).
+Multi-source BFS yields **an augmenting path with the fewest edges** in the residual alternating digraph, logs the concrete path, and provides the min vertex cover upon termination. Bound: O((K+1)(V+E)).
 
 ### Hopcroft–Karp
 
-Hopcroft–Karp **gộp nhiều cải thiện trong một pha**:
+Hopcroft–Karp **batches multiple improvements in a single phase**:
 
-1. BFS từ mọi L free tạo các lớp khoảng cách tới đỉnh R free gần nhất.
-2. DFS theo lớp tìm nhiều đường tăng ngắn nhất **đôi một không chung đỉnh**.
-3. Flip đồng loạt các đường tìm được trong pha.
-4. Lặp đến khi không còn đường tăng.
+1. BFS from all free L vertices builds distance layers to the nearest free R vertices.
+2. Layered DFS finds multiple **pairwise vertex-disjoint** shortest augmenting paths.
+3. Flip all paths found in the phase at once.
+4. Repeat until no augmenting path remains.
 
-Nhờ giảm số pha, độ phức tạp O(E√V) với đồ thị hai phía không trọng số. Đây là lựa chọn thường gặp cho matching kích thước rất lớn.
+By reducing the number of phases, complexity is O(E√V) for unweighted bipartite matching. This is the standard choice for very large matchings.
 
-**Không gọi một BFS riêng cho từng đường tăng là Hopcroft–Karp.** Điểm quyết định của Hopcroft–Karp là khai thác **nhiều đường tăng ngắn nhất trong mỗi pha**, không chỉ là “cũng có dùng BFS”.
+**Do not call a separate BFS per augmenting path Hopcroft–Karp.** The defining trait of Hopcroft–Karp is exploiting **multiple shortest augmenting paths in each phase**, not merely "also using BFS".
 
-## 17. Trường hợp ngoài đồ thị hai phía và bài phân công có trọng số
+## 17. Beyond Bipartite Graphs and Weighted Assignment
 
-### Đồ thị vô hướng tổng quát
+### General Undirected Graphs
 
-Định lý Berge vẫn đúng: matching maximum khi và chỉ khi không có đường tăng. Tuy nhiên, trên graph có **chu trình lẻ**, tìm đường tăng bằng BFS xen kẽ cần xử lý trường hợp **blossom**; cách tách L/R của bài này không tồn tại cho mọi đồ thị.
+Berge's lemma still holds: a matching is maximum iff no augmenting path exists. However, on graphs with **odd cycles**, finding augmenting paths via alternating BFS requires handling **blossoms**; the L/R split used here does not exist for every graph.
 
-Ví dụ tam giác với các đỉnh 0,1,2 có ba cạnh 0–1,1–2,2–0 là đồ thị **không hai phía**. Cần thuật toán matching tổng quát, chẳng hạn **Edmonds' blossom algorithm** (co các chu trình lẻ thích hợp), nếu muốn xử lý đúng mọi graph.
+For example, a triangle on vertices 0,1,2 with edges 0–1, 1–2, 2–0 is **non-bipartite**. A general matching algorithm such as **Edmonds' blossom algorithm** (contracting odd cycles appropriately) is needed to handle arbitrary graphs properly.
 
-Không tự “tô hai màu” rồi áp code bipartite khi graph có cạnh trong cùng màu; dữ liệu không còn thỏa tiền điều kiện.
+Do not force a "two-coloring" and run bipartite code when the graph has edges within the same color; the input no longer satisfies the preconditions.
 
-### Phân công có chi phí hoặc lợi ích
+### Assignment with Costs or Profits
 
-Một bài **assignment có trọng số** có thể yêu cầu:
+A **weighted assignment** problem may require:
 
-- Ghép nhiều cặp nhất, rồi trong số đó giảm tổng chi phí.
-- Ghép tất cả nhân viên vào công việc và tối thiểu hóa chi phí.
-- Tối đa hóa tổng lợi ích của các cặp được chọn.
-- Chỉ ghép một số cặp, có thưởng/phạt cho việc không ghép.
+- Matching as many pairs as possible, and among those minimizing total cost.
+- Matching all workers to jobs while minimizing cost.
+- Maximizing total profit of chosen pairs.
+- Matching only some pairs, with bonuses/penalties for leaving vertices unmatched.
 
-Trong các bài này, tăng **cardinality** có thể cải thiện mục tiêu chính hoặc có thể chưa đủ để tối ưu chi phí. Các thuật toán như **Hungarian algorithm** (bài phân công vuông/rectangular với giả định phù hợp), **min-cost max-flow** và phương pháp đường tăng có **reduced cost/tiềm năng** cần mô hình thêm chi phí.
+In these problems, increasing **cardinality** may improve the main objective or may not suffice to optimize cost. Algorithms such as the **Hungarian algorithm** (for square/rectangular assignment under appropriate assumptions), **min-cost max-flow**, and augmenting paths with **reduced costs/potentials** must model costs explicitly.
 
-Bài Java này giải **maximum cardinality unweighted bipartite matching**; nó không đọc trọng số trên cạnh và **không** bảo đảm tổng chi phí nhỏ nhất khi có nhiều matching cùng số cặp.
+This Java lesson solves **maximum-cardinality unweighted bipartite matching**; it does not read edge weights and **does not** guarantee minimum total cost when multiple matchings share the same cardinality.
 
-### Matching và max flow
+### Matching and Max Flow
 
-Bài matching hai phía có thể mã hóa thành mạng luồng:
+Bipartite matching can be encoded as a flow network:
 
 ~~~text
 source -> every L (capacity 1)
@@ -1137,77 +1137,77 @@ each allowed L -> R (capacity 1)
 every R -> sink (capacity 1)
 ~~~
 
-Một luồng nguyên kích thước k tương ứng matching có k cạnh. Cạnh ngược trong residual network cho phép hủy/thay một cặp đã chọn, tương tự việc **flip trên augmenting path** trong matching.
+An integer flow of size k corresponds to a matching of k edges. Backward arcs in the residual network allow canceling/changing a chosen pair, akin to **flipping along an augmenting path** in matching.
 
-Đây là liên hệ sâu giữa đường tăng của matching và đường tăng của max flow. Tuy nhiên đường tăng trong matching thay đổi số cặp **đúng 1**, còn augmenting path trong max flow tổng quát có thể tăng lượng luồng bằng **bottleneck** lớn hơn 1.
+This is a deep connection between augmenting paths in matching and augmenting paths in max flow. However, a matching augmenting path changes the pair count by **exactly 1**, whereas an augmenting path in general max flow can increase flow by a **bottleneck** greater than 1.
 
-## 18. Các trường hợp biên, giả định và lỗi thường gặp
+## 18. Edge Cases, Assumptions, and Common Mistakes
 
-| Vấn đề | Vì sao dễ sai | Cách làm đúng |
+| Issue | Why It Goes Wrong | Correct Approach |
 | --- | --- | --- |
-| Matching maximal bị gọi là maximum | Không còn cạnh free–free nhưng có đường tăng dài | Áp định lý Berge |
-| Alternating path không có hai đầu free | Flip có thể không tăng số cặp | Kiểm hai đầu free |
-| Thêm cả cạnh cũ lẫn cạnh mới | Một đỉnh nhận hai cặp | Flip matched/unmatched |
-| Từ L đi theo cạnh matched | Phá quy tắc hướng xen kẽ | Chỉ dùng unmatched L→R |
-| Từ R đi theo bất kỳ cạnh nào | Có thể rời chuỗi matching | Chỉ đi matched R→L |
-| Đánh dấu visited quá muộn | Parent bị ghi đè/queue lặp | Đánh dấu khi discover |
-| Không reset visited mỗi lượt | Bỏ qua đường tăng mới sau flip | Khởi tạo BFS mới |
-| Lưu parent nhưng không phân biệt hai phía | Truy predecessor sai | parentRight, viaRight rõ ràng |
-| Cập nhật matchLeft mà quên matchRight | Matching hai phía bất nhất | Cập nhật cùng cặp |
-| Dùng matchLeft đã đổi làm predecessor | Mất đường truy vết | Lưu viaRight cố định từ BFS |
-| Chỉ bắt đầu từ một L rồi kết luận maximum | Bỏ L free khác có đường tăng | BFS từ tất cả L free hoặc lần lượt từng L |
-| Không kiểm R cuối free | Dừng ở đỉnh R đã matched | Chỉ dừng khi matchRight[r]==-1 |
-| Nghĩ mọi R reachable cuối đều free | Mâu thuẫn với dừng maximum | Sau khi tối ưu, mọi R reachable phải matched |
-| Không phân biệt left-perfect với perfect | Graph chữ nhật có R free | Kiểm cả hai phía khi cần |
-| Rỗng L=0 gây hiểu nhầm | all-left true do mệnh đề rỗng | Nêu rõ hợp đồng |
-| Cạnh trùng bị xem như nhiều cơ hội ghép | Một R chỉ được ghép một lần | Matching theo đỉnh, không theo số bản sao cạnh |
-| Cạnh trong cùng phía | Không còn bipartite | Từ chối hoặc đổi mô hình |
-| Graph không hai phía có chu trình lẻ | BFS phân lớp hai phía không đủ | Dùng blossom cho graph tổng quát |
-| Định lý Hall bị áp vào một matching bất kỳ | Z_L không chắc là Hall witness | Chỉ dùng sau maximum |
-| Vertex cover lấy từ BFS trên graph gốc | Phủ cạnh sai, không tối thiểu | BFS theo alternating orientation |
-| Kết luận maximum chỉ vì |M|=|L| khi L lớn hơn R | Điều kiện vượt cận vật lý | Luôn kiểm size và partitions |
-| Giữ mọi augmentation làm memory O(V+E) | Quên chi phí log O(KV) | Bỏ log hoặc tính rõ |
-| Dùng cardinality algorithm để tối ưu cost | Mất tối ưu trọng số | Hungarian/min-cost flow nếu cần |
+| Calling a maximal matching maximum | No free–free edge remains, yet a long augmenting path exists | Apply Berge's lemma |
+| Alternating path without free endpoints | Flipping may not increase pair count | Verify both endpoints are free |
+| Adding new edges while keeping old ones | A vertex gets two pairs | Flip matched/unmatched |
+| Leaving L via a matched edge | Breaks alternating orientation rule | Use only unmatched L→R |
+| Leaving R via any edge | May leave matching chains | Use only matched R→L |
+| Marking visited too late | Overwritten parents / duplicate queue entries | Mark upon discovery |
+| Not resetting visited each pass | Misses new augmenting paths after flip | Start a fresh BFS |
+| Storing parents without separating sides | Wrong predecessor trace | Use explicit `parentRight`, `viaRight` |
+| Updating `matchLeft` and forgetting `matchRight` | Inconsistent bipartite matching | Update both sides together |
+| Using modified `matchLeft` as predecessor | Breaks traceback path | Store immutable `viaRight` from BFS |
+| Starting from only one L and concluding maximum | Misses other free L with augmenting paths | BFS from all free L or iterate over each L |
+| Not checking that target R is free | Stops at an already matched R | Stop only when `matchRight[r]==-1` |
+| Thinking every finally reachable R is free | Contradicts stopping at maximum | At optimum, every reachable R must be matched |
+| Confusing left-perfect with perfect | Rectangular graph has free R | Check both sides when required |
+| Empty L=0 causing confusion | `all-left` is vacuously true | State the contract explicitly |
+| Treating duplicate edges as extra match slots | One R matches at most once | Matching is by vertex, not edge multiplicity |
+| Same-side edges | Graph is no longer bipartite | Reject or change model |
+| Non-bipartite graph with odd cycle | Bipartite layered BFS is insufficient | Use blossom for general graphs |
+| Applying Hall's theorem to a non-maximum matching | Z_L need not be a Hall witness | Apply only after maximum |
+| Taking vertex cover from BFS on original graph | Covers edges wrongly, not minimum | BFS along alternating orientation |
+| Concluding maximum just because `|M|=|L|` when `|L|>|R|` | Violates physical upper bound | Always check size and partitions |
+| Claiming storing all augmentations uses O(V+E) memory | Forgets O(KV) log cost | Omit log or account for it |
+| Using a cardinality algorithm to optimize cost | Loses weight optimality | Use Hungarian/min-cost flow if needed |
 
-### Cạnh trùng và input rỗng
+### Duplicate Edges and Empty Inputs
 
-Nếu graph có nhiều bản sao cùng cặp (L_i,R_j), chúng đều thể hiện khả năng ghép cùng hai đỉnh; không thể chọn hai bản sao đồng thời vì sẽ chung endpoints. Với matching unweighted, có thể khử trùng để tăng tốc nhưng phải giữ đúng semantics nếu edge có id/trọng số riêng.
+If a graph has multiple copies of the same pair `(L_i,R_j)`, they all express compatibility between the same two vertices; two copies cannot be selected simultaneously because they share endpoints. For unweighted matching, duplicates can be deduplicated for speed, though edge semantics must be preserved if edges have distinct IDs or weights.
 
-Khi một phía rỗng hoặc không có cạnh, maximum matching size=0. Tập cover rỗng là hợp lệ nếu graph không có cạnh. Hall certificate có thể là chính tập L chưa ghép với N(L)=∅.
+When one side is empty or has no edges, maximum matching `size=0`. An empty cover set is valid if the graph has no edges. The Hall certificate can simply be the unmatched set L with `N(L)=∅`.
 
-### Tập tối ưu không duy nhất
+### Non-Unique Optimal Solutions
 
-Có thể tồn tại nhiều matching maximum khác nhau. Đổi thứ tự duyệt cạnh hoặc thứ tự L free có thể đổi đường tăng được chọn, vị trí matchLeft hoặc minimum vertex cover được in. Kiểm thử nên so **cardinality và các bất biến**, không mặc định một matching duy nhất nếu đề không quy định tie-breaking.
+Multiple distinct maximum matchings may exist. Changing edge traversal order or free-root order can change which augmenting paths are picked, the `matchLeft` mapping, or the printed minimum vertex cover. Tests should check **cardinality and invariants**, rather than assuming a single unique matching unless tie-breaking is specified.
 
-## 19. Kiểm thử độc lập và kiểm chứng optimality
+## 19. Independent Testing and Verifying Optimality
 
-### Các bất biến của matching
+### Matching Invariants
 
-Đối với kết quả size=k:
+For a result of `size=k`:
 
-1. Mỗi L có matchLeft[l]=-1 hoặc một R hợp lệ.
-2. Mỗi R có matchRight[r]=-1 hoặc một L hợp lệ.
-3. Hai phía nhất quán: matchLeft[l]=r khi và chỉ khi matchRight[r]=l.
-4. Không hai L cùng match với một R.
-5. Mọi cặp đã match phải là cạnh hợp lệ trong input.
-6. Đếm số L đã match bằng k và đếm số R đã match cũng bằng k.
-7. k≤min(nLeft,nRight).
-8. Mỗi đường tăng có hai đầu free **tại thời điểm thực hiện**, độ dài cạnh lẻ, và trạng thái cạnh U/M luân phiên.
-9. Sau flip, size mới = size cũ +1.
-10. Khi kết thúc, không còn đường tăng theo alternating orientation.
+1. Every L has `matchLeft[l]=-1` or a valid R.
+2. Every R has `matchRight[r]=-1` or a valid L.
+3. Both sides are consistent: `matchLeft[l]=r` iff `matchRight[r]=l`.
+4. No two L vertices match with the same R.
+5. Every matched pair must be a valid edge in the input.
+6. The count of matched L equals k and the count of matched R also equals k.
+7. `k≤min(nLeft,nRight)`.
+8. Each augmenting path has two free endpoints **at the time it is executed**, odd edge count, and alternating U/M edge states.
+9. After flipping, `new size = old size + 1`.
+10. Upon termination, no augmenting path remains under alternating orientation.
 
-### Kiểm định lý Kőnig
+### Checking Kőnig's Theorem
 
-Trên graph bipartite, minVertexCover phải thỏa:
+On a bipartite graph, `minVertexCover` must satisfy:
 
-- Mọi cạnh (l,r) của input đều có L_l∈C hoặc R_r∈C.
-- |C| = matchingSize.
+- Every input edge `(l,r)` has `L_l∈C` or `R_r∈C`.
+- `|C| = matchingSize`.
 
-Nếu C hợp lệ và có đúng k đỉnh, trong khi matching có k cạnh đôi một không chung đỉnh, điều đó **chứng minh** cả matching lẫn cover tối ưu. Đây là oracle độc lập về giá trị, không cần tin vào số lượt BFS đã thực hiện.
+If C is valid and has exactly k vertices, while the matching has k pairwise vertex-disjoint edges, this **proves** both the matching and cover are optimal. This is an independent value oracle without needing to trust the number of BFS passes run.
 
-### Brute force trên graph nhỏ
+### Brute Force on Small Graphs
 
-Với nLeft≤7, nRight≤7, có thể liệt kê các cách gán mỗi L vào một R chưa dùng hoặc để free, rồi lấy cardinality cao nhất:
+For `nLeft≤7, nRight≤7`, we can enumerate ways to assign each L to an unused R or leave it free, and take the highest cardinality:
 
 ~~~text
 brute(i, usedR, count):
@@ -1224,45 +1224,45 @@ brute(i, usedR, count):
             unmark r
 ~~~
 
-Brute force này tăng rất nhanh theo kích thước hai phía, nên chỉ phù hợp làm oracle test nhỏ, không phù hợp sản xuất. Nó khác hẳn BFS đường tăng nên có thể bắt lỗi khi triển khai predecessor/flip.
+This brute force grows very quickly with partition sizes, so it is only suitable as a small test oracle, not for production. Because it differs completely from augmenting-path BFS, it catches bugs in predecessor/flip logic.
 
-Nếu có nhiều cạnh trùng endpoints, có thể dùng một tập neighbor đã khử trùng để giảm nhánh test; kết quả cardinality không đổi.
+If parallel duplicate-endpoint edges exist, a deduplicated neighbor set can trim test branches; cardinality results remain unchanged.
 
-### Các ca kiểm thử cố định
+### Fixed Test Cases
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| L0–R0, L0–R1, L1–R0 | Maximum=2, đường tăng dài 3 sau chọn L0–R0 |
+| L0–R0, L0–R1, L1–R0 | Maximum=2, length-3 augmenting path after picking L0–R0 |
 | L0–R0, L1–R0, L2–R1 | Maximum=2, Z_L={L0,L1}, Z_R={R0} |
-| Cạnh lặp L0–R0 | Không thể ghép R0 cho hai L |
-| 3 L,3 R; L0–R0, L1–R1, L2–R2 | Perfect matching size=3 |
-| 3 L,3 R; L1 cô lập | Maximum≤2, không left-perfect |
-| 2 L,3 R; có thể match toàn L | Left-perfect nhưng không perfect toàn graph |
-| L=0,R=0 | Size=0; allLeftMatched=true theo API |
-| L=2,R=0 | Size=0; Z_L={L0,L1}; allLeftMatched=false |
-| Không có cạnh | Size=0 |
-| Có vertex cùng nhãn số ở L và R | L0 và R0 là hai đỉnh khác nhau |
-| Edge endpoint ngoài miền | IllegalArgumentException |
-| Partition size âm | IllegalArgumentException |
-| Đồ thị không hai phía | Không áp dụng trực tiếp thuật toán này |
-| Đổi thứ tự input edges | Cardinality giữ nguyên; matching/path có thể đổi |
+| Duplicate edge L0–R0 | Cannot match R0 to two L vertices |
+| 3 L, 3 R; L0–R0, L1–R1, L2–R2 | Perfect matching size=3 |
+| 3 L, 3 R; L1 isolated | Maximum≤2, not left-perfect |
+| 2 L, 3 R; all L can match | Left-perfect, not globally perfect |
+| L=0, R=0 | Size=0; `allLeftMatched=true` per API |
+| L=2, R=0 | Size=0; Z_L={L0,L1}; `allLeftMatched=false` |
+| No edges | Size=0 |
+| Same numeric label in L and R | L0 and R0 are two distinct vertices |
+| Edge endpoint out of range | `IllegalArgumentException` |
+| Negative partition size | `IllegalArgumentException` |
+| Non-bipartite graph | Algorithm does not apply directly |
+| Permuted input edge order | Cardinality unchanged; matching/path may change |
 
-### Property-based / metamorphic tests
+### Property-Based / Metamorphic Tests
 
-- Đổi tên các đỉnh trong **từng phía** bằng hoán vị, cardinality không đổi.
-- Đảo thứ tự input edges, cardinality không đổi.
-- Nhân đôi mọi cạnh input, cardinality không đổi.
-- Thêm một cạnh, maximum cardinality **không thể giảm**.
-- Xóa một cạnh, maximum cardinality **không thể tăng**.
-- Thêm một đỉnh cô lập vào L hoặc R, maximum cardinality không đổi.
-- Nếu graph có perfect matching và thêm cạnh, perfect matching vẫn tồn tại.
-- Nếu leftCount==rightCount và size==leftCount, matching perfect.
-- Nếu size<leftCount sau tối ưu, Z_L phải là Hall witness: |N(Z_L)|<|Z_L|.
-- Với cùng graph, thuật toán Kuhn/Hopcroft–Karp độc lập phải trả cùng cardinality dù matching cụ thể khác.
+- Permute vertex names within **each side**; cardinality stays unchanged.
+- Reverse input edge order; cardinality stays unchanged.
+- Duplicate every input edge; cardinality stays unchanged.
+- Add an edge; maximum cardinality **cannot decrease**.
+- Delete an edge; maximum cardinality **cannot increase**.
+- Add an isolated vertex to L or R; maximum cardinality stays unchanged.
+- If a graph has a perfect matching and an edge is added, a perfect matching still exists.
+- If `leftCount==rightCount` and `size==leftCount`, the matching is perfect.
+- If `size<leftCount` at optimum, `Z_L` must be a Hall witness: `|N(Z_L)|<|Z_L|`.
+- On the same graph, independent Kuhn/Hopcroft–Karp algorithms must return the same cardinality even if the specific matching differs.
 
-### Kiểm ngẫu nhiên có oracle rõ ràng
+### Randomized Testing with Clear Oracles
 
-Sinh nLeft,nRight trong [0,7], chọn mỗi cặp L–R với xác suất bất kỳ, tùy ý thêm một số cạnh trùng. Chạy solver BFS, brute force, và kiểm minimum vertex cover bằng cách liệt kê tất cả tập con của V đối với graph nhỏ. Ba giá trị phải trùng:
+Generate `nLeft,nRight` in `[0,7]`, include each L–R pair with random probability, optionally add some duplicate edges. Run the BFS solver, brute force, and verify minimum vertex cover by enumerating all subsets of V on small graphs. All three values must match:
 
 ~~~text
 maximum matching size
@@ -1271,53 +1271,53 @@ maximum matching size
 = size of cover constructed from final alternating BFS
 ~~~
 
-Kiểm thêm rằng toàn bộ các cặp trong matchLeft/matchRight là hợp lệ, và mọi augmentation có hai đầu free trước khi flip.
+Additionally verify that every pair in `matchLeft`/`matchRight` is valid, and every augmentation has free endpoints before flipping.
 
-## 20. Bài tập tự luyện
+## 20. Practice Exercises
 
-1. Viết định nghĩa matching, maximal matching và maximum matching. Tạo một ví dụ maximal nhưng không maximum gồm hai đỉnh L và hai đỉnh R.
-2. Với M={(L0,R0)} trong graph L0–R0, L0–R1, L1–R0, vẽ tất cả cạnh đã ghép/chưa ghép và đường tăng.
-3. Thực hiện phép flip trên đường L1→R0→L0→R1. Giải thích vì sao |M| tăng từ 1 lên 2, không phải 3.
-4. Chứng minh một alternating path dài 2k+1 cạnh có k+1 cạnh unmatched và k cạnh matched nếu cả hai đầu free.
-5. Dùng định lý Berge: vì sao không còn đường tăng đủ để chứng minh maximum, dù vẫn còn free vertices?
-6. Vẽ đồ thị hiệu đối xứng M△M* của hai matching bất kỳ. Giải thích vì sao mỗi thành phần có bậc tối đa 2.
-7. Trên graph Hall trong phần 9, tính matching maximum, Z_L,Z_R và tập vi phạm |N(S)|<|S|.
-8. Chứng minh C=(L\Z_L)∪Z_R là vertex cover khi Z được dựng đúng từ matching maximum.
-9. Chứng minh |C|=|M| trên cùng graph; liên hệ với định lý Kőnig.
-10. Viết DFS Kuhn cho bipartite matching và so cardinality với BFS từng đường tăng trên một graph có 1000 đỉnh.
-11. Cài BFS chỉ queue L, visited L/R và parentRight/viaRight. Kiểm không đi L→R qua cạnh đã matched.
-12. Sửa code để từ chối duplicate edges; giải thích vì sao xóa bản sao cạnh không thay đổi cardinality trong matching không trọng số.
-13. Sửa code để không lưu toàn bộ Step nhằm giảm bộ nhớ. So sánh O(V+E) và O(V+E+KV).
-14. Đổi thứ tự các edges của graph reroute. Đường tăng được chọn có thể khác ra sao? Cardinality có đổi không?
-15. Tạo graph nhiều đỉnh cô lập ở L. Kiểm allLeftMatched=false và Hall witness được tìm khi có L free.
-16. Với nLeft=2,nRight=3, tìm matching ghép hết L nhưng còn R free. Giải thích khác biệt left-perfect và perfect.
-17. Sinh 100 đồ thị nhỏ ngẫu nhiên và đối chiếu matching size với brute force.
-18. Liệt kê tất cả vertex covers của graph 3L–2R, tìm minimum cover và so với matching maximum.
-19. Từ một bipartite graph, dựng mạng luồng có capacity 1 để giải matching bằng Edmonds–Karp; đối chiếu đường tăng.
-20. Giải thích vì sao một mạng luồng tổng quát có bottleneck>1 trong khi một đường tăng matching cardinality tăng đúng 1.
-21. Phát biểu khác biệt giữa Kuhn O(L·E) và Hopcroft–Karp O(E√V) trong các mô hình/thứ tự xử lý phù hợp.
-22. Xây một graph không hai phía chứa tam giác. Giải thích vì sao code L/R của bài không thể giải trực tiếp; tìm hiểu blossom.
-23. Đặt trọng số/chi phí lên từng cặp trong graph có hai maximum matchings. Chỉ ra matching maximum chưa chắc tối thiểu hóa tổng chi phí.
-24. Thiết kế API trả kết quả ghép cặp theo **tên người/tên việc** thay vì chỉ số nguyên, vẫn bảo đảm mỗi tên thuộc đúng một phía.
-25. Xác minh bất biến matchLeft và matchRight sau **mỗi lần flip**, không chỉ khi kết thúc.
-26. Tạo graph có nhiều maximum matchings và nhiều minimum vertex covers, rồi giải thích vì sao test không nên bắt đúng một tập cạnh.
+1. State the definitions of matching, maximal matching, and maximum matching. Construct an example with two L and two R vertices that is maximal but not maximum.
+2. Given M={(L0,R0)} in the graph L0–R0, L0–R1, L1–R0, draw all matched/unmatched edges and the augmenting path.
+3. Perform the flip on the path L1→R0→L0→R1. Explain why |M| increases from 1 to 2, not 3.
+4. Prove that an alternating path of 2k+1 edges has k+1 unmatched edges and k matched edges if both endpoints are free.
+5. Using Berge's lemma: why is the absence of augmenting paths sufficient to prove maximality, even when free vertices remain?
+6. Sketch the symmetric difference graph M△M* of any two matchings. Explain why every component has maximum degree 2.
+7. On the Hall graph in section 9, compute the maximum matching, Z_L, Z_R, and the violating set `|N(S)|<|S|`.
+8. Prove that C=(L\Z_L)∪Z_R is a vertex cover when Z is constructed properly from a maximum matching.
+9. Prove |C|=|M| on the same graph; relate to Kőnig's theorem.
+10. Implement Kuhn DFS for bipartite matching and compare its cardinality with per-path BFS on a 1000-vertex graph.
+11. Implement BFS queuing only L, with L/R visited flags and `parentRight`/`viaRight`. Verify it never traverses L→R along a matched edge.
+12. Modify the code to reject duplicate edges; explain why removing edge duplicates does not change cardinality in unweighted matching.
+13. Modify the code not to retain all `Step` entries to reduce memory. Compare O(V+E) vs. O(V+E+KV).
+14. Change the edge order of the reroute graph. How can the chosen augmenting paths differ? Does cardinality change?
+15. Construct a graph with multiple isolated vertices in L. Check `allLeftMatched=false` and that a Hall witness is found when any L is free.
+16. With nLeft=2, nRight=3, find a matching that saturates L while leaving R free. Explain the difference between left-perfect and perfect.
+17. Generate 100 small random graphs and cross-check matching sizes against brute force.
+18. Enumerate all vertex covers of the 3L–2R graph, find the minimum cover, and compare with the maximum matching.
+19. From a bipartite graph, build a unit-capacity flow network to solve matching via Edmonds–Karp; compare the augmenting paths.
+20. Explain why a general flow network can have bottleneck>1 while a cardinality matching augmenting path increases by exactly 1.
+21. State the difference between Kuhn O(L·E) and Hopcroft–Karp O(E√V) in suitable models/processing orders.
+22. Construct a non-bipartite graph containing a triangle. Explain why the L/R code in this lesson cannot solve it directly; look into blossoms.
+23. Assign weights/costs to each pair in a graph with two distinct maximum matchings. Show that a maximum matching need not minimize total cost.
+24. Design an API returning matched pairs by **person/job names** instead of integer indices, still ensuring each name belongs to exactly one side.
+25. Verify the `matchLeft` and `matchRight` invariants after **every flip**, not just at termination.
+26. Create a graph with multiple maximum matchings and multiple minimum vertex covers, then explain why tests should not assert one specific edge set.
 
-## 21. Checklist và kết luận
+## 21. Checklist and Conclusion
 
-Khi giải bài ghép cặp bằng đường tăng, hãy kiểm tra:
+When solving a matching problem using augmenting paths, check:
 
-- **Bài toán là maximum-cardinality matching hay minimum-cost assignment?** Không dùng thuật toán không trọng số khi cần tối ưu chi phí.
-- **Graph có hai phía không?** Nếu không, phải xem xét blossom hoặc bài toán graph tổng quát phù hợp.
-- **Matching hiện tại có hợp lệ?** Không có hai cạnh chung đỉnh; hai bảng matchLeft/matchRight nhất quán.
-- **Đường tìm được có alternating không?** Theo quy tắc unmatched L→R và matched R→L.
-- **Hai đầu đường có free không?** Nếu không thì chưa đủ điều kiện cải thiện cardinality.
-- **Khi augment có flip toàn đường không?** Không cộng đơn giản mọi cạnh mới vào matching cũ.
-- **Có tìm từ tất cả L free không?** Nếu chỉ thử một L và thất bại, chưa thể kết luận maximum.
-- **Đã reset visited và predecessor sau mỗi flip chưa?** Hướng cạnh xen kẽ phụ thuộc matching mới.
-- **Điều kiện dừng có thật sự “không còn đường tăng” không?** Maximal không đồng nghĩa maximum.
-- **Có thể dựng Hall witness nếu còn L free?** Z_L từ BFS cuối có |N(Z_L)|<|Z_L|.
-- **Có kiểm chứng bằng minimum vertex cover không?** Theo Kőnig, |C|=|M| tại optimum.
-- **Đã kiểm các ca cạnh trùng, đỉnh cô lập, hai phía không đều, input rỗng và chỉ số không hợp lệ chưa?**
-- **Đã kiểm thử brute force hoặc một thuật toán độc lập với graph nhỏ chưa?**
+- **Is the problem maximum-cardinality matching or minimum-cost assignment?** Do not use an unweighted algorithm when cost optimization is required.
+- **Is the graph bipartite?** If not, consider blossom or an appropriate general graph formulation.
+- **Is the current matching valid?** No two edges share a vertex; `matchLeft`/`matchRight` are consistent.
+- **Is the found path alternating?** Following unmatched L→R and matched R→L rules.
+- **Are both endpoints free?** If not, cardinality improvement is not guaranteed.
+- **When augmenting, do you flip the entire path?** Do not simply add new edges to the old matching.
+- **Did you search from all free L vertices?** Failing from only one L does not imply maximum.
+- **Were visited and predecessors reset after each flip?** Alternating edge orientations depend on the new matching.
+- **Is the stopping criterion truly "no augmenting path remains"?** Maximal does not mean maximum.
+- **Can you build a Hall witness if free L vertices remain?** Z_L from the final BFS satisfies `|N(Z_L)|<|Z_L|`.
+- **Did you verify with a minimum vertex cover?** By Kőnig's theorem, |C|=|M| at optimum.
+- **Have you tested duplicate edges, isolated vertices, unbalanced sides, empty inputs, and invalid indices?**
+- **Have you verified against brute force or an independent algorithm on small graphs?**
 
-**Kết luận:** một **đường tăng** là đường **xen kẽ cạnh đã ghép/chưa ghép** có **hai đầu tự do**. Đảo trạng thái các cạnh dọc đường làm matching lớn thêm **đúng một cặp** mà vẫn hợp lệ. **Định lý Berge** bảo đảm matching đạt kích thước tối đa khi và chỉ khi **không còn đường tăng**. Trên đồ thị hai phía, BFS/DFS qua các cạnh unmatched L→R và matched R→L cho phép tìm và áp dụng liên tiếp các cải thiện. Khi thuật toán dừng, BFS xen kẽ còn cho **chứng chỉ tối ưu**: tập vi phạm Hall nếu không ghép hết L, và một minimum vertex cover có số đỉnh đúng bằng kích thước maximum matching theo **định lý Kőnig**. Kỹ thuật này là nền tảng để hiểu Kuhn, Hopcroft–Karp, ghép cặp qua mạng luồng và các bài phân công phức tạp hơn.
+**Conclusion:** an **augmenting path** is a path **alternating between matched and unmatched edges** with **two free endpoints**. Flipping edge states along the path increases the matching by **exactly one pair** while preserving validity. **Berge's lemma** guarantees a matching achieves maximum size if and only if **no augmenting path remains**. On bipartite graphs, BFS/DFS over unmatched L→R and matched R→L edges enables iteratively finding and applying improvements. Upon termination, alternating BFS also yields **optimality certificates**: a Hall violation witness if L is not saturated, and a minimum vertex cover whose size equals the maximum matching size by **Kőnig's theorem**. This technique forms the foundation for understanding Kuhn, Hopcroft–Karp, matching via network flow, and more complex assignment problems.

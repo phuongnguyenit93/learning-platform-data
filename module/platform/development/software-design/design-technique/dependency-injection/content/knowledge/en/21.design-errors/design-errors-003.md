@@ -1,37 +1,37 @@
-# Đối tượng tự tạo phụ thuộc bên trong dù đã có cơ chế DI
+# Objects creating dependencies internally despite using DI
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phát hiện trường hợp một lớp **đã dùng Dependency Injection (DI) nhưng vẫn tự tạo collaborator** bằng `new` trong constructor, field initializer hoặc phương thức nghiệp vụ.
-- Phân biệt việc tự tạo **dependency có hành vi/tài nguyên** với việc tạo **dữ liệu/value object** phục vụ một lần xử lý; không áp dụng máy móc quy tắc “cấm mọi `new`”.
-- Giải thích tác hại của dependency bị che giấu đối với **thay thế implementation, kiểm thử, cấu hình, scope và quyền sở hữu tài nguyên**.
-- Sửa lỗi bằng **constructor injection**, **composition root**, interface có hợp đồng rõ hoặc **factory hẹp** cho dependency cần tạo theo từng thao tác.
-- Nhận diện giới hạn của DI container: một instance do ứng dụng tự tạo không mặc nhiên được framework tiêm phụ thuộc, áp dụng proxy hoặc gọi lifecycle hook.
-- Kiểm thử bằng **Java thuần** để chứng minh lớp nghiệp vụ thật sự sử dụng dependency đã được tiêm thay vì tự tạo implementation khác.
+- Detect cases where a class **already uses Dependency Injection (DI) yet still creates collaborators internally** with `new` inside a constructor, field initializer, or business method.
+- Distinguish creating **behavioral/resource-holding dependencies** from creating **data/value objects** for a single operation, without mechanically applying a "forbid every `new`" rule.
+- Explain the harm of hidden dependencies on **implementation replacement, testing, configuration, scope, and resource ownership**.
+- Fix the issue using **constructor injection**, a **composition root**, interfaces with clear contracts, or **narrow factories** for per-operation dependencies.
+- Recognize the limits of DI containers: an application-instantiated object does not automatically receive framework dependency injection, proxies, or lifecycle hooks.
+- Test in **plain Java** to prove the business class actually uses its injected dependencies instead of instantiating different implementations itself.
 
-Bài thuộc chương **Lỗi thiết kế** của mô-đun **Dependency Injection (DI) và Inversion of Control (IoC)**. DI là cách tách việc *sử dụng* một phụ thuộc khỏi việc *tạo và lắp ghép* nó. Constructor injection, composition root và quản lý scope/vòng đời là các công cụ để hiện thực điều đó bằng Java thuần trước khi mở rộng sang DI container. Một sai lầm phổ biến là **chỉ tiêm một phần** rồi vẫn để lớp nghiệp vụ tự tạo các collaborator khác. Khi đó giao diện lớp có vẻ “đã áp dụng DI”, nhưng quan hệ phụ thuộc thực tế vẫn bị khóa cứng.
+This lesson belongs to the **Design Errors** chapter of the **Dependency Injection (DI) and Inversion of Control (IoC)** module. DI separates *using* a dependency from *creating and wiring* it. Constructor injection, a composition root, and scope/lifecycle management are the tools to implement this in plain Java before scaling to a DI container. A common mistake is **injecting only partially** while letting the business class create other collaborators itself. The class interface may look "DI-enabled," yet actual dependencies remain hard-coded.
 
-## 1. Tình huống: đã inject thanh toán nhưng vẫn tự tạo nơi gửi biên nhận
+## 1. Scenario: payment is injected, yet the receipt sender is still created internally
 
-Giả sử ứng dụng có luồng xử lý một đơn hàng:
+Suppose an application handles an order-processing flow:
 
-1. Gọi cổng thanh toán.
-2. Ghi trạng thái đã thanh toán.
-3. Gửi biên nhận.
+1. Call the payment gateway.
+2. Record the paid status.
+3. Send a receipt.
 
-Đoạn mã sau là **phản ví dụ**. Các interface và class sẽ được định nghĩa đầy đủ ở mục 4:
+The following snippet is a **counter-example**. The interfaces and classes will be defined in full in Section 4:
 
 ```java
-// Phản ví dụ rút gọn, không dùng như chương trình chạy độc lập.
+// Condensed counter-example, not meant as a standalone runnable program.
 final class WrongCheckoutService {
     private final PaymentGateway payments;
     private final OrderRepository orders;
 
     WrongCheckoutService(PaymentGateway payments) {
-        this.payments = payments;                  // Có injection.
-        this.orders = new InMemoryOrderRepository(); // Nhưng tự tạo repository!
+        this.payments = payments;                  // Injected.
+        this.orders = new InMemoryOrderRepository(); // Yet creates repository itself!
     }
 
     boolean checkout(OrderRequest order) {
@@ -41,97 +41,97 @@ final class WrongCheckoutService {
 
         orders.markPaid(order);
         ReceiptNotifier receipts =
-                new ConsoleReceiptNotifier();       // Lại tự tạo collaborator!
+                new ConsoleReceiptNotifier();       // Creates collaborator internally again!
         receipts.notifyPaid(order);
         return true;
     }
 }
 ```
 
-Người đọc chỉ nhìn constructor `WrongCheckoutService(PaymentGateway payments)` sẽ tưởng service có **một dependency bắt buộc**. Thực tế nó còn dùng `OrderRepository` và `ReceiptNotifier`. Đáng chú ý hơn, lựa chọn `InMemoryOrderRepository` và `ConsoleReceiptNotifier` đã bị **đóng đinh trong mã nghiệp vụ**.
+A reader looking only at `WrongCheckoutService(PaymentGateway payments)` would think the service has **one required dependency**. In reality, it also uses `OrderRepository` and `ReceiptNotifier`. Worse still, the choice of `InMemoryOrderRepository` and `ConsoleReceiptNotifier` is **hard-coded inside business code**.
 
-Hãy đặt câu hỏi: nếu triển khai thật cần `DatabaseOrderRepository` và `EmailReceiptNotifier`, sửa ở đâu? Nếu muốn kiểm thử checkout nhưng không ghi repository thật hoặc gửi console, có thay hai collaborator này được không? Nếu một notifier giữ kết nối cần đóng, ai quản lý nó?
+Ask yourself: if production needs `DatabaseOrderRepository` and `EmailReceiptNotifier`, where do you change it? If you want to test checkout without writing to a real repository or printing to the console, can these two collaborators be swapped? If a notifier holds a connection that needs closing, who manages it?
 
-Đây là vấn đề **không phải vì chữ `new` tự nó sai**, mà vì **mã sử dụng collaborator đồng thời tự quyết định cách tạo collaborator đó**.
+The problem is **not that the `new` keyword itself is wrong**, but that **the code using a collaborator is also deciding how to create that collaborator**.
 
-### Mức độ phụ thuộc bị che giấu
+### Extent of hidden dependencies
 
-| Điểm quan sát | Người đọc có thể tưởng | Thực tế trong phản ví dụ |
+| Observation point | What a reader might assume | Reality in the counter-example |
 | --- | --- | --- |
-| Constructor | Chỉ cần `PaymentGateway` | Còn cần một repository và notifier cụ thể |
-| Kiểm thử | Có thể thay các dependency bằng fake | Không thể tiêm fake repository/notifier qua API hiện tại |
-| Cấu hình | Composition root chọn môi trường | Service tự chọn bộ nhớ và console bất kể cấu hình |
-| Thay implementation | Đổi tại nơi lắp ghép | Phải sửa mã của service |
-| Scope | Nơi lắp ghép quản lý vòng đời | Repository sinh trong constructor; notifier sinh mỗi lần checkout |
-| Cleanup | Nơi sở hữu tài nguyên quản lý đóng | Không có hợp đồng ai đóng notifier được tự tạo |
+| Constructor | Only needs `PaymentGateway` | Also needs a concrete repository and notifier |
+| Testing | Dependencies can be swapped with fakes | Cannot inject fake repository/notifier through the current API |
+| Configuration | Composition root chooses the environment | Service chooses in-memory and console regardless of configuration |
+| Swapping implementations | Change at the wiring site | Must edit the service's code |
+| Scope | Wiring site manages lifetimes | Repository created in constructor; notifier created per checkout |
+| Cleanup | Resource owner manages closing | No contract on who closes the internally created notifier |
 
-**Dấu hiệu quan trọng:** một class có constructor nhận một interface **chưa chứng minh** nó đã áp dụng DI nhất quán. Cần kiểm tra toàn bộ **collaborator** nó sử dụng, kể cả những instance tạo ở field initializer, constructor, phương thức nghiệp vụ và static accessor.
+**Key warning sign:** a constructor accepting an interface **does not prove** DI has been applied consistently. You must inspect all **collaborators** the class uses, including instances created in field initializers, constructors, business methods, and static accessors.
 
-## 2. Quan sát đồ thị đối tượng sẽ thấy vấn đề
+## 2. Inspecting the object graph reveals the problem
 
-Quy ước `A → B` nghĩa là **A dùng B**.
+By convention, `A → B` means **A uses B**.
 
-### Đồ thị sau khi khởi tạo của thiết kế sai
+### Graph after initialization in the flawed design
 
 ```mermaid
 flowchart LR
-    M["Main / composition root"] -->|inject| S["WrongCheckoutService"]
-    M -->|tạo/cấp| P["PaymentGateway"]
-    S -->|tham chiếu được inject| P
-    S -->|tự new tại constructor| R["InMemoryOrderRepository"]
-    S -.->|mỗi checkout tự new| N["ConsoleReceiptNotifier"]
+    M["Main / composition root"] -->|injects| S["WrongCheckoutService"]
+    M -->|creates/supplies| P["PaymentGateway"]
+    S -->|injected reference| P
+    S -->|self-news in constructor| R["InMemoryOrderRepository"]
+    S -.->|self-news on every checkout| N["ConsoleReceiptNotifier"]
 ```
 
-Ở đây, `Main` chỉ kiểm soát một cạnh `WrongCheckoutService → PaymentGateway`. Hai cạnh còn lại **bị chính service xây bên trong**. Việc thay cấu hình tại `Main` không làm mất đi những lệnh `new` này.
+Here, `Main` controls only one edge: `WrongCheckoutService → PaymentGateway`. The remaining two edges **are constructed internally by the service**. Changing configuration in `Main` does not remove those `new` calls.
 
-### Đồ thị sau khi sửa bằng constructor injection
+### Graph after fixing with constructor injection
 
 ```mermaid
 flowchart LR
-    M["Main / composition root"] -->|tạo| P["PaymentGateway"]
-    M -->|tạo| R["OrderRepository"]
-    M -->|tạo| N["ReceiptNotifier"]
-    M -->|inject cả ba| S["CheckoutService"]
+    M["Main / composition root"] -->|creates| P["PaymentGateway"]
+    M -->|creates| R["OrderRepository"]
+    M -->|creates| N["ReceiptNotifier"]
+    M -->|injects all three| S["CheckoutService"]
     S -->|payments| P
     S -->|orders| R
     S -->|receipts| N
 ```
 
-Lúc này **nơi tạo và nơi sử dụng** đã tách nhau. `CheckoutService` nhận những khả năng cần dùng, còn `Main` chọn implementation và nối chúng. Một điểm quan trọng của IoC chính là service **không tự kiểm soát việc tạo các collaborator** mà nó cần.
+Now **creation and usage** are separated. `CheckoutService` receives the capabilities it needs, while `Main` chooses implementations and wires them. A core aspect of IoC is that the service **does not control the creation of the collaborators** it requires.
 
-Nhờ đồ thị rõ ràng, ta có thể đọc constructor để biết **đầy đủ dependency bắt buộc**; thay một instance cụ thể ở composition root mà không thay mã nghiệp vụ.
+With a clear graph, we can read the constructor to learn **all required dependencies**, and swap a concrete instance at the composition root without modifying business code.
 
-## 3. Phân biệt các loại `new` trước khi refactor
+## 3. Distinguish kinds of `new` before refactoring
 
-Không nên sửa lỗi bằng cách đưa **mọi** đối tượng vào DI container. Có những `new` đúng và cần thiết:
+Do not fix this error by putting **every** object into a DI container. Some uses of `new` are right and necessary:
 
-| Đối tượng được tạo | Thường có cần inject không? | Lý do |
+| Created object | Usually needs injection? | Reason |
 | --- | --- | --- |
-| `new OrderRequest(...)` | **Không**, nếu chỉ là DTO theo một lời gọi | Chứa dữ liệu runtime; không phải collaborator cấu hình/lifecycle dài |
-| `new Money(...)` / `new Address(...)` | **Không**, nếu là value object | Đại diện giá trị; chủ đích là tạo bản thân giá trị mới |
-| `new CheckoutResult(...)` | **Không**, nếu là kết quả nghiệp vụ | Do xử lý tạo ra để trả caller |
-| `new DemoPaymentGateway()` trong `Main` | **Có thể phù hợp** | Composition root có trách nhiệm chọn implementation và tạo dependency |
-| `new DatabaseOrderRepository(...)` trong `CheckoutService` | **Thường nên tránh** | Service tự quyết định hạ tầng và vòng đời collaborator |
-| `new SmtpClient(...)` mỗi lần `checkout` | **Thường nên tránh** | Khóa cứng cấu hình và có thể mở kết nối lặp lại, thiếu cleanup |
-| `new ReportSession(...)` trong factory chuyên trách | **Có thể phù hợp** | Factory có hợp đồng hẹp chịu trách nhiệm tạo tài nguyên theo thao tác |
-| `new InternalFormatHelper()` | **Cần xét bối cảnh** | Nếu helper thuần, không cấu hình và không là điểm biến thiên, tự tạo có thể đơn giản hơn DI |
+| `new OrderRequest(...)` | **No**, if it is just a per-call DTO | Holds runtime data; not a long-lived/configured collaborator |
+| `new Money(...)` / `new Address(...)` | **No**, if it is a value object | Represents a value; the intent is creating a new value itself |
+| `new CheckoutResult(...)` | **No**, if it is a business outcome | Produced by processing to return to the caller |
+| `new DemoPaymentGateway()` in `Main` | **Often appropriate** | The composition root is responsible for selecting implementations and creating dependencies |
+| `new DatabaseOrderRepository(...)` in `CheckoutService` | **Usually avoid** | The service decides infrastructure and collaborator lifecycle itself |
+| `new SmtpClient(...)` on every `checkout` | **Usually avoid** | Hard-codes configuration and may repeatedly open connections without cleanup |
+| `new ReportSession(...)` in a dedicated factory | **Can be appropriate** | A factory with a narrow contract owns creating per-operation resources |
+| `new InternalFormatHelper()` | **Context-dependent** | If the helper is pure, unconfigured, and not a variation point, direct creation can be simpler than DI |
 
-**Tiêu chí tốt hơn “cấm `new`”:** nếu object là một **collaborator thực hiện hành vi**, là điểm cần thay thế/kiểm thử hoặc sở hữu tài nguyên, hãy xem xét đưa quyết định tạo nó ra **composition root hoặc factory chuyên trách**. Nếu object là **dữ liệu được tạo theo logic nghiệp vụ**, việc tự tạo thường hoàn toàn bình thường.
+**A better criterion than "ban `new`":** if an object is a **behavioral collaborator**, a point of substitution/testing, or a resource owner, consider moving its creation decision to **the composition root or a dedicated factory**. If the object is **data produced by business logic**, creating it directly is usually completely fine.
 
-Tương tự, không phải cứ tạo interface cho một class là cải thiện được DI: interface có ý nghĩa khi nó biểu diễn một **hợp đồng mà consumer cần** và giúp tách trách nhiệm/implementation. Tạo hàng loạt interface một-đối-một không có nhu cầu thay thế có thể làm kiến trúc khó đọc hơn.
+Similarly, merely creating an interface for a class does not improve DI: an interface is meaningful when it expresses a **contract the consumer needs** and helps decouple responsibilities/implementations. Creating numerous one-to-one interfaces with no need for substitution can make an architecture harder to read.
 
-## 4. Java thuần hoàn chỉnh: sửa thiết kế từ nơi lắp ghép
+## 4. Complete plain Java: fixing the design from the wiring site
 
-Ví dụ sử dụng repository trong bộ nhớ, thanh toán giả lập và gửi biên nhận ra console. Nó không chuyển tiền hay gửi thông báo thật. Tất cả dependency nghiệp vụ của `CheckoutService` đều hiển thị trong constructor.
+The example uses an in-memory repository, simulated payment, and console receipt output. It does not transfer money or send real notifications. All business dependencies of `CheckoutService` are visible in its constructor.
 
-Lưu toàn bộ vào **`Main.java`** (JDK 8 trở lên):
+Save all of the following into **`Main.java`** (JDK 8 or later):
 
 ```java
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-// DTO cho một lần checkout, không phải service cần DI container tạo.
+// DTO for a single checkout, not a service a DI container needs to create.
 final class OrderRequest {
     final String orderId;
     final String recipient;
@@ -155,7 +155,7 @@ final class OrderRequest {
     }
 }
 
-// Các hợp đồng mà CheckoutService cần sử dụng.
+// Contracts that CheckoutService needs to use.
 interface PaymentGateway {
     boolean charge(OrderRequest request);
 }
@@ -168,7 +168,7 @@ interface ReceiptNotifier {
     void notifyPaid(OrderRequest request);
 }
 
-// Dữ liệu kết quả của một lần xử lý.
+// Result data for a single processing run.
 final class CheckoutResult {
     final boolean paid;
     final String status;
@@ -187,7 +187,7 @@ final class CheckoutResult {
     }
 }
 
-// Consumer chỉ biết hợp đồng, không tự tạo repository hay notifier.
+// Consumer knows only the contracts; does not create repository or notifier itself.
 final class CheckoutService {
     private final PaymentGateway payments;
     private final OrderRepository orders;
@@ -214,7 +214,7 @@ final class CheckoutService {
     }
 }
 
-// Provider giả lập, không gọi ngân hàng.
+// Simulated provider; does not call a bank.
 final class DemoPaymentGateway implements PaymentGateway {
     @Override
     public boolean charge(OrderRequest request) {
@@ -224,7 +224,7 @@ final class DemoPaymentGateway implements PaymentGateway {
     }
 }
 
-// Provider giả lập, không dùng database.
+// Simulated provider; does not use a database.
 final class InMemoryOrderRepository implements OrderRepository {
     private final Map<String, Boolean> paid = new HashMap<>();
 
@@ -239,7 +239,7 @@ final class InMemoryOrderRepository implements OrderRepository {
     }
 }
 
-// Provider giả lập, không gửi email thật.
+// Simulated provider; does not send real emails.
 final class ConsoleReceiptNotifier implements ReceiptNotifier {
     @Override
     public void notifyPaid(OrderRequest request) {
@@ -248,7 +248,7 @@ final class ConsoleReceiptNotifier implements ReceiptNotifier {
     }
 }
 
-// Composition root: quyết định implementation rồi lắp ghép đồ thị.
+// Composition root: chooses implementations and wires the graph.
 public class Main {
     public static void main(String[] args) {
         PaymentGateway payments = new DemoPaymentGateway();
@@ -258,7 +258,7 @@ public class Main {
         CheckoutService checkout =
                 new CheckoutService(payments, orders, receipts);
 
-        // Dữ liệu theo request được tạo tại nơi xử lý.
+        // Per-request data is created at the handling site.
         OrderRequest request =
                 new OrderRequest("DH-003", "khach@example.com", 125_000L);
         CheckoutResult result = checkout.checkout(request);
@@ -270,14 +270,14 @@ public class Main {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 [DEMO] Charge 125000 VND cho DH-003
@@ -287,22 +287,22 @@ Kết quả: PAID
 Repository PAID: true
 ```
 
-### Đọc mã theo vai trò tạo và sử dụng
+### Reading the code by creation and usage roles
 
-| Thành phần | Ai tạo/cấp? | Ai sử dụng? | Ghi chú |
+| Component | Who creates/supplies it? | Who uses it? | Notes |
 | --- | --- | --- | --- |
-| `DemoPaymentGateway` | `Main` | `CheckoutService` qua `PaymentGateway` | Dễ thay bằng adapter khác hoặc fake |
-| `InMemoryOrderRepository` | `Main` | `CheckoutService` qua `OrderRepository` | Nơi lắp ghép có thể biết implementation cụ thể |
-| `ConsoleReceiptNotifier` | `Main` | `CheckoutService` qua `ReceiptNotifier` | Không còn lệnh `new` bên trong nghiệp vụ |
-| `CheckoutService` | `Main` | `Main` gọi `checkout(...)` | Giữ ba collaborator bắt buộc trong field `final` |
-| `OrderRequest` | Caller tại thời điểm xử lý | `CheckoutService` | Đối tượng dữ liệu ngắn hạn, không cần container |
-| `CheckoutResult` | `CheckoutService` tạo thông qua factory method tĩnh | Caller nhận kết quả | Dữ liệu kết quả do logic nghiệp vụ sinh ra |
+| `DemoPaymentGateway` | `Main` | `CheckoutService` via `PaymentGateway` | Easy to replace with another adapter or fake |
+| `InMemoryOrderRepository` | `Main` | `CheckoutService` via `OrderRepository` | Wiring site may know the concrete implementation |
+| `ConsoleReceiptNotifier` | `Main` | `CheckoutService` via `ReceiptNotifier` | No longer instantiated via `new` inside business logic |
+| `CheckoutService` | `Main` | `Main` calls `checkout(...)` | Holds three required collaborators in `final` fields |
+| `OrderRequest` | Caller at processing time | `CheckoutService` | Short-lived data object, no container needed |
+| `CheckoutResult` | `CheckoutService` via static factory methods | Caller receiving result | Result data generated by business logic |
 
-**Tạo `CheckoutResult` mới trong service hoàn toàn không vi phạm DI**: nó không quyết định provider hạ tầng và không mở tài nguyên dùng chung. Ngược lại, việc tự tạo `ConsoleReceiptNotifier` trước đây là quyết định chọn một collaborator có thể thay thế, nên cần được đưa ra ngoài.
+**Creating a new `CheckoutResult` inside the service does not violate DI**: it does not decide infrastructure providers and does not open shared resources. By contrast, previously creating `ConsoleReceiptNotifier` directly chose a replaceable collaborator, so it had to be moved outside.
 
-### Điều gì được cải thiện?
+### What improved?
 
-Constructor giờ tuyên bố rõ:
+The constructor now clearly declares:
 
 ```java
 CheckoutService(PaymentGateway payments,
@@ -310,15 +310,15 @@ CheckoutService(PaymentGateway payments,
                 ReceiptNotifier receipts)
 ```
 
-Nếu thiếu một dependency bắt buộc, `Objects.requireNonNull(...)` báo lỗi ngay khi tạo service. Nếu môi trường dùng gateway/notification khác, chỉ cần thay object ở `Main`. Nếu muốn kiểm thử, đưa fake vào constructor mà không cần thay mã `CheckoutService`.
+If a required dependency is missing, `Objects.requireNonNull(...)` fails immediately when creating the service. If an environment uses a different gateway/notification channel, simply swap the object in `Main`. For testing, pass fakes into the constructor without modifying `CheckoutService`.
 
-**Giới hạn nghiệp vụ của demo:** sau khi thanh toán thành công, lỗi ở `markPaid(...)` hoặc `notifyPaid(...)` có thể để lại tác dụng phụ một phần. DI không tự tạo transaction phân tán, idempotency hay quy trình retry an toàn. Trong hệ thống thật phải thiết kế riêng chính sách giao dịch, trạng thái và bù trừ.
+**Business limitation of the demo:** after payment succeeds, an error in `markPaid(...)` or `notifyPaid(...)` can leave partial side effects. DI does not automatically provide distributed transactions, idempotency, or safe retry workflows. Real systems must design transaction, state, and compensation policies separately.
 
-## 5. Kiểm thử để phát hiện việc tự tạo collaborator còn sót
+## 5. Testing to detect leftover internal collaborator creation
 
-Một dấu hiệu thực tế của dependency bị ẩn là: **test truyền fake nhưng vẫn thấy tác dụng phụ của implementation thật**. Chẳng hạn, fake notifier được truyền vào nhưng service vẫn tự `new ConsoleReceiptNotifier()` bên trong `checkout(...)`, nên test không quan sát được sự kiện gửi từ fake.
+A practical sign of a hidden dependency is: **a test passes in a fake yet still observes side effects from the real implementation**. For example, a fake notifier is passed in, yet the service still calls `new ConsoleReceiptNotifier()` inside `checkout(...)`, so the test fails to observe delivery events on the fake.
 
-Với service đã sửa, có thể dùng ba fake ghi dấu theo thứ tự. Tạo **`CheckoutServiceCheck.java`** cạnh `Main.java`:
+With the fixed service, three fakes can record events in order. Create **`CheckoutServiceCheck.java`** next to `Main.java`:
 
 ```java
 import java.util.ArrayList;
@@ -379,7 +379,7 @@ public class CheckoutServiceCheck {
         FakeOrders orders = new FakeOrders(events);
         FakeReceipts receipts = new FakeReceipts(events);
 
-        // Không khởi động framework hoặc container.
+        // No framework or container startup.
         CheckoutService service =
                 new CheckoutService(payment, orders, receipts);
 
@@ -397,7 +397,7 @@ public class CheckoutServiceCheck {
             throw new AssertionError("Sai luồng khi thanh toán thành công");
         }
 
-        // Đường từ chối: repository/notifier không được gọi.
+        // Declined path: repository/notifier must not be called.
         payment.approve = false;
         events.clear();
         OrderRequest second =
@@ -411,12 +411,12 @@ public class CheckoutServiceCheck {
             throw new AssertionError("Sai nhánh từ chối thanh toán");
         }
 
-        // Không cho thiếu dependency bắt buộc khi dựng service.
+        // Disallow missing required dependencies when building the service.
         try {
             new CheckoutService(payment, orders, null);
             throw new AssertionError("Phải phát hiện notifier bị thiếu");
         } catch (NullPointerException expected) {
-            // Đúng: constructor từ chối đồ thị không hợp lệ.
+            // Correct: constructor rejects invalid graph.
         }
 
         System.out.println("PASS: mọi collaborator đều được inject");
@@ -424,30 +424,30 @@ public class CheckoutServiceCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java CheckoutServiceCheck.java
 java CheckoutServiceCheck
 ```
 
-Test xác nhận cả **thứ tự tác động**, **đường dừng khi thanh toán thất bại** và việc **không cần dependency hạ tầng thật**. Một lần tạo ba fake là đủ; không cần mô phỏng container, mở database hay dịch vụ thanh toán.
+The test verifies **interaction order**, **early stop on payment failure**, and **no need for real infrastructure dependencies**. Creating three fakes once suffices; there is no need to simulate a container, open a database, or call a payment service.
 
-Điểm kiểm thử cần được hiểu chính xác: test này phát hiện những tác dụng phụ **đã được quan sát qua fake**. Nó không thể chứng minh tuyệt đối toàn codebase không còn `new` ẩn, hoặc không còn tác dụng phụ ngoài test. Khi review vẫn cần đọc code và kiểm tra các ranh giới hạ tầng.
+What the test proves must be understood accurately: it detects side effects **that are observed through the fakes**. It cannot absolutely prove the entire codebase has no remaining hidden `new`, nor no side effects outside the test. Code review and inspecting infrastructure boundaries remain necessary.
 
-## 6. Các biến thể cùng lỗi thiết kế
+## 6. Variations of the same design error
 
-### 6.1. Field initializer tự tạo dependency
+### 6.1. Field initializer creates a dependency itself
 
 ```java
-// Phản ví dụ rút gọn:
+// Condensed counter-example:
 class WrongService {
     private final ReceiptNotifier receipts =
             new ConsoleReceiptNotifier();
 }
 ```
 
-Không có tham số constructor nào cho phép thay implementation. Ngay cả khi các dependency khác đã được tiêm, field `receipts` vẫn khóa cứng vào notifier console. Hãy đưa collaborator bắt buộc vào constructor:
+No constructor parameter lets you swap the implementation. Even if other dependencies are injected, `receipts` stays locked to the console notifier. Move required collaborators into the constructor:
 
 ```java
 class BetterService {
@@ -459,25 +459,25 @@ class BetterService {
 }
 ```
 
-### 6.2. Constructor nhận dependency nhưng tự thay bằng object mới
+### 6.2. Constructor accepts a dependency yet replaces it with a new object
 
 ```java
-// Phản ví dụ, dùng cùng các hợp đồng của bài:
+// Counter-example using the same contracts from the lesson:
 class IgnoresInjectedNotifier {
     private final ReceiptNotifier receipts;
 
     IgnoresInjectedNotifier(ReceiptNotifier injected) {
-        this.receipts = new ConsoleReceiptNotifier(); // Bỏ qua injected!
+        this.receipts = new ConsoleReceiptNotifier(); // Ignores injected!
     }
 }
 ```
 
-Lỗi này nguy hiểm vì API có vẻ được thiết kế để inject, nhưng implementation lại không dùng đối tượng caller cấp. Trong code review, cần kiểm tra **giá trị tham số thực sự đi vào field nào**; không chỉ thấy tên interface xuất hiện trong constructor là kết luận đã áp dụng DI.
+This bug is dangerous because the API looks designed for injection, while the implementation ignores the object supplied by the caller. In code review, check **which field each parameter value actually goes into**; never conclude DI is applied just by seeing an interface name in the constructor.
 
-### 6.3. Tiêm một phần rồi tạo phần còn lại trong method
+### 6.3. Injecting partially and creating the rest in a method
 
 ```java
-// Phản ví dụ:
+// Counter-example:
 class PartiallyInjectedService {
     private final PaymentGateway payments;
 
@@ -491,14 +491,14 @@ class PartiallyInjectedService {
 }
 ```
 
-Đây chính là lỗi cốt lõi của bài. Việc gọi `new` trong method còn khiến **mỗi lời gọi** tạo thêm notifier mà không có quy tắc scope/cleanup rõ, có thể làm tăng chi phí nếu thay console bằng client mạng.
+This is the core error of the lesson. Calling `new` inside a method also causes **every call** to allocate a new notifier without clear scope/cleanup rules, increasing cost if console output is replaced by a network client.
 
-### 6.4. Tiêm repository rồi tự tạo client bên trong adapter
+### 6.4. Injecting a repository while creating a client inside the adapter
 
-Không phải mọi thứ trong adapter đều phải inject, nhưng nếu adapter tự tạo một `HttpClient` hoặc database connection có cấu hình/đóng tài nguyên riêng, cần cân nhắc đưa việc chọn và sở hữu client về composition root hoặc một factory cụ thể:
+Not everything inside an adapter needs injection, but if an adapter creates an `HttpClient` or database connection with its own configuration or resource closing, consider moving client selection and ownership to the composition root or a specific factory:
 
 ```java
-// Phác thảo ý tưởng cải tiến, không phải chương trình chạy độc lập.
+// Sketch of an improvement idea, not a standalone runnable program.
 final class HttpReceiptNotifier implements ReceiptNotifier {
     private final ReceiptHttpClient client;
 
@@ -513,21 +513,21 @@ final class HttpReceiptNotifier implements ReceiptNotifier {
 }
 ```
 
-Nếu muốn dùng client thật, cần định nghĩa `ReceiptHttpClient` và adapter phù hợp; ví dụ chỉ làm rõ hướng phụ thuộc. **Adapter hạ tầng** có thể sở hữu chi tiết tạo DTO/request HTTP ngắn hạn. Việc tiêm client có ý nghĩa khi nó là dependency có cấu hình, cần chia sẻ, thay thế hay quản lý tài nguyên.
+To use a real client, you would define `ReceiptHttpClient` and an appropriate adapter; the snippet only clarifies dependency direction. An **infrastructure adapter** may own creating short-lived HTTP request DTOs. Injecting the client makes sense when it is a configured dependency that needs sharing, replacement, or resource management.
 
-### 6.5. Dùng static singleton thay `new` trực tiếp
+### 6.5. Using a static singleton instead of calling `new` directly
 
 ```java
-// Cũng là phụ thuộc bị ẩn nếu business code truy cập kiểu này:
+// Also a hidden dependency if business code accesses it like this:
 // GlobalServices.paymentGateway().charge(request);
 ```
 
-Đổi `new` thành một static accessor không giải quyết việc tách nơi tạo và nơi sử dụng. Dependency vẫn không hiển thị trong constructor và service có thể phụ thuộc vào trạng thái toàn cục. Đây là biến thể **Service Locator**, cần cân nhắc refactor về injection.
+Replacing `new` with a static accessor does not separate creation from usage. The dependency remains invisible in the constructor and the service may rely on global state. This is a **Service Locator** variant and should be considered for refactoring toward injection.
 
-### 6.6. Tiêm container rồi `resolve(...)` trong service
+### 6.6. Injecting the container and calling `resolve(...)` inside the service
 
 ```java
-// Phản ví dụ minh họa, Container là API giả định.
+// Illustrative counter-example; Container is a hypothetical API.
 class LocatorCheckoutService {
     private final Container container;
 
@@ -542,11 +542,11 @@ class LocatorCheckoutService {
 }
 ```
 
-Một constructor nhận container **không đồng nghĩa** các dependency nghiệp vụ đã được DI đúng cách. Nó chỉ tiêm một **bộ tra cứu tổng quát**, còn dependency thật vẫn được tìm trong thân method. Container nên ở **composition root**, để service nhận trực tiếp hợp đồng như `PaymentGateway`.
+A constructor taking a container **does not mean** business dependencies are properly injected. It merely injects a **general lookup tool**, while real dependencies are still looked up inside method bodies. The container belongs at the **composition root**, so the service directly receives contracts like `PaymentGateway`.
 
-## 7. Khi thực sự cần tạo dependency mới theo từng thao tác
+## 7. When you genuinely need to create a new dependency per operation
 
-Có tình huống không thể tiêm **một instance cố định** vào service: ví dụ mỗi lần xuất báo cáo cần một session có trạng thái riêng và phải đóng sau khi dùng. Giải pháp không phải tự tạo concrete class trong service, cũng không phải truyền cả DI container. Hãy tiêm **factory có mục đích hẹp**.
+Sometimes you cannot inject **a single fixed instance** into a service: for example, each report export needs a stateful session that must be closed after use. The solution is neither instantiating concrete classes inside the service nor passing the entire DI container. Inject a **narrow-purpose factory**.
 
 ```java
 interface ReportSession extends AutoCloseable {
@@ -575,57 +575,57 @@ final class ReportService {
 }
 ```
 
-Đây là một đoạn API **độc lập** với `Main.java` ở mục 4. Factory quyết định cách tạo session, còn `ReportService` chỉ biết hợp đồng `open`, `write` và `close`. Dữ liệu runtime `reportId` được chuyển vào method `open(reportId)`, không nằm trong cấu hình khởi động.
+This is an API snippet **independent** of `Main.java` in Section 4. The factory decides how to create the session, while `ReportService` knows only `open`, `write`, and `close`. The runtime data `reportId` is passed into `open(reportId)`, rather than living in startup configuration.
 
-**Phân biệt với Service Locator:** `ReportSessionFactory.open(reportId)` cấp **một khả năng cụ thể**; một API `Container.resolve(Class<T>)` có thể cung cấp tùy ý mọi loại service. Nếu đặt tên `UniversalFactory` nhưng vẫn cho resolve bất kỳ class nào, chỉ là đổi tên locator.
+**Distinguishing from a Service Locator:** `ReportSessionFactory.open(reportId)` provides **one specific capability**; an API like `Container.resolve(Class<T>)` can supply any arbitrary service type. Naming it `UniversalFactory` while still allowing resolution of any class is merely renaming the locator.
 
-Factory có thể trả **instance mới** hoặc handle lấy từ pool tùy hợp đồng. Tên `open` không tự bảo đảm tạo mới. Quyền đóng cũng phải rõ: trong ví dụ, service sở hữu session cho một lần export và đóng bằng `try-with-resources`; nó **không được** tự đóng client dùng chung mà factory đang sử dụng ở phía dưới.
+A factory may return a **new instance** or a handle borrowed from a pool depending on its contract. The name `open` does not automatically guarantee creating a fresh instance. Closing responsibility must also be clear: in the example, the service owns the session for a single export and closes it via `try-with-resources`; it **must not** close an underlying shared client used by the factory.
 
-### Thời điểm nào cần tiêm factory?
+### When should a factory be injected?
 
-| Yêu cầu | Thiết kế thường phù hợp |
+| Requirement | Usually suitable design |
 | --- | --- |
-| Một repository không trạng thái dùng lâu | Tiêm trực tiếp `OrderRepository` qua constructor |
-| Một HTTP client được cấu hình và dùng chung | Tiêm client/adapter có scope và owner rõ |
-| Một phiên xử lý mới cho mỗi request | Tiêm factory/provider có hợp đồng về scope và cleanup |
-| Một DTO được sinh từ đầu vào method | Tạo trực tiếp bằng `new` trong method là bình thường |
-| Chọn policy theo dữ liệu từng đơn | Tiêm policy có hợp đồng riêng; dữ liệu theo request đi qua tham số |
-| Khởi tạo một helper thuần, chỉ nội bộ | Có thể tự tạo nếu không làm ẩn điểm biến thiên hoặc tài nguyên đáng kể |
+| A stateless, long-lived repository | Inject `OrderRepository` directly via constructor |
+| A configured, shared HTTP client | Inject client/adapter with clear scope and owner |
+| A fresh processing session per request | Inject factory/provider with a clear scope and cleanup contract |
+| A DTO produced from method inputs | Creating directly with `new` inside the method is normal |
+| Selecting a policy based on per-order data | Inject a policy with its own contract; pass per-request data as parameters |
+| Instantiating a pure, strictly internal helper | Can be created directly if it does not hide a variation point or notable resources |
 
-Không dùng factory chỉ để né việc khai báo dependency trong constructor. Nếu class có quá nhiều collaborator bắt buộc, hãy xem lại **trách nhiệm** của class thay vì tạo một `Dependencies` hoặc factory tổng quát che hết chúng.
+Do not use factories merely to avoid declaring dependencies in the constructor. If a class has unusually many required collaborators, revisit the class's **responsibilities** instead of creating a `Dependencies` bag or universal factory to hide them all.
 
-## 8. Scope, vòng đời và lỗi khó thấy khi tự tạo
+## 8. Scope, lifecycle, and subtle bugs from internal creation
 
-Một lý do lớn để quản lý collaborator từ composition root là **vòng đời được chủ đích**:
+A major reason to manage collaborators from the composition root is **intentional lifecycles**:
 
-| Thành phần | Nếu tự tạo trong consumer | Nếu được lắp ghép rõ |
+| Component | If created inside the consumer | If wired explicitly |
 | --- | --- | --- |
-| Database connection/pool | Có thể tạo quá nhiều pool hoặc không đóng | Owner tạo pool dùng chung, quản lý shutdown |
-| HTTP client | Mỗi request có thể tạo client mới và gây lãng phí | Adapter nhận client có cấu hình timeout và reuse phù hợp |
-| Repository có state | Mỗi instance có cache/bộ nhớ riêng ngoài dự định | Scope được chọn theo nhu cầu và được truyền minh bạch |
-| Executor | Service có thể tự tạo thread pool nhưng không đóng | Composition root quản lý executor; service chỉ dùng interface |
-| Session theo request | Service sống lâu có thể giữ nhầm session đã hết hạn | Factory tạo theo thao tác, caller đóng đúng mốc |
+| Database connection/pool | May create too many pools or fail to close them | Owner creates a shared pool and manages shutdown |
+| HTTP client | Each request might create a new client and waste resources | Adapter receives a client configured with timeouts and proper reuse |
+| Stateful repository | Each instance ends up with separate caches/memory unexpectedly | Scope is chosen intentionally and passed transparently |
+| Executor | Service may spawn a thread pool and never shut it down | Composition root manages the executor; service uses only the interface |
+| Per-request session | A long-lived service may accidentally hold an expired session | Factory creates per operation; caller closes at the right point |
 
-**Tạo cùng class mới không có nghĩa cùng trạng thái.** Hai `InMemoryOrderRepository` sẽ giữ **hai map độc lập**. Nếu checkout tự tạo repository A trong constructor còn màn hình tra cứu đơn sử dụng repository B được tạo ở `Main`, màn hình có thể không thấy trạng thái mà checkout vừa ghi. Đây là lỗi về **danh tính và chia sẻ instance**, không chỉ là lỗi chọn sai class.
+**Creating the same class again does not share the same state.** Two `InMemoryOrderRepository` instances hold **two independent maps**. If checkout creates repository A in its constructor while the order lookup screen uses repository B created in `Main`, the lookup screen may never see the state checkout just wrote. This is an error of **instance identity and sharing**, not just picking the wrong class.
 
-Ngược lại, **dùng chung một instance** cũng chưa chắc đúng: một service singleton giữ `currentUser` trong field mutable có thể làm lẫn dữ liệu của các request đồng thời. DI không tự tạo thread safety. Cần chọn scope và cách truyền dữ liệu rõ ràng, đưa `OrderRequest` vào **tham số phương thức** thay vì lưu trạng thái request trong dependency dùng chung.
+Conversely, **sharing a single instance** is not automatically right either: a singleton service storing `currentUser` in a mutable field can mix up data across concurrent requests. DI does not create thread safety on its own. Choose scopes and data passing explicitly, passing `OrderRequest` as a **method parameter** instead of storing request state in shared dependencies.
 
-### Trách nhiệm đóng tài nguyên
+### Resource closing responsibility
 
-Giả sử `PaymentGateway` được tạo tại `Main` và dùng chung cho nhiều service. `CheckoutService` nhận nó qua constructor thường **không nên gọi `close()`** sau từng checkout, trừ khi contract quy định rõ chuyển quyền sở hữu. Mã tạo/điều phối vòng đời ở composition root hoặc container phải chịu trách nhiệm shutdown.
+Suppose `PaymentGateway` is created in `Main` and shared across services. `CheckoutService`, which receives it via its constructor, should usually **not call `close()`** after every checkout unless the contract explicitly transfers ownership. Creation/lifecycle orchestration code at the composition root or container must handle shutdown.
 
-Nếu một implementation tự tạo client ngay trong consumer, quyền sở hữu trở nên mơ hồ: consumer có phải đóng? Đóng ở thời điểm nào? Có task bất đồng bộ nào còn dùng client không? Các câu hỏi này thường bị bỏ sót vì đoạn `new` trông rất nhỏ.
+If an implementation creates a client internally inside the consumer, ownership becomes ambiguous: must the consumer close it? When? Are asynchronous tasks still using the client? These questions are often overlooked because a `new` expression looks tiny.
 
-Khi thao tác bất đồng bộ trả `CompletionStage`, **thời điểm method trả về không nhất thiết là lúc tài nguyên đã dùng xong**. Nếu một session được mở cho tác vụ, phải giữ đến **mốc hoàn thành sử dụng thực tế** rồi đóng trên cả đường thành công và lỗi. Tạo tài nguyên trong worker và dùng `try-with-resources` ở worker có thể phù hợp cho thao tác đồng bộ chạy nền; với API async thật sự, phải gắn cleanup vào completion phù hợp. Đừng giải quyết bằng cách chuyển client hạ tầng thành một field dùng chung không rõ ownership.
+When an asynchronous operation returns a `CompletionStage`, **the moment the method returns is not necessarily when the resource is done being used**. If a session is opened for a task, it must remain open until **actual usage completes** and be closed on both success and failure paths. Creating resources inside a worker and using `try-with-resources` in the worker can fit synchronous background work; with genuinely async APIs, attach cleanup to the appropriate completion stage. Do not "solve" it by turning an infrastructure client into a shared field with unclear ownership.
 
-## 9. DI container không tự sửa một lệnh `new` sai chỗ
+## 9. DI containers do not automatically fix a misplaced `new`
 
-Khi chuyển sang framework DI, cần phân biệt **đối tượng do container quản lý** với **đối tượng ứng dụng tự tạo**.
+When moving to a DI framework, distinguish **container-managed objects** from **application-created objects**.
 
-Ví dụ minh họa theo mô hình Spring:
+Illustrative Spring-style example:
 
 ```java
-// Ví dụ minh họa Spring, cần thư viện/framework tương ứng.
+// Spring illustration; requires corresponding libraries/framework.
 @org.springframework.stereotype.Service
 class CheckoutBean {
     private final PaymentGateway payments;
@@ -638,19 +638,19 @@ class CheckoutBean {
 }
 ```
 
-Khi class trên được component scan/đăng ký và container tạo bean, Spring có thể giải quyết constructor theo cấu hình. Nhưng nếu chính ứng dụng **tự gọi**:
+When the class above is component-scanned/registered and created by the container, Spring can resolve the constructor per configuration. However, if the application itself **manually calls**:
 
 ```java
-// Phác thảo ở nơi ứng dụng đã có hai dependency:
+// Sketch where the application already has both dependencies:
 // CheckoutBean manual = new CheckoutBean(payment, receipts);
 ```
 
-thì `manual` **không tự nhiên trở thành bean** chỉ vì class có annotation. Nó không tự nhận các hook hoặc proxy framework dành cho bean được quản lý.
+then `manual` **does not magically become a managed bean** just because its class carries an annotation. It will not automatically receive framework hooks or proxies meant for managed beans.
 
-Ngược lại, một method `@Bean` có thể **gọi `new` một cách hoàn toàn hợp lệ**:
+Conversely, a `@Bean` method can **validly call `new`**:
 
 ```java
-// Mã ý tưởng Spring; cách đăng ký cần đặt đúng ngữ cảnh framework.
+// Spring conceptual code; registration must sit in the proper framework context.
 @org.springframework.context.annotation.Configuration
 class CheckoutConfiguration {
     @org.springframework.context.annotation.Bean
@@ -663,58 +663,58 @@ class CheckoutConfiguration {
 }
 ```
 
-Ở đây, **container gọi factory method và quản lý object được trả về** theo bean definition. Lệnh `new` nằm ở nơi được giao trách nhiệm lắp ghép, không nằm trong `CheckoutService.checkout(...)`. Chỉ nhìn sự xuất hiện của `new` không đủ để kết luận DI được áp dụng sai hay đúng; phải xem **ai tạo, ai giữ và ai sử dụng instance**.
+Here, **the container invokes the factory method and manages the returned object** per the bean definition. The `new` call sits in the place assigned wiring responsibility, not inside `CheckoutService.checkout(...)`. Seeing `new` alone is not enough to conclude whether DI is used rightly or wrongly; look at **who creates, who holds, and who uses the instance**.
 
-### Lưu ý thêm về proxy và lifecycle
+### Additional note on proxies and lifecycle
 
-Framework có thể cung cấp transaction proxy, validation interceptor, cache hoặc lifecycle callback cho **bean được quản lý đúng cách**. Một service tự `new` trực tiếp từ trong mã khác thường **bỏ qua** đường cấp proxy và callback của container. Ví dụ, kỳ vọng `@Transactional` hoạt động trên một object tự tạo có thể thất bại nếu cơ chế transaction được cấu hình theo proxy và lời gọi không đi qua proxy.
+A framework can provide transaction proxies, validation interceptors, caching, or lifecycle callbacks for **properly managed beans**. A service directly instantiated with `new` from other code typically **bypasses** container proxy and callback paths. For example, expecting `@Transactional` to take effect on a manually constructed object can fail when transactions are proxy-based and calls do not go through the proxy.
 
-Vì vậy, hai câu hỏi cần tách:
+Therefore, separate two questions:
 
-1. **Đối tượng này có phải collaborator do container quản lý không?**
-2. **Lớp nghiệp vụ có còn tự tạo những collaborator đáng lẽ cần được inject không?**
+1. **Is this object a container-managed collaborator?**
+2. **Is the business class still creating collaborators itself that should be injected?**
 
-Ngay cả khi `CheckoutService` là một bean được quản lý, việc nó tự tạo `ConsoleReceiptNotifier` trong method vẫn là lỗi thiết kế khi notifier cần được cấu hình/thay thế/quản lý. DI container **không xóa được dependency bị che giấu** nếu mã nghiệp vụ tự quyết định tạo nó.
+Even if `CheckoutService` is a managed bean, creating `ConsoleReceiptNotifier` inside a method remains a design error when the notifier needs to be configured, swapped, or managed. A DI container **cannot eliminate hidden dependencies** if business code decides to instantiate them itself.
 
-## 10. Quy trình sửa code đang “DI nửa vời”
+## 10. Process for fixing "half-baked DI" code
 
-Khi review một service đã có annotation hoặc constructor injection, hãy thực hiện theo thứ tự:
+When reviewing a service that already has annotations or constructor injection, proceed in order:
 
-1. **Tìm mọi điểm tạo collaborator**: field initializer, constructor, method, static accessor, lệnh `new` client/repository, `getInstance()` và service locator.
-2. **Phân loại object được tạo**: DTO/value object, helper thuần hay collaborator có cấu hình, hành vi hoặc tài nguyên?
-3. **Xác định hợp đồng cần dùng**: service cần `charge`, `markPaid`, `notifyPaid` hay cần toàn bộ container? Ưu tiên interface hẹp theo hành vi thực.
-4. **Dời collaborator ổn định vào constructor**: làm chúng thành tham số bắt buộc và kiểm tra tính hợp lệ ngay khi tạo service.
-5. **Dời quyết định chọn implementation về composition root**: tạo adapter/client/repository ở đúng ranh giới, inject chúng vào service.
-6. **Xử lý collaborator ngắn hạn bằng factory hẹp**: nếu mỗi request cần session riêng, tiêm factory và ghi rõ vòng đời/cleanup thay vì tự tạo client trong business method.
-7. **Kiểm tra graph sau refactor**: consumer còn cạnh nào tới concrete implementation/locator bị ẩn không? Các instance nào được chia sẻ?
-8. **Kiểm thử với fake**: xác nhận mọi hành vi đi qua dependency đã tiêm; thử cả nhánh thành công, thất bại và thiếu dependency.
-9. **Kiểm tra scope/ownership**: ai tạo và đóng các resource thật? Có làm lẫn state request hoặc bị lệ thuộc lifecycle của framework không?
-10. **Kiểm thử lắp ghép trong framework riêng**: sau khi unit test Java thuần qua, xác nhận bean registration, qualifier, proxy, scope và cleanup nếu hệ thống có container.
+1. **Find all collaborator creation sites:** field initializers, constructors, methods, static accessors, `new` calls for clients/repositories, `getInstance()`, and service locators.
+2. **Classify each created object:** DTO/value object, pure helper, or collaborator with configuration, behavior, or resources?
+3. **Identify the required contracts:** does the service need `charge`, `markPaid`, `notifyPaid`, or the entire container? Prefer narrow interfaces aligned with actual behavior.
+4. **Move stable collaborators to the constructor:** make them required parameters and validate them immediately upon service creation.
+5. **Move implementation selection to the composition root:** instantiate adapters/clients/repositories at the right boundary and inject them into the service.
+6. **Handle short-lived collaborators via narrow factories:** if each request needs its own session, inject a factory and specify lifecycle/cleanup instead of creating clients inside business methods.
+7. **Inspect the graph after refactoring:** does the consumer still have hidden edges to concrete implementations or locators? Which instances are shared?
+8. **Test with fakes:** verify all behavior flows through injected dependencies; test success paths, failure paths, and missing dependencies.
+9. **Check scope and ownership:** who creates and closes real resources? Is request state mixed or coupled to framework lifecycle?
+10. **Test framework wiring separately:** once plain Java unit tests pass, verify bean registration, qualifiers, proxies, scopes, and cleanup if the system uses a container.
 
-### Khi nào không cần refactor?
+### When is refactoring unnecessary?
 
-Không nhất thiết phải sửa `new` nếu class được tạo là **value object**, đối tượng kết quả, một DTO cho mỗi request hoặc một helper thuần hoàn toàn nội bộ. Cũng không cần tạo interface chỉ vì có một class. Mục tiêu là giảm **coupling sai chỗ** và làm rõ quyền tạo/sử dụng, không phải tối đa hóa số constructor parameter hay số abstraction.
+You do not need to remove `new` if the created class is a **value object**, result object, per-request DTO, or strictly internal pure helper. Nor do you need to create an interface simply because a class exists. The goal is to reduce **misplaced coupling** and clarify creation/usage roles, not to maximize constructor parameter counts or abstraction counts.
 
-Ngược lại, nếu có **nhiều constructor parameter bất thường**, đừng chữa bằng cách bọc tất cả vào một `Container` rồi tra cứu trong service. Đó có thể là dấu hiệu service đang gánh quá nhiều trách nhiệm. Hãy cân nhắc tách thành các thành phần có hành vi cụ thể, với một workflow điều phối rõ ràng.
+Conversely, if there are **unusually many constructor parameters**, do not fix it by wrapping everything in a `Container` and looking them up inside the service. That may indicate the service carries too many responsibilities. Consider splitting into components with specific behaviors and a clear orchestrating workflow.
 
-## 11. Những ngộ nhận thường gặp
+## 11. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Lớp đã nhận một dependency qua constructor thì coi như DI đầy đủ.” | Cần kiểm tra toàn bộ collaborator; một số vẫn có thể bị tự tạo bên trong. |
-| “Đã có Spring/Guice thì mọi `new` đều được inject tự động.” | Object tự tạo không mặc nhiên do container quản lý, kể cả khi class có annotation. |
-| “Cấm dùng `new` ở mọi nơi mới là DI đúng.” | `new` DTO, entity, value object và ở composition root/factory có thể hoàn toàn phù hợp. |
-| “Chuyển `new` sang static singleton là đã giải quyết.” | Static registry/locator vẫn có thể tạo dependency ẩn và state toàn cục. |
-| “Cứ truyền container vào constructor thì sẽ dễ kiểm thử.” | Service vẫn phụ thuộc API resolve và registry, thay vì nhận trực tiếp hợp đồng nghiệp vụ. |
-| “Mỗi lần `new Repository` sẽ dùng chung dữ liệu.” | Mỗi object có state riêng trừ khi implementation cố ý chia sẻ tài nguyên bên ngoài. |
-| “Factory luôn phải trả instance mới.” | Cần hợp đồng; factory có thể dùng pool hoặc cấp instance theo scope. |
-| “Inject một client dùng chung thì service được quyền đóng sau mỗi lời gọi.” | Quyền sở hữu phải được xác định; consumer thường không tự đóng resource dùng chung. |
-| “Unit test qua fake nghĩa là container sản xuất đã cấu hình đúng.” | Test nghiệp vụ và test wiring/framework giải quyết các câu hỏi khác nhau. |
-| “Mục tiêu DI là không viết logic tạo object ở đâu cả.” | Việc tạo vẫn phải xảy ra; DI **tập trung quyết định lắp ghép đúng chỗ**. |
+| "Once a class receives one dependency via constructor, it has full DI." | All collaborators must be checked; some may still be created internally. |
+| "With Spring/Guice present, every `new` is injected automatically." | Manually created objects are not managed by the container by default, even if annotated. |
+| "Forbidding `new` everywhere is proper DI." | Calling `new` on DTOs, entities, value objects, and at the composition root/factories can be completely valid. |
+| "Moving `new` to a static singleton solves it." | Static registries/locators still hide dependencies and create global state. |
+| "Passing the container into the constructor makes testing easy." | The service still depends on lookup APIs and registries instead of directly receiving business contracts. |
+| "Every `new Repository` shares the same data." | Each object has its own state unless the implementation intentionally shares an external resource. |
+| "A factory must always return a new instance." | Check the contract; a factory may use a pool or supply scoped instances. |
+| "Injecting a shared client gives the service the right to close it after each call." | Ownership must be specified; consumers generally do not close shared resources. |
+| "Unit tests with fakes mean the production container is configured properly." | Business tests and wiring/framework tests answer different questions. |
+| "The goal of DI is not writing object creation logic anywhere." | Creation still has to happen; DI **centralizes wiring decisions in the right place**. |
 
-## 12. Bài tập vận dụng
+## 12. Practice exercise
 
-Xem class sau:
+Inspect the following class:
 
 ```java
 class TicketService {
@@ -733,20 +733,20 @@ class TicketService {
 }
 ```
 
-Đây là **đoạn mã giả định**, trong đó `TicketRepository`, `EmailClient`, `TicketRequest` và `Ticket` là các kiểu minh họa chưa được định nghĩa. Hãy tự phân tích:
+This is a **hypothetical snippet** in which `TicketRepository`, `EmailClient`, `TicketRequest`, and `Ticket` are illustrative undefined types. Analyze on your own:
 
-1. **Lệnh `new` nào đáng nghi nhất?** Vì sao việc tạo `Ticket` khác với việc tạo `EmailClient`?
-2. Nếu môi trường production dùng SMTP còn test dùng fake, nên sửa constructor của `TicketService` ra sao?
-3. Ai nên tạo và quản lý vòng đời của `EmailClient` nếu nó giữ kết nối dùng chung?
-4. Nếu mỗi lần phát vé cần một phiên email riêng, nên tiêm client cố định hay một factory có hợp đồng cấp phiên?
-5. Nếu `tickets.save(ticket)` thành công nhưng gửi email thất bại, DI đã tự bảo đảm giao dịch toàn bộ hay chưa?
+1. **Which `new` call is most suspicious?** Why does creating `Ticket` differ from creating `EmailClient`?
+2. If production uses SMTP while tests use a fake, how should `TicketService`'s constructor be updated?
+3. Who should create and manage the lifecycle of `EmailClient` if it holds a shared connection?
+4. If every ticket issuance needed a separate email session, should you inject a fixed client or a factory with a session-supplying contract?
+5. If `tickets.save(ticket)` succeeds yet sending the email fails, has DI guaranteed full transactionality?
 
-**Gợi ý đáp án:**
+**Answer hints:**
 
-1. `new EmailClient()` là điểm đáng nghi vì chọn implementation/tài nguyên hạ tầng ngay trong consumer. `new Ticket(request)` thường là tạo **entity/value theo dữ liệu nghiệp vụ**, không phải collaborator phải inject.
-2. Định nghĩa một interface như `TicketNotifier`/`EmailGateway` với hành vi cần dùng, tiêm qua constructor cùng `TicketRepository`; composition root chọn implementation thực hoặc fake.
-3. Composition root hoặc DI container tạo/cấp client theo scope và chịu trách nhiệm cleanup khi hết vòng đời sở hữu; service chỉ sử dụng hợp đồng được cấp.
-4. Tiêm một factory hẹp cấp session theo lần thao tác, với trách nhiệm đóng phiên rõ. Không tự tạo client mạng trong mỗi method theo cách che giấu cấu hình.
-5. Chưa. Việc lưu vé và gửi email là hai tác dụng phụ có thể thất bại riêng. Cần thiết kế trạng thái, retry an toàn/idempotency hoặc outbox tùy yêu cầu.
+1. `new EmailClient()` is suspicious because it picks an infrastructure implementation/resource directly inside the consumer. `new Ticket(request)` usually creates an **entity/value from business data**, not a collaborator requiring injection.
+2. Define an interface such as `TicketNotifier`/`EmailGateway` with the needed behavior and inject it via the constructor alongside `TicketRepository`; the composition root chooses the real implementation or fake.
+3. The composition root or DI container creates/supplies the client per scope and owns cleanup when the owning lifecycle ends; the service only uses the provided contract.
+4. Inject a narrow factory that supplies a session per operation, with clear session-closing responsibility. Do not create a network client inside each method in a way that hides configuration.
+5. No. Saving the ticket and sending an email are two side effects that can fail independently. State design, safe retries/idempotency, or an outbox are needed depending on requirements.
 
-**Kết luận:** Một ứng dụng **có DI container** hoặc một class **đã inject một phần dependency** vẫn có thể gặp lỗi thiết kế nếu lớp nghiệp vụ **tự tạo collaborator khác trong field, constructor hoặc method**. Hãy phân biệt đối tượng dữ liệu với dependency có hành vi/tài nguyên, đưa quyết định tạo và chọn implementation về **composition root hoặc factory có hợp đồng hẹp**, rồi để consumer nhận những khả năng cần thiết qua constructor. Như vậy việc thay thế, kiểm thử bằng Java thuần, quản lý scope và vòng đời mới thật sự minh bạch, kể cả trước khi sử dụng framework DI.
+**Conclusion:** An application **with a DI container** or a class **that already injects some dependencies** can still suffer from a design error if the business class **creates other collaborators in fields, constructors, or methods**. Distinguish data objects from behavioral/resource-holding dependencies, move creation and implementation choices to **the composition root or a narrow-contract factory**, and let consumers receive required capabilities via their constructors. That makes substitution, plain Java testing, scope management, and lifecycle management truly transparent—even before introducing a DI framework.

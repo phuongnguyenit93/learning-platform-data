@@ -1,33 +1,33 @@
-# Quản lý vòng đời các phiên bản và chi phí giữ nút được chia sẻ
+# Managing Version Lifecycles and the Cost of Retaining Shared Nodes
 
-Persistent data structure cho phép nhiều phiên bản cùng tồn tại bằng cách giữ lại các node cũ và chia sẻ phần cấu trúc không đổi. Cách làm này giảm số node phải tạo khi cập nhật, nhưng không có nghĩa bộ nhớ tự được giải phóng ngay sau mỗi thao tác. Một node chỉ có thể được thu hồi khi **không còn phiên bản, node sống hoặc tác vụ đang chạy nào tham chiếu tới nó**.
+Persistent data structures allow multiple versions to coexist by keeping old nodes and sharing unchanged parts of the structure. This approach reduces how many nodes must be created on updates, yet it does not mean memory is freed immediately after every operation. A node can only be reclaimed when **no version, live node, or running task still references it**.
 
-Vì vậy, thiết kế persistent tree cần trả lời hai câu hỏi song song: cập nhật tạo thêm bao nhiêu node, và hệ thống giữ lại bao nhiêu root theo thời gian? Nếu giữ mọi snapshot, các node trên đường cập nhật của từng phiên bản vẫn có thể còn được tham chiếu. Nếu chỉ giữ root hiện tại, nhiều node đường cũ có thể trở nên unreachable và được garbage collector thu hồi. Chính sách giữ phiên bản quyết định chi phí bộ nhớ thực tế.
+Therefore, persistent tree design must answer two parallel questions: how many extra nodes does an update create, and how many roots does the system retain over time? If every snapshot is kept, nodes on the update paths of each version may remain referenced. If only the current root is kept, many nodes on old paths become unreachable and can be reclaimed by the garbage collector. The version retention policy determines the actual memory footprint.
 
-Bài thuộc chương **Bất biến và phiên bản** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **quản lý vòng đời các phiên bản và chi phí giữ nút được chia sẻ**, gồm root registry, reachability, thu hồi bộ nhớ, retention policy, chi phí structural sharing và cách đo mức sử dụng.
+This lesson belongs to the **Immutability and Versions** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds a foundation in data structures through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while teaching invariants, operations, and time/memory complexity to choose the right structure. This lesson focuses on **managing version lifecycles and the cost of retaining shared nodes**, including root registries, reachability, memory reclamation, retention policies, structural sharing costs, and usage measurement.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao node được chia sẻ chỉ được thu hồi khi không còn tham chiếu sống.
-2. Phân biệt node đã cấp phát, node còn reachable và bộ nhớ tiến trình đang giữ.
-3. Mô hình hóa nhiều phiên bản bằng các root tham chiếu tới chung một DAG node.
-4. Phân tích chi phí bộ nhớ theo số phiên bản còn giữ và chiều cao cây.
-5. Thiết kế registry quản lý root theo version ID.
-6. Chọn chính sách giữ phiên bản: current-only, sliding window, checkpoint hoặc pinning.
-7. Phân biệt reference counting với tracing garbage collection.
-8. Giải thích tác động của reader đang giữ snapshot cũ tới thời điểm thu hồi.
-9. Hiểu vì sao manual reclamation cần epoch, hazard pointer hoặc RCU.
-10. Đo số node riêng biệt và số node dùng chung giữa các root.
-11. Nhận diện overhead do metadata, con trỏ, allocator và serialization.
-12. Thiết kế compaction/rebuild mà không phá các snapshot còn hiệu lực.
+1. Explain why shared nodes are reclaimed only when no live references remain.
+2. Distinguish allocated nodes, reachable nodes, and memory held by the process.
+3. Model multiple versions using roots referencing a shared node DAG.
+4. Analyze memory cost in terms of retained version count and tree height.
+5. Design a registry managing roots by version ID.
+6. Choose a version retention policy: current-only, sliding window, checkpoint, or pinning.
+7. Distinguish reference counting from tracing garbage collection.
+8. Explain the impact of readers holding old snapshots on reclamation timing.
+9. Understand why manual reclamation needs epochs, hazard pointers, or RCU.
+10. Measure distinct nodes and shared nodes across roots.
+11. Identify overhead from metadata, pointers, allocators, and serialization.
+12. Design compaction/rebuild without breaking active snapshots.
 
-## 2. Mỗi phiên bản được giữ bởi một root
+## 2. Each Version Is Held by a Root
 
-Trong persistent tree, root là handle đại diện cho một trạng thái hoàn chỉnh. Cập nhật tạo root mới; root cũ vẫn dùng được nếu chương trình còn giữ tham chiếu tới nó.
+In a persistent tree, a root is the handle representing a complete state. Updates create new roots; old roots remain usable as long as the program keeps a reference to them.
 
-Ví dụ, sau khi chèn một khóa:
+For example, after inserting a key:
 
 ```text
        root V0                         root V1
@@ -35,46 +35,46 @@ Ví dụ, sau khi chèn một khóa:
         node A                          node A'
         /    \                          /     \
     subtree B  subtree C           subtree B' subtree C
-                                      (mới)       ^
+                                      (new)       ^
                                                  |
-                                      subtree C được chia sẻ
+                                      subtree C is shared
 
-Hai root khác nhau; nhánh B được tạo lại, nhánh C không đổi.
+Two different roots; branch B is recreated, branch C is unchanged.
 ```
 
-Một phiên bản không phải là bản sao riêng biệt của mọi node. Nó là một root cộng với toàn bộ node có thể đi tới từ root đó. Nhiều root có thể cùng đi tới một node, nên hợp các phiên bản tạo thành một DAG.
+A version is not a separate copy of every node. It is a root plus all nodes reachable from that root. Multiple roots can reach the same node, so the union of versions forms a DAG.
 
-Nếu root V0 không còn được giữ, V0 không còn là một phiên bản có thể truy vấn qua registry. Tuy nhiên, node từng thuộc V0 chỉ được thu hồi nếu không còn đường tham chiếu nào khác tới chúng.
+If `root V0` is no longer kept, V0 ceases to be a queryable version through the registry. However, nodes that belonged to V0 are reclaimed only if no other reference paths to them remain.
 
-## 3. Ba khái niệm bộ nhớ cần phân biệt
+## 3. Three Memory Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Allocated | Bộ cấp phát đã tạo vùng nhớ/node | Một node mới vừa được cấp phát |
-| Reachable/live | Có thể đi tới từ root hoặc tham chiếu sống | Node thuộc một snapshot còn giữ |
-| Resident/committed | Bộ nhớ runtime hoặc hệ điều hành vẫn đang giữ/cấp cho tiến trình | Heap có thể chưa trả trang cho OS dù object đã được giải phóng |
+| Allocated | Allocator has created the memory/node | A new node was just allocated |
+| Reachable/live | Traversable from a root or live reference | Node belongs to a retained snapshot |
+| Resident/committed | Memory the runtime or OS still holds/allocates for the process | The heap may not return pages to the OS even after objects are freed |
 
-Khi bỏ một root, một số node có thể trở thành unreachable. Garbage collector hoặc reference counting có thể giải phóng object tương ứng, nhưng bộ cấp phát chưa chắc trả ngay toàn bộ trang nhớ về hệ điều hành. Vì vậy, RSS của tiến trình có thể giảm chậm hoặc không giảm dù số object sống đã giảm.
+When dropping a root, some nodes may become unreachable. The garbage collector or reference counting may free the corresponding objects, yet the allocator may not immediately return all memory pages to the operating system. Thus, process RSS can drop slowly or stay unchanged even when live object counts drop.
 
-Đo số node reachable giúp hiểu cấu trúc dữ liệu; đo heap/runtime và RSS giúp hiểu chi phí tiến trình. Hai số liệu này không thể thay thế cho nhau.
+Counting reachable nodes helps understand the data structure; measuring live heap/runtime memory and RSS helps understand process cost. The two metrics cannot substitute for each other.
 
-## 4. Reachability quyết định node còn sống
+## 4. Reachability Determines Which Nodes Stay Alive
 
-Một node còn sống nếu tồn tại ít nhất một đường tham chiếu từ:
+A node remains alive if there exists at least one reference path from:
 
-- Một root phiên bản còn được giữ.
-- Một node khác còn sống.
-- Một biến cục bộ, stack frame, closure hoặc đối tượng đang hoạt động.
-- Một reader/task đang giữ snapshot.
-- Một cache hoặc registry khác giữ root hay node.
+- A retained version root.
+- Another live node.
+- A local variable, stack frame, closure, or active object.
+- A reader/task holding a snapshot.
+- Another cache or registry holding roots or nodes.
 
-Xóa một version ID khỏi registry không đảm bảo node của phiên bản đó lập tức được thu hồi. Có thể còn một biến cục bộ đang giữ root cũ hoặc một reader chưa kết thúc.
+Deleting a version ID from a registry does not guarantee that version's nodes are reclaimed immediately. A local variable might still hold the old root or a reader might not have finished yet.
 
-Ngược lại, khi một node cha chỉ được root cũ tham chiếu và root đó bị bỏ, node cha có thể trở thành unreachable. Nếu node cha là đường duy nhất dẫn tới một chuỗi node khác không được chia sẻ, toàn bộ chuỗi đó cũng có thể được thu hồi.
+Conversely, when a parent node was referenced solely by an old root and that root is dropped, the parent node can become unreachable. If that parent node was the only path leading to a chain of unshared nodes, that entire chain can be reclaimed as well.
 
-## 5. Tại sao node được chia sẻ không thể xóa theo phiên bản?
+## 5. Why Cannot Shared Nodes Be Deleted per Version?
 
-Giả sử V0 và V1 cùng tham chiếu node C:
+Suppose V0 and V1 both reference node C:
 
 ```text
 root V0 ----\
@@ -82,161 +82,161 @@ root V0 ----\
 root V1 ----/
 ```
 
-Nếu xóa V0, node C vẫn reachable từ V1. Nếu hệ thống xóa C chỉ vì V0 bị bỏ, V1 sẽ trỏ vào vùng nhớ đã giải phóng và cấu trúc bị hỏng.
+If V0 is deleted, node C is still reachable from V1. If the system freed C merely because V0 was dropped, V1 would point into freed memory and the structure would be corrupted.
 
-Vì vậy, vòng đời node phụ thuộc vào **tổng thể các tham chiếu**, không phụ thuộc node được tạo trong phiên bản nào. Một node được tạo khi xây V0 có thể sống lâu hơn V0 vì các phiên bản mới tiếp tục chia sẻ nó.
+Therefore, node lifetime depends on **all references combined**, not on which version created the node. A node created while building V0 can outlive V0 because newer versions continue sharing it.
 
-## 6. Reference counting
+## 6. Reference Counting
 
-Reference counting theo dõi số tham chiếu mạnh đang giữ một object. Khi số tham chiếu về 0, object có thể được giải phóng ngay.
+Reference counting tracks how many strong references hold an object. When the reference count reaches 0, the object can be freed immediately.
 
-Với persistent tree:
+For a persistent tree:
 
-1. Một root giữ tham chiếu tới node gốc.
-2. Mỗi node giữ tham chiếu tới các child.
-3. Root mới có thể trỏ tới subtree cũ, làm tăng số tham chiếu tới subtree đó.
-4. Khi bỏ một root, tham chiếu root giảm.
-5. Nếu node gốc cũ không còn được ai giữ, nó được giải phóng; việc giải phóng có thể làm giảm tham chiếu tới các child.
-6. Quá trình tiếp tục cho tới khi gặp node còn được root khác hoặc node sống khác tham chiếu.
+1. A root holds a reference to the root node.
+2. Each node holds references to its children.
+3. A new root can point to an old subtree, incrementing the reference count on that subtree.
+4. When a root is dropped, the root reference is decremented.
+5. If the old root node is no longer held by anyone, it is freed; freeing it decrements references to its children.
+6. The process continues until reaching nodes still referenced by other roots or live nodes.
 
-Trong ngôn ngữ dùng shared ownership, cơ chế này có thể được triển khai bằng reference count của từng node. Trong Python, việc xóa một tên khỏi dict chỉ bỏ một tham chiếu; object còn có thể được giữ bởi biến khác hoặc node cha.
+In languages with shared ownership, this mechanism can be implemented via per-node reference counts. In Python, deleting a name from a dict only removes one reference; the object may still be held by another variable or parent node.
 
-Reference counting cho phép thu hồi khá tức thời khi không còn tham chiếu mạnh, nhưng cập nhật bộ đếm có overhead và cần xử lý chu trình tham chiếu. Một persistent tree chỉ có cạnh từ cha xuống con thường tạo DAG không chu trình, nhưng giá trị payload bên trong vẫn có thể tạo chu trình riêng.
+Reference counting enables prompt reclamation when strong references disappear, yet updating counts has overhead and requires handling reference cycles. A persistent tree with only parent-to-child edges forms an acyclic DAG, though inner payload values can still form cycles of their own.
 
-## 7. Tracing garbage collection
+## 7. Tracing Garbage Collection
 
-Tracing garbage collector không nhất thiết lưu bộ đếm tham chiếu chính xác cho từng node. Nó bắt đầu từ tập root mà runtime xem là sống, đánh dấu các object có thể đi tới, rồi thu hồi các object không được đánh dấu.
+A tracing garbage collector does not necessarily store exact reference counts per node. It starts from the set of roots the runtime considers live, marks reachable objects, and reclaims unmarked objects.
 
-Với persistent tree:
+For a persistent tree:
 
-- Mỗi root phiên bản đang giữ là một điểm bắt đầu.
-- Các child reachable từ root được giữ.
-- Node được nhiều phiên bản chia sẻ chỉ cần được đánh dấu một lần.
-- Node không reachable từ bất kỳ root sống nào có thể được thu hồi.
+- Each retained version root is a starting point.
+- Children reachable from a root are kept.
+- A node shared by multiple versions only needs to be marked once.
+- Nodes unreachable from any live root can be reclaimed.
 
-Tracing GC xử lý chu trình tham chiếu tốt hơn reference counting thuần. Đổi lại, thời điểm thu hồi có thể không xác định chính xác và bộ nhớ đã giải phóng có thể vẫn nằm trong heap của runtime để tái sử dụng.
+Tracing GC handles reference cycles better than pure reference counting. In return, reclamation timing can be non-deterministic and freed memory may remain inside the runtime's heap for reuse.
 
-Không nên viết logic ứng dụng dựa vào giả định rằng node sẽ được giải phóng ngay sau câu lệnh bỏ root. Hãy dựa vào hợp đồng quản lý bộ nhớ của ngôn ngữ/runtime.
+Do not write application logic assuming a node will be freed immediately right after the statement that drops a root. Rely on the language/runtime's memory management contract.
 
-## 8. Reference counting và tracing GC
+## 8. Reference Counting vs. Tracing GC
 
-| Tiêu chí | Reference counting | Tracing GC |
+| Criterion | Reference counting | Tracing GC |
 |---|---|---|
-| Thời điểm thu hồi | Thường khi count về 0 | Khi collector chạy và xác định object unreachable |
-| Chu trình tham chiếu | Cần cơ chế bổ sung | Có thể thu hồi chu trình không reachable |
-| Chi phí cập nhật | Tăng/giảm count khi thay tham chiếu | Chi phí đánh dấu/quét theo chu kỳ |
-| Độ trễ giải phóng | Thường dễ dự đoán hơn | Có thể trễ hơn |
-| Persistent DAG | Phù hợp nếu quản lý ownership đúng | Tự nhiên qua reachability từ roots |
-| RSS | Allocator có thể vẫn giữ vùng đã giải phóng | Runtime/allocator có thể giữ heap để tái sử dụng |
+| Reclamation timing | Usually when count drops to 0 | When collector runs and finds object unreachable |
+| Reference cycles | Needs extra mechanism | Can reclaim unreachable cycles |
+| Update cost | Increment/decrement count on reference change | Periodic mark/sweep cost |
+| Freeing latency | Usually more predictable | Can be delayed |
+| Persistent DAG | Fits well if ownership managed cleanly | Natural via reachability from roots |
+| RSS | Allocator may retain freed regions | Runtime/allocator may retain heap for reuse |
 
-Một số runtime kết hợp nhiều kỹ thuật, chẳng hạn reference counting cùng cycle collector. Cách ứng dụng quản lý root vẫn quan trọng dù runtime dùng kỹ thuật nào.
+Some runtimes combine techniques, such as reference counting alongside a cycle collector. How the application manages roots remains crucial regardless of the runtime's mechanism.
 
-## 9. Chi phí node mới theo mỗi lần cập nhật
+## 9. New Node Cost per Update
 
-Đặt:
+Let:
 
-- n: số node trong cây hiện tại.
-- h: chiều cao cây.
-- v: số phiên bản được giữ.
-- c: chi phí bộ nhớ trung bình của một node, gồm payload, con trỏ và metadata.
+- n: number of nodes in the current tree.
+- h: tree height.
+- v: number of retained versions.
+- c: average memory cost of one node, including payload, pointers, and metadata.
 
-Một cập nhật path-copying thường tạo O(h) node mới. Nếu mỗi node mới có kích thước trung bình c byte, chi phí cấp phát cho một update là:
+A path-copying update typically creates O(h) new nodes. If each new node has an average size of c bytes, allocation cost per update is:
 
 \[
 M_{\mathrm{update}}=O(c h).
 \]
 
-Với cây cân bằng, h=O(log n), nên chi phí node mới cho mỗi update là O(c log n). Với BST lệch, h có thể O(n).
+With a balanced tree, `h=O(log n)`, so new node cost per update is `O(c log n)`. With a skewed BST, h can be O(n).
 
-Chi phí này là số node được tạo thêm, chưa phải tổng bộ nhớ của tất cả phiên bản còn sống.
+This cost is the number of newly created nodes, not the total memory of all live versions.
 
-## 10. Bộ nhớ khi giữ mọi phiên bản
+## 10. Memory When Retaining Every Version
 
-Giả sử bắt đầu với n_0 node và thực hiện v cập nhật. Gọi h_i là chiều cao đường cập nhật thứ i. Nếu mỗi update tạo tối đa tỷ lệ với h_i node mới, tổng số node đã cấp phát có cận:
+Suppose we start with `n_0` nodes and perform v updates. Let `h_i` be the height of the i-th update path. If each update creates at most a number of new nodes proportional to `h_i`, total allocated nodes are bounded by:
 
 \[
 N_{\mathrm{allocated}}
 =O\left(n_0+\sum_{i=1}^{v}h_i\right).
 \]
 
-Nếu giữ mọi root và không có node nào được thu hồi:
+If all roots are kept and no nodes are reclaimed:
 
 \[
 N_{\mathrm{retained}}
 =O\left(n_0+\sum_{i=1}^{v}h_i\right).
 \]
 
-Với cây cân bằng có kích thước tăng dần:
+For a balanced tree growing in size:
 
 \[
 N_{\mathrm{retained}}
 =O(n_0+v\log(n_0+v)).
 \]
 
-Đây là cận trên theo số node mới được tạo; structural sharing làm các node không đổi chỉ được tính một lần trong hợp các phiên bản. Nếu một update là no-op, chẳng hạn insert khóa đã tồn tại, nó có thể tạo 0 node.
+This is an upper bound on newly created nodes; structural sharing counts unchanged nodes only once in the union of versions. If an update is a no-op, such as inserting an already-existing key, it may create 0 nodes.
 
-Ví dụ ước lượng: cây ban đầu có khoảng 1.000 node, giữ 100 phiên bản mới và mỗi cập nhật tạo khoảng 12 node trên đường đi. Phần node mới được giữ có cỡ 1.200 node; tổng hợp các phiên bản có cỡ 2.200 node, thay vì sao chép khoảng 1.000 node cho mỗi snapshot. Đây là phép tính minh họa theo số node, chưa tính byte metadata và overhead runtime.
+Estimation example: an initial tree has about 1,000 nodes, 100 new versions are retained, and each update creates about 12 nodes on the path. Retained new nodes are around 1,200 nodes; the union of versions is around 2,200 nodes, rather than copying roughly 1,000 nodes per snapshot. This is an illustrative calculation by node count, excluding metadata bytes and runtime overhead.
 
-## 11. Bộ nhớ khi chỉ giữ root hiện tại
+## 11. Memory When Retaining Only the Current Root
 
-Nếu chỉ giữ root mới nhất và không có reader/cache nào giữ root cũ:
+If only the latest root is retained and no reader or cache holds old roots:
 
-- Các node trên đường cũ đã bị thay thế có thể trở thành unreachable.
-- Các subtree không đổi vẫn reachable từ root mới.
-- Tổng số node reachable thường cùng bậc với kích thước cây hiện tại, O(n).
+- Nodes on old paths that were replaced can become unreachable.
+- Unchanged subtrees remain reachable from the new root.
+- Total reachable nodes usually stay on the same order as current tree size, O(n).
 
-Điều này không có nghĩa runtime sẽ lập tức trả toàn bộ bộ nhớ về hệ điều hành. Node không reachable có thể chờ collector; allocator có thể giữ trang để tái sử dụng.
+This does not mean the runtime immediately returns all memory to the OS. Unreachable nodes may wait for the collector; the allocator may retain pages for reuse.
 
-Điểm quan trọng là path copying không nhất thiết làm bộ nhớ tăng mãi theo số lần cập nhật. Bộ nhớ sống phụ thuộc vào các root và tham chiếu còn được giữ.
+The key point is that path copying does not inherently cause memory to grow forever with the number of updates. Live memory depends on retained roots and references.
 
-## 12. Sliding window: chỉ giữ K phiên bản gần nhất
+## 12. Sliding Window: Retaining Only the K Most Recent Versions
 
-Một chính sách phổ biến là giữ phiên bản hiện tại và K-1 phiên bản trước:
+A common policy is to retain the current version and the `K-1` preceding versions:
 
 ```text
-Lịch sử: V0 -> V1 -> V2 -> V3 -> V4 -> V5
+History: V0 -> V1 -> V2 -> V3 -> V4 -> V5
 
-Giữ K = 3:
+Keep K = 3:
                   [V3] [V4] [V5]
 
-Bỏ root V0, V1, V2 khỏi registry.
-Node còn được V3, V4, V5 dùng chung vẫn sống.
+Drop roots V0, V1, V2 from the registry.
+Nodes still shared by V3, V4, V5 remain alive.
 ```
 
-Nếu mỗi update tạo O(h) node và chỉ giữ K snapshot gần nhất, phần node lịch sử tăng thêm do các đường cập nhật gần đây thường được chặn bởi O(Kh), cộng với cấu trúc hiện tại. Cận cụ thể phụ thuộc thao tác, branching và số node bị xóa/thay thế.
+If each update creates O(h) nodes and only the K most recent snapshots are kept, extra historical nodes from recent update paths are usually bounded by O(Kh), plus the current structure. Exact bounds depend on operations, branching, and removed/replaced node counts.
 
-Sliding window phù hợp khi cần undo trong phạm vi gần đây hoặc debug các trạng thái mới nhất, nhưng không đáp ứng yêu cầu truy vấn lịch sử lâu dài.
+Sliding windows suit short-range undo or debugging recent states, yet cannot satisfy long-term historical query requirements.
 
-## 13. Checkpoint và nhật ký thay đổi
+## 13. Checkpoints and Change Logs
 
-Khi cần giữ lịch sử dài nhưng không muốn giữ mọi root trong RAM, có thể kết hợp:
+When long history must be kept without holding every root in RAM, you can combine:
 
-1. Lưu checkpoint định kỳ.
-2. Ghi log các thao tác hoặc sự kiện giữa hai checkpoint.
-3. Bỏ các root trung gian khỏi bộ nhớ khi không còn cần.
-4. Khi cần khôi phục thời điểm cũ, nạp checkpoint gần nhất rồi replay log.
+1. Save periodic checkpoints.
+2. Log operations or events between two checkpoints.
+3. Drop intermediate roots from memory when no longer needed.
+4. When needing to restore an old point in time, load the nearest checkpoint and replay the log.
 
-Checkpoint có thể là bản serialize đầy đủ của cây hoặc một persistent snapshot được lưu bền vững. Log cần có thứ tự, ID, version/schema và quy tắc replay xác định.
+A checkpoint can be a full serialization of the tree or a durably saved persistent snapshot. Logs require ordering, IDs, versions/schemas, and deterministic replay rules.
 
-Đừng nhầm **persistent data structure** với **durable persistence**. Persistent data structure nói rằng các phiên bản cũ vẫn tồn tại trong bộ nhớ sau cập nhật. Durable persistence nói rằng dữ liệu sống qua restart/crash, thường cần serialization, transaction hoặc storage bền vững.
+Do not confuse **persistent data structures** with **durable persistence**. Persistent data structures mean old versions remain in memory after updates. Durable persistence means data survives restarts/crashes, usually requiring serialization, transactions, or durable storage.
 
-## 14. Pinning: giữ một snapshot lâu hơn chính sách mặc định
+## 14. Pinning: Retaining a Snapshot Longer Than the Default Policy
 
-Một số phiên bản có thể cần giữ lâu hơn vì:
+Some versions may need to be retained longer because:
 
-- Một báo cáo đang đọc snapshot cũ.
-- Một tác vụ nền cần dữ liệu nhất quán.
-- Một người dùng đang mở nhánh chỉnh sửa.
-- Một transaction cần snapshot tại thời điểm bắt đầu.
-- Một checkpoint được đánh dấu quan trọng.
+- A report is reading an old snapshot.
+- A background task needs consistent data.
+- A user has an edit branch open.
+- A transaction needs a snapshot as of its start time.
+- A checkpoint is marked important.
 
-Có thể xem các tham chiếu này là **pin**. Một version chỉ được bỏ khỏi registry mặc định khi không còn được pin hoặc chính sách cho phép thu hồi.
+These references can be treated as **pins**. A version is dropped from the default registry only when it is no longer pinned or policy allows reclamation.
 
-Pinning phải có vòng đời rõ ràng: ai tạo pin, pin được giải phóng khi nào, có timeout không, và làm sao phát hiện pin bị rò rỉ. Một reader quên giải phóng snapshot có thể giữ cả một phần lớn lịch sử sống lâu hơn dự kiến.
+Pinning must have a clear lifecycle: who creates the pin, when is it released, is there a timeout, and how are leaked pins detected? A reader forgetting to release a snapshot can keep a large chunk of history alive longer than intended.
 
-## 15. Root registry và version ID
+## 15. Root Registry and Version IDs
 
-Ứng dụng thường cần một registry ánh xạ ID phiên bản tới root:
+Applications typically need a registry mapping version IDs to roots:
 
 ```text
 version_id -> root
@@ -248,22 +248,22 @@ version_id -> root
 current_version = "v102"
 ```
 
-Registry là chủ sở hữu tham chiếu mạnh tới các phiên bản được giữ. Xóa một ID khỏi registry bỏ một đường tham chiếu, nhưng không đảm bảo node bị thu hồi nếu còn nơi khác giữ root.
+The registry owns strong references to retained versions. Removing an ID from the registry drops one reference path, yet does not guarantee nodes are reclaimed if another place holds the root.
 
-Một version record có thể lưu:
+A version record can store:
 
-- Version ID duy nhất.
+- Unique version ID.
 - Root handle.
-- Parent version hoặc danh sách nguồn tạo ra nó.
-- Thời điểm tạo và metadata nghiệp vụ.
-- Trạng thái pin/retention.
-- Checkpoint/log offset nếu có.
+- Parent version or list of source versions that created it.
+- Creation timestamp and business metadata.
+- Pin/retention status.
+- Checkpoint/log offset if any.
 
-Không nên lưu metadata lịch sử bằng cách sửa node của cây; hãy giữ metadata phiên bản ở registry hoặc object wrapper riêng.
+Do not store historical metadata by mutating tree nodes; keep version metadata in the registry or a separate wrapper object.
 
-## 16. Python minh họa: persistent BST và đếm node reachable
+## 16. Python Illustration: Persistent BST and Counting Reachable Nodes
 
-Ví dụ dưới đây dùng node bất biến, insert path-copying và một registry nhiều root. Hàm thống kê đếm số node trong từng phiên bản và số node phân biệt trong hợp các root. Nó đo cấu trúc tham chiếu, không đo chính xác byte mà Python allocator đang giữ.
+The example below uses immutable nodes, path-copying insert, and a multi-root registry. The statistics function counts nodes in each version and distinct nodes in the union of roots. It measures reference structure, not exact bytes held by the Python allocator.
 
 ```python
 from dataclasses import dataclass
@@ -344,24 +344,24 @@ roots["v2"] = insert(roots["v1"], 5)
 print(sharing_report(roots))
 ```
 
-`eq=False` giữ phép so sánh node theo identity mặc định của object, nên set đếm mỗi node thực tế một lần. Nếu dataclass dùng equality theo nội dung, hai node khác nhau nhưng có cùng giá trị có thể bị gộp sai trong thống kê.
+`eq=False` keeps default object identity comparison on nodes, so the set counts each physical node once. If a dataclass used value-based equality, two distinct nodes with equal values might be collapsed incorrectly in statistics.
 
-## 17. Đọc kết quả thống kê đúng cách
+## 17. Reading Statistics Properly
 
-Các trường trong báo cáo có ý nghĩa:
+Fields in the report mean:
 
-- `per_version_nodes`: số node reachable từ từng root riêng.
-- `unique_reachable_nodes`: số node phân biệt reachable từ ít nhất một root trong registry.
-- `shared_nodes`: số node được ít nhất hai root tham chiếu tới.
-- `extra_root_references`: tổng số lần node xuất hiện trong các tập reachable theo root, trừ số node phân biệt.
+- `per_version_nodes`: number of nodes reachable from each individual root.
+- `unique_reachable_nodes`: number of distinct nodes reachable from at least one root in the registry.
+- `shared_nodes`: number of nodes referenced by at least two roots.
+- `extra_root_references`: total node appearances across per-root reachable sets minus distinct node count.
 
-`extra_root_references` không phải số byte tiết kiệm được. Nó đếm mức trùng lặp về khả năng reachable giữa các root. Một node có thể được nhiều root dùng chung nhưng chi phí byte của nó còn phụ thuộc kích thước object, con trỏ, allocator và payload.
+`extra_root_references` is not bytes saved. It counts overlap in reachability across roots. A node may be shared by many roots, yet its byte cost still depends on object size, pointers, allocator, and payload.
 
-Hàm `reachable_nodes` duyệt từng root. Độ phức tạp tổng gần O(R + E_R), trong đó R là tổng số lần node được thăm qua các root và E_R là số cạnh được xét. Bộ nhớ phụ O(U_R) cho tập node phân biệt. Không nên chạy phép đo đầy đủ trên mỗi request trong hệ thống lớn; dùng sampling, metrics định kỳ hoặc instrumentation ở môi trường kiểm thử.
+`reachable_nodes` traverses each root. Total complexity is roughly `O(R + E_R)`, where R is total node visits across roots and `E_R` is edges examined. Auxiliary memory is `O(U_R)` for the set of distinct nodes. Do not run full measurements on every request in large systems; use sampling, periodic metrics, or test-environment instrumentation.
 
-## 18. Bỏ một phiên bản khỏi registry
+## 18. Dropping a Version from the Registry
 
-Một thao tác bỏ phiên bản có thể đơn giản:
+Dropping a version can be simple:
 
 ```python
 def drop_version(roots, version_id, current_version):
@@ -378,26 +378,26 @@ drop_version(roots, "v0", current_version)
 print(sharing_report(roots))
 ```
 
-Sau khi bỏ `v0`, những node chỉ còn được root `v0` tham chiếu có thể trở thành unreachable. Node được `v1` hoặc `v2` chia sẻ vẫn còn sống. Hàm này chỉ bỏ tham chiếu trong registry; nó không gọi một API giải phóng node cụ thể.
+After dropping `v0`, nodes referenced solely by root `v0` can become unreachable. Nodes shared by `v1` or `v2` remain alive. This function only removes the reference from the registry; it does not call a specific node-freeing API.
 
-Trong ứng dụng thật, cần kiểm tra pin, transaction đang hoạt động, reader đang giữ snapshot và chính sách retention trước khi bỏ version.
+In real applications, check pins, active transactions, readers holding snapshots, and retention policies before dropping a version.
 
-## 19. Đếm shared node không đồng nghĩa đo byte tiết kiệm
+## 19. Counting Shared Nodes Does Not Mean Measuring Saved Bytes
 
-Hai node cùng được chia sẻ có thể có kích thước rất khác:
+Two shared nodes can have very different sizes:
 
-- Node chỉ có hai con trỏ và một khóa số nguyên.
-- Node chứa payload chuỗi lớn.
-- Node chứa metadata, cache hoặc mảng phụ.
-- Node wrapper trỏ tới block dữ liệu ngoài heap.
+- A node with only two pointers and an integer key.
+- A node containing a large string payload.
+- A node containing metadata, caches, or auxiliary arrays.
+- A wrapper node pointing to an out-of-heap data block.
 
-Để ước lượng byte, cần tính kích thước shallow của node và các vùng payload thuộc quyền sở hữu của nó, đồng thời tránh đếm cùng một object nhiều lần. Một phép getsizeof đơn lẻ thường chỉ đo object nông, không tính toàn bộ đồ thị tham chiếu.
+To estimate bytes, measure the shallow size of each node and its owned payload regions while avoiding counting the same object multiple times. A single `getsizeof` call usually measures only the shallow object, not the whole reference graph.
 
-Trong Python, sys.getsizeof có thể hữu ích cho object nông; trong runtime khác, dùng profiler/heap snapshot phù hợp. Số node reachable vẫn là metric tốt để so sánh phiên bản trước/sau, nhưng không thay thế memory profiler.
+In Python, `sys.getsizeof` can be useful for shallow objects; in other runtimes, use appropriate profilers/heap snapshots. Reachable node count remains a good metric for comparing before/after versions, yet does not replace a memory profiler.
 
-## 20. Chi phí ngoài node: metadata, root và allocator
+## 20. Costs Beyond Nodes: Metadata, Roots, and Allocators
 
-Tổng bộ nhớ của hệ thống persistent có thể gồm:
+Total memory of a persistent system can consist of:
 
 \[
 M_{\mathrm{total}}=
@@ -408,215 +408,215 @@ M_{\mathrm{allocator}}+
 M_{\mathrm{indexes}}.
 \]
 
-Trong đó:
+Where:
 
-- Node chứa key/value, child pointer, height, size hoặc hash.
-- Root registry chứa version ID, handle và metadata.
-- Metadata lưu timestamp, parent version, pin count, checkpoint offset.
-- Allocator có header, alignment, free list và fragmentation.
-- Index phụ có thể lập bản đồ version ID, range hoặc trạng thái pin.
+- Nodes hold keys/values, child pointers, height, size, or hash.
+- The root registry holds version IDs, handles, and metadata.
+- Metadata stores timestamps, parent versions, pin counts, checkpoint offsets.
+- The allocator has headers, alignment, free lists, and fragmentation.
+- Secondary indexes may map version IDs, ranges, or pin states.
 
-Nếu node nhỏ nhưng mỗi node là object heap riêng, overhead object và con trỏ có thể lớn hơn payload. Arena hoặc packed node array có thể giảm overhead, nhưng cần thiết kế quản lý lifetime cẩn thận vì nhiều phiên bản cùng chia sẻ node.
+If nodes are small yet each node is a separate heap object, object and pointer overhead can exceed the payload. Arenas or packed node arrays can reduce overhead, but require careful lifetime management because multiple versions share nodes.
 
-## 21. Retention policy thường gặp
+## 21. Common Retention Policies
 
-| Chính sách | Cách giữ | Phù hợp khi | Rủi ro |
+| Policy | How kept | Best suited when | Risk |
 |---|---|---|---|
-| Current-only | Chỉ root hiện tại | Không cần undo/snapshot | Mất khả năng quay lại trạng thái cũ |
-| Sliding window | Giữ K phiên bản gần nhất | Undo ngắn hạn, debug | Snapshot cũ hơn K bị loại |
-| Time-based | Giữ trong một khoảng thời gian | Audit ngắn hạn, tác vụ theo thời gian | Lưu lượng cao làm số root biến động |
-| Checkpoint | Giữ mốc định kỳ và log | Lịch sử dài, RAM giới hạn | Phải replay log khi khôi phục |
-| Pinned versions | Giữ các snapshot được tham chiếu rõ ràng | Transaction, báo cáo, nhánh đang mở | Pin bị rò rỉ làm node sống lâu |
-| Quota-based | Giữ tới khi chạm ngân sách bộ nhớ | Hệ thống có giới hạn RAM | Cần chính sách loại bỏ và ưu tiên rõ |
+| Current-only | Only current root | No undo/snapshot needed | Cannot revert to old states |
+| Sliding window | Keep K most recent versions | Short-term undo, debugging | Snapshots older than K are dropped |
+| Time-based | Keep for a time duration | Short-term audit, time-windowed tasks | High traffic causes fluctuating root counts |
+| Checkpoint | Keep periodic checkpoints and logs | Long history, limited RAM | Must replay logs on restore |
+| Pinned versions | Keep explicitly referenced snapshots | Transactions, reports, open branches | Leaked pins keep nodes alive long |
+| Quota-based | Keep until hitting memory budget | RAM-constrained systems | Needs clear eviction and priority policies |
 
-Các chính sách có thể kết hợp. Ví dụ giữ 20 phiên bản gần nhất, checkpoint mỗi 100 cập nhật và pin các snapshot đang được người dùng mở.
+Policies can be combined. For example, keep the 20 most recent versions, checkpoint every 100 updates, and pin snapshots currently opened by users.
 
-## 22. Chọn chính sách theo workload
+## 22. Choosing a Policy Based on Workload
 
-Hãy bắt đầu từ yêu cầu truy vấn lịch sử:
+Start from historical query requirements:
 
-- Nếu chỉ đọc trạng thái mới nhất, current-only thường đủ.
-- Nếu cần undo một số bước, sliding window có giới hạn K rõ ràng.
-- Nếu cần xem lịch sử theo thời gian, time-based retention hoặc checkpoint/log phù hợp hơn.
-- Nếu người dùng tạo nhiều nhánh song song, cần quản lý root theo branch ID và pin theo vòng đời branch.
-- Nếu snapshot được reader dùng lâu, phải đo thời gian pin và số node chỉ được giữ bởi reader đó.
+- If only reading the latest state, current-only usually suffices.
+- If needing a few steps of undo, a sliding window has a clear bound K.
+- If needing history over time, time-based retention or checkpoints/logs fit better.
+- If users create multiple parallel branches, manage roots by branch ID and pin by branch lifetime.
+- If snapshots are used long-term by readers, measure pin duration and nodes kept alive solely by those readers.
 
-Không nên đặt retention chỉ theo số phiên bản nếu kích thước mỗi phiên bản khác nhau quá nhiều. Một update nhỏ có thể tạo ít node; một batch update hoặc tái cân bằng có thể tạo nhiều node. Quota theo node/byte hoặc theo áp lực heap có thể phù hợp hơn.
+Do not set retention solely by version count if version sizes vary wildly. A small update may create few nodes; a batch update or rebalance may create many nodes. Quotas by node/byte count or heap pressure may fit better.
 
-## 23. Compaction và rebuild
+## 23. Compaction and Rebuild
 
-Sau thời gian dài, cây có thể chứa metadata hoặc layout không còn phù hợp. Có thể rebuild một cây mới từ dữ liệu hiện tại để:
+After a long time, a tree may contain metadata or layouts that are no longer optimal. A new tree can be rebuilt from current data to:
 
-- Tạo hình dạng cân bằng hơn.
-- Nén hoặc thay đổi layout node.
-- Loại metadata cũ.
-- Chuyển sang phiên bản định dạng mới.
+- Produce a better-balanced shape.
+- Compact or change node layouts.
+- Drop obsolete metadata.
+- Migrate to a new format version.
 
-Rebuild tạo một tập node mới. Trong lúc root cũ còn được giữ, cả cây cũ lẫn cây mới cùng tồn tại, nên bộ nhớ có thể tăng đột biến. Chỉ sau khi mọi snapshot cũ được bỏ và không còn reader giữ chúng, node cũ mới có thể được thu hồi.
+Rebuilding creates a new set of nodes. While old roots remain retained, both the old tree and new tree coexist, so memory can spike. Only after all old snapshots are dropped and no readers hold them can old nodes be reclaimed.
 
-Một chiến lược an toàn:
+A safe strategy:
 
-1. Xác định root nguồn cần rebuild.
-2. Xây root mới riêng biệt.
-3. Kiểm tra thứ tự, metadata và số phần tử.
-4. Công bố root mới như một version mới.
-5. Giữ root cũ trong thời gian rollback/pin cho phép.
-6. Thu hồi root cũ theo retention policy.
+1. Identify the source root to rebuild.
+2. Build the new root separately.
+3. Verify ordering, metadata, and element count.
+4. Publish the new root as a new version.
+5. Keep the old root during the allowed rollback/pin window.
+6. Reclaim the old root per retention policy.
 
-Đừng sửa node cũ tại chỗ trong lúc compaction; làm vậy sẽ phá snapshot và có thể gây lỗi reader.
+Never mutate old nodes in place during compaction; doing so breaks snapshots and can cause reader errors.
 
-## 24. Serialization và chi phí lưu nhiều phiên bản trên đĩa
+## 24. Serialization and Cost of Storing Multiple Versions on Disk
 
-Structural sharing trong RAM không tự động chuyển thành chia sẻ khi serialize. Nếu ghi từng phiên bản như một cây độc lập, cùng một subtree có thể bị ghi lặp lại nhiều lần.
+Structural sharing in RAM does not automatically translate to sharing when serialized. If each version is written as an independent tree, the same subtree may be written repeatedly.
 
-Có hai hướng:
+There are two directions:
 
-- **Snapshot độc lập:** serialize đầy đủ từng root. Đơn giản để tải riêng nhưng tốn dung lượng.
-- **Object graph có ID:** ghi mỗi node một lần, lưu ID node con và mỗi version lưu root ID. Cách này giữ sharing trên đĩa nhưng cần format, reference management và garbage collection cho object store.
+- **Independent snapshots:** serialize each root in full. Simple to load individually yet uses more space.
+- **ID-based object graph:** write each node once, store child node IDs, and store each version's root ID. This preserves sharing on disk yet needs a format, reference management, and garbage collection for the object store.
 
-Một lựa chọn khác là checkpoint định kỳ và log cập nhật. Khi thiết kế format bền vững, cần quan tâm version schema, checksum, crash consistency và quy trình thu hồi node không còn được snapshot nào tham chiếu.
+Another option is periodic checkpoints and update logs. When designing a durable format, mind schema versions, checksums, crash consistency, and procedures to reclaim nodes no longer referenced by any snapshot.
 
-## 25. Reader lâu sống và reclamation an toàn
+## 25. Long-Lived Readers and Safe Reclamation
 
-Trong môi trường đồng thời, writer có thể bỏ root cũ khỏi registry trong khi reader vẫn đang duyệt cây đó. Nếu runtime dùng garbage collection hoặc reference counting đúng, tham chiếu của reader giữ node sống. Với bộ nhớ quản lý thủ công, writer không thể giải phóng node ngay chỉ vì registry đã bỏ root.
+In concurrent environments, a writer may drop an old root from the registry while a reader is still traversing that tree. If the runtime uses garbage collection or proper reference counting, the reader's reference keeps nodes alive. With manual memory management, the writer cannot free nodes immediately merely because the registry dropped the root.
 
-Các kỹ thuật thường gặp:
+Common techniques:
 
-- **Reference counting:** reader giữ một strong reference tới root; thả root khi hoàn tất.
-- **Epoch-based reclamation:** reader thông báo epoch đang đọc; node chỉ được thu hồi sau khi không còn reader ở epoch cũ.
-- **Hazard pointers:** reader công bố node/root đang sử dụng; writer trì hoãn giải phóng các node đang được bảo vệ.
-- **RCU (Read-Copy-Update):** writer tạo bản mới, công bố root rồi chờ grace period trước khi thu hồi bản cũ.
+- **Reference counting:** the reader holds a strong reference to the root; releases the root when finished.
+- **Epoch-based reclamation:** readers announce the epoch they are reading; nodes are reclaimed only after no readers remain in older epochs.
+- **Hazard pointers:** readers publish the nodes/roots they are using; writers defer freeing protected nodes.
+- **RCU (Read-Copy-Update):** writers create a new version, publish the root, and wait for a grace period before reclaiming old versions.
 
-Không cần triển khai các kỹ thuật này trong mọi ứng dụng. Chúng đặc biệt quan trọng khi dùng C/C++ hoặc arena/manual allocator mà reader có thể truy cập node sau khi writer thay root.
+These techniques are not needed in every application. They are particularly critical when using C/C++ or arenas/manual allocators where readers might access nodes after a writer swaps the root.
 
-## 26. Theo dõi bộ nhớ và cảnh báo
+## 26. Memory Monitoring and Alerting
 
-Các metric có ích:
+Useful metrics:
 
-| Metric | Điều nó cho biết |
+| Metric | What it tells you |
 |---|---|
-| Current tree node count | Kích thước cấu trúc hiện tại |
-| Retained root count | Số snapshot registry đang giữ |
-| Unique reachable nodes | Số node phân biệt trong tất cả root |
-| Shared node count | Số node được nhiều root sử dụng |
-| Nodes allocated per update | Chi phí cấp phát theo thao tác |
-| Oldest pinned snapshot age | Snapshot cũ nhất còn được giữ |
-| Root retention duration | Thời gian trung bình/mức cao của một root |
-| Heap live bytes | Bộ nhớ object đang sống theo runtime |
-| RSS | Bộ nhớ vật lý tiến trình đang chiếm |
-| Reclamation backlog | Số node chờ qua grace period hoặc chờ collector |
+| Current tree node count | Current structure size |
+| Retained root count | Number of snapshots held by registry |
+| Unique reachable nodes | Distinct nodes across all roots |
+| Shared node count | Nodes used by multiple roots |
+| Nodes allocated per update | Allocation cost per operation |
+| Oldest pinned snapshot age | Oldest snapshot still retained |
+| Root retention duration | Average/high lifetime of a root |
+| Heap live bytes | Live object memory per runtime |
+| RSS | Physical memory occupied by the process |
+| Reclamation backlog | Nodes waiting past grace periods or awaiting collector |
 
-Nên cảnh báo khi root cũ tồn tại lâu bất thường, số node reachable tăng nhanh hơn kích thước dữ liệu hiện tại, hoặc heap/RSS tiến gần ngân sách. Đừng cảnh báo chỉ dựa vào số root: mười root nhỏ có thể rẻ hơn một root lớn có payload nặng.
+Alert when old roots persist unusually long, reachable nodes grow faster than current data size, or heap/RSS approaches budgets. Do not alert solely on root count: ten small roots can be cheaper than one large root with heavy payloads.
 
-## 27. Chiến lược giảm chi phí
+## 27. Cost Reduction Strategies
 
-Một số cách giảm bộ nhớ mà vẫn giữ semantics:
+Ways to reduce memory while preserving semantics:
 
-1. Chỉ giữ các phiên bản thật sự cần truy vấn.
-2. Bỏ root cũ sau khi transaction, reader hoặc tác vụ hoàn tất.
-3. Dùng sliding window hoặc checkpoint để giới hạn lịch sử trong RAM.
-4. Chọn cấu trúc cân bằng để chiều cao h nhỏ, giảm node mới mỗi update.
-5. Dùng node layout compact hoặc arena khi runtime và workload phù hợp.
-6. Tránh lưu payload mutable lớn trực tiếp trong node nếu có thể tham chiếu tới immutable value store có vòng đời rõ ràng.
-7. Gộp nhiều cập nhật thành một batch khi cấu trúc hỗ trợ để tránh tạo quá nhiều root trung gian không cần giữ.
-8. Đo số node chia sẻ và heap thực tế trước khi tối ưu.
+1. Retain only versions actually needed for querying.
+2. Drop old roots once transactions, readers, or tasks finish.
+3. Use sliding windows or checkpoints to cap in-RAM history.
+4. Choose balanced structures so height h stays small, reducing new nodes per update.
+5. Use compact node layouts or arenas when runtime and workload fit.
+6. Avoid storing large mutable payloads directly inside nodes if referencing an immutable value store with a clear lifecycle is possible.
+7. Batch multiple updates together when the structure supports it to avoid creating unnecessary intermediate roots.
+8. Measure shared nodes and actual heap usage before optimizing.
 
-Batch update cần được thiết kế cẩn thận: nếu người dùng cần từng phiên bản trung gian để undo, không thể bỏ các root đó chỉ để tiết kiệm bộ nhớ.
+Batch updates must be designed carefully: if users need every intermediate version for undo, those roots cannot be skipped merely to save memory.
 
-## 28. Những lỗi thường gặp
+## 28. Common Mistakes
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Proper approach |
 |---|---|---|
-| Nghĩ bỏ version ID là node được giải phóng ngay | Bỏ sót tham chiếu từ reader/cache/biến khác | Dựa trên reachability toàn cục |
-| Giải phóng node theo phiên bản đã tạo nó | Phá node còn được root khác chia sẻ | Thu hồi khi không còn tham chiếu sống |
-| Đếm node theo từng root rồi cộng | Đếm trùng node được chia sẻ | Dùng identity set để đếm hợp node |
-| Đồng nhất reachable nodes với RSS | Dự báo sai bộ nhớ tiến trình | Đo cả heap/runtime và RSS |
-| Giữ mọi snapshot vô hạn | Lịch sử làm tăng bộ nhớ không giới hạn | Đặt retention/pinning rõ ràng |
-| Bỏ root trong khi reader vẫn dùng | Use-after-free ở manual memory | Pin, reference count, epoch hoặc RCU |
-| Cho rằng path copying luôn O(log n) | BST lệch tạo O(n) node mới | Dùng cây cân bằng hoặc ghi rõ h |
-| Rebuild rồi giải phóng cây cũ ngay | Reader/snapshot cũ bị hỏng | Chờ hết pin và grace period |
-| Coi persistent là durable | Mất lịch sử sau process crash | Thêm checkpoint/log hoặc storage bền vững |
-| Đo byte bằng số node nhân một hằng số tùy ý | Bỏ qua payload/allocator/metadata | Dùng profiler và layout thực tế |
-| Giữ pin không có thời hạn | Snapshot cũ giữ nhiều node sống | Timeout, owner và metric cho pin |
-| Batch update bỏ root trung gian cần thiết | Mất khả năng undo theo từng bước | Xác định semantics lịch sử trước khi gộp |
+| Thinking dropping a version ID frees nodes immediately | Misses references from readers/caches/other variables | Base reclamation on global reachability |
+| Freeing nodes based on which version created them | Breaks nodes still shared by other roots | Reclaim only when no live references remain |
+| Counting nodes per root and summing | Double-counts shared nodes | Use an identity set to count union of nodes |
+| Equating reachable nodes with RSS | Mispredicts process memory | Measure both live heap/runtime and RSS |
+| Keeping all snapshots indefinitely | History grows memory without bound | Set clear retention/pinning rules |
+| Dropping a root while readers still use it | Use-after-free in manual memory | Use pins, reference counts, epochs, or RCU |
+| Assuming path copying is always O(log n) | Skewed BST creates O(n) new nodes | Use balanced trees or state h explicitly |
+| Rebuilding and freeing old tree immediately | Active readers/snapshots break | Wait for pins and grace periods |
+| Treating persistent as durable | History lost on process crash | Add checkpoints/logs or durable storage |
+| Estimating bytes by node count times an arbitrary constant | Ignores payloads/allocators/metadata | Use profilers and actual layouts |
+| Holding pins without timeouts | Old snapshots keep many nodes alive | Add timeouts, owners, and metrics for pins |
+| Batching updates and dropping needed intermediate roots | Loses step-by-step undo capability | Define history semantics before batching |
 
-## 29. Bài tập vận dụng
+## 29. Practice Exercises
 
-**Bài 1 — Reachability.** Hai root cùng trỏ tới một subtree. Khi bỏ root thứ nhất, subtree có thể được thu hồi ngay không?
+**Exercise 1 — Reachability.** Two roots point to the same subtree. When the first root is dropped, can the subtree be reclaimed immediately?
 
-**Gợi ý:** Không, root thứ hai vẫn giữ đường tham chiếu.
+**Hint:** No, the second root still holds a reference path.
 
-**Bài 2 — Root registry.** Xóa một version ID khỏi registry có đảm bảo không còn reader dùng snapshot đó không?
+**Exercise 2 — Root registry.** Does deleting a version ID from a registry guarantee no reader is using that snapshot?
 
-**Gợi ý:** Không; reader có thể giữ tham chiếu riêng.
+**Hint:** No; a reader may hold its own reference.
 
-**Bài 3 — Reference counting.** Khi count của một node về 0, điều gì có thể xảy ra với child của nó?
+**Exercise 3 — Reference counting.** When a node's count hits 0, what can happen to its children?
 
-**Gợi ý:** Tham chiếu từ node cha được bỏ; child chỉ giảm count và được thu hồi nếu không còn tham chiếu khác.
+**Hint:** The reference from the parent node is dropped; children only decrement counts and are reclaimed if no other references remain.
 
-**Bài 4 — Tracing GC.** Collector bắt đầu đánh dấu từ đâu?
+**Exercise 4 — Tracing GC.** Where does the collector begin marking?
 
-**Gợi ý:** Từ các root mà runtime xem là live, rồi đi theo các tham chiếu.
+**Hint:** From roots the runtime considers live, then following references.
 
-**Bài 5 — Chi phí.** Một cây cân bằng có chiều cao O(log n). Insert path-copying tạo bao nhiêu node mới theo bậc lớn?
+**Exercise 5 — Cost.** A balanced tree has height O(log n). How many new nodes in big-O does a path-copying insert create?
 
-**Gợi ý:** O(log n).
+**Hint:** O(log n).
 
-**Bài 6 — Giữ mọi phiên bản.** Sau v lần cập nhật, mỗi lần tạo O(h) node. Cận tổng node mới là gì?
+**Exercise 6 — Retaining all versions.** After v updates, each creating O(h) nodes, what is the bound on total new nodes?
 
-**Gợi ý:** O(sum h_i), cộng số node ban đầu.
+**Hint:** O(sum h_i), plus initial nodes.
 
-**Bài 7 — Sliding window.** Nếu chỉ giữ K root gần nhất, phần node lịch sử tăng thêm có thể được chặn theo bậc nào?
+**Exercise 7 — Sliding window.** If retaining only the K most recent roots, extra historical nodes can be bounded by what order?
 
-**Gợi ý:** O(Kh) trong mô hình mỗi update tạo O(h) node, cộng cây hiện tại.
+**Hint:** O(Kh) in the model where each update creates O(h) nodes, plus the current tree.
 
-**Bài 8 — Pinning.** Vì sao một reader giữ snapshot cũ có thể làm tăng bộ nhớ?
+**Exercise 8 — Pinning.** Why can a reader holding an old snapshot increase memory?
 
-**Gợi ý:** Root cũ giữ các node chỉ có phiên bản đó tham chiếu.
+**Hint:** The old root keeps nodes referenced solely by that version alive.
 
-**Bài 9 — RSS.** Vì sao số node live giảm nhưng RSS không giảm ngay?
+**Exercise 9 — RSS.** Why can live node count drop while RSS does not drop immediately?
 
-**Gợi ý:** Runtime allocator có thể giữ vùng nhớ đã giải phóng để tái sử dụng.
+**Hint:** The runtime allocator may keep freed memory regions for reuse.
 
-**Bài 10 — Compaction.** Vì sao rebuild có thể làm bộ nhớ tăng đột biến?
+**Exercise 10 — Compaction.** Why can rebuilding cause a memory spike?
 
-**Gợi ý:** Cây mới được tạo trong khi cây cũ vẫn còn được snapshot/reader giữ.
+**Hint:** The new tree is built while the old tree is still held by snapshots/readers.
 
-**Bài 11 — Concurrency.** Khi dùng manual memory, kỹ thuật nào có thể trì hoãn reclamation cho tới khi reader rời epoch?
+**Exercise 11 — Concurrency.** When using manual memory, which technique defers reclamation until readers leave an epoch?
 
-**Gợi ý:** Epoch-based reclamation hoặc RCU grace period.
+**Hint:** Epoch-based reclamation or RCU grace periods.
 
-**Bài 12 — Đo sharing.** Vì sao cần identity set khi đếm node giữa nhiều root?
+**Exercise 12 — Measuring sharing.** Why is an identity set needed when counting nodes across multiple roots?
 
-**Gợi ý:** Cùng một node được nhiều root reach tới chỉ được tính một lần trong hợp.
+**Hint:** The same node reachable from multiple roots must be counted only once in the union.
 
-## 30. Checklist quản lý vòng đời phiên bản
+## 30. Version Lifecycle Management Checklist
 
-Trước khi triển khai persistent tree trong hệ thống, hãy kiểm tra:
+Before deploying a persistent tree in a system, verify:
 
-1. **Root ownership:** nơi nào giữ strong reference tới từng root?
-2. **Version ID:** ID có duy nhất và có thể truy vết?
-3. **Retention:** giữ current-only, sliding window, time-based hay checkpoint?
-4. **Pinning:** ai có thể pin snapshot và pin được giải phóng lúc nào?
-5. **Reader lifetime:** reader có thể giữ root cũ bao lâu?
-6. **Reachability:** có cache hoặc biến ngoài registry giữ root không?
-7. **Node immutability:** node chia sẻ có thực sự không bị sửa?
-8. **Memory model:** runtime dùng refcount, tracing GC hay manual ownership?
-9. **Reclamation:** manual memory có epoch/hazard/RCU nếu cần?
-10. **Cost model:** số node mới mỗi update có theo O(h)?
-11. **Height:** cây có cân bằng để h=O(log n)?
-12. **Sharing metrics:** có đo unique nodes và shared nodes?
-13. **Heap metrics:** có phân biệt live heap với RSS?
-14. **Checkpoint:** có cần log/replay cho lịch sử dài?
-15. **Compaction:** có giữ cây cũ tới khi mọi reader hoàn tất?
-16. **Serialization:** snapshot độc lập hay object graph có ID?
-17. **Quota:** có ngân sách node/byte và chính sách loại bỏ?
-18. **Failure handling:** nếu build root mới thất bại, root hiện tại có còn nguyên?
+1. **Root ownership:** where are strong references to each root held?
+2. **Version ID:** are IDs unique and traceable?
+3. **Retention:** is it current-only, sliding window, time-based, or checkpoint?
+4. **Pinning:** who can pin a snapshot and when are pins released?
+5. **Reader lifetime:** how long can a reader hold an old root?
+6. **Reachability:** do caches or variables outside the registry retain roots?
+7. **Node immutability:** are shared nodes truly never mutated?
+8. **Memory model:** does the runtime use refcounting, tracing GC, or manual ownership?
+9. **Reclamation:** does manual memory have epochs/hazards/RCU if needed?
+10. **Cost model:** do new nodes per update follow O(h)?
+11. **Height:** is the tree balanced so `h=O(log n)`?
+12. **Sharing metrics:** are unique nodes and shared nodes measured?
+13. **Heap metrics:** is live heap distinguished from RSS?
+14. **Checkpoint:** are logs/replay needed for long history?
+15. **Compaction:** is the old tree kept until all readers complete?
+16. **Serialization:** independent snapshots or ID-based object graph?
+17. **Quota:** is there a node/byte budget and eviction policy?
+18. **Failure handling:** if building a new root fails, does the current root stay intact?
 
-## 31. Tổng kết
+## 31. Summary
 
-**Chi phí bộ nhớ của persistent data structure phụ thuộc vào tập root còn sống và toàn bộ node reachable từ các root đó.** Path copying chỉ tạo O(h) node cho một cập nhật, nhưng nếu giữ mọi phiên bản thì tổng node mới có thể tăng theo O(sum h_i). Nếu chỉ giữ root hiện tại, các node đường cũ không còn được tham chiếu có thể được thu hồi; các subtree còn được chia sẻ vẫn sống.
+**The memory cost of a persistent data structure depends on the set of live roots and all nodes reachable from those roots.** Path copying creates only O(h) nodes per update, yet keeping every version can grow total new nodes by O(sum h_i). Retaining only the current root lets unreferenced old-path nodes be reclaimed; still-shared subtrees remain alive.
 
-Reference counting và tracing garbage collection là hai cách phổ biến để xác định thời điểm node không còn được sử dụng. Trong môi trường manual memory và truy vấn đồng thời, cần cơ chế pinning, epoch, hazard pointer hoặc RCU để tránh giải phóng node khi reader vẫn đang truy cập. Root registry, retention policy, checkpoint và compaction giúp kiểm soát thời gian sống của snapshot.
+Reference counting and tracing garbage collection are two common ways to determine when a node is no longer in use. In manual memory and concurrent query environments, pins, epochs, hazard pointers, or RCU are needed to avoid freeing nodes while readers are accessing them. Root registries, retention policies, checkpoints, and compaction help control snapshot lifetimes.
 
-Hãy đo riêng số node reachable, số node chia sẻ, heap live và RSS. Một số root nhỏ không nhất thiết tốn nhiều bộ nhớ, còn một reader giữ snapshot rất cũ có thể kéo dài vòng đời của nhiều node. **Structural sharing giảm chi phí tạo phiên bản; quản lý root và vòng đời tham chiếu mới quyết định bộ nhớ được giữ trong bao lâu.**
+Measure reachable node count, shared node count, live heap, and RSS separately. Many small roots do not necessarily cost much memory, whereas one reader holding a very old snapshot can extend the lifetime of many nodes. **Structural sharing reduces version-creation costs; managing roots and reference lifetimes determines how long memory is retained.**

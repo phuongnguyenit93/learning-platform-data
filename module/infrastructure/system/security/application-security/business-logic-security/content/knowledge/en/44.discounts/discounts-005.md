@@ -1,74 +1,74 @@
-# Discount maximum value — Bảo vệ trần giảm giá
+# Discount maximum value — Protecting discount caps
 
-## 1. Trần giảm giá là một bất biến nghiệp vụ
+## 1. Discount caps are business invariants
 
-Thông báo “giảm 20%, tối đa 100.000 đồng” tạo ra hai cam kết khác nhau: tỷ lệ xác định mức ưu đãi theo giá trị hàng đủ điều kiện; trần giới hạn số tiền doanh nghiệp cho phép giảm. Nếu máy chủ chỉ tính 20% mà bỏ qua trần, một đơn hàng 5.000.000 đồng sẽ được giảm 1.000.000 đồng thay vì 100.000 đồng. Yêu cầu HTTP vẫn hợp lệ, người mua vẫn đăng nhập đúng và phép nhân vẫn đúng, nhưng quy tắc nghiệp vụ đã bị phá vỡ.
+A notice stating "20% off, up to 100,000 VND" creates two distinct commitments: the rate determines the benefit proportional to eligible item value, and the cap limits the maximum amount the business allows to be discounted. If the server computes only 20% and skips the cap, a 5,000,000 VND order receives a 1,000,000 VND discount instead of 100,000 VND. The HTTP request is valid, the buyer is properly authenticated, and the multiplication is mathematically right, yet the business rule is broken.
 
-Trong chương **Discounts** của module bảo mật logic nghiệp vụ, **discount maximum value** là giới hạn phải được giữ đúng qua toàn bộ vòng đời giao dịch: báo giá, áp mã, xác nhận đơn, thanh toán, hủy và hoàn tiền. Hiển thị trần trên giao diện hoặc kiểm tra một lần ở API áp mã chưa đủ để bảo vệ cam kết này.
+Within the **Discounts** chapter of the business logic security module, **discount maximum value** is a boundary that must hold across the entire transaction lifecycle: quoting, code application, order confirmation, payment, cancellation, and refunds. Displaying the cap in the UI or checking it once at the apply-code API is insufficient to protect this commitment.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuyển điều kiện “giảm tối đa” thành các bất biến có thể kiểm tra.
-- Xác định cơ sở tính giảm, phạm vi của trần và quy tắc cộng dồn.
-- Tính tiền giảm bằng Java mà không phụ thuộc giá trị do khách gửi lên.
-- Bảo toàn hạn mức khi có yêu cầu đồng thời, retry hoặc thay đổi trạng thái đơn.
-- Thiết kế kiểm thử phát hiện việc vượt trần bằng thao tác nghiệp vụ.
+- Translate "maximum discount" conditions into testable invariants.
+- Determine the calculation basis, cap scope, and stacking rules.
+- Compute discounts in Java without relying on client-submitted values.
+- Preserve limits under concurrent requests, retries, or order state transitions.
+- Design tests that detect cap bypasses via business operations.
 
-Các chính sách, số tiền và tên mã trong bài là ví dụ thiết kế. Khi triển khai, cần chuyển chính sách thực tế thành hợp đồng rõ ràng trước khi viết công thức.
+Policies, amounts, and code names in this lesson are design examples. In production, translate actual business policy into an explicit contract before writing formulas.
 
-## 2. Làm rõ “tối đa” áp dụng cho điều gì
+## 2. Clarifying what "maximum" applies to
 
-Xét mã `P20` với hợp đồng minh họa:
+Consider code `P20` with the following illustrative contract:
 
-| Thuộc tính | Chính sách mẫu |
+| Attribute | Sample policy |
 | --- | --- |
-| Tỷ lệ | 20% giá trị hàng đủ điều kiện còn lại sau ưu đãi trước đó |
-| Trần của mã trên một đơn | 100.000 VND |
-| Trần tổng ưu đãi hàng hóa trên một đơn | 120.000 VND |
-| Phạm vi trần đơn | Một đơn mua hàng logic, kể cả khi tách thành nhiều kiện giao |
-| Cộng dồn | Chỉ với nhóm ưu đãi được phép; thứ tự do máy chủ quy định |
-| Hạn mức khách hàng | 150.000 VND trong một ngày theo `Asia/Ho_Chi_Minh` |
-| Ngân sách chiến dịch | 10.000.000 VND, gồm tiền đã dùng và đang giữ chỗ |
-| Cơ sở tính | Giá hàng đủ điều kiện trước thuế trong ví dụ; không gồm vận chuyển |
-| Đơn vị và làm tròn | VND nguyên đồng; `HALF_UP` một lần ở mức đơn |
-| Khi thiếu hạn mức tích lũy | Từ chối áp mã cho giao dịch mới; không tự giảm xuống phần còn lại |
+| Rate | 20% of remaining eligible merchandise value after prior promotions |
+| Per-order code cap | 100,000 VND |
+| Per-order aggregate merchandise cap | 120,000 VND |
+| Order cap scope | One logical purchase order, even if split into multiple shipments |
+| Stacking | Only with permitted promotion groups; server-defined order |
+| Customer quota | 150,000 VND per day in `Asia/Ho_Chi_Minh` |
+| Campaign budget | 10,000,000 VND, including used and currently reserved amounts |
+| Calculation basis | Eligible merchandise price before tax in the example; excludes shipping |
+| Unit and rounding | Whole VND; `HALF_UP` once at the order level |
+| When accumulated quota is short | Reject applying the code to new transactions; do not silently clamp to remaining quota |
 
-Quy tắc thuế trong bảng chỉ xác định cơ sở cho ví dụ, không phải hướng dẫn tính thuế áp dụng chung. Nếu hệ thống dùng giá đã gồm thuế hoặc giảm phí vận chuyển, phải mô hình hóa cơ sở tương ứng và quy định trần nào bao phủ từng loại ưu đãi.
+The tax rule in the table merely defines the basis for this example, not general tax guidance. If a system uses tax-inclusive prices or discounts shipping fees, model the corresponding basis and specify which caps cover each promotion type.
 
-Cần phân biệt các giới hạn:
+Distinguish the following limits:
 
-| Giới hạn | Câu hỏi cần trả lời | Lỗi nếu nhầm phạm vi |
+| Limit | Question to answer | Bug if scopes are confused |
 | --- | --- | --- |
-| Trần tiền giảm của mã | Mã đóng góp tối đa bao nhiêu cho một đơn? | Nhân trần lên theo số sản phẩm |
-| Trần tổng giảm của đơn | Các ưu đãi trong phạm vi được giảm tối đa bao nhiêu? | Mỗi mã đúng trần nhưng tổng vượt trần đơn |
-| Hạn mức khách hàng | Khách được hưởng tối đa bao nhiêu trong kỳ? | Tạo nhiều đơn nhỏ để vượt hạn mức |
-| Ngân sách chiến dịch | Tổng ưu đãi đã cam kết tối đa là bao nhiêu? | Nhiều đơn cùng dùng số ngân sách cuối cùng |
-| Giới hạn lượt dùng | Được áp mã bao nhiêu lần? | Một lượt hợp lệ vẫn giảm quá nhiều tiền |
+| Code discount cap | How much can this code contribute to one order? | Multiplying the cap by item count |
+| Order aggregate cap | How much total discount can promotions in scope give? | Each code respects its own cap while their sum exceeds the order cap |
+| Customer quota | How much total benefit can a customer receive in a period? | Placing many small orders to bypass the cap |
+| Campaign budget | What is the maximum total committed promotion spend? | Multiple orders concurrently claiming the final budget slice |
+| Usage count limit | How many times may the code be applied? | One valid use still discounts too much money |
 
-Giới hạn tiền và giới hạn lượt cần được bảo vệ độc lập. Mã “mỗi khách một lần” vẫn cần trần tiền; mã có trần tiền trên đơn vẫn có thể bị dùng nhiều lần nếu chính sách không chặn.
+Monetary limits and usage-count limits must be enforced independently. A "once per customer" code still needs a monetary cap; a code with a per-order monetary cap can still be abused repeatedly unless policy caps usage.
 
-Hạn mức theo tài khoản chỉ bảo đảm giới hạn của tài khoản đó. Nếu mục tiêu nghiệp vụ là giới hạn theo người thực, cần tiêu chí định danh và cơ chế chống lạm dụng nhiều tài khoản phù hợp; không thể suy ra bảo đảm này chỉ từ `customer_id`.
+Per-account quotas only enforce limits for that account. If the business goal is limiting per real person, appropriate identity criteria and multi-account abuse controls are required; that guarantee cannot be inferred from `customer_id` alone.
 
-## 3. Biểu diễn bất biến và công thức
+## 3. Expressing invariants and formulas
 
-### 3.1. Trần tại một lần tính giảm
+### 3.1. Caps during a single discount calculation
 
-Đặt:
+Let:
 
-- `E`: giá trị hàng đủ điều kiện còn lại sau các ưu đãi đã áp trước đó.
-- `r`: tỷ lệ giảm, nằm trong đoạn `[0, 1]`.
-- `C_coupon`: trần đóng góp của mã trên đơn.
-- `C_order`: trần tổng ưu đãi hàng hóa trên đơn.
-- `D_previous`: tổng giảm đã áp và thuộc cùng phạm vi `C_order`.
-- `D_new`: tiền giảm mới của mã đang xét.
+- `E`: remaining eligible merchandise value after previously applied promotions.
+- `r`: discount rate, within `[0, 1]`.
+- `C_coupon`: cap on this code's contribution per order.
+- `C_order`: cap on aggregate merchandise discounts per order.
+- `D_previous`: total discounts already applied within the `C_order` scope.
+- `D_new`: new discount amount for the code under evaluation.
 
-Trước khi tính, xác minh tất cả số tiền không âm, cùng tiền tệ, đúng đơn vị và `D_previous <= C_order`. Máy chủ dựng lại `E` từ dòng hàng, giá và phân bổ ưu đãi hợp lệ. Không tính `E` bằng cách trừ tổng giảm của toàn đơn khỏi một tập sản phẩm không tương ứng.
+Before calculating, verify all amounts are non-negative, share the same currency and unit, and `D_previous <= C_order`. The server reconstructs `E` from line items, authoritative prices, and valid promotion allocations. Never compute `E` by subtracting total order discounts from an unrelated set of items.
 
-Với hợp đồng mẫu:
+Under the sample contract:
 
 ```text
 raw_discount        = E × r
-rounded_discount    = round(raw_discount, đơn vị tiền, quy tắc làm tròn)
+rounded_discount    = round(raw_discount, currency unit, rounding rule)
 remaining_order_cap = C_order - D_previous
 
 D_new = min(
@@ -79,50 +79,50 @@ D_new = min(
 )
 ```
 
-Các điều kiện phải còn đúng sau khi áp mã:
+These conditions must remain true after applying the code:
 
 ```text
 0 <= D_new <= C_coupon
 D_new <= E
 D_previous + D_new <= C_order
-Tổng giảm hàng hóa <= Tổng giá hàng hóa tương ứng
-Tiền hàng sau giảm >= 0
+Total merchandise discount <= Corresponding total merchandise price
+Post-discount merchandise >= 0
 ```
 
-Ví dụ với `E = 800.000`, tỷ lệ 20%, trần mã 100.000 và trần đơn 120.000:
+Example with `E = 800,000`, rate 20%, code cap 100,000, and order cap 120,000:
 
-| Giảm trước đó | Giảm theo tỷ lệ | Phần trần đơn còn lại | Giảm mới | Tổng giảm |
+| Prior discount | Rate-based discount | Remaining order cap | New discount | Total discount |
 | ---: | ---: | ---: | ---: | ---: |
-| 0 | 160.000 | 120.000 | 100.000 | 100.000 |
-| 50.000 | 160.000 | 70.000 | 70.000 | 120.000 |
-| 120.000 | 160.000 | 0 | 0 | 120.000 |
+| 0 | 160,000 | 120,000 | 100,000 | 100,000 |
+| 50,000 | 160,000 | 70,000 | 70,000 | 120,000 |
+| 120,000 | 160,000 | 0 | 0 | 120,000 |
 
-Ở hai hàng cuối, `E` được giữ bằng 800.000 để minh họa tác động của trần đơn. Trong giao dịch thực, `E` phải phản ánh giá trị còn lại của đúng hàng đủ điều kiện sau ưu đãi trước đó.
+In the last two rows, `E` is held at 800,000 to illustrate the order cap's effect. In a real transaction, `E` must reflect the remaining value of the exact eligible items after prior promotions.
 
-Không dùng `max(0, remaining_order_cap)` để che trường hợp `D_previous > C_order`. Đây là dữ liệu hoặc luồng xử lý đã vi phạm bất biến; phải ngăn giao dịch tiếp tục và ghi nhận nguyên nhân.
+Never use `max(0, remaining_order_cap)` to mask `D_previous > C_order`. That indicates data or flow has already violated an invariant; abort the transaction and record the root cause.
 
-Nếu mã giảm số tiền cố định `A`, thay `rounded_discount` bằng số tiền cố định hợp lệ theo chính sách. Các giới hạn theo giá trị hàng và tổng trần đơn vẫn cần áp dụng.
+If a code gives a fixed amount `A`, replace `rounded_discount` with the policy-valid fixed amount. Limits by item value and aggregate order cap still apply.
 
-### 3.2. Hạn mức tích lũy có trạng thái
+### 3.2. Stateful accumulated quotas
 
-Gọi `U_used` là tiền khách đã dùng, `U_reserved` là tiền đang giữ cho các đơn chưa chốt trong cùng kỳ. Chiến dịch có `B_used`, `B_reserved` và tổng ngân sách `B_total`.
+Let `U_used` be what the customer already used, and `U_reserved` be what is held for unconfirmed orders in the same period. The campaign has `B_used`, `B_reserved`, and total budget `B_total`.
 
-Khi tạo giữ chỗ mới, phải bảo đảm trong thao tác nguyên tử:
+When creating a new reservation, atomically enforce:
 
 ```text
 U_used + U_reserved + D_new <= C_user_period
 B_used + B_reserved + D_new <= B_total
 ```
 
-Hai công thức áp dụng cho giữ chỗ mới chưa nằm trong bộ đếm. Khi retry một giữ chỗ đã tồn tại, trả kết quả cũ hoặc cập nhật theo phần chênh lệch; không cộng thêm toàn bộ `D_new`.
+Both formulas apply to a new reservation not yet reflected in counters. When retrying an existing reservation, return the previous result or update by the delta; never add all of `D_new` again.
 
-Theo chính sách mẫu, nếu khách chỉ còn 30.000 đồng hạn mức nhưng mã tính ra 100.000 đồng, hệ thống từ chối áp mã. Sản phẩm khác có thể cho hưởng 30.000 đồng, nhưng phải công bố quy tắc giảm một phần và đưa số tiền đó vào báo giá được khách xác nhận. Không biến quyết định sản phẩm này thành hệ quả ngẫu nhiên của một lệnh `min(...)`.
+Under the sample policy, if a customer has only 30,000 VND of quota left yet the code calculates 100,000 VND, the system rejects applying the code. Another product might grant 30,000 VND, but must publish that partial-discount rule and reflect that exact amount in the customer-confirmed quote. Never turn this product decision into an accidental side effect of a `min(...)` call.
 
-Trần hiển thị “tối đa 100.000” là phép chặn mức giảm hợp lệ. Dữ liệu âm, sai tiền tệ, sai phiên bản hoặc yêu cầu không có quyền phải bị từ chối, không được sửa ngầm thành giao dịch khác.
+A displayed cap "up to 100,000" bounds valid discounts. Negative inputs, currency mismatches, stale versions, or unauthorized requests must be rejected—never silently coerced into another transaction.
 
-## 4. Chặn sửa trần và cơ sở tính từ phía khách
+## 4. Blocking client tampering of caps and calculation basis
 
-Một API nguy hiểm nhận cả dữ liệu điều khiển lẫn kết quả tính:
+A dangerous API accepts both control data and calculation outputs:
 
 ```json
 {
@@ -136,9 +136,9 @@ Một API nguy hiểm nhận cả dữ liệu điều khiển lẫn kết quả 
 }
 ```
 
-Nếu máy chủ ánh xạ toàn bộ payload vào đơn hàng hoặc chính sách, khách có thể nâng `maxDiscount`, đổi `discountRate`, khai thêm giá trị đủ điều kiện hoặc bật `approved`. Đăng nhập xác nhận ai gửi yêu cầu; nó không chứng minh các trường này là sự thật.
+If the server maps the entire payload onto the order or policy, a user can inflate `maxDiscount`, alter `discountRate`, declare extra eligible value, or set `approved`. Authentication confirms who sent the request; it does not prove these fields are truthful.
 
-Một hợp đồng áp mã hẹp hơn:
+A narrower apply-code contract:
 
 ```http
 POST /orders/ORDER-DEMO-42/coupon
@@ -151,32 +151,32 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ lấy giá, số lượng, điều kiện mã, trần và trạng thái từ nguồn có thẩm quyền. `expectedOrderVersion` giúp phát hiện khách đang thao tác trên phiên bản cũ; khách không thể dùng trường này để bỏ qua khóa hoặc kiểm tra xung đột.
+The server obtains prices, quantities, code rules, caps, and status from authoritative sources. `expectedOrderVersion` detects when the client is acting on an old version; the client cannot use it to bypass locks or conflict checks.
 
-Trước khi tính hoặc ghi ưu đãi, cần kiểm tra:
+Before calculating or persisting a promotion, verify:
 
-1. Đơn thuộc đúng khách hoặc vai trò được phép thao tác, trong đúng tenant và kênh bán.
-2. Trạng thái cho phép thay đổi giá; đơn đã khóa thanh toán không được áp lại mã.
-3. Mã đang hoạt động, đúng kỳ hiệu lực, đúng tiền tệ và áp dụng cho đối tượng này.
-4. Tập hàng đủ điều kiện, giá và số lượng được xác thực phía máy chủ.
-5. Mã được phép kết hợp với ưu đãi hiện có và chưa bị dùng trái chính sách.
-6. Không có trường do khách gửi được dùng để ghi đè trần, số tiền tính được hoặc kết quả phê duyệt.
+1. The order belongs to the customer or an authorized role, in the right tenant and sales channel.
+2. Order state allows price changes; orders locked for payment cannot have codes re-applied.
+3. The code is active, within its validity window, matches currency, and applies to this subject.
+4. Eligible item set, prices, and quantities are verified server-side.
+5. The code is allowed to combine with existing promotions and has not been used against policy.
+6. No client-sent field is used to override caps, calculated amounts, or approval outcomes.
 
-Các trường tính tiền ngoài hợp đồng nên bị từ chối rõ ràng để phát hiện sai tích hợp. Dù chọn bỏ qua trường lạ, không đưa chúng vào định giá hoặc lưu xuống đơn.
+Pricing fields outside the contract should be explicitly rejected to catch integration bugs early. Even if unknown fields are ignored, never feed them into pricing or persist them onto the order.
 
-Nguyên tắc thực thi quyền và bảo vệ dữ liệu giao dịch tại máy chủ được trình bày trong [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). Áp dụng vào bài toán này, dịch vụ nghiệp vụ giữ quyền quyết định trần và số tiền giảm.
+Principles for server-side transaction authorization and protecting transaction data are covered in the [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). Applied here, the business service retains sole authority over caps and discount amounts.
 
-### Ngoại lệ do nhân viên phê duyệt
+### Staff-approved exceptions
 
-Nếu nghiệp vụ cho phép vượt trần thông thường, hãy mô hình hóa ưu đãi ngoại lệ có quyền, phạm vi và giới hạn riêng. Phê duyệt phải gắn với đơn, số tiền, phiên bản dữ liệu, người duyệt và thời hạn. Khi dữ liệu liên quan thay đổi, cần xác định lại hiệu lực phê duyệt.
+If the business permits exceeding normal caps, model an exception promotion with dedicated permissions, scope, and limits. Approvals must bind to the order, amount, data version, approver, and expiration. When related data changes, re-evaluate approval validity.
 
-Không nhận `override=true` từ API mua hàng. Nhân viên có quyền sửa mã cũng không mặc nhiên được duyệt mọi khoản vượt trần. Chính sách cần phân biệt quyền cấu hình chiến dịch với quyền phê duyệt ngoại lệ, đồng thời ghi thay đổi trước và sau.
+Never accept `override=true` from the purchasing API. Staff authorized to edit codes are not automatically authorized to approve arbitrary cap overrides. Policy must separate campaign configuration permissions from exception approval permissions, and log before/after changes.
 
-## 5. Tính trần bằng Java với số tiền chính xác
+## 5. Calculating caps in Java with exact money types
 
-Dùng `double` cho tiền có thể tạo sai khác do biểu diễn nhị phân. Ví dụ dưới dùng `BigDecimal` cho tiền VND và tạo tỷ lệ từ chuỗi. Làm tròn là lựa chọn của hợp đồng mẫu; các thao tác scale và rounding được mô tả trong [tài liệu BigDecimal của Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html).
+Using `double` for money introduces binary representation discrepancies. The example below uses `BigDecimal` for VND and builds rates from strings. Rounding is a choice of the sample contract; scale and rounding operations are documented in the [Java SE 21 BigDecimal specification](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html).
 
-Đây là bộ tính thuần dùng Java 17 trở lên. Tầng nghiệp vụ phải xác minh điều kiện áp dụng, tiền tệ VND và nguồn gốc các giá trị trước khi gọi. Hàm chỉ tính trần trên đơn, chưa xử lý quyền, hạn mức tích lũy hay transaction cơ sở dữ liệu.
+This is a pure calculator for Java 17+. The business layer must verify eligibility, VND currency, and input provenance before calling it. The function calculates only the per-order cap; it does not handle authorization, accumulated quotas, or database transactions.
 
 ```java
 import java.math.BigDecimal;
@@ -252,117 +252,117 @@ public final class DiscountCalculator {
 }
 ```
 
-Các lựa chọn cần chú ý:
+Choices to note:
 
-- `rate = 0.20` biểu diễn 20%; không truyền `20` vào bộ tính này.
-- `setScale(0, UNNECESSARY)` từ chối số tiền có phần lẻ khác không, thay vì làm tròn dữ liệu đầu vào sai hợp đồng.
-- Làm tròn kết quả tỷ lệ rồi chặn bằng các trần cùng đơn vị. Không làm tròn lại thành số lớn hơn trần.
-- So sánh giá trị tiền bằng `compareTo`; `BigDecimal.equals` còn xét scale nên không phù hợp cho mọi phép so sánh tiền.
-- Giảm trước đó chỉ gồm các thành phần thuộc phạm vi trần tổng; mỗi dòng ưu đãi cần có loại và phạm vi rõ ràng.
-- Với tiền tệ có phần lẻ, dùng scale và đơn vị đã định nghĩa cho tiền tệ đó. Không đổi VND thành USD chỉ bằng cách thay nhãn.
+- `rate = 0.20` represents 20%; do not pass `20` into this calculator.
+- `setScale(0, UNNECESSARY)` rejects non-zero fractional amounts instead of silently rounding out-of-contract inputs.
+- Round the rate result first, then clamp by caps in the same unit. Do not round again into a number exceeding the cap.
+- Compare monetary values with `compareTo`; `BigDecimal.equals` also checks scale and is unsuitable for general monetary comparisons.
+- Prior discounts include only components inside the aggregate cap scope; each discount line needs an explicit type and scope.
+- For currencies with fractional subunits, use the scale and unit defined for that currency. Never turn VND into USD merely by swapping a label.
 
-Ở biên hệ thống, giới hạn độ dài chuỗi số, precision, scale, số lượng sản phẩm và giá trị đơn tối đa. Dù `BigDecimal` tránh tràn kiểu nguyên cố định trong phép tính thông thường, số quá lớn vẫn gây tốn tài nguyên hoặc không lưu được vào cột tiền. Nếu dùng số nguyên đơn vị nhỏ nhất, phép nhân và cộng cần cơ chế phát hiện tràn.
+At system boundaries, bound numeric string length, precision, scale, item quantities, and maximum order value. Although `BigDecimal` avoids fixed-integer overflow in ordinary arithmetic, huge numbers still consume resources or fail to fit database money columns. If using integer minor units, multiplication and addition require overflow detection.
 
-Cấu hình trần phải được kiểm tra trước khi kích hoạt chiến dịch. Trường `null`, số âm hoặc sai tiền tệ không được ngầm hiểu là “không giới hạn”. Nếu sản phẩm có chế độ không giới hạn, hãy mô hình hóa thành lựa chọn rõ ràng có quyền cấu hình riêng.
+Cap configuration must be validated before activating a campaign. `null`, negative numbers, or wrong currencies must never implicitly mean "unlimited". If a product supports an unlimited mode, model it as an explicit option with dedicated configuration permissions.
 
-## 6. Cộng dồn, phân bổ và tách đơn
+## 6. Stacking, allocation, and order splitting
 
-### 6.1. Mỗi mã có trần chưa bảo đảm tổng đơn có trần
+### 6.1. Per-code caps do not guarantee an order cap
 
-Hai mã cùng có trần 100.000 đồng có thể tạo tổng giảm 200.000 đồng trong khi trần đơn chỉ là 120.000 đồng. Bộ định giá phải kiểm tra cả tương thích giữa các ưu đãi và tổng tiền giảm trong phạm vi giới hạn.
+Two codes each capped at 100,000 VND can sum to 200,000 VND when the order cap is only 120,000 VND. The pricing engine must check both promotion compatibility and total discount within boundaries.
 
-Với chính sách cộng dồn theo thứ tự:
+For ordered stacking policies:
 
-1. Dựng ứng viên ưu đãi từ dữ liệu máy chủ.
-2. Chọn tổ hợp hợp lệ theo chính sách.
-3. Áp dụng thứ tự ổn định do chính sách quy định.
-4. Cập nhật cơ sở đủ điều kiện và phần trần còn lại sau mỗi bước.
-5. Kiểm tra tổng kết quả trước khi ghi.
+1. Construct promotion candidates from server data.
+2. Select a valid combination per policy.
+3. Apply the policy-defined deterministic order.
+4. Update eligible basis and remaining cap after each step.
+5. Verify aggregate totals before persisting.
 
-Không để thứ tự trường JSON hoặc thứ tự khách gọi API quyết định tổ hợp được lợi nhất. Nếu cam kết là “tự chọn ưu đãi tốt nhất”, hệ thống phải tối ưu trong tập tổ hợp được phép rồi vẫn kiểm tra trần. Cùng giỏ và phiên bản chính sách cần cho kết quả có thể tái lập.
+Never let JSON field order or the sequence of client API calls dictate the most favorable combination. If committed to "automatically pick the best promotion", optimize within the permitted combinations and still verify caps. Identical carts and policy versions must yield reproducible results.
 
-### 6.2. Trần đơn không được nhân theo số dòng
+### 6.2. Order caps must not multiply with line items
 
-Mã giảm 20%, tối đa 100.000 đồng cho đơn gồm ba sản phẩm không được biến thành ba lần trần 100.000 đồng. Tách dòng số lượng ba thành ba dòng số lượng một cũng không tạo thêm hạn mức.
+A "20% off, up to 100,000 VND" code on an order with three items must not turn into three 100,000 VND caps. Splitting a line of quantity three into three lines of quantity one must not create additional allowance either.
 
-Đơn logic tách thành nhiều kiện, kho hoặc người bán vẫn chỉ có một trần nếu hợp đồng quy định trần theo đơn mua hàng. Nếu có trần riêng theo người bán, phải thể hiện rõ trong khóa phạm vi và điều kiện ưu đãi.
+A logical order split into multiple shipments, warehouses, or sellers still shares one cap if the contract defines the cap per purchase order. If separate per-seller caps exist, express that clearly in the scope key and promotion rules.
 
-Nếu khách tạo hai đơn độc lập và chính sách chỉ có trần theo từng đơn, mỗi đơn hưởng trần riêng có thể được phép. Muốn hạn chế tổng lợi ích qua nhiều đơn, cần thêm hạn mức khách hàng trong kỳ; một trần đơn không đại diện cho quy tắc chưa được định nghĩa.
+If a customer places two independent orders and policy caps only per order, each order receiving its own cap may be permitted. To restrict total benefit across multiple orders, add a per-customer period quota; an order cap does not stand in for an undefined rule.
 
-### 6.3. Phân bổ xuống dòng hàng phải bảo toàn tổng
+### 6.3. Line-item allocation must preserve the sum
 
-Tổng giảm đã chốt là 100.000 đồng cho hai dòng đủ điều kiện trị giá 600.000 và 400.000 đồng. Phân bổ tỷ lệ cho kết quả 60.000 và 40.000 đồng. Tổng phân bổ phải đúng bằng 100.000 đồng; giảm từng dòng không được vượt giá trị của dòng đó.
+Suppose finalized total discount is 100,000 VND across two eligible lines worth 600,000 and 400,000 VND. Proportional allocation yields 60,000 and 40,000 VND. Total allocations must equal exactly 100,000 VND; each line's discount must not exceed that line's value.
 
-Khi có phần lẻ, có thể phân bổ theo số dư lớn nhất: lấy phần nguyên của từng khoản rồi phân phối từng đơn vị tiền còn dư theo số dư giảm dần, với tiêu chí phá hòa ổn định. Quá trình phân phối tiếp tục tôn trọng giá trị còn được giảm của từng dòng. Không làm tròn độc lập từng dòng rồi chấp nhận tổng lệch khỏi tiền giảm đã chốt.
+When fractions occur, allocate by largest remainder: take the integer floor of each share and distribute leftover currency units in descending order of remainders, with a deterministic tie-breaker. Distribution continues respecting each line's remaining discountable value. Never round each line independently and accept a sum diverging from the finalized discount.
 
-Phân bổ đã ghi là cơ sở quan trọng cho hoàn trả, giúp tránh hoàn cả phần tiền khách chưa thực trả do được ưu đãi.
+Recorded allocations are critical for refunds, preventing refunding money the customer never actually paid because of a discount.
 
-## 7. Báo giá, trạng thái đơn và thay đổi chính sách
+## 7. Quotes, order status, and policy changes
 
-Báo giá không đồng nghĩa ngân sách đã được giữ chỗ. Phản hồi nên cho biết tiền giảm, cơ sở tính, tiền tệ, mã báo giá, phiên bản giỏ, phiên bản chính sách, hạn hiệu lực và việc có giữ chỗ hay không.
+A quote does not mean budget has been reserved. Responses should disclose discount amount, calculation basis, currency, quote ID, cart version, policy version, expiration, and whether a reservation exists.
 
-Một mô hình vòng đời tham khảo cho bản ghi ưu đãi:
+A reference lifecycle model for promotion records:
 
 ```mermaid
 stateDiagram-v2
     [*] --> QUOTED
-    QUOTED --> RESERVED: Xác nhận và giữ hạn mức nguyên tử
-    QUOTED --> EXPIRED: Báo giá hết hạn
-    RESERVED --> COMMITTED: Kết quả thanh toán được xác minh
-    RESERVED --> RELEASED: Hủy hoặc hết hạn theo quy trình an toàn
-    COMMITTED --> ADJUSTED: Hoàn trả theo chính sách
+    QUOTED --> RESERVED: Confirm and reserve quota atomically
+    QUOTED --> EXPIRED: Quote expired
+    RESERVED --> COMMITTED: Payment outcome verified
+    RESERVED --> RELEASED: Cancel or expire via safe workflow
+    COMMITTED --> ADJUSTED: Refund per policy
 ```
 
-Điều kiện chuyển trạng thái được kiểm tra ở máy chủ. Không cho khách gửi `state=COMMITTED` để bỏ qua giữ chỗ. Không chốt cùng giữ chỗ hai lần, hoặc vừa ghi nhận thành công vừa giải phóng hạn mức.
+State transitions are checked server-side. Never allow clients to send `state=COMMITTED` to skip reservation. Never commit the same reservation twice, or both record success and release quota.
 
-Sửa số lượng, xóa hàng, đổi phương thức giao hoặc thêm ưu đãi làm phiên bản giỏ thay đổi. Hệ thống phải tính lại hoặc từ chối báo giá cũ. Không giữ giảm 100.000 đồng sau khi giá trị hàng đủ điều kiện đã xuống 50.000 đồng.
+Changing quantities, removing items, changing delivery methods, or adding promotions changes the cart version. The system must recalculate or reject the stale quote. Never keep a 100,000 VND discount after eligible item value dropped to 50,000 VND.
 
-Khi chính sách thay đổi giữa báo giá và xác nhận, có thể chọn:
+When policy changes between quote and confirmation, choose between:
 
-- Tính lại theo chính sách hiện hành, yêu cầu khách xác nhận nếu số tiền thay đổi.
-- Tôn trọng báo giá còn hạn theo phiên bản chính sách đã chụp lại, nếu hợp đồng cho phép và hạn mức được bảo đảm theo thiết kế.
+- Recalculating under current policy, requiring customer confirmation if amounts change.
+- Honoring unexpired quotes under the snapshotted policy version, if allowed by contract and quotas are protected by design.
 
-Phải chọn rõ cách xử lý. Báo giá có chữ ký vẫn cần kiểm tra thời hạn, đối tượng, phiên bản giỏ và việc đã dùng; chữ ký không bảo đảm ngân sách còn đủ. Nếu mã báo giá tham chiếu dữ liệu máy chủ, vẫn cần kiểm tra quyền truy cập dữ liệu đó.
+Make an explicit choice. Signed quotes still require checking expiration, subject, cart version, and prior usage; a signature does not guarantee budget remains. If a quote ID references server data, still verify authorization to access that data.
 
-## 8. Giữ hạn mức nguyên tử trước yêu cầu đồng thời
+## 8. Atomically reserving quotas under concurrent requests
 
-### 8.1. “Đọc rồi kiểm tra” có thể thất bại
+### 8.1. "Read then check" can fail
 
-Chiến dịch còn 100.000 đồng, hai đơn cùng cần giảm 100.000 đồng:
+A campaign has 100,000 VND left, and two orders both need a 100,000 VND discount:
 
 ```text
-A đọc ngân sách còn lại = 100.000
-B đọc ngân sách còn lại = 100.000
-A kiểm tra: đủ
-B kiểm tra: đủ
-A ghi ưu đãi cho đơn A
-B ghi ưu đãi cho đơn B
+A reads remaining budget = 100,000
+B reads remaining budget = 100,000
+A checks: sufficient
+B checks: sufficient
+A writes promotion for order A
+B writes promotion for order B
 ```
 
-Mỗi yêu cầu đều vượt qua kiểm tra nhưng hệ thống cam kết 200.000 đồng. Đọc số dư mới hơn không loại bỏ khoảng hở giữa kiểm tra và ghi.
+Both requests pass the check, yet the system commits 200,000 VND. Reading a fresher balance does not eliminate the gap between check and write.
 
-Hai đơn của một khách cũng có thể cùng chiếm phần hạn mức cuối ngày. Hai yêu cầu trên cùng đơn có thể cùng cho rằng chưa có ưu đãi trước đó rồi vượt trần tổng.
+Two orders from one customer can also both claim the last daily quota slice. Two requests on the same order can both assume no prior promotion exists and exceed the aggregate cap.
 
-### 8.2. Giao dịch cục bộ bảo vệ các thay đổi liên quan
+### 8.2. Local transactions protect related mutations
 
-Với dữ liệu nằm trong cùng cơ sở dữ liệu giao dịch, luồng minh họa:
+When data resides in the same transactional database, an illustrative flow:
 
 ```text
 BEGIN
-  Chiếm khóa idempotency hoặc tìm kết quả đã tồn tại.
-  Khóa/kiểm tra phiên bản đơn; xác minh quyền và trạng thái.
-  Đọc phiên bản chính sách có hiệu lực, dựng lại dữ liệu định giá.
-  Khóa các hàng hạn mức cần dùng theo thứ tự thống nhất.
-  Tính D_new; kiểm tra điều kiện mã và tổng trần đơn.
-  Giữ hạn mức khách và ngân sách bằng cập nhật có điều kiện.
-  Ghi ưu đãi, giữ chỗ, phân bổ và kết quả idempotency.
-  Ghi sự kiện outbox nếu cần chuyển thông tin ra ngoài.
+  Acquire idempotency lock or find existing result.
+  Lock/check order version; verify authorization and status.
+  Read active policy version, reconstruct pricing data.
+  Lock needed quota rows in a consistent order.
+  Compute D_new; check code eligibility and aggregate order cap.
+  Reserve customer quota and budget via conditional updates.
+  Persist promotion, reservation, allocations, and idempotency result.
+  Write outbox event if external notification is needed.
 COMMIT
 ```
 
-Nếu một bước không đạt, rollback toàn bộ thay đổi trong giao dịch. Mỗi cơ sở dữ liệu có cơ chế khóa và mức cô lập riêng; cách triển khai phải bảo đảm các yêu cầu không thể cùng chiếm một phần hạn mức. Chỉ thêm `@Transactional` mà không có cập nhật có điều kiện, khóa phù hợp hoặc xử lý xung đột không tự chứng minh tính đúng đắn.
+If any step fails, roll back all changes in the transaction. Each database has its own locking and isolation semantics; implementation must ensure requests cannot concurrently claim the same quota slice. Adding `@Transactional` alone without conditional updates, appropriate locks, or conflict handling does not prove correctness.
 
-SQL dưới minh họa ý tưởng giữ ngân sách có điều kiện, cần điều chỉnh theo hệ quản trị:
+The SQL below illustrates conditional budget reservation; adapt it to the database engine:
 
 ```sql
 UPDATE campaign_budget
@@ -373,190 +373,190 @@ WHERE campaign_id = :campaign_id
   AND used_amount + reserved_amount + :discount <= total_amount;
 ```
 
-Chỉ khi đúng một hàng được cập nhật mới xem là giữ ngân sách thành công. Số dư đọc trước không thay thế được bằng chứng này. Bộ đếm cần ràng buộc không âm, kiểu tiền đủ miền giá trị và bất biến `used_amount + reserved_amount <= total_amount` tại tầng lưu trữ khi phù hợp.
+Only when exactly one row is updated is budget reservation considered successful. A previously read balance cannot replace this proof. Counters need non-negative constraints, monetary types with sufficient range, and storage-level invariants `used_amount + reserved_amount <= total_amount` where suitable.
 
-Hạn mức khách cần cơ chế tương tự với khóa gồm tenant, chiến dịch, khách và kỳ. Nếu hàng bộ đếm chưa tồn tại, phải tạo an toàn trước tranh chấp và có ràng buộc duy nhất; không để hai yêu cầu tạo hai bộ đếm độc lập.
+Customer quotas need a similar mechanism keyed by tenant, campaign, customer, and period. If the counter row does not exist yet, create it safely under contention with a unique constraint; never let two requests create two independent counters.
 
-Nếu giữ ngân sách thành công nhưng giữ hạn mức khách thất bại, transaction rollback cả phần đã giữ. Với `D_new = 0`, không chạy mẫu cập nhật dương trên và không tạo bản ghi “đã hưởng ưu đãi” trừ khi chính sách tính cả lượt dùng có giá trị bằng không.
+If budget reservation succeeds yet customer quota reservation fails, the transaction rolls back the budget hold too. When `D_new = 0`, do not run the positive update pattern above and do not create a "promotion enjoyed" record unless policy counts zero-value uses.
 
-### 8.3. Khi dữ liệu nằm ở nhiều dịch vụ
+### 8.3. When data spans multiple services
 
-Nếu đơn và ngân sách ở các cơ sở dữ liệu độc lập, transaction cục bộ không bao trùm cả hai. Cần giao thức giữ chỗ có mã duy nhất, thời hạn, trạng thái bền vững và thao tác bù trừ có idempotency.
+If orders and budgets live in independent databases, a local transaction cannot span both. Use a reservation protocol with unique IDs, expiration, durable state, and idempotent compensation.
 
-Dịch vụ ngân sách có thể giữ 100.000 đồng cho `reservation_id`, sau đó dịch vụ đơn lưu tham chiếu trước khi cho thanh toán. Nếu mất phản hồi mạng, tra lại cùng `reservation_id`; không tạo giữ chỗ mới vì chưa biết kết quả cũ. Nếu không thể hoàn tất đơn, giải phóng đúng giữ chỗ một lần.
+The budget service can hold 100,000 VND for `reservation_id`, after which the order service persists the reference before allowing payment. On network loss, query the same `reservation_id`; never create a new reservation when the prior outcome is unknown. If the order cannot complete, release the exact reservation once.
 
-Outbox hỗ trợ chuyển sự kiện từ transaction cục bộ ra ngoài theo cách có thể retry, nhưng không biến nhiều cơ sở dữ liệu thành một transaction nguyên tử. Mỗi bên vẫn phải chống xử lý lặp và kiểm tra chuyển trạng thái.
+An outbox helps deliver events from a local transaction reliably with retries, but does not turn multiple databases into one atomic transaction. Each side must still deduplicate and validate state transitions.
 
-## 9. Idempotency và chống lặp ở nhiều lớp
+## 9. Multi-layer idempotency and deduplication
 
-Idempotency xử lý việc gửi lại cùng thao tác do timeout. Hạn mức nguyên tử xử lý nhiều thao tác cạnh tranh nguồn lực. Hai cơ chế bổ sung cho nhau.
+Idempotency handles retrying the same operation due to timeouts. Atomic quotas handle multiple operations competing for resources. The two mechanisms complement each other.
 
-Khóa idempotency cần phạm vi rõ ràng như tenant, khách và loại thao tác. Máy chủ lưu fingerprint của lệnh đã chuẩn hóa, trạng thái và kết quả. Với cùng khóa:
+Idempotency keys need clear scope such as tenant, customer, and operation type. The server stores a fingerprint of the normalized command, status, and result. For the same key:
 
-- Cùng nội dung nghiệp vụ: trả kết quả cũ hoặc trạng thái đang xử lý, không giữ hạn mức lần nữa.
-- Khác nội dung: trả lỗi xung đột, không biến khóa cũ thành thao tác mới.
-- Đến đồng thời: chỉ một yêu cầu chiếm quyền thực thi bằng ràng buộc bền vững trong kho dữ liệu.
+- Same business payload: return old result or in-progress status, do not reserve quota again.
+- Different payload: return conflict error, do not turn an old key into a new operation.
+- Concurrent arrivals: at most one request claims execution rights via a durable storage constraint.
 
-Fingerprint cần chứa định danh đơn, phiên bản đơn và lựa chọn mã liên quan. Không dùng idempotency để bỏ qua kiểm tra quyền khi trả kết quả cũ.
+The fingerprint must include order ID, order version, and relevant code choices. Never use idempotency to skip authorization checks when returning cached results.
 
-Khách có thể gửi nhiều khóa khác nhau, nên cần ràng buộc duy nhất theo định danh nghiệp vụ. Ví dụ, một slot ưu đãi đang hoạt động không được xuất hiện hai lần cho cùng đơn và mã; hoặc một đơn chỉ có một bản ghi chốt cho phiên bản định giá đã khóa. Ràng buộc phải phản ánh việc có cho phép thay hay áp lại mã sau giải phóng hay không.
+Customers can send different keys, so business-identifier uniqueness constraints are also needed. For instance, an active promotion slot must not appear twice for the same order and code; or an order has at most one committed record for a locked pricing version. Constraints must reflect whether replacing or re-applying codes after release is allowed.
 
-Thay mã hoặc phiên bản giỏ cần chuyển giữ chỗ cũ sang mới có kiểm soát, hoặc cập nhật phần chênh lệch trong transaction. Không giữ cả hai chỉ vì chúng dùng hai khóa khác nhau.
+Changing codes or cart versions must transfer the old reservation to the new one under control, or update by the delta within a transaction. Never keep both merely because they used two different keys.
 
-Sau khi khóa idempotency hết hạn lưu trữ, trạng thái đơn và ràng buộc nghiệp vụ vẫn phải chặn chốt lặp. Thời gian lưu khóa cần bao phủ cửa sổ retry thực tế, nhưng không thay thế ràng buộc lâu dài của giao dịch.
+After idempotency records expire from storage, order state and business constraints must still block duplicate commits. Retention windows should cover realistic retry windows, never replacing long-term transaction constraints.
 
-## 10. Thanh toán, hủy, hết hạn và hoàn tiền
+## 10. Payment, cancellation, expiration, and refunds
 
-### 10.1. Chốt ưu đãi không tiêu ngân sách lần thứ hai
+### 10.1. Committing a benefit does not spend budget a second time
 
-Khi chốt giữ chỗ, chuyển số tiền từ `reserved` sang `used` trong thao tác được bảo vệ:
+When finalizing a reservation, move the amount from `reserved` to `used` in a guarded operation:
 
 ```text
-Trước: reserved = R,     used = U
-Sau:   reserved = R - D, used = U + D
+Before: reserved = R,     used = U
+After:  reserved = R - D, used = U + D
 ```
 
-Tổng cam kết không tăng ở bước này. Chuyển trạng thái giữ chỗ và cập nhật bộ đếm phải thống nhất. Webhook thanh toán lặp không được cộng `used` lần nữa.
+Total committed spend does not increase in this step. Reservation state transition and counter updates must stay consistent. Duplicate payment webhooks must not add to `used` again.
 
-Số tiền thanh toán xuất phát từ phiên bản đơn đã khóa sau áp trần. Khi nhận kết quả cổng thanh toán, đối chiếu giao dịch, số tiền và tiền tệ với đơn đó trước khi đánh dấu thanh toán thành công. Không nhận kết quả tính giá từ trình duyệt làm số tiền cần thu.
+Payment amount originates from the locked post-cap order version. Upon receiving gateway results, match transaction, amount, and currency against that order before marking payment successful. Never take a browser-calculated price as the amount to charge.
 
-Nếu số tiền phải trả bằng không, cần luồng hoàn tất đơn miễn thanh toán được bảo vệ bằng các kiểm tra và trạng thái tương ứng. Không yêu cầu giao dịch thanh toán giả làm điều kiện duy nhất cho tính đúng đắn của ưu đãi.
+If payable equals zero, provide a payment-free completion flow protected by equivalent checks and state transitions. Never require a fake payment transaction as the sole condition for promotion correctness.
 
-### 10.2. Timeout không chứng minh thanh toán thất bại
+### 10.2. Timeouts do not prove payment failed
 
-Gửi lệnh thanh toán rồi timeout có thể để lại kết quả chưa biết. Không giải phóng ngay khi chưa xác minh, vì thanh toán có thể đã thành công và ngân sách vừa được tái dùng cho đơn khác.
+Sending a payment request that times out may leave an unknown outcome. Do not release immediately without verification, because payment may have succeeded while budget just became reused for another order.
 
-Tác vụ hết hạn phải tranh chấp trạng thái an toàn với tác vụ xác nhận thanh toán. Nếu giữ chỗ đã giải phóng rồi mới nhận thanh toán thành công muộn, xử lý theo quy trình đã định nghĩa, như thử giữ lại hạn mức hoặc hoàn/hủy giao dịch. Không chuyển thẳng sang `COMMITTED` nếu làm vượt ngân sách.
+Expiration jobs must race safely against payment confirmation jobs. If a reservation was released and a late payment success arrives, follow a defined workflow such as attempting to re-reserve quota or refunding/voiding the transaction. Never transition straight to `COMMITTED` if doing so exceeds budget.
 
-### 10.3. Hoàn tiền dựa vào phân bổ đã chốt
+### 10.3. Refunds rely on committed allocations
 
-Với hai dòng 600.000 và 400.000 đồng được phân bổ giảm 60.000 và 40.000 đồng, phần tiền hàng thực trả của dòng thứ nhất là 540.000 đồng. Trả riêng dòng này có cơ sở hoàn phần tiền hàng là 540.000 đồng, trước khi xét các quy tắc thuế, phí và điều kiện hoàn khác.
+With two lines of 600,000 and 400,000 VND allocated discounts of 60,000 and 40,000 VND, net merchandise paid for the first line is 540,000 VND. Returning only that line has a merchandise refund basis of 540,000 VND before applying tax, fee, and other refund rules.
 
-Không mặc định hoàn 600.000 đồng rồi giữ nguyên ưu đãi. Cũng không tính lại theo chiến dịch hiện tại rồi dùng kết quả mới thay dữ liệu lịch sử của đơn đã chốt.
+Never default to refunding 600,000 VND while letting the buyer keep the promotion benefit. Nor recalculate under today's campaign and overwrite committed order history.
 
-Khôi phục hạn mức khách hoặc ngân sách sau hoàn tiền là quyết định riêng của chính sách. Nếu có, giải phóng đúng phần đủ điều kiện một lần; nếu không, giữ lịch sử sử dụng. Với hạn mức ngày, điều chỉnh tham chiếu kỳ gốc của giữ chỗ, không tự trừ vào ngày webhook được gửi lại.
+Restoring customer quota or budget after a refund is a separate policy decision. If enabled, release the exact eligible portion once; if not, preserve usage history. For daily quotas, adjust against the reservation's original period rather than blindly subtracting from the day the webhook was redelivered.
 
-Nếu hoàn một phần làm đơn không còn đạt giá trị mua tối thiểu, quy tắc thu hồi ưu đãi phải được thiết kế và thông báo rõ. Mọi điều chỉnh vẫn phải tôn trọng giới hạn hoàn theo tiền thực thu và tổng đã hoàn; không tự tạo khoản thu mới ngoài luồng được phê duyệt.
+If a partial refund drops the order below a minimum spend threshold, promotion clawback rules must be designed and communicated clearly. All adjustments must respect limits based on captured funds and total already refunded; never silently create new charges outside approved flows.
 
-## 11. Kiểm thử tình huống lạm dụng trần
+## 11. Testing cap abuse scenarios
 
-Thử nghiệm API và đồng thời dưới đây dành cho môi trường kiểm thử với đơn, tài khoản và ngân sách giả lập. Kiểm tra kết quả đã lưu, bộ đếm và trạng thái; chỉ thấy HTTP thành công hoặc thất bại chưa đủ.
+The API and concurrency checks below are for test environments with simulated orders, accounts, and budgets. Verify persisted results, counters, and states; observing HTTP success or failure alone is insufficient.
 
-Thử lặp chức năng hưởng lợi và thay đường đi qua các bước phù hợp với [OWASP WSTG — Test Number of Times a Function Can Be Used Limits](https://owasp.github.io/www-project-web-security-testing-guide/stable/4-Web_Application_Security_Testing/10-Business_Logic_Testing/05-Test_Number_of_Times_a_Function_Can_Be_Used_Limits). Các tình huống sau áp dụng hướng kiểm thử đó vào giới hạn tiền giảm.
+Repeating benefit-granting functions and altering sequences align with [OWASP WSTG — Test Number of Times a Function Can Be Used Limits](https://owasp.github.io/www-project-web-security-testing-guide/stable/4-Web_Application_Security_Testing/10-Business_Logic_Testing/05-Test_Number_of_Times_a_Function_Can_Be_Used_Limits). The scenarios below apply that testing approach to discount monetary limits.
 
-### 11.1. Biên số học và phạm vi
+### 11.1. Arithmetic and scope boundaries
 
-Với tỷ lệ 20%, trần mã 100.000, trần đơn 120.000, chưa có giảm trước đó và đủ hạn mức khác:
+With rate 20%, code cap 100,000, order cap 120,000, no prior discount, and sufficient other quotas:
 
-| `E` (VND) | Kết quả kỳ vọng | Điều đang kiểm tra |
+| `E` (VND) | Expected result | What is tested |
 | ---: | ---: | --- |
-| 0 | 0 | Không tạo tiền giảm từ cơ sở rỗng |
-| 499.997 | 99.999 | Dưới điểm làm tròn chạm trần |
-| 499.998 | 100.000 | 99.999,6 được làm tròn thành 100.000 |
-| 500.000 | 100.000 | Đúng trần theo tỷ lệ |
-| 500.001 | 100.000 | Tăng cơ sở không làm vượt trần |
-| 800.000 | 100.000 | Phần vượt bị chặn |
-| Số âm | Từ chối | Không sửa ngầm dữ liệu sai |
-| Số tiền có phần lẻ khác không | Từ chối trong mô hình VND này | Hợp đồng đơn vị tiền |
+| 0 | 0 | No discount generated from empty basis |
+| 499,997 | 99,999 | Below rounding threshold hitting cap |
+| 499,998 | 100,000 | 99,999.6 rounds up to 100,000 |
+| 500,000 | 100,000 | Exact rate matches cap |
+| 500,001 | 100,000 | Larger basis does not exceed cap |
+| 800,000 | 100,000 | Excess is capped |
+| Negative | Rejected | Invalid data is not silently fixed |
+| Non-zero fractional amount | Rejected in this VND model | Currency unit contract |
 
-Với `E = 800.000` và `D_previous = 50.000`, giảm mới phải là 70.000. Với `D_previous = 120.001`, phải ngăn giao dịch vì trạng thái đã vượt trần; không chỉ trả “giảm thêm 0”.
+With `E = 800,000` and `D_previous = 50,000`, the new discount must be 70,000. With `D_previous = 120,001`, the transaction must be blocked because state already exceeds the cap; never return "0 additional discount".
 
-Ngoài tỷ lệ âm và trên 100%, cần thử cấu hình thiếu trần, trần bằng không, sai tiền tệ, dữ liệu số cực lớn và tổng giảm trước đó vượt giá trị hàng.
+Beyond negative rates and rates above 100%, test missing caps, zero caps, wrong currencies, extreme numeric values, and prior discounts exceeding item value.
 
-### 11.2. Sửa dữ liệu và thay đường đi
+### 11.2. Data tampering and path changes
 
-| Tình huống | Kết quả bảo vệ kỳ vọng |
+| Scenario | Expected protective result |
 | --- | --- |
-| Thêm `maxDiscount=999999999` | Từ chối trường ngoài hợp đồng hoặc không dùng; giảm theo cấu hình máy chủ |
-| Gửi `approved=true` hay `override=true` | Không có hiệu lực ngoài luồng phê duyệt có quyền |
-| Đổi `orderId` sang đơn người khác | Từ chối trước khi sửa đơn hoặc tiêu hạn mức |
-| Dùng mã của tenant khác | Không truy cập hoặc dùng chính sách ngoài phạm vi |
-| Gửi lại cùng mã nhiều lần | Không cộng dồn sai hoặc nhân tiền giữ chỗ |
-| Áp hai mã đều dưới trần riêng | Tổng vẫn không quá trần đơn |
-| Đảo thứ tự áp mã | Kết quả theo thứ tự do chính sách máy chủ quyết định |
-| Tách một dòng thành nhiều dòng | Không tăng số trần trên đơn |
-| Tách đơn thành nhiều kiện | Trần theo đơn logic nếu hợp đồng quy định như vậy |
-| Xóa hàng sau báo giá | Báo giá cũ mất hiệu lực hoặc được tính lại |
-| Áp mã vào đơn khóa thanh toán | Từ chối theo trạng thái |
-| Dùng báo giá hết hạn, sai phiên bản | Từ chối hoặc báo giá lại theo hợp đồng |
-| Gửi qua web, mobile và API tích hợp | Cùng tuân thủ quy tắc và phạm vi trần |
+| Adding `maxDiscount=999999999` | Reject out-of-contract field or ignore; discount per server config |
+| Sending `approved=true` or `override=true` | No effect outside authorized approval workflow |
+| Changing `orderId` to someone else's order | Rejected before mutating order or consuming quota |
+| Using a code from another tenant | Cannot access or apply out-of-scope policy |
+| Resubmitting the same code repeatedly | No improper stacking or multiplied reservations |
+| Applying two codes both below individual caps | Combined total still does not exceed order cap |
+| Reversing code application order | Result follows server-policy ordering |
+| Splitting one line into multiple lines | Does not increase caps per order |
+| Splitting order into multiple shipments | Cap remains per logical order if contract specifies so |
+| Removing items after quote | Old quote invalidated or recalculated |
+| Applying code to payment-locked order | Rejected per state |
+| Using expired or version-mismatched quote | Rejected or re-quoted per contract |
+| Submitting via web, mobile, and integration API | All enforce identical rules and cap scopes |
 
-### 11.3. Retry và tranh chấp đồng thời
+### 11.3. Retries and concurrent contention
 
-Thiết lập ngân sách chỉ còn 100.000 đồng, hai đơn độc lập cùng cần giảm 100.000 đồng. Đồng bộ hai yêu cầu gần bước giữ ngân sách rồi cho chạy đồng thời. Theo chính sách không giảm một phần, chỉ một giữ chỗ mới được thành công. Sau đó đối chiếu:
+Set remaining budget to 100,000 VND and have two independent orders each request a 100,000 VND discount. Synchronize both requests near the budget reservation step and release them concurrently. Under the no-partial-discount policy, at most one reservation may succeed. Then reconcile:
 
 ```text
 used_amount >= 0
 reserved_amount >= 0
 used_amount + reserved_amount <= total_amount
-Tổng bản ghi giữ chỗ đang hoạt động = reserved_amount
-Tổng bản ghi đã chốt, sau điều chỉnh hợp lệ = used_amount
+Sum of active reservation records = reserved_amount
+Sum of committed records after valid adjustments = used_amount
 ```
 
-Lặp lại ở phạm vi hạn mức khách và trần đơn. Trên cùng đơn, bảo vệ phiên bản hoặc khóa phải ngăn hai kết quả định giá chồng lên nhau.
+Repeat at the customer quota and order cap scopes. On the same order, version guards or locks must prevent two pricing results from overwriting one another.
 
-Các ca bổ sung:
+Additional cases:
 
-- Hai yêu cầu cùng khóa, cùng nội dung: một hiệu ứng nghiệp vụ, cùng kết quả khi retry.
-- Cùng khóa nhưng khác mã hoặc phiên bản: lỗi xung đột, không giữ chỗ mới.
-- Khác khóa nhưng cùng thao tác nghiệp vụ: không tạo ưu đãi đang hoạt động trùng.
-- Mất kết nối sau commit nhưng trước HTTP: retry tìm được kết quả đã ghi.
-- Lỗi sau giữ ngân sách nhưng trước giữ hạn mức khách: rollback không để lại phần giữ mồ côi.
-- Webhook thanh toán, tác vụ hết hạn và hủy cùng chạy: chỉ chuyển trạng thái hợp lệ thắng.
-- Webhook và hoàn tiền gửi lặp: không tăng tiêu dùng hoặc giải phóng hạn mức nhiều lần.
-- Hai phía thời điểm đổi ngày: mỗi giữ chỗ dùng đúng khóa kỳ theo múi giờ chính sách.
+- Two requests with same key and same payload: single business effect, identical retry result.
+- Same key but different code or version: conflict error, no new reservation.
+- Different keys for the same business operation: no duplicate active promotions created.
+- Connection drop after commit before HTTP response: retry locates persisted result.
+- Failure after budget hold before customer quota hold: rollback leaves no orphaned budget hold.
+- Payment webhook, expiration job, and cancellation racing: only valid state transitions win.
+- Repeated payment and refund webhooks: never increment consumption or release quota multiple times.
+- Spanning midnight day boundary: each reservation uses the exact period key in the policy time zone.
 
-Chạy tuần tự không chứng minh an toàn đồng thời. Nên đồng bộ trong kiểm thử để tạo tranh chấp xác định thay vì chỉ gửi nhiều yêu cầu và hy vọng lỗi xuất hiện.
+Sequential runs do not prove concurrency safety. Synchronize in tests to produce deterministic contention rather than merely firing many requests and hoping bugs surface.
 
-### 11.4. Kiểm thử theo thuộc tính
+### 11.4. Property-based testing
 
-Với dữ liệu hợp lệ và trạng thái hạn mức chưa đổi, sinh nhiều tổ hợp tiền hàng, tỷ lệ và trần để kiểm tra:
+With valid inputs and unchanged quota state, generate many combinations of item totals, rates, and caps to check:
 
 ```text
 0 <= D_new
 D_new <= E
 D_new <= C_coupon
 D_previous + D_new <= C_order
-Tổng phân bổ theo dòng = tiền giảm đã chốt
-Mỗi phân bổ <= giá trị còn được giảm của dòng tương ứng
-Retry không làm tăng tổng tiền giữ chỗ hoặc đã dùng
+Sum of line allocations = finalized discount
+Each allocation <= remaining discountable value of corresponding line
+Retries do not increase total reserved or used amounts
 ```
 
-Với cùng cấu hình, ưu đãi trước đó và tập điều kiện áp dụng, tăng `E` không làm tiền giảm vượt trần; khi đã bị trần chặn, tăng hàng không làm tiền giảm tăng tiếp. Không áp dụng vô điều kiện nếu đổi giỏ làm đổi hạng khách, nhóm ưu đãi hoặc ngưỡng đủ điều kiện.
+Holding configuration, prior promotions, and eligibility fixed, increasing `E` does not push the discount past the cap; once capped, adding items does not increase the discount further. Do not apply unconditionally if cart edits alter customer tier, promotion groups, or eligibility thresholds.
 
-## 12. Dữ liệu kiểm toán và vận hành
+## 12. Audit data and operations
 
-Để giải thích vì sao đơn giảm 70.000 thay vì 100.000 đồng, bản ghi quyết định nên lưu:
+To explain why an order received a 70,000 VND discount instead of 100,000 VND, decision records should retain:
 
-| Nhóm | Thông tin gợi ý |
+| Group | Suggested details |
 | --- | --- |
-| Định danh, phạm vi | Đơn, khách, tenant, mã, chiến dịch, kỳ hạn mức |
-| Định giá | Tiền tệ, cơ sở đủ điều kiện, tỷ lệ, giảm trước đó, trần mã và đơn |
-| Kết quả | Giảm theo tỷ lệ, giảm chấp nhận, giới hạn đã chặn kết quả |
-| Phiên bản | Giỏ, chính sách, báo giá và bộ định giá nếu cần tái hiện |
-| Giao dịch | Giữ chỗ, trạng thái, hạn hiệu lực, tham chiếu thanh toán và điều chỉnh |
-| Chống lặp | Phạm vi khóa idempotency, fingerprint, sự kiện đã xử lý |
-| Phê duyệt | Người duyệt, quyền, lý do và dữ liệu được duyệt nếu có ngoại lệ |
+| Identity, scope | Order, customer, tenant, code, campaign, quota period |
+| Pricing | Currency, eligible basis, rate, prior discounts, code and order caps |
+| Outcome | Rate-based amount, accepted discount, limiting constraint that capped result |
+| Versions | Cart, policy, quote, and pricing engine version if needed for replay |
+| Transaction | Reservation, state, expiration, payment and adjustment references |
+| Deduplication | Idempotency key scope, fingerprint, processed events |
+| Approval | Approver, permissions, reason, and approved data if an exception |
 
-Chỉ lưu dữ liệu cần thiết theo chính sách bảo mật; tránh ghi mã bí mật còn dùng được hoặc thông tin cá nhân không phục vụ đối soát. Lịch sử phải giải thích được quyết định tại thời điểm đó, thay vì chỉ trỏ tới cấu hình chiến dịch có thể sửa sau này.
+Store only necessary data per security policy; avoid logging still-usable secret codes or personal data not needed for reconciliation. History must explain the decision as of that moment rather than merely pointing to a campaign config editable later.
 
-Theo dõi tiền giảm vượt trần đã chốt, tổng phân bổ khác tổng giảm, bộ đếm âm, giữ chỗ quá hạn, xung đột tăng cao hoặc yêu cầu sửa trường tính tiền bất thường. Đối soát sổ ưu đãi, bộ đếm, đơn và thanh toán giúp phát hiện sai lệch không xuất hiện trong một phản hồi API riêng lẻ.
+Monitor committed discounts exceeding caps, allocation sums differing from total discounts, negative counters, overdue holds, spikes in conflicts, or unusual requests trying to tamper with pricing fields. Reconciling promotion ledgers, counters, orders, and payments surfaces discrepancies invisible in isolated API responses.
 
-Khi giảm ngân sách hoặc trần trong cấu hình, cần xét cam kết đã tồn tại. Không đặt ngân sách xuống thấp hơn tổng đã dùng và đang giữ rồi tiếp tục trong trạng thái vi phạm. Chính sách cho cam kết cũ và giao dịch mới phải rõ ràng.
+When lowering budgets or caps in configuration, account for existing commitments. Never lower a budget below `used + reserved` and continue operating in a violated state. Policy for existing commitments versus new transactions must be explicit.
 
-## 13. Checklist triển khai trần giảm giá
+## 13. Discount cap implementation checklist
 
-- [ ] Xác định trần theo mã, đơn, khách, kỳ và chiến dịch; mỗi trần có đơn vị và phạm vi rõ ràng.
-- [ ] Thống nhất cơ sở tính, thứ tự cộng dồn, làm tròn và loại ưu đãi thuộc trần.
-- [ ] Xác minh giá, tỷ lệ, trần, quyền và trạng thái tại máy chủ.
-- [ ] Bộ tính bảo toàn bất biến, không che trạng thái đã sai bằng kết quả 0.
-- [ ] Trần đơn không nhân theo dòng, kiện hoặc số lần gọi API.
-- [ ] Giữ hạn mức và lưu ưu đãi được bảo vệ trước yêu cầu đồng thời.
-- [ ] Retry có idempotency; khóa khác vẫn bị ràng buộc nghiệp vụ kiểm soát.
-- [ ] Sửa giỏ, thay mã hoặc chính sách không dùng lại báo giá mất hiệu lực.
-- [ ] Chốt, giải phóng, điều chỉnh chỉ có hiệu lực một lần trên đúng giữ chỗ và kỳ.
-- [ ] Tiền thu, hoàn và phân bổ được đối chiếu với dữ liệu đã chốt.
-- [ ] Có kiểm thử biên số học, quyền, thay đổi luồng và đồng thời.
-- [ ] Có kiểm toán và đối soát để giải thích, phát hiện, xử lý sai lệch.
+- [ ] Define caps per code, order, customer, period, and campaign; each with explicit unit and scope.
+- [ ] Unify calculation basis, stacking order, rounding, and which promotion types fall under each cap.
+- [ ] Verify prices, rates, caps, permissions, and state on the server.
+- [ ] Calculator preserves invariants; never mask already-invalid state with a 0 result.
+- [ ] Order caps never multiply by lines, shipments, or API call counts.
+- [ ] Quota reservation and promotion persistence are protected against concurrent requests.
+- [ ] Retries have idempotency; distinct keys remain controlled by business constraints.
+- [ ] Cart edits, code changes, or policy updates never reuse invalidated quotes.
+- [ ] Commits, releases, and adjustments apply once to the exact reservation and period.
+- [ ] Captured money, refunds, and allocations reconcile with committed data.
+- [ ] Tests cover arithmetic boundaries, authorization, flow tampering, and concurrency.
+- [ ] Auditing and reconciliation exist to explain, detect, and remediate discrepancies.
 
-Trần giảm giá được bảo vệ khi mọi đường đi tạo hoặc điều chỉnh quyền lợi đều giữ đúng giới hạn đã cam kết, bao gồm đường đi do retry, đồng thời và thay đổi trạng thái tạo ra.
+Discount caps are protected when every path that creates or adjusts benefits enforces the committed limits—including paths triggered by retries, concurrency, and state transitions.

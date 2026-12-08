@@ -1,129 +1,129 @@
-# Kiểm tra JSP, WebSocket, thư viện và API liên quan
+# Verifying JSP, WebSocket, Libraries, and Related APIs
 
-## 1. Mục tiêu bài học và phạm vi
+## 1. Lesson Objectives and Scope
 
-Một lần nâng cấp Apache Tomcat có thể không làm ứng dụng lỗi ngay khi khởi động. WAR vẫn deploy, trang đăng nhập vẫn trả HTTP 200, nhưng một JSP cũ chỉ lỗi khi người dùng mở trang có custom tag; WebSocket vẫn bắt tay thành công nhưng rớt kết nối sau một thời gian idle; một thư viện authentication hoặc filter không tương thích chỉ phát sinh lỗi khi đi qua luồng bảo mật; hoặc một API đã deprecated bị loại bỏ trong Servlet/JSP/EL phiên bản mới khiến ứng dụng lỗi lúc biên dịch hay runtime.
+An Apache Tomcat upgrade may not break an application immediately at startup. The WAR may deploy and the login page may return HTTP 200, yet a legacy JSP fails only when a user opens a page with a custom tag; WebSocket completes its handshake yet drops connections after an idle period; an incompatible authentication library or filter throws errors only on secured flows; or a deprecated API removed in a newer Servlet/JSP/EL version breaks compilation or runtime.
 
-Vì vậy, kiểm tra sau nâng cấp phải bao phủ **JSP/Jasper, WebSocket, thư viện ứng dụng và các API nền tảng liên quan**. Bài học thuộc chương **Nâng cấp và bảo trì** của module RUNTIME_SERVLET_CONTAINER_TOMCAT. Trọng tâm là xây dựng ma trận tương thích, kiểm kê dependency, kiểm thử chức năng đặc thù và phát hiện lỗi trước khi chuyển traffic production.
+Post-upgrade verification must therefore cover **JSP/Jasper, WebSocket, application libraries, and related platform APIs**. This lesson belongs to the **Upgrades and Maintenance** chapter of the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module. It focuses on building a compatibility matrix, inventorying dependencies, testing specialized features, and catching defects before shifting production traffic.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Đối chiếu phiên bản Tomcat với Java, Servlet, Jakarta Pages/JSP, Expression Language, WebSocket và các API liên quan.
-- Nhận diện thay đổi namespace từ javax.* sang jakarta.* khi chuyển Tomcat 9 lên Tomcat 10+.
-- Phân biệt API do container cung cấp với implementation/thư viện ứng dụng phải đóng gói trong WAR.
-- Kiểm tra JSP bằng Jasper, precompile, taglib/TLD, JSTL, custom tags, EL và classpath.
-- Kiểm thử WebSocket handshake, endpoint lifecycle, message, close, timeout, proxy upgrade, TLS, authentication và reconnect.
-- Kiểm kê các thư viện servlet filters, listeners, security, JSON, validation, logging, JDBC và custom container integrations.
-- Phát hiện duplicate API JAR, javax/jakarta mixing, dependency mediation sai và lỗi classloader.
-- Dùng dependency tree, archive inspection, bytecode scanning và integration tests để tạo bằng chứng tương thích.
-- Thiết kế regression suite trước/sau nâng cấp và rollout có canary, observability, rollback.
-- Viết runbook phân loại các lỗi JSP compilation, TLD scanning, WebSocket 404/400/502/close, ClassNotFoundException và NoSuchMethodError.
+- Cross-reference Tomcat versions against Java, Servlet, Jakarta Pages/JSP, Expression Language, WebSocket, and related APIs.
+- Identify namespace changes from `javax.*` to `jakarta.*` when moving from Tomcat 9 to Tomcat 10+.
+- Distinguish container-provided APIs from implementations/application libraries that must be packaged in the WAR.
+- Verify JSP using Jasper, precompilation, taglibs/TLDs, JSTL, custom tags, EL, and classpath.
+- Test WebSocket handshakes, endpoint lifecycles, messages, close behavior, timeouts, proxy upgrades, TLS, authentication, and reconnects.
+- Inventory servlet filter, listener, security, JSON, validation, logging, JDBC, and custom container integration libraries.
+- Detect duplicate API JARs, `javax`/`jakarta` mixing, faulty dependency mediation, and classloader errors.
+- Use dependency trees, archive inspection, bytecode scanning, and integration tests to gather compatibility evidence.
+- Design pre/post-upgrade regression suites and rollouts with canary, observability, and rollback.
+- Write runbooks classifying JSP compilation, TLD scanning, WebSocket 404/400/502/close, `ClassNotFoundException`, and `NoSuchMethodError` failures.
 
-Các ví dụ chính sử dụng Tomcat 10.1 và Tomcat 11 theo tài liệu hiện hành. Khi cần minh họa ứng dụng legacy, bài cũng nhắc Tomcat 9.0. Tomcat 10.0 đã bị superseded/end-of-life; không chọn nhánh này cho triển khai mới. Luôn xác minh bản vá Tomcat, JDK, framework và dependencies thực tế trước khi chốt ma trận hỗ trợ.
+Primary examples use Tomcat 10.1 and Tomcat 11 per current documentation. Where illustrating legacy applications, Tomcat 9.0 is referenced. Tomcat 10.0 is superseded/end-of-life; do not choose it for new deployments. Always verify actual Tomcat patches, JDK, frameworks, and dependencies before locking your support matrix.
 
-## 2. Bắt đầu bằng ma trận tương thích phiên bản
+## 2. Start with a Version Compatibility Matrix
 
-Tomcat không phải một Java EE/Jakarta EE application server đầy đủ. Nó cung cấp các phần Servlet container cùng JSP/Jakarta Pages, EL, WebSocket và một số APIs liên quan. Vì vậy, nâng Tomcat có thể thay đổi contract mà WAR nhìn thấy, dù source code ứng dụng không đổi.
+Tomcat is not a full Java EE/Jakarta EE application server. It provides Servlet container capabilities alongside JSP/Jakarta Pages, EL, WebSocket, and several related APIs. Upgrading Tomcat can therefore alter the contract seen by the WAR even when application source code does not change.
 
-### 2.1. Ma trận các nhánh Tomcat quan trọng
+### 2.1. Matrix of Key Tomcat Branches
 
-| Tomcat | Java tối thiểu | Servlet | JSP / Jakarta Pages | EL | WebSocket | Namespace nền tảng |
+| Tomcat | Minimum Java | Servlet | JSP / Jakarta Pages | EL | WebSocket | Core Namespace |
 |---|---:|---|---|---|---|---|
-| 9.0.x | 8 | Servlet 4.0 | JSP 2.3 | EL 3.0 | WebSocket 1.1 | javax.* |
-| 10.0.x | 8 | Servlet 5.0 | Pages 3.0 | EL 4.0 | WebSocket 2.0 | jakarta.* |
-| 10.1.x | 11 | Servlet 6.0 | Pages 3.1 | EL 5.0 | WebSocket 2.1 | jakarta.* |
-| 11.0.x | 17 | Servlet 6.1 | Pages 4.0 | EL 6.0 | WebSocket 2.2 | jakarta.* |
+| 9.0.x | 8 | Servlet 4.0 | JSP 2.3 | EL 3.0 | WebSocket 1.1 | `javax.*` |
+| 10.0.x | 8 | Servlet 5.0 | Pages 3.0 | EL 4.0 | WebSocket 2.0 | `jakarta.*` |
+| 10.1.x | 11 | Servlet 6.0 | Pages 3.1 | EL 5.0 | WebSocket 2.1 | `jakarta.*` |
+| 11.0.x | 17 | Servlet 6.1 | Pages 4.0 | EL 6.0 | WebSocket 2.2 | `jakarta.*` |
 
-Tomcat 10.0 là nhánh chuyển tiếp đã kết thúc vòng đời hỗ trợ; bảng giữ lại để giải thích khác biệt khi đọc dependency hoặc migration notes cũ. Với dự án mới, ưu tiên một nhánh Tomcat đang được hỗ trợ và tương thích với framework.
+Tomcat 10.0 is a transitional branch that has reached end of support; the table retains it to explain differences encountered in dependencies or older migration notes. For new projects, prefer a supported Tomcat branch compatible with your framework.
 
-### 2.2. Vì sao không thể chỉ so major version?
+### 2.2. Why Comparing Only Major Versions Is Not Enough
 
-Tomcat 10.0 và 10.1 cùng bắt đầu bằng số 10 nhưng cung cấp Servlet/JSP/EL/WebSocket versions khác nhau. Tomcat 10.1 cũng yêu cầu Java 11, trong khi Tomcat 10.0 chấp nhận Java 8. Tomcat 11 nâng baseline lên Java 17 và các APIs mới hơn.
+Tomcat 10.0 and 10.1 both start with 10, yet provide different Servlet/JSP/EL/WebSocket versions. Tomcat 10.1 also raises the minimum to Java 11, whereas Tomcat 10.0 accepted Java 8. Tomcat 11 raises the baseline to Java 17 and newer APIs.
 
-Một thư viện compile được trên Java 17 chưa chắc tương thích Servlet 6.1; một ứng dụng dùng jakarta.servlet có thể vẫn fail trên Tomcat 11 nếu thư viện gọi phương thức đã bị loại khỏi JSP/EL API. Cần kiểm tra **cả Java runtime lẫn specification APIs**.
+A library that compiles on Java 17 is not guaranteed to support Servlet 6.1; an application using `jakarta.servlet` can still fail on Tomcat 11 if a library calls a method removed from the JSP/EL API. You must check **both Java runtime and specification APIs**.
 
-### 2.3. Một tổ hợp kiểm thử minh họa
+### 2.3. An Illustrative Test Target Combination
 
 ~~~text
 Target container: Apache Tomcat 10.1.x
-JDK runtime:      Java 17 hoặc 21
+JDK runtime:      Java 17 or 21
 Servlet API:      6.0
 Pages/JSP:        3.1
 Expression Lang:  5.0
 WebSocket API:    2.1
-Application:      WAR đã build theo Jakarta namespace
-JSTL:             Jakarta Tags 3.0 API + implementation tương thích
+Application:      WAR built under Jakarta namespace
+JSTL:             Jakarta Tags 3.0 API + compatible implementation
 ~~~
 
-Đây là một target matrix, không phải yêu cầu mọi ứng dụng phải dùng JSTL hoặc WebSocket. Nếu ứng dụng không có JSP hay WebSocket, vẫn cần kiểm tra thư viện và API mà nó sử dụng.
+This is an example target matrix, not a requirement that every application use JSTL or WebSocket. Even if an app has no JSP or WebSocket, you still must verify the libraries and APIs it actually uses.
 
-### 2.4. Kiểm tra Java thực sự chạy Tomcat
+### 2.4. Verify the Java Actually Running Tomcat
 
-Lệnh java -version trong terminal có thể không phải JVM mà Windows Service/systemd/container sử dụng. Đọc actual process arguments, service configuration hoặc startup logs. Đối chiếu:
+Running `java -version` in a terminal may not match the JVM used by Windows Services, systemd, or containers. Inspect actual process arguments, service configurations, or startup logs. Verify:
 
-- Java vendor và version.
-- JVM options và module/classpath.
-- Bytecode target của WAR và dependency JAR.
-- Compiler/JDK dùng khi precompile JSP.
-- Các thư viện JNI/Tomcat Native nếu ứng dụng phụ thuộc.
+- Java vendor and version.
+- JVM options and module/classpath flags.
+- Bytecode target of the WAR and dependency JARs.
+- Compiler/JDK used when precompiling JSPs.
+- JNI/Tomcat Native libraries if relied upon by the application.
 
-Nếu WAR được build với bytecode Java mới hơn JVM Tomcat, lỗi có thể xuất hiện dưới dạng UnsupportedClassVersionError trước khi tới JSP/WebSocket logic.
+If a WAR is built targeting newer Java bytecode than Tomcat's JVM, failures may appear as `UnsupportedClassVersionError` before ever reaching JSP/WebSocket logic.
 
-## 3. Hiểu ranh giới API và implementation
+## 3. Understanding API vs. Implementation Boundaries
 
-Tomcat cung cấp implementation cho các APIs thuộc phạm vi Servlet container. Ứng dụng thường phải mang các thư viện nghiệp vụ, JSTL, framework và thư viện bên thứ ba trong WEB-INF/lib.
+Tomcat provides implementations for APIs within the Servlet container's scope. Applications usually must supply business libraries, JSTL, frameworks, and third-party libraries inside `WEB-INF/lib`.
 
-### 3.1. Phân loại dependency
+### 3.1. Dependency Classification
 
-| Nhóm | Ví dụ | Ai cung cấp khi WAR chạy trên Tomcat? | Kiểm tra |
+| Group | Example | Provided by When Running WAR on Tomcat? | Checks |
 |---|---|---|---|
-| Servlet API | jakarta.servlet | Tomcat | Compile scope phù hợp, không đóng implementation/API trùng |
-| JSP API | jakarta.servlet.jsp | Tomcat | Đúng phiên bản Pages |
-| EL API | jakarta.el | Tomcat | Không package bản EL xung đột |
-| WebSocket server API | jakarta.websocket.server | Tomcat | Đúng WebSocket spec |
-| Jasper/JSP engine | org.apache.jasper | Tomcat | Không nhúng Jasper khác version vào WAR |
-| JSTL API + implementation | jakarta.servlet.jsp.jstl | Thường do ứng dụng mang | Có cả API và implementation tương thích |
-| Spring MVC/Security hoặc framework | org.springframework.* | Ứng dụng mang | BOM/framework support matrix |
-| JSON/validation/ORM | Jackson, Hibernate, Validator | Ứng dụng mang | Kiểm dependency graph và runtime |
-| JDBC driver | PostgreSQL/MySQL driver | App hoặc Tomcat JNDI layer, tùy kiến trúc | Xác định classloader sở hữu DataSource |
-| Custom filters/tags/endpoints | Mã của ứng dụng | Ứng dụng mang | Compile và integration tests |
+| Servlet API | `jakarta.servlet` | Tomcat | Appropriate compile scope; do not package duplicate APIs/impls |
+| JSP API | `jakarta.servlet.jsp` | Tomcat | Matching Pages version |
+| EL API | `jakarta.el` | Tomcat | Do not package conflicting EL JARs |
+| WebSocket server API | `jakarta.websocket.server` | Tomcat | Matching WebSocket spec |
+| Jasper/JSP engine | `org.apache.jasper` | Tomcat | Do not embed another Jasper version in the WAR |
+| JSTL API + implementation | `jakarta.servlet.jsp.jstl` | Typically carried by application | Both compatible API and implementation present |
+| Spring MVC/Security or framework | `org.springframework.*` | Carried by application | BOM/framework support matrix |
+| JSON/validation/ORM | Jackson, Hibernate, Validator | Carried by application | Inspect dependency graph and runtime |
+| JDBC driver | PostgreSQL/MySQL driver | App or Tomcat JNDI layer, per architecture | Identify classloader owning DataSource |
+| Custom filters/tags/endpoints | Application code | Carried by application | Compilation and integration tests |
 
-### 3.2. Provided không đồng nghĩa với toàn bộ thư viện web
+### 3.2. `provided` Does Not Apply to Every Web Library
 
-Với Maven, Servlet/JSP/EL/WebSocket APIs mà external Tomcat cung cấp thường dùng scope provided. Với Gradle, cấu hình compileOnly/provided tương ứng theo test runtime requirements. Spring MVC, JSTL implementation, JSON libraries và các application dependencies không tự nhiên được Tomcat cung cấp.
+In Maven, Servlet/JSP/EL/WebSocket APIs supplied by external Tomcat typically use `provided` scope. In Gradle, `compileOnly`/`provided` settings depend on test runtime requirements. Spring MVC, JSTL implementations, JSON libraries, and application dependencies are not automatically supplied by Tomcat.
 
-Nếu package thêm một bản jakarta.servlet-api khác version vào WEB-INF/lib, classloading có thể gây LinkageError, ClassCastException hoặc NoSuchMethodError. Nếu đặt Spring/JSTL implementation thành provided nhầm, ứng dụng lại thiếu class khi chạy.
+Packaging a mismatched `jakarta.servlet-api` version into `WEB-INF/lib` can cause classloading `LinkageError`, `ClassCastException`, or `NoSuchMethodError`. Conversely, mistakenly marking Spring or JSTL implementation as `provided` leaves the application missing classes at runtime.
 
-### 3.3. WEB-INF/lib và CATALINA_BASE/lib
+### 3.3. `WEB-INF/lib` and `CATALINA_BASE/lib`
 
-- WEB-INF/lib: thư viện riêng của một WAR, thường là lựa chọn mặc định để giữ version isolation.
-- CATALINA_BASE/lib hoặc CATALINA_HOME/lib: thư viện common/server classloader, có thể được nhiều WAR và Tomcat components cùng nhìn thấy.
-- JDK modules: APIs có sẵn trong Java runtime, không đóng vào WAR như một thư viện thông thường.
+- `WEB-INF/lib`: libraries private to a single WAR, usually the default choice to preserve version isolation.
+- `CATALINA_BASE/lib` or `CATALINA_HOME/lib`: common/server classloader libraries visible to multiple WARs and Tomcat components.
+- JDK modules: APIs built into the Java runtime, not packaged inside the WAR like ordinary libraries.
 
-Không copy JSTL, servlet-api, Jasper hoặc một Spring JAR vào CATALINA_BASE/lib để chữa lỗi ClassNotFoundException trước khi xác định classloader nào cần nó. Một thư viện dùng chung có thể làm nhiều WAR bị khóa vào cùng một version.
+Do not copy JSTL, `servlet-api`, Jasper, or a Spring JAR into `CATALINA_BASE/lib` to patch a `ClassNotFoundException` without knowing which classloader owns it. Shared libraries can lock multiple WARs onto a single version.
 
-### 3.4. Tomcat internal API không phải contract ứng dụng ổn định
+### 3.4. Tomcat Internal APIs Are Not Stable Application Contracts
 
-Mã ứng dụng hoặc plugin truy cập org.apache.catalina.*, org.apache.coyote.*, org.apache.jasper.* internals có rủi ro cao khi nâng Tomcat. Những packages này không phải toàn bộ đều là APIs portable của Jakarta EE. Nếu có custom Valve, Realm, LifecycleListener, Loader hoặc integration phụ thuộc internals, cần đọc migration guide/Javadoc/changelog và compile lại theo target version.
+Application code or plugins accessing `org.apache.catalina.*`, `org.apache.coyote.*`, or `org.apache.jasper.*` internals carry high risk during Tomcat upgrades. These packages are not all portable Jakarta EE APIs. If you have custom Valves, Realms, `LifecycleListener`s, Loaders, or integrations touching internals, consult the migration guide/Javadoc/changelog and recompile against the target version.
 
-## 4. Namespace javax và jakarta: điểm gãy lớn khi nâng Tomcat
+## 4. `javax` and `jakarta` Namespaces: The Major Breakpoint
 
-Tomcat 9 là nhánh cuối trong nhóm này sử dụng các Java EE package names như javax.servlet, javax.servlet.jsp, javax.el và javax.websocket. Từ Tomcat 10, các APIs tương ứng chuyển sang jakarta.*.
+Tomcat 9 is the last branch in this group using Java EE package names like `javax.servlet`, `javax.servlet.jsp`, `javax.el`, and `javax.websocket`. Starting in Tomcat 10, corresponding APIs moved to `jakarta.*`.
 
-### 4.1. Các package thường phải đổi
+### 4.1. Packages Commonly Requiring Migration
 
 | Tomcat 9 / Java EE | Tomcat 10+ / Jakarta EE |
 |---|---|
-| javax.servlet.* | jakarta.servlet.* |
-| javax.servlet.jsp.* | jakarta.servlet.jsp.* |
-| javax.el.* | jakarta.el.* |
-| javax.websocket.* | jakarta.websocket.* |
-| javax.security.auth.message.* | jakarta.security.auth.message.* |
-| javax.annotation.* (API Jakarta tương ứng) | jakarta.annotation.* |
+| `javax.servlet.*` | `jakarta.servlet.*` |
+| `javax.servlet.jsp.*` | `jakarta.servlet.jsp.*` |
+| `javax.el.*` | `jakarta.el.*` |
+| `javax.websocket.*` | `jakarta.websocket.*` |
+| `javax.security.auth.message.*` | `jakarta.security.auth.message.*` |
+| `javax.annotation.*` (corresponding Jakarta APIs) | `jakarta.annotation.*` |
 
-### 4.2. Không phải mọi javax.* đều đổi
+### 4.2. Not Every `javax.*` Package Changes
 
-Các packages thuộc Java SE vẫn giữ namespace javax, ví dụ:
+Java SE packages retain the `javax` namespace, such as:
 
 ~~~java
 import javax.naming.InitialContext;
@@ -132,9 +132,9 @@ import javax.crypto.Cipher;
 import javax.net.ssl.SSLContext;
 ~~~
 
-Không đổi các imports này thành jakarta.naming hoặc jakarta.sql. Migration phải dựa trên specification package thực sự chuyển sang Jakarta, không phải search/replace mọi chuỗi javax.
+Never change these imports to `jakarta.naming` or `jakarta.sql`. Migration must follow the specification packages that actually moved to Jakarta, never a blanket search/replace of `javax`.
 
-### 4.3. Ví dụ Servlet Filter
+### 4.3. Servlet Filter Example
 
 Legacy Tomcat 9:
 
@@ -154,25 +154,25 @@ import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 ~~~
 
-Tên class và method có thể giống nhau, nhưng JVM coi hai interface là hai binary types khác nhau. Một filter compile với javax.servlet.Filter không thể được Tomcat 10.1 đăng ký như jakarta.servlet.Filter chỉ bằng đổi tên file WAR.
+Class and method names may look identical, yet the JVM treats the two interfaces as distinct binary types. A filter compiled against `javax.servlet.Filter` cannot be registered by Tomcat 10.1 as a `jakarta.servlet.Filter` simply by renaming the WAR.
 
-### 4.4. JSP imports và custom tag handlers
+### 4.4. JSP Imports and Custom Tag Handlers
 
-JSP source có thể chứa:
+JSP sources may contain:
 
 ~~~jsp
 <%@ page import="javax.servlet.http.HttpServletRequest" %>
 ~~~
 
-Trên Tomcat 10.1, phải dùng package Jakarta:
+On Tomcat 10.1, they must use the Jakarta package:
 
 ~~~jsp
 <%@ page import="jakarta.servlet.http.HttpServletRequest" %>
 ~~~
 
-Custom tag handlers, tag files, EL functions và TLD metadata cũng phải được kiểm tra. Một trang JSP không dùng trực tiếp Servlet API vẫn có thể phụ thuộc một custom tag library dùng javax.servlet.jsp.tagext.
+Custom tag handlers, tag files, EL functions, and TLD metadata must also be checked. A JSP that does not directly import the Servlet API may still rely on a custom tag library compiled against `javax.servlet.jsp.tagext`.
 
-### 4.5. WebSocket imports
+### 4.5. WebSocket Imports
 
 Legacy:
 
@@ -188,28 +188,28 @@ import jakarta.websocket.OnMessage;
 import jakarta.websocket.server.ServerEndpoint;
 ~~~
 
-Kiểm tra cả endpoint annotations, Configurator, Encoder/Decoder, Session, RemoteEndpoint, client API và các thư viện WebSocket framework.
+Check endpoint annotations, `Configurator`, `Encoder`/`Decoder`, `Session`, `RemoteEndpoint`, the client API, and WebSocket framework libraries.
 
-### 4.6. XML descriptors và schemas
+### 4.6. XML Descriptors and Schemas
 
-Kiểm tra WEB-INF/web.xml, JSP tag files, TLD, web-fragment.xml, validation descriptors và XML namespace/schema. Một descriptor cũ có thể vẫn được chấp nhận một phần, nhưng schema/version cũ hoặc namespace sai có thể khiến metadata không được xử lý như mong đợi.
+Inspect `WEB-INF/web.xml`, JSP tag files, TLDs, `web-fragment.xml`, validation descriptors, and XML namespaces/schemas. An old descriptor may still partially parse, yet outdated schemas/versions or wrong namespaces can stop metadata from being processed as expected.
 
-Không chỉ thay URL schema bằng find/replace. Đọc schema version và migration guide của Servlet/JSP target, sau đó validate descriptor trong đúng Tomcat.
+Do not merely find/replace schema URLs. Read the target Servlet/JSP schema versions and migration guides, then validate descriptors inside the actual target Tomcat.
 
-## 5. Lập dependency inventory trước khi nâng cấp
+## 5. Building a Dependency Inventory Before Upgrading
 
-Một WAR thường có dependency trực tiếp và transitive. JSP, WebSocket và các API có thể được mang vào bởi framework chứ không nằm trong dependencies mà developer nhìn thấy ngay.
+A WAR typically carries direct and transitive dependencies. JSP, WebSocket, and APIs can be pulled in transitively by frameworks rather than appearing as top-level dependencies visible to developers.
 
-### 5.1. Tập hợp bằng chứng
+### 5.1. Gathering Evidence
 
-Với Maven:
+With Maven:
 
 ~~~sh
 ./mvnw dependency:tree
 ./mvnw help:effective-pom
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~sh
 ./gradlew dependencies
@@ -222,25 +222,25 @@ Inspect WAR:
 jar tf target/orders.war
 ~~~
 
-Tìm các JAR trong WEB-INF/lib, classes và descriptors. Không chỉ dựa vào tên artifact; mở dependency metadata và xem package classes thực tế.
+Look for JARs in `WEB-INF/lib`, classes, and descriptors. Never rely on artifact names alone; inspect dependency metadata and actual packaged classes.
 
-### 5.2. Kiểm tra các nhóm dependency đặc biệt
+### 5.2. Inspecting Critical Dependency Groups
 
 - Servlet/JSP/EL/WebSocket APIs.
-- JSTL API và implementation.
-- Spring MVC, Spring Security, Spring Framework và framework adapters.
-- JSF hoặc thư viện view technology khác nếu ứng dụng có.
-- Custom tags, tag handlers, EL functions và TLD.
-- JSON/XML serialization và validation.
+- JSTL API and implementation.
+- Spring MVC, Spring Security, Spring Framework, and framework adapters.
+- JSF or other view-technology libraries if used.
+- Custom tags, tag handlers, EL functions, and TLDs.
+- JSON/XML serialization and validation.
 - Logging bridges/bindings.
 - JDBC drivers, transaction managers, JNDI integration.
 - Authentication libraries, SSO/OIDC/SAML adapters.
 - HTTP clients, WebSocket clients, reverse-proxy integrations.
-- Custom Tomcat Valves/Realms/Listeners và monitoring agents.
+- Custom Tomcat Valves/Realms/Listeners and monitoring agents.
 
-### 5.3. Phát hiện duplicate API
+### 5.3. Detecting Duplicate APIs
 
-Ví dụ các file không nên có nhiều phiên bản xung đột trong WEB-INF/lib:
+Examples of files that should not have conflicting versions inside `WEB-INF/lib`:
 
 ~~~text
 javax.servlet-api-*.jar
@@ -251,71 +251,71 @@ jakarta.websocket-api-*.jar
 jakarta.servlet.jsp-api-*.jar
 ~~~
 
-Danh sách trên là các dấu hiệu cần kiểm tra, không phải quy tắc rằng mọi artifact cùng tên đều sai. Một executable Spring Boot WAR có thể đặt embedded Tomcat ở WEB-INF/lib-provided; một WAR deploy lên Tomcat standalone có classpath khác. Phải xem đúng archive layout và runtime mode.
+This list highlights warning signs to inspect, not a rule that every matching filename is wrong. An executable Spring Boot WAR may place embedded Tomcat inside `WEB-INF/lib-provided`; a WAR deployed to standalone Tomcat has a different classpath. Inspect the exact archive layout and runtime mode.
 
-### 5.4. Scan bytecode thay vì chỉ grep source
+### 5.4. Scan Bytecode Instead of Only Grepping Source
 
-Code cũ có thể nằm trong JAR third-party, generated classes, JSP precompiled servlet hoặc shaded artifact. Dùng dependency tree, jar listing và bytecode tools như jdeps/ASM-based scanners để phát hiện references đến javax.servlet, javax.servlet.jsp, javax.el, javax.websocket và các Tomcat internal APIs.
+Legacy code can hide in third-party JARs, generated classes, precompiled JSP servlets, or shaded artifacts. Use dependency trees, JAR listings, and bytecode tools such as `jdeps`/ASM-based scanners to detect references to `javax.servlet`, `javax.servlet.jsp`, `javax.el`, `javax.websocket`, and Tomcat internal APIs.
 
-Ví dụ với JDK:
+Example with the JDK:
 
 ~~~sh
 jdeps --recursive --ignore-missing-deps target/dependency/example-library.jar
 ~~~
 
-jdeps giúp xem package dependencies nhưng không thay thế runtime integration test, cũng không luôn tìm được tên class tạo động qua reflection, strings, XML descriptors hoặc service metadata.
+`jdeps` reveals parsable package dependencies, yet does not replace runtime integration tests and cannot reliably detect class names built dynamically via reflection, strings, XML descriptors, or service metadata.
 
-### 5.5. Đánh dấu owner cho mỗi dependency
+### 5.5. Assigning Ownership to Every Dependency
 
-Mỗi dependency nên có:
+Each dependency should track:
 
-| Trường | Câu hỏi |
+| Field | Question |
 |---|---|
-| Artifact/version | WAR đang đóng gói bản nào? |
-| Direct/transitive | Ai kéo nó vào? |
-| Namespace | javax hay jakarta? Java SE hay Jakarta API? |
-| Runtime owner | Tomcat, JDK, WAR hay common classloader? |
-| Usage | JSP, WebSocket, Servlet, security hay business? |
+| Artifact/version | Which version is packaged in the WAR? |
+| Direct/transitive | What pulls it in? |
+| Namespace | `javax` or `jakarta`? Java SE or Jakarta API? |
+| Runtime owner | Tomcat, JDK, WAR, or common classloader? |
+| Usage | JSP, WebSocket, Servlet, security, or business? |
 | Compatibility evidence | Vendor support matrix, release notes, tests? |
-| Replacement plan | Nếu không tương thích, nâng hay thay? |
+| Replacement plan | If incompatible, upgrade or replace? |
 
-Một thư viện không còn được duy trì mà chỉ hoạt động do binary accident không nên được đánh dấu compatible chỉ vì deploy không lỗi.
-## 6. JSP và Jasper: kiểm tra cả compile time lẫn request time
+An unmaintained library that works only by binary accident should not be marked compatible just because deployment succeeded without errors.
+## 6. JSP and Jasper: Verify Both Compile Time and Request Time
 
-Tomcat 10.1 sử dụng Jasper 2 để thực thi Jakarta Pages 3.1. JSP không đơn giản là một file HTML được đọc trực tiếp: Jasper dịch JSP/tag files thành Java servlet source, compile thành class và container nạp class đó để xử lý request.
+Tomcat 10.1 uses Jasper 2 to execute Jakarta Pages 3.1. JSP is not merely an HTML file served directly: Jasper translates JSP/tag files into Java servlet sources, compiles them into classes, and the container loads those classes to handle requests.
 
 ~~~mermaid
 flowchart TD
-    A["Browser request JSP"]
+    A["Browser requests JSP"]
     B["Tomcat JspServlet / Jasper"]
     C["Parse JSP directives, EL, taglibs, includes"]
     D["Generate Java servlet source"]
     E["Compile JSP servlet"]
-    F["Load class từ webapp classloader"]
-    G["Execute service() và trả HTML"]
+    F["Load class via webapp classloader"]
+    G["Execute service() and return HTML"]
     A --> B --> C --> D --> E --> F --> G
 ~~~
 
-Nếu JSP chưa được compile, lỗi chỉ có thể xuất hiện ở lần truy cập đầu tiên. Vì vậy, smoke test chỉ gọi trang chủ hoặc API JSON sẽ không chứng minh toàn bộ JSP đã tương thích.
+If a JSP has not been compiled yet, errors may surface only on the first request. Consequently, a smoke test calling only the home page or JSON APIs will not prove all JSPs are compatible.
 
-### 6.1. Những gì thay đổi khi nâng Tomcat?
+### 6.1. What Changes When Upgrading Tomcat?
 
-- JSP specification và Jasper compiler thay đổi.
-- EL API và semantics của một số expressions thay đổi.
-- Tag library descriptors và custom tag handlers có thể không tương thích namespace.
-- Classpath của JSP compiler có thể khác do dependency scopes hoặc classloader.
-- Java compiler/JDK target của JSP generated servlets phải tương thích JVM.
-- JSP cache/work directory cũ có thể chứa class sinh ra từ Jasper/Tomcat phiên bản trước.
+- JSP specification and Jasper compiler change.
+- EL API and semantics of certain expressions change.
+- Tag library descriptors and custom tag handlers may be namespace-incompatible.
+- JSP compiler classpath may differ due to dependency scopes or classloaders.
+- Java compiler/JDK target of generated JSP servlets must match the JVM.
+- Old JSP cache/`work` directories may hold classes generated by a prior Jasper/Tomcat version.
 
-### 6.2. Kiểm tra các loại JSP page
+### 6.2. Inspecting All JSP Page Types
 
-Inventory JSP page thông thường, fragments, static/dynamic includes, tag files trong WEB-INF/tags, custom tag handlers/TLD, scriptlets, EL expressions, implicit objects và custom functions. Một JSP include có thể không được compile cho tới khi trang cha được gọi; test tất cả các route và role có thể mở trang đó.
+Inventory standard JSP pages, fragments, static/dynamic includes, tag files under `WEB-INF/tags`, custom tag handlers/TLDs, scriptlets, EL expressions, implicit objects, and custom functions. An included JSP may never compile until its parent page is requested; test every route and role capable of reaching those pages.
 
-### 6.3. Precompile JSP trước release
+### 6.3. Precompiling JSPs Before Release
 
-Precompile có ích để phát hiện syntax, imports, EL và tag errors trong CI thay vì để người dùng đầu tiên kích hoạt compile. Tomcat Jasper có công cụ JSPC; Tomcat docs mô tả Ant task thông qua catalina-tasks.xml.
+Precompilation catches syntax, import, EL, and tag errors in CI rather than letting the first user trigger compilation. Tomcat Jasper includes JSPC; Tomcat docs describe the Ant task via `catalina-tasks.xml`.
 
-Ví dụ cấu trúc build:
+Example build structure:
 
 ~~~xml
 <project name="JSP precompile" default="all">
@@ -335,54 +335,54 @@ Ví dụ cấu trúc build:
 </project>
 ~~~
 
-Đây là ví dụ minh họa cách dùng Jasper Ant task; phần compile thực tế phải lấy classpath từ đúng WAR và target container. Không copy một generated_web.xml từ build cũ rồi mặc định mapping vẫn hợp lệ. Nếu dùng JSPC trong CI, phải đóng gói generated classes/mappings đúng quy trình và thử deploy artifact sau precompile.
+This illustrates using the Jasper Ant task; actual compilation must derive its classpath from the exact WAR and target container. Do not copy a `generated_web.xml` from an old build and assume mappings stay valid. If running JSPC in CI, package generated classes/mappings properly and test deploying the precompiled artifact.
 
-### 6.4. Không tái sử dụng JSP generated classes qua major/minor upgrade
+### 6.4. Do Not Reuse JSP Generated Classes Across Major/Minor Upgrades
 
-Jasper docs khuyến nghị generate và compile lại JSP khi chuyển Tomcat release. Dữ liệu trong CATALINA_BASE/work là cache/runtime output, không phải nguồn artifact ổn định. Khi nâng cấp:
+Jasper docs recommend regenerating and recompiling JSPs when changing Tomcat releases. Files under `CATALINA_BASE/work` are runtime cache/output, not stable source artifacts. During upgrades:
 
-1. Dừng/undeploy theo quy trình.
-2. Build lại/precompile JSP bằng toolchain của target Tomcat.
-3. Deploy artifact đã tạo với mapping tương ứng.
-4. Trong test sandbox, xóa cache/work của đúng Context nếu cần để xác nhận compile sạch.
-5. Kiểm tra request thực và startup logs.
+1. Stop/undeploy per procedure.
+2. Rebuild/precompile JSPs using the target Tomcat's toolchain.
+3. Deploy the generated artifact with matching mappings.
+4. In a test sandbox, clear the `work` cache of that specific Context if needed to verify clean compilation.
+5. Verify real requests and startup logs.
 
-Không xóa toàn bộ CATALINA_BASE/work trên production đang chạy chỉ để “dọn JSP”; thao tác có thể ảnh hưởng nhiều webapps và gây compile storm.
+Do not wipe all of `CATALINA_BASE/work` on a live production server just to "clean JSPs"; doing so can disrupt multiple webapps and trigger a compilation storm.
 
-### 6.5. JSP compiler target phải khớp JDK runtime
+### 6.5. JSP Compiler Target Must Match Runtime JDK
 
-Jasper có các tham số compilerSourceVM/compilerTargetVM và mặc định phụ thuộc Tomcat release. Nếu JSP được compile thành class file mới hơn JVM đang chạy, sẽ có UnsupportedClassVersionError. Cần pin Java toolchain và target trong build/test, không chỉ đọc JAVA_HOME của shell.
+Jasper exposes `compilerSourceVM`/`compilerTargetVM` parameters whose defaults depend on the Tomcat release. If JSPs compile to class files newer than the running JVM, `UnsupportedClassVersionError` occurs. Pin Java toolchain and target in build/test rather than relying only on shell `JAVA_HOME`.
 
-### 6.6. Production settings của Jasper
+### 6.6. Production Jasper Settings
 
-| Tham số | Ý nghĩa | Kiểm tra khi nâng cấp |
+| Parameter | Meaning | What to Check on Upgrade |
 |---|---|---|
-| development | Kiểm tra JSP thay đổi trên request | Production thường tắt nếu không cần dynamic development |
-| checkInterval | Background recompile khi development=false | Có phù hợp deployment model không |
-| modificationTestInterval | Tần suất check source ở development mode | Tránh compile/check quá thường xuyên |
-| keepgenerated | Giữ Java source được sinh | Hỗ trợ debug, cân nhắc disk/source exposure |
-| scratchdir | Nơi Jasper ghi output | Quyền ghi, disk capacity, isolation |
-| compilerSourceVM/TargetVM | Java source/bytecode JSP | Khớp JDK/runtime target |
-| xpoweredBy | Header nhận diện generated servlet | Không bật nếu không cần |
-| maxLoadedJsps/jspIdleTimeout | Giới hạn JSP loaded/unload | Kiểm memory behavior và workload |
+| `development` | Check JSP modifications per request | Typically disabled in production unless dynamic dev is needed |
+| `checkInterval` | Background recompile interval when `development=false` | Fits deployment model? |
+| `modificationTestInterval` | Source check frequency in development mode | Avoid overly frequent checks/compiles |
+| `keepgenerated` | Retain generated Java sources | Aids debugging; weigh disk/source exposure |
+| `scratchdir` | Where Jasper writes output | Write permissions, disk capacity, isolation |
+| `compilerSourceVM`/`TargetVM` | JSP Java source/bytecode | Matches target JDK/runtime |
+| `xpoweredBy` | Header identifying generated servlet | Keep disabled unless needed |
+| `maxLoadedJsps`/`jspIdleTimeout` | Bounds on loaded/unloaded JSPs | Check memory behavior and workload |
 
-Không thay đổi đồng loạt tất cả Jasper settings khi nâng cấp. Trước hết cần kiểm compile/functional correctness, sau đó benchmark các tùy chọn hiệu năng trên staging.
+Do not change all Jasper settings at once during an upgrade. Verify compile/functional correctness first, then benchmark performance tuning options in staging.
 
-### 6.7. Kiểm thử JSP không phụ thuộc browser manual
+### 6.7. Automated JSP Testing Without Manual Browsers
 
-Tạo danh sách URL/role bao phủ JSP, kiểm tra status, content type, expected fragments và các dữ liệu đã được làm sạch. Một trang trả 200 nhưng hiển thị nguyên EL expression chưa được xử lý có thể là tag/EL processing failure; cần assert nội dung hoặc DOM semantics, không chỉ status.
+Build a list of JSP URLs/roles, asserting status, content type, expected fragments, and sanitized outputs. A page returning 200 while rendering raw unprocessed EL expressions signals a tag/EL processing failure; assert rendered content or DOM semantics rather than status codes alone.
 
-### 6.8. Encoding và output
+### 6.8. Encoding and Output
 
-Kiểm tra pageEncoding, response charset, request encoding, JSTL formatting locale, timezone, number/date formats và non-ASCII content. Một upgrade có thể làm lộ lỗi encoding đã tồn tại, nhất là JSP source chứa tiếng Việt hoặc dữ liệu nhập từ legacy systems.
+Check `pageEncoding`, response charset, request encoding, JSTL formatting locales, timezones, number/date formats, and non-ASCII content. An upgrade can surface latent encoding bugs, especially in JSPs containing Vietnamese text or data ingested from legacy systems.
 
-## 7. JSTL, TLD, custom tags và EL
+## 7. JSTL, TLD, Custom Tags, and EL
 
-Tomcat cung cấp Jasper, JSP API và EL implementation phù hợp spec của Tomcat. **Tomcat không mặc định cung cấp một JSTL implementation cho mọi ứng dụng**. Ứng dụng cần thư viện Jakarta Tags tương thích thì phải khai báo API và implementation phù hợp.
+Tomcat provides Jasper, the JSP API, and an EL implementation matching its specification. **Tomcat does not ship a default JSTL implementation for every application.** Applications needing Jakarta Tags must declare compatible API and implementation dependencies.
 
-### 7.1. JSTL 3.0 trên Tomcat 10.1
+### 7.1. JSTL 3.0 on Tomcat 10.1
 
-Tomcat 10.1 dùng Jakarta Pages 3.1/EL 5.0. Một ứng dụng Jakarta Tags 3.0 có thể khai báo API và implementation tương thích như ví dụ:
+Tomcat 10.1 implements Jakarta Pages 3.1/EL 5.0. A Jakarta Tags 3.0 application can declare compatible API and implementation artifacts as illustrated below:
 
 ~~~xml
 <dependencies>
@@ -399,11 +399,11 @@ Tomcat 10.1 dùng Jakarta Pages 3.1/EL 5.0. Một ứng dụng Jakarta Tags 3.0 
 </dependencies>
 ~~~
 
-Các version trên là một tổ hợp ví dụ đã công bố, không phải tuyên bố đây luôn là bản mới nhất hoặc đã được tổ chức phê duyệt về security. Kiểm tra dependency advisory, Maven metadata và release notes trước khi chốt version. Với Tomcat standalone, các thư viện JSTL của ứng dụng thường phải nằm trong WEB-INF/lib.
+These versions represent one published example combination, not a claim that they are always the newest or approved by your organization's security standards. Check dependency advisories, Maven metadata, and release notes before locking versions. For standalone Tomcat, application JSTL libraries generally belong in `WEB-INF/lib`.
 
 ### 7.2. Taglib URIs
 
-Jakarta Tags 3.0 dùng các URNs:
+Jakarta Tags 3.0 uses these URNs:
 
 ~~~jsp
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
@@ -411,37 +411,37 @@ Jakarta Tags 3.0 dùng các URNs:
 <%@ taglib prefix="fn" uri="jakarta.tags.functions" %>
 ~~~
 
-Specification Jakarta Tags 3.0 vẫn cho phép một số URIs legacy java.sun.com được sử dụng để tương thích. Tuy nhiên, với migration mới nên chuyển sang URNs chuẩn của Jakarta Tags, kiểm tra cả TLD và code generated/templating.
+The Jakarta Tags 3.0 specification still permits certain legacy `java.sun.com` URIs for compatibility. However, new migrations should adopt standard Jakarta Tags URNs, checking both TLDs and generated/templating code.
 
-### 7.3. JSTL API thiếu implementation
+### 7.3. JSTL API Missing Its Implementation
 
-Nếu JSP compile báo không resolve taglib, hoặc runtime ném NoClassDefFoundError cho jakarta.servlet.jsp.jstl.*, kiểm tra cả API và implementation. Chỉ có API JAR có thể chưa đủ để cung cấp tag handlers/TLD. Ngược lại, một implementation cũ dựa trên javax.servlet.jsp.jstl không tương thích với Jakarta namespace.
+If JSP compilation reports an unresolved taglib, or runtime throws `NoClassDefFoundError` for `jakarta.servlet.jsp.jstl.*`, inspect both API and implementation. Having only the API JAR may not supply tag handlers/TLDs. Conversely, an old implementation targeting `javax.servlet.jsp.jstl` is incompatible with the Jakarta namespace.
 
-### 7.4. JarScanner và TLD scanning
+### 7.4. JarScanner and TLD Scanning
 
-Tomcat JarScanner tìm JAR/resources để phát hiện TLD, web-fragment.xml và metadata cần cho webapp initialization. Nếu cấu hình tldSkip/pluggabilitySkip quá rộng, một tag library hoặc ServletContainerInitializer có thể bị bỏ qua. Khi đó startup có thể nhanh hơn nhưng app không còn chức năng.
+Tomcat's `JarScanner` inspects JARs/resources to discover TLDs, `web-fragment.xml`, and metadata needed for webapp initialization. If `tldSkip`/`pluggabilitySkip` filters are overly broad, a tag library or `ServletContainerInitializer` may be skipped. Startup may become faster while features silently disappear.
 
-Kiểm tra JAR JSTL/custom tag có ở WEB-INF/lib không; TLD có trong đúng JAR/resources không; taglib URI có khớp TLD declaration; catalina.properties hoặc Context JarScanner có skip JAR cần thiết; một JAR có web-fragment/SCI metadata bị skip hay không.
+Confirm JSTL/custom tag JARs reside in `WEB-INF/lib`; TLDs live inside the expected JARs/resources; taglib URIs match TLD declarations; `catalina.properties` or Context `JarScanner` does not skip needed JARs; and no JAR holding `web-fragment`/SCI metadata is skipped.
 
-Không dùng wildcard skip mọi JAR để tăng tốc startup trước khi có profiling và test coverage.
+Do not wildcard-skip all JARs to speed up startup without profiling and test coverage.
 
-### 7.5. EL behavior
+### 7.5. EL Behavior
 
-Kiểm tra property resolution, nested bean properties, null/missing properties, method expressions, function mappings, coercion giữa String/number/enum/boolean/date, attribute quoting, escaping và unknown identifiers. Kiểm tra cả EL expressions trong custom tags và tag files.
+Verify property resolution, nested bean properties, null/missing properties, method expressions, function mappings, coercion across String/number/enum/boolean/date, attribute quoting, escaping, and unknown identifiers. Test EL expressions inside custom tags and tag files as well.
 
-Tomcat 10.1 EL 5.0 có các thay đổi so với EL 4.0, trong đó có generics và loại bỏ API deprecated. Tomcat 11 EL 6.0 loại bỏ các thành phần deprecated của EL 5.0. Kiểm tra cả source imports lẫn các libraries biên dịch EL functions.
+Tomcat 10.1 EL 5.0 introduces changes over EL 4.0, including generics and removed deprecated APIs. Tomcat 11 EL 6.0 removes APIs deprecated in EL 5.0. Check both source imports and compiled EL function libraries.
 
-### 7.6. Custom tag lifecycle và pooling
+### 7.6. Custom Tag Lifecycle and Pooling
 
-Jasper có thể pool custom tag handler instances. Nếu tag handler lưu state trong field nhưng không reset ở lifecycle đúng, việc reuse có thể làm rò dữ liệu giữa requests. Regression test nên chạy cùng một JSP với các users/values khác nhau liên tiếp, kiểm tra không có state cũ xuất hiện.
+Jasper may pool custom tag handler instances. If a tag handler stores state in instance fields without resetting it in the proper lifecycle method, pooling can leak data across requests. Regression tests should invoke the same JSP sequentially across different users/values and assert zero stale state appears.
 
-### 7.7. Scriptlets và legacy JSP
+### 7.7. Scriptlets and Legacy JSP
 
-Scriptlet code phụ thuộc Servlet/JSP APIs trực tiếp nên dễ bị namespace/API removals ảnh hưởng. Ưu tiên chuyển business logic sang controller/service và dùng EL/taglibs cho view. Khi chưa thể refactor, phải compile toàn bộ JSP và test mọi imports/methods sau upgrade.
+Scriptlet code couples directly to Servlet/JSP APIs and is highly exposed to namespace/API removals. Prefer moving business logic into controllers/services and using EL/taglibs in views. Where refactoring is not yet feasible, compile all JSPs and test every import/method after upgrading.
 
-## 8. WebSocket: kiểm tra từ handshake tới vòng đời session
+## 8. WebSocket: Testing from Handshake to Session Lifecycle
 
-Tomcat 10.1 implement Jakarta WebSocket 2.1 theo RFC 6455. WebSocket không phải chỉ là một HTTP endpoint trả 101: nó chuyển từ HTTP handshake sang một kết nối hai chiều tồn tại lâu, có state, buffers, timeouts, close semantics và tác động tới load balancer.
+Tomcat 10.1 implements Jakarta WebSocket 2.1 per RFC 6455. WebSocket is more than an HTTP endpoint returning 101: it upgrades from an HTTP handshake into a long-lived bidirectional connection with state, buffers, timeouts, close semantics, and load balancer implications.
 
 ~~~mermaid
 sequenceDiagram
@@ -463,7 +463,7 @@ sequenceDiagram
     E-->>B: Close response
 ~~~
 
-### 8.1. Server endpoint annotation
+### 8.1. Server Endpoint Annotation
 
 ~~~java
 package com.example.orders.websocket;
@@ -496,89 +496,89 @@ public class NotificationEndpoint {
 }
 ~~~
 
-Đây là ví dụ API, không phải một implementation production đầy đủ. Trong hệ thống thật cần authentication/authorization, validation, message size limits, backpressure, concurrency policy, session registry cleanup và kiểm tra quyền của từng message.
+This is an API illustration, not a complete production implementation. Real systems need authentication/authorization, validation, message size limits, backpressure, concurrency policy, session registry cleanup, and per-message permission checks.
 
-### 8.2. Handshake test
+### 8.2. Handshake Test
 
-Một handshake đúng thường có HTTP request với Upgrade: websocket và Connection: Upgrade; Sec-WebSocket-Key và Sec-WebSocket-Version hợp lệ; server chấp nhận với HTTP 101 Switching Protocols; Sec-WebSocket-Accept hợp lệ; client/server sau đó gửi và nhận frame theo protocol.
+A valid handshake includes an HTTP request with `Upgrade: websocket` and `Connection: Upgrade`; valid `Sec-WebSocket-Key` and `Sec-WebSocket-Version`; server acceptance with `HTTP 101 Switching Protocols`; valid `Sec-WebSocket-Accept`; and subsequent frame exchange per protocol.
 
-HTTP 101 chỉ chứng minh handshake đã được chấp nhận. Cần gửi text/binary messages, kiểm tra response, ping/pong, close code và reconnect.
+HTTP 101 proves only that the handshake was accepted. Send text/binary messages, verify responses, ping/pong, close codes, and reconnects.
 
-### 8.3. Reverse proxy phải hỗ trợ Upgrade
+### 8.3. Reverse Proxies Must Support Upgrade
 
-Nginx/Apache HTTPD/LB/Ingress phải chuyển tiếp đúng các Upgrade/Connection headers và giữ kết nối đủ lâu. Nếu proxy chỉ xử lý HTTP request/response ngắn, WebSocket có thể bị downgrade, trả 400/426/502 hoặc đóng ngay sau handshake.
+Nginx/Apache HTTPD/LB/Ingress must properly forward `Upgrade`/`Connection` headers and keep connections open long enough. If a proxy handles only short HTTP request/response cycles, WebSocket may downgrade, return 400/426/502, or close immediately after handshaking.
 
-Kiểm tra HTTP/1.1 Upgrade path hoặc cơ chế WebSocket tương ứng của proxy; idle/read/send timeouts ở proxy và Tomcat; TLS termination ws:// hay wss:// theo URL public; Host/Origin/Context path rewrite; LB stickiness nếu session/state đang nằm trong một node.
+Check HTTP/1.1 Upgrade paths or proxy-specific WebSocket mechanisms; proxy and Tomcat idle/read/send timeouts; TLS termination (`ws://` vs. `wss://`) per public URL; `Host`/`Origin`/Context path rewrites; and LB stickiness if session/state lives on a single node.
 
-### 8.4. WSS và TLS
+### 8.4. WSS and TLS
 
-Nếu client truy cập wss://, kiểm tra certificate, hostname verification, trust chain, SNI và proxy TLS termination. Một HTTP endpoint hoạt động không chứng minh WSS hoạt động. Không tắt certificate verification trong test.
+If clients connect via `wss://`, check certificates, hostname verification, trust chains, SNI, and proxy TLS termination. A working `ws://` HTTP endpoint does not prove `wss://` works. Never disable certificate verification in tests.
 
-### 8.5. Origin, authentication và authorization
+### 8.5. Origin, Authentication, and Authorization
 
-WebSocket handshake có thể mang cookies hoặc headers xác thực tùy client. Kiểm tra Origin allowlist và chính sách cross-origin; session cookie Secure/HttpOnly/SameSite/Path; authentication tại handshake; authorization theo từng message/topic/channel; token expiry; không log token/cookie hoặc message payload nhạy cảm.
+WebSocket handshakes can carry cookies or auth headers depending on the client. Check `Origin` allowlists and cross-origin policy; session cookie `Secure`/`HttpOnly`/`SameSite`/`Path`; authentication at handshake; authorization per message/topic/channel; token expiration; and avoid logging sensitive tokens/cookies or message payloads.
 
-Không xem Origin header là cơ chế authentication duy nhất; clients không phải browser có thể tự đặt header.
+Never rely on the `Origin` header as sole authentication; non-browser clients can forge headers arbitrarily.
 
-### 8.6. Session timeout, buffers và write timeout
+### 8.6. Session Timeouts, Buffers, and Write Timeouts
 
-Tomcat 10.1 có các WebSocket-specific settings cho blocking send timeout, session close timeout, read/write idle timeout và message buffers. Một số default quan trọng theo tài liệu Tomcat 10.1:
+Tomcat 10.1 defines WebSocket-specific defaults for blocking send timeout, session close timeout, read/write idle timeout, and message buffers. Key defaults in Tomcat 10.1 documentation:
 
-| Setting | Default trong Tomcat 10.1 docs | Cần kiểm tra |
+| Setting | Default in Tomcat 10.1 Docs | What to Check |
 |---|---:|---|
-| Blocking send timeout | 20.000 ms | Client chậm, mạng nghẽn, send bị block |
-| Session close wait | 30.000 ms | Peer có gửi close frame hay không |
+| Blocking send timeout | 20,000 ms | Slow clients, congested networks, blocked sends |
+| Session close wait | 30,000 ms | Whether peers send close frames |
 | Abnormal close write timeout | 50 ms | Shutdown/error cleanup |
-| Whole text/binary message buffer | 8 KiB | Message lớn, memory pressure |
-| Client connect IO timeout | 5.000 ms | Handshake/network delay |
+| Whole text/binary message buffer | 8 KiB | Large messages, memory pressure |
+| Client connect IO timeout | 5,000 ms | Handshake/network latency |
 
-Không tăng buffer lên rất lớn để chữa một message bị cắt mà không xem memory impact. Khi dùng MessageHandler.Whole, toàn message có thể cần được buffer; Partial handler phù hợp hơn cho luồng lớn/streaming nếu app xử lý chunk an toàn.
+Do not inflate buffers massively to fix truncated messages without evaluating memory impact. `MessageHandler.Whole` may buffer entire messages; `Partial` handlers suit large/streaming flows better if the app safely handles chunks.
 
-### 8.7. Lifecycle và resource cleanup
+### 8.7. Lifecycle and Resource Cleanup
 
-Test @OnOpen, @OnMessage, @OnError, @OnClose hoặc endpoint lifecycle tương ứng. Sau close/redeploy, session registry không giữ references tới endpoint cũ; executor/async tasks của app được dừng; user/session subscription được unregister; message queue không tiếp tục gửi tới session đã đóng; reconnect không tạo duplicate subscriptions.
+Test `@OnOpen`, `@OnMessage`, `@OnError`, `@OnClose`, or matching endpoint lifecycles. After close/redeploy, confirm session registries retain no references to old endpoints; app executors/async tasks stop; user/session subscriptions unregister; queues stop sending to closed sessions; and reconnects do not create duplicate subscriptions.
 
-### 8.8. Kiểm thử tải và mạng không ổn định
+### 8.8. Load and Unstable Network Testing
 
-Test nhiều connections đồng thời, reconnect burst, client disconnect đột ngột, slow reader, message lớn, idle timeout và node restart. Theo dõi open sessions, active connections, send queue, thread usage, heap/buffers và close codes. Đừng chỉ benchmark một client gửi một message rồi kết luận WebSocket tương thích.
+Test many concurrent connections, reconnect bursts, abrupt client disconnects, slow readers, large messages, idle timeouts, and node restarts. Monitor open sessions, active connections, send queues, thread usage, heap/buffers, and close codes. Never benchmark one client sending one message and declare WebSocket compatible.
 
-## 9. Kiểm tra API WebSocket và dependencies
+## 9. Verifying WebSocket APIs and Dependencies
 
-### 9.1. WebSocket server API và client API
+### 9.1. WebSocket Server API vs. Client API
 
-Ứng dụng có thể vừa cung cấp endpoint server vừa gọi một WebSocket server khác bằng client API. Kiểm tra cả hai dependency sets:
+An application may expose server endpoints while also calling external WebSocket servers via the client API. Inspect both dependency sets:
 
-- Server API và container implementation do Tomcat cung cấp.
-- Client API/implementation nếu ứng dụng tự mở outbound WebSocket.
-- Framework adapters và JSON codecs.
-- TLS/truststore configuration của WebSocket client.
+- Server API and container implementation supplied by Tomcat.
+- Client API/implementation if the app opens outbound WebSockets.
+- Framework adapters and JSON codecs.
+- WebSocket client TLS/truststore configuration.
 
-Tomcat 10.1 WebSocket 2.1 thay đổi packaging API JAR để loại duplicate classes giữa server API và client API. Nếu WAR hoặc common lib chứa một bản API cũ, có thể phát sinh class duplication hoặc linkage errors.
+Tomcat 10.1 WebSocket 2.1 changed API JAR packaging to eliminate duplicate classes between the server API and client API. If a WAR or common lib holds an old API JAR, class duplication or linkage errors can occur.
 
-### 9.2. Không đóng API server vào WAR nếu container cung cấp
+### 9.2. Do Not Package Server API in the WAR When Container-Provided
 
-Trong WAR deploy trên Tomcat 10.1, Jakarta WebSocket server API được cung cấp bởi Tomcat. Nếu build đóng thêm một phiên bản jakarta.websocket-api không tương thích vào WEB-INF/lib, endpoint có thể gặp ClassCastException, NoSuchMethodError hoặc lỗi SCI/annotation discovery.
+For WARs deployed on Tomcat 10.1, Tomcat supplies the Jakarta WebSocket server API. Bundling an incompatible `jakarta.websocket-api` into `WEB-INF/lib` can trigger `ClassCastException`, `NoSuchMethodError`, or SCI/annotation discovery failures.
 
-Nếu ứng dụng cần WebSocket client API để gọi ra ngoài, xác định chính xác artifact client API và implementation cần thiết; không thêm một aggregate server API bundle tùy tiện.
+If the application needs a WebSocket client API for outbound calls, identify the exact client API and implementation artifacts required rather than adding an aggregate server API bundle arbitrarily.
 
-### 9.3. Test WebSocket client outbound
+### 9.3. Testing Outbound WebSocket Clients
 
-Nếu WAR mở outbound WebSocket:
+If the WAR initiates outbound WebSockets:
 
-1. Test DNS và TCP tới remote host.
-2. Test TLS trust/hostname cho wss://.
+1. Test DNS and TCP connectivity to the remote host.
+2. Test TLS trust/hostname verification for `wss://`.
 3. Test handshake/authentication.
-4. Test connect timeout và redirect behavior.
-5. Test message serialization, reconnect/backoff và close.
-6. Test resource cleanup khi WAR undeploy hoặc Tomcat shutdown.
+4. Test connect timeouts and redirect behavior.
+5. Test message serialization, reconnect/backoff, and closing.
+6. Test resource cleanup on WAR undeploy or Tomcat shutdown.
 
-Một WebSocket client có thể tiếp tục giữ threads/sockets sau khi Context undeploy nếu application không đóng session và executor đúng lifecycle.
+A WebSocket client can keep threads/sockets alive after Context undeploy if the application fails to close sessions and executors properly on lifecycle events.
 
-### 9.4. Timeout không đồng nghĩa một giá trị cho mọi tầng
+### 9.4. Timeout Is Not a Single Value Across All Layers
 
-Phân biệt:
+Distinguish:
 
-- Client connect timeout tới server.
+- Client connect timeout to server.
 - Proxy upstream connect timeout.
 - HTTP upgrade/handshake timeout.
 - WebSocket blocking send timeout.
@@ -588,162 +588,162 @@ Phân biệt:
 - Load balancer idle timeout.
 - Application heartbeat interval.
 
-Nếu LB đóng socket sau 60 giây idle nhưng Tomcat cho phép session tồn tại 30 phút, client sẽ thấy disconnect trước timeout của container. Thiết kế heartbeat/idle policy phải thống nhất các tầng và không tạo heartbeat storm.
+If the LB closes idle sockets after 60 seconds while Tomcat allows 30-minute sessions, clients see disconnects before the container timeout fires. Align heartbeat/idle policies across every hop without causing heartbeat storms.
 
-### 9.5. Backpressure và message size
-
-Kiểm thử:
-
-- Message nhỏ và lớn ở giới hạn cho phép.
-- Message vượt giới hạn bị reject/close theo policy.
-- Client đọc chậm.
-- Server gửi burst messages.
-- Concurrent messages cùng session.
-- Binary payload, UTF-8, fragmentation và malformed frames.
-
-Không dùng memory buffer không giới hạn. Giới hạn payload, queue length, per-user connections và concurrent sessions theo capacity.
-
-### 9.6. Close codes và reconnect
-
-Test close bình thường, abnormal close, server shutdown, client network loss, idle timeout, authentication expiry và deployment restart. Client cần phân biệt reconnectable với permanent failure, dùng exponential backoff/jitter và tránh reconnect storm khi toàn cluster vừa restart.
-
-### 9.7. Session affinity và clustering
-
-WebSocket connection là một kết nối lâu dài tới một node. LB thường chọn node tại handshake; khi socket đã được upgrade, connection tiếp tục ở node đó. Nếu session hoặc application state nằm trong heap node, reconnect tới node khác có thể không có state. Test sticky sessions, external session store, cluster broadcast và node failure theo kiến trúc thật.
-
-## 10. Kiểm tra thư viện Servlet, Security và framework
-
-Nhiều lỗi nâng Tomcat không xuất hiện ở JSP hoặc WebSocket API trực tiếp mà nằm trong các thư viện phụ thuộc chúng.
-
-### 10.1. Servlet filters, listeners và initializers
-
-Kiểm tra mọi class implements Filter, ServletContextListener, HttpSessionListener, ServletContainerInitializer và WebApplicationInitializer:
-
-- Imports có đúng javax/jakarta namespace?
-- Method signatures có tương thích Servlet version?
-- Annotation scanning và web.xml registration có bị duplicate?
-- Filter order và dispatcher types có thay đổi?
-- Startup/shutdown hooks có hoạt động sau redeploy?
-
-Một Filter compile thành công nhưng không được scan/register có thể làm security behavior biến mất mà app vẫn trả 200.
-
-### 10.2. Security framework
-
-Kiểm tra Spring Security hoặc framework tương ứng với Servlet baseline của target Tomcat. Test login/logout, session fixation protection, CSRF, CORS, forwarded headers, authentication entry points, authorization matchers và async dispatch.
-
-Nếu security filter phụ thuộc servlet API cũ, nâng framework/dependency theo support matrix; không thêm cả javax.servlet-api và jakarta.servlet-api vào WAR để “cho đủ”.
-
-### 10.3. Authentication, SSO và container-managed security
-
-Nếu ứng dụng sử dụng FORM/BASIC auth, JASPIC, custom Realm, SSO valve hoặc identity integration, kiểm tra API version và vendor support. Tomcat 10.1 implement Jakarta Authentication 3.0; Tomcat 11 nâng lên 3.1. Custom authentication modules có thể phụ thuộc package namespace hoặc API đã thay đổi.
-
-### 10.4. JSON, validation và serialization
+### 9.5. Backpressure and Message Size
 
 Test:
 
-- JSON request/response với Unicode, dates, enums và null.
-- Validation annotations và message bundles.
-- Java records/generics/reflection nếu framework sử dụng.
-- Serialization của session state hoặc WebSocket payload.
-- Backward compatibility của message schema giữa các nodes.
+- Small and maximum-allowed large messages.
+- Oversized messages rejected/closed per policy.
+- Slow-reading clients.
+- Server burst sends.
+- Concurrent messages on the same session.
+- Binary payloads, UTF-8, fragmentation, and malformed frames.
 
-Một lỗi Jackson/validation không phải lỗi Tomcat core, nhưng có thể chỉ lộ khi framework nâng để tương thích Servlet API mới.
+Never use unbounded memory buffers. Cap payload sizes, queue depths, per-user connections, and concurrent sessions based on capacity.
 
-### 10.5. JDBC, JNDI và transaction integrations
+### 9.6. Close Codes and Reconnects
 
-Nếu DataSource do Tomcat JNDI quản lý, kiểm tra JDBC driver và pool classloader. Nếu application tự quản pool, kiểm tra driver trong WAR. Kiểm tra transaction manager, connection lifecycle và cleanup sau undeploy. Không copy driver nhiều phiên bản vào cả common lib và WEB-INF/lib nếu không có lý do rõ.
+Test normal close, abnormal close, server shutdown, client network drop, idle timeout, authentication expiry, and deployment restarts. Clients must distinguish reconnectable from permanent failures, apply exponential backoff with jitter, and avoid reconnect storms when a cluster restarts.
 
-### 10.6. Logging bridges và bindings
+### 9.7. Session Affinity and Clustering
 
-Kiểm tra SLF4J API/implementation, JULI bridge, Log4j2/Logback và version alignment. Duplicate bindings có thể khiến logs biến mất hoặc đổ về sink khác; log classloader conflict có thể làm startup fail. Xác nhận logs từ JSP compilation và WebSocket lifecycle vẫn tới đúng nơi.
+A WebSocket connection is a long-lived connection pinned to one node. The LB usually picks a node at handshake; once upgraded, that socket stays on that node. If session or application state resides in node heap, reconnecting to another node loses state. Test sticky sessions, external session stores, cluster broadcasts, and node failures against the real architecture.
 
-### 10.7. Framework support matrix
+## 10. Verifying Servlet, Security, and Framework Libraries
 
-Trước khi đổi Tomcat, xác định:
+Many Tomcat upgrade bugs appear not in JSP or WebSocket APIs directly, but inside libraries depending on them.
 
-| Thành phần | Bằng chứng cần có |
+### 10.1. Servlet Filters, Listeners, and Initializers
+
+Audit every class implementing `Filter`, `ServletContextListener`, `HttpSessionListener`, `ServletContainerInitializer`, and `WebApplicationInitializer`:
+
+- Do imports use the right `javax`/`jakarta` namespace?
+- Are method signatures compatible with the Servlet version?
+- Are annotation scanning and `web.xml` registrations duplicated?
+- Did filter ordering or dispatcher types change?
+- Do startup/shutdown hooks work across redeploys?
+
+A Filter that compiles cleanly yet fails to scan/register can silently drop security enforcement while the app still returns 200.
+
+### 10.2. Security Frameworks
+
+Check Spring Security or matching frameworks against target Tomcat's Servlet baseline. Test login/logout, session fixation protection, CSRF, CORS, forwarded headers, authentication entry points, authorization matchers, and async dispatches.
+
+If a security filter depends on an old Servlet API, upgrade the framework/dependency per the support matrix; never bundle both `javax.servlet-api` and `jakarta.servlet-api` in the WAR "just in case."
+
+### 10.3. Authentication, SSO, and Container-Managed Security
+
+If the app uses FORM/BASIC auth, JASPIC, custom Realms, SSO valves, or identity integrations, check API versions and vendor support. Tomcat 10.1 implements Jakarta Authentication 3.0; Tomcat 11 upgrades to 3.1. Custom auth modules may depend on changed namespaces or APIs.
+
+### 10.4. JSON, Validation, and Serialization
+
+Test:
+
+- JSON requests/responses with Unicode, dates, enums, and nulls.
+- Validation annotations and message bundles.
+- Java records/generics/reflection if used by frameworks.
+- Session state or WebSocket payload serialization.
+- Backward compatibility of message schemas across nodes.
+
+A Jackson/validation bug is not a Tomcat core bug, yet can surface when frameworks upgrade for a new Servlet API.
+
+### 10.5. JDBC, JNDI, and Transaction Integrations
+
+If Tomcat JNDI manages DataSources, verify JDBC driver and pool classloaders. If the app manages its own pool, inspect drivers inside the WAR. Verify transaction managers, connection lifecycles, and undeploy cleanup. Avoid placing multiple driver versions in both common lib and `WEB-INF/lib` without explicit reason.
+
+### 10.6. Logging Bridges and Bindings
+
+Check SLF4J API/implementations, JULI bridges, Log4j2/Logback, and version alignment. Duplicate bindings can drop logs or route them to unexpected sinks; log classloader conflicts can break startup. Confirm logs from JSP compilation and WebSocket lifecycles reach the right destination.
+
+### 10.7. Framework Support Matrix
+
+Before changing Tomcat, confirm:
+
+| Component | Required Evidence |
 |---|---|
-| Spring Boot / Spring Framework | Phiên bản hỗ trợ target Servlet/JDK |
-| Spring Security | Hỗ trợ namespace và servlet baseline |
-| Hibernate/JPA provider | Hỗ trợ JDK/framework/Jakarta namespace |
-| JSF/CDI/JAX-RS nếu có | Container integration và spec level |
-| JSTL/tag libraries | Jakarta Tags 3.0 hoặc phiên bản phù hợp |
-| WebSocket framework | Jakarta WebSocket 2.1/2.2 phù hợp |
+| Spring Boot / Spring Framework | Version supporting target Servlet/JDK |
+| Spring Security | Namespace and servlet baseline support |
+| Hibernate/JPA provider | JDK/framework/Jakarta namespace support |
+| JSF/CDI/JAX-RS if used | Container integration and spec level |
+| JSTL/tag libraries | Jakarta Tags 3.0 or matching version |
+| WebSocket framework | Matching Jakarta WebSocket 2.1/2.2 |
 | JDBC driver | JDK/TLS/DB support |
-| Agent/monitoring | Tomcat/JDK bytecode instrumentation support |
+| Agents/monitoring | Tomcat/JDK bytecode instrumentation support |
 
-Không suy compatibility từ một thư viện compile thành công. Kiểm vendor release notes, test matrix và runtime integration.
+Never infer compatibility from a single library compiling. Check vendor release notes, test matrices, and runtime integration.
 
-## 11. Tự động kiểm tra WAR trước khi deploy
+## 11. Automating WAR Checks Before Deployment
 
-### 11.1. Xem nội dung WAR
+### 11.1. Inspecting WAR Contents
 
 ~~~sh
 jar tf target/orders.war
 ~~~
 
-Kiểm tra:
+Check:
 
 ~~~text
 WEB-INF/classes/
 WEB-INF/lib/
-WEB-INF/web.xml (nếu có)
+WEB-INF/web.xml (if present)
 WEB-INF/tags/
-WEB-INF/*.tld (nếu ứng dụng có TLD)
+WEB-INF/*.tld (if the app uses TLDs)
 META-INF/
 ~~~
 
-Tìm JSTL API/implementation, custom tag libraries, framework JARs và các API có nguy cơ duplicate.
+Look for JSTL API/implementation, custom tag libraries, framework JARs, and duplicate-risk APIs.
 
-### 11.2. Tìm package legacy
+### 11.2. Detecting Legacy Packages
 
-Có thể giải nén WAR vào thư mục build tạm và scan bytecode/resources:
+Extract the WAR into a temporary build directory and scan bytecode/resources:
 
 ~~~sh
 jdeps --recursive --ignore-missing-deps extracted/WEB-INF/lib/example.jar
 ~~~
 
-Không chỉ grep chuỗi javax trong binary archive rồi fail ngay; javax.sql, javax.naming, javax.crypto vẫn là Java SE. Rule scanner cần allowlist package Java SE và tập trung vào Jakarta specifications đã chuyển namespace.
+Do not grep `javax` strings in a binary archive and fail immediately; `javax.sql`, `javax.naming`, and `javax.crypto` remain Java SE. Scanner rules should allowlist Java SE packages and target Jakarta specifications that changed namespaces.
 
-### 11.3. Kiểm tra API classes không bị đóng nhầm
+### 11.3. Checking API Classes Are Not Mispackaged
 
-Trong WAR target Tomcat 10.1, inspect WEB-INF/lib để tìm:
+In a WAR targeting Tomcat 10.1, inspect `WEB-INF/lib` for:
 
-- javax.servlet-api hoặc servlet-api legacy.
-- jakarta.servlet-api khác version container.
-- jakarta.servlet.jsp-api / jakarta.el-api không phù hợp.
-- jakarta.websocket server API duplicate.
-- tomcat-embed-core, tomcat-embed-jasper hoặc Jasper khác version nếu không phải executable WAR layout được chủ đích hỗ trợ.
+- `javax.servlet-api` or legacy `servlet-api`.
+- `jakarta.servlet-api` mismatched with the container version.
+- Mismatched `jakarta.servlet.jsp-api` / `jakarta.el-api`.
+- Duplicate `jakarta.websocket` server API.
+- `tomcat-embed-core`, `tomcat-embed-jasper`, or different Jasper versions unless using an intentionally supported executable WAR layout.
 
-Nếu ứng dụng dùng executable WAR, cần hiểu riêng WEB-INF/lib-provided. Không đánh dấu lỗi chỉ vì thấy embedded container trong lib-provided của executable archive; kiểm tra mode triển khai.
+For executable WARs, handle `WEB-INF/lib-provided` distinctly. Do not flag embedded container JARs inside `lib-provided` of an executable archive as errors; verify the deployment mode.
 
-### 11.4. Dependency convergence
+### 11.4. Dependency Convergence
 
-Với Maven:
+With Maven:
 
 ~~~sh
 ./mvnw dependency:tree -Dverbose
 ./mvnw dependency:analyze
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~sh
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency jakarta.websocket --configuration runtimeClasspath
 ~~~
 
-Kiểm tra version mediation và dependency exclusions. Một module có thể compile với API 6.1 trong khi WAR runtime lại kéo API 6.0 hoặc ngược lại.
+Inspect version mediation and dependency exclusions. One module might compile against API 6.1 while the runtime WAR resolves API 6.0 or vice versa.
 
-### 11.5. Scan descriptors và TLD
+### 11.5. Scanning Descriptors and TLDs
 
-Đọc web.xml, web-fragment.xml, TLD và JSP imports. Xác nhận schema version, namespace, listener/filter mappings, taglib URI và Servlet version metadata. Nếu Tomcat JarScanner có tldSkip/pluggabilitySkip tùy chỉnh, test các JAR bị skip có chứa TLD/SCI hay không.
+Inspect `web.xml`, `web-fragment.xml`, TLDs, and JSP imports. Confirm schema versions, namespaces, listener/filter mappings, taglib URIs, and Servlet version metadata. If Tomcat `JarScanner` uses custom `tldSkip`/`pluggabilitySkip`, test whether skipped JARs hold TLDs/SCIs.
 
-### 11.6. Kiểm tra license và provenance
+### 11.6. Checking Licenses and Provenance
 
-Nâng library có thể kéo thêm implementation/transitive dependencies. Kiểm tra license obligations, SBOM, vulnerability advisories, artifact origin và checksum. Không lấy một JAR tải thủ công không có provenance rồi đặt vào WEB-INF/lib để vượt dependency resolution.
+Upgrading libraries can introduce new implementations or transitive dependencies. Check license obligations, SBOMs, vulnerability advisories, artifact provenance, and checksums. Never drop manually downloaded JARs lacking provenance into `WEB-INF/lib` to bypass dependency resolution.
 
-### 11.7. Đầu ra kiểm kê nên có
+### 11.7. Recommended Inventory Output
 
 ~~~text
 target-tomcat: 10.1.x
@@ -759,158 +759,158 @@ jstl-api-and-impl: <present if used>
 custom-tomcat-integrations: <reviewed list>
 ~~~
 
-Các giá trị trong ngoặc nhọn là placeholder của báo cáo CI, không phải nội dung để commit như kết quả thật.
+Angle-bracket values are CI report placeholders, not static strings to commit as real results.
 
-## 12. Thiết kế regression test cho JSP và WebSocket
+## 12. Designing Regression Tests for JSP and WebSocket
 
-Một bộ test chỉ compile Java classes không đủ. JSP được Jasper biên dịch theo cơ chế riêng; WebSocket cần handshake và kết nối hai chiều; TLD và ServletContainerInitializer được phát hiện trong quá trình scan/deploy.
+Tests that only compile Java classes are insufficient. JSPs are compiled separately by Jasper; WebSockets require handshakes and bidirectional connections; TLDs and `ServletContainerInitializer`s are discovered during scanning/deployment.
 
-### 12.1. Test matrix
+### 12.1. Test Matrix
 
-| Test layer | JSP | WebSocket | Library/API |
+| Test Layer | JSP | WebSocket | Libraries/APIs |
 |---|---|---|---|
-| Compile/build | JSPC, tag handlers, EL functions | Endpoint/client imports | Compile source và dependency resolution |
-| Archive inspection | TLD, tag JARs, generated classes | API/server/client artifacts | WEB-INF/lib và duplicate API |
-| Container startup | Jasper initializer/TLD scan | WebSocket SCI/endpoint scan | Servlet filters/listeners/SCI |
+| Compile/build | JSPC, tag handlers, EL functions | Endpoint/client imports | Source compilation and dependency resolution |
+| Archive inspection | TLDs, tag JARs, generated classes | API/server/client artifacts | `WEB-INF/lib` and duplicate APIs |
+| Container startup | Jasper initializer/TLD scan | WebSocket SCI/endpoint scan | Servlet filters/listeners/SCIs |
 | Functional | Render pages, includes, forms | 101, send/receive, ping/pong | Auth, serialization, JNDI, logging |
-| Negative | Missing tag, malformed EL trong test | Bad Origin, auth fail, oversized frame | Wrong classpath/version |
-| Load/soak | JSP compilation/warm cache | Concurrent sessions/reconnect | Heap, classloader, thread/pool |
-| Redeploy | Recompile và cache cleanup | Session close/resource cleanup | Listener/filter lifecycle |
+| Negative | Missing tag, malformed EL in tests | Bad Origin, auth fail, oversized frame | Wrong classpath/version |
+| Load/soak | JSP compilation/warm cache | Concurrent sessions/reconnects | Heap, classloader, threads/pools |
+| Redeploy | Recompile and cache cleanup | Session close/resource cleanup | Listener/filter lifecycles |
 
-### 12.2. So sánh baseline và target
+### 12.2. Comparing Baseline and Target
 
-Giữ một môi trường baseline chạy Tomcat hiện tại và một môi trường target chạy Tomcat mới. Cùng một WAR/dependency set nếu migration chưa bắt buộc thay app; nếu phải đổi namespace hoặc framework, lưu rõ artifact version nào thuộc mỗi test run.
+Maintain a baseline environment on the current Tomcat and a target environment on the new Tomcat. Use the exact same WAR/dependency set unless migration requires application changes; if namespace or framework updates are required, record which artifact version corresponds to each test run.
 
-So sánh:
+Compare:
 
 - Compile/test results.
-- JSP compile time và first-request latency.
-- HTTP status/body và rendered DOM snapshots.
+- JSP compile duration and first-request latency.
+- HTTP status/body and rendered DOM snapshots.
 - WebSocket handshake success, message round-trip, close codes.
-- Session count, connection count, CPU, heap, GC và thread usage.
+- Session counts, connection counts, CPU, heap, GC, and thread usage.
 - Startup/deploy/redeploy duration.
-- Logs/errors/warnings và security behavior.
+- Logs/errors/warnings and security behavior.
 
-Không so chỉ một screenshot của trang chủ; cần danh sách route và state dữ liệu có thể lặp lại.
+Never compare just a home page screenshot; maintain a repeatable catalog of routes and data fixtures.
 
-### 12.3. JSP regression catalog
+### 12.3. JSP Regression Catalog
 
-Tạo một catalog gồm:
+Build a catalog covering:
 
-1. Mỗi JSP page được route tới từ navigation hoặc controller.
-2. Mỗi tag file/custom tag/TLD được sử dụng.
-3. Static và dynamic includes.
-4. Các JSP có EL expressions phức tạp hoặc custom functions.
-5. Các page dùng JSTL core, formatting, functions, XML hoặc SQL tags nếu có.
-6. Các trang phụ thuộc role, locale, timezone hoặc session state.
-7. Error pages và JSP fragments chỉ xuất hiện trong nhánh ít được dùng.
+1. Every JSP page routed from navigation or controllers.
+2. Every tag file/custom tag/TLD in use.
+3. Static and dynamic includes.
+4. JSPs with complex EL expressions or custom functions.
+5. Pages using JSTL core, formatting, functions, XML, or SQL tags if present.
+6. Pages dependent on role, locale, timezone, or session state.
+7. Error pages and JSP fragments reached only in rare branches.
 
-Với mỗi page, ghi URL, auth role, test fixture, expected status/content type và các nội dung quan trọng cần xác nhận.
+For each page, record URL, auth role, test fixture, expected status/content type, and key rendered assertions.
 
-### 12.4. WebSocket regression catalog
+### 12.4. WebSocket Regression Catalog
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Connect bình thường | Handshake 101 và endpoint đúng |
-| Gửi text | Server nhận và phản hồi đúng schema |
-| Gửi binary | Buffer/decoder và payload integrity |
-| Ping/pong | Connection vẫn sống theo protocol |
-| Close bình thường | Close code/reason và cleanup |
-| Client disconnect | Session registry được dọn |
-| Unauthorized | Handshake hoặc message bị từ chối |
-| Wrong Origin | Chính sách origin được thực thi |
-| Large message | Limit và close behavior đúng |
-| Slow consumer | Backpressure/timeout không gây OOM |
-| Reconnect | Không duplicate subscriptions |
-| Rolling restart | Client reconnect và state recovery theo design |
-| Proxy/WSS | Upgrade, TLS, Host và timeout đúng |
+| Normal connect | 101 handshake and right endpoint |
+| Send text | Server receives and replies per schema |
+| Send binary | Buffers/decoders and payload integrity |
+| Ping/pong | Connection stays alive per protocol |
+| Normal close | Close code/reason and cleanup |
+| Client disconnect | Session registry cleaned up |
+| Unauthorized | Handshake or message rejected |
+| Wrong Origin | Origin policy enforced |
+| Large message | Limits and close behavior accurate |
+| Slow consumer | Backpressure/timeouts prevent OOM |
+| Reconnect | No duplicate subscriptions |
+| Rolling restart | Client reconnect and state recovery per design |
+| Proxy/WSS | Upgrade, TLS, Host, and timeouts accurate |
 
-### 12.5. Test auth tại cả handshake và message
+### 12.5. Testing Auth at Both Handshake and Message Level
 
-Một endpoint có thể xác thực lúc handshake rồi vẫn cần authorization cho từng channel/message. Test token hết hạn khi connection còn mở, user bị disable, role thay đổi và message truy cập tài nguyên ngoài quyền. Không chỉ test connect thành công.
+An endpoint may authenticate during handshake yet still need per-channel/per-message authorization. Test token expiration while connections stay open, disabled users, role changes, and messages targeting unauthorized resources. Do not test connect success alone.
 
-### 12.6. Test nhiều browser/client stacks
+### 12.6. Testing Multiple Browser/Client Stacks
 
-WebSocket client behavior có thể khác nhau về cookies, Origin, subprotocol, compression và reconnect. Kiểm thử browser thực tế, backend client library và proxy path nếu ứng dụng hỗ trợ nhiều loại client.
+WebSocket client behaviors vary across cookies, Origin, subprotocols, compression, and reconnects. Test real browsers, backend client libraries, and proxy paths if multiple client classes are supported.
 
-## 13. Migration từ Tomcat 9 lên Tomcat 10+
+## 13. Migrating from Tomcat 9 to Tomcat 10+
 
-Nâng Tomcat 9 lên 10 không chỉ là thay distribution. Thay đổi lớn nhất là namespace APIs từ javax sang jakarta; các JAR đã compile với Java EE 8 có thể không tương thích binary với Jakarta APIs.
+Upgrading Tomcat 9 to 10 is not merely swapping distributions. The biggest shift is moving API namespaces from `javax` to `jakarta`; JARs compiled against Java EE 8 are generally binary-incompatible with Jakarta APIs.
 
-### 13.1. Chia migration thành hai công việc
+### 13.1. Split Migration into Two Workstreams
 
-1. **Platform migration:** Tomcat, JDK, Servlet/JSP/EL/WebSocket APIs, server configuration, connectors và deployment model.
-2. **Application migration:** source code, third-party libraries, JSP/taglibs, WebSocket endpoints, descriptors và framework versions.
+1. **Platform migration:** Tomcat, JDK, Servlet/JSP/EL/WebSocket APIs, server configuration, connectors, and deployment model.
+2. **Application migration:** source code, third-party libraries, JSP/taglibs, WebSocket endpoints, descriptors, and framework versions.
 
-Giữ hai loại thay đổi riêng trong kế hoạch và commit/test results để có thể xác định lỗi thuộc platform hay application.
+Keep both change tracks distinct in plans, commits, and test results so bugs can be isolated to platform vs. application.
 
-### 13.2. Dùng Tomcat Migration Tool như một trợ giúp
+### 13.2. Using Tomcat Migration Tool as an Aid
 
-Apache cung cấp Tomcat Migration Tool for Jakarta EE để chuyển đổi một số Java EE application artifacts sang Jakarta namespace. Tomcat cũng hỗ trợ legacyAppBase deployment flow trong những cấu hình phù hợp. Công cụ có thể hữu ích với class files, descriptors và resources được hỗ trợ.
+Apache provides the Tomcat Migration Tool for Jakarta EE to convert certain Java EE application artifacts to the Jakarta namespace. Tomcat also supports the `legacyAppBase` deployment flow in matching configurations. The tool can help with supported class files, descriptors, and resources.
 
-Nhưng migration tool không thay thế:
+However, the migration tool does not replace:
 
-- Nâng framework/dependencies lên bản Jakarta-compatible.
-- Sửa reflection strings, external configuration, custom scripts và code sinh động.
-- Thay thế thư viện đã ngừng hỗ trợ.
-- Xác minh JSP/TLD/JSTL và WebSocket.
-- Kiểm tra API methods bị loại bỏ hoặc behavior thay đổi.
+- Upgrading frameworks/dependencies to Jakarta-compatible releases.
+- Fixing reflection strings, external configs, custom scripts, and dynamic code.
+- Replacing unmaintained libraries.
+- Verifying JSP/TLD/JSTL and WebSocket.
+- Checking removed API methods or behavioral changes.
 - Functional/security/load tests.
 
-Luôn lưu artifact gốc và kết quả convert riêng; không ghi đè source WAR duy nhất.
+Always store the original artifact and converted output separately; never overwrite the sole source WAR.
 
-### 13.3. Quy trình migration đề xuất
+### 13.3. Recommended Migration Workflow
 
-1. Kiểm kê tất cả WARs, JSPs, tag libraries, WebSocket endpoints và dependencies.
-2. Chọn target Tomcat/JDK và lập specification matrix.
-3. Nâng framework và thư viện có bản Jakarta-compatible.
-4. Chuyển source imports, descriptors, annotations, TLD và JSP tag handlers.
-5. Build lại WAR với target API; không dựa vào binary cũ.
-6. Chạy static scans và dependency convergence.
-7. Precompile JSP bằng Jasper của target Tomcat.
-8. Deploy sandbox và chạy Servlet/JSP/WebSocket regression suite.
-9. Test JNDI/security/proxy/TLS/session/monitoring.
-10. Canary, đo SLO, giữ rollback artifact/config và rollout theo batch.
+1. Inventory all WARs, JSPs, tag libraries, WebSocket endpoints, and dependencies.
+2. Select target Tomcat/JDK and build the specification matrix.
+3. Upgrade frameworks and libraries that publish Jakarta-compatible releases.
+4. Migrate source imports, descriptors, annotations, TLDs, and JSP tag handlers.
+5. Rebuild WARs against target APIs rather than relying on old binaries.
+6. Run static scans and dependency convergence.
+7. Precompile JSPs with target Tomcat's Jasper.
+8. Deploy to sandbox and run Servlet/JSP/WebSocket regression suites.
+9. Test JNDI/security/proxy/TLS/sessions/monitoring.
+10. Canary, track SLOs, retain rollback artifacts/configs, and roll out in batches.
 
-### 13.4. Không copy server.xml giữa major versions một cách máy móc
+### 13.4. Do Not Mechanically Copy `server.xml` Across Major Versions
 
-Migration guide Tomcat khuyến nghị bắt đầu từ configuration mặc định của bản Tomcat mới khi chuyển major version, sau đó áp dụng lại các cấu hình cần thiết. Các Connector attributes, Host/Context defaults, TLS options và deprecated settings có thể thay đổi.
+Tomcat migration guides recommend starting from the new Tomcat's default configuration on major version transitions, then reapplying needed customizations. Connector attributes, Host/Context defaults, TLS options, and deprecated settings can change.
 
-Đây là phần nâng cấp container configuration, song song với kiểm tra JSP/WebSocket/library. Không dùng một server.xml cũ làm chứng cứ rằng mọi defaults đã tương thích.
+This belongs to container configuration upgrading alongside JSP/WebSocket/library checks. Never use an old `server.xml` as proof that all defaults remain compatible.
 
-## 14. Migration từ Tomcat 10.1 lên Tomcat 11
+## 14. Migrating from Tomcat 10.1 to Tomcat 11
 
-Tomcat 11 dùng Servlet 6.1, Pages 4.0, EL 6.0 và WebSocket 2.2, yêu cầu Java 17 trở lên. Đây là một lần nâng specification APIs ngay cả khi namespace vẫn là jakarta.*.
+Tomcat 11 uses Servlet 6.1, Pages 4.0, EL 6.0, and WebSocket 2.2, requiring Java 17 or later. This is a specification API upgrade even though the namespace stays `jakarta.*`.
 
-### 14.1. Không có namespace change nhưng vẫn có binary breaks
+### 14.1. No Namespace Change, Yet Binary Breaks Still Exist
 
-Một ứng dụng đã dùng jakarta.* không tự động tương thích với Tomcat 11. Migration guide nêu các API deprecated trong Servlet 6.0/JSP 3.1/EL 5.0 đã bị loại bỏ ở các phiên bản tiếp theo. Thư viện gọi những method đó có thể compile fail hoặc NoSuchMethodError.
+An application already using `jakarta.*` is not automatically compatible with Tomcat 11. Migration guides document that APIs deprecated in Servlet 6.0/JSP 3.1/EL 5.0 were removed in the next versions. Libraries calling those methods can fail compilation or throw `NoSuchMethodError`.
 
-### 14.2. Kiểm tra các thay đổi cần chú ý
+### 14.2. Notable Changes to Verify
 
-- Java 17 là baseline.
-- Servlet 6.1 thay đổi/clarify một số request, header và parameter parsing behaviors.
-- Pages 4.0 loại bỏ các APIs deprecated từ 3.1.
-- EL 6.0 loại bỏ các APIs deprecated từ 5.0.
-- WebSocket 2.2 có các thay đổi về API/security integration.
-- Tomcat internal APIs không binary-compatible hoàn toàn.
-- Support SecurityManager đã bị loại khỏi Tomcat 11.
+- Java 17 is the baseline.
+- Servlet 6.1 alters/clarifies several request, header, and parameter parsing behaviors.
+- Pages 4.0 removes APIs deprecated in 3.1.
+- EL 6.0 removes APIs deprecated in 5.0.
+- WebSocket 2.2 introduces API/security integration changes.
+- Tomcat internal APIs are not fully binary-compatible.
+- `SecurityManager` support was removed from Tomcat 11.
 
-### 14.3. Test compile lại toàn bộ JSP và custom tags
+### 14.3. Recompile and Test All JSPs and Custom Tags
 
-Một JSP precompiled từ Tomcat 10.1 không nên được coi là artifact portable sang Tomcat 11. Chạy JSPC/precompile bằng target Jasper, compile generated classes, deploy WAR mới và test lại mọi JSP route.
+JSPs precompiled on Tomcat 10.1 should not be treated as portable artifacts for Tomcat 11. Run JSPC/precompile using target Jasper, compile generated classes, deploy the new WAR, and re-test every JSP route.
 
-### 14.4. Test WebSocket client configuration
+### 14.4. Verify WebSocket Client Configuration
 
-Tomcat 10.1 WebSocket 2.1 đã có thay đổi packaging API và cách cấu hình SSLContext cho client. Một số cách cấu hình TLS cũ qua user properties bị deprecated và được loại bỏ trong Tomcat 11. Nếu ứng dụng tự tạo WebSocket client, kiểm tra API ClientEndpointConfig.getSSLContext và hostname verification, truststore, authentication.
+Tomcat 10.1 WebSocket 2.1 altered API packaging and client `SSLContext` configuration. Older TLS setup approaches via user properties were deprecated and removed in Tomcat 11. If the app creates outbound WebSocket clients, verify `ClientEndpointConfig.getSSLContext`, hostname verification, truststores, and authentication.
 
-### 14.5. Custom Tomcat components
+### 14.5. Custom Tomcat Components
 
-Nếu có custom Valve, Realm, LifecycleListener, protocol handler, WebSocket extension hoặc code import Catalina internals, compile và test riêng trên Tomcat 11. Không dùng kết quả của WAR regression để suy ra custom server extension cũng tương thích.
+If you have custom Valves, Realms, `LifecycleListener`s, protocol handlers, WebSocket extensions, or code importing Catalina internals, compile and test them separately on Tomcat 11. Never infer custom server extension compatibility from WAR regression results.
 
-## 15. Kiểm thử Tomcat trong CI và staging
+## 15. Testing Tomcat in CI and Staging
 
-### 15.1. Pipeline gợi ý
+### 15.1. Suggested Pipeline
 
 ~~~mermaid
 flowchart LR
@@ -925,198 +925,198 @@ flowchart LR
     A --> B --> C --> D --> E --> F --> G --> H
 ~~~
 
-### 15.2. Test container phải dùng đúng version
+### 15.2. Test Containers Must Match the Exact Version
 
-CI nên chạy target Tomcat version và JDK giống môi trường staging/production dự kiến. Nếu production dùng external CATALINA_BASE config, JNDI resources, reverse proxy và custom libraries, test integration phải mô phỏng các thành phần quan trọng này.
+CI should run the planned target Tomcat version and JDK matching staging/production. Where production uses external `CATALINA_BASE` configs, JNDI resources, reverse proxies, and custom libraries, integration tests must emulate those key components.
 
-Một embedded Tomcat test trong Spring Boot không thay thế deployment test trên Tomcat standalone nếu production chạy external container.
+An embedded Tomcat test in Spring Boot does not replace standalone Tomcat deployment tests if production runs an external container.
 
-### 15.3. Test JSP cold start và warm request
+### 15.3. Test JSP Cold Start and Warm Requests
 
-Đo:
+Measure:
 
-- First request sau deploy khi JSP chưa compile.
-- Request tiếp theo khi servlet class đã loaded.
-- First request sau khi xóa work cache trong sandbox.
-- JSP có includes/custom tags/JSTL phức tạp.
-- Lỗi compile được trả về/log như thế nào.
+- First request after deployment before JSPs are compiled.
+- Subsequent requests once servlet classes are loaded.
+- First request after clearing the `work` cache in a sandbox.
+- JSPs with complex includes/custom tags/JSTL.
+- How compilation errors are returned/logged.
 
-Không dùng warm request duy nhất để kết luận Jasper compile đã ổn sau upgrade.
+Never rely on warm requests alone to conclude Jasper compilation is healthy post-upgrade.
 
-### 15.4. Test WebSocket qua proxy thật
+### 15.4. Test WebSocket Through a Real Proxy
 
-Chạy test client từ đường mạng giống browser/client thực, qua load balancer/Ingress/reverse proxy. Đo handshake success, message latency, disconnect reasons, idle timeout và reconnect. Test trực tiếp tới Tomcat chỉ là một test layer.
+Run test clients over a path resembling real browsers/clients through load balancers/Ingress/reverse proxies. Measure handshake success, message latency, disconnect reasons, idle timeouts, and reconnects. Direct-to-Tomcat tests cover only one layer.
 
-### 15.5. Test redeploy và shutdown
+### 15.5. Test Redeploy and Shutdown
 
-Thực hiện nhiều vòng undeploy/redeploy trên staging:
+Execute multiple undeploy/redeploy cycles in staging:
 
-- JSP generated classes được tạo lại đúng.
-- WebSocket sessions đóng theo policy.
-- Endpoint resources/executors được giải phóng.
-- Classloader cũ không bị giữ bởi static references/common libraries.
-- Thread count, heap/metaspace và open sockets không tăng vô hạn.
+- Generated JSP classes recreate cleanly.
+- WebSocket sessions close per policy.
+- Endpoint resources/executors are released.
+- Old classloaders are not retained by static references/common libraries.
+- Thread counts, heap/metaspace, and open sockets do not grow unbounded.
 
-### 15.6. Test mixed-version rolling deployment
+### 15.6. Test Mixed-Version Rolling Deployments
 
-Nếu hai phiên bản WAR cùng chạy trong một khoảng thời gian:
+When two WAR versions run concurrently during a window:
 
-- JSON/REST contract giữa versions phải tương thích.
-- WebSocket message schema và close/reconnect behavior phải tương thích.
-- Session serialization không được phụ thuộc class không tương thích.
-- Shared database schema migration cần backward-compatible.
-- Client có thể reconnect tới node mới mà không mất state ngoài dự kiến.
+- JSON/REST contracts across versions must be compatible.
+- WebSocket message schemas and close/reconnect behaviors must be compatible.
+- Session serialization must not depend on incompatible classes.
+- Shared database schema migrations must remain backward-compatible.
+- Clients can reconnect to new nodes without unintended state loss.
 
-### 15.7. Không chỉ chạy test một lần
+### 15.7. Do Not Run Tests Just Once
 
-JSP compilation, WebSocket reconnect và classloader leaks có thể phụ thuộc thời điểm. Chạy repeat tests/soak tests đủ lâu để bắt các vấn đề lifecycle và idle timeout. Tần suất phải phù hợp môi trường, không tạo load không cần thiết lên shared staging.
+JSP compilation, WebSocket reconnects, and classloader leaks can be timing-sensitive. Run repeat and soak tests long enough to surface lifecycle and idle-timeout issues. Match frequency to the environment without overloading shared staging systems.
 
-## 16. Ma trận troubleshooting JSP và Jasper
+## 16. JSP and Jasper Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân ưu tiên | Bằng chứng/hướng kiểm tra |
+| Symptom | Top Causes | Evidence/Inspection Direction |
 |---|---|---|
-| JSP trả 500 ngay lần đầu | Jasper compile error, missing import/API | Catalina/Jasper stack trace, generated source |
-| JSP chạy trước upgrade, fail sau | JSP/Pages/EL API change | Recompile toàn bộ JSP trên target |
-| Unable to find taglib / URI cannot be resolved | TLD không scan, JSTL thiếu API/implementation | WEB-INF/lib, TLD, JarScanner filters |
-| NoClassDefFoundError jakarta.servlet.jsp.jstl | Thiếu JSTL API hoặc impl | Dependency tree và archive |
-| ClassCastException giữa javax/jakarta | Mixed namespace libraries | Scan bytecode, thay dependency |
-| EL expression không resolve | EL version/unknown identifier/property mismatch | Compile + render assertions |
-| JSP báo UnsupportedClassVersionError | Generated servlet bytecode mới hơn JVM | Jasper compiler target/JDK runtime |
-| JSP compile chậm sau deploy | Cold compilation, nhiều TLD/JAR scan | Startup/first-request metrics, precompile |
-| JSP 404 | Context path/mapping hoặc file deploy sai | Host/Context route, WAR contents |
-| Custom tag state rò giữa requests | Tag handler pooling/state không reset | Concurrent/repeated user tests |
-| JSP source fragment lộ trong error | Debug/source display settings | Jasper error config và security review |
-| JSP generated classes cũ sau upgrade | Work cache reused | Clean test BASE, regenerate |
+| JSP returns 500 on first hit | Jasper compile error, missing import/API | Catalina/Jasper stack trace, generated source |
+| JSP worked before upgrade, fails after | JSP/Pages/EL API change | Recompile all JSPs on target |
+| Unable to find taglib / URI cannot be resolved | TLD not scanned, JSTL missing API/impl | `WEB-INF/lib`, TLD, `JarScanner` filters |
+| `NoClassDefFoundError` `jakarta.servlet.jsp.jstl` | Missing JSTL API or impl | Dependency tree and archive |
+| `ClassCastException` between `javax`/`jakarta` | Mixed namespace libraries | Scan bytecode, replace dependency |
+| EL expression fails to resolve | EL version/unknown identifier/property mismatch | Compile + render assertions |
+| JSP throws `UnsupportedClassVersionError` | Generated servlet bytecode newer than JVM | Jasper compiler target/JDK runtime |
+| Slow JSP compile after deploy | Cold compilation, heavy TLD/JAR scan | Startup/first-request metrics, precompile |
+| JSP 404 | Wrong context path/mapping or deployed file | Host/Context routes, WAR contents |
+| Custom tag state leaks across requests | Tag handler pooling/unreset state | Concurrent/repeated user tests |
+| JSP source fragment exposed in error | Debug/source display settings | Jasper error config and security review |
+| Old generated JSP classes after upgrade | `work` cache reused | Clean test BASE, regenerate |
 
-### 16.1. Phân biệt compile error và classloader error
+### 16.1. Distinguishing Compile Errors from Classloader Errors
 
-JSP compile error thường có thông tin line/source và tên JSP/tag file. Classloader error có thể xuất hiện sau khi JSP đã compile nhưng generated servlet nạp một dependency thiếu hoặc sai version. Cần giữ full cause chain và kiểm tra generated source/classpath.
+JSP compile errors usually report source line numbers and JSP/tag filenames. Classloader errors can appear after JSPs compile when the generated servlet loads a missing or mismatched dependency. Preserve the full cause chain and inspect generated sources/classpaths.
 
-### 16.2. Kiểm tra TLD scanning
+### 16.2. Inspecting TLD Scanning
 
-Nếu JSP báo không tìm thấy taglib:
+If JSP reports a missing taglib:
 
-1. Xác minh API và implementation JAR của tag library có trong WEB-INF/lib.
-2. Kiểm tra TLD thực sự nằm trong JAR hoặc WEB-INF.
-3. Xác minh URI trong JSP khớp URI trong TLD.
-4. Kiểm tra JarScanner tldSkip/tldScan và catalina.properties.
-5. Đọc startup logs để xem TLD scanner có parse lỗi XML hoặc skip JAR không.
+1. Confirm both API and implementation JARs of the tag library exist in `WEB-INF/lib`.
+2. Confirm the TLD actually resides inside the JAR or `WEB-INF`.
+3. Confirm the URI in the JSP matches the URI declared in the TLD.
+4. Check `JarScanner` `tldSkip`/`tldScan` and `catalina.properties`.
+5. Check startup logs to see if the TLD scanner hit XML parse errors or skipped the JAR.
 
-Không sửa URI taglib trước khi biết TLD nào đang cung cấp nó.
+Never edit the taglib URI before knowing which TLD supplies it.
 
-### 16.3. Clean work directory đúng phạm vi
+### 16.3. Scoping `work` Directory Cleanup Safely
 
-Trong sandbox, có thể xóa work cache của Context để buộc Jasper compile lại. Trong production, cần undeploy/drain theo quy trình và xác định chính xác Context/work directory. Không xóa chung CATALINA_BASE/work nếu có nhiều ứng dụng đang chạy.
+In sandboxes, deleting a Context's `work` cache forces Jasper to recompile. In production, undeploy/drain per procedure and identify the exact Context/`work` directory. Never wipe shared `CATALINA_BASE/work` when multiple applications are running.
 
-## 17. Ma trận troubleshooting WebSocket
+## 17. WebSocket Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân ưu tiên | Kiểm tra |
+| Symptom | Top Causes | Checks |
 |---|---|---|
-| HTTP 404 khi mở ws URL | Endpoint không được scan, path/context sai | Endpoint mapping, SCI, Context path |
+| HTTP 404 opening `ws` URL | Endpoint not scanned, wrong path/context | Endpoint mapping, SCI, Context path |
 | HTTP 400/426 | Upgrade headers/version/proxy config | Raw handshake headers |
 | HTTP 401/403 | Auth, Origin, CSRF/security filter | Handshake security policy |
-| HTTP 502/504 | Proxy không hỗ trợ Upgrade hoặc upstream timeout | Proxy logs/upstream path |
-| Handshake 101 nhưng message fail | Endpoint/message handler/serialization | Client-server frame test |
-| Text hoạt động, binary fail | Decoder/buffer/partial handler | Payload type/size/config |
-| Socket đóng sau 30/60 giây | LB/proxy idle timeout | Timeout alignment/heartbeat |
-| Disconnect sau redeploy | Context lifecycle và session close | Close code, endpoint cleanup |
-| WSS fail nhưng WS pass | TLS/SNI/trust/hostname | Certificate verification |
-| Reconnect tạo duplicate subscriptions | Cleanup/idempotency | Session registry and listener logic |
-| Load cao gây OOM | Message buffers/queues/connections | Heap, buffer limits, backpressure |
-| Một node hoạt động, node khác fail | Node config/cert/version/state khác | Per-node config and deployment |
+| HTTP 502/504 | Proxy lacks Upgrade support or upstream timeout | Proxy logs/upstream path |
+| 101 handshake succeeds yet messages fail | Endpoint/message handler/serialization | Client-server frame test |
+| Text works, binary fails | Decoder/buffer/partial handler | Payload type/size/config |
+| Socket closes after 30/60s | LB/proxy idle timeout | Timeout alignment/heartbeat |
+| Disconnect after redeploy | Context lifecycle and session close | Close codes, endpoint cleanup |
+| WSS fails while WS passes | TLS/SNI/trust/hostname | Certificate verification |
+| Reconnect creates duplicate subscriptions | Cleanup/idempotency | Session registry and listener logic |
+| High load triggers OOM | Message buffers/queues/connections | Heap, buffer limits, backpressure |
+| One node works, another fails | Differing node config/cert/version/state | Per-node config and deployment |
 
-### 17.1. Đọc close code
+### 17.1. Reading Close Codes
 
-Ghi close code, reason, initiator và thời điểm. Phân biệt normal closure, going away, protocol error, policy violation, message too big và abnormal closure. Không chỉ log “WebSocket disconnected”; nếu client tự reconnect, có thể che một lỗi liên tục ở server.
+Record close codes, reasons, initiator, and timestamps. Distinguish normal closure, going away, protocol error, policy violation, message too big, and abnormal closure. Never log merely "WebSocket disconnected"; automatic client reconnects can mask persistent server errors.
 
-### 17.2. Timeout ở proxy và Tomcat
+### 17.2. Proxy and Tomcat Timeouts
 
-So sánh proxy upstream read/send timeout, LB idle timeout, Tomcat WebSocket read/write idle timeout và application heartbeat interval. Nếu heartbeat interval lớn hơn idle timeout của LB, connection có thể bị đóng dù Tomcat chưa hết session timeout. Đặt các giá trị dựa trên traffic, capacity và network behavior.
+Compare proxy upstream read/send timeouts, LB idle timeout, Tomcat WebSocket read/write idle timeouts, and application heartbeat intervals. If the heartbeat interval exceeds the LB idle timeout, connections can close even before Tomcat's session timeout expires. Tune values against traffic, capacity, and network behavior.
 
-### 17.3. Test đúng protocol path
+### 17.3. Testing the Real Protocol Path
 
-Không dùng HTTP GET thông thường tới WebSocket endpoint để kết luận WebSocket hỏng. Cần một WebSocket client gửi Upgrade handshake đúng protocol, xác minh 101 rồi gửi/nhận frame. Khi đi qua proxy, test chính public URL/proxy route.
+Never send a plain HTTP GET to a WebSocket endpoint to conclude WebSocket is broken. Use a WebSocket client sending a proper Upgrade handshake, verify 101, then exchange frames. When proxied, test the exact public URL/proxy route.
 
-## 18. Lỗi thư viện và API thường gặp sau upgrade
+## 18. Common Post-Upgrade Library and API Errors
 
-| Exception/triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Exception/Symptom | Common Cause | Resolution |
 |---|---|---|
-| ClassNotFoundException javax.servlet.* | Library legacy chưa migrate | Nâng/thay Jakarta-compatible library |
-| ClassNotFoundException jakarta.* | WAR thiếu dependency hoặc API version sai | Dependency tree và archive inspect |
-| NoSuchMethodError | Compile/runtime API không cùng version | Converge dependencies, rebuild |
-| AbstractMethodError | Implementation cũ không implement method mới | Nâng implementation |
-| LinkageError | Duplicate API/classes hoặc classloader mismatch | Loại trùng JAR, kiểm common lib |
-| ClassCastException giữa cùng tên class | Hai classloader hoặc javax/jakarta type khác nhau | Kiểm source/classloader owner |
-| ServletContainerInitializer không chạy | JAR scan/SCI metadata bị skip | JarScanner, service metadata |
-| Filter/Listener không đăng ký | Annotation/descriptors/SCI mismatch | web.xml, fragments, scan logs |
-| JSTL LoopTag/TagSupport thiếu | API/implementation không tương thích | Dùng Jakarta Tags đúng phiên bản |
-| JSP method deprecated removed | Tomcat target loại API cũ | Sửa code hoặc nâng library |
-| WebSocket Endpoint không được phát hiện | API namespace/SCI/annotation scan | Kiểm endpoint imports và startup logs |
-| Duplicate JSON provider | Nhiều implementations trên classpath | Dependency convergence |
-| Logging binding conflict | Bridge/binding versions trùng | Chỉ giữ cấu hình logging dự kiến |
-| Custom Valve/Realm không load | Dùng Tomcat internal API cũ | Port/compile lại theo Tomcat target |
+| `ClassNotFoundException` `javax.servlet.*` | Unmigrated legacy library | Upgrade/replace with Jakarta-compatible library |
+| `ClassNotFoundException` `jakarta.*` | WAR missing dependency or wrong API version | Dependency tree and archive inspection |
+| `NoSuchMethodError` | Compile/runtime API versions mismatch | Converge dependencies, rebuild |
+| `AbstractMethodError` | Old implementation lacks new method | Upgrade implementation |
+| `LinkageError` | Duplicate APIs/classes or classloader mismatch | Remove duplicate JARs, check common lib |
+| `ClassCastException` with identical class names | Two classloaders or distinct `javax`/`jakarta` types | Inspect source/classloader owners |
+| `ServletContainerInitializer` does not run | JAR scan/SCI metadata skipped | `JarScanner`, service metadata |
+| Filter/Listener unregistered | Annotation/descriptor/SCI mismatch | `web.xml`, fragments, scan logs |
+| JSTL `LoopTag`/`TagSupport` missing | Incompatible API/implementation | Use matching Jakarta Tags version |
+| Deprecated JSP method removed | Target Tomcat removed legacy API | Update code or upgrade library |
+| WebSocket Endpoint undiscovered | API namespace/SCI/annotation scan | Check endpoint imports and startup logs |
+| Duplicate JSON provider | Multiple implementations on classpath | Dependency convergence |
+| Logging binding conflict | Overlapping bridge/binding versions | Keep only intended logging configuration |
+| Custom Valve/Realm fails to load | Uses legacy Tomcat internal APIs | Port/recompile against target Tomcat |
 
-### 18.1. NoSuchMethodError khác ClassNotFoundException
+### 18.1. `NoSuchMethodError` vs. `ClassNotFoundException`
 
-ClassNotFoundException thường cho thấy class cần thiết không có trong classloader. NoSuchMethodError thường có class được load nhưng runtime class không có method mà code đã compile mong đợi. Cả hai đều cần kiểm dependency graph và classloader, nhưng không nên xử lý như cùng một lỗi.
+`ClassNotFoundException` typically means the required class is absent from the classloader. `NoSuchMethodError` means the class loaded, yet the runtime class lacks a method expected at compile time. Both require inspecting dependency graphs and classloaders, though they should not be treated as identical failures.
 
-### 18.2. ClassCastException dù tên class giống nhau
+### 18.2. `ClassCastException` Despite Identical Class Names
 
-Trong Java, type identity gồm tên class và classloader định nghĩa nó. Hai class cùng tên nhưng được nạp bởi webapp loader và common loader có thể không tương thích. Ngoài ra, javax.servlet.Filter và jakarta.servlet.Filter là hai types khác nhau dù cấu trúc method tương tự.
+In Java, type identity consists of the class name plus its defining classloader. Two identically named classes loaded separately by the webapp loader and common loader are incompatible. Additionally, `javax.servlet.Filter` and `jakarta.servlet.Filter` are distinct types despite similar method signatures.
 
-### 18.3. Tìm JAR bị kéo transitively
+### 18.3. Finding Transitively Pulled JARs
 
-Dependency tree thường chỉ ra thư viện nào mang một API cũ vào WAR. Loại bỏ dependency bằng exclusion chỉ khi biết thư viện nào thay thế và test đầy đủ. Exclusion bừa bãi có thể làm mất service provider, JSON provider, tag handler hoặc ServletContainerInitializer.
+Dependency trees typically reveal which library pulls an old API into the WAR. Remove a dependency via exclusions only when you know what replaces it and have full test coverage. Indiscriminate exclusions can break service providers, JSON providers, tag handlers, or `ServletContainerInitializer`s.
 
-## 19. Các anti-pattern trong nâng cấp JSP/WebSocket/API
+## 19. Anti-Patterns in JSP/WebSocket/API Upgrades
 
-### 19.1. Chỉ deploy WAR và xem trang chủ
+### 19.1. Deploying the WAR and Checking Only the Home Page
 
-Trang chủ có thể không dùng JSP/JSTL/WebSocket. Phải test các feature routes và endpoints đặc thù.
+The home page might not exercise JSP/JSTL/WebSocket. Test specialized feature routes and endpoints.
 
-### 19.2. Search/replace mọi javax thành jakarta
+### 19.2. Search/Replacing Every `javax` with `jakarta`
 
-Điều này làm hỏng Java SE packages như javax.sql và javax.naming, đồng thời không cập nhật binary dependencies. Chuyển namespace theo specification, sau đó nâng thư viện và build lại.
+This breaks Java SE packages like `javax.sql` and `javax.naming` while leaving binary dependencies stale. Migrate namespaces by specification, then upgrade libraries and rebuild.
 
-### 19.3. Đưa mọi API JAR vào WEB-INF/lib
+### 19.3. Putting Every API JAR into `WEB-INF/lib`
 
-Container đã cung cấp Servlet/JSP/EL/WebSocket APIs. Đóng duplicate APIs vào WAR tạo classloader conflicts. Xác định runtime owner trước khi chọn scope.
+The container already supplies Servlet/JSP/EL/WebSocket APIs. Bundling duplicate APIs in the WAR causes classloader conflicts. Determine runtime ownership before setting scopes.
 
-### 19.4. Chỉ có JSTL API mà thiếu implementation
+### 19.4. Including Only the JSTL API Without an Implementation
 
-API định nghĩa contracts; implementation cung cấp tag handlers/TLD behavior. Nếu container không cung cấp JSTL, cần package cả hai thành phần tương thích.
+APIs define contracts; implementations provide tag handlers/TLD behavior. When the container does not supply JSTL, package both compatible components.
 
-### 19.5. Bỏ qua TLD scan để tăng tốc
+### 19.5. Skipping TLD Scans to Speed Up Startup
 
-Skip JAR có thể làm startup nhanh nhưng bỏ mất TLD/SCI/web fragments. Profile trước, điều chỉnh danh sách scan có chủ đích và test từng library.
+Skipping JARs can speed up boot while silently dropping needed TLDs/SCIs/web fragments. Profile first, adjust scan lists deliberately, and test every library.
 
-### 19.6. Chỉ test WebSocket handshake
+### 19.6. Testing Only the WebSocket Handshake
 
-HTTP 101 chưa chứng minh message, timeout, close, reconnect và proxy path. Test cả vòng đời session.
+HTTP 101 does not prove messages, timeouts, closes, reconnects, and proxy paths work. Test the entire session lifecycle.
 
-### 19.7. Tăng buffer/timeout không giới hạn
+### 19.7. Increasing Buffers/Timeouts Without Bounds
 
-Tăng WebSocket buffers hoặc session timeout có thể tăng memory usage và giữ connection chết lâu hơn. Đặt giới hạn và test slow clients.
+Raising WebSocket buffers or session timeouts can spike memory usage and hold dead connections longer. Set explicit limits and test slow clients.
 
-### 19.8. Dùng Tomcat migration tool như phép bảo đảm
+### 19.8. Treating the Tomcat Migration Tool as a Guarantee
 
-Tool hỗ trợ chuyển một số artifacts, không tự nâng framework hoặc sửa logic. Compile và regression test vẫn bắt buộc.
+The tool assists with converting some artifacts, not upgrading frameworks or fixing logic. Compilation and regression tests remain mandatory.
 
-### 19.9. Giữ JSP generated classes từ Tomcat cũ
+### 19.9. Retaining Pre-Upgrade Generated JSP Classes
 
-Generated servlets phụ thuộc Jasper/API target. Regenerate/recompile khi đổi Tomcat.
+Generated servlets depend on target Jasper/APIs. Regenerate/recompile when changing Tomcat versions.
 
-### 19.10. Copy toàn bộ Tomcat lib sang WAR
+### 19.10. Copying All Tomcat Libs into the WAR
 
-Điều này phá ranh giới container/app, tạo duplicate implementations và làm khó vá bảo mật. Package chỉ thư viện ứng dụng cần.
+This breaks container/app boundaries, creates duplicate implementations, and complicates security patching. Package only libraries needed by the application.
 
-## 20. Runbook khi JSP hoặc WebSocket lỗi sau upgrade
+## 20. Runbook When JSP or WebSocket Fails Post-Upgrade
 
-### Bước 1. Xác định phiên bản thực
+### Step 1. Identify Actual Versions
 
-Ghi Tomcat version, JDK runtime, CATALINA_BASE, WAR checksum, framework/dependency versions và node lỗi. Đảm bảo logs thuộc đúng instance.
+Record Tomcat version, JDK runtime, `CATALINA_BASE`, WAR checksum, framework/dependency versions, and failing node. Confirm logs come from the right instance.
 
-### Bước 2. Phân loại tầng lỗi
+### Step 2. Classify the Failing Layer
 
 - JSP compile/render.
 - TLD/JSTL/EL resolution.
@@ -1124,254 +1124,254 @@ Ghi Tomcat version, JDK runtime, CATALINA_BASE, WAR checksum, framework/dependen
 - WebSocket message/lifecycle.
 - Dependency/classloader/API.
 - Authentication/security.
-- External resources như JNDI/JDBC.
+- External resources like JNDI/JDBC.
 
-### Bước 3. Thu root cause
+### Step 3. Capture Root Cause
 
-Đọc Catalina logs, localhost/context logs và application logs. Giữ exception cause chain, JSP page/line, WebSocket close code và request correlation ID. Không log tokens/cookies/message payload nhạy cảm.
+Read Catalina logs, localhost/context logs, and application logs. Keep the exception cause chain, JSP page/line, WebSocket close code, and request correlation ID. Never log sensitive tokens/cookies/message payloads.
 
-### Bước 4. Kiểm tra WAR
+### Step 4. Inspect the WAR
 
-Xem WEB-INF/lib, WEB-INF/classes, TLDs, descriptors, JSTL API/implementation và duplicate APIs. Kiểm tra đúng artifact đã deploy, không nhầm file cũ hoặc node cũ.
+Check `WEB-INF/lib`, `WEB-INF/classes`, TLDs, descriptors, JSTL API/implementation, and duplicate APIs. Confirm the exact artifact deployed rather than an old file or stale node.
 
-### Bước 5. Compile lại JSP trên target
+### Step 5. Recompile JSPs on Target
 
-Chạy JSPC/precompile bằng Jasper của target Tomcat/JDK. Nếu compile fail, xử lý source/import/TLD/EL trước khi điều tra performance.
+Run JSPC/precompile using target Tomcat/JDK Jasper. If compilation fails, fix source/imports/TLDs/EL before investigating performance.
 
-### Bước 6. Test WebSocket direct và qua proxy
+### Step 6. Test WebSocket Direct and Through Proxy
 
-Test trực tiếp tới Tomcat trước, sau đó test qua LB/Ingress. So status handshake, headers, TLS, message round-trip, timeout và close behavior để khoanh vùng.
+Test directly against Tomcat first, then through LB/Ingress. Compare handshake status, headers, TLS, message round-trips, timeouts, and close behavior to isolate the layer.
 
-### Bước 7. Kiểm dependency graph và classloaders
+### Step 7. Inspect Dependency Graph and Classloaders
 
-Tìm javax/jakarta references, duplicate APIs, NoSuchMethodError và transitive dependency cũ. Xác định JAR thuộc WAR hay common classloader.
+Look for `javax`/`jakarta` references, duplicate APIs, `NoSuchMethodError`, and stale transitive dependencies. Determine whether a JAR lives in the WAR or common classloader.
 
-### Bước 8. So sánh với baseline
+### Step 8. Compare Against Baseline
 
-Chạy cùng test với Tomcat cũ trong sandbox. Nếu chỉ target fail, so specification/API changes, JSP generated classes, JarScanner filters và dependency versions. Không rollback dependency hoặc Tomcat một cách ngẫu nhiên.
+Run the identical test against old Tomcat in a sandbox. If only target fails, diff specification/API changes, generated JSP classes, `JarScanner` filters, and dependency versions. Never roll back dependencies or Tomcat randomly.
 
-### Bước 9. Khôi phục theo blast radius nhỏ
+### Step 9. Recover with Minimal Blast Radius
 
-Nếu lỗi chỉ ở một WAR/feature, cô lập route/traffic hoặc rollback artifact theo quy trình. Nếu lỗi ở shared Tomcat library, đánh giá mọi WAR dùng common classloader. Giữ sessions/connection handling phù hợp khi drain.
+If the fault is isolated to one WAR/feature, isolate the route/traffic or roll back the artifact per procedure. If it affects a shared Tomcat library, assess every WAR sharing the common classloader. Preserve clean session/connection draining.
 
-### Bước 10. Re-test và ghi regression
+### Step 10. Re-Test and Record Regression
 
-Sau fix, chạy lại JSP compile, WebSocket lifecycle, API/security tests và redeploy. Ghi root cause cụ thể, thêm test tự động và lưu artifact/config revision.
+After fixing, rerun JSP compilation, WebSocket lifecycle, API/security tests, and redeploys. Document exact root cause, add automated tests, and archive artifact/config revisions.
 
-## 21. Các tình huống sự cố để luyện chẩn đoán
+## 21. Incident Scenarios for Diagnostic Practice
 
-### 21.1. Case A: JSP 500 sau khi nâng Tomcat 9 lên 10.1
+### 21.1. Case A: JSP 500 After Upgrading Tomcat 9 to 10.1
 
-**Bối cảnh:** Ứng dụng deploy được và REST APIs hoạt động, nhưng một trang JSP có custom tag báo ClassNotFoundException.
+**Context:** Application deploys and REST APIs work, yet a JSP page with a custom tag throws `ClassNotFoundException`.
 
-**Dấu hiệu:** Stack trace nhắc javax.servlet.jsp.tagext.TagSupport hoặc một lớp JSTL cũ.
+**Symptom:** Stack trace mentions `javax.servlet.jsp.tagext.TagSupport` or an old JSTL class.
 
-**Nguyên nhân:** WAR vẫn đóng gói thư viện custom tag/JSTL compile theo Java EE namespace. Tomcat 10.1 dùng jakarta.servlet.jsp.tagext.
+**Cause:** The WAR still bundles custom tag/JSTL libraries compiled against the Java EE namespace. Tomcat 10.1 uses `jakarta.servlet.jsp.tagext`.
 
-**Cách xử lý:**
+**Resolution:**
 
-1. Kiểm tra dependency tree và WEB-INF/lib.
-2. Xác định JAR sở hữu custom tag handler.
-3. Nâng implementation lên Jakarta-compatible hoặc migrate source.
-4. Precompile JSP bằng Jasper target.
-5. Test page, includes, tag lifecycle và user isolation.
+1. Inspect dependency tree and `WEB-INF/lib`.
+2. Identify the JAR owning the custom tag handler.
+3. Upgrade the implementation to Jakarta-compatible or migrate source.
+4. Precompile JSPs using target Jasper.
+5. Test pages, includes, tag lifecycles, and user isolation.
 
-### 21.2. Case B: Taglib URI không resolve
+### 21.2. Case B: Taglib URI Fails to Resolve
 
-**Bối cảnh:** Sau khi thay Tomcat, JSP báo không tìm thấy JSTL core tag library.
+**Context:** After swapping Tomcat, JSP reports it cannot locate the JSTL core tag library.
 
-**Dấu hiệu:** API JAR có trong WAR nhưng không có implementation hoặc TLD bị JarScanner skip; hoặc JSP vẫn khai báo URI cũ trong khi library mới không cung cấp mapping mong đợi.
+**Symptom:** The API JAR is in the WAR without an implementation, or the TLD is skipped by `JarScanner`; or the JSP still declares a legacy URI lacking the expected mapping in the new library.
 
-**Cách xử lý:** kiểm API + implementation, TLD contents, URI, JarScanner filters và startup logs. Không copy một file TLD rời vào WEB-INF/lib để che lỗi packaging.
+**Resolution:** verify API + implementation, TLD contents, URI, `JarScanner` filters, and startup logs. Never drop a loose TLD file into `WEB-INF/lib` to mask packaging issues.
 
-### 21.3. Case C: JSP compile thành công nhưng EL output sai
+### 21.3. Case C: JSP Compiles Cleanly Yet EL Output Is Wrong
 
-**Bối cảnh:** Trang trả 200 nhưng một số property không render, hoặc giá trị null/enum/date khác trước.
+**Context:** Page returns 200 yet certain properties fail to render, or null/enum/date values differ from before.
 
-**Nguyên nhân có thể:** EL version change, bean getter visibility, type coercion, custom function signature hoặc property name khác.
+**Possible causes:** EL version change, bean getter visibility, type coercion, custom function signatures, or changed property names.
 
-**Cách xử lý:** tạo fixtures deterministic, assert rendered output/DOM, kiểm EL expressions và custom functions trên target runtime.
+**Resolution:** create deterministic fixtures, assert rendered output/DOM, and test EL expressions and custom functions on the target runtime.
 
-### 21.4. Case D: WebSocket 101 nhưng đóng sau một phút
+### 21.4. Case D: WebSocket Returns 101 Yet Closes After One Minute
 
-**Bối cảnh:** Kết nối thành công qua LB, nhưng client idle khoảng 60 giây thì bị đóng.
+**Context:** Connection succeeds through the LB, yet idle clients close after ~60 seconds.
 
-**Nguyên nhân:** LB/proxy idle timeout ngắn hơn application heartbeat hoặc Tomcat WebSocket idle timeout.
+**Cause:** LB/proxy idle timeout is shorter than the application heartbeat or Tomcat WebSocket idle timeout.
 
-**Cách xử lý:** thu close code/reason, so timeout ở client, LB, proxy và Tomcat; chọn heartbeat interval thấp hơn giới hạn idle nhưng tránh heartbeat storm; kiểm lại qua public path.
+**Resolution:** capture close code/reason, compare client, LB, proxy, and Tomcat timeouts; set a heartbeat interval below the idle limit while avoiding heartbeat storms; re-verify through the public path.
 
-### 21.5. Case E: WebSocket endpoint không được scan
+### 21.5. Case E: WebSocket Endpoint Not Scanned
 
-**Bối cảnh:** WAR start bình thường, nhưng WebSocket path trả 404.
+**Context:** WAR starts normally, yet the WebSocket path returns 404.
 
-**Nguyên nhân:** Endpoint class dùng javax.websocket, API JAR sai scope/version, SCI metadata bị skip hoặc endpoint mapping không được đăng ký.
+**Cause:** Endpoint class uses `javax.websocket`, API JAR has wrong scope/version, SCI metadata is skipped, or endpoint mapping is unregistered.
 
-**Cách xử lý:** scan bytecode/imports, kiểm dependency tree, JarScanner/pluggabilityScan, startup logs và Context path. Test một endpoint tối giản trong WAR target trước khi điều tra proxy.
+**Resolution:** scan bytecode/imports, check dependency tree, `JarScanner`/`pluggabilityScan`, startup logs, and Context path. Test a minimal endpoint inside the target WAR before investigating the proxy.
 
-### 21.6. Case F: Tomcat 11 báo NoSuchMethodError
+### 21.6. Case F: Tomcat 11 Throws `NoSuchMethodError`
 
-**Bối cảnh:** WAR Jakarta chạy trên Tomcat 10.1, nhưng fail trên Tomcat 11.
+**Context:** Jakarta WAR runs on Tomcat 10.1 yet fails on Tomcat 11.
 
-**Nguyên nhân:** Framework hoặc custom library gọi API deprecated đã bị loại bỏ trong Servlet/JSP/EL 6.1/4.0/6.0 hoặc dùng một Tomcat internal method cũ.
+**Cause:** A framework or custom library calls a deprecated API removed in Servlet/JSP/EL 6.1/4.0/6.0 or uses a legacy Tomcat internal method.
 
-**Cách xử lý:** đọc migration guide, compile lại trên target API, nâng thư viện và thay custom internal integrations. Không thêm JAR Tomcat 10.1 vào Tomcat 11 common lib để khôi phục method.
+**Resolution:** read the migration guide, recompile against target APIs, upgrade libraries, and replace custom internal integrations. Never add Tomcat 10.1 JARs into Tomcat 11's common lib to restore removed methods.
 
-### 21.7. Case G: WebSocket chỉ fail trên một node
+### 21.7. Case G: WebSocket Fails on One Node Only
 
-**Bối cảnh:** Một node nhận connections, node khác trả 500/502 hoặc close ngay.
+**Context:** One node accepts connections while another returns 500/502 or closes immediately.
 
-**Nguyên nhân:** WAR/checksum khác, certificate/truststore khác, reverse proxy path khác, dependency drift, memory limits hoặc JNDI/config per-node.
+**Cause:** Differing WAR/checksum, differing certificate/truststore, differing reverse proxy path, dependency drift, memory limits, or per-node JNDI/config.
 
-**Cách xử lý:** so artifact checksum, Tomcat/JDK versions, Context config, certificate, WebSocket settings và logs. Không sửa client retry để che node drift.
+**Resolution:** compare artifact checksums, Tomcat/JDK versions, Context configs, certificates, WebSocket settings, and logs. Never patch client retries to hide node drift.
 
-## 22. Bài thực hành có hướng dẫn
-
-Các bài thực hành chạy trong sandbox/staging với WAR và dữ liệu test, không thay đổi production.
-
-### Bài 1. Lập compatibility matrix
-
-1. Chọn một WAR đang chạy trên Tomcat 9 hoặc 10.1.
-2. Xác định JDK, Servlet, JSP, EL, WebSocket và framework versions.
-3. Liệt kê dependency trực tiếp/transitive và namespace.
-4. Chọn target Tomcat và đối chiếu API levels.
-5. Ghi thư viện nào cần nâng, migrate, thay thế hoặc loại bỏ.
+## 22. Guided Hands-On Exercises
+
+Run these exercises in sandbox/staging with test WARs and test data without touching production.
+
+### Exercise 1. Build a Compatibility Matrix
+
+1. Pick a WAR running on Tomcat 9 or 10.1.
+2. Identify JDK, Servlet, JSP, EL, WebSocket, and framework versions.
+3. List direct/transitive dependencies and namespaces.
+4. Select target Tomcat and cross-reference API levels.
+5. Record which libraries need upgrading, migrating, replacing, or removing.
 
-**Tiêu chí:** có matrix rõ ràng cho từng API và bằng chứng tương thích của từng dependency quan trọng.
+**Criterion:** a clear matrix per API plus compatibility evidence for every critical dependency.
 
-### Bài 2. Kiểm tra JSP/JSTL
+### Exercise 2. Verify JSP/JSTL
 
-1. Chọn JSP có JSTL, custom tag, include và EL expressions.
-2. Xác minh API/implementation JAR trong WAR.
-3. Chạy Jasper JSPC trên target Tomcat.
-4. Deploy WAR và gọi từng page/role.
-5. Assert rendered output, locale/encoding và tag state.
+1. Pick JSPs with JSTL, custom tags, includes, and EL expressions.
+2. Confirm API/implementation JARs inside the WAR.
+3. Run Jasper JSPC on target Tomcat.
+4. Deploy the WAR and request every page/role.
+5. Assert rendered output, locale/encoding, and tag state.
 
-**Tiêu chí:** không còn compile errors, taglib resolution errors hoặc output sai so với baseline.
+**Criterion:** zero compile errors, taglib resolution errors, or output mismatches vs. baseline.
 
-### Bài 3. WebSocket handshake và lifecycle
+### Exercise 3. WebSocket Handshake and Lifecycle
 
-1. Deploy một Jakarta WebSocket endpoint trên Tomcat target.
-2. Dùng WebSocket client test handshake và HTTP 101.
-3. Gửi text/binary, ping/pong và close.
-4. Thử unauthorized Origin/auth, message quá lớn và client disconnect.
-5. Redeploy WAR và xác minh session/resource cleanup.
+1. Deploy a Jakarta WebSocket endpoint on target Tomcat.
+2. Use a WebSocket client to test handshake and HTTP 101.
+3. Exchange text/binary, ping/pong, and close.
+4. Test unauthorized Origin/auth, oversized messages, and client disconnects.
+5. Redeploy the WAR and verify session/resource cleanup.
 
-**Tiêu chí:** handshake, message, authorization, close và reconnect theo contract.
+**Criterion:** handshake, messages, authorization, close, and reconnect satisfy the contract.
 
-### Bài 4. Test qua reverse proxy
+### Exercise 4. Test Through a Reverse Proxy
 
-1. Đưa Tomcat staging sau reverse proxy/Ingress.
-2. Cấu hình proxy chuyển tiếp Upgrade/Connection.
-3. Test WS và WSS qua public URL.
-4. Điều chỉnh idle timeout/heartbeat.
-5. Test node drain và reconnect.
+1. Place staging Tomcat behind a reverse proxy/Ingress.
+2. Configure the proxy to forward `Upgrade`/`Connection`.
+3. Test WS and WSS over the public URL.
+4. Tune idle timeouts/heartbeats.
+5. Test node drain and reconnect.
 
-**Tiêu chí:** không chỉ direct connection mà proxy path thật cũng đạt.
+**Criterion:** not only direct connections, but the real proxy path passes.
 
-### Bài 5. Tìm duplicate API và legacy namespace
+### Exercise 5. Hunt Duplicate APIs and Legacy Namespaces
 
-1. Chạy dependency tree/effective POM.
-2. Inspect WEB-INF/lib và common lib.
-3. Scan bytecode/descriptors để tìm javax.servlet/jsp/el/websocket.
-4. Phân loại javax Java SE và Jakarta specification APIs.
-5. Loại duplicate/migrate dependency rồi chạy lại tests.
+1. Run `dependency:tree`/`effective-pom`.
+2. Inspect `WEB-INF/lib` and common lib.
+3. Scan bytecode/descriptors for `javax.servlet`/`jsp`/`el`/`websocket`.
+4. Separate Java SE `javax` from Jakarta specification APIs.
+5. Eliminate duplicates/migrate dependencies and rerun tests.
 
-**Tiêu chí:** không có duplicate container APIs không được phê duyệt; mọi legacy references có owner và migration plan.
+**Criterion:** no unapproved duplicate container APIs; all legacy references have owners and migration plans.
 
-### Bài 6. Migrate thử Tomcat 10.1 lên 11
+### Exercise 6. Trial Migration from Tomcat 10.1 to 11
 
-1. Dùng branch staging, JDK 17+ và Tomcat 11.
-2. Build WAR mới theo Servlet 6.1/Pages 4.0/EL 6.0/WebSocket 2.2.
-3. Precompile JSP, test taglibs và WebSocket.
-4. Chạy dependency/security tests và custom components.
-5. Ghi API removals và sửa libraries trước canary.
+1. Use a staging branch, JDK 17+, and Tomcat 11.
+2. Build a new WAR targeting Servlet 6.1/Pages 4.0/EL 6.0/WebSocket 2.2.
+3. Precompile JSPs and test taglibs and WebSocket.
+4. Run dependency/security tests and custom components.
+5. Document API removals and fix libraries before canary.
 
-**Tiêu chí:** WAR chạy đúng target, không dựa vào Tomcat internal JARs cũ.
+**Criterion:** WAR runs on exact target without relying on old Tomcat internal JARs.
 
-## 23. Checklist trước khi nâng cấp Tomcat
+## 23. Pre-Upgrade Tomcat Checklist
 
-1. Ghi Tomcat version hiện tại và target version cụ thể, không chỉ major.
-2. Xác nhận JDK tối thiểu và JVM thực chạy service.
-3. Có Servlet/JSP/EL/WebSocket specification matrix.
-4. Kiểm tra nhánh Tomcat có còn được hỗ trợ.
-5. Kiểm tra framework support matrix và release notes.
-6. Inventory tất cả WARs, JSPs, tag files, TLDs và WebSocket endpoints.
-7. Inventory Servlet filters/listeners/initializers và custom Tomcat components.
-8. Lập dependency tree và ghi owner/version cho mọi API quan trọng.
-9. Scan javax/jakarta references, không search/replace mọi javax.
-10. Kiểm tra duplicate servlet/JSP/EL/WebSocket API JARs.
-11. Kiểm tra JSTL API và implementation có đủ, đúng namespace.
-12. Kiểm tra TLD scanning và JarScanner skip lists.
-13. Precompile JSP bằng Jasper của target Tomcat.
-14. Compile lại custom tags, EL functions và generated JSP servlets.
-15. Test JSP routes, role, locale, encoding và output.
-16. Test WebSocket handshake 101 và message round-trip.
-17. Test WebSocket auth, Origin, close, idle timeout và reconnect.
-18. Test WebSocket qua reverse proxy/LB và WSS/TLS.
-19. Test large messages, slow readers, backpressure và connection limits.
-20. Test WebSocket client outbound nếu ứng dụng có sử dụng.
-21. Kiểm tra JDBC/JNDI classloader và dependency placement.
-22. Kiểm tra security frameworks, SSO, filters và authorization.
-23. Kiểm tra logging bridges, JSON/validation/serialization libraries.
-24. Kiểm tra custom Valve/Realm/Listener dùng Tomcat internal APIs.
-25. Inspect WAR layout và checksum artifact.
-26. Deploy trên đúng target Tomcat/JDK trong staging.
-27. Test cold start, warm requests, redeploy và shutdown.
-28. Test nhiều nodes/rolling deployment/session compatibility.
-29. Theo dõi heap, metaspace, threads, open WebSocket sessions và errors.
-30. Có canary, SLO gates, rollback WAR/config và DB compatibility plan.
+1. Record exact current and target Tomcat versions, not just major numbers.
+2. Verify minimum JDK and the actual JVM running the service.
+3. Maintain a Servlet/JSP/EL/WebSocket specification matrix.
+4. Verify the Tomcat branch remains supported.
+5. Check framework support matrices and release notes.
+6. Inventory all WARs, JSPs, tag files, TLDs, and WebSocket endpoints.
+7. Inventory Servlet filters/listeners/initializers and custom Tomcat components.
+8. Generate a dependency tree and record owners/versions for every critical API.
+9. Scan `javax`/`jakarta` references without search/replacing all `javax`.
+10. Check for duplicate Servlet/JSP/EL/WebSocket API JARs.
+11. Confirm JSTL API and implementation are both present and on the right namespace.
+12. Verify TLD scanning and `JarScanner` skip lists.
+13. Precompile JSPs using target Tomcat's Jasper.
+14. Recompile custom tags, EL functions, and generated JSP servlets.
+15. Test JSP routes, roles, locales, encodings, and rendered outputs.
+16. Test WebSocket 101 handshake and message round-trips.
+17. Test WebSocket auth, Origin, close, idle timeout, and reconnect.
+18. Test WebSocket through reverse proxy/LB and WSS/TLS.
+19. Test large messages, slow readers, backpressure, and connection limits.
+20. Test outbound WebSocket clients if used by the application.
+21. Verify JDBC/JNDI classloaders and dependency placement.
+22. Verify security frameworks, SSO, filters, and authorization.
+23. Verify logging bridges, JSON/validation/serialization libraries.
+24. Audit custom Valves/Realms/Listeners using Tomcat internal APIs.
+25. Inspect WAR layout and artifact checksum.
+26. Deploy on exact target Tomcat/JDK in staging.
+27. Test cold starts, warm requests, redeploys, and shutdowns.
+28. Test multi-node/rolling deployment/session compatibility.
+29. Monitor heap, metaspace, threads, open WebSocket sessions, and errors.
+30. Keep canary, SLO gates, rollback WAR/config, and DB compatibility plans ready.
 
-## 24. Câu hỏi tự ôn tập
+## 24. Self-Review Questions
 
-**Câu 1.** Vì sao một WAR chạy trên Tomcat 9 không thể chỉ đổi server sang Tomcat 10 rồi giữ nguyên mọi JAR?
+**Q1.** Why can a WAR running on Tomcat 9 not simply switch servers to Tomcat 10 while keeping every JAR unchanged?
 
-**Gợi ý:** Servlet/JSP/EL/WebSocket APIs chuyển từ javax sang jakarta; binary types khác nhau và thư viện cũ phải được migrate/nâng.
+**Hint:** Servlet/JSP/EL/WebSocket APIs moved from `javax` to `jakarta`; binary types differ and old libraries must be migrated/upgraded.
 
-**Câu 2.** Những APIs nào do Tomcat 10.1 cung cấp và thường không nên đóng vào WEB-INF/lib?
+**Q2.** Which APIs does Tomcat 10.1 provide that generally should not be packaged in `WEB-INF/lib`?
 
-**Gợi ý:** Servlet 6.0, JSP 3.1, EL 5.0, WebSocket 2.1 APIs/implementations. JSTL implementation và application frameworks không tự được Tomcat cung cấp.
+**Hint:** Servlet 6.0, JSP 3.1, EL 5.0, WebSocket 2.1 APIs/implementations. JSTL implementations and application frameworks are not automatically provided by Tomcat.
 
-**Câu 3.** Vì sao chỉ có JSTL API JAR có thể vẫn gây lỗi taglib?
+**Q3.** Why can having only the JSTL API JAR still cause taglib errors?
 
-**Gợi ý:** API định nghĩa types; implementation cung cấp tag handlers/TLD behavior cần thiết. Cần cả hai nếu target container không cung cấp implementation.
+**Hint:** The API defines types; the implementation provides required tag handlers/TLD behavior. Both are needed unless the target container supplies the implementation.
 
-**Câu 4.** Jasper precompile giúp phát hiện vấn đề nào?
+**Q4.** Which problems does Jasper precompilation help catch?
 
-**Gợi ý:** JSP syntax, imports, taglibs, EL và compiler/classpath issues trước khi request đầu tiên của người dùng chạy.
+**Hint:** JSP syntax, imports, taglibs, EL, and compiler/classpath issues before the first user request executes.
 
-**Câu 5.** Vì sao không nên dùng JSP generated classes từ Tomcat cũ sau upgrade?
+**Q5.** Why should you avoid reusing generated JSP classes from an old Tomcat after an upgrade?
 
-**Gợi ý:** Generated servlet phụ thuộc Jasper và target API; cần regenerate/recompile bằng target Tomcat.
+**Hint:** Generated servlets depend on Jasper and target APIs; regenerate/recompile using target Tomcat.
 
-**Câu 6.** HTTP 101 có chứng minh WebSocket feature hoạt động đầy đủ không?
+**Q6.** Does HTTP 101 prove a WebSocket feature works completely?
 
-**Gợi ý:** Không. Cần test messages, ping/pong, close, timeout, proxy, TLS, authentication và reconnect.
+**Hint:** No. You must test messages, ping/pong, close, timeouts, proxy, TLS, authentication, and reconnects.
 
-**Câu 7.** Vì sao WebSocket hoạt động trực tiếp tới Tomcat nhưng fail qua LB?
+**Q7.** Why might WebSocket work directly against Tomcat yet fail through an LB?
 
-**Gợi ý:** Proxy có thể không forward Upgrade/Connection headers, timeout quá ngắn, sai Host/path/TLS hoặc routing.
+**Hint:** The proxy may drop `Upgrade`/`Connection` headers, have too short a timeout, misroute Host/path/TLS, or mishandle sticky routing.
 
-**Câu 8.** Một NoSuchMethodError sau nâng Tomcat 11 thường gợi ý điều gì?
+**Q8.** What does a `NoSuchMethodError` after upgrading to Tomcat 11 usually suggest?
 
-**Gợi ý:** Runtime API/library khác version với compile-time hoặc method deprecated đã bị loại khỏi target API.
+**Hint:** Runtime API/library version differs from compile time, or a deprecated method was removed in the target API.
 
-**Câu 9.** Tại sao không nên skip tất cả JAR trong TLD scanning?
+**Q9.** Why should you not skip all JARs in TLD scanning?
 
-**Gợi ý:** Có thể bỏ qua TLD, web fragments hoặc ServletContainerInitializer cần thiết cho application.
+**Hint:** Essential TLDs, web fragments, or `ServletContainerInitializer`s needed by the application could be skipped.
 
-**Câu 10.** Tomcat 11 vẫn dùng jakarta.*; vì sao vẫn cần migration tests từ Tomcat 10.1?
+**Q10.** Tomcat 11 still uses `jakarta.*`; why are migration tests from Tomcat 10.1 still necessary?
 
-**Gợi ý:** Specification versions tăng; APIs deprecated bị loại bỏ, Java baseline tăng và internal APIs thay đổi.
+**Hint:** Specification versions increase; deprecated APIs are removed, Java baseline rises, and internal APIs change.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Kiểm tra JSP, WebSocket, thư viện và API liên quan là một phần bắt buộc của nâng cấp Tomcat. WAR deploy thành công chỉ chứng minh container có thể nhận artifact và khởi tạo một phần application; nó không chứng minh Jasper có thể compile mọi JSP, JSTL/TLD được phát hiện, WebSocket giữ kết nối qua proxy hoặc toàn bộ dependency graph tương thích.
+Verifying JSP, WebSocket, libraries, and related APIs is a mandatory part of upgrading Tomcat. Successful WAR deployment proves only that the container accepted the artifact and partially initialized the application; it does not prove Jasper can compile every JSP, JSTL/TLDs are discovered, WebSocket holds connections through proxies, or the entire dependency graph is compatible.
 
-Quy trình đáng tin cậy bắt đầu bằng ma trận Tomcat/JDK/Servlet/Pages/EL/WebSocket, sau đó kiểm kê dependency và namespace, compile/precompile JSP, test WebSocket theo vòng đời, kiểm tra API/classloader, chạy regression suite trên đúng Tomcat target và rollout có canary. Với chuyển major version, cần đánh giá cả application libraries và Tomcat internal integrations.
+A reliable workflow starts with a Tomcat/JDK/Servlet/Pages/EL/WebSocket matrix, then inventories dependencies and namespaces, compiles/precompiles JSPs, tests WebSocket across its lifecycle, audits APIs/classloaders, runs a regression suite on the exact target Tomcat, and rolls out with canary monitoring. Major version transitions require auditing both application libraries and Tomcat internal integrations.
 
-Tomcat 9 lên 10+ có bước chuyển namespace javax sang jakarta. Tomcat 10.1 lên 11 không đổi namespace nhưng nâng Servlet, Pages, EL và WebSocket specifications, đồng thời loại bỏ nhiều APIs deprecated. Không có một lần đổi version server nào thay thế được việc build lại, kiểm thử chức năng và quan sát hành vi thực tế.
+Tomcat 9 to 10+ crosses the `javax` to `jakarta` namespace transition. Tomcat 10.1 to 11 keeps the namespace while upgrading Servlet, Pages, EL, and WebSocket specifications and removing many deprecated APIs. No server version swap can substitute for rebuilding, functional testing, and observing real behavior.
 
-## 26. Tài liệu tham khảo chính thức
+## 26. Official References
 
 - Apache Tomcat — Which Version Do I Want?: https://tomcat.apache.org/whichversion
 - Apache Tomcat — General Migration Guide: https://tomcat.apache.org/migration

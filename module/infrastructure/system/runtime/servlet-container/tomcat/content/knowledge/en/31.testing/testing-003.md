@@ -1,78 +1,78 @@
-# Kiểm thử WAR trên cùng nhánh Tomcat mục tiêu
+# Testing the WAR on the Exact Target Tomcat Branch
 
-Một ứng dụng Java có thể vượt qua toàn bộ unit test, build thành WAR thành công, thậm chí chạy đúng với Tomcat nhúng, nhưng vẫn gặp lỗi khi triển khai lên Tomcat production: thiếu thư viện trong WEB-INF/lib, dùng sai namespace Servlet, không tìm thấy JNDI Resource, một Filter không được đăng ký, JSP biên dịch lỗi, hoặc một thay đổi giữa các bản vá Tomcat làm hành vi HTTP khác kỳ vọng. **Bước kiểm thử WAR trên cùng nhánh Tomcat mục tiêu** nhằm phát hiện những khác biệt ở chính ranh giới giữa *artifact được phát hành* và *Servlet container thực sự chạy nó*.
+A Java application can pass all unit tests, package cleanly into a WAR, and even run on embedded Tomcat, yet still fail when deployed to production Tomcat: missing libraries in `WEB-INF/lib`, wrong Servlet namespace, missing JNDI `Resource`, unregistered Filter, broken JSP compilation, or a patch-level Tomcat change altering HTTP behavior. **Testing the WAR on the exact target Tomcat branch** catches discrepancies right at the boundary between the *release artifact* and the *Servlet container executing it*.
 
-Nguyên tắc không chỉ là "chạy được trên Tomcat", mà là: **lấy đúng file WAR đã xây và dự định phát hành, triển khai nó vào một Tomcat thuộc cùng dòng phiên bản với mục tiêu, trên Java/configuration tương ứng, rồi kiểm chứng các hành vi và điều kiện khởi động mà production phụ thuộc vào**. Sau kiểm thử cần giữ được bằng chứng về WAR checksum, Tomcat build, JDK, Context/Connector/JNDI, test results và lỗi phát sinh; nếu đổi artifact hay runtime sau đó thì kết quả cũ không tự áp dụng.
+The rule is not merely "works on Tomcat," but: **take the exact WAR built for release, deploy it onto a Tomcat instance on the target branch with matching Java and configuration, and verify the startup conditions and behaviors production relies on**. Afterward, preserve evidence of the WAR checksum, Tomcat build, JDK, Context/Connector/JNDI config, test results, and failures; if either the artifact or runtime changes afterward, prior results no longer apply.
 
-Bài thuộc chương **Kiểm thử** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**. Theo lộ trình học kiến trúc và vận hành Apache Tomcat như servlet container cho Java web applications, bài nối kiến thức Connector, vòng đời Servlet, classloader, WAR deployment, session, JNDI, TLS, logging, monitoring, hiệu năng và xử lý sự cố production thành **một cổng kiểm chứng triển khai**. Ví dụ chủ yếu dùng **Apache Tomcat 10.1.x, Jakarta Servlet 6.0 và JDK 17**; đó là *một tổ hợp minh họa*, không phải quy tắc cho mọi dự án. Đường dẫn, hostname, credentials và tên API đều giả định, không đại diện một hệ thống cụ thể.
+This lesson belongs to the **Testing** chapter of **RUNTIME_SERVLET_CONTAINER_TOMCAT**. Along the learning path covering Apache Tomcat architecture and operations—Connectors, Servlet lifecycles, classloaders, WAR deployment, sessions, JNDI, TLS, logging, monitoring, performance, and production troubleshooting—it unifies those topics into **a deployment verification gate**. Examples primarily use **Apache Tomcat 10.1.x, Jakarta Servlet 6.0, and JDK 17**, which is *one illustrative stack* rather than a mandate for every project. Paths, hostnames, credentials, and API names are hypothetical.
 
-## 1. Mục tiêu học tập và định nghĩa hoàn thành
+## 1. Learning Objectives and Definition of Done
 
-Học xong, người đọc cần:
+Upon completion, readers should be able to:
 
-- Phân biệt *dòng Tomcat mục tiêu* với một bản vá/build cụ thể, và phân biệt Servlet API compatibility với runtime compatibility.
-- Chọn đúng tổ hợp WAR, Tomcat, JDK, cấu hình Host/Context/Connector, Realm/JNDI, filesystem và phụ thuộc bên ngoài.
-- Kiểm tra WAR archive thật: META-INF, WEB-INF/classes, WEB-INF/lib, web.xml, fragments, ServletContainerInitializer, annotation discovery và runtime libraries.
-- Deploy đúng WAR bằng một môi trường Tomcat sạch, theo dõi Context startup và xác minh URL mapping cùng HTTP contract bằng client thật.
-- Thiết kế ma trận test tích hợp: Servlet, Filter, JSP, session, authentication, authorization, multipart, async, WebSocket, DB/JNDI, TLS/proxy.
-- Dùng CI để chạy kiểm thử sau khi đã đóng gói WAR, tạo evidence, không âm thầm bỏ qua lỗi hoặc test artifact khác với thứ được phát hành.
-- Kiểm chứng nâng cấp patch trong cùng nhánh, rollout hỗn hợp phiên bản, rollback và tài nguyên/cleanup sau nhiều vòng deploy.
-- Nhận diện những nội dung test trên một node chưa chứng minh: khả năng chịu tải production, failover nhiều node, network partition và chất lượng mọi quy trình nghiệp vụ.
+- Distinguish the *target Tomcat branch* from a specific patch/build, and Servlet API compatibility from runtime compatibility.
+- Align the WAR, Tomcat, JDK, Host/Context/Connector config, Realm/JNDI, filesystem, and external dependencies.
+- Inspect real WAR archives: `META-INF`, `WEB-INF/classes`, `WEB-INF/lib`, `web.xml`, fragments, `ServletContainerInitializer`, annotation discovery, and runtime libraries.
+- Deploy the exact WAR onto a clean Tomcat environment, observe Context startup, and verify URL mappings and HTTP contracts with a real client.
+- Design an integration test matrix covering Servlets, Filters, JSPs, sessions, authentication, authorization, multipart uploads, async, WebSockets, DB/JNDI, and TLS/proxies.
+- Run post-packaging WAR tests in CI, store evidence, and never silently skip failures or test a different artifact than what is promoted.
+- Verify patch upgrades within the same branch, mixed-version rollouts, rollbacks, and resource cleanup across repeated deploy cycles.
+- Recognize what single-node tests do not prove: production load capacity, multi-node failover, network partitions, and full business workflow quality.
 
-**Tiêu chí hoàn thành tối thiểu:** một WAR có checksum cố định đã chạy thành công trong Tomcat target-line environment; Context báo khởi tạo thành công; các endpoint/negative/security tests quan trọng pass; log không có startup/deployment exception bị bỏ qua; runtime/test versions được lưu; có cơ chế từ chối phát hành khi một điều kiện bắt buộc không đạt.
+**Minimum completion criteria:** A WAR with a fixed checksum passes on the target-line Tomcat environment; Context reports successful startup; critical endpoint/negative/security tests pass; logs contain no ignored startup/deployment exceptions; runtime and test versions are archived; and release promotion is blocked whenever a mandatory check fails.
 
-## 2. "Cùng nhánh Tomcat mục tiêu" chính xác là gì?
+## 2. What Does "Exact Target Tomcat Branch" Mean Precisely?
 
-Trong thực hành, cần ghi rõ **dòng phiên bản có cả minor branch**, ví dụ Tomcat 10.1.x thay vì chỉ nói Tomcat 10. Dòng 10.0.x và 10.1.x không phải một bộ runtime hoàn toàn thay thế nhau được. Cùng nhánh là điều kiện cần cho nhiều test, nhưng một số lỗi chỉ xuất hiện tại một bản vá/build cụ thể, nên càng gần production càng tốt.
+In practice, specify **the version line including the minor branch**, e.g., Tomcat 10.1.x rather than just "Tomcat 10." Branches 10.0.x and 10.1.x are not drop-in equivalent runtimes. Matching the minor branch is necessary for many tests, while certain bugs appear only on a specific patch/build—so match production as closely as possible.
 
-### 2.1. Phân biệt bốn mức độ tương đồng
+### 2.1. Four Levels of Equivalence
 
-| Mức | Ví dụ giả định | Ý nghĩa | Giới hạn |
+| Level | Hypothetical Example | Meaning | Limitations |
 |---|---|---|---|
-| Cùng họ sản phẩm | Tomcat 9 với Tomcat 11 | Đều là Tomcat | Không bảo đảm tương thích API/namespace |
-| Cùng major | 10.0.x và 10.1.x | Cùng major 10 | Servlet/Jakarta APIs và minimum Java khác |
-| Cùng nhánh minor | 10.1.6x và một bản 10.1.y khác | Cùng nhánh 10.1.x | Patch fixes/config defaults vẫn có thể khác |
-| Cùng exact build | 10.1.x với cùng binary/digest | Runtime container giống mức artifact | JDK/OS/config/dependencies vẫn có thể khác |
+| Same product family | Tomcat 9 vs. Tomcat 11 | Both are Tomcat | No API or namespace compatibility guarantee |
+| Same major | 10.0.x vs. 10.1.x | Both major 10 | Different Servlet/Jakarta APIs and minimum Java |
+| Same minor branch | 10.1.6x vs. another 10.1.y | Both on 10.1.x | Patch fixes and config defaults can still differ |
+| Exact same build | 10.1.x with identical binary/digest | Container binary matches | JDK, OS, config, and dependencies can still differ |
 
-Với một WAR sẽ chạy trên Tomcat 10.1.x production, một test dùng Tomcat 9.0 hoặc 11.0 **không thay thế** release gate trên 10.1.x. Ngay cả test dùng 10.1.x nhưng khác patch target, vẫn cần cân nhắc regression tests trên **đúng patch đã chọn triển khai**.
+For a WAR targeting production Tomcat 10.1.x, passing on Tomcat 9.0 or 11.0 **cannot substitute** for the 10.1.x release gate. Even when testing on 10.1.x at a different patch level, plan regression tests on **the exact chosen deployment patch**.
 
-### 2.2. Bản đồ API các dòng Tomcat
+### 2.2. Tomcat Branch API Map
 
-| Dòng | Servlet specification | Namespace điển hình | Java tối thiểu theo tài liệu migration |
+| Branch | Servlet Specification | Typical Namespace | Minimum Java per Migration Docs |
 |---|---|---|---|
-| Tomcat 9.0.x | Java Servlet 4.0 | javax.servlet.* | Java 8 |
-| Tomcat 10.0.x | Jakarta Servlet 5.0 | jakarta.servlet.* | Java 8 |
-| Tomcat 10.1.x | Jakarta Servlet 6.0 | jakarta.servlet.* | Java 11 |
-| Tomcat 11.0.x | Jakarta Servlet 6.1 | jakarta.servlet.* | Java 17 |
+| Tomcat 9.0.x | Java Servlet 4.0 | `javax.servlet.*` | Java 8 |
+| Tomcat 10.0.x | Jakarta Servlet 5.0 | `jakarta.servlet.*` | Java 8 |
+| Tomcat 10.1.x | Jakarta Servlet 6.0 | `jakarta.servlet.*` | Java 11 |
+| Tomcat 11.0.x | Jakarta Servlet 6.1 | `jakarta.servlet.*` | Java 17 |
 
-**Không dùng bảng này thay thế kiểm tra phiên bản hiện đang được hỗ trợ hoặc bản vá bảo mật hiện hành.** Tình trạng support và available patch thay đổi theo thời gian. Trước khi chọn nhánh production cần tham khảo trang chính thức "Which Version Do I Want?" và migration guide của Tomcat tại thời điểm phát hành.
+**Do not use this table instead of checking currently supported releases and active security patches.** Support status and patches evolve over time. Always consult Tomcat's official "Which Version Do I Want?" and migration guides at release time.
 
-### 2.3. Sai namespace là lỗi cấu trúc, không phải lỗi cấu hình nhỏ
+### 2.3. Wrong Namespace Is a Structural Bug, Not a Minor Config Issue
 
 ~~~text
-WAR được compile với javax.servlet.Filter
+WAR compiled against javax.servlet.Filter
                    ↓
-Deploy lên Tomcat 10.1, API cần jakarta.servlet.Filter
+Deployed to Tomcat 10.1, which expects jakarta.servlet.Filter
                    ↓
 ClassNotFoundException / NoClassDefFoundError /
-ClassCastException / startup failure (tùy đường chạy)
+ClassCastException / startup failure (depending on code path)
 ~~~
 
-Việc WAR build xanh với thư viện Servlet API javax trên test classpath **không chứng minh** runtime jakarta của Tomcat 10.1 sẽ nạp được class. Khi di chuyển giữa hai hệ namespace, cần migration thư viện/framework và WAR contract chứ không chỉ thay server.xml hoặc thêm một JAR API không tương thích vào WEB-INF/lib.
+A WAR building green against `javax` Servlet APIs on the test classpath **never proves** Tomcat 10.1's `jakarta` runtime can load it. Crossing between namespaces requires migrating libraries, frameworks, and WAR contracts—never just editing `server.xml` or dropping an incompatible API JAR into `WEB-INF/lib`.
 
-### 2.4. Cùng nhánh nhưng khác patch có thể khác gì?
+### 2.4. What Can Differ Across Patches in the Same Branch?
 
-- Bản sửa lỗi HTTP parsing, header/cookie processing, path normalization hoặc multipart.
-- Thay đổi behavior/bản sửa ở Servlet/JSP/WebSocket implementation.
-- Cảnh báo, mặc định bảo mật, giới hạn resource hoặc thuộc tính config.
-- Thay đổi third-party components được Tomcat bundle hoặc class scanning behavior.
-- Mối tương tác với JVM, TLS provider và native libraries trong bản phân phối.
+- Bug fixes in HTTP parsing, header/cookie handling, path normalization, or multipart parsing.
+- Behavior changes or fixes in Servlet, JSP, or WebSocket implementations.
+- Warnings, security defaults, resource limits, or configuration attributes.
+- Changes in bundled third-party components or class scanning behavior.
+- Interactions with JVM, TLS providers, and native libraries in the distribution.
 
-Do đó, quản lý ma trận hai chiều: **release của WAR** và **patch của Tomcat/JDK runtime**. Khi nâng riêng patch Tomcat, chạy lại test phù hợp mà không giả định “WAR không đổi thì không thể có regression”.
+Manage a two-dimensional matrix: **WAR releases** × **Tomcat/JDK patches**. When upgrading only the Tomcat patch, rerun relevant tests instead of assuming "unchanged WAR means zero regression risk."
 
-## 3. Release artifact là đơn vị kiểm thử, không phải thư mục source
+## 3. The Release Artifact Is the Unit Under Test, Not the Source Directory
 
-### 3.1. Chuỗi bằng chứng
+### 3.1. Chain of Evidence
 
 ~~~mermaid
 flowchart LR
@@ -81,57 +81,57 @@ flowchart LR
     W --> E[Test target Tomcat/JDK/config]
     E --> T[Smoke, security, DB, integration]
     T --> G{Release gate PASS?}
-    G -->|Có| R[Promote cùng WAR digest]
-    G -->|Không| F[Giữ artifact, sửa và rebuild]
+    G -->|Yes| R[Promote exact WAR digest]
+    G -->|No| F[Hold artifact, fix and rebuild]
 ~~~
 
-Nếu hệ thống build lại WAR từ source ngay trước production, ngay cả cùng Git commit, kết quả có thể khác do dependency resolution, generated assets, plugin/JDK versions hoặc build timestamps. **Không tự suy rằng hai WAR cùng Git SHA là cùng artifact bytes.** Cách chặt chẽ là kiểm thử một WAR checksum đã biết và promote chính bytes đó.
+If a pipeline rebuilds the WAR from source right before production—even from the same Git commit—outputs can differ due to dependency resolution, generated assets, plugin/JDK updates, or timestamps. **Never assume two WARs from the same Git SHA are identical bytes.** Test a known WAR checksum and promote those exact bytes.
 
-### 3.2. Ghi metadata tối thiểu
+### 3.2. Minimum Metadata to Record
 
-| Nhóm | Giá trị cần lưu |
+| Group | Values to Store |
 |---|---|
-| Source | Git commit/tag, branch, thay đổi build dependencies |
+| Source | Git commit/tag, branch, build dependency changes |
 | Build | JDK, Maven/Gradle, build plugins, dependency lock/BOM |
-| WAR | Tên artifact, SHA-256, kích thước, manifest/build version |
-| Target Tomcat | Nhánh 10.1.x, exact patch/build/binary digest |
-| JVM | Vendor, exact JDK version, JVM options và GC |
+| WAR | Artifact filename, SHA-256, byte size, manifest/build version |
+| Target Tomcat | Branch 10.1.x, exact patch/build/binary digest |
+| JVM | Vendor, exact JDK version, JVM options, GC |
 | Deployment | Context path, Host, config descriptors, deploy mode |
-| Runtime | CATALINA_HOME/BASE, OS/container image/digest, Connector/TLS |
-| Services | Database type/version, JNDI Resource, auth provider/stubs |
-| Result | Test suite/version, pass/fail, timing, trace/log locations |
+| Runtime | `CATALINA_HOME`/`BASE`, OS/container image digest, Connector/TLS |
+| Services | Database type/version, JNDI Resource, auth providers/stubs |
+| Result | Test suite/version, pass/fail, timings, trace/log locations |
 
-Lưu metadata cùng CI release record hoặc deployment manifest, không chèn password/secret vào manifest. Khi có lỗi production, metadata này cho phép tái hiện **cùng một cặp WAR/runtime** thay vì đoán từ tên image tag.
+Store metadata in the CI release record or deployment manifest without inserting passwords or secrets. When production fails, this metadata lets you reproduce **the exact WAR/runtime pair** instead of guessing from mutable image tags.
 
-### 3.3. Cách tính checksum sau build
+### 3.3. Computing Checksums After Build
 
-Trên máy build Linux có sha256sum:
+On a Linux build host with `sha256sum`:
 
 ~~~bash
 sha256sum target/inventory.war
 ~~~
 
-Trong PowerShell có thể dùng Get-FileHash với SHA256; không bắt buộc dùng sha256sum trên Windows. Tên target/inventory.war chỉ là ví dụ, phải chọn đường output đúng Maven/Gradle project. Kiểm tra lại hash sau khi artifact được upload/download qua registry/artifact store, không chỉ trước khi upload.
+In PowerShell, use `Get-FileHash` with `SHA256`; `sha256sum` is not required on Windows. `target/inventory.war` is an example path; pick your Maven/Gradle output path. Re-verify the hash after uploading/downloading through an artifact registry, not only pre-upload.
 
-### 3.4. Source build test và WAR test là hai phép thử khác nhau
+### 3.4. Source Build Tests and WAR Tests Are Different Checks
 
-Một unit test gọi Java method hoặc Servlet.doGet bằng mock có thể kiểm tra logic nghiệp vụ. Nhưng chỉ có WAR test mới thực sự kiểm tra **artifact packaging, container classloading, descriptor/annotation registration, HTTP mapping và deployment lifecycle**. Cần giữ cả hai: unit test để phản hồi nhanh, WAR test để kiểm tra container contract, E2E để kiểm tra topology thực.
+Unit tests calling Java methods or mocking `Servlet.doGet` check business logic. Only WAR tests verify **artifact packaging, container classloading, descriptor/annotation registration, HTTP mappings, and deployment lifecycles**. Keep both: unit tests for fast feedback, WAR tests for container contracts, and E2E tests for live topology.
 
-## 4. Ma trận tương thích cần khóa trước khi chạy
+## 4. Compatibility Matrix to Lock Before Running
 
-Đặt một hồ sơ "target deployment contract" thay vì nói chung "chạy trên Tomcat".
+Define an explicit "target deployment contract" instead of saying vaguely "runs on Tomcat."
 
-### 4.1. Ví dụ target contract
+### 4.1. Target Contract Example
 
 ~~~yaml
-# Dữ liệu minh họa; không phải file cấu hình bắt buộc của Tomcat.
+# Illustrative metadata only; not a mandatory Tomcat config file.
 application: inventory
 artifact: inventory.war
-artifact_sha256: "SHA256_TU_BUILD"
+artifact_sha256: "SHA256_FROM_BUILD"
 target_context: /inventory
 tomcat_branch: "10.1.x"
-tomcat_exact_version: "VER_DA_DUOC_PHE_DUYET"
-java_vendor: "VENDOR_DA_CHON"
+tomcat_exact_version: "APPROVED_VERSION"
+java_vendor: "CHOSEN_VENDOR"
 java_version: "17.x"
 environment: staging
 deployment_mode: "WAR_to_external_Tomcat"
@@ -141,75 +141,75 @@ connector:
   behind_reverse_proxy: true
 database:
   engine: PostgreSQL
-  version: "BAN_DUOC_CHON"
+  version: "CHOSEN_VERSION"
 session:
   strategy: local_or_cluster_or_external
 ~~~
 
-Đoạn YAML là **mẫu trình bày metadata**, không phải lời khuyên lưu password/JDBC secret tại đây. Phải dùng image digest/binary checksum cho Tomcat nếu quy trình cần reproducibility; một Docker tag như tomcat:10.1 trỏ tới bản vá thay đổi theo thời gian.
+This YAML is a **metadata presentation template**, never an endorsement to store passwords or JDBC secrets here. Pin Tomcat via image digest or binary checksum when reproducibility matters; a floating Docker tag like `tomcat:10.1` shifts as patches release.
 
-### 4.2. Các trục cần so khớp
+### 4.2. Axes to Align
 
-| Trục | Nếu không khớp, test có thể bỏ sót |
+| Axis | What Tests Miss If Mismatched |
 |---|---|
-| Tomcat branch/exact patch | API/mapping/behavior fixes và regression theo patch |
-| Java vendor/version | Bytecode, TLS providers, GC, reflection, JVM flags |
-| Servlet/Jakarta versions | Namespace, removed APIs, binary linkage |
-| WAR bits và runtime JARs | ClassNotFound, NoSuchMethod, duplicate APIs |
-| Context/Host descriptors | Mapping, ResourceLinks, cookies, session |
+| Tomcat branch / exact patch | Patch-specific API/mapping/behavior fixes and regressions |
+| Java vendor / version | Bytecode, TLS providers, GC, reflection, JVM flags |
+| Servlet / Jakarta versions | Namespaces, removed APIs, binary linkage |
+| WAR bits and runtime JARs | `ClassNotFound`, `NoSuchMethod`, duplicate APIs |
+| Context / Host descriptors | Mappings, `ResourceLink`s, cookies, sessions |
 | Connector | Header/body limits, compression, HTTP/2, TLS |
-| JNDI/Realm | Authentication/DB resources và driver placement |
-| Filesystem/user | WAR unpack, temp, JSP compile, logs, permissions |
-| Proxy/LB | Forwarded scheme, redirects, Secure cookies, routing |
+| JNDI / Realm | Authentication/DB resources and driver placement |
+| Filesystem / user | WAR unpacking, `temp`, JSP compile, logs, permissions |
+| Proxy / LB | Forwarded scheme, redirects, `Secure` cookies, routing |
 | Database | SQL dialect, migrations, constraints, transactions |
-| Cluster/session | Failover, sticky affinity, serialized state compatibility |
+| Cluster / session | Failover, sticky affinity, serialized state compatibility |
 
-Không cần clone production data hoặc network secrets để đạt parity; mục tiêu là **tương đương về behavior, phiên bản, giới hạn và trust boundaries** với dữ liệu giả an toàn.
+You do not need production data clones or production secrets to achieve parity; aim for **equivalence in behavior, versions, limits, and trust boundaries** using safe synthetic data.
 
-### 4.3. Mức độ parity và ghi rõ khoảng trống
+### 4.3. Parity Levels and Documenting Gaps
 
-Một test container Tomcat 10.1.x cùng JDK/WAR nhưng chỉ chạy HTTP localhost và không có JNDI/Realm/Proxy có thể PASS. Điều đó chứng minh đường deployment nhỏ này hoạt động, **không** chứng minh production config đầy đủ. Báo cáo phải ghi "đã kiểm tra" và "chưa kiểm tra", không gộp mọi outcome thành một nhãn compatibility duy nhất.
+A test running Tomcat 10.1.x with matching JDK and WAR over localhost HTTP without JNDI, Realm, or proxy may PASS. That proves this small deployment slice works—**not** full production config compatibility. Reports must separate "tested" from "untested" rather than collapsing all outcomes into a single compatibility badge.
 
-## 5. Một chiến lược kiểm thử nhiều tầng
+## 5. A Multi-Layer Testing Strategy
 
-| Tầng | Mục tiêu | Chi phí tương đối | Gate điển hình |
+| Layer | Objective | Relative Cost | Typical Gate |
 |---|---|---|---|
-| Unit/Component | Logic Java, validation, mapping | Thấp | Mỗi commit |
-| Embedded Servlet/Tomcat | HTTP request thật qua Tomcat API/config đã chọn | Thấp-vừa | Mỗi PR |
-| WAR on exact target branch | Artifact packaging + target container lifecycle | Vừa | Release candidate |
-| WAR + real DB/JNDI/Realm | End-to-end server integration với phụ thuộc quan trọng | Vừa-cao | Release gate |
-| Proxy/TLS/cluster deployment | Nginx/HAProxy, certificates, affinity, failover | Cao | Staging trước rollout |
-| Performance/soak/canary | Capacity, memory, latency, lifecycle leaks | Cao | Risk-based/major change |
+| Unit / Component | Java logic, validation, mapping | Low | Every commit |
+| Embedded Servlet / Tomcat | Real HTTP via chosen Tomcat API/config | Low–medium | Every PR |
+| WAR on exact target branch | Artifact packaging + target container lifecycle | Medium | Release candidate |
+| WAR + real DB/JNDI/Realm | End-to-end server integration with key deps | Medium–high | Release gate |
+| Proxy/TLS/cluster deployment | Nginx/HAProxy, certificates, affinity, failover | High | Pre-rollout staging |
+| Performance/soak/canary | Capacity, memory, latency, lifecycle leaks | High | Risk-based / major changes |
 
-Đây là cách xây **nhiều bằng chứng bổ sung**. Không ép mọi test chạy trên cả cụm HA cho mỗi commit, nhưng cũng không cho phép một unit test xanh thay thế WAR deployment gate khi chuẩn bị phát hành.
+This builds **complementary layers of evidence**. Do not force an entire HA cluster test on every commit, yet never allow green unit tests to replace the WAR deployment gate before release.
 
-### 5.1. Những lỗi các tầng khác nhau phát hiện
+### 5.1. Faults Caught at Different Layers
 
-- Unit test: phép tính VAT/validation sai.
-- Embedded Servlet test: Filter response header hoặc Servlet mapping đăng ký programmatically sai.
-- WAR deployment test: web.xml, classloader, annotations, JAR packaging hoặc listener init lỗi.
-- Real DB test: JDBC URL/JNDI, driver, migrations, SQL types hoặc transaction boundaries sai.
-- Proxy/TLS test: Location sai scheme, Secure cookie mất hoặc request-size limit khác.
-- Cluster test: session replication lag, rolling deploy class compatibility, failover route.
-- Soak test: Metaspace/classloader retention sau redeploy và heap/threads tăng theo thời gian.
+- Unit test: Wrong VAT calculation or field validation.
+- Embedded Servlet test: Misconfigured Filter response header or programmatic Servlet mapping.
+- WAR deployment test: Broken `web.xml`, classloader, annotations, JAR packaging, or listener init.
+- Real DB test: Wrong JDBC URL/JNDI, driver, migrations, SQL types, or transaction boundaries.
+- Proxy/TLS test: Wrong `Location` scheme, missing `Secure` cookie, or mismatched request-size caps.
+- Cluster test: Session replication lag, rolling-deploy class incompatibility, failover routing.
+- Soak test: Metaspace/classloader retention across redeploys, gradual heap/thread growth.
 
-**Mục đích của bài này là WAR deployment test trên đúng nhánh Tomcat**, đồng thời chỉ ra khi nào bắt buộc mở rộng sang các tầng bên ngoài để bảo đảm release contract.
+**This lesson focuses on WAR deployment testing on the exact target Tomcat branch**, while marking where outer layers are mandatory to satisfy release contracts.
 
-## 6. Chọn môi trường Tomcat kiểm thử
+## 6. Choosing the Test Tomcat Environment
 
-### 6.1. Ba cách dựng target runtime
+### 6.1. Three Ways to Provision the Target Runtime
 
-| Cách | Khi phù hợp | Cần chú ý |
+| Approach | When Suitable | What to Watch |
 |---|---|---|
-| Tomcat binary distribution riêng trên VM/CI agent | Muốn kiểm tra scripts, CATALINA_BASE, server.xml, service user | Cô lập instance/ports/work/logs, cleanup |
-| Official Tomcat container image | Muốn CI tạo/bỏ môi trường nhanh, cố định runtime image | Pin exact version/digest, inject config, map ports |
-| Tomcat instance staging được quản lý | Muốn kiểm tra LB/JNDI/Realm/OS/proxy gần production | Có isolation, không deploy đè ứng dụng dùng chung |
+| Standalone Tomcat binary distribution on VM/CI agent | Testing scripts, `CATALINA_BASE`, `server.xml`, service user | Isolate instances, ports, `work`, `logs`, and cleanup |
+| Official Tomcat container image | Fast CI provisioning/teardown, immutable runtime image | Pin exact version/digest, inject config, map ports |
+| Managed staging Tomcat instance | Testing LB/JNDI/Realm/OS/proxy near production | Ensure isolation; never overwrite shared apps |
 
-Một Tomcat nhúng được khởi tạo bằng new Tomcat() và addContext có thể không chạy deployment descriptors đầy đủ như một WAR trên Tomcat phân phối riêng. Với mục tiêu bài này, **khởi chạy chính Tomcat distribution/official image rồi triển khai WAR artifact** là ưu tiên. Nếu dùng embedded addWebapp để test WAR, vẫn cần ghi rõ những phần không tương đương với server.xml/Context/config của production.
+Embedded Tomcat launched via `new Tomcat()` + `addContext` can skip full deployment descriptors used by a distributed WAR on standalone Tomcat. For this lesson's purpose, **launching an actual Tomcat distribution or pinned official image and deploying the WAR artifact** is preferred. If using embedded `addWebapp` to test a WAR, document explicitly where it diverges from production `server.xml`/Context settings.
 
-### 6.2. CATALINA_HOME và CATALINA_BASE
+### 6.2. `CATALINA_HOME` and `CATALINA_BASE`
 
-CATALINA_HOME là binaries/shared libraries của một Tomcat release. CATALINA_BASE là cấu hình và runtime data của instance: conf, logs, temp, work, webapps.
+`CATALINA_HOME` holds the binaries and shared libraries of a Tomcat release. `CATALINA_BASE` holds an instance's configuration and runtime data: `conf`, `logs`, `temp`, `work`, and `webapps`.
 
 ~~~text
 /opt/apache-tomcat-10.1.x/  <- CATALINA_HOME
@@ -227,43 +227,43 @@ CATALINA_HOME là binaries/shared libraries của một Tomcat release. CATALINA
   work/
 ~~~
 
-Đây là cấu trúc minh họa. Tomcat BASE cần các file cấu hình bắt buộc hợp lệ, không chỉ tạo một thư mục rỗng. Nếu kiểm thử binary deployment giống production, chuẩn bị BASE theo config được version-control (secrets cấp riêng), không sao chép nguyên CATALINA_BASE production chứa JNDI credentials hoặc private keys vào CI.
+This structure is illustrative. A Tomcat `BASE` needs valid mandatory config files, not an empty directory. When mimicking production binary deployments, provision `BASE` from version-controlled config with test-only secret injection—never copy raw production `CATALINA_BASE` containing JNDI credentials or private keys into CI.
 
-### 6.3. Isolation thật là gì?
+### 6.3. What Real Isolation Requires
 
-Mỗi job nên có:
+Every job needs:
 
-- Một BASE/work/temp/logs riêng, không dùng chung giữa các build song song.
-- Port được cấp phát hoặc phân vùng rõ, không hardcode một cổng đang chạy ứng dụng khác.
-- WAR đúng hash trong một thư mục deploy kiểm soát.
-- Database/schema và test fixtures riêng, hoặc shared service có namespace isolation.
-- Credentials test và quyền filesystem tối thiểu.
-- Giới hạn CPU/RAM/disk và timeout cleanup.
-- Cách thu logs, exit codes và bundle evidence khi thất bại.
+- Its own `BASE`/`work`/`temp`/`logs`, never shared across parallel builds.
+- Dynamically allocated or partitioned ports, never colliding with active apps.
+- The exact checksum-verified WAR in a controlled deploy directory.
+- Dedicated test databases/schemas/fixtures, or isolated namespaces on shared services.
+- Test-only credentials and least-privilege filesystem permissions.
+- CPU/RAM/disk caps and teardown timeouts.
+- Capture of logs, exit codes, and evidence bundles on failure.
 
-Không deploy file WAR thử nghiệm vào Host appBase production chỉ vì đường dẫn đó đang dễ truy cập. Một test có thể vô tình kích hoạt autoDeploy và khiến application thật bị thay thế.
+Never drop a test WAR into a production `Host` `appBase` merely because that directory is convenient. A test can accidentally trigger `autoDeploy` and replace the live application.
 
-### 6.4. Exact target build và việc pin image
+### 6.4. Exact Target Build and Image Pinning
 
-Các image tags dạng tomcat:10.1 hoặc tomcat:10.1-jdk17-temurin có thể được cập nhật khi upstream ra patch mới. Với CI release gate muốn tái hiện:
+Tags like `tomcat:10.1` or `tomcat:10.1-jdk17-temurin` shift whenever upstream publishes patches. For reproducible CI release gates:
 
 ~~~text
 TARGET_TOMCAT_BRANCH=10.1.x
-TARGET_TOMCAT_EXACT_VERSION=<ban-va-da-chon>
-TARGET_IMAGE_DIGEST=<sha256-digest-trusted>
+TARGET_TOMCAT_EXACT_VERSION=<chosen-patch>
+TARGET_IMAGE_DIGEST=<trusted-sha256-digest>
 TARGET_JDK_VENDOR=<vendor>
 TARGET_JDK_VERSION=<exact-build>
 ~~~
 
-Ví dụ trên là bảng giá trị logic; không trực tiếp chạy như một EnvironmentFile. Trong Docker/Testcontainers, chọn image từ approved registry và kiểm tra image digest; cùng tag nhưng digest đổi thì cần test lại. Việc pin digest không bỏ nghĩa vụ cập nhật các bản vá bảo mật và quét image.
+This block is a logical specification table, not a shell `EnvironmentFile`. In Docker/Testcontainers, pull from an approved registry and pin the image digest; whenever a tag's digest changes, rerun tests. Pinning digests never removes the duty to apply security patches and scan images.
 
-### 6.5. Runtime configuration khác test tool configuration
+### 6.5. Runtime Config Differs from Test Tool Config
 
-Tomcat test runtime thường có **JVM server process** riêng với process chạy Maven/Gradle/JUnit. Maven có thể chạy Java 21, nhưng WAR deploy lên Tomcat dùng JDK 17. Kiểm tra cả hai runtime; đừng kết luận từ mvn -version rằng JVM bên trong Tomcat image cũng là Java 21.
+The Tomcat test runtime usually runs in a **separate server JVM** from Maven, Gradle, or JUnit. Maven might run on Java 21 while the Tomcat container runs JDK 17. Verify both runtimes; never infer from `mvn -version` that Tomcat inside the container runs Java 21.
 
-## 7. Kiểm tra WAR archive trước khi triển khai
+## 7. Inspecting the WAR Archive Before Deployment
 
-### 7.1. Kiểm tra file và archive integrity
+### 7.1. Checking File Existence and Archive Integrity
 
 ~~~bash
 test -s target/inventory.war
@@ -272,17 +272,17 @@ unzip -t target/inventory.war
 jar tf target/inventory.war
 ~~~
 
-Lệnh unzip -t kiểm tra archive ZIP integrity cơ bản, **không** chứng minh các classes có thể load. jar tf cho phép xem cấu trúc, không thực thi Servlet initializer. Trên Windows dùng tools tương đương. Không giải nén một WAR từ nguồn không tin cậy lên filesystem tùy ý; kiểm tra provenance, signature/digest và giới hạn file size trước.
+`unzip -t` checks basic ZIP integrity; it **does not** prove classes load. `jar tf` lists entries without running Servlet initializers. Use equivalent tools on Windows. Never unpack untrusted WARs onto arbitrary filesystem paths; verify provenance, signatures/digests, and file size limits first.
 
-### 7.2. Cấu trúc WAR cần quan sát
+### 7.2. WAR Layout to Inspect
 
 ~~~text
 inventory.war
   META-INF/
     MANIFEST.MF
-    context.xml             # Chỉ khi ứng dụng chủ đích đóng gói Context descriptor
+    context.xml             # Only if the app intentionally packages a Context descriptor
   WEB-INF/
-    web.xml                 # Có thể không tồn tại nếu app dùng registration/annotations
+    web.xml                 # May be absent if app uses programmatic/annotation registration
     classes/
       com/example/...
     lib/
@@ -291,152 +291,152 @@ inventory.war
   ...
 ~~~
 
-Đây là bố cục ví dụ; ứng dụng không JSP hoặc không có META-INF/context.xml vẫn hoàn toàn hợp lệ. Một Spring Boot executable WAR có thể có thêm các thư mục đặc thù và nested launcher classes. Đừng áp một cấu trúc giả vào mọi WAR; hãy đối chiếu đặc tả Servlet và framework/packaging thực tế.
+This layout is illustrative; apps without JSPs or `META-INF/context.xml` are completely valid. A Spring Boot executable WAR adds extra directories and nested launcher classes. Do not enforce one rigid layout on every WAR; compare against the Servlet spec and your packaging model.
 
-### 7.3. Kiểm tra thiếu hoặc thừa thư viện
+### 7.3. Checking for Missing or Extra Libraries
 
-Những điều cần xem:
+Inspect whether:
 
-- WAR có code application và runtime dependencies cần thiết trong WEB-INF/classes và WEB-INF/lib không?
-- Jakarta Servlet API có vô tình bị đóng gói thành một bản khác với Tomcat container API không?
-- JDBC driver do Tomcat JNDI tạo DataSource có được đặt ở classloader phù hợp không?
-- Logger bridges, SLF4J bindings hoặc JSON libraries có duplicate versions không?
-- Các JAR dành riêng compile/test (Mockito, JUnit, Testcontainers) có lọt vào WAR production không?
-- Có jar chỉ dùng Java 21 bytecode trong khi Tomcat process dùng Java 17 không?
-- File cấu hình có hardcode localhost/production credentials hoặc profile sai không?
+- `WEB-INF/classes` and `WEB-INF/lib` include all application code and runtime dependencies.
+- Jakarta Servlet API was accidentally packaged in a version conflicting with Tomcat's container API.
+- JDBC drivers needed by Tomcat JNDI `DataSource`s sit in the right classloader.
+- Logger bridges, SLF4J bindings, or JSON libraries exist in duplicate versions.
+- Compile/test-only JARs (Mockito, JUnit, Testcontainers) leaked into the production WAR.
+- Any JAR targets Java 21 bytecode while the Tomcat JVM runs Java 17.
+- Config files hardcode `localhost`, production credentials, or wrong profiles.
 
-Trong WAR deploy lên external Tomcat, dependency Jakarta Servlet API thường có Maven scope provided. Tuy nhiên một số libraries có namespace jakarta.* mà **Tomcat không cung cấp** (ví dụ persistence/JAX-RS implementation) cần được đóng gói hoặc cung cấp riêng theo contract, không đánh dấu tất cả Jakarta dependencies là provided.
+In WARs built for external Tomcat, the Jakarta Servlet API typically uses Maven `provided` scope. However, `jakarta.*` libraries that **Tomcat does not bundle** (such as JPA/persistence or JAX-RS implementations) must still be packaged or supplied per contract—do not blindly mark every `jakarta.*` dependency as `provided`.
 
-### 7.4. Manifest và checksum không thay thế nhau
+### 7.4. Manifests and Checksums Serve Different Purposes
 
-Một MANIFEST.MF ghi Implementation-Version=1.2.3 hữu ích nhưng không xác định duy nhất bytes nếu có rebuild không deterministic. SHA-256 giúp xác minh đúng artifact đi qua pipeline; hash **không** chứng minh artifact an toàn hay functional. Phải kết hợp provenance/signature, dependency scan, test runtime và manual approval đúng chính sách.
+An `Implementation-Version=1.2.3` entry in `MANIFEST.MF` is helpful yet cannot identify exact bytes across non-deterministic rebuilds. SHA-256 verifies the exact artifact moving through the pipeline, yet **a hash does not prove an artifact is safe or functional**. Combine provenance/signatures, dependency scanning, runtime tests, and authorized approvals.
 
-### 7.5. ZIP slip và archive policy
+### 7.5. ZIP Slip and Archive Policies
 
-WAR là ZIP archive; nếu xây pipeline giải nén thủ công, cần chống entries chứa đường dẫn traversal hoặc absolute paths, giới hạn extracted size và số files để tránh ZIP bomb. Sử dụng Tomcat deployment với artifact đã được kiểm duyệt thay vì viết một unzip script chạy với quyền root trên arbitrary uploaded WAR.
+A WAR is a ZIP archive; if custom pipeline tooling unpacks WARs manually, guard against path-traversal (`../`) or absolute entry paths and cap extracted size and file counts against ZIP bombs. Prefer Tomcat's managed deployment of vetted artifacts over custom `unzip` scripts running as `root` on arbitrary uploads.
 
-### 7.6. Kiểm tra bytecode version
+### 7.6. Checking Bytecode Major Versions
 
-Java class file major version phản ánh minimum runtime có khả năng load bytecode:
+Java class file major versions define the minimum JVM required to load bytecode:
 
-| Java | Class file major version |
+| Java | Class File Major Version |
 |---:|---:|
 | 8 | 52 |
 | 11 | 55 |
 | 17 | 61 |
 | 21 | 65 |
 
-Khi WAR build bằng javac 21 nhưng chạy trên JDK 17, class major 65 gây UnsupportedClassVersionError. Dùng javap -verbose cho class nghi vấn hoặc build tool compiler release configuration; kiểm tra cả **transitive JAR dependencies**, không chỉ application classes.
+When a WAR is compiled with `javac` 21 yet deployed on JDK 17, major version 65 throws `UnsupportedClassVersionError`. Check suspect classes with `javap -verbose` or compiler `--release` settings across **transitive JAR dependencies**, not only application classes.
 
-Nếu ứng dụng build bằng JDK 21 với --release 17, cần đảm bảo các Java APIs và thư viện runtime tương thích với Java 17; class version 61 là điều kiện quan trọng nhưng chưa bảo đảm toàn bộ behavior.
+When building on JDK 21 with `--release 17`, verify runtime Java APIs and third-party libraries also remain compatible with Java 17; class version 61 is necessary yet insufficient for full behavioral compatibility.
 
-## 8. Tomcat deploy: appBase, Context path và phiên bản song song
+## 8. Tomcat Deployment: `appBase`, Context Path, and Parallel Versions
 
-### 8.1. Deployment trên lúc khởi động
+### 8.1. Deployment on Startup
 
-Theo Tomcat deployer guide, Host có appBase, thường là thư mục webapps của CATALINA_BASE. Khi deployOnStartup=true, Tomcat có thể triển khai Context descriptors, exploded webapps và WARs từ appBase theo quy tắc riêng.
+Per the Tomcat deployer guide, a `Host` defines an `appBase`, typically `CATALINA_BASE/webapps`. With `deployOnStartup="true"`, Tomcat discovers Context descriptors, exploded webapps, and WARs in `appBase` per its rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 CATALINA_BASE/webapps/inventory.war
                          ↓
-Context path /inventory (khi không có descriptor/config đặc biệt)
+Context path /inventory (absent custom descriptor/config)
                          ↓
 GET http://127.0.0.1:8080/inventory/health/ready
 ~~~
 
-Đường URL trong ví dụ là endpoint giả định do ứng dụng tự tạo. Không coi /health/ready là endpoint built-in của Tomcat. Nếu WAR được tên ROOT.war, Context root có thể là ""; nếu có versioned WAR filename hoặc Context descriptor riêng, cách suy tên/path cần theo chính xác quy tắc Tomcat.
+This URL is an illustrative app-provided endpoint, not a built-in Tomcat endpoint. `ROOT.war` maps to the empty `""` root context; versioned WAR filenames or external Context descriptors alter path resolution per Tomcat rules.
 
-### 8.2. deployOnStartup, autoDeploy và unpackWARs
+### 8.2. `deployOnStartup`, `autoDeploy`, and `unpackWARs`
 
-| Host option | Hành vi liên quan test |
+| `Host` Option | Test-Relevant Behavior |
 |---|---|
-| deployOnStartup | Có scan/deploy apps khi Tomcat khởi động |
-| autoDeploy | Có phát hiện deployment changes khi Tomcat đang chạy |
-| unpackWARs | Có giải nén WAR vào thư mục exploded |
-| deployXML | Cho phép ứng dụng sử dụng Context descriptor theo policy |
-| appBase | Thư mục nền cho Host deployments |
+| `deployOnStartup` | Scans and deploys apps when `Host` boots |
+| `autoDeploy` | Watches for artifact/config changes while Tomcat is running |
+| `unpackWARs` | Unpacks WAR archives into exploded directories |
+| `deployXML` | Controls whether apps may supply Context descriptors per policy |
+| `appBase` | Base directory for Host deployments |
 
-Cùng WAR có thể cần quyền filesystem khác nếu unpackWARs=true. Nếu production đặt webapps read-only và pre-extract artifact, còn CI để Tomcat tự unpack, việc test pass chỉ chứng minh mô hình CI. Phải kiểm tra **mô hình deployment giống mục tiêu** khi bản phát hành phụ thuộc quyền và thư mục runtime.
+The same WAR needs different filesystem permissions when `unpackWARs="true"`. If production keeps `webapps` read-only with pre-exploded artifacts while CI lets Tomcat unpack on startup, CI passes only the CI mode. Match **the target deployment mode** whenever directory layout or write permissions matter.
 
-### 8.3. Không dùng autoDeploy một cách vô tình
+### 8.3. Avoid Accidental `autoDeploy`
 
-Đang test mà copy file WAR vào appBase của Tomcat đang phục vụ ứng dụng thật có thể dẫn đến Context reload/redeploy tự động, mất in-flight requests/session hoặc làm hai pipeline tranh nhau thay artifact. Để test nhất quán:
+Copying a test WAR into the `appBase` of a Tomcat serving live traffic can trigger automatic reload/redeploy, dropping in-flight requests and sessions or causing pipeline races. For deterministic tests:
 
-1. Khởi động một target Tomcat hoàn toàn riêng.
-2. Cấp artifact vào vị trí kiểm soát trước startup, hoặc dùng deployer API đã được bảo vệ.
-3. Quyết định rõ deployOnStartup/autoDeploy/unpackWARs theo target.
-4. Chờ Context thực sự ready; không chờ sleep mù quáng.
-5. Khi kết thúc, dừng/loại bỏ **đúng instance test**, không xóa nhầm WAR dùng chung.
+1. Boot a completely isolated target Tomcat instance.
+2. Stage the artifact cleanly before startup, or use a secured deployer API.
+3. Align `deployOnStartup`, `autoDeploy`, and `unpackWARs` with the target environment.
+4. Poll until the Context is genuinely ready rather than sleeping blindly.
+5. Tear down **only the test instance** afterward without touching shared WARs.
 
-### 8.4. Tomcat Manager: tiện nhưng cần bảo vệ
+### 8.4. Tomcat Manager: Convenient Yet Sensitive
 
-Tomcat Manager có text API như /manager/text/deploy và /manager/text/list nếu Manager application đã được cài và user có role manager-script. Đây là một giao diện quản trị nhạy cảm. Trên môi trường test riêng có thể dùng nó để tự động deploy và lấy kết quả FAIL/OK, nhưng không expose Manager ra Internet hoặc cấp manager-script cho application user.
+Tomcat Manager exposes text APIs such as `/manager/text/deploy` and `/manager/text/list` when installed and accessed by a `manager-script` user. This is a high-privilege admin interface. Use it in isolated test instances if desired for automated deploy/status checks, never exposed to the Internet or granted to application users.
 
-Trong nhiều CI jobs, **copy WAR vào clean appBase rồi startup** đơn giản và ít quyền hơn việc bật Manager. Nếu bắt buộc dùng Manager, dùng network isolation/TLS, credentials ngắn hạn, role tối thiểu, không log password và kiểm tra status/body response của mỗi command.
+In many CI jobs, **copying the WAR into a clean `appBase` and starting Tomcat** is simpler and requires fewer privileges than enabling Manager. If Manager is required, enforce network isolation/TLS, short-lived credentials, least-privilege roles, redacted logs, and explicit checks of every response body.
 
-### 8.5. Context descriptor và pathname
+### 8.5. Context Descriptors and Pathnames
 
-Một ứng dụng có thể định nghĩa META-INF/context.xml hoặc config descriptor ở CATALINA_BASE/conf/Catalina/localhost/inventory.xml. Những file này có thể thay đổi docBase, JNDI Resources, session Manager, valves và path. Khi kiểm tra WAR:
+Apps may supply `META-INF/context.xml` or an external descriptor at `CATALINA_BASE/conf/Catalina/localhost/inventory.xml`, altering `docBase`, JNDI Resources, session Managers, Valves, and Context paths. When testing the WAR:
 
-- Ghi rõ descriptor nào được phép/được dùng ở target.
-- Đọc behavior của deployXML/copyXML theo Tomcat version.
-- Không tin một Context descriptor do WAR không được kiểm soát tự quyết định shared resources hoặc file paths.
-- Kiểm chứng Context thực sự được deploy với **tên/path** mong muốn.
+- Document which descriptors are allowed and active in the target environment.
+- Verify `deployXML`/`copyXML` semantics for your Tomcat version.
+- Never let untrusted WAR-bundled Context descriptors grant access to shared resources or arbitrary paths.
+- Verify the Context actually deployed under the **expected name/path**.
 
-Không đặt Context path trong server.xml theo cách gây double deployment khi có WAR cùng tên trong appBase mà không hiểu Host rules.
+Avoid defining `<Context>` in `server.xml` alongside a matching WAR in `appBase` in ways that cause double deployment.
 
-### 8.6. Parallel deployment versioned WAR
+### 8.6. Parallel Deployment of Versioned WARs
 
-Tomcat hỗ trợ parallel deployment thông qua version naming convention, chẳng hạn ứng dụng có các bản đánh version được chọn theo session routing semantics. Điều này khác với việc **nâng patch Tomcat 10.1.x**: một thứ là **phiên bản WAR/Context**, thứ kia là **phiên bản servlet container**.
+Tomcat supports parallel deployment via `##version` filenames, routing sessions to matching versions. This is completely distinct from **upgrading Tomcat 10.1.x patches**: one versions the **WAR/Context**, the other versions the **servlet container**.
 
-Nếu production dùng parallel deployment, test đúng versioned Context filename, session behavior, route switching và xử lý session objects giữa hai WAR versions. Một WAR inventory.war đơn lẻ trong test không chứng minh toàn bộ parallel deployment workflow an toàn.
+If production uses parallel deployment, test versioned WAR filenames, session routing, fallback behavior, and cross-version session handling. Testing a plain `inventory.war` alone does not prove parallel deployment workflows are safe.
 
-## 9. Config/runtime parity có ảnh hưởng lớn nhất
+## 9. Config and Runtime Parity Factors with Highest Impact
 
-### 9.1. server.xml và Connector
+### 9.1. `server.xml` and Connectors
 
-Một WAR có thể chạy khác vì các Connector properties:
+Behavior varies across Connector settings:
 
-- HTTP/HTTPS port và bind address.
-- maxThreads, maxConnections, acceptCount và connectionTimeout.
-- maxHttpRequestHeaderSize, maxParameterCount và request body parsing limits.
-- Compression, keep-alive, character encoding, allowTrace.
-- HTTP/2 UpgradeProtocol, ALPN và TLS provider.
-- RemoteIpValve để xử lý forwarded headers từ proxy được tin.
+- HTTP/HTTPS ports and bind addresses.
+- `maxThreads`, `maxConnections`, `acceptCount`, and `connectionTimeout`.
+- `maxHttpRequestHeaderSize`, `maxParameterCount`, and body parsing limits.
+- Compression, keep-alive, URI encoding, and `allowTrace`.
+- HTTP/2 `UpgradeProtocol`, ALPN, and TLS provider.
+- `RemoteIpValve` for trusted proxy forwarded headers.
 
-Không bật toàn bộ production ports hoặc certificates trên một CI agent. Mục tiêu là dùng **giá trị tương đương về behavior/limits** trong môi trường an toàn, còn public TLS/proxy cần test riêng với topology thích hợp.
+Do not mirror all production ports and live certificates on a CI runner. Match **behavioral equivalents and limits** safely in CI, and test public TLS/proxies in staging topologies.
 
-### 9.2. Host, Engine và access logs
+### 9.2. `Host`, `Engine`, and Access Logs
 
-Host/Engine config có thể ảnh hưởng virtual host mapping, appBase, jvmRoute, AccessLogValve, security valves và classloading. Test HTTP tới localhost default Host chưa chắc chứng minh production Host header hoặc Context routing đúng. Nếu ứng dụng yêu cầu multiple domains, thiết lập Host/headers và assert kết quả.
+`Host`/`Engine` configs govern virtual host routing, `appBase`, `jvmRoute`, `AccessLogValve`, security valves, and classloading. Hitting `localhost` on the default `Host` does not prove multi-domain virtual host routing works. Send explicit `Host` headers and assert routing when multi-domain configs apply.
 
-### 9.3. Realm và authentication
+### 9.3. `Realm` and Authentication
 
-Container-managed BASIC/FORM/CLIENT-CERT auth phụ thuộc Realm, web.xml security constraints và Connector/TLS. Nếu test chỉ gọi Servlet public endpoint và không tạo Realm, không thể kết luận role-based authorization hoạt động. Dùng test accounts/Realm tương ứng hoặc test integration với hệ auth staging được phép.
+Container-managed `BASIC`/`FORM`/`CLIENT-CERT` auth depends on `Realm`, `web.xml` security constraints, and Connector/TLS settings. Calling only public Servlets without configuring a `Realm` leaves role-based access untested. Use synthetic test accounts and matching `Realm`s or authorized staging auth providers.
 
-### 9.4. JNDI Resource và shared libraries
+### 9.4. JNDI Resources and Shared Libraries
 
-WAR có thể lookup java:comp/env/jdbc/Inventory, nhưng Tomcat Context resource chỉ có ở production CATALINA_BASE. Một test deployment thiếu Resource có thể startup fail ngay hoặc tại request đầu tiên; ngược lại test tự inject DataSource bằng code **không chứng minh** Tomcat JNDI name/mapping đúng.
+A WAR looking up `java:comp/env/jdbc/Inventory` relies on a Tomcat Context resource present in production `CATALINA_BASE`. A test missing that Resource may fail at boot or on the first request; conversely, injecting a `DataSource` programmatically in test code **never proves** Tomcat JNDI naming works.
 
-Với Tomcat-managed connection pools, kiểm tra Resource config, factory class, JDBC driver placement tại Common/Webapp classloader phù hợp, pool properties và quyền credential. Dùng database test/staging, không sao chép production password sang CI.
+For Tomcat-managed connection pools, verify `Resource` syntax, factory class, JDBC driver placement in Common vs. Webapp classloaders, pool limits, and credentials. Use test/staging databases rather than copying production passwords to CI.
 
-### 9.5. application profile và configuration precedence
+### 9.5. Application Profiles and Precedence
 
-Biến APP_ENV, SPRING_PROFILES_ACTIVE, JAVA_OPTS/CATALINA_OPTS và setenv.sh/systemd EnvironmentFile có thể quyết định profile, logger, backend URL và feature flags. Một WAR identical hash nhưng chạy trên profile khác vẫn có behavior khác. Test nên log **profile identifier an toàn** và các options quan trọng đã có hiệu lực; không in full environment hoặc secrets.
+`APP_ENV`, `SPRING_PROFILES_ACTIVE`, `JAVA_OPTS`/`CATALINA_OPTS`, and `setenv.sh` / `systemd` `EnvironmentFile` select profiles, logging, backend URLs, and feature flags. An identical WAR hash behaves differently under a different profile. Log **non-sensitive profile identifiers** and key active options without dumping full environments or secrets.
 
-### 9.6. Native library/JNI/JDK crypto
+### 9.6. Native Libraries, JNI, and JDK Crypto
 
-Một app sử dụng native compression, OpenSSL-backed TLS, image processing hoặc Kerberos có thể hoạt động khác giữa JDK/OS distributions. Tomcat 10.1.x branch parity chưa đủ nếu production sử dụng native stack khác. Với tính năng đó, chọn image/JDK/vendor/architecture tương thích và thêm mục kiểm thử tương ứng; ghi rõ việc **không** cover native integration nếu staging thiếu thành phần đó.
+Apps relying on native compression, OpenSSL-backed TLS, image codecs, or Kerberos can behave differently across JDK vendors and OS distributions. Tomcat 10.1.x branch parity is insufficient if the native stack differs. Match image/JDK/vendor/architecture and test native features explicitly—or record the parity gap if staging lacks them.
 
-## 10. Một quy trình WAR smoke test trên Tomcat độc lập
+## 10. A Standalone Tomcat WAR Smoke Test Workflow
 
-Đây là mô hình thử trong **staging/CI instance được phép**. Không áp dụng lên production Host hoặc service Tomcat khác. Các đường dẫn, port và endpoint cần thay đúng môi trường được quản lý, tránh thao tác xóa/thay WAR khi chưa xác nhận đường đích.
+This workflow targets an **authorized staging or CI instance**—never run it on production Hosts or shared Tomcat services. Substitute managed paths, ports, and endpoints carefully, and never delete/replace WARs without verifying target paths.
 
-### 10.1. Các điều kiện trước test
+### 10.1. Preconditions
 
-Giả sử đã được hệ thống chuẩn bị sẵn:
+Assume the harness provisioned:
 
 ~~~text
 WAR under test: /ci/artifacts/inventory.war
@@ -448,9 +448,9 @@ Context:        /inventory
 Readiness URL:  http://127.0.0.1:18080/inventory/health/ready
 ~~~
 
-Các giá trị chỉ minh họa, **không phải đường dẫn hay endpoint đã được kiểm tra có tồn tại**. Trên runner thật cần tạo BASE hợp lệ, inject server.xml/test credentials, sử dụng port được cấp phát để tránh trùng job và chuẩn bị cleanup khi bị lỗi.
+These values are illustrative, **not verified existing paths or endpoints**. Real runners provision a valid `BASE`, inject `server.xml` and test credentials, allocate conflict-free ports, and register failure cleanup.
 
-### 10.2. Verify đúng Tomcat branch và Java
+### 10.2. Verify Exact Tomcat Branch and Java
 
 ~~~bash
 /opt/ci/apache-tomcat-10.1.x/bin/catalina.sh version
@@ -458,9 +458,9 @@ Các giá trị chỉ minh họa, **không phải đường dẫn hay endpoint �
 sha256sum /ci/artifacts/inventory.war
 ~~~
 
-Không xem tên folder apache-tomcat-10.1.x là bằng chứng version thực; gọi chính script/binary và lưu output. Khi test dùng container, xác minh image digest, Java runtime bên trong container và startup log; Java version của CI host không nhất thiết giống Java trong container.
+Never trust folder names like `apache-tomcat-10.1.x` as proof of version; run the binary/script and archive output. In containers, verify image digest, container Java runtime, and startup logs—host Java versions often differ from container Java versions.
 
-### 10.3. Đặt WAR trong appBase được kiểm soát
+### 10.3. Stage the WAR in Controlled `appBase`
 
 ~~~bash
 install -m 0644 \
@@ -468,9 +468,9 @@ install -m 0644 \
   /ci/work/tomcat-inventory-run-001/webapps/inventory.war
 ~~~
 
-Lệnh chỉ được chạy sau khi base directory là thư mục test đã provision và người thực thi có quyền. Nếu target Host/appBase đặt ở vị trí khác hoặc Context descriptor trỏ docBase riêng, phải dùng đúng path. Không dùng recursive delete trên một folder suy ra từ biến chưa validate.
+Run only after verifying the provisioned test `BASE` and user permissions. Adjust paths if `appBase` differs or an external Context descriptor specifies a custom `docBase`. Never run recursive deletes on unvalidated directory variables.
 
-### 10.4. Kiểm tra XML container trước khi chạy
+### 10.4. Validate Container XML Before Boot
 
 ~~~bash
 CATALINA_HOME=/opt/ci/apache-tomcat-10.1.x \
@@ -479,20 +479,20 @@ JAVA_HOME=/opt/ci/jdk-17 \
   /opt/ci/apache-tomcat-10.1.x/bin/catalina.sh configtest
 ~~~
 
-configtest giúp kiểm tra phần cấu hình Tomcat ở mức parser/startup configuration mà command hỗ trợ. Nó **không** thực thi mọi request, không đảm bảo tất cả webapp listeners khởi tạo thành công, không kết nối mọi dependency và không thay thế deployment smoke test.
+`configtest` checks Tomcat configuration parsing/startup within supported scope. It **does not** execute requests, initialize all webapp listeners, connect external dependencies, or replace deployment smoke tests.
 
-### 10.5. Khởi động, đọc lỗi, xác minh Context
+### 10.5. Start, Inspect Errors, and Verify Context
 
-Trong CI có process supervisor/cleanup riêng, có thể khởi chạy Tomcat foreground bằng catalina.sh run và capture stdout/stderr vào log pipeline. Trên VM staging có systemd, dùng systemctl để quản lý process tương ứng. **Đừng** thêm startup.sh vào một script rồi bỏ mặc PID; một test bị fail phải vẫn dừng được Tomcat instance của chính nó.
+In CI with a process supervisor, launch foreground `catalina.sh run` capturing stdout/stderr into pipeline logs. On staging VMs with `systemd`, use `systemctl`. **Never** fire `startup.sh` in a script and abandon the PID; failed tests must still tear down their own Tomcat instance.
 
-Sau khi start, cần hai loại điều kiện:
+Check two classes of conditions post-start:
 
-1. **Process/Connector health:** main JVM sống, port bind, startup logs không có lỗi fatal.
-2. **Application readiness:** đúng Context /inventory đã start, Servlet/filter/listener quan trọng init thành công và endpoint readiness trả kết quả mong muốn.
+1. **Process/Connector health:** Main JVM alive, port bound, startup logs free of fatal errors.
+2. **Application readiness:** Expected Context `/inventory` started, critical Servlets/Filters/listeners initialized, and readiness endpoint returns the contracted result.
 
-Một test runner nên chờ readiness bằng **polling có deadline**, ví dụ thử lại trong tối đa 90 giây, không dùng sleep 60 giây cố định rồi giả định ứng dụng luôn sẵn sàng. Nếu hết deadline, thu logs và fail pipeline; không bỏ qua để test tiếp khi server chưa ready.
+Poll readiness with **bounded deadlines**, e.g., retrying up to 90 seconds, rather than sleeping a blind 60 seconds and assuming readiness. If the deadline expires, capture logs and fail the pipeline instead of proceeding against an unready server.
 
-### 10.6. Gửi request HTTP thật
+### 10.6. Send Real HTTP Requests
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -502,25 +502,25 @@ curl --fail --silent --show-error \
   http://127.0.0.1:18080/inventory/health/ready
 ~~~
 
-Ví dụ dùng curl trên Linux và giả định readiness trả 2xx. **curl --fail** khiến command fail với HTTP 4xx/5xx, nhưng một 3xx redirect hoặc status 204 có thể vẫn được xử lý theo rule riêng; để kiểm tra chính xác, phải assert status, headers và body theo hợp đồng của ứng dụng.
+This Linux `curl` example assumes readiness returns `2xx`. `curl --fail` rejects `4xx`/`5xx`, while `3xx` redirects or `204` may require explicit handling; assert exact status, headers, and body per app contract.
 
-Nếu endpoint trả 200 dù chưa kết nối DB hoặc Context còn initializing, test này có thể false positive. Thiết kế readiness rõ và bổ sung integration requests cho những dependency đã cam kết.
+If health returns `200` before DB connectivity or Context initialization completes, tests false-pass. Design clear readiness checks and follow up with integration calls exercising real dependencies.
 
-### 10.7. Kết thúc và dọn môi trường
+### 10.7. Teardown and Environment Cleanup
 
-Teardown cần:
+Teardown must:
 
-- Dừng đúng JVM/Tomcat instance được khởi tạo, theo supervisor/systemd/container runtime.
-- Đóng client sockets, DB fixtures, mock services và background tasks.
-- Lưu logs và diagnostic artifacts theo mức quyền/retention.
-- Xóa hoặc dispose chỉ **test-owned** BASE/container/database, không xóa bất kỳ Tomcat application đang phục vụ nào.
-- Đảm bảo no port listener hoặc orphan Java process còn lại sau test.
+- Stop only the test JVM/Tomcat instance via supervisor, `systemd`, or container runtime.
+- Close client sockets, DB fixtures, mock services, and background tasks.
+- Archive logs and diagnostics per access and retention policy.
+- Remove only **test-owned** `BASE`/containers/databases, never any live Tomcat app.
+- Confirm zero listening sockets or orphan Java processes remain.
 
-Không để một integration test fail làm các CI jobs sau gặp BindException do process cũ vẫn chiếm cổng.
+Prevent failed integration runs from leaving stale processes that cause `BindException` on subsequent CI jobs.
 
-## 11. Chứng minh Context đã deploy thành công
+## 11. Proving Context Deployment Succeeded
 
-### 11.1. Những mốc cần phân biệt
+### 11.1. Milestones to Distinguish
 
 ~~~mermaid
 flowchart TD
@@ -533,45 +533,45 @@ flowchart TD
     G --> H[Business integration requests]
 ~~~
 
-Các mốc có thể đan xen hoặc song song tùy Tomcat configuration. Sơ đồ biểu diễn **mức bằng chứng tăng dần**, không định nghĩa thứ tự tuyệt đối của mọi startup callback. Mốc "Connector bound" có thể xảy ra dù một Context fail; vì vậy không stop ở bước B.
+Milestones can interleave or run concurrently depending on Tomcat config. This flow shows **increasing levels of evidence**, not a strict sequential callback guarantee. "Connector bound" can succeed even when a Context fails; never stop verifying at step B.
 
-### 11.2. Những failure mà process health không phát hiện
+### 11.2. Failures That Process Health Misses
 
-- web.xml parse fail hoặc Servlet API version không khớp.
-- ServletContainerInitializer ném exception, filter/listener class missing.
-- Spring ApplicationContext fail nhưng JVM còn sống phục vụ Context khác.
-- JNDI Resource không tồn tại hoặc JDBC credentials sai.
-- JSP compilation bị lỗi chỉ khi request đầu tiên.
-- Authentication Realm/roles sai nhưng public health vẫn 200.
-- WAR giải nén chưa hoàn tất hoặc filesystem không cho ghi.
+- `web.xml` parse failure or Servlet API version mismatch.
+- `ServletContainerInitializer` throws an exception or Filter/listener class is missing.
+- Spring `ApplicationContext` fails while the JVM stays alive serving another Context.
+- Missing JNDI `Resource` or wrong JDBC credentials.
+- JSP compilation fails only when first requested.
+- Wrong `Realm`/roles while public health still returns `200`.
+- Incomplete WAR unpacking or unwritable filesystem.
 
-### 11.3. Readiness endpoint không có sẵn trong Tomcat
+### 11.3. Tomcat Has No Built-In App Readiness Endpoint
 
-Tomcat không tự tạo endpoint /inventory/health/ready. Nếu ứng dụng dùng Spring Boot Actuator, endpoint có thể là /actuator/health hoặc readiness group path theo config, nhưng đường dẫn/điều kiện khác nhau. Khi thiết kế smoke test, chọn **một endpoint thật** đã được ứng dụng cam kết và có quyền truy cập phù hợp.
+Tomcat does not create `/inventory/health/ready` automatically. With Spring Boot Actuator, the path may be `/actuator/health` or a configured readiness group. Pick **a real app-committed endpoint** with appropriate access controls.
 
-Liveness nên phản ánh JVM/app process có thể tiếp tục hoạt động, còn readiness phản ánh ứng dụng có thể nhận traffic theo policy. Không làm liveness fail vì một remote DB tạm unavailable khiến hệ orchestrator restart toàn bộ nodes và tạo outage lớn hơn.
+Liveness should reflect whether the JVM/app process can continue operating, whereas readiness reflects eligibility to receive traffic. Do not fail liveness on temporary remote DB outages, or orchestrators will restart healthy nodes in a cascade.
 
-### 11.4. Kiểm tra deployment logs
+### 11.4. Inspecting Deployment Logs
 
-Tomcat có JULI logs ở CATALINA_BASE/logs, stdout/stderr của catalina.sh run hoặc journal/container log tùy triển khai. Bằng chứng cần:
+Inspect JULI logs in `CATALINA_BASE/logs`, stdout/stderr from `catalina.sh run`, or journal/container logs. Look for:
 
-- Tomcat exact version và Java runtime trong startup logs.
-- Host deployer đã tìm đúng WAR/path.
-- Không có deployment-specific ERROR/SEVERE với root cause.
-- ServletContextListener, framework init, JNDI và filter bootstrap thành công.
-- Endpoint test trả contract; startup log success chưa thay request test.
+- Exact Tomcat and Java runtime versions in startup logs.
+- `Host` deployer locating the intended WAR/path.
+- Absence of deployment-specific `ERROR`/`SEVERE` root causes.
+- Successful `ServletContextListener`, framework, JNDI, and Filter bootstrap.
+- Live endpoint responses matching contracts; log lines alone never replace HTTP tests.
 
-Không kiểm tra bằng cách grep “SEVERE” rồi tự động coi mọi test fail: có thể có expected negative test hoặc thư viện log một sự kiện không ảnh hưởng; ngược lại một startup failure có thể nằm ở log khác. Kết hợp Context state, exception capture và assertions có chủ đích.
+Never blindly fail every run simply because `"SEVERE"` appears in logs: deliberate negative tests or harmless third-party messages can log `SEVERE`, while silent failures may omit `SEVERE`. Combine Context state, exception capture, and targeted assertions.
 
-### 11.5. Manager text API và quyền
+### 11.5. Manager Text API and Privileges
 
-Trong **test-only Tomcat** đã bật Manager với quyền phù hợp, /manager/text/list có thể hiển thị apps và state. Nhưng việc Manager trả "running:true" không chứng minh database/API contracts. Không mở Manager ra public chỉ để CI đọc state; nếu không cần Manager, dùng direct HTTP checks và JMX nội bộ đã được bảo vệ.
+On **test-only Tomcats** with Manager enabled and secured, `/manager/text/list` shows apps and states. Yet `"running:true"` still does not prove database or API contracts work. Never expose Manager publicly just for CI checks; prefer direct HTTP probes and secured internal JMX when Manager is unnecessary.
 
-## 12. Servlet, Filter và Listener phải được test từ WAR thực
+## 12. Servlets, Filters, and Listeners Must Be Tested from the Real WAR
 
-### 12.1. Test chính xác web.xml và annotation discovery
+### 12.1. Testing Exact `web.xml` and Annotation Discovery
 
-Nếu deploy WAR có:
+For a WAR containing:
 
 ~~~xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
@@ -586,141 +586,141 @@ Nếu deploy WAR có:
 </web-app>
 ~~~
 
-Đây là ví dụ descriptor hợp lệ cho nhánh Servlet 6.0, nhưng nhiều ứng dụng dùng annotations hoặc framework registration không cần web.xml. **Không thêm một web.xml giả trong test làm khác artifact production**. Kiểm tra chính WAR đã build, bao gồm ServletContainerInitializer, web-fragment.xml và metadata-complete behavior nếu có.
+This is a valid Servlet 6.0 descriptor example, yet many apps rely on annotations or programmatic registration without `web.xml`. **Never inject a fake test `web.xml` that diverges from the production artifact.** Test the actual built WAR, including `ServletContainerInitializer`s, `web-fragment.xml`, and `metadata-complete` rules.
 
-### 12.2. Test Servlet mapping/context path
+### 12.2. Testing Servlet Mapping and Context Path
 
-| Request | Kỳ vọng minh họa |
+| Request | Illustrative Expectation |
 |---|---|
-| GET /inventory/api/items | 200 và schema đúng |
-| GET /inventory/api/items/unknown | 404 theo API contract |
-| GET /api/items | 404 nếu app chỉ ở /inventory |
-| POST /inventory/api/items với JSON hợp lệ | 201/202 theo contract |
-| POST sai Content-Type | 400/415/422 theo API contract |
-| TRACE/unsupported methods | Được xử lý theo security/method policy |
+| `GET /inventory/api/items` | 200 with valid schema |
+| `GET /inventory/api/items/unknown` | 404 per API contract |
+| `GET /api/items` | 404 when app is mounted at `/inventory` |
+| `POST /inventory/api/items` with valid JSON | 201/202 per contract |
+| `POST` with wrong `Content-Type` | 400/415/422 per API contract |
+| `TRACE`/unsupported methods | Handled per security/method policy |
 
-Không hardcode mọi endpoint phải trả status cố định của Tomcat. Một framework có thể map errors bằng ControllerAdvice hoặc ErrorPage; mục tiêu test là **contract người dùng/khách hàng** chứ không phụ thuộc message string của một exception.
+Do not hardcode fixed Tomcat error HTML across every endpoint; frameworks map exceptions via `@ControllerAdvice` or `ErrorPage`. Test the **client-facing contract** rather than internal exception message strings.
 
-### 12.3. Test Filter order và dispatcher types
+### 12.3. Testing Filter Ordering and Dispatcher Types
 
-Một ứng dụng có SecurityFilter → CorrelationFilter → Servlet. Hãy kiểm tra cả đường thành công và đường lỗi; xác minh:
+Suppose requests traverse `SecurityFilter → CorrelationFilter → Servlet`. Test both success and error paths, verifying:
 
-- Security Filter chạy trên URL/method đã khai báo.
-- Role checks trả 401/403 đúng và không lộ dữ liệu.
-- Correlation ID được đưa vào response/log theo contract.
-- Exception/Error dispatch có mappings mong muốn.
-- Async dispatch được cấu hình DispatcherType.ASYNC và asyncSupported khi cần.
+- Security Filters execute on all declared URLs and methods.
+- Role checks return `401`/`403` cleanly without leaking data.
+- Correlation IDs propagate into responses and logs per contract.
+- Error dispatches follow intended mappings.
+- Async dispatches configure `DispatcherType.ASYNC` and `asyncSupported` where needed.
 
-Nếu unit test tự gọi doFilter bằng mocks, nó không xác minh Tomcat đã **đăng ký** Filter vào đúng mapping hoặc web.xml version.
+Mocking `doFilter` in unit tests never proves Tomcat **registered** the Filter on the right mapping or `web.xml` version.
 
-### 12.4. ServletContextListener và startup failure
+### 12.4. `ServletContextListener` and Startup Failures
 
-ServletContextListener có thể mở cache, cấu hình clients hoặc kiểm tra DB. Một exception lúc contextInitialized có thể làm Context fail trong khi Tomcat JVM vẫn running. Test phải intentionally verify:
+`ServletContextListener`s open caches, initialize clients, or verify DB state. An exception in `contextInitialized` can abort the Context while the Tomcat JVM keeps running. Explicitly test:
 
-- Happy path: resources sẵn sàng, endpoint hoạt động.
-- Dependency lỗi: startup/readiness fail có cause rõ, không trả 200 sai.
-- Khi Context stop/undeploy: scheduler, JDBC pool, HTTP client, ThreadLocal resources được cleanup.
+- Happy path: resources ready, endpoints serve.
+- Failed dependency: startup/readiness fails with a clear cause rather than falsely returning 200.
+- Context stop/undeploy: schedulers, JDBC pools, HTTP clients, and `ThreadLocal` resources clean up.
 
-### 12.5. Test Servlet initializers và discovery
+### 12.5. Testing Servlet Initializers and Discovery
 
-Frameworks như Spring triển khai thông qua ServletContainerInitializer hoặc WebApplicationInitializer. Một WAR chạy trên external Tomcat có thể khác với main() chạy embedded Boot. Nếu Servlet initializer không được tìm thấy vì JAR packaging/web fragments hoặc classpath isolation, server vẫn start nhưng API có thể 404. Test WAR deployment phải phát hiện điều đó qua **real Servlet registration**.
+Frameworks like Spring bootstrap via `ServletContainerInitializer` or `WebApplicationInitializer`. A WAR on external Tomcat behaves differently from `main()` in embedded Boot. If JAR packaging, web fragments, or classpath isolation prevent initializer discovery, Tomcat starts yet APIs return 404. WAR deployment tests catch this via **real Servlet registration**.
 
-### 12.6. Encoding và đường dẫn lạ
+### 12.6. Encodings and Edge-Case Paths
 
-Test Unicode trong path/query/form, percent-encoded slashes/backslashes, semicolon path parameters khi relevant, Content-Type charset và path traversal attempts. Những hành vi này chịu influence của Tomcat Connector version/config và framework routing. Thay vì chỉ assert “request bị reject”, xác minh request không vượt authorization boundaries hoặc đọc file ngoài phạm vi.
+Test Unicode in paths, queries, and forms, percent-encoded slashes/backslashes, semicolon path parameters if relevant, `Content-Type` charsets, and path-traversal attempts. Exact behavior varies across Tomcat Connector versions and framework routing. Rather than merely asserting "rejected," confirm requests cannot bypass authorization or read files outside intended scope.
 
-## 13. Kiểm thử HTTP contract có ý nghĩa
+## 13. Meaningful HTTP Contract Assertions
 
-### 13.1. Assert status, header, body và side effect
+### 13.1. Assert Status, Headers, Body, and Side Effects
 
-| Thành phần | Cần khẳng định | Điểm cần tránh |
+| Element | What to Assert | Pitfall to Avoid |
 |---|---|---|
-| Status | 200/201/204/4xx/5xx theo API | Coi mọi 200 là thành công nghiệp vụ |
-| Content-Type | application/json, charset | So thứ tự parameter/header không quan trọng |
-| JSON body | Field, type, schema, error code | So nguyên string JSON khác whitespace |
-| Location | Redirect đúng origin/path | Lấy internal Tomcat URL trong redirect |
-| Set-Cookie | Secure/HttpOnly/Path/SameSite nếu dùng | Assert raw JSESSIONID cố định |
-| Cache-Control | no-store với dữ liệu nhạy cảm | Coi Tomcat tự cấu hình cho mọi Servlet |
-| Security headers | Header được app/proxy sở hữu | Test ở sai lớp (localhost vs ingress) |
-| DB side effect | Row/transaction/idempotency đúng | Chỉ assert HTTP 200 |
-| Log/trace | Request ID và application error | Log Authorization/Cookie/secret |
+| Status | 200/201/204/4xx/5xx per API | Treating every 200 as business success |
+| `Content-Type` | `application/json`, charset | Failing on unimportant parameter/header order |
+| JSON body | Fields, types, schema, error codes | Comparing raw JSON strings sensitive to whitespace |
+| `Location` | Redirects match public origin/path | Leaking internal Tomcat URLs in redirects |
+| `Set-Cookie` | `Secure`/`HttpOnly`/`Path`/`SameSite` if used | Asserting hardcoded raw `JSESSIONID` values |
+| `Cache-Control` | `no-store` for sensitive responses | Assuming Tomcat sets this for every Servlet |
+| Security headers | Headers owned by app/proxy | Testing at the wrong layer (localhost vs. ingress) |
+| DB side effects | Accurate rows, transactions, idempotency | Asserting HTTP 200 alone |
+| Logs / traces | Request ID and app errors | Logging `Authorization`, cookies, or secrets |
 
-Đối với async API trả 202, cần kiểm tra job status/result sau đó; không giả định 202 nghĩa là công việc đã hoàn tất. Đối với DELETE trả 204, body rỗng là một phần contract.
+For async `202` APIs, verify job status/results afterward instead of assuming work finished. For `204` DELETEs, an empty body is part of the contract.
 
-### 13.2. Negative cases bắt buộc
+### 13.2. Mandatory Negative Cases
 
-- Thiếu Authorization hoặc session cookie.
-- Có authentication nhưng không có quyền với tài nguyên.
-- Request body thiếu trường bắt buộc, JSON malformed, Content-Type sai.
-- Unsupported HTTP method, path không tồn tại.
-- Quá giới hạn header/body/parameter count.
-- Multipart file quá lớn và filename chứa traversal.
-- Request có Unicode/control characters không hợp lệ.
-- Client disconnect, timeout/retry, duplicate POST khi nghiệp vụ có side effects.
+- Missing `Authorization` or session cookie.
+- Authenticated user lacking resource permissions.
+- Missing required body fields, malformed JSON, wrong `Content-Type`.
+- Unsupported HTTP methods and nonexistent paths.
+- Exceeding header, body, or parameter count limits.
+- Oversized multipart files and filenames containing path traversal.
+- Invalid Unicode or control characters.
+- Client disconnects, timeouts/retries, and duplicate POSTs with side effects.
 
-Không chạy payload fuzzing không giới hạn trên shared CI/production service. Test inputs phải có mức độ/băng thông kiểm soát để không làm hết RAM/disk hoặc gây DoS.
+Never run unbounded fuzz payloads against shared CI or production. Bound test input sizes and rates so they never exhaust RAM/disk or cause DoS.
 
-### 13.3. Test error contract, không test text của Catalina exception
+### 13.3. Test Error Contracts, Not Catalina Exception Text
 
-Tomcat patch có thể thay đổi wording của stack trace hoặc default error page. Nếu ứng dụng muốn một API lỗi JSON ổn định, test chính status/schema/code. Không ràng buộc build vào một chuỗi exception mặc định không nằm trong public contract, trừ khi đó là mục tiêu specifically khi kiểm thử patch behavior.
+Tomcat patches may tweak stack trace formatting or default error pages. For stable JSON error APIs, assert status, schema, and error code—never couple builds to internal exception strings outside the public contract unless specifically testing patch wording.
 
-### 13.4. Dùng request thật qua HTTP Connector
+### 13.4. Send Real Requests Through the HTTP Connector
 
-Các test dùng Java HttpClient, RestAssured, curl hoặc client framework đều có thể phù hợp, miễn là **request đi qua HTTP listener của Tomcat target**. Chỉ gọi trực tiếp một Servlet method bằng mock HttpServletRequest/Response không kiểm tra request parser, Context routing, Filter chain, session cookie hoặc Connector limits.
+Java `HttpClient`, RestAssured, `curl`, or client SDKs all work well as long as **requests traverse the target Tomcat HTTP listener**. Calling Servlet methods directly with mock `HttpServletRequest`/`Response` skips request parsing, Context routing, Filter chains, session cookies, and Connector limits.
 
-## 14. Classloader và binary linkage: lỗi WAR hay gặp nhất
+## 14. Classloaders and Binary Linkage: Top WAR Failure Causes
 
-### 14.1. Nơi lớp được nạp quyết định behavior
+### 14.1. Where a Class Loads Governs Behavior
 
-Tomcat tách phần classloader của container và từng web application. Ở mức khái quát:
+Tomcat separates container classloaders from each web application's classloader. Conceptually:
 
 ~~~text
 JVM / Bootstrap classes
      |
-System + Common classes (Tomcat shared / HOME/lib hoặc BASE/lib)
+System + Common classes (Tomcat shared / HOME/lib or BASE/lib)
      |
-WebappClassLoader của /inventory
+WebappClassLoader for /inventory
      |-- WEB-INF/classes
      |-- WEB-INF/lib/*.jar
 ~~~
 
-Hình này là sơ đồ học thuật đơn giản hóa; chi tiết delegation, các packages container luôn ưu tiên, shared/common và classloading order được mô tả chính xác hơn trong Tomcat Class Loader How-To. **Không được suy** rằng WEB-INF/lib có thể thay thế mọi Jakarta Servlet implementation của container chỉ bằng cách đóng gói JAR mới hơn.
+This is a simplified educational diagram; exact delegation rules, container-reserved packages, shared/common loaders, and search order are detailed in the Tomcat Class Loader How-To. **Never assume** dropping a newer JAR into `WEB-INF/lib` overrides Tomcat's own Jakarta Servlet implementation.
 
-### 14.2. Các lỗi phải đọc root cause
+### 14.2. Errors Whose Root Causes You Must Read
 
-| Thông điệp | Một số nguyên nhân khả dĩ |
+| Message | Possible Causes |
 |---|---|
-| ClassNotFoundException | Class không có ở classloader tìm kiếm, packaging thiếu |
-| NoClassDefFoundError | Dependency/linkage hoặc lỗi init class ở runtime |
-| NoSuchMethodError | Binary ABI version mismatch giữa compile và runtime |
-| AbstractMethodError | Interface/implementation compatibility sai |
-| ClassCastException | Hai loader nạp cùng class name thành class identity khác, hoặc type mismatch |
-| UnsupportedClassVersionError | Bytecode yêu cầu Java mới hơn |
-| LinkageError | Duplicate/incompatible definitions hoặc linkage constraints |
-| ExceptionInInitializerError | Static initialization throw, thường có nguyên nhân phía sau |
-| ServiceConfigurationError | ServiceLoader provider/classpath/service descriptor lỗi |
+| `ClassNotFoundException` | Class absent from searched classloader or missing from packaging |
+| `NoClassDefFoundError` | Missing runtime dependency/linkage or prior static init failure |
+| `NoSuchMethodError` | Binary ABI version mismatch between compile time and runtime |
+| `AbstractMethodError` | Incompatible interface/implementation versions |
+| `ClassCastException` | Two classloaders loaded the same class name separately, or type mismatch |
+| `UnsupportedClassVersionError` | Bytecode compiled for a newer Java than runtime |
+| `LinkageError` | Duplicate/incompatible class definitions or loader constraint violation |
+| `ExceptionInInitializerError` | Static initializer threw an exception (inspect underlying cause) |
+| `ServiceConfigurationError` | Broken `ServiceLoader` provider, classpath, or service descriptor |
 
-Đừng chữa tất cả bằng cách copy JAR vào CATALINA_HOME/lib. Điều đó có thể phá isolation giữa webapps, làm một WAR khác lỗi và khiến rollback khó hơn. Xác định dependency *thuộc container hay WAR*, mức scope chính xác và runtime classloader.
+Never blindly fix class errors by copying JARs into `CATALINA_HOME/lib`. That breaks webapp isolation, can break sibling WARs, and complicates rollbacks. Determine whether each dependency belongs to the *container* or *WAR* and fix its scope.
 
-### 14.3. JDBC driver/JNDI là trường hợp đặc biệt
+### 14.3. JDBC Drivers and JNDI Are a Special Case
 
-Một DataSource được tạo bởi Tomcat JNDI pool có thể cần JDBC driver ở nơi classloader của Tomcat nhìn thấy. Trong khi đó, ứng dụng tự tạo DataSource có thể load driver từ WEB-INF/lib theo framework của nó. Hãy kiểm tra đúng model production; không thêm driver vào cả hai nơi rồi cho rằng chắc chắn an toàn.
+A `DataSource` managed by Tomcat's JNDI pool normally requires the JDBC driver in a classloader visible to Tomcat. Conversely, an app-managed `DataSource` loads its driver from `WEB-INF/lib`. Match production's ownership model; never drop the driver into both places assuming it is harmless.
 
-### 14.4. Test dependency drift
+### 14.4. Testing Dependency Drift
 
-Trên cùng một WAR hash, chạy:
+Using the same WAR hash, test against:
 
-- Tomcat target patch với bộ libraries được production quản lý.
-- Một baseline để đối chiếu khi nâng target patch.
-- JDK target exact build.
+- Target Tomcat patch with production-managed shared libraries.
+- A prior baseline when evaluating a patch upgrade.
+- Exact target JDK build.
 
-Kiểm tra startup logs, endpoint/DB functions và dependency tree từ build, không chỉ lỗi trực tiếp. Nếu classloading scan thành công nhưng code path hiếm mới gọi một thư viện, integration suite phải đi vào tính năng đó; startup smoke không đảm bảo mọi class được load sẵn.
+Inspect startup logs, endpoints/DB paths, and build dependency trees. If class scanning passes yet a rare code path loads an optional library lazily, ensure integration tests exercise that path—startup smoke alone does not load every class.
 
-## 15. JNDI và database: bài test "WAR chạy được" không thể bỏ qua
+## 15. JNDI and Databases: Indispensable "WAR Works" Checks
 
-### 15.1. Java naming context và Resource
+### 15.1. Java Naming Context and `Resource`
 
-Một WAR có thể dùng:
+A WAR may look up:
 
 ~~~java
 import javax.naming.InitialContext;
@@ -730,11 +730,11 @@ DataSource dataSource = (DataSource) new InitialContext()
         .lookup("java:comp/env/jdbc/Inventory");
 ~~~
 
-Đây là API Java SE JNDI và DataSource; **javax.naming và javax.sql vẫn là tên package đúng** khi dùng Tomcat 10.1/Jakarta Servlet. Không đổi chúng thành jakarta.naming hoặc jakarta.sql. Đây chỉ là ví dụ lookup và cần xử lý NamingException/connection lifecycle trong code thật.
+These are Java SE JNDI and `DataSource` APIs; **`javax.naming` and `javax.sql` remain the right package names** on Tomcat 10.1/Jakarta Servlet. Never rename them to `jakarta.naming` or `jakarta.sql`. Real code must handle `NamingException` and connection closing cleanly.
 
-### 15.2. Resource declaration phải đúng mô hình
+### 15.2. Resource Declarations Must Match Production
 
-Ví dụ khai báo resource trong Context descriptor test-only của Tomcat:
+Example test-only Tomcat Context resource:
 
 ~~~xml
 <Context>
@@ -751,44 +751,44 @@ Ví dụ khai báo resource trong Context descriptor test-only của Tomcat:
 </Context>
 ~~~
 
-Đây là **cấu trúc tham khảo** cho một JDBC pool theo implementation/config Tomcat, không phải credential thật hoặc chính sách có thể copy trực tiếp vào production. Property support của resource factory/pool tùy Tomcat module; cần kiểm tra DataSource factory đang dùng, driver được load đúng và test DB host reachable. Thay giá trị password bằng secret injection được phê duyệt, không commit vào WAR/config versioned.
+**Reference layout only** for a Tomcat JDBC pool, not real credentials or copy-paste production tuning. Supported factory properties depend on the Tomcat pool module; check the active `DataSource` factory, driver visibility, and test DB reachability. Inject passwords securely rather than committing them to WARs or versioned configs.
 
-### 15.3. Real database hay fake database?
+### 15.3. Real Database vs. Fake Database
 
-| Mục tiêu test | Phương án phù hợp |
+| Test Goal | Appropriate Choice |
 |---|---|
-Mapping HTTP/Filter logic, không cần SQL | Fake repository |
-| Kiểm tra migration/SQL types/locks/unique indexes | DB engine thật dạng staging/container |
-| Kiểm tra Tomcat JNDI Resource | Context descriptor thật + DataSource thật/test |
-| Test khi DB unreachable | Stub fault/cắt kết nối trên test-only DB |
-| Performance SQL under load | Dedicated performance environment |
+| HTTP/Filter routing without SQL | Fake repository |
+| Migrations, SQL types, locks, unique constraints | Real staging/container DB engine |
+| Tomcat JNDI `Resource` wiring | Real Context descriptor + test `DataSource` |
+| Unreachable DB fault handling | Stubbed fault / severed connection on test-only DB |
+| SQL performance under load | Dedicated performance environment |
 
-Nếu production dùng PostgreSQL, H2 có thể không tái hiện JSONB, locking, collation, sequence behavior, query planner và transaction isolation. Một WAR test với H2 vẫn hữu ích nhưng không chứng minh PostgreSQL integration.
+If production runs PostgreSQL, H2 cannot reproduce JSONB, locking, collations, sequence semantics, query planners, or transaction isolation. H2 tests help locally yet never prove PostgreSQL integration.
 
-### 15.4. Test cases quan trọng
+### 15.4. Essential Test Cases
 
-- Resource name có đúng java:comp/env/jdbc/Inventory không?
-- JDBC driver thực có thể được Tomcat load không?
-- Pool tạo connection thành công, authentication đúng và không leak sau requests?
-- Migrations chạy đúng version và schema sạch?
-- Foreign key/unique/transaction semantics đúng?
-- Query timeout, pool exhaustion và retry được map thành error contract?
-- Shutdown/undeploy đóng pool hoặc cleanup theo owner/lifecycle?
+- Does `java:comp/env/jdbc/Inventory` match the declared resource name?
+- Can Tomcat load the real JDBC driver?
+- Does the pool open connections, authenticate cleanly, and avoid connection leaks across requests?
+- Do migrations run cleanly to the right schema version?
+- Do foreign keys, unique constraints, and transactions behave as expected?
+- Do query timeouts, pool exhaustion, and retries map cleanly to the error contract?
+- Does shutdown/undeploy close the pool cleanly per ownership lifecycle?
 
-**Một API health trả 200 khi DB connection còn chưa được mở** có thể làm test deployment pass sai. Nếu database là dependency thiết yếu, readiness phải kiểm tra nó theo policy không quá tốn tài nguyên, đồng thời test một transaction thực ở bước integration.
+**An API health endpoint returning 200 before opening any DB connection** produces false deployment passes. When the DB is essential, readiness should check it without causing overload, alongside a real transactional integration request.
 
-### 15.5. WAR deployment khác Spring Boot injection
+### 15.5. WAR Deployment Differs from Spring Boot Injection
 
-Nếu WAR production dựa vào JNDI Container resource nhưng unit test/Spring Boot integration dùng application.properties tạo datasource tự động, hai test đang xác minh hai đường cấu hình khác nhau. Release gate cần ít nhất một case chạy **đúng đường JNDI** hoặc tài liệu hóa rõ production không dùng JNDI.
+If production WARs use Tomcat JNDI container resources while unit/Boot tests auto-configure a `DataSource` via `application.properties`, tests are exercising two different wiring paths. Release gates must run **at least one test through real JNDI**—or explicitly document that production does not use JNDI.
 
-## 16. Session, cookies và tính đúng của trạng thái
+## 16. Sessions, Cookies, and State Correctness
 
-### 16.1. Session qua nhiều requests
+### 16.1. Sessions Across Multiple Requests
 
-Khi ứng dụng sử dụng HttpSession, test phải gửi lại cookie của request trước:
+When an app uses `HttpSession`, tests must replay cookies across calls:
 
 ~~~bash
-# Cookie jar chỉ dành cho môi trường test được kiểm soát.
+# Cookie jar for controlled test environments only.
 curl --silent --show-error \
   --cookie-jar ./inventory-cookies.txt \
   http://127.0.0.1:18080/inventory/test/session-counter
@@ -798,128 +798,128 @@ curl --silent --show-error \
   http://127.0.0.1:18080/inventory/test/session-counter
 ~~~
 
-Đường /test/session-counter là endpoint minh họa và **chỉ nên được deploy trong fixture staging**, không mở endpoint diagnostics trong WAR production ngoài chủ đích. Cookie jar có JSESSIONID nên là credential; phải bảo vệ permission và xóa đúng file test khi xong, không đưa vào CI artifacts công khai.
+`/test/session-counter` is an illustrative **staging-only fixture**, never to be shipped unintentionally in production WARs. Cookie jars hold `JSESSIONID` credentials; restrict permissions, delete after tests, and never publish them in CI artifacts.
 
-### 16.2. Assertions nên có
+### 16.2. Assertions to Include
 
-- Client A giữ session qua hai requests; client B dùng cookie jar khác không nhìn state của A.
-- Session timeout/invalidate hoạt động theo policy.
-- Login có session ID rotation/changeSessionId nếu flow yêu cầu chống session fixation.
-- Cookie Path phù hợp /inventory, Secure/HttpOnly/SameSite theo HTTPS/security policy.
-- Logout không để session cũ tiếp tục có quyền khi security policy yêu cầu.
-- Session attributes phục hồi đúng trên node mới nếu production có replication/external session store.
+- Client A preserves session state across requests; Client B with a separate cookie jar sees isolated state.
+- Session timeout and `invalidate()` enforce policy.
+- Login rotates session ID (`changeSessionId`) against fixation if required.
+- Cookie `Path` matches `/inventory`, and `Secure`/`HttpOnly`/`SameSite` match HTTPS/security policy.
+- Logout prevents old session tokens from retaining access when required.
+- Session attributes survive node failover if production uses replication or an external session store.
 
-Một WAR test trên **một** Tomcat target chỉ chứng minh local session behavior; không tự chứng minh tính sẵn sàng của DeltaManager/BackupManager hay session affinity trên LB.
+A WAR test on **one** Tomcat instance proves local sessions only—never `DeltaManager`/`BackupManager` replication or LB sticky affinity.
 
-### 16.3. Những lỗi trong rolling deployment
+### 16.3. Rolling Deployment Failures
 
-WAR v1 tạo Serializable session DTO; WAR v2 đổi serialVersionUID, package, field type hoặc business semantics. Khi hai versions chạy đồng thời, failover có thể xuất hiện InvalidClassException hoặc một trạng thái deserialize được nhưng không còn hợp lệ. Một test một bản WAR/với một node chưa cover được.
+WAR v1 stores a `Serializable` session DTO; WAR v2 changes `serialVersionUID`, package, field types, or semantics. When both run side by side, failover can hit `InvalidClassException` or silent data corruption. Single-WAR/single-node tests miss this completely.
 
-Nếu production dùng parallel deployment hoặc rolling upgrade, thêm test **v1→v2 và v2→v1**, xử lý logout/cart/auth và session expiration. Đừng chỉ thử login mới trên version mới rồi cho rằng mọi session cũ an toàn.
+For parallel deployment or rolling upgrades, test **v1→v2 and v2→v1**, covering logout, cart, auth, and expiration. Never test only brand-new logins on v2 and assume existing sessions are safe.
 
-### 16.4. Concurrent requests và lost update
+### 16.4. Concurrent Requests and Lost Updates
 
-Hai requests cùng session có thể đọc cùng cart version rồi ghi đè nhau, ngay cả khi tất cả nằm trên một JVM. HttpSession không phải transactional database. Các trường hợp checkout, tồn kho hoặc thanh toán cần authoritative DB, optimistic locking/idempotency, không dựa vào replication để tự merge conflicts.
+Two concurrent requests in the same session can read the same cart state and overwrite each other even on one JVM. `HttpSession` is not a transactional database. Checkout, inventory, and payments need authoritative DB transactions, optimistic locking, and idempotency keys rather than relying on session replication to merge conflicts.
 
-## 17. JSP, JSTL, TLD và các phần dễ bị bỏ sót
+## 17. JSP, JSTL, TLDs, and Commonly Overlooked Parts
 
-### 17.1. JSP compile thường xảy ra khi request
+### 17.1. JSPs Usually Compile on First Request
 
-Một WAR có nhiều JSP có thể deploy thành công nhưng đến khi GET /inventory/views/report.jsp mới trigger Jasper compilation. Nếu thiếu tag library, imports hoặc có expression syntax không tương thích, lỗi chỉ xuất hiện lúc đó.
+A WAR full of JSPs can deploy cleanly and only trigger Jasper compilation on `GET /inventory/views/report.jsp`. Missing tag libraries, bad imports, or incompatible EL syntax surface only then.
 
-Test tối thiểu:
+Minimum tests:
 
-- JSP entry points/critical views trả 2xx và render đúng.
-- JSTL và TLD tags được scan/nạp từ JARs phù hợp.
-- EL evaluation, escaping và Unicode không lỗi.
-- Không lộ source JSP như static file khi JSP mapping/servlet sai.
-- JSP work directory writable trong môi trường dùng production-style permissions.
+- Critical JSP entry points return 2xx and render cleanly.
+- JSTL and TLD tags scan and load from expected JARs.
+- EL evaluation, escaping, and Unicode render without errors.
+- JSP source code is never exposed as static text due to broken mappings.
+- JSP `work` directory is writable under production-like permissions.
 
-Nếu application chỉ có REST JSON và không có JSP, không cần dựng cả JSP suite. Tuy nhiên nếu dùng legacy JSP, việc test một API JSON endpoint không đại diện phần view.
+Pure REST JSON apps without JSPs can skip JSP suites. For legacy JSP apps, testing only JSON endpoints leaves the view tier completely unverified.
 
-### 17.2. Jar/TLD scan và startup time
+### 17.2. JAR/TLD Scanning and Startup Time
 
-Tomcat có JarScanner/Pluggability/TLD discovery; thay đổi nhánh/patch hoặc library layout có thể thay startup time hoặc discovered providers. Khi nâng patch Tomcat, theo dõi số JARs scanned, các warning startup, ServletContainerInitializers và JSP results. Không tối ưu JarScanFilter bằng cách skip ngẫu nhiên các JAR có thể chứa providers/taglibs cần thiết.
+Tomcat's `JarScanner` handles pluggability and TLD discovery; patch or library changes can alter startup time or discovered providers. On Tomcat patch upgrades, watch scanned JAR counts, startup warnings, SCIs, and JSP rendering. Never blindly exclude JARs in `JarScanFilter` if they contain required providers or taglibs.
 
-### 17.3. Static resources và WEB-INF
+### 17.3. Static Resources and `WEB-INF`
 
-Test CSS/JS/assets cần trả đúng Content-Type/cache controls; các resources nhạy cảm trong WEB-INF không được đọc trực tiếp qua URL. Nếu security config gắn DefaultServlet và cache policies khác production, một test addContext đơn giản có thể không phản ánh đúng; WAR test với Host/default web.xml tương ứng sẽ phát hiện.
+Verify CSS/JS/assets return proper `Content-Type` and cache headers while `WEB-INF` files cannot be fetched via URL. Minimal `addContext` tests often miss `DefaultServlet` and security rules from `default web.xml`; real WAR tests with matching Host/defaults catch them.
 
-### 17.4. WebSocket endpoint
+### 17.4. WebSocket Endpoints
 
-Nếu WAR có Jakarta WebSocket endpoint:
+If the WAR exposes Jakarta WebSocket endpoints:
 
-- Tomcat target có WebSocket implementation phù hợp nhánh.
-- Endpoint discovery hoạt động khi WAR deploy.
-- HTTP Upgrade handshake đúng, subprotocol/origin/auth policy.
-- Text/binary frames, close code và resource cleanup đúng.
-- Nếu đằng sau proxy, thêm test Upgrade headers/idle timeout ở proxy stage.
+- Target Tomcat includes the matching WebSocket implementation.
+- Endpoint discovery succeeds on WAR deploy.
+- HTTP Upgrade handshake enforces subprotocol, Origin, and auth rules.
+- Text/binary frames, close codes, and cleanup work properly.
+- Behind proxies, test Upgrade headers and proxy idle timeouts.
 
-Một HTTP GET 200 tới trang chủ không chứng minh WebSocket endpoint đã được register.
+HTTP 200 on the homepage never proves WebSocket endpoints registered.
 
-### 17.5. Async Servlet và SSE
+### 17.5. Async Servlets and SSE
 
-Test asyncSupported, DispatcherType.ASYNC, AsyncContext.complete, timeout/error callbacks, client disconnect/cancel. Với SSE long-lived connection, đọc một số events trong giới hạn thời gian rồi đóng connection; không dùng BodyHandlers.ofString chờ stream vô hạn kết thúc.
+Test `asyncSupported`, `DispatcherType.ASYNC`, `AsyncContext.complete`, timeout/error callbacks, and client aborts/cancellations. For long-lived SSE streams, read bounded events and close the connection rather than waiting forever with `BodyHandlers.ofString`.
 
-## 18. Authentication/authorization và proxy boundaries
+## 18. Authentication, Authorization, and Proxy Boundaries
 
-### 18.1. Các đường xác thực cần test
+### 18.1. Auth Scenarios to Test
 
-| Kịch bản | Kết quả theo contract |
+| Scenario | Expected Contract Outcome |
 |---|---|
-| Public endpoint, anonymous | Được phục vụ bình thường |
-| Private endpoint, anonymous | 401 hoặc login redirect |
-| Authenticated user, thiếu role | 403 |
-| Authenticated user, đủ role | 2xx với đúng dữ liệu được phép |
-| Session hết hạn | Không tiếp tục dùng quyền cũ |
-| Logout và reuse cookie | Bị từ chối khi policy yêu cầu |
-| CSRF thiếu/sai trên state-changing request | Bị chặn khi dùng session+CSRF protection |
-| HTTP header spoofing | Không bypass trusted proxy/auth rules |
+| Public endpoint, anonymous | Served normally |
+| Private endpoint, anonymous | 401 or login redirect |
+| Authenticated user, missing role | 403 |
+| Authenticated user, authorized role | 2xx with authorized data only |
+| Expired session | Old privileges rejected |
+| Logout and cookie replay | Rejected per policy |
+| Missing/invalid CSRF on state mutation | Blocked when session + CSRF protection apply |
+| Spoofed HTTP headers | Cannot bypass trusted proxy or auth rules |
 
-Không hardcode 401/403 nếu ứng dụng có FORM authentication redirect khác, nhưng phải xác định và assert hợp đồng bảo mật của **đường deploy thật**. Một test chỉ verify login 200 không phát hiện insecure direct object reference nếu user A đọc order của user B.
+Do not hardcode 401/403 when FORM auth uses redirects, yet explicitly assert the security contract on **the real deployment path**. Checking only admin login 200 misses insecure direct object references where User A reads User B's orders.
 
-### 18.2. Security constraint trong web.xml
+### 18.2. `web.xml` Security Constraints
 
-Tomcat container-managed auth có thể dựa vào security-constraint, login-config, security-role và Realm. Khi WAR được deploy đúng branch, test chính các URL/method/role constraints; để ý uncovered HTTP methods, empty auth-constraint và yêu cầu CONFIDENTIAL. Không giả định mọi static file hoặc alternative HTTP method được bảo vệ chỉ vì GET private endpoint đã test.
+Container-managed auth relies on `<security-constraint>`, `<login-config>`, `<security-role>`, and `Realm`. Test exact URL, HTTP method, and role constraints on the target branch—watching for uncovered HTTP methods, empty `<auth-constraint>`, and `CONFIDENTIAL` transport rules. Never assume static assets or alternate HTTP methods are protected just because private `GET` endpoints were tested.
 
-### 18.3. Reverse proxy TLS termination
+### 18.3. Reverse Proxy TLS Termination
 
-Nếu production có TLS tại Nginx/HAProxy/Ingress và Tomcat nhận HTTP nội bộ:
+When production terminates TLS at Nginx/HAProxy/Ingress while Tomcat receives internal HTTP:
 
 ~~~text
 Browser --HTTPS--> Reverse proxy --HTTP--> Tomcat /inventory
 ~~~
 
-Tomcat cần hiểu Host/Scheme/client IP khi Redirect/Absolute URL/Cookie logic phụ thuộc proxy; RemoteIpValve hoặc framework forwarded headers chỉ nên tin proxy được cấu hình. Một test local HTTP không có proxy có thể pass dù production redirect sang http://internal:8080 hoặc thiếu Secure cookies.
+Tomcat needs trusted proxy awareness (`RemoteIpValve` or framework forwarded headers) to resolve Host, scheme, and client IP for redirects, absolute URLs, and `Secure` cookies. Local HTTP tests without a proxy pass even when production redirects to `http://internal:8080` or drops `Secure`.
 
-Tách hai gates:
+Separate two gates:
 
-- **WAR/target Tomcat gate:** HTTP behavior tới Connector của Tomcat thật.
-- **Proxy/TLS gate:** request đi từ client qua proxy/TLS với certificate/forwarded-header policy tương ứng.
+- **WAR/target Tomcat gate:** HTTP behavior directly against the target Tomcat Connector.
+- **Proxy/TLS gate:** Client requests traversing proxy/TLS with real certificate and forwarded-header policies.
 
-### 18.4. Header parsing, path normalization và security regressions
+### 18.4. Header Parsing, Path Normalization, and Security Regressions
 
-Khi nâng Tomcat patch, kiểm thử thêm những cases đã được migration/security advisories liên quan:
+When upgrading Tomcat patches, add regression tests from recent migration notes and security advisories:
 
-- Encoded path separators và normalization.
-- Oversized headers, invalid Transfer-Encoding hoặc framing ambiguity ở mức kiểm soát.
-- Cookie parsing/SameSite/Partitioned flags khi ứng dụng dùng.
-- HTTP method constraints/TRACE policy.
-- Request smuggling boundaries khi có reverse proxy.
+- Encoded path separators and normalization.
+- Oversized headers, invalid `Transfer-Encoding`, and framing boundaries in controlled tests.
+- Cookie parsing and `SameSite`/`Partitioned` attributes if used.
+- HTTP method constraints and `TRACE` policy.
+- Request-smuggling boundaries across reverse proxies.
 
-Chỉ chạy test security/fuzzing có kiểm soát trong môi trường riêng; không phát sinh lưu lượng nguy hiểm vào production hoặc external services không được ủy quyền.
+Run security/fuzz checks strictly in isolated labs; never direct hazardous traffic at production or unauthorized external services.
 
-## 19. Maven Failsafe: chạy test WAR sau khi package
+## 19. Maven Failsafe: Running WAR Tests After Packaging
 
-### 19.1. Vì sao không đặt WAR test trong compile/test phase?
+### 19.1. Why WAR Tests Must Not Run in `compile` or `test`
 
-Maven WAR artifact thường được tạo ở **package phase**. Các unit tests (Surefire) ở phase test chạy **trước** package, nên một test cần mở target/inventory.war tại phase test có thể lấy file từ build trước hoặc không tìm thấy. Tình huống nguy hiểm hơn: test xanh vì dùng WAR cũ không phải artifact của commit hiện tại.
+Maven builds WARs during **`package`**. Unit tests (Surefire) run during `test`, **before** `package`, so any test opening `target/inventory.war` in `test` either fails to find it or silently reads a stale WAR from an earlier build—worse, passing against stale code instead of the current commit.
 
-Các integration tests cần WAR đã tạo nên chạy ở integration-test/verify phase, hoặc build trước thành artifact riêng rồi đưa digest chính xác cho một pipeline test riêng. Không dùng một file cũ trong target chỉ vì nó tồn tại.
+Run WAR integration tests in `integration-test`/`verify`, or build the artifact first and pass its exact digest to a downstream test pipeline. Never pick up an arbitrary stale file from `target/`.
 
-### 19.2. Cấu hình Maven Failsafe mẫu
+### 19.2. Sample Maven Failsafe Configuration
 
-Ví dụ phần POM khi project packaging=war:
+POM excerpt for `<packaging>war</packaging>`:
 
 ~~~xml
 <packaging>war</packaging>
@@ -952,60 +952,60 @@ Ví dụ phần POM khi project packaging=war:
 </build>
 ~~~
 
-**Version, image tag và path trên chỉ để minh họa một target Tomcat 10.1.x, không phải cấu hình vĩnh viễn.** Đặc biệt, image tag có thể thay đổi, và CI production-grade nên pin digest của image đã được phê duyệt, so với exact target runtime; không dùng bản release cũ đã có CVE chỉ vì bài viết từng minh họa nó. POM thực tế còn cần JUnit Jupiter, Testcontainers, Maven WAR Plugin và dependency management đúng dự án.
+**The version, image tag, and path above illustrate one Tomcat 10.1.x target, not permanent recommendations.** Mutable tags change over time, and production CI should pin approved image digests matching the exact target runtime—never keep a vulnerable older patch just because an example showed it. Real POMs also include JUnit Jupiter, Testcontainers, Maven WAR Plugin, and project dependency management.
 
-Nếu plugin config đã có inherited includes/excludes, kiểm tra những class *IT thực sự được Failsafe khám phá. failIfNoTests=true giúp phát hiện trường hợp không tìm thấy bài test; không dùng skipITs hoặc maven.test.skip trên release gate mà không có phê duyệt.
+Check inherited includes/excludes so `*IT` classes are actually discovered. `failIfNoTests=true` catches silent empty suites; never pass `skipITs` or `maven.test.skip` on release gates without explicit approval.
 
-### 19.3. Chạy đầy đủ Maven lifecycle
+### 19.3. Running the Full Maven Lifecycle
 
 ~~~bash
 mvn --batch-mode --no-transfer-progress clean verify
 ~~~
 
-Với cấu hình thông thường, package diễn ra trước integration-test. Failsafe kiểm tra kết quả tại verify, đồng thời cho phép các công việc teardown ở post-integration-test diễn ra theo lifecycle. Chỉ chạy mvn integration-test rồi dừng **không** thực hiện đủ giai đoạn verify, và có thể bỏ qua cleanup được gắn vào post-integration-test.
+Normally `package` runs before `integration-test`, `post-integration-test` handles teardown, and `verify` fails the build on errors. Stopping at `mvn integration-test` **skips** `verify` checks and can bypass `post-integration-test` cleanup.
 
-Không coi build PASS nếu báo cáo có 0 tests executed, bị skip toàn bộ hoặc test đã tự đổi chế độ sang MockMvc mà không khởi chạy Tomcat mục tiêu.
+Never treat a build as PASS if 0 tests executed, suites were skipped, or tests silently fell back to `MockMvc` instead of booting target Tomcat.
 
-### 19.4. Tách tên unit/integration tests
+### 19.4. Separating Unit and Integration Test Names
 
-Một convention phổ biến:
+Common convention:
 
 ~~~text
 src/test/java/.../InventoryServiceTest.java   -> unit, Surefire
 src/test/java/.../WarOnTargetTomcatIT.java     -> integration, Failsafe
 ~~~
 
-Đây là convention, không phải quy tắc bất biến. Kiểm tra actual plugin includes/excludes và JUnit engine version; sự phát hiện test cần được xác minh trong CI reports.
+This is a convention, not a hard law. Verify actual plugin includes/excludes and JUnit platform discovery in CI test reports.
 
-### 19.5. Nếu dùng Gradle
+### 19.5. Using Gradle
 
-Gradle không tự dựng một task integrationTest chỉ vì Java class kết thúc bằng IT. Cần cấu hình test suite/source set hoặc JVM Test Suite Plugin phù hợp phiên bản Gradle, đảm bảo nhiệm vụ package WAR chạy trước integration tests và WAR path được truyền vào test JVM đúng. Có thể tách tests theo tags hoặc named suite; không đoán rằng Gradle test task đang mở WAR được build ở tương lai.
+Gradle does not auto-create an `integrationTest` task solely from an `IT` suffix. Configure a test source set or the JVM Test Suite Plugin per your Gradle version, ensuring the WAR packaging task runs before integration tests and passes the exact WAR path to the test JVM. Avoid assuming `test` opens the newly packaged WAR without explicit task wiring.
 
-### 19.6. Build reproducibility và dependencies
+### 19.6. Build Reproducibility and Dependencies
 
-- Lock plugin/dependency versions theo policy.
-- Không tải ngẫu nhiên SNAPSHOT/unpinned artifacts trong release build.
-- Dùng approved Maven repositories, provenance/scanning.
-- Build và kiểm tra WAR checksum một lần; promote chính artifact đó.
-- Nếu WAR được ký, kiểm tra chữ ký/trust chain theo cơ chế tổ chức.
-- Lưu JDK/Maven versions của build và JDK/Tomcat exact target của test riêng.
+- Pin plugin and dependency versions per policy.
+- Forbid unpinned `SNAPSHOT` or floating artifacts in release builds.
+- Use approved repositories with provenance and vulnerability scanning.
+- Build and checksum the WAR once, then promote that exact artifact.
+- If WARs are signed, verify signatures and trust chains per policy.
+- Archive build JDK/Maven versions separately from test runtime JDK/Tomcat versions.
 
-Lưu ý **WAR checksum khác nhau không nhất thiết nghĩa source code khác** nếu build embeds timestamps/generation noise; nhưng với promotion gate, phải coi chúng là artifacts khác và kiểm thử lại hoặc xác minh tính tương đương qua quy trình reproducible build được thiết kế.
+Remember that **differing WAR checksums do not always mean source changed** when builds embed timestamps; yet promotion gates must treat distinct bytes as distinct artifacts requiring re-testing or deterministic-build verification.
 
-## 20. Ví dụ JUnit + Testcontainers: WAR trên Tomcat 10.1.x thật
+## 20. JUnit + Testcontainers Example: Real WAR on Tomcat 10.1.x
 
-Đây là một khung kiểm thử có thể điều chỉnh cho dự án Java 17/JUnit Jupiter, dùng Testcontainers GenericContainer để khởi động official Tomcat image và copy **WAR đã được package** vào appBase. Nó kiểm chứng HTTP thật qua Tomcat, không gọi Servlet mock.
+This adaptable Java 17 / JUnit Jupiter skeleton uses Testcontainers `GenericContainer` to launch an official Tomcat image and copy the **packaged WAR** into `appBase`. It exercises real HTTP through Tomcat without mocking Servlets.
 
-### 20.1. Điều kiện để ví dụ có hiệu lực
+### 20.1. Preconditions
 
-- Docker/compatible container runtime có sẵn, Testcontainers kết nối được và CI cho phép chạy containers.
-- WAR file target/inventory.war đã được tạo ở package và là artifact phát hành.
-- App WAR cung cấp một readiness endpoint thật tại /inventory/health/ready trả HTTP 200 khi app đã sẵn sàng.
-- Image Tomcat version được chọn trùng nhánh và patch target, JDK được chọn đúng.
-- Test classpath có JUnit Jupiter, org.testcontainers junit-jupiter, core module và các phụ thuộc phù hợp.
-- Không cần JNDI/Realm ngoài app cho fixture nhỏ này; nếu production cần, phải mount thêm config/resources hoặc dùng test khác.
+- Docker or compatible container runtime available and permitted in CI.
+- `target/inventory.war` built in `package` as the exact release artifact.
+- WAR implements a real readiness endpoint at `/inventory/health/ready` returning HTTP 200 once ready.
+- Chosen Tomcat image matches target minor branch, exact patch, and JDK.
+- Test classpath contains JUnit Jupiter, `org.testcontainers:junit-jupiter`, core Testcontainers, and required deps.
+- No external JNDI/Realm needed for this minimal fixture; mount configs/resources or use a fuller fixture if production relies on them.
 
-### 20.2. JUnit test mẫu
+### 20.2. Sample JUnit Test
 
 ~~~java
 package com.example.inventory.it;
@@ -1058,7 +1058,7 @@ final class WarOnTargetTomcatIT {
         assertEquals(0, version.getExitCode());
         String output = version.getStdout() + version.getStderr();
         assertTrue(output.contains("Apache Tomcat/" + EXPECTED_VERSION),
-                "Tomcat runtime không khớp target version");
+                "Tomcat runtime does not match target version");
     }
 
     @Test
@@ -1080,13 +1080,13 @@ final class WarOnTargetTomcatIT {
 }
 ~~~
 
-**Lưu ý khi triển khai:** org.testcontainers.containers.Container (giao diện có nested type ExecResult) khác với annotation @Container của org.testcontainers.junit.jupiter. Ví dụ dùng tên đầy đủ cho ExecResult để tránh xung đột import. Class cần được biên dịch và chạy với đúng Testcontainers/JUnit dependency versions mà dự án khóa; tài liệu chỉ trình bày mẫu, không tuyên bố đã thực thi nó trong môi trường thực.
+**Implementation note:** `org.testcontainers.containers.Container` (interface containing `ExecResult`) collides by simple name with the `@Container` annotation from `org.testcontainers.junit.jupiter`. The example uses the fully qualified name for `ExecResult` to prevent import clashes. Compile and run against your project's pinned Testcontainers/JUnit versions; this document provides an illustrative template rather than claiming live execution output.
 
-### 20.3. Một test đầy đủ cần được mở rộng
+### 20.3. Expand Beyond Minimal Smoke
 
-Đoạn trên xác minh Tomcat exact version và readiness HTTP 200, **không** tự chứng minh mọi API contracts. Hãy thêm các request tới những endpoint quan trọng và kiểm tra JSON schema/role restrictions, state, database rows và logs.
+This snippet verifies exact Tomcat version and readiness HTTP 200, which **does not** prove all API contracts. Add calls against key endpoints checking JSON schemas, role restrictions, state changes, database rows, and logs.
 
-Ví dụ một test endpoint đúng Context path:
+Example endpoint check under the Context path:
 
 ~~~java
 HttpRequest request = HttpRequest.newBuilder(
@@ -1099,126 +1099,126 @@ HttpResponse<String> response = client.send(
 assertEquals(404, response.statusCode());
 ~~~
 
-Đây là snippet đặt trong test method có origin/client đã khởi tạo và **giả định** API quy định 404 cho item unknown. Không dùng như một assertion phổ quát cho mọi framework.
+This snippet sits inside a test method where `origin` and `client` exist and **assumes** the API specifies 404 for unknown items. Never treat that as a universal assertion for every framework.
 
-### 20.4. Cách bảo đảm dùng đúng WAR
+### 20.4. Guaranteeing the Exact WAR Is Used
 
-File WAR được truyền vào Testcontainers phải là artifact đã đóng gói trong cùng pipeline. Nếu WAR path không tồn tại, test **phải fail** thay vì tự lấy bất kỳ WAR cũ nào. Có thể validate exists/isRegularFile trước khi khởi tạo container và ghi SHA-256 vào report. Sau khi build, artifact promotion chỉ dùng chính WAR đó.
+The WAR passed to Testcontainers must come from the current pipeline's packaging step. If the WAR path is missing, the test **must fail** instead of falling back to another WAR. Validate `exists`/`isRegularFile` before booting the container and log the SHA-256 into the report. Promote only that exact WAR afterward.
 
-Trong môi trường container runtime remote hoặc Docker-in-Docker, MountableFile.forHostPath dùng file từ **test runner's accessible filesystem** và Testcontainers sẽ quản lý copy; đường dẫn inside container phải đúng appBase của image đang dùng. Nếu target image thay CATALINA_BASE, /usr/local/tomcat/webapps có thể không còn đúng, cần sửa theo image contract và xác minh Context path.
+In remote container runtimes or Docker-in-Docker, `MountableFile.forHostPath` reads from the **test runner's accessible filesystem** and Testcontainers copies it in; the destination path inside the container must match the image's `appBase`. If a custom image relocates `CATALINA_BASE`, `/usr/local/tomcat/webapps` may differ—match the image contract and verify Context paths.
 
-### 20.5. Tại sao phải pin image digest?
+### 20.5. Why Pin Image Digests?
 
-Ví dụ tomcat:10.1.62-jdk17-temurin là một tag có tên phiên bản nhưng không tự chứng minh bytes bất biến. Registry có thể tái phát hành cùng tag; để bảo toàn release gate hãy ghi nhận digest và pin approved digest trong CI. Test version command vẫn cần thiết, nhưng nó không chứng minh mọi OS/native libraries hoàn toàn giống nếu image khác digest.
+`tomcat:10.1.62-jdk17-temurin` names a version yet does not guarantee immutable bytes. Registries can re-tag images; preserve release-gate integrity by recording and pinning approved image digests in CI. Still run `catalina.sh version`, while remembering it does not verify OS/native libraries if the image digest changed.
 
-### 20.6. Startup waiting và diagnostics
+### 20.6. Startup Waiting and Diagnostics
 
-Wait.forHttp tới readiness endpoint có startup timeout giúp test không chờ vô hạn. Tuy nhiên nếu Context fail, logs cần được giữ để biết lỗi. Một CI runner có thể capture tomcat.getLogs() sau failure hoặc sử dụng logging consumer theo test framework, scrub secrets và giới hạn log size. Không ghi full environment hoặc JSESSIONID vào reports.
+`Wait.forHttp` against readiness with a startup timeout avoids infinite waits. If the Context fails, preserve logs for triage. CI runners can capture `tomcat.getLogs()` or attach a log consumer on failure while scrubbing secrets and capping log sizes. Never write raw environments or `JSESSIONID` into reports.
 
-### 20.7. Không coi container image là production toàn bộ
+### 20.7. Never Mistake a Default Container Image for Full Production
 
-Một official Tomcat image mặc định có thể không có same server.xml, JNDI Resources, SSLHostConfig, users, Realm, Common/lib libraries, systemd flags và filesystem permissions như production. Nếu chúng quan trọng, tạo **runtime test image/config** từ những cấu hình đã được duyệt, áp test secrets và verify behavior. Một standalone WAR test trong default image là gate tốt cho packaging, nhưng cần nêu rõ parity gap.
+A stock official Tomcat image lacks production `server.xml`, JNDI Resources, `SSLHostConfig`, users, `Realm`, `Common/lib` JARs, `systemd` flags, and filesystem permissions. Where those matter, build a **test runtime image/config** from approved configuration with test-only secrets and verify parity. A default-image WAR test is a strong packaging gate, provided parity gaps are explicitly documented.
 
-## 21. Kiểm thử khi nâng bản vá trong cùng nhánh
+## 21. Testing Patch Upgrades Within the Same Branch
 
-Một chiến lược release gate tốt nên kiểm thử hai loại thay đổi độc lập:
+A solid release-gate strategy separates two independent axes of change:
 
-1. **WAR mới, Tomcat không đổi:** kiểm tra ứng dụng/packaging mới trên exact runtime production dự định dùng.
-2. **Tomcat patch mới, WAR không đổi:** kiểm tra compatibility/regression của runtime mới với WAR đang chạy.
+1. **New WAR, unchanged Tomcat:** Verify new application/packaging against the exact production runtime.
+2. **New Tomcat patch, unchanged WAR:** Verify runtime compatibility and regressions against the running WAR.
 
-Khi cả hai cùng đổi, test phải bao phủ **cặp artifact mới + runtime mới** và cân nhắc rollback paths. Không lấy một kết quả test với WAR cũ hoặc Tomcat cũ để chứng minh cặp mới đã pass.
+When both change together, test **the new artifact + new runtime pair** and verify rollback paths. Never cite a pass with an old WAR or old Tomcat as proof the new pair works.
 
-### 21.1. Ma trận bốn tổ hợp
+### 21.1. Four-Combination Matrix
 
-| WAR | Runtime | Câu hỏi được trả lời |
+| WAR | Runtime | Question Answered |
 |---|---|---|
-| W_old | T_old | Baseline hiện hữu |
-| W_new | T_old | WAR mới tương thích runtime đang vận hành không? |
-| W_old | T_new | Runtime patch mới có làm WAR hiện hữu regression không? |
-| W_new | T_new | Cặp chuẩn bị phát hành có hoạt động không? |
+| `W_old` | `T_old` | Current baseline |
+| `W_new` | `T_old` | Is the new WAR compatible with the current runtime? |
+| `W_old` | `T_new` | Does the new runtime patch break the current WAR? |
+| `W_new` | `T_new` | Does the candidate release pair work together? |
 
-T_old và T_new **phải là những bản được xác định cụ thể**, ví dụ cùng nhánh 10.1.x với patch cũ và patch mới. Một chiến lược rollback chỉ kiểm tra W_new/T_new chưa biết behavior nếu phải quay về W_old/T_old nhưng database/session schema đã đổi.
+`T_old` and `T_new` **must be concrete pinned builds**, e.g., an older and newer patch on 10.1.x. Testing only `W_new`/`T_new` leaves you blind if rollback to `W_old`/`T_old` is needed after DB/session schema changes.
 
-### 21.2. Backwards compatibility trong patch line
+### 21.2. Backwards Compatibility Across Patches
 
-Nhánh 10.1.x thường bảo trì tính tương thích trong phạm vi đặc tả được hỗ trợ, nhưng bản vá có thể sửa hành vi trước đây sai hoặc thay defaults vì bảo mật. Do đó:
+The 10.1.x branch generally preserves spec compatibility, yet patches still fix non-compliant behavior or tighten security defaults. Therefore:
 
-- Đọc changelog/migration guidance/security advisories của **đúng patch dự kiến nâng**.
-- Chạy các regression cases liên quan parser, cookies, static resources, JSP, sessions và TLS.
-- Đối chiếu exact JDK build và native dependencies theo deployment target.
-- Không bỏ qua deprecated APIs/metadata behavior dựa trên giả định patch chỉ sửa CVE.
+- Read changelogs, migration notes, and security advisories for **the exact target patch**.
+- Run regression tests covering parsers, cookies, static resources, JSPs, sessions, and TLS.
+- Verify exact JDK builds and native dependencies per target.
+- Do not skip deprecated APIs/metadata behavior assuming a patch fixes only a CVE.
 
-**Compatibility là một giả thuyết cần kiểm chứng, không phải lời hứa rằng mọi cấu hình ngoài chuẩn tiếp tục hoạt động mãi.**
+**Compatibility is a hypothesis to test, not a promise that non-standard configs keep working forever.**
 
-### 21.3. Khi target branch thay đổi
+### 21.3. When the Target Branch Changes
 
-Nếu nâng Tomcat 9.0 → 10.1 hoặc 10.1 → 11.0, đó là migration giữa các nhánh với Servlet/Java requirements khác. Phải mở rộng phạm vi test tới API namespace/removed methods, JSP/EL/WebSocket APIs, JDK minimum, XML descriptors, classloader/Realm và framework compatibility. **Test cùng nhánh cũ chưa đủ** để chứng minh một migration nhánh mới.
+Upgrading Tomcat 9.0 → 10.1 or 10.1 → 11.0 crosses major/minor boundaries with new Servlet and Java requirements. Expand tests to API namespaces/removed methods, JSP/EL/WebSocket APIs, minimum JDK, XML descriptors, classloader/Realm configs, and framework versions. **Tests from the old branch never suffice** for a new branch migration.
 
-Tomcat migration guide khuyến nghị không copy nguyên configuration của major version cũ vào major version mới; sử dụng default config của bản mới rồi chuyển những tùy chỉnh cần thiết sau khi review. Với patch nâng trong cùng nhánh, vẫn cần kiểm tra defaults/security behavior thay đổi.
+Tomcat migration guides recommend against copying old major-version configs verbatim into new major versions; start from the new version's default config and port reviewed customizations. Even within same-branch patch upgrades, review changed defaults and security behavior.
 
-### 21.4. Nâng patch phải có quyết định security riêng
+### 21.4. Patch Upgrades Carry Independent Security Decisions
 
-Không nên cố giữ một patch rất cũ chỉ vì WAR test từng pass ở đó. Khi có security fix, phải chọn target patch đáp ứng chính sách bảo mật rồi test tương thích và rollout. Nếu kết quả fail, cần root-cause/fix app/config; không tùy ý bỏ bản vá bảo mật chỉ để CI xanh.
+Never pin an outdated vulnerable patch merely because the WAR once passed there. When security fixes ship, select a compliant target patch and verify compatibility/rollout. If tests fail, root-cause and fix the app/config rather than holding off security patches indefinitely to keep CI green.
 
-### 21.5. Cảnh báo biến số ngoài Tomcat
+### 21.5. Watch Out for Non-Tomcat Variables
 
-Một thay đổi test result khi T_new dùng JDK 21 còn T_old dùng JDK 17 **không đủ** quy kết nguyên nhân cho Tomcat patch. Khi muốn isolate:
+If `T_new` uses JDK 21 while `T_old` used JDK 17, a test delta **cannot** be blamed solely on the Tomcat patch. To isolate cleanly:
 
-- Giữ WAR và JDK/OS/config tương đương, chỉ thay Tomcat patch.
-- Sau đó test tổ hợp JDK mới nếu đó cũng là mục tiêu.
-- Ghi image digest và thay đổi bên trong base image.
+- Keep WAR, JDK, OS, and config fixed while changing only the Tomcat patch.
+- Test the new JDK in a separate controlled step if also planned.
+- Record image digests and base image package changes.
 
-Nếu không thể giữ tất cả biến như nhau, nêu rõ khác biệt và đánh giá theo rủi ro, không đưa ra causal claim quá mức.
+Where variables cannot all be held constant, document the differences and assess risk rather than making unsupported causal claims.
 
-## 22. Ma trận release gate theo tính năng WAR
+## 22. Feature-Driven Release Gate Matrix for WARs
 
-Một test suite nên ưu tiên những phần ứng dụng **thực sự sử dụng**. Bảng dưới đây giúp chọn các case thay vì chạy một checklist quá rộng nhưng hời hợt.
+Focus tests on features the application **actually uses** rather than running a broad yet shallow checklist.
 
-| Tính năng | Test trên target WAR/Tomcat | Bằng chứng PASS |
+| Feature | Target WAR / Tomcat Test | PASS Evidence |
 |---|---|---|
-| WAR packaging | Artifact checksum và archive integrity | SHA-256, manifest, archive kiểm tra |
-| Servlet startup | WAR được deploy vào đúng Context | Context state + app readiness |
-| URL mapping | GET/POST đúng API paths | Status/schema/side effects |
-| Filter chain | Auth/error/async dispatch | Correct role, ordering, headers |
-| Servlet listeners | Startup và shutdown lifecycle | Resources sẵn sàng, cleanup |
-| Security constraints | BASIC/FORM/CLIENT-CERT nếu dùng | 401/403/redirect và access tests |
-| HttpSession | Cookie, Path, timeout, invalidate | State continuity qua requests |
-| JSP/JSTL | Render views/taglibs | Jasper compile và expected HTML |
-| Static resources | JS/CSS/assets, WEB-INF isolation | Content-Type/cache/security |
-| JSON/form encoding | Unicode, malformed input | Correct parse/error |
-| Multipart upload | Small/big files, temp cleanup | Quotas và response đúng |
-| Async/SSE | Complete/timeout/disconnect | Không treo/leaked threads |
-| WebSocket | Upgrade/frames/close | Handshake và protocol contract |
-| JNDI DataSource | Lookup/pool/query | DB transaction/cleanup |
-| Spring context | Bootstrapping external WAR | Controllers/Filters initialized |
-| TLS/HTTP2 | Nếu Connector phục vụ trực tiếp | Negotiated protocol/cert validation |
-| Proxy headers | Nếu dùng reverse proxy | Trusted source/scheme/redirect đúng |
-| Session failover | Nếu có nhiều nodes | RPO/RTO/session continuity |
-| Observability | JULI/access logs/JMX/metrics | Có telemetry đúng và không lộ secret |
-| Classloader lifecycle | Reload/redeploy khi có yêu cầu | No retained old loaders/threads |
+| WAR packaging | Checksum and archive integrity | SHA-256, manifest, archive checks |
+| Servlet startup | WAR deploys to right Context | Context state + app readiness |
+| URL mapping | GET/POST on real API paths | Status, schema, side effects |
+| Filter chain | Auth, error, async dispatches | Roles, ordering, headers |
+| Servlet listeners | Startup and shutdown lifecycles | Resources ready, clean teardown |
+| Security constraints | `BASIC`/`FORM`/`CLIENT-CERT` if used | 401/403/redirect and access tests |
+| `HttpSession` | Cookies, `Path`, timeouts, invalidation | State continuity across requests |
+| JSP / JSTL | View and taglib rendering | Jasper compilation and expected HTML |
+| Static resources | JS/CSS/assets, `WEB-INF` isolation | `Content-Type`, cache headers, security |
+| JSON / form encoding | Unicode and malformed inputs | Accurate parsing and error contracts |
+| Multipart uploads | Small/large files, temp cleanup | Quotas and proper responses |
+| Async / SSE | Completion, timeout, disconnect | No hangs or leaked threads |
+| WebSockets | Upgrade, frames, close | Handshake and protocol contract |
+| JNDI `DataSource` | Lookup, borrow, query | DB transactions and cleanup |
+| Spring context | Bootstrapping external WAR | Controllers and Filters initialized |
+| TLS / HTTP/2 | If Connector serves TLS directly | Negotiated protocol and cert validation |
+| Proxy headers | If behind reverse proxy | Trusted source, scheme, redirects |
+| Session failover | If multi-node | RPO/RTO and session continuity |
+| Observability | JULI/access logs/JMX/metrics | Telemetry arrives without leaking secrets |
+| Classloader lifecycle | Reload/redeploy if required | No retained old loaders or threads |
 
-### 22.1. Gate mức tối thiểu và gate mức đủ
+### 22.1. Minimum Gate vs. Comprehensive Gate
 
-**Gate tối thiểu** cho một WAR API đơn giản: đúng artifact hash/runtime version, Context ready, một endpoint public, một endpoint authenticated, một unauthorized/forbidden case, database query nếu bắt buộc, HTTP error contract, logs không có lỗi startup.
+**Minimum gate** for a simple REST WAR: verified artifact hash and runtime version, Context ready, one public endpoint, one authenticated endpoint, one unauthorized/forbidden case, DB query if needed, HTTP error contract, and error-free startup logs.
 
-**Gate mức đủ** cho ứng dụng legacy dùng JSP/JNDI/Container-managed auth: ngoài các case trên phải thêm Jasper/TLD scan, JNDI/Realm/roles, session cookie, Context descriptors, resource permissions và cleanup sau undeploy. Nếu có proxy TLS hoặc cluster, cần thêm integration topology tương ứng.
+**Comprehensive gate** for legacy apps using JSP, JNDI, and container-managed auth: add Jasper/TLD scanning, JNDI/`Realm`/roles, session cookies, Context descriptors, resource permissions, and undeploy cleanup—plus proxy/TLS or cluster topology tests where applicable.
 
-### 22.2. Ưu tiên theo rủi ro thay vì chỉ test count
+### 22.2. Prioritize by Risk Rather Than Raw Test Count
 
-10.000 unit assertions có thể không phát hiện việc một WAR không khởi tạo được trên Tomcat 10.1 vì javax.* filter. Một integration test fail có giá trị hơn nếu nó tái hiện đúng ranh giới triển khai. Đặt câu hỏi: "Lỗi nào chỉ xuất hiện khi chạy WAR này trên runtime này?" rồi thiết kế test tới đúng boundary đó.
+10,000 unit assertions can miss a `javax.*` filter preventing a WAR from loading on Tomcat 10.1. One failing deployment integration test exercising the real boundary is worth more. Ask: "What bugs appear only when running *this* WAR on *this* runtime?" and target that boundary.
 
-### 22.3. Assertions không nên quá mong manh
+### 22.3. Avoid Brittle Assertions
 
-- Không assert stack trace text phụ thuộc patch nếu không là contract.
-- Không assert JSESSIONID cụ thể hoặc thứ tự JSON keys.
-- Không dựa vào delay cố định/lịch scheduler.
-- Không dùng HTTP 200 của Tomcat ROOT webapp như bằng chứng /inventory ready.
-- Không dựa vào User-Agent hoặc Server response header để suy Tomcat exact version.
-- Không test trống do skip hoặc hardcoded fallback service URL.
+- Never assert patch-dependent stack trace text unless part of a public contract.
+- Never assert literal `JSESSIONID` values or JSON key ordering.
+- Never rely on fixed scheduler delays.
+- Never treat HTTP 200 on Tomcat `ROOT` as proof `/inventory` is ready.
+- Never infer exact Tomcat version from `User-Agent` or `Server` headers.
+- Never accept empty passes from skipped tests or fallback local servers.
 
-## 23. CI/CD release pipeline và artifact promotion
+## 23. CI/CD Release Pipeline and Artifact Promotion
 
-### 23.1. Flow khuyến nghị
+### 23.1. Recommended Flow
 
 ~~~mermaid
 flowchart TD
@@ -1237,11 +1237,11 @@ flowchart TD
     O --> M[Monitor SLO and rollback thresholds]
 ~~~
 
-### 23.2. Không "rebuild" sau khi test
+### 23.2. Never Rebuild After Testing
 
-Nếu pipeline kiểm tra WAR A rồi chạy lại mvn package ra WAR B cho production, cần chứng minh B trùng digest A hoặc test B lại. Một số build plugins tạo output không deterministic; cùng source commit chưa đủ. Quy trình promotion tốt giữ một **immutable artifact reference + checksum** qua staging và production.
+If a pipeline tests WAR A and then reruns `mvn package` to build WAR B for production, either prove B matches A's digest or retest B. Non-deterministic build plugins produce different outputs from the same commit. Strong promotion pipelines carry one **immutable artifact reference + checksum** through staging to production.
 
-### 23.3. Bằng chứng phát hành tối thiểu
+### 23.3. Minimum Release Evidence
 
 ~~~text
 release-id             = inventory-2026-11-RC
@@ -1261,71 +1261,71 @@ database-contract      = PASS_OR_NOT_APPLICABLE
 release-decision       = PASS_OR_BLOCK
 ~~~
 
-Mọi trường là **metadata minh họa**, không phải thông tin đang có thật. Đối với fields NOT_APPLICABLE, cần lý do; không gắn PASS cho một test chưa thực hiện.
+All fields are **illustrative metadata**, not live records. For `NOT_APPLICABLE`, record justification; never mark PASS for an unexecuted check.
 
-### 23.4. Chặn "tests skipped" một cách chủ động
+### 23.4. Actively Prevent Skipped Tests
 
-Cần kiểm tra:
+Verify:
 
-- Failsafe reports có test classes đúng và test count lớn hơn 0.
-- Không bật skipITs/maven.test.skip/skipTests ở release profile.
-- Docker/Testcontainers runtime không bị skip nếu không có daemon.
-- Endpoint test không âm thầm fallback về local dev server đã chạy sẵn.
-- Target image version assertion thực sự được thực hiện.
-- Không dùng giả lập JNDI khi release contract đòi JNDI Container thực.
+- Failsafe reports include expected test classes with `test count > 0`.
+- `skipITs`, `maven.test.skip`, and `skipTests` are off in release profiles.
+- Missing Docker/Testcontainers daemons do not silently skip integration suites.
+- Endpoint tests never silently fall back to an already-running local dev server.
+- Target image version assertions actually execute.
+- Mocked JNDI never substitutes when the release contract requires container JNDI.
 
-Nếu container runtime không chạy, pipeline nên **FAIL rõ** hoặc chuyển tới một test runner khác được định nghĩa trước và vẫn đảm bảo parity, không tự đánh dấu thành công.
+If container runtimes are unavailable, the pipeline must **FAIL explicitly** or route to an approved equivalent runner—never mark green.
 
-### 23.5. Debug artifacts và retention
+### 23.5. Debug Artifacts and Retention
 
-Giữ khi fail: deployment logs, Catalina/JULI errors, Failsafe XML reports, WAR hash, Tomcat/JDK versions, HTTP response summary, thread dump có kiểm soát nếu cần, container exit code. Tránh lưu raw cookies, passwords, JWTs, heap dumps chứa PII hoặc unredacted environment. Nếu lưu heap dump/JFR, phải có chính sách mã hóa/quyền/retention riêng.
+Preserve on failure: deployment logs, Catalina/JULI errors, Failsafe XML reports, WAR hash, Tomcat/JDK versions, HTTP response summaries, controlled thread dumps if needed, and container exit codes. Strip raw cookies, passwords, JWTs, PII-bearing heap dumps, and unredacted environments. Where heap dumps/JFR are saved, enforce encryption, strict access controls, and short retention.
 
-### 23.6. Phân loại thất bại để giảm thời gian sửa
+### 23.6. Classify Failures to Cut Mean Time to Fix
 
-| Loại gate FAIL | Ví dụ | Nhóm cần xử lý |
+| Gate Failure Type | Example | Owning Team |
 |---|---|---|
-| Artifact | WAR corrupt/missing | Build/dependency team |
-| Version | JDK/Tomcat không đúng | Platform/release pipeline |
-| Startup | Context fail, class missing | App/runtime integration |
-| Security | Anonymous vào private endpoint | App/security |
-| Database | JNDI/SQL/migration fail | Data/platform/app |
-| Proxy/TLS | Cookie/redirect sai | Networking/platform |
-| Performance | p99/heap vượt baseline | Performance/SRE |
-| CI harness | Port collision/Docker unavailable | Test infrastructure |
+| Artifact | Corrupt or missing WAR | Build / dependency team |
+| Version | Wrong JDK or Tomcat build | Platform / release pipeline |
+| Startup | Context fails, missing class | App / runtime integration |
+| Security | Anonymous access to private route | App / security |
+| Database | JNDI, SQL, or migration failure | Data / platform / app |
+| Proxy / TLS | Broken cookies or redirects | Networking / platform |
+| Performance | p99 or heap exceeds baseline | Performance / SRE |
+| CI harness | Port clash or Docker unavailable | Test infrastructure |
 
-Phân biệt **harness failure** và **application failure**; cả hai đều phải block release khi không có bằng chứng đủ. Một "infra flaky" chưa có root cause không tự cấp phép bypass test bảo mật.
+Distinguish **harness failures** from **application failures**; both block release until resolved with evidence. Never label an uninvestigated failure "infra flaky" to bypass a security gate.
 
-## 24. Hiệu năng, bộ nhớ và tài nguyên trong WAR test
+## 24. Performance, Memory, and Resources in WAR Tests
 
-### 24.1. Chạy được không nghĩa là chịu được tải
+### 24.1. Running Does Not Mean Handling Production Load
 
-Một API hoạt động với 10 requests trên runner có thể bị nghẽn trong production vì maxThreads/maxConnections, database pool, GC, direct buffers, Servlet async queue hoặc kích thước HttpSession. WAR test cần một tập **smoke/performance baseline** theo rủi ro, nhưng không được diễn giải throughput của CI runner thành năng lực production nếu phần cứng/topology không tương đương.
+An API passing 10 requests on a CI runner can stall in production on `maxThreads`/`maxConnections`, DB pools, GC, direct buffers, Servlet async queues, or bloated `HttpSession`s. Include a risk-based **smoke/performance baseline**, without mistaking CI runner throughput for production hardware capacity.
 
-Các mục nên đo:
+Metrics to capture:
 
-- Startup time cho Context và thời gian readiness.
-- HTTP p50/p95/p99 theo loại endpoint (read-only, write, upload).
-- Request error rate, timeout và thread pool saturation.
-- Heap used/after-GC, allocated bytes, GC pause và process RSS.
-- Live threads/fd count, DB pool connections/queued requests.
-- Session count/size, multipart temp disk usage và log volume.
-- CPU throttling/GC behavior nếu container limit khác VM.
+- Context startup time and time to readiness.
+- HTTP p50/p95/p99 by endpoint category (reads, writes, uploads).
+- Error rates, timeouts, and thread pool saturation.
+- Heap used/after-GC, allocation rate, GC pauses, and process RSS.
+- Live threads/FDs, DB pool active/queued waits.
+- Session count/size, multipart temp disk usage, and log volume.
+- CPU throttling and GC behavior under container limits vs. VMs.
 
-### 24.2. Warm-up và đo benchmark có kiểm soát
+### 24.2. Controlled Warm-Up and Benchmarking
 
-JIT compilation, database caches, classloading và JSP compilation làm những requests đầu khác steady state. Khi so sánh Tomcat patch:
+JIT compilation, DB caches, classloading, and JSP compilation make early requests differ from steady state. When comparing Tomcat patches:
 
-1. Khởi động với WAR/config/JDK cố định.
-2. Chạy warm-up vừa đủ và ghi cả startup/cold-path measurements.
-3. Chạy workload có phân phối endpoint/input size thực tế.
-4. So sánh percentiles và error rates với baseline, không chỉ average.
-5. Lặp lại các runs để giảm nhiễu môi trường.
+1. Boot with pinned WAR, config, and JDK.
+2. Run sufficient warm-up while separately recording cold-path startup figures.
+3. Drive realistic endpoint and payload mixes.
+4. Compare percentiles and error rates against baseline—never averages alone.
+5. Repeat runs to filter environmental noise.
 
-Không chạy load quá lớn trên shared CI agent nếu nó ảnh hưởng các jobs khác. Với benchmark chính xác, dùng dedicated environment và ghi CPU/memory/network topology.
+Never run heavy load on shared CI agents where sibling jobs suffer. Use dedicated environments recording exact CPU, memory, and network topology.
 
-### 24.3. Redeploy loop và classloader leak
+### 24.3. Redeploy Loops and Classloader Leaks
 
-Chính lúc WAR được undeploy/redeploy, Tomcat có thể giữ WebappClassLoader cũ vì app chưa dừng ThreadLocal, scheduler, HTTP client, JDBC driver hoặc logging handlers. Một release gate nâng Tomcat patch nên có test lifecycle theo yêu cầu:
+During WAR undeploy/redeploy, Tomcat can fail to garbage-collect the old `WebappClassLoader` if the app left `ThreadLocal`s, schedulers, HTTP clients, JDBC drivers, or logging handlers dangling. Patch-upgrade gates requiring hot redeploy should run a bounded lifecycle test:
 
 ~~~text
 Deploy WAR v1 -> warm-up -> collect baseline class count/metaspace
@@ -1334,83 +1334,83 @@ Redeploy WAR   -> verify new requests and classloader activity
 Repeat bounded times -> observe after-GC trends and live classloaders
 ~~~
 
-Không kết luận leak chỉ vì Metaspace *reserved* không giảm sau một lần redeploy. Đo loaded/unloaded class count, committed/used Metaspace, live classloaders và heap GC roots khi có nghi vấn. Vòng thử phải giới hạn số lần và không cố gây JVM OOME trên production.
+Do not cry leak solely because *reserved* Metaspace did not shrink after one redeploy. Track loaded/unloaded class counts, committed/used Metaspace, live classloaders, and GC roots. Bound the loop and never intentionally crash production JVMs with OOM.
 
-### 24.4. Chi phí WAR unpack, work và temp
+### 24.4. Cost of WAR Unpacking, `work`, and `temp`
 
-WAR lớn có thể tạo disk/IO spike khi unpackWARs=true; JSP work files hoặc Servlet multipart buffers có thể làm đầy filesystem hạn chế của container. Theo dõi disk used, file count, startup time và permissions. Một test chạy với unpackWARs=false nhưng production true có thể bỏ sót quyền ghi/disk quota; cần khớp deployment mode.
+Large WARs create disk/I/O spikes when `unpackWARs="true"`; compiled JSPs and multipart buffers can fill tight container volumes. Monitor disk usage, file counts, startup times, and permissions. Testing with `unpackWARs="false"` when production uses `true` misses write-permission and disk-quota failures.
 
-### 24.5. Hiệu năng theo Tomcat patch và JDK
+### 24.5. Performance Across Tomcat Patches and JDKs
 
-Nếu một patch có thay đổi request parser/security behavior, request latency hoặc error rate có thể thay đổi. So sánh có kiểm soát T_old/T_new với WAR/JDK/OS/config cố định trước khi quy nguyên nhân cho Tomcat patch. Nếu JDK cũng đổi, tách một trục test khác.
+Patches altering request parsing or security checks can shift latency or error rates. Compare `T_old` vs. `T_new` with WAR, JDK, OS, and config held fixed before attributing changes to Tomcat. When JDK also changes, isolate it on its own axis.
 
-### 24.6. Không biến JUnit test thành phép stress vô hạn
+### 24.6. Never Turn JUnit Tests into Unbounded Stress Tests
 
-JUnit integration test nên nhanh, deterministic và có hard timeout. Một test lặp đến khi hệ thống OOMKilled làm CI failure không rõ ràng và có thể làm mất logs. Dành stress/soak/fault injection cho test environment có quota, monitoring và rollback riêng; chúng có thể là release gate khi rủi ro business yêu cầu.
+JUnit integration tests should stay fast, deterministic, and hard-timeout-bounded. Looping until the kernel OOMKills the container hides logs and obscures failures. Reserve stress, soak, and fault-injection suites for dedicated environments with quotas, monitoring, and rollbacks.
 
-## 25. Các failure scenarios cần thử có giới hạn
+## 25. Bounded Failure Scenarios to Exercise
 
-### 25.1. Khi Context startup thất bại
+### 25.1. Context Startup Failure
 
-Trên fixture test-only có thể chủ động tạo một dependency không sẵn sàng, ví dụ JNDI name sai. Mục tiêu:
+In a test-only fixture, intentionally break a dependency such as a JNDI name. Verify:
 
-- Tomcat report đúng startup failure hoặc application readiness false.
-- Không chuyển traffic vào Context chưa sẵn sàng.
-- Root cause có trong logs mà không lộ credentials.
-- Khi khôi phục config, deploy lại được và cleanup resources.
+- Tomcat reports startup failure or readiness returns false.
+- No traffic routes to the unready Context.
+- Root cause appears in logs without leaking credentials.
+- Restoring config allows clean redeploy and cleanup.
 
-Không phá database production hoặc shared staging để tạo lỗi giả.
+Never break production or shared staging databases to simulate faults.
 
-### 25.2. Khi một request timeout
+### 25.2. Request Timeouts
 
-Stub một downstream API trả chậm có giới hạn và xác minh:
+Stub a slow downstream API with bounded delay and verify:
 
-- HTTP client/application có timeout thực.
-- Error contract trả 503/504/5xx theo policy, không treo vô hạn.
-- Thread/connection/async task được giải phóng.
-- Retry không tạo duplicate side effects hoặc retry storm.
+- HTTP clients/apps enforce real timeouts.
+- Error contracts return 503/504/5xx per policy without hanging forever.
+- Threads, connections, and async tasks clean up.
+- Retries do not cause duplicate side effects or retry storms.
 
-Nếu lỗi được Tomcat Connector tạo thay vì application framework, test status/body ở boundary đúng và ghi lại layer sở hữu timeout.
+Where timeouts fire at the Tomcat Connector rather than the framework, test status/body at that boundary and document which layer owns the timeout.
 
-### 25.3. Khi client đóng kết nối giữa response
+### 25.3. Client Disconnects Mid-Response
 
-Các endpoints streaming/download nên giải phóng InputStream, file handles, async contexts và references khi client hủy request. Trong test có thể chủ động đóng HTTP connection giữa chừng với file giả nhỏ. Không cố gửi traffic hàng GB hoặc tạo hàng nghìn sockets vào host chung.
+Streaming and download endpoints must close `InputStream`s, file handles, and async contexts when clients abort. Test by closing the HTTP socket mid-stream on a small dummy file. Never blast gigabytes or thousands of sockets into shared hosts.
 
-### 25.4. Khi request vượt giới hạn
+### 25.4. Over-Limit Requests
 
-Kiểm tra form parameters, HTTP header sizes, multipart file/request size, JSON depth/payload. Các limit có thể ở proxy, Tomcat Connector, Servlet multipart config và application layer khác nhau. Mục tiêu là xử lý giới hạn an toàn, không OOME/DoS và không ghi file vượt quota.
+Test parameter counts, HTTP header sizes, multipart file/request sizes, and JSON depth/payload caps across proxy, Connector, Servlet multipart, and app layers. Ensure limits reject safely without OOME, DoS, or exceeding temp disk quotas.
 
-Tomcat Connector maxPostSize **không** là trần chung đơn giản cho mọi request body: nó chủ yếu chi phối form parameter parsing theo cấu hình. Đừng dùng một test multipart lớn rồi kết luận đã xác nhận mọi JSON request-size policies.
+Tomcat Connector's `maxPostSize` **is not** a universal cap on all request bodies: it primarily governs form-parameter parsing per configuration. Never test one large multipart upload and assume JSON body caps are covered.
 
-### 25.5. Khi session bị invalidate hoặc ID thay đổi
+### 25.5. Session Invalidation and ID Rotation
 
-Đăng nhập, đổi session ID, logout rồi thử dùng cookie cũ theo test-only user. Với cluster (nếu production có), cần test replica lag và revocation semantics riêng. Không giữ nguyên raw JSESSIONID trong CI logs hoặc chia sẻ ngoài nhóm có quyền.
+Log in, rotate session ID, log out, and replay the old cookie using test-only users. In clusters, test replication lag and cross-node revocation separately. Never dump raw `JSESSIONID` values in CI logs or share them outside authorized teams.
 
-### 25.6. Khi deploy WAR khác version
+### 25.6. Cross-Version WAR Deployment
 
-Test W_old→W_new với class/schema compatibility, session DTOs, database migrations và rollback. Nếu production dùng canary nodes, test traffic chuyển qua nodes có nhiều WAR versions như topology thực. Một startup success cho W_new chưa đủ chứng minh warm user sessions hoạt động.
+Test `W_old→W_new` across class/schema compatibility, session DTOs, DB migrations, and rollbacks. When production uses canary nodes, test mixed-version traffic as deployed. `W_new` starting cleanly alone does not prove warm user sessions survive.
 
-### 25.7. Khi disk/full hoặc file permissions sai
+### 25.7. Full Disk or Wrong File Permissions
 
-Chỉ trên fixture cô lập, dùng volume/file permissions test-specific để chứng minh app xử lý thiếu quyền work/temp/logs đúng và có cảnh báo. Không cố làm đầy disk của CI host hoặc production node; dùng quotas được quản lý.
+Only in an isolated fixture, configure tight test volume quotas or restricted permissions to verify graceful error handling and logging for `work`/`temp`/`logs`. Never fill a shared CI host or production disk; use isolated quotas.
 
-### 25.8. Khi Tomcat shutdown
+### 25.8. Tomcat Shutdown
 
-Kiểm tra Context destroyed callbacks, DataSource, executor, scheduled jobs, WebSocket connections và file handles được đóng. Nếu JVM còn sống sau shutdown do non-daemon threads, test teardown phải fail/ghi bằng chứng; không bỏ qua bằng cách force-kill không lưu root cause.
+Verify `ContextDestroyed` callbacks, `DataSource`s, executors, scheduled jobs, WebSockets, and file handles close cleanly. If non-daemon threads keep the JVM alive past shutdown, teardown should fail loudly with diagnostics rather than masking leaks with silent `kill -9`.
 
-## 26. Bài thực hành: một release candidate WAR trên target Tomcat
+## 26. Practical Exercise: Release Candidate WAR on Target Tomcat
 
-Đây là bài lab triển khai được ở staging/CI riêng. Chỉ thực hiện khi có quyền sử dụng Tomcat instance, Docker image/registry, database test và dữ liệu giả. **Không thay production WAR** hoặc gửi test traffic tới tài khoản thật.
+Deployable in an isolated staging/CI lab using authorized Tomcat instances, container images/registries, test DBs, and synthetic data. **Never replace production WARs** or send test traffic against real user accounts.
 
-### 26.1. Chuẩn bị
+### 26.1. Preparation
 
-Ví dụ hệ thống Inventory:
+Illustrative Inventory system:
 
 ~~~text
 Release candidate: Inventory WAR build RC-17
-Target Tomcat: 10.1.x, exact patch được tổ chức chọn
-Target JDK: 17.x, vendor được tổ chức chọn
-Deployment: /inventory trên Tomcat distribution
+Target Tomcat: 10.1.x, exact organization-approved patch
+Target JDK: 17.x, organization-approved vendor
+Deployment: /inventory on Tomcat distribution
 Critical endpoints:
   GET  /inventory/health/ready
   GET  /inventory/api/items
@@ -1418,435 +1418,435 @@ Critical endpoints:
 Dependencies:
   JNDI jdbc/Inventory -> PostgreSQL test
 Security:
-  GET /inventory/admin/reports chỉ dành cho REPORTER/ADMIN
+  GET /inventory/admin/reports restricted to REPORTER/ADMIN
 ~~~
 
-Các endpoints, roles và versions là **bài tập tưởng tượng**, không phải bằng chứng service Inventory đang tồn tại.
+All endpoints, roles, and versions are **fictional exercise values**, not an existing live service.
 
-### 26.2. Bước 1 — khóa inputs
+### 26.2. Step 1 — Lock Inputs
 
-Ghi source SHA, WAR SHA-256, Tomcat binary/image digest, JDK version và config fingerprint. Tạo test run ID. Bảo đảm không có người/build job khác thay WAR khi đang test; nếu artifact không immutable, test phải so hash trước/sau.
+Record source SHA, WAR SHA-256, Tomcat binary/image digest, JDK version, and config fingerprint. Generate a test run ID. Ensure no concurrent job mutates the WAR mid-test; if storage is not immutable, compare hashes before and after.
 
-### 26.3. Bước 2 — kiểm tra packaging
+### 26.3. Step 2 — Inspect Packaging
 
-- WAR tồn tại, archive có thể đọc và checksum khớp artifact store.
-- META-INF/WEB-INF cấu trúc hợp lệ cho ứng dụng.
-- Không có Javax Servlet API JAR sai trong WAR target Jakarta.
-- Không có duplicate logging/JDBC drivers không chủ ý.
-- Build compiler target tương thích JDK 17.
-- Context path/deployment descriptor đúng.
+- WAR exists, archive is valid, and checksum matches the artifact store.
+- `META-INF`/`WEB-INF` layout fits the application.
+- No stray `javax` Servlet API JARs inside a Jakarta-target WAR.
+- No unintentional duplicate logging or JDBC drivers.
+- Bytecode target matches JDK 17.
+- Context path and deployment descriptors match.
 
-**PASS:** đủ metadata và artifact không corrupt; chưa coi ứng dụng đã functional.
+**PASS:** Valid metadata and uncorrupted artifact; not yet proof the app works.
 
-### 26.4. Bước 3 — dựng target runtime
+### 26.4. Step 3 — Provision Target Runtime
 
-Tạo Tomcat 10.1.x exact patch/JDK 17 với BASE riêng hoặc image pin digest. Bật cấu hình Host/Connector/Context/JNDI/Realm đã được duyệt cho test. Phân quyền và giới hạn memory/disk hợp lý; không mở admin ports ra public.
+Provision exact Tomcat 10.1.x patch + JDK 17 in an isolated `BASE` or digest-pinned image. Apply approved test `Host`/`Connector`/`Context`/`JNDI`/`Realm` config. Enforce permissions and memory/disk caps; never expose admin ports publicly.
 
-**PASS:** Tomcat version/JDK match expected, config parse được, đúng server instance riêng.
+**PASS:** Tomcat/JDK versions match target, config parses cleanly, server instance is isolated.
 
-### 26.5. Bước 4 — deploy cùng WAR đã khóa
+### 26.5. Step 4 — Deploy the Locked WAR
 
-Copy WAR vào appBase/đường deploy được kiểm soát, khởi động Tomcat, chờ Context /inventory trong deadline. Khi fails, giữ Catalina/Host deployment logs và dừng test. Không thay WAR bằng một artifact khác sau khi gặp lỗi mà vẫn giữ cùng release record.
+Stage the WAR into controlled `appBase`/deploy path, boot Tomcat, and wait for Context `/inventory` within deadline. On failure, retain Catalina/`Host` deployment logs and abort. Never swap in a rebuilt WAR mid-run while keeping the old release record.
 
-**PASS:** Context start đúng, readiness endpoint đạt hợp đồng.
+**PASS:** Context starts cleanly and readiness meets contract.
 
-### 26.6. Bước 5 — thử HTTP/Servlet contracts
+### 26.6. Step 5 — Exercise HTTP/Servlet Contracts
 
-| Request | Kỳ vọng bài lab |
+| Request | Lab Expectation |
 |---|---|
-| GET /inventory/health/ready | 200 khi Context/DB thiết yếu ready |
-| GET /inventory/api/items | 200 JSON array/object schema đúng |
-| POST /inventory/api/items hợp lệ | 201 và DB row phù hợp |
-| POST invalid JSON | 400 theo app error schema |
-| GET /inventory/admin/reports anonymous | 401/redirect theo auth contract |
-| GET reports user thường | 403 |
-| GET reports REPORTER | 2xx và không lộ dữ liệu ngoài quyền |
-| GET /inventory/unknown | 404 |
+| `GET /inventory/health/ready` | 200 when Context and essential DB are ready |
+| `GET /inventory/api/items` | 200 with expected JSON array/object schema |
+| Valid `POST /inventory/api/items` | 201 and matching DB row |
+| `POST` invalid JSON | 400 per app error schema |
+| Anonymous `GET /inventory/admin/reports` | 401/redirect per auth contract |
+| Regular user `GET` reports | 403 |
+| `REPORTER` `GET` reports | 2xx with no unauthorized data leakage |
+| `GET /inventory/unknown` | 404 |
 
-Những status là **expected contract của bài lab**. Nếu ứng dụng thật dùng API khác, thay assertions tương ứng. Không gọi endpoint POST vào production database.
+Statuses above are **lab contract expectations**; adapt assertions to your real API. Never send test POSTs to a production DB.
 
-### 26.7. Bước 6 — thử deployment lifecycle
+### 26.7. Step 6 — Test Deployment Lifecycle
 
-Ngừng Tomcat/Context test; kiểm tra threads/pool/resource cleanup. Nếu hệ thống dùng JSP hoặc session, thêm warm JSP render và cookie persistence. Nếu deploy pipeline có hot deploy/parallel deployment, test version-switch theo đúng topology.
+Stop the test Tomcat/Context and verify threads, pools, and resources clean up. For JSP or session-based apps, warm-render critical JSPs and verify cookie persistence. If pipelines use hot deploy or parallel deployment, test version switching across the real topology.
 
-### 26.8. Bước 7 — chạy so sánh patch
+### 26.8. Step 7 — Run Patch Comparison
 
-Nếu đang nâng Tomcat patch, giữ WAR SHA và JDK/config như nhau, triển khai lên T_old/T_new trong hai môi trường độc lập. Chạy cùng suite, so status/schema/security/latency/startup logs. Nếu một phiên bản fail, thu evidence cụ thể rồi khoanh vùng Tomcat change vs config drift.
+When upgrading Tomcat patches, hold WAR SHA and JDK/config fixed while deploying onto `T_old` and `T_new` in parallel isolated environments. Run identical suites and compare status codes, schemas, security, latency, and startup logs. On failure, capture evidence separating Tomcat behavioral changes from config drift.
 
-### 26.9. Bước 8 — quyết định release
+### 26.9. Step 8 — Release Decision
 
-Điều kiện PASS:
+PASS criteria:
 
-- Không có required tests bị skip, số tests executed lớn hơn 0.
-- WAR hash không đổi, Tomcat/JDK đúng phiên bản mục tiêu.
-- Application readiness đạt, không có deployment exception nghiêm trọng.
-- Security/DB/HTTP critical cases pass.
-- Có logs và metrics cơ bản; resource cleanup đúng.
-- Không có regression chưa được chấp thuận so với baseline.
+- Zero required tests skipped; `tests executed > 0`.
+- WAR hash unchanged; Tomcat/JDK match exact target versions.
+- Application readiness passed without severe deployment exceptions.
+- Critical security, DB, and HTTP tests passed.
+- Baseline logs/metrics captured; resources cleaned up cleanly.
+- Zero unapproved regressions relative to baseline.
 
-Nếu thiếu Docker, DB hoặc test credentials cần thiết, kết quả là **BLOCKED hoặc FAILED**, không phải PASS. Tạo ticket nêu rõ lỗ hổng kiểm thử và người chịu trách nhiệm; không tự đổi cấp độ gate để release.
+If Docker, DBs, or test credentials are unavailable, report **`BLOCKED` or `FAILED`**, never PASS. File a ticket recording the testing gap and owner rather than downgrading the gate to ship.
 
-## 27. Troubleshooting: WAR fail trên Tomcat mục tiêu
+## 27. Troubleshooting: WAR Fails on Target Tomcat
 
-### 27.1. Cây quyết định điều tra
+### 27.1. Investigation Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A[WAR test FAIL] --> B{Đúng WAR hash / Tomcat / JDK?}
-    B -->|Không| C[Chỉnh artifact/runtime selection và chạy lại]
-    B -->|Có| D{Tomcat JVM process start?}
-    D -->|Không| E[JVM flags, CATALINA_HOME/BASE, permissions, ports]
-    D -->|Có| F{Context đã deploy/started?}
-    F -->|Không| G[web.xml, SCI, classpath, JNDI, listener logs]
-    F -->|Có| H{Readiness endpoint 2xx đúng contract?}
-    H -->|Không| I[DB/auth/config/Context path/health implementation]
-    H -->|Có| J{HTTP/security/integration tests PASS?}
-    J -->|Không| K[Mapping, filters, session, JSP, data, proxy]
-    J -->|Có| L[Kiểm tra performance/cleanup và release evidence]
+    A[WAR test FAIL] --> B{Right WAR hash / Tomcat / JDK?}
+    B -->|No| C[Fix artifact/runtime selection and rerun]
+    B -->|Yes| D{Tomcat JVM process started?}
+    D -->|No| E[JVM flags, CATALINA_HOME/BASE, permissions, ports]
+    D -->|Yes| F{Context deployed and started?}
+    F -->|No| G[web.xml, SCI, classpath, JNDI, listener logs]
+    F -->|Yes| H{Readiness endpoint 2xx per contract?}
+    H -->|No| I[DB/auth/config/Context path/health implementation]
+    H -->|Yes| J{HTTP/security/integration tests PASS?}
+    J -->|No| K[Mappings, filters, sessions, JSP, data, proxy]
+    J -->|Yes| L[Check performance/cleanup and release evidence]
 ~~~
 
-Mỗi nhánh cần kiểm tra bằng chứng thực trước khi đổi cấu hình. Tránh sửa 5 JVM flags, Context descriptor và WAR dependency cùng lúc: nếu test bắt đầu pass, sẽ không biết root cause và có nguy cơ tạo lỗi mới.
+Verify evidence at each branch before changing config. Never tweak five JVM flags, Context descriptors, and WAR dependencies simultaneously: if it starts passing, you will not know why and may introduce hidden bugs.
 
-### 27.2. WAR không xuất hiện tại Context mong muốn
+### 27.2. WAR Missing at Expected Context
 
-Kiểm tra:
+Check:
 
-- WAR thực nằm trong Host appBase phù hợp chưa?
-- Host deployOnStartup/autoDeploy/unpackWARs là gì?
-- Tên WAR là inventory.war, ROOT.war hay versioned WAR?
-- Có external descriptor trong conf/Catalina/localhost ảnh hưởng docBase/path không?
-- Context path có trùng một application khác không?
-- Có file exploded cũ được ưu tiên/được redeploy từ WAR khác không?
+- Is the WAR actually in the right `Host` `appBase`?
+- What are `Host` `deployOnStartup`, `autoDeploy`, and `unpackWARs`?
+- Is the WAR named `inventory.war`, `ROOT.war`, or versioned `inventory##002.war`?
+- Does an external descriptor in `conf/Catalina/localhost` override `docBase` or path?
+- Does the Context path collide with another app?
+- Is a stale exploded directory taking precedence over the WAR?
 
-**Không đoán path từ tên WAR khi có Context descriptor/parallel deployment.** Dùng deployment logs/Manager list (nếu được phép) và request đúng URL để xác minh.
+**Never guess paths solely from WAR filenames when Context descriptors or parallel deployment apply.** Verify via deployment logs, Manager list (if enabled), and live requests.
 
-### 27.3. Javax/jakarta namespace mismatch
+### 27.3. `javax` vs. `jakarta` Namespace Mismatch
 
-Triệu chứng có thể là NoClassDefFoundError: javax/servlet/Filter hoặc Type compatibility error trên Tomcat 10.1.
+Symptoms include `NoClassDefFoundError: javax/servlet/Filter` or type compatibility errors on Tomcat 10.1.
 
-Hướng xử lý:
+Resolution:
 
-1. Xác định WAR/framework/dependencies target Jakarta Servlet 6.
-2. Kiểm tra libs bên trong WEB-INF/lib và Servlet API scope.
-3. Đọc cause stack trace: class nào đang yêu cầu javax.*, từ JAR nào?
-4. Thay bằng bản Jakarta-compatible của thư viện/framework.
-5. Rebuild WAR, tính hash mới và chạy lại target Tomcat test.
+1. Ensure the WAR, frameworks, and dependencies target Jakarta Servlet 6.
+2. Inspect `WEB-INF/lib` JARs and Servlet API scopes.
+3. Read the cause stack trace: which class and JAR require `javax.*`?
+4. Upgrade or replace with Jakarta-compatible versions.
+5. Rebuild the WAR, recompute SHA-256, and rerun target Tomcat tests.
 
-Không chỉ chèn servlet-api 4.x vào Tomcat 10.1 để “bổ sung class thiếu”, vì nó không làm javax.servlet.Filter trở thành jakarta.servlet.Filter.
+Never drop `servlet-api` 4.x into Tomcat 10.1 hoping to "supply the missing class"—it cannot turn `javax.servlet.Filter` into `jakarta.servlet.Filter`.
 
-### 27.4. UnsupportedClassVersionError
+### 27.4. `UnsupportedClassVersionError`
 
-WAR hoặc transitive library có bytecode cao hơn JDK đang chạy. Đọc major version, runtime Java version và Maven/Gradle compiler target. Nếu production chốt Java 17, hãy compile các artifacts tương thích hoặc nâng cả runtime theo policy; **chạy test JVM Java 21 không chứng minh Tomcat runtime Java 17 load được bytecode đó**.
+The WAR or a transitive library contains bytecode newer than the running JDK. Check class major versions, runtime Java version, and Maven/Gradle compiler targets. If production runs Java 17, compile compatible artifacts or upgrade runtime per policy; **passing on a Java 21 test JVM never proves a Java 17 Tomcat runtime can load the bytecode**.
 
-### 27.5. NoSuchMethodError sau deploy
+### 27.5. `NoSuchMethodError` After Deploy
 
-Ứng dụng compile với version X của thư viện nhưng Tomcat runtime nạp version Y từ Common/lib hoặc WEB-INF/lib. Kiểm tra classloader tree, duplicated packages, actual JAR loaded, dependency mediation/BOM. Đừng coi sửa package import của source là đủ; lỗi thường là binary linkage với library khác version.
+The app compiled against library version X while Tomcat loaded version Y from `Common/lib` or `WEB-INF/lib`. Inspect classloader trees, duplicate packages, actual loaded JAR paths, and dependency mediation/BOMs. Re-checking source imports does not fix runtime ABI mismatches.
 
-### 27.6. Context fail do JNDI Resource
+### 27.6. Context Fails on JNDI `Resource`
 
-Triệu chứng: NamingException, NameNotFoundException, SQLException hoặc driver class missing. Kiểm tra exact java:comp/env resource name, Context descriptor đang được dùng, factory/driver placement, database host/port và test credentials. Nếu app muốn fail fast khi thiếu DB, Context/readiness phải thể hiện lỗi; nếu policy cho phép degrade, test phải assert chức năng nào bị giảm.
+Symptoms: `NamingException`, `NameNotFoundException`, `SQLException`, or missing driver class. Verify exact `java:comp/env` name, active Context descriptor, factory/driver placement, DB host/port, and test credentials. If the app intends fail-fast on missing DB, Context/readiness must fail clearly; if graceful degradation is intended, assert which features degrade.
 
-### 27.7. WAR deploy nhưng mọi API trả 404
+### 27.7. WAR Deploys Yet Every API Returns 404
 
-Một khả năng: ServletContainerInitializer/web-fragment scanning thất bại, SpringBootServletInitializer chưa được cấu hình cho external WAR, endpoint mapping còn ở context path khác, hoặc test gọi nhầm Host. Đừng chỉ kiểm tra port 8080 đang mở.
+Check whether `ServletContainerInitializer`/`web-fragment` scanning failed, `SpringBootServletInitializer` is missing for external WARs, endpoints map under another context path, or tests hit the wrong `Host`. Never stop debugging just because port 8080 is open.
 
-### 27.8. Chỉ JSP routes fail
+### 27.8. Only JSP Routes Fail
 
-Kiểm tra Jasper/JSP engine target, tag libraries/TLDs, EL version, JSP imports, web.xml/default servlet, WAR resources và BASE/work write access. Đối với lỗi xảy ra lúc first request, startup log có thể không chứa cause; cần gửi HTTP tới JSP route và đọc compilation logs.
+Check Jasper/JSP engine compatibility, taglibs/TLDs, EL version, JSP imports, `web.xml`/default servlet, WAR resources, and `BASE/work` write access. Because compilation waits for first request, startup logs omit the cause; send HTTP requests to JSP routes and read compilation logs.
 
-### 27.9. WAR startup thành công nhưng session mất
+### 27.9. WAR Boots Cleanly Yet Sessions Vanish
 
-Kiểm tra cookie Path/Domain/Secure/HttpOnly/SameSite, HTTP vs HTTPS, client cookie jar, session timeout, changeSessionId và Context path. Một client test HTTP với Secure-only cookie có thể không gửi lại cookie, đó là behavior đúng; muốn test security cookie hãy dùng HTTPS setup thực.
+Check cookie `Path`/`Domain`/`Secure`/`HttpOnly`/`SameSite`, HTTP vs. HTTPS, client cookie jars, session timeouts, `changeSessionId`, and Context paths. Plain HTTP test clients rejecting `Secure`-only cookies behave correctly; test `Secure` cookies over real HTTPS.
 
-### 27.10. Error 413/400/500 khi upload
+### 27.10. `413` / `400` / `500` on Uploads
 
-Xác định layer từ chối request: reverse proxy limit, Tomcat Connector parsing, Servlet multipart limits, application validation, disk full hoặc maxPartCount. Đừng chỉ tăng maxPostSize nếu lỗi do raw JSON body hoặc proxy body limit. Giữ file fixtures bounded và cleanup temp dir.
+Locate the rejecting layer: reverse proxy limit, Tomcat Connector parsing, Servlet multipart caps, app validation, disk full, or `maxPartCount`. Do not raise `maxPostSize` blindly when the limit belongs to raw JSON bodies or the proxy. Keep file fixtures bounded and clean temp dirs.
 
-### 27.11. Timeout trong CI nhưng chạy local pass
+### 27.11. Passes Locally, Times Out in CI
 
-Có thể do:
+Common causes:
 
-- CPU/RAM/disk quota khác và startup/class scanning chậm.
-- Test runner copy WAR và khởi động Tomcat đồng thời nhiều jobs.
-- Docker host/network DNS/firewall không truy cập được test database.
-- Port conflict/Context path trùng/cleanup không đúng.
-- Credentials/config fixture thiếu, Tomcat đang retry khởi tạo.
-- Readiness endpoint đang đợi một service chưa sẵn sàng.
+- Different CPU/RAM/disk quotas slowing startup and class scanning.
+- Parallel CI jobs copying WARs and booting Tomcats concurrently.
+- Docker host networking, DNS, or firewall blocking test DB access.
+- Port conflicts, Context collisions, or missing teardown.
+- Missing credential/config fixtures causing startup retry loops.
+- Readiness endpoint waiting on an unstarted service.
 
-Tăng timeout chỉ khi đo startup hợp lệ cần thời gian lâu hơn, không dùng sleep lớn để che deadlock. Ghi thời điểm start/first socket/Context ready và root cause trong logs.
+Raise timeouts only after measuring valid slow startup, never with giant sleeps hiding deadlocks. Log timestamps for process start, first socket bind, and Context ready alongside root causes.
 
-### 27.12. Thread leak sau undeploy
+### 27.12. Thread Leaks After Undeploy
 
-Nếu repeated deploy làm test JVM/container vẫn giữ threads/sessions/classloaders, kiểm tra ServletContextListener.contextDestroyed, scheduler/executor shutdown, ThreadLocal.remove, JDBC driver deregistration và logging handlers. Một process bị force killed sau mỗi test có thể che leak mà production rolling deploy sẽ gặp.
+If repeated deploys accumulate threads, sessions, or classloaders, check `ServletContextListener.contextDestroyed`, scheduler/executor shutdowns, `ThreadLocal.remove`, JDBC driver deregistration, and logging handlers. Force-killing processes after every single test masks leaks that hit production rolling deploys.
 
-### 27.13. Header/security behavior khác khi chạy qua proxy
+### 27.13. Header/Security Differences Behind a Proxy
 
-Local Tomcat test pass, production HTTPS redirect/cookie sai. Kiểm tra trusted proxy config, RemoteIpValve, Forwarded/X-Forwarded headers, secure cookie và Host header. Nếu sự cố chỉ xuất hiện ở proxy layer, mở rộng integration test topology thay vì khẳng định Tomcat WAR test tự bao phủ TLS termination.
+Local Tomcat passes while production HTTPS redirects or cookies break. Check trusted proxy configs, `RemoteIpValve`, `Forwarded`/`X-Forwarded` headers, `Secure` cookies, and `Host` headers. Where failures occur at the proxy layer, expand integration topologies rather than claiming direct Tomcat WAR tests cover TLS termination.
 
-### 27.14. CI artifact không khớp WAR phát hành
+### 27.14. CI Artifact Mismatches Released WAR
 
-Nếu Maven test chạy với target/inventory.war nhưng deploy pipeline lấy artifact từ module khác, hoặc rebuild sau test, một release PASS không còn tin cậy. So sánh SHA-256 sau từng bước và dừng promotion khi hash khác. Không lấy file gần tên nhất hoặc version string giống nhau làm cơ sở thay artifact.
+If Maven tests `target/inventory.war` while deployment pulls from another module or rebuilds post-test, a green release check is invalid. Compare SHA-256 across every stage and block promotion on mismatch. Never match artifacts merely by filename or version string.
 
-## 28. Case studies: 10 tình huống release gate phát hiện lỗi
+## 28. Case Studies: 10 Release-Gate Failure Scenarios
 
-Các case study là tình huống giả định để luyện cách đọc bằng chứng, **không phải dữ liệu sự cố có thật**.
+These case studies are hypothetical scenarios for practicing evidence analysis, **not real incident records**.
 
-### 28.1. Case A — Unit tests xanh, Tomcat 10.1 không load WAR
+### 28.1. Case A — Green Unit Tests, Tomcat 10.1 Rejects the WAR
 
-WAR được build từ ứng dụng Servlet legacy có javax.servlet.Filter. Unit tests dùng mocks/cũ vẫn pass. Khi deploy vào Tomcat 10.1, Filter startup ném NoClassDefFoundError.
+A legacy Servlet app includes a `javax.servlet.Filter`. Unit tests with old mocks pass. Deploying to Tomcat 10.1 throws `NoClassDefFoundError` during Filter startup.
 
-**Bằng chứng:** test harness ghi Tomcat 10.1 exact version, WAR SHA, stack trace class javax.servlet.Filter. **Sửa:** migrate dependency/framework tới Jakarta, rebuild WAR và chạy lại. Không sửa server.xml hoặc thêm Javax Servlet API JAR như cách vá.
+**Evidence:** Test harness logs exact Tomcat 10.1 version, WAR SHA, and `javax.servlet.Filter` stack trace. **Fix:** Migrate dependencies/frameworks to Jakarta, rebuild the WAR, and retest—never edit `server.xml` or inject a `javax` Servlet API JAR as a patch.
 
-### 28.2. Case B — WAR chạy trên embedded Tomcat nhưng external Tomcat 404
+### 28.2. Case B — Runs on Embedded Tomcat, 404 on External Tomcat
 
-Spring Boot main() chạy embedded web server và controllers hoạt động. WAR release không có initializer tương ứng hoặc packaging/scope sai, standalone Tomcat không khởi tạo Spring DispatcherServlet.
+Spring Boot `main()` runs embedded Tomcat and controllers respond. The release WAR lacks `SpringBootServletInitializer` or uses wrong packaging/scopes, so standalone Tomcat never initializes Spring's `DispatcherServlet`.
 
-**Bằng chứng:** Connector active nhưng /inventory/api/items trả 404; logs thiếu framework init. **Sửa:** kiểm tra SpringBootServletInitializer, external WAR packaging và framework version; thêm WAR-target integration test, không chỉ RANDOM_PORT.
+**Evidence:** Connector listens yet `/inventory/api/items` returns 404; logs lack framework bootstrap. **Fix:** Check `SpringBootServletInitializer`, external WAR packaging, and framework versions; add a WAR-target integration test instead of relying solely on `RANDOM_PORT`.
 
-### 28.3. Case C — JNDI connection chỉ lỗi trong production
+### 28.3. Case C — JNDI Connection Fails Only in Production
 
-Dev dùng Spring DataSource bean với H2; production WAR lookup java:comp/env/jdbc/Inventory. Build/embedded tests pass, external Tomcat báo NameNotFoundException hoặc JDBC driver not found.
+Developers use a Spring `DataSource` bean with H2; production WAR looks up `java:comp/env/jdbc/Inventory`. Build and embedded tests pass while external Tomcat throws `NameNotFoundException` or driver-not-found.
 
-**Bằng chứng:** Context descriptor/test Tomcat thiếu Resource hoặc driver placement. **Sửa:** WAR-target JNDI test cùng cấu hình naming/resource, test DB engine tương ứng. Không đưa real production password vào test config.
+**Evidence:** Test Tomcat/Context descriptor lacked the `Resource` or driver placement. **Fix:** Add WAR-target JNDI tests with real naming/resource configs against the matching DB engine without committing real production passwords.
 
-### 28.4. Case D — Patch Tomcat sửa cookie behavior làm login fail
+### 28.4. Case D — Tomcat Patch Fixes Cookie Parsing and Breaks Login
 
-Một bản patch trong cùng nhánh làm parsing/validation chuẩn hơn, ứng dụng phụ thuộc vào một cookie format không hợp lệ. Test T_old/W_old pass, T_new/W_old login fail.
+A same-branch patch tightens cookie parsing/validation, breaking an app emitting non-compliant cookies. `T_old`/`W_old` passed; `T_new`/`W_old` login fails.
 
-**Phân tích:** bản vá có thể sửa behavior trước đây không chuẩn. **Giải pháp:** đọc changelog/security advisory, sửa cookie generation/handling cho chuẩn và test lại, không mặc định rollback security patch vô thời hạn.
+**Analysis:** The patch fixed prior non-standard leniency. **Fix:** Read changelog/security advisories, fix cookie generation to conform to spec, and retest—never stay on unpatched releases indefinitely.
 
-### 28.5. Case E — JSP chỉ lỗi khi lần đầu mở màn hình
+### 28.5. Case E — JSP Fails Only When First Opened
 
-WAR init thành công và health 200; customer lần đầu mở report.jsp gặp HTTP 500 do JSP tag library class missing. WAR target test chỉ kiểm tra API JSON nên bỏ sót.
+WAR boots cleanly and health returns 200; the first customer opening `report.jsp` hits HTTP 500 due to a missing taglib class. Target tests exercised only JSON APIs and missed it.
 
-**Sửa:** thêm critical JSP warm-up/render tests, kiểm tra WEB-INF/lib/TLD/Jasper và work dir. Không chỉ dựa vào application readiness nếu nó không exercise JSP code paths.
+**Fix:** Add critical JSP warm-up/render tests, verify `WEB-INF/lib`/TLDs/Jasper and `work` permissions, and do not rely solely on API readiness when views exist.
 
-### 28.6. Case F — Tomcat có port nhưng Context startup fail
+### 28.6. Case F — Tomcat Opens Port While Context Fails Startup
 
-JVM lên, Connector nhận 8080, systemctl/container reports healthy. ServletContextListener lỗi vì DB connection pool không có credential. CI thử GET / Tomcat default page nên báo success.
+JVM boots, Connector binds 8080, `systemctl`/container health passes. `ServletContextListener` crashes due to missing DB pool credentials. CI hits `GET /` on Tomcat's default page and reports success.
 
-**Sửa:** dùng readiness path thuộc /inventory và một DB-backed integration request; Context failure phải làm release gate fail. Không dùng root Tomcat splash page làm health của WAR.
+**Fix:** Point readiness checks at `/inventory` plus a DB-backed integration call; fail the release gate whenever Context startup fails, never using the root Tomcat splash page as WAR health.
 
-### 28.7. Case G — Deploy thành công nhưng role restriction sai
+### 28.7. Case G — Deployment Succeeds While Role Restrictions Leak
 
-WAR có SecurityFilter mapping thiếu /admin/* hoặc web.xml security-constraint chưa bao phủ một HTTP method. Public health và normal GET pass, anonymous user có thể truy cập private resource.
+A `SecurityFilter` mapping misses `/admin/*` or `web.xml` omits an HTTP method in `<security-constraint>`. Public health and normal GETs pass while anonymous requests reach private resources.
 
-**Sửa:** thêm negative tests cho authentication, authorization, phương thức và path variants theo spec, chạy trên target WAR thật. Không chỉ assert thành công khi login admin.
+**Fix:** Add negative authn/authz tests across HTTP methods and path variants against the real target WAR rather than testing admin logins alone.
 
-### 28.8. Case H — Một WAR cũ lọt vào release
+### 28.8. Case H — Stale WAR Sneaks Into Release
 
-CI build từ source commit mới nhưng Failsafe lấy target/inventory.war từ build trước vì test ở phase sai; production pipeline lấy WAR mới sau Maven package. Test xanh không thuộc artifact phát hành.
+CI builds a new commit, yet Failsafe reads a leftover `target/inventory.war` from an earlier run because tests ran in the wrong phase while production pulls the newly packaged WAR. Green tests covered the wrong artifact.
 
-**Sửa:** chạy clean verify sau khi package, truyền artifact path rõ, tính hash, so với artifact promotion, fail khi file không tồn tại hoặc hash khác. Không giữ một kết quả PASS nếu artifact bị thay.
+**Fix:** Run `clean verify` post-package, pass exact artifact paths, verify SHA-256 against promoted bytes, and fail if missing or mismatched.
 
-### 28.9. Case I — Hot redeploy gây Metaspace tăng
+### 28.9. Case I — Hot Redeploy Grows Metaspace
 
-Trong staging, Context được redeploy nhiều lần và Tomcat log cảnh báo webapp started thread không được dừng; Metaspace/classloader count tăng. Người vận hành chỉ thử cold startup nên không thấy.
+In staging, repeated Context redeploys log warnings about unstopped webapp threads as Metaspace and classloader counts climb. Cold-startup-only testing missed it completely.
 
-**Sửa:** thêm bounded repeated redeploy tests, cleanup ThreadLocal/schedulers/clients, xác minh class unloading và app state. Tăng MaxMetaspaceSize có thể chỉ trì hoãn lỗi nếu vẫn giữ classloader cũ.
+**Fix:** Add bounded repeated-redeploy tests, clean up `ThreadLocal`s/schedulers/clients, and verify class unloading. Raising `MaxMetaspaceSize` only delays OOM if old classloaders remain pinned.
 
-### 28.10. Case J — Local Tomcat HTTP pass nhưng ingress HTTPS redirect lỗi
+### 28.10. Case J — Local Tomcat HTTP Passes, Ingress HTTPS Redirects Break
 
-WAR chạy và Servlet mapping đúng trên localhost:8080. Qua ingress TLS, absolute redirects trỏ về http://internal:8080, cookie Secure không khớp và người dùng mất session.
+WAR and Servlet mappings work on `localhost:8080`. Behind TLS ingress, absolute redirects emit `http://internal:8080`, `Secure` cookies fail, and users lose sessions.
 
-**Sửa:** thêm proxy/TLS release gate với trust boundary/RemoteIpValve phù hợp, kiểm tra Location, Cookie và authentication. Test WAR trên cùng Tomcat branch vẫn có giá trị, nhưng chỉ bao phủ **HTTP hop bên trong**.
+**Fix:** Add a proxy/TLS release gate with proper trust boundaries and `RemoteIpValve`, verifying `Location`, cookies, and authentication. Single-branch Tomcat WAR tests still add value yet cover only **the internal HTTP hop**.
 
-## 29. Những ngộ nhận thường làm release gate thất bại
+## 29. Common Misconceptions That Break Release Gates
 
-**“Tomcat nào chạy WAR cũng tương đương.”** Không. Khác major/minor branch, Servlet API, namespace, minimum Java và config behavior.
+**"Any Tomcat running the WAR is equivalent."** False. Major/minor branches, Servlet APIs, namespaces, minimum Java, and config defaults differ.
 
-**“Tomcat 10.0.x và 10.1.x là cùng nhánh tương thích tuyệt đối.”** Không. Một nhánh dùng Servlet 5.0 và nhánh kia dùng Servlet 6.0 với các API differences; ghi chính xác 10.1.x.
+**"Tomcat 10.0.x and 10.1.x are 100% interchangeable."** False. One implements Servlet 5.0 and the other Servlet 6.0 with API changes; specify `10.1.x` explicitly.
 
-**“Test trên Tomcat 11 có thể thay release gate Tomcat 10.1.”** Không. 11 có Servlet 6.1/Java requirements khác; ứng dụng chạy trên 11 không tự chứng minh chạy đúng 10.1.
+**"Testing on Tomcat 11 substitutes for Tomcat 10.1 gates."** False. Tomcat 11 uses Servlet 6.1 and newer Java baselines; passing on 11 does not prove 10.1 compatibility.
 
-**“Test cùng nhánh thì không cần quan tâm patch.”** Sai. Patch có thể sửa security/behavior, defaults, performance và regression; cần kiểm tra exact target khi có rủi ro.
+**"Matching the minor branch means patches don't matter."** False. Patches alter security behavior, parsing defaults, performance, and regressions; test exact target patches on risky changes.
 
-**“Chỉ cần biết image tag, không cần version bên trong.”** Không. Tags có thể cập nhật hoặc mirror sai; kiểm tra digest/version runtime.
+**"Knowing the image tag is enough without checking internal versions."** False. Tags move or mirror differently; verify runtime digests and versions.
 
-**“WAR build xanh nghĩa là Tomcat load được.”** Không. Packaging, runtime linkage, Servlet initializer và deployment descriptors chưa được kiểm tra.
+**"WAR builds green means Tomcat can load it."** False. Packaging, runtime linkage, Servlet initializers, and descriptors remain untested.
 
-**“Mọi lỗi ClassNotFound chỉ cần copy JAR vào lib.”** Không. Cần xác định library ownership, scope và classloader; thêm vào Common/lib có thể tạo xung đột.
+**"Fix every `ClassNotFound` by dropping the JAR into `lib`."** False. Check ownership, scope, and classloaders; polluting `Common/lib` causes cross-app conflicts.
 
-**“WAR chứa javax.servlet-api vẫn sẽ chạy trên Tomcat 10.1 nếu thêm dependency.”** Không. Javax và Jakarta Servlet types là những types khác nhau; cần ứng dụng/framework tương thích.
+**"A WAR with `javax.servlet-api` runs on Tomcat 10.1 if you add the dependency."** False. `javax` and `jakarta` Servlet types are incompatible types requiring migration.
 
-**“Java 21 compile được tức Java 17 load được.”** Không. Bytecode/Java API levels phải tương thích runtime Java 17.
+**"Compiles on Java 21 means Java 17 can load it."** False. Both bytecode target and Java API calls must match Java 17.
 
-**“Maven dùng Java 17 thì Tomcat container chắc chắn dùng Java 17.”** Không. Build process và server process có thể khác JVM/vendor/version.
+**"Maven runs Java 17, so the Tomcat container must run Java 17."** False. Build JVMs and server JVMs can differ in version and vendor.
 
-**“Một WAR cùng tên ở staging và production là cùng artifact.”** Không. So checksum/digest mới biết bytes thực sự trùng.
+**"Same WAR filename in staging and production means same artifact."** False. Compare SHA-256 digests to confirm identical bytes.
 
-**“Release WAR có thể rebuild sau test mà không cần so hash.”** Không. Nếu bits khác, kết quả test trước không tự áp dụng.
+**"Release WARs can be rebuilt after testing without re-checking hashes."** False. Changed bytes invalidate earlier test results.
 
-**“Cứ có WAR trong webapps là Context chắc chắn start.”** Không. deployOnStartup, descriptor, Host, permissions, classloading và listener init quyết định.
+**"Putting a WAR in `webapps` guarantees the Context starts."** False. `deployOnStartup`, descriptors, `Host`, permissions, classloading, and listeners all decide.
 
-**“unpackWARs chỉ ảnh hưởng tốc độ, không ảnh hưởng behavior.”** Có thể thay filesystem write requirements, work paths và deployment races.
+**"`unpackWARs` affects only speed, not behavior."** It changes filesystem write requirements, work paths, and deployment races.
 
-**“Tomcat process active là WAR healthy.”** Không. Context startup fail vẫn có thể để Connector/process sống.
+**"Active Tomcat process means the WAR is healthy."** False. Connectors and processes stay up even when Context startup crashes.
 
-**“GET / trả 200 là test /inventory đã pass.”** Không. Có thể đang trả root/default webapp.
+**"`GET /` returning 200 means `/inventory` passed."** False. That often hits the root/default webapp.
 
-**“Spring Boot embedded RANDOM_PORT chứng minh external WAR packaging đúng.”** Không. Hai hình thức bootstrap/classloading khác nhau; phải deploy WAR thực.
+**"Spring Boot `RANDOM_PORT` proves external WAR packaging works."** False. Bootstrapping and classloading differ; deploy the real WAR.
 
-**“web.xml có thể bỏ qua vì framework đã dùng annotations.”** Có thể đúng với ứng dụng cụ thể, nhưng phải kiểm tra actual WAR/ServletContainerInitializer và security/session config của nó.
+**"`web.xml` can be ignored because the framework uses annotations."** Verify actual WAR SCIs, fragments, and security/session configs instead of assuming.
 
-**“Tomcat tự cung cấp mọi thư viện Jakarta.”** Không. Nó triển khai một tập specifications; JPA/JAX-RS framework cần runtime riêng tùy ứng dụng.
+**"Tomcat provides every Jakarta library."** False. Tomcat implements only a subset of specs; JPA/JAX-RS and others need app-supplied runtimes.
 
-**“javax.sql.DataSource phải đổi thành jakarta.sql.DataSource khi lên Tomcat 10.”** Không. javax.sql thuộc Java SE.
+**"`javax.sql.DataSource` becomes `jakarta.sql.DataSource` on Tomcat 10."** False. `javax.sql` belongs to Java SE.
 
-**“JNDI lookup xanh với mock chứng minh production JNDI Resource đúng.”** Không. Cần test naming/container resource path nếu production dùng nó.
+**"Mocked JNDI lookups prove production JNDI `Resource`s work."** False. Test real container naming paths whenever production uses JNDI.
 
-**“Chỉ test PostgreSQL qua H2 là đủ.”** H2 có SQL dialect/locking/collation khác; những case critical cần engine gần production.
+**"Testing PostgreSQL through H2 is enough."** H2 differs in SQL dialects, locking, and collations; test critical paths on a production-like DB engine.
 
-**“Mọi Servlet/filter đã init thì JSP cũng chắc chắn compile.”** Không. JSP compilation thường chỉ được kích hoạt khi request.
+**"All Servlets/Filters initialized means JSPs compile cleanly."** False. JSPs typically compile lazily on first request.
 
-**“HTTP response 200 chứng minh WebSocket protocol hoạt động.”** Không. Phải kiểm tra Upgrade và frames.
+**"HTTP 200 proves WebSockets work."** False. Test Upgrade handshakes and frames.
 
-**“HTTP/2 được test vì HttpClient hỗ trợ HTTP/2.”** Client có thể dùng HTTP/1.1; phải assert negotiated version.
+**"HTTP/2 is tested because `HttpClient` supports HTTP/2."** Clients may fall back to HTTP/1.1; assert the negotiated protocol.
 
-**“Một GET với cookie đủ để chứng minh session HA.”** Không. Cần nhiều nodes, replication/external store và failure tests.
+**"One GET with a cookie proves session HA."** False. Multi-node clusters require replication/external-store and failure tests.
 
-**“Một test login admin chứng minh authorization đúng.”** Không. Phải test anonymous, forbidden users, object-level access và method variants.
+**"One admin login test proves authorization works."** False. Test anonymous, forbidden roles, object-level access, and HTTP methods.
 
-**“HSTS/Cookie Secure đã test trên localhost HTTP thì proxy TLS chắc chắn đúng.”** Không. Phải test HTTPS/forwarded headers ở trust boundary đúng.
+**"HSTS and `Secure` cookies passed on localhost HTTP means proxy TLS works."** False. Test over HTTPS with forwarded headers at the real trust boundary.
 
-**“Cứ tăng startup timeout là sửa được lỗi WAR deploy chậm.”** Không. Có thể dependency retry vô hạn, deadlock, classpath scan và permission issues.
+**"Increasing startup timeout fixes slow WAR deployment."** False. Hangs can stem from retry loops, deadlocks, class scanning, or permissions.
 
-**“Có chữ SEVERE trong log là mọi test phải fail.”** Không. Cần xác định expected/actual root cause; một số test lỗi intentional, còn lỗi không log SEVERE cũng có thể làm readiness sai.
+**"Any `SEVERE` log line must fail all tests."** False. Inspect actual causes; deliberate negative tests log errors, while silent failures may log none.
 
-**“Maven mvn integration-test đã chạy đủ cleanup và verify.”** Không. Dùng mvn verify để đi qua post-integration-test và kết luận Failsafe results.
+**"`mvn integration-test` runs full cleanup and verification."** False. Use `mvn verify` so `post-integration-test` and Failsafe verification execute.
 
-**“CI xanh nghĩa integration tests đã chạy.”** Không. Nếu tests bị skip/discovery zero, pipeline cần fail hoặc báo BLOCKED.
+**"Green CI means integration tests ran."** False. Skipped or zero-count suites must fail or mark `BLOCKED`.
 
-**“Testcontainers image mặc định giống server.xml production.”** Không. Phải mount/configure cùng các contract quan trọng.
+**"Default Testcontainers images match production `server.xml`."** False. Mount and configure matching critical contracts.
 
-**“WAR test một lần đủ cho mọi nâng patch Tomcat sau này.”** Không. Runtime thay đổi cần regression test phù hợp.
+**"One WAR test covers all future Tomcat patches."** False. Runtime updates require targeted regression testing.
 
-**“Nâng cả Tomcat và JDK, rồi performance giảm thì chắc tại Tomcat.”** Không đủ bằng chứng; cần isolate variables.
+**"Upgraded both Tomcat and JDK, performance dropped, so Tomcat is at fault."** Insufficient evidence; isolate each variable.
 
-**“Không cần theo dõi cleanup vì container sẽ bị hủy.”** Force destroy có thể che classloader/thread leaks khi production hot redeploy; hãy test lifecycle riêng nếu workflow có yêu cầu.
+**"Cleanup doesn't matter because the container gets destroyed."** Force-killing containers masks classloader and thread leaks that hit production hot redeploys.
 
-**“Tomcat branch compatibility test là penetration test.”** Không. Nó có thể bao security cases nhưng không thay security review, threat modeling hoặc pentest.
+**"Tomcat branch compatibility testing is a penetration test."** False. It includes security checks yet never replaces security reviews, threat modeling, or pentests.
 
-**“WAR chạy được nghĩa là có HA và zero session loss.”** Không. Cần thiết kế và thử cluster/LB/external store/RPO riêng.
+**"The WAR runs, so we have HA and zero session loss."** False. Cluster, LB, external-store, and RPO/RTO designs require dedicated testing.
 
-## 30. Checklist release candidate trên nhánh Tomcat mục tiêu
+## 30. Release Candidate Checklist on the Target Tomcat Branch
 
-### 30.1. Xác định target
+### 30.1. Target Definition
 
-- [ ] Dòng Tomcat được ghi đầy đủ (ví dụ 10.1.x), không chỉ major "10".
-- [ ] Exact Tomcat patch/build/image digest đã được chốt, còn nằm trong security support policy.
-- [ ] JDK vendor/exact version/architecture đã được chốt.
-- [ ] Tương thích Servlet/Jakarta API được đối chiếu với nhánh mục tiêu.
-- [ ] Có migration guide/changelog/security advisories của target patch được xem xét.
-- [ ] Target Context/Host, Connector và database requirements được tài liệu hóa.
-- [ ] Có ma trận WAR cũ/mới và Tomcat cũ/mới khi nâng patch.
+- [ ] Full Tomcat branch recorded (e.g., `10.1.x`), not just major `"10"`.
+- [ ] Exact Tomcat patch, build, and image digest locked within security support policy.
+- [ ] JDK vendor, exact version, and architecture locked.
+- [ ] Servlet/Jakarta API compatibility aligned with target branch.
+- [ ] Target patch migration guides, changelogs, and security advisories reviewed.
+- [ ] Target Context/Host, Connector, and database requirements documented.
+- [ ] Old/new WAR × old/new Tomcat matrix planned for patch upgrades.
 
-### 30.2. Artifact và build
+### 30.2. Artifact and Build
 
-- [ ] Release WAR đã được package, path rõ và kiểm tra integrity.
-- [ ] Tính/lưu SHA-256 và chứng minh artifact promote trùng WAR đã test.
-- [ ] WAR package đúng WEB-INF/classes, WEB-INF/lib, web.xml/annotations theo project.
-- [ ] Không đóng gói Servlet API sai namespace/đúp version vào WEB-INF/lib.
-- [ ] Các runtime dependencies khác không thiếu, không có duplicate jars bất thường.
-- [ ] Bytecode/compiler release tương thích target Java.
-- [ ] Manifest/build metadata và dependencies/scanning được ghi lại.
-- [ ] Không có test tools/secrets/debug endpoints lọt vào WAR production.
+- [ ] Release WAR packaged with explicit path and verified archive integrity.
+- [ ] SHA-256 recorded and promoted artifact proved identical to tested WAR.
+- [ ] `WEB-INF/classes`, `WEB-INF/lib`, `web.xml`/annotations packaged accurately.
+- [ ] No wrong-namespace or duplicate Servlet API JARs inside `WEB-INF/lib`.
+- [ ] All runtime dependencies present without unexpected duplicate JARs.
+- [ ] Bytecode/compiler release matches target Java.
+- [ ] Manifest/build metadata and scanning records archived.
+- [ ] Zero test tools, secrets, or debug endpoints packaged in the production WAR.
 
-### 30.3. Môi trường Tomcat
+### 30.3. Tomcat Environment
 
-- [ ] CATALINA_HOME/BASE, host appBase, deployOnStartup/autoDeploy/unpackWARs đúng contract.
-- [ ] Config server.xml, context descriptors và default web.xml phù hợp target.
-- [ ] Tomcat chạy đúng instance riêng; không đụng shared/production appBase.
-- [ ] Filesystem user/permissions/SELinux/AppArmor phù hợp deploy mode.
-- [ ] Connector port và bind address đúng, không conflict.
-- [ ] JNDI Resources, driver, Realm và credentials test được provision khi cần.
-- [ ] JVM flags/heap/native memory budget phù hợp test và target runtime.
-- [ ] Logs, temp, work directories có quota và cleanup.
-- [ ] Versions được xác minh từ process/image, không chỉ filename/tag.
+- [ ] `CATALINA_HOME`/`BASE`, Host `appBase`, `deployOnStartup`/`autoDeploy`/`unpackWARs` match contract.
+- [ ] `server.xml`, Context descriptors, and default `web.xml` aligned with target.
+- [ ] Test Tomcat runs isolated without touching shared/production `appBase`.
+- [ ] Filesystem user, permissions, and SELinux/AppArmor match deploy mode.
+- [ ] Connector ports and bind addresses configured without conflicts.
+- [ ] JNDI Resources, drivers, Realms, and test credentials provisioned as needed.
+- [ ] JVM flags, heap, and native memory budgets match test and target runtimes.
+- [ ] `logs`, `temp`, and `work` directories have quotas and cleanup.
+- [ ] Versions verified from live processes/images, not filenames/tags alone.
 
-### 30.4. Startup và deployment
+### 30.4. Startup and Deployment
 
-- [ ] Tomcat configtest/validation hoàn tất trong phạm vi hỗ trợ.
-- [ ] WAR được đưa vào appBase/docBase đúng bằng bytes release candidate.
-- [ ] Context path được xác minh từ deployment state, không chỉ suy tên file.
-- [ ] ServletContainerInitializer, listeners, Filter registration không fail.
-- [ ] Readiness endpoint của đúng webapp trả contract trong deadline.
-- [ ] Không có NotSerializable/ClassNotFound/NoSuchMethod/NoClassDef liên quan deployment.
-- [ ] Nếu JSP dùng, Jasper compile các critical views thành công.
-- [ ] Không coi JVM active/Connector bound là bằng chứng duy nhất app healthy.
+- [ ] Tomcat `configtest`/validation completed within supported scope.
+- [ ] Exact release-candidate WAR bytes placed in `appBase`/`docBase`.
+- [ ] Context path verified from live deployment state, not assumed from filenames.
+- [ ] `ServletContainerInitializer`s, listeners, and Filter registrations succeed.
+- [ ] Readiness endpoint for the target webapp passes within deadline.
+- [ ] Zero deployment `NotSerializable`/`ClassNotFound`/`NoSuchMethod`/`NoClassDef` errors.
+- [ ] If JSPs are used, Jasper compiles critical views cleanly.
+- [ ] Active JVM or bound Connector never treated alone as app health.
 
-### 30.5. HTTP và security
+### 30.5. HTTP and Security
 
-- [ ] Happy path status/headers/JSON/body/DB side effects pass.
-- [ ] Unsupported method/missing path/malformed JSON trả lỗi hợp đồng.
-- [ ] UTF-8, form/multipart/oversize handling được kiểm thử.
-- [ ] Anonymous/forbidden/authorized role flows được kiểm tra riêng.
-- [ ] Cookie Path/Secure/HttpOnly/SameSite, login/logout/session invalidation đúng.
-- [ ] Không có object-level authorization bypass, không lộ stack trace/secret.
-- [ ] Asynchronous paths, SSE/WebSocket/JSP được test nếu ứng dụng sử dụng.
-- [ ] Proxy/TLS/Forwarded header policy được kiểm tra ở đúng topology khi có.
+- [ ] Happy-path status, headers, JSON/body, and DB side effects pass.
+- [ ] Unsupported methods, missing paths, and malformed JSON return contracted errors.
+- [ ] UTF-8, forms, multipart, and over-limit uploads tested.
+- [ ] Anonymous, forbidden, and authorized role flows tested separately.
+- [ ] Cookie `Path`/`Secure`/`HttpOnly`/`SameSite`, login/logout, and invalidation accurate.
+- [ ] No object-level authorization bypasses and no leaked stack traces or secrets.
+- [ ] Async paths, SSE, WebSockets, and JSPs tested if used.
+- [ ] Proxy/TLS/forwarded-header policies verified on matching topology when present.
 
-### 30.6. Database/session/rollout
+### 30.6. Database, Sessions, and Rollout
 
-- [ ] JNDI name, pool, JDBC driver và query thực đạt contract.
-- [ ] Migrations và DB constraints đã được test với DB engine phù hợp.
-- [ ] Test data isolated, không có production credentials hoặc database mutation.
-- [ ] Session state qua nhiều HTTP requests hoạt động với cookie jar đúng.
-- [ ] Nếu có cluster, session failover/stickiness được kiểm tra ở test riêng.
-- [ ] Versioned/parallel WAR deployment và session DTO compatibility được test khi rollout cần.
-- [ ] Rollback plan có xem xét schema DB và session state từ version mới.
-- [ ] Không có hot-redeploy lifecycle leak chưa được chấp nhận.
+- [ ] JNDI name, pool, JDBC driver, and real queries meet contract.
+- [ ] Migrations and DB constraints tested on an equivalent DB engine.
+- [ ] Test data isolated with no production credentials or production mutations.
+- [ ] Session state across multiple HTTP requests works with proper cookie jars.
+- [ ] If clustered, session failover and stickiness verified in multi-node tests.
+- [ ] Versioned/parallel WAR deployments and session DTO compatibility tested if used.
+- [ ] Rollback plan accounts for DB schemas and new-version session state.
+- [ ] Zero unaccepted hot-redeploy lifecycle leaks.
 
-### 30.7. CI/CD và evidence
+### 30.7. CI/CD and Evidence
 
-- [ ] WAR được build trước phase integration tests và artifact path chính xác.
-- [ ] Maven Failsafe/Gradle suite phát hiện đủ tests; test count lớn hơn 0.
-- [ ] Không có required tests bị skip hoặc silent fallback.
-- [ ] Docker/VM runtime thiếu thì test fail hoặc báo BLOCKED, không PASS.
-- [ ] Có startup/request/cleanup deadlines và logs thu đúng instance.
-- [ ] Test run metadata gồm WAR SHA, Tomcat/JDK exact version, config ID, suite ID.
-- [ ] Required gates PASS: runtime/version, readiness, HTTP, security, DB nếu cần.
-- [ ] Performance/startup/memory không regression vượt threshold được chấp thuận.
-- [ ] Artifacts/logs được scrub secrets, có permissions/retention phù hợp.
-- [ ] Có release decision và owner; không phát hành khi còn blocker chưa được duyệt.
+- [ ] WAR built prior to integration phase with exact artifact path passed.
+- [ ] Maven Failsafe / Gradle suite discovers tests (`test count > 0`).
+- [ ] Zero required tests skipped or silently falling back.
+- [ ] Missing Docker/VM runtime fails or marks `BLOCKED`, never PASS.
+- [ ] Startup, request, and cleanup deadlines enforced with instance-scoped log capture.
+- [ ] Run metadata records WAR SHA, exact Tomcat/JDK versions, config ID, and suite ID.
+- [ ] All required gates PASS: runtime/version, readiness, HTTP, security, DB as needed.
+- [ ] No unapproved regressions in startup time, latency, or memory.
+- [ ] Artifacts and logs scrubbed of secrets with proper permissions and retention.
+- [ ] Explicit release decision and owner recorded; no release with unapproved blockers.
 
-### 30.8. Sau khi đã pass và promote
+### 30.8. Post-Pass Promotion
 
-- [ ] Production/staging nhận **cùng WAR checksum** đã kiểm chứng.
-- [ ] Tomcat patch/JDK/config ở rollout khớp target contract hoặc chênh lệch đã được đánh giá.
-- [ ] Rollout theo canary/one node at a time khi HA yêu cầu.
-- [ ] LB/readiness chỉ đưa traffic vào node đã start Context đầy đủ.
-- [ ] Có dashboards 5xx, p95/p99, GC/RSS, session/login errors và DB saturation.
-- [ ] Rollback command/artifact/config versions có sẵn và đã được rehearsal.
-- [ ] Không dùng systemctl restart toàn cụm đồng thời nếu làm mất availability/session.
+- [ ] Staging/production receives **the exact same WAR checksum** verified by tests.
+- [ ] Rollout Tomcat patch/JDK/config matches target contract or deltas were risk-assessed.
+- [ ] HA rollouts proceed via canary / one node at a time.
+- [ ] LB/readiness routes traffic only after full Context startup.
+- [ ] Dashboards monitor 5xx, p95/p99, GC/RSS, session/login errors, and DB saturation.
+- [ ] Rollback commands, artifacts, and configs staged and rehearsed.
+- [ ] Never run simultaneous cluster-wide `systemctl restart` if it breaks availability or sessions.
 
-## 31. Tài liệu tham khảo chính thức và hướng đọc
+## 31. Official References and Further Reading
 
-- [Apache Tomcat — Which Version Do I Want?](https://tomcat.apache.org/whichversion.html): các dòng Tomcat được hỗ trợ và đối chiếu Servlet/JSP/WebSocket.
-- [Apache Tomcat — Migration Guides](https://tomcat.apache.org/migration): các thay đổi giữa major/minor versions, upgrade guidance.
-- [Apache Tomcat 10.1 — Migration Guide](https://tomcat.apache.org/migration-10.1.html): Java 11+ requirement, Servlet 6.0 và behavior thay đổi từ 10.0.
-- [Apache Tomcat 11.0 — Migration Guide](https://tomcat.apache.org/migration-11.0.html): Java 17+ requirement và Servlet 6.1.
-- [Apache Tomcat 10.1 — Web Application Deployment](https://tomcat.apache.org/tomcat-10.1-doc/deployer-howto.html): appBase, deployOnStartup, autoDeploy, unpackWARs và Context naming.
-- [Apache Tomcat 10.1 — Manager App How-To](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html): WAR deploy/list/undeploy qua Manager text API, quyền và failure messages.
-- [Apache Tomcat 10.1 — Host Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): appBase, deployOnStartup, unpackWARs và dynamic deployment.
-- [Apache Tomcat 10.1 — Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): docBase, Context descriptor, resources và webapp lifecycle.
-- [Apache Tomcat 10.1 — HTTP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): Connector limits, methods, encoding, compression và TLS/HTTP2.
-- [Apache Tomcat 10.1 — Class Loader How-To](https://tomcat.apache.org/tomcat-10.1-doc/class-loader-howto.html): Common vs Webapp classloaders, library placement và delegation.
-- [Apache Tomcat 10.1 — JNDI Resources How-To](https://tomcat.apache.org/tomcat-10.1-doc/jndi-resources-howto.html): javax.sql.DataSource, resource definitions, lookup và classloader.
-- [Apache Tomcat 10.1 — Logging](https://tomcat.apache.org/tomcat-10.1-doc/logging.html): JULI, logging.properties, các đường log và ứng dụng.
-- [Apache Tomcat 10.1 — Memory Leak Protection](https://tomcat.apache.org/tomcat-10.1-doc/config/listeners.html): JreMemoryLeakPreventionListener và một số classloader lifecycle mitigations.
-- [Apache Tomcat 10.1 — Parallel Deployment](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html#Automatic_Application_Deployment): context version naming và deployment behavior.
-- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): Servlet registration, web.xml, Filters, Listeners, sessions, async, multipart và security constraints.
-- [Oracle Java 17 — java command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): Java runtime flags và version compatibility.
-- [Oracle Java 17 — javap](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): class bytecode inspection.
+- [Apache Tomcat — Which Version Do I Want?](https://tomcat.apache.org/whichversion.html): supported Tomcat branches and Servlet/JSP/WebSocket version matrix.
+- [Apache Tomcat — Migration Guides](https://tomcat.apache.org/migration): changes across major/minor versions and upgrade guidance.
+- [Apache Tomcat 10.1 — Migration Guide](https://tomcat.apache.org/migration-10.1.html): Java 11+ requirement, Servlet 6.0, and behavioral changes from 10.0.
+- [Apache Tomcat 11.0 — Migration Guide](https://tomcat.apache.org/migration-11.0.html): Java 17+ requirement and Servlet 6.1.
+- [Apache Tomcat 10.1 — Web Application Deployment](https://tomcat.apache.org/tomcat-10.1-doc/deployer-howto.html): `appBase`, `deployOnStartup`, `autoDeploy`, `unpackWARs`, and Context naming.
+- [Apache Tomcat 10.1 — Manager App How-To](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html): WAR deploy/list/undeploy via Manager text API, roles, and error messages.
+- [Apache Tomcat 10.1 — Host Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): `appBase`, `deployOnStartup`, `unpackWARs`, and dynamic deployment.
+- [Apache Tomcat 10.1 — Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): `docBase`, Context descriptors, resources, and webapp lifecycle.
+- [Apache Tomcat 10.1 — HTTP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): Connector limits, methods, encoding, compression, and TLS/HTTP2.
+- [Apache Tomcat 10.1 — Class Loader How-To](https://tomcat.apache.org/tomcat-10.1-doc/class-loader-howto.html): Common vs. Webapp classloaders, library placement, and delegation.
+- [Apache Tomcat 10.1 — JNDI Resources How-To](https://tomcat.apache.org/tomcat-10.1-doc/jndi-resources-howto.html): `javax.sql.DataSource`, resource definitions, lookup, and classloading.
+- [Apache Tomcat 10.1 — Logging](https://tomcat.apache.org/tomcat-10.1-doc/logging.html): JULI, `logging.properties`, log paths, and application logging.
+- [Apache Tomcat 10.1 — Memory Leak Protection](https://tomcat.apache.org/tomcat-10.1-doc/config/listeners.html): `JreMemoryLeakPreventionListener` and classloader lifecycle mitigations.
+- [Apache Tomcat 10.1 — Parallel Deployment](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html#Automatic_Application_Deployment): context version naming and deployment behavior.
+- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): Servlet registration, `web.xml`, Filters, Listeners, sessions, async, multipart, and security constraints.
+- [Oracle Java 17 — `java` command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): Java runtime flags and version compatibility.
+- [Oracle Java 17 — `javap`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): class bytecode inspection.
 - [JUnit 5 User Guide](https://docs.junit.org/5.12.2/user-guide/): Jupiter tests, lifecycle, assertions, extensions.
-- [Testcontainers for Java — GenericContainer and startup checks](https://java.testcontainers.org/features/creating_container/): isolated container tests, HTTP wait strategies và lifecycle.
-- [Testcontainers for Java — Copying files to containers](https://java.testcontainers.org/features/files/): MountableFile và file copy behavior.
-- [Maven Failsafe Plugin — Introduction](https://maven.apache.org/surefire/maven-failsafe-plugin/index.html): integration-test/post-integration-test/verify lifecycle.
-- [Maven Failsafe Plugin — Usage](https://maven.apache.org/surefire/maven-failsafe-plugin/usage.html): cấu hình integration-test và verify, JUnit Platform.
-- [Gradle JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): phân chia test suites và task dependencies.
-- [OWASP Web Security Testing Guide](https://owasp.org/www-project-web-security-testing-guide/): negative/security tests cho auth, session và access control.
+- [Testcontainers for Java — `GenericContainer` and startup checks](https://java.testcontainers.org/features/creating_container/): isolated container tests, HTTP wait strategies, and lifecycle.
+- [Testcontainers for Java — Copying files to containers](https://java.testcontainers.org/features/files/): `MountableFile` and file copy behavior.
+- [Maven Failsafe Plugin — Introduction](https://maven.apache.org/surefire/maven-failsafe-plugin/index.html): `integration-test`/`post-integration-test`/`verify` lifecycle.
+- [Maven Failsafe Plugin — Usage](https://maven.apache.org/surefire/maven-failsafe-plugin/usage.html): configuring `integration-test`, `verify`, and JUnit Platform.
+- [Gradle JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): splitting test suites and task dependencies.
+- [OWASP Web Security Testing Guide](https://owasp.org/www-project-web-security-testing-guide/): negative/security tests for auth, session, and access control.
 
-Các tài liệu trên phục vụ **xác định behavior và cách cấu hình của runtime cụ thể**. Những URLs không thay thế việc khóa target patch/JDK/config và thực sự chạy WAR artifact. Một số trang ở đường docs/10.1 có thể tự cập nhật sang patch mới nhất trong nhánh: khi cần tái hiện lỗi ở patch cũ, giữ release artifact/checksum và changelog tương ứng. Các đoạn lệnh/Java/XML trong bài là ví dụ tham khảo, chưa được chạy/biên dịch ngay trong quá trình soạn tài liệu; phải điều chỉnh chính xác cho dự án, quyền truy cập và công cụ đang sử dụng.
+These references define **behavior and configuration for specific runtimes**. URLs never replace pinning the target patch/JDK/config and running the actual WAR artifact. Some `docs/10.1` pages auto-update to the latest patch in the branch: to reproduce an older patch bug, keep release artifacts, checksums, and matching changelogs. All commands, Java, and XML snippets here are illustrative examples not executed during authoring; adapt them accurately for your project, permissions, and tooling.
 
-**Kết luận:** Kiểm thử WAR trên cùng nhánh Tomcat mục tiêu là **một cổng kiểm tra tính tương thích của artifact đã đóng gói với runtime thật**, không phải một unit test bổ sung cho có. Hãy khóa SHA-256 của WAR, exact Tomcat patch/JDK và cấu hình quan trọng; deploy trên Tomcat target-line cách ly; xác minh Context startup và Servlet/Filter/JNDI/JSP/HTTP/security behavior thực; chặn release khi required tests chưa chạy hoặc fail; rồi promote **chính WAR đã qua gate**. Khi nâng patch Tomcat, đối chiếu các tổ hợp WAR cũ/mới với runtime cũ/mới, đọc migration/security advisories và đo regression trên workload phù hợp. Đây là nền tảng thực tế để giảm lỗi triển khai WAR Java lên Tomcat production, nhưng vẫn cần proxy/TLS, database, performance và clustering tests ở các tầng tương ứng để đưa ra kết luận đầy đủ về availability và business correctness.
+**Conclusion:** Testing the WAR on the exact target Tomcat branch is **a compatibility gate between the packaged artifact and the live runtime**, never a token add-on unit test. Pin the WAR's SHA-256, exact Tomcat patch, JDK, and critical configuration; deploy onto an isolated target-line Tomcat; verify Context startup and real Servlet/Filter/JNDI/JSP/HTTP/security behavior; block releases whenever required tests fail or are skipped; and promote **the exact WAR that passed the gate**. When upgrading Tomcat patches, evaluate old/new WAR × old/new runtime combinations, review migration/security advisories, and check for regressions under representative workloads. This forms the practical foundation for eliminating Java WAR deployment failures to production Tomcat, while still pairing with dedicated proxy/TLS, database, performance, and clustering tests for complete availability and business-correctness assurance.

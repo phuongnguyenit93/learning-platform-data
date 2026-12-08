@@ -1,32 +1,32 @@
-# Double spend race — Ngăn một nguồn giá trị bị sử dụng vượt mức
+# Double spend race — Preventing a value source from being over-consumed
 
-## 1. Double spend race là gì?
+## 1. What is a double spend race?
 
-**Double spend race** là tình huống các thao tác cạnh tranh cùng sử dụng một nguồn giá trị hoặc quyền sử dụng, khiến tổng hiệu ứng đã chấp nhận vượt quá phần được phép.
+A **double spend race** is a situation where competing operations simultaneously consume a single value source or usage right, causing the total accepted effect to exceed the allowed amount.
 
-Trong ứng dụng nghiệp vụ, nguồn đó có thể là số dư tín dụng nội bộ, điểm thưởng, thẻ quà tặng, khoản hoàn trả còn được phép hoặc một quyền đổi ưu đãi. Không cần có blockchain mới xuất hiện double spend.
+In business applications, that source may be an internal credit balance, reward points, a gift card, a remaining refundable amount, or a promotion redemption right. You do not need a blockchain for double spend to occur.
 
-Bài thuộc chương **Race Conditions** của module **Business Logic Security** (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). Trọng tâm là bảo vệ số dư, trạng thái đối tượng, quyền theo đối tượng và hiệu ứng duy nhất khi yêu cầu đến đồng thời hoặc được gửi lại.
+This lesson belongs to the **Race Conditions** chapter of the **Business Logic Security** module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). The focus is on protecting balances, object states, object-level permissions, and single-effect guarantees when requests arrive concurrently or are resent.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận ra khoảng trống giữa kiểm tra số dư và ghi nhận sử dụng.
-- Phân biệt double spend, mất cập nhật và duplicate request.
-- Xác định bất biến cần bảo vệ bằng transaction và thao tác nguyên tử.
-- Kết hợp giới hạn số dư, khóa nghiệp vụ và idempotency.
-- Thiết kế giữ, chốt và giải phóng giá trị mà không tạo hai hiệu ứng đối nghịch.
-- Kiểm thử kết quả lưu trữ thực tế khi có cạnh tranh và timeout.
+- Recognize the gap between checking a balance and recording consumption.
+- Distinguish between double spend, lost update, and duplicate request.
+- Identify invariants that must be protected with transactions and atomic operations.
+- Combine balance limits, business locks, and idempotency.
+- Design holding, capturing, and releasing value without creating two conflicting effects.
+- Test actual stored outcomes under concurrency and timeouts.
 
-## 2. Tình huống: ví tín dụng thanh toán hai đơn hàng
+## 2. Scenario: a credit wallet paying for two orders
 
-Ứng dụng có một ví tín dụng nội bộ W với số dư khả dụng 100.000 đơn vị tiền. Hai đơn O-1 và O-2 đều cần 80.000, cùng loại tiền với ví.
+An application has an internal credit wallet W with an available balance of 100,000 currency units. Two orders, O-1 and O-2, each require 80,000 in the same currency as the wallet.
 
-Người dùng có quyền thanh toán cả hai đơn, mở hai cửa sổ và gửi yêu cầu gần như đồng thời.
+The user has permission to pay both orders, opens two windows, and sends the requests almost simultaneously.
 
-Thiết kế sai có thể là:
+A flawed design might look like this:
 
 ```java
-// Minh họa lỗi: kiểm tra và trừ tiền là hai thao tác không được bảo vệ.
+// Bug illustration: balance check and deduction are two unprotected operations.
 Wallet wallet = wallets.find(walletId);
 if (wallet.availableMinor() >= order.payableMinor()) {
     wallets.saveBalance(
@@ -36,28 +36,28 @@ if (wallet.availableMinor() >= order.payableMinor()) {
 }
 ```
 
-Lịch thực thi:
+Execution schedule:
 
-| Bước | Thanh toán O-1 | Thanh toán O-2 |
+| Step | Paying O-1 | Paying O-2 |
 |---|---|---|
-| 1 | Đọc số dư 100.000 | |
-| 2 | | Đọc số dư 100.000 |
-| 3 | Kiểm tra đủ 80.000 | |
-| 4 | | Kiểm tra đủ 80.000 |
-| 5 | Ghi số dư 20.000, đánh dấu O-1 đã trả | |
-| 6 | | Ghi số dư 20.000, đánh dấu O-2 đã trả |
+| 1 | Read balance 100,000 | |
+| 2 | | Read balance 100,000 |
+| 3 | Check sufficient 80,000 | |
+| 4 | | Check sufficient 80,000 |
+| 5 | Write balance 20,000, mark O-1 paid | |
+| 6 | | Write balance 20,000, mark O-2 paid |
 
-Cả hai đơn được chấp nhận với tổng 160.000, nhưng số dư chỉ giảm 80.000. Người dùng đã nhận hiệu ứng vượt giá trị được phép.
+Both orders are accepted for a total of 160,000, yet the balance only decreases by 80,000. The user has received effects exceeding the allowed value.
 
-Điều đáng chú ý là số dư cuối vẫn không âm. Một kiểm tra chỉ nhìn `balance >= 0` có thể bỏ sót lỗi. Cần đối chiếu cả các khoản trừ và đơn đã được thanh toán.
+Notably, the final balance is still non-negative. A check that only looks at `balance >= 0` can miss the bug. Both the deductions and the paid orders must be reconciled together.
 
-## 3. Phân biệt ba lỗi thường bị gộp chung
+## 3. Distinguishing three bugs often lumped together
 
-### 3.1. Mất cập nhật
+### 3.1. Lost update
 
-Hai thao tác đọc cùng số dư rồi ghi đè kết quả tính từ bản cũ. Ví dụ trên kết thúc ở 20.000 dù đã chấp nhận hai khoản 80.000.
+Two operations read the same balance and overwrite it with a result computed from the stale copy. The example above ends at 20,000 even though two 80,000 charges were accepted.
 
-Đổi sang phép trừ trực tiếp ở cơ sở dữ liệu tránh việc ghi một giá trị tính từ bản cũ:
+Switching to direct subtraction in the database avoids writing a value computed from a stale copy:
 
 ```sql
 UPDATE wallet_account
@@ -65,75 +65,75 @@ SET available_minor = available_minor - :amount
 WHERE tenant_id = :tenantId AND id = :walletId;
 ```
 
-Nhưng nếu thiếu điều kiện đủ tiền, câu lệnh có thể đưa số dư xuống âm. Tránh mất cập nhật chưa đồng nghĩa tránh double spend.
+However, without a sufficient-funds condition, the statement can drive the balance negative. Avoiding a lost update does not mean avoiding double spend.
 
 ### 3.2. Duplicate request
 
-Một lần thanh toán O-1 đã commit nhưng phản hồi bị mất. Client gửi lại cùng ý định.
+A payment attempt for O-1 committed, but the response was lost. The client resends the same intent.
 
-Đây là trường hợp cần nhận diện command cũ để không trừ lần hai. Idempotency giúp trả lại kết quả đã có.
+This is a case where the old command must be recognized so the balance is not deducted a second time. Idempotency helps return the already stored result.
 
-### 3.3. Hai ý định khác nhau dùng chung số dư
+### 3.3. Two distinct intents sharing a balance
 
-Thanh toán O-1 và O-2 là hai ý định khác nhau. Chúng có thể có hai idempotency key hoàn toàn hợp lệ.
+Paying O-1 and paying O-2 are two distinct intents. They can have two completely valid idempotency keys.
 
-Cả hai vẫn phải cạnh tranh phần giá trị dùng chung. Một bảng idempotency không thể quyết định ví có đủ tiền cho tổng hai đơn hay không.
+Both still must compete for the shared value pool. An idempotency table cannot decide whether the wallet has enough funds for the sum of both orders.
 
-| Lớp bảo vệ | Câu hỏi được giải quyết |
+| Protection layer | Question solved |
 |---|---|
-| Điều kiện số dư nguyên tử | Còn đủ giá trị cho thao tác mới này không? |
-| Khóa nghiệp vụ theo đơn | Đơn này đã có thanh toán thành công chưa? |
-| Idempotency | Cùng ý định này đã tạo hiệu ứng chưa? |
-| Phân quyền | Chủ thể có được sử dụng ví và thanh toán đơn này không? |
-| Version và state machine | Đây còn là nội dung và trạng thái được phép thanh toán không? |
+| Atomic balance condition | Is there still enough value for this new operation? |
+| Business lock per order | Does this order already have a successful payment? |
+| Idempotency | Has this same intent already produced an effect? |
+| Authorization | Is the principal allowed to use this wallet and pay this order? |
+| Version and state machine | Are this content and state still eligible for payment? |
 
-Mỗi lớp có nhiệm vụ riêng. Một lớp thành công không cho phép bỏ các lớp còn lại.
+Each layer has its own responsibility. Success at one layer does not permit skipping the remaining layers.
 
-## 4. Viết các bất biến trước khi sửa code
+## 4. Write down invariants before fixing code
 
-### 4.1. Bất biến số dư và sổ giao dịch
+### 4.1. Balance and ledger invariants
 
-Mô hình thanh toán trực tiếp trong bài không có khoản giữ đang chờ:
+The direct payment model in this lesson has no pending holds:
 
 ```text
 availableMinor >= 0
 
 availableMinor
     = openingMinor
-    + tổng credit đã commit
-    - tổng debit đã commit
+    + sum of committed credits
+    - sum of committed debits
 ```
 
-Mỗi khoản debit phải gắn với một hiệu ứng nghiệp vụ xác định, đúng ví, tenant và loại tiền.
+Every debit must be tied to a specific business effect, matching the right wallet, tenant, and currency.
 
-Các giá trị số nguyên phải được kiểm tra miền, đơn vị và phép chuyển đổi. Số âm, số 0 không phù hợp chính sách, tràn số hoặc nhầm loại tiền có thể biến thao tác trừ thành hành vi sai ngay cả khi không có race.
+Integer values must have their domain, units, and conversions validated. Negative numbers, zeros disallowed by policy, integer overflow, or currency mismatches can turn a deduction into incorrect behavior even without a race.
 
-### 4.2. Bất biến theo đơn hàng
+### 4.2. Per-order invariants
 
-Trong mô hình mỗi đơn chỉ có một thanh toán cuối cùng:
+In a model where each order has only one final payment:
 
-1. Chỉ đơn đang chờ thanh toán mới được chuyển sang PAID.
-2. Giá phải lấy từ tổng tiền có thẩm quyền của đúng phiên bản đơn.
-3. Một đơn chỉ có một bản ghi thanh toán thành công.
-4. PAID phải có debit và bản ghi thanh toán tương ứng.
-5. Không có debit thành công cho một thanh toán đã rollback.
+1. Only an order awaiting payment may transition to PAID.
+2. The price must come from the authoritative total of the exact order version.
+3. An order has at most one successful payment record.
+4. PAID must have a corresponding debit and payment record.
+5. There must be no successful debit for a rolled-back payment.
 
-Nếu sản phẩm hỗ trợ trả nhiều lần hoặc chia nhiều phương tiện thanh toán, khóa duy nhất phải đổi theo mô hình ấy, chẳng hạn theo nghĩa vụ thanh toán hoặc phần thanh toán. Không áp dụng mù quy tắc “một hàng cho mọi đơn” cho nghiệp vụ khác.
+If the product supports partial payments or splitting across multiple payment methods, the unique key must change to match that model, such as per payment obligation or payment split. Do not blindly apply a "one row per order" rule to a different business model.
 
-### 4.3. Bất biến quyền và ngữ cảnh
+### 4.3. Permission and context invariants
 
-- Không được dùng ví của tenant hoặc người khác chỉ nhờ biết wallet ID.
-- Có quyền dùng ví chưa chắc có quyền thanh toán một đơn bất kỳ.
-- Client không được tự khai số tiền phải trừ, trạng thái PAID hoặc chủ sở hữu.
-- Quyết định cần kiểm tra đúng đối tượng, loại tiền và phiên bản nội dung.
+- A wallet belonging to another tenant or user must not be used simply by knowing the wallet ID.
+- Having permission to use a wallet does not automatically grant permission to pay an arbitrary order.
+- The client must not self-declare the amount to deduct, the PAID state, or the owner.
+- Decisions must verify the exact target object, currency, and content version.
 
-Các kiểm tra này phải áp dụng cho cả đường API, worker, import và công cụ quản trị có thể tạo cùng hiệu ứng.
+These checks must apply across every API path, worker, import, and admin tool capable of producing the same effect.
 
-## 5. Giới hạn số dư phải nằm ở điểm ghi nguyên tử
+## 5. Balance limits must live at the atomic write point
 
-### 5.1. Cập nhật có điều kiện
+### 5.1. Conditional update
 
-Ví dụ dùng PostgreSQL; các tham số đặt tên là quy ước của lớp truy cập dữ liệu:
+The example uses PostgreSQL; parameter names follow data-access layer conventions:
 
 ```sql
 UPDATE wallet_account
@@ -146,17 +146,17 @@ WHERE tenant_id = :tenantId
   AND available_minor >= :amount;
 ```
 
-Số tiền và loại tiền lấy từ đơn đã được xác minh, không lấy từ field client tự chọn.
+The amount and currency are taken from the verified order, not from client-chosen fields.
 
-- Một dòng được cập nhật: thao tác trừ đã đạt trong transaction hiện tại.
-- Không có dòng được cập nhật: không được đánh dấu đơn đã trả.
-- Chỉ sau commit mới có kết quả thanh toán thành công.
+- One row updated: the deduction succeeded within the current transaction.
+- Zero rows updated: the order must not be marked paid.
+- Only after commit does a successful payment result exist.
 
-Ở PostgreSQL READ COMMITTED, UPDATE cạnh tranh có thể chờ transaction trước rồi đánh giá lại điều kiện trên phiên bản dòng đã cập nhật. Với số dư 100.000 và hai khoản 80.000, khoản thứ hai không còn thỏa điều kiện nếu khoản thứ nhất commit. Nếu khoản thứ nhất rollback, giá trị của nó không bị tiêu dùng. Xem [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
+Under PostgreSQL READ COMMITTED, a competing UPDATE can wait for the earlier transaction and re-evaluate the condition against the updated row version. With a balance of 100,000 and two 80,000 charges, the second charge no longer satisfies the condition if the first commits. If the first rolls back, its value is not consumed. See [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
 
-Đặc tính này bảo vệ điều kiện đơn giản trên dòng ví đang cập nhật. Không được suy ra nó tự bảo vệ mọi điều kiện tổng hợp qua nhiều ví hoặc nhiều bảng.
+This property protects a simple condition on the wallet row being updated. Do not infer that it automatically protects every aggregate condition spanning multiple wallets or multiple tables.
 
-### 5.2. Ràng buộc cơ sở dữ liệu hỗ trợ phòng vệ
+### 5.2. Database constraints support defense in depth
 
 ```sql
 CREATE TABLE wallet_account (
@@ -169,44 +169,44 @@ CREATE TABLE wallet_account (
 );
 ```
 
-`CHECK` không thay cho điều kiện UPDATE và xử lý số dòng. Nó là rào chắn để một đường ghi sai không dễ tạo số âm.
+`CHECK` does not replace the UPDATE condition and row-count handling. It is a guardrail so that a buggy write path cannot easily create a negative balance.
 
-Sự khớp nhau giữa ví, ledger và đơn là quan hệ nhiều hàng. PostgreSQL không hỗ trợ dùng CHECK như một bảo đảm tổng quát tham chiếu dữ liệu ở các hàng khác. Cần transaction, khóa và các ràng buộc phù hợp. Xem [PostgreSQL — Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html).
+Consistency across the wallet, ledger, and order is a multi-row relationship. PostgreSQL does not support using CHECK as a general guarantee referencing data in other rows. Transactions, locks, and appropriate constraints are needed. See [PostgreSQL — Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html).
 
-### 5.3. Một transaction phải bao phủ toàn hiệu ứng
+### 5.3. One transaction must cover the entire effect
 
-Các bước sau cần cùng commit:
+The following steps must commit together:
 
 ```text
-trừ ví
-+ ghi debit
-+ ghi thanh toán duy nhất của đơn
-+ chuyển đơn sang PAID
-+ ghi receipt của command
-+ ghi audit nghiệp vụ và outbox
+debit wallet
++ append debit entry
++ record unique payment for order
++ transition order to PAID
++ save command receipt
++ record business audit and outbox
 ```
 
-Nếu đơn bị xung đột version sau khi trừ ví, toàn transaction phải rollback. Nếu ghi ledger thất bại, không được giữ khoản trừ rồi trả lỗi cho client.
+If the order hits a version conflict after debiting the wallet, the entire transaction must roll back. If ledger insertion fails, the deduction must not be kept while returning an error to the client.
 
-Không chia từng bước sang các transaction độc lập chỉ để giảm thời gian giữ khóa mà chưa thiết kế quy trình phục hồi.
+Do not split steps into independent transactions merely to shorten lock duration without designing a recovery workflow.
 
-## 6. Hai phạm vi duy nhất khác nhau
+## 6. Two distinct uniqueness scopes
 
-### 6.1. Duy nhất theo command
+### 6.1. Uniqueness per command
 
-Một phạm vi idempotency có thể là:
+An idempotency scope may look like:
 
 ```text
 (tenantId, authenticatedActorId, operation, idempotencyKey)
 ```
 
-Receipt ràng buộc với wallet ID, order ID, expected version và các tham số có ý nghĩa. Cùng key nhưng khác ý định phải bị từ chối.
+The receipt binds to the wallet ID, order ID, expected version, and meaningful parameters. The same key with a different intent must be rejected.
 
-Khóa do client gửi chỉ là định danh đề nghị cho ý định. Actor và tenant trong phạm vi khóa do máy chủ xác lập.
+The client-supplied key is only a proposed identifier for the intent. The actor and tenant in the key scope are established by the server.
 
-### 6.2. Duy nhất theo hiệu ứng nghiệp vụ
+### 6.2. Uniqueness per business effect
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE UNIQUE INDEX one_payment_per_order
@@ -216,17 +216,17 @@ CREATE UNIQUE INDEX one_debit_per_effect
 ON wallet_entry (tenant_id, effect_id);
 ```
 
-Các cột khóa cần có ràng buộc NOT NULL phù hợp. Schema đầy đủ còn cần khóa ngoại theo tenant, số tiền dương và các ràng buộc đối tượng tương ứng.
+Key columns need appropriate NOT NULL constraints. A complete schema also needs tenant-scoped foreign keys, positive amounts, and corresponding object constraints.
 
-Ràng buộc theo đơn ngăn hai actor hoặc hai key khác nhau cùng trả hai lần cho một đơn trong mô hình này. Ràng buộc effect ID ngăn ghi lại cùng hiệu ứng ledger.
+The per-order constraint prevents two different actors or two different keys from paying twice for one order in this model. The effect ID constraint prevents recording the same ledger effect twice.
 
-Ngược lại, một effect ID mới cho mỗi attempt không giúp chống trùng. Định danh hiệu ứng phải gắn với ý định hoặc nghĩa vụ nghiệp vụ ổn định, không đổi tùy tiện mỗi lần retry.
+Conversely, generating a new effect ID for every attempt does not prevent duplicates. The effect identifier must be tied to a stable business intent or obligation, not changed arbitrarily on every retry.
 
-Khi có hoàn tiền hoặc hủy, giữ lịch sử và tạo bút toán nghiệp vụ phù hợp. Xóa receipt hoặc bản ghi thanh toán để “cho chạy lại” có thể mở lại đường sử dụng giá trị lần hai.
+When a refund or cancellation occurs, preserve history and create the appropriate accounting entries. Deleting a receipt or payment record to "allow re-running" can reopen a path to spending value a second time.
 
-## 7. Minh họa dịch vụ thanh toán bằng Java
+## 7. Java payment service illustration
 
-### 7.1. Hợp đồng và phạm vi
+### 7.1. Contract and scope
 
 ```java
 public record PayWithCredit(
@@ -237,9 +237,9 @@ public record PayWithCredit(
 ) {}
 ```
 
-Đoạn mã dưới minh họa thanh toán bằng tín dụng nội bộ trong một cơ sở dữ liệu PostgreSQL. Nó không gọi cổng thanh toán ngoài.
+The code below illustrates paying with internal credit within a single PostgreSQL database. It does not call an external payment gateway.
 
-Các repository, kiểu domain và receipt là hợp đồng ứng dụng cần triển khai. Đây không phải chương trình độc lập có thể sao chép để chạy ngay.
+The repositories, domain types, and receipts are application contracts to implement. This is not a standalone program you can copy and run directly.
 
 ```java
 @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -311,206 +311,206 @@ public PaymentResult pay(PayWithCredit command, AuthenticatedActor actor) {
 }
 ```
 
-### 7.2. Các điều kiện repository phải đáp ứng
+### 7.2. Conditions repositories must satisfy
 
-- Các thao tác dùng cùng database transaction và connection theo transaction manager.
-- Khóa dòng đơn ổn định trạng thái, số tiền và version trong khi quyết định.
-- Khóa dòng ví trong ví dụ ổn định cả thuộc tính ví dùng cho phân quyền. UPDATE có điều kiện vẫn là nơi thực thi giới hạn số dư.
-- `claimOrLoad` dựa trên unique constraint, không chỉ SELECT trước INSERT. Receipt mới chỉ được commit cùng kết quả thành công.
-- Khi hai claim cạnh tranh, bên không tạo được claim đọc kết quả đã commit và đối chiếu digest; không ghi đè digest cũ.
-- Khoản trừ, entry, payment, trạng thái đơn, receipt, audit trong DB và outbox cùng rollback khi thất bại.
-- Lỗi unique hoặc xung đột sau khi trừ tiền không được bị bắt rồi bỏ qua để commit phần còn lại.
-- Publisher chỉ phát outbox đã commit; API chỉ trả thành công sau commit.
+- Operations share the same database transaction and connection managed by the transaction manager.
+- Locking the order row stabilizes state, amount, and version during the decision.
+- Locking the wallet row in the example also stabilizes wallet attributes used for authorization. The conditional UPDATE remains where the balance limit is enforced.
+- `claimOrLoad` relies on a unique constraint, not merely a SELECT before INSERT. A new receipt only commits alongside a successful result.
+- When two claims compete, the side that fails to create the claim reads the committed result and verifies the digest; it must not overwrite the old digest.
+- The deduction, entry, payment, order status, receipt, DB audit, and outbox all roll back together on failure.
+- Unique or conflict errors after debiting must not be caught and ignored just to commit the remainder.
+- The publisher only emits committed outbox records; the API only returns success after commit.
 
-Một implementation có thể dùng UPDATE có điều kiện mà không khóa ví riêng nếu các điều kiện phân quyền và thuộc tính liên quan được bảo vệ đúng bằng cơ chế khác. Không bỏ khóa chỉ vì phép trừ đã nguyên tử mà quên các dữ liệu khác tham gia quyết định.
+An implementation may use a conditional UPDATE without separately locking the wallet if authorization conditions and related attributes are properly protected by another mechanism. Do not omit the lock merely because the subtraction is atomic while forgetting other data participating in the decision.
 
-### 7.3. Quyền và version không được bỏ qua khi retry
+### 7.3. Permissions and version must not be skipped on retry
 
-Receipt phải được đọc trong phạm vi đúng và chỉ trả dữ liệu sau khi kiểm tra quyền. Một người không được đọc kết quả của người khác chỉ nhờ biết idempotency key.
+Receipts must be read in the right scope and data returned only after checking permissions. One person must not read another person's result simply by knowing the idempotency key.
 
-Giá và tổng tiền phải gắn với phiên bản đơn. Nếu giá, giảm giá hoặc nội dung thay đổi, version liên quan phải tăng và quyết định cũ phải được đánh giá lại theo hợp đồng.
+Prices and totals must bind to the order version. If prices, discounts, or items change, the relevant version must increment and stale decisions must be re-evaluated per contract.
 
-Kết quả command cũ là lịch sử của một lần thanh toán. Nếu sau đó đã hoàn tiền, trả lại receipt cũ không có nghĩa trạng thái hiện tại vẫn là “chưa từng hoàn”.
+An old command result is the history of one payment. If a refund occurred later, returning the old receipt does not mean the current state is still "never refunded".
 
-### 7.4. Transaction phải thực sự hoạt động
+### 7.4. Transactions must actually work
 
-Với Spring, lời gọi cần đi qua cơ chế quản lý transaction đã cấu hình. Self-invocation trong chế độ proxy không tự tạo transaction theo annotation; rollback cũng cần phù hợp kiểu ngoại lệ sử dụng. Xem [Spring — Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+With Spring, calls must go through the configured transaction management mechanism. Self-invocation in proxy mode does not create a transaction from the annotation; rollback rules must also match the exception types used. See [Spring — Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
-Không gọi mạng chậm hoặc chờ người dùng trong lúc giữ khóa ví. Giữ thứ tự khóa nhất quán giữa các đường ghi; với ví dụ là order rồi wallet, tiếp đến receipt và các bản ghi phụ thuộc. Command nhiều đối tượng cần một thứ tự đầy đủ, có xử lý deadlock và retry toàn transaction khi phù hợp.
+Do not make slow network calls or wait on user input while holding wallet locks. Maintain a consistent lock ordering across write paths; in the example, order then wallet, followed by receipt and dependent records. Multi-object commands need a total ordering, deadlock handling, and whole-transaction retry when appropriate.
 
-## 8. Khi phải giữ giá trị trước rồi mới chốt
+## 8. When value must be held before capture
 
-### 8.1. Mô hình hold
+### 8.1. The hold model
 
-Một số nghiệp vụ cần giữ giá trị trước khi xác nhận cuối cùng. Khi đó có thể dùng:
+Some business flows must reserve value before final confirmation. In that case, you can use:
 
 ```text
-postedMinor = số dư đã ghi sổ
-heldMinor = tổng khoản giữ đang hiệu lực
+postedMinor = posted ledger balance
+heldMinor = total active holds
 availableMinor = postedMinor - heldMinor
 
 0 <= heldMinor <= postedMinor
 ```
 
-Ví dụ số dư ghi sổ là 100.000, giữ 80.000:
+For example, posted balance is 100,000, hold is 80,000:
 
 ```text
-posted = 100.000
-held = 80.000
-available = 20.000
+posted = 100,000
+held = 80,000
+available = 20,000
 ```
 
-Việc giữ phải kiểm tra đủ khả dụng trong cùng thao tác nguyên tử. Không tạo nhiều hold rồi mới chạy job cộng tổng để xem có vượt số dư hay không.
+Placing a hold must verify sufficient available balance within the same atomic operation. Do not create multiple holds and then run a batch job to sum them up and check whether they exceeded the balance.
 
-### 8.2. Capture và release cạnh tranh
+### 8.2. Competing capture and release
 
 ```mermaid
 stateDiagram-v2
-    [*] --> HELD: Giữ giá trị thành công
-    HELD --> CAPTURED: Chốt chi tiêu
-    HELD --> RELEASED: Hủy hoặc hết hạn theo chính sách
+    [*] --> HELD: Hold placed successfully
+    HELD --> CAPTURED: Finalize spend
+    HELD --> RELEASED: Cancel or expire per policy
     CAPTURED --> [*]
     RELEASED --> [*]
 ```
 
-Trong mô hình thu gọn:
+In this simplified model:
 
-- Capture: giảm posted và held cùng một lượng.
-- Release: chỉ giảm held.
-- Một hold không được vừa CAPTURED vừa RELEASED.
-- Callback trùng không capture hoặc release thêm lần nữa.
+- Capture: decreases both posted and held by the same amount.
+- Release: decreases only held.
+- A hold must never be both CAPTURED and RELEASED.
+- Duplicate callbacks must not capture or release a second time.
 
-Hai command phải cạnh tranh trên cùng hold, bằng khóa dòng hoặc chuyển trạng thái có điều kiện. Cập nhật trạng thái hold, các bộ đếm và entry liên quan phải cùng transaction.
+The two commands must compete on the same hold via row locking or conditional state transition. Updating the hold state, counters, and related entries must happen in the same transaction.
 
-Đánh dấu RELEASED trước rồi mới hoàn khả dụng ở transaction khác, hoặc hoàn trước rồi mới kiểm tra trạng thái hold, đều có thể làm hỏng bất biến.
+Marking RELEASED first and restoring available balance in another transaction, or restoring first and checking hold state afterward, can break the invariant.
 
-### 8.3. Không tự release khi kết quả bên ngoài chưa rõ
+### 8.3. Do not auto-release when the external outcome is unknown
 
-Nếu một hệ thống ngoài có thể đã capture nhưng callback chậm, timeout cục bộ không chứng minh capture chưa xảy ra.
+If an external system may have already captured but the callback is delayed, a local timeout does not prove the capture did not happen.
 
-Một thiết kế thực tế có thể cần trạng thái đang chốt hoặc đang đối soát, định danh thao tác ổn định và giao thức hủy/xác nhận với bên ngoài. Nếu release hold rồi nhận capture thành công đến muộn, ứng dụng có thể đã cho người dùng tiêu lại cùng giá trị.
+A real-world design may require a pending-capture or reconciling state, a stable operation identifier, and a cancel/confirm protocol with the external party. If a hold is released and a successful capture arrives late, the application may have already allowed the user to spend the same value again.
 
-Sơ đồ ba trạng thái trên chỉ phù hợp phạm vi chuyển đổi nội bộ đã xác định. Không coi nó là giao thức đầy đủ cho mọi cổng thanh toán.
+The three-state diagram above only fits a well-defined internal transition scope. Do not treat it as a complete protocol for every payment gateway.
 
-## 9. Vì sao các biện pháp đơn lẻ thường thất bại?
+## 9. Why single measures usually fail
 
-| Biện pháp | Hạn chế |
+| Measure | Limitation |
 |---|---|
-| Tắt nút thanh toán sau lần bấm đầu | Không chặn hai cửa sổ, client khác hoặc request trực tiếp |
-| Đọc số dư từ cache | Dữ liệu có thể cũ; cache không phải điểm ghi có thẩm quyền |
-| Chỉ thêm @Transactional | Chưa bảo vệ điều kiện kiểm tra trước, cập nhật sau |
-| Chỉ dùng idempotency key | Hai ý định khác nhau vẫn cạnh tranh cùng số dư |
-| Chỉ dùng optimistic version trên đơn | Hai đơn khác nhau vẫn dùng chung ví |
-| Chỉ kiểm tra số dư không âm | Có thể bỏ sót ledger và đơn đã ghi sai hoặc ghi thiếu |
-| Chỉ khóa trong một JVM | Instance và worker khác không dùng chung khóa đó |
-| Chỉ cho một consumer trên mỗi order | Nhiều order vẫn dùng chung wallet |
-| Chỉ dùng Redis lease | Worker cũ có thể tiếp tục sau khi lease hết hạn nếu điểm ghi không chặn |
-| Chỉ đối soát cuối ngày | Phát hiện sau khi đã cấp hàng hoặc quyền sử dụng |
+| Disabling the pay button after the first click | Does not block two windows, other clients, or direct requests |
+| Reading balance from cache | Data may be stale; cache is not the authoritative write point |
+| Adding `@Transactional` alone | Does not protect a check-before, update-after condition |
+| Using idempotency keys alone | Two distinct intents still compete for the same balance |
+| Using optimistic version on the order alone | Two different orders still share the same wallet |
+| Checking only that balance is non-negative | Can miss ledger entries and orders written wrongly or missing |
+| Locking within a single JVM | Other instances and workers do not share that lock |
+| Using a single consumer per order | Multiple orders still share the same wallet |
+| Using a Redis lease alone | An old worker can continue after lease expiry if the write point does not block it |
+| End-of-day reconciliation only | Detects issues after goods or usage rights have already been granted |
 
-Rate limit và cảnh báo có thể giảm lạm dụng, nhưng không thay điều kiện số dư nguyên tử. Không cần gửi hàng nghìn request mới khai thác được một khoảng trống mà hai request đã đủ làm sai.
+Rate limiting and alerting can reduce abuse, but do not replace an atomic balance condition. An attacker does not need to send thousands of requests to exploit a gap when two requests suffice to break it.
 
-Nếu dùng fencing token cho lease, nơi nhận ghi phải thực sự từ chối token cũ. Gắn token vào log không bảo vệ số dư.
+If using fencing tokens for leases, the write target must actually reject stale tokens. Logging the token does not protect the balance.
 
-## 10. Timeout, retry và hiệu ứng ngoài cơ sở dữ liệu
+## 10. Timeouts, retries, and effects outside the database
 
-### 10.1. Đã commit nhưng mất phản hồi
+### 10.1. Committed but lost response
 
 ```text
-trừ ví + ghi payment + cập nhật order + ghi receipt
+debit wallet + record payment + update order + save receipt
 -> COMMIT
--> mất phản hồi
--> client retry cùng key
+-> response lost
+-> client retries with same key
 ```
 
-Kết quả mong đợi là trả receipt cũ, không tạo entry hoặc trừ tiền mới.
+The expected outcome is returning the old receipt without creating a new entry or deducting money again.
 
-Đối chiếu bằng nguồn đọc có bảo đảm phù hợp, chẳng hạn primary của transaction. Replica chậm hoặc cache không thấy receipt chưa đủ để kết luận lần trước không commit.
+Reconcile using a read source with appropriate guarantees, such as the transaction primary. Not seeing the receipt in a lagging replica or cache is insufficient to conclude the previous attempt did not commit.
 
-Nếu attempt trước còn chạy, unique constraint và khóa liên quan phải phối hợp với attempt đó. Không thấy kết quả ngay không cho phép tự tạo một key mới và gọi lại hiệu ứng ngoài.
+If the previous attempt is still running, unique constraints and related locks must coordinate with that attempt. Not seeing an immediate result does not permit inventing a new key and re-invoking external effects.
 
-### 10.2. Retry lỗi kỹ thuật khác retry xung đột nghiệp vụ
+### 10.2. Technical error retries differ from business conflict retries
 
-- Deadlock hoặc serialization failure đã rollback: có thể thử lại toàn transaction, đọc và kiểm tra lại, với giới hạn.
-- Phiên bản đơn cũ: cần xem lại ý định; không tự đổi expected version để buộc thanh toán.
-- Không đủ tín dụng: là kết quả nghiệp vụ tại thời điểm đánh giá, không phải lý do bỏ kiểm tra.
-- Lỗi không rõ commit: giữ identity và đối soát.
+- Rolled-back deadlock or serialization failure: can retry the whole transaction, re-reading and re-checking conditions, up to a limit.
+- Stale order version: must re-verify intent; do not silently rewrite expected version to force payment.
+- Insufficient credit: is a business outcome at evaluation time, not a reason to skip checks.
+- Uncertain commit failure: preserve identity and reconcile.
 
-Không tiếp tục dùng một transaction đã lỗi. Retry cần mở transaction mới bên ngoài attempt cũ.
+Never keep using a failed transaction. A retry must open a new transaction outside the old attempt.
 
-### 10.3. Outbox và bên nhận
+### 10.3. Outbox and consumers
 
-Cấp quyền dùng dịch vụ hoặc gửi hàng thường diễn ra sau thanh toán. Ghi outbox cùng transaction để chỉ có sự kiện cho thanh toán đã commit.
+Granting service access or shipping goods usually happens after payment. Write the outbox in the same transaction so events only exist for committed payments.
 
-Publisher có thể giao lại sự kiện; bên nhận cần chống hiệu ứng trùng theo payment effect ID hoặc định danh nghiệp vụ tương ứng. Một lần trừ ví không bảo đảm một hệ thống giao hàng thiếu idempotency sẽ chỉ giao một lần.
+Publishers may redeliver events; receivers must prevent duplicate effects keyed by the payment effect ID or corresponding business identifier. One wallet deduction does not guarantee that a fulfillment system lacking idempotency will only deliver once.
 
-Nếu ví nằm ở dịch vụ riêng, transaction ở dịch vụ đơn hàng không tự bao phủ nó. Cần API debit/hold có identity ổn định, truy vấn trạng thái, đối soát và workflow phục hồi. Không giữ giả định “cùng rollback” khi ranh giới hệ thống đã thay đổi.
+If the wallet lives in a separate service, a transaction in the order service does not automatically cover it. You need debit/hold APIs with stable identity, status queries, reconciliation, and recovery workflows. Do not retain the "rolls back together" assumption when system boundaries change.
 
-## 11. Kiểm thử dựa trên hiệu ứng đã commit
+## 11. Testing based on committed effects
 
-### 11.1. Hai đơn khác nhau cùng dùng ví
+### 11.1. Two different orders sharing a wallet
 
-Chuẩn bị ví 100.000, hai đơn 80.000, hai command identity riêng và quyền hợp lệ. Chạy hai transaction cạnh tranh qua đúng dịch vụ.
+Prepare a wallet with 100,000, two orders of 80,000 each, two distinct command identities, and valid permissions. Run two concurrent transactions through the real service.
 
-Nếu không có lỗi kỹ thuật ngoài tình huống kiểm thử:
+Assuming no technical faults outside the test scenario:
 
 ```text
-payment thành công = 1
-order PAID = 1
-available = 20.000
-tổng debit = 80.000
-receipt thành công = 1
-outbox payment thành công = 1
+successful payment = 1
+PAID order = 1
+available = 20,000
+total debit = 80,000
+successful receipt = 1
+successful payment outbox = 1
 ```
 
-Thử với hai đơn 50.000 để kiểm tra trường hợp cả hai được phép thành công: số dư cuối là 0 và tổng debit là 100.000. Một giải pháp chặn mọi command thứ hai cũng không đúng yêu cầu nghiệp vụ.
+Also test with two 50,000 orders to verify the case where both are allowed to succeed: final balance is 0 and total debit is 100,000. A solution that blocks every second command also fails business requirements.
 
-### 11.2. Ma trận tình huống
+### 11.2. Scenario matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Cùng ví, hai đơn vượt tổng số dư | Chỉ các khoản trong giới hạn được commit |
-| Cùng ví, hai đơn có tổng đúng số dư | Cả hai có thể thành công, số dư cuối bằng 0 |
-| Cùng đơn, cùng key gửi đồng thời | Một hiệu ứng, cùng kết quả đã lưu |
-| Cùng đơn, hai key khác nhau | Không tạo hai payment thành công |
-| Cùng đơn, dùng hai ví khác nhau | Ràng buộc theo đơn ngăn thanh toán trùng |
-| Cùng key nhưng đổi đơn hoặc ví | Xung đột ý định |
-| Client gửi amount âm hoặc tự giảm giá | Bị từ chối hoặc không dùng field đó làm giá có thẩm quyền |
-| Ví khác tenant hoặc không thuộc phạm vi được cấp | Không trừ hoặc tiết lộ số dư |
-| Giá đơn thay đổi trước khi thanh toán | Expected version hoặc điều kiện quote ngăn quyết định cũ |
-| Ghi ledger lỗi sau khi đã trừ | Số dư và toàn hiệu ứng rollback |
-| Mất phản hồi sau commit | Retry không trừ lần hai |
-| Capture và release cùng hold | Chỉ một chuyển trạng thái cuối được commit |
-| Callback capture hoặc release được giao lại | Không thay số dư thêm lần nữa |
-| Worker cũ tiếp tục sau khi mất lease | Điều kiện tại điểm ghi chặn hiệu ứng không còn hợp lệ |
-| Hai instance dùng cùng ví | Bất biến vẫn giữ, không phụ thuộc khóa JVM |
+| Same wallet, two orders exceeding total balance | Only amounts within the limit commit |
+| Same wallet, two orders summing exactly to balance | Both can succeed, final balance equals 0 |
+| Same order, same key sent concurrently | One effect, same stored result |
+| Same order, two different keys | Does not create two successful payments |
+| Same order, using two different wallets | Per-order constraint prevents duplicate payment |
+| Same key but changed order or wallet | Intent conflict |
+| Client sends negative amount or self-applies discount | Rejected or field is not used as authoritative price |
+| Wallet in another tenant or outside granted scope | Does not deduct or leak balance |
+| Order price changes before payment | Expected version or quote condition blocks stale decision |
+| Ledger write fails after deduction | Balance and entire effect roll back |
+| Response lost after commit | Retry does not deduct a second time |
+| Competing capture and release on same hold | Only one final state transition commits |
+| Redelivered capture or release callback | Does not alter balance again |
+| Old worker continues after losing lease | Write-point condition blocks invalid effect |
+| Two instances using same wallet | Invariant still holds, independent of JVM locks |
 
-Bảng là tiêu chí cho triển khai, không khẳng định ví dụ trong bài đã được chạy kiểm thử.
+This table states criteria for an implementation, not a claim that the example in this lesson has been executed as a test.
 
-### 11.3. Cách tạo kiểm thử cạnh tranh hữu ích
+### 11.3. How to build useful concurrency tests
 
-Dùng cơ sở dữ liệu cùng loại với triển khai và connection riêng cho các transaction. Đồng bộ điểm bắt đầu bằng latch hoặc barrier; tránh đặt barrier ở chỗ transaction này đã giữ khóa mà transaction kia cần để tới barrier.
+Use the same database engine as production and separate connections per transaction. Synchronize starting points with a latch or barrier; avoid placing a barrier where one transaction already holds a lock that the other transaction needs to reach the barrier.
 
-Với mã lỗi cũ, có thể dùng điểm chèn kiểm soát trong môi trường kiểm thử để buộc hai luồng cùng đọc số dư trước khi ghi. Không thêm sleep vào production như một “cách sửa race”.
+For legacy buggy code, controlled injection points in the test environment can force both threads to read the balance before writing. Never add `sleep` to production as a "race fix".
 
-Đọc trạng thái sau khi các attempt kết thúc bằng transaction mới. Kiểm tra số dư, ledger, payment, order, receipt và outbox cùng nhau. Chỉ đếm HTTP 200 hoặc chỉ kiểm tra không âm chưa đủ.
+Read state after attempts complete using a fresh transaction. Check balance, ledger, payment, order, receipt, and outbox together. Counting HTTP 200s or checking non-negativity alone is not enough.
 
-Kịch bản mất phản hồi sau commit phải mô phỏng đúng ranh giới đó; ném exception trước commit chỉ chứng minh được rollback.
+A lost-response-after-commit scenario must simulate that exact boundary; throwing an exception before commit only proves rollback.
 
-## 12. Audit và các quyết định cần chốt
+## 12. Audit and decisions to lock down
 
-Audit thành công nên gắn actor, tenant, wallet, order, command ID, effect ID, số tiền, loại tiền, phiên bản đơn và kết quả. Không đưa credential hoặc dữ liệu nhạy cảm không cần thiết vào log.
+Successful audits should attach actor, tenant, wallet, order, command ID, effect ID, amount, currency, order version, and outcome. Do not log credentials or unnecessary sensitive data.
 
-Theo dõi các dấu hiệu như nhiều lần chi vượt số dư, cùng key khác payload, nhiều attempt trên cùng đơn hoặc cạnh tranh bất thường ở cùng ví. Cảnh báo hỗ trợ điều tra; điểm ghi vẫn phải chặn bất biến bị phá.
+Monitor signals such as repeated attempts to overspend balance, same key with different payloads, multiple attempts on the same order, or unusual contention on the same wallet. Alerts aid investigation; the write point must still block invariant violations.
 
-Trước triển khai, cần trả lời:
+Before deployment, answer:
 
-- Nguồn giá trị có thẩm quyền nằm ở đâu?
-- Số dư khả dụng đã trừ các khoản giữ chưa?
-- Đâu là khóa command và đâu là khóa hiệu ứng nghiệp vụ?
-- Giá phải trả được ràng buộc với phiên bản nào?
-- Quyền với ví và với đơn được kiểm tra thế nào?
-- Mọi debit, credit, hold, capture, release và refund có dùng giao thức tương thích không?
-- Khi không biết commit hay capture đã thành công, hệ thống đối soát bằng bằng chứng nào?
-- Hệ thống ngoài có chống hiệu ứng trùng và xử lý sự kiện đến muộn không?
+- Where is the authoritative source of value?
+- Does available balance already subtract pending holds?
+- What is the command key and what is the business effect key?
+- Which version is the payable price bound to?
+- How are permissions checked for both the wallet and the order?
+- Do all debits, credits, holds, captures, releases, and refunds use a compatible protocol?
+- When a commit or capture outcome is unknown, what evidence does the system reconcile with?
+- Do external systems prevent duplicate effects and handle late events?
 
-Đối với ví dụ tín dụng nội bộ, bảo vệ double spend cần đồng thời giữ số dư đúng giới hạn, ghi đủ ledger và chỉ thanh toán mỗi nghĩa vụ theo mô hình cho phép. Idempotency, state machine và quyền theo đối tượng tiếp tục bảo vệ kết quả đó qua cả request đồng thời và retry.
+For the internal credit example, double spend protection requires simultaneously keeping the balance within bounds, recording complete ledger entries, and paying each obligation only as permitted by the model. Idempotency, state machines, and object-level permissions continue to protect that outcome across both concurrent requests and retries.

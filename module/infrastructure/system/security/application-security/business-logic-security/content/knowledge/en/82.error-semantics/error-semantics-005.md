@@ -1,46 +1,46 @@
-# Duplicate operation response: Phản hồi khi thao tác bị gửi trùng
+# Duplicate operation response
 
-Trong chương **Error Semantics**, phản hồi cho thao tác trùng giúp client hiểu liệu một lệnh đã hoàn thành, đang xử lý, chưa rõ kết quả hay xung đột với yêu cầu trước. Đây là vấn đề bảo mật logic nghiệp vụ vì một request lặp có thể tạo thêm hoàn tiền, sử dụng ưu đãi nhiều lần hoặc phát lại một bước đã được thực hiện trong quy trình phê duyệt.
+In the **Error Semantics** chapter, a duplicate operation response helps the client understand whether a command has already completed, is currently processing, has an undetermined outcome, or conflicts with an earlier request. This is a business logic security issue because a repeated request can issue additional refunds, consume promotions multiple times, or replay a step already completed in an approval workflow.
 
-Một phản hồi đúng phải đi cùng kiểm soát quyền theo đối tượng, invariant, state machine, transaction và idempotency ở máy chủ. Chỉ trả thông báo “yêu cầu bị trùng” không ngăn được tác động lặp nếu trạng thái đã được cập nhật hai lần.
+A proper response must go hand in hand with object-level authorization, invariants, a state machine, transactions, and server-side idempotency. Merely returning a “duplicate request” message cannot prevent repeated effects if state has already been updated twice.
 
-Bài học tập trung vào cách phân loại các dạng trùng, thiết kế response và xác định hành vi phục hồi an toàn. Cần phân biệt một lượt gửi request với một ý định nghiệp vụ, đồng thời không coi timeout là bằng chứng lệnh chưa được thực hiện.
+This lesson focuses on classifying types of duplicates, designing responses, and defining safe recovery behavior. You must distinguish a single request submission from a business intent, and never treat a timeout as proof that a command was not executed.
 
-## 1. Bắt đầu từ một tình huống mất response
+## 1. Starting from a lost-response scenario
 
-Người dùng yêu cầu hoàn một phần tiền của giao dịch. Server đã commit hoàn tiền và lưu kết quả, nhưng kết nối mất trước khi client nhận response. Người dùng bấm lại hoặc ứng dụng tự gửi lại request.
+A user requests a partial refund for a transaction. The server commits the refund and persists the result, but the connection drops before the client receives the response. The user clicks again, or the application automatically resends the request.
 
-Nếu máy chủ coi lần gửi lại là một lệnh mới, hệ thống có thể hoàn thêm tiền. Nếu máy chủ chỉ trả lỗi chung, giao diện có thể hiển thị “thất bại” dù lần hoàn tiền đầu đã thành công, khiến người dùng tiếp tục thử.
+If the server treats the resend as a new command, the system may issue an extra refund. If the server merely returns a generic error, the UI may display “failed” even though the first refund succeeded, prompting the user to keep trying.
 
-Hành vi mong muốn là:
+The desired behavior is:
 
 ```text
-Lần gửi đầu: thực hiện một tác động và lưu kết quả.
-Lần gửi lại cùng lệnh: trả kết quả đã lưu, không tạo tác động mới.
+First submission: execute one effect and store the outcome.
+Resubmission of the same command: return the stored outcome, creating no new effect.
 ```
 
-Nhưng không phải mọi request trông giống nhau đều là cùng một lệnh. Hai lần mua cùng sản phẩm hoặc hai lần chuyển cùng số tiền có thể là hai ý định hợp lệ. Máy chủ cần căn cứ định danh, không tự suy ra trùng chỉ vì dữ liệu gần giống hoặc thời gian gần nhau.
+However, not every two similar-looking requests represent the same command. Two purchases of the same product or two transfers of the same amount can be two valid intents. The server needs an identity basis rather than inferring duplication merely from similar data or close timing.
 
-## 2. Phân loại trước khi chọn response
+## 2. Classify before choosing a response
 
-| Tình huống | Ý nghĩa | Hướng phản hồi |
+| Situation | Meaning | Response direction |
 | --- | --- | --- |
-| Cùng idempotency key, cùng nội dung có ý nghĩa, kết quả đã hoàn tất | Phát lại cùng một lệnh | Trả kết quả của lệnh cũ trong quyền hiện tại |
-| Cùng key nhưng khác nội dung có ý nghĩa | Xung đột định danh lệnh | Từ chối payload mới, không thực thi lại |
-| Cùng key, lệnh đã được tiếp nhận bền vững nhưng chưa xong | Lệnh đang xử lý | Trả trạng thái chờ và tham chiếu tra cứu |
-| Khác key nhưng cùng mã ý định nghiệp vụ đã được bảo vệ bằng ràng buộc | Trùng thao tác ở cấp nghiệp vụ | Liên kết tới thao tác đã có hoặc trả xung đột phù hợp |
-| Khác key, payload giống nhau, không có căn cứ cùng ý định | Có thể là hai lệnh độc lập | Không tự gộp chỉ vì payload giống |
-| Chưa đối soát được lệnh cũ đã commit hay chưa | Kết quả chưa xác định | Không tuyên bố thất bại hoặc khuyên tạo key mới |
+| Same idempotency key, same meaningful content, outcome completed | Replay of the same command | Return the old command's outcome under current permissions |
+| Same key, different meaningful content | Command identity conflict | Reject the new payload; do not re-execute |
+| Same key, command durably accepted but not yet finished | Command in progress | Return pending status and lookup reference |
+| Different key, same business intent ID already protected by constraint | Duplicate at business level | Link to existing operation or return appropriate conflict |
+| Different key, identical payload, no basis for same intent | May be two independent commands | Do not auto-merge solely because payloads match |
+| Not yet reconciled whether old command committed | Undetermined outcome | Do not declare failure or advise minting a new key |
 
-“Trùng” không phải một trạng thái thực thi duy nhất. Một thao tác trùng có thể tham chiếu tới lệnh đã thành công, đang chạy hoặc chưa rõ kết quả. Response phải biểu diễn được sự khác biệt đó.
+“Duplicate” is not a single execution state. A duplicate operation may reference a command that succeeded, is running, or has an unknown outcome. Responses must express that distinction.
 
-HTTP status cũng không tự giải thích đầy đủ. Một API có thể dùng response thành công cho replay đã hoàn tất, trạng thái tiếp nhận cho công việc đang chờ và mã xung đột cho cùng key khác payload. Không nên biến tất cả thành một lỗi 409 chung rồi để client đoán.
+HTTP status alone also does not explain everything. An API may return a success response for a completed replay, an accepted status for pending work, and a conflict code for same key with different payload. Do not collapse all of them into a generic 409 error and leave the client guessing.
 
-## 3. Xác định đúng phạm vi idempotency
+## 3. Defining the right idempotency scope
 
-### 3.1. Key nhận diện lệnh, không phải quyền truy cập
+### 3.1. A key identifies a command, not access rights
 
-Một phạm vi khóa minh họa là:
+An illustrative key scope is:
 
 ```text
 IdempotencyNamespace = (
@@ -50,43 +50,43 @@ IdempotencyNamespace = (
 )
 ```
 
-`trustedTenantId` và `authenticatedPrincipalId` phải do máy chủ phân giải từ ngữ cảnh được xác thực. Không lấy chúng nguyên trạng từ body. Cùng một chuỗi key ở hai tenant không được làm lộ receipt của tenant này cho tenant kia.
+`trustedTenantId` and `authenticatedPrincipalId` must be resolved by the server from the authenticated context. Never take them verbatim from the request body. The same key string across two tenants must never leak one tenant's receipt to the other.
 
-Danh tính principal nên ổn định cho cùng tác nhân theo mô hình của hệ thống, không mặc định gắn với một access token ngắn hạn. Với dịch vụ thao tác thay người dùng, cần xác định rõ danh tính dịch vụ, người ủy nhiệm và phạm vi; một trường `requesterId` tùy ý không đủ tạo ngữ cảnh tin cậy.
+Principal identity should be stable for the same actor under the system's model—not tied by default to a short-lived access token. For a service acting on behalf of a user, clearly distinguish service identity, delegator, and scope; an arbitrary `requesterId` field is not sufficient to establish trusted context.
 
-Biết key không có nghĩa được đọc kết quả. Trước khi trả replay, máy chủ vẫn phải kiểm tra quyền hiện tại với lệnh, đối tượng và các trường dữ liệu được công bố.
+Knowing a key does not grant permission to read the outcome. Before returning a replay, the server must still check current permissions on the command, target object, and disclosed fields.
 
-### 3.2. So sánh fingerprint của ý nghĩa lệnh
+### 3.2. Comparing the fingerprint of command intent
 
-Máy chủ có thể lưu fingerprint từ biểu diễn chuẩn:
+The server can store a fingerprint computed from a canonical representation:
 
 ```text
 fingerprint = digest(canonicalize(
     operationType,
     targetResource,
-    businessIntentId nếu có,
+    businessIntentId if present,
     amountMinorUnits,
     currency,
-    expectedVersion nếu thuộc hợp đồng lệnh,
-    các tham số ảnh hưởng tới nghiệp vụ
+    expectedVersion if part of command contract,
+    business-relevant parameters
 ))
 ```
 
-Cần bao phủ mọi trường có thể làm thay đổi ý nghĩa lệnh: đối tượng, người nhận, phạm vi, số tiền, loại thao tác, phiên bản được kỳ vọng và các điều kiện liên quan. Không chỉ hash một phần body tiện lấy được.
+Cover every field capable of altering command semantics: target object, recipient, scope, amount, operation type, expected version, and related conditions. Do not hash just a convenient subset of the body.
 
-Chuẩn hóa phải có quy tắc rõ ràng:
+Canonicalization requires explicit rules:
 
-- Thứ tự thuộc tính JSON không nên làm hai lệnh tương đương trở thành khác nhau.
-- Giá trị mặc định và trường bị bỏ trống cần được diễn giải theo cùng schema của lệnh.
-- Tiền được biểu diễn theo quy tắc số chính xác của hệ thống, tránh dùng sai số số thực để xác định tương đương.
-- Không tùy ý sắp xếp mảng nếu thứ tự phần tử có ý nghĩa nghiệp vụ.
-- Không đưa correlation ID hoặc thời gian tự sinh khác nhau ở mỗi lượt thử vào fingerprint.
+- JSON property ordering must not make two equivalent commands appear different.
+- Default values and omitted fields must be interpreted under the same command schema.
+- Monetary amounts must use the system's exact numeric representation, avoiding floating-point inaccuracy when testing equivalence.
+- Do not arbitrarily sort arrays if element order has business meaning.
+- Do not include per-attempt generated correlation IDs or timestamps in the fingerprint.
 
-Digest giúp so sánh nội dung đã ràng buộc; nó không tự cung cấp quyền, không thay thế unique constraint và không chứng minh lệnh đã commit.
+A digest supports comparing bound content; it does not grant permissions, replace unique constraints, or prove a command committed.
 
-## 4. Phản hồi replay thành công phải rõ là kết quả của lệnh cũ
+## 4. A successful replay response must clearly be the old command's outcome
 
-Giả sử một lệnh hoàn tiền đã thành công. Response cho lần gửi lại có thể là:
+Suppose a refund command succeeded. The response to a resubmission could be:
 
 ```http
 HTTP/1.1 200 OK
@@ -110,41 +110,41 @@ Cache-Control: no-store
 }
 ```
 
-Tên trường và giá trị ở đây là một hợp đồng minh họa. Cần giữ ba thông tin riêng:
+Field names and values here form an illustrative contract. Preserve three distinct pieces of information:
 
-| Thông tin | Ví dụ | Ý nghĩa |
+| Information | Example | Meaning |
 | --- | --- | --- |
-| Định danh lệnh | `operationId` | Cùng một lệnh qua các lần gửi |
-| Kết quả thực thi | `operationState = SUCCEEDED` | Lệnh đó đã thành công theo kết quả được lưu |
-| Cách phục vụ lượt request | `delivery = REPLAYED` | Lượt này không tạo tác động mới |
+| Command identifier | `operationId` | The same command across submissions |
+| Execution outcome | `operationState = SUCCEEDED` | That command succeeded per the stored result |
+| How this request was served | `delivery = REPLAYED` | This request created no new side effect |
 
-Trong ví dụ, API có thể trả 201 khi tạo tài nguyên hoàn tiền lần đầu và 200 khi replay. Một API khác có thể giữ status ban đầu. Điều cần công bố là ngữ nghĩa nhất quán; client phải nhận ra kết quả thành công của cùng lệnh thay vì coi replay là một thất bại cần thử lại.
+In this example, the API may return 201 when creating the refund resource initially and 200 on replay. Another API might keep the original status. What must be documented is consistent semantics; the client must recognize the success outcome of the same command instead of treating a replay as a failure needing retry.
 
-### 4.1. Receipt không phải snapshot hiện tại
+### 4.1. A receipt is not a current snapshot
 
-`paymentVersionAtCompletion = 8` mô tả thời điểm lệnh hoàn tất. Giao dịch có thể đã thay đổi sau đó. Không đổi trường này thành version hiện tại rồi trình bày như thể đó là kết quả gốc của lệnh.
+`paymentVersionAtCompletion = 8` describes when the command completed. The transaction may have changed since then. Do not replace this field with the current version and present it as if it were the command's original result.
 
-Nếu client cần số tiền còn được hoàn hoặc trạng thái mới nhất, phải đọc snapshot hiện tại qua một API được kiểm tra quyền. Việc có receipt thành công cũ không cho phép tiếp tục bỏ qua các giới hạn hiện tại.
+If the client needs the remaining refundable amount or latest status, it must read the current snapshot via an authorized API. Possessing an old success receipt does not allow bypassing current limits.
 
-### 4.2. Không phát lại mù toàn bộ HTTP response
+### 4.2. Do not blindly replay the entire raw HTTP response
 
-Lưu kết quả nghiệp vụ ổn định không có nghĩa sao chép mọi byte và header của response cũ. Những thành phần cần xét lại theo lượt request hiện tại gồm:
+Persisting a stable business result does not mean copying every byte and header of the old response. Elements that must be re-evaluated for the current request include:
 
-- Correlation ID hoặc thông tin theo dõi request.
-- Cookie, header xác thực và các dữ liệu gắn với phiên.
-- URL tải tạm thời hoặc thông tin có thời hạn.
-- Trường cần lọc theo quyền hiện tại.
-- Chỉ dẫn chờ hoặc retry phụ thuộc trạng thái hiện tại.
+- Correlation IDs or request-tracking metadata.
+- Cookies, authentication headers, and session-bound data.
+- Temporary download URLs or time-limited details.
+- Fields filtered by current permissions.
+- Wait or retry guidance dependent on current state.
 
-Nên lưu receipt hoặc hình chiếu kết quả được thiết kế cho replay, sau đó dựng response an toàn. Không biến kho idempotency thành nơi lưu token, bí mật dùng một lần hoặc toàn bộ payload nhạy cảm không cần thiết.
+Store a receipt or result projection designed for replay, then construct a safe response. Do not turn the idempotency store into a vault for tokens, one-time secrets, or unnecessary sensitive payloads.
 
-Một correlation ID mới liên kết lần retry hiện tại, còn `operationId` giữ quan hệ với lệnh cũ. Không dùng ID cũ để khiến hệ thống quan sát hiểu nhầm hai request là một lượt duy nhất.
+A new correlation ID ties to the current retry attempt, while `operationId` preserves the link to the original command. Do not reuse the old correlation ID in a way that misleads observability into treating two requests as a single attempt.
 
-## 5. Cùng key nhưng khác payload là xung đột
+## 5. Same key with a different payload is a conflict
 
-Nếu key đã ràng buộc với hoàn 50.000 cho giao dịch A, một request dùng lại key nhưng yêu cầu hoàn 100.000 hoặc chuyển sang giao dịch B không phải replay tương đương.
+If a key was bound to refunding 50,000 on transaction A, a request reusing the key to refund 100,000 or target transaction B is not an equivalent replay.
 
-Một response minh họa:
+An illustrative response:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -155,7 +155,7 @@ Cache-Control: no-store
 ```json
 {
   "code": "IDEMPOTENCY_KEY_CONFLICT",
-  "message": "Khóa yêu cầu không khớp với nội dung đã được ràng buộc.",
+  "message": "The request key does not match the bound payload.",
   "requestOutcome": "REJECTED",
   "recovery": {
     "action": "CHECK_ORIGINAL_OPERATION",
@@ -165,17 +165,17 @@ Cache-Control: no-store
 }
 ```
 
-Không cần trả toàn bộ payload gốc để giải thích xung đột. Phản hồi cũng không tuyên bố lệnh gốc chưa được thực hiện. Nó chỉ từ chối dùng định danh đã ràng buộc cho nội dung mới.
+You do not need to return the entire original payload to explain the conflict. The response also does not claim the original command was not executed. It only refuses to bind the existing identifier to new content.
 
-Không hướng dẫn tự động “đổi key rồi gửi lại”. Lệnh gốc có thể đã hoàn tất; một key mới có thể tạo thêm tác động. Client cần kiểm tra lệnh cũ và chỉ tạo key mới khi người dùng thực sự có ý định mới hợp lệ, theo đúng quy tắc nghiệp vụ.
+Never automatically advise “change the key and resend.” The original command may have completed; a new key can create an additional effect. The client must inspect the old command and generate a new key only when the user truly has a valid new intent per business rules.
 
-Nếu kết quả cũ nằm ngoài quyền hiện tại, response phải giữ hình chiếu công khai an toàn. Xung đột key không phải lý do để tiết lộ người nhận, giá trị, tenant hoặc tài nguyên của lệnh trước.
+If the old outcome is outside current permissions, the response must maintain a safe public projection. A key conflict is no reason to disclose the recipient, amount, tenant, or resource of an earlier command.
 
-## 6. Lệnh đang xử lý và kết quả chưa xác định
+## 6. Commands in progress and undetermined outcomes
 
-### 6.1. Chỉ trả trạng thái chờ khi đã biết lệnh được tiếp nhận
+### 6.1. Return pending only when the command is known to be accepted
 
-Một job bất đồng bộ đã được lưu bền vững có thể trả:
+An async job that was durably persisted can return:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -196,82 +196,82 @@ Cache-Control: no-store
 }
 ```
 
-Trạng thái này nói rằng hệ thống biết một lệnh đã được tiếp nhận và chưa có kết quả cuối. Retry không tạo job mới. Client có thể tra cứu trạng thái theo nhịp và giới hạn được API công bố; việc không tự gửi lại lệnh không có nghĩa không được theo dõi tiến độ.
+This state means the system knows a command was accepted and has no final outcome yet. Retrying does not spawn a new job. The client can poll status at the cadence and limits published by the API; not resending the command automatically does not forbid tracking progress.
 
-Endpoint trạng thái phải kiểm tra tenant, tác nhân và quyền trên operation. Mã operation khó đoán không thay thế kiểm tra quyền.
+The status endpoint must check tenant, actor, and permissions on the operation. An unpredictable operation ID does not replace authorization.
 
-### 6.2. Không biến thời gian chờ khóa thành bằng chứng chắc chắn
+### 6.2. Do not turn lock wait timeouts into definitive proof
 
-Trong thiết kế đồng bộ, receipt có thể được tạo trong cùng transaction với thay đổi nghiệp vụ. Khi transaction đầu chưa commit, request thứ hai có thể đang chờ ràng buộc duy nhất; nó chưa chắc đọc được một receipt đã commit.
+In synchronous designs, a receipt may be written in the same transaction as business mutations. Before the first transaction commits, a second request may block on a unique constraint and cannot yet read a committed receipt.
 
-Nếu hết thời gian chờ, không tự bịa trạng thái `PROCESSING` hoặc operation ID mà hệ thống chưa có căn cứ công bố. Có thể phải trả rằng chưa xác định được kết quả hiện tại và yêu cầu kiểm tra hoặc retry cùng key theo hợp đồng.
+If it times out waiting, do not fabricate a `PROCESSING` status or operation ID the system has no basis to publish. You may need to report that the current outcome is undetermined and ask the client to check or retry with the same key per contract.
 
-Transaction đầu cũng có thể vừa commit hoặc rollback sát lúc request thứ hai timeout. Cần đối soát từ nguồn đáng tin trước khi khẳng định kết quả cuối.
+The first transaction might also have just committed or rolled back right as the second request timed out. Reconcile from an authoritative source before asserting a final outcome.
 
-### 6.3. Unknown không phải failed
+### 6.3. Unknown is not failed
 
-Mất kết nối lúc commit hoặc sau khi gửi lệnh tới bên ngoài có thể dẫn tới:
+Dropping a connection during commit or after sending an external instruction can lead to:
 
 ```text
 operationState = UNKNOWN
 recovery.action = CHECK_OPERATION_STATUS
 ```
 
-Không đổi thành `FAILED_NOT_APPLIED` chỉ vì không nhận được response. Client không được tạo key mới để vượt qua sự mơ hồ này.
+Do not turn this into `FAILED_NOT_APPLIED` merely because no response was received. The client must not mint a new key to bypass this ambiguity.
 
-Nếu client chưa biết operation ID, API cần có cách tra cứu hoặc gửi lại cùng key và payload an toàn trong phạm vi được hỗ trợ. Không để một lần mất response buộc client phải đoán và thực hiện thêm một lệnh không liên quan.
+If the client does not yet know an operation ID, the API must provide a lookup path or allow safe resending with the same key and payload within supported bounds. Never let one lost response force the client to guess and emit another unrelated command.
 
-## 7. Khác key nhưng trùng ý định nghiệp vụ
+## 7. Different key, duplicate business intent
 
-Idempotency key bảo vệ việc gửi lại cùng một định danh lệnh. Kẻ tấn công vẫn có thể gửi nhiều key khác nhau. Vì vậy phải có invariant và định danh nghiệp vụ độc lập khi cần.
+Idempotency keys protect against resending the same command identifier. An attacker can still send many different keys. Therefore, independent business identifiers and invariants are required where needed.
 
-Ví dụ một yêu cầu hoàn tiền được phê duyệt có `refundIntentId` do luồng nghiệp vụ quản lý. Có thể bảo vệ:
+For example, an approved refund request carries a workflow-managed `refundIntentId`. You can enforce:
 
 ```text
 UNIQUE (tenantId, paymentId, refundIntentId)
 
-Tổng số tiền hoàn đã áp dụng
-    <= số tiền được phép hoàn của giao dịch
+Total applied refund amount
+    <= refundable amount of the transaction
 ```
 
-Unique intent ngăn cùng ý định được thực hiện hai lần dù client đổi key. Invariant tổng tiền ngăn người dùng tạo nhiều ý định khác nhau để vượt số được phép hoàn.
+Unique intent prevents executing the same intent twice even if the client swaps keys. The total-amount invariant prevents a user from creating multiple distinct intents to exceed the permitted refundable amount.
 
-Không dùng riêng `paymentId` làm khóa duy nhất nếu nghiệp vụ cho phép nhiều lần hoàn từng phần. Khóa phải phản ánh đúng ý định được phép lặp hoặc không được lặp.
+Do not use `paymentId` alone as the unique key if business rules allow multiple partial refunds. Keys must accurately reflect which intents may repeat and which may not.
 
-Cũng không tin rằng client tự tạo một `refundIntentId` mới là đã có một yêu cầu được phê duyệt mới. Máy chủ phải xác minh intent, đối tượng, số tiền và trạng thái phê duyệt tương ứng.
+Also never trust a client-generated `refundIntentId` as proof of a newly approved request. The server must verify the intent, target object, amount, and corresponding approval state.
 
-### 7.1. Phản hồi theo sự tương đương thực sự
+### 7.1. Respond according to true equivalence
 
-Nếu key mới trỏ đến đúng cùng intent đã hoàn tất, trong quyền hiện tại, hệ thống có thể trả:
+If a new key points to the exact same already completed intent, under current permissions, the system can return:
 
 ```text
 operationState = SUCCEEDED
 delivery = ALREADY_COMPLETED
-operationId = operation đã thực hiện intent đó
+operationId = operation that executed that intent
 ```
 
-Nếu cùng intent nhưng các tham số nghiệp vụ xung đột, cần phản hồi xung đột thay vì sao chép kết quả như một replay tương đương.
+If the same intent has conflicting business parameters, return a conflict rather than copying the result as an equivalent replay.
 
-Response `ALREADY_COMPLETED` biểu diễn trùng ở cấp nghiệp vụ; `REPLAYED` trong hợp đồng minh họa biểu diễn phát lại cùng key và fingerprint. Việc phân biệt này giúp client và người vận hành hiểu cơ chế nào đã ngăn lặp.
+The `ALREADY_COMPLETED` response denotes business-level duplication; `REPLAYED` in the illustrative contract denotes replaying the same key and fingerprint. Distinguishing them helps clients and operators see which control prevented duplication.
 
-Đối với hai request khác key, cùng số tiền và cùng người nhận nhưng không có căn cứ cùng intent, không nên tự gộp theo một cửa sổ thời gian tùy ý. Điều đó có thể làm mất một thao tác hợp lệ. Hệ thống vẫn áp dụng quyền, hạn mức, trạng thái và các invariant cho từng lệnh.
+For two requests with different keys, same amount, and same recipient but no basis for sharing an intent, do not auto-deduplicate them using an arbitrary time window. That can drop legitimate operations. The system still applies permissions, limits, state, and invariants to each command.
 
-## 8. Transaction phải khớp với điều response khẳng định
+## 8. Transactions must match what the response asserts
 
-### 8.1. Thiết kế đồng bộ trong một cơ sở dữ liệu
+### 8.1. Synchronous design in a single database
 
-Các bản ghi logic có thể gồm:
+Logical records can include:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Receipt | Ràng buộc namespace, key, fingerprint, operation ID và kết quả |
-| Trạng thái nghiệp vụ | Giao dịch, tổng tiền đã hoàn, phiên bản đối tượng |
-| Sự kiện nghiệp vụ | Ghi nhận thay đổi đã áp dụng |
-| Outbox | Ghi ý định phát thông điệp sau commit |
+| Receipt | Binds namespace, key, fingerprint, operation ID, and outcome |
+| Business state | Transaction, total refunded amount, object version |
+| Business event | Records the applied change |
+| Outbox | Records intent to publish messages after commit |
 
-Trong đường thành công, receipt, thay đổi nghiệp vụ, sự kiện và outbox phải commit cùng nhau nếu chúng cùng nằm trong phạm vi transaction này. Không cập nhật giao dịch trước rồi lưu receipt ở một transaction khác: crash ở giữa sẽ làm retry không biết tác động đã xảy ra.
+On the success path, receipt, business mutation, event, and outbox must commit together if they fall within this transaction scope. Never update the transaction first and save the receipt in a separate transaction: crashing in between leaves retries unaware the effect occurred.
 
-Một thuật toán minh họa:
+An illustrative algorithm:
 
 ```text
 handle(command, trustedContext):
@@ -303,140 +303,140 @@ handle(command, trustedContext):
     return result only after commit is confirmed
 ```
 
-`claimUniqueReceipt` là một thao tác trừu tượng phải dựa trên ràng buộc duy nhất của cơ sở dữ liệu, không phải `if not exists` rồi insert không bảo vệ cạnh tranh. Nếu hai request cùng key, chỉ một request được thực hiện như lệnh mới.
+`claimUniqueReceipt` is an abstract step that must rely on a database unique constraint—not an unprotected `if not exists` followed by an insert. If two requests arrive with the same key, at most one executes as a new command.
 
-Cách xử lý xung đột insert phụ thuộc cơ chế transaction được dùng. Không bắt một lỗi unique constraint rồi tiếp tục chạy trên transaction đã bị đánh dấu thất bại. Cần nhánh xử lý hợp lệ, có thể phải đọc lại trong transaction khỏe mạnh và kiểm tra đầy đủ fingerprint lẫn quyền.
+How insert conflicts are handled depends on the transaction mechanism in use. Never catch a unique-constraint failure and continue running inside a transaction already marked for rollback. Use a valid handling path, potentially re-reading in a healthy transaction and fully verifying both fingerprint and permissions.
 
-Không ánh xạ mọi lỗi unique constraint thành “đã thực hiện”. Lỗi có thể thuộc một ràng buộc khác hoặc phản ánh dữ liệu sai. Cần nhận diện chính xác ràng buộc, đọc được thao tác tương ứng trong quyền hiện tại và đối chiếu ngữ nghĩa trước khi trả kết quả cũ.
+Do not map every unique-constraint error to “already executed.” The error could belong to another constraint or indicate bad data. Identify the exact constraint, read the corresponding operation under current permissions, and verify semantics before returning an old outcome.
 
-### 8.2. Receipt phải được tìm trước khi áp dụng lại điều kiện chỉ dành cho thực thi mới
+### 8.2. Receipts must be checked before re-applying new-execution-only preconditions
 
-Một lệnh thành công có thể làm expected version của chính request cũ trở nên cũ. Nếu retry bị kiểm tra phiên bản trước khi tìm receipt, hệ thống có thể trả xung đột dù lệnh đó đã thành công đúng một lần.
+A successful command can make its own request's expected version stale. If a retry checks the version before looking up the receipt, the system may return a conflict even though the command already succeeded once.
 
-Cần phân biệt kiểm tra quyền hiện tại với điều kiện thực thi mới. Kiểm tra quyền không được bỏ qua; còn state transition, expected version và giới hạn tác động phải áp dụng khi quyết định thực hiện một lệnh mới, không được dùng để che mất kết quả của một replay hợp lệ.
+Distinguish current-permission checks from new-execution preconditions. Permission checks must never be skipped; meanwhile, state transitions, expected version, and effect limits apply when deciding to execute a new command, not to mask a valid replay's outcome.
 
-Thiết kế minh họa ở trên tập trung lưu receipt thành công. Nếu một từ chối làm rollback toàn bộ transaction, receipt mới trong transaction đó cũng rollback. Nếu muốn giữ fingerprint hoặc kết quả từ chối qua rollback, cần thiết kế thêm sổ lệnh bền vững và công bố ngữ nghĩa tương ứng; không giả định chúng tự tồn tại.
+The illustrative design above focuses on storing success receipts. If a rejection rolls back the entire transaction, any new receipt written inside that transaction also rolls back. If you wish to retain fingerprints or rejection outcomes across rollbacks, design a durable command ledger and publish its semantics; do not assume they persist automatically.
 
-### 8.3. Dấu vết thành công chỉ có giá trị sau commit
+### 8.3. Success records are valid only after commit
 
-Nếu framework commit sau khi phương thức nghiệp vụ trả về, lớp dựng response phải quan sát được lỗi commit. Không gửi thành công hoặc tăng số hoàn tiền đã thành công chỉ vì code đã chạy tới dòng cuối trong phương thức.
+If the framework commits after the business method returns, the response-building layer must observe commit failures. Never send success or increment completed refund totals merely because code reached the final line of the method.
 
-Nếu kết quả commit chưa rõ, không trả một rejection chắc chắn chưa áp dụng. Response phải chuyển sang nhánh đối soát phù hợp.
+If the commit outcome is undetermined, do not return a rejection claiming not applied. The response must route to the appropriate reconciliation branch.
 
-## 9. Thiết kế bất đồng bộ và tác động bên ngoài
+## 9. Asynchronous design and external side effects
 
-Với job nền, có thể lưu operation cùng trạng thái tiếp nhận, ràng buộc key và outbox trong một transaction trước khi trả response. Sau đó worker xử lý operation đã lưu.
+For background jobs, you can persist the operation in pending status, key binding, and outbox within a single transaction before returning the response. Afterward, a worker processes the stored operation.
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> PROCESSING: Worker nhận việc hợp lệ
-    PROCESSING --> SUCCEEDED: Hoàn tất có căn cứ
-    PROCESSING --> REJECTED: Không đủ điều kiện, chưa áp dụng tác động
-    PROCESSING --> RECONCILING: Chưa rõ kết quả tác động
-    RECONCILING --> SUCCEEDED: Đối soát xác nhận thành công
-    RECONCILING --> FAILED_NOT_APPLIED: Đối soát xác nhận chưa áp dụng
+    PENDING --> PROCESSING: Worker legitimately claims work
+    PROCESSING --> SUCCEEDED: Verified completion
+    PROCESSING --> REJECTED: Preconditions unmet, no effect applied
+    PROCESSING --> RECONCILING: Effect outcome unclear
+    RECONCILING --> SUCCEEDED: Reconciliation confirms success
+    RECONCILING --> FAILED_NOT_APPLIED: Reconciliation confirms not applied
 ```
 
-Đây là mô hình minh họa. Trạng thái `REJECTED` hoặc `FAILED_NOT_APPLIED` chỉ hợp lệ khi có căn cứ không có tác động nghiệp vụ thuộc phạm vi đó. Nếu đã có tác động và cần bù trừ, mô hình phải thể hiện quy trình ấy riêng.
+This is an illustrative model. `REJECTED` or `FAILED_NOT_APPLIED` is valid only when backed by evidence of no business effect within that scope. If side effects occurred and compensation is needed, the model must represent that workflow explicitly.
 
-Worker có thể nhận thông điệp trùng. Trạng thái operation, version và cơ chế chiếm quyền xử lý phải ngăn việc hai worker cùng tạo tác động. Nếu dùng lease, lease hết hạn không tự chứng minh worker cũ đã dừng; cần cơ chế điều phối và fencing thực sự được kiểm tra tại nơi có tác động khi yêu cầu đó áp dụng.
+Workers may receive duplicate messages. Operation state, version, and claim ownership must prevent two workers from both producing side effects. If leases are used, an expired lease does not prove the old worker stopped; you need coordination and fencing actually enforced at the side-effect target where applicable.
 
-Đối với hệ thống ngoài:
+For external systems:
 
-- Giữ định danh thao tác bên ngoài ổn định cho cùng một operation.
-- Dùng khả năng chống lặp và tra cứu của hệ thống ngoài nếu có, theo hợp đồng thực tế của nó.
-- Nếu chưa biết lần gửi cũ có tạo tác động hay chưa, đối soát trước khi tạo một ý định mới.
-- Không cho rằng khóa hàng trong database nội bộ tự bảo đảm không có hai lần tác động bên ngoài.
+- Keep the external operation identifier stable for the same operation.
+- Use the external system's deduplication and lookup capabilities where available, per its real contract.
+- If it is unknown whether an earlier send produced an effect, reconcile before creating a new intent.
+- Do not assume an internal database row lock automatically prevents duplicate external side effects.
 
-Outbox giúp không mất ý định phát thông điệp giữa database và publisher. Nó không tự bảo đảm mỗi thông điệp chỉ được phát hoặc nhận một lần. Consumer cần loại trùng và giữ invariant riêng; response API cũng phải phản ánh đúng mức hoàn tất thực tế.
+An outbox prevents losing message-publishing intent between the database and publisher. It does not by itself guarantee each message is published or delivered once. Consumers must deduplicate and enforce their own invariants; API responses must reflect actual completion levels.
 
-## 10. Thời hạn lưu và quyền hiện tại quyết định khả năng replay
+## 10. Retention periods and current permissions govern replayability
 
-### 10.1. Hết hạn body không đồng nghĩa được thực hiện lại
+### 10.1. Body expiration does not authorize re-execution
 
-Một hệ thống có thể không giữ mãi toàn bộ response. Nhưng nếu xóa mọi dấu vết key quá sớm, request cũ có thể trông như request mới và được thực hiện lại.
+A system may not keep full responses forever. Yet purging all key traces too soon can make an old request look new and get executed again.
 
-Cần xác định rõ:
+Explicitly define:
 
-- Khoảng thời gian retry được hỗ trợ.
-- Thời gian giữ key, fingerprint, operation ID và tham chiếu kết quả.
-- Ràng buộc ý định nghiệp vụ có còn hiệu lực sau khi body receipt bị dọn không.
-- Phản hồi khi biết key đã hết thời hạn phục vụ kết quả.
-- Cách client đối soát khi không còn replay được đầy đủ.
+- The supported retry window.
+- Retention lifetime for keys, fingerprints, operation IDs, and outcome references.
+- Whether business intent constraints remain enforced after receipt bodies are purged.
+- What to return when a key is known to have passed its result-serving window.
+- How the client reconciles when full replay is no longer available.
 
-Có thể giữ một bản ghi rút gọn về key đã dùng để ngăn tái thực thi, ngay cả khi đã dọn dữ liệu kết quả chi tiết, nếu phù hợp yêu cầu lưu trữ. Nếu đã xóa sạch dấu vết, hệ thống không thể tự biết một key vắng mặt là key mới hay key cũ đã bị dọn.
+You can retain a compact record of used keys to block re-execution even after pruning detailed result payloads, if aligned with storage requirements. Once all traces are purged, the system cannot tell whether an absent key is brand new or an old purged key.
 
-Vì vậy, không hứa luôn trả `IDEMPOTENCY_WINDOW_EXPIRED` khi không còn dữ liệu phân biệt. Giới hạn bảo đảm phải được nói rõ, đi cùng invariant và định danh nghiệp vụ cần thiết.
+Therefore, never promise to always return `IDEMPOTENCY_WINDOW_EXPIRED` when distinguishing data no longer exists. Document guarantee limits clearly alongside required invariants and business identifiers.
 
-### 10.2. Receipt không phải bộ nhớ quyền vĩnh viễn
+### 10.2. A receipt is not a permanent permission cache
 
-Giả sử người dùng có quyền tạo yêu cầu export nhưng sau đó bị thu hồi quyền xem audit. Retry cùng key không được trả lại tệp hoặc dữ liệu ngoài quyền hiện tại chỉ vì đã có receipt.
+Suppose a user had permission to create an export request but later loses audit-viewing permission. Retrying the same key must not return the file or data outside current permissions merely because a receipt exists.
 
-Kết quả nghiệp vụ có thể vẫn tồn tại và không cần thực hiện lại, trong khi hình chiếu công khai của lần retry bị từ chối hoặc bị giới hạn. Không được biến sự thiếu quyền hiện tại thành lý do chạy lại operation dưới một định danh khác.
+The business result may still exist without needing re-execution, while the public projection of the retry is denied or restricted. Never turn lack of current permission into a reason to re-run the operation under another identifier.
 
-URL tải đã hết hạn có thể cần được cấp lại qua một bước kiểm tra quyền mới. Không lưu và phát lại mù URL cũ, cũng không tự nới quyền để làm replay trông giống response ban đầu.
+Expired download URLs may need re-issuance behind a fresh authorization check. Never cache and blindly replay old URLs, nor loosen permissions just to make replays look identical to the initial response.
 
-## 11. Client phục hồi theo trạng thái nào?
+## 11. Which states guide client recovery?
 
-| Kết quả quan sát | Hành vi client phù hợp |
+| Observed outcome | Appropriate client behavior |
 | --- | --- |
-| `SUCCEEDED` và `REPLAYED` | Hiển thị kết quả cùng operation; không tạo thêm tác động |
-| `SUCCEEDED` và `ALREADY_COMPLETED` | Liên kết với ý định đã thực hiện, không lặp thao tác |
-| `PENDING` hoặc `PROCESSING` đã được xác nhận | Theo dõi operation theo hợp đồng, không tạo job mới |
-| `UNKNOWN` hoặc `RECONCILING` | Tra cứu hoặc retry cùng định danh theo hướng dẫn; không đổi key để chạy lại |
-| Xung đột key và payload | Kiểm tra ánh xạ key với lệnh gốc; không sửa tự động để vượt lỗi |
-| `FAILED_NOT_APPLIED` đã được xác nhận | Phục hồi theo chính sách retry của lệnh, vẫn giữ quyền và invariant |
-| Bị từ chối quyền hiện tại | Không dùng receipt hay đường tải cũ để vượt kiểm soát |
+| `SUCCEEDED` and `REPLAYED` | Display the outcome for the same operation; create no further effects |
+| `SUCCEEDED` and `ALREADY_COMPLETED` | Link to the executed intent; do not repeat the operation |
+| Confirmed `PENDING` or `PROCESSING` | Track the operation per contract; do not create a new job |
+| `UNKNOWN` or `RECONCILING` | Query or retry with the same identifier per guidance; do not change keys to re-run |
+| Key and payload conflict | Inspect key-to-command mapping; do not auto-modify to bypass the error |
+| Confirmed `FAILED_NOT_APPLIED` | Recover per command retry policy while preserving permissions and invariants |
+| Denied under current permissions | Do not use old receipts or download paths to bypass controls |
 
-Client nên giữ key ổn định cho cùng ý định trong phạm vi hợp đồng. Nếu người dùng thay đổi đối tượng, số tiền hoặc ý định, cần xem đó có phải lệnh mới không; không tự tái sử dụng key đã ràng buộc.
+Clients should keep keys stable for the same intent within the contract scope. If the user changes target object, amount, or intent, evaluate whether it is a new command; never reuse an already bound key.
 
-Ngược lại, client không nên sinh key mới cho mỗi lần retry vì timeout. Một thao tác mới phải được phân biệt với việc chưa biết kết quả của thao tác cũ.
+Conversely, clients should not generate a new key on every retry after a timeout. A genuinely new operation must remain distinct from an old operation with an unknown outcome.
 
-Vô hiệu hóa nút gửi giúp trải nghiệm tốt hơn nhưng không thay thế bảo vệ máy chủ. Người dùng có thể mở nhiều tab, client có thể retry tự động và kẻ tấn công có thể gọi API trực tiếp.
+Disabling submit buttons improves UX but does not replace server protection. Users can open multiple tabs, clients can retry automatically, and attackers can call the API directly.
 
-Cũng cần gắn response với đúng lượt gửi và operation. Một response “đang xử lý” đến muộn không nên làm giao diện mất kết quả thành công đã được xác nhận cho cùng operation.
+Also correlate responses to the exact submission attempt and operation. A late “processing” response must not erase an already confirmed success state in the UI for the same operation.
 
-## 12. Kiểm thử phản hồi và tác động cùng lúc
+## 12. Testing responses and concurrent side effects
 
-| Kịch bản | Kỳ vọng response | Điều phải kiểm chứng |
+| Scenario | Response expectation | What must be verified |
 | --- | --- | --- |
-| Cùng key, cùng payload sau thành công | Replay kết quả cùng operation | Không tạo thêm tác động, sự kiện nghiệp vụ hoặc outbox của lần thực thi mới |
-| Nhiều request cùng key chạy đồng thời | Các response quy về một operation, hoặc trạng thái chờ hợp lệ | Tối đa một tác động theo thiết kế |
-| Cùng key, đổi số tiền hoặc người nhận | Xung đột payload | Không thực hiện nội dung thay đổi |
-| Cùng key, khác thứ tự thuộc tính JSON nhưng cùng ngữ nghĩa | Không xung đột giả | Canonicalization đúng theo schema |
-| Mảng đổi thứ tự có ý nghĩa | Không coi là tương đương sai | Fingerprint bảo vệ đúng ý nghĩa lệnh |
-| Khác key, cùng intent đã hoàn tất | Kết quả đã thực hiện hoặc xung đột theo hợp đồng | Unique intent và invariant ngăn lặp |
-| Khác key, payload giống nhưng là hai ý định hợp lệ | Không tự gộp vô căn cứ | Nghiệp vụ xử lý từng ý định trong giới hạn cho phép |
-| Client đổi key để vượt giới hạn hoàn tiền | Từ chối theo invariant nếu vượt quyền hoặc hạn mức | Tổng tiền hoàn không vượt số được phép |
-| Timeout trước khi biết kết quả commit | Unknown hoặc kết quả sau đối soát | Không khẳng định chưa áp dụng thiếu căn cứ |
-| Commit xong nhưng mất response | Retry tìm được kết quả đã lưu | Không tạo tác động lần hai |
-| Transaction rollback đã được xác nhận | Phản hồi đúng trạng thái đã biết | Không còn thay đổi một phần hoặc receipt thành công giả |
-| Chờ unique constraint bị timeout | Không bịa receipt hoặc operation ID | Kết quả đồng thời được đối soát theo hợp đồng |
-| Lỗi unique thuộc ràng buộc khác | Không trả replay sai | Nhận diện đúng nguyên nhân và không che lỗi dữ liệu |
-| Worker nhận message trùng | Trạng thái operation nhất quán | Không lặp tác động bên ngoài do xử lý trùng |
-| Quyền bị thu hồi trước retry | Không trả dữ liệu cũ ngoài quyền | Kiểm tra quyền hiện tại ở đường replay |
-| Key giống nhau ở tenant khác | Không lộ receipt chéo tenant | Namespace và truy vấn giữ đủ ranh giới |
-| Body receipt hết hạn nhưng key còn được bảo vệ | Phản hồi theo giới hạn replay đã công bố | Không thực thi lại chỉ vì body đã dọn |
-| Response cũ chứa URL hoặc cookie hết hạn | Không phát lại mù | Dựng lại phần động và kiểm tra quyền phù hợp |
-| Receipt của version cũ sau khi đối tượng thay đổi | Kết quả lệnh cũ được ghi rõ | Không trình bày receipt như snapshot hiện tại |
+| Same key, same payload after success | Replays same operation's outcome | No extra side effects, business events, or new-execution outbox entries |
+| Concurrent requests with same key | Responses converge on one operation or valid pending state | At most one side effect per design |
+| Same key, altered amount or recipient | Payload conflict | Altered content is not executed |
+| Same key, different JSON property order, same semantics | No false conflict | Canonicalization matches schema |
+| Array order changed where meaningful | Not falsely treated as equivalent | Fingerprint protects exact command semantics |
+| Different key, same already-completed intent | Already-completed outcome or conflict per contract | Unique intent and invariants prevent duplication |
+| Different key, identical payload, two valid intents | Not merged without basis | System processes each intent within permitted limits |
+| Client swaps keys to exceed refund limit | Rejected by invariant if exceeding rights or limit | Total refunded amount does not exceed permitted total |
+| Timeout before commit outcome is known | Unknown or post-reconciliation outcome | No unfounded not-applied claim |
+| Commit completes, response lost | Retry locates stored outcome | No second effect created |
+| Confirmed transaction rollback | Response reflects known state | No partial changes or fake success receipts left |
+| Waiting on unique constraint times out | Do not fabricate receipt or operation ID | Concurrent outcome reconciled per contract |
+| Unique error on a different constraint | Do not return a false replay | Accurate cause identified; data errors not masked |
+| Worker receives duplicate message | Consistent operation state | No repeated external effects from duplicate processing |
+| Permissions revoked before retry | Out-of-scope old data not returned | Current permissions enforced on replay path |
+| Identical key in another tenant | No cross-tenant receipt leak | Namespaces and queries preserve boundaries |
+| Receipt body expired while key still protected | Response matches documented replay limits | Not re-executed merely because body was purged |
+| Old response contains expired URL or cookie | Not replayed blindly | Dynamic fields rebuilt with appropriate authorization |
+| Receipt from old version after object mutated | Old command outcome clearly marked | Receipt not presented as current snapshot |
 
-Với kiểm thử cạnh tranh, cần rào đồng bộ để request cùng tranh điều kiện ban đầu. Đếm cả thao tác nghiệp vụ, sự kiện, receipt và outbox; chỉ đếm HTTP status không chứng minh không có tác động trùng.
+For concurrency tests, use synchronization barriers so requests contend on the initial condition together. Count business operations, events, receipts, and outbox entries; checking HTTP statuses alone does not prove absence of duplicate effects.
 
-Với kiểm thử lỗi, đặt điểm gián đoạn trước commit, lúc kết quả commit chưa rõ và sau commit nhưng trước response. Nếu có hệ thống ngoài, kiểm thử thêm mất response sau khi bên ngoài đã tiếp nhận. Các ranh giới này cần phản hồi khác nhau.
+For fault tests, inject failures before commit, while commit outcome is unknown, and after commit before sending the response. With external systems, also test lost responses after external acceptance. These boundaries require distinct responses.
 
-Kiểm thử quyền phải đi qua cả endpoint thực thi, tra cứu trạng thái, replay và tải kết quả. Một API tạo operation được bảo vệ tốt vẫn có thể bị vượt quyền qua endpoint đọc receipt.
+Authorization tests must cover execution, status lookup, replay, and result-download endpoints alike. A well-protected operation-creation API can still suffer privilege escalation through its receipt-reading endpoint.
 
-## 13. Tiêu chí hoàn thành hợp đồng duplicate operation
+## 13. Completion criteria for a duplicate operation contract
 
-Một thiết kế cần trả lời rõ:
+A design should clearly answer:
 
-- Căn cứ nào xác định hai request là cùng một lệnh hoặc cùng một ý định nghiệp vụ?
-- Key được ràng buộc với tenant, principal và fingerprint như thế nào?
-- Replay thành công, xung đột payload, đang xử lý và kết quả chưa rõ khác nhau ở đâu?
-- Receipt, trạng thái nghiệp vụ và sự kiện có commit cùng nhau trong phạm vi nào?
-- Đổi key có còn bị chặn bởi unique intent, state machine và các invariant không?
-- Quyền hiện tại có được xét khi trả kết quả cũ và mở artifact không?
-- Khi hết thời hạn lưu hoặc mất kết nối, client có cách đối soát mà không tạo tác động mới không?
+- What basis establishes two requests as the same command or same business intent?
+- How are keys bound to tenant, principal, and fingerprint?
+- How do successful replays, payload conflicts, in-progress states, and unknown outcomes differ?
+- Within what scope do receipts, business state, and events commit together?
+- Does changing keys remain blocked by unique intents, state machines, and invariants?
+- Are current permissions checked when returning old results and opening artifacts?
+- When retention expires or connectivity drops, can the client reconcile without creating a new effect?
 
-Phản hồi cho thao tác trùng phải giúp client tiếp tục đúng một ý định đã có, đồng thời giữ nguyên khả năng từ chối một ý định khác hoặc một lượt truy cập không đủ quyền. Tính đúng của response phụ thuộc vào cùng những ràng buộc dữ liệu và cơ chế thực thi đang bảo vệ nghiệp vụ.
+A duplicate operation response should let the client continue a single existing intent properly while preserving the ability to reject a different intent or an unauthorized call. Response correctness depends on the same data constraints and execution mechanisms protecting the business logic.

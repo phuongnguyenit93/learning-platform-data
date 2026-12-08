@@ -1,218 +1,218 @@
-# Quan hệ giữa các khái niệm
+# Relationships Between Concepts
 
-Mô hình miền (domain model) mô tả những khái niệm quan trọng trong một lĩnh vực và cách chúng liên hệ với nhau. Trong một hệ thống thương mại điện tử, các khái niệm có thể gồm Khách hàng, Đơn hàng, Sản phẩm và Thanh toán. Chỉ liệt kê các khái niệm này là chưa đủ: cần biết khách hàng đặt đơn hàng như thế nào, đơn hàng gồm những dòng hàng nào, mỗi dòng hàng tham chiếu sản phẩm nào và thanh toán gắn với đơn hàng ra sao.
+A domain model describes the important concepts in a field and how they relate to one another. In an e-commerce system, concepts might include Customer, Order, Product, and Payment. Simply listing these concepts is not enough: we need to know how a customer places an order, what order lines an order contains, which product each order line references, and how payments attach to an order.
 
-**Quan hệ giữa các khái niệm** diễn đạt những liên kết có ý nghĩa trong miền bài toán. Chúng cho biết một đối tượng có liên quan đến đối tượng nào, vai trò của mỗi bên, số lượng liên kết được phép, điều kiện phải thỏa mãn và đôi khi cả vòng đời của các đối tượng liên quan.
+**Relationships between concepts** express meaningful links in the problem domain. They state which object relates to which, each side's role, how many links are allowed, conditions that must hold, and sometimes the lifecycle of the related objects.
 
-Trong thiết kế ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL), mô hình quan hệ là nền tảng để xác định từ vựng và ngữ nghĩa. DSL cần cho phép người dùng mô tả những quan hệ có ý nghĩa đối với miền, đồng thời giúp bộ phân tích và bộ thực thi hiểu được các ràng buộc đó.
+In designing a Domain-Specific Language (DSL), the relationship model forms the foundation for defining vocabulary and semantics. The DSL must let users describe relationships that are meaningful to the domain while enabling analyzers and execution engines to understand those constraints.
 
-## 1. Vì sao cần mô hình hóa quan hệ?
+## 1. Why Model Relationships?
 
-Một mô hình chỉ có các khái niệm riêng lẻ giống như danh sách các danh từ. Quan hệ kết nối chúng thành một mô tả có ý nghĩa về lĩnh vực.
+A model with only isolated concepts is like a list of nouns. Relationships connect them into a meaningful description of the domain.
 
-Ví dụ, trong hệ thống bán hàng:
+For example, in a sales system:
 
-- Khách hàng **đặt** đơn hàng.
-- Đơn hàng **bao gồm** các dòng hàng.
-- Mỗi dòng hàng **chỉ đến** một sản phẩm.
-- Đơn hàng **được thanh toán bằng** một hoặc nhiều giao dịch thanh toán, tùy chính sách.
-- Nhân viên **xử lý** đơn hàng.
+- A Customer **places** an Order.
+- An Order **includes** Order Lines.
+- Each Order Line **points to** a Product.
+- An Order **is paid by** one or more Payment transactions, depending on policy.
+- An Employee **processes** an Order.
 
-Các động từ như “đặt”, “bao gồm”, “chỉ đến”, “thanh toán bằng” và “xử lý” thể hiện ngữ nghĩa khác nhau. Nếu chỉ vẽ một đường nối giữa các khái niệm mà không giải thích ý nghĩa, người đọc khó biết liên kết đó biểu thị điều gì.
+Verbs such as "places," "includes," "points to," "is paid by," and "processes" express different semantics. Merely drawing a line between concepts without explaining its meaning makes it hard for readers to tell what the link represents.
 
-Mô hình hóa quan hệ giúp:
+Modeling relationships helps:
 
-1. Làm rõ cách các đối tượng trong miền tương tác và phụ thuộc lẫn nhau.
-2. Xác định số lượng và vai trò của các đối tượng tham gia.
-3. Biểu diễn các quy tắc nghiệp vụ mà hệ thống cần bảo vệ.
-4. Làm cơ sở thiết kế cấu trúc dữ liệu, API, lớp và hành vi.
-5. Giúp DSL có cú pháp và ngữ nghĩa nhất quán khi diễn đạt các liên kết.
+1. Clarify how objects in the domain interact and depend on one another.
+2. Determine the number and roles of participating objects.
+3. Express business rules that the system must protect.
+4. Provide a basis for designing data structures, APIs, classes, and behaviors.
+5. Give the DSL consistent syntax and semantics when expressing links.
 
-Quan hệ cần xuất phát từ hiểu biết về nghiệp vụ. Không nên thêm một quan hệ chỉ vì hai bảng có thể nối với nhau hoặc vì một lớp có thể giữ tham chiếu đến lớp khác.
+Relationships should originate from business understanding. Do not add a relationship just because two tables can be joined or because one class can hold a reference to another.
 
-## 2. Thành phần của một quan hệ
+## 2. Components of a Relationship
 
-Khi mô tả một quan hệ, cần xác định ít nhất ý nghĩa, các bên tham gia và vai trò của từng bên. Tùy miền, có thể cần thêm lực lượng (multiplicity), hướng truy cập, điều kiện và vòng đời.
+When describing a relationship, at minimum you should identify its meaning, the participating parties, and each party's role. Depending on the domain, you may also need multiplicity, navigability, conditions, and lifecycle rules.
 
-### 2.1. Các khái niệm tham gia
+### 2.1. Participating Concepts
 
-Một quan hệ liên kết hai hoặc nhiều khái niệm. Ví dụ, quan hệ “đặt” liên kết Khách hàng với Đơn hàng.
+A relationship links two or more concepts. For example, the "places" relationship links Customer and Order.
 
-Trong mô hình hướng đối tượng hoặc UML, các khái niệm thường được biểu diễn bằng lớp. Trong mô hình miền, chúng có thể được gọi là thực thể (entity), đối tượng giá trị (value object), tác nhân, tài nguyên hoặc khái niệm nghiệp vụ. Tên gọi phụ thuộc vào phương pháp mô hình hóa đang dùng.
+In object-oriented modeling or UML, concepts are usually represented as classes. In a domain model, they may be called entities, value objects, actors, resources, or business concepts. The terminology depends on the modeling approach in use.
 
-### 2.2. Tên quan hệ và vai trò
+### 2.2. Relationship Name and Roles
 
-Tên quan hệ nên diễn đạt được ý nghĩa nghiệp vụ, thường dùng động từ hoặc cụm động từ.
+A relationship name should express business meaning, usually using a verb or verb phrase.
 
-Ví dụ:
+Examples:
 
-- Khách hàng **đặt** Đơn hàng.
-- Đơn hàng **thuộc về** Khách hàng.
-- Đơn hàng **chứa** Dòng hàng.
-- Dòng hàng **tham chiếu** Sản phẩm.
+- Customer **places** Order.
+- Order **belongs to** Customer.
+- Order **contains** Order Line.
+- Order Line **references** Product.
 
-Hai cách diễn đạt “Khách hàng đặt Đơn hàng” và “Đơn hàng thuộc về Khách hàng” có thể mô tả cùng một liên kết khi nhìn từ hai phía. Tuy nhiên, tên vai trò giúp làm rõ vị trí của mỗi bên trong quan hệ.
+The two phrasings "Customer places Order" and "Order belongs to Customer" can describe the same link viewed from opposite sides. However, role names clarify each side's position in the relationship.
 
-Một quan hệ giữa hai lớp có thể có tên vai trò ở cả hai đầu. Với quan hệ giữa Nhân viên và Phòng ban, vai trò ở phía Nhân viên có thể là “thành viên”, còn phía Phòng ban là “đơn vị quản lý”. Vai trò rất hữu ích khi một lớp có nhiều quan hệ đến cùng một lớp khác.
+A relationship between two classes can have role names at both ends. In a relationship between Employee and Department, the Employee side's role might be "member," while the Department side's role is "managing unit." Roles are especially helpful when a class has multiple relationships to the same other class.
 
-Tên mơ hồ như “có”, “liên quan” hoặc “sử dụng” đôi khi cần được thay bằng động từ cụ thể hơn. Chẳng hạn “Đơn hàng có Sản phẩm” không cho biết sản phẩm được tham chiếu trực tiếp hay thông qua dòng hàng, và một đơn hàng có thể chứa cùng một sản phẩm nhiều lần hay không.
+Vague names like "has," "relates to," or "uses" sometimes need to be replaced with more specific verbs. For instance, "Order has Product" does not tell whether products are referenced directly or through order lines, nor whether an order can contain the same product multiple times.
 
-### 2.3. Số lượng liên kết (multiplicity)
+### 2.3. Multiplicity
 
-Multiplicity cho biết một đối tượng có thể hoặc phải liên kết với bao nhiêu đối tượng ở đầu kia của quan hệ.
+Multiplicity indicates how many objects at one end of a relationship can or must be linked to an object at the other end.
 
-Các ký hiệu thường dùng trong UML:
+Common UML notations:
 
-| Ký hiệu | Ý nghĩa |
+| Notation | Meaning |
 | --- | --- |
-| `1` | Chính xác một |
-| `0..1` | Không có hoặc có một |
-| `0..*` | Không có hoặc có nhiều |
-| `1..*` | Ít nhất một |
-| `2..5` | Từ hai đến năm |
-| `*` | Nhiều; thường được hiểu là `0..*` |
+| `1` | Exactly one |
+| `0..1` | Zero or one |
+| `0..*` | Zero or many |
+| `1..*` | At least one |
+| `2..5` | Two to five |
+| `*` | Many; usually understood as `0..*` |
 
-Ví dụ, mỗi Đơn hàng phải thuộc về đúng một Khách hàng, còn một Khách hàng có thể chưa đặt đơn hàng nào hoặc đã đặt nhiều đơn hàng. Ta mô tả:
+For example, every Order must belong to exactly one Customer, while a Customer may have placed zero or many Orders. We describe this as:
 
-- Tại đầu Khách hàng: `1` — mỗi Đơn hàng liên kết với đúng một Khách hàng.
-- Tại đầu Đơn hàng: `0..*` — mỗi Khách hàng có thể liên kết với không, một hoặc nhiều Đơn hàng.
+- At the Customer end: `1` — each Order links to exactly one Customer.
+- At the Order end: `0..*` — each Customer can link to zero, one, or many Orders.
 
-Điểm cần nhớ: trong UML, con số đặt gần một đầu quan hệ mô tả số lượng đối tượng ở đầu đó có thể liên kết với một đối tượng ở đầu đối diện.
+Key point to remember: in UML, the number placed near an end of a relationship describes how many objects at that end can link to one object at the opposite end.
 
-Một quan hệ khác là Đơn hàng và Dòng hàng. Mỗi Dòng hàng thuộc đúng một Đơn hàng; một Đơn hàng hợp lệ có thể cần ít nhất một Dòng hàng. Khi đó, phía Đơn hàng có multiplicity `1`, phía Dòng hàng có thể là `1..*`. Nếu hệ thống cho phép đơn hàng nháp chưa có dòng hàng, mô hình cần phản ánh trạng thái đó, ví dụ cho phép `0..*` trong giai đoạn nháp và áp dụng quy tắc tối thiểu một dòng khi xác nhận.
+Another relationship is Order and Order Line. Each Order Line belongs to exactly one Order; a valid Order may require at least one Order Line. In that case, the Order side has multiplicity `1`, and the Order Line side can be `1..*`. If the system allows draft orders with no lines yet, the model should reflect that state—for instance, allowing `0..*` during the draft phase and enforcing a minimum of one line upon confirmation.
 
-Multiplicity biểu đạt giới hạn số lượng, nhưng không phải lúc nào cũng đủ để mô tả toàn bộ nghiệp vụ. Nó không tự nói rằng một đơn hàng phải được xác nhận trước khi thanh toán, hoặc một khách hàng chỉ được đặt đơn khi tài khoản đang hoạt động. Những điều kiện đó cần được mô tả bằng ràng buộc hoặc quy tắc nghiệp vụ riêng.
+Multiplicity expresses cardinality bounds, but it is not always enough to describe the full business logic. It does not by itself state that an order must be confirmed before payment, or that a customer may place an order only when their account is active. Those conditions must be described using separate constraints or business rules.
 
-### 2.4. Hướng của quan hệ và khả năng truy cập
+### 2.4. Relationship Direction and Navigability
 
-Một quan hệ có thể được mô hình hóa theo một chiều hoặc hai chiều.
+A relationship can be modeled as unidirectional or bidirectional.
 
-- **Một chiều (unidirectional):** từ một khái niệm có thể truy cập khái niệm còn lại theo hướng đã định nghĩa.
-- **Hai chiều (bidirectional):** mô hình cho phép đi từ cả hai phía.
+- **Unidirectional:** from one concept, the other concept can be accessed along the defined direction.
+- **Bidirectional:** the model allows traversal from both sides.
 
-Ví dụ, Đơn hàng giữ tham chiếu đến Khách hàng để biết người đặt hàng. Nếu Khách hàng không cần duyệt toàn bộ đơn hàng của mình qua mô hình đối tượng, quan hệ có thể chỉ cần điều hướng từ Đơn hàng đến Khách hàng. Nếu màn hình hồ sơ khách hàng cần liệt kê các đơn hàng, ứng dụng có thể cung cấp thao tác truy vấn riêng hoặc mô hình hóa điều hướng ngược.
+For example, Order holds a reference to Customer to identify who placed the order. If Customer does not need to traverse all of its orders through the object model, the relationship may only need navigation from Order to Customer. If a customer profile screen needs to list orders, the application can provide a dedicated query operation or model reverse navigation.
 
-Hướng truy cập trong mô hình không nhất thiết thay đổi ý nghĩa nghiệp vụ. Việc một lớp có thể truy cập lớp kia là quyết định thiết kế phần mềm; quan hệ “khách hàng đặt đơn hàng” vẫn có ý nghĩa ngay cả khi mã nguồn chỉ giữ tham chiếu theo một chiều.
+Navigability in the model does not necessarily change business meaning. Whether one class can access another is a software design decision; the relationship "customer places order" remains meaningful even if the source code holds a reference in only one direction.
 
-Với quan hệ hai chiều trong mã hướng đối tượng, cần duy trì tính nhất quán giữa hai phía. Nếu một phía được thêm hoặc xóa mà phía còn lại không được cập nhật, mô hình trong bộ nhớ có thể rơi vào trạng thái mâu thuẫn. Có thể giải quyết bằng phương thức nghiệp vụ điều phối thay đổi, cơ chế đồng bộ hoặc chỉ chọn một phía làm nguồn quản lý.
+With bidirectional relationships in object-oriented code, consistency between both sides must be maintained. If one side is added or removed without updating the other, the in-memory model can enter an inconsistent state. This can be addressed through a business method that coordinates changes, a synchronization mechanism, or choosing one side as the managing source.
 
-## 3. Những loại quan hệ thường gặp
+## 3. Common Types of Relationships
 
-Trong mô hình miền và mô hình lớp, có một số dạng quan hệ phổ biến. Các thuật ngữ có thể khác nhau giữa UML, thiết kế hướng đối tượng và phương pháp phân tích miền, vì vậy cần đọc theo ngữ nghĩa mà mô hình đang sử dụng.
+In domain models and class models, several forms of relationships are common. Terminology can vary between UML, object-oriented design, and domain analysis methods, so read them according to the semantics used by the model.
 
-### 3.1. Liên kết (association)
+### 3.1. Association
 
-Association là quan hệ cấu trúc cho biết các đối tượng có liên hệ với nhau trong miền.
+An association is a structural relationship indicating that objects are connected in the domain.
 
-Ví dụ, Nhân viên làm việc tại Phòng ban. Mỗi Nhân viên thuộc một Phòng ban, còn một Phòng ban có nhiều Nhân viên. Quan hệ này có thể có multiplicity một-nhiều.
+For example, Employee works in Department. Each Employee belongs to one Department, and a Department has many Employees. This relationship can have one-to-many multiplicity.
 
-Association thường trả lời câu hỏi: “Đối tượng này có liên hệ với đối tượng nào và trong vai trò gì?”
+Association typically answers the question: "Which object does this object relate to, and in what role?"
 
-Liên kết có thể tồn tại lâu dài hoặc chỉ trong một khoảng thời gian. Nếu nhân viên chuyển phòng ban, mô hình có thể chỉ lưu phòng ban hiện tại, hoặc cần lưu cả lịch sử phân công. Quyết định này phụ thuộc yêu cầu nghiệp vụ.
+Links may persist long-term or exist only for a period of time. If an employee transfers departments, the model might store only the current department, or it may need to store assignment history. This decision depends on business requirements.
 
-### 3.2. Kết tập (aggregation)
+### 3.2. Aggregation
 
-Aggregation là dạng liên kết toàn thể - bộ phận (whole-part) với ý nghĩa sở hữu hoặc tập hợp tương đối yếu. Bộ phận vẫn có thể tồn tại độc lập với toàn thể hoặc được chia sẻ tùy mô hình.
+Aggregation is a whole-part association with relatively weak ownership or grouping semantics. The part can still exist independently of the whole or be shared depending on the model.
 
-Ví dụ, một Nhóm dự án tập hợp nhiều Nhân viên. Nhân viên vẫn tồn tại khi nhóm dự án giải thể và có thể tham gia nhóm khác.
+For example, a Project Team aggregates several Employees. Employees still exist when the project team is dissolved and can join other teams.
 
-Trong UML, aggregation thường được biểu diễn bằng hình thoi rỗng ở phía toàn thể. Tuy nhiên, ngữ nghĩa của shared aggregation trong UML khá yếu và không tự xác định đầy đủ vòng đời hay quy tắc chia sẻ. Vì vậy, tài liệu miền cần giải thích rõ ý định thay vì chỉ dựa vào ký hiệu.
+In UML, aggregation is typically represented with a hollow diamond on the whole side. However, shared aggregation semantics in UML are fairly weak and do not by themselves fully specify lifecycle or sharing rules. Therefore, domain documentation should explain the intent clearly rather than relying solely on notation.
 
-### 3.3. Hợp thành (composition)
+### 3.3. Composition
 
-Composition là dạng toàn thể - bộ phận có ràng buộc sở hữu mạnh hơn. Bộ phận thuộc về một toàn thể trong phạm vi mô hình và vòng đời của nó thường phụ thuộc vào toàn thể đó.
+Composition is a whole-part relationship with stronger ownership constraints. The part belongs to one whole within the scope of the model, and its lifecycle typically depends on that whole.
 
-Ví dụ, Dòng hàng là một phần của Đơn hàng. Nếu xóa một Đơn hàng theo mô hình nghiệp vụ, các Dòng hàng của nó thường cũng bị loại bỏ hoặc chuyển sang trạng thái lưu trữ tương ứng. Dòng hàng không có ý nghĩa độc lập như một Sản phẩm.
+For example, an Order Line is part of an Order. If an Order is deleted according to the business model, its Order Lines are typically removed or moved to the corresponding archived state as well. An Order Line has no independent meaning the way a Product does.
 
-Trong UML, composition thường dùng hình thoi đặc ở phía toàn thể. Một bộ phận trong composition thường thuộc về tối đa một toàn thể tại một thời điểm.
+In UML, composition typically uses a filled diamond on the whole side. A part in composition usually belongs to at most one whole at a time.
 
-Composition là quyết định ngữ nghĩa về sở hữu và vòng đời. Không nên dùng nó chỉ vì một đối tượng được lưu trong bảng có khóa ngoại đến đối tượng khác. Ví dụ, Sản phẩm được một Dòng hàng tham chiếu nhưng vẫn tồn tại độc lập với Đơn hàng; vì vậy, quan hệ Dòng hàng - Sản phẩm thường là association, không phải composition.
+Composition is a semantic decision about ownership and lifecycle. Do not use it merely because an object is stored in a table with a foreign key to another object. For example, a Product is referenced by an Order Line yet exists independently of the Order; therefore, the Order Line – Product relationship is usually an association, not composition.
 
-### 3.4. Khái quát hóa và chuyên biệt hóa (generalization/specialization)
+### 3.4. Generalization and Specialization
 
-Generalization mô tả quan hệ “là một loại của” (is-a). Một khái niệm tổng quát có các biến thể chuyên biệt kế thừa hoặc mở rộng đặc điểm chung.
+Generalization describes an "is-a" (is a kind of) relationship. A general concept has specialized variants that inherit or extend shared characteristics.
 
-Ví dụ:
+Examples:
 
-- Phương tiện là khái niệm tổng quát.
-- Ô tô và Xe máy là các loại phương tiện.
-- Mỗi Ô tô là một Phương tiện; mỗi Xe máy cũng là một Phương tiện.
+- Vehicle is a general concept.
+- Car and Motorcycle are kinds of vehicles.
+- Every Car is a Vehicle; every Motorcycle is also a Vehicle.
 
-Trong UML, generalization thường được biểu diễn bằng đường nối có mũi tên tam giác rỗng hướng về lớp tổng quát.
+In UML, generalization is typically represented by a line with a hollow triangular arrowhead pointing toward the general class.
 
-Không nên nhầm generalization với association. “Ô tô là Phương tiện” là quan hệ phân loại; “Ô tô được đăng ký bởi Chủ sở hữu” là association. Dùng kế thừa chỉ vì hai lớp có vài thuộc tính giống nhau có thể tạo ra hệ thống phân cấp không phản ánh đúng miền. Cần kiểm tra quan hệ thay thế: đối tượng của lớp con có thể được dùng ở nơi yêu cầu lớp cha mà vẫn giữ đúng ý nghĩa hay không.
+Do not confuse generalization with association. "Car is a Vehicle" is a classification relationship; "Car is registered by Owner" is an association. Using inheritance merely because two classes share a few attributes can create a hierarchy that does not reflect the domain. Check the substitution relationship: can an instance of the subclass be used wherever the superclass is expected while preserving valid meaning?
 
-### 3.5. Phụ thuộc (dependency)
+### 3.5. Dependency
 
-Dependency mô tả việc một phần tử cần hoặc sử dụng phần tử khác để thực hiện một nhiệm vụ. Nó thường biểu thị sự phụ thuộc về sử dụng hoặc thiết kế, không nhất thiết là một liên kết cấu trúc lâu dài giữa các đối tượng miền.
+Dependency describes when one element needs or uses another element to perform a task. It typically indicates a usage or design dependency, not necessarily a long-lived structural link between domain objects.
 
-Ví dụ, Dịch vụ lập hóa đơn sử dụng Bộ định dạng tiền tệ để tạo nội dung hóa đơn. Dịch vụ lập hóa đơn phụ thuộc vào khả năng định dạng, nhưng không nhất thiết sở hữu hoặc lưu một Bộ định dạng tiền tệ như một phần dữ liệu miền.
+For example, an Invoice Service uses a Currency Formatter to generate invoice content. The Invoice Service depends on formatting capability, but does not necessarily own or store a Currency Formatter as part of domain data.
 
-Trong UML, dependency thường được biểu diễn bằng đường nét đứt có mũi tên. Trong mã nguồn, dependency có thể xuất hiện qua tham số hàm, lời gọi phương thức hoặc thành phần được tiêm vào đối tượng.
+In UML, dependency is typically represented by a dashed line with an arrow. In code, dependency can appear via function parameters, method calls, or injected components.
 
-### 3.6. So sánh các loại quan hệ
+### 3.6. Comparing Relationship Types
 
-| Loại quan hệ | Ý nghĩa chính | Ví dụ |
+| Relationship Type | Primary Meaning | Example |
 | --- | --- | --- |
-| Association | Các đối tượng có liên hệ trong miền | Khách hàng đặt Đơn hàng |
-| Aggregation | Toàn thể tập hợp các bộ phận có thể tồn tại độc lập | Nhóm dự án tập hợp Nhân viên |
-| Composition | Toàn thể sở hữu bộ phận với ràng buộc vòng đời mạnh | Đơn hàng gồm các Dòng hàng |
-| Generalization | Quan hệ phân loại “là một loại của” | Ô tô là Phương tiện |
-| Dependency | Một phần tử sử dụng hoặc phụ thuộc vào phần tử khác | Dịch vụ hóa đơn dùng Bộ định dạng |
+| Association | Objects are linked in the domain | Customer places Order |
+| Aggregation | Whole groups parts that can exist independently | Project Team aggregates Employees |
+| Composition | Whole owns parts with strong lifecycle constraints | Order consists of Order Lines |
+| Generalization | Classification "is a kind of" relationship | Car is a Vehicle |
+| Dependency | One element uses or depends on another | Invoice Service uses Formatter |
 
-Các loại quan hệ không phải một danh sách đầy đủ cho mọi phương pháp mô hình hóa. Một miền có thể cần các khái niệm như kế thừa vai trò, liên kết có thời hạn, quan hệ nhân quả hoặc quan hệ giữa các sự kiện. Hãy dùng thuật ngữ phù hợp với phương pháp đang áp dụng và định nghĩa rõ ý nghĩa trong tài liệu.
+These relationship types are not an exhaustive list for every modeling method. A domain may need concepts such as role inheritance, time-bounded links, causal relationships, or relationships between events. Use terminology suited to the method being applied and define its meaning clearly in documentation.
 
-## 4. Các kiểu lực lượng giữa hai khái niệm
+## 4. Cardinality Patterns Between Two Concepts
 
-Multiplicity thường dẫn đến bốn dạng quan hệ cơ bản khi mô hình hóa dữ liệu hoặc đối tượng.
+Multiplicity typically leads to four basic relationship forms when modeling data or objects.
 
-### 4.1. Một - một (one-to-one)
+### 4.1. One-to-One
 
-Một đối tượng ở phía này liên kết với tối đa hoặc chính xác một đối tượng ở phía kia, và ngược lại.
+An object on one side links to at most one or exactly one object on the other side, and vice versa.
 
-Ví dụ: mỗi Hồ sơ cá nhân gắn với một Tài khoản đăng nhập và mỗi Tài khoản đăng nhập gắn với một Hồ sơ cá nhân. Nếu cả hai phía đều bắt buộc, multiplicity là `1` ở cả hai đầu. Nếu một hồ sơ có thể chưa có tài khoản, đầu tài khoản có thể là `0..1`.
+Example: each Personal Profile is linked to one Login Account and each Login Account is linked to one Personal Profile. If both sides are mandatory, multiplicity is `1` at both ends. If a profile can exist without an account yet, the account end can be `0..1`.
 
-Không phải mọi cặp một - một đều cần tách thành hai khái niệm. Nếu hai khái niệm luôn có cùng vòng đời và không có lý do nghiệp vụ để tách, có thể chúng thuộc cùng một khái niệm hoặc cùng một cấu trúc. Việc tách có thể hữu ích khi quyền truy cập, bảo mật hoặc vòng đời khác nhau.
+Not every one-to-one pair needs to be split into two concepts. If two concepts always share the same lifecycle and there is no business reason to split them, they may belong to the same concept or structure. Splitting can be useful when access permissions, security, or lifecycles differ.
 
-### 4.2. Một - nhiều (one-to-many)
+### 4.2. One-to-Many
 
-Một đối tượng ở phía thứ nhất liên kết với nhiều đối tượng ở phía thứ hai, trong khi mỗi đối tượng phía thứ hai liên kết với một đối tượng phía thứ nhất.
+One object on the first side links to many objects on the second side, while each object on the second side links to one object on the first side.
 
-Ví dụ: một Khách hàng đặt nhiều Đơn hàng; mỗi Đơn hàng thuộc về một Khách hàng.
+Example: one Customer places many Orders; each Order belongs to one Customer.
 
-Trong cơ sở dữ liệu quan hệ, khóa ngoại thường được đặt ở bảng phía nhiều để tham chiếu bảng phía một. Tuy nhiên, cách lưu trữ là chi tiết triển khai; ý nghĩa nghiệp vụ cần được xác định trước.
+In a relational database, the foreign key is usually placed on the "many" table referencing the "one" table. However, storage is an implementation detail; business meaning must be established first.
 
-### 4.3. Nhiều - một (many-to-one)
+### 4.3. Many-to-One
 
-Đây là cùng một quan hệ một - nhiều khi nhìn từ phía đối tượng ở đầu nhiều.
+This is the same one-to-many relationship viewed from the side of the object on the "many" end.
 
-Ví dụ: nhiều Đơn hàng thuộc về một Khách hàng. Trong mô hình đối tượng, mỗi Đơn hàng có thể giữ tham chiếu đến một Khách hàng.
+Example: many Orders belong to one Customer. In an object model, each Order may hold a reference to one Customer.
 
-Khi đọc mô hình, cần xem multiplicity ở cả hai đầu thay vì chỉ dựa vào tên “một - nhiều” hoặc “nhiều - một”.
+When reading a model, inspect multiplicity at both ends rather than relying only on the label "one-to-many" or "many-to-one."
 
-### 4.4. Nhiều - nhiều (many-to-many)
+### 4.4. Many-to-Many
 
-Nhiều đối tượng ở mỗi phía có thể liên kết với nhiều đối tượng ở phía còn lại.
+Many objects on each side can link to many objects on the other side.
 
-Ví dụ: Sinh viên đăng ký nhiều Môn học, và một Môn học có nhiều Sinh viên đăng ký. Đây là quan hệ nhiều - nhiều.
+Example: Students enroll in many Courses, and a Course has many enrolled Students. This is a many-to-many relationship.
 
-Trong cơ sở dữ liệu quan hệ, quan hệ này thường được triển khai bằng bảng liên kết. Trong mô hình miền, nếu việc đăng ký có thuộc tính như ngày đăng ký, trạng thái, điểm số hoặc người duyệt, nên xem xét tạo khái niệm riêng là Đăng ký thay vì giữ một liên kết không có dữ liệu.
+In a relational database, this relationship is usually implemented with a join table. In a domain model, if enrollment carries attributes such as enrollment date, status, grade, or approver, consider creating a dedicated concept such as Enrollment instead of keeping a dataless link.
 
-## 5. Quan hệ có thể mang dữ liệu và quy tắc riêng
+## 5. Relationships Can Carry Their Own Data and Rules
 
-Một quan hệ ban đầu có thể chỉ là liên kết đơn giản. Khi nghiệp vụ cần lưu thuộc tính của chính liên kết, nên mô hình hóa nó như một khái niệm riêng, thường gọi là association class, association entity hoặc thực thể liên kết tùy phương pháp.
+A relationship may start as a simple link. When the business needs to store attributes of the link itself, model it as a separate concept—often called an association class, association entity, or link entity depending on the methodology.
 
-Ví dụ, Sinh viên và Môn học có quan hệ nhiều - nhiều. Nhưng lần đăng ký cụ thể có các thông tin:
+For example, Student and Course have a many-to-many relationship. Yet a specific enrollment has details such as:
 
-- Ngày đăng ký.
-- Học kỳ.
-- Trạng thái đăng ký.
-- Điểm tổng kết.
-- Người phê duyệt.
+- Enrollment date.
+- Semester.
+- Enrollment status.
+- Final grade.
+- Approver.
 
-Các thuộc tính này không thuộc riêng Sinh viên và cũng không thuộc riêng Môn học. Chúng mô tả một lần Đăng ký.
+These attributes belong neither solely to Student nor solely to Course. They describe an Enrollment.
 
-Mô hình có thể được biểu diễn:
+The model can be represented as:
 
 ~~~text
 Student 1 ---- 0..* Enrollment 0..* ---- 1 Course
@@ -224,13 +224,13 @@ Enrollment
   - finalGrade
 ~~~
 
-Mỗi Đăng ký gắn với đúng một Sinh viên và một Môn học; một Sinh viên có nhiều Đăng ký; một Môn học có nhiều Đăng ký. Quan hệ nhiều - nhiều ban đầu được tách thành hai quan hệ một - nhiều thông qua khái niệm Đăng ký.
+Each Enrollment links to exactly one Student and one Course; a Student has many Enrollments; a Course has many Enrollments. The original many-to-many relationship is decomposed into two one-to-many relationships through the Enrollment concept.
 
-Tương tự, trong thương mại điện tử, Đơn hàng và Sản phẩm có thể được liên kết thông qua Dòng hàng. Dòng hàng lưu số lượng, đơn giá tại thời điểm mua, mức giảm giá và các thông tin khác. Việc tạo khái niệm Dòng hàng giúp giữ đúng ngữ nghĩa lịch sử: giá sản phẩm hiện tại có thể thay đổi, nhưng đơn giá của một đơn hàng đã xác nhận cần được lưu theo thời điểm giao dịch.
+Similarly, in e-commerce, Order and Product can be linked via Order Line. Order Line stores quantity, unit price at the time of purchase, discount level, and other details. Creating the Order Line concept preserves historical semantics: a product's current price may change, but the unit price of a confirmed order must be saved as of the transaction time.
 
-## 6. Biểu diễn quan hệ trong DSL
+## 6. Expressing Relationships in a DSL
 
-Một DSL mô hình miền cần có cách biểu diễn quan hệ dễ đọc, không mơ hồ và có thể kiểm tra. Cú pháp cụ thể tùy ngôn ngữ; ví dụ dưới đây là một DSL giả định nhằm minh họa ý tưởng, không phải cú pháp chuẩn của một công cụ cụ thể.
+A domain-modeling DSL needs a readable, unambiguous, and checkable way to express relationships. Exact syntax depends on the language; the example below is a hypothetical DSL meant to illustrate the idea, not the standard syntax of any specific tool.
 
 ~~~text
 entity Customer {
@@ -259,17 +259,17 @@ association references {
 }
 ~~~
 
-Trong ví dụ này, multiplicity ghi cạnh mỗi đầu cho biết số đối tượng ở đầu đó có thể liên kết với một đối tượng ở đầu đối diện:
+In this example, the multiplicity next to each end specifies how many objects at that end can link to one object at the opposite end:
 
-- Mỗi Order có đúng một Customer; mỗi Customer có thể có `0..*` Order.
-- Mỗi OrderLine thuộc đúng một Order; mỗi Order có từ một dòng hàng trở lên trong trạng thái được mô hình hóa.
-- Mỗi OrderLine tham chiếu đúng một Product; một Product có thể xuất hiện trong nhiều OrderLine.
+- Each Order has exactly one Customer; each Customer can have `0..*` Orders.
+- Each OrderLine belongs to exactly one Order; each Order has one or more order lines in the modeled state.
+- Each OrderLine references exactly one Product; a Product can appear in many OrderLines.
 
-DSL có thể dùng các từ khóa `association`, `composition` hoặc cú pháp khác. Điều quan trọng là ngữ nghĩa phải được định nghĩa rõ: multiplicity ở đầu nào, vai trò nào, quan hệ có điều hướng hay không và composition có ràng buộc vòng đời nào.
+A DSL may use keywords such as `association`, `composition`, or another syntax. What matters is that semantics are clearly defined: which end holds the multiplicity, what the roles are, whether the relationship is navigable, and what lifecycle constraints composition imposes.
 
-### 6.1. Ràng buộc ngoài multiplicity
+### 6.1. Constraints Beyond Multiplicity
 
-Multiplicity chỉ xác định số lượng liên kết. Nhiều quy tắc cần được mô tả bổ sung:
+Multiplicity only defines link cardinality. Many rules must be described additionally:
 
 ~~~text
 constraint ConfirmedOrderHasLines {
@@ -287,31 +287,31 @@ constraint ProductMustBeSellable {
 }
 ~~~
 
-Đây cũng là cú pháp giả định. Các ràng buộc minh họa rằng quy tắc có thể phụ thuộc vào trạng thái và dữ liệu liên quan. Chẳng hạn đơn hàng nháp có thể chưa có dòng hàng, nhưng đơn hàng đã xác nhận phải có ít nhất một dòng.
+This is also hypothetical syntax. These constraints illustrate that rules can depend on state and related data. For example, a draft order may have no lines yet, whereas a confirmed order must have at least one line.
 
-Một DSL có thể phân biệt ràng buộc cấu trúc (kiểm tra khi tạo hoặc phân tích mô hình) với quy tắc nghiệp vụ (kiểm tra khi một hành động xảy ra). Phân biệt này giúp bộ thực thi biết khi nào cần xác minh từng điều kiện.
+A DSL can distinguish structural constraints (checked when building or analyzing a model) from business rules (checked when an action occurs). This distinction helps the execution engine know when to verify each condition.
 
-### 6.2. Kiểm tra quan hệ trong bộ phân tích DSL
+### 6.2. Checking Relationships in the DSL Analyzer
 
-Khi DSL mô tả quan hệ, bộ phân tích hoặc bộ kiểm tra ngữ nghĩa có thể xác minh:
+When a DSL describes relationships, the parser or semantic checker can verify:
 
-- Hai đầu quan hệ có tham chiếu đến khái niệm đã khai báo không?
-- Vai trò có tên rõ ràng và không xung đột trong phạm vi không?
-- Multiplicity có đúng cú pháp và giới hạn hợp lệ không?
-- Loại quan hệ có tương thích với số đầu và ngữ nghĩa đã định nghĩa không?
-- Một composition có vi phạm quy tắc sở hữu duy nhất không?
-- Các ràng buộc có tham chiếu đến thuộc tính hoặc quan hệ tồn tại không?
-- Có vòng phụ thuộc hoặc chu trình bị cấm theo quy tắc miền không?
+- Do both ends of the relationship reference declared concepts?
+- Are roles clearly named and conflict-free within scope?
+- Is multiplicity syntactically valid and within valid bounds?
+- Is the relationship type compatible with the number of ends and defined semantics?
+- Does a composition violate single-ownership rules?
+- Do constraints reference existing attributes or relationships?
+- Are there dependency cycles or loops forbidden by domain rules?
 
-Phân tích cú pháp thành công chỉ chứng minh văn bản đúng cấu trúc. Kiểm tra ngữ nghĩa mới xác định các khái niệm, quan hệ và ràng buộc có hợp lệ trong mô hình hay không.
+Successful parsing only proves the text is structurally well-formed. Semantic checking determines whether the concepts, relationships, and constraints are valid within the model.
 
-## 7. Từ mô hình quan hệ đến mã và cơ sở dữ liệu
+## 7. From Relationship Model to Code and Database
 
-Mô hình miền thường được chuyển thành cấu trúc lớp, đối tượng, bảng và API. Tuy nhiên, không nên đồng nhất quan hệ nghiệp vụ với một chi tiết lưu trữ hoặc một trường tham chiếu trong mã.
+A domain model is typically translated into class structures, objects, tables, and APIs. However, do not equate a business relationship with a storage detail or a reference field in code.
 
-### 7.1. Biểu diễn trong Java
+### 7.1. Representation in Java
 
-Quan hệ một - nhiều giữa Customer và Order có thể được biểu diễn đơn giản:
+The one-to-many relationship between Customer and Order can be represented simply:
 
 ~~~java
 public class Customer {
@@ -326,15 +326,15 @@ public class Order {
 }
 ~~~
 
-Ở đây, Order giữ tham chiếu đến Customer và danh sách OrderLine. Đây là một cách biểu diễn trong mã; nó không tự đảm bảo các quy tắc như mỗi đơn hàng phải có khách hàng, đơn hàng đã xác nhận phải có dòng hàng hoặc dòng hàng không thể thuộc hai đơn hàng.
+Here, Order holds a reference to Customer and a list of OrderLine items. This is a code representation; it does not by itself enforce rules such as every order having a customer, a confirmed order having lines, or an order line not belonging to two orders.
 
-Những quy tắc đó cần được bảo vệ bằng constructor, phương thức nghiệp vụ, kiểm tra đầu vào, lớp miền hoặc các cơ chế phù hợp khác.
+Those rules must be protected by constructors, business methods, input validation, domain classes, or other appropriate mechanisms.
 
-Ví dụ, thay vì cho phép sửa danh sách dòng hàng tùy ý từ bên ngoài, Order có thể cung cấp các phương thức `addLine`, `removeLine` và `confirm` để duy trì bất biến (invariant) của đơn hàng. Bất biến là điều kiện phải luôn đúng tại các trạng thái được mô hình cho phép.
+For example, instead of allowing arbitrary external modification of the order line list, Order can expose `addLine`, `removeLine`, and `confirm` methods to maintain the order's invariants. An invariant is a condition that must always hold true across states permitted by the model.
 
-### 7.2. Biểu diễn trong cơ sở dữ liệu quan hệ
+### 7.2. Representation in a Relational Database
 
-Quan hệ Customer - Order một - nhiều thường được triển khai bằng khóa ngoại:
+The one-to-many Customer – Order relationship is usually implemented with a foreign key:
 
 ~~~sql
 CREATE TABLE customers (
@@ -351,13 +351,13 @@ CREATE TABLE orders (
 );
 ~~~
 
-Khóa ngoại đảm bảo mỗi giá trị customer_id tham chiếu đến một khách hàng tồn tại, còn NOT NULL yêu cầu trường phải có giá trị. Đây là các ràng buộc dữ liệu quan trọng.
+The foreign key ensures each `customer_id` value references an existing customer, while `NOT NULL` requires the field to have a value. These are important data constraints.
 
-Tuy nhiên, cấu trúc này chưa mô tả toàn bộ quy tắc miền. Nó không tự bảo đảm khách hàng được phép đặt đơn, đơn hàng đã xác nhận phải có dòng hàng hoặc đơn hàng không thể bị xóa theo chính sách lưu trữ. Những điều kiện đó có thể cần được thực thi ở tầng ứng dụng, cơ sở dữ liệu hoặc quy trình nghiệp vụ.
+However, this schema does not describe all domain rules. It does not by itself ensure the customer is allowed to place an order, that a confirmed order has lines, or that an order cannot be deleted under retention policy. Those conditions may need enforcement in the application layer, database, or business workflow.
 
-### 7.3. Quan hệ trong ORM
+### 7.3. Relationships in an ORM
 
-Các công cụ ORM như JPA có thể ánh xạ association giữa các lớp thành quan hệ khóa ngoại hoặc bảng liên kết. Ví dụ:
+ORM tools such as JPA can map associations between classes into foreign-key relationships or join tables. Example:
 
 ~~~java
 @Entity
@@ -368,15 +368,15 @@ public class Order {
 }
 ~~~
 
-`@ManyToOne` mô tả nhiều Order có thể tham chiếu một Customer. `optional = false` và `nullable = false` thể hiện yêu cầu bắt buộc ở các mức tương ứng của ánh xạ. Các chi tiết đồng bộ hai chiều, cascade, fetch và vòng đời cần được cấu hình có chủ đích.
+`@ManyToOne` describes that many Orders can reference one Customer. `optional = false` and `nullable = false` express mandatory requirements at their respective mapping levels. Details like bidirectional synchronization, cascading, fetching, and lifecycle must be configured intentionally.
 
-Không nên bật cascade xóa hoặc dùng composition chỉ vì muốn ORM tự động xóa bản ghi liên quan. Cần dựa trên ý nghĩa nghiệp vụ và chính sách lưu trữ. Một sản phẩm được tham chiếu trong nhiều đơn hàng, chẳng hạn, không nên bị xóa chỉ vì một đơn hàng bị xóa.
+Do not enable delete cascading or use composition merely because you want the ORM to automatically delete related records. Base the decision on business meaning and retention policies. A product referenced by many orders, for instance, should not be deleted simply because one order is deleted.
 
-## 8. Quan hệ thay đổi theo thời gian
+## 8. Relationships That Change Over Time
 
-Một mô hình tĩnh thường mô tả trạng thái hiện tại. Nhưng nhiều quan hệ nghiệp vụ có thời hạn hoặc thay đổi theo sự kiện.
+A static model typically describes the current state. Yet many business relationships are time-bounded or change based on events.
 
-Ví dụ, một Nhân viên có thể làm việc tại nhiều Phòng ban qua các giai đoạn khác nhau. Nếu chỉ lưu `employee.department`, hệ thống chỉ biết phòng ban hiện tại và mất lịch sử. Khi nghiệp vụ cần truy vấn lịch sử, có thể tạo khái niệm Phân công:
+For example, an Employee may work in multiple Departments across different periods. If you only store `employee.department`, the system only knows the current department and loses history. When the business needs to query history, you can introduce an Assignment concept:
 
 ~~~text
 entity Assignment {
@@ -388,65 +388,65 @@ entity Assignment {
 }
 ~~~
 
-Mỗi Assignment liên kết một Nhân viên với một Phòng ban và lưu khoảng thời gian đảm nhiệm. Khi đó, cần thêm các quy tắc như ngày kết thúc không được trước ngày bắt đầu, hoặc một nhân viên không được có hai phân công toàn thời gian trùng lặp nếu chính sách không cho phép.
+Each Assignment links an Employee with a Department and stores the period of tenure. In that case, you need additional rules such as end date cannot precede start date, or an employee cannot have two overlapping full-time assignments if policy forbids it.
 
-Một số quan hệ còn phụ thuộc trạng thái. Ví dụ, một Đơn hàng có thể tham chiếu đến Khách hàng trong suốt vòng đời, nhưng quyền chỉnh sửa của khách hàng thay đổi khi đơn hàng được xác nhận hoặc hoàn tất. Quan hệ cấu trúc vẫn tồn tại, còn hành vi được kiểm soát bởi trạng thái và quy tắc.
+Some relationships also depend on state. For example, an Order may reference a Customer throughout its lifecycle, yet the customer's editing rights change once the order is confirmed or completed. The structural relationship persists, while behavior is governed by state and rules.
 
-Khi mô hình hóa quan hệ theo thời gian, hãy xác định có cần lưu lịch sử, thời điểm bắt đầu/kết thúc, trạng thái hiệu lực và cách xử lý dữ liệu quá khứ hay không.
+When modeling time-varying relationships, determine whether history, start/end timestamps, effective status, and past data handling must be stored.
 
-## 9. Quy trình xác định quan hệ giữa các khái niệm
+## 9. Process for Identifying Relationships Between Concepts
 
-Có thể thực hiện theo các bước sau khi phân tích một miền mới.
+You can follow these steps when analyzing a new domain.
 
-### Bước 1: Thu thập khái niệm
+### Step 1: Gather Concepts
 
-Từ yêu cầu nghiệp vụ, xác định các danh từ và cụm danh từ có ý nghĩa. Ví dụ với hệ thống thư viện: Độc giả, Thẻ thư viện, Sách, Bản sao sách, Phiếu mượn và Nhân viên.
+From business requirements, identify meaningful nouns and noun phrases. For example, in a library system: Reader, Library Card, Book, Book Copy, Loan Record, and Librarian.
 
-Không phải mọi danh từ đều cần trở thành khái niệm độc lập. Một số chỉ là thuộc tính, nhãn hoặc thuật ngữ mô tả.
+Not every noun needs to become an independent concept. Some are merely attributes, labels, or descriptive terms.
 
-### Bước 2: Tìm động từ và câu mô tả nghiệp vụ
+### Step 2: Find Verbs and Business Statements
 
-Đọc các tình huống sử dụng và tìm động từ kết nối các khái niệm:
+Read use-case scenarios and identify verbs connecting concepts:
 
-- Độc giả mượn Bản sao sách.
-- Phiếu mượn ghi nhận ngày mượn và hạn trả.
-- Nhân viên lập Phiếu mượn.
-- Bản sao sách thuộc về một đầu sách.
+- Reader borrows Book Copy.
+- Loan Record records borrow date and due date.
+- Librarian creates Loan Record.
+- Book Copy belongs to a Book title.
 
-Những câu này là nguồn để nhận diện association và các khái niệm liên kết.
+These sentences are sources for identifying associations and link concepts.
 
-### Bước 3: Đặt tên vai trò và hai đầu quan hệ
+### Step 3: Name Roles and Both Ends
 
-Xác định mỗi bên tham gia với vai trò gì. Ví dụ, trong quan hệ Độc giả - Phiếu mượn, vai trò của Độc giả là “người mượn”, còn vai trò của Phiếu mượn là “các lượt mượn”.
+Determine the role each side plays. For example, in the Reader – Loan Record relationship, Reader's role is "borrower," while Loan Record's role is "borrowings."
 
-### Bước 4: Xác định multiplicity
+### Step 4: Determine Multiplicity
 
-Hỏi các câu hỏi theo cả hai chiều:
+Ask questions in both directions:
 
-- Một Phiếu mượn có đúng một Độc giả không?
-- Một Độc giả có thể có nhiều Phiếu mượn đang hoạt động không?
-- Một Phiếu mượn có thể chứa nhiều Bản sao sách không?
-- Một Bản sao sách có thể đồng thời nằm trong nhiều Phiếu mượn đang hoạt động không?
+- Does a Loan Record have exactly one Reader?
+- Can a Reader have multiple active Loan Records?
+- Can a Loan Record contain multiple Book Copies?
+- Can a Book Copy simultaneously appear in multiple active Loan Records?
 
-Các câu trả lời cần dựa trên quy tắc thực tế, không dựa vào suy đoán từ tên lớp.
+Answers must be based on real-world rules rather than guessing from class names.
 
-### Bước 5: Xác định loại quan hệ và vòng đời
+### Step 5: Determine Relationship Type and Lifecycle
 
-Hỏi bộ phận có tồn tại độc lập với toàn thể hay không, có thể được chia sẻ không và điều gì xảy ra khi toàn thể bị xóa hoặc kết thúc. Điều này giúp phân biệt association, aggregation và composition.
+Ask whether the part can exist independently of the whole, whether it can be shared, and what happens when the whole is deleted or ended. This distinguishes association, aggregation, and composition.
 
-Nếu quan hệ chỉ biểu thị một khái niệm là loại cụ thể của khái niệm khác, hãy xem xét generalization. Nếu một thành phần chỉ sử dụng dịch vụ khác để thực hiện thao tác, có thể đó là dependency.
+If the relationship merely indicates one concept is a specific kind of another, consider generalization. If one component only uses another service to perform an operation, it may be a dependency.
 
-### Bước 6: Xác định thuộc tính và ràng buộc của quan hệ
+### Step 6: Identify Relationship Attributes and Constraints
 
-Nếu liên kết có dữ liệu riêng, hãy cân nhắc biến nó thành một khái niệm. Xác định thêm các điều kiện về trạng thái, thời gian, quyền, tính duy nhất và tính hợp lệ.
+If a link has its own data, consider turning it into its own concept. Also identify conditions regarding state, time, permissions, uniqueness, and validity.
 
-### Bước 7: Kiểm tra bằng tình huống thực tế
+### Step 7: Validate with Realistic Scenarios
 
-Dùng các kịch bản như tạo mới, cập nhật, hủy, chuyển giao, xóa, phục hồi và truy vấn lịch sử. Kiểm tra mô hình có diễn tả được tình huống hay không, và có trường hợp nào tạo ra trạng thái mâu thuẫn.
+Use scenarios such as creation, updating, cancellation, transfer, deletion, restoration, and historical querying. Check whether the model can express the scenario and whether any case produces a contradictory state.
 
-## 10. Ví dụ tổng hợp: mô hình miền thương mại điện tử
+## 10. Comprehensive Example: E-Commerce Domain Model
 
-Một mô hình đơn giản có thể gồm Khách hàng, Đơn hàng, Dòng hàng, Sản phẩm và Thanh toán.
+A simple model might include Customer, Order, OrderLine, Product, and Payment.
 
 ~~~text
 Customer "1" <---- "0..*" Order
@@ -455,46 +455,45 @@ Product  "1" <---- "0..*" OrderLine
 Order    "1" <---- "0..*" Payment
 ~~~
 
-Đọc từng quan hệ:
+Reading each relationship:
 
-- Một Customer có thể đặt nhiều Order; mỗi Order thuộc đúng một Customer.
-- Một Order bao gồm một hoặc nhiều OrderLine trong trạng thái hợp lệ; mỗi OrderLine thuộc đúng một Order. Composition thể hiện Dòng hàng phụ thuộc vào Đơn hàng trong mô hình này.
-- Một Product có thể được tham chiếu bởi nhiều OrderLine; mỗi OrderLine tham chiếu đúng một Product. Product tồn tại độc lập với đơn hàng.
-- Một Order có thể có nhiều Payment, chẳng hạn thanh toán nhiều lần hoặc chia thành nhiều giao dịch; mỗi Payment gắn với một Order. Nếu nghiệp vụ chỉ cho phép một giao dịch, multiplicity cần thay đổi tương ứng.
+- A Customer can place many Orders; each Order belongs to exactly one Customer.
+- An Order consists of one or more OrderLines in a valid state; each OrderLine belongs to exactly one Order. Composition shows that OrderLine depends on Order in this model.
+- A Product can be referenced by many OrderLines; each OrderLine references exactly one Product. Product exists independently of orders.
+- An Order can have multiple Payments, such as installment payments or split transactions; each Payment attaches to one Order. If the business allows only one transaction, multiplicity should change accordingly.
 
-Sơ đồ là mô hình khái niệm. Nó chưa mô tả mọi quy tắc, ví dụ:
+The diagram is a conceptual model. It does not yet describe all rules, for example:
 
-- Tổng tiền đơn hàng phải phù hợp với các dòng hàng, thuế và giảm giá.
-- Số lượng của mỗi dòng hàng phải lớn hơn không.
-- Không thể xác nhận đơn hàng khi không có dòng hàng.
-- Tổng số tiền thanh toán thành công không được vượt quá số tiền phải thu, trừ khi nghiệp vụ có cơ chế hoàn hoặc điều chỉnh.
-- Đơn hàng đã hoàn tất có thể cần lưu ảnh chụp tên, mã và đơn giá sản phẩm tại thời điểm mua.
+- Order total must match order lines, taxes, and discounts.
+- Quantity on each order line must be greater than zero.
+- An order cannot be confirmed without order lines.
+- Total successful payments must not exceed the amount due, unless the business supports refunds or adjustments.
+- Completed orders may need to store a snapshot of product name, code, and unit price at the time of purchase.
 
-Các quy tắc này có thể được biểu diễn bằng constraint, phương thức nghiệp vụ hoặc chính sách của bộ thực thi DSL. Không nên cố gắng nhồi mọi quy tắc vào multiplicity hoặc một loại quan hệ duy nhất.
+These rules can be expressed via constraints, business methods, or DSL execution engine policies. Do not try to cram every rule into multiplicity or a single relationship type.
 
-## 11. Những lỗi thường gặp khi mô hình hóa quan hệ
+## 11. Common Mistakes When Modeling Relationships
 
-**Dùng tên quan hệ mơ hồ.** Tên như “có” hoặc “liên quan” không giải thích vai trò nghiệp vụ. Hãy dùng động từ cụ thể và đặt tên vai trò khi cần.
+**Using vague relationship names.** Names like "has" or "relates to" do not explain business roles. Use specific verbs and add role names when needed.
 
-**Chỉ xác định số lượng ở một phía.** Một quan hệ phải được đọc từ cả hai đầu. Hãy kiểm tra multiplicity cho từng phía bằng câu hỏi nghiệp vụ tương ứng.
+**Determining cardinality on only one side.** A relationship must be read from both ends. Verify multiplicity for each side with the corresponding business question.
 
-**Nhầm điều hướng với ý nghĩa quan hệ.** Một lớp có trường tham chiếu đến lớp khác không có nghĩa quan hệ chỉ tồn tại theo một chiều. Điều hướng là lựa chọn thiết kế truy cập; ý nghĩa nghiệp vụ cần được mô tả độc lập.
+**Confusing navigability with relationship meaning.** One class having a reference field to another does not mean the relationship only exists in one direction. Navigability is an access design choice; business meaning must be described independently.
 
-**Dùng composition cho mọi quan hệ một - nhiều.** Một khóa ngoại hoặc một danh sách đối tượng không tự chứng minh bộ phận phụ thuộc vòng đời vào toàn thể. Chỉ dùng composition khi có ý nghĩa sở hữu mạnh và quy tắc vòng đời phù hợp.
+**Using composition for every one-to-many relationship.** A foreign key or object list does not by itself prove the part's lifecycle depends on the whole. Only use composition when strong ownership and appropriate lifecycle rules apply.
 
-**Dùng kế thừa thay cho quan hệ vai trò.** Một Nhân viên không nhất thiết là một Quản lý theo nghĩa lớp con; quản lý có thể là vai trò mà nhân viên đảm nhiệm trong một khoảng thời gian. Nếu vai trò có thể thay đổi hoặc kết hợp, mô hình bằng quan hệ và khái niệm vai trò thường phù hợp hơn.
+**Using inheritance instead of role relationships.** An Employee is not necessarily a Manager in the subclass sense; manager can be a role an employee holds for a period of time. If roles can change or combine, modeling with relationships and role concepts is usually more appropriate.
 
-**Bỏ qua thuộc tính của liên kết.** Khi một quan hệ cần ngày bắt đầu, trạng thái, số lượng, thứ tự hoặc thông tin phê duyệt, hãy xem xét mô hình hóa liên kết thành khái niệm riêng.
+**Ignoring link attributes.** When a relationship requires start date, status, quantity, order, or approval details, consider modeling the link as its own concept.
 
-**Đồng nhất mô hình miền với lược đồ cơ sở dữ liệu.** Mô hình miền diễn đạt ý nghĩa và quy tắc nghiệp vụ. Lược đồ dữ liệu là một cách lưu trữ. Một mô hình có thể được ánh xạ sang nhiều cách lưu trữ khác nhau mà vẫn giữ ngữ nghĩa.
+**Equating the domain model with the database schema.** A domain model expresses business meaning and rules. A data schema is a storage design. One model can map to multiple storage designs while preserving semantics.
 
-**Bỏ qua lịch sử và trạng thái.** Quan hệ hiện tại có thể không đủ để trả lời câu hỏi về quá khứ. Nếu nghiệp vụ cần lịch sử, hãy mô hình hóa thời gian hiệu lực hoặc các sự kiện thay đổi.
+**Ignoring history and state.** Current relationships may not suffice to answer questions about the past. If the business requires history, model effective timestamps or change events.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Quan hệ kết nối các khái niệm thành một mô hình miền có ý nghĩa. Khi mô tả quan hệ, cần làm rõ tên, vai trò, multiplicity, hướng truy cập, loại quan hệ, thuộc tính liên kết và các ràng buộc nghiệp vụ. Association, aggregation, composition, generalization và dependency diễn đạt những ý nghĩa khác nhau; không nên sử dụng thay thế tùy tiện.
+Relationships connect concepts into a meaningful domain model. When describing a relationship, clarify its name, roles, multiplicity, navigability, relationship type, link attributes, and business constraints. Association, aggregation, composition, generalization, and dependency express distinct meanings; do not use them interchangeably at random.
 
-Trong DSL, các quan hệ cần được biểu diễn bằng cú pháp có ngữ nghĩa rõ ràng để bộ phân tích có thể kiểm tra cấu trúc và tính hợp lệ của mô hình. Khi chuyển sang mã hoặc cơ sở dữ liệu, cần bảo toàn ý nghĩa miền và thực thi các bất biến tương ứng.
+In a DSL, relationships must be expressed with syntax that has clear semantics so the analyzer can validate model structure and correctness. When translating into code or databases, preserve domain meaning and enforce corresponding invariants.
 
-Hãy bắt đầu từ câu chuyện nghiệp vụ: đối tượng nào liên quan đến đối tượng nào, vì sao liên quan, mỗi bên có vai trò gì và những điều kiện nào phải luôn đúng. Khi trả lời được các câu hỏi đó, mô hình quan hệ sẽ trở thành nền tảng đáng tin cậy cho thiết kế DSL và hệ thống sử dụng nó.
-
+Start from the business story: which object relates to which, why they relate, what role each side plays, and which conditions must always hold. Once those questions are answered, the relationship model becomes a reliable foundation for designing the DSL and the system that uses it.

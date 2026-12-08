@@ -1,31 +1,31 @@
-# Đặt chỗ tài nguyên, hết hạn và xác nhận cuối cùng
+# Resource Reservations, Expiration, and Final Confirmation
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices  
-> **Nhóm kiến thức:** Giao dịch phân tán  
-> **Bối cảnh:** Inventory, ghế vé, slot đặt lịch, quota khuyến mại và các nguồn tài nguyên hữu hạn được giữ tạm thời qua nhiều service.
+> **Topic:** Software Design Architecture → System Architecture → Microservices  
+> **Knowledge Area:** Distributed Transactions  
+> **Context:** Inventory, event seats, booking slots, promotional quotas, and finite resources held temporarily across multiple services.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, you will be able to:
 
-- Phân biệt reservation/hold với khóa database, lease, commit, release, cancel và compensation.
-- Giải thích vì sao phân bổ tài nguyên hữu hạn cần bước đặt chỗ tạm khi checkout/thanh toán kéo dài nhiều request và nhiều service.
-- Thiết kế trạng thái ACTIVE, CONFIRMED, RELEASED, EXPIRED; xác định điều kiện chuyển trạng thái và trạng thái terminal.
-- Bảo vệ invariant không bán vượt năng lực bằng transaction, conditional UPDATE, uniqueness, version/row lock và idempotency.
-- Xử lý cuộc đua giữa confirm và expiry, callback thanh toán đến muộn, retry cùng operation, message trùng và service restart.
-- Xác định nguồn thời gian chính thức, expiresAt, TTL, gia hạn, chính sách dọn reservation và độ trễ cleanup.
-- Đặt reserve/confirm/cancel vào workflow Saga hoặc TCC có quyền sở hữu nghiệp vụ, không đánh đồng với 2PC ACID.
-- Dùng transactional outbox, stateful coordinator, retry có giới hạn và reconciliation để tiến về kết quả cuối dù transport timeout.
-- Đề xuất API/Java/Spring Boot, các phép thử race/fault injection, metrics và runbook vận hành phù hợp.
+- Distinguish reservations/holds from database locks, leases, commits, releases, cancellations, and compensations.
+- Explain why allocating finite resources needs a temporary reservation step when checkout/payment spans multiple requests and services.
+- Design `ACTIVE`, `CONFIRMED`, `RELEASED`, and `EXPIRED` states, transition preconditions, and terminal states.
+- Enforce no-overselling invariants using transactions, conditional `UPDATE`s, uniqueness, version/row locks, and idempotency.
+- Handle races between confirm and expiry, late payment callbacks, same-operation retries, duplicate messages, and service restarts.
+- Define authoritative time sources, `expiresAt`, TTLs, extensions, reservation cleanup policies, and cleanup lag.
+- Place reserve/confirm/cancel inside Saga or TCC workflows with clear business ownership, without conflating them with 2PC ACID.
+- Use transactional outbox, stateful coordinators, bounded retries, and reconciliation to reach a final outcome despite transport timeouts.
+- Propose appropriate APIs, Java/Spring Boot implementations, race/fault-injection tests, metrics, and operational runbooks.
 
-## 2. Tình huống: chỉ còn một ghế cuối cùng
+## 2. Scenario: only one seat left
 
-Nền tảng bán vé chỉ còn ghế S-12. Khách A và khách B đồng thời bắt đầu thanh toán:
+A ticketing platform has only seat `S-12` remaining. Customer A and Customer B start checkout simultaneously:
 
 ~~~text
-Khách A                    Khách B
+Customer A                 Customer B
   |                          |
-  +----- yêu cầu S-12 -------+
+  +----- request S-12 -------+
              |
              v
         Checkout / Order
@@ -35,69 +35,69 @@ Khách A                    Khách B
         capacity(S-12)=1
 ~~~
 
-Nếu ứng dụng chỉ kiểm tra available=true rồi đưa cả hai khách qua cổng thanh toán, hai khách có thể đều trả tiền trước khi hệ thống phát hiện chỉ còn một ghế. Nếu giữ khóa database suốt quá trình người dùng nhập thẻ, giao dịch sẽ kéo dài và gây nghẽn. Nếu lưu “giữ chỗ” vào Map trong RAM của một replica, replica khác không thấy; restart có thể làm mất quyền giữ.
+If the application simply checks `available=true` and sends both customers to the payment gateway, both customers can pay before the system notices only one seat exists. Holding a database lock while users enter card details stretches transactions and causes contention. Storing "holds" in an in-memory `Map` on one replica leaves other replicas blind, and restarts wipe out holds.
 
-Giải pháp phổ biến là tạo một **business reservation có thời hạn**:
+The standard solution is creating a **time-bounded business reservation**:
 
 ~~~text
-1. Seat Service kiểm tra và giữ ghế atomically.
-2. Trả reservationId, expiresAt, state=ACTIVE.
-3. Khách tiến hành bước thanh toán/xác minh.
-4. Khi đủ điều kiện, coordinator gửi Confirm.
-5. Seat Service xác nhận nếu reservation còn ACTIVE và chưa hết hạn.
-6. Nếu khách bỏ dở hoặc thời hạn qua, service chuyển EXPIRED và release ghế.
-7. Nếu kết quả thanh toán mơ hồ, service đối soát thay vì tự suy đoán.
+1. Seat Service atomically checks and reserves the seat.
+2. Returns reservationId, expiresAt, state=ACTIVE.
+3. Customer proceeds through payment/verification steps.
+4. When conditions are satisfied, the coordinator sends Confirm.
+5. Seat Service confirms if the reservation is still ACTIVE and unexpired.
+6. If the customer abandons or time runs out, the service moves to EXPIRED and releases the seat.
+7. If payment outcome is ambiguous, the service reconciles rather than guessing.
 ~~~
 
-**Điểm then chốt:** reservation là một thực thể nghiệp vụ bền vững, có trạng thái và thời hạn; nó không phải một transaction database bị mở suốt thời gian khách checkout.
+**Key point:** a reservation is a durable business entity with explicit state and expiration; it is not a database transaction kept open across customer checkout.
 
-### 2.1. Những bài toán tương tự
+### 2.1. Similar problems
 
-- Giữ ba đơn vị SKU trong 10 phút.
-- Đặt phòng, slot tư vấn hoặc lịch khám.
-- Giữ quota voucher trong một cửa sổ khuyến mãi.
-- Giữ đơn vị GPU/CPU cho workload sẽ khởi chạy.
-- Authorization hold từ cổng thanh toán trước capture; tuy nhiên semantics của tiền khác giữ kho và phải tuân thủ contract nhà cung cấp.
+- Holding three units of a SKU for 10 minutes.
+- Booking hotel rooms, consultation slots, or medical appointments.
+- Holding voucher quotas during a promotional window.
+- Reserving GPU/CPU units for an upcoming workload.
+- Payment gateway authorization holds prior to capture; however, monetary semantics differ from inventory holds and must follow provider contracts.
 
-Các loại reservation có thể khác TTL, giới hạn gia hạn, rủi ro tài chính và điều kiện confirm. Không nên dùng một policy chung cho mọi resource nếu nghiệp vụ khác nhau.
+Different reservation types vary in TTL, extension limits, financial risk, and confirmation rules. Do not apply a single policy uniformly across unrelated domains.
 
-## 3. Bộ khái niệm cần tách bạch
+## 3. Concepts to keep distinct
 
-| Khái niệm | Ý nghĩa | Thời gian sống/đặc tính |
+| Concept | Meaning | Lifespan / Characteristics |
 | --- | --- | --- |
-| **Reservation/hold** | Quyền tạm phân bổ tài nguyên cho một logical operation | Seconds/minutes/hours, có reservation record và expiresAt |
-| **Database row lock** | Ngăn transaction khác sửa cùng bản ghi trong thời gian giao dịch | Thường ngắn; giải phóng khi commit/rollback |
-| **Lease** | Quyền sử dụng trong một khoảng thời gian, có thể gia hạn | Cần owner, deadline, đôi khi fencing token |
-| **Confirm/commit nghiệp vụ** | Chuyển quyền tạm thành phân bổ cuối | Theo invariant của domain owner |
-| **Release** | Trả tài nguyên chưa được confirm về available pool | Có thể là hiệu ứng của cancel/expire |
-| **Expire** | Mất quyền sử dụng/confirm khi quá deadline | Không phụ thuộc việc worker quét đã chạy chưa |
-| **Compensate** | Tạo hành động bù trừ cho side effect đã hoàn tất ở service khác | Có thể phát sinh refund, void, cancel allocation |
-| **Reconcile** | Tra/đối chiếu dữ liệu thực tế khi các service bất đồng hoặc outcome chưa rõ | Có thể tự động hoặc cần can thiệp |
+| **Reservation / hold** | Temporary allocation right for a logical operation | Seconds/minutes/hours, backed by reservation record and `expiresAt` |
+| **Database row lock** | Prevents concurrent transactions from mutating the same row during a transaction | Typically brief; released at commit/rollback |
+| **Lease** | Exclusive usage right for a bounded window, renewable | Needs owner, deadline, sometimes fencing tokens |
+| **Business confirm / commit** | Converts a temporary hold into a final allocation | Governed by the domain owner's invariants |
+| **Release** | Returns unconfirmed resources to the available pool | Can result from cancel or expiry |
+| **Expire** | Loss of right to use/confirm once past deadline | Independent of whether a cleanup worker has run yet |
+| **Compensate** | Performs a compensating action for a side effect already completed in another service | May trigger refund, void, or allocation cancellation |
+| **Reconcile** | Queries/cross-checks authoritative data when services disagree or outcomes are unclear | May be automated or require intervention |
 
-### 3.1. Không nhầm giao dịch database với reservation dài phút
+### 3.1. Do not confuse database transactions with multi-minute reservations
 
-Một local database transaction đủ ngắn để giữ capacity và INSERT reservation. Sau commit, mọi request tiếp theo dựa vào reservationId và state đã lưu. Không giữ row lock, connection hoặc transaction mở chờ người dùng thanh toán.
+A local database transaction stays short—just long enough to reserve capacity and `INSERT` the reservation. After commit, subsequent requests rely on `reservationId` and persisted state. Never keep row locks, connections, or transactions open waiting for user payment.
 
-### 3.2. Một số loại giữ chỗ phải có luật riêng
+### 3.2. Domain-specific hold rules
 
-Giữ ghế độc quyền có invariant: một seat chỉ có tối đa một owner đã xác nhận. Giữ 3 SKU trong kho có invariant số lượng: held + allocated không vượt capacity. Giữ một slot GPU có thể đi kèm generation/fencing và preemption. Authorization hold của Payment có kỳ hạn/khả năng void do bên xử lý tiền quyết định.
+Exclusive seat holds have the invariant: one seat has at most one confirmed owner. Warehouse SKU holds have a quantity invariant: `held + allocated <= capacity`. GPU slot holds may involve generations/fencing and preemption. Payment authorization holds follow expiration and void rules set by the payment processor.
 
-**Reservation chỉ là khung tư duy; điều kiện nghiệp vụ phải viết rõ cho từng owner.**
+**Reservation is only a mental framework; exact business rules must be specified per owner.**
 
-## 4. Ai sở hữu reservation?
+## 4. Who owns the reservation?
 
-Một service sở hữu resource phải là nơi quyết định **có thể giữ bao nhiêu và ai được xác nhận**.
+The service owning the resource must decide **how much can be held and who can confirm**.
 
-| Resource | Data owner | Invariant |
+| Resource | Data Owner | Invariant |
 | --- | --- | --- |
-| SKU/stock | Inventory Service | Không allocate vượt lượng tồn cho phép |
-| Seat | Ticket/Seat Service | Không bán cùng một ghế cho hai order |
-| Delivery slot | Delivery Capacity Service | Không book vượt số lượt giao |
-| Voucher quota | Promotion Service | Không cấp voucher vượt campaign budget |
-| Hotel room/time | Booking Service | Không bán trùng phòng/đêm nếu độc quyền |
-| Payment authorization | Payment Service/provider | Không authorize/capture trùng logical payment |
+| SKU/stock | Inventory Service | Never allocate beyond allowed stock |
+| Seat | Ticket/Seat Service | Never sell the same seat to two orders |
+| Delivery slot | Delivery Capacity Service | Never book beyond delivery slot limits |
+| Voucher quota | Promotion Service | Never issue vouchers past campaign budget |
+| Hotel room/dates | Booking Service | Never double-book exclusive rooms/nights |
+| Payment authorization | Payment Service/provider | Never authorize/capture the same logical payment twice |
 
-Order Service có thể điều phối checkout, nhưng không trực tiếp chỉnh bảng stock của Inventory khi Inventory là owner. Từng resource owner phải có transaction/constraints của riêng mình.
+Order Service may orchestrate checkout, but it must never directly mutate Inventory's stock tables when Inventory owns them. Each resource owner enforces its own transactions and constraints.
 
 ~~~text
 Client
@@ -111,7 +111,7 @@ Order Service / Saga Coordinator
   +---- Publish domain events ----------> Fulfillment
 ~~~
 
-Không có transaction ACID xuyên toàn bộ sơ đồ theo mặc định. Đó là lý do coordinator cần trạng thái, idempotency và bù trừ.
+There is no ACID transaction spanning this entire diagram by default. That is why the coordinator needs state, idempotency, and compensation.
 
 ### 4.1. Correlation IDs
 
@@ -124,11 +124,11 @@ reserveKey    = ord-101-reserve-v1
 confirmKey    = ord-101-confirm-v1
 ~~~
 
-Các ID có ý nghĩa khác nhau. Reservation owner tạo reservationId; Order giữ sagaId; Payment có operation ID riêng. Không dùng một chuỗi vô nghĩa cho tất cả scope. Không dùng correlation ID làm bằng chứng authorization.
+Each ID serves a distinct meaning. The reservation owner creates `reservationId`; Order holds `sagaId`; Payment tracks its own operation ID. Never overload one meaningless string across all scopes. Never treat a correlation ID as proof of authorization.
 
-## 5. Mô hình dữ liệu một reservation
+## 5. Data model for a reservation
 
-Một bản ghi tối thiểu:
+Minimum fields:
 
 ~~~text
 reservationId
@@ -149,17 +149,17 @@ confirmOperationId?
 reason?
 ~~~
 
-Tùy nghiệp vụ, cần giá đã được chốt, sales channel, warehouse, resource variant và correlation metadata. Không lưu dữ liệu nhạy cảm không cần thiết. Cần retention/audit cho terminal records đủ lâu để xử lý retry muộn và reconciliation.
+Depending on the domain, add locked-in price, sales channel, warehouse, variant, and correlation metadata. Do not store unnecessary sensitive data. Maintain retention/audits for terminal records long enough to handle late retries and reconciliation.
 
-### 5.1. Một record không thể đại diện toàn bộ workflow
+### 5.1. One record cannot represent the entire workflow
 
-Reservation thuộc Inventory không phải bản sao đầy đủ Payment hoặc Order. Nếu Payment thành công nhưng Inventory EXPIRED, mỗi service vẫn giữ lịch sử riêng; Order/Saga tổng hợp và quyết định compensation.
+Inventory's reservation is not a complete copy of Payment or Order. If Payment succeeds after Inventory `EXPIRED`, each service keeps its own history; Order/Saga aggregates and decides compensation.
 
-### 5.2. Resource ID không phải mã hiển thị
+### 5.2. Resource IDs are not display codes
 
-Một SKU biến thể, seatId và productId có thể khác nhau. Không tự đoán “productId = inventorySku”. API Reserve cần nhận ID do owner công bố hoặc có bước mapping hợp lệ, cùng kiểm tra tenant/warehouse khi cần.
+A SKU variant, `seatId`, and `productId` may differ. Never assume `productId = inventorySku`. Reserve APIs should accept owner-published IDs or perform proper mapping, checking tenant/warehouse as needed.
 
-## 6. State machine và trạng thái cuối
+## 6. State machine and terminal states
 
 ~~~text
                    request
@@ -180,42 +180,42 @@ Một SKU biến thể, seatId và productId có thể khác nhau. Không tự �
                  CONFIRMED EXPIRED RELEASED
 ~~~
 
-ACTIVE là trạng thái giữ chỗ đã được lưu. CONFIRMED, EXPIRED, RELEASED thường là **terminal states của reservation**. Sau khi CONFIRMED, nghiệp vụ muốn trả hàng/hủy vé là workflow cancel/refund khác; không âm thầm đổi CONFIRMED trở lại ACTIVE.
+`ACTIVE` is a persisted hold. `CONFIRMED`, `EXPIRED`, and `RELEASED` are typically **terminal states of the reservation**. After `CONFIRMED`, returns or ticket cancellations belong to a separate cancel/refund workflow; never silently revert `CONFIRMED` back to `ACTIVE`.
 
-### 6.1. Bảng chuyển trạng thái
+### 6.1. State transition table
 
-| State cũ | Lệnh | Điều kiện | State mới | Hiệu ứng |
+| Old State | Command | Precondition | New State | Effect |
 | --- | --- | --- | --- | --- |
-| Không có | Reserve | Còn capacity, key hợp lệ | ACTIVE | Tăng held |
-| Không có | Reserve | Hết capacity | REJECTED/error | Không giữ |
-| ACTIVE | Confirm | Còn hạn, đúng operation/owner | CONFIRMED | Held → Allocated |
-| ACTIVE | Release | Có quyền, chưa terminal | RELEASED | Giảm held |
-| ACTIVE | Expire | Deadline đã đến | EXPIRED | Giảm held |
-| ACTIVE | Extend | Còn hạn, có quyền, chưa vượt policy | ACTIVE | Tăng expiresAt/version |
-| CONFIRMED | Confirm lặp | Cùng logical operation | CONFIRMED | Trả kết quả đã lưu, không ghi lặp |
-| EXPIRED | Confirm | Bất kể callback muộn | EXPIRED | Không được cấp lại resource cũ |
-| RELEASED | Confirm | Đã giải phóng | RELEASED | Không được xác nhận |
-| CONFIRMED | Release | Tùy contract | Thường cần cancel workflow | Không đơn giản giảm held |
+| None | Reserve | Capacity available, valid key | `ACTIVE` | Increment held |
+| None | Reserve | Insufficient capacity | `REJECTED`/error | No hold created |
+| `ACTIVE` | Confirm | Unexpired, matching operation/owner | `CONFIRMED` | Held → Allocated |
+| `ACTIVE` | Release | Authorized, not terminal | `RELEASED` | Decrement held |
+| `ACTIVE` | Expire | Deadline reached | `EXPIRED` | Decrement held |
+| `ACTIVE` | Extend | Unexpired, authorized, within policy | `ACTIVE` | Advance `expiresAt`/version |
+| `CONFIRMED` | Duplicate Confirm | Same logical operation | `CONFIRMED` | Return stored outcome, no double write |
+| `EXPIRED` | Confirm | Regardless of late callback | `EXPIRED` | Must not reallocate old resource |
+| `RELEASED` | Confirm | Already released | `RELEASED` | Must not confirm |
+| `CONFIRMED` | Release | Per contract | Usually needs cancel workflow | Never simply decrement held |
 
-### 6.2. Một transition terminal phải thắng
+### 6.2. One terminal transition must win
 
-Nếu Confirm và Expire đều thấy ACTIVE, chỉ một được chuyển sang terminal và cập nhật capacity. Phải bảo vệ tại local transaction/data owner, không ở application memory. Nếu event được giao trùng, terminal transition không xảy ra lần hai.
+If Confirm and Expire both observe `ACTIVE`, only one may transition to a terminal state and update capacity. Enforce this in the local transaction at the data owner, not in application memory. When events redeliver, terminal transitions never fire twice.
 
-### 6.3. Trạng thái trung gian
+### 6.3. Intermediate states
 
-Một số workflow cần CONFIRMING hoặc PROCESSING khi việc confirm liên quan một tác vụ không hoàn tất ngay. Khi đó contract phải nêu:
+Some workflows need `CONFIRMING` or `PROCESSING` when confirmation involves non-instant work. Contracts must specify:
 
-- Ai là owner của trạng thái trung gian?
-- Deadline của trạng thái trung gian có giống expiresAt không?
-- Nếu process crash, ai nhận lại operation?
-- Caller nhận 202 hay một kết quả terminal?
-- Điều kiện gì cho phép hủy/khôi phục?
+- Who owns the intermediate state?
+- Does the intermediate state's deadline match `expiresAt`?
+- If the process crashes, who resumes the operation?
+- Does the caller receive 202 or a terminal result?
+- Under what conditions can it be cancelled/recovered?
 
-Tránh trạng thái trung gian không có tiến trình recovery, khiến giữ chỗ tồn tại vô hạn.
+Avoid intermediate states without recovery processes, which leave holds dangling indefinitely.
 
-## 7. Invariant không cấp phát vượt capacity
+## 7. Capacity invariant: never over-allocate
 
-Lấy resource dạng số lượng:
+For quantitative resources:
 
 ~~~text
 totalCapacity
@@ -229,44 +229,44 @@ allocatedCount >= 0
 heldCount + allocatedCount <= totalCapacity
 ~~~
 
-Khi Reserve quantity=q: heldCount += q. Khi Confirm: heldCount -= q; allocatedCount += q. Khi Expire/Release: heldCount -= q. Chỉ một transition được áp dụng cho mỗi reservation; confirm lặp không tăng allocatedCount lần hai.
+On `Reserve(quantity=q)`: `heldCount += q`. On `Confirm`: `heldCount -= q; allocatedCount += q`. On `Expire`/`Release`: `heldCount -= q`. Only one terminal transition applies per reservation; duplicate confirms never increment `allocatedCount` twice.
 
-### 7.1. Ví dụ capacity=2
+### 7.1. Example with `capacity=2`
 
 ~~~text
 T0: total=2, held=0, allocated=0, available=2
 
-A Reserve 1:
+A Reserves 1:
     held=1, allocated=0, available=1
 
-B Reserve 1:
+B Reserves 1:
     held=2, allocated=0, available=0
 
-C Reserve 1:
+C Reserves 1:
     rejected
 
-A Confirm:
+A Confirms:
     held=1, allocated=1, available=0
 
-B Expire:
+B Expires:
     held=0, allocated=1, available=1
 ~~~
 
-Một request C có thể thử lại sau khi B được release. Không thể coi resource đã sẵn ngay khi đồng hồ client hiển thị 0 nếu state transition chưa được thực hiện một cách nhất quán.
+Request C can retry once B is released. Never consider capacity available simply because a client countdown hit zero if the consistent state transition has not committed yet.
 
-### 7.2. Race đọc–ghi không điều kiện
+### 7.2. Unconditional read–write race
 
 ~~~text
-A đọc available=1
-B đọc available=1
-A INSERT reservation ACTIVE q=1
-B INSERT reservation ACTIVE q=1
+A reads available=1
+B reads available=1
+A INSERTS reservation ACTIVE q=1
+B INSERTS reservation ACTIVE q=1
 => oversell
 ~~~
 
-Cả hai request có thể xảy ra trên các replicas khác nhau. Cần atomic conditional write, row lock/version hoặc constraint tại owner datastore.
+Both requests can hit different replicas. Use atomic conditional writes, row locks/versions, or datastore constraints at the owner.
 
-### 7.3. SQL minh họa
+### 7.3. Illustrative SQL
 
 ~~~sql
 CREATE TABLE resource_capacity (
@@ -281,7 +281,7 @@ CREATE TABLE resource_capacity (
 );
 ~~~
 
-Conditional UPDATE:
+Conditional `UPDATE`:
 
 ~~~sql
 UPDATE resource_capacity
@@ -291,9 +291,9 @@ WHERE resource_id = :resource_id
   AND total_capacity - held_count - allocated_count >= :qty;
 ~~~
 
-Nếu affectedRows=1, nguồn dữ liệu cho phép hold. Nếu affectedRows=0, service kiểm tra thiếu resource, không đủ capacity hoặc input không hợp lệ theo contract. **UPDATE capacity và INSERT reservation phải trong cùng transaction**.
+If `affectedRows=1`, the datastore granted the hold. If `affectedRows=0`, the service checks for missing resource, insufficient capacity, or invalid input per contract. **`UPDATE capacity` and `INSERT reservation` must share the same transaction.**
 
-### 7.4. Bảng reservation
+### 7.4. Reservation table
 
 ~~~sql
 CREATE TABLE reservations (
@@ -313,23 +313,23 @@ CREATE TABLE reservations (
 );
 ~~~
 
-Đây là schema minh họa; syntax/transaction isolation và index thực tế tùy database. Cần index (state, expires_at), policy audit/retention và cơ chế kiểm uniqueness của idempotency key cả khi request đồng thời.
+This is an illustrative schema; syntax, isolation, and indexes depend on the database. Add indexes on `(state, expires_at)`, audit/retention policies, and concurrency-safe idempotency key checks.
 
-## 8. Atomicity giữa reservation và counters
+## 8. Atomicity between reservations and counters
 
-Phản mẫu:
+Anti-pattern:
 
 ~~~text
 Transaction 1:
   UPDATE state ACTIVE → CONFIRMED
   COMMIT
-Process crash
+Process crashes
 Transaction 2:
   UPDATE held--, allocated++
-  chưa xảy ra
+  never happens
 ~~~
 
-Kết quả state và counters lệch. Thiết kế đơn giản nhất là cùng local transaction:
+State and counters diverge. The cleanest design uses one local transaction:
 
 ~~~text
 BEGIN
@@ -341,11 +341,11 @@ BEGIN
 COMMIT
 ~~~
 
-Khi nhiều resource rows cùng được khóa, tuân theo thứ tự ổn định (ví dụ resourceId tăng dần) để giảm deadlock. Nếu transaction deadlock hoặc rollback, retry với cùng logical operation ID và giới hạn phù hợp.
+When locking multiple resource rows, lock in a deterministic order (e.g., ascending `resourceId`) to reduce deadlocks. On deadlock or rollback, retry with the same logical operation ID within bounded attempts.
 
-### 8.1. Có thể dùng optimistic concurrency
+### 8.1. Optimistic concurrency can be used
 
-Ví dụ chuyển ACTIVE → CONFIRMED:
+Example transition `ACTIVE` → `CONFIRMED`:
 
 ~~~sql
 UPDATE reservations
@@ -357,66 +357,66 @@ WHERE reservation_id = :id
   AND expires_at > CURRENT_TIMESTAMP;
 ~~~
 
-Nếu affectedRows=0, không được suy ngay là expiry; reservation có thể đã CONFIRMED bởi retry khác, đã RELEASED, hoặc version khác. Cần đọc lại outcome. Việc chuyển counters cũng phải atomic với state transition.
+If `affectedRows=0`, do not immediately assume expiry; the reservation might already be `CONFIRMED` by another retry, `RELEASED`, or modified version. Read the actual outcome. Counter updates must remain atomic with the state transition.
 
-### 8.2. Row lock và thời gian
+### 8.2. Row locks and time
 
-Có thể dùng SELECT ... FOR UPDATE rồi đọc CURRENT_TIMESTAMP/database clock trong transaction. Cần chọn chính xác thời điểm so sánh thời gian; một số database định nghĩa CURRENT_TIMESTAMP tại đầu transaction, số khác có biến thể lấy giờ tại statement. Nếu yêu cầu chặt về deadline, kiểm semantics thực tế của database và triển khai.
+You can use `SELECT ... FOR UPDATE` and read `CURRENT_TIMESTAMP`/database clock inside the transaction. Know exact timestamp semantics: some databases evaluate `CURRENT_TIMESTAMP` at transaction start, others offer statement-level variants. Verify actual database semantics when deadlines are strict.
 
-### 8.3. Unique seat thay cho counter
+### 8.3. Unique seat constraint instead of counters
 
-Với ghế độc quyền, có thể dùng constraint ngăn hai booking CONFIRMED cùng seat, hoặc một bản ghi seat state/version được cập nhật có điều kiện. Không phải mọi resource cần held_count; chọn mô hình dễ chứng minh invariant nhất.
+For exclusive seats, a unique constraint can prevent two `CONFIRMED` bookings on the same seat, or a seat state/version row can be conditionally updated. Not every resource needs `held_count`; pick the model that proves the invariant most cleanly.
 
-## 9. Thời gian hết hạn là quy tắc nghiệp vụ
+## 9. Expiration is a business rule
 
 ~~~text
 createdAt = 09:00:00 UTC
 expiresAt = 09:10:00 UTC
-TTL = 10 phút
+TTL = 10 minutes
 ~~~
 
-Contract cần trả lời:
+Contracts must specify:
 
-- Confirm được phép khi serverNow < expiresAt, hay <=?
-- Nếu request tới lúc 09:09:59 nhưng transaction tới bước commit sau 09:10, ai thắng?
-- Expiry worker chạy muộn có làm reservation còn hợp lệ không?
-- Client có quyền yêu cầu TTL riêng không? Giới hạn bao nhiêu?
-- Có thể gia hạn hay không và tối đa mấy lần?
-- Nếu có nhiều resources với TTL khác nhau, toàn checkout phải theo deadline nào?
+- Is Confirm allowed when `serverNow < expiresAt`, or `<=`?
+- If a request arrives at 09:09:59 yet commits after 09:10, which wins?
+- Does a delayed expiry worker leave the reservation valid?
+- Can clients request custom TTLs? Up to what limit?
+- Are extensions allowed, and how many times?
+- If multiple resources have different TTLs, which deadline governs checkout?
 
-Một chính sách nhất quán có thể là **chỉ chuyển ACTIVE → CONFIRMED khi nguồn thời gian được owner xác nhận là trước expiresAt tại thời điểm kiểm tra transition**. Nếu hết hạn, không được hồi sinh quyền giữ cũ khi callback thanh toán tới muộn.
+A consistent policy is **only allowing `ACTIVE` → `CONFIRMED` when the owner's authoritative clock is before `expiresAt` at transition check time**. Once expired, never resurrect an old hold when a late payment callback arrives.
 
-### 9.1. Server clock là authority
+### 9.1. Server clock is the authority
 
-Không tin timestamp do browser/mobile cung cấp để quyết định quyền giữ. Tránh mỗi JVM tự quyết khác nhau do clock skew. Có thể dùng database time authority trong local transaction, đồng bộ NTP và ghi UTC timestamp cho audit.
+Never trust browser/mobile timestamps to decide hold validity. Avoid independent JVM clock drift decisions. Use database time authority inside local transactions, NTP synchronization, and UTC timestamps for audits.
 
-Monotonic clock phù hợp đo duration trong một process; giá trị monotonic của hai process không tự so sánh xuyên máy. expiresAt lưu bền phải có format/timezone và precision rõ.
+Monotonic clocks work for measuring durations inside a single process; monotonic values from two processes cannot be compared across machines. Persisted `expiresAt` needs explicit format, timezone, and precision.
 
 ### 9.2. Cleanup lag
 
-Expiry worker chỉ chạy mỗi 30 giây thì R có thể vượt expiresAt 20 giây trước khi bị đánh dấu EXPIRED. Quyền confirm **đã hết theo contract**, dù heldCount chưa giảm. Đây là tình trạng capacity bị giữ dư tạm thời, không phải lý do được phép xác nhận muộn.
+If an expiry worker runs every 30 seconds, `R` can sit 20 seconds past `expiresAt` before being marked `EXPIRED`. Confirm eligibility **already ended per contract**, even though `heldCount` has not decremented yet. This is temporary capacity retention, never grounds for late confirmation.
 
-Nếu cần trả lại resource nhanh, có thể quét thường hơn, làm cleanup opportunistic trên đường Reserve hoặc dùng deadline jobs; vẫn phải giữ invariant và atomic state transition.
+To reclaim capacity faster, scan more frequently, clean up opportunistically during `Reserve`, or use deadline jobs—always preserving invariants and atomic transitions.
 
-### 9.3. Không đánh đồng Redis TTL với business expire
+### 9.3. Do not equate Redis TTL with business expiration
 
-Một Redis key tự biến mất không bảo đảm transaction đồng thời giảm heldCount ở PostgreSQL. Eviction/failure cũng khác expiry nghiệp vụ. Để dùng Redis làm owner, cần atomic scripts/transactions, persistence, failure/replication semantics, audit và reconciliation phù hợp. Với mô hình cần chống oversell và chứng cứ terminal, lưu reservation trong database owner thường dễ lý giải hơn.
+A Redis key disappearing does not atomically decrement `heldCount` in PostgreSQL. Eviction or failover also differs from business expiration. Using Redis as the owner requires atomic scripts/transactions, persistence, well-understood replication/failure semantics, auditing, and reconciliation. When preventing overselling and retaining terminal evidence, storing reservations in the owning database is usually easier to reason about.
 
-## 10. Race Confirm–Expire
+## 10. Confirm–Expire race
 
-Ví dụ:
+Example:
 
 ~~~text
 Reservation R ACTIVE, expiresAt=10:00:00
 
-09:59:59.900  Confirm worker nhận lệnh
-10:00:00.010  Expiry worker tìm thấy R quá hạn
-10:00:00.030  Hai worker tranh cập nhật R
+09:59:59.900  Confirm worker receives command
+10:00:00.010  Expiry worker finds R overdue
+10:00:00.030  Both workers contend to update R
 ~~~
 
-Hai worker không được mỗi người quyết định từ snapshot riêng rồi ghi đè. Nếu Confirm thắng trước deadline theo rule, R → CONFIRMED. Nếu Expire thắng hoặc deadline không còn hợp lệ, R → EXPIRED. **Chỉ một terminal transition được commit**, counters khớp terminal state.
+Neither worker may decide from a private snapshot and overwrite. If Confirm wins before deadline per rule, `R` → `CONFIRMED`. If Expire wins or deadline is invalid, `R` → `EXPIRED`. **Only one terminal transition commits**, and counters match that terminal state.
 
-### 10.1. Pseudocode transaction
+### 10.1. Transaction pseudocode
 
 ~~~text
 BEGIN
@@ -445,55 +445,55 @@ COMMIT
 return confirmed outcome
 ~~~
 
-Trong implementation thật, các nhánh phải thực hiện transaction và mapping lỗi đúng. Không ném unchecked exception trước khi commit ở nhánh đã cập nhật EXPIRED nếu Spring transaction policy sẽ rollback.
+In real implementations, each branch must commit cleanly and map results accurately. Never throw an unchecked exception after updating `EXPIRED` if Spring's default `@Transactional` rollback rule will undo the cleanup.
 
-### 10.2. Race Release–Expire
+### 10.2. Release–Expire race
 
-Khi người dùng cancel cùng lúc sweeper expire, cả hai muốn giảm heldCount. Chỉ một transition ACTIVE → RELEASED/EXPIRED thành công. Lệnh còn lại đọc terminal state, không giảm lần hai.
+When a user cancels just as the expiry sweeper runs, both try to decrement `heldCount`. Only one transition (`ACTIVE` → `RELEASED`/`EXPIRED`) succeeds. The second sees a terminal state and does not decrement twice.
 
-### 10.3. Race Confirm–Confirm
+### 10.3. Confirm–Confirm race
 
-Hai retry từ cùng operation qua hai replicas phải cho một allocation effect. Một transaction chuyển state; request sau nhận kết quả cũ theo idempotency policy. Nếu confirm từ một order khác, phải từ chối.
+Two retries of the same operation across two replicas must produce one allocation effect. One transaction transitions state; the other receives the stored outcome per idempotency policy. A confirm from a different order must be rejected.
 
-### 10.4. Race Extend–Expire
+### 10.4. Extend–Expire race
 
-Nếu renew đến sau deadline, không gia hạn. Khi cả hai cạnh tranh, check state/time/version tại owner. Không phụ thuộc countdown hiển thị trên client.
+If a renewal arrives after the deadline, reject it. When both compete, check state/time/version at the owner. Never rely on client-side countdown timers.
 
-## 11. Gia hạn reservation có giới hạn
+## 11. Bounded reservation extensions
 
-Ví dụ người dùng phải qua 3-D Secure, xác minh danh tính hoặc quá trình checkout đặc biệt.
+For example, when a user goes through 3-D Secure, identity verification, or special checkout steps.
 
-Một API Extend/Renew nên có:
+An `Extend`/`Renew` API should enforce:
 
-- Owner/principal có quyền.
-- State vẫn ACTIVE và chưa hết hạn.
-- Số lần gia hạn và maximum lifetime.
-- Rule tính expiresAt mới, không vượt maxDeadline.
-- Version/idempotency để xử lý hai renew đồng thời.
+- Authorized owner/principal.
+- State still `ACTIVE` and unexpired.
+- Maximum renewal count and maximum total lifetime.
+- New `expiresAt` calculation never exceeding `maxDeadline`.
+- Version/idempotency to handle concurrent renewals.
 - Audit reason (3DS, manual approval, support intervention).
-- Thông báo expiresAt mới cho client.
+- Returning the new `expiresAt` to the client.
 
-TTL quá dài khóa tài nguyên dù khách đã bỏ dở; TTL quá ngắn làm payment thành công nhưng confirmation fail. Chính sách nên dựa trên thời gian checkout thực tế, tỷ lệ abandoned và mức khan hiếm tài nguyên.
+Overly long TTLs lock capacity for abandoned carts; overly short TTLs cause payments to succeed while confirmations fail. Base policies on actual checkout duration, abandonment rates, and resource scarcity.
 
-### 11.1. Không gia hạn vô hạn từ client
+### 11.1. Never allow unbounded client extensions
 
-Không cho client tự gửi expiresAt rất xa hoặc mỗi request GET vô tình kéo dài phiên giữ. Nếu tự động gia hạn, phải có hạn mức và dấu hiệu người dùng thực sự còn tham gia quy trình.
+Never let clients submit arbitrarily distant `expiresAt` values or allow `GET` requests to silently extend holds. Automatic extensions must be capped and tied to proof the user is still active in the flow.
 
-### 11.2. Gia hạn một group
+### 11.2. Extending a group
 
-Một checkout giữ Inventory, Delivery Slot và Promotion quota có TTL khác nhau. Gia hạn Inventory không tự gia hạn voucher. Coordinator cần theo dõi **deadline sớm nhất của các holds bắt buộc** hoặc dùng một chính sách orchestration rõ.
+A checkout may hold Inventory, a Delivery Slot, and a Promotion quota with different TTLs. Extending Inventory does not automatically extend the voucher. The coordinator must track **the earliest deadline among mandatory holds** or apply a clear orchestration policy.
 
-## 12. Idempotency cho Reserve, Confirm và Release
+## 12. Idempotency for Reserve, Confirm, and Release
 
-Trong hệ thống phân tán, request có thể gửi lại vì:
+In distributed systems, requests resend because:
 
-- Client mất kết nối.
-- Gateway/SDK retry có kiểm soát.
-- Broker giao message ít nhất một lần.
-- Worker restart trước khi ack.
-- Caller nhận timeout dù state đã commit.
+- Clients lose connectivity.
+- Gateways/SDKs perform controlled retries.
+- Brokers deliver messages at least once.
+- Workers restart before acknowledging.
+- Callers time out even after state committed.
 
-Idempotency key/operation ID phải giúp provider nhận ra **cùng một logical action**.
+Idempotency keys / operation IDs allow providers to recognize **the same logical action**.
 
 ### 12.1. Reserve API
 
@@ -522,11 +522,11 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu hai request cùng key đến đồng thời, unique constraint/transaction phải chặn việc tạo hai holds. Khi key tồn tại:
+If two requests with the same key arrive concurrently, unique constraints/transactions must prevent creating two holds. When the key already exists:
 
-- Same logical payload: trả record/kết quả hợp lệ theo contract.
-- Different payload: 409 conflict.
-- Key đã hết thời gian retention: rule xử lý retry muộn phải rõ để không tạo một hold trùng bất ngờ.
+- Same logical payload: return the valid stored record/result per contract.
+- Different payload: 409 Conflict.
+- Key past retention window: late-retry rules must prevent silently creating a duplicate hold.
 
 ### 12.2. Confirm API
 
@@ -540,7 +540,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu confirm đã thành công từ cùng operation, request lặp trả terminal outcome chứ không tăng allocatedCount. Nếu reservation đã EXPIRED, trả conflict/expired; không coi lệnh retry là lý do phục hồi R.
+If confirm already succeeded for the same operation, duplicate requests return the terminal outcome without incrementing `allocatedCount`. If the reservation is `EXPIRED`, return conflict/expired; never treat a retry as a reason to revive `R`.
 
 ### 12.3. Release API
 
@@ -549,13 +549,13 @@ POST /v1/reservations/res-772/release
 Idempotency-Key: ord-101-release-v1
 ~~~
 
-Release lặp không giảm heldCount hai lần. Nếu đã CONFIRMED, endpoint có thể từ chối và hướng dẫn cancel allocation workflow khác. Nếu đã EXPIRED, có thể trả kết quả “đã không còn giữ” theo contract nhưng giữ nguyên trạng thái terminal/audit.
+Duplicate releases must not decrement `heldCount` twice. If already `CONFIRMED`, the endpoint may reject and direct callers to a separate allocation-cancellation workflow. If `EXPIRED`, it may return "already no longer held" per contract while preserving terminal state and audit history.
 
 ### 12.4. Idempotency scope
 
-Cần xác định tenant + operation type + key, payload fingerprint, trạng thái IN_PROGRESS/COMPLETED, transaction uniqueness và retention. Không dựa vào header đơn thuần; phải thực thi tại owner.
+Define tenant + operation type + key, payload fingerprint, `IN_PROGRESS`/`COMPLETED` status, transactional uniqueness, and retention. Never rely on headers alone; enforce at the owner.
 
-## 13. Sơ đồ Saga/TCC: Reserve → Payment → Confirm
+## 13. Saga/TCC flow: Reserve → Payment → Confirm
 
 ~~~text
 Order Coordinator        Inventory Owner          Payment Owner
@@ -573,15 +573,15 @@ Order Coordinator        Inventory Owner          Payment Owner
         +---- Publish domain events                      |
 ~~~
 
-Đây là thứ tự minh họa, không phải workflow đúng cho mọi payment provider. Trong thực tế có thể authorize trước, reserve trước, capture sau hoặc kết hợp các bước. Mỗi thứ tự có failure window và compensation riêng.
+This sequence is illustrative, not universal across every payment provider. Real flows may authorize first, reserve first, capture later, or combine steps. Every ordering brings distinct failure windows and compensations.
 
-### 13.1. TCC và Saga khác 2PC database
+### 13.1. TCC and Saga differ from database 2PC
 
-Try/Reserve đặt quyền tạm; Confirm chuyển sang cuối; Cancel giải phóng. Nó giống phong cách **Try–Confirm–Cancel (TCC)**. Đây là business protocol với local transactions, không mặc nhiên là hai-phase commit ACID trên toàn bộ các database.
+Try/Reserve acquires a temporary hold; Confirm finalizes; Cancel releases. This mirrors **Try–Confirm–Cancel (TCC)**. It is a business protocol built on local transactions, not ACID two-phase commit across all databases.
 
-Saga có thể bao gồm những service không hỗ trợ chuẩn TCC: Payment authorize/void/capture/refund, Inventory reserve/confirm/release, Order state transitions. Coordinator cần mô hình hóa từng capability.
+A Saga can include services without native TCC support: Payment authorize/void/capture/refund, Inventory reserve/confirm/release, and Order state transitions. The coordinator models each capability explicitly.
 
-### 13.2. Trường hợp Payment FAILED
+### 13.2. Payment `FAILED` case
 
 ~~~text
 Inventory R ACTIVE
@@ -592,48 +592,48 @@ Coordinator:
   On Release timeout: query state/retry idempotently
 ~~~
 
-Không tuyên bố reservation đã được release chỉ vì đã gửi command. Nếu release không thể thực hiện, expiry worker và reconciliation sẽ cần xử lý.
+Never mark a reservation released merely because the command was sent. If release fails, expiry workers and reconciliation must clean up.
 
-### 13.3. Trường hợp Payment thành công nhưng Confirm không được
+### 13.3. Payment succeeds, but Confirm fails
 
-Có thể Payment đã AUTHORIZED hoặc CAPTURED, nhưng Inventory R đã EXPIRED và capacity được cấp cho R2.
+Payment may be `AUTHORIZED` or `CAPTURED`, yet Inventory `R` already `EXPIRED` and capacity was allocated to `R2`.
 
-**Không được confirm R cũ bằng cách bỏ qua expiry.** Các tùy chọn tùy nghiệp vụ:
+**Never confirm stale `R` by ignoring expiration.** Business-dependent options:
 
-- Void authorization nếu chưa capture.
-- Refund nếu đã capture và chính sách yêu cầu.
-- Tạo reservation mới nếu còn capacity, chỉ sau khi đã có quyết định nghiệp vụ/chấp thuận phù hợp.
-- Đưa Order sang COMPENSATION_PENDING/RECONCILIATION nếu outcome chưa rõ.
-- Thông báo đúng trạng thái cho người dùng; không hứa đã có hàng/ghế khi không có confirm.
+- Void authorization if not yet captured.
+- Refund if captured and policy requires.
+- Create a new reservation if capacity remains, only after an explicit business decision/approval.
+- Move Order to `COMPENSATION_PENDING`/`RECONCILIATION` if outcome is unclear.
+- Communicate accurate status to the user; never promise stock/seats without confirmation.
 
-### 13.4. Không có thứ tự thần kỳ tránh hết lỗi
+### 13.4. No magic ordering avoids all failures
 
-Capture trước Confirm gây nguy cơ “đã thu tiền nhưng hết hàng”. Confirm trước Capture gây nguy cơ “đã phân bổ nhưng không thu tiền”. Saga cần bước bù trừ, state machine và recovery cho cả hai đường.
+Capturing before Confirm risks "charged customer, but out of stock." Confirming before Capture risks "allocated stock, but failed to collect payment." Sagas need compensations, state machines, and recovery for both paths.
 
-## 14. Timeout chưa chắc là thất bại
+## 14. Timeouts do not prove failure
 
 ~~~text
 Order ---- Confirm(R) ----> Inventory
                             |
                             +-- COMMIT state=CONFIRMED
                             |
-                            X response mất
-Order thấy timeout
+                            X response lost
+Order sees timeout
 ~~~
 
-Order không biết chắc Confirm đã fail. Nếu gửi lệnh Reserve mới hoặc tự gắn EXPIRED, có thể sai. Cần:
+Order does not know whether Confirm failed. Issuing a new `Reserve` or unilaterally marking `EXPIRED` can be wrong. Do this instead:
 
-1. Lưu operation ID trước khi gửi.
-2. Query reservation status sau timeout.
-3. Retry với **cùng** confirm operation key nếu trạng thái chưa xác định và còn hợp lệ.
-4. Kiểm terminal outcome theo Inventory source of truth.
-5. Đối soát Payment/Order để hoàn tất workflow.
+1. Persist the operation ID before sending.
+2. Query reservation status after timeout.
+3. Retry with **the same** confirm operation key if status is undetermined and still valid.
+4. Check terminal outcome against Inventory's source of truth.
+5. Reconcile Payment/Order to complete the workflow.
 
-### 14.1. Payment timeout tương tự nhưng nguy hiểm hơn
+### 14.1. Payment timeouts are similar, but riskier
 
-Gateway thanh toán có thể đã charge/authorize tiền trước khi response mất. Không được tạo payment mới bằng key mới chỉ để “thử lại”. Tra cứu operation/webhook/provider statement hoặc quy trình đối soát.
+A payment gateway may have charged/authorized funds before the response was lost. Never create a new payment with a fresh key just to "retry." Query operation status, webhooks, provider statements, or reconciliation workflows.
 
-### 14.2. Những trạng thái Order có thể cần
+### 14.2. Order states you may need
 
 ~~~text
 WAITING_RESERVATION
@@ -648,21 +648,21 @@ CANCELLED_FINAL
 FAILED_FINAL
 ~~~
 
-Tên trạng thái chỉ minh họa. Quan trọng là có chỗ lưu **UNKNOWN** và một next action để worker recovery, không ép mọi timeout thành FAILED.
+State names are illustrative. What matters is having a place to record **`UNKNOWN`** and a next action for recovery workers, instead of forcing every timeout to `FAILED`.
 
-## 15. Eventual consistency và transactional outbox
+## 15. Eventual consistency and transactional outbox
 
-Một tình huống:
+Scenario:
 
 ~~~text
 Inventory transaction:
   R ACTIVE → CONFIRMED
   COMMIT
 
-Process crash before sending ReservationConfirmed event.
+Process crashes before sending ReservationConfirmed event.
 ~~~
 
-Nếu Order chỉ chờ broker event, nó có thể treo dù Inventory đã confirm. Dùng **transactional outbox**:
+If Order relies solely on broker events, it can stall even though Inventory confirmed. Use **transactional outbox**:
 
 ~~~text
 Local Inventory DB transaction
@@ -674,10 +674,10 @@ Local Inventory DB transaction
               |
 Outbox relay → Message Broker → Order consumer
                                      |
-                                dedupe/check version
+                                dedup/check version
 ~~~
 
-State change và ý định phát event nằm cùng local transaction. Relay có thể gửi event nhiều lần nếu crash sau publish nhưng trước mark-sent, vì vậy consumer vẫn phải idempotent.
+State mutation and publish intent share one local transaction. The relay may emit duplicates if it crashes after publishing and before marking sent, so consumers must remain idempotent.
 
 ### 15.1. Event envelope
 
@@ -694,19 +694,19 @@ State change và ý định phát event nằm cùng local transaction. Relay có
 }
 ~~~
 
-Event không phải nguồn sự thật duy nhất; owner DB giữ record terminal. Khi nhận event bất đồng thứ tự, consumer có thể dùng aggregateVersion và trạng thái của mình, hoặc query owner để làm rõ.
+Events are not the sole source of truth; the owner DB holds the terminal record. When receiving out-of-order events, consumers use `aggregateVersion` and their own state, or query the owner for clarity.
 
-### 15.2. Out-of-order message
+### 15.2. Out-of-order messages
 
-ReservationCreated v1, ReservationExtended v2, ReservationConfirmed v3 có thể đến consumer không đúng thứ tự tùy broker/retry/replay. Không cho sự kiện Created v1 đến muộn ghi đè state Confirmed v3. Không dựa hoàn toàn vào “last message wins”.
+`ReservationCreated` v1, `ReservationExtended` v2, and `ReservationConfirmed` v3 can arrive out of order due to broker behavior, retries, or replays. Never let a late `Created` v1 overwrite `Confirmed` v3. Never rely blindly on "last message wins."
 
-### 15.3. Exactly once ở mức hiệu ứng
+### 15.3. Effect-level exactly once
 
-Broker delivery nhiều khi chỉ bảo đảm at-least-once trong một phạm vi; hiệu ứng nghiệp vụ “chỉ phân bổ một lần” phải được bảo vệ bằng state transition, unique constraints/idempotency. Không suy ra một hệ thống toàn cục exactly-once chỉ từ việc dùng outbox.
+Brokers often provide only at-least-once delivery within a scope; the business effect "allocated once" must be protected by state transitions, unique constraints, and idempotency. Never infer system-wide exactly-once purely from using an outbox.
 
-## 16. Expiry worker và cleanup
+## 16. Expiry workers and cleanup
 
-Worker quét reservation ACTIVE có expiresAt <= now:
+A worker scans `ACTIVE` reservations where `expiresAt <= now`:
 
 ~~~text
 Every interval:
@@ -718,46 +718,46 @@ Every interval:
   commit
 ~~~
 
-### 16.1. Hai workers không được release hai lần
+### 16.1. Two workers must never release twice
 
-Nếu A và B cùng chọn R, chỉ một worker được thực hiện transition. Có thể dùng row lock, SELECT FOR UPDATE SKIP LOCKED (nếu DB hỗ trợ), conditional UPDATE hoặc queue lease/fencing phù hợp. Local synchronized không bảo vệ xuyên replicas.
+If A and B both select `R`, only one worker may perform the transition. Use row locks, `SELECT FOR UPDATE SKIP LOCKED` (if supported by the DB), conditional `UPDATE`s, or appropriate queue leases/fencing. Local `synchronized` blocks do not protect across replicas.
 
-### 16.2. Cleanup theo batch
+### 16.2. Batched cleanup
 
-Cần index trên state/expiresAt, batch size giới hạn, transaction ngắn, tránh long-running table locks. Theo dõi backlog và thời gian trễ. Với hotspot lớn, cần partition/sharding/worker coordination phù hợp.
+Index on `(state, expiresAt)`, bound batch sizes, keep transactions short, and avoid long table locks. Monitor backlog and lag. For heavy hotspots, apply appropriate partitioning/sharding/worker coordination.
 
-### 16.3. Opportunistic expire
+### 16.3. Opportunistic expiration
 
-Khi Reserve mới tìm thấy resource bị giữ bởi overdue reservations, owner có thể dọn expired records trước admission check trong cùng quy tắc transaction. Cách này cải thiện khả dụng nhưng phải tránh full scan/lock quá nhiều và vẫn bảo toàn invariant.
+When a new `Reserve` discovers capacity held by overdue reservations, the owner can expire those records before its admission check within the same transactional rules. This improves availability, provided full scans/excessive locks are avoided and invariants remain intact.
 
 ### 16.4. Retention
 
-Không nên xóa toàn bộ bản ghi ngay khi hết hạn nếu cần đối soát payment hoặc trả lời retry muộn. Có thể lưu terminal record theo retention rồi archive/delete có kiểm soát.
+Never delete records immediately upon expiry if needed for payment reconciliation or late retries. Retain terminal records per policy, then archive or purge safely.
 
-## 17. Fencing token và tác vụ cũ tới muộn
+## 17. Fencing tokens and stale delayed tasks
 
-Với tài nguyên như GPU lease hoặc độc quyền xử lý job, có tình huống:
+For resources like GPU leases or exclusive job processing:
 
 ~~~text
-Worker A giữ lease epoch=41.
-A bị pause lâu.
-Lease hết hạn.
-Worker B được cấp lease epoch=42 và bắt đầu xử lý.
-A tỉnh dậy, gửi write với epoch=41.
+Worker A holds lease epoch=41.
+A pauses for a long time.
+Lease expires.
+Worker B receives lease epoch=42 and starts processing.
+A wakes up and sends a write with epoch=41.
 ~~~
 
-Nếu storage/resource chỉ tin rằng A *từng* có lease, lệnh cũ có thể ghi đè B. **Fencing token tăng đơn điệu** cho mỗi lần cấp quyền và receiver kiểm token là một cách chặn.
+If storage/resource only checks whether A *once* held a lease, the stale command overwrites B. **Monotonically increasing fencing tokens** per grant, validated by the receiver, block this:
 
 ~~~text
 receiver has accepted epoch=42
 write(epoch=41) → rejected
 ~~~
 
-Một TTL key hết hạn không tự ngăn worker cũ làm side effect ở downstream. Fencing phải được kiểm tại nơi tiếp nhận write. Với giữ ghế, điều tương đương là reservationId/version/state terminal; confirm cũ không được phép thắng reservation mới.
+An expired TTL key does not automatically stop a stale worker from executing downstream side effects. Fencing must be enforced at the write target. For seat holds, the equivalent is `reservationId`/version/terminal state; stale confirms cannot beat newer reservations.
 
-## 18. Nhiều resource trong cùng checkout
+## 18. Multiple resources in one checkout
 
-Một order có thể cần:
+An order may require:
 
 ~~~text
 Order O
@@ -766,76 +766,76 @@ Order O
   └─ Promotion reservation R3 (TTL 8m)
 ~~~
 
-Coordinator phải biết deadline của từng hold và điều kiện toàn cục. Nếu cần confirm cả ba, deadline sớm nhất có thể là 6 phút, trừ khi có cơ chế renew được công bố.
+The coordinator must track each hold's deadline and global preconditions. If all three must confirm, the effective earliest deadline is 6 minutes unless an explicit renewal policy applies.
 
 ### 18.1. Partial reserve failure
 
-Inventory thành công, Delivery slot thất bại. Coordinator phải release R1 (và R3 nếu đã giữ). Nếu release timeout, query state/retry idempotently. Không trả “checkout failed and all resources returned” khi chưa có bằng chứng.
+Inventory succeeds, Delivery slot fails. The coordinator must release `R1` (and `R3` if held). If release times out, query status/retry idempotently. Never report "checkout failed and all resources returned" without evidence.
 
-### 18.2. Deadlock ở mức business hold
+### 18.2. Business-hold deadlocks
 
 ~~~text
-Order A giữ X, chờ Y
-Order B giữ Y, chờ X
+Order A holds X, waits for Y
+Order B holds Y, waits for X
 ~~~
 
-Có thể đặt thứ tự cố định để reserve, dùng TTL giới hạn, fail fast, hoặc atomic multi-resource hold nếu cùng owner. Không cố giữ DB locks xuyên Saga.
+Enforce a fixed resource acquisition ordering, bounded TTLs, fail-fast semantics, or atomic multi-resource holds when owned by one service. Never hold DB locks across a Saga.
 
-### 18.3. Reservation group
+### 18.3. Reservation groups
 
-Nếu một owner Inventory giữ nhiều SKUs, có thể tạo group reservation và line items trong một DB transaction, nếu datastore hỗ trợ. Nếu các line nằm ở nhiều warehouses/owners độc lập, cần workflow và compensation; không gọi đó là atomic global reserve khi không có cơ sở.
+If one Inventory owner holds multiple SKUs, it can create a group reservation and line items inside one DB transaction if supported. If line items span independent warehouses/owners, use workflows and compensation; never call it an atomic global reserve without basis.
 
-## 19. Bảo mật và chống lạm dụng giữ chỗ
+## 19. Security and preventing hold abuse
 
-Reservation có thể bị khai thác để làm cạn inventory mà không mua:
+Reservations can be abused to exhaust inventory without buying:
 
-- Script tạo hàng nghìn holds để người khác không mua được.
-- Caller tự gửi ownerId/tenantId để giữ hoặc confirm của người khác.
-- Client tăng TTL thành vài giờ.
-- Bot liên tục Extend để giữ tài nguyên vô hạn.
-- Đoán reservationId và truy vấn trạng thái người dùng khác.
-- Retry không kiểm payload dẫn tới giữ chỗ mới khi key cũ đã hết retention.
+- Scripts creating thousands of holds to block legitimate buyers.
+- Callers forging `ownerId`/`tenantId` to hold or confirm others' resources.
+- Clients inflating TTLs to hours.
+- Bots endlessly extending holds to lock resources indefinitely.
+- Guessing `reservationId` values to read other users' states.
+- Retries without payload checks creating new holds once old idempotency keys expire.
 
-Cơ chế phòng vệ tùy sản phẩm:
+Defenses depend on the product:
 
-- AuthN/AuthZ và kiểm owner resource.
-- Rate limit/quota theo tenant/principal; chống bot khi cần.
-- Max active holds/account, max quantity, max TTL và renew count.
-- Idempotency scope và unique constraint.
-- Input validation, TLS, service identity/mTLS khi phù hợp.
-- Không tin thời gian/giá/owner do client tự khai.
-- Logs/traces không chứa token/cookie hoặc PII không cần thiết.
-- Theo dõi abuse signals, nhưng không tạo false positives loại bỏ khách hợp lệ.
+- AuthN/AuthZ and resource ownership checks.
+- Per-tenant/principal rate limits and quotas; bot protection where needed.
+- Caps on active holds per account, max quantity, max TTL, and renewal count.
+- Idempotency scoping and unique constraints.
+- Input validation, TLS, and service identity/mTLS as appropriate.
+- Never trust client-supplied time, price, or owner.
+- Exclude tokens, cookies, and unnecessary PII from logs/traces.
+- Monitor abuse signals without causing false positives that block valid customers.
 
-## 20. API contract minh họa
+## 20. Illustrative API contracts
 
-| Method / route | Ý nghĩa |
+| Method / Route | Meaning |
 | --- | --- |
-| POST /v1/reservations | Tạo reservation với idempotency key |
-| GET /v1/reservations/{id} | Đọc state/expiresAt theo authorization |
-| POST /v1/reservations/{id}/confirm | Xác nhận hold còn hiệu lực |
-| POST /v1/reservations/{id}/release | Trả tài nguyên chưa xác nhận |
-| POST /v1/reservations/{id}/extend | Gia hạn có giới hạn |
-| GET /v1/operations/{id} | Tra kết quả thao tác chưa rõ |
+| `POST /v1/reservations` | Create reservation with idempotency key |
+| `GET /v1/reservations/{id}` | Read state/`expiresAt` subject to authorization |
+| `POST /v1/reservations/{id}/confirm` | Confirm an unexpired hold |
+| `POST /v1/reservations/{id}/release` | Return unconfirmed resources |
+| `POST /v1/reservations/{id}/extend` | Bounded extension |
+| `GET /v1/operations/{id}` | Query undetermined operation outcome |
 
-### 20.1. Những mã HTTP thường được cân nhắc
+### 20.1. Commonly considered HTTP status codes
 
-| Tình huống | Trả về có thể dùng | Chú ý |
+| Scenario | Possible Response | Note |
 | --- | --- | --- |
-| Reserve tạo thành công | 201 Created | Trả reservationId, expiresAt |
-| Confirm thành công | 200 OK | Trả terminal CONFIRMED |
-| Confirm xử lý async | 202 Accepted | Chưa có kết quả cuối, phải poll |
-| Không đủ capacity | 409 Conflict | Không tạo hold |
-| Reservation expired | 409 hoặc 410 theo contract | Không confirm lại R cũ |
-| Key trùng payload khác | 409 Conflict | Bảo vệ idempotency |
-| Không có quyền | 403/404 theo security policy | Tránh leak resource |
+| Reserve created | 201 Created | Returns `reservationId`, `expiresAt` |
+| Confirm succeeded | 200 OK | Returns terminal `CONFIRMED` |
+| Confirm processing async | 202 Accepted | No final outcome yet; must poll |
+| Insufficient capacity | 409 Conflict | No hold created |
+| Reservation expired | 409 or 410 per contract | Must not re-confirm stale `R` |
+| Key reused with different payload | 409 Conflict | Protects idempotency |
+| Unauthorized | 403/404 per security policy | Avoid leaking resource existence |
 | Too many reservations | 429 Too Many Requests | Quota/rate limit |
-| Dependency unavailable | 503 hoặc domain code | Không suy outcome chắc chắn |
-| Gateway timeout | 504 tại gateway | Mutation có thể đã commit |
+| Dependency unavailable | 503 or domain code | Never infer definitive outcome |
+| Gateway timeout | 504 at gateway | Mutation may have already committed |
 
-Không có một HTTP mapping bắt buộc cho mọi sản phẩm; phải ghi rõ semantics, business error code và retry policy.
+No single HTTP mapping fits every product; document exact semantics, business error codes, and retry policies.
 
-### 20.2. 202 không phải thành công cuối
+### 20.2. 202 is not final success
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -845,11 +845,11 @@ Content-Type: application/json
 {"operationId":"op-909","state":"PROCESSING"}
 ~~~
 
-Client không nên phát vé/hiển thị “mua thành công” chỉ vì nhận 202. Phải chờ terminal outcome theo contract.
+Clients must never issue tickets or display "purchase succeeded" solely on 202. Wait for the terminal outcome per contract.
 
-## 21. Java/Spring Boot: ví dụ local transaction
+## 21. Java/Spring Boot: local transaction examples
 
-Ví dụ dưới đây là pseudo-Java chú trọng kiến trúc; tên repository/exception được lược giản, cần bổ sung imports/validation/security/error handling khi triển khai.
+Below is architecture-focused pseudo-Java; repository/exception names are simplified—add imports, validation, security, and error handling when implementing.
 
 ~~~java
 public record ReserveRequest(
@@ -865,7 +865,7 @@ public record ReservationView(
 ) {}
 ~~~
 
-### 21.1. Reserve trong transaction
+### 21.1. Reserve inside a transaction
 
 ~~~java
 @Transactional
@@ -874,10 +874,10 @@ public ReservationView reserve(
         String key,
         ReserveRequest input) {
 
-    // Kiểm tra idempotency key đã dùng hay chưa.
-    // Nếu cùng key + payload, trả logical result cũ.
-    // Nếu cùng key + payload khác, conflict.
-    // Kiểm authorization và quantity > 0.
+    // Check whether idempotency key was already used.
+    // Same key + same payload -> return prior logical result.
+    // Same key + different payload -> conflict.
+    // Validate authorization and quantity > 0.
 
     int changed = jdbc.update(
         """
@@ -897,16 +897,16 @@ public ReservationView reserve(
     Instant expiresAt = databaseTime.now()
         .plus(ttlPolicy.forResource(input.resourceId()));
 
-    // INSERT reservation ACTIVE và outbox event
-    // cùng transaction với UPDATE capacity.
+    // INSERT ACTIVE reservation and outbox event
+    // in the same transaction as UPDATE capacity.
     return reservationRepository.createAndReturn(
         tenantId, key, input, expiresAt);
 }
 ~~~
 
-Nếu hai callers trùng key cùng lúc, unique constraint có thể khiến một transaction rollback. Không cố tiếp tục sử dụng transaction đã lỗi; query kết quả key đã commit qua luồng retry/idempotency phù hợp.
+If two callers collide on the same key concurrently, a unique constraint may cause one transaction to roll back. Do not attempt to continue using a failed transaction; query the committed key outcome through the retry/idempotency path.
 
-### 21.2. Confirm trong transaction có row lock
+### 21.2. Confirm inside a row-locked transaction
 
 ~~~java
 @Transactional
@@ -941,9 +941,9 @@ public ConfirmOutcome transitionConfirm(
 }
 ~~~
 
-Hàm này trả outcome để transaction **commit** trước khi controller map EXPIRED thành HTTP 409. Nếu ném unchecked exception ngay sau khi cập nhật EXPIRED trong Spring @Transactional mặc định, transaction có thể rollback, khiến cleanup không được lưu.
+This method returns an outcome so the transaction **commits** before the controller maps `EXPIRED` to HTTP 409. Throwing an unchecked exception immediately after marking `EXPIRED` under default Spring `@Transactional` rules would roll back the transaction and discard the cleanup.
 
-### 21.3. Controller map state thành HTTP
+### 21.3. Controller mapping state to HTTP
 
 ~~~java
 @PostMapping("/v1/reservations/{id}/confirm")
@@ -964,19 +964,19 @@ public ResponseEntity<?> confirm(
 }
 ~~~
 
-Đây là minh họa cấu trúc. Production cần xác minh caller, tenant, request payload, expiry semantics, version và deadlock/retry policy. Không gọi service xuyên mạng trong local DB transaction để chờ vài giây nếu có thể tránh.
+This illustrates structure. Production code must verify caller, tenant, payload, expiry semantics, versions, and deadlock/retry policies. Avoid calling external services over the network inside a local DB transaction for seconds whenever avoidable.
 
-### 21.4. Optimistic locking và JPA
+### 21.4. Optimistic locking and JPA
 
-Có thể dùng @Version trên reservation để phát hiện ghi đè đồng thời, nhưng @Version **không tự bảo đảm capacity invariant** nếu mỗi request vẫn đọc available rồi insert không kiểm điều kiện. Capacity row/constraint phải được bảo vệ độc lập.
+`@Version` on reservations helps detect concurrent overwrites, yet `@Version` **alone does not guarantee the capacity invariant** if requests still read available stock and insert unconditionally. Capacity rows/constraints must be protected independently.
 
-### 21.5. Không dùng RAM replica làm nguồn sự thật
+### 21.5. Never treat replica RAM as source of truth
 
-ConcurrentHashMap trong Inventory replica A không đồng bộ với B; static lock cũng không bảo vệ xuyên pods. Reservation phải sống qua restart và được query bởi worker/reconciler khác.
+A `ConcurrentHashMap` in Inventory replica A does not sync with B; static locks do not protect across pods. Reservations must survive restarts and be queryable by other workers/reconcilers.
 
-## 22. Coordinator và cơ chế khôi phục
+## 22. Coordinator and recovery mechanisms
 
-Order cần lưu state workflow:
+Order must persist workflow state:
 
 ~~~text
 SagaRecord:
@@ -992,73 +992,73 @@ SagaRecord:
   updatedAt
 ~~~
 
-Một transaction Order có thể cập nhật trạng thái và outbox command/event. Worker đọc state, gọi service tiếp theo và ghi kết quả. Khi worker chết, workflow có thể được tiếp tục bằng một worker khác.
+An Order transaction updates state and outbox commands/events. Workers read state, invoke the next service, and persist outcomes. If a worker dies, another worker can resume the workflow.
 
-### 22.1. Retry có kiểm soát
+### 22.1. Controlled retries
 
-- Giữ nguyên operation ID qua retry.
-- Backoff và jitter cho lỗi tạm.
-- Giới hạn retry theo deadline/capacity.
-- Không retry confirm đã expired vô hạn.
-- Không phát payment request mới bằng key mới khi outcome cũ chưa rõ.
-- Dùng DLQ/manual remediation cho trường hợp không thể tự phục hồi.
-- Không đánh đồng “đã gửi Release” với “đã release thành công”.
+- Preserve the same operation ID across retries.
+- Use backoff and jitter for transient errors.
+- Bound retries by deadline/capacity.
+- Never infinitely retry confirming an expired hold.
+- Never issue a new payment request with a fresh key while the old outcome is undetermined.
+- Use DLQ/manual remediation when automatic recovery is impossible.
+- Never equate "sent Release" with "released successfully."
 
 ### 22.2. Reconciliation
 
-Tìm các bất thường:
+Detect anomalies:
 
-- ACTIVE nhưng expiresAt đã qua và chưa dọn.
-- CONFIRMED trong Inventory nhưng Order vẫn WAITING.
-- CAPTURED Payment nhưng Inventory EXPIRED.
-- Order COMPLETED nhưng reservation không được confirm.
-- Outbox events chưa publish lâu.
-- Counters không khớp tổng records ACTIVE/CONFIRMED.
+- `ACTIVE` past `expiresAt` and not yet cleaned up.
+- `CONFIRMED` in Inventory while Order remains `WAITING`.
+- `CAPTURED` Payment while Inventory is `EXPIRED`.
+- Order `COMPLETED` while reservation is unconfirmed.
+- Outbox events unpublished past threshold.
+- Counters mismatching the sum of `ACTIVE`/`CONFIRMED` records.
 
-Không phải mọi sai lệch đều có thể tự động sửa; một số cần refund, hủy vé hoặc liên hệ khách.
+Not every mismatch can be auto-repaired; some require refunds, ticket cancellations, or customer contact.
 
-## 23. Payment callback đến muộn
+## 23. Late payment callbacks
 
 ~~~text
-T0 Inventory Reserve R, expiresAt=T+10m
-T1 Payment auth/capture mất nhiều thời gian
-T2 R EXPIRED và capacity được trả
-T3 Khách khác giữ capacity vừa trả
-T4 Payment callback SUCCESS cho order cũ
+T0 Inventory Reserves R, expiresAt=T+10m
+T1 Payment auth/capture takes a long time
+T2 R EXPIRES and capacity is returned
+T3 Another customer reserves the freed capacity
+T4 Payment SUCCESS callback arrives for the old order
 ~~~
 
-Không được chuyển R từ EXPIRED sang CONFIRMED. Nếu tiền đã authorize, có thể void theo provider; nếu capture, có thể refund; nếu Payment vẫn UNKNOWN, phải tra kết quả. Một reservation mới chỉ được tạo sau admission check mới, không sử dụng quyền cũ.
+Never transition `R` from `EXPIRED` to `CONFIRMED`. If funds were authorized, void per provider; if captured, refund; if Payment remains `UNKNOWN`, query the outcome. A new reservation may only be created after a fresh admission check, never reusing expired rights.
 
-### 23.1. Webhook không bảo đảm đơn nhất hoặc thứ tự
+### 23.1. Webhooks guarantee neither uniqueness nor ordering
 
-Callback có thể được gửi trùng, đến chậm hoặc đảo thứ tự. Consumer dùng eventId/operationId và state machine. Đừng để callback FAILED đến sau SUCCESS làm Order chuyển lùi nếu provider status không cho phép.
+Callbacks can be duplicated, delayed, or out of order. Consumers must use `eventId`/`operationId` and a state machine. Never let a `FAILED` callback arriving after `SUCCESS` regress an Order if provider state forbids it.
 
-### 23.2. Compensation không phải rollback transaction toàn cục
+### 23.2. Compensation is not a global transaction rollback
 
-Refund có thời gian hoàn tiền, phí và khả năng lỗi. Email đã gửi không thu hồi được. Một hành động compensation là operation nghiệp vụ mới, có idempotency, audit và status. Không hứa với khách rằng mọi side effect đã bị “rollback” nếu chưa có bằng chứng.
+Refunds take time, incur fees, and can fail. Sent emails cannot be recalled. A compensating action is a new business operation with idempotency, audits, and statuses. Never promise customers all side effects were "rolled back" without evidence.
 
-## 24. Giám sát và SLO
+## 24. Monitoring and SLOs
 
-| Chỉ số | Điều cần hiểu |
+| Metric | What to Understand |
 | --- | --- |
-| Active holds | Có bao nhiêu reservation ACTIVE |
-| Held/allocated/available capacity | Mức sử dụng và invariant |
-| Reserve accept/reject rate | Mức khan hiếm và contention |
-| Time-to-confirm P50/P95/P99 | Cơ sở chọn TTL |
-| Expiry/abandon rate | Khách bỏ giỏ, TTL quá ngắn/dài |
-| Expiry cleanup lag | Tài nguyên bị giữ sau deadline bao lâu |
-| Confirm after expiry | Callback/checkout quá chậm |
-| Terminal state conflicts | Race confirm/release/expire |
-| Idempotency dedupe hits | Retry và duplicate operations |
-| Reconciliation backlog age | Workflow đang UNKNOWN quá lâu |
-| Payment captured but expired | Tác động tài chính cần ưu tiên |
-| Compensation pending | Số void/refund/release chưa hoàn tất |
-| Outbox lag / DLQ | Event propagation/recovery |
-| Invariant violations | Cảnh báo khẩn về oversell |
+| Active holds | How many `ACTIVE` reservations exist |
+| Held/allocated/available capacity | Utilization and invariant health |
+| Reserve accept/reject rate | Scarcity and contention levels |
+| Time-to-confirm P50/P95/P99 | Basis for choosing TTL |
+| Expiry/abandon rate | Cart abandonment; TTL too short or too long |
+| Expiry cleanup lag | How long resources stay held past deadline |
+| Confirm after expiry | Checkout/callbacks running too slowly |
+| Terminal state conflicts | Confirm/release/expire races |
+| Idempotency dedup hits | Retries and duplicate operations |
+| Reconciliation backlog age | Workflows lingering in `UNKNOWN` too long |
+| Payment captured but expired | Financial exposure needing priority |
+| Compensation pending | Incomplete voids/refunds/releases |
+| Outbox lag / DLQ | Event propagation/recovery health |
+| Invariant violations | Urgent oversell alerts |
 
-HTTP 200 không đủ chứng minh checkout đúng; timeout cũng không đủ chứng minh thất bại. Cần đo **logical operation outcome**, terminal states và các trường hợp business inconsistency.
+HTTP 200 does not prove checkout correctness; timeouts do not prove failure. Measure **logical operation outcomes**, terminal states, and business inconsistencies.
 
-### 24.1. Trace và log
+### 24.1. Traces and logs
 
 ~~~text
 trace/order:
@@ -1070,239 +1070,239 @@ trace/order:
   Outbox.publish
 ~~~
 
-Một saga kéo dài có thể dùng trace links/correlation thay vì span mở suốt nhiều phút. Tránh log raw access token, cookie, số thẻ hoặc PII không cần thiết. Metrics không nên dùng reservationId riêng làm label với cardinality vô hạn.
+Long-running sagas can use trace links/correlation rather than keeping one span open for minutes. Keep raw access tokens, cookies, card numbers, and unnecessary PII out of logs. Metrics should not use individual `reservationId` values as unbounded-cardinality labels.
 
-## 25. Kiểm thử bắt buộc
+## 25. Mandatory tests
 
-### 25.1. Reserve–Reserve tranh đơn vị cuối
+### 25.1. Reserve–Reserve contending for last unit
 
 ~~~text
 Given: capacity=1, held=0, allocated=0
-When: A và B đồng thời Reserve(quantity=1)
+When: A and B concurrently Reserve(quantity=1)
 Then:
-  chỉ một ACTIVE reservation được tạo
+  only one ACTIVE reservation is created
   held+allocated <= capacity
-  request còn lại nhận insufficient capacity
+  the losing request receives insufficient capacity
 ~~~
 
-### 25.2. Confirm–Confirm trùng request
+### 25.2. Confirm–Confirm duplicate requests
 
 ~~~text
 Given: R ACTIVE, quantity=1
-When: hai replicas đồng thời Confirm(R, cùng operation)
+When: two replicas concurrently Confirm(R, same operation)
 Then:
-  R chuyển CONFIRMED một lần
-  held giảm đúng 1, allocated tăng đúng 1
-  request lặp nhận terminal result, không tạo effect mới
+  R transitions to CONFIRMED once
+  held decrements by 1, allocated increments by 1
+  duplicate request receives terminal outcome without extra side effects
 ~~~
 
-### 25.3. Confirm–Expire sát deadline
+### 25.3. Confirm–Expire near deadline
 
 ~~~text
 Given: R ACTIVE, expiresAt=T
-When: confirm và expiry transaction tranh row ở T
+When: confirm and expiry transactions contend on the row at T
 Then:
-  chỉ một terminal transition
-  counters phản ánh chính xác state
-  confirm sau deadline không được hồi sinh R
+  only one terminal transition wins
+  counters match the state accurately
+  confirm past deadline never revives R
 ~~~
 
-Dùng clock điều khiển được/integration DB test với isolation thật. Tránh chỉ sleep() theo thời gian thực khiến test flake.
+Use controllable clocks and integration DB tests under real isolation levels. Avoid raw `sleep()` calls in wall-clock time that make tests flaky.
 
 ### 25.4. Extend–Expire
 
-Gia hạn trước hạn thì được theo policy; sau hạn bị từ chối. Hai renew đồng thời không vượt max lifetime. Client sửa expiresAt phải bị bỏ qua/từ chối.
+Extensions before deadline succeed per policy; past deadline they fail. Concurrent renewals never exceed max lifetime. Client-supplied `expiresAt` values are ignored/rejected.
 
 ### 25.5. Release–Expire
 
-Hai workers cùng muốn release R. Chỉ một lần giảm held; event có thể gửi lặp nhưng consumer dedupe.
+Two workers try to release `R` concurrently. `held` decrements only once; duplicate events are deduplicated by consumers.
 
-### 25.6. Crash sau commit trước response
+### 25.6. Crash after commit before response
 
 ~~~text
-Given: Confirm(R) đã commit
-When: Inventory replica crash trước khi trả 200
+Given: Confirm(R) committed
+When: Inventory replica crashes before returning 200
 Then:
-  Retry/query với cùng operationId thấy CONFIRMED
-  Không tạo allocation thứ hai
+  Retry/query with the same operationId sees CONFIRMED
+  No second allocation is created
 ~~~
 
-### 25.7. Crash sau DB commit trước event publish
+### 25.7. Crash after DB commit before event publish
 
-Outbox relay sau restart phải publish được event. Nếu publish lặp, Order consumer chỉ chuyển state một lần.
+Outbox relay publishes the event after restart. On duplicate publication, the Order consumer transitions state only once.
 
-### 25.8. Payment success khi R expired
+### 25.8. Payment succeeds when `R` expired
 
-Khi Payment callback thành công nhưng Inventory R đã EXPIRED và tài nguyên cấp cho khách khác, R vẫn EXPIRED; Order phải vào reconciliation/compensation theo policy.
+When a Payment callback succeeds after Inventory `R` expired and capacity went to another customer, `R` stays `EXPIRED`; Order enters reconciliation/compensation per policy.
 
-### 25.9. Các fault khác
+### 25.9. Other faults
 
-- Clock skew giữa replicas.
-- Network partition Order ↔ Inventory.
-- Retry storm, broker duplicate, event out of order.
-- Database deadlock/timeout/rollback.
-- Worker expiry chết giữa batch.
-- Client bấm Confirm và Cancel đồng thời.
-- Resource group giữ một số dòng thành công, số khác thất bại.
-- Idempotency key dùng lại với payload khác.
-- Release và callback Payment đến trễ sau rolling deploy.
+- Clock skew across replicas.
+- Network partition between Order ↔ Inventory.
+- Retry storms, broker duplicates, out-of-order events.
+- Database deadlocks/timeouts/rollbacks.
+- Expiry worker crashing mid-batch.
+- Client clicking Confirm and Cancel concurrently.
+- Resource groups reserving some line items while others fail.
+- Idempotency key reused with a different payload.
+- Delayed Release and Payment callbacks across rolling deploys.
 
-Assertion quan trọng:
+Critical assertions:
 
 ~~~text
 held >= 0
 allocated >= 0
 held + allocated <= totalCapacity
 
-mỗi reservation có tối đa một terminal state
-mỗi logical Confirm có một allocation effect
-mọi ACTIVE record có expiresAt hợp lệ
-mọi workflow UNKNOWN có cơ chế reconciliation
+each reservation has at most one terminal state
+each logical Confirm has at most one allocation effect
+every ACTIVE record has a valid expiresAt
+every UNKNOWN workflow has a reconciliation path
 ~~~
 
-## 26. Các phản mẫu
+## 26. Anti-patterns
 
-**“Chỉ cần SELECT available rồi INSERT.”**  
-Sai khi concurrent requests. Cần atomic admission/transaction.
+**"Just `SELECT available` and then `INSERT`."**  
+Fails under concurrent requests. Atomic admission/transactions are required.
 
-**“Dùng synchronized trong Java đủ chống oversell.”**  
-Không qua nhiều replicas; local mutex không là distributed invariant.
+**"Java `synchronized` is enough to prevent overselling."**  
+Fails across replicas; a local mutex is not a distributed invariant.
 
-**“Giữ DB transaction mở chờ khách thanh toán.”**  
-Gây lock contention và connection exhaustion. Dùng business reservation persistent.
+**"Keep a DB transaction open waiting for customer payment."**  
+Causes lock contention and connection exhaustion. Use persistent business reservations.
 
-**“TTL Redis xóa key là mọi thứ đã an toàn.”**  
-Không nếu capacity ở store khác hoặc cần audit/reconciliation.
+**"Redis TTL deleting the key makes everything safe."**  
+Not when capacity lives in another store or audits/reconciliation are required.
 
-**“Expiry worker chạy trễ thì hold vẫn có quyền confirm.”**  
-Không nếu contract dựa vào expiresAt. Cleanup lag khác expiry semantics.
+**"If the expiry worker runs late, the hold can still confirm."**  
+No, if the contract enforces `expiresAt`. Cleanup lag differs from expiration semantics.
 
-**“Confirm lặp chỉ cần trả 200.”**  
-Phải kiểm đúng owner/operation và không chuyển state hai lần.
+**"For duplicate Confirm, just return 200."**  
+Verify matching owner/operation and never transition state twice.
 
-**“Payment timeout = chưa thu tiền.”**  
-Sai. Cần query provider và đối soát.
+**"Payment timeout = not charged."**  
+False. Query the provider and reconcile.
 
-**“Callback success có thể hồi sinh reservation đã hết hạn.”**  
-Có thể phá invariant vì resource đã cấp cho người khác.
+**"A success callback can revive an expired reservation."**  
+That can break invariants because the resource may already belong to someone else.
 
-**“Outbox bảo đảm exactly once toàn hệ thống.”**  
-Không. Relay có thể gửi trùng, consumer phải idempotent.
+**"Outbox guarantees system-wide exactly once."**  
+No. The relay can emit duplicates, so consumers must be idempotent.
 
-**“Compensation là rollback ACID.”**  
-Sai. Refund/void/cancel là business operations riêng và có thể thất bại.
+**"Compensation is ACID rollback."**  
+False. Refunds, voids, and cancellations are separate business operations that can fail.
 
-**“Xóa mọi bản ghi expired ngay lập tức.”**  
-Có thể mất bằng chứng để trả retry muộn và đối soát payment.
+**"Delete all expired records immediately."**  
+You lose evidence needed for late retries and payment reconciliation.
 
-**“Mọi loại tài nguyên nên có cùng TTL.”**  
-Không. Vé, kho, booking, coupon, payment authorization có thời hạn và rủi ro khác nhau.
+**"Every resource type should share the same TTL."**  
+No. Tickets, stock, bookings, coupons, and payment authorizations have different lifespans and risks.
 
-## 27. Bài tập thực hành
+## 27. Practice exercises
 
-### Bài 1 — Ghế cuối cùng
-Một ghế chỉ có capacity=1. Hai khách từ hai replicas đồng thời Reserve. Hãy viết transaction/conditional UPDATE và logic idempotency để đúng một người thắng.
+### Exercise 1 — Last seat
+A seat has `capacity=1`. Two customers on two replicas concurrently call `Reserve`. Write the transaction/conditional `UPDATE` and idempotency logic so exactly one wins.
 
-### Bài 2 — Confirm đúng thời điểm hết hạn
-R ACTIVE, expiresAt=10:00. Confirm bắt đầu lúc 09:59:59.900; sweeper vào lúc 10:00:00.010. Hãy định nghĩa clock/time rule, transaction, state terminal và test.
+### Exercise 2 — Confirm right at expiration
+`R` is `ACTIVE`, `expiresAt=10:00`. Confirm starts at 09:59:59.900; sweeper enters at 10:00:00.010. Define the clock/time rules, transaction, terminal state, and test.
 
-### Bài 3 — Payment đã thành công nhưng mất hàng
-Payment callback success sau 7 phút; hold TTL=5 phút, hàng đã cấp cho khách khác. Thiết kế Order states, void/refund hoặc reservation mới, reconciliation và thông điệp cho khách.
+### Exercise 3 — Payment succeeded, but inventory was lost
+Payment success callback arrives after 7 minutes; hold TTL=5 minutes, and stock was allocated to another customer. Design Order states, void/refund or fresh reservation, reconciliation, and customer messaging.
 
-### Bài 4 — Hai expiry workers
-A và B cùng chọn R ACTIVE expired, quantity=3. Hãy làm sao chỉ một worker giảm heldCount; cùng transaction publish outbox event; consumer idempotent.
+### Exercise 4 — Two expiry workers
+A and B both pick up an expired `ACTIVE` reservation `R` with `quantity=3`. Ensure only one decrements `heldCount`, emits the outbox event in the same transaction, and consumers remain idempotent.
 
-### Bài 5 — Nhóm ba tài nguyên
-Checkout cần Inventory TTL 10m, Delivery TTL 6m, Promotion TTL 8m. Hãy lập deadline plan, renew/release policy, partial reservation compensation và tránh deadlock.
+### Exercise 5 — Group of three resources
+Checkout requires Inventory TTL 10m, Delivery TTL 6m, and Promotion TTL 8m. Build a deadline plan, renewal/release policy, partial-reservation compensation, and deadlock prevention.
 
-### Bài 6 — Timeout sau commit
-Inventory đã confirm nhưng response mất. Client retry qua replica khác. Thiết kế endpoint GET operation status, idempotency key và response terminal.
+### Exercise 6 — Timeout after commit
+Inventory confirmed, yet the response was lost. The client retries against a different replica. Design the `GET` operation status endpoint, idempotency key, and terminal response.
 
-### Bài 7 — Clock drift
-A nhanh 5 giây, B chậm 7 giây. Hãy chứng minh vì sao database time authority và atomic state transition tránh kết quả khác nhau.
+### Exercise 7 — Clock drift
+Node A is 5 seconds fast; Node B is 7 seconds slow. Prove why database time authority and atomic state transitions prevent inconsistent outcomes.
 
-### Bài 8 — Redis vs database
-Một nhóm muốn lưu hold key TTL trong Redis nhưng cập nhật capacity ở PostgreSQL. Hãy xác định failure windows và đề xuất một cơ chế lưu/đối soát có thể bảo vệ invariant.
+### Exercise 8 — Redis vs. database
+A team wants to store hold TTL keys in Redis while updating capacity in PostgreSQL. Identify failure windows and propose a storage/reconciliation design that preserves the invariant.
 
-### Bài 9 — Reconciliation dashboard
-Có 15 ACTIVE reservations quá hạn 2 phút, 3 CAPTURED Payment nhưng Inventory EXPIRED, 5 outbox events chưa publish. Hãy sắp ưu tiên xử lý, metric/alerts và runbook.
+### Exercise 9 — Reconciliation dashboard
+There are 15 `ACTIVE` reservations 2 minutes overdue, 3 `CAPTURED` Payments with `EXPIRED` Inventory, and 5 unpublished outbox events. Prioritize handling, metrics/alerts, and runbooks.
 
-## 28. Checklist thiết kế
+## 28. Design checklist
 
-### Domain và contract
-- [ ] Resource owner và invariant được chỉ định.
-- [ ] Reservation state machine/terminal states được mô tả.
-- [ ] CONFIRMED có nghĩa cụ thể, không lẫn với payment settlement.
-- [ ] Reserve, Confirm, Release, Expire, Extend có preconditions/side effects.
-- [ ] API có idempotency key scope, payload identity và retention.
-- [ ] Time authority, UTC, expiresAt và quy tắc ranh giới < / <= rõ.
-- [ ] TTL/renew/max lifetime dựa trên số liệu nghiệp vụ.
+### Domain and contract
+- [ ] Resource owner and invariants are designated.
+- [ ] Reservation state machine and terminal states are specified.
+- [ ] `CONFIRMED` has exact meaning, distinct from payment settlement.
+- [ ] Reserve, Confirm, Release, Expire, and Extend have preconditions and side effects.
+- [ ] APIs specify idempotency key scope, payload identity, and retention.
+- [ ] Time authority, UTC, `expiresAt`, and `<` vs. `<=` boundary rules are explicit.
+- [ ] TTL/renewals/max lifetime are grounded in business metrics.
 
-### Tính đúng và đồng thời
-- [ ] Capacity invariant được database transaction/constraint bảo vệ.
-- [ ] Reserve–Reserve không oversell.
-- [ ] Confirm–Expire chỉ một terminal state thắng.
-- [ ] Release–Expire không giảm held hai lần.
-- [ ] Counters, reservation state và outbox ghi cùng local transaction.
-- [ ] Lock order và deadlock/retry policy được xác định.
-- [ ] Không giữ transaction mở suốt checkout.
+### Correctness and concurrency
+- [ ] Capacity invariants are enforced by database transactions/constraints.
+- [ ] Reserve–Reserve cannot oversell.
+- [ ] Confirm–Expire lets only one terminal state win.
+- [ ] Release–Expire cannot decrement `held` twice.
+- [ ] Counters, reservation state, and outbox share one local transaction.
+- [ ] Lock ordering and deadlock/retry policies are defined.
+- [ ] Transactions are never held open across user checkout.
 
 ### Distributed workflow
-- [ ] Saga/Order/Payment/Inventory mỗi bên có state và correlation riêng.
-- [ ] Timeout được xem là UNKNOWN khi không có bằng chứng cuối.
-- [ ] Payment callback trễ/trùng/đảo thứ tự được xử lý.
-- [ ] Compensation void/refund/cancel có idempotency.
-- [ ] Outbox và consumer dedupe/replay được thiết kế.
-- [ ] Expiry worker có claim/batch/recovery.
-- [ ] Reconciliation có owner, SLA và manual remediation.
+- [ ] Saga/Order/Payment/Inventory each keep distinct state and correlations.
+- [ ] Timeouts are treated as `UNKNOWN` lacking final evidence.
+- [ ] Late, duplicate, and out-of-order payment callbacks are handled.
+- [ ] Void/refund/cancel compensations are idempotent.
+- [ ] Outbox and consumer deduplication/replay are designed.
+- [ ] Expiry workers support safe claiming, batching, and recovery.
+- [ ] Reconciliation has owners, SLAs, and manual remediation.
 
-### Vận hành
-- [ ] AuthN/AuthZ, tenant isolation, anti-abuse và max holds.
-- [ ] Metrics gồm held/allocated, expire lag, conflicts, compensation backlog.
-- [ ] Logs/traces có operation correlation, không chứa token/PII.
-- [ ] Đã test concurrency, failure injection, restart và rolling deployment.
-- [ ] Retention/audit terminal records phù hợp.
-- [ ] Có runbook cho Payment CAPTURED nhưng Inventory EXPIRED.
+### Operations
+- [ ] AuthN/AuthZ, tenant isolation, anti-abuse, and hold limits are enforced.
+- [ ] Metrics cover held/allocated counts, expiry lag, conflicts, and compensation backlogs.
+- [ ] Logs/traces carry operation correlation without tokens or PII.
+- [ ] Concurrency, fault injection, restarts, and rolling deployments are tested.
+- [ ] Terminal record retention/audits are configured properly.
+- [ ] Runbook exists for `Payment CAPTURED` with `Inventory EXPIRED`.
 
-## 29. Mẫu ADR
+## 29. ADR template
 
 ~~~markdown
 # ADR: Reservation with Expiry and Final Confirmation
 
 ## Context
-- Resource và owner:
-- Invariant capacity:
-- Expected throughput/contended resources:
-- Checkout P95/P99 và TTL:
-- Các service tham gia:
+- Resource and owner:
+- Capacity invariant:
+- Expected throughput / contended resources:
+- Checkout P95/P99 and TTL:
+- Participating services:
 
 ## Decision
 - State machine:
-- Time authority và expiry semantics:
+- Time authority and expiry semantics:
 - Storage + transaction boundary:
-- Admission/conditional update:
+- Admission / conditional updates:
 - Confirm–Expire race:
 - Extend policy:
-- Idempotency key/operation ID:
-- Outbox/inbox/event ordering:
-- Payment outcome/compensation:
+- Idempotency keys / operation IDs:
+- Outbox / inbox / event ordering:
+- Payment outcomes / compensation:
 - Reconciliation:
-- Security/abuse controls:
+- Security / abuse controls:
 
 ## Alternatives
 - No reservation, validate at commit:
 - Redis TTL only:
 - Long database transaction:
 - TCC/Saga:
-- Escrow/other capacity model:
+- Escrow / other capacity models:
 
 ## Risks
-- Contention/oversell:
+- Contention / overselling:
 - Held capacity lost sales:
 - Cleanup lag:
-- Payment mismatch:
-- DB/broker outage:
-- Rollback/upgrade:
+- Payment mismatches:
+- DB/broker outages:
+- Rollbacks / upgrades:
 
 ## Evidence
 - Concurrency tests:
@@ -1312,19 +1312,19 @@ Có 15 ACTIVE reservations quá hạn 2 phút, 3 CAPTURED Payment nhưng Invento
 - Reconciliation runbook:
 ~~~
 
-## 30. Tổng kết
+## 30. Summary
 
-**Reservation là quyền tạm thời đối với một tài nguyên hữu hạn, có owner, trạng thái, định danh và thời hạn.** Nó cho phép workflow nhiều service tiến hành mà không khóa database dài phút, nhưng chỉ đáng tin cậy khi state transitions và invariant được bảo vệ tại resource owner.
+**A reservation is a temporary right to a finite resource, with an owner, state, identifier, and expiration.** It lets multi-service workflows proceed without holding multi-minute database locks, yet it is only reliable when state transitions and invariants are enforced at the resource owner.
 
-Những nguyên tắc trọng tâm:
+Core principles:
 
-1. **Giữ và xác nhận phải atomic tại owner.** Không oversell, không hai terminal transitions.
-2. **Hết hạn là quy tắc nghiệp vụ.** Deadline dựa trên server clock, không dựa vào countdown client hay lịch chạy worker.
-3. **Confirm/release/expire phải idempotent.** Retry không được nhân đôi allocation hoặc giảm held hai lần.
-4. **Timeout không chứng minh thất bại.** Tra trạng thái và đối soát khi operation outcome chưa rõ.
-5. **Payment và Inventory không cùng local transaction.** Saga/TCC và compensation phải bao phủ các failure windows.
-6. **Không hồi sinh reservation đã expired.** Nếu tiền thành công nhưng tài nguyên đã mất, dùng void/refund hoặc quy trình mới có admission check.
-7. **Event cần outbox và consumer dedupe.** Không giả định broker giao đúng một lần hay đúng thứ tự trong mọi tình huống.
-8. **Phục hồi và quan sát là một phần thiết kế.** Expiry worker, Saga state, reconciliation và audit phải sống qua restart.
+1. **Holding and confirming must be atomic at the owner.** No overselling, no dual terminal transitions.
+2. **Expiration is a business rule.** Deadlines rely on server clocks, never client countdowns or worker schedules.
+3. **Confirm/release/expire must be idempotent.** Retries must never double allocations or decrement held twice.
+4. **Timeouts do not prove failure.** Query status and reconcile when operation outcomes are uncertain.
+5. **Payment and Inventory do not share a local transaction.** Saga/TCC and compensation must cover failure windows.
+6. **Never revive expired reservations.** If payment succeeded after capacity was lost, use void/refund or a new flow with fresh admission checks.
+7. **Events need outboxes and consumer deduplication.** Never assume brokers deliver once or in order in every scenario.
+8. **Recovery and observability are part of the design.** Expiry workers, Saga state, reconciliation, and audits must survive restarts.
 
-Câu hỏi cuối để review: **“Khi Confirm đến đúng lúc Expire, payment đã commit nhưng response mất, hoặc callback tới sau khi tài nguyên được người khác giữ, hệ thống có còn bảo vệ capacity, tiền khách hàng và một kết quả cuối duy nhất không?”** Câu trả lời phải đến từ state machine, transaction, idempotency, reconciliation và các phép thử lỗi lặp lại được.
+Final review question: **"When Confirm arrives at the exact moment of Expire, payment commits yet the response is lost, or a callback arrives after another customer took the resource, does your system still protect capacity, customer funds, and a single final outcome?"** The answer must come from state machines, transactions, idempotency, reconciliation, and repeatable fault tests.

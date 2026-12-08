@@ -1,202 +1,202 @@
-# Vòng đời cloud disk và chính sách giữ dữ liệu khi xóa ECS
+# Cloud Disk Lifecycle and Data Retention Policies When Deleting ECS
 
-## 1. Bài toán: xóa máy chủ nhưng không được xóa nhầm dữ liệu
+## 1. Problem: Deleting a Server Without Accidentally Deleting Data
 
-Trong một hệ thống thương mại điện tử chạy trên **Alibaba Cloud**, một Elastic Compute Service (ECS) có thể được tạo để chạy ứng dụng Spring Boot, xử lý ảnh sản phẩm hoặc thực hiện tác vụ hàng đợi. Khi triển khai phiên bản mới, mở rộng/thu hẹp bằng Auto Scaling hoặc giải thể môi trường thử nghiệm, đội vận hành phải **release ECS** để dừng chi phí. Vấn đề là: **dữ liệu trên các ổ đĩa gắn với ECS có tự mất theo máy không?**
+In an e-commerce system running on **Alibaba Cloud**, an Elastic Compute Service (ECS) instance may be created to run a Spring Boot application, process product images, or execute queue jobs. When deploying a new release, scaling out/in with Auto Scaling, or tearing down a test environment, operations must **release the ECS instance** to stop compute charges. The question is: **is data on the disks attached to ECS automatically lost with the machine?**
 
-Không có một câu trả lời chung. Kết quả phụ thuộc loại đĩa, cách tạo đĩa, trạng thái gắn, thuộc tính **Release Disk with Instance** và thuộc tính **Delete Automatic Snapshots While Releasing Disk**. Xóa máy mà không kiểm tra các thuộc tính này có thể gây hai hậu quả trái ngược:
+There is no single blanket answer. The outcome depends on the disk type, how the disk was created, its attachment state, the **Release Disk with Instance** attribute, and the **Delete Automatic Snapshots While Releasing Disk** attribute. Deleting a machine without inspecting these attributes can cause two opposite problems:
 
-- **Mất dữ liệu cần giữ:** system disk, data disk và một số automatic snapshot bị xóa cùng ECS.
-- **Tiếp tục bị tính phí:** ECS đã bị release nhưng data disk, snapshot hoặc tài nguyên độc lập vẫn được giữ và tiếp tục phát sinh hóa đơn.
+- **Loss of data that should be kept:** the system disk, data disks, and some automatic snapshots are deleted together with the ECS instance.
+- **Continued billing:** the ECS instance has been released, yet data disks, snapshots, or independent resources remain retained and continue generating bills.
 
-Bài học thuộc chương **Lưu trữ khối và tệp** của module **CLOUD_PROVIDERS_ALIBABA**. Trong phạm vi xây dựng và vận hành ứng dụng Alibaba Cloud từ RAM, VPC, ECS, OSS, database đến container, serverless, xử lý sự kiện, bảo mật, mở rộng, giám sát và kiểm soát chi phí, bạn cần hiểu rõ vòng đời lưu trữ để thay ECS mà không làm mất dữ liệu nghiệp vụ.
+This lesson belongs to the **Block and File Storage** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Within building and operating Alibaba Cloud applications from RAM, VPC, ECS, OSS, and databases to containers, serverless, event processing, security, scaling, monitoring, and cost control, you must understand storage lifecycles so you can replace ECS instances without losing business data.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt cloud disk **system**, **data**, local disk, OSS và NAS theo vòng đời và mục đích sử dụng.
-2. Giải thích **Stop**, **Detach**, **Release Disk**, **Release Instance**, **Replace System Disk** và **Re-initialize**.
-3. Dự đoán số phận của từng disk/snapshot khi xóa ECS từ thuộc tính thực tế thay vì mặc định theo cảm tính.
-4. Thiết kế chính sách giữ dữ liệu (**retention**) theo phân loại dữ liệu và yêu cầu **RPO/RTO**.
-5. Sử dụng snapshot thủ công, automatic snapshot policy, bản sao và phương án khôi phục theo cách an toàn.
-6. Lập runbook trước/sau khi release ECS, kiểm soát RAM, mã hóa và chi phí tài nguyên mồ côi.
-7. Thực hành tháo/gắn data disk, tạo bản sao từ snapshot và nghiệm thu quy trình bằng môi trường sandbox.
+1. Distinguish **system** cloud disks, **data** cloud disks, local disks, OSS, and NAS by lifecycle and purpose.
+2. Explain **Stop**, **Detach**, **Release Disk**, **Release Instance**, **Replace System Disk**, and **Re-initialize**.
+3. Predict the fate of each disk/snapshot when deleting ECS from actual attributes rather than guessing defaults.
+4. Design data **retention** policies based on data classification and **RPO/RTO** requirements.
+5. Safely use manual snapshots, automatic snapshot policies, copies, and recovery procedures.
+6. Build pre-/post-release runbooks for ECS, controlling RAM permissions, encryption, and orphaned resource costs.
+7. Practice detaching/attaching a data disk, creating a copy from a snapshot, and validating the workflow in a sandbox environment.
 
-**Nguyên tắc cốt lõi:** *giữ disk*, *giữ snapshot* và *giữ được ứng dụng hoạt động* là ba kết quả khác nhau. Không tuyên bố dữ liệu đã an toàn chỉ vì đã bật một ô chọn trong console.
+**Core principle:** *retaining a disk*, *retaining a snapshot*, and *keeping the application running* are three distinct outcomes. Never declare data safe merely because a checkbox was toggled in the console.
 
-## 2. Phân biệt loại lưu trữ trước khi xem vòng đời
+## 2. Distinguishing Storage Types Before Examining Lifecycles
 
-| Loại lưu trữ | Gắn với ECS như thế nào? | Vòng đời liên quan ECS | Tình huống phù hợp |
+| Storage Type | How Is It Attached to ECS? | ECS-Related Lifecycle | Suitable Scenarios |
 | --- | --- | --- | --- |
-| **Cloud disk – system disk** | Được tạo cùng ECS; chứa OS, boot và cấu hình | Mặc định release cùng ECS; có thể cấu hình giữ lại thành data disk | OS, runtime, file hệ thống |
-| **Cloud disk – data disk** | Có thể tạo cùng ECS hoặc tạo riêng rồi attach | Có thuộc tính release/retain riêng; có thể detach và gắn vào ECS khác theo điều kiện | Dữ liệu ứng dụng, file cần giữ, volume nghiệp vụ |
-| **Local disk / local storage** | Thuộc hạ tầng ECS/instance family hỗ trợ | Không phải cloud disk có thể detach độc lập; có nguy cơ mất dữ liệu khi ECS release | Cache, dữ liệu tạm, workload thiết kế chấp nhận mất |
-| **Elastic ephemeral disk** | Lưu trữ khối tạm theo sản phẩm/instance hỗ trợ | Không dùng như cloud disk bền vững, không hỗ trợ ECS disk snapshots theo tài liệu | Scratch space, xử lý tạm |
-| **OSS** | Object storage qua API/SDK, không phải block device gắn như cloud disk | Không tự mất chỉ vì ECS dùng nó bị release; lifecycle do bucket/policy riêng quản lý | Ảnh, tài liệu, backup file, static assets |
-| **Apsara File Storage NAS** | File system dùng giao thức chia sẻ, có thể mount từ nhiều ECS tùy cấu hình | Vòng đời file system độc lập với một ECS cụ thể | File chia sẻ, thư mục dùng chung, workload cần POSIX |
+| **Cloud disk – system disk** | Created with ECS; contains OS, boot, and config | Released with ECS by default; can be configured to be retained as a data disk | OS, runtime, system files |
+| **Cloud disk – data disk** | Created with ECS or created separately then attached | Has its own release/retain attribute; can be detached and attached to another ECS under conditions | Application data, persistent files, business volumes |
+| **Local disk / local storage** | Part of supported ECS/instance family hardware | Not an independently detachable cloud disk; risks data loss when ECS is released | Cache, temporary data, workloads designed to tolerate loss |
+| **Elastic ephemeral disk** | Temporary block storage per supported product/instance | Not used as persistent cloud disks; does not support ECS disk snapshots per docs | Scratch space, temporary processing |
+| **OSS** | Object storage via API/SDK, not a block device attached like a cloud disk | Not automatically lost simply because an ECS using it is released; lifecycle managed by separate bucket/policies | Images, documents, backup files, static assets |
+| **Apsara File Storage NAS** | File system over shared protocols, mountable from multiple ECS per config | File system lifecycle is independent of any single ECS instance | Shared files, shared directories, POSIX workloads |
 
-**Cloud disk là block storage**, không phải thư mục chia sẻ mặc định. Một đĩa trống cần được gắn, phân vùng/tạo file system khi phù hợp rồi mount trong OS. NAS là file storage được quản lý riêng; OSS là object storage có API và mô hình bảo mật/lifecycle riêng. Chuyển dữ liệu bền vững khỏi system disk có thể giảm rủi ro khi ECS bị thay thế, nhưng **data disk cũng có thể bị release cùng ECS** nếu thuộc tính được bật.
+**Cloud disks are block storage**, not default shared directories. An empty disk must be attached, partitioned/formatted when appropriate, and mounted in the OS. NAS is managed file storage; OSS is object storage with its own APIs and security/lifecycle models. Moving persistent data off the system disk reduces risk when ECS is replaced, yet **a data disk can also be released with ECS** if its attribute is enabled.
 
-### 2.1. System disk và data disk khác nhau về quyền thao tác
+### 2.1. System disks and data disks differ in allowed operations
 
-- Mỗi ECS có một **system disk** để boot; được tạo và gắn tự động. Theo mô hình ECS thông thường, system disk **không thể được release độc lập** như data disk.
-- **Data disk** được tạo cùng ECS hoặc tạo riêng; có thể detach khi đáp ứng điều kiện trạng thái/billing, và release độc lập khi đã **Unattached**.
-- Các cloud disk hỗ trợ các thao tác snapshot tùy loại; **local disk** và **elastic ephemeral disk** không hỗ trợ cloud disk snapshot theo tài liệu ECS.
-- Cloud disk phổ biến chỉ attach tới ECS **cùng Availability Zone**, ngoại trừ loại zone-redundant được sản phẩm cho phép. Việc cùng Region chưa đủ để attach bất kỳ cloud disk vào bất kỳ ECS.
+- Every ECS instance has one **system disk** for booting; it is created and attached automatically. Under the standard ECS model, a system disk **cannot be released independently** like a data disk.
+- **Data disks** are created with ECS or created separately; they can be detached when state/billing conditions are met, and released independently once **Unattached**.
+- Cloud disks support snapshot operations depending on disk type; **local disks** and **elastic ephemeral disks** do not support cloud disk snapshots per ECS documentation.
+- Standard cloud disks can only be attached to an ECS instance in the **same Availability Zone**, except for zone-redundant types allowed by the product. Being in the same Region is not enough to attach any cloud disk to any ECS.
 
-## 3. Từ tạo đến xóa: các trạng thái và thao tác
+## 3. From Creation to Deletion: States and Operations
 
 ~~~mermaid
 flowchart TD
-    C["Tạo ECS + system disk"] --> A["Running / Stopped"]
-    D["Tạo data disk riêng hoặc cùng ECS"] --> AT["Attached / In Use"]
-    A --> RE["Reboot: ECS giữ tài nguyên"]
-    A --> ST["Stop: ECS còn tồn tại"]
-    A --> RI["Re-initialize / Replace OS: nguy cơ mất dữ liệu disk"]
+    C["Create ECS + system disk"] --> A["Running / Stopped"]
+    D["Create data disk separately or with ECS"] --> AT["Attached / In Use"]
+    A --> RE["Reboot: ECS keeps resources"]
+    A --> ST["Stop: ECS still exists"]
+    A --> RI["Re-initialize / Replace OS: disk data loss risk"]
     A --> RELEASE["Release ECS"]
-    AT --> U["Unmount OS + Detach → Unattached"]
-    U --> NEW["Attach sang ECS khác (đúng điều kiện)"]
-    U --> DEL["Release data disk → dữ liệu bị xóa"]
+    AT --> U["OS Unmount + Detach → Unattached"]
+    U --> NEW["Attach to another ECS (meeting conditions)"]
+    U --> DEL["Release data disk → data deleted"]
     RELEASE --> SYS{"System disk: Release with instance?"}
-    SYS -->|Bật| SYSDEL["System disk bị release"]
-    SYS -->|Tắt| SYSKEEP["System disk giữ lại dưới dạng data disk"]
-    RELEASE --> DATA{"Data disk còn attached: Release with instance?"}
-    DATA -->|Bật| DATADEL["Data disk bị release"]
-    DATA -->|Tắt| DATAKEEP["Data disk được giữ, tách khỏi ECS"]
+    SYS -->|Enabled| SYSDEL["System disk is released"]
+    SYS -->|Disabled| SYSKEEP["System disk retained as data disk"]
+    RELEASE --> DATA{"Attached data disk: Release with instance?"}
+    DATA -->|Enabled| DATADEL["Data disk is released"]
+    DATA -->|Disabled| DATAKEEP["Data disk retained, detached from ECS"]
 ~~~
 
-Sơ đồ mô tả đường đi thông thường của một ECS và cloud disk; **không** áp dụng nguyên xi cho multi-attach, subscription chưa chuyển đổi hoặc disk loại đặc biệt. Snapshot là một lớp tài nguyên riêng và được xét ở mục 5.
+This diagram shows the normal path for an ECS instance and cloud disks; it **does not** apply verbatim to multi-attach, unconverted subscriptions, or specialized disk types. Snapshots are a separate resource layer covered in Section 5.
 
-| Thao tác | ECS còn tồn tại? | Dữ liệu cloud disk | Khi nào dùng? |
+| Operation | Does ECS Still Exist? | Cloud Disk Data | When to Use? |
 | --- | --- | --- | --- |
-| **Reboot** | Có | Giữ nguyên trong trường hợp bình thường | Khởi động lại OS/app |
-| **Stop** | Có, có thể Start lại | Cloud disk vẫn gắn; không phải thao tác xóa | Bảo trì/tạm ngừng máy |
-| **Detach data disk** | Có | Disk tồn tại, chuyển **Unattached**, dữ liệu giữ lại nếu detach an toàn | Chuyển volume sang ECS khác |
-| **Re-initialize disk** | Có | Đưa disk về trạng thái gốc; **xóa các thay đổi kể từ lúc tạo** | Reset khi đã có backup và được phê duyệt |
-| **Replace system disk/OS** | Có | System disk cũ bị release, dữ liệu trên đó mất nếu không backup | Cài lại/chuyển OS theo quy trình |
-| **Release data disk** | ECS có thể còn | **Xóa hẳn dữ liệu trên data disk** | Dọn volume không cần |
-| **Release ECS** | **Không** | System/data disk bị release hoặc được giữ theo cờ cấu hình | Xóa máy vĩnh viễn |
+| **Reboot** | Yes | Preserved under normal conditions | Restart OS/app |
+| **Stop** | Yes, can be started again | Cloud disks remain attached; not a deletion operation | Maintenance/temporarily pausing machine |
+| **Detach data disk** | Yes | Disk exists, transitions to **Unattached**, data preserved if safely detached | Move volume to another ECS |
+| **Re-initialize disk** | Yes | Reverts disk to initial state; **erases changes since creation** | Reset after backups exist and approved |
+| **Replace system disk/OS** | Yes | Old system disk is released; data on it is lost without backup | Reinstall/switch OS per procedure |
+| **Release data disk** | ECS may still exist | **Permanently deletes data on data disk** | Clean up unneeded volumes |
+| **Release ECS** | **No** | System/data disks released or retained per flags | Permanently delete machine |
 
-**Stop không phải Release.** Stopped ECS vẫn tồn tại và không nên được xem là đã xóa thông tin nhạy cảm. Phí sau khi stop còn phụ thuộc billing method, chế độ stop, cloud disk, EIP và dịch vụ liên quan; không suy rằng stop sẽ miễn mọi chi phí.
+**Stop is not Release.** A stopped ECS instance still exists and must not be considered sanitized of sensitive data. Post-stop charges also depend on billing method, stop mode, cloud disks, EIPs, and related services; never assume stopping waives all fees.
 
-## 4. Thuộc tính quyết định số phận disk khi release ECS
+## 4. Attributes Determining Disk Fate on ECS Release
 
-Tại **ECS Console → Block Storage → Disks/Cloud Disks**, mỗi cloud disk có các thuộc tính quan trọng. Tên hiển thị có thể thay đổi theo phiên bản giao diện:
+Under **ECS Console → Block Storage → Disks/Cloud Disks**, each cloud disk has critical attributes. Display names may vary slightly by UI version:
 
-- **Release Disk with Instance**: disk có bị release khi **ECS gắn với nó** được release hay không.
-- **Delete Automatic Snapshots While Releasing Disk**: khi chính **disk đó** bị release, automatic snapshots của disk có bị xóa cùng hay không.
+- **Release Disk with Instance**: whether the disk is released when the **ECS instance attached to it** is released.
+- **Delete Automatic Snapshots While Releasing Disk**: when **that disk itself** is released, whether its automatic snapshots are deleted with it.
 
-Hai tùy chọn này **độc lập**: tắt release-disk-with-instance giúp giữ disk, còn tắt delete-auto-snapshots giúp giữ automatic snapshots sau khi **disk đã thật sự** bị release, theo hạn lưu/quota.
+These two options are **independent**: disabling release-disk-with-instance keeps the disk, whereas disabling delete-auto-snapshots keeps automatic snapshots after **the disk has actually** been released, subject to retention/quotas.
 
-### 4.1. Mặc định theo loại và cách tạo đĩa
+### 4.1. Defaults by disk type and creation method
 
-| Disk / cách tạo | Mặc định **Release Disk with Instance** | Khi ECS release và cấu hình không đổi |
+| Disk / Creation Method | Default **Release Disk with Instance** | On ECS Release if Unchanged |
 | --- | --- | --- |
-| **System disk** tạo cùng ECS | **Bật** | System disk bị release |
-| **Data disk** được tạo **cùng ECS** | **Bật** | Data disk đang attached bị release cùng ECS |
-| **Data disk pay-as-you-go** tạo **riêng** rồi attach | **Tắt** | Data disk được giữ lại, tiếp tục phát sinh phí |
-| **Data disk các trường hợp khác** | Theo mặc định sản phẩm thường bật; kiểm tra disk thật | Không đoán từ tên volume; mở thuộc tính trước khi release |
+| **System disk** created with ECS | **Enabled** | System disk is released |
+| **Data disk** created **with ECS** | **Enabled** | Attached data disk is released with ECS |
+| **Pay-as-you-go data disk** created **separately** then attached | **Disabled** | Data disk is retained and continues billing |
+| **Other data disk cases** | Product default often enabled; inspect actual disk | Do not guess from volume name; check attributes before release |
 
-Nguồn: Alibaba Cloud **Release a cloud disk**, cập nhật 22/10/2026. Mặc định là điểm xuất phát, **không phải chứng cứ về cấu hình đang chạy**: người vận hành có thể đã đổi thuộc tính sau khi tạo, hoặc IaC/automation đã chọn khác.
+Source: Alibaba Cloud **Release a cloud disk**, updated 22/10/2026. Defaults are only a starting point, **not proof of live configuration**: operators may have changed attributes after creation, or IaC/automation may have set them differently.
 
-### 4.2. Bật/tắt cờ trên system disk
+### 4.2. Toggling the flag on a system disk
 
-- **Bật:** khi release ECS, system disk bị release; dữ liệu OS, file trong `/root`, `/home`, log cục bộ, mã nguồn và cấu hình lưu trên disk đó có thể mất.
-- **Tắt:** khi release ECS, system disk được **detach và giữ lại thành data disk**; phải tính phí data disk theo **pay-as-you-go**, và không thể khởi động lại ECS đã bị xóa từ chính instance ID cũ.
-- Để khôi phục ứng dụng từ disk hệ điều hành cũ, có thể cần tạo ECS mới và gắn đĩa giữ lại để **đọc/copy dữ liệu**, hoặc dùng image/backup để tạo máy mới. Đừng mặc định disk giữ lại lập tức trở thành OS boot của ECS khác.
+- **Enabled:** when releasing ECS, the system disk is released; OS data, files in `/root`, `/home`, local logs, source code, and configs stored on that disk can be lost.
+- **Disabled:** when releasing ECS, the system disk is **detached and retained as a data disk**; data disk charges apply on a **pay-as-you-go** basis, and the deleted ECS instance cannot be restarted from the old instance ID.
+- To recover applications from the old OS disk, you may need to create a new ECS instance and attach the retained disk to **read/copy data**, or use an image/backup to launch a new machine. Do not assume a retained disk immediately boots as another ECS's OS disk.
 
-**Góc cạnh ít người chú ý:** nếu một system disk đã detach và được gắn như data disk sang ECS khác, thuộc tính release-with-instance có thể vẫn quy chiếu về **ECS gốc**. Nếu ECS gốc bị release trong khi cờ vẫn bật, disk có thể bị release dù đang gắn trên máy khác. Vì vậy phải xác minh **nguồn gốc và thuộc tính thật của disk**, không chỉ ECS hiện đang attach. Đây là trường hợp cần đọc tài liệu **Attach a data disk** trước khi thao tác.
+**Little-noticed edge case:** if a system disk was detached and re-attached as a data disk to another ECS instance, its release-with-instance attribute may still reference the **original ECS**. If the original ECS is released while the flag remains enabled, the disk could be released even while attached to another machine. Always verify the **disk's origin and real attributes**, not just the currently attached ECS. Consult **Attach a data disk** documentation before acting.
 
-### 4.3. Bật/tắt cờ trên data disk
+### 4.3. Toggling the flag on a data disk
 
-- **Bật** và data disk **đang attached**: release ECS làm data disk bị release. Đây là hành vi phù hợp với đĩa dữ liệu **tạm/thay thế được**, nhưng nguy hiểm với dữ liệu độc nhất.
-- **Tắt** và data disk **đang attached**: khi ECS bị release, disk vẫn tồn tại, thông thường được giữ ở trạng thái **Unattached** và có thể attach vào ECS khác theo điều kiện sản phẩm.
-- Nếu data disk đã **Unattached** trước khi release ECS, việc release ECS không tự release disk đó, dù trước đó có cờ tự release.
-- Khi giữ data disk vốn thuộc billing **subscription**, tài liệu nêu disk được chuyển sang **pay-as-you-go** khi instance release; khi giữ data disk pay-as-you-go thì tiếp tục pay-as-you-go. Kiểm tra chi phí và điều kiện billing tại Region/tài khoản cụ thể.
-- Disk bật **multi-attach** không thể cấu hình tùy chọn release-with-instance theo cơ chế thông thường; cần kiểm tra loại disk và quan hệ nhiều host trước khi gỡ.
+- **Enabled** and data disk **is attached**: releasing ECS releases the data disk. Suitable for **ephemeral/replaceable** data disks, dangerous for unique data.
+- **Disabled** and data disk **is attached**: when ECS is released, the disk remains, normally transitioning to **Unattached**, and can attach to another ECS under product rules.
+- If a data disk is already **Unattached** before ECS release, releasing ECS does not automatically release that disk, even if the flag was previously enabled.
+- When retaining a **subscription** data disk, documentation notes the disk converts to **pay-as-you-go** upon instance release; a retained pay-as-you-go data disk stays pay-as-you-go. Check pricing and billing rules for your Region/account.
+- Disks with **multi-attach** enabled cannot configure release-with-instance through standard mechanics; verify disk type and multi-host relationships before removal.
 
-**Không dùng cờ giữ disk để thay cho backup**: nếu xóa nhầm file trước khi release ECS, data disk được giữ cũng chứa dữ liệu đã bị xóa.
+**Do not use the retain-disk flag as a substitute for backups**: if files were accidentally deleted before releasing ECS, the retained data disk will also contain that deleted state.
 
-## 5. Automatic snapshots và manual snapshots sống ra sao?
+## 5. How Do Automatic and Manual Snapshots Survive?
 
-Snapshot là bản ghi dữ liệu disk tại một thời điểm, được quản lý **tách khỏi ECS**. Có hai nhóm:
+A snapshot is a point-in-time record of disk data managed **independently of ECS**. There are two categories:
 
-1. **Manual snapshot:** tạo bởi người vận hành hoặc API có chủ đích; theo tài liệu ECS, **disk release không tự xóa manual snapshot**. Tuy nhiên manual snapshot vẫn có thể bị xóa theo **retention cấu hình** hoặc thao tác riêng.
-2. **Automatic snapshot:** tạo theo **automatic snapshot policy**; có lịch, retention và quota. Khi release disk, có thể bị xóa **ngay lập tức** nếu thuộc tính **Delete Automatic Snapshots While Releasing Disk** được bật, kể cả chưa hết hạn lưu.
+1. **Manual snapshot:** intentionally created by an operator or API; per ECS documentation, **disk release does not automatically delete manual snapshots**. However, manual snapshots can still be deleted via **configured retention** or explicit deletion.
+2. **Automatic snapshot:** created by an **automatic snapshot policy** with schedules, retention, and quotas. When a disk is released, automatic snapshots can be deleted **immediately** if **Delete Automatic Snapshots While Releasing Disk** is enabled, even before their retention period expires.
 
-### 5.1. Ma trận quyết định hai thuộc tính
+### 5.1. Decision matrix for the two attributes
 
-Giả sử data disk đang attached vào ECS và không có ngoại lệ multi-attach:
+Assume the data disk is attached to ECS with no multi-attach exceptions:
 
-| Release Disk with Instance | Delete Automatic Snapshots While Releasing Disk | Kết quả khi release ECS |
+| Release Disk with Instance | Delete Automatic Snapshots While Releasing Disk | Outcome on ECS Release |
 | --- | --- | --- |
-| **Bật** | **Bật** | Disk bị release; **automatic snapshots** bị xóa cùng disk; **manual snapshots** không tự xóa theo thao tác này |
-| **Bật** | **Tắt** | Disk bị release; automatic snapshots tiếp tục tồn tại theo retention/quota; manual snapshots không tự xóa |
-| **Tắt** | **Bật** | Disk được giữ → **chưa có sự kiện release disk**, nên cờ xóa snapshot chưa kích hoạt; vẫn cần xem retention/quota |
-| **Tắt** | **Tắt** | Disk được giữ; snapshots được giữ theo chính sách retention/quota |
+| **Enabled** | **Enabled** | Disk is released; **automatic snapshots** are deleted with the disk; **manual snapshots** are not auto-deleted by this action |
+| **Enabled** | **Disabled** | Disk is released; automatic snapshots remain per retention/quota; manual snapshots are not auto-deleted |
+| **Disabled** | **Enabled** | Disk is retained → **no disk release event occurs**, so the snapshot deletion flag does not trigger; still check retention/quota |
+| **Disabled** | **Disabled** | Disk is retained; snapshots are retained per retention/quota policy |
 
-**Cực kỳ quan trọng:** ô **Delete Automatic Snapshots While Releasing Disk = Tắt** không có nghĩa snapshot giữ vĩnh viễn. Automatic snapshot vẫn có thể bị xóa khi hết hạn, bị xóa thủ công hoặc bị loại sớm khi đạt quota; bật retention “permanent” trên policy cũng cần xét giới hạn số snapshot.
+**Crucial note:** having **Delete Automatic Snapshots While Releasing Disk = Disabled** does not mean snapshots live forever. Automatic snapshots can still expire, be deleted manually, or be evicted early when disk snapshot quotas fill; even "permanent" policy retention must account for snapshot count limits.
 
-### 5.2. Hình dung hai lớp vòng đời
+### 5.2. Visualizing the two lifecycle layers
 
 ~~~mermaid
 flowchart TD
-    E["Release ECS"] --> D{"Disk có bị release không?"}
-    D -->|Không| KEEP["Disk còn: dữ liệu + phí"]
-    D -->|Có| DELETE["Dữ liệu disk mất"]
+    E["Release ECS"] --> D{"Is the disk released?"}
+    D -->|No| KEEP["Disk remains: data + charges"]
+    D -->|Yes| DELETE["Disk data lost"]
     DELETE --> F{"Delete Automatic Snapshots While Releasing Disk?"}
-    F -->|Bật| AUTO_DEL["Automatic snapshots xóa cùng disk"]
-    F -->|Tắt| AUTO_KEEP["Automatic snapshots theo retention/quota"]
-    DELETE --> MANUAL["Manual snapshots không tự xóa do disk release"]
-    KEEP --> RET["Snapshots vẫn có lịch hết hạn/quota riêng"]
-    MANUAL --> EXP["Manual snapshots vẫn có thể hết retention nếu cấu hình"]
+    F -->|Enabled| AUTO_DEL["Automatic snapshots deleted with disk"]
+    F -->|Disabled| AUTO_KEEP["Automatic snapshots follow retention/quota"]
+    DELETE --> MANUAL["Manual snapshots not auto-deleted by disk release"]
+    KEEP --> RET["Snapshots still have their own expiration/quotas"]
+    MANUAL --> EXP["Manual snapshots can still expire if retention set"]
 ~~~
 
-### 5.3. Vài ví dụ phân tích
+### 5.3. Analysis examples
 
-**Ví dụ 1 – ECS web không lưu dữ liệu nghiệp vụ:** system disk release-with-instance bật; data disk chứa cache bật release-with-instance; automatic snapshots có thể không cần cho cache. ECS bị thay → hai disk bị xóa, ứng dụng lấy lại state từ Redis/OSS/RDS.
+**Example 1 – Stateless web ECS storing no business data:** system disk has release-with-instance enabled; cache data disk has release-with-instance enabled; automatic snapshots may not be needed for cache. ECS is replaced → both disks are deleted; the app retrieves state from Redis/OSS/RDS.
 
-**Ví dụ 2 – ECS chứa tài liệu chưa chuyển sang OSS:** data disk pay-as-you-go tạo riêng có release-with-instance **tắt**; xóa ECS → disk còn và tính phí. Nếu đã tạo manual snapshot hợp lệ, có thêm điểm khôi phục khi disk bị xóa nhầm về sau.
+**Example 2 – ECS holding documents not yet migrated to OSS:** a separately created pay-as-you-go data disk has release-with-instance **disabled**; deleting ECS → disk remains and incurs charges. If a valid manual snapshot was taken, an extra recovery point exists if the disk is later deleted by mistake.
 
-**Ví dụ 3 – Backup tưởng còn nhưng biến mất:** data disk bật cả release-with-instance lẫn delete-automatic-snapshots; automatic snapshot policy đặt retention 30 ngày. Release ECS → disk **và các automatic snapshots liên quan** bị xóa ngay, **không đợi đủ 30 ngày**. Cần tắt tùy chọn xóa snapshots trước khi release disk hoặc tạo manual snapshot phù hợp và xác minh trạng thái sẵn sàng.
+**Example 3 – Backup thought to survive yet disappears:** a data disk has both release-with-instance and delete-automatic-snapshots enabled; the automatic snapshot policy specifies 30-day retention. Releasing ECS → the disk **and its associated automatic snapshots** are deleted immediately, **without waiting 30 days**. You must disable the snapshot deletion option before releasing the disk, or create an appropriate manual snapshot and verify availability.
 
-**Ví dụ 4 – Giữ system disk để điều tra:** tắt release-with-instance của system disk trước khi release ECS; disk còn lại dưới dạng data disk tính phí. Đội an ninh gắn disk vào ECS điều tra trong AZ phù hợp, ưu tiên chỉ đọc hoặc snapshot/bản sao để bảo toàn bằng chứng.
+**Example 4 – Retaining a system disk for forensics:** disable release-with-instance on the system disk before releasing ECS; the disk remains as a billed data disk. Security attaches the disk to an investigation ECS in the appropriate AZ, prioritizing read-only mounts or snapshots/clones to preserve evidence.
 
-## 6. Sự khác biệt giữa snapshot, backup ứng dụng và image
+## 6. Differences Between Snapshots, Application Backups, and Images
 
-| Cơ chế | Chứa gì? | Mạnh ở đâu? | Hạn chế |
+| Mechanism | What Does It Contain? | Strengths | Limitations |
 | --- | --- | --- | --- |
-| **Disk snapshot** | Ảnh chụp trạng thái khối dữ liệu tại một thời điểm | Khôi phục nhanh/nhân bản disk | Không tự bảo đảm nhất quán ứng dụng hay khôi phục xuyên Region |
-| **Automatic snapshot policy** | Lịch tạo và giữ snapshot | Giảm phụ thuộc thao tác thủ công | Có quota, retention, và nguy cơ xóa theo disk nếu cờ bật |
-| **Snapshot-consistent group** | Điểm nhất quán giữa nhiều cloud disk hỗ trợ | Tránh sai lệch thời điểm giữa nhiều volume | Cần loại disk/điều kiện hỗ trợ; không mặc nhiên bảo đảm ứng dụng nhất quán |
-| **Application backup** | Dump/backup theo cơ chế của database/app | Phù hợp point-in-time recovery, transaction và consistency | Cần workflow riêng và kiểm thử restore |
-| **Custom image** | Ảnh hệ điều hành/khả năng tạo ECS mới theo cấu hình | Dựng lại máy có runtime chuẩn | Không thay thế backup database, OSS hay retention volume |
-| **Cross-region snapshot copy** | Bản snapshot được sao chép sang Region khác | Tăng khả năng phục hồi khi lỗi cả Region | Chi phí copy + lưu trữ và quy tắc mã hóa/khôi phục |
+| **Disk snapshot** | Point-in-time block-level state of a disk | Fast recovery/cloning of a disk | Does not guarantee application consistency or cross-Region recovery |
+| **Automatic snapshot policy** | Schedule for creating and retaining snapshots | Reduces manual reliance | Subject to quotas, retention, and deletion with disk if flag is enabled |
+| **Snapshot-consistent group** | Consistent point across multiple supported cloud disks | Avoids timestamp skew across volumes | Requires supported disk types/conditions; does not guarantee app consistency |
+| **Application backup** | Database/app-aware dump or physical/logical backup | Suitable for point-in-time recovery, transactions, and consistency | Requires separate workflows and restore testing |
+| **Custom image** | OS image / template to launch new ECS instances | Rebuilds standardized runtimes | Does not replace database backups, OSS, or volume retention |
+| **Cross-region snapshot copy** | Snapshot copied to another Region | Improves resilience against whole-Region outages | Copy + storage costs and encryption/recovery rules |
 
-Cloud disk snapshot thường là **crash-consistent**, chỉ chứa những khối đã ghi xuống disk; dữ liệu đang nằm trong bộ nhớ ứng dụng hoặc buffer chưa flush có thể không có. Với database tự vận hành trên ECS, cần quiesce/flush phù hợp hoặc dùng backup nhất quán nghiệp vụ rồi xác minh khả năng restore.
+Cloud disk snapshots are typically **crash-consistent**, capturing only blocks written to disk; data still in application memory or unflushed buffers may be absent. For self-managed databases on ECS, perform proper quiesce/flush or use business-consistent backups and verify restorability.
 
-**RDS không được bảo vệ chỉ nhờ snapshot cloud disk của ECS.** RDS là dịch vụ database có mô hình backup/retention riêng; backend ECS chỉ chứa application code và connection config. Với OSS và NAS cũng phải thiết kế chính sách độc lập theo dịch vụ.
+**RDS is not protected by taking ECS cloud disk snapshots.** RDS is a database service with its own backup/retention model; the backend ECS only holds application code and connection configs. OSS and NAS also require independent service-level policies.
 
-## 7. Thiết kế retention từ dữ liệu nghiệp vụ
+## 7. Designing Retention from Business Data Classification
 
-Trước khi chọn cờ release, phân loại dữ liệu:
+Before choosing release flags, classify the data:
 
-| Phân loại | Ví dụ | Cách đặt dữ liệu | Chính sách nên đánh giá |
+| Classification | Examples | Data Placement | Policy to Evaluate |
 | --- | --- | --- | --- |
-| **Ephemeral / tái tạo được** | Cache build, temp unzip, artifact tải lại được | System disk hoặc disk tạm | Release cùng ECS; không nhất thiết giữ snapshot |
-| **Application runtime** | OS, JDK, agent, cấu hình triển khai từ IaC | System disk / custom image | Immutable image, backup trước thay OS khi cần |
-| **Dữ liệu người dùng** | File upload, tài liệu, hợp đồng | OSS/NAS hoặc data disk có retention rõ | Chính sách backup, quyền, mã hóa, retention theo dữ liệu |
-| **Dữ liệu giao dịch** | Đơn hàng, thanh toán, trạng thái giao dịch | RDS/database HA phù hợp; không lưu độc nhất trên ECS | Backup ứng dụng + khôi phục theo RPO/RTO |
-| **Nhật ký kiểm toán** | Audit log, truy cập, sự kiện bảo mật | SLS/OSS đích tập trung | Không phụ thuộc vòng đời ECS; retention đúng quy định |
-| **Dữ liệu pháp lý/evidence** | Bản chụp phục vụ điều tra | Snapshot/backup được quản lý, kiểm soát truy cập | Thời hạn, bất biến, phê duyệt xóa và chain of custody |
+| **Ephemeral / regenerable** | Build cache, temp unzips, re-downloadable artifacts | System disk or temporary disk | Release with ECS; snapshots not strictly needed |
+| **Application runtime** | OS, JDK, agents, configs deployed from IaC | System disk / custom image | Immutable images, backup before OS changes if needed |
+| **User data** | Uploads, documents, contracts | OSS/NAS or data disk with clear retention | Backup policies, permissions, encryption, data retention |
+| **Transactional data** | Orders, payments, transaction state | Suitable RDS/HA database; never solely on ECS | Application backups + recovery aligned to RPO/RTO |
+| **Audit logs** | Audit logs, access logs, security events | Centralized SLS/OSS destination | Independent of ECS lifecycle; compliant retention |
+| **Legal/evidence data** | Forensic captures | Managed snapshots/backups with access control | Duration, immutability, deletion approval, and chain of custody |
 
-**RPO** (*Recovery Point Objective*) là lượng dữ liệu tối đa có thể mất tính theo thời gian; **RTO** (*Recovery Time Objective*) là thời gian phục hồi mục tiêu. Ví dụ, snapshot mỗi 24 giờ không đáp ứng nhu cầu chỉ mất tối đa 15 phút dữ liệu, dù disk được giữ sau khi ECS bị release.
+**RPO** (*Recovery Point Objective*) is the maximum acceptable data loss measured in time; **RTO** (*Recovery Time Objective*) is the target recovery time. For example, a snapshot every 24 hours cannot satisfy a requirement to lose at most 15 minutes of data, even if the disk is retained after ECS release.
 
-### 7.1. Một chính sách minh họa
+### 7.1. An illustrative policy
 
 ~~~yaml
-# Ví dụ chính sách nội bộ; KHÔNG phải file cấu hình API Alibaba Cloud.
+# Internal policy example; NOT an Alibaba Cloud API configuration file.
 workloads:
   - name: shop-web
     data_class: ephemeral
@@ -221,204 +221,204 @@ workloads:
     retention_owner: database-team
 ~~~
 
-Các mục ở trên chỉ minh họa tư duy thiết kế. Không nên cam kết RPO 15 phút bằng “daily snapshot”; database legacy phải có cơ chế backup/log shipping/PITR đủ dày và **restore test** để chứng minh RPO/RTO.
+The entries above only illustrate design thinking. Never commit to a 15-minute RPO with "daily snapshots"; a legacy database must have sufficiently frequent backups/log shipping/PITR and **restore tests** proving RPO/RTO.
 
-## 8. Runbook trước khi release ECS có dữ liệu
+## 8. Runbook Before Releasing an ECS Instance With Data
 
-**Tuyệt đối không dùng “Release ECS” làm bước đầu tiên.** Với production, yêu cầu phiếu thay đổi được phê duyệt và lịch bảo trì phù hợp.
+**Never use "Release ECS" as the first step.** For production, require an approved change ticket and an appropriate maintenance window.
 
-### Giai đoạn A – Khảo sát và khóa thay đổi
+### Phase A – Survey and Change Freeze
 
-1. **Định danh chính xác**: Region, account, instance ID, resource group, môi trường, owner và lý do xóa. Tên máy có thể trùng; dùng ID.
-2. **Kiểm kê mọi disk**: system/data/local; disk ID, category, billing, size, AZ, mountpoint, filesystem, encrypted hay không; ghi các cờ *Release Disk with Instance* và *Delete Automatic Snapshots While Releasing Disk*.
-3. **Phân loại dữ liệu**: xác định thư mục có dữ liệu độc nhất; rà DB, file upload, logs, secret, queue state, cron output. Hỏi chủ dữ liệu khi còn nghi ngờ.
-4. **Kiểm tra dependency**: ALB server group, Auto Scaling, RAM role, EIP, DNS, ApsaraDB/RDS, OSS, NAS, backup jobs. Release một node có thể khiến Auto Scaling tự tạo máy thay thế.
-5. **Xác nhận RPO/RTO và retention**: quyền truy cập snapshot, thời hạn lưu, quota, khu vực lưu và bản sao khác Region nếu cần.
+1. **Exact identification**: Region, account, instance ID, resource group, environment, owner, and reason for deletion. Machine names can collide; use IDs.
+2. **Inventory every disk**: system/data/local; disk ID, category, billing, size, AZ, mountpoint, filesystem, encryption status; record *Release Disk with Instance* and *Delete Automatic Snapshots While Releasing Disk* flags.
+3. **Classify data**: identify directories with unique data; audit DBs, uploads, logs, secrets, queue state, cron outputs. Confirm with data owners when in doubt.
+4. **Check dependencies**: ALB server groups, Auto Scaling, RAM roles, EIPs, DNS, ApsaraDB/RDS, OSS, NAS, backup jobs. Releasing one node may trigger Auto Scaling to launch a replacement.
+5. **Confirm RPO/RTO and retention**: snapshot access permissions, retention duration, quotas, storage regions, and cross-Region copies if required.
 
-### Giai đoạn B – Tạo bằng chứng có thể khôi phục
+### Phase B – Create Recoverable Proof
 
-6. **Backup thích hợp**: tạo manual snapshot cho disk cần giữ; với nhiều disk/database, đảm bảo application consistency và chọn snapshot group/backup app theo yêu cầu.
-7. **Xác minh snapshot**: trạng thái **Accomplished/Completed** (theo UI/API), snapshot ID, source disk ID, timestamp, encryption/key, retention; không chỉ nhìn thông báo “submit thành công”.
-8. **Kiểm thử phục hồi** khi dữ liệu quan trọng: tạo **data disk mới từ snapshot** trong sandbox, mount đọc và xác minh checksum/mẫu dữ liệu; với DB kiểm tra backup + replay và quyền truy cập.
-9. **Điều chỉnh disk flags**: chỉ tắt Release Disk with Instance đối với disk cần giữ; với automatic snapshot còn cần giữ sau disk release, tắt Delete Automatic Snapshots While Releasing Disk và kiểm tra retention/quota. Ghi ảnh/diff thuộc tính.
-10. **Chặn ghi mới**: với ứng dụng có giao dịch, đưa node ra ALB, drain request, ngừng worker/cron, flush dữ liệu và xác nhận trạng thái ổn định trước khi detach/release.
+6. **Appropriate backups**: create manual snapshots for disks to keep; for multiple disks/databases, ensure application consistency and choose snapshot groups/app backups as needed.
+7. **Verify snapshots**: **Accomplished/Completed** status (per UI/API), snapshot ID, source disk ID, timestamp, encryption/key, retention; do not stop at a "submitted successfully" toast.
+8. **Restore testing** for critical data: create a **new data disk from the snapshot** in a sandbox, mount to read, and verify checksums/sample data; for DBs, verify backup + replay and access rights.
+9. **Adjust disk flags**: disable Release Disk with Instance only for disks to retain; if automatic snapshots must outlive disk release, disable Delete Automatic Snapshots While Releasing Disk and check retention/quota. Capture screenshots/diffs of attributes.
+10. **Stop new writes**: for transactional apps, drain the node from ALB, stop workers/cron, flush data, and confirm steady state before detaching/releasing.
 
-### Giai đoạn C – Release có kiểm soát
+### Phase C – Controlled Release
 
-11. **Review tác động**: tệp cấu hình hiện tại và kết quả dự kiến của **từng disk ID**; hai người kiểm tra đối với dữ liệu production nhạy cảm.
-12. **Thực hiện release ECS** trên đúng instance (now/scheduled theo yêu cầu và billing). Không lặp lại thao tác nếu API trả lỗi mạng khi chưa xác minh trạng thái cuối.
-13. **Kiểm tra hậu kỳ**: instance không còn, disk cần giữ tồn tại trạng thái phù hợp, snapshot dự kiến còn, phí pay-as-you-go và tài nguyên mồ côi được ghi nhận.
-14. **Đưa dữ liệu về nơi đích**: attach disk giữ lại đúng AZ hoặc restore từ snapshot; kiểm tra quyền, checksum, mount, dịch vụ đọc dữ liệu; sau đó release disk trung gian khi không cần.
-15. **Đóng change**: cập nhật asset inventory, sơ đồ dependency, retention owner, kế hoạch xóa cuối cùng và cảnh báo hóa đơn.
+11. **Impact review**: current config snapshot and expected outcome for **every disk ID**; two-person review for sensitive production data.
+12. **Execute ECS release** on the exact instance (immediate/scheduled per requirement and billing). Do not blindly retry if the API returns a network error before checking final state.
+13. **Post-release checks**: instance is gone, disks meant to be retained remain in proper state, expected snapshots exist, and pay-as-you-go fees / orphaned resources are logged.
+14. **Deliver data to target**: attach retained disks in the matching AZ or restore from snapshot; verify permissions, checksums, mounts, and reading services; then release intermediate disks once unneeded.
+15. **Close change**: update asset inventory, dependency diagrams, retention owners, final deletion schedule, and billing alerts.
 
-Nếu bất kỳ snapshot/backup quan trọng nào chưa sẵn sàng, hoặc không xác định được owner của một disk chứa dữ liệu, **dừng release và báo BLOCKER vận hành**; không bỏ qua để đạt mục tiêu giảm chi phí.
+If any critical snapshot/backup is not ready, or the owner of a disk holding data is unknown, **halt the release and raise an operational BLOCKER**; never bypass safety to hit cost-reduction targets.
 
-## 9. Thao tác an toàn với data disk ở cấp OS
+## 9. Safe OS-Level Operations With Data Disks
 
-Khi **detach** disk, thao tác cloud chỉ là nửa sau. Trước đó phải làm sạch ghi dữ liệu và **unmount** trong hệ điều hành để tránh hỏng filesystem.
+When **detaching** a disk, the cloud operation is only the second half. Before that, flush writes and **unmount** inside the operating system to avoid filesystem corruption.
 
-### 9.1. Linux: kiểm tra không phá hủy dữ liệu
+### 9.1. Linux: non-destructive inspection
 
-Các lệnh sau chỉ dùng để **quan sát** trên ECS có quyền, không thực hiện format hay release:
+The following commands are strictly **observational** on an authorized ECS instance and perform no formatting or releasing:
 
 ~~~bash
-# Kiểm tra các disk và filesystem hiện có; tên /dev/vd* chỉ là ví dụ.
+# Inspect existing disks and filesystems; /dev/vd* names are examples only.
 lsblk -o NAME,SIZE,FSTYPE,UUID,MOUNTPOINTS,TYPE
 df -hT
 findmnt
 sudo blkid
 
-# Xem process đang dùng một mountpoint ví dụ:
+# Check processes using an example mountpoint:
 sudo fuser -vm /mnt/data
 ~~~
 
-Khi đã xác minh đúng disk ID ↔ thiết bị OS ↔ mountpoint, dừng ghi từ ứng dụng và dịch vụ liên quan. Với thao tác **được phê duyệt**, quy trình Linux thường là:
+Once the exact disk ID ↔ OS device ↔ mountpoint mapping is confirmed, stop writes from related applications and services. For an **approved** detach, the typical Linux steps are:
 
 ~~~bash
-# Chỉ áp dụng sau khi xác nhận /mnt/data đúng dữ liệu muốn tháo.
+# Apply only after confirming /mnt/data is the exact data to detach.
 sudo sync
 sudo umount /mnt/data
 
-# Phải không còn mountpoint trước khi bấm Detach trong console.
+# Confirm mountpoint is gone before clicking Detach in the console.
 findmnt /mnt/data
 ~~~
 
-**Không chạy `mkfs`, `fdisk` xóa partition, `wipefs`, `dd` hoặc re-initialize** trên disk đang có dữ liệu muốn giữ. Đặc biệt, một data disk đã được tạo từ snapshot **đã có filesystem**: format lại sẽ phá hủy dữ liệu vừa khôi phục.
+**Never run `mkfs`, `fdisk` partition deletion, `wipefs`, `dd`, or re-initialize** on a disk containing data you want to keep. In particular, a data disk created from a snapshot **already has a filesystem**: reformatting it destroys the restored data.
 
-Với **Windows**, thực hiện quiesce ứng dụng, đưa disk sang **Offline** trong Disk Management nếu đúng loại và điều kiện, rồi detach tại ECS Console. Subscription disk có thể phải chuyển sang pay-as-you-go trước khi detach; local disk không thể detach theo quy trình cloud disk.
+On **Windows**, quiesce applications, set the disk **Offline** in Disk Management where applicable, and then detach in the ECS Console. Subscription disks may need conversion to pay-as-you-go before detaching; local disks cannot follow cloud disk detach workflows.
 
-### 9.2. Detach, Attached và Unattached
+### 9.2. Detach, Attached, and Unattached
 
-- `Attached/In Use`: disk còn được một ECS sử dụng; kiểm tra quan hệ với ECS/volume ở OS.
-- `Unattached`: disk đã tách, **vẫn tính phí** nếu pay-as-you-go; có thể attach sang ECS khác trong điều kiện sản phẩm.
-- `Release Disk` từ console thường chỉ cho **data disk Unattached**. Releasing xóa dữ liệu vĩnh viễn; không làm trên disk có owner chưa xác minh.
-- ECS console có thể gắn tag `acs:ecs:lastAttachedInstance` cho disk detach, giúp truy dấu ECS gốc. Không dùng tag đó thay cho thông tin owner/billing quan trọng.
+- `Attached/In Use`: disk is still bound to an ECS instance; inspect the ECS/volume relationship in the OS.
+- `Unattached`: disk is detached, **still incurs charges** if pay-as-you-go; can be attached to another ECS instance subject to product rules.
+- `Release Disk` in the console usually applies only to **Unattached data disks**. Releasing permanently deletes data; never execute on a disk with an unverified owner.
+- The ECS console may tag detached disks with `acs:ecs:lastAttachedInstance` to trace the prior ECS. Do not rely on that tag in place of formal owner/billing records.
 
-Disk không tự “chuyển Region” khi detach. Để dùng ở AZ/Region khác, xem zone-redundant disk, snapshot tạo disk tại AZ phù hợp hoặc copy snapshot liên Region được sản phẩm hỗ trợ.
+Detaching a disk does not "move it across Regions." To use data in another AZ/Region, evaluate zone-redundant disks, creating a disk from snapshot in the target AZ, or cross-Region snapshot copies supported by the product.
 
-## 10. Snapshot: tạo, giữ, xóa và nhất quán dữ liệu
+## 10. Snapshots: Creating, Retaining, Deleting, and Data Consistency
 
-### 10.1. Manual snapshot trước thay đổi lớn
+### 10.1. Manual snapshots before major changes
 
-Trên **ECS Console → Block Storage → Disks → Create Snapshot**, chọn **đúng disk ID**, đặt tên có ý nghĩa (ví dụ `pre-release-shop-report-2026-11`), chọn retention, tài nguyên/nhãn và tạo snapshot. Đợi snapshot hoàn tất.
+In **ECS Console → Block Storage → Disks → Create Snapshot**, select the **exact disk ID**, choose a meaningful name (e.g., `pre-release-shop-report-2026-11`), set retention, resource group/tags, and create the snapshot. Wait for completion.
 
-Trường hợp thường cần manual snapshot:
+Common moments requiring a manual snapshot:
 
-- Trước khi **release ECS** có dữ liệu không thể tái tạo.
-- Trước khi **replace OS/system disk**.
-- Trước khi re-initialize hoặc thay đổi filesystem/partition có rủi ro.
-- Trước khi migrate database/app ở volume do doanh nghiệp tự quản lý.
+- Before **releasing an ECS instance** holding non-regenerable data.
+- Before **replacing the OS/system disk**.
+- Before risky re-initialization or filesystem/partition modifications.
+- Before migrating a self-managed database/app on an owned volume.
 
-**Snapshot của system disk cũ không thể rollback trực tiếp system disk mới** sau khi OS đã bị replace, vì disk ID thay đổi. Trong tình huống đó, tạo data disk mới từ snapshot để lấy dữ liệu, hoặc xây image/backup thích hợp.
+**A snapshot of an old system disk cannot directly roll back a new system disk** after replacing the OS, because the disk ID changes. In that scenario, create a new data disk from the snapshot to extract data, or build an appropriate image/backup.
 
-### 10.2. Automatic snapshot policy
+### 10.2. Automatic snapshot policies
 
-Một chính sách tự động có thể định nghĩa:
+An automatic policy defines:
 
-- **Schedule**: ngày trong tuần, giờ trong ngày; tránh thời điểm đỉnh tải khi phù hợp.
-- **Retention**: số ngày hoặc giữ liên tục theo tùy chọn sản phẩm; có thể vượt quota.
-- **Disk association**: bind theo disk hoặc gắn với ECS/tag theo cơ chế được hỗ trợ để giảm bỏ sót disk mới.
-- **Cross-region replication** (tùy chọn): copy snapshot sang Region khác; kiểm tra giới hạn, phí truyền và phí lưu trữ.
-- **Tính nhất quán**: snapshot thường crash-consistent, có thể dùng snapshot-consistent group cho ESSD hỗ trợ, nhưng vẫn cần kiểm tra application consistency.
+- **Schedule**: days of the week and hours of the day; avoid peak load hours where appropriate.
+- **Retention**: number of days or continuous retention per product option; subject to quotas.
+- **Disk association**: bound per disk or attached to ECS/tags per supported mechanisms to avoid missing new disks.
+- **Cross-region replication** (optional): copy snapshots to another Region; check limits, transfer fees, and storage costs.
+- **Consistency**: snapshots are normally crash-consistent; snapshot-consistent groups can be used for supported ESSDs, though application consistency still requires review.
 
-Một chính sách tự động **không mặc nhiên tồn tại cho mọi ECS**. Theo tài liệu, ECS không tự backup cloud disk chỉ vì đã tạo instance. Cần xác minh policy đã được apply, lần tạo gần nhất thành công và retention thực tế.
+An automatic policy **does not exist by default for every ECS**. Per documentation, ECS does not automatically back up cloud disks upon instance creation. Verify the policy is applied, the latest run succeeded, and actual retention is configured.
 
-### 10.3. Những thời điểm snapshot có thể biến mất
+### 10.3. When snapshots can disappear
 
-| Sự kiện | Manual snapshot | Automatic snapshot |
+| Event | Manual Snapshot | Automatic Snapshot |
 | --- | --- | --- |
-| Release disk | **Không tự xóa vì disk release** | Bị xóa nếu bật *Delete Automatic Snapshots While Releasing Disk* |
-| Hết retention riêng | Có thể tự xóa theo thời hạn được chọn | Tự xóa theo retention policy |
-| Quota snapshot của disk đầy | Không tự xóa manual theo cơ chế oldest-auto | Hệ thống có thể loại automatic snapshot cũ nhất |
-| Xóa thủ công bằng API/console | Có thể xóa theo quyền/quan hệ resource | Có thể xóa; policy vẫn có thể tạo snapshot lần sau |
-| Replace system disk | Manual snapshot cũ còn, nhưng không rollback disk ID mới | Có thể bị xóa theo flag khi disk cũ release |
+| Release disk | **Not auto-deleted by disk release** | Deleted if *Delete Automatic Snapshots While Releasing Disk* is enabled |
+| Own retention expires | Can auto-expire based on chosen retention | Auto-deleted per retention policy |
+| Disk snapshot quota full | Manual snapshots are not auto-evicted by oldest-auto eviction | System may purge the oldest automatic snapshot |
+| Manual deletion via API/console | Can be deleted per permissions/resource rules | Can be deleted; policy may continue creating future ones |
+| Replace system disk | Old manual snapshots remain, but cannot roll back new disk ID | May be deleted per flag when old disk is released |
 
-Với **cross-region snapshot copy**, kiểm tra **bản copy thực sự hoàn tất** và có retention phù hợp ở Region đích; đừng suy rằng bật checkbox replication đồng nghĩa có một bản khôi phục sẵn.
+For **cross-region snapshot copies**, verify the **copy actually finished** and has proper retention in the target Region; never assume checking a replication box guarantees a ready recovery copy.
 
-## 11. Khôi phục sau khi disk/ECS bị release
+## 11. Recovering After a Disk or ECS Instance Has Been Released
 
-### 11.1. Nếu disk còn tồn tại
+### 11.1. If the disk still exists
 
-1. Lọc **Region, Resource Group, Disk ID** trên ECS → Block Storage → Disks.
-2. Xác nhận disk ở trạng thái **Unattached** và không có tác vụ snapshot/attach đang chạy.
-3. Chọn ECS mục tiêu ở **cùng AZ** với disk (trừ loại zone-redundant được hỗ trợ); kiểm tra instance family, quota, RAM và SG.
-4. Attach **như data disk**, không nhầm với system disk hiện tại.
-5. Trên ECS, dùng `lsblk`, `blkid`, `findmnt` hoặc Disk Management để nhận diện đúng volume; **không initialize/format** disk có dữ liệu.
-6. Mount đọc hoặc chỉ đọc trong điều tra quan trọng, kiểm tra dữ liệu và ứng dụng; cập nhật `fstab` theo UUID khi cần và kiểm tra boot.
+1. Filter by **Region, Resource Group, Disk ID** in ECS → Block Storage → Disks.
+2. Confirm the disk is **Unattached** and has no ongoing snapshot/attach tasks.
+3. Choose a target ECS instance in the **same AZ** as the disk (unless supported zone-redundant); verify instance family, quota, RAM, and SG.
+4. Attach **as a data disk**, not confusing it with the current system disk.
+5. On ECS, use `lsblk`, `blkid`, `findmnt`, or Disk Management to identify the right volume; **never initialize/format** a disk containing data.
+6. Mount for reading—or read-only in critical forensics—and verify data and application behavior; update `fstab` by UUID if needed and test rebooting.
 
-Nếu disk có mã hóa bằng **KMS key**, phải còn quyền sử dụng khóa và khóa ở trạng thái hợp lệ. Việc giữ ciphertext nhưng mất quyền/khóa giải mã có thể khiến dữ liệu không thể khôi phục.
+If the disk is encrypted with a **KMS key**, key access permissions and valid key status must remain intact. Retaining ciphertext while losing the key/decryption rights can make data unrecoverable.
 
-### 11.2. Nếu disk đã bị release nhưng snapshot còn
+### 11.2. If the disk was released but a snapshot remains
 
-Không thể “gọi lại” disk ID đã release. Luồng khôi phục phổ biến:
+You cannot "undelete" a released disk ID. Common recovery flow:
 
 ~~~mermaid
 flowchart LR
-    SNAP["Snapshot còn hợp lệ"] --> NEWDISK["Create data disk from snapshot"]
-    NEWDISK --> ECS["Attach vào ECS hỗ trợ trong AZ phù hợp"]
-    ECS --> VERIFY["Mount an toàn + kiểm tra checksum/app"]
-    VERIFY --> RESTORE["Khôi phục data vào dịch vụ mới / app"]
+    SNAP["Valid remaining snapshot"] --> NEWDISK["Create data disk from snapshot"]
+    NEWDISK --> ECS["Attach to supported ECS in matching AZ"]
+    ECS --> VERIFY["Mount safely + verify checksum/app"]
+    VERIFY --> RESTORE["Restore data into new service / app"]
 ~~~
 
-Đối với snapshot chứa data disk, tạo **disk mới từ snapshot**, attach và kiểm tra. Snapshot được tạo từ **system disk cũ** cũng có thể là nguồn phục hồi tệp bằng cách tạo một disk mới rồi gắn như data disk; cần kiểm tra điều kiện từng loại snapshot và bản sao. Hãy giữ nguyên nguồn snapshot đến khi khôi phục được xác minh.
+For a data disk snapshot, create a **new disk from the snapshot**, attach, and inspect. A snapshot from an **old system disk** can also serve for file recovery by creating a new disk and attaching it as a data disk; verify rules for each snapshot and copy type. Keep the source snapshot intact until recovery is verified.
 
-**Phân biệt rollback và tạo disk mới:**
+**Distinguish rollback from creating a new disk:**
 
-- **Rollback disk bằng snapshot** chỉ áp dụng cho **chính disk gốc** mà snapshot được tạo từ đó, có điều kiện trạng thái và có thể xóa các thay đổi sau snapshot.
-- **Create disk from snapshot** tạo **một disk ID mới**, phù hợp khi disk gốc đã bị release hoặc muốn clone vào môi trường test.
-- Snapshot đã copy hoặc chia sẻ có giới hạn đối với rollback disk gốc; theo tài liệu ECS, shared snapshots và snapshot copies không dùng để rollback trực tiếp.
+- **Rolling back a disk from a snapshot** applies only to the **original disk** from which the snapshot was taken, requires specific states, and overwrites post-snapshot changes.
+- **Create disk from snapshot** creates **a new disk ID**, suitable when the original disk was released or when cloning into a test environment.
+- Copied or shared snapshots have restrictions for rolling back source disks; per ECS docs, shared snapshots and snapshot copies cannot be used directly for rollback.
 
-### 11.3. Nếu disk và mọi bản backup đều mất
+### 11.3. If both disk and all backups are lost
 
-ECS release là thao tác **không thể đảo ngược** đối với chính instance. Nếu disk bị release và mọi bản snapshot/backup hữu dụng cũng đã mất, không được hứa có thể phục hồi dữ liệu bằng cách tạo ECS tên cũ. Cần kiểm tra bản sao ở OSS, RDS backup, image, NAS, vùng dự phòng, nguồn dữ liệu upstream hoặc bản backup ngoài Alibaba Cloud. Nếu không có, ghi nhận sự cố mất dữ liệu và đánh giá tác động.
+ECS release is **irreversible** for the instance itself. If the disk is released and all usable snapshots/backups are also gone, never promise recovery by creating an ECS instance with the old name. Check for copies in OSS, RDS backups, images, NAS, standby regions, upstream data sources, or off-cloud backups. If none exist, declare a data-loss incident and assess impact.
 
-## 12. Chiến lược cho Auto Scaling và ECS thay thế thường xuyên
+## 12. Strategies for Auto Scaling and Frequently Replaced ECS Instances
 
-Trong mô hình **ESS/Auto Scaling**, instance có thể bị release khi scale-in hoặc instance refresh. Nếu các ECS trong nhóm có dữ liệu chỉ nằm trên disk cục bộ, thay một instance có thể làm mất dữ liệu mà không có thao tác “Delete” thủ công từ người vận hành.
+In **ESS/Auto Scaling**, instances can be released during scale-in or instance refresh. If ECS instances in the group store data solely on local disks, replacing an instance causes data loss without any manual "Delete" action by an operator.
 
-Thiết kế khuyến nghị:
+Recommended design:
 
-1. **System disk bất biến**: chạy OS và ứng dụng theo image, phát hành version; không coi system disk là nguồn dữ liệu nghiệp vụ bền vững.
-2. **Session/shared data ra ngoài**: Redis/session store, RDS, OSS hoặc NAS tùy kiểu dữ liệu và nhất quán cần thiết.
-3. **Data disk độc lập** chỉ dùng khi có quy trình gắn/gỡ và owner/retention rõ. Không tự động cho mỗi ECS trong scaling group giữ disk vô thời hạn khi instance bị thay.
-4. **Logs ngoài instance**: gửi SLS/OSS trước khi node rời pool; không dựa vào `/var/log` để lưu bằng chứng kiểm toán.
-5. **Scale-in lifecycle hook**: nếu workload ghi dữ liệu quan trọng, cần dừng nhận job mới, flush/checkpoint và xác nhận trước khi ECS bị release.
-6. **Theo dõi orphan disks/snapshots**: scaling group hoạt động hàng tuần có thể tạo nhiều đĩa retained và snapshot không còn chủ sở hữu.
+1. **Immutable system disks**: run OS and apps from images with versioned releases; never treat system disks as durable business data stores.
+2. **Externalize session/shared data**: Redis/session stores, RDS, OSS, or NAS depending on data type and required consistency.
+3. **Independent data disks** only when clear attach/detach workflows and owner/retention tracking exist. Never automatically let every ECS in a scaling group retain disks indefinitely upon replacement.
+4. **Logs off-instance**: ship to SLS/OSS before nodes leave the pool; never rely on `/var/log` for audit evidence.
+5. **Scale-in lifecycle hooks**: if a workload writes important data, stop accepting new jobs, flush/checkpoint, and confirm before ECS release.
+6. **Track orphan disks/snapshots**: active weekly scaling groups can leave behind many retained disks and unowned snapshots.
 
-Nếu workload cần volume bền vững riêng theo node, phải thiết kế cơ chế ánh xạ disk ID ↔ logical workload, attach an toàn và dữ liệu giữa các bản sao. Đừng giả định ESS tự attach lại một retained disk cũ cho ECS mới theo ý định nghiệp vụ nếu chưa cấu hình workflow tương ứng.
+If a workload genuinely requires per-node persistent volumes, build a disk ID ↔ logical workload mapping, safe attachment, and data reconciliation workflow. Do not assume ESS automatically re-attaches an old retained disk to a new ECS as intended without configuring the workflow.
 
-## 13. Bảo mật và kiểm soát xóa dữ liệu
+## 13. Security and Data Deletion Controls
 
-| Lớp | Biện pháp đề xuất |
+| Layer | Recommended Measure |
 | --- | --- |
-| **RAM least privilege** | Phân biệt vai trò xem disk, tạo snapshot, sửa thuộc tính, release ECS và release disk; không dùng root AccessKey |
-| **Approval** | Hai người phê duyệt production, nhất là khi bật release-with-instance hoặc delete-auto-snapshots |
-| **Release protection** | Bật bảo vệ release cho ECS cần bảo vệ khỏi thao tác ngoài ý muốn; hiểu giới hạn và quy trình thay đổi |
-| **MFA / Control Policy** | Yêu cầu MFA hoặc guardrail cấm xóa một số tài nguyên theo hỗ trợ Resource Directory/RAM |
-| **Encryption** | Dùng cloud disk/snapshot encryption; kiểm soát KMS key và audit quyền sử dụng key |
-| **Audit** | ActionTrail/CloudMonitor alert cho thao tác rủi ro: DeleteInstance, DeleteDisk, ModifyDiskAttribute, DeleteSnapshot theo khả năng sự kiện |
-| **Data retention** | Nhãn owner, data-class, expiration; chính sách retention không quá ngắn hoặc giữ vô thời hạn vô lý |
-| **Incident response** | Có quy trình giữ snapshot chứng cứ, kiểm tra checksum, không sửa dữ liệu nguồn khi điều tra |
-| **Billing hygiene** | Báo cáo cloud disk Unattached, snapshot mồ côi và EIP còn phí theo account/Region |
+| **RAM least privilege** | Separate roles for viewing disks, creating snapshots, editing attributes, releasing ECS, and releasing disks; avoid root AccessKeys |
+| **Approval** | Two-person approval for production, especially when enabling release-with-instance or delete-auto-snapshots |
+| **Release protection** | Enable release protection on ECS instances needing safeguards against accidental deletion; understand its limits and change process |
+| **MFA / Control Policy** | Require MFA or guardrails blocking deletion of specific resources via Resource Directory/RAM |
+| **Encryption** | Use cloud disk/snapshot encryption; control KMS keys and audit key usage permissions |
+| **Audit** | ActionTrail/CloudMonitor alerts for risky operations: `DeleteInstance`, `DeleteDisk`, `ModifyDiskAttribute`, `DeleteSnapshot` per event coverage |
+| **Data retention** | Tags for owner, data-class, expiration; retention policies neither too short nor pointlessly infinite |
+| **Incident response** | Procedures to preserve forensic snapshots, verify checksums, and avoid altering source data during investigation |
+| **Billing hygiene** | Reports of Unattached cloud disks, orphaned snapshots, and chargeable EIPs by account/Region |
 
-**Mã hóa không thay backup.** Nếu KMS key bị disable/xóa hoặc quyền truy cập bị thu hồi, disk/snapshot được mã hóa có thể trở thành không đọc được. Cần có kế hoạch bảo vệ key tương xứng với retention và nghĩa vụ khôi phục.
+**Encryption does not replace backups.** If a KMS key is disabled/deleted or access revoked, encrypted disks/snapshots can become unreadable. Protect keys in line with retention and recovery obligations.
 
-**Xóa để tuân thủ:** đối với dữ liệu cá nhân/hợp đồng, quyết định giữ hoặc hủy dữ liệu phải dựa vào chính sách lưu trữ, pháp luật và owner. “Release ECS” không đảm bảo mọi bản sao snapshot, OSS backup, log và bản copy liên Region đã được xóa. Ngược lại, xóa snapshot sớm có thể vi phạm retention.
+**Compliance deletion:** for personal/contractual data, decisions to retain or destroy data must follow retention policies, laws, and data owners. "Release ECS" does not guarantee all snapshots, OSS backups, logs, and cross-Region copies are deleted. Conversely, deleting snapshots prematurely can violate retention requirements.
 
-## 14. Tài nguyên còn phí sau khi ECS biến mất
+## 14. Resources Still Incurring Charges After ECS Disappears
 
-Việc release ECS có thể dừng phần tính phí compute nhưng các tài nguyên độc lập vẫn tiếp tục được tính tiền.
+Releasing ECS stops compute charges, yet independent resources continue billing.
 
-| Tài nguyên | Vì sao còn phí? | Cách xử lý |
+| Resource | Why Does It Still Bill? | How to Handle |
 | --- | --- | --- |
-| **Retained data disk** | Disk vẫn tồn tại pay-as-you-go dù Unattached | Gán owner, kế hoạch attach/backup hoặc release được duyệt |
-| **Retained system disk** | Chuyển thành data disk pay-as-you-go sau khi ECS release | Đánh giá nhu cầu forensic/restore, đặt hạn xóa |
-| **Manual snapshot** | Giữ theo retention/thao tác riêng | Theo dõi phí và expire đúng chính sách |
-| **Automatic snapshot** | Nếu không bị xóa cùng disk, tiếp tục lưu tới hết retention/quota | Kiểm tra policy và chi phí snapshot storage |
-| **Cross-region snapshot copy** | Bản sao tại Region đích tính phí lưu và có thể phí replication | Kiểm tra cả source/destination |
-| **EIP, OSS, NAS, RDS, logs** | Tài nguyên độc lập với một ECS | Rà owner, dependency và policy; không xóa mù quáng |
+| **Retained data disk** | Disk persists as pay-as-you-go even when Unattached | Assign owner, attach/backup plan, or approved release |
+| **Retained system disk** | Converted into a pay-as-you-go data disk after ECS release | Evaluate forensic/restore need, set deletion deadline |
+| **Manual snapshot** | Retained per retention/explicit lifecycle | Track fees and expire per policy |
+| **Automatic snapshot** | If not deleted with disk, persists until retention/quota expires | Review policies and snapshot storage cost |
+| **Cross-region snapshot copy** | Target Region copy incurs storage and potentially replication fees | Audit both source and destination |
+| **EIP, OSS, NAS, RDS, logs** | Resources independent of a single ECS | Audit owners, dependencies, and policies; do not delete blindly |
 
-Mô hình TCO tham khảo, **không phải công thức tính cước chính thức**:
+Reference TCO model—**not an official billing formula**:
 
 ~~~text
 monthly_cost_after_instance_release ≈
@@ -428,182 +428,182 @@ monthly_cost_after_instance_release ≈
   + independent_EIP_OSS_NAS_RDS_log_resources
 ~~~
 
-**Ví dụ:** một ECS đã bị release nhưng giữ một data disk 500 GiB, snapshot manual 200 GiB dữ liệu hiệu dụng và các bản tự động 14 ngày. Công ty phải tiếp tục thanh toán những tài nguyên còn lưu (cách tính snapshot thực tế có thể theo block dữ liệu duy nhất và loại snapshot); không thể suy ra chi phí chính xác bằng cách cộng đơn giản dung lượng file.
+**Example:** an ECS is released, leaving behind a 500 GiB data disk, manual snapshots holding 200 GiB of effective data, and 14 days of automatic snapshots. The company continues paying for all retained resources (actual snapshot billing may depend on unique data blocks and snapshot type); exact cost cannot be calculated by simply summing file sizes.
 
-Đối với cloud disk giữ lâu mà ít truy cập, có thể cân nhắc snapshot/backup hoặc phương án lưu trữ phù hợp rồi release disk, **sau khi kiểm thử restore** và đối chiếu thời gian phục hồi. Không tối ưu chi phí bằng cách xóa bản phục hồi duy nhất.
+For rarely accessed retained cloud disks, consider snapshots/backups or suitable archival storage and then release the disk, **after testing restores** and checking recovery times. Never optimize costs by deleting the sole recovery copy.
 
-## 15. Thực hành 1 – Quan sát thuộc tính trước khi xóa ECS (không phá dữ liệu)
+## 15. Lab 1 – Inspecting Attributes Before Deleting ECS (Non-Destructive)
 
-**Môi trường:** tài khoản sandbox có quyền đọc ECS/Disks/Snapshots. Không release bất kỳ tài nguyên production nào trong bài này.
+**Environment:** sandbox account with read permissions on ECS/Disks/Snapshots. Do not release any production resources in this exercise.
 
-### 15.1. Điều tra trên console
+### 15.1. Console investigation
 
-1. Mở **ECS Console → Instances**, chọn đúng Region/Resource Group và ghi instance ID.
-2. Vào tab **Block Storage** để liệt kê system disk, data disk; mở trang chi tiết từng disk ID.
-3. Với mỗi disk, ghi lại: loại, category, size, AZ, disk state, billing, owner tag và hai thuộc tính **Release Disk with Instance** / **Delete Automatic Snapshots While Releasing Disk**.
-4. Mở **Snapshots** và tìm theo disk ID; ghi snapshot ID, manual/automatic, thời gian, trạng thái, retention và Region.
-5. Tra các automatic snapshot policies đang apply cho disk; ghi job gần nhất có thành công không.
-6. Lập bảng dự đoán các tài nguyên **bị xóa / được giữ / tiếp tục tính phí** khi ECS release.
+1. Open **ECS Console → Instances**, select the proper Region/Resource Group, and record the instance ID.
+2. Open the **Block Storage** tab to list system and data disks; open the detail page for each disk ID.
+3. For each disk, record: role, category, size, AZ, disk state, billing, owner tag, and the two attributes **Release Disk with Instance** / **Delete Automatic Snapshots While Releasing Disk**.
+4. Open **Snapshots** and filter by disk ID; record snapshot ID, manual/automatic, timestamp, status, retention, and Region.
+5. Inspect automatic snapshot policies applied to the disk; record whether the latest job succeeded.
+6. Build a prediction table of resources **deleted / retained / continuing to bill** upon ECS release.
 
-### 15.2. Ví dụ câu lệnh CLI chỉ đọc
+### 15.2. Read-only CLI command examples
 
 ~~~bash
-# Chỉ là lệnh tra cứu khi Alibaba Cloud CLI đã được cấu hình đúng quyền.
-# Thay ví dụ bằng Region và instance/disk ID thật trong sandbox.
+# Query commands only when Alibaba Cloud CLI is configured with proper permissions.
+# Replace examples with real Region and instance/disk IDs in your sandbox.
 aliyun ecs DescribeDisks --RegionId ap-southeast-1 --InstanceId i-example123
 aliyun ecs DescribeSnapshots --RegionId ap-southeast-1 --DiskId d-example123
 ~~~
 
-Khi dùng CLI thật, kiểm tra **RAM principal/account** trong profile, nội dung trả về và tài liệu phiên bản API. Đừng in AccessKey Secret/STS token vào log hoặc công cụ phân tích chung. Các lệnh trên là mẫu không phá hủy; không có kết quả cloud thật được giả định.
+When running real CLI commands, verify the **RAM principal/account** in your profile, returned payloads, and API version docs. Never print AccessKey Secrets/STS tokens to logs or shared analysis tools. The commands above are non-destructive examples; no live cloud output is assumed.
 
-### 15.3. Mẫu báo cáo kiểm kê
+### 15.3. Inventory report template
 
-| Disk ID | Loại/cách tạo | Attached? | Release with ECS | Delete automatic snapshot with disk | Kết quả dự kiến |
+| Disk ID | Type/Creation | Attached? | Release with ECS | Delete automatic snapshot with disk | Expected Outcome |
 | --- | --- | --- | --- | --- | --- |
-| `d-os-example` | System | Có | Bật | Tắt | Disk bị release; snapshots còn theo retention |
-| `d-temp-example` | Data tạo cùng ECS | Có | Bật | Bật | Disk + automatic snapshots bị release |
-| `d-data-example` | Data payg tạo riêng | Có | Tắt | Tắt | Disk giữ, tính phí; snapshots theo policy |
-| `d-archive-example` | Data từng attached | Không | Bật | Bật | ECS release **không ảnh hưởng** disk đã Unattached |
+| `d-os-example` | System | Yes | Enabled | Disabled | Disk released; snapshots remain per retention |
+| `d-temp-example` | Data created with ECS | Yes | Enabled | Enabled | Disk + automatic snapshots released |
+| `d-data-example` | Payg data created separately | Yes | Disabled | Disabled | Disk retained, billed; snapshots follow policy |
+| `d-archive-example` | Previously attached data | No | Enabled | Enabled | ECS release **does not affect** already Unattached disk |
 
-Những kết quả này dựa trên giả định mỗi disk có cờ như trong bảng. Nếu data disk được tạo theo cơ chế khác, xác nhận trạng thái thực tế chứ không áp dụng máy móc.
+These outcomes assume each disk carries the flags listed in the table. If a data disk was created via another mechanism, verify its actual state rather than applying assumptions mechanically.
 
-## 16. Thực hành 2 – Phục hồi bản sao mà không xóa ECS
+## 16. Lab 2 – Restoring a Copy Without Deleting ECS
 
-Để chứng minh khả năng khôi phục mà không gây rủi ro:
+To prove recoverability without risk:
 
-1. Trong sandbox, tạo data disk nhỏ mới và gắn với ECS thử nghiệm; **chỉ format disk mới trống đã được định danh chắc chắn**.
-2. Tạo một file vô hại như `/mnt/lab/retention-test.txt` với nội dung version `v1`; ghi checksum.
-3. Quiesce dữ liệu phù hợp, **tạo manual snapshot** và chờ trạng thái hoàn tất.
-4. Sửa file thử thành `v2` trên disk gốc.
-5. Tạo **data disk mới từ snapshot**; attach vào ECS test trong AZ được hỗ trợ. **Không format lại disk được tạo từ snapshot.**
-6. Mount bản sao read-only nếu có thể, kiểm tra file là `v1`, so checksum; xác nhận disk gốc vẫn là `v2`.
-7. Unmount an toàn, detach disk bản sao, dọn tài nguyên lab sau khi đã ghi kết quả và đúng quy trình phê duyệt.
+1. In the sandbox, create a small new data disk and attach it to a test ECS instance; **format only a positively identified new empty disk**.
+2. Create a harmless file such as `/mnt/lab/retention-test.txt` with content version `v1`; record its checksum.
+3. Quiesce data appropriately, **create a manual snapshot**, and wait for completion.
+4. Modify the test file to `v2` on the original disk.
+5. Create a **new data disk from the snapshot**; attach it to a test ECS in a supported AZ. **Do not format the disk created from the snapshot.**
+6. Mount the clone read-only if possible, verify the file is `v1`, and compare checksums; confirm the original disk still holds `v2`.
+7. Safely unmount, detach the cloned disk, and clean up lab resources after recording results and following approval procedures.
 
-Ví dụ lệnh đọc xác nhận sau khi mount:
+Example read verification commands after mounting:
 
 ~~~bash
-# Không ghi/format; đường dẫn mount chỉ là ví dụ đã mount bởi người vận hành.
+# Do not write/format; mount path is an example already mounted by the operator.
 cat /mnt/restore/retention-test.txt
 sha256sum /mnt/restore/retention-test.txt
 findmnt /mnt/restore
 ~~~
 
-**Tiêu chí:** chứng minh snapshot có thể khôi phục nội dung tại thời điểm chụp, biết disk ID mới khác disk gốc, và quan sát được chi phí disk/snapshot phát sinh trong thời gian lab.
+**Pass criteria:** prove the snapshot restores content from capture time, confirm the new disk ID differs from the source disk, and observe disk/snapshot charges accrued during the lab.
 
-## 17. Case study: thay ECS ứng dụng trong nền tảng bán hàng
+## 17. Case Study: Replacing an Application ECS in an E-Commerce Platform
 
-**Bối cảnh giả định:** một cửa hàng vận hành API Spring Boot trên ECS. Upload ảnh sản phẩm được lưu ở OSS; đơn hàng nằm trong RDS. ECS có system disk 80 GiB và data disk 200 GiB chứa các báo cáo CSV xuất trong ngày. Nhóm DevOps muốn release ECS cũ sau khi tạo ECS mới.
+**Hypothetical scenario:** an online store runs a Spring Boot API on ECS. Product image uploads are stored in OSS; orders live in RDS. The ECS instance has an 80 GiB system disk and a 200 GiB data disk holding daily CSV report exports. DevOps wants to release the old ECS after launching a new ECS.
 
-### 17.1. Tình huống rủi ro
+### 17.1. Risk scenarios
 
-- **System disk**: release-with-instance bật; dữ liệu hệ điều hành mất sau release. Chấp nhận được nếu app/image/version, secret và logs đã được quản lý ngoài ECS.
-- **Data disk báo cáo**: nếu tạo cùng ECS nên có thể release-with-instance mặc định bật. Xóa ECS mà không đổi cờ làm báo cáo trong ngày mất.
-- **Automatic snapshots**: nếu data disk bật delete-automatic-snapshots-with-disk, các snapshot có thể bị xóa ngay cả khi retention policy còn 14 ngày.
-- **OSS/RDS**: không bị xóa do release một ECS này, nhưng cần xác nhận data thực sự đã được lưu đúng nơi, không chỉ lưu file đệm ở `/tmp` hoặc disk riêng.
+- **System disk**: release-with-instance is enabled; OS data is lost after release. Acceptable if app/image/version, secrets, and logs are managed off-ECS.
+- **Reports data disk**: if created alongside ECS, release-with-instance may default to enabled. Deleting ECS without toggling the flag loses the day's reports.
+- **Automatic snapshots**: if the data disk has delete-automatic-snapshots-with-disk enabled, snapshots can be deleted immediately even if the retention policy says 14 days.
+- **OSS/RDS**: not deleted by releasing this single ECS, yet you must verify data was truly stored there rather than sitting only in `/tmp` or a local disk.
 
-### 17.2. Phương án triển khai
+### 17.2. Implementation plan
 
-1. Tắt ghi báo cáo trên ECS cũ, chờ các job đang chạy hoàn tất hoặc chuyển job sang ECS mới.
-2. Đưa báo cáo CSV sang **OSS** theo prefix và quyền được duyệt; kiểm tra checksum/mức đầy đủ, lifecycle/retention của bucket.
-3. Tạo **manual snapshot** của data disk và chờ hoàn tất; áp dụng retention phù hợp nhu cầu khôi phục.
-4. Nếu còn cần giữ data disk để đối soát, **tắt release-with-instance** của data disk; đảm bảo automatic snapshot không bị xóa ngoài ý muốn và có owner chi phí.
-5. Gỡ ECS cũ khỏi ALB/worker group an toàn; kiểm tra ECS mới hoạt động và không phụ thuộc disk cũ.
-6. Release ECS cũ theo change plan; đối chiếu disk/snapshot còn, RDS/OSS vẫn phục vụ, và tài nguyên nào tiếp tục tính phí.
-7. Sau khi hoàn tất đối soát, dùng change riêng để quyết định release data disk retained. Không xóa cả manual snapshot và OSS copy nếu chưa có bản backup được chấp thuận.
+1. Stop report writes on the old ECS; wait for running jobs to finish or drain jobs to the new ECS.
+2. Push CSV reports to **OSS** under an approved prefix and permissions; verify checksums/completeness and bucket lifecycle/retention.
+3. Create a **manual snapshot** of the data disk and wait for completion; apply retention matching recovery needs.
+4. If the data disk must still be kept for reconciliation, **disable release-with-instance** on the data disk; ensure automatic snapshots are not unexpectedly deleted and assign a cost owner.
+5. Safely remove the old ECS from ALB/worker groups; confirm the new ECS operates properly with no dependency on the old disk.
+6. Release the old ECS per change plan; verify remaining disks/snapshots, confirm RDS/OSS continue serving, and track which resources keep billing.
+7. Once reconciliation finishes, use a separate change request to release the retained data disk. Never delete both manual snapshots and OSS copies before an approved backup exists.
 
-### 17.3. Ma trận nghiệm thu
+### 17.3. Acceptance matrix
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| ECS cũ đã release | Không còn instance ID cũ; user traffic chuyển qua ECS mới |
-| System disk đã bật release-with-instance | Disk không còn; còn image/backup nếu được yêu cầu |
-| Data disk cũ đã tắt release-with-instance | Disk còn dưới dạng Unattached, có owner và chi phí |
-| Snapshot manual | Còn và có trạng thái/retention hợp lệ |
-| Automatic snapshot có cờ xóa tắt | Còn theo retention/quota, không tự biến mất vì release disk |
-| Báo cáo trên OSS | Kiểm tra số file, checksum, quyền truy cập từ ECS mới |
-| RDS | Dữ liệu đơn hàng truy cập bình thường qua endpoint/credential mới |
-| Tài chính | Có dự toán phí retained disk/snapshot và ngày review xóa |
+| Old ECS released | Old instance ID gone; user traffic served by new ECS |
+| System disk with release-with-instance enabled | Disk gone; image/backup remains if required |
+| Old data disk with release-with-instance disabled | Disk remains as Unattached, with owner and tracked cost |
+| Manual snapshot | Present with valid status/retention |
+| Automatic snapshot with delete flag disabled | Retained per retention/quota, not lost on disk release |
+| Reports on OSS | File count, checksums, and access verified from new ECS |
+| RDS | Order data accessible normally via new endpoint/credentials |
+| Finance | Cost estimate for retained disk/snapshots and deletion review date recorded |
 
-## 18. Các lỗi thường gặp và cách điều tra
+## 18. Common Errors and Investigation Guide
 
-| Hiện tượng | Nguyên nhân có thể | Việc cần làm |
+| Symptom | Possible Cause | Action Required |
 | --- | --- | --- |
-| Release ECS xong không thấy data disk | Thuộc tính release-with-instance đang bật | Tìm snapshot/backup còn, kiểm tra audit; không giả định disk khôi phục được |
-| ECS đã xóa nhưng hóa đơn disk còn | Disk giữ ở Unattached hoặc system disk giữ thành data disk | Lọc disk ID/owner, xác minh và quyết định giữ/xóa |
-| Không thấy automatic snapshot sau khi release | Bật delete-auto-snapshots-with-disk hoặc hết retention/quota | Xem cờ, policy, event/audit và snapshot listing |
-| Manual snapshot còn nhưng không rollback được | Snapshot thuộc **disk gốc đã release** hoặc disk ID đã thay | Tạo disk mới từ snapshot thay vì rollback |
-| Attach disk retained bị từ chối | Khác AZ, loại disk/instance không tương thích, billing/quota | So Region/AZ, category, trạng thái và quyền |
-| Attach được nhưng dữ liệu trống | Đã format/reinitialize nhầm disk hoặc mount sai volume | Dừng ghi, xác minh UUID/partition, đối chiếu snapshot |
-| Filesystem lỗi sau detach | Chưa umount/quiesce, còn process ghi dữ liệu | Khôi phục từ snapshot, thay quy trình detach |
-| Snapshot không chứa transaction mới nhất | Snapshot crash-consistent, dữ liệu còn trong buffer | App-consistent backup, quiesce và kiểm thử restore |
-| Tắt delete-auto-snapshots nhưng snapshots vẫn mất | Hết retention, quota, xóa thủ công | Kiểm tra cả ba nguyên nhân |
-| Disk mã hóa vẫn còn nhưng không đọc được | KMS key bị disable/xóa, thiếu quyền | Kiểm tra key state/permissions; khôi phục từ bản backup hợp lệ |
-| Release bị khóa | Release protection, subscription còn hạn hoặc quyền RAM | Kiểm tra chính sách và phê duyệt, không bypass guardrail |
-| Auto Scaling release ECS bất ngờ | Scale-in hoặc instance refresh | Tách state khỏi node, cấu hình lifecycle hook/backup |
-| Còn phí EIP/log/snapshot dù ECS hết | Tài nguyên được tính phí độc lập | Rà inventory và billing theo Region/account |
+| Data disk missing after ECS release | Release-with-instance attribute was enabled | Search for remaining snapshots/backups, inspect audit logs; do not assume disk recovery |
+| ECS deleted yet disk charges remain | Disk retained as Unattached or system disk kept as data disk | Filter by disk ID/owner, verify, and decide retain vs. release |
+| Automatic snapshots missing after release | `delete-auto-snapshots-with-disk` enabled or retention/quota expired | Inspect flags, policy, audit events, and snapshot list |
+| Manual snapshot exists but cannot roll back | Snapshot belongs to a **released original disk** or disk ID changed | Create a new disk from the snapshot instead of rolling back |
+| Attaching retained disk rejected | Different AZ, incompatible disk/instance type, billing/quota | Cross-check Region/AZ, category, status, and permissions |
+| Attached successfully yet data looks empty | Wrong disk formatted/re-initialized or wrong volume mounted | Stop writes, verify UUID/partition, check snapshots |
+| Filesystem corrupted after detach | Not unmounted/quiesced, active process still writing | Recover from snapshot; fix detach procedure |
+| Snapshot missing latest transactions | Crash-consistent snapshot, data still in buffers | Use app-consistent backups, quiesce, and restore tests |
+| Delete-auto-snapshots disabled yet snapshots still lost | Retention expired, quota evicted, manual deletion | Check all three causes |
+| Encrypted disk exists yet unreadable | KMS key disabled/deleted, missing permissions | Check key state/permissions; restore from valid backup |
+| Release blocked | Release protection, active subscription term, or RAM permissions | Check policies and approvals; never bypass guardrails |
+| Auto Scaling releases ECS unexpectedly | Scale-in or instance refresh | Externalize state off nodes; add lifecycle hooks/backups |
+| EIP/log/snapshot charges persist after ECS deletion | Independently billed resources | Audit inventory and billing by Region/account |
 
-### 18.1. Lưu ý về sự cố đã xảy ra
+### 18.1. Note on incidents that have already occurred
 
-Khi nghi có xóa nhầm dữ liệu, **không tự động tạo thêm disk/format/rollback ngay**. Thu chứng cứ disk ID, snapshot ID, tài khoản, Region, thời điểm UTC, Change ID và lịch sử thao tác. Xác định có source backup nào chưa bị ghi đè; phục hồi vào **môi trường tách biệt** trước khi cho ứng dụng dùng. Nếu dữ liệu nhạy cảm hoặc có yêu cầu điều tra, phối hợp đội bảo mật và owner.
+When accidental data deletion is suspected, **do not immediately create new disks, format, or roll back**. Collect evidence: disk ID, snapshot ID, account, Region, UTC timestamp, Change ID, and operation history. Identify whether an unoverwritten backup source exists; restore into an **isolated environment** before connecting applications. If sensitive data or forensics are involved, coordinate with security and data owners.
 
-## 19. Checklist quyết định trước khi bấm Release ECS
+## 19. Decision Checklist Before Clicking Release ECS
 
-- [ ] Đúng Region, account, resource group và ECS instance ID.
-- [ ] Có phê duyệt thay đổi và người chịu trách nhiệm dữ liệu.
-- [ ] Đã phân loại system/data/local disk, mountpoint, dữ liệu trên từng disk.
-- [ ] Đã chụp lại trạng thái `Release Disk with Instance` của **từng disk**.
-- [ ] Đã chụp lại `Delete Automatic Snapshots While Releasing Disk`.
-- [ ] Đã kiểm tra manual/automatic snapshots, retention, quota và Region của bản copy.
-- [ ] Backup/snapshot quan trọng đã **hoàn tất** và có **restore test** theo mức RPO/RTO.
-- [ ] Đã xác nhận dữ liệu không chỉ tồn tại trên system disk hoặc local disk.
-- [ ] Ứng dụng đã drain/quiesce, đồng bộ/log/cron/queue được xử lý an toàn.
-- [ ] Đã tắt release-with-instance đối với disk cần giữ; có kế hoạch tính phí/expire.
-- [ ] Đã kiểm tra KMS key và quyền đọc bản khôi phục mã hóa.
-- [ ] Đã kiểm tra Auto Scaling, ALB, DNS, OSS, RDS, NAS, EIP và log liên quan.
-- [ ] Sau release có bước kiểm tra disk/snapshot còn, chi phí và ứng dụng mới hoạt động.
-- [ ] Có rollback/recovery plan hợp lệ; không dựa vào việc “undelete” ECS.
+- [ ] Correct Region, account, resource group, and ECS instance ID.
+- [ ] Change approval and identified data owner obtained.
+- [ ] System/data/local disks, mountpoints, and data on each disk inventoried.
+- [ ] Captured current `Release Disk with Instance` state for **every disk**.
+- [ ] Captured `Delete Automatic Snapshots While Releasing Disk` state.
+- [ ] Verified manual/automatic snapshots, retention, quotas, and copy Regions.
+- [ ] Critical backups/snapshots **completed** and **restore-tested** to RPO/RTO levels.
+- [ ] Confirmed data does not exist solely on the system disk or local disks.
+- [ ] Applications drained/quiesced; sync/logs/cron/queues handled safely.
+- [ ] Disabled release-with-instance on disks to retain; billing/expiration plan in place.
+- [ ] Verified KMS keys and permissions to read encrypted recovery copies.
+- [ ] Checked Auto Scaling, ALB, DNS, OSS, RDS, NAS, EIPs, and related logs.
+- [ ] Post-release checks planned for remaining disks/snapshots, costs, and new app health.
+- [ ] Valid rollback/recovery plan ready; never rely on "undeleting" ECS.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**1. Xóa ECS có luôn xóa data disk không?** Không. Điều đó phụ thuộc cờ **Release Disk with Instance**, trạng thái attached và loại disk. Data disk pay-as-you-go tạo riêng mặc định thường không được release theo ECS.
+**1. Does deleting an ECS instance always delete its data disks?** No. It depends on the **Release Disk with Instance** flag, attachment status, and disk type. Separately created pay-as-you-go data disks do not release with ECS by default.
 
-**2. System disk mặc định thế nào?** Release cùng ECS. Nếu tắt cờ release-with-instance trước khi release, system disk có thể được giữ thành **data disk pay-as-you-go**.
+**2. What happens to the system disk by default?** Released with ECS. Disabling release-with-instance beforehand allows the system disk to be retained as a **pay-as-you-go data disk**.
 
-**3. Tắt Release Disk with Instance có giữ được snapshot vĩnh viễn không?** Không. Disk còn, nhưng snapshot vẫn có retention, quota và quyền xóa riêng.
+**3. Does disabling Release Disk with Instance preserve snapshots forever?** No. The disk stays, yet snapshots still have independent retention, quotas, and deletion permissions.
 
-**4. Disk bị release nhưng manual snapshot còn thì khôi phục bằng cách nào?** Tạo **disk mới từ snapshot**, attach/mount theo điều kiện rồi sao chép/khôi phục dữ liệu; không rollback một disk ID đã mất.
+**4. If a disk is released but a manual snapshot remains, how do you recover?** Create a **new disk from the snapshot**, attach/mount under valid conditions, and copy/recover data; you cannot roll back a deleted disk ID.
 
-**5. Automatic snapshot policy đặt 30 ngày thì có chắc snapshot tồn tại 30 ngày sau khi disk release không?** Không. Nếu disk bật **Delete Automatic Snapshots While Releasing Disk**, snapshot bị xóa cùng disk dù chưa hết hạn.
+**5. If an automatic snapshot policy specifies 30 days, are snapshots guaranteed to stay 30 days after disk release?** No. If **Delete Automatic Snapshots While Releasing Disk** is enabled on the disk, snapshots are deleted with the disk before expiration.
 
-**6. Vì sao stop ECS không tương đương release?** Stop giữ ECS/disk để start lại; release xóa vĩnh viễn ECS và các disk được cấu hình release cùng.
+**6. Why is stopping ECS not equivalent to releasing it?** Stopping preserves the ECS/disks to restart later; releasing permanently deletes the ECS and disks configured to release with it.
 
-**7. Vì sao snapshot không nhất thiết bảo vệ được mọi transaction database?** Snapshot thường crash-consistent; dữ liệu chưa flush hoặc trạng thái nhiều disk có thể không nhất quán ở mức ứng dụng.
+**7. Why might snapshots fail to protect every database transaction?** Snapshots are typically crash-consistent; unflushed data or multi-disk state may be inconsistent at the application level.
 
-**8. Cloud disk Unattached có tiếp tục tính phí không?** Có thể có, đặc biệt data disk pay-as-you-go. Cần kiểm tra billing và chỉ release khi đã hết yêu cầu giữ.
+**8. Can Unattached cloud disks continue accruing charges?** Yes, especially pay-as-you-go data disks. Audit billing and release only once retention needs end.
 
-**9. Có thể lấy snapshot của system disk cũ để rollback system disk mới sau khi thay OS không?** Không trực tiếp. Cần tạo disk mới từ snapshot và lấy dữ liệu hoặc dùng phương án backup/image tương thích.
+**9. Can a snapshot of an old system disk roll back a new system disk after an OS replacement?** Not directly. Create a new disk from the snapshot to extract files or use a compatible backup/image approach.
 
-**10. ECS trong Auto Scaling có phù hợp để lưu dữ liệu đơn hàng duy nhất không?** Không. Node có thể bị release; nên lưu dữ liệu đơn hàng trong RDS/backup nghiệp vụ và dùng ECS như compute có thể thay thế.
+**10. Is an ECS instance inside an Auto Scaling group suitable for storing sole copies of order data?** No. Nodes can be released; store order data in RDS/business backups and treat ECS as replaceable compute.
 
-## 21. Tài liệu tham khảo Alibaba Cloud
+## 21. Alibaba Cloud References
 
-Các nguồn chính thức sau là cơ sở cho hành vi cloud disk, thuộc tính release và snapshot. **Luôn kiểm tra tài liệu theo Region, billing method và loại disk hiện hành** trước khi thay đổi production.
+The official sources below form the basis for cloud disk behavior, release attributes, and snapshots. **Always verify documentation for your current Region, billing method, and disk category** before production changes.
 
-1. [ECS – Release a cloud disk](https://www.alibabacloud.com/help/en/ecs/user-guide/release-a-disk) – mặc định, thao tác và ảnh hưởng của Release Disk with Instance; cập nhật 22/10/2026.
-2. [ECS – Release an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/release-an-instance) – rủi ro dữ liệu khi release ECS, Stop vs Release, chi phí còn lại; cập nhật 16/09/2026.
-3. [ECS – Create and use cloud disks](https://www.alibabacloud.com/help/en/ecs/user-guide/quickly-create-and-use-disks/) – vòng đời system/data disk.
-4. [ECS – Detach a data disk](https://www.alibabacloud.com/help/en/ecs/user-guide/detach-a-data-disk/) – quiesce, unmount và detach an toàn.
-5. [ECS – Attach a data disk](https://www.alibabacloud.com/help/en/ecs/user-guide/attach-a-data-disk) – điều kiện AZ, thuộc tính release với instance và disk gốc.
-6. [ECS – Automatic snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/automatically-create-snapshots/) – lịch, retention, quota, xóa snapshot tự động.
-7. [ECS – Create automatic snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/create-an-automatic-snapshot-policy-1) – cấu hình policy, copy liên Region và chi phí.
-8. [ECS – Configure automatic snapshots for a disk](https://www.alibabacloud.com/help/en/ecs/user-guide/configure-multiple-automatic-snapshot-policies-for-a-cloud-disk-whitelist) – cơ chế xóa automatic snapshots khi release disk.
-9. [ECS – Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview/) – giới hạn, crash consistency và các tình huống khôi phục.
-10. [ECS – Create a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-snapshot) – manual snapshot, retention.
-11. [ECS – Create a data disk from a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-cloud-disk-using-a-snapshot) – nhân bản/khôi phục disk từ snapshot.
-12. [ECS – Roll back a disk from a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/roll-back-a-disk-by-using-a-snapshot) – chỉ rollback disk gốc, khác tạo disk mới.
-13. [ECS – Replace system disk (OS)](https://www.alibabacloud.com/help/en/ecs/user-guide/replace-the-operating-system-of-an-instance-1) – disk ID đổi và dữ liệu OS cũ bị xóa.
-14. [ECS – Data protection and recovery FAQ](https://www.alibabacloud.com/help/en/ecs/data-protection-and-recovery-faqs) – manual/automatic snapshot và rủi ro disk release.
-15. [ECS – Disk encryption](https://www.alibabacloud.com/help/en/ecs/user-guide/encryption-overview) – KMS key, disk/snapshot encryption và tác động khi mất khóa.
-16. [ECS – Disk attachment, initialization and release FAQ](https://www.alibabacloud.com/help/en/ecs/disk-attachment-initialization-and-release-faqs) – giới hạn billing/attach và retention sau xóa.
+1. [ECS – Release a cloud disk](https://www.alibabacloud.com/help/en/ecs/user-guide/release-a-disk) – defaults, operations, and effects of Release Disk with Instance; updated 22/10/2026.
+2. [ECS – Release an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/release-an-instance) – data risks on ECS release, Stop vs. Release, remaining costs; updated 16/09/2026.
+3. [ECS – Create and use cloud disks](https://www.alibabacloud.com/help/en/ecs/user-guide/quickly-create-and-use-disks/) – system/data disk lifecycle.
+4. [ECS – Detach a data disk](https://www.alibabacloud.com/help/en/ecs/user-guide/detach-a-data-disk/) – safe quiesce, unmount, and detach.
+5. [ECS – Attach a data disk](https://www.alibabacloud.com/help/en/ecs/user-guide/attach-a-data-disk) – AZ conditions, release-with-instance attributes, and source disks.
+6. [ECS – Automatic snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/automatically-create-snapshots/) – schedules, retention, quotas, deleting automatic snapshots.
+7. [ECS – Create automatic snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/create-an-automatic-snapshot-policy-1) – policy configuration, cross-Region copy, and costs.
+8. [ECS – Configure automatic snapshots for a disk](https://www.alibabacloud.com/help/en/ecs/user-guide/configure-multiple-automatic-snapshot-policies-for-a-cloud-disk-whitelist) – deletion behavior of automatic snapshots on disk release.
+9. [ECS – Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview/) – limits, crash consistency, and recovery scenarios.
+10. [ECS – Create a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-snapshot) – manual snapshots, retention.
+11. [ECS – Create a data disk from a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-cloud-disk-using-a-snapshot) – cloning/recovering a disk from snapshot.
+12. [ECS – Roll back a disk from a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/roll-back-a-disk-by-using-a-snapshot) – rolling back only the source disk vs. creating a new disk.
+13. [ECS – Replace system disk (OS)](https://www.alibabacloud.com/help/en/ecs/user-guide/replace-the-operating-system-of-an-instance-1) – disk ID changes and old OS data deletion.
+14. [ECS – Data protection and recovery FAQ](https://www.alibabacloud.com/help/en/ecs/data-protection-and-recovery-faqs) – manual/automatic snapshots and disk release risks.
+15. [ECS – Disk encryption](https://www.alibabacloud.com/help/en/ecs/user-guide/encryption-overview) – KMS keys, disk/snapshot encryption, and key loss impact.
+16. [ECS – Disk attachment, initialization and release FAQ](https://www.alibabacloud.com/help/en/ecs/disk-attachment-initialization-and-release-faqs) – billing/attach limits and post-deletion retention.
 
-**Tổng kết:** **Release ECS là xóa máy, không phải một chính sách sao lưu dữ liệu**. Trước mọi thao tác, hãy lập bảng **ECS ID → Disk ID → Release-with-instance → Delete-auto-snapshots-with-disk → Retention → Owner → Phí → Restore plan**. Chỉ khi đã biết chính xác dữ liệu nào bị mất, dữ liệu nào được giữ và đã kiểm thử khôi phục thì việc xóa ECS mới có thể được coi là một thay đổi vận hành có kiểm soát.
+**Summary:** **Releasing ECS deletes a machine; it is not a data backup policy.** Before any action, build a mapping table: **ECS ID → Disk ID → Release-with-instance → Delete-auto-snapshots-with-disk → Retention → Owner → Cost → Restore plan**. Only when you know precisely which data will be lost, which will be retained, and have verified recovery can deleting an ECS instance be considered a controlled operational change.

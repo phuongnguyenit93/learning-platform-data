@@ -1,30 +1,30 @@
-# Thread dump để phát hiện chờ, khóa và cạn luồng
+# Thread Dumps for Detecting Waits, Locks, and Thread Exhaustion
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Khi một ứng dụng Java chạy trong Apache Tomcat bắt đầu trả HTTP 503, timeout hoặc phản hồi chậm, vấn đề không nhất thiết là thiếu CPU hay heap. Một nhóm thread có thể bị chặn bởi lock; thread khác chờ JDBC connection pool, socket I/O hoặc kết quả của một tác vụ cùng Executor; toàn bộ request-processing workers có thể bị chiếm dụng dù JVM chưa dùng hết bộ nhớ.
+When a Java application running in Apache Tomcat starts returning HTTP 503s, timing out, or responding slowly, the problem is not necessarily a lack of CPU or heap. One group of threads may be blocked on a lock; others may be waiting on the JDBC connection pool, socket I/O, or the result of another task on the same Executor; all request-processing workers may be tied up even while the JVM has plenty of free memory.
 
-**Thread dump** là ảnh chụp trạng thái các Java thread vào một thời điểm: tên thread, stack trace, trạng thái, các monitor đang sở hữu hoặc đang đợi, và một số thông tin runtime khác tùy JDK/công cụ. Nó giúp trả lời: “Thread này đang làm gì?”, “Nó đang đợi ai hoặc đợi tài nguyên nào?” và “Tại sao không còn thread rảnh phục vụ request?”.
+A **thread dump** is a point-in-time snapshot of Java threads: thread names, stack traces, states, monitors owned or waited on, and other runtime details depending on the JDK/tool. It helps answer: "What is this thread doing?", "Who or what resource is it waiting on?", and "Why are no idle workers left to serve requests?"
 
-Trong học phần **Bộ nhớ và JVM** của Apache Tomcat, bài này tập trung vào chẩn đoán **chờ, khóa và cạn luồng**, liên hệ cụ thể đến Connector, Servlet, JDBC, HTTP client, shared Executor và các tác vụ nền. Nội dung phù hợp cho Tomcat 10.1 và JDK 17/21; một số tính năng virtual threads chỉ có trên Java 21 trở lên.
+In the **Memory and JVM** section for Apache Tomcat, this lesson focuses on diagnosing **waits, locks, and thread exhaustion**, tying directly into Connectors, Servlets, JDBC, HTTP clients, shared Executors, and background tasks. The material applies to Tomcat 10.1 and JDK 17/21; virtual thread features apply to Java 21 and later.
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-- Phân biệt thread dump với heap dump, CPU profile, JFR recording và GC log.
-- Lấy thread dump đúng JVM bằng jcmd, jstack hoặc tín hiệu hệ điều hành, có kiểm soát tác động trên production.
-- Đọc các trạng thái RUNNABLE, BLOCKED, WAITING và TIMED_WAITING theo ngữ cảnh stack trace.
-- Nhận diện Java monitor, ReentrantLock, Condition, CountDownLatch, CompletableFuture và các cơ chế đồng bộ khác.
-- Phân biệt deadlock thật với lock contention, pool starvation, starvation do phụ thuộc tác vụ và chờ I/O bình thường.
-- Liên hệ số Tomcat request workers với maxThreads, shared Executor, maxConnections và acceptCount.
-- Tìm dấu hiệu JDBC connection pool exhaustion, HTTP downstream timeout và request thread bị giữ quá lâu.
-- So sánh nhiều thread dumps theo thời gian thay vì chẩn đoán từ một snapshot duy nhất.
-- Hiểu giới hạn của ThreadMXBean với virtual threads và cách dùng JDK 21 thread dump riêng.
-- Kết hợp thread dump với JMX, access logs, CPU, GC/JFR và distributed traces.
-- Xây runbook, chiến lược lấy mẫu, bảo vệ thông tin nhạy cảm và checklist khôi phục dịch vụ.
+- Distinguish a thread dump from a heap dump, CPU profile, JFR recording, and GC log.
+- Capture a thread dump from the right JVM using `jcmd`, `jstack`, or OS signals while controlling production impact.
+- Interpret `RUNNABLE`, `BLOCKED`, `WAITING`, and `TIMED_WAITING` states in stack-trace context.
+- Identify Java monitors, `ReentrantLock`, `Condition`, `CountDownLatch`, `CompletableFuture`, and other synchronization primitives.
+- Distinguish true deadlocks from lock contention, pool starvation, task-dependency starvation, and normal I/O waits.
+- Relate Tomcat request workers to `maxThreads`, shared Executors, `maxConnections`, and `acceptCount`.
+- Spot signs of JDBC connection pool exhaustion, HTTP downstream timeouts, and request threads held too long.
+- Compare multiple thread dumps over time rather than diagnosing from a single snapshot.
+- Understand `ThreadMXBean` limitations with virtual threads and how to use JDK 21 virtual-thread dumps.
+- Correlate thread dumps with JMX, access logs, CPU, GC/JFR, and distributed traces.
+- Build runbooks, sampling strategies, sensitive-data protections, and service recovery checklists.
 
-**Nguyên tắc:** thread dump cho biết trạng thái lúc lấy mẫu, không tự kết luận được nguyên nhân gốc. Tình trạng WAITING có thể hoàn toàn bình thường; cạn worker có thể xuất phát từ backend chậm chứ không phải cấu hình maxThreads quá nhỏ.
+**Principle:** a thread dump shows state at capture time; it does not prove root cause on its own. `WAITING` can be completely normal; worker exhaustion can stem from a slow backend rather than an undersized `maxThreads`.
 
-## 2. Thread dump nằm ở đâu trong chuỗi xử lý Tomcat?
+## 2. Where Do Thread Dumps Fit in the Tomcat Request Path?
 
 ~~~mermaid
 flowchart LR
@@ -40,50 +40,50 @@ flowchart LR
     S --> H
 ~~~
 
-Trong trường hợp Connector NIO thông thường:
+In a standard NIO Connector setup:
 
-- **Acceptor** nhận kết nối TCP theo cấu hình Connector.
-- **Poller** quan sát các socket/event sẵn sàng; chúng thường dùng ít thread hơn số kết nối.
-- **Request-processing workers** chạy logic request/Filter/Servlet, có thể chờ JDBC, HTTP client, lock hoặc future.
-- **Async Servlet** có thể giải phóng request worker trong lúc xử lý chưa hoàn tất, nhưng các tác vụ ở executor bên ngoài vẫn tiêu thụ thread/tài nguyên.
-- **JDBC pool**, HTTP client connection pool và những executor của framework là các giới hạn **khác** với Tomcat Connector pool.
+- **Acceptor** accepts TCP connections per Connector configuration.
+- **Poller** monitors ready sockets/events; these usually use far fewer threads than connection counts.
+- **Request-processing workers** run Filter/Servlet/business logic and may wait on JDBC, HTTP clients, locks, or futures.
+- **Async Servlets** can release the request worker before processing completes, while tasks on external executors still consume threads/resources.
+- **JDBC pools**, HTTP client connection pools, and framework executors are **separate** limits from the Tomcat Connector pool.
 
-Một kết nối HTTP keep-alive không tương ứng liên tục với một Tomcat worker đang bận. Tomcat NIO có thể quản lý nhiều socket chờ request mà không giữ một platform thread cho từng socket.
+An HTTP keep-alive connection does not continuously occupy a busy Tomcat worker. Tomcat NIO can manage many idle sockets waiting for requests without tying up one platform thread per socket.
 
-### 2.1. Không nhầm bốn loại cạn tài nguyên
+### 2.1. Do Not Confuse Four Types of Resource Exhaustion
 
-| Hiện tượng | Triệu chứng thường gặp | Dấu vết cần xem |
+| Phenomenon | Typical symptoms | Clues to inspect |
 |---|---|---|
-| Hết Tomcat request workers | currentThreadsBusy gần maxThreads, request queue tăng, latency cao | Thread dump workers và JMX ThreadPool |
-| Hết JDBC connections | Nhiều request workers chờ getConnection | DataSource stack và pool active/idle/waiters |
-| Hết HTTP client connections | Workers chờ acquire connection hoặc remote response | HTTP client pool metrics và stack |
-| Hết CPU/native threads | RUNNABLE loop/CPU cao hoặc không thể tạo native thread | Per-thread CPU, OS limits, JVM logs |
+| Out of Tomcat request workers | `currentThreadsBusy` near `maxThreads`, rising request queues, high latency | Worker thread dump and JMX `ThreadPool` |
+| Out of JDBC connections | Many request workers waiting at `getConnection` | `DataSource` stacks and pool active/idle/waiters |
+| Out of HTTP client connections | Workers waiting to acquire a connection or remote response | HTTP client pool metrics and stacks |
+| Out of CPU/native threads | `RUNNABLE` loops/high CPU or unable to create native threads | Per-thread CPU, OS limits, JVM logs |
 
-Một hệ thống có thể rơi vào **nhiều loại cùng lúc**. Chẳng hạn JDBC pool chỉ có 20 connections, 200 Tomcat workers cùng chờ pool; tăng Tomcat maxThreads lên 500 không tăng năng lực DB và có thể làm sự cố tệ hơn.
+A system can hit **multiple bottlenecks at once**. For example, with a 20-connection JDBC pool and 200 Tomcat workers all waiting on it, raising Tomcat `maxThreads` to 500 adds zero DB capacity and can worsen the incident.
 
-### 2.2. Những gì dump có và không có
+### 2.2. What a Dump Shows vs What It Does Not
 
-Thông thường dump giúp nhìn thấy:
+A dump typically reveals:
 
-- Thread name, Java thread ID; đôi khi có native thread ID và OS thread ID.
-- Java stack frames, lock owner/monitor information.
-- Thread state tại thời điểm chụp.
-- Tên package chỉ ra đang ở Tomcat, application, JDBC driver, HTTP client hay thư viện đồng bộ.
-- Một số thread statistics và deadlock report tùy phương pháp chụp.
+- Thread name and Java thread ID; sometimes native thread ID and OS thread ID.
+- Java stack frames and lock owner/monitor info.
+- Thread state at capture time.
+- Package names showing whether execution sits in Tomcat, app code, JDBC driver, HTTP client, or sync libraries.
+- Thread statistics and deadlock reports depending on capture method.
 
-Dump **không trực tiếp** cho biết:
+A dump **does not directly reveal**:
 
-- Toàn bộ HTTP request URL, username, trace ID hay SQL bind parameters của mỗi worker.
-- Thời gian thread đã chờ tại stack frame hiện tại một cách chính xác nếu không có dữ liệu bổ sung.
-- Tổng hàng đợi request trong kernel/backlog hoặc trạng thái socket đầy đủ.
-- Query plan và lock của database server.
-- Tất cả platform/virtual threads trong mọi định dạng dump như nhau.
+- Exact HTTP request URL, username, trace ID, or SQL bind parameters for each worker.
+- Exactly how long a thread has been waiting at the current stack frame without extra data.
+- Full request queue depth in kernel/backlog or complete socket state.
+- Database server query plans and DB-side locks.
+- All platform and virtual threads identically across every dump format.
 
-Để có đủ dữ kiện, cần chụp nhiều lần và liên kết với metrics/logs/cấu hình đúng thời điểm.
+To gather sufficient evidence, take multiple snapshots and correlate with contemporaneous metrics/logs/configurations.
 
-## 3. Mô hình thread của Tomcat và giới hạn thực sự
+## 3. Tomcat's Thread Model and Effective Limits
 
-Tomcat HTTP Connector thường có thuộc tính:
+A Tomcat HTTP Connector typically has attributes such as:
 
 ~~~xml
 <Connector port="8080"
@@ -93,23 +93,23 @@ Tomcat HTTP Connector thường có thuộc tính:
            acceptCount="100" />
 ~~~
 
-Đây là cấu hình minh họa cho HTTP NIO, không phải khuyến nghị dùng nguyên các số trên ở production. Trong Tomcat 10.1, maxThreads mặc định của internal thread pool là 200; khi Connector dùng shared Executor, maxThreads ở Connector không còn là giới hạn có hiệu lực.
+This is an illustrative HTTP NIO configuration, not a blanket production preset. In Tomcat 10.1, the default `maxThreads` of the internal thread pool is 200; when a Connector references a shared `Executor`, `maxThreads` on the Connector is no longer the effective cap.
 
-### 3.1. maxThreads, maxConnections và acceptCount
+### 3.1. `maxThreads`, `maxConnections`, and `acceptCount`
 
-| Tham số | Giới hạn | Không phải |
+| Parameter | Limits | Is NOT |
 |---|---|---|
-| maxThreads | Số request-processing threads tối đa do **Connector internal pool** tạo | Số TCP connections tối đa |
-| maxConnections | Số kết nối Connector có thể accept/process ở một thời điểm theo NIO/NIO2 | Số business tasks tối đa toàn JVM |
-| acceptCount | Kích thước backlog do OS quản lý khi maxConnections đầy, có thể bị OS điều chỉnh | Số threads dự trữ của Tomcat |
-| minSpareThreads | Số worker tối thiểu để sẵn sàng trong internal pool | Số worker có request chạy |
-| maxQueueSize | Giới hạn task queue trong những cấu hình Executor/Connector áp dụng | Số socket keep-alive |
+| `maxThreads` | Max request-processing threads created by the **Connector internal pool** | Maximum TCP connections |
+| `maxConnections` | Connections the Connector accepts/processes concurrently per NIO/NIO2 | Maximum business tasks JVM-wide |
+| `acceptCount` | OS-managed listen backlog when `maxConnections` is full (subject to OS tuning) | Tomcat spare worker threads |
+| `minSpareThreads` | Minimum idle workers kept ready in the internal pool | Currently busy workers |
+| `maxQueueSize` | Task queue limit in applicable Executor/Connector configurations | Keep-alive socket count |
 
-Số worker bận cao có thể làm request chờ, nhưng việc một client bị timeout còn chịu tác động của proxy, connect timeout, backlog, downstream timeout và cách ứng dụng xử lý async.
+High busy worker counts cause requests to wait, yet whether a client times out also depends on proxies, connect timeouts, backlog, downstream timeouts, and async handling.
 
-### 3.2. Shared Executor thay đổi chỗ cần quan sát
+### 3.2. Shared Executors Shift Where to Look
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Service name="Catalina">
@@ -124,13 +124,13 @@ Ví dụ:
 </Service>
 ~~~
 
-Executor cần được khai báo trước Connector tham chiếu tới nó. Trong mô hình shared Executor, Tomcat có thể dùng cùng pool cho nhiều Connector. maxThreads ở Connector bị bỏ qua, và JMX có thể báo giá trị Connector maxThreads là -1 để cho biết tham số ấy không có hiệu lực.
+The `Executor` must be declared before Connectors referencing it. With a shared `Executor`, Tomcat shares one pool across multiple Connectors. `maxThreads` on the Connector is ignored, and JMX may report Connector `maxThreads` as `-1` to indicate that setting does not apply.
 
-**Khi đọc dump:** worker names có thể mang prefix tomcat-shared- thay vì http-nio-8080-exec-. Nếu chỉ tìm chuỗi http-nio sẽ bỏ sót các request thật. Luôn đối chiếu server.xml và các MBean Executor/ThreadPool có hiệu lực.
+**When reading dumps:** worker names may carry prefix `tomcat-shared-` instead of `http-nio-8080-exec-`. Grepping solely for `http-nio` misses real request workers. Always check `server.xml` and effective Executor/`ThreadPool` MBeans.
 
-### 3.3. Thread name chỉ là manh mối
+### 3.3. Thread Names Are Only Clues
 
-Các tên thường thấy:
+Commonly seen names:
 
 ~~~text
 http-nio-8080-Acceptor
@@ -143,11 +143,11 @@ pool-3-thread-2
 HikariPool-1 housekeeper
 ~~~
 
-Tên cụ thể thay đổi theo Tomcat release, Connector, Executor và framework. Một thread tên pool-3-thread-2 có thể phục vụ ứng dụng, scheduler hoặc thư viện bất kỳ. Chẩn đoán phải dựa trên stack và nguồn tạo thread, không chỉ prefix.
+Exact names vary by Tomcat release, Connector, Executor, and framework. A thread named `pool-3-thread-2` could belong to the app, a scheduler, or any library. Base diagnosis on stacks and thread creation sources, not prefixes alone.
 
-### 3.4. Tomcat virtual threads
+### 3.4. Tomcat Virtual Threads
 
-Tomcat 10.1 hỗ trợ StandardVirtualThreadExecutor khi dùng Java 21 trở lên:
+Tomcat 10.1 supports `StandardVirtualThreadExecutor` on Java 21+:
 
 ~~~xml
 <Service name="Catalina">
@@ -160,26 +160,26 @@ Tomcat 10.1 hỗ trợ StandardVirtualThreadExecutor khi dùng Java 21 trở lê
 </Service>
 ~~~
 
-VirtualThreadExecutor tạo virtual thread cho mỗi task thay vì dùng bounded pool platform threads như StandardThreadExecutor. Vì vậy cách diễn giải “200 busy threads trên 200 maxThreads” không thể áp dụng máy móc. Resource bottleneck vẫn có thể là DB pool, HTTP downstream, memory, CPU hoặc số concurrent tasks.
+`VirtualThreadExecutor` creates a virtual thread per task rather than using a bounded platform-thread pool like `StandardThreadExecutor`. Thus the classic "200 busy threads out of 200 `maxThreads`" reading no longer applies directly. Bottlenecks can still be the DB pool, HTTP downstreams, memory, CPU, or total concurrent tasks.
 
-Các virtual threads không tự làm query SQL nhanh hơn; chúng chủ yếu giúp mở rộng concurrency khi I/O có thể block mà không giữ carrier thread. Chi tiết cách dump virtual threads nằm ở mục riêng bên dưới.
+Virtual threads do not make SQL queries faster; they mainly scale concurrency when blocking I/O can unmount without tying up a carrier thread. Virtual-thread dump details appear in a dedicated section below.
 
-## 4. Các trạng thái Java Thread.State
+## 4. Java `Thread.State` Values
 
-Mỗi platform thread có thể xuất hiện trong những trạng thái tiêu chuẩn:
+Each platform thread appears in one of the standard states:
 
-| State | Nghĩa chính | Tình huống minh họa | Cần cảnh giác |
+| State | Primary meaning | Illustrative case | Caution |
 |---|---|---|---|
-| NEW | Thread object chưa được start | Thread chưa chạy | Không điển hình trong dump live threads |
-| RUNNABLE | JVM coi thread có thể chạy hoặc đang thực hiện native/I/O | Đang tính toán hoặc ở socketRead | **Không** mặc định là đang tiêu thụ CPU |
-| BLOCKED | Chờ vào monitor lock (synchronized) | Đợi một thread khác nhả monitor | Tìm waiting to lock và locked ở owner |
-| WAITING | Chờ không có thời hạn Java-level | Object.wait, LockSupport.park, Future.get | Có thể bình thường hoặc bị treo |
-| TIMED_WAITING | Chờ với timeout Java-level | Thread.sleep, timed park/wait | Có thể là scheduler bình thường |
-| TERMINATED | Thread đã kết thúc | Worker đã xong | Thường không nằm trong dump live threads |
+| `NEW` | `Thread` object not yet started | Unstarted thread | Rare in live thread dumps |
+| `RUNNABLE` | JVM considers thread runnable or executing native/I/O | Computing or inside `socketRead` | **Does not** automatically mean burning CPU |
+| `BLOCKED` | Waiting to enter a monitor lock (`synchronized`) | Waiting for another thread to release monitor | Look for `waiting to lock` and `locked` on owner |
+| `WAITING` | Indefinite Java-level wait | `Object.wait`, `LockSupport.park`, `Future.get` | Can be normal idle or hung |
+| `TIMED_WAITING` | Timed Java-level wait | `Thread.sleep`, timed park/wait | May be normal scheduler wait |
+| `TERMINATED` | Thread finished execution | Completed worker | Usually absent from live dumps |
 
-### 4.1. RUNNABLE không chắc đang dùng CPU
+### 4.1. `RUNNABLE` Does Not Necessarily Mean Using CPU
 
-Trong dump HotSpot truyền thống:
+In a traditional HotSpot dump:
 
 ~~~text
 "http-nio-8080-exec-12" ... 
@@ -189,9 +189,9 @@ Trong dump HotSpot truyền thống:
     ...
 ~~~
 
-Nó có thể đang chờ I/O ở native call dù nhãn RUNNABLE. Để xác nhận CPU hotspot, phải so **CPU time theo thread**, OS top -H/pidstat hoặc dùng JFR/CPU profiler. Không tăng CPU limit hay kill thread chỉ vì thấy RUNNABLE.
+The thread may be waiting on native I/O despite its `RUNNABLE` label. To confirm a CPU hotspot, inspect **per-thread CPU time**, OS `top -H`/`pidstat`, or JFR/CPU profilers. Never raise CPU limits or kill threads solely because they read `RUNNABLE`.
 
-### 4.2. WAITING không chắc bị deadlock
+### 4.2. `WAITING` Does Not Mean Deadlocked
 
 ~~~text
 "http-nio-8080-exec-3" ...
@@ -202,64 +202,64 @@ Nó có thể đang chờ I/O ở native call dù nhãn RUNNABLE. Để xác nh�
     ...
 ~~~
 
-Đây có thể là worker rảnh đang chờ task từ queue — bình thường. Nếu stack sâu hơn có JDBC pool borrow và nhiều request threads cùng đợi, WAITING lại là một triệu chứng đáng điều tra.
+This could simply be an idle worker waiting on a task queue—completely normal. If deeper stack frames show JDBC pool borrowing with dozens of request threads waiting identically, `WAITING` signals something worth investigating.
 
-### 4.3. BLOCKED chỉ mô tả monitor contention
+### 4.3. `BLOCKED` Only Describes Monitor Contention
 
-Một thread chờ synchronized monitor thường hiện BLOCKED. Nhưng ReentrantLock, Semaphore, Condition, CountDownLatch hoặc CompletableFuture có thể xuất hiện là WAITING/TIMED_WAITING (parking). Không giới hạn điều tra lock contention vào những thread có trạng thái BLOCKED.
+A thread waiting on a `synchronized` monitor usually shows `BLOCKED`. However, `ReentrantLock`, `Semaphore`, `Condition`, `CountDownLatch`, or `CompletableFuture` appear as `WAITING`/`TIMED_WAITING` (`parking`). Never restrict lock-contention searches to threads in `BLOCKED` state.
 
-### 4.4. Một snapshot không cho biết độ dài chờ
+### 4.4. One Snapshot Does Not Show Wait Duration
 
-Một thread thấy WAITING lúc 10:00:01 có thể đang chờ mới 1 ms hoặc đã chờ từ 09:50. Lấy nhiều dump với timestamp và so cùng thread ID, stack fingerprint để xác định thread có bị giữ lâu.
+A thread seen in `WAITING` at 10:00:01 may have waited 1 ms or since 09:50. Capture multiple timestamped dumps and compare matching thread IDs and stack fingerprints to determine if threads are stuck long-term.
 
-## 5. Thu thập dump an toàn trên production
+## 5. Capturing Dumps Safely in Production
 
-Trước khi chụp, phải xác nhận **đúng PID của Tomcat**, người có quyền và nơi chứa output. Thread dump có thể chứa tên class/phương thức, đường dẫn file, hostnames, exception text và một số thông tin cấu hình nhạy cảm. Coi dump là dữ liệu nội bộ cần bảo vệ.
+Before capturing, verify the **exact Tomcat PID**, operator permissions, and output storage. Thread dumps may contain class/method names, file paths, hostnames, exception text, and sensitive config details. Treat dumps as internal data requiring protection.
 
-### 5.1. Bước xác định JVM đích
+### 5.1. Identifying the Target JVM
 
-Trên Linux, ví dụ:
+On Linux, for example:
 
 ~~~sh
 jcmd -l
 ps -eo pid,user,etime,command | grep '[o]rg.apache.catalina.startup.Bootstrap'
 ~~~
 
-Một số Tomcat chạy bằng Java command khác, systemd wrapper hoặc trong container; không dựa duy nhất vào grep tên Bootstrap. Đối chiếu PID với CATALINA_BASE, service manager/container ID, start time và port/listener.
+Some Tomcat instances run under different Java commands, systemd wrappers, or containers; do not rely solely on grepping `Bootstrap`. Cross-check PID against `CATALINA_BASE`, service manager/container ID, start time, and listening ports.
 
-Nếu máy chạy nhiều JVM (Tomcat khác instance, build tool hoặc monitoring agent), không chạy diagnostic command với PID chưa được xác nhận.
+If a host runs multiple JVMs (other Tomcat instances, build tools, monitoring agents), never run diagnostic commands against an unverified PID.
 
-### 5.2. Dùng jcmd Thread.print
+### 5.2. Using `jcmd Thread.print`
 
-JDK 17/21 HotSpot thường hỗ trợ:
+JDK 17/21 HotSpot typically supports:
 
 ~~~sh
 jcmd 12345 Thread.print -l > /var/secure-diagnostics/tomcat-12345-01.txt
 ~~~
 
-Trong đó 12345 chỉ là PID ví dụ; -l yêu cầu in thêm thông tin java.util.concurrent locks (ownable synchronizers) khi runtime hỗ trợ. Tùy bản JDK, Thread.print còn có tùy chọn -e để in extended information.
+Here `12345` is an example PID; `-l` prints additional `java.util.concurrent` lock information (ownable synchronizers) when supported. Depending on the JDK, `Thread.print` also accepts `-e` for extended info.
 
-Trước khi chạy trong môi trường lạ:
+Before running in an unfamiliar environment:
 
 ~~~sh
 jcmd 12345 help Thread.print
 ~~~
 
-**Tác động:** Oracle mô tả Thread.print có impact mức trung bình và phụ thuộc số thread. Không chụp hàng trăm dump dồn dập trên JVM đang quá tải; đặt khoảng cách phù hợp và cân nhắc I/O ghi file.
+**Impact:** Oracle classifies `Thread.print` as medium impact depending on thread count. Never capture hundreds of rapid-fire dumps on an overloaded JVM; space them reasonably and account for file write I/O.
 
-### 5.3. Dùng jstack khi phù hợp
+### 5.3. Using `jstack` When Appropriate
 
 ~~~sh
 jstack -l 12345 > /var/secure-diagnostics/tomcat-12345-jstack.txt
 ~~~
 
-jstack có thể cung cấp stack và concurrent locks, nhưng Oracle đánh dấu công cụ này experimental/unsupported, khuyến nghị jcmd cho chẩn đoán JVM hiện đại. Cả hai thường cần cùng user/permission phù hợp với tiến trình JVM.
+`jstack` prints stacks and concurrent locks, though Oracle marks it experimental/unsupported and recommends `jcmd` for modern JVM diagnostics. Both generally require matching user/permissions with the target JVM process.
 
-Nếu jcmd/jstack attach bị từ chối, đừng thử chạy bằng tài khoản khác không được phép hoặc cài agent không rõ nguồn. Kiểm tra quyền effective user, attach policy, PID namespace, OS security settings và quy trình SRE.
+If `jcmd`/`jstack` attach is denied, do not attempt unauthorized account switching or drop in unknown agents. Check effective user permissions, attach policies, PID namespaces, OS security settings, and SRE procedures.
 
-### 5.4. Thu 3 bản dump cách nhau một khoảng
+### 5.4. Capturing 3 Spaced Dumps
 
-Trong sự cố live có thể dùng một chuỗi nhỏ như:
+During a live incident, a small sequence like:
 
 ~~~sh
 jcmd 12345 Thread.print -l > /var/secure-diagnostics/dump-01.txt
@@ -269,13 +269,13 @@ sleep 10
 jcmd 12345 Thread.print -l > /var/secure-diagnostics/dump-03.txt
 ~~~
 
-10 giây là khoảng cách **minh họa**, không phải tiêu chuẩn bắt buộc. Với sự cố thay đổi nhanh, khoảng cách ngắn hơn có thể hữu ích; với job chạy dài, có thể cần khoảng cách xa hơn. Đánh giá chi phí và thời gian trước khi thu nhiều lần.
+Ten seconds is an **illustrative** interval, not a rigid rule. Fast-moving incidents may benefit from shorter gaps; long-running jobs may need wider gaps. Weigh cost and timing before taking repeated captures.
 
-Nếu dịch vụ có PII/secret trong thread names hoặc stack data, hạn chế quyền file và áp dụng quy trình che thông tin khi chia sẻ. Không để các dump trong webapps, web root hay thư mục mà người dùng HTTP có thể tải về.
+If services expose PII/secrets in thread names or stack data, restrict file permissions and redact before sharing. Never store dumps in `webapps`, web roots, or any HTTP-downloadable path.
 
-### 5.5. Định dạng và nơi lưu dump
+### 5.5. Naming and Storing Dumps
 
-File naming nên thể hiện instance, PID, timestamp và thứ tự:
+Filenames should indicate instance, PID, timestamp, and sequence:
 
 ~~~text
 tomcat-orders-prod-node03-pid12345-20261128T100000Z-01.txt
@@ -283,84 +283,84 @@ tomcat-orders-prod-node03-pid12345-20261128T100010Z-02.txt
 tomcat-orders-prod-node03-pid12345-20261128T100020Z-03.txt
 ~~~
 
-Nên lưu kèm incident record có:
+Attach an incident record containing:
 
-- Host/container/pod identity và JVM PID.
-- Timestamp UTC khi lấy dump và timezone của OS.
-- Tomcat/JDK version, môi trường staging/production.
-- Tình trạng request rate, 5xx, p95/p99 và CPU tại cùng thời điểm.
-- Cấu hình Connector hoặc Executor có hiệu lực.
-- Công cụ và command dùng để lấy dump.
+- Host/container/pod identity and JVM PID.
+- UTC capture timestamp and OS timezone.
+- Tomcat/JDK versions and staging/production environment.
+- Request rate, 5xx, p95/p99, and CPU at the same time.
+- Effective Connector or Executor configuration.
+- Exact tool and command used.
 
-Tạo thư mục chẩn đoán chỉ tài khoản vận hành đọc, có đủ dung lượng, phân quyền sau khi tạo; không đặt file dump vào /tmp dùng chung nếu chính sách hệ thống không cho phép.
+Create a diagnostics directory readable only by operations accounts with sufficient space and proper permissions; avoid shared `/tmp` if system policy prohibits it.
 
-### 5.6. Tín hiệu SIGQUIT trên Linux/Unix
+### 5.6. `SIGQUIT` Signal on Linux/Unix
 
-Khi không dùng được attach tool nhưng có quyền gửi tín hiệu tới Java process, HotSpot thường hỗ trợ:
+When attach tools fail yet you have permission to signal the Java process, HotSpot typically supports:
 
 ~~~sh
 kill -QUIT 12345
 ~~~
 
-Tín hiệu QUIT (thường gắn với Ctrl+\ trên terminal) yêu cầu JVM in thread dump vào **standard output** hoặc nơi output của service được chuyển tiếp. Đây **không phải** SIGTERM và thông thường **không yêu cầu tắt process**.
+The QUIT signal (often `Ctrl+\` in terminals) asks the JVM to print a thread dump to **standard output** or wherever service stdout is redirected. It is **not** `SIGTERM` and normally **does not stop the process**.
 
-Cần xác định stdout đang đi đâu: systemd journal, catalina.out, container logs hay terminal. Với Tomcat chạy bằng service manager, file nhận output có thể rất lớn, bị log rotation hoặc có quyền đọc hạn chế.
+Know where stdout goes: systemd journal, `catalina.out`, container logs, or terminal. Under service managers, output files can be huge, log-rotated, or access-restricted.
 
-**Không dùng kill -9 để lấy dump**: SIGKILL kết thúc process và không cho JVM tạo thread dump kiểu thông thường. Không thử tín hiệu tùy ý trên production mà chưa biết JVM/OS behavior.
+**Never use `kill -9` to take a dump**: `SIGKILL` terminates the process immediately without producing a normal thread dump. Never send arbitrary signals in production without knowing JVM/OS behavior.
 
-### 5.7. Windows service
+### 5.7. Windows Service
 
-Trên Windows, Tomcat thường chạy dưới Windows Service wrapper thay vì catalina.bat console. Cách lấy dump an toàn thường là jcmd/jstack từ JDK tương thích:
+On Windows, Tomcat commonly runs under a Windows Service wrapper rather than a `catalina.bat` console. The safe way to dump is usually `jcmd`/`jstack` from a compatible JDK:
 
 ~~~powershell
 jcmd -l
 jcmd 12345 Thread.print -l > C:\SecureDiagnostics\tomcat-12345.txt
 ~~~
 
-Với Windows Service, phải kiểm tra:
+For Windows Services, verify:
 
-- Tiến trình Java thực sự và service account.
-- Quyền đọc/attach vào JVM của user vận hành.
-- Bitness, phiên bản JDK và quyền filesystem ở thư mục output.
-- Có hay không công cụ jcmd trong JRE/runtime image.
-- Đường dẫn output có tồn tại và không được public không.
+- Actual Java process and service account.
+- Operator permissions to read/attach to the JVM.
+- Bitness, JDK version, and filesystem permissions on the output path.
+- Whether `jcmd` exists in the JRE/runtime image.
+- That the output path exists and is not publicly exposed.
 
-Ctrl+Break có thể tạo dump khi JVM chạy tương tác trong console, nhưng không phải nút chẩn đoán chung cho mọi Windows Service. Không kết luận “không có dump” chỉ vì thử keyboard shortcut trên service chạy nền.
+`Ctrl+Break` can dump when running interactively in a console, not as a universal trigger for background Windows Services. Do not assume "no dump exists" after trying keyboard shortcuts on a background service.
 
-### 5.8. Container và Kubernetes
+### 5.8. Containers and Kubernetes
 
-Trong container, PID của Java process bên trong namespace có thể là 1, trong khi cùng process có PID khác trên host. Lệnh jcmd thường cần chạy **trong cùng PID namespace** hoặc với công cụ được cấp quyền phù hợp để attach tới JVM đích.
+Inside a container, the Java process PID in its namespace may be `1` while having a different PID on the host. `jcmd` generally needs to run **inside the same PID namespace** or via authorized tooling able to attach to the target JVM.
 
-Ví dụ nguyên tắc:
+Illustrative example:
 
 ~~~sh
-# Chạy từ trong container có JDK tools và đúng quyền:
+# Run inside a container having JDK tools and proper permissions:
 jcmd -l
 jcmd 1 Thread.print -l
 ~~~
 
-Trong Kubernetes, lựa chọn cụ thể phụ thuộc pod security policy, image có JDK tools hay không, quyền exec/debug và namespace sharing. Không giả định PID luôn là 1 ở mọi pod. Kiểm tra PID thực; một image tối giản chỉ có JRE có thể không chứa jcmd.
+In Kubernetes, exact options depend on pod security policies, whether images include JDK tools, exec/debug permissions, and namespace sharing. Never assume PID is always `1` in every pod. Check the real PID; minimal JRE-only images may lack `jcmd`.
 
-Nếu xuất dump ra stdout container, nó có thể đi vào log aggregation có retention và quyền xem rộng hơn. Nếu ghi vào file container, cần chuyển file bằng quy trình được phép và xóa sau khi xử lý; không tạo debug HTTP endpoint để trả thread dump cho bất kỳ người dùng.
+Printing dumps to container stdout can feed into log aggregation with wider retention and access. Writing to a container file requires authorized extraction and cleanup afterward; never expose a debug HTTP endpoint dumping thread traces to arbitrary callers.
 
-### 5.9. Khi attach không thành công
+### 5.9. When Attach Fails
 
-Các trường hợp phổ biến:
+Common cases:
 
-| Thông báo hoặc dấu hiệu | Nghi vấn |
+| Message or symptom | Likely cause |
 |---|---|
-| Unable to attach to target VM | Khác user, attach bị disable, namespace khác, JVM treo nặng |
-| No such process | PID sai, process vừa restart hoặc PID namespace không trùng |
-| Command not recognized | Dùng JRE không có jcmd hoặc JVM/JDK khác |
-| Permission denied khi ghi file | Thư mục output không phù hợp quyền của shell/service |
-| Lệnh trả về chậm hoặc timeout | JVM quá tải, attach mechanism chưa phản hồi |
-| Có dump nhưng không có request workers | Sai process, shared Executor tên khác hoặc virtual-thread mode |
+| `Unable to attach to target VM` | Different user, attach disabled, different namespace, severely hung JVM |
+| `No such process` | Wrong PID, process restarted, or mismatched PID namespace |
+| `Command not recognized` | Using a JRE lacking `jcmd` or mismatched JVM/JDK |
+| `Permission denied` writing file | Output directory permissions mismatch shell/service user |
+| Command returns slowly or times out | JVM overloaded, attach mechanism unresponsive |
+| Dump captured yet lacks request workers | Wrong process, differently named shared Executor, or virtual-thread mode |
 
-Ưu tiên kiểm tra quyền và PID thay vì tăng đặc quyền hệ điều hành không cần thiết. Không dùng công cụ attach không rõ nguồn; các lệnh chẩn đoán có thể làm tăng tải, đặc biệt trên process có số thread rất lớn.
+Check permissions and PIDs first rather than escalating OS privileges needlessly. Avoid untrusted attach tools; diagnostic commands add load, especially on JVMs with thousands of threads.
 
-## 6. Cấu trúc một HotSpot thread dump truyền thống
+## 6. Structure of a Traditional HotSpot Thread Dump
 
-Định dạng phụ thuộc JDK, nhưng một platform thread có thể có dạng:
+Exact formatting depends on JDK, though a platform thread often looks like:
 
 ~~~text
 "http-nio-8080-exec-27" #103 daemon prio=5 os_prio=0
@@ -375,20 +375,20 @@ Các trường hợp phổ biến:
     - None
 ~~~
 
-Các trường trên là ví dụ được rút gọn, không phải output nguyên văn của một bản JVM cụ thể. Khi đọc:
+These fields are an abridged example, not verbatim output from a specific JVM build. Reading them:
 
-- **Thread name**: gợi ý pool/component.
-- **#103**: Java thread sequence ID hoặc metadata thread tùy format.
-- **tid**: JVM internal thread pointer ở một số định dạng.
-- **nid**: native OS thread identifier (thường hiển thị dạng hex trên Linux).
-- **java.lang.Thread.State**: trạng thái Java-level.
-- **at ...**: stack frames, frame gần đỉnh cho biết nơi thực thi/chờ hiện tại.
-- **- waiting to lock / - locked / parking to wait for**: manh mối về monitor và synchronizer.
-- **Locked ownable synchronizers**: các khóa loại java.util.concurrent mà JVM có thể báo.
+- **Thread name**: hints at pool/component.
+- **`#103`**: Java thread sequence ID or metadata depending on format.
+- **`tid`**: JVM internal thread pointer in some formats.
+- **`nid`**: native OS thread identifier (commonly hex on Linux).
+- **`java.lang.Thread.State`**: Java-level thread state.
+- **`at ...`**: stack frames; the top frame shows current execution/wait point.
+- **`- waiting to lock / - locked / parking to wait for`**: monitor and synchronizer clues.
+- **`Locked ownable synchronizers`**: `java.util.concurrent` locks the JVM can report.
 
-### 6.1. Stack đọc từ đỉnh xuống
+### 6.1. Read Stacks Top-Down
 
-Ví dụ:
+Example:
 
 ~~~text
 java.lang.Thread.State: WAITING (parking)
@@ -402,27 +402,27 @@ java.lang.Thread.State: WAITING (parking)
  at jakarta.servlet.http.HttpServlet.service(...)
 ~~~
 
-Phía dưới cho biết request đi từ Servlet vào OrderService. Phía trên cho biết worker hiện đang chờ CompletableFuture.join, chưa biết vì sao future chưa hoàn tất. Cần tìm thread/task chịu trách nhiệm complete future, tình trạng executor queue và timeout.
+The bottom frames show the request entering from `HttpServlet` into `OrderService`. The top frames show the worker waiting at `CompletableFuture.join`, without telling why the future hasn't completed. Locate the thread/task responsible for completing the future, executor queue state, and timeouts.
 
-Chỉ nhìn dòng đầu Unsafe.park rồi kết luận “Unsafe hỏng” là sai; đó là primitive dùng cho nhiều kiểu chờ hợp lệ.
+Glancing only at the top line `Unsafe.park` and concluding "Unsafe is broken" is wrong; it is a standard primitive backing many valid waits.
 
-### 6.2. Java thread ID và OS native thread ID
+### 6.2. Java Thread ID vs OS Native Thread ID
 
-Khi so dump với top -H, Linux TID có thể xuất hiện dưới dạng **nid hex**. Chẳng hạn nid=0x2a31 tương ứng một native thread ID có giá trị thập phân khác; cần chuyển đổi khi đối chiếu với top/pidstat.
+When matching dumps with `top -H`, Linux TIDs correspond to hex **`nid`**. For instance, `nid=0x2a31` matches a different decimal native thread ID; convert between decimal and hex when aligning with `top`/`pidstat`.
 
-Không trộn java.lang.Thread.getId với native TID. Cần kiểm tra format công cụ và version JDK; virtual threads không có sự tương ứng native OS thread ID cố định như platform threads.
+Do not confuse `java.lang.Thread.getId` with native TID. Check tool formats and JDK versions; virtual threads do not maintain a fixed native OS thread ID like platform threads.
 
-### 6.3. Những thread hệ thống thường không phải root cause
+### 6.3. System Threads That Are Rarely Root Causes
 
-Các tên như Reference Handler, Finalizer (tùy JDK), Signal Dispatcher, Common-Cleaner, Attach Listener, GC Thread, VM Thread hoặc JIT CompilerThread có thể tồn tại bình thường. Không quy tất cả WAITING trong những thread này là hệ thống bị treo.
+Names like `Reference Handler`, `Finalizer` (JDK-dependent), `Signal Dispatcher`, `Common-Cleaner`, `Attach Listener`, `GC Thread`, `VM Thread`, or `JIT CompilerThread` normally exist in healthy JVMs. Never conclude the system is hung merely because these sit in `WAITING`.
 
-Tìm các **request workers**, **application-managed executors**, **scheduled workers**, **database/HTTP clients** và **lock owners** liên quan hiện tượng xảy ra tại thời điểm đo.
+Focus on **request workers**, **application-managed executors**, **scheduled workers**, **database/HTTP clients**, and **lock owners** tied to the incident timeframe.
 
-## 7. Phân biệt lock contention và deadlock
+## 7. Distinguishing Lock Contention from Deadlock
 
-### 7.1. Lock contention
+### 7.1. Lock Contention
 
-Giả sử nhiều request cần vào một synchronized block:
+Suppose many requests enter a `synchronized` block:
 
 ~~~java
 public final class InventoryCache {
@@ -430,36 +430,36 @@ public final class InventoryCache {
 
     public void update() {
         synchronized (lock) {
-            // Thao tác ngắn với state chung.
+            // Brief operation on shared state.
         }
     }
 }
 ~~~
 
-Nếu thread A đang giữ lock và thread B phải chờ A nhả, B có thể có state BLOCKED. Đây là **contention**; nếu A nhả sau ít ms, hành vi có thể hoàn toàn chấp nhận được.
+If thread A holds the lock and thread B must wait for A to release it, B shows `BLOCKED`. That is **contention**; if A releases in a few milliseconds, behavior may be completely acceptable.
 
-Contention trở thành vấn đề khi critical section quá dài hoặc lock bị giữ trong khi gọi database, HTTP, sleep hoặc thao tác blocking khác:
+Contention becomes severe when critical sections are too long or hold locks during DB calls, HTTP calls, sleeps, or other blocking operations:
 
 ~~~java
 synchronized (lock) {
-    // Anti-pattern: giữ monitor trong lúc gọi network chậm.
+    // Anti-pattern: holding a monitor across a slow network call.
     remotePricingService.call();
 }
 ~~~
 
-Mọi request khác cần cùng monitor sẽ xếp hàng; thread dump có thể hiển thị hàng chục BLOCKED workers, trong khi một owner bị giữ ở socket read.
+All other requests needing that monitor line up; thread dumps show dozens of `BLOCKED` workers while one owner sits inside a socket read.
 
-### 7.2. Deadlock là vòng phụ thuộc
+### 7.2. Deadlock Is a Dependency Cycle
 
-**Deadlock** xuất hiện khi các thread bị chặn vĩnh viễn vì đang chờ những tài nguyên mà chính các thread trong nhóm đang giữ, tạo thành một vòng không thể tự giải quyết (nếu không có timeout, interruption hoặc hành động ngoài).
+**Deadlock** occurs when threads block permanently waiting on resources held by other threads in the same group, forming an unbreakable cycle (absent timeouts, interruption, or external intervention).
 
 ~~~mermaid
 flowchart LR
-    A["Thread A giữ Lock X"] -->|"đợi Lock Y"| B["Thread B giữ Lock Y"]
-    B -->|"đợi Lock X"| A
+    A["Thread A holds Lock X"] -->|"waits for Lock Y"| B["Thread B holds Lock Y"]
+    B -->|"waits for Lock X"| A
 ~~~
 
-Ví dụ Java minh họa **chỉ để hiểu lỗi, không chạy trên production**:
+Illustrative Java example **only for understanding the bug—never run in production**:
 
 ~~~java
 public final class LockOrderAntiPattern {
@@ -484,11 +484,11 @@ public final class LockOrderAntiPattern {
 }
 ~~~
 
-Nếu hai phương thức chạy đồng thời và mỗi thread giữ một lock rồi chờ lock còn lại, có thể deadlock. Ví dụ chưa có code tạo hai thread và cũng không đảm bảo deadlock xảy ra ở mọi lần chạy; nó minh họa lỗi **thứ tự lấy lock không nhất quán**.
+If both methods run concurrently and each thread acquires one lock then waits for the other, deadlock can occur. This snippet omits thread-creation code and does not guarantee deadlock on every run; it illustrates **inconsistent lock acquisition ordering**.
 
-### 7.3. Nhận diện owner và waiter trong dump
+### 7.3. Identifying Owners and Waiters in a Dump
 
-Một cặp stack rút gọn có thể trông như:
+An abridged stack pair might look like:
 
 ~~~text
 "http-nio-8080-exec-11"
@@ -504,17 +504,17 @@ Một cặp stack rút gọn có thể trông như:
      - locked <0x0000000012345678> (a java.lang.Object)
 ~~~
 
-Đối chiếu object identity:
+Compare object identities:
 
-- Thread 11 đang giữ Object 87654321 và chờ Object 12345678.
-- Thread 12 đang giữ Object 12345678 và chờ Object 87654321.
-- Hai cạnh tạo vòng chờ.
+- Thread 11 holds Object `87654321` and waits for Object `12345678`.
+- Thread 12 holds Object `12345678` and waits for Object `87654321`.
+- Two edges form a wait cycle.
 
-Khi dump có đoạn **Found one Java-level deadlock** hoặc thông báo tương đương, đó là bằng chứng mạnh về deadlock trong phạm vi JVM có thể phát hiện. Nhưng không thấy dòng ấy **không đủ** để khẳng định mọi liveness problem đều không phải deadlock.
+When a dump prints **Found one Java-level deadlock** or an equivalent banner, that is strong evidence of deadlock within the scope the JVM detects. Yet the absence of that banner **does not** prove every liveness hang is free of deadlock.
 
-### 7.4. Phát hiện deadlock bằng ThreadMXBean
+### 7.4. Detecting Deadlocks with `ThreadMXBean`
 
-java.lang.management.ThreadMXBean cung cấp:
+`java.lang.management.ThreadMXBean` provides:
 
 ~~~java
 long[] ids = ManagementFactory
@@ -522,11 +522,11 @@ long[] ids = ManagementFactory
         .findDeadlockedThreads();
 ~~~
 
-findDeadlockedThreads có thể phát hiện cycle giữa platform threads chờ object monitors và ownable synchronizers khi JVM hỗ trợ. findMonitorDeadlockedThreads hẹp hơn: chỉ object monitor.
+`findDeadlockedThreads` detects cycles among platform threads waiting on object monitors and ownable synchronizers when supported by the JVM. `findMonitorDeadlockedThreads` is narrower: object monitors only.
 
-Các API này không phát hiện mọi deadlock dạng application logic, database locks, distributed services, semaphore không có chu kỳ monitor rõ, hoặc cycles có virtual threads theo giới hạn được tài liệu JDK 21 nêu.
+These APIs do not detect every deadlock type: application-logic deadlocks, database locks, distributed service cycles, semaphores lacking clear monitor cycles, or cycles involving virtual threads per JDK 21 documentation limits.
 
-### 7.5. Mẫu code đọc owner bằng ThreadInfo
+### 7.5. Sample Code to Inspect Owners via `ThreadInfo`
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -557,50 +557,50 @@ public final class DeadlockInspector {
 }
 ~~~
 
-**Quan trọng:** chạy đoạn main này bằng java như một process mới chỉ kiểm tra JVM của process mới. Để kiểm tra Tomcat, phải chạy trong đúng JVM được cấp quyền hoặc gọi Threading MXBean qua JMX connection an toàn. Không thêm một servlet public cho phép bất kỳ client gọi deadlock detection trên JVM production.
+**Important:** running this `main` via `java` as a new process only inspects that new process's JVM. To inspect Tomcat, execute inside the target authorized JVM or query the Threading MXBean over a secured JMX connection. Never expose a public servlet letting any client trigger deadlock detection on a production JVM.
 
-### 7.6. Cách sửa deadlock
+### 7.6. Fixing Deadlocks
 
-Biện pháp tùy nghiệp vụ, thường gồm:
+Remedies depend on business logic and typically include:
 
-1. Áp đặt thứ tự lock toàn cục nhất quán (ví dụ luôn lấy inventoryLock trước orderLock).
-2. Rút ngắn critical section, không giữ lock lúc gọi I/O chậm.
-3. Dùng concurrent data structures nếu có thiết kế phù hợp.
-4. Dùng tryLock với timeout khi cần, nhưng phải xử lý thất bại/rollback trạng thái đúng.
-5. Tách resource ownership và tránh callback hai chiều dưới cùng lock.
-6. Viết concurrency tests mô phỏng interleavings và kiểm chứng không tạo cycle.
+1. Enforcing a consistent global lock order (e.g., always acquire `inventoryLock` before `orderLock`).
+2. Shortening critical sections; never hold locks during slow I/O.
+3. Using concurrent data structures where design permits.
+4. Using `tryLock` with timeouts when appropriate, properly handling failure/state rollback.
+5. Separating resource ownership and avoiding bidirectional callbacks under the same lock.
+6. Writing concurrency tests exercising interleavings to verify no cycles form.
 
-**Không** xử lý bằng cách tăng maxThreads: nếu mọi worker mới cũng đợi các lock đang deadlock, hệ thống chỉ tiêu thụ thêm memory và queue.
+**Never** try to fix deadlocks by raising `maxThreads`: new workers will simply pile onto the same deadlocked locks, wasting memory and queues.
 
-## 8. ReentrantLock, Condition, Semaphore và CompletableFuture
+## 8. `ReentrantLock`, `Condition`, `Semaphore`, and `CompletableFuture`
 
-Không phải mọi wait trên khóa đều xuất hiện là BLOCKED. Những thư viện đồng bộ phổ biến dựa vào AbstractQueuedSynchronizer (AQS) thường dùng LockSupport.park, làm thread xuất hiện dưới state WAITING hoặc TIMED_WAITING.
+Not every lock wait displays as `BLOCKED`. Popular concurrency utilities built on `AbstractQueuedSynchronizer` (AQS) use `LockSupport.park`, placing threads in `WAITING` or `TIMED_WAITING`.
 
-| Primitive | Dấu hiệu stack có thể gặp | Hướng điều tra |
+| Primitive | Stack signature often seen | Investigation path |
 |---|---|---|
-| synchronized monitor | BLOCKED, waiting to lock, locked | Tìm owner của monitor và cycle |
-| ReentrantLock.lock | AQS.acquire, LockSupport.park | Tìm thread giữ ReentrantLock và critical section |
-| Condition.await | AQS.ConditionObject.await | Ai signal? Condition predicate có bao giờ đúng? |
-| Semaphore.acquire | AQS.acquireSharedInterruptibly | Ai giữ permit? Có release ở finally không? |
-| CountDownLatch.await | CountDownLatch.await | Nhiệm vụ nào chưa countDown? |
-| CompletableFuture.join/get | CompletableFuture.waitingGet, Signaller.block | Future nào chưa complete? Executor có task chạy không? |
-| FutureTask.get | FutureTask.awaitDone | Task có được schedule/execute? |
-| BlockingQueue.take | LinkedBlockingQueue.take, ArrayBlockingQueue.take | Worker rảnh hay producer chết? |
-| ScheduledThreadPoolExecutor | DelayedWorkQueue.take | Scheduler chờ đến kỳ là bình thường |
+| `synchronized` monitor | `BLOCKED`, `waiting to lock`, `locked` | Find monitor owner and cycle |
+| `ReentrantLock.lock` | `AQS.acquire`, `LockSupport.park` | Find thread holding `ReentrantLock` and its critical section |
+| `Condition.await` | `AQS.ConditionObject.await` | Who signals? Can condition predicate ever become true? |
+| `Semaphore.acquire` | `AQS.acquireSharedInterruptibly` | Who holds permits? Are permits released in `finally`? |
+| `CountDownLatch.await` | `CountDownLatch.await` | Which tasks never called `countDown`? |
+| `CompletableFuture.join/get` | `CompletableFuture.waitingGet`, `Signaller.block` | Which future hasn't completed? Are tasks running on its Executor? |
+| `FutureTask.get` | `FutureTask.awaitDone` | Was the task scheduled/executed? |
+| `BlockingQueue.take` | `LinkedBlockingQueue.take`, `ArrayBlockingQueue.take` | Idle worker or dead producer? |
+| `ScheduledThreadPoolExecutor` | `DelayedWorkQueue.take` | Scheduler waiting for next run is normal |
 
-### 8.1. Waiter không cho biết owner trong mọi trường hợp
+### 8.1. Waiters Do Not Always Identify Owners
 
-Đối với Java monitors, dump có thể nêu waiting to lock và owner. Với CompletableFuture hoặc CountDownLatch, thông tin “ai sẽ complete/cụ thể worker nào giữ tài nguyên” không nhất thiết có trong output. Cần nhìn **toàn bộ hệ thống phụ thuộc**:
+For Java monitors, dumps often list `waiting to lock` and owner. For `CompletableFuture` or `CountDownLatch`, "who will complete it / which worker holds the permit" is rarely present in the output. Inspect the **entire dependency system**:
 
-- Task được submit vào executor nào?
+- Which executor received the task?
 - Queue depth, active threads, rejected tasks?
-- Task có bị block ở nơi khác không?
-- Có timeout/cancellation?
-- Có code path không bao giờ complete future hoặc countDown không?
+- Is the task blocked elsewhere?
+- Are timeouts/cancellations configured?
+- Is there a code path that never completes the future or calls `countDown`?
 
-### 8.2. Task starvation deadlock trong cùng bounded pool
+### 8.2. Task-Starvation Deadlock in the Same Bounded Pool
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~java
 ExecutorService executor = Executors.newFixedThreadPool(1);
@@ -608,25 +608,25 @@ ExecutorService executor = Executors.newFixedThreadPool(1);
 Future<String> outer = executor.submit(() -> {
     Future<String> inner =
             executor.submit(() -> "done");
-    return inner.get(); // Chờ task bị xếp hàng ngay sau chính nó.
+    return inner.get(); // Waiting on a task queued right behind itself.
 });
 ~~~
 
-Pool chỉ có 1 worker: outer chiếm worker rồi chờ inner; inner nằm trong queue và không được chạy. Đây là **thread-starvation deadlock**, có thể không hiện thành Java monitor deadlock trong ThreadMXBean vì không có cycle monitor/synchronizer được công cụ nhận ra.
+The pool has 1 worker: `outer` occupies the worker and waits on `inner`; `inner` sits in the queue and cannot run. This is a **thread-starvation deadlock** and may not appear as a Java monitor deadlock in `ThreadMXBean` because no monitor/synchronizer cycle is recognized by the tool.
 
-Hướng sửa: không sync wait vào task của cùng bounded executor, dùng continuation async phù hợp, tách executor theo ranh giới workload hoặc thiết kế dependency không tạo vòng chờ.
+Fix: never synchronously wait on a task submitted to the same bounded executor; use proper async continuations, separate executors by workload boundary, or design acyclic task dependencies.
 
-### 8.3. Mọi WAITING đều có cần đánh thức không?
+### 8.3. Should Every `WAITING` Thread Be Woken Up?
 
-Không. Một worker bình thường ở BlockingQueue.take khi không có task là dấu hiệu tốt. Cần đặt câu hỏi: “Ở thời điểm request 503, có bao nhiêu request workers bận và stack của họ là gì?”.
+No. A worker normally sitting in `BlockingQueue.take` when idle is healthy. Ask: "At the time of 503 responses, how many request workers were busy and what were their stacks?"
 
-Một dump có 100 WAITING threads trong queue có thể cho thấy pool rảnh; một dump có 100 WAITING threads trong JDBC pool borrow lại là dấu hiệu cạn DB connections.
+A dump showing 100 `WAITING` threads at a task queue signals an idle pool; a dump showing 100 `WAITING` threads inside JDBC pool borrow signals DB connection exhaustion.
 
-## 9. Phát hiện cạn Tomcat request-processing threads
+## 9. Detecting Tomcat Request-Processing Thread Exhaustion
 
-### 9.1. Hình ảnh thường gặp khi worker pool bão hòa
+### 9.1. Typical Picture When a Worker Pool Saturates
 
-Một ứng dụng Tomcat NIO dùng internal pool maxThreads=200 có thể gặp:
+A Tomcat NIO app using an internal pool with `maxThreads=200` may show:
 
 ~~~text
 JMX ThreadPool (http-nio-8080):
@@ -636,24 +636,24 @@ JMX ThreadPool (http-nio-8080):
 
 HTTP telemetry:
   request p99 = 28 seconds
-  upstream 504 = tăng
+  upstream 504 = rising
   JVM CPU = 35%
 ~~~
 
-**Bão hòa worker không đòi hỏi CPU phải cao.** Nếu phần lớn workers chờ network I/O, database pool hoặc lock, CPU có thể thấp trong khi số request đang xử lý đạt trần.
+**Worker saturation does not require high CPU.** If most workers wait on network I/O, the database pool, or locks, CPU can stay low while active request workers hit the ceiling.
 
-### 9.2. Quy trình liên kết dump với JMX
+### 9.2. Procedure Linking Dumps to JMX
 
-1. Xác định Connector hoặc shared Executor **thực tế** đang thực hiện requests.
-2. Đọc currentThreadsBusy/currentThreadCount/maxThreads (nếu là internal pool và giá trị có hiệu lực).
-3. Thu 3 thread dumps vào lúc saturation thực sự xảy ra.
-4. Lọc thread names tương ứng worker pool.
-5. Nhóm theo stack pattern: JDBC borrow, socket read, lock contention, CPU loops, idle queue wait.
-6. Đếm bao nhiêu workers ở mỗi nhóm; tính tỷ lệ trên số workers bận, không phải tổng mọi JVM thread.
-7. Đối chiếu HTTP latency, retries, response status và downstream metrics.
-8. Chọn root cause và chỉnh đúng pool/timeout/logic.
+1. Identify the **actual** Connector or shared Executor serving requests.
+2. Read `currentThreadsBusy`/`currentThreadCount`/`maxThreads` (when an internal pool applies).
+3. Capture 3 thread dumps while saturation is actively occurring.
+4. Filter thread names matching that worker pool.
+5. Group by stack pattern: JDBC borrow, socket read, lock contention, CPU loops, idle queue wait.
+6. Count how many workers sit in each group; compute percentages against busy workers, not all JVM threads.
+7. Cross-check HTTP latency, retries, status codes, and downstream metrics.
+8. Pick the root cause and fix the right pool/timeout/logic.
 
-Ví dụ:
+Example:
 
 ~~~text
 200 busy workers:
@@ -663,11 +663,11 @@ Ví dụ:
     5 doing CPU validation
 ~~~
 
-Phân bố này gợi ý bottleneck mạnh tại JDBC pool và HTTP downstream. Không kết luận tất cả 200 là deadlocked; cần kiểm tra nguyên nhân cụ thể của từng nhóm và stack của lock owners.
+This breakdown points strongly toward JDBC pool and HTTP downstream bottlenecks. Do not declare all 200 deadlocked; check each group's cause and the lock owners' stacks.
 
-### 9.3. maxThreads -1 khi Connector dùng shared Executor
+### 9.3. `maxThreads` `-1` When a Connector Uses a Shared Executor
 
-Với server.xml:
+With `server.xml`:
 
 ~~~xml
 <Executor name="sharedWorkers"
@@ -676,49 +676,49 @@ Với server.xml:
 <Connector port="8080" executor="sharedWorkers" />
 ~~~
 
-Giá trị Connector maxThreads qua JMX có thể hiển thị -1. Đây không phải “số thread âm” hoặc cấu hình hỏng: Tomcat đánh dấu thuộc tính internal Connector maxThreads không áp dụng. Hãy quan sát Executor MBean và worker prefix tomcat-shared-.
+Connector `maxThreads` via JMX may report `-1`. This does not mean "negative threads" or a broken configuration: Tomcat flags that the Connector's internal `maxThreads` attribute does not apply. Inspect the Executor MBean and worker prefix `tomcat-shared-`.
 
-Nếu hai Connectors cùng dùng một shared Executor, traffic của một Connector có thể khiến service trên Connector kia thiếu workers. Khi triage, đừng chỉ nhìn request rate của một port.
+If two Connectors share one `Executor`, traffic on one Connector can starve services on the other Connector. During triage, never look solely at one port's request rate.
 
-### 9.4. Worker bận, nhưng thread dump chỉ thấy ít thread RUNNABLE
+### 9.4. Busy Workers Yet Few `RUNNABLE` Threads in Dump
 
-Một request-processing worker có thể ở WAITING/TIMED_WAITING do chờ:
+A request-processing worker can sit in `WAITING`/`TIMED_WAITING` while waiting on:
 
 - JDBC pool borrow.
 - Remote HTTP call/response.
-- CompletableFuture.join.
-- Java monitor/lock.
-- Thread.sleep do retry/backoff hoặc code sai.
+- `CompletableFuture.join`.
+- Java monitors/locks.
+- `Thread.sleep` from retry/backoff or bad code.
 
-Vì vậy **busy** là thuộc tính về việc worker đang gánh công việc, không đồng nghĩa mọi worker đều có Java state RUNNABLE. Thread dump phải được nhóm theo stack và nguồn work, không chỉ cộng RUNNABLE.
+Thus **busy** means the worker is assigned to an active request, not that every busy worker has Java state `RUNNABLE`. Group thread dumps by stack and work source, not merely counting `RUNNABLE`.
 
-### 9.5. Không trộn HTTP request concurrency với connection count
+### 9.5. Do Not Confuse HTTP Request Concurrency with Connection Count
 
-Tomcat NIO có thể giữ hàng nghìn keep-alive connections và chỉ vài trăm request workers. maxConnections lớn không đương nhiên làm tăng số request Servlet được xử lý song song vượt maxThreads.
+Tomcat NIO can keep thousands of keep-alive connections open with only a few hundred request workers. High `maxConnections` does not expand parallel Servlet execution beyond `maxThreads`.
 
-Nếu tăng maxThreads không có tác dụng, xem có shared Executor, queue backlog, DB pool, remote service timeout hoặc locks. Một số request còn đang ở async mode hoặc WebSocket chứ không giữ worker theo cùng mô hình synchronous request.
+If raising `maxThreads` has no effect, look for a shared Executor, queue backlog, DB pool, remote timeout, or locks. Some requests may also be in async mode or WebSocket rather than holding a worker under the synchronous model.
 
-### 9.6. Dấu hiệu queue buildup và head-of-line blocking
+### 9.6. Queue Buildup and Head-of-Line Blocking
 
-Thread dump không hiển thị đầy đủ số connection đang chờ trong kernel socket queue hoặc backlog. Với overload:
+Thread dumps do not display connections waiting in kernel socket queues or listen backlogs. Under overload:
 
 ~~~mermaid
 flowchart LR
-    I["Requests đến"]
+    I["Incoming requests"]
     N["Connector accept / processing queue"]
-    W["Tất cả workers bận"]
-    D["Workers chờ DB/HTTP/lock"]
+    W["All workers busy"]
+    D["Workers waiting on DB/HTTP/lock"]
     I --> N --> W --> D
-    D -.->|"Trả kết quả chậm"| W
+    D -.->|"Slow results"| W
 ~~~
 
-Khi request queue tăng, client có thể timeout trước khi Servlet bắt đầu xử lý. Phần thời gian queue **không nhất thiết nằm trong trace Servlet SERVER span**. Dùng proxy timings, access log duration và Executor/Connector metrics để tách thời gian đợi trước dispatch.
+When queues grow, clients can time out before the Servlet even starts. Queue wait time **does not always appear inside Servlet SERVER spans**. Combine proxy timings, access log durations, and Executor/Connector metrics to separate pre-dispatch queue time.
 
-## 10. JDBC pool exhaustion trong thread dump
+## 10. JDBC Pool Exhaustion in Thread Dumps
 
-Một Servlet có thể làm đúng lookup JNDI và lấy DataSource, nhưng bị kẹt ở getConnection vì pool cạn.
+A Servlet can look up JNDI and obtain a `DataSource` cleanly, yet stall at `getConnection` when the pool is exhausted.
 
-### 10.1. Stack pattern minh họa
+### 10.1. Illustrative Stack Pattern
 
 ~~~text
 "http-nio-8080-exec-78" ...
@@ -732,34 +732,34 @@ Một Servlet có thể làm đúng lookup JNDI và lấy DataSource, nhưng b�
     at com.example.orders.OrderServlet.doGet(OrderServlet.java:63)
 ~~~
 
-Stack là mô hình được rút gọn để đọc, frame thực thay đổi theo Tomcat DBCP version và pool implementation. Nếu ứng dụng dùng HikariCP hoặc Tomcat JDBC Pool, lớp/frame sẽ khác.
+This stack is simplified for readability; exact frames vary by Tomcat DBCP version and pool library. If the app uses HikariCP or Tomcat JDBC Pool, class/frame names differ.
 
-**Ý nghĩa:** request worker đã tới logic repository nhưng chưa lấy được Connection. Đây là một JDBC connection pool wait, không phải bằng chứng SQL query hiện tại chậm vì DB chưa chắc đã nhận query.
+**Meaning:** the request worker reached repository code yet could not acquire a `Connection`. This is a JDBC pool wait—not proof that the current SQL query is slow, since the DB may never have received the query yet.
 
-### 10.2. Các nguyên nhân khác nhau của cùng stack
+### 10.2. Different Root Causes Behind the Same Stack
 
-| Khả năng | Dữ kiện cần thu |
+| Possibility | Data to gather |
 |---|---|
-| Connection leak | Active connections không trở lại idle, stack giữ connection mà không close |
-| Query/transaction kéo dài | DB slow queries, long transactions và held connections |
-| maxTotal quá thấp | DB connection capacity, request concurrency, pool metrics |
-| Nhiều Context/nodes cùng chia sẻ DB quota | Tổng maxTotal của mọi pools vượt server max_connections |
-| Database chậm tạo connection mới | DNS/TCP/TLS/auth handshake, connection timeout |
-| Health check/monitoring tranh pool | Tần suất kiểm tra tăng, connection acquisition nhiều |
+| Connection leak | Active connections never return to idle; stacks retain connections without closing |
+| Long queries/transactions | Slow DB queries, long transactions, and held connections |
+| `maxTotal` too low | DB connection capacity, request concurrency, pool metrics |
+| Multiple Contexts/nodes sharing DB quota | Sum of `maxTotal` across all pools exceeds DB `max_connections` |
+| Database slow creating new connections | DNS/TCP/TLS/auth handshakes, connection timeout |
+| Health checks/monitoring competing for pool | Rising probe frequency, heavy connection acquisition |
 
-Chỉ sau khi đo pool active/idle/waiters và DB health mới nên điều chỉnh giới hạn. Việc tăng Tomcat maxThreads có thể nhân số request cạnh tranh cùng pool.
+Adjust limits only after measuring pool active/idle/waiters and DB health. Raising Tomcat `maxThreads` simply multiplies threads fighting over the same pool.
 
-### 10.3. Tìm thread nào giữ Connection
+### 10.3. Finding Which Thread Holds a `Connection`
 
-Đây là phần khó: thread dump không nhất thiết cho biết trực tiếp một Connection đang thuộc về request nào. Cần dùng:
+This is tricky: a thread dump rarely tells you directly which request owns a pooled `Connection`. Use:
 
-- Pool metrics (active/idle, borrow wait, pool size).
-- Connection leak detection hoặc abandoned connection logging được bật có kiểm soát.
-- JDBC statement/transaction tracing đã được làm sạch dữ liệu nhạy cảm.
-- DB session/lock monitoring tương ứng với application connection identity.
-- Source code paths có try-with-resources.
+- Pool metrics (active/idle, borrow waits, pool size).
+- Controlled connection leak detection or abandoned connection logging.
+- Sanitized JDBC statement/transaction tracing.
+- DB session/lock monitoring matched to app connection identity.
+- Source code audits for `try-with-resources`.
 
-Ví dụ code tốt:
+Good code example:
 
 ~~~java
 try (Connection conn = dataSource.getConnection();
@@ -774,17 +774,17 @@ try (Connection conn = dataSource.getConnection();
 }
 ~~~
 
-try-with-resources bảo đảm Connection được trả về pool khi ra khỏi block kể cả khi exception xảy ra. Không đặt Connection thành singleton/static được dùng chung bởi nhiều Servlet requests.
+`try-with-resources` guarantees the `Connection` returns to the pool upon exiting the block even if an exception is thrown. Never store a `Connection` in a singleton/static field shared across Servlet requests.
 
-### 10.4. Pool timeout khác Connector timeout
+### 10.4. Pool Timeout Differs from Connector Timeout
 
-Nếu request chờ borrow connection 30 giây rồi ném SQLException, cần xem thời gian chờ borrow của pool (ví dụ DBCP maxWaitMillis) và thời gian transaction/query. Tomcat Connector connectionTimeout/keepAliveTimeout không thay thế các timeout của JDBC pool hay database driver.
+If a request waits 30 seconds to borrow a connection before throwing `SQLException`, inspect the pool borrow wait (e.g., DBCP `maxWaitMillis`) and transaction/query timeouts. Tomcat Connector `connectionTimeout`/`keepAliveTimeout` do not replace JDBC pool or DB driver timeouts.
 
-Với production, thiết kế timeout theo ngân sách của request end-to-end. Nếu reverse proxy timeout ở 20 giây nhưng JDBC pool wait ở 60 giây, Tomcat workers có thể tiếp tục chờ lâu sau khi client đã bỏ cuộc.
+In production, align timeouts within the end-to-end request budget. If the reverse proxy times out at 20 seconds while JDBC pool borrow waits 60 seconds, Tomcat workers keep waiting long after clients gave up.
 
-## 11. HTTP downstream và socket I/O waits
+## 11. HTTP Downstream and Socket I/O Waits
 
-Một nhóm workers có thể đang gọi pricing-service hoặc authentication-service:
+Workers may be calling `pricing-service` or `authentication-service`:
 
 ~~~text
 "http-nio-8080-exec-81"
@@ -797,51 +797,51 @@ Một nhóm workers có thể đang gọi pricing-service hoặc authentication-
     at com.example.orders.OrderService.checkout(...)
 ~~~
 
-Đừng hiểu RUNNABLE ở socketRead là CPU-bound. Nó có thể đang đợi dữ liệu từ peer/HTTP client stack. Dùng:
+Do not interpret `RUNNABLE` inside `socketRead` as CPU-bound. It is waiting for bytes from the peer/HTTP client stack. Check:
 
-- DNS/connect/read timeout của HTTP client.
-- Traces CLIENT span và SERVER span ở downstream.
-- Proxy/network metrics, HTTP client connection pool occupancy.
-- Thời gian retry và retry budget.
-- Per-thread CPU time/JFR để xác nhận có tiêu thụ CPU hay không.
+- HTTP client DNS/connect/read timeouts.
+- CLIENT and downstream SERVER trace spans.
+- Proxy/network metrics and HTTP client connection pool occupancy.
+- Retry counts and retry budgets.
+- Per-thread CPU time/JFR to confirm whether CPU is actually consumed.
 
-### 11.1. Ba kiểu timeout của HTTP client
+### 11.1. Three Types of HTTP Client Timeouts
 
-| Timeout | Đang chờ | Gợi ý khi dump |
+| Timeout | Waiting on | Dump clue |
 |---|---|---|
-| Connection acquisition | Lấy connection từ HTTP client pool | Thường WAITING/parking trong pool client |
-| TCP connect/TLS handshake | Thiết lập kết nối mới | Frames connect/SSLSocket/handshake |
-| Read/response timeout | Dữ liệu hoặc response từ downstream | Socket read, HTTP client response wait |
+| Connection acquisition | Borrowing connection from HTTP client pool | Often `WAITING`/parking inside client pool |
+| TCP connect/TLS handshake | Establishing a new connection | `connect`/`SSLSocket`/handshake frames |
+| Read/response timeout | Data or response from downstream | Socket read, HTTP client response wait |
 
-Không tăng cả ba vì thấy cùng chữ timeout. Cần đo chính xác đoạn chờ bằng metrics hoặc spans và xác định downstream có timeout/nghẽn mạng/connection leak.
+Do not bump all three simply because every error says "timeout." Measure the exact waiting phase via metrics or spans and confirm whether downstream is timing out, congested, or leaking connections.
 
-### 11.2. Retry amplification gây cạn luồng
+### 11.2. Retry Amplification Exhausts Threads
 
-Nếu request của người dùng cần 1 remote call bình thường nhưng library retry 3 lần, một downstream chậm có thể giữ worker lâu hơn và tăng concurrent calls. Khi nhiều requests xảy ra đồng thời, số workers và connections bị chiếm nhanh.
+If a normal user request makes 1 remote call yet the library retries 3 times, a slow downstream holds workers far longer and multiplies concurrent calls. Under concurrent load, workers and connections saturate rapidly.
 
-Phải kiểm tra:
+Check:
 
-1. Số retry, backoff và per-attempt timeout.
-2. Overall request deadline qua proxy/Servlet.
-3. Cancellation khi client disconnect.
-4. Circuit breaker/bulkhead policy có phù hợp.
-5. Idempotency cho những operation có side effects.
+1. Retry count, backoff, and per-attempt timeout.
+2. Overall request deadline across proxy/Servlet.
+3. Cancellation when clients disconnect.
+4. Circuit breaker/bulkhead policies.
+5. Idempotency for side-effecting operations.
 
-Không thêm retries vô hạn để “chống lỗi mạng”; nó có thể làm downstream đang quá tải bị quá tải hơn.
+Never add unlimited retries to "beat network errors"; it hammers an already overloaded downstream harder.
 
-## 12. CPU-bound thread: khi RUNNABLE thực sự là vấn đề
+## 12. CPU-Bound Threads: When `RUNNABLE` Is Actually the Problem
 
-Nếu CPU của JVM đạt 90–100% trong khi request latency tăng, cần tìm thread đang sử dụng CPU nhiều nhất thay vì đếm chung RUNNABLE.
+If JVM CPU hits 90–100% while request latency spikes, locate the threads burning CPU rather than counting all `RUNNABLE` threads generically.
 
-### 12.1. So Java dump với native thread CPU
+### 12.1. Correlating Java Dumps with Native Thread CPU
 
-Trên Linux, có thể dùng:
+On Linux, you can run:
 
 ~~~sh
 top -H -p 12345
 ~~~
 
-hoặc công cụ OS tương đương để xem CPU theo native thread. Dùng TID thập phân của Linux chuyển sang hex để đối chiếu với nid trong HotSpot dump. Chẳng hạn:
+or an equivalent OS tool to view CPU per native thread. Convert Linux decimal TID to hex to match `nid` in the HotSpot dump. For example:
 
 ~~~text
 OS TID (decimal): 10801
@@ -849,9 +849,9 @@ OS TID (hex):     0x2a31
 HotSpot dump:     nid=0x2a31
 ~~~
 
-Đây là ví dụ minh họa cách đối chiếu; không dùng PID của process thay cho thread TID. Với Windows, dùng công cụ OS/JVM có khả năng hiển thị thread CPU và native ID phù hợp.
+This illustrates correlation; never confuse process PID with thread TID. On Windows, use OS/JVM tools capable of showing per-thread CPU and matching native IDs.
 
-### 12.2. Dấu hiệu busy loop
+### 12.2. Busy Loop Symptoms
 
 ~~~text
 "http-nio-8080-exec-22" ... RUNNABLE
@@ -860,40 +860,40 @@ HotSpot dump:     nid=0x2a31
     at com.example.orders.OrderServlet.doPost(OrderServlet.java:47)
 ~~~
 
-Nếu qua ba lần dump cách nhau 10 giây, cùng thread vẫn ở DiscountRule.calculate và OS báo thread này liên tục dùng nhiều CPU, nghi vấn busy loop, thuật toán quá nặng hoặc retry spin.
+If across three dumps spaced 10 seconds apart the same thread sits in `DiscountRule.calculate` while the OS reports heavy sustained CPU on that thread, suspect a busy loop, heavy algorithm, or retry spin.
 
-Tuy nhiên, stack đứng tại một frame trong 30 giây không tự chứng minh loop; có thể đó là phương thức gọi native, blocking operation hoặc sampling trùng ngẫu nhiên. Dùng JFR CPU method profiling hoặc async-profiler theo policy để xác minh.
+However, seeing the same frame across 30 seconds alone does not prove a loop; it could be a native call, blocking operation, or coincidental sampling. Verify with JFR CPU method profiling or `async-profiler` per policy.
 
-### 12.3. Nhóm CPU-bound vs I/O-bound
+### 12.3. CPU-Bound vs I/O-Bound Signatures
 
-| Dấu hiệu | CPU-bound | I/O-bound |
+| Signal | CPU-bound | I/O-bound |
 |---|---|---|
-| JVM CPU | Thường cao | Có thể thấp |
-| Stack | Application compute, regex, serialization, crypto | Socket read, JDBC borrow, Future.get |
-| Per-thread CPU time | Tăng mạnh qua khoảng đo | Ít tăng trong khi wall time tăng |
-| Khả năng cải thiện | Tối ưu thuật toán, giảm contention, cache hợp lý | Timeouts, pool capacity, downstream, async |
+| JVM CPU | Typically high | Often low |
+| Stack | App compute, regex, serialization, crypto | Socket read, JDBC borrow, `Future.get` |
+| Per-thread CPU time | Rises sharply over interval | Rises little while wall time climbs |
+| Potential fixes | Optimize algorithm, cut contention, cache properly | Timeouts, pool capacity, downstream health, async |
 
-Nếu hệ thống CPU cao do GC, thread dump ứng dụng thôi chưa đủ: phải xem GC logs, JFR GC events, heap occupancy và allocation pressure.
+If high CPU comes from GC, application thread dumps alone are insufficient: inspect GC logs, JFR GC events, heap occupancy, and allocation pressure.
 
-## 13. Đọc nhiều dumps: phát hiện đứng yên hay tiến triển
+## 13. Reading Multiple Dumps: Detecting Stalls vs Progress
 
-Một dump chỉ chụp một khoảnh khắc. Với sự cố intermittent, chọn thời điểm thu khi p99 tăng, CPU spike hoặc JMX busy threads đang đạt ngưỡng.
+One dump captures only a single instant. For intermittent issues, trigger dumps when p99 spikes, CPU jumps, or JMX busy threads approach ceilings.
 
-### 13.1. So cùng thread theo thời gian
+### 13.1. Tracking the Same Thread Over Time
 
-Ví dụ:
+Example:
 
-| Thời điểm | Thread exec-45 | Diễn giải |
+| Time | Thread `exec-45` | Interpretation |
 |---|---|---|
-| T0 | CompletableFuture.join tại OrderService.java:88 | Bắt đầu thấy waiter |
-| T0+10s | Cùng stack, cùng future path | Có thể là prolonged wait |
-| T0+20s | Cùng stack, chưa timeout | Cần tìm producer/completer của future |
+| T0 | `CompletableFuture.join` at `OrderService.java:88` | Waiter observed |
+| T0+10s | Same stack, same future path | Possibly prolonged wait |
+| T0+20s | Same stack, no timeout yet | Locate future producer/completer |
 
-Nếu thread ID thay đổi giữa các dumps vì pool dùng lại thread hoặc process restart, tên thread giống nhau không đủ để coi là cùng work. Với thread pool, cùng worker có thể xử lý nhiều requests liên tiếp; phải kết hợp access logs, tracing/request ID có kiểm soát và thời gian.
+If thread IDs change across dumps because pools recycle threads or processes restart, identical thread names alone do not prove the same unit of work. In thread pools, the same worker runs sequential requests; correlate with access logs, controlled trace/request IDs, and timestamps.
 
-### 13.2. Fingerprint stack
+### 13.2. Stack Fingerprinting
 
-Để nhóm nhiều thread cùng đợi, chọn vài frame có ý nghĩa:
+To group threads waiting on the same thing, pick meaningful frames:
 
 ~~~text
 Tomcat worker -> OrderRepository.findOrder -> DBCP.borrowObject
@@ -902,27 +902,27 @@ Tomcat worker -> OrderService.checkout -> CompletableFuture.join
 Tomcat worker -> InventoryCache.update -> waiting to lock <...>
 ~~~
 
-Không nhóm chỉ dựa vào frame đầu Unsafe.park: rất nhiều primitive khác nhau có cùng frame đó. Phải lấy đủ stack để xác định hoạt động nghiệp vụ.
+Do not group solely on the top frame `Unsafe.park`: completely unrelated primitives share that top frame. Include enough frames to identify the business operation.
 
-### 13.3. Snapshot không phải trace lịch sử
+### 13.3. A Snapshot Is Not a Continuous Trace
 
-Một thread có thể chạy nhiều lần giữa hai dumps; việc thấy cùng stack chỉ là bằng chứng lặp lại ở hai thời điểm. Nó không chứng minh thread **liên tục không rời frame** trong toàn bộ khoảng trống.
+A thread can execute dozens of tasks between two dumps; seeing the same stack twice shows recurrence at two timestamps, not proof that the thread **never left that frame** in between.
 
-Nếu cần dòng thời gian chính xác về lock contention, Java Monitor Blocked, thread park và phương thức tiêu thụ CPU, nên kết hợp JFR sampling/events.
+For exact timelines of lock contention, `JavaMonitorBlocked`, thread parks, and CPU-consuming methods, pair dumps with JFR sampling/events.
 
-### 13.4. Đừng tính thời lượng bằng cách cộng số frame
+### 13.4. Do Not Judge Duration by Stack Depth
 
-Stack trace sâu 40 frames không có nghĩa operation chậm hơn stack 10 frames. Độ dài stack là số lời gọi còn trên call stack, không phải tổng thời gian xử lý.
+A 40-frame stack trace does not mean an operation is slower than a 10-frame stack. Stack depth reflects active call nesting, not execution time.
 
-Để tìm critical path, dùng tracing, CPU profiling và timings của pool/network kết hợp dump.
+To locate critical paths, combine tracing, CPU profiling, and pool/network timings with dumps.
 
-## 14. Kết hợp JMX ThreadMXBean và Tomcat MBeans
+## 14. Combining JMX `ThreadMXBean` and Tomcat MBeans
 
-JMX có thể cung cấp số liệu động theo thời gian để biết khi nào nên lấy thread dump.
+JMX supplies continuous metrics showing when to trigger a thread dump.
 
-### 14.1. JVM java.lang:type=Threading
+### 14.1. JVM `java.lang:type=Threading`
 
-Threading MXBean thường có:
+`Threading` MXBean commonly exposes:
 
 ~~~text
 ThreadCount
@@ -930,21 +930,21 @@ PeakThreadCount
 DaemonThreadCount
 TotalStartedThreadCount
 CurrentThreadCpuTime
-ThreadCpuTimeEnabled (nếu JVM hỗ trợ)
+ThreadCpuTimeEnabled (if supported by JVM)
 ~~~
 
-ThreadMXBean có thể hỗ trợ deadlock detection và dumpAllThreads với lockedMonitors/lockedSynchronizers, nhưng trong JDK 21 các API ThreadMXBean truyền thống tập trung vào **platform threads**, không bao gồm mọi virtual threads.
+`ThreadMXBean` supports deadlock detection and `dumpAllThreads` with `lockedMonitors`/`lockedSynchronizers`, yet in JDK 21 traditional `ThreadMXBean` APIs focus on **platform threads** and omit unmounted virtual threads.
 
-### 14.2. Tomcat ThreadPool và GlobalRequestProcessor
+### 14.2. Tomcat `ThreadPool` and `GlobalRequestProcessor`
 
-Các MBean phổ biến:
+Common MBeans:
 
 ~~~text
 Catalina:type=ThreadPool,name="http-nio-8080"
 Catalina:type=GlobalRequestProcessor,name="http-nio-8080"
 ~~~
 
-Tên thực phụ thuộc Connector, Engine/Service, Tomcat version. Khám phá qua ObjectName pattern trước:
+Exact names vary by Connector, Engine/Service, and Tomcat version. Discover via `ObjectName` patterns first:
 
 ~~~text
 Catalina:type=ThreadPool,*
@@ -952,20 +952,20 @@ Catalina:type=GlobalRequestProcessor,*
 Catalina:type=Executor,*
 ~~~
 
-Một số chỉ số:
+Key metrics:
 
-| Metric | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| currentThreadsBusy | Gauge số threads bận trong pool tương ứng |
-| currentThreadCount | Số worker thread tồn tại trong pool |
-| maxThreads | Giới hạn cấu hình nếu pool kiểu đó áp dụng |
-| requestCount | Counter requests đã xử lý, có thể reset sau restart |
-| errorCount | Counter lỗi theo implementation của request processor |
-| processingTime | Tổng thời gian xử lý tích lũy, không phải latency hiện tại |
+| `currentThreadsBusy` | Gauge of busy threads in that pool |
+| `currentThreadCount` | Existing worker threads in the pool |
+| `maxThreads` | Configured cap when applicable to that pool type |
+| `requestCount` | Counter of processed requests; resets on restart |
+| `errorCount` | Error counter per request processor implementation |
+| `processingTime` | Cumulative processing time, not current latency |
 
-Khi Connector dùng shared Executor hoặc virtual thread Executor, phải đọc đúng MBean/metrics của Executor được dùng; không lấy maxThreads của Connector bằng -1 làm mẫu số.
+When a Connector uses a shared Executor or virtual-thread Executor, read the Executor's MBean/metrics rather than dividing by Connector `maxThreads = -1`.
 
-### 14.3. Phối hợp số liệu trước/sau dump
+### 14.3. Aligning Telemetry Around Dumps
 
 ~~~text
 10:00:00  currentThreadsBusy=60;  p99=250 ms
@@ -973,184 +973,184 @@ Khi Connector dùng shared Executor hoặc virtual thread Executor, phải đọ
 10:05:03  thread dump #1
 10:05:13  thread dump #2
 10:05:23  thread dump #3
-10:05:30  pool waiters=150; DB CPU bình thường
+10:05:30  pool waiters=150; DB CPU normal
 ~~~
 
-Nếu thread dumps cùng cho thấy nhiều workers ở getConnection, còn pool metrics báo không có idle connections, có cơ sở mạnh để điều tra JDBC pool/connection leak. Nếu thấy 195 busy workers đang SocketDispatcher.read tới pricing-service, cần ưu tiên downstream.
+If all dumps show workers in `getConnection` while pool metrics report zero idle connections, focus strongly on the JDBC pool/connection leaks. If 195 busy workers sit in `SocketDispatcher.read` to `pricing-service`, prioritize that downstream.
 
-### 14.4. Thread count tăng không tự chứng minh thread leak
+### 14.4. Rising Thread Count Does Not Prove a Thread Leak
 
-Một executor tạo worker tới maxThreads khi traffic tăng là bình thường. Khi traffic giảm, một số idle threads được giữ lại theo minSpareThreads/idle policy.
+An executor spawning workers up to `maxThreads` under load spike is normal. After traffic drops, some idle threads stay alive per `minSpareThreads`/idle policy.
 
-Thread leak thường thể hiện bằng số thread từ scheduler/custom executor tăng dần qua nhiều deploy/requests và không được shutdown. Cần so thread names, creation paths, Context reload timestamps và stack signatures, không chỉ thấy số thread tăng một lần.
+A thread leak manifests as scheduler/custom-executor threads climbing continuously across deploys/requests without shutting down. Compare thread names, creation stacks, Context reload timestamps, and stack signatures rather than reacting to a single jump.
 
-## 15. Java 21 virtual threads: dump đúng loại mới nhìn thấy đúng vấn đề
+## 15. Java 21 Virtual Threads: Dump the Right Type to See the Issue
 
-Java 21 hỗ trợ virtual threads như một tính năng chuẩn. Tomcat 10.1 có thể sử dụng StandardVirtualThreadExecutor hoặc cấu hình Connector hỗ trợ virtual threads tùy phiên bản.
+Java 21 includes virtual threads as a standard feature. Tomcat 10.1 supports `StandardVirtualThreadExecutor` or virtual-thread Connector setups depending on release.
 
-Virtual thread là Java Thread được JVM scheduler gắn lên một **carrier platform thread** khi cần chạy. Khi virtual thread chờ I/O theo cơ chế hỗ trợ, nó có thể được unmount, giải phóng carrier cho virtual thread khác. Vì vậy một workload có hàng chục nghìn virtual threads không tương ứng với hàng chục nghìn OS threads.
+A virtual thread is a `java.lang.Thread` mounted onto a **carrier platform thread** by the JVM scheduler when running. When a virtual thread blocks on supported I/O, it unmounts, freeing the carrier for another virtual thread. Hence tens of thousands of virtual threads do not map to tens of thousands of OS threads.
 
-### 15.1. Traditional dump và virtual-thread dump
+### 15.1. Traditional Dumps vs Virtual-Thread Dumps
 
-| Công cụ/API | Điều có thể thấy trên JDK 21 | Giới hạn |
+| Tool/API | What JDK 21 shows | Limitations |
 |---|---|---|
-| jcmd PID Thread.print | Platform threads và các virtual threads đang mounted theo HotSpot dump behavior | Không phải danh sách đầy đủ mọi virtual thread đang parked |
-| jcmd PID Thread.dump_to_file | Dump chuyên biệt gồm platform và virtual threads ở dạng text/JSON | Không cùng mức thông tin khóa/native và không tự chạy deadlock detection |
-| ThreadMXBean.dumpAllThreads | Các platform threads | Không liệt kê tất cả virtual threads |
-| ThreadMXBean.findDeadlockedThreads | Cycles được hỗ trợ giữa platform threads | Không phát hiện cycles có virtual threads |
-| JFR virtual-thread events | Những sự kiện virtual-thread đã bật/được ghi | Không phải full snapshot tức thời của mọi task |
+| `jcmd PID Thread.print` | Platform threads and mounted virtual threads per HotSpot dump behavior | Not a full list of parked virtual threads |
+| `jcmd PID Thread.dump_to_file` | Specialized dump including platform and virtual threads (text/JSON) | Lacks full lock/native detail and does not auto-detect deadlocks |
+| `ThreadMXBean.dumpAllThreads` | Platform threads | Does not list all virtual threads |
+| `ThreadMXBean.findDeadlockedThreads` | Supported cycles among platform threads | Does not detect cycles involving virtual threads |
+| JFR virtual-thread events | Enabled/recorded virtual-thread events | Not an instantaneous full snapshot of all tasks |
 
-Do đó, nếu Tomcat dùng virtual threads và dump truyền thống chỉ có một số ForkJoinPool carrier threads WAITING, **không kết luận không còn work**. Rất nhiều virtual threads có thể đang chờ DB pool hoặc network mà không nằm trong mẫu dump truyền thống đang đọc.
+Therefore, if Tomcat runs virtual threads and a traditional dump shows only a few `WAITING` `ForkJoinPool` carrier threads, **do not conclude there is no pending work**. Thousands of virtual threads may be parked waiting on the DB pool or network invisible in traditional dumps.
 
-### 15.2. Thu virtual-thread dump với jcmd
+### 15.2. Capturing a Virtual-Thread Dump with `jcmd`
 
-Oracle JDK 21 tài liệu hóa:
+Oracle JDK 21 documents:
 
 ~~~sh
 jcmd 12345 Thread.dump_to_file -format=json /var/secure-diagnostics/vthreads-12345.json
 ~~~
 
-Định dạng plain/text theo JDK/man page có thể được thể hiện khác nhau giữa các phiên bản. Kiểm tra cú pháp của JVM thực:
+Plain/text format flags vary slightly by JDK/man page across updates. Check syntax on the actual JVM:
 
 ~~~sh
 jcmd 12345 help Thread.dump_to_file
 ~~~
 
-Ví dụ trên sử dụng JSON để tránh nhầm tên định dạng plain/text. File đích phải nằm ở đường dẫn writable đối với JVM diagnostic command theo cách implementation sử dụng; tránh ghi đè file cũ nếu không có chủ đích.
+The example uses JSON to avoid plain/text naming discrepancies. Target paths must be writable by the JVM diagnostic command per implementation; avoid unintentionally overwriting existing files.
 
-Theo tài liệu virtual threads của Oracle, Thread.dump_to_file đưa ra các thread đang hiện diện gồm virtual threads nhưng **không phải một snapshot nhất quán dừng toàn JVM**. Output có timestamps theo thread, không có tất cả object addresses, JNI/heap statistics như HotSpot traditional dump, và **không thực hiện deadlock detection** tự động.
+Per Oracle's virtual-threads documentation, `Thread.dump_to_file` lists live threads including virtual threads yet **is not a stop-the-world consistent JVM snapshot**. Output carries per-thread timestamps, lacks object addresses and JNI/heap stats of traditional HotSpot dumps, and **performs no automatic deadlock detection**.
 
-### 15.3. Chờ JDBC pool vẫn có thể là điểm nghẽn
+### 15.3. JDBC Pool Waits Can Still Be the Bottleneck
 
-Virtual threads giúp scale số tác vụ có blocking I/O, nhưng không làm DataSource pool có thêm Connection hoặc tăng tốc database. Nếu 10.000 virtual threads đồng thời chờ pool giới hạn 30 connections, bottleneck vẫn tồn tại ở DB/pool.
+Virtual threads scale blocking-I/O task counts, yet add zero `Connection`s to a `DataSource` pool and do not speed up the database. If 10,000 virtual threads simultaneously wait on a 30-connection pool, the bottleneck remains DB/pool contention.
 
-Thay vì đếm 10.000 virtual threads như 10.000 OS threads đang bị “cạn”, hãy xem:
+Instead of treating 10,000 virtual threads like 10,000 "exhausted" OS threads, inspect:
 
-- Số virtual threads đang chờ nhóm operation nào.
-- DB pool active/idle/waiters và transaction duration.
-- CPU/carrier utilization, scheduler queues và stalled tasks.
-- Memory pressure và ThreadLocal/resource allocations.
-- Request rate/latency và overall system backpressure.
+- How many virtual threads wait on which operation groups.
+- DB pool active/idle/waiters and transaction durations.
+- CPU/carrier utilization, scheduler queues, and stalled tasks.
+- Memory pressure and `ThreadLocal`/resource allocations.
+- Request rate/latency and overall system backpressure.
 
-**Virtual threads không nên được pool hóa** như platform workers: theo hướng dẫn JDK 21, mỗi virtual thread thường đại diện một task, trong khi concurrency của tài nguyên hạn chế nên được kiểm soát bằng pool/semaphore/bulkhead ở chính resource.
+**Virtual threads should not be pooled** like platform workers: per JDK 21 guidance, one virtual thread represents one task, while concurrency against scarce resources should be bounded via pools/semaphores/bulkheads on the resource itself.
 
-### 15.4. Pinning trong Java 21
+### 15.4. Pinning in Java 21
 
-Trên JDK 21, một virtual thread có thể bị **pinned** với carrier khi nó blocking trong synchronized section hoặc native/foreign code; carrier không thể được sử dụng cho virtual thread khác trong thời gian đó.
+On JDK 21, a virtual thread can become **pinned** to its carrier when blocking inside a `synchronized` block/method or native/foreign code; the carrier cannot serve other virtual threads while pinned.
 
-Ví dụ cần cảnh giác:
+Pattern to watch:
 
 ~~~java
 private final Object lock = new Object();
 
 public void loadRemotePrice() {
     synchronized (lock) {
-        // Anti-pattern khi I/O blocking kéo dài dưới monitor.
+        // Anti-pattern when long blocking I/O occurs under a monitor.
         pricingClient.readPrice();
     }
 }
 ~~~
 
-Nếu synchronized block rất ngắn và hiếm khi chặn, không nhất thiết phải sửa. Nếu critical section giữ lock khi blocking I/O dài và xảy ra thường xuyên, pinning có thể giảm throughput của virtual-thread scheduler.
+If a `synchronized` block is brief and rarely blocks, it may not need changes. If critical sections hold monitors across frequent or lengthy blocking I/O, pinning can throttle virtual-thread scheduler throughput.
 
-### 15.5. Phát hiện virtual-thread pinning
+### 15.5. Detecting Virtual-Thread Pinning
 
-JDK 21 có JFR event:
+JDK 21 includes the JFR event:
 
 ~~~text
 jdk.VirtualThreadPinned
 ~~~
 
-Event có threshold mặc định được tài liệu Oracle nêu là 20 ms khi bật tương ứng. Trên JDK 21 có thể thử diagnostic property:
+Oracle documents a default threshold of 20 ms when enabled. On JDK 21 you can also try the diagnostic property:
 
 ~~~text
 -Djdk.tracePinnedThreads=short
 ~~~
 
-hoặc full cho môi trường chẩn đoán thích hợp, theo hướng dẫn JDK 21; việc bật có thể làm log tăng mạnh nên không để vô hạn ở production.
+or `full` in appropriate diagnostic environments per JDK 21 guidance; enabling it can flood logs, so never leave it on indefinitely in production.
 
-Với các JDK mới hơn, triển khai virtual threads và cơ chế pinning đã thay đổi. Đừng áp dụng máy móc mọi hướng dẫn pinning của Java 21 cho một JDK 26/27; luôn đối chiếu JDK version thực.
+In newer JDKs, virtual-thread internals and pinning behavior have evolved. Do not mechanically apply Java 21 pinning rules to JDK 26/27; verify against the actual JDK version.
 
-### 15.6. Lỗi hiểu lầm thường gặp
+### 15.6. Common Misconceptions
 
-| Nhận xét sai | Cách hiểu đúng |
+| Wrong claim | Accurate understanding |
 |---|---|
-| “Mỗi virtual thread là một OS thread.” | Virtual threads được multiplex trên carrier platform threads |
-| “ThreadMXBean thấy 200 threads nên chỉ có 200 tác vụ.” | Platform ThreadMXBean có thể không bao gồm virtual threads |
-| “Không thấy deadlock report nên virtual threads không có deadlock.” | Legacy detection không bao quát cycles có virtual threads |
-| “Dùng virtual threads thì không thể cạn connection pool.” | DB pool vẫn là giới hạn độc lập |
-| “Càng nhiều virtual threads càng có thêm CPU.” | CPU/DB/network capacity không tăng tự động |
-| “RUNNABLE carrier = CPU bottleneck.” | Phải so CPU usage và stack/JFR của carrier/workload |
+| "Every virtual thread is an OS thread." | Virtual threads multiplex onto carrier platform threads |
+| "`ThreadMXBean` shows 200 threads so only 200 tasks exist." | Platform `ThreadMXBean` may omit virtual threads |
+| "No deadlock report means virtual threads have no deadlocks." | Legacy detection misses cycles involving virtual threads |
+| "Virtual threads prevent connection pool exhaustion." | DB pools remain an independent limit |
+| "More virtual threads give more CPU." | CPU/DB/network capacity does not grow automatically |
+| "`RUNNABLE` carrier = CPU bottleneck." | Verify carrier/workload CPU usage and stacks/JFR |
 
-## 16. JDK Flight Recorder (JFR) để bổ sung thời gian và nguyên nhân
+## 16. JDK Flight Recorder (JFR) for Time Context and Root Causes
 
-Thread dump là snapshot; JFR là cơ chế ghi sự kiện/profiling của JVM theo thời gian, có thể giúp xác định:
+A thread dump is a snapshot; JFR records JVM events/profiles over time, helping uncover:
 
-- Thread park durations hoặc Java monitor blocked events.
+- Thread park durations or Java monitor blocked events.
 - CPU execution samples.
-- Allocation pressure và GC pauses.
-- File/socket I/O events theo cấu hình.
-- Virtual thread pinned hoặc scheduler issues trên JDK hỗ trợ.
+- Allocation pressure and GC pauses.
+- File/socket I/O events per configuration.
+- Virtual thread pinning or scheduler issues on supporting JDKs.
 
-### 16.1. Khởi tạo recording có kiểm soát
+### 16.1. Starting a Controlled Recording
 
-Ví dụ trên JDK có hỗ trợ JFR:
+Example on a JFR-capable JDK:
 
 ~~~sh
 jcmd 12345 JFR.start name=incident_threads settings=profile duration=60s filename=/var/secure-diagnostics/tomcat-incident.jfr
 ~~~
 
-Đây là một recording ngắn cho staging hoặc production đã được phê duyệt, không phải lệnh nên chạy bất kỳ lúc nào. Cần kiểm tra quyền, dung lượng và overhead. Settings=profile thường thu nhiều events hơn default, vì vậy cân nhắc việc bật trên hệ thống đang quá tải.
+This is a short recording for staging or approved production troubleshooting, not a command to fire blindly. Check permissions, disk space, and overhead. `settings=profile` captures more events than `default`, so assess load before running on saturated systems.
 
-Sau đó dùng JDK Mission Control (JMC) hoặc công cụ JFR tương thích để xem thread states, Java Monitor Blocked, Execution Sample và I/O timeline. Tập events cụ thể còn phụ thuộc file cấu hình recording và JDK version.
+Open `.jfr` files in JDK Mission Control (JMC) or compatible JFR tools to inspect thread states, Java Monitor Blocked, Execution Samples, and I/O timelines. Exact events depend on recording configuration and JDK version.
 
-### 16.2. In một số events từ JFR
+### 16.2. Printing Selected Events from JFR
 
-Ví dụ kiểm tra events đã có trong recording:
+Example checking recorded events:
 
 ~~~sh
 jfr summary /var/secure-diagnostics/tomcat-incident.jfr
 jfr print --events jdk.JavaMonitorEnter,jdk.ThreadPark /var/secure-diagnostics/tomcat-incident.jfr
 ~~~
 
-Không có event tương ứng **không tự chứng minh lock contention không tồn tại**: có thể threshold cao, loại event chưa enabled hoặc recording không bao trùm thời điểm sự cố.
+Absence of an event **does not prove lock contention did not happen**: thresholds may be too high, event types disabled, or the recording missed the incident window.
 
-### 16.3. So sánh Thread.print, JFR, heap dump và CPU profiler
+### 16.3. Comparing `Thread.print`, JFR, Heap Dump, and CPU Profiler
 
-| Công cụ | Phù hợp nhất | Cần cẩn trọng |
+| Tool | Best suited for | Cautions |
 |---|---|---|
-| Thread.print | Điều tra nhanh vị trí stack, monitors, locks | Snapshot, impact phụ thuộc số thread |
-| Thread.dump_to_file (virtual) | Liệt kê virtual-thread workloads | Không thay traditional dump deadlock detection |
-| JFR | Timeline, CPU samples, monitor/park events | Recording settings và overhead |
-| CPU profiler | Hàm tiêu CPU và hotspot | Sampling/bảo mật/tác động |
-| Heap dump | Retained objects, memory leak, classloader references | File rất lớn, chứa dữ liệu nhạy cảm |
-| JMX metrics | Theo dõi xu hướng thread/pool | Không cho stack theo từng request |
+| `Thread.print` | Quick inspection of stacks, monitors, locks | Snapshot only; impact scales with thread count |
+| `Thread.dump_to_file` (virtual) | Listing virtual-thread workloads | Does not replace traditional dump deadlock detection |
+| JFR | Timelines, CPU samples, monitor/park events | Recording settings and overhead |
+| CPU profiler | CPU-burning methods and hotspots | Sampling accuracy/security/impact |
+| Heap dump | Retained objects, memory leaks, classloader refs | Huge files, contains sensitive data |
+| JMX metrics | Tracking thread/pool trends | No per-request stacks |
 
-Không thu heap dump lớn chỉ để xem stack của một request nếu thread dump/JFR đã đủ. Heap dump có mục đích và rủi ro riêng, có thể gây áp lực disk/memory và lộ dữ liệu cá nhân.
+Never capture a huge heap dump just to see a request's stack when a thread dump/JFR suffices. Heap dumps carry separate disk/memory impact and personal-data exposure risks.
 
-## 17. Thread dump và vấn đề bộ nhớ/native thread exhaustion
+## 17. Thread Dumps and Memory / Native Thread Exhaustion
 
-Một JVM Tomcat không chỉ dùng heap; platform threads có native stack và các cấu trúc OS/JVM khác. Khi tạo quá nhiều platform threads hoặc giữ thread leak lâu, process có thể không tạo thêm thread dù Java heap vẫn còn trống.
+A Tomcat JVM uses more than heap; platform threads require native stacks and OS/JVM structures. Spawning excessive platform threads or leaking threads can stop thread creation even while heap remains free.
 
-### 17.1. Không thể tạo native thread
+### 17.1. Unable to Create Native Thread
 
-Thông báo có thể gặp:
+Possible error message:
 
 ~~~text
 java.lang.OutOfMemoryError: unable to create native thread
 ~~~
 
-Thông báo này khác với:
+This differs from:
 
 ~~~text
 java.lang.OutOfMemoryError: Java heap space
 ~~~
 
-Nguyên nhân native thread failure có thể là OS process/thread limit, container pids limit, cgroup constraint, native memory/stack pressure hoặc việc ứng dụng tạo quá nhiều threads.
+Native thread failure can stem from OS process/thread limits, container `pids.max`, cgroup constraints, native memory/stack pressure, or runaway thread creation by the app.
 
-### 17.2. Dấu hiệu thread leak
+### 17.2. Signs of a Thread Leak
 
-Ví dụ một WAR tạo ScheduledExecutorService trong mỗi request mà không shutdown. Sau vài giờ có thể thấy:
+Suppose a WAR creates a `ScheduledExecutorService` on every request without shutting it down. Hours later dumps show:
 
 ~~~text
 pool-41-thread-1
@@ -1160,120 +1160,120 @@ pool-43-thread-1
 pool-350-thread-1
 ~~~
 
-Nhiều worker đang ở TIMED_WAITING trong scheduler queue. Những thread đó **không tự chứng minh deadlock**; vấn đề là số lượng chúng tăng dần không tương xứng workload và không được giải phóng sau khi request/Context kết thúc.
+Many workers sit in `TIMED_WAITING` on a scheduler queue. Those threads **do not prove a deadlock**; the bug is their count climbing steadily unrelated to traffic and never being released after requests/Contexts finish.
 
-So các dump qua thời gian, startup/redeploy logs, thread count, RSS/native memory, OS limits và source code nơi tạo executor.
+Compare dumps over time, startup/redeploy logs, thread counts, RSS/native memory, OS limits, and source code creating executors.
 
-### 17.3. Sửa lifecycle đúng
+### 17.3. Proper Lifecycle Fixes
 
-Nếu một ứng dụng cần scheduled job:
+If an app needs a scheduled job:
 
-1. Tạo một scheduler ở phạm vi ứng dụng, không tạo một scheduler mỗi request.
-2. Ghi rõ owner và lifecycle của executor.
-3. Shutdown/cancel trong ServletContextListener.contextDestroyed hoặc lifecycle hook phù hợp.
-4. Không giữ ThreadLocal/references thuộc webapp sau khi undeploy.
-5. Đảm bảo các task không giữ JDBC Connection/HTTP response objects quá lâu.
-6. So thread count trước/sau nhiều lần redeploy trên staging.
+1. Create one application-scoped scheduler rather than one per request.
+2. Document ownership and executor lifecycle explicitly.
+3. Shutdown/cancel inside `ServletContextListener.contextDestroyed` or equivalent lifecycle hook.
+4. Retain no webapp `ThreadLocal`/references after undeploy.
+5. Ensure tasks do not hold JDBC `Connection`/HTTP response objects overly long.
+6. Compare thread counts before/after multiple staging redeployments.
 
-Không chỉ nâng -Xmx để chữa lỗi unable to create native thread. Thậm chí tăng heap có thể giảm native memory còn lại trong giới hạn container, khiến vấn đề tệ hơn.
+Never blindly raise `-Xmx` to cure `unable to create native thread`. Raising heap can actually shrink remaining native memory inside a container limit and worsen the problem.
 
-### 17.4. Thread stack và -Xss
+### 17.4. Thread Stacks and `-Xss`
 
-Platform threads tiêu thụ stack memory theo cấu hình/JVM/OS. -Xss ảnh hưởng kích thước stack của Java threads, nhưng **không nên giảm bừa** để chứa nhiều threads hơn: stack quá nhỏ có thể dẫn tới StackOverflowError và không chữa nguyên nhân tạo thread leak.
+Platform threads consume stack memory per JVM/OS settings. `-Xss` affects Java thread stack size, yet **should not be blindly slashed** to squeeze more threads: overly small stacks trigger `StackOverflowError` and fail to cure thread leaks.
 
-Đặt thread pool limits, resource budgets, và quan sát native memory cùng với heap/GC. Mỗi JVM/process có mức giới hạn OS khác nhau, nhất là trong container.
+Set thread pool caps, resource budgets, and monitor native memory alongside heap/GC. OS limits differ per JVM/process, especially inside containers.
 
-## 18. Thread dump và HTTP async/WebSocket
+## 18. Thread Dumps and HTTP Async / WebSocket
 
-Với Servlet async, một request có thể chuyển sang AsyncContext.startAsync và trả request worker về pool. Một HTTP response vẫn chưa hoàn tất nhưng worker đó có thể đang idle chờ task mới.
+With Servlet async, a request can call `AsyncContext.startAsync` and return the request worker to the pool. The HTTP response stays open while that worker idles ready for new tasks.
 
-Do đó:
+Therefore:
 
-- Không dùng số active requests xấp xỉ trực tiếp số busy platform workers trong mọi chế độ async.
-- Đọc Executor hoặc framework task threads đang xử lý async business logic.
-- Xem queue size, asyncTimeout, onTimeout/onError/onComplete và lifecycle.
-- Khi client đã timeout nhưng background task tiếp tục chạy, thread dump có thể thấy task vẫn chờ I/O.
+- Do not equate active HTTP requests with busy platform workers in async modes.
+- Inspect the Executor or framework task threads executing async business logic.
+- Check queue sizes, `asyncTimeout`, `onTimeout`/`onError`/`onComplete`, and lifecycle hooks.
+- When clients time out while background tasks keep running, dumps still show tasks waiting on I/O.
 
-Với WebSocket, một kết nối lâu dài đã upgrade không nhất thiết giữ một request worker liên tục, đặc biệt với NIO. Số WebSocket sessions và heartbeat liveness cần metrics riêng; không lấy thread count làm số kết nối WebSocket.
+With WebSocket, upgraded long-lived connections do not continuously tie up request workers, especially under NIO. Track WebSocket sessions and heartbeats via dedicated metrics; do not treat thread count as WebSocket connection count.
 
-### 18.1. Chờ CompletableFuture trong Servlet làm mất lợi ích async
+### 18.1. Blocking on `CompletableFuture` in a Servlet Defeats Async
 
-Nếu code:
+If code runs:
 
 ~~~java
 CompletableFuture<Result> future = service.executeAsync();
 Result result = future.join();
 ~~~
 
-ngay trong request worker, worker bị chặn cho đến khi future complete. Ứng dụng tạo future không tự làm request trở thành Servlet async. Hãy kiểm tra stack và cấu trúc framework, lựa chọn AsyncContext/async response APIs đúng khi có nhu cầu.
+directly on the request worker, the worker blocks until the future completes. Creating a future does not make the Servlet request asynchronous. Inspect stacks and framework behavior, and use `AsyncContext`/async response APIs properly when needed.
 
-### 18.2. Thread dump không hiển thị logical request identity
+### 18.2. Thread Dumps Do Not Show Logical Request Identity
 
-Một background task có thể chạy sau khi HTTP request trả response. Khi triage cần correlation bằng logs/traces/request IDs được kiểm soát, không giả định mọi stack của TaskExecutor thuộc HTTP request đang mở.
+A background task can run after an HTTP response finishes. Triage requires correlation via sanitized logs/traces/request IDs rather than assuming every `TaskExecutor` stack belongs to an open HTTP request.
 
-## 19. Từ dump tới root cause: phân loại theo chứng cứ
+## 19. From Dump to Root Cause: Evidence-Based Classification
 
-| Nhóm | Thread dump thường thấy | Chứng cứ bổ sung | Hướng giải quyết |
+| Category | Typical dump appearance | Additional evidence | Resolution direction |
 |---|---|---|---|
-| Idle Tomcat worker | WAITING ở TaskQueue.take | currentThreadsBusy thấp | Bình thường; không coi là lỗi |
-| Java monitor contention | BLOCKED, waiting to lock | Owner giữ lock lâu | Rút critical section, tránh blocking I/O trong lock |
-| Java deadlock | Vòng waiting-to-lock/locked, deadlock report | ThreadMXBean, lặp lại dumps | Sửa thứ tự lock hoặc dependency |
-| JDBC pool wait | WAITING ở borrowObject/getConnection | Pool active=max, waiters cao | Đóng Connection, giảm slow query, cân capacity |
-| HTTP client wait | Socket read/HTTP pool acquire | Downstream latency, retries, timeouts | Sửa network/client pooling/deadlines |
-| CPU spin | RUNNABLE ở app compute | Per-thread CPU tăng, JFR samples | Tối ưu thuật toán hoặc chặn busy loop |
-| Executor starvation | Future.join/get trên executor task | Queue chứa task cần chạy, workers đều bận | Loại bỏ nested synchronous wait |
-| Native thread exhaustion | Nhiều custom threads/schedulers | OS pids/nproc limits, native memory | Sửa lifecycle, bounded executors |
-| Virtual-thread carrier pinning | Virtual tasks blocking trong synchronized | JFR VirtualThreadPinned | Giảm blocking trong monitor trên JDK liên quan |
-| GC pauses | Nhiều latency spikes nhưng stack khó quy | GC logs, JFR GC pause events | Điều tra allocation/heap/GC |
-| Connector/backlog | Không thấy Servlet stacks của timed-out requests | Proxy/Connector/OS queue metrics | Xử lý saturation upstream, maxConnections |
+| Idle Tomcat worker | `WAITING` in `TaskQueue.take` | Low `currentThreadsBusy` | Normal; not a bug |
+| Java monitor contention | `BLOCKED`, `waiting to lock` | Owner holding lock long | Shrink critical section; move blocking I/O out of locks |
+| Java deadlock | Cycle of `waiting to lock`/`locked`, deadlock banner | `ThreadMXBean`, repeated dumps | Fix lock ordering or dependency cycle |
+| JDBC pool wait | `WAITING` in `borrowObject`/`getConnection` | Pool active=max, high waiters | Close `Connection`s, fix slow SQL, size capacity |
+| HTTP client wait | Socket read / HTTP pool acquire | Downstream latency, retries, timeouts | Fix network/client pooling/deadlines |
+| CPU spin | `RUNNABLE` in app compute | Per-thread CPU spikes, JFR samples | Optimize algorithm or break busy loop |
+| Executor starvation | `Future.join/get` on executor task | Queue holds inner tasks, workers busy | Remove nested synchronous waits |
+| Native thread exhaustion | Many custom threads/schedulers | OS pids/nproc limits, native memory | Fix lifecycles, use bounded executors |
+| Virtual-thread carrier pinning | Virtual tasks blocking inside `synchronized` | JFR `VirtualThreadPinned` | Avoid long blocking inside monitors on affected JDKs |
+| GC pauses | Latency spikes hard to pin to stacks | GC logs, JFR GC pause events | Investigate allocations/heap/GC |
+| Connector/backlog | Timed-out requests absent from Servlet stacks | Proxy/Connector/OS queue metrics | Handle upstream saturation, `maxConnections` |
 
-**Không sửa theo triệu chứng duy nhất.** Một vài BLOCKED threads không nhất thiết gây outage; cần số lượng, thời gian, root owner, load và tác động tới business request.
+**Never fix based on one symptom alone.** A handful of `BLOCKED` threads does not prove an outage; consider counts, durations, root owners, traffic load, and business request impact.
 
-## 20. Năm tình huống thực hành trên hệ thống Tomcat
+## 20. Five Practical Scenarios on Tomcat Systems
 
-### 20.1. Tình huống A: 200 workers bận nhưng CPU chỉ 30%
+### 20.1. Scenario A: 200 Busy Workers Yet Only 30% CPU
 
-**Giả định:** Tomcat internal Connector maxThreads=200, currentThreadsBusy=200, request p99=20s, CPU=30%. Ba dumps cho thấy:
+**Assumptions:** Tomcat internal Connector `maxThreads=200`, `currentThreadsBusy=200`, request p99=20s, CPU=30%. Three dumps show:
 
 ~~~text
 120 workers: getConnection / GenericObjectPool.borrowObject
- 50 workers: HTTP response read từ pricing-service
+ 50 workers: HTTP response read from pricing-service
  20 workers: inventoryLock (BLOCKED)
  10 workers: CPU compute
 ~~~
 
-Quy trình suy luận:
+Reasoning steps:
 
-1. Không coi 200 busy workers là 200 CPU-intensive threads.
-2. Kiểm tra JDBC pool active/idle/waiters và maxTotal.
-3. Xem 50 outbound calls có cùng endpoint/timeouts hay không.
-4. Với 20 BLOCKED threads, tìm lock owner; owner có đang chờ JDBC/HTTP không?
-5. Liên kết nguyên nhân: một synchronized critical section giữ lock trong lúc gọi DB có thể làm cả ba nhóm ảnh hưởng nhau.
-6. Đánh giá timeout budget, connection lifetime và critical section.
+1. Do not mistake 200 busy workers for 200 CPU-intensive threads.
+2. Check JDBC pool active/idle/waiters and `maxTotal`.
+3. Check whether the 50 outbound calls hit the same endpoint/timeouts.
+4. For the 20 `BLOCKED` threads, locate the lock owner; is the owner waiting on JDBC/HTTP?
+5. Link the chain: a `synchronized` section holding the lock across DB calls can cascade all three groups together.
+6. Review timeout budgets, connection lifetimes, and critical sections.
 
-**Điểm học:** nếu lock owner bị chặn bởi DB pool, tăng maxThreads sẽ cho thêm request cạnh tranh DB và lock, ít khả năng cải thiện. Cần sửa gốc là giữ lock quá lâu, connection leak/pool contention và downstream.
+**Takeaway:** if the lock owner is blocked on the DB pool, raising `maxThreads` sends even more requests competing for DB and locks with little benefit. Fix the overly long lock hold, connection leak/pool contention, and downstream waits.
 
-### 20.2. Tình huống B: 503 sau khi chuyển sang shared Executor
+### 20.2. Scenario B: 503s After Switching to a Shared Executor
 
-**Giả định:** Trước khi refactor, cổng 8080 có internal maxThreads=200. Sau refactor, hai Connectors 8080 và 8443 dùng shared Executor maxThreads=240.
+**Assumptions:** Before refactoring, port 8080 had internal `maxThreads=200`. After refactoring, Connectors 8080 and 8443 share an `Executor` with `maxThreads=240`.
 
-Khi 8443 traffic tăng, 8080 chậm, nhưng dashboard cho Connector 8080 maxThreads=-1 và đội vận hành hiểu nhầm cấu hình bị hỏng.
+When 8443 traffic surges, 8080 slows down, while the dashboard shows Connector 8080 `maxThreads=-1` and operators assume the configuration broke.
 
-Điều tra:
+Investigation:
 
-- Đọc server.xml để xác định executor thực.
-- Tìm thread names tomcat-shared-* trong dump.
-- Đọc JMX Executor MBean của sharedWorkers.
-- Phân nhóm calls theo port/URI trong logs hoặc traces, không chỉ theo thread name.
-- Kiểm tra queue size, rejected tasks và áp lực từ hai Connectors.
+- Check `server.xml` to identify the real executor.
+- Search dumps for thread names `tomcat-shared-*`.
+- Inspect the `sharedWorkers` JMX Executor MBean.
+- Group calls by port/URI in logs or traces, not just thread names.
+- Inspect queue depth, rejected tasks, and combined load from both Connectors.
 
-**Điểm học:** chỉ số maxThreads=-1 tại Connector có thể là biểu hiện bình thường của shared Executor; pool bottleneck thật nằm ở Executor mà nhiều Connectors cùng sử dụng.
+**Takeaway:** `maxThreads=-1` on a Connector is normal behavior for a shared Executor; the real pool bottleneck sits in the shared Executor serving multiple Connectors.
 
-### 20.3. Tình huống C: ứng dụng treo do future chờ chính Executor của nó
+### 20.3. Scenario C: App Hangs Due to Future Waiting on Its Own Executor
 
-**Giả định:** Scheduled task trên bounded executor có max=4; bốn worker đều chạy task ngoài, mỗi task ngoài submit một task trong vào chính executor rồi gọi Future.get() không timeout.
+**Assumptions:** A scheduled workload runs on a bounded executor with max=4; all four workers run outer tasks, each submitting an inner task to the same executor and calling `Future.get()` without a timeout.
 
-Ba dumps:
+Three dumps show:
 
 ~~~text
 pool-worker-1: FutureTask.get()
@@ -1282,76 +1282,76 @@ pool-worker-3: FutureTask.get()
 pool-worker-4: FutureTask.get()
 ~~~
 
-Queue còn bốn inner tasks chưa được execute. Deadlock detector cho Java monitors có thể không báo gì.
+The queue holds four unstarted inner tasks. Java monitor deadlock detectors report nothing.
 
-Chẩn đoán đúng: **thread starvation / dependency deadlock trong executor**. Cần loại bỏ synchronous nested wait hoặc thiết kế executor/dependency graph lại, không chỉ đợi JVM tự phát hiện monitor deadlock.
+Correct diagnosis: **executor thread starvation / dependency deadlock**. Eliminate nested synchronous waits or redesign the executor/dependency graph rather than waiting for JVM monitor deadlock detection.
 
-### 20.4. Tình huống D: sau mỗi WAR redeploy thêm 20 threads
+### 20.4. Scenario D: Each WAR Redeploy Adds 20 Threads
 
-**Giả định:** Mỗi lần deploy orders.war, ứng dụng tạo ScheduledExecutorService có 20 threads nhưng không gọi shutdown trong contextDestroyed.
+**Assumptions:** Every `orders.war` deploy creates a 20-thread `ScheduledExecutorService` without calling `shutdown` in `contextDestroyed`.
 
-Các dumps theo thời gian cho thấy:
+Dumps over time show:
 
 ~~~text
-Trước deploy:        230 live platform threads
-Sau deploy lần 1:    250
-Sau deploy lần 2:    270
-Sau deploy lần 3:    290
+Before deploy:        230 live platform threads
+After deploy 1:       250
+After deploy 2:       270
+After deploy 3:       290
 ~~~
 
-Nhiều threads ở TIMED_WAITING trong ScheduledThreadPoolExecutor.DelayedWorkQueue.take. Không có deadlock. Nhưng thread count tăng bền vững dù traffic không đổi, cùng các cảnh báo webapp classloader leak.
+Threads sit in `TIMED_WAITING` at `ScheduledThreadPoolExecutor.DelayedWorkQueue.take`. No deadlock exists. Yet thread count climbs steadily at constant traffic alongside webapp classloader leak warnings.
 
-Giải pháp: xác định nơi tạo executor, cấp ownership/lifecycle, shutdown đúng khi Context bị destroy, hủy pending tasks và xác minh sau nhiều vòng redeploy.
+Fix: locate where the executor is created, assign clear ownership/lifecycle, shut down cleanly on Context destruction, cancel pending tasks, and verify across multiple redeploy cycles.
 
-### 20.5. Tình huống E: virtual threads rất nhiều nhưng traditional dump ít workers
+### 20.5. Scenario E: Many Virtual Threads Yet Few Workers in Traditional Dump
 
-**Giả định:** Tomcat chạy Java 21 với StandardVirtualThreadExecutor. Request rate tăng, JDBC pool 20 connections, app tạo hàng nghìn tasks chờ connection.
+**Assumptions:** Tomcat runs Java 21 with `StandardVirtualThreadExecutor`. Request rates rise against a 20-connection JDBC pool, creating thousands of tasks waiting on connections.
 
-Traditional Thread.print cho thấy một số carrier threads, nên người vận hành tưởng JVM đang rảnh. JDK 21 Thread.dump_to_file lại liệt kê nhiều virtual threads trong stack getConnection/park.
+Traditional `Thread.print` shows only a handful of carrier threads, making operators think the JVM is idle. JDK 21 `Thread.dump_to_file` reveals thousands of virtual threads stacked in `getConnection`/park.
 
-Phân tích:
+Analysis:
 
-1. Xác nhận Tomcat thực dùng VirtualThreadExecutor.
-2. Lấy dump thích hợp cho virtual threads; không dựa chỉ trên ThreadMXBean platform counts.
-3. Đối chiếu JDBC pool waiters và DB capacity.
-4. Phân biệt virtual-thread count với native threads/scheduler carriers.
-5. Nếu có pinned events, kiểm tra synchronized blocks giữ I/O dài.
+1. Confirm Tomcat truly uses `VirtualThreadExecutor`.
+2. Capture virtual-thread-aware dumps rather than relying solely on `ThreadMXBean` platform counts.
+3. Align with JDBC pool waiters and DB capacity.
+4. Separate virtual-thread count from native carrier/scheduler threads.
+5. If pinning events occur, audit `synchronized` blocks wrapping long I/O.
 
-**Điểm học:** virtual threads thay đổi cách bạn quan sát concurrency, nhưng không xóa giới hạn vật lý của database, CPU và connection pool.
+**Takeaway:** virtual threads change how concurrency appears in diagnostics, yet never remove physical limits of databases, CPU, and connection pools.
 
-## 21. Runbook điều tra một sự cố thread saturation
+## 21. Runbook for Investigating Thread Saturation
 
-Một quy trình thực tế cần thu bằng chứng trước khi restart, nhưng không kéo dài sự cố chỉ để đủ bộ dữ liệu:
+A practical workflow gathers evidence prior to restart without prolonging outages unnecessarily just to collect data:
 
-### Bước 1. Xác định phạm vi
+### Step 1. Scope the Incident
 
-Xác nhận dịch vụ nào bị ảnh hưởng, node nào, thời điểm bắt đầu, HTTP status/latency, có vừa deploy, thay DB credential, thay proxy hay tăng traffic không.
+Confirm affected services, nodes, start time, HTTP statuses/latencies, and whether a deploy, DB credential change, proxy edit, or traffic surge just occurred.
 
-### Bước 2. Kiểm tra request/CPU/GC
+### Step 2. Check Request/CPU/GC
 
-Lấy số liệu:
+Collect:
 
 - Request rate, error rate, p95/p99.
-- CPU, RSS, heap occupancy, GC pause/time.
+- CPU, RSS, heap occupancy, GC pauses/time.
 - JVM live/peak platform threads.
-- Tomcat Connector/Executor currentThreadsBusy/maxThreads.
-- DB pool active/idle/waiters và downstream health.
+- Tomcat Connector/Executor `currentThreadsBusy`/`maxThreads`.
+- DB pool active/idle/waiters and downstream health.
 
-### Bước 3. Xác định kiểu Executor
+### Step 3. Identify Executor Type
 
-Xem internal Connector, shared StandardThreadExecutor hay StandardVirtualThreadExecutor. Điều này quyết định thread name, giới hạn maxThreads có hiệu lực và loại dump phù hợp.
+Check whether the Connector uses an internal pool, shared `StandardThreadExecutor`, or `StandardVirtualThreadExecutor`. This determines worker thread names, effective `maxThreads`, and appropriate dump type.
 
-### Bước 4. Xác định đúng PID/runtime
+### Step 4. Verify Exact PID/Runtime
 
-Đối chiếu service manager/CATALINA_BASE, JDK version, container PID namespace và user quyền chạy JVM. Không chụp nhầm JVM khác trong cùng máy.
+Match service manager/`CATALINA_BASE`, JDK version, container PID namespace, and JVM owner user. Never dump the wrong JVM on the host.
 
-### Bước 5. Thu dump trong lúc sự cố
+### Step 5. Capture Dumps During the Incident
 
-Nếu được phép, lấy 2–3 dumps với timestamp và khoảng cách hợp lý. Với virtual threads, bổ sung Thread.dump_to_file nếu JDK hỗ trợ. Ghi dung lượng output và không để dump trong web root hoặc hệ thống log public.
+When authorized, collect 2–3 timestamped dumps at a reasonable interval. For virtual threads, also capture `Thread.dump_to_file` if supported. Check output size and never place dumps in web roots or public logs.
 
-### Bước 6. Nhóm workers theo stack fingerprint
+### Step 6. Group Workers by Stack Fingerprint
 
-Phân nhóm:
+Categorize:
 
 ~~~text
 JDBC pool borrow
@@ -1363,210 +1363,210 @@ Normal executor queue wait
 GC/system threads
 ~~~
 
-Đếm bao nhiêu **request workers bận** thuộc từng nhóm, không chia cho tổng thread JVM gồm GC/acceptor/poller/schedulers.
+Count **busy request workers** in each bucket rather than dividing by total JVM threads (which include GC/acceptors/pollers/schedulers).
 
-### Bước 7. Xác định lock owner hoặc upstream completer
+### Step 7. Identify Lock Owners or Upstream Completers
 
-Nếu có BLOCKED, tìm object identity lock owner. Nếu có Future.get, tìm task nào sẽ complete future. Nếu có DB borrow, kiểm tra ai giữ Connection và lý do pool không trả connection.
+For `BLOCKED`, trace the object identity to its lock owner. For `Future.get`, locate which task completes the future. For DB borrows, check who holds `Connection`s and why the pool isn't releasing them.
 
-### Bước 8. So nhiều dump
+### Step 8. Compare Multiple Dumps
 
-Kiểm tra cùng thread ID và stack qua nhiều mẫu, queue/waiters có giảm không, có task tiến triển hay không. Cẩn thận các workers tái sử dụng thread name để chạy request khác và các pool thread được tạo mới.
+Check matching thread IDs and stacks across captures, whether queues/waiters drain, and whether tasks progress. Remember pools reuse thread names across requests and may spawn new threads.
 
-### Bước 9. Đối chiếu logs và traces
+### Step 9. Correlate Logs and Traces
 
-Chọn một hoặc vài request đại diện; dùng trace IDs/log correlation đã được làm sạch thông tin nhạy cảm, kiểm tra timeout/retry, database metrics, remote server errors và deploy events.
+Follow a few representative requests using sanitized trace IDs/logs; check timeouts/retries, database metrics, downstream errors, and deployment events.
 
-### Bước 10. Chọn can thiệp tạm thời ít rủi ro
+### Step 10. Pick Low-Risk Short-Term Mitigation
 
-Tùy nguyên nhân và quyền vận hành:
+Depending on cause and authority:
 
-- Dừng hoặc giảm lưu lượng của endpoint/job gây quá tải qua feature flag/throttling nếu có.
-- Cô lập downstream chậm bằng bulkhead, timeout và circuit breaker đã kiểm chứng.
-- Scale replicas khi bottleneck ở request concurrency và downstream có capacity.
-- Drain/restart node theo runbook khi deadlock không thể khôi phục và có node dự phòng.
-- Không tăng maxThreads một cách phản xạ nếu mọi worker đang chờ một resource đã cạn.
+- Shed or rate-limit traffic to the overloading endpoint/job via feature flags/throttling.
+- Isolate slow downstreams with validated bulkheads, timeouts, and circuit breakers.
+- Scale replicas if request concurrency is the true bottleneck and downstreams have capacity.
+- Drain/restart affected nodes per runbook when deadlocks cannot recover and spare capacity exists.
+- Avoid reflexively raising `maxThreads` if all workers wait on an already-exhausted resource.
 
-### Bước 11. Sửa nguyên nhân trong code/cấu hình
+### Step 11. Fix Root Cause in Code/Config
 
-Rút ngắn synchronized section, đóng JDBC Connection, sửa executor starvation, đặt timeout budget, quản lý lifecycle thread pool hoặc tối ưu CPU-bound path. Test concurrency và performance trên staging.
+Shorten `synchronized` blocks, close JDBC `Connection`s, fix executor starvation, set timeout budgets, manage thread-pool lifecycles, or optimize CPU-bound paths. Run concurrency and load tests in staging.
 
-### Bước 12. Xác minh sau thay đổi
+### Step 12. Verify After Change
 
-Quan sát busy threads, request queue, pool waiters, error ratio, p95/p99, CPU/GC và lượng thread qua ít nhất một khoảng tải đại diện. Nếu sự cố liên quan redeploy, kiểm tra nhiều lần reload không làm thread count tăng.
+Monitor busy threads, request queues, pool waiters, error ratios, p95/p99, CPU/GC, and thread counts over representative load. If tied to redeploy, verify repeated reloads do not climb in thread count.
 
-### Bước 13. Ghi bài học vận hành
+### Step 13. Record Operational Lessons
 
-Ghi rõ thời gian, ảnh chụp trước/sau, mẫu stack gây ra lỗi, root cause, fix, rollback, owner và cải tiến alert. Không lưu full dump không kiểm soát trong ticket công cộng.
+Document timestamps, before/after snapshots, offending stack patterns, root cause, fix, rollback, owner, and alert improvements. Do not dump full raw dumps into public tickets.
 
-## 22. Chọn biện pháp đúng theo loại lỗi
+## 22. Choosing the Right Fix by Failure Type
 
-| Root cause đã xác minh | Biện pháp dài hạn thường phù hợp | Biện pháp dễ gây phản tác dụng |
+| Verified root cause | Suitable long-term fix | Counterproductive action |
 |---|---|---|
-| Java monitor deadlock | Thống nhất lock order, giảm nested locking, test concurrency | Tăng maxThreads |
-| Lock contention kéo dài | Giảm critical section, tránh I/O dưới monitor | Chỉ thêm CPU |
-| JDBC pool connection leak | try-with-resources, leak detection, kiểm soát transactions | Tăng pool không giới hạn |
-| DB quá tải/long transaction | Query/indices/transactions/DB capacity theo bằng chứng | Tăng cả Tomcat và DB pool bừa |
-| HTTP downstream chậm | Timeouts, deadline propagation, retries có budget, bulkhead | Vô hạn retries và timeouts |
-| Executor starvation | Loại bỏ nested synchronous joins, thiết kế task graph | Tăng queue vô hạn |
-| CPU busy loop | Sửa thuật toán/bug, profiler, guard resources | Restart mãi mà không sửa code |
-| Native thread leak | Bounded executors, lifecycle shutdown, thread reuse | Tăng -Xmx |
-| Virtual-thread pinning trên JDK 21 | Tránh blocking I/O lâu trong synchronized section, quan sát JFR | Xem virtual-thread count như OS thread count |
-| Connector backlog | Kiểm tra true worker bottleneck, backpressure/scale | Chỉ tăng acceptCount để giấu queue |
+| Java monitor deadlock | Enforce consistent lock order, cut nested locks, concurrency tests | Raising `maxThreads` |
+| Prolonged lock contention | Shrink critical sections, move I/O out of monitors | Only adding CPU |
+| JDBC pool connection leak | `try-with-resources`, leak detection, transaction discipline | Unbounded pool growth |
+| DB overload/long transactions | Evidence-based query/index/transaction/DB capacity fixes | Blindly inflating both Tomcat and DB pools |
+| Slow HTTP downstream | Timeouts, deadline propagation, budgeted retries, bulkheads | Unlimited retries and timeouts |
+| Executor starvation | Remove nested sync joins, redesign task graph | Unbounded queues |
+| CPU busy loop | Fix algorithm/bug, profile, resource guards | Endless restarts without code fixes |
+| Native thread leak | Bounded executors, shutdown lifecycles, thread reuse | Raising `-Xmx` |
+| Virtual-thread pinning (JDK 21) | Avoid long blocking I/O inside `synchronized`, monitor JFR | Treating virtual-thread count as OS threads |
+| Connector backlog | Fix true worker bottleneck, backpressure/scaling | Raising `acceptCount` just to hide queues |
 
-### 22.1. Restart là một quyết định khôi phục, không phải root cause
+### 22.1. Restart Is a Recovery Action, Not a Root-Cause Fix
 
-Restart JVM có thể giải phóng locks, pools và threads bị kẹt nhưng cũng xóa trạng thái runtime hữu ích cho điều tra, làm mất in-flight requests và session theo architecture. Nếu SLA yêu cầu phục hồi ngay, ưu tiên thu một lượng chẩn đoán an toàn vừa đủ rồi drain/restart với rollback plan; không trì hoãn phục hồi chỉ để lấy nhiều dump.
+Restarting the JVM clears hung locks, pools, and stuck threads, yet also erases runtime diagnostic state and drops in-flight requests/sessions depending on architecture. When SLAs demand immediate recovery, grab minimal safe diagnostics first, then drain/restart with rollback ready rather than delaying recovery for endless dumps.
 
-Khi process đã restart, thread IDs và native IDs thay đổi. Không so thread ID trước/sau restart như cùng một worker; dùng request metrics, stack signature và version/configuration.
+After restart, thread IDs and native IDs reset. Never compare thread IDs across restarts as the same worker; use request metrics, stack signatures, and version/configuration.
 
-### 22.2. Điều chỉnh pool theo capacity thực
+### 22.2. Size Pools Against Real Capacity
 
-Tăng số worker chỉ có ích khi:
+Raising worker counts helps only when:
 
-- CPU, downstream, DB và native memory còn capacity.
-- Concurrency hiện tại thật sự bị giới hạn bởi worker pool thay vì bottleneck khác.
-- Request queue được quản lý và error budget cho phép.
-- Có load test và capacity planning chứng minh improvement.
+- CPU, downstream, DB, and native memory still have headroom.
+- Concurrency is genuinely capped by the worker pool rather than another bottleneck.
+- Request queues are bounded and error budgets permit.
+- Load tests and capacity planning prove improvement.
 
-Một thread-processing pool quá lớn có thể tăng memory, context switching, connection pressure, GC và timeout amplification. Chọn giới hạn dựa trên workload thực.
+An oversized request-processing pool raises memory footprint, context switching, connection pressure, GC overhead, and timeout amplification. Set caps from real workloads.
 
-## 23. Bảo mật và an toàn khi dùng diagnostic tools
+## 23. Security and Safety When Using Diagnostic Tools
 
-Thread dump có thể lộ tên classes, package nội bộ, endpoints, customer identifiers trong thread names và các dấu vết request đặc thù. JFR có thể thu nhiều dữ liệu về heap allocation, I/O, class loading và thread events.
+Thread dumps can expose internal class/package names, endpoints, customer IDs embedded in thread names, and request clues. JFR captures heap allocations, I/O, class loading, and thread events.
 
-### 23.1. Nguyên tắc trước khi thu
+### 23.1. Pre-Collection Rules
 
-1. Chỉ thu trên JVM được phép giám sát, với account được phê duyệt.
-2. Xác định PID/node và tác động công cụ trước khi thực hiện.
-3. Dùng số lần và thời gian lấy mẫu nhỏ nhất đủ phân tích.
-4. Lưu file ở nơi chỉ operator/SRE cần thiết đọc được.
-5. Tránh dùng jcmd 0 hoặc wildcard tác động tới mọi Java processes không chủ đích.
-6. Không đăng thread dump/JFR đầy đủ trong chat/ticket công cộng.
-7. Bảo vệ output khi upload; lưu retention phù hợp chính sách.
-8. Xóa bản tạm theo quy trình sau khi sự cố được xử lý.
+1. Capture only on JVMs you are authorized to monitor, using approved accounts.
+2. Verify PID/node and tool impact beforehand.
+3. Take the fewest captures and shortest durations needed.
+4. Store files where only necessary operators/SREs have read access.
+5. Avoid `jcmd 0` or wildcards targeting unintended Java processes.
+6. Never paste full thread dumps/JFRs into public chat or open tickets.
+7. Protect transfers/uploads and enforce policy retention.
+8. Delete temporary files per procedure once the incident closes.
 
-### 23.2. Không biến thread dump thành endpoint công khai
+### 23.2. Never Expose Thread Dumps as a Public Endpoint
 
-Một servlet trả nội dung Thread.getAllStackTraces hoặc ThreadMXBean dumpAllThreads cho người dùng HTTP có thể làm lộ cấu trúc source, đường dẫn, thư viện, request logic và làm tăng CPU/memory. Không triển khai endpoint này như một health check công khai.
+A servlet returning `Thread.getAllStackTraces` or `ThreadMXBean.dumpAllThreads` to HTTP callers leaks source structure, paths, libraries, and request logic while burning CPU/memory. Never ship such an endpoint as a public health check.
 
-Thay vào đó, dùng kênh vận hành nội bộ, JMX an toàn hoặc tooling của JVM có audit/quyền tối thiểu.
+Use internal operational channels, secured JMX, or audited least-privilege JVM tooling instead.
 
-### 23.3. Tránh làm sự cố nặng thêm
+### 23.3. Avoid Worsening an Outage
 
-Trong một outage đang có hàng chục nghìn threads:
+During an incident with tens of thousands of threads:
 
-- Mỗi dump có thể dài hàng MB hoặc hơn, gây áp lực ghi log/disk.
-- JFR profile recording với nhiều events cũng có chi phí.
-- Ghi vào stdout của container có thể flood logging pipeline.
-- Thu liên tục có thể làm JVM càng chậm, gây timeout chồng lên.
+- Each dump can be megabytes or larger, stressing disk/log pipelines.
+- `profile` JFR recordings with high event volume add overhead.
+- Dumping to container stdout can flood log aggregation pipelines.
+- Rapid repeated captures slow the JVM further, compounding timeouts.
 
-Luôn cân nhắc ưu tiên phục hồi và chỉ thu dữ liệu có giá trị trực tiếp cho giả thuyết.
+Always weigh recovery priority first and collect only data directly testing your hypothesis.
 
-## 24. Kiểm thử và bài thực hành trên staging
+## 24. Staging Tests and Hands-On Exercises
 
-### 24.1. Quan sát idle vs busy workers
+### 24.1. Observing Idle vs Busy Workers
 
-1. Khởi động Tomcat staging với internal Executor xác định.
-2. Không gửi tải, chụp một Thread.print -l.
-3. Tìm worker threads WAITING ở executor queue.
-4. Gửi tải GET/POST có một đoạn xử lý nhỏ và thời gian chờ có kiểm soát.
-5. Chụp dump trong lúc tải, đối chiếu worker stacks với currentThreadsBusy.
+1. Start staging Tomcat with a defined internal Executor.
+2. With no traffic, capture `Thread.print -l`.
+3. Locate worker threads `WAITING` on the executor queue.
+4. Send GET/POST traffic with brief controlled processing/wait times.
+5. Capture a dump under load and match worker stacks against `currentThreadsBusy`.
 
-Kết luận mong đợi: WAITING ở queue có thể là idle, còn worker WAITING trong getConnection/Future khác bản chất.
+Expected finding: `WAITING` on a task queue is idle, whereas `WAITING` in `getConnection`/`Future` has a completely different meaning.
 
-### 24.2. Thử monitor contention
+### 24.2. Testing Monitor Contention
 
-Trên staging, dùng một phương thức synchronized giữ lock trong thời gian ngắn có giới hạn và nhiều requests đồng thời. Chụp dump, tìm waiting to lock/locked với cùng object identity. Không dùng sleep dài trong synchronized trên production.
+In staging, create a `synchronized` method holding a lock briefly across concurrent requests. Capture a dump and match `waiting to lock`/`locked` on the same object identity. Never put long sleeps inside `synchronized` in production.
 
-Sau đó chuyển blocking I/O ra ngoài critical section, chạy lại load test và so p99/blocked count.
+Then move blocking I/O outside the critical section, re-run the load test, and compare p99 and `BLOCKED` counts.
 
-### 24.3. Thử Executor starvation
+### 24.3. Testing Executor Starvation
 
-Tạo một bounded executor test nhỏ với nested Future.get như mục 8, có timeout kiểm thử để không treo test suite. Chụp dump và quan sát task outer chờ inner trong khi worker không còn rảnh.
+Create a small bounded executor test with nested `Future.get` as in section 8, adding a test timeout so the suite never hangs forever. Capture a dump showing outer tasks waiting on inner tasks with no free workers left.
 
-Sửa bằng continuation hoặc thiết kế Executor/task dependency khác; xác minh hết starvation và không còn pending tasks vô hạn.
+Fix using continuations or separate executors/task dependencies; verify starvation disappears with no pending tasks stuck.
 
-### 24.4. Thử JDBC connection pool exhaustion
+### 24.4. Testing JDBC Connection Pool Exhaustion
 
-Trong môi trường DB test có quota rõ ràng, đặt pool maxTotal nhỏ và chạy nhiều requests. Quan sát:
+In a test DB environment with explicit quotas, configure a small pool `maxTotal` and run concurrent requests. Observe:
 
-- Đầu vào getConnection có thể chờ.
-- Workers có stack pool borrow.
+- Requests waiting to enter `getConnection`.
+- Workers stacked in pool borrow.
 - Pool active/max/idle/waiters.
-- SQLException timeout của borrow khi quá giới hạn.
+- Borrow `SQLException` timeouts when exceeded.
 
-Sau đó kiểm tra code đóng Connection đúng và giới hạn concurrency thay vì tăng maxThreads.
+Then verify proper `Connection` closing and concurrency limiting rather than raising `maxThreads`.
 
-### 24.5. Thử virtual-thread visibility
+### 24.5. Testing Virtual-Thread Visibility
 
-Với Tomcat 10.1 + JDK 21 hỗ trợ và cấu hình VirtualThreadExecutor:
+With Tomcat 10.1 + JDK 21 supporting `VirtualThreadExecutor`:
 
-1. Tạo workload nhiều virtual threads chờ I/O test hợp lệ.
-2. Chụp Thread.print và Thread.dump_to_file JSON.
-3. So những thread được hiển thị, chú ý carrier threads và virtual threads đang parked.
-4. Dùng JFR nếu cần tìm pinning trên JDK 21.
-5. Xác minh pool DB vẫn là giới hạn độc lập.
+1. Create a valid workload of many virtual threads waiting on test I/O.
+2. Capture both `Thread.print` and `Thread.dump_to_file` JSON.
+3. Compare which threads appear, noting carrier threads and parked virtual threads.
+4. Use JFR if checking pinning on JDK 21.
+5. Confirm the DB pool remains an independent bottleneck.
 
-Không chạy thử hàng trăm nghìn virtual threads trên production chỉ để chứng minh tính năng.
+Do not spawn hundreds of thousands of virtual threads in production merely as a demonstration.
 
-## 25. Checklist production
+## 25. Production Checklist
 
-1. Đã xác định Tomcat instance, node, CATALINA_BASE, Java version và PID.
-2. Xác định Connector dùng internal pool, shared Executor hay virtual threads.
-3. Các cảnh báo thread saturation phân biệt busy workers với total JVM threads.
-4. Đã kiểm tra maxThreads có hiệu lực; nếu Connector báo -1, đọc shared Executor MBean.
-5. Không coi nhiều keep-alive connections là nhiều busy threads.
-6. Có dashboard currentThreadsBusy, currentThreadCount, request rate, latency và error ratio.
-7. Có metrics DB/HTTP client pool để xác định resource starvation.
-8. Khi xảy ra sự cố, chụp một số ít dumps có timestamp, thay vì spam liên tục.
-9. jcmd/jstack được chạy với quyền phù hợp và PID được xác nhận.
-10. Không lưu dumps/JFR trong webapps hoặc log storage công khai.
-11. Dùng dump nhiều thời điểm và stack fingerprints, không kết luận từ một snapshot.
-12. Phân biệt RUNNABLE ở socket read với thread thực dùng CPU.
-13. Phân biệt idle WAITING ở task queue với WAITING trong getConnection/Future.
-14. Với BLOCKED, tìm monitor owner; với WAITING trên AQS, tìm resource/completer thực.
-15. Có khả năng đọc deadlock report/ThreadMXBean và hiểu giới hạn phát hiện.
-16. Có quy trình xử lý Executor thread-starvation deadlocks không hiện như monitor deadlock.
-17. Kiểm tra per-thread CPU cùng JFR khi nghi CPU spin.
-18. Phân biệt pool wait time với SQL query execution time.
-19. Điều chỉnh connection pool theo database capacity tổng across nodes.
-20. Cấu hình timeout budget và retries cho HTTP downstream hợp lý.
-21. Executors/schedulers của WAR có lifecycle shutdown khi Context dừng.
-22. Có kiểm tra thread count qua nhiều lần redeploy để phát hiện leaks.
-23. Nếu dùng Java 21 virtual threads, bổ sung Thread.dump_to_file khi cần.
-24. Không dùng ThreadMXBean platform counts để kết luận tổng virtual tasks.
-25. Với virtual-thread pinning, đối chiếu JFR/synchronized I/O trên JDK thực.
-26. Theo dõi native thread/pids limits khi gặp unable to create native thread.
-27. Có rollback/drain procedure trước khi restart node có session/in-flight requests.
-28. Không tăng maxThreads/-Xmx để che root cause chưa xác định.
-29. Bảo vệ thông tin nhạy cảm và retention của diagnostic artifacts.
-30. Sau fix, đo lại p95/p99, queue wait, error rate, CPU/GC, pool occupancy và thread trends.
+1. Confirm Tomcat instance, node, `CATALINA_BASE`, Java version, and PID.
+2. Identify whether the Connector uses an internal pool, shared Executor, or virtual threads.
+3. Ensure thread-saturation alerts distinguish busy workers from total JVM threads.
+4. Verify effective `maxThreads`; if Connector reports `-1`, inspect the shared Executor MBean.
+5. Never equate many keep-alive connections with many busy threads.
+6. Monitor `currentThreadsBusy`, `currentThreadCount`, request rate, latency, and error ratio.
+7. Monitor DB/HTTP client pool metrics to isolate resource starvation.
+8. During incidents, capture a few timestamped dumps rather than spamming continuously.
+9. Run `jcmd`/`jstack` with proper permissions on a verified PID.
+10. Never store dumps/JFR in `webapps` or public log storage.
+11. Use multi-timestamp dumps and stack fingerprints rather than diagnosing from one snapshot.
+12. Separate `RUNNABLE` on socket reads from threads actually burning CPU.
+13. Separate idle `WAITING` on task queues from `WAITING` inside `getConnection`/`Future`.
+14. For `BLOCKED`, find the monitor owner; for `WAITING` on AQS, find the underlying resource/completer.
+15. Know how to read deadlock reports/`ThreadMXBean` and understand detection limits.
+16. Have procedures for Executor thread-starvation deadlocks invisible to monitor detectors.
+17. Pair per-thread CPU checks with JFR when suspecting CPU spin.
+18. Separate pool wait time from SQL query execution time.
+19. Size connection pools against total database capacity across all nodes.
+20. Configure realistic timeout budgets and bounded retries for HTTP downstreams.
+21. Ensure WAR executors/schedulers shut down properly on Context stop.
+22. Test thread counts across multiple redeployments to catch leaks.
+23. When using Java 21 virtual threads, add `Thread.dump_to_file` where needed.
+24. Never rely on `ThreadMXBean` platform counts to assess total virtual tasks.
+25. For virtual-thread pinning, cross-check JFR/`synchronized` I/O on the target JDK.
+26. Monitor native thread/pids limits when hitting `unable to create native thread`.
+27. Maintain rollback/drain procedures before restarting nodes holding sessions/in-flight requests.
+28. Never raise `maxThreads`/`-Xmx` just to mask an unidentified root cause.
+29. Protect sensitive information and enforce retention on diagnostic artifacts.
+30. After fixing, re-measure p95/p99, queue waits, error rates, CPU/GC, pool occupancy, and thread trends.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Thread dump là công cụ hiệu quả nhất để bắt đầu phân tích **Java thread đang thực sự làm gì** vào lúc Tomcat chậm, treo hoặc không còn đủ workers. Nó giúp nhận diện monitor locks và deadlocks, nhưng nhiều sự cố nghiêm trọng còn xuất phát từ JDBC pool, HTTP client, Executor starvation hoặc native thread leak mà Java deadlock detector không nhận ra.
+A thread dump is the most effective tool to start analyzing **what Java threads are actually doing** when Tomcat slows down, hangs, or runs short of workers. It catches monitor locks and deadlocks, yet many severe incidents originate in JDBC pools, HTTP clients, Executor starvation, or native thread leaks that Java's deadlock detector never flags.
 
-Ba điểm cốt lõi là:
+Three core takeaways:
 
-1. **Đọc trạng thái trong ngữ cảnh stack:** RUNNABLE có thể đang chờ I/O; WAITING có thể là worker rảnh hoặc đang chờ tài nguyên; BLOCKED thường gợi ý monitor contention.
-2. **Tìm đúng giới hạn đang đầy:** request-processing threads của Connector/Executor khác số TCP connections, số JDBC connections, pool HTTP client và virtual threads.
-3. **Dùng nhiều nguồn bằng chứng:** ba thread dumps, JMX busy count, pool metrics, OS per-thread CPU, JFR, access logs và distributed traces giúp phân biệt triệu chứng với nguyên nhân gốc.
+1. **Read states in stack context:** `RUNNABLE` can mean waiting on I/O; `WAITING` can mean an idle worker or waiting on a scarce resource; `BLOCKED` typically points to monitor contention.
+2. **Find the exact limit that is full:** Connector/Executor request-processing threads differ from TCP connections, JDBC connections, HTTP client pools, and virtual threads.
+3. **Combine multiple evidence sources:** three thread dumps, JMX busy counts, pool metrics, OS per-thread CPU, JFR, access logs, and distributed traces separate symptoms from root causes.
 
-Đối với Tomcat 10.1 và Java 21, cần hiểu cả shared Executor lẫn VirtualThreadExecutor. Một bản Thread.print truyền thống có thể không cho thấy mọi virtual threads, và ThreadMXBean không phát hiện mọi dạng deadlock. Vận hành tốt nghĩa là thu đúng dữ liệu với tác động vừa đủ, sửa đúng bottleneck và xác minh lại bằng tải thực.
+For Tomcat 10.1 and Java 21, understand both shared Executors and `VirtualThreadExecutor`. Traditional `Thread.print` may miss parked virtual threads, and `ThreadMXBean` misses several deadlock forms. Sound operations mean collecting the right data with minimal disruption, fixing the true bottleneck, and validating under real load.
 
-## 27. Tài liệu tham khảo chính thức
+## 27. Official References
 
 - Apache Tomcat 10.1 - HTTP Connector Configuration: https://tomcat.apache.org/tomcat-10.1-doc/config/http.html
 - Apache Tomcat 10.1 - Executor Thread Pool Configuration: https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html
 - Apache Tomcat 10.1 - Monitoring and Managing Tomcat: https://tomcat.apache.org/tomcat-10.1-doc/monitoring.html
 - Apache Tomcat 10.1 - JDBC DataSource How-To: https://tomcat.apache.org/tomcat-10.1-doc/jndi-datasource-examples-howto.html
-- Oracle Java 21 - jcmd command: https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html
-- Oracle Java 21 - jstack command: https://docs.oracle.com/en/java/javase/21/docs/specs/man/jstack.html
+- Oracle Java 21 - `jcmd` command: https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html
+- Oracle Java 21 - `jstack` command: https://docs.oracle.com/en/java/javase/21/docs/specs/man/jstack.html
 - Oracle Java 21 - Diagnostic Tools and Thread Dumps: https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html
-- Oracle Java 21 - ThreadMXBean API: https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html
-- Oracle Java 21 - ThreadInfo API: https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadInfo.html
+- Oracle Java 21 - `ThreadMXBean` API: https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html
+- Oracle Java 21 - `ThreadInfo` API: https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadInfo.html
 - Oracle Java 21 - Virtual Threads, Diagnostics and JFR: https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html
 - Oracle Java 21 - Java Flight Recorder: https://docs.oracle.com/en/java/javase/21/jfapi/
-- Oracle Java 21 - jfr command for viewing recordings: https://docs.oracle.com/en/java/javase/21/docs/specs/man/jfr.html
+- Oracle Java 21 - `jfr` command for viewing recordings: https://docs.oracle.com/en/java/javase/21/docs/specs/man/jfr.html
 - Jakarta Servlet 6.0 Specification: https://jakarta.ee/specifications/servlet/6.0/

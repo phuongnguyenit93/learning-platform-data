@@ -1,49 +1,49 @@
-# Phân biệt phụ thuộc mã nguồn, lời gọi khi chạy và hướng truyền dữ liệu
+# Distinguishing Source-Code Dependencies, Runtime Calls, and Data Flow
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** — **Học tổ chức phần mềm theo kiến trúc phân tầng**, trong chương **Tổ chức phụ thuộc và lắp ráp ứng dụng**. Khi phân tích một ứng dụng phân tầng, cần tách ba câu hỏi: mã nguồn nào cần biết đến mã nguồn nào để biên dịch; lúc chạy thành phần nào gọi thành phần nào; và dữ liệu đi từ đâu đến đâu trong quá trình xử lý. Ba hướng này có liên quan nhưng không đồng nhất. Vẽ chúng thành các sơ đồ riêng giúp tránh nhầm lẫn khi thiết kế layer, dependency injection và luồng xử lý.
+This lesson belongs to the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module — **Learning Software Organization with Layered Architecture**, in the chapter **Dependency Organization and Application Composition**. When analyzing a layered application, three questions must be separated: which source code needs to know about which source code to compile; at runtime, which component calls which component; and where data travels during processing. These three directions are related, yet not identical. Drawing them as separate diagrams helps avoid confusion when designing layers, dependency injection, and processing flows.
 
-## 1. Ba hướng trả lời ba câu hỏi khác nhau
+## 1. Three Directions Answer Three Different Questions
 
-### Phụ thuộc mã nguồn
+### Source-Code Dependency
 
-**Phụ thuộc mã nguồn (source-code dependency)** là quan hệ giữa các module, package hoặc kiểu mà mã nguồn cần biết để biên dịch. Một lớp phụ thuộc vào kiểu được dùng trong field, constructor parameter, method signature, câu lệnh import, lớp cha hoặc interface mà nó triển khai. Nếu một service khai báo field có kiểu **OrderRepository**, mã nguồn service cần biết định nghĩa của **OrderRepository**.
+A **source-code dependency** is the relationship between modules, packages, or types that source code needs to know about in order to compile. A class depends on types used in fields, constructor parameters, method signatures, import statements, superclasses, or interfaces that it implements. If a service declares a field of type **OrderRepository**, the service source code needs to know the definition of **OrderRepository**.
 
-Mũi tên trong dependency graph thường đi từ bên sử dụng sang bên được sử dụng: **A → B** có nghĩa mã nguồn A cần B. Có thể kiểm tra hướng này qua import, khai báo kiểu, module descriptor và cấu hình build.
+Arrows in a dependency graph typically point from the consumer to the used element: **A → B** means source code A needs B. This direction can be verified through imports, type declarations, module descriptors, and build configurations.
 
-### Lời gọi khi chạy
+### Runtime Call
 
-**Hướng gọi khi chạy (runtime call direction)** mô tả luồng điều khiển khi chương trình thực thi một tình huống. Mũi tên đi từ caller đến callee: controller gọi use case, service gọi repository, adapter gọi thư viện persistence. Call stack, breakpoint, trace và sequence diagram giúp quan sát hướng này.
+The **runtime call direction** describes the control flow when the program executes a scenario. Arrows go from caller to callee: the controller calls the use case, the service calls the repository, and the adapter calls the persistence library. Call stacks, breakpoints, traces, and sequence diagrams help observe this direction.
 
-Khi lời gọi được thực hiện qua interface hoặc abstract class, kiểu của tham chiếu ở mã nguồn có thể khác lớp thực tế nhận lời gọi. Cơ chế đa hình của Java dispatch phương thức đến implementation của object tại thời điểm chạy.
+When a call is made through an interface or abstract class, the reference type in source code may differ from the actual class receiving the call. Java's polymorphism mechanism dispatches the method to the object's implementation at runtime.
 
-### Hướng truyền dữ liệu
+### Data Flow
 
-**Hướng truyền dữ liệu (data flow)** mô tả giá trị được tạo, chuyển giao, biến đổi hoặc lưu ở đâu. Dữ liệu đầu vào có thể đi từ HTTP request vào request DTO, được chuyển thành command, rồi thành đối tượng domain và entity persistence. Kết quả có thể đi theo chiều ngược lại: từ domain/application trở về response. Dữ liệu cũng có thể được phát qua message hoặc event mà không có một lời gọi đồng bộ trực tiếp giữa nơi tạo và nơi nhận.
+**Data flow** describes where values are created, handed off, transformed, or stored. Input data may go from an HTTP request into a request DTO, be mapped into a command, and then into domain objects and persistence entities. Results may travel in the opposite direction: from domain/application back to a response. Data may also be emitted via messages or events without a direct synchronous call between producer and consumer.
 
-Mũi tên data flow nên được hiểu là **giá trị đi từ nguồn đến nơi nhận**, không phải lời gọi phương thức. Cần ghi rõ loại dữ liệu trên mũi tên để người đọc biết đó là command, entity, event, response hay bản ghi lưu trữ.
+Data flow arrows should be understood as **values moving from source to destination**, not method calls. The type of data should be labeled clearly on arrows so readers know whether it is a command, entity, event, response, or storage record.
 
-| Góc nhìn | Câu hỏi | Hướng mũi tên | Bằng chứng |
+| Perspective | Question | Arrow Direction | Evidence |
 |---|---|---|---|
-| Phụ thuộc mã nguồn | A cần biết kiểu hoặc module nào? | Bên sử dụng kiểu → nơi định nghĩa kiểu | Import, field, tham số, implements, module dependency |
-| Lời gọi khi chạy | Ai gọi ai trong một lần xử lý? | Caller → callee thực tế | Call stack, trace, breakpoint, sequence diagram |
-| Truyền dữ liệu | Giá trị đi từ đâu đến đâu? | Nguồn dữ liệu → nơi nhận hoặc lưu | DTO mapping, tham số, kết quả, message, persistence mapping |
+| Source-code dependency | Which types or modules does A need to know? | Type consumer → type definition | Imports, fields, parameters, implements, module dependencies |
+| Runtime call | Who calls whom during an execution? | Caller → actual callee | Call stack, trace, breakpoints, sequence diagram |
+| Data flow | Where do values travel from and to? | Data source → receiver or store | DTO mapping, parameters, return values, messages, persistence mapping |
 
-Đừng dùng một sơ đồ không chú thích để thể hiện cả ba loại mũi tên. Cùng một cặp thành phần có thể có hướng gọi và hướng dữ liệu khác nhau, hoặc có thể không có dependency mã nguồn trực tiếp đến implementation đang chạy.
+Do not use a single unlabeled diagram to represent all three arrow types. The same pair of components may have different call directions and data directions, or there may be no direct source-code dependency on the running implementation.
 
-## 2. Ví dụ xuyên suốt: tạo đơn hàng trong Spring
+## 2. Running Example: Creating an Order in Spring
 
-Giả sử ứng dụng nhận yêu cầu tạo đơn hàng. Một cách tổ chức có thể gồm:
+Suppose an application receives a request to create an order. One way to organize it may include:
 
-- **Presentation:** **OrderController** nhận HTTP request, kiểm tra cấu trúc đầu vào và chuyển request DTO thành command.
-- **Application:** **CreateOrderService** điều phối use case, tải dữ liệu cần thiết, gọi hành vi domain và lưu kết quả.
-- **Domain:** **Order** và các kiểu liên quan bảo vệ quy tắc như số lượng dương và trạng thái đơn hợp lệ.
-- **Infrastructure / Data access:** **JpaOrderRepository** triển khai hợp đồng lưu trữ bằng Spring Data JPA.
+- **Presentation:** **OrderController** receives the HTTP request, validates the input structure, and converts the request DTO into a command.
+- **Application:** **CreateOrderService** orchestrates the use case, loads required data, invokes domain behavior, and persists the result.
+- **Domain:** **Order** and related types enforce rules such as positive quantities and valid order states.
+- **Infrastructure / Data access:** **JpaOrderRepository** implements the persistence contract using Spring Data JPA.
 
-Đây là cách chia trách nhiệm minh họa, không phải quy định mọi ứng dụng phải có đúng bốn layer hoặc phải sử dụng DDD. Một hệ thống nhỏ có thể gộp package hoặc lớp; điều cần giữ là ranh giới và quy tắc phụ thuộc phải dễ hiểu.
+This is an illustrative division of responsibilities, not a rule that every application must have exactly four layers or must use DDD. A small system may combine packages or classes; what must be preserved is that boundaries and dependency rules remain easy to understand.
 
-### Dependency graph: mã nguồn cần biết kiểu nào?
+### Dependency Graph: Which Types Must Source Code Know?
 
-Application định nghĩa hợp đồng use case và repository mà nó cần:
+Application defines the use case and repository contracts it needs:
 
 ~~~java
 public interface CreateOrderUseCase {
@@ -64,7 +64,7 @@ public record CreateOrderLine(String productId, int quantity) {}
 public record CreateOrderResult(String orderId) {}
 ~~~
 
-Service triển khai use case và sử dụng repository qua interface:
+The service implements the use case and uses the repository through its interface:
 
 ~~~java
 public class CreateOrderService implements CreateOrderUseCase {
@@ -88,9 +88,9 @@ public class CreateOrderService implements CreateOrderUseCase {
 }
 ~~~
 
-Trong ví dụ, **CreateOrderCommand** là kiểu đầu vào của application, còn **OrderLine** và **ProductId** là kiểu domain. Phương thức **OrderLine.of** và **Order.place** được giả định thực hiện kiểm tra bất biến tương ứng. Nhờ bước ánh xạ này, dữ liệu thô từ request không trở thành mô hình lưu trữ hoặc quy tắc miền.
+In the example, **CreateOrderCommand** is an application input type, while **OrderLine** and **ProductId** are domain types. The **OrderLine.of** and **Order.place** methods are assumed to enforce their respective invariants. Through this mapping step, raw request data does not become the storage model or domain rules.
 
-Adapter persistence triển khai hợp đồng:
+The persistence adapter implements the contract:
 
 ~~~java
 public class JpaOrderRepository implements OrderRepository {
@@ -109,7 +109,7 @@ public class JpaOrderRepository implements OrderRepository {
 }
 ~~~
 
-Hướng phụ thuộc mã nguồn có thể mô tả như sau:
+The source-code dependency direction can be depicted as follows:
 
 ~~~mermaid
 flowchart TD
@@ -121,15 +121,15 @@ flowchart TD
     J --> L[Spring Data JPA]
 ~~~
 
-Mũi tên có nghĩa là mã nguồn ở đầu mũi tên cần biết hợp đồng hoặc API ở cuối mũi tên. **JpaOrderRepository** phải biết **OrderRepository** để triển khai interface đó. **CreateOrderService** chỉ cần biết interface **OrderRepository**; nó không cần import **JpaOrderRepository**. Đây là một cách áp dụng dependency inversion: application định nghĩa abstraction theo nhu cầu của use case, infrastructure cung cấp implementation.
+An arrow means the source code at the tail needs to know the contract or API at the head. **JpaOrderRepository** must know **OrderRepository** to implement that interface. **CreateOrderService** only needs to know the **OrderRepository** interface; it does not need to import **JpaOrderRepository**. This is one way of applying dependency inversion: application defines abstractions according to use case needs, and infrastructure provides implementations.
 
-### Runtime call flow: object nào thực sự nhận lời gọi?
+### Runtime Call Flow: Which Object Actually Receives the Call?
 
-Khi ứng dụng chạy, Spring tạo các bean và inject implementation phù hợp. Luồng điều khiển của request có thể là:
+When the application runs, Spring creates beans and injects appropriate implementations. The control flow of a request may be:
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant C as OrderController
     participant S as CreateOrderService
     participant A as JpaOrderRepository
@@ -140,25 +140,25 @@ sequenceDiagram
     C->>S: handle(command)
     S->>A: save(order)
     A->>J: save(entity)
-    J->>DB: INSERT hoặc UPDATE
-    DB-->>J: Kết quả lưu
-    J-->>A: Entity đã lưu
+    J->>DB: INSERT or UPDATE
+    DB-->>J: Save result
+    J-->>A: Saved entity
     A-->>S: OrderId
     S-->>C: CreateOrderResult
     C-->>User: HTTP 201 Created
 ~~~
 
-Ở thời điểm chạy, **CreateOrderService** gọi object **JpaOrderRepository** qua tham chiếu có kiểu **OrderRepository**. Vì vậy:
+At runtime, **CreateOrderService** calls the **JpaOrderRepository** object through a reference of type **OrderRepository**. Therefore:
 
-- Dependency mã nguồn của service hướng đến interface **OrderRepository**.
-- Lời gọi khi chạy từ service được dispatch đến object **JpaOrderRepository**.
-- Adapter gọi tiếp API của Spring Data JPA.
+- The service's source-code dependency points toward the **OrderRepository** interface.
+- The runtime call from the service is dispatched to the **JpaOrderRepository** object.
+- The adapter then calls the Spring Data JPA API.
 
-Hai mũi tên đầu tiên mô tả hai quan hệ khác nhau. Không thể nhìn dependency graph rồi kết luận chính xác implementation runtime nếu chưa biết cấu hình bean. Ngược lại, quan sát call stack cho biết object nào đã nhận lời gọi trong một lần chạy, nhưng không tự nó mô tả toàn bộ quy tắc phụ thuộc mã nguồn của module.
+The first two arrows describe two different relationships. One cannot look at a dependency graph and conclude the exact runtime implementation without knowing the bean configuration. Conversely, inspecting a call stack tells which object received a call in a particular run, but does not by itself describe the module's complete source-code dependency rules.
 
-## 3. Data flow: giá trị di chuyển và biến đổi ra sao?
+## 3. Data Flow: How Values Move and Transform
 
-Trong cùng use case, dữ liệu đầu vào và kết quả có thể đi theo các bước:
+In the same use case, input data and results may follow these steps:
 
 ~~~mermaid
 flowchart TD
@@ -174,25 +174,25 @@ flowchart TD
     C -->|serialize| R[HTTP response]
 ~~~
 
-Ở đây, các mũi tên thể hiện dữ liệu được chuyển giao hoặc biến đổi:
+Here, the arrows show data being transferred or transformed:
 
-1. JSON được framework giải mã thành **CreateOrderRequest**.
-2. Controller ánh xạ request DTO thành **CreateOrderCommand**, là dữ liệu đầu vào của use case.
-3. Application dùng command để yêu cầu domain tạo **Order**.
-4. Adapter chuyển **Order** thành **OrderEntity** phù hợp với persistence model.
-5. Database lưu entity và có thể tạo identifier.
-6. Identifier được chuyển ngược qua repository và application thành **CreateOrderResult**.
-7. Controller ánh xạ kết quả thành HTTP response.
+1. JSON is deserialized by the framework into **CreateOrderRequest**.
+2. The controller maps the request DTO into **CreateOrderCommand**, which is the use case input data.
+3. Application uses the command to ask the domain to create an **Order**.
+4. The adapter converts **Order** into **OrderEntity** suitable for the persistence model.
+5. The database persists the entity and may generate an identifier.
+6. The identifier is passed back through the repository and application as **CreateOrderResult**.
+7. The controller maps the result into an HTTP response.
 
-Ở bước gọi **orders.save(order)**, lời gọi điều khiển đi từ service đến adapter; đồng thời giá trị **order** được truyền từ service sang adapter. Khi adapter trả về **OrderId**, lời gọi kết thúc và dữ liệu kết quả đi ngược lại. Hai luồng này thường xuất hiện cùng nhau trong lời gọi đồng bộ nhưng vẫn là hai khái niệm riêng.
+At the call step **orders.save(order)**, control flow goes from service to adapter; simultaneously, the **order** value is passed from service to adapter. When the adapter returns **OrderId**, the call finishes and the result data travels back. These two flows often appear together in synchronous calls, yet remain two separate concepts.
 
-Không phải mọi dữ liệu đều cần đi xuyên qua tất cả layer. Controller không nhất thiết chuyển nguyên HTTP request vào application; adapter không nên đưa entity JPA vào domain; response không nhất thiết là bản sao của entity. Mỗi ranh giới nên có kiểu dữ liệu phù hợp với trách nhiệm của nó.
+Not all data needs to pass through every layer. The controller does not necessarily pass the raw HTTP request into application; the adapter should not pass JPA entities into domain; the response does not have to be a copy of the entity. Each boundary should have data types suited to its responsibility.
 
-## 4. Lắp ráp ứng dụng: dependency được nối với implementation ở đâu?
+## 4. Application Composition: Where Dependencies Are Wired to Implementations?
 
-**Composition** là việc tạo và nối các object cần thiết thành một object graph có thể chạy được. **Composition root** là vị trí cấu hình hoặc khởi tạo graph đó. Trong ứng dụng Spring, container thường đóng vai trò này: nó tạo bean, quản lý vòng đời và inject dependency qua constructor.
+**Composition** is the act of creating and wiring required objects into a runnable object graph. The **composition root** is the place where that graph is configured or instantiated. In a Spring application, the container usually serves this role: it creates beans, manages lifecycles, and injects dependencies via constructors.
 
-Ví dụ cấu hình tường minh:
+Example of explicit configuration:
 
 ~~~java
 @Configuration
@@ -204,7 +204,7 @@ public class OrderPersistenceConfiguration {
 }
 ~~~
 
-Service nhận interface qua constructor:
+The service receives the interface via its constructor:
 
 ~~~java
 @Service
@@ -215,85 +215,85 @@ public class CreateOrderService implements CreateOrderUseCase {
         this.orders = orders;
     }
 
-    // handle(...) như ví dụ phía trên
+    // handle(...) as in the example above
 }
 ~~~
 
-Khi khởi động, Spring tìm bean **OrderRepository**, gọi factory method để tạo **JpaOrderRepository** rồi truyền object đó vào constructor của service. Composition root là nơi biết cả interface lẫn implementation cụ thể. Service vẫn chỉ cần biết interface.
+At startup, Spring finds the **OrderRepository** bean, invokes the factory method to create **JpaOrderRepository**, and passes that object into the service's constructor. The composition root is the place that knows both the interface and the concrete implementation. The service still only needs to know the interface.
 
-Constructor injection làm dependency của lớp hiện rõ, giúp kiểm thử bằng fake hoặc mock và tránh object ở trạng thái thiếu dependency. Dependency injection không làm biến mất phụ thuộc; nó làm cho việc cung cấp dependency được quản lý ở nơi lắp ráp. Nếu có nhiều implementation cùng phù hợp, cần chọn rõ ràng bằng **@Qualifier**, **@Primary**, profile hoặc cấu hình có điều kiện. Cấu hình phải bảo đảm mỗi use case nhận đúng implementation cho môi trường đang chạy.
+Constructor injection makes a class's dependencies explicit, facilitates testing with fakes or mocks, and prevents objects from existing in a state missing dependencies. Dependency injection does not eliminate dependencies; it ensures that supplying dependencies is managed at the composition site. If multiple implementations match, one must be selected explicitly via **@Qualifier**, **@Primary**, profiles, or conditional configuration. Configuration must guarantee each use case receives the right implementation for the running environment.
 
-Trong dự án dùng component scanning, **@Component**, **@Repository** và **@Service** có thể giảm lượng cấu hình tường minh. Dù dùng cách nào, nhóm vẫn cần biết bean nào được tạo, phụ thuộc nào được inject và cấu hình nào chọn implementation. Với ứng dụng không dùng Spring, composition root có thể là hàm khởi tạo ở **main**, một factory hoặc bootstrap module.
+In projects using component scanning, **@Component**, **@Repository**, and **@Service** can reduce the amount of explicit configuration. Whichever approach is used, the team still needs to know which beans are created, which dependencies are injected, and which configuration selects implementations. For non-Spring applications, the composition root may be the initialization code in **main**, a factory, or a bootstrap module.
 
-## 5. Khi ba hướng không giống nhau
+## 5. When the Three Directions Differ
 
-Hãy xét một service khai báo:
+Consider a service declaring:
 
 ~~~java
 private final OrderRepository orders;
 ~~~
 
-và gọi:
+and calling:
 
 ~~~java
 orders.save(order);
 ~~~
 
-Tại đây có thể xác định:
+Here we can identify:
 
-- **Phụ thuộc mã nguồn:** **CreateOrderService** cần kiểu **OrderRepository**.
-- **Lời gọi khi chạy:** object được tham chiếu thực tế có thể là **JpaOrderRepository**.
-- **Truyền dữ liệu:** object **Order** đi từ service đến adapter; **OrderId** đi từ adapter trở về service.
+- **Source-code dependency:** **CreateOrderService** needs the **OrderRepository** type.
+- **Runtime call:** the actual referenced object may be **JpaOrderRepository**.
+- **Data flow:** the **Order** object travels from service to adapter; **OrderId** travels from adapter back to service.
 
-Nếu thay adapter JPA bằng adapter lưu trữ khác, dependency mã nguồn của service không cần đổi miễn là interface và hợp đồng không đổi. Object nhận lời gọi runtime sẽ thay đổi theo composition. Dữ liệu vẫn được truyền theo hợp đồng **save**, dù cách adapter biến đổi và lưu dữ liệu có thể khác.
+If the JPA adapter is replaced with another storage adapter, the service's source-code dependency does not need to change as long as the interface and contract remain unchanged. The object receiving the runtime call will change according to composition. Data is still passed according to the **save** contract, even though how the adapter transforms and stores the data may differ.
 
-Trong một luồng bất đồng bộ, ba hướng còn dễ phân biệt hơn. Ví dụ, service ghi một event vào outbox; worker đọc event và gửi message đến broker; consumer nhận message sau đó. Nơi phát event không nhất thiết gọi trực tiếp consumer. Dependency mã nguồn giữa hai ứng dụng có thể không tồn tại, runtime call trực tiếp giữa chúng cũng không có, nhưng dữ liệu event vẫn di chuyển qua broker. Khi đó, event schema và hợp đồng message là ranh giới dữ liệu cần quản lý.
+In an asynchronous flow, the three directions are even easier to distinguish. For instance, a service writes an event to an outbox; a worker reads the event and sends a message to a broker; a consumer receives the message later. The event publisher does not necessarily call the consumer directly. A source-code dependency between the two applications may not exist, nor is there a direct runtime call between them, yet event data still moves through the broker. In that case, the event schema and message contract are the data boundaries that must be managed.
 
-## 6. Cách kiểm tra từng hướng trong dự án
+## 6. How to Inspect Each Direction in a Project
 
-### Kiểm tra phụ thuộc mã nguồn
+### Inspecting Source-Code Dependencies
 
-1. Xem import, field, constructor parameter, method signature, **extends** và **implements**.
-2. Kiểm tra module build nào khai báo dependency đến module nào.
-3. Đối chiếu các quan hệ đó với quy tắc layer. Ví dụ, domain có import Spring Data hoặc web framework không; application có import adapter cụ thể không?
-4. Có thể dùng ArchUnit hoặc quy tắc build để tự động kiểm tra package/module không phụ thuộc sai chiều.
+1. Check imports, fields, constructor parameters, method signatures, **extends**, and **implements**.
+2. Check which build modules declare dependencies on which modules.
+3. Compare those relationships against layer rules. For example, does domain import Spring Data or web frameworks; does application import concrete adapters?
+4. ArchUnit or build rules can be used to automatically verify that packages/modules do not depend in the wrong direction.
 
-### Kiểm tra lời gọi khi chạy
+### Inspecting Runtime Calls
 
-1. Bắt đầu từ entry point như controller, message listener hoặc scheduled job.
-2. Dùng breakpoint, call stack hoặc distributed trace để theo luồng điều khiển.
-3. Khi lời gọi đi qua interface, kiểm tra class thực tế của object nhận lời gọi.
-4. Xem thêm proxy của framework, transaction interceptor và các lời gọi bất đồng bộ nếu chúng xuất hiện trong luồng.
+1. Start from an entry point such as a controller, message listener, or scheduled job.
+2. Use breakpoints, call stacks, or distributed traces to follow control flow.
+3. When a call goes through an interface, inspect the actual class of the receiving object.
+4. Also look at framework proxies, transaction interceptors, and asynchronous calls if they appear in the flow.
 
-### Kiểm tra hướng truyền dữ liệu
+### Inspecting Data Flow
 
-1. Xác định nguồn dữ liệu: request, database, cache, message hay hệ thống bên ngoài.
-2. Theo dõi các bước deserialize, mapping, validation, chuyển đổi đơn vị và lưu trữ.
-3. Ghi rõ kiểu dữ liệu qua từng ranh giới: DTO, command, domain object, persistence entity, event hoặc response.
-4. Kiểm tra dữ liệu nhạy cảm, dữ liệu cũ và metadata cần giữ để truy vết.
+1. Identify data sources: requests, databases, caches, messages, or external systems.
+2. Trace deserialization, mapping, validation, unit conversions, and persistence steps.
+3. Note data types crossing each boundary: DTO, command, domain object, persistence entity, event, or response.
+4. Check sensitive data, stale data, and metadata that must be preserved for tracing.
 
-Ba cách kiểm tra bổ sung cho nhau. Một test kiến trúc có thể phát hiện import sai layer nhưng không chứng minh luồng runtime chọn đúng bean. Một integration test có thể chứng minh Spring nối bean và persistence hoạt động, nhưng không tự chứng minh dữ liệu được chuyển đổi đúng ngữ nghĩa. Cần chọn bằng chứng tương ứng với câu hỏi.
+These three checks complement one another. An architecture test can detect wrong-layer imports but does not prove the runtime flow selects the right bean. An integration test can prove Spring wires beans and persistence works, but does not by itself prove data is transformed with the right semantics. Choose evidence corresponding to the question.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common Misconceptions
 
-- **Dùng một mũi tên cho cả ba loại sơ đồ.** Hãy đặt tên sơ đồ và chú thích mũi tên là **depends on**, **calls** hay **data**.
-- **Cho rằng interface là object thực thi.** Interface là kiểu mà caller biết; object runtime là instance của implementation được cung cấp.
-- **Cho rằng dependency injection xóa dependency.** Lớp vẫn phụ thuộc vào kiểu trong constructor; container chỉ đảm nhiệm việc cung cấp object.
-- **Cho rằng dữ liệu luôn đi cùng chiều lời gọi.** Tham số thường đi từ caller đến callee, kết quả thường trở về caller; event có thể đi qua broker mà không có lời gọi trực tiếp.
-- **Đưa mọi kiểu dữ liệu vào chung một model.** HTTP DTO, domain object và JPA entity có vòng đời, mục đích và ràng buộc khác nhau.
-- **Suy ra runtime graph chỉ từ source graph.** Cần xem composition và cấu hình môi trường để biết implementation nào thực sự được nối.
-- **Đảo chiều mọi dependency một cách máy móc.** Hướng phụ thuộc nên tuân theo ranh giới và mục tiêu thay đổi của hệ thống; abstraction chỉ hữu ích khi nó biểu đạt một hợp đồng có ý nghĩa.
+- **Using one arrow for all three diagram types.** Name diagrams and label arrows as **depends on**, **calls**, or **data**.
+- **Assuming an interface is the executing object.** An interface is the type the caller knows; the runtime object is an instance of the supplied implementation.
+- **Assuming dependency injection removes dependencies.** A class still depends on the types in its constructor; the container only handles supplying the objects.
+- **Assuming data always moves in the same direction as calls.** Parameters usually flow from caller to callee and results usually return to the caller; events can travel via a broker without a direct call.
+- **Putting every data shape into a single model.** HTTP DTOs, domain objects, and JPA entities have different lifecycles, purposes, and constraints.
+- **Inferring the runtime graph solely from the source graph.** You must examine composition and environment configuration to know which implementation is actually wired.
+- **Mechanically inverting every dependency.** Dependency direction should follow system boundaries and change goals; an abstraction is only useful when it expresses a meaningful contract.
 
-## 8. Checklist khi thiết kế và review
+## 8. Design and Review Checklist
 
-Khi review một luồng xử lý, hãy tự hỏi:
+When reviewing a processing flow, ask yourself:
 
-- Dependency mã nguồn của mỗi layer đang hướng đến kiểu hoặc module nào?
-- Caller gọi qua abstraction nào và implementation runtime được chọn ở đâu?
-- Dữ liệu đầu vào, dữ liệu domain, persistence model và response được chuyển đổi ở ranh giới nào?
-- Có adapter hoặc DTO của framework lọt vào layer không nên biết đến chúng không?
-- Composition root có nối đủ và đúng các dependency cho môi trường hiện tại không?
-- Có cách kiểm tra độc lập dependency graph, runtime call flow và data flow không?
-- Nếu thay implementation hoặc giao thức bên ngoài, phần nào của ứng dụng cần thay đổi?
+- Which types or modules do each layer's source-code dependencies point toward?
+- Which abstraction does the caller invoke through, and where is the runtime implementation chosen?
+- At which boundaries are input data, domain data, persistence models, and responses transformed?
+- Are any framework adapters or DTOs leaking into layers that should not know about them?
+- Does the composition root wire all necessary and correct dependencies for the current environment?
+- Is there a way to independently verify the dependency graph, runtime call flow, and data flow?
+- If an external implementation or protocol changes, which parts of the application need to change?
 
-Một thiết kế phân tầng dễ hiểu khi ba hướng được mô tả và kiểm tra riêng. Dependency graph cho biết mã nguồn cần biết điều gì; runtime call flow cho biết chương trình thực sự gọi thành phần nào; data flow cho biết giá trị được chuyển đổi và lưu ở đâu. Composition root nối các implementation để hệ thống chạy được. Phân biệt rõ ba góc nhìn này giúp nhóm thay đổi adapter, kiểm soát ranh giới layer và theo dõi dữ liệu mà không nhầm một quan hệ với quan hệ khác.
+A layered design is easy to understand when the three directions are described and verified separately. The dependency graph tells what source code needs to know; the runtime call flow tells which components the program actually calls; data flow tells where values are transformed and stored. The composition root wires implementations so the system can run. Clearly distinguishing these three perspectives helps the team swap adapters, control layer boundaries, and trace data without confusing one relationship with another.

@@ -1,61 +1,61 @@
-# Full load, CDC và kiểm soát độ trễ đồng bộ trên Alibaba Cloud
+# Full Load, CDC, and Synchronization Lag Control on Alibaba Cloud
 
-## 1. Bài toán: di chuyển dữ liệu đang thay đổi mà không bỏ sót giao dịch
+## 1. Problem Statement: Moving Changing Data Without Dropping Transactions
 
-Nền tảng Orders đang chạy MySQL trên ApsaraDB RDS. Do lượng giao dịch tăng, đội kỹ thuật cần chuyển sang một cụm PolarDB for MySQL mới, đồng thời đưa một phần thay đổi giao dịch sang nền tảng phân tích. Cơ sở dữ liệu nguồn có vài trăm GiB dữ liệu lịch sử, nhiều bảng đang được `INSERT/UPDATE/DELETE` liên tục và hệ thống không thể dừng ghi trong toàn bộ thời gian sao chép.
+An Orders platform runs MySQL on ApsaraDB RDS. As transaction volume grows, the engineering team needs to migrate to a new PolarDB for MySQL cluster while streaming a subset of transactional changes to an analytics platform. The source database holds several hundred GiB of historical data, multiple tables receive continuous `INSERT/UPDATE/DELETE` operations, and the system cannot halt writes for the entire copy duration.
 
-Nếu chỉ thực hiện **full load** (sao chép dữ liệu hiện có) trong khi ứng dụng vẫn ghi, những thay đổi xảy ra sau thời điểm snapshot hoặc trong quá trình quét bảng có thể không xuất hiện đầy đủ ở đích. Nếu chỉ bật **CDC** (Change Data Capture) vào ngày cutover, đích sẽ thiếu dữ liệu lịch sử trước thời điểm bật CDC. Phương án phổ biến là **khởi tạo dữ liệu nền + thu nhận thay đổi liên tục + áp dụng theo đúng thứ tự + kiểm chứng + cutover có kiểm soát**.
+Running only a **full load** (copying existing data) while the application keeps writing means changes made after the snapshot or during table scans may not appear completely at the destination. Enabling **CDC** (Change Data Capture) only on cutover day leaves the destination missing historical data prior to CDC startup. The standard approach is **initial baseline seeding + continuous change capture + ordered apply + verification + controlled cutover**.
 
-Trong chương **Quản trị và di chuyển dữ liệu** của module **CLOUD_PROVIDERS_ALIBABA**, bài học sử dụng **Alibaba Cloud Data Transmission Service (DTS)** để minh họa hai tình huống: (1) di chuyển online từ RDS MySQL sang PolarDB/RDS tương thích; (2) đồng bộ liên tục sang database phục vụ phân tích hoặc một hệ thống đích được DTS hỗ trợ. Kiến thức liên hệ với VPC, ECS/ACK, RDS/PolarDB, OSS, RAM, DataWorks, MaxCompute, giám sát, bảo mật và FinOps.
+Within the **Data Governance and Migration** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, this lesson uses **Alibaba Cloud Data Transmission Service (DTS)** to illustrate two scenarios: (1) online migration from RDS MySQL to a compatible PolarDB/RDS target; (2) continuous synchronization to an analytics database or supported DTS destination. Concepts connect to VPC, ECS/ACK, RDS/PolarDB, OSS, RAM, DataWorks, MaxCompute, observability, security, and FinOps.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **schema migration, full data migration/synchronization, incremental CDC, data subscription và data verification** của DTS.
-2. Giải thích điểm bắt đầu log, snapshot consistency, transaction ordering, checkpoint/offset và các tình huống duplicate hoặc thiếu thay đổi.
-3. Cấu hình các điều kiện MySQL quan trọng: **binlog bật, ROW format, FULL row image**, khóa chính và retention đủ dài.
-4. Xây quy trình **full load đồng thời capture CDC**, sau đó áp dụng backlog và chuyển sang theo dõi incremental.
-5. Phân biệt **replication latency** với end-to-end freshness, source commit rate, backlog và đích đã apply tới đâu.
-6. Xác định bottleneck bằng **RPS, BPS, network latency, DTS instance class, source CPU và destination write capacity**.
-7. Lập lịch giám sát, SLO, cảnh báo, backpressure và runbook cho độ trễ tăng, log sắp hết hạn, failover hoặc schema drift.
-8. Kiểm chứng dữ liệu bằng DTS verification kết hợp business reconciliation, tránh nhầm **task Running** với dữ liệu đã đúng.
-9. Thiết kế cutover ít gián đoạn, khả năng rollback, dữ liệu nhạy cảm, quyền RAM/DB, topology network và bài lab an toàn.
+1. Distinguish DTS **schema migration, full data migration/synchronization, incremental CDC, data subscription, and data verification**.
+2. Explain log start positions, snapshot consistency, transaction ordering, checkpoints/offsets, and causes of duplicates or missed changes.
+3. Configure essential MySQL prerequisites: **binlog enabled, ROW format, FULL row image**, primary keys, and sufficient retention.
+4. Build a workflow combining **full load with concurrent CDC capture**, then draining backlog and monitoring incremental sync.
+5. Distinguish **replication latency** from end-to-end freshness, source commit rate, backlog, and target apply progress.
+6. Diagnose bottlenecks using **RPS, BPS, network latency, DTS instance class, source CPU, and destination write capacity**.
+7. Establish monitoring, SLOs, alerts, backpressure, and runbooks for climbing lag, expiring logs, failovers, or schema drift.
+8. Verify data via DTS verification combined with business reconciliation, avoiding mistaking a `Running` task for valid data.
+9. Design low-disruption cutover, rollback capability, sensitive data controls, RAM/DB privileges, network topology, and a safe lab exercise.
 
-**Luận điểm chính:** Full load tạo **baseline**, CDC mang **delta**, còn độ trễ thấp và task `Running` chỉ là tín hiệu vận hành. Không thể khẳng định migration thành công nếu chưa kiểm chứng tính đầy đủ, nhất quán và khả năng phục vụ ứng dụng trên đích.
+**Core thesis:** Full load builds the **baseline**, CDC supplies the **delta**, while low lag and `Running` status are merely operational signals. You cannot declare a migration successful without verifying completeness, consistency, and application readiness on the target.
 
-## 2. Phân biệt các chế độ của DTS trước khi tạo task
+## 2. Distinguishing DTS Modes Before Creating a Task
 
-**DTS** có các luồng nghiệp vụ khác nhau; chọn nhầm chế độ có thể làm task chạy thành công về kỹ thuật nhưng không đạt yêu cầu ứng dụng.
+**DTS** supports distinct operational flows; picking the wrong mode can result in a technically successful task that fails application requirements.
 
-| Khả năng | Dữ liệu/đối tượng xử lý | Mục tiêu | Trạng thái kết thúc |
+| Capability | Data / Objects Processed | Goal | End State |
 | --- | --- | --- | --- |
-| **Schema migration** | DDL/table definitions và objects được hỗ trợ | Tạo cấu trúc đích trước khi nạp | Hoàn tất theo stage |
-| **Full data migration** | Dữ liệu hiện có trong các bảng được chọn | Seed đích một lần | Kết thúc sau khi full copy xong |
-| **Incremental data migration** | DML/DDL được hỗ trợ phát sinh sau điểm bắt đầu | Bắt kịp thay đổi để cutover | Thường duy trì cho tới khi chủ động dừng |
-| **Schema/Full/Incremental synchronization** | Tương tự nhưng là link đồng bộ liên tục | Đồng bộ dài hạn phục vụ read replica/DR/analytics | Chạy cho đến khi stop/change |
-| **Change tracking / Data Subscription** | Event thay đổi để consumer tự xử lý | Tích hợp downstream custom consumer | Consumer phải quản lý checkpoint/retention |
-| **Data verification** | So source và destination theo mode hỗ trợ | Phát hiện rows/schema khác nhau | Chạy độc lập/cùng task theo chính sách |
+| **Schema migration** | Supported DDL/table definitions and objects | Create target structure before loading | Completes per stage |
+| **Full data migration** | Existing data in selected tables | Seed destination once | Ends once full copy finishes |
+| **Incremental data migration** | Supported DML/DDL occurring after start point | Catch up changes for cutover | Typically stays running until manually stopped |
+| **Schema/Full/Incremental synchronization** | Similar, over a continuous sync link | Long-term sync for read replicas/DR/analytics | Runs until stopped or changed |
+| **Change tracking / Data Subscription** | Change events for consumer processing | Custom downstream consumer integration | Consumer must manage checkpoints/retention |
+| **Data verification** | Compares source and destination per supported mode | Detect row/schema differences | Runs standalone or with task per policy |
 
-### 2.1. Ba chế độ kết hợp trong online migration
+### 2.1. Combining Three Modes in Online Migration
 
-Với **MySQL online migration** được DTS hỗ trợ, chọn **Schema Migration + Full Data Migration + Incremental Data Migration** trong **cùng một cấu hình task**. DTS bắt đầu quản lý capture changes từ thời điểm phù hợp, chép baseline, rồi áp dụng log delta để giảm thời gian cần khóa writes lúc cutover.
+For supported **MySQL online migrations**, select **Schema Migration + Full Data Migration + Incremental Data Migration** within **one single task configuration**. DTS coordinates change capture from the right position, copies the baseline, and applies delta logs to minimize write lock duration at cutover.
 
-**Không tạo full migration hôm nay rồi tạo một incremental-only task ngày mai** và cho rằng mọi thay đổi ở giữa chắc chắn đã được capture. Tài liệu DTS cảnh báo có thể thiếu những changes phát sinh **trước lúc incremental task bắt đầu**. Nếu full-only, tốt nhất ngừng writes hoặc chấp nhận downtime và đối soát riêng.
+**Do not run a full migration today and create a separate incremental-only task tomorrow** expecting every intermediate change to be captured. DTS documentation warns that changes committed **before the incremental task starts** can be lost. For full-only, halt writes or accept downtime with separate reconciliation.
 
-### 2.2. Migration so với synchronization
+### 2.2. Migration vs. Synchronization
 
-- **Migration:** chuyển nơi phục vụ từ nguồn sang đích. Sau khi kiểm chứng, freeze writes, chờ lag giảm, đổi app endpoint và **ngừng hoặc giải phóng task migration** đúng quy trình. Không duy trì replication một chiều rồi cho cả hai bên cùng ghi.
-- **Synchronization:** giữ một đích được đồng bộ dài hạn theo phạm vi được hỗ trợ. Khi đích phục vụ báo cáo, phải công bố **staleness** và giới hạn data contract.
-- **Data Subscription:** ứng dụng tự consume change events, có thể chuyển đổi thành event bus/outbox/lake. Consumer phải xử lý ack, offset, duplicate, replay và retention; không mặc định giống một DTS task ghi thẳng vào database.
+- **Migration:** relocates serving traffic from source to target. After verification, freeze writes, wait for lag to drain, switch app endpoints, and **stop or release the migration task** per runbook. Never keep one-way replication running while both sides accept writes.
+- **Synchronization:** keeps a destination continuously synced within supported scope. When serving reports from the destination, publish **staleness** expectations and data contract limits.
+- **Data Subscription:** the application consumes change events itself, transforming them for event buses/outboxes/lakes. Consumers handle ACKs, offsets, duplicates, replays, and retention; do not treat it like a direct DTS database writer.
 
-**Phạm vi được hỗ trợ** phụ thuộc engine/edition, version, Region và source–destination pair. Không áp một cấu hình MySQL–MySQL cho PostgreSQL WAL, MongoDB change stream hoặc Oracle redo logs mà không đối chiếu hỗ trợ sản phẩm.
+**Supported scope** varies by engine/edition, version, Region, and source–destination pair. Never transfer a MySQL–MySQL configuration directly to PostgreSQL WAL, MongoDB change streams, or Oracle redo logs without checking product support.
 
-## 3. Kiến trúc full load + CDC: snapshot, log stream và apply
+## 3. Full Load + CDC Architecture: Snapshot, Log Stream, and Apply
 
 ```mermaid
 flowchart LR
-    APP["Orders API trên ECS/ACK"] --> SOURCE["RDS MySQL — source"]
+    APP["Orders API on ECS/ACK"] --> SOURCE["RDS MySQL — source"]
     SOURCE -->|"Snapshot full copy"| FULL["DTS full load stage"]
     SOURCE -->|"Binlog events"| CAP["DTS incremental capture"]
     FULL --> TARGET["PolarDB / RDS — destination"]
@@ -67,113 +67,113 @@ flowchart LR
     MON -.-> APPLY
 ```
 
-Luồng thực tế của DTS có thêm các module data collection/cache/writer do nền tảng quản lý. Sơ đồ chỉ mô tả logic. **Không tùy ý chỉnh sửa bảng checkpoint nội bộ do DTS tạo trong database đích**.
+The actual DTS pipeline uses additional platform-managed collection, cache, and writer modules; the diagram shows logical flow. **Never manually alter internal checkpoint tables created by DTS on the destination database.**
 
-### 3.1. Trình tự logic
+### 3.1. Logical Sequence
 
 ```text
-T0: DTS xác định điểm log L0 / nhất quán snapshot (theo cơ chế hỗ trợ).
-T1: Bắt đầu capture thay đổi phát sinh sau mốc phù hợp.
+T0: DTS identifies log point L0 / snapshot consistency (per supported mechanism).
+T1: Begins capturing changes committed after the proper anchor.
 T2: Full scan/copy source tables -> destination baseline.
-T3: Delta events được buffer/apply theo mô hình DTS và thứ tự được hỗ trợ.
-T4: Full copy hoàn tất; incremental tiếp tục đến gần real-time.
+T3: Delta events buffered/applied per DTS model and supported ordering.
+T4: Full copy finishes; incremental continues to near real-time.
 T5: Data verification + app test + latency gate + cutover.
-T6: Ngừng/giải phóng task migration, decommission nguồn theo approval.
+T6: Stop/release migration task, decommission source per approval.
 ```
 
-Đừng coi T0/T1 là một API do mọi engine đều cho người vận hành tự chọn. DTS chịu trách nhiệm quản lý snapshot/log position trong pipeline của nó. Khi tự thiết kế CDC bằng Debezium, Flink CDC hoặc code riêng, phải giải quyết ranh giới snapshot–log rõ ràng để không hở một khoảng thay đổi.
+Do not assume T0/T1 is a user-selectable API across every engine. DTS manages snapshot/log positioning internally within its pipeline. When building custom CDC via Debezium, Flink CDC, or custom code, explicitly solve the snapshot–log boundary so no gap occurs.
 
-### 3.2. Bất biến quan trọng
+### 3.2. Key Invariant
 
-**Mọi thay đổi đã commit ở nguồn sau điểm nhất quán phải được mô tả trong baseline hoặc trong delta stream có thể replay** (hoặc cả hai rồi được khử trùng theo semantics của engine). Nếu source có writes mà log retention không đủ để DTS đọc hết backlog, migration có thể bị mất dữ liệu.
+**Every change committed at the source after the consistency point must appear in either the baseline or the replayable delta stream** (or both, deduplicated by engine semantics). If the source receives writes and log retention expires before DTS drains the backlog, the migration can lose data.
 
-Điều này không đồng nghĩa mọi **event/row** có thể thấy ở đích ngay lập tức. Full copy, log caching, conflict resolution, DDL compatibility và apply throughput đều có thể gây trễ.
+This does not imply every **event/row** becomes immediately visible at the destination. Full copying, log caching, conflict resolution, DDL compatibility, and apply throughput all introduce latency.
 
-### 3.3. Giới hạn atomicity
+### 3.3. Atomicity Boundaries
 
-MySQL transaction gồm `UPDATE orders`, `INSERT payments`, `UPDATE inventory` có tính nhất quán trong **source**. Nhưng nếu downstream biến CDC events thành nhiều queue messages độc lập hoặc nhiều bảng phân tích, consumer phải phục hồi semantics theo **commit boundary, transaction ID/source offset** khi có. Không đọc một phần event rồi đưa cho business API như giao dịch đã hoàn tất.
+A MySQL transaction combining `UPDATE orders`, `INSERT payments`, and `UPDATE inventory` is atomic on the **source**. However, if downstream systems split CDC events into separate queue messages or analytics tables, consumers must reconstruct semantics via **commit boundaries or transaction IDs/source offsets** where available. Never expose partial transaction events to business APIs as completed state.
 
-Với DTS MySQL–MySQL trong phạm vi được hỗ trợ, DTS chịu trách nhiệm replication/apply theo cơ chế sản phẩm; **không suy ra mọi sink khác nhau đều hỗ trợ cross-table atomicity như RDS**.
+On supported DTS MySQL–MySQL pairs, DTS handles replication/apply per product mechanics; **do not assume arbitrary non-RDS sinks preserve cross-table ACID atomicity**.
 
-## 4. Điều kiện tiên quyết với MySQL/RDS/PolarDB
+## 4. Prerequisites for MySQL/RDS/PolarDB
 
-### 4.1. Binlog config và retention
+### 4.1. Binlog Config and Retention
 
-Với các kịch bản **DTS incremental migration MySQL** trong tài liệu hiện hành:
+For documented **DTS incremental MySQL migration** scenarios:
 
-| Thiết lập | Giá trị/điều kiện đề xuất | Tác dụng |
+| Setting | Recommended Value / Condition | Purpose |
 | --- | --- | --- |
-| Binary logging | `log_bin=ON` | Có nguồn thay đổi để CDC đọc |
-| `binlog_format` | `ROW` | Ghi các thay đổi ở cấp row |
-| `binlog_row_image` | `FULL` | Có before/after values đủ theo yêu cầu DTS |
-| Binlog retention – incremental only | **Hơn 24 giờ** trong kịch bản được tài liệu nêu | Cho phép bắt kịp sau gián đoạn ngắn |
-| Binlog retention – full + incremental | **Ít nhất 7 ngày** trong kịch bản được tài liệu nêu | Giữ log trong khi full copy có thể kéo dài |
-| Dữ liệu | Bảng có **PRIMARY KEY hoặc UNIQUE key** ổn định | Định danh row khi UPDATE/DELETE/verification |
-| Source/dest capacity | Có CPU/IO/network/storage headroom | Không làm đình trệ OLTP hoặc apply |
-| DDL | Freeze schema changes trong schema/full phase | Tránh đứt luồng do đổi schema không đúng lúc |
+| Binary logging | `log_bin=ON` | Supplies change stream for CDC |
+| `binlog_format` | `ROW` | Logs row-level mutations |
+| `binlog_row_image` | `FULL` | Captures full before/after column images required by DTS |
+| Binlog retention – incremental only | **Over 24 hours** in documented scenarios | Allows catch-up after brief outages |
+| Binlog retention – full + incremental | **At least 7 days** in documented scenarios | Preserves logs while full copy runs |
+| Data | Tables have a stable **PRIMARY KEY or UNIQUE key** | Identifies rows during UPDATE/DELETE/verification |
+| Source/dest capacity | CPU/IO/network/storage headroom | Avoids stalling OLTP or apply |
+| DDL | Freeze schema changes during schema/full phases | Prevents pipeline breakage from uncoordinated DDL |
 
-Các ngưỡng retention trên là khuyến nghị/điều kiện của **một số DTS MySQL migration scenarios**, không phải con số chung cho mọi sản phẩm và account. Sau full stage, tài liệu nêu có thể giảm retention nhưng vẫn cần vượt 24 giờ tùy kịch bản. **Nếu backlog dự kiến lâu hơn retention thì retention phải tăng**, không chỉ đạt tối thiểu trên bảng.
+These retention thresholds are recommendations/requirements for **specific DTS MySQL migration scenarios**, not universal numbers across every product and account. Post-full stage, docs note retention may be lowered while still exceeding 24 hours depending on the scenario. **If expected backlog outlasts retention, raise retention**—do not settle for bare table minimums.
 
-### 4.2. Lệnh kiểm tra chỉ đọc
+### 4.2. Read-Only Inspection Commands
 
 ```sql
--- Chạy trên source MySQL bằng tài khoản có quyền đọc biến trạng thái.
+-- Run on source MySQL with an account authorized to read status variables.
 SHOW VARIABLES LIKE 'log_bin';
 SHOW VARIABLES LIKE 'binlog_format';
 SHOW VARIABLES LIKE 'binlog_row_image';
 SHOW VARIABLES LIKE 'binlog_expire_logs_seconds';
 SHOW VARIABLES LIKE 'expire_logs_days';
 
--- Xem schema của một bảng nguồn đã được phê duyệt:
+-- Inspect an approved source table schema:
 SHOW CREATE TABLE orders;
 SHOW CREATE TABLE payments;
 ```
 
-Một vài biến retention khác theo MySQL version/RDS product settings; không tự sửa parameter group Production bằng SQL trái quy trình. Với nguồn self-managed, cần kiểm tra replica binlog và `log_slave_updates` nếu kiến trúc HA yêu cầu.
+Retention variables vary across MySQL versions and RDS settings; never modify Production parameter groups via SQL outside process. For self-managed sources, check replica binlogs and `log_slave_updates` if HA topology requires them.
 
-### 4.3. Primary key và unique key
+### 4.3. Primary Keys and Unique Keys
 
-Không có khóa định danh hàng có thể làm full copy chậm, incremental UPDATE/DELETE khó đối chiếu và verification không đầy đủ. Tài liệu DTS verification **không xác minh một bảng hơn 10.000 rows nếu thiếu primary key/unique index**, và **không incremental verify bảng không có PK/UNIQUE**. Việc đồng bộ có thể vẫn chạy nhưng kết quả không nên được đánh dấu đã kiểm chứng đầy đủ.
+Missing row identifiers can slow full copies, complicate incremental UPDATE/DELETE matching, and cripple verification. DTS verification documentation states it **does not verify tables over 10,000 rows lacking a primary key/unique index**, and **does not perform incremental verification on tables without PK/UNIQUE**. Sync may still run, yet results must not be marked fully verified.
 
-Thêm PK lên bảng lớn là **DDL có tác động khóa/IO**, cần maintenance plan, benchmark và kiểm tra duplicate sẵn có. Không tự động sửa bảng Production khi DTS precheck báo thiếu PK.
+Adding a PK to a large table is a **locking/IO-heavy DDL operation** requiring a maintenance plan, benchmarking, and duplicate checks. Never modify Production tables automatically simply because DTS precheck warns of a missing PK.
 
-### 4.4. Quyền database và whitelist
+### 4.4. Database Privileges and Whitelists
 
-Nguồn cần quyền đọc bảng/log/metadata phù hợp từng migration type; đích cần quyền ghi schema/DML cần thiết. Không dùng root credential nếu có thể tạo tài khoản `dts_migration` tối thiểu theo tài liệu connector. DTS server CIDRs có thể cần được thêm vào whitelist/SG của source/dest; dùng tuyến VPC/CEN/VPN/Express Connect được hỗ trợ, hạn chế public endpoint.
+The source needs table/log/metadata read privileges per migration type; the target needs schema/DML write privileges. Avoid root credentials when a minimal `dts_migration` account works per connector docs. DTS server CIDRs may need adding to source/dest whitelists/SGs; prefer supported VPC/CEN/VPN/Express Connect paths over public endpoints.
 
-**RAM** kiểm soát ai được tạo/sửa DTS tasks và tài nguyên cloud; **DB GRANT** kiểm soát SQL/log access bên trong database. Một RAM role có quyền thao tác DTS không tự có quyền SELECT trong source.
+**RAM** governs who can create/modify DTS tasks and cloud resources; **DB GRANTs** govern SQL/log access inside the database. A RAM role authorized for DTS operations does not automatically hold `SELECT` rights on the source DB.
 
-## 5. Full load: tính nhất quán snapshot và tác động nguồn
+## 5. Full Load: Snapshot Consistency and Source Impact
 
-Full load là quá trình đọc lượng dữ liệu có sẵn và ghi sang đích. Không nên hiểu nó là một câu `SELECT *` thông thường chạy một lần; có thể được phân mảnh, chạy song song theo bảng/ranges và bị giới hạn bởi source/destination I/O, mạng và DTS class.
+Full load reads existing data and writes it to the target. Do not view it as a single naive `SELECT *`; it may be chunked, parallelized across tables/ranges, and constrained by source/destination I/O, network, and DTS instance class.
 
-### 5.1. Ba rủi ro khi source vẫn ghi
+### 5.1. Three Risks While the Source Continues Accepting Writes
 
-1. **Non-repeatable reads:** dữ liệu thay đổi trong khi scanner đang đọc.
-2. **Phát sinh records mới:** các rows mới có thể xuất hiện sau range đã quét.
-3. **UPDATE/DELETE:** row đã copy xong có thể bị đổi/xóa trước lúc full stage kết thúc.
+1. **Non-repeatable reads:** rows change while the scanner traverses the table.
+2. **Newly inserted records:** new rows appear after a range was already scanned.
+3. **UPDATE/DELETE:** previously copied rows change or vanish before the full stage finishes.
 
-Vì thế online migration cần **full load gắn cùng incremental CDC** theo cơ chế DTS. Nếu chỉ chọn full-only mà nguồn tiếp tục nhận writes, **không có bảo đảm toàn bộ changes được phản ánh**. Tài liệu DTS khuyến nghị ngừng writes ở full-only migration.
+That is why online migration needs **full load paired with incremental CDC** inside DTS. Running full-only while writes continue **offers no guarantee all changes are captured**. DTS documentation recommends stopping source writes during full-only migrations.
 
-### 5.2. Tác động tới OLTP
+### 5.2. Impact on OLTP
 
-Full load tạo read pressure lên source và write pressure lên destination. Hệ quả có thể gồm:
+Full load places read pressure on the source and write pressure on the destination. Effects can include:
 
-- CPU, disk IO và network source tăng khiến checkout p95 chậm.
-- Destination có nhiều concurrent INSERT, index updates, binlog và storage fragmentation; dung lượng target có thể lớn hơn source sau copy.
-- Long-running snapshot/read có thể ảnh hưởng MVCC/undo retention tùy engine.
-- Dữ liệu lớn, bảng thiếu PK, transaction dài hoặc index đặc biệt làm full copy kéo dài.
-- Số connections ở source/dest tăng theo task spec, có thể đụng `max_connections`.
+- Elevated source CPU, disk IO, and network usage degrading checkout p95 latency.
+- Heavy concurrent INSERTs, index updates, binlogs, and storage fragmentation on the target; target storage size can temporarily exceed source size post-copy.
+- Long-running snapshots/reads impacting MVCC/undo retention depending on engine.
+- Large datasets, PK-less tables, long transactions, or complex indexes stretching full copy duration.
+- Connection counts rising on source/target based on task spec, risking `max_connections` exhaustion.
 
-Chạy full load vào **off-peak** và có resource headroom. Không tự kết luận bản copy hợp lệ chỉ vì dung lượng file/bảng đích bằng gần số byte nguồn; row counts, checksums, decimal precision, charset/collation và business metrics đều cần kiểm.
+Run full loads **off-peak** with resource headroom. Never declare a copy valid merely because target file/table byte sizes resemble the source; verify row counts, checksums, decimal precision, charset/collation, and business metrics.
 
-### 5.3. Throttling full load
+### 5.3. Throttling Full Load
 
-Theo phương án DTS và instance class, có thể chỉnh giới hạn **full load RPS/MBps**, parallelism hoặc resource configuration để bảo vệ source. Giảm tốc quá mạnh có thể làm full load kéo dài, **tích backlog CDC nhiều hơn** và tăng nguy cơ chạm retention binlog.
+Depending on DTS mode and instance class, you can throttle **full load RPS/MBps**, parallelism, or resource usage to protect the source. Over-throttling stretches full load duration, **growing the CDC backlog** and increasing binlog-expiration risk.
 
-**Trade-off:** Source khỏe hơn nhưng full load chậm hơn có thể khiến migration rủi ro hơn nếu log chỉ giữ được vài ngày. Trước khi giảm băng thông, ước lượng `full_duration` và `binlog_retention`.
+**Trade-off:** sparing the source via a slower full load can make the migration riskier if binlogs retain only a few days. Estimate `full_duration` and `binlog_retention` before dialing bandwidth down.
 
-### 5.4. Kiểm tra đầy đủ sau full stage
+### 5.4. Thorough Post-Full-Stage Checks
 
 ```text
 source_snapshot_count / destination_count
@@ -184,16 +184,16 @@ large DECIMAL / datetime / null / binary values
 source changes generated during full stage
 ```
 
-Các kiểm tra này cần làm **ở cùng logical cutoff/consistent comparison point**. Nếu source vẫn ghi trong khi so `COUNT(*)` hai bên, chênh lệch nhất thời chưa chứng minh lỗi; phải xem DTS verification hoặc freeze/checkpoint window hợp lệ.
+Run these checks **at a consistent logical cutoff/comparison point**. If the source keeps accepting writes while `COUNT(*)` runs on both sides, transient differences do not prove data loss; rely on DTS verification or a valid freeze/checkpoint window.
 
-## 6. Incremental CDC: từ binlog/WAL đến delta apply
+## 6. Incremental CDC: From Binlog/WAL to Delta Apply
 
-**CDC** ghi nhận thay đổi `INSERT`, `UPDATE`, `DELETE` và có thể ghi nhận một số **DDL** từ transaction/change logs của source. Với MySQL, DTS đọc binlog. Với PostgreSQL có thể sử dụng WAL/logical decoding theo connector; mỗi nguồn có cách đặt checkpoint và giới hạn riêng.
+**CDC** captures `INSERT`, `UPDATE`, `DELETE`, and supported **DDL** from source transaction/change logs. For MySQL, DTS reads binlogs. For PostgreSQL, connectors may use WAL/logical decoding; each source has distinct checkpointing and limits.
 
-### 6.1. Ví dụ thay đổi nghiệp vụ
+### 6.1. Business Transaction Example
 
 ```sql
--- Đây là SQL mô tả giao dịch, chỉ chạy với dữ liệu lab.
+-- Illustrative transactional SQL; run ONLY on lab data.
 START TRANSACTION;
 UPDATE orders
 SET status='PAID', updated_at=NOW(6)
@@ -203,82 +203,82 @@ VALUES ('pay-1001',1001,150000.00,'PAID');
 COMMIT;
 ```
 
-Trong source, hai thay đổi thuộc một transaction đã commit. CDC capture delta ở log position thích hợp, sau đó target được cập nhật. Nếu connection đến target nghẽn, **source transaction vẫn có thể commit thành công trong khi target chưa thấy thay đổi**, bởi đây là đồng bộ bất đồng bộ.
+On the source, both changes belong to one committed transaction. CDC captures the delta at the corresponding log position and applies it to the target. If target connectivity stalls, **the source transaction still commits cleanly before the target reflects it**, because replication is asynchronous.
 
-### 6.2. Các thuộc tính cần quản lý
+### 6.2. Attributes That Must Be Managed
 
-| Thuộc tính | Ý nghĩa | Rủi ro nếu thiếu |
+| Attribute | Meaning | Risk If Missing |
 | --- | --- | --- |
-| Source commit timestamp | Khi change được commit ở source | Đo freshness và đối soát theo thời gian sai |
-| Log offset/position | Vị trí đọc trong binlog/WAL | Replay bỏ sót/duplicate hoặc không resume được |
-| Transaction boundary | Nhóm thay đổi atomic tại source | Sink có thể thấy nửa giao dịch |
-| Primary/unique key | Định danh row để update/delete | Tạo trùng/không xác định row đích |
-| Source schema version | Cách parse before/after image | Schema drift làm crash hoặc sai cột |
-| Tombstone/delete | Thông tin row đã xóa | Target giữ row cũ nếu chỉ sync insert/update |
-| Consumer checkpoint | Vị trí consumer đã xử lý/ack | Resume lại sai điểm, gây duplicate hoặc mất event |
+| Source commit timestamp | When the change committed at source | Inaccurate freshness metrics and time-window reconciliation |
+| Log offset/position | Read position in binlog/WAL | Missed/duplicated replay or inability to resume |
+| Transaction boundary | Atomic source change group | Sink observes half a transaction |
+| Primary/unique key | Row identifier for update/delete | Duplicates or inability to locate target row |
+| Source schema version | How to parse before/after images | Schema drift causes crashes or wrong columns |
+| Tombstone/delete | Deleted-row signal | Target retains deleted rows if syncing insert/update only |
+| Consumer checkpoint | Last processed/acked consumer offset | Resuming at wrong point duplicates or drops events |
 
-Đối với **DTS task ghi thẳng sang database**, DTS quản lý checkpoint nội bộ; **không chỉnh sửa** các bảng/metadata checkpoint như `increment_trx` do DTS tạo ở một số kịch bản. Với **Data Subscription SDK**, consumer chủ động xác nhận offset sau khi xử lý, với retention độc lập.
+For **DTS tasks writing directly to a database**, DTS manages internal checkpoints; **never edit** checkpoint tables/metadata like `increment_trx` created by DTS in some scenarios. With the **Data Subscription SDK**, the consumer actively commits offsets post-processing under a separate retention window.
 
-### 6.3. CDC không có nghĩa exactly-once business effect
+### 6.3. CDC Does Not Imply Exactly-Once Business Effects
 
-Trong vận hành, task có thể restart sau network partition, binlog/commit processing có thể phát lại một đoạn dữ liệu. Cơ chế DTS và sink có thể chống trùng trong những cặp engine được hỗ trợ, nhưng với **consumer tùy biến**, hãy giả định **at-least-once** và thiết kế:
+In operations, tasks may restart after network partitions and replay a window of binlog/commit records. DTS and sinks may deduplicate on supported engine pairs, yet for **custom consumers**, assume **at-least-once** delivery and engineer for it:
 
-- Upsert theo primary key và source version/offset.
-- `DELETE` theo key, không chỉ append event.
-- Dead-letter/quarantine khi schema hoặc dữ liệu lỗi.
-- Atomic write + checkpoint/ack khi có thể; không ack trước khi sink commit.
-- Xử lý out-of-order/duplicate, và transaction boundary theo yêu cầu nghiệp vụ.
+- Upsert by primary key and source version/offset.
+- Apply `DELETE` by key instead of append-only logging.
+- Dead-letter/quarantine rows on schema or data errors.
+- Atomic sink write + checkpoint/ACK where possible; never ACK before sink commit.
+- Handle out-of-order/duplicate events and transaction boundaries per business needs.
 
-**Không dùng thời gian nhận message ở consumer làm thứ tự logic** nếu các changes cùng key có source transaction order. Trên hệ đích analytical không có ACID tương đương, áp dụng snapshot/versioned state và định nghĩa consistency cụ thể.
+**Do not use consumer receive timestamps as logical order** when changes to the same key follow source transaction order. On non-ACID analytical targets, maintain snapshot/versioned state with explicit consistency definitions.
 
-## 7. Full + CDC với cùng task và checkpoint an toàn
+## 7. Full + CDC in One Task and Safe Checkpointing
 
-### 7.1. Tại sao không ghép hai task độc lập một cách ngẫu nhiên?
+### 7.1. Why Not Stitch Two Independent Tasks Ad Hoc?
 
 ```text
-Sai:
-  01:00 tạo full-only snapshot
-  02:30 full copy hoàn tất
-  03:00 mới bật incremental-only
-  -> thay đổi 01:00..03:00 có thể bị mất
+Wrong:
+  01:00 take full-only snapshot
+  02:30 full copy finishes
+  03:00 start incremental-only task
+  -> changes in 01:00..03:00 may be lost
 
-Đúng hướng:
-  configure schema + full + incremental trong cùng DTS task
-  -> DTS quản lý ranh giới snapshot/log
+Right approach:
+  configure schema + full + incremental in the same DTS task
+  -> DTS manages snapshot/log boundary
   -> after full: incremental applies backlog
   -> verify + cutover
 ```
 
-Khi chọn một giải pháp tự xây, phải có cơ chế **consistent snapshot + log position** trước khi full scan, giữ binlog/WAL đủ lâu, replay idempotent để xử lý overlaps, và checkpoint chỉ được advance sau khi sink commit. Không đủ chỉ lưu `last_seen_timestamp` nếu có nhiều transactions cùng timestamp, lag hoặc clock skew.
+When building a custom pipeline, capture a **consistent snapshot + log position** before the full scan, retain binlog/WAL long enough, replay idempotently across overlaps, and advance checkpoints only after sink commits. Storing just `last_seen_timestamp` is unsafe due to concurrent transactions sharing timestamps, lag, and clock skew.
 
-### 7.2. Checkpoint, offset và khôi phục sau lỗi
+### 7.2. Checkpoints, Offsets, and Failure Recovery
 
-Trong DTS Data Subscription, `consumption checkpoint` là vị trí event cuối đã được consumer xác nhận. Tài liệu DTS năm 2026 mô tả **change tracking channel có retention 24 giờ theo mặc định**. Khi consumer ngừng lâu hơn retention, offset cũ có thể không còn dữ liệu để replay; phải kiểm tra/tái khởi tạo hoặc thiết kế kho log bền vững hơn.
+In DTS Data Subscription, `consumption checkpoint` marks the last event acknowledged by the consumer. 2026 DTS docs state the **change tracking channel retains data for 24 hours by default**. If a consumer stays down past retention, old offsets lose replayability; you must inspect/re-initialize or back it with durable log storage.
 
-**Phân biệt hai retention:** (1) **MySQL source binlog retention** bảo vệ nguồn thay đổi cho DTS; (2) **DTS change tracking channel retention** bảo vệ consumer của data subscription. Chúng **không thay thế nhau**. Với data migration trực tiếp, phải kiểm tra trạng thái source log và DTS task, không dùng channel TTL như chỉ số duy nhất.
+**Distinguish two retentions:** (1) **MySQL source binlog retention** protects source changes for DTS; (2) **DTS change tracking channel retention** protects data subscription consumers. They **do not substitute for each other**. For direct migration, monitor source log health and DTS task state—never rely solely on channel TTL.
 
-### 7.3. Khi reset/reconfigure, đừng tạo lỗ hổng lịch sử
+### 7.3. Never Create History Gaps During Reset/Reconfigure
 
-Nếu reconfigure task rồi bỏ chọn Full Data Migration khi incremental mới bắt đầu ở thời điểm sau, những changes ở thời gian task chưa hoạt động **có thể bị mất**. Trong trường hợp nghi dữ liệu thiếu, cần có quy trình reset/rebuild và verification, không đơn giản bấm Restart.
+If you reconfigure a task and uncheck Full Data Migration when incremental starts at a later timestamp, changes during the downtime window **can be lost**. When data gaps are suspected, follow a formal reset/rebuild and verification procedure rather than blindly clicking Restart.
 
-Theo tài liệu DTS, **data synchronization task** có quy trình resynchronize objects bằng xóa dữ liệu đích của phạm vi tương ứng và cấu hình **schema + full + incremental** lại; đây là thao tác phá dữ liệu nếu chạy trên Production và phải có backup, approval và runbook.
+Per DTS documentation, **data synchronization tasks** support resynchronizing objects by clearing target data in the corresponding scope and re-running **schema + full + incremental**; this is destructive in Production and requires backups, approvals, and a runbook.
 
-## 8. Định nghĩa và đo độ trễ đồng bộ đúng cách
+## 8. Properly Defining and Measuring Synchronization Lag
 
-### 8.1. DTS replication latency
+### 8.1. DTS Replication Latency
 
-Theo tài liệu DTS năm 2026, **synchronization/migration latency** được tính dựa trên **chênh lệch giữa timestamp của record gần nhất đã được đồng bộ tới đích và thời gian hiện tại ở nguồn**, đơn vị **milliseconds**. DTS FAQ mô tả điều kiện thông thường **dưới khoảng 1.000 ms**, nhưng cũng nêu **không thể cam kết latency cố định** vì phụ thuộc workload, mạng và đích.
+Per 2026 DTS documentation, **synchronization/migration latency** measures the **difference between the timestamp of the latest record synced to the destination and the current source time**, in **milliseconds**. The DTS FAQ notes typical conditions run **under ~1,000 ms**, yet explicitly states **no fixed latency SLA can be guaranteed** since it depends on workload, network, and target performance.
 
 ```text
 DTS reported lag ≈ source current time
                    - source timestamp of latest change applied to destination
 ```
 
-Đây là cách hiểu theo tài liệu, không phải công thức dùng để suy ra một SLO tuyệt đối ở mọi engine. Trong khoảng nguồn **không có DML**, lag hiển thị có thể dao động khoảng **2 giây** dù thực tế đã đồng bộ xong; có nguồn dùng heartbeat để đo tiến độ khi idle.
+This is a documentation mental model, not a universal SLA formula across engines. When the source has **no DML**, displayed lag can fluctuate around **2 seconds** even though everything is caught up; some sources use heartbeats to track idle progress.
 
-### 8.2. End-to-end freshness khác DTS lag
+### 8.2. End-to-End Freshness Differs from DTS Lag
 
-Hệ thống có thể có thêm nhiều chặng:
+Pipelines often involve multiple hops:
 
 ```text
 Orders API COMMIT in RDS
@@ -291,26 +291,26 @@ Orders API COMMIT in RDS
    -> Dashboard reads
 ```
 
-Nếu DTS lag 500 ms nhưng batch DataWorks chỉ chạy mỗi 15 phút, **dashboard có thể trễ 15 phút hoặc hơn**. Phải định nghĩa **data freshness SLO tại điểm consumer cần dữ liệu**, không đồng nhất với một metric của DTS.
+If DTS lag is 500 ms while a batch DataWorks job runs every 15 minutes, **the dashboard lags 15 minutes or more**. Define the **data freshness SLO at the final consumer**, never equating it to a single DTS metric.
 
-### 8.3. Những metric quan trọng
+### 8.3. Key Metrics
 
-| Metric | Diễn giải | Hành động khi cao |
+| Metric | Interpretation | Action When High |
 | --- | --- | --- |
-| **DTS latency (ms)** | Tuổi thay đổi gần nhất đang được target áp dụng | Khoanh vùng capture/cache/apply |
-| Source write RPS/TPS | Số row/transactions thay đổi mỗi giây | Kiểm tra spike, large transactions |
-| DTS collect RPS/BPS | Tốc độ đọc changes từ source | Kiểm tra log reader/network/spec |
-| DTS cache/backlog | Lượng delta chưa apply | Đối chiếu collect vs write throughput |
-| DTS destination write RPS/BPS | Tốc độ áp dụng vào target | Kiểm tra target CPU/locks/IO/network |
-| Network latency/throughput | Chi phí truyền giữa các modules | Cross-Region/VPC/network route |
-| Source binlog headroom | Thời gian còn log chưa tiêu thụ | Rủi ro mất delta khi retention hết |
-| Verification differences | Số rows/schema khác nhau | Không cutover nếu chưa giải quyết |
-| Application query freshness | Tuổi dữ liệu được API/BI phục vụ | SLO nghiệp vụ thật |
-| DTS task state | Running/Failed/Paused/Delayed | Khác với data correctness |
+| **DTS latency (ms)** | Age of newest source change applied at target | Isolate capture/cache/apply |
+| Source write RPS/TPS | Rows/transactions modified per second | Inspect spikes, large transactions |
+| DTS collect RPS/BPS | Rate reading changes from source | Inspect log reader/network/spec |
+| DTS cache/backlog | Unapplied delta volume | Compare collect vs. write throughput |
+| DTS destination write RPS/BPS | Apply rate at target | Inspect target CPU/locks/IO/network |
+| Network latency/throughput | Transfer overhead between stages | Inspect Cross-Region/VPC/routes |
+| Source binlog headroom | Remaining unconsumed log margin | Risk of delta loss on retention expiry |
+| Verification differences | Differing row/schema counts | Block cutover until resolved |
+| Application query freshness | Age of data served to API/BI | True business SLO |
+| DTS task state | Running/Failed/Paused/Delayed | Distinct from data correctness |
 
-### 8.4. Công thức ước tính backlog bằng tốc độ
+### 8.4. Estimating Backlog Growth Rate
 
-Giả định source tạo **8.000 changed rows/s** còn target chỉ apply **6.000 rows/s**, backlog tăng khoảng:
+Suppose the source generates **8,000 changed rows/s** while the target applies only **6,000 rows/s**; backlog grows by roughly:
 
 ```text
 net_backlog_growth = source_change_rate - destination_apply_rate
@@ -321,130 +321,130 @@ after 30 minutes:
   backlog_growth ≈ 2000 × 1800 = 3,600,000 changed rows
 ```
 
-Đây chỉ là ước tính số rows để hình dung; thực tế source/sink có transaction sizes, row sizes, DDL, retries, cache và RPS đo khác nhau. Nếu **apply_rate vẫn thấp hơn ingest_rate**, lag sẽ tăng dài hạn dù DTS task `Running`.
+This row-count estimate is purely illustrative; real sources/sinks differ in transaction sizes, row widths, DDL, retries, cache, and RPS accounting. If **`apply_rate` stays below `ingest_rate`**, lag grows indefinitely even while the DTS task shows `Running`.
 
-## 9. Theo dõi DTS link: nơi xem metrics và cách diễn giải
+## 9. Monitoring the DTS Link: Where to View and Interpret Metrics
 
-### 9.1. Quan sát trong DTS Console
+### 9.1. Observing in the DTS Console
 
-Theo tài liệu **Monitor task performance** cập nhật tháng 08/2026:
+Per the **Monitor task performance** guide updated August 2026:
 
-1. Vào **DTS Console** hoặc phần DTS trong **Data Management (DMS)**; chọn đúng **Region** và task ID.
-2. Mở **Data Synchronization** hoặc **Data Migration** theo loại task đã tạo.
-3. Vào **Performance Monitoring** để xem **full synchronization** và **incremental synchronization** (tên tab thay đổi theo loại task/Console).
-4. Với incremental, xem topology **source → data collection → data cache → data writing → destination** cùng **RPS, BPS, network latency** và time-series charts.
-5. Vào **Task Management → Quick Diagnostics → Health Details** để xem bottleneck và gợi ý khi có lỗi.
-6. Đối chiếu với **CloudMonitor metrics**, source RDS/PolarDB metrics, destination locks/CPU/IO và application SLO trong cùng khoảng thời gian.
+1. Open the **DTS Console** or the DTS section inside **Data Management (DMS)**; select the right **Region** and task ID.
+2. Open **Data Synchronization** or **Data Migration** matching the task type.
+3. Navigate to **Performance Monitoring** for **full synchronization** and **incremental synchronization** (tab names vary by task/Console).
+4. Under incremental, inspect the **source → data collection → data cache → data writing → destination** topology with **RPS, BPS, network latency**, and time-series charts.
+5. Open **Task Management → Quick Diagnostics → Health Details** for bottlenecks and troubleshooting hints.
+6. Correlate with **CloudMonitor metrics**, source RDS/PolarDB metrics, target locks/CPU/IO, and application SLOs over the same timeframe.
 
-**Đừng chỉ xem màu xanh của task status.** Một incremental task có thể đang `Running` nhưng apply chậm dần, cache backlog tăng và dữ liệu target stale.
+**Do not look only at the green task status.** An incremental task can show `Running` while apply slows down, cache backlog climbs, and target data goes stale.
 
-### 9.2. DTS Insight khi trễ kéo dài
+### 9.2. DTS Insight During Prolonged Delay
 
-Theo tài liệu DTS **22/09/2026**, **DTS Insight** tạo chẩn đoán chủ động cho một số trường hợp delay vượt **600 giây**; các nhóm nguyên nhân có thể gồm **instance class throttling, hotspot tables, cross-region transport và destination write performance**. Gợi ý chẩn đoán là điểm bắt đầu điều tra, **không phải lệnh tự động thực hiện trên Production**. Một số lỗi không được hệ thống sửa tự động và cần operator hỗ trợ.
+Per DTS documentation dated **2026-09-22**, **DTS Insight** generates proactive diagnostics when certain delays exceed **600 seconds**; root-cause categories include **instance class throttling, hotspot tables, cross-region transport, and destination write performance**. Diagnostic suggestions serve as investigation starting points—**never blind commands to run on Production**. Some failures do not self-heal and need operator intervention.
 
-### 9.3. Các ngưỡng minh họa cho Orders
+### 9.3. Illustrative Thresholds for Orders
 
-| Mức | Ngưỡng giả định | Phản ứng |
+| Level | Hypothetical Threshold | Response |
 | --- | --- | --- |
-| Bình thường | Lag p95 dưới 2 giây trong một số giờ ổn định | Quan sát xu hướng và freshness |
-| Cảnh báo | Lag trên 10 giây liên tục 5 phút | Kiểm tra collect/apply RPS, đích và mạng |
-| Nghiêm trọng | Lag trên 60 giây liên tục 3 phút | Thông báo data consumers, chuẩn bị giảm tải |
-| Nguy cơ log mất | Remaining source binlog headroom dưới 2 giờ | Ưu tiên khôi phục DTS hoặc kéo dài retention theo policy |
-| Cấm cutover | Lag hoặc consistency gate không đạt | Giữ source là writer, không đổi endpoint |
+| Normal | Lag p95 < 2 seconds over steady hours | Monitor trends and freshness |
+| Warning | Lag > 10 seconds for 5 continuous minutes | Check collect/apply RPS, target, and network |
+| Critical | Lag > 60 seconds for 3 continuous minutes | Alert data consumers, prepare load shedding |
+| Log loss risk | Remaining source binlog headroom < 2 hours | Prioritize DTS recovery or extend retention per policy |
+| Cutover blocked | Lag or consistency gate fails | Keep source as writer; do not switch endpoints |
 
-Các ngưỡng là **SLO ví dụ**, không phải SLA/giá trị mặc định DTS. Một nghiệp vụ realtime fraud có thể cần mục tiêu nghiêm hơn; batch T+1 có thể nới rộng, nhưng luôn phải có **metric độ tươi dữ liệu cuối**. Cảnh báo theo cả **giá trị tuyệt đối và độ dốc** để phát hiện backlog tăng nhanh.
+These thresholds are **sample SLOs**, not DTS SLAs or defaults. Real-time fraud detection needs tighter limits; T+1 batch pipelines can relax them, yet every pipeline needs an **end-data freshness metric**. Alert on both **absolute values and slope** to catch accelerating backlogs early.
 
-## 10. Chẩn đoán độ trễ theo từng tầng và hướng xử lý
+## 10. Layer-by-Layer Latency Diagnosis and Remediation
 
 ```mermaid
 flowchart TD
-    AL["DTS lag > SLO"] --> ST{"Task Running? Binlog còn đủ?"}
-    ST -->|Không| REC["Bảo toàn log, sửa task, đánh giá reinitialize"]
-    ST -->|Có| S{"Source log/capture RPS thấp?"}
-    S -->|Có| SRC["Nguồn quá tải, network, log reader, permissions"]
-    S -->|Không| Q{"Cache/backlog tăng?"}
-    Q -->|Không| IDLE["Kiểm tra idle heartbeat/metric definition"]
-    Q -->|Có| W{"Destination write RPS thấp?"}
-    W -->|Có| DST["Destination CPU/locks/index/IO/connection"]
-    W -->|Không| NET["DTS class, cross-region bandwidth, hot tables, retries"]
-    SRC --> TEST["Canary fix + so lại lag and correctness"]
+    AL["DTS lag > SLO"] --> ST{"Task Running? Sufficient binlog?"}
+    ST -->|No| REC["Preserve logs, fix task, evaluate reinitialization"]
+    ST -->|Yes| S{"Source log/capture RPS low?"}
+    S -->|Yes| SRC["Source overload, network, log reader, permissions"]
+    S -->|No| Q{"Cache/backlog growing?"}
+    Q -->|No| IDLE["Check idle heartbeat/metric definition"]
+    Q -->|Yes| W{"Destination write RPS low?"}
+    W -->|Yes| DST["Destination CPU/locks/index/IO/connections"]
+    W -->|No| NET["DTS class, cross-region bandwidth, hot tables, retries"]
+    SRC --> TEST["Canary fix + re-check lag and correctness"]
     DST --> TEST
     NET --> TEST
 ```
 
-### 10.1. Nguồn MySQL quá tải hoặc transaction khổng lồ
+### 10.1. Overloaded Source MySQL or Massive Transactions
 
-**Triệu chứng:** source CPU/IO cao, log generation spike, DTS collector chậm, transaction chứa hàng triệu rows khiến apply phải xử lý thành một block lớn.
+**Symptoms:** high source CPU/IO, log generation spikes, slow DTS collector, single transactions touching millions of rows forcing apply to process massive blocks.
 
-**Kiểm tra:** RDS slow SQL, active sessions, binlog generation/retention, transaction size, lock waits, source replication events và batch jobs gần đây. Tài liệu DTS latency troubleshooting nêu **large transactions** làm vượt khả năng xử lý của instance class.
+**Checks:** RDS slow SQL, active sessions, binlog generation/retention, transaction sizes, lock waits, source replication events, and recent batch jobs. DTS latency troubleshooting docs highlight **large transactions** exceeding instance class capacity.
 
-**Khắc phục:** giảm transaction/batch size khi nghiệp vụ cho phép, chọn off-peak cho bulk updates, tăng source resource, kiểm tra DTS class và giới hạn lưu log; không ngắt transaction của hệ thống Production tùy tiện.
+**Remediation:** shrink transaction/batch sizes where business logic allows, schedule bulk updates off-peak, scale source resources, check DTS class and log retention; never kill Production transactions arbitrarily.
 
-### 10.2. Destination ghi chậm
+### 10.2. Slow Destination Writes
 
-**Triệu chứng:** DTS collect RPS cao nhưng destination write RPS thấp; backlog tăng, đích CPU/storage IO cao, nhiều locks hoặc unique conflicts.
+**Symptoms:** high DTS collect RPS yet low destination write RPS; climbing backlog, high target CPU/storage IO, lock contention, or unique conflicts.
 
-**Kiểm tra:** database target CPU/memory, disk IOPS/latency, `max_connections`, active sessions, `InnoDB row lock`, index/foreign keys, triggers, conflict handling và storage free space.
+**Checks:** target database CPU/memory, disk IOPS/latency, `max_connections`, active sessions, `InnoDB row lock`, indexes/foreign keys, triggers, conflict handling, and free storage space.
 
-**Khắc phục:** right-size destination, cải thiện schema/index theo migration plan, giảm competing report queries, điều chỉnh task spec; không tắt foreign keys/triggers hoặc uniqueness Production chỉ để “cho DTS nhanh” nếu làm sai ràng buộc dữ liệu.
+**Remediation:** right-size destination, refine schema/indexes per migration plan, reduce competing reporting queries, tune task specs; never disable Production foreign keys/triggers or uniqueness just to “speed up DTS” at the cost of data integrity.
 
-### 10.3. Tải mạng và cross-Region
+### 10.3. Network Congestion and Cross-Region Latency
 
-**Triệu chứng:** network latency/BPS thấp hoặc biến động, source/destination ở hai Region, transit NAT/VPN/Express Connect tắc, packet loss.
+**Symptoms:** low or erratic network latency/BPS, source/destination in different Regions, congested NAT/VPN/Express Connect transit, packet loss.
 
-**Khắc phục:** kiểm tra đường truyền private, quota/bandwidth/VPC peering/CEN/Express Connect, chọn Region DTS phù hợp, tối ưu data path/codec theo connector. **Không chuyển database public cho mọi nguồn** chỉ để tránh một cấu hình network sai. Cross-region latency không thể cải thiện bằng cách tăng số row scanners vô hạn.
+**Remediation:** inspect private links, quotas/bandwidth/VPC peering/CEN/Express Connect, locate DTS in the optimal Region, optimize data paths/codecs per connector. **Never expose databases publicly across all sources** simply to bypass a broken network rule. Cross-region RTT cannot be overcome by infinitely adding row scanners.
 
-### 10.4. DTS instance class bị giới hạn
+### 10.4. DTS Instance Class Limits
 
-Các lớp DTS có mức **RPS** khác nhau. Với **DTS Serverless instance** theo tài liệu tháng 03/2026, ví dụ:
+Different DTS classes support different **RPS** ceilings. For **DTS Serverless instances** per March 2026 docs, for instance:
 
-| DTS Units (DUs) | Mức maximum RPS tham khảo |
+| DTS Units (DUs) | Reference Max RPS |
 | --- | ---: |
 | 1 | 200 |
-| 2 | 1.000 |
-| 4 | 3.000 |
-| 8 | 9.000 |
-| 16 | 17.000 |
-| 32 | 35.000 |
+| 2 | 1,000 |
+| 4 | 3,000 |
+| 8 | 9,000 |
+| 16 | 17,000 |
+| 32 | 35,000 |
 
-Đây là **mức trần tham khảo** trong điều kiện lý tưởng của một dòng DTS Serverless, **không có cam kết SLA throughput**. Không cộng DU/RPS từ bảng này với các instance class khác. Nếu source tạo 10.000 row changes/s trong thời gian dài, một cấu hình có trần 3.000 RPS sẽ không bắt kịp chỉ nhờ retry.
+These are **reference upper bounds** under ideal conditions for one DTS Serverless product line, **with no throughput SLA guarantee**. Do not extrapolate DU/RPS numbers across other instance classes. If the source sustains 10,000 row changes/s, a configuration capped around 3,000 RPS will not catch up through retries.
 
-### 10.5. Hotspot tables và DDL
+### 10.5. Hotspot Tables and DDL
 
-Một bảng `orders` duy nhất nhận phần lớn UPDATE còn những bảng khác gần idle có thể tạo **skew** trên luồng apply. Thay đổi DDL khi schema/full stage đang chạy có thể làm task lỗi hoặc dữ liệu lệch. Trước khi chia task theo bảng, cần đánh giá **giao dịch cross-table** và conflict handling: chia đôi một transaction thành hai streams độc lập có thể làm đích thấy trạng thái tạm thời không nhất quán.
+A single `orders` table receiving most `UPDATE`s while other tables sit idle creates **skew** in the apply stream. Running DDL during schema/full stages can fail tasks or diverge data. Before splitting tasks by table, assess **cross-table transactions** and conflict handling: splitting one transaction across two independent streams can expose inconsistent intermediate states at the destination.
 
-### 10.6. Mẫu bảng điều tra incident
+### 10.6. Sample Incident Investigation Table
 
-| Triệu chứng | Kiểm tra ưu tiên | Thao tác có kiểm soát |
+| Symptom | Priority Check | Controlled Action |
 | --- | --- | --- |
-| Lag tăng tuyến tính | Source changes > destination applies | Tăng sink throughput, tối ưu transaction/batch |
-| Lag tăng ngay sau task restart | Backlog bình thường đang được replay | Theo dõi catch-up rate và source log headroom |
-| Lag hiển thị 1–2s khi source idle | Không có DML mới, timestamp metric dao động | Heartbeat lab/đối chiếu source committed watermark |
-| DTS `Failed` do log purged | Source retention không đủ | Không restart mù quáng; đánh giá rebuild snapshot |
-| Chỉ một hot table chậm | PK/indices, target conflicts/locks | Tối ưu target, phân loại writer contention |
-| Lag tăng sau DDL | Schema mismatch/unsupported operations | Freeze DDL, kiểm tra precheck/task errors |
-| Source CPU tăng khi full load | Full copy quá nặng | Giảm full load RPS, chạy off-peak, tăng headroom |
-| Các rows sai dù lag thấp | Mapping, triggers, PK, cascade, type conversion | Data verification + business reconciliation |
-| App mới kết nối đích thấy lỗi | Target không đủ account/schema/endpoint/permissions | Khôi phục route nguồn, sửa đích, kiểm chứng |
+| Linearly growing lag | Source changes > destination applies | Increase sink throughput, optimize transactions/batches |
+| Lag spikes right after task restart | Normal backlog replay | Monitor catch-up rate and source log headroom |
+| Lag shows 1–2s when source is idle | No new DML, timestamp metric fluctuates | Lab heartbeat / check source committed watermark |
+| DTS `Failed` due to purged logs | Insufficient source retention | Do not blindly restart; assess snapshot rebuild |
+| Single hot table lags | PK/indexes, target conflicts/locks | Tune target, isolate writer contention |
+| Lag spikes after DDL | Schema mismatch/unsupported ops | Freeze DDL, inspect precheck/task errors |
+| Source CPU spikes during full load | Full copy too aggressive | Throttle full load RPS, run off-peak, add headroom |
+| Rows wrong despite low lag | Mappings, triggers, PKs, cascades, type conversion | Data verification + business reconciliation |
+| App errors after switching to target | Target missing accounts/schema/endpoint/permissions | Restore source route, fix target, re-verify |
 
-## 11. Giới hạn độ trễ bằng backpressure, throttling và binlog headroom
+## 11. Bounding Lag with Backpressure, Throttling, and Binlog Headroom
 
-Độ trễ không phải nút bấm có thể đặt `latency=0`. Nó là kết quả của **tốc độ dữ liệu phát sinh, pipeline capacity và thời gian hệ thống bị ngắt**.
+Lag is not a knob you set to `latency=0`. It is the outcome of **data generation rate, pipeline capacity, and outage duration**.
 
-### 11.1. Tốc độ catch-up
+### 11.1. Catch-Up Rate
 
-Giả sử backlog hiện có 2.000.000 changed rows; sau khi mở rộng destination, source sinh 4.000 rows/s, đích apply 9.000 rows/s:
+Suppose the backlog currently holds 2,000,000 changed rows; after scaling the destination, the source generates 4,000 rows/s while the target applies 9,000 rows/s:
 
 ```text
 Net catch-up rate = 9000 - 4000 = 5000 rows/s
-Estimated drain time = 2,000,000 / 5,000 = 400s (~6 phút 40 giây)
+Estimated drain time = 2,000,000 / 5,000 = 400s (~6 min 40 sec)
 ```
 
-Con số chỉ để lập capacity budget. Thực tế `RPS` có thể biến động mạnh bởi row size, transactions/DDL, network và retries; kiểm chứng bằng metric thực và cộng thêm margin trước cutover.
+These numbers serve only for capacity budgeting. Real `RPS` swings heavily with row widths, transactions/DDL, network jitter, and retries; validate with live metrics and add margin before cutover.
 
-### 11.2. Binlog headroom
+### 11.2. Binlog Headroom
 
-Nếu source chỉ giữ **24 giờ binlog**, DTS ngừng hơn 24 giờ có nguy cơ mất điểm đọc. Khi full stage chạy dài, cần giữ logs lâu hơn, ví dụ **ít nhất 7 ngày** trong các MySQL full+incremental scenarios tài liệu DTS nêu. Nhưng retention phải bù được cả:
+If the source retains only **24 hours of binlogs**, a DTS outage exceeding 24 hours risks losing the read position. During long full loads, retain logs longer—such as **at least 7 days** for MySQL full+incremental scenarios cited in DTS docs. Retention must cover:
 
 ```text
 Required_retention > expected_full_duration
@@ -453,53 +453,53 @@ Required_retention > expected_full_duration
                     + operational_safety_margin
 ```
 
-Đây là phương pháp lập kế hoạch, không phải quy tắc API chính thức. Cần xem dung lượng binlog/storage phát sinh: tăng retention bảo vệ CDC nhưng có thể tăng phí storage/source disk pressure. Bật alert **log headroom**, không chờ đến khi có lỗi `binlog not found`.
+This is a planning formula, not an official API rule. Watch resulting binlog/storage growth: longer retention protects CDC yet increases storage costs and source disk usage. Enable **log headroom** alerts rather than waiting for a `binlog not found` crash.
 
-### 11.3. Khi nào throttle và khi nào scale?
+### 11.3. When to Throttle vs. Scale?
 
-| Tình huống | Biện pháp ưu tiên | Trade-off |
+| Situation | Preferred Action | Trade-Off |
 | --- | --- | --- |
-| Full copy làm OLTP chậm | Giảm full RPS/MBps hoặc dời off-peak | Snapshot kéo dài; tăng log backlog |
-| Destination quá tải | Tăng capacity/giảm workloads khác | Tốn phí, cần maintenance |
-| DTS instance đạt class limit | Chọn higher class/DU nếu hỗ trợ | Tăng DTS phí |
-| Cross-region bandwidth tắc | Đánh giá network/region plan | Có phí traffic, không đổi locality miễn phí |
-| Backlog đã lớn nhưng source nhẹ | Tăng apply throughput, bảo vệ destination | Có thể làm đích lag/locks nếu quá nhanh |
-| Source rate burst không kiểm soát | Source producer rate limit/batch nhỏ hơn | Phải cân nhắc ảnh hưởng nghiệp vụ |
+| Full copy slows OLTP | Lower full RPS/MBps or move off-peak | Extends snapshot; grows log backlog |
+| Target overloaded | Scale capacity / reduce competing workloads | Costs money, needs maintenance |
+| DTS hits class limit | Upgrade class/DU if supported | Higher DTS fee |
+| Cross-region bandwidth congested | Review network/region topology | Traffic costs; locality isn’t free |
+| Large backlog while source is quiet | Boost apply throughput, protect destination | May cause target lag/locks if too fast |
+| Uncontrolled source rate bursts | Rate-limit source producers / shrink batches | Must weigh business impact |
 
-Không có lý do để tăng tốc DTS đến mức khiến **RDS Production mất SLO checkout**. Đặt cả **source health** và **target freshness** vào quyết định.
+Never crank DTS speed to the point where **Production RDS misses checkout SLOs**. Factor both **source health** and **target freshness** into decisions.
 
-## 12. Data verification: lag thấp chưa đủ chứng minh dữ liệu đúng
+## 12. Data Verification: Low Lag Does Not Prove Data Accuracy
 
-Theo tài liệu DTS **12/10/2026**, có thể cấu hình **schema verification, full data verification và incremental data verification**, trong task hoặc dưới dạng verification task tùy mode được hỗ trợ.
+Per **2026-10-12** DTS documentation, you can configure **schema verification, full data verification, and incremental data verification**, inside a task or as a dedicated verification task depending on supported modes.
 
-### 12.1. Ba phương pháp
+### 12.1. Three Methods
 
-| Kiểu | Kiểm tra | Giới hạn quan trọng |
+| Type | Checks | Critical Limitation |
 | --- | --- | --- |
-| **Schema verification** | Tên bảng/cột, types/structure theo phạm vi hỗ trợ | Có thể báo khác khi hidden columns/field mappings |
-| **Full data verification** | Full row count hoặc **field validation by sampling** | Có phí/đọc nguồn, không phải luôn so mọi byte |
-| **Incremental verification** | Các changes đã xảy ra trong incremental window | Không phát hiện mọi chỉnh sửa thủ công trực tiếp ở đích |
+| **Schema verification** | Table/column names, types/structure within supported scope | Can report diffs on hidden columns/field mappings |
+| **Full data verification** | Full row count or **field validation by sampling** | Incurs cost/source reads; doesn’t always compare every byte |
+| **Incremental verification** | Changes occurring inside the incremental window | Does not catch manual edits made directly on the target |
 
-Với full verification, tài liệu nêu **row-count verification** không kiểm tra giá trị từng field; **full-field validation by row sampling** so các cột ở các rows được chọn, thường chọn tỷ lệ 10–100% theo task. **Một kết quả row count bằng nhau không chứng minh từng row giống nhau**.
+For full verification, docs state **row-count verification** skips field values; **full-field validation by row sampling** compares columns across sampled rows, typically 10–100% per task. **Matching row counts do not prove individual rows match.**
 
-### 12.2. Các giới hạn dễ quên
+### 12.2. Easily Forgotten Limitations
 
-- Một bảng hơn **10.000 rows không có PK/unique index** có thể bị bỏ qua trong full verification.
-- Incremental verification yêu cầu PK/unique key để định danh rows.
-- Full verification và incremental verification **độc lập**, có thể bắt đầu khi replication lag về zero lần đầu tùy task type.
-- Với external filters, column mappings, ETL changes hoặc một số network/edition, kết quả có thể khác và có mode không hỗ trợ.
-- Verification có thể **tăng CPU/IO** của source và destination. Cấu hình **rate limit RPS/MBps** và chạy off-peak.
-- Một số verification tasks vẫn **bị tính phí khi paused**, nên cần kiểm tra billing/lifecycle.
-- Data verification **không thay business reconciliation**: một đích có payment status mới nhưng logic tính doanh thu sai vẫn có thể row-equal ở một tầng khác.
+- Tables over **10,000 rows lacking a PK/unique index** can be skipped in full verification.
+- Incremental verification requires a PK/unique key to identify rows.
+- Full and incremental verification run **independently**, starting when replication lag first hits zero depending on task type.
+- External filters, column mappings, ETL transforms, or certain networks/editions can alter results or lack mode support.
+- Verification can **raise CPU/IO** on source and destination. Configure **RPS/MBps rate limits** and run off-peak.
+- Some verification tasks **continue billing while paused**, so track billing/lifecycle.
+- Data verification **does not replace business reconciliation**: a target having updated payment statuses while revenue calculations break can still look row-equal at one layer.
 
-### 12.3. Kiểm chứng nghiệp vụ song song
+### 12.3. Parallel Business Reconciliation
 
-Với Orders:
+For Orders:
 
 ```sql
--- Chạy ở nguồn và đích với cùng cutoff/transaction consistency.
--- Không dùng một COUNT tại hai thời điểm khác nhau khi source vẫn ghi
--- rồi kết luận chênh lệch nhất thời là mất dữ liệu.
+-- Run on source and target at the same cutoff/transaction consistency.
+-- Never run a single COUNT at two different times while the source receives writes
+-- and conclude a transient delta is data loss.
 SELECT COUNT(*) AS n_orders
 FROM orders
 WHERE created_at >= '2026-11-28 00:00:00'
@@ -513,9 +513,9 @@ WHERE status='PAID'
 GROUP BY currency;
 ```
 
-Đây là ví dụ cho dữ liệu đã xác định timezone và schema; **tổng doanh thu không được trộn VND/USD**. Nếu source có writes liên tục, nên dùng DTS verification, consistent snapshots hoặc một **frozen cutoff/watermark** để so sánh. Kiểm tra count/hash theo PK ranges và sample rows với cùng normalization, bao gồm `NULL`, `DECIMAL`, timezone, Unicode, BLOB.
+This assumes confirmed timezones and schemas; **never sum VND and USD together**. When writes are active, use DTS verification, consistent snapshots, or a **frozen cutoff/watermark** for comparison. Check counts/hashes by PK ranges and sample rows under identical normalization (`NULL`, `DECIMAL`, timezone, Unicode, BLOB).
 
-### 12.4. Verification gate trước cutover
+### 12.4. Pre-Cutover Verification Gate
 
 ```text
 GATE 1: Full load completed; incremental healthy
@@ -526,43 +526,43 @@ GATE 5: Latency below cutover threshold for sustained window
 GATE 6: Source logs/backup still available; rollback plan approved
 ```
 
-Không dùng nút `Ignore Error` để đi qua verification failures nếu chưa có documented business acceptance. Một số conflicts hay differences có thể do transforms/filtering được thiết kế, nhưng phải có **mapping contract** và báo cáo giải thích.
+Never click `Ignore Error` to bypass verification failures without documented business sign-off. Some conflicts or differences come from intentional transforms/filters, yet require a **mapping contract** and explanatory report.
 
-## 13. Schema drift, DDL và kiểu dữ liệu không tương thích
+## 13. Schema Drift, DDL, and Incompatible Data Types
 
-CDC không chỉ chuyển DML. Ứng dụng Production vẫn phát hành code và **ALTER TABLE**; nếu source đổi schema khi DTS chưa xử lý tương ứng, pipeline có thể lỗi, bỏ cột hoặc ghi sai dữ liệu.
+CDC moves more than DML. Production apps still deploy code and **`ALTER TABLE`** statements; if the source alters schema without compatible DTS handling, the pipeline can crash, drop columns, or write corrupted values.
 
-### 13.1. Phân biệt thay đổi có thể và không thể tương thích
+### 13.1. Compatible vs. Incompatible Changes
 
-| Thay đổi | Rủi ro trong migration | Kiểm soát |
+| Change | Migration Risk | Control |
 | --- | --- | --- |
-| Thêm cột nullable/default | Target chưa có column, mapping khác | Versioned schema migration & verification |
-| Rename cột/bảng | DTS object mapping còn tên cũ | Plan DDL cutover và update selected objects |
-| Đổi `VARCHAR` → `DECIMAL` | Cast/truncation, dữ liệu sai kiểu | Test conversion bằng sample và strict mode |
-| Đổi collation/charset | Unicode/case-sensitive join behavior khác | Compatibility test và text hash normalization |
-| Thay PK/UNIQUE | UPDATE/DELETE không định danh đúng | Freeze DDL, migration script và re-precheck |
-| Triggers/foreign-key cascades | Side effects khác ở đích | Test semantics, kiểm tra DTS constraints |
-| Partitioning/large objects | Performance và SQL support khác | Table-by-table plan, sample verification |
+| Add nullable/default column | Target lacks column, mapping differs | Versioned schema migration & verification |
+| Rename column/table | DTS object mapping retains old name | Plan DDL cutover and update selected objects |
+| Change `VARCHAR` → `DECIMAL` | Cast/truncation, malformed values | Test conversion on samples in strict mode |
+| Change collation/charset | Unicode/case-sensitive join behavior shifts | Compatibility test and text hash normalization |
+| Alter PK/UNIQUE | UPDATE/DELETE fails to locate rows | Freeze DDL, migration scripts, and re-precheck |
+| Triggers/foreign-key cascades | Divergent target side effects | Test semantics, inspect DTS constraints |
+| Partitioning/large objects | Differing performance and SQL support | Table-by-table plan, sample verification |
 
-Tài liệu DTS MySQL synchronization nêu trong **full/incremental synchronization**, DTS có thể tạm **vô hiệu hóa foreign-key checks/cascade operations ở session**. Vì vậy source sử dụng `ON DELETE CASCADE` có thể gây khác biệt nếu CDC không mang đủ child-row semantics theo trường hợp hỗ trợ. **Không mặc định dữ liệu sẽ nhất quán chỉ vì khai báo FK giống nhau ở đích**; phải test cascade operations và document constraint behavior.
+DTS MySQL synchronization docs note that during **full/incremental synchronization**, DTS may temporarily **disable session foreign-key checks/cascade operations**. Thus a source using `ON DELETE CASCADE` can diverge if CDC does not propagate child-row semantics under that scenario. **Never assume data stays consistent merely because target FK definitions match**; test cascade behavior and document constraint handling.
 
-### 13.2. Freeze DDL ở giai đoạn nhạy cảm
+### 13.2. Freeze DDL During Sensitive Phases
 
-Với MySQL migration, tài liệu chính thức khuyến cáo **không thực hiện DDL trong schema/full stage**. Trong incremental stage, supported DDL operations phụ thuộc source/dest pair; danh sách hỗ trợ không bảo đảm tất cả online DDL, custom SQL, triggers, routine privileges đều giống nhau.
+For MySQL migration, official docs advise **against executing DDL during schema/full stages**. During the incremental stage, supported DDL operations depend on the source/dest pair; support lists do not guarantee identical behavior for all online DDL, custom SQL, triggers, and routine privileges.
 
-Lập một **schema change freeze window**, so khớp migrations trên CI/CD, rà MaxCompute/analytics consumers nếu có. Nếu bắt buộc deploy DDL, cần change review, staging rehearsal, kiểm tra DTS task health và khả năng replay/backfill.
+Establish a **schema change freeze window**, audit CI/CD migrations, and review MaxCompute/analytics consumers if any. When DDL deployment is unavoidable, enforce change review, staging rehearsals, DTS health checks, and replay/backfill readiness.
 
-### 13.3. Rename/mapping và data ownership
+### 13.3. Renaming/Mapping and Data Ownership
 
-DTS cho phép chọn **database/table/column objects** và một số mapping. Nhưng mapping một bảng sang tên khác không tự hợp nhất schema semantics; conflict handling `Ignore Errors and Proceed` có thể bỏ qua rows có duplicate PK. Dùng mode này mà không reconciliation có thể gây mất dữ liệu một cách âm thầm.
+DTS supports selecting **database/table/column objects** and certain mappings. However, mapping a table to a different name does not automatically reconcile schema semantics; conflict handling via `Ignore Errors and Proceed` can silently skip rows with duplicate PKs. Using that mode without reconciliation risks silent data loss.
 
-Không nên chỉnh đích bằng tay trong khi source vẫn là authoritative writer. Mọi sửa chữa thiếu dữ liệu tại đích cần có runbook để tránh bị log apply sau đó ghi đè.
+Never hand-edit the destination while the source remains the authoritative writer. Any missing-data repair on the target needs a runbook so incoming log apply does not overwrite it later.
 
-## 14. Những lỗi khiến đồng bộ không an toàn dù task không Failed
+## 14. Failures That Make Sync Unsafe Even When the Task Has Not Failed
 
-### 14.1. Hai nơi cùng ghi (split-brain)
+### 14.1. Dual Writers (Split-Brain)
 
-Nếu cả source và destination cùng chấp nhận writes trong thời gian DTS migration một chiều:
+If both source and destination accept writes during a one-way DTS migration:
 
 ```text
 Source update order 1001 -> PAID
@@ -570,29 +570,29 @@ Destination update order 1001 -> CANCELLED
 DTS applies source change -> destination PAID (overwrites CANCELLED)
 ```
 
-Đây không phải “active-active replication” mà là **xung đột nghiệp vụ**. Chỉ có một authoritative writer trước cutover. Đích chỉ được test bằng queries/controlled synthetic data ở namespace tách biệt, không nhận production writes độc lập cho tới khi đã hoàn tất chuyển quyền ghi.
+This is not “active-active replication”—it is a **business conflict**. Only one authoritative writer exists before cutover. The destination may only be tested with read queries or isolated synthetic data, never independent production writes until write ownership shifts cleanly.
 
-### 14.2. DTS tự retry task sau sự cố
+### 14.2. DTS Auto-Retrying Tasks After Failure
 
-Trong một số migration scenarios, DTS có cơ chế **automatic retry failed task** kéo dài tới bảy ngày theo tài liệu. Sau khi cutover, nếu không **stop/release task** hoặc thu hồi DTS write permission ở đích, một task tự phục hồi có thể **ghi thay dữ liệu mới trên đích bằng dữ liệu cũ từ nguồn**. Vì vậy dừng/giải phóng DTS migration task là bước **bắt buộc** trong kế hoạch handoff.
+In certain migration scenarios, DTS includes **automatic failed-task retry** lasting up to seven days per documentation. Post-cutover, if you fail to **stop/release the task** or revoke DTS write privileges on the destination, a self-recovering task can **overwrite new target data with stale source changes**. Stopping/releasing the DTS migration task is therefore **mandatory** in the handoff plan.
 
-### 14.3. Full copy chậm vì bảng không PK
+### 14.3. Slow Full Copies Due to PK-Less Tables
 
-Không có PK/unique key có thể khiến full migration kém hiệu quả hoặc verification bị bỏ qua. Cần kiểm tra bảng, xây kế hoạch thêm khóa hoặc alternative replication strategy với business owner. Không tự đặt surrogate key lên dữ liệu lịch sử sai/đã có duplicates mà chưa kiểm chứng semantics.
+Missing PK/unique keys degrade full migration efficiency and skip verification. Inspect tables and work with the business owner on adding keys or alternative replication strategies. Never slap surrogate keys onto dirty/duplicate historical data without verifying semantics.
 
-### 14.4. Source idle làm lag hiển thị tăng
+### 14.4. Idle Sources Making Displayed Lag Climb
 
-Khi source không có DML, timestamp change cuối cùng có thể cũ, gây **lag metric dao động** dù không có backlog. Tài liệu DTS mô tả heartbeat table cập nhật định kỳ ở một số **self-managed MySQL** scenarios để hỗ trợ phép đo. Chỉ tạo heartbeat khi connector/doc cho phép và có quyền; heartbeat không được lẫn với dữ liệu nghiệp vụ hoặc gây chi phí/lock không cần thiết.
+When a source sees zero DML, the timestamp of the last change ages, causing **displayed lag metrics to drift** even with zero backlog. DTS docs mention periodic heartbeat-table updates in some **self-managed MySQL** scenarios to aid measurement. Enable heartbeats only when permitted by the connector/doc and authorized; never mix heartbeats with business data or introduce unnecessary lock/cost overhead.
 
-### 14.5. Xóa nhầm bảng nội bộ DTS
+### 14.5. Accidentally Deleting Internal DTS Tables
 
-DTS có thể tạo bảng checkpoint `increment_trx` trên destination trong một số kiểu incremental migration. **Không xóa hoặc truncate bảng này** khi task đang chạy; làm vậy có thể khiến task thất bại hoặc mất điểm resume. Các bảng metadata khác phụ thuộc version, nên cần hỏi hỗ trợ khi nghi là object nội bộ.
+DTS may create an `increment_trx` checkpoint table on the destination in certain incremental migrations. **Never drop or truncate this table** while the task runs; doing so can crash the task or destroy its resume point. Other metadata tables vary by version—consult support before touching suspected internal objects.
 
-## 15. Cutover ít gián đoạn từ RDS MySQL sang PolarDB/RDS
+## 15. Low-Disruption Cutover from RDS MySQL to PolarDB/RDS
 
-Mục tiêu của cutover là chuyển **single writer** từ nguồn sang đích khi full load hoàn tất, backlog CDC đã được áp dụng và business validation đạt.
+Cutover transfers **single-writer** ownership from source to destination once full load finishes, the CDC backlog drains, and business validation passes.
 
-### 15.1. Timeline minh họa
+### 15.1. Illustrative Timeline
 
 ```mermaid
 sequenceDiagram
@@ -614,39 +614,39 @@ sequenceDiagram
     Ops->>DTS: Stop/release migration task after approval
 ```
 
-### 15.2. Checklist trước cutover
+### 15.2. Pre-Cutover Checklist
 
-1. Đã test ứng dụng với engine version, SQL mode, charset, collation và driver của đích.
-2. Đích có storage/CPU/IO và **connection capacity** đủ tải cao điểm; indexes/permissions/SSL/VPC/whitelist đã hoàn thiện.
-3. DTS full stage completed, incremental khỏe, log retention đủ; **data verification và business reconciliation PASS**.
-4. Có maintenance window, người duyệt, feature flag/traffic switch, TTL DNS/connection pool restart plan.
-5. Có source backup/PITR và lịch giữ nguồn read-only, rõ ai chịu trách nhiệm rollback dữ liệu sau khi đích nhận writes.
-6. Có idempotency key cho checkout/payment vì transaction commit có thể mơ hồ khi connection reset.
+1. Application tested against target engine version, SQL mode, charset, collation, and driver.
+2. Target holds enough storage/CPU/IO and **connection capacity** for peak load; indexes/permissions/SSL/VPC/whitelists finalized.
+3. DTS full stage completed, incremental healthy, log retention sufficient; **data verification and business reconciliation PASSED**.
+4. Maintenance window, approvers, feature flag/traffic switch, DNS TTL/connection pool restart plan ready.
+5. Source backup/PITR and read-only retention schedule ready, with clear ownership for data rollback if the target accepts writes.
+6. Idempotency keys in place for checkout/payment in case connection resets make transaction commits ambiguous.
 
-### 15.3. Freeze và chuyển quyền ghi
+### 15.3. Freezing and Transferring Write Authority
 
-1. Bật maintenance mode hoặc pause write traffic upstream; **đợi transactions đang chạy hoàn tất**.
-2. Ghi **final source high watermark** / một business commit marker đã được xác nhận.
-3. Đợi DTS apply tới mốc này; so row counts/critical sums và replication lag nhiều mẫu liên tiếp.
-4. Đổi app DB endpoint/secret/connection pool theo deployment đã phê duyệt; khởi tạo service và smoke tests.
-5. Chỉ mở writes ở **destination** khi chắc chắn source không còn writer; không để hai môi trường cùng nhận thanh toán.
-6. Sau giai đoạn theo dõi thành công, **stop/release DTS migration** hoặc revoke write privilege của DTS trên đích đúng quy trình để tránh replay cũ.
+1. Enable maintenance mode or pause upstream write traffic; **wait for in-flight transactions to finish**.
+2. Record the **final source high watermark** or a verified business commit marker.
+3. Wait for DTS to apply through that watermark; verify row counts/critical sums and consecutive low replication lag samples.
+4. Switch app DB endpoint/secrets/connection pools via the approved deployment; boot services and run smoke tests.
+5. Open writes on the **destination** only after confirming zero source writers remain; never let two environments process payments concurrently.
+6. After a clean observation window, **stop/release the DTS migration** or revoke DTS write rights on the target per runbook to prevent stale replay.
 
-**RPO=0 chỉ có thể được đánh giá** nếu không có writes sau final watermark ở source và mọi change trước đó đã được xác minh ở đích; “lag hiển thị 0 ms” một lần không đủ để cam kết không mất dữ liệu.
+**RPO=0 can only be claimed** when zero writes occur after the final source watermark and all prior changes are verified at the destination; seeing “0 ms lag” once does not guarantee zero data loss.
 
-### 15.4. Rollback không phải chỉ đổi hostname
+### 15.4. Rollback Is Not Just Changing a Hostname
 
-Sau khi destination đã nhận writes mới, chuyển ngược về source cũ sẽ **mất hoặc đảo chiều những transaction mới** nếu không có reverse sync/reconciliation. Phương án:
+Once the destination accepts new writes, pointing back to the old source **drops or reverses recent transactions** without reverse sync/reconciliation. Options:
 
-- **Trước khi mở writes ở đích:** có thể chuyển kết nối về nguồn nếu chưa mất consistency/đã xác minh write freeze.
-- **Sau khi mở writes ở đích:** cần plan reverse CDC hoặc business reconciliation, controlled source promotion theo quy trình và chính sách data-loss/compensation đã duyệt.
-- Với payment, refund, inventory, audit, không “xóa dữ liệu đích để làm lại” nếu đã có giao dịch thật chưa được đồng bộ ngược.
+- **Before opening target writes:** switch connections back to source if consistency holds and write freeze was verified.
+- **After opening target writes:** use a reverse CDC plan or business reconciliation, controlled source promotion per runbook, and an approved data-loss/compensation policy.
+- For payments, refunds, inventory, and audits, never “wipe the target and retry” once real transactions have committed without reverse sync.
 
-Ghi rõ **point of no simple rollback** trong cutover checklist, không để operator giả định undo được việc đã chuyển dữ liệu chỉ bằng một DNS record.
+Explicitly mark the **point of no simple rollback** in the cutover checklist so no operator assumes a DNS flip undoes committed data shifts.
 
-## 16. CDC phục vụ phân tích: data subscription, DataWorks và sink-specific semantics
+## 16. CDC for Analytics: Data Subscription, DataWorks, and Sink Semantics
 
-Không phải mọi trường hợp CDC đều để **thay database giao dịch**. Nhiều hệ thống dùng CDC để đẩy thay đổi vào warehouse hoặc dịch vụ tìm kiếm gần thời gian thực. Với Orders, kiến trúc có thể là:
+Not every CDC pipeline aims to **replace an OLTP database**. Many teams use CDC to stream changes into warehouses or near-real-time search services. For Orders, an architecture might look like:
 
 ```mermaid
 flowchart LR
@@ -659,22 +659,22 @@ flowchart LR
     DW --> BI["Hologres / BI"]
 ```
 
-Đây là **kiến trúc tham khảo**, không có nghĩa DTS data subscription tự ghi sang bất kỳ queue, DataWorks hay MaxCompute nào. Cần chọn **cặp source–destination DTS hỗ trợ**; nếu consumer tùy biến, ứng dụng phải vận hành buffer, schema conversion, offset và target writes.
+This is a **reference architecture**, not a claim that DTS data subscription writes directly to arbitrary queues, DataWorks, or MaxCompute. Choose a **DTS-supported source–destination pair**; with custom consumers, the application operates buffers, schema conversions, offsets, and target writes.
 
-### 16.1. Những điểm khác biệt với migration
+### 16.1. Differences from Migration
 
-| Thuộc tính | Migration sang DB tương thích | CDC sang warehouse |
+| Attribute | Migration to Compatible DB | CDC to Warehouse |
 | --- | --- | --- |
-| Mục tiêu | Chuyển authoritative writer | Xây dữ liệu phân tích/serving |
-| Cấu trúc đích | Thường gần schema nguồn | Có thể đổi grain, partition, denormalize |
-| DELETE | Phải phản ánh xóa đúng row | Có thể cần tombstone hoặc lịch sử SCD |
-| UPDATE nhiều lần | Giá trị mới nhất | SCD/history event hay current snapshot tùy contract |
-| Transaction | Giữ semantic OLTP trong source/dest pair | Consumer phải định nghĩa transaction boundary |
-| End-to-end freshness | Gần cutover và app health | DTS lag + ETL lag + materialization + BI cache |
-| Error handling | DTS task error, target conflict | Dead-letter/quarantine, replay theo event ID |
-| Retention | Source binlog và task checkpoint | Cả source binlog, DTS subscription window và downstream event log |
+| Goal | Move authoritative writer | Build analytical/serving data |
+| Target structure | Usually mirrors source schema | May change grain, partitioning, denormalization |
+| DELETE | Must delete exact row | May require tombstones or SCD history |
+| Repeated UPDATEs | Latest value | SCD/history events vs. current snapshot per contract |
+| Transactions | Preserves OLTP semantics in pair | Consumer must reconstruct transaction boundaries |
+| End-to-end freshness | Tied to cutover and app health | DTS lag + ETL lag + materialization + BI cache |
+| Error handling | DTS task errors, target conflicts | Dead-letter/quarantine, replay by event ID |
+| Retention | Source binlog and task checkpoint | Source binlog, DTS subscription window, and downstream event log |
 
-### 16.2. Bảng event contract mẫu
+### 16.2. Sample Event Contract
 
 ```json
 {
@@ -692,9 +692,9 @@ flowchart LR
 }
 ```
 
-Đây là **envelope do ứng dụng tự chuẩn hóa**, **không phải JSON chính thức do mọi DTS connector phát ra**. Các trường `transactionId`, `before`, `after`, source offset có thể không sẵn ở mọi source/mode. Không xây business correctness phụ thuộc trường mà connector không cam kết cung cấp.
+This is an **application-standardized envelope**, **not an official JSON schema emitted by every DTS connector**. Fields such as `transactionId`, `before`, `after`, and source offset may be unavailable across certain sources/modes. Never hinge business correctness on fields a connector does not guarantee.
 
-### 16.3. Consumer có checkpoint đúng
+### 16.3. Proper Consumer Checkpointing
 
 ```text
 receive change event E with source offset O
@@ -707,20 +707,20 @@ if consumer crashes before ack:
   -> E may be delivered again; same idempotency key avoids duplicate effect
 ```
 
-Nếu ack offset **trước** khi sink commit, crash ở giữa có thể làm **mất event**. Nếu commit sink rồi crash trước ack, event có thể **được gửi lại**, do đó idempotency là bắt buộc. Khi subscription retention hết, replay từ offset cũ không còn khả thi; phải backfill/re-snapshot hoặc dùng durable event-log storage tùy kiến trúc.
+Acking offset `O` **before** sink commit risks **losing the event** on a mid-flight crash. Committing the sink then crashing before ack causes **redelivery**, making idempotency mandatory. Once subscription retention expires, replaying old offsets becomes impossible; backfill/re-snapshot or add durable event-log storage depending on architecture.
 
-### 16.4. Chất lượng dữ liệu và quyền xóa
+### 16.4. Data Quality and Right to Erasure
 
-CDC xử lý `DELETE` và privacy delete requests phải truyền xuyên các tầng. Nếu nguồn xóa PII nhưng warehouse chỉ append snapshots mãi mãi, hệ thống có nguy cơ không đáp ứng data lifecycle/privacy policy. Thiết kế retention, tombstone, data subject lookup/masking và sự kiện xóa theo phương án quản trị dữ liệu đã duyệt.
+CDC must propagate `DELETE`s and privacy-deletion requests across layers. If the source purges PII while the warehouse appends snapshots indefinitely, you risk violating data-lifecycle/privacy policies. Design retention, tombstones, data-subject lookup/masking, and delete events per approved governance policies.
 
-## 17. Mạng, RAM, quyền database và bảo vệ dữ liệu trong quá trình di chuyển
+## 17. Network, RAM, Database Privileges, and Protecting Data in Transit
 
-### 17.1. Mô hình tối thiểu
+### 17.1. Minimal Model
 
 ```text
 Alibaba Cloud account/project
   |
-  +-- VPC Source: RDS/PolarDB private endpoint
+  +-- Source VPC: RDS/PolarDB private endpoint
   |        |
   |        +-- dts_source_user (read/log privileges)
   |
@@ -729,40 +729,40 @@ Alibaba Cloud account/project
   |        +-- RAM control plane / service linkage authorization
   |        +-- Secure source/destination network path
   |
-  +-- VPC Destination: PolarDB/RDS private endpoint
+  +-- Destination VPC: PolarDB/RDS private endpoint
            |
            +-- dts_sink_user (schema/DML as required)
            +-- app_orders_user (after cutover)
 ```
 
-Tùy Region, endpoint type và source–destination pair, DTS có thể truy cập qua Alibaba Cloud instance network, VPC, CEN, VPN, Express Connect hoặc private/public routes được hỗ trợ. Nếu dùng external/self-managed source, phải cấu hình connectivity và IP/CIDR whitelist chính xác.
+Depending on Region, endpoint type, and source–destination pair, DTS connects via Alibaba Cloud instance networking, VPC, CEN, VPN, Express Connect, or supported private/public routes. With external/self-managed sources, configure connectivity and IP/CIDR whitelists accurately.
 
-### 17.2. Các lớp quyền
+### 17.2. Permission Layers
 
-| Lớp | Cấp quyền đúng | Không nên làm |
+| Layer | Proper Grant | What to Avoid |
 | --- | --- | --- |
-| RAM/API | Tạo/sửa DTS task, xem trạng thái, whitelist theo vai trò | Runtime service có quyền xóa mọi DTS/RDS |
-| Source DB | SELECT + binlog/replication/metadata cần cho task | Dùng tài khoản root lâu dài |
-| Destination DB | DDL/DML tương ứng migration/sync phases | Cho DTS quyền admin vĩnh viễn sau cutover |
-| Network | DTS CIDR cụ thể/SG và private routes | `0.0.0.0/0` cho MySQL 3306 |
-| Secret lifecycle | Secrets Manager/managed credential và rotation plan | Hardcode password trong job definitions/screenshots |
-| Encryption | SSL/TLS/secure network theo endpoint | Tắt verification để “đơn giản cho kịp cutover” |
-| Governance/audit | Change approval, logs, verification reports | Export raw PII ra laptop/ticket công khai |
+| RAM/API | Create/edit DTS tasks, view status, manage whitelists by role | Runtime service allowed to delete all DTS/RDS |
+| Source DB | SELECT + binlog/replication/metadata needed for task | Long-lived root account |
+| Destination DB | DDL/DML matching migration/sync phases | Permanent admin rights for DTS post-cutover |
+| Network | Specific DTS CIDRs/SGs and private routes | `0.0.0.0/0` on MySQL 3306 |
+| Secret lifecycle | Secrets Manager/managed credentials with rotation plan | Hardcoded passwords in job configs/screenshots |
+| Encryption | SSL/TLS/secure network per endpoint | Disabling verification to “make cutover faster” |
+| Governance/audit | Change approvals, logs, verification reports | Exporting raw PII to laptops/public tickets |
 
-DTS có thể tự thêm CIDRs máy chủ của nó vào source/dest whitelist theo một số đường kết nối. Tài liệu DTS cảnh báo việc này tạo bề mặt truy cập cần kiểm soát: chỉ dùng các CIDRs cần thiết, kiểm tra lại sau migration, không để public endpoint/whitelist mở vô thời hạn.
+DTS may automatically insert its server CIDRs into source/dest whitelists on certain connection paths. DTS docs warn this expands network exposure: allow only required CIDRs, audit post-migration, and never leave public endpoints/whitelists open indefinitely.
 
-### 17.3. Data minimization trong migration
+### 17.3. Data Minimization During Migration
 
-Nếu chỉ cần cột `order_id`, `status`, `amount` cho phân tích, không tự chuyển mọi `customer_phone`, `identity_number`, token hoặc raw payment payload. DTS hỗ trợ chọn object ở một số cấp schema/table/column và filtering theo connector; kiểm tra row/filter semantics trước khi dùng. **Việc loại PII khỏi bản sao phân tích giảm rủi ro và chi phí**, nhưng không dùng filter cột cho migration giao dịch nếu làm mất logic ứng dụng.
+If analytics needs only `order_id`, `status`, and `amount`, avoid shipping `customer_phone`, `identity_number`, tokens, or raw payment payloads. DTS supports schema/table/column selection and filtering depending on the connector; verify row/filter semantics before using. **Excluding PII from analytics copies cuts risk and cost**, though never filter columns out of an OLTP migration if application logic breaks.
 
-Đối với dữ liệu nhạy cảm: mã hóa trên đường truyền và tại nơi lưu, KMS/secret rotation, chính sách Region/data residency, retention, quyền download/export và audit. Đừng dùng sample production data chưa ẩn danh trong lab.
+For sensitive data: encrypt in transit and at rest, rotate KMS/secrets, enforce Region/data-residency rules, retention, export permissions, and audit trails. Never put un-anonymized production samples into labs.
 
-### 17.4. Quản trị thay đổi schema và quyền
+### 17.4. Governing Schema and Permission Changes
 
-Trước khi bật task, lưu **migration manifest**:
+Before starting a task, store a **migration manifest**:
 
 ```yaml
-# Mẫu ghi chép thao tác, KHÔNG phải DTS API config có thể apply.
+# Operational tracking template; NOT an executable DTS API config.
 migrationId: orders-move-20261129
 source: rds-orders
 destination: polardb-orders
@@ -781,65 +781,65 @@ dataVerification: required
 rollbackPlan: reviewed
 ```
 
-Manifest là tài liệu review, không chứa password. Với source/dest pair khác, cập nhật phạm vi hỗ trợ DTS; không copy nguyên manifest rồi coi là đã cấu hình resource thật.
+The manifest is a review artifact and holds no passwords. For different source/dest pairs, update DTS support scope; never copy a template blindly and assume live resources are configured.
 
-## 18. Vận hành: cảnh báo, runbook và đường phân cấp trách nhiệm
+## 18. Operations: Alerts, Runbooks, and Escalation Ownership
 
-### 18.1. Quan sát đa tầng
+### 18.1. Multi-Layer Observability
 
-| Nhóm | Metrics/event | Người xử lý |
+| Group | Metrics / Events | Owner |
 | --- | --- | --- |
 | DTS task | Running/Failed, stage progress, retries, lag | Data platform/SRE |
 | DTS data plane | Collect/cache/write RPS/BPS, network latency | SRE/data platform |
 | Source MySQL | CPU, IO, binlog retention/headroom, long transactions | DBA |
 | Destination DB | CPU, write latency, locks, free disk, max connections | DBA/SRE |
-| Data correctness | DTS verification differences, business reconciliation | Data owner/DBA |
+| Data correctness | DTS verification diffs, business reconciliation | Data owner/DBA |
 | Application | Checkout success/latency, read-after-write, errors | App team |
 | Security | Whitelist changes, role creation, credential expiry | Security/platform |
-| FinOps | DTS class/duration, cross-region traffic, temporary dual DB cost | Platform/Finance |
+| FinOps | DTS class/duration, cross-region traffic, dual-DB overlap | Platform/Finance |
 
-Alert nhận từ DTS verification và **CloudMonitor** có thể cần cấu hình/subscription riêng. Theo tài liệu DTS verification, thiết lập rule trong DTS **chưa đủ** nếu không đăng ký nhận thông báo qua CloudMonitor tương ứng. Kiểm thử đường alert bằng một sự kiện lab, không chỉ nhìn “đã bật”.
+Alerts from DTS verification and **CloudMonitor** may require explicit configuration/subscription. Per DTS verification docs, defining a rule inside DTS **is insufficient** without subscribing to notifications in CloudMonitor. Test alert routing with a lab event rather than assuming “enabled” works.
 
-### 18.2. Runbook mức ưu tiên
+### 18.2. Prioritized Runbook
 
-1. **Lag vượt ngưỡng nhưng task Running:** kiểm tra source rate, DTS class, target apply và network; so với SLO app/BI.
-2. **Log gần hết retention:** ưu tiên giữ nguồn logs và khôi phục xử lý; xem có cần tăng retention/source disk, không đơn giản chờ task tự hồi phục.
-3. **DTS task Failed:** đọc chính xác error code/Quick Diagnostics, kiểm tra source/failover/credentials/schema. Không reset task nếu điều đó xóa checkpoint/hở log.
-4. **Verification mismatch:** dừng cutover, lưu báo cáo chênh lệch, đối chiếu PK ranges và changes sau cutoff.
-5. **Destination quá tải:** giảm full load RPS hoặc competing workload, tăng target capacity có điều kiện; không tắt constraints mà bỏ kiểm thử.
-6. **Schema change chưa phê duyệt:** freeze DDL, cân nhắc restore schema compatibility hoặc reinitialize object theo tài liệu.
-7. **Source failover:** xác nhận DTS vẫn đọc đúng binlog topology; một số self-managed MySQL scenarios có thể fail task khi primary/replica switch.
-8. **Sau cutover bị lỗi ứng dụng:** áp dụng đường rollback/reconciliation theo giai đoạn, tránh tạo split-brain writes.
+1. **Lag exceeds threshold while task Running:** inspect source rate, DTS class, target apply, and network; compare against app/BI SLOs.
+2. **Logs nearing retention limit:** prioritize preserving source logs and restoring apply; evaluate extending retention/source disk rather than passively waiting for recovery.
+3. **DTS task Failed:** check exact error code/Quick Diagnostics, inspect source/failover/credentials/schema. Never reset a task if that wipes checkpoints and opens a log gap.
+4. **Verification mismatch:** halt cutover, save the discrepancy report, compare PK ranges and post-cutoff edits.
+5. **Target overloaded:** throttle full-load RPS or competing workloads, scale target conditionally; never strip constraints without testing.
+6. **Unapproved schema change:** freeze DDL, evaluate restoring schema compatibility or reinitializing the object per docs.
+7. **Source failover:** verify DTS tracks the new binlog topology; some self-managed MySQL tasks fail across primary/replica switches.
+8. **Post-cutover app failure:** follow phased rollback/reconciliation procedures without creating split-brain writes.
 
-### 18.3. Không nhầm task health với business readiness
+### 18.3. Never Confuse Task Health with Business Readiness
 
-Một task `Running` với `lag=0` không xác nhận:
+A `Running` task with `lag=0` does not guarantee:
 
-- Source và dest đúng cùng schema, collation, unique constraints.
-- Full dataset đã được verify mà không bị bỏ qua các bảng thiếu PK.
-- Business metrics không có duplicate.
-- Đích đã có user/grants/index/query plans để phục vụ ứng dụng.
-- Không còn writes vào source sau cutover.
+- Source and destination share identical schemas, collations, and unique constraints.
+- The full dataset was verified without skipping PK-less tables.
+- Business metrics show zero duplicates.
+- The destination holds required users/grants/indexes/query plans for the app.
+- Zero writes continue hitting the source post-cutover.
 
-Do đó báo cáo trạng thái nên có hai nhãn riêng: **Replication Health** và **Migration Business Readiness**.
+Status reports should separate **Replication Health** from **Migration Business Readiness**.
 
-## 19. FinOps: chi phí cả thời gian chạy song song lẫn dữ liệu truyền
+## 19. FinOps: Dual-Running Overhead and Data Transfer Costs
 
-Trong online migration, **nguồn và đích cùng hoạt động** trong nhiều giờ/ngày. Chi phí tổng thể không chỉ là DTS instance.
+During online migration, **both source and destination run concurrently** for hours or days. Total cost extends well beyond the DTS instance.
 
-| Thành phần | Vì sao phát sinh | Cách kiểm soát |
+| Component | Why Cost Accrues | Control |
 | --- | --- | --- |
-| DTS migration/sync instance | Instance class/DU, thời gian chạy và billing mode | Chọn class theo source delta rate và window |
-| Source DB | Full scan read IO, binlog retention, tăng log/disk | Off-peak, throttling, storage capacity |
-| Destination DB | Compute, write IO, indexes/redo, storage/logs | Right-size và tuning trước migration |
-| Dual-running databases | Giữ hai môi trường cho verification/rollback | Đặt ngày review/cleanup rõ ràng |
-| Cross-region/network | Bandwidth/transfer qua VPC/NAT/CEN/VPN, inter-region | Chọn topology và cost path phù hợp |
-| Verification task | Row sampling/full checks và incremental checks | Chọn rate limits và audit billing |
-| Monitoring/logging | CloudMonitor/SLS, metric/log retention | Chọn ngưỡng, sampling và retention |
-| Downstream CDC | Event buffer, queue/OSS, DataWorks/MaxCompute | Retention/compaction và batch policy |
-| Backfill/reinitialize | Lặp full scan, writes và job-hours | Data owner approval, avoid unnecessary resets |
+| DTS migration/sync instance | Instance class/DU, runtime, and billing mode | Size class to source delta rate and window |
+| Source DB | Full scan read IO, binlog retention, log/disk growth | Off-peak runs, throttling, storage sizing |
+| Destination DB | Compute, write IO, indexes/redo, storage/logs | Right-size and tune pre-migration |
+| Dual-running databases | Keeping both environments for verification/rollback | Set explicit review/cleanup dates |
+| Cross-region/network | VPC/NAT/CEN/VPN bandwidth/transfer, inter-region | Select cost-effective topology and path |
+| Verification task | Row sampling/full checks and incremental checks | Set rate limits and audit billing |
+| Monitoring/logging | CloudMonitor/SLS metrics/log retention | Tune thresholds, sampling, and retention |
+| Downstream CDC | Event buffers, queues/OSS, DataWorks/MaxCompute | Retention/compaction and batch policies |
+| Backfill/reinitialize | Repeated full scans, writes, job-hours | Require owner approval, avoid needless resets |
 
-### 19.1. Công thức dự toán định tính
+### 19.1. Qualitative Cost Formula
 
 ```text
 Migration_total ≈
@@ -852,47 +852,47 @@ Migration_total ≈
   + downstream_consumer_and_backfill_costs
 ```
 
-Đây là biểu thức quản lý chi phí, không phải báo giá. Pricing phụ thuộc Region, dịch vụ, instance class, RPS/data transfer và chính sách hiện hành. Không áp **RPS tối đa của Serverless DTS** làm cam kết performance hoặc công thức tuyến tính của hóa đơn.
+This is a cost-management model, not a price quote. Actual pricing depends on Region, service, instance class, RPS/data transfer, and current tariffs. Never treat **Serverless DTS max RPS** as a performance SLA or linear billing formula.
 
-### 19.2. Trade-off: tăng class hay chấp nhận backlog?
+### 19.2. Trade-Off: Upgrade Class vs. Tolerate Backlog?
 
-Ví dụ: source trung bình 5.000 row changes/s, đích chỉ xử lý 3.000/s. Giữ class nhỏ khiến backlog tăng, binlog retention rủi ro, migration kéo dài nhiều ngày (tăng dual-run cost). Tăng class có thể giảm thời gian và tổng phí nếu đích/network đủ mạnh. Ngược lại, tăng DTS class khi target IOPS đã full chỉ tăng hóa đơn mà lag không giảm. Quyết định từ **end-to-end bottleneck metrics**, không từ giá DTS một mình.
+Example: source averages 5,000 row changes/s while destination handles 3,000/s. Keeping a small class grows the backlog, risks binlog retention, and drags migration out for days (increasing dual-run costs). Upgrading the DTS class cuts duration and total cost only if destination and network handle it. Upgrading DTS when target IOPS is saturated raises the bill without shrinking lag. Decide using **end-to-end bottleneck metrics**, not DTS pricing alone.
 
-### 19.3. Cleanup sau cutover là một bước thiết kế
+### 19.3. Post-Cutover Cleanup Is a Design Step
 
-Sau thành công phải có owner và lịch xử lý:
+Assign an owner and schedule after success:
 
-- Stop/release migration task hoặc revoke DTS write account trên đích theo approval.
-- Thu hồi temporary DTS whitelist/SG rules, xóa secret cũ theo rotation policy.
-- Đóng nguồn cũ **sau** rollback window và backup/data retention approval.
-- Đóng verification task không cần thiết khi có thể (lưu ý có modes vẫn tính phí khi paused).
-- Dọn temporary storage/logs, update CMDB/asset inventory, cost tags và tài liệu endpoint.
+- Stop/release the migration task or revoke the DTS write account on target per approval.
+- Remove temporary DTS whitelist/SG rules and rotate/delete old secrets per policy.
+- Decommission the old source **after** the rollback window and backup/data retention approvals expire.
+- Close unneeded verification tasks where possible (remembering paused modes can still bill).
+- Clean temporary storage/logs; update CMDB/asset inventory, cost tags, and endpoint docs.
 
-**Đừng xóa nguồn ngay khi thấy lag bằng 0**, và cũng đừng giữ toàn bộ song song vô hạn mà không có ngân sách/owner.
+**Do not delete the source the moment lag hits 0**, yet never leave parallel infrastructure running indefinitely without budget or ownership.
 
-## 20. Bài thực hành: full load + CDC cho Orders và kiểm soát lag
+## 20. Lab Exercise: Full Load + CDC for Orders and Lag Control
 
-### 20.1. Phạm vi và tài nguyên
+### 20.1. Scope and Resources
 
-Tạo **hai database MySQL-compatible lab** trong Alibaba Cloud theo tài khoản được cấp (ví dụ source RDS MySQL và destination RDS/PolarDB lab) và một **DTS migration/synchronization task** có quyền chỉ trên bảng thử nghiệm. Dùng private network và budget/alert. Dữ liệu mẫu không chứa PII/thông tin thanh toán thật.
+Provision **two lab MySQL-compatible databases** in an authorized Alibaba Cloud account (e.g., source RDS MySQL and destination lab RDS/PolarDB) plus a **DTS migration/synchronization task** scoped strictly to test tables. Use private networking and budget alerts. Sample rows must contain zero real PII or payment data.
 
 ```text
-Region:              Region được Alibaba Cloud hỗ trợ cho cặp engine
+Region:              Alibaba Cloud Region supporting the engine pair
 Source:              RDS MySQL — orders_cdc_lab
 Destination:         RDS/PolarDB MySQL — orders_cdc_lab
 DTS migration types: Schema + Full + Incremental
 Source log format:   ROW / FULL row image
-Source binlog:       ON, retention phù hợp full + incremental
+Source binlog:       ON, retention suited for full + incremental
 Sample tables:       orders, payments
-Cutover plan:        Mô phỏng trên lab, không đổi Production endpoint
+Cutover plan:        Lab simulation; do not alter Production endpoints
 Target SLO example:  incremental lag < 5 seconds while source active
 ```
 
-Số 5 giây là **ngưỡng lab minh họa**, không phải bảo đảm của DTS. Nếu không được tạo tài nguyên hoặc thiếu ngân sách, nộp bản thiết kế, dữ liệu mẫu và expected results; **không tuyên bố đã chạy một migration thật**.
+Five seconds is an **illustrative lab threshold**, not a DTS guarantee. If provisioning resources or budget is unavailable, submit the design, sample fixtures, and expected outputs; **never claim to have executed a live migration**.
 
-### 20.2. Chuẩn bị source schema và dữ liệu
+### 20.2. Prepare Source Schema and Data
 
-Chạy SQL **chỉ trên source lab**. Đích được DTS tự tạo schema khi stage tương ứng hỗ trợ; không ghi sẵn dữ liệu cùng primary keys nếu đã chọn migration full:
+Run SQL **only on the source lab**. DTS creates the target schema automatically where supported; never pre-populate conflicting primary keys when full migration is enabled:
 
 ```sql
 CREATE DATABASE IF NOT EXISTS orders_cdc_lab
@@ -928,9 +928,9 @@ VALUES
 SELECT COUNT(*) AS order_count FROM orders;
 ```
 
-**Kỳ vọng source trước migration:** ba orders. Cần ghi rõ table names/PK và tránh dùng `customer_ref` là người dùng thật. Bảng `payments` ban đầu trống.
+**Expected pre-migration source state:** three orders. Document table names/PKs and keep `customer_ref` synthetic. `payments` starts empty.
 
-### 20.3. Kiểm tra điều kiện CDC
+### 20.3. Verify CDC Prerequisites
 
 ```sql
 SHOW VARIABLES LIKE 'log_bin';
@@ -942,22 +942,22 @@ SHOW CREATE TABLE orders;
 SHOW CREATE TABLE payments;
 ```
 
-Ghi lại actual values, đối chiếu **ROW/FULL** và binlog retention của loại task được chọn. Nếu chưa đạt, yêu cầu DBA điều chỉnh trên **lab** theo hướng dẫn RDS/engine, không tự thay thông số Production.
+Record observed values, verifying **ROW/FULL** and binlog retention for the chosen task type. If not compliant, ask a DBA to adjust the **lab** per RDS/engine docs—never touch Production parameters.
 
-### 20.4. Cấu hình DTS migration trong Console
+### 20.4. Configure DTS Migration in the Console
 
-1. Mở **DTS → Data Migration → Create Task** (hoặc trang DTS tương ứng trong DMS), chọn Region, tên task và resource group.
-2. Chọn **source/destination engine, instance IDs, network access method, accounts**. Test Connectivity, chỉ mở whitelist CIDRs cần.
-3. Chọn **Migration Types: Schema Migration + Full Data Migration + Incremental Data Migration**.
-4. Chọn hai tables `orders` và `payments`. Giữ tên bảng/schema tương thích, **không dùng Ignore Errors and Proceed** nếu chưa có lý do.
-5. Kiểm tra **binlog/precheck**, target storage, PK/unique keys, source permissions và DDL limitations.
-6. Chọn instance class phù hợp lab; xem pricing, source/dest IO headroom và policy tốc độ full transfer.
-7. Khi **precheck PASS**, khởi chạy. Ghi task ID, thời điểm stage chuyển từ full sang incremental và RPS/BPS/latency.
-8. Không đổi source/dest DB instance spec trong khi DTS đang chạy nếu không có change management, vì có thể tăng lag hoặc làm mất data theo cảnh báo tài liệu.
+1. Open **DTS → Data Migration → Create Task** (or DTS inside DMS); select Region, task name, and resource group.
+2. Specify **source/destination engines, instance IDs, network access methods, accounts**. Test Connectivity and open only required whitelist CIDRs.
+3. Choose **Migration Types: Schema Migration + Full Data Migration + Incremental Data Migration**.
+4. Select `orders` and `payments`. Keep table/schema names aligned; **do not select Ignore Errors and Proceed** without justification.
+5. Check **binlog/precheck**, target storage, PK/unique keys, source permissions, and DDL limits.
+6. Pick a lab-appropriate instance class; review pricing, source/dest IO headroom, and full-transfer rate policies.
+7. Once **precheck PASSES**, launch. Record task ID, full-to-incremental transition timestamp, and RPS/BPS/latency.
+8. Do not resize source/dest DB specs while DTS runs without change management, as docs warn this can spike lag or lose data.
 
-### 20.5. Thử CDC khi source phát sinh thay đổi
+### 20.5. Test CDC Under Source Mutations
 
-Chờ **full stage hoàn tất và incremental healthy** rồi thực hiện transaction sau trên source lab:
+Wait for **full stage completion and healthy incremental sync**, then run this transaction on the source lab:
 
 ```sql
 USE orders_cdc_lab;
@@ -973,7 +973,7 @@ VALUES
   ('pay-lab-1001',1001,'VND',150000.00,'PAID',NOW(6));
 COMMIT;
 
--- Thử INSERT và DELETE không liên quan business thật.
+-- Test non-production INSERT and DELETE.
 INSERT INTO orders
   (order_id, customer_ref, status, total_amount, updated_at)
 VALUES
@@ -981,7 +981,7 @@ VALUES
 DELETE FROM orders WHERE order_id=1003;
 ```
 
-**Trên destination lab**, đợi DTS bắt kịp rồi kiểm tra:
+**On the destination lab**, wait for DTS catch-up then inspect:
 
 ```sql
 USE orders_cdc_lab;
@@ -993,38 +993,38 @@ SELECT payment_id, order_id, amount, status
 FROM payments ORDER BY payment_id;
 ```
 
-**Kỳ vọng:** orders 1001=PAID, 1002=CREATED, 1004=CREATED; 1003 không còn; `pay-lab-1001` xuất hiện **một lần** đúng số tiền. Chênh lệch tạm thời trước khi incremental bắt kịp **không tự động đồng nghĩa DTS làm mất record**.
+**Expected:** `orders` 1001=PAID, 1002=CREATED, 1004=CREATED; 1003 gone; `pay-lab-1001` appears **once** with the exact amount. Transient mismatches before incremental catches up **do not automatically indicate DTS dropped records**.
 
-### 20.6. Đo lag, RPS và nguyên nhân
+### 20.6. Measure Lag, RPS, and Root Causes
 
-1. Ghi **lag timeseries** trước và sau transaction, cùng collect/apply RPS/BPS.
-2. Quan sát lag trở lại baseline khi nguồn ngừng viết; ghi rõ lưu ý metric có thể dao động khi nguồn idle.
-3. Thử một **controlled small batch** vào source lab, ví dụ 100–1.000 rows, khi đã có budget/rate limit. Không tạo số lượng khổng lồ để “cố làm nghẽn” instance.
-4. Xem source CPU, destination CPU, DTS instance class và network metrics; thử giới hạn full transfer trong **lab** để thấy throughput/độ trễ thay đổi.
-5. Tính backlog growth/catch-up time xấp xỉ và so với metric thực.
-6. Nếu không có quyền tạo tải, thực hiện phép tính giả lập ở **mục 8/11** và giải thích vì sao không thể suy ra latency chính xác chỉ từ RPS ceiling.
+1. Record the **lag time series** before and after the transaction alongside collect/apply RPS/BPS.
+2. Observe lag returning to baseline when the source goes idle; note metric jitter during idle windows.
+3. Insert a **controlled small batch** into the source lab (e.g., 100–1,000 rows) under budget/rate limits. Never generate massive loads trying to “break” the instance.
+4. Inspect source CPU, destination CPU, DTS instance class, and network metrics; test throttling full transfer in the **lab** to observe throughput/latency shifts.
+5. Calculate approximate backlog growth/catch-up time and compare against live metrics.
+6. If load generation is restricted, work through the hypothetical math in **Sections 8/11** and explain why exact latency cannot be inferred solely from an RPS ceiling.
 
-### 20.7. Data verification và business reconciliation
+### 20.7. Data Verification and Business Reconciliation
 
-1. Tạo verification task trong DTS nếu cặp engine hỗ trợ.
-2. Chọn **Schema Verification**, **Full Data Verification** hoặc mode có thể dùng; ghi rõ nếu không hỗ trợ incremental verification.
-3. Thử **row-count** và **field sampling** (nếu được phép, theo chi phí); xác nhận source/dest cùng logical cutoff.
-4. So orders count, payments count/sum theo currency và sample row values.
-5. Trong **lab**, gây một chênh lệch có kiểm soát ở đích **chỉ khi đã được phép và task không tiếp tục overwrite dữ liệu đó**, rồi quan sát cách verification báo cáo. Khôi phục dữ liệu bằng phương án đã được phê duyệt.
-6. Không đưa SQL sửa/DELETE từ verification report chạy thẳng trên Production mà không review.
+1. Create a DTS verification task if the engine pair supports it.
+2. Select **Schema Verification**, **Full Data Verification**, or available modes; note if incremental verification is unsupported.
+3. Run **row-count** and **field sampling** (if authorized and within budget); ensure source/dest align on the same logical cutoff.
+4. Compare order counts, payment counts/sums by currency, and sample row values.
+5. In the **lab**, introduce a controlled discrepancy at the destination **only when permitted and when the task won’t immediately overwrite it**, observe how verification reports it, then restore via an approved procedure.
+6. Never paste repair/DELETE SQL from a verification report directly onto Production without review.
 
-### 20.8. Mô phỏng cutover an toàn
+### 20.8. Safe Cutover Simulation
 
-Không cần đổi Production traffic. Trên lab:
+Do not alter Production traffic. In the lab:
 
-1. Đặt nguồn sang trạng thái **ngừng phát sinh writes** theo bài thực hành.
-2. Đợi DTS incremental apply hết changes tới watermark đã ghi, chạy verification.
-3. Đổi **một ứng dụng kiểm thử** sang private destination endpoint và chạy read/write smoke test trên **key mới** đã được phê duyệt.
-4. Ghi nhận rằng sau khi đích nhận writes mới, rollback cần reconciliation/reverse migration, **không chỉ đổi DNS**.
-5. Stop/release DTS migration theo hướng dẫn/approval, bảo đảm không còn task có thể ghi đè dữ liệu ở đích.
-6. Cleanup lab theo ngân sách và retention đã được phê duyệt.
+1. Place the source into a **write-stopped state** per the exercise.
+2. Wait for DTS incremental to apply through the recorded watermark and run verification.
+3. Point **one test application** to the private destination endpoint and run read/write smoke tests on an approved **new key**.
+4. Document that once the target accepts new writes, rollback requires reconciliation/reverse migration, **not just a DNS change**.
+5. Stop/release the DTS migration per guidelines/approval so no task can overwrite destination data.
+6. Clean up the lab within approved budget and retention rules.
 
-### 20.9. Bằng chứng cần nộp
+### 20.9. Evidence to Submit
 
 ```text
 Source/destination engine, Region, network:
@@ -1042,111 +1042,108 @@ Cost by DTS/source/target/network/verification:
 Remaining risks and cleanup evidence:
 ```
 
-## 21. Ma trận nghiệm thu và các tình huống lỗi cần mô phỏng
+## 21. Acceptance Matrix and Failure Scenarios to Simulate
 
-| Mã | Tình huống | Điều kiện đạt |
+| Code | Scenario | Pass Criteria |
 | --- | --- | --- |
-| T01 | Preflight/permissions | Cặp engine hỗ trợ, network/DB permissions hợp lệ |
+| T01 | Preflight/permissions | Engine pair supported; valid network/DB permissions |
 | T02 | Binlog settings | `log_bin=ON`, ROW, FULL row image |
-| T03 | Retention | Giữ log đủ full + outage + backlog margin |
-| T04 | Source schema | Bảng có PK/unique key và type tương thích |
-| T05 | Full stage | Full copy hoàn tất, source không nghẽn SLO |
-| T06 | CDC UPDATE | `orders:1001` thành PAID ở target |
-| T07 | CDC INSERT | Payment mới xuất hiện ở target chính xác |
-| T08 | CDC DELETE | Order 1003 được loại khỏi target |
-| T09 | No dual writes | Source là writer trước cutover, target sau cutover |
-| T10 | DTS performance | Có RPS/BPS/latency/target IO metrics |
-| T11 | Backlog reasoning | Tính được tăng backlog, catch-up và giới hạn retention |
-| T12 | Idle source | Không nhầm lag dao động do thiếu change với lỗi |
-| T13 | Full verification | Có row-count/field-check với giới hạn rõ |
-| T14 | Incremental verification | Biết connector/PK requirements và khả năng hỗ trợ |
-| T15 | Business correctness | Payment count/amount, currency, row sample khớp |
-| T16 | Schema drift | Có DDL freeze/compatibility plan |
-| T17 | Source failover/log purged | Có runbook, không restart vô hạn và bỏ qua dữ liệu mất |
-| T18 | Cutover gate | Lag + verification + app smoke test + source writes frozen |
-| T19 | Rollback | Rõ điểm không thể chỉ đổi hostname và cách reconcile |
-| T20 | Security | RAM/DB privileges, whitelist, secrets, TLS, audit |
-| T21 | Data subscription | Checkpoint sau sink commit, biết 24h window và replay |
-| T22 | FinOps | Đủ DTS/dual-run/network/storage/verification costs |
-| T23 | Cleanup | Không còn DTS task nguy cơ ghi đè target, quyền tạm thu hồi |
+| T03 | Retention | Covers full + outage + backlog margin |
+| T04 | Source schema | Tables have PK/unique keys and compatible types |
+| T05 | Full stage | Full copy completes without breaking source SLO |
+| T06 | CDC UPDATE | `orders:1001` becomes PAID on target |
+| T07 | CDC INSERT | New payment arrives accurately on target |
+| T08 | CDC DELETE | Order 1003 removed from target |
+| T09 | No dual writes | Source writes before cutover, target after cutover |
+| T10 | DTS performance | RPS/BPS/latency/target IO metrics captured |
+| T11 | Backlog reasoning | Computes backlog growth, catch-up, and retention bounds |
+| T12 | Idle source | Does not mistake idle metric drift for an outage |
+| T13 | Full verification | Row-count/field checks run with documented limits |
+| T14 | Incremental verification | Understands connector/PK requirements and support |
+| T15 | Business correctness | Payment counts/amounts, currency, row samples match |
+| T16 | Schema drift | DDL freeze/compatibility plan in place |
+| T17 | Source failover/purged logs | Runbook exists; avoids blind restarts skipping lost data |
+| T18 | Cutover gate | Lag + verification + app smoke test + frozen source writes |
+| T19 | Rollback | Identifies point of no simple hostname revert and reconciliation plan |
+| T20 | Security | Least-privilege RAM/DB, whitelists, secrets, TLS, audit |
+| T21 | Data subscription | Checkpoint after sink commit; understands 24h window and replay |
+| T22 | FinOps | Accounts for DTS/dual-run/network/storage/verification costs |
+| T23 | Cleanup | No lingering DTS task able to overwrite target; temp access revoked |
 
-**Không cần gây lỗi nguy hiểm trên Production để đạt các test cases.** Những tình huống như log purged, failover hoặc schema incompatibility có thể được mô phỏng bằng bản thiết kế và trích metrics/history của môi trường lab; chỉ báo **PASS thực nghiệm** khi đã thực sự kiểm chứng.
+**Do not induce dangerous failures in Production to tick test cases.** Scenarios like purged logs, failover, or schema incompatibility can be modeled via design docs and lab metric excerpts; claim **empirical PASS** only when genuinely executed.
 
-## 22. Checklist Production và những anti-pattern phải loại bỏ
+## 22. Production Checklist and Anti-Patterns to Eliminate
 
-### 22.1. Checklist trước, trong và sau migration
+### 22.1. Pre-, Mid-, and Post-Migration Checklist
 
-- [ ] Có owner, mục tiêu RPO/RTO, SLO replication lag và data freshness được nghiệp vụ phê duyệt.
-- [ ] Cặp source–destination engine/version/Region được DTS hỗ trợ, có compatibility test.
-- [ ] Chọn đúng **migration** hay **continuous synchronization** hay **subscription**.
-- [ ] Online migration dùng **schema + full + incremental trong cùng DTS task** khi kịch bản hỗ trợ.
-- [ ] Đã kiểm tra PK/unique keys, binlog ROW/FULL và log retention an toàn.
-- [ ] Có sizing source/DTS/destination/network và kế hoạch throttling full copy.
-- [ ] Precheck lỗi quan trọng được sửa, không ignore vì áp lực timeline.
-- [ ] Source DDL freeze trong schema/full stage và có migration manifest.
-- [ ] Destination không nhận production writes độc lập trước cutover.
-- [ ] DTS performance được theo dõi theo modules collect/cache/write, RPS/BPS/lag.
-- [ ] Có cảnh báo lag, backlog growth, source binlog headroom và target saturation.
-- [ ] Không coi lag 0 đơn lẻ là nguồn/đích đã đủ dữ liệu và nghiệp vụ đúng.
-- [ ] DTS verification đã chạy đúng mode, không bỏ qua bảng thiếu PK và limitations.
-- [ ] Business totals/row counts/key samples theo **cùng cutoff** đã được đối soát.
-- [ ] Có phương án xử lý DELETE, foreign-key cascade và schema drift.
-- [ ] Data subscription consumers ghi sink trước khi ack/checkpoint, có replay/retention plan.
-- [ ] Cutover có freeze writes, final watermark, smoke tests, approvals và fallback plan.
-- [ ] Có kế hoạch sau cutover để stop/release DTS task, thu hồi write privileges tạm.
-- [ ] Rõ **point of no simple rollback** sau khi destination bắt đầu nhận writes.
-- [ ] Dữ liệu nhạy cảm được bảo vệ qua VPC, RAM, database permissions, TLS, secrets và masking.
-- [ ] Có đầy đủ tính toán phí DTS, hai DB chạy song song, log storage, network, verification và cleanup.
-- [ ] Có runbook cho DTS Failed, log hết retention, target nghẽn, lag kéo dài và verification mismatch.
+- [ ] Assign owner, RPO/RTO targets, replication lag SLO, and business-approved freshness SLO.
+- [ ] Verify source–destination engine/version/Region pair in DTS docs and run compatibility tests.
+- [ ] Select the right mode: **migration**, **continuous synchronization**, or **subscription**.
+- [ ] Online migration uses **schema + full + incremental in one DTS task** where supported.
+- [ ] Verify PK/unique keys, `ROW/FULL` binlog, and safe log retention.
+- [ ] Size source/DTS/destination/network and plan full-copy throttling.
+- [ ] Fix critical precheck failures; never ignore under timeline pressure.
+- [ ] Freeze source DDL during schema/full stages and maintain a migration manifest.
+- [ ] Prevent independent production writes to the destination before cutover.
+- [ ] Monitor DTS performance across collect/cache/write modules, RPS/BPS/lag.
+- [ ] Alert on climbing lag, backlog growth, source binlog headroom, and target saturation.
+- [ ] Never equate lag 0 alone with complete and accurate business data.
+- [ ] Run DTS verification in the right mode without overlooking PK-less skips and limits.
+- [ ] Reconcile business totals/row counts/key samples at the **same cutoff**.
+- [ ] Handle `DELETE`s, foreign-key cascades, and schema drift.
+- [ ] Data subscription consumers commit sinks before ACK/checkpoint and maintain replay/retention plans.
+- [ ] Cutover includes write freeze, final watermark, smoke tests, approvals, and fallback plan.
+- [ ] Plan post-cutover DTS task stop/release and revocation of temporary write privileges.
+- [ ] Define the **point of no simple rollback** once the destination begins accepting writes.
+- [ ] Protect sensitive data via VPC, RAM, DB permissions, TLS, secrets, and masking.
+- [ ] Budget DTS fees, dual-running DBs, log storage, network, verification, and cleanup.
+- [ ] Maintain runbooks for DTS Failed, expired log retention, target bottlenecks, prolonged lag, and verification mismatches.
 
-### 22.2. Những anti-pattern thường gặp
+### 22.2. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách thay thế |
+| Anti-Pattern | Consequence | Replacement |
 | --- | --- | --- |
-| Full-only trong khi source vẫn ghi | Thay đổi sau snapshot có thể thiếu | Kết hợp full + incremental hoặc freeze writes |
-| Tạo CDC riêng sau full một ngày | Bỏ qua changes ở khoảng trống | Một task có ranh giới snapshot/log nhất quán |
-| Binlog ở chế độ STATEMENT/MIXED | Connector có thể không capture đúng row changes | ROW/FULL theo yêu cầu DTS |
-| Binlog retention quá ngắn | Log purged trước khi catch up | Retention theo full + outage + backlog |
-| Không có PK/unique keys | Full load/verification kém, row mapping sai | Thiết kế key/compatibility trước khi migrate |
-| Chỉ xem `Running` hoặc lag thấp | Dữ liệu sai hoặc thiếu vẫn không bị phát hiện | Verification + business reconciliation |
-| Giảm full load không tính CDC backlog | Kéo dài migration tới sát log expiry | Tính end-to-end retention headroom |
-| Chỉ tăng DTS DU khi target IO full | Phí tăng mà lag không giảm | Tìm bottleneck bằng RPS/BPS/IO |
-| Tạo nguồn và đích cùng ghi | Conflict/split-brain và lost updates | Single writer với cutover gate |
-| Dùng COUNT hai bên tại hai thời điểm khác | Báo lỗi giả hoặc che lỗi thật | Consistent cutoff và DTS verification |
-| Ack subscription trước sink commit | Mất thay đổi khi consumer crash | Commit sink rồi ack/checkpoint |
-| Không truyền CDC DELETE | Đích còn records đã xóa | Tombstone/apply deletes đúng contract |
-| DDL tự do trong schema/full stage | Task crash/schema mismatch | DDL freeze và staged migrations |
-| Ignore precheck/PK conflicts không review | Bỏ rows hoặc làm sai số liệu | Sửa nguyên nhân, verification |
-| Sau cutover quên tắt DTS migration | Task tự phục hồi có thể overwrite target | Stop/release/revoke write rights |
-| Rollback bằng đổi URL sau khi target đã ghi | Mất giao dịch mới ở đích | Reverse sync/reconciliation có phê duyệt |
+| Full-only while source accepts writes | Post-snapshot changes can be missed | Combine full + incremental or freeze writes |
+| Creating separate CDC a day after full | Changes in the gap are lost | Single task with consistent snapshot/log boundary |
+| Binlog in STATEMENT/MIXED mode | Connector may fail to capture row changes | `ROW`/`FULL` per DTS requirements |
+| Binlog retention too short | Logs purged before catch-up | Size retention for full + outage + backlog |
+| No PK/unique keys | Slow full load/verification, broken row mapping | Design keys/compatibility before migrating |
+| Watching only `Running` or low lag | Corrupted or missing data goes unnoticed | Verification + business reconciliation |
+| Throttling full load without checking CDC backlog | Stretches migration close to log expiry | Compute end-to-end retention headroom |
+| Scaling DTS DUs when target IO is maxed | Higher bill without lower lag | Locate bottleneck via RPS/BPS/IO |
+| Allowing writes on both source and destination | Conflicts/split-brain and lost updates | Single writer with cutover gate |
+| Comparing COUNTs at two different timestamps | False alarms or masked data loss | Consistent cutoff and DTS verification |
+| Acking subscription before sink commit | Lost changes on consumer crash | Commit sink first, then ACK/checkpoint |
+| Dropping CDC DELETE events | Destination retains deleted rows | Propagate tombstones/deletes per contract |
+| Uncontrolled DDL during schema/full stages | Task crashes / schema mismatch | DDL freeze and staged migrations |
+| Ignoring precheck/PK conflicts without review | Skipped rows or corrupted numbers | Fix root causes and verify |
+| Forgetting to stop DTS migration post-cutover | Auto-retry can overwrite destination | Stop/release/revoke write privileges |
+| Rolling back via URL flip after target writes | Loses new transactions on target | Approved reverse sync/reconciliation |
 
-## 23. Tài liệu Alibaba Cloud chính thức tham khảo
+## 23. Official Alibaba Cloud Reference Documentation
 
-Các liên kết dưới đây thuộc tài liệu DTS chính thức được đối chiếu theo các bản cập nhật năm **2026**. Hạn mức/cú pháp/các cặp database hỗ trợ có thể thay đổi theo Region, edition, source/destination và console version. Luôn xem đúng hướng dẫn cho **cặp engine** của task trước khi triển khai Production.
+The links below reflect official DTS documentation updated in **2026**. Quotas, syntax, and supported database pairs vary by Region, edition, source/destination, and console version. Always consult the exact guide for your **engine pair** before Production execution.
 
-- [What is Data Transmission Service (DTS)](https://www.alibabacloud.com/help/en/dts/product-overview/what-is-dts) — kiến trúc full load và incremental capture.
-- [DTS synchronization scenarios](https://www.alibabacloud.com/help/en/dts/user-guide/data-synchronization-scenarios) — các loại synchronization và source/dest được hỗ trợ (06/2026).
-- [Configure a migration task — new DTS console](https://www.alibabacloud.com/help/en/dts/getting-started/configure-a-data-migration-task-using-the-new-dts-console) — chọn schema/full/incremental, precheck và quyền.
-- [Configure migration in a dedicated cluster](https://www.alibabacloud.com/help/en/dts/user-guide/configure-a-data-migration-task) — MySQL binlog ROW/FULL, retention và DDL limits (2026).
-- [Create migration task — classic console](https://www.alibabacloud.com/help/en/dts/getting-started/create-a-data-migration-task) — lifecycle incremental migration và cutover.
+- [What is Data Transmission Service (DTS)](https://www.alibabacloud.com/help/en/dts/product-overview/what-is-dts) — full load and incremental capture architecture.
+- [DTS synchronization scenarios](https://www.alibabacloud.com/help/en/dts/user-guide/data-synchronization-scenarios) — synchronization types and supported sources/destinations (2026-06).
+- [Configure a migration task — new DTS console](https://www.alibabacloud.com/help/en/dts/getting-started/configure-a-data-migration-task-using-the-new-dts-console) — schema/full/incremental options, precheck, and privileges.
+- [Configure migration in a dedicated cluster](https://www.alibabacloud.com/help/en/dts/user-guide/configure-a-data-migration-task) — MySQL `ROW/FULL` binlog, retention, and DDL limits (2026).
+- [Create migration task — classic console](https://www.alibabacloud.com/help/en/dts/getting-started/create-a-data-migration-task) — incremental migration lifecycle and cutover.
 - [DTS product terms and metrics](https://www.alibabacloud.com/help/en/dts/product-overview/terms) — synchronization latency, timestamp range, subscription checkpoint (2026).
-- [How to monitor task performance](https://www.alibabacloud.com/help/en/dts/user-guide/monitor-task-performance) — full/incremental metrics, collection/cache/write topology (08/2026).
-- [View synchronization link performance](https://www.alibabacloud.com/help/en/dts/user-guide/view-the-connection-status-and-performance-of-data-synchronization) — RPS/BPS và network latency (09/2026).
-- [Troubleshoot incremental latency](https://www.alibabacloud.com/help/en/dts/support/an-incremental-migration-or-synchronization-task-of-dts-is-delayed) — source/instance/target bottlenecks (09/2026).
-- [View DTS Insight latency messages](https://www.alibabacloud.com/help/en/dts/user-guide/view-latency-of-the-dts-insight) — chẩn đoán khi lag vượt 600s (09/2026).
-- [DTS Serverless instance specifications](https://www.alibabacloud.com/help/en/dts/product-overview/specifications-of-serverless-instances) — DU và RPS tham khảo, không bảo đảm SLA (03/2026).
-- [Configure data verification](https://www.alibabacloud.com/help/en/dts/user-guide/enable-data-verification) — schema/full/incremental, quota/rate-limiting và limitations (10/2026).
-- [View data verification results](https://www.alibabacloud.com/help/en/dts/user-guide/view-data-verification-details) — differences, recheck và retention của báo cáo (09/2026).
-- [DTS FAQ](https://www.alibabacloud.com/help/en/dts/faq) — latency, task precheck, performance (08/2026).
-- [Data synchronization FAQ](https://www.alibabacloud.com/help/en/dts/support/data-synchronization-issue) — metric được tính và FAQ (10/2026).
-- [Data migration issues](https://www.alibabacloud.com/help/en/dts/support/data-migration-issues) — `increment_trx`, full/incremental riêng và missing PK.
-- [Synchronize an entire instance](https://www.alibabacloud.com/help/en/dts/user-guide/synchronize-entire-instance) — FK/cascade operations, idle heartbeat, self-managed MySQL.
-- [Change tracking FAQ](https://www.alibabacloud.com/help/en/dts/support/advanced-configuration-problem-set) — CDC subscription và consumer behavior (09/2026).
-- [Fix expired subscription checkpoint](https://www.alibabacloud.com/help/en/dts/data-subscription-fails-after-the-sdk-is-restarted) — subscription channel retention 24 giờ (06/2026).
-- [Reset/reconfigure synchronization task](https://www.alibabacloud.com/help/en/dts/user-guide/reset-a-dts-instance) — resynchronize objects và reset considerations (2026).
+- [How to monitor task performance](https://www.alibabacloud.com/help/en/dts/user-guide/monitor-task-performance) — full/incremental metrics, collection/cache/write topology (2026-08).
+- [View synchronization link performance](https://www.alibabacloud.com/help/en/dts/user-guide/view-the-connection-status-and-performance-of-data-synchronization) — RPS/BPS and network latency (2026-09).
+- [Troubleshoot incremental latency](https://www.alibabacloud.com/help/en/dts/support/an-incremental-migration-or-synchronization-task-of-dts-is-delayed) — source/instance/target bottlenecks (2026-09).
+- [View DTS Insight latency messages](https://www.alibabacloud.com/help/en/dts/user-guide/view-latency-of-the-dts-insight) — diagnostics when lag exceeds 600s (2026-09).
+- [DTS Serverless instance specifications](https://www.alibabacloud.com/help/en/dts/product-overview/specifications-of-serverless-instances) — reference DUs and RPS, no SLA guarantee (2026-03).
+- [Configure data verification](https://www.alibabacloud.com/help/en/dts/user-guide/enable-data-verification) — schema/full/incremental, quota/rate-limiting, and limitations (2026-10).
+- [View data verification results](https://www.alibabacloud.com/help/en/dts/user-guide/view-data-verification-details) — differences, rechecks, and report retention (2026-09).
+- [DTS FAQ](https://www.alibabacloud.com/help/en/dts/faq) — latency, task precheck, performance (2026-08).
+- [Data synchronization FAQ](https://www.alibabacloud.com/help/en/dts/support/data-synchronization-issue) — metric definitions and FAQ (2026-10).
+- [Data migration issues](https://www.alibabacloud.com/help/en/dts/support/data-migration-issues) — `increment_trx`, separate full/incremental, and missing PKs.
+- [Synchronize an entire instance](https://www.alibabacloud.com/help/en/dts/user-guide/synchronize-entire-instance) — FK/cascade operations, idle heartbeats, self-managed MySQL.
+- [Change tracking FAQ](https://www.alibabacloud.com/help/en/dts/support/advanced-configuration-problem-set) — CDC subscription and consumer behavior (2026-09).
+- [Fix expired subscription checkpoint](https://www.alibabacloud.com/help/en/dts/data-subscription-fails-after-the-sdk-is-restarted) — 24-hour subscription channel retention (2026-06).
+- [Reset/reconfigure synchronization task](https://www.alibabacloud.com/help/en/dts/user-guide/reset-a-dts-instance) — resynchronizing objects and reset caveats (2026).
 - [DTS common errors](https://www.alibabacloud.com/help/en/dts/support/common-errors-and-troubleshooting/) — binlog image, network, task troubleshooting.
 
-**Lưu ý triển khai:** Các hostname, schema, số liệu RPS, thông số SLO, ID, timestamp và dữ liệu Orders trong bài là ví dụ giả lập; không phải cấu hình tài khoản đã được kiểm chứng. Những lệnh SQL thay đổi dữ liệu chỉ chạy trong database lab. **Một kế hoạch full load + CDC tốt phải bảo đảm không có lỗ hổng giữa snapshot và log, duy trì đủ retention, đo được backlog, xác minh kết quả và chuyển quyền ghi đúng một lần bằng quy trình có thể kiểm toán.**
-
-
-
+**Implementation note:** Hostnames, schemas, RPS figures, SLO thresholds, IDs, timestamps, and Orders data in this lesson are illustrative examples, not verified live account configs. Mutating SQL statements belong strictly in lab databases. **A sound full load + CDC plan guarantees zero gap between snapshot and logs, preserves sufficient retention, measures backlog, verifies outcomes, and transfers write ownership exactly once via an auditable procedure.**

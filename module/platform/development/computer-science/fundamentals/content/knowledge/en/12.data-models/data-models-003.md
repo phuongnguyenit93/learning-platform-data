@@ -1,59 +1,59 @@
-# Danh tính đối tượng và sự bằng nhau về giá trị
+# Object Identity and Value Equality
 
-Một nền tảng học tập có hai bản ghi cùng tên “Nhập môn thuật toán”. Chúng có phải là **cùng một khóa học** không? Hai biến trong một chương trình cùng chứa danh sách `[1, 2, 3]` có trỏ đến **cùng một danh sách trong bộ nhớ** không? Một khóa học đổi tên sau khi cập nhật có còn là **chính khóa học trước đó** không?
+A learning platform has two records with the same title "Introduction to Algorithms". Are they **the same course**? Do two variables in a program both holding the list `[1, 2, 3]` point to **the same list in memory**? After a course is renamed in an update, is it still **the same course as before**?
 
-Các câu hỏi này nghe giống nhau, nhưng đòi ba khái niệm khác nhau: **danh tính đối tượng**, **định danh nghiệp vụ** và **sự bằng nhau theo giá trị**. Nhầm lẫn chúng có thể gây sửa nhầm dữ liệu, lỗi cache, xóa nhầm bản ghi, kết quả loại trùng không đúng, hoặc lỗ hổng kiểm tra quyền.
+These questions sound similar, yet require three distinct concepts: **object identity**, **business identity**, and **value equality**. Confusing them can cause modifying the wrong data, cache bugs, deleting the wrong record, incorrect deduplication results, or authorization-check vulnerabilities.
 
-Trong chương *Mô hình dữ liệu* của nền tảng khoa học máy tính, ta sẽ xây dựng các khái niệm từ logic và cấu trúc dữ liệu, thử bằng Python, rồi kết nối với **thuật toán, cơ sở dữ liệu, mạng và hệ thống phân tán**. Mục tiêu là chọn được quy tắc “hai thứ có giống nhau không?” đúng với **từng tình huống**, thay vì áp dụng máy móc một phép so sánh.
+In the *Data Models* chapter of Computer Science Fundamentals, we build these concepts from logic and data structures, test them in Python, and connect them to **algorithms, databases, networks, and distributed systems**. The goal is to choose the right "are these two things the same?" rule for **each situation**, instead of mechanically applying a single comparison operator.
 
-## 1. Ba câu hỏi “có giống nhau không?” thực ra khác nhau
+## 1. Three "Are They the Same?" Questions Are Actually Different
 
-Giả sử ứng dụng quản lý ba bản ghi:
+Suppose an application manages three records:
 
-| Bản ghi | `course_id` | `title` | `level` |
+| Record | `course_id` | `title` | `level` |
 | --- | --- | --- | --- |
-| A | `CS-101` | Nhập môn thuật toán | Cơ bản |
-| B | `CS-102` | Nhập môn thuật toán | Cơ bản |
-| C | `CS-101` | Nhập môn thuật toán — bản cập nhật | Cơ bản |
+| A | `CS-101` | Introduction to Algorithms | Beginner |
+| B | `CS-102` | Introduction to Algorithms | Beginner |
+| C | `CS-101` | Introduction to Algorithms — Updated | Beginner |
 
-Ta có thể hỏi:
+We can ask:
 
-1. **A và B có cùng giá trị ở các trường nội dung được chọn không?** Có, nếu chỉ so `title` và `level`.
-2. **A và B có biểu diễn cùng một thực thể khóa học không?** Không, nếu `course_id` là định danh duy nhất, ổn định của khóa học.
-3. **A và C có biểu diễn cùng một thực thể không?** Có, nếu đó là hai phiên bản của khóa học `CS-101`, dù tiêu đề khác nhau.
-4. **A và C có phải đúng một đối tượng trong bộ nhớ của chương trình không?** Không thể kết luận chỉ từ dữ liệu bảng. Hai biến có thể trỏ vào cùng đối tượng hoặc là hai đối tượng khác nhau.
+1. **Do A and B have the same values in the selected content fields?** Yes, if comparing only `title` and `level`.
+2. **Do A and B represent the same course entity?** No, if `course_id` is the unique, stable identifier of a course.
+3. **Do A and C represent the same entity?** Yes, if they are two versions of course `CS-101`, even though the titles differ.
+4. **Are A and C literally the exact same object in the program's memory?** That cannot be concluded from the table data alone. Two variables could point to the same object or be two separate objects.
 
-Có ba tầng cần tách bạch:
+There are three layers to keep distinct:
 
-| Khái niệm | Câu hỏi | Thường dựa vào |
+| Concept | Question | Usually Based On |
 | --- | --- | --- |
-| **Danh tính tham chiếu / bộ nhớ** (*reference identity*) | Hai tham chiếu có trỏ tới **cùng một đối tượng đang tồn tại trong một môi trường thực thi** không? | Quan hệ tham chiếu, không phải các trường dữ liệu. |
-| **Định danh thực thể miền nghiệp vụ** (*entity identity*) | Hai biểu diễn có nói về **cùng một thực thể được quản lý theo thời gian** không? | Khóa ổn định, ví dụ `course_id`. |
-| **Sự bằng nhau về giá trị** (*value equality*) | Các giá trị có giống nhau theo **quy tắc so sánh đã định nghĩa** không? | Các thuộc tính được chọn, cấu trúc, chuẩn hóa, đơn vị. |
+| **Reference / memory identity** | Do two references point to **the exact same living object in an execution environment**? | Reference relationship, not data fields. |
+| **Domain entity identity** | Do two representations talk about **the same entity managed over time**? | Stable key, such as `course_id`. |
+| **Value equality** | Are the values alike according to a **defined comparison rule**? | Selected attributes, structure, normalization, units. |
 
-**Điểm mấu chốt:** hai đối tượng có thể **khác tham chiếu nhưng cùng giá trị**; hai bản chụp dữ liệu có thể **cùng định danh nghiệp vụ nhưng khác giá trị**.
+**Key takeaway:** two objects can have **different references yet equal values**; two data snapshots can share **the same business identity yet have different values**.
 
-## 2. Khái niệm hình thức: danh tính và quan hệ bằng nhau
+## 2. Formal Concepts: Identity and Equality Relations
 
-Trong một mô hình đối tượng, **danh tính** là khả năng phân biệt “đối tượng này” với “đối tượng khác”, ngay cả khi các thuộc tính hiện tại trùng khớp. Tùy môi trường, quan hệ danh tính có thể được quan sát bằng tham chiếu, địa chỉ trừu tượng hoặc khóa định danh.
+In an object model, **identity** is the ability to distinguish "this object" from "that object", even when their current attributes match. Depending on the environment, identity can be observed via references, abstract addresses, or identifying keys.
 
-Giả sử \(x,y\) là hai tham chiếu trong cùng một chương trình:
+Suppose \(x,y\) are two references within the same program:
 
 \[
 \operatorname{sameObject}(x,y)
 \]
 
-đúng khi chúng chỉ đến **chính một đối tượng** trong mô hình bộ nhớ đang xét.
+is true when they point to **the exact same object** in the memory model under consideration.
 
-Một quan hệ khác:
+Another relation:
 
 \[
 \operatorname{equalValue}(x,y)
 \]
 
-đúng khi quy tắc bằng nhau về giá trị của kiểu dữ liệu cho rằng hai giá trị tương đương.
+is true when the data type's value-equality rule considers the two values equivalent.
 
-Trong nhiều kiểu dữ liệu thông thường, cùng một đối tượng ở cùng thời điểm sẽ bằng chính nó về giá trị; nhưng chiều ngược lại **không đúng**:
+In many ordinary data types, the same object at the same point in time equals itself by value; however, the converse **does not hold**:
 
 \[
 \operatorname{sameObject}(x,y)
@@ -61,58 +61,58 @@ Trong nhiều kiểu dữ liệu thông thường, cùng một đối tượng �
 \operatorname{equalValue}(x,y).
 \]
 
-Tức là **bằng giá trị không suy ra cùng đối tượng**.
+That is, **value equality does not imply being the same object**.
 
-### 2.1. Một đối tượng có thể thay đổi giá trị mà không đổi danh tính
+### 2.1. An Object Can Change Values Without Changing Identity
 
-Giả sử đối tượng biểu diễn số lượng người đã đăng ký:
+Suppose an object represents the number of enrolled learners:
 
 ~~~text
-Đối tượng Counter #A
+Object Counter #A
     value = 8
 
-Sau thao tác tăng:
-Đối tượng Counter #A
+After increment operation:
+Object Counter #A
     value = 9
 ~~~
 
-Đối tượng vẫn là **Counter #A**, nhưng trạng thái thuộc tính `value` thay đổi. Điều này khác với việc tạo đối tượng mới `Counter #B` có `value = 9`.
+The object is still **Counter #A**, yet the state of its `value` attribute changed. This differs from creating a new object `Counter #B` with `value = 9`.
 
-Khái niệm này quan trọng với dữ liệu **có thể thay đổi** (*mutable*): nhận diện một thực thể **qua thời gian** không đồng nghĩa mọi thuộc tính của nó bất biến.
+This concept matters for **mutable** data: identifying an entity **over time** does not mean all of its attributes are immutable.
 
-### 2.2. “Bằng nhau” luôn cần biết bằng nhau theo tiêu chí nào
+### 2.2. "Equal" Always Needs to Specify According to Which Criterion
 
-Hai bài học có thể:
+Two lessons can be:
 
-- Bằng nhau về **tiêu đề**.
-- Bằng nhau về **nội dung văn bản đã chuẩn hóa**.
-- Bằng nhau về **mã định danh**.
-- Bằng nhau về **toàn bộ trường của một bản chụp**.
+- Equal in **title**.
+- Equal in **normalized text content**.
+- Equal in **identifier code**.
+- Equal across **all fields of a snapshot**.
 
-Không có quy tắc mặc định nào bảo đảm cả bốn cách hiểu đưa đến cùng kết quả. Câu “hai khóa học bằng nhau” nên được thay bằng một mệnh đề có tiêu chí kiểm chứng, chẳng hạn “hai bản ghi có cùng `course_id`” hoặc “hai cấu hình có cùng tập cặp khóa–giá trị sau chuẩn hóa”.
+No default rule guarantees all four interpretations yield the same result. The phrase "two courses are equal" should be replaced by a testable statement with explicit criteria, such as "two records share the same `course_id`" or "two configurations have the same key-value pairs after normalization".
 
-## 3. Python: phân biệt toán tử `is` và `==`
+## 3. Python: Distinguishing Operators `is` and `==`
 
-Trong Python, hai phép so sánh quen thuộc là:
+In Python, two familiar comparisons are:
 
-- `a is b`: kiểm tra **danh tính đối tượng** — hai tham chiếu có chỉ đến cùng một đối tượng hay không.
-- `a == b`: thực hiện **so sánh bằng nhau** theo ngữ nghĩa của kiểu dữ liệu, thường thông qua `__eq__`.
+- `a is b`: checks **object identity** — whether two references point to the same object.
+- `a == b`: performs **equality comparison** according to the data type's semantics, typically via `__eq__`.
 
 ~~~python
 a = [1, 2, 3]
 b = [1, 2, 3]
 c = a
 
-assert a == b       # Hai danh sách có các phần tử bằng nhau
-assert a is not b   # Hai đối tượng danh sách khác nhau
+assert a == b       # Two lists have equal elements
+assert a is not b   # Two distinct list objects
 
 assert a == c
-assert a is c       # c tham chiếu đến chính danh sách a
+assert a is c       # c references the very list a
 ~~~
 
-Hai dòng tạo `a` và `b` xây hai danh sách riêng. Phép gán `c = a` **không sao chép danh sách**: nó tạo một tên khác tham chiếu đến đối tượng mà `a` đang tham chiếu.
+The two lines creating `a` and `b` build two separate lists. Assigning `c = a` **does not copy the list**: it creates another name referencing the object that `a` references.
 
-### 3.1. Đừng dùng `is` để so sánh chuỗi hoặc số theo giá trị
+### 3.1. Do Not Use `is` to Compare Strings or Numbers by Value
 
 ~~~python
 left = "CS-101"
@@ -120,32 +120,32 @@ right = "".join(["CS", "-101"])
 
 assert left == right
 
-# Không dùng: left is right để kiểm tra hai mã có bằng nhau.
-# Danh tính đối tượng không phải quy tắc so sánh mã.
+# Do not use: left is right to check if two codes are equal.
+# Object identity is not a code-comparison rule.
 ~~~
 
-Python và trình thông dịch có thể **tái sử dụng một số đối tượng bất biến** như chuỗi hoặc số nguyên nhỏ vì mục đích tối ưu. Do đó, kết quả `is` giữa hai chuỗi/số được tạo theo những cách khác nhau **không phải hợp đồng về giá trị**, ngay cả khi đôi lúc kết quả tình cờ là `True`.
+Python and its interpreter may **reuse certain immutable objects** such as strings or small integers for optimization. Therefore, the result of `is` between two strings/numbers constructed in different ways **is not a value contract**, even if the result happens to be `True` at times.
 
-Dùng `==` để so sánh **giá trị** của số, chuỗi hoặc cấu trúc dữ liệu; dùng `is` khi thực sự muốn hỏi **có cùng một đối tượng**.
+Use `==` to compare **values** of numbers, strings, or data structures; use `is` when genuinely asking **whether it is the same object**.
 
-### 3.2. Trường hợp điển hình của `is`: giá trị đơn nhất `None`
+### 3.2. Classic Use Case for `is`: The Singleton `None`
 
 ~~~python
 def display_title(title):
     if title is None:
-        return "(chưa có tiêu đề)"
+        return "(no title yet)"
     return title
 
 
-assert display_title(None) == "(chưa có tiêu đề)"
+assert display_title(None) == "(no title yet)"
 assert display_title("") == ""
 ~~~
 
-`None` là đối tượng đơn nhất (*singleton*) theo ngữ nghĩa Python, nên `is None` là cách kiểm tra phù hợp. Đồng thời, `None` và chuỗi rỗng `""` là **hai trạng thái dữ liệu khác nhau**: chưa cung cấp giá trị và đã cung cấp chuỗi rỗng.
+`None` is a singleton object in Python semantics, so `is None` is the appropriate check. At the same time, `None` and the empty string `""` are **two different data states**: no value provided versus an empty string provided.
 
-### 3.3. Vai trò và giới hạn của `id()`
+### 3.3. Role and Limits of `id()`
 
-`id(obj)` trả về một số nguyên đại diện cho **danh tính của đối tượng trong lần thực thi Python hiện tại**. Giá trị này duy nhất giữa các đối tượng **còn sống đồng thời**; sau khi đối tượng bị hủy, giá trị nhận diện có thể được tái sử dụng.
+`id(obj)` returns an integer representing **the identity of the object during the current Python execution**. This value is unique among objects **alive simultaneously**; after an object is destroyed, the identifier value may be reused.
 
 ~~~python
 first = []
@@ -157,27 +157,27 @@ assert first is alias
 assert first is not second
 ~~~
 
-Không được sử dụng `id()` làm **khóa lưu trong cơ sở dữ liệu**, mã định danh xuyên tiến trình, định danh qua lần khởi động mới hoặc token bảo mật. Danh tính tham chiếu trong RAM không được thiết kế để đóng vai trò định danh nghiệp vụ bền vững.
+Never use `id()` as a **key stored in a database**, a cross-process identifier, an identifier across restarts, or a security token. Reference identity in RAM is not designed to serve as a persistent business identifier.
 
-## 4. Aliasing: nhiều tên cùng trỏ tới một đối tượng
+## 4. Aliasing: Multiple Names Pointing to One Object
 
-**Aliasing** là hiện tượng nhiều biến, trường hoặc đường dẫn truy cập cùng tham chiếu tới **một đối tượng mutable**.
+**Aliasing** occurs when multiple variables, fields, or access paths reference **the same mutable object**.
 
 ~~~text
-Biến first ----+
-               +----> Danh sách L: [10, 20]
-Biến second ---+
+Variable first  ----+
+                    +----> List L: [10, 20]
+Variable second ----+
 
-Biến third ---------> Danh sách M: [10, 20]
+Variable third ----------> List M: [10, 20]
 ~~~
 
-Với biểu đồ này:
+With this diagram:
 
-- `first is second` là đúng.
-- `first == third` có thể đúng.
-- `first is third` là sai.
+- `first is second` is true.
+- `first == third` can be true.
+- `first is third` is false.
 
-### 4.1. Một phép sửa có thể quan sát được từ tên khác
+### 4.1. A Modification Can Be Observed Through Another Name
 
 ~~~python
 first = [10, 20]
@@ -193,43 +193,43 @@ assert first is second
 assert first is not third
 ~~~
 
-`first.append(30)` **thay đổi đối tượng danh sách**. `second` nhìn thấy thay đổi đó vì nó tham chiếu đúng đối tượng ấy. `third` là danh sách mới do `copy()` tạo ra và không bị ảnh hưởng bởi thao tác thêm trực tiếp này.
+`first.append(30)` **mutates the list object**. `second` sees that change because it references that exact object. `third` is a new list created by `copy()` and is unaffected by this direct append.
 
-### 4.2. Gán lại biến khác với sửa đối tượng
+### 4.2. Rebinding a Variable Differs from Mutating an Object
 
 ~~~python
 a = [1, 2]
 b = a
 
-a = [7, 8]       # a được gán tham chiếu mới
+a = [7, 8]       # a is rebound to a new reference
 
 assert a == [7, 8]
 assert b == [1, 2]
 assert a is not b
 ~~~
 
-Phép gán lại `a` **không thay đổi** danh sách cũ; nó chỉ làm `a` trỏ sang đối tượng mới. Phân biệt `a = other_list` với `a[:] = new_values` hoặc `a.append(...)` đặc biệt quan trọng khi nhiều phần của chương trình cùng giữ tham chiếu.
+Rebinding `a` **does not mutate** the old list; it only makes `a` point to a new object. Distinguishing `a = other_list` from `a[:] = new_values` or `a.append(...)` is especially important when multiple parts of a program hold references.
 
-### 4.3. Vì sao aliasing ảnh hưởng đến tính đúng thuật toán?
+### 4.3. Why Does Aliasing Affect Algorithm Correctness?
 
-Giả sử một thuật toán nhận danh sách với ý định “trả phiên bản đã sắp mà **không sửa đầu vào**”. Nếu nó gọi `values.sort()`, đối tượng danh sách gốc bị sửa, nên những nơi khác giữ tham chiếu đến nó có thể quan sát thấy dữ liệu thay đổi. Thuật toán có thể sắp đúng nhưng vẫn **vi phạm hậu điều kiện không làm thay đổi đầu vào**.
+Suppose an algorithm takes a list intending to "return a sorted version **without modifying the input**". If it calls `values.sort()`, the original list object is mutated, so other places holding a reference to it will observe the changed data. The algorithm may sort accurately yet still **violate the postcondition of not mutating the input**.
 
-Ngược lại, `sorted(values)` tạo danh sách kết quả mới. Khi giá trị đầu vào là đối tượng mutable lồng nhau, cần nhớ rằng các phần tử bên trong **có thể vẫn là những tham chiếu dùng chung**; tạo danh sách ngoài mới không có nghĩa sao chép sâu toàn bộ cấu trúc.
+Conversely, `sorted(values)` creates a new result list. When the input contains nested mutable objects, remember that inner elements **may still be shared references**; creating a new outer list does not mean deep-copying the entire structure.
 
-## 5. Sao chép nông và sao chép sâu
+## 5. Shallow Copy and Deep Copy
 
-Một cấu trúc dữ liệu có thể chứa **tham chiếu đến những cấu trúc khác**. Vì vậy “sao chép” cần quy định mức độ.
+A data structure can contain **references to other structures**. Therefore, "copying" must specify the depth.
 
-**Sao chép nông (shallow copy):** tạo đối tượng chứa ở mức ngoài mới, nhưng thường **giữ các tham chiếu đến đối tượng con**.
+**Shallow copy:** creates a new outer container object, yet usually **keeps references to child objects**.
 
-**Sao chép sâu (deep copy):** cố gắng sao chép đệ quy các đối tượng con, theo cơ chế của thư viện và kiểu dữ liệu, đồng thời theo dõi những đối tượng đã xử lý để tránh sao chép lặp vô hạn trong đồ thị đối tượng.
+**Deep copy:** attempts to recursively copy child objects according to library and data type mechanisms, while tracking already-processed objects to avoid infinite copying loops in object graphs.
 
 ~~~python
 import copy
 
 original = {
     "course": "CS-101",
-    "lessons": ["Biến", "Hàm"],
+    "lessons": ["Variables", "Functions"],
 }
 
 shallow = copy.copy(original)
@@ -241,63 +241,63 @@ assert deep is not original
 assert shallow["lessons"] is original["lessons"]
 assert deep["lessons"] is not original["lessons"]
 
-original["lessons"].append("Đệ quy")
+original["lessons"].append("Recursion")
 
-assert shallow["lessons"] == ["Biến", "Hàm", "Đệ quy"]
-assert deep["lessons"] == ["Biến", "Hàm"]
+assert shallow["lessons"] == ["Variables", "Functions", "Recursion"]
+assert deep["lessons"] == ["Variables", "Functions"]
 ~~~
 
-### 5.1. Bảng so sánh
+### 5.1. Comparison Table
 
-| Thao tác | Đối tượng ngoài có mới không? | Đối tượng con mutable có mới không? |
+| Operation | Is outer object new? | Are mutable child objects new? |
 | --- | --- | --- |
-| `alias = original` | Không | Không |
-| `copy.copy(original)` | Có, với cấu trúc hỗ trợ sao chép | Thường không |
-| `copy.deepcopy(original)` | Thường có | Thường có, theo quy tắc của kiểu |
-| Tạo cấu trúc bất biến mới từ các giá trị | Tùy cách biểu diễn | Có thể dùng chung các phần bất biến an toàn |
+| `alias = original` | No | No |
+| `copy.copy(original)` | Yes, for structures supporting copying | Usually no |
+| `copy.deepcopy(original)` | Usually yes | Usually yes, per type rules |
+| Creating new immutable structure from values | Depends on representation | Immutable parts can be safely shared |
 
-**Cảnh báo:** `deepcopy` không phải lời hứa rằng mọi đối tượng đều có thể được “nhân bản” theo ý nghĩa nghiệp vụ. Tệp đang mở, kết nối mạng, khóa, đối tượng CSDL hoặc đối tượng có phương thức sao chép tùy biến cần quy tắc xử lý riêng. Với một **thực thể nghiệp vụ**, nhân bản dữ liệu mà giữ nguyên khóa định danh có thể tạo ra hai biểu diễn cùng định danh, chứ không tạo một thực thể mới.
+**Warning:** `deepcopy` is not a promise that every object can be "cloned" in a business sense. Open files, network connections, locks, database objects, or objects with custom copy methods require dedicated handling rules. For a **business entity**, cloning data while keeping the same identifying key can create two representations with the same identity, rather than creating a new entity.
 
-### 5.2. Chi phí của việc sao chép
+### 5.2. Cost of Copying
 
-Nếu chỉ tính danh sách ngoài có \(n\) phần tử, sao chép nông thường cần \(O(n)\) thời gian để sao chép các tham chiếu. Sao chép sâu có thể duyệt một **đồ thị đối tượng** với nhiều nút và cạnh; chi phí phụ thuộc vào kích thước cấu trúc có thể đạt tới và quy tắc sao chép.
+Counting only an outer list of \(n\) elements, a shallow copy typically takes \(O(n)\) time to copy references. A deep copy can traverse an **object graph** with many nodes and edges; cost depends on the reachable structure size and copy rules.
 
-Trong hệ thống dữ liệu lớn, sao chép sâu một cấu trúc chỉ để “tránh aliasing” có thể làm tăng đáng kể bộ nhớ và thời gian. Có thể thay bằng:
+In large data systems, deep-copying a structure solely to "avoid aliasing" can substantially increase memory and time usage. Alternatives include:
 
-- **Đối tượng bất biến** ở những tầng phù hợp.
-- **Copy-on-write**: chỉ sao chép phần thực sự được sửa.
-- **Cập nhật có kiểm soát** ở một nơi sở hữu dữ liệu.
-- **Giao diện chỉ đọc** hoặc hợp đồng rõ ràng về việc hàm có quyền sửa đầu vào hay không.
+- **Immutable objects** at appropriate layers.
+- **Copy-on-write**: copying only the parts actually modified.
+- **Controlled updates** in a single place owning the data.
+- **Read-only interfaces** or clear contracts stating whether a function may mutate its inputs.
 
-Lựa chọn cần phù hợp với ngữ nghĩa dữ liệu và yêu cầu hiệu năng, không chỉ dựa trên việc `a is b` đúng hay sai.
+The choice must fit data semantics and performance requirements, not merely whether `a is b` is true or false.
 
-## 6. Bằng nhau theo cấu trúc và bằng nhau theo ngữ nghĩa
+## 6. Structural Equality and Semantic Equality
 
-Với **giá trị có cấu trúc** như danh sách, tuple, bản ghi và cây, một cách so sánh phổ biến là **bằng nhau theo cấu trúc** (*structural equality*): so các thành phần tương ứng theo một quy tắc đệ quy.
+For **structured values** like lists, tuples, records, and trees, a common comparison is **structural equality**: comparing corresponding components according to a recursive rule.
 
 ~~~python
-left = {"title": "Cơ sở dữ liệu", "tags": ["SQL", "Query"]}
-right = {"tags": ["SQL", "Query"], "title": "Cơ sở dữ liệu"}
+left = {"title": "Databases", "tags": ["SQL", "Query"]}
+right = {"tags": ["SQL", "Query"], "title": "Databases"}
 
 assert left == right
 assert left is not right
 
-assert [1, 2] != [2, 1]  # Thứ tự là một phần của giá trị list
-assert {1, 2} == {2, 1}  # Thứ tự không phải ngữ nghĩa của set
+assert [1, 2] != [2, 1]  # Order is part of a list's value
+assert {1, 2} == {2, 1}  # Order is not part of a set's semantics
 ~~~
 
-Điều quan trọng: **bằng nhau theo cấu trúc phụ thuộc kiểu dữ liệu**. Danh sách có thứ tự; tập hợp không có thứ tự về mặt ngữ nghĩa; từ điển so sánh theo các cặp khóa–giá trị, không theo thứ tự chèn vào.
+Crucially: **structural equality depends on the data type**. Lists are ordered; sets are semantically unordered; dictionaries compare by key-value pairs, not insertion order.
 
-### 6.1. Bằng nhau theo ngữ nghĩa không nhất thiết là so từng trường
+### 6.1. Semantic Equality Is Not Always Field-by-Field Comparison
 
-Giả sử hai mã học phần:
+Suppose two course codes are:
 
 ~~~text
 "cs-101"
 "CS-101"
 ~~~
 
-Chúng **không bằng nhau về chuỗi** nếu so phân biệt hoa/thường. Nhưng nếu hệ thống quy định mã không phân biệt hoa/thường, có thể xem chúng là **mã tương đương sau chuẩn hóa**.
+They are **not equal as strings** under case-sensitive comparison. However, if the system specifies codes are case-insensitive, they can be considered **equivalent codes after normalization**.
 
 ~~~python
 def normalize_course_code(code: str) -> str:
@@ -308,46 +308,46 @@ assert "cs-101" != "CS-101"
 assert normalize_course_code("cs-101") == normalize_course_code("CS-101")
 ~~~
 
-Không nên tự động dùng chuẩn hóa này trong mọi hệ thống. Nếu mã **phân biệt** hoa/thường theo đặc tả, hai mã phải được xem là khác nhau. Quy tắc chuẩn hóa là **quyết định của miền dữ liệu**, cần dùng nhất quán khi nhập, lưu, tìm kiếm và kiểm tra trùng.
+Do not automatically apply this normalization in every system. If codes **are** case-sensitive per the specification, the two codes must be treated as different. Normalization rules are **domain decisions** that must be applied consistently on input, storage, lookup, and deduplication.
 
-### 6.2. So toàn bộ thuộc tính không phải lúc nào cũng đúng
+### 6.2. Comparing All Attributes Is Not Always Right
 
-Hai bản ghi có:
+Two records having:
 
 ~~~text
-{course_id: "CS-101", title: "Nhập môn", updated_at: "T1"}
-{course_id: "CS-101", title: "Nhập môn", updated_at: "T2"}
+{course_id: "CS-101", title: "Intro", updated_at: "T1"}
+{course_id: "CS-101", title: "Intro", updated_at: "T2"}
 ~~~
 
-khác nhau ở thời điểm cập nhật. Chúng **không bằng nhau toàn bộ bản chụp**, nhưng vẫn có thể đại diện **cùng khóa học** theo `course_id`. Nếu muốn so cấu hình mà bỏ qua metadata, phải định nghĩa phép so sánh chỉ xét các trường cấu hình.
+differ in their update timestamp. They are **not equal across the whole snapshot**, yet can still represent **the same course** by `course_id`. To compare configurations while ignoring metadata, define a comparison that considers only configuration fields.
 
-Đó là lý do trong thiết kế API thường cần những hàm có tên rõ nghĩa như `same_course_identity(a, b)` và `same_course_content(a, b)` thay vì dùng một khái niệm mơ hồ “bằng nhau”.
+That is why API design often benefits from clearly named functions like `same_course_identity(a, b)` and `same_course_content(a, b)` rather than an ambiguous "equals" concept.
 
-## 7. Mô hình miền nghiệp vụ: Entity và Value Object
+## 7. Domain Modeling: Entity and Value Object
 
-Trong **thiết kế theo miền nghiệp vụ** (*domain-driven design*), hai khái niệm rất hữu ích là **Entity** (thực thể có danh tính) và **Value Object** (đối tượng giá trị).
+In **domain-driven design**, two very useful concepts are **Entity** (an object with identity) and **Value Object**.
 
-### 7.1. Entity: danh tính tồn tại qua thay đổi
+### 7.1. Entity: Identity Persists Through Change
 
-Một khóa học có thể đổi tiêu đề, cập nhật nội dung, thêm bài học hoặc chuyển từ bản nháp sang phát hành. Nếu ứng dụng cần theo dõi đó vẫn là **một khóa học**, mô hình nên có một **định danh ổn định**.
+A course can change its title, update its content, add lessons, or transition from draft to published. If the application needs to track that it is still **the same course**, the model should have a **stable identifier**.
 
 ~~~text
 Course entity
-  course_id = "CS-101"      <-- danh tính nghiệp vụ
-  title     = "Nhập môn"
+  course_id = "CS-101"      <-- business identity
+  title     = "Intro"
   status    = "DRAFT"
 
-Sau cập nhật:
-  course_id = "CS-101"      <-- vẫn là thực thể ấy
-  title     = "Nhập môn thuật toán"
+After update:
+  course_id = "CS-101"      <-- still the same entity
+  title     = "Introduction to Algorithms"
   status    = "PUBLISHED"
 ~~~
 
-Hai khóa học khác nhau vẫn có thể có **cùng tiêu đề**. Ngược lại, thay đổi tiêu đề **không tự tạo ra một khóa học mới**.
+Two different courses can still share **the same title**. Conversely, changing a title **does not automatically create a new course**.
 
-### 7.2. Value Object: chính các thuộc tính xác định giá trị
+### 7.2. Value Object: The Attributes Themselves Define the Value
 
-Một **tọa độ** \((x,y)\), **khoảng ngày** hoặc **số tiền kèm đơn vị tiền tệ** thường được mô hình hóa như một giá trị. Hai đối tượng khác nhau trong bộ nhớ nhưng có cùng các thành phần liên quan có thể được coi là bằng nhau.
+A **coordinate** \((x,y)\), **date range**, or **monetary amount with currency** is usually modeled as a value. Two different objects in memory having the same relevant components can be treated as equal.
 
 ~~~python
 from dataclasses import dataclass
@@ -369,9 +369,9 @@ assert a is not b
 assert a != c
 ~~~
 
-Ở đây cả `amount` lẫn `currency` đều thuộc giá trị. Không được so `150000 VND` và `150000 USD` chỉ bằng số tiền. Với nghiệp vụ tiền tệ, còn cần các quy tắc riêng về đơn vị nhỏ nhất, làm tròn, tỷ giá và tính hợp lệ của mã tiền tệ.
+Here both `amount` and `currency` belong to the value. One must not compare `150000 VND` and `150000 USD` by amount alone. For monetary business logic, dedicated rules are also needed for minor units, rounding, exchange rates, and currency-code validity.
 
-### 7.3. Một cách mô hình hóa Entity bằng Python
+### 7.3. A Way to Model Entities in Python
 
 ~~~python
 from dataclasses import dataclass
@@ -384,70 +384,70 @@ class CourseSnapshot:
     version: int
 
 
-old = CourseSnapshot("CS-101", "Nhập môn", 1)
-new = CourseSnapshot("CS-101", "Nhập môn thuật toán", 2)
-another = CourseSnapshot("CS-102", "Nhập môn", 1)
+old = CourseSnapshot("CS-101", "Intro", 1)
+new = CourseSnapshot("CS-101", "Introduction to Algorithms", 2)
+another = CourseSnapshot("CS-102", "Intro", 1)
 
-# Mặc định dataclass so toàn bộ các field:
+# By default dataclass compares all fields:
 assert old != new
 
-# Danh tính nghiệp vụ cần so qua khóa đã định nghĩa:
+# Business identity must compare via the defined key:
 assert old.course_id == new.course_id
 assert old.course_id != another.course_id
 ~~~
 
-Đây là **bản chụp bất biến của dữ liệu thực thể**, không phải một đối tượng Entity tự thay đổi. Hai bản chụp có cùng `course_id` và khác `version` có thể mô tả **cùng thực thể tại hai thời điểm**.
+This is an **immutable snapshot of entity data**, not a self-mutating Entity object. Two snapshots sharing `course_id` with different `version` values can describe **the same entity at two points in time**.
 
-**Không nên suy ra rằng mọi `dataclass` tự động có quy tắc bằng nhau theo danh tính nghiệp vụ.** Mặc định, `@dataclass` với `eq=True` thường sinh phép so sánh theo các trường được cấu hình, tức so **giá trị bản chụp**, không tự hiểu ý nghĩa của `course_id`.
+**Do not assume every `dataclass` automatically implements equality by business identity.** By default, `@dataclass` with `eq=True` generates equality across configured fields—comparing **snapshot values**, without inherently understanding the significance of `course_id`.
 
-### 7.4. Khi nào chọn Entity, khi nào chọn Value Object?
+### 7.4. When to Choose Entity vs. Value Object?
 
-| Câu hỏi | Nghiêng về Entity | Nghiêng về Value Object |
+| Question | Favors Entity | Favors Value Object |
 | --- | --- | --- |
-| Có cần theo dõi một thứ **qua nhiều lần thay đổi**? | Có | Thường không |
-| Hai đối tượng cùng thuộc tính có nhất thiết là cùng một thứ? | Không | Thường có, theo quy tắc giá trị |
-| Có một khóa ổn định được các hệ thống khác tham chiếu? | Thường có | Thường không cần |
-| “Thay đổi” được xem là cập nhật chính thực thể hay tạo giá trị mới? | Cập nhật trạng thái | Tạo giá trị mới thường rõ ràng hơn |
-| Ví dụ | Khóa học, người học, đơn đăng ký | Tiền, khoảng thời gian, tọa độ |
+| Need to track one thing **across multiple changes**? | Yes | Usually no |
+| Are two objects with identical attributes necessarily the same thing? | No | Usually yes, by value rules |
+| Is there a stable key referenced by other systems? | Usually yes | Usually unnecessary |
+| Is "change" viewed as updating the entity itself or creating a new value? | State update | Creating a new value is usually clearer |
+| Examples | Course, learner, enrollment | Money, time interval, coordinates |
 
-Đây là **lựa chọn mô hình hóa**, không phải quy tắc chỉ dựa trên tên lớp. Một “địa chỉ” có thể là Value Object khi chỉ mô tả nơi giao hàng, nhưng cũng có thể trở thành Entity trong hệ thống quản lý tài sản với một mã địa điểm ổn định.
+This is a **modeling choice**, not a rule based solely on class names. An "address" can be a Value Object when merely describing a shipping destination, yet become an Entity in a property-management system with a stable location ID.
 
-## 8. Bằng nhau hợp lệ cần những tính chất logic nào?
+## 8. What Logical Properties Does Valid Equality Need?
 
-Trong toán học, **quan hệ tương đương** (*equivalence relation*) thường thỏa ba tính chất:
+In mathematics, an **equivalence relation** satisfies three properties:
 
-1. **Phản xạ:** \(x\sim x\).
-2. **Đối xứng:** nếu \(x\sim y\) thì \(y\sim x\).
-3. **Bắc cầu:** nếu \(x\sim y\) và \(y\sim z\) thì \(x\sim z\).
+1. **Reflexivity:** \(x\sim x\).
+2. **Symmetry:** if \(x\sim y\) then \(y\sim x\).
+3. **Transitivity:** if \(x\sim y\) and \(y\sim z\) then \(x\sim z\).
 
-Đối với một quy tắc “bằng nhau” dùng để chia dữ liệu thành các nhóm hoặc làm khóa trong tập hợp, ba tính chất này rất quan trọng. Chúng cho phép coi dữ liệu thuộc những **lớp tương đương** rõ ràng.
+For an "equality" rule used to partition data into groups or serve as keys in a collection, these three properties are critical. They allow data to belong to well-defined **equivalence classes**.
 
-### 8.1. Tại sao bắc cầu quan trọng?
+### 8.1. Why Does Transitivity Matter?
 
-Giả sử hệ thống quyết định hai giá trị số “gần bằng nhau” nếu khoảng cách không quá \(0{,}1\):
-
-\[
-a\approx b\iff |a-b|\le0{,}1.
-\]
-
-Ta có:
+Suppose a system decides two numeric values are "nearly equal" if their distance is at most \(0.1\):
 
 \[
-1{,}00\approx1{,}08,\qquad
-1{,}08\approx1{,}16,
+a\approx b\iff |a-b|\le0.1.
 \]
 
-nhưng:
+We have:
 
 \[
-1{,}00\not\approx1{,}16.
+1.00\approx1.08,\qquad
+1.08\approx1.16,
 \]
 
-Quan hệ “gần nhau theo ngưỡng” **không bắc cầu**. Nếu dùng nó trực tiếp như “bằng nhau” để gộp bản ghi, kết quả có thể phụ thuộc vào **thứ tự gộp** và cách thuật toán duyệt dữ liệu.
+yet:
 
-Khi cần chia nhóm ổn định, có thể chọn **quy tắc chuẩn hóa hoặc lượng tử hóa** rõ ràng (ví dụ đưa vào các khoảng đã xác định), hoặc mô hình hóa đúng bài toán **tìm cụm gần nhau** thay vì giả vờ có một quan hệ bằng nhau lý tưởng.
+\[
+1.00\not\approx1.16.
+\]
 
-### 8.2. So sánh số dấu phẩy động
+The "within threshold" relation **is not transitive**. If used directly as "equality" to merge records, results can depend on **merge order** and how the algorithm iterates through the data.
+
+When stable grouping is needed, choose an explicit **normalization or quantization rule** (e.g., mapping into predefined buckets), or properly model it as a **proximity clustering** problem rather than pretending an ideal equivalence relation exists.
+
+### 8.2. Comparing Floating-Point Numbers
 
 ~~~python
 import math
@@ -460,9 +460,9 @@ assert math.isclose(computed, expected,
                     rel_tol=1e-9, abs_tol=0.0)
 ~~~
 
-Phép tính số dấu phẩy động có làm tròn nên không phải lúc nào bằng nhau theo `==` cũng tương ứng với mong đợi của phép tính số thực lý tưởng. `math.isclose` là **kiểm tra gần nhau theo dung sai**, rất hữu ích cho kiểm thử số học, nhưng không nên mặc định dùng nó để định nghĩa `__eq__` cho khóa trong `dict` hoặc `set` vì quan hệ gần nhau không nhất thiết bắc cầu.
+Floating-point arithmetic involves rounding, so `==` equality does not always align with ideal real-number arithmetic expectations. `math.isclose` is a **tolerance-based closeness check**, very useful in numerical testing, but should not be used by default to define `__eq__` for keys in `dict` or `set` because closeness is not necessarily transitive.
 
-### 8.3. NaN: một trường hợp không phản xạ theo so sánh số
+### 8.3. NaN: A Non-Reflexive Case Under Numeric Comparison
 
 ~~~python
 nan_value = float("nan")
@@ -470,78 +470,78 @@ nan_value = float("nan")
 assert nan_value != nan_value
 ~~~
 
-Theo quy tắc so sánh số dấu phẩy động chuẩn, **NaN không bằng chính nó**. Điều này cho thấy không phải mọi phép `==` trên mọi kiểu đều là một quan hệ tương đương toán học.
+Under standard floating-point comparison rules, **NaN does not equal itself**. This demonstrates that not every `==` on every type forms a mathematical equivalence relation.
 
-Nếu dữ liệu nghiệp vụ cho phép NaN, cần quy định rõ xử lý giá trị này trước khi phân nhóm, so sánh, lập chỉ mục hoặc áp dụng các thuật toán cần thứ tự toàn phần. Một bản triển khai có thể có các tối ưu nội bộ khi so đối tượng chứa NaN; không nên dựa vào các trường hợp đặc biệt ấy để suy ra ngữ nghĩa số học mong muốn.
+If business data permits NaN, specify how to handle this value before grouping, comparing, indexing, or running algorithms requiring a total order. A particular implementation may have internal optimizations when comparing objects containing NaN; do not rely on such edge behaviors to infer desired arithmetic semantics.
 
-## 9. Chuẩn hóa chuỗi: cùng nội dung hiển thị chưa chắc cùng byte
+## 9. String Normalization: Same Visual Content May Not Mean Same Bytes
 
-Chuỗi Unicode có thể biểu diễn các ký tự nhìn giống nhau theo nhiều cách, chẳng hạn một ký tự có dấu được mã hóa sẵn hoặc kết hợp chữ cái cơ sở với dấu.
+Unicode strings can represent visually identical characters in multiple ways, such as a precomposed accented character versus a base letter combined with a combining mark.
 
 ~~~python
 import unicodedata
 
-a = "\u00e9"       # Một ký tự e có dấu sắc
-b = "e\u0301"      # e và dấu sắc kết hợp
+a = "\u00e9"       # Single precomposed e with acute accent
+b = "e\u0301"      # e followed by combining acute accent
 
 assert a != b
 assert unicodedata.normalize("NFC", a) == \
        unicodedata.normalize("NFC", b)
 ~~~
 
-Khi thiết kế định danh chuỗi hoặc tìm kiếm, cần xác định:
+When designing string identifiers or search, determine:
 
-- Có chuẩn hóa Unicode không, và theo chuẩn nào?
-- Có phân biệt chữ hoa và chữ thường không?
-- Có giữ khoảng trắng ở đầu/cuối không?
-- Có phân biệt dấu tiếng Việt không?
-- Chuỗi hiển thị có phải là khóa danh tính, hay chỉ là **nhãn** để người dùng xem?
+- Should Unicode normalization be applied, and which form?
+- Is comparison case-sensitive or case-insensitive?
+- Should leading/trailing whitespace be preserved?
+- Should Vietnamese diacritics be distinguished?
+- Is the display string an identity key, or merely a **label** for users to read?
 
-**Cảnh báo:** chuẩn hóa quá mức có thể **làm mất khác biệt có ý nghĩa**. Ví dụ, không thể tùy ý bỏ hết dấu tiếng Việt khi so tên người hay tiêu đề nếu sản phẩm cần phân biệt chúng.
+**Warning:** over-normalization can **erase meaningful distinctions**. For instance, one cannot arbitrarily strip all Vietnamese accents when comparing people's names or titles if the product needs to distinguish them.
 
-### 9.1. Quy tắc chuẩn hóa phải nhất quán ở mọi tầng
+### 9.1. Normalization Rules Must Be Consistent Across All Layers
 
-Nếu giao diện coi `"CS-101"` và `"cs-101"` là cùng mã, nhưng cơ sở dữ liệu dùng phép so sánh phân biệt hoa/thường, có thể xảy ra các bản ghi trùng theo góc nhìn người dùng. Ngược lại, nếu cơ sở dữ liệu gộp những chuỗi mà ứng dụng định nghĩa là khác nhau, một thao tác ghi có thể bị từ chối bất ngờ.
+If the UI treats `"CS-101"` and `"cs-101"` as the same code, while the database uses case-sensitive comparison, duplicate records from the user's perspective can occur. Conversely, if the database merges strings that the application defines as distinct, a write operation can be unexpectedly rejected.
 
-Quy tắc bằng nhau cần được áp dụng nhất quán ở:
+Equality rules must be applied consistently in:
 
-1. **Đặc tả API**.
-2. **Chuẩn hóa đầu vào**.
-3. **Ràng buộc duy nhất và chỉ mục** trong lưu trữ.
-4. **Thuật toán tìm kiếm, phân nhóm và loại trùng**.
+1. **API specification**.
+2. **Input normalization**.
+3. **Unique constraints and indexes** in storage.
+4. **Search, grouping, and deduplication algorithms**.
 
-Khi có thay đổi quy tắc chuẩn hóa, cần xem lại dữ liệu cũ, khả năng va chạm khóa và quy trình di chuyển dữ liệu.
+Whenever normalization rules change, review legacy data, key-collision possibilities, and data migration procedures.
 
-## 10. Bằng nhau và hàm băm: điều kiện của `dict` và `set`
+## 10. Equality and Hash Functions: Requirements of `dict` and `set`
 
-**Bảng băm (hash table)** dùng một **hàm băm** để đưa khóa vào vị trí hoặc nhóm lưu trữ, rồi dùng phép so sánh bằng nhau để phân biệt các khóa trong cùng nhóm.
+A **hash table** uses a **hash function** to place keys into storage slots or buckets, then uses equality comparison to distinguish keys within the same bucket.
 
-Trong Python:
+In Python:
 
 ~~~python
-courses = {"CS-101": "Nhập môn"}
+courses = {"CS-101": "Intro"}
 
-assert courses["CS-101"] == "Nhập môn"
+assert courses["CS-101"] == "Intro"
 assert "CS-102" not in courses
 
 codes = {"CS-101", "CS-101", "CS-102"}
 assert len(codes) == 2
 ~~~
 
-### 10.1. Hợp đồng bắt buộc giữa bằng nhau và hàm băm
+### 10.1. Mandatory Contract Between Equality and Hash
 
-Đối với các đối tượng được dùng làm khóa băm, cần đảm bảo:
+For objects used as hash keys, it must hold that:
 
 \[
 \boxed{x==y\ \Longrightarrow\ \operatorname{hash}(x)
 =\operatorname{hash}(y).}
 \]
 
-Chiều ngược **không bắt buộc đúng**: hai đối tượng khác nhau có thể có cùng mã băm (**va chạm hash**). Bảng băm đúng phải xử lý va chạm bằng cơ chế phù hợp.
+The converse **is not required**: two different objects may share the same hash code (**hash collision**). A correct hash table handles collisions via an appropriate mechanism.
 
-Đặc biệt, giá trị dùng xác định `hash(x)` và quan hệ bằng nhau **không nên thay đổi trong thời gian đối tượng còn được sử dụng làm khóa**. Nếu chúng thay đổi, việc tìm lại khóa có thể thất bại hoặc cấu trúc dữ liệu bị rơi vào trạng thái khó dự đoán.
+Specifically, the values determining `hash(x)` and equality **must not change while the object is being used as a key**. If they change, key lookup can fail or the data structure can enter an unpredictable state.
 
-### 10.2. Ví dụ an toàn với Value Object bất biến
+### 10.2. Safe Example with an Immutable Value Object
 
 ~~~python
 from dataclasses import dataclass
@@ -560,43 +560,43 @@ assert p == q
 assert p is not q
 assert hash(p) == hash(q)
 
-locations = {p: "Phòng học A"}
-assert locations[q] == "Phòng học A"
+locations = {p: "Classroom A"}
+assert locations[q] == "Classroom A"
 ~~~
 
-`@dataclass(frozen=True)` giúp ngăn **gán lại thuộc tính** của một instance theo giao diện thông thường và, với các trường có thể băm phù hợp, có thể tạo hàm băm dựa trên các trường bằng nhau.
+`@dataclass(frozen=True)` helps prevent **field reassignment** on an instance through normal interfaces and, for suitably hashable fields, can generate a hash based on the equality fields.
 
-**Nhưng `frozen=True` không bảo đảm bất biến sâu.** Nếu một trường chứa một danh sách mutable, bản thân danh sách đó vẫn có thể thay đổi và thường **không thể băm**. Phải chọn thành phần dữ liệu phù hợp với hợp đồng khóa.
+**Yet `frozen=True` does not guarantee deep immutability.** If a field holds a mutable list, the list itself can still mutate and is usually **unhashable**. Choose data components compatible with the key contract.
 
-### 10.3. Vì sao danh sách không làm khóa từ điển mặc định?
+### 10.3. Why Lists Are Not Dictionary Keys by Default
 
 ~~~python
 try:
-    hash([1, 2])
+    invalid = {[1, 2]}
 except TypeError:
-    pass          # list là mutable và không hashable theo mặc định
+    invalid = None
 
-assert hash((1, 2)) == hash((1, 2))
+assert invalid is None
 ~~~
 
-`list` có ngữ nghĩa bằng nhau theo các phần tử và có thể bị sửa tại chỗ; Python chủ động không cho dùng trực tiếp nó làm khóa băm. `tuple` bất biến về cấu trúc ngoài, nhưng chỉ băm được nếu **các thành phần bên trong cũng băm được**.
+`list` has element-wise equality semantics and can be mutated in place; Python intentionally disallows using it directly as a hash key. `tuple` is immutable in outer structure, yet is only hashable if **its inner components are also hashable**.
 
-### 10.4. Không gán quá nhiều ý nghĩa cho mã băm
+### 10.4. Do Not Overassign Meaning to Hash Codes
 
-Mã băm:
+A hash code:
 
-- Không phải định danh duy nhất chắc chắn không trùng.
-- Không thay thế được khóa chính CSDL.
-- Có thể phụ thuộc cấu hình, runtime hoặc lần thực thi.
-- Không chứng minh hai đối tượng cùng giá trị chỉ vì hai mã băm bằng nhau.
+- Is not a guaranteed collision-free unique identifier.
+- Cannot replace a database primary key.
+- May depend on configuration, runtime, or execution run.
+- Does not prove two objects have equal values just because their hashes match.
 
-Nếu cần nhận dạng đối tượng bền vững, hãy dùng **một cơ chế định danh được thiết kế cho miền đó**. Nếu cần xác minh nội dung, có thể dùng hash mật mã theo một quy trình phù hợp, nhưng ngay cả hash mật mã cũng không phải bằng chứng tuyệt đối “không bao giờ va chạm” hoặc “dữ liệu đáng tin” nếu thiếu xác thực nguồn.
+When persistent object identification is needed, use **an identifier mechanism designed for that domain**. When content verification is needed, cryptographic hashes can be used within a proper workflow, though even cryptographic hashes are not absolute proof of "never colliding" or "trusted data" without source authentication.
 
-## 11. Bằng nhau ảnh hưởng đến thuật toán và độ phức tạp
+## 11. Equality Affects Algorithms and Complexity
 
-So sánh danh tính tham chiếu và so sánh giá trị không chỉ khác ý nghĩa mà còn có thể khác **chi phí tính toán**.
+Reference identity comparison and value comparison differ not only in meaning, but can also differ in **computational cost**.
 
-Giả sử hai danh sách dài \(n\):
+Suppose two lists have length \(n\):
 
 ~~~python
 a = list(range(1000))
@@ -606,37 +606,37 @@ assert a is not b
 assert a == b
 ~~~
 
-Trong mô hình thao tác Python thông thường:
+In the typical Python operation model:
 
-- Kiểm tra **danh tính tham chiếu** là một thao tác hằng số theo kích thước danh sách: \(O(1)\).
-- Kiểm tra **bằng nhau theo nội dung** của hai danh sách có thể cần xem tới \(n\) cặp phần tử; trường hợp xấu nhất có chi phí \(O(n)\) **nếu phép so sánh từng phần tử tốn \(O(1)\)**.
-- So sánh các đối tượng lồng nhau hoặc chuỗi dài có thể đắt hơn, tùy số phần tử thực sự phải xem và chi phí so các phần tử.
+- Checking **reference identity** is a constant-time operation with respect to list size: \(O(1)\).
+- Checking **content equality** of two lists may inspect up to \(n\) pairs of elements; worst-case cost is \(O(n)\) **if comparing each element takes \(O(1)\)**.
+- Comparing nested objects or long strings can be more expensive, depending on how many elements are actually inspected and element-comparison cost.
 
-### 11.1. Kiểm tra phần tử trong các cấu trúc khác nhau
+### 11.1. Membership Checks Across Different Structures
 
-| Cấu trúc và thao tác | Chi phí thường gặp | Giả thiết |
+| Structure and Operation | Typical Cost | Assumptions |
 | --- | --- | --- |
-| `x in list_values` | \(O(n)\) trường hợp xấu nhất | So sánh mỗi phần tử có chi phí hằng số. |
-| `x in set_values` | Kỳ vọng thường \(O(1)\) | Băm/phép so sánh khóa hiệu quả, phân bố hash phù hợp. |
-| `mapping[key]` | Kỳ vọng thường \(O(1)\) | Khóa có hash ổn định, cấu trúc bảng băm hoạt động bình thường. |
-| Tìm theo khóa trong mảng đã sắp | \(O(\log n)\) | So sánh và truy cập chỉ số hiệu quả. |
-| Tìm theo chỉ mục CSDL | Phụ thuộc chỉ mục và I/O | Kế hoạch truy vấn, kích thước khóa, bộ nhớ đệm và lưu trữ. |
+| `x in list_values` | \(O(n)\) worst case | Comparing each element has constant cost. |
+| `x in set_values` | Typically expected \(O(1)\) | Efficient hashing/key comparison, suitable hash distribution. |
+| `mapping[key]` | Typically expected \(O(1)\) | Key has stable hash, hash table operates normally. |
+| Lookup by key in sorted array | \(O(\log n)\) | Efficient comparison and indexed access. |
+| Lookup via DB index | Depends on index and I/O | Query plan, key size, buffer cache, and storage. |
 
-Nếu phép so sánh khóa là so một cấu trúc có kích thước \(m\), việc gọi nó “\(O(1)\)” mà không nêu giả thiết có thể khiến phân tích chi phí sai.
+If key comparison involves comparing a structure of size \(m\), calling it "\(O(1)\)" without stating assumptions can lead to wrong cost analysis.
 
-### 11.2. Loại trùng theo tiêu chí nào?
+### 11.2. Deduplicate by Which Criterion?
 
-Xét ba bản chụp:
+Consider three snapshots:
 
 ~~~python
 records = [
-    {"course_id": "CS-101", "title": "Nhập môn"},
-    {"course_id": "CS-102", "title": "Nhập môn"},
-    {"course_id": "CS-101", "title": "Nhập môn — cập nhật"},
+    {"course_id": "CS-101", "title": "Intro"},
+    {"course_id": "CS-102", "title": "Intro"},
+    {"course_id": "CS-101", "title": "Intro — updated"},
 ]
 ~~~
 
-Nếu loại trùng **theo tiêu đề**, bản ghi `CS-102` có thể bị loại dù là một khóa học riêng. Nếu loại trùng **theo toàn bộ trường**, hai phiên bản `CS-101` có thể đều còn. Nếu mục tiêu là **mỗi khóa học một bản**, cần chọn khóa `course_id` và quy định giữ **phiên bản nào**.
+If deduplicating **by title**, record `CS-102` could be dropped despite being a distinct course. If deduplicating **by all fields**, both versions of `CS-101` may remain. If the goal is **one record per course**, choose the `course_id` key and specify **which version** to keep.
 
 ~~~python
 latest_by_id = {}
@@ -645,31 +645,31 @@ for record in records:
     latest_by_id[record["course_id"]] = record
 
 assert len(latest_by_id) == 2
-assert latest_by_id["CS-101"]["title"] == "Nhập môn — cập nhật"
+assert latest_by_id["CS-101"]["title"] == "Intro — updated"
 ~~~
 
-Đoạn mã giữ **bản ghi xuất hiện sau cùng trong danh sách đầu vào** cho mỗi mã; nó **không tự biết đâu là bản cập nhật mới nhất theo thời gian**. Nếu cần “mới nhất”, phải có `version` hoặc thời điểm tin cậy và xử lý xung đột theo quy tắc đã định nghĩa.
+The snippet keeps **the record appearing last in the input list** for each code; it **does not automatically know which is the newest update chronologically**. If "newest" is required, there must be a reliable `version` or timestamp and conflict resolution under defined rules.
 
-## 12. Đối tượng có chu trình và cấu trúc đồ thị
+## 12. Cyclic Objects and Graph Structures
 
-Với danh sách lồng nhau hoặc cây, so sánh cấu trúc thường dễ hiểu. Nhưng với **đồ thị đối tượng**, nhiều đường đi có thể cùng tham chiếu một nút, và có thể tồn tại **chu trình**.
+For nested lists or trees, structural comparison is usually straightforward. However, in **object graphs**, multiple paths can reference the same node, and **cycles** can exist.
 
 ~~~text
        A ------> C <------ B
        |                   |
        +------> D <--------+
 
-Hai đường khác nhau có thể cùng đi đến chính nút C.
+Two different paths can lead to the exact same node C.
 ~~~
 
-Điều này đặt ra hai câu hỏi:
+This raises two questions:
 
-1. **Giá trị của các nút có bằng nhau không?**
-2. **Cấu trúc chia sẻ tham chiếu có giống nhau không?**
+1. **Are the values of the nodes equal?**
+2. **Is the reference-sharing structure the same?**
 
-Hai đồ thị có thể chứa các nút với cùng nhãn và cạnh “tương tự”, nhưng một đồ thị dùng chung một nút, còn đồ thị khác dùng hai nút khác nhau có cùng nhãn. Nếu thuật toán sửa một nút, sự khác biệt chia sẻ tham chiếu sẽ trở nên quan trọng.
+Two graphs can contain nodes with identical labels and "similar" edges, yet one graph shares a single node while the other uses two distinct nodes carrying the same label. If an algorithm mutates one node, the difference in shared references becomes critical.
 
-### 12.1. Một ví dụ alias trong đồ thị
+### 12.1. An Aliasing Example in a Graph
 
 ~~~python
 shared = {"value": 10}
@@ -680,7 +680,7 @@ graph_b = {
     "right": {"value": 10},
 }
 
-assert graph_a == graph_b  # Bằng giá trị theo dict lồng nhau
+assert graph_a == graph_b  # Equal by value across nested dicts
 assert graph_a["left"] is graph_a["right"]
 assert graph_b["left"] is not graph_b["right"]
 
@@ -688,26 +688,26 @@ graph_a["left"]["value"] = 20
 assert graph_a["right"]["value"] == 20
 ~~~
 
-So sánh theo giá trị của cấu trúc lồng nhau **không nhất thiết bảo toàn thông tin về việc các nút có chung danh tính tham chiếu hay không**.
+Value comparison on nested structures **does not necessarily preserve information about whether nodes share reference identity**.
 
-### 12.2. So sánh đồ thị có chu trình
+### 12.2. Comparing Graphs with Cycles
 
-Một hàm so sánh đệ quy tự viết có thể chạy mãi nếu duyệt qua cạnh tạo chu trình mà không ghi nhớ các cặp nút đã xét. Cần định nghĩa rõ phép so sánh mong muốn:
+A custom recursive comparison function can run forever if it follows cyclic edges without recording visited node pairs. Clearly define the desired comparison:
 
-- So **nhãn và cạnh** theo một quy tắc cụ thể?
-- So **cùng một cấu trúc có chia sẻ danh tính**?
-- So hai đồ thị **đẳng cấu** (có phép ghép tương ứng giữa các nút bảo toàn cạnh)?
+- Compare **labels and edges** under a specific rule?
+- Compare **the same identity-sharing structure**?
+- Test **graph isomorphism** (whether there is a bijection between nodes preserving edges)?
 
-Các bài toán này không đồng nhất, và có thể khác đáng kể về độ phức tạp. Không nên lấy phép `==` mặc định của một kiểu dữ liệu rồi suy ra nó đã giải được mọi khái niệm “hai đồ thị giống nhau”.
+These problems are not equivalent and can differ substantially in complexity. Do not take a data type's default `==` and assume it solves every notion of "two graphs are alike".
 
-## 13. Khi dữ liệu đi qua JSON, API hoặc mạng
+## 13. When Data Crosses JSON, APIs, or Networks
 
-Trong cùng một tiến trình, chương trình có thể giữ **tham chiếu đến cùng đối tượng**. Nhưng khi chuyển dữ liệu qua JSON, HTTP hoặc một hàng đợi thông điệp, hệ thống thường gửi **biểu diễn giá trị**, không gửi một tham chiếu RAM có thể dùng trực tiếp ở tiến trình khác.
+Within a single process, a program can hold **references to the same object**. However, when transmitting data via JSON, HTTP, or a message queue, systems typically send **value representations**, not RAM references directly usable in another process.
 
 ~~~python
 import json
 
-original = {"course_id": "CS-101", "title": "Nhập môn"}
+original = {"course_id": "CS-101", "title": "Intro"}
 encoded = json.dumps(original)
 restored = json.loads(encoded)
 
@@ -715,9 +715,9 @@ assert restored == original
 assert restored is not original
 ~~~
 
-`restored` có nội dung tương đương, nhưng là đối tượng mới trong bộ nhớ Python. Nếu bên nhận muốn biết bản ghi đang nói về **khóa học nào**, nó phải dựa vào **định danh trong dữ liệu** (ví dụ `course_id`), không dựa vào `is`.
+`restored` has equivalent content, yet is a new object in Python memory. If the receiver needs to know **which course** the record refers to, it must rely on an **identifier inside the data** (such as `course_id`), not on `is`.
 
-### 13.1. Danh tính tham chiếu không đi qua ranh giới tiến trình
+### 13.1. Reference Identity Does Not Cross Process Boundaries
 
 ~~~text
 Service A                            Service B
@@ -726,19 +726,19 @@ Service A                            Service B
           |                                   ^
           +--- JSON / message / network ------+
 
-Đối tượng RAM khác nhau.
-Định danh miền có thể là cùng một khóa học.
+RAM objects are different.
+Domain identity can be the same course.
 ~~~
 
-Đây là lý do các API cần một quy tắc **định danh tài nguyên** rõ ràng. Tên hiển thị không đủ bền vững, còn “địa chỉ tham chiếu” trong bộ nhớ của một service không có ý nghĩa với service khác.
+This is why APIs need clear **resource identification** rules. Display names are not durable enough, while a "reference address" in one service's memory is meaningless to another service.
 
-### 13.2. JSON không tự biểu diễn mọi đồ thị tham chiếu
+### 13.2. JSON Does Not Automatically Represent Arbitrary Reference Graphs
 
-JSON tiêu chuẩn biểu diễn mảng, đối tượng, chuỗi, số, boolean và null theo cấu trúc giá trị. Nó **không có khái niệm tích hợp cho tham chiếu dùng chung hoặc chu trình đối tượng**.
+Standard JSON represents arrays, objects, strings, numbers, booleans, and null as value structures. It **has no built-in concept of shared references or object cycles**.
 
-Ví dụ, hai trường cùng trỏ đến một đối tượng con trong bộ nhớ có thể được mã hóa thành hai đoạn cấu trúc tương tự nhau. Khi giải mã, quan hệ **cùng tham chiếu** có thể không được giữ. Với đồ thị có chu trình, bộ mã hóa JSON thông thường có thể báo lỗi.
+For example, two fields pointing to the same child object in memory may be encoded as two similar structural fragments. When decoded, the **shared reference** relationship may not be preserved. For cyclic graphs, standard JSON encoders typically raise an error.
 
-Nếu cần khôi phục **danh tính của nút và liên kết**, phải dùng một sơ đồ dữ liệu có **ID và tham chiếu theo ID**, ví dụ:
+If **node identity and links** must be reconstructed, use a data layout with **IDs and ID-based references**, for example:
 
 ~~~json
 {
@@ -750,13 +750,13 @@ Nếu cần khôi phục **danh tính của nút và liên kết**, phải dùng
 }
 ~~~
 
-Khi giải mã, ứng dụng tạo các nút và nối quan hệ theo `next_id`. Như vậy, nó có thể khôi phục việc A và B **cùng tham chiếu tới một nút C của mô hình**, dù danh tính tham chiếu RAM cụ thể ở hai tiến trình vẫn khác nhau.
+Upon decoding, the application creates the nodes and connects relationships by `next_id`. Thus, it restores the fact that A and B **both reference the same model node C**, even though concrete RAM reference identities in the two processes remain distinct.
 
-## 14. Cơ sở dữ liệu: khóa chính không giống phép so tất cả thuộc tính
+## 14. Databases: Primary Keys Differ from Comparing All Attributes
 
-Trong cơ sở dữ liệu quan hệ, một bản ghi thường được xác định bằng **khóa chính** (*primary key*) hoặc khóa định danh nghiệp vụ đã chọn. Khóa này giúp tham chiếu, cập nhật và liên kết dữ liệu.
+In a relational database, a record is typically identified by a **primary key** or chosen business identifying key. This key enables referencing, updating, and linking data.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE courses (
@@ -767,66 +767,66 @@ CREATE TABLE courses (
 );
 
 INSERT INTO courses (course_id, code, title, version)
-VALUES ('course-001', 'CS-101', 'Nhập môn thuật toán', 1);
+VALUES ('course-001', 'CS-101', 'Introduction to Algorithms', 1);
 ~~~
 
-Trong ví dụ, `course_id` là định danh kỹ thuật ổn định của một khóa học, còn `code` là mã nghiệp vụ được yêu cầu duy nhất ở thời điểm lưu. `title` là thuộc tính có thể đổi. **Cần xác định theo thiết kế** liệu `code` có được thay đổi hay không; nếu có, không nên mặc định nó là khóa danh tính vĩnh viễn.
+In this example, `course_id` is the stable technical identifier of a course, while `code` is a business code required to be unique at storage time. `title` is a mutable attribute. **Design must decide** whether `code` can change; if so, do not assume it is a permanent identity key.
 
-### 14.1. Khóa tự nhiên và khóa thay thế
+### 14.1. Natural Keys and Surrogate Keys
 
-| Loại khóa | Ví dụ | Ưu điểm | Điều cần cân nhắc |
+| Key Type | Example | Pros | Considerations |
 | --- | --- | --- | --- |
-| **Khóa tự nhiên (natural key)** | Mã bài học có ý nghĩa nghiệp vụ | Người dùng dễ nhận biết, có thể sẵn quy tắc duy nhất | Có thể đổi theo quy trình nghiệp vụ, tái sử dụng hoặc thay chuẩn. |
-| **Khóa thay thế (surrogate key)** | `course-001`, UUID do hệ thống cấp | Tách danh tính khỏi thuộc tính có thể đổi | Cần quy trình cấp phát, lưu và bảo vệ tính duy nhất. |
-| **Khóa ghép (composite key)** | (`course_id`, `lesson_no`) | Mô tả danh tính theo nhiều chiều | Cần nhất quán ở mọi khóa ngoại và API. |
+| **Natural key** | Lesson code with business meaning | Easily recognized by users, may already have uniqueness rules | May change under business workflows, be reused, or change standards. |
+| **Surrogate key** | `course-001`, system-issued UUID | Decouples identity from mutable attributes | Requires allocation workflow, storage, and uniqueness protection. |
+| **Composite key** | (`course_id`, `lesson_no`) | Describes multi-dimensional identity | Must stay consistent across all foreign keys and APIs. |
 
-Không có một loại khóa tốt nhất cho mọi hệ thống. Một khóa tốt phải **phục vụ đúng quy tắc danh tính của miền**, có cơ chế bảo đảm duy nhất, và phù hợp với cách cập nhật, hợp nhất hoặc di chuyển dữ liệu.
+No single key type is best for all systems. A good key must **serve the domain's identity rules**, have a mechanism guaranteeing uniqueness, and fit how data is updated, merged, or migrated.
 
-### 14.2. Hai dòng trùng nội dung có phải một thực thể không?
+### 14.2. Are Two Rows with Identical Content One Entity?
 
-Giả sử hai khóa học có cùng tiêu đề, người hướng dẫn, số tiết và cấp độ. Nếu chúng có hai `course_id` khác nhau, hệ thống có thể coi chúng là **hai thực thể riêng**, ví dụ hai đợt mở lớp độc lập. Không được xóa một dòng chỉ vì thấy các trường mô tả trùng nhau nếu chưa có quy tắc loại trùng hợp lệ.
+Suppose two courses have the same title, instructor, credit hours, and level. If they have two different `course_id` values, the system can treat them as **two separate entities**, such as two independent class offerings. Do not delete a row merely because descriptive fields match without a valid deduplication rule.
 
-Ngược lại, hai bản chụp từ hai lần truy vấn khác nhau có thể có cùng `course_id` nhưng khác `version`. Đó có thể là **cùng một thực thể ở hai trạng thái**, không phải hai khóa học.
+Conversely, two snapshots from two different queries may share the same `course_id` yet differ in `version`. They may be **the same entity in two states**, not two courses.
 
-### 14.3. `NULL` trong SQL không giống phép `==` của Python
+### 14.3. SQL `NULL` Differs from Python `==`
 
-Trong SQL tiêu chuẩn, điều kiện:
+In standard SQL, the condition:
 
 ~~~sql
 WHERE some_column = NULL
 ~~~
 
-không phải cách kiểm tra giá trị `NULL`. Phép so sánh với `NULL` thường tạo ra **UNKNOWN** trong logic ba giá trị, nên điều kiện `WHERE` không chọn những hàng ấy. Cần viết:
+is not how to check for `NULL` values. Comparisons with `NULL` generally yield **UNKNOWN** in three-valued logic, so the `WHERE` clause does not select those rows. Write:
 
 ~~~sql
 WHERE some_column IS NULL
 ~~~
 
-Điều này đặc biệt quan trọng khi làm sạch dữ liệu: “hai trường cùng thiếu” có được coi là bằng nhau không là **quy tắc nghiệp vụ**, còn ngữ nghĩa so sánh `NULL` của SQL là **quy tắc ngôn ngữ truy vấn**.
+This is especially important during data cleaning: whether "two fields both missing" count as equal is a **business rule**, whereas SQL `NULL` comparison semantics are a **query language rule**.
 
-Các hệ quản trị có thể khác nhau về **unique constraint**, cách xử lý nhiều `NULL` và các phép so sánh null-safe. Khi triển khai thực tế, phải dựa vào ngữ nghĩa của hệ quản trị đang dùng, thay vì suy luận từ Python `None`.
+DBMSs may differ regarding **unique constraints**, handling of multiple `NULL`s, and null-safe comparisons. In real implementations, rely on the semantics of the DBMS in use rather than extrapolating from Python `None`.
 
-## 15. Cùng danh tính nhưng khác phiên bản: dữ liệu theo thời gian
+## 15. Same Identity, Different Versions: Data Over Time
 
-Một ứng dụng lớn thường giữ nhiều **bản chụp (snapshot)** của cùng một thực thể, chẳng hạn dữ liệu cache ở ứng dụng và dữ liệu mới trong cơ sở dữ liệu.
+A large application often keeps multiple **snapshots** of the same entity, such as cached data in the app and fresh data in the database.
 
 ~~~text
 Snapshot X
   course_id = "course-001"
   version = 5
-  title = "Nhập môn"
+  title = "Intro"
 
 Snapshot Y
   course_id = "course-001"
   version = 6
-  title = "Nhập môn thuật toán"
+  title = "Introduction to Algorithms"
 ~~~
 
-Hai snapshot có **cùng danh tính thực thể**, nhưng **không cùng trạng thái**. Nếu chỉ so `course_id` để quyết định “dữ liệu giống nhau” và bỏ qua `version`, ứng dụng có thể dùng dữ liệu cũ làm mới hoặc ghi đè thay đổi mới hơn.
+The two snapshots have **the same entity identity**, yet **not the same state**. Comparing only `course_id` to decide "the data is the same" while ignoring `version` can cause the app to treat stale data as fresh or overwrite newer changes.
 
-### 15.1. Kiểm soát cập nhật bằng phiên bản
+### 15.1. Controlling Updates with Versions
 
-Một kỹ thuật là **optimistic concurrency control**: mỗi bản ghi có `version`; chỉ cập nhật nếu phiên bản hiện tại vẫn bằng phiên bản người dùng đã đọc.
+One technique is **optimistic concurrency control**: each record has a `version`; only update if the current version still matches the version the user read.
 
 ~~~sql
 UPDATE courses
@@ -836,29 +836,29 @@ WHERE course_id = :course_id
   AND version = :expected_version;
 ~~~
 
-Ứng dụng kiểm tra **số dòng đã được cập nhật**:
+The application checks **the number of rows actually updated**:
 
-- Nếu đúng 1 dòng: cập nhật đã đi qua điều kiện phiên bản, trong phạm vi giao dịch và các ràng buộc liên quan.
-- Nếu 0 dòng: bản ghi có thể không còn, đã đổi phiên bản, hoặc điều kiện khác không còn thỏa; cần xử lý xung đột theo thiết kế.
+- If 1 row: the update passed the version check within the transaction and related constraints.
+- If 0 rows: the record may no longer exist, changed version, or another condition no longer holds; handle conflict per design.
 
-**Danh tính** trả lời “cập nhật **thực thể nào**”; **phiên bản** trả lời “cập nhật dựa trên **trạng thái nào**”. Không nên coi hai kiểm tra là thay thế cho nhau.
+**Identity** answers "which **entity** to update"; **version** answers "update based on **which state**". Do not treat these two checks as interchangeable.
 
-### 15.2. Sự bằng nhau và cache
+### 15.2. Equality and Caching
 
-Nếu cache có khóa là `course_id`, hai lần đọc cùng khóa đều trỏ tới **cùng mục cache về mặt logic**. Nhưng dữ liệu chứa trong cache có thể cũ. Chiến lược cache cần xem thêm:
+If a cache is keyed by `course_id`, two reads with the same key point to **the same logical cache entry**. Yet the data inside the cache may be stale. Cache strategy must also consider:
 
-- Phiên bản, ETag hoặc thời điểm cập nhật đáng tin.
-- Quy tắc hết hạn và vô hiệu hóa.
-- Mức nhất quán được yêu cầu.
-- Việc một đối tượng cached có bị sửa tại chỗ và chia sẻ cho nhiều nơi hay không.
+- Version, ETag, or a trustworthy update timestamp.
+- Expiration and invalidation rules.
+- Required consistency level.
+- Whether a cached object can be mutated in place and shared across multiple callers.
 
-Khi cập nhật tại chỗ một đối tượng dùng chung, những nơi khác đang tham chiếu đến nó có thể thấy thay đổi mà không trải qua một sự kiện “cache miss”. Đây là tương tác giữa **aliasing trong RAM** và **quản lý trạng thái theo thời gian**.
+When mutating a shared object in place, other places referencing it can see the change without experiencing a "cache miss". This is an interaction between **aliasing in RAM** and **managing state over time**.
 
-## 16. Định danh trong hệ thống phân tán
+## 16. Identity in Distributed Systems
 
-Một hệ thống nhiều dịch vụ có thể có nhiều bản sao của cùng khóa học hoặc đơn đăng ký. Danh tính tham chiếu của đối tượng trong từng service **không thể dùng để xác định chúng là cùng thực thể** trên mạng.
+A multi-service system can hold multiple copies of the same course or enrollment. Reference identity of objects inside each service **cannot be used to determine they are the same entity** across the network.
 
-Ví dụ:
+Example:
 
 ~~~text
 Course Service:
@@ -875,22 +875,22 @@ Learning Progress Service:
   completed_lessons = 4
 ~~~
 
-Ở đây `course_id` cho phép các dịch vụ **nhắc tới cùng một khóa học**. `enrollment_id` là danh tính của **một lần đăng ký**, không phải danh tính của khóa học hoặc người học. Nếu một người có thể đăng ký lại sau khi hủy, hai đơn đăng ký có thể liên quan cùng người và cùng khóa học nhưng vẫn là **hai thực thể đăng ký khác nhau**.
+Here `course_id` lets the services **refer to the same course**. `enrollment_id` is the identity of **an enrollment**, not the identity of the course or learner. If someone can re-enroll after canceling, two enrollments can involve the same person and course yet still be **two distinct enrollment entities**.
 
-### 16.1. Một mã UUID có tự bảo đảm danh tính không?
+### 16.1. Does a UUID Automatically Guarantee Identity?
 
-UUID hoặc những mã sinh phân tán thường giúp giảm nhu cầu điều phối khi cấp ID. Nhưng việc sinh mã:
+UUIDs or distributed ID generators help reduce coordination overhead when issuing IDs. However, ID generation:
 
-- Không thay thế **ràng buộc duy nhất** tại nơi lưu trữ có thẩm quyền.
-- Không chứng minh một request **được phép** truy cập tài nguyên.
-- Không tự giải quyết việc hai nguồn dữ liệu đã có từ trước vô tình cùng nói về một thực thể.
-- Không tự cung cấp quy tắc **hợp nhất/ tách thực thể** trong nghiệp vụ.
+- Does not replace **unique constraints** at the authoritative store.
+- Does not prove a request **is authorized** to access a resource.
+- Does not automatically resolve two pre-existing data sources accidentally talking about the same entity.
+- Does not automatically provide business **entity merging/splitting** rules.
 
-ID là công cụ biểu diễn **một quyết định danh tính**, không thay thế logic nghiệp vụ.
+An ID is a tool to represent **an identity decision**, not a substitute for business logic.
 
-### 16.2. Danh tính của thông điệp khác danh tính của thực thể
+### 16.2. Message Identity Differs from Entity Identity
 
-Một sự kiện:
+An event:
 
 ~~~json
 {
@@ -898,72 +898,72 @@ Một sự kiện:
   "event_type": "CourseRenamed",
   "course_id": "course-001",
   "version": 6,
-  "new_title": "Nhập môn thuật toán"
+  "new_title": "Introduction to Algorithms"
 }
 ~~~
 
-chứa ba thông tin khác nhau:
+contains three distinct pieces of information:
 
-- `event_id`: danh tính của **thông điệp/sự kiện**.
-- `course_id`: danh tính của **thực thể khóa học** được nhắc tới.
-- `version`: trạng thái hoặc thứ tự phiên bản của thực thể, theo quy ước của hệ thống.
+- `event_id`: identity of **the message/event**.
+- `course_id`: identity of **the course entity** being referenced.
+- `version`: state or version sequence of the entity, per system convention.
 
-Nếu hạ tầng chuyển phát cùng một sự kiện nhiều lần, bên nhận có thể dùng `event_id` như một phần của chiến lược **xử lý idempotent**, nhưng phải có phạm vi lưu trữ, cơ chế đánh dấu đã xử lý và giao dịch phù hợp.
+If infrastructure delivers the same event multiple times, the receiver can use `event_id` as part of an **idempotent processing** strategy, provided there is suitable storage scope, processed-marking mechanism, and transaction handling.
 
-Hai sự kiện **khác `event_id`** có thể vẫn mang cùng nội dung và cùng nói về một khóa học. Ngược lại, hai lần chuyển phát **cùng `event_id`** không phải hai thay đổi nghiệp vụ mới nếu đó là bản sao của một sự kiện. Không được đồng nhất danh tính thông điệp với danh tính thực thể.
+Two events with **different `event_id`s** can still carry the same content and refer to the same course. Conversely, two deliveries with **the same `event_id`** are not two new business changes if they are duplicates of one event. Never conflate message identity with entity identity.
 
-### 16.3. Idempotency key và nghiệp vụ
+### 16.3. Idempotency Keys and Business Logic
 
-Với API đăng ký khóa học, client có thể gửi lại yêu cầu vì timeout. Một **idempotency key** giúp server nhận biết lần thử lại của **cùng một thao tác logic**, tránh tạo hai giao dịch ngoài ý muốn, nếu server duy trì bản ghi kết quả theo khóa và phạm vi phù hợp.
+For a course-enrollment API, a client might retry a request due to a timeout. An **idempotency key** helps the server recognize retries of **the same logical operation**, preventing unintended duplicate transactions, provided the server persists outcome records under the right key and scope.
 
-Đây không phải khóa danh tính của **người học**, **khóa học** hay thậm chí **mọi lần đăng ký trong tương lai**. Phải mô tả rõ: khóa áp dụng cho endpoint/người dùng nào, có thời hạn bao lâu, xử lý trường hợp cùng khóa nhưng payload khác thế nào và thao tác lưu kết quả có nguyên tử không.
+This is not the identity key of **the learner**, **the course**, or even **all future enrollments**. Clearly specify: which endpoint/user the key applies to, how long it remains valid, how to handle the same key with a different payload, and whether saving the result is atomic.
 
-## 17. Nhận diện người dùng và kiểm tra quyền: một ứng dụng an toàn dữ liệu
+## 17. Identifying Users and Checking Permissions: A Data-Security Application
 
-Nhầm “cùng thuộc tính” với “cùng danh tính” đặc biệt nguy hiểm trong bảo mật.
+Confusing "same attributes" with "same identity" is especially dangerous in security.
 
-Ví dụ:
+For example:
 
-> “Hai tài khoản có cùng tên hiển thị và ngày sinh nên chắc là cùng người.”
+> "Two accounts have the same display name and date of birth, so they must be the same person."
 
-Kết luận này **không hợp lệ**: nhiều người có thể có các thuộc tính trùng nhau. Tương tự, địa chỉ email có thể thay đổi, được thu hồi hoặc được xác minh theo các quy tắc khác nhau. Nếu hệ thống định nghĩa danh tính tài khoản bằng `account_id` ổn định, thì quá trình cấp quyền phải dựa trên **định danh và trạng thái xác thực/ủy quyền đáng tin cậy**, không dựa vào việc khớp tên hiển thị.
+This conclusion is **invalid**: multiple people can share matching attributes. Similarly, email addresses can change, be reclaimed, or be verified under different rules. If a system defines account identity via a stable `account_id`, authorization must rely on **trusted identity and authentication/authorization state**, not on matching display names.
 
-### 17.1. Một quy tắc nghiệp vụ minh họa
+### 17.1. An Illustrative Business Rule
 
-Giả sử tiến độ học thuộc về tài khoản với `learner_id`. Khi client gửi yêu cầu:
+Suppose learning progress belongs to an account with `learner_id`. When a client sends:
 
 ~~~text
 GET /learners/learner-509/progress
 ~~~
 
-máy chủ phải xác thực danh tính người gọi rồi kiểm tra **người gọi được phép xem tiến độ của `learner-509` hay không**. Việc chuỗi `learner_id` trên đường dẫn **bằng** với một chuỗi trong dữ liệu không tự chứng minh người gọi có quyền truy cập.
+the server must authenticate the caller and check **whether the caller is permitted to view `learner-509`'s progress**. The fact that the `learner_id` string in the path **equals** a string in the data does not prove the caller has access rights.
 
-Định danh ổn định là điều kiện thuận tiện để **chỉ định đối tượng cần kiểm tra quyền**, không phải bằng chứng ủy quyền.
+A stable identifier is a convenient way to **specify the target object for permission checking**, not proof of authorization.
 
-### 17.2. Không lộ danh tính nội bộ một cách tùy tiện
+### 17.2. Do Not Arbitrarily Expose Internal Identity
 
-Không nên gửi `id()` hoặc địa chỉ đối tượng RAM như một dạng ID công khai. Khi công bố ID qua API, cần xem xét phạm vi, khả năng đoán, phân quyền và chính sách lộ thông tin. Một ID khó đoán không thay thế việc kiểm tra quyền; một ID tuần tự cũng không mặc nhiên không an toàn nếu hệ thống kiểm tra quyền đúng, nhưng có thể làm lộ thông tin về quy mô hoặc thứ tự tạo thực thể.
+Do not expose `id()` or RAM object addresses as public IDs. When exposing IDs via APIs, consider scope, guessability, authorization, and information-disclosure policies. An unpredictable ID does not replace permission checks; nor is a sequential ID inherently insecure if permissions are checked properly, though it may leak information about scale or entity creation order.
 
-## 18. Những lỗi thiết kế phổ biến
+## 18. Common Design Mistakes
 
-| Lỗi | Ví dụ | Tại sao nguy hiểm? | Cách xử lý |
+| Mistake | Example | Why Is It Dangerous? | How to Handle |
 | --- | --- | --- | --- |
-| Dùng `is` thay `==` | Kiểm tra hai chuỗi mã khóa học | Kết quả phụ thuộc danh tính RAM, không phải giá trị. | So giá trị theo quy tắc chuẩn hóa. |
-| Nghĩ phép gán là sao chép | `b = a` rồi sửa `a` | `b` có thể cùng trỏ đến đối tượng mutable. | Làm rõ sở hữu; sao chép hoặc dùng bất biến khi cần. |
-| Nghĩ sao chép nông là độc lập hoàn toàn | `copy.copy` trên dict có list con | Các đối tượng con vẫn dùng chung tham chiếu. | Chọn độ sâu sao chép theo yêu cầu. |
-| Dùng nội dung để thay danh tính | Hai khóa học cùng tiêu đề bị gộp | Có thể xóa/ghi đè thực thể riêng. | Dùng khóa thực thể ổn định. |
-| Dùng khóa nghiệp vụ có thể đổi làm ID vĩnh viễn | Dùng tên khóa học làm khóa liên kết | Đổi tên phá quan hệ hoặc lịch sử. | Phân biệt khóa ổn định và thuộc tính hiển thị. |
-| Dùng toàn bộ trường làm phép bằng nhau của Entity | Đổi `title` khiến “không còn cùng khóa học” | Nhầm trạng thái với danh tính. | So `course_id` riêng; so snapshot riêng. |
-| Dùng so gần đúng làm khóa hash | So float bằng dung sai trong `__eq__` | Có thể không bắc cầu và khó thỏa hợp đồng băm. | Chuẩn hóa/lượng tử hóa hoặc dùng khóa ổn định. |
-| Sửa trường quyết định hash khi đối tượng đang là khóa | Thay đổi mã dùng để hash | Tra cứu bảng băm có thể thất bại. | Dùng khóa bất biến, cập nhật qua xây lại cấu trúc. |
-| So tên hiển thị để xác định người dùng | Hai người trùng tên | Sai phân quyền, gộp nhầm dữ liệu. | Dùng ID tài khoản và kiểm tra quyền. |
-| Dùng `id()` xuyên tiến trình | Lưu ID Python trong cơ sở dữ liệu | Không ổn định qua thời gian/chạy lại. | Cấp ID nghiệp vụ hoặc ID hệ thống bền vững. |
-| Dùng `== NULL` trong SQL | Tìm các bản ghi thiếu tiêu đề | Có thể không chọn các hàng mong muốn. | Dùng `IS NULL` và hiểu logic ba giá trị. |
-| Gộp các snapshot cùng ID mà bỏ phiên bản | Ghi đè dữ liệu mới bằng bản cache cũ | Mất cập nhật, đọc trạng thái cũ. | Dùng version, điều kiện cập nhật hoặc cơ chế nhất quán. |
-| Gộp event ID với entity ID | Xem mọi `CourseRenamed` là cùng một event | Bỏ sót sự kiện hoặc xử lý trùng. | Phân biệt danh tính sự kiện, thực thể và phiên bản. |
-| Tưởng hash không bao giờ va chạm | Dùng giá trị hash làm khóa duy nhất | Có thể gộp các giá trị khác nhau. | So bằng nhau khi xử lý va chạm; dùng khóa được bảo đảm duy nhất. |
+| Using `is` instead of `==` | Checking two course-code strings | Result depends on RAM identity, not value. | Compare values per normalization rules. |
+| Thinking assignment copies | `b = a` then mutate `a` | `b` may point to the same mutable object. | Clarify ownership; copy or use immutability when needed. |
+| Thinking shallow copy is completely independent | `copy.copy` on dict with child list | Child objects still share references. | Choose copy depth as required. |
+| Using content in place of identity | Two courses with same title get merged | May delete/overwrite distinct entities. | Use stable entity keys. |
+| Using mutable business key as permanent ID | Using course title as foreign key | Renaming breaks links or history. | Separate stable keys from display attributes. |
+| Using all fields for Entity equality | Changing `title` makes it "no longer the same course" | Confuses state with identity. | Compare `course_id` separately; compare snapshots separately. |
+| Using approximate comparison for hash keys | Comparing floats with tolerance in `__eq__` | May be non-transitive and break hash contract. | Normalize/quantize or use stable keys. |
+| Mutating hash-determining field while key is stored | Changing code used for hashing | Hash table lookups may fail. | Use immutable keys, update by rebuilding structure. |
+| Comparing display names to identify users | Two people with same name | Wrong authorization, accidental data merging. | Use account IDs and check permissions. |
+| Using `id()` across processes | Storing Python ID in database | Unstable over time/restarts. | Issue persistent business or system IDs. |
+| Using `== NULL` in SQL | Finding records missing title | May fail to select desired rows. | Use `IS NULL` and understand three-valued logic. |
+| Merging snapshots with same ID ignoring version | Overwriting new data with stale cache | Lost updates, reading stale state. | Use versions, conditional updates, or consistency mechanisms. |
+| Conflating event ID with entity ID | Treating all `CourseRenamed` as one event | Dropped events or duplicate processing. | Distinguish event identity, entity identity, and version. |
+| Assuming hashes never collide | Using hash value as unique key | Can merge distinct values. | Check equality on collision; use guaranteed-unique keys. |
 
-### 18.1. Lỗi khi dùng `@dataclass` theo mặc định
+### 18.1. Pitfall When Using `@dataclass` by Default
 
 ~~~python
 from dataclasses import dataclass
@@ -975,64 +975,64 @@ class Course:
     title: str
 
 
-first = Course("course-001", "Nhập môn")
-second = Course("course-001", "Nhập môn — mới")
+first = Course("course-001", "Intro")
+second = Course("course-001", "Intro — new")
 
-assert first != second   # dataclass so cả course_id và title
+assert first != second   # dataclass compares both course_id and title
 assert first.course_id == second.course_id
 ~~~
 
-Nếu mã nghiệp vụ đòi “bằng nhau theo `course_id`”, có thể viết một hàm `same_entity` riêng hoặc thiết kế quy tắc so sánh tùy biến. **Không nên thay đổi `__eq__`** chỉ để một bài kiểm thử thuận tiện hơn nếu các cấu trúc khác (hash, set, cache, ORM) đang phụ thuộc ngữ nghĩa cũ.
+If business code requires "equality by `course_id`", write a dedicated `same_entity` function or design custom comparison rules. **Do not alter `__eq__`** solely to make one test more convenient if other structures (hashes, sets, caches, ORMs) depend on the original semantics.
 
-### 18.2. Lỗi khi coi thuộc tính hiển thị là danh tính
+### 18.2. Pitfall When Treating Display Attributes as Identity
 
-Ví dụ một bài học được đổi tên từ “Hàm số” sang “Hàm và lời gọi”. Nếu ứng dụng dùng `title` làm khóa dữ liệu tiến độ, việc đổi tên có thể khiến lịch sử học tập bị **đứt liên kết**. Nếu dùng `lesson_id` ổn định, tên chỉ là thuộc tính thay đổi.
+For example, a lesson is renamed from "Functions" to "Functions and Calls". If the app uses `title` as the key for progress data, renaming can **break the link** to learning history. Using a stable `lesson_id` leaves title as a mutable attribute.
 
-Ngược lại, trong một hệ thống chỉ xử lý **từ điển tra nghĩa** mà “từ” chính là đối tượng miền, chuỗi đã chuẩn hóa có thể là một **khóa tự nhiên** hợp lệ. Vấn đề không nằm ở việc “không bao giờ dùng chuỗi làm ID”, mà ở chỗ **chuỗi đó có thật sự là danh tính bền vững theo quy tắc miền hay không**.
+Conversely, in a system handling only a **lookup dictionary** where the "word" itself is the domain object, a normalized string can be a valid **natural key**. The issue is not "never use strings as IDs", but rather **whether that string is genuinely durable identity under domain rules**.
 
-## 19. Quy trình quyết định tiêu chí bằng nhau trong một bài toán
+## 19. Process for Deciding Equality Criteria in a Problem
 
-Khi thiết kế một mô hình dữ liệu, nên đi theo thứ tự:
+When designing a data model, proceed in order:
 
-**Bước 1 — Xác định điều muốn phân biệt.** Hai **vị trí bộ nhớ**, hai **thực thể nghiệp vụ**, hai **bản chụp trạng thái**, hay hai **giá trị**?
+**Step 1 — Determine what you want to distinguish.** Two **memory locations**, two **business entities**, two **state snapshots**, or two **values**?
 
-**Bước 2 — Xác định phạm vi thời gian.** So trong cùng một lần chạy, giữa hai lần đọc CSDL, hay giữa các dịch vụ và nhiều năm dữ liệu?
+**Step 2 — Determine the time/scope horizon.** Comparing within a single run, across two DB reads, or across services and years of data?
 
-**Bước 3 — Nêu rõ các trường tham gia.** Nếu so giá trị, trường nào là nội dung, trường nào chỉ là metadata như `updated_at` hoặc `version`?
+**Step 3 — Specify participating fields.** When comparing values, which fields are content and which are metadata like `updated_at` or `version`?
 
-**Bước 4 — Quy định chuẩn hóa.** Nếu so chuỗi, số thực, tiền tệ hoặc thời điểm, cần chuẩn hóa đơn vị, múi giờ, case hoặc Unicode thế nào?
+**Step 4 — Define normalization.** When comparing strings, floats, money, or timestamps, how must units, timezones, casing, or Unicode be normalized?
 
-**Bước 5 — Kiểm tra tính chất logic.** Quan hệ có phản xạ, đối xứng, bắc cầu không? Có giá trị đặc biệt như NaN, NULL hoặc dữ liệu thiếu?
+**Step 5 — Check logical properties.** Is the relation reflexive, symmetric, transitive? Are there special values like NaN, NULL, or missing data?
 
-**Bước 6 — Kiểm tra hợp đồng dữ liệu.** Nếu dùng làm khóa hash, giá trị có bền vững không và có thỏa “bằng nhau thì cùng hash” không?
+**Step 6 — Check the data contract.** If used as a hash key, is the value immutable/durable and does it satisfy "equal implies same hash"?
 
-**Bước 7 — Kiểm tra danh tính qua các ranh giới.** Nếu dữ liệu được sao chép, serialize, cache hoặc chuyển mạng, khóa nào giúp nhận biết thực thể?
+**Step 7 — Check identity across boundaries.** If data is copied, serialized, cached, or sent over the network, which key identifies the entity?
 
-**Bước 8 — Xác định chính sách cập nhật/phiên bản.** Cùng ID nhưng khác version thì có được gộp, ghi đè hay cần phát hiện xung đột?
+**Step 8 — Define update/version policies.** Same ID with different versions: merge, overwrite, or detect conflict?
 
-**Bước 9 — Xác định chi phí.** So từng trường có tốn \(O(n)\) không? Băm hoặc tìm theo chỉ mục có phù hợp dữ liệu và tải không?
+**Step 9 — Assess cost.** Does comparing field-by-field cost \(O(n)\)? Are hashing or index lookups suitable for the data and workload?
 
-**Bước 10 — Viết kiểm thử.** Có các ca bằng giá trị khác tham chiếu, cùng ID khác nội dung, khác ID cùng nội dung, dữ liệu NULL, Unicode, float và bản chụp cũ/mới không?
+**Step 10 — Write tests.** Include cases for equal value / different reference, same ID / different content, different ID / same content, NULL data, Unicode, floats, and old/new snapshots.
 
-### 19.1. Một bảng lựa chọn nhanh
+### 19.1. Quick Selection Table
 
-| Nhu cầu | So sánh phù hợp |
+| Need | Suitable Comparison |
 | --- | --- |
-| Kiểm tra hai biến Python có cùng trỏ tới một đối tượng | `a is b` |
-| Kiểm tra danh sách có cùng phần tử theo thứ tự | `a == b` với ngữ nghĩa list |
-| Kiểm tra hai số tiền là cùng giá trị | So số tiền **và đơn vị tiền tệ** sau chuẩn hóa cần thiết |
-| Kiểm tra hai bản chụp nói về cùng khóa học | So `course_id` |
-| Kiểm tra hai bản chụp có cùng trạng thái | So các trường được quy định, có thể kèm `version` |
-| Kiểm tra yêu cầu cập nhật còn hợp lệ | So ID **và phiên bản dự kiến**, theo cơ chế nhất quán |
-| Kiểm tra hai sự kiện chuyển phát có phải cùng một event | So `event_id` theo phạm vi/nguồn đã quy định |
-| Loại trùng bản ghi theo nội dung | Dùng quy tắc chuẩn hóa và tiêu chí giá trị riêng |
-| Kiểm tra người gọi có quyền truy cập | **Xác thực và ủy quyền**, không chỉ so chuỗi ID |
+| Check if two Python variables point to the same object | `a is b` |
+| Check if lists have the same elements in order | `a == b` with list semantics |
+| Check if two monetary amounts have the same value | Compare amount **and currency unit** after required normalization |
+| Check if two snapshots refer to the same course | Compare `course_id` |
+| Check if two snapshots have the same state | Compare designated fields, possibly including `version` |
+| Check if an update request is still valid | Compare ID **and expected version**, via consistency mechanism |
+| Check if two delivered events are the same event | Compare `event_id` within defined scope/source |
+| Deduplicate records by content | Use normalization rules and dedicated value criteria |
+| Check if caller has access rights | **Authentication and authorization**, not just comparing ID strings |
 
-## 20. Bài tập thực hành có hướng dẫn giải
+## 20. Practice Exercises with Guided Solutions
 
-### Bài 1 — `is` và `==`
+### Exercise 1 — `is` and `==`
 
-**Đề:** Xác định kết quả:
+**Problem:** Determine the outputs:
 
 ~~~python
 a = [3, 5]
@@ -1045,11 +1045,11 @@ print(a == c)
 print(a is c)
 ~~~
 
-**Gợi ý giải:** lần lượt là `True`, `False`, `True`, `True`. `a` và `b` là hai danh sách khác nhau nhưng bằng nhau theo phần tử; `c` cùng tham chiếu đối tượng của `a`.
+**Guided solution:** `True`, `False`, `True`, `True` respectively. `a` and `b` are two distinct lists that are equal element-wise; `c` references the same object as `a`.
 
-### Bài 2 — Gán lại và thay đổi tại chỗ
+### Exercise 2 — Rebinding and In-Place Mutation
 
-**Đề:** Sau đoạn mã:
+**Problem:** After the code:
 
 ~~~python
 x = [1, 2]
@@ -1058,13 +1058,13 @@ x.append(3)
 x = [8]
 ~~~
 
-`x` và `y` có giá trị gì? `x is y` đúng không?
+What are the values of `x` and `y`? Is `x is y` true?
 
-**Gợi ý giải:** `x == [8]`, `y == [1, 2, 3]`, `x is y` sai. `append` đã sửa đối tượng cũ mà `y` trỏ đến; sau đó phép gán `x = [8]` chuyển riêng `x` sang danh sách mới.
+**Guided solution:** `x == [8]`, `y == [1, 2, 3]`, `x is y` is false. `append` mutated the old object that `y` points to; afterward `x = [8]` rebound only `x` to a new list.
 
-### Bài 3 — Sao chép nông
+### Exercise 3 — Shallow Copy
 
-**Đề:** Với:
+**Problem:** Given:
 
 ~~~python
 import copy
@@ -1073,84 +1073,84 @@ other = copy.copy(data)
 data[0].append(9)
 ~~~
 
-Giá trị của `other` là gì?
+What is the value of `other`?
 
-**Gợi ý giải:** `other == [[1, 9], [2]]`. Sao chép nông tạo danh sách ngoài mới nhưng hai danh sách con vẫn được tham chiếu chung.
+**Guided solution:** `other == [[1, 9], [2]]`. Shallow copy creates a new outer list, yet the two inner lists remain shared references.
 
-### Bài 4 — Entity hay Value Object?
+### Exercise 4 — Entity or Value Object?
 
-**Đề:** Phân loại: (a) tài khoản người học, (b) điểm 2D \((x,y)\), (c) một lần đăng ký học, (d) số tiền và loại tiền tệ.
+**Problem:** Classify: (a) a learner account, (b) a 2D point \((x,y)\), (c) a course enrollment, (d) an amount of money with currency.
 
-**Gợi ý giải:** trong mô hình quản lý học tập điển hình, (a) và (c) là **Entity** có danh tính ổn định; (b) và (d) là **Value Object** có thể so theo giá trị. Nhưng quyết định cuối cùng phụ thuộc miền: nếu hệ thống quản lý từng “điểm đo” có lịch sử riêng, điểm đo có thể cần danh tính Entity.
+**Guided solution:** in a typical learning-management model, (a) and (c) are **Entities** with stable identities; (b) and (d) are **Value Objects** comparable by value. Final decisions depend on the domain: if a system tracks each "measurement point" with its own history, the point might need Entity identity.
 
-### Bài 5 — Cùng ID nhưng khác nội dung
+### Exercise 5 — Same ID, Different Content
 
-**Đề:** Hai bản ghi có `course_id="CS-101"`, nhưng `title` và `version` khác nhau. Chúng bằng nhau theo tiêu chí nào?
+**Problem:** Two records have `course_id="CS-101"`, yet `title` and `version` differ. By what criterion are they equal?
 
-**Gợi ý giải:** cùng **định danh nghiệp vụ** nếu `course_id` là khóa ổn định. Không bằng nhau về **toàn bộ giá trị snapshot**. Nếu cần quyết định bản nào mới hơn, phải dựa trên quy tắc phiên bản đáng tin, không chỉ ID.
+**Guided solution:** they share **business identity** if `course_id` is the stable key. They are not equal across **the full snapshot value**. Deciding which record is newer requires relying on reliable version rules, not ID alone.
 
-### Bài 6 — Bằng nhau và hash
+### Exercise 6 — Equality and Hash
 
-**Đề:** Vì sao hai khóa bằng nhau phải có cùng mã băm, nhưng hai mã băm bằng nhau chưa chắc là cùng khóa?
+**Problem:** Why must two equal keys have the same hash code, yet two equal hash codes do not necessarily mean the same key?
 
-**Gợi ý giải:** bảng băm dùng mã băm để định vị nhóm lưu trữ. Nếu hai khóa được xem là bằng nhau mà sinh mã băm khác nhau, tra cứu có thể đi sai nhóm. Ngược lại, **va chạm** cho phép các khóa khác nhau cùng mã băm; cấu trúc phải kiểm tra bằng nhau để phân biệt.
+**Guided solution:** hash tables use hash codes to locate storage buckets. If two keys considered equal produced different hash codes, lookups could land in the wrong bucket. Conversely, **collisions** allow distinct keys to share a hash code; the structure must check equality to distinguish them.
 
-### Bài 7 — So số thực gần đúng
+### Exercise 7 — Approximate Float Comparison
 
-**Đề:** Vì sao không nên tự định nghĩa bằng nhau của mọi số thực bằng quy tắc \(|a-b|\le0{,}1\) rồi dùng làm khóa trong `set`?
+**Problem:** Why should one not define equality for all floats via \(|a-b|\le0.1\) and use them as keys in a `set`?
 
-**Gợi ý giải:** quy tắc này không **bắc cầu**. Chẳng hạn 1,00 gần 1,08; 1,08 gần 1,16; nhưng 1,00 không gần 1,16 theo ngưỡng 0,1. Quan hệ thiếu tính chất cần cho các lớp tương đương ổn định và gây khó khăn cho hợp đồng hash.
+**Guided solution:** this rule is not **transitive**. For instance, 1.00 is close to 1.08; 1.08 is close to 1.16; yet 1.00 is not close to 1.16 within threshold 0.1. The relation lacks the property needed for stable equivalence classes and breaks hash contracts.
 
-### Bài 8 — Unicode
+### Exercise 8 — Unicode
 
-**Đề:** Hai chuỗi Unicode hiển thị giống nhau nhưng so `==` trả `False`. Có thể nguyên nhân là gì?
+**Problem:** Two Unicode strings look identical visually, yet `==` returns `False`. What could be the cause?
 
-**Gợi ý giải:** cùng ký tự có thể được biểu diễn bằng mã ghép sẵn hoặc tổ hợp ký tự cơ sở với dấu. Có thể áp dụng một chuẩn Unicode như NFC trước khi so, **nếu đặc tả miền cho phép**. Không nên mặc định xóa dấu hoặc biến đổi nội dung ngoài chính sách đã thống nhất.
+**Guided solution:** the same character can be represented by a precomposed code point or a base character combined with a diacritic mark. A Unicode standard such as NFC can be applied before comparing, **if the domain specification permits**. Do not strip accents or transform content by default outside an agreed policy.
 
-### Bài 9 — Serialize qua mạng
+### Exercise 9 — Serializing Over the Network
 
-**Đề:** Service A gửi JSON biểu diễn khóa học đến Service B. Vì sao B không thể dùng danh tính tham chiếu RAM của A để nhận biết khóa học?
+**Problem:** Service A sends JSON representing a course to Service B. Why can B not use A's RAM reference identity to identify the course?
 
-**Gợi ý giải:** khi giải mã JSON, B có đối tượng **mới trong bộ nhớ của B**. Tham chiếu RAM của A không tồn tại theo cùng ý nghĩa ở B. Phải truyền một **định danh nghiệp vụ** như `course_id` và quy định cách diễn giải nó.
+**Guided solution:** upon decoding JSON, B creates **a new object in B's memory**. A's RAM reference does not exist in the same sense on B. A **business identifier** like `course_id` must be transmitted along with rules for interpreting it.
 
-### Bài 10 — Khóa tự nhiên và thay đổi tiêu đề
+### Exercise 10 — Natural Keys and Title Changes
 
-**Đề:** Hệ thống lưu tiến độ học tập với khóa là `lesson_title`. Khi đổi tên bài học, dữ liệu tiến độ bị mất liên kết. Cách mô hình hóa tốt hơn?
+**Problem:** A system stores learning progress keyed by `lesson_title`. When a lesson is renamed, progress data loses its link. What is a better model?
 
-**Gợi ý giải:** dùng `lesson_id` ổn định làm khóa tham chiếu và giữ `title` như thuộc tính có thể cập nhật. Nếu có quy tắc đổi/ghép/tách bài học, thiết kế thêm chính sách di chuyển tiến độ phù hợp, không chỉ đổi tên cột.
+**Guided solution:** use a stable `lesson_id` as the referencing key and keep `title` as an updatable attribute. If rules exist for renaming/merging/splitting lessons, design an appropriate progress migration policy rather than just renaming a column.
 
-### Bài 11 — Phân biệt event và entity
+### Exercise 11 — Distinguishing Events and Entities
 
-**Đề:** Có hai thông điệp `CourseRenamed` cùng `course_id`, nhưng `event_id` khác. Chúng có nhất thiết là cùng một sự kiện không?
+**Problem:** Two `CourseRenamed` messages share the same `course_id`, yet have different `event_id`s. Are they necessarily the same event?
 
-**Gợi ý giải:** không. Cùng `course_id` chỉ chứng minh chúng nhắc tới **cùng khóa học** trong phạm vi định danh; `event_id` khác có thể biểu diễn **hai sự kiện khác nhau**. Cần xem `version`, nội dung và chính sách sự kiện để quyết định xử lý, không được tự gộp.
+**Guided solution:** no. Sharing `course_id` only shows they refer to **the same course** within the identity scope; different `event_id`s can represent **two distinct events**. Check `version`, content, and event policy to decide how to process them; do not automatically merge them.
 
-### Bài 12 — Loại trùng đúng mục tiêu
+### Exercise 12 — Deduplicating for the Right Goal
 
-**Đề:** Tập dữ liệu có hai khóa học khác ID nhưng cùng tiêu đề và ba bản chụp của một khóa học cùng ID nhưng khác version. Nếu yêu cầu “mỗi khóa học một bản mới nhất”, nên làm gì?
+**Problem:** A dataset has two courses with different IDs but the same title, plus three snapshots of one course sharing an ID but with different versions. If the requirement is "one latest record per course", what should be done?
 
-**Gợi ý giải:** nhóm **theo ID ổn định**, không theo tiêu đề; trong mỗi nhóm chọn bản có **version mới nhất theo quy tắc hệ thống**. Cần xử lý xung đột và bảo đảm version có ý nghĩa tin cậy. Nếu thiếu version hoặc thời điểm đáng tin, không thể suy ra “mới nhất” chỉ từ thứ tự bản ghi tình cờ.
+**Guided solution:** group **by stable ID**, not by title; within each group select the record with **the latest version according to system rules**. Handle conflicts and ensure versions carry trustworthy meaning. Without reliable versions or timestamps, "latest" cannot be inferred from accidental record order.
 
-## 21. Khung ghi nhớ cuối bài
+## 21. End-of-Lesson Summary Checklist
 
 ~~~text
-[ ] Tôi biết đang hỏi về cùng tham chiếu, cùng entity hay cùng giá trị.
-[ ] Tôi không dùng "is" để kiểm tra hai chuỗi/số có giá trị bằng nhau.
-[ ] Tôi hiểu phép gán tham chiếu khác thao tác sao chép.
-[ ] Tôi biết shallow copy vẫn có thể chia sẻ các đối tượng con.
-[ ] Tôi đã nêu tiêu chí bằng nhau đúng với từng kiểu dữ liệu.
-[ ] Tôi phân biệt ID thực thể với trạng thái, phiên bản và tên hiển thị.
-[ ] Tôi đã xem xét tính phản xạ, đối xứng, bắc cầu khi cần gộp nhóm.
-[ ] Tôi có quy tắc rõ cho float, NaN, Unicode, NULL và dữ liệu thiếu.
-[ ] Nếu dùng dict/set, phép bằng nhau và hash phải nhất quán, ổn định.
-[ ] Tôi không dùng id() của Python làm ID lưu trữ bền vững.
-[ ] Tôi không giả định serialization giữ danh tính tham chiếu.
-[ ] Tôi phân biệt course_id, enrollment_id, event_id, idempotency key.
-[ ] Tôi có cơ chế kiểm soát version khi cập nhật dữ liệu dùng chung.
-[ ] Tôi dùng định danh để xác định tài nguyên, nhưng vẫn kiểm tra quyền.
-[ ] Tôi cân nhắc chi phí so giá trị, băm, sao chép và truy vấn CSDL.
+[ ] I know whether I am asking about same reference, same entity, or same value.
+[ ] I do not use "is" to check whether two strings/numbers have equal values.
+[ ] I understand reference assignment differs from copying.
+[ ] I know shallow copy can still share child objects.
+[ ] I state equality criteria appropriate to each data type.
+[ ] I distinguish entity ID from state, version, and display name.
+[ ] I check reflexivity, symmetry, and transitivity when grouping.
+[ ] I have clear rules for floats, NaN, Unicode, NULL, and missing data.
+[ ] If using dict/set, equality and hash are consistent and stable.
+[ ] I do not use Python's id() as a persistent storage ID.
+[ ] I do not assume serialization preserves reference identity.
+[ ] I distinguish course_id, enrollment_id, event_id, and idempotency keys.
+[ ] I have a version-control mechanism when updating shared data.
+[ ] I use identifiers to specify resources, yet still check permissions.
+[ ] I weigh the costs of value comparison, hashing, copying, and DB queries.
 ~~~
 
-**Kết luận:** **Danh tính** trả lời câu hỏi *“Đây có phải chính đối tượng/thực thể đó không?”*, còn **bằng nhau theo giá trị** trả lời *“Hai giá trị có tương đương theo quy tắc đã định nghĩa không?”*. Hai đối tượng có thể cùng giá trị mà khác danh tính; một thực thể có thể giữ danh tính qua nhiều lần thay đổi giá trị; và danh tính tham chiếu trong RAM không thay thế được ID bền vững qua mạng hoặc cơ sở dữ liệu.
+**Conclusion:** **Identity** answers *"Is this the exact same object/entity?"*, whereas **value equality** answers *"Are two values equivalent under a defined rule?"*. Two objects can share values while having different identities; an entity can retain identity across many value changes; and reference identity in RAM cannot replace persistent IDs across networks or databases.
 
-Phân biệt đúng các tầng này là nền tảng của **mô hình dữ liệu đáng tin cậy**. Nó ảnh hưởng trực tiếp đến tính đúng thuật toán, độ phức tạp so sánh và tra cứu, cấu trúc dữ liệu hash, cách sao chép/bất biến, phiên bản hóa, giao dịch CSDL, idempotency và kiểm tra quyền trong hệ thống thật. Quy tắc nên nhớ là: **hãy xác định chính xác “bằng nhau theo nghĩa nào” trước khi chọn toán tử, khóa hoặc thuật toán để kiểm tra**.
+Properly separating these layers is the foundation of **reliable data models**. It directly impacts algorithmic correctness, comparison and lookup complexity, hash data structures, copying/immutability, versioning, database transactions, idempotency, and permission checks in real systems. The rule to remember is: **define precisely "equal in what sense" before choosing an operator, key, or algorithm to test it.**

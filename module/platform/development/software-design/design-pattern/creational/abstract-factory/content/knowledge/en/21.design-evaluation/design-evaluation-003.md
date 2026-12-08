@@ -1,56 +1,56 @@
-# Kiểm tra mỗi họ đáp ứng đầy đủ hợp đồng và quy tắc tương thích
+# Checking That Each Family Fully Meets the Contract and Compatibility Rules
 
-**Chương:** Đánh giá thiết kế  
-**Chuyên đề:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về abstract factory trong design pattern.
+**Chapter:** Design Evaluation  
+**Topic:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning about Abstract Factory in Design Patterns.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đánh giá từng **họ sản phẩm** trong Abstract Factory theo cả **hợp đồng interface** và **quy tắc tương thích** giữa các sản phẩm.
-- Phân biệt những lỗi Java phát hiện khi biên dịch với những lỗi chỉ bộc lộ khi chạy hoặc quan sát trải nghiệm.
-- Thiết lập ma trận kiểm tra để không bỏ sót sản phẩm của họ `Light`, `Dark` hoặc `HighContrast`.
-- Viết một bộ kiểm tra hợp đồng (`contract tests`) dùng chung cho nhiều factory cụ thể.
-- Phân tích các trường hợp factory trả về `null`, sai họ, trộn họ hoặc tạo sản phẩm đúng kiểu nhưng sai quy ước hành vi.
+- Evaluate each **product family** in Abstract Factory against both **interface contracts** and **compatibility rules** between products.
+- Distinguish errors caught by Java at compile time from errors that only surface at runtime or during experience inspection.
+- Build a verification matrix so no product of the `Light`, `Dark`, or `HighContrast` families is missed.
+- Write a shared **contract test** suite (`contract tests`) reusable across multiple concrete factories.
+- Analyze cases where a factory returns `null`, returns the wrong family, mixes families, or creates products with the right types but wrong behavioral conventions.
 
-## 1. Bài toán đánh giá: đủ sản phẩm vẫn chưa chắc đúng
+## 1. The Evaluation Problem: Having All Products Does Not Guarantee Correctness
 
-Giả sử ứng dụng Java dùng **Abstract Factory** để tạo thành phần giao diện theo ba họ: `Light`, `Dark` và `HighContrast`. Mỗi họ cần hai loại sản phẩm: `Button` và `Checkbox`.
+Suppose a Java application uses **Abstract Factory** to create UI components across three families: `Light`, `Dark`, and `HighContrast`. Each family needs two product types: `Button` and `Checkbox`.
 
-| Họ sản phẩm | `Button` bắt buộc | `Checkbox` bắt buộc | Factory |
+| Product Family | Required `Button` | Required `Checkbox` | Factory |
 | --- | --- | --- | --- |
 | Light | `LightButton` | `LightCheckbox` | `LightUiFactory` |
 | Dark | `DarkButton` | `DarkCheckbox` | `DarkUiFactory` |
 | HighContrast | `HighContrastButton` | `HighContrastCheckbox` | `HighContrastUiFactory` |
 
-**Cột** biểu thị loại sản phẩm; **hàng** biểu thị họ sản phẩm. Để một họ hợp lệ, factory của họ đó phải tạo được mọi loại sản phẩm được hứa trong hợp đồng, và các sản phẩm phải phối hợp đúng quy tắc mà ứng dụng kỳ vọng.
+**Columns** represent product types; **rows** represent product families. For a family to be valid, its factory must be able to create every product type promised in the contract, and the products must coordinate according to the rules expected by the application.
 
-Ví dụ, `DarkUiFactory` có hai phương thức `createButton()` và `createCheckbox()`. Trình biên dịch có thể xác nhận hai phương thức được triển khai với kiểu trả về hợp lệ. Tuy nhiên, đoạn sau vẫn có thể biên dịch:
+For example, `DarkUiFactory` has two methods `createButton()` and `createCheckbox()`. The compiler can confirm both methods are implemented with valid return types. However, the following still compiles:
 
 ```java
-// Giả sử các class và interface đã được định nghĩa trong dự án.
+// Assume classes and interfaces are already defined in the project.
 final class BrokenDarkFactory implements UiFactory {
     public Button createButton() {
         return new DarkButton();
     }
 
     public Checkbox createCheckbox() {
-        return new LightCheckbox(); // Đúng interface, sai họ sản phẩm.
+        return new LightCheckbox(); // Right interface, wrong product family.
     }
 }
 ```
 
-`LightCheckbox` vẫn là một `Checkbox`, vì vậy **type checker không tự hiểu** quy tắc “mọi sản phẩm của Dark phải thuộc họ Dark”. Tương tự, `createCheckbox()` có thể trả về `null` mà không bị trình biên dịch từ chối. Đó là lý do cần đánh giá thiết kế ở **nhiều lớp hợp đồng**.
+`LightCheckbox` is still a `Checkbox`, so **the type checker does not inherently understand** the rule "every product of Dark must belong to the Dark family." Likewise, `createCheckbox()` can return `null` without being rejected by the compiler. That is why a design must be evaluated at **multiple contract layers**.
 
-## 2. Ba lớp hợp đồng cần kiểm tra
+## 2. Three Contract Layers to Check
 
-| Lớp kiểm tra | Câu hỏi chính | Cơ chế phát hiện |
+| Check Layer | Key Questions | Detection Mechanism |
 | --- | --- | --- |
-| **Hợp đồng cấu trúc / kiểu dữ liệu** | Factory có triển khai đủ phương thức? Kiểu trả về có thỏa `Button`, `Checkbox`? | Trình biên dịch Java kiểm tra `implements UiFactory`. |
-| **Hợp đồng tạo sản phẩm / họ sản phẩm** | Mỗi phương thức có trả về sản phẩm hợp lệ? Có `null`? Sản phẩm có đúng họ được chọn? | Contract test chạy trên từng concrete factory. |
-| **Hợp đồng tương thích / hành vi** | Các sản phẩm cùng họ có sử dụng quy ước chung? Trạng thái chọn, focus, nhãn và hành vi có hoạt động như yêu cầu? | Test hành vi, kiểm tra thuộc tính thiết kế và thử trên giao diện thực tế. |
+| **Structural / type contract** | Does the factory implement all methods? Do return types satisfy `Button`, `Checkbox`? | Java compiler checking `implements UiFactory`. |
+| **Product creation / family contract** | Does each method return a valid product? Is any `null`? Do products match the selected family? | Contract tests executed against each concrete factory. |
+| **Compatibility / behavioral contract** | Do products in the same family share conventions? Do selection state, focus, labels, and behavior work as required? | Behavioral tests, design property checks, and real UI inspection. |
 
-### 2.1. Kiểm tra hợp đồng interface
+### 2.1. Checking the Interface Contract
 
 ```java
 interface Button {
@@ -67,67 +67,67 @@ interface UiFactory {
 }
 ```
 
-Một lớp khai báo `implements UiFactory` nhưng thiếu `createCheckbox()` sẽ không biên dịch nếu lớp đó là lớp cụ thể (`concrete class`). Khi bổ sung phương thức trừu tượng mới vào `UiFactory`, các factory cụ thể cũng phải cung cấp implementation phù hợp. Đây là cơ chế tốt để ngăn **thiếu phương thức**.
+A class declaring `implements UiFactory` but missing `createCheckbox()` will fail to compile if it is a concrete class (`concrete class`). When adding a new abstract method to `UiFactory`, concrete factories must also supply a matching implementation. This is a good mechanism to prevent **missing methods**.
 
-Nhưng compiler không mặc nhiên bảo đảm phương thức **trả về giá trị khác `null`**, **thuộc đúng họ**, hoặc **hoạt động đúng quy tắc nghiệp vụ**. Những điều đó cần được đưa thành tiêu chí kiểm tra riêng.
+However, the compiler does not automatically guarantee that methods **return non-`null` values**, **belong to the right family**, or **follow business rules**. Those must be turned into explicit verification criteria.
 
-### 2.2. Kiểm tra tính đầy đủ của từng họ
+### 2.2. Checking Completeness of Each Family
 
-Với mỗi hàng trong ma trận, cần kiểm tra:
+For each row in the matrix, verify:
 
-1. Tạo được một factory thuộc họ đó.
-2. Gọi được **mọi** phương thức tạo đã công bố trong interface.
-3. Mỗi phương thức trả về sản phẩm sử dụng được theo hợp đồng; với ví dụ này, kết quả không được `null`.
-4. Mỗi sản phẩm thuộc **họ được yêu cầu**, không phải họ khác.
-5. Các sản phẩm có thể được dùng cùng nhau theo quy tắc của ứng dụng.
+1. A factory belonging to that family can be instantiated.
+2. **Every** creation method published in the interface can be invoked.
+3. Each method returns a usable product per the contract; in this example, results must not be `null`.
+4. Each product belongs to the **requested family**, not another family.
+5. The products can be used together according to the application's rules.
 
-Chỉ nhìn tên lớp `DarkUiFactory` hoặc thấy các phương thức `createButton()`, `createCheckbox()` là chưa đủ. Phải kiểm tra **giá trị được trả về**.
+Merely looking at the class name `DarkUiFactory` or seeing `createButton()` and `createCheckbox()` methods is not enough. You must inspect **the returned values**.
 
-### 2.3. Kiểm tra tương thích của các sản phẩm cùng họ
+### 2.3. Checking Compatibility of Products Within the Same Family
 
-“Tương thích” phụ thuộc vào miền ứng dụng. Trong một bộ giao diện, có thể cần:
+"Compatibility" depends on the application domain. In a UI suite, it may require:
 
-- **Bộ token dùng chung**: sản phẩm dùng đúng họ giao diện, bộ màu chữ/nền và quy ước focus đã được thống nhất.
-- **Trạng thái và tương tác**: checkbox thể hiện rõ trạng thái checked/unchecked; nút có nhãn, hỗ trợ hành động đúng theo cách client kỳ vọng.
-- **Cách phối hợp**: nút và checkbox không tạo ra trải nghiệm lẫn lộn giữa Light, Dark và HighContrast.
-- **Khả năng thay thế**: client chỉ dùng interface vẫn làm việc với tất cả các họ.
+- **Shared token set**: products use the right UI family, agreed text/background colors, and focus conventions.
+- **State and interaction**: checkbox clearly shows checked/unchecked state; button has a label and supports action as expected by the client.
+- **Coordination**: button and checkbox do not create a jarring mix between Light, Dark, and HighContrast.
+- **Substitutability**: a client using only interfaces works across all families.
 
-Không nên kiểm tra cứng rằng **mọi thuộc tính của button bằng mọi thuộc tính của checkbox**. Hai loại thành phần có thể có nền, đường viền hoặc kích thước riêng mà vẫn cùng một họ. Chỉ các quy tắc **đã được định nghĩa là dùng chung** mới cần bằng nhau; đặc thù từng loại sản phẩm phải được kiểm tra theo hợp đồng riêng của loại đó.
+Do not rigidly assert that **every property of button equals every property of checkbox**. Two component types can have distinct backgrounds, borders, or sizes while still belonging to the same family. Only rules **defined as shared** need to match; type-specific details must be checked against that type's own contract.
 
-## 3. Cách xây dựng một ma trận contract test
+## 3. Building a Contract Test Matrix
 
-Một ma trận test có thể bắt đầu từ cùng những tiêu chí đối với mọi factory:
+A test matrix can start from the same criteria across every factory:
 
-| Tiêu chí | Light | Dark | HighContrast |
+| Criterion | Light | Dark | HighContrast |
 | --- | --- | --- | --- |
-| `createButton()` trả về non-null `Button` | ✓ cần kiểm tra | ✓ cần kiểm tra | ✓ cần kiểm tra |
-| `createCheckbox()` trả về non-null `Checkbox` | ✓ cần kiểm tra | ✓ cần kiểm tra | ✓ cần kiểm tra |
-| Button thuộc họ được chọn | ✓ | ✓ | ✓ |
-| Checkbox thuộc họ được chọn | ✓ | ✓ | ✓ |
-| Hai sản phẩm cùng tuân thủ token chung của họ | ✓ | ✓ | ✓ |
-| Button render được nhãn hợp lệ | ✓ | ✓ | ✓ |
-| Checkbox biểu diễn được cả hai trạng thái | ✓ | ✓ | ✓ |
-| Các kiểm tra giao diện thực tế theo đặc tả của họ | ✓ | ✓ | ✓ |
+| `createButton()` returns non-null `Button` | ✓ must check | ✓ must check | ✓ must check |
+| `createCheckbox()` returns non-null `Checkbox` | ✓ must check | ✓ must check | ✓ must check |
+| Button belongs to the selected family | ✓ | ✓ | ✓ |
+| Checkbox belongs to the selected family | ✓ | ✓ | ✓ |
+| Both products comply with their family's shared tokens | ✓ | ✓ | ✓ |
+| Button renders a valid label | ✓ | ✓ | ✓ |
+| Checkbox represents both states | ✓ | ✓ | ✓ |
+| Real UI checks per the family's specification | ✓ | ✓ | ✓ |
 
-Dấu ✓ ở đây là **mục tiêu kiểm tra**, không phải khẳng định chương trình đã chạy pass. Nếu sau này thêm loại sản phẩm `Dialog`, hãy **thêm cột/tiêu chí cho Dialog ở mọi họ**. Nếu thêm họ `HighContrast` vào hệ thống đang có Light và Dark, hãy chạy cùng bộ kiểm tra cho factory mới; đồng thời chạy lại kiểm tra của những họ cũ để bắt hồi quy.
+The ✓ mark here indicates a **verification target**, not an assertion that the program has already passed. If a `Dialog` product type is added later, **add a column/criterion for Dialog across all families**. If a `HighContrast` family is added to a system with Light and Dark, run the same test suite on the new factory; at the same time, re-run checks on older families to catch regressions.
 
-Ý tưởng quan trọng là **dùng một bộ tiêu chí chung** thay vì viết mỗi factory một tập test hoàn toàn khác nhau. Khi thay đổi hợp đồng, chỉ cần cập nhật tiêu chí ở một nơi rồi áp dụng trên tất cả factory được hỗ trợ.
+The key idea is **reusing one shared set of criteria** instead of writing completely different test suites per factory. When the contract changes, you update the criteria in one place and apply them across all supported factories.
 
-## 4. Ví dụ Java hoàn chỉnh: kiểm tra mọi factory theo một hợp đồng
+## 4. Complete Java Example: Checking Every Factory Against One Contract
 
-Ví dụ sau dùng giao diện console để tập trung vào đánh giá thiết kế. Đối tượng `Palette` đại diện **các token chung của cả họ**, gồm tên họ, màu chữ, màu bề mặt và màu focus. Button và Checkbox có thể có cách hiển thị riêng, nhưng đều phải tham chiếu các token chung phù hợp.
+The following example uses a console UI to focus on design evaluation. The `Palette` object represents **the shared tokens of the entire family**, including family name, foreground color, surface color, and focus color. Button and Checkbox can render differently, yet both must reference the appropriate shared tokens.
 
-Để dễ chạy thử, toàn bộ ví dụ nằm trong file **`FactoryContractEvaluationDemo.java`**, dùng Java 8 trở lên. Các phép kiểm tra ném `IllegalStateException` khi vi phạm hợp đồng; cách này hoạt động cả khi JVM **không bật** từ khóa `assert`.
+To make it easy to run, the entire example resides in **`FactoryContractEvaluationDemo.java`**, using Java 8 or later. Checks throw `IllegalStateException` on contract violations; this works even when the JVM **does not enable** the `assert` keyword.
 
 ```java
 import java.util.Objects;
 
-// 1. Những họ mà ứng dụng hỗ trợ.
+// 1. Families supported by the application.
 enum Family {
     LIGHT, DARK, HIGH_CONTRAST
 }
 
-// 2. Quy ước chung giữa các sản phẩm cùng họ.
+// 2. Shared conventions among products of the same family.
 final class Palette {
     final Family family;
     final String foreground;
@@ -161,7 +161,7 @@ final class Palettes {
     private Palettes() { }
 }
 
-// 3. Hợp đồng loại sản phẩm.
+// 3. Product-type contracts.
 interface Button {
     Palette palette();
     String render(String label);
@@ -172,13 +172,13 @@ interface Checkbox {
     String render(String label, boolean checked);
 }
 
-// 4. Hợp đồng abstract factory: mọi họ phải cung cấp đủ hai sản phẩm.
+// 4. Abstract factory contract: every family must provide both products.
 interface UiFactory {
     Button createButton();
     Checkbox createCheckbox();
 }
 
-// Lớp nền chỉ gom hành vi lặp lại cho ví dụ console.
+// Base class only groups repeated behavior for the console example.
 abstract class BaseButton implements Button {
     private final Palette palette;
 
@@ -216,7 +216,7 @@ abstract class BaseCheckbox implements Checkbox {
     }
 }
 
-// 5. Concrete products của ba họ.
+// 5. Concrete products of the three families.
 final class LightButton extends BaseButton {
     LightButton() { super(Palettes.LIGHT); }
 }
@@ -241,7 +241,7 @@ final class HighContrastCheckbox extends BaseCheckbox {
     HighContrastCheckbox() { super(Palettes.HIGH_CONTRAST); }
 }
 
-// 6. Concrete factories: mỗi factory tạo trọn một họ.
+// 6. Concrete factories: each factory creates one full family.
 final class LightUiFactory implements UiFactory {
     @Override
     public Button createButton() {
@@ -278,7 +278,7 @@ final class HighContrastUiFactory implements UiFactory {
     }
 }
 
-// 7. Hai factory lỗi: vẫn implements UiFactory và vẫn biên dịch.
+// 7. Two faulty factories: still implement UiFactory and still compile.
 final class MixedDarkFactory implements UiFactory {
     @Override
     public Button createButton() {
@@ -287,7 +287,7 @@ final class MixedDarkFactory implements UiFactory {
 
     @Override
     public Checkbox createCheckbox() {
-        return new LightCheckbox(); // Lỗi: trộn Light với Dark.
+        return new LightCheckbox(); // Error: mixing Light with Dark.
     }
 }
 
@@ -299,11 +299,11 @@ final class MissingDarkFactory implements UiFactory {
 
     @Override
     public Checkbox createCheckbox() {
-        return null; // Lỗi: phương thức tồn tại nhưng thiếu sản phẩm.
+        return null; // Error: method exists but product is missing.
     }
 }
 
-// 8. Bộ contract test dùng chung cho mọi factory.
+// 8. Contract test suite shared across all factories.
 public final class FactoryContractEvaluationDemo {
     private static void require(boolean condition, String message) {
         if (!condition) {
@@ -341,7 +341,7 @@ public final class FactoryContractEvaluationDemo {
         Objects.requireNonNull(expected, "expected");
         Objects.requireNonNull(factory, "factory");
 
-        // Kiểm tra tính đầy đủ: mọi sản phẩm trong hợp đồng đều tồn tại.
+        // Completeness check: every product in the contract exists.
         Button button = factory.createButton();
         Checkbox checkbox = factory.createCheckbox();
         require(button != null, "Thiếu Button cho " + expected);
@@ -352,19 +352,19 @@ public final class FactoryContractEvaluationDemo {
         require(buttonPalette != null, "Button thiếu palette");
         require(checkboxPalette != null, "Checkbox thiếu palette");
 
-        // Kiểm tra cùng họ và đúng họ mà nơi lắp ráp đã chọn.
+        // Check same family and match with the family chosen at wiring.
         require(buttonPalette.family == expected
                 && checkboxPalette.family == expected,
                 "Trộn họ hoặc trả về sai họ: " + expected);
 
-        // Kiểm tra các token chung của từng sản phẩm theo đặc tả.
+        // Check shared tokens of each product per specification.
         Palette contract = expectedPalette(expected);
         require(buttonPalette.sameSharedTokens(contract),
                 "Button sai token chung của " + expected);
         require(checkboxPalette.sameSharedTokens(contract),
                 "Checkbox sai token chung của " + expected);
 
-        // Kiểm tra hành vi tối thiểu mà client sẽ sử dụng.
+        // Check minimum behavior that the client will use.
         String buttonText = button.render("Lưu");
         String checkedText = checkbox.render("Nhận thông báo", true);
         String uncheckedText = checkbox.render("Nhận thông báo", false);
@@ -390,28 +390,28 @@ public final class FactoryContractEvaluationDemo {
     }
 
     public static void main(String[] args) {
-        // Mỗi họ hợp lệ đều chạy cùng một bộ tiêu chí.
+        // Every valid family runs the same set of criteria.
         for (Family family : Family.values()) {
             verifyFactoryContract(family, factoryFor(family));
         }
 
-        // Minh họa bộ tiêu chí bắt được các lỗi không lộ lúc biên dịch.
+        // Demonstrate that the criteria catch errors not exposed at compile time.
         verifyExpectedFailure("mixed", Family.DARK, new MixedDarkFactory());
         verifyExpectedFailure("missing", Family.DARK, new MissingDarkFactory());
     }
 }
 ```
 
-### Biên dịch và quan sát
+### Compile and Observe
 
-Lưu file, sau đó chạy:
+Save the file, then run:
 
 ```bash
 javac -encoding UTF-8 FactoryContractEvaluationDemo.java
 java FactoryContractEvaluationDemo
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 PASS LIGHT
@@ -421,95 +421,95 @@ DETECTED mixed: Trộn họ hoặc trả về sai họ: DARK
 DETECTED missing: Thiếu Checkbox cho DARK
 ```
 
-Ba dòng `PASS` cho biết những factory hợp lệ vượt qua **các tiêu chí đã mã hóa trong ví dụ**, chứ không tự chứng minh toàn bộ hệ thống giao diện đạt chất lượng. Hai dòng `DETECTED` là bằng chứng rằng bộ kiểm tra bắt được lỗi trộn họ và thiếu sản phẩm dù hai factory lỗi vẫn triển khai đầy đủ `UiFactory` về mặt cú pháp.
+The three `PASS` lines indicate that valid factories passed **the criteria encoded in the example**, rather than automatically proving the entire UI system meets quality standards. The two `DETECTED` lines provide evidence that the suite catches family mixing and missing products even though both faulty factories syntactically implement `UiFactory` completely.
 
-### Đọc kết quả của từng bước kiểm tra
+### Reading the Result of Each Check Step
 
-1. `factory.createButton()` và `factory.createCheckbox()` xác nhận các đường tạo sản phẩm đều có kết quả.
-2. `buttonPalette.family == expected` và `checkboxPalette.family == expected` xác nhận **cả hai sản phẩm** khớp với họ đã chọn.
-3. `sameSharedTokens(expectedPalette(expected))` kiểm tra các token **được quy định chung**. Đây là yêu cầu cụ thể của ví dụ, không bắt mọi thuộc tính hiển thị của Button và Checkbox giống hệt nhau.
-4. `render()` được gọi với trạng thái và nhãn mẫu để kiểm tra hành vi tối thiểu client sử dụng.
-5. Một hàm `verifyFactoryContract()` được dùng cho **mọi họ**. Khi thêm một họ, đưa factory mới vào tập kiểm tra; khi thêm một loại sản phẩm, mở rộng bộ tiêu chí tương ứng.
+1. `factory.createButton()` and `factory.createCheckbox()` confirm all creation paths yield results.
+2. `buttonPalette.family == expected` and `checkboxPalette.family == expected` confirm **both products** match the selected family.
+3. `sameSharedTokens(expectedPalette(expected))` checks the **designated shared** tokens. This is specific to the example and does not force every display property of Button and Checkbox to be identical.
+4. `render()` is called with sample state and labels to check the minimal behavior used by the client.
+5. One `verifyFactoryContract()` function is used for **every family**. When adding a family, add the new factory to the check set; when adding a product type, extend the criteria accordingly.
 
-Trong hệ thống thực, không nhất thiết phải đưa `family()` hay `palette()` vào mọi product interface chỉ phục vụ test. Ví dụ dùng `Palette` như một phần thiết kế để minh họa quy tắc rõ ràng. Ở dự án có sản phẩm phức tạp, có thể kiểm tra bằng **hành vi quan sát được**, thông tin style, contract của component, hoặc cơ chế kiểm chứng test hỗ trợ sẵn có.
+In real systems, there is no need to put `family()` or `palette()` into every product interface solely for tests. The example uses `Palette` as part of the design to illustrate explicit rules. In projects with complex products, you can verify via **observable behavior**, style metadata, component contracts, or existing test verification mechanisms.
 
-## 5. Quy trình đánh giá một concrete factory trước khi tích hợp
+## 5. Process for Evaluating a Concrete Factory Before Integration
 
-Một quy trình thực tế có thể tiến hành như sau:
+A practical process can proceed as follows:
 
-**Bước 1 — Chốt hợp đồng sản phẩm.** Liệt kê `UiFactory` tạo những loại nào và từng loại công bố những thao tác gì. Nếu chỉ có `Button` và `Checkbox`, cả hai phải được kiểm tra; nếu thêm `Dialog`, bổ sung ngay tiêu chí cho `Dialog`.
+**Step 1 — Lock down the product contract.** List which types `UiFactory` creates and what operations each type exposes. If there are only `Button` and `Checkbox`, both must be checked; if `Dialog` is added, add criteria for `Dialog` immediately.
 
-**Bước 2 — Xác định tiêu chuẩn của mỗi họ.** Ví dụ Light có bộ token Light, Dark có bộ token Dark. Các quy tắc về focus, trạng thái, kết nối dữ liệu hoặc định dạng giao tiếp phải được mô tả đủ rõ để kiểm tra, thay vì chỉ dựa vào tên lớp.
+**Step 2 — Define the standard for each family.** For example, Light has Light tokens, Dark has Dark tokens. Rules on focus, state, data binding, or communication format must be described clearly enough to test, rather than relying only on class names.
 
-**Bước 3 — Chạy một contract test với từng factory.** Dùng chung tập phép thử, truyền lần lượt `LightUiFactory`, `DarkUiFactory` và `HighContrastUiFactory` cùng họ kỳ vọng. Kiểm tra cả kết quả khác `null`, đúng họ và hành vi tối thiểu.
+**Step 3 — Run one contract test against each factory.** Reuse the same test suite, passing `LightUiFactory`, `DarkUiFactory`, and `HighContrastUiFactory` sequentially with their expected family. Verify non-`null` results, right family, and minimal behavior.
 
-**Bước 4 — Thử tình huống lỗi.** Chủ động thay một sản phẩm bằng biến thể sai họ, hoặc cho một đường tạo trả về `null`, để xác nhận bộ kiểm tra có thể phát hiện những vi phạm mà compiler bỏ qua. Những tình huống này có thể kiểm thử bằng factory giả trong bộ test, không cần đưa lớp lỗi vào code production.
+**Step 4 — Test failure scenarios.** Intentionally replace a product with a wrong-family variant, or make a creation path return `null`, to confirm the test suite detects violations missed by the compiler. These cases can be tested with fake factories in the test suite without putting faulty classes into production code.
 
-**Bước 5 — Kiểm tra tích hợp ở client.** Đảm bảo màn hình sử dụng một factory đã được chọn cho phạm vi cần đồng bộ, không âm thầm tạo lại sản phẩm cụ thể hay lấy thêm sản phẩm từ một factory khác.
+**Step 5 — Check integration at the client.** Ensure the screen uses one selected factory for the scope needing synchronization, without quietly instantiating concrete products or pulling additional products from another factory.
 
-**Bước 6 — Kiểm tra trải nghiệm và chạy lại sau thay đổi.** Với UI thật, kiểm tra các trạng thái hover, focus, disabled, checked, văn bản và tương phản theo yêu cầu. Sau khi đổi interface, thêm loại sản phẩm hoặc sửa shared tokens, chạy lại các test cho **toàn bộ họ** để tìm hồi quy.
+**Step 6 — Check user experience and re-run after changes.** For real UI, check hover, focus, disabled, checked states, text, and contrast against requirements. After changing interfaces, adding product types, or editing shared tokens, re-run tests for **all families** to catch regressions.
 
-## 6. Đừng nhầm “đúng họ” với “mọi sản phẩm giống nhau”
+## 6. Do Not Confuse "Right Family" with "All Products Look the Same"
 
-Hai sản phẩm có thể thuộc cùng một họ nhưng có kiểu hiển thị khác nhau vì trách nhiệm khác nhau:
+Two products can belong to the same family yet have different visual appearances due to different responsibilities:
 
-| Thành phần | Một thuộc tính riêng hợp lý | Quy tắc chung cần giữ |
+| Component | Reasonable Distinct Property | Shared Rule to Preserve |
 | --- | --- | --- |
-| `Button` | Màu nền và kích thước theo vai trò hành động | Thuộc họ đã chọn; tuân thủ bộ token chung và khả năng nhận biết focus |
-| `Checkbox` | Hình dạng dấu chọn và vị trí nhãn | Thuộc họ đã chọn; trạng thái checked/unchecked rõ ràng |
-| `Dialog` (nếu có) | Kích thước vùng nội dung và nút đóng | Thuộc họ đã chọn; đồng bộ quy ước focus, chữ và điều hướng |
+| `Button` | Background color and size by action role | Belongs to selected family; follows shared token set and focus visibility |
+| `Checkbox` | Checkmark shape and label placement | Belongs to selected family; clear checked/unchecked state |
+| `Dialog` (if present) | Content area size and close button | Belongs to selected family; consistent focus, typography, and navigation conventions |
 
-Vì vậy, một test so sánh toàn bộ cấu trúc DOM, mọi thuộc tính CSS hoặc chuỗi `render()` giữa các sản phẩm thường quá cứng và dễ tạo báo động giả. Hãy tách:
+Therefore, a test comparing the entire DOM structure, every CSS property, or `render()` strings across products is often too rigid and prone to false positives. Separate:
 
-- **Invariants theo họ**: các điều kiện chung bắt buộc, chẳng hạn định danh họ hoặc bộ token đã thống nhất.
-- **Invariants theo loại sản phẩm**: các hành vi riêng như render nhãn button hay phản ánh trạng thái checkbox.
-- **Invariants tại điểm tích hợp**: client chỉ lắp ráp các sản phẩm tương thích và quản lý đúng vòng đời của chúng.
+- **Per-family invariants**: mandatory shared conditions, such as family identifier or agreed token set.
+- **Per-product-type invariants**: specific behaviors such as rendering a button label or reflecting checkbox state.
+- **Integration-point invariants**: the client only assembles compatible products and properly manages their lifecycle.
 
-Nếu sản phẩm có tính chất bất biến, nên tạo hoặc kiểm tra chúng sao cho không thể bị sửa tùy tiện sau khi factory cung cấp. Nếu có trạng thái thay đổi, test cần xét cả quá trình chuyển trạng thái; chỉ nhìn giá trị ban đầu chưa đủ.
+If products are immutable, create or verify them so they cannot be arbitrarily mutated after the factory supplies them. If they hold mutable state, tests must cover state transitions; checking only initial values is insufficient.
 
-## 7. Những sai sót khi tự đánh giá thiết kế
+## 7. Common Pitfalls When Self-Evaluating a Design
 
-| Cách kiểm tra thiếu sót | Vì sao chưa đủ? | Cải thiện |
+| Incomplete Check | Why It Is Insufficient | Improvement |
 | --- | --- | --- |
-| “Có `implements UiFactory` là hợp lệ” | Chỉ xác nhận phương thức và kiểu dữ liệu; vẫn có thể trả `null` hoặc sai họ. | Bổ sung kiểm tra sản phẩm thực tế và quy tắc theo họ. |
-| Chỉ kiểm tra `createButton()` | Bỏ sót `Checkbox` hoặc các loại sản phẩm khác. | Duyệt đủ các phương thức của contract. |
-| Chỉ dùng `instanceof Button` | Không chứng minh button là sản phẩm của họ được chọn. | Kiểm tra đặc tả họ hoặc hành vi kỳ vọng. |
-| Dựa vào `getClass().getSimpleName()` chứa “Dark” | Tên lớp có thể đổi, sản phẩm có thể dùng decorator/proxy. | Kiểm tra thuộc tính/hành vi có ý nghĩa trong hợp đồng. |
-| Chỉ so sánh kết quả với snapshot văn bản | Snapshot có thể đổi vì định dạng mà không đổi hành vi; cũng có thể bỏ qua trạng thái quan trọng. | Tách kiểm tra ngữ nghĩa và kiểm tra hiển thị. |
-| Chỉ chạy test cho họ mới | Thay đổi ở abstract product hoặc shared code có thể làm hỏng họ cũ. | Chạy lại cùng bộ contract test cho tất cả họ. |
-| Dùng `assert` nhưng chạy JVM không có `-ea` | Phép kiểm tra bằng `assert` thường bị tắt mặc định. | Dùng framework test hoặc điều kiện ném lỗi rõ ràng. |
-| Ép mọi thuộc tính Button bằng Checkbox | Nhầm thống nhất họ với đồng nhất kiểu dáng giữa các loại sản phẩm. | Chỉ so sánh quy tắc chung đã được đặc tả. |
+| "Implementing `UiFactory` makes it valid" | Only confirms methods and types; can still return `null` or wrong family. | Add checks on actual products and family rules. |
+| Checking only `createButton()` | Misses `Checkbox` or other product types. | Cover all contract methods. |
+| Using only `instanceof Button` | Does not prove the button belongs to the selected family. | Check family specification or expected behavior. |
+| Relying on `getClass().getSimpleName()` containing "Dark" | Class names can change; products may use decorators/proxies. | Check meaningful contract properties/behavior. |
+| Comparing only against text snapshots | Snapshots can change due to formatting without behavioral change, or miss critical state. | Separate semantic checks from rendering checks. |
+| Running tests only for the new family | Changes to abstract products or shared code can break old families. | Re-run the same contract test suite across all families. |
+| Using `assert` while running JVM without `-ea` | Checks using `assert` are usually disabled by default. | Use a test framework or explicit exception-throwing checks. |
+| Forcing every Button property to equal Checkbox | Confuses family consistency with style uniformity across product types. | Compare only specified shared rules. |
 
-## 8. Khi thêm họ hoặc thêm loại sản phẩm, cần đánh giá lại điều gì?
+## 8. When Adding a Family or Product Type, What Needs Re-Evaluation?
 
-**Tình huống A — Thêm họ `HighContrast`:** Hợp đồng `UiFactory` vẫn có `createButton()` và `createCheckbox()`. Bạn thêm `HighContrastButton`, `HighContrastCheckbox`, `HighContrastUiFactory`, đăng ký nơi lựa chọn factory và chạy bộ contract test cho họ mới. Đồng thời chạy lại Light và Dark để chắc chắn những phần dùng chung không gây hồi quy.
+**Scenario A — Adding the `HighContrast` family:** The `UiFactory` contract still has `createButton()` and `createCheckbox()`. You add `HighContrastButton`, `HighContrastCheckbox`, `HighContrastUiFactory`, register it at the factory selection point, and run the contract test suite for the new family. Also re-run Light and Dark to verify shared parts introduce no regressions.
 
-**Tình huống B — Thêm loại sản phẩm `Dialog`:** `UiFactory` có thêm `createDialog()`; mọi factory cụ thể phải triển khai phương thức đó. Compiler giúp phát hiện factory thiếu implementation. Tuy nhiên, cần thêm vào bộ contract test các phép kiểm tra như: dialog khác `null`, đúng họ, có thể hiển thị/đóng theo hợp đồng và phối hợp phù hợp với những sản phẩm còn lại.
+**Scenario B — Adding the `Dialog` product type:** `UiFactory` gains `createDialog()`; every concrete factory must implement that method. The compiler catches factories missing the implementation. However, the contract test suite still needs checks such as: dialog is non-`null`, belongs to the right family, can show/close per contract, and coordinates properly with the remaining products.
 
-**Tình huống C — Cho phép đổi theme khi đang chạy:** Việc tạo sản phẩm mới từ Dark không tự thay thế Button Light đã có trên màn hình. Cần xác định **phạm vi nhất quán** (màn hình, request hoặc phiên người dùng), cập nhật cả nhóm sản phẩm liên quan và kiểm tra trạng thái sau khi đổi. Đây là trách nhiệm thiết kế vòng đời/tích hợp bên cạnh hợp đồng của từng factory.
+**Scenario C — Allowing runtime theme switching:** Creating new Dark products does not automatically replace an existing Light Button on screen. You must define the **consistency scope** (screen, request, or user session), update the entire related group of products, and verify state after switching. This is a lifecycle/integration design responsibility alongside each factory's contract.
 
-Có thể tóm tắt tác động bằng một quy tắc: **thêm hàng** vào ma trận thì kiểm tra toàn bộ sản phẩm của họ mới; **thêm cột** thì kiểm tra loại sản phẩm mới trên **mọi họ**. Bất kỳ thay đổi nào ở hợp đồng chung đều cần được kiểm tra trên các họ hiện có.
+The impact can be summarized with one rule: **adding a row** to the matrix checks all products of the new family; **adding a column** checks the new product type across **all families**. Any change to the shared contract must be verified across existing families.
 
-## 9. Bài luyện tập và tự kiểm tra
+## 9. Practice Exercises and Self-Check
 
-**Câu 1.** Tại sao `DarkUiFactory` trả về `new LightCheckbox()` vẫn có thể biên dịch khi `createCheckbox()` trả về `Checkbox`?
+**Question 1.** Why does `DarkUiFactory` returning `new LightCheckbox()` still compile when `createCheckbox()` returns `Checkbox`?
 
-**Đáp án gợi ý:** `LightCheckbox` vẫn triển khai `Checkbox`. Java kiểm tra kiểu trả về phù hợp nhưng không mặc nhiên biết yêu cầu tương thích giữa hai sản phẩm thuộc cùng một họ. Test cần xác nhận sản phẩm đúng họ và tuân thủ quy tắc chung.
+**Suggested answer:** `LightCheckbox` still implements `Checkbox`. Java checks return-type compatibility but does not automatically know compatibility requirements between two products of the same family. Tests must verify that the product matches the family and complies with shared rules.
 
-**Câu 2.** Có phải kiểm tra `createButton() != null` và `createCheckbox() != null` là đủ để tuyên bố một họ hợp lệ?
+**Question 2.** Is checking `createButton() != null` and `createCheckbox() != null` sufficient to declare a family valid?
 
-**Đáp án gợi ý:** Chưa. Hai kết quả vẫn có thể thuộc các họ khác nhau hoặc không tuân thủ hành vi và tiêu chuẩn giao diện. Cần kiểm tra cả tính nhất quán và khả năng sử dụng.
+**Suggested answer:** No. Both results could still belong to different families or fail to obey behavior and UI standards. Both consistency and usability must be checked.
 
-**Câu 3.** Nếu Button của họ Dark dùng nền đậm hơn Checkbox của họ Dark thì có tự động vi phạm Abstract Factory không?
+**Question 3.** If the Dark family's Button uses a darker background than the Dark family's Checkbox, does that automatically violate Abstract Factory?
 
-**Đáp án gợi ý:** Không. Hai loại sản phẩm có thể có style riêng. Vi phạm chỉ xảy ra nếu chúng trái quy tắc chung hoặc yêu cầu tương thích đã được đặc tả. Không nên ép mọi thuộc tính giống nhau.
+**Suggested answer:** No. Two product types can have distinct styling. A violation occurs only if they break shared rules or specified compatibility requirements. Do not force every property to be identical.
 
-**Câu 4.** Khi thêm `createDialog()` vào `UiFactory`, compiler phát hiện được điều gì và test vẫn phải kiểm tra điều gì?
+**Question 4.** When adding `createDialog()` to `UiFactory`, what does the compiler catch and what must tests still check?
 
-**Đáp án gợi ý:** Compiler phát hiện các concrete factory thiếu phương thức bắt buộc hoặc sai kiểu trả về. Test vẫn cần kiểm tra kết quả không `null`, đúng họ, hành vi dialog và phối hợp với các sản phẩm khác.
+**Suggested answer:** The compiler catches concrete factories missing the required method or having the wrong return type. Tests still need to verify non-`null` results, correct family, dialog behavior, and coordination with other products.
 
-**Bài thực hành.** Hãy sửa `HighContrastUiFactory.createCheckbox()` trong ví dụ để trả về `new DarkCheckbox()`. Dự đoán và đối chiếu thông báo từ `verifyFactoryContract(Family.HIGH_CONTRAST, ...)`. Sau đó sửa thành `return null;` để thấy kiểm tra tính đầy đủ phát hiện một lỗi khác. Khôi phục implementation đúng và kiểm tra lại cả ba họ.
+**Hands-on exercise.** Modify `HighContrastUiFactory.createCheckbox()` in the example to return `new DarkCheckbox()`. Predict and compare the message from `verifyFactoryContract(Family.HIGH_CONTRAST, ...)`. Then change it to `return null;` to see completeness checks catch a different error. Restore the correct implementation and re-verify all three families.
 
-## Kết luận
+## Conclusion
 
-Đánh giá thiết kế **Abstract Factory** không dừng ở việc xác nhận factory đã `implements` đủ interface. Mỗi họ phải cung cấp **đầy đủ các loại sản phẩm**, trả về **đối tượng hợp lệ thuộc đúng họ**, và đáp ứng **những quy tắc tương thích được đặc tả** khi client phối hợp các sản phẩm đó. Kết hợp kiểm tra của trình biên dịch với bộ **contract test dùng chung cho mọi factory** và kiểm tra tích hợp thực tế giúp phát hiện các lỗi `null`, trộn họ, sai token và sai hành vi trước khi chúng lan tới client. Các quy tắc cần được xác định rõ theo từng họ, từng loại sản phẩm và phạm vi sử dụng, tránh kiểm tra cứng những khác biệt hợp lệ giữa các thành phần.
+Evaluating an **Abstract Factory** design does not stop at confirming a factory `implements` an interface. Each family must supply **all product types**, return **valid objects belonging to the right family**, and satisfy **specified compatibility rules** when the client coordinates those products. Combining compiler checks with a **shared contract test suite across all factories** and real integration checks helps catch `null` returns, family mixing, wrong tokens, and faulty behavior before they reach the client. Rules must be clearly defined per family, per product type, and per usage scope, avoiding rigid checks on valid differences between components.

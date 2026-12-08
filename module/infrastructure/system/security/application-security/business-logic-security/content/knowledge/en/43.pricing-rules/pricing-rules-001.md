@@ -1,60 +1,60 @@
 # Price source authority
 
-## 1. Ai được quyết định giá có hiệu lực?
+## 1. Who decides which price is in effect?
 
-**Price source authority** là quy tắc xác định nguồn nào được quyền cung cấp giá mà hệ thống dùng để tạo nghĩa vụ thanh toán, cấp quyền sử dụng hoặc thực hiện giao hàng.
+**Price source authority** is the rule that determines which source has the authority to provide the price that the system uses to create a payment obligation, grant usage entitlements, or fulfill delivery.
 
-Trong chương **Pricing Rules** của module **Business Logic Security**, câu hỏi không dừng ở “giá có phải số dương không?”. Hệ thống còn phải xác định:
+In the **Pricing Rules** chapter of the **Business Logic Security** module, the question does not stop at "is the price a positive number?". The system must also determine:
 
-- Giá này thuộc sản phẩm, biến thể, đơn vị bán và loại giao dịch nào?
-- Ai được sử dụng bảng giá hoặc ưu đãi đó?
-- Giá còn hiệu lực vào thời điểm nào?
-- Khi nhiều nguồn cùng khớp, nguồn nào được ưu tiên?
-- Giá đã hiển thị có được khóa hay phải tính lại trước khi đặt hàng?
-- Có thể dùng lại báo giá để tạo nhiều đơn hoặc thanh toán thiếu không?
+- Which product, variant, selling unit, and transaction type does this price belong to?
+- Who is allowed to use that price list or offer?
+- During what time window is the price in effect?
+- When multiple sources match, which source takes precedence?
+- Is the displayed price locked, or must it be recalculated before placing an order?
+- Can a quote be reused to create multiple orders or make a partial payment?
 
-Một request đúng định dạng vẫn có thể gây lạm dụng nếu máy chủ tin nhầm giá do client gửi, cho phép chọn bảng giá ngoài quyền hoặc thực thi trên dữ liệu đã thay đổi.
+A well-formed request can still cause abuse if the server mistakenly trusts a client-submitted price, allows selecting an unauthorized price list, or executes against data that has changed.
 
-Nguyên tắc tính lại các giá trị liên quan đến an toàn như giá và quyền ở phía máy chủ cũng được nêu trong [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html). Bài học cụ thể hóa nguyên tắc đó bằng mô hình bảng giá, báo giá và xác nhận checkout.
+The principle of recalculating security-sensitive values such as prices and permissions on the server side is also stated in the [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html). This lesson concretizes that principle using a model of price lists, quotes, and checkout confirmation.
 
-### 1.1. Phân biệt các loại “giá”
+### 1.1. Distinguishing different types of "price"
 
-| Loại dữ liệu | Mục đích | Có tự tạo quyền thu tiền hoặc giao hàng không? |
+| Data type | Purpose | Does it automatically grant authority to collect payment or fulfill delivery? |
 | --- | --- | --- |
-| Giá hiển thị trên trang sản phẩm | Giúp người dùng tham khảo | Chưa đủ |
-| Giá niêm yết trong catalog | Một nguồn giá cơ sở | Chỉ khi được chọn đúng ngữ cảnh và còn hiệu lực |
-| Giá trong hợp đồng | Điều kiện thương mại của đối tượng được hưởng | Cần xác minh hợp đồng và phạm vi |
-| Giá khuyến mãi | Ưu đãi theo chương trình | Cần kiểm tra eligibility và điều kiện kết hợp |
-| Giá trong giỏ hàng | Kết quả tính tại một phiên bản giỏ | Có thể cần tính lại hoặc phát hành quote |
-| Giá trong quote đã khóa | Cam kết có điều kiện và thời hạn | Có thể dùng khi quote hợp lệ và được chấp nhận đúng cách |
-| Giá trong đơn đã xác nhận | Snapshot nghĩa vụ đã được chấp thuận | Là căn cứ cho các bước thanh toán theo chính sách |
-| Amount từ request hoặc HTML | Dữ liệu client cung cấp | Không phải nguồn có thẩm quyền |
+| Price displayed on the product page | Helps users for reference | Not sufficient |
+| List price in the catalog | A base price source | Only when selected in the right context and still in effect |
+| Contract price | Commercial terms for the entitled party | Requires verifying the contract and scope |
+| Promotional price | Campaign-based offer | Requires checking eligibility and combining conditions |
+| Price in the cart | Calculation result at a cart version | May need recalculation or issuing a quote |
+| Price in a locked quote | Commitment with conditions and expiration | Usable when the quote is valid and properly accepted |
+| Price in a confirmed order | Snapshot of the accepted obligation | Serves as the basis for payment steps under policy |
+| Amount from a request or HTML | Client-supplied data | Not an authoritative source |
 
-Nguồn giá có thể là database, pricing service hoặc một báo giá thương mại đã được phê duyệt. Authority không đến từ việc dữ liệu mang tên “price”, nằm trong ứng dụng nội bộ hoặc có ID khó đoán.
+A price source can be a database, a pricing service, or an approved commercial quote. Authority does not come from data being named "price", residing in an internal application, or having a hard-to-guess ID.
 
-### 1.2. Ba nhóm quyền cần tách biệt
+### 1.2. Three permission groups that must be separated
 
-1. **Quyền thiết lập và công bố giá:** ai được tạo bảng giá, duyệt giá và đưa giá vào sử dụng.
-2. **Quyền hưởng giá:** khách hàng, hợp đồng hoặc kênh bán nào được áp dụng mức giá đó.
-3. **Quyền chấp nhận và thực thi:** chủ thể nào được xác nhận nghĩa vụ, thanh toán hoặc cấp quyền sử dụng theo giá đã chốt.
+1. **Authority to set and publish prices:** who is allowed to create price lists, approve prices, and put prices into use.
+2. **Entitlement to a price:** which customer, contract, or sales channel is eligible to apply that price.
+3. **Authority to accept and execute:** which subject is allowed to confirm the obligation, pay, or grant usage entitlements at the finalized price.
 
-Một nhân viên được nhập giá nháp chưa chắc được xuất bản. Một người biết mã giá doanh nghiệp chưa chắc thuộc doanh nghiệp đó. Một payment provider chấp nhận amount cũng chưa chứng minh người mua đã thanh toán đúng giá của sản phẩm.
+An employee authorized to enter draft prices is not necessarily authorized to publish them. Someone who knows an enterprise price code does not necessarily belong to that enterprise. A payment provider accepting an amount also does not prove that the buyer paid the right price for the product.
 
-## 2. Ví dụ: giá hợp lệ nhưng không có thẩm quyền
+## 2. Example: a valid price without authority
 
-Giả sử một giấy phép phần mềm có SKU JAVA-PRO-LICENSE:
+Suppose a software license has SKU JAVA-PRO-LICENSE:
 
 ~~~text
-Giá bán lẻ: 600.000 VND / giấy phép
-Giá hợp đồng doanh nghiệp A: 450.000 VND / giấy phép
-Điều kiện giá hợp đồng: ít nhất 10 giấy phép
+Retail price: 600,000 VND / license
+Enterprise A contract price: 450,000 VND / license
+Contract price condition: at least 10 licenses
 ~~~
 
-Các giá trị trong bài chỉ dùng minh họa.
+The values in this lesson are for illustration only.
 
-### 2.1. Tin unitPrice từ client
+### 2.1. Trusting unitPrice from the client
 
-Request nguy hiểm nếu được backend tin trực tiếp:
+A dangerous request if trusted directly by the backend:
 
 ~~~json
 {
@@ -66,10 +66,10 @@ Request nguy hiểm nếu được backend tin trực tiếp:
 }
 ~~~
 
-Mẫu code sai:
+Vulnerable code pattern:
 
 ~~~java
-// Cố ý không an toàn.
+// Intentionally insecure.
 long total = Math.multiplyExact(
     request.unitPriceMinor(),
     request.quantity()
@@ -77,11 +77,11 @@ long total = Math.multiplyExact(
 paymentService.create(total, request.currency());
 ~~~
 
-Kiểm tra quantity > 0, unitPrice > 0 và chống tràn số vẫn chưa sửa lỗi. Phép tính có thể hoàn toàn chính xác nhưng dùng một giá không được phép.
+Checking quantity > 0, unitPrice > 0, and preventing integer overflow still does not fix the flaw. The calculation may be completely accurate while using an unauthorized price.
 
-### 2.2. Tra giá bằng ID nhưng không kiểm tra phạm vi
+### 2.2. Looking up a price by ID without checking scope
 
-Một backend khác không nhận amount, nhưng nhận price ID:
+Another backend does not accept an amount, but accepts a price ID:
 
 ~~~json
 {
@@ -91,135 +91,135 @@ Một backend khác không nhận amount, nhưng nhận price ID:
 }
 ~~~
 
-Nếu server chỉ kiểm tra price ID tồn tại rồi lấy amount, người mua lẻ có thể dùng giá hợp đồng của A dù không thuộc A và không đạt số lượng tối thiểu.
+If the server only checks that the price ID exists and then reads the amount, a retail buyer can use A's contract price even without belonging to A and without meeting the minimum quantity.
 
-Vì vậy:
-
-~~~text
-Giá tồn tại != giá được áp dụng cho yêu cầu này.
-ID hợp lệ != quyền hưởng điều kiện thương mại.
-~~~
-
-### 2.3. Đúng sản phẩm nhưng sai đơn vị hoặc chu kỳ
-
-Một price ID có thể thuộc cùng sản phẩm nhưng là:
-
-- Giá một tháng thay vì một năm.
-- Giá một giấy phép thay vì một gói mười giấy phép.
-- Giá gia hạn thay vì đăng ký mới.
-- Giá thử nghiệm giới hạn quyền thay vì gói đầy đủ.
-- Giá cho biến thể hoặc thị trường khác.
-
-Chỉ so product ID là chưa đủ. Phạm vi nguồn giá phải khớp toàn bộ điều kiện liên quan đến giá và quyền được cấp.
-
-## 3. Mô hình nguồn giá có thẩm quyền
-
-### 3.1. Một bản ghi giá cần mang ngữ nghĩa
-
-Một nguồn giá nên xác định tối thiểu:
+Therefore:
 
 ~~~text
-tenant và bên bán
-SKU / variant / đơn vị bán
-loại giao dịch hoặc chu kỳ dịch vụ
-currency và amount
-đối tượng được hưởng hoặc hợp đồng
-kênh bán và thị trường
-điều kiện số lượng
-khoảng hiệu lực
-phiên bản dữ liệu và policy
-trạng thái công bố
-nguồn gốc và quyết định phê duyệt
+Price exists != price is applicable to this request.
+Valid ID != entitlement to commercial terms.
 ~~~
 
-Không bắt buộc mọi sản phẩm đều có mọi trường. Tuy nhiên, những yếu tố làm thay đổi giá phải nằm trong mô hình quyết định, không bị giấu trong một quy ước của giao diện.
+### 2.3. Right product, wrong unit or billing cycle
 
-### 3.2. Context phải được xây từ dữ liệu tin cậy
+A price ID may belong to the same product, yet be:
 
-Một pricing context có thể gồm:
+- A one-month price instead of a one-year price.
+- A single-license price instead of a ten-license pack price.
+- A renewal price instead of a new subscription price.
+- A feature-limited trial price instead of a full package.
+- A price for a different variant or market.
+
+Matching product ID alone is not enough. The scope of the price source must match all conditions related to the price and the entitlement granted.
+
+## 3. Authoritative price source model
+
+### 3.1. A price record must carry semantics
+
+A price source should minimally specify:
+
+~~~text
+tenant and seller
+SKU / variant / selling unit
+transaction type or service cycle
+currency and amount
+entitled party or contract
+sales channel and market
+quantity conditions
+effective period
+data and policy version
+publication status
+provenance and approval decision
+~~~
+
+Not every product is required to have every field. However, any factor that changes the price must reside in the decision model, not be hidden in a UI convention.
+
+### 3.2. Context must be built from trusted data
+
+A pricing context may include:
 
 ~~~text
 tenant
-buyer và tổ chức đang đại diện
+buyer and represented organization
 seller
 SKU / variant
-quantity đã chuẩn hóa
-currency được phép
+normalized quantity
+allowed currency
 contract assignment
-customer segment đã xác minh
+verified customer segment
 sales channel
-market và loại địa chỉ liên quan
+market and relevant address type
 purchase type / billing interval
 pricing effective time
 ~~~
 
-Các nguồn đầu vào khác nhau cần mức tin cậy khác nhau:
+Different input sources require different levels of trust:
 
-| Thông tin | Cách xác định phù hợp |
+| Information | Appropriate determination method |
 | --- | --- |
-| Tenant, principal | Ngữ cảnh xác thực và phân quyền |
-| Tổ chức mua hàng | Liên kết thành viên và quyền đại diện |
-| SKU, biến thể | Catalog và lựa chọn hợp lệ |
-| Quantity | Request đã kiểm tra miền giá trị và đơn vị |
-| Hợp đồng | Gán hợp đồng có thẩm quyền cho bên mua |
-| Hạng khách hàng | Dữ liệu membership/segment phía server |
-| Kênh bán | Ngữ cảnh ứng dụng hoặc integration đã xác thực |
-| Currency | Lựa chọn trong phạm vi hỗ trợ và điều kiện bán |
-| Thời gian hiệu lực | Đồng hồ phía server theo chính sách |
-| Thị trường và điều kiện liên quan | Dữ liệu nghiệp vụ được kiểm tra cho đúng mục đích |
+| Tenant, principal | Authentication and authorization context |
+| Purchasing organization | Membership association and representation rights |
+| SKU, variant | Catalog and valid selection |
+| Quantity | Request validated for value domain and unit |
+| Contract | Authoritative contract assignment for the buyer |
+| Customer tier | Server-side membership/segment data |
+| Sales channel | Authenticated application or integration context |
+| Currency | Selection within supported scope and selling conditions |
+| Effective time | Server-side clock according to policy |
+| Market and related conditions | Business data verified for the intended purpose |
 
-Không nhận `customerTier = VIP`, `channel = INTERNAL` hay `contractOwner = A` làm bằng chứng chỉ vì request đã đăng nhập.
+Do not accept `customerTier = VIP`, `channel = INTERNAL`, or `contractOwner = A` as proof merely because the request is authenticated.
 
-Địa chỉ hoặc khu vực có thể do người dùng khai báo, nhưng mức độ xác minh và cách dùng phải phù hợp chính sách. Locale, ngôn ngữ trình duyệt hoặc một tín hiệu mạng đơn lẻ không tự cấp quyền dùng bảng giá khác.
+Address or region may be user-declared, but the verification level and usage must align with policy. Locale, browser language, or a single network signal does not on its own grant entitlement to a different price list.
 
-### 3.3. Authority theo từng thành phần
+### 3.3. Authority by component
 
-| Thành phần | Nguồn quyết định |
+| Component | Authoritative decision source |
 | --- | --- |
-| Đơn giá cơ sở | Catalog/price book được công bố hợp lệ |
-| Giá thỏa thuận | Hợp đồng hoặc offer đã phê duyệt đúng phạm vi |
-| Bậc số lượng | Quantity đã chuẩn hóa và quy tắc tier phía server |
-| Discount | Promotion engine và eligibility đã kiểm tra |
-| Phí giao hàng | Phương thức giao hàng và nguồn giá vận chuyển có thẩm quyền |
-| Thuế hoặc phụ phí | Engine và policy được cấu hình cho nghiệp vụ |
-| Quy đổi currency | Quote quy đổi có thẩm quyền nếu sản phẩm cần |
-| Làm tròn | Rounding policy được quản lý phiên bản |
-| Tổng phải trả | Kết quả tổng hợp của pricing decision |
+| Base unit price | Validly published catalog/price book |
+| Negotiated price | Approved contract or offer within the proper scope |
+| Quantity tier | Normalized quantity and server-side tier rules |
+| Discount | Promotion engine and verified eligibility |
+| Shipping fee | Shipping method and authoritative shipping rate source |
+| Tax or surcharge | Engine and policy configured for the business |
+| Currency conversion | Authoritative conversion quote if required by the product |
+| Rounding | Versioned rounding policy |
+| Total payable | Aggregated result of the pricing decision |
 
-Một client không được khai một thành phần thành 0 để loại nó khỏi tổng. Ngược lại, backend cũng không nên cộng lại khoản đã bao gồm trong đơn giá do không ghi rõ giá đã bao gồm thành phần nào.
+A client must not declare a component as 0 to exclude it from the total. Conversely, the backend must not add back an amount already included in the unit price because it failed to record which components the price includes.
 
-## 4. Chọn nguồn giá: đúng điều kiện trước, ưu tiên sau
+## 4. Selecting a price source: eligibility first, precedence second
 
-### 4.1. Không mặc định chọn giá thấp nhất
+### 4.1. Do not default to the lowest price
 
-Giả sử có bốn nguồn:
+Suppose there are four sources:
 
 ~~~text
-Retail: 600.000
-Campaign: 520.000
-Enterprise contract: 450.000
-Verified student offer: 420.000
+Retail: 600,000
+Campaign: 520,000
+Enterprise contract: 450,000
+Verified student offer: 420,000
 ~~~
 
-Không có quy tắc tổng quát rằng khách hàng luôn được lấy min của bốn giá. Người mua có thể không thuộc hợp đồng, không có tư cách sinh viên hoặc chương trình không áp dụng cho SKU đang chọn.
+There is no general rule that a customer always gets the minimum of the four prices. The buyer may not belong to the contract, may not hold student status, or the campaign may not apply to the selected SKU.
 
-Một pipeline có thể là:
+A pipeline might be:
 
 ~~~text
-1. Xây context có thẩm quyền.
-2. Lọc theo tenant, seller, SKU và đơn vị.
-3. Lọc currency, loại mua, chu kỳ và thời điểm.
-4. Kiểm tra quyền hưởng hợp đồng/offer.
-5. Kiểm tra quantity và các điều kiện nghiệp vụ.
-6. Áp dụng thứ tự ưu tiên đã định nghĩa.
-7. Đánh giá discount và quy tắc kết hợp.
-8. Tính các thành phần còn lại.
-9. Chốt kết quả và provenance.
+1. Build an authoritative context.
+2. Filter by tenant, seller, SKU, and unit.
+3. Filter by currency, purchase type, cycle, and time.
+4. Check contract/offer entitlement.
+5. Check quantity and business conditions.
+6. Apply the defined precedence order.
+7. Evaluate discounts and combining rules.
+8. Calculate remaining components.
+9. Finalize the result and provenance.
 ~~~
 
-### 4.2. Ví dụ precedence minh họa
+### 4.2. Illustrative precedence example
 
-Một sản phẩm có thể quy định:
+A product may specify:
 
 ~~~text
 Approved negotiated offer
@@ -228,95 +228,95 @@ Approved negotiated offer
   > retail price
 ~~~
 
-Đây là chính sách ví dụ, không phải thứ tự bắt buộc. Quan trọng là thứ tự được xác định rõ và áp dụng nhất quán.
+This is an example policy, not a mandatory order. What matters is that the order is clearly defined and consistently applied.
 
-Nếu có hai hợp đồng cùng khớp ở một mức ưu tiên, cần quy tắc phân giải đã phê duyệt hoặc báo xung đột. Không vô tình chọn bản ghi đầu tiên database trả về, bản ghi mới nhất hoặc mức rẻ nhất.
+If two contracts both match at the same precedence level, an approved tie-breaking rule or a conflict error is needed. Do not accidentally pick the first record returned by the database, the newest record, or the cheapest level.
 
-Không coi “không tìm thấy giá hợp đồng” và “dịch vụ hợp đồng không phản hồi” là cùng một kết quả. Một lỗi truy cập nguồn không được âm thầm biến thành kết luận không có điều kiện áp dụng.
+Do not treat "no contract price found" and "contract service unresponsive" as the same result. A source access failure must not silently turn into a conclusion that no terms apply.
 
-### 4.3. Giá bậc thang phải định nghĩa cách tính
+### 4.3. Tiered pricing must define the calculation method
 
-Với số lượng 10, hai mô hình có thể khác nhau:
+For a quantity of 10, two models can differ:
 
-- **All-units:** khi đạt bậc, toàn bộ số lượng dùng một đơn giá của bậc đó.
-- **Graduated:** từng phần số lượng được tính theo bậc tương ứng.
+- **All-units:** once a tier is reached, the entire quantity uses that tier's single unit price.
+- **Graduated:** each portion of the quantity is priced according to its corresponding tier.
 
-Một trường `tierPrice` không đủ để mô tả cả hai. Server phải giữ thuật toán, khoảng số lượng và phiên bản rõ ràng.
+A single `tierPrice` field is not enough to describe both. The server must keep the algorithm, quantity brackets, and version explicit.
 
-Người dùng không được tự khai quantity tính giá khác quantity được cấp quyền sử dụng. Nếu có gộp quantity theo SKU, hợp đồng hoặc kỳ, việc chia một dòng thành nhiều dòng không được đổi phạm vi gộp ngoài chính sách.
+Users must not be able to declare a pricing quantity different from the quantity for which entitlements are granted. If quantity is aggregated by SKU, contract, or period, splitting one line into multiple lines must not alter the aggregation scope outside policy.
 
-### 4.4. Giá gốc và discount không được tính trùng
+### 4.4. Base price and discounts must not be double-counted
 
-Giá hợp đồng có thể đã là giá cuối cho phần hàng hóa và không được cộng thêm campaign discount. Một ưu đãi khác có thể cho phép kết hợp.
+A contract price may already be the final price for merchandise and must not be stacked with a campaign discount. Another offer may allow combining.
 
-Phải lưu được:
+The system must be able to store:
 
 ~~~text
 selected source
-base amount theo nguồn đã chọn
-các điều chỉnh được áp dụng
-các điều chỉnh bị loại và lý do
-kết quả cuối
+base amount from the selected source
+applied adjustments
+excluded adjustments and reasons
+final result
 ~~~
 
-Không trừ ưu đãi lần nữa ở payment service chỉ vì service đó cũng nhận coupon code từ client.
+Do not subtract the offer a second time in the payment service just because that service also receives a coupon code from the client.
 
-## 5. Công bố và thay đổi giá là một workflow có quyền
+## 5. Publishing and changing prices is an authorized workflow
 
-### 5.1. Vòng đời một phiên bản giá
+### 5.1. Lifecycle of a price version
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> DRAFT: Tạo hoặc nhập phiên bản
-    DRAFT --> APPROVED: Kiểm tra và duyệt
-    APPROVED --> PUBLISHED: Công bố theo quyền
-    PUBLISHED --> RETIRED: Ngừng dùng cho quyết định mới
+    [*] --> DRAFT: Create or import version
+    DRAFT --> APPROVED: Review and approve
+    APPROVED --> PUBLISHED: Publish with authority
+    PUBLISHED --> RETIRED: Retire from new decisions
     RETIRED --> [*]
 ~~~
 
-Mô hình thực tế có thể thêm SCHEDULED hoặc REJECTED. Cần bảo đảm bản nháp không được resolver dùng như giá đang bán.
+A real-world model may add SCHEDULED or REJECTED. Ensure that drafts cannot be used by the resolver as active selling prices.
 
-Một phiên bản đã công bố nên có dữ liệu giá bất biến. Thay amount, currency hoặc eligibility bằng một phiên bản mới giúp truy vết và tránh việc một price ID lịch sử âm thầm đổi nghĩa.
+A published version should have immutable price data. Changing an amount, currency, or eligibility through a new version supports traceability and prevents a historical price ID from silently changing meaning.
 
-### 5.2. Quyền chỉnh giá không đồng nghĩa quyền vượt mọi điều kiện
+### 5.2. Permission to edit prices does not mean permission to bypass all conditions
 
-Những kiểm soát có thể cần:
+Controls that may be needed:
 
-- Người bán chỉ sửa giá của catalog thuộc quyền mình.
-- Nhân viên hỗ trợ chỉ tạo điều chỉnh trong biên độ cho phép.
-- Offer vượt ngưỡng cần người duyệt có thẩm quyền phù hợp.
-- Khi chính sách yêu cầu, người tạo và người duyệt phải độc lập.
-- Công bố theo lịch phải dùng thời gian phía server.
-- Tài khoản dịch vụ import giá chỉ được cập nhật phạm vi được cấp.
-- Thay precedence hoặc nguồn fallback cũng cần quyền vì ảnh hưởng tiền.
+- Sellers may only edit prices in catalogs within their scope.
+- Support staff may only create adjustments within allowed bounds.
+- Offers exceeding thresholds require an approver with appropriate authority.
+- When required by policy, the creator and approver must be independent.
+- Scheduled publication must use server-side time.
+- Price-import service accounts may only update their granted scope.
+- Changing precedence or fallback sources also requires authorization because it affects money.
 
-Một endpoint `PATCH product` nhận toàn bộ entity có thể tạo đường mass assignment tới `published`, `approvedBy` hoặc `unitPrice`. DTO cập nhật phải giới hạn các trường của đúng hành động, không map nguyên payload vào mô hình có quyền.
+A `PATCH product` endpoint that accepts the entire entity can create a mass assignment path to `published`, `approvedBy`, or `unitPrice`. Update DTOs must restrict fields to the specific action and must not map the raw payload onto a privileged model.
 
-### 5.3. Giá 0 là một quyết định cần chứng minh
+### 5.3. Zero price is a decision that must be justified
 
-Sản phẩm miễn phí, quà tặng hoặc trial có thể có tổng bằng 0. Không nhất thiết phải cấm tất cả giá 0, nhưng cần nguồn hợp lệ và quyền lợi được xác định rõ.
+Free products, gifts, or trials may have a total of 0. It is not always necessary to forbid all zero prices, but a valid source and clearly defined entitlements are required.
 
-Không được coi không tìm thấy giá, lỗi parse, timeout pricing service hoặc cache miss là giá 0. Quyền giao hàng miễn phí phải đến từ quyết định có thẩm quyền, không từ giá trị mặc định của biến.
+A missing price, parse error, pricing service timeout, or cache miss must not be treated as a price of 0. Authority to fulfill free of charge must come from an authoritative decision, not from a variable's default value.
 
-## 6. Từ quyết định giá đến báo giá có thể chấp nhận
+## 6. From pricing decision to an acceptable quote
 
-### 6.1. Lưu kết quả cùng nguồn gốc
+### 6.1. Storing the result along with its provenance
 
-Một pricing decision không nên chỉ trả về số 1.130.000. Nó cần giải thích được vì sao số tiền đó được áp dụng.
+A pricing decision should not merely return the number 1,130,000. It must be able to explain why that amount was applied.
 
-Ví dụ một đơn bán lẻ:
+Example of a retail order:
 
 ~~~text
-2 giấy phép * 600.000 = 1.200.000
-Discount hợp lệ       =   100.000
-Phí giao hàng         =    30.000
-Thuế trong ví dụ      =         0
-Tổng phải trả         = 1.130.000 VND
+2 licenses * 600,000 = 1,200,000
+Valid discount       =   100,000
+Shipping fee         =    30,000
+Tax in example       =         0
+Total payable        = 1,130,000 VND
 ~~~
 
-Ví dụ không mô tả quy tắc thuế của một khu vực cụ thể. Các thành phần phải do engine và policy phù hợp xác định.
+The example does not describe tax rules for any specific jurisdiction. Components must be determined by the appropriate engine and policy.
 
-Một quote có thể lưu:
+A quote may store:
 
 ~~~json
 {
@@ -355,59 +355,59 @@ Một quote có thể lưu:
 }
 ~~~
 
-Các ID và thời điểm là minh họa. Amount dùng chuỗi số nguyên ở JSON này để tránh mất độ chính xác tại client có miền biểu diễn số hạn chế.
+IDs and timestamps are illustrative. Amounts use integer strings in this JSON to avoid precision loss on clients with limited numeric representation ranges.
 
-Quote thật còn cần tham chiếu discount allocation, lựa chọn giao hàng và các đầu vào ảnh hưởng giá. Có thể dùng phiên bản đối tượng hoặc digest chuẩn hóa thay vì công bố toàn bộ dữ liệu nhạy cảm.
+A real quote also needs references to discount allocation, shipping selection, and price-affecting inputs. Object versions or canonical digests can be used instead of exposing all sensitive data.
 
-### 6.2. Hai hợp đồng về thay đổi giá
+### 6.2. Two contracts regarding price changes
 
-Có hai cách thiết kế khác nhau:
+There are two different design approaches:
 
-**Tính lại khi xác nhận:** giá trên giỏ chỉ là ước tính. Khi confirm, server tính giá hiện tại; nếu điều kiện hoặc tổng thay đổi, client phải nhận kết quả mới và chấp thuận theo luồng sản phẩm.
+**Recalculate on confirmation:** the price on the cart is only an estimate. Upon confirm, the server calculates the current price; if conditions or totals change, the client must receive the new result and accept it according to the product flow.
 
-**Khóa giá đến hết hạn quote:** server phát hành một cam kết có thời hạn. Confirm hợp lệ dùng đúng snapshot, không tính lại bằng giá mới chỉ vì catalog vừa cập nhật.
+**Lock price until quote expiration:** the server issues a time-bounded commitment. A valid confirm uses that exact snapshot, without recalculating with a new price simply because the catalog was just updated.
 
-Bài học dùng mô hình thứ hai. Quote được cấp từ nguồn hợp lệ; expiry của ví dụ không vượt thời hạn nguồn cho phép dùng để phát hành cam kết. Khi xác nhận, hệ thống kiểm tra quyền mua hiện tại, binding, trạng thái, expiry và các điều kiện thu hồi đã định nghĩa.
+This lesson uses the second model. The quote is issued from a valid source; the example's expiry does not exceed the source's allowed window for issuing commitments. Upon confirmation, the system checks current buying rights, binding, status, expiry, and defined revocation conditions.
 
-Giá catalog mới xuất bản không tự đổi quote cũ. Ngược lại, nếu có thu hồi vì lỗi nghiêm trọng hoặc quyền hưởng hợp đồng bị hủy, phải có policy và trạng thái rõ ràng; không sửa amount của quote đã phát hành.
+Newly published catalog prices do not automatically alter old quotes. Conversely, if a quote is revoked due to a severe error or revoked contract entitlement, there must be an explicit policy and state; do not mutate the amount of an already-issued quote.
 
-### 6.3. Quote là cam kết về giá, chưa chắc là giữ chỗ mọi tài nguyên
+### 6.3. A quote is a price commitment, not necessarily a reservation of all resources
 
-Một quote không tự chứng minh:
+A quote does not by itself prove:
 
-- Hàng còn tồn kho.
-- Coupon còn lượt sử dụng.
-- Hạn mức tín dụng còn đủ.
-- Đơn đã được phê duyệt.
-- Khoản thanh toán đã được thu.
+- Inventory is still in stock.
+- Coupons still have remaining redemptions.
+- Credit limits are still sufficient.
+- The order has been approved.
+- Payment has been collected.
 
-Nếu cam kết giá phụ thuộc các tài nguyên này, cần quy định khi nào giữ chỗ và cách giải phóng. Nếu chưa giữ, confirm phải kiểm tra hoặc reserve nguyên tử theo policy và có thể từ chối khi điều kiện không còn.
+If the price commitment depends on these resources, specify when reservations are made and how they are released. If not yet reserved, confirm must check or atomically reserve under policy and be able to reject when conditions no longer hold.
 
-Không hứa giá đã được khóa vô điều kiện trong UI nếu backend vẫn có thể loại một ưu đãi mà không yêu cầu chấp thuận lại số tiền.
+Do not promise an unconditionally locked price in the UI if the backend can still drop an offer without requiring re-acceptance of the amount.
 
-### 6.4. Quote ID và chữ ký không thay thế quyền
+### 6.4. Quote IDs and signatures do not replace authorization
 
-Client có thể gửi quote ID hoặc một payload có chữ ký của pricing service. Trong cả hai trường hợp vẫn cần:
+The client may send a quote ID or a payload signed by the pricing service. In both cases, it is still necessary to verify:
 
 ~~~text
-đúng issuer / nguồn có thẩm quyền
-đúng tenant và buyer
-đúng checkout intent và phiên bản giỏ
-đúng purpose, quantity, currency và đầu vào quan trọng
-đúng thời hạn và trạng thái
-chưa được chấp nhận cho một đơn khác
+correct issuer / authoritative source
+correct tenant and buyer
+correct checkout intent and cart version
+correct purpose, quantity, currency, and critical inputs
+valid expiration and status
+not yet accepted for another order
 ~~~
 
-Token có chữ ký giúp bảo vệ tính toàn vẹn, nhưng không ngăn replay hoặc dùng sai đối tượng nếu hệ thống không kiểm tra các điều kiện trên.
+A signed token protects integrity, but it does not prevent replay or misuse across subjects if the system fails to check the conditions above.
 
-Không nhận JSON của pricing response do client gửi lại rồi mặc định nó có cùng authority như response được backend lấy trực tiếp từ dịch vụ có xác thực.
+Do not accept pricing response JSON sent back by the client and assume it has the same authority as a response fetched directly by the backend from an authenticated service.
 
-## 7. Các bất biến của luồng định giá
+## 7. Invariants of the pricing flow
 
-Với mô hình đơn giản, discount chỉ trừ vào tiền hàng:
+In a simple model where discounts only deduct from merchandise:
 
 ~~~text
-subtotalMinor = tổng tiền hàng từ các dòng đã tính hợp lệ
+subtotalMinor = sum of validly calculated merchandise lines
 
 0 <= discountMinor <= subtotalMinor
 shippingMinor >= 0
@@ -419,71 +419,71 @@ payableMinor =
 payableMinor >= 0
 ~~~
 
-Sản phẩm có discount cho vận chuyển, giá bao gồm thuế hoặc nhiều bước tính khác phải mô hình hóa tương ứng. Không áp dụng công thức ví dụ vào mọi trường hợp.
+Products with shipping discounts, tax-inclusive pricing, or multi-step calculations must be modeled accordingly. Do not apply the example formula to every case.
 
-Các bất biến về authority:
+Authority invariants:
 
-1. Mọi dòng đều có nguồn giá hợp lệ cho đúng context.
-2. Các thành phần trong tổng có cùng currency và quy ước đơn vị.
-3. Quantity tính tiền khớp quantity giao hàng hoặc quyền lợi được cấp.
-4. Quote gắn đúng intent, giỏ và phiên bản.
-5. Người xác nhận có quyền trên bên mua và đối tượng liên quan.
-6. Order snapshot bằng quote đã được chấp thuận, không bằng amount tùy ý từ request.
-7. Một checkout intent chỉ tạo một đơn trong mô hình bài.
-8. Một quote chỉ được chấp nhận cho một đơn.
-9. Một giỏ đã được tiêu thụ không được xác nhận lần nữa bằng intent mới.
-10. Yêu cầu thanh toán được dựng từ order snapshot và đối chiếu đúng khi xác nhận kết quả.
-11. Chỉ commit đầy đủ mới được trả thành công.
+1. Every line has a valid price source for the exact context.
+2. All components in the total share the same currency and unit convention.
+3. The billed quantity matches the fulfilled quantity or granted entitlement.
+4. The quote is bound to the right intent, cart, and version.
+5. The confirming actor has authority over the buyer and related objects.
+6. The order snapshot equals the accepted quote, not an arbitrary amount from the request.
+7. One checkout intent creates only one order in this lesson's model.
+8. One quote can be accepted for only one order.
+9. A consumed cart cannot be confirmed again with a new intent.
+10. Payment requests are built from the order snapshot and reconciled accurately when confirming the result.
+11. Success is returned only upon full commit.
 
-Điểm 7 đến 9 ngăn việc chống lặp chỉ dựa vào HTTP key. Tạo một giỏ mới cho một lần mua thực sự mới là hành động khác, cần qua quy trình bình thường.
+Points 7 through 9 prevent deduplication from relying solely on an HTTP key. Creating a new cart for a genuinely new purchase is a separate action that must go through the normal process.
 
-## 8. Vòng đời quote và xác nhận checkout
+## 8. Quote lifecycle and checkout confirmation
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> ISSUED: Phát hành từ nguồn hợp lệ
-    ISSUED --> ACCEPTED: Tạo đơn và tiêu thụ intent
-    ISSUED --> EXPIRED: Hết hạn
-    ISSUED --> SUPERSEDED: Chọn quote mới
-    ISSUED --> REVOKED: Thu hồi theo policy
+    [*] --> ISSUED: Issued from valid source
+    ISSUED --> ACCEPTED: Create order and consume intent
+    ISSUED --> EXPIRED: Expired
+    ISSUED --> SUPERSEDED: New quote selected
+    ISSUED --> REVOKED: Revoked per policy
     ACCEPTED --> [*]
     EXPIRED --> [*]
     SUPERSEDED --> [*]
     REVOKED --> [*]
 ~~~
 
-ACCEPTED nghĩa là giá đã được chấp nhận vào một đơn. Nó không có nghĩa đơn đã PAID.
+ACCEPTED means the price has been accepted into an order. It does not mean the order is PAID.
 
-### 8.1. Khi giỏ thay đổi
+### 8.1. When the cart changes
 
-Các thay đổi có thể ảnh hưởng quote gồm:
+Changes that may affect a quote include:
 
-- SKU, variant, đơn vị bán hoặc quantity.
-- Bên mua đang đại diện, hợp đồng hoặc địa chỉ liên quan.
-- Phương thức giao hàng.
-- Coupon hoặc điều kiện ưu đãi.
-- Loại mua, chu kỳ dịch vụ hoặc currency.
+- SKU, variant, selling unit, or quantity.
+- Represented buyer, contract, or relevant address.
+- Shipping method.
+- Coupons or promotional conditions.
+- Purchase type, service cycle, or currency.
 
-Server phải tăng version thích hợp hoặc thay snapshot binding. Không chỉ so quote với cart ID rồi bỏ qua các nội dung đã đổi.
+The server must increment the appropriate version or update the snapshot binding. Do not merely match the quote against the cart ID and ignore changed contents.
 
-Nếu cấp quote mới, việc thay quote được chọn cho intent và đánh dấu quote cũ SUPERSEDED phải nhất quán. Người dùng không được tùy ý dùng quote cũ có điều kiện thuận lợi hơn sau khi giỏ đã đổi.
+If a new quote is issued, updating the selected quote for the intent and marking the old quote SUPERSEDED must be consistent. Users must not be able to arbitrarily use an older, more favorable quote after the cart has changed.
 
-### 8.2. Hết hạn cần kiểm tra lúc chấp nhận
+### 8.2. Expiration must be checked at acceptance time
 
-Điều kiện là:
+The condition is:
 
 ~~~text
 quote.state == ISSUED
 serverDecisionTime < quote.expiresAt
 ~~~
 
-Job cập nhật EXPIRED chưa chạy không kéo dài hiệu lực. Nếu transaction chờ khóa lâu, phải lấy thời điểm kiểm tra mới trước khi claim, thay vì dùng timestamp từ đầu request.
+An EXPIRED-updating job that has not run yet does not extend validity. If a transaction waits on locks for a long time, a fresh check timestamp must be taken before claiming, rather than using a timestamp from the start of the request.
 
-Mô hình bài xem thời điểm claim quote trong transaction ngắn là điểm chấp nhận. Không đặt lời gọi mạng chậm giữa lúc kiểm tra và ghi quyết định.
+This lesson's model treats the time the quote is claimed within a short transaction as the point of acceptance. Do not place slow network calls between checking and recording the decision.
 
-## 9. Ví dụ API và Java service
+## 9. API and Java service example
 
-### 9.1. Client gửi lựa chọn và điều kiện đối chiếu
+### 9.1. Client sends selection and reconciliation conditions
 
 ~~~http
 POST /checkout-intents/checkout-301/confirm
@@ -498,13 +498,13 @@ Content-Type: application/json
 }
 ~~~
 
-Expected amount là điều kiện để phát hiện client đang xác nhận dữ liệu khác với quote. Nó không trở thành nguồn giá.
+The expected amount is a condition to detect that the client is confirming different data from the quote. It does not become a price source.
 
-Nếu quote hiện tại khác số tiền người dùng vừa nhìn thấy, server không được tự coi `expectedPayableMinor` là amount cần thu, cũng không âm thầm tăng số tiền mà người dùng chưa chấp thuận.
+If the current quote differs from the amount the user just saw, the server must neither treat `expectedPayableMinor` as the amount to collect nor silently increase the amount without the user's consent.
 
-### 9.2. Phác thảo transaction xác nhận
+### 9.2. Confirmation transaction outline
 
-Mã giả dưới đây giả định intent, giỏ, quote và reservation cần thiết ở cùng database. Các repository và policy biểu diễn hợp đồng phải triển khai, không phải một ứng dụng có thể biên dịch ngay.
+The pseudocode below assumes the intent, cart, quote, and required reservations reside in the same database. The repositories and policies represent contracts to be implemented, not an immediately compilable application.
 
 ~~~java
 @Transactional
@@ -551,7 +551,7 @@ public CheckoutResult confirm(
     pricingPolicies.requireAuthoritativeAndNotRevoked(quote);
     approvals.requireValidFor(cart, quote);
 
-    // Chỉ thao tác nội bộ có thể rollback cùng transaction.
+    // Only internal operations that can roll back with the transaction.
     benefits.reserveIfRequired(quote, intent.id());
     fulfillmentPolicies.requireOrderCanBeAccepted(cart, quote);
 
@@ -576,21 +576,21 @@ public CheckoutResult confirm(
 }
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-- Không lấy unitPrice hay total từ request để dựng order.
-- Không yêu cầu quote bằng phiên bản catalog mới nhất nếu policy đã khóa giá hợp lệ.
-- Mọi quyền hưởng giá đặc biệt cần kiểm tra theo điều kiện của quote và policy, không chỉ quyền xem giỏ.
-- Claim idempotency, reservation, tạo đơn, consume quote/intent/cart và outbox phải commit cùng nhau.
-- Lỗi sau reservation phải rollback toàn bộ; cấu hình rollback phải bao phủ loại exception thực tế.
-- Retry cùng key không được chạy lại việc reserve hoặc tạo đơn.
-- Quyền xem kết quả cần được kiểm tra trước khi trả kết quả đã lưu.
+- Do not take unitPrice or total from the request to build the order.
+- Do not require the quote to match the latest catalog version if policy validly locks the price.
+- Every special price entitlement must be checked against the quote and policy conditions, not merely cart-view permission.
+- Idempotency claim, reservation, order creation, quote/intent/cart consumption, and outbox must commit together.
+- Failures after reservation must roll back everything; rollback configuration must cover actual exception types.
+- Retries with the same key must not re-run reservation or order creation.
+- Permission to view the result must be checked before returning a stored result.
 
-Nếu fulfillment hoặc payment là dịch vụ bên ngoài, ghi một yêu cầu vào outbox thay vì gọi mạng trong transaction này. Trạng thái chờ và cơ chế xử lý bù phải được mô hình hóa cho các tài nguyên bên ngoài.
+If fulfillment or payment is an external service, write a request to the outbox instead of making a network call inside this transaction. Pending states and compensation handling must be modeled for external resources.
 
-### 9.3. Ràng buộc database hỗ trợ chống lặp
+### 9.3. Database constraints supporting deduplication
 
-Ví dụ PostgreSQL tối giản:
+Minimal PostgreSQL example:
 
 ~~~sql
 CREATE TABLE checkout_order (
@@ -617,305 +617,305 @@ CREATE TABLE checkout_order (
 );
 ~~~
 
-Unique theo cart là lựa chọn của mô hình một giỏ chỉ xác nhận một lần. Ứng dụng có thể dùng mô hình khác, nhưng phải giữ một định danh nghiệp vụ ổn định cho cùng lần checkout.
+Uniqueness on cart is a choice of the one-cart-one-confirmation model. An application may use a different model, but must maintain a stable business identifier for the same checkout attempt.
 
-Schema đầy đủ cần khóa ngoại có tenant tới intent, cart và quote, cùng order lines có provenance. Các CHECK trên không tự chứng minh tổng dòng bằng subtotal hoặc nguồn giá có quyền; cần bảo vệ ở transaction và lớp nghiệp vụ.
+A complete schema needs tenant-scoped foreign keys to intent, cart, and quote, plus order lines with provenance. The CHECK constraints above do not by themselves prove that line sums equal subtotal or that price sources are authorized; protection is needed in the transaction and business layer.
 
-Luồng refresh quote, cancel và confirm phải tuân thủ thứ tự khóa tương thích. Nếu dùng optimistic locking, conflict phải rollback và retry toàn thao tác, không ghi đè snapshot mới bằng dữ liệu cũ.
+Quote refresh, cancel, and confirm flows must follow a compatible lock order. If optimistic locking is used, a conflict must roll back and retry the entire operation, never overwriting a newer snapshot with stale data.
 
-## 10. Cache, replica và lỗi dịch vụ giá
+## 10. Caches, replicas, and pricing service failures
 
-### 10.1. Cache không tự trở thành authority
+### 10.1. Caches do not become an authority on their own
 
-Cache có thể phục vụ giá hiển thị hoặc giữ một snapshot có phiên bản. Tuy nhiên, cần biết cache đang đại diện cho:
+A cache may serve display prices or hold a versioned snapshot. However, it must be clear whether the cache represents:
 
-- Giá tham khảo.
-- Bản sao giá công bố với một hợp đồng freshness.
-- Quote đã được pricing authority phát hành và còn hiệu lực.
+- A reference price.
+- A copy of published prices with a freshness contract.
+- A valid quote already issued by the pricing authority.
 
-Một dòng trong session hoặc localStorage không đủ làm nguồn quyết định. Một bản sao server cũng cần version, context và quy tắc hiệu lực rõ ràng.
+An entry in session or localStorage is insufficient as a decision source. A server-side copy also needs clear version, context, and validity rules.
 
-Cache key phải bao phủ những yếu tố làm kết quả khác nhau, chẳng hạn tenant, SKU/variant, đơn vị, currency, loại mua, quantity tier, kênh, hợp đồng/nhóm đủ điều kiện và policy/release version.
+Cache keys must cover factors that alter the result, such as tenant, SKU/variant, unit, currency, purchase type, quantity tier, channel, eligible contract/group, and policy/release version.
 
-Không dùng chung kết quả giá hợp đồng riêng tư cho người mua lẻ. Với giá công khai thực sự không phụ thuộc khách hàng, có thể cache theo phạm vi công khai đã được xác định, thay vì thêm dữ liệu cá nhân không cần thiết.
+Do not share private contract price results with retail buyers. For truly public prices independent of the customer, cache under an explicitly defined public scope rather than adding unnecessary personal data.
 
-### 10.2. Một quyết định cần nguồn dữ liệu nhất quán
+### 10.2. One decision requires consistent data sources
 
-Đọc giá dòng A ở release cũ và dòng B ở release mới có thể tạo một tổ hợp không được chính sách nào công bố.
+Reading line A's price from an old release and line B's from a new release can create a combination never published by any policy.
 
-Một cách thiết kế là dùng pricing release bất biến: resolver chọn một release và các phiên bản liên quan rồi lưu release ID trong quyết định. Các giá hợp đồng, promotion và thành phần khác cũng cần version/provenance phù hợp.
+One design approach is to use immutable pricing releases: the resolver selects a single release and related versions and stores the release ID in the decision. Contract prices, promotions, and other components also need appropriate versions/provenance.
 
-Nếu pricing service ở xa, có thể yêu cầu nó phát hành quote có thẩm quyền, ràng buộc với request context và phiên bản giỏ. Order service xác minh nguồn, binding và hiệu lực trước khi lưu. Không cần giữ khóa database của giỏ trong suốt cuộc gọi mạng.
+If the pricing service is remote, it can be asked to issue an authoritative quote bound to the request context and cart version. The order service verifies provenance, binding, and validity before saving. There is no need to hold database locks on the cart across the network call.
 
-Khi giỏ hoặc context đổi trong lúc chờ pricing response, response cũ không được gắn vào phiên bản mới. Cần phát hiện và yêu cầu tính lại.
+When the cart or context changes while waiting for a pricing response, the old response must not be attached to the new version. This must be detected and trigger a recalculation.
 
-### 10.3. Fallback phải được phê duyệt trước
+### 10.3. Fallbacks must be pre-approved
 
-Khi nguồn lỗi, có thể:
+When a source fails, the system may:
 
-- Tạm dừng phát hành quote mới.
-- Dùng một bản snapshot còn trong điều kiện cho phép.
-- Chuyển sang nguồn dự phòng được định nghĩa.
-- Tiếp tục hiển thị tham khảo nhưng chưa cho xác nhận.
+- Pause issuing new quotes.
+- Use a snapshot still within allowed conditions.
+- Switch to a defined backup source.
+- Continue showing reference prices while disallowing confirmation.
 
-Không fallback về amount client, giá 0, giá từ một tenant khác hoặc dữ liệu cũ vô thời hạn. Nếu fallback làm thay đổi giá hoặc mất ưu đãi, cần hiển thị và chấp thuận lại theo hợp đồng sản phẩm.
+Do not fall back to a client amount, zero price, price from another tenant, or indefinitely stale data. If a fallback changes the price or drops an offer, display it and require re-acceptance per the product contract.
 
-Read replica có thể phù hợp cho hiển thị, nhưng không được dùng một trạng thái cũ để bỏ qua thu hồi quote, quyền khách hàng hoặc việc intent đã được xác nhận. Các quyết định đó cần dữ liệu có thẩm quyền theo mô hình nhất quán đã chọn.
+Read replicas may be suitable for display, but must not rely on stale state to bypass quote revocation, customer permissions, or whether an intent has already been confirmed. Those decisions require authoritative data under the chosen consistency model.
 
-## 11. Tích hợp thanh toán không được tạo một nguồn giá tùy ý khác
+## 11. Payment integration must not create another arbitrary price source
 
-Một payment provider có thể nhận price ID hoặc dữ liệu giá được backend gửi khi tạo phiên thanh toán. Chẳng hạn, [Stripe Create a Checkout Session](https://docs.stripe.com/api/checkout/sessions/create) có line items tham chiếu Price và quantity.
+A payment provider may accept a price ID or price data sent by the backend when creating a payment session. For example, [Stripe Create a Checkout Session](https://docs.stripe.com/api/checkout/sessions/create) has line items referencing a Price and quantity.
 
-Ứng dụng phải quyết định các tham chiếu đó từ dữ liệu có thẩm quyền. Việc provider chấp nhận một Price ID không chứng minh Price đó thuộc đúng SKU, tenant, chu kỳ hoặc quyền hưởng giá của khách hàng.
+The application must determine those references from authoritative data. The fact that a provider accepts a Price ID does not prove that the Price belongs to the right SKU, tenant, cycle, or customer entitlement.
 
-### 11.1. Hai kiểu ánh xạ cần bảo vệ
+### 11.1. Two mapping patterns to protect
 
-**Dùng provider Price ID có sẵn:**
+**Using a pre-created provider Price ID:**
 
 ~~~text
 internal offer/version
-  -> mapping được quản lý
+  -> managed mapping
   -> provider account + provider Price ID
-  -> currency, đơn vị, chu kỳ và các điều kiện khớp
+  -> matching currency, unit, cycle, and conditions
 ~~~
 
-Client có thể chọn một offer trong danh sách được phép, nhưng server phải phân giải và kiểm tra mapping. Không chuyển tiếp bất kỳ provider Price ID nào client gửi.
+The client may choose an offer from an allowed list, but the server must resolve and verify the mapping. Never forward an arbitrary provider Price ID sent by the client.
 
-**Dùng amount do backend dựng:**
+**Using a backend-constructed amount:**
 
 ~~~text
 accepted order snapshot
-  -> adapter amount/currency
-  -> request thanh toán
+  -> amount/currency adapter
+  -> payment request
 ~~~
 
-Không lấy amount từ browser ở bước này. Adapter phải bảo toàn đơn vị và currency, không tính lại từ giá catalog hiện tại.
+Do not take the amount from the browser at this step. The adapter must preserve units and currency, and must not recalculate from current catalog prices.
 
-### 11.2. Xác định ai chốt các thành phần cuối cùng
+### 11.2. Define who finalizes the last components
 
-Nếu hệ thống đã khóa toàn bộ payable, cấu hình phiên thanh toán phải phù hợp với số tiền đó.
+If the system has already locked the entire payable amount, the payment session configuration must match that amount.
 
-Nếu provider được giao tính một thành phần cuối như thuế hoặc vận chuyển, quote trước đó phải thể hiện đúng phần chưa chốt. Cần một luồng nhận kết quả cuối, kiểm tra và ghi nhận sự chấp thuận tương ứng. Không đồng thời coi một tổng cũ là bất biến và cho provider tự cộng thêm khoản chưa được mô hình hóa.
+If the provider is delegated to calculate a final component such as tax or shipping, the prior quote must accurately represent the unfinalized portion. A flow is required to receive the final result, verify it, and record corresponding acceptance. Do not simultaneously treat an old total as immutable and let the provider add unmodeled charges.
 
-### 11.3. Đối chiếu kết quả trước khi giao quyền lợi
+### 11.3. Reconcile results before granting benefits
 
-Khi xác nhận thanh toán, cần kiểm tra:
+When confirming payment, verify:
 
-- Provider account và đối tượng giao dịch được liên kết đúng order/payment attempt.
-- Amount và currency thực tế khớp nghĩa vụ được phép thanh toán.
-- Trạng thái đáp ứng điều kiện ghi nhận thành công.
-- Event hoặc operation chưa được áp dụng.
-- Quyền lợi được cấp khớp sản phẩm, quantity và chu kỳ đã mua.
+- The provider account and transaction object are linked to the right order/payment attempt.
+- The actual amount and currency match the payable obligation.
+- The status meets the criteria for recording success.
+- The event or operation has not already been applied.
+- The granted benefits match the purchased product, quantity, and cycle.
 
-Một redirect về success URL không phải bằng chứng trả đủ tiền. Webhook cũng cần xác minh nguồn và ngữ cảnh; không chỉ nhận một cờ `paid = true` từ payload không được xác thực.
+A redirect to a success URL is not proof of full payment. Webhooks also require source and context verification; do not simply accept a `paid = true` flag from an unauthenticated payload.
 
-Nếu amount thấp hơn order total, không tự đánh dấu PAID chỉ vì provider nói giao dịch đó thành công. Giao dịch thành công có thể là một khoản tiền không đúng nghĩa vụ.
+If the amount is lower than the order total, do not automatically mark PAID just because the provider reports that the transaction succeeded. A successful transaction can be for an amount that does not satisfy the obligation.
 
-### 11.4. Timeout không làm giá đã chốt trở thành giá mới
+### 11.4. Timeouts do not turn a locked price into a new price
 
-Giả sử payment request đã được gửi nhưng response bị mất. Client không nên tạo đơn mới từ catalog hiện tại để “thử lại”.
+Suppose a payment request was sent but the response was lost. The client should not create a new order from the current catalog to "retry".
 
-Cần giữ order và payment attempt, tra cứu hoặc retry theo hợp đồng idempotency của provider. Không kết luận tiền chưa bị thu chỉ dựa vào lỗi mạng. Kết quả đến muộn phải được gắn về đúng order snapshot ban đầu.
+Keep the order and payment attempt, query status, or retry under the provider's idempotency contract. Do not conclude that money was not collected based solely on a network error. Late-arriving results must be reconciled back to the original order snapshot.
 
-## 12. Idempotency và chống dùng lại báo giá
+## 12. Idempotency and preventing quote reuse
 
-### 12.1. Mỗi key đại diện một ý định xác nhận
+### 12.1. Each key represents one confirmation intent
 
-Một idempotency scope có thể là:
+An idempotency scope can be:
 
 ~~~text
 (tenant_id, client_id, operation_type, idempotency_key)
 ~~~
 
-Fingerprint gồm intent ID, quote ID và các điều kiện đối chiếu ảnh hưởng hành động. Amount cần chuẩn hóa theo quy ước đã công bố, không hash một số thực gần đúng.
+The fingerprint includes the intent ID, quote ID, and reconciliation conditions affecting the action. Amounts must be normalized according to published conventions; do not hash an approximate floating-point number.
 
-| Tình huống | Hành vi mong muốn |
+| Scenario | Expected behavior |
 | --- | --- |
-| Cùng key, cùng payload, đã commit | Trả lại cùng order nếu người gọi được xem |
-| Cùng key, payload khác | Xung đột |
-| Cùng key, hai request đồng thời | Một request được thực hiện; request còn lại chờ hoặc retry theo hợp đồng |
-| Khác key, cùng intent | Không tạo order thứ hai |
-| Khác intent nhưng dùng giỏ đã tiêu thụ | Không xác nhận lại cùng giỏ |
-| Quote đã được chấp nhận cho order khác | Không sử dụng lại |
-| Mất response sau commit | Tra cứu hoặc retry để nhận lại order đã tạo |
-| Key hết thời gian lưu | Ràng buộc intent/cart/quote vẫn bảo vệ khỏi lặp |
+| Same key, same payload, already committed | Return the same order if the caller is authorized to view it |
+| Same key, different payload | Conflict |
+| Same key, two concurrent requests | One executes; the other waits or retries per contract |
+| Different key, same intent | Do not create a second order |
+| Different intent using an already consumed cart | Do not re-confirm the same cart |
+| Quote already accepted for another order | Do not reuse |
+| Response lost after commit | Look up or retry to receive the created order |
+| Key retention period expires | Intent/cart/quote constraints still protect against duplication |
 
-TTL của idempotency store không phải TTL của nghĩa vụ nghiệp vụ. Một order đã tồn tại không biến mất chỉ vì cache key cũ hết hạn.
+The TTL of the idempotency store is not the TTL of the business obligation. An existing order does not disappear simply because an old cache key expired.
 
-### 12.2. Refresh quote không được né trạng thái hoàn tất
+### 12.2. Quote refresh must not bypass completion state
 
-Khi intent đã CONFIRMED, endpoint refresh không được:
+Once an intent is CONFIRMED, the refresh endpoint must not:
 
-- Cấp lại quote như thể chưa có order.
-- Reset giỏ về chưa tiêu thụ.
-- Tạo payment attempt mới không liên kết với order cũ.
-- Thay snapshot của order bằng catalog hiện tại.
+- Re-issue a quote as if no order existed.
+- Reset the cart to unconsumed.
+- Create a new payment attempt unlinked from the existing order.
+- Replace the order snapshot with the current catalog.
 
-Nếu người dùng muốn đặt lại một đơn tương tự, tạo một ý định mua mới theo quy trình. Đổi ID không được dùng như cách lách kiểm tra của cùng lần checkout đang thực hiện.
+If the user wants to place a similar order again, create a new purchase intent through the workflow. Changing IDs must not be usable as a way to bypass checks on the current checkout.
 
-### 12.3. Tác động ngoài database cần định danh ổn định
+### 12.3. Side effects outside the database need stable identifiers
 
-Outbox có thể được phát lại sau crash. Consumer tạo payment session, cấp license hoặc giao hàng cần định danh operation ổn định và cơ chế ghi nhận đã áp dụng.
+The outbox may be replayed after a crash. Consumers that create payment sessions, issue licenses, or fulfill deliveries need stable operation identifiers and a mechanism to record prior application.
 
-Một lần xác nhận giá không tự đảm bảo chỉ một license được cấp nếu dịch vụ fulfillment xử lý lặp không an toàn. Cần liên kết benefit grant với order/line/fulfillment obligation, không chỉ với delivery ID của message.
+A single price confirmation does not by itself guarantee that only one license is issued if the fulfillment service handles duplicates unsafely. Benefit grants must be tied to the order/line/fulfillment obligation, not solely to the message delivery ID.
 
-## 13. Hoàn tiền và sửa đơn phải tôn trọng nguồn giá gốc
+## 13. Refunds and order modifications must respect the original price source
 
-Giả sử đơn đã thanh toán 600.000 VND cho một giấy phép. Sau đó retail price giảm xuống 500.000 hoặc tăng lên 700.000.
+Suppose an order paid 600,000 VND for one license. Later, the retail price drops to 500,000 or increases to 700,000.
 
-Khoản hoàn theo giao dịch gốc không mặc định dùng giá catalog hiện tại. Căn cứ là amount đã thu, phần discount/fee được phân bổ, điều kiện hoàn và các khoản đã hoặc đang hoàn.
+A refund on the original transaction does not default to the current catalog price. The basis is the collected amount, allocated discounts/fees, refund conditions, and amounts already refunded or pending refund.
 
-Các bất biến thường cần:
+Common invariants needed:
 
 ~~~text
-Tổng refund thành công và đang chờ
-    <= phần được hoàn của capture gốc
+Total successful and pending refunds
+    <= refundable portion of the original capture
 
-Mỗi refund obligation
-    -> đúng order/capture/currency
-    -> đúng policy và approval cần thiết
+Each refund obligation
+    -> matches order/capture/currency
+    -> complies with required policy and approval
 ~~~
 
-Với đổi gói, đổi hàng hoặc tính tiền theo thời gian, có thể cần pricing decision mới. Phải phân biệt phần điều chỉnh giao dịch cũ với phần mua mới; không sửa âm thầm nguồn giá lịch sử.
+For plan upgrades, exchanges, or prorated billing, a new pricing decision may be needed. Distinguish adjustments to the old transaction from new purchases; never silently alter historical price sources.
 
-Một nhân viên hỗ trợ được quyền tạo refund không đương nhiên có quyền thay order price hoặc mở lại quote để cấp thêm quyền lợi. Các hành động đó có authority khác nhau và cần audit riêng.
+A support agent authorized to issue a refund does not automatically have authority to change the order price or reopen a quote to grant additional benefits. Those actions carry different authorities and require separate auditing.
 
-## 14. Các đường lạm dụng và nơi chặn
+## 14. Abuse vectors and where to block them
 
-| Đường lạm dụng | Điểm yếu | Kiểm soát phù hợp |
+| Abuse vector | Weakness | Appropriate control |
 | --- | --- | --- |
-| Sửa unitPrice/total trong request | Client là nguồn giá | Tính từ nguồn có thẩm quyền và quote |
-| Chọn giá hợp đồng của tổ chức khác | Chỉ kiểm tra ID tồn tại | Kiểm tra quyền hưởng giá và binding |
-| Dùng giá monthly cho annual entitlement | Mapping thiếu loại mua/chu kỳ | Xác minh toàn bộ offer và quyền lợi |
-| Đổi quantity sau khi được báo giá | Quote chỉ gắn cart ID | Version và snapshot đầu vào quan trọng |
-| Chia dòng để đạt tier hoặc kết hợp ưu đãi sai | Phạm vi gộp không được bảo vệ | Normalize và áp dụng policy phía server |
-| Sử dụng bản giá nháp hoặc chưa duyệt | Resolver bỏ trạng thái công bố | Workflow và quyền publish |
-| Gửi trường approved hoặc published khi sửa entity | Mass assignment | DTO theo hành động và kiểm tra quyền |
-| Cache giá doanh nghiệp cho người mua lẻ | Cache key thiếu context | Scope và key đúng chính sách |
-| Nguồn lỗi rồi mặc định giá 0 | Fallback không có authority | Chính sách lỗi rõ ràng, không tự tạo giá |
-| Dùng quote cũ sau thay đổi giỏ | Thiếu supersede/version check | Quote được chọn và state machine |
-| Gửi nhiều key để xác nhận cùng lần mua | Chỉ dựa vào idempotency cache | Unique theo intent/cart/quote |
-| Trả một amount nhỏ nhưng khai mua gói lớn | Payment success không đối chiếu order | Kiểm tra amount/currency/benefit binding |
-| Nhân viên tự nhập offer rồi tự duyệt vượt quyền | Tách quyền không đầy đủ | Approval đúng ngưỡng và chủ thể |
-| Hoàn theo giá hiện tại có lợi hơn giá đã thu | Không giữ provenance của order | Refund dựa giao dịch và policy gốc |
+| Modifying unitPrice/total in the request | Client acts as price source | Calculate from authoritative source and quote |
+| Selecting another organization's contract price | Only checks ID existence | Check price entitlement and binding |
+| Using a monthly price for an annual entitlement | Mapping lacks purchase type/cycle | Verify full offer and entitlement |
+| Changing quantity after receiving a quote | Quote bound only to cart ID | Version and snapshot critical inputs |
+| Splitting lines to reach a tier or stack offers improperly | Aggregation scope unprotected | Normalize and enforce policy server-side |
+| Using a draft or unapproved price version | Resolver ignores publication state | Publication workflow and authorization |
+| Sending approved or published fields when editing an entity | Mass assignment | Action-specific DTOs and authorization checks |
+| Caching enterprise prices for retail buyers | Cache key lacks context | Policy-aligned scope and key |
+| Source failure defaulting to price 0 | Unauthorized fallback | Explicit error policy, never fabricate prices |
+| Using an old quote after cart modification | Missing supersede/version check | Selected quote tracking and state machine |
+| Sending multiple keys to confirm the same purchase | Relies solely on idempotency cache | Unique constraints on intent/cart/quote |
+| Paying a small amount while claiming a large package | Payment success not reconciled against order | Check amount/currency/benefit binding |
+| Employee enters an offer and self-approves beyond authority | Incomplete separation of duties | Approval matching threshold and principal |
+| Refunding at a current price more favorable than paid | Order provenance not retained | Refund based on original transaction and policy |
 
-Giới hạn tần suất và phát hiện bất thường hữu ích, nhưng không thay cho quyền theo đối tượng hoặc bất biến giá. Một request duy nhất cũng có thể mua sai giá nếu nguồn quyết định không được bảo vệ.
+Rate limiting and anomaly detection are useful, but do not replace object-level authorization or price invariants. Even a single request can purchase at the wrong price if the decision source is unprotected.
 
-## 15. Kiểm thử theo quyết định giá và chuỗi hành động
+## 15. Testing pricing decisions and action sequences
 
-Các kịch bản sau dành cho môi trường thử nghiệm được kiểm soát. Khi triển khai, cần kiểm tra trạng thái dữ liệu, order snapshot và các tác động, không chỉ mã HTTP.
+The following scenarios are for a controlled test environment. When implementing, inspect data state, order snapshots, and side effects—not just HTTP status codes.
 
-### 15.1. Ma trận kiểm thử
+### 15.1. Test matrix
 
-| Nhóm | Tình huống | Kết quả cần chứng minh |
+| Category | Scenario | What must be proven |
 | --- | --- | --- |
-| Authority | Client sửa unitPrice hoặc total | Không thay đổi giá có hiệu lực |
-| Authority | Client gửi price ID hợp lệ nhưng của buyer khác | Từ chối hoặc không chọn nguồn đó theo hợp đồng API |
-| Context | Đổi tenant, seller hoặc hợp đồng | Không dùng bảng giá ngoài phạm vi |
-| Context | Product đúng nhưng variant, đơn vị hoặc chu kỳ sai | Không cấp quyền lợi sai giá |
-| Eligibility | Khai VIP/student/enterprise trong request | Server dùng tư cách đã xác minh |
-| Precedence | Nhiều nguồn cùng đủ điều kiện | Chọn theo policy, không theo thứ tự query |
-| Ambiguity | Hai nguồn cùng ưu tiên mà không có quy tắc phân giải | Báo xung đột thay vì chọn ngẫu nhiên |
-| Quantity | Đạt/chưa đạt mốc tier; all-units và graduated | Kết quả đúng mô hình đã công bố |
-| Combining | Giá hợp đồng không được stack campaign | Không trừ thêm ưu đãi ngoài policy |
-| Publication | Giá DRAFT hoặc APPROVED chưa PUBLISHED | Không dùng cho quote mới |
-| Time | now đúng validUntil hoặc expiresAt | Áp dụng ranh giới hiệu lực đã định nghĩa |
-| Zero price | Nguồn miễn phí hợp lệ và lỗi tra giá | Chỉ trường hợp có authority được tạo order 0 |
-| Quote | Thay quantity, địa chỉ liên quan hoặc currency | Quote cũ không được dùng cho context mới |
-| Price lock | Catalog đổi sau khi phát hành quote còn hiệu lực | Giữ đúng cam kết theo policy khóa giá |
-| Revocation | Quote bị thu hồi hoặc quyền mua bị hủy | Không xác nhận ngoài điều kiện đã định |
-| Consent | Expected total khác quote | Không âm thầm thu theo một trong hai giá trị |
-| Cache | Giá hợp đồng đã cache rồi user khác truy cập | Không lộ hoặc áp dụng giá riêng tư |
-| Failure | Pricing service timeout hoặc replica trả dữ liệu cũ | Không fallback thành client price/0 hay bỏ trạng thái hoàn tất |
-| Retry | Cùng key và payload sau mất response | Cùng order, không reserve hoặc tạo lại |
-| Conflict | Cùng key nhưng đổi quote/intent | Xung đột, không trả kết quả sai phạm vi |
-| Concurrency | Hai key cùng intent hoặc cùng giỏ | Tối đa một order |
-| Concurrency | Refresh quote và confirm cùng lúc | Chỉ một kết quả hợp lệ theo state/version |
-| Atomicity | Lỗi sau reserve trước tạo order | Rollback mọi thay đổi trong transaction |
-| Atomicity | Commit xong nhưng outbox chưa được phát | Order tồn tại nhất quán, worker có thể tiếp tục |
-| Provider | Thanh toán thành công nhưng amount/currency sai | Không đánh dấu đúng nghĩa vụ đã trả đủ |
-| Provider | Timeout rồi webhook thành công đến muộn | Gắn đúng attempt/order, không tạo đơn mới |
-| Refund | Giá catalog đổi trước khi refund | Quyền hoàn theo giao dịch và policy gốc |
+| Authority | Client modifies unitPrice or total | Does not change the effective price |
+| Authority | Client sends a valid price ID belonging to another buyer | Rejected or not selected per API contract |
+| Context | Change tenant, seller, or contract | Out-of-scope price list is not used |
+| Context | Right product but wrong variant, unit, or cycle | No wrong-priced entitlement granted |
+| Eligibility | Claim VIP/student/enterprise in request | Server uses verified status |
+| Precedence | Multiple sources qualify | Selected by policy, not query order |
+| Ambiguity | Two equal-priority sources without a tie-breaker | Reports conflict instead of picking randomly |
+| Quantity | At/below tier threshold; all-units and graduated | Result matches published model |
+| Combining | Contract price ineligible for campaign stacking | No extra discount deducted outside policy |
+| Publication | DRAFT or APPROVED price not yet PUBLISHED | Not used for new quotes |
+| Time | now equals validUntil or expiresAt | Defined validity boundary is enforced |
+| Zero price | Valid free source vs. price lookup failure | Only authorized cases create a 0-total order |
+| Quote | Change quantity, relevant address, or currency | Old quote unusable for new context |
+| Price lock | Catalog changes after valid quote is issued | Commitment preserved per price-lock policy |
+| Revocation | Quote revoked or buying rights canceled | Cannot confirm outside defined conditions |
+| Consent | Expected total differs from quote | Never silently charges either value |
+| Cache | Cached contract price accessed by another user | Private price neither leaked nor applied |
+| Failure | Pricing service timeout or stale replica | Never falls back to client price/0 or drops completion state |
+| Retry | Same key and payload after lost response | Same order returned, no duplicate reserve or creation |
+| Conflict | Same key with changed quote/intent | Conflict, no out-of-scope result returned |
+| Concurrency | Two keys for the same intent or same cart | At most one order |
+| Concurrency | Quote refresh and confirm simultaneously | Only one valid outcome per state/version |
+| Atomicity | Failure after reserve before order creation | All changes in transaction rolled back |
+| Atomicity | Commit succeeds but outbox not yet published | Order exists consistently, worker can continue |
+| Provider | Payment succeeds with wrong amount/currency | Obligation not marked fully paid |
+| Provider | Timeout followed by late success webhook | Bound to right attempt/order, no new order created |
+| Refund | Catalog price changes before refund | Refund entitlement follows original transaction and policy |
 
-Kiểm thử cạnh tranh cần nhiều transaction/kết nối database và đồng bộ điểm bắt đầu. Mock một resolver hoặc repository không chứng minh được unique constraint, khóa hoặc hành vi commit.
+Concurrency tests require multiple database transactions/connections and synchronized starting points. Mocking a resolver or repository does not prove unique constraints, locking, or commit behavior.
 
-### 15.2. Các khẳng định sau mỗi kịch bản
+### 15.2. Assertions after each scenario
 
 ~~~text
-Mỗi order có pricing decision và quote được phép.
-Mỗi line có source/version và context phù hợp.
-Order amount/currency khớp snapshot đã chấp nhận.
-Tổng các thành phần khớp payable theo policy.
-Quantity được cấp quyền lợi khớp quantity đã mua.
-Mỗi intent/cart/quote tạo tối đa một order trong mô hình bài.
-Không có reservation hoặc benefit grant bị áp dụng lặp.
-Không có dữ liệu tenant khác bị đọc hoặc thay đổi ngoài quyền.
-Order chỉ chuyển sang trạng thái thanh toán hợp lệ khi bằng chứng khớp.
+Every order has an authorized pricing decision and quote.
+Every line has appropriate source/version and context.
+Order amount/currency matches the accepted snapshot.
+Component sum matches payable per policy.
+Granted entitlement quantity matches purchased quantity.
+Each intent/cart/quote creates at most one order in this lesson's model.
+No reservation or benefit grant is applied multiple times.
+No other tenant's data is read or modified without authority.
+Order transitions to paid status only when evidence matches.
 ~~~
 
-Với các phép tính tiền, dùng số nguyên minor unit hoặc số thập phân chính xác theo policy, kiểm tra tràn và điểm làm tròn. Không dùng một epsilon tùy ý để che việc tổng server khác amount đã chốt.
+For monetary calculations, use integer minor units or exact decimals per policy, checking overflow and rounding points. Do not use an arbitrary epsilon to mask discrepancies between server totals and locked amounts.
 
-### 15.3. Kiểm thử chuỗi thay vì từng endpoint độc lập
+### 15.3. Sequence testing rather than isolated endpoint tests
 
-Những chuỗi cần chú ý:
+Sequences to pay attention to:
 
 ~~~text
-Tạo giỏ -> nhận quote -> sửa quantity -> confirm quote cũ
-Nhận quote hợp đồng -> thu hồi quyền tổ chức -> confirm
-Nhận quote -> catalog xuất bản giá mới -> confirm trong thời hạn
-Confirm -> mất response -> retry key mới -> refresh quote
-Tạo payment -> timeout -> nhận webhook -> retry consumer
-Thanh toán -> đổi catalog -> refund một phần -> retry refund
+Create cart -> get quote -> edit quantity -> confirm old quote
+Get contract quote -> revoke org permissions -> confirm
+Get quote -> catalog publishes new price -> confirm within window
+Confirm -> lose response -> retry with new key -> refresh quote
+Create payment -> timeout -> receive webhook -> retry consumer
+Pay -> catalog changes -> partial refund -> retry refund
 ~~~
 
-Sau từng bước, kiểm tra state, provenance, số order, reservation và benefit grant. Thay đổi thứ tự request có thể bộc lộ lỗi mà test đường đi thuận không phát hiện.
+After each step, verify state, provenance, order count, reservations, and benefit grants. Reordering requests can expose flaws that happy-path tests miss.
 
-## 16. Audit và vận hành nguồn giá
+## 16. Auditing and operating price sources
 
-Một order cần có thể truy vết theo chuỗi:
+An order must be traceable along the chain:
 
 ~~~text
-Buyer và context đủ điều kiện
-  -> nguồn giá và phiên bản được chọn
-  -> policy ưu tiên/kết hợp
+Eligible buyer and context
+  -> selected price source and version
+  -> precedence/combining policy
   -> pricing decision
-  -> quote và sự chấp thuận
+  -> quote and acceptance
   -> order snapshot
-  -> payment và fulfillment liên quan
+  -> related payment and fulfillment
 ~~~
 
-Dữ liệu nên lưu gồm source kind/ID/version, contract hoặc offer reference, quantity, currency, các thành phần tiền, policy/release version, quote expiry, principal, approval reference và idempotency operation.
+Data to store includes source kind/ID/version, contract or offer reference, quantity, currency, monetary components, policy/release version, quote expiry, principal, approval reference, and idempotency operation.
 
-Không cần ghi toàn bộ dữ liệu cá nhân vào log để chứng minh nguồn giá. Dùng tham chiếu và kiểm soát quyền xem dữ liệu thương mại riêng tư; không ghi token thanh toán hoặc bí mật xác thực.
+It is unnecessary to log full personal data to prove the price source. Use references and control read access to private commercial data; do not log payment tokens or authentication secrets.
 
-Theo dõi các dấu hiệu:
+Monitor signals such as:
 
-- Nhiều lần yêu cầu price ID ngoài quyền.
-- Expected total liên tục thấp hơn quote.
-- Quote conflict, replay hoặc refresh sau confirm tăng.
-- Giá 0, override hoặc fallback tăng bất thường.
-- Cache trả sai phân khúc hoặc quyết định thiếu source/version.
-- Price publish, precedence hoặc contract assignment thay đổi bất thường.
-- Order total không khớp payment amount hoặc benefit grant.
-- Reservation treo và payment attempt chưa xác minh quá lâu.
+- Repeated requests for unauthorized price IDs.
+- Expected totals consistently lower than quotes.
+- Spikes in quote conflicts, replays, or refreshes after confirm.
+- Unusual increases in zero prices, overrides, or fallbacks.
+- Caches returning wrong segments or decisions missing source/version.
+- Unusual changes to price publication, precedence, or contract assignments.
+- Order totals mismatching payment amounts or benefit grants.
+- Hanging reservations and long-unverified payment attempts.
 
-Các job đối soát có thể phát hiện quyết định thiếu provenance, tổng tiền lệch hoặc fulfillment trùng. Chúng không thay thế việc bảo vệ transaction đúng từ đầu.
+Reconciliation jobs can detect decisions lacking provenance, mismatched totals, or duplicate fulfillment. They do not replace proper transaction protection from the start.
 
-Nếu phát hiện giá sai đã được sử dụng, cần quy trình thu hồi hoặc điều chỉnh có căn cứ và quyền. Không sửa trực tiếp giá lịch sử của order chỉ để báo cáo khớp catalog hiện tại.
+If an incorrect price is found to have been used, a justified and authorized revocation or adjustment workflow is needed. Never directly edit historical order prices just to make reports match the current catalog.
 
-## 17. Tiêu chí hoàn thành thiết kế
+## 17. Design completion criteria
 
-Một thiết kế price source authority cần trả lời rõ:
+A price source authority design must clearly answer:
 
-1. Nguồn nào được phát hành giá và ai có quyền công bố hoặc override?
-2. Buyer được hưởng nguồn giá đó dựa vào dữ liệu nào?
-3. Các trục SKU, biến thể, đơn vị, quantity, currency và chu kỳ có được kiểm tra đầy đủ không?
-4. Precedence và quy tắc kết hợp được xác định thế nào khi nhiều nguồn cùng khớp?
-5. Giá hiển thị là tham khảo hay cam kết; thời điểm nào cần chấp thuận lại?
-6. Quote gắn với intent và phiên bản context bằng cách nào?
-7. Nguồn bị lỗi, cache cũ hoặc quyền bị thu hồi sẽ được xử lý ra sao?
-8. Transaction và unique constraint nào ngăn xác nhận lặp?
-9. Payment và fulfillment có thực thi đúng snapshot đã chấp nhận không?
-10. Có thể giải thích từng amount trong order bằng nguồn, policy và approval không?
+1. Which sources are authorized to issue prices and who has permission to publish or override?
+2. On what data is a buyer's entitlement to that price source based?
+3. Are SKU, variant, unit, quantity, currency, and cycle axes thoroughly verified?
+4. How are precedence and combining rules determined when multiple sources match?
+5. Is the displayed price indicative or a commitment; when is re-acceptance required?
+6. How is a quote bound to the intent and context version?
+7. How are source failures, stale caches, or revoked permissions handled?
+8. Which transactions and unique constraints prevent duplicate confirmation?
+9. Do payment and fulfillment execute against the exact accepted snapshot?
+10. Can every amount in an order be explained by source, policy, and approval?
 
-Giá an toàn về nghiệp vụ là giá được chọn từ đúng nguồn cho đúng đối tượng và điều kiện, rồi thực thi theo một quyết định có thể truy vết. Kiểm tra định dạng của amount hoặc sự tồn tại của price ID chỉ là một phần nhỏ của việc bảo vệ đó.
+A business-safe price is one selected from the right source for the right subject and conditions, then executed under a traceable decision. Validating amount format or price ID existence is only a small part of that protection.

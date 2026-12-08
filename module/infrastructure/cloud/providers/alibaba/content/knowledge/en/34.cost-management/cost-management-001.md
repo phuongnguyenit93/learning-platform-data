@@ -1,324 +1,324 @@
-# Mô hình pay-as-you-go, subscription và cam kết sử dụng
+# Pay-as-you-go, Subscription, and Commitment Models
 
-Một ứng dụng Spring Boot chạy liên tục trên **Alibaba Cloud Elastic Compute Service (ECS)** có thể tiết kiệm khi chọn **subscription** hoặc mua một gói **Savings Plan**, nhưng lựa chọn tương tự cho môi trường kiểm thử chỉ hoạt động vài giờ/ngày có thể làm doanh nghiệp trả tiền cho tài nguyên không sử dụng. Ngược lại, chuyển toàn bộ máy chạy 24/7 sang **pay-as-you-go** mà không đánh giá mức sử dụng ổn định có thể khiến hóa đơn cao không cần thiết. Chi phí không nằm riêng ở CPU: hệ thống còn trả tiền cho disk, snapshot, RDS, OSS storage/request/traffic, EIP/NAT, load balancer, ACK, logs, đường truyền và nhiều dịch vụ khác.
+A Spring Boot application running continuously on **Alibaba Cloud Elastic Compute Service (ECS)** can save costs by choosing a **subscription** or purchasing a **Savings Plan**, whereas making the same choice for a test environment that only runs a few hours a day may cause an organization to pay for unused resources. Conversely, moving all 24/7 instances to **pay-as-you-go** without evaluating steady utilization can result in unnecessarily high bills. Costs do not lie solely in CPU: the system also pays for disks, snapshots, RDS, OSS storage/requests/traffic, EIP/NAT, load balancers, ACK, logs, data transfer, and many other services.
 
-Bài thuộc chương **Quản lý chi phí** của module **CLOUD_PROVIDERS_ALIBABA**. Theo phạm vi module, người học cần thiết kế và vận hành ứng dụng trên Alibaba Cloud từ tài khoản/RAM, VPC, ECS, OSS, RDS đến container/serverless và sự kiện, đồng thời bảo đảm an toàn, mở rộng, giám sát và kiểm soát chi phí. Chủ đề này giải thích cách chọn **pay-as-you-go (trả theo sử dụng)**, **subscription (đặt mua trả trước)** và **các mô hình cam kết/khấu trừ** như **Savings Plans, Reserved Instances và resource plans**, kèm bài toán định lượng, rủi ro thanh toán, vận hành và ví dụ cho Java/Spring Boot trên ECS/ACK.
+This lesson belongs to the **Cost Management** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Within the module scope, learners need to design and operate applications on Alibaba Cloud from accounts/RAM, VPC, ECS, OSS, and RDS to containers/serverless and events, while ensuring security, scalability, monitoring, and cost control. This topic explains how to choose **pay-as-you-go (PAYG)**, **subscription (upfront term purchase)**, and **commitment/deduction models** such as **Savings Plans, Reserved Instances, and resource plans**, along with quantitative calculations, billing and operational risks, and examples for Java/Spring Boot on ECS/ACK.
 
-**Nguyên tắc:** Một cơ chế giảm giá chỉ có giá trị khi **đúng sản phẩm, đúng loại chi phí, đúng Region/quy tắc khớp và dùng đủ công suất đã cam kết**. Không coi bất kỳ tỉ lệ giảm giá quảng cáo, giá USD/giờ hoặc hình thức “trả trước” nào là giá có hiệu lực cho tài khoản thật. Giá, quota, điều kiện đổi phương thức và hoàn tiền có thể thay đổi theo Region, edition, hợp đồng và thời điểm mua; phải xác minh qua Pricing Calculator, trang mua và hóa đơn thực tế.
+**Principle:** A discount mechanism only has value when it matches the **right product, right cost type, right Region/matching rules, and full utilization of committed capacity**. Do not treat any advertised discount percentage, hourly USD rate, or "prepaid" option as the effective price for a real account. Prices, quotas, billing-method conversion rules, and refund terms can vary by Region, edition, contract, and purchase time; always verify via the Pricing Calculator, purchase page, and actual bills.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **billable item** (thứ được tính tiền) với **billing method** (cách trả tiền) và **discount/commitment plan** (cơ chế khấu trừ).
-2. Giải thích PAYG, subscription, Spot, ECS Savings Plans, Reserved Instances (RI), OSS resource plans, SCU và data transfer plans.
-3. Nêu rõ sự khác biệt giữa **cam kết chi tiêu** và **đặt trước năng lực cung cấp tài nguyên**; xác định quyền lợi, giới hạn và tính linh hoạt.
-4. Đọc hóa đơn ECS/ACK/RDS/OSS và phát hiện phí còn phát sinh ngoài phạm vi subscription hoặc discount plan.
-5. Tính chi phí theo giờ sử dụng, điểm hòa vốn, tỷ lệ phủ (coverage), tỷ lệ sử dụng cam kết (utilization), phần chi tiêu vượt cam kết và lãng phí.
-6. Chọn mô hình phù hợp cho hệ Java 24/7, workload dao động, môi trường dev/test, batch job có thể bị gián đoạn và dữ liệu lưu trữ.
-7. Hiểu hệ quả của dừng ECS theo chế độ thường so với **economical mode**, và rủi ro của việc giải phóng ECS/RDS có dữ liệu.
-8. Thiết kế danh mục **baseline PAYG + commitment phù hợp + burst PAYG/Spot**, không overcommit.
-9. Thiết lập **cost allocation tags, budget alerts, Cost Analysis, chargeback/showback** và guardrail cho CI/IaC.
-10. Viết báo cáo đề xuất mua/đổi hình thức thanh toán có phương án kiểm chứng, điều kiện gia hạn và exit plan.
+1. Distinguish a **billable item** (what is charged) from a **billing method** (how you pay) and a **discount/commitment plan** (deduction mechanism).
+2. Explain PAYG, subscription, Spot, ECS Savings Plans, Reserved Instances (RIs), OSS resource plans, SCU, and data transfer plans.
+3. Clearly state the difference between a **spend commitment** and a **resource capacity reservation**; identify their benefits, limits, and flexibility.
+4. Read ECS/ACK/RDS/OSS bills and detect charges that still occur outside the scope of a subscription or discount plan.
+5. Calculate cost by usage hours, break-even point, coverage ratio, commitment utilization ratio, overage spend, and waste.
+6. Select the appropriate model for 24/7 Java systems, fluctuating workloads, dev/test environments, interruptible batch jobs, and stored data.
+7. Understand the consequences of stopping ECS in standard mode versus **economical mode**, and the risks of releasing ECS/RDS instances that hold data.
+8. Design a portfolio of **baseline PAYG + appropriate commitment + PAYG/Spot burst**, without overcommitting.
+9. Configure **cost allocation tags, budget alerts, Cost Analysis, chargeback/showback**, and guardrails for CI/IaC.
+10. Write a proposal to purchase/change a billing method with a verification plan, renewal conditions, and an exit plan.
 
-## 2. Phân biệt ba lớp: tài nguyên, phương thức và khấu trừ
+## 2. Distinguishing Three Layers: Resources, Methods, and Deductions
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng Java / ACK"] --> RES["Tài nguyên: ECS, RDS, OSS, ALB, NAT, Disk, SLS"]
+    APP["Java Application / ACK"] --> RES["Resources: ECS, RDS, OSS, ALB, NAT, Disk, SLS"]
     RES --> ITEM["Billable items: compute, GiB-month, requests, traffic, CU/LCU"]
     ITEM --> METHOD["Billing methods: PAYG, Subscription, Spot, Serverless"]
-    METHOD --> DISCOUNT["Đơn vị khấu trừ: Savings Plan, RI, Resource Plan, SCU"]
-    DISCOUNT --> BILL["Bill theo billing account, Region, product, item"]
+    METHOD --> DISCOUNT["Deduction instruments: Savings Plan, RI, Resource Plan, SCU"]
+    DISCOUNT --> BILL["Bill by billing account, Region, product, item"]
     BILL --> REVIEW["Budget / Cost Analysis / Allocation / Optimization"]
 ~~~
 
-Ba lớp có vai trò độc lập:
+The three layers serve independent roles:
 
-- **Billable item:** ECS vCPU/RAM, disk capacity, snapshot GiB, EIP public bandwidth/traffic, OSS storage/request/outbound transfer, RDS compute+storage, NAT CU, ALB LCU, v.v.
-- **Billing method:** trả trước một kỳ (subscription), trả theo phần dùng (PAYG), Spot có giá biến động, hoặc Serverless tính theo đơn vị năng lực tiêu thụ.
-- **Discount/commitment instrument:** công cụ giảm giá/khấu trừ **một số billable items đủ điều kiện**, ví dụ Savings Plan cho ECS/ECI PAYG, RI cho compute phù hợp, resource plan cho dung lượng/traffic OSS.
+- **Billable item:** ECS vCPU/RAM, disk capacity, snapshot GiB, EIP public bandwidth/traffic, OSS storage/request/outbound transfer, RDS compute+storage, NAT CU, ALB LCU, etc.
+- **Billing method:** paying upfront for a term (subscription), paying based on consumption (PAYG), Spot with fluctuating prices, or Serverless metered by consumed capacity units.
+- **Discount/commitment instrument:** tools that discount or offset **specific eligible billable items**, such as a Savings Plan for eligible ECS/ECI PAYG, an RI for matching compute, or a resource plan for OSS storage/traffic.
 
-Một ECS subscription không có nghĩa mọi sản phẩm gắn với ECS đều được trả trước. Một savings plan không phải máy chủ mới; mua xong nhưng không có compute PAYG đủ điều kiện vẫn phát sinh nghĩa vụ tài chính.
+An ECS subscription does not mean every product attached to that ECS instance is prepaid. A savings plan is not a new virtual machine; purchasing one without eligible PAYG compute still incurs a financial obligation.
 
-## 3. Bảng so sánh nhanh các mô hình
+## 3. Quick Comparison Table of Models
 
-| Mô hình | Cách trả | Được bảo đảm về tài nguyên? | Hợp nhất cho | Rủi ro đặc trưng |
+| Model | How You Pay | Resource Guaranteed? | Best Suited For | Typical Risks |
 |---|---|---|---|---|
-| **ECS pay-as-you-go** | Hậu trả theo thời gian sử dụng/đơn vị được tính | Không tự đặt trước capacity dài hạn | Dev/test, burst, autoscaling, thử sản phẩm | Quên xóa/dừng đúng chế độ gây phí |
-| **ECS subscription** | Trả trước thời hạn tháng/năm theo tùy chọn | Nguồn lực instance đã mua cho kỳ thuê, theo điều kiện sản phẩm | App chạy liên tục, quy mô tương đối ổn định | Nhàn rỗi vẫn đã trả phí, renewal/expiry |
-| **Spot instance** | Hậu trả theo giá thị trường, có thể bị thu hồi | Không bảo đảm duy trì | Batch, stateless worker, queue có retry | Preemption, mất tiến trình cục bộ |
-| **Savings Plan** | Cam kết chi tiêu theo giờ trong 1/3 năm, ưu đãi PAYG đủ điều kiện | **Không** đặt trước instance/capacity | Nhiều ECS/ECI PAYG chạy ổn định nhưng đổi type/Region | Trả cả commitment khi thiếu usage |
-| **Reserved Instance (RI)** | Mua quyền giảm phí compute PAYG trong kỳ hạn | **Zonal RI có reservation; regional RI không** | Cần giá ổn định hoặc zonal capacity | Matching không khớp, cam kết không dùng hết |
-| **Resource Plan/SCU** | Trả trước quota/đơn vị sử dụng | Không đồng nghĩa cấp phát bucket/disk | OSS storage/traffic, ECS storage items đủ điều kiện | Sai storage class/Region/loại item, quota dư/hết hạn |
-| **RDS serverless** | Theo RCU/dung lượng và các billable items thực | Tự scale theo giới hạn dịch vụ | DB có nhu cầu không đều | Tính phí compute và storage khác, scale/performance limits |
+| **ECS pay-as-you-go** | Postpaid by usage duration/metered units | Does not automatically reserve long-term capacity | Dev/test, burst, autoscaling, product trials | Forgetting to release/stop in the right mode incurs charges |
+| **ECS subscription** | Prepaid for a selected monthly/annual term | Instance resources purchased for the lease term, per product terms | Continuously running apps with relatively stable scale | Still paid when idle; renewal/expiry risks |
+| **Spot instance** | Postpaid at market price; reclaimable | No continuity guarantee | Batch, stateless workers, retryable queues | Preemption, loss of local progress |
+| **Savings Plan** | Hourly spend commitment for 1/3 years, discounting eligible PAYG | **Does not** reserve instances/capacity | Multiple stable PAYG ECS/ECI workloads changing types/Regions | Paying the full commitment when usage falls short |
+| **Reserved Instance (RI)** | Purchasing discount rights for PAYG compute over a term | **Zonal RI includes reservation; regional RI does not** | Need stable pricing or zonal capacity | Matching mismatch, unused commitment |
+| **Resource Plan/SCU** | Prepaid usage quota/units | Does not provision a bucket/disk | OSS storage/traffic, eligible ECS storage items | Wrong storage class/Region/item type, unused/expired quota |
+| **RDS serverless** | By RCU/capacity and actual billable items | Auto-scales within service limits | DBs with uneven demand | Compute and storage billed differently; scale/performance limits |
 
-Theo tài liệu **Expenses and Costs** của Alibaba Cloud, cách gọi tổng quát có hai họ PAYG và subscription/trả trước, trong đó Savings Plan/resource plan là biến thể cam kết. Trong quản trị kỹ thuật, nên gọi tách từng loại vì **logic tài nguyên và tiền trả trước khác nhau đáng kể**.
+According to Alibaba Cloud's **Expenses and Costs** documentation, the general classification consists of two families—PAYG and subscription/prepaid—where Savings Plans and resource plans are commitment variants. In engineering governance, each type should be named separately because **resource logic and upfront payment terms differ significantly**.
 
-## 4. PAYG: linh hoạt nhưng phải hiểu tài nguyên nào còn bị tính phí
+## 4. PAYG: Flexible, but You Must Know Which Resources Keep Charging
 
-### 4.1. ECS PAYG được tính theo thời gian
+### 4.1. ECS PAYG Is Billed by Time
 
-Đối với **ECS instance compute**, tài liệu 2026 mô tả tính tiền theo giây và chốt hóa đơn theo giờ. Dù chỉ chạy 30 phút của một giờ thì phí compute được tính theo khoảng thời gian thực được tính tiền; không nên suy ra mọi sản phẩm khác đều có cùng đơn vị hoặc minimum billing period.
+For **ECS instance compute**, 2026 documentation describes billing by the second and settling bills hourly. Even if an instance only runs for 30 minutes within an hour, compute charges apply for the actual billable duration; do not assume all other products share the same unit or minimum billing period.
 
-Ví dụ đơn giá **giả định** 0,12 USD/giờ cho compute ECS:
+Example using a **hypothetical** unit price of USD 0.12/hour for ECS compute:
 
 \[
 C_{\mathrm{compute}} =
 H_{\mathrm{billable}}\times 0.12
 \]
 
-- Chạy 100 giờ: 12 USD tiền **compute**.
-- Chạy 730 giờ: 87,60 USD tiền **compute**.
-- Các khoản disk, snapshot, EIP, bandwidth, OS image/license và các dịch vụ liên quan có thể được tính riêng.
+- Running 100 hours: USD 12 for **compute**.
+- Running 730 hours: USD 87.60 for **compute**.
+- Disks, snapshots, EIP, bandwidth, OS images/licenses, and related services may be billed separately.
 
-Số giờ 730 là giả định tháng ước lượng, không đại diện chính xác mọi tháng: PAYG tính theo thời gian và kỳ thực, subscription theo **calendar month/year** tương ứng điều kiện đăng ký.
+730 hours is an approximate monthly assumption and does not represent every month exactly: PAYG bills by actual elapsed time and periods, whereas subscription follows the **calendar month/year** per the subscription terms.
 
-### 4.2. Stop thường không có nghĩa ngừng tính compute
+### 4.2. Standard Stop Does Not Mean Stopping Compute Charges
 
-Với ECS PAYG:
+For ECS PAYG:
 
-| Trạng thái | Compute vCPU/RAM | Disk/snapshot | EIP/khác | Rủi ro |
+| State | Compute vCPU/RAM | Disk/snapshot | EIP/other | Risk |
 |---|---|---|---|---|
-| `Running` | Bị tính phí | Bị tính phí | Theo billing item | Dùng tài nguyên |
-| `Stopped - standard` | **Vẫn tính phí** vì vẫn giữ compute | Bị tính phí | Theo item | Tưởng “stop = miễn phí” |
-| `Stopped - economical` | Phí compute dừng nếu đủ điều kiện | **Vẫn tính phí** | EIP/snapshot v.v. vẫn có thể phát sinh | Restart có thể thiếu capacity; system-assigned public IP đổi |
-| `Released` | Không tính compute cho instance đã xóa | Disk/data tùy retention/detach, snapshot còn tồn tại vẫn tính | EIP/NAT/khác không nhất thiết tự xóa | **Mất dữ liệu và cấu hình** nếu xóa sai |
+| `Running` | Billed | Billed | Per billing item | Using resources |
+| `Stopped - standard` | **Still billed** because compute is retained | Billed | Per item | Misconception that "stop = free" |
+| `Stopped - economical` | Compute charges stop if eligible | **Still billed** | EIP/snapshots etc. may still incur charges | Restart may lack capacity; system-assigned public IP changes |
+| `Released` | No compute charge for deleted instance | Disk/data depends on retention/detach; existing snapshots still billed | EIP/NAT/etc. not necessarily auto-deleted | **Data and configuration loss** if deleted mistakenly |
 
-Economical mode dành cho ECS PAYG phù hợp **VPC và instance không có local disks/persistent memory theo hỗ trợ**. Nó giải phóng compute capacity, có thể giải phóng system-assigned public IP, làm mất CPU credits tích lũy của burstable instance, và **không bảo đảm instance sẽ khởi động lại nếu Zone hết capacity**.
+Economical mode for ECS PAYG applies to **VPCs and supported instances without local disks/persistent memory**. It releases compute capacity, may release system-assigned public IPs, drops accumulated CPU credits on burstable instances, and **does not guarantee the instance can restart if the Zone runs out of capacity**.
 
-Vì vậy:
-- Dev/test có thể lên lịch chạy 09:00–18:00 bằng Operation Orchestration Service (OOS), khi nghiệp vụ chấp nhận rủi ro.
-- Không dùng economical mode bừa cho một node database/critical API cần restart tức thì.
-- Nếu ứng dụng cần IP public ổn định, xem EIP/DNS/ALB và chi phí của chúng.
-- Không “release để tiết kiệm” khi chưa có snapshot/backup đã thử khôi phục và quyền owner.
+Therefore:
+- Dev/test can be scheduled to run 09:00–18:00 using Operation Orchestration Service (OOS) when the business accepts the risk.
+- Do not casually use economical mode for a database node or critical API requiring instant restart.
+- If the application needs a stable public IP, evaluate EIP/DNS/ALB and their costs.
+- Do not "release to save money" without restore-tested snapshots/backups and owner approval.
 
-### 4.3. PAYG ngoài ECS
+### 4.3. PAYG Outside ECS
 
-RDS PAYG tính theo tài nguyên instance/compute/storage và chu kỳ tương ứng; một RDS còn tồn tại không tự miễn phí vì Java app ngừng gọi DB. OSS PAYG tính storage, requests, public outbound traffic và dịch vụ giá trị gia tăng; một bucket không có request vẫn có thể tốn **storage phí**. NAT Gateway, ALB, EIP, cloud disks, snapshot, ARMS/SLS vẫn có billable items riêng.
+RDS PAYG bills according to instance/compute/storage resources and corresponding cycles; an existing RDS instance does not become free just because the Java app stops calling the DB. OSS PAYG bills storage, requests, public outbound traffic, and value-added services; a bucket with zero requests can still incur **storage fees**. NAT Gateway, ALB, EIP, cloud disks, snapshots, and ARMS/SLS all have their own billable items.
 
-**PAYG là quyền linh hoạt tạo và giải phóng tài nguyên, không phải lời hứa chỉ trả tiền khi ứng dụng nhận request.**
+**PAYG is the flexibility to create and release resources, not a promise that you only pay when the application receives requests.**
 
-## 5. Subscription: trả trước đổi lấy chi phí đơn vị thấp hơn
+## 5. Subscription: Paying Upfront for a Lower Unit Cost
 
-**Subscription** là hình thức mua thời hạn, thường một hoặc nhiều tháng/năm, trả tiền trước khi dùng theo mức giá/discount của sản phẩm và Region. Với ECS, subscription có thể bao gồm instance type, images, system/data disks và bandwidth theo phương thức đã chọn. Với RDS, subscription là một lựa chọn bên cạnh PAYG và serverless.
+**Subscription** is a term-based purchase—typically one or more months/years—paid upfront before use according to the product and Region pricing/discounts. For ECS, a subscription may cover the instance type, image, system/data disks, and bandwidth depending on the selected options. For RDS, subscription is an option alongside PAYG and serverless.
 
-### 5.1. Khi subscription hợp lý
+### 5.1. When Subscription Makes Sense
 
-- Java API hoặc website chạy **24/7**, không có kế hoạch loại bỏ trong kỳ thuê.
-- Nhu cầu vCPU/RAM tương đối ổn định, đã đo p95 CPU, memory, concurrency và load test.
-- Có khả năng dự toán và vốn trả trước, ít nguy cơ thay Region/type.
-- Dự án có owner và kế hoạch renew/exit rõ.
-- Với HA, từng AZ/instance cần được tính đúng vòng đời, không chỉ một server.
+- A Java API or website running **24/7** with no plans to decommission during the lease term.
+- Relatively stable vCPU/RAM demand, with measured p95 CPU, memory, concurrency, and load tests.
+- Predictable budget and upfront capital, with low risk of changing Region/instance type.
+- The project has a clear owner and renewal/exit plan.
+- For HA, each AZ/instance must have its lifecycle accounted for, not just a single server.
 
-### 5.2. Subscription không bao hết hóa đơn
+### 5.2. Subscription Does Not Cover the Entire Bill
 
-Một ECS subscription có thể vẫn phát sinh PAYG cho:
+An ECS subscription can still generate PAYG charges for:
 
-- Public bandwidth **pay-by-traffic** hoặc EIP theo cơ chế của EIP.
-- NAT Gateway, SLB/ALB và các tài nguyên mạng được tạo riêng.
-- ESSD AutoPL provisioned performance/burst, nếu cấu hình theo PAYG.
-- Manual/automatic snapshots và custom images.
-- Pay-as-you-go data disk gắn thêm.
-- CPU credits bổ sung của burstable instance unlimited mode.
-- RDS, OSS, SLS, ARMS, WAF và các dịch vụ bên ngoài ECS.
+- **Pay-by-traffic** public bandwidth or EIP under EIP's billing rules.
+- Separately created NAT Gateway, SLB/ALB, and networking resources.
+- ESSD AutoPL provisioned performance/burst, if configured as PAYG.
+- Manual/automatic snapshots and custom images.
+- Additionally attached pay-as-you-go data disks.
+- Extra CPU credits for burstable instances in unlimited mode.
+- RDS, OSS, SLS, ARMS, WAF, and services external to ECS.
 
-Tương tự, trả trước RDS instance không tự miễn phí backup vượt quota, lưu lượng liên Region, OSS snapshots hoặc tất cả I/O add-ons. **Hóa đơn phải được chia theo billable item**, không dừng ở instance-level price.
+Similarly, prepaying for an RDS instance does not automatically waive over-quota backups, inter-Region traffic, OSS snapshots, or all I/O add-ons. **The bill must be broken down by billable item**, not stopped at the instance-level price.
 
-### 5.3. Expiration, auto-renew và hoàn tiền
+### 5.3. Expiration, Auto-Renew, and Refunds
 
-Subscription có **ngày hết hạn**: việc dừng/giải phóng và khôi phục tài nguyên khi quá hạn phụ thuộc sản phẩm. Với ECS, tài liệu mô tả instance có thể bị dừng khi hết hạn rồi bị thu hồi sau thời gian xử lý không gia hạn. Không dựa vào giả định “hết hạn vẫn chạy miễn phí”. Kiểm tra:
+A subscription has an **expiration date**: resource suspension/release and recovery upon expiration depend on the product. For ECS, documentation states an instance may be stopped upon expiration and then reclaimed after an unrenewed grace/handling period. Do not assume "expired instances keep running for free." Check:
 
-1. Tính phí là theo **calendar month**, không mặc định 30 ngày.
-2. Có bật auto-renew không, tài khoản đủ balance/phương thức thanh toán không?
-3. Mốc hết hạn có sát kỳ kinh doanh/holiday/DR window không?
-4. Nếu cần downgrade/unsubscribe, có được refund theo chính sách sản phẩm không và có mất phí?
-5. Khi đổi sang PAYG, resource nào chuyển theo và resource nào giữ billing cũ?
-6. Nếu hết hạn/không gia hạn, **khả năng phục hồi dữ liệu** và lưu trữ retention ra sao?
+1. Billing is based on **calendar months**, not a default 30 days.
+2. Is auto-renew enabled, and does the account have sufficient balance/valid payment method?
+3. Does the expiration date fall near a business peak, holiday, or DR window?
+4. If a downgrade or unsubscription is needed, is a refund available under product policy, and are there fees?
+5. When converting to PAYG, which resources convert along with it and which retain their old billing?
+6. Upon expiration/non-renewal, what are the **data recovery capabilities** and storage retention rules?
 
-**Trả trước không phải khoản tiền hoàn lại 100% khi ngừng dùng sớm**. Mọi đề xuất subscription dài hạn cần điều khoản và kịch bản chấm dứt cụ thể.
+**Prepayment is not a 100% refundable deposit if you stop using it early.** Every long-term subscription proposal needs explicit terms and termination scenarios.
 
-## 6. Spot instance: giảm giá mạnh bằng việc chấp nhận mất capacity
+## 6. Spot Instance: Steep Discounts by Accepting Capacity Loss
 
-**Spot** là loại ECS PAYG dùng nguồn lực dư thừa, giá thay đổi theo cung cầu và có thể bị Alibaba Cloud **reclaim** khi không còn capacity hoặc điều kiện giá vượt bid. Giá giảm có thể đáng kể (tài liệu có mô tả mức tối đa lên tới 90% so với PAYG), nhưng **không được dùng tỷ lệ đó để lập ngân sách chắc chắn**.
+**Spot** is a type of ECS PAYG that uses spare capacity; its price fluctuates with supply and demand, and Alibaba Cloud can **reclaim** it when capacity runs out or the market price exceeds your bid. Discounts can be substantial (documentation mentions up to 90% off PAYG), but **you must never use that maximum percentage for guaranteed budgeting**.
 
-| Phù hợp | Không nên dùng đơn độc |
+| Suitable | Should Not Be Used Alone |
 |---|---|
-| Batch tạo thumbnail, chuyển file OSS, ETL có checkpoint | RDS primary/DB chứa dữ liệu độc nhất |
-| CI build runner ephemeral, container image builds có retry | Một API Java duy nhất không thể mất phiên |
-| Worker RocketMQ/Kafka-like queue có idempotency và retry | Job tài chính không checkpoint được |
-| Stateless ACK node pool có baseline On-Demand | Control-plane hoặc critical service thiếu fallback |
-| Parallel map/reduce, inference batch không cần SLA chặt | Workload đòi guaranteed capacity |
+| Batch thumbnail generation, OSS file transfers, ETL with checkpoints | Primary RDS/DB holding unique data |
+| Ephemeral CI build runners, retryable container image builds | A single Java API that cannot lose sessions |
+| RocketMQ/Kafka-like queue workers with idempotency and retries | Financial jobs that cannot checkpoint |
+| Stateless ACK node pools with an On-Demand baseline | Control plane or critical services lacking fallback |
+| Parallel map/reduce, batch inference without strict SLA | Workloads requiring guaranteed capacity |
 
-Spot cần **interruption handling**: drain, preStop, checkpoint, job queue ack đúng thời điểm, idempotency, lưu output ở OSS/RDS thay vì local disk. Trong ACK, autoscaling cần bổ sung PAYG node pool baseline để không rơi hết capacity nếu Spot được thu hồi đồng thời.
+Spot requires **interruption handling**: drain, preStop, checkpointing, timely job queue acknowledgments, idempotency, and saving outputs to OSS/RDS rather than local disks. In ACK, autoscaling needs a PAYG baseline node pool so capacity does not drop to zero if Spot instances are reclaimed simultaneously.
 
-**Spot không được phủ bởi ECS Savings Plan hoặc RI** theo tài liệu billing hiện hành. Không hứa tiết kiệm kép bằng hai discount trên cùng Spot compute.
+**Spot is not covered by ECS Savings Plans or RIs** under current billing documentation. Do not promise double savings from two discounts on the same Spot compute.
 
-## 7. Savings Plan: cam kết chi tiêu mỗi giờ, không giữ chỗ ECS
+## 7. Savings Plan: Hourly Spend Commitment, Not an ECS Reservation
 
-Theo Alibaba Cloud ECS Savings Plans (cập nhật 30/10/2026), một **Savings Plan** áp giảm giá cho **ECS/ECI pay-as-you-go đủ điều kiện, không bao gồm Spot**, với **cam kết chi tiêu theo USD/giờ** trong **1 hoặc 3 năm**. Người mua có thể có tùy chọn all upfront/partial/no upfront theo sản phẩm/tài khoản. Kỳ hạn vẫn phát sinh cam kết dù không có ECS/ECI nào sử dụng.
+According to Alibaba Cloud ECS Savings Plans documentation (updated 30/10/2026), a **Savings Plan** applies discounts to **eligible ECS/ECI pay-as-you-go usage, excluding Spot**, in exchange for an **hourly spend commitment in USD/hour** for **1 or 3 years**. Buyers may have all-upfront, partial-upfront, or no-upfront options depending on the product/account. The commitment continues to incur charges during the term even when no ECS/ECI instances are running.
 
-**Điểm quan trọng:**
-- Savings Plan **không cấp máy ảo**, không giữ capacity của một Zone.
-- PAYG instance vẫn được tạo, resize, release hoặc chạy autoscaling bình thường.
-- Trong mỗi giờ, plan khấu trừ **discounted eligible spend** đến mức hourly commitment; phần usage vượt commitment được tính theo PAYG hoặc cơ chế ưu đãi khác hợp lệ.
-- Nếu usage thấp hơn commitment, vẫn trả **đủ hourly commitment**; phần chưa dùng của giờ đó không tự trở thành “credit” chuyển sang giờ sau.
-- Có quy tắc match Region, instance family, OS, loại phí và ưu tiên sử dụng; kiểm tra phần **Eligible items / Offset Rules** trước khi mua.
+**Key points:**
+- A Savings Plan **does not provision VMs** or reserve capacity in a Zone.
+- PAYG instances are still created, resized, released, or autoscaled as usual.
+- Each hour, the plan offsets **discounted eligible spend** up to the hourly commitment; usage above the commitment is billed at PAYG or other valid discount rates.
+- If usage is lower than the commitment, you still pay the **full hourly commitment**; the unused portion of that hour does not become a "credit" rolled over to the next hour.
+- Matching rules apply for Region, instance family, OS, charge type, and deduction priority; check the **Eligible items / Offset Rules** section before purchasing.
 
-### 7.1. Hai loại Savings Plans
+### 7.1. Two Types of Savings Plans
 
-| Loại | Độ linh hoạt | Khi nào chọn |
+| Type | Flexibility | When to Choose |
 |---|---|---|
-| **ECS Compute Savings Plan** | Gắn với một **instance family và Region** theo điều kiện sản phẩm, thường cho discount tốt hơn | Baseline ổn định trong cùng family/Region |
-| **General-purpose Savings Plan** | Phạm vi **rộng hơn qua Regions/families/OS**, theo danh mục đủ điều kiện | Workload thay instance family, mở nhiều Region, dịch chuyển công suất |
+| **ECS Compute Savings Plan** | Tied to an **instance family and Region** per product terms; typically offers a better discount | Stable baseline within the same family/Region |
+| **General-purpose Savings Plan** | **Broader** scope across Regions/families/OSs per eligible list | Workloads changing instance families, expanding across Regions, shifting capacity |
 
-Đừng hiểu “general-purpose” là giảm giá mọi dịch vụ Alibaba Cloud. Tài liệu savings plan ECS xác định chủ yếu **ECS và ECI PAYG** và liệt kê những billable items hỗ trợ cụ thể; **RDS, OSS, NAT, ALB** không tự được khấu trừ bởi ECS Savings Plan.
+Do not interpret "general-purpose" as discounting every Alibaba Cloud service. ECS savings plan documentation primarily specifies **ECS and ECI PAYG** and lists specific supported billable items; **RDS, OSS, NAT, and ALB** are not automatically offset by an ECS Savings Plan.
 
-### 7.2. Chi trả upfront khác số tiền cam kết
+### 7.2. Upfront Payment Differs from Committed Spend
 
-- **Hourly spend commitment** là mức tiền plan phải tiêu mỗi giờ cho tới hết kỳ.
-- **Payment option** quyết định trả trước nhiều/ít và phần thanh toán theo kỳ.
-- **Actual usage coverage** là tổng các charge đủ điều kiện được plan khấu trừ.
-- **Uncovered usage** tiếp tục tính theo PAYG hoặc discount được hỗ trợ.
-- **Unused commitment** là chi phí cơ hội/lãng phí nếu mua vượt baseline.
+- **Hourly spend commitment** is the amount the plan must spend each hour until the end of the term.
+- **Payment option** determines how much is paid upfront versus periodically.
+- **Actual usage coverage** is the total eligible charges offset by the plan.
+- **Uncovered usage** continues to be billed at PAYG or supported discounts.
+- **Unused commitment** is opportunity cost/waste if purchased above the baseline.
 
-Nếu chọn 3 năm chỉ vì đơn giá hiệu quả cao hơn mà workload có thể kết thúc sau 6 tháng, rủi ro lãng phí có thể lớn hơn phần giảm giá.
+If you choose a 3-year term solely for a higher effective discount rate while the workload might end in 6 months, the waste risk can exceed the discount savings.
 
-### 7.3. Savings Plan không giải quyết availability
+### 7.3. A Savings Plan Does Not Solve Availability
 
-Khi một Alibaba Cloud AZ hết capacity, Savings Plan vẫn có thể tiếp tục tính commitment dù bạn không tạo được instance matching. Nhu cầu **đặt trước capacity** là bài toán khác, cần xem subscription/Capacity Reservation/Zonal RI theo sản phẩm — đừng chỉ mua Savings Plan để bảo đảm chỗ chạy cho workload quan trọng.
+When an Alibaba Cloud AZ runs out of capacity, a Savings Plan can still keep charging its commitment even though you cannot launch matching instances. **Capacity reservation** is a separate problem requiring subscription/Capacity Reservation/Zonal RI per product rules—do not buy a Savings Plan alone to guarantee runtime capacity for critical workloads.
 
-## 8. Reserved Instance (RI): ưu đãi compute PAYG theo quy tắc khớp
+## 8. Reserved Instance (RI): PAYG Compute Discounts by Matching Rules
 
-**Reserved Instance** trong hệ ECS là một **cơ chế khấu trừ hóa đơn cho instance PAYG khớp thuộc tính**, không phải một ECS instance thực. RI có kỳ hạn và phương thức thanh toán all upfront/partial/no upfront theo điều kiện hỗ trợ; chi phí RI vẫn phát sinh dù không có instance matching.
+A **Reserved Instance** in the ECS ecosystem is a **billing discount mechanism for matching PAYG instances**, not an actual ECS instance. RIs have a term and all-upfront/partial-upfront/no-upfront payment options as supported; RI charges still apply even without matching instances.
 
-| Tiêu chí | **Regional RI** | **Zonal RI** |
+| Criterion | **Regional RI** | **Zonal RI** |
 |---|---|---|
-| Phạm vi | Theo Region, có linh hoạt Zone và instance size trong family phù hợp | Theo Region + **Availability Zone + instance type** cụ thể |
-| Đặt trước capacity | **Không** | **Có** theo mô tả sản phẩm |
-| Giảm bill PAYG | Có khi match | Có khi match |
-| Đổi workload | Linh hoạt hơn trong Region/family | Hẹp hơn, có rủi ro khớp sai |
-| Hợp cho | Workload ổn định theo family nhưng chuyển AZ | Critical workload cần bảo đảm capacity tại một AZ |
+| Scope | By Region, with Zone and instance size flexibility within the matching family | By Region + specific **Availability Zone + instance type** |
+| Capacity reservation | **No** | **Yes**, per product description |
+| PAYG bill discount | Yes, when matched | Yes, when matched |
+| Workload changes | More flexible within Region/family | Narrower, mismatch risk |
+| Best for | Stable workloads by family that shift AZs | Critical workloads needing guaranteed capacity in one AZ |
 
-Alibaba Cloud khuyến nghị trong tài liệu 2026 **xem Savings Plans trước RI** vì tính linh hoạt. Tuy nhiên **Zonal RI** vẫn có lý do nếu yêu cầu capacity reservation. Cần kiểm tra điều kiện cụ thể của loại ECS/Zone, ratio matching và rights; RI không khấu trừ Spot và thông thường chủ yếu tính phần **compute**, không giảm tất cả disk/network.
+Alibaba Cloud recommends in 2026 documentation **considering Savings Plans before RIs** due to flexibility. However, **Zonal RIs** still make sense when capacity reservation is required. Check specific ECS/Zone eligibility, normalization ratio matching, and rights; RIs do not offset Spot and typically apply primarily to **compute**, not discounting all disks/networking.
 
-### 8.1. RI không miễn phí nếu không sử dụng
+### 8.1. RIs Are Not Free If Unused
 
-Một tổ chức mua RI ở Region A, sau đó chuyển dịch vụ Java sang Region B sẽ không tự mang quyền lợi RI Regional A theo. Nếu thay instance family không còn match thì chi phí PAYG mới có thể tăng trong khi RI cũ tiếp tục tính. Trước mọi refactor/migration compute, kiểm tra bảng **RI utilization/coverage**.
+An organization that buys an RI in Region A and later moves its Java service to Region B does not automatically carry Regional A RI benefits over. If an instance family change breaks matching, new PAYG costs rise while the old RI keeps billing. Before any compute refactor/migration, check the **RI utilization/coverage** table.
 
-### 8.2. Sự khác nhau giữa RI và capacity reservation
+### 8.2. Difference Between RI and Capacity Reservation
 
-Một **capacity reservation** đặt trước khả năng cấp tài nguyên theo mô hình được hỗ trợ; một **Savings Plan** chỉ đặt trước chi tiêu và giảm bill. **Zonal RI** kết hợp một phần đặc tính khấu trừ và giữ capacity. Không đồng nhất với “cứ trả trước PAYG thì Alibaba phải cấp được GPU bất kỳ Region nào”.
+A **capacity reservation** reserves the ability to provision resources under supported models; a **Savings Plan** only commits spend and discounts bills. A **Zonal RI** combines some discount attributes with capacity reservation. Do not equate this with "prepaying PAYG means Alibaba must guarantee GPU availability in any Region."
 
-## 9. Resource Plan, SCU và data transfer plans
+## 9. Resource Plans, SCUs, and Data Transfer Plans
 
-Không phải mọi thứ đều nên mua theo instance/month. **Resource plan** là trả trước **quyền khấu trừ lượng tiêu thụ** của một billable item, ví dụ OSS storage theo class hoặc Internet outbound traffic.
+Not everything should be bought per instance/month. A **Resource plan** prepays for the **deduction rights of consumed volume** on a billable item, such as OSS storage by class or Internet outbound traffic.
 
-### 9.1. OSS resource plans
+### 9.1. OSS Resource Plans
 
-Theo OSS Billing Overview 2026, OSS mặc định **PAYG**, có thể mua resource plan cho một số billable items thường gặp:
+Per the 2026 OSS Billing Overview, OSS defaults to **PAYG**, and resource plans can be purchased for common billable items:
 
-| Loại plan | Có thể khấu trừ | Không tự khấu trừ |
+| Plan Type | Can Offset | Does Not Automatically Offset |
 |---|---|---|
-| OSS Standard LRS storage plan | Storage capacity **Standard LRS** đủ điều kiện | ZRS/IA/Archive hoặc request/public outbound nếu không đúng plan |
-| OSS Standard ZRS storage plan | Storage capacity **Standard ZRS** đủ điều kiện | LRS nếu không trùng loại |
-| Outbound Internet data transfer plan | Public Internet outbound traffic đủ điều kiện | OSS cross-region replication traffic và origin traffic không được hỗ trợ |
-| Một số class-specific plans | IA/Archive/Cold Archive theo quy tắc riêng | Không tự áp lên mọi storage class |
-| Storage Capacity Unit (SCU) | Các storage capacity items được SCU hỗ trợ, có thể gồm nhiều dịch vụ | Requests/traffic hoặc items ngoài scope |
+| OSS Standard LRS storage plan | Eligible **Standard LRS** storage capacity | ZRS/IA/Archive or requests/public outbound unless matched by the plan |
+| OSS Standard ZRS storage plan | Eligible **Standard ZRS** storage capacity | LRS if redundancy type differs |
+| Outbound Internet data transfer plan | Eligible public Internet outbound traffic | OSS cross-region replication traffic and unsupported origin traffic |
+| Some class-specific plans | IA/Archive/Cold Archive per specific rules | Does not automatically apply across all storage classes |
+| Storage Capacity Unit (SCU) | SCU-supported storage capacity items, potentially across services | Requests/traffic or out-of-scope items |
 
-Một bucket OSS không phải “subscription bucket” chỉ vì mua plan. Bucket vẫn tồn tại và sinh usage; hệ thống billing **ưu tiên trừ quota plan phù hợp**, phần vượt quota bị tính PAYG; sau khi plan hết hạn thường quay về PAYG.
+An OSS bucket does not become a "subscription bucket" just because a plan is purchased. The bucket still exists and generates usage; the billing system **prioritizes deducting matching plan quota**, with excess usage billed at PAYG; after the plan expires, billing typically reverts to PAYG.
 
-### 9.2. Mismatch plan gây lãng phí thật
+### 9.2. Plan Mismatches Cause Real Waste
 
-Ví dụ:
-- Bucket thực dùng Standard **ZRS** nhưng mua plan Standard **LRS**: plan không offset phần ZRS.
-- Workload tạo 5 triệu requests nhưng chỉ mua storage plan: request fees vẫn là PAYG.
-- Copy OSS giữa Regions: **cross-region replication traffic** không được một outbound Internet plan tự giảm giá.
-- Mua quota lớn chỉ vì một tháng Black Friday: tháng còn lại có thể không sử dụng hết.
+Examples:
+- Bucket actually uses Standard **ZRS** while a Standard **LRS** plan was purchased: the plan does not offset ZRS.
+- Workload generates 5 million requests while only a storage plan was purchased: request fees remain PAYG.
+- Copying OSS across Regions: **cross-region replication traffic** is not automatically discounted by an outbound Internet plan.
+- Buying a huge quota just for one Black Friday month: remaining months may go underutilized.
 
-Trước khi mua, xem **Region, redundancy type, storage class, billing item, thời hạn, quota refresh frequency** và cách khấu trừ thể hiện trên billing statement. Không dùng một plan cho nhiều loại item nếu tài liệu không nói có thể.
+Before purchasing, inspect **Region, redundancy type, storage class, billing item, term, quota refresh frequency**, and how deductions appear on the billing statement. Do not assume one plan covers multiple item types unless documentation states so.
 
-### 9.3. Ví dụ quota storage
+### 9.3. Storage Quota Example
 
-Giả sử storage plan **500 GiB-month equivalent** theo kỳ được công bố, trong tháng dữ liệu đủ điều kiện tương đương **300 GiB-month**:
+Suppose a storage plan provides **500 GiB-month equivalent** per published cycle, and eligible usage during the month equals **300 GiB-month**:
 
-- 300 được offset theo cơ chế của plan.
-- 200 GiB-month equivalent **không được sử dụng** trong kỳ (theo cách đo plan).
-- Plan vẫn đã được mua; phần không dùng **không hoàn tiền theo giả định** khi chưa có điều khoản tương ứng.
+- 300 is offset per the plan's mechanism.
+- 200 GiB-month equivalent goes **unused** during that period (per the plan's measurement).
+- The plan was already purchased; unused quota is **not refunded by default** without applicable terms.
 
-Nếu tháng sau usage tương đương 600 GiB-month thì:
-- 500 được offset nếu còn đầy đủ quota ở chu kỳ đó.
-- 100 còn lại **PAYG**, cộng mọi request/traffic và dịch vụ ngoài scope.
+If usage the following month equals 600 GiB-month:
+- 500 is offset if full quota is available for that cycle.
+- The remaining 100 is **PAYG**, plus all requests/traffic and out-of-scope services.
 
-**Chú ý:** Storage plans có đơn vị/chu kỳ trừ quota khác nhau tùy class, có loại quota theo GiB mỗi giờ và package có tổng quota. Bài toán minh họa bằng GiB-month chỉ là công cụ ước lượng; phải quy đổi theo **quy tắc trừ phí thực của plan** trước khi đặt mua.
+**Note:** Storage plans vary in deduction units/cycles by class—some deduct hourly by GiB, while others have a total package quota. Illustrating with GiB-month is only an estimation tool; always convert according to the **plan's actual deduction rules** before ordering.
 
-### 9.4. Data Transfer Plan và SCU
+### 9.4. Data Transfer Plans and SCUs
 
-- **Data Transfer Plan** của các dịch vụ mạng có scope và thời hạn riêng; đừng suy từ tên chung rằng nó giảm mọi phí cross-region, NAT CU hoặc CDN.
-- **Storage Capacity Unit (SCU)** là đơn vị khấu trừ các chi phí storage thuộc danh mục hỗ trợ. Xem đúng loại cloud disk, snapshot, NAS, OSS và conversion factors, không coi SCU là một disk.
-- Từng plan/SCU có thể áp ưu tiên trừ trước các discount plans khác. Nếu cùng item được nhiều công cụ khấu trừ, phải kiểm tra **thứ tự chính thức** thay vì cộng phần trăm discount một cách độc lập.
+- **Data Transfer Plans** for networking services have specific scopes and terms; do not infer from the general name that they reduce all cross-region, NAT CU, or CDN fees.
+- **Storage Capacity Unit (SCU)** is a deduction unit for storage costs in a supported list. Check exact cloud disk types, snapshots, NAS, OSS, and conversion factors; do not treat an SCU as a disk itself.
+- Each plan/SCU may have deduction priority over other discount plans. If multiple deduction instruments apply to the same item, check the **official priority order** rather than adding discount percentages independently.
 
-## 10. Thứ tự khấu trừ và tránh “discount stacking” ảo
+## 10. Deduction Order and Avoiding Illusionary "Discount Stacking"
 
-Theo trang **Eligible resources and deduction rules of savings plans** của Alibaba Cloud 2026, thứ tự ưu tiên tổng quát với compute/storage eligible items có thể là:
+According to Alibaba Cloud's 2026 **Eligible resources and deduction rules of savings plans** page, the general priority order for eligible compute/storage items may be:
 
-1. **Reserved Instances và Storage Capacity Units** (theo item tương ứng).
+1. **Reserved Instances and Storage Capacity Units** (for corresponding items).
 2. **ECS Compute Savings Plans**.
 3. **General-purpose Savings Plans**.
 4. **Coupons**.
 
-Có các quy tắc bổ sung cho nhiều savings plans (ngày hết hạn/thời gian mua), product items và billing cycle. Khi plan này đã offset phí hợp lệ, plan khác không phải tự giảm thêm một tỉ lệ lên **cùng một khoản phí**. Những thay đổi offset rules có thể ảnh hưởng hóa đơn đang xử lý.
+Additional rules apply across multiple savings plans (expiration date/purchase time), product items, and billing cycles. Once one plan offsets a valid charge, another plan does not necessarily apply an extra percentage discount on **that exact same charge**. Changes to offset rules can affect bills currently being processed.
 
-Ví dụ câu quảng cáo “RI giảm 30%, Savings Plan giảm 20%, coupon giảm 10% nên được giảm tổng 60%” **không hợp lệ** nếu chưa hiểu đối tượng, thứ tự và mức giá được dùng để khấu trừ.
+For example, the pitch "30% off from RI, 20% off from Savings Plan, 10% off from coupon equals 60% total discount" is **invalid** without understanding target items, priority order, and the base prices used for deduction.
 
-### 10.1. Cách điều tra một khoản không được giảm
+### 10.1. How to Investigate an Undiscounted Charge
 
-- Charge nằm ở **product/billable item** nào?
-- Có phải PAYG compute ECS/ECI đủ điều kiện hay đang là Subscription/Spot?
-- Có đúng **Region, family, OS, charge type**, billing account không?
-- RI/SCU có dùng hết trước đó không?
-- Savings Plan đã đạt hourly commitment không?
-- Mỗi plan có đang active và đúng payment/term/offset settings không?
-- Charge đã phát sinh **trước khi mua** hay ngoài thời gian effective?
-- Có delay hạch toán, chưa lên Cost Analysis nhưng đã lên bill detail không?
+- Which **product/billable item** does the charge belong to?
+- Is it eligible ECS/ECI PAYG compute, or is it Subscription/Spot?
+- Do the **Region, family, OS, charge type**, and billing account match?
+- Was the RI/SCU already exhausted earlier?
+- Has the Savings Plan reached its hourly commitment?
+- Is each plan active with the right payment/term/offset settings?
+- Did the charge occur **before purchase** or outside the effective period?
+- Is there an accounting delay where it has not appeared in Cost Analysis yet, though it is in bill details?
 
-Kết luận bằng bill line items và plan usage report, không chỉ dựa vào tổng tiền thanh toán mỗi ngày.
+Conclude using bill line items and the plan usage report, not just daily total payments.
 
-## 11. Quyết định chi phí dựa trên đường nhu cầu theo thời gian
+## 11. Cost Decisions Based on the Demand Curve Over Time
 
 ~~~mermaid
 flowchart TD
-    W["Đo workload ít nhất một chu kỳ đại diện"] --> SEG["Tách baseline / peaks / batch / stateful"]
-    SEG --> C1{"Có chạy liên tục và ít thay cấu hình?"}
-    C1 -->|"Có"| SUB["So Subscription vs Savings Plan/RI vs PAYG"]
-    C1 -->|"Không"| PAYG["PAYG / Serverless / scheduled shutdown"]
-    SEG --> BATCH{"Có chấp nhận interruption/checkpoint?"}
-    BATCH -->|"Có"| SPOT["Spot cho phần burst/batch, có fallback"]
-    BATCH -->|"Không"| GUAR["PAYG baseline / capacity protection"]
-    SEG --> STORAGE["OSS/Disk/Traffic usage theo billing item"]
-    STORAGE --> PACK["Resource plan/SCU khi matching và đủ dùng"]
-    SUB --> FIN["Tính breakeven, cash flow, commitment risk"]
+    W["Measure workload for at least one representative cycle"] --> SEG["Separate baseline / peaks / batch / stateful"]
+    SEG --> C1{"Runs continuously with few config changes?"}
+    C1 -->|"Yes"| SUB["Compare Subscription vs Savings Plan/RI vs PAYG"]
+    C1 -->|"No"| PAYG["PAYG / Serverless / scheduled shutdown"]
+    SEG --> BATCH{"Can tolerate interruption/checkpoint?"}
+    BATCH -->|"Yes"| SPOT["Spot for burst/batch portion, with fallback"]
+    BATCH -->|"No"| GUAR["PAYG baseline / capacity protection"]
+    SEG --> STORAGE["OSS/Disk/Traffic usage by billing item"]
+    STORAGE --> PACK["Resource plan/SCU when matching and fully utilized"]
+    SUB --> FIN["Calculate break-even, cash flow, commitment risk"]
     PAYG --> FIN
     SPOT --> FIN
     PACK --> FIN
     FIN --> BUY{"Owner + Finance + SRE approval"}
-    BUY --> MON["Theo dõi utilization/coverage/cost anomalies"]
+    BUY --> MON["Monitor utilization/coverage/cost anomalies"]
 ~~~
 
-Đường tải ứng dụng có thể chia thành:
+An application's load curve can be segmented into:
 
-- **Baseline:** 2 ECS API chạy 24/7 giữ SLA.
-- **Business-hour traffic:** 3 ECS workers chạy 8 giờ × 22 ngày.
-- **Peak:** autoscaling thêm 10 Pods/ECS trong vài giờ.
-- **Batch:** 30 workers chạy 2 giờ/ngày, có retry/checkpoint.
-- **Stateful:** RDS MySQL/Redis/OSS không thể stop tùy tiện.
-- **Managed fees:** ACK cluster, ALB LCU, NAT CU, SLS request/ingest và traffic.
+- **Baseline:** 2 ECS API instances running 24/7 to maintain SLA.
+- **Business-hour traffic:** 3 ECS workers running 8 hours × 22 days.
+- **Peak:** autoscaling up to 10 additional Pods/ECS instances for a few hours.
+- **Batch:** 30 workers running 2 hours/day with retry/checkpointing.
+- **Stateful:** RDS MySQL/Redis/OSS that cannot be stopped arbitrarily.
+- **Managed fees:** ACK cluster, ALB LCU, NAT CU, SLS ingest/requests, and traffic.
 
-**Chiến lược hỗn hợp** thường hiệu quả hơn áp một mô hình cho toàn account: baseline có cam kết phù hợp, autoscale giữ PAYG, Spot dành cho phần chịu được gián đoạn, storage/traffic mua resource plan theo nhu cầu thực.
+A **hybrid strategy** usually outperforms applying a single model across the whole account: baseline covered by an appropriate commitment, autoscale kept on PAYG, Spot for interruptible workloads, and resource plans for storage/traffic matching real demand.
 
-## 12. Mô hình tổng chi phí sở hữu (TCO) của ứng dụng Java
+## 12. Total Cost of Ownership (TCO) Model for a Java Application
 
-Chi phí “một ECS/tháng” không phải chi phí vận hành một hệ Spring Boot có HA và observability. Mô hình định tính:
+The cost of "one ECS/month" is not the operating cost of a Spring Boot system with HA and observability. Qualitative model:
 
 \[
 C_{\mathrm{system}} =
@@ -329,33 +329,33 @@ C_{\mathrm{observability}} + C_{\mathrm{backup}} +
 C_{\mathrm{operational}}
 \]
 
-Trong đó:
-- Compute gồm ECS instances/ECI/ACS theo phương thức tương ứng.
-- Storage gồm ECS disks, OSS objects/versions, NAS, snapshots, backups.
-- Database gồm RDS instance class, storage, proxy, read replicas, backup/IO extras.
-- Network gồm EIP outbound, NAT, ALB/CLB/NLB, cross-region traffic và gateway.
-- Managed gồm ACK Pro cluster fee, API gateway/queues/serverless, certificate services nếu dùng.
-- Observability gồm SLS log ingest/storage/query, ARMS/Prometheus tracing và CloudMonitor add-ons.
-- Security gồm WAF/Cloud Firewall/KMS/Secret Manager/Security Center theo edition.
-- Operational gồm thời gian đội ngũ, incident/DR drills, migration và cost of downtime.
+Where:
+- Compute includes ECS instances/ECI/ACS under their respective billing methods.
+- Storage includes ECS disks, OSS objects/versions, NAS, snapshots, and backups.
+- Database includes RDS instance class, storage, proxy, read replicas, and backup/IO extras.
+- Network includes EIP outbound, NAT, ALB/CLB/NLB, cross-region traffic, and gateways.
+- Managed includes ACK Pro cluster fees, API gateways/queues/serverless, and certificate services if used.
+- Observability includes SLS log ingest/storage/query, ARMS/Prometheus tracing, and CloudMonitor add-ons.
+- Security includes WAF/Cloud Firewall/KMS/Secrets Manager/Security Center by edition.
+- Operational includes team time, incident/DR drills, migration, and cost of downtime.
 
-Không phải mục nào cũng tính phí trong mọi kiến trúc; **liệt kê những dịch vụ thực sự dùng và chọn đơn giá chính thức theo Region**. Việc giảm 30% giá compute có thể chỉ giảm 10% tổng hệ thống nếu network/DB chiếm phần lớn hóa đơn.
+Not every category applies in every architecture; **list the services actually used and select official unit prices by Region**. Cutting compute costs by 30% might only reduce the total system bill by 10% if networking/DB dominate the invoice.
 
-### 12.1. Mô hình chi phí theo billable item
+### 12.1. Cost Model by Billable Item
 
-| Dịch vụ | Đơn vị cần lấy từ hóa đơn | Thay đổi khi scale | Kế hoạch ưu đãi có thể xem |
+| Service | Units to Extract from Bill | Scales With | Discount Plans to Evaluate |
 |---|---|---|---|
-| ECS API | vCPU/RAM instance-hours, image/disk | Số node × thời gian | Subscription/Savings Plan/RI/Spot |
-| ACK Pro | Cluster-hours + ECS/ECI/ACS node charges | Số cluster và node/pod-hours | Cluster management resource package khi hỗ trợ, compute plans riêng |
-| RDS | Instance/RCU-hour, storage GiB, backup/IO | DB load, replica count, storage | Subscription/PAYG/serverless theo engine |
-| OSS | GiB-duration, requests, outbound GiB, class | Dung lượng, objects, traffic | Storage/traffic plan, SCU theo phạm vi |
-| ALB/NAT/EIP | LCU/CU/instance-hours, bandwidth/traffic | Requests/connections/bytes | Theo billing riêng; không áp ECS Savings Plan bừa |
-| SLS/ARMS | Ingest, storage, query/trace, agents | Log volume, sampling, retention | Theo pricing/edition riêng |
-| Backup | Snapshot/backup GiB, cross-region transfer | Retention và data churn | Storage plans khi đúng product/item |
+| ECS API | vCPU/RAM instance-hours, image/disk | Node count × duration | Subscription/Savings Plan/RI/Spot |
+| ACK Pro | Cluster-hours + ECS/ECI/ACS node charges | Cluster count and node/pod-hours | Cluster management resource package if supported; compute plans separately |
+| RDS | Instance/RCU-hour, storage GiB, backup/IO | DB load, replica count, storage | Subscription/PAYG/serverless by engine |
+| OSS | GiB-duration, requests, outbound GiB, class | Capacity, objects, traffic | Storage/traffic plans, SCU per scope |
+| ALB/NAT/EIP | LCU/CU/instance-hours, bandwidth/traffic | Requests/connections/bytes | Per separate billing; do not blindly apply ECS Savings Plan |
+| SLS/ARMS | Ingest, storage, query/trace, agents | Log volume, sampling, retention | Per separate pricing/edition |
+| Backup | Snapshot/backup GiB, cross-region transfer | Retention and data churn | Storage plans when matching exact product/item |
 
-## 13. Tính điểm hòa vốn subscription so với PAYG
+## 13. Calculating Subscription vs. PAYG Break-Even
 
-Giả sử cùng một cấu hình ECS, **chỉ tính compute**, giá PAYG là \(p\) USD/giờ, subscription tương đương \(S\) USD/tháng. Nếu PAYG compute chỉ bị tính tiền trong \(H\) giờ thật nhờ **release/scheduling/economical mode hợp lệ**:
+Assume the exact same ECS configuration, **compute only**, with PAYG price \(p\) USD/hour and equivalent subscription \(S\) USD/month. If PAYG compute is only billed for \(H\) actual hours via **valid release/scheduling/economical mode**:
 
 \[
 C_{\mathrm{PAYG}}=p\times H
@@ -363,68 +363,68 @@ C_{\mathrm{PAYG}}=p\times H
 C_{\mathrm{subscription}}=S
 \]
 
-Điểm hòa vốn lý thuyết:
+Theoretical break-even point:
 
 \[
 H_{\mathrm{break-even}}=\frac{S}{p}
 \]
 
-### 13.1. Ví dụ số hoàn toàn giả định
+### 13.1. Purely Hypothetical Numerical Example
 
-Giả sử:
-- ECS PAYG compute: **0,12 USD/giờ**.
-- ECS subscription compute tương đương: **58 USD/tháng**.
-- Tháng so sánh giả định **730 giờ**.
-- Không có disk, EIP, paid image, VAT, giá đặc biệt, refund hoặc phí thay đổi cấu hình trong hai mức trên.
+Assume:
+- ECS PAYG compute: **USD 0.12/hour**.
+- Equivalent ECS subscription compute: **USD 58/month**.
+- Comparison month assumes **730 hours**.
+- Excludes disks, EIP, paid images, VAT, special pricing, refunds, or spec-change fees in both figures.
 
 \[
-H_{\mathrm{break-even}}=\frac{58}{0.12}\approx483.33\ \text{giờ/tháng}
+H_{\mathrm{break-even}}=\frac{58}{0.12}\approx483.33\ \text{hours/month}
 \]
 
-Tỷ lệ hoạt động hòa vốn \(483.33/730\approx66.2\%\).
+Break-even utilization ratio \(483.33/730\approx66.2\%\).
 
-| Kiểu chạy | Giờ PAYG tính tiền | PAYG compute (USD) | Subscription compute (USD) | Phương án rẻ hơn trong ví dụ |
+| Usage Pattern | Billed PAYG Hours | PAYG Compute (USD) | Subscription Compute (USD) | Cheaper Option in Example |
 |---|---:|---:|---:|---|
-| App luôn chạy | 730 | 87,60 | 58,00 | Subscription |
-| Worker chỉ 22 ngày × 8 giờ | 176 | 21,12 | 58,00 | PAYG nếu dừng tính compute hợp lệ |
-| Nhiệm vụ tạm 300 giờ | 300 | 36,00 | 58,00 | PAYG |
-| Gần hòa vốn | 483,33 | ≈58,00 | 58,00 | Tùy điều khoản và rủi ro |
-| Peak 600 giờ | 600 | 72,00 | 58,00 | Subscription về riêng compute |
+| Always-on app | 730 | 87.60 | 58.00 | Subscription |
+| Worker only 22 days × 8 hours | 176 | 21.12 | 58.00 | PAYG if compute billing validly stops |
+| Temporary task 300 hours | 300 | 36.00 | 58.00 | PAYG |
+| Near break-even | 483.33 | ≈58.00 | 58.00 | Depends on terms and risk |
+| Peak 600 hours | 600 | 72.00 | 58.00 | Subscription for compute alone |
 
-**Không áp công thức sai:** nếu worker 176 giờ `Running` nhưng 554 giờ còn lại bị **Stopped - standard**, ECS PAYG vẫn có thể bị tính compute gần **730 giờ**. Khi đó dùng 176 làm \(H\) là sai. Phải chọn phương thức stop/release thật và tính phí disk/EIP còn giữ.
+**Do not misapply the formula:** if the worker is `Running` for 176 hours but stays **`Stopped - standard`** for the remaining 554 hours, ECS PAYG can still bill compute for nearly **730 hours**. Using 176 as \(H\) in that case is wrong. You must choose a valid stop/release method and account for retained disk/EIP fees.
 
-### 13.2. Vì sao điểm hòa vốn thực tế khác?
+### 13.2. Why Real-World Break-Even Differs
 
-- Subscription có discount thay đổi theo thời hạn 1/3/12 tháng và chính sách.
-- Thanh toán upfront có **chi phí vốn/cash flow**, không chỉ đơn giá tháng.
-- PAYG dễ scale down và đổi instance family; subscription kém linh hoạt hơn.
-- Subscription đổi cấu hình hoặc hủy sớm có phí/refund rules.
-- Rủi ro restart/availability của economical mode có thể không chấp nhận.
-- Tài nguyên còn lại (disk, traffic, snapshot) không được khấu trừ cùng cách.
-- Số giờ trong tháng khác 730; dùng hourly actual theo bills và lịch thật.
+- Subscription discounts vary across 1/3/12-month terms and policies.
+- Upfront payment has **cost of capital/cash flow**, not just monthly unit price.
+- PAYG scales down and changes instance families easily; subscription is less flexible.
+- Modifying specs or canceling a subscription early involves fees/refund rules.
+- Restart/availability risks of economical mode may be unacceptable.
+- Residual resources (disks, traffic, snapshots) are not offset identically.
+- Actual hours in a month differ from 730; use actual hourly figures from bills and schedules.
 
-Do vậy, phép tính hòa vốn là **bộ lọc ban đầu**, chưa phải quyết định mua cuối cùng.
+Therefore, break-even math is an **initial filter**, not the final purchasing decision.
 
-## 14. Tính hiệu quả Savings Plan theo cam kết USD/giờ
+## 14. Calculating Savings Plan Effectiveness by USD/Hour Commitment
 
-**Mô hình đơn giản** để học, không thay thế engine tính bill của Alibaba Cloud:
+A **simplified model** for learning, not a replacement for Alibaba Cloud's billing engine:
 
-- Hai ECS PAYG chạy ổn định 24/7.
-- Một ECS thứ ba chỉ hoạt động trung bình 25% số giờ.
-- PAYG compute mỗi ECS là **0,12 USD/giờ**.
-- Giả định Savings Plan giảm phần compute phù hợp **20%**, tức effective price **0,096 USD/giờ** với cùng cấu hình (con số hoàn toàn giả định).
-- Mua hourly spend commitment **0,192 USD/giờ** để phủ đúng **hai ECS baseline** khi chúng hoạt động.
+- Two PAYG ECS instances run steadily 24/7.
+- A third ECS instance runs an average of 25% of hours.
+- PAYG compute per ECS is **USD 0.12/hour**.
+- Assume a Savings Plan discounts eligible compute by **20%**, giving an effective price of **USD 0.096/hour** for the same configuration (purely hypothetical numbers).
+- Purchase an hourly spend commitment of **USD 0.192/hour** to cover exactly **the two baseline ECS instances** while running.
 
-### 14.1. Không có Savings Plan
+### 14.1. Without a Savings Plan
 
 \[
 C_0 = 730\times(2+0.25)\times0.12
 =197.10\ \mathrm{USD}
 \]
 
-### 14.2. Có Savings Plan đủ khớp baseline
+### 14.2. With a Savings Plan Matched to Baseline
 
-Mức cam kết và overage PAYG trong giả định:
+Commitment and PAYG overage under the assumptions:
 
 \[
 C_{\mathrm{commit}}=730\times0.192=140.16
@@ -438,31 +438,31 @@ C_{\mathrm{extra}}=730\times0.25\times0.12=21.90
 C_{\mathrm{mixed}}=140.16+21.90=162.06\ \mathrm{USD}
 \]
 
-Phần tiết kiệm so với PAYG là **35,04 USD/tháng**, tức khoảng **17,78%** trong ví dụ. Đây **không phải mức giảm giá sản phẩm thực**: thực tế matching/deduction, upfront option, eligible billed items và phiên bản instance ảnh hưởng hóa đơn.
+Savings compared to PAYG are **USD 35.04/month**, or roughly **17.78%** in this example. This is **not an actual product discount rate**: real matching/deduction, upfront options, eligible billed items, and instance generations all affect the invoice.
 
-### 14.3. Commitment quá lớn gây lãng phí
+### 14.3. Overcommitting Causes Waste
 
-Nếu mua commitment để phủ ba ECS liên tục \(3\times0.096=0.288\) USD/giờ nhưng ECS thứ ba chỉ chạy 25% thời gian, tiền cam kết là:
+If you buy a commitment covering three continuous ECS instances \(3\times0.096=0.288\) USD/hour while the third ECS runs only 25% of the time, the commitment cost is:
 
 \[
 730\times0.288=210.24\ \mathrm{USD}
 \]
 
-Ngay cả không có overage compute, chi phí này **cao hơn PAYG 197,10 USD** của toàn bộ ví dụ. “Discount 20%” vẫn có thể khiến tổng tiền **tăng** do hourly commitment không được dùng đủ.
+Even without compute overage, this cost is **higher than the USD 197.10 PAYG total** in the example. A "20% discount" can still **increase** total spend due to unused hourly commitment.
 
-**Kết luận lựa chọn:** Ưu tiên mua commitment để phủ **nhu cầu PAYG đủ điều kiện ổn định ở mức thấp đáng tin**, sau đó giữ burst PAYG/Spot; chỉ tăng commitment sau khi có lịch sử sử dụng và dự báo bảo thủ.
+**Selection conclusion:** Prefer buying commitments to cover **reliably steady, low-end eligible PAYG demand**, keeping bursts on PAYG/Spot; increase commitments only after observing historical usage and conservative forecasts.
 
-## 15. Coverage, utilization, effective discount và waste
+## 15. Coverage, Utilization, Effective Discount, and Waste
 
-Đối với Savings Plan và RI, cần phân biệt:
+For Savings Plans and RIs, distinguish:
 
-- **Coverage:** bao nhiêu phần trăm eligible PAYG usage/bill được covered bởi plan.
-- **Utilization:** bao nhiêu phần trăm commitment/quyền RI đã thực sự sử dụng để offset các charges đủ điều kiện.
-- **Effective savings:** chênh lệch tổng hóa đơn thực của phương án có và không có commitment, đã xét all upfront/partial/payment.
-- **Waste:** portion commitment paid nhưng không matched/consumed, hoặc resource plan quota hết hạn.
-- **Uncovered cost:** phần usage PAYG vượt khả năng/scope plan.
+- **Coverage:** what percentage of eligible PAYG usage/spend is covered by the plan.
+- **Utilization:** what percentage of the purchased commitment/RI entitlement is actually used to offset eligible charges.
+- **Effective savings:** the difference in actual total bill between having and not having the commitment, accounting for all/partial-upfront payments.
+- **Waste:** the portion of commitment paid for but not matched/consumed, or expired resource plan quota.
+- **Uncovered cost:** PAYG usage exceeding plan capacity/scope.
 
-Công thức học thuật để đo:
+Conceptual measurement formulas:
 
 \[
 \mathrm{coverage} =
@@ -474,116 +474,116 @@ Công thức học thuật để đo:
 \frac{\mathrm{commitment\ used}}{\mathrm{commitment\ purchased}}
 \]
 
-**Chú ý:** Alibaba Cloud báo utilization/coverage theo thước đo riêng và chu kỳ billing, có thể dùng tiền ở discounted rate thay vì raw unit-hours. Không trộn numerator USD discounted với denominator USD on-demand rồi cho rằng tỷ lệ đúng. Dùng báo cáo chính thức **Savings Plan/Reserved Instance Usage and Coverage** làm nguồn cuối cùng.
+**Note:** Alibaba Cloud reports utilization/coverage using its own metrics and billing cycles, which may use discounted currency amounts rather than raw unit-hours. Do not mix a discounted USD numerator with an on-demand USD denominator and assume the ratio is accurate. Use the official **Savings Plan/Reserved Instance Usage and Coverage** reports as the final source of truth.
 
-### 15.1. Các mẫu số liệu cần báo
+### 15.1. Metric Patterns to Alert On
 
-| Chỉ số | Tín hiệu xấu | Hành động |
+| Metric | Warning Signal | Action |
 |---|---|---|
-| SP utilization | 50% trong nhiều tuần | Ngừng mua thêm, kiểm tra chuyển workloads/matching; xem hợp đồng |
-| SP coverage | 20% trong khi PAYG compute tăng mạnh | Đánh giá thêm cam kết **nếu baseline đủ ổn định** |
-| RI match rate | 0% sau đổi instance family/Zone | Kiểm tra rules/khả năng sửa RI hoặc thay workload phù hợp |
-| OSS plan usage | Plan Standard LRS còn dư, ZRS PAYG cao | Mismatch plan/bucket redundancy |
-| Subscription idle | ECS dùng CPU rất thấp nhưng trả 24/7 | Rightsize/đánh giá vòng đời; idle CPU chưa đủ để kết luận thừa capacity |
-| Spot interruption | Batch fails hoặc recovery cost cao | Tăng baseline PAYG, giảm spot ratio/đổi job design |
-| Network overage | NAT/ALB/data transfer vượt budget | Kiểm tra traffic path, cache, internal endpoints, throttle |
+| SP utilization | 50% for multiple weeks | Stop buying more, check workload shifting/matching; review contract |
+| SP coverage | 20% while PAYG compute rises sharply | Evaluate adding commitment **if baseline is stable enough** |
+| RI match rate | 0% after changing instance family/Zone | Check matching rules/RI modification options or align workloads |
+| OSS plan usage | Standard LRS plan has leftover quota, ZRS PAYG is high | Plan/bucket redundancy mismatch |
+| Subscription idle | ECS CPU is very low while paid 24/7 | Rightsize/evaluate lifecycle; idle CPU alone is insufficient to prove excess capacity |
+| Spot interruption | Batch fails or recovery cost is high | Increase PAYG baseline, lower spot ratio/redesign job |
+| Network overage | NAT/ALB/data transfer exceeds budget | Inspect traffic paths, caching, internal endpoints, throttling |
 
-Một plan với coverage cao nhưng utilization thấp vẫn có thể lãng phí; một plan utilization 100% nhưng coverage thấp có thể đang quá nhỏ hoặc workload burst thực sự không phù hợp cam kết.
+A plan with high coverage but low utilization can still be wasteful; a plan with 100% utilization but low coverage may be too small, or the burst workload is genuinely unsuitable for commitments.
 
-## 16. RDS: subscription, PAYG và serverless không giống ECS
+## 16. RDS: Subscription, PAYG, and Serverless Differ from ECS
 
-Theo RDS Billing Overview 2026, ApsaraDB RDS có **subscription, PAYG và serverless** theo engine/edition. Serverless tính theo **RDS Capacity Units (RCUs)** thực tế dùng và storage/billable items liên quan, không phải một VPS được mua 24/7 theo fixed instance type.
+Per the 2026 RDS Billing Overview, ApsaraDB RDS offers **subscription, PAYG, and serverless** depending on engine/edition. Serverless bills by actually consumed **RDS Capacity Units (RCUs)** and related storage/billable items, not like a fixed instance-type VPS purchased 24/7.
 
-### 16.1. So sánh RDS theo workload
+### 16.1. Comparing RDS by Workload
 
-| Nhu cầu | Phương án nên đánh giá | Lưu ý |
+| Need | Option to Evaluate | Notes |
 |---|---|---|
-| Database production ổn định 24/7 | Subscription hoặc PAYG theo chi phí dài hạn | Tính cả storage, backup, replicas, availability |
-| Integration test ngắn ngày | PAYG hoặc serverless hỗ trợ | Có thể vẫn tính storage/backup khi không có query |
-| Database tải dao động mạnh | Serverless phù hợp nếu engine hỗ trợ và performance đạt | RCU min/max, cold behavior, SLA và cấu hình |
-| Migration tạm/DR rehearsal | PAYG test DB instance có TTL | Kiểm tra quên release và backup retention |
-| DR standby | PAYG/subscription/serverless tùy RTO | Warm standby tốn tiền nhưng giúp phục hồi nhanh |
+| Steady 24/7 production database | Subscription or PAYG by long-term cost | Include storage, backups, replicas, availability |
+| Short-lived integration tests | PAYG or supported serverless | Storage/backups may still bill even with zero queries |
+| Highly fluctuating database load | Serverless if engine supports it and performance meets needs | Min/max RCUs, cold behavior, SLA, and configuration |
+| Temporary migration/DR rehearsal | PAYG test DB instance with TTL | Watch out for forgotten releases and backup retention |
+| DR standby | PAYG/subscription/serverless depending on RTO | Warm standby costs money but enables fast recovery |
 
-Chuyển billing method của RDS **không phải thao tác rename nhãn**: theo docs, có chuyển PAYG ↔ Subscription cho MySQL/SQL Server/PostgreSQL/MariaDB; PAYG ↔ Serverless có giới hạn engine (ví dụ MySQL được liệt kê trong bảng thời điểm 2026). Kiểm tra edition/charge type và trạng thái, backup trước khi thay cấu hình ảnh hưởng availability.
+Switching an RDS billing method **is not a label rename**: per documentation, PAYG ↔ Subscription conversion is supported for MySQL/SQL Server/PostgreSQL/MariaDB; PAYG ↔ Serverless has engine restrictions (e.g., MySQL listed in the 2026 matrix). Verify edition/charge type, status, and backups before making changes that affect availability.
 
-**Không mua ECS Savings Plan với kỳ vọng RDS compute giảm**. Hai sản phẩm có billing/discount programs khác nhau.
+**Do not buy an ECS Savings Plan expecting RDS compute costs to drop.** The two products have separate billing and discount programs.
 
-### 16.2. Không tiết kiệm bằng cách làm mất data
+### 16.2. Do Not Save Money by Losing Data
 
-RDS còn dữ liệu đơn hàng và backup retention yêu cầu nghiêm ngặt. Release instance PAYG để tránh phí không thể được tự động hóa nếu chưa có data owner approval, snapshot/backup đã restore-test và kế hoạch retention. Đưa resource vào Terraform `prevent_destroy` và cloud-side deletion protection khi hỗ trợ, cộng chính sách budget không tự xóa resources quan trọng.
+RDS holds order data and strict backup retention requirements. Releasing a PAYG instance to avoid charges cannot be automated without data-owner approval, restore-tested snapshots/backups, and a retention plan. Put resources under Terraform `prevent_destroy` and cloud-side deletion protection where supported, plus budget policies that never auto-delete critical resources.
 
-## 17. ACK/ECI/ACS và chi phí node pool
+## 17. ACK/ECI/ACS and Node Pool Costs
 
-Một ACK managed cluster có các billable items **tách biệt**:
+An ACK managed cluster has **separate** billable items:
 
-- **Cluster management fee:** theo loại ACK (tài liệu 2026 ghi ACK Pro có phí quản lý cluster; Basic/Dedicated khác cơ chế).
-- **ECS nodes:** mỗi node là ECS instance có billing method riêng.
-- **ECI virtual nodes/Pods và ACS:** theo giá của ECI/ACS và ưu đãi **riêng**, không suy ra mọi plan ECS đều phủ mọi dịch vụ container.
-- **SLB/ALB/NLB:** ingress/load balancer và API server endpoints.
+- **Cluster management fee:** by ACK type (2026 docs state ACK Pro has a cluster management fee; Basic/Dedicated have different mechanisms).
+- **ECS nodes:** each node is an ECS instance with its own billing method.
+- **ECI virtual nodes/Pods and ACS:** billed at ECI/ACS rates with **separate** discounts; do not assume every ECS plan covers all container services.
+- **SLB/ALB/NLB:** ingress/load balancers and API server endpoints.
 - **EIP/NAT Gateway:** outbound traffic, NAT CU, public bandwidth.
 - **Disks/NAS/OSS:** PV/PVC, container logs, registry artifacts.
-- **Observability:** ARMS/SLS/traces/metrics và monitoring agent nếu áp dụng.
+- **Observability:** ARMS/SLS/traces/metrics and monitoring agents where applicable.
 
-### 17.1. HPA không nhất thiết giảm tiền ECS ngay
+### 17.1. HPA Does Not Immediately Reduce ECS Spend
 
-Trong Kubernetes:
-- **Horizontal Pod Autoscaler (HPA)** tăng/giảm số Pod.
-- **Cluster Autoscaler/ESS** cần tăng/giảm node capacity khi Pod requests phù hợp.
-- Nếu HPA giảm Pod nhưng node pool **không scale down**, ECS nodes vẫn bị tính phí.
-- Node pool subscription không thể được xóa và hoàn tiền theo logic PAYG giản đơn khi traffic thấp.
-- Một số autoscaled ECS nodes mặc định sử dụng **PAYG**, có thể được Savings Plan/RI khấu trừ khi đủ điều kiện.
+In Kubernetes:
+- **Horizontal Pod Autoscaler (HPA)** scales Pod count up/down.
+- **Cluster Autoscaler/ESS** must scale node capacity up/down when Pod requests align.
+- If HPA scales down Pods but the node pool **does not scale down**, ECS nodes continue billing.
+- Subscription node pools cannot simply be deleted and refunded under simple PAYG logic during low traffic.
+- Some autoscaled ECS nodes default to **PAYG**, which can be offset by Savings Plans/RIs if eligible.
 
-Một thiết kế thực tế:
-- 2–3 baseline nodes chạy liên tục theo model tối ưu.
-- Autoscaling nodes PAYG cho các đợt tăng load.
-- Spot pool cho jobs tolerate interruption với taints/tolerations hoặc node selectors phù hợp.
-- HPA/VPA/node auto scaling đo CPU/memory/queue lag, không dựa vào cảm tính.
+A practical design:
+- 2–3 baseline nodes running continuously under the optimal model.
+- PAYG autoscaling nodes for load spikes.
+- Spot pool for interruption-tolerant jobs using appropriate taints/tolerations or node selectors.
+- HPA/VPA/node autoscaling driven by measured CPU/memory/queue lag, not guesswork.
 
-### 17.2. Unit economics cho workload Java
+### 17.2. Unit Economics for Java Workloads
 
-Tạo metrics:
-- **USD / 1.000 HTTP requests**.
-- **USD / 1.000 orders thành công**.
-- **USD / GiB object lưu trữ**.
+Create metrics:
+- **USD / 1,000 HTTP requests**.
+- **USD / 1,000 successful orders**.
+- **USD / GiB object stored**.
 - **USD / consumer event processed**.
 
-Ví dụ nếu chi phí ACK/ECS/ALB liên quan trong tháng là **1.000 USD giả định**, xử lý **2 triệu orders thành công**, compute-related unit cost là:
+For example, if relevant ACK/ECS/ALB costs in a month are a **hypothetical USD 1,000**, processing **2 million successful orders**, the compute-related unit cost is:
 
 \[
 \frac{1000}{2{,}000{,}000}\times1000
 =0.50\ \mathrm{USD / 1000\ orders}
 \]
 
-Không dùng unit cost này làm cost toàn hệ thống nếu chưa thêm RDS/OSS/requests/network/security/DR. Đặc biệt nếu số đơn giảm 50% nhưng commitment giữ nguyên, **unit cost tăng** dù nominal bill không đổi.
+Do not treat this unit cost as total system cost without adding RDS/OSS/requests/network/security/DR. Notably, if order volume drops 50% while commitments stay fixed, **unit cost rises** even if the nominal bill does not change.
 
-## 18. OSS, EIP, NAT, ALB: đừng bỏ qua phí ngoài compute
+## 18. OSS, EIP, NAT, ALB: Do Not Overlook Non-Compute Charges
 
-### 18.1. OSS là nhiều billable items, không chỉ dung lượng
+### 18.1. OSS Has Many Billable Items, Not Just Storage
 
-| Item | Ví dụ phát sinh | Biện pháp phù hợp |
+| Item | Occurrence Example | Appropriate Action |
 |---|---|---|
-| Storage capacity | Lưu object 1 TiB quanh năm | Chọn đúng LRS/ZRS và storage class, resource plan/SCU phù hợp |
-| Requests | Nhiều GET/LIST/PUT do ứng dụng Java | Cache, batch, access pattern, phù hợp API semantics |
-| Public outbound traffic | Người dùng download trực tiếp từ OSS | CDN/cache khi hiệu quả, tối ưu payload, outbound data plan tương ứng |
-| Cross-region traffic | CRR/DR copy objects | Chọn RPO/Region, tránh copy không cần thiết |
-| Temporary storage/retrieval | Restore archive hoặc convert class | Dự toán retrieval và minimum storage duration |
-| Replication/processing | Image processing/acceleration | Chỉ bật theo nghiệp vụ |
+| Storage capacity | Storing 1 TiB of objects year-round | Choose right LRS/ZRS and storage class, matching resource plan/SCU |
+| Requests | Frequent GET/LIST/PUT from Java app | Caching, batching, access patterns aligned with API semantics |
+| Public outbound traffic | Users downloading directly from OSS | CDN/cache when effective, payload optimization, matching outbound data plan |
+| Cross-region traffic | CRR/DR object copying | Choose appropriate RPO/Region, avoid unnecessary copying |
+| Temporary storage/retrieval | Archive restore or class conversion | Budget for retrieval and minimum storage duration |
+| Replication/processing | Image processing/acceleration | Enable only per business need |
 
-Lưu ý: Resource plan outbound Internet traffic **không tự offset cross-region replication traffic** theo OSS traffic billing docs. Đây là nguyên nhân phổ biến của “đã mua gói nhưng hóa đơn vẫn tăng”.
+Note: An outbound Internet traffic resource plan **does not automatically offset cross-region replication traffic** per OSS traffic billing docs. This is a common cause of "we bought a plan, yet the bill still went up."
 
-### 18.2. Network path thay đổi hóa đơn
+### 18.2. Network Paths Change the Bill
 
-- ECS có public IP khác với đi ra qua EIP/NAT.
-- NAT Gateway có instance/CU fees, và Internet egress có khoản tương ứng.
-- ALB/NLB/CLB có billing model theo instance/LCU/traffic/edition.
-- Cross-zone/cross-region/cross-border traffic có thể có line items.
-- Gọi OSS/RDS bằng **private/internal endpoints** có thể tối ưu đường truyền/latency và giảm một số loại traffic fee tùy Region và sản phẩm, nhưng **không suy ra tất cả traffic nội bộ đều miễn phí**.
+- ECS with a public IP differs from egressing via EIP/NAT.
+- NAT Gateway has instance/CU fees, and Internet egress carries corresponding charges.
+- ALB/NLB/CLB have billing models by instance/LCU/traffic/edition.
+- Cross-zone/cross-region/cross-border traffic can generate line items.
+- Calling OSS/RDS via **private/internal endpoints** can optimize routing/latency and reduce some traffic fees depending on Region and product, but **do not assume all internal traffic is free**.
 
-Chỉ thay PAYG sang subscription cho compute ECS không làm các network charge tự biến mất.
+Merely switching ECS compute from PAYG to subscription does not make network charges disappear.
 
-## 19. Chi phí thực tế theo vòng đời tài nguyên
+## 19. Real Costs Across the Resource Lifecycle
 
-### 19.1. Mua, chạy, dừng, mở rộng, hết hạn
+### 19.1. Create, Run, Stop, Scale, Expire
 
 ~~~mermaid
 flowchart LR
@@ -598,67 +598,67 @@ flowchart LR
     LEFT --> BILL["Audit for residual charges"]
 ~~~
 
-Sau khi xóa ECS, vẫn có thể còn:
+After deleting an ECS instance, the following may remain:
 - Detached disks, custom images/snapshots.
 - EIP/SLB/NAT resources.
-- OSS buckets và object versions.
+- OSS buckets and object versions.
 - RDS backups/DR snapshots.
-- SLS Logstore retention và ARMS data.
+- SLS Logstore retention and ARMS data.
 - Unused Savings Plan/RI commitments.
 
-**Không xóa tài nguyên chỉ để làm sạch bảng giá**: tài nguyên data-bearing cần bảo vệ bằng backup/retention, approval và kiểm thử restore. FinOps tốt tối ưu vòng đời nhưng không hy sinh security/availability.
+**Do not delete resources just to clean up the pricing sheet:** data-bearing resources must be protected by backups/retention, approvals, and restore tests. Good FinOps optimizes lifecycle without sacrificing security/availability.
 
-### 19.2. Các bước đổi billing method
+### 19.2. Steps to Change Billing Method
 
-1. Xác minh instance ID, product/Region/AZ, state và pricing hiện tại.
-2. Đọc docs **Convert Subscription ↔ PAYG** của đúng dịch vụ/edition; một số trạng thái không hỗ trợ.
-3. So sánh tiền mua mới, refund/proration hoặc khoản cần thanh toán.
-4. Đánh giá service impact (restart, change capacity, disk association, renewal).
-5. Phê duyệt bởi owner/SRE/finance khi thay resource production.
-6. Thao tác trên sandbox trước khi áp vào tài nguyên quan trọng.
-7. Kiểm chứng billing status trong console **và bill detail sau kỳ settlement**.
-8. Ghi vào inventory/IaC để automation không tạo lại instance với billing method cũ.
+1. Verify instance ID, product/Region/AZ, state, and current pricing.
+2. Read the **Convert Subscription ↔ PAYG** docs for the exact service/edition; some states are unsupported.
+3. Compare new purchase cost, refund/proration, or payment due.
+4. Assess service impact (restart, capacity change, disk association, renewal).
+5. Obtain owner/SRE/finance approval when modifying production resources.
+6. Test in a sandbox before applying to critical resources.
+7. Verify billing status in the console **and in bill details after the settlement cycle**.
+8. Record changes in inventory/IaC so automation does not recreate the instance with the old billing method.
 
-Không sửa `instance_charge_type` trong Terraform rồi apply production mà không đọc plan: đổi billing có thể là update/ForceNew theo resource/provider version và API constraints, cần kế hoạch tránh replacement có dữ liệu.
+Do not edit `instance_charge_type` in Terraform and apply to production without reviewing the plan: changing billing may be an in-place update or `ForceNew` depending on resource/provider version and API constraints, requiring a plan to avoid replacing stateful resources.
 
-## 20. FinOps: dữ liệu nào dùng để quyết định mua cam kết?
+## 20. FinOps: Which Data Drives Commitment Decisions?
 
-Một quyết định nên dựa trên ít nhất một chu kỳ nghiệp vụ đại diện:
+A decision should be based on at least one representative business cycle:
 
-| Dữ liệu | Cách dùng |
+| Data | How It Is Used |
 |---|---|
-| Hourly eligible compute spend 30–90 ngày | Xác định baseline vững để mua Savings Plan |
-| ECS family/Region/OS breakdown | Xác định ECS Compute Savings Plan hay General-purpose/RI |
-| Resource count + lifecycle | Phát hiện ECS dev/test idle/Stop standard |
-| CloudMonitor CPU/memory/network | Rightsize cùng SLO, không chỉ tìm máy CPU thấp |
-| RDS usage/RCU/storage/backup | Đánh giá fixed vs serverless và phí data |
-| OSS capacity/class/requests/egress | Chọn plan đúng class/billing item |
-| Budget by env/team/product | Giới hạn bất thường và chargeback |
-| Deployment/DR forecast | Tránh 3-year lock-in trước migration |
-| Utilization/coverage reports | Chứng minh cam kết mới đem lại tiết kiệm |
-| Business volume | USD/order, USD/tenant, cost vs customer growth |
+| 30–90 days hourly eligible compute spend | Identify a solid baseline for buying Savings Plans |
+| ECS family/Region/OS breakdown | Decide between ECS Compute Savings Plan vs. General-purpose/RI |
+| Resource count + lifecycle | Detect idle dev/test ECS or `Stopped - standard` instances |
+| CloudMonitor CPU/memory/network | Rightsize alongside SLO, not just finding low-CPU machines |
+| RDS usage/RCU/storage/backup | Evaluate fixed vs. serverless and data fees |
+| OSS capacity/class/requests/egress | Pick plans matching exact class/billing item |
+| Budget by env/team/product | Cap anomalies and enable chargeback |
+| Deployment/DR forecast | Avoid 3-year lock-in before a migration |
+| Utilization/coverage reports | Prove new commitments deliver savings |
+| Business volume | USD/order, USD/tenant, cost vs. customer growth |
 
-**Ưu tiên dữ liệu hourly, không chỉ monthly total.** Hai đội cùng tốn 5.000 USD/tháng PAYG compute có thể có mẫu sử dụng khác: đội A đều 24/7, đội B tăng vọt vào 20 giờ cuối tháng. Một commitment tính theo USD/giờ có lợi nhiều hơn với đội A.
+**Prioritize hourly data, not just monthly totals.** Two teams each spending USD 5,000/month on PAYG compute can have different usage shapes: Team A runs evenly 24/7, while Team B spikes during the last 20 hours of the month. An hourly USD commitment benefits Team A far more.
 
-### 20.1. Percentile của spend không phải lúc nào cũng đủ
+### 20.1. Spend Percentiles Alone Are Not Always Enough
 
-Chọn Savings Plan bằng **p5/p10 hourly spend** (hoặc một baseline bảo thủ) có thể tránh overcommit nhưng phải:
-- Loại trừ một số giờ bất thường/incident không đại diện bằng phân tích có lý do.
-- Dự báo việc decommission/migrate ECS/ECI trong 1/3 năm.
-- Xem từng account/Region/family và các RI đã khấu trừ trước.
-- Không lấy tổng PAYG của RDS/OSS/NAT làm eligible savings spend.
-- Kiểm tra khối lượng usage mùa vụ, shutdown weekends và tăng trưởng/giảm trưởng.
+Picking a Savings Plan at **p5/p10 hourly spend** (or a conservative baseline) helps prevent overcommitting, but you must:
+- Exclude non-representative anomaly/incident hours with documented reasoning.
+- Forecast ECS/ECI decommissioning/migrations over the 1/3-year horizon.
+- Inspect each account/Region/family and existing RIs that deduct first.
+- Never include total PAYG of RDS/OSS/NAT as eligible savings spend.
+- Account for seasonal volume, weekend shutdowns, and growth/decline.
 
-Dữ liệu quá khứ không bảo đảm tương lai, vì vậy cam kết nên kèm **scenario conservative/base/growth** và break-even analysis.
+Past data does not guarantee the future, so commitments should include **conservative/base/growth scenarios** and break-even analysis.
 
-## 21. Cost allocation tags và Cost Analysis
+## 21. Cost Allocation Tags and Cost Analysis
 
-Alibaba Cloud **Expenses and Costs → Cost Analysis** hỗ trợ lọc theo account, product, Region, billing item, tags và thời gian. **Cost Allocation Tags** giúp phân nhóm/định tuyến chi phí theo team, service, environment, cost center.
+Alibaba Cloud **Expenses and Costs → Cost Analysis** supports filtering by account, product, Region, billing item, tags, and time. **Cost Allocation Tags** help group/route costs by team, service, environment, and cost center.
 
-### 21.1. Taxonomy cho module Java/Alibaba Cloud
+### 21.1. Taxonomy for the Java/Alibaba Cloud Module
 
 ~~~yaml
-# Tag policy nội bộ minh họa, KHÔNG phải API schema chính thức.
+# Illustrative internal tag policy, NOT an official API schema.
 requiredTags:
   - key: environment
     allowedValues: [dev, staging, prod]
@@ -678,89 +678,89 @@ temporaryResources:
     - cleanup-owner
 ~~~
 
-Tài nguyên phải được **gắn tags thực** và **enable cost allocation tags** trong Expenses and Costs khi dịch vụ cho phép thì mới sử dụng để filter hóa đơn. Không coi mọi sản phẩm hỗ trợ tags và cost allocation ở cùng mức độ. Shared ALB/ACK/SLS/RDS có thể cần **allocation keys** như CPU requests, namespace metrics, tenant traffic hoặc business volume ngoài billing native.
+Resources must have **actual tags attached** and **cost allocation tags enabled** in Expenses and Costs where supported by the service before they can filter bills. Do not assume all products support tags and cost allocation equally. Shared ALB/ACK/SLS/RDS may require external **allocation keys** such as CPU requests, namespace metrics, tenant traffic, or business volume beyond native billing.
 
-### 21.2. Showback và chargeback
+### 21.2. Showback and Chargeback
 
-- **Showback:** báo chi phí theo team mà chưa tính tiền nội bộ.
-- **Chargeback:** phân bổ chi phí vào ngân sách/cost center theo quy tắc thống nhất.
+- **Showback:** reporting costs by team without internal billing transfers.
+- **Chargeback:** allocating costs to budgets/cost centers under agreed rules.
 
-Với cluster ACK chung, một cách phân bổ compute:
-1. Tách baseline shared cluster fee/node fee.
-2. Phân theo namespace và CPU/memory requests hoặc actual usage theo policy.
-3. Phân traffic/ALB/OSS/RDS shared bằng metric có thể kiểm chứng.
-4. Ghi khoản **unallocated/idle** riêng, không ép chia giả gây sai lệch.
-5. Đối chiếu tổng phân bổ với hóa đơn **sau discount** và ghi quy tắc phân bổ Savings Plan/RI.
+For a shared ACK cluster, one way to allocate compute:
+1. Separate baseline shared cluster fees/node fees.
+2. Allocate by namespace and CPU/memory requests or actual usage per policy.
+3. Allocate shared traffic/ALB/OSS/RDS using verifiable metrics.
+4. Record **unallocated/idle** costs separately; do not force artificial splits that distort behavior.
+5. Reconcile allocated totals against **post-discount** bills and document Savings Plan/RI allocation rules.
 
-Một ứng dụng đặt hàng có 60% cluster CPU requests không đồng nghĩa tạo ra đúng 60% mọi phí network/database. Cần chọn proxy phân bổ đúng bản chất.
+An ordering app using 60% of cluster CPU requests does not necessarily generate exactly 60% of all network/database fees. Choose allocation proxies that match the actual cost driver.
 
-## 22. Budgets, cảnh báo và giới hạn dữ liệu thời gian thực
+## 22. Budgets, Alerts, and Real-Time Data Limits
 
-**Budget Management** của Alibaba Cloud hỗ trợ budget theo tiền và theo usage/coverage cho Savings Plans/RI, cùng cảnh báo khi actual/forecast đạt ngưỡng. **Cost Analysis** hữu ích cho phân tích, nhưng có **độ trễ**: tài liệu 2026 nêu dữ liệu tổng hợp từ bill đã finalized, có thể trễ khoảng một ngày và current-month data thêm khoảng 48 giờ sau khi detailed bills sinh, không bao gồm các charge chưa settle.
+Alibaba Cloud **Budget Management** supports spend-based budgets and Savings Plan/RI usage/coverage budgets, along with alerts when actual/forecast hits thresholds. **Cost Analysis** is useful for analysis, but has **latency**: 2026 documentation notes data is aggregated from finalized bills, which may lag by about one day, with current-month data taking roughly 48 hours after detailed bills are generated and excluding unsettled charges.
 
-Vì vậy **budget alert không phải một hard quota** ngăn resource provision ngay lập tức. Trong khoảng trước khi billing data cập nhật, một worker/bug có thể tạo nhiều tài nguyên và phát sinh chi phí đáng kể.
+Therefore, **a budget alert is not a hard quota** that immediately blocks resource provisioning. Before billing data updates, a runaway worker/bug can provision many resources and generate significant charges.
 
-### 22.1. Quy trình nhiều lớp
+### 22.1. Multi-Layered Workflow
 
-1. **Budget:** ngưỡng 50/80/100% actual và forecast; thông báo owner/finance/SRE.
-2. **Provisioning guardrail:** Policy-as-code/approval với instance type/GPU/Region, quotas và allowed services.
-3. **Monitoring gần real time:** CloudMonitor/ACK node count/EIP traffic/SLS ingest/OSS request volume, vì bill data trễ.
-4. **Allocation:** resource groups/tags/account/subscription giúp tìm owner của chi phí bất thường.
-5. **Action:** tắt sandbox workers có TTL sau khi kiểm tra không có dữ liệu quan trọng, hoặc hạ autoscaling limit bằng quy trình được duyệt.
-6. **Audit:** ghi ai tạo/đổi plan, ai mua SP/RI và vì sao; review saved commit/CR của IaC.
-7. **Review:** so budget với actual đã chốt, điều chỉnh forecast/cam kết.
+1. **Budget:** 50/80/100% actual and forecast thresholds; notify owner/finance/SRE.
+2. **Provisioning guardrail:** Policy-as-code/approvals for instance types/GPUs/Regions, quotas, and allowed services.
+3. **Near-real-time monitoring:** CloudMonitor/ACK node count/EIP traffic/SLS ingest/OSS request volume, since billing data lags.
+4. **Allocation:** resource groups/tags/accounts/subscriptions help identify the owner of anomalous spend.
+5. **Action:** stop TTL-expired sandbox workers after verifying no critical data exists, or lower autoscaling limits through an approved process.
+6. **Audit:** record who created/changed plans, who bought SP/RI and why; review saved IaC commits/CRs.
+7. **Review:** compare budgets against finalized actuals and adjust forecasts/commitments.
 
-### 22.2. Cảnh báo riêng cho commitment
+### 22.2. Commitment-Specific Alerts
 
-- Savings Plan/RI **utilization quá thấp** so với ngưỡng nội bộ trong nhiều ngày.
-- Sắp hết hạn/hết term và PAYG baseline còn lớn.
-- Savings Plan coverage thấp khi eligible spend ổn định tăng.
-- OSS resource plan quota sắp hết/hết hạn, chuyển lại PAYG.
-- Subscription ECS/RDS sắp hết hạn hoặc auto-renew payment có nguy cơ thất bại.
-- Unallocated cloud cost tăng mạnh so với tháng trước.
+- Savings Plan/RI **utilization stays too low** below internal thresholds for consecutive days.
+- Upcoming expiration/term end while PAYG baseline remains large.
+- Low Savings Plan coverage while stable eligible spend grows.
+- OSS resource plan quota nearing exhaustion/expiration, reverting to PAYG.
+- ECS/RDS subscriptions nearing expiration or auto-renew payments at risk of failing.
+- Unallocated cloud costs rising sharply compared to the previous month.
 
-Không cảnh báo “chi phí giảm hôm nay” là success nếu thực tế production down và không còn người dùng; cost and reliability cần được xem đồng thời.
+Do not celebrate "costs dropped today" as a success if production is actually down with zero users; cost and reliability must be monitored together.
 
-## 23. Vận hành cam kết dài hạn an toàn
+## 23. Safely Operating Long-Term Commitments
 
-Mua cam kết là quyết định **tài chính và kỹ thuật**; đội platform không nên tự mua 3 năm chỉ dựa vào một tuần dashboard.
+Purchasing commitments is both a **financial and engineering** decision; platform teams should not buy a 3-year term based on one week of dashboards.
 
-### 23.1. Hồ sơ duyệt mua nên có
+### 23.1. What a Purchase Approval Dossier Should Include
 
-- Billing account/cross-account sharing được phép hay không.
-- Loại plan: subscription, ECS Compute SP, General-purpose SP, Regional/Zonal RI, OSS plan/SCU.
-- Phạm vi products/Regions/families/eligible billing items.
-- Kỳ hạn/tuỳ chọn upfront, toàn bộ cash commitment.
-- Lịch sử eligible hourly spend và forecast cho kỳ cam kết.
-- Utilization/coverage ước tính theo conservative/base/growth.
-- Rủi ro migration, thay instance family, đóng sản phẩm/Region, autoscaling plan.
-- Capacity assurance requirement riêng, nếu có.
-- Renewal/expiration, refund/unsubscribe constraints.
-- Người owner theo dõi hàng tháng và thời điểm đánh giá lại.
+- Billing account and whether cross-account sharing is permitted.
+- Plan type: subscription, ECS Compute SP, General-purpose SP, Regional/Zonal RI, OSS plan/SCU.
+- Scope of products/Regions/families/eligible billing items.
+- Term/upfront payment option and total cash commitment.
+- Historical eligible hourly spend and forecast across the commitment term.
+- Estimated utilization/coverage under conservative/base/growth scenarios.
+- Risks of migration, instance family changes, product/Region deprecation, and autoscaling plans.
+- Specific capacity assurance requirements, if any.
+- Renewal/expiration and refund/unsubscription constraints.
+- Assigned monthly tracking owner and re-evaluation dates.
 
-### 23.2. Kịch bản giảm nhu cầu bất ngờ
+### 23.2. Sudden Demand Drop Scenario
 
-Giả sử công ty mua Savings Plan 3 năm để phủ 20 ECS nhưng sau 8 tháng chuyển ứng dụng sang RDS serverless và managed functions, chỉ còn 4 ECS. Commitment còn lại **không tự chấm dứt** chỉ vì đã xóa ECS. Phải đánh giá trước **eligible PAYG compute còn giữ** và khả năng dùng plan across families/regions, nhưng không giả định plan có thể hoàn tiền hoặc bán lại.
+Suppose a company buys a 3-year Savings Plan covering 20 ECS instances, then 8 months later migrates to RDS serverless and managed functions, leaving only 4 ECS instances. The remaining commitment **does not automatically terminate** simply because ECS instances were deleted. You must evaluate **remaining eligible PAYG compute** and cross-family/region applicability beforehand, never assuming plans can be refunded or resold.
 
-Với subscription, chuyển instance sang PAYG có thể có refund theo chính sách và điều kiện; với RI/SP trả trước hoặc theo kỳ, xử lý tài chính khác. Không dùng chính sách đổi loại này để suy sang loại kia.
+With subscriptions, converting an instance to PAYG may have refunds per policy and conditions; upfront or term RIs/SPs follow different financial handling. Do not extrapolate conversion policies from one instrument to another.
 
-### 23.3. Chiến lược mua tăng dần
+### 23.3. Incremental Purchasing Strategy
 
-1. Chạy PAYG giai đoạn đo nhu cầu.
-2. Rightsize và loại bỏ idle resources trước khi mua commitment.
-3. Mua commitment đủ phủ baseline bảo thủ.
-4. Quan sát một vài kỳ billing và báo cáo utilization/coverage.
-5. Chỉ mở rộng commitment khi stable eligible spend tiếp tục tăng.
-6. Không mua theo peak giờ lễ hội nếu phần peak không kéo dài đa số giờ.
-7. Thiết lập cảnh báo về expiration/renewal và chuẩn bị exit.
+1. Run on PAYG during the demand measurement phase.
+2. Rightsize and eliminate idle resources before buying commitments.
+3. Buy enough commitment to cover a conservative baseline.
+4. Observe several billing cycles and utilization/coverage reports.
+5. Expand commitments only when stable eligible spend continues to grow.
+6. Never buy commitments sized to holiday peak hours unless those peaks persist most hours.
+7. Set expiration/renewal alerts and prepare an exit plan.
 
-## 24. Code/IaC và guardrail chi phí
+## 24. Code/IaC and Cost Guardrails
 
-### 24.1. Không đưa số tiền discount vào resource HCL một cách mơ hồ
+### 24.1. Do Not Vaguely Hardcode Discount Numbers in Resource HCL
 
-Có thể khai báo Alibaba Cloud ECS/RDS billing method trong IaC theo **provider schema/version**; nhưng Savings Plan, RI và resource plans là các **đơn vị tài chính/offset**, không nhất thiết được tạo/đổi bằng cùng resource block hoặc một cú pháp HCL thông thường. Trước khi tự động hóa mua plan, phải kiểm tra API, quota, permission và luồng approve của billing system.
+Alibaba Cloud ECS/RDS billing methods can be declared in IaC per the **provider schema/version**; however, Savings Plans, RIs, and resource plans are **financial/offset instruments**, not necessarily created or modified with the same resource blocks or ordinary HCL syntax. Before automating plan purchases, verify APIs, quotas, permissions, and billing approval workflows.
 
-Ví dụ nội dung **policy nội bộ** (không phải Terraform/ROS/OPA schema chạy ngay):
+Example **internal policy** content (not directly executable Terraform/ROS/OPA schema):
 
 ~~~yaml
 costPolicy:
@@ -777,12 +777,12 @@ costPolicy:
   prodAutoDeleteOnBudgetAlert: false
 ~~~
 
-Tại sao `prodAutoDeleteOnBudgetAlert: false`? Cảnh báo tiền không cho biết resource nào có dữ liệu, quyền SLO hoặc tình trạng DR. Auto-delete RDS/OSS có thể biến chuyện vượt ngân sách thành **mất dữ liệu nghiêm trọng**.
+Why `prodAutoDeleteOnBudgetAlert: false`? Spend alerts do not know which resources hold data, SLO mandates, or DR status. Auto-deleting RDS/OSS can turn a budget overrun into **catastrophic data loss**.
 
-### 24.2. Build cost check trong CI/CD
+### 24.2. Build Cost Checks into CI/CD
 
 ~~~text
-PR thay đổi hạ tầng (Terraform/ROS/Kubernetes)
+Infrastructure change PR (Terraform/ROS/Kubernetes)
   -> Validate syntax + plan review
   -> Detect create/resize/Region change
   -> Estimate incremental run-rate and peak overlap
@@ -793,215 +793,215 @@ PR thay đổi hạ tầng (Terraform/ROS/Kubernetes)
   -> Review invoice and unit economics
 ~~~
 
-Không giả định cost estimate từ plan bằng actual bill: pricing còn phụ thuộc network traffic, requests, tiering, time in state, negotiated discount và resource plan matching. Cần so sánh **dự toán vs thực tế** và ghi sai số.
+Do not assume a cost estimate from a plan equals the actual bill: pricing also depends on network traffic, requests, tiering, time in state, negotiated discounts, and resource plan matching. Compare **estimated vs. actual** and document variances.
 
-## 25. Bài thực hành: chọn mô hình cho hệ bán hàng Spring Boot
+## 25. Lab Exercise: Choosing Models for a Spring Boot E-Commerce System
 
-**Bối cảnh sandbox:** hệ order-service có hai ECS API chạy 24/7, một worker chạy 8 giờ/ngày làm việc, ACK chạy batch image processing, RDS MySQL lưu đơn hàng, OSS lưu hóa đơn, ALB và NAT Gateway phục vụ public/API egress. Không cần mua tài nguyên đắt hoặc Savings Plan thật để hoàn thành bài; có thể dùng **billing/pricing calculator + dữ liệu giả lập** và chỉ tạo sandbox nhỏ được phép.
+**Sandbox context:** `order-service` has two 24/7 API ECS instances, one worker running 8 hours/workday, ACK running batch image processing, RDS MySQL storing orders, OSS storing invoices, and ALB plus NAT Gateway serving public/API egress. You do not need to purchase expensive resources or real Savings Plans to complete this lab; use the **billing/pricing calculator + synthetic data** and only provision small permitted sandbox resources.
 
-### Phần A — Inventory
+### Part A — Inventory
 
-1. Liệt kê ECS instance IDs/type/Region/AZ/billing method, status, disks, EIPs, snapshots.
-2. Liệt kê RDS class/storage/backup, OSS storage class/LRS-ZRS/requests/traffic.
-3. Liệt kê ACK cluster type, ECS node pools, ECI/ACS, SLB/ALB/NAT, SLS/ARMS.
-4. Gắn tags owner, application, environment, cost-center và lifecycle.
-5. Kiểm tra hóa đơn/Cost Analysis theo product, item, Region, owner; không dùng dữ liệu nhận dạng khách hàng.
+1. List ECS instance IDs/type/Region/AZ/billing method, status, disks, EIPs, and snapshots.
+2. List RDS class/storage/backup and OSS storage class/LRS-ZRS/requests/traffic.
+3. List ACK cluster type, ECS node pools, ECI/ACS, SLB/ALB/NAT, and SLS/ARMS.
+4. Attach `owner`, `application`, `environment`, `cost-center`, and `lifecycle` tags.
+5. Inspect bills/Cost Analysis by product, item, Region, and owner; do not use customer PII.
 
-### Phần B — Mô phỏng lựa chọn compute
+### Part B — Compute Selection Simulation
 
-1. Giả định PAYG ECS compute 0,12 USD/giờ, subscription 58 USD/tháng, tháng 730 giờ.
-2. Tính `H_break-even`, so 24/7, 22×8 giờ, 300 giờ và 600 giờ.
-3. Xác minh chi phí PAYG khi **Stopped - standard** khác **Economical Mode**.
-4. Dùng model 2 ECS baseline + 1 ECS trung bình 25% thời gian để tính Savings Plan commitment 0,192 USD/giờ theo mức giả định.
-5. So sánh khi overcommit commitment 0,288 USD/giờ, giải thích vì sao đắt hơn PAYG.
-6. Chọn baseline subscription/SP/RI, autoscale PAYG và Spot batch, nêu rõ availability risk.
+1. Assume PAYG ECS compute is USD 0.12/hour, subscription is USD 58/month, and a month has 730 hours.
+2. Calculate `H_break-even` and compare 24/7, 22×8 hours, 300 hours, and 600 hours.
+3. Verify PAYG cost differences between **`Stopped - standard`** and **Economical Mode**.
+4. Using the 2 baseline ECS + 1 ECS at 25% utilization model, calculate a Savings Plan commitment of USD 0.192/hour at hypothetical rates.
+5. Compare against overcommitting at USD 0.288/hour and explain why it costs more than PAYG.
+6. Select baseline subscription/SP/RI, PAYG autoscale, and Spot batch, noting availability risks.
 
-### Phần C — Mô phỏng storage/network plan
+### Part C — Storage/Network Plan Simulation
 
-1. Tính 500 GiB quota plan nhưng chỉ dùng 300 GiB-month equivalent; xác định phần không dùng.
-2. Giả lập 600 GiB-month equivalent; xác định phần overage PAYG.
-3. Trộn Standard LRS và Standard ZRS để thấy một plan LRS không offset ZRS.
-4. Thêm OSS requests và Internet outbound/cross-region traffic; liệt kê các khoản plan không offset.
-5. Tính chi phí còn lại của detached disk, snapshot, EIP và SLS sau khi dừng ECS.
+1. Calculate a 500 GiB quota plan with only 300 GiB-month equivalent used; identify the unused portion.
+2. Simulate 600 GiB-month equivalent usage; identify the PAYG overage portion.
+3. Mix Standard LRS and Standard ZRS to demonstrate an LRS plan does not offset ZRS.
+4. Add OSS requests and Internet outbound/cross-region traffic; list items not offset by the plans.
+5. Calculate residual costs of detached disks, snapshots, EIP, and SLS after stopping ECS.
 
-### Phần D — Tạo guardrail và báo cáo
+### Part D — Guardrails and Reporting
 
-1. Tạo budget theo environment/project với ngưỡng 50/80/100%.
-2. Dựng tag policy và dashboard phân bổ theo owner/cost center.
-3. Tạo checklist trước khi mua 1/3 năm SP/RI và cơ chế owner approval.
-4. Thiết kế lifecycle TTL cho dev/test; không tự động release RDS/OSS có dữ liệu.
-5. Báo cáo estimated vs observed run-rate, eligible spend, utilization/coverage, monthly bill residuals.
-6. Đề xuất danh mục tối ưu trong **3 kịch bản**: conservative, base, peak.
-7. Xác định cảnh báo commitment expiration và rollback/change-of-plan theo hợp đồng.
+1. Create budgets by environment/project with 50/80/100% thresholds.
+2. Build a tag policy and allocation dashboard by owner/cost center.
+3. Create a pre-purchase checklist for 1/3-year SP/RI commitments and an owner approval workflow.
+4. Design lifecycle TTLs for dev/test; never auto-release RDS/OSS holding data.
+5. Report estimated vs. observed run-rate, eligible spend, utilization/coverage, and monthly bill residuals.
+6. Propose an optimized portfolio across **3 scenarios**: conservative, base, and peak.
+7. Define commitment expiration alerts and contract-compliant rollback/change-of-plan procedures.
 
-**Tiêu chí đạt:** chọn đúng model theo demand shape, nhận diện rõ phí ngoài compute, công thức hòa vốn đúng, không coi Savings Plan là capacity reservation, không xếp chồng discount ảo và có guardrail bảo vệ dữ liệu.
+**Passing criteria:** select models aligned with demand shapes, clearly identify non-compute charges, calculate break-even accurately, never treat a Savings Plan as a capacity reservation, avoid illusionary discount stacking, and include data-protection guardrails.
 
-## 26. Ma trận kiểm thử kiến thức và tính toán
+## 26. Knowledge and Calculation Verification Matrix
 
-| ID | Trường hợp | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| C01 | ECS PAYG chạy 100 giờ, compute 0,12 USD/giờ | Compute cost giả định = 12 USD |
-| C02 | ECS PAYG stop standard trong 500 giờ | Compute vẫn có thể bị tính phí |
-| C03 | ECS PAYG economical mode, phù hợp điều kiện | Compute dừng tính, disk/EIP/snapshot có thể vẫn tính |
-| C04 | ECS economical mode restart khi AZ thiếu capacity | Có rủi ro không start được |
-| C05 | ECS subscription 24/7 | So full-month PAYG và phí prepaid đúng kỳ |
-| C06 | ECS subscription bị stop | Không tự hoàn lại phí |
-| C07 | ECS subscription gắn PAYG data disk/EIP | Bill PAYG bổ sung vẫn phát sinh |
-| C08 | PAYG instance cần chạy 176 giờ và có thể release/stop economy | PAYG rẻ hơn subscription trong giả định |
-| C09 | Subscription 58 USD vs PAYG 0,12/h | Hòa vốn ≈ 483,33 giờ |
-| C10 | Savings Plan được mua mà không có ECS/ECI đủ điều kiện | Commitment vẫn phải trả |
-| C11 | Savings Plan mua để phủ Spot | Không offset Spot |
-| C12 | Savings Plan mua để giảm RDS | Không thuộc ECS/ECI SP scope |
-| C13 | Savings Plan commitment 0,192/h trong 730 giờ | 140,16 USD commitment giả định |
-| C14 | Baseline 2 ECS, worker chạy 25%, SP 20% discount giả định | Tổng chi phí 162,06 USD |
-| C15 | Overcommit 0,288 USD/h | 210,24 USD commitment > PAYG 197,10 USD |
-| C16 | Zonal RI so Regional RI | Zonal có capacity reservation theo điều kiện |
-| C17 | RI khớp Region sai | Không có discount áp vào instance đó |
-| C18 | Subscription ECS đổi Region sau nửa kỳ | Xem conversion/refund constraints, không coi là portable |
-| C19 | OSS Standard LRS plan + bucket ZRS | Không match, charges PAYG |
-| C20 | OSS outbound plan + cross-region replication | Không offset phí CRR |
-| C21 | OSS plan 500 quota vs usage 600 | Phần vượt 100 PAYG nếu quota đúng scope |
-| C22 | OSS plan hết hạn | Quay sang PAYG theo cơ chế thông thường |
-| C23 | ACK HPA giảm Pod nhưng ECS node không giảm | Vẫn có ECS node fees |
-| C24 | ACK Pro cluster dùng ECS nodes | Cluster fee và cloud resource fees riêng |
-| C25 | Spot node bị thu hồi | Batch checkpoint/retry, fallback PAYG |
-| C26 | ECS released nhưng snapshot còn | Snapshot vẫn có thể bị tính phí |
-| C27 | SLS logs tăng 10× vì debug | Cost alert theo ingest chứ không chỉ ECS |
-| C28 | Cost Analysis hiện số liệu trễ | Không dùng để kết luận mức spend real time |
-| C29 | Budget alert tới 100% | Không tự chặn mọi cloud provisioning |
-| C30 | Thêm tag vào resource nhưng chưa enable allocation | Cost Allocation view có thể chưa sử dụng tag |
-| C31 | SP utilization 50%, coverage 80% | Cần điều tra overcommit/matching, không mua thêm ngay |
-| C32 | Riêng báo cáo monthly total giống nhau nhưng hourly pattern khác | Commitment decision có thể khác |
-| C33 | Một sản phẩm thay đổi bill method nhưng addon giữ PAYG | Kiểm tra từng billable item |
-| C34 | Đề xuất xóa RDS theo budget | Hard gate backup/approval không cho auto-delete |
-| C35 | SP/RI cùng khớp resource | Không cộng thẳng % giảm giá; xem deduction priority |
-| C36 | Lập forecast sau migration ECS → serverless | Giảm cam kết compute vì eligible baseline thay đổi |
+| C01 | ECS PAYG runs 100 hours, compute USD 0.12/hour | Hypothetical compute cost = USD 12 |
+| C02 | ECS PAYG standard stop for 500 hours | Compute may still be billed |
+| C03 | ECS PAYG economical mode, eligible | Compute billing stops; disk/EIP/snapshot may still bill |
+| C04 | ECS economical mode restart during AZ capacity shortage | Risk of failing to start |
+| C05 | ECS subscription 24/7 | Compare full-month PAYG vs. term-accurate prepaid fee |
+| C06 | ECS subscription stopped | No automatic fee refund |
+| C07 | ECS subscription with attached PAYG data disk/EIP | Additional PAYG charges still occur |
+| C08 | PAYG instance needs 176 hours and can release/stop economy | PAYG cheaper than subscription under assumptions |
+| C09 | Subscription USD 58 vs. PAYG 0.12/h | Break-even ≈ 483.33 hours |
+| C10 | Savings Plan purchased without eligible ECS/ECI | Commitment must still be paid |
+| C11 | Savings Plan purchased to cover Spot | Does not offset Spot |
+| C12 | Savings Plan purchased to discount RDS | Outside ECS/ECI SP scope |
+| C13 | Savings Plan commitment 0.192/h for 730 hours | Hypothetical USD 140.16 commitment |
+| C14 | Baseline 2 ECS, worker at 25%, hypothetical 20% SP discount | Total cost USD 162.06 |
+| C15 | Overcommit USD 0.288/h | USD 210.24 commitment > USD 197.10 PAYG |
+| C16 | Zonal RI vs. Regional RI | Zonal provides capacity reservation per terms |
+| C17 | RI matched to wrong Region | No discount applied to that instance |
+| C18 | ECS subscription changes Region mid-term | Check conversion/refund constraints; not portable |
+| C19 | OSS Standard LRS plan + ZRS bucket | Does not match; charges PAYG |
+| C20 | OSS outbound plan + cross-region replication | Does not offset CRR traffic |
+| C21 | OSS plan 500 quota vs. 600 usage | Excess 100 billed PAYG if quota is in scope |
+| C22 | OSS plan expires | Reverts to PAYG per standard mechanism |
+| C23 | ACK HPA scales down Pods without scaling down ECS nodes | ECS node fees remain |
+| C24 | ACK Pro cluster using ECS nodes | Cluster fee and cloud resource fees billed separately |
+| C25 | Spot node reclaimed | Batch checkpoints/retries, falls back to PAYG |
+| C26 | ECS released while snapshot remains | Snapshot can still incur charges |
+| C27 | SLS logs spike 10× due to debug logging | Cost alert on ingestion, not just ECS |
+| C28 | Cost Analysis shows delayed numbers | Do not use to judge real-time spend |
+| C29 | Budget alert reaches 100% | Does not automatically block all cloud provisioning |
+| C30 | Tags added to resource without enabling allocation | Cost Allocation view may not reflect the tag yet |
+| C31 | SP utilization 50%, coverage 80% | Investigate overcommitment/matching; do not buy more immediately |
+| C32 | Identical monthly totals but different hourly patterns | Commitment decisions may differ |
+| C33 | Product changes billing method while add-ons stay PAYG | Inspect every billable item |
+| C34 | Proposal to delete RDS on budget alert | Hard gate for backup/approval prevents auto-delete |
+| C35 | SP/RI both match a resource | Do not add discount % linearly; check deduction priority |
+| C36 | Forecasting after migrating ECS → serverless | Reduce compute commitments as eligible baseline changes |
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-1. **Cho rằng PAYG chỉ trả khi có HTTP requests.** ECS, RDS, disk có thể tính tiền cả lúc ứng dụng nhàn rỗi.
-2. **Dừng ECS standard rồi cho rằng tiền compute bằng 0.**
-3. **Cho rằng economical mode miễn phí mọi thứ hoặc luôn restart được.**
-4. **Mua subscription cho dev/test chỉ chạy vài giờ mỗi ngày.**
-5. **Mua commitment 3 năm khi chưa chắc workload còn tồn tại sau migration.**
-6. **Coi Savings Plan là máy chủ hoặc bảo đảm GPU/capacity có sẵn.**
-7. **Cho rằng Savings Plan offset Spot, RDS, OSS hoặc mọi dịch vụ.**
-8. **Nhầm Regional RI với Zonal RI khi cần reserve capacity.**
-9. **Mua RI sai Region/instance family rồi trách hóa đơn không giảm.**
-10. **Không phân biệt upfront payment, hourly commitment và eligible usage.**
-11. **Tính “mua 20% discount” nhưng không tính unused hourly commitment.**
-12. **Cộng % RI, SP và coupon trên cùng bill như cộng số học.**
-13. **Mua resource plan OSS không đúng LRS/ZRS/storage class.**
-14. **Cho rằng OSS storage plan giảm cả GET/PUT và Internet outbound.**
-15. **Cho rằng outbound traffic plan giảm cả CRR/cross-region traffic.**
-16. **Đo cost một ECS, bỏ qua RDS, NAT, ALB, SLS, backup và cloud disk.**
-17. **Nhìn CPU thấp rồi xóa ECS có dữ liệu mà không có backup/owner.**
-18. **Chỉ tối ưu chi phí mà bỏ qua SLO và rủi ro Spot interruptions.**
-19. **Cho rằng HPA scale down Pod sẽ tự giải phóng ECS node.**
-20. **Dùng budget alert làm hard quota và tin số liệu hoàn toàn real time.**
-21. **Không gắn tags/cost center, khiến idle resources không có người chịu trách nhiệm.**
-22. **Không xem khoản PAYG còn phát sinh bên trong ECS subscription.**
-23. **Bỏ qua expiry/renewal; ứng dụng ngừng hoạt động khi subscription hết hạn.**
-24. **Không có quyền duyệt mua các cam kết tài chính dài hạn.**
-25. **Sửa billing method bằng Terraform nhưng không review khả năng replacement/data loss.**
-26. **Không đo SP utilization/coverage, chỉ nhìn “saved rate” trên trang quảng cáo.**
-27. **Đánh giá savings bằng một tháng peak không đại diện.**
-28. **Không tính cash flow, chi phí vốn, VAT/FX, negotiated discounts và refunds.**
+1. **Assuming PAYG only charges when HTTP requests arrive.** ECS, RDS, and disks can bill even when the application is idle.
+2. **Stopping ECS in standard mode and assuming compute cost drops to 0.**
+3. **Assuming economical mode makes everything free or always restarts successfully.**
+4. **Buying a subscription for dev/test running only a few hours a day.**
+5. **Buying a 3-year commitment before knowing whether workloads survive post-migration.**
+6. **Treating a Savings Plan as a virtual machine or guaranteed GPU/capacity availability.**
+7. **Assuming Savings Plans offset Spot, RDS, OSS, or all services.**
+8. **Confusing Regional RI with Zonal RI when capacity reservation is required.**
+9. **Buying an RI in the wrong Region/instance family and blaming the bill for not dropping.**
+10. **Failing to distinguish upfront payment, hourly commitment, and eligible usage.**
+11. **Counting "20% discount purchased" while ignoring unused hourly commitment.**
+12. **Adding RI, SP, and coupon percentages arithmetically on the same bill.**
+13. **Buying an OSS resource plan with the wrong LRS/ZRS or storage class.**
+14. **Assuming an OSS storage plan also reduces GET/PUT and Internet outbound charges.**
+15. **Assuming an outbound traffic plan covers CRR/cross-region traffic.**
+16. **Measuring cost for one ECS while ignoring RDS, NAT, ALB, SLS, backups, and cloud disks.**
+17. **Seeing low CPU and deleting an ECS holding data without backups/owner approval.**
+18. **Optimizing solely for cost while ignoring SLOs and Spot interruption risks.**
+19. **Assuming HPA scaling down Pods automatically releases ECS nodes.**
+20. **Using budget alerts as hard quotas and trusting data as strictly real-time.**
+21. **Omitting tags/cost centers, leaving idle resources with no accountable owner.**
+22. **Failing to check PAYG charges still accruing inside an ECS subscription.**
+23. **Ignoring expiry/renewal; applications go down when subscriptions expire.**
+24. **Lacking approval authority when buying long-term financial commitments.**
+25. **Changing billing methods in Terraform without reviewing replacement/data loss risks.**
+26. **Not measuring SP utilization/coverage, looking only at advertised "savings rates."**
+27. **Evaluating savings from a single unrepresentative peak month.**
+28. **Ignoring cash flow, cost of capital, VAT/FX, negotiated discounts, and refunds.**
 
-## 28. Checklist trước khi lựa chọn mô hình thanh toán
+## 28. Pre-Selection Checklist for Billing Models
 
-- [ ] Đã xác định cloud account/Region, dịch vụ, edition và tất cả billable items.
-- [ ] Có dữ liệu usage hourly đại diện và kế hoạch 1/3 năm nếu định cam kết.
-- [ ] Phân loại baseline, peaks, batch interruptible, stateful workloads.
-- [ ] So sánh PAYG/subscription/Spot/Serverless bằng cùng đơn vị và assumptions.
-- [ ] Khi dùng economical mode, điều kiện hỗ trợ, IP, capacity và disk charges đã được kiểm tra.
-- [ ] Đã tính điểm hòa vốn subscription và kỳ hạn/chi phí vốn, tiền trả trước.
-- [ ] Savings Plan/RI dùng đúng eligible items, Region/family/OS và billing account.
-- [ ] Không coi Savings Plan là capacity reservation.
-- [ ] Với RI, đã cân nhắc regional vs zonal và khả năng khớp instance.
-- [ ] Hourly commitment được chọn theo baseline bảo thủ, không theo peak.
-- [ ] Có forecast utilization, coverage, unused commitment và overage.
-- [ ] Resource plans/SCU đúng storage class, redundancy, Region, quota và thời hạn.
-- [ ] Có lịch renew/expiration alerts, không để RDS/ECS production hết hạn bất ngờ.
-- [ ] Đã xem refund/conversion rules trước khi thay billing method.
-- [ ] Tổng chi phí gồm ECS/ACK/RDS/OSS/network/storage/logs/backup/security và residual charges.
-- [ ] Có cost allocation tags, cost center/owner và quy tắc shared costs.
-- [ ] Có budget alerts và monitoring các chỉ số near real-time, không coi budget là hard quota.
-- [ ] Có guardrail IaC/CI cho instance type, Region, dữ liệu có nguy cơ bị xóa.
-- [ ] Migration/scale plans không làm commitment trở nên thừa.
-- [ ] Có review sau mua bằng hóa đơn thực và utilization/coverage reports.
-- [ ] Có owner chịu trách nhiệm tối ưu liên tục và không vi phạm SLO/security.
+- [ ] Identified cloud account/Region, services, editions, and all billable items.
+- [ ] Collected representative hourly usage data and 1/3-year plans if committing.
+- [ ] Classified baseline, peaks, interruptible batch, and stateful workloads.
+- [ ] Compared PAYG/subscription/Spot/Serverless using identical units and assumptions.
+- [ ] When using economical mode, verified eligibility, IP behavior, capacity risk, and disk charges.
+- [ ] Calculated subscription break-even along with term/cost of capital and upfront cash flow.
+- [ ] Verified Savings Plan/RI eligible items, Region/family/OS, and billing account.
+- [ ] Confirmed Savings Plans are not treated as capacity reservations.
+- [ ] For RIs, weighed regional vs. zonal and instance matching rules.
+- [ ] Sized hourly commitments to a conservative baseline, not peak.
+- [ ] Forecasted utilization, coverage, unused commitment, and overage.
+- [ ] Verified resource plans/SCUs match storage class, redundancy, Region, quota, and term.
+- [ ] Configured renewal/expiration alerts so production RDS/ECS never expire unexpectedly.
+- [ ] Reviewed refund/conversion rules before changing billing methods.
+- [ ] Included ECS/ACK/RDS/OSS/network/storage/logs/backup/security and residual charges in total cost.
+- [ ] Implemented cost allocation tags, cost centers/owners, and shared-cost rules.
+- [ ] Configured budget alerts and near-real-time metrics without treating budgets as hard quotas.
+- [ ] Enforced IaC/CI guardrails for instance types, Regions, and data-deletion risks.
+- [ ] Checked that migration/scaling plans will not strand commitments.
+- [ ] Scheduled post-purchase reviews using actual bills and utilization/coverage reports.
+- [ ] Assigned an owner accountable for ongoing optimization without violating SLOs/security.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-1. Billable item khác billing method và discount plan như thế nào?
-2. ECS PAYG compute tính theo đơn vị nào và settling theo chu kỳ nào trong tài liệu hiện tại?
-3. Vì sao ECS PAYG ở trạng thái Stopped - standard vẫn có thể mất tiền?
-4. Economical mode giải phóng gì, giữ lại gì và có rủi ro restart nào?
-5. PAYG khác subscription về linh hoạt thay cấu hình/Region và payment timing?
-6. Subscription ECS có thể phát sinh PAYG charge cho những tài nguyên nào?
-7. Spot có phù hợp với database primary duy nhất không? Vì sao?
-8. Savings Plan là capacity reservation hay discount theo hourly spend commitment?
-9. Hai loại Savings Plan có khác nhau về Region/family flexibility?
-10. Nếu không có resource eligible trong một giờ, hourly commitment có mất không?
-11. Vì sao Savings Plan không tự áp dụng cho RDS hoặc OSS?
-12. RI Regional khác RI Zonal ở khả năng đặt trước capacity?
-13. Khi nào RI Zonal có thể hữu ích hơn Savings Plan dù kém linh hoạt?
-14. Vì sao không cộng số học các phần trăm RI/SP/coupon?
-15. OSS Standard LRS plan có dùng để offset ZRS bucket không?
-16. Khi resource plan OSS hết quota hoặc hết hạn, bill sẽ ra sao?
-17. Công thức tính điểm hòa vốn subscription với PAYG là gì?
-18. Với 0,12 USD/giờ và 58 USD/tháng, điểm hòa vốn khoảng bao nhiêu giờ?
-19. Tính chi phí PAYG 176 giờ theo giá giả định 0,12 USD/h.
-20. Nếu mua hourly commitment 0,288 USD/h cho usage biến động, vì sao có thể tốn hơn PAYG?
-21. Coverage và utilization khác nhau ở mẫu số và mục đích?
-22. HPA giảm số Pod nhưng không giảm ECS nodes sẽ ảnh hưởng bill thế nào?
-23. RDS serverless tính compute bằng gì và có miễn phí storage không?
-24. Vì sao một OSS outbound data transfer plan không giảm cross-region replication traffic?
-25. Những phí nào bị bỏ sót khi chỉ nhìn giá ECS instance?
-26. Vì sao Cost Analysis có thể không phản ánh chi phí phát sinh ngay phút này?
-27. Tag resource đã được gắn có đủ để chia được cost center hay cần bật cost allocation tags?
-28. Vì sao không được auto-delete RDS/OSS có dữ liệu khi nhận budget alert?
-29. Những bằng chứng nào cần trước khi mua commitment 1 hoặc 3 năm?
-30. Khi nào nên giữ baseline subscription/SP và burst PAYG/Spot thay vì chọn một hình thức cho tất cả?
+1. How does a billable item differ from a billing method and a discount plan?
+2. What unit does ECS PAYG compute bill by, and on what cycle does it settle in current documentation?
+3. Why can an ECS PAYG instance in `Stopped - standard` still incur compute charges?
+4. What does economical mode release, what does it retain, and what restart risk does it carry?
+5. How does PAYG differ from subscription in spec/Region flexibility and payment timing?
+6. Which resources can still generate PAYG charges on a subscription ECS instance?
+7. Is Spot suitable for a standalone primary database? Why or why not?
+8. Is a Savings Plan a capacity reservation or an hourly spend commitment discount?
+9. How do the two Savings Plan types differ in Region/family flexibility?
+10. If there are no eligible resources running in an hour, is the hourly commitment lost?
+11. Why does an ECS Savings Plan not automatically apply to RDS or OSS?
+12. How do Regional RIs and Zonal RIs differ in capacity reservation?
+13. When might a Zonal RI be more useful than a Savings Plan despite lower flexibility?
+14. Why should RI/SP/coupon percentages not be summed arithmetically?
+15. Can an OSS Standard LRS plan offset a ZRS bucket?
+16. What happens to the bill when an OSS resource plan exhausts its quota or expires?
+17. What is the break-even formula between subscription and PAYG?
+18. At USD 0.12/hour and USD 58/month, roughly how many hours is break-even?
+19. Calculate the PAYG cost for 176 hours at a hypothetical rate of USD 0.12/h.
+20. If you buy an hourly commitment of USD 0.288/h for fluctuating usage, why can it cost more than PAYG?
+21. How do coverage and utilization differ in denominator and purpose?
+22. How does HPA reducing Pod count without reducing ECS nodes affect the bill?
+23. What does RDS serverless bill compute by, and is storage free?
+24. Why does an OSS outbound data transfer plan not reduce cross-region replication traffic?
+25. Which charges are missed when looking only at ECS instance price?
+26. Why might Cost Analysis not reflect costs incurred this exact minute?
+27. Is tagging a resource enough to split costs by cost center, or must cost allocation tags be enabled?
+28. Why must RDS/OSS holding data never be auto-deleted upon a budget alert?
+29. What evidence is needed before purchasing a 1- or 3-year commitment?
+30. When should you combine a subscription/SP baseline with PAYG/Spot bursts instead of picking one model for everything?
 
-## 30. Tài liệu tham khảo chính thức
+## 30. Official References
 
-Các nguồn dưới đây là tài liệu Alibaba Cloud cập nhật trong năm 2026. Trang mua sản phẩm, contract, price calculator và bill detail trong chính tài khoản mới là căn cứ cuối cùng cho **đơn giá, Region, điều kiện thanh toán và quyền lợi**. Các số tiền trong bài đều là giả định để học cách tính, không phải giá chào bán.
+The sources below are Alibaba Cloud documentation updated in 2026. The product purchase page, contract, pricing calculator, and bill details in your own account remain the final authority for **unit prices, Regions, payment terms, and entitlements**. All monetary figures in this lesson are hypothetical for learning calculations, not commercial quotes.
 
-### Tổng quan phương thức tính tiền
+### Billing Methods Overview
 
-- [Expenses and Costs — Understand Alibaba Cloud billing methods](https://www.alibabacloud.com/help/en/user-center/product-overview/quickly-understand-the-billing-modes-of-alibaba-cloud-products) — PAYG, subscription, Savings Plan và resource plan.
-- [ECS — Overview of billing methods](https://www.alibabacloud.com/help/en/ecs/overview-of-billing-methods) — compute/disk/network, spot, RI, SCU và data transfer plans.
-- [ECS — Billing overview](https://www.alibabacloud.com/help/en/ecs/billing-overview) — billable items và tính tiền tài nguyên.
-- [ECS — Instance type billing](https://www.alibabacloud.com/help/en/ecs/instance-types) — subscription, PAYG, spot và đặc điểm tính phí.
-- [ECS — Pay-as-you-go](https://www.alibabacloud.com/help/en/ecs/pay-as-you-go-1) — tính theo giây, stop/release và economical mode.
-- [ECS — Subscription](https://www.alibabacloud.com/help/en/ecs/subscription) — trả trước, expiry, conversion và PAYG add-ons.
-- [ECS — Economical mode](https://www.alibabacloud.com/help/en/ecs/user-guide/economical-mode) — phí còn lại và rủi ro restart/capacity.
-- [ECS — Change PAYG to Subscription](https://www.alibabacloud.com/help/en/ecs/change-the-billing-method-of-an-ecs-instance-from-pay-as-you-go-to-subscription-1) — prerequisites và phạm vi thành phần chuyển đổi.
+- [Expenses and Costs — Understand Alibaba Cloud billing methods](https://www.alibabacloud.com/help/en/user-center/product-overview/quickly-understand-the-billing-modes-of-alibaba-cloud-products) — PAYG, subscription, Savings Plans, and resource plans.
+- [ECS — Overview of billing methods](https://www.alibabacloud.com/help/en/ecs/overview-of-billing-methods) — compute/disk/network, Spot, RI, SCU, and data transfer plans.
+- [ECS — Billing overview](https://www.alibabacloud.com/help/en/ecs/billing-overview) — billable items and resource billing.
+- [ECS — Instance type billing](https://www.alibabacloud.com/help/en/ecs/instance-types) — subscription, PAYG, Spot, and billing characteristics.
+- [ECS — Pay-as-you-go](https://www.alibabacloud.com/help/en/ecs/pay-as-you-go-1) — per-second billing, stop/release, and economical mode.
+- [ECS — Subscription](https://www.alibabacloud.com/help/en/ecs/subscription) — upfront payment, expiry, conversion, and PAYG add-ons.
+- [ECS — Economical mode](https://www.alibabacloud.com/help/en/ecs/user-guide/economical-mode) — residual charges and restart/capacity risks.
+- [ECS — Change PAYG to Subscription](https://www.alibabacloud.com/help/en/ecs/change-the-billing-method-of-an-ecs-instance-from-pay-as-you-go-to-subscription-1) — prerequisites and scope of converted components.
 
-### Cam kết, khấu trừ và năng lực
+### Commitments, Deductions, and Capacity
 
-- [ECS — What is a savings plan?](https://www.alibabacloud.com/help/en/ecs/savings-plans) — loại kế hoạch, 1/3 năm, hourly spend, overage, giới hạn.
-- [ECS — Savings Plan eligible items and deduction rules](https://www.alibabacloud.com/help/en/ecs/savings-plan-credit-rules) — matching/priority và commitment utilization.
+- [ECS — What is a savings plan?](https://www.alibabacloud.com/help/en/ecs/savings-plans) — plan types, 1/3-year terms, hourly spend, overage, limits.
+- [ECS — Savings Plan eligible items and deduction rules](https://www.alibabacloud.com/help/en/ecs/savings-plan-credit-rules) — matching/priority and commitment utilization.
 - [ECS — What is a reserved instance?](https://www.alibabacloud.com/help/en/ecs/reserved-instances) — Regional/Zonal RI, payment options, capacity reservation.
-- [ECS — Billing method FAQ](https://www.alibabacloud.com/help/en/ecs/billing-method-faqs) — bảng so sánh subscription/RI/SP và các câu hỏi billing.
-- [ECS — Purchase resource reservation](https://www.alibabacloud.com/help/en/ecs/user-guide/purchase-a-resource-reservation) — capacity reservation và các ràng buộc.
-- [ECS — Spot instance overview](https://www.alibabacloud.com/help/en/ecs/spot-instances) — biến động giá và preemption.
+- [ECS — Billing method FAQ](https://www.alibabacloud.com/help/en/ecs/billing-method-faqs) — comparison table of subscription/RI/SP and billing FAQs.
+- [ECS — Purchase resource reservation](https://www.alibabacloud.com/help/en/ecs/user-guide/purchase-a-resource-reservation) — capacity reservations and constraints.
+- [ECS — Spot instance overview](https://www.alibabacloud.com/help/en/ecs/spot-instances) — price fluctuations and preemption.
 
-### RDS, ACK, OSS và cost management
+### RDS, ACK, OSS, and Cost Management
 
 - [RDS — Billing overview](https://www.alibabacloud.com/help/en/rds/product-overview/billing-overview) — subscription, PAYG, serverless RCU.
-- [ACK — Billing overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/product-overview/ack-pro-cluster-billing) — management fees và cloud resources.
-- [ACK — Cloud resource costs](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/product-overview/billing-of-cloud-services) — ECS/ECI/ACS, EIP, ALB và NAT.
-- [OSS — Billing overview](https://www.alibabacloud.com/help/en/oss/billing-overview) — storage, requests, outbound transfer và plans.
-- [OSS — Billing methods](https://www.alibabacloud.com/help/en/oss/billing-method/) — PAYG vs prepaid resource plan/SCU.
+- [ACK — Billing overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/product-overview/ack-pro-cluster-billing) — management fees and cloud resources.
+- [ACK — Cloud resource costs](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/product-overview/billing-of-cloud-services) — ECS/ECI/ACS, EIP, ALB, and NAT.
+- [OSS — Billing overview](https://www.alibabacloud.com/help/en/oss/billing-overview) — storage, requests, outbound transfer, and plans.
+- [OSS — Billing methods](https://www.alibabacloud.com/help/en/oss/billing-method/) — PAYG vs. prepaid resource plans/SCU.
 - [OSS — Traffic fees](https://www.alibabacloud.com/help/en/oss/traffic-fees) — outbound Internet plan scope, CRR not covered.
-- [OSS — Purchase resource plans](https://www.alibabacloud.com/help/en/oss/purchase-resource-plans) — storage class/quota/cycle và áp dụng.
-- [OSS — Plan expiry and renewal](https://www.alibabacloud.com/help/en/oss/when-a-resource-plan-is-about-to-expire-or-when-the-plan-expires) — hết hạn quay về PAYG và matching.
-- [Expenses and Costs — Cost Analysis](https://www.alibabacloud.com/help/en/user-center/cost-analysis/) — báo cáo, filter, forecast và độ trễ dữ liệu.
-- [Expenses and Costs — Budget Management](https://www.alibabacloud.com/help/en/user-center/how-to-manage-a-budget) — budgets theo tiền và commitment utilization/coverage.
-- [Expenses and Costs — Cost Allocation Tags](https://www.alibabacloud.com/help/en/user-center/cost-label) — tags, cost center và allocation.
-- [Expenses and Costs — Resource plan FAQ](https://www.alibabacloud.com/help/en/user-center/support/resource-plan-faq) — quota, overage, hiệu lực và billing delay.
+- [OSS — Purchase resource plans](https://www.alibabacloud.com/help/en/oss/purchase-resource-plans) — storage class/quota/cycle and applicability.
+- [OSS — Plan expiry and renewal](https://www.alibabacloud.com/help/en/oss/when-a-resource-plan-is-about-to-expire-or-when-the-plan-expires) — reverting to PAYG on expiry and matching.
+- [Expenses and Costs — Cost Analysis](https://www.alibabacloud.com/help/en/user-center/cost-analysis/) — reporting, filters, forecast, and data latency.
+- [Expenses and Costs — Budget Management](https://www.alibabacloud.com/help/en/user-center/how-to-manage-a-budget) — spend budgets and commitment utilization/coverage.
+- [Expenses and Costs — Cost Allocation Tags](https://www.alibabacloud.com/help/en/user-center/cost-label) — tags, cost centers, and allocation.
+- [Expenses and Costs — Resource plan FAQ](https://www.alibabacloud.com/help/en/user-center/support/resource-plan-faq) — quota, overage, effective time, and billing delay.
 
-**Kết luận:** Chọn mô hình tài chính đúng cần bắt đầu từ **bản đồ billable items và đường sử dụng thực theo giờ**, không từ một tỷ lệ giảm giá đơn lẻ. **PAYG** tối ưu linh hoạt; **subscription** hợp nhu cầu ổn định và chấp nhận trả trước; **Savings Plan/RI** giảm bill PAYG đủ điều kiện đổi lấy cam kết; **resource plan/SCU** giảm phí storage/traffic đúng phạm vi; **Spot** phù hợp workloads chịu được preemption. Mọi phương án phải được kiểm chứng bằng **hóa đơn, utilization/coverage, cảnh báo chi phí, dự toán rủi ro và SLO**, không tiết kiệm bằng cách phá dữ liệu hoặc giảm độ sẵn sàng.
+**Conclusion:** Choosing the right financial model starts with a **map of billable items and the real hourly demand curve**, not a single advertised discount rate. **PAYG** optimizes flexibility; **subscription** fits steady demand willing to prepay; **Savings Plans/RIs** reduce eligible PAYG bills in exchange for a commitment; **resource plans/SCUs** reduce storage/traffic fees within exact scopes; **Spot** suits preemption-tolerant workloads. Every choice must be verified through **invoices, utilization/coverage, cost alerts, risk estimates, and SLOs**, never saving money by destroying data or degrading availability.

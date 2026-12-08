@@ -1,201 +1,201 @@
-# Tăng trưởng hằng số, logarit, tuyến tính, đa thức và hàm mũ
+# Constant, Logarithmic, Linear, Polynomial, and Exponential Growth
 
-Một chương trình xử lý 100 bản ghi rất nhanh chưa chắc xử lý được 10 triệu bản ghi. Nếu tăng số bản ghi gấp 10 khiến số thao tác tăng khoảng 10 lần, chương trình có hành vi khác căn bản với thuật toán khiến số thao tác tăng 100 lần. Đối với một thuật toán duyệt mọi tập con, chỉ thêm một phần tử còn có thể làm số trường hợp cần thử **tăng gấp đôi**.
+A program that processes 100 records very quickly is not guaranteed to handle 10 million records. If increasing records by a factor of 10 causes operations to grow by about 10 times, the program behaves fundamentally differently from an algorithm where operations grow by 100 times. For an algorithm that inspects all subsets, adding just one more element can **double** the number of cases to check.
 
-**Phân tích tăng trưởng của hàm chi phí** cho phép dự đoán khả năng mở rộng của một cách giải. Ta nghiên cứu các lớp **hằng số, logarit, tuyến tính, đa thức, hàm mũ**, và các mức rất phổ biến ở giữa như **n log n**.
+**Growth analysis of cost functions** allows us to predict the scalability of a solution. We study **constant, logarithmic, linear, polynomial, exponential** classes, and very common intermediate levels such as **n log n**.
 
-Bài thuộc chương **Phân tích chi phí** của **COMPUTER_SCIENCE_FUNDAMENTALS**, xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp. Các ví dụ kết nối với cách chương trình thực sự chạy trên hệ điều hành, truy vấn cơ sở dữ liệu và trao đổi qua mạng.
+This lesson belongs to the **Cost Analysis** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity. Examples connect to how programs actually run on operating systems, query databases, and communicate over networks.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định **kích thước đầu vào** và phân biệt nó với **giá trị số của tham số** hoặc thời gian đo.
-2. Giải thích chính xác ký hiệu **O lớn, Ω lớn và Θ lớn**.
-3. Nhận diện tăng trưởng **O(1), O(log n), O(n), O(n log n), O(n²), O(n³), O(n^k), O(c^n)** khi các giả định phù hợp.
-4. Đếm chi phí của các vòng lặp liên tiếp, lồng nhau, tăng theo cấp số nhân và lời gọi đệ quy.
-5. Phân biệt trường hợp **tốt nhất, trung bình, xấu nhất**, chi phí **khấu hao** và chi phí **kỳ vọng**.
-6. Ước lượng cả **thời gian** và **bộ nhớ phụ**, bao gồm chi phí sao chép hoặc ngăn xếp lời gọi.
-7. Hiểu vì sao thuật toán theo trị số W có thể là **giả đa thức** theo số bit biểu diễn W.
-8. Đánh giá thuật toán theo số truy vấn, tài nguyên RAM, I/O, bộ nhớ cache và độ trễ mạng.
-9. Lập luận lựa chọn giải pháp khi quy mô dữ liệu thay đổi, kiểm thử và đo thực tế để đối chiếu lý thuyết.
+1. Identify **input size** and distinguish it from a **parameter's numeric value** or measured runtime.
+2. Explain **Big-O, Big-Ω, and Big-Θ** notations accurately.
+3. Recognize **O(1), O(log n), O(n), O(n log n), O(n²), O(n³), O(n^k), O(c^n)** growth under appropriate assumptions.
+4. Count the cost of sequential loops, nested loops, exponentially growing loops, and recursive calls.
+5. Distinguish **best, average, and worst cases**, **amortized** cost, and **expected** cost.
+6. Estimate both **time** and **auxiliary memory**, including copying costs or the call stack.
+7. Understand why an algorithm linear in a numeric value W can be **pseudo-polynomial** in the bit count representing W.
+8. Evaluate algorithms in terms of queries, RAM resources, I/O, CPU caches, and network latency.
+9. Reason through solution choices as data scale changes, testing and measuring empirically to cross-check theory.
 
-## 2. Chi phí T(n) biểu diễn điều gì?
+## 2. What Does Cost T(n) Represent?
 
-### 2.1. Kích thước đầu vào
+### 2.1. Input Size
 
-Giả sử thuật toán nhận dãy n phần tử. Ta viết:
+Suppose an algorithm takes a sequence of n elements. We write:
 
 \[
-T(n)=\text{số đơn vị công việc cần thực hiện trên đầu vào kích thước }n.
+T(n)=\text{number of work units required on input of size }n.
 \]
 
-Tùy mô hình, một đơn vị có thể là phép so sánh hai số có kích thước bị chặn, phép cộng, hoặc truy cập một phần tử mảng. T(n) **không nhất thiết là số giây** và không có nghĩa mọi phép toán trên máy thật tốn cùng một khoảng thời gian.
+Depending on the model, one unit may be a comparison of two bounded-size numbers, an addition, or an array element access. T(n) is **not necessarily seconds**, nor does it mean every operation on a real machine takes the exact same time.
 
-Không phải mọi bài toán chỉ có một n:
+Not every problem has only one n:
 
-| Bài toán | Biến kích thước tự nhiên |
+| Problem | Natural size variable |
 | --- | --- |
-| Duyệt mảng | n phần tử |
-| Duyệt ma trận | r hàng, c cột |
-| Đồ thị | V đỉnh, E cạnh |
-| Xử lý n truy vấn trên bảng m dòng | n và m |
-| Balo 0/1 | n món, sức chứa nguyên W |
-| Cấu trúc cây | N nút và độ sâu d |
-| Xử lý số nguyên lớn | b bit biểu diễn |
+| Array traversal | n elements |
+| Matrix traversal | r rows, c columns |
+| Graph | V vertices, E edges |
+| Processing n queries on an m-row table | n and m |
+| 0/1 Knapsack | n items, integer capacity W |
+| Tree structure | N nodes and depth d |
+| Large integer arithmetic | b representation bits |
 
-Nếu thay đổi định nghĩa n, biểu thức độ phức tạp có thể thay đổi. Do đó **phải nói n đại diện cho cái gì**.
+Changing the definition of n can change the complexity expression. Therefore, **you must state what n represents**.
 
-### 2.2. Hai loại chi phí cần phân biệt
+### 2.2. Two Types of Cost to Distinguish
 
-- **Thời gian (time complexity):** Số đơn vị công việc khi đầu vào tăng.
-- **Không gian (space complexity):** Dung lượng lưu trữ cần thiết khi đầu vào tăng.
+- **Time complexity:** Number of work units as input grows.
+- **Space complexity:** Storage capacity needed as input grows.
 
-Ví dụ, một cách giải có thể dùng **O(n)** thời gian và **O(n)** bộ nhớ phụ vì tạo một tập tra cứu. Một cách khác dùng **O(n²)** thời gian nhưng **O(1)** bộ nhớ phụ vì thử các cặp bằng hai chỉ số.
+For instance, one solution may use **O(n)** time and **O(n)** auxiliary space by building a lookup set. Another uses **O(n²)** time but **O(1)** auxiliary space by testing pairs with two indices.
 
-Không được gọi cách thứ nhất là “nhanh hơn trong mọi điều kiện” nếu hệ thống không đủ RAM.
+Do not call the first approach "faster under all conditions" if the system lacks sufficient RAM.
 
-### 2.3. Mô hình và máy tính thật
+### 2.3. Models and Real Computers
 
-Trong mô hình RAM cơ bản, truy cập một vị trí mảng hợp lệ và cộng hai số vừa một từ máy thường được xem là O(1). Nhưng trong thực tế:
+In the basic RAM model, accessing a valid array position and adding two machine-word numbers are typically treated as O(1). In practice, however:
 
-- Truy cập dữ liệu rải rác có thể gây **cache miss**.
-- Phép cộng số nguyên có hàng triệu bit cần nhiều thao tác.
-- Đọc tệp và gọi HTTP có độ trễ không giống phép toán CPU.
-- Hệ điều hành có thể tạm dừng tiến trình hoặc chuyển lịch luồng.
-- Cơ sở dữ liệu có thể dùng chỉ mục hoặc phải quét toàn bảng.
+- Accessing scattered data can cause **cache misses**.
+- Adding integers millions of bits long requires many operations.
+- Reading files and making HTTP calls have latencies unlike CPU instructions.
+- The operating system may pause processes or reschedule threads.
+- Databases may use an index or be forced into a full table scan.
 
-Ký hiệu tăng trưởng giúp nắm **xu hướng khi quy mô tăng**; đo thực tế giúp đánh giá **hằng số và điều kiện triển khai**.
+Growth notation captures **trends as scale grows**; empirical measurement evaluates **constants and deployment conditions**.
 
-## 3. Ký hiệu tiệm cận: O, Ω và Θ
+## 3. Asymptotic Notation: O, Ω, and Θ
 
-### 3.1. O lớn — chặn trên
+### 3.1. Big-O — Upper Bound
 
-Ta nói \(T(n)\in O(g(n))\) nếu tồn tại \(c>0,n_0\) sao cho:
+We say \(T(n)\in O(g(n))\) if there exist \(c>0,n_0\) such that:
 
 \[
-0\le T(n)\le c\,g(n)\quad\text{với mọi }n\ge n_0.
+0\le T(n)\le c\,g(n)\quad\text{for all }n\ge n_0.
 \]
 
-Nghĩa là khi n đủ lớn, T(n) **không tăng nhanh hơn một bội số hằng** của g(n).
+This means that for sufficiently large n, T(n) **grows no faster than a constant multiple** of g(n).
 
-Ví dụ:
+Example:
 
 \[
 T(n)=3n^2+8n+5.
 \]
 
-Với n≥1, ta có \(n\le n^2\) và \(1\le n^2\), nên:
+For n≥1, \(n\le n^2\) and \(1\le n^2\), so:
 
 \[
 3n^2+8n+5\le16n^2.
 \]
 
-Vì thế T(n) thuộc O(n²).
+Hence T(n) belongs to O(n²).
 
-**O không tự có nghĩa “đúng bằng” hoặc “tăng sát bằng”.** T(n)=n cũng thuộc O(n²), nhưng mô tả O(n²) không phải bậc chặt nhất cho T(n)=n.
+**O does not automatically mean "exact" or "tight".** T(n)=n also belongs to O(n²), though O(n²) is not the tightest order for T(n)=n.
 
-### 3.2. Ω lớn — chặn dưới
+### 3.2. Big-Ω — Lower Bound
 
-Ta nói \(T(n)\in\Omega(g(n))\) nếu tồn tại \(c>0,n_0\) sao cho:
+We say \(T(n)\in\Omega(g(n))\) if there exist \(c>0,n_0\) such that:
 
 \[
 T(n)\ge c\,g(n)\quad(n\ge n_0).
 \]
 
-Với T(n) ở trên, \(T(n)\ge3n^2\), nên T(n) thuộc Ω(n²).
+For T(n) above, \(T(n)\ge3n^2\), so T(n) belongs to Ω(n²).
 
-Chặn dưới cho biết chi phí **ít nhất tăng đến mức nào** đối với hàm T đang xét, theo điều kiện đã xác định.
+Lower bounds tell us **at least how fast** the cost of the considered function T grows under the specified conditions.
 
-### 3.3. Θ lớn — chặn chặt
+### 3.3. Big-Θ — Tight Bound
 
-Ta nói \(T(n)\in\Theta(g(n))\) khi tồn tại \(c_1,c_2>0\) và \(n_0\) sao cho:
+We say \(T(n)\in\Theta(g(n))\) when there exist \(c_1,c_2>0\) and \(n_0\) such that:
 
 \[
 c_1g(n)\le T(n)\le c_2g(n)\quad(n\ge n_0).
 \]
 
-Hay nói cách khác, T(n) vừa thuộc O(g(n)) vừa thuộc Ω(g(n)).
+In other words, T(n) belongs to both O(g(n)) and Ω(g(n)).
 
-Ví dụ:
+Example:
 
 \[
 3n^2\le3n^2+8n+5\le16n^2\quad(n\ge1).
 \]
 
-Do đó:
+Therefore:
 
 \[
 \boxed{T(n)\in\Theta(n^2).}
 \]
 
-Trong giao tiếp lập trình, đôi khi người ta dùng “O(n²)” để nói ngắn gọn về bậc tăng trưởng. Khi cần phát biểu toán học **chặt**, hãy dùng Θ nếu đã chứng minh cả hai phía.
+In programming discussions, people sometimes say "O(n²)" loosely for growth order. When making a **tight** mathematical statement, use Θ if both sides have been proved.
 
-### 3.4. O không đồng nghĩa worst-case
+### 3.4. O Is Not Synonymous with Worst-Case
 
-O là ký hiệu chặn trên của **một hàm chi phí**; hàm ấy có thể mô tả trường hợp tốt nhất, trung bình, xấu nhất hoặc một loại chi phí khác.
+O denotes an upper bound on **a cost function**; that function may describe best case, average case, worst case, or another kind of cost.
 
-Chẳng hạn một thuật toán tìm kiếm có:
+For instance, a search algorithm has:
 
-- Trường hợp tốt nhất: Θ(1).
-- Trường hợp xấu nhất: Θ(n).
-- Trường hợp trung bình: Θ(n) **với mô hình phân bố phù hợp**.
+- Best case: Θ(1).
+- Worst case: Θ(n).
+- Average case: Θ(n) **under a suitable distribution model**.
 
-Khi nói “tìm kiếm tuyến tính là O(n)”, thường ngầm hiểu **chặn thời gian trường hợp xấu**, nhưng phải nói rõ khi sự khác biệt quan trọng.
+Saying "linear search is O(n)" usually implies a **worst-case time bound**, yet this must be stated explicitly when the distinction matters.
 
-## 4. Thứ bậc tăng trưởng
+## 4. Growth Hierarchy
 
-Với các hằng số k>0, c>1 cố định:
+For fixed constants k>0, c>1:
 
 \[
 1\ll\log n\ll n\ll n\log n\ll n^2\ll n^3\ll c^n.
 \]
 
-Quan hệ trên là sơ đồ cho những hàm đại diện, không phải nói **mọi đa thức** đều nằm đúng giữa n³ và cⁿ. Tổng quát hơn:
+This relation is a schematic for representative functions, not saying **every polynomial** sits strictly between n³ and cⁿ. More generally:
 
 \[
 (\log n)^a=o(n^\varepsilon)
-\quad\text{và}\quad
+\quad\text{and}\quad
 n^k=o(c^n)
 \]
 
-với mọi hằng số dương a, ε, k và c>1. Ký hiệu \(o\) nghĩa là tỷ số hai hàm tiến về 0 khi n tăng vô hạn.
+for all positive constants a, ε, k and c>1. The \(o\) notation means the ratio of the two functions approaches 0 as n approaches infinity.
 
-### 4.1. Bảng định lượng
+### 4.1. Quantitative Table
 
-Các giá trị dưới đây là **số thao tác lý tưởng**, không phải thời gian chạy thực tế. Logarit lấy cơ số 2.
+The values below are **idealized operation counts**, not actual runtimes. Logarithms are base 2.
 
-| n | Hằng số 1 | \(\log_2 n\) | n | \(n\log_2n\) | \(n^2\) | \(n^3\) | \(2^n\) |
+| n | Constant 1 | \(\log_2 n\) | n | \(n\log_2n\) | \(n^2\) | \(n^3\) | \(2^n\) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10 | 1 | ≈3,32 | 10 | ≈33,2 | 100 | 1.000 | 1.024 |
-| 20 | 1 | ≈4,32 | 20 | ≈86,4 | 400 | 8.000 | 1.048.576 |
-| 40 | 1 | ≈5,32 | 40 | ≈212,9 | 1.600 | 64.000 | 1.099.511.627.776 |
+| 10 | 1 | ≈3.32 | 10 | ≈33.2 | 100 | 1,000 | 1,024 |
+| 20 | 1 | ≈4.32 | 20 | ≈86.4 | 400 | 8,000 | 1,048,576 |
+| 40 | 1 | ≈5.32 | 40 | ≈212.9 | 1,600 | 64,000 | 1,099,511,627,776 |
 
-Khi tăng n từ 20 lên 40:
+Increasing n from 20 to 40:
 
-- n tăng 2 lần.
-- n² tăng 4 lần.
-- n³ tăng 8 lần.
-- \(2^n\) tăng \(2^{20}=1.048.576\) lần.
+- n increases 2×.
+- n² increases 4×.
+- n³ increases 8×.
+- \(2^n\) increases \(2^{20}=1,048,576\)×.
 
-Mức tăng rất nhanh của hàm mũ là nguyên nhân khiến một chương trình vét cạn hợp lý với n=20 có thể gần như không thể chạy với n=40.
+The explosive growth of exponentials is why a brute-force program feasible at n=20 can become virtually impossible to run at n=40.
 
-### 4.2. Sơ đồ ghi nhớ
+### 4.2. Memory-Aid Diagram
 
 ~~~mermaid
 flowchart TD
-    C["Hằng số: O(1)"] --> L["Logarit: O(log n)"]
-    L --> N["Tuyến tính: O(n)"]
-    N --> NL["Gần tuyến tính: O(n log n)"]
-    NL --> P["Đa thức: O(n²), O(n³), O(n^k)"]
-    P --> E["Hàm mũ: O(c^n), c > 1"]
+    C["Constant: O(1)"] --> L["Logarithmic: O(log n)"]
+    L --> N["Linear: O(n)"]
+    N --> NL["Linearithmic: O(n log n)"]
+    NL --> P["Polynomial: O(n²), O(n³), O(n^k)"]
+    P --> E["Exponential: O(c^n), c > 1"]
 ~~~
 
-Sơ đồ là một cách **so sánh xu hướng** của các ví dụ điển hình, không phải một thứ tự bắt buộc của các thuật toán hoặc khẳng định mọi O(n^k) đều có cùng một mức tăng.
+The diagram is a way to **compare trends** of typical examples, not a mandatory ordering of algorithms or a claim that every O(n^k) has the same growth rate.
 
-## 5. Tăng trưởng hằng số — O(1)
+## 5. Constant Growth — O(1)
 
-Một đoạn chương trình O(1) theo n có số bước bị chặn khi n tăng, trong mô hình chi phí đã chọn.
+A code block that is O(1) in n has a bounded step count as n grows, within the chosen cost model.
 
 ~~~python
 def phan_tu_thu_ba(a):
@@ -204,31 +204,31 @@ def phan_tu_thu_ba(a):
     return a[2]
 ~~~
 
-Với danh sách có truy cập ngẫu nhiên, lấy phần tử a[2] không cần duyệt tất cả n phần tử: thời gian O(1) theo **độ dài danh sách**.
+For a list with random access, fetching a[2] does not require scanning all n elements: time is O(1) in **list length**.
 
-### 5.1. Điều gì được coi là hằng số?
+### 5.1. What Is Considered Constant?
 
-- Đọc một giá trị tại vị trí chỉ số hợp lệ của mảng.
-- So sánh hai số có kích thước biểu diễn bị chặn.
-- Gán biến và thực hiện một số lượng phép toán cố định.
-- Một số thao tác stack trên cách hiện thực phù hợp; **append vào mảng động** có thể O(1) **khấu hao**, không phải mọi lần đều O(1).
+- Reading a value at a valid array index.
+- Comparing two numbers of bounded representation size.
+- Variable assignments and executing a fixed number of arithmetic operations.
+- Certain stack operations on suitable implementations; **appending to a dynamic array** can be **amortized** O(1), not O(1) every time.
 
-### 5.2. O(1) không có nghĩa “một bước”
+### 5.2. O(1) Does Not Mean "One Step"
 
-Đoạn tính gồm 100 phép toán cố định vẫn là O(1). O(1) không bảo đảm thời gian ít hơn mọi O(log n) hay O(n) với đầu vào nhỏ; hằng số ẩn có thể rất lớn.
+A calculation consisting of 100 fixed operations is still O(1). O(1) does not guarantee less time than every O(log n) or O(n) on small inputs; hidden constants can be very large.
 
-Ngoài ra, nếu “một phép toán” thực ra gọi dịch vụ mạng hoặc xử lý số nguyên khổng lồ, giả định nó O(1) có thể không phù hợp. **Phải nêu rõ đơn vị chi phí.**
+Also, if "one operation" actually calls a network service or processes huge integers, assuming it is O(1) may be invalid. **State the cost unit explicitly.**
 
-## 6. Tăng trưởng logarit — O(log n)
+## 6. Logarithmic Growth — O(log n)
 
-Logarit xuất hiện khi mỗi bước **thu hẹp không gian tìm kiếm theo một tỷ lệ**, ví dụ chia đôi, hoặc khi một biến **tăng theo một hệ số**.
+Logarithms appear when each step **shrinks the search space by a fixed factor**, such as halving, or when a variable **grows by a constant factor**.
 
-### 6.1. Chia đôi cho đến 1
+### 6.1. Halving Down to 1
 
 ~~~python
 def so_buoc_chia_doi(n):
     if type(n) is not int or n < 1:
-        raise ValueError("n phai la so nguyen duong")
+        raise ValueError("n must be a positive integer")
 
     steps = 0
     while n > 1:
@@ -242,14 +242,14 @@ print(so_buoc_chia_doi(8))     # 3
 print(so_buoc_chia_doi(1000))  # 9
 ~~~
 
-Với n≥1, vòng lặp chạy \(\lfloor\log_2 n\rfloor\) lần. Trong mô hình word-RAM với phép chia số máy O(1), thời gian O(log n), bộ nhớ phụ O(1).
+For n≥1, the loop runs \(\lfloor\log_2 n\rfloor\) times. In a word-RAM model with O(1) machine division, time is O(log n), auxiliary space O(1).
 
-### 6.2. Nhân đôi đến khi đạt ngưỡng
+### 6.2. Doubling Until Reaching a Threshold
 
 ~~~python
 def so_lan_nhan_doi(n):
     if type(n) is not int or n < 1:
-        raise ValueError("n phai la so nguyen duong")
+        raise ValueError("n must be a positive integer")
 
     x = 1
     steps = 0
@@ -263,11 +263,11 @@ print(so_lan_nhan_doi(16))  # 4
 print(so_lan_nhan_doi(17))  # 5
 ~~~
 
-Sau k bước, x=2ᵏ, nên cần \(\lceil\log_2 n\rceil\) bước để đạt hoặc vượt n.
+After k steps, x=2ᵏ, so \(\lceil\log_2 n\rceil\) steps are needed to reach or exceed n.
 
-### 6.3. Tìm kiếm nhị phân
+### 6.3. Binary Search
 
-Trong một mảng **đã sắp xếp**, so sánh với phần tử giữa cho phép loại khoảng một nửa số ứng viên sau mỗi bước.
+In a **sorted** array, comparing against the middle element eliminates roughly half the candidates after each step.
 
 ~~~python
 def binary_search(a, target):
@@ -289,36 +289,36 @@ def binary_search(a, target):
 print(binary_search([2, 4, 8, 16, 32], 16))  # 3
 ~~~
 
-Với dữ liệu có thứ tự và truy cập a[mid] trong O(1), thuật toán dùng O(log n) thời gian, O(1) bộ nhớ phụ.
+With ordered data and O(1) access to a[mid], the algorithm uses O(log n) time and O(1) auxiliary space.
 
-Nếu **phải sắp trước**, tổng chi phí gồm cả tiền xử lý sắp xếp; không được chỉ báo O(log n) cho toàn bộ công việc.
+If the array **must be sorted first**, total cost includes sorting preprocessing; do not report only O(log n) for the whole task.
 
-### 6.4. Cơ số của logarit
+### 6.4. Logarithm Base
 
-Đổi cơ số:
+Change of base:
 
 \[
 \log_a n=\frac{\log_b n}{\log_b a}.
 \]
 
-Với a,b>1 cố định, \(1/\log_b a\) là hằng số. Vì vậy:
+For fixed a,b>1, \(1/\log_b a\) is constant. Therefore:
 
 \[
 O(\log_2 n)=O(\log_{10}n)=O(\ln n).
 \]
 
-Khi tính chính xác số bước, cơ số vẫn quan trọng. Nhưng về **lớp tăng trưởng tiệm cận**, các cơ số cố định lớn hơn 1 tương đương nhau.
+When computing exact step counts, the base still matters. For **asymptotic growth classes**, fixed bases greater than 1 are equivalent.
 
-## 7. Tăng trưởng tuyến tính — O(n)
+## 7. Linear Growth — O(n)
 
-Thuật toán tuyến tính thường thực hiện số bước tỷ lệ với số phần tử đầu vào.
+Linear algorithms typically perform steps proportional to the number of input elements.
 
-### 7.1. Duyệt một lượt
+### 7.1. Single Pass
 
 ~~~python
 def find_max(a):
     if not a:
-        raise ValueError("Mang rong")
+        raise ValueError("Empty array")
 
     best = a[0]
     for i in range(1, len(a)):
@@ -327,9 +327,9 @@ def find_max(a):
     return best
 ~~~
 
-Với n≥1, chương trình thực hiện n−1 phép so sánh. Theo mô hình so sánh số có kích thước bị chặn, thời gian Θ(n), bộ nhớ phụ O(1).
+For n≥1, the program performs n−1 comparisons. Under bounded-size number comparisons, time is Θ(n) and auxiliary space is O(1).
 
-### 7.2. Hai vòng lặp liên tiếp
+### 7.2. Two Sequential Loops
 
 ~~~python
 def thong_ke(a):
@@ -345,47 +345,47 @@ def thong_ke(a):
     return total, positives
 ~~~
 
-Có hai vòng, mỗi vòng duyệt n phần tử. Tổng số lượt khoảng \(2n\):
+There are two loops, each scanning n elements. Total iterations are around \(2n\):
 
 \[
 T(n)=\Theta(n)+\Theta(n)=\Theta(n).
 \]
 
-**Hai vòng lặp không tự động là O(n²)**. Phải xem chúng nối tiếp hay lồng nhau và số lượt thực tế.
+**Two loops do not automatically make O(n²).** Check whether they are sequential or nested and count actual iterations.
 
-### 7.3. Chi phí đầu ra
+### 7.3. Output Cost
 
-Nếu một tác vụ phải **ghi ra đủ n phần tử** có kích thước bị chặn, lượng công việc xuất dữ liệu có chặn dưới Ω(n). Nhưng không phải thuật toán nào cũng phải đọc toàn bộ n phần tử; một phép truy cập theo chỉ số có thể chỉ cần O(1).
+If a task must **write out all n elements** of bounded size, the output work has a lower bound of Ω(n). Yet not every algorithm must read all n elements; an indexed lookup may need only O(1).
 
-## 8. Gần tuyến tính — O(n log n)
+## 8. Linearithmic — O(n log n)
 
-Độ phức tạp O(n log n) thường gặp trong sắp xếp và một số thuật toán chia để trị.
+O(n log n) complexity commonly appears in sorting and several divide-and-conquer algorithms.
 
-### 8.1. Merge sort
+### 8.1. Merge Sort
 
 Merge sort:
 
-1. Chia dãy thành hai nửa.
-2. Sắp xếp từng nửa.
-3. Gộp hai dãy đã sắp bằng một lượt duyệt.
+1. Splits the sequence into two halves.
+2. Sorts each half.
+3. Merges the two sorted sequences in one pass.
 
-Truy hồi:
+Recurrence:
 
 \[
 T(n)=2T(n/2)+\Theta(n).
 \]
 
-Có khoảng \(\log_2n\) mức chia, mỗi mức tổng công việc Θ(n), nên:
+There are roughly \(\log_2n\) split levels, each doing Θ(n) total work, so:
 
 \[
 T(n)=\Theta(n\log n).
 \]
 
-Với mảng, các phiên bản merge sort phổ biến còn cần O(n) bộ nhớ phụ.
+On arrays, standard merge sort implementations also require O(n) auxiliary space.
 
-### 8.2. Cận dưới sắp xếp bằng so sánh
+### 8.2. Lower Bound for Comparison Sorting
 
-Với n phần tử phân biệt, có n! hoán vị. Nếu thuật toán chỉ dùng kết quả so sánh để phân biệt thứ tự, một cây quyết định có độ sâu h nhận tối đa \(2^h\) tình huống, nên:
+For n distinct elements, there are n! permutations. If an algorithm relies solely on comparison results to distinguish orderings, a decision tree of depth h accommodates at most \(2^h\) outcomes, so:
 
 \[
 2^h\ge n!
@@ -393,27 +393,27 @@ Với n phần tử phân biệt, có n! hoán vị. Nếu thuật toán chỉ d
 h\ge\log_2(n!)=\Theta(n\log n).
 \]
 
-Đây là cận dưới **trường hợp xấu** của mô hình sắp xếp tổng quát chỉ dựa trên so sánh.
+This is the **worst-case** lower bound of general comparison-based sorting.
 
-Cận dưới này không cấm counting sort trên khóa nguyên trong một miền nhỏ đạt O(n+K): thuật toán đó **khai thác thêm cấu trúc biểu diễn khóa** ngoài phép so sánh tổng quát.
+This lower bound does not prevent counting sort on integer keys in a small range from achieving O(n+K): that algorithm **exploits additional key representation structure** beyond general comparisons.
 
-### 8.3. Chia đôi chưa đủ để kết luận O(n log n)
+### 8.3. Halving Is Not Enough to Conclude O(n log n)
 
-Nếu chia làm hai nhưng phải thực hiện O(n²) công việc tại mỗi tầng, tổng không còn O(n log n). Cần biết:
+If splitting in half requires O(n²) work at each level, the total is no longer O(n log n). You need to know:
 
-- Số bài toán con mỗi mức.
-- Kích thước của chúng.
-- Chi phí của bước kết hợp.
+- Number of subproblems per level.
+- Their sizes.
+- The cost of the combine step.
 
-Chỉ từ câu “chia để trị” không suy ra một công thức tăng trưởng duy nhất.
+The phrase "divide and conquer" alone does not imply a single growth formula.
 
-## 9. Tăng trưởng đa thức — O(n^k)
+## 9. Polynomial Growth — O(n^k)
 
-Một thuật toán bị chặn bởi \(O(n^k)\) với k **cố định** thuộc lớp thời gian đa thức theo n. Các mức tiêu biểu: n², n³, n⁴.
+An algorithm bounded by \(O(n^k)\) for a **fixed** k belongs to polynomial time in n. Typical levels: n², n³, n⁴.
 
-Điều đó không có nghĩa mọi thuật toán đa thức đều thực tế: n¹⁰ có thể quá lớn. Ngược lại, một bài toán hàm mũ với n chỉ bằng 12 có thể giải rất nhanh.
+This does not mean every polynomial algorithm is practical: n¹⁰ can be far too large. Conversely, an exponential algorithm with n=12 can run very fast.
 
-### 9.1. Hai vòng lặp độc lập lồng nhau
+### 9.1. Two Independent Nested Loops
 
 ~~~python
 def dem_cap_co_thu_tu(a):
@@ -424,9 +424,9 @@ def dem_cap_co_thu_tu(a):
     return count
 ~~~
 
-Với mỗi i, vòng j chạy n lần: đúng n² lần tăng count, thời gian Θ(n²).
+For each i, loop j runs n times: exact n² increments of `count`, time Θ(n²).
 
-### 9.2. Vòng trong phụ thuộc vòng ngoài
+### 9.2. Inner Loop Dependent on Outer Loop
 
 ~~~python
 def dem_cap_khac_chi_so(a):
@@ -437,16 +437,16 @@ def dem_cap_khac_chi_so(a):
     return count
 ~~~
 
-Tổng lượt:
+Total iterations:
 
 \[
 (n-1)+(n-2)+\cdots+1+0
 =\frac{n(n-1)}{2}.
 \]
 
-Do đó cũng là Θ(n²), dù vòng trong không chạy đủ n lần ở mọi lượt vòng ngoài.
+Hence it is also Θ(n²), even though the inner loop does not run n times on every outer iteration.
 
-### 9.3. Ba vòng lặp
+### 9.3. Three Loops
 
 ~~~python
 def dem_bo_ba(n):
@@ -458,9 +458,9 @@ def dem_bo_ba(n):
     return count
 ~~~
 
-Đúng n³ lần tăng count: Θ(n³). Với n=1.000, con số là một tỷ lần, có thể rất tốn thời gian tùy môi trường.
+Exact n³ increments of `count`: Θ(n³). For n=1,000, that is one billion iterations, which can be very costly depending on the environment.
 
-### 9.4. Lồng nhau chưa chắc n²
+### 9.4. Nested Does Not Mean n²
 
 ~~~python
 def hai_con_tro(a):
@@ -474,29 +474,29 @@ def hai_con_tro(a):
         left += 1
 ~~~
 
-Cả left và right **chỉ tăng**, mỗi biến tối đa n lần trên toàn hàm. Vì thế tổng số lần lặp O(n), mặc dù có while trong while.
+Both `left` and `right` **only increase**, each at most n times across the entire function. Thus total iterations are O(n), even with a `while` inside a `while`.
 
-Phải **đếm tổng thao tác**, không nhân n² theo hình dạng cú pháp.
+You must **count total operations**, not multiply to n² based on syntactic nesting.
 
-### 9.5. Nhiều chiều
+### 9.5. Multiple Dimensions
 
-Với ma trận r × c, duyệt mỗi ô một lần thường mất Θ(rc), **không phải tự động Θ(n²)** nếu chưa quy định r và c bằng hoặc tỉ lệ với n.
+For an r × c matrix, visiting each cell once usually takes Θ(rc), **not automatically Θ(n²)** unless r and c are specified to equal or be proportional to n.
 
-Với đồ thị, BFS dùng danh sách kề có thời gian O(V+E), chứ không chỉ O(V) hay O(E) một cách tùy tiện.
+For graphs, BFS using adjacency lists takes O(V+E) time, not arbitrarily just O(V) or O(E).
 
-## 10. Tăng trưởng hàm mũ — O(c^n)
+## 10. Exponential Growth — O(c^n)
 
-Hàm mũ xuất hiện khi **số trường hợp nhân lên theo mỗi phần tử**. Với c>1 cố định, \(c^n\) tăng nhanh hơn mọi \(n^k\) có k cố định khi n đủ lớn.
+Exponentials arise when **cases multiply with each added element**. For fixed c>1, \(c^n\) grows faster than every \(n^k\) with fixed k for sufficiently large n.
 
-### 10.1. Duyệt tất cả tập con
+### 10.1. Enumerating All Subsets
 
-Với n phần tử, mỗi phần tử có hai lựa chọn **chọn hoặc bỏ**, nên tổng số tập con là:
+With n elements, each element has two choices (**include or exclude**), so the total number of subsets is:
 
 \[
 2^n.
 \]
 
-Với tập {A,B,C}, có 8 tập con:
+For the set {A,B,C}, there are 8 subsets:
 
 ~~~text
 {}
@@ -509,14 +509,14 @@ Với tập {A,B,C}, có 8 tập con:
 {A,B,C}
 ~~~
 
-Nếu phải thử từng tập con để kiểm tra một điều kiện, số ứng viên là \(2^n\).
+If every subset must be tested against a condition, the number of candidates is \(2^n\).
 
-### 10.2. Cây đệ quy nhị phân
+### 10.2. Binary Recursion Tree
 
 ~~~python
 def dem_tap_con_bang_de_quy(n):
     if type(n) is not int or n < 0:
-        raise ValueError("n phai la so nguyen khong am")
+        raise ValueError("n must be a non-negative integer")
 
     def dfs(i):
         if i == n:
@@ -530,13 +530,13 @@ print(dem_tap_con_bang_de_quy(3))   # 8
 print(dem_tap_con_bang_de_quy(10))  # 1024
 ~~~
 
-Cây lời gọi có hai nhánh trên mỗi trong n tầng: Θ(2ⁿ) thời gian, O(n) độ sâu ngăn xếp.
+The call tree branches twice at each of n levels: Θ(2ⁿ) time, O(n) stack depth.
 
-Đoạn mã **cố ý mô phỏng việc liệt kê nhánh**. Nếu mục tiêu chỉ là trả số tập con, tính \(2^n\) trực tiếp tốt hơn nhiều. Phải phân biệt **chi phí của thuật toán được viết** và **yêu cầu thực sự của bài toán**.
+This code **deliberately simulates branch enumeration**. If the goal is merely returning the subset count, computing \(2^n\) directly is far better. Distinguish the **cost of the written algorithm** from the **actual problem requirement**.
 
-Nếu bắt buộc **xuất mỗi tập con thành một danh sách phần tử**, tổng kích thước đầu ra là Θ(n2ⁿ), vì mỗi phần tử xuất hiện trong đúng \(2^{n-1}\) tập con.
+If required to **output every subset as a list of elements**, total output size is Θ(n2ⁿ), because each element appears in exact \(2^{n-1}\) subsets.
 
-### 10.3. Fibonacci đệ quy ngây thơ
+### 10.3. Naive Recursive Fibonacci
 
 ~~~python
 def fibonacci_naive(n):
@@ -545,9 +545,9 @@ def fibonacci_naive(n):
     return fibonacci_naive(n - 1) + fibonacci_naive(n - 2)
 ~~~
 
-Hàm này tính lại nhiều trạng thái, nên thời gian tăng theo hàm mũ. Có chặn trên O(2ⁿ); phân tích chặt trong mô hình phép cộng O(1) cho thời gian Θ(\(\varphi^n\)), với \(\varphi=(1+\sqrt5)/2\). Bộ nhớ ngăn xếp O(n).
+This function recomputes many states, so time grows exponentially. It has an upper bound O(2ⁿ); tight analysis in an O(1)-addition model yields Θ(\(\varphi^n\)) time, with \(\varphi=(1+\sqrt5)/2\). Stack space is O(n).
 
-### 10.4. Memoization có thể giảm hàm mũ
+### 10.4. Memoization Can Reduce Exponential Time
 
 ~~~python
 from functools import lru_cache
@@ -559,25 +559,25 @@ def fibonacci_memo(n):
     return fibonacci_memo(n - 1) + fibonacci_memo(n - 2)
 ~~~
 
-Mỗi trạng thái từ 0 đến n được tính một lần: O(n) thời gian và O(n) bộ nhớ cache/call stack **nếu giả định phép cộng số là O(1)**. Với các số Fibonacci lớn có nhiều bit, tổng chi phí bit-level cao hơn; Python cũng có giới hạn độ sâu đệ quy.
+Each state from 0 to n is computed once: O(n) time and O(n) cache/call-stack space **assuming number addition is O(1)**. For large Fibonacci numbers with many bits, total bit-level cost is higher; Python also has a recursion depth limit.
 
-Nếu cần n lớn, một phiên bản lặp hoặc thuật toán chuyên biệt có thể phù hợp hơn.
+If large n is needed, an iterative version or specialized algorithm may be more appropriate.
 
-### 10.5. Giai thừa là mức tăng khác
+### 10.5. Factorial Is Another Level of Growth
 
-Duyệt mọi hoán vị n phần tử có **n!** khả năng.
+Enumerating all permutations of n elements has **n!** possibilities.
 
 | n | \(2^n\) | \(n!\) |
 | ---: | ---: | ---: |
 | 5 | 32 | 120 |
-| 10 | 1.024 | 3.628.800 |
-| 15 | 32.768 | 1.307.674.368.000 |
+| 10 | 1,024 | 3,628,800 |
+| 15 | 32,768 | 1,307,674,368,000 |
 
-Giai thừa tăng nhanh hơn \(c^n\) với mọi c>1 cố định khi n đủ lớn. Không nên gộp “duyệt mọi tập con” và “duyệt mọi hoán vị” thành cùng một ước lượng 2ⁿ.
+Factorial grows faster than \(c^n\) for any fixed c>1 when n is large. Do not lump "enumerating all subsets" and "enumerating all permutations" into the same 2ⁿ estimate.
 
-## 11. Nhìn vòng lặp để suy ra tăng trưởng
+## 11. Reading Loops to Infer Growth
 
-### 11.1. Liên tiếp là cộng
+### 11.1. Sequential Means Add
 
 ~~~python
 for i in range(n):
@@ -587,9 +587,9 @@ for j in range(n):
     thao_tac_b(j)
 ~~~
 
-Nếu mỗi thao tác O(1), tổng Θ(n)+Θ(n)=Θ(n).
+If each operation is O(1), total Θ(n)+Θ(n)=Θ(n).
 
-### 11.2. Lồng độc lập là nhân
+### 11.2. Independent Nested Means Multiply
 
 ~~~python
 for i in range(n):
@@ -597,9 +597,9 @@ for i in range(n):
         thao_tac(i, j)
 ~~~
 
-Nếu thao_tac O(1), tổng Θ(n²).
+If `thao_tac` is O(1), total Θ(n²).
 
-### 11.3. Mỗi lượt trong chia đôi
+### 11.3. Doubling Inside Each Outer Iteration
 
 ~~~python
 for i in range(n):
@@ -609,9 +609,9 @@ for i in range(n):
         j *= 2
 ~~~
 
-Vòng ngoài n lần; mỗi lượt có khoảng log₂n bước; tổng Θ(n log n).
+Outer loop runs n times; each pass has about log₂n steps; total Θ(n log n).
 
-### 11.4. Cấp số nhân nhưng tổng tuyến tính
+### 11.4. Geometric Progression Yet Linear Total
 
 ~~~python
 i = 1
@@ -621,55 +621,55 @@ while i < n:
     i *= 2
 ~~~
 
-Số lượt thao tác là:
+Operation count is:
 
 \[
 1+2+4+\cdots+2^k<2n.
 \]
 
-Vì vậy thời gian Θ(n) khi n đủ lớn, **không phải** Θ(n log n). Vòng ngoài có log n lượt, nhưng tổng công việc bên trong không phải n tại mọi lượt.
+Hence time is Θ(n) for sufficiently large n, **not** Θ(n log n). The outer loop has log n iterations, yet the inner work is not n on every iteration.
 
-### 11.5. Đếm bằng tổng
+### 11.5. Counting via Summation
 
-Nguyên tắc chung:
+General principle:
 
 \[
-T(n)=\sum_{\text{mọi lượt }i}\text{chi phí ở lượt }i.
+T(n)=\sum_{\text{all iterations }i}\text{cost in iteration }i.
 \]
 
-Nên viết số lần lặp thực sự trước khi kết luận. Nếu con trỏ không được đặt lại trong mỗi vòng ngoài, tổng số lần di chuyển của nó có thể chỉ O(n).
+Write out actual iteration counts before concluding. If a pointer is not reset inside each outer iteration, its total moves may be only O(n).
 
-## 12. Đệ quy và phương trình truy hồi
+## 12. Recursion and Recurrence Equations
 
-Đệ quy có thể tuyến tính, logarit, n log n hoặc hàm mũ. Độ phức tạp phụ thuộc vào **số lời gọi con, kích thước mỗi lời gọi và công việc ngoài lời gọi**.
+Recursion can be linear, logarithmic, n log n, or exponential. Complexity depends on **the number of subcalls, the size of each subcall, and work outside subcalls**.
 
-| Phương trình truy hồi | Trực giác | Tăng trưởng thường gặp |
+| Recurrence equation | Intuition | Typical growth |
 | --- | --- | --- |
-| \(T(n)=T(n/2)+\Theta(1)\) | Một nhánh, giảm một nửa | Θ(log n) |
-| \(T(n)=T(n-1)+\Theta(1)\) | Một nhánh, giảm 1 | Θ(n) |
-| \(T(n)=2T(n/2)+\Theta(n)\) | Hai nửa, gộp tuyến tính | Θ(n log n) |
-| \(T(n)=2T(n-1)+\Theta(1)\) | Hai nhánh, mỗi nhánh giảm 1 | Θ(2ⁿ) |
+| \(T(n)=T(n/2)+\Theta(1)\) | One branch, halves size | Θ(log n) |
+| \(T(n)=T(n-1)+\Theta(1)\) | One branch, decreases by 1 | Θ(n) |
+| \(T(n)=2T(n/2)+\Theta(n)\) | Two halves, linear merge | Θ(n log n) |
+| \(T(n)=2T(n-1)+\Theta(1)\) | Two branches, each decreases by 1 | Θ(2ⁿ) |
 
-Các kết luận giả định điều kiện cơ sở có chi phí bị chặn và cách tính phù hợp; không tự áp dụng nếu mỗi lời gọi còn tạo bản sao mảng lớn hoặc làm I/O.
+These conclusions assume bounded base-case costs and appropriate counting; they do not apply automatically if each call copies a large array or performs I/O.
 
-### 12.1. Phương pháp cây đệ quy
+### 12.1. Recursion Tree Method
 
-Với \(T(n)=2T(n/2)+\Theta(n)\):
+For \(T(n)=2T(n/2)+\Theta(n)\):
 
-- Tầng 0: tổng công việc Θ(n).
-- Tầng 1: hai bài toán n/2, tổng Θ(n).
-- Tầng 2: bốn bài toán n/4, tổng Θ(n).
-- Có khoảng log₂n tầng.
+- Level 0: total work Θ(n).
+- Level 1: two problems of size n/2, total Θ(n).
+- Level 2: four problems of size n/4, total Θ(n).
+- Roughly log₂n levels.
 
-Cộng lại Θ(n log n).
+Summing gives Θ(n log n).
 
-Với \(T(n)=2T(n-1)+\Theta(1)\), số nút ở các tầng lần lượt 1,2,4,...,2ⁿ, tạo tổng Θ(2ⁿ).
+For \(T(n)=2T(n-1)+\Theta(1)\), node counts across levels are 1,2,4,...,2ⁿ, yielding total Θ(2ⁿ).
 
-**Hai lời gọi đệ quy không tự động có cùng tốc độ tăng**.
+**Two recursive calls do not automatically yield the same growth rate.**
 
-## 13. Trường hợp tốt nhất, trung bình, xấu nhất
+## 13. Best Case, Average Case, and Worst Case
 
-Xét tìm kiếm tuần tự:
+Consider sequential search:
 
 ~~~python
 def linear_search(a, target):
@@ -679,60 +679,60 @@ def linear_search(a, target):
     return None
 ~~~
 
-- **Tốt nhất:** mục tiêu ở vị trí đầu → Θ(1).
-- **Xấu nhất:** không có hoặc ở cuối → Θ(n).
-- **Trung bình:** nếu mục tiêu chắc chắn tồn tại và mỗi trong n vị trí có xác suất như nhau, số lần so sánh kỳ vọng \((n+1)/2\), nên Θ(n).
+- **Best case:** target at first position → Θ(1).
+- **Worst case:** absent or at end → Θ(n).
+- **Average case:** if the target definitely exists and each of n positions is equally likely, expected comparisons are \((n+1)/2\), hence Θ(n).
 
-**Phân tích trung bình phải có giả định về phân bố.** Nếu 90% truy vấn tìm ngay phần tử đầu, kết quả vận hành khác mô hình phân bố đều.
+**Average analysis requires distribution assumptions.** If 90% of queries hit the first element, operational performance differs from a uniform-distribution model.
 
-### 13.1. Kỳ vọng của thuật toán ngẫu nhiên
+### 13.1. Expectation of Randomized Algorithms
 
-Một thuật toán ngẫu nhiên có thể có thời gian kỳ vọng tốt nhưng không bảo đảm mọi lần chạy đều nhanh. Ví dụ, quicksort với pivot ngẫu nhiên có kỳ vọng O(n log n) theo mô hình chuẩn, nhưng vẫn có thể gặp chuỗi phân hoạch bất lợi.
+A randomized algorithm can have good expected runtime without guaranteeing every run is fast. For example, quicksort with a random pivot has O(n log n) expectation under standard models, yet can still encounter an adversarial partition sequence.
 
-Không được nhầm:
+Do not confuse:
 
-- **Worst-case**: đầu vào/diễn biến bất lợi nhất trong phạm vi xét.
-- **Average-case**: kỳ vọng theo phân bố đầu vào đã chọn.
-- **Expected complexity**: có thể lấy kỳ vọng theo ngẫu nhiên nội bộ của thuật toán.
-- **Amortized complexity**: tổng chi phí chuỗi thao tác, không nhất thiết dựa trên xác suất.
+- **Worst-case**: most adverse input/execution within the considered scope.
+- **Average-case**: expectation over a chosen input distribution.
+- **Expected complexity**: can take expectation over the algorithm's internal randomness.
+- **Amortized complexity**: total cost over a sequence of operations, not necessarily based on probability.
 
-## 14. Phân tích khấu hao: append thường O(1) nhưng có lúc O(n)
+## 14. Amortized Analysis: `append` Is Usually O(1) Yet Sometimes O(n)
 
-Một mảng động có thể phải cấp phát vùng nhớ mới và sao chép toàn bộ n phần tử khi hết dung lượng. **Một lần append đơn lẻ** lúc đó có thể tốn Θ(n).
+A dynamic array may have to allocate a new memory region and copy all n elements when capacity runs out. A **single `append`** at that moment can cost Θ(n).
 
-Nếu dung lượng tăng **gấp đôi** mỗi khi đầy, tổng lượng sao chép qua n lượt thêm có thể bị chặn bởi:
+If capacity **doubles** whenever full, total copies across n insertions can be bounded by:
 
 \[
 1+2+4+\cdots+2^k<2n.
 \]
 
-Tổng chi phí của n lượt append là O(n), nên **chi phí khấu hao mỗi append** là O(1).
+Total cost of n `append` calls is O(n), so the **amortized cost per `append`** is O(1).
 
-Đây là ví dụ cho thấy một thao tác có thể:
+This example shows an operation can be:
 
-- Worst-case một lần: O(n).
-- Amortized trong một chuỗi thao tác: O(1).
+- Worst-case for one step: O(n).
+- Amortized over a sequence of operations: O(1).
 
-Chi phí khấu hao **không đồng nghĩa** chi phí trung bình theo phân bố đầu vào. Nó dựa vào tổng chi phí của cả chuỗi thao tác.
+Amortized cost is **not synonymous** with average cost over an input distribution. It rests on total cost across the whole sequence of operations.
 
-## 15. Thời gian và bộ nhớ có thể đánh đổi
+## 15. Time and Space Can Be Traded Off
 
-Một ví dụ phổ biến: tìm hai chỉ số khác nhau sao cho A[i]+A[j]=S.
+A common example: finding two distinct indices such that A[i]+A[j]=S.
 
-| Phương pháp | Thời gian | Bộ nhớ phụ | Giới hạn |
+| Approach | Time | Auxiliary space | Limitations |
 | --- | --- | --- | --- |
-| Thử mọi cặp | O(n²) | O(1) | Có thể chậm khi n lớn |
-| Hash map lưu giá trị đã gặp | O(n) trung bình | O(n) | Tốn RAM, phụ thuộc kiểu khóa |
-| Hai con trỏ trên mảng đã sắp | O(n) | O(1) | Cần thứ tự dữ liệu |
-| Sắp rồi hai con trỏ | Thường O(n log n) | Tùy thuật toán sắp | Phải tính tiền xử lý và chỉ số gốc |
+| Try all pairs | O(n²) | O(1) | Can be slow for large n |
+| Hash map storing seen values | O(n) average | O(n) | Uses RAM, depends on key type |
+| Two pointers on sorted array | O(n) | O(1) | Requires ordered data |
+| Sort then two pointers | Usually O(n log n) | Depends on sort | Must account for preprocessing and original indices |
 
-Chọn thuật toán cần xem **n, RAM, dữ liệu đã sắp hay chưa, có được sửa đầu vào không và cần trả chỉ số nào**.
+Choosing an algorithm requires checking **n, RAM, whether data is sorted, whether input may be mutated, and which indices must be returned**.
 
-### 15.1. Bộ nhớ đệ quy
+### 15.1. Recursion Memory
 
-Một thuật toán đệ quy có thời gian O(n) vẫn có thể dùng O(n) **khung lời gọi**, nếu n lời gọi đang chờ nhau. Phiên bản lặp có thể giảm bộ nhớ xuống O(1) trong những bài toán cho phép lưu trạng thái bằng vài biến.
+A recursive algorithm taking O(n) time can still use O(n) **call frames** if n calls wait on each other simultaneously. An iterative version can reduce space to O(1) in problems whose state fits in a few variables.
 
-### 15.2. Bộ nhớ phụ và bản sao
+### 15.2. Auxiliary Space and Copies
 
 ~~~python
 def max_sau_khi_copy(a):
@@ -740,200 +740,200 @@ def max_sau_khi_copy(a):
     return max(b)
 ~~~
 
-Mặc dù hàm **max** có thể tìm giá trị lớn nhất với một biến tích lũy, lệnh **a[:]** tạo bản sao n phần tử. Toàn hàm có thời gian Θ(n) và bộ nhớ phụ Θ(n) đối với danh sách n giá trị kích thước bị chặn.
+Even though `max` can find the maximum with one accumulator variable, `a[:]` creates a copy of n elements. The entire function takes Θ(n) time and Θ(n) auxiliary space for a list of n bounded-size values.
 
-Nếu dùng **max(a)** trực tiếp thì không cần bản sao. Đây là lý do phải đánh giá **mã thực tế**, không chỉ tên thuật toán lõi.
+Using `max(a)` directly avoids the copy. This is why we must evaluate **actual code**, not just the core algorithm name.
 
-## 16. Giá trị số và số bit: độ phức tạp giả đa thức
+## 16. Numeric Value and Bit Count: Pseudo-Polynomial Complexity
 
-Giả sử đầu vào là **một số nguyên W** biểu diễn dưới dạng nhị phân. Số bit cần thiết với W≥1 là:
+Suppose the input is **an integer W** represented in binary. The bits required for W≥1 are:
 
 \[
 b=\lfloor\log_2W\rfloor+1.
 \]
 
-Nếu thuật toán chạy O(W) bước, thì chi phí có thể là **hàm mũ theo b**, vì \(2^{b-1}\le W<2^b\).
+If an algorithm runs O(W) steps, cost can be **exponential in b**, because \(2^{b-1}\le W<2^b\).
 
-### 16.1. Quy hoạch động theo sức chứa
+### 16.1. Dynamic Programming by Capacity
 
-Bài toán balo 0/1 với n món và sức chứa nguyên W có cách giải DP thường dùng:
+The 0/1 knapsack problem with n items and integer capacity W has a common DP solution:
 
 \[
 T(n,W)=O(nW),\qquad S(n,W)=O(W)
 \]
 
-cho phiên bản nén một chiều.
+for the 1D space-compressed version.
 
-Đây là **đa thức theo trị số W**, nhưng không nhất thiết đa thức theo **số bit biểu diễn W**. Nó được gọi là thuật toán **giả đa thức (pseudo-polynomial)**.
+This is **polynomial in the numeric value W**, yet not necessarily polynomial in the **number of bits representing W**. Such an algorithm is called **pseudo-polynomial**.
 
-Nếu W = \(10^{12}\), mảng O(W) ô gần như không khả thi trên RAM thông thường dù bản thân W chỉ cần khoảng 40 bit để biểu diễn.
+If W = \(10^{12}\), an O(W)-cell array is practically infeasible on ordinary RAM even though W itself takes only about 40 bits to represent.
 
-### 16.2. Phép toán trên số nguyên lớn
+### 16.2. Operations on Large Integers
 
-Phép cộng hai số nguyên **dài b bit** có thể cần Θ(b) thao tác bit. Mô hình word-RAM thường coi phép cộng của các số vừa một từ máy là O(1), nhưng giả định ấy không đúng khi xử lý số tùy ý có độ dài tăng cùng đầu vào.
+Adding two **b-bit** integers can require Θ(b) bit operations. The word-RAM model typically treats addition of machine-word numbers as O(1), yet that assumption fails when handling arbitrary-precision numbers whose lengths grow with input.
 
-Phân tích thuật toán số lớn cần xác định rõ **mô hình bit** thay vì tính mọi phép cộng như một thao tác miễn phí.
+Large-number algorithm analysis must specify the **bit model** instead of treating every addition as a free unit step.
 
-## 17. Nhiều truy vấn: tính tổng cả tiền xử lý
+## 17. Multiple Queries: Count Preprocessing in the Total
 
-Giả sử có n mã học viên; cần kiểm tra sự tồn tại của mã trong **q truy vấn**.
+Suppose there are n student IDs; we must check existence for **q queries**.
 
-### 17.1. Quét mảng
+### 17.1. Array Scan
 
-Mỗi truy vấn có worst-case O(n):
+Each query has worst-case O(n):
 
 \[
 T_A(n,q)=O(nq).
 \]
 
-### 17.2. Sắp rồi tìm kiếm nhị phân
+### 17.2. Sort Then Binary Search
 
-Tiền xử lý O(n log n), mỗi truy vấn O(log n):
+Preprocessing O(n log n), each query O(log n):
 
 \[
 T_B(n,q)=O(n\log n+q\log n).
 \]
 
-Nếu chỉ có một truy vấn, tiền xử lý thường không đáng so với quét O(n). Nếu có rất nhiều truy vấn và dữ liệu không đổi, cấu trúc đã sắp có thể hữu ích.
+If there is only one query, preprocessing is usually not worth it compared to an O(n) scan. If there are very many queries on unchanging data, a sorted structure can pay off.
 
-### 17.3. Tạo hash set
+### 17.3. Building a Hash Set
 
-Tạo set từ n khóa thường O(n) trung bình, mỗi truy vấn O(1) trung bình:
+Building a set from n keys is typically O(n) average, each query O(1) average:
 
 \[
-T_C(n,q)=O(n+q)\quad\text{trung bình}.
+T_C(n,q)=O(n+q)\quad\text{average}.
 \]
 
-Đổi lại cần O(n) bộ nhớ phụ, cùng cách xử lý va chạm và kiểu khóa.
+In return, O(n) auxiliary space is needed, along with collision handling and key-type considerations.
 
-**Không được so chỉ O(log n) của một truy vấn nhị phân với O(n) của quét rồi bỏ qua việc sắp trước.** Tổng chi phí tùy n, q và cách dữ liệu cập nhật.
+**Do not compare only O(log n) of one binary query against O(n) of scanning while omitting the prior sort.** Total cost depends on n, q, and how data is updated.
 
-### 17.4. Cập nhật dữ liệu
+### 17.4. Data Updates
 
-Nếu dữ liệu đổi thường xuyên, phải tính thêm chi phí duy trì chỉ mục, cập nhật cấu trúc, đồng bộ giữa các bản sao và tính nhất quán truy vấn. Một giải pháp nhanh cho dữ liệu tĩnh có thể không tối ưu cho dữ liệu liên tục biến đổi.
+If data changes frequently, you must include the cost of maintaining indexes, updating structures, synchronizing replicas, and preserving query consistency. A solution fast for static data may be suboptimal for continuously changing data.
 
-## 18. Độ phức tạp trong đồ thị, cơ sở dữ liệu và mạng
+## 18. Complexity in Graphs, Databases, and Networks
 
-### 18.1. Đồ thị: O(V+E)
+### 18.1. Graphs: O(V+E)
 
-BFS hoặc DFS với **danh sách kề** duyệt các đỉnh và cạnh số lần bị chặn:
+BFS or DFS with **adjacency lists** visits vertices and edges a bounded number of times:
 
 \[
 T(V,E)=O(V+E).
 \]
 
-Trong đồ thị thưa, E có thể cùng bậc V. Trong đồ thị dày, E có thể đạt bậc V². Vì vậy cùng một công thức O(V+E) có thể biểu hiện gần tuyến tính hoặc gần bình phương theo V tùy dữ liệu.
+In sparse graphs, E can be on the order of V. In dense graphs, E can reach order V². Thus the same formula O(V+E) can behave nearly linearly or nearly quadratically in V depending on the data.
 
-Nếu biểu diễn đồ thị bằng **ma trận kề**, quét các ô ma trận có thể tốn O(V²) dù đồ thị ít cạnh. **Cấu trúc dữ liệu làm đổi chi phí thuật toán.**
+If the graph is represented by an **adjacency matrix**, scanning matrix cells can take O(V²) even with few edges. **Data structures alter algorithm cost.**
 
-### 18.2. Cơ sở dữ liệu: không mặc định truy vấn là O(1)
+### 18.2. Databases: Do Not Assume Queries Are O(1)
 
-Một truy vấn theo khóa có thể dùng chỉ mục B-tree hoặc hash index, nhưng cũng có thể quét toàn bảng nếu không có chỉ mục thích hợp. Kế hoạch truy vấn còn bị ảnh hưởng bởi join, sort, thống kê dữ liệu, cache, số dòng trả về và I/O.
+A key lookup query may use a B-tree or hash index, or fall back to a full table scan without an appropriate index. Query plans are also affected by joins, sorts, data statistics, caches, returned row count, and I/O.
 
-Nếu truy vấn trả về n dòng, riêng việc truyền đủ n dòng có kích thước bị chặn đã cần lượng công việc tương ứng Ω(n). Một chỉ mục giúp tìm vùng dữ liệu nhanh **không xóa chi phí xuất dữ liệu**.
+If a query returns n rows, transmitting all n bounded-size rows alone requires work corresponding to Ω(n). An index that locates the data region quickly **does not eliminate output transmission cost**.
 
-### 18.3. Mạng: O(n) vẫn có thể rất chậm
+### 18.3. Networks: O(n) Can Still Be Very Slow
 
-Giả sử mỗi trong n bản ghi tạo **một HTTP request tuần tự**, và mỗi request mất trung bình khoảng 50 ms trong điều kiện đo. Với n=1.000, riêng thời gian chờ tuần tự có thể vào khoảng **50 giây**, chưa kể tính toán.
+Suppose each of n records triggers **one sequential HTTP request**, and each request takes an average of 50 ms under measurement conditions. For n=1,000, sequential waiting time alone can reach around **50 seconds**, excluding computation.
 
-Số request là O(n), nhưng hệ số 50 ms rất lớn so với phép toán RAM.
+The number of requests is O(n), yet the 50 ms factor is huge compared to RAM operations.
 
-Các cách cải thiện có thể gồm:
+Improvements may include:
 
-- **Batching**: gom dữ liệu trong một số yêu cầu ít hơn.
-- **Concurrency có giới hạn**: gửi song song một số yêu cầu khi API và hệ thống cho phép.
-- **Caching**: tránh truy vấn lặp nếu dữ liệu và chính sách nhất quán cho phép.
-- **Điều chỉnh hợp đồng API**: phân trang, trả trường cần thiết, hỗ trợ truy vấn hàng loạt.
+- **Batching**: grouping data into fewer requests.
+- **Bounded concurrency**: sending a limited number of requests in parallel when API and system allow.
+- **Caching**: avoiding repeated queries when data and consistency policies allow.
+- **Adjusting API contracts**: pagination, returning needed fields only, supporting bulk queries.
 
-Phải tính thêm rate limit, retry, timeout, độ lớn phản hồi và tài nguyên phía máy chủ.
+Rate limits, retries, timeouts, response sizes, and server resources must also be factored in.
 
-### 18.4. Hệ điều hành, bộ nhớ đệm và đĩa
+### 18.4. Operating Systems, Caches, and Disk
 
-Hai thuật toán cùng O(n log n) vẫn có thể chênh lệch thời gian lớn do:
+Two algorithms both O(n log n) can still differ greatly in runtime due to:
 
-- Truy cập bộ nhớ liên tiếp hay rải rác.
-- Số lần cấp phát và giải phóng.
-- Cache CPU và phân trang.
-- Số lượt đọc/ghi đĩa.
-- Tranh chấp giữa các luồng và tiến trình.
+- Sequential vs. scattered memory access.
+- Number of allocations and deallocations.
+- CPU caches and paging.
+- Number of disk reads/writes.
+- Contention across threads and processes.
 
-Khi dữ liệu lớn hơn RAM, có thể cần **external sorting** hoặc thuật toán streaming. Big-O trên mô hình RAM vẫn hữu ích nhưng không mô tả toàn bộ I/O.
+When data exceeds RAM, **external sorting** or streaming algorithms may be needed. Big-O on the RAM model remains useful yet does not capture full I/O.
 
-## 19. Tối ưu từ tốc độ tăng hay từ hằng số?
+## 19. Optimize by Growth Rate or by Constant Factors?
 
-Có hai hướng khác nhau:
+There are two distinct directions:
 
-**Thay đổi bậc tăng trưởng:** Ví dụ tìm hai số bằng xét mọi cặp O(n²) chuyển sang hash map O(n) trung bình, đổi lại dùng O(n) bộ nhớ.
+**Changing growth order:** For example, switching two-sum from O(n²) pairwise checks to an O(n) average hash map, trading O(n) memory.
 
-**Giảm hằng số nhưng giữ Big-O:** Ví dụ cùng O(n) nhưng dùng bộ đệm, đọc dữ liệu theo lô, giảm cấp phát, cải thiện cache locality.
+**Reducing constants while keeping Big-O:** For example, staying O(n) while adding buffering, batched reads, fewer allocations, and better cache locality.
 
-Với n lớn, cải thiện bậc tăng trưởng thường mang lợi ích lớn. Với n nhỏ hoặc yêu cầu độ trễ rất thấp, tối ưu hằng số cũng có thể quyết định kết quả.
+For large n, improving growth order usually yields massive gains. For small n or ultra-low latency requirements, optimizing constants can also be decisive.
 
-### 19.1. Chọn chiến lược theo mục tiêu
+### 19.1. Choosing Strategy by Goal
 
-| Tình huống | Hướng cải thiện | Điều kiện/đánh đổi |
+| Situation | Improvement direction | Conditions / trade-offs |
 | --- | --- | --- |
-| Đệ quy tính trùng bài toán con | Memoization, DP | Tăng RAM cho cache |
-| Nhiều truy vấn trên dữ liệu ít đổi | Tiền xử lý, chỉ mục | Chi phí xây và bảo trì |
-| Chỉ cần top-k | Heap kích thước k | Cần xử lý đồng hạng, cập nhật |
-| Nhiều kiểm tra tồn tại | Hash set | RAM và tình huống va chạm |
-| Dữ liệu lớn hơn RAM | Streaming hoặc thuật toán ngoài bộ nhớ | Chi phí I/O |
-| Nhiều lượt gọi API tuần tự | Batch, concurrency có giới hạn | Rate limit, timeout, tải hệ thống |
-| Thuật toán hàm mũ | Khai thác cấu trúc, cắt nhánh, DP khi phù hợp | Cần chứng minh đúng hoặc bảo đảm gần đúng |
-| Vòng lặp O(n) chậm do cấp phát | Tối ưu dữ liệu trung gian | Big-O có thể không đổi |
+| Recursion recomputing subproblems | Memoization, DP | Increases RAM for cache |
+| Many queries on rarely changing data | Preprocessing, indexing | Build and maintenance cost |
+| Only top-k needed | Size-k heap | Must handle ties, updates |
+| Many membership checks | Hash set | RAM and collision scenarios |
+| Data larger than RAM | Streaming or external-memory algorithms | I/O cost |
+| Many sequential API calls | Batching, bounded concurrency | Rate limits, timeouts, system load |
+| Exponential algorithm | Exploit structure, branch pruning, DP if applicable | Requires correctness proof or approximation guarantee |
+| O(n) loop slow due to allocations | Optimize intermediate data | Big-O may stay unchanged |
 
-**Không thể** áp dụng DP chỉ vì nhìn thấy hàm mũ: phải chứng minh có trạng thái con chồng lặp và chuyển tiếp đủ thông tin. Tương tự, heuristic tìm nghiệm tốt không thể tự được gọi là thuật toán tối ưu nếu chưa có bảo đảm phù hợp.
+**You cannot** apply DP merely because an exponential appears: you must prove overlapping subproblems and transitions carrying sufficient state. Likewise, a heuristic producing good solutions cannot be called an optimal algorithm without appropriate guarantees.
 
-## 20. Quy trình phân tích một đoạn mã
+## 20. Code Analysis Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Xác định input và các biến kích thước"] --> B["Chọn mô hình chi phí"]
-    B --> C["Đếm thao tác, tổng vòng lặp hoặc truy hồi"]
-    C --> D["Rút gọn T(n), S(n)"]
-    D --> E["Phân loại O, Ω, Θ và trường hợp"]
-    E --> F["Kiểm tra chi phí ẩn: sao chép, I/O, đệ quy"]
-    F --> G["Đối chiếu quy mô, RAM và giới hạn"]
-    G --> H["Kiểm thử và benchmark"]
+    A["Identify input and size variables"] --> B["Choose cost model"]
+    B --> C["Count operations, loop sums, or recurrences"]
+    C --> D["Simplify T(n), S(n)"]
+    D --> E["Classify O, Ω, Θ and case"]
+    E --> F["Check hidden costs: copying, I/O, recursion"]
+    F --> G["Check against scale, RAM, and limits"]
+    G --> H["Test and benchmark"]
 ~~~
 
-**Bước 1:** Định nghĩa n (hoặc V, E, q, W). Không trộn giá trị số với số bit biểu diễn.
+**Step 1:** Define n (or V, E, q, W). Do not mix numeric value with representation bit count.
 
-**Bước 2:** Chọn phép toán được tính là cơ bản và giả định kích thước của mỗi phép toán.
+**Step 2:** Choose primitive operations and assume sizes for each operation.
 
-**Bước 3:** Đếm số lượt. Vòng liên tiếp cộng; vòng lồng có thể nhân hoặc tính tổng; đệ quy cần truy hồi.
+**Step 3:** Count iterations. Sequential loops add; nested loops may multiply or sum; recursion requires recurrences.
 
-**Bước 4:** Chứng minh chặn trên và chặn dưới khi có thể; dùng Θ nếu có chặn chặt.
+**Step 4:** Prove upper and lower bounds when possible; use Θ if a tight bound is established.
 
-**Bước 5:** Kiểm tra bộ nhớ tạm, bản sao, bảng băm, ngăn xếp lời gọi, chi phí xuất kết quả.
+**Step 5:** Check temporary space, copies, hash tables, call stack, and output generation costs.
 
-**Bước 6:** Đối chiếu môi trường: dữ liệu có sắp không, phân bố thế nào, phải đọc qua mạng hay đĩa không?
+**Step 6:** Check the environment: is data sorted, how is it distributed, must it be read over network or disk?
 
-**Bước 7:** Đo trên nhiều kích thước và trường hợp, với cùng phương pháp và môi trường có thể kiểm soát.
+**Step 7:** Measure across multiple sizes and scenarios using consistent methodology and controlled environments.
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai? | Cách sửa |
+| Misconception | Why is it wrong? | Fix |
 | --- | --- | --- |
-| “O(n²) là đúng n² phép toán” | O chỉ là chặn trên tiệm cận | Dùng Θ khi đã có chặn chặt |
-| “O luôn là worst-case” | O không xác định trường hợp đầu vào | Ghi rõ best/average/worst/expected |
-| “O(1) nghĩa là ngay lập tức” | Có thể có hằng số rất lớn | Đo thời gian thật, xác định phép cơ bản |
-| “Hai vòng lặp là n²” | Hai vòng nối tiếp chỉ cộng chi phí | Đếm số lượt cụ thể |
-| “Đệ quy luôn hàm mũ” | Một nhánh giảm n/2 là log n | Lập truy hồi |
-| “Chia đôi luôn log n” | Merge sort xử lý cả hai nửa | Xét số nhánh và công việc mỗi tầng |
-| “Mỗi phép cộng O(1)” | Số nguyên dài b bit cần nhiều thao tác | Xác định mô hình bit |
-| “O(nW) là đa thức theo độ dài đầu vào” | W có thể rất lớn dù biểu diễn ít bit | Nhận diện giả đa thức |
-| “Không dùng bộ nhớ phụ” | Mã có slice/copy hoặc cache | Tính toàn bộ cấp phát bổ sung |
-| “Hash luôn O(1)” | Phụ thuộc trung bình/khấu hao và khóa | Nêu rõ điều kiện |
-| “O(n) nên API phải nhanh” | n lượt mạng có độ trễ cao | Xét I/O, batch và song song |
-| “Đo một n là đủ” | Không thấy xu hướng tăng trưởng | Đo nhiều n, nhiều phân bố |
-| “Đầu ra không ảnh hưởng thời gian” | Xuất 2ⁿ tập con đã cần rất nhiều byte | Tính kích thước đầu ra |
+| "O(n²) means exact n² operations" | O is only an asymptotic upper bound | Use Θ when a tight bound exists |
+| "O always means worst-case" | O does not specify the input case | State best/average/worst/expected explicitly |
+| "O(1) means instantaneous" | Hidden constant can be huge | Measure real runtime, specify basic operations |
+| "Two loops always mean n²" | Two sequential loops simply add costs | Count specific iterations |
+| "Recursion is always exponential" | One branch reducing by n/2 is log n | Set up the recurrence |
+| "Halving is always log n" | Merge sort processes both halves | Check branch count and work per level |
+| "Every addition is O(1)" | b-bit integers need many bit operations | State the bit model |
+| "O(nW) is polynomial in input length" | W can be huge despite few bits | Recognize pseudo-polynomial |
+| "Uses no auxiliary space" | Code may slice/copy or cache | Count all extra allocations |
+| "Hash is always O(1)" | Depends on average/amortized and keys | State conditions clearly |
+| "O(n) means API must be fast" | n network calls have high latency | Consider I/O, batching, and parallelism |
+| "Measuring one n is enough" | Growth trend is not visible | Measure multiple n and distributions |
+| "Output does not affect time" | Outputting 2ⁿ subsets already needs many bytes | Account for output size |
 
-## 22. Bài tập vận dụng
+## 22. Applied Exercises
 
-### Bài 1 — Nhận diện lớp tăng trưởng
+### Exercise 1 — Identifying Growth Classes
 
-Với n lớn, hãy phân loại Θ của các hàm:
+For large n, classify Θ of these functions:
 
 \[
 f_1(n)=7,\quad f_2(n)=5\log_2n+3,\quad
@@ -944,7 +944,7 @@ f_3(n)=4n+9,
 f_4(n)=2n^2+100n,\quad f_5(n)=3\cdot2^n.
 \]
 
-### Bài 2 — Vòng lặp nhân đôi
+### Exercise 2 — Doubling Loop
 
 ~~~python
 i = 1
@@ -952,9 +952,9 @@ while i < n:
     i *= 2
 ~~~
 
-Với n≥1, số lần lặp là bao nhiêu? Thời gian và bộ nhớ phụ thuộc n theo lớp nào?
+For n≥1, how many iterations run? To which classes do time and auxiliary space in n belong?
 
-### Bài 3 — Tổng tam giác
+### Exercise 3 — Triangular Sum
 
 ~~~python
 count = 0
@@ -963,9 +963,9 @@ for i in range(n):
         count += 1
 ~~~
 
-Hãy tính đúng số lần tăng count theo n và suy ra lớp Θ.
+Compute exact increments of `count` in terms of n and deduce the Θ class.
 
-### Bài 4 — Hai vòng lặp có tổng tuyến tính
+### Exercise 4 — Two Loops with Linear Total
 
 ~~~python
 i = 1
@@ -975,26 +975,26 @@ while i < n:
     i *= 2
 ~~~
 
-Giải thích vì sao thời gian không phải Θ(n log n).
+Explain why time is not Θ(n log n).
 
-### Bài 5 — Đệ quy
+### Exercise 5 — Recursion
 
-Phân tích các truy hồi với điều kiện cơ sở Θ(1) và công việc ngoài lời gọi được ghi chính xác là Θ:
+Analyze the recurrences assuming Θ(1) base cases and exact Θ non-recursive work:
 
 1. \(T(n)=T(n/2)+\Theta(1)\).
 2. \(T(n)=2T(n/2)+\Theta(n)\).
 3. \(T(n)=T(n-1)+\Theta(1)\).
 4. \(T(n)=2T(n-1)+\Theta(1)\).
 
-### Bài 6 — Tìm kiếm nhiều lần
+### Exercise 6 — Repeated Searches
 
-Có n=1.000.000 khóa và q=100.000 truy vấn tồn tại. So sánh chi phí quét, sắp rồi tìm nhị phân, tạo hash set rồi tra cứu. Nêu đánh đổi về RAM và cập nhật.
+Given n=1,000,000 keys and q=100,000 existence queries. Compare scanning, sorting then binary searching, and building a hash set then querying. State trade-offs in RAM and updates.
 
-### Bài 7 — Tập con
+### Exercise 7 — Subsets
 
-Một tập có n phần tử, mỗi phần tử được chọn hoặc bỏ. Có bao nhiêu tập con? Nếu phải xuất **đầy đủ danh sách phần tử của từng tập con**, tổng kích thước đầu ra là bao nhiêu?
+A set has n elements, each either included or excluded. How many subsets are there? If the **full element list of each subset** must be output, what is the total output size?
 
-### Bài 8 — Bộ nhớ của Python
+### Exercise 8 — Python Memory
 
 ~~~python
 def max_value(a):
@@ -1002,86 +1002,85 @@ def max_value(a):
     return max(b)
 ~~~
 
-Với n phần tử có kích thước bị chặn, phân tích thời gian và bộ nhớ phụ của **toàn hàm**.
+Given n elements of bounded size, analyze time and auxiliary space of the **whole function**.
 
-### Bài 9 — O và Θ
+### Exercise 9 — O and Θ
 
-Nếu \(T(n)=n\), phát biểu “T(n) thuộc O(n²)” đúng hay sai? Có phải mô tả chặt nhất không?
+If \(T(n)=n\), is "T(n) belongs to O(n²)" true or false? Is it the tightest description?
 
-### Bài 10 — Số bit
+### Exercise 10 — Bit Count
 
-Thuật toán có thời gian O(W) theo số nguyên W. Nếu W có b bit, tại sao chi phí có thể là hàm mũ theo b?
+An algorithm takes O(W) time in integer W. If W has b bits, why can cost be exponential in b?
 
-### Bài 11 — Mảng động
+### Exercise 11 — Dynamic Array
 
-Một mảng động tăng dung lượng gấp đôi khi đầy. Một lần append có thể O(n); vì sao chi phí khấu hao cho mỗi append vẫn O(1)?
+A dynamic array doubles capacity when full. A single append can be O(n); why is amortized cost per append still O(1)?
 
-### Bài 12 — Dịch vụ mạng
+### Exercise 12 — Network Service
 
-Một dịch vụ gọi n API tuần tự, mỗi API trung bình 50 ms. Vì sao câu “O(n) nên nhanh” không đủ? Đề xuất hai hướng thay đổi thiết kế và những rủi ro cần xét.
+A service makes n sequential API calls, each averaging 50 ms. Why is "O(n) so fast" insufficient? Propose two design changes and risks to consider.
 
-### Bài 13 — Đồ thị
+### Exercise 13 — Graphs
 
-BFS/DFS trên danh sách kề có V đỉnh và E cạnh có chi phí nào? Nếu đồ thị vô hướng đơn có E cùng bậc V², thời gian theo V ra sao?
+What is the cost of BFS/DFS on adjacency lists with V vertices and E edges? If a simple undirected graph has E of order V², what is time in V?
 
-### Bài 14 — Đa thức và hàm mũ
+### Exercise 14 — Polynomial vs. Exponential
 
-Hai cách giải thực hiện lần lượt \(100n^2\) và \(2^n\) thao tác mô hình. Có thể kết luận cách thứ hai luôn chậm hơn không? Xét n=10 và n=30.
+Two solutions perform \(100n^2\) and \(2^n\) modeled operations respectively. Can we conclude the second is always slower? Check n=10 and n=30.
 
-## 23. Gợi ý lời giải
+## 23. Solution Hints
 
-**Bài 1.** \(f_1\in\Theta(1)\); \(f_2\in\Theta(\log n)\); \(f_3\in\Theta(n)\); \(f_4\in\Theta(n^2)\); \(f_5\in\Theta(2^n)\).
+**Exercise 1.** \(f_1\in\Theta(1)\); \(f_2\in\Theta(\log n)\); \(f_3\in\Theta(n)\); \(f_4\in\Theta(n^2)\); \(f_5\in\Theta(2^n)\).
 
-**Bài 2.** \(\lceil\log_2n\rceil\) vòng với n≥1; n=1 chạy 0 vòng. Thời gian O(log n), bộ nhớ O(1) trong mô hình số máy có kích thước bị chặn.
+**Exercise 2.** \(\lceil\log_2n\rceil\) iterations for n≥1; n=1 runs 0 iterations. O(log n) time, O(1) space in the bounded machine-integer model.
 
-**Bài 3.** \(\sum_{i=0}^{n-1}i=n(n-1)/2\), nên Θ(n²).
+**Exercise 3.** \(\sum_{i=0}^{n-1}i=n(n-1)/2\), hence Θ(n²).
 
-**Bài 4.** i lần lượt 1,2,4,... dưới n. Tổng thao tác \(1+2+4+\cdots<2n\), nên Θ(n) với n đủ lớn.
+**Exercise 4.** i takes values 1,2,4,... below n. Total operations \(1+2+4+\cdots<2n\), hence Θ(n) for sufficiently large n.
 
-**Bài 5.** (1) Θ(log n); (2) Θ(n log n); (3) Θ(n); (4) Θ(2ⁿ), theo các giả định đã nêu.
+**Exercise 5.** (1) Θ(log n); (2) Θ(n log n); (3) Θ(n); (4) Θ(2ⁿ), under the stated assumptions.
 
-**Bài 6.** Quét: O(nq), RAM phụ O(1). Sắp: O(n log n + q log n), RAM tùy thuật toán và dữ liệu. Hash set: O(n+q) trung bình, RAM O(n). Với dữ liệu thay đổi, phải tính chi phí duy trì cấu trúc và tính nhất quán.
+**Exercise 6.** Scan: O(nq), auxiliary RAM O(1). Sort: O(n log n + q log n), RAM depends on algorithm and data. Hash set: O(n+q) average, RAM O(n). With changing data, maintenance and consistency costs must be included.
 
-**Bài 7.** Có \(2^n\) tập con. Mỗi phần tử có mặt trong \(2^{n-1}\) tập con, tổng số lần ghi phần tử là \(n2^{n-1}\); lượng đầu ra Θ(n2ⁿ) nếu ghi dạng danh sách đầy đủ.
+**Exercise 7.** There are \(2^n\) subsets. Each element appears in \(2^{n-1}\) subsets, totaling \(n2^{n-1}\) element writes; output volume Θ(n2ⁿ) if written as full lists.
 
-**Bài 8.** Sao chép Θ(n) thời gian, Θ(n) bộ nhớ phụ; max duyệt Θ(n). Toàn hàm Θ(n) thời gian, Θ(n) bộ nhớ phụ.
+**Exercise 8.** Copying takes Θ(n) time and Θ(n) auxiliary space; `max` scans in Θ(n). Whole function: Θ(n) time, Θ(n) auxiliary space.
 
-**Bài 9.** Đúng: n≤n² khi n≥1. Nhưng Θ(n) là mô tả bậc tăng trưởng chặt hơn.
+**Exercise 9.** True: n≤n² for n≥1. Yet Θ(n) is a tighter description of growth order.
 
-**Bài 10.** Với W có b bit: \(2^{b-1}\le W<2^b\). Một thời gian tỷ lệ W sẽ tăng theo hàm mũ của b, dù tuyến tính theo trị số W.
+**Exercise 10.** For b-bit W: \(2^{b-1}\le W<2^b\). Time proportional to W grows exponentially in b, though linear in the numeric value W.
 
-**Bài 11.** Khi dung lượng nhân đôi, tổng số phần tử sao chép qua n lượt append bị chặn bởi một cấp số nhân có tổng O(n). Chia cho n lượt được O(1) khấu hao.
+**Exercise 11.** When capacity doubles, total copied elements across n appends are bounded by a geometric series summing to O(n). Dividing by n steps gives O(1) amortized.
 
-**Bài 12.** Big-O không nói đến 50 ms mỗi lần, số lượt mạng, timeout, dữ liệu trả về hoặc giới hạn API. Với 1.000 lượt tuần tự, chỉ độ trễ trung bình đã tương ứng khoảng 50 giây trong mô hình đơn giản. Có thể dùng batch API hoặc concurrency có giới hạn, nhưng phải xét rate limit, retry và tính nhất quán.
+**Exercise 12.** Big-O says nothing about 50 ms per call, network round trips, timeouts, response size, or API limits. With 1,000 sequential calls, average latency alone corresponds to ~50 seconds in a simple model. Batch APIs or bounded concurrency can help, though rate limits, retries, and consistency must be addressed.
 
-**Bài 13.** O(V+E) thời gian, O(V) bộ nhớ phụ theo mô hình BFS/DFS chuẩn. Với E=Θ(V²), thời gian có thể là Θ(V²) khi phải duyệt đầy đủ các cạnh.
+**Exercise 13.** O(V+E) time, O(V) auxiliary space in the standard BFS/DFS model. With E=Θ(V²), time can be Θ(V²) when all edges must be traversed.
 
-**Bài 14.** Không. Với n=10, \(100n^2=10.000\) còn \(2^{10}=1.024\). Với n=30, \(100n^2=90.000\) còn \(2^{30}=1.073.741.824\). Hàm mũ tăng nhanh hơn đa thức khi n lớn, nhưng hằng số và điểm giao nhau vẫn quyết định trường hợp cụ thể.
+**Exercise 14.** No. For n=10, \(100n^2=10,000\) while \(2^{10}=1,024\). For n=30, \(100n^2=90,000\) while \(2^{30}=1,073,741,824\). Exponentials outgrow polynomials for large n, yet constants and crossover points still govern specific cases.
 
-## 24. Danh sách tự kiểm tra
+## 24. Self-Check List
 
-Trước khi kết luận độ phức tạp:
+Before finalizing a complexity conclusion:
 
-- [ ] Đã xác định n, V, E, W, q hoặc các biến kích thước khác?
-- [ ] Đã phân biệt **số phần tử, trị số của một tham số và số bit biểu diễn**?
-- [ ] Đã xác định đang phân tích **thời gian** hay **bộ nhớ**?
-- [ ] Đã nêu rõ **best-case, average-case, worst-case, expected hoặc amortized**?
-- [ ] Đã chọn mô hình chi phí và phép toán cơ bản?
-- [ ] Vòng nối tiếp đã được **cộng**, vòng lồng được **đếm theo số lượt thật**?
-- [ ] Với đệ quy, đã xác định số lời gọi con, kích thước và công việc mỗi nút?
-- [ ] Có bỏ sót sao chép mảng, cấp phát, hàm con hoặc I/O?
-- [ ] Có phân biệt chặn trên O với chặn chặt Θ?
-- [ ] Có đánh giá tiền xử lý và số truy vấn?
-- [ ] Có tính kích thước của kết quả phải xuất?
-- [ ] Có xem xét RAM, stack, cache, đĩa, mạng và thời gian chờ?
-- [ ] Đã thử đầu vào nhỏ, lớn, biên và trường hợp xấu?
-- [ ] Đã đo thực tế bằng một phương pháp có thể đối chiếu?
+- [ ] Defined n, V, E, W, q, or other size variables?
+- [ ] Distinguished **element count, parameter value, and representation bit count**?
+- [ ] Specified whether analyzing **time** or **memory**?
+- [ ] Stated **best-case, average-case, worst-case, expected, or amortized**?
+- [ ] Chosen a cost model and basic operations?
+- [ ] **Added** sequential loops and **counted actual iterations** for nested loops?
+- [ ] For recursion, identified subcall count, sizes, and work per node?
+- [ ] Checked for missed array copies, allocations, helper functions, or I/O?
+- [ ] Distinguished upper bound O from tight bound Θ?
+- [ ] Evaluated preprocessing and query count?
+- [ ] Included output size to be written?
+- [ ] Considered RAM, stack, cache, disk, network, and wait times?
+- [ ] Tested small, large, boundary, and worst-case inputs?
+- [ ] Measured empirically with a reproducible method?
 
-## 25. Tổng kết
+## 25. Summary
 
-**Tăng trưởng hằng số** mô tả công việc không tăng theo kích thước đầu vào đang xét. **Logarit** xuất hiện khi không gian xử lý bị thu hẹp theo một tỷ lệ hoặc biến tiến trình nhân theo hệ số cố định. **Tuyến tính** thường gắn với việc duyệt dữ liệu. **Đa thức** có mức tăng theo lũy thừa cố định của kích thước; **n log n** rất phổ biến trong sắp xếp. **Hàm mũ** xuất hiện khi số khả năng hoặc số nhánh nhân lên theo từng phần tử, như duyệt tập con hay đệ quy không lưu kết quả.
+**Constant growth** describes work that does not increase with the considered input size. **Logarithmic growth** arises when processing space shrinks by a ratio or a progress variable multiplies by a fixed factor. **Linear growth** typically accompanies data traversal. **Polynomial growth** rises as a fixed power of size; **n log n** is widespread in sorting. **Exponential growth** arises when possibilities or branches multiply per element, as in subset enumeration or uncached recursion.
 
-Các ký hiệu **O, Ω và Θ** giúp diễn tả chặn trên, chặn dưới và chặn chặt của hàm chi phí. Chúng là công cụ dự đoán khả năng mở rộng, **không thay thế phép đo** về thời gian chạy, RAM, I/O, độ trễ mạng và những giới hạn của hệ thống thực.
+**O, Ω, and Θ** notations express upper, lower, and tight bounds on cost functions. They are tools for predicting scalability, **not replacements for measuring** runtime, RAM, I/O, network latency, and real system limits.
 
-Khi phân tích thuật toán, câu hỏi quan trọng nhất không phải chỉ là **“Big-O bằng bao nhiêu?”**, mà là **“Chi phí đang được đo theo kích thước nào, vì sao có tốc độ tăng đó, và đánh giá này còn đúng khi thuật toán được triển khai trên dữ liệu thật hay không?”**
-
+When analyzing algorithms, the most important question is not merely **"What is the Big-O?"**, but **"Under which size is cost measured, why does that growth rate arise, and does this assessment still hold when deployed on real data?"**

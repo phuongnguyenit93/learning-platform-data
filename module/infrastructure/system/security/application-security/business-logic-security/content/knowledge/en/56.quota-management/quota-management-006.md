@@ -1,124 +1,124 @@
-# Quota delegation: Ủy quyền hạn mức mà không làm tăng tổng ngân sách
+# Quota delegation: delegating limits without inflating the total budget
 
-## 1. Quota delegation là gì?
+## 1. What is quota delegation?
 
-Trong chương **Quota Management**, quota delegation là việc một chủ thể được phép phân bổ một phần hạn mức của mình cho chủ thể khác. Ví dụ, tổ chức có 1.000 lượt xuất báo cáo mỗi tháng, cấp 400 lượt cho nhóm A và 300 lượt cho nhóm B. Nhóm A có thể được phép cấp tiếp một phần cho dự án A1.
+In the **Quota Management** chapter, quota delegation allows an authorized subject to allocate a portion of its own limit to another subject. For example, an organization has 1,000 report exports per month, grants 400 to group A and 300 to group B. Group A may be allowed to sub-allocate a portion to project A1.
 
-Đây là quy tắc nghiệp vụ, không chỉ là một thao tác cập nhật số. Nếu hệ thống cho hai nhóm cùng nhận phần ngân sách cuối, trả lại cả quota đã tiêu khi thu hồi hoặc cho cấp tiếp vượt phạm vi, tổng sử dụng có thể vượt hợp đồng dù mỗi request riêng lẻ trông hợp lệ.
+This is a business rule, not just a numeric update. If the system lets two groups claim the last remaining budget slice, refunds already consumed quota upon revocation, or permits out-of-scope sub-delegation, total consumption can exceed the contract even though every individual request looks valid.
 
-Bài thuộc phạm vi **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**: bảo vệ business invariant, state machine, quyền theo đối tượng, transaction và idempotency trước việc bỏ qua phê duyệt, sửa tham số, dùng sai quyền và gửi yêu cầu trùng.
+This lesson falls under **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**: protecting business invariants, state machines, object-level authorization, transactions, and idempotency against approval bypass, parameter tampering, misuse of permissions, and duplicate requests.
 
-Cần tách ba loại quyền:
+Three permissions must be separated:
 
-| Quyền | Ý nghĩa | Không tự bao gồm |
+| Permission | Meaning | Does not automatically include |
 | --- | --- | --- |
-| Sử dụng quota | Thực hiện công việc và tiêu một lượng được phép | Quyền cấp quota cho người khác |
-| Quản lý phân bổ | Cấp, tăng hoặc nhận lại ngân sách trong phạm vi | Quyền tạo thêm ngân sách gốc |
-| Cấp tiếp quyền quản lý | Cho bên nhận được phép phân bổ xuống dưới | Quyền mở rộng tenant, tài nguyên hoặc thời hạn |
+| Use quota | Execute work and consume an allowed amount | Permission to grant quota to others |
+| Manage allocation | Grant, increase, or reclaim budget within scope | Permission to mint additional root budget |
+| Delegate management authority | Allow recipients to sub-allocate downward | Permission to expand tenant, resource, or duration |
 
-Một nhóm có 400 lượt không mặc nhiên có quyền cấp tiếp 400 lượt. Quyền quản lý và số lượng được quản lý phải được kiểm tra độc lập.
+A group holding 400 exports does not automatically have permission to delegate 400 exports. Management authority and managed quantities must be verified independently.
 
-## 2. Chọn mô hình trước khi viết công thức
+## 2. Choose the model before writing formulas
 
-### 2.1. Mô hình dùng trong bài: dành trước ngân sách
+### 2.1. Model used in this lesson: pre-earmarked budget
 
-Bài dùng **hard quota tiêu hao theo kỳ**, đo bằng số nguyên lượt xuất báo cáo:
+This lesson uses a **periodic consumable hard quota**, measured in integer report export counts:
 
-- Mỗi cây thuộc một tenant, một loại tài nguyên, một đơn vị và một kỳ.
-- Root có ngân sách do hợp đồng hoặc nghiệp vụ mua thêm hợp lệ cấp.
-- Khi cấp cho con, cha dành trước lượng đó; cha không còn dùng nó cho việc khác.
-- Mỗi node có tối đa một cha trong cùng cây/kỳ.
-- Chỉ node được cho phép mới cấp tiếp; giới hạn độ sâu do máy chủ quy định.
-- Không chuyển node sang cha khác trong cùng kỳ ở mô hình ví dụ.
-- Tất cả thay đổi được quyết định trên một DB chính theo giao thức transaction thống nhất.
+- Each tree belongs to one tenant, one resource type, one unit, and one period.
+- Root receives budget from a contract or valid add-on purchase.
+- When granting to a child, the parent earmarks that amount; the parent can no longer spend it elsewhere.
+- Each node has at most one parent within the same tree/period.
+- Only authorized nodes may sub-delegate; depth limits are enforced by the server.
+- Moving a node to another parent within the same period is disallowed in this example model.
+- All mutations are decided on a primary DB under a unified transaction protocol.
 
-Các lựa chọn này giúp nhìn rõ tính bảo toàn. Chúng là chính sách thiết kế của ví dụ, không phải quy định chung cho mọi hệ thống quota.
+These choices keep conservation clear. They are design policies for the example, not universal mandates for every quota system.
 
-### 2.2. Đừng trộn với hạn mức dùng chung
+### 2.2. Do not mix with shared caps
 
-Một mô hình khác chỉ đặt trần cho từng nhóm nhưng vẫn cho mọi nhóm tranh ngân sách chung của tổ chức. Khi đó tổng trần nhóm có thể lớn hơn trần root, nhưng mỗi lần sử dụng phải kiểm tra và tiêu ngân sách chung nguyên tử.
+Another model only sets caps per group while letting all groups contend for the organization's shared budget. The sum of group caps can then exceed the root cap, provided every usage atomically checks and deducts the shared budget.
 
-Đó là mô hình khác với dành trước. Không vừa cho cha dùng phần đã cấp cho con, vừa để con chỉ kiểm tra số dư riêng, rồi kỳ vọng tổng không vượt root.
+That is a different model from pre-earmarking. Never let a parent spend budget already earmarked to a child while letting the child check only its own balance, and expect total usage to stay below root.
 
-Quota theo số lượt tiêu hao cũng khác giới hạn số công việc chạy đồng thời. Một slot chỉ được thu hồi khi công việc không còn giữ nó theo giao thức thực thi; TTL hết không tự chứng minh công việc ở máy khác đã dừng. Bài không dùng mô hình slot đồng thời.
+Consumable count quotas also differ from concurrency limits. A slot may be reclaimed only when work no longer holds it per execution protocol; an expired TTL does not by itself prove work on another machine has stopped. This lesson does not use a concurrency slot model.
 
-## 3. Ví dụ cây phân bổ và công thức bảo toàn
+## 3. Allocation tree example and conservation formulas
 
-### 3.1. Ý nghĩa các đại lượng
+### 3.1. Meaning of quantities
 
-Với mỗi node trong một kỳ:
+For each node in a period:
 
 ~~~text
-B = budget_amount       : ngân sách node đang được giữ
-U = used_amount         : lượng đã tiêu trực tiếp tại node
-R = reserved_amount     : lượng đang giữ chỗ trực tiếp tại node
-D = delegated_amount    : tổng ngân sách đang giữ tại các node con trực tiếp
-F = free_amount         : phần node còn tự phân bổ hoặc sử dụng được
+B = budget_amount       : budget currently held by the node
+U = used_amount         : amount consumed directly at the node
+R = reserved_amount     : amount directly reserved at the node
+D = delegated_amount    : total budget currently held by direct child nodes
+F = free_amount         : remaining amount the node can delegate or spend itself
 
 F = B - U - R - D
 ~~~
 
-Invariant:
+Invariants:
 
 ~~~text
 B >= 0, U >= 0, R >= 0, D >= 0
 U + R + D <= B
-D(parent) = SUM(B(child)) trong cùng cây và kỳ
+D(parent) = SUM(B(child)) within the same tree and period
 ~~~
 
-`U` là lượng dùng **trực tiếp**, không phải tổng dùng của cả cây con. `D` bao gồm ngân sách con còn giữ cho kỳ đó, kể cả phần con đã tiêu hoặc đang giữ chỗ. Không chỉ cộng những con còn ở trạng thái active.
+`U` is **direct** consumption, not the subtree sum. `D` includes all budgets children still hold for that period, including portions children already spent or reserved. Do not sum only children still in active state.
 
-Việc con tiêu quota không tự làm giảm `D` của cha. Nếu giảm `D` theo phần con vừa tiêu, cha lại có thể cấp phần đã tiêu ấy cho một con khác.
+A child consuming quota does not automatically reduce its parent's `D`. If `D` were reduced by what a child just spent, the parent could grant that already-spent portion to another child.
 
-### 3.2. Cây minh họa
+### 3.2. Illustrative tree
 
 ~~~mermaid
 flowchart TD
-    O["Tổ chức: B = 1000"]
-    A["Nhóm A: B = 400"]
-    B["Nhóm B: B = 300"]
-    A1["Dự án A1: B = 120"]
+    O["Organization: B = 1000"]
+    A["Group A: B = 400"]
+    B["Group B: B = 300"]
+    A1["Project A1: B = 120"]
     O --> A
     O --> B
     A --> A1
 ~~~
 
-Giả sử:
+Suppose:
 
-| Node | B | U trực tiếp | R trực tiếp | D cho con | F |
+| Node | B | Direct U | Direct R | D to children | F |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Tổ chức | 1.000 | 0 | 0 | 700 | 300 |
-| Nhóm A | 400 | 60 | 40 | 120 | 180 |
-| Nhóm B | 300 | 0 | 0 | 0 | 300 |
-| Dự án A1 | 120 | 50 | 10 | 0 | 60 |
+| Organization | 1,000 | 0 | 0 | 700 | 300 |
+| Group A | 400 | 60 | 40 | 120 | 180 |
+| Group B | 300 | 0 | 0 | 0 | 300 |
+| Project A1 | 120 | 50 | 10 | 0 | 60 |
 
-Nhóm A chỉ còn 180 để tự dùng hoặc cấp mới, không phải 300. Phần 120 đã dành cho A1 không thể đồng thời ở ví khả dụng của A.
+Group A only has 180 left to spend itself or grant anew, not 300. The 120 earmarked to A1 cannot simultaneously sit in A's spendable wallet.
 
-Tổng lượng đã dùng của nhánh A là 110, gồm 60 trực tiếp ở A và 50 ở A1. Con số 110 phục vụ báo cáo tổng hợp; không ghi đè `U(A)=60` thành 110 rồi vẫn trừ `D(A)=120` trong công thức.
+Branch A's total used amount is 110, consisting of 60 directly at A and 50 at A1. The number 110 serves aggregate reporting; never overwrite `U(A)=60` with 110 while still subtracting `D(A)=120` in the formula.
 
-### 3.3. Công thức toàn cây
+### 3.3. Tree-wide formula
 
-Nếu không có điều chỉnh hoặc ngân sách gốc mới trong kỳ:
+Assuming no adjustments or new root budget in the period:
 
 ~~~text
 B(root)
 = SUM(U(node)) + SUM(R(node)) + SUM(F(node))
-  trên mọi node trong cây
+  across all nodes in the tree
 ~~~
 
-Trong bảng trên:
+In the table above:
 
 ~~~text
-1000 = 110 đã dùng + 50 đang giữ + 840 còn tự do trên các node
+1000 = 110 used + 50 reserved + 840 free across nodes
 ~~~
 
-Không cộng `D` vào vế phải vì đó là cùng ngân sách đã nằm ở node con. Công thức toàn cây giúp phát hiện cả nhân đôi ngân sách lẫn lỗi tính hai lần.
+Do not add `D` to the right-hand side because it represents the same budget already counted in child nodes. The tree-wide formula detects both budget duplication and double-counting bugs.
 
-## 4. Business invariant về phạm vi và thẩm quyền
+## 4. Business invariants on scope and authority
 
-### 4.1. Quyền được cấp xuống chỉ có thể hẹp hơn
+### 4.1. Delegated rights can only narrow
 
-Một delegation phải thỏa mãn:
+A delegation must satisfy:
 
 ~~~text
 child.tenant = parent.tenant
@@ -132,137 +132,137 @@ child.expires_at <= parent.expires_at
 child.expires_at <= period.end_at
 ~~~
 
-Nếu có hạn hợp đồng cứng, thời hạn con cũng không được vượt mốc đó. Hạn kỳ và hạn delegation cần được kiểm tra tại thời điểm chấp nhận thao tác, không chỉ lúc tạo bản ghi.
+If a hard contract expiration exists, child expiration must not exceed it either. Period and delegation bounds must be checked at operation admission time, not only when creating the record.
 
-Quyền cấp tiếp của con không được rộng hơn quyền cha đang được phép chuyển giao. Máy chủ kiểm tra độ sâu và chính sách `can_delegate`; không tin một trường client tự gửi như `admin=true` hoặc `delegation_depth=0`.
+A child's sub-delegation authority must not exceed what the parent is allowed to pass down. The server checks depth and `can_delegate` policy; never trust client-submitted fields like `admin=true` or `delegation_depth=0`.
 
-Đối với scope phức tạp, “tập con” không chỉ là so chuỗi. Ví dụ quyền trên workspace W không tự bao gồm workspace khác cùng tên; quyền dùng model X không bao gồm model đắt hơn chỉ vì cùng nhóm sản phẩm.
+For complex scopes, "subset" is not mere string comparison. For example, access to workspace W does not imply another workspace with the same name; access to model X does not include a costlier model just because they share a product family.
 
-### 4.2. Kiểm tra quyền theo từng đối tượng
+### 4.2. Object-level authorization checks
 
-Đăng nhập hoặc có role “team admin” không đủ. Cần kiểm tra người gọi có quyền quản lý node nguồn, được phép cấp cho node đích, và các node có quan hệ hợp lệ trong tenant/cây hiện tại.
+Being logged in or holding a "team admin" role is insufficient. Verify the caller has management authority over the source node, permission to grant to the target node, and valid node relationships within the current tenant/tree.
 
-Nhận quota không tự tạo membership, quyền truy cập dữ liệu hoặc quyền vận hành tài nguyên. Người dùng có 10 lượt export vẫn cần quyền xem dữ liệu mà họ muốn xuất.
+Receiving quota does not automatically grant membership, data access, or resource operation permissions. A user with 10 export credits still needs read permission on the data they want to export.
 
-OWASP khuyến nghị mặc định từ chối và kiểm tra quyền trên mọi request. Với delegation, các quan hệ cha/con và phạm vi đối tượng phải được kiểm tra tại thao tác thực tế. Xem [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends default-deny and checking authorization on every request. For delegation, parent/child relationships and object scopes must be verified at the actual operation. See [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 4.3. Không có vòng và không đi tắt qua nhánh khác
+### 4.3. No cycles and no cross-branch shortcuts
 
-Cây không được có cạnh tự trỏ hoặc vòng `A → A1 → A`. Không cho node có nhiều cha nếu mô hình kế toán đang giả định một cha.
+The tree must contain no self-loops or cycles like `A → A1 → A`. Never give a node multiple parents if the accounting model assumes a single parent.
 
-Ví dụ chọn không hỗ trợ reparent trong kỳ. Nếu sản phẩm cần chuyển nhánh, phải có nghiệp vụ riêng quyết toán ngân sách, reservation và lịch sử; không sửa `parent_id` bằng một API cập nhật đối tượng thông thường.
+The example disables reparenting within a period. If a product requires moving branches, a dedicated business workflow must settle budgets, reservations, and history; never mutate `parent_id` via a generic object-update API.
 
-Giới hạn độ sâu và số node cũng giúp kiểm soát chi phí kiểm tra/thu hồi. Rate limit chỉ hỗ trợ vận hành, không thay thế điều kiện không có vòng hoặc không vượt ngân sách.
+Depth and node-count limits also bound inspection and revocation costs. Rate limits only aid operations; they do not replace cycle-free or budget-cap invariants.
 
-## 5. Dữ liệu và state machine
+## 5. Data and state machines
 
-### 5.1. Các đối tượng tối thiểu
+### 5.1. Minimal entities
 
-| Đối tượng | Dữ liệu đáng chú ý | Vai trò |
+| Entity | Notable fields | Role |
 | --- | --- | --- |
-| `quota_pool` | Tenant, resource, unit, period, ngân sách root, trạng thái/version | Nguồn ngân sách và guard của cây |
-| `quota_bucket` | Pool, chủ thể, cha, B/U/R/D, phạm vi, thời hạn, version | Tài khoản quota của một node |
-| `quota_delegation` | Cha/con, phạm vi, policy snapshot, trạng thái | Căn cứ quản lý và nguồn phân bổ |
-| `quota_reservation` | Bucket, công việc, lượng, deadline, trạng thái | Dành lượng trước khi thực thi |
-| `quota_command` | Key, hash nội dung, loại nghiệp vụ, kết quả | Chống hiệu ứng trùng |
-| `quota_ledger` | Cấp, trả, reserve, capture, release, điều chỉnh | Đối soát nguồn gốc lượng |
-| `outbox_event` | Event ID, aggregate version, command | Phát thay đổi sau commit |
+| `quota_pool` | Tenant, resource, unit, period, root budget, status/version | Budget source and tree guard |
+| `quota_bucket` | Pool, subject, parent, B/U/R/D, scope, validity, version | Quota account of a node |
+| `quota_delegation` | Parent/child, scope, policy snapshot, state | Management basis and allocation source |
+| `quota_reservation` | Bucket, job, quantity, deadline, state | Pre-execution quantity hold |
+| `quota_command` | Key, payload hash, operation kind, outcome | Duplicate effect prevention |
+| `quota_ledger` | Grant, return, reserve, capture, release, adjustment | Quantity origin reconciliation |
+| `outbox_event` | Event ID, aggregate version, command | Post-commit change emission |
 
-Bản ghi bucket và cạnh delegation cần cùng chỉ về một quan hệ đã được xác minh; không để hai cấu trúc cha/con mâu thuẫn rồi chọn cấu trúc thuận tiện theo từng API.
+Bucket records and delegation edges must point to the same verified relationship; never maintain two conflicting parent/child structures and pick whichever is convenient per API.
 
-`delegated_amount` là số tổng hợp để cập nhật có điều kiện nhanh. Mọi thay đổi `B(child)` phải cập nhật `D(parent)` cùng transaction. Đối soát định kỳ kiểm tra số tổng hợp khớp nguồn chi tiết.
+`delegated_amount` is an aggregate figure enabling fast conditional updates. Every change to `B(child)` must update `D(parent)` in the same transaction. Periodic reconciliation verifies aggregate values against detailed sources.
 
-### 5.2. Vòng đời delegation
+### 5.2. Delegation lifecycle
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Requested
-    Requested --> Active: Phê duyệt và cấp ngân sách nguyên tử
-    Requested --> Rejected: Không đủ điều kiện
-    Active --> RevokedDraining: Thu hồi quyền nhận việc mới
-    Active --> ExpiredDraining: Đến hạn delegation
-    RevokedDraining --> Closed: Quyết toán xong reservation và cây con
-    ExpiredDraining --> Closed: Quyết toán xong reservation và cây con
+    Requested --> Active: Atomic approval and budget grant
+    Requested --> Rejected: Ineligible
+    Active --> RevokedDraining: Revoke new-work admission rights
+    Active --> ExpiredDraining: Delegation reached expiration
+    RevokedDraining --> Closed: Reservations and subtree settled
+    ExpiredDraining --> Closed: Reservations and subtree settled
     Rejected --> [*]
     Closed --> [*]
 ~~~
 
-`REQUESTED` chỉ là ý định, chưa cấp quyền dùng quota. Ví dụ không dành trước ngân sách ở bước yêu cầu; lúc phê duyệt phải kiểm tra lại lượng còn tự do, phạm vi và version hiện hành.
+`REQUESTED` is merely an intent and grants no spending right yet. In the example, budget is not reserved at request time; at approval time, re-check free amount, scope, and current version.
 
-`CLOSED` không có nghĩa ngân sách đã tiêu được xóa khỏi kỳ. Các bản ghi và liên kết kế toán cần được giữ để phần đã dùng vẫn chiếm ngân sách root.
+`CLOSED` does not mean spent budget is deleted from the period. Records and accounting links must remain so consumed amounts continue occupying root budget.
 
-Thời gian có thể khiến delegation hết hiệu lực ngay cả khi cột trạng thái còn `ACTIVE`. Khi kiểm tra một request mới phải kiểm tra các mốc thời gian, không chờ job đổi trạng thái.
+Time can invalidate a delegation even while its status column still says `ACTIVE`. Checking a new request must validate timestamps rather than waiting for a background job to flip the status.
 
-### 5.3. Vòng đời reservation
+### 5.3. Reservation lifecycle
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Held
-    Held --> Captured: Công việc hợp lệ hoàn tất
-    Held --> Released: Hủy giữ chỗ hợp lệ
-    Held --> TimedOut: Đến deadline theo chính sách
+    Held --> Captured: Valid job completed
+    Held --> Released: Valid hold cancellation
+    Held --> TimedOut: Deadline reached per policy
     Captured --> [*]
     Released --> [*]
     TimedOut --> [*]
 ~~~
 
-Giữ chỗ lượng q chuyển `F -= q, R += q`. Capture chuyển `R -= q, U += q`. Release chuyển `R -= q, F += q`, không giảm `U`.
+Reserving `q` changes `F -= q, R += q`. Capturing changes `R -= q, U += q`. Releasing changes `R -= q, F += q` without reducing `U`.
 
-Deadline reservation không vượt thời hạn đã chấp nhận của đường delegation và kỳ quota. Mô hình ví dụ cho reservation được chấp nhận trước thu hồi hoàn tất trong phạm vi đã khóa, trước deadline. Thu hồi chặn công việc mới; nó không tự biến reservation đã chấp nhận thành ngân sách tự do.
+A reservation deadline must not outlive the accepted delegation chain or quota period. The example model lets reservations accepted before revocation finish within their locked scope before the deadline. Revocation blocks new work; it does not automatically turn accepted reservations into free budget.
 
-Nếu sản phẩm cần hủy cả việc đang chạy, phải phối hợp dừng worker và xác nhận kết quả. Không chỉ trả quota theo một timeout trong khi worker vẫn có thể hoàn tất tác động ở hệ thống ngoài.
+If the product needs to cancel running work too, it must coordinate stopping workers and confirming results. Never refund quota solely on a timeout while workers can still commit external effects.
 
-## 6. Cấp hoặc tăng delegation trong transaction
+## 6. Granting or increasing delegation in a transaction
 
-### 6.1. Một guard chung cho cây
+### 6.1. A shared guard for the tree
 
-Ví dụ ưu tiên tính đúng bằng một giao thức dễ kiểm chứng:
+The example prioritizes correctness with an easily verified protocol:
 
-1. Xác định pool từ dữ liệu máy chủ đã kiểm tra tenant.
-2. Khóa hàng `quota_pool`.
-3. Khóa các bucket liên quan theo thứ tự ID ổn định.
-4. Đọc lại đường tổ tiên, quyền và trạng thái sau khi có khóa.
-5. Lấy thời điểm quyết định từ nguồn thời gian có thẩm quyền.
-6. Kiểm tra và ghi toàn bộ thay đổi trong cùng transaction.
+1. Resolve the pool from tenant-verified server data.
+2. Lock the `quota_pool` row.
+3. Lock affected buckets in a deterministic ID order.
+4. Re-read ancestor paths, permissions, and states after acquiring locks.
+5. Obtain the decision timestamp from the authoritative clock.
+6. Verify and persist all changes in the same transaction.
 
-Mọi writer phải tuân thủ giao thức, kể cả tiêu quota, cấp tiếp, hoàn trả, thu hồi, hết hạn, điều chỉnh và tác vụ quản trị. Khóa pool không tự khóa mọi bucket; nó có tác dụng vì mọi writer đều đi qua guard đó.
+Every writer must obey the protocol, including consumption, sub-delegation, returns, revocations, expirations, adjustments, and admin jobs. Locking the pool does not lock every bucket automatically; it works because every writer passes through that guard.
 
-PostgreSQL `SELECT ... FOR UPDATE` khóa hàng được chọn và làm writer/locker xung đột phải chờ. Xem [tài liệu khóa hàng PostgreSQL 18](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS).
+PostgreSQL `SELECT ... FOR UPDATE` locks selected rows and makes conflicting writers/lockers wait. See [PostgreSQL 18 Row Locking Documentation](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS).
 
-Đây là baseline có thể giảm thông lượng khi một pool rất nóng. Muốn chia nhỏ khóa hoặc cấp ngân sách sang nhiều vùng cần một giao thức bảo toàn khác được chứng minh, không đơn giản bỏ khóa root nhưng giữ nguyên công thức.
+This baseline can reduce throughput on very hot pools. Partitioning locks or delegating budgets across regions requires a differently proven conservation protocol, never simply dropping the root lock while keeping the same formulas.
 
-`quota_pool` giữ guard và căn cứ ngân sách hợp đồng; `B(root)` là số kế toán của bucket root. Nếu lưu cả hai giá trị, chúng phải cập nhật nhất quán từ nghiệp vụ cấp ngân sách hợp lệ, không trở thành hai nguồn có thể sửa độc lập.
+`quota_pool` holds the guard and contractual budget basis; `B(root)` is the accounting figure of the root bucket. If storing both, update them consistently from valid budget-grant operations rather than letting them drift into two independently editable sources.
 
-### 6.2. Luồng cấp cho node con
+### 6.2. Flow for granting to a child node
 
 ~~~text
-BEGIN trên DB chính
-  Khóa pool và các bucket theo giao thức.
-  Kiểm tra tenant, actor, quan hệ cha/con và phạm vi.
-  Kiểm tra command cũ:
-    cùng key, cùng nội dung -> trả lịch sử, không cấp lại;
-    cùng key, khác nội dung -> báo xung đột.
+BEGIN on primary DB
+  Lock pool and buckets per protocol.
+  Verify tenant, actor, parent/child relationship, and scope.
+  Check prior command:
+    same key, same payload -> return history, do not re-grant;
+    same key, different payload -> report conflict.
 
-  Đọc lại trạng thái, thời hạn và quyền trên toàn đường tổ tiên.
-  Kiểm tra phê duyệt còn hiệu lực nếu chính sách yêu cầu.
-  Kiểm tra cùng resource/unit/period và không tạo vòng.
-  Kiểm tra amount > 0 và amount <= F(parent).
+  Re-read states, expirations, and permissions along the full ancestor path.
+  Verify approval remains valid if required by policy.
+  Verify matching resource/unit/period and no cycle.
+  Verify amount > 0 and amount <= F(parent).
 
-  Tăng D(parent) thêm amount.
-  Với node con mới: tạo B(child) = amount, U/R/D của con = 0.
-  Với tăng ngân sách: tăng B(child) cùng lượng.
-  Ghi/cập nhật cạnh delegation và version.
-  Ghi ledger, command, audit, outbox.
+  Increase D(parent) by amount.
+  For new child node: create B(child) = amount, child U/R/D = 0.
+  For budget increase: increase B(child) by same amount.
+  Insert/update delegation edge and version.
+  Write ledger, command, audit, outbox.
 COMMIT
 ~~~
 
-Nếu bước tạo con lỗi sau khi đã tăng `D(parent)`, toàn bộ transaction phải rollback. Không giữ một bên đã ghi rồi hy vọng event sau này sửa bên còn lại.
+If creating the child fails after incrementing `D(parent)`, the entire transaction must roll back. Never keep one side written and hope a later event fixes the other.
 
-Luồng phê duyệt cũng phải kiểm tra lại số dư hiện tại. Việc “còn 200 lúc tạo yêu cầu” không chứng minh “còn 200 lúc duyệt”. Một yêu cầu đã được thực thi cần unique hoặc trạng thái terminal để không áp dụng lại bằng một command key khác.
+Approval flows must also re-check current balances. "200 was free at request time" does not prove "200 is free at approval time." An executed request needs uniqueness or a terminal state so it cannot be re-applied under a different command key.
 
-### 6.3. Cập nhật có điều kiện ở node cha
+### 6.3. Conditional update on the parent node
 
-SQL minh họa phần giữ ngân sách cho con:
+Illustrative SQL for reserving budget for a child:
 
 ~~~sql
 UPDATE quota_bucket
@@ -280,11 +280,11 @@ WHERE tenant_id = :tenant_id
 RETURNING id, version;
 ~~~
 
-Placeholder cần bind theo driver. Truy vấn giả định counter đang hợp lệ và các điều kiện về thời gian, tổ tiên, phạm vi, phê duyệt đã được kiểm tra dưới guard.
+Placeholders must be bound via the driver. The query assumes counters are valid and time, ancestry, scope, and approval conditions were checked under the guard.
 
-Mỗi lần cấp mới phải cập nhật đúng một hàng cha. Không có hàng trả về thì không tạo con. Có hàng trả về nhưng tạo/cập nhật con thất bại thì rollback cả hai.
+Each new grant must update exactly one parent row. If zero rows return, do not create the child. If a row returns but child creation/update fails, roll back both.
 
-Ràng buộc số học trên một hàng có thể dùng các điều kiện không âm và so sánh trừ dần để tránh cộng tràn kiểu số nguyên:
+Row-level arithmetic constraints can use non-negativity checks and progressive subtraction to avoid integer addition overflow:
 
 ~~~text
 used_amount <= budget_amount
@@ -292,62 +292,62 @@ reserved_amount <= budget_amount - used_amount
 delegated_amount <= budget_amount - used_amount - reserved_amount
 ~~~
 
-Các counter cần `NOT NULL`. Với PostgreSQL, `CHECK` không phải cơ chế bảo đảm tổng trên những hàng khác luôn đúng; tài liệu nêu rõ giới hạn của kiểm tra tham chiếu dữ liệu ngoài hàng hiện tại. Xem [PostgreSQL CHECK constraints](https://www.postgresql.org/docs/18/ddl-constraints.html#DDL-CONSTRAINTS-CHECK-CONSTRAINTS).
+Counters must be `NOT NULL`. In PostgreSQL, `CHECK` is not a mechanism to guarantee sums across other rows remain valid; documentation explicitly notes the limits of checks referencing data outside the current row. See [PostgreSQL CHECK Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html#DDL-CONSTRAINTS-CHECK-CONSTRAINTS).
 
-Vì vậy, invariant `D(parent) = SUM(B(child))` cần giao thức cập nhật nguyên tử, ràng buộc quan hệ và đối soát phù hợp; không được tuyên bố an toàn chỉ vì từng hàng có `CHECK >= 0`.
+Therefore, the `D(parent) = SUM(B(child))` invariant requires an atomic update protocol, relational constraints, and proper reconciliation; never declare safety solely because each row has `CHECK >= 0`.
 
-### 6.4. Nếu dùng Serializable hoặc optimistic locking
+### 6.4. When using Serializable or optimistic locking
 
-PostgreSQL Serializable có thể buộc ứng dụng retry khi phát hiện xung đột tuần tự hóa. Không coi đặt isolation level là loại bỏ trách nhiệm xử lý lỗi. Xem [tài liệu transaction isolation PostgreSQL 18](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-SERIALIZABLE).
+PostgreSQL Serializable may force applications to retry upon serialization conflicts. Never assume setting an isolation level removes error-handling responsibilities. See [PostgreSQL 18 Transaction Isolation Documentation](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-SERIALIZABLE).
 
-Với version/CAS, xung đột phải làm đọc lại toàn bộ căn cứ cần thiết, gồm lượng còn tự do và trạng thái tổ tiên. Không retry mù cùng một quyết định đã được tính trước khi delegation bị thu hồi.
+With version/CAS, conflicts must trigger re-reading all required bases, including free capacity and ancestor state. Never blindly retry a decision computed before a delegation was revoked.
 
-Mọi retry vẫn cần command idempotency. Không thực hiện HTTP hoặc tác động không thể rollback giữa các bước của transaction DB rồi mong transaction retry an toàn.
+All retries still require command idempotency. Never perform HTTP calls or non-rollbackable side effects mid-transaction and expect transaction retries to be safe.
 
-## 7. Sử dụng quota được ủy quyền
+## 7. Consuming delegated quota
 
-### 7.1. Nhận việc mới phải xét cả đường tổ tiên
+### 7.1. New admission must inspect the entire ancestor path
 
-Một request tiêu quota tại A1 phải kiểm tra:
+A request consuming quota at A1 must check:
 
-- Chủ thể được phép dùng bucket A1 cho công việc này.
-- Pool đang nhận việc mới và đúng kỳ.
-- A1 và các delegation tổ tiên đều còn hiệu lực.
-- Resource, đơn vị, scope và điều kiện nghiệp vụ phù hợp.
-- Lượng yêu cầu dương và không vượt `F(A1)`.
-- Command/công việc chưa có hiệu ứng tương đương đã được chấp nhận.
+- The subject is authorized to use bucket A1 for this job.
+- The pool is accepting new work and matches the period.
+- A1 and all ancestor delegations remain valid.
+- Resource, unit, scope, and business conditions match.
+- Requested quantity is positive and does not exceed `F(A1)`.
+- No equivalent command/job effect has already been accepted.
 
-Không chỉ kiểm tra A1 đang `ACTIVE`. Nếu A đã bị thu hồi, A1 không được tiếp tục nhận việc mới qua một endpoint khác hoặc bằng token cũ.
+Do not check only that A1 is `ACTIVE`. If A has been revoked, A1 must not keep accepting new work through another endpoint or a stale token.
 
-Trong mô hình dành trước, không trừ thêm quota root mỗi lần A1 tiêu. Ngân sách đã được giữ trong `D` của các cha. Nếu vừa trừ ngân sách đã dành vừa trừ tổng dùng của con ở cùng công thức, hệ thống tính chi phí hai lần.
+In the pre-earmarked model, do not deduct root quota again each time A1 spends. That budget is already held in its ancestors' `D`. Deducting earmarked budget and summing child usage in the same formula double-charges the cost.
 
-### 7.2. Reserve, capture và release
+### 7.2. Reserve, capture, and release
 
-Ví dụ A1 có `B=120, U=50, R=10, D=0`, nên `F=60`.
+For example, A1 has `B=120, U=50, R=10, D=0`, so `F=60`.
 
-- Nhận một công việc mới 20 lượt: `R=30, F=40`.
-- Công việc đó hoàn tất và capture 20: `U=70, R=10, F=40`.
-- Nếu hủy trước khi tiêu và release 20 thay vì capture: `U=50, R=10, F=60`.
+- Admit a new 20-unit job: `R=30, F=40`.
+- Job finishes and captures 20: `U=70, R=10, F=40`.
+- If cancelled before spending and releasing 20 instead of capturing: `U=50, R=10, F=60`.
 
-Cả ba thao tác không đổi `B(A1)` và không đổi `D(A)=120`.
+None of the three actions changes `B(A1)` or `D(A)=120`.
 
-Capture phải liên kết với reservation thật, đúng bucket, đúng công việc và lượng đã giữ. Client không được gửi một reservation của nhóm khác hoặc một lượng capture lớn hơn phần còn giữ.
+Capture must link to a real reservation, matching bucket, job, and held quantity. Clients must not submit another group's reservation or a capture amount larger than what remains held.
 
-Nếu công việc chỉ dùng một phần, cần chính sách capture/release phần còn lại. Bài giả định kết thúc reservation theo kết quả đã được xác minh; không có API tự phục vụ để người gọi tùy ý khai “dùng ít hơn” rồi lấy lại ngân sách.
+If a job consumes only part of a hold, define a policy for capturing/releasing the remainder. The lesson assumes closing reservations from verified outcomes; there is no self-service API letting callers arbitrarily claim "used less" to reclaim budget.
 
-### 7.3. Kết quả chưa rõ không đồng nghĩa chưa tiêu
+### 7.3. Unknown outcome does not mean unconsumed
 
-Nếu worker timeout sau khi hệ thống ngoài có thể đã nhận công việc, chưa được tự release quota rồi cấp nó cho người khác. Cần tra cứu, đối soát hoặc giữ một trạng thái chưa quyết toán vẫn chiếm `R`.
+If a worker times out after an external system may have accepted the job, do not auto-release quota and grant it to someone else. Query, reconcile, or hold an unsettled state that still occupies `R`.
 
-Để release khi deadline tới, phải có bảo đảm công việc không còn khả năng tạo hiệu ứng ngoài phần đã ghi nhận. Nếu không có bảo đảm đó, deadline dừng nhận/thực thi mới nhưng phần ngân sách chưa rõ vẫn cần được giữ để đối soát.
+To release at deadline, guarantee the job can no longer produce external effects beyond what was recorded. Without that guarantee, the deadline stops new intake/execution while the uncertain budget stays held for reconciliation.
 
-Quota reservation chỉ là căn cứ về lượng đã dành. Nó không thay thế quyền truy cập dữ liệu hay một khóa an toàn độc lập có thể chặn công việc vì lý do rủi ro.
+A quota reservation only records earmarked quantity. It does not replace data access permissions or an independent safety lock capable of halting work for risk reasons.
 
-## 8. Trả lại quota và thu hồi delegation
+## 8. Returning quota and revoking delegation
 
-### 8.1. Chỉ trả phần còn tự do
+### 8.1. Return only free capacity
 
-Để con trả lượng Δ về cha:
+For a child to return Δ to its parent:
 
 ~~~text
 0 < Δ <= F(child)
@@ -356,37 +356,37 @@ B(child) -= Δ
 D(parent) -= Δ
 ~~~
 
-Hai thay đổi cùng transaction. Không tăng `B(parent)`: ngân sách cha vốn đã có, chỉ chuyển từ phần đang dành cho con về phần tự do của cha.
+Both updates share the same transaction. Do not increase `B(parent)`: the parent already owned that budget; it merely moves from child-earmarked to parent-free.
 
-Ví dụ A còn tự do 180. Trả 180 về root:
+Example where A has 180 free. Return 180 to root:
 
 ~~~text
 B(A): 400 -> 220
 D(root): 700 -> 520
 F(root): 300 -> 480
 
-U(A)=60, R(A)=40, D(A)=120 giữ nguyên
+U(A)=60, R(A)=40, D(A)=120 remain unchanged
 ~~~
 
-Trả 400 sẽ sai vì phần ngân sách đó đang bảo đảm cho công việc đã tiêu, đang giữ hoặc đã cấp xuống A1.
+Returning 400 would be wrong because that budget backs spent, reserved, or sub-delegated work down to A1.
 
-Sau release reservation tại con, `F(child)` có thể tăng. Phần đó chỉ trở thành `F(parent)` sau một nghiệp vụ trả lại hợp lệ; release không tự cộng ở cả hai cấp.
+Releasing a reservation at a child can increase `F(child)`. That portion becomes `F(parent)` only after a valid return operation; a release does not automatically credit both levels.
 
-### 8.2. Thu hồi gồm chặn quyền và quyết toán lượng
+### 8.2. Revocation comprises blocking authority and settling quantities
 
-Thu hồi nhánh A có thể làm theo hai giai đoạn:
+Revoking branch A can follow two phases:
 
-1. Dưới guard, chuyển A sang `REVOKED_DRAINING` và tăng version. Mọi admission mới trong nhánh phải thấy A không còn cho nhận việc.
-2. Thu hồi phần tự do theo thứ tự từ lá lên; tiếp tục xử lý reservation đã được chấp nhận theo chính sách, giữ lại phần đã dùng và nghĩa vụ chưa quyết toán.
+1. Under the guard, transition A to `REVOKED_DRAINING` and bump its version. All new admissions in the branch must see that A no longer permits intake.
+2. Reclaim free capacity bottom-up from leaves; continue processing already accepted reservations per policy while retaining consumed amounts and unsettled obligations.
 
-Trong ví dụ, A1 có thể trả 60 tự do về A:
+In the example, A1 can return 60 free to A:
 
 ~~~text
 B(A1): 120 -> 60
 D(A): 120 -> 60
 ~~~
 
-Sau khi A đã trả 180 ban đầu, A lại có 60 tự do để trả tiếp về root:
+After A returned the initial 180, A now has another 60 free to return up to root:
 
 ~~~text
 B(A): 220 -> 160
@@ -394,131 +394,131 @@ D(root): 520 -> 460
 F(root): 480 -> 540
 ~~~
 
-Phần 160 còn ở nhánh A bảo đảm 110 đã dùng và 50 đang giữ. Không được coi cả 160 là có thể tái cấp chỉ vì nhánh đã bị thu hồi.
+The remaining 160 in branch A backs 110 used and 50 reserved. Never treat all 160 as re-allocatable merely because the branch was revoked.
 
-Khi 50 giữ chỗ kết thúc:
+When the 50 reserved finishes:
 
-- Nếu capture hợp lệ, lượng đó chuyển thành đã dùng và tiếp tục chiếm ngân sách của kỳ.
-- Nếu release được xác minh, lượng trở thành tự do rồi có thể trả lên qua các cạnh.
-- Nếu kết quả chưa rõ, tiếp tục giữ nghĩa vụ để tránh tái cấp trùng.
+- If validly captured, it becomes used and continues occupying the period's budget.
+- If verified released, it becomes free and can return upward across edges.
+- If outcome is unknown, keep holding the obligation to prevent double re-allocation.
 
-### 8.3. Không xóa lịch sử để tạo số dư
+### 8.3. Never delete history to manufacture balance
 
-Không tính `D(parent)` bằng cách chỉ lọc delegation đang active. Các node bị thu hồi/đóng nhưng còn ngân sách đã dùng vẫn là một phần của phép bảo toàn trong kỳ.
+Do not compute `D(parent)` by filtering only active delegations. Revoked/closed nodes that still hold spent budget remain part of conservation for the period.
 
-Không xóa node con hoặc cạnh cha/con làm phần đã dùng biến mất khỏi tổng. Có thể lưu trữ lịch sử sang cấu trúc đối soát khác, nhưng phải giữ được cùng nghĩa vụ ngân sách và không tạo phần tự do mới.
+Never delete child nodes or edges so spent amounts vanish from totals. History can be archived to another reconciliation structure, but must preserve the same budget obligations without creating new free capacity.
 
-Trong mô hình ví dụ, việc thu hồi không tự hoàn lại `U`. Nếu sản phẩm cho phép hoàn quota đã tiêu vì lỗi dịch vụ, đó là command điều chỉnh riêng, có căn cứ giao dịch gốc, giới hạn lượng được hoàn và phê duyệt nếu cần.
+In the example model, revocation does not automatically refund `U`. If a product allows refunding spent quota due to service errors, that is a separate adjustment command citing the original transaction, bounding refund amounts, and requiring approval if needed.
 
-## 9. Hết hạn, đổi kỳ và thay đổi ngân sách root
+## 9. Expiration, period rollover, and root budget changes
 
-### 9.1. Mốc thời gian và kỳ quota
+### 9.1. Timestamps and quota periods
 
-Một admission mới cần thỏa mãn:
+A new admission must satisfy:
 
 ~~~text
 valid_from <= decision_at < expires_at
 period.start_at <= decision_at < period.end_at
 ~~~
 
-Kiểm tra thời gian sau khi đã có khóa cần thiết. Request đến trước hết kỳ nhưng chờ khóa qua mốc không được dùng thời gian nhận request để vượt hạn.
+Check time after acquiring necessary locks. A request arriving before period end that waits on a lock past the boundary must not use request arrival time to bypass the deadline.
 
-Khi delegation hết hạn, phần tự do có thể được trả về cha nếu chính sách và thời hạn cha còn cho phép sử dụng. Tuy nhiên, phần đã dùng của con vẫn phải được giữ trong kế toán kỳ cũ.
+When a delegation expires, free capacity may return to the parent if policy and parent validity still allow usage. However, the child's consumed amount must stay in the old period's accounting.
 
-Job trễ không được kéo dài quyền admission. Khi cột vẫn ghi `ACTIVE` nhưng hạn đã qua, request mới vẫn phải bị chặn.
+Delayed background jobs must not extend admission authority. When the status column still says `ACTIVE` past expiration, new requests must still be blocked.
 
-### 9.2. Tạo bucket kỳ mới thay vì đặt lại hàng cũ
+### 9.2. Create new period buckets instead of resetting old rows
 
-Dùng `period_id` ổn định cho mọi bucket, reservation, command và ledger. Khi sang kỳ mới, tạo ngân sách và cây phân bổ mới theo chính sách; không đặt `U=0` trên hàng mà worker kỳ cũ còn tham chiếu.
+Use a stable `period_id` across all buckets, reservations, commands, and ledgers. At period rollover, create a new budget and allocation tree per policy; never set `U=0` on rows still referenced by old-period workers.
 
-Kết quả công việc thuộc kỳ nào phải được xác định từ reservation/command được chấp nhận, không từ thời điểm callback tới. Callback trễ không được giảm hoặc tăng số dư của kỳ mới chỉ vì đó là kỳ hiện tại.
+Which period a job outcome belongs to must be determined from the accepted reservation/command, not when a callback arrives. Late callbacks must not reduce or inflate the new period's balance simply because it is current.
 
-Nghĩa vụ chưa quyết toán của kỳ cũ cần được giữ trong kỳ cũ. Nếu có rollover, thực hiện bằng bút toán nguồn/đích có định danh duy nhất và quy tắc rõ về phần nào được chuyển. Không chuyển cả lượng đã dùng hoặc chưa rõ như thể nó là phần chưa tiêu.
+Unsettled obligations from the old period must stay in the old period. If rollover exists, execute it via source/target ledger entries with unique identifiers and clear rules on eligible amounts. Never carry over used or uncertain amounts as if unspent.
 
-### 9.3. Tăng hoặc giảm ngân sách root
+### 9.3. Raising or lowering root budget
 
-Chỉ nguồn có thẩm quyền mới tăng `B(root)`, ví dụ mua thêm đã được xác nhận hoặc quyết định quản trị được phê duyệt. Delegation không phải nguồn mint quota.
+Only authoritative sources may raise `B(root)`, such as a confirmed purchase or approved admin decision. Delegation is not a quota minting source.
 
-Giảm ngân sách root không được làm invariant âm. Nếu ngân sách mới thấp hơn lượng đã dùng, đang giữ và đang cấp cho các nhánh, phải có chính sách riêng: áp dụng kỳ sau, thu hồi phần tự do trước hoặc chặn admission mới rồi đối soát.
+Lowering root budget must not make invariants negative. If the new budget is below current used, reserved, and branch-delegated amounts, follow an explicit policy: apply next period, reclaim free capacity first, or block new admissions and reconcile.
 
-Không sửa trực tiếp số giới hạn rồi bỏ qua các nghĩa vụ đã có. Đổi plan cũng không tự xóa lịch sử dùng hoặc tạo lại ngân sách của cùng kỳ.
+Never edit limits directly and ignore existing obligations. Plan changes also must not erase usage history or recreate budgets for the same period.
 
-## 10. Các chuỗi lạm dụng cần nhận diện
+## 10. Abuse sequences to detect
 
-| Chuỗi thao tác | Mục đích | Điểm bảo vệ |
+| Action sequence | Goal | Protection point |
 | --- | --- | --- |
-| Gửi hai delegation song song cùng dùng phần cuối | Cấp vượt ngân sách cha | Guard, cập nhật có điều kiện và transaction |
-| Retry cấp quota bằng cùng hoặc khác key | Nhận ngân sách nhiều lần | Command idempotency và unique theo yêu cầu nghiệp vụ |
-| Nhận quota rồi tự bật `can_delegate` | Có quyền cấp tiếp trái phép | Máy chủ quyết định quyền quản lý |
-| Đổi `parent_id`, tenant hoặc bucket nguồn | Lấy quota từ nhánh khác | Quyền theo đối tượng và quan hệ cây |
-| Tạo vòng hoặc nhiều cha | Nhân nguồn ngân sách/né kiểm tra tổ tiên | Ràng buộc topology và giao thức tạo cạnh |
-| Đổi resource/unit | Dùng quota rẻ cho công việc đắt | Kiểm tra loại tài nguyên, đơn vị và scope |
-| Gửi amount âm, quá lớn hoặc giá trị null | Tăng số dư, tràn số hoặc bỏ qua điều kiện | Kiểu dữ liệu, NOT NULL và kiểm tra số học |
-| Thu hồi con sau khi con đã tiêu | Lấy lại cả lượng đã dùng để cấp tiếp | Chỉ trả `F`, giữ nghĩa vụ `U/R/D` |
-| Xóa/đóng cạnh để parent bỏ qua nó | Làm biến mất lượng đã dùng | Kế toán theo kỳ, không chỉ lọc active |
-| Dùng token cũ sau thu hồi tổ tiên | Tiếp tục nhận việc ở node lá | Xét trạng thái và version đường tổ tiên |
-| Timeout worker rồi yêu cầu release | Tái dùng lượng có thể đã tiêu | Đối soát kết quả chưa rõ, không trả sớm |
-| Callback kỳ trước vào bucket kỳ mới | Tiêu hoặc hoàn sai kỳ | Reservation/command gắn pool và period gốc |
-| Tự tạo rồi tự duyệt ngoại lệ | Vượt giới hạn quản trị | Quyền phê duyệt độc lập nếu chính sách yêu cầu |
-| Đổi plan để reset bộ đếm | Có quota mới trong cùng kỳ | Bucket và ledger ổn định theo nguồn cấp |
+| Two parallel delegations claiming the last slice | Grant beyond parent budget | Guard, conditional update, and transaction |
+| Retrying quota grant with same or different keys | Receive budget multiple times | Command idempotency and business request uniqueness |
+| Receiving quota then toggling `can_delegate` | Gain unauthorized sub-delegation rights | Server-decided management authority |
+| Swapping `parent_id`, tenant, or source bucket | Draw quota from another branch | Object-level authorization and tree relationships |
+| Creating cycles or multiple parents | Multiply budget sources / bypass ancestor checks | Topology constraints and edge-creation protocol |
+| Swapping resource/unit | Use cheap quota for expensive work | Check resource type, unit, and scope |
+| Sending negative, huge, or null amounts | Inflate balance, overflow, or skip checks | Data types, `NOT NULL`, and arithmetic checks |
+| Revoking child after child spent quota | Reclaim spent amounts to re-grant | Return only `F`, keep `U/R/D` obligations |
+| Deleting/closing edge so parent ignores it | Make consumed amounts vanish | Period-based accounting, not filtering active only |
+| Using old token after ancestor revocation | Keep admitting work at leaf node | Check ancestor path status and versions |
+| Timing out worker then requesting release | Reuse potentially spent capacity | Reconcile uncertain outcomes, no early refund |
+| Routing old-period callback into new bucket | Spend or refund in wrong period | Reservations/commands bind to original pool and period |
+| Self-creating and self-approving exceptions | Bypass governance limits | Independent approval authority if policy requires |
+| Changing plan to reset counters | Get fresh quota in same period | Buckets and ledger stay tied to grant sources |
 
-Kiểm thử các chuỗi này trong môi trường được kiểm soát, với tenant và tài khoản thử nghiệm. JSON hợp lệ, token có chữ ký hoặc role quản trị chung không chứng minh thao tác hợp lệ về ngân sách.
+Test these sequences in a controlled environment with test tenants and accounts. Valid JSON, signed tokens, or generic admin roles do not prove a budget operation is valid.
 
-## 11. Idempotency, phê duyệt và xử lý phân tán
+## 11. Idempotency, approvals, and distributed processing
 
-### 11.1. Định danh command và nghiệp vụ gốc
+### 11.1. Identifying commands and source business actions
 
-Một phạm vi idempotency có thể là:
+An idempotency scope can be:
 
 ~~~text
 (tenant_id, pool_id, operation_type, idempotency_key)
 ~~~
 
-Hash nội dung đã chuẩn hóa phải bao gồm node nguồn/đích, lượng, resource, unit, period, scope, thời hạn và tham chiếu phê duyệt có ảnh hưởng nghiệp vụ.
+Canonicalized payload hashes must include source/target nodes, quantity, resource, unit, period, scope, expiration, and business-relevant approval references.
 
-Cùng key khác nội dung phải báo xung đột. Cùng key cùng nội dung đã hoàn tất thì trả kết quả lịch sử sau khi kiểm tra quyền được xem, không chạy lại phép chuyển ngân sách.
+Same key with different payload must conflict. Same key with same completed payload returns historical results after checking read permission, without re-running the budget transfer.
 
-Một kết quả delegation cũ đã thành công không chứng minh delegation hiện còn active. Không mở lại nhánh đã thu hồi chỉ vì client retry command tạo nó.
+An old successful delegation result does not prove the delegation is currently active. Never reopen a revoked branch just because a client retried its creation command.
 
-Idempotency key do client chọn không ngăn việc gửi nhiều key mới cho cùng phiếu phân bổ. Cần thêm invariant theo nghiệp vụ gốc, chẳng hạn yêu cầu phê duyệt chỉ được áp dụng một lần hoặc một lần capture cho một reservation.
+Client-chosen idempotency keys do not prevent submitting multiple new keys for the same allocation ticket. Add source-business invariants, such as allowing an approval request to apply once or capturing a reservation once.
 
-### 11.2. Phê duyệt cần gắn với căn cứ hiện hành
+### 11.2. Approvals must bind to current evidence
 
-Nếu khoản cấp lớn cần duyệt, bản phê duyệt phải ghi rõ chủ thể yêu cầu/duyệt, tenant, node nguồn/đích, lượng tối đa, scope, thời hạn và version kỳ vọng.
+If large grants require approval, the approval record must specify requester/approver, tenant, source/target nodes, max quantity, scope, duration, and expected version.
 
-Khi áp dụng vẫn phải kiểm tra lại:
+At execution time, still re-verify:
 
-- Người duyệt có quyền trong phạm vi này.
-- Yêu cầu chưa bị hủy, hết hạn hoặc dùng trước đó.
-- Node và đường tổ tiên chưa đổi sang trạng thái không hợp lệ.
-- Có đủ `F(parent)` tại thời điểm thực thi.
-- Không sửa payload sau khi duyệt để cấp cho node khác hoặc tăng lượng.
+- Approver holds authority within this scope.
+- Request was not cancelled, expired, or previously used.
+- Node and ancestor path have not transitioned to invalid states.
+- Sufficient `F(parent)` exists at execution time.
+- Payload was not modified post-approval to target another node or raise quantity.
 
-Không dùng một approval ID như quyền chung cho mọi delegation. Một ngoại lệ tăng root budget cũng phải tách khỏi quyền chỉ phân phối ngân sách đã có.
+Never use one approval ID as a blanket permission for all delegations. A root-budget top-up exception must also remain distinct from authority merely to distribute existing budget.
 
-### 11.3. Event không phải một lần mint ngân sách mới
+### 11.3. Events are not fresh budget mints
 
-Ghi ledger, command và outbox cùng transaction local. Consumer có thể nhận event trùng hoặc đảo thứ tự; event ID và version giúp nhận diện, nhưng không được cộng quota thêm một lần mỗi khi nhận thông báo “đã cấp”.
+Write ledger, command, and outbox in the same local transaction. Consumers may receive duplicate or out-of-order events; event IDs and versions help identify them, but must never add quota again upon every "granted" notification.
 
-Cache có thể hiển thị cây/ngân sách, nhưng admission và delegation vẫn cần nguồn có thẩm quyền theo mô hình đang chọn. Một event cache đến trễ không được khôi phục quyền cấp tiếp đã bị thu hồi.
+Caches may display trees/budgets, yet admission and delegation still require the authoritative source per chosen model. A delayed cache event must not restore revoked sub-delegation authority.
 
-Nếu consumer dựng trạng thái từ delta, phải kiểm soát sequence hoặc nạp lại snapshot khi thiếu sự kiện. Không chỉ lấy version lớn nhất rồi giả định mọi thay đổi số lượng đã được áp dụng.
+If consumers reconstruct state from deltas, check sequence numbers or reload snapshots on missing events. Never take the highest version alone and assume all intermediate quantity changes applied.
 
-### 11.4. Cấp ngân sách cho vùng hoặc agent hoạt động độc lập
+### 11.4. Delegating budgets to independent regions or agents
 
-Có thể mở rộng ý tưởng dành trước bằng cách cấp một phần ngân sách riêng cho từng vùng. Khi đó, ngân sách đã chuyển vẫn bị khóa ở phía cha cho đến khi có bằng chứng phần chưa dùng đã được trả hoặc quyết toán.
+Pre-earmarking can extend to allocating dedicated chunks to regions. Delegated budget remains locked at the parent until evidence proves unused portions were returned or settled.
 
-Mất kết nối không chứng minh agent chưa tiêu ngân sách. Không cấp lại toàn bộ chunk cho agent khác trong khi agent cũ còn có thể tiếp tục dùng nó.
+Disconnection does not prove an agent has not spent budget. Never re-grant the entire chunk to another agent while the old agent can still spend it.
 
-Token/lease có chữ ký cần đi cùng giới hạn lượng, scope, kỳ, thời hạn, định danh duy nhất và cơ chế kiểm soát tiêu dùng ở nơi thực thi. Chữ ký không ngăn cùng một token được tiêu nhiều lần nếu các nơi nhận không phối hợp hoặc không được cấp ngân sách tách biệt.
+Signed tokens/leases require quantity caps, scope, period, expiration, unique identifiers, and consumption controls at the execution site. Signatures do not prevent spending the same token multiple times if receivers do not coordinate or lack separate budget grants.
 
-Fencing/version có tác dụng khi nơi thực hiện tác động thật sự kiểm tra nó. Nếu một agent mất kết nối vẫn có thể tạo tác động mà không kiểm tra thế hệ hiện hành, chỉ tăng version ở trung tâm không đủ cho phép tái cấp ngân sách an toàn.
+Fencing/versions work only when the effect executor actually checks them. If a disconnected agent can act without checking current generation, bumping a central version alone does not permit safe reallocation.
 
-Mô hình nhiều vùng cần quy tắc rõ cho thu hồi, hết lease, đồng hồ và công việc chưa rõ kết quả. Không tuyên bố có hard quota toàn cục chỉ vì mỗi vùng giữ một counter local.
+Multi-region models need clear rules for revocation, lease expiration, clocks, and uncertain work. Never claim a global hard quota just because every region maintains a local counter.
 
-## 12. Minh họa Java: kiểm tra số lượng trước khi lập kế hoạch cấp
+## 12. Java illustration: checking quantities before planning a grant
 
-Mã sau chỉ tính phần số học cho một delegation mới. Nó không xử lý quyền, kỳ, topology, khóa DB hoặc commit:
+The code below calculates only the arithmetic portion for a new delegation. It does not handle permissions, periods, topology, DB locks, or commits:
 
 ~~~java
 public final class QuotaDelegationMath {
@@ -533,7 +533,7 @@ public final class QuotaDelegationMath {
                 throw new IllegalArgumentException("Negative quota");
             }
 
-            // So sánh trừ dần; không cộng các counter trước khi kiểm tra.
+            // Progressive subtraction check; never sum counters before checking.
             if (used > budget
                     || reserved > budget - used
                     || delegated > budget - used - reserved) {
@@ -566,124 +566,124 @@ public final class QuotaDelegationMath {
 }
 ~~~
 
-Với `Balance(400, 60, 40, 120)`, `free()` là 180:
+With `Balance(400, 60, 40, 120)`, `free()` is 180:
 
-- Cấp 180 tạo kế hoạch `parentDelegatedAfter=300` và `childBudget=180`.
-- Cấp 181 phải bị từ chối.
-- Amount âm hoặc bằng 0 phải bị từ chối.
-- Counter không nhất quán không được âm thầm làm tròn hoặc ép về 0.
+- Granting 180 plans `parentDelegatedAfter=300` and `childBudget=180`.
+- Granting 181 must be rejected.
+- Negative or zero amounts must be rejected.
+- Inconsistent counters must never be silently rounded or clamped to 0.
 
-Trong dịch vụ thật, đọc balance dưới giao thức transaction, kiểm tra toàn bộ ngữ cảnh, rồi ghi cả cha và con nguyên tử. Không tính kế hoạch từ response cache hoặc payload client và cập nhật nhiều endpoint độc lập.
+In a real service, read balances under the transaction protocol, verify full context, then write both parent and child atomically. Never compute plans from cached responses or client payloads and update multiple independent endpoints.
 
-Nếu quota có phần lẻ, cần kiểu thập phân cố định và quy tắc chuyển đơn vị/làm tròn. Không dùng phép quy đổi không nhất quán khiến cấp xuống một đơn vị rồi trả lên thành nhiều hơn một đơn vị.
+If quotas support fractional values, use fixed decimal types and explicit unit-conversion/rounding rules. Avoid inconsistent conversions where delegating one unit down allows returning more than one unit up.
 
-## 13. Kiểm thử invariant và tình huống tấn công
+## 13. Testing invariants and attack scenarios
 
-### 13.1. Ma trận kiểm thử nghiệp vụ
+### 13.1. Business test matrix
 
-| Nhóm | Kịch bản | Kết quả cần chứng minh |
+| Category | Scenario | Outcome to prove |
 | --- | --- | --- |
-| Cấp phát | Cấp đúng bằng `F(parent)` | Cha còn F=0, con nhận đúng lượng |
-| Vượt giới hạn | Cấp F+1 | Không đổi bất kỳ counter hoặc cạnh nào |
-| Số học | Amount 0, âm, null, rất lớn | Không cộng ngược hoặc tràn số |
-| Phạm vi | Khác tenant/resource/unit/period | Từ chối, không rò hoặc chuyển ngân sách |
-| Scope | Con đề nghị quyền rộng hơn cha | Không mở rộng phạm vi |
-| Cấp tiếp | Bên nhận không có `can_delegate` | Không tạo được con mới |
-| Topology | Tự trỏ, tạo vòng, thêm cha thứ hai | Không phá mô hình cây |
-| Phê duyệt | Sửa lượng/node sau duyệt | Không áp dụng nội dung ngoài căn cứ |
-| Trạng thái | Tổ tiên revoked nhưng node lá active | Không nhận công việc mới |
-| Thời hạn | Đúng deadline hoặc hết kỳ | Không admission mới |
-| Sử dụng | Con capture lượng đã reserve | U tăng, R giảm, D của cha không đổi |
-| Trả lại | Con có U/R/D và đề nghị trả toàn B | Chỉ cho trả phần tự do |
-| Thu hồi | Thu hồi nhánh đã dùng và có giữ chỗ | Không tái cấp phần nghĩa vụ còn lại |
-| Xóa lịch sử | Đóng delegation đã tiêu quota | Parent không tự có thêm F |
-| Callback trễ | Kết quả kỳ cũ tới sau reset | Quyết toán đúng kỳ gốc |
-| Retry | Mất response sau commit | Không cấp hoặc trả lượng lần nữa |
-| Khác key | Cùng yêu cầu nghiệp vụ, nhiều key | Invariant nghiệp vụ ngăn hiệu ứng trùng |
-| Rollback | Lỗi sau tăng D trước tạo con | Cả cha/con/ledger/command rollback |
-| Worker mơ hồ | Timeout nhưng có thể đã tạo tác động | Không release lượng chưa được xác minh |
-| Thay đổi root | Giảm dưới nghĩa vụ hiện tại | Không làm invariant âm hoặc xóa lịch sử |
+| Allocation | Grant exactly `F(parent)` | Parent has `F=0`, child gets exact amount |
+| Over-limit | Grant `F+1` | No counter or edge changes |
+| Arithmetic | Amount 0, negative, null, huge | No reverse addition or overflow |
+| Scope | Different tenant/resource/unit/period | Rejected; no leak or cross-budget transfer |
+| Permissions scope | Child requests broader scope than parent | Scope never widens |
+| Sub-delegation | Recipient lacks `can_delegate` | Cannot create new child nodes |
+| Topology | Self-loop, cycle, second parent | Tree model remains unbroken |
+| Approval | Mutate amount/node post-approval | Payload outside approved basis never applies |
+| State | Ancestor revoked while leaf is active | No new jobs admitted |
+| Validity | At deadline or period end | No new admissions |
+| Usage | Child captures reserved amount | `U` rises, `R` drops, parent `D` unchanged |
+| Return | Child has U/R/D and tries returning full B | Only free portion can be returned |
+| Revocation | Revoke branch with spent and reserved quota | Remaining obligations are never re-allocated |
+| History erasure | Close delegation that spent quota | Parent does not gain extra `F` |
+| Late callback | Old-period result arrives after reset | Settles to original period |
+| Retry | Lost response after commit | Never grants or returns quantity twice |
+| Different keys | Same business request, multiple keys | Business invariant blocks duplicate effects |
+| Rollback | Error after raising `D` before creating child | Parent/child/ledger/command all roll back |
+| Ambiguous worker | Timeout where external effect may have occurred | Never releases unverified quantity |
+| Root change | Lower below current obligations | Never makes invariants negative or deletes history |
 
-Kiểm tra số liệu sau commit/rollback, không chỉ mã HTTP. Cần đối chiếu B/U/R/D/F, cạnh cha/con, reservation, ledger, command và event.
+Verify figures after commit/rollback, not just HTTP status codes. Reconcile B/U/R/D/F, parent/child edges, reservations, ledger, commands, and events.
 
-### 13.2. Kiểm thử đồng thời có điều phối
+### 13.2. Coordinated concurrency testing
 
-Dùng hai kết nối DB và điểm đồng bộ trong bộ kiểm thử:
+Use two DB connections and synchronization barriers in the test suite:
 
-1. Cha chỉ còn F=100.
-2. Hai request khác key cùng đề nghị cấp 80.
-3. Buộc chúng tranh guard/bước cập nhật thay vì chạy nối tiếp tình cờ.
-4. Xác nhận chỉ một request được cấp; request còn lại phải đọc lại và bị từ chối hoặc retry có kết quả hợp lệ.
-5. Tổng D chỉ tăng 80, không tăng 160.
+1. Parent only has `F=100` left.
+2. Two requests with different keys both request granting 80.
+3. Force them to contend on the guard/update step rather than running sequentially by chance.
+4. Confirm only one succeeds; the other re-reads and gets rejected or retries to a valid outcome.
+5. Total `D` increases by 80, never 160.
 
-Kiểm tra thêm:
+Also test:
 
-- Cấp con và parent tự reserve cùng phần cuối.
-- Trả lại từ con và con reserve cùng phần tự do.
-- Thu hồi tổ tiên và admission mới tại node lá.
-- Hai lần capture hoặc release cùng reservation.
-- Thu hồi và sweep cùng một nhánh.
-- Chuyển kỳ và callback của reservation cũ.
+- Child grant and parent self-reserve racing for the last slice.
+- Child return and child reserve racing for the same free capacity.
+- Ancestor revocation racing new admission at a leaf node.
+- Concurrent double capture or double release of the same reservation.
+- Revocation racing a sweeper on the same branch.
+- Period rollover racing callbacks from old reservations.
 
-Kỳ vọng phải được viết theo điểm phân xử. Nếu admission đã được chấp nhận trước thu hồi dưới guard, reservation có thể tiếp tục theo chính sách. Nếu thu hồi commit trước, admission mới phải bị chặn.
+Expectations must be written relative to the serialization point. If admission committed before revocation under the guard, the reservation may proceed per policy. If revocation committed first, new admission must be blocked.
 
-### 13.3. Kiểm thử theo chuỗi và đối soát toàn cây
+### 13.3. Sequence and tree-wide reconciliation testing
 
-Sinh chuỗi:
+Generate sequences:
 
 ~~~text
-cấp ngân sách root
-→ cấp cho A
-→ A cấp cho A1
-→ A1 reserve
+grant root budget
+→ grant to A
+→ A grants to A1
+→ A1 reserves
 → retry delegation
-→ A1 capture hoặc release
-→ thu hồi A
-→ trả phần tự do từ lá lên
-→ callback trễ
-→ sang kỳ mới
+→ A1 captures or releases
+→ revoke A
+→ return free capacity bottom-up from leaves
+→ late callback
+→ cross into new period
 ~~~
 
-Sau mỗi bước, kiểm tra:
+After each step, verify:
 
 ~~~text
 F(node) >= 0
 D(parent) = SUM(B(child))
-không vòng, không liên kết chéo tenant/pool/period
+no cycles, no cross-tenant/pool/period links
 B(root) = SUM(U) + SUM(R) + SUM(F)
 ~~~
 
-Nếu có top-up hoặc điều chỉnh, mở rộng đối soát bằng bút toán nguồn hợp lệ. Mọi ngân sách tăng phải truy được về một căn cứ, không chỉ xuất hiện do một trạng thái chuyển từ active sang closed.
+If top-ups or adjustments occur, extend reconciliation with valid source entries. Every budget increase must trace to a valid basis, never appearing simply because a status transitioned from active to closed.
 
-Các code/SQL và giả mã trong bài là minh họa thiết kế, chưa phải một bộ triển khai tích hợp hoàn chỉnh.
+The code/SQL and pseudocode in this lesson are design illustrations, not a complete integrated implementation.
 
-## 14. Vận hành, audit và sửa chữa dữ liệu
+## 14. Operations, audit, and data remediation
 
-Audit delegation nên trả lời được ai chuyển lượng nào, từ nguồn nào tới đâu và dựa vào quyền/phê duyệt nào:
+Delegation audits should answer who transferred how much, from which source to whom, and under which permission/approval:
 
-- Tenant, pool, period, resource và unit.
-- Actor, node nguồn/đích, đường tổ tiên và phiên bản liên quan.
-- Lượng yêu cầu, lượng đã áp dụng, B/U/R/D trước và sau.
-- Command ID, idempotency key đã xử lý phù hợp và tham chiếu nghiệp vụ gốc.
-- Phê duyệt, policy snapshot, thời điểm quyết định và hạn có hiệu lực.
-- Ledger, reservation, công việc và event liên quan.
+- Tenant, pool, period, resource, and unit.
+- Actor, source/target nodes, ancestor path, and relevant versions.
+- Requested amount, applied amount, before and after B/U/R/D.
+- Command ID, properly handled idempotency key, and original business reference.
+- Approval, policy snapshot, decision time, and effective expiration.
+- Related ledger, reservation, job, and event entries.
 
-Không ghi token hoặc dữ liệu nhạy cảm không cần thiết vào log. Client không được cung cấp các trường audit như người phê duyệt hoặc version thực tế để máy chủ tin trực tiếp.
+Do not log tokens or unnecessary sensitive data. Clients must never supply audit fields like approver or actual version for the server to trust directly.
 
-Các chỉ số vận hành hữu ích:
+Useful operational metrics:
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to watch for |
 | --- | --- |
-| Sai lệch D so với tổng B con | Lỗi cập nhật hoặc đường ghi bỏ giao thức |
-| F âm hoặc tổng nghĩa vụ vượt root | Vi phạm bảo toàn cần xử lý |
-| Nhánh revoked còn admission mới | Kiểm tra tổ tiên hoặc cache có vấn đề |
-| Reservation quá hạn/chưa rõ kết quả | Ngân sách bị giữ và rủi ro trả sớm |
-| Thời gian chờ guard, deadlock/retry | Chi phí đồng thời của thiết kế |
-| Command trùng/xung đột | Lỗi retry hoặc hành vi lạm dụng |
-| Độ trễ thu hồi/sweep/outbox | Hiệu quả điều phối và đối soát |
+| Drift between D and sum of child B | Update bug or write path bypassing protocol |
+| Negative F or total obligations exceeding root | Conservation violation needing intervention |
+| Revoked branch still admitting new work | Ancestor check or cache bug |
+| Expired/uncertain reservations | Held budget and risk of premature release |
+| Guard wait time, deadlock/retry rate | Concurrency cost of the design |
+| Duplicate/conflicting commands | Retry bugs or abuse attempts |
+| Revocation/sweep/outbox lag | Coordination and reconciliation health |
 
-Đối soát giúp phát hiện sai lệch, nhưng không thay thế transaction chặn vượt quota tại thời điểm ghi. Một lỗi chỉ được sửa bằng job đêm vẫn có thể bị khai thác trong ngày.
+Reconciliation detects discrepancies, but does not replace transactions blocking over-allocation at write time. A bug fixed only by a nightly job can still be exploited during the day.
 
-Công cụ sửa chữa cần chạy command có quyền, idempotency và ledger. Không đặt U/R/D về 0 hoặc xóa cạnh để làm số liệu trông cân bằng. Khi chưa xác định được lượng đã tiêu thật, giữ nghĩa vụ chưa rõ và hạn chế admission theo chính sách cho tới khi có căn cứ quyết toán.
+Remediation tools must run authorized, idempotent, ledgered commands. Never zero out U/R/D or delete edges to make numbers look balanced. When actual consumption cannot yet be determined, retain uncertain obligations and restrict new admissions per policy until settlement evidence arrives.
 
-Delegation an toàn giữ được hai điều đồng thời: quyền cấp xuống không rộng hơn thẩm quyền nguồn, và mọi phần ngân sách luôn có đúng một vị trí kế toán trong cùng kỳ, kể cả khi request lặp, worker trễ hoặc cả nhánh bị thu hồi.
+Safe delegation preserves two properties simultaneously: delegated rights never exceed source authority, and every unit of budget always occupies exactly one accounting location within the same period, even under duplicate requests, lagging workers, or full-branch revocations.

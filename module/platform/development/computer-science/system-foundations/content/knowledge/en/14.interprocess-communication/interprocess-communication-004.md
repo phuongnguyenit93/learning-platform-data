@@ -1,25 +1,25 @@
-# Hàng đợi thông điệp và phân định ranh giới thông điệp
+# Message Queues and Preserving Message Boundaries
 
-## 1. Vì sao cần hàng đợi thông điệp?
+## 1. Why Are Message Queues Needed?
 
-Các tiến trình thường cần trao đổi dữ liệu để phối hợp công việc. Một tiến trình có thể tạo yêu cầu, tiến trình khác xử lý yêu cầu đó rồi trả kết quả. Ví dụ, ứng dụng giao diện gửi công việc in tới dịch vụ in; dịch vụ nền nhận yêu cầu, xếp lịch và điều khiển máy in. Nếu hai tiến trình phải chạy đúng cùng thời điểm và gọi trực tiếp nhau, chúng sẽ phụ thuộc chặt vào vòng đời và trạng thái của nhau.
+Processes often need to exchange data to coordinate work. One process may generate a request, while another processes it and returns a result. For example, a UI application submits print jobs to a print service; the background service receives requests, schedules them, and drives the printer. If the two processes had to run at the exact same moment and invoke each other directly, they would be tightly coupled to each other's lifecycles and states.
 
-**Hàng đợi thông điệp (message queue)** là cơ chế giao tiếp cho phép một tiến trình gửi thông điệp vào hàng đợi và tiến trình khác lấy thông điệp ra để xử lý. Hàng đợi đóng vai trò vùng trung gian: bên gửi có thể hoàn tất thao tác gửi trước khi bên nhận xử lý xong, còn bên nhận lấy từng thông điệp khi sẵn sàng.
+A **message queue** is a communication mechanism that allows one process to place messages into a queue and another process to retrieve messages for processing. The queue acts as an intermediary buffer: the sender can complete the send operation before the receiver finishes processing, while the receiver pulls each message when ready.
 
-Một hàng đợi thông điệp thường cung cấp hai thao tác cơ bản:
+A message queue typically provides two fundamental operations:
 
-- **Enqueue / send:** đưa một thông điệp vào cuối hoặc vị trí phù hợp trong hàng đợi theo chính sách của hệ thống.
-- **Dequeue / receive:** lấy một thông điệp ra khỏi hàng đợi để xử lý; thao tác này thường loại thông điệp khỏi hàng đợi.
+- **Enqueue / send:** places a message at the tail or appropriate position in the queue according to system policy.
+- **Dequeue / receive:** retrieves a message from the queue for processing; this operation usually removes the message from the queue.
 
-Điểm quan trọng là hàng đợi thông điệp giữ **ranh giới thông điệp**. Mỗi lần gửi tạo một đơn vị dữ liệu riêng; bên nhận lấy một thông điệp theo đơn vị đó. Cơ chế này khác với luồng byte (byte stream), nơi dữ liệu chỉ là chuỗi byte liên tục và ứng dụng phải tự xác định đâu là điểm bắt đầu, kết thúc của từng thông điệp.
+The key point is that message queues preserve **message boundaries**. Each send creates a distinct unit of data; the receiver retrieves one message per unit. This differs from a byte stream, where data is just a continuous sequence of bytes and the application must determine where each message starts and ends.
 
-Bài học tập trung vào hàng đợi thông điệp trong giao tiếp tiến trình (IPC), cách phân định ranh giới, thứ tự và ưu tiên, giới hạn hàng đợi, đồng bộ producer-consumer, API hệ điều hành và những nguyên tắc thiết kế thông điệp đáng tin cậy.
+This lesson focuses on message queues in interprocess communication (IPC), how boundaries are preserved, ordering and priorities, queue limits, producer–consumer synchronization, operating system APIs, and principles for reliable message design.
 
-## 2. Hàng đợi thông điệp hoạt động như thế nào?
+## 2. How Do Message Queues Work?
 
-### 2.1. Mô hình producer-consumer
+### 2.1. The Producer–Consumer Model
 
-Một tiến trình **producer** tạo thông điệp và gửi vào hàng đợi. Một hoặc nhiều tiến trình **consumer** nhận thông điệp rồi xử lý.
+A **producer** process creates messages and submits them to the queue. One or more **consumer** processes receive messages and process them.
 
     Producer A ----\
                     \
@@ -27,64 +27,64 @@ Một tiến trình **producer** tạo thông điệp và gửi vào hàng đợ
                     /                    ----> Consumer 2
     Producer C ----/
 
-Hàng đợi tách thời điểm tạo công việc khỏi thời điểm xử lý công việc. Producer không cần chờ consumer hoàn thành toàn bộ xử lý mới được tiếp tục, miễn là hàng đợi còn khả năng nhận thêm thông điệp.
+The queue decouples the time work is created from the time work is processed. The producer does not have to wait for the consumer to finish all processing before continuing, as long as the queue still has capacity to accept more messages.
 
-Ví dụ, một dịch vụ nhận ảnh có thể đưa yêu cầu tạo thumbnail vào hàng đợi. Các worker lấy từng yêu cầu, tạo ảnh nhỏ rồi lưu kết quả. Nếu lượng yêu cầu tăng đột ngột, hàng đợi hấp thụ một phần tải trong khi worker xử lý dần.
+For example, an image ingestion service can enqueue thumbnail generation requests. Workers pull individual requests, generate smaller images, and store the results. If request volume spikes suddenly, the queue absorbs part of the load while workers catch up.
 
-### 2.2. Các bước gửi và nhận
+### 2.2. Send and Receive Steps
 
-Một vòng đời cơ bản:
+A basic lifecycle:
 
-1. Producer tạo payload và metadata cần thiết.
-2. Producer gọi thao tác gửi; hệ điều hành hoặc message broker kiểm tra quyền và giới hạn hàng đợi.
-3. Nếu hàng đợi còn chỗ, thông điệp được thêm vào; nếu đầy, thao tác có thể chặn hoặc trả lỗi tùy chế độ.
-4. Consumer chờ hoặc kiểm tra hàng đợi.
-5. Khi có thông điệp, consumer nhận một đơn vị dữ liệu cùng thông tin liên quan như độ dài hoặc mức ưu tiên.
-6. Consumer xử lý thông điệp rồi có thể ghi kết quả hoặc gửi thông điệp phản hồi.
+1. The producer builds the payload and required metadata.
+2. The producer invokes the send operation; the operating system or message broker checks permissions and queue limits.
+3. If the queue has room, the message is added; if full, the operation may block or return an error depending on mode.
+4. The consumer waits on or checks the queue.
+5. When a message is available, the consumer receives a data unit along with associated metadata such as length or priority.
+6. The consumer processes the message and may then persist results or send a reply message.
 
-Trong IPC cục bộ, hàng đợi thường được quản lý bởi kernel. Trong kiến trúc dùng message broker, một dịch vụ trung gian quản lý hàng đợi và có thể cung cấp lưu trữ bền vững, xác nhận nhận, retry hoặc định tuyến. Hai mô hình có cùng ý tưởng giao tiếp bằng thông điệp nhưng khác nhau về phạm vi, độ bền và ngữ nghĩa giao nhận.
+In local IPC, queues are typically managed by the kernel. In architectures using a message broker, an intermediary service manages queues and may offer durable storage, delivery acknowledgments, retries, or routing. Both models share the idea of message-based communication, yet differ in scope, durability, and delivery semantics.
 
-### 2.3. Hàng đợi là trung gian, không phải nơi xử lý nghiệp vụ
+### 2.3. A Queue Is an Intermediary, Not Business Processing
 
-Việc enqueue thành công thường chỉ cho biết hệ thống đã chấp nhận thông điệp vào hàng đợi. Nó không tự chứng minh consumer đã nhận, xử lý hay lưu kết quả bền vững.
+A successful enqueue usually only indicates that the system accepted the message into the queue. It does not prove that a consumer has received, processed, or durably persisted the outcome.
 
-Tương tự, việc consumer dequeue thành công không có nghĩa nghiệp vụ đã hoàn tất. Consumer có thể bị dừng sau khi lấy thông điệp nhưng trước khi ghi kết quả. Vì vậy, các hệ thống cần phân biệt các mốc:
+Likewise, a consumer's successful dequeue does not mean the business operation is complete. A consumer can crash after pulling a message but before saving results. Therefore, systems must distinguish these milestones:
 
-- Thông điệp đã được gửi.
-- Thông điệp đã được hàng đợi chấp nhận.
-- Consumer đã nhận thông điệp.
-- Consumer đã xử lý thành công.
-- Kết quả đã được lưu bền vững hoặc được xác nhận cho bên gửi.
+- The message has been sent.
+- The message has been accepted by the queue.
+- A consumer has received the message.
+- The consumer has processed it successfully.
+- The outcome has been durably persisted or acknowledged to the sender.
 
-Đối với hàng đợi IPC trong kernel, thao tác nhận thường lấy và loại thông điệp khỏi hàng đợi ngay. Nếu consumer chết sau khi nhận, thông điệp không tự động quay lại trừ khi ứng dụng tự thiết kế cơ chế lưu trạng thái hoặc dùng một hệ thống có acknowledgment/redelivery.
+For kernel IPC queues, the receive operation typically retrieves and immediately removes the message from the queue. If the consumer crashes after receiving it, the message does not automatically return unless the application implements state persistence or uses a system with acknowledgment/redelivery.
 
-## 3. Ranh giới thông điệp và luồng byte
+## 3. Message Boundaries and Byte Streams
 
-### 3.1. Message-oriented và stream-oriented
+### 3.1. Message-Oriented vs. Stream-Oriented
 
-Hai kiểu giao tiếp phổ biến:
+Two common communication styles:
 
-- **Message-oriented:** dữ liệu được truyền theo từng thông điệp độc lập; thao tác nhận trả về một thông điệp.
-- **Stream-oriented:** dữ liệu là luồng byte liên tục; thao tác nhận có thể trả về một phần bất kỳ của luồng hiện có.
+- **Message-oriented:** data is transmitted as independent messages; a receive operation returns one message.
+- **Stream-oriented:** data is a continuous byte stream; a receive operation may return any available portion of the stream.
 
-Bảng so sánh:
+Comparison table:
 
-| Đặc điểm | Hàng đợi thông điệp | Luồng byte (pipe/TCP stream) |
+| Feature | Message Queue | Byte Stream (Pipe / TCP Stream) |
 |---|---|---|
-| Đơn vị dữ liệu | Thông điệp riêng biệt | Chuỗi byte liên tục |
-| Ranh giới | Được cơ chế hàng đợi giữ lại | Ứng dụng phải tự định nghĩa framing |
-| Thao tác nhận | Lấy một thông điệp | Lấy tối đa số byte yêu cầu đang có |
-| Nhiều lần gửi | Mỗi lần gửi tạo một thông điệp | Các lần gửi có thể được đọc gộp hoặc chia nhỏ |
-| Kích thước | Thường có giới hạn tối đa mỗi thông điệp | Bị giới hạn bởi buffer, API và tài nguyên; có thể đọc theo từng đoạn |
-| Mục tiêu thường gặp | Công việc, sự kiện, lệnh IPC | Truyền dữ liệu liên tục, file, giao tiếp TCP |
+| Unit of data | Distinct message | Continuous sequence of bytes |
+| Boundaries | Preserved by the queue mechanism | Application must define framing itself |
+| Receive operation | Retrieves one message | Retrieves up to the requested number of available bytes |
+| Multiple sends | Each send creates a distinct message | Sends may be coalesced or split on read |
+| Size | Usually has a maximum size per message | Constrained by buffers, APIs, and resources; readable in chunks |
+| Typical use cases | Jobs, events, IPC commands | Continuous data transfer, files, TCP communication |
 
-Ví dụ, producer gửi hai thông điệp `"START"` và `"STOP"` vào message queue. Consumer nhận lần lượt hai thông điệp riêng. Với TCP, nếu ứng dụng gọi `send()` hai lần với hai chuỗi đó, phía nhận có thể nhận thành `"STARTSTOP"`, `"STA"` rồi `"RTSTOP"`, hoặc một cách phân đoạn khác. TCP bảo toàn thứ tự byte, không bảo toàn ranh giới lần gửi.
+For example, a producer sends two messages `"START"` and `"STOP"` into a message queue. The consumer receives two separate messages in turn. With TCP, if the application calls `send()` twice with those two strings, the receiver might observe `"STARTSTOP"`, `"STA"` followed by `"RTSTOP"`, or another segmentation. TCP preserves byte order, not send-call boundaries.
 
-### 3.2. Ranh giới được giữ không đồng nghĩa payload tự có cấu trúc
+### 3.2. Preserved Boundaries Do Not Imply Structured Payloads
 
-Message queue giữ ranh giới của đơn vị gửi, nhưng không tự hiểu các trường bên trong payload. Nếu một thông điệp chứa JSON, cấu trúc nhị phân hoặc nhiều trường, ứng dụng vẫn cần quy định schema và cách tuần tự hóa (serialization).
+A message queue preserves the boundary of the sent unit, but it does not automatically understand fields inside the payload. If a message contains JSON, a binary struct, or multiple fields, the application must still define a schema and serialization format.
 
-Ví dụ, một thông điệp có thể chứa:
+For example, a message might contain:
 
 ```json
 {
@@ -96,170 +96,170 @@ Ví dụ, một thông điệp có thể chứa:
 }
 ```
 
-Consumer nhận được một thông điệp nguyên vẹn theo ranh giới hàng đợi, nhưng vẫn phải phân tích payload, kiểm tra kiểu dữ liệu, trường bắt buộc, kích thước và phiên bản schema.
+The consumer receives an intact message according to the queue boundary, yet still must parse the payload and validate data types, required fields, sizes, and schema version.
 
-### 3.3. Framing trong stream và message boundary trong queue
+### 3.3. Framing in Streams vs. Message Boundaries in Queues
 
-Nếu dùng pipe hoặc TCP stream, ứng dụng có thể tạo framing bằng một trong các cách:
+When using pipes or TCP streams, applications can implement framing in one of several ways:
 
-- Gắn trường độ dài ở đầu mỗi thông điệp.
-- Dùng dấu phân cách và cơ chế escape.
-- Dùng định dạng có cấu trúc với trường kết thúc.
-- Đóng luồng khi toàn bộ nội dung kết thúc, nếu giao thức chỉ cần một phần dữ liệu.
+- Prepending a length field to each message.
+- Using a delimiter and an escaping mechanism.
+- Using a structured format with an end marker.
+- Closing the stream when all content finishes, if the protocol only needs a single data transfer.
 
-Với message queue, ranh giới ở cấp queue đã có sẵn, nên consumer biết một lần nhận tương ứng với một message. Tuy nhiên, nếu payload lớn bị chia thành nhiều message, ứng dụng vẫn cần quy tắc ghép các phần, phát hiện phần thiếu và kiểm tra thứ tự.
+With a message queue, queue-level boundaries already exist, so the consumer knows one receive corresponds to one message. However, if a large payload is split across multiple messages, the application still needs rules to reassemble chunks, detect missing parts, and verify ordering.
 
-### 3.4. Pipe có giữ ranh giới thông điệp không?
+### 3.4. Do Pipes Preserve Message Boundaries?
 
-Pipe và FIFO truyền dữ liệu theo luồng byte. Một lần `write()` không tương đương một thông điệp mà một lần `read()` sẽ nhận lại đúng nguyên vẹn. POSIX có quy tắc `PIPE_BUF`: các lần ghi không vượt quá PIPE_BUF được bảo đảm không bị xen kẽ với dữ liệu từ writer khác trong một số điều kiện, nhưng điều đó không biến pipe thành message queue và không bảo đảm một lần read tương ứng một lần write.
+Pipes and FIFOs transfer data as a byte stream. One `write()` is not equivalent to a message that one `read()` will receive intact. POSIX has the `PIPE_BUF` rule: writes no larger than `PIPE_BUF` are guaranteed not to interleave with data from other writers under certain conditions, but that does not turn a pipe into a message queue or guarantee that one read corresponds to one write.
 
-Nếu cần nhiều writer gửi các bản ghi qua pipe, ứng dụng vẫn phải thiết kế framing và xử lý việc đọc thiếu hoặc đọc gộp. Đây là khác biệt quan trọng giữa tính nguyên tử của lần ghi và việc bảo toàn ranh giới thông điệp.
+If multiple writers must send records over a pipe, the application must still design framing and handle partial or coalesced reads. This is an important distinction between write atomicity and preserving message boundaries.
 
-## 4. Thứ tự và ưu tiên của thông điệp
+## 4. Message Ordering and Priority
 
 ### 4.1. FIFO
 
-Một hàng đợi FIFO (First In, First Out) xử lý thông điệp theo thứ tự chúng được đưa vào hàng đợi: thông điệp đến trước được lấy trước.
+A FIFO (First In, First Out) queue processes messages in the order they entered the queue: earlier messages are retrieved first.
 
-FIFO phù hợp với các công việc cần giữ thứ tự tiếp nhận, chẳng hạn xử lý các bước tuần tự của một tác vụ hoặc các bản ghi trong một luồng sự kiện.
+FIFO suits workloads that must preserve arrival order, such as sequential steps of a task or records in an event stream.
 
-Tuy nhiên, khi có nhiều producer đồng thời, “đến trước” thường được xác định theo thứ tự hệ thống thực sự chấp nhận enqueue, không nhất thiết theo thời điểm producer bắt đầu tạo thông điệp. Hai tiến trình có đồng hồ khác nhau không thể dùng timestamp cục bộ để khẳng định thứ tự toàn cục nếu không có cơ chế bổ sung.
+However, with multiple concurrent producers, "arrived first" is typically determined by the order in which the system actually accepted the enqueue, not necessarily when a producer began constructing the message. Two processes with separate clocks cannot rely on local timestamps to assert global ordering without additional mechanisms.
 
-### 4.2. Ưu tiên
+### 4.2. Priority
 
-Một số hàng đợi hỗ trợ mức ưu tiên (priority). Consumer có thể nhận thông điệp ưu tiên cao trước thông điệp ưu tiên thấp, kể cả khi thông điệp ưu tiên cao được gửi sau.
+Some queues support priorities. A consumer can receive a high-priority message before a low-priority message, even if the high-priority message was sent later.
 
-Ví dụ:
+Example:
 
-| Thông điệp | Thời điểm gửi | Priority |
+| Message | Send Time | Priority |
 |---|---:|---:|
 | Job A | 10:00:00 | 1 |
 | Job B | 10:00:01 | 5 |
 | Job C | 10:00:02 | 2 |
 
-Nếu hệ thống ưu tiên số lớn hơn, thứ tự nhận có thể là B, C, A thay vì A, B, C. Quy tắc cụ thể phụ thuộc API. Trong POSIX message queue, mức ưu tiên cao hơn được nhận trước; các thông điệp cùng mức ưu tiên được nhận theo thứ tự FIFO.
+If the system prioritizes larger numbers, the receive order may be B, C, A instead of A, B, C. Exact rules depend on the API. In POSIX message queues, higher-priority messages are received first; messages of the same priority are received in FIFO order.
 
 ### 4.3. Starvation
 
-Nếu thông điệp ưu tiên cao liên tục được gửi, thông điệp ưu tiên thấp có thể chờ rất lâu hoặc không được xử lý. Hiện tượng này gọi là **starvation**.
+If high-priority messages are continuously sent, low-priority messages may wait indefinitely or never get processed. This phenomenon is called **starvation**.
 
-Một số cách giảm nguy cơ:
+Ways to mitigate this risk:
 
-- Giới hạn số mức ưu tiên.
-- Dành tài nguyên hoặc worker cho nhóm ưu tiên thấp.
-- Dùng aging để tăng ưu tiên theo thời gian chờ nếu hệ thống hỗ trợ.
-- Theo dõi tuổi thông điệp và cảnh báo khi vượt ngưỡng.
-- Thiết kế chính sách ưu tiên theo SLA, tránh đánh dấu mọi việc là ưu tiên cao.
+- Limit the number of priority levels.
+- Dedicate resources or workers to low-priority groups.
+- Use aging to raise priority over wait time if the system supports it.
+- Monitor message age and alert when thresholds are exceeded.
+- Design priority policies around SLAs and avoid marking everything high priority.
 
-Ưu tiên giúp xử lý công việc quan trọng trước, nhưng cần cân bằng công bằng và độ trễ của các nhóm khác.
+Priorities help process urgent work first, but fairness and latency for other groups must be balanced.
 
-### 4.4. Thứ tự giữa nhiều consumer
+### 4.4. Ordering Across Multiple Consumers
 
-Nếu nhiều consumer cùng nhận từ một queue, mỗi thông điệp thường chỉ được một consumer lấy. Tuy nhiên, thứ tự bắt đầu xử lý và thứ tự hoàn tất có thể khác nhau. Consumer A có thể nhận message đầu tiên nhưng xử lý lâu; consumer B nhận message tiếp theo và hoàn tất trước.
+If multiple consumers pull from the same queue, each message is usually taken by only one consumer. However, processing start order and completion order can differ. Consumer A might take the first message and take a long time; consumer B takes the next message and finishes first.
 
-Vì vậy, FIFO ở tầng queue không tự bảo đảm thứ tự hoàn tất nghiệp vụ. Nếu thứ tự xử lý quan trọng, có thể cần một consumer tuần tự, phân vùng theo khóa, số thứ tự phiên bản hoặc cơ chế tuần tự hóa riêng.
+Therefore, queue-level FIFO does not automatically guarantee business completion order. If processing order matters, you may need a single sequential consumer, key-based partitioning, version sequence numbers, or explicit serialization mechanisms.
 
-## 5. Giới hạn hàng đợi và backpressure
+## 5. Queue Bounds and Backpressure
 
-### 5.1. Vì sao hàng đợi cần giới hạn?
+### 5.1. Why Do Queues Need Bounds?
 
-Bộ nhớ là tài nguyên hữu hạn. Nếu producer tạo thông điệp nhanh hơn consumer xử lý trong thời gian dài, hàng đợi sẽ tăng kích thước cho đến khi hệ thống cạn bộ nhớ hoặc từ chối yêu cầu.
+Memory is a finite resource. If producers generate messages faster than consumers process them over a sustained period, the queue will grow until the system runs out of memory or rejects requests.
 
-Hàng đợi thường giới hạn:
+Queues typically bound:
 
-- Số thông điệp tối đa.
-- Kích thước tối đa của mỗi thông điệp.
-- Tổng lượng dữ liệu hoặc dung lượng bộ nhớ được phép dùng.
-- Số producer/consumer hoặc quyền truy cập, tùy cơ chế.
+- Maximum number of messages.
+- Maximum size per message.
+- Total data volume or memory allowed.
+- Number of producers/consumers or access permissions, depending on the mechanism.
 
-Giới hạn giúp hệ thống có hành vi rõ ràng khi quá tải và tránh một producer chiếm toàn bộ tài nguyên.
+Bounds give the system predictable behavior under overload and prevent a single producer from exhausting all resources.
 
-### 5.2. Hàng đợi đầy: block hoặc báo lỗi
+### 5.2. Queue Full: Block or Return Error
 
-Khi queue đầy, thao tác send có thể:
+When the queue is full, a send operation can:
 
-- **Blocking:** chờ cho tới khi consumer lấy bớt thông điệp và có chỗ trống.
-- **Non-blocking:** trả về ngay với lỗi như `EAGAIN` để producer tự quyết định thử lại, bỏ hoặc ghi nhận thất bại.
-- **Timeout-based:** chờ trong thời gian giới hạn rồi trả lỗi nếu vẫn không có chỗ, nếu API hỗ trợ.
+- **Blocking:** wait until a consumer removes messages and frees space.
+- **Non-blocking:** return immediately with an error such as `EAGAIN` so the producer can decide to retry, drop, or record a failure.
+- **Timeout-based:** wait for a bounded duration and return an error if still full, if supported by the API.
 
-Blocking tạo backpressure tự nhiên nhưng có thể làm luồng gửi bị treo lâu. Non-blocking giúp luồng chủ động hơn nhưng cần chính sách retry và giới hạn tốc độ.
+Blocking provides natural backpressure, though it can stall the sending thread for a long time. Non-blocking gives the thread more control, but requires retry and rate-limiting policies.
 
 ### 5.3. Backpressure
 
-**Backpressure** là cách hệ thống làm chậm hoặc giới hạn producer khi consumer không theo kịp. Hàng đợi hữu hạn là một cơ chế backpressure cơ bản: khi queue đầy, producer phải chờ hoặc nhận lỗi.
+**Backpressure** is how a system slows down or throttles producers when consumers cannot keep up. A bounded queue is a basic backpressure mechanism: when the queue fills up, the producer must wait or receive an error.
 
-Một hệ thống xử lý tải tốt có thể kết hợp:
+A system that handles load well may combine:
 
-- Giới hạn kích thước queue.
-- Giới hạn số thông điệp producer gửi mỗi giây.
-- Giới hạn số tác vụ đang chạy đồng thời.
-- Từ chối sớm công việc vượt khả năng phục vụ.
-- Gộp hoặc loại bỏ sự kiện có thể thay thế, nếu nghiệp vụ cho phép.
-- Tăng số consumer khi tài nguyên còn đủ.
+- Queue size limits.
+- Rate limits on messages sent per second by producers.
+- Concurrency limits on active tasks.
+- Early rejection of work exceeding service capacity.
+- Coalescing or dropping replaceable events, if business rules permit.
+- Scaling up consumers while sufficient resources remain.
 
-Không nên chỉ tăng queue vô hạn để che giấu việc consumer xử lý chậm. Hàng đợi quá lớn làm tăng độ trễ chờ và khiến hệ thống giữ nhiều công việc cũ hơn khả năng xử lý.
+Do not simply increase queue size unboundedly to mask slow consumers. Overly large queues increase wait latency and cause the system to hold more stale work than it can process.
 
-### 5.4. Đo sức khỏe hàng đợi
+### 5.4. Measuring Queue Health
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Queue depth | Số thông điệp đang chờ |
-| Oldest message age | Tuổi của thông điệp chờ lâu nhất |
-| Enqueue rate | Tốc độ producer gửi |
-| Dequeue/consume rate | Tốc độ consumer nhận và xử lý |
-| Queue full / send failures | Số lần gửi bị chặn hoặc thất bại do đầy |
-| Processing latency | Thời gian từ lúc nhận tới lúc xử lý xong |
-| Retry / redelivery count | Số lần thử lại hoặc giao lại |
+| Queue depth | Number of waiting messages |
+| Oldest message age | Age of the longest-waiting message |
+| Enqueue rate | Rate at which producers send |
+| Dequeue/consume rate | Rate at which consumers receive and process |
+| Queue full / send failures | Count of sends blocked or failed due to full queue |
+| Processing latency | Time from receipt to processing completion |
+| Retry / redelivery count | Count of retries or redeliveries |
 
-Queue depth thấp chưa chắc queue khỏe nếu consumer bị treo và producer cũng ngừng gửi. Tuổi thông điệp, tốc độ vào/ra và tỷ lệ lỗi giúp đánh giá đầy đủ hơn.
+Low queue depth does not necessarily mean a healthy queue if consumers are hung and producers have also stopped sending. Message age, ingress/egress rates, and error rates give a fuller picture.
 
-## 6. Đồng bộ giữa producer và consumer
+## 6. Producer–Consumer Synchronization
 
-### 6.1. Blocking receive
+### 6.1. Blocking Receive
 
-Consumer có thể gọi thao tác nhận dạng blocking. Nếu queue đang rỗng, consumer ngủ hoặc chờ trong kernel cho đến khi có thông điệp hoặc xảy ra điều kiện kết thúc. Cách này tiết kiệm CPU hơn vòng lặp polling liên tục.
+A consumer can invoke a blocking receive operation. If the queue is empty, the consumer sleeps or waits in the kernel until a message arrives or a termination condition occurs. This saves CPU compared to a tight polling loop.
 
-### 6.2. Non-blocking receive
+### 6.2. Non-blocking Receive
 
-Với chế độ non-blocking, thao tác receive trả về ngay nếu queue rỗng, thường bằng lỗi `EAGAIN` trong POSIX message queue. Consumer có thể kết hợp event loop, chờ sự kiện hoặc lịch kiểm tra. Polling liên tục không có backoff có thể tiêu thụ CPU đáng kể.
+In non-blocking mode, receive returns immediately if the queue is empty, typically with `EAGAIN` in POSIX message queues. The consumer can pair this with an event loop, event waiting, or scheduled checks. Continuous polling without backoff can consume substantial CPU.
 
-### 6.3. Nhiều consumer và cạnh tranh nhận
+### 6.3. Multiple Consumers and Contention
 
-Khi nhiều consumer chờ cùng một queue, hệ điều hành hoặc broker điều phối để một message không bị hai consumer nhận đồng thời theo ngữ nghĩa queue thông thường. Tuy nhiên, cách đánh thức consumer, tính công bằng và thứ tự được chọn phụ thuộc implementation.
+When multiple consumers wait on the same queue, the OS or broker coordinates so a single message is not delivered to two consumers simultaneously under standard queue semantics. However, which consumer is woken, fairness, and selection order depend on the implementation.
 
-Nếu consumer nhận message rồi bị crash, queue IPC đơn giản thường không biết rằng xử lý nghiệp vụ chưa hoàn tất. Với hệ thống cần giao lại, cần acknowledgment và cơ chế lưu trạng thái hoặc broker hỗ trợ redelivery.
+If a consumer receives a message and crashes, a simple IPC queue usually does not know business processing is incomplete. Systems needing redelivery require acknowledgments and persisted state, or a broker supporting redelivery.
 
-### 6.4. Race condition và đồng bộ payload
+### 6.4. Race Conditions and Payload Synchronization
 
-Hàng đợi bảo vệ thao tác enqueue/dequeue theo API, nhưng không tự bảo vệ mọi tài nguyên mà payload tham chiếu tới. Ví dụ, message chỉ chứa con trỏ tới vùng nhớ dùng chung; nếu producer giải phóng vùng nhớ trước khi consumer dùng, consumer có thể truy cập vùng nhớ không còn hợp lệ.
+A queue protects enqueue/dequeue operations per its API, but does not automatically protect every resource referenced by a payload. For example, if a message only contains a pointer to a shared memory region and the producer frees that memory before the consumer uses it, the consumer may access invalid memory.
 
-Với IPC giữa các tiến trình, không thể gửi con trỏ ảo của tiến trình này rồi mong tiến trình khác dereference cùng địa chỉ. Hai tiến trình có không gian địa chỉ riêng. Payload nên chứa dữ liệu tự mô tả hoặc handle/offset hợp lệ trong một vùng nhớ chia sẻ được thiết lập riêng.
+With IPC across processes, you cannot send a virtual pointer from one process and expect another process to dereference the same address. Two processes have separate address spaces. Payloads should contain self-describing data or valid handles/offsets inside a separately established shared memory region.
 
-## 7. Các API hàng đợi thông điệp phổ biến
+## 7. Common Message Queue APIs
 
-### 7.1. POSIX message queues
+### 7.1. POSIX Message Queues
 
-POSIX message queue cung cấp API tên như:
+POSIX message queues provide APIs such as:
 
-- `mq_open()`: mở hoặc tạo hàng đợi.
-- `mq_send()`: gửi một thông điệp.
-- `mq_receive()`: nhận một thông điệp.
-- `mq_getattr()` và `mq_setattr()`: đọc hoặc thay đổi một số thuộc tính.
-- `mq_notify()`: đăng ký thông báo khi có thông điệp theo điều kiện của API.
-- `mq_close()`: đóng descriptor trong tiến trình.
-- `mq_unlink()`: gỡ tên hàng đợi để không còn tiến trình mới mở bằng tên đó; đối tượng được giải phóng khi không còn tham chiếu theo quy tắc hệ thống.
+- `mq_open()`: opens or creates a queue.
+- `mq_send()`: sends a message.
+- `mq_receive()`: receives a message.
+- `mq_getattr()` and `mq_setattr()`: reads or modifies certain attributes.
+- `mq_notify()`: registers for notification when a message arrives under API conditions.
+- `mq_close()`: closes the descriptor in the process.
+- `mq_unlink()`: removes the queue name so no new processes can open it by that name; the object is freed once no references remain per system rules.
 
-Thông báo của `mq_notify()` trong POSIX có tính chất một lần (one-shot): sau khi thông báo được gửi, đăng ký bị gỡ và ứng dụng cần đăng ký lại nếu muốn nhận thông báo tiếp theo. Cơ chế này được thiết kế để báo khi message đến một queue đang rỗng trong điều kiện không có tiến trình đang bị chặn chờ `mq_receive()`. Nếu consumer đã chờ trực tiếp trên queue, message có thể được giao cho consumer đó thay vì phát notification. Vì vậy, notification không thay thế việc kiểm tra và rút hết message đang chờ. Consumer cần phối hợp đăng ký lại với thao tác drain queue theo trình tự an toàn, thường là đăng ký trước rồi đọc không blocking cho tới khi queue rỗng, để tránh race giữa thời điểm kiểm tra và lúc message mới đến.
+POSIX `mq_notify()` notifications are one-shot: once a notification is delivered, the registration is removed and the application must re-register if it wants subsequent notifications. This mechanism is designed to signal when a message arrives at an empty queue while no process is blocked in `mq_receive()`. If a consumer is already waiting directly on the queue, the message may be delivered to that consumer instead of triggering a notification. Thus, notification does not replace checking and draining all pending messages. Consumers must coordinate re-registration with draining the queue in a safe sequence—typically registering first and then reading non-blockingly until the queue is empty—to avoid races between checking and a new message arriving.
 
-Tên POSIX message queue thường bắt đầu bằng dấu `/`, ví dụ `/worker_jobs`. Hàng đợi có quyền truy cập và thuộc tính như số message tối đa, kích thước message tối đa. Trên Linux, hàng đợi POSIX thường được quản lý trong kernel và có thể quan sát qua giao diện hệ thống tương ứng.
+POSIX message queue names usually start with `/`, such as `/worker_jobs`. A queue has access permissions and attributes like maximum message count and maximum message size. On Linux, POSIX queues are typically managed in the kernel and can be inspected via the corresponding system interface.
 
-POSIX message queue lưu message theo ranh giới; `mq_receive()` lấy một message. Bộ đệm nhận phải đủ lớn theo yêu cầu `mq_msgsize` của queue; nếu nhỏ hơn kích thước tối đa cho phép, thao tác có thể thất bại với `EMSGSIZE`. Message có priority; mức cao được nhận trước, và cùng mức ưu tiên thì FIFO.
+POSIX message queues preserve message boundaries; `mq_receive()` retrieves one message. The receive buffer must be at least as large as the queue's `mq_msgsize` attribute; if smaller than the maximum allowed size, the call can fail with `EMSGSIZE`. Messages have priorities; higher priorities are received first, and messages with equal priority follow FIFO order.
 
-### 7.2. Ví dụ POSIX: producer gửi message
+### 7.2. POSIX Example: Producer Sending a Message
 
-Ví dụ sau minh họa một producer tạo queue nếu chưa có và gửi một message. Chương trình thực tế cần xử lý trường hợp queue đã tồn tại, thuộc tính hiện có khác mong muốn và lỗi quyền truy cập.
+The following example shows a producer creating a queue if it does not exist and sending one message. Production programs must handle cases where the queue already exists with different attributes and permission errors.
 
 ```c
 #include <mqueue.h>
@@ -297,9 +297,9 @@ int main(void) {
 }
 ```
 
-Tham số cuối của `mq_send()` là priority. Trong ví dụ, message được gửi với priority 2. `sizeof(message)` bao gồm byte kết thúc chuỗi NUL, nên consumer có thể sử dụng payload như chuỗi C sau khi kiểm tra dữ liệu nhận.
+The last argument to `mq_send()` is priority. In this example, the message is sent with priority 2. `sizeof(message)` includes the `NUL` string terminator, so the consumer can treat the payload as a C string after validating the received data.
 
-### 7.3. Ví dụ POSIX: consumer nhận message
+### 7.3. POSIX Example: Consumer Receiving a Message
 
 ```c
 #include <mqueue.h>
@@ -349,180 +349,179 @@ int main(void) {
 }
 ```
 
-Ví dụ này nhận một message rồi kết thúc. Trong chương trình worker, consumer thường lặp nhận message, kiểm tra payload, xử lý lỗi và có cơ chế dừng có trật tự. Nếu nhiều consumer cùng mở queue, mỗi message được một consumer nhận theo thao tác dequeue; queue không tự broadcast message tới tất cả consumer.
+This example receives one message and exits. In a worker program, the consumer usually loops receiving messages, validates payloads, handles errors, and supports an orderly shutdown mechanism. If multiple consumers open the same queue, each message is received by one consumer via dequeue; the queue does not automatically broadcast messages to all consumers.
 
-Trên một số hệ thống Linux cũ, chương trình có thể cần liên kết thêm thư viện realtime bằng tùy chọn `-lrt`; yêu cầu phụ thuộc phiên bản libc và nền tảng.
+On some older Linux systems, programs may need to link against the realtime library with `-lrt`; requirements depend on the libc version and platform.
 
-### 7.4. System V message queues
+### 7.4. System V Message Queues
 
-System V IPC cung cấp các thao tác như:
+System V IPC provides operations such as:
 
-- `msgget()`: tạo hoặc lấy định danh queue.
-- `msgsnd()`: gửi message.
-- `msgrcv()`: nhận message theo loại.
-- `msgctl()`: truy vấn, thay đổi hoặc xóa queue.
+- `msgget()`: creates or retrieves a queue identifier.
+- `msgsnd()`: sends a message.
+- `msgrcv()`: receives a message by type.
+- `msgctl()`: queries, modifies, or deletes a queue.
 
-System V message queue có trường kiểu message (`mtype`) để consumer chọn theo loại. Ví dụ, `msgrcv()` có thể nhận message đầu tiên, message có một loại cụ thể hoặc áp dụng quy tắc lựa chọn khác tùy giá trị tham số. Cơ chế này khác với priority của POSIX message queue.
+System V message queues have a message type field (`mtype`) allowing consumers to select by type. For example, `msgrcv()` can receive the first message, a message of a specific type, or apply other selection rules depending on parameter values. This mechanism differs from POSIX message queue priorities.
 
-System V queue thường được quản lý bằng identifier do kernel cấp, trong khi POSIX queue dùng tên. Hai API đều giữ ranh giới message nhưng khác về giao diện, quản lý vòng đời và chi tiết ngữ nghĩa.
+System V queues are typically managed by kernel-assigned identifiers, whereas POSIX queues use names. Both APIs preserve message boundaries, though they differ in interface, lifecycle management, and semantic details.
 
-### 7.5. Hàng đợi thông điệp trong Windows và message broker
+### 7.5. Message Queues on Windows and Message Brokers
 
-Windows có nhiều cơ chế IPC và API riêng, chẳng hạn named pipes, mailslots, RPC và các cơ chế message-oriented khác. Named pipe có thể hoạt động ở byte mode hoặc message mode tùy cấu hình, vì vậy cần xem rõ chế độ được chọn.
+Windows has several IPC mechanisms and APIs, such as named pipes, mailslots, RPC, and other message-oriented mechanisms. Named pipes can operate in byte mode or message mode depending on configuration, so the chosen mode must be checked carefully.
 
-Các hệ thống như RabbitMQ, Apache Kafka hoặc dịch vụ queue trên nền tảng đám mây là middleware/broker ở cấp ứng dụng. Chúng có thể bổ sung lưu trữ bền vững, consumer group, acknowledgment, redelivery, dead-letter queue và định tuyến. Những thuộc tính đó không tự động có trong POSIX message queue hoặc mọi IPC queue cục bộ.
+Systems such as RabbitMQ, Apache Kafka, or cloud queue services are application-level middleware/brokers. They can add durable storage, consumer groups, acknowledgments, redelivery, dead-letter queues, and routing. Those properties are not automatically present in POSIX message queues or every local IPC queue.
 
-## 8. Độ tin cậy và ngữ nghĩa giao nhận
+## 8. Reliability and Delivery Semantics
 
-### 8.1. At-most-once, at-least-once và xử lý trùng
+### 8.1. At-Most-Once, At-Least-Once, and Duplicate Handling
 
-Trong hệ thống queue/broker, cần phân biệt các ngữ nghĩa giao nhận:
+In queue/broker systems, distinguish these delivery semantics:
 
-- **At-most-once:** một message không được giao lại sau một lần giao; có thể mất nếu consumer lỗi sau khi message bị loại khỏi queue.
-- **At-least-once:** message được giao lại cho tới khi được xác nhận; consumer có thể nhận trùng và cần xử lý idempotent.
-- **Exactly-once:** thường là cam kết trong phạm vi và điều kiện cụ thể của hệ thống, không nên hiểu là mọi tác dụng phụ bên ngoài tự động xảy ra đúng một lần.
+- **At-most-once:** a message is not redelivered after one delivery attempt; it can be lost if the consumer fails after removing the message from the queue.
+- **At-least-once:** a message is redelivered until acknowledged; consumers may receive duplicates and must handle them idempotently.
+- **Exactly-once:** usually a guarantee within specific system scopes and conditions, and should not be interpreted as meaning all external side effects automatically occur once.
 
-Với POSIX message queue cơ bản, thao tác nhận loại message khỏi queue; nó không cung cấp sẵn acknowledgment và redelivery theo kiểu broker. Nếu consumer chết sau `mq_receive()`, ứng dụng cần tự xây dựng cách phục hồi nếu không muốn mất công việc.
+With basic POSIX message queues, receiving removes the message from the queue; it does not provide broker-style acknowledgment and redelivery out of the box. If a consumer crashes after `mq_receive()`, the application must build its own recovery mechanism if losing work is unacceptable.
 
 ### 8.2. Acknowledgment
 
-Trong broker, consumer có thể nhận message nhưng chưa xác nhận. Sau khi xử lý và ghi kết quả thành công, consumer gửi ACK. Nếu consumer chết trước ACK, broker có thể giao lại message.
+In a broker, a consumer can receive a message without acknowledging it yet. After processing and durably persisting the result, the consumer sends an ACK. If the consumer dies before ACK, the broker can redeliver the message.
 
-ACK phải được đặt sau bước xử lý cần bảo đảm. Nếu ACK trước khi lưu kết quả, consumer có thể mất message sau khi xác nhận nhưng trước khi hoàn tất nghiệp vụ. Nếu lưu kết quả xong nhưng ACK bị mất, broker có thể giao lại; vì vậy consumer cần idempotency hoặc deduplication.
+The ACK must be placed after the work that needs to be guaranteed. If ACK occurs before persisting results, the consumer may lose the message after acknowledging but before completing business work. If results are saved but the ACK is lost, the broker may redeliver; thus the consumer needs idempotency or deduplication.
 
-### 8.3. Poison message và dead-letter queue
+### 8.3. Poison Messages and Dead-Letter Queues
 
-Một **poison message** là message liên tục gây lỗi khi xử lý, ví dụ payload sai schema hoặc dữ liệu khiến worker crash. Nếu retry vô hạn, message đó có thể chiếm tài nguyên và chặn tiến độ.
+A **poison message** is a message that repeatedly causes processing failures—for example, a payload with an invalid schema or data that crashes workers. If retried indefinitely, that message can consume resources and block progress.
 
-Broker có thể hỗ trợ giới hạn số lần retry và chuyển message lỗi sang **dead-letter queue (DLQ)** để điều tra. Với queue IPC đơn giản, ứng dụng cần tự ghi nhận lỗi, chuyển message sang nơi lưu lỗi hoặc quyết định bỏ/đưa vào hàng đợi khác.
+Brokers can support retry limits and move failing messages to a **dead-letter queue (DLQ)** for investigation. With simple IPC queues, the application must record errors itself, move the message to an error store, or decide to drop/route it to another queue.
 
-Không nên tự động bỏ message lỗi nếu dữ liệu có ý nghĩa nghiệp vụ. Cần lưu lý do, message ID, số lần thử và khả năng phát lại sau khi sửa lỗi.
+Failing messages should not be silently discarded if the data has business significance. Record the reason, message ID, attempt count, and provide a way to replay after fixing the bug.
 
-### 8.4. Durability và vòng đời queue
+### 8.4. Durability and Queue Lifecycle
 
-Queue trong kernel như POSIX message queue là cơ chế IPC cục bộ, không nên coi là kho dữ liệu bền vững sau khi máy khởi động lại. `mq_unlink()` gỡ tên queue; đối tượng còn tồn tại trong khi còn descriptor mở theo quy tắc hệ thống, rồi được giải phóng.
+Kernel queues such as POSIX message queues are local IPC mechanisms and should not be treated as durable storage surviving machine reboots. `mq_unlink()` removes the queue name; the object remains while open descriptors exist per system rules, and is then freed.
 
-Broker có thể ghi message xuống đĩa hoặc nhân bản để tồn tại qua restart, nhưng durability phụ thuộc cấu hình, loại queue, chế độ xác nhận và cam kết của nhà cung cấp. Producer cần biết send success có nghĩa là broker đã nhận trong RAM, ghi log bền vững hay nhân bản tới quorum.
+Brokers can write messages to disk or replicate them to survive restarts, though durability depends on configuration, queue type, acknowledgment mode, and provider guarantees. Producers must know whether send success means the broker accepted it into RAM, flushed a durable log, or replicated to a quorum.
 
-## 9. Thiết kế payload và hợp đồng thông điệp
+## 9. Payload Design and Message Contracts
 
-### 9.1. Message envelope
+### 9.1. Message Envelope
 
-Một thông điệp nên có phần metadata chung (envelope) và payload nghiệp vụ. Envelope có thể gồm:
+A message should separate common metadata (the envelope) from the business payload. An envelope may include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| message_id | Định danh duy nhất để theo dõi và khử trùng lặp |
-| message_type | Xác định loại sự kiện hoặc lệnh |
-| schema_version | Phiên bản cấu trúc payload |
-| created_at | Thời điểm tạo, phục vụ quan sát hoặc chính sách hết hạn |
-| correlation_id | Liên kết với yêu cầu hoặc nghiệp vụ gốc |
-| trace context | Kết nối log và span qua các tiến trình |
-| payload | Dữ liệu nghiệp vụ thực tế |
+| `message_id` | Unique identifier for tracing and deduplication |
+| `message_type` | Identifies the event or command type |
+| `schema_version` | Payload structure version |
+| `created_at` | Creation timestamp, for observability or expiration policies |
+| `correlation_id` | Links back to the originating request or business operation |
+| `trace context` | Connects logs and spans across processes |
+| `payload` | Actual business data |
 
-Không phải mọi trường đều bắt buộc cho mọi IPC. Nhưng khi nhiều producer/consumer phát triển độc lập, envelope rõ ràng giúp thay đổi schema và điều tra sự cố dễ hơn.
+Not every field is mandatory for every IPC use case. However, when multiple producers and consumers evolve independently, a clear envelope simplifies schema evolution and incident investigation.
 
-### 9.2. Schema evolution
+### 9.2. Schema Evolution
 
-Producer và consumer có thể được triển khai ở những thời điểm khác nhau. Nếu producer thêm trường bắt buộc hoặc đổi kiểu dữ liệu mà consumer cũ không hiểu, việc xử lý có thể thất bại.
+Producers and consumers may be deployed at different times. If a producer adds a required field or changes a data type that an older consumer does not understand, processing can fail.
 
-Một số nguyên tắc tương thích:
+Compatibility principles:
 
-- Ưu tiên thêm trường tùy chọn có giá trị mặc định.
-- Không tái sử dụng tên trường cũ với ý nghĩa khác.
-- Đặt schema version khi cần thay đổi không tương thích.
-- Kiểm tra trường bắt buộc và kiểu dữ liệu ở consumer.
-- Triển khai consumer có thể đọc phiên bản cũ và mới trong giai đoạn chuyển đổi.
-- Giới hạn kích thước payload và kiểm tra dữ liệu trước khi cấp phát.
+- Prefer adding optional fields with default values.
+- Never reuse an old field name with a different meaning.
+- Bump the schema version when breaking changes are necessary.
+- Validate required fields and data types in the consumer.
+- Deploy consumers capable of reading both old and new versions during transitions.
+- Enforce payload size limits and validate data before allocating memory.
 
-### 9.3. Message ID và idempotency
+### 9.3. Message ID and Idempotency
 
-Nếu message có thể được gửi lại, consumer nên có cách nhận biết message đã xử lý. Một bảng deduplication có thể lưu message ID cùng kết quả hoặc trạng thái. Việc ghi kết quả nghiệp vụ và ghi nhận message ID cần được phối hợp nguyên tử nếu muốn tránh cửa sổ lỗi giữa hai thao tác.
+If a message can be redelivered, the consumer should have a way to detect already-processed messages. A deduplication table can store the message ID along with its result or status. Persisting the business result and recording the message ID must be coordinated atomically to avoid a failure window between the two operations.
 
-Idempotency có nghĩa xử lý cùng một yêu cầu logic nhiều lần cho kết quả tương đương với xử lý một lần. Ví dụ, lệnh “đặt trạng thái đơn hàng thành SHIPPED” có thể idempotent hơn lệnh “giảm số lượng tồn kho đi 1”. Với thao tác tăng/giảm, cần message ID và deduplication để tránh áp dụng lặp.
+Idempotency means processing the same logical request multiple times produces the same effect as processing it once. For example, a command to "set order status to SHIPPED" is more naturally idempotent than "decrement inventory count by 1." For increment/decrement operations, a message ID and deduplication are needed to prevent repeated application.
 
-### 9.4. Thời hạn và message hết hạn
+### 9.4. Deadlines and Message Expiration
 
-Một số message chỉ còn ý nghĩa trong một khoảng thời gian, ví dụ cập nhật trạng thái hiện diện hoặc lệnh điều khiển tạm thời. Hệ thống có thể gắn deadline hoặc TTL (time to live). Consumer cần kiểm tra thời hạn trước khi thực hiện, vì message cũ có thể không còn hợp lệ.
+Some messages are only meaningful within a time window, such as presence updates or temporary control commands. A system can attach a deadline or TTL (time to live). Consumers should check expiration before executing, as stale messages may no longer be valid.
 
-TTL không tự đảm bảo message được xóa đúng thời điểm trên mọi queue. Chính sách hết hạn phụ thuộc API hoặc broker; ứng dụng nên xác định hành vi khi message quá hạn và cách ghi nhận message bị bỏ.
+TTL does not automatically guarantee exact-time deletion across all queues. Expiration policies depend on the API or broker; applications should define behavior for expired messages and how dropped messages are logged.
 
-## 10. An toàn và kiểm soát truy cập
+## 10. Security and Access Control
 
-Hàng đợi là ranh giới giao tiếp giữa các tiến trình, nên cần kiểm soát ai được gửi, ai được nhận và dữ liệu nào được chấp nhận.
+A queue is a communication boundary between processes, so it is necessary to control who can send, who can receive, and what data is accepted.
 
-- **Quyền queue:** POSIX queue có quyền truy cập theo cơ chế hệ thống tệp/IPC của nền tảng; chọn mode phù hợp, tránh mở quyền rộng không cần thiết.
-- **Xác thực nguồn gửi:** nếu nhiều thành phần có thể gửi vào queue, consumer không nên tin mọi payload như thể đến từ một producer hợp lệ.
-- **Kiểm tra payload:** xác thực schema, kích thước, kiểu dữ liệu và các giá trị nằm trong miền cho phép.
-- **Giới hạn tài nguyên:** giới hạn số message, kích thước message, số worker và thời gian xử lý để giảm nguy cơ cạn tài nguyên.
-- **Bảo vệ dữ liệu nhạy cảm:** tránh gửi mật khẩu, token hoặc dữ liệu cá nhân không cần thiết; kiểm soát quyền đọc queue và log.
-- **Theo dõi và kiểm toán:** ghi message ID, loại message, kết quả và số lần thử mà không đưa toàn bộ nội dung nhạy cảm vào log.
+- **Queue permissions:** POSIX queues have access permissions following platform filesystem/IPC rules; choose an appropriate mode and avoid overly broad permissions.
+- **Sender authentication:** if multiple components can write to a queue, the consumer must not trust every payload as if it came from a valid producer.
+- **Payload validation:** validate schema, size, data types, and allowed value ranges.
+- **Resource limits:** cap message count, message size, worker count, and processing time to mitigate resource exhaustion.
+- **Protecting sensitive data:** avoid sending unnecessary passwords, tokens, or personal data; restrict read access to queues and logs.
+- **Monitoring and auditing:** log message IDs, message types, outcomes, and retry counts without dumping full sensitive contents into logs.
 
-Queue không tự tạo ra ranh giới tin cậy. Một tiến trình có quyền ghi queue vẫn có thể gửi dữ liệu sai hoặc độc hại; consumer cần xác thực và kiểm tra đầu vào như khi nhận dữ liệu từ mạng.
+A queue does not automatically create a trust boundary. A process with write access to a queue can still send malformed or malicious data; the consumer must authenticate and validate inputs just as it would for network traffic.
 
-## 11. Ví dụ tổng hợp: dịch vụ in dùng hàng đợi
+## 11. Synthesis Example: Queue-Based Print Service
 
-Giả sử nhiều ứng dụng gửi yêu cầu in tới một dịch vụ nền:
+Suppose multiple applications submit print requests to a background service:
 
-1. Ứng dụng tạo message chứa mã công việc, đường dẫn tài liệu, số bản in và tùy chọn giấy.
-2. Producer gửi message vào queue `print_jobs`.
-3. Dịch vụ in nhận một message, kiểm tra quyền truy cập tài liệu và tính hợp lệ của tùy chọn.
-4. Worker gửi công việc tới driver hoặc spooler của máy in.
-5. Khi hoàn tất, dịch vụ ghi trạng thái công việc và gửi sự kiện kết quả.
-6. Giao diện người dùng truy vấn hoặc nhận thông báo về trạng thái.
+1. An application creates a message containing a job ID, document path, copy count, and paper options.
+2. The producer sends the message to the `print_jobs` queue.
+3. The print service receives one message and validates document access permissions and option validity.
+4. A worker submits the job to the printer driver or spooler.
+5. Upon completion, the service records job status and emits a result event.
+6. The user interface queries or receives notifications about the status.
 
-Nếu máy in bận, queue tích lũy công việc và cung cấp backpressure khi đầy. Nếu worker dừng sau khi nhận message, queue IPC đơn giản có thể không giao lại; dịch vụ cần lưu trạng thái công việc hoặc dùng broker có acknowledgment nếu yêu cầu phục hồi. Nếu một công việc được gửi lại, message ID giúp tránh in trùng khi thao tác có thể được nhận diện và khử trùng lặp.
+If the printer is busy, the queue buffers jobs and applies backpressure when full. If a worker crashes after receiving a message, a simple IPC queue may not redeliver it; the service needs persisted job state or a broker with acknowledgments if recovery is required. If a job is resent, a message ID helps avoid duplicate printing when the operation can be identified and deduplicated.
 
-Ranh giới message giúp worker nhận từng yêu cầu in độc lập. Schema giúp worker hiểu dữ liệu; priority có thể ưu tiên công việc khẩn cấp; giới hạn queue ngăn hệ thống nhận vô hạn; trạng thái và ACK phân biệt việc nhận message với việc in đã hoàn tất.
+Message boundaries allow workers to receive each print request independently. A schema helps workers interpret the data; priority can expedite urgent jobs; queue bounds prevent unbounded acceptance; status and ACKs distinguish receiving a message from completing printing.
 
-## 12. Khi nào nên dùng message queue?
+## 12. When Should You Use a Message Queue?
 
-Message queue phù hợp khi:
+A message queue is suitable when:
 
-- Producer và consumer cần hoạt động độc lập về thời gian.
-- Công việc có thể được xử lý bất đồng bộ hoặc theo lô.
-- Nhiều producer cần gửi công việc tới một nhóm worker.
-- Cần giữ ranh giới từng yêu cầu hoặc sự kiện.
-- Muốn hấp thụ đột biến tải trong giới hạn tài nguyên.
-- Cần tách thành phần gửi khỏi chi tiết xử lý của consumer.
+- Producers and consumers need to operate decoupled in time.
+- Work can be processed asynchronously or in batches.
+- Multiple producers need to dispatch work to a pool of workers.
+- Individual request or event boundaries must be preserved.
+- Load spikes should be absorbed within bounded resources.
+- Senders should be decoupled from consumer processing details.
 
-Queue có thể không phù hợp nếu:
+A queue may not be suitable if:
 
-- Cần chia sẻ dữ liệu lớn với độ trễ rất thấp; shared memory có thể phù hợp hơn nếu có cơ chế đồng bộ và quản lý vòng đời rõ.
-- Cần truyền luồng byte liên tục; pipe hoặc socket stream có thể phù hợp hơn.
-- Cần phản hồi đồng bộ ngay cho từng thao tác; RPC có thể đơn giản hơn, dù RPC vẫn có thể dùng queue bên trong.
-- Cần broadcast cùng một message tới mọi consumer; queue cạnh tranh thường phân phối mỗi message cho một consumer, nên cần pub/sub hoặc fan-out.
-- Cần lưu trữ bền vững lâu dài; một message broker hoặc cơ sở dữ liệu có durability phù hợp hơn queue IPC trong kernel.
+- Very low-latency transfer of large data is needed; shared memory may be better with clear synchronization and lifecycle management.
+- A continuous byte stream is needed; pipes or stream sockets may fit better.
+- Immediate synchronous responses are required for every operation; RPC may be simpler, even if RPC uses queues internally.
+- The same message must be broadcast to every consumer; competing-consumer queues typically deliver each message to one consumer, so pub/sub or fan-out is needed.
+- Long-term durable storage is required; a durable message broker or database fits better than a kernel IPC queue.
 
-Lựa chọn cần dựa trên ranh giới dữ liệu, độ trễ, độ bền, số producer/consumer, chính sách lỗi và mức phức tạp vận hành.
+The choice should be based on data boundaries, latency, durability, producer/consumer counts, failure policies, and operational complexity.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-**“Một lần send luôn tương ứng một lần receive trên mọi cơ chế IPC.”** Điều này đúng với message queue theo ngữ nghĩa message-oriented, nhưng không đúng với pipe hoặc TCP stream. Stream cần framing ở tầng ứng dụng.
+**"One send always equals one receive in every IPC mechanism."** This holds for message queues under message-oriented semantics, but not for pipes or TCP streams. Streams require application-layer framing.
 
-**“Message queue tự bảo đảm consumer xử lý đúng một lần.”** Queue chỉ cung cấp thao tác nhận theo ngữ nghĩa của nó. Nếu consumer lỗi sau khi dequeue, message có thể mất; broker có ACK/redelivery cũng có thể giao trùng.
+**"Message queues automatically guarantee consumers process messages exactly once."** A queue only provides receive operations according to its semantics. If a consumer fails after dequeue, messages can be lost; brokers with ACK/redelivery can also deliver duplicates.
 
-**“FIFO bảo đảm thứ tự hoàn tất xử lý.”** FIFO chỉ quy định thứ tự lấy message theo chính sách queue. Nhiều consumer xử lý song song có thể hoàn tất theo thứ tự khác.
+**"FIFO guarantees processing completion order."** FIFO only governs the dequeue order per queue policy. Multiple consumers processing in parallel can finish in a different order.
 
-**“Queue càng lớn càng tốt.”** Queue lớn có thể hấp thụ tải trong thời gian ngắn nhưng cũng làm tăng thời gian chờ, bộ nhớ sử dụng và tuổi công việc. Cần giới hạn và backpressure.
+**"Bigger queues are always better."** Large queues absorb short-term load but also increase wait times, memory usage, and job age. Bounds and backpressure are needed.
 
-**“Priority cao luôn cải thiện dịch vụ.”** Ưu tiên có thể gây starvation cho message mức thấp nếu không có chính sách công bằng.
+**"High priority always improves service."** Priority can starve low-priority messages if no fairness policy is enforced.
 
-**“Gửi con trỏ qua message queue là chia sẻ dữ liệu.”** Con trỏ ảo của tiến trình gửi không có ý nghĩa trực tiếp trong không gian địa chỉ tiến trình nhận. Hãy gửi dữ liệu, offset hoặc handle của vùng chia sẻ được thiết lập hợp lệ.
+**"Sending a pointer through a message queue shares data."** A sender's virtual pointer has no direct meaning in the receiver's address space. Send the data itself, or an offset or handle to a properly established shared region.
 
-**“Enqueue thành công nghĩa công việc đã hoàn tất.”** Nó chỉ cho biết message được queue chấp nhận. Consumer còn phải nhận, xử lý và xác nhận kết quả theo hợp đồng ứng dụng.
+**"A successful enqueue means the work is finished."** It only means the queue accepted the message. A consumer still has to receive, process, and confirm the result per the application contract.
 
-## 14. Kết nối với nền tảng hệ thống máy tính
+## 14. Connections to Computer System Foundations
 
-Hàng đợi thông điệp kết nối các chủ đề về hệ điều hành, bộ nhớ, mạng và hệ phân tán:
+Message queues connect topics across operating systems, memory, networking, and distributed systems:
 
-- **Tiến trình và luồng:** producer và consumer là các luồng hoặc tiến trình độc lập, cần phối hợp trạng thái và vòng đời.
-- **Hệ điều hành:** kernel quản lý queue IPC, quyền truy cập, chờ, đánh thức và đồng bộ.
-- **Bộ nhớ:** payload được sao chép hoặc tham chiếu qua vùng nhớ theo cơ chế cụ thể; giới hạn kích thước và buffer ảnh hưởng hiệu năng.
-- **Thiết bị và I/O:** dịch vụ nền có thể nhận message rồi gửi công việc tới driver hoặc thiết bị.
-- **Lập trình mạng:** message broker có thể chuyển cùng mô hình producer-consumer qua mạng, nhưng thêm độ trễ, lỗi từng phần và quản lý kết nối.
-- **Hệ phân tán:** ACK, retry, idempotency, thứ tự và durability trở thành các vấn đề quan trọng khi producer và consumer nằm trên nhiều nút.
-- **Quan sát hệ thống:** message ID, correlation ID và trace context giúp nối sự kiện gửi, nhận, xử lý và kết quả.
+- **Processes and threads:** producers and consumers are independent threads or processes that must coordinate state and lifecycles.
+- **Operating system:** the kernel manages IPC queues, access permissions, waiting, wakeups, and synchronization.
+- **Memory:** payloads are copied or referenced via memory regions depending on the mechanism; size limits and buffers affect performance.
+- **Devices and I/O:** background services can receive messages and dispatch work to drivers or devices.
+- **Network programming:** message brokers extend the same producer–consumer model over a network, introducing latency, partial failures, and connection management.
+- **Distributed systems:** ACKs, retries, idempotency, ordering, and durability become critical when producers and consumers span multiple nodes.
+- **Observability:** message IDs, correlation IDs, and trace contexts link send, receive, processing, and outcome events.
 
-Khi thiết kế giao tiếp giữa các tiến trình, hãy xác định dữ liệu được truyền theo byte stream hay theo message; ai sở hữu message sau khi gửi; queue xử lý thứ tự và ưu tiên ra sao; điều gì xảy ra khi queue đầy hoặc consumer lỗi; và ứng dụng cần ACK, deduplication hay lưu bền vững đến mức nào. Trả lời được các câu hỏi đó giúp chọn đúng cơ chế IPC và tránh nhầm lẫn giữa việc gửi thành công với việc công việc đã được xử lý hoàn tất.
-
+When designing interprocess communication, determine whether data is transferred as a byte stream or as messages; who owns the message after sending; how the queue handles ordering and priority; what happens when the queue is full or a consumer fails; and what degree of ACK, deduplication, or durable storage the application needs. Answering these questions helps select the right IPC mechanism and avoid confusing a successful send with completed work.

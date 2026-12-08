@@ -1,23 +1,23 @@
-# Trường văn bản, TAG, NUMERIC và GEO trong Redis Search
+# Text, TAG, NUMERIC, and GEO Fields in Redis Search
 
-Redis không chỉ phục vụ truy cập theo **key**. Khi có **Redis Search / Redis Query Engine**, ứng dụng có thể định nghĩa một **chỉ mục (index)** trên các thuộc tính của Hash hoặc JSON rồi tìm kiếm bằng từ khóa, lọc danh mục, khoảng số và khoảng cách địa lý. Bốn loại trường quan trọng trong một schema tìm kiếm là **`TEXT`, `TAG`, `NUMERIC` và `GEO`**. Chúng có cách phân tích dữ liệu, ngữ nghĩa truy vấn và chi phí vận hành khác nhau.
+Redis is not limited to **key-based** access. When **Redis Search / Redis Query Engine** is available, applications can define an **index** over Hash or JSON attributes and search by keywords, category filters, numeric ranges, and geographic distances. Four core field types in a search schema are **`TEXT`, `TAG`, `NUMERIC`, and `GEO`**. They differ in data analysis, query semantics, and operational cost.
 
-Trong chương **Tìm kiếm và vector** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`, bài này giải thích cách chọn đúng kiểu trường và kết hợp chúng với các lệnh `FT.CREATE`, `FT.SEARCH`, `FT.INFO` trong Redis. Kiến thức được đặt trong bối cảnh thiết kế khóa, bộ nhớ, TTL, Redis Cluster, Java client, caching và hiệu năng. **Trường VECTOR** phục vụ embedding/nearest-neighbor là một chủ đề liên quan nhưng **không thay thế** bốn loại trường được học ở đây.
+Within the **Search and Vector** chapter of module `DATABASE_ENGINE_KEY_VALUE_REDIS`, this lesson explains how to select the right field type and combine them with `FT.CREATE`, `FT.SEARCH`, and `FT.INFO` in Redis. The concepts are placed in the context of key design, memory, TTL, Redis Cluster, Java clients, caching, and performance. **`VECTOR` fields** for embeddings/nearest-neighbor search are a related topic but **do not replace** the four field types covered here.
 
-**Mục tiêu học tập:** sau bài này, bạn có thể:
+**Learning objectives:** after this lesson, you will be able to:
 
-1. Tạo index và phân biệt kiểu dữ liệu gốc Hash/JSON với kiểu trường trong **schema tìm kiếm**.
-2. Chọn `TEXT` để tìm từ/ngữ, `TAG` để so khớp nhãn, `NUMERIC` để lọc khoảng giá trị và `GEO` để lọc điểm trong bán kính.
-3. Viết và kiểm tra những truy vấn `FT.SEARCH` kết hợp nhiều điều kiện, giới hạn kết quả và sắp xếp.
-4. Hiểu vấn đề phân tích từ, escape cú pháp, đơn vị giá trị, thứ tự tọa độ, dữ liệu thiếu và quyền truy cập.
-5. Nhận diện chi phí lập chỉ mục, cập nhật dữ liệu, truy vấn có độ chọn lọc thấp và những giới hạn của Redis Search trong production.
-6. Tích hợp lệnh tìm kiếm vào Java theo cách có kiểm soát và thử nghiệm trên Redis riêng.
+1. Create an index and distinguish native Hash/JSON data types from **search schema** field types.
+2. Choose `TEXT` for word/phrase search, `TAG` for label matching, `NUMERIC` for range filtering, and `GEO` for radius filtering.
+3. Write and verify `FT.SEARCH` queries combining multiple conditions, result limits, and sorting.
+4. Understand tokenization, syntax escaping, value units, coordinate order, missing data, and access permissions.
+5. Recognize indexing overhead, data updates, low-selectivity queries, and production limitations of Redis Search.
+6. Integrate search commands safely into Java and test them against an isolated Redis instance.
 
-## 1. Phân biệt Redis core, dữ liệu nguồn và Search index
+## 1. Distinguishing Core Redis, Source Data, and Search Indexes
 
-Một key Hash có thể chứa các field `title`, `category`, `price` và `location`. Nếu ứng dụng chỉ dùng Redis core, ta đọc field bằng `HGET`/`HMGET`; Redis **không tự hiểu** rằng cần tìm tất cả sản phẩm có `price` trong khoảng 500.000–1.000.000.
+A Hash key may hold fields `title`, `category`, `price`, and `location`. Using core Redis alone, we read fields with `HGET`/`HMGET`; Redis **does not automatically know** how to find all products with `price` between 500,000 and 1,000,000.
 
-Khi Search được bật, ứng dụng có thể định nghĩa schema:
+When Search is enabled, the application can define a schema:
 
 ```text
 Redis Hash key: lab:search:product:1001
@@ -33,70 +33,70 @@ Search index: idx:lab:products
   location   -> GEO
 ```
 
-`FT.SEARCH` dùng index để tìm tài liệu thỏa điều kiện mà không cần ứng dụng quét thủ công mọi Redis key.
+`FT.SEARCH` uses the index to locate matching documents without the application manually scanning every Redis key.
 
-### 1.1. Search có sẵn trên mọi Redis server không?
+### 1.1. Is Search Available on Every Redis Server?
 
-Không phải mọi bản cài Redis cũ đều hỗ trợ `FT.CREATE`/`FT.SEARCH`. Trước đây những lệnh này đến từ **RedisSearch** (thường phân phối qua Redis Stack hoặc module tương ứng); trên các nhánh Redis mới có Redis Query Engine tích hợp, khả năng cụ thể còn phụ thuộc bản phân phối và cấu hình.
+Not all older Redis installations support `FT.CREATE`/`FT.SEARCH`. Historically these commands came from **RediSearch** (often distributed via Redis Stack or corresponding modules); on newer Redis branches with integrated Redis Query Engine, specific capabilities still depend on distribution and configuration.
 
-Trước khi thực hành, kiểm tra trên server **đã bật Search**:
+Before practicing, verify on a server **with Search enabled**:
 
 ```redis
 COMMAND INFO FT.CREATE
 COMMAND INFO FT.SEARCH
 ```
 
-Nếu server báo `unknown command` với `FT.CREATE`, **không thể sửa bằng cách gọi `HSET` khác**; cần môi trường Redis có chức năng Search tương ứng. Cú pháp và một số tùy chọn có thể khác giữa các phiên bản, vì vậy các ví dụ nên được đối chiếu trên phiên bản đang triển khai.
+If the server reports `unknown command` for `FT.CREATE`, **it cannot be fixed by calling `HSET` differently**; you need a Redis environment with Search capabilities. Syntax and certain options may vary across versions, so examples should be verified against the deployed version.
 
-### 1.2. Kiểu field không đồng nghĩa kiểu key Redis
+### 1.2. Field Type Does Not Equal Redis Key Type
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Redis key | `lab:search:product:1001` | Định danh một tài liệu |
-| Kiểu dữ liệu nguồn | `HASH` hoặc `JSON` | Nơi lưu thuộc tính gốc |
-| Index | `idx:lab:products` | Cấu trúc phục vụ truy vấn trên các tài liệu khớp quy tắc |
-| Trường `TEXT` | `title` | Được phân tích thành từ/token để tìm kiếm |
-| Trường `TAG` | `category` | Danh mục hoặc nhãn để lọc |
-| Trường `NUMERIC` | `price` | Số để lọc theo khoảng |
-| Trường `GEO` | `location` | Tọa độ điểm để lọc theo vùng gần |
+| Redis key | `lab:search:product:1001` | Identifies a document |
+| Source data type | `HASH` or `JSON` | Where original attributes live |
+| Index | `idx:lab:products` | Structure serving queries over rule-matching documents |
+| `TEXT` field | `title` | Analyzed into words/tokens for search |
+| `TAG` field | `category` | Categories or labels for filtering |
+| `NUMERIC` field | `price` | Numbers for range filtering |
+| `GEO` field | `location` | Point coordinates for proximity filtering |
 
-`TYPE lab:search:product:1001` vẫn trả `hash`, không phải `text`/`tag`/`numeric`/`geo`. Bốn tên ở trên là **kiểu khai báo trong Search schema**.
+`TYPE lab:search:product:1001` still returns `hash`, not `text`/`tag`/`numeric`/`geo`. The four names above are **field types declared in the Search schema**.
 
-## 2. Chuẩn bị bộ dữ liệu thử nghiệm nhất quán
+## 2. Preparing a Consistent Test Dataset
 
-Ví dụ xuyên suốt dùng một danh mục sản phẩm giả lập. Các giá trị chỉ nhằm học truy vấn; không đại diện giá bán hoặc địa điểm của doanh nghiệp có thật.
+Examples throughout use a fictional product catalog. Values are solely for learning queries and do not represent real business prices or locations.
 
 | ID | Title | Category (TAG) | Price (VND) | Stock | Location |
 | --- | --- | --- | ---: | ---: | --- |
-| 1001 | Ban phim co | keyboard, gaming | 1.250.000 | 15 | 106.7009,10.7769 |
-| 1002 | Ban phim van phong | keyboard, office | 650.000 | 20 | 106.7050,10.7800 |
-| 1003 | Chuot gaming | mouse, gaming | 890.000 | 30 | 106.6900,10.7700 |
-| 1004 | Tai nghe Bluetooth | audio, wireless | 1.490.000 | 8 | 106.7200,10.7950 |
+| 1001 | Ban phim co | keyboard, gaming | 1,250,000 | 15 | 106.7009,10.7769 |
+| 1002 | Ban phim van phong | keyboard, office | 650,000 | 20 | 106.7050,10.7800 |
+| 1003 | Chuot gaming | mouse, gaming | 890,000 | 30 | 106.6900,10.7700 |
+| 1004 | Tai nghe Bluetooth | audio, wireless | 1,490,000 | 8 | 106.7200,10.7950 |
 
-Trong các ví dụ, tiền được lưu là **số nguyên VND**, không có dấu phân cách hàng nghìn. Tọa độ luôn theo thứ tự **longitude,latitude** (*kinh độ, vĩ độ*).
+In the examples, currency is stored as **integer VND** without thousands separators. Coordinates are always in **longitude,latitude** order.
 
-### 2.1. Tạo index trên Hash
+### 2.1. Creating the Hash Index
 
-Chạy các lệnh dưới đây trong một phiên `redis-cli` nối tới Redis hỗ trợ Search. Cần tạo index **trước khi** thêm bộ dữ liệu để dễ thấy dữ liệu mới được ghi được lập chỉ mục. Nếu đã có index tên trùng, hãy dùng một tên index lab khác hoặc làm sạch đúng tài nguyên lab đã tạo.
+Run the commands below in a `redis-cli` session connected to a Search-enabled Redis instance. Create the index **before** adding the dataset so newly written documents are visibly indexed. If a colliding index name exists, choose another lab index name or clean up only the lab resources you created.
 
 ```redis
 FT.CREATE idx:lab:products ON HASH PREFIX 1 "lab:search:product:" SCHEMA title TEXT WEIGHT 2.0 SORTABLE description TEXT category TAG SEPARATOR "," brand TAG SEPARATOR "," price NUMERIC SORTABLE stock NUMERIC location GEO
 ```
 
-Ý nghĩa các phần:
+Meaning of parts:
 
-- `idx:lab:products`: tên **index**, không phải tên một Hash sản phẩm.
-- `ON HASH`: chỉ mục lấy dữ liệu từ các key Redis Hash.
-- `PREFIX 1 "lab:search:product:"`: xét các key khớp tiền tố này.
-- `SCHEMA`: mô tả field nào cần lập chỉ mục và cách xử lý từng field.
-- `title TEXT WEIGHT 2.0`: dùng `title` cho tìm kiếm toàn văn, có trọng số cao hơn mặc định khi tính độ liên quan.
-- `category TAG SEPARATOR ","`: tách nhãn từ chuỗi dấu phẩy trên Hash.
-- `price NUMERIC SORTABLE`: lọc khoảng giá, cho phép dùng trường này trong `SORTBY`.
-- `location GEO`: hiểu chuỗi tọa độ theo định dạng kinh độ–vĩ độ.
+- `idx:lab:products`: the **index** name, not a product Hash name.
+- `ON HASH`: the index reads data from Redis Hash keys.
+- `PREFIX 1 "lab:search:product:"`: evaluates keys matching this prefix.
+- `SCHEMA`: describes which fields to index and how each field is processed.
+- `title TEXT WEIGHT 2.0`: uses `title` for full-text search with higher weight than default in relevance scoring.
+- `category TAG SEPARATOR ","`: splits labels from a comma-separated string on the Hash.
+- `price NUMERIC SORTABLE`: filters price ranges and allows using this field in `SORTBY`.
+- `location GEO`: interprets coordinate strings in longitude-latitude format.
 
-**Chú ý:** Redis không tự tạo index cho mọi Hash khác tiền tố. Những key nằm ngoài `lab:search:product:` có thể vẫn tồn tại nhưng **không được tìm bằng index này**.
+**Note:** Redis does not automatically index Hashes outside the prefix. Keys outside `lab:search:product:` may still exist yet **cannot be found by this index**.
 
-### 2.2. Thêm bốn tài liệu nguồn
+### 2.2. Adding Four Source Documents
 
 ```redis
 HSET lab:search:product:1001 title "Ban phim co" description "Ban phim gaming co hoc" category "keyboard,gaming" brand "Nexa" price 1250000 stock 15 location "106.7009,10.7769"
@@ -105,7 +105,7 @@ HSET lab:search:product:1003 title "Chuot gaming" description "Chuot cho game th
 HSET lab:search:product:1004 title "Tai nghe Bluetooth" description "Tai nghe khong day" category "audio,wireless" brand "Lumo" price 1490000 stock 8 location "106.7200,10.7950"
 ```
 
-Đọc dữ liệu gốc bằng:
+Read raw data with:
 
 ```redis
 HGETALL lab:search:product:1001
@@ -114,20 +114,20 @@ FT.INFO idx:lab:products
 FT.SEARCH idx:lab:products "*" LIMIT 0 10
 ```
 
-`FT.SEARCH ... "*"` là truy vấn **tất cả tài liệu mà index đang nhận diện**, hữu ích trên bộ lab nhỏ nhưng có thể rất nặng trên index lớn. Nếu index vừa tạo trên kho dữ liệu đã tồn tại, quá trình xây chỉ mục ban đầu có thể mất thời gian; cần xem thông tin index và kiểm tra lại thay vì lập tức kết luận dữ liệu đã mất.
+`FT.SEARCH ... "*"` queries **all documents recognized by the index**, handy on a small lab set but potentially heavy on a large index. If an index was just created over pre-existing data, initial index construction may take time; inspect index info and recheck rather than immediately concluding data is lost.
 
-## 3. TEXT: trường tìm kiếm văn bản toàn phần
+## 3. TEXT: Full-Text Search Fields
 
-`TEXT` thích hợp với title, mô tả và nội dung cần tìm theo **từ khóa**, nhiều từ, cụm từ hoặc cấu trúc truy vấn toàn văn. Search engine thường phân tích văn bản thành token, có thể áp dụng normalization, stemming hoặc stopwords tùy ngôn ngữ, cấu hình và phiên bản.
+`TEXT` suits titles, descriptions, and content searched by **keywords, multiple words, phrases, or full-text queries**. The search engine typically breaks text into tokens and may apply normalization, stemming, or stopwords depending on language, configuration, and version.
 
-Ví dụ khai báo trong schema:
+Schema declaration example:
 
 ```text
 title TEXT WEIGHT 2.0 SORTABLE
 description TEXT
 ```
 
-### 3.1. Tìm theo token và trường cụ thể
+### 3.1. Searching by Token and Specific Field
 
 ```redis
 FT.SEARCH idx:lab:products "gaming"
@@ -135,15 +135,15 @@ FT.SEARCH idx:lab:products "@title:phim"
 FT.SEARCH idx:lab:products "@description:game"
 ```
 
-Mục đích:
+Purpose:
 
-- `"gaming"`: tìm trong những trường `TEXT` được index mà không chỉ đích danh trường.
-- `@title:phim`: chỉ tìm token theo trường `title`.
-- `@description:game`: chỉ tìm trong `description`.
+- `"gaming"`: searches across indexed `TEXT` fields without naming a specific field.
+- `@title:phim`: searches for the token only in the `title` field.
+- `@description:game`: searches only in `description`.
 
-Kết quả thật có thể chịu ảnh hưởng tokenizer, stemming và ngôn ngữ. Đặc biệt, tiếng Việt có đặc điểm ghép tiếng bằng dấu cách; **không nên mặc định một Search configuration được tối ưu cho tiếng Anh đã hiểu đúng phân đoạn từ tiếng Việt**. Cần thử tập dữ liệu mẫu có dấu, không dấu, từ ghép và trường hợp viết tắt để chọn analyzer và cách chuẩn hóa đầu vào phù hợp.
+Actual results can be affected by tokenizers, stemming, and language. In particular, Vietnamese separates syllables with spaces; **do not assume a Search configuration tuned for English correctly segments Vietnamese words**. Test a sample dataset with accents, without accents, compound words, and abbreviations to select appropriate analyzers and input normalization.
 
-### 3.2. Nhiều từ, cụm từ và độ liên quan
+### 3.2. Multiple Words, Phrases, and Relevance
 
 ```redis
 FT.SEARCH idx:lab:products "ban phim"
@@ -151,61 +151,61 @@ FT.SEARCH idx:lab:products "@title:(ban phim)"
 FT.SEARCH idx:lab:products '@title:"ban phim"'
 ```
 
-Các biểu thức có ý nghĩa khác nhau:
+These expressions have different meanings:
 
-- `ban phim`: tìm bằng hai thuật ngữ theo ngữ nghĩa truy vấn toàn văn mặc định.
-- `@title:(ban phim)`: ràng buộc nhóm từ khóa vào trường `title`.
-- `@title:"ban phim"`: tìm **cụm từ** trong `title`, nhạy hơn với quan hệ vị trí token.
+- `ban phim`: searches for both terms under default full-text query semantics.
+- `@title:(ban phim)`: constrains the group of keywords to the `title` field.
+- `@title:"ban phim"`: searches for an exact **phrase** in `title`, sensitive to token positional adjacency.
 
-Không dựa vào thứ tự trả về mặc định để suy rằng sản phẩm đầu tiên luôn có giá thấp nhất. Relevance ranking dùng cơ chế chấm điểm của Search; nếu nghiệp vụ yêu cầu sắp xếp theo giá, dùng `SORTBY price` trên trường có đánh dấu `SORTABLE`.
+Do not rely on default return order to assume the first product always has the lowest price. Relevance ranking uses Search's scoring mechanism; if the business requires sorting by price, use `SORTBY price` on a field marked `SORTABLE`.
 
-### 3.3. Stemming, stopwords và NOSTEM
+### 3.3. Stemming, Stopwords, and NOSTEM
 
-Khi tạo schema, có thể khai báo:
+When creating a schema, you can declare:
 
 ```text
 title TEXT NOSTEM
 ```
 
-`NOSTEM` tắt stemming cho trường, hữu ích với mã thuật ngữ hoặc tên riêng không nên mở rộng dạng từ. Nhưng nó **không biến TEXT thành exact equality**. Cần so khớp SKU, trạng thái hoặc nhãn chính xác thường phù hợp với `TAG` hơn.
+`NOSTEM` disables stemming for the field, useful for technical codes or proper names whose word forms should not be expanded. However, it **does not turn TEXT into exact equality**. Matching SKUs, statuses, or exact labels is generally better served by `TAG`.
 
-Một số ngôn ngữ có xử lý stemming/stopwords riêng; độ hỗ trợ và hành vi thực tế cần kiểm tra theo phiên bản Redis Search đang dùng. Với dữ liệu tiếng Việt, nên thử nghiệm trực tiếp trước khi cam kết chất lượng tìm kiếm đa ngôn ngữ.
+Some languages have dedicated stemming/stopword handling; actual support and behavior must be checked against your Redis Search version. For Vietnamese data, test directly before committing to multilingual search quality.
 
-### 3.4. TEXT không phù hợp với mọi điều kiện
+### 3.4. TEXT Does Not Fit Every Condition
 
-Chẳng hạn field `status` chỉ có `active`/`inactive`, hoặc `sku` phải khớp chính xác `KB-1001`. Nếu dùng TEXT, tokenizer có thể tách dấu gạch ngang, dẫn tới kết quả không tương ứng với yêu cầu **so sánh nguyên chuỗi**. Khi mục tiêu là lọc những giá trị rời rạc, hãy dùng TAG hoặc cách tra key trực tiếp.
+For instance, a `status` field taking only `active`/`inactive`, or a `sku` that must match `KB-1001` exactly. With TEXT, the tokenizer may split on hyphens, producing results inconsistent with **whole-string equality**. When filtering discrete values, use TAG or direct key lookups.
 
-## 4. TAG: nhãn, danh mục và giá trị rời rạc
+## 4. TAG: Labels, Categories, and Discrete Values
 
-`TAG` được thiết kế để lọc những giá trị như:
+`TAG` is designed for filtering values such as:
 
-- Danh mục hàng hóa (`keyboard`, `mouse`, `audio`).
-- Nhãn đặc tính (`gaming`, `wireless`).
-- Trạng thái (`published`, `draft`).
-- Mã quốc gia, mã khu vực, tenant hoặc SKU khi cần so khớp theo giá trị.
+- Product categories (`keyboard`, `mouse`, `audio`).
+- Feature labels (`gaming`, `wireless`).
+- Statuses (`published`, `draft`).
+- Country codes, region codes, tenants, or SKUs needing value matching.
 
-Khác `TEXT`, TAG không thực hiện stemming như tìm kiếm từ ngữ thông thường. Giá trị TAG thường được chuẩn hóa cho lọc **theo nhãn**, thay vì coi mỗi từ trong mô tả là từ khóa.
+Unlike `TEXT`, TAG does not apply natural-language stemming. TAG values are typically normalized for **label-based** filtering rather than treating each word in a description as a keyword.
 
-### 4.1. Khai báo TAG và dấu phân cách trên Hash
+### 4.1. Declaring TAG and Separators on Hash
 
-Trong schema lab:
+In the lab schema:
 
 ```text
 category TAG SEPARATOR ","
 brand TAG SEPARATOR ","
 ```
 
-Ví dụ nguồn:
+Source example:
 
 ```text
 category = "keyboard,gaming"
 ```
 
-Redis Search hiểu đó là hai tag `keyboard` và `gaming` theo dấu phân cách đã khai báo. Với Hash, trường TAG thường dùng **dấu phẩy** để chứa nhiều tag; việc quy định `SEPARATOR ","` rõ ràng giúp schema dễ đọc.
+Redis Search interprets this as two tags `keyboard` and `gaming` per the declared separator. For Hashes, TAG fields commonly use **commas** to hold multiple tags; explicitly specifying `SEPARATOR ","` makes the schema readable.
 
-**Đừng tự mặc định quy tắc tách TAG của JSON giống Hash.** Với dữ liệu JSON, có thể khai báo JSONPath tới phần tử của mảng và ánh xạ mỗi phần tử thành tag; cần kiểm tra cách lập index theo JSONPath và phiên bản được hỗ trợ.
+**Do not assume JSON TAG splitting rules match Hash.** With JSON data, you can declare a JSONPath targeting array elements and map each element as a tag; check JSONPath indexing behavior and supported versions.
 
-### 4.2. Truy vấn TAG với ngoặc nhọn
+### 4.2. Querying TAG with Curly Braces
 
 ```redis
 FT.SEARCH idx:lab:products "@category:{keyboard}"
@@ -214,59 +214,59 @@ FT.SEARCH idx:lab:products "@category:{keyboard|mouse}"
 FT.SEARCH idx:lab:products "@brand:{Nexa}"
 ```
 
-Trong bộ dữ liệu:
+In the dataset:
 
-- `@category:{keyboard}` khớp các sản phẩm 1001 và 1002.
-- `@category:{gaming}` khớp 1001 và 1003.
-- `@category:{keyboard|mouse}` khớp các tài liệu có **một trong hai nhãn**.
-- `@brand:{Nexa}` khớp 1001 và 1002.
+- `@category:{keyboard}` matches products 1001 and 1002.
+- `@category:{gaming}` matches 1001 and 1003.
+- `@category:{keyboard|mouse}` matches documents containing **either label**.
+- `@brand:{Nexa}` matches 1001 and 1002.
 
-Thông thường TAG là **không phân biệt chữ hoa/chữ thường** theo cấu hình mặc định; schema có thể hỗ trợ `CASESENSITIVE` khi cần. Đừng tự giả định normalization Unicode, dấu tiếng Việt hoặc khoảng trắng luôn giống nhau trong mọi phiên bản.
+Normally TAG is **case-insensitive** under default settings; schemas may support `CASESENSITIVE` when needed. Do not assume Unicode normalization, Vietnamese diacritics, or whitespace handling behave identically across all versions.
 
-### 4.3. Escape ký tự đặc biệt và tag có nhiều từ
+### 4.3. Escaping Special Characters and Multi-Word Tags
 
-Ký tự như khoảng trắng, dấu `-`, `|`, `{`, `}` hoặc dấu gạch chéo có thể mang ý nghĩa trong cú pháp truy vấn. Khi tag có nhiều từ, ví dụ `smart home`, câu truy vấn cần escape đúng theo dialect và parser:
+Characters such as spaces, `-`, `|`, `{`, `}`, or slashes can carry syntactic meaning in queries. When a tag contains multiple words, such as `smart home`, the query must escape properly per dialect and parser:
 
 ```text
 @category:{smart\ home}
 ```
 
-Trong ví dụ trên dấu `\` trước dấu cách là **một phần của chuỗi truy vấn gửi tới Redis**, không phải ký tự dùng để phân tách tên key.
+In the example above, the `\` before the space is **part of the query string sent to Redis**, not a character used to split key names.
 
-Nguyên tắc thực tế:
+Practical principles:
 
-1. Chuẩn hóa tag ở bước ghi (ví dụ mã `smart_home` hoặc một danh mục dùng enum).
-2. Dùng hàm escape query của client đã kiểm thử; không ghép trực tiếp dữ liệu người dùng vào biểu thức `@field:{...}`.
-3. Chỉ cho phép field name nằm trong **allowlist**, không nhận toàn bộ đoạn query do client bên ngoài cung cấp khi không có mục đích mở advanced search.
-4. Kiểm tra dialect Search đang dùng vì quy tắc xử lý tag có nhiều từ và ký tự đặc biệt có thể khác.
+1. Normalize tags at write time (e.g., codes like `smart_home` or enum-backed categories).
+2. Use tested client query-escaping helpers; never concatenate raw user data directly into `@field:{...}`.
+3. Allow only field names in an **allowlist**; do not accept arbitrary external query fragments unless intentionally exposing advanced search.
+4. Check the active Search dialect because multi-word tags and special-character escaping rules can differ.
 
-### 4.4. TAG không phải Redis Set
+### 4.4. TAG Is Not a Redis Set
 
-Trong ví dụ, `category` là **một field của Hash** được index kiểu TAG. Nó **không** biến `lab:search:product:1001` thành một Redis Set:
+In the example, `category` is **a Hash field** indexed as TAG. It does **not** turn `lab:search:product:1001` into a Redis Set:
 
 ```redis
 TYPE lab:search:product:1001
 HGET lab:search:product:1001 category
 ```
 
-`TYPE` vẫn là `hash`. Nếu cần thêm/bớt tag trong Hash, ứng dụng cập nhật field tương ứng bằng `HSET`, sau đó Search cập nhật index theo cơ chế của phiên bản đang dùng. Nó khác `SADD`/`SREM` trên một key Redis Set độc lập.
+`TYPE` remains `hash`. To add or remove tags in a Hash, the application updates the corresponding field via `HSET`, and Search updates the index according to the running version's mechanism. This differs from `SADD`/`SREM` on a standalone Redis Set key.
 
-## 5. NUMERIC: giá trị số và truy vấn theo khoảng
+## 5. NUMERIC: Numeric Values and Range Queries
 
-`NUMERIC` thích hợp với giá tiền, điểm, tồn kho, số lượng, độ tuổi (khi việc xử lý dữ liệu phù hợp quy định), hoặc timestamp được biểu diễn thành số. Search đánh chỉ mục giá trị dưới dạng **số**, không theo thứ tự ký tự của chuỗi.
+`NUMERIC` suits prices, scores, stock levels, quantities, ages (where data processing complies with regulations), or numerically represented timestamps. Search indexes values as **numbers**, not string lexicographical order.
 
-Trong schema lab:
+In the lab schema:
 
 ```text
 price NUMERIC SORTABLE
 stock NUMERIC
 ```
 
-Trong Hash, dữ liệu gốc có thể được ghi bằng chuỗi ký tự `"1250000"`, nhưng schema `NUMERIC` quyết định cách dùng nó khi Search lập chỉ mục.
+In the Hash, source data may be written as character string `"1250000"`, while the `NUMERIC` schema dictates how Search indexes it.
 
-### 5.1. Lọc khoảng bao gồm hai đầu
+### 5.1. Inclusive Range Filtering
 
-Cú pháp phổ biến:
+Common syntax:
 
 ```text
 @field:[min max]
@@ -279,64 +279,64 @@ FT.SEARCH idx:lab:products "@price:[1000000 +inf]"
 FT.SEARCH idx:lab:products "@price:[-inf 700000]"
 ```
 
-Với bộ dữ liệu lab:
+With the lab dataset:
 
-- Giá 500.000–1.000.000 VND: sản phẩm 1002 (650.000) và 1003 (890.000).
-- Tồn kho 10–30: sản phẩm 1001, 1002, 1003.
-- Giá từ 1.000.000 trở lên: sản phẩm 1001 và 1004.
-- Giá không quá 700.000: sản phẩm 1002.
+- Price 500,000–1,000,000 VND: products 1002 (650,000) and 1003 (890,000).
+- Stock 10–30: products 1001, 1002, 1003.
+- Price 1,000,000 and above: products 1001 and 1004.
+- Price at most 700,000: product 1002.
 
-Giới hạn mặc định của khoảng số là **bao gồm hai đầu**. `-inf` và `+inf` là cận vô hạn trong cú pháp truy vấn, **không phải các mức giá thật được lưu vào Hash**.
+Default numeric range bounds are **inclusive**. `-inf` and `+inf` are infinity bounds in query syntax, **not actual prices stored inside Hashes**.
 
-### 5.2. Điều kiện lớn hơn/nhỏ hơn nghiêm ngặt
+### 5.2. Strict Greater-Than / Less-Than Conditions
 
-Redis Search hỗ trợ cú pháp mở cận bằng dấu ngoặc đơn gắn trước giá trị cận, ví dụ:
+Redis Search supports open bounds by placing a parenthesis before the bound value, for example:
 
 ```text
 @price:[(1000000 +inf]
 ```
 
-Ý nghĩa: `price > 1000000`. Khác với `@price:[1000000 +inf]`, giá đúng 1.000.000 không được tính. Khi xây query từ Java, cần kiểm soát trường hợp cận bằng nhau, cận đảo thứ tự và giá trị không phải số.
+Meaning: `price > 1000000`. Unlike `@price:[1000000 +inf]`, an exact price of 1,000,000 is excluded. When building queries from Java, handle equal bounds, inverted bounds, and non-numeric values.
 
-### 5.3. Sắp xếp theo số
+### 5.3. Sorting Numerically
 
-Vì `price` được khai báo `SORTABLE`, có thể:
+Because `price` is declared `SORTABLE`, you can run:
 
 ```redis
 FT.SEARCH idx:lab:products "*" SORTBY price ASC LIMIT 0 4
 FT.SEARCH idx:lab:products "@category:{keyboard}" SORTBY price DESC LIMIT 0 10
 ```
 
-Lệnh đầu sắp xếp giá tăng dần: 1002, 1003, 1001, 1004. Lệnh thứ hai chỉ xét các sản phẩm keyboard và sắp xếp giá giảm dần: 1001 rồi 1002.
+The first command sorts by ascending price: 1002, 1003, 1001, 1004. The second considers only keyboard products and sorts by descending price: 1001 then 1002.
 
-**Phân biệt:** `NUMERIC` giúp **lọc theo số**, còn `SORTABLE` cho phép sắp xếp theo field. Nếu thiết kế một trường để sort, hãy khai báo phù hợp từ đầu và tính cả overhead lưu dữ liệu phục vụ sắp xếp.
+**Distinction:** `NUMERIC` enables **numeric filtering**, while `SORTABLE` enables sorting by the field. If you design a field for sorting, declare it appropriately from the start and account for the extra sorting storage overhead.
 
-### 5.4. Đơn vị, precision và dữ liệu sai định dạng
+### 5.4. Units, Precision, and Malformed Data
 
-Redis Search dùng biểu diễn số thực cho numeric index. Vì vậy:
+Redis Search uses floating-point representation for numeric indexes. Therefore:
 
-- Với tiền tệ, phải quy định **một đơn vị nhất quán** (ví dụ VND nguyên hoặc số xu) và giới hạn miền hợp lệ.
-- Không truyền giá kiểu `"1.250.000"` nếu schema đang mong số theo cú pháp lập chỉ mục; dấu phân cách hàng nghìn có thể làm giá trị không được hiểu đúng.
-- Đừng coi numeric floating-point index là công cụ thay thế các phép tính kế toán decimal chính xác tùy ý. Những số nguyên cực lớn vượt phạm vi chính xác của double có thể bị làm tròn.
-- Timestamp nên dùng đơn vị nhất quán (giây hay mili giây) và loại bỏ giá trị không hợp lệ trước khi ghi.
-- Khi một field không có hoặc không lập chỉ mục được thành NUMERIC, không nên giả định tài liệu sẽ khớp các điều kiện numeric.
+- For currency, establish **one consistent unit** (e.g., whole VND or cents) and bound valid ranges.
+- Do not pass prices formatted like `"1.250.000"` if the schema expects numeric syntax; thousands separators can prevent proper parsing.
+- Do not treat a floating-point numeric index as a substitute for arbitrary-precision decimal accounting. Very large integers exceeding double precision may be rounded.
+- Timestamps should use a consistent unit (seconds or milliseconds) and reject invalid values before writing.
+- When a field is missing or fails to index as NUMERIC, do not assume the document will satisfy numeric predicates.
 
-Với tác vụ kế toán hoặc số liệu phải kiểm toán, hệ thống nguồn có kiểu decimal/transaction phù hợp vẫn là nơi quyết định tính đúng đắn.
+For accounting or auditable figures, the source system with appropriate decimal/transaction types remains the authority for correctness.
 
-## 6. GEO: tọa độ địa lý và tìm kiếm trong bán kính
+## 6. GEO: Geographic Coordinates and Radius Search
 
-`GEO` trong schema Search cho phép lưu một **điểm địa lý** trong field và dùng nó để lọc tài liệu nằm trong bán kính quanh một tọa độ trung tâm.
+`GEO` in a Search schema stores a **geographic point** in a field and filters documents within a radius around a center coordinate.
 
-Định dạng giá trị cho field `GEO` trong ví dụ Hash là:
+The value format for a `GEO` field in the Hash example is:
 
 ```text
 longitude,latitude
 106.7009,10.7769
 ```
 
-Đây là **kinh độ trước, vĩ độ sau**, khác thói quen mô tả “vĩ độ, kinh độ” trong một số API bản đồ. Vị trí mẫu được chọn để minh họa phép đo khoảng cách, không đại diện vị trí kinh doanh có thật.
+This is **longitude first, latitude second**, differing from the "latitude, longitude" habit in some mapping APIs. Sample coordinates are chosen purely to illustrate distance calculations and do not represent real business locations.
 
-### 6.1. Khai báo và truy vấn bán kính
+### 6.1. Declaration and Radius Queries
 
 Schema:
 
@@ -344,13 +344,13 @@ Schema:
 location GEO
 ```
 
-Biểu thức tìm kiếm:
+Search expression:
 
 ```text
 @field:[longitude latitude radius unit]
 ```
 
-Ví dụ:
+Examples:
 
 ```redis
 FT.SEARCH idx:lab:products "@location:[106.7009 10.7769 2 km]"
@@ -358,96 +358,96 @@ FT.SEARCH idx:lab:products "@location:[106.7009 10.7769 5 km]"
 FT.SEARCH idx:lab:products "@category:{keyboard} @location:[106.7009 10.7769 5 km]"
 ```
 
-Truy vấn cuối lọc tài liệu **vừa mang TAG keyboard vừa có điểm địa lý trong vòng 5 km** tính từ trung tâm đã chỉ định.
+The last query filters documents that **both carry the keyboard TAG and have a geographic point within 5 km** of the specified center.
 
-Các đơn vị khoảng cách phổ biến:
+Common distance units:
 
-| Đơn vị | Cách viết | Ý nghĩa |
+| Unit | Notation | Meaning |
 | --- | --- | --- |
-| Mét | `m` | Meter |
-| Kilômét | `km` | Kilometer |
-| Dặm Anh | `mi` | Mile |
+| Meters | `m` | Meter |
+| Kilometers | `km` | Kilometer |
+| Miles | `mi` | Mile |
 | Feet | `ft` | Foot |
 
-### 6.2. GEO không tự sắp xếp gần nhất trước
+### 6.2. GEO Does Not Automatically Sort Nearest-First
 
-Một điều kiện `@location:[... 5 km]` là **bộ lọc vùng**, không phải lời yêu cầu “trả theo khoảng cách tăng dần”. Nếu muốn xếp hàng kết quả từ gần đến xa, bạn cần cơ chế tính/sort khoảng cách phù hợp với phiên bản, hoặc xử lý khoảng cách dựa trên tọa độ ở ứng dụng sau khi đã giới hạn số kết quả.
+A `@location:[... 5 km]` clause is a **region filter**, not a request to "return in ascending distance order." To rank results from nearest to farthest, you need a version-appropriate distance computation/sort mechanism, or compute distances from coordinates in the application after limiting the result set.
 
-Không lẫn:
+Do not confuse:
 
-- **Redis Search GEO field**: `FT.SEARCH idx "@location:[lon lat radius km]"` tìm tài liệu qua index.
-- **Redis geospatial commands trên Sorted Set**: `GEOADD`, `GEOSEARCH` và các lệnh liên quan làm việc trên một key geospatial riêng.
+- **Redis Search GEO field**: `FT.SEARCH idx "@location:[lon lat radius km]"` finds documents via the index.
+- **Redis geospatial commands on Sorted Sets**: `GEOADD`, `GEOSEARCH`, and related commands operate on a standalone geospatial key.
 
-Hai cơ chế có thể phục vụ bài toán gần nhau nhưng **không tự chia sẻ cùng một chỉ mục**. Một Hash field `location` được lập index GEO không tự đồng nghĩa có dữ liệu trong key dùng `GEOSEARCH`.
+Both mechanisms solve related problems but **do not share the same index**. A Hash `location` field indexed as GEO does not automatically populate a key for `GEOSEARCH`.
 
-### 6.3. Tọa độ hợp lệ và dữ liệu thiếu
+### 6.3. Valid Coordinates and Missing Data
 
-Khi ghi, ứng dụng phải kiểm tra:
+On writes, the application must verify:
 
-1. Kinh độ, vĩ độ nằm trong miền được engine cho phép.
-2. Dấu phân cách và thứ tự đúng: `"106.7009,10.7769"` chứ không phải `"10.7769,106.7009"`.
-3. Không chấp nhận NaN, chuỗi sai định dạng hoặc các tọa độ chưa được chuẩn hóa.
-4. Không kết luận “không nằm trong bán kính” nếu tài liệu thực chất **không có tọa độ**.
-5. Xác định rõ nguồn tọa độ (điểm cửa hàng, điểm giao hàng, vị trí thiết bị...) để không ghép dữ liệu sai ngữ nghĩa.
+1. Longitude and latitude lie within the range allowed by the engine.
+2. Proper delimiter and order: `"106.7009,10.7769"`, not `"10.7769,106.7009"`.
+3. Reject NaN, malformed strings, or unnormalized coordinates.
+4. Do not conclude "outside radius" if a document actually **lacks coordinates**.
+5. Clearly distinguish coordinate sources (storefront, delivery point, device location...) to avoid mixing mismatched semantics.
 
-GEO là lọc **khoảng cách địa lý**, không tính tuyến đường thực tế, thời gian di chuyển, giao thông, ranh giới hành chính hoặc khả năng giao hàng. Tìm “cửa hàng trong 5 km” theo đường chim bay khác tìm “cửa hàng đi xe trong 15 phút”.
+GEO filters **straight-line geographic distance**; it does not calculate actual road routes, travel time, traffic, administrative boundaries, or delivery eligibility. Finding "stores within 5 km" as the crow flies differs from finding "stores within a 15-minute drive."
 
-## 7. Bảng chọn TEXT, TAG, NUMERIC, GEO
+## 7. Selection Table for TEXT, TAG, NUMERIC, GEO
 
-| Câu hỏi nghiệp vụ | Kiểu trường | Ví dụ FT.SEARCH |
+| Business Question | Field Type | FT.SEARCH Example |
 | --- | --- | --- |
-| Title có từ khóa “gaming” không? | `TEXT` | `"@title:gaming"` |
-| Sản phẩm thuộc danh mục “keyboard” không? | `TAG` | `"@category:{keyboard}"` |
-| Sản phẩm có giá trong khoảng 500k–1M? | `NUMERIC` | `"@price:[500000 1000000]"` |
-| Điểm bán ở trong bán kính 5 km? | `GEO` | `"@location:[106.7009 10.7769 5 km]"` |
-| Mã SKU có khớp một giá trị? | `TAG` (hoặc truy cập key theo ID) | `"@sku:{KB1001}"` nếu có field này |
-| Sắp xếp theo giá tăng dần? | `NUMERIC SORTABLE` | `SORTBY price ASC` |
-| Tìm nhiều từ/cụm từ trong mô tả? | `TEXT` | `@description:(ban phim)` |
+| Does title contain keyword "gaming"? | `TEXT` | `"@title:gaming"` |
+| Does product belong to category "keyboard"? | `TAG` | `"@category:{keyboard}"` |
+| Is product price between 500k and 1M? | `NUMERIC` | `"@price:[500000 1000000]"` |
+| Is store within 5 km radius? | `GEO` | `"@location:[106.7009 10.7769 5 km]"` |
+| Does SKU match an exact value? | `TAG` (or lookup key by ID) | `"@sku:{KB1001}"` if field exists |
+| Sort by ascending price? | `NUMERIC SORTABLE` | `SORTBY price ASC` |
+| Search multiple words/phrases in description? | `TEXT` | `@description:(ban phim)` |
 
-**Không chọn kiểu chỉ theo “dữ liệu đang ở dạng String”.** Hash field `price` chứa chuỗi `"1250000"` nhưng vẫn nên là `NUMERIC` nếu cần so sánh số. Tương tự `category` chứa chữ nhưng phù hợp `TAG` vì nghiệp vụ muốn lọc theo nhãn, không tìm từ trong đoạn văn.
+**Do not pick a type simply because "the data is stored as a String."** A Hash `price` field holds the string `"1250000"`, yet should still be `NUMERIC` when numeric comparisons are needed. Similarly `category` holds letters yet fits `TAG` because the business filters by labels rather than searching prose words.
 
-## 8. Kết hợp nhiều kiểu trường trong một truy vấn
+## 8. Combining Multiple Field Types in One Query
 
-Đây là lợi ích chính của Redis Search: những điều kiện có thể kết hợp ngay trên index thay vì tải hàng loạt Hash về Java để lọc.
+This is a primary benefit of Redis Search: conditions can be combined directly at the index instead of fetching batches of Hashes into Java to filter.
 
-### 8.1. Kết hợp TAG và NUMERIC
+### 8.1. Combining TAG and NUMERIC
 
 ```redis
 FT.SEARCH idx:lab:products "@category:{keyboard} @price:[500000 1300000]" LIMIT 0 10
 ```
 
-Nghĩa là: sản phẩm có tag `keyboard` **và** giá từ 500.000 đến 1.300.000 VND. Với bộ lab, hai sản phẩm bàn phím thỏa mãn.
+Meaning: products with tag `keyboard` **and** price from 500,000 to 1,300,000 VND. In the lab set, both keyboard products satisfy this.
 
-### 8.2. Kết hợp TEXT, TAG, NUMERIC và GEO
+### 8.2. Combining TEXT, TAG, NUMERIC, and GEO
 
 ```redis
 FT.SEARCH idx:lab:products "@title:(ban phim) @category:{keyboard} @price:[500000 1500000] @location:[106.7009 10.7769 5 km]" RETURN 4 title category price location SORTBY price ASC LIMIT 0 10 DIALECT 2
 ```
 
-Biểu thức thể hiện đồng thời:
+The expression simultaneously enforces:
 
-1. `TEXT`: trường `title` chứa các token liên quan `ban` và `phim`.
-2. `TAG`: tài liệu có nhãn `keyboard`.
-3. `NUMERIC`: giá trong phạm vi đã định.
-4. `GEO`: vị trí nằm trong bán kính 5 km.
-5. `RETURN 4 ...`: chỉ lấy bốn field đã nêu.
-6. `SORTBY price ASC`: sắp xếp giá tăng dần.
-7. `LIMIT 0 10`: lấy tối đa 10 kết quả đầu.
-8. `DIALECT 2`: yêu cầu một dialect query được hỗ trợ; trên môi trường khác có thể chọn phiên bản dialect phù hợp.
+1. `TEXT`: `title` field contains relevant tokens `ban` and `phim`.
+2. `TAG`: document carries label `keyboard`.
+3. `NUMERIC`: price within the defined range.
+4. `GEO`: location falls within a 5 km radius.
+5. `RETURN 4 ...`: returns only the four listed fields.
+6. `SORTBY price ASC`: sorts by ascending price.
+7. `LIMIT 0 10`: retrieves at most the first 10 results.
+8. `DIALECT 2`: requests a supported query dialect; other environments may select an appropriate dialect version.
 
-Thường các điều kiện được đặt cạnh nhau trong chuỗi query tạo phép **AND** theo ngữ nghĩa parser; dùng ngoặc hoặc toán tử rõ ràng khi kết hợp OR để tránh nhầm precedence.
+Adjacent expressions in a query string typically form an **AND** per parser semantics; use explicit parentheses or operators when combining OR to avoid precedence surprises.
 
-### 8.3. OR trong TAG khác OR giữa toàn bộ nhóm điều kiện
+### 8.3. OR Inside TAG vs. OR Across Condition Groups
 
 ```redis
 FT.SEARCH idx:lab:products "(@category:{keyboard|mouse}) @price:[500000 1300000]" LIMIT 0 20 DIALECT 2
 ```
 
-Biểu thức ở trên lọc **(keyboard hoặc mouse) và price trong khoảng**. Không nên viết một biểu thức dài với `|` mà không có ngoặc rồi giả định bộ lọc giá áp dụng đều cho mọi nhánh OR; hãy nhóm điều kiện và kiểm tra query parser của dialect đang dùng.
+The expression above filters **(keyboard or mouse) and price in range**. Do not write a long expression with `|` without parentheses assuming the price filter applies uniformly across every OR branch; group conditions and verify with your active dialect's query parser.
 
-### 8.4. RETURN, NOCONTENT và LIMIT
+### 8.4. RETURN, NOCONTENT, and LIMIT
 
-Một số tùy chọn hữu ích:
+Useful options:
 
 ```redis
 FT.SEARCH idx:lab:products "@category:{gaming}" RETURN 2 title price LIMIT 0 10
@@ -455,19 +455,19 @@ FT.SEARCH idx:lab:products "@category:{gaming}" NOCONTENT LIMIT 0 10
 FT.SEARCH idx:lab:products "*" LIMIT 0 0
 ```
 
-- `RETURN` giới hạn field trong kết quả, tránh vận chuyển toàn bộ nội dung không cần thiết.
-- `NOCONTENT` chỉ trả ID tài liệu thay vì các field được lưu, hữu ích khi chỉ cần danh sách key.
-- `LIMIT 0 0` thường dùng để xem tổng số tài liệu khớp mà không nhận payload tài liệu.
+- `RETURN` restricts returned fields, avoiding unnecessary data transfer.
+- `NOCONTENT` returns only document IDs without stored fields, useful when only a key list is needed.
+- `LIMIT 0 0` is commonly used to check total matching document count without receiving document payloads.
 
-**Cẩn thận:** tổng số hit, điều kiện LIMIT, thứ tự sort và ngữ nghĩa tối ưu index có thể chịu ảnh hưởng của phiên bản/dialect và giới hạn truy vấn. Với workload lớn, không nên dùng tổng hit của một truy vấn không giới hạn như phép thống kê thường xuyên khi có thể thiết kế metric chuyên biệt.
+**Caution:** total hit counts, LIMIT behavior, sort order, and index optimizations can be affected by version/dialect and query limits. Under heavy workloads, do not treat full hit counts from unbounded queries as frequent statistics when dedicated metrics can be designed.
 
-## 9. Trường SORTABLE và sự khác nhau giữa lọc, xếp hạng, sắp xếp
+## 9. SORTABLE Fields and Differences Between Filtering, Scoring, and Sorting
 
-Ba khái niệm:
+Three distinct concepts:
 
-- **Filtering:** loại tài liệu không khớp, ví dụ `@price:[500000 1000000]`.
-- **Relevance scoring:** Search đánh giá mức phù hợp với từ khóa TEXT; không nhất thiết cùng thứ tự giá hoặc thời gian.
-- **Sorting:** yêu cầu tường minh `SORTBY price ASC` hoặc `SORTBY title ASC` khi schema hỗ trợ.
+- **Filtering:** excludes non-matching documents, e.g. `@price:[500000 1000000]`.
+- **Relevance scoring:** Search evaluates match quality for TEXT keywords; not necessarily ordered by price or time.
+- **Sorting:** explicitly requests `SORTBY price ASC` or `SORTBY title ASC` when supported by the schema.
 
 Schema:
 
@@ -476,13 +476,13 @@ title TEXT WEIGHT 2.0 SORTABLE
 price NUMERIC SORTABLE
 ```
 
-Trọng số `WEIGHT 2.0` ảnh hưởng cách TEXT góp phần vào độ liên quan, **không** làm giá tiền được nhân đôi. `SORTABLE` mang thêm chi phí lưu trữ phục vụ sort, nên chỉ bật với các field thật sự cần sắp xếp.
+`WEIGHT 2.0` affects how TEXT contributes to relevance; it **does not** double the price. `SORTABLE` adds sorting storage overhead, so enable it only on fields that truly require sorting.
 
-Khi nhiều tài liệu có giá bằng nhau, thứ tự giữa chúng không nên được coi là ổn định trừ khi ứng dụng có cơ chế tie-break phù hợp. Với phân trang, dữ liệu cập nhật giữa các request cũng có thể khiến kết quả bị lặp hoặc bỏ qua khi dùng offset.
+When multiple documents share the same `price`, relative order among them should not be assumed stable unless the application applies a suitable tie-breaker. For pagination, data updates between requests can also cause duplicated or skipped results under offset paging.
 
-## 10. HASH và JSON: hai nguồn dữ liệu, hai cách ánh xạ schema
+## 10. HASH and JSON: Two Data Sources, Two Schema Mappings
 
-Lab đang dùng `ON HASH`. Redis Search còn có khả năng lập index trên JSON khi môi trường có hỗ trợ JSON:
+The lab uses `ON HASH`. Redis Search can also index JSON when the environment supports JSON:
 
 ```text
 FT.CREATE idx:lab:products-json ON JSON
@@ -494,34 +494,34 @@ FT.CREATE idx:lab:products-json ON JSON
     $.location AS location GEO
 ```
 
-Ví dụ này chia dòng để dễ đọc cú pháp; thực tế hãy gửi thành một lệnh `FT.CREATE` hợp lệ theo Redis client đang dùng. Với JSON, `$.title`/`$.category[*]` là **JSONPath**, còn `AS title`/`AS category` là tên field được đưa vào index.
+This example is wrapped across lines for readability; in practice send it as a single valid `FT.CREATE` command per your Redis client. With JSON, `$.title`/`$.category[*]` are **JSONPaths**, while `AS title`/`AS category` are the indexed field names.
 
-**Lưu ý:**
+**Notes:**
 
-- JSON document có thể chứa mảng, object và các field lồng nhau; Hash chỉ là các field–value phẳng.
-- Ánh xạ mảng `category[*]` phù hợp khi muốn index từng tag trong một mảng JSON; không coi chuỗi chứa dấu phẩy là mảng nếu schema không xử lý nó như vậy.
-- `price` cần là giá trị số được Search chấp nhận; `location` phải có biểu diễn GEO được engine hỗ trợ.
-- `FT.SEARCH` làm việc qua **schema đã định nghĩa**, không phải tự động truy vấn mọi field tùy ý của JSON.
-- Redis Search và RedisJSON có lịch sử phiên bản/packaging khác nhau; kiểm tra khả năng `ON JSON`, JSONPath và client trước khi dùng các ví dụ này.
+- JSON documents can hold arrays, objects, and nested fields; Hashes are only flat field-value maps.
+- Array mapping `category[*]` fits when indexing each tag inside a JSON array; do not treat a comma-separated string as an array if the schema does not process it that way.
+- `price` must be a Search-accepted numeric value; `location` must follow a GEO format supported by the engine.
+- `FT.SEARCH` operates via the **defined schema**, not by automatically querying arbitrary JSON fields.
+- Redis Search and RedisJSON have different version/packaging histories; verify `ON JSON`, JSONPath, and client support before using these examples.
 
-### 10.1. Chọn HASH hay JSON cho dữ liệu nguồn?
+### 10.1. Choosing HASH or JSON for Source Data?
 
-| Tiêu chí | Hash | JSON |
+| Criterion | Hash | JSON |
 | --- | --- | --- |
-| Dữ liệu phẳng, ít field | Đơn giản, thường phù hợp | Cũng có thể dùng |
-| Dữ liệu lồng nhau | Phải tự mã hóa hoặc tách cấu trúc | JSONPath thuận tiện |
-| TAG chứa nhiều giá trị | Chuỗi và separator trong schema | Có thể ánh xạ mảng qua JSONPath |
-| Cập nhật field | `HSET`/`HDEL` | Các lệnh `JSON.*` theo đường dẫn |
-| Search field type | TEXT/TAG/NUMERIC/GEO theo schema | TEXT/TAG/NUMERIC/GEO theo JSONPath/schema |
-| Chi phí bộ nhớ và serializer | Phụ thuộc số field/encoding | Phụ thuộc cấu trúc JSON/triển khai |
+| Flat data, few fields | Simple, usually suitable | Also usable |
+| Nested data | Must manually encode or split structures | JSONPath is convenient |
+| Multi-value TAG | Delimited strings and schema separator | Arrays mappable via JSONPath |
+| Field updates | `HSET`/`HDEL` | `JSON.*` commands by path |
+| Search field types | TEXT/TAG/NUMERIC/GEO via schema | TEXT/TAG/NUMERIC/GEO via JSONPath/schema |
+| Memory and serializer cost | Depends on field count/encoding | Depends on JSON structure/implementation |
 
-Không có lựa chọn “JSON luôn tốt hơn Hash” hay ngược lại. Cần benchmark với payload, số field, tần suất cập nhật và câu truy vấn thật.
+Neither "JSON is always better than Hash" nor the reverse holds universally. Benchmark with realistic payloads, field counts, update rates, and queries.
 
-## 11. Cập nhật tài liệu, TTL và sự nhất quán của index
+## 11. Document Updates, TTL, and Index Consistency
 
-Khi Hash nằm trong phạm vi một Search index được cập nhật bằng `HSET`/`HDEL`, Search sẽ duy trì chỉ mục để phản ánh dữ liệu nguồn theo cơ chế của engine. Nếu xóa key hoặc key hết TTL, tài liệu không nên tiếp tục được coi là bản ghi còn hợp lệ trong truy vấn.
+When a Hash covered by a Search index is updated via `HSET`/`HDEL`, Search maintains the index to reflect source data per the engine's mechanism. If a key is deleted or expires via TTL, the document should no longer be treated as a valid live record in queries.
 
-Ví dụ:
+Example:
 
 ```redis
 HSET lab:search:product:1001 price 990000
@@ -531,70 +531,70 @@ EXPIRE lab:search:product:1004 120
 TTL lab:search:product:1004
 ```
 
-Sau khi `price` của 1001 được cập nhật thành 990.000, truy vấn giá tương ứng có thể tìm thấy nó khi index đã phản ánh thay đổi. Vì vậy cần nghĩ đến:
+After updating 1001's `price` to 990,000, the corresponding price query can find it once the index reflects the change. Keep in mind:
 
-1. **Nguồn dữ liệu:** Hash/JSON là nơi chứa giá trị thực tế.
-2. **Index:** cấu trúc phục vụ tìm kiếm, có chi phí RAM/CPU và trạng thái indexing.
-3. **TTL:** thường gắn vào **key tài liệu**, không tự đặt TTL riêng cho từng field TEXT/TAG/NUMERIC/GEO.
-4. **Đọc sau ghi:** với ingestion/backfill, cập nhật và cluster, phải xác minh hành vi nhất quán theo phiên bản/sản phẩm; không giả định mọi quan sát qua index tức thời trong mọi kiến trúc.
+1. **Data source:** Hash/JSON stores actual values.
+2. **Index:** query-serving structure with RAM/CPU cost and indexing state.
+3. **TTL:** usually attached to the **document key**, not independently to individual TEXT/TAG/NUMERIC/GEO fields.
+4. **Read-after-write:** during ingestion/backfill, updates, and clustering, verify consistency behavior for your version/product; never assume index visibility is instantaneous across every architecture.
 
-Khi một tài liệu hết hạn, việc “không còn kết quả” trong Search không tự động giải quyết nhiệm vụ nghiệp vụ như phát thông báo, xóa bản sao dữ liệu trong hệ thống khác hoặc phục hồi giao dịch.
+When a document expires, "no longer appearing" in Search does not automatically perform business tasks like sending notifications, deleting copies in external systems, or rolling back transactions.
 
-### 11.1. Không dùng FT.DROPINDEX thiếu kiểm soát
+### 11.1. Do Not Run FT.DROPINDEX Uncontrolled
 
-Lệnh `FT.DROPINDEX` xóa **index**, và tùy chọn `DD` có thể xóa cả tài liệu nguồn liên quan. Khi dọn lab, **không** dùng `DD` nếu mục đích chỉ là xóa chỉ mục, đặc biệt khi dùng chung môi trường.
+`FT.DROPINDEX` drops the **index**, and the `DD` option can delete the associated source documents too. When cleaning up the lab, **do not** pass `DD` if the goal is only deleting the index, especially in shared environments.
 
-Đừng chạy lệnh xóa index production chỉ để khắc phục một câu query sai. Chẩn đoán bằng `FT.INFO`, dữ liệu nguồn, cú pháp schema và quyền truy cập trước.
+Never drop a production index just to fix a bad query. Diagnose using `FT.INFO`, source data, schema syntax, and access permissions first.
 
-## 12. Tính sẵn có, Redis Cluster và chia dữ liệu
+## 12. Availability, Redis Cluster, and Data Sharding
 
-Redis Search là khả năng mở rộng so với tra key đơn giản. Khi triển khai trên Redis Cluster hoặc dịch vụ managed, cần đánh giá:
+Redis Search extends Redis beyond simple key lookups. When deploying on Redis Cluster or managed services, evaluate:
 
-- Index có được hỗ trợ trên cấu hình cluster đang dùng không?
-- Query có được phân phối/điều phối qua các shard theo cách sản phẩm triển khai không?
-- Các giới hạn và kiểu field có tương đương giữa node/phiên bản không?
-- Khi topology thay đổi, chính sách cập nhật index, độ trễ và tính sẵn có của Search ra sao?
+- Is indexing supported on the active cluster configuration?
+- Are queries distributed/coordinated across shards per the product's implementation?
+- Are limits and field types consistent across nodes/versions?
+- During topology changes, what are index update lag, latency, and Search availability characteristics?
 
-**Không suy luận mọi câu `FT.SEARCH` sẽ hoạt động giống lệnh core đa-key**. Khả năng search phân tán và cluster routing phụ thuộc bản phân phối Redis Search/Query Engine. Ngược lại, cũng không nên tự động khẳng định Search chỉ chạy được trên standalone; nhiều hệ thống hỗ trợ search trên triển khai cluster theo cơ chế riêng.
+**Do not infer that every `FT.SEARCH` behaves like core multi-key commands.** Distributed search and cluster routing depend on the Redis Search/Query Engine distribution. Conversely, do not automatically assume Search only runs on standalone; many setups support search on cluster deployments via dedicated mechanisms.
 
-Với key theo tenant:
+For tenant-scoped keys:
 
 ```text
 lab:search:tenant42:product:1001
 lab:search:tenant43:product:1002
 ```
 
-Chỉ mục dùng `PREFIX` để hạn chế tập dữ liệu theo namespace; cần tính số index nếu tách mỗi tenant, hoặc thêm field tenant làm **TAG filter** nếu dùng index chung. Lựa chọn ảnh hưởng hiệu năng, vận hành và **phân quyền**:
+Indexes use `PREFIX` to scope datasets by namespace; account for index counts if splitting per tenant, or add a tenant field as a **TAG filter** in a shared index. This choice affects performance, operations, and **authorization**:
 
-- TAG tenant trong truy vấn là **điều kiện ứng dụng**, không phải cơ chế ACL cô lập dữ liệu đủ mạnh nếu user có quyền gửi query tùy ý.
-- Với dữ liệu nhiều tenant, cần kiểm tra danh tính và ép điều kiện tenant ở phía server, thiết lập quyền Redis phù hợp, tránh cho client trực tiếp thao tác Search index ngoài phạm vi.
-- Thiết kế index theo tenant cũng phải cân đối số lượng index và chi phí metadata.
+- A tenant TAG in queries is an **application condition**, not a sufficient ACL data isolation mechanism if users can submit arbitrary queries.
+- For multi-tenant data, verify identity and enforce tenant conditions server-side, configure proper Redis permissions, and prevent clients from directly querying Search indexes outside their scope.
+- Per-tenant index designs must also balance index count against metadata overhead.
 
-## 13. Hiệu năng của từng kiểu trường
+## 13. Performance of Each Field Type
 
-Index tăng tốc một số lớp truy vấn nhưng **không miễn phí**. Lưu Search schema và dữ liệu phục vụ index tạo overhead ngoài Hash/JSON nguồn.
+Indexes accelerate certain query classes, yet they are **not free**. Storing Search schemas and index structures adds overhead beyond source Hashes/JSONs.
 
-| Kiểu trường | Chi phí/đặc tính nổi bật | Tối ưu thường gặp |
+| Field Type | Prominent Cost/Characteristics | Common Optimizations |
 | --- | --- | --- |
-| `TEXT` | Phân tích token, inverted index, scoring; từ phổ biến có posting list lớn | Chọn đúng field, hạn chế nội dung quá dài, đánh giá tokenizer |
-| `TAG` | Lưu các nhãn để tìm tập tài liệu khớp; nhãn quá phổ biến có độ chọn lọc thấp | Chuẩn hóa giá trị, lọc bằng tag chọn lọc, quản lý số tag |
-| `NUMERIC` | Index phục vụ range; thay đổi giá/tồn kho nhiều có chi phí cập nhật | Chỉ index field cần query, kiểm soát update rate |
-| `GEO` | Lưu cấu trúc không gian để lọc bán kính | Giới hạn radius, lọc bổ sung theo category/tenant |
-| `SORTABLE` | Lưu thêm dữ liệu cho sorting | Chỉ đặt trên trường cần sort thực tế |
+| `TEXT` | Tokenization, inverted index, scoring; common terms have large posting lists | Choose fields carefully, bound content length, evaluate tokenizers |
+| `TAG` | Stores labels to locate matching docs; overly common labels have low selectivity | Normalize values, filter with selective tags, limit tag counts |
+| `NUMERIC` | Range index; frequent price/stock updates incur update costs | Index only queried fields, manage update rates |
+| `GEO` | Stores spatial structures for radius filtering | Limit radius, add category/tenant filters |
+| `SORTABLE` | Stores extra sorting data | Enable only on fields actually sorted |
 
-Ví dụ `@category:{all}` có thể khớp gần như toàn bộ catalog; bản thân điều kiện TAG không tạo phép màu nếu kết quả quá lớn. Tương tự, query GEO với bán kính khổng lồ có thể gần tương đương quét tập tài liệu lớn.
+For example, `@category:{all}` might match nearly the entire catalog; a TAG filter works no magic if the result set is huge. Likewise, a GEO query with a massive radius can approach scanning a large portion of the dataset.
 
-### 13.1. Những điều cần đo khi benchmark
+### 13.1. What to Measure When Benchmarking
 
-1. **Thời gian tạo index** và mức tăng RAM trước/sau.
-2. **Tốc độ ingestion/update** bằng `HSET`/`JSON.SET` khi index đang hoạt động.
-3. Độ trễ `FT.SEARCH` p50/p95/p99 với query phổ biến và query worst-case.
-4. Số lượng kết quả và **byte trả về**; giới hạn `RETURN`/`NOCONTENT`/`LIMIT` giúp giảm băng thông.
-5. Sự khác nhau giữa query TEXT nhiều token, TAG chọn lọc và GEO radius lớn.
-6. Áp lực GC/JVM khi Java client phải deserialize hàng nghìn Hash.
-7. Độ trễ rebuild/khôi phục index khi restart, nâng cấp hoặc thay đổi schema.
+1. **Index creation time** and RAM delta before/after.
+2. **Ingestion/update throughput** via `HSET`/`JSON.SET` while the index is active.
+3. `FT.SEARCH` p50/p95/p99 latency for common and worst-case queries.
+4. Result counts and **returned bytes**; `RETURN`/`NOCONTENT`/`LIMIT` reduce bandwidth.
+5. Differences among multi-token TEXT queries, selective TAG queries, and large-radius GEO queries.
+6. JVM/GC pressure when Java clients deserialize thousands of Hashes.
+7. Index rebuild/recovery latency on restarts, upgrades, or schema changes.
 
-Lệnh chẩn đoán:
+Diagnostic commands:
 
 ```redis
 FT.INFO idx:lab:products
@@ -602,19 +602,19 @@ FT.SEARCH idx:lab:products "@category:{keyboard}" NOCONTENT LIMIT 0 10
 FT.SEARCH idx:lab:products "@price:[500000 1000000]" RETURN 2 title price LIMIT 0 10
 ```
 
-`FT.INFO` cung cấp thông tin về index và thống kê theo phiên bản. Một số môi trường có thêm lệnh profile/explain của Search; chỉ dùng chúng sau khi xác minh hỗ trợ và có kế hoạch giới hạn tải trên production.
+`FT.INFO` reports index metadata and version-specific statistics. Some environments offer Search profile/explain commands; use them only after verifying support and planning production load limits.
 
-### 13.2. Sắp xếp, phân trang và tính ổn định
+### 13.2. Sorting, Pagination, and Stability
 
-`LIMIT offset count` là **phân trang theo offset**. Khi các sản phẩm được cập nhật/xóa/thêm giữa hai request, kết quả có thể chuyển vị trí. Để xây API trang ổn định, cần xác định sắp xếp nhất quán, tie-break và xử lý thay đổi dữ liệu.
+`LIMIT offset count` is **offset pagination**. When products are updated, deleted, or added between two requests, results can shift positions. To build stable paginated APIs, define consistent sorting, tie-breakers, and handling for concurrent changes.
 
-Không mặc định `LIMIT 100000 10` có chi phí như `LIMIT 0 10`; phân trang sâu có thể phát sinh công việc lớn. Nếu yêu cầu duyệt nhiều tài liệu theo batch, cần đánh giá API cursor/search được phiên bản hỗ trợ và backpressure phía ứng dụng.
+Do not assume `LIMIT 100000 10` costs the same as `LIMIT 0 10`; deep pagination can incur heavy work. If batch-scanning many documents is required, evaluate version-supported cursor/search APIs and application-side backpressure.
 
-## 14. Java: xây query an toàn và gọi Search qua Redis client
+## 14. Java: Building Safe Queries and Calling Search via Redis Clients
 
-Với Java, các thư viện như Jedis, Lettuce hoặc Spring Data Redis có thể gửi lệnh Redis Search, nhưng **API Search cụ thể phụ thuộc phiên bản thư viện**. Không nên coi `opsForHash().get(...)` là tự động hỗ trợ `FT.SEARCH`: phương thức này chỉ đọc Hash theo key.
+In Java, libraries like Jedis, Lettuce, or Spring Data Redis can issue Redis Search commands, yet **specific Search APIs depend on library version**. Do not assume `opsForHash().get(...)` supports `FT.SEARCH`: that method only reads a Hash by key.
 
-Ví dụ dưới đây dùng `StringRedisTemplate` gọi **lệnh thô** thông qua `RedisCallback`, minh họa cách giới hạn query và không nhận chuỗi Search bất kỳ từ request HTTP:
+The example below uses `StringRedisTemplate` to send a **raw command** via `RedisCallback`, illustrating query constraints and never accepting arbitrary Search strings from HTTP requests:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -633,8 +633,8 @@ public final class ProductSearchGateway {
         return value.getBytes(StandardCharsets.UTF_8);
     }
 
-    // Demo: chỉ lọc danh mục cố định và giá được validate từ ứng dụng.
-    // Trả Object vì kiểu reply thô phụ thuộc Redis client/RESP.
+    // Demo: filters fixed category and application-validated price only.
+    // Returns Object because raw reply shape depends on Redis client/RESP.
     public Object searchKeyboards(long minPrice, long maxPrice) {
         if (minPrice < 0 || maxPrice < minPrice || maxPrice > 50_000_000L) {
             throw new IllegalArgumentException("Invalid price range");
@@ -657,19 +657,19 @@ public final class ProductSearchGateway {
 }
 ```
 
-Đoạn mã trên thể hiện:
+This snippet demonstrates:
 
-- Điều kiện TAG `keyboard` cố định, tránh nhận biểu thức tìm kiếm từ người dùng mà không escape.
-- Cận số là kiểu `long` đã validate, không phải chuỗi được ghép tùy ý vào query.
-- `RETURN 2` và `LIMIT 0 20` giúp giảm payload và bảo vệ tài nguyên.
-- Lời gọi raw `execute("FT.SEARCH", ...)` cần server hỗ trợ Search và client cho phép gửi lệnh này.
-- Kết quả `Object` **chưa được parse** thành domain model; với RESP2/RESP3 hoặc thư viện khác nhau, cấu trúc phản hồi có thể là danh sách/mảng dạng byte hoặc đối tượng riêng. Production nên dùng API Search typed của client phù hợp hoặc viết decoder có kiểm thử theo phiên bản.
+- Fixed TAG predicate `keyboard`, avoiding unescaped user search expressions.
+- Numeric bounds are validated `long` values, not arbitrary strings concatenated into the query.
+- `RETURN 2` and `LIMIT 0 20` reduce payload size and protect resources.
+- Calling raw `execute("FT.SEARCH", ...)` requires server Search support and client permission to execute the command.
+- The `Object` result is **not yet parsed** into a domain model; depending on RESP2/RESP3 or library, the response structure may be byte-array lists or custom objects. Production code should use a typed Search API from an appropriate client or write a version-tested decoder.
 
-**Không trả trực tiếp kết quả raw từ gateway ra API công khai.** Cần xác minh kiểu dữ liệu, chuẩn hóa output, phân trang, quyền tenant, timeout và xử lý các trường hợp Search chưa sẵn sàng.
+**Never return raw gateway results directly on public APIs.** Validate data types, normalize output, paginate, enforce tenant permissions, apply timeouts, and handle Search-unavailable cases.
 
-### 14.1. Lọc TAG từ input người dùng
+### 14.1. Filtering TAG from User Input
 
-Nếu API cho phép `category` biến thiên, nên ưu tiên map tới giá trị whitelist:
+If an API allows varying `category`, prefer mapping to whitelisted values:
 
 ```java
 public static String categoryPredicate(String category) {
@@ -682,9 +682,9 @@ public static String categoryPredicate(String category) {
 }
 ```
 
-Ví dụ `switch` expression cần Java phiên bản hỗ trợ cú pháp tương ứng. Nếu sản phẩm cho phép nhãn tự do, cần một hàm escape/tag-query builder **được kiểm thử** thay vì chỉ thay `" "` bằng `"\ "` theo kiểu thủ công; những ký tự đặc biệt khác vẫn có thể làm thay đổi ngữ nghĩa truy vấn.
+The `switch` expression example requires a Java version supporting that syntax. If the product allows free-form labels, use a **tested** escape/tag-query builder rather than manually replacing `" "` with `"\ "`; other special characters can still alter query semantics.
 
-### 14.2. GEO và validation Java
+### 14.2. GEO and Java Validation
 
 ```java
 public static String geoPredicate(
@@ -706,65 +706,65 @@ public static String geoPredicate(
 }
 ```
 
-`Locale.ROOT` giúp chuỗi số dùng dấu chấm thập phân bất kể locale JVM. Giới hạn vĩ độ trong ví dụ là **chính sách thận trọng của ứng dụng**; biên hợp lệ cụ thể của engine cần đối chiếu tài liệu của phiên bản triển khai. Bán kính được giới hạn để tránh query vô tình quét vùng quá rộng.
+`Locale.ROOT` ensures numeric strings use decimal dots regardless of JVM locale. The latitude bounds in this example reflect **conservative application policy**; exact engine-supported bounds must be checked in documentation for your deployed version. The radius is capped to prevent queries from inadvertently scanning overly wide areas.
 
-## 15. Bảo mật, quyền truy cập và dữ liệu cá nhân
+## 15. Security, Access Control, and Personal Data
 
-Redis Search có thể trả thông tin từ nhiều key qua một query. Vì thế cần đánh giá quyền truy cập khác với API `GET key` đơn thuần:
+Redis Search can return information from many keys in a single query. Therefore access control must be evaluated differently from simple `GET key` APIs:
 
-- **Không cho phép query injection:** escape user input, allowlist field, giới hạn cú pháp nâng cao hoặc chỉ cung cấp bộ lọc cấu trúc do backend sinh.
-- **Tenant isolation:** không tin tưởng `tenantId` do client gửi; lấy tenant từ danh tính đã xác thực và áp đặt trên namespace/index/query.
-- **Data minimization:** dùng `RETURN` để chỉ đưa những thuộc tính cần thiết ra API, không trả field có token, dữ liệu bí mật hoặc thông tin định vị chi tiết khi không được phép.
-- **Location privacy:** điểm GEO có thể là vị trí con người, thiết bị hoặc cơ sở vật chất nhạy cảm; phải có mục đích rõ ràng, retention và quyền truy cập phù hợp.
-- **ACL/network:** cấp quyền Redis Search phù hợp cho service và hạn chế truy cập trực tiếp tới Redis.
-- **Resource abuse:** cap `LIMIT`, số điều kiện OR, độ dài từ khóa, bán kính GEO và tần suất truy vấn để tránh khai thác tài nguyên.
+- **Prevent query injection:** escape user input, whitelist fields, restrict advanced syntax, or expose only backend-constructed structured filters.
+- **Tenant isolation:** never trust a client-supplied `tenantId`; derive tenant from authenticated identity and enforce it across namespace/index/query.
+- **Data minimization:** use `RETURN` to expose only necessary API attributes, never returning tokens, secrets, or precise location details when unauthorized.
+- **Location privacy:** GEO points can represent human, device, or sensitive facility locations; enforce clear purpose, retention, and access controls.
+- **ACL/network:** grant appropriate Redis Search permissions to the service and restrict direct Redis access.
+- **Resource abuse:** cap `LIMIT`, OR clause count, keyword length, GEO radius, and query frequency to prevent resource exhaustion.
 
-Với ứng dụng yêu cầu bảo mật cao, Redis Search index là **công cụ tìm kiếm**, không thay thế hệ thống authorization và audit của nguồn dữ liệu chính.
+For high-security applications, a Redis Search index is a **search tool**, not a replacement for authorization and auditing in the primary data store.
 
-## 16. Lỗi thường gặp và quy trình chẩn đoán
+## 16. Common Errors and Diagnostic Workflow
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra hoặc sửa |
+| Symptom | Possible Cause | How to Check or Fix |
 | --- | --- | --- |
-| `ERR unknown command FT.CREATE` | Redis chưa có Search capability | Kiểm tra bản phân phối/phiên bản và lệnh hỗ trợ |
-| `FT.SEARCH` báo index không tồn tại | Sai tên index, chưa tạo hoặc index đã bị xóa | `FT.INFO` với đúng tên; xem bootstrap index |
-| Hash có dữ liệu nhưng Search không tìm ra | Key không khớp `PREFIX`; field không nằm trong schema; index chưa xong | `TYPE`, `HGETALL`, `FT.INFO`, kiểm tra field |
-| `@category:keyboard` không cho kết quả như mong muốn | Dùng cú pháp TEXT cho TAG | Dùng `@category:{keyboard}` |
-| Tìm mã SKU qua TEXT cho kết quả lạ | Tokenizer/normalization | Dùng TAG để so khớp nhãn, kiểm tra escaping |
-| Lọc giá sai | String chứa dấu chấm hàng nghìn hoặc sai đơn vị | Lưu số hợp lệ, chuẩn hóa VND/đơn vị |
-| `SORTBY price` lỗi hoặc không đúng | Schema không có `SORTABLE` hoặc field dữ liệu không hợp lệ | Kiểm tra lại schema/index và giá |
-| GEO không thấy điểm gần đó | Nhầm latitude/longitude; sai đơn vị; tọa độ thiếu | Xác minh `"lon,lat"` và cú pháp bán kính |
-| TAG có khoảng trắng không khớp | Chưa escape hoặc khác dialect | Chuẩn hóa tag, dùng query builder/escape đúng |
-| Query chậm khi nhiều điều kiện | Điều kiện quá rộng, result lớn, index lớn, sort/paging sâu | Giới hạn query, profile/benchmark, giảm payload |
-| Search thấy dữ liệu cũ | Backfill/indexing chưa xong, cache stale, độ trễ cập nhật | Xem tình trạng index, dữ liệu nguồn, cache và phiên bản |
-| Dùng GEO filter rồi tưởng đã sort theo khoảng cách | GEO trong query chỉ lọc bán kính | Tính/sort khoảng cách bằng cơ chế bổ sung |
-| `FT.DROPINDEX ... DD` gây mất dữ liệu | Dùng tùy chọn xóa cả document | Chỉ dùng thao tác destructive trên tài nguyên được phép |
+| `ERR unknown command FT.CREATE` | Redis lacks Search capability | Check distribution/version and supported commands |
+| `FT.SEARCH` reports index does not exist | Wrong index name, not created, or deleted | `FT.INFO` with exact name; check index bootstrap |
+| Hash has data but Search finds nothing | Key misses `PREFIX`; field missing from schema; indexing incomplete | `TYPE`, `HGETALL`, `FT.INFO`, check fields |
+| `@category:keyboard` fails to behave as expected | Using TEXT syntax for TAG | Use `@category:{keyboard}` |
+| Searching SKU via TEXT gives odd results | Tokenizer/normalization | Use TAG for label matching, check escaping |
+| Price filter behaves wrongly | String with thousands dots or wrong unit | Store valid numbers, standardize VND/unit |
+| `SORTBY price` errors or sorts wrongly | Schema lacks `SORTABLE` or invalid field data | Re-check schema/index and prices |
+| GEO misses nearby points | Swapped latitude/longitude; wrong unit; missing coords | Verify `"lon,lat"` and radius syntax |
+| TAG with spaces fails to match | Unescaped or dialect mismatch | Normalize tags, use proper query builder/escaping |
+| Multi-condition query is slow | Overly broad conditions, large results, large index, deep sort/paging | Bound queries, profile/benchmark, reduce payload |
+| Search returns stale data | Backfill/indexing incomplete, stale cache, update lag | Inspect index status, source data, cache, and version |
+| Using GEO filter expecting distance sort | GEO in queries only filters radius | Compute/sort distances via an additional mechanism |
+| `FT.DROPINDEX ... DD` causes data loss | Used option that deletes source documents | Run destructive operations only on authorized resources |
 
-### 16.1. Quy trình xử lý một query không có kết quả
+### 16.1. Troubleshooting a Query Returning Zero Results
 
-1. Xác nhận server **có** `FT.CREATE`/`FT.SEARCH`.
-2. Kiểm tra `FT.INFO idx:lab:products` có index đang tồn tại và đúng schema không.
-3. Đọc một Hash nguồn bằng `TYPE`/`HGETALL`; đối chiếu chính xác tên field và giá trị.
-4. Tạm tìm một điều kiện đơn giản như `@category:{keyboard}`, rồi thêm `NUMERIC` và `GEO` từng bước.
-5. Xác minh dữ liệu nằm trong tiền tố `PREFIX` và index không bỏ qua key cần tìm.
-6. Kiểm tra `DIALECT`, escaping, dấu tiếng Việt, tọa độ và đơn vị giá.
-7. Nếu kết quả khác kỳ vọng sau cập nhật, chờ/kiểm tra trạng thái indexing hoặc tác động của cache trước khi kết luận lỗi engine.
+1. Confirm the server **has** `FT.CREATE`/`FT.SEARCH`.
+2. Check `FT.INFO idx:lab:products` to see if the index exists with the right schema.
+3. Read a source Hash via `TYPE`/`HGETALL`; verify exact field names and values.
+4. Test a single simple predicate like `@category:{keyboard}`, then add `NUMERIC` and `GEO` step by step.
+5. Verify data falls under `PREFIX` and the index is not skipping the target key.
+6. Check `DIALECT`, escaping, Vietnamese diacritics, coordinates, and price units.
+7. If results differ from expectations after an update, check/wait on indexing state or cache effects before blaming engine bugs.
 
-## 17. Lab có thể chạy theo từng bước
+## 17. Step-by-Step Runnable Lab
 
-Chạy trên Redis **thử nghiệm có Search**, dùng namespace `lab:search:product:` và index `idx:lab:products`. Không chạy lệnh dọn dữ liệu trên production.
+Run on a **Search-enabled test Redis** using namespace `lab:search:product:` and index `idx:lab:products`. Never run cleanup commands on production.
 
-### Bài A — Tạo index và tài liệu
+### Exercise A — Creating Index and Documents
 
-Thực hiện lại mục 2.1 và 2.2 trên môi trường lab sạch, sau đó:
+Repeat Sections 2.1 and 2.2 in a clean lab environment, then run:
 
 ```redis
 FT.INFO idx:lab:products
 FT.SEARCH idx:lab:products "*" LIMIT 0 10
 ```
 
-Kiểm tra được bốn tài liệu và các field được index đúng. Nếu danh sách thiếu, kiểm tra `PREFIX` và việc xây index ban đầu.
+Verify four documents and properly indexed fields. If any are missing, inspect `PREFIX` and initial index construction.
 
-### Bài B — So sánh TEXT và TAG
+### Exercise B — Comparing TEXT and TAG
 
 ```redis
 FT.SEARCH idx:lab:products "@title:phim" NOCONTENT
@@ -772,35 +772,35 @@ FT.SEARCH idx:lab:products "@category:{keyboard}" NOCONTENT
 FT.SEARCH idx:lab:products "@category:{gaming}" NOCONTENT
 ```
 
-Giải thích vì sao `@title:phim` dùng TEXT token, còn `@category:{gaming}` dùng TAG membership; so sánh tập key trả về, không suy từ thứ tự hiển thị.
+Explain why `@title:phim` uses TEXT tokens whereas `@category:{gaming}` uses TAG membership; compare returned key sets without relying on display order.
 
-### Bài C — Lọc NUMERIC và sắp xếp
+### Exercise C — NUMERIC Filtering and Sorting
 
 ```redis
 FT.SEARCH idx:lab:products "@price:[500000 1000000]" RETURN 2 title price SORTBY price ASC LIMIT 0 10
 FT.SEARCH idx:lab:products "@stock:[10 30]" NOCONTENT LIMIT 0 10
 ```
 
-Dự đoán truy vấn đầu trả 1002 rồi 1003; truy vấn thứ hai khớp 1001, 1002, 1003 (thứ tự có thể thay đổi vì không có `SORTBY`).
+Predict that the first query returns 1002 then 1003; the second matches 1001, 1002, 1003 (order may vary without `SORTBY`).
 
-### Bài D — Tìm trong bán kính GEO
+### Exercise D — GEO Radius Search
 
 ```redis
 FT.SEARCH idx:lab:products "@location:[106.7009 10.7769 5 km]" RETURN 2 title location LIMIT 0 10
 FT.SEARCH idx:lab:products "@category:{keyboard} @location:[106.7009 10.7769 5 km]" RETURN 2 title location LIMIT 0 10
 ```
 
-Đối chiếu sự khác nhau giữa “mọi sản phẩm gần vị trí” và “sản phẩm keyboard gần vị trí”. Hãy giải thích vì sao kết quả GEO chưa tự sắp theo khoảng cách.
+Compare "any product near the location" versus "keyboard products near the location." Explain why GEO results are not automatically sorted by distance.
 
-### Bài E — Kết hợp đủ bốn kiểu
+### Exercise E — Combining All Four Types
 
 ```redis
 FT.SEARCH idx:lab:products "@title:(ban phim) @category:{keyboard} @price:[500000 1500000] @location:[106.7009 10.7769 5 km]" SORTBY price ASC LIMIT 0 10 DIALECT 2
 ```
 
-Hãy dự đoán số tài liệu khớp dựa trên dữ liệu mẫu. Thử thu hẹp khoảng giá xuống `[1000000 1500000]`; tài liệu nào còn và vì sao?
+Predict the count of matching documents from the sample data. Try narrowing the price range to `[1000000 1500000]`; which document remains and why?
 
-### Bài F — Cập nhật và quan sát index
+### Exercise F — Updating and Observing the Index
 
 ```redis
 HSET lab:search:product:1001 category "keyboard,office" price 990000
@@ -808,31 +808,31 @@ FT.SEARCH idx:lab:products "@category:{gaming}" NOCONTENT LIMIT 0 10
 FT.SEARCH idx:lab:products "@price:[900000 1000000]" RETURN 2 title price
 ```
 
-Lúc này 1001 không còn tag `gaming` và có giá 990.000; nếu kết quả không tương ứng, kiểm tra dữ liệu gốc, schema và trạng thái cập nhật index.
+At this point 1001 no longer has the `gaming` tag and has price 990,000; if results do not reflect this, check source data, schema, and index update state.
 
-### Bài G — An toàn khi dọn tài nguyên lab
+### Exercise G — Safe Lab Resource Cleanup
 
-Khi kết thúc lab, có thể xóa **chỉ mục riêng của lab** bằng `FT.DROPINDEX idx:lab:products` trên môi trường được phép. **Không dùng `DD`** nếu không có chủ đích xóa tài liệu nguồn. Chỉ xóa các Hash có tiền tố lab đã tự tạo và đã xác minh quyền sở hữu; tránh dùng mẫu xóa rộng trên instance dùng chung.
+When finishing the lab, delete **only the lab's dedicated index** via `FT.DROPINDEX idx:lab:products` on an authorized environment. **Do not use `DD`** unless deleting source documents is intended. Delete only the lab-prefixed Hashes you created and own; avoid broad delete patterns on shared instances.
 
-## 18. Câu hỏi tự kiểm tra và tình huống thiết kế
+## 18. Self-Check Questions and Design Scenarios
 
-1. Vì sao một Redis Hash có thể chứa `price="1250000"` nhưng schema Search lại khai báo `price NUMERIC`?
-2. `TEXT` và `TAG` khác nhau thế nào khi tìm tên sản phẩm và khi lọc danh mục?
-3. Nếu `category="keyboard,gaming"` với separator dấu phẩy, `@category:{gaming}` có khớp hay không? Vì sao?
-4. Tại sao một từ có dấu gạch ngang hoặc khoảng trắng phải được xử lý cẩn thận trong cú pháp TAG?
-5. `@price:[500000 1000000]` gồm những biên nào? Muốn chỉ nhận giá **lớn hơn** 500.000 thì viết biểu thức ra sao?
-6. Một ứng dụng lưu giá theo VND nhưng một producer khác dùng đơn vị nghìn VND. Kết quả truy vấn NUMERIC sai thế nào và nên chuẩn hóa ở đâu?
-7. Cặp `106.7009,10.7769` trong field GEO mang thứ tự gì? Nếu đảo thành `10.7769,106.7009` thì rủi ro gì?
-8. GEO radius filter có tự trả sản phẩm gần nhất trước không? Muốn định vị thời gian giao hàng thực tế thì cần thêm dữ liệu/cơ chế nào?
-9. `SORTABLE` khác `WEIGHT` ở đâu? Tại sao không nên thêm SORTABLE cho mọi field?
-10. Một truy vấn có TEXT, TAG, NUMERIC và GEO. Hãy viết `FT.SEARCH` để tìm keyboard có title “ban phim”, giá 500.000–1.500.000 trong bán kính 5 km quanh một tọa độ.
-11. Vì sao `FT.SEARCH idx "*"` là công cụ debug thuận tiện trên lab nhưng có thể không phù hợp với API production?
-12. Trong Redis Cluster, thiết kế Search index và query routing phụ thuộc những yếu tố nào? Tại sao không nên tự cho rằng mọi lệnh FT.* tuân theo cùng quy tắc với core Redis đa-key?
-13. Nếu dùng JSON thay Hash, bạn sẽ ánh xạ `$.tags[*]` thành `TAG` như thế nào và vì sao cần phân biệt chuỗi dấu phẩy với JSON array?
-14. Một field `title` có nội dung tiếng Việt có dấu. Những bài kiểm tra tokenizer, stemming và normalization nào cần làm trước khi vận hành tìm kiếm toàn văn?
-15. Khi người dùng thay đổi category của sản phẩm nhưng trang Search vẫn trả kết quả cũ, bạn kiểm tra những lớp nào theo thứ tự?
-16. Hãy thiết kế một Search API nhiều tenant: index/prefix, field tenant, allowlist, giới hạn query, quyền truy cập và thông tin nhạy cảm được phép trả.
-17. Nếu kết quả có hàng trăm nghìn tài liệu, bạn sẽ giới hạn payload và xử lý phân trang/streaming như thế nào mà không tải hết vào Java?
-18. Một sản phẩm có tọa độ rỗng, giá sai định dạng và category hợp lệ. Những điều kiện nào vẫn có thể khớp và những điều kiện nào không nên kỳ vọng khớp?
+1. Why can a Redis Hash hold `price="1250000"` while the Search schema declares `price NUMERIC`?
+2. How do `TEXT` and `TAG` differ when searching product names versus filtering categories?
+3. If `category="keyboard,gaming"` with a comma separator, does `@category:{gaming}` match? Why?
+4. Why must a word containing hyphens or spaces be handled carefully in TAG syntax?
+5. Which bounds are included in `@price:[500000 1000000]`? How do you write an expression accepting only prices **strictly greater than** 500,000?
+6. One application stores prices in VND while another producer uses thousands of VND. How do NUMERIC query results break, and where should normalization happen?
+7. What order does the pair `106.7009,10.7769` in a GEO field follow? What is the risk of swapping it to `10.7769,106.7009`?
+8. Does a GEO radius filter automatically return the nearest product first? What extra data/mechanisms are needed to estimate real delivery time?
+9. How does `SORTABLE` differ from `WEIGHT`? Why shouldn't SORTABLE be added to every field?
+10. A query combines TEXT, TAG, NUMERIC, and GEO. Write an `FT.SEARCH` query finding keyboards with title "ban phim", price 500,000–1,500,000 within 5 km around a coordinate.
+11. Why is `FT.SEARCH idx "*"` convenient for lab debugging yet unsuitable for production APIs?
+12. In Redis Cluster, what factors govern Search index design and query routing? Why shouldn't all `FT.*` commands be assumed to follow the same rules as core multi-key Redis commands?
+13. If using JSON instead of Hash, how would you map `$.tags[*]` to `TAG` and why must comma-separated strings be distinguished from JSON arrays?
+14. A `title` field contains accented Vietnamese text. What tokenizer, stemming, and normalization checks are needed before running full-text search in production?
+15. When a user changes a product's category yet the Search page still shows old results, which layers do you inspect in order?
+16. Design a multi-tenant Search API: index/prefix, tenant field, allowlists, query limits, access permissions, and permitted returned attributes.
+17. If results span hundreds of thousands of documents, how would you limit payloads and handle pagination/streaming without loading everything into Java?
+18. A product has empty coordinates, a malformed price, and a valid category. Which conditions can still match and which should not be expected to match?
 
-**Ghi nhớ:** `TEXT` dùng cho **tìm kiếm từ/cụm từ** và có thể chịu tác động của tokenizer/stemming; `TAG` phục vụ **lọc danh mục/nhãn**; `NUMERIC` phục vụ **so sánh số và khoảng giá trị**; `GEO` phục vụ **lọc điểm theo vị trí và bán kính**. Tất cả đều là **kiểu trường trong schema Redis Search**, không phải kiểu của Redis key gốc. Hãy tạo index có chủ đích trên HASH/JSON, chuẩn hóa đơn vị và tọa độ, escape query, giới hạn kết quả và giám sát chi phí lập chỉ mục. Với Java production, tách rõ logic tìm kiếm, nguồn dữ liệu nghiệp vụ, quyền tenant và giới hạn Redis Search thay vì coi `FT.SEARCH` là một `GET` theo key.
+**Takeaway:** `TEXT` is for **word/phrase search** and can be affected by tokenizers/stemming; `TAG` is for **category/label filtering**; `NUMERIC` is for **numeric comparisons and ranges**; `GEO` is for **location and radius filtering**. All four are **field types inside a Redis Search schema**, not native Redis key types. Create indexes deliberately on HASH/JSON, standardize units and coordinates, escape queries, bound results, and monitor indexing costs. In production Java applications, keep search logic, authoritative business data, tenant permissions, and Redis Search limits cleanly separated rather than treating `FT.SEARCH` like a key-based `GET`.

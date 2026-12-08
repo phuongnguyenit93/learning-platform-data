@@ -1,89 +1,89 @@
-# Xây dịch vụ quản lý tệp bằng OSS và URL có thời hạn trên Alibaba Cloud
+# Building a File Management Service with OSS and Expiring URLs on Alibaba Cloud
 
-## 1. Bài toán capstone và sản phẩm cần xây
+## 1. Capstone Problem Statement and Deliverables
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học tìm hiểu cách thiết kế và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, RAM, VPC, ECS, OSS, RDS đến container, serverless, giám sát, bảo mật và chi phí. Bài thuộc chương **Dự án thực hành tổng hợp** này kết hợp các kiến thức đó để xây dựng **dịch vụ quản lý tệp bằng Object Storage Service (OSS) và URL có thời hạn**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners study how to design and operate applications on Alibaba Cloud, from accounts, RAM, VPC, ECS, OSS, and RDS to containers, serverless, monitoring, security, and costs. This lesson in the **Capstone Projects** chapter combines that knowledge to build **a file management service using Object Storage Service (OSS) and expiring URLs**.
 
-Một ứng dụng thương mại điện tử cần cho khách hàng, nhân viên upload ảnh, hóa đơn và hợp đồng; xem danh sách tệp, tải về và xóa tệp thuộc quyền sở hữu của họ. Các tệp phải private, không cấp AccessKey dài hạn cho trình duyệt, không đẩy mọi byte qua API Spring Boot, có quy trình kiểm tra dữ liệu trước khi công bố.
+An e-commerce application needs to let customers and employees upload images, invoices, and contracts, view file lists, download files, and delete files they own. Files must remain private, without issuing long-lived AccessKeys to browsers, without routing every byte through the Spring Boot API, and with a data inspection workflow before publication.
 
-**Yêu cầu chức năng:**
+**Functional requirements:**
 
-1. Người dùng đăng nhập và chỉ thao tác với tệp thuộc tenant/owner hoặc ACL được cấp.
-2. Frontend xin một **presigned PUT URL** ngắn hạn từ backend Spring Boot.
-3. Frontend dùng HTTP PUT gửi file bytes trực tiếp tới **OSS staging**.
-4. Backend kiểm tra object tồn tại, kích thước, định dạng và trạng thái quét nội dung.
-5. Tệp hợp lệ được chuyển sang vùng **OSS final private**, metadata chuyển READY.
-6. Frontend xin **presigned GET URL** ngắn hạn để tải file có quyền truy cập.
-7. Hỗ trợ xem danh sách, trạng thái xử lý, xóa logic và cleanup vật lý theo retention.
-8. Có logging, metrics, cảnh báo, dự toán chi phí và test cho lỗi/khai thác thường gặp.
+1. Users authenticate and interact only with files belonging to their tenant/owner or granted ACL.
+2. The frontend requests a short-lived **presigned PUT URL** from the Spring Boot backend.
+3. The frontend uses HTTP PUT to send file bytes directly to **OSS staging**.
+4. The backend verifies object existence, size, format, and content scan status.
+5. Valid files are promoted to the **OSS final private** area, and metadata transitions to READY.
+6. The frontend requests a short-lived **presigned GET URL** to download authorized files.
+7. Support listing, processing status checks, logical deletion, and physical cleanup per retention rules.
+8. Include logging, metrics, alerts, cost estimates, and tests for common failures and abuse cases.
 
-**Phạm vi:** sử dụng Java/Spring Boot, một metadata database (RDS MySQL/PostgreSQL), OSS trong một region và những file nhỏ, ví dụ tối đa **20 MiB do ứng dụng quy định**. Không dùng dữ liệu thật nhạy cảm trong lab. Tệp lớn cần multipart/STS như phần mở rộng.
+**Scope:** uses Java/Spring Boot, a metadata database (RDS MySQL/PostgreSQL), OSS in a single region, and small files—for example, a maximum of **20 MiB enforced by the application**. Do not use real sensitive data in the lab. Large files requiring multipart/STS are covered as an extension.
 
-### 1.1. Bộ sản phẩm bàn giao
+### 1.1. Deliverables
 
-| Hạng mục | Kết quả |
+| Item | Result |
 | --- | --- |
 | File API | Upload intent, complete, list, detail, download URL, delete |
-| OSS | Bucket private, Signature V4, staging/final |
-| Database | Metadata, owner, tenant, state machine và lifecycle |
-| Auth | Xác thực và kiểm tra quyền trước mỗi URL |
-| Validator | HEAD size, content validation, malware scan/quarantine |
+| OSS | Private buckets, Signature V4, staging/final |
+| Database | Metadata, owner, tenant, state machine, and lifecycle |
+| Auth | Authentication and authorization check before every URL |
+| Validator | HEAD size check, content validation, malware scan/quarantine |
 | Operations | Audit, metrics, alerts, cleanup, runbook |
 | Tests | Unit, integration, expiry, replay, cross-tenant, failure cases |
-| Delivery | IaC, CI/CD, hướng dẫn vận hành, cost estimate và rubric |
+| Delivery | IaC, CI/CD, operations guide, cost estimate, and rubric |
 
-## 2. Vì sao dùng URL có thời hạn?
+## 2. Why Use Expiring URLs?
 
-### 2.1. Hai cách upload
+### 2.1. Two Upload Approaches
 
 ~~~text
-Cách 1: Browser --file bytes--> Spring Boot --file bytes--> OSS
-Cách 2: Browser --xin PUT URL--> Spring Boot
-        Browser <--URL ngắn hạn-- Spring Boot
-        Browser ------raw bytes------> OSS
-        Browser --complete/verify--> Spring Boot --HEAD--> OSS
+Approach 1: Browser --file bytes--> Spring Boot --file bytes--> OSS
+Approach 2: Browser --request PUT URL--> Spring Boot
+            Browser <--short-lived URL-- Spring Boot
+            Browser ------raw bytes------> OSS
+            Browser --complete/verify--> Spring Boot --HEAD--> OSS
 ~~~
 
-Cách 1 khiến JVM chịu streaming, bộ nhớ, temporary storage, request body size và băng thông. Cách 2 để backend chỉ quyết định **quyền, key, trạng thái**; file bytes trực tiếp tới OSS. Với download cũng tương tự: backend cấp URL GET, dữ liệu không cần chạy qua app server.
+Approach 1 forces the JVM to handle streaming, memory, temporary storage, request body sizes, and bandwidth. Approach 2 lets the backend decide only **permissions, keys, and state**, while file bytes go directly to OSS. The same applies to downloads: the backend issues a GET URL so data does not have to pass through the app server.
 
-### 2.2. Presigned URL là một capability tạm thời
+### 2.2. A Presigned URL Is a Temporary Capability
 
-Một presigned URL chứa chữ ký gắn với HTTP method, bucket, object key, thời hạn và các thành phần request được ký. Người giữ URL có thể thực hiện thao tác tương ứng trước khi hết hạn mà không biết AccessKey Secret.
+A presigned URL contains a signature bound to an HTTP method, bucket, object key, expiration time, and signed request components. Anyone holding the URL can perform the corresponding operation before it expires without knowing the AccessKey Secret.
 
-Điều quan trọng:
+Key points:
 
-- **PUT và GET khác nhau**; ký PUT không mặc định cho phép GET.
-- URL **không mặc định dùng một lần**. Presigned PUT có thể được dùng lại và ghi đè staging object trong cửa sổ hợp lệ.
-- URL là **bearer capability**: ai có URL có thể sử dụng, nên không ghi nguyên URL vào logs, analytics hoặc chat.
-- Đổi metadata READY thành DELETED không tự khiến mọi URL GET đã cấp lập tức vô hiệu; cần TTL ngắn và chính sách thu hồi theo object/key/credential.
-- Nếu ký bằng **STS credentials**, hiệu lực thực tế không vượt thời hạn phiên STS, dù trường expiry của URL dài hơn.
-- Tính chữ ký URL có thể thực hiện cục bộ; khi request PUT/GET thật, OSS kiểm tra quyền RAM của principal dùng ký.
+- **PUT and GET are distinct**; signing a PUT does not implicitly allow GET.
+- URLs are **not single-use by default**. A presigned PUT can be reused to overwrite the staging object within its validity window.
+- A URL is a **bearer capability**: anyone possessing it can use it, so never log raw URLs into logs, analytics, or chat.
+- Changing metadata from READY to DELETED does not immediately invalidate all previously issued GET URLs; short TTLs and object/key/credential revocation policies are required.
+- When signing with **STS credentials**, effective validity cannot exceed the STS session lifetime, even if the URL's expiry field is longer.
+- URL signature computation happens locally; when the actual PUT/GET request arrives, OSS checks the RAM permissions of the signing principal.
 
-Tài liệu OSS năm 2026 mô tả **Signature V4**, URL do OSS SDK ký tối đa **7 ngày**. Trong lab dùng **PUT 5 phút**, **GET 60 giây** như chính sách minh họa. TTL ngắn giảm thiểu rủi ro rò rỉ nhưng không thay thế authorization.
+2026 OSS documentation describes **Signature V4**, with OSS SDK-signed URLs valid for up to **7 days**. In the lab, use **5 minutes for PUT** and **60 seconds for GET** as an illustrative policy. Short TTLs reduce leakage risk but do not replace authorization.
 
-### 2.3. Chọn phương thức ủy quyền upload
+### 2.3. Choosing an Upload Authorization Method
 
-| Phương thức | Client làm gì? | Phù hợp |
+| Method | What the Client Does | Best Suited For |
 | --- | --- | --- |
-| **Presigned PUT** | HTTP PUT với raw bytes | Tệp đơn giản, nhỏ |
-| **POST Policy/Form** | HTTP POST form theo policy ký | Muốn ràng buộc điều kiện như độ dài ngay tại OSS |
-| **STS temporary credentials** | Client OSS SDK ký request | Multipart/resumable upload, file lớn |
-| Upload qua backend | Multipart tới Spring Boot | Cần xử lý nội dung hoàn toàn trên server |
+| **Presigned PUT** | HTTP PUT with raw bytes | Simple, small files |
+| **POST Policy/Form** | HTTP POST form per signed policy | Enforcing conditions like length directly at OSS |
+| **STS temporary credentials** | Client OSS SDK signs requests | Multipart/resumable uploads, large files |
+| Upload via backend | Multipart to Spring Boot | Full server-side content processing required |
 
-**Presigned PUT không dùng FormData.** Với upload trình duyệt, phải gửi raw File/Blob trong body PUT. Presigned PUT không bảo đảm chặn mọi byte vượt quota tại bước ký; cần kiểm tra actual size sau upload và cô lập staging. Nếu bắt buộc ràng buộc **content-length-range** trước khi nhận file, cân nhắc POST Policy.
+**Presigned PUT does not use FormData.** For browser uploads, send the raw File/Blob in the PUT body. Presigned PUT does not guarantee blocking excess bytes at signing time; verify actual size after upload and isolate staging. If enforcing **content-length-range** before receiving bytes is mandatory, consider POST Policy.
 
-## 3. Kiến trúc tổng thể
+## 3. Overall Architecture
 
-### 3.1. Các thành phần và luồng
+### 3.1. Components and Flow
 
-- **Frontend**: authenticated web/mobile client, gọi File API, upload/download trực tiếp OSS.
-- **Spring Boot File API**: kiểm tra user, tenant, ACL, quota; cấp presigned URLs; quản lý metadata.
-- **RDS database**: lưu file record, owner, object key, status, timestamps và audit reference.
-- **OSS staging**: vùng private chỉ nhận file chờ duyệt.
-- **Validation worker**: xác minh HEAD, loại tệp, malware, checksum nếu yêu cầu; chuyển sang final.
-- **OSS final**: vùng private chứa object đã kiểm duyệt, cấp GET theo quyền.
-- **RAM/STS/KMS**: quyền OSS, danh tính ngắn hạn, mã hóa.
-- **CloudMonitor/SLS/ARMS** hoặc công cụ tương đương: giám sát và xử lý sự cố.
+- **Frontend**: authenticated web/mobile client calling the File API and uploading/downloading directly with OSS.
+- **Spring Boot File API**: checks user, tenant, ACL, and quota; issues presigned URLs; manages metadata.
+- **RDS database**: stores file records, owner, object keys, status, timestamps, and audit references.
+- **OSS staging**: private area accepting only pending files awaiting verification.
+- **Validation worker**: verifies HEAD, file type, malware, and checksum if required; promotes to final.
+- **OSS final**: private area holding vetted objects, serving authorized GET requests.
+- **RAM/STS/KMS**: OSS permissions, short-lived identities, encryption.
+- **CloudMonitor/SLS/ARMS** or equivalent tools: monitoring and incident troubleshooting.
 
 ~~~mermaid
 flowchart TB
@@ -103,24 +103,24 @@ flowchart TB
     W -.-> OBS
 ~~~
 
-### 3.2. Ranh giới tin cậy
+### 3.2. Trust Boundaries
 
-| Dữ liệu | Có tin trực tiếp? | Quy tắc |
+| Data | Trust Directly? | Rule |
 | --- | --- | --- |
-| Filename client gửi | Không | Chỉ lưu để hiển thị sau sanitize |
-| Declared MIME, size | Không | Chặn sớm, nhưng vẫn xác minh actual |
-| Object key do backend tạo | Có trong phạm vi ứng dụng | Không dùng key do client chọn |
-| Signed URL | Bí mật tạm thời | Không log/cache/share |
-| HEAD metadata OSS | Có cho sự tồn tại/size/headers | Không chứng minh nội dung sạch |
-| ETag | Không phải SHA-256 phổ quát | Không dựa vào ETag để xác nhận mọi kiểu upload |
-| User tenant/owner từ token | Theo kết quả xác thực server | Luôn áp dụng authz trong DB query |
-| Malware scan result | Theo scanner đã cấu hình | READY chỉ sau khi chính sách đạt |
+| Client-submitted filename | No | Store for display only after sanitization |
+| Declared MIME, size | No | Reject early, but always verify actual values |
+| Backend-generated object key | Yes within app scope | Never use client-chosen keys |
+| Signed URL | Temporary secret | Never log/cache/share |
+| OSS HEAD metadata | Yes for existence/size/headers | Does not prove clean content |
+| ETag | Not a universal SHA-256 | Do not rely on ETag to verify all upload types |
+| User tenant/owner from token | Per server auth result | Always enforce authz in DB queries |
+| Malware scan result | Per configured scanner | READY only after policy passes |
 
-OSS lưu nội dung, còn **metadata database là nguồn sự thật** về quyền truy cập và trạng thái xử lý. Không sử dụng object listing làm ACL. Browser chỉ được nhận **fileId và URL**, không có quyền chọn bucket/final object key tùy ý.
+OSS stores content, while the **metadata database is the source of truth** for access permissions and processing state. Never use object listing as an ACL. Browsers receive only **fileId and URL**, with no ability to pick arbitrary buckets or final object keys.
 
-### 3.3. Một bucket hay hai bucket?
+### 3.3. One Bucket or Two Buckets?
 
-Trong lab có thể dùng hai bucket private cùng region:
+In the lab, two private buckets in the same region can be used:
 
 ~~~text
 shop-staging-private/
@@ -130,34 +130,34 @@ shop-final-private/
     objects/<tenant-uuid>/<file-uuid>/<revision-uuid>
 ~~~
 
-Hai bucket giúp dễ tách IAM, cleanup và mã hóa; một bucket với hai prefix cũng có thể phù hợp lab nếu policy được cấu hình cẩn thận. **Không đưa filename, email, số điện thoại hoặc thông tin cá nhân vào object key**. Region của bucket đích phải tương thích với thao tác copy được dùng.
+Two buckets make IAM separation, cleanup, and encryption simpler; a single bucket with two prefixes can also suit a lab if policies are configured carefully. **Never put filenames, emails, phone numbers, or personal data into object keys**. The destination bucket's region must be compatible with the copy operation used.
 
-## 4. Cấu hình OSS và RAM trước khi viết code
+## 4. Configuring OSS and RAM Before Writing Code
 
-### 4.1. Cấu hình bucket
+### 4.1. Bucket Configuration
 
-1. Chọn region phù hợp latency, data residency, các dịch vụ phụ trợ và chi phí.
-2. Tạo bucket với **private ACL** và chặn public access theo khả năng hiện hành.
-3. Bật HTTPS; chọn server-side encryption hoặc KMS theo yêu cầu bảo mật.
-4. Cấu hình CORS đúng origin, HTTP methods và headers thực tế của browser.
-5. Cấu hình lifecycle cho staging dở, incomplete multipart và deleted records theo retention.
-6. Xem tác động của versioning, noncurrent objects, delete markers và chi phí.
-7. Bật metrics/access logs/audit theo quyền và chính sách được phê duyệt.
-8. Không bật public-read để giải quyết lỗi CORS hoặc AccessDenied.
+1. Choose a region matching latency, data residency, supporting services, and cost needs.
+2. Create buckets with **private ACL** and block public access as supported.
+3. Enable HTTPS; configure server-side encryption or KMS per security requirements.
+4. Configure CORS with the exact browser origin, HTTP methods, and headers actually needed.
+5. Configure lifecycle rules for abandoned staging objects, incomplete multiparts, and deleted records per retention policy.
+6. Assess the impact of versioning, noncurrent objects, delete markers, and costs.
+7. Enable metrics/access logs/auditing per approved permissions and policies.
+8. Never enable public-read to work around CORS or AccessDenied errors.
 
-### 4.2. RAM least privilege
+### 4.2. RAM Least Privilege
 
-Phân vai rõ:
+Separate roles clearly:
 
-| Vai trò | Phạm vi tối thiểu |
+| Role | Minimum Scope |
 | --- | --- |
-| API signer upload | oss:PutObject trên staging keys |
-| Validation worker | Đọc/HEAD staging, copy/ghi final, dọn staging theo workflow |
-| API signer download | oss:GetObject chỉ trên final keys |
-| Auditor | Quyền đọc cấu hình/log, không có quyền xóa |
-| Lifecycle operator | Xóa theo retention và scope được duyệt |
+| API upload signer | `oss:PutObject` on staging keys |
+| Validation worker | Read/HEAD staging, copy/write final, clean up staging per workflow |
+| API download signer | `oss:GetObject` on final keys only |
+| Auditor | Read permissions for configs/logs, no delete permissions |
+| Lifecycle operator | Delete per approved retention and scope |
 
-Ví dụ policy **cấu trúc minh họa** cho signer upload; phải kiểm tra cú pháp ARN và action theo tài liệu OSS/RAM trước khi cấp quyền:
+**Illustrative policy structure** for an upload signer; verify exact ARN syntax and actions against OSS/RAM documentation before granting permissions:
 
 ~~~json
 {
@@ -172,46 +172,46 @@ Ví dụ policy **cấu trúc minh họa** cho signer upload; phải kiểm tra 
 }
 ~~~
 
-Không cấp **oss:* trên mọi bucket**. Trên ECS ưu tiên RAM role của instance; trên ACK dùng workload identity/RAM role OIDC khi được hỗ trợ. Với tệp nhạy cảm, API/worker có thể cần identity riêng. Không hardcode root AccessKey hoặc đặt credentials trong frontend.
+Never grant **`oss:*` across all buckets**. On ECS prefer instance RAM roles; on ACK use workload identity/OIDC RAM roles where supported. For sensitive files, the API and worker may need separate identities. Never hardcode root AccessKeys or place credentials in the frontend.
 
-### 4.3. CORS cho browser
+### 4.3. CORS for Browsers
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| Origin | https://app.example.com |
-| Allowed Methods | PUT, GET, HEAD khi thực sự cần |
-| Allowed Headers | Content-Type và các x-oss-* hoặc Content-MD5 nếu sử dụng |
-| Expose Headers | ETag, x-oss-request-id |
-| Max-age | 600 giây |
+| Origin | `https://app.example.com` |
+| Allowed Methods | PUT, GET, HEAD only when genuinely needed |
+| Allowed Headers | `Content-Type` and `x-oss-*` or `Content-MD5` if used |
+| Expose Headers | `ETag`, `x-oss-request-id` |
+| Max-age | 600 seconds |
 
-Browser thường gửi preflight **OPTIONS** khi PUT cross-origin. OSS phải có CORS rule phù hợp. **CORS không phải authentication**: script ngoài browser vẫn sử dụng được URL ký sẵn nếu nó còn hiệu lực.
+Browsers typically send a preflight **OPTIONS** request for cross-origin PUTs. OSS must have a matching CORS rule. **CORS is not authentication**: scripts outside a browser can still use a signed URL while it remains valid.
 
-### 4.4. Region và endpoint
+### 4.4. Region and Endpoint
 
-Backend trên ECS/ACK trong cùng region có thể dùng endpoint private để thao tác OSS theo thiết kế. **URL ký sẵn trả cho browser** phải chứa endpoint mà browser thực sự truy cập được. Nếu ký URL theo private endpoint chỉ reachable trong VPC rồi gửi cho người dùng Internet, request có thể timeout. Signature V4 phải dùng đúng **region ID của bucket**; không đoán hostname bằng cách ghép chuỗi tùy tiện.
+Backend services on ECS/ACK in the same region can use internal/private endpoints for OSS operations as designed. **Presigned URLs returned to browsers** must use an endpoint the browser can actually reach. Signing a URL with a VPC-only private endpoint and sending it to Internet users will cause requests to time out. Signature V4 must use the bucket's exact **region ID**; never guess hostnames by arbitrary string concatenation.
 
-## 5. Thiết kế metadata và state machine
+## 5. Metadata and State Machine Design
 
 ### 5.1. FileRecord
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| id | UUID public, không phải OSS key |
-| tenant_id, owner_id | Ranh giới quyền |
-| original_filename | Tên hiển thị được chuẩn hóa |
-| declared_content_type | MIME do client báo |
-| detected_content_type | MIME xác minh khi scan |
-| expected_size_bytes | Declared size và quota reservation |
-| actual_size_bytes | Kích thước từ OSS HEAD |
-| staging_key, final_key | Key do backend sinh và quản lý |
-| upload_session_id | Xác định một phiên upload |
-| intent_expires_at | Hạn URL cấp cho client |
-| checksum_sha256 | Hash được xác thực nếu yêu cầu |
-| status | UPLOADING, PROCESSING, READY, QUARANTINED, FAILED, DELETED |
-| version | Optimistic locking/concurrency |
-| created_at, updated_at, deleted_at | Audit/lifecycle |
+| `id` | Public UUID, not the OSS key |
+| `tenant_id`, `owner_id` | Authorization boundary |
+| `original_filename` | Sanitized display name |
+| `declared_content_type` | Client-reported MIME |
+| `detected_content_type` | MIME verified during scan |
+| `expected_size_bytes` | Declared size and quota reservation |
+| `actual_size_bytes` | Size from OSS HEAD |
+| `staging_key`, `final_key` | Backend-generated and managed keys |
+| `upload_session_id` | Identifies a single upload session |
+| `intent_expires_at` | Expiration of the URL issued to client |
+| `checksum_sha256` | Verified hash if required |
+| `status` | `UPLOADING`, `PROCESSING`, `READY`, `QUARANTINED`, `FAILED`, `DELETED` |
+| `version` | Optimistic locking/concurrency |
+| `created_at`, `updated_at`, `deleted_at` | Audit/lifecycle |
 
-### 5.2. SQL schema minh họa (PostgreSQL)
+### 5.2. Illustrative SQL Schema (PostgreSQL)
 
 ~~~sql
 CREATE TABLE file_records (
@@ -247,9 +247,9 @@ CREATE INDEX idx_file_cleanup
   ON file_records(status, intent_expires_at);
 ~~~
 
-SQL cần migration, kiểu dữ liệu và constraints phù hợp database thực tế. Với RDS MySQL cần đổi cú pháp UUID/TIMESTAMPTZ. Mọi query phải có tenant/owner predicate hoặc ACL được phê duyệt, không chỉ dựa trên UUID khó đoán.
+SQL requires migrations, data types, and constraints tailored to your actual database. For RDS MySQL, adapt `UUID` and `TIMESTAMPTZ` syntax accordingly. Every query must include a tenant/owner predicate or approved ACL check rather than relying solely on hard-to-guess UUIDs.
 
-### 5.3. Vòng đời file
+### 5.3. File Lifecycle
 
 ~~~mermaid
 stateDiagram-v2
@@ -265,35 +265,35 @@ stateDiagram-v2
     DELETED --> [*]: retention cleanup
 ~~~
 
-Không phát URL GET cho UPLOADING, PROCESSING, QUARANTINED hoặc DELETED. Với lỗi worker tạm thời, giữ trạng thái PROCESSING có retry hữu hạn và audit; không đánh dấu FAILED khi chưa phân loại.
+Never issue a GET URL for `UPLOADING`, `PROCESSING`, `QUARANTINED`, or `DELETED`. On transient worker errors, keep the state in `PROCESSING` with bounded retries and auditing; do not mark `FAILED` until the error is classified.
 
-### 5.4. Các race conditions cần giải quyết
+### 5.4. Race Conditions to Resolve
 
-- Complete hai lần: chỉ một worker được claim bằng version/CAS.
-- Retry create-intent: dùng idempotency key để không sinh nhiều object vô ích.
-- PUT URL được dùng lại trước expiry: chỉ ảnh hưởng staging, không làm thay final.
-- DELETE trong lúc PROCESSING: worker kiểm tra state trước khi chuyển READY.
-- OSS copy thành công nhưng DB commit thất bại: reconciliation nhận diện orphan.
-- UPLOADING không bao giờ complete: cleanup sau expiry + grace period.
-- Cấp GET đồng thời với DELETE: phải hiểu URL đã cấp có thể còn hiệu lực.
+- Complete called twice: only one worker claims the job via version/CAS.
+- Retried create-intent: use an idempotency key to avoid generating stray objects.
+- PUT URL reused before expiry: affects only staging, cannot alter final.
+- DELETE during PROCESSING: worker checks state before transitioning to READY.
+- OSS copy succeeds but DB commit fails: reconciliation detects the orphan.
+- UPLOADING never completed: clean up after expiry plus a grace period.
+- GET issued concurrently with DELETE: recognize that an already-issued URL may remain valid until expiry.
 
-**OSS và RDS không cùng một ACID transaction**, nên cần state machine, idempotency, outbox/job, cleanup và kiểm thử recovery.
+**OSS and RDS do not share a single ACID transaction**, so a state machine, idempotency, outbox/jobs, cleanup, and recovery tests are required.
 
-## 6. REST API contract
+## 6. REST API Contract
 
 ### 6.1. Endpoints
 
-| Method | Endpoint | Chức năng |
+| Method | Endpoint | Function |
 | --- | --- | --- |
-| POST | /api/v1/files/upload-intents | Kiểm tra auth/quota, cấp PUT URL |
-| POST | /api/v1/files/{id}/complete | Xác nhận object, bắt đầu scan |
-| GET | /api/v1/files | Danh sách metadata theo tenant/owner |
-| GET | /api/v1/files/{id} | Trạng thái và metadata |
-| POST | /api/v1/files/{id}/download-url | Cấp GET URL sau authz |
-| DELETE | /api/v1/files/{id} | Soft-delete và lịch cleanup |
-| GET | /api/v1/files/{id}/status | Poll khi validate async |
+| POST | `/api/v1/files/upload-intents` | Check auth/quota, issue PUT URL |
+| POST | `/api/v1/files/{id}/complete` | Verify object, start scan |
+| GET | `/api/v1/files` | List metadata scoped by tenant/owner |
+| GET | `/api/v1/files/{id}` | Status and metadata |
+| POST | `/api/v1/files/{id}/download-url` | Issue GET URL after authz |
+| DELETE | `/api/v1/files/{id}` | Soft-delete and schedule cleanup |
+| GET | `/api/v1/files/{id}/status` | Poll during async validation |
 
-### 6.2. Khởi tạo upload intent
+### 6.2. Creating an Upload Intent
 
 ~~~http
 POST /api/v1/files/upload-intents HTTP/1.1
@@ -308,7 +308,7 @@ Idempotency-Key: <logical-upload-id>
 }
 ~~~
 
-Server xác thực user, lấy tenant/owner **từ principal đã xác thực**, kiểm tra size/type/quota, sinh fileId + sessionId + staging key, lưu trạng thái UPLOADING, rồi ký URL.
+The server authenticates the user, derives tenant/owner **from the authenticated principal**, checks size/type/quota, generates `fileId + sessionId + staging key`, saves `UPLOADING` status, and signs the URL.
 
 ~~~json
 {
@@ -323,9 +323,9 @@ Server xác thực user, lấy tenant/owner **từ principal đã xác thực**,
 }
 ~~~
 
-URL phải được coi là bí mật tạm thời và response có **Cache-Control: no-store**. Nếu có signed headers như Content-Type/Content-MD5, API phải trả rõ chúng và client dùng đúng giá trị, không tự thay.
+The URL must be treated as a temporary secret, and the response must include **Cache-Control: no-store**. If signed headers such as `Content-Type` or `Content-MD5` are included, the API must return them explicitly and the client must send those exact values unmodified.
 
-### 6.3. Frontend upload raw bytes
+### 6.3. Frontend Uploading Raw Bytes
 
 ~~~javascript
 async function uploadRaw(file, uploadInfo) {
@@ -340,9 +340,9 @@ async function uploadRaw(file, uploadInfo) {
 }
 ~~~
 
-Không dùng FormData. Browser có thể tự gửi một số headers tùy kiểu File/Blob; cấu hình CORS và signed headers phải nhất quán. PUT thành công mới là bước lưu staging; chưa được xem là file READY.
+Do not use `FormData`. Browsers may attach default headers depending on the `File`/`Blob` type; CORS rules and signed headers must match. A successful PUT only places the file in staging; it does not mean the file is READY.
 
-### 6.4. Complete và status
+### 6.4. Complete and Status
 
 ~~~http
 POST /api/v1/files/f5c77e04-76de-4338-8e7f-59465b6c2e36/complete
@@ -352,7 +352,7 @@ Content-Type: application/json
 { "uploadSessionId": "<session-uuid>" }
 ~~~
 
-Backend kiểm tra quyền, session, status và HEAD staging object. Nếu hợp lệ trả **202 Accepted**:
+The backend verifies permissions, session, status, and HEAD on the staging object. If valid, it returns **202 Accepted**:
 
 ~~~json
 {
@@ -362,9 +362,9 @@ Backend kiểm tra quyền, session, status và HEAD staging object. Nếu hợp
 }
 ~~~
 
-Client poll GET status với khoảng chờ vừa phải, không gọi liên tục mỗi vài mili giây. Complete lặp với cùng session nên trả trạng thái hiện có theo idempotency, không phát nhiều worker jobs.
+The client polls `GET status` at a reasonable interval rather than hammering every few milliseconds. Repeated `complete` calls with the same session should return the current status idempotently without enqueuing duplicate worker jobs.
 
-### 6.5. Cấp GET URL
+### 6.5. Issuing a GET URL
 
 ~~~http
 POST /api/v1/files/f5c77e04-76de-4338-8e7f-59465b6c2e36/download-url
@@ -379,31 +379,31 @@ Authorization: Bearer <user-token>
 }
 ~~~
 
-Backend chỉ cấp URL cho READY và có quyền. Với file có nguy cơ XSS, sử dụng **Content-Disposition: attachment** khi phù hợp; cách override response headers phải được **ký cùng request** theo SDK/OSS, không tự ghép query sau khi ký. Filename phải sanitize để tránh header injection.
+The backend issues URLs only for READY files with verified authorization. For files posing XSS risks, use **Content-Disposition: attachment** where appropriate; response header overrides must be **signed into the request** per SDK/OSS rules rather than appended to the query string after signing. Sanitize filenames to prevent header injection.
 
-### 6.6. Error responses
+### 6.6. Error Responses
 
-| Tình huống | Mã HTTP File API gợi ý | Hành động |
+| Scenario | Suggested File API HTTP Code | Action |
 | --- | --- | --- |
-| Không có authentication | 401 | Không cấp URL |
-| Không có quyền | 403/404 theo chính sách | Không tiết lộ file tenant khác |
-| Declared size vượt policy | 413/422 | Từ chối trước khi ký |
-| MIME/extension không cho phép | 422 | Kiểm tra actual content sau upload |
-| Intent created | 201 | Trả URL và expiry |
-| Complete accepted | 202 | Trả PROCESSING |
-| State conflict | 409 | Ví dụ DELETED hoặc session sai |
-| Rate limit API | 429 | Retry theo chính sách |
-| OSS/DB temporary error | 503/500 | Correlation ID, không lộ signed URL |
+| Unauthenticated | 401 | Do not issue URL |
+| Unauthorized | 403/404 per policy | Do not leak files of other tenants |
+| Declared size exceeds policy | 413/422 | Reject before signing |
+| Disallowed MIME/extension | 422 | Verify actual content after upload |
+| Intent created | 201 | Return URL and expiry |
+| Complete accepted | 202 | Return PROCESSING |
+| State conflict | 409 | e.g., DELETED or wrong session |
+| API rate limit | 429 | Retry per policy |
+| Temporary OSS/DB error | 503/500 | Correlation ID, never expose signed URL |
 
-Các mã là **thiết kế API của bài**, không phải mã OSS cố định cho mọi operation.
+These status codes reflect **this lesson's API design**, not fixed OSS codes for every operation.
 
-## 7. Java OSS SDK: ký PUT/GET URL bằng Signature V4
+## 7. Java OSS SDK: Signing PUT/GET URLs with Signature V4
 
-### 7.1. Chọn đúng họ SDK
+### 7.1. Selecting the Right SDK Family
 
-Bài thực hành dùng **OSS SDK for Java V1** có namespace **com.aliyun.oss**, theo ví dụ presigned V4 chính thức. Nó khác **Alibaba Cloud OpenAPI Java SDK V2** dùng Tea/Darabonba cho ECS/RDS. Không trộn hai API và giả định các class có cùng tên.
+This lab uses **OSS SDK for Java V1** under namespace **`com.aliyun.oss`**, matching the official V4 presigned examples. It is distinct from **Alibaba Cloud OpenAPI Java SDK V2** (Tea/Darabonba) used for ECS/RDS. Do not mix the two APIs or assume identically named classes belong to the same SDK.
 
-Theo tài liệu OSS, Java SDK V1 phiên bản **3.15.0 trở lên** hỗ trợ Signature V4; dùng phiên bản đã kiểm thử với JDK và dependencies của dự án. Mẫu Maven sau yêu cầu thay placeholder bằng phiên bản thật, không dùng LATEST trong production:
+Per OSS documentation, Java SDK V1 version **3.15.0 or higher** supports Signature V4; use a version tested against your project's JDK and dependencies. Replace the placeholder in the Maven snippet below with a real version—never use `LATEST` in production:
 
 ~~~xml
 <dependency>
@@ -413,7 +413,7 @@ Theo tài liệu OSS, Java SDK V1 phiên bản **3.15.0 trở lên** hỗ trợ 
 </dependency>
 ~~~
 
-### 7.2. Khởi tạo client với V4 và region
+### 7.2. Initializing the Client with V4 and Region
 
 ~~~java
 import com.aliyun.oss.ClientBuilderConfiguration;
@@ -443,9 +443,9 @@ public final class OssClientFactory {
 }
 ~~~
 
-Đoạn này minh họa **EnvironmentVariableCredentialsProvider** cho lab được bảo vệ. Với production, sử dụng provider dựa trên ECS/ACK RAM role/STS có **refresh credentials** đúng, không nhúng AccessKey vào source, Docker image hay frontend. Dùng OSS client như singleton có vòng đời rõ và gọi **shutdown()** khi ứng dụng đóng để giải phóng tài nguyên HTTP.
+This snippet demonstrates `EnvironmentVariableCredentialsProvider` for a protected lab. In production, use a provider backed by ECS/ACK RAM roles/STS with proper **credential refresh**; never embed AccessKeys in source code, Docker images, or the frontend. Manage the OSS client as a singleton with a clear lifecycle and call **`shutdown()`** on application exit to release HTTP resources.
 
-Ví dụ endpoint/region chỉ dùng minh họa:
+Illustrative endpoint/region example:
 
 ~~~text
 endpoint = https://oss-cn-hangzhou.aliyuncs.com
@@ -453,9 +453,9 @@ region   = cn-hangzhou
 bucket   = <your-private-bucket>
 ~~~
 
-Đối với Signature V4, region phải khớp bucket thật. Nếu ký URL dùng endpoint nội VPC mà client là browser ở Internet, browser có thể không thể kết nối; phải dùng hostname phù hợp đường mạng của nơi **sử dụng** signed URL.
+For Signature V4, the region must match the actual bucket. If you sign a URL using a VPC-internal endpoint while the client is an Internet browser, the browser will not be able to connect; use the hostname reachable along the network path where the signed URL will be **used**.
 
-### 7.3. Dịch vụ ký URL
+### 7.3. URL Signing Service
 
 ~~~java
 import com.aliyun.oss.HttpMethod;
@@ -504,9 +504,9 @@ public final class OssUrlService {
 }
 ~~~
 
-**Quan trọng:** key phải được lấy từ metadata do backend sinh sau kiểm tra authorization, không từ request client. Code là lõi ký URL; trong hệ thống hoàn chỉnh cần bổ sung xử lý exception, retry chính sách, logs đã redact và quyền RAM phù hợp. Ký URL không cần object đã tồn tại và không tự xác nhận người ký có quyền thật; request khi dùng URL vẫn do OSS kiểm tra.
+**Important:** keys must come from backend-generated metadata after authorization checks, never from client requests. This code shows only the signing core; a complete system needs exception handling, retry policies, redacted logs, and proper RAM permissions. Signing a URL does not require the object to exist yet and does not verify that the signer actually holds permissions; OSS checks permissions when the URL is used.
 
-### 7.4. Sinh object key mới
+### 7.4. Generating New Object Keys
 
 ~~~java
 import java.util.UUID;
@@ -525,25 +525,25 @@ public final class FileKeys {
 }
 ~~~
 
-UUID không thay authentication/authorization. Nó chỉ giảm nguy cơ đoán và collision. Object key không chứa tên tài liệu gốc hay thông tin cá nhân.
+UUIDs do not replace authentication/authorization; they only reduce guessing and collision risks. Object keys must not contain original document filenames or personal information.
 
-### 7.5. Khi cần ký headers
+### 7.5. When Headers Need to Be Signed
 
-Nếu muốn ràng buộc Content-Type, Content-MD5 hoặc các x-oss-meta headers theo cách SDK hỗ trợ:
+If you need to bind `Content-Type`, `Content-MD5`, or `x-oss-meta` headers using SDK-supported mechanisms:
 
-1. Thêm các headers đó vào yêu cầu được ký.
-2. Trả chính xác key/value trong upload-intent response.
-3. Browser gửi **đúng** headers, method PUT và URL nguyên vẹn.
-4. OSS CORS cho phép các headers này.
-5. Backend vẫn kiểm tra nội dung tệp và checksum bằng nguồn đáng tin.
+1. Add those headers to the request being signed.
+2. Return the exact key/value pairs in the upload-intent response.
+3. Have the browser send those **exact** headers, the PUT method, and the unmodified URL.
+4. Ensure OSS CORS allows those headers.
+5. Keep verifying actual file content and checksums from a trusted source on the backend.
 
-Trong code mẫu đơn giản chưa ký headers bổ sung. **Không ghép query tùy ý hoặc sửa hostname** trên URL đã ký vì có thể tạo SignatureDoesNotMatch. Content-Type được ký chỉ chứng minh header khớp chữ ký, không chứng minh MIME nội dung là an toàn.
+The simple sample code above does not sign extra headers. **Never append arbitrary query parameters or alter the hostname** on a signed URL, as doing so can trigger `SignatureDoesNotMatch`. A signed `Content-Type` proves only that the header matches the signature, not that the actual MIME content is safe.
 
-## 8. Xác minh object và vùng promotion an toàn
+## 8. Object Verification and Safe Promotion
 
-### 8.1. HEAD sau upload
+### 8.1. HEAD After Upload
 
-Backend nhận POST complete không có nghĩa object đã đến OSS. Phải kiểm tra:
+Receiving `POST complete` does not mean the object actually reached OSS. You must check:
 
 ~~~java
 import com.aliyun.oss.model.ObjectMetadata;
@@ -562,25 +562,25 @@ public void validateSize(
 }
 ~~~
 
-HEAD chứng minh object hiện hữu và cho phép đọc metadata tại thời điểm kiểm tra; **không chứng minh bytes sạch**. Filename và MIME do người dùng gửi có thể giả. Thực hiện content sniffing/magic bytes, kiểm tra tập định dạng cho phép, malware scanning trong worker cô lập, giới hạn CPU, memory và timeout. Không lấy **ETag** làm SHA-256 nội dung trong mọi trường hợp multipart hoặc encryption; nếu cần integrity hash, tính/xác minh từ nội dung đáng tin.
+HEAD proves the object exists and exposes metadata at check time; **it does not prove the bytes are clean**. Client-supplied filenames and MIME types can be forged. Perform content sniffing/magic-byte checks, allowlist validation, and malware scanning inside an isolated worker with CPU, memory, and timeout caps. Never treat **ETag** as a general SHA-256 content hash across multipart or encrypted uploads; if an integrity hash is required, compute/verify it from trusted content.
 
-### 8.2. Tại sao staging và final phải khác nhau?
+### 8.2. Why Staging and Final Must Be Separate
 
-Một presigned PUT URL có thể được dùng lại trước expiry; nếu backend scan staging rồi cấp GET cùng staging key, attacker có thể ghi đè nội dung sau scan bằng URL cũ.
+A presigned PUT URL can be reused before expiration; if the backend scans staging and then serves GETs from the same staging key, an attacker can overwrite the content after scanning using the old URL.
 
-Luồng tốt hơn:
+A better flow:
 
-1. URL PUT chỉ dùng **staging key**.
-2. Khi complete, backend chuyển record sang PROCESSING bằng optimistic lock.
-3. Worker lấy một **phiên bản object ổn định**, kiểm tra size, định dạng và malware.
-4. Chuyển đúng bytes/version đã duyệt sang **final key mới**; client không có quyền PUT final.
-5. HEAD final, xác minh nội dung/hash theo yêu cầu, rồi commit trạng thái READY.
-6. Chỉ file READY được phép có URL GET tới final key.
-7. Cleanup staging theo grace period/retention.
+1. PUT URLs target only the **staging key**.
+2. On `complete`, the backend transitions the record to `PROCESSING` using optimistic locking.
+3. The worker retrieves a **stable object version**, checks size, format, and malware.
+4. Copy the exact vetted bytes/version to a **new final key**; clients have no PUT access to final.
+5. HEAD final, verify metadata/hash as required, then commit `READY`.
+6. Only `READY` files can receive GET URLs pointing to final keys.
+7. Clean up staging after a grace period/retention window.
 
-**Race condition quan trọng:** staging vẫn có thể bị ghi đè giữa lúc scan và copy. Cần cơ chế **version ID, conditional copy/read hoặc khóa phiên upload** theo API/SDK OSS thực tế để bảo đảm copy đúng dữ liệu đã scan. Một phương án lab đơn giản có thể chờ URL PUT hết hạn trước khi promotion, nhưng vẫn phải xác minh bytes/version; việc đợi hết hạn không thay thế bảo mật ứng dụng và xử lý thao tác đang truyền dở.
+**Critical race condition:** staging can still be overwritten between scan and copy. Use **version IDs, conditional copy/read, or upload session locks** per the actual OSS API/SDK to guarantee copying the exact scanned data. A simple lab approach might wait for the PUT URL to expire before promotion, yet still verify bytes/versions; waiting for expiration alone does not replace application security or handling in-flight transfers.
 
-### 8.3. Worker pseudocode
+### 8.3. Worker Pseudocode
 
 ~~~text
 claim(fileId, expected=PROCESSING, versionCheck=true)
@@ -608,23 +608,23 @@ transaction:
 scheduleStagingCleanup()
 ~~~
 
-**CopyObject** thông thường có giới hạn đối tượng và hỗ trợ copy trong cùng region; với tệp lớn hoặc khác region cần API multipart/copy/replication phù hợp. OSS và RDS không cùng một ACID transaction; nếu copy thành công nhưng DB commit thất bại, phải có reconciliation.
+Standard **CopyObject** has object size limits and works within the same region; large files or cross-region transfers require appropriate multipart/copy/replication APIs. OSS and RDS do not share an ACID transaction; if copy succeeds but DB commit fails, reconciliation is required.
 
-### 8.4. Bảng lỗi một phần
+### 8.4. Partial Failure Table
 
-| Sự cố | Rủi ro | Biện pháp |
+| Failure | Risk | Mitigation |
 | --- | --- | --- |
-| PUT thành công, client không gọi complete | Staging mồ côi | Lifecycle cleanup |
-| Complete gọi hai lần | Double worker | CAS và idempotency |
-| Worker chết sau scan | PROCESSING kẹt | Resume/retry cùng phiên bản |
-| Copy final xong, DB update lỗi | Final orphan | Reconciliation, không xóa mù |
-| READY nhưng final object thiếu | Download 404 | Alert, khóa GET, phục hồi |
-| DELETE cùng lúc processing | Worker đưa file lên READY lại | State/version check |
-| PUT URL dùng lại | Staging bị thay | Không cho thay final; kiểm tra version |
+| PUT succeeds, client skips `complete` | Orphaned staging object | Lifecycle cleanup |
+| `complete` called twice | Duplicate worker execution | CAS and idempotency |
+| Worker crashes after scan | Stuck in `PROCESSING` | Resume/retry against same version |
+| Final copy succeeds, DB update fails | Orphaned final object | Reconciliation, never blind-delete |
+| `READY` but final object missing | 404 on download | Alert, block GET, recover |
+| `DELETE` concurrent with processing | Worker promotes file back to `READY` | State/version check |
+| PUT URL reused | Staging altered | Block changes to final; check version |
 
-## 9. Spring Boot service layer và phân quyền
+## 9. Spring Boot Service Layer and Authorization
 
-### 9.1. Phân chia trách nhiệm
+### 9.1. Separation of Responsibilities
 
 ~~~text
 controller/    FileController
@@ -637,7 +637,7 @@ jobs/          StagingCleanup, MetadataReconciler
 config/        OssConfiguration
 ~~~
 
-Controller parse DTO/auth và gọi service; không tự ký URL từ object key do client gửi. DTO/domain và persistence cần do người học hiện thực theo contract:
+Controllers parse DTOs/auth and call services; they never sign URLs from client-supplied object keys. DTOs, domain models, and persistence must be implemented by the learner per contract:
 
 ~~~java
 public interface FileService {
@@ -660,26 +660,26 @@ public interface FileService {
 }
 ~~~
 
-Các kiểu DTO trong interface là **hợp đồng minh họa**, không phải library đã tồn tại; cần tạo classes và triển khai. Nên tách DTO, domain, repository, application service và OSS integration adapter.
+The DTO types in this interface are an **illustrative contract**, not an existing library; you must create the classes and implementations. Separate DTOs, domain objects, repositories, application services, and the OSS integration adapter.
 
-### 9.2. Tạo upload intent
+### 9.2. Creating an Upload Intent
 
-1. Lấy authenticated tenantId và ownerId **từ token/session đã được server xác thực**.
-2. Kiểm tra loại tệp, size, số upload đang chờ, quota bytes/user/tenant và rate limit.
-3. Sinh fileId, sessionId, staging key mới; không cho client chọn bucket/key.
-4. Lưu UPLOADING, expiresAt và reserved bytes trong database transaction.
-5. Ký PUT URL, trả expiresAt, signedHeaders, response no-store.
-6. Nếu ký lỗi hoặc client bỏ dở, retry idempotent và cleanup sau expiry.
+1. Extract authenticated `tenantId` and `ownerId` **from a server-verified token/session**.
+2. Validate file type, size, pending upload count, per-user/tenant byte quotas, and rate limits.
+3. Generate new `fileId`, `sessionId`, and staging key; never allow clients to pick buckets or keys.
+4. Save `UPLOADING`, `expiresAt`, and reserved bytes inside a database transaction.
+5. Sign the PUT URL and return `expiresAt`, `signedHeaders`, and `no-store` response headers.
+6. If signing fails or the client abandons the upload, rely on idempotent retries and post-expiry cleanup.
 
-### 9.3. Complete, download, delete
+### 9.3. Complete, Download, Delete
 
-**Complete:** query theo fileId+tenant/owner, kiểm tra session, state, HEAD staging size, chuyển PROCESSING bằng CAS rồi queue validation. Trả HTTP 202 khi xử lý bất đồng bộ; complete lặp chỉ trả state hiện có.
+**Complete:** query by `fileId + tenant/owner`, validate session, state, and HEAD staging size, transition to `PROCESSING` via CAS, and enqueue validation. Return HTTP 202 for async processing; repeated `complete` calls simply return the current state.
 
-**Download:** query theo tenant/owner/ACL, chỉ cho READY, ký GET final key tối đa 60 giây theo chính sách bài. Response no-store, audit DOWNLOAD_URL_ISSUED; không cấp quyền cho file chưa scan hoặc DELETED.
+**Download:** query by `tenant/owner/ACL`, allow only `READY`, and sign a GET URL for the final key valid for up to 60 seconds per lesson policy. Return `no-store`, audit `DOWNLOAD_URL_ISSUED`, and never grant access to unscanned or `DELETED` files.
 
-**Delete:** soft delete trong DB và schedule xóa object theo retention. Signed GET URL đã cấp vẫn có thể hoạt động cho đến hết hạn; nếu cần thu hồi ngay, cân nhắc thay object/key/policy/credential theo rủi ro. Xóa DB không đồng nghĩa xóa noncurrent OSS versions hoặc backups.
+**Delete:** soft-delete in the DB and schedule object deletion per retention. Already-issued signed GET URLs may continue working until expiration; if immediate revocation is required, consider changing objects/keys/policies/credentials based on risk. Deleting a DB row does not erase noncurrent OSS versions or backups.
 
-### 9.4. Chống IDOR
+### 9.4. Preventing IDOR
 
 ~~~sql
 SELECT id, final_key, status
@@ -691,104 +691,104 @@ WHERE id = :file_id
   AND deleted_at IS NULL;
 ~~~
 
-Nếu có chia sẻ file trong tenant, thiết kế ACL và business rule được audit. **UUID khó đoán không thay việc kiểm tra quyền**. Không chỉ tra record theo fileId.
+If files are shared within a tenant, design audited ACLs and business rules. **Hard-to-guess UUIDs do not replace authorization checks.** Never look up records by `fileId` alone.
 
-## 10. Bảo mật nội dung và signed URL
+## 10. Content Security and Signed URLs
 
-### 10.1. Nguy cơ
+### 10.1. Threats
 
-- MIME giả, file HTML/JS hoặc PDF/ZIP độc hại, zip bombs.
-- Filename có CRLF, ký tự điều khiển, path traversal.
-- Staging bị thay nội dung sau khi scan bằng PUT URL còn hạn.
-- Tenant B đoán/thay fileId để truy cập tenant A.
-- Signed URL lọt vào access logs, monitoring, referrer hoặc ticket.
-- Tạo upload intents số lượng lớn làm tăng phí/đầy staging.
-- Client tự khai kích thước/hash nhỏ hơn thực tế.
+- Forged MIME types, malicious HTML/JS or PDF/ZIP payloads, zip bombs.
+- Filenames containing CRLF, control characters, or path traversal sequences.
+- Staging content overwritten after scanning via a still-valid PUT URL.
+- Tenant B guessing/swapping `fileId` to access Tenant A's files.
+- Signed URLs leaking into access logs, monitoring, `Referer` headers, or tickets.
+- Flooding upload intents to inflate bills or fill staging storage.
+- Clients declaring smaller sizes or false hashes.
 
-### 10.2. Biện pháp
+### 10.2. Controls
 
-- Bucket private, HTTPS, mã hóa và RAM least privilege.
-- Object key UUID do server sinh; không chứa PII hoặc filename.
-- Authz mỗi request, cấp GET chỉ cho READY.
-- Kiểm tra actual size và format, malware scan trong worker cách ly.
-- Tách staging/final, chỉ copy phiên bản đã được quét.
-- TTL ngắn, redaction signed URL, Cache-Control: no-store.
-- Với tệp không hoàn toàn đáng tin, cân nhắc **Content-Disposition: attachment** và domain tải tách biệt.
-- Rate limit, quota, cleanup/retention, audit và giám sát cost.
+- Private buckets, HTTPS, encryption, and RAM least privilege.
+- Server-generated UUID object keys containing no PII or filenames.
+- Authz on every request; issue GET only for `READY`.
+- Actual size and format verification, malware scanning in an isolated worker.
+- Separate staging/final areas; copy only scanned versions.
+- Short TTLs, signed URL redaction, `Cache-Control: no-store`.
+- For untrusted content, consider **Content-Disposition: attachment** and an isolated download domain.
+- Rate limits, quotas, cleanup/retention, auditing, and cost monitoring.
 
-### 10.3. Khi URL đã cấp bị lộ
+### 10.3. When an Issued URL Leaks
 
-Signed URL là bearer capability, không mặc định có API revoke một chữ ký riêng. Nếu phát hiện rò:
+A signed URL is a bearer capability with no default per-signature revocation API. If a leak is detected:
 
-1. Xác định method, scope và expiry.
-2. Kiểm tra OSS access logs/audit và tác động.
-3. Thu hồi quyền qua object/key/policy/credential khi phù hợp, tính cả URL khác đang dùng.
-4. Xem xét đổi final object key để làm mất hiệu lực đường truy cập cũ, nhưng vẫn phải tuân thủ retention.
-5. Sửa nguồn lộ trong log, referrer, dashboard và ticket.
+1. Determine the HTTP method, scope, and expiration.
+2. Inspect OSS access logs/audits and impact.
+3. Revoke access via object/key/policy/credential changes as appropriate, accounting for other active URLs.
+4. Consider rotating the final object key to invalidate the old path while respecting retention rules.
+5. Fix the leak source in logs, referrers, dashboards, and tickets.
 
-Không in đầy đủ signed query string trong exception hoặc HTTP debug trace của môi trường production.
+Never print full signed query strings in production exceptions or HTTP debug traces.
 
-## 11. Troubleshooting CORS và chữ ký
+## 11. Troubleshooting CORS and Signatures
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| CORS preflight bị chặn | Origin/method/headers không khớp | Sửa bucket CORS, không public bucket |
-| SignatureDoesNotMatch | HTTP method, headers, host hoặc URL query thay đổi | So request ký và request thật |
-| AccessDenied | RAM principal thiếu oss:PutObject/GetObject | Kiểm tra IAM và bucket policy |
-| URL expired | Hết thời hạn V4 hoặc STS | Kiểm tra expiresAt/UTC/session |
-| NoSuchKey | PUT chưa hoàn thành, key sai hoặc bị dọn | HEAD staging/final |
-| Browser gửi FormData | Không phù hợp raw presigned PUT | body = File/Blob |
-| Browser không tới VPC endpoint | Endpoint chỉ reachable từ private network | Dùng endpoint cho client phù hợp |
-| HEAD size mismatch | Client khai sai hoặc staging bị ghi đè | Từ chối, scan lại đúng phiên bản |
-| GET 404 dù metadata READY | Final object thiếu | Incident + reconciliation |
-| Complete trả 409 | Upload session hoặc state không đúng | Kiểm tra idempotency/version |
+| CORS preflight blocked | Origin/method/headers mismatch | Fix bucket CORS; do not make bucket public |
+| `SignatureDoesNotMatch` | HTTP method, headers, host, or URL query altered | Compare signed request vs actual request |
+| `AccessDenied` | RAM principal lacks `oss:PutObject`/`GetObject` | Check IAM and bucket policies |
+| URL expired | V4 or STS expiration elapsed | Check `expiresAt`/UTC/session lifetime |
+| `NoSuchKey` | PUT incomplete, wrong key, or cleaned up | HEAD staging/final |
+| Browser sent FormData | Incompatible with raw presigned PUT | Set `body = File/Blob` |
+| Browser cannot reach VPC endpoint | Endpoint reachable only from private network | Use an endpoint reachable by the client |
+| HEAD size mismatch | Client lied or staging was overwritten | Reject and re-scan the exact version |
+| GET 404 despite `READY` metadata | Final object missing | Incident + reconciliation |
+| Complete returns 409 | Wrong upload session or state | Check idempotency/version |
 
-**CORS không phải quyền truy cập:** cho phép JavaScript ở origin hợp lệ đọc response, nhưng không cấp oss:GetObject/PutObject. Đừng “sửa” lỗi CORS bằng public-read. Nếu HTTP method hoặc signed header không khớp, tăng URL expiry cũng không giải quyết.
+**CORS is not an access permission:** it lets JavaScript on an allowed origin read responses, not grant `oss:GetObject`/`PutObject`. Never "fix" CORS by setting `public-read`. If the HTTP method or signed headers do not match, extending URL expiry will not help either.
 
-### 11.1. Response filename và preview
+### 11.1. Response Filenames and Previews
 
-Nếu muốn browser tải file thay vì preview nội dung có thể chạy script, cấu hình **Content-Disposition: attachment** theo chức năng OSS và ký các response overrides phù hợp. Không append query thủ công sau khi ký. Chuẩn hóa tên filename để không chứa CRLF hoặc ký tự gây header injection.
+If you want browsers to download a file rather than previewing script-capable content inline, set **Content-Disposition: attachment** using OSS response overrides and sign those overrides properly. Never manually append query parameters after signing. Sanitize filenames so they contain no CRLF or header-injection characters.
 
-## 12. Tệp lớn, multipart và STS
+## 12. Large Files, Multipart, and STS
 
-### 12.1. Lab đặt giới hạn 20 MiB
+### 12.1. The 20 MiB Lab Limit
 
-Giới hạn này giúp đơn giản hóa quét nội dung và test. Nó **không phải giới hạn của OSS**: tài liệu OSS cho biết PutObject đơn lẻ có giới hạn khoảng **5 GiB**, còn multipart/resumable xử lý object lớn hơn trong phạm vi sản phẩm hỗ trợ.
+This limit simplifies content scanning and testing. It is **not an OSS limit**: OSS documentation notes that a single `PutObject` supports up to roughly **5 GiB**, while multipart/resumable uploads handle larger objects within product limits.
 
-### 12.2. Nếu yêu cầu multipart
+### 12.2. When Multipart Is Required
 
-1. InitiateMultipartUpload nhận uploadId.
-2. Dùng STS credentials giới hạn action/prefix/expiry hoặc presigned từng part theo API được hỗ trợ.
-3. Upload parts song song với retries/concurrency/bandwidth giới hạn.
-4. Lưu part numbers/ETags, hoàn tất upload, HEAD lại object và kiểm tra hash.
-5. Abort incomplete multipart uploads, cleanup sau thời hạn.
-6. Chỉ chuyển READY sau cùng một quy trình content validation/scanning/promotion.
+1. `InitiateMultipartUpload` to obtain an `uploadId`.
+2. Use scoped STS credentials (action/prefix/expiry) or presigned part URLs per supported APIs.
+3. Upload parts in parallel with bounded retries, concurrency, and bandwidth.
+4. Record part numbers/ETags, complete the upload, HEAD the final object, and verify its hash.
+5. Abort incomplete multipart uploads and clean up after timeout.
+6. Transition to `READY` only after the same content validation/scanning/promotion workflow.
 
-ETag của multipart không là checksum SHA-256 phổ quát. Không dùng một PUT URL đơn giản rồi giả định browser có chức năng resumable. Với nhu cầu ràng buộc size **trước upload**, cân nhắc POST Policy có content-length-range; sau đó vẫn xác minh nội dung.
+A multipart ETag is not a universal SHA-256 checksum. Do not issue a single simple PUT URL and assume browsers get resumable upload behavior. If you must enforce size **before upload**, consider POST Policy with `content-length-range`, and still verify the uploaded content afterward.
 
-## 13. Quan sát, cảnh báo và vận hành
+## 13. Observability, Alerts, and Operations
 
-### 13.1. Metric đề xuất
+### 13.1. Recommended Metrics
 
-| Metric nội bộ | Vai trò |
+| Internal Metric | Role |
 | --- | --- |
-| file_upload_intents_total | Số PUT URLs đã cấp |
-| file_upload_completed_total | Số complete hợp lệ |
-| file_validation_failed_total | Số lần kiểm tra/scan thất bại |
-| file_ready_total | Số tệp đạt READY |
-| file_processing_duration_seconds | Từ complete tới READY |
-| file_signed_urls_issued_total | Số GET/PUT capabilities đã phát |
-| file_staging_age_seconds | Tuổi object/upload sessions chờ dọn |
-| oss_head_errors_total | Lỗi kiểm tra metadata |
-| oss_signature_errors_total | Lỗi chữ ký/endpoint/headers |
-| stored_bytes_by_tenant | Dung lượng sử dụng theo tenant |
-| orphan_objects_total | Object không có record hợp lệ |
+| `file_upload_intents_total` | Number of PUT URLs issued |
+| `file_upload_completed_total` | Number of valid completions |
+| `file_validation_failed_total` | Number of validation/scan failures |
+| `file_ready_total` | Number of files reaching READY |
+| `file_processing_duration_seconds` | Time from complete to READY |
+| `file_signed_urls_issued_total` | Number of GET/PUT capabilities issued |
+| `file_staging_age_seconds` | Age of staging objects/sessions awaiting cleanup |
+| `oss_head_errors_total` | Metadata check errors |
+| `oss_signature_errors_total` | Signature/endpoint/header errors |
+| `stored_bytes_by_tenant` | Storage consumed per tenant |
+| `orphan_objects_total` | Objects lacking a valid DB record |
 
-Tên ở trên là **metric nội bộ do ứng dụng tạo**, không mặc định xuất hiện trong OSS/CloudMonitor. Khi dùng Prometheus tránh đặt signed URL, object key, fileId hoặc requestId làm label gây high cardinality và lộ dữ liệu.
+These names are **application-defined internal metrics**, not built-in OSS/CloudMonitor metrics. In Prometheus, avoid putting signed URLs, object keys, `fileId`, or `requestId` into labels to prevent high cardinality and data leaks.
 
-### 13.2. Audit log
+### 13.2. Audit Logs
 
-Ví dụ log đã lược bớt dữ liệu:
+Example redacted log entry:
 
 ~~~json
 {
@@ -802,55 +802,55 @@ Ví dụ log đã lược bớt dữ liệu:
 }
 ~~~
 
-Không log URL có query signature, AccessKey, security token, filename nhạy cảm hoặc nội dung file. **OSS access logging, ActionTrail, audit app, SLS và ARMS** có chức năng và phạm vi khác nhau; cấu hình theo quyền, retention và chính sách của môi trường.
+Never log URLs with query signatures, AccessKeys, security tokens, sensitive filenames, or file contents. **OSS access logging, ActionTrail, application audits, SLS, and ARMS** serve different purposes and scopes; configure them according to your environment's permissions, retention, and policies.
 
-### 13.3. Cảnh báo có hành động
+### 13.3. Actionable Alerts
 
-| Tín hiệu | Mức độ tùy SLO | Điều tra |
+| Signal | Severity per SLO | Investigation |
 | --- | --- | --- |
-| PROCESSING backlog tăng | Warning/critical | Worker, scanner, queue |
-| Staging quá hạn không dọn được | Warning | Cleanup job/lifecycle |
-| SignatureDoesNotMatch tăng | Warning | Signed headers, host, region |
-| AccessDenied đồng loạt | Critical | RAM role/STS refresh |
-| OSS egress/request cost tăng mạnh | FinOps alert | Lượt tải, truy cập bất thường |
-| READY nhưng final object thiếu | Data incident | Tạm khóa GET, reconcile |
-| QUARANTINED tăng bất thường | Security alert | Nguồn upload, scanner |
-| DB pending sessions tăng | Capacity warning | API/DB bottleneck, rate limits |
+| `PROCESSING` backlog growing | Warning/critical | Worker, scanner, queue |
+| Expired staging not cleaned | Warning | Cleanup job/lifecycle |
+| Spike in `SignatureDoesNotMatch` | Warning | Signed headers, host, region |
+| Widespread `AccessDenied` | Critical | RAM role/STS refresh |
+| Sharp rise in OSS egress/request costs | FinOps alert | Download volume, unusual access |
+| `READY` with missing final object | Data incident | Temporarily block GET, reconcile |
+| Unusual rise in `QUARANTINED` | Security alert | Upload source, scanner |
+| Rising DB pending sessions | Capacity warning | API/DB bottleneck, rate limits |
 
-Ngưỡng phải căn cứ SLO, mức tải, retention và budget, không chọn cố định cho mọi dự án. Dùng CloudMonitor/SLS/ARMS/OSS metrics khi đã tích hợp, kiểm tra tính sẵn có theo region và gói.
+Thresholds must reflect your SLO, load, retention, and budget rather than arbitrary static defaults. Use CloudMonitor/SLS/ARMS/OSS metrics where integrated, checking availability by region and tier.
 
-### 13.4. Cleanup và reconciliation
+### 13.4. Cleanup and Reconciliation
 
-Một job chạy theo lịch:
+A scheduled job:
 
-1. Tìm UPLOADING quá hạn và đã qua khoảng grace hợp lý.
-2. HEAD staging để phân biệt chưa upload, upload thành công nhưng quên complete, hay key đã biến mất.
-3. Dọn staging không còn tác vụ đang chạy, không xóa object đang được scan/copy.
-4. Tìm PROCESSING quá lâu và retry từ checkpoint, có lock và giới hạn attempts.
-5. Tìm READY mà final object mất; phát alert và chặn URL mới.
-6. Tìm final object mồ côi; giữ audit rồi dọn sau khi review.
-7. Xử lý DELETED/QUARANTINED theo retention, legal hold, object versioning.
-8. Đối chiếu bytes và tenant quotas trong DB với usage/bill OSS.
+1. Find `UPLOADING` records past expiry plus a reasonable grace period.
+2. HEAD staging to distinguish never-uploaded, uploaded without calling `complete`, or missing key.
+3. Clean up idle staging objects without deleting objects currently being scanned or copied.
+4. Find stale `PROCESSING` jobs and retry from checkpoint with locking and attempt limits.
+5. Detect `READY` records missing their final object; alert and block new URL issuance.
+6. Detect orphaned final objects; retain an audit record before deleting after review.
+7. Process `DELETED`/`QUARANTINED` per retention, legal hold, and object versioning rules.
+8. Reconcile byte counts and tenant quotas in the DB against OSS usage/billing.
 
-Không xóa hàng loạt chỉ dựa trên kết quả một lần list bucket. Có thể tồn tại race, noncurrent versions, replica, backup và yêu cầu pháp lý.
+Never bulk-delete based solely on a single bucket listing. Races, noncurrent versions, replicas, backups, and legal requirements may apply.
 
-## 14. Chi phí và giới hạn hiệu năng
+## 14. Costs and Performance Limits
 
-### 14.1. Các loại chi phí
+### 14.1. Cost Drivers
 
-- **Storage** của staging, final, versioning và các bản sao.
-- **PUT/GET/HEAD requests**, tác vụ copy/scan và multipart operations.
-- **Public egress/download bytes** hoặc cross-region traffic.
+- **Storage** for staging, final, versions, and replicas.
+- **PUT/GET/HEAD requests**, copy/scan operations, and multipart operations.
+- **Public egress/download bytes** or cross-region traffic.
 - **RDS metadata database**, connections, backups.
-- **ECS/ACK/Function Compute** cho API và validation worker.
-- **KMS/logging/monitoring** theo tính năng được dùng.
-- **Incomplete multipart** hoặc object tạm chưa dọn.
+- **ECS/ACK/Function Compute** for API and validation workers.
+- **KMS/logging/monitoring** for enabled features.
+- **Incomplete multiparts** or uncleaned temporary objects.
 
-Presigned URL giảm băng thông và tài nguyên qua Spring Boot nhưng không làm OSS bandwidth/requests miễn phí. Một GET URL bị chia sẻ rộng có thể tạo nhiều lượt tải trong khi vẫn còn hạn.
+Presigned URLs offload bandwidth and compute from Spring Boot, but they do not make OSS bandwidth or requests free. A widely shared GET URL can drive many downloads while still valid.
 
-### 14.2. Sizing minh họa
+### 14.2. Illustrative Sizing
 
-Giả sử:
+Assume:
 
 ~~~text
 Active users                 = 2,000
@@ -860,7 +860,7 @@ Downloads/new file/month     = 5
 Retention                    = 6 months
 ~~~
 
-Tính sơ bộ:
+Rough calculation:
 
 ~~~text
 New files/month       = 2,000 * 3 = 6,000
@@ -871,77 +871,77 @@ Downloads/month       = 6,000 * 5 = 30,000
 Download bytes/month  ≈ 30,000 * 4 MiB = 117.19 GiB
 ~~~
 
-Đây là **số usage giả định, không phải giá OSS**. Phải đối chiếu bảng giá theo region, storage class, PUT/GET requests, outbound traffic, encryption và kỳ thanh toán. Mô hình trên giả sử chỉ các file mới được tải 5 lần mỗi tháng; nếu file cũ cũng được tải lặp lại, traffic có thể cao hơn nhiều.
+These are **hypothetical usage figures, not OSS pricing**. Check actual rate cards by region, storage class, PUT/GET requests, outbound traffic, encryption, and billing cycle. The model assumes only new files are downloaded 5 times a month; if older files are downloaded repeatedly, traffic can be much higher.
 
-### 14.3. Tối ưu mà không làm mất an toàn
+### 14.3. Optimizing Without Sacrificing Safety
 
-1. Cấu hình lifecycle để xóa staging dở sau khoảng retention phù hợp.
-2. Dùng size limit, rate limit và user quotas để tránh abuse.
-3. Giảm HEAD/list trùng lặp không cần thiết nhưng giữ kiểm tra an toàn tại bước complete.
-4. Dùng batch worker và concurrency limit để không vượt QPS.
-5. Xem xét storage class và lifecycle theo tần suất truy cập/RTO.
-6. CDN phù hợp cho **nội dung được phép công khai**; file private cần cơ chế signed access riêng, không cache public tùy tiện.
-7. Theo dõi cost per uploaded GiB, cost per ready file, tỷ lệ upload abandoned và egress.
+1. Configure lifecycle rules to remove incomplete staging objects after an appropriate retention period.
+2. Enforce size limits, rate limits, and user quotas to prevent abuse.
+3. Reduce redundant HEAD/list calls while preserving safety checks during `complete`.
+4. Use worker batching and concurrency limits to stay within QPS budgets.
+5. Evaluate storage classes and lifecycle transitions based on access frequency and RTO.
+6. Use CDN for **authorized public content**; private files need separate signed access rather than arbitrary public caching.
+7. Track cost per uploaded GiB, cost per ready file, abandoned upload rate, and egress.
 
-## 15. Kiểm thử chức năng, lỗi và bảo mật
+## 15. Functional, Failure, and Security Testing
 
-### 15.1. Unit tests
+### 15.1. Unit Tests
 
-| Test | Kết quả mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| User hợp lệ tạo intent | UPLOADING, PUT URL ngắn hạn |
-| Declared size 0/quá giới hạn | Reject, không ký |
-| Filename có ký tự điều khiển | Sanitize/reject |
-| User khác tenant yêu cầu download | Không cấp URL |
-| Complete cùng session hai lần | Không tạo duplicate promotion |
-| Download khi PROCESSING | Từ chối |
-| Download khi READY và đúng ACL | Cấp GET URL |
-| DELETE rồi download | Không cấp URL mới |
-| Worker fail rồi retry | Có state recovery |
-| Dùng sai uploadSessionId | 409/403 theo contract |
+| Valid user creates intent | `UPLOADING`, short-lived PUT URL |
+| Declared size 0 / over limit | Reject without signing |
+| Filename with control chars | Sanitize/reject |
+| Cross-tenant user requests download | Do not issue URL |
+| `complete` called twice for same session | No duplicate promotion |
+| Download while `PROCESSING` | Reject |
+| Download when `READY` and ACL matches | Issue GET URL |
+| `DELETE` then download | Do not issue new URL |
+| Worker fails then retries | State recovers cleanly |
+| Wrong `uploadSessionId` | 409/403 per contract |
 
-### 15.2. Integration tests với OSS staging
+### 15.2. Integration Tests Against OSS Staging
 
-Trong account test đã phê duyệt, không dùng dữ liệu production:
+In an approved test account using non-production data:
 
-1. Tạo intent, upload raw bytes bằng presigned PUT.
-2. HEAD staging, gọi complete, chờ READY.
-3. Tải bằng GET URL, đối chiếu hash từ dữ liệu test.
-4. Thử URL PUT hết hạn và method GET sai với chữ ký PUT.
-5. Sửa hostname, query hoặc signed header và xác nhận bị từ chối.
-6. Tắt CORS trong môi trường test để thấy lỗi preflight, bật lại đúng origin.
-7. Dùng token Tenant B xin download Tenant A, xác nhận backend từ chối.
-8. Upload tệp có MIME sai và fixtures kiểm thử an toàn, xác nhận QUARANTINED.
-9. Worker crash sau OSS copy nhưng trước DB commit; đảm bảo reconcile.
-10. Dùng lại PUT URL staging trước expiry, xác nhận không làm thay object final.
+1. Create intent, upload raw bytes via presigned PUT.
+2. HEAD staging, call `complete`, wait for `READY`.
+3. Download via GET URL and verify hash against test data.
+4. Test an expired PUT URL and a wrong GET method against a PUT signature.
+5. Alter hostname, query, or signed headers and verify rejection.
+6. Disable CORS in test to observe preflight failure, then re-enable for the right origin.
+7. Request a Tenant A download using Tenant B's token; verify backend rejection.
+8. Upload a mismatched-MIME file and safe security test fixtures; verify `QUARANTINED`.
+9. Crash worker after OSS copy but before DB commit; verify reconciliation.
+10. Reuse the staging PUT URL before expiry; verify the final object remains unchanged.
 
-Không tự upload malware thật hoặc cố tạo traffic lớn nhằm làm nghẽn OSS. Khi cần kiểm thử scanner, dùng test fixtures được chính sách an ninh của tổ chức cho phép.
+Never upload real malware or intentionally generate heavy traffic to stress OSS. For scanner tests, use safe fixtures approved by your organization's security policy.
 
-### 15.3. Hiệu năng
+### 15.3. Performance
 
-- Mô phỏng một số lượng người dùng concurrent phù hợp quota/budget lab.
-- Đo p95 API cấp URL, p95 thời gian PROCESSING → READY, 4xx/5xx.
-- Xác minh file bytes đi trực tiếp browser → OSS, không tạo memory spike ở JVM.
-- Theo dõi worker backlog, DB pool và OSS HEAD/Copy latency.
-- Mô phỏng throttling với mock thay vì spam API OSS thật.
-- Kiểm tra cleanup và storage tăng trưởng dưới workload thử.
+- Simulate concurrent users within lab quotas and budgets.
+- Measure p95 URL-issuance API latency, p95 `PROCESSING → READY` duration, and 4xx/5xx rates.
+- Verify file bytes flow browser → OSS directly without JVM memory spikes.
+- Monitor worker backlog, DB pool usage, and OSS HEAD/Copy latency.
+- Simulate throttling with mocks rather than spamming real OSS APIs.
+- Verify cleanup and storage growth under test workloads.
 
-### 15.4. Security review bắt buộc
+### 15.4. Mandatory Security Review
 
-- Không có API cấp URL khi chưa authentication.
-- Không sửa được tenantId/ownerId qua request body.
-- Bucket không public-read/public-write.
-- Client không thể đổi object key/bucket qua URL đã ký.
-- Signed GET không cấp cho file chưa READY.
-- PUT staging cũ không thay final object.
-- URL không bị log, TTL hết hạn đúng.
-- File format giả bị phát hiện và quarantine.
-- RAM signer không có quyền rộng ngoài phạm vi.
-- Dữ liệu đã xóa được xử lý theo retention, versioning, backup.
+- No URL-issuing API is accessible unauthenticated.
+- `tenantId`/`ownerId` cannot be spoofed via request bodies.
+- Buckets have no public-read or public-write access.
+- Clients cannot alter object keys or buckets through signed URLs.
+- Signed GETs are never issued for non-`READY` files.
+- Old staging PUTs cannot modify `READY` final objects.
+- URLs are never logged; TTLs expire as configured.
+- Spoofed file formats are caught and quarantined.
+- Signer RAM role has no excessive permissions outside scope.
+- Deleted data is handled consistently with retention, versioning, and backups.
 
-## 16. IaC, CI/CD và triển khai môi trường
+## 16. IaC, CI/CD, and Environment Deployment
 
-### 16.1. Pipeline tham khảo
+### 16.1. Reference Pipeline
 
 ~~~mermaid
 flowchart LR
@@ -954,127 +954,127 @@ flowchart LR
     E --> M["Monitoring + cost alerts"]
 ~~~
 
-Terraform Alibaba Cloud provider có thể tạo các resource như buckets, CORS, lifecycle, RAM roles và VPC trong phạm vi hỗ trợ; cú pháp chính xác phụ thuộc provider/version. Phải đọc **plan** và review security trước apply. Không dùng một IAM policy chưa kiểm chứng để cập nhật tài khoản production.
+The Alibaba Cloud Terraform provider can manage resources such as buckets, CORS, lifecycle rules, RAM roles, and VPCs where supported; exact syntax depends on provider/version. Always inspect the **plan** and perform a security review before `apply`. Never push an unverified IAM policy straight to a production account.
 
-### 16.2. Môi trường và ranh giới dữ liệu
+### 16.2. Environments and Data Boundaries
 
-| Môi trường | Bucket/database | Quyền |
+| Environment | Bucket / Database | Permissions |
 | --- | --- | --- |
-| local | OSS mock hoặc bucket lab | Credential thử, không dữ liệu thật |
-| staging | Bucket/RDS riêng | RAM role riêng để test |
-| production | Bucket/RDS production private | RAM role tối thiểu, approval |
+| local | OSS mock or lab bucket | Test credentials, no real data |
+| staging | Dedicated bucket/RDS | Dedicated RAM role for testing |
+| production | Private prod bucket/RDS | Least-privilege RAM role, approvals |
 
-Không dùng chung AccessKey production cho CI, không chia sẻ bucket staging và production ngoài chủ đích. Tách encryption keys và policy phù hợp khi xử lý dữ liệu nhạy cảm.
+Never share production AccessKeys with CI, or mix staging and production buckets unintentionally. Isolate encryption keys and policies when handling sensitive data.
 
-### 16.3. Phát hành an toàn
+### 16.3. Safe Release
 
-1. Apply migrations DB với backward compatibility.
-2. Deploy API và worker bằng image digest/artefact đã xác minh.
-3. Kiểm tra OSS endpoint/region, RAM role, CORS và bucket private.
-4. Smoke test bằng file giả, không có credentials production ở frontend.
-5. Xác minh metrics/alerts và cleanup.
-6. Mở traffic dần, theo dõi SLO và cost.
-7. Có rollback ứng dụng và bảo toàn metadata/object states, không xóa bucket để rollback.
+1. Apply backward-compatible DB migrations.
+2. Deploy API and worker using verified image digests/artifacts.
+3. Verify OSS endpoint/region, RAM role, CORS, and private bucket posture.
+4. Run smoke tests with synthetic files; confirm no production credentials in the frontend.
+5. Verify metrics/alerts and cleanup jobs.
+6. Ramp traffic gradually while monitoring SLOs and costs.
+7. Maintain application rollback while preserving metadata/object states; never delete a bucket to roll back.
 
-## 17. Lộ trình thực hành theo mốc bàn giao
+## 17. Milestone-Based Practice Roadmap
 
-### Mốc 1 — Hạ tầng và dữ liệu
+### Milestone 1 — Infrastructure and Data
 
-Tạo bucket private staging/final, metadata schema, RAM roles, Java OSS V4 client và Spring Boot health checks. Cung cấp sơ đồ và evidence cấu hình private; không triển khai nội dung chưa xác minh ra production.
+Create private staging/final buckets, metadata schema, RAM roles, Java OSS V4 client, and Spring Boot health checks. Provide diagrams and evidence of private settings; do not deploy unverified assets to production.
 
-### Mốc 2 — Upload trực tiếp
+### Milestone 2 — Direct Upload
 
-Xây POST upload-intents với authz/quota, sinh object key ngẫu nhiên, ký PUT URL 5 phút, cấu hình CORS đúng, frontend gửi raw File bytes. Chứng minh URL hết hạn và PUT không truy cập key khác.
+Implement `POST upload-intents` with authz/quotas, random object key generation, 5-minute PUT URL signing, proper CORS, and raw `File` byte uploads from the frontend. Prove URL expiration and verify PUT cannot target other keys.
 
-### Mốc 3 — Validate và promotion
+### Milestone 3 — Validation and Promotion
 
-Xây POST complete, HEAD size, worker scan, staging → final copy, update READY, retry/cleanup. Chứng minh một PUT URL cũ không làm thay nội dung file final đã được duyệt.
+Implement `POST complete`, HEAD size check, worker scanning, staging → final copy, `READY` update, and retries/cleanup. Prove an old PUT URL cannot alter an approved final object.
 
-### Mốc 4 — Download, list, delete
+### Milestone 4 — Download, List, Delete
 
-Xây API danh sách có pagination, metadata/status, GET URL 60 giây theo quyền, soft delete/retention và audit. Test hai tenants, file bị xóa hoặc chưa READY không có GET URL.
+Implement paginated listing, metadata/status endpoints, authorized 60-second GET URLs, soft delete/retention, and auditing. Test two tenants, and verify deleted or non-`READY` files cannot obtain GET URLs.
 
-### Mốc 5 — Vận hành và bàn giao
+### Milestone 5 — Operations and Handover
 
-Thiết lập logs đã redact, metrics, cleanup, alerts, runbook CORS/403/URL expired/worker backlog và dự toán chi phí. Chạy unit/integration/security tests và tổng kết trong báo cáo capstone.
+Set up redacted logs, metrics, cleanup, alerts, runbooks for CORS/403/URL expired/worker backlog, and cost estimates. Run unit/integration/security tests and summarize findings in the capstone report.
 
-## 18. Rubric chấm điểm dự án
+## 18. Project Grading Rubric
 
-| Nhóm | Điểm | Tiêu chí |
+| Area | Points | Criteria |
 | --- | ---: | --- |
-| Kiến trúc và metadata | 15 | State machine, staging/final, owner/tenant |
-| Presigned PUT + CORS | 15 | V4, TTL ngắn, raw PUT, không lộ key |
-| Validate + promotion | 15 | HEAD, scan, chỉ READY sau dữ liệu hợp lệ |
+| Architecture and metadata | 15 | State machine, staging/final, owner/tenant |
+| Presigned PUT + CORS | 15 | V4, short TTL, raw PUT, no key exposure |
+| Validate + promotion | 15 | HEAD, scan, `READY` only for valid data |
 | Authentication/authorization | 15 | Cross-tenant isolation, RAM least privilege |
-| GET và DELETE | 10 | GET có hạn, chỉ READY, retention rõ |
-| Idempotency và recovery | 10 | Complete lặp an toàn, staging PUT không thay final |
+| GET and DELETE | 10 | Expiring GET, `READY` only, clear retention |
+| Idempotency and recovery | 10 | Safe repeated complete, staging PUT cannot alter final |
 | Testing | 10 | Unit, integration, negative/security |
-| Operations và cost | 10 | Metrics, audit, cleanup, budget |
-| **Tổng** | **100** | Có bằng chứng thực hành |
+| Operations and cost | 10 | Metrics, audit, cleanup, budget |
+| **Total** | **100** | Backed by hands-on evidence |
 
-**Điều kiện không được thiếu dù điểm tổng cao:** bucket phải private, không lộ credential, không cấp file tenant khác, không cho GET tệp chưa kiểm duyệt và không để PUT URL cũ sửa final đã READY.
+**Non-negotiable requirements regardless of total score:** buckets must be private, no credentials leaked, no cross-tenant file access, no GET URLs for unvetted files, and old PUT URLs must not alter `READY` final objects.
 
-## 19. Sai lầm phổ biến
+## 19. Common Pitfalls
 
-1. **Bật public-read để sửa CORS.** CORS không thay IAM.
-2. **Cho client tự chọn object key.** Dễ ghi đè hoặc lộ tệp khác.
-3. **Coi presigned PUT là one-time token.** Có thể dùng nhiều lần trong TTL.
-4. **Dùng filename thật làm key.** Rò PII và collision.
-5. **Chỉ tin upload báo 200.** Backend cần HEAD và validate.
-6. **Chỉ tin declared Content-Type.** Malware vẫn có thể dùng MIME giả.
-7. **Ghi READY trước khi scan.** Người dùng tải được nội dung chưa duyệt.
-8. **Phục vụ trực tiếp staging đã scan.** URL PUT cũ có thể ghi đè.
-9. **Không xử lý race scan/copy.** Có thể copy bytes khác bản đã duyệt.
-10. **Dùng ETag như SHA-256 chung.** Không đúng mọi kiểu upload.
-11. **Gửi FormData với PUT đã ký.** Sai hợp đồng HTTP.
-12. **Thay signed headers/hostname.** Gặp SignatureDoesNotMatch.
-13. **Trả URL private VPC cho browser Internet.** Client không kết nối.
-14. **In URL vào log.** Rò capability còn hiệu lực.
-15. **Không filter tenant/owner.** Dễ IDOR.
-16. **Không cleanup staging/multipart.** Chi phí tăng.
-17. **Không kiểm soát download egress.** Chi phí có thể vượt budget.
-18. **Dùng AccessKey root trên frontend.** Vi phạm least privilege.
-19. **Xóa metadata và coi như dữ liệu mất hẳn.** OSS versions/backup vẫn có thể còn.
-20. **Không thử worker crash/DB failure.** PROCESSING bị kẹt, object mồ côi.
+1. **Enabling `public-read` to fix CORS.** CORS does not replace IAM.
+2. **Letting clients pick object keys.** Risks overwrites or exposing other files.
+3. **Treating presigned PUT as a one-time token.** It can be reused within its TTL.
+4. **Using real filenames as object keys.** Leaks PII and causes collisions.
+5. **Trusting a 200 upload response alone.** Backend must HEAD and validate.
+6. **Trusting declared `Content-Type`.** Malware can spoof MIME headers.
+7. **Setting `READY` before scanning.** Users could download unvetted content.
+8. **Serving directly from scanned staging.** Old PUT URLs could overwrite it.
+9. **Ignoring scan/copy races.** Different bytes from the scanned version could be promoted.
+10. **Treating ETag as a general SHA-256.** Not valid for all upload modes.
+11. **Sending `FormData` with presigned PUT.** Breaks the HTTP contract.
+12. **Modifying signed headers/hostname.** Triggers `SignatureDoesNotMatch`.
+13. **Returning private VPC URLs to Internet browsers.** Clients cannot connect.
+14. **Printing URLs into logs.** Leaks an active bearer capability.
+15. **Skipping tenant/owner filters.** Leads to IDOR vulnerabilities.
+16. **Skipping staging/multipart cleanup.** Drives up storage costs.
+17. **Unmonitored download egress.** Bills can exceed budgets.
+18. **Using root AccessKeys on the frontend.** Violates least privilege.
+19. **Deleting metadata and assuming data is gone.** OSS versions/backups may remain.
+20. **Failing to test worker crash / DB failure.** Leaves `PROCESSING` stuck and objects orphaned.
 
-## 20. Checklist trước khi đưa vào production
+## 20. Pre-Production Checklist
 
-- [ ] Quy định loại tệp, dung lượng, retention và dữ liệu nhạy cảm.
-- [ ] Bucket private, chặn public access, bật HTTPS/encryption phù hợp.
-- [ ] Staging/final tách biệt, key do backend sinh, không chứa PII.
-- [ ] RAM role ít quyền và credential ngắn hạn có refresh.
-- [ ] Presigned URLs dùng V4 và TTL ngắn; URL không được log.
-- [ ] Browser dùng raw PUT, không FormData; headers được ký khớp.
-- [ ] CORS giới hạn origin/method/header, không public bucket.
-- [ ] Authz tenant/owner trên mọi endpoint, client không chọn bucket/key.
-- [ ] Metadata state machine có optimistic lock/idempotency/cleanup.
-- [ ] Complete xác minh HEAD/size, không tin MIME/hash client.
-- [ ] Có content validation, malware scan và quarantine theo policy.
-- [ ] Final object được kiểm tra là phiên bản đã scan, không bị PUT cũ ghi đè.
-- [ ] GET chỉ READY, có expiry và Cache-Control: no-store.
-- [ ] Delete tuân thủ retention, versioning, backup và legal hold.
-- [ ] Có rate limit và quota trên upload-intents/download-url.
-- [ ] Metrics/audit đã redact signed URL, secrets và dữ liệu nhạy cảm.
-- [ ] Có alert cho worker backlog, IAM/CORS, orphan objects, chi phí.
-- [ ] Tests gồm expiry, replay, cross-tenant, worker crash và cleanup.
-- [ ] IaC/CI/CD được review; staging tách production.
-- [ ] Có backup/restore metadata và chiến lược khôi phục object theo RPO/RTO.
-- [ ] Đã dự toán storage, requests, egress, budget và lifecycle.
+- [ ] Allowed file types, sizes, retention, and sensitive data rules defined.
+- [ ] Buckets private, public access blocked, HTTPS/encryption properly enabled.
+- [ ] Staging/final separated, keys backend-generated without PII.
+- [ ] Least-privilege RAM roles and short-lived credentials with refresh.
+- [ ] Presigned URLs use V4 with short TTLs; URLs never logged.
+- [ ] Browsers use raw PUT, not FormData; signed headers match.
+- [ ] CORS restricted by origin/method/header; no public buckets.
+- [ ] Tenant/owner authz enforced on all endpoints; clients cannot choose bucket/key.
+- [ ] Metadata state machine has optimistic locking/idempotency/cleanup.
+- [ ] `complete` verifies HEAD/size; client MIME/hash is untrusted.
+- [ ] Content validation, malware scan, and quarantine implemented per policy.
+- [ ] Final object verified as the scanned version and immune to old PUT overwrites.
+- [ ] GET allowed only for `READY`, with expiry and `Cache-Control: no-store`.
+- [ ] Delete respects retention, versioning, backups, and legal holds.
+- [ ] Rate limits and quotas enforced on `upload-intents`/`download-url`.
+- [ ] Metrics/audits redact signed URLs, secrets, and sensitive data.
+- [ ] Alerts configured for worker backlog, IAM/CORS errors, orphan objects, and cost.
+- [ ] Tests cover expiry, replay, cross-tenant access, worker crashes, and cleanup.
+- [ ] IaC/CI/CD reviewed; staging isolated from production.
+- [ ] Metadata backup/restore and object recovery strategy aligned with RPO/RTO.
+- [ ] Storage, requests, egress, budget, and lifecycle costs estimated.
 
-**Kết luận:** Dịch vụ quản lý tệp bằng OSS và URL có thời hạn giúp người học thực hành tích hợp **Spring Boot, RAM, OSS, RDS, bảo mật, vận hành và chi phí** trên Alibaba Cloud. Thành công không chỉ là tạo được một PUT/GET URL: hệ thống phải **xác minh owner, giới hạn năng lực URL, kiểm tra dữ liệu thực, ngăn phát lại PUT thay object đã duyệt và quản lý vòng đời lưu trữ**. Mô hình **private OSS + authenticated API + short-lived presigned URLs + metadata state machine + staging/validation/final promotion** là nền tảng để mở rộng sang multipart, STS và multi-tenant production.
+**Conclusion:** Building a file management service with OSS and expiring URLs lets learners practice integrating **Spring Boot, RAM, OSS, RDS, security, operations, and cost control** on Alibaba Cloud. Success goes beyond generating a PUT/GET URL: the system must **verify ownership, scope URL capabilities, inspect actual data, prevent PUT replays from altering vetted objects, and manage storage lifecycles**. The pattern of **private OSS + authenticated API + short-lived presigned URLs + metadata state machine + staging/validation/final promotion** forms a solid foundation for scaling to multipart uploads, STS, and multi-tenant production.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [Alibaba Cloud OSS — Use a presigned URL to upload objects](https://www.alibabacloud.com/help/en/oss/user-guide/upload-files-using-presigned-urls) — PUT URL, quyền, expiry, FormData.
-- [Alibaba Cloud OSS — Java SDK V1: Presigned PUT](https://www.alibabacloud.com/help/en/oss/developer-reference/upload-an-object-using-a-signed-url-generated-with-oss-sdk-for-java) — Java GeneratePresignedUrlRequest, V4.
-- [Alibaba Cloud OSS — Java SDK V1: Presigned GET](https://www.alibabacloud.com/help/en/oss/developer-reference/download-using-a-presigned-url) — GET URL, expiry.
-- [Alibaba Cloud OSS — Java SDK initialization](https://www.alibabacloud.com/help/en/oss/developer-reference/oss-java-sdk/) — V4, endpoint, region, credential providers.
+- [Alibaba Cloud OSS — Use a presigned URL to upload objects](https://www.alibabacloud.com/help/en/oss/user-guide/upload-files-using-presigned-urls) — PUT URLs, permissions, expiry, FormData.
+- [Alibaba Cloud OSS — Java SDK V1: Presigned PUT](https://www.alibabacloud.com/help/en/oss/developer-reference/upload-an-object-using-a-signed-url-generated-with-oss-sdk-for-java) — Java `GeneratePresignedUrlRequest`, V4.
+- [Alibaba Cloud OSS — Java SDK V1: Presigned GET](https://www.alibabacloud.com/help/en/oss/developer-reference/download-using-a-presigned-url) — GET URLs, expiry.
+- [Alibaba Cloud OSS — Java SDK initialization](https://www.alibabacloud.com/help/en/oss/developer-reference/oss-java-sdk/) — V4, endpoints, regions, credential providers.
 - [Alibaba Cloud OSS — V4 signatures](https://www.alibabacloud.com/help/en/oss/developer-reference/add-signatures-to-urls) — Signature V4.
 - [Alibaba Cloud OSS — Browser authorization methods](https://www.alibabacloud.com/help/en/oss/developer-reference/authorize-access-6) — STS, PostPolicy, presigned PUT.
 - [Alibaba Cloud OSS — CORS](https://www.alibabacloud.com/help/en/oss/user-guide/configure-cross-origin-resource-sharing) — Origins, headers, methods.
-- [Alibaba Cloud OSS — Basic object operations](https://www.alibabacloud.com/help/en/oss/developer-reference/basic-operations-1/) — HeadObject, CopyObject, DeleteObject.
-- [Alibaba Cloud OSS — Upload methods](https://www.alibabacloud.com/help/en/oss/user-guide/upload-objects-to-oss/) — PutObject, multipart và resumable.
-- [Alibaba Cloud RAM](https://www.alibabacloud.com/help/en/ram/) — IAM/RAM roles và quyền OSS.
-- [Alibaba Cloud Expenses and Costs](https://www.alibabacloud.com/help/en/user-center/) — Cost analysis, budgets và alerts.
+- [Alibaba Cloud OSS — Basic object operations](https://www.alibabacloud.com/help/en/oss/developer-reference/basic-operations-1/) — `HeadObject`, `CopyObject`, `DeleteObject`.
+- [Alibaba Cloud OSS — Upload methods](https://www.alibabacloud.com/help/en/oss/user-guide/upload-objects-to-oss/) — `PutObject`, multipart, and resumable.
+- [Alibaba Cloud RAM](https://www.alibabacloud.com/help/en/ram/) — IAM/RAM roles and OSS permissions.
+- [Alibaba Cloud Expenses and Costs](https://www.alibabacloud.com/help/en/user-center/) — Cost analysis, budgets, and alerts.
 
-**Mốc đối chiếu:** các khái niệm presigned URL, Signature V4, SDK Java V1, CORS và các phương thức upload được đối chiếu với tài liệu Alibaba Cloud hiện có đến **tháng 11/2026**. Trước triển khai thật, phải kiểm tra OSS SDK version, region, IAM policy, endpoint, giá và giới hạn dịch vụ tại thời điểm vận hành. Mọi ví dụ code, tên bucket và số liệu trong bài phục vụ học tập; cần bổ sung triển khai DTO, error handling, authentication, scanner và kiểm thử bảo mật trước khi dùng trong production.
+**Reference baseline:** presigned URL, Signature V4, Java SDK V1, CORS, and upload method concepts were verified against Alibaba Cloud documentation available as of **November 2026**. Before live deployment, check OSS SDK versions, regions, IAM policies, endpoints, pricing, and service limits at operation time. All code snippets, bucket names, and figures in this lesson are for educational purposes; add full DTO implementations, error handling, authentication, scanning, and security testing before production use.

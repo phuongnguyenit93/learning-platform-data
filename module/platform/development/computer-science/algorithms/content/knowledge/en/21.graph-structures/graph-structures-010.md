@@ -1,398 +1,398 @@
-# Điều kiện bậc và liên thông trước khi dựng đường đi Euler
+# Degree and Connectivity Preconditions Before Building an Eulerian Path
 
-## 1. Đường đi Euler là gì, và vì sao cần kiểm tra trước?
+## 1. What Is an Eulerian Path, and Why Check Preconditions First?
 
-Trong lý thuyết đồ thị, **đường đi Euler (Euler trail)** là một hành trình đi qua **mỗi cạnh đúng một lần**. Hành trình có thể đi qua **một đỉnh nhiều lần**, miễn là không dùng lại cùng một cạnh.
+In graph theory, an **Euler trail** (Eulerian path) is a walk that traverses **each edge exactly once**. The walk may revisit **a vertex multiple times**, provided it never reuses the same edge.
 
-Nếu hành trình Euler **bắt đầu và kết thúc tại cùng một đỉnh**, ta gọi đó là **chu trình Euler (Euler circuit / Euler tour)**. Một số tài liệu dùng “đường đi Euler” như tên bao trùm, còn “đường đi Euler mở” khi hai đầu mút khác nhau. Bài này dùng:
+If an Euler trail **starts and ends at the same vertex**, it is called an **Euler circuit** (Euler tour). Some texts use "Euler path" as an umbrella term and "open Euler trail" when the endpoints differ. This lesson uses:
 
-- **Euler trail:** mỗi cạnh đúng một lần, đầu và cuối có thể khác nhau.
-- **Euler circuit:** Euler trail có đầu và cuối trùng nhau.
-- **Open Euler trail:** Euler trail có đầu và cuối khác nhau.
+- **Euler trail:** each edge used once, start and end may differ.
+- **Euler circuit:** an Euler trail whose start and end coincide.
+- **Open Euler trail:** an Euler trail whose start and end differ.
 
-Ví dụ đồ thị vô hướng có ba cạnh `0--1`, `1--2`, `2--0`:
+Undirected graph example with three edges `0--1`, `1--2`, `2--0`:
 
 ```text
 0 -- 1
  \  /
   2
 
-Đi Euler: 0 -> 1 -> 2 -> 0.
-Ba cạnh vật lý đều được dùng đúng một lần;
-đỉnh 0 xuất hiện hai lần, điều đó hoàn toàn hợp lệ.
+Euler walk: 0 -> 1 -> 2 -> 0.
+All three physical edges are used once;
+vertex 0 appears twice, which is completely valid.
 ```
 
-Điểm khác biệt với **đường đi Hamilton**: Hamilton quan tâm đi qua **mỗi đỉnh** đúng một lần, còn Euler quan tâm dùng **mỗi cạnh** đúng một lần. Không được dùng tiêu chuẩn bậc của Euler để kết luận bài toán Hamilton.
+Difference from a **Hamiltonian path**: Hamilton requires visiting **each vertex** once, whereas Euler requires using **each edge** once. Never use Euler degree criteria to decide a Hamilton problem.
 
-Trước khi chạy thuật toán dựng đường đi như **Hierholzer**, ta nên kiểm tra **điều kiện bậc** và **liên thông**. Hai nhóm điều kiện kết hợp mới xác định liệu tất cả cạnh có thể nằm trên một hành trình liên tục hay không.
+Before running a path-construction algorithm like **Hierholzer's algorithm**, you should verify **degree conditions** and **connectivity**. Only both groups of conditions combined determine whether all edges can lie on one continuous walk.
 
-Đặc biệt:
+Specifically:
 
-> **Điều kiện bậc đúng nhưng các cạnh thuộc nhiều thành phần tách rời thì không có một đường đi Euler chứa hết các cạnh.**
+> **If degree conditions hold yet the edges belong to multiple disconnected components, no single Euler trail contains all edges.**
 
-Một chương trình chỉ đếm số đỉnh bậc lẻ hoặc chỉ so `inDegree`/`outDegree`, rồi lập tức chạy Hierholzer, có thể trả một tuyến đi chỉ bao phủ một thành phần và bỏ quên các cạnh khác.
+A program that only counts odd-degree vertices or compares `inDegree`/`outDegree`, and then immediately runs Hierholzer, may return a route covering only one component while silently ignoring all remaining edges.
 
-Bài học phân biệt chính xác **đồ thị vô hướng** và **đồ thị có hướng**, cùng các trường hợp **đỉnh cô lập, cạnh song song và khuyên**. Cuối bài có chương trình **Java 17**: kiểm tra điều kiện trước, sau đó dựng và xác minh kích thước hành trình Euler; có lời giải vét cạn làm đối chứng trên đồ thị nhỏ.
+This lesson clearly distinguishes **undirected graphs** and **directed graphs**, along with **isolated vertices, parallel edges, and self-loops**. At the end is a **Java 17** program that checks preconditions first, then constructs and verifies Euler path size, paired with a brute-force oracle on small graphs.
 
-## 2. Định nghĩa dữ liệu và quy ước về cạnh
+## 2. Data Definitions and Edge Conventions
 
-Giả sử có `n` đỉnh `V=\{0,1,\ldots,n-1\}` và `m` **cạnh vật lý**. Trong cài đặt, mỗi lần xuất hiện cạnh có một **ID riêng**, kể cả hai cạnh cùng nối cùng cặp đỉnh.
+Suppose there are `n` vertices `V=\{0,1,\ldots,n-1\}` and `m` **physical edges**. In implementation, every edge occurrence has a **unique ID**, even when two edges join the same pair of vertices.
 
-### 2.1. Đồ thị vô hướng
+### 2.1. Undirected Graphs
 
-Cạnh vô hướng `\{u,v\}` có thể được đi qua theo cả hai chiều. Nếu có hai cạnh vật lý khác nhau cùng nối `u` và `v`, ta phải dùng **cả hai cạnh** đúng một lần; chúng không được gộp vì cùng hai đầu mút.
+An undirected edge `\{u,v\}` can be traversed in either direction. If two distinct physical edges both join `u` and `v`, **both edges** must be used once; they are never merged because they share endpoints.
 
-**Bậc của đỉnh** `deg(u)` là số đầu mút cạnh gắn với `u`, tính theo số lần xuất hiện:
+The **degree of vertex** `deg(u)` is the number of edge endpoints attached to `u`, counted by multiplicity:
 
-- Cạnh `\{u,v\}` với `u\ne v` cộng `1` vào `deg(u)` và `1` vào `deg(v)`.
-- **Khuyên (self-loop)** `\{u,u\}` đóng góp **2** vào `deg(u)`, dù chỉ là **một cạnh vật lý**.
-- Hai cạnh song song `\{u,v\}` đóng góp tổng `2` vào bậc của mỗi đầu.
+- Edge `\{u,v\}` with `u\ne v` adds `1` to `deg(u)` and `1` to `deg(v)`.
+- A **self-loop** `\{u,u\}` contributes **2** to `deg(u)`, even though it is **one physical edge**.
+- Two parallel edges `\{u,v\}` contribute `2` total to each endpoint's degree.
 
-Định lý bắt tay:
+Handshaking lemma:
 
 \[
 \sum_{u\in V}\deg(u)=2m.
 \]
 
-Do vậy, số đỉnh có bậc lẻ luôn là **số chẵn**.
+Therefore, the number of odd-degree vertices is always **even**.
 
-### 2.2. Đồ thị có hướng
+### 2.2. Directed Graphs
 
-Cạnh có hướng `u\to v` chỉ được đi theo chiều từ `u` tới `v`. Ta có:
+A directed edge `u\to v` may be traversed only from `u` to `v`. We define:
 
-- `outDegree(u)`: số cạnh đi **ra** từ `u`.
-- `inDegree(u)`: số cạnh đi **vào** `u`.
-- Một khuyên `u\to u` cộng **1 vào inDegree** và **1 vào outDegree** của `u`.
+- `outDegree(u)`: number of edges leaving **from** `u`.
+- `inDegree(u)`: number of edges entering **into** `u`.
+- A self-loop `u\to u` adds **1 to `inDegree`** and **1 to `outDegree`** of `u`.
 
-Trên toàn đồ thị:
+Across the entire graph:
 
 \[
 \sum_{u\in V}outDegree(u)
 =\sum_{u\in V}inDegree(u)=m.
 \]
 
-Khác với vô hướng, không thể chỉ đếm bậc lẻ/chẵn. Điều cần xét là **độ lệch bậc có hướng**:
+Unlike undirected graphs, checking odd/even parity does not suffice. What matters is the **directed degree balance**:
 
 \[
 \Delta(u)=outDegree(u)-inDegree(u).
 \]
 
-Mỗi cạnh làm tổng độ lệch toàn đồ thị không đổi, vì vậy:
+Every edge leaves the total balance across the graph unchanged, so:
 
 \[
 \sum_{u\in V}\Delta(u)=0.
 \]
 
-### 2.3. Đỉnh cô lập
+### 2.3. Isolated Vertices
 
-Một đỉnh **cô lập đối với các cạnh Euler** là:
+A vertex **isolated with respect to Euler edges** satisfies:
 
-- Trong đồ thị vô hướng: `deg(u)=0`.
-- Trong đồ thị có hướng: `inDegree(u)+outDegree(u)=0`.
+- In undirected graphs: `deg(u)=0`.
+- In directed graphs: `inDegree(u)+outDegree(u)=0`.
 
-Khi `m>0`, đỉnh cô lập **không cần nằm trên hành trình**, vì không có cạnh nào ở đó để đi qua. Khi kiểm tra tính liên thông cho Euler, ta chỉ yêu cầu **các đỉnh có ít nhất một cạnh** thuộc cùng thành phần thích hợp.
+When `m>0`, isolated vertices **do not need to appear on the walk**, since they have no edges to traverse. When checking connectivity for Euler, we require only that **vertices with at least one edge** belong to the appropriate connected component.
 
-Ví dụ, đồ thị gồm chu trình `0--1--2--0` và đỉnh `3` cô lập vẫn có chu trình Euler `0,1,2,0`. Kiểm tra toàn bộ `V` rồi từ chối vì `3` không tới được sẽ tạo **false negative**.
+For example, a graph with cycle `0--1--2--0` and isolated vertex `3` still has Euler circuit `0,1,2,0`. Requiring all of `V` to be connected and rejecting because `3` is unreachable produces a **false negative**.
 
-### 2.4. Đồ thị không có cạnh
+### 2.4. Graphs with No Edges
 
-Khi `m=0`, không có cạnh nào cần dùng. Theo **quy ước của bài và mã mẫu**:
+When `m=0`, there are no edges to consume. By **this lesson and sample code convention**:
 
-- Nếu `n>0`, tồn tại hành trình Euler tầm thường **`[0]`** (độ dài `0` cạnh), đồng thời là chu trình đóng tầm thường.
-- Nếu `n=0`, dùng **danh sách đỉnh rỗng `[]`** để biểu diễn hành trình rỗng và trả `exists=true` theo quy ước xử lý của API.
-- Không cố gọi BFS/DFS từ một đỉnh không tồn tại.
+- If `n>0`, the trivial Euler walk **`[0]`** exists (length `0` edges), which is also a trivial closed circuit.
+- If `n=0`, use the **empty vertex list `[]`** for the empty walk and return `exists=true` per API convention.
+- Do not attempt to launch BFS/DFS from a nonexistent vertex.
 
-Một số đề thi quy ước “chu trình” phải chứa **ít nhất một cạnh**. Khi ấy hãy thay đổi chính sách của trường hợp `m=0` theo đúng đề; các điều kiện và chứng minh bên dưới tập trung vào `m>0`.
+Some problem specs require a "circuit" to contain **at least one edge**. In that case adjust the `m=0` policy to match the spec; the conditions and proofs below focus on `m>0`.
 
-## 3. Đồ thị vô hướng: điều kiện cần và đủ cho Euler
+## 3. Undirected Graphs: Necessary and Sufficient Conditions for Euler
 
-Xét một **đa đồ thị vô hướng** hữu hạn, có thể có cạnh song song và khuyên, với `m>0`.
+Consider a finite **undirected multigraph**, possibly with parallel edges and self-loops, with `m>0`.
 
-Đặt `V_+=\{u\mid deg(u)>0\}`. Xét đồ thị con trên `V_+`, cùng các cạnh gắn với chúng.
+Let `V_+=\{u\mid deg(u)>0\}`. Consider the subgraph induced on `V_+` together with all incident edges.
 
-### Định lý vô hướng
+### Undirected Theorem
 
-Một **Euler circuit** tồn tại **khi và chỉ khi**:
+An **Euler circuit** exists **if and only if**:
 
-1. Mọi đỉnh trong `V_+` nằm trong **cùng một thành phần liên thông**.
-2. **Tất cả** đỉnh có bậc **chẵn**.
+1. All vertices in `V_+` lie in **one connected component**.
+2. **Every** vertex has **even** degree.
 
-Một **Euler trail mở** tồn tại **khi và chỉ khi**:
+An **open Euler trail** exists **if and only if**:
 
-1. Mọi đỉnh trong `V_+` nằm trong **cùng một thành phần liên thông**.
-2. Có **đúng 2 đỉnh bậc lẻ**. Hành trình phải bắt đầu tại một đỉnh bậc lẻ và kết thúc tại đỉnh bậc lẻ còn lại.
+1. All vertices in `V_+` lie in **one connected component**.
+2. There are **exactly 2 odd-degree vertices**. The walk must start at one odd vertex and end at the other.
 
-Hệ quả khi chỉ hỏi **có tồn tại Euler trail (kể cả đóng)**:
+Corollary when asking simply whether **an Euler trail (open or closed) exists**:
 
 \[
-\boxed{\text{Liên thông trên }V_+
+\boxed{\text{Connected on }V_+
 \quad\land\quad
-\#\{u:\deg(u)\text{ lẻ}\}\in\{0,2\}.}
+\#\{u:\deg(u)\text{ odd}\}\in\{0,2\}.}
 \]
 
-| Số đỉnh bậc lẻ | Liên thông trên các đỉnh có cạnh? | Kết luận |
+| Odd-degree vertex count | Connected on edge-bearing vertices? | Conclusion |
 |---:|---|---|
-| 0 | Có | Có **Euler circuit** |
-| 2 | Có | Có **Euler trail mở** từ đỉnh lẻ thứ nhất tới đỉnh lẻ thứ hai |
-| 4, 6, ... | Bất kỳ | **Không** có Euler trail |
-| 0 hoặc 2 | Không | **Không** có Euler trail chứa mọi cạnh |
+| 0 | Yes | **Euler circuit** exists |
+| 2 | Yes | **Open Euler trail** from first odd vertex to second |
+| 4, 6, ... | Any | **No** Euler trail |
+| 0 or 2 | No | **No** Euler trail covering all edges |
 
-### 3.1. Vì sao mọi đỉnh trung gian phải có bậc chẵn?
+### 3.1. Why Must Every Intermediate Vertex Have Even Degree?
 
-Trong một hành trình đi qua mỗi cạnh đúng một lần, mỗi lần đến một **đỉnh trung gian** theo một cạnh chưa đi phải tiếp tục rời nó theo **một cạnh khác**. Các cạnh gắn với đỉnh trung gian vì vậy được ghép thành **cặp vào–ra**, tổng số cạnh incident là **chẵn**.
+In a walk using every edge once, each arrival at an **intermediate vertex** via an unused edge must be paired with a departure via **another edge**. Edges incident to an intermediate vertex thus pair up into **in–out pairs**, making the total incident degree **even**.
 
-Nếu đầu và cuối khác nhau:
+If start and end differ:
 
-- Ở đỉnh bắt đầu, có một lần **ra** không cần ghép với lần **vào** trước đó, nên bậc lẻ.
-- Ở đỉnh kết thúc, có một lần **vào** không cần ghép với lần **ra** sau đó, nên bậc lẻ.
-- Mọi đỉnh khác đều chẵn.
+- At the start vertex, one initial **departure** has no preceding **arrival**, giving odd degree.
+- At the end vertex, one final **arrival** has no subsequent **departure**, giving odd degree.
+- Every other vertex has even degree.
 
-Nếu hành trình đóng, đầu và cuối trùng nhau; mọi lần rời/đến cũng ghép thành cặp nên **mọi đỉnh bậc chẵn**.
+If the walk is closed, start and end coincide; every arrival pairs with a departure, so **every vertex has even degree**.
 
-Một khuyên gắn vào cùng đỉnh hai lần, nên đóng góp **2** và không làm thay đổi tính chẵn/lẻ. Nó vẫn phải được đi qua đúng **một lần** theo ID cạnh.
+A self-loop attaches to the same vertex twice, contributing **2** without changing parity. It must still be traversed exactly **once** by edge ID.
 
-### 3.2. Vì sao phải liên thông trên các đỉnh có cạnh?
+### 3.2. Why Must Edge-Bearing Vertices Be Connected?
 
-Một hành trình là một chuỗi liên tục. Nếu nó dùng được **mọi cạnh**, mọi đỉnh incident với cạnh đều xuất hiện trong hành trình, và từ một vị trí trên hành trình có thể đi theo chuỗi cạnh (bỏ qua hướng, vì đồ thị vô hướng) tới các vị trí khác. Vậy tất cả đỉnh có cạnh phải liên thông với nhau.
+A walk is a continuous sequence. If it uses **every edge**, every vertex incident to an edge appears in the walk, and from any position in the walk one can travel along edges (ignoring direction, as the graph is undirected) to every other position. Thus all edge-bearing vertices must be mutually connected.
 
-Điều kiện bậc **một mình** không thể bảo đảm điều này.
+Degree conditions **alone** cannot guarantee this.
 
-**Phản ví dụ:** có hai tam giác rời nhau:
-
-```text
-Thành phần A: 0--1, 1--2, 2--0
-Thành phần B: 3--4, 4--5, 5--3
-
-Mỗi đỉnh đều có bậc 2 (chẵn).
-Nhưng không có cạnh nối giữa hai tam giác.
-Không thể có một hành trình dùng hết 6 cạnh.
-```
-
-### 3.3. Vì sao các điều kiện cũng đủ?
-
-Trường hợp **mọi bậc chẵn** và phần có cạnh liên thông:
-
-1. Bắt đầu từ một đỉnh có cạnh chưa dùng.
-2. Mỗi khi tới một đỉnh khác đỉnh bắt đầu qua một cạnh chưa dùng, số cạnh chưa dùng incident tại đỉnh đó vẫn cho phép tiếp tục thoát ra, trừ khi đã đi hết theo chu trình.
-3. Ta có thể đi cho tới khi quay lại điểm xuất phát, thu một chu trình dùng các cạnh chưa dùng.
-4. Nếu còn cạnh chưa dùng, vì phần có cạnh liên thông, tồn tại một đỉnh trên chu trình đã dựng còn cạnh chưa dùng; bắt đầu một chu trình bổ sung ở đó và **ghép (splice)** chu trình mới vào chu trình cũ.
-5. Lặp đến khi hết cạnh.
-
-Đây chính là tư tưởng của **Hierholzer**: xây và ghép các chu trình con; thuật toán với stack cho cùng kết quả mà không cần thao tác ghép tường minh.
-
-Khi có **đúng hai đỉnh bậc lẻ** `s,t`, tưởng tượng **thêm một cạnh tạm** nối `s` và `t`. Khi đó cả hai đỉnh đổi từ bậc lẻ thành bậc chẵn, còn tính liên thông vẫn giữ. Ta có một chu trình Euler trong đồ thị mở rộng. **Bỏ cạnh tạm** khỏi chu trình và cắt chu trình tại vị trí cạnh ấy sẽ thu được một Euler trail từ `s` tới `t` trong đồ thị gốc.
-
-Vậy điều kiện bậc và liên thông là **cần và đủ**, không chỉ là heuristic.
-
-## 4. Ví dụ vô hướng: cùng bậc nhưng kết luận khác nhau
-
-### 4.1. Đường Euler mở
+**Counterexample:** two disconnected triangles:
 
 ```text
-Cạnh: 0--1, 1--2
+Component A: 0--1, 1--2, 2--0
+Component B: 3--4, 4--5, 5--3
 
-deg(0)=1 (lẻ)
-deg(1)=2 (chẵn)
-deg(2)=1 (lẻ)
-
-Các đỉnh có cạnh thuộc cùng thành phần.
-Euler trail mở: [0, 1, 2].
+Every vertex has degree 2 (even).
+Yet no edge connects the two triangles.
+No single walk can use all 6 edges.
 ```
 
-Bắt đầu từ `1` sẽ không phù hợp để dựng **một Euler trail mở dùng tất cả các cạnh**: đi một cạnh tới `0` hoặc `2` rồi không thể dùng nốt cạnh còn lại nếu vẫn không lặp cạnh. Với đúng hai đỉnh lẻ, hãy chọn **một trong hai đỉnh lẻ** làm đầu.
+### 3.3. Why Are These Conditions Also Sufficient?
 
-### 4.2. Chu trình Euler có đỉnh cô lập
+Case where **all degrees are even** and edge-bearing vertices are connected:
+
+1. Start at a vertex with unused edges.
+2. Whenever arriving at a vertex other than the start via an unused edge, the remaining unused incident degree still allows exiting, until closing back at the start.
+3. Thus we can walk until returning to the start, producing a cycle of unused edges.
+4. If unused edges remain, connectivity on edge-bearing vertices guarantees some vertex on the constructed cycle still has unused edges; build an extra cycle there and **splice** it into the existing cycle.
+5. Repeat until no edges remain.
+
+This is the idea behind **Hierholzer's algorithm**: building and splicing sub-cycles; the stack implementation achieves the same result without explicit list splicing.
+
+When there are **exactly two odd vertices `s,t`**, imagine **adding a temporary edge** joining `s` and `t`. Both vertices turn from odd to even while connectivity remains. An Euler circuit exists in the augmented graph. **Removing the temporary edge** and opening the circuit at that spot yields an Euler trail from `s` to `t` in the original graph.
+
+Hence degree and connectivity conditions are **necessary and sufficient**, not merely a heuristic.
+
+## 4. Undirected Examples: Same Degrees, Different Conclusions
+
+### 4.1. Open Euler Path
+
+```text
+Edges: 0--1, 1--2
+
+deg(0)=1 (odd)
+deg(1)=2 (even)
+deg(2)=1 (odd)
+
+Edge-bearing vertices lie in one component.
+Open Euler trail: [0, 1, 2].
+```
+
+Starting at `1` cannot build **an open Euler trail covering all edges**: taking one edge to `0` or `2` leaves you unable to reach the remaining edge without repeating. With two odd vertices, pick **one of the two odd vertices** as the start.
+
+### 4.2. Euler Circuit with an Isolated Vertex
 
 ```text
 n=4
-Cạnh: 0--1, 1--2, 2--0
-Đỉnh 3 cô lập.
+Edges: 0--1, 1--2, 2--0
+Vertex 3 is isolated.
 
 deg = [2,2,2,0]
-Liên thông trên {0,1,2}: đúng.
-Chu trình Euler: [0,1,2,0].
+Connected on {0,1,2}: true.
+Euler circuit: [0,1,2,0].
 ```
 
-Không được yêu cầu BFS thăm cả đỉnh `3`.
+Do not require BFS to visit vertex `3`.
 
-### 4.3. Có đúng bốn đỉnh lẻ
+### 4.3. Exactly Four Odd Vertices
 
 ```text
-Cạnh: 0--1, 0--2, 0--3
+Edges: 0--1, 0--2, 0--3
 
 deg = [3,1,1,1]
-Có bốn đỉnh lẻ -> không có Euler trail.
+Four odd vertices -> no Euler trail.
 ```
 
-Đồ thị liên thông nhưng vẫn **không đủ** vì điều kiện bậc sai.
+The graph is connected yet still **fails** because degree conditions fail.
 
-### 4.4. Cạnh song song và khuyên
+### 4.4. Parallel Edges and Self-Loop
 
 ```text
 n=2
-ID 0: khuyên 0--0
-ID 1: cạnh 0--1
-ID 2: cạnh 0--1 (song song với ID 1)
+ID 0: self-loop 0--0
+ID 1: edge 0--1
+ID 2: edge 0--1 (parallel to ID 1)
 
 deg(0)=2+1+1=4
 deg(1)=1+1=2
 
 Euler circuit: 0 -> 0 -> 1 -> 0
-Dùng lần lượt edge ID 0, ID 1, ID 2.
+Uses edge ID 0, ID 1, ID 2 in turn.
 ```
 
-Nếu chỉ lưu `Set<Integer>` hàng xóm của `0`, hai cạnh `0--1` bị gộp thành một, làm sai **số cạnh**, **bậc** và khả năng dùng mỗi cạnh đúng một lần.
+Storing only a `Set<Integer>` of neighbors of `0` merges the two `0--1` edges into one, breaking **edge count**, **degrees**, and single-use edge tracking.
 
-## 5. Đồ thị có hướng: phải xét in-degree và out-degree
+## 5. Directed Graphs: Checking In-Degree and Out-Degree
 
-Với đồ thị có hướng, mỗi cạnh `u\to v` phải được dùng **đúng chiều**. Vì thế, ngoài liên thông, ta cần kiểm tra cân bằng số lần **vào/ra** của mỗi đỉnh.
+In directed graphs, every edge `u\to v` must be traversed **in its exact direction**. Therefore, besides connectivity, we must check the balance of **arrivals and departures** at each vertex.
 
-Đặt:
+Define:
 
 \[
 \Delta(u)=outDegree(u)-inDegree(u).
 \]
 
-### Định lý có hướng khi m>0
+### Directed Theorem for `m>0`
 
-**Euler circuit** tồn tại **khi và chỉ khi**:
+An **Euler circuit** exists **if and only if**:
 
-1. Mọi đỉnh có `inDegree(u)+outDegree(u)>0` thuộc cùng một thành phần khi **bỏ hướng tất cả cạnh** (gọi là **liên thông yếu** trên phần có cạnh).
-2. Với **mọi** đỉnh: `inDegree(u)=outDegree(u)`, tức `\Delta(u)=0`.
+1. All vertices with `inDegree(u)+outDegree(u)>0` belong to one component when **ignoring edge directions** (called **weakly connected** on the edge-bearing subgraph).
+2. For **every** vertex: `inDegree(u)=outDegree(u)`, i.e., `\Delta(u)=0`.
 
-**Euler trail mở** từ `s` đến `t` tồn tại **khi và chỉ khi**:
+An **open Euler trail** from `s` to `t` exists **if and only if**:
 
-1. Các đỉnh có ít nhất một cạnh **liên thông yếu** với nhau.
-2. Có đúng **một** đỉnh `s` với `\Delta(s)=+1` (đầu).
-3. Có đúng **một** đỉnh `t` với `\Delta(t)=-1` (cuối).
-4. Mọi đỉnh còn lại có `\Delta(u)=0`.
+1. Edge-bearing vertices are **weakly connected**.
+2. Exactly **one** vertex `s` has `\Delta(s)=+1` (start).
+3. Exactly **one** vertex `t` has `\Delta(t)=-1` (end).
+4. Every remaining vertex has `\Delta(u)=0`.
 
-Nói gọn, với đồ thị có hướng và `m>0`:
+In compact form, for a directed graph with `m>0`:
 
 \[
 \boxed{
-\text{liên thông yếu trên phần có cạnh}
+\text{weakly connected on edge-bearing vertices}
 \;\land\;
 \begin{cases}
 \Delta(u)=0\ \forall u,&\text{Euler circuit};\\
-\Delta(s)=1,\ \Delta(t)=-1,\ \Delta(u)=0\text{ với }u\notin\{s,t\},&
-\text{Euler trail mở}.
+\Delta(s)=1,\ \Delta(t)=-1,\ \Delta(u)=0\text{ for }u\notin\{s,t\},&
+\text{open Euler trail}.
 \end{cases}
 }
 \]
 
-**Điều kiện này không yêu cầu toàn bộ đồ thị phải liên thông mạnh trước khi kiểm tra.** Đặc biệt một Euler trail **mở** như `0\to1\to2` là hoàn toàn hợp lệ dù không có đường đi từ `2` quay lại `0`.
+**This condition does not require the whole graph to be strongly connected upfront.** In particular, an **open** Euler trail like `0\to1\to2` is completely valid even though no path returns from `2` to `0`.
 
-### 5.1. Vì sao lệch bậc đúng bằng +1/-1?
+### 5.1. Why Exactly +1 / -1 Imbalance?
 
-Trên hành trình có hướng, mỗi lần tới một đỉnh trung gian bằng một cạnh **đi vào**, ta phải rời nó bằng một cạnh **đi ra**. Số lần vào và ra vì vậy bằng nhau tại các đỉnh trung gian.
+Along a directed walk, each entry to an intermediate vertex via an **incoming** edge must be matched by a departure via an **outgoing** edge. Thus arrivals and departures match at every intermediate vertex.
 
-Với hành trình mở từ `s` đến `t`:
+For an open walk from `s` to `t`:
 
-- Tại `s`, có một lần đi ra ban đầu không có lần vào tương ứng: `outDegree(s)=inDegree(s)+1`.
-- Tại `t`, có một lần đi vào cuối cùng không có lần ra tương ứng: `inDegree(t)=outDegree(t)+1`.
-- Tại các đỉnh khác: `inDegree=outDegree`.
+- At `s`, there is one initial departure without a prior arrival: `outDegree(s)=inDegree(s)+1`.
+- At `t`, there is one final arrival without a subsequent departure: `inDegree(t)=outDegree(t)+1`.
+- At all other vertices: `inDegree=outDegree`.
 
-Nếu hành trình đóng, mọi lần vào đều ghép với một lần ra, nên tất cả các đỉnh đều cân bằng.
+If the walk is closed, every arrival pairs with a departure, so all vertices balance.
 
-**Khuyên `u\to u`** tăng `inDegree(u)` và `outDegree(u)` mỗi loại một, nên `\Delta(u)` không đổi.
+**Self-loop `u\to u`** increments both `inDegree(u)` and `outDegree(u)` by one, leaving `\Delta(u)` unchanged.
 
-### 5.2. Liên thông yếu nghĩa là gì?
+### 5.2. What Does Weak Connectivity Mean?
 
-Ta bỏ chiều của từng cạnh `u\to v`, tạm xem thành cạnh vô hướng `u--v`, rồi BFS/DFS từ một đỉnh có ít nhất một cạnh.
+Temporarily drop directions on every edge `u\to v`, treating it as an undirected edge `u--v`, and run BFS/DFS from any vertex with at least one edge.
 
-Chỉ cần kiểm tra rằng **mọi đỉnh có `in+out>0`** được thăm. Các đỉnh có `in+out=0` được bỏ qua.
+Verify simply that **every vertex with `in+out>0`** was visited. Vertices with `in+out=0` are ignored.
 
-**Quan trọng:** “liên thông yếu” **một mình** không đủ. Nó phải đi **đồng thời** với điều kiện cân bằng lệch bậc. Nhưng khi các điều kiện lệch bậc nói trên đã thỏa, liên thông yếu trên phần có cạnh là điều kiện đủ; không phải thêm một điều kiện liên thông mạnh độc lập cho trail mở.
+**Important:** "weak connectivity" **alone** is not enough. It must hold **simultaneously** with the degree-balance conditions. Yet once those degree-balance conditions hold, weak connectivity on edge-bearing vertices is sufficient; no separate strong-connectivity check is needed for open trails.
 
-### 5.3. Vì sao cân bằng + liên thông yếu là đủ cho circuit?
+### 5.3. Why Is Balance + Weak Connectivity Sufficient for a Circuit?
 
-Xét đồ thị có hướng có `in=out` tại mọi đỉnh và tất cả đỉnh có cạnh liên thông yếu.
+Consider a directed graph with `in=out` at every vertex and weak connectivity across all edge-bearing vertices.
 
-Nếu chia các đỉnh có cạnh thành các **thành phần liên thông mạnh (SCC)**, đồ thị co mỗi SCC thành một đỉnh là một **DAG**. Trong DAG đó, giả sử có hơn một SCC. Vì phần có cạnh liên thông yếu, tồn tại một SCC nguồn không có cạnh từ SCC khác đi vào nhưng có ít nhất một cạnh đi ra.
+Partitioning edge-bearing vertices into **strongly connected components (SCCs)** yields a condensation **DAG**. Suppose for contradiction there were more than one SCC. By weak connectivity, there would exist a source SCC with no incoming inter-SCC edges and at least one outgoing inter-SCC edge.
 
-Cộng `outDegree-inDegree` trên tất cả đỉnh thuộc SCC nguồn: các cạnh nội bộ triệt tiêu, cạnh đi vào từ ngoài bằng `0`, còn cạnh đi ra ngoài dương. Tổng độ lệch phải **dương**, mâu thuẫn `in=out` tại từng đỉnh.
+Summing `outDegree-inDegree` across all vertices in that source SCC: internal edges cancel out, external incoming edges total `0`, and external outgoing edges are positive. The total balance would be **positive**, contradicting `in=out` at every vertex.
 
-Vậy không thể có nhiều SCC chứa cạnh; các đỉnh có cạnh thực sự thuộc cùng một SCC. Khi đã có cân bằng bậc và khả năng di chuyển theo cạnh có hướng, Hierholzer dựng được **Euler circuit**.
+Hence there cannot be multiple edge-bearing SCCs; all edge-bearing vertices actually lie in a single SCC. With balanced degrees and directed reachability established, Hierholzer constructs an **Euler circuit**.
 
-Chứng minh này giải thích vì sao một phép **BFS/DFS vô hướng để kiểm tra liên thông yếu** là đủ **sau khi** đã kiểm tra cân bằng bậc. Không được bỏ điều kiện cân bằng.
+This proof explains why an **undirected BFS/DFS checking weak connectivity** is sufficient **after** verifying degree balance. Never skip the degree-balance check.
 
-### 5.4. Vì sao trường hợp có một start/end cũng đủ?
+### 5.4. Why Is One Start/End Pair Also Sufficient?
 
-Giả sử có đúng `s` với `\Delta(s)=+1`, `t` với `\Delta(t)=-1`, các đỉnh khác cân bằng và phần có cạnh liên thông yếu.
+Suppose there is one `s` with `\Delta(s)=+1`, one `t` with `\Delta(t)=-1`, all other vertices balanced, and edge-bearing vertices weakly connected.
 
-Ta **thêm một cạnh có hướng tạm `t\to s`**. Khi ấy:
+Add a **temporary directed edge `t\to s`**. Then:
 
-- `outDegree(t)` tăng `1` nên `\Delta(t)` từ `-1` thành `0`.
-- `inDegree(s)` tăng `1` nên `\Delta(s)` từ `+1` thành `0`.
-- Các đỉnh khác không đổi.
-- Liên thông yếu vẫn đúng.
+- `outDegree(t)` increases by `1`, changing `\Delta(t)` from `-1` to `0`.
+- `inDegree(s)` increases by `1`, changing `\Delta(s)` from `+1` to `0`.
+- Other vertices are unchanged.
+- Weak connectivity still holds.
 
-Theo chứng minh cho trường hợp cân bằng, đồ thị mở rộng có **Euler circuit**. Trong chu trình đó, bỏ cạnh tạm `t\to s` và mở chu trình tại chỗ bị cắt, ta được một **Euler trail từ `s` tới `t`** dùng mỗi cạnh gốc đúng một lần.
+By the balanced-case proof, the augmented graph has an **Euler circuit**. Removing the temporary edge `t\to s` and opening the circuit at that cut yields an **Euler trail from `s` to `t`** using every original edge once.
 
-Đây là chứng minh cấu trúc cho điều kiện đủ, không dựa trên việc “thử chạy Hierholzer thấy hợp lý”.
+This is a structural proof of sufficiency, not merely "running Hierholzer and hoping it looks right."
 
-## 6. Ví dụ có hướng và những điều kiện dễ nhầm
+## 6. Directed Examples and Easy-to-Confuse Cases
 
-### 6.1. Euler circuit có hướng
+### 6.1. Directed Euler Circuit
 
 ```text
-Cạnh: 0->1, 1->2, 2->0
+Edges: 0->1, 1->2, 2->0
 
-in  = [1,1,1]
-out = [1,1,1]
+in    = [1,1,1]
+out   = [1,1,1]
 Delta = [0,0,0]
 
-Đồ thị liên thông yếu trên {0,1,2}.
+Graph is weakly connected on {0,1,2}.
 Euler circuit: [0,1,2,0].
 ```
 
-### 6.2. Euler trail mở không liên thông mạnh
+### 6.2. Open Euler Trail Without Strong Connectivity
 
 ```text
-Cạnh: 0->1, 1->2
+Edges: 0->1, 1->2
 
 Delta(0)=+1
 Delta(1)=0
 Delta(2)=-1
 
-Liên thông yếu: đúng.
-Euler trail mở: [0,1,2].
+Weakly connected: true.
+Open Euler trail: [0,1,2].
 ```
 
-Không có đường đi `2\to0`, nhưng điều đó **không cản trở** một hành trình Euler mở từ `0` tới `2`.
+There is no path `2\to0`, yet that **does not prevent** an open Euler trail from `0` to `2`.
 
-### 6.3. Hai vùng có cạnh nhưng không nối nhau
+### 6.3. Two Disconnected Edge-Bearing Components
 
 ```text
-Cạnh: 0->1, 1->0, 2->3, 3->2
+Edges: 0->1, 1->0, 2->3, 3->2
 
-Mọi đỉnh có in=out=1.
-Nhưng {0,1} và {2,3} là hai thành phần yếu tách rời.
-Không tồn tại một Euler trail dùng hết bốn cạnh.
+Every vertex has in=out=1.
+Yet {0,1} and {2,3} are two separate weak components.
+No single Euler trail can use all four edges.
 ```
 
-Cũng như đồ thị vô hướng, **chỉ kiểm tra bậc** là không đủ.
+Just like undirected graphs, **checking degrees alone** is insufficient.
 
-### 6.4. Độ lệch sai
+### 6.4. Wrong Degree Imbalance
 
 ```text
-Cạnh: 0->1, 0->2
+Edges: 0->1, 0->2
 
 Delta(0)=+2
 Delta(1)=-1
 Delta(2)=-1
 
-Đồ thị liên thông yếu.
-Nhưng có đỉnh lệch +2, nên không có Euler trail.
+Graph is weakly connected.
+Yet a vertex has imbalance +2, so no Euler trail exists.
 ```
 
-Không thể bắt đầu tại `0` và dùng hai cạnh ra mà không có cách quay lại `0` giữa hai lần rời đi.
+You cannot start at `0` and traverse both outgoing edges without a way to return to `0` between departures.
 
-### 6.5. Cạnh song song và khuyên
+### 6.5. Parallel Edges and Self-Loop
 
 ```text
-Cạnh có ID:
+Edges with ID:
 0: 0->0
 1: 0->1
 2: 1->0
@@ -403,132 +403,132 @@ in(1)=1, out(1)=1
 Euler circuit: [0,0,1,0].
 ```
 
-Nếu có hai cạnh song song `0\to1`, chúng là **hai lần** tăng out-degree của `0` và in-degree của `1`, và phải được sử dụng đúng hai lần.
+If there are two parallel edges `0\to1`, they increment `outDegree(0)` and `inDegree(1)` **twice**, and must be traversed twice.
 
-## 7. Bảng tổng hợp để kiểm tra trước khi dựng
+## 7. Pre-Construction Summary Table
 
-| Tiêu chí | Vô hướng | Có hướng |
+| Criterion | Undirected | Directed |
 |---|---|---|
-| Đại lượng bậc | `deg(u)`, khuyên tính **2** | `inDegree(u)` và `outDegree(u)`, khuyên đóng góp **1 cho mỗi loại** |
-| Euler circuit | **0 đỉnh bậc lẻ** | `in=out` tại mọi đỉnh |
-| Euler trail mở | **2 đỉnh bậc lẻ** | **1 đỉnh `out-in=+1`**, **1 đỉnh `out-in=-1`**, còn lại `0` |
-| Đầu hợp lệ khi mở | Một trong hai đỉnh bậc lẻ | Đỉnh lệch `+1` |
-| Cuối hợp lệ khi mở | Đỉnh bậc lẻ còn lại | Đỉnh lệch `-1` |
-| Liên thông | Liên thông vô hướng trên đỉnh có `deg>0` | **Liên thông yếu** trên đỉnh có `in+out>0`, khi đã thỏa điều kiện bậc |
-| Đỉnh cô lập | Không bắt buộc đưa vào đường nếu `m>0` | Không bắt buộc đưa vào đường nếu `m>0` |
-| Cạnh vật lý | Không gộp cạnh song song; dùng ID cạnh | Không gộp cạnh song song; dùng ID cạnh |
-| Dựng đường sau khi kiểm tra | Hierholzer | Hierholzer theo **hướng cạnh** |
+| Degree measure | `deg(u)`, self-loop counts **2** | `inDegree(u)` and `outDegree(u)`, self-loop adds **1 to each** |
+| Euler circuit | **0 odd-degree vertices** | `in=out` at every vertex |
+| Open Euler trail | **2 odd-degree vertices** | **1 vertex `out-in=+1`**, **1 vertex `out-in=-1`**, rest `0` |
+| Valid start when open | Either of the two odd vertices | The `+1` vertex |
+| Valid end when open | The other odd vertex | The `-1` vertex |
+| Connectivity | Undirected connected on `deg>0` vertices | **Weakly connected** on `in+out>0` vertices, given degree check passes |
+| Isolated vertices | Not required on walk if `m>0` | Not required on walk if `m>0` |
+| Physical edges | Never merge parallel edges; track edge IDs | Never merge parallel edges; track edge IDs |
+| Path construction after checks | Hierholzer | Hierholzer following **edge direction** |
 
-**Trình tự thực hành khuyến nghị:**
+**Recommended workflow:**
 
-1. Đọc và kiểm tra `n`, danh sách cạnh, miền chỉ số đỉnh.
-2. Tính các bậc, theo đúng quy tắc về khuyên và cạnh song song.
-3. Nếu `m=0`, xử lý riêng theo quy ước đề bài.
-4. Kiểm tra **mẫu bậc** Euler (0/2 đỉnh lẻ hoặc 0 hay 1 cặp lệch `+1/-1`).
-5. Tìm đỉnh bắt đầu hợp lệ.
-6. Kiểm tra liên thông **chỉ trên các đỉnh có cạnh**.
-7. Chỉ khi hai nhóm điều kiện đều đúng mới chạy **Hierholzer**.
-8. Xác minh hành trình dùng đủ `m` cạnh, độ dài đỉnh đúng `m+1`, và đầu/cuối theo yêu cầu.
+1. Read and validate `n`, edge list, and vertex index bounds.
+2. Compute degrees, obeying self-loop and parallel-edge rules.
+3. If `m=0`, handle separately per problem convention.
+4. Check the Euler **degree pattern** (0/2 odd vertices, or 0 or 1 `+1/-1` pair).
+5. Determine a valid start vertex.
+6. Check connectivity **only over edge-bearing vertices**.
+7. Only when both condition groups pass, run **Hierholzer**.
+8. Verify the walk consumed `m` edges, has vertex length `m+1`, and matches required endpoints.
 
-Nếu một điều kiện sai, trả **không tồn tại** thay vì thử dựng một hành trình rồi đoán lý do.
+If any precondition fails, return **does not exist** instead of trying to build a route and guessing why it failed.
 
-## 8. Hierholzer: dựng đường bằng stack và ID cạnh
+## 8. Hierholzer: Building the Route Using a Stack and Edge IDs
 
-Sau khi điều kiện tồn tại đã qua kiểm tra, thuật toán **Hierholzer** dựng Euler trail/circuit trong **`O(V+E)`** bằng cách đi theo các cạnh chưa dùng và quay lui khi không thể đi tiếp.
+Once existence checks pass, **Hierholzer's algorithm** builds the Euler trail/circuit in **`O(V+E)`** by following unused edges and backtracking when stuck.
 
-Thay vì nối chu trình con bằng cấu trúc phức tạp, ta dùng một **stack đỉnh đang đi**:
+Rather than splicing sub-cycles with complex structures, use an **active-path vertex stack**:
 
 ```text
 stack.push(start)
 
-while stack chưa rỗng:
+while stack is not empty:
     u = stack.top()
 
-    tìm cạnh có ID chưa dùng, hợp lệ để đi từ u
+    find an unused-ID edge valid to traverse from u
 
-    nếu tồn tại cạnh u->v hoặc u--v chưa dùng:
-        đánh dấu ID cạnh đã dùng
+    if an unused edge u->v or u--v exists:
+        mark edge ID used
         stack.push(v)
-    ngược lại:
+    else:
         reversedPath.add(stack.pop())
 
-đảo ngược reversedPath thành đường Euler thực sự
+reverse reversedPath to get the true Euler walk
 ```
 
-Tại bước “không còn cạnh chưa dùng từ `u`”, đỉnh `u` được thêm vào **thứ tự ra**. Đảo danh sách đã hoàn thiện cho hành trình đúng chiều.
+At the step "no unused edges remain from `u`," vertex `u` is appended to **exit order**. Reversing the completed list yields the forward walk.
 
-### 8.1. Vì sao cần ID cạnh?
+### 8.1. Why Track Edge IDs?
 
-Một cạnh vô hướng `\{u,v\}` thường được lưu **hai lần trong danh sách kề**: một mục ở `u` và một mục ở `v`. Hai mục đó phải mang **cùng một ID**. Khi dùng cạnh từ một đầu, đánh dấu `used[id]=true` để lần quét từ đầu kia không dùng lại chính cạnh đó.
+An undirected edge `\{u,v\}` is normally stored **twice in adjacency lists**: once at `u` and once at `v`. Both entries must carry **the exact same ID**. When crossing from one side, set `used[id]=true` so scanning from the other side skips that edge.
 
-Với hai **cạnh song song**, mỗi cạnh có một ID **khác nhau**; nếu gộp chúng theo cặp đỉnh, hành trình bị thiếu cạnh.
+For two **parallel edges**, each carries a **distinct ID**; collapsing them by endpoint pair drops edges from the route.
 
-Với khuyên `u--u`, cùng ID có thể xuất hiện **hai lần trong danh sách kề của chính `u`** (vì mỗi đầu mút đều nằm ở `u`). Cờ `used[id]` bảo đảm khuyên chỉ được dùng **một lần**, dù gặp hai mục trong danh sách.
+For a self-loop `u--u`, the same ID may appear **twice in `u`'s own adjacency list** (since both endpoints sit at `u`). Flag `used[id]` ensures the self-loop is traversed **only once**, despite two adjacency entries.
 
-### 8.2. Đồ thị có hướng: chỉ thêm cạnh vào danh sách đi ra
+### 8.2. Directed Graphs: Add Edges Only to Outgoing Adjacency
 
-Đối với cạnh có hướng `u\to v`:
+For directed edge `u\to v`:
 
-- Thêm ID vào **danh sách cạnh ra `adj[u]`**.
-- Khi đang đứng tại `u`, chỉ được đi tới `v`.
-- **Không** thêm cạnh đảo chiều vào `adj[v]` cho thuật toán dựng đường.
-- Có thể thêm kết nối hai chiều vào một cấu trúc **riêng `weakNeighbors`** chỉ để BFS/DFS kiểm tra liên thông yếu.
+- Add ID to **outgoing list `adj[u]`**.
+- When standing at `u`, only move to `v`.
+- **Do not** add a reverse arc to `adj[v]` for the route builder.
+- You may add bidirectional links to a **separate `weakNeighbors`** structure solely for BFS/DFS weak-connectivity checking.
 
-Nhầm lẫn hai loại adjacency này sẽ cho phép Hierholzer đi cạnh **ngược hướng**, tạo hành trình không hợp lệ dù mẫu bậc đúng.
+Confusing those two adjacency lists lets Hierholzer traverse edges **backward**, generating invalid walks even when degrees pass.
 
-### 8.3. Con trỏ để tránh quét lại cạnh
+### 8.3. Cursor to Avoid Rescanning Edges
 
-Nếu ở mỗi lượt cứ quét danh sách kề từ đầu để tìm một cạnh chưa dùng, các cạnh đã đi có thể bị kiểm tra nhiều lần, làm hiệu năng kém.
+Scanning a vertex's adjacency list from index 0 on every visit checks previously used edges repeatedly, degrading performance.
 
-Dùng `cursor[u]` để giữ vị trí kế tiếp cần xem trong danh sách kề `adj[u]`. Khi gặp ID đã dùng, tăng con trỏ. Mỗi mục kề được duyệt qua tối đa một lần.
+Maintain `cursor[u]` tracking the next unread position in `adj[u]`. Advance the cursor past already-used IDs. Each adjacency entry is inspected at most once.
 
-- Vô hướng: có khoảng **`2m` mục kề** (khuyên cũng có thể được thêm hai lần).
-- Có hướng: có đúng **`m` mục cạnh đi ra**.
-- Tổng di chuyển con trỏ và thao tác stack là **`O(V+E)`**.
+- Undirected: roughly **`2m` adjacency entries** (self-loops may appear twice).
+- Directed: exactly **`m` outgoing entries**.
+- Total cursor advances and stack operations take **`O(V+E)`**.
 
-### 8.4. Không được chỉ tin rằng có một đường “trông đúng”
+### 8.4. Never Just Trust a Route That "Looks Right"
 
-Sau khi dựng từ một đỉnh bất kỳ trên đồ thị không Euler, Hierholzer có thể sinh ra một đường đi qua một **phần** cạnh. Nếu bỏ điều kiện liên thông và không kiểm tra số cạnh đã dùng, chương trình có thể trả kết quả không bao phủ toàn đồ thị.
+Running Hierholzer from an arbitrary vertex on a non-Eulerian graph can output a walk covering **part** of the edges. Omitting connectivity checks and edge-count checks lets a program return an incomplete walk covering only part of the graph.
 
-Bởi vậy sau khi dựng, với `m>0`, tối thiểu kiểm tra:
+Therefore after construction, for `m>0`, minimally check:
 
 - `usedEdges==m`.
 - `path.size()==m+1`.
 - `path[0]==start`.
-- `path[m]==start` nếu cần circuit, hoặc `path[m]==end` nếu trail mở.
+- `path[m]==start` for circuits, or `path[m]==end` for open trails.
 
-Đối chứng kỹ hơn còn kiểm tra **các cạnh được dùng tương ứng từng bước** với đúng ID, bảo đảm không đi ngược hướng hoặc dùng cạnh hai lần.
+Thorough verification also matches **each consecutive step to an unused physical edge ID**, confirming correct direction and no duplicate usage.
 
-## 9. Java 17+ hoàn chỉnh: kiểm tra điều kiện rồi mới chạy Hierholzer
+## 9. Complete Java 17+ Program: Check Preconditions Before Running Hierholzer
 
-Chương trình sau có hai API độc lập:
+The program below provides two independent APIs:
 
-- `undirectedEuler(n,edges)`: cho đa đồ thị **vô hướng**, có khuyên/cạnh song song.
-- `directedEuler(n,edges)`: cho đa đồ thị **có hướng**, có khuyên/cạnh song song.
+- `undirectedEuler(n,edges)`: for **undirected** multigraphs with self-loops/parallel edges.
+- `directedEuler(n,edges)`: for **directed** multigraphs with self-loops/parallel edges.
 
-Cả hai API trả:
+Both return:
 
 ```text
 Result(
-    exists,   // có tồn tại Euler trail (mở hoặc đóng) không?
-    circuit,  // nếu exists=true, hành trình có đóng không?
-    path,     // danh sách đỉnh; m>0 thì đúng m+1 đỉnh
-    reason    // "ok", "no edges" hoặc lý do điều kiện không đạt
+    exists,   // does an Euler trail (open or closed) exist?
+    circuit,  // if exists=true, is the walk closed?
+    path,     // vertex list; for m>0, exactly m+1 vertices
+    reason    // "ok", "no edges", or precondition failure reason
 )
 ```
 
-Nếu không tồn tại, trả `exists=false`, `circuit=false` và `path=[]`. Nếu không có cạnh, dùng quy ước mục 2.4.
+If none exists, returns `exists=false`, `circuit=false`, and `path=[]`. With no edges, uses the convention from Section 2.4.
 
-Chương trình:
+The program:
 
-1. **Validate** chỉ số đỉnh; nếu không hợp lệ thì ném `IllegalArgumentException`.
-2. Tính bậc và tạo adjacency với **ID cạnh**.
-3. Kiểm tra mẫu bậc, sau đó liên thông yếu/vô hướng trên các đỉnh có cạnh.
-4. Nếu hợp lệ, chọn `start` và chạy chung một triển khai Hierholzer (chỉ khác cách đọc đầu bên kia của cạnh).
-5. Xác minh số ID đã dùng, độ dài và hai đầu mút.
-6. Không sửa danh sách cạnh đầu vào, không cố sinh đường khi điều kiện tồn tại sai.
+1. **Validates** vertex indices; throws `IllegalArgumentException` on invalid bounds.
+2. Computes degrees and builds adjacency lists with **edge IDs**.
+3. Checks degree pattern, then weak/undirected connectivity across edge-bearing vertices.
+4. When valid, selects `start` and calls a shared Hierholzer routine (differing only in how the opposite endpoint is read).
+5. Verifies used edge count, length, and endpoints.
+6. Never mutates input edge lists and never attempts route generation when preconditions fail.
 
-**Tên tệp:** `EulerPreconditionsDemo.java`.
+**Filename:** `EulerPreconditionsDemo.java`.
 
 ```java
 import java.util.ArrayDeque;
@@ -542,8 +542,8 @@ public final class EulerPreconditionsDemo {
     private EulerPreconditionsDemo() {
     }
 
-    // Với đồ thị vô hướng, from/to chỉ là hai đầu của một cạnh.
-    // Với đồ thị có hướng, from -> to là chiều bắt buộc.
+    // For undirected graphs, from/to are simply the two endpoints.
+    // For directed graphs, from -> to is the required direction.
     public record Edge(int from, int to) {
     }
 
@@ -583,8 +583,8 @@ public final class EulerPreconditionsDemo {
         return result;
     }
 
-    // BFS bỏ qua đỉnh cô lập; degree là deg (vô hướng)
-    // hoặc in+out (có hướng). Các cạnh weak là VÔ HƯỚNG.
+    // BFS ignores isolated vertices; degree is deg (undirected)
+    // or in+out (directed). Weak edges are UNDIRECTED.
     private static boolean connectedOnEdges(
             int[] degree,
             List<List<Integer>> weak, int start) {
@@ -611,9 +611,9 @@ public final class EulerPreconditionsDemo {
         return true;
     }
 
-    // Mỗi ID là đúng MỘT cạnh vật lý.
-    // undirected=true: có thể đi theo cả hai chiều.
-    // undirected=false: bắt buộc đi from[id] -> to[id].
+    // Each ID is exactly ONE physical edge.
+    // undirected=true: traversable in either direction.
+    // undirected=false: must traverse from[id] -> to[id].
     private static List<Integer> hierholzer(
             int n, int[] from, int[] to,
             List<List<Integer>> adj,
@@ -688,10 +688,10 @@ public final class EulerPreconditionsDemo {
             to[id] = v;
 
             degree[u]++;
-            degree[v]++; // Khuyên u==v làm bậc tăng 2.
+            degree[v]++; // Self-loop u==v increments degree by 2.
 
             adj.get(u).add(id);
-            adj.get(v).add(id); // Cùng ID cho hai đầu.
+            adj.get(v).add(id); // Same ID for both endpoints.
 
             weak.get(u).add(v);
             weak.get(v).add(u);
@@ -776,7 +776,7 @@ public final class EulerPreconditionsDemo {
             totalDegree[u]++;
             totalDegree[v]++;
 
-            outgoing.get(u).add(id); // KHÔNG thêm chiều ngược.
+            outgoing.get(u).add(id); // Do NOT add reverse arc.
             weak.get(u).add(v);
             weak.get(v).add(u);
         }
@@ -940,14 +940,14 @@ public final class EulerPreconditionsDemo {
 }
 ```
 
-Lưu tệp bằng UTF-8, biên dịch và chạy với **JDK 17 trở lên**:
+Save in UTF-8, compile, and run with **JDK 17 or later**:
 
 ```bash
 javac -encoding UTF-8 EulerPreconditionsDemo.java
 java EulerPreconditionsDemo
 ```
 
-**Đầu ra chuẩn** (đường đi cố định theo thứ tự edge ID đã liệt kê):
+**Expected output** (deterministic path for the listed edge ID order):
 
 ```text
 U triangle: exists=true circuit=true path=[0, 1, 2, 0] reason=ok
@@ -967,317 +967,317 @@ D zero vertices: exists=true circuit=true path=[] reason=no edges
 Invalid endpoint rejected: true
 ```
 
-### Giải thích các dòng đáng chú ý
+### Explaining Notable Output Lines
 
-- **U triangle:** mọi bậc chẵn và phần có cạnh liên thông, nên có Euler circuit.
-- **U open:** hai đỉnh lẻ `0,2`, nên chọn `0` làm đầu và `2` làm cuối.
-- **U loop parallel:** khuyên đóng góp `2` vào bậc; hai cạnh song song có ID khác nhau. Đường `0,0,1,0` dùng đủ **ba cạnh vật lý**.
-- **U isolated vertex:** đỉnh `3` không có cạnh nhưng không cản trở việc đi hết ba cạnh của tam giác.
-- **U disconnected:** tất cả bậc đều chẵn nhưng có hai thành phần có cạnh, nên không tồn tại đường Euler toàn đồ thị.
-- **D open:** `0` có `out-in=+1`, `1` có `-1` và `2` cân bằng; đường `0,1,2,1` dùng cả ba cạnh đúng chiều.
-- **D loop parallel:** self-loop được tính đồng thời vào `in`/`out` và được dùng một lần.
-- **D disconnected:** điều kiện cân bằng bậc đúng, liên thông yếu sai.
-- **D bad degree:** đỉnh `0` lệch `+2`, nên không thể có hành trình Euler.
-- **D DAG open:** chỉ có đường `0\to1\to2`; dù không liên thông mạnh, Euler trail mở vẫn tồn tại.
-- **No edges:** kết quả tuân theo quy ước hành trình rỗng đã nêu, không phụ thuộc tính liên thông của các đỉnh cô lập.
+- **`U triangle`:** all degrees even and edge-bearing vertices connected, so an Euler circuit exists.
+- **`U open`:** two odd vertices `0,2`, so `0` is chosen as start and `2` as end.
+- **`U loop parallel`:** self-loop contributes `2` to degree; two parallel edges get distinct IDs. Route `0,0,1,0` uses all **three physical edges**.
+- **`U isolated vertex`:** vertex `3` has no edges and does not prevent traversing all three edges of the triangle.
+- **`U disconnected`:** all degrees are even yet there are two edge-bearing components, so no full-graph Euler route exists.
+- **`D open`:** `0` has `out-in=+1`, `1` has `-1`, and `2` is balanced; route `0,1,2,1` uses all three edges in direction.
+- **`D loop parallel`:** self-loop counts toward both `in` and `out` and is traversed once.
+- **`D disconnected`:** degree balance passes, weak connectivity fails.
+- **`D bad degree`:** vertex `0` has imbalance `+2`, so no Euler walk is possible.
+- **`D DAG open`:** only path `0\to1\to2` exists; though not strongly connected, an open Euler trail still exists.
+- **`No edges`:** obeys the empty-walk convention stated earlier, independent of isolated vertex connectivity.
 
-### Vì sao mã sử dụng `List<Edge>` thay vì ma trận kề?
+### Why Does the Code Use `List<Edge>` Instead of an Adjacency Matrix?
 
-Mỗi phần tử trong `List<Edge>` có ID chính là **chỉ số trong danh sách**. Hai cạnh song song là **hai phần tử khác nhau**, nên có hai ID và hai lần sử dụng riêng. Với khuyên, một phần tử cũng vẫn là **một cạnh duy nhất**.
+Each item in `List<Edge>` has its **list index as its ID**. Two parallel edges are **two distinct elements**, receiving two separate IDs and separate usage flags. A self-loop item is likewise **one unique edge**.
 
-Ma trận kề boolean chỉ ghi “có/không có cạnh giữa hai đỉnh”, dễ làm mất thông tin về số cạnh song song. Nếu dùng ma trận kề để xử lý đa đồ thị, phải lưu **số lượng cạnh** và quản lý lượt sử dụng thật cẩn thận.
+A boolean adjacency matrix only records "edge present/absent between two vertices," losing parallel-edge counts. Handling multigraphs with a matrix requires storing **edge counts** and managing usage counters carefully.
 
-### Vì sao kiểm tra trước rồi mới dựng?
+### Why Check Preconditions Before Constructing?
 
-Trong `undirectedEuler`, mã trả sớm nếu số đỉnh lẻ khác `0` và `2`, hoặc nếu các đỉnh có cạnh không liên thông. Trong `directedEuler`, mã trả sớm nếu độ lệch bậc không thuộc một trong hai mẫu hợp lệ, hoặc nếu phần có cạnh không liên thông yếu.
+In `undirectedEuler`, the code returns early if odd count differs from `0` and `2`, or if edge-bearing vertices are disconnected. In `directedEuler`, it returns early if degree imbalances fail either valid pattern, or if edge-bearing vertices are not weakly connected.
 
-Chỉ khi đã có **chứng minh tồn tại** theo định lý, mã mới gọi `hierholzer`. Việc kiểm tra `usedEdges==m` và `path.size()==m+1` ở cuối là **lớp bảo vệ bổ sung cho lỗi triển khai**, không thay thế chứng minh điều kiện tồn tại.
+Only once **existence is proven** by theorem does the code invoke `hierholzer`. Checking `usedEdges==m` and `path.size()==m+1` at the end is a **safety net against implementation bugs**, not a substitute for precondition proofs.
 
-## 10. Chứng minh Hierholzer dựng đúng đường sau khi kiểm tra
+## 10. Proof That Hierholzer Builds a Valid Route After Preconditions Pass
 
-Ta cần hai phần: **cạnh không bị dùng lại** và **mọi cạnh được dùng hết trong một hành trình hợp lệ**.
+Two parts are needed: **no edge is reused** and **every edge is consumed in one valid walk**.
 
-### 10.1. Mỗi cạnh vật lý được dùng nhiều nhất một lần
+### 10.1. Each Physical Edge Is Used at Most Once
 
-Khi chọn cạnh ID `id`, mã lập tức đặt `used[id]=true`. Mọi mục adjacency có cùng ID về sau đều bị bỏ qua.
+Upon picking edge ID `id`, the code immediately sets `used[id]=true`. Any later adjacency entry sharing that ID is skipped.
 
-Vì vậy:
+Therefore:
 
-- Một cạnh vô hướng dù xuất hiện hai lần trong danh sách kề vẫn chỉ dùng một lần.
-- Hai cạnh song song được dùng độc lập vì ID khác nhau.
-- Một khuyên không được dùng lại chỉ vì có hai mục cùng ID ở một danh sách.
+- An undirected edge appearing twice in adjacency lists is still crossed once.
+- Parallel edges are traversed independently because their IDs differ.
+- A self-loop is never traversed twice merely because its ID appears twice in one vertex's list.
 
-Do mỗi lần đẩy stack qua cạnh đều đánh dấu một ID chưa dùng, không bao giờ có hai bước đi dùng cùng cạnh.
+Because every stack advance marks an unused ID, no two steps ever consume the same edge.
 
-### 10.2. Vì sao các cạnh được dùng hết?
+### 10.2. Why Are All Edges Consumed?
 
-Với đồ thị vô hướng có mọi bậc chẵn và phần có cạnh liên thông, mỗi khi bước vào một đỉnh trên một nhánh đi hiện tại, sự cân bằng theo cặp cạnh cho phép tiếp tục cho tới khi khép chu trình; nếu còn cạnh ở đâu đó, tính liên thông bảo đảm có thể mở rộng qua một đỉnh đã đi trong hệ thống các chu trình. Stack của Hierholzer mô phỏng việc ghép này: đỉnh chỉ được đưa vào `reversed` khi không còn cạnh chưa dùng incident tại nó.
+In an undirected graph with all even degrees and edge-bearing connectivity, entering any vertex along an active branch guarantees paired edges let us continue until closing a cycle; if edges remain elsewhere, connectivity ensures some vertex on the existing cycle network connects to the remaining edges. Hierholzer's stack simulates this splicing: a vertex enters `reversed` only once no unused incident edges remain.
 
-Với hai đỉnh lẻ, chọn một đỉnh lẻ làm đầu; có thể chứng minh tương tự bằng cách **thêm cạnh tạm giữa hai đỉnh lẻ**, tạo bài toán mọi bậc chẵn, rồi bỏ cạnh tạm. Với đồ thị có hướng, lập luận tương tự sau khi **thêm cạnh tạm từ đỉnh cuối về đỉnh đầu**, cân bằng `in/out`.
+With two odd vertices, start at one odd vertex; the proof reduces via **adding a temporary edge between the two odd vertices**, creating the all-even case, and then removing the temporary edge. For directed graphs, the analogous reduction adds a **temporary arc from end back to start**, balancing `in/out`.
 
-Vì các điều kiện bậc và liên thông đã chứng minh tồn tại một đường đi Euler, cấu trúc stack của Hierholzer có thể dùng hết tất cả cạnh. Nếu một chương trình thực tế không dùng hết, đó là dấu hiệu **lỗi tính bậc, liên thông, ID, hướng hoặc trạng thái con trỏ**.
+Because degree and connectivity preconditions prove an Euler trail exists, Hierholzer's stack consumes every edge. If an implementation ever stops short, that indicates a **bug in degree counting, connectivity, IDs, direction, or cursor state**.
 
-### 10.3. Vì sao đảo `reversed` thành một hành trình?
+### 10.3. Why Does Reversing `reversed` Yield a Valid Walk?
 
-Khi `u` trên đỉnh stack **hết cạnh chưa dùng**, nó được đưa vào danh sách kết quả tạm. Những cạnh đi sâu hơn đã được xử lý trước; trình tự các đỉnh được hoàn tất là **thứ tự ngược** của hành trình Euler cuối cùng.
+Whenever `u` on top of the stack **runs out of unused edges**, it is appended to the temporary list. Deeper walks finish earlier; completion order is the **reverse** of the final Euler trail.
 
-Đảo toàn bộ danh sách `reversed` tạo chuỗi đỉnh, mỗi cặp liên tiếp tương ứng với một cạnh đã được lấy từ stack và được đặt đúng vị trí theo quá trình hoàn tất. Phương pháp này tương đương ghép những chu trình con theo thứ tự xuất hiện.
+Reversing `reversed` aligns consecutive pairs with edges popped from the stack and splices side cycles into exact positions according to completion order. This directly corresponds to splicing sub-tours as encountered.
 
-Trong mã, số cạnh đã dùng được đếm và độ dài đường được kiểm tra:
+In code, consumed edge count and route length are checked:
 
 \[
 |\text{path}|=m+1.
 \]
 
-Với `m>0`, nếu một hành trình có `m` bước cạnh thì phải có đúng `m+1` lần ghi đỉnh (tính cả đầu và cuối). Kết hợp với cờ dùng cạnh và chứng minh Hierholzer, đây là kiểm tra nhất quán quan trọng.
+For `m>0`, a walk of `m` edge steps must record `m+1` vertices (including start and end). Paired with edge-ID flags and Hierholzer's invariant, this provides a strong consistency check.
 
-### 10.4. Hai đầu mút và tính đóng
+### 10.4. Endpoints and Closure
 
-- Vô hướng, `0` đỉnh lẻ: đường bắt đầu và kết thúc cùng một đỉnh có cạnh.
-- Vô hướng, `2` đỉnh lẻ: bắt đầu ở một đỉnh lẻ, kết thúc ở đỉnh lẻ còn lại.
-- Có hướng, mọi `in=out`: đường đóng, đầu và cuối trùng nhau.
-- Có hướng, một `+1` và một `-1`: đầu ở đỉnh `+1`, cuối ở đỉnh `-1`.
+- Undirected, `0` odd vertices: starts and ends at the same edge-bearing vertex.
+- Undirected, `2` odd vertices: starts at one odd vertex, ends at the other.
+- Directed, all `in=out`: closed walk, start and end coincide.
+- Directed, one `+1` and one `-1`: starts at `+1`, ends at `-1`.
 
-Chương trình chọn đầu theo những điều kiện này trước khi dựng, sau đó kiểm tra lại cuối đường. Nếu yêu cầu **một đầu mút cụ thể do đề bài cho**, cần thêm bước xác nhận đầu mút yêu cầu trùng với đỉnh bắt đầu hợp lệ; không mặc nhiên dùng đỉnh nhỏ nhất có bậc khác không.
+The program chooses `start` from these rules before construction and rechecks endpoints afterward. If a problem demands **a specific start vertex given in input**, verify that requested start matches a valid starting rule rather than blindly picking the smallest nonzero-degree vertex.
 
-## 11. Phân biệt kiểm tra có tồn tại với in đúng một đường Euler
+## 11. Distinguishing Existence Checks from Printing One Specific Euler Trail
 
-Có thể có **nhiều** đường Euler khác nhau trong cùng một đồ thị. Thứ tự cạnh kề quyết định đường mà Hierholzer tạo ra. Một lời giải không nên giả định có một thứ tự duy nhất nếu đề chỉ yêu cầu “bất kỳ đường Euler nào”.
+A single graph can have **many** distinct Euler trails. Adjacency order determines which route Hierholzer produces. A solution should never assume uniqueness if the problem only asks for "any Euler trail."
 
-Ví dụ với tam giác vô hướng:
+Undirected triangle example:
 
 ```text
 0->1->2->0
 0->2->1->0
 ```
 
-Đó là hai cách đi hợp lệ trên cùng tập ba cạnh vật lý; nếu không cố định hướng khởi hành thì hai kết quả đều đúng.
+Both are valid walks over the same three physical edges; without a fixed starting direction, both are correct.
 
-Tương tự, với cạnh song song, **chuỗi đỉnh** có thể giống nhau nhưng **thứ tự edge ID** khác nhau. Nếu đề yêu cầu xuất **ID cạnh** hoặc thứ tự chính xác của các cạnh, chỉ lưu đường đỉnh có thể không đủ để phân biệt hai cạnh song song. Khi ấy sửa `hierholzer` để lưu **cả ID cạnh đã chọn** trong khung stack và đưa ID vào kết quả theo thứ tự hoàn tất tương ứng.
+Similarly, with parallel edges, the **vertex sequence** may look identical while the **edge ID order** differs. If a problem asks to output **edge IDs** or exact edge order, recording only vertices cannot distinguish parallel edges. Modify `hierholzer` to store **the chosen edge ID** on each stack frame and collect IDs in matching finish order.
 
-### Kiểm tra đầu vào có hay không có cạnh
+### Checking Zero-Edge vs. Nonzero-Edge Inputs
 
-- Nếu `m>0`, đầu hành trình phải là một đỉnh có cạnh (không phải đỉnh cô lập).
-- Nếu `m=0`, tùy quy ước đề, có thể trả một đỉnh bất kỳ, đường rỗng hoặc báo không có “chu trình không tầm thường”.
-- Nếu `n=0,m>0`, đầu vào vô lý vì không thể có cạnh hợp lệ; phải báo lỗi chỉ số.
-- Nếu `n=0,m=0`, tránh truy cập `adj[0]` hoặc dùng `start=0` khi đỉnh `0` không tồn tại.
+- If `m>0`, the route must start at an edge-bearing vertex (never an isolated vertex).
+- If `m=0`, depending on problem rules, return any vertex, an empty walk, or report "no non-trivial circuit."
+- If `n=0,m>0`, input is invalid since no valid edge can exist; throw an index error.
+- If `n=0,m=0`, avoid accessing `adj[0]` or setting `start=0` when vertex `0` does not exist.
 
-### Đồ thị có hướng và yêu cầu circuit
+### Directed Graphs and Circuit Requirements
 
-Nếu đề chỉ hỏi **có Euler circuit hay không**, trường hợp một `+1` và một `-1` **không đáp ứng** dù có Euler trail mở. Khi thiết kế API hoặc làm bài thi, đừng trả cùng một boolean cho hai yêu cầu mà không phân biệt loại đường.
+If a problem asks strictly **whether an Euler circuit exists**, the `+1` and `-1` case **fails** even though an open Euler trail exists. When designing APIs or answering exams, never return the same boolean for both queries without distinguishing path type.
 
-Trong chương trình, `result.exists()` chỉ **có trail mở hoặc đóng**, còn `result.circuit()` nói rõ có đường đóng.
+In our program, `result.exists()` means **an open or closed trail exists**, while `result.circuit()` specifies whether it is closed.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ kiểm tra bậc mà không kiểm tra liên thông | Hai chu trình rời nhau đều chẵn/cân bằng nhưng không có một đường Euler | Kiểm tra thành phần của tất cả đỉnh **có cạnh** |
-| Bắt mọi đỉnh, kể cả đỉnh cô lập, cùng liên thông | Từ chối nhầm đồ thị Euler hợp lệ có đỉnh cô lập | Chỉ kiểm tra `deg>0` hoặc `in+out>0` |
-| Đếm khuyên vô hướng là bậc `1` | Sai chẵn/lẻ bậc | Khuyên `u--u` cộng **2** vào `deg(u)` |
-| Đếm khuyên có hướng chỉ vào `in` hoặc chỉ vào `out` | Tạo chênh lệch bậc giả | Khuyên tăng cả `in` và `out` mỗi loại `1` |
-| Gộp cạnh song song theo cặp đỉnh | Thiếu cạnh và thay đổi bậc | Lưu **mỗi cạnh một ID** |
-| Nhầm Euler với Hamilton | Kiểm tra sai đối tượng “mỗi cạnh” vs “mỗi đỉnh” | Đọc chính xác yêu cầu hành trình |
-| Vô hướng có 2 đỉnh lẻ nhưng bắt đầu ở đỉnh chẵn | Dễ mắc kẹt trước khi đi hết cạnh | Bắt đầu ở một trong hai đỉnh lẻ |
-| Có hướng chỉ đếm tổng bậc chẵn | Không bảo đảm số lần vào/ra | Kiểm tra `out-in` tại từng đỉnh |
-| Có hướng có một `+1` nhưng không có đúng một `-1` | Mẫu bậc không hợp lệ | Cần **đúng một cặp `+1/-1`** |
-| Có hướng yêu cầu mạnh liên thông trước khi chấp nhận trail mở | Từ chối nhầm đường `0\to1\to2` | Kiểm tra **liên thông yếu + điều kiện bậc** |
-| Có hướng chỉ kiểm tra liên thông yếu mà không xét bậc | Nhận nhầm đồ thị không Euler | Hai điều kiện phải đi cùng nhau |
-| Dựng đồ thị có hướng bằng adjacency hai chiều | Đi ngược hướng cạnh thật | Tách adjacency **đi ra** và adjacency **yếu** |
-| Khuyên được thêm hai mục nhưng không có `used[edgeId]` | Dùng cùng khuyên hai lần | Đánh dấu theo ID cạnh vật lý |
-| Duyệt mọi cạnh từ đầu mỗi lần đứng ở đỉnh | Có thể bị quét lại nhiều lần, chậm | Dùng `cursor[u]` |
-| Không kiểm tra `path.size()==m+1` | Có thể trả đường chỉ qua một thành phần | Đối chiếu số cạnh đã dùng và độ dài |
-| Tin rằng kiểm tra độ dài tự nó chứng minh hướng mỗi cạnh | Có thể dùng cạnh đảo chiều sai | Xác nhận xây adjacency đúng và xét ID/hướng |
-| Bắt buộc một đường duy nhất theo thứ tự cụ thể khi đề không yêu cầu | Nhận sai những đường Euler hợp lệ khác | Chấp nhận bất kỳ đường dùng mỗi cạnh đúng một lần |
-| Quên trường hợp `m=0` | Không có đỉnh bắt đầu, lỗi truy cập mảng | Chốt quy ước riêng cho đường tầm thường |
-| Trả một circuit khi chỉ có trail mở | Sai yêu cầu đầu/cuối trùng nhau | Phân biệt `exists` và `circuit` |
-| Dùng số nguyên quá hẹp khi đếm cạnh/độ dài | Có thể tràn và sai mẫu bậc | Chọn kiểu số phù hợp với giới hạn đầu vào |
-| Tính BFS trên hướng cạnh thật cho điều kiện “yếu” | Kiểm tra sai liên thông yếu | Tạo adjacency tạm bỏ hướng |
-| Giả định bậc đúng thì mọi nhánh Hierholzer đều thành công mà không kiểm thử | Lỗi mã ID/con trỏ vẫn có thể xảy ra | Đối chứng với vét cạn trên đồ thị nhỏ |
+| Checking degrees without checking connectivity | Two disconnected even/balanced cycles pass yet have no single trail | Check connectivity across all **edge-bearing** vertices |
+| Requiring all vertices, including isolated ones, to be connected | Falsely rejects valid Eulerian graphs with isolated vertices | Check only `deg>0` or `in+out>0` |
+| Counting an undirected self-loop as degree `1` | Breaks degree parity | Self-loop `u--u` adds **2** to `deg(u)` |
+| Counting a directed self-loop only in `in` or only in `out` | Creates false degree imbalance | Self-loop increments both `in` and `out` by `1` |
+| Merging parallel edges by endpoint pair | Drops edges and alters degrees | Assign **one ID per physical edge** |
+| Confusing Euler with Hamilton | Checks wrong target ("every edge" vs. "every vertex") | Read traversal requirement carefully |
+| Undirected with 2 odd vertices yet starting at an even vertex | Gets stuck before consuming all edges | Start at one of the two odd vertices |
+| Directed checking only even total degree | Fails to balance arrivals/departures | Check `out-in` at every vertex |
+| Directed having one `+1` without exactly one `-1` | Invalid degree pattern | Require **exactly one `+1/-1` pair** |
+| Directed requiring strong connectivity for open trails | Falsely rejects `0\to1\to2` | Check **weak connectivity + degree balance** |
+| Directed checking weak connectivity without degrees | Accepts non-Eulerian graphs | Both checks are mandatory together |
+| Building directed graph with bidirectional adjacency | Traverses arcs backward | Separate **outgoing** adjacency and **weak** adjacency |
+| Adding two entries for a self-loop without `used[edgeId]` | Traverses the same loop twice | Track usage by physical edge ID |
+| Rescanning adjacency lists from index 0 every visit | Repeatedly checks used edges, slow | Use `cursor[u]` |
+| Omitting `path.size()==m+1` check | May return a route covering one component | Compare consumed edges and route length |
+| Thinking length check alone proves edge directions | Could still cross backward arcs | Verify adjacency construction and ID/direction |
+| Enforcing one fixed route when any Euler trail is valid | Rejects valid alternative trails | Accept any trail using each edge once |
+| Forgetting `m=0` case | No start vertex, array bounds crash | Define explicit convention for trivial walks |
+| Returning a circuit when only an open trail exists | Violates closed-endpoint requirement | Distinguish `exists` and `circuit` |
+| Using too narrow an integer type for edge counts/lengths | Overflows and breaks degree patterns | Choose numeric types fitting input limits |
+| Running weak BFS along directed arcs only | Wrong weak-connectivity result | Build temporary undirected adjacency |
+| Assuming passing degrees means Hierholzer cannot have bugs | ID/cursor bugs can still break routes | Cross-check with brute force on small graphs |
 
-## 13. Kiểm thử đối chứng bằng vét cạn trên đồ thị nhỏ
+## 13. Independent Brute-Force Verification on Small Graphs
 
-Vì định lý Euler liên quan hai điều kiện tương đối dễ cài sai, cách kiểm tra tốt là dùng một **oracle độc lập** trên đồ thị có ít cạnh:
+Because Euler conditions combine two easily misimplemented rules, a strong verification method uses an **independent oracle** on small edge counts:
 
-> **Thử tất cả đường đi có thể tạo bằng cách chọn một cạnh chưa dùng tiếp theo.** Nếu có một hành trình dùng đúng `m` ID cạnh, tồn tại Euler trail.
+> **Try all walks built by picking an unused next edge.** If some walk consumes all `m` edge IDs, an Euler trail exists.
 
-### 13.1. Oracle vô hướng
+### 13.1. Undirected Oracle
 
-Với `m\le10`:
+For `m\le10`:
 
-1. Thử mỗi đỉnh `s` có ít nhất một cạnh làm đầu.
-2. Duyệt đệ quy `dfs(u, usedMask)`.
-3. Ở đỉnh `u`, thử **mọi ID cạnh chưa dùng** incident với `u`.
-4. Với cạnh `\{u,v\}`, đi tới đầu còn lại, đánh dấu ID, rồi đệ quy.
-5. Nếu số ID đã dùng bằng `m`, đã có một Euler trail.
+1. Try each vertex `s` with at least one edge as the start.
+2. Recurse `dfs(u, usedMask)`.
+3. At `u`, try **every unused edge ID** incident to `u`.
+4. For edge `\{u,v\}`, step to the other endpoint, mark ID, and recurse.
+5. If used ID count equals `m`, an Euler trail exists.
 
-Không dùng điều kiện bậc/định lý Euler trong oracle này; nó kiểm tra **trực tiếp định nghĩa đường đi**, nên có cấu trúc kiểm chứng khác với phương pháp chính.
+This oracle uses no Euler theorems or degree formulas; it tests **the walk definition directly**, giving an independent structural check.
 
-### 13.2. Oracle có hướng
+### 13.2. Directed Oracle
 
-Tương tự, nhưng tại `u` chỉ thử ID cạnh có **nguồn `from==u`**. Nếu cạnh có hướng `v\to u` với `v\ne u`, ta **không được** dùng để rời `u`.
+Same idea, except at `u` only try edge IDs with **source `from==u`**. If arc `v\to u` (`v\ne u`) enters `u`, it **cannot** be used to leave `u`.
 
-Để kiểm tra circuit riêng, yêu cầu đỉnh cuối bằng đỉnh bắt đầu sau khi dùng hết cạnh. Với mục tiêu “có Euler trail bất kỳ”, không bắt buộc hai đầu trùng.
+To check circuits specifically, require the final vertex to equal the start vertex after exhausting all edges. For "any Euler trail," endpoints need not match.
 
-### 13.3. Kiểm tra một đường được dựng
+### 13.3. Validating a Constructed Path
 
-Nếu thuật toán trả `exists=true` và `m>0`, kiểm tra:
+Whenever the solver returns `exists=true` and `m>0`, verify:
 
 1. `path.length=m+1`.
-2. Mỗi cặp liên tiếp trong `path` tương ứng **một cạnh vật lý chưa dùng**.
-3. Đánh dấu ID cạnh vừa khớp; không khớp lại ID đã dùng.
-4. Vô hướng: chấp nhận một trong hai chiều của cạnh vật lý.
-5. Có hướng: chỉ chấp nhận đúng chiều `from\to to`.
-6. Cuối cùng dùng **đúng `m` ID**, không bỏ sót.
-7. Nếu `circuit=true`, đầu và cuối trùng; nếu `circuit=false` và `m>0`, đầu cuối khác nhau.
+2. Each consecutive pair in `path` matches **an unused physical edge**.
+3. Mark that edge ID used; never match an already-used ID.
+4. Undirected: accept either direction of the physical edge.
+5. Directed: accept only exact direction `from\to to`.
+6. At the end, **all `m` IDs** are consumed with none missed.
+7. If `circuit=true`, start equals end; if `circuit=false` and `m>0`, start differs from end.
 
-**Với cạnh song song**, khi kiểm tra chuỗi đỉnh, có thể chọn bất kỳ ID chưa dùng nào có đúng hai đầu mút/hướng tương ứng. Các cạnh song song hoàn toàn hoán đổi được theo chuỗi đỉnh, nhưng vẫn phải dùng đủ **số lượng ID**.
+**With parallel edges**, when checking a vertex sequence, any unused ID with the right endpoints/direction may be matched. Parallel edges are interchangeable at the vertex-sequence level, yet **all IDs** must still be used.
 
-### 13.4. Các ca bắt buộc
+### 13.4. Mandatory Test Cases
 
 ```text
-Đồ thị rỗng: n=0, m=0
-Nhiều đỉnh nhưng không cạnh: n>0, m=0
-Một cạnh vô hướng: 0--1
-Một cạnh có hướng: 0->1
-Tam giác vô hướng/hướng
-Hai tam giác/chu trình tách rời
-Một khuyên ở một đỉnh
-Hai khuyên cùng đỉnh
-Hai cạnh song song giữa cùng hai đỉnh
-Bốn đỉnh bậc lẻ
-Một đỉnh cô lập nằm ngoài thành phần có cạnh
-Có hướng: cân bằng toàn bộ nhưng yếu không liên thông
-Có hướng: một +1/-1 nhưng không liên thông yếu
-Có hướng: một đỉnh lệch +2
-Có hướng: Euler trail mở nhưng không có đường quay về đầu
+Empty graph: n=0, m=0
+Multiple vertices with no edges: n>0, m=0
+Single undirected edge: 0--1
+Single directed arc: 0->1
+Undirected/directed triangles
+Two disconnected triangles/cycles
+One self-loop on a vertex
+Two self-loops on the same vertex
+Two parallel edges between the same two vertices
+Four odd-degree vertices
+Isolated vertex outside the edge-bearing component
+Directed: balanced everywhere yet weakly disconnected
+Directed: one +1/-1 pair yet weakly disconnected
+Directed: one vertex with +2 imbalance
+Directed: open Euler trail with no path back to start
 ```
 
-Khi kiểm thử ngẫu nhiên, giữ seed, số đỉnh, thứ tự và ID của các cạnh. Nếu kết quả phân tích điều kiện không khớp oracle, in lại **bậc, thành phần liên thông và mảng cạnh** để tìm phản ví dụ nhỏ.
+When fuzzing, keep the seed, vertex count, order, and edge IDs. If precondition analysis disagrees with the oracle, print **degrees, components, and the edge array** to isolate minimal counterexamples.
 
-## 14. Độ phức tạp
+## 14. Complexity
 
-Gọi `n=|V|` và `m=|E|`, đếm mỗi cạnh vật lý một lần:
+Let `n=|V|` and `m=|E|`, counting each physical edge once:
 
-- Kiểm tra miền chỉ số đỉnh: `O(m)`.
-- Tính bậc và xây adjacency: `O(n+m)`.
-- Kiểm tra mẫu bậc: `O(n)`.
-- BFS/DFS liên thông trên phần có cạnh: `O(n+m)`.
-- Hierholzer với `cursor[]` và `used[]`: `O(n+m)`.
-- Kiểm tra độ dài/đầu cuối: `O(1)` ngoài dữ liệu đã xây.
+- Validating vertex index bounds: `O(m)`.
+- Computing degrees and building adjacency lists: `O(n+m)`.
+- Checking degree patterns: `O(n)`.
+- Connectivity BFS/DFS on edge-bearing vertices: `O(n+m)`.
+- Hierholzer with `cursor[]` and `used[]`: `O(n+m)`.
+- Checking length/endpoints: `O(1)` beyond constructed data.
 
-Tổng thời gian:
-
-\[
-\boxed{O(n+m)}.
-\]
-
-Bộ nhớ phụ trong chương trình:
-
-- Mảng bậc, `cursor[]`, visited: `O(n)`.
-- Danh sách kề theo edge ID: `O(n+m)`.
-- Danh sách hàng xóm dùng kiểm tra liên thông yếu: `O(n+m)`.
-- Stack và đường Euler: tối đa `O(m+1)` phần tử (nếu có cạnh).
-
-Vì thế tổng bộ nhớ phụ là:
+Total time:
 
 \[
-\boxed{O(n+m)}.
+\boxed{O(n+m).}
 \]
 
-Nếu đầu vào đã ở dạng adjacency cần thiết, có thể tái sử dụng một số cấu trúc; tuy nhiên trường hợp có hướng vẫn cần làm rõ cách kiểm tra liên thông **yếu** và cách duyệt cạnh **đúng chiều**.
+Auxiliary memory in the program:
 
-### Có phải cứ đủ điều kiện là đường Euler duy nhất?
+- Degree arrays, `cursor[]`, `visited`: `O(n)`.
+- Edge-ID adjacency lists: `O(n+m)`.
+- Weak-connectivity neighbor lists: `O(n+m)`.
+- Stack and Euler path: at most `O(m+1)` elements (when edges exist).
 
-Không. Điều kiện tồn tại chỉ nói **ít nhất một** hành trình hợp lệ. Hierholzer có thể tạo các đường khác nhau khi thứ tự ID cạnh thay đổi. Việc tìm **đường đi Euler nhỏ nhất theo từ điển** hoặc **đếm số đường Euler** là những bài toán khác, có ràng buộc và kỹ thuật riêng.
-
-## 15. Bài tập tự luyện
-
-**Bài 1 — Đường mở hay chu trình?** Đồ thị vô hướng có các cạnh `0--1,1--2`. Có Euler trail không? Có Euler circuit không?
-
-*Đáp án:* có trail mở từ `0` tới `2`; không có circuit vì `deg(0)=deg(2)=1`.
-
-**Bài 2 — Bậc đúng nhưng liên thông sai.** Hai tam giác rời nhau có toàn đỉnh bậc `2`. Có một Euler circuit dùng cả sáu cạnh không?
-
-*Đáp án:* không, vì các đỉnh có cạnh thuộc hai thành phần liên thông khác nhau.
-
-**Bài 3 — Đỉnh cô lập.** Đồ thị `n=4` có tam giác trên `\{0,1,2\}` và đỉnh `3` cô lập. Có chu trình Euler không?
-
-*Đáp án:* có, `[0,1,2,0]`. Không cần đi qua đỉnh `3` vì `3` không gắn với cạnh nào.
-
-**Bài 4 — Khuyên.** Đồ thị vô hướng một đỉnh `0` có một khuyên `0--0`. `deg(0)` bằng bao nhiêu? Đường Euler?
-
-*Đáp án:* `deg(0)=2`. Euler circuit là `[0,0]`, dùng đúng một cạnh khuyên.
-
-**Bài 5 — Cạnh song song.** Hai đỉnh `0,1` có hai cạnh vật lý song song. Đếm bậc và nêu đường Euler.
-
-*Đáp án:* cả hai bậc bằng `2`, Euler circuit `[0,1,0]`, dùng mỗi ID cạnh một lần.
-
-**Bài 6 — Điều kiện có hướng.** Với `0\to1,1\to2`, tính `\Delta` và kết luận.
-
-*Đáp án:* `\Delta(0)=+1`, `\Delta(1)=0`, `\Delta(2)=-1`; các đỉnh có cạnh liên thông yếu. Euler trail mở `[0,1,2]`, không có circuit.
-
-**Bài 7 — Có hướng nhưng không mạnh liên thông.** Vì sao đường `0\to1\to2` vẫn là Euler trail dù không thể đi từ `2` về `0`?
-
-*Đáp án:* một trail **mở** không yêu cầu quay về đầu. Điều kiện đủ là mẫu `+1/-1` và liên thông yếu trên đỉnh có cạnh.
-
-**Bài 8 — Sai độ lệch.** Với `0\to1,0\to2`, tại sao không có Euler trail?
-
-*Đáp án:* `\Delta(0)=+2`. Một hành trình liên tục không thể rời `0` hai lần nếu không có cạnh nào quay lại nó.
-
-**Bài 9 — Tại sao thêm cạnh tạm?** Khi có đúng hai đỉnh lẻ `s,t` (vô hướng), thêm cạnh `s--t` giúp chứng minh điều gì?
-
-*Đáp án:* cả hai đỉnh thành chẵn, nên đồ thị mở rộng có Euler circuit. Bỏ cạnh tạm khỏi circuit thu Euler trail mở trong đồ thị ban đầu.
-
-**Bài 10 — Thêm cạnh tạm có hướng.** Với một `s` lệch `+1` và một `t` lệch `-1`, phải thêm cạnh tạm theo chiều nào?
-
-*Đáp án:* thêm `t\to s`, giúp giảm `\Delta(s)` một đơn vị và tăng `\Delta(t)` một đơn vị, khiến tất cả cân bằng.
-
-**Bài 11 — Hai adjacency khác nhau.** Đồ thị có cạnh `2\to5`. Vì sao adjacency dùng cho kiểm tra yếu có thể thêm cả `2--5`, nhưng adjacency dùng để dựng Euler chỉ được thêm `2\to5`?
-
-*Đáp án:* kiểm tra yếu bỏ chiều để xem các đỉnh có cạnh thuộc cùng thành phần không; dựng đường phải đi **đúng hướng thật** của từng cạnh.
-
-**Bài 12 — Đường đi có bao nhiêu đỉnh?** Nếu một Euler trail dùng đúng `m=17` cạnh và có cạnh trong đồ thị, danh sách đỉnh phải dài bao nhiêu?
-
-*Đáp án:* `18` phần tử, vì mỗi bước cạnh bổ sung một đỉnh vào chuỗi hành trình.
-
-**Bài 13 — Đếm kiểu số.** Nếu có rất nhiều cạnh song song, tại sao không thể lưu `boolean hasEdge[u][v]` rồi suy ra bậc?
-
-*Đáp án:* boolean không giữ **số lần xuất hiện** của cạnh; hai cạnh song song bị gộp thành một, làm sai bậc và số ID cần dùng.
-
-**Bài 14 — Thiết kế kiểm thử.** Hãy viết oracle vét cạn cho đồ thị nhỏ, duyệt các chuỗi cạnh chưa dùng theo ID. Vì sao oracle không nên dùng cùng công thức kiểm tra bậc để quyết định kết quả?
-
-*Đáp án:* mục đích của oracle là đối chứng **độc lập** với định lý/cài đặt kiểm tra điều kiện; dùng lại cùng công thức có thể khiến cả hai cùng sai mà không phát hiện.
-
-## 16. Checklist trước khi kết luận có Euler trail
-
-Trước khi nhấn nút chạy Hierholzer, hãy tự trả lời:
-
-1. **Bài yêu cầu dùng mỗi cạnh một lần hay mỗi đỉnh một lần?** Đó là Euler hay Hamilton?
-2. **Đồ thị có hướng hay vô hướng?** Bậc cần kiểm tra tương ứng là `deg` hay `in/out`.
-3. **Có khuyên và cạnh song song không?** Khuyên vô hướng phải cộng bậc `2`; mỗi cạnh có ID riêng.
-4. **Có đỉnh cô lập không?** Khi có cạnh, chỉ kiểm tra liên thông trên các đỉnh incident với cạnh.
-5. **Nếu vô hướng:** số đỉnh bậc lẻ có là `0` hoặc `2` không?
-6. **Nếu có hướng:** tất cả `\Delta` bằng `0` hoặc đúng một `+1` và một `-1`?
-7. **Liên thông thích hợp đã đúng chưa?** Vô hướng liên thông trên phần có cạnh, có hướng liên thông **yếu** trên phần có cạnh.
-8. **Điểm bắt đầu có hợp lệ không?** 2 đỉnh lẻ thì bắt đầu ở đỉnh lẻ; có hướng mở thì bắt đầu ở `+1`; circuit có thể bắt đầu tại đỉnh bất kỳ có cạnh.
-9. **Trường hợp `m=0` đã có quy ước chưa?** Không truy cập đỉnh không tồn tại.
-10. **Hierholzer có dùng từng ID một lần và đúng hướng không?** Kiểm tra `usedEdges==m`, `path.size()==m+1`, đầu/cuối phù hợp.
-
-## Ghi nhớ
-
-Với đồ thị **vô hướng**, điều kiện cần và đủ để có Euler trail khi có cạnh là:
+Hence total auxiliary memory is:
 
 \[
-\boxed{\text{Liên thông trên các đỉnh có cạnh}\ \land\
-\text{số đỉnh bậc lẻ bằng }0\text{ hoặc }2.}
+\boxed{O(n+m).}
 \]
 
-**0 đỉnh lẻ** cho Euler circuit; **2 đỉnh lẻ** cho Euler trail mở.
+If input is already in the needed adjacency form, some structures can be reused; however, directed cases still require clearly separating **weak** connectivity checks from **directed** edge traversal.
 
-Với đồ thị **có hướng**, cần liên thông **yếu** trên các đỉnh có cạnh và:
+### Does Passing Preconditions Imply a Unique Euler Trail?
 
-- Hoặc `inDegree(u)=outDegree(u)` tại mọi đỉnh ⇒ Euler circuit.
-- Hoặc đúng một đỉnh có `out-in=+1`, đúng một đỉnh có `out-in=-1`, các đỉnh khác cân bằng ⇒ Euler trail mở từ `+1` tới `-1`.
+No. Existence conditions guarantee **at least one** valid walk. Hierholzer produces different routes when edge-ID order changes. Finding the **lexicographically smallest Euler trail** or **counting Euler trails** are distinct problems requiring extra constraints and algorithms.
 
-Sau khi điều kiện đã đúng, dùng **Hierholzer với ID cạnh, con trỏ danh sách kề và stack**, đạt **`O(V+E)`** thời gian. Đừng nhầm **liên thông yếu** với mạnh liên thông trong bài có hướng mở, đừng đếm sai khuyên, đừng gộp cạnh song song và đừng yêu cầu đỉnh cô lập phải nằm trên hành trình. **Điều kiện bậc và liên thông phải được chứng minh cùng nhau, trước khi dựng đường.**
+## 15. Practice Exercises
+
+**Exercise 1 — Open trail or circuit?** An undirected graph has edges `0--1,1--2`. Does an Euler trail exist? An Euler circuit?
+
+*Answer:* an open trail from `0` to `2` exists; no circuit exists since `deg(0)=deg(2)=1`.
+
+**Exercise 2 — Valid degrees, wrong connectivity.** Two disconnected triangles have every vertex of degree `2`. Is there an Euler circuit using all six edges?
+
+*Answer:* no, because edge-bearing vertices belong to two distinct connected components.
+
+**Exercise 3 — Isolated vertex.** Graph `n=4` has triangle `\{0,1,2\}` and isolated vertex `3`. Does an Euler circuit exist?
+
+*Answer:* yes, `[0,1,2,0]`. Vertex `3` need not be visited since it has no incident edges.
+
+**Exercise 4 — Self-loop.** A single-vertex undirected graph `0` has one self-loop `0--0`. What is `deg(0)` and the Euler route?
+
+*Answer:* `deg(0)=2`. Euler circuit is `[0,0]`, traversing the single self-loop edge.
+
+**Exercise 5 — Parallel edges.** Two vertices `0,1` are joined by two parallel physical edges. Compute degrees and state an Euler route.
+
+*Answer:* both degrees are `2`, Euler circuit `[0,1,0]`, using each edge ID once.
+
+**Exercise 6 — Directed conditions.** For `0\to1,1\to2`, compute `\Delta` and conclude.
+
+*Answer:* `\Delta(0)=+1`, `\Delta(1)=0`, `\Delta(2)=-1`; edge-bearing vertices are weakly connected. Open Euler trail `[0,1,2]`, no circuit.
+
+**Exercise 7 — Directed without strong connectivity.** Why is `0\to1\to2` still an Euler trail even though `2` cannot reach `0`?
+
+*Answer:* an **open** trail does not need to return to its start. `+1/-1` balance plus weak connectivity on edge-bearing vertices suffices.
+
+**Exercise 8 — Bad imbalance.** For `0\to1,0\to2`, why is there no Euler trail?
+
+*Answer:* `\Delta(0)=+2`. A continuous walk cannot depart `0` twice without an edge returning to it.
+
+**Exercise 9 — Why add a dummy edge?** When there are two odd vertices `s,t` (undirected), what does adding edge `s--t` prove?
+
+*Answer:* both vertices become even, so the augmented graph has an Euler circuit. Deleting the dummy edge from that circuit yields an open Euler trail in the original graph.
+
+**Exercise 10 — Directed dummy edge.** Given one `s` with `+1` and one `t` with `-1`, which way must the dummy arc point?
+
+*Answer:* add `t\to s`, decreasing `\Delta(s)` by one and increasing `\Delta(t)` by one, balancing all vertices.
+
+**Exercise 11 — Two different adjacencies.** A graph has arc `2\to5`. Why may weak-check adjacency add `2--5` bidirectionally while Euler-building adjacency must add only `2\to5`?
+
+*Answer:* weak connectivity ignores directions to test if edge-bearing vertices share a component; building the route must follow **actual edge directions**.
+
+**Exercise 12 — How many vertices in the route?** If an Euler trail uses `m=17` edges in a nonempty-edge graph, how long must the vertex list be?
+
+*Answer:* `18` elements, as each edge step appends one vertex to the walk.
+
+**Exercise 13 — Counting multiplicity.** With parallel edges, why can't you store `boolean hasEdge[u][v]` and compute degrees from it?
+
+*Answer:* a boolean loses **edge multiplicity**; parallel edges collapse to one, corrupting degrees and required edge IDs.
+
+**Exercise 14 — Designing tests.** Write a brute-force oracle for small graphs exploring unused edge-ID sequences. Why shouldn't the oracle reuse the same degree formulas to decide existence?
+
+*Answer:* the oracle's purpose is **independent verification** of the theorem and precondition code; reusing the same formulas risks hiding shared bugs in both.
+
+## 16. Checklist Before Concluding an Euler Trail Exists
+
+Before running Hierholzer, verify:
+
+1. **Does the problem require using every edge once or every vertex once?** Euler vs. Hamilton?
+2. **Directed or undirected?** Check `deg` vs. `in/out` accordingly.
+3. **Self-loops or parallel edges?** Undirected self-loops add `2` to degree; every edge gets a unique ID.
+4. **Isolated vertices?** When edges exist, check connectivity only over edge-incident vertices.
+5. **If undirected:** is the odd-degree vertex count `0` or `2`?
+6. **If directed:** are all `\Delta` equal to `0`, or exactly one `+1` and one `-1`?
+7. **Is the right connectivity satisfied?** Undirected connected on edge-bearing vertices, or directed **weakly** connected on edge-bearing vertices.
+8. **Is the start vertex valid?** Odd vertex when 2 odd; `+1` vertex when directed open; any edge-bearing vertex for a circuit.
+9. **Is `m=0` handled properly?** Never access nonexistent vertices.
+10. **Does Hierholzer consume each ID once in the right direction?** Check `usedEdges==m`, `path.size()==m+1`, and start/end vertices.
+
+## Key Takeaways
+
+For **undirected** graphs with edges, necessary and sufficient conditions for an Euler trail are:
+
+\[
+\boxed{\text{Connected on edge-bearing vertices}\ \land\
+\text{odd-degree vertex count is }0\text{ or }2.}
+\]
+
+**0 odd vertices** yields an Euler circuit; **2 odd vertices** yields an open Euler trail.
+
+For **directed** graphs, **weak** connectivity on edge-bearing vertices is required together with:
+
+- Either `inDegree(u)=outDegree(u)` at every vertex ⇒ Euler circuit.
+- Or exactly one vertex with `out-in=+1`, one vertex with `out-in=-1`, and all others balanced ⇒ open Euler trail from `+1` to `-1`.
+
+Once preconditions pass, run **Hierholzer with edge IDs, adjacency cursors, and a stack** in **`O(V+E)`** time. Never confuse **weak connectivity** with strong connectivity in open directed trails, never miscount self-loops, never merge parallel edges, and never force isolated vertices onto the route. **Degree and connectivity preconditions must both be established before building the path.**

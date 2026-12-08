@@ -1,82 +1,82 @@
-# Tính mô-đun và mức độ phụ thuộc
+# Modularity and Dependency Coupling
 
-Một chức năng có thể chạy đúng hôm nay nhưng trở nên khó sửa ngày mai nếu thay đổi nhỏ ở một nơi buộc lập trình viên phải chỉnh sửa nhiều nơi khác. Một nguyên nhân thường gặp là **cách chia mô-đun và cách các mô-đun phụ thuộc lẫn nhau**.
+A feature may work properly today yet become hard to modify tomorrow if a small change in one place forces developers to edit many other places. A common culprit is **how modules are divided and how they depend on one another**.
 
-Trong chương **Các chiều chất lượng** thuộc `CODE_QUALITY_FUNDAMENTALS`, chúng ta xem xét hai câu hỏi: *Mã nguồn đã được tổ chức thành những phần có trách nhiệm rõ ràng chưa?* và *Mỗi phần cần biết bao nhiêu về những phần còn lại?* Đây là các thuộc tính quan trọng để đánh giá mã có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+In the **Quality Dimensions** chapter of `CODE_QUALITY_FUNDAMENTALS`, we examine two questions: *Is source code organized into parts with clear responsibilities?* and *How much does each part need to know about the rest?* These are crucial attributes for judging whether code is reliable, understandable, and easy to change.
 
-Sau bài này, bạn có thể nhận diện ranh giới mô-đun, phân biệt **tính gắn kết (cohesion)** với **mức độ liên kết/phụ thuộc (coupling)**, nhận biết các phụ thuộc gây rủi ro và áp dụng một số cách giảm phụ thuộc trong Java.
+After this lesson, you can identify module boundaries, distinguish **cohesion** from **coupling**, recognize risky dependencies, and apply several ways to reduce coupling in Java.
 
-## 1. Mô-đun là gì và vì sao cần chia mô-đun?
+## 1. What Is a Module and Why Modularize?
 
-**Mô-đun (module)** là một đơn vị tổ chức mã đảm nhận một nhóm trách nhiệm có liên quan và cung cấp cách tương tác được xác định rõ cho các phần khác. Tùy quy mô, mô-đun có thể là một lớp, một package, một thư viện, một phần nghiệp vụ lớn hoặc một thành phần triển khai độc lập.
+A **module** is a unit of code organization responsible for a group of related responsibilities and exposing a well-defined way for other parts to interact with it. Depending on scale, a module can be a class, a package, a library, a major business area, or an independently deployable component.
 
-Trong Java, từ *module* cũng có nghĩa kỹ thuật riêng khi nói về **Java Platform Module System (JPMS)** và tệp `module-info.java`. Bài học này dùng khái niệm mô-đun theo nghĩa thiết kế phần mềm nói chung: một ranh giới trách nhiệm, không bắt buộc phải dùng JPMS hay microservice.
+In Java, the word *module* also has a specific technical meaning regarding the **Java Platform Module System (JPMS)** and `module-info.java`. This lesson uses *module* in the general software-design sense: a boundary of responsibility, without requiring JPMS or microservices.
 
-Ví dụ một hệ thống bán hàng có các trách nhiệm:
+For example, a retail system has these responsibilities:
 
-- **Quản lý đơn hàng:** xác thực và ghi nhận đơn mới.
-- **Tính giá:** áp dụng quy tắc giá và khuyến mãi.
-- **Thanh toán:** kết nối cổng thanh toán và xử lý kết quả.
-- **Thông báo:** gửi thông tin xác nhận tới khách hàng.
+- **Order management:** validate and record new orders.
+- **Pricing:** apply pricing and promotion rules.
+- **Payment:** integrate with payment gateways and handle outcomes.
+- **Notification:** send confirmation messages to customers.
 
-Nếu tất cả trách nhiệm nằm trong một lớp hàng nghìn dòng, người sửa thông báo có thể phải đọc cả logic tính giá và thanh toán. Chia theo ranh giới hợp lý giúp người phát triển tập trung vào từng phần và giảm phạm vi cần xem xét khi có thay đổi.
+If all responsibilities sit inside one thousand-line class, someone modifying notifications may have to read pricing and payment logic as well. Splitting along sensible boundaries helps developers focus on each part and shrinks the scope to inspect when changes occur.
 
-Một mô-đun được thiết kế tốt thường có ba đặc điểm:
+A well-designed module typically exhibits three traits:
 
-1. **Mục đích rõ ràng:** Có thể giải thích phần đó chịu trách nhiệm gì bằng một vài câu.
-2. **Giao diện rõ ràng:** Các phần bên ngoài sử dụng mô-đun qua những phương thức hoặc hợp đồng được công bố, thay vì chạm trực tiếp vào mọi chi tiết bên trong.
-3. **Chi tiết triển khai được che giấu:** Thay đổi cách lưu trữ, thuật toán hoặc thư viện nội bộ không nhất thiết làm thay đổi mã gọi bên ngoài.
+1. **Clear purpose:** You can explain what that part is responsible for in a couple of sentences.
+2. **Clear interface:** External parts use the module through published methods or contracts instead of reaching directly into internal details.
+3. **Hidden implementation details:** Changing storage mechanisms, algorithms, or internal libraries does not necessarily force external callers to change.
 
-Tính mô-đun hữu ích vì nó tạo ra **ranh giới để suy nghĩ, kiểm thử và thay đổi**. Một ranh giới rõ cũng cho phép nhiều thành viên làm việc song song mà ít can thiệp vào cùng một vùng mã.
+Modularity is valuable because it creates **boundaries for reasoning, testing, and changing**. Clear boundaries also enable multiple team members to work in parallel with minimal interference in the same code areas.
 
-## 2. Cohesion và coupling: hai góc nhìn bổ sung
+## 2. Cohesion and Coupling: Two Complementary Perspectives
 
-Hai thuộc tính quan trọng nhất khi đánh giá cấu trúc mô-đun là **cohesion** và **coupling**.
+The two most important attributes for evaluating module structure are **cohesion** and **coupling**.
 
-### 2.1. Cohesion: những việc bên trong một mô-đun có thuộc về nhau không?
+### 2.1. Cohesion: Do the Things Inside a Module Belong Together?
 
-**Cohesion (tính gắn kết nội bộ)** thể hiện mức độ các thành phần trong một mô-đun cùng phục vụ một mục đích có ý nghĩa.
+**Cohesion** measures how strongly the elements inside a module work together toward a single meaningful purpose.
 
-Giả sử có một lớp `Utils` vừa gửi email, vừa tính thuế, vừa định dạng ngày tháng và vừa truy vấn cơ sở dữ liệu. Các phương thức có thể hoạt động đúng, nhưng lớp thiếu một trách nhiệm thống nhất. Đây là dấu hiệu **cohesion thấp**: cần tìm, hiểu và thay đổi nhiều loại hành vi không liên quan trong cùng một nơi.
+Suppose a `Utils` class sends emails, computes taxes, formats dates, and queries a database. Its methods may work fine, yet the class lacks a unified responsibility. This is a sign of **low cohesion**: you must find, understand, and edit unrelated behaviors in the same place.
 
-Ngược lại, `TaxCalculator` chỉ xử lý các quy tắc tính thuế và có những phương thức hỗ trợ trực tiếp quy tắc đó thường có **cohesion cao** hơn. Các phần của lớp cùng thay đổi khi quy tắc tính thuế thay đổi.
+By contrast, a `TaxCalculator` that handles only tax-calculation rules and helper methods directly supporting those rules usually has **higher cohesion**. Parts of the class change together when tax rules change.
 
-Một câu hỏi thực dụng là: **“Các chức năng trong phần này có thường thay đổi vì cùng một lý do không?”** Nếu câu trả lời là không, ranh giới mô-đun có thể đang gom nhiều trách nhiệm khác nhau.
+A practical question is: **"Do the functions in this part typically change for the same reason?"** If the answer is no, the module boundary may be bundling distinct responsibilities together.
 
-### 2.2. Coupling: mô-đun này cần biết gì về mô-đun kia?
+### 2.2. Coupling: What Must One Module Know About Another?
 
-**Coupling (mức độ liên kết/phụ thuộc giữa các mô-đun)** thể hiện mức độ một mô-đun bị ràng buộc bởi giao diện, cấu trúc, chi tiết triển khai hoặc hành vi của mô-đun khác.
+**Coupling** measures how tightly one module is bound to the interface, structure, implementation details, or behavior of another module.
 
-Ví dụ, `OrderService` tự tạo đối tượng `JdbcOrderRepository`, đọc tên bảng SQL và tự ghép truy vấn. Khi cấu trúc dữ liệu thay đổi, nghiệp vụ đơn hàng cũng phải sửa theo. Đây là dấu hiệu **coupling cao với chi tiết lưu trữ**.
+For instance, `OrderService` instantiates `JdbcOrderRepository` directly, reads SQL table names, and builds queries itself. When the data schema changes, order business logic must change too. This signals **high coupling to storage details**.
 
-Nếu `OrderService` chỉ gọi `OrderRepository.save(order)` và một thành phần khác triển khai phần lưu trữ, lớp nghiệp vụ có thể ít phụ thuộc hơn vào cơ sở dữ liệu cụ thể.
+If `OrderService` simply calls `OrderRepository.save(order)` while another component implements persistence, the business class depends far less on the specific database.
 
-| Câu hỏi | Cohesion | Coupling |
+| Question | Cohesion | Coupling |
 | --- | --- | --- |
-| Đối tượng đánh giá | Quan hệ **bên trong** một mô-đun | Quan hệ **giữa** các mô-đun |
-| Tình trạng thường mong muốn | Các trách nhiệm liên quan chặt chẽ (**cao**) | Phụ thuộc được kiểm soát, càng ít ràng buộc không cần thiết càng tốt (**thấp**) |
-| Dấu hiệu bất lợi | Một lớp làm nhiều việc không liên quan | Thay đổi nhỏ ở mô-đun A kéo theo sửa hàng loạt mô-đun B, C, D |
-| Câu hỏi khi thiết kế | “Phần này có một mục đích rõ ràng không?” | “Phần này cần biết đến bao nhiêu chi tiết của phần kia?” |
+| Subject of evaluation | Relationships **inside** a module | Relationships **between** modules |
+| Usually desired state | Closely related responsibilities (**high**) | Controlled dependencies, minimal unnecessary bindings (**low**) |
+| Unfavorable sign | One class doing many unrelated jobs | Small change in module A triggers edits across modules B, C, D |
+| Design question | "Does this part have one clear purpose?" | "How many details of the other part must this part know?" |
 
-**Cohesion cao và coupling thấp là định hướng**, không phải khẩu hiệu phải đạt bằng mọi giá. Một hệ thống vẫn cần các mô-đun cộng tác để thực hiện nghiệp vụ; mục tiêu là giữ những phụ thuộc **cần thiết, rõ ràng và có thể kiểm soát**.
+**High cohesion and low coupling are guiding directions**, not slogans to pursue at any cost. A system still needs modules collaborating to deliver business value; the aim is keeping dependencies **necessary, explicit, and controllable**.
 
-## 3. Phụ thuộc hình thành ở đâu?
+## 3. Where Do Dependencies Form?
 
-Phụ thuộc không chỉ xuất hiện khi một lớp `import` lớp khác. Chúng có thể hình thành ở nhiều cấp độ:
+Dependencies do not only appear when one class `import`s another. They can form at multiple levels:
 
-| Dạng phụ thuộc | Ví dụ | Rủi ro cần kiểm tra |
+| Dependency form | Example | Risk to check |
 | --- | --- | --- |
-| **Phụ thuộc mã nguồn** | `OrderService` gọi trực tiếp `JdbcOrderRepository` | Đổi lớp triển khai buộc mã gọi phải sửa hoặc biên dịch lại |
-| **Phụ thuộc hợp đồng** | Hai mô-đun dùng chung API `save(Order)` | Đổi chữ ký, ý nghĩa dữ liệu hoặc quy tắc lỗi ảnh hưởng bên sử dụng |
-| **Phụ thuộc dữ liệu** | Hai mô-đun cùng sửa trực tiếp bảng đơn hàng | Thay đổi schema, quy tắc và vòng đời dữ liệu dễ lan rộng |
-| **Phụ thuộc vào thứ tự/thời điểm** | Phải gọi `initialize()` trước `send()` nhưng API không thể hiện điều đó | Dùng sai thứ tự gây lỗi chỉ xuất hiện khi chạy |
-| **Phụ thuộc hạ tầng** | Nghiệp vụ tự đọc biến môi trường, mở kết nối SMTP | Khó kiểm thử và khó thay nhà cung cấp dịch vụ |
+| **Source-code dependency** | `OrderService` calls `JdbcOrderRepository` directly | Swapping implementation forces callers to edit or recompile |
+| **Contract dependency** | Two modules share the `save(Order)` API | Changing signature, data meaning, or error rules impacts consumers |
+| **Data dependency** | Two modules both mutate the orders table directly | Schema, rule, and data-lifecycle changes spread easily |
+| **Temporal / ordering dependency** | Must call `initialize()` before `send()` without the API enforcing it | Calling in the wrong order causes runtime-only bugs |
+| **Infrastructure dependency** | Business logic reads env vars or opens SMTP connections directly | Hard to test and hard to switch service providers |
 
-Điều này dẫn đến một nhận xét quan trọng: **ít dòng `import` không đồng nghĩa với ít phụ thuộc**. Hai thành phần không gọi nhau trực tiếp vẫn có thể liên kết rất chặt qua cùng một bảng dữ liệu hoặc một quy ước ngầm.
+This leads to a key observation: **fewer `import` lines do not equal fewer dependencies**. Two components that never call each other directly can still be tightly coupled through the same database table or an implicit convention.
 
-### Tình huống thay đổi dây chuyền
+### Cascading Change Scenario
 
-Giả sử bộ phận vận hành đổi nhà cung cấp email. Nếu `OrderService` biết tên lớp gửi SMTP, cách xác thực, cách tạo kết nối và định dạng thông điệp, người phát triển có thể phải thay cả mã nghiệp vụ chỉ để đổi kênh thông báo.
+Suppose operations switches email providers. If `OrderService` knows the SMTP sender class name, authentication setup, connection creation, and message formatting, developers may have to alter business code just to swap the notification channel.
 
 ```mermaid
 flowchart LR
@@ -85,15 +85,15 @@ flowchart LR
     A --> D[Email template]
 ```
 
-Sơ đồ cho thấy lớp nghiệp vụ phụ thuộc trực tiếp vào nhiều chi tiết kỹ thuật của việc gửi email. Khi trách nhiệm của thông báo và nghiệp vụ đơn hàng đan xen, việc bảo trì cả hai trở nên khó khăn.
+The diagram shows the business class depending directly on multiple technical details of sending email. When notification and order-business responsibilities intertwine, maintaining either becomes difficult.
 
-## 4. Ví dụ Java: giảm phụ thuộc vào cách triển khai
+## 4. Java Example: Reducing Coupling to Implementation Details
 
-Xét thao tác **đặt đơn hàng rồi gửi xác nhận**. Để giữ ví dụ ngắn gọn, giả sử dữ liệu `Order` đã hợp lệ và các thành phần được lắp ghép ở nơi khởi tạo ứng dụng. Vấn đề đang phân tích là ranh giới phụ thuộc, không phải toàn bộ quy trình giao dịch.
+Consider the operation **place an order and send a confirmation**. To keep the example concise, assume `Order` data is already valid and components are wired at application startup. The issue under analysis is dependency boundaries, not the full transaction workflow.
 
-### 4.1. Cách viết ràng buộc trực tiếp vào hạ tầng
+### 4.1. Tightly Bound to Infrastructure
 
-Trong một ứng dụng có sẵn các lớp `JdbcOrderRepository` và `SmtpReceiptSender`, mã nghiệp vụ có thể được viết như sau:
+In an application with existing `JdbcOrderRepository` and `SmtpReceiptSender` classes, business code might be written as:
 
 ```java
 final class PlaceOrderService {
@@ -107,17 +107,17 @@ final class PlaceOrderService {
 }
 ```
 
-Đây là đoạn mã minh họa; `JdbcOrderRepository`, `SmtpReceiptSender` và `Order` được giả định đã tồn tại trong dự án. Mã có thể đáp ứng hành vi mong muốn trong điều kiện bình thường, nhưng `PlaceOrderService` đang **biết và tự tạo** hai lớp triển khai cụ thể.
+This is illustrative code; `JdbcOrderRepository`, `SmtpReceiptSender`, and `Order` are assumed to exist in the project. The code may behave as expected under normal conditions, yet `PlaceOrderService` **knows and instantiates** two concrete implementation classes.
 
-Hệ quả:
+Consequences:
 
-- Muốn thay JDBC bằng một cách lưu trữ khác, phải sửa lớp nghiệp vụ.
-- Muốn thử nghiệm mà không kết nối cơ sở dữ liệu hoặc SMTP, khó thay thế các đối tượng đang được tạo cứng bên trong.
-- Việc cấu hình hạ tầng có nguy cơ tràn vào mã điều phối nghiệp vụ.
+- Replacing JDBC with another storage mechanism requires editing the business class.
+- Testing without connecting to a database or SMTP server is hard because objects are hard-wired inside.
+- Infrastructure configuration risks leaking into business orchestration code.
 
-### 4.2. Đưa phụ thuộc qua hợp đồng rõ ràng
+### 4.2. Passing Dependencies Through Explicit Contracts
 
-Ta định nghĩa những khả năng mà nghiệp vụ thực sự cần và đưa đối tượng cung cấp khả năng đó từ bên ngoài vào qua constructor:
+We define the capabilities the business logic actually needs and pass objects providing those capabilities from outside via the constructor:
 
 ```java
 import java.util.Objects;
@@ -149,9 +149,9 @@ final class PlaceOrderService {
 }
 ```
 
-Ví dụ sử dụng `record` (Java 16 trở lên) để rút gọn dữ liệu đơn hàng. `totalVnd` giúp minh họa một trường nghiệp vụ, dù thao tác đặt đơn giản này chưa sử dụng trường đó.
+The example uses `record` (Java 16+) to keep order data concise. `totalVnd` illustrates a domain field, even though this simple placement operation does not use it yet.
 
-`PlaceOrderService` vẫn **phụ thuộc** vào khả năng lưu đơn và gửi xác nhận; điều thay đổi là nó phụ thuộc vào **hợp đồng ổn định theo nhu cầu nghiệp vụ** thay vì tên lớp, thư viện hoặc giao thức hạ tầng. Ví dụ, các lớp `JdbcOrderRepository` và `SmtpReceiptSender` có thể triển khai hai interface tương ứng.
+`PlaceOrderService` still **depends** on saving orders and sending confirmations; what changed is that it depends on **stable contracts shaped by business needs** instead of class names, libraries, or infrastructure protocols. For example, `JdbcOrderRepository` and `SmtpReceiptSender` can implement the respective interfaces.
 
 ```mermaid
 flowchart TB
@@ -161,16 +161,16 @@ flowchart TB
     E[SmtpReceiptSender] --> N
 ```
 
-Mũi tên trong sơ đồ biểu thị **phụ thuộc ở mức mã nguồn**: các lớp nghiệp vụ và triển khai cùng dựa trên hợp đồng, còn ứng dụng quyết định triển khai nào được truyền vào lúc khởi tạo. Khi thay SMTP bằng nhà cung cấp khác mà hợp đồng `ReceiptSender` không đổi, ta thường chỉ cần thay lớp triển khai và cấu hình lắp ghép.
+Arrows in the diagram indicate **source-code dependencies**: both business classes and implementations depend on the contracts, while the application decides which implementation to pass at initialization. When swapping SMTP for another provider without changing the `ReceiptSender` contract, you typically only update the implementation class and wiring configuration.
 
-Ở đây có hai ý tưởng liên quan nhưng khác nhau:
+Here are two related but distinct ideas:
 
-- **Dependency Injection (DI):** `PlaceOrderService` nhận các phụ thuộc qua constructor thay vì tự tạo. Đây là cách cung cấp phụ thuộc, không nhất thiết cần framework.
-- **Dependency Inversion Principle (DIP):** Phần nghiệp vụ quan trọng và phần triển khai kỹ thuật phụ thuộc vào các trừu tượng thích hợp, để chi tiết kỹ thuật không chi phối thiết kế nghiệp vụ. DI có thể hỗ trợ thực hiện DIP, nhưng hai khái niệm không đồng nghĩa.
+- **Dependency Injection (DI):** `PlaceOrderService` receives its dependencies via constructor instead of creating them itself. This is a way of supplying dependencies and does not necessarily require a framework.
+- **Dependency Inversion Principle (DIP):** High-level business rules and low-level technical implementations both depend on appropriate abstractions, so technical details do not dictate business design. DI can help realize DIP, though the two concepts are not synonymous.
 
-### 4.3. Kiểm thử dễ cô lập hơn
+### 4.3. Easier Isolated Testing
 
-Vì các phụ thuộc được đưa từ bên ngoài vào, ta có thể thử hành vi điều phối bằng các đối tượng thay thế nhỏ, không cần mở kết nối thật:
+Because dependencies are supplied from outside, we can test orchestration behavior using small substitutes without opening real connections:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -200,13 +200,13 @@ class PlaceOrderServiceTest {
 }
 ```
 
-Đây là kiểm thử JUnit 5 dành cho phiên bản ở mục 4.2. Nó xác nhận đơn được chuyển tới repository và mã đơn được chuyển tới bộ gửi xác nhận; kiểm thử này **không xác nhận thứ tự hai thao tác** dù tên phương thức gợi ý điều đó. Muốn xác minh thứ tự, cần ghi lại một danh sách sự kiện chung hoặc dùng công cụ kiểm tra lời gọi. Các bài kiểm thử tích hợp vẫn cần thiết để kiểm chứng kết nối JDBC, việc gửi thông báo thật và cấu hình chạy ứng dụng.
+This is a JUnit 5 test for the version in Section 4.2. It verifies the order is passed to the repository and the order ID to the receipt sender; this test **does not verify the ordering of the two calls** even though the method name suggests it. To verify ordering, record into a shared event list or use a call-verification tool. Integration tests remain necessary to verify the JDBC connection, real notification delivery, and application runtime wiring.
 
-**Giới hạn quan trọng:** Tách hai interface không tự giải quyết tình huống lưu đơn thành công nhưng gửi xác nhận thất bại. Với hệ thống thực tế, có thể cần cơ chế retry, outbox hoặc xử lý giao dịch phù hợp. Thiết kế phụ thuộc tốt giúp phân định trách nhiệm; tính nhất quán nghiệp vụ vẫn phải được thiết kế và kiểm chứng riêng.
+**Important limitation:** Splitting two interfaces does not automatically solve the scenario where saving the order succeeds but sending confirmation fails. In a real system, you may need retries, an outbox, or appropriate transaction handling. Good dependency design clarifies responsibilities; business consistency still must be designed and verified separately.
 
-## 5. Nhận diện phụ thuộc vòng và hướng phụ thuộc
+## 5. Identifying Circular Dependencies and Dependency Direction
 
-Một dạng phụ thuộc dễ khiến thiết kế trở nên khó thay đổi là **phụ thuộc vòng (circular dependency)**.
+A form of coupling that easily makes design hard to change is a **circular dependency**.
 
 ```mermaid
 flowchart LR
@@ -215,78 +215,78 @@ flowchart LR
     C --> A
 ```
 
-Nếu ba module ở sơ đồ phụ thuộc vào nhau ở mức mã nguồn, chúng có thể phải thay đổi, biên dịch hoặc kiểm tra cùng nhau. Một module thấp tầng còn có thể gọi ngược vào module cao tầng theo cách khó dự đoán. Không phải mọi vòng phụ thuộc đều gây lỗi ngay lập tức, nhưng chúng thường khiến ranh giới trách nhiệm kém rõ và tăng phạm vi tác động của thay đổi.
+If the three modules in the diagram depend on one another at the source-code level, they may have to be edited, compiled, or tested together. A lower-level module can also call back into a higher-level module in unpredictable ways. Not every dependency cycle causes immediate bugs, yet cycles commonly blur responsibility boundaries and enlarge the impact scope of changes.
 
-Một số cách tháo gỡ cần cân nhắc theo nguyên nhân thực tế:
+Options to untangle cycles based on the actual root cause:
 
-1. **Xác định trách nhiệm chung:** Nếu nhiều module liên tục gọi qua lại để thực hiện cùng một quy tắc, xem xét đặt quy tắc vào một nơi có chủ sở hữu rõ ràng.
-2. **Đưa hợp đồng về phía cần sử dụng:** Module nghiệp vụ có thể định nghĩa interface cần thiết; lớp triển khai bên ngoài cung cấp hành vi qua interface đó.
-3. **Dùng sự kiện khi phù hợp:** Sau khi ghi nhận đơn, thành phần thông báo có thể phản ứng với sự kiện thay vì yêu cầu module đơn hàng biết về module thông báo. Đổi sang sự kiện đồng nghĩa phải thiết kế thêm cơ chế phân phối, lỗi và tính nhất quán.
-4. **Không tạo module trung gian vô nghĩa:** Chuyển một vòng phụ thuộc sang một lớp “Helper” chứa đủ mọi trách nhiệm thường chỉ che giấu vấn đề.
+1. **Identify shared responsibility:** If multiple modules repeatedly call back and forth to enforce the same rule, consider placing that rule under one clear owner.
+2. **Place the contract on the consumer side:** The business module can define the interface it needs; an external implementation provides behavior through that interface.
+3. **Use events when appropriate:** After recording an order, the notification component can react to an event rather than requiring the order module to know about notifications. Switching to events means also designing delivery, error handling, and consistency mechanisms.
+4. **Avoid meaningless middleman modules:** Routing a dependency cycle through a catch-all "Helper" class usually only hides the problem.
 
-Một hướng tổ chức thường có ích là để quy tắc nghiệp vụ ổn định phụ thuộc vào các **hợp đồng do nghiệp vụ định nghĩa**, còn adapter kết nối cơ sở dữ liệu hoặc dịch vụ bên ngoài phụ thuộc vào những hợp đồng đó. Tuy nhiên, không phải mọi dự án đều cần một cấu trúc nhiều tầng đầy đủ: phạm vi và mức phức tạp phải tương xứng với nhu cầu thực.
+A helpful organizing direction is having stable business rules depend on **business-defined contracts**, while adapters connecting to databases or external services depend on those contracts. However, not every project needs a full multi-layered architecture: scope and complexity must fit actual needs.
 
-## 6. Làm sao đánh giá tính mô-đun trong một dự án?
+## 6. How to Evaluate Modularity in a Project
 
-Không nên đánh giá chỉ bằng số class, số package hoặc độ dài file. Một dự án có rất nhiều class nhỏ vẫn có thể phụ thuộc chằng chịt, trong khi một lớp hơi dài nhưng đảm nhận một trách nhiệm nhất quán có thể dễ bảo trì hơn.
+Do not judge solely by class count, package count, or file length. A project with dozens of tiny classes can still be tangled, while a somewhat longer class owning one cohesive responsibility can be easier to maintain.
 
-Khi đọc một phần mã, hãy kiểm tra các dấu hiệu sau:
+When reading a section of code, check for these signals:
 
-| Dấu hiệu quan sát | Câu hỏi kiểm tra | Hướng cải thiện có thể cân nhắc |
+| Observable sign | Inspection question | Potential improvement to consider |
 | --- | --- | --- |
-| Một class làm nhiều việc khác nhau | Có bao nhiêu lý do độc lập khiến class phải sửa? | Tách các trách nhiệm có vòng đời thay đổi khác nhau |
-| Nhiều class đọc sâu vào trạng thái nội bộ của nhau | Có giao diện rõ cho hành vi cần dùng không? | Đóng gói dữ liệu và công bố thao tác có ý nghĩa |
-| Thay một thư viện phải sửa mã nghiệp vụ | Nghiệp vụ có đang phụ thuộc vào chi tiết hạ tầng không? | Đặt ranh giới adapter hoặc hợp đồng phù hợp |
-| Hai package import lẫn nhau | Có vòng phụ thuộc hoặc trách nhiệm chưa tách rõ không? | Xem xét hướng phụ thuộc và quyền sở hữu quy tắc |
-| Test đơn vị luôn phải mở DB hoặc gọi mạng | Phụ thuộc có đang bị tạo cứng hay ẩn trong mã không? | Truyền phụ thuộc tường minh, dùng fake/stub khi phù hợp |
-| Sửa một yêu cầu nhỏ làm thay đổi hàng loạt file | Thay đổi đang lan qua những hợp đồng nào? | Giảm nhân bản quy tắc, ổn định giao diện, gom logic đúng nơi |
+| One class does many different jobs | How many independent reasons could force edits to this class? | Separate responsibilities with distinct change lifecycles |
+| Many classes read deeply into each other's internal state | Is there a clear interface for the needed behavior? | Encapsulate data and expose meaningful operations |
+| Changing a library forces edits to business code | Does business logic depend on infrastructure details? | Introduce adapter boundaries or suitable contracts |
+| Two packages import each other | Is there a dependency cycle or unclear responsibility split? | Review dependency direction and rule ownership |
+| Unit tests always require opening DB or network calls | Are dependencies hard-coded or hidden in code? | Inject dependencies explicitly; use fakes/stubs where appropriate |
+| A small requirement change touches numerous files | Which contracts is the change propagating through? | Reduce rule duplication, stabilize interfaces, place logic in the right home |
 
-Có thể dùng công cụ phân tích phụ thuộc để xem những package nào đang tham chiếu nhau, module nào có nhiều phụ thuộc đi ra (*fan-out*) hoặc nhiều nơi phụ thuộc vào nó (*fan-in*). Các con số này là **tín hiệu để điều tra**, không phải điểm số chất lượng tuyệt đối. Ví dụ, một hợp đồng cốt lõi được nhiều module sử dụng có thể có fan-in cao mà vẫn được thiết kế tốt.
+Dependency analysis tools can reveal which packages reference one another, and which modules have high outgoing dependencies (*fan-out*) or many dependents (*fan-in*). These numbers are **signals for investigation**, not absolute quality scores. For example, a core contract used by many modules can have high fan-in while still being well designed.
 
-### Thử nghiệm bằng một yêu cầu thay đổi giả định
+### Probing with a Hypothetical Change Request
 
-Một cách đánh giá gần với thực tế là hỏi: **“Nếu ngày mai thay nhà cung cấp email, chúng ta phải sửa những phần nào?”**
+A realistic evaluation technique is asking: **"If we switch email providers tomorrow, which parts must we edit?"**
 
-- Nếu thay đổi chỉ tập trung ở adapter gửi email, cấu hình lắp ghép và bài kiểm thử liên quan, ranh giới thường đang phát huy tác dụng.
-- Nếu cần sửa `OrderService`, `PricingService`, `PaymentService` vì các lớp này đều chứa chi tiết SMTP, phụ thuộc kỹ thuật đang lan quá rộng.
-- Nếu thay đổi ảnh hưởng đến hợp đồng nghiệp vụ, chẳng hạn chuyển từ “gửi email” sang “thông báo theo kênh khách hàng chọn”, cần đánh giá lại API và quy tắc. Không nên ép giữ interface cũ chỉ để tránh sửa mã.
+- If edits stay localized to the email-sending adapter, wiring config, and related tests, boundaries are working well.
+- If `OrderService`, `PricingService`, and `PaymentService` must all change because they embed SMTP details, technical coupling has spread too wide.
+- If the change alters the business contract—such as shifting from "send email" to "notify via customer's chosen channel"—re-evaluate the API and rules. Do not force-fit the old interface just to avoid editing code.
 
-Đặt ra một thay đổi cụ thể giúp nhóm nhìn thấy **phạm vi ảnh hưởng** thay vì dựa vào cảm giác về vẻ đẹp của kiến trúc.
+Posing a concrete change helps the team see the **impact scope** instead of relying on subjective feelings about architectural elegance.
 
-## 7. Những đánh đổi khi chia mô-đun
+## 7. Trade-offs in Modularization
 
-Chia mô-đun tốt không đồng nghĩa với chia càng nhỏ càng tốt.
+Good modularization does not mean splitting as small as possible.
 
-**Quá ít mô-đun:** Các trách nhiệm dồn vào một chỗ, nhiều nhánh điều kiện, khó tìm đúng vị trí cần sửa. Khi nhóm lớn lên, mọi người dễ phải chỉnh sửa cùng một phần mã.
+**Too few modules:** Responsibilities pile into one place, branching multiplies, and finding the right edit spot is hard. As the team grows, developers frequently collide in the same code.
 
-**Quá nhiều mô-đun:** Một nghiệp vụ đơn giản cần đi qua nhiều interface, adapter, DTO và lớp trung gian. Người đọc phải liên tục chuyển file; chi phí cấu hình, gỡ lỗi và hiểu toàn bộ luồng xử lý tăng lên.
+**Too many modules:** A simple business operation passes through numerous interfaces, adapters, DTOs, and pass-through classes. Readers constantly jump across files; wiring, debugging, and grasping the end-to-end flow become costly.
 
-**Trừu tượng sai chỗ:** Tạo một interface duy nhất chỉ để bọc một lớp không thay đổi, không cần thay thế và không tạo ranh giới trách nhiệm rõ ràng có thể chỉ tăng công việc. Ngược lại, nếu một thư viện bên ngoài thay đổi thường xuyên hoặc gây khó khăn cho kiểm thử, một adapter nhỏ có thể mang lại lợi ích thực tế.
+**Misplaced abstractions:** Creating a single-use interface merely to wrap a stable class that needs no substitution and forms no real responsibility boundary can just add busywork. Conversely, if an external library changes frequently or hinders testing, a small adapter yields practical value.
 
-**Che giấu quá mức:** Không phải mọi liên hệ đều nên bị biến thành sự kiện hay lời gọi gián tiếp. Khi việc gọi trực tiếp giữa hai thành phần cùng trách nhiệm là đơn giản và ổn định, một phương thức rõ ràng có thể dễ hiểu hơn nhiều tầng trung gian.
+**Over-indirection:** Not every interaction should become an event or indirect call. When direct calls between two components sharing a concern are simple and stable, a clear method call can be far easier to follow than multiple intermediary layers.
 
-Hãy chọn mức độ mô-đun dựa trên **những thay đổi được dự đoán có cơ sở, độ phức tạp hiện tại và chi phí vận hành**, đồng thời giữ cho đường đi của một yêu cầu đủ dễ theo dõi.
+Choose the level of modularization based on **well-grounded expected changes, current complexity, and operational cost**, while keeping a request's execution path reasonably easy to trace.
 
-## 8. Bài tập tự đánh giá
+## 8. Self-Assessment Exercises
 
-**Tình huống 1.** Một lớp `OrderManager` có các phương thức `calculateTax()`, `saveOrder()`, `sendEmail()`, `createPdfInvoice()`. Lớp này thể hiện vấn đề gì?
+**Scenario 1.** An `OrderManager` class has methods `calculateTax()`, `saveOrder()`, `sendEmail()`, and `createPdfInvoice()`. What issue does this class exhibit?
 
-*Gợi ý:* Có thể có cohesion thấp do nhiều trách nhiệm với lý do thay đổi khác nhau. Hãy xác định trách nhiệm của module đơn hàng rồi cân nhắc đưa tính thuế, lưu trữ, thông báo, xuất hóa đơn về các thành phần phù hợp; vẫn giữ một điểm điều phối nếu nghiệp vụ cần.
+*Hint:* Likely low cohesion due to multiple responsibilities with different reasons to change. Define the order module's core responsibility, then consider moving tax calculation, persistence, notifications, and PDF invoice generation to dedicated components; keep a coordination point if the workflow requires one.
 
-**Tình huống 2.** Hai package `order` và `payment` import lớp của nhau. Việc đầu tiên nên làm là gì?
+**Scenario 2.** Two packages, `order` and `payment`, import classes from each other. What should you do first?
 
-*Gợi ý:* Vẽ hướng phụ thuộc và tìm hiểu lý do gọi qua lại. Kiểm tra quyền sở hữu quy tắc, hợp đồng trao đổi dữ liệu và khả năng chuyển một phụ thuộc sang interface hoặc ranh giới khác. Không nên đổi cấu trúc chỉ để làm biến mất một mũi tên trong sơ đồ.
+*Hint:* Map dependency directions and examine why they call back and forth. Check rule ownership, data-exchange contracts, and whether one dependency can move behind an interface or different boundary. Do not restructure just to erase an arrow on a diagram.
 
-**Tình huống 3.** Sau khi sử dụng constructor injection, bài kiểm thử `PlaceOrderService` không còn cần SMTP thật. Có thể kết luận toàn bộ việc gửi email đã đúng chưa?
+**Scenario 3.** After applying constructor injection, `PlaceOrderService` tests no longer need a real SMTP server. Can we conclude all email sending is now guaranteed correct?
 
-*Gợi ý:* Chưa. Test với fake chỉ kiểm tra hành vi của lớp điều phối theo hợp đồng. Vẫn cần kiểm tra triển khai SMTP, cấu hình, lỗi mạng và hành vi xử lý thất bại khi triển khai thực tế.
+*Hint:* No. Tests with fakes only verify the coordinator's behavior against the contract. You still need to verify the SMTP implementation, configuration, network errors, and failure-handling behavior in real deployment conditions.
 
-**Tình huống 4.** Một package có 30 class, nhưng tất cả cùng phục vụ một quy tắc tính cước. Có nhất thiết phải chia nó thành nhiều package chỉ để giảm số class không?
+**Scenario 4.** A package has 30 classes, all serving a single shipping-rate calculation rule. Must you split it into multiple packages solely to reduce class count?
 
-*Gợi ý:* Không. Cần xem mức độ gắn kết, độ dễ hiểu, giao diện công khai và phạm vi thay đổi. Số lượng class tự nó chưa đủ để đánh giá tính mô-đun.
+*Hint:* No. Examine cohesion, understandability, public interfaces, and change scope. Class count alone is insufficient to evaluate modularity.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Tính mô-đun tốt** nghĩa là chia phần mềm thành những đơn vị có trách nhiệm dễ hiểu và ranh giới tương tác rõ ràng. **Cohesion** giúp đánh giá các phần trong một mô-đun có cùng phục vụ một mục đích hay không; **coupling** giúp đánh giá các mô-đun ràng buộc nhau đến mức nào.
+**Good modularity** means dividing software into units with understandable responsibilities and clear interaction boundaries. **Cohesion** evaluates whether parts inside a module serve a unified purpose; **coupling** evaluates how tightly modules bind to one another.
 
-Khi thiết kế hoặc rà soát mã Java, hãy ưu tiên những phụ thuộc cần thiết, tường minh và hướng vào hợp đồng phù hợp; hạn chế để mã nghiệp vụ biết quá nhiều về chi tiết kỹ thuật. Mục tiêu sau cùng là **một thay đổi có phạm vi hợp lý, dễ kiểm thử và ít gây hiệu ứng dây chuyền** — nhờ đó mã nguồn đáng tin cậy và dễ phát triển theo thời gian.
+When designing or reviewing Java code, favor necessary, explicit dependencies pointing toward suitable contracts, and avoid letting business code know excessive technical details. The ultimate goal is **changes with bounded scope, easy testability, and minimal cascading effects** — making source code reliable and evolvable over time.

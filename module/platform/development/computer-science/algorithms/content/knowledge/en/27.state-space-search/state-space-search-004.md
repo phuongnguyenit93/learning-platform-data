@@ -1,91 +1,91 @@
-# Tìm kiếm sâu dần (iterative deepening)
+# Iterative Deepening Search
 
-## Mục tiêu
+## Objectives
 
-**Tìm kiếm sâu dần** (*iterative deepening depth-first search*, **IDDFS/IDS**) thuộc nhóm **Tìm kiếm trạng thái**. Nó chạy **DFS có giới hạn độ sâu** (*depth-limited search, DLS*) nhiều lần với giới hạn lần lượt **0, 1, 2, 3, ...**, mỗi lần bắt đầu lại từ trạng thái đầu. Vòng đầu tìm thấy đích cho ta lời giải **ít bước nhất**, với giả thiết mọi thao tác có cùng chi phí nếu muốn kết luận tối ưu về tổng chi phí.
+**Iterative deepening depth-first search** (**IDDFS/IDS**) belongs to **State-Space Search**. It runs **depth-limited DFS** (*depth-limited search, DLS*) repeatedly with limits **0, 1, 2, 3, ...**, each time restarting from the initial state. The first iteration that finds the goal gives a **fewest-step** solution, assuming all operations have equal cost if we also want to conclude minimum total cost.
 
-Ý tưởng quan trọng: **BFS** tìm lời giải ít cạnh nhất nhưng có thể tốn rất nhiều RAM để chứa frontier; **DFS** dùng ít RAM nhưng có thể đi quá sâu vào một nhánh và trả lời giải dài. **IDDFS** duyệt các độ sâu theo thứ tự tăng như BFS nhưng chỉ giữ **đường hiện tại như DFS**.
+Key idea: **BFS** finds a fewest-edge solution but can consume huge amounts of RAM to store the frontier; **DFS** uses little RAM but can plunge too deeply into one branch and return a long solution. **IDDFS** explores depths in increasing order like BFS while holding only the **current path like DFS**.
 
-Sau bài này, bạn sẽ biết:
+After this lesson, you will be able to:
 
-- Xác định state, start, goal, successor, depth và hệ số phân nhánh.
-- Viết DLS, xử lý chính xác goal ở **đúng giới hạn** và xây path.
-- Dùng vòng lặp giới hạn tăng dần để dựng IDDFS.
-- Hiểu vì sao visited toàn cục có thể **làm sai** DLS trên đồ thị có nhiều đường đến cùng trạng thái.
-- Chứng minh tính đầy đủ, tính tối ưu **theo số cạnh** và giới hạn khi có trọng số.
-- Tính thời gian `O(b^d)` khi b>1, bộ nhớ phụ `O(d)`, ngoại lệ b=1.
-- Phân biệt IDDFS với IDA*, BFS, DFS và uniform-cost search.
-- Chạy mã **Java 17+** có thống kê từng lượt, truy xuất path và kiểm tra ngoại lệ.
-- Kiểm thử graph có chu trình, đích ở đúng giới hạn, graph vô nghiệm trong cap và start==goal.
+- Identify state, start, goal, successor, depth, and branching factor.
+- Write DLS, properly handle a goal at the **exact depth limit**, and build the path.
+- Use an increasing-limit loop to implement IDDFS.
+- Understand why a global visited set can **break** DLS on graphs with multiple paths to the same state.
+- Prove completeness, **edge-count** optimality, and limitations under weighted edges.
+- Compute time `O(b^d)` for b>1, auxiliary memory `O(d)`, and the b=1 exception.
+- Distinguish IDDFS from IDA*, BFS, DFS, and uniform-cost search.
+- Run standalone **Java 17+** code with per-iteration statistics, path reconstruction, and exception checks.
+- Test graphs with cycles, goals at the exact limit, unsolvable graphs within the cap, and start==goal.
 
 ---
 
-## 1. Mô hình tìm kiếm trạng thái
+## 1. State-space search model
 
-Bài toán gồm bốn yếu tố:
+A problem consists of four components:
 
-1. **Tập trạng thái:** ví dụ ô trên lưới, cấu hình robot, bàn cờ, cách xếp ô.
-2. **Trạng thái bắt đầu s:** nơi tìm kiếm khởi hành.
-3. **Successors(v):** những trạng thái có thể tới từ v bằng một thao tác.
-4. **Goal predicate:** điều kiện xác định trạng thái đích.
+1. **State set:** e.g., grid cells, robot configurations, game boards, tile arrangements.
+2. **Start state s:** where the search begins.
+3. **Successors(v):** states reachable from v in a single operation.
+4. **Goal predicate:** condition identifying goal states.
 
-Một đường:
+A path:
 
 ```text
 S -> A -> C -> G
 ```
 
-có **ba cạnh**, tức độ sâu G trên đường là **3**. Quy ước `depth(start)=0`. Không được đếm số trạng thái trên đường thành số bước; bốn trạng thái ứng với ba bước chuyển.
+has **three edges**, meaning G's depth on the path is **3**. By convention `depth(start)=0`. Do not count the number of states on the path as the number of steps; four states correspond to three transitions.
 
-### Cây tìm kiếm và đồ thị trạng thái khác nhau
+### Search trees differ from state graphs
 
-Trên đồ thị, một trạng thái có thể đạt qua **nhiều đường khác nhau** và graph có thể chứa chu trình. Ví dụ S→A→X và S→X đều đến X, nhưng một đường dài hai cạnh, đường kia chỉ một cạnh.
+On a graph, a state may be reached via **multiple different paths** and the graph may contain cycles. For example, S→A→X and S→X both reach X, but one path is two edges long while the other is only one edge long.
 
-Khi chạy tìm kiếm trên một graph, hai lần tới cùng state thông qua hai **đường khác nhau** tương ứng với hai nút khác nhau trong **cây đường đi**. Việc gộp chúng có thể hữu ích, nhưng phải dựa trên điều kiện thuật toán; DLS có **ngân sách độ sâu** nên không thể chỉ biết rằng một state “đã từng thấy”.
+When searching a graph, two arrivals at the same state via two **different paths** correspond to two different nodes in the **path tree**. Merging them can be useful, yet it must respect algorithm conditions; DLS has a **depth budget**, so knowing only that a state was "seen before" is insufficient.
 
-### Độ sâu khác chi phí
+### Depth differs from cost
 
-Nếu một bước có trọng số, độ sâu vẫn chỉ đếm số thao tác. Đường một cạnh cost 20 nông hơn đường hai cạnh cost 2. IDDFS cơ bản tối ưu **số cạnh**, không tối ưu tổng trọng số khi chi phí mỗi cạnh khác nhau.
+If steps are weighted, depth still counts only the number of operations. A one-edge path of cost 20 is shallower than a two-edge path of cost 2. Basic IDDFS optimizes **edge count**, not total weight when edge costs differ.
 
-### Hệ số phân nhánh
+### Branching factor
 
-Giả sử mỗi nút có tối đa b successor; một cây đầy đủ có thể có:
+Suppose each node has at most b successors; a full tree can have:
 
 \[
 1,b,b^2,\ldots,b^d
 \]
 
-nút ở các độ sâu 0..d. Với b>1, tầng sâu nhất chiếm phần lớn số nút. Điều này giải thích vì sao duyệt lại tầng nông trong IDDFS thường ít tốn hơn vẻ ngoài.
+nodes at depths 0..d. For b>1, the deepest level accounts for most of the nodes. This explains why re-exploring shallow levels in IDDFS typically costs less than it appears.
 
 ---
 
-## 2. DFS, BFS và động cơ của IDDFS
+## 2. DFS, BFS, and motivation for IDDFS
 
-| Thuật toán | Ưu tiên | Tìm lời giải ít cạnh nhất? | Bộ nhớ phụ điển hình |
+| Algorithm | Priority | Finds fewest-edge solution? | Typical auxiliary memory |
 | --- | --- | --- | --- |
-| DFS | Đi sâu một nhánh trước | Không | Theo độ sâu stack |
-| BFS | Duyệt tầng 0,1,2,... | Có nếu các bước đồng chi phí | Có thể `O(b^d)` |
-| **IDDFS** | Lặp DLS ở 0,1,2,... | Có nếu duyệt đầy đủ | **O(d)** cho stack/path |
+| DFS | Goes deep down one branch first | No | Proportional to stack depth |
+| BFS | Traverses levels 0,1,2,... | Yes if steps have equal cost | Can be `O(b^d)` |
+| **IDDFS** | Repeats DLS at 0,1,2,... | Yes if fully explored | **O(d)** for stack/path |
 
-**DFS thường:** Nếu một nhánh rất dài hoặc vô hạn, DFS có thể mắc ở nhánh ấy và bỏ lỡ một goal nông ở nhánh khác. Trên graph có chu trình, nếu không kiểm soát lặp, DFS có thể quay lại cùng trạng thái mãi.
+**Standard DFS:** If a branch is very long or infinite, DFS can get stuck in it and miss a shallow goal in another branch. On graphs with cycles, without loop control, DFS can revisit the same states forever.
 
-**BFS:** Xét toàn bộ depth 0 trước depth 1, rồi 2, nên tìm đường ít bước nhất khi mọi bước có chi phí bằng nhau. Tuy nhiên hàng đợi frontier có thể chứa gần như toàn bộ tầng sâu d với kích thước lên tới b^d.
+**BFS:** Examines all of depth 0 before depth 1, then 2, so it finds the fewest-step path when all steps have equal cost. However, the frontier queue can hold nearly the entire depth-d layer of size up to b^d.
 
-**IDDFS:** Giữ thứ tự ưu tiên độ sâu nhỏ của BFS bằng **các lượt DFS riêng biệt**. Đổi lại, nó không giữ toàn bộ frontier và sẵn sàng xét lại các tầng nông khi giới hạn tăng.
+**IDDFS:** Preserves BFS's small-depth priority via **separate DFS passes**. In return, it avoids storing the entire frontier and willingly re-examines shallow layers as the limit increases.
 
-Nếu chỉ cần một đường bất kỳ và bộ nhớ ít, DFS có thể đơn giản hơn. Nếu graph nhỏ, có thể lưu frontier, BFS thường tránh được các lần thăm lặp của IDDFS.
+If only any path is needed and memory is tight, plain DFS may be simpler. If the graph is small enough to store the frontier, BFS avoids IDDFS's repeated visits.
 
 ---
 
-## 3. DFS giới hạn độ sâu — DLS
+## 3. Depth-Limited Search — DLS
 
-**DLS** được gọi với tham số remaining: số cạnh tối đa còn được phép đi từ state hiện tại.
+**DLS** is called with parameter `remaining`: the maximum number of edges still allowed from the current state.
 
-- `DLS(s,0)` chỉ kiểm tra s.
-- `DLS(s,1)` có thể kiểm tra những state cách s một cạnh.
-- `DLS(s,2)` có thể đi tối đa hai cạnh.
+- `DLS(s,0)` checks only s.
+- `DLS(s,1)` can check states one edge away from s.
+- `DLS(s,2)` can traverse up to two edges.
 
-### Thứ tự hai điều kiện biên
+### Order of the two boundary conditions
 
 ```text
 if isGoal(state):
@@ -95,79 +95,79 @@ if remaining == 0:
     return false
 ```
 
-**Goal phải được kiểm tra trước cutoff.** Nếu goal nằm đúng depth limit, remaining bằng 0 tại goal; kiểm tra cutoff trước sẽ **bỏ sót lời giải hợp lệ**.
+**Goal must be checked before the cutoff.** If the goal lies right at the depth limit, remaining equals 0 at the goal; checking cutoff first would **miss a valid solution**.
 
-### Giả mã DLS
+### DLS pseudocode
 
 ```text
 DLS(v, goal, remaining, path, onPath):
-    đếm một lượt truy cập v
+    count one visit to v
 
-    nếu v là goal:
+    if v is goal:
         return true
 
-    nếu remaining == 0:
+    if remaining == 0:
         return false
 
-    for next trong successors(v):
-        nếu next thuộc onPath:
+    for next in successors(v):
+        if next in onPath:
             continue
 
-        thêm next vào path và onPath
+        add next to path and onPath
 
-        nếu DLS(next, goal, remaining-1, path, onPath):
+        if DLS(next, goal, remaining-1, path, onPath):
             return true
 
-        xóa next khỏi path và onPath
+        remove next from path and onPath
 
     return false
 ```
 
-Tập `onPath` chỉ giữ những state **trên nhánh hiện tại**. Khi một nhánh thất bại và quay lui, phải **xóa next khỏi cả path lẫn onPath**. Nhờ vậy cùng state có thể được xét lại trên một đường khác với độ sâu khác.
+The `onPath` set holds only states **on the current branch**. When a branch fails and backtracks, `next` must be **removed from both path and onPath**. That allows the same state to be reconsidered along a different path at a different depth.
 
-Nếu một lời gọi con thành công, các lời gọi cha trả true mà **không backtrack đường thành công**; path cuối cùng giữ đúng dãy state đến goal.
+If a child call succeeds, parent calls return true **without backtracking the successful path**; the final path retains the exact sequence of states to the goal.
 
-### DLS false có ý nghĩa gì?
+### What does DLS returning false mean?
 
-DLS không tìm thấy đích ở limit L chỉ nói rằng không có lời giải trong những đường hợp lệ **dài không quá L** đã được duyệt đầy đủ. Không thể suy ra đích không tồn tại ở độ sâu lớn hơn.
+DLS failing to find the target at limit L means only that no solution exists among valid paths **of length at most L** that were fully explored. One cannot infer that the target does not exist at greater depth.
 
-Một phiên bản DLS nâng cao có thể phân biệt **FOUND / CUTOFF / FAILURE**; trong bài này chúng ta dùng `maxDepth` để đặt phạm vi tìm kiếm rõ ràng.
+An extended DLS version can distinguish **FOUND / CUTOFF / FAILURE**; in this lesson we use `maxDepth` to set an explicit search bound.
 
 ---
 
-## 4. IDDFS: tăng giới hạn từng lượt
+## 4. IDDFS: increasing the limit per iteration
 
 ```text
 IDDFS(start, goal, maxDepth):
     for limit = 0..maxDepth:
         path = [start]
         onPath = {start}
-        reset thông tin duyệt của vòng
+        reset per-iteration traversal stats
 
-        nếu DLS(start,goal,limit,path,onPath):
+        if DLS(start,goal,limit,path,onPath):
             return path, limit, found=true
 
-    return found=false trong giới hạn maxDepth
+    return found=false within maxDepth
 ```
 
-IDDFS **phải thử từ limit=0**, vì start có thể đã là goal. Mỗi lần tăng giới hạn, cần **bắt đầu DFS lại tại start**; không tiếp tục từ nút sâu nhất của lượt trước.
+IDDFS **must start from limit=0**, because start itself could already be the goal. Each time the limit increases, DFS must **restart from start**; do not continue from the deepest node of the previous pass.
 
-Những thứ nên tạo lại cho mỗi lượt: path, onPath, các frame DFS và counter visits theo lượt. Graph và goal không thay đổi. Nếu muốn đếm tổng lượt thăm, có thể cộng visits của mọi vòng.
+Things that should be recreated for each iteration: path, onPath, DFS frames, and per-pass visit counters. The graph and goal do not change. To count total visits, sum the visits across all passes.
 
-### Khi nào dừng?
+### When does it stop?
 
-- Thành công khi tìm ra goal.
-- Thất bại trong phạm vi maxDepth khi đã thử tới giới hạn đó.
+- Succeeds when a goal is found.
+- Fails within `maxDepth` after trying up to that limit.
 
-Với một không gian trạng thái **vô hạn** mà goal không tồn tại, nếu không có giới hạn tối đa hoặc ngân sách tài nguyên, IDDFS có thể chạy mãi. Do đó một API thực tế cần `maxDepth` hoặc điều kiện dừng tương đương.
+In an **infinite** state space where no goal exists, without a maximum depth or resource budget, IDDFS can run forever. Thus a practical API needs `maxDepth` or an equivalent stopping condition.
 
-Trên **graph hữu hạn có V state**, mọi đích reachable đều có một **đường đơn** dài tối đa V−1. Nếu đã khám phá đầy đủ các đường đơn tới giới hạn V−1 và không có goal, có thể kết luận không reachable. Điều này không đúng nguyên xi khi không gian trạng thái vô hạn hoặc khóa state chưa mã hóa đủ lịch sử.
+On a **finite graph with V states**, every reachable target has a **simple path** of length at most V−1. If all simple paths up to limit V−1 have been exhaustively explored without finding a goal, we can conclude unreachable. This does not hold as-is when the state space is infinite or state keys fail to encode sufficient history.
 
 ---
 
-## 5. Mô phỏng bốn lượt IDDFS
+## 5. Simulating four iterations of IDDFS
 
-Dùng đồ thị có hướng sau, duyệt successor theo đúng thứ tự liệt kê:
+Use the following directed graph, traversing successors in the exact order listed:
 
 ```text
 S -> A, B
@@ -177,56 +177,56 @@ C -> F
 D -> F
 E -> G
 F -> A
-G -> (không có successor)
+G -> (no successors)
 ```
 
-Start=S, goal=G. Các cạnh A→S và F→A tạo chu trình. Trạng thái F có thể được đạt từ C hoặc D.
+Start=S, goal=G. Edges A→S and F→A create cycles. State F can be reached from either C or D.
 
-Một đường tới goal là:
+A path to the goal is:
 
 ```text
 S -> B -> E -> G
 ```
 
-gồm **3 cạnh**.
+having **3 edges**.
 
 ### Limit 0
 
 ```text
 Visited: S
-Số lần gọi DLS: 1
-Goal: chưa tìm thấy
+DLS calls: 1
+Goal: not found
 ```
 
 ### Limit 1
 
 ```text
 Visited: S, A, B
-Số lần gọi DLS: 3
-Goal: chưa tìm thấy
+DLS calls: 3
+Goal: not found
 ```
 
 ### Limit 2
 
 ```text
 Visited: S, A, C, B, D, E
-Số lần gọi DLS: 6
-Goal: chưa tìm thấy
+DLS calls: 6
+Goal: not found
 ```
 
-Ở nhánh S→B→E, E có độ sâu 2 nên remaining=0; không được đi E→G.
+On branch S→B→E, E is at depth 2 so remaining=0; E→G cannot be taken.
 
 ### Limit 3
 
 ```text
 Visited: S, A, C, F, B, D, F, E, G
-Số lần gọi DLS: 9
-Goal: tìm thấy
+DLS calls: 9
+Goal: found
 ```
 
-F xuất hiện hai lần vì DLS tới cùng state qua hai đường khác nhau, một lần từ C và một lần từ D. Tập onPath chỉ loại lặp **trong cùng một đường** nên điều này hợp lệ.
+F appears twice because DLS reaches the same state via two different paths, once from C and once from D. The `onPath` set only eliminates repeats **within the same path**, so this is valid.
 
-Kết quả:
+Results:
 
 | Limit | Visits | Found |
 | ---: | ---: | --- |
@@ -235,21 +235,21 @@ Kết quả:
 | 2 | 6 | false |
 | 3 | 9 | true |
 
-Tổng số lời gọi DLS:
+Total DLS calls:
 
 \[
 1+3+6+9=\boxed{19}.
 \]
 
-Path cuối là `[S,B,E,G]`, depth=3. Graph có 8 state phân biệt nhưng tổng lượt visits là 19 do xét lại ở nhiều limit và nhiều nhánh.
+Final path is `[S,B,E,G]`, depth=3. The graph has 8 distinct states, yet total visits is 19 due to revisiting across limits and branches.
 
-Nếu `maxDepth=2`, IDDFS không tìm được goal và có tổng 1+3+6=10 visits; kết luận đúng là “**không tìm thấy ở độ sâu ≤2**”.
+If `maxDepth=2`, IDDFS does not find the goal and totals 1+3+6=10 visits; the proper conclusion is "**not found at depth ≤2**."
 
 ---
 
-## 6. Phản ví dụ visited toàn cục gây sai
+## 6. Counterexample where global visited causes errors
 
-Graph khác:
+Another graph:
 
 ```text
 S -> A, X
@@ -257,61 +257,61 @@ A -> X
 X -> G
 ```
 
-Có đường ngắn nhất `S→X→G` với depth 2.
+There is a shortest path `S→X→G` of depth 2.
 
-Giả sử DLS limit=2, thử A trước X và dùng một `globalVisited` cho **toàn bộ lượt DFS**.
+Suppose DLS with limit=2 tries A before X and uses a `globalVisited` for **the entire DFS pass**.
 
-1. S→A: A ở depth 1.
-2. A→X: X ở depth 2, bị đánh dấu visited.
-3. X không được đi tiếp tới G vì đã hết ngân sách.
-4. Quay lại S, thử S→X: X ở depth 1.
-5. GlobalVisited thấy X “đã thăm” nên bỏ nhánh này.
-6. DLS trả false dù **có đường S→X→G dài hai cạnh**.
+1. S→A: A is at depth 1.
+2. A→X: X is at depth 2, marked visited.
+3. X cannot continue to G because the budget is exhausted.
+4. Backtrack to S, try S→X: X is at depth 1.
+5. GlobalVisited sees X as "already visited" and skips this branch.
+6. DLS returns false even though **path S→X→G of length two edges exists**.
 
-Sai ở chỗ **cùng X nhưng ngân sách còn lại khác nhau**. Đường tới X ở depth 2 còn 0 bước, đường tới X ở depth 1 còn 1 bước.
+The bug occurs because **it is the same X, yet the remaining budgets differ**. Reaching X at depth 2 leaves 0 steps, whereas reaching X at depth 1 leaves 1 step.
 
-### Giải pháp an toàn cơ bản
+### Basic safe solution
 
-Chỉ sử dụng onPath, tức một state bị bỏ qua **khi nó đã xuất hiện trên đường hiện tại**. Sau khi nhánh S→A→X thất bại, xóa X khỏi onPath; S→X được phép xét lại và dẫn tới G.
+Use only `onPath`, meaning a state is skipped **only if it already appears on the current path**. After branch S→A→X fails, X is removed from onPath; S→X is allowed to be explored and leads to G.
 
-Thống kê đúng cho graph này khi limit 0,1,2:
+Correct statistics for this graph at limits 0, 1, 2:
 
 ```text
 1, 3, 5
 Path: [S, X, G]
 ```
 
-**Không tái sử dụng visited giữa các lượt limit**: ở vòng mới một state từng bị cắt vì depth limit cũ phải được phép mở rộng thêm.
+**Do not reuse visited across limit iterations**: in a new pass, a state previously cut off by an older depth limit must be allowed to expand further.
 
-### Vì sao onPath không bỏ lời giải ngắn nhất?
+### Why does onPath never discard a shortest solution?
 
-Một đường tới goal lặp lại cùng state tạo thành **chu trình**. Nếu state mã hóa đủ thông tin cần thiết và các chuyển trạng thái phụ thuộc vào state hiện tại, loại chu trình tạo một đường **không dài hơn** tới goal. Vì vậy luôn có thể chọn lời giải ít cạnh nhất là **đường đơn**, không lặp state trong một đường.
+A path to the goal repeating the same state contains a **cycle**. If the state encodes all necessary information and transitions depend only on the current state, removing the cycle produces a **no-longer** path to the goal. Therefore, a fewest-edge solution can always be chosen as a **simple path**, without repeating states along a single path.
 
-Nhưng nếu cùng tọa độ mà có bộ chìa khóa khác nhau, state phải là `(x,y,keyMask)` chứ không chỉ `(x,y)`. Nếu khóa state thiếu thông tin, chống lặp có thể bỏ một trạng thái thực chất khác.
+However, if the same coordinate can have different sets of keys, the state must be `(x,y,keyMask)` rather than just `(x,y)`. If the state key omits information, cycle prevention can drop an essentially distinct state.
 
 ---
 
-## 7. Chứng minh tính đầy đủ và tối ưu
+## 7. Proof of completeness and optimality
 
-### 7.1. Tính đầy đủ
+### 7.1. Completeness
 
-Giả sử:
+Assume:
 
-- Hệ số phân nhánh hữu hạn.
-- Có một lời giải ở độ sâu hữu hạn d.
-- DLS xét hết successor hợp lệ tới giới hạn và không prune sai.
-- IDDFS được chạy tới ít nhất d.
-- Tài nguyên thực tế cho phép hoàn thành các vòng.
+- Finite branching factor.
+- A solution exists at finite depth d.
+- DLS explores all valid successors up to the limit without invalid pruning.
+- IDDFS runs up to at least d.
+- Practical resources allow completing the passes.
 
-Khi limit<d, không thể có lời giải theo định nghĩa d là độ sâu nhỏ nhất. Ở limit=d, DLS duyệt đầy đủ các đường đơn dài tối đa d; một đường lời giải nông nhất là đường đơn nên không bị onPath loại. Goal được kiểm tra kể cả khi remaining=0, nên DLS tìm thấy lời giải.
+When limit<d, no solution can exist by definition of d as the minimum depth. At limit=d, DLS exhaustively explores all simple paths up to length d; a shallowest solution path is a simple path, so it is not rejected by onPath. The goal is checked even when remaining=0, so DLS finds the solution.
 
-**Kết luận:** dưới các điều kiện này, IDDFS là **complete**.
+**Conclusion:** under these conditions, IDDFS is **complete**.
 
-### 7.2. Tối ưu theo số bước
+### 7.2. Step-count optimality
 
-Giả sử IDDFS thành công đầu tiên ở limit=d. Nếu có đường tới goal dài d'<d, DLS ở vòng d' đã phải nhận goal, mâu thuẫn. Vậy d là **số cạnh nhỏ nhất** của một lời giải.
+Suppose IDDFS first succeeds at limit=d. If a path to the goal of length d'<d existed, DLS at iteration d' would already have recognized the goal, a contradiction. Hence d is the **smallest number of edges** of any solution.
 
-Không suy ra điều này tối ưu chi phí khi các cạnh có trọng số khác nhau. Ví dụ:
+Do not infer that this optimizes cost when edges have different weights. Example:
 
 ```text
 S -> G    cost 20
@@ -319,60 +319,60 @@ S -> A    cost 1
 A -> G    cost 1
 ```
 
-IDDFS trả đường một cạnh S→G, cost 20; đường hai cạnh S→A→G có cost 2 mới rẻ nhất.
+IDDFS returns the one-edge path S→G with cost 20; the two-edge path S→A→G with cost 2 is cheaper.
 
-Khi mọi thao tác có **cùng một chi phí dương**, tối ưu số bước cũng tối ưu tổng chi phí.
+When all operations share the **same positive cost**, minimizing step count also minimizes total cost.
 
-### 7.3. Bất biến của DLS
+### 7.3. DLS invariant
 
-Khi vào DLS(state,remaining), path là một đường hợp lệ từ start tới state; onPath gồm đúng các state trên path, và:
+Upon entering DLS(state,remaining), `path` is a valid path from start to state; `onPath` consists of exactly the states on `path`, and:
 
 \[
 remaining = limit - (path.size()-1).
 \]
 
-Đi thêm một cạnh làm path dài thêm một, remaining giảm một. Khi quay lui, cả path và onPath được phục hồi. Vì vậy DLS không vượt limit, không tạo chu trình trên path, và path trả về khi thành công luôn hợp lệ.
+Taking one more edge increases path length by one and decreases remaining by one. When backtracking, both path and onPath are restored. Thus DLS never exceeds limit, never creates a cycle on path, and any path returned on success is always valid.
 
 ---
 
-## 8. Độ phức tạp thời gian
+## 8. Time complexity
 
-Gọi b là hệ số phân nhánh, d là độ sâu lời giải đầu tiên.
+Let b be the branching factor and d be the depth of the first solution.
 
-Một nút ở depth i có thể được thăm ở mọi lượt limit từ i đến d, tức nhiều nhất **d−i+1 lượt**. Nếu cây tìm kiếm đầy đủ có b nhánh:
+A node at depth i can be visited in every iteration from limit i to d, i.e., at most **d−i+1 passes**. For a full search tree with branching factor b:
 
 \[
 T(d)\le\sum_{i=0}^{d}(d-i+1)b^i.
 \]
 
-Với `b>1` cố định, các tầng sâu chiếm phần lớn công việc:
+With fixed `b>1`, deeper layers dominate the work:
 
 \[
 \boxed{T_{\mathrm{IDDFS}}=O(b^d).}
 \]
 
-### Ví dụ b=3, d=4
+### Example b=3, d=4
 
-Các tầng chứa 1,3,9,27,81 nút.
+The layers contain 1, 3, 9, 27, 81 nodes.
 
-BFS nếu duyệt toàn bộ các mức tới 4 sẽ thăm:
+If BFS traverses all levels up to 4, it visits:
 
 \[
 1+3+9+27+81=121.
 \]
 
-IDDFS nếu mỗi lượt quét hết trong mức giới hạn:
+If IDDFS scans all nodes within each limit:
 
 \[
 5(1)+4(3)+3(9)+2(27)+81
 =179.
 \]
 
-IDDFS thăm nhiều hơn BFS ở ví dụ này (179 so với 121), nhưng tổng vẫn cùng bậc với tầng cuối 81; đổi lại không phải giữ toàn bộ frontier.
+IDDFS visits more nodes than BFS in this example (179 vs. 121), yet the total remains of the same order as the last layer 81; in return, it avoids storing the entire frontier.
 
-### Ngoại lệ b=1
+### The b=1 exception
 
-Nếu chỉ có một đường duy nhất và goal ở depth d, IDDFS thăm:
+If there is only a single path and the goal is at depth d, IDDFS visits:
 
 \[
 1+2+\cdots+(d+1)
@@ -380,42 +380,42 @@ Nếu chỉ có một đường duy nhất và goal ở depth d, IDDFS thăm:
 =O(d^2).
 \]
 
-Không được thay b=1 vào `O(b^d)` để nói thời gian O(1). Trên cây gần như chỉ một nhánh sâu, việc duyệt lại có thể rất tốn thời gian.
+Do not plug b=1 into `O(b^d)` and claim O(1) time. On a nearly single-branch deep tree, re-traversal can be very expensive.
 
-Nếu không tìm thấy tới `maxDepth=H`, dùng H thay d trong tổng trên. Số lần thăm phản ánh **cây các đường đi** nên có thể vượt đáng kể số state phân biệt của graph.
+If not found up to `maxDepth=H`, substitute H for d in the sum above. Visit counts reflect the **tree of paths**, so they can significantly exceed the number of distinct states in the graph.
 
 ---
 
-## 9. Độ phức tạp bộ nhớ
+## 9. Space complexity
 
-Một DLS chỉ cần lưu:
+A single DLS only needs to store:
 
-- Stack DFS hoặc các frame đệ quy.
-- Path hiện tại.
-- onPath chống chu trình của đường hiện tại.
-- Bộ đếm và thông tin successor tại mỗi frame.
+- The DFS stack or recursion frames.
+- The current path.
+- `onPath` for cycle detection along the current path.
+- Counters and successor iteration state at each frame.
 
-Nếu mỗi frame chỉ giữ con trỏ/iterator có kích thước hằng số, bộ nhớ phụ là:
+If each frame holds only constant-sized pointers/iterators, auxiliary memory is:
 
 \[
 \boxed{O(d)}.
 \]
 
-Nếu mỗi frame sinh ra và giữ tối đa b successor cùng lúc, có thể là `O(bd)`. Cả hai thường ít hơn frontier BFS `O(b^d)` khi b lớn.
+If each frame generates and retains up to b successors simultaneously, it can be `O(bd)`. Both are typically much smaller than BFS's `O(b^d)` frontier when b is large.
 
-**Phân biệt bộ nhớ thuật toán với dữ liệu đầu vào:** nếu lưu graph trong `Map<String,List<String>>`, graph đã cần thêm `O(V+E)` RAM. Ưu điểm O(d) rõ nhất khi successor có thể được sinh **theo yêu cầu** mà không giữ cả graph.
+**Distinguish algorithm memory from input data:** if the graph is stored in `Map<String,List<String>>`, the graph itself already requires `O(V+E)` RAM. The O(d) advantage is clearest when successors can be generated **on demand** without holding the entire graph.
 
-### Đệ quy sâu trong Java
+### Deep recursion in Java
 
-Nếu đường tìm kiếm sâu hàng trăm nghìn trạng thái, DLS đệ quy có thể gây `StackOverflowError` dù lý thuyết chỉ dùng bộ nhớ theo chiều sâu. Trong trường hợp đó nên thay bằng **DFS lặp với stack frame tường minh**, giữ đúng thao tác thêm/xóa path và onPath.
+If the search path is hundreds of thousands of states deep, recursive DLS can trigger `StackOverflowError` despite theoretically using depth-proportional memory. In that case, replace recursion with an **iterative DFS using explicit stack frames**, preserving the exact push/pop operations on `path` and `onPath`.
 
 ---
 
-## 10. Java 17+ chạy độc lập
+## 10. Standalone Java 17+ implementation
 
-Chương trình dùng graph có hướng, duyệt successor theo thứ tự List, dùng **HashSet onPath** thay vì globalVisited, ghi thống kê từng limit và trả path khi tìm thấy.
+The program uses a directed graph, traverses successors in List order, uses **HashSet onPath** instead of globalVisited, logs statistics for each limit, and returns the path when found.
 
-Tên file: **`IterativeDeepeningDemo.java`**.
+File name: **`IterativeDeepeningDemo.java`**.
 
 ```java
 import java.util.ArrayList;
@@ -644,14 +644,14 @@ public class IterativeDeepeningDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17 trở lên:
+Compile and run on JDK 17 or later:
 
 ```bash
 javac IterativeDeepeningDemo.java
 java IterativeDeepeningDemo
 ```
 
-**Đầu ra chuẩn:**
+**Expected output:**
 
 ```text
 Depth 0: visited=1, found=false
@@ -668,187 +668,187 @@ Isolated start found: false
 Negative bound rejected: true
 ```
 
-### Tại sao code đúng?
+### Why is the code correct?
 
-- `depthLimited` tăng visited ở **mọi lần gọi**, kể cả state ở đúng giới hạn không được sinh con. Vì vậy số visits 1,3,6,9 kiểm chứng được.
-- Hàm kiểm tra goal **trước** remaining==0, không bỏ goal đúng giới hạn.
-- Khi một nhánh thất bại, path và onPath đều được hoàn tác; khi thành công, path được giữ và `List.copyOf` đưa vào kết quả.
-- Mỗi limit tạo lại path và onPath, nên không có visited giữ từ vòng trước.
-- `maxDepth<0` bị từ chối; state không có key trong Map được coi là lá thông qua `getOrDefault`.
-- `Math.addExact` phát hiện tràn số trong thống kê totalVisits thay vì im lặng quay vòng.
-- `LinkedHashMap` dùng cho ví dụ; thứ tự DFS thực tế do `List.of(...)` của từng state quyết định.
+- `depthLimited` increments visited on **every call**, including states right at the limit whose children are not generated. Hence visit counts 1, 3, 6, 9 are verifiable.
+- The function checks goal **before** remaining==0, never missing a goal at the exact limit.
+- When a branch fails, both path and onPath are rolled back; when it succeeds, path is preserved and passed via `List.copyOf` into the result.
+- Each limit creates fresh path and onPath, so no visited state carries over from the previous iteration.
+- `maxDepth<0` is rejected; states with no key in the Map are treated as leaves via `getOrDefault`.
+- `Math.addExact` detects integer overflow in totalVisits statistics instead of silently wrapping around.
+- `LinkedHashMap` is used for the example; actual DFS order is determined by each state's `List.of(...)`.
 
 ---
 
-## 11. Kiểm thử độc lập
+## 11. Independent testing
 
-### BFS làm oracle
+### BFS as an oracle
 
-Với graph hữu hạn không trọng số, BFS trả độ sâu ngắn nhất:
+For finite unweighted graphs, BFS returns the shortest depth:
 
 ```text
 BFS(start,goal):
     queue = [(start,0)]
     visited = {start}
 
-    while queue chưa rỗng:
+    while queue is not empty:
         (state,depth) = popFront(queue)
-        nếu state là goal:
+        if state is goal:
             return depth
 
-        for next trong successors(state):
-            nếu next không thuộc visited:
+        for next in successors(state):
+            if next not in visited:
                 visited.add(next)
                 pushBack(queue,(next,depth+1))
 
     return -1
 ```
 
-Nếu BFS tìm goal ở độ sâu d và maxDepth≥d, IDDFS phải trả **depth=d**. Không nhất thiết trả cùng path khi có nhiều đường ngắn nhất.
+If BFS finds the goal at depth d and maxDepth≥d, IDDFS must return **depth=d**. It need not return the exact same path when multiple shortest paths exist.
 
-### Kiểm tra path và kết quả
+### Checking paths and results
 
-- Path bắt đầu bằng start, kết thúc ở goal.
-- Mọi cặp state liên tiếp là một cạnh hợp lệ.
+- Path starts with start and ends at goal.
+- Every consecutive pair of states is a valid edge.
 - `path.size()-1==depth`.
-- Không có state lặp trên path khi có onPath.
-- Độ sâu bằng kết quả BFS khi cap đủ.
-- Khi found=false, không tuyên bố vô nghiệm ngoài cap nếu chưa có bằng chứng.
+- No state repeats on the path when `onPath` is used.
+- Depth matches the BFS result when the cap is sufficient.
+- When found=false, do not claim unsolvable beyond the cap without proof.
 
-### Bộ test bắt buộc
+### Mandatory test suite
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
 | start==goal, maxDepth=0 | Path=[start], depth 0 |
-| Goal ở depth=1 | Thành công tại limit 1 |
-| Goal đúng giới hạn L | Vẫn thành công |
-| Goal ở depth L+1, cap L | found=false |
-| Graph có self-loop và chu trình | Không lặp state trên path |
-| Hai đường tới state X ở độ sâu khác nhau | Không bỏ nhánh nông |
-| Graph không có cạnh | Không thể tới goal khác |
-| maxDepth âm | Báo lỗi |
-| State/successor null | Báo lỗi |
-| Đường rất sâu | Cân nhắc tràn stack JVM |
-| Các cạnh có chi phí khác nhau | Không nhầm depth với cost |
+| Goal at depth=1 | Succeeds at limit 1 |
+| Goal at exact limit L | Still succeeds |
+| Goal at depth L+1, cap L | found=false |
+| Graph with self-loops and cycles | No repeated states on path |
+| Two paths reaching state X at different depths | Does not drop shallower branch |
+| Graph with no edges | Cannot reach another goal |
+| Negative maxDepth | Throws error |
+| Null state/successor | Throws error |
+| Very deep path | Consider JVM stack overflow |
+| Edges with differing costs | Do not confuse depth with cost |
 
-Với graph ngẫu nhiên nhỏ V≤8, có thể sinh nhiều cạnh, chu trình, rồi đối chiếu IDDFS với BFS ở cap=V−1. Đây là phép kiểm thử hiệu quả cho cả goal, giới hạn độ sâu và chống lặp.
+With small random graphs V≤8, one can generate many edges and cycles, then compare IDDFS against BFS at cap=V−1. This effectively tests goal handling, depth limits, and cycle prevention.
 
 ---
 
-## 12. IDDFS và IDA* khác nhau
+## 12. How IDDFS and IDA* differ
 
-**IDA*** (*Iterative Deepening A***) dùng ý tưởng lặp DFS với ngưỡng tăng dần nhưng ngưỡng là **ước lượng tổng chi phí**:
+**IDA*** (*Iterative Deepening A***) uses the same idea of repeated DFS with an increasing threshold, except the threshold is an **estimated total cost**:
 
 \[
 f(n)=g(n)+h(n),
 \]
 
-trong đó:
+where:
 
-- `g(n)` là chi phí thật đã đi từ start đến n.
-- `h(n)` là ước lượng chi phí còn lại tới goal.
-- `f(n)` là cận ước lượng tổng chi phí.
+- `g(n)` is the actual cost spent from start to n.
+- `h(n)` is the estimated remaining cost to the goal.
+- `f(n)` is the estimated total-cost bound.
 
-IDA* cắt một nhánh khi `f(n)>threshold`. Ngưỡng mới thường là **giá trị f nhỏ nhất vượt ngưỡng cũ**, thay vì tăng đơn vị độ sâu 0,1,2,...
+IDA* prunes a branch when `f(n)>threshold`. The new threshold is typically the **smallest f value that exceeded the previous threshold**, rather than incrementing depth by 0, 1, 2, ...
 
-Để được bảo đảm tối ưu về cost, cần giả thiết phù hợp về chi phí bước, heuristic admissible và xử lý trùng state. Không thể khẳng định IDA* luôn tối ưu trong mọi điều kiện.
+To guarantee cost optimality, appropriate assumptions on step costs, an admissible heuristic, and duplicate-state handling are required. One cannot claim IDA* is always optimal under all conditions.
 
-**Khi chọn:**
+**When to choose:**
 
-- **IDDFS:** mọi thao tác đồng chi phí, cần ít bước và RAM hạn chế.
-- **BFS:** graph không trọng số vừa đủ nhỏ để giữ queue/visited.
-- **Dijkstra/uniform-cost search:** cạnh có cost không âm, cần tối thiểu tổng cost.
-- **A*:** có heuristic tốt và đủ RAM cho frontier.
-- **IDA*:** cần tiết kiệm RAM trong tìm kiếm cost với heuristic phù hợp.
-
----
-
-## 13. Những lỗi thường gặp
-
-1. Bắt đầu limit=1 thay vì 0, bỏ start==goal.
-2. Kiểm tra cutoff trước goal, mất đích ở đúng limit.
-3. Đếm limit theo số đỉnh thay vì số cạnh.
-4. Không giảm remaining khi đi một cạnh.
-5. Giữ visited toàn cục giữa nhiều limit, khiến vòng sau không mở rộng state.
-6. Giữ visited toàn cục trong DLS, prune sai trạng thái tới ở độ sâu nông.
-7. Quên xóa next khỏi onPath khi backtrack.
-8. Quên xóa next khỏi path khi backtrack.
-9. Xóa cả đường lời giải sau khi đã tìm thấy goal.
-10. Không kiểm tra chu trình trên đường hiện tại, lãng phí nhánh.
-11. Nhầm DLS một lần với IDDFS nhiều vòng.
-12. Tuyên bố “không có lời giải” khi chỉ thử cap quá thấp.
-13. Dùng IDDFS để tối ưu tổng trọng số không đồng nhất.
-14. Coi số visits là số state phân biệt.
-15. Nói IDDFS luôn nhanh hơn BFS; nó thường phải duyệt lặp.
-16. Quên ngoại lệ b=1 có thể mất O(d²).
-17. Nói RAM toàn bộ là O(d) dù input graph đã lưu.
-18. Dùng khóa state thiếu thông tin chìa khóa/nguồn lực cần thiết.
-19. Dùng object state mutable trong HashSet làm hash thay đổi.
-20. Dùng đệ quy sâu mà không chú ý StackOverflowError.
-21. Nhầm IDA* với IDDFS vì tên gần giống.
-22. Phụ thuộc thứ tự HashSet khiến stdout không ổn định.
-23. Không kiểm tra path, chỉ tin biến found.
-24. Không đối chiếu BFS trên graph nhỏ.
-25. Không giới hạn tìm kiếm trên không gian vô hạn vô nghiệm.
+- **IDDFS:** all operations have equal cost, fewest steps needed, and RAM is constrained.
+- **BFS:** unweighted graph small enough to hold queue/visited.
+- **Dijkstra/uniform-cost search:** edges have non-negative costs, minimizing total cost.
+- **A\*:** good heuristic exists and enough RAM for the frontier.
+- **IDA\*:** need to save RAM in cost-based search with a suitable heuristic.
 
 ---
 
-## 14. Bài tập tự kiểm tra
+## 13. Common mistakes
 
-1. Nêu các thành phần của bài toán tìm kiếm trạng thái. Depth(start) là bao nhiêu?
-2. DLS limit=0 có được phép đi qua cạnh nào không? Nếu start=goal thì sao?
-3. Vì sao phải kiểm tra goal trước `remaining==0`?
-4. Phân biệt DFS, BFS và IDDFS về thứ tự duyệt và RAM.
-5. Với graph ví dụ chính, nêu các visits ở limit 0,1,2,3.
-6. Tính tổng visits và đường đến G trong ví dụ chính.
-7. Nếu cap=2 nhưng goal ở depth=3, kết luận đúng là gì?
-8. Trên graph S→A,X; A→X; X→G, giải thích lỗi globalVisited ở limit 2.
-9. Vì sao onPath cho phép X được xét lại trong nhánh S→X?
-10. Nêu các điều kiện để IDDFS tìm được lời giải ở độ sâu d.
-11. Chứng minh kết quả IDDFS đầu tiên có số cạnh nhỏ nhất.
-12. Với cost S→G=20, S→A=1, A→G=1, IDDFS và đường ít cost chọn gì?
-13. Với b=3,d=4, tính số visits tối đa của BFS và IDDFS khi quét hết mỗi mức.
-14. Với b=1, tại sao tổng visits có thể là O(d²)?
-15. Bộ nhớ phụ O(d) của IDDFS gồm những cấu trúc nào?
-16. Vì sao graph đầu vào lưu trong Map vẫn tốn O(V+E)?
-17. Khi nào có thể kết luận không reachable trên graph hữu hạn?
-18. Dùng BFS kiểm thử kết quả IDDFS theo những thuộc tính nào?
-19. Tại sao đường có chu trình không cần cho lời giải ít bước nhất?
-20. Vì sao phải đưa keyMask vào state của mê cung có chìa khóa?
-21. IDA* dùng ngưỡng gì khác với IDDFS?
-22. DLS đệ quy rất sâu trong Java có thể gây lỗi gì?
-23. Thứ tự successor có ảnh hưởng tính tối ưu độ sâu không?
-24. Nếu bài cần tối ưu cost không đồng nhất, nên cân nhắc những thuật toán nào?
+1. Starting at limit=1 instead of 0, missing start==goal.
+2. Checking cutoff before goal, losing goals at the exact limit.
+3. Counting limit by number of vertices instead of number of edges.
+4. Failing to decrement remaining when traversing an edge.
+5. Retaining a global visited set across multiple limits, preventing later iterations from expanding states.
+6. Retaining a global visited set within DLS, wrongly pruning states reached at shallower depth.
+7. Forgetting to remove next from onPath during backtrack.
+8. Forgetting to remove next from path during backtrack.
+9. Clearing the solution path after finding the goal.
+10. Not checking cycles on the current path, wasting branches.
+11. Confusing single-pass DLS with multi-pass IDDFS.
+12. Claiming "no solution" after testing too low a cap.
+13. Using IDDFS to optimize non-uniform total weights.
+14. Treating visit count as distinct state count.
+15. Claiming IDDFS is always faster than BFS; it often re-visits nodes.
+16. Forgetting the b=1 exception can cost O(d²).
+17. Claiming total RAM is O(d) even when the input graph is stored in memory.
+18. Using state keys missing required key/resource information.
+19. Using mutable state objects in HashSet, causing hashes to change.
+20. Using deep recursion without watching for StackOverflowError.
+21. Confusing IDA* with IDDFS due to similar names.
+22. Relying on HashSet iteration order, causing unstable stdout.
+23. Not validating the path, trusting only the `found` flag.
+24. Not cross-checking against BFS on small graphs.
+25. Not bounding the search on unsolvable infinite spaces.
 
-### Đáp án gợi ý
+---
+
+## 14. Self-check exercises
+
+1. List the components of a state-space search problem. What is depth(start)?
+2. At DLS limit=0, can any edge be traversed? What if start=goal?
+3. Why must goal be checked before `remaining==0`?
+4. Distinguish DFS, BFS, and IDDFS by traversal order and RAM.
+5. For the main example graph, state the visits at limits 0, 1, 2, 3.
+6. Compute total visits and the path to G in the main example.
+7. If cap=2 while the goal is at depth=3, what is the right conclusion?
+8. On graph S→A,X; A→X; X→G, explain the globalVisited bug at limit 2.
+9. Why does onPath allow X to be reconsidered along branch S→X?
+10. State the conditions for IDDFS to find a solution at depth d.
+11. Prove the first IDDFS result has the fewest edges.
+12. With costs S→G=20, S→A=1, A→G=1, what do IDDFS and minimum-cost search choose?
+13. For b=3, d=4, calculate the maximum visits of BFS and IDDFS when scanning every level fully.
+14. For b=1, why can total visits be O(d²)?
+15. What structures make up IDDFS's O(d) auxiliary memory?
+16. Why does an input graph stored in a Map still consume O(V+E)?
+17. When can we conclude unreachable on a finite graph?
+18. Which properties of IDDFS output should be tested against BFS?
+19. Why are paths with cycles unnecessary for a fewest-step solution?
+20. Why must keyMask be included in the state of a maze with keys?
+21. How does IDA*'s threshold differ from IDDFS's?
+22. What error can very deep recursive DLS cause in Java?
+23. Does successor ordering affect depth optimality?
+24. If a problem needs to minimize non-uniform costs, which algorithms should be considered?
+
+### Suggested answers
 
 1. State, start, successor, goal; depth(start)=0.
-2. Không được đi cạnh nào; vẫn kiểm tra start và trả thành công nếu start là goal.
-3. Đích có thể nằm đúng giới hạn khi remaining=0.
-4. DFS đi sâu; BFS theo tầng nhưng giữ frontier lớn; IDDFS lặp DLS tăng giới hạn, RAM theo đường.
+2. No edges may be traversed; still checks start and returns success if start is the goal.
+3. The target may lie right at the limit when remaining=0.
+4. DFS goes deep; BFS goes level by level but keeps a large frontier; IDDFS repeats DLS with increasing limits, RAM proportional to path depth.
 5. `1,3,6,9`.
-6. Tổng 19, path `[S,B,E,G]`, depth=3.
-7. found=false **trong cap≤2**, không chứng minh vô nghiệm.
-8. X ở depth2 bị đánh dấu, rồi X ở depth1 bị bỏ dù còn một bước tới G.
-9. X được xóa khỏi onPath sau khi nhánh qua A thất bại.
-10. Phân nhánh hữu hạn, lời giải ở d hữu hạn, cap≥d, DLS duyệt đầy đủ và không prune sai.
-11. Nếu có lời giải nông hơn d, vòng ở giới hạn nông đó đã phải thành công, mâu thuẫn.
-12. IDDFS chọn S→G (depth1,cost20); ít cost là S→A→G (cost2).
-13. BFS 121, IDDFS 179 nếu quét đủ toàn bộ tầng mỗi lượt.
-14. Tổng 1+2+...+(d+1) là O(d²).
-15. Stack DFS, path, onPath, biến đếm.
-16. RAM của adjacency input vẫn tồn tại, dù DFS không giữ frontier.
-17. Khi đã xét hết đường đơn tới độ sâu V−1 trong graph hữu hạn đầy đủ mà không thấy goal.
-18. So found, shortestDepth, đầu/cuối path, mọi cạnh liền nhau và độ dài path.
-19. Loại chu trình tạo đường không dài hơn với state đầy đủ.
-20. Cùng ô nhưng trạng thái có khóa khác nhau có successor khác nhau.
-21. Ngưỡng `f=g+h` theo cost và heuristic, không phải số cạnh.
-22. `StackOverflowError`; chuyển sang stack frame lặp.
-23. Ảnh hưởng path cụ thể và visits, không đổi độ sâu nhỏ nhất nếu DLS đầy đủ.
-24. Dijkstra, uniform-cost, A* hoặc IDA* khi giả thiết tương ứng thỏa.
+6. Total 19, path `[S,B,E,G]`, depth=3.
+7. found=false **within cap≤2**, which does not prove unsolvability.
+8. X at depth 2 is marked, and then X at depth 1 is skipped despite having one step left to G.
+9. X is removed from onPath after the branch via A fails.
+10. Finite branching, solution at finite d, cap≥d, complete DLS traversal without invalid pruning.
+11. If a shallower solution existed than d, the pass at that shallower limit would have succeeded, a contradiction.
+12. IDDFS chooses S→G (depth 1, cost 20); minimum cost is S→A→G (cost 2).
+13. BFS 121, IDDFS 179 if scanning the full level each iteration.
+14. The sum 1+2+...+(d+1) is O(d²).
+15. DFS stack, path, onPath, counters.
+16. The input adjacency RAM still exists even though DFS holds no frontier.
+17. After exploring all simple paths up to depth V−1 in a complete finite graph without finding the goal.
+18. Compare found, shortestDepth, path endpoints, consecutive edges, and path length.
+19. Removing cycles produces a path no longer than before given a complete state.
+20. The same cell with different key states has different successors.
+21. Threshold `f=g+h` based on cost and heuristic, not edge count.
+22. `StackOverflowError`; switch to iterative stack frames.
+23. Affects the specific path and visit count, not the minimum depth if DLS is complete.
+24. Dijkstra, uniform-cost, A*, or IDA* when the respective assumptions hold.
 
 ---
 
-## Ghi nhớ
+## Key takeaways
 
-**IDDFS = DLS với limit 0,1,2,...**. Kiểm tra goal trước khi cắt ở depth limit. Mỗi vòng tạo mới path và onPath; chống chu trình chỉ trong **đường hiện hành**, không dùng visited toàn cục thiếu thông tin ngân sách độ sâu. Nếu phân nhánh hữu hạn và có lời giải ở d hữu hạn trong giới hạn cho phép, IDDFS tìm được **lời giải ít cạnh nhất**. Với b>1 cố định, thời gian `O(b^d)`; bộ nhớ phụ `O(d)`, còn b=1 có thể tốn `O(d²)`. “Không thấy trong maxDepth” khác với “không có lời giải”, và ít bước không đồng nghĩa với ít tổng trọng số.
+**IDDFS = DLS with limits 0,1,2,...**. Check the goal before cutting off at the depth limit. Each iteration creates fresh path and onPath; prevent cycles only within the **current path**, never using a global visited set that lacks depth-budget information. With finite branching and a solution at finite depth d within the allowed cap, IDDFS finds a **fewest-edge solution**. For fixed b>1, time is `O(b^d)`; auxiliary space is `O(d)`, while b=1 can take `O(d²)`. "Not found within maxDepth" is different from "no solution exists," and fewest steps does not mean lowest total weight.

@@ -1,12 +1,12 @@
-# Phụ thuộc trực tiếp, gián tiếp và đường truyền qua nhiều lớp
+# Direct, Indirect, and Multi-Layer Dependency Paths
 
-Trong một ứng dụng Java, một lớp hiếm khi tự làm tất cả công việc. `BookingController` tiếp nhận yêu cầu, `BookingService` xử lý nghiệp vụ, `BookingRepository` lưu dữ liệu và một thành phần khác giao tiếp với cơ sở dữ liệu. Mỗi thành phần chỉ gọi một vài thành phần lân cận, nhưng kết quả của một yêu cầu có thể phụ thuộc vào cả chuỗi phía sau chúng.
+In a Java application, a single class rarely does all the work itself. `BookingController` receives requests, `BookingService` handles business logic, `BookingRepository` persists data, and another component communicates with the database. Each component calls only a few neighboring components, yet the outcome of a request can depend on the entire chain behind them.
 
-Hiểu **phụ thuộc trực tiếp**, **phụ thuộc gián tiếp** và **đường phụ thuộc qua nhiều lớp** giúp ta thiết kế constructor injection rõ ràng, chọn nơi lắp ghép đối tượng, khoanh vùng lỗi và xác định đúng ranh giới kiểm thử. Đây là một phần của Dependency Injection (DI) và Inversion of Control (IoC): đối tượng nhận các cộng tác viên cần dùng từ bên ngoài, còn việc tạo và nối các đối tượng được thực hiện tại nơi cấu hình ứng dụng (composition root).
+Understanding **direct dependencies**, **indirect dependencies**, and **multi-layer dependency paths** helps you design clear constructor injection, choose where to wire objects, isolate faults, and define proper test boundaries. This is part of Dependency Injection (DI) and Inversion of Control (IoC): an object receives the collaborators it needs from outside, while creating and connecting objects takes place at the application configuration site (composition root).
 
-## 1. Nhìn phụ thuộc như một đồ thị có hướng
+## 1. Viewing Dependencies as a Directed Graph
 
-Xét một **đồ thị phụ thuộc**: mỗi nút là một đối tượng hoặc vai trò thành phần; mũi tên `A → B` có nghĩa là **A cần B để thực hiện trách nhiệm của A**. Mũi tên đi từ bên sử dụng đến bên được sử dụng, không biểu thị thứ tự gọi trong mọi tình huống và cũng không có nghĩa B biết A.
+Consider a **dependency graph**: each node is an object or component role; an arrow `A → B` means **A needs B to fulfill A's responsibility**. The arrow points from the consumer to the used component; it does not represent call order in every scenario, nor does it mean B knows about A.
 
 ```mermaid
 flowchart LR
@@ -17,20 +17,20 @@ flowchart LR
     P --> F["FeePolicy"]
 ```
 
-Ở đồ thị này:
+In this graph:
 
-- `BookingController` **trực tiếp** phụ thuộc vào `BookingService`, vì có một cạnh `Controller → Service`.
-- `BookingController` **gián tiếp** phụ thuộc vào `DatabaseBookingRepository`, `DatabaseClient`, `PriceCalculator` và `FeePolicy`, vì muốn đi từ controller đến những nút đó phải qua ít nhất một nút trung gian.
-- `BookingService` trực tiếp phụ thuộc vào repository và calculator, nhưng gián tiếp phụ thuộc vào `DatabaseClient` và `FeePolicy`.
-- `DatabaseClient` và `FeePolicy` nằm ở hai **nhánh** khác nhau. Một yêu cầu đặt chỗ có thể sử dụng cả hai nhánh, nhưng việc một nút có mặt trong đồ thị không có nghĩa mọi luồng xử lý luôn gọi tới nó.
+- `BookingController` **directly** depends on `BookingService`, because there is a `Controller → Service` edge.
+- `BookingController` **indirectly** depends on `DatabaseBookingRepository`, `DatabaseClient`, `PriceCalculator`, and `FeePolicy`, because reaching those nodes from the controller requires traversing at least one intermediate node.
+- `BookingService` directly depends on the repository and calculator, but indirectly depends on `DatabaseClient` and `FeePolicy`.
+- `DatabaseClient` and `FeePolicy` lie on two different **branches**. A booking request may use both branches, but a node's presence in the graph does not mean every execution flow always calls it.
 
-Trong Java, cần phân biệt ba góc nhìn: **phụ thuộc mã nguồn** (lớp tham chiếu kiểu nào), **phụ thuộc đối tượng lúc chạy** (instance nào thực sự được cấp cho constructor) và **luồng gọi khi thực thi** (phương thức nào được gọi ở một yêu cầu cụ thể). Ví dụ, `BookingService` có thể khai báo trường kiểu giao diện `BookingRepository`, trong khi composition root truyền vào một `DatabaseBookingRepository`. Đồ thị trên mô tả đối tượng được lắp ghép khi chạy; ở mức mã nguồn, service chỉ cần biết hợp đồng `BookingRepository`.
+In Java, three perspectives should be distinguished: **source-code dependencies** (which types a class references), **runtime object dependencies** (which instances are actually passed to constructors), and **execution call flow** (which methods are called during a specific request). For example, `BookingService` can declare a field of interface type `BookingRepository`, while the composition root passes in a `DatabaseBookingRepository`. The graph above describes the objects wired at runtime; at the source-code level, the service only needs to know the `BookingRepository` contract.
 
-> Trong bài này, “phụ thuộc gián tiếp” chỉ quan hệ giữa các thành phần/đối tượng trong ứng dụng. Nó khác với “transitive dependency” của Maven hoặc Gradle, vốn nói về các thư viện được kéo vào thông qua thư viện khác.
+> In this lesson, "indirect dependency" refers to relationships between components/objects within the application. It differs from a Maven or Gradle "transitive dependency", which refers to libraries pulled in through another library.
 
-## 2. Trực tiếp và gián tiếp được xác định từ một điểm nhìn
+## 2. Direct and Indirect Are Defined From a Point of View
 
-**Phụ thuộc trực tiếp** tồn tại khi A cần làm việc với B qua một tham chiếu hoặc hợp đồng mà A sử dụng. Với constructor injection, dấu hiệu dễ nhận biết là B được truyền qua constructor của A:
+A **direct dependency** exists when A needs to work with B through a reference or contract that A uses. With constructor injection, an easy indicator is that B is passed through A's constructor:
 
 ```java
 final class BookingController {
@@ -46,33 +46,33 @@ final class BookingController {
 }
 ```
 
-Controller biết `BookingService` và gọi `book(...)`. Controller không cần biết service lưu dữ liệu ra sao hoặc tính giá qua những lớp nào.
+The controller knows `BookingService` and calls `book(...)`. The controller does not need to know how the service saves data or which classes it uses to calculate prices.
 
-**Phụ thuộc gián tiếp** tồn tại khi có đường đi từ A đến C qua một hay nhiều thành phần trung gian, chẳng hạn `BookingController → BookingService → BookingRepository`. Độ dài đường đi là số cạnh:
+An **indirect dependency** exists when there is a path from A to C through one or more intermediate components, such as `BookingController → BookingService → BookingRepository`. Path length is the number of edges:
 
-| Điểm bắt đầu | Thành phần đích | Đường đi | Độ dài | Quan hệ |
+| Starting point | Target component | Path | Length | Relationship |
 | --- | --- | --- | ---: | --- |
-| `BookingController` | `BookingService` | Controller → Service | 1 | Trực tiếp |
-| `BookingController` | `PriceCalculator` | Controller → Service → Calculator | 2 | Gián tiếp |
-| `BookingController` | `DatabaseClient` | Controller → Service → Repository → DatabaseClient | 3 | Gián tiếp qua nhiều lớp |
-| `BookingService` | `FeePolicy` | Service → Calculator → FeePolicy | 2 | Gián tiếp |
+| `BookingController` | `BookingService` | Controller → Service | 1 | Direct |
+| `BookingController` | `PriceCalculator` | Controller → Service → Calculator | 2 | Indirect |
+| `BookingController` | `DatabaseClient` | Controller → Service → Repository → DatabaseClient | 3 | Multi-layer indirect |
+| `BookingService` | `FeePolicy` | Service → Calculator → FeePolicy | 2 | Indirect |
 
-Quan hệ này **phụ thuộc vào nút xuất phát**: repository là phụ thuộc trực tiếp của service nhưng là phụ thuộc gián tiếp của controller. Nếu tồn tại nhiều đường từ A đến B, ta phải xem từng đường; A có thể vừa có cạnh trực tiếp đến B, vừa có một đường gián tiếp khác đến B. Khi nói “B là phụ thuộc trực tiếp của A”, chỉ cần biết có cạnh `A → B`, không cần giả định đó là đường duy nhất.
+This relationship **depends on the starting node**: the repository is a direct dependency of the service, but an indirect dependency of the controller. If multiple paths exist from A to B, each path must be examined; A can simultaneously have a direct edge to B and another indirect path to B. Saying "B is a direct dependency of A" only means there is an edge `A → B`, without assuming it is the only path.
 
-## 3. Đường truyền qua nhiều lớp tác động đến thiết kế ra sao?
+## 3. How Do Multi-Layer Paths Affect Design?
 
-Một đường phụ thuộc mô tả **chuỗi những thứ phải được lắp ghép** để một đối tượng đầu vào có thể sử dụng các chức năng phía dưới. Với `Controller → Service → Repository → DatabaseClient`, composition root cần tạo hoặc lấy `DatabaseClient`, cung cấp nó cho repository, đưa repository vào service rồi mới lắp controller.
+A dependency path describes **the chain of things that must be wired** so an entry object can use lower-level capabilities. With `Controller → Service → Repository → DatabaseClient`, the composition root needs to create or obtain `DatabaseClient`, provide it to the repository, pass the repository to the service, and only then wire the controller.
 
-Đường phụ thuộc không tự động tạo ra phụ thuộc mã nguồn giữa hai đầu đường. Controller không phải import `DatabaseClient`, không phải biết chuỗi kết nối và không phải tự khởi tạo repository. Tuy vậy, ở một luồng xử lý có lưu dữ liệu, lỗi từ `DatabaseClient` có thể đi qua repository và service đến controller nếu không được xử lý ở các tầng trung gian. **Tách phụ thuộc mã nguồn không loại bỏ các tác động vận hành qua đường phụ thuộc.**
+A dependency path does not automatically create a source-code dependency between the two ends of the path. The controller does not have to import `DatabaseClient`, know the connection string, or instantiate the repository itself. Still, in an execution flow that persists data, errors from `DatabaseClient` can propagate through the repository and service up to the controller if not handled in intermediate layers. **Decoupling source-code dependencies does not eliminate operational effects across the dependency path.**
 
-Khi đọc một thiết kế, hãy để ý thêm hai đặc điểm:
+When reading a design, pay attention to two additional characteristics:
 
-- **Độ sâu:** chuỗi dài làm tăng số bước phải lần theo khi tìm nơi tạo đối tượng, nơi phát sinh lỗi hoặc vấn đề về vòng đời. Độ sâu lớn chưa chắc là sai nếu mỗi tầng có trách nhiệm rõ.
-- **Độ rộng và tái sử dụng:** một service có thể phụ thuộc nhiều cộng tác viên (nhánh rẽ); một cộng tác viên có thể được nhiều service dùng chung (nhiều đường hội tụ). Cần xét cả việc chia sẻ instance, mức kết dính và ranh giới trách nhiệm, thay vì chỉ đếm số lớp.
+- **Depth:** long chains increase the number of steps to trace when finding where objects are created, where errors originate, or where lifecycle issues arise. High depth is not necessarily wrong if each layer has a clear responsibility.
+- **Breadth and reuse:** one service can depend on many collaborators (branching); one collaborator can be shared by many services (converging paths). You should examine instance sharing, cohesion, and responsibility boundaries rather than merely counting classes.
 
-## 4. Ví dụ Java thuần: lắp ghép từ nơi sử dụng đến nguồn lực cuối
+## 4. Plain Java Example: Wiring From Usage Site to Leaf Resources
 
-Ví dụ dưới đây dùng constructor injection và một `DatabaseClient` **giả lập bằng việc in ra màn hình** để tập trung vào mô hình phụ thuộc, không yêu cầu framework hay cơ sở dữ liệu thật. Toàn bộ ví dụ có thể lưu thành `BookingExample.java` và chạy bằng Java:
+The example below uses constructor injection and a `DatabaseClient` **simulated by printing to the screen** to focus on the dependency model, requiring no framework or real database. The entire example can be saved as `BookingExample.java` and run with Java:
 
 ```java
 import java.util.Objects;
@@ -103,7 +103,7 @@ public class BookingExample {
 
     static final class FeePolicy {
         int feeFor(int basePrice) {
-            return basePrice / 10; // Quy tắc minh họa: phí 10%.
+            return basePrice / 10; // Illustrative rule: 10% fee.
         }
     }
 
@@ -149,7 +149,7 @@ public class BookingExample {
     }
 
     public static void main(String[] args) {
-        // Composition root: tạo từ các nút lá rồi lắp lên tầng trên.
+        // Composition root: build from leaf nodes up to upper layers.
         DatabaseClient databaseClient = new DatabaseClient();
         BookingRepository repository = new DatabaseBookingRepository(databaseClient);
         FeePolicy feePolicy = new FeePolicy();
@@ -162,29 +162,29 @@ public class BookingExample {
 }
 ```
 
-Chạy bằng lệnh:
+Run with:
 
 ```bash
 javac BookingExample.java
 java BookingExample
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 Luu BK-001, tong tien = 220
 Da tao booking voi tong tien = 220
 ```
 
-Ở đây, constructor của `BookingController` chỉ khai báo một phụ thuộc trực tiếp là `BookingService`. Constructor của `BookingService` khai báo hai phụ thuộc trực tiếp là `BookingRepository` và `PriceCalculator`. `DatabaseClient` và `FeePolicy` **không đi xuyên qua** constructor của controller: composition root lắp từng đoạn của đồ thị đúng tại nơi chúng cần dùng.
+Here, `BookingController`'s constructor declares only one direct dependency: `BookingService`. `BookingService`'s constructor declares two direct dependencies: `BookingRepository` and `PriceCalculator`. `DatabaseClient` and `FeePolicy` **do not pass through** the controller's constructor: the composition root wires each segment of the graph right where it is needed.
 
-Điều đó thể hiện IoC ở mức thiết kế: controller và service không tự quyết định dùng implementation cụ thể nào. DI cung cấp đối tượng từ ngoài vào, còn composition root giữ trách nhiệm tạo và lắp ghép. Một DI container có thể tự động hóa công việc ở composition root, nhưng không thay đổi bản chất của các cạnh phụ thuộc.
+This demonstrates IoC at the design level: the controller and service do not decide which concrete implementations to use. DI supplies objects from the outside, while the composition root retains responsibility for creating and wiring them. A DI container can automate the work at the composition root, but it does not change the nature of the dependency edges.
 
-## 5. Kiểm thử đúng ranh giới của đường phụ thuộc
+## 5. Testing at the Right Boundary of the Dependency Path
 
-Với thiết kế trên, muốn kiểm thử riêng `BookingService`, ta có thể thay repository thật bằng một đối tượng ghi nhận dữ liệu. Nhờ vậy, bài kiểm thử nghiệp vụ không phải tạo `DatabaseClient` hoặc truy cập cơ sở dữ liệu.
+With this design, to test `BookingService` in isolation, you can replace the real repository with an object that records data. As a result, the business test does not have to create `DatabaseClient` or access a database.
 
-Đoạn sau dùng các lớp lồng trong `BookingExample` ở trên; có thể đặt nó trong `main` để thử bằng Java thuần:
+The snippet below uses the nested classes in `BookingExample` above; you can place it in `main` to try in plain Java:
 
 ```java
 BookingRepository recordingRepository = new BookingRepository() {
@@ -207,21 +207,21 @@ if (result != 220) {
 }
 ```
 
-Thay instance của `BookingRepository` làm **cắt nhánh thực thi đi đến `DatabaseClient`** trong bài kiểm thử này. Tuy nhiên, `BookingService → PriceCalculator → FeePolicy` vẫn tồn tại vì bài kiểm thử còn dùng calculator và policy thật. Nếu cần kiểm thử riêng phép phối hợp của service mà không phụ thuộc quy tắc tính phí, có thể trừu tượng hóa vai trò tính giá bằng một interface rồi cấp fake calculator qua constructor. Chỉ nên thêm interface khi có nhu cầu thay thế, biến thể hoặc ranh giới thiết kế rõ ràng.
+Replacing the `BookingRepository` instance **cuts off the execution branch leading to `DatabaseClient`** in this test. However, `BookingService → PriceCalculator → FeePolicy` still exists because the test uses the real calculator and policy. If you need to test the service's coordination logic alone without depending on fee rules, you can abstract the pricing role with an interface and provide a fake calculator through the constructor. Interfaces should only be added when there is a clear need for substitution, variation, or a design boundary.
 
-Phạm vi kiểm thử cần khớp điều muốn chứng minh:
+Test scope should match what you want to prove:
 
-| Cấp kiểm thử | Đồ thị phụ thuộc được sử dụng | Kiểm chứng được |
+| Test level | Dependency graph used | What is verified |
 | --- | --- | --- |
-| Unit test cho service | Service + fake repository + calculator/policy được chọn | Quy tắc điều phối, dữ liệu gửi cho repository |
-| Integration test cho lưu trữ | Repository + database client + database thử nghiệm | Giao tiếp lưu trữ, cấu hình, truy vấn và mapping |
-| Test luồng đầy đủ | Controller + service + các cộng tác viên thật hoặc môi trường thử nghiệm | Đường xử lý đi qua nhiều lớp và cách hệ thống phản hồi |
+| Unit test for service | Service + fake repository + chosen calculator/policy | Coordination rules, data sent to repository |
+| Integration test for storage | Repository + database client + test database | Persistence communication, configuration, queries, and mapping |
+| End-to-end flow test | Controller + service + real collaborators or test environment | Multi-layer processing path and how the system responds |
 
-Unit test cho service **không chứng minh** rằng repository thật kết nối DB đúng. Ngược lại, integration test cho DB không thay thế việc kiểm tra quy tắc nghiệp vụ của service. Nhìn đường phụ thuộc giúp chọn phần đồ thị cần xuất hiện trong từng bài kiểm thử.
+A unit test for the service **does not prove** that the real repository connects to the DB properly. Conversely, a DB integration test does not replace checking the service's business rules. Looking at dependency paths helps select which part of the graph should appear in each test.
 
-## 6. Những tình huống dễ hiểu nhầm
+## 6. Easy-to-Misunderstand Scenarios
 
-### 6.1. Che giấu phụ thuộc bằng cách tự `new` sâu trong lớp
+### 6.1. Hiding Dependencies by Calling `new` Deep Inside a Class
 
 ```java
 final class BadBookingService {
@@ -232,42 +232,42 @@ final class BadBookingService {
 }
 ```
 
-`BadBookingService` vẫn trực tiếp phụ thuộc vào `DatabaseClient` về mã nguồn, nhưng constructor của nó không thể hiện điều đó; mã nguồn tự chọn implementation và tự kiểm soát vòng đời đối tượng. Khi kiểm thử, việc thay `DatabaseClient` trở nên khó. Constructor injection làm phụ thuộc trực tiếp rõ ràng và để nơi khác quản lý việc tạo đối tượng.
+`BadBookingService` still directly depends on `DatabaseClient` in source code, but its constructor does not show this; the code chooses the implementation itself and controls the object's lifecycle. During testing, replacing `DatabaseClient` becomes difficult. Constructor injection makes direct dependencies explicit and lets elsewhere manage object creation.
 
-### 6.2. Truyền mọi phụ thuộc sâu nhất lên tận controller
+### 6.2. Passing Every Deepest Dependency All the Way Up to the Controller
 
-Không cần sửa constructor của `BookingController` thành `BookingController(BookingService, DatabaseClient, FeePolicy)` chỉ vì quá trình đặt chỗ đi qua hai đối tượng ở tầng dưới. Điều đó làm controller biết chi tiết của các tầng mà nó không trực tiếp sử dụng. Mỗi thành phần nên yêu cầu **những cộng tác viên trực tiếp cần cho trách nhiệm của chính nó**; composition root chịu trách nhiệm hoàn thiện đường phụ thuộc còn lại.
+There is no need to change `BookingController`'s constructor to `BookingController(BookingService, DatabaseClient, FeePolicy)` just because booking goes through two objects in lower layers. Doing so forces the controller to know details of layers it does not directly use. Each component should request **the direct collaborators required for its own responsibility**; the composition root is responsible for completing the rest of the dependency path.
 
-### 6.3. Tưởng giao diện loại bỏ mọi phụ thuộc gián tiếp
+### 6.3. Assuming an Interface Eliminates All Indirect Dependencies
 
-`BookingService` phụ thuộc vào `BookingRepository` dưới dạng interface, nên nó không bị buộc biên dịch với class lưu DB cụ thể. Nhưng khi chạy với `DatabaseBookingRepository`, luồng `Service → Repository → DatabaseClient` vẫn tồn tại. Interface giảm sự gắn chặt giữa các lớp tại ranh giới thiết kế; nó không khiến database biến mất khỏi kiến trúc vận hành.
+`BookingService` depends on `BookingRepository` as an interface, so it is not forced to compile against a concrete DB storage class. However, when running with `DatabaseBookingRepository`, the `Service → Repository → DatabaseClient` path still exists. An interface reduces tight coupling between classes at a design boundary; it does not make the database disappear from the runtime architecture.
 
-### 6.4. Bỏ qua scope, vòng đời và chia sẻ instance
+### 6.4. Ignoring Scope, Lifecycle, and Instance Sharing
 
-Khi nhiều đường phụ thuộc gặp nhau ở cùng một đối tượng, cần xác định đối tượng được **chia sẻ** hay **tạo riêng**. Ví dụ, một `DatabaseClient` dùng chung có thể phù hợp nếu implementation được thiết kế an toàn cho truy cập đồng thời và có quản lý tài nguyên. Ngược lại, một service sống suốt ứng dụng giữ trực tiếp một `RequestContext` chỉ hợp lệ trong một request có thể dẫn đến dữ liệu sai ngữ cảnh. Tùy yêu cầu, composition root hoặc container phải quản lý scope, tạo đối tượng theo request, hoặc cung cấp một cơ chế truy xuất đúng ngữ cảnh thay vì giữ instance đã hết vòng đời.
+When multiple dependency paths meet at the same object, you must decide whether the object is **shared** or **created separately**. For instance, a shared `DatabaseClient` may be appropriate if the implementation is designed to be safe for concurrent access and manages resources properly. Conversely, an application-scoped service holding a direct reference to a `RequestContext` valid only for one request can lead to wrong-context data. Depending on requirements, the composition root or container must manage scope, create per-request objects, or provide a context-appropriate lookup mechanism instead of retaining an expired instance.
 
-### 6.5. Tạo vòng phụ thuộc
+### 6.5. Creating Dependency Cycles
 
-Đồ thị `A → B → C → A` tạo thành chu trình. Nếu cả ba constructor đều đòi instance còn lại ngay khi khởi tạo, việc lắp ghép thông thường không có điểm bắt đầu. Constructor injection thường làm chu trình này lộ rõ. Nên xem lại trách nhiệm: tách một phần nghiệp vụ ra thành thành phần thứ ba, đảo chiều lời gọi thông qua hợp đồng thích hợp hoặc dùng sự kiện nếu luồng nghiệp vụ cho phép. Thêm cơ chế tạo trễ chỉ để che chu trình có thể khiến thiết kế khó hiểu hơn.
+A graph `A → B → C → A` forms a cycle. If all three constructors require the other instance immediately at initialization, normal wiring has no starting point. Constructor injection often makes such cycles obvious. You should revisit responsibilities: extract part of the logic into a third component, invert call direction through an appropriate contract, or use events if the business flow allows. Adding lazy creation just to hide a cycle can make the design harder to understand.
 
-## 7. Cách lần theo đường phụ thuộc khi đọc hoặc sửa mã nguồn
+## 7. How to Trace a Dependency Path When Reading or Modifying Code
 
-1. **Chọn nút bắt đầu**, ví dụ endpoint gặp lỗi hoặc service đang được kiểm thử.
-2. **Liệt kê phụ thuộc trực tiếp** từ constructor, field và các cộng tác viên thực sự được sử dụng; ghi rõ kiểu interface nếu có.
-3. **Tìm nơi lắp ghép** để biết implementation thực sự được truyền vào từng interface và scope của từng instance.
-4. **Đi tiếp qua từng cạnh** đến thành phần cần khảo sát. Ghi lại những nhánh có thể được gọi trong trường hợp đang xét.
-5. **Đặt ranh giới kiểm thử hoặc xử lý lỗi** tại tầng có đủ ngữ cảnh để hành động: fake một phụ thuộc trực tiếp khi unit test; kiểm tra cả đường khi integration test; chuyển lỗi kỹ thuật thành thông báo nghiệp vụ ở tầng thích hợp.
+1. **Choose a starting node**, such as a failing endpoint or a service under test.
+2. **List direct dependencies** from constructors, fields, and actually used collaborators; note interface types if present.
+3. **Find the wiring site** to see which concrete implementation is passed to each interface and each instance's scope.
+4. **Follow each edge** to the component under investigation. Note which branches can be invoked in the case being examined.
+5. **Place test or error-handling boundaries** at the layer with enough context to act: fake a direct dependency in unit tests; test the whole path in integration tests; translate technical errors into business messages at the appropriate layer.
 
-Ví dụ, nếu lưu booking thất bại, đường cần khảo sát là `Controller → Service → Repository → DatabaseClient`. Nếu tổng tiền sai nhưng lưu thành công, nhiều khả năng nên bắt đầu ở nhánh `Service → PriceCalculator → FeePolicy`. Đây là cách **thu hẹp vị trí cần điều tra**, không phải kết luận nguyên nhân chỉ từ hình vẽ.
+For example, if saving a booking fails, the path to inspect is `Controller → Service → Repository → DatabaseClient`. If the total price is wrong while saving succeeds, you should likely start on the `Service → PriceCalculator → FeePolicy` branch. This is a way to **narrow down where to investigate**, not to conclude the root cause from a diagram alone.
 
-## 8. Tự kiểm tra hiểu bài
+## 8. Self-Check
 
-**Tình huống A.** Với `A → B → C → D`, hãy xác định phụ thuộc trực tiếp và gián tiếp của B. B trực tiếp phụ thuộc C, gián tiếp phụ thuộc D; A nằm ở chiều ngược lại nên không phải phụ thuộc của B theo hướng mũi tên đang xét.
+**Scenario A.** Given `A → B → C → D`, identify the direct and indirect dependencies of B. B directly depends on C and indirectly depends on D; A is in the opposite direction, so it is not a dependency of B along the arrow direction being examined.
 
-**Tình huống B.** Nếu thay `DatabaseBookingRepository` bằng `InMemoryBookingRepository` mà không sửa `BookingService`, đường nào thay đổi? Cạnh service đến hợp đồng `BookingRepository` vẫn giữ nguyên ở mức mã nguồn; nhánh đối tượng thực thi phía sau repository thay đổi và có thể không còn `DatabaseClient`.
+**Scenario B.** If `DatabaseBookingRepository` is replaced with `InMemoryBookingRepository` without editing `BookingService`, which path changes? The edge from the service to the `BookingRepository` contract remains unchanged at the source-code level; the runtime object branch behind the repository changes and may no longer include `DatabaseClient`.
 
-**Tình huống C.** Nếu controller gọi service, nhưng một nhánh xử lý chỉ đọc dữ liệu cache và không gọi repository, có thể nói request đó đã truy cập DB không? Không. Sự hiện diện của đường phụ thuộc trong đồ thị lắp ghép không bảo đảm mọi lời gọi sẽ đi qua toàn bộ đường.
+**Scenario C.** If the controller calls the service, but one processing branch only reads cached data and does not call the repository, can we say that request accessed the DB? No. The presence of a dependency path in the wiring graph does not guarantee every call traverses the entire path.
 
-**Tình huống D.** Nếu constructor của service nhận 12 cộng tác viên, có nên chuyển tất cả chúng sang controller để “đơn giản hóa DI”? Không. Cần xem lại trách nhiệm và độ kết dính của service, tách những phần hợp lý, rồi để composition root lắp ghép theo trách nhiệm của từng lớp.
+**Scenario D.** If a service's constructor takes 12 collaborators, should we move all of them to the controller to "simplify DI"? No. You should review the service's responsibilities and cohesion, split out logical parts, and let the composition root wire each class according to its responsibilities.
 
-Một thiết kế DI tốt không có nghĩa là các phụ thuộc gián tiếp biến mất. Nó làm **các phụ thuộc trực tiếp rõ ràng**, giữ chi tiết ở đúng tầng, đồng thời cho phép ta quan sát và kiểm soát các **đường phụ thuộc xuyên nhiều lớp** khi cấu hình vòng đời, kiểm thử và xử lý sự cố.
+A good DI design does not mean indirect dependencies vanish. It makes **direct dependencies explicit**, keeps details in the right layer, and lets you observe and control **multi-layer dependency paths** when configuring lifecycles, testing, and troubleshooting.

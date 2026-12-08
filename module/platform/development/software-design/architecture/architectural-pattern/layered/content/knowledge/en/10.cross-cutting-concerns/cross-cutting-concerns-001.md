@@ -1,55 +1,55 @@
-# Phân chia xác thực, phân quyền truy cập và quyền quyết định nghiệp vụ
+# Separating Authentication, Access Control, and Business Decisions
 
-Bài học này thuộc chương **Các mối quan tâm xuyên tầng** của module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, trong chương trình **học tổ chức phần mềm theo kiến trúc phân tầng**. Một ứng dụng cần biết ai đang gửi yêu cầu, người đó được phép truy cập tài nguyên nào và hành động được yêu cầu có hợp lệ theo quy tắc nghiệp vụ hay không. Ba câu hỏi này thường xuất hiện cùng một request nhưng là ba trách nhiệm khác nhau: **xác thực (authentication)**, **phân quyền truy cập (authorization/access control)** và **quyết định nghiệp vụ (business decision)**.
+This lesson belongs to the **Cross-Cutting Concerns** chapter of the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, within the **learning how to organize software using layered architecture** curriculum. An application needs to know who is sending a request, which resources that caller is allowed to access, and whether the requested action is valid according to business rules. These three questions often appear in the same request, yet they represent three distinct responsibilities: **authentication**, **authorization / access control**, and **business decision**.
 
-Nếu trộn chúng vào controller hoặc một lớp `SecurityService` duy nhất, hệ thống dễ lặp logic, bỏ sót kiểm tra ở một kênh khác hoặc dùng quyền truy cập để thay thế quy tắc nghiệp vụ. Trong kiến trúc phân tầng, xác thực thường được thực hiện ở ranh giới tiếp nhận request; phân quyền được áp dụng xuyên các ranh giới và cần được kiểm tra tại điểm thực thi use case/tài nguyên; còn các bất biến và quyết định thuộc nghiệp vụ phải được bảo vệ trong application/domain theo bản chất của chúng.
+If you mix them into a controller or a single `SecurityService` class, the system easily duplicates logic, misses checks on another channel, or uses access control as a substitute for business rules. In a layered architecture, authentication is typically performed at the request-receiving boundary; authorization applies across boundaries and must be checked at the execution point of the use case/resource; and business invariants and decisions must be protected in application/domain according to their nature.
 
-Sau bài học, bạn có thể phân biệt ba loại quyết định, đặt chúng ở đúng vị trí trong ứng dụng Java/Spring, thiết kế kiểm tra quyền trên tài nguyên cụ thể, và kiểm thử độc lập việc nhận diện người dùng, quyền truy cập và tính hợp lệ nghiệp vụ.
+After this lesson, you will be able to distinguish the three types of decisions, place them in the right locations in a Java/Spring application, design permission checks on specific resources, and independently test user identification, access permissions, and business validity.
 
-## 1. Ba câu hỏi khác nhau trong một request
+## 1. Three Different Questions in a Single Request
 
-Giả sử người dùng gửi yêu cầu hủy đơn hàng `ORD-204`:
+Suppose a user sends a request to cancel order `ORD-204`:
 
-1. **Xác thực:** request có chứng minh được danh tính của người gọi không? Hệ thống xác định request thuộc về tài khoản nào, dựa trên session, token hoặc cơ chế tin cậy khác.
-2. **Phân quyền truy cập:** danh tính đã xác thực đó có được phép thực hiện hành động hủy trên đơn hàng này không? Ví dụ người gọi có vai trò phù hợp, thuộc đúng tenant hoặc được phân công quản lý đơn.
-3. **Quyết định nghiệp vụ:** dù người gọi có quyền truy cập, đơn hàng hiện tại có đủ điều kiện để hủy không? Ví dụ đơn chưa được giao, chưa hoàn tất và chính sách hủy vẫn cho phép.
+1. **Authentication:** Does the request prove the caller's identity? The system identifies which account the request belongs to, based on a session, token, or another trusted mechanism.
+2. **Access control (Authorization):** Is that authenticated identity allowed to perform the cancel action on this order? For example, does the caller have the appropriate role, belong to the right tenant, or have assignment to manage the order?
+3. **Business decision:** Even if the caller has access permission, is the order currently eligible for cancellation? For example, has the order not been shipped or completed yet, and does the cancellation policy still allow it?
 
-Một người dùng có thể đã đăng nhập nhưng không có quyền truy cập đơn hàng. Người dùng có quyền truy cập cũng có thể yêu cầu một hành động không hợp lệ theo trạng thái nghiệp vụ. Ngược lại, một thao tác có thể hợp lệ về nghiệp vụ nhưng người gọi không được phép thực hiện nó. Mỗi câu hỏi cần được trả lời bằng dữ liệu và quy tắc phù hợp.
+A user may be logged in yet lack permission to access the order. A user with access permission may also request an action that is invalid under the business state. Conversely, an operation may be valid in business terms, yet the caller is not permitted to perform it. Each question must be answered using the appropriate data and rules.
 
-| Khái niệm | Câu hỏi | Đầu vào điển hình | Kết quả |
+| Concept | Question | Typical Inputs | Outcome |
 |---|---|---|---|
-| Authentication | Người gọi là ai? | Credential, session, token, chứng thư hoặc danh tính từ hệ thống tin cậy | Principal/identity đã được xác thực hoặc lỗi xác thực |
-| Authorization | Người đó có được phép truy cập tài nguyên/hành động này không? | Identity, role, permission, tenant, quan hệ với tài nguyên, context | Cho phép hoặc từ chối truy cập |
-| Business decision | Hành động có hợp lệ theo quy tắc và trạng thái nghiệp vụ không? | Aggregate, trạng thái, chính sách nghiệp vụ, thời điểm và dữ liệu use case | Chấp nhận, từ chối theo nghiệp vụ hoặc kết quả tương ứng |
+| Authentication | Who is the caller? | Credentials, session, token, certificate, or identity from a trusted system | Authenticated principal/identity or authentication error |
+| Authorization | Is that caller allowed to access this resource/action? | Identity, role, permission, tenant, relationship to the resource, context | Allow or deny access |
+| Business decision | Is the action valid under business rules and state? | Aggregate, state, business policy, timestamp, and use-case data | Accept, reject on business grounds, or corresponding outcome |
 
-## 2. Xác thực: xác định danh tính người gọi
+## 2. Authentication: Identifying the Caller
 
-### Xác thực làm gì?
+### What does authentication do?
 
-Xác thực kiểm tra bằng chứng mà một chủ thể cung cấp để xác định danh tính của chủ thể đó. Trong ứng dụng web, bằng chứng có thể là thông tin đăng nhập, session cookie, access token hoặc một cơ chế liên kết danh tính. Với hệ thống service-to-service, nó có thể là client credential, certificate hoặc workload identity.
+Authentication verifies the evidence provided by a subject to determine that subject's identity. In a web application, the evidence can be login credentials, a session cookie, an access token, or a federated identity mechanism. For service-to-service systems, it can be client credentials, a certificate, or a workload identity.
 
-Sau khi xác thực thành công, framework bảo mật thường tạo một principal hoặc security context để các thành phần phía sau có thể biết danh tính đã được xác minh. Trong Spring Security, `Authentication` thường chứa principal, authorities và trạng thái xác thực. Ứng dụng có thể chuyển một định danh ổn định như `userId` hoặc `subject` vào application layer.
+After authentication succeeds, the security framework typically creates a principal or security context so downstream components know the verified identity. In Spring Security, `Authentication` usually contains the principal, authorities, and authentication state. The application can pass a stable identifier such as `userId` or `subject` into the application layer.
 
-Xác thực không có nghĩa người dùng được phép thực hiện mọi thao tác. Một token hợp lệ chỉ chứng minh danh tính/claims theo cơ chế đã cấu hình; nó không tự chứng minh người dùng sở hữu một đơn hàng cụ thể hoặc đơn hàng được phép hủy.
+Authentication does not mean the user is allowed to perform every operation. A valid token only proves identity/claims under the configured mechanism; it does not by itself prove the user owns a specific order or that the order is eligible to be cancelled.
 
-### Xác thực thường nằm ở ranh giới giao tiếp
+### Authentication typically lives at the communication boundary
 
-Với HTTP và Spring Security, request đi qua security filter chain trước khi đến controller. Các filter có thể trích xuất credential, xác minh chữ ký hoặc session, kiểm tra thời hạn và tạo security context. Nếu credential không hợp lệ hoặc không có khi endpoint yêu cầu xác thực, request bị từ chối ở ranh giới này.
+With HTTP and Spring Security, a request passes through the security filter chain before reaching the controller. Filters can extract credentials, verify signatures or sessions, check expiration, and populate the security context. If credentials are invalid or missing when an endpoint requires authentication, the request is rejected at this boundary.
 
 ```mermaid
 flowchart TD
-    Client[Client gửi request + credential]
-    Filters["Security filter chain\nĐọc và xác minh credential"]
-    Context["SecurityContext\nPrincipal đã xác thực"]
+    Client[Client sends request + credential]
+    Filters["Security filter chain\nRead and verify credential"]
+    Context["SecurityContext\nAuthenticated principal"]
     Controller["Controller / inbound adapter"]
     UseCase[Application use case]
     Client --> Filters
-    Filters -->|Hợp lệ| Context
+    Filters -->|Valid| Context
     Context --> Controller --> UseCase
-    Filters -->|Thiếu hoặc không hợp lệ| Reject[401 / challenge]
+    Filters -->|Missing or invalid| Reject[401 / challenge]
 ```
 
-Ví dụ cấu hình Spring Security cho một API stateless có thể như sau. Cấu hình thực tế cần phù hợp với loại credential và chính sách triển khai của ứng dụng:
+An example Spring Security configuration for a stateless API might look like the following. The actual configuration must match the credential type and deployment policy of the application:
 
 ```java
 @Configuration
@@ -69,13 +69,13 @@ public class SecurityConfiguration {
 }
 ```
 
-Đoạn cấu hình minh họa việc yêu cầu xác thực cho API và dùng JWT resource server. Nó chưa định nghĩa đầy đủ cách cấp token, kiểm tra audience/issuer, CORS, CSRF hay chính sách cho từng endpoint; các phần đó phụ thuộc loại ứng dụng và môi trường. Với ứng dụng dùng session/cookie, cách cấu hình CSRF và session sẽ khác.
+This configuration snippet illustrates requiring authentication for the API and using a JWT resource server. It does not yet fully define token issuance, audience/issuer checks, CORS, CSRF, or per-endpoint policies; those parts depend on the application type and environment. For an application using sessions/cookies, CSRF and session configuration will differ.
 
-### Danh tính cần được lấy từ nguồn tin cậy
+### Identity must come from a trusted source
 
-Không nên coi `userId`, `role` hoặc `tenantId` do client gửi trong JSON/query parameter là danh tính đã xác thực. Client có thể sửa những giá trị đó. Hãy lấy subject từ security context hoặc một identity provider đáng tin cậy, sau đó chuyển định danh đã xác minh vào command của use case.
+Do not treat `userId`, `role`, or `tenantId` sent by the client in JSON or query parameters as a verified identity. The client can alter those values. Obtain the subject from the security context or a trusted identity provider, then pass the verified identifier into the use-case command.
 
-Ví dụ controller lấy principal từ Spring Security:
+Example of a controller obtaining the principal from Spring Security:
 
 ```java
 @PostMapping("/api/orders/{id}/cancel")
@@ -90,62 +90,62 @@ public ResponseEntity<?> cancel(
 }
 ```
 
-Trong ví dụ này, `actorId` được lấy từ subject của JWT đã được resource server xác minh. Ứng dụng vẫn cần kiểm tra claim có đúng định dạng, issuer/audience và quy tắc ánh xạ subject sang user nội bộ theo cấu hình bảo mật. Không truyền toàn bộ JWT vào domain object nếu domain chỉ cần định danh người thực hiện.
+In this example, `actorId` is taken from the subject of a JWT already verified by the resource server. The application still needs to validate the claim format, issuer/audience, and the rules for mapping the subject to an internal user according to security configuration. Do not pass the entire JWT into a domain object if the domain only needs the actor identifier.
 
-## 3. Phân quyền truy cập: quyết định ai được làm gì trên tài nguyên nào
+## 3. Access Control: Deciding Who Can Do What on Which Resource
 
-### Authorization khác authentication
+### Authorization differs from authentication
 
-Sau khi biết người gọi là ai, ứng dụng cần quyết định người đó có thể làm gì. Một mô hình phân quyền thường xem xét:
+Once the caller's identity is known, the application needs to decide what that caller can do. An authorization model typically considers:
 
-- **Subject:** người dùng, service account hoặc nhóm đang yêu cầu hành động.
-- **Action:** thao tác như đọc, tạo, sửa, hủy, phê duyệt hoặc xuất dữ liệu.
-- **Resource:** tài nguyên cụ thể như đơn hàng, tài khoản, hồ sơ hoặc tenant.
-- **Context:** thuộc tính bổ sung như tenant hiện tại, thời gian, trạng thái gán việc, địa chỉ mạng hoặc mức độ rủi ro.
+- **Subject:** the user, service account, or group requesting the action.
+- **Action:** the operation such as read, create, update, cancel, approve, or export data.
+- **Resource:** the specific resource such as an order, account, record, or tenant.
+- **Context:** additional attributes such as current tenant, time, assignment status, network address, or risk level.
 
-Ví dụ, vai trò `ORDER_MANAGER` có thể được phép xem đơn hàng trong tenant của mình; một nhân viên chỉ được xem các đơn được phân công; người mua chỉ được xem đơn của chính họ. Chỉ kiểm tra một role chung ở endpoint chưa đủ nếu quyền phụ thuộc vào tài nguyên cụ thể.
+For example, the `ORDER_MANAGER` role may be allowed to view orders within its own tenant; a staff member may only view assigned orders; a buyer may only view their own orders. Checking a coarse role at the endpoint alone is insufficient when permission depends on a specific resource.
 
-### RBAC và kiểm soát theo thuộc tính/quan hệ
+### RBAC and attribute/relationship-based access control
 
-**RBAC (Role-Based Access Control)** gán quyền thông qua vai trò. Ví dụ `ADMIN`, `ORDER_MANAGER` hoặc `CUSTOMER_SUPPORT` được gắn với một tập quyền. RBAC phù hợp với quyền tương đối ổn định theo chức năng công việc.
+**RBAC (Role-Based Access Control)** assigns permissions through roles. For example, `ADMIN`, `ORDER_MANAGER`, or `CUSTOMER_SUPPORT` are bound to a set of permissions. RBAC fits permissions that are relatively stable by job function.
 
-Khi quyền phụ thuộc vào thuộc tính của người dùng, tài nguyên hoặc quan hệ giữa chúng, cần kiểm tra thêm theo thuộc tính (ABAC) hoặc quan hệ (ReBAC). Ví dụ:
+When permission depends on attributes of the user, the resource, or the relationship between them, additional checks based on attributes (ABAC) or relationships (ReBAC) are needed. For example:
 
-- Người dùng có role `ORDER_MANAGER` và `tenantId` trùng với tenant của đơn.
-- Nhân viên được phân công xử lý đúng hồ sơ đó.
-- Người mua là chủ sở hữu của đơn hàng đang xem.
+- The user has role `ORDER_MANAGER` and a `tenantId` matching the order's tenant.
+- The staff member is assigned to handle that specific case.
+- The buyer is the owner of the order being viewed.
 
-Các mô hình này có thể kết hợp. Role giúp xác định loại thao tác mà một nhóm được làm; kiểm tra quan hệ hoặc thuộc tính giới hạn thao tác trên tài nguyên cụ thể.
+These models can be combined. Roles determine the kinds of operations a group may perform; relationship or attribute checks restrict operations on specific resources.
 
-### Kiểm tra quyền ở nhiều mức
+### Checking permissions at multiple levels
 
-Một hệ thống có thể kiểm tra quyền tại nhiều ranh giới:
+A system may check permissions at several boundaries:
 
-1. **Endpoint/request-level:** endpoint có yêu cầu người dùng đăng nhập hoặc có authority chung không? Ví dụ chỉ principal đã xác thực mới được gọi `/api/orders/**`.
-2. **Use-case/method-level:** principal có quyền gọi ca sử dụng này không? Ví dụ chỉ nhân viên có `ORDER_CANCEL` mới được yêu cầu hủy đơn.
-3. **Resource-level/object-level:** principal có quyền trên chính đơn hàng được chỉ định không? Ví dụ đơn thuộc tenant của principal hoặc người gọi là chủ đơn.
-4. **Data-level:** truy vấn hoặc cập nhật cần giới hạn dữ liệu theo tenant/ownership, đồng thời database có thể hỗ trợ constraint hoặc row-level security nếu kiến trúc yêu cầu.
+1. **Endpoint/request-level:** Does the endpoint require the user to be logged in or hold a general authority? For instance, only authenticated principals may call `/api/orders/**`.
+2. **Use-case/method-level:** Does the principal have permission to invoke this use case? For instance, only staff with `ORDER_CANCEL` may request an order cancellation.
+3. **Resource-level/object-level:** Does the principal have permission on the specific order indicated? For instance, the order belongs to the principal's tenant or the caller is the order owner.
+4. **Data-level:** Queries or updates must scope data by tenant/ownership, and the database can also support constraints or row-level security if the architecture requires it.
 
-Kiểm tra ở filter hoặc controller giúp từ chối sớm nhưng không nên là lớp bảo vệ duy nhất. Một use case có thể được gọi từ HTTP, CLI, message consumer hoặc job nội bộ; quyền ở mức application/resource cần được bảo vệ tại nơi tất cả các kênh cùng đi qua. Ngược lại, không cần lặp mọi kiểm tra role ở từng lớp nếu một policy chung đã bảo vệ đúng ranh giới.
+Checking at a filter or controller helps reject early, but it should not be the only layer of protection. A use case can be invoked from HTTP, CLI, a message consumer, or an internal job; application/resource-level permissions must be protected at the point through which all channels pass. Conversely, there is no need to repeat every role check in every layer if a shared policy already protects the right boundary.
 
-### Ví dụ kiểm tra quyền với Spring Security
+### Example of checking permissions with Spring Security
 
-Spring Security hỗ trợ method security. Ví dụ sau thể hiện một quyền tổng quát trên use case:
+Spring Security supports method security. The following example expresses a general permission on a use case:
 
 ```java
 @Service
 public class CancelOrderUseCase {
     @PreAuthorize("hasAuthority('ORDER_CANCEL')")
     public CancelOrderResult execute(CancelOrderCommand command) {
-        // Tải đơn, kiểm tra quyền trên tài nguyên và thực hiện use case.
+        // Load the order, check resource-level permission, and execute the use case.
         return doCancel(command);
     }
 }
 ```
 
-Để method security hoạt động, ứng dụng cần bật cấu hình tương ứng, chẳng hạn `@EnableMethodSecurity`, và lời gọi phải đi qua Spring proxy theo cách hoạt động của framework. Gọi một method được bảo vệ từ method khác trong cùng object (self-invocation) có thể bỏ qua proxy; không nên dựa vào annotation mà không kiểm tra đường gọi thực tế.
+For method security to work, the application must enable the corresponding configuration, such as `@EnableMethodSecurity`, and calls must go through a Spring proxy according to how the framework operates. Calling a protected method from another method within the same object (self-invocation) can bypass the proxy; do not rely on annotations without verifying the actual call path.
 
-Kiểm tra quyền trên tài nguyên có thể được ủy quyền cho policy component:
+Resource-level permission checks can be delegated to a policy component:
 
 ```java
 public interface OrderAccessPolicy {
@@ -162,7 +162,7 @@ public class DefaultOrderAccessPolicy implements OrderAccessPolicy {
 }
 ```
 
-Use case có thể gọi policy sau khi tải tài nguyên:
+The use case can invoke the policy after loading the resource:
 
 ```java
 @Service
@@ -186,7 +186,7 @@ public class CancelOrderService {
             return new CancelOrderResult.AccessDenied();
         }
 
-        // Quyết định nghiệp vụ được kiểm tra riêng trên aggregate.
+        // Business decision is checked separately on the aggregate.
         var decision = order.get().cancel(command.reason());
         if (decision instanceof Order.CancelDecision.Rejected rejected) {
             return new CancelOrderResult.BusinessRejected(rejected.reason());
@@ -198,19 +198,19 @@ public class CancelOrderService {
 }
 ```
 
-Đây là ví dụ minh họa; `Actor` phải được tạo từ danh tính/claims đã xác thực và được ánh xạ theo chính sách ứng dụng. `OrderAccessPolicy` quyết định quyền truy cập trên tài nguyên; phương thức `order.cancel(...)` quyết định hành động có hợp lệ theo nghiệp vụ. Tách hai bước giúp cùng một use case có thể kiểm tra quyền nhất quán dù được gọi từ HTTP hay một kênh khác.
+This is an illustrative example; `Actor` must be built from authenticated identity/claims and mapped according to application policy. `OrderAccessPolicy` decides access permission on the resource; the `order.cancel(...)` method decides whether the action is valid in business terms. Separating the two steps allows the same use case to enforce permissions consistently whether invoked from HTTP or another channel.
 
-## 4. Quyết định nghiệp vụ: hành động có hợp lệ theo trạng thái và chính sách không?
+## 4. Business Decisions: Is the Action Valid Under State and Policy?
 
-### Quyền truy cập không thay thế quy tắc nghiệp vụ
+### Access permission does not replace business rules
 
-Phân quyền trả lời “người này có quyền yêu cầu hành động không?”. Quyết định nghiệp vụ trả lời “hành động có được phép theo trạng thái và chính sách của miền nghiệp vụ không?”. Hai câu trả lời có thể khác nhau.
+Authorization answers "is this person permitted to request the action?". A business decision answers "is the action allowed under the state and policies of the business domain?". The two answers can differ.
 
-Ví dụ người dùng có authority `ORDER_CANCEL` và đúng tenant, nhưng đơn hàng đã được giao. Họ có quyền yêu cầu hủy đơn nói chung, song quy tắc nghiệp vụ không cho phép hủy đơn đã giao. Ngược lại, đơn đang ở trạng thái `PENDING` và có thể hủy, nhưng người gọi không thuộc tenant của đơn; hệ thống vẫn phải từ chối truy cập.
+For example, a user has the `ORDER_CANCEL` authority and the right tenant, yet the order has already been delivered. They have permission to request order cancellation in general, but business rules do not allow cancelling a delivered order. Conversely, an order is in `PENDING` state and can be cancelled, yet the caller does not belong to the order's tenant; the system must still deny access.
 
-### Đặt bất biến trong domain
+### Keeping invariants inside the domain
 
-Các quy tắc luôn phải đúng đối với trạng thái domain nên được bảo vệ bởi domain model hoặc thành phần nghiệp vụ phù hợp. Ví dụ:
+Rules that must always hold for domain state should be protected by the domain model or an appropriate business component. For example:
 
 ```java
 public final class Order {
@@ -234,23 +234,23 @@ public final class Order {
 }
 ```
 
-Đoạn code minh họa quy tắc hủy đơn bên trong aggregate. Domain không cần biết request đến từ người dùng nào, role nào, JWT ra sao hoặc HTTP status nào sẽ được trả. Domain bảo vệ trạng thái hợp lệ bất kể caller là controller, batch job hay message handler.
+This code illustrates the order cancellation rules inside the aggregate. The domain does not need to know which user sent the request, which role they hold, what the JWT looks like, or which HTTP status will be returned. The domain protects valid state regardless of whether the caller is a controller, a batch job, or a message handler.
 
-Không phải mọi quyết định đều nằm trong entity. Quy tắc cần phối hợp nhiều aggregate, dữ liệu bên ngoài hoặc chính sách thay đổi theo tổ chức có thể thuộc application service hoặc domain policy/service. Tiêu chí là bản chất quyết định: nếu đó là quyền truy cập, hãy đặt trong authorization policy; nếu đó là quy tắc về cách nghiệp vụ vận hành, hãy đặt trong domain/application theo phạm vi dữ liệu và vòng đời của nó.
+Not every decision belongs inside an entity. Rules that coordinate multiple aggregates, external data, or organization-specific policies can belong in an application service or a domain policy/service. The criterion is the nature of the decision: if it is access control, place it in an authorization policy; if it is a rule about how the business operates, place it in domain/application according to its data scope and lifecycle.
 
-### Một số quyết định có vẻ giống phân quyền nhưng là nghiệp vụ
+### Some decisions look like authorization but are business rules
 
-- “Nhân viên có role `APPROVER` được mở màn hình phê duyệt” là quyền truy cập.
-- “Một yêu cầu phải được hai người khác nhau phê duyệt” là quy tắc nghiệp vụ của quy trình.
-- “Người tạo yêu cầu không được tự phê duyệt yêu cầu của mình” có thể là quy tắc kiểm soát nghiệp vụ (separation of duties); nó liên quan danh tính nhưng bảo vệ tính đúng đắn của quy trình.
-- “Đơn chỉ được hủy trước khi bàn giao vận chuyển” là quy tắc trạng thái nghiệp vụ.
-- “Người dùng chỉ được xem hồ sơ thuộc tenant mình” là kiểm soát truy cập dữ liệu.
+- "Staff with role `APPROVER` can open the approval screen" is an access permission.
+- "A request must be approved by two different people" is a workflow business rule.
+- "The requester cannot approve their own request" can be a business control rule (separation of duties); it involves identity, yet it protects process integrity.
+- "An order can only be cancelled before handover to shipping" is a business state rule.
+- "Users may only view records belonging to their own tenant" is data access control.
 
-Một quy tắc có thể cần cả identity và trạng thái domain. Hãy xác định mục đích của nó và nơi mọi đường thực thi đều có thể bảo vệ được quy tắc đó; không chỉ phân loại dựa trên việc điều kiện có nhắc đến user hay role.
+A rule may require both identity and domain state. Identify its purpose and where all execution paths can enforce it; do not classify solely based on whether the condition mentions a user or role.
 
-## 5. Luồng xử lý kết hợp ba trách nhiệm
+## 5. Processing Flow Combining the Three Responsibilities
 
-Một request hủy đơn có thể đi qua các bước sau:
+An order cancellation request can go through the following steps:
 
 ```mermaid
 sequenceDiagram
@@ -262,25 +262,25 @@ sequenceDiagram
     participant R as OrderRepository
     participant D as Order domain
     Client->>Filter: Request + credential
-    Filter->>Filter: Xác thực credential
-    alt Credential không hợp lệ
+    Filter->>Filter: Authenticate credential
+    alt Invalid credential
         Filter-->>Client: 401 / challenge
-    else Principal hợp lệ
+    else Valid principal
         Filter->>C: Request + principal
         C->>A: Command(actorId, orderId, reason)
         A->>R: findById(orderId)
         R-->>A: Order
         A->>P: canCancel(actor, order)
-        alt Không có quyền truy cập
+        alt Access denied
             P-->>A: deny
             A-->>C: AccessDenied
-            C-->>Client: 403 hoặc phản hồi không tiết lộ tài nguyên
-        else Được phép truy cập
+            C-->>Client: 403 or response not leaking resource existence
+        else Access allowed
             P-->>A: allow
             A->>D: cancel(reason)
-            alt Quy tắc nghiệp vụ từ chối
+            alt Rejected by business rule
                 D-->>A: BusinessRejected
-            else Hợp lệ
+            else Valid
                 D-->>A: Accepted
                 A->>R: save(order)
                 R-->>A: saved
@@ -291,85 +291,85 @@ sequenceDiagram
     end
 ```
 
-Luồng trên cho thấy ba trách nhiệm được thực hiện ở các điểm khác nhau. Filter xác minh credential và tạo principal. Application/use case phối hợp truy cập tài nguyên và gọi policy phân quyền. Domain kiểm tra trạng thái và quy tắc hủy. Controller chỉ chuyển kết quả use case thành phản hồi phù hợp.
+The flow above shows the three responsibilities executed at different points. The filter verifies credentials and creates the principal. Application/use case coordinates resource access and invokes the authorization policy. Domain checks state and cancellation rules. Controller only translates the use-case result into an appropriate response.
 
-Thứ tự kiểm tra tài nguyên cần được thiết kế cẩn thận. Một hệ thống có thể tìm đơn rồi kiểm tra quyền, nhưng phải tránh để response tiết lộ sự tồn tại của tài nguyên cho người không có quyền. Một số API trả cùng phản hồi `404` cho “không tồn tại” và “không được phép xem” để giảm khả năng dò ID; đây là quyết định của hợp đồng bảo mật và API. Truy vấn cũng có thể giới hạn tenant ngay từ database để giảm nguy cơ lộ dữ liệu.
+The order of resource checks must be designed carefully. A system can look up the order and then check permissions, but it must avoid leaking the existence of a resource in the response to an unauthorized caller. Some APIs return the same `404` response for "not found" and "not permitted to view" to reduce ID enumeration; this is a security and API contract decision. Queries can also scope by tenant directly in the database to reduce data-leak risks.
 
-## 6. Lỗi thường gặp khi đặt trách nhiệm sai tầng
+## 6. Common Mistakes When Placing Responsibilities in the Wrong Layer
 
-### Chỉ kiểm tra quyền ở giao diện
+### Checking permissions only in the UI
 
-Ẩn nút “Hủy đơn” hoặc khóa một form giúp trải nghiệm tốt hơn, nhưng client có thể gọi API trực tiếp hoặc dùng giao diện cũ. Quyền phải được kiểm tra ở phía server tại điểm thực thi đáng tin cậy. UI chỉ là nơi phản ánh quyền đã được cung cấp cho nó.
+Hiding the "Cancel order" button or disabling a form improves user experience, but a client can call the API directly or use an outdated UI. Permissions must be enforced server-side at a trusted execution point. The UI only reflects the permissions provided to it.
 
-### Nhầm đăng nhập thành được phép truy cập
+### Confusing login with being authorized
 
-Một endpoint chỉ yêu cầu `.authenticated()` đã biết người gọi là ai, nhưng chưa xác định người đó có quyền đọc đơn cụ thể hay không. Cần kiểm tra authority, tenant, ownership hoặc quan hệ với resource theo chính sách.
+An endpoint that only requires `.authenticated()` knows who the caller is, but has not determined whether that caller has permission to read a specific order. You must check authority, tenant, ownership, or relationship to the resource according to policy.
 
-### Đưa mọi quy tắc vào Spring Security annotation
+### Putting every rule into Spring Security annotations
 
-`@PreAuthorize` hữu ích cho quyền ở mức method hoặc policy đơn giản. Nếu nhét điều kiện trạng thái đơn hàng, hạn mức tín dụng, quy tắc phê duyệt hoặc điều kiện chuyển trạng thái vào biểu thức bảo mật, nghiệp vụ bị gắn với framework và khó dùng lại từ batch/message handler. Hãy để security annotation bảo vệ quyền gọi; domain/application bảo vệ quy tắc nghiệp vụ.
+`@PreAuthorize` is useful for method-level permissions or simple policies. If you cram order state conditions, credit limits, approval rules, or state transition conditions into security expressions, business logic becomes coupled to the framework and hard to reuse from batch/message handlers. Let security annotations guard invocation permission; let domain/application guard business rules.
 
-### Đưa authorization vào entity domain một cách máy móc
+### Mechanically putting authorization into domain entities
 
-Domain object không nên phụ thuộc vào `SecurityContextHolder`, JWT hay Spring Security. Truyền một actor/value object hoặc gọi policy từ application sẽ giúp domain giữ độc lập với framework. Một số quy tắc nghiệp vụ có thể phụ thuộc vào vai trò người tham gia, nhưng nên truyền thông tin cần thiết dưới dạng mô hình rõ ràng, không đọc global security context từ entity.
+Domain objects should not depend on `SecurityContextHolder`, JWTs, or Spring Security. Passing an actor/value object or calling a policy from application keeps the domain framework-independent. Some business rules may depend on participant roles, but the needed information should be passed as an explicit model rather than reading a global security context from inside an entity.
 
-### Dùng role quá rộng
+### Using overly broad roles
 
-Role `ADMIN` có thể thuận tiện nhưng dễ trở thành quyền bỏ qua mọi kiểm soát. Hãy định nghĩa quyền theo hành động và phạm vi cần thiết; cấp quyền tối thiểu; tách quyền quản trị kỹ thuật khỏi quyền phê duyệt nghiệp vụ. Mỗi quyền đặc biệt nên có lý do và được kiểm thử.
+An `ADMIN` role can be convenient, yet it easily becomes a bypass for all controls. Define permissions by required action and scope; grant least privilege; separate technical administration privileges from business approval authorities. Every special privilege should have a justification and be tested.
 
-### Kiểm tra quyền rồi dữ liệu thay đổi trước khi ghi
+### Checking permission and having data change before write
 
-Nếu quan hệ sở hữu hoặc phân công có thể thay đổi đồng thời, kết quả kiểm tra quyền có thể lỗi thời trước khi cập nhật. Với thao tác nhạy cảm, cần đặt kiểm tra và thay đổi trong transaction phù hợp, dùng khóa/version hoặc điều kiện cập nhật nguyên tử khi cần. Authorization check không thay thế concurrency control.
+If ownership or assignment relationships can change concurrently, a permission check result can become stale before the update commits. For sensitive operations, place the check and the mutation within an appropriate transaction, using locks/versions or atomic conditional updates when needed. An authorization check does not replace concurrency control.
 
-## 7. Mã HTTP và cách biểu diễn kết quả
+## 7. HTTP Status Codes and How Results Are Represented
 
-Với API HTTP, một số status thường gặp:
+For HTTP APIs, several status codes are commonly used:
 
-| Tình huống | Phản hồi thường dùng | Ý nghĩa |
+| Situation | Common Response | Meaning |
 |---|---|---|
-| Thiếu credential hoặc credential không hợp lệ | `401 Unauthorized` (thường kèm challenge phù hợp) | Client cần xác thực hoặc cung cấp credential hợp lệ |
-| Đã xác thực nhưng không đủ quyền | `403 Forbidden` | Server hiểu caller nhưng từ chối thao tác |
-| Tài nguyên không tồn tại hoặc cố ý che giấu sự tồn tại | `404 Not Found` | Hợp đồng không tiết lộ tài nguyên cho caller |
-| Hành động bị từ chối do trạng thái/quy tắc nghiệp vụ | Thường là `409 Conflict`, `422 Unprocessable Content` hoặc mã theo hợp đồng | Request có thể hợp lệ về cú pháp nhưng không thể thực hiện trong trạng thái hiện tại |
-| Thành công | `200`, `202`, `204` hoặc status phù hợp | Use case đã hoàn tất hoặc được tiếp nhận theo hợp đồng |
+| Missing or invalid credential | `401 Unauthorized` (often with an appropriate challenge) | Client must authenticate or provide valid credentials |
+| Authenticated but insufficient permission | `403 Forbidden` | Server recognizes caller but denies the operation |
+| Resource does not exist or existence is intentionally hidden | `404 Not Found` | Contract does not disclose the resource to the caller |
+| Action rejected due to state/business rule | Often `409 Conflict`, `422 Unprocessable Content`, or status per contract | Request may be syntactically valid but cannot be executed in the current state |
+| Success | `200`, `202`, `204`, or appropriate status | Use case has completed or been accepted per contract |
 
-`401` có tên lịch sử chứa chữ “Unauthorized”, nhưng ý nghĩa thực tế của nó là thiếu hoặc không có credential xác thực hợp lệ. `403` thể hiện từ chối quyền truy cập. Một lỗi nghiệp vụ không nên tự động biến thành `403`: người gọi có thể có quyền hủy đơn nhưng đơn đã giao nên hành động bị từ chối vì trạng thái nghiệp vụ.
+`401` historically contains the word "Unauthorized", yet its actual meaning is missing or invalid authentication credentials. `403` represents an access control denial. A business error should not automatically turn into `403`: a caller may have permission to cancel an order, yet the order has already been delivered so the action is rejected due to business state.
 
-Application nên trả kết quả có ý nghĩa như `AccessDenied`, `BusinessRejected` hoặc `Cancelled`; HTTP adapter ánh xạ chúng thành status và response body. CLI có thể chuyển thành thông báo/mã thoát; GUI có thể hiển thị thông báo. Như vậy, application không phải phụ thuộc vào HTTP để mô tả kết quả.
+Application should return meaningful results such as `AccessDenied`, `BusinessRejected`, or `Cancelled`; the HTTP adapter maps them to status codes and response bodies. A CLI can convert them into messages/exit codes; a GUI can display a notification. Thus, application does not have to depend on HTTP to describe outcomes.
 
-## 8. Kiểm thử riêng authentication, authorization và business decision
+## 8. Testing Authentication, Authorization, and Business Decisions Separately
 
-Ba nhóm kiểm thử nên xác minh ba cam kết khác nhau:
+Three groups of tests should verify three different guarantees:
 
-| Nhóm kiểm thử | Điều cần xác nhận | Ví dụ |
+| Test Group | What to Verify | Example |
 |---|---|---|
-| Authentication | Credential hợp lệ được nhận diện; credential thiếu, hết hạn hoặc sai chữ ký bị từ chối | MockMvc gọi endpoint có/không có JWT hợp lệ và kiểm tra security context/status |
-| Authorization | Principal hợp lệ chỉ truy cập được hành động và tài nguyên được phép | Người dùng tenant A không đọc/hủy đơn của tenant B; user thiếu `ORDER_CANCEL` bị từ chối |
-| Business decision | Hành động chỉ xảy ra khi trạng thái và quy tắc domain cho phép | Đơn `PENDING` có thể hủy; đơn `DELIVERED` bị từ chối dù actor có quyền |
-| Tích hợp end-to-end | Các ranh giới phối hợp đúng | Request JWT hợp lệ, đúng tenant và đơn đang chờ tạo kết quả hủy; request sai quyền không ghi dữ liệu |
+| Authentication | Valid credentials are recognized; missing, expired, or bad-signature credentials are rejected | MockMvc calls an endpoint with/without a valid JWT and asserts security context/status |
+| Authorization | Valid principal only accesses permitted actions and resources | Tenant A user cannot read/cancel tenant B's order; user lacking `ORDER_CANCEL` is denied |
+| Business decision | Action occurs only when domain state and rules allow | `PENDING` order can be cancelled; `DELIVERED` order is rejected even when actor has permission |
+| End-to-end integration | Boundaries collaborate properly | Valid JWT request, matching tenant, and pending order produces cancellation; unauthorized request writes no data |
 
-Một số lưu ý khi kiểm thử:
+Several testing notes:
 
-- Unit test domain không cần khởi tạo Spring Security; tạo actor hoặc dữ liệu domain trực tiếp để kiểm tra quy tắc.
-- Unit test application có thể fake `OrderAccessPolicy` và repository để kiểm tra thứ tự điều phối, nhưng cần integration/security test để xác nhận cấu hình thật được áp dụng.
-- Test endpoint với MockMvc nên kiểm tra cả `401`, `403`/`404`, kết quả nghiệp vụ và việc repository không bị gọi khi request bị từ chối ở lớp sớm.
-- Kiểm tra quyền trên tài nguyên cụ thể, không chỉ kiểm tra role chung.
-- Kiểm tra các đường vào khác như message handler hoặc CLI nếu chúng có thể gọi cùng use case; không để chúng bỏ qua authorization cần thiết.
+- Domain unit tests do not need to boot Spring Security; construct actors or domain data directly to verify rules.
+- Application unit tests can fake `OrderAccessPolicy` and repositories to verify orchestration order, though integration/security tests are still needed to confirm the real configuration applies.
+- Endpoint tests with MockMvc should verify `401`, `403`/`404`, business outcomes, and that the repository is not called when a request is rejected at an earlier layer.
+- Test permissions on specific resources, not just coarse role checks.
+- Test other entry points such as message handlers or CLIs if they can invoke the same use case; ensure they do not bypass required authorization.
 
-## 9. Cách quyết định vị trí của một điều kiện
+## 9. How to Decide Where a Condition Belongs
 
-Khi gặp một điều kiện `if` liên quan đến user hoặc trạng thái, hãy tự hỏi:
+When encountering an `if` condition involving a user or state, ask yourself:
 
-1. Điều kiện này xác minh credential hoặc danh tính? Đặt ở authentication boundary/identity provider.
-2. Điều kiện này quyết định principal có được gọi hành động hoặc truy cập tài nguyên không? Đặt trong security configuration, method policy hoặc authorization policy ở application boundary, tùy phạm vi.
-3. Điều kiện này xác định hành động có hợp lệ theo trạng thái, quy trình, hạn mức hoặc quy tắc kinh doanh không? Đặt trong domain hoặc application policy theo nơi sở hữu quy tắc.
-4. Điều kiện có cần được áp dụng cho mọi kênh gọi use case không? Nếu có, bảo vệ ở điểm chung mà mọi kênh phải đi qua; không chỉ ở controller.
-5. Điều kiện phụ thuộc vào dữ liệu có thể thay đổi đồng thời không? Nếu có, xem xét transaction, version, lock hoặc điều kiện cập nhật nguyên tử.
+1. Does this condition verify credentials or identity? Place it at the authentication boundary / identity provider.
+2. Does this condition decide whether a principal may invoke an action or access a resource? Place it in security configuration, method policy, or an authorization policy at the application boundary, depending on scope.
+3. Does this condition determine whether an action is valid according to state, workflow, limits, or business rules? Place it in domain or application policy according to rule ownership.
+4. Must this condition apply across all channels calling the use case? If yes, enforce it at the shared point through which all channels pass—not only in the controller.
+5. Does the condition depend on data that can change concurrently? If yes, consider transactions, versioning, locking, or atomic update conditions.
 
-Ví dụ với thao tác hủy đơn: Spring Security xác thực token và tạo principal; application lấy actor từ principal, kiểm tra quyền `ORDER_CANCEL` và quan hệ tenant qua `OrderAccessPolicy`; aggregate `Order` kiểm tra trạng thái hiện tại và lý do hủy. Nếu policy cho phép nhưng domain từ chối vì đơn đã giao, đó là business rejection chứ không phải authentication failure hay access denial.
+For example, with order cancellation: Spring Security authenticates the token and builds the principal; application derives the actor from the principal and checks the `ORDER_CANCEL` permission and tenant relationship via `OrderAccessPolicy`; the `Order` aggregate checks current state and cancellation reason. If the policy allows it yet the domain rejects it because the order is already delivered, that is a business rejection rather than an authentication failure or access denial.
 
-## 10. Nguyên tắc tổ chức xuyên tầng
+## 10. Cross-Cutting Organization Principles
 
-Xác thực, phân quyền và quyết định nghiệp vụ đều có thể ảnh hưởng nhiều tầng, nhưng không nên gom chúng thành một trách nhiệm không phân biệt. Hãy giữ cơ chế xác thực gần ranh giới tiếp nhận credential; cung cấp danh tính đã xác minh cho application; áp dụng authorization tại các điểm thực thi hành động và truy cập tài nguyên; và bảo vệ bất biến nghiệp vụ trong domain/application. Presentation có thể phản ánh quyền để cải thiện trải nghiệm, nhưng server vẫn là nơi thực thi kiểm soát.
+Authentication, authorization, and business decisions can all affect multiple layers, yet they should not be lumped into one undifferentiated responsibility. Keep authentication mechanisms near the credential-receiving boundary; supply verified identity to application; enforce authorization at action-execution and resource-access points; and protect business invariants in domain/application. Presentation may reflect permissions to improve user experience, yet the server remains the place where controls are enforced.
 
-Trong một ứng dụng Java/Spring, security filter chain có thể xác minh JWT/session; controller chuyển principal thành actor của use case; application gọi policy để kiểm tra quyền trên resource; domain quyết định hành động có hợp lệ theo trạng thái. Cấu trúc này giúp một ca sử dụng được gọi từ nhiều kênh mà vẫn giữ được cùng quy tắc truy cập và nghiệp vụ, đồng thời cho phép từng loại kiểm tra được kiểm thử và thay đổi ở đúng phạm vi của nó.
+In a Java/Spring application, the security filter chain can verify a JWT/session; the controller converts the principal into a use-case actor; application invokes a policy to verify resource-level permission; and domain decides whether the action is valid given state. This structure allows a use case to be invoked from multiple channels while maintaining the same access and business rules, and lets each category of check be tested and evolved in its proper scope.

@@ -1,290 +1,290 @@
-# Tối ưu mức bận rộn cá nhân làm tăng WIP và thời gian chờ
+# Optimizing Individual Busyness Increases WIP and Waiting Time
 
-Một nhóm phát triển nền tảng học trực tuyến có sáu Developers. Để “tăng năng suất”, người quản lý muốn **mỗi người luôn có ít nhất một ticket đang làm**. Developer hoàn thành code nhưng chưa được review sẽ được giao ngay ticket mới; người kiểm thử đang bận thì nhóm đẩy thêm thay đổi vào hàng chờ; một chuyên gia xác thực nhận nhiều yêu cầu review vì mọi người đều được khuyến khích mở PR mới càng sớm càng tốt. Dashboard cho thấy ai cũng hoạt động, số ticket mang nhãn `In Progress` tăng, nhưng tính năng **“Tiếp tục bài học đang dở”** không đến được người học.
+A team building an online learning platform has six Developers. To “boost productivity,” the manager requires **everyone to keep at least one active ticket assigned at all times**. A Developer who finishes coding while awaiting review immediately gets another ticket; when testers are busy, the team pushes more changes into the queue; one authentication specialist receives flood after flood of review requests because everyone is encouraged to open new PRs as fast as possible. Dashboards show everyone busy and `In Progress` counts climbing, yet the **“Resume unfinished lesson”** feature never reaches learners.
 
-Tình huống này thể hiện một sai lầm trong phát triển phần mềm: **tối ưu mức bận rộn của từng cá nhân thay vì khả năng hoàn tất và giao giá trị của toàn hệ thống**. Khi không kiểm soát lượng việc đã bắt đầu, công việc chồng chất trước những bước có năng lực giới hạn. Hạng mục phải đợi lâu hơn, người làm đổi ngữ cảnh nhiều lần, lỗi tích hợp được phát hiện muộn và những công việc tưởng “gần xong” có thể không bao giờ đạt **Definition of Done** đúng lúc.
+This reflects a classic mistake in software development: **optimizing individual busyness rather than end-to-end completion and value delivery**. Without capping started work, items pile up in front of capacity-constrained steps. Items wait longer, builders context-switch repeatedly, integration bugs surface late, and “almost done” items never reach the **Definition of Done** on time.
 
-Bận rộn không đồng nghĩa lãng phí: con người cần tập trung, học hỏi, hỗ trợ nhau và đôi khi làm nhiều hoạt động cần thiết. Vấn đề xuất hiện khi tổ chức dùng **tỷ lệ thời gian cá nhân được lấp đầy** như đích tối ưu hoặc chỉ tiêu đánh giá, khiến mọi người ưu tiên **bắt đầu việc mới** thay vì **kết thúc việc đã nhận**.
+Staying busy is not waste by definition: people need focus, learning, collaboration, and necessary tasks. Trouble starts when organizations treat **individual time-fill utilization** as the optimization target or performance KPI, pushing people to **start new work** instead of **finishing committed work**.
 
-Bài học thuộc chương **Sai lầm thường gặp** của mô-đun **AGILE_DEVELOPMENT**. Nội dung kết nối các giá trị Agile — giao phần mềm có ích sớm, cộng tác, phản hồi liên tục và cải tiến — với **user story, Product Backlog, Scrum, Kanban, XP và đo lường dòng công việc**. Mục tiêu không phải khiến mọi người “nhàn rỗi”, mà là xây một hệ thống **bền vững, ít chờ hơn, chất lượng hơn và giao giá trị có thể dự báo tốt hơn**.
+This lesson belongs to the **Common Mistakes** chapter of **AGILE_DEVELOPMENT**. It links Agile values—early useful software, collaboration, continuous feedback, and improvement—with **user stories, Product Backlogs, Scrum, Kanban, XP, and workflow measurement**. The goal is not making people “idle,” but building a **sustainable system with shorter waits, higher quality, and more predictable value delivery**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **mức sử dụng năng lực (*utilization*)**, mức bận rộn, công việc đã bắt đầu, throughput, cycle time và **giá trị người dùng**.
-2. Giải thích tại sao việc cố giữ từng cá nhân **100% bận** có thể làm **Work in Progress (WIP)** và thời gian chờ tăng.
-3. Nhận diện chuỗi nguyên nhân **đẩy việc mới → hàng chờ → context switching → phát hiện lỗi muộn → rework → WIP cao hơn**.
-4. Dùng mô hình hàng chờ đơn giản để hiểu tác động của **utilization cao và biến động đầu vào**, đồng thời nêu rõ các giả định của mô hình.
-5. Áp dụng **Little’s Law** đúng ranh giới, phân biệt tương quan trung bình với nguyên nhân hay lời hứa deadline.
-6. Tính WIP, work item age, throughput và cycle time bằng bộ dữ liệu Start/Finish nhất quán.
-7. Đọc **WIP limit, blocked work, aging WIP và cumulative flow diagram (CFD)** để nhận diện trở ngại hệ thống.
-8. Phân biệt **resource efficiency** và **flow efficiency**, không quy kết chậm trễ cho từng cá nhân khi thiếu bằng chứng.
-9. Đề xuất **pull, swarm, pairing, giới hạn WIP, chia lát cắt dọc và tự động hóa kiểm chứng** để hoàn tất giá trị sớm.
-10. Hiểu cách Scrum Team bảo vệ **Sprint Goal, Definition of Done, Product Backlog** và sử dụng Kanban practices trong Sprint.
-11. Giải thích vì sao XP **TDD, CI, refactoring, collective code ownership và pair programming** giúp giảm hàng chờ kỹ thuật.
-12. Thiết kế chỉ số có guardrail **chất lượng, rủi ro, khả năng phục hồi và outcome**, tránh dùng số giờ online hoặc ticket cá nhân để xếp hạng.
-13. Phân biệt **năng lực dự phòng lành mạnh** với thiếu việc hoặc lãng phí có thể cải thiện.
-14. Xây một thử nghiệm cải tiến ngắn có baseline, chính sách, người tham gia, cách đo và điều kiện giữ/sửa/bỏ.
-15. Phản biện những câu nói như “ai rảnh phải mở task mới” và “chuyển blocked item về backlog để WIP thấp”.
+1. Distinguish **capacity utilization**, busyness, started work, throughput, cycle time, and **user value**.
+2. Explain why forcing individuals to stay **100% busy** increases **Work in Progress (WIP)** and waiting times.
+3. Trace the causal chain **pushing new work → queues → context switching → late bug discovery → rework → higher WIP**.
+4. Use simple queuing models to understand **high utilization plus arrival variability**, stating model assumptions explicitly.
+5. Apply **Little’s Law** within valid boundaries, separating average correlation from causation or deadline guarantees.
+6. Compute WIP, work item age, throughput, and cycle time from consistent Start/Finish datasets.
+7. Read **WIP limits, blocked work, aging WIP, and cumulative flow diagrams (CFD)** to locate systemic impediments.
+8. Distinguish **resource efficiency** from **flow efficiency**, avoiding blaming individuals for delays without evidence.
+9. Propose **pull, swarming, pairing, WIP limits, vertical slicing, and automated verification** to finish value earlier.
+10. Explain how Scrum Teams protect **Sprint Goal, Definition of Done, Product Backlog** and apply Kanban flow practices inside Sprints.
+11. Explain why XP practices (**TDD, CI, refactoring, collective code ownership, pair programming**) shrink technical queues.
+12. Design metrics with guardrails for **quality, risk, recoverability, and outcomes**, avoiding online hours or ticket leaderboards.
+13. Distinguish **healthy slack capacity** from real under-utilization or addressable waste.
+14. Design a short improvement trial with baseline, policies, participants, metrics, and keep/adjust/drop criteria.
+15. Refute statements such as “anyone free must open a new task” and “move blocked items back to backlog to keep WIP low.”
 
-## 2. Sai lầm trung tâm: đánh đồng “bận” với “tạo giá trị”
+## 2. Core Mistake: Equating “Busy” With “Creating Value”
 
-### 2.1. Bốn khái niệm khác nhau
+### 2.1. Four Distinct Concepts
 
-| Khái niệm | Câu hỏi nó trả lời | Điều nó chưa chứng minh |
+| Concept | Question It Answers | What It Fails to Prove |
 | --- | --- | --- |
-| **Activity / mức bận** | Người này đang hoạt động hoặc có công việc được giao không? | Công việc có đến được người dùng không? |
-| **Utilization** | Năng lực của một người/tài nguyên được sử dụng trong khoảng quan sát ở mức nào? | Hệ thống có giao kết quả nhanh và chất lượng không? |
-| **Throughput** | Bao nhiêu work item đi qua điểm Finish mỗi kỳ? | Mỗi item có giá trị tương đương hay sản phẩm có outcome tốt không? |
-| **Flow/Cycle time** | Một item mất bao lâu từ Start tới Finish theo ranh giới đã chọn? | Việc cần làm có được chọn đúng hoặc đã được release chưa? |
-| **Outcome** | Người dùng/kinh doanh nhận kết quả có ích nào? | Nguyên nhân cải thiện chỉ do một thay đổi quy trình? |
+| **Activity / busyness** | Is this person active or assigned tasks? | Whether work reaches users |
+| **Utilization** | How heavily is a person/resource used during observation? | Whether the system delivers fast with quality |
+| **Throughput** | How many work items cross Finish per period? | Equal value per item or positive user outcomes |
+| **Flow / Cycle time** | How long does an item take from Start to Finish under defined bounds? | Whether the right work was picked or released |
+| **Outcome** | What useful result did users/business gain? | That a single process tweak caused the improvement |
 
-Ví dụ: Developer mở bốn PR nhưng chưa PR nào đạt review và kiểm thử. Mức bận của Developer cao, **throughput tại ranh giới Done bằng 0**. Ngược lại, một Developer dành buổi chiều giúp nhóm sửa một lỗi tích hợp khiến ba PBI hoàn tất có thể **không mở ticket riêng** nhưng đóng góp lớn vào dòng giá trị.
+Example: a Developer opens four PRs, none reviewed or tested. Developer busyness is high; **throughput at Done equals 0**. Conversely, a Developer spending an afternoon helping clear an integration bug that gets three PBIs to Done **opens zero solo tickets** yet drives huge value flow.
 
-### 2.2. Tại sao “mọi người phải luôn có việc” nghe hợp lý?
+### 2.2. Why “Everyone Must Always Have a Task” Sounds Reasonable
 
-Đây là phản xạ xuất phát từ mong muốn:
+This reflex grows from wanting to:
 
-- Tránh lãng phí ngân sách hoặc thời gian làm việc.
-- Không để người có chuyên môn ngồi đợi.
-- Tối đa lượng công việc được khởi động.
-- Tăng số đầu mục nhìn thấy trên dashboard.
-- Đảm bảo người quản lý luôn có trạng thái để báo cáo.
+- Avoid wasting payroll or work hours.
+- Keep specialists from waiting around.
+- Maximize started volume.
+- Keep visible board cards high.
+- Ensure managers always have active tasks to report.
 
-Những mục đích ấy không tự động xấu. Sai lầm nằm ở **giả định** rằng nếu mỗi bộ phận hoặc cá nhân dùng hết năng lực, **toàn bộ hệ thống** cũng vận hành tối ưu.
+Those instincts aren’t malicious. The flaw is **assuming** that loading every person or department to capacity automatically optimizes the **whole system**.
 
-### 2.3. Đơn vị giá trị là phần công việc hoàn tất, không phải trạng thái “đang làm”
+### 2.3. Value Comes From Completed Work, Not “In Progress” Status
 
-Nếu user story là:
+If a user story reads:
 
-> “Là học viên đã đăng nhập, tôi muốn tiếp tục đúng bài học đang dở để không mất thời gian tìm lại.”
+> “As a logged-in learner, I want to resume my exact unfinished lesson so I don’t waste time searching.”
 
-Thì việc viết xong UI hoặc tạo endpoint riêng **chưa đủ** khi chưa tích hợp và kiểm chứng đúng tài khoản/quyền truy cập. Kết quả người dùng quan tâm là **luồng hoạt động đáng tin**.
+then finishing UI or building an isolated endpoint **falls short** until integrated and verified across accounts and permissions. Users care about a **reliably working flow**.
 
-**Sự tiến bộ phải được nhìn ở Increment có thể sử dụng và phản hồi thực tế**, chứ không ở số người đang gõ code hoặc số ticket “80% Done”.
+**Progress must be judged by usable Increments and real feedback**, never coder busyness or “80% Done” tickets.
 
-## 3. Tối ưu cục bộ và tối ưu toàn hệ thống
+## 3. Local Optimization vs. System Optimization
 
-### 3.1. Hai cách ra quyết định
+### 3.1. Two Ways to Decide Next Actions
 
-**Tối ưu cục bộ:**
+**Local optimization:**
 
-> “Developer A đã viết xong code, đang chờ review. Để A không bị rảnh, giao thêm PBI mới.”
+> “Developer A finished coding and waits on review. Assign A a brand-new PBI so A isn’t idle.”
 
-**Tối ưu theo dòng:**
+**Flow optimization:**
 
-> “Có ba PBI ở Review và một test thất bại. Trước khi mở việc mới, đội hỗ trợ review, sửa test, pairing hoặc làm rõ blocker để những PBI này tới Done.”
+> “Three PBIs sit in Review and one test failed. Before opening new work, teammates help review, fix tests, pair, or clear blockers so these PBIs reach Done.”
 
-Cách thứ hai có thể khiến một vài người **không có ticket mới đứng tên** trong vài giờ, nhưng giúp công việc của cả đội **rời khỏi WIP và tạo giá trị**.
+Option two may leave someone **without a new ticket under their name** for hours, yet pushes team work **out of WIP and into value**.
 
-### 3.2. Ví dụ nút cổ chai
+### 3.2. Bottleneck Example
 
-Một nhóm có:
+A team has:
 
-- 4 Developers tập trung viết code.
-- 1 người có khả năng review một phần bảo mật quan trọng.
-- 1 môi trường integration test có khả năng chạy một số kịch bản nhất định.
-- Nhiều PBI yêu cầu kiểm chứng cả ba bước.
+- 4 Developers focused on writing code.
+- 1 person authorized to review a critical security layer.
+- 1 integration test environment running finite suites.
+- Many PBIs needing all three checks.
 
-Nếu code có thể tạo ra **10 PR/ngày**, nhưng khâu review phù hợp rủi ro chỉ xử lý **5 PR/ngày** trong điều kiện hiện tại, hàng chờ trước Review sẽ tăng **nếu tốc độ đến cao hơn khả năng hoàn tất trong thời gian đủ dài**.
+If coding produces **10 PRs/day**, yet risk-fitting review handles **5 PRs/day** under current setups, queues before Review swell **whenever arrival rate exceeds completion capacity long enough**.
 
-Không cần kết luận “reviewer làm việc chậm”. Có thể phải:
+Never jump to “the reviewer is slow.” You may need to:
 
-- Chia sẻ chuyên môn và tạo reviewer đủ năng lực.
-- Tự động hóa kiểm tra lặp lại.
-- Giảm số PR lớn hoặc chưa đủ bối cảnh.
-- Thay đổi cách chia PBI.
-- Xem độ biến động và những loại review cần chuyên gia.
-- Điều tiết việc kéo mới cho tới khi hàng chờ ổn định.
+- Cross-train skills and add qualified reviewers.
+- Automate repetitive checks.
+- Shrink oversized or context-starved PRs.
+- Adjust PBI slicing.
+- Inspect arrival bursts and which reviews truly need specialists.
+- Curb pulling new starts until queues stabilize.
 
-**Tối đa lượng code được tạo ra ở bước trước không giúp hệ thống nhanh nếu bước sau không theo kịp.**
+**Maximizing code generation upstream never speeds the system if downstream steps cannot keep up.**
 
-### 3.3. “Suboptimization” không phải lỗi đạo đức cá nhân
+### 3.3. Suboptimization Is Rarely Personal Immorality
 
-Một Developer mở việc mới có thể đang **làm đúng chính sách giao việc hoặc tiêu chí đánh giá**. Nếu tổ chức khen người có nhiều ticket và phạt người “không có việc được gán”, họ sẽ có động lực tăng WIP.
+A Developer opening extra tasks is often **obeying assignment policies or appraisal KPIs**. When organizations praise high ticket counts and punish “unassigned time,” people naturally push WIP up.
 
-Cần thay đổi **hệ thống khuyến khích, quyền hợp tác và các chính sách**, thay vì chỉ yêu cầu mọi người “hãy nghĩ về lợi ích chung” rồi tiếp tục chấm điểm cá nhân.
+Fix **incentive structures, collaboration authority, and workflow policies** instead of lecturing staff to “think about the team” while still grading solo output.
 
-## 4. Chuỗi nguyên nhân khiến WIP và thời gian chờ tăng
+## 4. Causal Chain Driving Up WIP and Waiting Times
 
 ```mermaid
 flowchart TD
-    A["Đòi hỏi mỗi người luôn bận"] --> B["Đẩy hoặc kéo thêm việc mới trước khi Done"]
-    B --> C["WIP tăng ở các bước"]
-    C --> D["Hàng chờ trước review, test, quyết định"]
-    C --> E["Context switching và phân tán chú ý"]
-    D --> F["Work item age / waiting time tăng"]
-    E --> G["Mất ngữ cảnh, lỗi và rework"]
+    A["Demand everyone stays constantly busy"] --> B["Push or pull new work before Done"]
+    B --> C["WIP climbs across stages"]
+    C --> D["Queues build before review, test, decisions"]
+    C --> E["Context switching and split focus"]
+    D --> F["Work item age / waiting time climbs"]
+    E --> G["Lost context, defects, rework"]
     G --> C
-    F --> H["Phản hồi người dùng đến chậm"]
-    H --> I["Ưu tiên đã đổi, phải làm lại"]
+    F --> H["User feedback arrives late"]
+    H --> I["Priorities shifted, triggering rework"]
     I --> C
-    J["WIP control, swarming, CI, chia nhỏ"] --> K["Hoàn tất sớm và học nhanh"]
-    K --> L["Giảm hàng chờ có thể tránh"]
+    J["WIP control, swarming, CI, small slices"] --> K["Finish early and learn fast"]
+    K --> L["Cut avoidable queues"]
 ```
 
-Sơ đồ minh họa **các cơ chế có thể xảy ra**, không khẳng định mọi team đều có đủ mọi vòng. Một team có WIP cao có thể do nhu cầu lớn, môi trường tắc hoặc phân loại item khác; cần điều tra thực tế.
+This diagram shows **plausible mechanisms**, not claiming every team experiences every loop. High WIP can also stem from heavy demand, blocked environments, or different item splits; investigate actual evidence.
 
-### 4.1. Hàng chờ là công việc chưa xong có chi phí
+### 4.1. Queues Are Unfinished Inventory Carrying Real Cost
 
-Một item đang đợi không biến mất khỏi hệ thống:
+Waiting items don’t vanish from the system:
 
-- Người yêu cầu chưa nhận giá trị.
-- Những giả định có thể hết hạn khi bối cảnh thay đổi.
-- Người nhận review phải hiểu lại quyết định đã cũ.
-- Code có nguy cơ xung đột với các thay đổi mới.
-- Người đang chờ có thể chuyển sang item khác, rồi quay lại phải dựng ngữ cảnh.
-- Số lượng lựa chọn và kiểm tra cần nhớ tăng.
+- Requesters still receive zero value.
+- Assumptions expire as context shifts.
+- Reviewers must re-learn stale decisions.
+- Branches risk conflicts with newer merges.
+- Authors switch tasks, paying context rebuild costs later.
+- Mental overhead of tracking open choices grows.
 
-### 4.2. Mở việc mới không giải quyết blocker cũ
+### 4.2. Starting New Work Never Clears Old Blockers
 
-Nếu PBI A chờ test environment, bắt đầu PBI B không làm environment được sửa. Nó có thể là lựa chọn hợp lý **trong ngắn hạn** khi đội không thể can thiệp blocker, nhưng nếu cứ mở B, C, D mà không có người chịu trách nhiệm gỡ trở ngại, **WIP tích tụ**.
+If PBI A awaits a test environment, starting PBI B fixes nothing in that environment. Picking up B can make sense **short-term** while an external block clears, yet opening B, C, and D with nobody resolving the obstacle **compounds WIP**.
 
-Một chính sách tốt quy định **khi nào được bắt đầu việc thay thế, có giới hạn và ngày xem lại**, không cực đoan rằng người bị chặn phải ngồi im hoặc luôn phải mở việc mới.
+Sound policy clarifies **when substitute work is permitted, under what caps and review milestones**, avoiding extremes where blocked staff either sit idle forever or open endless tasks.
 
-### 4.3. Tối ưu “ai cũng bận” có thể khiến công việc chậm qua nhiều team
+### 4.3. “Everyone Busy” Multiplies Cross-Team Delays
 
-Một user story cần:
+One user story needs:
 
-1. Làm rõ yêu cầu.
-2. Viết code.
+1. Requirement clarification.
+2. Coding.
 3. Review.
-4. Tích hợp.
-5. Test.
-6. Sửa lỗi.
-7. Đáp ứng DoD.
+4. Integration.
+5. Testing.
+6. Bug fixing.
+7. Meeting DoD.
 
-Nếu mỗi bước được đo bằng “người làm bước đó phải đầy việc”, dòng công việc sẽ trải qua **nhiều hàng chờ nối tiếp**. Thời gian thực sự xử lý có thể chỉ vài giờ, nhưng cycle time kéo dài nhiều ngày.
+If each stage is graded on “specialists stay 100% loaded,” items traverse **back-to-back queues**. Active work takes hours while cycle time stretches across days.
 
-## 5. Utilization cao và biến động: vì sao hàng chờ nhạy cảm?
+## 5. High Utilization Plus Variability: Why Queues Explode Non-Linearly
 
-### 5.1. Utilization là một tỷ lệ có ranh giới
+### 5.1. Utilization Is a Bounded Ratio
 
-Đối với một tài nguyên hoặc bước xử lý cụ thể:
-
-```text
-Utilization xấp xỉ = mức tải xử lý trung bình / năng lực phục vụ trung bình
-
-Nếu một reviewer có thể xử lý trung bình 5 yêu cầu/ngày
-và nhận trung bình 4,5 yêu cầu/ngày:
-
-Utilization theo giả định = 4,5 / 5 = 0,9 = 90%
-```
-
-Đây là cách nhìn **ở một bước xử lý**, không suy ra chính xác “mỗi người của team bận 90%”. Trong công việc tri thức, năng lực không cố định và khó đo bằng số ticket nếu kích thước/độ phức tạp khác nhau.
-
-### 5.2. Minh họa bằng mô hình M/M/1
-
-Để thấy vì sao chờ đợi có thể tăng rất nhanh khi bước xử lý gần bão hòa, xét mô hình hàng chờ **M/M/1** rất đơn giản:
-
-- Một server/reviewer.
-- Yêu cầu đến theo tiến trình Poisson với tốc độ bình quân `λ`.
-- Thời gian xử lý phân phối mũ, độc lập, tốc độ phục vụ bình quân `μ`.
-- Không có chính sách ưu tiên, không giới hạn hàng chờ.
-- Các đặc điểm ổn định theo thời gian.
-- Điều kiện ổn định: `λ < μ`.
-
-Khi các giả định ấy phù hợp, thời gian bình quân ở hệ thống và chờ trong queue có dạng:
+For one resource or step:
 
 ```text
-W = 1 / (μ - λ)                       (thời gian trong hệ thống)
-Wq = λ / [μ × (μ - λ)]               (thời gian chờ trước xử lý)
-ρ = λ / μ                            (utilization)
+Utilization ≈ average workload rate / average service capacity
+
+If a reviewer averages 5 reviews/day
+and receives 4.5 reviews/day:
+
+Hypothetical utilization = 4.5 / 5 = 0.9 = 90%
 ```
 
-Giả sử `μ = 5 yêu cầu/ngày`:
+This views **one step**; it never says “every teammate stays 90% busy.” In knowledge work, capacity fluctuates and raw ticket counts fail when sizes and complexity diverge.
 
-| Tốc độ đến `λ` | Utilization `ρ` | Chờ trung bình `Wq` | Tổng thời gian `W` |
+### 5.2. Illustrating With a Simple M/M/1 Queue
+
+To see why queues spike near saturation, consider the basic **M/M/1** model:
+
+- Single server/reviewer.
+- Poisson arrivals at mean rate `λ`.
+- Independent exponential service times at mean rate `μ`.
+- No priority overrides, infinite queue room.
+- Stationary behavior over time.
+- Stability condition: `λ < μ`.
+
+Where those assumptions fit, mean total time and queue wait look like:
+
+```text
+W  = 1 / (μ - λ)                     (total time in system)
+Wq = λ / [μ × (μ - λ)]               (queue wait before service)
+ρ  = λ / μ                           (utilization)
+```
+
+Assuming `μ = 5 requests/day`:
+
+| Arrival Rate `λ` | Utilization `ρ` | Mean Queue Wait `Wq` | Mean Total Time `W` |
 | ---: | ---: | ---: | ---: |
-| 3 yêu cầu/ngày | 60% | 0,30 ngày | 0,50 ngày |
-| 4 yêu cầu/ngày | 80% | 0,80 ngày | 1,00 ngày |
-| 4,5 yêu cầu/ngày | 90% | 1,80 ngày | 2,00 ngày |
-| 4,75 yêu cầu/ngày | 95% | 3,80 ngày | 4,00 ngày |
+| 3 req/day | 60% | 0.30 days | 0.50 days |
+| 4 req/day | 80% | 0.80 days | 1.00 days |
+| 4.5 req/day | 90% | 1.80 days | 2.00 days |
+| 4.75 req/day | 95% | 3.80 days | 4.00 days |
 
-Cách tính ở `λ = 4,5`:
+Calculation at `λ = 4.5`:
 
 ```text
-W = 1 / (5 - 4,5) = 2 ngày
-Wq = 4,5 / [5 × (5 - 4,5)] = 4,5 / 2,5 = 1,8 ngày
-Thời gian xử lý trung bình = 1 / μ = 0,2 ngày
-W = Wq + 0,2 = 2 ngày
+W  = 1 / (5 - 4.5) = 2 days
+Wq = 4.5 / [5 × (5 - 4.5)] = 4.5 / 2.5 = 1.8 days
+Mean service time = 1 / μ = 0.2 days
+W  = Wq + 0.2 = 2 days
 ```
 
-Điều đáng nhớ: trong **mô hình giả định này**, tăng tải từ 60% lên 90% khiến thời gian chờ bình quân tăng **0,30 lên 1,80 ngày**, mặc dù thời gian xử lý cơ bản không đổi.
+Key insight: in this **hypothetical model**, raising utilization from 60% to 90% stretches average queue wait **6× from 0.30 to 1.80 days**, even though basic review duration never changed.
 
-**Đừng dùng bảng M/M/1 để hứa rằng đội phần mềm sẽ chờ đúng 1,8 ngày ở mức 90%.** Review code có kích thước biến động, phụ thuộc, làm song song, nghỉ, đổi ưu tiên và tác động lẫn nhau; các giả định M/M/1 thường không khớp. Bảng chỉ minh họa cơ chế **bão hòa + biến động → hàng chờ khó kiểm soát**.
+**Never use M/M/1 tables to promise real teams wait exactly 1.8 days at 90%.** Code reviews vary wildly in size, depend on teammates, run in parallel, pause for leave, shift priorities, and interact—breaking M/M/1 assumptions. The table merely illustrates **saturation + variability → runaway queues**.
 
-### 5.3. Vì sao chừa năng lực có thể có giá trị?
+### 5.3. Why Slack Capacity Creates Value
 
-Năng lực chưa sử dụng hết ở một bước có thể giúp hấp thụ:
+Unallocated capacity at a step absorbs:
 
-- Công việc đến dồn bất ngờ.
-- Incident nghiêm trọng.
-- Review rủi ro cao.
-- Một PBI cần pairing để tháo blocker.
-- Thời gian bổ sung test.
-- Đào tạo kỹ năng để giảm phụ thuộc lâu dài.
+- Unexpected demand spikes.
+- Critical incidents.
+- High-risk reviews.
+- Pairing to break blockers.
+- Strengthening automated tests.
+- Cross-training to cut single-person dependencies.
 
-**Không có mức utilization tối ưu duy nhất** cho mọi nhóm. Ý tưởng cần giữ là **khả năng phản ứng với biến động có giá trị**, và vận hành liên tục sát 100% có thể khiến queue dài, bất ổn.
+**No single universal utilization % fits every team.** Hold onto **responsiveness to valuable variability**, remembering running near 100% chronically breeds unstable queues.
 
-### 5.4. Utilization không phải thứ duy nhất ảnh hưởng chờ đợi
+### 5.4. Utilization Is Not the Only Queue Driver
 
-Hàng chờ còn chịu tác động bởi:
+Waiting also stems from:
 
-- Độ biến động kích thước và thời gian xử lý item.
-- Cường độ và thời điểm yêu cầu đến.
-- Quy tắc ưu tiên hoặc preemption.
-- Năng lực đa kỹ năng và số bước phải qua.
-- Khả năng kiểm chứng tự động.
-- Độ tin cậy của môi trường.
-- Phân phối giữa những loại công việc.
-- Giới hạn WIP, lịch vận hành và quy tắc batch.
+- Variability in item size and processing time.
+- Arrival bursts and clustering.
+- Priority rules and preemption.
+- Multi-skilling and step counts.
+- Automated verification quality.
+- Environment stability.
+- Mix across work types.
+- WIP limits, ops windows, and batching rules.
 
-Vì vậy, cải tiến nên dựa trên **dữ liệu thực và điều tra hệ thống**, không chỉ yêu cầu một reviewer “làm nhanh hơn”.
+Base improvements on **real data and systemic inquiry**, not telling one reviewer “work faster.”
 
-## 6. Biến động và hàng chờ trong phát triển phần mềm
+## 6. Variability and Queues in Software Development
 
-### 6.1. Công việc tri thức không có kích thước đều
+### 6.1. Knowledge Work Varies Dramatically in Size
 
-Một PR đổi câu thông báo có thể mất vài phút review. Một PR thay chính sách phân quyền có thể cần:
+A PR tweaking copy reviews in minutes. A PR altering access policies may require:
 
-- Kiểm tra luồng đăng nhập.
-- Xem schema dữ liệu.
-- Tái hiện bug A/B.
-- Kiểm chứng authorization và regression.
-- Xác nhận từ nhóm bảo mật.
+- Tracing login flows.
+- Auditing data schemas.
+- Reproducing A/B leaks.
+- Verifying authorization and regressions.
+- Security specialist sign-off.
 
-Nếu mọi PR được đếm là “một việc”, trung bình có thể che **sự khác biệt lớn về nhu cầu kỹ năng và thời gian**.
+Counting every PR as “one equal unit” lets averages **hide massive swings in skill and effort**.
 
-### 6.2. Yêu cầu đến theo từng đợt
+### 6.2. Work Arrives in Bursts
 
-Đặc biệt với hệ thống phục vụ người học:
+Especially on learning platforms:
 
-- Đầu kỳ khai giảng có nhiều lượt đăng nhập.
-- Cuối tuần hoặc sát bài thi xuất hiện lỗi batch và hỗ trợ.
-- Đợt release có thể sinh một cụm bug.
-- Một thay đổi luật/đối tác có deadline.
-- Stakeholder có thể đổi ưu tiên khi thấy phản hồi người dùng.
+- Term kickoffs spike logins.
+- Weekends or exam eve trigger batch bugs and support surges.
+- Releases spawn defect clusters.
+- Regulatory or partner updates bring fixed dates.
+- Stakeholders pivot priorities after seeing user feedback.
 
-Nếu mỗi người đã bị lấp kín bằng công việc từ nhiều tuần trước, **không có khả năng hấp thụ yêu cầu mới mà không làm những việc cũ trễ**.
+When everyone’s calendar is packed weeks ahead, **there is zero room to absorb new needs without delaying old ones**.
 
-### 6.3. Chia lát cắt nhỏ làm giảm một số dạng biến động
+### 6.3. Small Vertical Slices Cut Certain Variability
 
-Một PBI “viết lại toàn bộ tiến độ học” khó dự báo và có nhiều điểm tích hợp. Có thể chia thành những lát cắt thực sự sử dụng được:
+A PBI “rewrite full learning progress” carries huge variance and integration risk. Split into usable slices:
 
-1. Hiển thị bài tiếp tục trong một khóa đã đăng ký.
-2. Xử lý khóa đã kết thúc hoặc hết quyền.
-3. Cho xem trạng thái đồng bộ bị trễ rõ ràng.
-4. Bổ sung đồng bộ đa thiết bị theo nhu cầu kiểm chứng.
+1. Show resume lesson inside one enrolled course.
+2. Handle finished courses or revoked access.
+3. Display delayed sync states clearly.
+4. Add multi-device sync once demand proves real.
 
-Đội vẫn phải giữ **tính toàn vẹn hành vi và DoD** cho mỗi lát cắt. Chia nhỏ thành ticket UI/backend/test riêng không tự làm người dùng nhận giá trị sớm hơn nếu tất cả vẫn phải chờ nhau.
+Keep **behavioral integrity and DoD** per slice. Splitting into separate UI/backend/test tickets never delivers user value faster if everything still waits at the end.
 
-## 7. Little’s Law: liên hệ WIP và Cycle Time đúng cách
+## 7. Little’s Law: Linking WIP and Cycle Time Properly
 
-### 7.1. Quan hệ trung bình
+### 7.1. Long-Term Average Relationship
 
-Theo Little’s Law, trong một hệ thống hàng chờ thỏa các điều kiện phù hợp, về dài hạn:
+Under Little’s Law, in a queuing system satisfying fitting assumptions over the long run:
 
 ```text
 Average WIP = Average Throughput Rate × Average Cycle Time
@@ -292,346 +292,346 @@ Average WIP = Average Throughput Rate × Average Cycle Time
 L = λ × W
 ```
 
-Ở đây:
+Where:
 
-- `L`: số item bình quân trong ranh giới hệ thống.
-- `λ`: tốc độ item đi qua Finish bình quân, ví dụ item/tuần.
-- `W`: thời gian một item đi qua ranh giới đó bình quân.
+- `L`: mean items inside system boundaries.
+- `λ`: mean item completion rate crossing Finish, e.g., items/week.
+- `W`: mean elapsed time per item across that boundary.
 
-Ví dụ một hệ thống có:
+Example system:
 
-- WIP bình quân **12 item**.
-- Throughput bình quân **3 item/tuần**.
+- Mean WIP **12 items**.
+- Mean throughput **3 items/week**.
 
-Thời gian trung bình tương ứng:
+Corresponding mean time:
 
 ```text
-Cycle time bình quân = 12 item / (3 item/tuần) = 4 tuần
+Mean cycle time = 12 items / (3 items/week) = 4 weeks
 ```
 
-Nếu trong điều kiện tương đương, WIP bình quân giảm xuống **6 item** còn throughput vẫn **3 item/tuần**, quan hệ trên cho cycle time bình quân **2 tuần**.
+Under matching conditions, if mean WIP drops to **6 items** while throughput stays **3 items/week**, the relation corresponds to **2 weeks** mean cycle time.
 
-### 7.2. Những điều kiện không thể bỏ
+### 7.2. Non-Negotiable Conditions
 
-- WIP, throughput và cycle time phải đo **cùng ranh giới Start/Finish**.
-- Hệ thống được quan sát đủ lâu và tương đối ổn định theo nghĩa phù hợp.
-- Dòng vào/ra/loại bỏ hoặc reopen được xử lý nhất quán.
-- Work items có thể so sánh về cách đếm và chính sách thay đổi không đột ngột.
-- Không dùng một **WIP snapshot** để thay WIP bình quân dài hạn.
-- Không lẫn số việc Done phát triển với số việc Released production.
-- Không lấy phép chia trung bình làm **deadline cho từng item**.
+- Measure WIP, throughput, and cycle time using **identical Start/Finish bounds**.
+- Observe over long enough windows under **relative stability**.
+- Handle entries, exits, cancellations, and reopens consistently.
+- Count comparable items under steady policies.
+- Never substitute a single **WIP snapshot** for long-term average WIP.
+- Never mix dev Done with production Released.
+- Never turn average division into **individual item deadlines**.
 
-**Little’s Law không khẳng định rằng chỉ cần ra lệnh giảm WIP thì mọi thứ tự động nhanh lên.** Nếu giới hạn làm throughput giảm hoặc team thiếu kỹ năng hoàn tất, kết quả có thể khác. Đây là quan hệ mô tả, không phải mệnh lệnh nhân quả.
+**Little’s Law does not guarantee ordering WIP down automatically speeds everything up.** If tight caps cut throughput or teams lack completion skills, outcomes diverge. It is descriptive, not a causal magic wand.
 
-### 7.3. Đâu là cách dùng hữu ích?
+### 7.3. Productive Uses
 
-- Gợi ý câu hỏi “Tại sao WIP tăng trong khi throughput không đổi?”.
-- Giúp hiểu chi phí hàng chờ khi nhiều item được mở.
-- Xem liệu khuyến khích bắt đầu việc mới có đi cùng cycle time tăng không.
-- Thử giảm WIP theo phạm vi và quan sát cả throughput/chất lượng.
-- Trao đổi với stakeholder rằng **mở thêm việc không tương đương sớm hoàn tất**.
+- Prompting “Why did WIP rise while throughput stayed flat?”
+- Illustrating queue costs when too many items open together.
+- Checking whether pushing new starts coincided with rising cycle time.
+- Trialing bounded WIP caps while monitoring throughput and quality.
+- Explaining to stakeholders why **starting more does not equal finishing sooner**.
 
-## 8. Phân biệt các loại thời gian trong một hạng mục
+## 8. Separating Different Time Measures on One Item
 
-### 8.1. Một luồng end-to-end
+### 8.1. An End-to-End Flow
 
 ```text
-Khách hàng nêu nhu cầu
+Customer states need
       |
       v
-Chờ được lựa chọn/Ready      <- upstream queue
+Waiting selection / Ready    <- upstream queue
       |
       v
 Start / In Progress
       |
-      +--> Phân tích / code
+      +--> Analyze / code
       |
-      +--> Chờ Review         <- waiting
+      +--> Wait for Review   <- waiting
       |
       +--> Review
       |
-      +--> Chờ test / dữ liệu  <- waiting
+      +--> Wait for test/data <- waiting
       |
-      +--> Verification + sửa nếu cần
-      |
-      v
-Finish / Done (đạt chất lượng)
-      |
-      +--> Chờ change window  <- release queue nếu có
+      +--> Verification + fixes if needed
       |
       v
-Released / người dùng tiếp cận
+Finish / Done (quality met)
+      |
+      +--> Wait change window <- release queue if any
       |
       v
-Validated / học từ outcome
+Released / user access
+      |
+      v
+Validated / outcome learning
 ```
 
-Tùy ranh giới, một item có thể:
+Depending on bounds, an item carries:
 
-- Có **lead time từ request đến Done** khác với cycle time Start–Finish.
-- Có **release queue age** sau Done.
-- Có **value feedback delay** sau Released.
-- Có **touch time/active processing time** ngắn hơn nhiều so với thời gian chờ.
+- **Request-to-Done lead time** distinct from Start–Finish cycle time.
+- **Release queue age** post-Done.
+- **Value feedback delay** post-Release.
+- **Touch time / active processing time** often tiny compared to wait time.
 
-Không nên trộn tất cả thành một chỉ số mà không nêu ranh giới.
+Never lump all intervals into one metric without stating exact boundaries.
 
-### 8.2. Flow efficiency để đặt câu hỏi, không làm chỉ tiêu cứng
+### 8.2. Flow Efficiency Prompts Questions, Not Hard Targets
 
-Một cách diễn đạt:
+One definition:
 
 ```text
-Flow efficiency ≈ Thời gian xử lý chủ động / Tổng thời gian đi qua luồng
+Flow efficiency ≈ Active processing time / Total time in flow
 ```
 
-Ví dụ một item:
+Sample item:
 
-| Hoạt động | Thời gian minh họa |
+| Activity | Illustrative Duration |
 | --- | ---: |
-| Thảo luận và viết code | 4 giờ |
-| Chờ review | 16 giờ |
-| Review thực tế | 1 giờ |
-| Chờ integration test | 8 giờ |
-| Chạy test + sửa | 3 giờ |
-| **Tổng** | **32 giờ** |
+| Discussion and coding | 4 hours |
+| Waiting for review | 16 hours |
+| Actual review | 1 hour |
+| Waiting for integration test | 8 hours |
+| Running tests + fixes | 3 hours |
+| **Total** | **32 hours** |
 
-Nếu phân loại 4 + 1 + 3 = **8 giờ xử lý chủ động** và 16 + 8 = **24 giờ chờ**, flow efficiency xấp xỉ **8/32 = 25%** theo quy ước này.
+With 4 + 1 + 3 = **8 active hours** and 16 + 8 = **24 waiting hours**, flow efficiency approximates **8/32 = 25%** under this convention.
 
-Con số 25% là **ví dụ**; việc phân loại touch time trong tri thức có nhiều cách và không nên dùng để chấm điểm con người. Mục tiêu là nhìn **24 giờ chờ** có thể cải thiện bằng review phối hợp, test và quy tắc ưu tiên.
+25% is an **example**; classifying touch time varies in knowledge work and must never grade people. The point is spotting **24 waiting hours** addressable through aligned reviews, tests, and priorities.
 
-### 8.3. Một người có thể bận trong lúc item của họ đang chờ
+### 8.3. Someone Can Stay Busy While Their Items Wait
 
-Câu “Developer A bận 100%” không giúp biết:
+“Developer A is 100% busy” hides that:
 
-- Item A viết code xong đang chờ Review.
-- Item B đang chờ acceptance criteria.
-- Item C đang code nhưng chưa tích hợp.
-- Người dùng vẫn chưa nhận chức năng nào.
+- Item A sits coded waiting on Review.
+- Item B awaits acceptance criteria.
+- Item C is coding unintegrated.
+- Users still got zero functionality.
 
-**Cần đo công việc chảy qua hệ thống**, không chỉ ghi nhật ký người làm.
+**Measure work flowing through the system**, not personal busyness logs.
 
-## 9. Context switching là một khoản chi phí thường bị giấu
+## 9. Context Switching Is a Routinely Hidden Cost
 
-### 9.1. Không phải mọi thay đổi ngữ cảnh đều xấu
+### 9.1. Not Every Switch Is Harmful
 
-Developer có thể chuyển giữa review, pairing và viết test để **giúp một PBI tới Done**. Đó có thể là sự phối hợp cần thiết, không phải lãng phí.
+Switching between review, pairing, and writing tests to **help one PBI hit Done** is productive teamwork, not waste.
 
-Context switching trở thành vấn đề khi một người bị buộc **đồng thời sở hữu nhiều mục tiêu chưa hoàn tất**, liên tục quay lại các đoạn mã, họp hoặc giả định bị ngắt quãng.
+Context switching hurts when someone must **juggle multiple unfinished goals concurrently**, repeatedly reloading code, meetings, and interrupted assumptions.
 
-### 9.2. Các chi phí quan sát được
+### 9.2. Observable Costs
 
-- Đọc lại ticket, thiết kế và lịch sử PR.
-- Xây lại mô hình tinh thần của module.
-- Nhầm trạng thái branch, dữ liệu hoặc giả định.
-- Mất khoảng tập trung để giải bài toán phức tạp.
-- Delay phản hồi reviewer hoặc Product Owner.
-- Tăng công việc phối hợp và kiểm chứng lại.
-- Cảm giác nhiều hoạt động nhưng ít hạng mục Done.
+- Re-reading tickets, designs, and PR history.
+- Rebuilding mental models of modules.
+- Confusing branches, data states, or assumptions.
+- Losing deep focus needed for hard logic.
+- Delaying responses to reviewers or the Product Owner.
+- Multiplying coordination and re-verification overhead.
+- High motion alongside low Done output.
 
-Không cần viện dẫn một “định luật cố định mất 23 phút” để lý giải mọi trường hợp. **Chi phí đổi ngữ cảnh thay đổi theo công việc và người**; hãy quan sát thời gian chờ, rework và phản hồi của nhóm.
+No need to invoke a universal “23-minute recovery law.” **Switching costs vary by task and person**; inspect wait times, rework, and team feedback directly.
 
-### 9.3. Tình huống một Developer có bốn PBI
+### 9.3. One Developer With Four Active PBIs
 
-| Thứ trong ngày | Hành động | Hệ quả |
+| Time of Day | Action | Consequence |
 | --- | --- | --- |
-| Sáng | Xử lý PBI A, mở PR | A chưa Done, chờ review |
-| Giữa buổi | Bắt đầu PBI B vì “đừng để rảnh” | WIP tăng thêm một |
-| Chiều | Có phản hồi review A, đổi sang sửa | B bị gián đoạn |
-| Gần cuối | Batch lỗi, chuyển qua PBI C | A và B vẫn chưa Done |
-| Hôm sau | Được giao PBI D để “đủ utilization” | Nhiều bối cảnh và hàng chờ cùng mở |
+| Morning | Codes PBI A, opens PR | A un-Done, awaits review |
+| Midday | Starts PBI B so “not idle” | WIP rises by one |
+| Afternoon | A review arrives, switches back to fix | B interrupted |
+| Late day | Bug batch hits, switches to PBI C | Both A and B still un-Done |
+| Next morning | Assigned PBI D to “meet utilization” | Multiple contexts and queues stay open |
 
-Một phương án tốt hơn là **đưa thông tin blocker lên board, phối hợp giải quyết Review, phân loại incident và giới hạn số việc mở mới**. Không nhất thiết chỉ một việc ở mọi thời điểm; cần có **chính sách giúp hệ thống hoàn tất**.
+Better approach: **surface blockers on the board, help clear Review, triage incidents, and curb new starts**. You need not limit everyone strictly to one item always; build **policies helping the system finish**.
 
-## 10. Bộ dữ liệu thực hành: 12 hạng mục đang chồng lấn
+## 10. Practice Dataset: 12 Overlapping Items
 
-Để kiểm tra sự khác biệt giữa **nhiều việc bắt đầu** và **số việc hoàn tất**, dùng bộ dữ liệu giả định. Mỗi mốc `D1`, `D2`, ... là **đầu một ngày lịch tương đối**. Theo quy ước này, Start ở đầu D3 và Finish ở đầu D8 nghĩa là **5 ngày lịch**. Khi xét WIP đúng đầu một ngày, item vừa Finish **không còn WIP**, item vừa Start **được tính WIP**.
+To inspect **many starts** vs. **finished items**, use this hypothetical dataset. Milestones `D1`, `D2`, ... mark the **start of relative calendar days**. Under this convention, Starting at D3 start and Finishing at D8 start equals **5 calendar days**. When inspecting WIP right at day start, items finishing at that timestamp **exit WIP**, while items starting **enter WIP**.
 
-### 10.1. Dữ liệu Start–Finish
+### 10.1. Start–Finish Data
 
-| Item | Start | Finish | Cycle time (ngày) | Nội dung minh họa |
+| Item | Start | Finish | Cycle Time (days) | Illustrative Summary |
 | --- | --- | --- | ---: | --- |
-| I1 | D1 | D5 | 4 | Sửa nhãn trạng thái khóa |
-| I2 | D1 | D8 | 7 | Khắc phục API tiến độ |
-| I3 | D2 | D6 | 4 | Test quyền truy cập A/B |
-| I4 | D3 | D10 | 7 | Refactor mapping LMS |
-| I5 | D4 | D9 | 5 | Giao diện Tiếp tục bài học |
-| I6 | D5 | D11 | 6 | Khắc phục batch đồng bộ |
-| I7 | D6 | D13 | 7 | Cập nhật hợp đồng API |
-| I8 | D7 | D12 | 5 | Kiểm tra khóa đã hoàn tất |
-| I9 | D8 | D16 | 8 | Lỗi lịch sử tiến độ |
-| I10 | D9 | D15 | 6 | Cải tiến trạng thái đồng bộ |
-| I11 | D10 | D18 | 8 | Cải thiện CI contract tests |
-| I12 | D12 | D19 | 7 | Sửa lỗi timeout |
+| I1 | D1 | D5 | 4 | Fix course status label |
+| I2 | D1 | D8 | 7 | Fix progress API |
+| I3 | D2 | D6 | 4 | Test A/B access permissions |
+| I4 | D3 | D10 | 7 | Refactor LMS mapping |
+| I5 | D4 | D9 | 5 | Resume Lesson UI |
+| I6 | D5 | D11 | 6 | Fix sync batch job |
+| I7 | D6 | D13 | 7 | Update API contract |
+| I8 | D7 | D12 | 5 | Verify completed courses |
+| I9 | D8 | D16 | 8 | Progress history bug |
+| I10 | D9 | D15 | 6 | Improve sync status display |
+| I11 | D10 | D18 | 8 | Harden CI contract tests |
+| I12 | D12 | D19 | 7 | Fix timeout bug |
 
-**Tất cả số liệu chỉ để thực hành**, không đại diện một đội thật và không đủ để đánh giá hiệu quả tổ chức. Cột Cycle time được tính bằng **Finish trừ Start** theo mốc đầu ngày, không cộng cả hai ngày biên.
+**All figures exist purely for practice**, reflecting no real company or organizational assessment. Cycle time equals **Finish minus Start** at day-start timestamps, never double-counting endpoints.
 
-### 10.2. Cycle time trung bình và trung vị
+### 10.2. Mean and Median Cycle Time
 
 ```text
-Theo I1..I12:
+Across I1..I12:
 4, 7, 4, 7, 5, 6, 7, 5, 8, 6, 8, 7
 
-Tổng = 4 + 7 + 4 + 7 + 5 + 6 + 7 + 5 + 8 + 6 + 8 + 7
-     = 74 ngày-item
+Sum = 4 + 7 + 4 + 7 + 5 + 6 + 7 + 5 + 8 + 6 + 8 + 7
+    = 74 item-days
 
-Trung bình = 74 / 12 = 6,166... ngày/item
+Mean = 74 / 12 = 6.166... days/item
 
-Sắp tăng:
+Sorted ascending:
 4, 4, 5, 5, 6, 6, 7, 7, 7, 7, 8, 8
 
-Trung vị = (vị trí thứ 6 + thứ 7) / 2
-         = (6 + 7) / 2
-         = 6,5 ngày
+Median = (6th + 7th values) / 2
+       = (6 + 7) / 2
+       = 6.5 days
 ```
 
-Phân phối có các item ở đuôi **8 ngày**. Không được nói “mọi việc đều xong khoảng 6 ngày” vì dữ liệu có khác biệt và công việc chưa Done ở thời điểm quan sát còn không xuất hiện trong phân phối Completed items.
+The distribution reaches an **8-day** tail. Never claim “everything finishes in ~6 days” when variance exists and any still-unfinished work does not appear in completed-item stats.
 
-### 10.3. WIP và Work Item Age tại đầu D10
+### 10.3. WIP and Work Item Age at Start of D10
 
-Công thức theo mốc thời gian giả định:
+Rule at the hypothetical day-start timestamp:
 
 ```text
-WIP(D10) = số item thỏa Start <= D10 < Finish
+WIP(D10) = count of items satisfying Start <= D10 < Finish
 ```
 
-Đúng đầu D10:
+Right at start of D10:
 
-- I1 đã Finish ở D5.
-- I2 đã Finish ở D8.
-- I3 đã Finish ở D6.
-- I4 vừa Finish ở D10 → **không còn WIP**.
-- I5 đã Finish ở D9.
-- I6: D5 → D11 → **đang WIP**, age = 10 − 5 = **5 ngày**.
-- I7: D6 → D13 → **đang WIP**, age = **4 ngày**.
-- I8: D7 → D12 → **đang WIP**, age = **3 ngày**.
-- I9: D8 → D16 → **đang WIP**, age = **2 ngày**.
-- I10: D9 → D15 → **đang WIP**, age = **1 ngày**.
-- I11: vừa Start ở D10 → **đang WIP**, age = **0 ngày**.
-- I12 chỉ Start ở D12.
+- I1 Finished at D5.
+- I2 Finished at D8.
+- I3 Finished at D6.
+- I4 just Finished at D10 → **exits WIP**.
+- I5 Finished at D9.
+- I6: D5 → D11 → **in WIP**, age = 10 − 5 = **5 days**.
+- I7: D6 → D13 → **in WIP**, age = **4 days**.
+- I8: D7 → D12 → **in WIP**, age = **3 days**.
+- I9: D8 → D16 → **in WIP**, age = **2 days**.
+- I10: D9 → D15 → **in WIP**, age = **1 day**.
+- I11: just Started at D10 → **in WIP**, age = **0 days**.
+- I12 only Starts at D12.
 
-Vậy **WIP tại đầu D10 = 6 item**, gồm **I6, I7, I8, I9, I10, I11**; age tương ứng **5, 4, 3, 2, 1, 0 ngày**.
+Thus **WIP at start of D10 = 6 items**: **I6, I7, I8, I9, I10, I11**, with ages **5, 4, 3, 2, 1, 0 days** respectively.
 
-Age là **thời gian đã trôi qua** đối với item chưa Finished, không phải cycle time dự kiến còn lại. Nếu I9 chưa Done, không thể biết chính xác nó cần thêm bao nhiêu ngày chỉ từ age.
+Age measures **elapsed time** of an un-Done item, not remaining forecast time. If I9 remains unfinished, age alone cannot predict how many more days it needs.
 
-### 10.4. Throughput theo ba kỳ không chồng lấn
+### 10.4. Throughput Across Three Non-Overlapping Windows
 
-Quy ước ba kỳ:
+Three windows:
 
-- **Kỳ 1:** `D1 ≤ Finish < D8`.
-- **Kỳ 2:** `D8 ≤ Finish < D15`.
-- **Kỳ 3:** `D15 ≤ Finish < D22`.
+- **Window 1:** `D1 ≤ Finish < D8`.
+- **Window 2:** `D8 ≤ Finish < D15`.
+- **Window 3:** `D15 ≤ Finish < D22`.
 
-| Kỳ | Item Finished | Throughput |
+| Window | Finished Items | Throughput |
 | --- | --- | ---: |
-| D1–trước D8 | I1 (D5), I3 (D6) | **2 item** |
-| D8–trước D15 | I2 (D8), I5 (D9), I4 (D10), I6 (D11), I8 (D12), I7 (D13) | **6 item** |
-| D15–trước D22 | I10 (D15), I9 (D16), I11 (D18), I12 (D19) | **4 item** |
-| **Tổng** | **12 item** | **2 + 6 + 4 = 12** |
+| D1–before D8 | I1 (D5), I3 (D6) | **2 items** |
+| D8–before D15 | I2 (D8), I5 (D9), I4 (D10), I6 (D11), I8 (D12), I7 (D13) | **6 items** |
+| D15–before D22 | I10 (D15), I9 (D16), I11 (D18), I12 (D19) | **4 items** |
+| **Total** | **12 items** | **2 + 6 + 4 = 12** |
 
-Throughput bình quân đơn giản **12 / 3 = 4 item/kỳ**, nhưng dữ liệu **2–6–4** cho thấy biến động. Không được khẳng định đội có công suất cố định đúng bốn item/tuần.
+Simple mean throughput is **12 / 3 = 4 items/window**, yet **2–6–4** shows real variability. Never claim the team holds a fixed capacity of four items/week.
 
-### 10.5. P85 theo nearest-rank
+### 10.5. P85 via Nearest-Rank
 
-Với 12 cycle time đã sắp, theo phương pháp **nearest-rank**:
+Across the 12 sorted cycle times using **nearest-rank**:
 
 ```text
-rank = ceil(0,85 × 12) = ceil(10,2) = 11
+rank = ceil(0.85 × 12) = ceil(10.2) = 11
 
-Giá trị thứ 11 trong dãy tăng dần = 8 ngày.
+11th value ascending = 8 days.
 
-P85 mẫu = 8 ngày (nearest-rank).
+Sample P85 = 8 days (nearest-rank).
 ```
 
-Ở mẫu này, cả 12 item đều ≤ 8 ngày, nghĩa là **100% mẫu** không vượt 8 ngày. Kết quả P85 là **một giá trị thống kê của mẫu nhỏ**, không đủ để cam kết 85% item mới sẽ xong trong 8 ngày. Phương pháp nội suy percentile khác có thể cho kết quả khác; khi báo cáo phải nói rõ quy ước.
+In this sample, all 12 items are ≤ 8 days—meaning **100% of the sample** stayed within 8 days. Sample P85 is a **small-sample descriptive statistic**, insufficient to promise 85% of future items finish in 8 days. Other percentile interpolation methods yield different values; always state your method.
 
-### 10.6. Đọc dữ liệu như một người cải tiến hệ thống
+### 10.6. Reading Data Like a System Improver
 
-Những câu hỏi thực chất:
+Meaningful questions:
 
-1. Ở D10, sáu item WIP có đang tranh nhau cùng một reviewer hoặc test environment không?
-2. Nếu đội tiếp tục mở thêm I12 rồi I13, **khả năng Finish** của hệ thống có tăng tương ứng không?
-3. Một item age 12 ngày nhưng chưa Finish sẽ không nằm trong bảng 12 Completed items; làm sao đội phát hiện?
-4. Sự khác biệt throughput 2–6–4 do biến động thông thường, thay đổi chính sách hay một bottleneck?
-5. Nếu ticket I9 thực chất là một phần của PBI lớn chưa tích hợp, điểm Finish đã được chọn đúng chưa?
-6. Nếu trong tuần tới team hạ DoD, phép đo có còn so sánh được không?
+1. On D10, were the six WIP items competing for the same reviewer or test env?
+2. If the team kept starting I12 then I13, would system **Finish rate** rise proportionally?
+3. If an item aged 12 days without finishing, it disappears from completed tables—how does the team spot it?
+4. Did the **2–6–4** swing reflect normal noise, policy shifts, or a bottleneck?
+5. If I9 was actually a fragment of an unintegrated larger PBI, was Finish defined honestly?
+6. If DoD loosened next week, would numbers remain comparable?
 
-**Đo để tìm quyết định cần thay đổi, không để khen người tạo nhiều thẻ nhất.**
+**Measure to find decisions to improve, never to praise whoever creates the most cards.**
 
-## 11. Work Item Age: tín hiệu sớm khi công việc bị “giữ mở”
+## 11. Work Item Age: Early Warning When Work Gets “Held Open”
 
-### 11.1. Tại sao chỉ xem Completed items có thể gây lạc quan?
+### 11.1. Why Watching Completed Items Breeds False Optimism
 
-Một dashboard chỉ tính cycle time của 20 ticket Done gần đây có thể trông tốt, trong khi một PBI quan trọng bị chặn 25 ngày vẫn ở `In Progress`.
+A dashboard showing cycle time of the last 20 Done tickets can look great while a critical PBI sits blocked for 25 days in `In Progress`.
 
-**Work Item Age** cho thấy thời gian item **chưa Finish** đã đi qua kể từ Start. Khi age lớn bất thường, đội nên hỏi:
+**Work Item Age** shows elapsed time since Start for **unfinished** items. When age climbs unusually high, ask:
 
-- Có phụ thuộc bị quên không?
-- Phần việc có quá lớn để hiểu hoặc kiểm chứng không?
-- Có cần người khác pairing/review không?
-- Có thay đổi ưu tiên nhưng chưa công bố không?
-- Có thể hoàn tất một lát cắt đứng độc lập không?
-- Người yêu cầu đã được cập nhật kỳ vọng chưa?
+- Is there a forgotten dependency?
+- Is the scope too huge to grasp or verify?
+- Does someone need pairing/review help?
+- Did priority quietly shift unannounced?
+- Can a standalone slice finish safely?
+- Were requesters updated on revised expectations?
 
-### 11.2. Cách xử lý item già
+### 11.2. Handling Aging Items
 
-Thay vì “hãy làm nhanh lên”, dùng trình tự:
+Instead of “hurry up,” follow:
 
-1. Xác nhận trạng thái và thời điểm Start thật.
-2. Nêu blocker và tác động.
-3. Xem người/nhóm có thể giúp làm Done.
-4. Tránh kéo thêm việc Standard khi WIP đã đầy.
-5. Điều chỉnh cách chia scope **chỉ khi vẫn tạo giá trị thật và đáp ứng chất lượng**.
-6. Thông báo tình trạng, rủi ro và forecast mới cho người có liên quan.
-7. Ghi một cải tiến hệ thống nếu nguyên nhân lặp lại.
+1. Confirm true status and actual Start time.
+2. State blockers and impact.
+3. Identify teammates/teams able to help finish.
+4. Avoid pulling Standard items while WIP sits full.
+5. Re-slice scope **only if real value and quality hold**.
+6. Update status, risks, and forecasts for stakeholders.
+7. Log a systemic improvement if causes repeat.
 
-**Không reset Start date** vì item đã chờ quá lâu. Làm vậy mất khả năng học từ vấn đề và làm số liệu đẹp giả.
+**Never reset Start dates** just because an item aged long. That erases learning and fabricates pretty charts.
 
-## 12. Service Level Expectation và thời gian chờ
+## 12. Service Level Expectation and Waiting Times
 
-### 12.1. SLE là kỳ vọng có xác suất
+### 12.1. SLE Is a Probabilistic Expectation
 
-*Service Level Expectation (SLE)* trong Kanban là cách diễn đạt **kỳ vọng thời gian item đi từ Start tới Finish**, thường dựa trên dữ liệu lịch sử và gồm **mức thời gian + phần trăm**.
+A *Service Level Expectation (SLE)* in Kanban states **expected transit time from Start to Finish**, typically grounded in history with **duration + probability**.
 
-Ví dụ **giả định**:
+**Hypothetical** example:
 
-> “Với các bug Standard được định nghĩa cùng ranh giới hiện tại, chúng tôi kỳ vọng khoảng **85%** được Finished trong **không quá 10 ngày lịch**.”
+> “For Standard bugs bounded identically, we expect roughly **85%** to Finish within **10 calendar days or less**.”
 
-Đây không phải lời hứa 100% hoặc SLA theo hợp đồng. Cần nêu:
+This is neither a 100% promise nor a contractual SLA. State:
 
-- Loại item.
-- Start/Finish.
-- Khoảng thời gian và phần trăm.
-- Dữ liệu/giả định.
-- Những thay đổi workflow khiến cần tính lại.
+- Work item type.
+- Start/Finish rules.
+- Duration and percentile.
+- Data/assumptions.
+- Workflow changes requiring recalculation.
 
-### 12.2. SLE giúp nhìn vấn đề trước khi quá muộn
+### 12.2. SLE Spots Trouble Before It’s Too Late
 
-Nếu một item đã age 9 ngày trong luồng có SLE “85% ≤ 10 ngày”, team nên **chủ động gỡ blocker và cập nhật kỳ vọng**, không đợi nó vượt rồi bắt ai đó làm thêm giờ.
+When an active item hits age 9 in an “85% ≤ 10 days” flow, **proactively clear blockers and refresh expectations**, rather than waiting until day 11 and forcing overtime.
 
-### 12.3. Không biến SLE thành deadline nhân tạo cho mọi người
+### 12.3. Never Turn SLE Into an Artificial Individual Deadline
 
-Sai lầm:
+Mistake:
 
-> “Mọi Developer phải đóng ticket trước ngày thứ 10, nếu không đánh giá kém.”
+> “Every Developer must close tickets before day 10 or get penalized.”
 
-Cách dùng đúng hơn:
+Better use:
 
-> “Khi item có age gần hoặc vượt SLE, chúng ta cùng kiểm tra nguyên nhân, hỗ trợ hoàn tất và điều chỉnh forecast. Đo ở cấp dịch vụ, gắn với chất lượng.”
+> “When an item nears or crosses SLE, we inspect causes together, help finish, and update forecasts. Measure at service level alongside quality.”
 
-## 13. Cumulative Flow Diagram: khi đường Started bỏ xa đường Finished
+## 13. Cumulative Flow Diagram: When Started Pulls Away From Finished
 
-### 13.1. CFD giúp thấy WIP tích tụ
+### 13.1. CFD Exposes Accumulating WIP
 
-Trong một **Cumulative Flow Diagram (CFD)**, các lớp trạng thái thể hiện số item tích lũy qua thời gian. Khi:
+In a **Cumulative Flow Diagram (CFD)**, stacked bands plot cumulative items over time. When:
 
-- **Started tăng nhanh**, Finished tăng chậm → WIP tăng.
-- Dải Review dày lên → có thể có hàng chờ Review.
-- Đường Finished phẳng trong một khoảng → hệ thống không có item Finish trong khoảng.
-- Dải trạng thái tương đối ổn định → WIP có thể ổn định.
+- **Started climbs fast** while Finished flattens → WIP grows.
+- Review band thickens → Review queue likely grows.
+- Finished stays flat → zero items Finish during that window.
+- Bands track roughly parallel → WIP stays relatively steady.
 
-### 13.2. Sơ đồ minh họa
+### 13.2. Illustrative Sketch
 
 ```text
-Số item tích lũy
+Cumulative items
 ^
 |                                  Started      /---------
 |                                ___/         /
@@ -641,33 +641,33 @@ Số item tích lũy
 |               ____/      Finished   ___/
 |          ____/                    __/
 |      ___/                     ___/
-|_____/________________________/________________> Thời gian
+|_____/________________________/________________> Time
 
-Độ rộng vùng giữa Started và Finished thể hiện WIP
-theo cách tính và ranh giới của hệ thống.
+Vertical gap between Started and Finished reflects WIP
+per the system's counting rules and boundaries.
 ```
 
-CFD thực tế thường là các dải trạng thái xếp chồng, không chỉ hai đường phác họa.
+Real CFDs stack intermediate workflow bands rather than drawing just two lines.
 
-### 13.3. Không kết luận bằng biểu đồ một mình
+### 13.3. Never Diagnose From Charts Alone
 
-Nếu dải Review ngày càng dày, nguyên nhân có thể là:
+If the Review band thickens, causes might be:
 
-- PR quá lớn hoặc thiếu bối cảnh.
-- Chỉ một reviewer đủ quyền/kiến thức.
-- Reviewer bị gián đoạn vì incident.
-- Code chạy test rất chậm.
-- Policy “review theo tuần” tạo batch lớn.
-- Công cụ không cập nhật đúng khi PR đã merge.
-- Bước Review thực ra bao gồm chờ phê duyệt bảo mật.
+- Oversized or contextless PRs.
+- Single reviewer holding permissions/knowledge.
+- Reviewer pulled into incidents.
+- Slow test suites.
+- Weekly “review batch” habits.
+- Tool failing to sync merged PRs.
+- Review secretly hiding security sign-off waits.
 
-Cần **xem item và hỏi người tham gia dòng**, không tự động đổ lỗi cho QA hoặc reviewer.
+**Inspect real items and ask flow participants** instead of blaming QA or reviewers automatically.
 
-## 14. Chính sách WIP: điều tiết đầu vào để cải thiện đầu ra
+## 14. WIP Policies: Throttling Input to Improve Output
 
-### 14.1. Giới hạn WIP là rào chắn cấp hệ thống
+### 14.1. WIP Limits Are System Guardrails
 
-Trong Kanban, **WIP control** giúp giới hạn lượng item đã Start nhưng chưa Finish. Một mô hình đơn giản:
+In Kanban, **WIP control** caps started-yet-unfinished items. Simple layout:
 
 ```text
 Options -> Ready -> In Progress -> Review -> Verification -> Done
@@ -676,518 +676,518 @@ Options -> Ready -> In Progress -> Review -> Verification -> Done
                         overall WIP <= 5
 ```
 
-Con số 3/2/2 và tổng 5 chỉ là **ví dụ thử nghiệm**. Team phải xem liệu từng cột và tổng limit có nhất quán với năng lực và cơ chế xử lý thật không.
+Numbers 3/2/2 and total 5 are **trial values**. Check whether column and system limits fit real capacity and workflow steps.
 
-### 14.2. Một bảng trạng thái mẫu
+### 14.2. Sample Board Snapshot
 
-| Trạng thái | WIP hiện có | Limit thử nghiệm |
+| State | Current WIP | Trial Limit |
 | --- | ---: | ---: |
 | In Progress | 2 | 3 |
 | Review | 3 | 2 |
 | Verification | 1 | 2 |
-| **Toàn hệ thống** | **6** | **5** |
+| **Whole system** | **6** | **5** |
 
-Review và tổng WIP đang **vượt limit**. Một Developer vừa rảnh không nên mặc định Start thêm PBI, mà có thể:
+Review and total WIP sit **above limit**. A newly free Developer shouldn’t start another PBI by default, instead:
 
-- Review một thay đổi phù hợp chuyên môn/quyền.
-- Pairing hỗ trợ reviewer giải thích ngữ cảnh.
-- Sửa test đang đỏ.
-- Gỡ phụ thuộc môi trường.
-- Làm rõ một quyết định nghiệp vụ đang chặn Done.
+- Reviewing a PR matching skills/permissions.
+- Pairing to walk reviewers through context.
+- Fixing red tests.
+- Clearing environment blocks.
+- Clarifying a blocking business rule.
 
-### 14.3. Khi vượt limit không phải để phạt người
+### 14.3. Exceeding Limits Is Not for Punishing Staff
 
-Vượt limit là **tín hiệu**. Đôi khi có lý do chính đáng:
+Breaching a limit is a **signal**. Legitimate reasons happen:
 
-- Sự cố sản phẩm thật.
-- Hai item cần xử lý song song vì đang chờ bên ngoài.
-- Môi trường hoặc cấp quyền không phù hợp.
-- Chính sách limit đặt quá thấp so với đặc thù công việc.
-- Thông tin trên board chưa được cập nhật.
+- Genuine production incidents.
+- Two items running parallel while one awaits external input.
+- Mismatched environments or permissions.
+- Trial limit set unrealistically tight for work traits.
+- Stale board updates.
 
-Điều cần làm là **công bố lý do, xử lý rủi ro và xem lại chính sách**, không che item hoặc trách phạt người tạo tín hiệu.
+**Surface the reason, manage risk, and tune policies**—never hide items or punish whoever triggered the alert.
 
-### 14.4. Đừng giảm WIP bằng cách thay nhãn
+### 14.4. Never Lower WIP by Relabeling
 
-Sai:
+Wrong:
 
-> “Đưa tất cả thẻ blocked về `Ready`; dashboard sẽ báo WIP = 2.”
+> “Move all blocked cards back to `Ready`; dashboard will show WIP = 2.”
 
-Nếu item **đã Start nhưng chưa Finish**, nó vẫn cần được xem trong WIP theo ranh giới đã định. Đổi nhãn để giảm WIP khiến mô hình thời gian không còn đáng tin.
+If an item **Started and hasn’t Finished**, it stays in WIP per defined bounds. Faking labels corrupts cycle-time data.
 
-### 14.5. Điều gì xảy ra nếu giảm limit quá mạnh?
+### 14.5. What Happens If Limits Are Too Tight?
 
-Nếu team chỉ cho phép một item WIP trong khi item cần review từ đối tác mất nhiều ngày, hệ thống có thể **không dùng được năng lực hợp lý**. Cần cân bằng:
+Capping total WIP to one item while awaiting multi-day partner reviews **starves valid capacity**. Balance against:
 
-- Sự độc lập và kích thước item.
-- Khả năng swarming.
-- Độ trễ ngoài quyền kiểm soát.
-- Năng lực kỹ năng.
-- Mức urgency và rủi ro.
-- Throughput, cycle time, age và chất lượng quan sát được.
+- Item independence and size.
+- Swarming capability.
+- Uncontrollable external delays.
+- Skill breadth.
+- Urgency and risk.
+- Observed throughput, cycle time, age, and quality.
 
-**Limit phù hợp được học qua thử nghiệm**, không được suy từ số nhân sự rồi cố định vĩnh viễn.
+**Right-sized limits come from experiments**, never fixed headcount ratios locked forever.
 
-## 15. Pull và chính sách “hoàn tất trước khi bắt đầu thêm”
+## 15. Pull and “Finish Before Starting More” Policies
 
-### 15.1. Pull khác đẩy việc cho người chưa có task
+### 15.1. Pull Differs From Pushing Tasks Onto Idle Hands
 
-Trong push system, người quản lý có thể giao sẵn nhiều ticket cho mỗi Developer. Trong pull system, team **lựa chọn item tiếp theo khi đủ năng lực theo chính sách**, và xem xét lượng WIP còn mở.
+In push systems, managers preload tickets onto every Developer. In pull systems, teams **select the next item when policy-defined capacity opens**, checking current WIP.
 
-“Stop starting, start finishing” là một **khẩu quyết thực hành hữu ích**, không phải nguyên tắc cấm mọi hoạt động song song.
+“Stop starting, start finishing” is a **helpful practical motto**, not a rule banning all parallel activity.
 
-### 15.2. Chuyển từ câu hỏi “ai đang rảnh?” sang “việc nào cần hoàn tất?”
+### 15.2. Shift From “Who’s Free?” to “What Needs Finishing?”
 
-Một daily flow review có thể hỏi:
+A daily flow review asks:
 
-1. Item nào ở Verification có thể Finish hôm nay?
-2. Item nào đang chờ review quá lâu?
-3. Item nào age cao nhất?
-4. Có người có thể pairing/swarm gỡ điểm nghẽn?
-5. Mức WIP hiện có cho phép kéo item mới không?
-6. Công việc khẩn nào thật sự cần ưu tiên vượt luồng?
-7. Người yêu cầu cần được báo thay đổi dự báo nào?
+1. Which Verification items can Finish today?
+2. Which items waited too long in review?
+3. Which items carry highest age?
+4. Who can pair/swarm to clear bottlenecks?
+5. Does WIP allow pulling a new item?
+6. Which urgent items legitimately override normal order?
+7. Which forecast shifts need stakeholder notice?
 
-Câu hỏi cũ “mỗi người hôm qua làm gì?” có thể hữu ích trong một số bối cảnh, nhưng **không tự tạo quyết định điều tiết flow**.
+The old “what did everyone do yesterday?” helps sometimes, yet **creates zero flow-control decisions on its own**.
 
-### 15.3. Replenishment khi có năng lực
+### 15.3. Replenishment When Capacity Opens
 
-Nhóm không cần Start tất cả PBI đang `Ready`. Khi có năng lực:
+Teams needn’t Start all `Ready` PBIs at once. When capacity opens:
 
-- Chọn item có giá trị/rủi ro phù hợp.
-- Làm rõ acceptance criteria trước khi kéo.
-- Xem deadline thật, tác động người dùng.
-- Xem phụ thuộc và năng lực kiểm chứng.
-- Không chọn chỉ vì ticket dễ làm hoặc người đề nghị có quyền lực hơn.
-- Không kéo tới mức vượt limit khi chưa có lý do minh bạch.
+- Pick items aligned by value and risk.
+- Confirm clear acceptance criteria before pulling.
+- Weigh real deadlines and user impact.
+- Check dependencies and verification readiness.
+- Never pick merely because tickets look easy or requesters hold clout.
+- Never exceed limits without transparent rationale.
 
-### 15.4. Không đồng nghĩa bỏ Product Owner
+### 15.4. Never Bypass the Product Owner
 
-Nếu team dùng Scrum, **Product Owner** vẫn chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý Product Backlog hiệu quả. Pull/WIP policies **không được dùng để bỏ accountability ấy**. Trong hệ thống không dùng Scrum, quyền ưu tiên và phân loại rủi ro vẫn cần được làm rõ.
+If running Scrum, the **Product Owner** remains accountable for maximizing value and effective Product Backlog management. Pull/WIP rules **must never erase that accountability**. In non-Scrum flows, priority and risk authority still need clarity.
 
-## 16. Swarming, pairing và cộng tác vượt ranh giới cá nhân
+## 16. Swarming, Pairing, and Cross-Boundary Collaboration
 
-### 16.1. Vì sao “một người — một PBI” có thể gây hại?
+### 16.1. Why “One Person — One PBI” Can Harm Flow
 
-Khi mỗi PBI “thuộc sở hữu riêng” một Developer từ đầu đến cuối, có thể xuất hiện:
+When every PBI belongs exclusively to one Developer start-to-finish:
 
-- Người khác ngại giúp review hoặc test.
-- Chuyên gia chỉ có thời gian giải quyết phần việc cá nhân.
-- Knowledge silo không giảm.
-- Lỗi tích hợp bị coi là vấn đề “của team khác”.
-- Người có năng lực trống bị giao việc mới thay vì giúp hoàn tất.
+- Teammates hesitate to help review or test.
+- Specialists guard solo tasks.
+- Knowledge silos persist.
+- Integration bugs feel like “the other team’s fault.”
+- Free teammates get handed new work instead of helping finish.
 
-**Trách nhiệm giải trình về công việc không cần đồng nghĩa cô lập công việc vào một người.**
+**Accountability for work never requires isolating work to one person.**
 
-### 16.2. Swarming là gì?
+### 16.2. What Is Swarming?
 
-*Swarming* là khi những người phù hợp **tạm tập trung hỗ trợ một vấn đề/hạng mục** để gỡ blocker hoặc đưa nó tới Done. Ví dụ:
+*Swarming* means relevant teammates **temporarily converge on one item/issue** to break blockers or drive it to Done. Examples:
 
-- Developer frontend và backend cùng kiểm tra contract.
-- Người kiểm thử hỗ trợ thiết kế scenario trước khi code.
-- Chuyên gia bảo mật tham gia sớm để ngăn rework.
-- Hai Developers cùng xác định nguyên nhân CI flaky.
-- Product Owner làm rõ acceptance criteria ngay khi nhóm đang bị chặn.
+- Frontend and backend Developers align on contracts together.
+- Tester co-designs scenarios pre-coding.
+- Security specialist pairs early to prevent rework.
+- Two Developers trace a flaky CI break together.
+- Product Owner clarifies acceptance criteria immediately when blocked.
 
-Không cần huy động cả team vào một lỗi nhỏ; swarming phải có **mục tiêu, thời lượng và quyết định** cụ thể.
+No need to swarm the entire team onto tiny bugs; give swarming **clear goals, timeboxes, and decisions**.
 
-### 16.3. Pairing là đầu tư vào flow, không phải “hai người làm một việc nên phí”
+### 16.3. Pairing Invests in Flow, Not “50% Wasted Effort”
 
-Hai người cùng làm có thể:
+Two people working together can:
 
-- Giảm thời gian chờ review.
-- Bắt lỗi sớm.
-- Chia sẻ tri thức, giảm một điểm phụ thuộc.
-- Làm rõ giả định phức tạp.
-- Hỗ trợ Developer ít kinh nghiệm hiểu module.
-- Tạo thay đổi nhỏ, test được và dễ bảo trì.
+- Eliminate review wait times.
+- Catch bugs instantly.
+- Spread knowledge, cutting single-person bottlenecks.
+- Clarify tricky assumptions.
+- Onboard less experienced teammates into complex modules.
+- Ship smaller, testable, maintainable changes.
 
-**Không được mặc định pairing luôn tốt hơn làm độc lập**; có những việc đơn giản không cần hai người. Đánh giá theo tác động lên **time-to-Done, chất lượng và khả năng duy trì năng lực** thay vì chỉ đếm số người cùng mở một màn hình.
+**Do not treat pairing as always superior to solo work**; simple tasks rarely need two people. Evaluate impact on **time-to-Done, quality, and capability resilience** instead of counting solo screens.
 
-### 16.4. Ví dụ hỗ trợ một item chờ Review
+### 16.4. Example Helping a Review-Blocked Item
 
-Trước:
+Before:
 
-- A mở PR.
-- B không có việc và Start PBI mới.
-- Reviewer C bận, PR A chờ ba ngày.
-- A chuyển sang B, khó quay lại sửa code A.
+- A opens PR.
+- B finishes task, immediately Starts new PBI.
+- Reviewer C is busy; A’s PR waits three days.
+- A switches to B, struggling later to revisit A’s code.
 
-Sau cải tiến:
+After improvement:
 
-- B đọc test và contract của PR A, phối hợp nếu đủ năng lực/quyền.
-- C hỗ trợ quyết định phần rủi ro cao thay vì làm hết phần kiểm tra có thể tự động.
-- A sửa feedback trong cùng ngữ cảnh.
-- Item A qua Verification và Done.
-- B chỉ kéo việc mới khi WIP còn năng lực.
+- B inspects tests and contracts on A’s PR, collaborating within skills/permissions.
+- C focuses on high-risk judgment rather than manual checks automation handles.
+- A addresses review notes while context is fresh.
+- Item A clears Verification to Done.
+- B pulls new work only when WIP capacity allows.
 
-Điểm cải thiện không phải **giảm mức bận của B**, mà là **biến thời gian của B thành tiến độ hoàn tất của hệ thống**.
+Improvement came not from **keeping B busy**, but from **turning B’s time into system completions**.
 
-## 17. Nút cổ chai: đừng ép một bước yếu làm việc nhanh bằng cách đẩy thêm vào nó
+## 17. Bottlenecks: Never Speed Up a Constrained Step by Dumping More Work Into It
 
-### 17.1. Nút cổ chai là ranh giới năng lực của toàn dòng
+### 17.1. Bottlenecks Govern System Throughput
 
-Trong một hệ thống có nhiều bước nối tiếp, một bước có năng lực giới hạn có thể **ràng buộc throughput toàn dòng**. Đẩy thêm item vào trước bước ấy có thể làm queue dài hơn mà không giúp hoàn tất.
+In sequential flows, one capacity-limited step **caps overall throughput**. Pushing extra work ahead of it just builds queues without raising output.
 
-Ví dụ:
+Example:
 
-| Bước trong luồng | Năng lực minh họa | Điều kiện |
+| Flow Step | Illustrative Capacity | Condition |
 | --- | ---: | --- |
-| Code | 10 item/tuần | PBI tương tự nhau theo giả định |
-| Review | 6 item/tuần | Có kỹ năng và thời gian review phù hợp |
-| Verification | 5 item/tuần | Test environment và kiểm thử hiện tại |
-| Đạt Done | Tối đa khoảng 5 item/tuần trong trường hợp lý tưởng | Bỏ qua rework/biến động để minh họa |
+| Code | 10 items/week | Hypothetical comparable PBIs |
+| Review | 6 items/week | Fitting review skill and time |
+| Verification | 5 items/week | Current test env and checks |
+| Reached Done | Max ~5 items/week ideal | Ignoring rework/variance for illustration |
 
-Nếu đầu vào liên tục là 10 item/tuần, việc bắt cả team **tạo đủ 10 item code mỗi tuần** không giúp khâu Verification vượt năng lực 5 item/tuần. Phần chênh lệch có thể trở thành WIP/queue.
+With 10 items/week arriving upstream, demanding developers **code all 10 weekly** never lifts Verification past 5 items/week. The surplus turns into WIP/queues.
 
-Bảng là mô hình đơn giản, **không phản ánh một dây chuyền thực có rework và các item khác kích thước**. Nó giúp làm rõ vấn đề của tối ưu năng lực cục bộ.
+This simplified model **omits real rework and mixed sizes**, yet vividly exposes local-efficiency folly.
 
-### 17.2. Tìm nút cổ chai bằng chứng nào?
+### 17.2. Evidence Revealing Bottlenecks
 
-- Nhiều item chờ cùng một trạng thái.
-- Work item age tăng trước một bước.
-- Review wait hoặc test wait dài.
-- Người ở bước trước liên tục “đang bận” trong khi Done ít.
-- Việc có rủi ro cao chỉ một chuyên gia xử lý.
-- Tỷ lệ rework hoặc test flaky cao.
-- Đầu vào biến động làm thời gian chờ tăng mạnh.
+- Items piling in one state.
+- Work item age rising ahead of a step.
+- Long review or test wait times.
+- Upstream roles perpetually “busy” while Done stays low.
+- High-risk items gated by one specialist.
+- Heavy rework or flaky tests.
+- Arrival bursts spiking wait times.
 
-Không kết luận nguyên nhân chỉ từ việc một cá nhân có ít ticket Done. **Cần phân biệt năng lực, chất lượng đầu vào, chính sách và phụ thuộc**.
+Never blame slow output solely on a person closing fewer tickets. **Distinguish capacity, input quality, policies, and dependencies.**
 
-### 17.3. Các chiến lược xử lý thực tế
+### 17.3. Practical Strategies
 
-1. **Giảm đầu vào** trước bước nghẽn bằng WIP limit và pull.
-2. **Tăng chất lượng đầu vào**: PR nhỏ, test rõ, acceptance criteria đủ hiểu.
-3. **Tăng năng lực có trách nhiệm**: pairing, đào tạo reviewer dự phòng, tự động hóa lặp lại.
-4. **Giảm lô xử lý**: review sớm thay vì đợi thứ Sáu, chạy CI theo từng PR.
-5. **Sắp thứ tự hợp lý**: ưu tiên item gần Done hoặc có rủi ro cần xử lý.
-6. **Loại bỏ phụ thuộc không cần thiết**: feature teams, contract tests và self-service phù hợp.
-7. **Đánh giá lại hệ thống**: khi bottleneck cũ giảm, bottleneck mới có thể lộ ra.
+1. **Throttle input** ahead of constraints via WIP limits and pull.
+2. **Raise input quality:** smaller PRs, clear tests, solid AC.
+3. **Expand constrained capacity responsibly:** pairing, backup reviewers, automating repetitive checks.
+4. **Shrink batch sizes:** review early rather than Friday dumps, CI per PR.
+5. **Prioritize wisely:** favor near-Done or risk-critical items.
+6. **Eliminate needless dependencies:** feature teams, contract tests, self-service.
+7. **Re-evaluate system:** relieving one constraint reveals the next.
 
-**Không giải nút nghẽn bảo mật bằng cách bỏ chuyên gia phê duyệt bắt buộc**. Cải thiện có thể là tham gia sớm, tự động hóa bằng chứng và người thay thế đủ thẩm quyền.
+**Never “solve” security bottlenecks by dropping mandatory specialist approvals.** Engage earlier, automate evidence, and cross-train authorized backups.
 
-### 17.4. “Bận ở bottleneck” cũng không có nghĩa phải 100% mãi mãi
+### 17.4. Even Bottlenecks Need Less Than 100% Loading
 
-Một bước quan trọng cần năng lực dự phòng để xử lý biến động và kiểm soát chất lượng. Nếu reviewer luôn được xếp kín đến phút cuối, review khẩn có thể chờ và việc sửa lỗi nghiêm trọng cũng bị đẩy lùi.
+Critical constrained steps need slack for variability and quality judgment. Booking a key reviewer solid to the last minute forces urgent reviews and critical fixes to stall.
 
-**Năng lực đệm được thiết kế có mục đích có thể làm hệ thống đáng tin hơn**.
+**Intentional buffer capacity makes systems more dependable.**
 
-## 18. Năng lực dự phòng: không rảnh vô ích, cũng không phải luôn làm thêm
+## 18. Reserve Capacity: Neither Useless Idleness Nor Free Overtime
 
-### 18.1. Tại sao khoảng trống có thể tạo giá trị?
+### 18.1. Why Slack Creates Value
 
-Trong hệ thống có biến động, một khoảng năng lực chưa được phân bổ cứng cho một ticket mới có thể dùng để:
+Under variability, unallocated capacity absorbs:
 
-- Hỗ trợ item đang bị chặn.
-- Review yêu cầu có rủi ro.
-- Phản hồi incident.
-- Cải thiện CI/test.
-- Cập nhật tài liệu quan trọng.
-- Học một kỹ năng giúp giảm knowledge silo.
-- Làm rõ một thay đổi cần nhiều team phối hợp.
-- Xử lý vấn đề nhỏ trước khi phát triển thành sự cố.
+- Helping blocked items.
+- Reviewing high-risk changes.
+- Incident response.
+- Improving CI/tests.
+- Updating critical docs.
+- Cross-training to reduce knowledge silos.
+- Clarifying multi-team changes.
+- Fixing small issues before they turn into outages.
 
-Không nên diễn giải **capacity buffer = bắt người làm việc miễn phí ngoài giờ**. Nó nằm trong khả năng phối hợp được tổ chức công nhận.
+Never interpret **capacity buffer = forcing unpaid overtime**. It lives inside organizationally recognized collaboration capacity.
 
-### 18.2. Năng lực đệm khác nhàn rỗi do thiếu việc thật
+### 18.2. Intentional Slack Differs From Lack of Demand
 
-Một đội có thể thực sự thiếu nhu cầu, không rõ mục tiêu hoặc phân bổ nhân sự không phù hợp. Trong trường hợp ấy, cần trao đổi **chiến lược sản phẩm, kỹ năng và phân bổ năng lực**. Không nên viện dẫn Kanban để giữ cả team chờ vô hạn.
+A team might genuinely lack demand, goals, or balanced staffing. Then revisit **product strategy, skills, and capacity allocation**—never cite Kanban to keep teams sitting idle indefinitely.
 
-Điểm phân biệt là **đệm có mục đích phục vụ flow và biến động**, chứ không phải “không có việc làm nhưng không ai ra quyết định”.
+The line is **purposeful slack serving flow and variance**, vs. “having nothing to do because decisions stalled.”
 
-### 18.3. Cách lập kế hoạch năng lực thực dụng
+### 18.3. Pragmatic Capacity Allocation
 
-Giả sử team có tổng năng lực 100 đơn vị thời gian trong một chu kỳ quan sát, với lượng incident biến động. Có thể **thử nghiệm**:
+With 100 capacity units and variable incident demand, teams can **experiment**:
 
-- Một phần cho PBI có thứ tự rõ.
-- Một phần cho việc đang chờ hoàn tất (review, integration).
-- Một khoảng đệm để xử lý rủi ro hoặc unexpected work.
-- Một khoảng đầu tư vào chất lượng và chia sẻ tri thức.
+- A share for ordered PBIs.
+- A share for finishing active items (reviews, integration).
+- A buffer for risk and unexpected work.
+- An investment slice for quality and knowledge sharing.
 
-**Không có tỷ lệ 70/20/10 hoặc 80/20 cố định áp dụng mọi nơi**. Tỷ lệ thực tế phải được học từ nhu cầu và thay đổi theo mùa, loại công việc, rủi ro.
+**No fixed 70/20/10 or 80/20 rule applies everywhere.** Tune ratios from real demand across seasons, work mixes, and risks.
 
-### 18.4. Nếu buffer không bao giờ được dùng vào điều gì hữu ích?
+### 18.4. What If the Buffer Never Gets Used Usefully?
 
-Hãy kiểm tra:
+Inspect:
 
-- Có thật team cần buffer lớn như vậy không?
-- Có thể giảm biến động bằng CI, test, tri thức chung?
-- Có việc nâng chất lượng nào đáng làm?
-- Có thiếu thông tin về nhu cầu người dùng?
-- Có thể thay lịch trực hoặc cơ chế hỗ trợ không?
-- Có cần điều chỉnh phân bổ người giữa các dịch vụ?
+- Is the buffer genuinely oversized?
+- Can CI, tests, and shared skills cut variance?
+- Is high-value quality work going undone?
+- Are user demand channels unclear?
+- Should on-call rotations or support structures adjust?
+- Is staffing imbalanced across services?
 
-**Đệm có ích không phải một lý do để ngừng cải tiến**.
+**Useful slack is never an excuse to stop improving.**
 
-## 19. Definition of Done: đừng giao phần mềm nhanh hơn bằng cách giao lỗi
+## 19. Definition of Done: Never Ship Faster by Shipping Bugs
 
-### 19.1. “Code Complete” không phải “Done”
+### 19.1. “Code Complete” Is Not “Done”
 
-Trong Scrum, **Definition of Done (DoD)** mô tả trạng thái của Increment khi nó đáp ứng các biện pháp chất lượng cần thiết. Một Product Backlog Item chưa đạt DoD **không thể được tính vào Increment**, cũng không được trình bày như hoàn tất tại Sprint Review.
+In Scrum, the **Definition of Done (DoD)** describes the Increment’s state meeting product quality measures. Any PBI short of DoD **cannot enter the Increment** or be presented as completed at Sprint Review.
 
-Đối với ví dụ “Tiếp tục bài học”:
+For “Resume Lesson”:
 
-- UI đã gọi API nhưng chưa kiểm tra quyền → **chưa Done**.
-- API trả đúng bài nhưng integration tests còn đỏ → **chưa Done**.
-- Test pass trong unit nhưng hành vi end-to-end không hoạt động → **chưa Done** theo DoD phù hợp.
-- Chức năng đáp ứng DoD nhưng đang chờ cửa sổ phát hành được duyệt → có thể **Done nhưng chưa Released**, tùy ranh giới và chính sách sản phẩm.
+- UI calls API without permission checks → **not Done**.
+- API returns right lesson while integration tests fail → **not Done**.
+- Unit tests pass while end-to-end journey breaks → **not Done** under proper DoD.
+- Feature meets DoD awaiting approved release window → **Done yet unreleased**, per product bounds and policy.
 
-**Đừng hạ DoD để tăng throughput hoặc làm đẹp Sprint burndown**.
+**Never dilute DoD to inflate throughput or polish Sprint burndowns.**
 
-### 19.2. Cơ chế tích lũy rework khi chất lượng bị bỏ qua
+### 19.2. How Skipped Quality Compounds Rework
 
-Tổ chức có thể cho phép mark Done khi code merge, nhưng đến cuối kỳ mới chạy test. Hàng chục item Done sau đó phát sinh bug cần sửa, khiến team phải:
+Marking Done on merge while testing at cycle end breeds dozens of post-Done defects forcing teams to:
 
-- Mở lại ticket hoặc tạo bug mới.
-- Khôi phục ngữ cảnh sau nhiều ngày.
-- Tạm dừng PBI hiện tại để xử lý.
-- Chờ review và test thêm lần nữa.
-- Thực hiện hotfix rủi ro cao.
+- Reopen tickets or file new bugs.
+- Reload old mental contexts days later.
+- Pause current PBIs to patch.
+- Re-queue through review and testing.
+- Run risky hotfixes.
 
-Một “thành tựu” throughput ngắn hạn có thể làm tăng **dòng rework tương lai**, phá khả năng dự báo và niềm tin người dùng.
+Short-term throughput spikes fuel **future rework waves**, wrecking predictability and user trust.
 
-### 19.3. Guardrails chất lượng khi thử giảm WIP
+### 19.3. Quality Guardrails When Lowering WIP
 
-Nên theo dõi đồng thời:
+Monitor concurrently:
 
-- Lỗi hồi quy hoặc defect escape.
-- Test tự động đáng tin và tỷ lệ flaky.
-- Lỗi hợp đồng API giữa các thành phần.
-- Kiểm tra phân quyền A/B và riêng tư.
-- Tác động khách hàng và khôi phục sau sự cố.
-- Các trường hợp bỏ qua test/ngoại lệ chính sách.
-- Tỷ lệ PBI phải mở lại vì chưa thật sự hoàn tất.
+- Regressions or escaped defects.
+- Reliable automated tests and flake rates.
+- Cross-component API contract breaks.
+- A/B authorization and privacy checks.
+- Customer impact and incident recovery.
+- Skipped tests or policy waivers.
+- Share of PBIs reopened for incomplete work.
 
-Một can thiệp chỉ được coi là cải tiến nếu **các rủi ro quan trọng không bị đẩy ra ngoài phạm vi đo**.
+An intervention counts as improvement only when **critical risks aren’t pushed outside measurement bounds**.
 
-## 20. Scrum: tránh biến Sprint thành cuộc đua lấp đầy lịch của Developers
+## 20. Scrum: Avoid Turning Sprints Into a Race to Fill Developer Schedules
 
-### 20.1. Sprint Goal không phải “ai cũng phải đủ task”
+### 20.1. Sprint Goal Is Not “Keep Everyone’s Calendar Full”
 
-Sprint Goal là cam kết giúp Scrum Team tập trung vào **một mục tiêu chung có giá trị**. Nếu Sprint Planning chọn quá nhiều PBI chỉ để sử dụng hết từng giờ, team có thể:
+The Sprint Goal commits the Scrum Team to **one valuable shared objective**. Over-stuffing Sprint Planning just to pack every hour causes:
 
-- Khó làm Increment Done.
-- Có nhiều item dở dang cuối Sprint.
-- Bị chặn ở test/review.
-- Không còn năng lực xử lý phản hồi quan trọng.
-- Đánh mất cơ hội điều chỉnh Sprint Backlog khi học được điều mới.
+- Failing to reach DoD Increments.
+- Unfinished carryover piles at Sprint end.
+- Test/review gridlock.
+- Zero slack for urgent feedback.
+- Inability to adapt the Sprint Backlog on discoveries.
 
-Một Sprint Goal như:
+A Sprint Goal like:
 
-> “Học viên đã đăng nhập tiếp tục đúng bài đang dở, kể cả khi khóa học có trạng thái đặc biệt.”
+> “Signed-in learners resume exact unfinished lessons even across special course states.”
 
-Có ích hơn:
+beats:
 
-> “Mọi Developer hoàn tất đủ 12 ticket đã phân bổ, không để trống giờ nào.”
+> “Every Developer finishes 12 assigned tickets with zero idle hours.”
 
-### 20.2. Sprint Planning phải tính khả năng hoàn tất
+### 20.2. Sprint Planning Must Respect Completion Capacity
 
-Developers và Product Owner nên thảo luận:
+Developers and Product Owner weigh:
 
-- PBI nào thực sự cần cho Sprint Goal?
-- Có thể chia lát cắt nào nhỏ và có giá trị?
-- Khả năng review/test/integration có theo kịp?
-- Có rủi ro vận hành và incident dự kiến?
-- WIP đang mở từ Sprint trước có gì chưa Done?
-- Có kỹ năng nào đang là điểm nghẽn?
-- Chất lượng và DoD yêu cầu điều gì?
+- Which PBIs truly serve the Sprint Goal?
+- Which small valuable slices can finish?
+- Can review/testing/integration keep pace?
+- What ops/incident risks are expected?
+- Does carryover WIP remain un-Done from last Sprint?
+- Which skills sit at bottlenecks?
+- What do quality and DoD require?
 
-**Không được tự động mang mọi PBI chưa Done sang Sprint tiếp theo như một cam kết đã được duyệt**. Product Owner xem lại thứ tự Product Backlog và Developers lập kế hoạch phù hợp Sprint mới.
+**Never auto-roll unfinished PBIs into the next Sprint as committed scope.** The Product Owner re-evaluates backlog order while Developers plan realistically for the new Sprint.
 
-### 20.3. Daily Scrum nhìn tiến độ hướng mục tiêu
+### 20.3. Daily Scrum Inspects Progress Toward the Goal
 
-Daily Scrum của Developers để **kiểm tra tiến độ hướng Sprint Goal và thích ứng Sprint Backlog**, không phải phiên báo cáo trạng thái cá nhân cho quản lý.
+Developers run Daily Scrum to **inspect progress toward the Sprint Goal and adapt the Sprint Backlog**, never as upward status reporting to management.
 
-Một số câu hỏi hỗ trợ:
+Useful questions:
 
-- Item nào đang gần Done nhất?
-- Có item age cao đang đe dọa Sprint Goal?
-- Có việc review/test cần swarm?
-- Có nên dừng kéo PBI mới để hoàn tất Increment?
-- Có thay đổi dự báo nào cần trao đổi với PO?
+- Which item is nearest Done?
+- Which aging item threatens the Sprint Goal?
+- Where should we swarm review/testing?
+- Should we stop pulling new PBIs to finish the Increment?
+- Do forecast shifts need PO alignment?
 
-Scrum Guide không áp đặt mẫu “hôm qua–hôm nay–blocker” cứng; Developers chọn cấu trúc phù hợp miễn đạt mục đích.
+The Scrum Guide mandates no rigid “yesterday–today–blockers” script; Developers pick any structure achieving the event’s purpose.
 
-### 20.4. Sprint Review và Retrospective
+### 20.4. Sprint Review and Retrospective
 
-- **Sprint Review:** kiểm tra Increment thực sự Done với stakeholder và điều chỉnh Product Backlog. Không biến thành bản trình chiếu số giờ bận hoặc phần trăm code.
-- **Sprint Retrospective:** xem điều gì làm giảm chất lượng/hiệu quả như queue review, WIP cao, lỗi CI, batch test cuối Sprint; chọn cải tiến có hành động.
+- **Sprint Review:** inspect genuinely Done Increments with stakeholders and adapt the Product Backlog—never present busy-hour or code-% slides.
+- **Sprint Retrospective:** inspect quality/effectiveness drags like review queues, high WIP, broken CI, and end-loaded tests; pick actionable improvements.
 
-**Không làm thêm một Sprint Review giả** chỉ để trình bày các PBI chưa đạt DoD như đã giao giá trị.
+**Never run a fake Sprint Review** presenting un-DoD PBIs as delivered value.
 
-### 20.5. Scrum với Kanban practices
+### 20.5. Scrum With Kanban Practices
 
-Một Scrum Team có thể bổ sung:
+A Scrum Team can adopt:
 
-- Board có WIP control.
-- Aging Work Item review.
-- Cycle time/Throughput theo ranh giới.
-- Pull policies và swarming.
-- Phân phối flow metrics để hỗ trợ forecast.
+- WIP-controlled boards.
+- Aging Work Item reviews.
+- Bounded Cycle Time/Throughput tracking.
+- Pull policies and swarming.
+- Flow distributions informing forecasts.
 
-Điều đó **không yêu cầu bỏ Scrum**. Vẫn có Product Owner, Scrum Master, Developers, các events, artifacts, commitments và yêu cầu chất lượng của Scrum.
+This **requires zero abandonment of Scrum**. Product Owner, Scrum Master, Developers, events, artifacts, commitments, and quality standards remain intact.
 
-## 21. Kanban: đo dòng thay vì đo sự bận rộn
+## 21. Kanban: Measure Flow Instead of Busyness
 
 ### 21.1. Definition of Workflow
 
-Một **Definition of Workflow (DoW)** rõ thường mô tả:
+A clear **Definition of Workflow (DoW)** specifies:
 
-- Work items nào thuộc hệ thống.
-- **Start** và **Finish** ở đâu.
-- Các trạng thái giữa hai mốc.
-- WIP được kiểm soát bằng cách nào.
-- Các chính sách kéo việc, di chuyển trạng thái, xử lý blocker.
-- **Service Level Expectation (SLE)** về thời gian đi qua flow.
+- Which work items enter the system.
+- Where **Start** and **Finish** sit.
+- States between them.
+- How WIP is controlled.
+- Policies for pull, transitions, and blockers.
+- **Service Level Expectation (SLE)** for transit time.
 
-Không cần mỗi team có cùng board hoặc giới hạn WIP. Cần đảm bảo **mọi người hiểu và có thể kiểm chứng chính sách hiện hữu**.
+Teams need not use identical boards or WIP caps. Ensure **everyone understands and can verify active policies**.
 
-### 21.2. Bốn flow metrics tối thiểu
+### 21.2. Four Minimum Flow Metrics
 
-| Chỉ số | Định nghĩa thực dụng | Lưu ý |
+| Metric | Pragmatic Definition | Caveat |
 | --- | --- | --- |
-| **WIP** | Số item Start chưa Finish tại một thời điểm | Tính cả item blocked đang mở |
-| **Throughput** | Số item qua Finish trong một kỳ | Không tự đo giá trị của từng item |
-| **Work Item Age** | Thời gian đã trôi qua của item đang WIP | Phát hiện vấn đề sớm, trước khi Done |
-| **Cycle Time** | Thời gian Start–Finish của item đã Done | Xem phân phối, tail và loại công việc |
+| **WIP** | Started items not yet Finished at a moment | Includes open blocked items |
+| **Throughput** | Items passing Finish per period | Does not measure item value directly |
+| **Work Item Age** | Elapsed time of active WIP items | Surfaces trouble early, before Done |
+| **Cycle Time** | Start–Finish duration of Done items | Inspect distribution, tail, and work types |
 
-### 21.3. WIP control phải dẫn tới hành động
+### 21.3. WIP Control Must Trigger Action
 
-Giới hạn WIP không có ích nếu team chỉ đổi màu cột. Nó nên dẫn tới:
+WIP limits accomplish nothing if teams merely turn column headers red. They should drive:
 
-- Người ở bước trước giúp gỡ nút cổ chai.
-- Giảm số item mới được Start khi quá tải.
-- Cải thiện cách chuẩn bị PR, test và review.
-- Thử lát cắt nhỏ hơn.
-- Ghi dependency rõ.
-- Báo sớm về kỳ vọng cho người yêu cầu.
-- Xem lại chính sách qua dữ liệu.
+- Upstream teammates helping clear downstream constraints.
+- Pausing new starts when overloaded.
+- Improving PR prep, testing, and review readiness.
+- Slicing smaller.
+- Exposing dependencies clearly.
+- Updating requesters early on expectations.
+- Revising policies from data.
 
-### 21.4. Kanban không có nghĩa mọi yêu cầu phải đến lượt theo FIFO
+### 21.4. Kanban Does Not Mean Strict FIFO Processing
 
-Có thể có phân loại service và mức ưu tiên phù hợp:
+Teams can use fitting service classes and prioritization:
 
 - Standard.
-- Expedite cho incident thật.
-- Fixed date có nguồn ràng buộc.
-- Công việc cải tiến ít khẩn nhưng quan trọng.
+- Expedite for genuine incidents.
+- Fixed date from verified external constraints.
+- Less urgent yet vital improvement work.
 
-Tuy nhiên, **Kanban Guide không bắt buộc một bộ class of service cố định**. Nếu đội chọn phân loại, cần mô tả ai có quyền ưu tiên và hậu quả với WIP khi ngoại lệ.
+However, **the Kanban Guide mandates no fixed class-of-service list**. If adopting classes, specify override authority and WIP trade-off rules.
 
-## 22. XP: giảm chờ kỹ thuật mà vẫn giữ chất lượng
+## 22. XP: Cut Technical Waiting Without Compromising Quality
 
-### 22.1. CI và các thay đổi nhỏ
+### 22.1. CI and Small Changes
 
-**Continuous Integration (CI)** giúp Developers tích hợp thay đổi thường xuyên và nhận phản hồi sớm. Nếu mỗi người giữ nhánh riêng trong nhiều tuần, ngày tích hợp có thể trở thành một lô lớn:
+**Continuous Integration (CI)** lets Developers integrate frequently for early feedback. Weeks-long solo branches turn integration into massive batches:
 
-- Conflict nhiều.
-- API không tương thích.
-- Test thất bại khó xác định nguyên nhân.
-- Review tập trung cuối kỳ.
-- Item chờ Done dài hơn.
+- Heavy merge conflicts.
+- Broken API contracts.
+- Hard-to-trace test failures.
+- End-of-cycle review pileups.
+- Longer waits to Done.
 
-CI và thay đổi nhỏ không tự động loại mọi lỗi, nhưng giảm **khoảng thời gian lỗi có thể tồn tại mà chưa được phát hiện**.
+CI and small edits don’t prevent all bugs, yet slash **how long defects hide undetected**.
 
-### 22.2. TDD và kiểm thử đúng rủi ro
+### 22.2. TDD and Risk-Aligned Testing
 
-Test-driven development giúp viết hành vi mong muốn bằng test, thực hiện code tối thiểu và refactor với rào chắn phù hợp. Trong nền tảng học:
+TDD turns expected behaviors into tests, builds minimal code, and refactors behind safety nets. On a learning platform:
 
-- Học viên A không xem tiến độ B.
-- Khóa hết quyền không mở bài bị khóa.
-- Khi LMS không phản hồi, hệ thống hiển thị lỗi có kiểm soát.
-- Khi dữ liệu stale, không hứa đồng bộ realtime.
+- Learner A cannot read B’s progress.
+- Revoked access blocks locked lessons.
+- Unreachable LMS surfaces controlled errors.
+- Stale cache never fakes real-time sync.
 
-Một test suite đáng tin giúp **review và verification bớt phụ thuộc kiểm tra thủ công**.
+Reliable suites make **reviews and verification far less dependent on slow manual checks**.
 
-### 22.3. Pair programming và collective code ownership
+### 22.3. Pair Programming and Collective Code Ownership
 
-Nếu chỉ một người có thể sửa module tiến độ, mọi PR đều chờ người ấy. Pairing và sở hữu mã tập thể trong phạm vi quyền được cấp có thể:
+If only one person can touch the progress module, every PR queues behind them. Pairing and collective ownership within authorized bounds:
 
-- Chia sẻ hiểu biết.
-- Giảm “single point of knowledge”.
-- Tăng khả năng reviewer dự phòng.
-- Phát hiện lỗi sớm.
-- Giúp team hỗ trợ nhau hoàn tất item thay vì mở thêm nhiều item.
+- Spread domain knowledge.
+- Eliminate single points of knowledge.
+- Multiply capable backup reviewers.
+- Catch flaws early.
+- Help teams finish items together instead of opening parallel silos.
 
-Điều đó **không có nghĩa ai cũng được bỏ kiểm soát quyền production hoặc tự phê duyệt mọi thay đổi bảo mật**.
+This **never permits bypassing production access rules or self-approving security controls**.
 
-### 22.4. Refactoring có mục tiêu
+### 22.4. Targeted Refactoring
 
-Nếu code khó thay đổi khiến mỗi PBI mất nhiều ngày review, refactoring cùng automated tests có thể giảm thời gian xử lý trong tương lai. Nhưng không nên mở một chương trình rewrite lớn **chỉ vì dashboard WIP cao**. Hãy dựa vào vùng code thay đổi thường xuyên, rủi ro, test và giá trị.
+If brittle code makes every PBI sit days in review, test-backed refactoring lowers future lead time. Never launch massive rewrites **merely because WIP charts look high**. Target high-churn, high-risk, test-covered value areas.
 
-## 23. Khi chính sách tổ chức tạo ra “bận rộn bắt buộc”
+## 23. When Organizational Policies Force “Mandatory Busyness”
 
-### 23.1. Các chỉ tiêu thường tạo động lực sai
+### 23.1. Targets That Predictably Backfire
 
-| Chỉ tiêu/quy tắc | Hành vi dễ phát sinh | Hậu quả |
+| Quota / Rule | Likely Behavior | Consequence |
 | --- | --- | --- |
-| “Mọi người phải có ≥ 2 ticket đang làm.” | Mở thêm việc khi chờ review | WIP và context switching tăng |
-| “Một người phải Done ≥ 20 ticket/tháng.” | Chọn ticket dễ, chia ticket giả | Thông lượng trên giấy lệch giá trị |
-| “Không được có thời gian chưa được gán.” | Ghi timesheet cho hoạt động không cần thiết | Che năng lực đệm và cơ hội swarm |
-| “Code complete tính 100% tiến độ.” | Đẩy QA/test ra sau | Rework và lỗi tích hợp muộn |
-| “Review phải chờ họp thứ Sáu.” | PR tụ thành lô | Thời gian chờ tăng |
-| “Mọi sự cố đều urgent như nhau.” | Ngắt quãng liên tục | Không còn ưu tiên rõ |
-| “Không đổi Sprint Backlog dù có bằng chứng mới.” | Bỏ qua rủi ro và phản hồi | Kém khả năng thích ứng |
-| “Cấm giúp việc của người khác vì phải giữ billable hours.” | Không chia sẻ kỹ năng | Hàng chờ và phụ thuộc tăng |
+| “Everyone must hold ≥ 2 active tickets.” | Open new tasks while awaiting review | WIP and context switching climb |
+| “Close ≥ 20 tickets/person/month.” | Pick easy tickets, split fake tasks | Paper throughput diverges from value |
+| “Zero unassigned hours allowed.” | Pad timesheets with busywork | Erases slack and swarming capacity |
+| “Code complete counts 100%.” | Shove QA/testing downstream | Rework and late integration defects |
+| “Reviews wait for Friday meetings.” | PRs batch up | Waiting times soar |
+| “All incidents equally urgent.” | Nonstop interruptions | Real priorities vanish |
+| “Never touch Sprint Backlog despite new facts.” | Ignore risks and feedback | Low adaptability |
+| “Don’t help teammates; guard billable hours.” | Zero skill sharing | Queues and dependencies grow |
 
-### 23.2. Thay đổi cách trao đổi hiệu quả
+### 23.2. Better Ways to Frame Expectations
 
-Thay vì:
+Instead of:
 
-> “Tôi cần thấy mỗi Developer luôn có việc được giao.”
+> “I need to see every Developer assigned active tasks continuously.”
 
-Hỏi:
+Ask:
 
-> “Những hạng mục nào cần hoàn tất để người dùng nhận giá trị? Có điểm chờ nào có thể giảm bằng phối hợp? Chúng ta có năng lực xử lý biến động và giữ chất lượng không?”
+> “Which items need finishing so users gain value? Where can collaboration shrink queues? Do we hold slack to absorb variance and protect quality?”
 
-Thay vì:
+Instead of:
 
-> “B tăng rất ít story points, phải làm nhanh hơn.”
+> “B closed few story points—tell them to speed up.”
 
-Hỏi:
+Ask:
 
-> “B đang hỗ trợ review/test cho nhiều item. Đóng góp ấy giúp cả team đưa những PBI nào tới Done? Có cần điều chỉnh cách lập kế hoạch và đo không?”
+> “B reviewed and tested across multiple items. Which PBIs reached Done thanks to that help? Must we fix how planning and impact are viewed?”
 
-### 23.3. Sự an toàn tâm lý làm số liệu đáng tin hơn
+### 23.3. Psychological Safety Keeps Data Honest
 
-Nếu người báo WIP cao bị phạt, họ có thể:
+If reporting high WIP triggers blame, people will:
 
-- Không ghi blocker.
-- Đóng ticket trước khi test.
-- Đổi Start date.
-- Giấu việc hỗ trợ người khác.
-- Báo tình trạng tiến độ lạc quan quá mức.
+- Omit blocker flags.
+- Close tickets pre-test.
+- Reset Start dates.
+- Hide peer-support time.
+- Overstate progress optimistically.
 
-Cần tạo không gian để team **nói thật về việc đang chờ**, ngay cả khi con số không đẹp. Minh bạch không phải nơi miễn trách nhiệm; nó là điều kiện để cải thiện đúng nguyên nhân.
+Create safety for teams to **tell truth about waiting items**, even when charts look ugly. Transparency is not escaping accountability; it enables fixing root causes.
 
-## 24. Mối liên hệ với Product Backlog và giá trị người dùng
+## 24. Connection to Product Backlog and User Value
 
-### 24.1. Tối ưu dòng phải phục vụ sản phẩm
+### 24.1. Flow Optimization Must Serve the Product
 
-Một flow trơn tru đưa những thay đổi vô ích đến Done nhanh hơn **vẫn không phải thành công về sản phẩm**.
+A frictionless pipeline shipping useless features to Done faster **still fails product goals**.
 
-Product Owner, Developers và stakeholder cần kiểm tra:
+Product Owner, Developers, and stakeholders check:
 
-- User story giải quyết pain point nào?
-- Có giả thuyết giá trị rõ?
-- Acceptance criteria có giúp hiểu đúng yêu cầu?
-- Có cách thử/quan sát outcome?
-- Những PBI nào bị giữ trong WIP dù giá trị đã đổi?
-- Có thể dừng đầu tư vào việc không còn cần thiết không?
+- Which pain point does this user story solve?
+- Is the value hypothesis explicit?
+- Do acceptance criteria align understanding?
+- Can we test/observe outcomes?
+- Which active WIP items lost relevance?
+- Can we stop spending on unneeded items?
 
-### 24.2. Một Product Goal giúp ra quyết định khi WIP đầy
+### 24.2. A Product Goal Guides Choices When WIP Is Full
 
-Ví dụ Product Goal:
+Sample Product Goal:
 
-> “Giúp học viên tiếp tục đúng bài học trong khóa đã đăng ký, giảm thời gian tìm lại bài và bảo vệ quyền truy cập.”
+> “Help learners resume exact lessons in enrolled courses, cutting search time while protecting permissions.”
 
-Khi WIP đầy, một yêu cầu đổi màu nút ít quan trọng có thể chờ, trong khi lỗi phân quyền cần xử lý theo mức rủi ro. **Chính sách ưu tiên hướng kết quả tốt hơn quy tắc luôn làm việc nào đến trước**.
+When WIP fills up, minor button-color tweaks wait while authorization flaws get risk-appropriate priority. **Outcome-driven ordering beats strict arrival order.**
 
-### 24.3. Chia theo lát cắt dọc, không chia theo giờ của mỗi người
+### 24.3. Slice Vertically, Not by Individual Hours
 
-Cùng một nhu cầu “Tiếp tục bài học”:
+For “Resume Lesson”:
 
-**Cách chia theo chức năng dễ gây chờ:**
+**Layer-split creating queues:**
 
 - Ticket A: frontend.
 - Ticket B: backend.
@@ -1195,631 +1195,631 @@ Cùng một nhu cầu “Tiếp tục bài học”:
 - Ticket D: QA.
 - Ticket E: integration.
 
-Nếu tất cả phải xong cùng nhau, người dùng **chưa nhận giá trị** khi một ticket đơn lẻ Done.
+If all five must finish together, users gain **zero value** when one solo ticket closes.
 
-**Cách chia theo giá trị:**
+**Value-based slices:**
 
-1. Học viên đã xác thực xem đúng bài học gần nhất trong một khóa.
-2. Học viên thấy trạng thái hợp lệ khi khóa hết quyền.
-3. Học viên được hướng dẫn khi dữ liệu tiến độ chưa đồng bộ.
-4. Học viên có trải nghiệm đa thiết bị khi đã có bằng chứng nhu cầu.
+1. Authenticated learner opens exact most-recent lesson in one course.
+2. Learner sees accurate state when course access expires.
+3. Learner receives clear guidance when progress sync lags.
+4. Multi-device sync added once demand evidence lands.
 
-Mỗi lát cắt cần có test, tích hợp và DoD phù hợp. **Không nhất thiết mỗi lát cắt có đúng một Developer**; một team đa chức năng có thể cùng hoàn tất.
+Each slice keeps tests, integration, and DoD intact. **One slice need not mean one Developer**; cross-functional teammates finish it together.
 
-### 24.4. Đừng chọn việc nhỏ chỉ để tăng throughput
+### 24.4. Never Pick Tiny Tickets Just to Boost Throughput
 
-Những ticket nhỏ có thể đáng ưu tiên nếu tạo giá trị hoặc giảm rủi ro. Nhưng tách việc chỉ để báo “100 tickets Done” có thể phá khả năng dự báo vì đơn vị công việc không còn nhất quán.
+Small items deserve priority when creating value or cutting risk. Yet chopping work solely to report “100 tickets Done” wrecks forecasts as counting units dissolve.
 
-Thước đo tốt hơn là kết hợp **value, flow và quality**, với cách định nghĩa item ổn định đủ để diễn giải.
+Combine **value, flow, and quality** with stable item definitions.
 
-## 25. Nhóm phân tán, nhiều team và ràng buộc phát hành
+## 25. Distributed Teams, Multi-Team Products, and Release Constraints
 
-### 25.1. Tối ưu từng team có thể làm tăng WIP liên nhóm
+### 25.1. Local Team Optimization Multiplies Cross-Team WIP
 
-Một tổ chức có:
+An org splits into:
 
-- Team API.
-- Team giao diện.
-- Team dữ liệu.
-- Team kiểm thử.
-- Team vận hành.
+- API team.
+- UI team.
+- Data team.
+- QA team.
+- Ops team.
 
-Nếu mỗi team bị yêu cầu **tối đa hóa throughput cục bộ**, hệ thống có thể tạo hàng chờ ở ranh giới team. Từng nhóm báo “đã xong phần mình”, nhưng trải nghiệm người học chưa thể sử dụng.
+Ordering each team to **maximize local ticket throughput** builds massive cross-team queues. Everyone reports “our part is done,” yet learners still have nothing usable.
 
-Cách cải thiện:
+Fixes:
 
-- Một mục tiêu sản phẩm có giá trị chung.
-- Contract API rõ.
-- Tích hợp sớm và DoD chung nếu cùng sản phẩm theo Scrum.
-- Feature teams hoặc cơ chế phối hợp giảm handoff khi phù hợp.
-- Quan sát cycle time end-to-end.
-- Quyền quyết định không bị đẩy qua nhiều tầng không cần thiết.
+- Shared valuable product goal.
+- Clear API contracts.
+- Early integration and shared DoD where sharing one Scrum product.
+- Feature teams or lower-handoff structures where fitting.
+- End-to-end cycle-time tracking.
+- Decision authority unburied under unnecessary layers.
 
-### 25.2. Nhóm từ xa cần giảm hàng chờ thông tin
+### 25.2. Distributed Teams Need Lower Information Queues
 
-Một người ở UTC+7 mở PR cuối ngày; reviewer ở UTC+2 có thể đọc bối cảnh và test khi bắt đầu ca. Nếu PR chỉ ghi “fix bug, please review ASAP”, sẽ mất thêm một vòng hỏi.
+Someone in UTC+7 opens a PR at dusk; a UTC+2 reviewer reads context and tests at dawn. A PR reading only “fix bug, pls review” wastes an entire day-night round-trip.
 
-**Thỏa thuận cộng tác tốt** có:
+**Strong working agreements include:**
 
-- Mốc giờ/múi giờ và kỳ vọng phản hồi.
-- PR đầy đủ thông tin.
-- Decision log cho thay đổi quan trọng.
-- Người dự phòng theo quyền và năng lực.
-- Cơ chế incident khác câu hỏi thường.
-- Không ép trả lời ngoài giờ để đạt “utilization 100%”.
+- Overlap windows and response expectations.
+- Self-contained PR descriptions.
+- Decision logs for major choices.
+- Authorized, capable backups.
+- Separate urgent incident paths from routine Q&A.
+- Zero pressure to answer off-hours for “100% utilization.”
 
-### 25.3. Release window có thể là một hàng chờ riêng
+### 25.3. Release Windows Form a Separate Queue
 
-Một hệ thống legacy chỉ cho phép deploy production hàng tháng. Team vẫn có thể:
+A legacy platform may deploy monthly by authorized policy. Teams still:
 
-- Tạo Increment Done thường xuyên.
-- Dùng CI và kiểm thử tích hợp.
-- Theo dõi `Release Ready → Released` riêng.
-- Đo queue age của thay đổi đang chờ phát hành.
-- Chuẩn bị bằng chứng và kế hoạch khôi phục sớm.
-- Không tự ý bypass change window.
+- Build DoD-compliant Increments frequently.
+- Run CI and integration checks continuously.
+- Track `Release Ready → Released` separately.
+- Measure queue age of changes awaiting rollout.
+- Prep evidence and recovery plans early.
+- Never bypass change windows unilaterally.
 
-**Dòng phát triển và dòng phát hành là hai ranh giới khác nhau**. WIP development thấp không có nghĩa người dùng đã nhận giá trị nếu release queue vẫn đang tăng.
+**Build flow and release flow hold distinct boundaries.** Low dev WIP never means users gain value if the release queue backs up endlessly.
 
-### 25.4. Kiểm soát pháp lý và bảo mật không phải “WIP xấu cần xóa”
+### 25.4. Legal and Security Controls Are Not “Bad WIP to Delete”
 
-Một số bước review bắt buộc để bảo vệ dữ liệu, an toàn và nghĩa vụ. Cần tối ưu **cách thực hiện** (tham gia sớm, bằng chứng tự động, lịch review), không bỏ kiểm soát để làm đẹp cycle time.
+Mandatory reviews protect data, safety, and obligations. Optimize **execution**—early involvement, automated evidence, scheduled slots—never delete controls to beautify cycle time.
 
-## 26. Bộ chỉ số cân bằng khi bỏ mục tiêu “ai cũng phải bận”
+## 26. Balanced Metrics Once “Everyone Must Stay Busy” Is Dropped
 
-### 26.1. Nhóm phép đo và cách sử dụng
+### 26.1. Measurement Categories and Uses
 
-| Nhóm | Tín hiệu | Cách diễn giải |
+| Category | Signal | Interpretation Question |
 | --- | --- | --- |
-| **Flow** | WIP theo thời gian | Có đang tích lũy việc đã Start? |
-| **Flow** | Work item age/aging WIP | Item nào đang mắc kẹt trước khi Done? |
-| **Flow** | Cycle time phân phối (median, tail) | Item đã Finish đi qua luồng trong bao lâu? |
-| **Flow** | Throughput theo kỳ | Hệ thống Finish bao nhiêu item? |
-| **Chờ** | Review wait, blocked time, test wait | Điểm nghẽn cụ thể ở đâu? |
-| **Chất lượng** | Lỗi hồi quy, defect escape, CI flaky | Có đẩy rework sang tương lai không? |
-| **Giá trị** | Task success, tỷ lệ học viên tiếp tục đúng bài | Phần mềm có giúp người dùng không? |
-| **Vận hành** | Incident, khôi phục và thay đổi thất bại | Hệ thống có đáng tin? |
-| **Bền vững** | Gián đoạn, làm ngoài giờ, phản hồi của nhóm | Có đang trả giá bằng sức khỏe/khả năng duy trì? |
-| **Phụ thuộc** | Số item chờ bên ngoài, reviewer duy nhất | Kiến trúc/tổ chức có tạo hàng chờ không? |
+| **Flow** | WIP over time | Are we piling up started work? |
+| **Flow** | Work item age / aging WIP | Which active items sit stuck pre-Done? |
+| **Flow** | Cycle time distribution (median, tail) | How long do Finished items traverse flow? |
+| **Flow** | Throughput per window | How many items Finish? |
+| **Wait** | Review wait, blocked time, test wait | Where exactly are bottlenecks? |
+| **Quality** | Regressions, escaped defects, CI flakes | Are we pushing rework forward? |
+| **Value** | Task success, right-lesson resume rate | Does software actually help users? |
+| **Ops** | Incidents, recovery, change failure rate | Is the system dependable? |
+| **Sustainability** | Interruptions, overtime, team feedback | Are we burning health/maintainability? |
+| **Dependencies** | External waits, sole reviewers | Do architecture/org rules create queues? |
 
-### 26.2. Những chỉ số không nên dùng để xếp hạng con người
+### 26.2. Metrics Never Used to Rank People
 
-- Số giờ online.
-- Số phím gõ hoặc số lần hoạt động IDE.
-- Số commit.
-- Số ticket Done cá nhân khi item khác nhau.
-- Số lần gắn nhãn “Busy”.
-- Phần trăm thời gian timesheet đã lấp đầy.
-- Story points tính theo cá nhân hoặc đem so team.
-- Số PR mở nếu không xét review và chất lượng.
-- Số giờ họp tham gia.
+- Online hours.
+- Keystrokes or IDE activity counts.
+- Commit counts.
+- Individual Done ticket counts across mixed work.
+- “Busy” status tags.
+- Filled timesheet percentages.
+- Individual or cross-team story points.
+- Open PR counts divorced from reviews and quality.
+- Meeting hours attended.
 
-Những dữ liệu này có thể phục vụ nhu cầu vận hành riêng **khi có mục đích hợp lệ**, nhưng không nên là phép đo trực tiếp giá trị hoặc năng suất kỹ thuật.
+Such logs may serve valid ops/HR admin rules **where justified**, never as measures of engineering value or productivity.
 
-### 26.3. Mẫu bảng đánh giá cải tiến
+### 26.3. Sample Improvement Evaluation Table
 
-| Giả thuyết | Tín hiệu muốn cải thiện | Guardrail |
+| Hypothesis | Signal to Improve | Guardrail |
 | --- | --- | --- |
-| Hạn chế WIP giảm chờ Review | Review wait và aging WIP giảm | Lỗi hồi quy không tăng |
-| Pairing tăng khả năng review | Số PR đợi một chuyên gia giảm | Review bảo mật bắt buộc vẫn đạt |
-| Chia PBI theo lát cắt | Cycle time PBI giá trị giảm | Không tách Done giả thành nhiều ticket |
-| CI đáng tin giảm rework | Ít lỗi tích hợp phát hiện muộn | Test coverage theo rủi ro không bị hạ |
-| Bớt giao việc cá nhân song song | Số item Finish ổn định hơn | Người dùng vẫn nhận giá trị quan trọng |
-| Giữ năng lực đệm cho incident | Phản hồi sự cố và recovery tốt hơn | Công việc thường không bị trì hoãn vô hạn |
+| Capping WIP cuts Review waits | Review wait and aging WIP drop | Regressions stay flat/lower |
+| Pairing expands review capacity | PRs stuck on one specialist drop | Mandatory security checks still pass |
+| Slicing PBIs vertically | Value-PBI cycle time drops | No fake ticket splitting |
+| Reliable CI cuts rework | Fewer late integration defects | Risk-based coverage never diluted |
+| Less parallel individual tasking | Steadier Finished counts | Users still receive key value |
+| Keeping incident slack | Faster incident response & recovery | Routine work not starved indefinitely |
 
-### 26.4. Một can thiệp tốt cần nhìn biến động
+### 26.4. Watch Variance, Not Just Averages
 
-Không chỉ xem mean. Một team có cycle time trung bình giảm nhưng item lớn nhất vẫn tăng từ 20 lên 40 ngày có thể đang **bỏ đói hạng mục khó**.
+Never watch means alone. Lower mean cycle time paired with the largest item climbing from 20 to 40 days often signals **starving hard items**.
 
-Hãy xem:
+Inspect:
 
-- Median và các phân vị cao theo ranh giới rõ.
-- Work item age của item chưa Done.
-- Throughput theo từng kỳ, cả kỳ thấp.
-- Các loại item với kích thước/rủi ro khác nhau.
-- Chất lượng và outcome.
-- Những thay đổi đồng thời làm khó diễn giải nhân quả.
+- Median and upper percentiles under clean bounds.
+- Work item age of open items.
+- Window-by-window throughput, including dips.
+- Item segments by size/risk.
+- Quality and outcomes.
+- Concurrent changes confounding causality.
 
-**Không được biến flow metrics thành công cụ gây áp lực tới từng cá nhân.**
+**Never turn flow metrics into personal pressure tools.**
 
-## 27. Case study: giảm WIP ở nhóm nền tảng học trực tuyến
+## 27. Case Study: Cutting WIP on an Online Learning Platform Team
 
-**Toàn bộ tên, sự kiện và số liệu trong tình huống này là giả định để học**, không phản ánh một tổ chức có thật.
+**All names, events, and metrics here are hypothetical for learning**, representing no real company.
 
-### 27.1. Hệ thống và mục tiêu
+### 27.1. System and Goals
 
-Một Scrum Team sáu người phát triển ứng dụng học lập trình. Họ cần cải thiện:
+A six-person Scrum Team builds a coding-learning app, needing to improve:
 
-- Nút Tiếp tục bài học.
-- Tính đúng đắn của tiến độ đồng bộ LMS.
-- Phân quyền khóa có trả phí.
-- Tốc độ phản hồi lỗi người học.
+- Resume Lesson button.
+- LMS progress-sync accuracy.
+- Paid-course authorization.
+- Learner bug response speed.
 
-**Product Goal:** học viên quay lại đúng bài của mình với độ tin cậy và quyền truy cập phù hợp.
+**Product Goal:** learners return to their exact lessons reliably under accurate permissions.
 
-Nhóm có Sprint hai tuần, nhưng nội bộ quản lý thường yêu cầu **mỗi Developer ít nhất hai ticket được gán**. Để tránh bị xem là thiếu việc, người vừa mở PR sẽ Start ngay một task khác.
+The team runs two-week Sprints, yet management requires **each Developer hold at least two assigned tickets**. To avoid looking idle, anyone opening a PR immediately Starts another task.
 
-### 27.2. Bức tranh ban đầu
+### 27.2. Initial Baseline
 
-| Quan sát trong bốn tuần giả định | Dữ liệu baseline |
+| Hypothetical 4-Week Observation | Baseline Value |
 | --- | ---: |
-| WIP trung bình theo snapshot mỗi ngày | 12 item |
-| Item mở lâu nhất tại cuối kỳ | 21 ngày |
-| Median cycle time của PBI Done | 14 ngày lịch |
-| Throughput bình quân | 4 item/tuần |
-| Median thời gian PR đợi review đầu | 3 ngày làm việc |
-| Lỗi tích hợp phát hiện cuối Sprint | 5 |
-| Lỗi hồi quy production được ghi nhận | 2 |
-| Tỷ lệ học viên hoàn thành tác vụ tìm đúng bài trong mẫu thử | 72% |
+| Mean WIP across daily snapshots | 12 items |
+| Oldest open item at window end | 21 days |
+| Median cycle time of Done PBIs | 14 calendar days |
+| Mean throughput | 4 items/week |
+| Median PR wait to first review | 3 working days |
+| Integration defects caught at Sprint end | 5 |
+| Logged production regressions | 2 |
+| Learner task success finding right lesson (sample) | 72% |
 
-Không thể từ một bảng khẳng định nguyên nhân do “mỗi người bận”. Nhóm cần xem **cách phân công, review bottleneck, chất lượng test và loại PBI**.
+One table never proves “everyone busy” caused everything. Inspect **assignment rules, review bottlenecks, test quality, and PBI types**.
 
-### 27.3. Quan sát thực tế cho thấy gì?
+### 27.3. What Flow Inspection Revealed
 
-Một buổi flow review phát hiện:
+A flow review uncovered:
 
-- Ba PR chờ review cùng chuyên gia phân quyền.
-- Hai PBI bị chặn vì contract LMS chưa rõ.
-- Một task UI chưa có test end-to-end.
-- Có Developer đang mở bốn PBI và phải quay lại sửa cả bốn.
-- Mỗi cuối Sprint lại có một lô lớn thay đổi tích hợp muộn.
-- Người dùng chưa thể thử chức năng trong khi nhiều ticket được báo “xong code”.
+- Three PRs waiting on the same authorization specialist.
+- Two PBIs blocked on unclear LMS contracts.
+- One UI task lacking end-to-end tests.
+- One Developer juggling four open PBIs and revisiting all four.
+- End-of-Sprint piles of late integration changes.
+- Zero user-testable features despite many “coding finished” tickets.
 
-Nhóm không gán lỗi cho ai, vì mọi người đang **theo chính sách giữ utilization cao**.
+Nobody blamed individuals, since everyone **obeyed high-utilization policies**.
 
-### 27.4. Giả thuyết cải tiến
+### 27.4. Improvement Hypotheses
 
-> “Nếu giới hạn số PBI đã bắt đầu và ưu tiên giúp những item gần Done, chúng ta sẽ giảm thời gian chờ Review/Verification và cycle time mà không phải hạ chất lượng.”
+> “If we cap started PBIs and prioritize helping near-Done items, Review/Verification waits and cycle time will drop without lowering quality.”
 
-Giả thuyết phụ:
+Supporting hypothesis:
 
-> “Nếu chia sẻ kỹ năng review phân quyền bằng pairing và contract tests, chúng ta sẽ giảm một điểm phụ thuộc cá nhân.”
+> “If we spread authorization-review skills via pairing and contract tests, single-person bottlenecks will shrink.”
 
-### 27.5. Các can thiệp trong sáu tuần
+### 27.5. Six-Week Interventions
 
-**Tuần 1 — Quan sát thật:** làm rõ Start/Finish, giữ tất cả item blocked trong WIP, đo age, ghi các phụ thuộc. Đội thảo luận và bỏ chỉ tiêu “mỗi Developer ít nhất hai ticket”.
+**Week 1 — Honest visibility:** clarify Start/Finish, keep blocked items in WIP, track age, log dependencies. Team aligns with management to drop the “two tickets per Developer” quota.
 
-**Tuần 2 — WIP control:** thử giới hạn tổng 6 item cho phần việc đã Start tới Done; có quy tắc incident ngoại lệ rõ. Khi Review đầy, team ưu tiên gỡ PR cũ.
+**Week 2 — WIP control:** trial an overall cap of 6 active items Start-to-Done with clear incident exceptions. When Review fills, prioritize clearing older PRs.
 
-**Tuần 3 — Pairing và test:** senior reviewer pairing với một Developer khác, viết test A/B về quyền tiến độ, tự động hóa một số kiểm tra PR. Thay đổi liên quan bảo mật vẫn cần review theo thẩm quyền.
+**Week 3 — Pairing and tests:** senior reviewer pairs with another Developer, adds A/B progress-permission tests, automates routine PR checks. Security changes still undergo authorized review.
 
-**Tuần 4 — Chia lát cắt:** tách PBI lớn “đồng bộ toàn bộ tiến độ đa thiết bị” thành các luồng có giá trị; chỉ đưa lát cắt có kiểm chứng tích hợp tới Done.
+**Week 4 — Vertical slicing:** split huge “full multi-device sync” PBI into smaller value flows; only integrated verified slices hit Done.
 
-**Tuần 5 — Review với stakeholder:** trình bày Increment Done và giới hạn sản phẩm, xem lỗi người dùng, điều chỉnh backlog. Không gọi code chưa test là Done.
+**Week 5 — Stakeholder Review:** demo Done Increments and explicit limits, inspect learner bugs, update backlog. Never call untested code Done.
 
-**Tuần 6 — Retrospective:** đánh giá cycle time, age, throughput, lỗi, phản hồi người dùng và áp lực ngắt quãng. Quyết định giữ/sửa/bỏ limit và thực hành pairing.
+**Week 6 — Retrospective:** review cycle time, age, throughput, defects, learner feedback, and interruption load. Decide keep/tune/drop for limits and pairing.
 
-### 27.6. Sau thử nghiệm: số liệu giả định
+### 27.6. Hypothetical Post-Trial Data
 
-| Tín hiệu | Trước thử nghiệm | Sau thử nghiệm |
+| Signal | Pre-Trial | Post-Trial |
 | --- | ---: | ---: |
-| WIP trung bình | 12 item | 7 item |
-| Item mở lâu nhất cuối kỳ | 21 ngày | 12 ngày |
-| Median cycle time | 14 ngày | 9 ngày |
-| Throughput bình quân | 4 item/tuần | 5 item/tuần |
-| PR đợi review đầu, trung vị | 3 ngày | 1 ngày |
-| Lỗi tích hợp phát hiện cuối Sprint | 5 | 2 |
-| Lỗi hồi quy production được ghi nhận | 2 | 2 |
-| Task success trong mẫu thử người học | 72% | 80% |
+| Mean WIP | 12 items | 7 items |
+| Oldest open item at period end | 21 days | 12 days |
+| Median cycle time | 14 days | 9 days |
+| Mean throughput | 4 items/week | 5 items/week |
+| Median PR wait to first review | 3 days | 1 day |
+| Late Sprint-end integration bugs | 5 | 2 |
+| Logged production regressions | 2 | 2 |
+| Learner sample task success | 72% | 80% |
 
-**Không thể suy ra quan hệ nhân quả một cách chắc chắn** từ bảng trước–sau: CI, cách chia PBI, lịch nghỉ, sự cố và mẫu người dùng có thể thay đổi cùng lúc. Tuy nhiên đây là tín hiệu để xem **những chính sách nào đáng tiếp tục kiểm tra**.
+**Causality cannot be claimed strictly** from before/after comparisons: CI, slicing, leave, incidents, and user samples may have varied together. Still, signals show **which policies merit continued testing**.
 
-### 27.7. Bài học từ case
+### 27.7. Lessons Learned
 
-- Đội có thể **giảm WIP và giảm cycle time** mà không cần ép mọi người bớt hợp tác.
-- Năng lực review đa người có thể quan trọng hơn tăng số PR được viết.
-- Các item bị chặn cần hiển thị và quản lý, không bị giấu.
-- Chất lượng phải được giữ để không đẩy rework sang tương lai.
-- Việc giao giá trị và phản hồi người học cần được kiểm chứng, không suy ra từ throughput.
-- Nếu sau thử nghiệm throughput giảm hoặc lỗi tăng, đội phải **điều chỉnh hoặc dừng can thiệp**.
+- Teams can **cut WIP and cycle time** without reducing collaboration.
+- Multi-person review capability beats pumping out more PRs.
+- Blocked items stay visible and managed, never hidden.
+- Quality must hold so rework doesn’t flood future sprints.
+- Value delivery and learner feedback require direct checks beyond throughput.
+- If throughput drops or defects rise post-trial, **adjust or halt the change**.
 
-## 28. Phân tích nguyên nhân trước khi chọn giải pháp
+## 28. Root-Cause Inquiry Before Picking Solutions
 
-### 28.1. Không bắt đầu bằng câu “tất cả phải WIP = 1”
+### 28.1. Do Not Start With “Everyone Must Have WIP = 1”
 
-Một nhóm có công việc bao gồm feature, bug và incident; một số item chờ bên ngoài nhiều ngày. WIP limit quá cứng có thể gây đình trệ; limit quá rộng thì không có tác dụng.
+A team mixing features, bugs, and incidents faces external multi-day waits. Overly rigid WIP caps stall teams; overly loose caps do nothing.
 
-Cần điều tra:
+Investigate:
 
-1. **Độ lớn và loại item:** có đủ tương đương để đếm không?
-2. **Ranh giới đo:** Start/Finish có phản ánh Done thật không?
-3. **Năng lực:** ai/công cụ là bottleneck, quyền hạn nào bắt buộc?
-4. **Biến động:** arrivals và xử lý có dồn theo đợt không?
-5. **Ưu tiên:** có item quan trọng bị bỏ đói không?
-6. **Chất lượng:** có rework hoặc test muộn không?
-7. **Phụ thuộc:** có thể tạo feature team hoặc contract rõ hơn không?
-8. **Mục tiêu:** giá trị người dùng đang chờ ở đâu?
+1. **Size and item mix:** are items comparable enough to count?
+2. **Measurement bounds:** do Start/Finish match real Done?
+3. **Capacity:** who/what bottlenecks, and what permissions are mandatory?
+4. **Variability:** do arrivals and work clump in batches?
+5. **Priorities:** are key items starving?
+6. **Quality:** do rework or late tests inflate WIP?
+7. **Dependencies:** would feature teams or clearer contracts help?
+8. **Goals:** where is user value stuck waiting?
 
-### 28.2. Kỹ thuật “5 Whys” cần bằng chứng
+### 28.2. Evidence-Backed “5 Whys”
 
-Ví dụ:
+Example:
 
-- **Vì sao PBI mất 16 ngày?** Vì chờ review 9 ngày.
-- **Vì sao chờ review?** Vì chỉ một người có thể review phần authorization.
-- **Vì sao chỉ một người?** Vì tri thức và quyền review tập trung, test chưa đủ.
-- **Vì sao test chưa đủ?** Vì các bug trước được sửa gấp, không bổ sung regression tests.
-- **Vì sao công việc chất lượng bị hoãn?** Vì chỉ tiêu yêu cầu mỗi người luôn phải nhận feature mới.
+- **Why did the PBI take 16 days?** Waited 9 days in review.
+- **Why wait in review?** Only one person could review authorization code.
+- **Why only one person?** Review rights and knowledge sat siloed; tests were sparse.
+- **Why sparse tests?** Past bugs were patched fast without regression tests.
+- **Why defer quality work?** Quotas required everyone always pulling new features.
 
-Những câu trả lời chỉ là **giả thuyết cần xác minh**, không phải chuỗi nguyên nhân được chứng minh. Có thể tồn tại nguyên nhân khác như compliance, môi trường hoặc phạm vi thay đổi.
+Answers remain **hypotheses to verify**, not proven linear truth. Compliance, environments, or scope shifts may also contribute.
 
-### 28.3. Thử nghiệm một yếu tố hoặc công khai can thiệp đồng thời
+### 28.3. Test One Lever or Disclose Concurrent Shifts
 
-Nếu nhóm đồng thời thay WIP, thêm người và viết CI, đừng tuyên bố **WIP limit đơn độc** tạo mọi kết quả. Có thể:
+If WIP, headcount, and CI all change together, never credit **WIP limits alone** for everything. Instead:
 
-- Chọn một can thiệp ưu tiên trong khoảng ngắn.
-- Ghi rõ những thay đổi liên quan khác.
-- Dùng baseline có định nghĩa đo nhất quán.
-- Theo dõi guardrails.
-- Hỏi phản hồi người tham gia.
-- Cập nhật giả thuyết khi bằng chứng khác dự đoán.
+- Pick one primary intervention over a short window.
+- Log concurrent shifts honestly.
+- Use consistent baseline definitions.
+- Watch guardrails.
+- Gather participant feedback.
+- Update hypotheses when evidence surprises.
 
-**Cải tiến liên tục là quá trình học, không phải việc chứng minh sếp đã chọn đúng công cụ.**
+**Continuous improvement is learning, not proving the boss picked the right tool.**
 
-## 29. Kế hoạch thử nghiệm 30 ngày để giảm việc dở dang
+## 29. A 30-Day Experiment Plan to Shrink Unfinished Work
 
-Lộ trình sau là **minh họa**, không phải yêu cầu của Scrum Guide hoặc Kanban Guide.
+This roadmap is **illustrative**, not required by Scrum Guide or Kanban Guide.
 
-### Tuần 1 — Bắt đầu bằng hệ thống thực
+### Week 1 — Start From Reality
 
-- Xác định Product Goal hoặc outcome dịch vụ.
-- Chọn ranh giới Start/Finish và Definition of Done.
-- Ghi mọi item đang WIP, kể cả blocked.
-- Đo WIP snapshot, age, throughput và cycle time.
-- Ghi chỗ chờ review, test, môi trường hoặc quyết định.
-- Phỏng vấn team về ngắt quãng và thiếu khả năng hỗ trợ.
-- Xem chính sách đánh giá có khuyến khích mở việc không.
-- Chọn một giả thuyết rõ, không tự áp con số limit từ nơi khác.
+- Clarify Product Goal or service outcome.
+- Define Start/Finish bounds and Definition of Done.
+- Track all active WIP items, including blocked.
+- Measure WIP snapshots, age, throughput, and cycle time.
+- Log waits in review, test, environment, or decisions.
+- Interview team on interruptions and support barriers.
+- Audit appraisal policies for task-opening incentives.
+- Pick a clear hypothesis instead of copying external limits.
 
-**Đầu ra:** bản mô tả vấn đề và baseline có đủ ngữ cảnh.
+**Output:** grounded problem statement and contextual baseline.
 
-### Tuần 2 — Điều tiết việc mới
+### Week 2 — Throttle New Starts
 
-- Đồng thiết kế WIP limit thử nghiệm.
-- Làm rõ pull/Ready/blocked/expedite policies.
-- Trong flow review, ưu tiên item gần Done hoặc già nhất.
-- Gắn người phối hợp gỡ blocker và bước tiếp theo.
-- Không tự động giao task mới cho người đang chờ review.
-- Giữ mọi yêu cầu chất lượng và bảo mật.
-- Báo trước cho stakeholder khi forecast thay đổi.
+- Co-design trial WIP limits.
+- Clarify pull/Ready/blocked/expedite policies.
+- In flow reviews, prioritize near-Done or oldest items.
+- Assign coordinators for blockers and next steps.
+- Stop auto-assigning new tasks to people waiting on review.
+- Uphold all quality and security rules.
+- Notify stakeholders early when forecasts shift.
 
-**Đầu ra:** một cách xử lý mới có thể quan sát chứ không chỉ bảng đẹp.
+**Output:** observable behavioral shifts beyond prettier boards.
 
-### Tuần 3 — Gỡ nút nghẽn có cơ chế
+### Week 3 — Address Constraints Systematically
 
-- Chọn một bottleneck lặp lại: review, CI, contract hoặc test.
-- Pairing hoặc swarming có mục tiêu.
-- Tạo reviewer dự phòng đủ quyền và chuyên môn khi phù hợp.
-- Chia một PBI thành lát cắt dọc có giá trị.
-- Cải thiện test tự động cho rủi ro hay gặp.
-- Theo dõi item age, review wait và chất lượng.
-- Không tối ưu riêng từng team nếu user story còn phải chờ nơi khác.
+- Pick one recurring bottleneck: review, CI, contracts, or testing.
+- Run targeted pairing or swarming.
+- Cross-train capable, authorized backup reviewers where safe.
+- Slice one PBI vertically into valuable behavior.
+- Automate checks for frequent risk areas.
+- Monitor item age, review waits, and quality.
+- Avoid local team speedups if user stories stall elsewhere.
 
-**Đầu ra:** một thay đổi kỹ thuật hoặc phối hợp giúp giảm waiting/rework.
+**Output:** one engineering or collaboration fix cutting wait/rework.
 
-### Tuần 4 — Đánh giá bằng flow + chất lượng + outcome
+### Week 4 — Evaluate Flow + Quality + Outcomes
 
-- So cycle time **phân phối**, không chỉ mean.
-- Xem item vẫn chưa Done và age.
-- Xem throughput cùng thay đổi loại item.
-- Kiểm tra lỗi hồi quy, DoD và incident.
-- Kiểm tra kết quả người học và stakeholder.
-- Xem thời gian tập trung, làm thêm ngoài giờ và cảm giác phối hợp của team.
-- Ghi các yếu tố gây nhiễu.
-- Giữ, sửa hoặc bỏ WIP policy theo bằng chứng.
+- Compare cycle-time **distributions**, beyond means.
+- Inspect un-Done aging items.
+- Review throughput alongside item-mix shifts.
+- Audit regressions, DoD, and incidents.
+- Check learner and stakeholder outcomes.
+- Inspect focus time, overtime, and team collaboration mood.
+- Record confounding factors.
+- Keep, adjust, or drop WIP policy per evidence.
 
-**Đầu ra:** cải tiến được thảo luận công khai, kế hoạch tiếp theo và trách nhiệm xem lại.
+**Output:** transparent review, next plan, clear ownership.
 
-### 29.1. Một ví dụ tiêu chí giữ/sửa/bỏ
+### 29.1. Sample Keep / Adjust / Drop Criteria
 
-| Kết quả quan sát | Quyết định có thể cân nhắc |
+| Observed Result | Decision to Consider |
 | --- | --- |
-| WIP giảm, age/cycle time giảm, chất lượng ổn | Tiếp tục thử thêm và điều chỉnh chính sách nếu cần |
-| WIP giảm nhưng throughput giảm mạnh vì QA bị nghẽn | Xử lý năng lực/quality bottleneck; xem lại limit |
-| WIP “giảm” vì item bị đẩy khỏi board | Sửa dữ liệu và chính sách, không coi đây là thành công |
-| Cycle time giảm nhưng lỗi hồi quy tăng | Khôi phục guardrails, điều tra bỏ test hoặc cắt DoD |
-| Không thay đổi vì item quá lớn | Cải thiện slicing/contract/skills rồi đo lại |
-| Team liên tục phải làm thêm giờ để đạt số | Xem năng lực và cách ưu tiên; không đánh đổi tính bền vững |
+| WIP down, age/cycle time down, quality steady | Keep testing and refine policies if helpful |
+| WIP down yet throughput plunges as QA jams | Address quality/capacity bottleneck; tune limits |
+| WIP “dropped” because items left the board | Fix measurement and rules; never celebrate |
+| Cycle time down while regressions climb | Restore guardrails; audit skipped tests or DoD cuts |
+| No shift because items stayed huge | Improve slicing/contracts/skills and re-measure |
+| Team burns chronic overtime to hit metrics | Fix capacity and priorities; protect sustainability |
 
-## 30. Các ngộ nhận và anti-pattern cần nhận diện
+## 30. Misconceptions and Anti-Patterns to Spot
 
-| Câu nói/sai lầm | Vì sao gây hại | Điều chỉnh |
+| Statement / Mistake | Why Harmful | Adjustment |
 | --- | --- | --- |
-| “Ai rảnh thì phải mở PBI mới.” | Đẩy thêm WIP khi queue cũ chưa Done. | Ưu tiên giúp hoàn tất, kéo theo năng lực. |
-| “Mỗi Developer phải có hai ticket.” | Tạo động lực để giữ nhiều việc mở. | Đo flow cấp team và outcome. |
-| “100% utilization luôn là tốt nhất.” | Không còn năng lực hấp thụ biến động, chờ có thể tăng. | Thiết kế buffer theo rủi ro và dữ liệu. |
-| “Bước code làm nhanh, nên hệ thống cũng nhanh.” | Review/test có thể là bottleneck. | Xem Start–Finish end-to-end. |
-| “Nếu reviewer bị ngập, cứ đưa thêm PR cho họ.” | Hàng chờ dài hơn. | Tăng chất lượng đầu vào, swarming và WIP control. |
-| “Reviewer chậm là do không đủ nỗ lực.” | Bỏ qua kích thước PR, bảo mật, phụ thuộc và thay đổi ưu tiên. | Điều tra dữ liệu và chính sách. |
-| “Blocked item không tính WIP.” | Che thời gian chờ thật. | Giữ WIP và hiển thị blocker. |
-| “Chuyển item về Ready để báo WIP đẹp.” | Sai thống kê và mất dấu Start. | Không reset lịch sử khi chưa Finish. |
-| “WIP limit là kỷ luật phạt người.” | Dẫn tới thao túng board. | Dùng limit làm tín hiệu cải tiến hệ thống. |
-| “Tối đa bao nhiêu item mỗi người thì limit bấy nhiêu.” | Không xét swarming và constraint. | Thử giới hạn theo dòng và dữ liệu. |
-| “Stop starting nghĩa là cấm mọi việc song song.” | Có thể chặn team vì phụ thuộc ngoài tầm. | Chính sách song song hợp lý, có guardrails. |
-| “Pairing hai người cùng task là lãng phí 50%.” | Bỏ qua chất lượng, chuyển giao tri thức và review wait. | Đo time-to-Done, test và khả năng thay thế. |
-| “Code merge là Done.” | Hợp thức hóa item chưa đạt chất lượng. | Duy trì DoD/Finish policy rõ. |
-| “Cứ bỏ test để throughput tăng.” | Đẩy rework và rủi ro sang production. | Cải thiện CI/test, không giảm chất lượng. |
-| “Story points của từng người là năng suất.” | Tạo động cơ làm đẹp ước lượng. | Dùng estimation để trao đổi, flow để học. |
-| “Số ticket Done càng cao nghĩa là user càng vui.” | Item khác giá trị, có thể bị chia giả. | Xem product outcome và chất lượng. |
-| “SLE là deadline tuyệt đối.” | Diễn giải sai kỳ vọng xác suất. | Nêu mức phần trăm và bất định. |
-| “Little’s Law cho deadline chính xác của mỗi PBI.” | Công thức mô tả trung bình có điều kiện. | Kiểm tra giả định, dùng forecast thận trọng. |
-| “Chỉ cần CFD là biết ai có lỗi.” | Biểu đồ cho thấy triệu chứng, không chứng minh nguyên nhân. | Xem item, test và chính sách. |
-| “Mọi incident có thể xếp theo priority score thông thường.” | Bỏ qua hậu quả bảo mật/khẩn cấp. | Kích hoạt incident path khi đủ điều kiện. |
-| “Sao chưa release thì Scrum Team không giao gì?” | Nhầm Done, deployment và release. | Đo hai dòng và giá trị thực. |
-| “Mọi team phải full utilization riêng.” | Tối ưu cục bộ tạo handoff liên nhóm. | Chọn mục tiêu/DoD sản phẩm chung và giảm phụ thuộc. |
-| “Nếu số liệu xấu, đừng ghi blocked.” | Mất minh bạch và khó cải tiến. | Khuyến khích báo rủi ro sớm. |
-| “Chỉ cần đặt WIP limit một lần là xong.” | Năng lực và loại việc thay đổi. | Inspect-and-adapt theo thời gian. |
-| “Tăng tốc chỉ cần làm thêm giờ.” | Không giải quyết constraint và làm mất tính bền vững. | Giảm queue, rework, phụ thuộc và bảo vệ thời gian tập trung. |
-
-## 31. Checklist để nhóm tự đánh giá
-
-### 31.1. Khi lựa chọn và lập kế hoạch
-
-- [ ] Nhóm có Product Goal/outcome hoặc mục tiêu dịch vụ rõ.
-- [ ] Phân biệt **việc đang làm** với **Increment Done**.
-- [ ] Không đặt KPI buộc mỗi người mở thêm work item.
-- [ ] Số việc được chọn phù hợp khả năng review/test/tích hợp.
-- [ ] User story được chia thành lát cắt có giá trị và có test.
-- [ ] Đã xem các phụ thuộc cần chuyên gia/đối tác.
-- [ ] Có năng lực phù hợp để xử lý biến động hoặc incident theo chính sách.
-
-### 31.2. Khi làm việc hằng ngày
-
-- [ ] Board hiển thị WIP thật theo Start/Finish.
-- [ ] Blocked item vẫn được tính WIP và có bước gỡ.
-- [ ] Item già nhất được xem, không để biến mất trong dashboard.
-- [ ] Khi WIP đầy, nhóm ưu tiên hoàn tất trước khi mở thêm.
-- [ ] Review/test được xem là trách nhiệm cộng tác, không chỉ “việc của QA”.
-- [ ] Pairing/swarming có mục tiêu rõ khi cần.
-- [ ] Những thay đổi quan trọng có CI/test/hợp đồng phù hợp.
-- [ ] Incident theo quy trình thích hợp, không buộc mọi người trực ngoài giờ.
-- [ ] Không dùng giờ online/ticket cá nhân để đánh giá giá trị.
-
-### 31.3. Khi đánh giá kết quả
-
-- [ ] WIP được đo theo thời gian chứ không chỉ snapshot thuận lợi.
-- [ ] Cycle time gồm phân phối và các item đuôi dài.
-- [ ] Throughput dùng đơn vị item nhất quán, không tách giả.
-- [ ] Work item age xem cả những item chưa Done.
-- [ ] Chất lượng, lỗi hồi quy, bảo mật và DoD không bị hạ.
-- [ ] Product outcome và phản hồi người dùng được theo dõi.
-- [ ] Sự khác biệt của mix công việc và rủi ro được công bố.
-- [ ] Có quyết định giữ/sửa/bỏ chính sách sau thử nghiệm.
-- [ ] Cơ hội học và giảm bottleneck được chia cho team, không đổ lỗi cá nhân.
+| “Anyone free must open a new PBI.” | Piles WIP ahead of un-Done queues. | Help finish first; pull on real capacity. |
+| “Every Developer must hold two tickets.” | Incentivizes hoarding open work. | Measure team flow and outcomes. |
+| “100% utilization is always optimal.” | Zero slack for variance; waits surge. | Design slack around risk and data. |
+| “Coding is fast, so the system is fast.” | Review/testing may bottleneck. | Inspect Start–Finish end-to-end. |
+| “Reviewer swamped? Send more PRs.” | Lengthens queues further. | Raise PR quality, swarm, limit WIP. |
+| “Slow reviewer means low effort.” | Ignores PR size, security, dependencies, interruptions. | Inspect data and policies. |
+| “Blocked items don’t count as WIP.” | Hides true waiting times. | Keep in WIP and expose blockers. |
+| “Move items back to Ready to lower WIP.” | Breaks stats and loses Start timestamps. | Never reset history pre-Finish. |
+| “WIP limits punish people.” | Triggers board gaming. | Use limits as systemic improvement alerts. |
+| “Limit equals max items per person.” | Ignores swarming and constraints. | Tune limits to flow and data. |
+| “Stop starting bans all parallel work.” | Can stall teams on external waits. | Reasonable parallelism policies with guardrails. |
+| “Pairing wastes 50% capacity.” | Ignores quality, knowledge sharing, review waits. | Measure time-to-Done, bugs, bus factor. |
+| “Code merged equals Done.” | Passes unverified work as complete. | Enforce DoD/Finish policies strictly. |
+| “Skip tests to boost throughput.” | Pushes rework and hazards into production. | Fix CI/tests instead of cutting quality. |
+| “Individual story points equal productivity.” | Fuels estimate inflation. | Use sizing for alignment, flow for learning. |
+| “More Done tickets mean happier users.” | Items vary in value or split artificially. | Track product outcomes and quality. |
+| “SLE is an absolute deadline.” | Misreads probabilistic expectations. | State percentiles and uncertainty. |
+| “Little’s Law sets exact per-PBI dates.” | Conditional average relationship only. | Verify assumptions; forecast cautiously. |
+| “CFD alone tells who caused delays.” | Charts show symptoms, not personal guilt. | Inspect items, tests, and policies. |
+| “Score incidents with normal feature priority.” | Delays urgent security/safety protection. | Trigger incident lane when criteria hit. |
+| “Unreleased means Scrum Team shipped zero.” | Confuses Done, deploy, and release. | Measure both flows and real value. |
+| “Every team needs 100% solo utilization.” | Local silos multiply cross-team handoffs. | Shared product goals/DoD and cut coupling. |
+| “Bad metrics? Stop flagging blocked.” | Kills transparency and learning. | Reward early risk visibility. |
+| “Set WIP limit once and forget it.” | Capacity and mix evolve. | Inspect and adapt over time. |
+| “Go faster via overtime.” | Ignores constraints, destroys sustainability. | Cut queues, rework, coupling; guard focus. |
+
+## 31. Team Self-Assessment Checklist
+
+### 31.1. Selecting and Planning Work
+
+- [ ] Team has clear Product Goal / outcome or service objective.
+- [ ] Separates **active work** from **Done Increments**.
+- [ ] Zero KPIs forcing everyone to open extra items.
+- [ ] Selected volume matches review/testing/integration capacity.
+- [ ] User stories split into valuable, testable slices.
+- [ ] Specialist/partner dependencies checked up front.
+- [ ] Appropriate slack kept for variance or policy incidents.
+
+### 31.2. Daily Execution
+
+- [ ] Board exposes real WIP from Start to Finish.
+- [ ] Blocked items remain in WIP with active unblocking steps.
+- [ ] Oldest items stay visible instead of vanishing off dashboards.
+- [ ] When WIP fills, team finishes existing work before starting new.
+- [ ] Review/testing treated as shared teamwork, not “just QA’s job.”
+- [ ] Purposeful pairing/swarming used when helpful.
+- [ ] High-risk edits carry fitting CI/tests/contracts.
+- [ ] Incidents follow proper processes without forcing chronic overtime.
+- [ ] Online hours and solo tickets never grade individual value.
+
+### 31.3. Evaluating Outcomes
+
+- [ ] WIP tracked over time, beyond flattering snapshots.
+- [ ] Cycle time tracks distributions and long tails.
+- [ ] Throughput uses consistent item units without fake splits.
+- [ ] Work item age monitors un-Done items too.
+- [ ] Quality, regressions, security, and DoD remain uncompromised.
+- [ ] Product outcomes and user feedback actively monitored.
+- [ ] Work-mix and risk shifts disclosed honestly.
+- [ ] Trial policies explicitly kept, tuned, or dropped.
+- [ ] Learning and bottleneck fixes stay team-wide rather than personal blame.
 
-## 32. Bài tập thực hành
+## 32. Practice Exercises
 
-### Bài tập 1 — Tối ưu cá nhân hay dòng giá trị?
+### Exercise 1 — Individual Optimization or Value Flow?
 
-Một nhóm có năm Developers, mỗi người được giao ba PBI. Có 12 PR đang chờ Review, hai Developers có khả năng review và Sprint còn bốn ngày.
+Five Developers each hold three assigned PBIs. Twelve PRs sit waiting in Review; two Developers can review, and four days remain in Sprint.
 
-Hãy:
+Tasks:
 
-1. Giải thích vì sao “giao thêm việc để mọi người bận” có thể gây hại.
-2. Đề xuất ba hành động ưu tiên đưa các PBI gần Done về Done.
-3. Nêu loại dữ liệu cần kiểm tra trước khi thay đổi quy trình.
-4. Giải thích vì sao không nên bỏ review bảo mật cần thiết.
+1. Explain why “assigning more work so everyone stays busy” harms delivery.
+2. Propose three actions prioritizing near-Done PBIs to Done.
+3. Name data to inspect before altering process rules.
+4. Explain why mandatory security reviews shouldn’t be waived.
 
-### Bài tập 2 — M/M/1 và điều kiện
+### Exercise 2 — M/M/1 and Its Assumptions
 
-Giả sử một reviewer là server M/M/1 có `μ = 5 yêu cầu/ngày`; xét hai trường hợp `λ = 3` và `λ = 4,5`.
+Treat one reviewer as an M/M/1 server with `μ = 5 requests/day`; evaluate `λ = 3` and `λ = 4.5`.
 
-- Tính utilization, Wq và W.
-- So sánh mức chờ.
-- Liệt kê ít nhất **năm giả định** cần có để dùng công thức.
-- Giải thích vì sao không thể tự suy thời gian Review thật của một Scrum Team từ bảng này.
+- Calculate utilization, `Wq`, and `W`.
+- Compare waiting times.
+- List at least **five assumptions** required by the formula.
+- Explain why you cannot extrapolate exact Scrum Team review waits from this table.
 
-### Bài tập 3 — Little’s Law
+### Exercise 3 — Little’s Law
 
-Một dòng tương đối ổn định có WIP bình quân 12 item, throughput 3 item/tuần.
+A relatively steady flow averages 12 WIP items and 3 items/week throughput.
 
-1. Tính cycle time bình quân tương ứng.
-2. Nếu WIP bình quân giảm còn 6 nhưng throughput giữ nguyên, quan hệ cho kết quả gì?
-3. Giải thích tại sao đây không phải bằng chứng chắc chắn về quan hệ nhân quả.
-4. Liệt kê những sai lầm khi dùng một snapshot WIP hoặc mix work items khác nhau.
+1. Compute corresponding average cycle time.
+2. If mean WIP drops to 6 while throughput holds steady, what does the relationship yield?
+3. Explain why this isn’t guaranteed causal proof.
+4. List errors from using single WIP snapshots or mixing disparate item types.
 
-### Bài tập 4 — Bộ dữ liệu 12 item
+### Exercise 4 — 12-Item Dataset
 
-Dùng bảng ở mục 10:
+Using the table in section 10:
 
-- Tính cycle time I4, I9, I11.
-- Tính tổng và trung bình.
-- Sắp dãy tăng dần và tính trung vị.
-- Tính P85 theo nearest-rank.
-- Vì sao không đủ để cam kết SLE cho item tương lai?
+- Compute cycle times for I4, I9, I11.
+- Compute sum and mean.
+- Sort ascending and find median.
+- Compute nearest-rank P85.
+- Why doesn’t this guarantee an SLE for future items?
 
-### Bài tập 5 — WIP và Age đúng đầu ngày
+### Exercise 5 — WIP and Age at Day Start
 
-Ở **đầu D10** trong bộ dữ liệu mục 10:
+At **start of D10** in section 10’s dataset:
 
-1. Item nào thuộc WIP?
-2. Vì sao I4 đã Finish thì không tính WIP?
-3. Work Item Age của I6 và I11 là bao nhiêu?
-4. Nếu I8 vẫn bị blocked, nó có thuộc WIP không?
-5. Vì sao không được đổi Start của item bị chặn sang ngày mới?
+1. Which items belong to WIP?
+2. Why does Finished I4 exit WIP?
+3. What are Work Item Ages of I6 and I11?
+4. If I8 sits blocked, is it still in WIP?
+5. Why never reset a blocked item’s Start date?
 
-### Bài tập 6 — Throughput
+### Exercise 6 — Throughput
 
-Dùng ba kỳ `[D1,D8)`, `[D8,D15)`, `[D15,D22)`:
+Using windows `[D1,D8)`, `[D8,D15)`, `[D15,D22)`:
 
-- Xác định item Finish mỗi kỳ.
-- Tính throughput từng kỳ và bình quân.
-- Nếu I2 Finish đúng đầu D8, nó nằm ở kỳ nào?
-- Tại sao throughput cao ở một kỳ chưa tự chứng minh outcome tốt?
-- Nếu lượng việc đến cao hơn trong một tháng khác, dự báo cần điều chỉnh gì?
+- List Finished items per window.
+- Compute per-window and average throughput.
+- If I2 Finishes right at start of D8, which window holds it?
+- Why doesn’t one high-throughput window prove good outcomes?
+- If arrivals climb in another month, how should forecasts adapt?
 
-### Bài tập 7 — Review bottleneck
+### Exercise 7 — Review Bottleneck
 
-Team có Code capacity 10 item/tuần, Review capacity 6 item/tuần, Verification capacity 5 item/tuần (các số được giả định đơn giản).
+Team capacities (simplified): Code 10 items/week, Review 6 items/week, Verification 5 items/week.
 
-- Nhận diện constraint hiện tại.
-- Dự báo xu hướng hàng chờ nếu cứ Start 10 item/tuần.
-- Đề xuất ít nhất bốn cải tiến.
-- Nêu guardrail bảo mật/quality cần giữ.
-- Khi constraint đầu được cải thiện, team cần xem điều gì tiếp theo?
+- Identify current constraint.
+- Predict queue trend if Starting 10 items/week continues.
+- Propose at least four improvements.
+- State security/quality guardrails to protect.
+- Once the first constraint eases, what should the team watch next?
 
-### Bài tập 8 — WIP limit vượt
+### Exercise 8 — Breached WIP Limits
 
-Board có In Progress 2/3, Review 3/2, Verification 1/2, tổng 6/5.
+Board shows In Progress 2/3, Review 3/2, Verification 1/2, overall 6/5.
 
-- Những giới hạn nào đã vượt?
-- Developer vừa rảnh nên có hành động nào?
-- Khi nào kéo item mới vẫn có thể hợp lý?
-- Vì sao không được giấu blocked items?
-- Nếu limit cản công việc vì phụ thuộc ngoài đội, nên xử lý thế nào?
+- Which limits are exceeded?
+- What should a newly free Developer do?
+- When might pulling a new item still be justifiable?
+- Why never hide blocked items?
+- How handle limits broken by external dependencies?
 
-### Bài tập 9 — Flow efficiency
+### Exercise 9 — Flow Efficiency
 
-Một item có 4 giờ code, 16 giờ chờ Review, 1 giờ Review, 8 giờ chờ test và 3 giờ test/sửa.
+An item spends 4h coding, 16h waiting Review, 1h Review, 8h waiting tests, and 3h testing/fixing.
 
-- Tổng thời gian bằng bao nhiêu?
-- Active processing time bằng bao nhiêu?
-- Flow efficiency gần đúng?
-- Những thời gian chờ nào đáng điều tra?
-- Vì sao không nên dùng tỷ lệ này chấm điểm cá nhân?
+- Total elapsed time?
+- Active processing time?
+- Approximate flow efficiency?
+- Which waiting chunks merit investigation?
+- Why never score individuals with this ratio?
 
-### Bài tập 10 — Sprint Goal và WIP
+### Exercise 10 — Sprint Goal and WIP
 
-Scrum Team chọn 16 PBI chỉ để tất cả Developers luôn có việc. Tới ngày thứ bảy, mười PBI chưa qua Review, bốn PBI thiếu integration tests và Sprint Goal có nguy cơ thất bại.
+A Scrum Team pulls 16 PBIs just to keep all Developers busy. On day 7, ten PBIs await Review, four lack integration tests, and the Sprint Goal faces failure.
 
-Hãy đề xuất cách Scrum Team **kiểm tra, thích ứng, swarm, giữ DoD và trao đổi với Product Owner**, tránh xem “đã viết code” là Done.
+Propose how the Scrum Team **inspects, adapts, swarms, protects DoD, and aligns with the Product Owner**, avoiding calling “coded” Done.
 
-### Bài tập 11 — Kanban và phân loại khẩn
+### Exercise 11 — Kanban and Urgent Triage
 
-Một stakeholder muốn đổi màu nút và gắn nhãn “urgent”; cùng lúc có bằng chứng dữ liệu tiến độ học viên A bị hiển thị cho B.
+A stakeholder wants a button recolor tagged “urgent,” while credible evidence shows learner A’s progress leaking to B.
 
-- Việc nào có thể cần incident response?
-- Cần tiêu chí và quyền phân loại nào?
-- WIP limit được xử lý thế nào với công việc khẩn?
-- Các Standard items bị ảnh hưởng cần được thông báo ra sao?
-- Vì sao không được bỏ kiểm chứng quyền riêng tư để đẩy nhanh Done?
+- Which item likely needs incident response?
+- What triage rules and authority apply?
+- How do WIP limits interact with urgent work?
+- How should impacted Standard items be updated?
+- Why never skip privacy checks to speed Done?
 
-### Bài tập 12 — Pairing và điểm phụ thuộc cá nhân
+### Exercise 12 — Pairing and Single-Person Dependency
 
-Chỉ một người hiểu hệ thống LMS. Mọi PR tiến độ đều chờ người ấy, và tổ chức chấm điểm người đó theo số ticket cá nhân hoàn tất.
+Only one engineer understands the LMS integration. All progress PRs queue on them, yet management grades them by solo closed tickets.
 
-Hãy đề xuất cách thay **KPI, pairing, code review và automated contract tests** để giảm hàng chờ. Nêu điều kiện không được tự mở rộng quyền production cho người khác.
+Propose changes across **KPIs, pairing, code reviews, and automated contract tests** to cut queues—noting why production credentials aren’t handed out casually.
 
-### Bài tập 13 — Đánh giá số liệu trước–sau
+### Exercise 13 — Assessing Before/After Metrics
 
-Dựa vào case study mục 27:
+From section 27’s case study:
 
-1. Những tín hiệu nào cải thiện?
-2. Những guardrails nào không xấu đi theo số liệu minh họa?
-3. Có thể quy toàn bộ kết quả cho WIP limit không?
-4. Có rủi ro nào số liệu chưa cho thấy?
-5. Nên chọn một thử nghiệm tiếp theo thế nào?
+1. Which signals improved?
+2. Which guardrails stayed intact per hypothetical numbers?
+3. Can you credit WIP limits alone for all gains?
+4. What risks could metrics still miss?
+5. How would you pick the next experiment?
 
-### Bài tập 14 — Phản biện KPI cá nhân
+### Exercise 14 — Refuting Individual Ticket Quotas
 
-Một quản lý nói:
+A manager says:
 
-> “Mỗi Developer bắt buộc Done 20 ticket/tháng. Khi đợi review hãy mở ticket mới; không được để lịch trống. QA sẽ test tất cả cuối tháng.”
+> “Every Developer must finish 20 tickets/month. When waiting on review, open a new ticket; zero idle time. QA tests everything at month end.”
 
-Hãy viết phản hồi ngắn dùng khái niệm **WIP, cycle time, queue, DoD, rework, flow và outcome**. Đề xuất bộ tín hiệu cấp hệ thống và một thử nghiệm nhỏ.
+Write a concise response applying **WIP, cycle time, queues, DoD, rework, flow, and outcomes**, proposing system-level signals and one small trial.
 
-### Bài tập 15 — Thiết kế Retrospective
+### Exercise 15 — Designing a Retrospective
 
-Nhóm có nhiều item hơn 15 ngày chưa Done, trong khi throughput của item nhỏ vẫn tăng. Các thành viên ngại báo blocker vì sợ bị đánh giá.
+A team holds many unfinished items over 15 days old while tiny-ticket throughput climbs. Members fear logging blockers.
 
-Đề xuất buổi Retrospective:
+Design a Retrospective covering:
 
-- Làm sao tạo an toàn để nêu vấn đề?
-- Dữ liệu nào cần trình bày?
-- Ai có thể tham gia gỡ bottleneck?
-- Chọn hai cải tiến nào trong Sprint sau?
-- Những điều nào không được thay đổi trong DoD?
-- Sau bao lâu xem lại và quyết định thế nào?
+- Creating safety to voice problems.
+- Data brought to the room.
+- Who helps clear bottlenecks.
+- Two next-Sprint improvements.
+- Non-negotiable DoD protections.
+- Review timing and decision rules.
 
-### Bài tập 16 — Quyết định tổ chức liên nhóm
+### Exercise 16 — Cross-Team Organization Choices
 
-Ba team UI, backend và QA được yêu cầu mỗi team tối đa hóa số ticket Done riêng. Một user story thường phải qua cả ba team và mất ba tuần chờ, dù thời gian xử lý tổng chỉ hai ngày.
+UI, backend, and QA teams each maximize their own Done ticket counts. User stories cross all three, waiting three weeks despite two days of active work.
 
-Hãy phân tích **local vs global optimization**, vẽ flow, đề xuất lát cắt dọc, hợp đồng tích hợp và cách đo end-to-end để giảm handoff.
+Analyze **local vs. global optimization**, sketch flow, propose vertical slices, integration contracts, and end-to-end metrics cutting handoffs.
 
-### Bài tập 17 — Cửa sổ release cứng
+### Exercise 17 — Rigid Release Windows
 
-Một sản phẩm có Increment Done mỗi tuần, nhưng production chỉ được release mỗi tháng theo chính sách có thẩm quyền.
+A product produces Done Increments weekly yet ships to production monthly under authorized policy.
 
-- Tại sao không nên kết luận đội thiếu năng suất chỉ vì deployment frequency?
-- Nêu hai hàng chờ khác nhau cần đo.
-- Nếu release queue tăng, có thể cải tiến gì mà không bypass governance?
-- Phân biệt Done, Deployed, Released và Validated.
+- Why shouldn’t deployment frequency brand the team unproductive?
+- Name two distinct queues to measure.
+- If release queues swell, what can improve without bypassing governance?
+- Separate Done, Deployed, Released, and Validated.
 
-## 33. Hướng dẫn tự kiểm và kết luận
+## 33. Self-Check Key and Conclusions
 
-### 33.1. Các kết quả số liệu cần đạt
+### 33.1. Target Numeric Answers
 
-**Bộ dữ liệu 12 item ở mục 10:**
+**Section 10 12-item dataset:**
 
-| Câu hỏi | Kết quả |
+| Question | Result |
 | --- | --- |
-| Cycle time I4 | D3 → D10 = **7 ngày** |
-| Cycle time I9 | D8 → D16 = **8 ngày** |
-| Cycle time I11 | D10 → D18 = **8 ngày** |
-| Tổng cycle time | **74 ngày-item** |
-| Trung bình | **74 / 12 ≈ 6,17 ngày/item** |
-| Trung vị | **6,5 ngày** |
-| WIP tại đầu D10 | **6 item**: I6, I7, I8, I9, I10, I11 |
-| Work Item Age tại đầu D10 | **5, 4, 3, 2, 1, 0 ngày** |
-| Throughput ba kỳ | **2, 6, 4 item**; bình quân **4 item/kỳ** |
-| P85 nearest-rank của mẫu | **8 ngày** |
+| Cycle time I4 | D3 → D10 = **7 days** |
+| Cycle time I9 | D8 → D16 = **8 days** |
+| Cycle time I11 | D10 → D18 = **8 days** |
+| Total cycle time | **74 item-days** |
+| Mean | **74 / 12 ≈ 6.17 days/item** |
+| Median | **6.5 days** |
+| WIP at start of D10 | **6 items**: I6, I7, I8, I9, I10, I11 |
+| Work Item Age at start of D10 | **5, 4, 3, 2, 1, 0 days** |
+| Three-window throughput | **2, 6, 4 items**; average **4 items/window** |
+| Sample P85 nearest-rank | **8 days** |
 
-**Mô hình M/M/1 minh họa ở mục 5:**
+**Illustrative M/M/1 model in section 5:**
 
-- Với `μ = 5`, `λ = 3`: utilization **60%**, `Wq = 0,30 ngày`, `W = 0,50 ngày`.
-- Với `μ = 5`, `λ = 4,5`: utilization **90%**, `Wq = 1,80 ngày`, `W = 2,00 ngày`.
-- Đây là **mô hình hàng chờ giả định**, không phải số dự báo thực cho đội.
+- At `μ = 5`, `λ = 3`: utilization **60%**, `Wq = 0.30 days`, `W = 0.50 days`.
+- At `μ = 5`, `λ = 4.5`: utilization **90%**, `Wq = 1.80 days`, `W = 2.00 days`.
+- This is a **hypothetical queuing model**, never a real team forecast.
 
-**Little’s Law ở mục 7:**
+**Little’s Law in section 7:**
 
-- WIP bình quân 12 / throughput 3 item/tuần = **4 tuần** cycle time bình quân khi điều kiện phù hợp.
-- WIP bình quân 6 / throughput 3 item/tuần = **2 tuần** nếu throughput giữ nguyên và điều kiện khác phù hợp.
+- Mean WIP 12 / throughput 3 items/week = **4 weeks** mean cycle time where assumptions hold.
+- Mean WIP 6 / throughput 3 items/week = **2 weeks** assuming constant throughput and matching bounds.
 
-**Flow efficiency ở mục 8:**
+**Flow efficiency in section 8:**
 
-- Active = 4 + 1 + 3 = **8 giờ**.
-- Waiting = 16 + 8 = **24 giờ**.
-- Total = **32 giờ**.
-- Flow efficiency theo cách phân loại minh họa = **8/32 = 25%**.
+- Active = 4 + 1 + 3 = **8 hours**.
+- Waiting = 16 + 8 = **24 hours**.
+- Total = **32 hours**.
+- Flow efficiency per illustrative classification = **8/32 = 25%**.
 
-### 33.2. Câu hỏi tự phản tư
+### 33.2. Self-Reflection Questions
 
-1. Tôi có đang nhầm **“người có việc”** với **“giá trị được giao”** không?
-2. Tôi có biết work item nào **đã Start, chưa Finish**, đặc biệt khi bị chặn?
-3. Tôi có thấy hàng chờ trước reviewer/test environment thay vì chỉ số ticket đang code không?
-4. Tôi có thể giải thích **utilization cao kết hợp biến động làm tăng chờ** mà không khẳng định một công thức luôn đúng không?
-5. Tôi có phân biệt **Little’s Law là quan hệ trung bình** với cam kết ngày Done của một item không?
-6. Tôi có biết dùng **Work Item Age** để phát hiện sớm việc sắp trễ không?
-7. Khi WIP đầy, đội có quyền **giúp hoàn tất item cũ** thay vì bị bắt mở item mới không?
-8. DoD và các kiểm tra quyền dữ liệu có được bảo vệ không?
-9. Team có nhìn **Product Goal, Increment và outcome** thay vì đếm nỗ lực cá nhân không?
-10. Chính sách sử dụng năng lực có cho phép **hỗ trợ, học hỏi và phản ứng với biến động** không?
-11. Nếu số liệu đẹp hơn, có chắc đó là **cải tiến thật** hay vì thay cách đếm?
-12. Chúng ta có thể quyết định **giữ, sửa hoặc bỏ** một chính sách bằng dữ liệu và phản hồi không?
+1. Am I confusing **“people having tasks”** with **“delivering value”**?
+2. Do I know which work items **Started yet remain unfinished**, especially blocked ones?
+3. Do I watch queues ahead of reviewers/test environments rather than coding counts alone?
+4. Can I explain how **high utilization plus variability drives waiting** without claiming one rigid formula always holds?
+5. Do I separate **Little’s Law averages** from single-item Done promises?
+6. Do I use **Work Item Age** to spot late risks early?
+7. When WIP fills, does the team have authority to **finish old items** instead of opening new ones?
+8. Are DoD and data-permission checks protected?
+9. Does the team focus on **Product Goal, Increments, and outcomes** over solo effort counts?
+10. Do capacity expectations leave room for **helping, learning, and variability**?
+11. If metrics improve, do I verify **real gains** vs. shifted counting rules?
+12. Can we **keep, tune, or drop** policies based on data and feedback?
 
-### 33.3. Kết luận
+### 33.3. Conclusion
 
-Sai lầm **“tối ưu mức bận rộn cá nhân”** xuất hiện khi một tổ chức cố duy trì utilization tối đa cho từng người hoặc bộ phận, khiến mọi người **khởi động thêm việc mà không quan tâm khả năng hoàn tất của cả dòng**. Khi đầu vào dồn trước những bước có năng lực và độ biến động giới hạn, **WIP, hàng chờ, context switching và thời gian phản hồi có thể tăng**, ngay cả khi từng người đều rất bận.
+The mistake of **“optimizing individual busyness”** occurs when organizations push maximum utilization per person or silo, driving everyone to **start new work regardless of system completion capacity**. When arrivals stack ahead of constrained, variable steps, **WIP, queues, context switching, and response times soar**, even while everyone stays exhaustedly busy.
 
-**Cải tiến không đồng nghĩa làm ít việc để rảnh hơn**. Nó là thay đổi cách đội phối hợp nhằm hoàn tất **những lát cắt có giá trị, đạt Definition of Done và nhận phản hồi sớm**: làm rõ Product Goal, hạn chế WIP, áp dụng pull khi phù hợp, ưu tiên item già/gần Done, swarming/pairing, CI/test, chia sẻ kỹ năng và giảm handoff. Scrum cung cấp mục tiêu và nhịp kiểm tra–thích ứng; Kanban làm minh bạch flow và WIP; XP giúp giữ chất lượng kỹ thuật khi thay đổi nhỏ thường xuyên.
+**Improvement does not mean working less to laze around.** It means reorganizing collaboration to finish **valuable, DoD-compliant slices and gather early feedback**: clarifying the Product Goal, capping WIP, pulling responsibly, prioritizing aging/near-Done items, swarming/pairing, CI/testing, sharing skills, and cutting handoffs. Scrum brings goals and inspect–adapt cadence; Kanban exposes flow and WIP; XP keeps code quality safe across frequent small changes.
 
-**Đừng đo năng suất phần mềm bằng số giờ online hay số ticket cá nhân.** Hãy xem **WIP, work item age, throughput, cycle time, chất lượng và outcome người dùng**, luôn ghi rõ ranh giới/giới hạn. Một team có thể có lúc không lấp đầy 100% năng lực của mọi cá nhân mà vẫn **giao phần mềm nhanh hơn, đáng tin hơn và bền vững hơn** vì toàn hệ thống ít phải chờ và ít làm lại.
+**Never measure software productivity by online hours or individual ticket counts.** Inspect **WIP, work item age, throughput, cycle time, quality, and user outcomes** with explicit bounds and limits. A team leaving breathing room in individual schedules often **delivers faster, safer, and more sustainably** because the whole system waits less and reworks less.
 
-**Nguyên tắc ghi nhớ:** *Đừng tối ưu để ai cũng luôn bắt đầu việc; hãy tổ chức để công việc quan trọng được hoàn tất an toàn và mang lại giá trị.*
+**Guiding principle:** *Do not optimize so everyone is always starting tasks; organize so vital work finishes safely and creates value.*
 
-## Tài liệu tham khảo
+## References
 
-1. [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — giao phần mềm hoạt động, cộng tác, chất lượng kỹ thuật, tốc độ bền vững và cải tiến.
-2. [The Scrum Guide](https://scrumguides.org/scrum-guide.html), bản tháng 11/2020 — Scrum Team, Product Goal, Sprint Goal, Increment và Definition of Done.
-3. [The Kanban Guide](https://kanbanguides.org/english/) — Definition of Workflow, WIP, throughput, work item age, cycle time và SLE.
-4. [Kanban University — The Official Guide to the Kanban Method](https://kanban.university/kanban-guide/) — trực quan hóa, giới hạn WIP, chủ động quản lý flow, feedback loops và cải tiến tiến hóa.
-5. John D. C. Little, “A Proof for the Queuing Formula: L = λW”, *Operations Research*, 9(3), 1961 — quan hệ trung bình giữa số item, tốc độ qua hệ thống và thời gian.
-6. Donald G. Reinertsen, *The Principles of Product Development Flow: Second Generation Lean Product Development* (2009) — kinh tế hàng chờ, biến động, batch size, giới hạn WIP và thiết kế dòng sản phẩm.
-7. Daniel S. Vacanti, *Actionable Agile Metrics for Predictability: An Introduction* (2015) — flow metrics, phân phối cycle time, throughput, CFD và Work Item Age.
-8. David J. Anderson, *Kanban: Successful Evolutionary Change for Your Technology Business* (2010) — flow, pull policies, feedback và thay đổi tiến hóa.
-9. Eliyahu M. Goldratt & Jeff Cox, *The Goal: A Process of Ongoing Improvement* (1984) — tối ưu hệ thống và tư duy constraint/bottleneck; áp dụng ví dụ như tư duy, không đồng nhất sản xuất với phần mềm.
-10. Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, ấn bản 2 (2004) — TDD, pairing, CI, refactoring, cải tiến kỹ thuật và phản hồi nhanh.
-11. [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — tích hợp thay đổi thường xuyên và phản hồi test sớm.
-12. [Scrum.org — Kanban Guide for Scrum Teams](https://www.scrum.org/resources/kanban-guide-scrum-teams) — bổ sung các thực hành quản lý flow vào Scrum.
-13. [DORA — DevOps Research and Assessment](https://dora.dev/) — các góc nhìn về hiệu quả giao phần mềm, độ tin cậy và cải tiến hệ thống.
-14. Wallace J. Hopp & Mark L. Spearman, *Factory Physics*, ấn bản 3 (2011) — nền tảng lý thuyết về biến động, utilization và thời gian chờ; cần kiểm tra giả định khi áp dụng sang công việc tri thức.
+1. [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — delivering working software, collaboration, technical excellence, sustainable pace, and reflection.
+2. [The Scrum Guide](https://scrumguides.org/scrum-guide.html), November 2020 edition — Scrum Team, Product Goal, Sprint Goal, Increment, and Definition of Done.
+3. [The Kanban Guide](https://kanbanguides.org/english/) — Definition of Workflow, WIP, throughput, work item age, cycle time, and SLE.
+4. [Kanban University — The Official Guide to the Kanban Method](https://kanban.university/kanban-guide/) — visualization, limiting WIP, active flow management, feedback loops, and evolutionary change.
+5. John D. C. Little, “A Proof for the Queuing Formula: L = λW,” *Operations Research*, 9(3), 1961 — average relationship among item count, system rate, and transit time.
+6. Donald G. Reinertsen, *The Principles of Product Development Flow: Second Generation Lean Product Development* (2009) — queue economics, variability, batch size, WIP limits, and flow design.
+7. Daniel S. Vacanti, *Actionable Agile Metrics for Predictability: An Introduction* (2015) — flow metrics, cycle time distributions, throughput, CFD, and Work Item Age.
+8. David J. Anderson, *Kanban: Successful Evolutionary Change for Your Technology Business* (2010) — flow, pull policies, feedback, and evolutionary change.
+9. Eliyahu M. Goldratt & Jeff Cox, *The Goal: A Process of Ongoing Improvement* (1984) — system optimization and constraint thinking; applied conceptually without equating factories with software.
+10. Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, 2nd ed. (2004) — TDD, pairing, CI, refactoring, engineering rigor, and fast feedback.
+11. [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — integrating frequently for early test feedback.
+12. [Scrum.org — Kanban Guide for Scrum Teams](https://www.scrum.org/resources/kanban-guide-scrum-teams) — complementing Scrum with flow management practices.
+13. [DORA — DevOps Research and Assessment](https://dora.dev/) — software delivery performance, reliability, and systemic improvement perspectives.
+14. Wallace J. Hopp & Mark L. Spearman, *Factory Physics*, 3rd ed. (2011) — theoretical foundations on variability, utilization, and queues; check assumptions when applying to knowledge work.

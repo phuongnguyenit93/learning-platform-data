@@ -1,39 +1,39 @@
-# Quản lý phiên bản, lịch sử thay đổi và truy nguyên nguyên nhân
+# Version Control, Change History, and Root-Cause Investigation
 
-Một nền tảng học tập đang hoạt động ổn định. Sau khi nhóm phát triển triển khai một bản cập nhật, học viên bắt đầu gặp lỗi: hoàn thành bài L10 nhưng tiến độ vẫn hiện “chưa học”. Có người cho rằng lỗi nằm ở API, người khác nghi ngờ cache, một người nhớ rằng tuần trước đã thay đổi cấu trúc bảng progress. Nếu không biết **thay đổi nào đã xảy ra, khi nào, do ai thực hiện, trong bối cảnh nào và phiên bản nào thực sự chạy**, nhóm rất dễ sửa theo phỏng đoán.
+A learning platform is running stably. After the development team deploys an update, learners start encountering a bug: they complete lesson L10, yet progress still displays "not started." Someone blames the API, another suspects caching, and someone recalls modifying the `progress` table schema last week. Without knowing **what changed, when, by whom, in what context, and which version is actually running**, the team easily resorts to guessing.
 
-**Quản lý phiên bản (version control)** giúp ghi nhận những trạng thái và sự thay đổi của mã nguồn, cấu hình và tài liệu; **lịch sử thay đổi (change history)** cho phép so sánh, review và tái dựng; **truy nguyên nguyên nhân (root-cause investigation)** kết hợp chứng cứ lịch sử với log, test, dữ liệu, môi trường và dòng thời gian để tìm cơ chế thực sự tạo ra sự cố.
+**Version control** records states and changes to source code, configuration, and documentation; **change history** enables comparison, review, and reconstruction; **root-cause investigation** combines historical evidence with logs, tests, data, environment state, and timelines to uncover the mechanism actually causing an incident.
 
-Bài **“Quản lý phiên bản, lịch sử thay đổi và truy nguyên nguyên nhân”**, thuộc chương **Phát triển phần mềm** của mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**, xây dựng năng lực từ các khái niệm khoa học máy tính như **trạng thái, bất biến, đồ thị có hướng, hàm băm, thuật toán tìm kiếm, độ phức tạp và tính tái lập**, rồi kết nối đến quy trình lập trình nhóm, CI/CD, vận hành hệ điều hành, mạng, cơ sở dữ liệu và các lỗi thực tế.
+This lesson **"Version Control, Change History, and Root-Cause Investigation"**, belonging to the **Software Development** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module, builds capability from computer science concepts such as **state, invariants, directed graphs, hash functions, search algorithms, complexity, and reproducibility**, connecting them to team coding workflows, CI/CD, operating systems, networking, databases, and real-world defects.
 
-**Mục tiêu học tập:** Sau bài này, người học có thể:
-- Phân biệt trạng thái hiện tại, phiên bản, bản vá, commit, branch, tag, release, deployment và sự kiện vận hành.
-- Giải thích mô hình dữ liệu Git ở mức nhập môn: working tree, index/staging area, commit, tree, blob, hash, parent và commit DAG.
-- Sử dụng những lệnh Git căn bản để tạo phiên bản, xem lịch sử, so sánh thay đổi, cộng tác và phục hồi an toàn.
-- Hiểu merge, rebase, cherry-pick, conflict, reset, restore, revert và reflog theo **tác dụng thực**, tránh các thao tác có thể làm mất dữ liệu.
-- Truy nguyên thời điểm xuất hiện lỗi bằng diff, blame, log search, bisect, test hồi quy và bằng chứng triển khai.
-- Không nhầm **commit gần nhất** với **nguyên nhân gốc**, hay coi một hash Git là bằng chứng tuyệt đối cho nguồn gốc và tính an toàn.
-- Thiết kế chuỗi truy vết từ yêu cầu → issue → commit → review → build → artifact → deployment → quan sát/incident → bản sửa.
-- Áp dụng quy trình điều tra sự cố có giả thuyết, đối chứng, khả năng tái hiện và ghi nhận bằng chứng.
+**Learning objectives:** After this lesson, learners can:
+- Distinguish current state, versions, patches, commits, branches, tags, releases, deployments, and operational events.
+- Explain Git's data model at an introductory level: working tree, index/staging area, commits, trees, blobs, hashes, parents, and the commit DAG.
+- Use essential Git commands to create versions, inspect history, compare changes, collaborate, and recover safely.
+- Understand merge, rebase, cherry-pick, conflicts, reset, restore, revert, and reflog by **actual effect**, avoiding data-loss pitfalls.
+- Trace when a bug appeared using diffs, blame, log search, bisect, regression tests, and deployment evidence.
+- Avoid mistaking the **most recent commit** for the **root cause**, or treating a Git hash as absolute proof of provenance and safety.
+- Build traceability from requirement → issue → commit → review → build → artifact → deployment → observability/incident → fix.
+- Apply an incident investigation workflow grounded in hypotheses, controls, reproducibility, and documented evidence.
 
-**Phạm vi:** Git là ví dụ cụ thể vì phổ biến và có mô hình dễ nghiên cứu; những nguyên lý về truy nguyên bằng chứng cũng áp dụng cho các hệ quản lý phiên bản khác. Lệnh shell trong bài chỉ minh họa. Trước khi thao tác trên repository thật, cần kiểm tra trạng thái, tên nhánh, quyền và quy trình của dự án.
+**Scope:** Git serves as the concrete example due to its ubiquity and clear model; evidence-tracing principles apply to other version control systems too. Shell commands in this lesson are illustrative. Before modifying a real repository, verify your working status, branch name, permissions, and project workflow.
 
-## 1. Vì sao phải quản lý phiên bản?
+## 1. Why use version control?
 
-### 1.1. Một chương trình không có một trạng thái duy nhất theo thời gian
+### 1.1. A program does not have a single state over time
 
-Một chương trình thay đổi qua nhiều bước:
-- Lần đầu chỉ đọc một file dữ liệu.
-- Sau đó thêm tìm kiếm, cache và phân quyền.
-- Một lần tối ưu làm giảm độ trễ.
-- Một lần sửa lỗi thay đổi hành vi ở trường hợp biên.
-- Một bản cập nhật thư viện làm môi trường thực thi thay đổi.
+A program evolves through many steps:
+- Initially it just reads one data file.
+- Later it adds search, caching, and permissions.
+- One optimization lowers latency.
+- One bug fix changes edge-case behavior.
+- A library upgrade alters the runtime environment.
 
-Nếu chỉ giữ thư mục hiện tại, ta biết “bây giờ có gì” nhưng khó trả lời **“phiên bản trước hoạt động ra sao?”**, **“thay đổi nào vừa làm khác hành vi?”** và **“có thể quay về trạng thái đã biết tốt không?”**.
+Keeping only the current directory tells us "what exists right now," yet makes it hard to answer **"how did the previous version work?"**, **"which change just altered behavior?"**, and **"can we revert to a known-good state?"**
 
-### 1.2. Sao chép thư mục không thay thế version control
+### 1.2. Copying folders does not replace version control
 
-Cách làm thủ công:
+The manual approach:
 
 ~~~text
 learning-platform/
@@ -43,150 +43,150 @@ learning-platform-final-really/
 learning-platform-fix-nov/
 ~~~
 
-gây nhiều vấn đề:
-- Không biết bản nào là nguồn chính.
-- Khó nhận ra chính xác 3 dòng nào đã thay đổi.
-- Không có lịch sử rõ về người thực hiện và lý do.
-- Khó hợp nhất công việc của hai người.
-- Dễ bỏ sót file hoặc sao chép nhầm bí mật.
-- Không tái dựng được bản đã triển khai từ một định danh đáng tin.
+causes many issues:
+- Unclear which copy is authoritative.
+- Hard to spot the exact 3 lines that changed.
+- No clear record of who changed what or why.
+- Hard to merge two people's work.
+- Easy to drop files or copy secrets accidentally.
+- Cannot rebuild the deployed build from a trustworthy identifier.
 
-Hệ quản lý phiên bản biến quá trình thành **một tập thay đổi và lịch sử được tổ chức rõ** thay vì những bản sao tên tùy ý.
+Version control turns the process into **organized sets of changes and history** instead of arbitrarily named copies.
 
-### 1.3. Những câu hỏi cần trả lời bằng lịch sử
+### 1.3. Questions history should answer
 
-| Câu hỏi | Chứng cứ phù hợp |
+| Question | Appropriate evidence |
 | --- | --- |
-| Tệp này khác tuần trước ở đâu? | Diff giữa hai commit hoặc tag |
-| Ai đưa đoạn logic kiểm tra quyền vào? | Commit history và review |
-| Vì sao dùng cache TTL 60 giây? | Commit message, ADR, issue/PR |
-| Khi nào bug bắt đầu xuất hiện? | Reproducible test + git bisect |
-| Build production chứa những gì? | Commit ID, dependency lock, artifact digest |
-| Có thể hủy một thay đổi vừa merge không? | Revert và kiểm tra tác động |
-| Tại sao người dùng thấy dữ liệu cũ? | Deployment timeline, cache/replica logs, config |
-| Ai đã phê duyệt thay đổi nhạy cảm? | Review/approval audit theo chính sách |
-| Hai phiên bản có cùng source nhưng khác kết quả? | Build environment, dependencies và runtime config |
+| Where does this file differ from last week? | Diff between two commits or tags |
+| Who introduced this permission check logic? | Commit history and review |
+| Why was a 60-second cache TTL chosen? | Commit messages, ADRs, issues/PRs |
+| When did this bug first appear? | Reproducible test + `git bisect` |
+| What is inside the production build? | Commit ID, dependency lockfile, artifact digest |
+| Can we undo a recently merged change? | Revert and impact checks |
+| Why are users seeing stale data? | Deployment timeline, cache/replica logs, config |
+| Who approved a sensitive change? | Review/approval audit per policy |
+| Why do two builds from the same source differ? | Build environment, dependencies, and runtime config |
 
-**Một công cụ không thể trả lời tất cả câu hỏi.** Git ghi lịch sử nội dung trong repository; hệ thống build, môi trường chạy, log, database và issue tracker cung cấp những lớp bằng chứng khác.
+**No single tool answers every question.** Git tracks content history inside the repository; build systems, runtimes, logs, databases, and issue trackers supply the remaining layers of evidence.
 
-### 1.4. Version control hỗ trợ giao tiếp
+### 1.4. Version control aids communication
 
-Một commit nhỏ có mục đích rõ không chỉ là điểm khôi phục. Nó là lời giải thích:
-- Vấn đề nào được sửa?
-- Điều gì thay đổi?
-- Vì sao chọn thiết kế này?
-- Test nào xác nhận được?
-- Có rủi ro tương thích nào?
+A small, purposeful commit is more than a restore point. It explains:
+- Which problem was fixed?
+- What changed?
+- Why was this design chosen?
+- Which tests verify it?
+- What compatibility risks exist?
 
-Khi làm việc nhóm, những thông tin này giúp người khác **đọc lịch sử như một chuỗi quyết định kỹ thuật**, không chỉ như danh sách tác giả và timestamp.
+In team collaboration, this lets others **read history as a sequence of engineering decisions**, not just a list of authors and timestamps.
 
-### 1.5. Quản lý phiên bản không tự chứng minh code đúng
+### 1.5. Version control alone does not prove code is right
 
-Một commit được lưu đầy đủ vẫn có thể:
-- Chứa bug.
-- Thiếu test.
-- Cấp quyền sai.
-- Làm lộ secret.
-- Phụ thuộc một package không được khóa phiên bản.
-- Không chạy đúng trên production.
+A cleanly saved commit can still:
+- Contain bugs.
+- Lack tests.
+- Grant wrong permissions.
+- Expose secrets.
+- Rely on unpinned packages.
+- Fail in production.
 
-Version control hỗ trợ **truy xuất và kiểm toán sự thay đổi**; tính đúng cần validation, review, testing, thiết kế và quan sát vận hành.
+Version control supports **change tracking and auditing**; correctness requires validation, reviews, testing, design, and operational observability.
 
-## 2. Phiên bản, thay đổi, lịch sử và nguyên nhân: bốn khái niệm khác nhau
+## 2. Version, change, history, and cause: four distinct concepts
 
-### 2.1. Trạng thái (state)
+### 2.1. State
 
-Tại một thời điểm, dự án có một tập tệp và nội dung. Có thể mô hình hóa:
+At a point in time, a project consists of a set of files and contents. We can model this as:
 
 \[
 S_t = \{(p_1,c_1),(p_2,c_2),\ldots,(p_n,c_n)\},
 \]
 
-trong đó p là đường dẫn file, c là nội dung và t là nhãn thời điểm logic. Đây là mô hình đơn giản của **snapshot nguồn**, chưa bao gồm metadata file, quyền, symlink, dependency từ bên ngoài hoặc trạng thái database.
+where \(p\) is a file path, \(c\) is content, and \(t\) is a logical timestamp label. This is a simplified model of a **source snapshot**, excluding file metadata, permissions, symlinks, external dependencies, or database state.
 
-### 2.2. Thay đổi (change)
+### 2.2. Change
 
-Một thay đổi có thể được nhìn như phép biến đổi:
+A change can be viewed as a transformation:
 
 \[
 \Delta_t : S_t \rightarrow S_{t+1}.
 \]
 
-Ví dụ:
-- Sửa điều kiện if.
-- Thêm hàm validate.
-- Xóa một file cấu hình.
-- Đổi tên lớp/biến.
-- Cập nhật dependency version.
-- Thêm migration schema.
+Examples:
+- Modifying an `if` condition.
+- Adding a validation function.
+- Deleting a configuration file.
+- Renaming a class or variable.
+- Updating a dependency version.
+- Adding a schema migration.
 
-**Diff** mô tả khác biệt giữa hai trạng thái. Nhưng một diff không tự cho biết **ý định** hoặc liệu kết quả là đúng.
+A **diff** describes differences between two states. Yet a diff alone does not reveal **intent** or prove the result is right.
 
-### 2.3. Phiên bản (version)
+### 2.3. Version
 
-Một phiên bản là một **điểm tham chiếu có thể xác định** tới một trạng thái hoặc bộ artifact. Trong Git, commit ID xác định một commit object và snapshot cây tệp được tham chiếu theo mô hình Git.
+A version is an **identifiable reference** to a state or artifact bundle. In Git, a commit ID identifies a commit object and its referenced file tree snapshot under Git's model.
 
-Một tên phát hành như v2.4.1 có thể là tag trỏ đến commit, nhưng release còn có thể bao gồm:
-- Binary/container artifact.
-- Dependency lock và build options.
-- Migration plan.
-- Cấu hình triển khai.
-- Release notes và tài liệu hỗ trợ.
+A release label like `v2.4.1` may be a tag pointing to a commit, yet a release can also include:
+- Binary/container artifacts.
+- Dependency locks and build options.
+- Migration plans.
+- Deployment configuration.
+- Release notes and support docs.
 
-**Tên version của sản phẩm không đồng nghĩa commit ID**, và một commit không tự đồng nghĩa “đã được đưa vào production”.
+**Product version names are not synonymous with commit IDs**, and a commit does not automatically mean "live in production."
 
-### 2.4. Lịch sử (history)
+### 2.4. History
 
-Lịch sử không chỉ là một chuỗi diff theo thời gian. Trong các công cụ phân tán như Git, nó là **đồ thị quan hệ cha–con giữa các commit**, có thể chứa nhiều nhánh song song và các commit hợp nhất.
+History is not merely a chronological list of diffs. In distributed tools like Git, it is a **parent–child graph of commits**, which may contain parallel branches and merge commits.
 
-Lịch sử lưu được:
-- Những trạng thái đã ghi nhận.
-- Quan hệ phát triển.
-- Tác giả/người tạo commit theo metadata.
-- Thông điệp mô tả thay đổi.
-- Dấu thời gian của commit.
-- Nội dung được commit.
+History records:
+- Recorded states.
+- Lineage relationships.
+- Author/committer metadata.
+- Messages describing changes.
+- Commit timestamps.
+- Committed contents.
 
-Lịch sử **không bắt buộc lưu mọi lần nhấn phím, mọi bản chạy thử hoặc mọi file chưa commit**.
+History **does not necessarily record every keystroke, every trial run, or uncommitted files**.
 
-### 2.5. Nguyên nhân (cause)
+### 2.5. Cause
 
-Khi tìm root cause của một bug, ta hỏi:
+When investigating a bug's root cause, we ask:
 
-> Cơ chế nào tạo ra hành vi sai, dưới những điều kiện nào, và vì sao hệ thống không phát hiện/ngăn được?
+> What mechanism produced the wrong behavior, under which conditions, and why did the system fail to detect or prevent it?
 
-Đó là câu hỏi **nhân quả**, khác câu hỏi “commit nào thay đổi dòng code này?”. Một commit có thể là **tác nhân kích hoạt (trigger)**, trong khi nguyên nhân nền sâu hơn là:
-- Giả định hợp đồng API không đúng.
-- Thiếu test trường hợp dữ liệu rỗng.
-- Một cache không có invalidation.
-- Migration được deploy lệch thứ tự.
-- Config production khác staging.
-- Một race giữa các tiến trình.
+That is a **causal** question, distinct from "which commit touched this line?" A commit may be the **trigger**, while deeper underlying causes include:
+- Flawed API contract assumptions.
+- Missing tests for empty data.
+- A cache lacking invalidation.
+- Migrations deployed out of order.
+- Production config differing from staging.
+- A race condition across processes.
 
-**Truy nguyên nguyên nhân cần bằng chứng và kiểm chứng giả thuyết, không chỉ một tên người hoặc một commit.**
+**Root-cause investigation requires evidence and hypothesis testing, not just naming a person or commit.**
 
-### 2.6. Ba loại thời gian
+### 2.6. Three kinds of time
 
-Cần phân biệt:
+Distinguish:
 
-1. **Author time:** Thời điểm tác giả tạo/thực hiện thay đổi theo metadata của Git.
-2. **Commit time:** Thời điểm một commit object được tạo theo metadata.
-3. **Deploy/incident time:** Thời điểm artifact bắt đầu chạy hoặc lỗi được người dùng quan sát trong hệ thật.
+1. **Author time:** when the author originally made the change per Git metadata.
+2. **Commit time:** when the commit object was created per Git metadata.
+3. **Deploy/incident time:** when the artifact started running or users observed the error in production.
 
-Các đồng hồ có thể lệch; rebase/cherry-pick tạo commit mới; deploy có thể diễn ra nhiều giờ/ngày sau commit. Không xác định lỗi bắt đầu bằng cách lấy “commit có timestamp gần lúc báo lỗi” mà chưa biết **phiên bản thực sự được chạy**.
+Clocks can skew; rebases and cherry-picks create new commits; deploys can occur hours or days after commits. Never identify when a bug began by grabbing "the commit timestamped closest to the bug report" without knowing **which version actually ran**.
 
-## 3. Git là hệ quản lý phiên bản phân tán
+## 3. Git is a distributed version control system
 
-### 3.1. Centralized và distributed theo cách khái quát
+### 3.1. Centralized vs. distributed broadly
 
-Trong một hệ **centralized VCS**, server có thể giữ lịch sử trung tâm và client làm việc chủ yếu với server. Trong một **distributed VCS** như Git, mỗi clone thông thường có một repository cục bộ chứa những objects/refs cần thiết cho lịch sử đã fetch, nên có thể xem commit/diff/branch khi không có mạng.
+In a **centralized VCS**, a central server holds history and clients mostly interact with the server. In a **distributed VCS** like Git, a typical clone holds a local repository containing the objects and refs needed for fetched history, enabling offline viewing of commits, diffs, and branches.
 
-Điều này **không đảm bảo clone luôn đầy đủ mọi lịch sử**: shallow clone, partial clone hoặc giới hạn fetch có thể làm thiếu object/history cần thiết.
+This **does not guarantee every clone holds all history**: shallow clones, partial clones, or narrow fetches can omit needed objects or history.
 
-### 3.2. Ba vùng trạng thái thường gặp
+### 3.2. Three common state areas
 
 ~~~text
-             File làm việc trên disk
+             Working files on disk
                  WORKING TREE
                       |
                       | git add
@@ -202,72 +202,72 @@ Trong một hệ **centralized VCS**, server có thể giữ lịch sử trung t
              REMOTE REPOSITORY
 ~~~
 
-Ý nghĩa:
-- **Working tree:** File hiện đang sửa trong thư mục làm việc.
-- **Index/staging area:** Snapshot dự kiến đưa vào commit tiếp theo, cùng metadata được index theo dõi.
-- **Local repository:** Những object và ref cục bộ mô tả lịch sử đã commit.
-- **Remote:** Một repository khác để chia sẻ thay đổi, không tự là “nguồn chân lý tuyệt đối” của mọi quy trình.
+Meaning:
+- **Working tree:** files currently being edited in the working directory.
+- **Index/staging area:** proposed snapshot for the next commit, plus index-tracked metadata.
+- **Local repository:** local objects and refs describing committed history.
+- **Remote:** another repository used to share changes—not inherently an "absolute source of truth" in every workflow.
 
-### 3.3. Staging là lựa chọn nội dung của commit
+### 3.3. Staging selects what goes into a commit
 
-Bạn sửa hai file: một sửa bug, một là thay đổi thử nghiệm chưa xong. Có thể stage chỉ phần sửa bug và commit độc lập.
+Suppose you edit two files: one bug fix, one unfinished experiment. You can stage only the bug fix and commit it independently.
 
 ~~~text
 Working tree:
-  src/progress.py      (sửa bug)
-  src/recommend.py     (thử nghiệm chưa hoàn tất)
+  src/progress.py      (bug fix)
+  src/recommend.py     (unfinished experiment)
 
 Stage:
-  src/progress.py      (đưa vào commit)
-  src/recommend.py     (chưa stage)
+  src/progress.py      (included in commit)
+  src/recommend.py     (unstaged)
 
-Commit mới:
-  chỉ chứa snapshot tương ứng stage
+New commit:
+  contains only the staged snapshot
 ~~~
 
-**git commit không tự lấy mọi byte trong working tree.** Nó dựa trên snapshot ở index, trừ những chế độ/lệnh cụ thể yêu cầu hành vi khác.
+**`git commit` does not automatically grab every byte in the working tree.** It uses the snapshot in the index unless specific flags/commands override that behavior.
 
-### 3.4. Git lưu snapshot, không chỉ một danh sách patch
+### 3.4. Git stores snapshots, not just patch lists
 
-Ở mức khái niệm, mỗi commit chỉ tới **một cây trạng thái tệp (tree)**. Khi nội dung file không đổi giữa hai commit, Git có thể tái sử dụng object; nội bộ lưu trữ/pack có thể tối ưu bằng delta compression.
+Conceptually, each commit points to **a tree of file states**. When file contents stay unchanged across commits, Git reuses existing objects; under the hood, packfiles may apply delta compression for storage efficiency.
 
-Nói “Git là một tập snapshot” mô tả **mô hình logic**. Không nên suy rằng mỗi commit tạo một bản sao nguyên vẹn tất cả file trên disk hoặc rằng object storage không dùng delta.
+Saying "Git is a series of snapshots" describes the **logical model**. Do not assume every commit copies every file physically on disk or that object storage avoids deltas.
 
-### 3.5. Local và remote có thể khác nhau
+### 3.5. Local and remote can diverge
 
-Bạn có thể commit năm lần local mà chưa push. Người khác chưa thấy các commit ấy ở remote. Ngược lại, remote có thể có commit mới mà local chưa fetch.
+You can commit five times locally without pushing. Teammates will not see those commits on the remote yet. Conversely, the remote may gain new commits you have not fetched locally.
 
-Các từ cần phân biệt:
-- Commit: Ghi snapshot/history ở repository local.
-- Push: Gửi object/cập nhật ref tới remote theo quyền và chính sách.
-- Fetch: Lấy những object/ref được chọn từ remote.
-- Pull: Thường kết hợp fetch với merge hoặc rebase tùy cấu hình/lệnh.
-- Deploy: Đưa artifact vào môi trường chạy; **không phải** một lệnh Git mặc định.
+Terms to separate:
+- **Commit:** record snapshot/history in the local repository.
+- **Push:** upload objects and update refs on the remote per permissions and policies.
+- **Fetch:** retrieve selected objects/refs from the remote.
+- **Pull:** typically combines fetch with merge or rebase depending on config/flags.
+- **Deploy:** push artifacts into a runtime environment; **not** a built-in Git command.
 
-### 3.6. Khi nào Git không đủ?
+### 3.6. When Git is not enough
 
-Git rất phù hợp cho source code, cấu hình dạng text, tài liệu và những file cần review. Nhưng một chương trình còn có:
-- Database thay đổi trong khi chạy.
-- File upload người dùng.
-- Secret được quản lý tách khỏi source.
-- Artifact build rất lớn.
-- Log và telemetry.
-- Trạng thái container/cluster.
-- Object storage và dịch vụ ngoài.
+Git excels at source code, text config, docs, and reviewable files. Yet a running system also involves:
+- Live mutating databases.
+- User-uploaded files.
+- Secrets managed outside source control.
+- Large build artifacts.
+- Logs and telemetry.
+- Container/cluster state.
+- Object stores and external services.
 
-Những loại dữ liệu này thường cần **version/schema/migration/backup/observability riêng**. Commit không chụp toàn bộ trạng thái runtime của hệ thống.
+These require dedicated **versioning, schemas, migrations, backups, and observability**. A commit never captures the entire runtime state of a system.
 
-## 4. Mô hình object, hash và đồ thị commit của Git
+## 4. Git's object model, hashes, and commit graph
 
-### 4.1. Git objects ở mức nhập môn
+### 4.1. Introductory Git objects
 
-Những object cốt lõi:
-- **Blob:** Nội dung tệp theo mô hình lưu trữ, không mang tên đường dẫn của file.
-- **Tree:** Tập entry ánh xạ tên/path và mode tới blob hoặc tree con.
-- **Commit:** Trỏ tới tree, parent commit(s), metadata tác giả/người commit và thông điệp.
-- **Tag object (annotated):** Có thể chứa metadata tag, người tag, thông điệp và tham chiếu tới object đích.
+Core objects:
+- **Blob:** stored file content without its filename/path.
+- **Tree:** entries mapping names/paths and modes to blobs or subtrees.
+- **Commit:** points to a tree, parent commit(s), author/committer metadata, and message.
+- **Tag object (annotated):** holds tag metadata, tagger, message, and target object reference.
 
-Ví dụ tưởng tượng:
+Conceptual example:
 
 ~~~text
 Commit C3
@@ -284,35 +284,35 @@ Tree TS
   progress.py -> Blob BP3
 ~~~
 
-Nhờ cùng một blob có thể được nhiều tree tham chiếu, mô hình không cần coi mỗi commit là một thư mục copy vật lý độc lập.
+Because one blob can be referenced by many trees, the model avoids treating every commit as an independent physical directory copy.
 
 ### 4.2. Content-addressed storage
 
-Git object có **object ID dựa trên hàm băm** của biểu diễn object theo quy tắc Git. Nếu nội dung object thay đổi, ID thông thường sẽ khác.
+Git objects carry an **object ID derived from hashing** the object representation per Git's rules. Changing object contents produces a different ID.
 
-Trực giác:
+Intuition:
 
 \[
 id = H(\operatorname{type}\ \|\ \operatorname{size}\ \|\ \operatorname{content}),
 \]
 
-đây là mô hình tóm tắt ý tưởng, không phải đặc tả encoding đầy đủ cho mọi phiên bản/định dạng hash của Git.
+a conceptual summary rather than the complete encoding spec for all Git hash formats/versions.
 
-Git truyền thống dùng SHA-1, Git hiện đại có hỗ trợ repository sử dụng SHA-256 theo cấu hình/khả năng tương thích. Không giả định hash luôn 40 ký tự trong mọi repository, hoặc rằng một hash là chữ ký số chứng minh ai đã viết nội dung.
+Traditional Git uses SHA-1, while modern Git supports SHA-256 repositories depending on configuration and compatibility. Do not assume hashes are always 40 characters in every repo, or that a hash is a digital signature proving who authored the content.
 
-### 4.3. Vì sao sửa một byte có thể đổi nhiều ID?
+### 4.3. Why changing one byte changes multiple IDs
 
-Nếu nội dung progress.py đổi:
-1. Blob chứa nội dung đó đổi ID.
-2. Tree tham chiếu blob mới sẽ đổi ID.
-3. Commit tham chiếu tree mới sẽ có ID mới.
-4. Commit con trỏ tới parent commit khác cũng thường đổi ID nếu cấu trúc lịch sử được viết lại.
+If `progress.py` changes:
+1. Its blob gets a new ID.
+2. Any tree referencing the new blob gets a new ID.
+3. The commit pointing to the new tree gets a new ID.
+4. Child commits pointing to rewritten parents also get new IDs if history is rewritten.
 
-Đây là một kiểu **Merkle DAG**: object cha cam kết nội dung tham chiếu của các object bên dưới qua hash. Có ích cho phát hiện thay đổi và xác minh object, nhưng phải đặt trong giả định về thuật toán hash và nguồn dữ liệu đáng tin.
+This forms a **Merkle DAG**: parent objects commit to the hashes of referenced child objects. Useful for detecting tampering/edits and verifying objects, within the assumptions of the hash algorithm and trusted data sources.
 
-### 4.4. Commit DAG
+### 4.4. The commit DAG
 
-Một lịch sử đơn giản:
+A simple history:
 
 ~~~text
 C0 --- C1 --- C2 --- C3
@@ -321,7 +321,7 @@ C0 --- C1 --- C2 --- C3
                   main
 ~~~
 
-Một nhánh song song:
+A parallel branch:
 
 ~~~text
          F1 --- F2        feature
@@ -329,7 +329,7 @@ Một nhánh song song:
 C0 --- C1 --- C2          main
 ~~~
 
-Khi merge tạo commit M có hai parent:
+When merging creates commit `M` with two parents:
 
 ~~~text
          F1 --- F2 ------+
@@ -340,67 +340,67 @@ C0 --- C1 --- C2 -------- M
                          main
 ~~~
 
-Vì mỗi commit có thể có một hoặc nhiều parent, lịch sử là **đồ thị có hướng không chu trình (DAG)** theo quan hệ parent của Git, không nhất thiết là một danh sách tuyến tính duy nhất.
+Because commits can have one or multiple parents, history is a **directed acyclic graph (DAG)** under Git's parent links, not necessarily a single linear list.
 
-### 4.5. Branch là gì?
+### 4.5. What is a branch?
 
-Trong Git, một branch thông thường là **ref có thể di chuyển** tới commit hiện tại của nhánh, chứ không phải một thư mục sao chép riêng.
+In Git, a regular branch is a **movable ref** pointing to the branch's current tip commit—not a separate copied folder.
 
 ~~~text
 refs/heads/main    -> C3
 refs/heads/feature -> F2
 ~~~
 
-Khi commit tiếp trên feature, ref feature được cập nhật tới commit mới. Các object cũ vẫn có thể tồn tại trong repository dù không còn branch nào chỉ trực tiếp tới chúng.
+When committing on `feature`, the `feature` ref advances to the new commit. Older objects can remain in the repository even if no branch directly points to them.
 
-### 4.6. HEAD là gì?
+### 4.6. What is `HEAD`?
 
-HEAD chỉ trạng thái checkout hiện tại, thông thường **tham chiếu tượng trưng tới một branch**, hoặc trực tiếp tới một commit khi ở detached HEAD.
+`HEAD` indicates the current checkout state—usually a **symbolic reference to a branch**, or pointing directly to a commit in detached `HEAD` state.
 
-Ví dụ:
-- HEAD → refs/heads/main → C3.
-- Detached HEAD → C2.
+Examples:
+- `HEAD` → `refs/heads/main` → `C3`.
+- Detached `HEAD` → `C2`.
 
-Detached HEAD không tự là lỗi; hữu ích khi xem hoặc thử phiên bản cũ. Nhưng nếu tạo commit trong detached HEAD rồi chuyển đi, cần tạo branch/tag nếu muốn giữ tham chiếu thuận tiện. Reflog và cơ chế lưu object có giới hạn, không bảo đảm giữ mãi những commit không còn tham chiếu.
+Detached `HEAD` is not an error; it helps inspect or test old revisions. However, if you commit while detached and switch away, create a branch or tag to keep a convenient reference. Reflogs and object retention are bounded and do not preserve unreachable commits forever.
 
-### 4.7. Tag là mốc ổn định hơn branch theo quy trình
+### 4.7. Tags are steadier workflow milestones than branches
 
-Tag thường dùng để đánh dấu release, chẳng hạn v2.4.1. Khác branch là ref thường được di chuyển khi commit, tag **được kỳ vọng ít khi thay đổi**, nhưng chính sách bảo vệ và tính bất biến thực tế phụ thuộc remote.
+Tags commonly mark releases such as `v2.4.1`. Unlike branches, which move as commits arrive, tags **are expected to stay fixed**, though actual immutability and protection depend on remote policies.
 
-Có:
-- Lightweight tag: ref tới object.
-- Annotated tag: có tag object với metadata.
+Types:
+- Lightweight tag: a ref pointing straight to an object.
+- Annotated tag: a tag object carrying metadata.
 
-Không dùng tên tag một mình như bằng chứng tuyệt đối nếu remote cho phép force update hoặc tag chưa được xác thực.
+Never treat a tag name alone as absolute proof if the remote permits force-updates or lacks signature verification.
 
-### 4.8. Git history không phải lịch sử đầy đủ mọi hành động
+### 4.8. Git history is not a complete log of all human actions
 
-Git có thể ghi ai là author và committer theo metadata, nhưng:
-- Metadata có thể được cấu hình/sửa theo những cơ chế Git.
-- Commit có thể được tạo lại bằng rebase hoặc amend.
-- Người tạo commit có thể khác người viết phần nội dung.
-- Một commit có thể được import từ repository khác.
-- Thay đổi chưa commit có thể không xuất hiện trong lịch sử.
-- Deploy/cấu hình ngoài repository không nằm trong commit.
+Git records author and committer metadata, yet:
+- Metadata can be configured or altered via Git mechanisms.
+- Commits can be recreated via rebase or amend.
+- The committer may differ from who wrote parts of the code.
+- Commits can be imported from external repositories.
+- Uncommitted edits never enter history.
+- External deployment and config state live outside commits.
 
-**Để điều tra trách nhiệm và nguyên nhân cần kết hợp review, audit và artifact provenance**, không coi author field là chứng cứ pháp lý tự xác thực.
+**Investigating accountability and root cause requires combining reviews, audits, and artifact provenance**, rather than treating author fields as self-authenticating forensic proof.
 
-## 5. Quy trình Git hằng ngày: quan sát trước, ghi có chủ đích
+## 5. Daily Git workflow: inspect first, record deliberately
 
-### 5.1. Khởi tạo hoặc lấy repository
+### 5.1. Initializing or cloning a repository
 
-Ví dụ lệnh:
+Example commands:
 
 ~~~bash
 git init
 git clone https://example.invalid/team/learning-platform.git
 ~~~
 
-Đây là hai tình huống khác nhau: init tạo repository cục bộ trong thư mục đã chọn; clone lấy repository từ một địa chỉ từ xa và checkout theo cấu hình. Đường dẫn example.invalid chỉ là ví dụ và không dùng để clone thực.
+These serve distinct scenarios: `init` creates a local repo in the chosen folder; `clone` fetches a remote repo and checks out per configuration. `example.invalid` is strictly illustrative and cannot be cloned.
 
-Trước khi chạy lệnh làm thay đổi repository thật, hãy biết **đang ở working directory nào** và project có chính sách branch/review gì.
+Before running mutating commands on a real repo, confirm **your working directory** and the project's branching/review policies.
 
-### 5.2. Kiểm tra trạng thái trước khi làm
+### 5.2. Inspect state before acting
 
 ~~~bash
 git status
@@ -408,27 +408,27 @@ git branch --show-current
 git log -1 --oneline
 ~~~
 
-Ba câu hỏi:
-1. File nào đã sửa, staged hay untracked?
-2. Đang ở branch nào?
-3. Commit HEAD hiện tại là gì?
+Three questions:
+1. Which files are modified, staged, or untracked?
+2. Which branch am I on?
+3. What is the current `HEAD` commit?
 
-Làm quen với **quan sát trước khi thay đổi** sẽ giảm nguy cơ commit nhầm, mất dữ liệu chưa lưu hoặc sửa nhầm branch.
+Building the habit of **inspecting before changing** prevents accidental commits, lost unsaved work, and edits on the wrong branch.
 
-### 5.3. So sánh thay đổi chưa stage và đã stage
+### 5.3. Compare unstaged vs. staged changes
 
 ~~~bash
 git diff
 git diff --staged
 ~~~
 
-Mặc định:
-- git diff so working tree với index đối với nội dung được theo dõi.
-- git diff --staged so index với HEAD trong trường hợp thường gặp.
+By default:
+- `git diff` compares working tree against index for tracked contents.
+- `git diff --staged` compares index against `HEAD` in typical usage.
 
-Tệp untracked có thể **không hiện trong git diff** cho tới khi được add vào index; cần xem git status. Mô hình này giải thích vì sao “tôi đã sửa file nhưng commit không thấy thay đổi” có thể do chưa stage đúng.
+Untracked files **do not appear in `git diff`** until added to the index; check `git status`. This explains why "I edited the file, why isn't it in my commit?" often comes down to forgetting to stage.
 
-### 5.4. Stage có chọn lọc
+### 5.4. Selective staging
 
 ~~~bash
 git add src/progress.py
@@ -436,20 +436,20 @@ git add -p
 git diff --staged
 ~~~
 
-git add -p cho phép xét từng hunk và chọn phần đưa vào index. Tác dụng:
-- Chia một buổi làm việc thành nhiều commit có mục đích riêng.
-- Tránh commit log/debug tạm.
-- Giúp người review hiểu từng logic change.
+`git add -p` inspects hunks interactively so you choose what enters the index. Benefits:
+- Split one work session into focused commits.
+- Keep temporary debug logs out of commits.
+- Help reviewers follow each logical change.
 
-Nhưng một hunk nhỏ vẫn có thể phụ thuộc hunk khác. Trước khi commit cần kiểm tra staged snapshot có **build/test được và có ngữ nghĩa tự nhất quán**.
+Still, one small hunk may depend on another. Before committing, verify the staged snapshot **builds, passes tests, and stays semantically consistent**.
 
-### 5.5. Tạo commit
+### 5.5. Creating commits
 
 ~~~bash
 git commit -m "fix(progress): avoid double-counting lesson completion"
 ~~~
 
-Commit message nên mô tả **ý định và tác dụng**, không chỉ “update file”. Sau commit, kiểm tra:
+Commit messages should explain **intent and effect**, not just "update file." After committing, inspect:
 
 ~~~bash
 git status
@@ -457,58 +457,58 @@ git log -1 --stat
 git show --stat HEAD
 ~~~
 
-Không tự kết luận working tree sạch nghĩa là project build thành công. Git quản lý nội dung và lịch sử; kiểm thử cần chạy theo quy trình dự án.
+Do not assume a clean working tree means the project builds. Git manages content and history; run tests per project workflow.
 
-### 5.6. Xem trước khi đưa file vào index
+### 5.6. Review files before indexing
 
-Một số file thường không nên commit:
-- Secret và token.
-- File local chứa thông tin đăng nhập.
-- Build artifacts lớn sinh tự động, trừ khi dự án có chính sách.
+Files that generally do not belong in commits:
+- Secrets and tokens.
+- Local credential files.
+- Large auto-generated build artifacts, unless project policy dictates otherwise.
 - Temporary caches.
-- File editor/system không liên quan.
-- Dữ liệu cá nhân hoặc bản dump production.
+- Unrelated editor/OS files.
+- Personal data or production dumps.
 
-**.gitignore** giúp Git không tự theo dõi một số tệp *chưa được track*, nhưng không gỡ tệp đã commit trước đó và không vô hiệu hóa dữ liệu nhạy cảm đã nằm trong lịch sử.
+**`.gitignore`** stops Git from auto-tracking *untracked* files, yet never removes previously committed files or scrubs sensitive data already in history.
 
-### 5.7. Status không thay thế diff
+### 5.7. Status does not replace diff
 
-Một trạng thái:
+A status line:
 
 ~~~text
 modified: src/progress.py
 ~~~
 
-chỉ cho biết nội dung đã khác một baseline, không nói **nội dung đã đổi gì** hoặc có liên quan tới chức năng đang sửa không. Cần xem diff; nếu thay đổi ảnh hưởng DB/API, nên kiểm tra cả test/contract.
+shows only that content differs from baseline—not **what changed** or whether it belongs to the intended fix. Inspect diffs; if changes touch DBs or APIs, verify tests and contracts too.
 
-### 5.8. Một commit tốt phải có ý nghĩa
+### 5.8. A good commit has a coherent purpose
 
-Ví dụ một commit “sửa bug tính tiến độ” nên chứa:
-- Thay đổi logic cần thiết.
-- Regression test cụ thể.
-- Metadata/tài liệu liên quan nếu cần.
+For example, a "fix progress calculation" commit should contain:
+- Required logic changes.
+- Specific regression tests.
+- Related metadata/docs if needed.
 
-Nếu cùng commit chứa việc đổi giao diện đăng nhập, cập nhật formatter toàn repo và xóa file không liên quan, tìm nguyên nhân về sau khó hơn.
+Mixing a login UI redesign, repo-wide reformatting, and unrelated deletions into one commit makes future root-cause analysis far harder.
 
-**Atomic commit** ở đây nói về đơn vị thay đổi có mục đích mạch lạc, không đồng nghĩa một transaction phân tán và không nhất thiết chỉ sửa đúng một dòng.
+**Atomic commit** here means a coherent, single-purpose unit of change—not a distributed database transaction, nor necessarily a one-line edit.
 
-## 6. Đọc lịch sử: log, show, diff và phạm vi so sánh
+## 6. Reading history: log, show, diff, and comparison ranges
 
-### 6.1. Lịch sử gọn và đồ thị
+### 6.1. Compact logs and graphs
 
 ~~~bash
 git log --oneline --decorate -n 15
 git log --graph --oneline --decorate --all
 ~~~
 
-- --oneline giúp xem tên ngắn và subject.
-- --decorate hiển thị refs/tag liên quan.
-- --graph biểu diễn quan hệ parent bằng ký tự.
-- --all đi qua refs được chọn bởi option; không đồng nghĩa hiện mọi object từng tồn tại.
+- `--oneline` displays short IDs and subjects.
+- `--decorate` displays refs and tags.
+- `--graph` renders parent relationships in text.
+- `--all` traverses refs selected by the option; it does not display every unreachable object that ever existed.
 
-Khi lịch sử có nhiều nhánh/merge, **đồ thị giúp tránh suy ra một thứ tự tuyến tính sai** chỉ từ danh sách commit.
+When history branches and merges, **graphs prevent inferring false linear orderings** from flat commit lists.
 
-### 6.2. Xem nội dung commit
+### 6.2. Inspecting commit details
 
 ~~~bash
 git show HEAD
@@ -516,9 +516,9 @@ git show --stat HEAD
 git show --format=fuller HEAD
 ~~~
 
-Có thể xem patch, danh sách file và metadata. --format=fuller phân biệt author date và commit date. Metadata ấy là thông tin repository, **không tự chứng minh thời điểm code bắt đầu chạy trên production**.
+Inspect patches, file lists, and metadata. `--format=fuller` separates author date from commit date. That metadata reflects repository history, **not proof of when code began running in production**.
 
-### 6.3. So sánh hai trạng thái
+### 6.3. Comparing two states
 
 ~~~bash
 git diff C1 C2
@@ -526,17 +526,17 @@ git diff C1..C2
 git diff main feature
 ~~~
 
-Trong nhiều cách dùng diff cơ bản, hai tên commit là hai endpoint so sánh nội dung. Nên học quy tắc **định danh hai đầu** rõ ràng trước khi dùng cú pháp range phức tạp.
+In basic diff usage, two commit names specify comparison endpoints. Learn **explicit two-endpoint naming** before complex range syntax.
 
-Một câu hỏi khác là so branch feature với **merge base** của feature và main:
+Another question compares `feature` against its **merge base** with `main`:
 
 ~~~bash
 git diff main...feature
 ~~~
 
-Ba dấu chấm trong cú pháp diff thường dùng merge base làm một đầu và feature làm đầu còn lại, **khác với** cách three-dot range của git log. Không dùng hai dạng như nhau một cách máy móc trên mọi lệnh.
+Three dots in `git diff` typically compare the merge base against `feature`, **differing from** `git log`'s three-dot symmetric range. Never assume identical range syntax behaves identically across all commands.
 
-### 6.4. Xem thay đổi của một file
+### 6.4. Viewing changes to one file
 
 ~~~bash
 git log --oneline -- src/progress.py
@@ -544,28 +544,28 @@ git log -p -- src/progress.py
 git diff C1 C2 -- src/progress.py
 ~~~
 
-Phần sau -- là **pathspec**, giúp tách path khỏi tên revision/options trong những lệnh có hỗ trợ. Nếu file đã đổi tên, có thể cần tùy chọn phát hiện rename và điều tra thêm vì Git không lưu “rename event” như một loại object nguyên thủy duy nhất.
+Everything after `--` is a **pathspec**, separating paths from revisions/options in supporting commands. If a file was renamed, rename-detection options and deeper checks may be needed because Git does not store a dedicated primitive "rename event" object.
 
-### 6.5. Log range và thứ tự parent
+### 6.5. Log ranges and parent reachability
 
 ~~~bash
 git log C1..C2
 ~~~
 
-Ý nghĩa thường là các commit **reachable từ C2 nhưng không reachable từ C1**, khác với “các thay đổi theo từng dòng giữa hai snapshot”. Một graph có merge có thể khiến phạm vi commit và diff nội dung có câu trả lời khác nhau.
+Typically means commits **reachable from `C2` but not reachable from `C1`**, distinct from "line-by-line differences between two snapshots." Graphs with merges can make commit ranges and content diffs answer different questions.
 
-Khi điều tra, nên tách:
+During investigations, separate:
 - **Which commits are in the range?**
 - **What content differs between the endpoints?**
 - **What ran in the deployed artifact?**
 
-### 6.6. Tên commit rút gọn và mơ hồ
+### 6.6. Short hashes and ambiguity
 
-Một short hash thuận tiện cho log nhưng có thể mơ hồ nếu repository lớn hoặc hash prefix trùng. Khi cần provenance/release, lưu **full commit object ID**, repository identity và artifact digest. Không cắt ngắn tùy ý thành vài ký tự rồi dùng như khóa duy nhất trong hệ lưu trữ ngoài.
+Short hashes are handy in logs yet can collide in large repos. For provenance/releases, store **full commit object IDs**, repository identity, and artifact digests. Never truncate hashes arbitrarily into short strings as external primary keys.
 
-### 6.7. Một lịch sử tốt hỗ trợ review và incident response
+### 6.7. Clear history supports review and incident response
 
-Ví dụ log:
+Example log:
 
 ~~~text
 a12b... fix(progress): count unique lesson completions
@@ -574,13 +574,13 @@ c56d... refactor(api): extract completion repository
 d78e... feat(progress): add summary cache
 ~~~
 
-Các ID trên chỉ là minh họa. Nhìn tên commit có thể tạo giả thuyết, nhưng để xác định bug cần **xem patch, test, config và phiên bản triển khai**. Log subject không phải kết luận root cause.
+These IDs are illustrative. Commit subjects yield hypotheses, yet confirming bugs requires **reading patches, tests, configs, and deployed versions**. Log subjects are not root-cause conclusions.
 
-## 7. Branch, merge và lịch sử cộng tác
+## 7. Branches, merges, and collaborative history
 
-### 7.1. Branch giúp phát triển song song
+### 7.1. Branches support parallel development
 
-Giả sử nhóm bảo trì tiến độ trong khi nhóm khác xây bộ gợi ý khóa học:
+Suppose one team maintains progress while another builds course recommendations:
 
 ~~~text
 A --- B --- C                main
@@ -588,28 +588,28 @@ A --- B --- C                main
         D --- E              feature/recommendations
 ~~~
 
-Mỗi branch là một ref tới commit và có thể phát triển độc lập. Cách làm này giúp:
-- Tách công việc chưa hoàn tất khỏi nhánh phát hành.
-- Cho phép review trước khi hợp nhất.
-- Hỗ trợ nhiều thử nghiệm trên cùng baseline.
-- Tạo mốc để test một thay đổi riêng.
+Each branch is a ref to a commit enabling independent progress. This helps:
+- Keep incomplete work off release branches.
+- Review before integrating.
+- Test multiple experiments from a shared baseline.
+- Isolate testing for specific changes.
 
-Branch **không tự cách ly quyền truy cập file hoặc database**; các developer vẫn cần môi trường phù hợp và quy trình review/CI.
+Branches **do not isolate file permissions or databases**; developers still need proper environments, reviews, and CI.
 
-### 7.2. Tạo và chuyển branch
+### 7.2. Creating and switching branches
 
 ~~~bash
 git switch -c feature/progress-summary
 git branch --show-current
 ~~~
 
-git switch -c tạo branch mới từ commit hiện tại và chuyển tới nó. Nếu repository dùng Git phiên bản cũ, có thể thấy các biến thể git checkout, nhưng người mới nên hiểu rõ **hành vi chuyển nhánh** trước khi chạy.
+`git switch -c` creates a new branch from the current commit and switches to it. Older Git setups may use `git checkout` variants; newcomers should understand **branch-switching behavior** before running commands.
 
-Nếu working tree có thay đổi chưa commit, Git có thể từ chối switch để tránh overwrite hoặc giữ thay đổi tùy nội dung. **Không xóa bừa thay đổi để chuyển branch nhanh hơn**.
+With uncommitted working-tree edits, Git may block switching to avoid overwriting work or carry edits over depending on overlap. **Never wipe edits blindly just to switch branches faster.**
 
 ### 7.3. Fast-forward merge
 
-Nếu main chưa có commit mới kể từ điểm tách:
+If `main` has no new commits since the branch diverged:
 
 ~~~text
 A --- B                  main
@@ -617,17 +617,17 @@ A --- B                  main
         C --- D          feature
 ~~~
 
-Khi merge feature vào main, Git có thể chuyển ref main tới D mà không cần merge commit mới:
+Merging `feature` into `main` can simply advance `main` to `D` without a merge commit:
 
 ~~~text
 A --- B --- C --- D      main, feature
 ~~~
 
-Đây là **fast-forward**. Lịch sử commit vẫn còn C, D nhưng không có commit đặc biệt thể hiện thời điểm hợp nhất. Dự án có thể chọn merge commit bắt buộc để ghi dấu review/branch context.
+This is a **fast-forward**. Commits `C` and `D` remain, with no special commit marking integration time. Projects may mandate merge commits (`--no-ff`) to record review/branch context.
 
 ### 7.4. Three-way merge
 
-Khi cả hai branch đều có thay đổi:
+When both branches have new commits:
 
 ~~~text
         C --- D          main
@@ -637,7 +637,7 @@ A --- B
         E --- F          feature
 ~~~
 
-Git có thể tìm **merge base** B, tính thay đổi từ B tới D và từ B tới F, rồi hợp nhất trong một tree kết quả M:
+Git locates **merge base** `B`, computes changes from `B` to `D` and `B` to `F`, and combines them into a merged tree `M`:
 
 ~~~text
         C --- D ----+
@@ -647,50 +647,50 @@ A --- B              M       main
         E --- F ----+
 ~~~
 
-M là merge commit có hai parent; trong những trường hợp octopus merge có thể nhiều parent. Git không chỉ lấy “file mới hơn theo timestamp”, mà áp dụng thuật toán merge nội dung và metadata theo các quy tắc.
+`M` is a two-parent merge commit (octopus merges can have more). Git does not naively pick "whichever file has a newer timestamp"; it merges contents and metadata algorithmically.
 
-### 7.5. Merge không đảm bảo không có lỗi
+### 7.5. Merging cleanly does not prove zero bugs
 
-Hai branch sửa những dòng không trùng và Git merge tự động thành công. Nhưng:
-- Một branch đổi tên API.
-- Branch kia vẫn gọi tên API cũ.
-- Hai thay đổi không chồng dòng nên không gây textual conflict.
-- Project có thể build/test thất bại.
+Two branches edit non-overlapping lines and auto-merge cleanly. Yet:
+- Branch A renames an API.
+- Branch B still calls the old API name.
+- Non-overlapping lines avoid textual conflicts.
+- The build or test suite still fails.
 
-**Không có conflict khi merge không chứng minh chương trình đúng về ngữ nghĩa.** Cần chạy test, static analysis và review kết quả tích hợp.
+**Clean merges do not prove semantic correctness.** Run tests, static analysis, and review integrated behavior.
 
-### 7.6. Merge commit và chứng cứ lịch sử
+### 7.6. Merge commits and historical evidence
 
-Merge commit cho biết hai dòng phát triển đã hội tụ vào một điểm. Nó có thể liên kết với PR, review và CI, nhưng Git object tự nó không chứa toàn bộ approval/audit của nền tảng hosting.
+A merge commit shows two lines of work converged. It may link to PRs, reviews, and CI, though Git objects alone lack hosting platforms' full approval audits.
 
-Nếu cần truy nguyên:
-- Từ merge commit về PR/issue.
-- Từ PR về diff đã review.
-- Từ merge commit tới CI results.
-- Từ commit tới artifact và deploy.
+To trace end-to-end:
+- From merge commit to PR/issue.
+- From PR to reviewed diff.
+- From merge commit to CI results.
+- From commit to artifact and deployment.
 
-**Quan hệ này phải được lưu/đồng bộ bằng công cụ và quy trình**, không tự phát sinh đầy đủ chỉ vì đã tạo merge commit.
+**These links must be preserved by tooling and process**, not assumed to exist solely inside Git objects.
 
-### 7.7. Chiến lược lịch sử không có đáp án duy nhất
+### 7.7. No single merge strategy fits everyone
 
-Một số nhóm ưu tiên:
-- Merge commits: giữ topology và bối cảnh nhánh.
-- Squash merge: một PR trở thành một commit mới trên main.
-- Rebase/fast-forward: lịch sử tuyến tính gọn.
+Teams vary in preferences:
+- Merge commits: preserve branch topology and context.
+- Squash merge: collapses each PR into one commit on `main`.
+- Rebase/fast-forward: keeps linear, tidy history.
 
-Đánh đổi:
-- Squash có thể giảm nhiễu nhưng mất cấu trúc commit chi tiết trên main.
-- Merge giữ topology nhưng graph phức tạp hơn.
-- Rebase làm lịch sử dễ đọc nhưng tạo commit ID mới.
-- Các chiến lược đều cần **liên kết PR/issue và review** để giữ tính truy vết.
+Trade-offs:
+- Squash reduces noise yet loses granular commit structure on `main`.
+- Merge preserves topology yet makes graphs busier.
+- Rebase makes logs easy to scan yet mints new commit IDs.
+- All strategies require **PR/issue/review links** to maintain traceability.
 
-Chọn quy ước theo quy mô nhóm, nhu cầu audit và công cụ CI, không phải vì một biểu đồ đẹp hơn tuyệt đối.
+Pick conventions by team size, audit needs, and CI tooling—not purely aesthetics.
 
-## 8. Conflict: giải quyết khác biệt văn bản và khác biệt ngữ nghĩa
+## 8. Conflicts: resolving textual and semantic differences
 
-### 8.1. Textual conflict xảy ra khi nào?
+### 8.1. When do textual conflicts happen?
 
-Hai branch sửa cùng một vùng theo cách Git không thể tự hợp nhất chắc chắn, chẳng hạn:
+Two branches modify the same region in ways Git cannot merge unambiguously, e.g.:
 
 ~~~text
 Base:
@@ -703,11 +703,11 @@ Branch B:
   cache_ttl = 120
 ~~~
 
-Git không biết policy sản phẩm cần TTL là 30 hay 120 giây. Đây là **quyết định nghiệp vụ**, không phải vấn đề thuật toán có thể tự chọn đúng mọi lần.
+Git cannot know whether product policy calls for a 30 s or 120 s TTL. That is a **business decision**, not an algorithmic guess.
 
 ### 8.2. Conflict markers
 
-Một file có thể xuất hiện phần đánh dấu:
+Files can display markers like:
 
 ~~~text
 <<<<<<< HEAD
@@ -717,64 +717,64 @@ cache_ttl = 120
 >>>>>>> feature/cache-policy
 ~~~
 
-Đây là ký hiệu minh họa dạng thường gặp. Khi giải quyết, phải thay bằng **giá trị cuối có chủ đích** và xóa conflict markers. Không nên luôn chọn “ours” hay “theirs” mà chưa hiểu cả hai thay đổi.
+This illustrates the standard format. Resolving means replacing markers with the **intended final value** and removing all markers. Never blindly choose "ours" or "theirs" without understanding both edits.
 
-### 8.3. Quy trình giải conflict có kiểm soát
+### 8.3. Controlled conflict resolution workflow
 
-1. Đọc hai ý định thay đổi và base chung.
-2. Xem các test/issue liên quan.
-3. Quyết định hành vi cần có sau khi hợp nhất.
-4. Sửa file thành trạng thái đúng; có thể cần kết hợp cả hai logic.
-5. Chạy format/lint/test thích hợp.
-6. Kiểm tra diff và không còn marker.
-7. Stage các file đã giải quyết.
-8. Hoàn tất merge theo hướng dẫn Git và quy trình nhóm.
+1. Read both change intents and the common base.
+2. Inspect related tests and issues.
+3. Decide the combined behavior needed.
+4. Edit files to the right state; combine logic if needed.
+5. Run formatters, linters, and relevant tests.
+6. Inspect the diff and confirm zero leftover markers.
+7. Stage resolved files.
+8. Complete the merge per Git prompts and team rules.
 
-Git có thể báo conflict đã được resolve vì marker không còn; **đó chưa là chứng minh business logic đúng**.
+Git considers conflicts resolved once markers vanish and files stage; **that does not prove business logic is right**.
 
-### 8.4. Semantic conflict nguy hiểm hơn conflict văn bản
+### 8.4. Semantic conflicts are subtler than textual ones
 
-Ví dụ:
-- Nhánh A đổi completedLessons từ số đếm sang tập lesson IDs.
-- Nhánh B thêm hiển thị tỷ lệ completedLessons / totalLessons.
-- Git tự merge vì sửa hai file khác nhau.
-- Runtime có thể dùng sai type.
+Example:
+- Branch A changes `completedLessons` from a count to a set of lesson IDs.
+- Branch B adds displaying `completedLessons / totalLessons`.
+- Git auto-merges cleanly across different files.
+- Runtime breaks on type mismatch.
 
-Cần **integration tests, contracts và review kiến trúc** để phát hiện. Đây là minh chứng tại sao version control hỗ trợ nhưng không thay thế kỹ nghệ phần mềm.
+Catch these with **integration tests, contracts, and architectural reviews**. Version control supports but never replaces software engineering.
 
-### 8.5. Conflict trong tệp máy sinh
+### 8.5. Conflicts in generated files
 
-Hai branch cùng cập nhật lockfile hoặc generated code. Đôi khi công cụ chuyên dụng cần **regenerate** sau khi chọn phiên bản dependency đúng, thay vì chỉnh tay từng dòng không hiểu ngữ nghĩa.
+Two branches both update a lockfile or generated code. Often specialized tools must **regenerate** after resolving the source manifest, rather than hand-editing lines blindly.
 
-Một chiến lược:
-- Hợp nhất file khai báo nguồn.
-- Chạy generator/package manager theo lockfile policy.
-- Kiểm tra diff mới.
-- Kiểm thử build/compatibility.
+Strategy:
+- Merge the source manifest cleanly.
+- Run the generator/package manager per lockfile policy.
+- Inspect the resulting diff.
+- Run build and compatibility tests.
 
-Không tự xóa lockfile chỉ để hết conflict nếu dự án cần reproducibility.
+Never delete lockfiles just to silence conflicts when reproducibility matters.
 
-### 8.6. Không dùng git checkout -- hoặc reset --hard để “giải conflict nhanh” khi chưa hiểu
+### 8.6. Never run `git checkout --` or `reset --hard` to "clear conflicts fast" blindly
 
-Những lệnh có khả năng loại bỏ thay đổi chưa commit. Với repository có nhiều người cùng làm, cần tránh thao tác phá hủy nếu chưa có bản dự phòng và chưa rõ trạng thái.
+Those commands can discard uncommitted changes. In shared repositories, avoid destructive commands without backups and full clarity on state.
 
-Có thể dùng chức năng abort của thao tác merge/rebase khi muốn quay về trạng thái trước khi bắt đầu, nhưng phải hiểu ảnh hưởng lên working tree/index và các thay đổi đã tồn tại trước đó.
+Use merge/rebase abort commands to return to pre-operation state cleanly, while staying mindful of working-tree/index state present beforehand.
 
-### 8.7. Binary file và conflict
+### 8.7. Binary files and conflicts
 
-Với ảnh, video, spreadsheet hoặc file nhị phân, Git thường không thể thực hiện line-based merge có ý nghĩa như với code text. Những file ấy có thể cần:
-- File locking có quy trình.
-- Chọn một version rồi chỉnh lại thủ công.
-- Lưu source design ở định dạng hỗ trợ merge.
-- Git LFS hoặc asset storage theo nhu cầu.
+For images, videos, spreadsheets, or binaries, Git cannot line-merge meaningfully like source text. Options include:
+- Process-enforced file locking.
+- Picking one version and re-applying edits manually.
+- Storing merge-friendly source formats.
+- Git LFS or asset storage as needed.
 
-Không có nghĩa Git không thể lưu file nhị phân; chỉ là **khả năng review/merge và kích thước lưu trữ khác với source code**.
+Git can store binaries, yet **review/merge ergonomics and repo size impacts differ from text code**.
 
-## 9. Rebase, cherry-pick, amend và lịch sử viết lại
+## 9. Rebase, cherry-pick, amend, and rewriting history
 
-### 9.1. Rebase làm gì?
+### 9.1. What does rebase do?
 
-Một nhánh feature xuất phát từ B nhưng main đã tiến đến D:
+A `feature` branch branched from `B` while `main` advanced to `D`:
 
 ~~~text
 A --- B --- C --- D       main
@@ -782,7 +782,7 @@ A --- B --- C --- D       main
         E --- F           feature
 ~~~
 
-Rebase có thể tạo các commit **E' và F' mới** dựa trên D:
+Rebasing replays commits onto `D`, creating **new commits `E'` and `F'`**:
 
 ~~~text
 A --- B --- C --- D       main
@@ -790,53 +790,53 @@ A --- B --- C --- D       main
                     E' --- F'    feature
 ~~~
 
-Nội dung thay đổi có thể tương đương về mục đích, nhưng commit object/parents thay đổi nên **hash của các commit mới khác bản gốc**.
+Change intent may match, yet commit objects and parents change, so **new commit hashes differ from originals**.
 
-### 9.2. Rebase khác merge
+### 9.2. Rebase vs. merge
 
-| Thuộc tính | Merge | Rebase |
+| Property | Merge | Rebase |
 | --- | --- | --- |
-| Cách xử lý topology | Có thể thêm merge commit với nhiều parent | Replay commit lên base mới |
-| Commit IDs cũ | Thường giữ các commit nguồn | Những commit được replay có ID mới |
-| Lịch sử kết quả | Thể hiện nhánh song song | Có thể tuyến tính hơn |
-| Conflict | Giải một quá trình merge | Có thể giải từng commit replay |
-| Rủi ro với shared history | Thường không rewrite commit đã chia sẻ | Rewrite có thể gây diverge và force push |
-| Use case | Tích hợp lịch sử đã review | Cập nhật nhánh cá nhân chưa chia sẻ, làm sạch trước PR |
+| Topology handling | May add multi-parent merge commit | Replays commits onto new base |
+| Original commit IDs | Preserves source commits | Replayed commits get new IDs |
+| Resulting history | Shows parallel branches | Linearized sequence |
+| Conflicts | Resolved once for the merge | May resolve per replayed commit |
+| Shared-history risk | Avoids rewriting shared commits | Rewriting causes divergence and force-pushes |
+| Use case | Integrating reviewed branches | Updating unshared local branches, tidying pre-PR |
 
-Không dùng rebase như một cách “chữa” bug mà không biết patch/review. Rebase có thể giữ hoặc tạo khác biệt ngữ nghĩa do giải conflict từng bước.
+Never use rebase as a magic fix without reviewing patches. Step-by-step conflict resolution during rebase can subtly shift semantics.
 
-### 9.3. Quy tắc an toàn với shared branch
+### 9.3. Safety rules for shared branches
 
-**Tránh rebase rồi force-push nhánh nhiều người đang dựa vào** nếu không có thỏa thuận và cơ chế bảo vệ. Người khác có thể giữ commit IDs cũ, dẫn tới duplicate history hoặc mất refs nếu đồng bộ sai.
+**Avoid rebasing and force-pushing branches others base work on** unless agreed and guarded. Teammates holding old commit IDs face duplicate history or lost refs on sync.
 
-Nếu phải rewrite nhánh đã chia sẻ, cần:
-- Thống nhất với nhóm.
-- Ghi mốc backup/tag khi phù hợp.
-- Kiểm tra ref remote đã thay đổi chưa.
-- Dùng cơ chế an toàn hơn force push vô điều kiện, chẳng hạn --force-with-lease theo workflow.
-- Tôn trọng branch protection và review.
+If rewriting a shared branch is unavoidable:
+- Coordinate with the team.
+- Save backup refs/tags if appropriate.
+- Check whether remote refs moved.
+- Use safer checks like `--force-with-lease` per workflow rather than blind `--force`.
+- Respect branch protection and reviews.
 
-### 9.4. Force-with-lease không phải bảo hiểm tuyệt đối
+### 9.4. `--force-with-lease` is not an absolute guarantee
 
-git push --force-with-lease cố kiểm tra ref remote so với kỳ vọng cục bộ trước khi thay. Nhưng hiệu quả phụ thuộc đúng ref/kỳ vọng và tương tác với background fetch/automation. Nó **giảm nguy cơ vô tình overwrite** hơn --force mù quáng, nhưng không thay yêu cầu hiểu lịch sử và phối hợp nhóm.
+`git push --force-with-lease` checks whether the remote ref matches your local expectation before overwriting. Still, effectiveness depends on accurate local expectations and background fetches/automation. It **lowers accidental-overwrite risk** compared to raw `--force`, yet never replaces understanding history and team coordination.
 
-Không dùng nó để vượt branch protection hoặc tự ý rewrite lịch sử đã duyệt.
+Never use it to bypass branch protection or rewrite approved history uninvited.
 
 ### 9.5. Cherry-pick
 
-**Cherry-pick** chọn một commit cụ thể và áp dụng patch của nó vào lịch sử branch hiện tại, tạo commit mới theo điều kiện.
+**Cherry-pick** applies a specific commit's patch onto the current branch, creating a new commit.
 
 ~~~bash
 git cherry-pick <commit-id>
 ~~~
 
-Use case: một fix đã nằm trên main cần áp dụng sang release branch. Nhưng:
-- Nếu fix phụ thuộc commit khác, cherry-pick đơn lẻ có thể thiếu logic.
-- Có thể gặp conflict và đổi ngữ nghĩa.
-- Commit ID mới khác commit gốc.
-- Hệ có thể gặp double-apply nếu không theo dõi release branches.
+Use case: porting a fix from `main` to a release branch. Caveats:
+- If the fix depends on earlier commits, cherry-picking alone may omit needed logic.
+- Conflicts can alter semantics.
+- The new commit ID differs from the source commit.
+- Unchecked release branches risk double-applying or missing fixes.
 
-Cần ghi quan hệ nguồn fix, test release branch và kiểm tra pipeline.
+Record links to source fixes, test the release branch, and run CI.
 
 ### 9.6. Amend
 
@@ -844,58 +844,58 @@ Cần ghi quan hệ nguồn fix, test release branch và kiểm tra pipeline.
 git commit --amend
 ~~~
 
-Amend tạo **commit mới thay commit hiện tại** ở vị trí nhánh, chẳng hạn sửa message hoặc staged content. Nếu commit cũ đã public và người khác dựa vào, amend cũng là **history rewrite**.
+Amend creates a **new commit replacing the tip commit**, updating messages or staged changes. If the prior commit was already pushed and shared, amending is also **rewriting history**.
 
-Quy tắc thực hành: rất tiện cho commit local chưa chia sẻ; thận trọng với commit đã push/review.
+Rule of thumb: great for unshared local commits; exercise caution on pushed or reviewed commits.
 
-### 9.7. Chỉnh lịch sử khác sửa lỗi
+### 9.7. Rewriting history vs. fixing bugs
 
-Có hai khái niệm cần tách:
-- **Rewrite history:** Tạo commit khác để thể hiện quá khứ theo cách mới; có thể đổi ID.
-- **Correct behavior:** Thêm thay đổi để code vận hành đúng, thường cần regression test.
+Separate two ideas:
+- **Rewriting history:** minting new commits to present past changes differently; changes IDs.
+- **Correcting behavior:** adding changes so code works right, typically backed by regression tests.
 
-Một commit bị xóa khỏi branch không tự bảo đảm code production trở về an toàn, vì artifact đã deploy và trạng thái DB có thể đã thay đổi.
+Dropping a commit from a branch does not automatically make production safe if artifacts already deployed or DB state mutated.
 
-### 9.8. Rebase và truy nguyên nguồn gốc
+### 9.8. Rebase and origin tracing
 
-Sau rebase/cherry-pick/squash, một dòng code có thể xuất hiện trong commit mới, dù ý tưởng được viết trước đó ở commit cũ. Vì vậy khi điều tra:
-- Xem PR và original commits.
-- Tìm patch tương đương.
-- Kiểm tra commit message/trailers.
-- Dùng công cụ tìm kiếm theo nội dung thay đổi.
-- Không dựa duy nhất vào commit timestamp và author.
+After rebases, cherry-picks, or squashes, a line of code lives in a newer commit even though originally written earlier. When investigating:
+- Check PRs and original commits.
+- Search for equivalent patches.
+- Inspect commit messages and trailers.
+- Search by content changes.
+- Never rely solely on commit timestamps or author fields.
 
-**Lịch sử Git là một đồ thị thay đổi được tổ chức theo refs, không phải bản ghi bất biến về mọi hành động của con người.**
+**Git history is a graph of ref-organized changes, not an immutable audit log of every human action.**
 
-## 10. Remote, fetch, pull, push và giới hạn của đồng bộ lịch sử
+## 10. Remotes, fetch, pull, push, and sync limits
 
-### 10.1. Remote là tên của một repository khác
+### 10.1. A remote names another repository
 
-Một project có thể cấu hình remote tên origin:
+Projects commonly configure a remote named `origin`:
 
 ~~~bash
 git remote -v
 git fetch origin
 ~~~
 
-Remote có thể là một dịch vụ quản lý mã nguồn hoặc một Git server riêng. **origin chỉ là tên quy ước**, không tự đồng nghĩa nơi đáng tin nhất hoặc bản duy nhất được phép sửa.
+Remotes may be hosted services or private Git servers. **`origin` is merely a convention**, not automatically the sole authoritative or writable copy.
 
-### 10.2. Fetch không tự sửa working tree
+### 10.2. Fetch does not touch your working tree
 
-Một thao tác fetch lấy thông tin và objects cần thiết, cập nhật remote-tracking refs như origin/main theo cấu hình. Nó thường **không merge các commit ấy vào branch local đang checkout**.
+Fetching downloads objects and updates remote-tracking refs like `origin/main` per configuration. It normally **does not merge those commits into your checked-out local branch**.
 
 ~~~text
 main:           A --- B       (local branch)
-origin/main:    A --- B --- C (remote-tracking ref sau fetch)
+origin/main:    A --- B --- C (remote-tracking ref after fetch)
 ~~~
 
-Có thể xem diff và lịch sử trước khi quyết định tích hợp thay đổi. Đây là cách làm an toàn hơn khi cần hiểu remote đã thay đổi gì.
+Inspect diffs and logs before deciding how to integrate. This is safer when seeing what changed upstream.
 
-### 10.3. Pull là tổ hợp thao tác
+### 10.3. Pull combines operations
 
-git pull thường thực hiện fetch rồi tích hợp các commit bằng merge hoặc rebase tùy cấu hình và tùy chọn. Vì thế một lệnh pull không chỉ “tải code về”; nó **có thể thay lịch sử branch và working tree**.
+`git pull` typically fetches and integrates via merge or rebase per config and flags. Thus `pull` does more than "download files"; it **can rewrite branch history and alter your working tree**.
 
-Người mới nên xem:
+Newcomers can inspect first:
 
 ~~~bash
 git status
@@ -904,128 +904,128 @@ git log --oneline --graph --decorate main..origin/main
 git diff main origin/main
 ~~~
 
-rồi tích hợp theo quy trình dự án. Chưa hiểu sự khác biệt merge/rebase thì không nên đặt pull tự động rewrite lịch sử một cách mù quáng.
+then integrate per project rules. Avoid configuring `pull` to rebase blindly before understanding merge vs. rebase.
 
-### 10.4. Push và quyền cập nhật ref
+### 10.4. Push and ref-update rules
 
-Push gửi những object cần thiết và yêu cầu cập nhật ref trên remote. Remote có thể:
-- Chấp nhận hoặc từ chối vì không fast-forward.
-- Bắt buộc check CI.
-- Yêu cầu review/approval.
-- Chặn force push.
-- Giới hạn ai có quyền cập nhật main/release tags.
+Pushing uploads needed objects and asks the remote to update a ref. Remotes can:
+- Accept or reject non-fast-forward updates.
+- Require passing CI checks.
+- Require code review approvals.
+- Block force-pushes.
+- Restrict who may update `main` or release tags.
 
-**Một commit đã tạo local không đồng nghĩa đã được đồng nghiệp xem, review hoặc chấp nhận để release.**
+**Creating a local commit does not mean peers reviewed, approved, or released it.**
 
-### 10.5. Remote-tracking branch không phải branch server sống tức thời
+### 10.5. Remote-tracking branches are not live server mirrors
 
-origin/main ở local phản ánh thông tin đã fetch gần nhất, không cập nhật liên tục khi người khác push. Nếu cần ra quyết định force-with-lease hoặc deploy, phải xét **độ mới của ref và quy tắc đồng bộ**.
+Local `origin/main` reflects your last fetch, not live server pushes by teammates. Before `--force-with-lease` or release decisions, verify **ref freshness and sync rules**.
 
-Đây là một ví dụ nhỏ của bài toán hệ phân tán: hai bản sao lịch sử có thể khác nhau cho tới khi trao đổi thông tin.
+This illustrates a small distributed-systems reality: replicas of history diverge until synchronized.
 
-### 10.6. Clone không đồng nghĩa đầy đủ
+### 10.6. Clones are not always complete
 
-Với shallow clone:
+With shallow clones:
 
 ~~~bash
 git clone --depth 1 <repository-url>
 ~~~
 
-chỉ một phần history được lấy ban đầu. Công cụ git bisect/log sâu có thể không đủ commit để điều tra. Partial clone còn có thể tải object theo nhu cầu.
+only truncated history downloads initially. `git bisect` and deep `git log` may lack commits needed to investigate. Partial clones fetch objects on demand.
 
-Khi cần truy nguyên một bug từ nhiều tháng trước, phải kiểm tra repository đang có **đủ phạm vi lịch sử và objects** hay không.
+When tracing months-old bugs, confirm your clone holds **sufficient history depth and objects**.
 
-### 10.7. Git server có thể bảo vệ quá trình nhưng không phải kết quả cuối
+### 10.7. Git servers guard processes, not final correctness
 
-Branch protection/required checks hỗ trợ ngăn một số lỗi quy trình, nhưng:
-- Test có thể thiếu.
-- Review có thể bỏ sót semantic bug.
-- Secret có thể bị đưa vào mã.
-- Build pipeline có thể dùng dependency không tái lập.
-- Nhánh phát hành hoặc hotfix có thể có chính sách khác.
+Branch protection and required checks prevent many workflow errors, yet:
+- Tests may be incomplete.
+- Reviews can miss semantic bugs.
+- Secrets can slip into commits.
+- Pipelines may pull unpinned dependencies.
+- Release/hotfix branches may have distinct rules.
 
-Các policy này là một **lớp defense in depth cho quá trình phát triển**, không là chứng nhận correctness.
+Policies act as **process defense in depth**, not correctness certificates.
 
-### 10.8. Quy trình branch đơn giản
+### 10.8. Simple branching workflow
 
-Một nhóm nhỏ có thể dùng:
-1. main luôn được kỳ vọng build/test tốt.
-2. Mỗi thay đổi đi qua feature/fix branch.
-3. PR mô tả vấn đề, giải pháp, test và rủi ro.
-4. CI chạy tự động trước merge.
-5. Review bởi người có trách nhiệm thích hợp.
-6. Merge theo chiến lược đã thống nhất.
-7. Release artifact được gắn với commit và tag.
+A small team can use:
+1. `main` stays expected to build and pass tests.
+2. Changes flow through feature/fix branches.
+3. PRs explain the problem, fix, tests, and risks.
+4. CI runs automatically pre-merge.
+5. Accountable reviewers approve.
+6. Merge per agreed strategy.
+7. Release artifacts tie to commits and tags.
 
-Không cần quy trình phức tạp chỉ để có “nhiều branch”. Mục tiêu là **truy nguyên và kiểm soát chất lượng**, không là số lượng nhánh.
+Avoid complex branch hierarchies just for "more branches." The goal is **traceability and quality control**, not branch count.
 
-## 11. Pull request, code review và CI: lịch sử có giải thích
+## 11. Pull requests, code review, and CI: annotated history
 
-### 11.1. Pull request không chỉ là diff
+### 11.1. Pull requests are more than diffs
 
-Một PR/Merge Request nên trả lời:
-- Vấn đề hoặc mục tiêu.
-- Phạm vi của thay đổi.
-- Bất biến/contract nào bị ảnh hưởng.
-- Test nào đã viết/chạy.
-- Có migration, backward compatibility hoặc flag không?
-- Cần deploy theo thứ tự nào?
-- Có thể rollback bằng cách nào?
-- Ai có quyền phê duyệt?
+A PR/MR should answer:
+- Problem or goal.
+- Scope of change.
+- Affected invariants/contracts.
+- Tests added and executed.
+- Migrations, backward compatibility, or flags involved?
+- Required deployment order?
+- Rollback strategy?
+- Who holds approval authority?
 
-Diff là bằng chứng về **những dòng thay đổi**, nhưng PR còn chứa lý do và quy trình kiểm tra.
+Diffs evidence **which lines changed**; PRs capture rationale and verification.
 
-### 11.2. Review chú trọng tính đúng và rủi ro
+### 11.2. Review for correctness and risk
 
-Một checklist theo góc nhìn người review:
-- API contract có đổi không?
-- Logic đã bao quát trường hợp null/empty/concurrent chưa?
-- Thay đổi dữ liệu có giữ uniqueness/transaction invariant không?
-- Có thêm race/độ trễ hoặc tác dụng phụ không?
-- Test fail trên code cũ và pass trên code mới không?
-- Code có lộ dữ liệu hoặc thiếu authorization không?
-- Log/metrics có giúp debug nếu xảy ra sự cố không?
-- Có ảnh hưởng cấu hình ở nhiều môi trường không?
+Reviewer checklist:
+- Did API contracts change?
+- Does logic handle nulls, empties, and concurrency?
+- Do data edits preserve uniqueness/transaction invariants?
+- Were new races, latency, or side effects introduced?
+- Do tests fail on old code and pass on new code?
+- Could code leak data or skip authorization?
+- Do logs/metrics aid incident debugging?
+- Are multi-environment configs affected?
 
-Không chỉ review naming, formatting hay số dòng. Những thuộc tính này hữu ích nhưng **không đủ để xác nhận một thay đổi an toàn**.
+Do not review solely naming, formatting, or line counts. Style helps, yet **never proves a change is safe**.
 
-### 11.3. CI và build status
+### 11.3. CI and build status
 
-**Continuous Integration (CI)** có thể chạy:
+**Continuous Integration (CI)** runs:
 - Unit tests.
 - Integration/contract tests.
 - Static analysis.
 - Type checking.
 - Lint/format checks.
-- Security/dependency checks.
-- Build artifact.
-- Migration validation hoặc schema compatibility tests.
+- Security/dependency scans.
+- Artifact builds.
+- Migration validation or schema compatibility tests.
 
-CI cần gắn kết quả với **đúng commit/merge candidate**. Nếu branch được cập nhật sau lần test, kết quả cũ chưa chứng minh commit mới đã đạt. Với merge queue, có thể cần test tổ hợp cuối cùng chứ không chỉ từng nhánh độc lập.
+CI must bind results to the **exact commit/merge candidate**. If new commits land while tests run, old results do not clear the updated candidate. Merge queues may test final combined states rather than isolated branches.
 
-### 11.4. “CI xanh” là chứng cứ có phạm vi
+### 11.4. "Green CI" is scoped evidence
 
-CI pass chứng minh **tập test/check đã chạy thành công** trong môi trường đó. Nó không chứng minh:
-- Không còn bug.
-- Không có race ở production.
-- Mọi browser/network đều hỗ trợ.
-- DB production có cùng dữ liệu như fixture.
-- Hệ không có lỗi phân quyền.
-- Một dependency ngoài không thay đổi hành vi.
+Passing CI proves **the executed checks succeeded** in that environment. It does not prove:
+- Zero bugs remain.
+- No production race conditions exist.
+- All browsers/networks are supported.
+- Production DB data matches fixtures.
+- Authorization is bug-free.
+- External dependencies stayed unchanged.
 
-Nên lưu test coverage và test design theo rủi ro, không biến màu xanh CI thành khẳng định tuyệt đối.
+Design coverage by risk rather than treating CI green as absolute certainty.
 
-### 11.5. Traceability qua issue, PR, commit
+### 11.5. Traceability across issues, PRs, and commits
 
-Một đường liên kết tốt:
+A clean link chain:
 
 ~~~text
 Issue LP-318:
-  "Retry completion làm tăng tiến độ hai lần"
+  "Completion retry increments progress twice"
             |
             v
 PR #842:
-  giải pháp: uniqueness + idempotency
+  solution: uniqueness + idempotency
             |
             v
 Commit:
@@ -1043,44 +1043,44 @@ Deployment:
   production, artifact digest ...
 ~~~
 
-Các mã issue/PR chỉ minh họa. Điều quan trọng là **liên kết có thể đi ngược hai chiều**: từ sự cố production về thay đổi nguồn, và từ thay đổi nguồn tới artifact/triển khai.
+Issue/PR IDs are illustrative. What counts is **bidirectional traceability**: from production incident back to source change, and from source change forward to artifacts and deployments.
 
-### 11.6. Review comment và quyết định bị mất khỏi Git thế nào?
+### 11.6. How review discussions disappear outside Git
 
-Git commit thường không lưu toàn bộ thread thảo luận trong dịch vụ hosting. Nếu tổ chức cần audit lâu dài, cần chính sách retention/export hoặc reference tới issue/ADR. Nếu repository được chuyển sang hosting khác, **commit history có thể còn nhưng PR review comments không tự đi theo**.
+Git commits do not automatically store hosting-platform review threads. For long-term audits, export/retain threads or link to issues/ADRs. Migrating repository hosts **keeps commit history while often leaving PR comments behind**.
 
-Vì vậy đừng đặt mọi lý do thiết kế quan trọng duy nhất trong một chat thread ngắn hạn. Những quyết định lớn nên được ghi trong **ADR hoặc tài liệu repository** phù hợp.
+Never store vital architectural rationale solely in ephemeral chat threads. Record big decisions in **ADRs or repository docs**.
 
-### 11.7. Changeset nhỏ dễ kiểm chứng hơn
+### 11.7. Small changesets verify easier
 
-Một PR thay đổi 8.000 dòng từ nhiều mục tiêu khó review hơn PR nhỏ, có mục đích nhất quán. Tuy nhiên chia nhỏ không được làm các trạng thái trung gian không build/test được hoặc tạo migration không an toàn.
+An 8,000-line PR spanning unrelated goals reviews poorly compared to a focused PR. Still, splitting must never create broken intermediate states or unsafe partial migrations.
 
-Tiêu chí tốt không chỉ là “ít dòng”, mà là **mỗi thay đổi có một contract và kiểm thử rõ**.
+A good slice is defined not merely by "few lines," but by **one coherent contract and clear tests**.
 
-### 11.8. Deployment không tự xảy ra sau merge
+### 11.8. Merging does not mean deployed
 
-Nhiều hệ:
-- Merge lên main chưa deploy.
-- Release branch mới được build.
-- Một environment chạy artifact cũ.
-- Có canary/blue-green.
-- Feature flag bật ở thời điểm khác.
-- Database migration được áp dụng riêng.
+In many setups:
+- Merging to `main` does not deploy automatically.
+- Release branches build separately.
+- Environments run older artifacts.
+- Canaries or blue-green cutovers lag.
+- Feature flags turn on later.
+- DB migrations apply separately.
 
-Để điều tra production, phải biết **artifact digest và config/flag/migration** thực tế, không suy “main HEAD hiện tại chính là production”.
+To debug production, verify **deployed artifact digests, configs, flags, and migrations**, never assuming "`main` HEAD equals production."
 
-## 12. Commit message và cách ghi lý do để truy nguyên
+## 12. Commit messages and recording traceable rationale
 
-### 12.1. Mục tiêu của thông điệp commit
+### 12.1. Purpose of commit messages
 
-Một message tốt giúp người đọc tương lai hiểu:
-- **What:** Những thay đổi chính.
-- **Why:** Vấn đề/ràng buộc làm thay đổi cần thiết.
-- **Scope:** Thành phần bị ảnh hưởng.
-- **Verification:** Test hoặc bằng chứng nếu cần.
-- **Related work:** Issue/ADR/PR.
+A strong message tells future readers:
+- **What:** primary changes.
+- **Why:** problem or constraint requiring the edit.
+- **Scope:** impacted components.
+- **Verification:** tests or evidence where useful.
+- **Related work:** issue/ADR/PR links.
 
-Ví dụ:
+Example:
 
 ~~~text
 fix(progress): prevent duplicate completion count
@@ -1095,297 +1095,297 @@ retries.
 Refs: LP-318
 ~~~
 
-Message này hữu ích hơn “fix bug” vì giải thích **cơ chế lỗi và lựa chọn sửa**.
+This beats "fix bug" by explaining the **bug mechanism and fix choice**.
 
-### 12.2. Subject ngắn, body diễn giải lý do
+### 12.2. Short subject, explanatory body
 
-Một quy ước được nhiều nhóm dùng:
-- Subject ngắn và rõ mục đích.
-- Dòng trống.
-- Body nói thêm lý do/đánh đổi.
-- Trailers cho issue, co-author hoặc thông tin quy trình khi cần.
+A common convention:
+- Concise, purposeful subject line.
+- Blank line.
+- Body detailing rationale and trade-offs.
+- Trailers for issues, co-authors, or process tags as needed.
 
-Không cần áp một chuẩn tên message cho mọi dự án, nhưng nên **nhất quán và có khả năng tìm kiếm**.
+Exact formatting need not be identical across every project, yet messages should stay **consistent and searchable**.
 
-### 12.3. Không viết một điều không thể chứng minh
+### 12.3. Never write unprovable claims
 
-Tránh message kiểu:
-- “Fix all bugs.”
-- “100% secure.”
-- “Performance improved everywhere.”
-- “Fully backward-compatible” khi chưa có kiểm tra.
+Avoid messages like:
+- "Fix all bugs."
+- "100% secure."
+- "Performance improved everywhere."
+- "Fully backward-compatible" when untested.
 
-Nên ghi thay đổi **đã thực hiện** và test **đã chạy**. Commit message là tài liệu kỹ thuật, không là quảng cáo.
+Record what **was actually changed** and which tests **ran**. Commit messages are engineering logs, not marketing copy.
 
-### 12.4. Phân biệt symptom và mechanism
+### 12.4. Separate symptoms from mechanisms
 
-Ví dụ:
-- Symptom: UI hiện 12/20 sau khi học viên hoàn thành bài thứ 13.
-- Mechanism: API ghi completion thành công nhưng cache summary được xây trước transaction và không invalidation đúng.
-- Fix: Sau commit, phát invalidation hoặc gắn version kiểm tra read path.
-- Test: Một test đọc ngay sau completion và một test retry concurrent.
+Example:
+- Symptom: UI shows 12/20 after completing lesson 13.
+- Mechanism: API commits completion yet summary cache builds pre-transaction and misses invalidation.
+- Fix: emit post-commit invalidation or attach read-path version checks.
+- Tests: immediate read-after-completion test plus concurrent retry test.
 
-Một message ghi rõ mechanism giúp người điều tra sau này phân biệt **bản vá symptom** với **sửa điều kiện tạo lỗi**.
+Recording mechanisms helps future investigators distinguish **symptom band-aids** from **fixing root conditions**.
 
-### 12.5. Breaking change
+### 12.5. Breaking changes
 
-Nếu thay đổi API đổi ý nghĩa field completedCount:
-- Nêu rõ contract cũ/mới.
-- Migration plan.
-- Compatibility/deprecation window.
-- Các consumer cần cập nhật.
-- Ảnh hưởng dữ liệu lịch sử.
+If changing `completedCount` field semantics:
+- State old vs. new contracts.
+- Provide migration plan.
+- Define compatibility/deprecation window.
+- Identify consumers needing updates.
+- Address historical data impacts.
 
-Commit subject có thể theo quy ước breaking change nếu nhóm dùng, nhưng **chỉ tên message không thay thế versioning và migration**.
+Commit subjects may flag breaking changes per convention, yet **message tags never replace versioning and migrations**.
 
-### 12.6. Không nhét secrets hoặc dữ liệu cá nhân vào commit message
+### 12.6. Keep secrets and personal data out of commit messages
 
-Lịch sử thường được sao chép, fork và backup. Không nên viết:
-- Access token.
+History gets cloned, forked, and backed up. Never write:
+- Access tokens.
 - Private keys.
-- Password.
-- Full nội dung bài nộp riêng tư.
-- Dữ liệu cá nhân không cần thiết.
+- Passwords.
+- Full private learner submissions.
+- Unneeded personal data.
 
-Nếu một lỗi có dữ liệu nhạy cảm, mô tả bằng **mã issue/tài liệu có phân quyền**, không chép dữ liệu vào history không cần thiết.
+Reference sensitive incidents by **access-controlled issue/doc IDs** rather than pasting raw data into commit history.
 
-### 12.7. Một commit không phải hóa đơn chứng minh ai chịu lỗi
+### 12.7. A commit is not a blame invoice
 
-Metadata author/committer giúp liên hệ công việc, nhưng nhiều người có thể tham gia:
-- Đề xuất requirement.
-- Review.
-- Triển khai.
-- Chọn feature flag.
-- Thiết kế DB schema.
-- Viết test.
-- Vận hành hệ.
+Author/committer metadata tracks work, yet many people shape outcomes:
+- Requirement authors.
+- Reviewers.
+- Implementers.
+- Feature flag operators.
+- Schema designers.
+- Test authors.
+- Operators.
 
-Truy nguyên nguyên nhân là để **khắc phục điều kiện hệ thống và học từ sự cố**, không nhằm mặc định quy trách nhiệm cá nhân cho dòng cuối cùng được sửa.
+Root-cause tracing aims to **fix systemic conditions and learn from incidents**, not assign personal blame to whoever last touched a line.
 
-## 13. Tìm thay đổi theo nội dung: log search, pickaxe và path history
+## 13. Searching changes by content: log search, pickaxe, and path history
 
-### 13.1. Tìm commit theo message
+### 13.1. Search commits by message
 
 ~~~bash
 git log --oneline --grep="progress"
 git log --oneline --grep="LP-318"
 ~~~
 
-Đây là điểm bắt đầu nếu dự án có commit message/issue IDs tốt. Nhưng:
-- Message có thể không nhắc đúng từ khóa.
-- Từ ngữ có thể đổi qua thời gian.
-- Một fix có thể được squash/rebase.
-- Tác giả không nêu root cause trong message.
+Good starting point when messages/issue IDs are disciplined. Limits:
+- Messages might omit exact keywords.
+- Terminology drifts over time.
+- Fixes may be squashed/rebased.
+- Authors might omit root causes.
 
-Vì vậy tìm message không phải phương pháp duy nhất.
+Message search is therefore only one tool among several.
 
-### 13.2. Tìm lịch sử một file
+### 13.2. File history
 
 ~~~bash
 git log --oneline -- src/progress.py
 git log -p -- src/progress.py
 ~~~
 
-Lệnh log theo path giúp thu hẹp phạm vi. Nhưng nếu file đổi tên, copy, split hoặc logic di chuyển sang file khác, history theo một path có thể **không phản ánh toàn bộ nguồn gốc chức năng**.
+Path-scoped logs narrow scope. Yet if files were renamed, copied, split, or refactored across modules, single-path logs **miss earlier lineage**.
 
-### 13.3. Rename detection là suy luận từ nội dung
+### 13.3. Rename detection infers from similarity
 
-Git thường phát hiện rename dựa trên mức độ tương tự của nội dung giữa hai snapshot, không lưu một “rename object” độc lập cho mỗi lần đổi tên. Khi muốn xem qua rename, có thể dùng:
+Git infers renames from content similarity across snapshots rather than storing standalone "rename objects." Trace across renames with:
 
 ~~~bash
 git log --follow -- src/progress.py
 ~~~
 
---follow thường dùng cho một path và có giới hạn ở một số dạng merge/history. Không nên coi “Git báo rename” là bằng chứng không thể tranh cãi về danh tính file nếu nhiều file cùng nội dung hoặc bị chia/tách lớn.
+`--follow` works for a single path and has edge limits across complex merges. Never treat "Git detected a rename" as indisputable identity proof when files share boilerplate or split heavily.
 
-### 13.4. Pickaxe: tìm commit làm số lần xuất hiện chuỗi thay đổi
+### 13.4. Pickaxe: finding commits changing occurrence counts
 
 ~~~bash
 git log -S"completedCount" --oneline
 git log -S"completedCount" -p
 ~~~
 
-Option -S tìm những thay đổi mà **số lần xuất hiện** của chuỗi được quan tâm thay đổi giữa hai trạng thái theo phạm vi Git xét. Nó hữu ích để tìm lúc một identifier/biểu thức được thêm/xóa.
+`-S` locates commits where the **occurrence count** of the target string changed between states within Git's search scope. Handy for finding when identifiers or expressions appeared or vanished.
 
-Lưu ý: nếu một dòng dùng chuỗi được sửa nhưng tổng số lần xuất hiện giữ nguyên, -S có thể không cho kết quả như mong muốn.
+Note: if a line is edited while total occurrences stay constant, `-S` may skip it.
 
-### 13.5. Grep theo nội dung diff
+### 13.5. Diff regex search
 
 ~~~bash
 git log -G"completedCount.*\+" --oneline
 ~~~
 
--G tìm patch có dòng thêm/bớt khớp một biểu thức chính quy theo quy tắc của Git. Nó khác -S và có thể hữu ích khi chuỗi vẫn tồn tại nhưng **biểu thức thay đổi**.
+`-G` matches added/removed diff lines against a regex per Git's rules. Unlike `-S`, it finds commits where the string remained present while the **expression changed**.
 
-Regex cụ thể phải được quote đúng theo shell trên môi trường thực. Lệnh là minh họa; khi chạy cần kiểm tra syntax, escaping và phiên bản công cụ.
+Quote regexes properly for your shell. Commands are illustrative; verify syntax, escaping, and Git version locally.
 
-### 13.6. Diff có thể làm mất bối cảnh
+### 13.6. Diffs can hide context
 
-Một patch cho thấy:
+A patch showing:
 ~~~text
 - cache.invalidate(course_id)
 + cache.invalidate_later(course_id)
 ~~~
 
-Nhưng nguyên nhân có thể còn nằm ở:
-- Event queue được xử lý bất đồng bộ.
-- Thứ tự DB transaction.
-- Tính không có giới hạn độ trễ của replica.
-- Logic front-end chờ version.
-- Feature flag bật riêng trên production.
+leaves crucial context off-screen:
+- Async event queue processing.
+- DB transaction ordering.
+- Unbounded replica lag.
+- Frontend version polling.
+- Production-only feature flags.
 
-Nên xem **callers, tests, config và timeline**, không chỉ một diff snippet.
+Inspect **callers, tests, configs, and timelines**, not just isolated diff hunks.
 
-### 13.7. Thay đổi file không có nghĩa thay đổi hành vi
+### 13.7. File changes do not equal behavior changes
 
-Một commit formatter sửa hàng nghìn dòng nhưng không đổi ngữ nghĩa dự định; một dependency update chỉ sửa 3 dòng lockfile có thể đổi hành vi lớn.
+A formatter touching thousands of lines preserves semantics; a 3-line lockfile bump can alter runtime behavior dramatically.
 
-Vì vậy:
-- Đánh giá patch theo semantics.
-- Kiểm tra dependency graph.
-- Tìm test/behavioral evidence.
-- Không dùng số dòng thay đổi như thước đo nguyên nhân.
+Therefore:
+- Evaluate patches semantically.
+- Check dependency graphs.
+- Seek behavioral/test evidence.
+- Never equate lines changed with causal likelihood.
 
-### 13.8. Khi không tìm thấy commit gây lỗi
+### 13.8. When no commit explains the bug
 
-Có thể sự cố không đến từ Git history đang xét:
-- Environment variables bị sửa qua console.
-- Database đổi trạng thái.
-- Service ngoài thay response.
-- Cache hoặc queue backlog.
-- Timezone/clock behavior.
-- Một release binary không được build từ commit đã nghĩ.
-- Feature flag có cấu hình riêng.
-- Dữ liệu tăng qua ngưỡng gây performance regression.
+Incidents can originate outside the Git history under inspection:
+- Console-edited environment variables.
+- Database state mutations.
+- External service response shifts.
+- Cache or queue backlogs.
+- Timezone/clock shifts.
+- Release binaries built from unexpected commits.
+- Per-environment feature flags.
+- Data growth crossing performance thresholds.
 
-Lúc đó cần mở rộng phạm vi bằng chứng sang **deployment logs, audit, configs, DB schemas, metrics và các external dependencies**.
+Widen evidence gathering to **deployment logs, audits, configs, DB schemas, metrics, and external dependencies**.
 
-## 14. git blame: ai thay dòng này và tại sao chưa đủ
+## 14. `git blame`: who changed this line, and why that is not enough
 
-### 14.1. Chức năng của blame
+### 14.1. What blame does
 
 ~~~bash
 git blame src/progress.py
 git blame -L 50,90 src/progress.py
 ~~~
 
-Blame thường quy chiếu từng dòng được chọn trong snapshot hiện tại đến commit đã thay đổi dòng ấy theo thuật toán lịch sử. Đây là công cụ để **bắt đầu đi từ dòng code sang commit giải thích**, không phải để tự động chỉ người có lỗi.
+Blame attributes each selected line in a snapshot to the commit that last modified it under Git's history traversal. Use it to **jump from a code line to an explanatory commit**, never to assign fault automatically.
 
-### 14.2. Một dòng hiện tại có thể có lịch sử phức tạp
+### 14.2. A single line's history can be layered
 
-Ví dụ:
-- Developer A viết thuật toán đúng lúc ban đầu.
-- Developer B chuyển nguyên đoạn sang file mới.
-- Developer C chạy formatter.
-- Developer D đổi config khiến thuật toán chạy ở case trước đây không có.
+Example:
+- Developer A wrote a valid algorithm initially.
+- Developer B moved it into a new file.
+- Developer C ran a formatter.
+- Developer D changed config so the algorithm hits previously unseen inputs.
 
-Blame của dòng hiện tại có thể cho thấy C hoặc B tùy cách di chuyển/format và tùy tùy chọn, dù **điều kiện gây lỗi** gắn với config D hoặc một assumption cũ.
+Blame on the current line may point to C or B depending on formatting/move heuristics, even though the **triggering condition** stems from D's config or an old assumption.
 
-### 14.3. Tùy chọn bỏ qua thay đổi whitespace
+### 14.3. Ignoring whitespace edits
 
 ~~~bash
 git blame -w src/progress.py
 ~~~
 
--w giúp bỏ qua một số khác biệt whitespace khi truy tìm nguồn gốc. Với code được formatter chỉnh nhiều, điều này có thể hữu ích.
+`-w` ignores certain whitespace changes when attributing lines, helpful after formatter passes.
 
-Một số cấu hình có thể dùng ignore-revs-file để bỏ qua commit format lớn trong blame, nhưng cần bảo trì danh sách theo chính sách và không “bỏ qua” những commit thật sự đổi semantics.
+Projects may also use `ignore-revs-file` to skip mass formatting commits in blame; maintain those lists carefully and never ignore commits that actually alter semantics.
 
-### 14.4. Theo dòng được chuyển hoặc copy
+### 14.4. Tracking moved or copied lines
 
-Một số tùy chọn như -M và -C cho phép Git thử phát hiện dòng code được di chuyển hoặc copy theo mức tương tự. Chúng không tạo bằng chứng tuyệt đối vì việc định danh “cùng một dòng logic” khi code bị chia, thay tên hoặc sửa lớn là một bài toán suy luận.
+Options like `-M` and `-C` let Git attempt detecting moved or copied lines by similarity. Because identifying "the same logical line" across splits, renames, and edits is heuristic, treat results as leads rather than absolute proof.
 
-### 14.5. Quy trình từ blame tới bằng chứng
+### 14.5. Workflow from blame to evidence
 
-1. Xác định một dòng thật sự liên quan tới symptom.
-2. Chạy blame trên đúng commit/artifact của phiên bản lỗi.
-3. Mở commit được blame chỉ tới.
-4. Đọc toàn patch, message và PR.
-5. Xem test/contract tại thời điểm commit đó.
-6. Kiểm tra điều kiện dữ liệu/config khi sự cố xảy ra.
-7. Thử tái hiện lỗi trên baseline trước/sau nếu có thể.
-8. Ghi **cơ chế gây lỗi**, không chỉ tên tác giả.
+1. Pinpoint a line genuinely tied to the symptom.
+2. Run blame at the **exact failing commit/artifact**.
+3. Open the blamed commit.
+4. Read the full patch, message, and PR.
+5. Check tests and contracts from that time.
+6. Verify data/config conditions during the incident.
+7. Reproduce before/after on controlled baselines if possible.
+8. Document the **failure mechanism**, not merely an author's name.
 
-### 14.6. Blame đối với branch sai có thể gây kết luận sai
+### 14.6. Blaming the wrong branch misleads
 
-Nếu production đang chạy release/2.4 nhưng bạn blame main HEAD đã có thêm ba tháng thay đổi, dòng hiện tại có thể khác hoàn toàn phiên bản lỗi.
+If production runs `release/2.4` while you blame `main` HEAD three months ahead, current lines may bear little resemblance to the failing build.
 
-Nên định danh source commit của artifact lỗi trước:
+Identify the failing artifact's source commit first:
 
 ~~~bash
 git blame <production-commit> -- src/progress.py
 ~~~
 
-Cú pháp có thể cần điều chỉnh nếu file path ở revision khác; ý tưởng là blame **đúng phiên bản đang điều tra**.
+Adjust paths if moved across revisions; the rule is blaming the **exact version under investigation**.
 
-### 14.7. Blame không thấy mọi nguyên nhân ở runtime
+### 14.7. Blame misses runtime triggers
 
-Một dòng:
+A line like:
 
 ~~~python
 if cache_enabled:
     return cache.get(progress_key)
 ~~~
 
-có thể tồn tại từ lâu và đúng khi cache_enabled=false. Lỗi chỉ xuất hiện khi flag bật cho một tenant. Blame code chỉ giúp biết khi nào dòng được thêm; cần **audit config rollout** để biết khi nào điều kiện thực thi đổi.
+may sit dormant and harmless while `cache_enabled=false`, failing only once a tenant flag flips on. Blame shows when the line arrived; **config rollout audits** show when execution conditions changed.
 
-**Truy nguyên dòng code và truy nguyên lần kích hoạt bug là hai câu hỏi khác nhau.**
+**Tracing code origin and tracing bug activation are two distinct questions.**
 
-## 15. git bisect: dùng tìm kiếm nhị phân trên lịch sử để khoanh commit
+## 15. `git bisect`: binary search across history to isolate commits
 
-### 15.1. Bài toán
+### 15.1. The problem
 
-Một bản đã biết tốt ở commit G, bản hiện tại đã biết lỗi ở commit B. Giả sử có N commit ứng viên trên một đoạn lịch sử tuyến tính thích hợp.
+A known-good build sits at commit `G`, and a known-bad build sits at commit `B`. Suppose there are `N` candidate commits along a suitably linear segment of history.
 
-Nếu test mỗi commit từ đầu đến cuối, có thể cần O(N) lần kiểm tra. Với **binary search** và một predicate có tính ổn định/phù hợp, ta có thể giảm số lần test xuống xấp xỉ:
+Testing commits sequentially takes `O(N)` checks. With **binary search** and a deterministic/monotonic predicate, checks drop to roughly:
 
 \[
 O(\log_2 N)
 \]
 
-trên lịch sử tuyến tính đơn giản. Git bisect áp dụng ý tưởng tìm kiếm trên đồ thị commit để thu hẹp vùng thay đổi, nhưng không phải mọi trường hợp đều đúng như chia đôi một array.
+on simple linear history. `git bisect` applies graph-based search to narrow the change window, though real merge graphs do not behave identically to halving a flat array.
 
-### 15.2. Định nghĩa good và bad rõ ràng
+### 15.2. Defining clear good and bad predicates
 
-Một predicate ví dụ:
-- **Good:** Chạy test “retry completion không làm completedCount tăng hai lần” và test pass.
-- **Bad:** Test cho kết quả đếm trùng.
+Example predicate:
+- **Good:** run test "completion retry does not increment `completedCount` twice" and it passes.
+- **Bad:** test exhibits double-counting.
 
-Không chọn “good = hệ có cảm giác chạy ổn” và “bad = đôi khi hơi chậm” nếu không có tiêu chí đo. Một predicate càng mơ hồ càng dễ dẫn tới kết luận sai.
+Avoid fuzzy predicates like "good = feels fast" and "bad = occasionally sluggish" lacking measurable thresholds. Ambiguous predicates steer `bisect` to wrong conclusions.
 
-### 15.3. Chuẩn bị trước khi bisect
+### 15.3. Preparing before bisecting
 
-Trước khi chuyển commit liên tục:
-- Đảm bảo working tree không có thay đổi chưa lưu hoặc đã có cách bảo vệ.
-- Biết branch/current commit ban đầu.
-- Chuẩn bị script test tự động nếu được.
-- Khóa dependency/test environment khi có thể.
-- Xác định good và bad commits thực sự đã được kiểm thử.
-- Biết có migration/schema compatibility làm test build cũ không chạy không.
+Before hopping rapidly across commits:
+- Ensure the working tree has no unsaved edits or stash/back them up safely.
+- Note your starting branch and commit.
+- Prepare an automated test script if feasible.
+- Pin dependencies and test environments where possible.
+- Verify the `good` and `bad` baseline commits actually pass/fail your predicate.
+- Check whether schema/migration incompatibilities break older builds.
 
-**Không dùng bisect trên workspace còn thay đổi quý giá chưa commit rồi bỏ qua cảnh báo của Git.**
+**Never run bisect in a workspace holding precious uncommitted work while ignoring Git warnings.**
 
-### 15.4. Ví dụ quy trình thủ công
+### 15.4. Manual workflow example
 
 ~~~bash
 git bisect start
 git bisect bad <bad-commit>
 git bisect good <good-commit>
 
-# Git checkout một commit ứng viên.
-# Chạy cùng một phép kiểm tra và ghi nhận kết quả.
+# Git checks out a candidate commit.
+# Run the exact same check and record the outcome.
 
 git bisect good
-# hoặc
+# or
 git bisect bad
 
-# Lặp theo hướng dẫn tới khi có commit nghi vấn.
+# Repeat as guided until a suspect commit is reported.
 git bisect reset
 ~~~
 
-Dòng chứa placeholder là minh họa và cần thay bằng commit IDs thật. Sau khi xong, **git bisect reset** giúp trở lại trạng thái trước bisect theo workflow Git; vẫn cần xem status.
+Placeholders must be replaced with real commit IDs. Afterward, **`git bisect reset`** returns you to your prior state per Git's workflow; verify with `git status`.
 
-### 15.5. Bisect tự động bằng script
+### 15.5. Automated bisecting via script
 
 ~~~bash
 git bisect start <bad-commit> <good-commit>
@@ -1393,101 +1393,101 @@ git bisect run ./scripts/check_progress_regression.sh
 git bisect reset
 ~~~
 
-Kịch bản test cho bisect thường dùng exit code:
-- 0: good.
-- 1..127 trừ 125: bad theo convention được hỗ trợ.
-- 125: skip (không thể kiểm tra commit).
-- Những mã khác có quy định đặc biệt; nên xem help Git để tránh script đưa kết quả sai.
+Bisect test scripts follow exit-code conventions:
+- `0`: good.
+- `1..127` except `125`: bad under supported conventions.
+- `125`: skip (commit cannot be tested).
+- Other codes carry special meanings; check Git docs to prevent misattribution.
 
-Không để script dùng ngẫu nhiên hoặc gọi production thật. Nó nên **tái hiện một tiêu chí có thể kiểm chứng và có môi trường cô lập**.
+Never let scripts rely on randomness or hit live production. They should **reproduce one verifiable criterion in an isolated environment**.
 
-### 15.6. Bisect cho kết quả “first bad commit” dưới giả định nào?
+### 15.6. Assumptions behind bisect's "first bad commit"
 
-Để kết luận mạnh, cần giả định gần như:
-- Good/bad predicate xác định được trên mỗi trạng thái.
-- Môi trường test tương đương nhau.
-- Lỗi xuất hiện sau một điểm và vẫn tồn tại theo phạm vi lịch sử xét.
-- Không có nhiều lần lỗi xuất hiện rồi được sửa rồi lại tái xuất theo cách làm predicate không đơn điệu trên đường xét.
-- Commit được test có đủ dependency/schema để chạy.
+For strong conclusions, assumptions roughly require:
+- The good/bad predicate is deterministic on every tested state.
+- Test environments stay equivalent.
+- The bug entered once and persisted across the tested range.
+- No alternating fix/rebreak cycles violate monotonicity on the path.
+- Tested commits still have buildable dependencies and compatible schemas.
 
-Nếu một bug chỉ xuất hiện khi feature flag được bật vào ngày khác, bisect code có thể chỉ tìm commit đưa mã vào, **không tìm được sự kiện kích hoạt thực tế**.
+If a bug surfaced only when a feature flag turned on later, code bisect may locate the commit that added dormant code, **not the activation event**.
 
-### 15.7. Flaky tests làm bisect sai
+### 15.7. Flaky tests derail bisect
 
-Nếu test fail với xác suất 20% vì race, một lần run trên commit tốt có thể bị đánh dấu bad và khiến bisect đi sai hướng.
+If a test fails 20% of the time from a race condition, one unlucky run marks a good commit bad and sends bisect down the wrong half.
 
-Biện pháp:
-- Chạy nhiều lần theo tiêu chí ổn định đã chọn.
-- Tách phụ thuộc network/thời gian bên ngoài.
-- Dùng seeded test data và environment cố định.
-- Thu thập log khi fail.
-- Nếu chưa kết luận, dùng skip thay vì đoán good/bad.
-- Xem lại độ ổn định của test trước khi tin kết quả.
+Mitigations:
+- Repeat runs per stability criteria.
+- Isolate external network/clock dependencies.
+- Use seeded fixtures and pinned environments.
+- Capture logs on failure.
+- When inconclusive, mark `skip` rather than guessing `good`/`bad`.
+- Stabilize test reliability before trusting bisect outputs.
 
-### 15.8. Commit không build được
+### 15.8. Unbuildable commits
 
-Một commit giữa chặng có thể không build được vì dependency registry không còn, migration chưa áp dụng hoặc toolchain không phù hợp. Trong bisect, có thể đánh dấu **skip**, nhưng nhiều skip liên tiếp có thể khiến kết quả không còn duy nhất.
+An intermediate commit might fail to compile because an old registry vanished, migrations mismatch, or toolchains shifted. In bisect, mark **`skip`**, noting that long runs of skips blur the exact culprit commit.
 
-Không tự coi **build failure** của commit cũ là “đã gây bug production” nếu predicate của bạn là duplicate progress. Hai loại lỗi khác nhau.
+Never mistake an old commit's **build failure** for "the production regression" when your predicate tests duplicate progress. Those are separate failures.
 
-### 15.9. Kết quả bisect vẫn cần phân tích cơ chế
+### 15.9. Bisect results still need mechanism analysis
 
-Giả sử bisect đưa ra commit F, trong đó:
-- Một cache mới được thêm.
-- Test bắt đầu fail.
-- Nhưng cache đúng theo thiết kế nếu write path phát invalidation.
+Suppose bisect flags commit `F`, where:
+- A new cache was added.
+- Tests began failing.
+- Yet the cache works as designed when the write path emits invalidations.
 
-Root cause có thể là **thiếu hợp đồng invalidation giữa hai service** hoặc thứ tự triển khai sai. F là **bằng chứng về thay đổi làm test chuyển trạng thái**, chưa chắc là lời giải thích đầy đủ.
+The root cause may be a **missing invalidation contract between two services** or misordered deploys. `F` is **evidence of the change flipping the test**, not automatically the full explanation.
 
-### 15.10. Đồ thị commit và nhiều nhánh
+### 15.10. Commit graphs and multiple branches
 
-Với merge history, Git bisect hoạt động trên tập commit reachable và chọn những điểm thử theo đồ thị; không phải chỉ chia đôi số dòng của git log --oneline. Merge commits, revert và cherry-pick có thể làm kết quả khó hiểu.
+With merge histories, `git bisect` walks reachable commits in the DAG rather than halving `git log --oneline` line counts. Merge commits, reverts, and cherry-picks complicate interpretation.
 
-Nếu nghi lỗi xuất hiện trong **tích hợp hai nhánh** chứ không trong từng nhánh riêng, cần kiểm tra merge commit, CI của merge candidate và interaction giữa các patch.
+If a bug appears only during **branch integration**, inspect merge commits, merge-candidate CI, and patch interactions.
 
-### 15.11. Khi không nên dùng bisect ngay
+### 15.11. When not to bisect right away
 
-- Chưa biết phiên bản production đang chạy.
-- Không có reliable regression predicate.
-- Lỗi chỉ do dữ liệu production không có trong test.
-- Bug phụ thuộc ngày/giờ, mạng, load hoặc sự cố bên ngoài.
-- Lịch sử quá nông hoặc không có build environment cho commit cũ.
+- Production's running version is still unknown.
+- No reliable regression predicate exists yet.
+- The bug depends on production data absent from tests.
+- The bug hinges on dates, networks, load, or external outages.
+- History is shallow or old commits lack runnable environments.
 
-Khi ấy bước trước là **thu thập bằng chứng, tạo reproducer và tìm baseline tốt/xấu đáng tin**. Bisect là công cụ tăng tốc **sau khi có câu hỏi kiểm thử rõ**.
+First **collect evidence, build a reproducer, and verify good/bad baselines**. Bisect accelerates diagnosis **only after framing a crisp test question**.
 
-## 16. Tái hiện lỗi và bằng chứng: không đoán trước khi kiểm chứng
+## 16. Reproducing bugs and gathering evidence: test before guessing
 
-### 16.1. Symptom là quan sát, không phải nguyên nhân
+### 16.1. Symptoms are observations, not causes
 
-Ví dụ học viên phản ánh:
+Suppose a learner reports:
 
-> “Sau khi hoàn thành L10, trang tiến độ vẫn hiển thị 12/20 thay vì 13/20.”
+> "After completing L10, progress still shows 12/20 instead of 13/20."
 
-Những giả thuyết có thể:
-- Request hoàn thành không tới server.
-- DB transaction rollback.
-- Bản ghi đã lưu nhưng summary query sai.
-- Cache giữ trạng thái cũ.
-- Replica đọc chậm.
-- Front-end dùng dữ liệu cũ.
-- Logic loại trừ bài chưa được xuất bản.
-- Một thay đổi deployment chưa áp dụng ở tất cả vùng.
+Possible hypotheses:
+- Completion request never reached the server.
+- DB transaction rolled back.
+- Record persisted, yet summary query is buggy.
+- Cache serves stale state.
+- Read replica lags behind.
+- Frontend displays cached client state.
+- Logic excludes unpublished lessons.
+- Deployment rolled out unevenly across regions.
 
-**Một symptom có nhiều cơ chế khả dĩ.** Kỹ năng điều tra là thiết kế phép đo phân biệt giả thuyết, không tìm một commit có tên nghe hợp lý rồi kết luận.
+**One symptom can stem from many mechanisms.** Investigation means designing tests that distinguish hypotheses, not grabbing a plausible commit name and stopping.
 
-### 16.2. Điều kiện tái hiện tối thiểu
+### 16.2. Minimal reproduction conditions
 
-Một mô tả tốt:
-- Phiên bản API/artifact.
-- Trạng thái và schema DB đầu vào.
-- Vai trò/quyền của người học.
-- Chuỗi request với ID và thời điểm tương đối.
-- Feature flags/cấu hình.
-- Cache/replica/queue state nếu liên quan.
-- Kết quả kỳ vọng và kết quả thực.
-- Có tái hiện được bao nhiêu lần.
+A strong report records:
+- API/artifact version.
+- Input DB state and schema.
+- Learner role/permissions.
+- Request sequence with IDs and relative timings.
+- Feature flags and configuration.
+- Cache/replica/queue state if relevant.
+- Expected vs. observed outcome.
+- Reproduction frequency.
 
-Ví dụ:
+Example:
 
 ~~~text
 Given:
@@ -1510,462 +1510,462 @@ Notes:
   Retry GET after 60 seconds -> count = 13
 ~~~
 
-Đây là bằng chứng gợi ý **độ mới của đọc/cache**, nhưng chưa đủ để khẳng định cache là nguyên nhân: replica lag cũng có thể gây triệu chứng.
+This supports **read freshness/cache staleness**, yet does not distinguish caching from replica lag without further checks.
 
-### 16.3. Thay đổi một biến để phân biệt giả thuyết
+### 16.3. Vary one factor to separate hypotheses
 
-Một số phép đối chứng:
-- Đọc trực tiếp nguồn có thẩm quyền và so với API.
-- Bypass cache trong môi trường test.
-- Đọc từ leader/replica khác theo policy.
-- Kiểm tra event đã được consume.
-- Tắt feature flag trên staging.
-- So request route trước và sau deployment.
-- Đọc trạng thái DB ở thời điểm hợp lệ.
+Controlled checks:
+- Query the authoritative source directly vs. the API.
+- Bypass cache in a test environment.
+- Read from primary vs. replica per policy.
+- Verify whether the event was consumed.
+- Toggle the feature flag on staging.
+- Compare request routing before and after deployment.
+- Inspect DB state at valid checkpoints.
 
-Chú ý **không bypass kiểm tra quyền trên production** để debug; thực hiện đối chứng bằng công cụ/quyền dành cho vận hành và dữ liệu được phép.
+Remember **never bypass production authorization** to debug; investigate using proper operational tooling and permitted data.
 
-### 16.4. Regression test cho bug thật
+### 16.4. Regression tests for real bugs
 
-Một regression test tốt nên:
-1. Fail trên phiên bản có bug theo cùng điều kiện.
-2. Pass trên phiên bản đã sửa.
-3. Kiểm tra hành vi nghiệp vụ, không chỉ chi tiết nội bộ.
-4. Chạy ổn định, không lệ thuộc clock thật nếu có thể giả lập.
-5. Có tên giải thích lỗi đã từng xảy ra.
-6. Không dùng dữ liệu cá nhân thật.
-7. Bao gồm concurrency/timing nếu nguyên nhân là race.
+A good regression test should:
+1. Fail on the buggy version under identical conditions.
+2. Pass on the fixed version.
+3. Verify business behavior rather than internal implementation quirks.
+4. Run deterministically, mocking live clocks where feasible.
+5. Carry a name explaining the past failure.
+6. Avoid real personal data.
+7. Exercise concurrency/timing if caused by a race.
 
-Mục tiêu của regression test là **ngăn lớp lỗi quay lại**, không chỉ tái tạo một input cụ thể rồi xóa test sau khi sửa.
+Regression tests exist to **prevent the entire defect class from returning**, not just check one sample and get deleted afterward.
 
-### 16.5. Trạng thái DB phải được kiểm soát
+### 16.5. DB state must be controlled
 
-Nếu test dùng cùng database có dữ liệu của run trước, kết quả có thể khác nhau. Có thể dùng transaction rollback trong test, database/container cô lập hoặc fixtures/migrations tái lập.
+Tests sharing a dirty DB from prior runs yield erratic outcomes. Use per-test transaction rollbacks, isolated DB containers, or reproducible fixtures and migrations.
 
-Dữ liệu đầu vào phải được version hóa khi thích hợp; **chỉ checkout commit cũ không tái tạo DB production cùng thời điểm**.
+Version input fixtures where appropriate; **checking out an old Git commit never restores production's DB state from that day**.
 
-### 16.6. Reproducibility và determinism
+### 16.6. Reproducibility and determinism
 
-Một chương trình có thể có các nguồn không xác định:
+Sources of non-determinism include:
 - Randomness.
 - Timezone/clock.
 - Thread scheduling.
-- Network timeout.
-- Hash iteration order của runtime hoặc bản version.
+- Network timeouts.
+- Runtime hash iteration order.
 - External API responses.
-- CPU architecture/floating-point behavior.
-- DB query plan và dữ liệu.
+- CPU architecture / floating-point behavior.
+- DB query plans and data state.
 
-Khi tìm bug:
-- Dùng seeded randomness.
-- Mock time khi hợp lý.
-- Giảm phụ thuộc external service.
-- Ghi version/feature flag.
-- Lưu request IDs và trace IDs.
-- Chạy nhiều lần khi nghi flaky race.
+When debugging:
+- Seed randomness.
+- Inject/mock clocks where appropriate.
+- Minimize live external dependencies.
+- Record versions and feature flags.
+- Capture request and trace IDs.
+- Loop tests when suspecting flaky races.
 
-**Tái lập môi trường là một phần của lập luận nhân quả**, không chỉ là tiện ích test.
+**Environment reproducibility is part of causal reasoning**, not just a testing convenience.
 
-## 17. Dòng thời gian triển khai và sự cố
+## 17. Deployment and incident timelines
 
-### 17.1. Commit time không phải deploy time
+### 17.1. Commit time is not deploy time
 
-Một timeline minh họa:
+Illustrative timeline:
 
 ~~~text
-08:00  Commit F được merge vào main
-08:20  CI build image digest D1
-09:10  Staging chạy image D1
-10:00  DB migration M12 applied ở production
-10:15  Production rollout 20% image D1
-10:18  Lỗi tiến độ xuất hiện ở một phần user
-10:25  Rollout dừng
-10:30  Feature flag cache_v2 tắt
-10:33  Tỷ lệ lỗi giảm
+08:00  Commit F merges into main
+08:20  CI builds image digest D1
+09:10  Staging runs image D1
+10:00  DB migration M12 applied in production
+10:15  Production canary rolls out 20% image D1
+10:18  Progress errors appear for some users
+10:25  Rollout halted
+10:30  Feature flag cache_v2 turned off
+10:33  Error rate drops
 ~~~
 
-Nếu nhìn mỗi commit time 08:00 sẽ bỏ qua sự kiện migration, canary và feature flag. Một sự cố có thể do **tương tác nhiều thay đổi triển khai khác thời điểm**.
+Looking only at commit time 08:00 misses the migration, canary, and feature flag. Incidents often stem from **multiple changes deployed at different moments interacting**.
 
-### 17.2. Những nguồn dữ liệu cần liên kết
+### 17.2. Data sources to correlate
 
-| Nguồn | Câu hỏi |
+| Source | Question |
 | --- | --- |
-| Git commits/tags | Nội dung source khác ở đâu? |
-| PR/ADR/issue | Tại sao và ai đã review thay đổi? |
-| CI build record | Từ commit nào, toolchain/dependency nào? |
-| Registry artifact digest | Artifact thực được deploy là gì? |
-| Deployment events | Khi nào, ở môi trường/pod/region nào? |
-| Feature flag audit | Logic nào được bật cho cohort nào? |
-| Migration history | Schema/data đã biến đổi thế nào? |
-| Application logs/traces | Request đi qua code path nào? |
-| Metrics | Bất thường bắt đầu ở đâu/với tỷ lệ nào? |
-| DB/queue/cache metrics | Replica lag, backlog, lock, cache misses? |
-| Incident ticket | Giả thuyết, hành động và quyết định đã ghi? |
+| Git commits/tags | Where did source code change? |
+| PR/ADR/issues | Why was it changed and who reviewed it? |
+| CI build records | Built from which commit, toolchain, dependencies? |
+| Registry artifact digests | Which exact artifact was deployed? |
+| Deployment events | When, where (env/pod/region)? |
+| Feature flag audits | Which logic turned on for which cohort? |
+| Migration history | How did schemas and data change? |
+| App logs/traces | Which code paths did requests traverse? |
+| Metrics | Where and at what rate did anomalies start? |
+| DB/queue/cache metrics | Replica lag, backlogs, locks, cache misses? |
+| Incident tickets | Recorded hypotheses, actions, and decisions? |
 
-Không dùng một nguồn đơn lẻ để tái dựng toàn bộ sự cố.
+Never reconstruct an entire incident from one source alone.
 
-### 17.3. Correlation khác causation
+### 17.3. Correlation is not causation
 
-Lỗi bắt đầu lúc bản cập nhật D1 được deploy. Điều đó tạo **tương quan thời gian**, chưa chứng minh D1 gây lỗi.
+Errors began when `D1` deployed. That shows **temporal correlation**, not proof `D1` caused the bug.
 
-Có thể có sự kiện đồng thời:
-- Tăng traffic do chiến dịch.
-- External API bị chậm.
-- Cache cluster thay cấu hình.
-- Một migration độc lập chạy đúng lúc.
-- Release D1 chỉ kích hoạt latent bug cũ.
-- Kết quả quan sát bị trễ do dashboard.
+Concurrent factors might include:
+- Traffic spikes from a campaign.
+- Slowed external APIs.
+- Cache cluster config changes.
+- An independent migration running simultaneously.
+- `D1` merely exposing a latent older bug.
+- Delayed dashboard reporting.
 
-Cần phép thử phân biệt: rollback D1 có làm hết lỗi không, chỉ cohort chạy D1 bị lỗi hay không, test trên D1 với dữ liệu tương ứng có fail không, và cơ chế nào giải thích kết quả.
+Run discriminating tests: does rolling back `D1` clear errors, do only `D1` cohorts fail, does `D1` fail under matching test data, and what mechanism explains the outcome?
 
-### 17.4. Giữ audit trail
+### 17.4. Maintaining an audit trail
 
-Một incident timeline nên ghi:
-- Thời gian theo timezone thống nhất và độ tin cậy timestamp.
-- Người/hệ thực hiện thao tác.
-- Những thay đổi môi trường.
-- Bằng chứng/metric.
-- Ảnh hưởng tới user.
-- Quyết định mitigation.
-- Kết quả đo sau mỗi thay đổi.
+Incident timelines should log:
+- Timestamps in a unified timezone with clock reliability noted.
+- Who or what system acted.
+- Environment changes.
+- Evidence and metrics.
+- User impact.
+- Mitigation decisions.
+- Measurements after each action.
 
-Không đưa password/token hoặc thông tin riêng tư không cần thiết vào incident ticket. Giữ **request IDs và mã artifact** thường có ích hơn chép raw payload nhạy cảm.
+Keep passwords, tokens, and unnecessary private info out of incident tickets. **Request IDs and artifact digests** aid debugging far more than pasting sensitive raw payloads.
 
-### 17.5. Cùng source commit có thể có nhiều artifact
+### 17.5. One source commit can yield multiple artifacts
 
-Nếu build không reproducible hoặc dependency không được khóa, hai bản build từ commit C có thể khác nhau. Ngay cả build reproducible, config khi chạy vẫn có thể khác.
+If builds are non-reproducible or dependencies unpinned, two builds of commit `C` differ. Even identical artifacts behave differently under differing runtime configs.
 
-Vì vậy deployment record nên lưu:
+Deployment records should therefore save:
 - Source repository + full commit ID.
-- Build run identifier.
-- Artifact immutable digest.
-- Runtime/config/flag version theo policy.
-- Migration/schema version liên quan.
+- Build run ID.
+- Immutable artifact digest.
+- Runtime/config/flag versions per policy.
+- Relevant migration/schema versions.
 
-“Đã deploy commit C” là mô tả chưa đủ nếu không biết **binary/container nào và môi trường nào**.
+"Deployed commit `C`" is incomplete without knowing **which binary/container and environment**.
 
-### 17.6. Canary và so sánh hai nhóm
+### 17.6. Canaries and cohort comparisons
 
-Canary rollout đưa artifact mới tới một phần traffic. Nếu chỉ cohort canary có lỗi, đó là bằng chứng mạnh rằng **tập thay đổi giữa hai cohort** liên quan. Nhưng vẫn cần xét:
-- Cohort có đặc tính user khác nhau không?
-- Cache/DB shard có khác không?
-- Routing/region có khác không?
-- Feature flags có thật giống nhau không?
+Canaries route new artifacts to a subset of traffic. If only the canary cohort errors, that strongly implicates **the delta between cohorts**. Still verify:
+- Do cohorts differ in user characteristics?
+- Differing cache or DB shards?
+- Differing routing or regions?
+- Identical feature flags?
 
-Canary là một thí nghiệm vận hành hữu ích, nhưng không tự là randomized controlled experiment được thiết kế chặt chẽ trong mọi tổ chức.
+Canaries are practical operational experiments, not strictly randomized controlled trials in every setup.
 
-### 17.7. Rollback và quan sát lại
+### 17.7. Rollbacks and re-verification
 
-Nếu tắt flag hoặc rollback artifact làm tỷ lệ lỗi giảm, đó là một tín hiệu mạnh giúp khoanh phạm vi. Nhưng:
-- Có thể lỗi cũng tự hết do cache TTL.
-- Dữ liệu đã ghi sai có thể vẫn cần sửa.
-- Rollback binary cũ có thể không tương thích schema mới.
-- Hàng đợi công việc có thể đang chứa message theo version mới.
+If flipping a flag or rolling back an artifact drops error rates, you gain a strong narrowing signal. Yet:
+- Errors might also have faded as cache TTLs expired.
+- Corrupted data already written may still need repair.
+- Rolling back binaries may clash with newer schemas.
+- Queues may hold messages formatted for newer versions.
 
-Cần **xác minh hồi phục bằng metric và invariant**, không chỉ thấy deployment công cụ báo thành công.
+**Confirm recovery via metrics and invariants**, not merely a green deploy banner.
 
-### 17.8. Sự cố không chỉ là code bug
+### 17.8. Incidents are not always code bugs
 
-Một hệ thống học tập có thể bị:
-- Sự cố DNS/network.
-- Hết disk/inode.
-- Hết connection pool.
-- Certificate hết hạn.
-- Queue chậm.
-- Read replica trễ.
-- DB index/plan thay đổi do dữ liệu tăng.
-- Config secret rotation sai.
-- Quota storage hoặc API limit.
+A learning platform can suffer from:
+- DNS/network outages.
+- Disk/inode exhaustion.
+- Exhausted connection pools.
+- Expired certificates.
+- Slow queues.
+- Read-replica lag.
+- Query plan shifts as data grows.
+- Botched secret rotation.
+- Storage or API rate quotas.
 
-Git log vẫn hữu ích nếu thay đổi config/IaC có trong source, nhưng nguyên nhân thực có thể nằm **ngoài Git**. Đừng ép mọi sự cố có một commit gây lỗi.
+Git logs help when config/IaC lives in source control, yet actual causes may reside **outside Git**. Never force every incident onto a culprit commit.
 
-## 18. Truy nguyên nguyên nhân gốc: từ giả thuyết tới cơ chế kiểm chứng
+## 18. Root-cause analysis: from hypotheses to verified mechanisms
 
-### 18.1. Phân biệt trigger, direct cause và systemic cause
+### 18.1. Triggers, direct causes, and systemic causes
 
-Một cách phân tích:
-- **Trigger:** Điều kiện làm lỗi bắt đầu xuất hiện, ví dụ bật cache_v2.
-- **Direct mechanism:** Read path trả summary cũ vì cache key không chứa version và invalidation đến muộn.
-- **Contributing factors:** Thiếu test read-after-write, replica lag không được giám sát, thiếu rollout guardrail.
-- **Systemic cause:** Quy trình thay đổi API/cache chưa yêu cầu contract consistency và integration test tương ứng.
+A layered breakdown:
+- **Trigger:** what initiated the failure—e.g., enabling `cache_v2`.
+- **Direct mechanism:** read path returns stale summaries because cache keys lack versions and invalidation arrives late.
+- **Contributing factors:** missing read-after-write tests, unmonitored replica lag, absent rollout guardrails.
+- **Systemic cause:** API/cache change workflow lacks consistency contract and integration test gates.
 
-Không phải incident nào cũng có đúng một “root” duy nhất. Thường có **mạng lưới điều kiện góp phần**, và hành động phòng ngừa cần giải quyết nhiều lớp.
+Few incidents have a single isolated "root." Most stem from a **web of contributing conditions** requiring multi-layered prevention.
 
-### 18.2. Phương pháp hỏi “vì sao?” có kiểm chứng
+### 18.2. Verifiable "why?" chains
 
-Ví dụ:
-1. Vì sao tiến độ hiện cũ? → API lấy value cache cũ.
-2. Vì sao cache cũ còn tồn tại? → Invalidation event chưa tới worker.
-3. Vì sao event chưa tới? → Queue backlog tăng do consumer lỗi.
-4. Vì sao consumer lỗi? → Schema event mới không tương thích.
-5. Vì sao không phát hiện? → Thiếu contract test giữa producer/consumer và cảnh báo lag.
+Example:
+1. Why did progress show stale counts? → API read stale cache values.
+2. Why was stale cache still present? → Invalidation event had not reached the worker.
+3. Why had the event not arrived? → Queue backlog spiked as consumers errored.
+4. Why did consumers error? → New event schema was incompatible.
+5. Why wasn't it caught? → Missing producer/consumer contract tests and lag alerts.
 
-Đây là một **chuỗi giả thuyết cần bằng chứng**, không phải chỉ kể một câu chuyện nghe hợp lý. Mỗi bước nên có log, test, phiên bản schema hoặc metric tương ứng.
+This is an **evidence-backed causal chain**, not storytelling. Anchor every link in logs, tests, schema versions, or metrics.
 
-### 18.3. Bằng chứng mạnh và yếu
+### 18.3. Strong vs. weak evidence
 
-Bằng chứng yếu:
-- “Có vẻ lỗi do commit gần nhất.”
-- “Người viết module này chắc đã làm sai.”
-- “Sau khi restart thì chạy, vậy do RAM.”
-- “Tôi không tái hiện được nên chắc không còn.”
+Weak evidence:
+- "Looks like the latest commit did it."
+- "Whoever wrote this module probably messed up."
+- "Restarting fixed it, so it was RAM."
+- "I couldn't repro it, so it's gone."
 
-Bằng chứng mạnh hơn:
-- Test nhỏ tái hiện lỗi trên artifact D1 và pass trên D0.
-- Traces cho thấy cùng request đọc từ một replica lag.
-- Patch code xác định đường thiếu invalidation.
-- Replay event trước/sau schema migration thể hiện consumer fail.
-- Một mitigation thay đúng điều kiện làm lỗi biến mất theo nhiều lần kiểm tra.
+Stronger evidence:
+- Minimal test failing on artifact `D1` and passing on `D0`.
+- Traces showing the request hitting a lagging replica.
+- Code patch pinpointing missing invalidation.
+- Replaying events pre/post migration demonstrating consumer errors.
+- Controlled mitigation removing the bug consistently across repeated trials.
 
-### 18.4. Root cause không đồng nghĩa “tìm người gây lỗi”
+### 18.4. Root cause does not mean "find someone to blame"
 
-Truy nguyên dựa trên bằng chứng nhằm **giảm khả năng tái diễn**, không phải xác định một cá nhân để đổ lỗi. Một developer có thể viết code theo requirement đúng tại thời điểm đó; environment hoặc contract về sau đổi làm giả định không còn đúng.
+Evidence-based investigation aims to **prevent recurrence**, not single out someone to fault. A developer may write code matching requirements at the time; later environmental or contract shifts break old assumptions.
 
-Một postmortem có ích ghi:
-- Tác động.
-- Dòng thời gian.
-- Cơ chế kỹ thuật.
-- Những yếu tố góp phần.
-- Điều đã hoạt động tốt và điều chưa.
-- Action items có owner và tiêu chí hoàn tất.
-- Những gì còn chưa chắc chắn.
+A helpful postmortem records:
+- Impact.
+- Timeline.
+- Technical mechanism.
+- Contributing factors.
+- What went well and what didn't.
+- Action items with owners and completion criteria.
+- Remaining uncertainties.
 
-### 18.5. Từ root cause tới phòng ngừa
+### 18.5. From root cause to prevention
 
-Nếu bug do missing cache invalidation, một kế hoạch hợp lý có thể bao gồm:
-- Sửa read/write contract.
-- Test read-your-writes/concurrent retries.
-- Bổ sung version token cho summary.
-- Giám sát projection/cache lag.
-- Canary/rollback trigger.
-- Tài liệu hóa consistency SLO.
-- Đối soát dữ liệu đã bị ảnh hưởng.
+If missing cache invalidation caused the bug, a sound plan might add:
+- Fix read/write contracts.
+- Add read-your-writes and concurrent-retry tests.
+- Add summary version tokens.
+- Monitor projection/cache lag.
+- Set canary/rollback triggers.
+- Document consistency SLOs.
+- Reconcile affected data.
 
-Chỉ sửa một dòng và đóng incident mà **không cập nhật cơ chế phát hiện** có thể khiến lỗi lặp trong một service khác.
+Fixing one line and closing the ticket **without upgrading detection** invites the same bug class in another service.
 
-### 18.6. Root cause và unknowns
+### 18.6. Root causes and unknowns
 
-Nếu không đủ dữ liệu do log retention, thiếu artifact, build không tái lập hoặc cache đã hết hạn, hãy ghi rõ **điều chưa thể chứng minh**. Không nên biến giả thuyết khả dĩ nhất thành sự thật chắc chắn.
+When logs expired, artifacts vanished, builds are unreproducible, or caches evicted evidence, state **what could not be proven**. Never upgrade the likeliest guess to established fact.
 
-Có thể có kết luận ở các mức:
-- Confirmed: test/bằng chứng xác nhận trực tiếp.
-- Strongly supported: nhiều nguồn độc lập phù hợp.
-- Plausible: hợp lý nhưng thiếu xác minh.
-- Ruled out: có đối chứng phù hợp loại trừ.
+Classify confidence explicitly:
+- `Confirmed`: directly verified by tests/evidence.
+- `Strongly supported`: multiple independent sources align.
+- `Plausible`: reasonable yet unverified.
+- `Ruled out`: eliminated by controlled tests.
 
-Độ chắc chắn là một phần chất lượng báo cáo kỹ thuật.
+Calibrated certainty elevates engineering report quality.
 
-### 18.7. Những câu hỏi trước khi tuyên bố nguyên nhân
+### 18.7. Questions before declaring a cause
 
-1. Phiên bản lỗi thực sự là artifact nào?
-2. Đã tái hiện bug trên môi trường kiểm soát chưa?
-3. Có một baseline tốt đáng tin không?
-4. Có thay đổi dữ liệu/config/traffic cùng lúc không?
-5. Điều gì sẽ quan sát khác nếu giả thuyết của tôi sai?
-6. Bằng chứng có nhất quán ở các replica/region không?
-7. Một bản vá có giải quyết cơ chế hay chỉ che symptom?
-8. Có test và monitoring để phát hiện tái diễn không?
+1. Which exact artifact version failed?
+2. Was the bug reproduced in a controlled environment?
+3. Is there a verified good baseline?
+4. Did data, configs, or traffic shift simultaneously?
+5. What would look different if my hypothesis were false?
+6. Is evidence consistent across replicas/regions?
+7. Does the fix address the mechanism or merely mask symptoms?
+8. Are tests and monitors in place to catch recurrence?
 
-**Tư duy phản chứng** — tìm điều kiện làm giả thuyết thất bại — thường hữu ích hơn chỉ tìm chứng cứ ủng hộ ý tưởng ban đầu.
+**Falsification thinking**—seeking observations that would disprove your theory—outperforms hunting solely for confirming clues.
 
-## 19. Phục hồi thay đổi: restore, revert, reset, reflog và rollback
+## 19. Recovering changes: restore, revert, reset, reflog, and rollback
 
-### 19.1. Trước mọi thao tác khôi phục
+### 19.1. Before running any recovery command
 
-Hãy trả lời:
-- Thay đổi ở working tree, index hay đã commit?
-- Commit đã được push/merge hoặc người khác dựa vào chưa?
-- Cần hủy **nội dung code**, hủy **một commit cụ thể** hay hủy **deployment**?
-- Có dữ liệu quan trọng chưa commit hoặc file untracked không?
-- Có migration/ghi dữ liệu production đã diễn ra không?
+Ask:
+- Are changes in the working tree, index, or already committed?
+- Was the commit pushed, merged, or depended on by teammates?
+- Do we need to undo **file edits**, undo **a specific commit**, or undo **a deployment**?
+- Are there valuable uncommitted changes or untracked files?
+- Have production DB migrations or data writes occurred?
 
-Đây là các câu hỏi khác nhau; **không có một lệnh reset dùng đúng cho mọi trường hợp**.
+These are distinct questions; **no single reset command fits every situation**.
 
-### 19.2. restore: khôi phục nội dung file có chọn lọc
+### 19.2. `restore`: selectively restoring file contents
 
-Ví dụ:
+Example:
 
 ~~~bash
 git restore -- src/progress.py
 ~~~
 
-Trong cách dùng mặc định thường gặp, nó khôi phục nội dung file trong working tree từ index, **làm mất những sửa đổi chưa stage ở file ấy**. Do đó chỉ chạy khi thật sự muốn bỏ phần thay đổi đó.
+In default usage, this restores the working-tree file from the index, **discarding unstaged edits in that file**. Run only when you genuinely intend to drop those changes.
 
-Để lấy nội dung từ một commit xác định, cần dùng --source và có thể chỉ định --staged/--worktree theo nhu cầu. Không nên đoán default cho một đường khôi phục có giá trị.
+To pull content from a specific commit, specify `--source` and explicitly choose `--staged`/`--worktree` as needed. Never guess defaults during high-stakes recovery.
 
-### 19.3. Unstage khác discard
+### 19.3. Unstaging differs from discarding
 
-Một trường hợp file đã stage nhưng muốn đưa khỏi index, giữ nội dung ở working tree:
+To remove a staged file from the index while preserving working-tree edits:
 
 ~~~bash
 git restore --staged -- src/progress.py
 ~~~
 
-Thường dùng để **bỏ stage** mà không xóa nội dung đang làm việc. Nó không giống git restore không có --staged. Cần đọc status/diff ngay sau khi thao tác để chắc chắn.
+Used to **unstage** safely without losing edits. It differs sharply from `git restore` without `--staged`. Inspect `status`/`diff` immediately afterward to verify.
 
-### 19.4. revert: hủy hiệu ứng bằng commit mới
+### 19.4. `revert`: canceling effects via a new commit
 
 ~~~bash
 git revert <commit-id>
 ~~~
 
-Revert tạo một thay đổi mới nhằm **đảo ngược patch của commit được chọn** so với trạng thái lịch sử đang áp dụng. Nó giúp giữ audit trail trên branch đã chia sẻ, không xóa commit gốc khỏi lịch sử.
+Revert creates a new commit **inverting the target commit's patch** relative to current history. It preserves audit trails on shared branches without erasing prior commits.
 
-Tuy nhiên revert có thể:
-- Gặp conflict nếu code sau đó đã thay đổi.
-- Không đảo được side effects ở database hay hệ ngoài.
-- Cần xử lý đặc biệt với merge commit (chọn mainline parent theo quy tắc).
-- Làm ảnh hưởng logic đã dựa trên patch cũ.
+Caveats:
+- Conflicts arise if later commits modified the same lines.
+- Does not undo DB or external side effects.
+- Merge commits require specifying mainline parent rules.
+- Subsequent code depending on the reverted patch may break.
 
-**Revert không tự tương đương rollback toàn hệ thống.**
+**`git revert` is not equivalent to a full-system rollback.**
 
-### 19.5. reset: thay đổi ref HEAD và có thể index/working tree
+### 19.5. `reset`: moving `HEAD`/branch refs and optionally index/working tree
 
-Các chế độ thường gặp:
+Common modes:
 
-| Lệnh khái niệm | Branch/HEAD | Index | Working tree |
+| Conceptual command | Branch/`HEAD` | Index | Working tree |
 | --- | --- | --- | --- |
-| reset --soft TARGET | Di chuyển ref tới target | Giữ nguyên theo trạng thái trước | Giữ nguyên |
-| reset --mixed TARGET | Di chuyển ref tới target | Cập nhật theo target | Giữ nguyên |
-| reset --hard TARGET | Di chuyển ref tới target | Cập nhật theo target | Cập nhật theo target, có thể mất thay đổi |
+| `reset --soft TARGET` | Moves ref to target | Kept as before | Kept untouched |
+| `reset --mixed TARGET` | Moves ref to target | Updated to target | Kept untouched |
+| `reset --hard TARGET` | Moves ref to target | Updated to target | Overwritten to target; can lose edits |
 
-Bảng là cách hiểu phổ biến cho reset ở branch bình thường; còn có các chế độ/đường dùng khác. **reset --hard có thể làm mất thay đổi được theo dõi chưa commit**, nên tuyệt đối không dùng để “dọn trạng thái” khi chưa xem status và chưa bảo vệ công việc.
+This summarizes typical usage on regular branches; other forms exist. **`reset --hard` can destroy uncommitted tracked edits**, so never run it blindly to "tidy up" without checking `status` and backing up work.
 
-### 19.6. Revert hay reset với shared history?
+### 19.6. Revert or reset on shared history?
 
-- Với commit đã merge trên main và được nhiều người dùng, **revert** thường là lựa chọn an toàn hơn vì không rewrite các commit đã chia sẻ.
-- Với commit local chưa push và có mục đích sửa cách chia history, reset/rebase/amend có thể phù hợp khi hiểu tác dụng.
-- Với branch release, cần tuân thủ quy trình hotfix và tagging.
+- For commits already merged to `main` and fetched by others, **revert** is usually safer because it avoids rewriting shared history.
+- For unpushed local commits being tidied up, `reset`/`rebase`/`amend` may fit once effects are clear.
+- For release branches, follow hotfix and tagging policies.
 
-Không dùng force push để xóa dấu vết bug khỏi lịch sử chính chỉ vì muốn log “đẹp”. Audit trail rất hữu ích cho incident response.
+Never force-push to scrub bug evidence from main history just to make logs "pretty." Audit trails are vital for incident response.
 
-### 19.7. Reflog: lịch sử thay đổi refs cục bộ
+### 19.7. Reflog: local history of ref movements
 
-Git reflog thường ghi những lần cập nhật HEAD/branch refs trong repository local, ví dụ:
-- Commit.
-- Checkout/switch.
-- Reset.
-- Rebase.
-- Một số thao tác di chuyển ref.
+Git reflog tracks local updates to `HEAD` and branch refs, such as:
+- Commits.
+- Checkouts/switches.
+- Resets.
+- Rebases.
+- Other ref moves.
 
-Có thể xem:
+View it with:
 
 ~~~bash
 git reflog
 ~~~
 
-Nếu vô tình reset khỏi một commit còn tồn tại, reflog có thể giúp tìm ID cũ để tạo branch khôi phục. Nhưng:
-- Reflog là **local**, không tự được push/share.
-- Entries có thể hết hạn theo cấu hình.
-- Garbage collection có thể dọn objects không còn reachable.
-- Không bảo đảm cứu được mọi file chưa commit hoặc dữ liệu ngoài repository.
+After accidentally resetting past a local commit, reflog often reveals the old ID so you can create a recovery branch. Limitations:
+- Reflog is strictly **local**, never pushed or shared.
+- Entries expire per retention config.
+- Garbage collection eventually prunes unreachable objects.
+- Never rescues uncommitted edits or non-repo data reliably.
 
-**Reflog là khả năng cứu hộ có giới hạn, không là backup bền vững.**
+**Reflog is a bounded safety net, not durable backup.**
 
-### 19.8. Stash: lưu thay đổi tạm, không thay cho commit rõ ràng
+### 19.8. Stash: temporary storage, not clear commit discipline
 
 ~~~bash
 git stash push -m "WIP before checking release"
 git stash list
 ~~~
 
-Stash có thể giúp cất tạm trạng thái working tree/index theo tùy chọn, nhưng cần biết:
-- Untracked/ignored files không mặc định được xử lý giống tracked files.
-- Apply/pop có thể conflict.
-- Có nguy cơ quên stash hoặc mất ref khi dọn.
-- Không phải nơi quản lý công việc lâu dài có review/audit.
+Stashes temporarily set aside working-tree/index state per flags, yet:
+- Untracked/ignored files are skipped by default.
+- Applying/popping can conflict.
+- Stashes are easy to forget or lose on cleanup.
+- Lack review/audit suitability for real work.
 
-Nếu một thay đổi quan trọng, tạo **commit WIP trên branch an toàn** hoặc backup có kiểm soát có thể dễ truy nguyên hơn.
+For important changes, **WIP commits on safe branches** or controlled backups trace far better.
 
-### 19.9. Rollback ứng dụng cần nhiều lớp
+### 19.9. Application rollbacks span multiple layers
 
-Giả sử deploy v2.4.1 gặp lỗi:
-- Đổi image về v2.4.0 có thể trả lại code cũ.
-- DB migration mới có thể không tương thích với binary cũ.
-- Dữ liệu đã ghi theo schema mới có thể cần xử lý.
-- Queue messages đã tạo có thể khác format.
-- Cache/search projection có thể giữ state từ version mới.
-- Feature flags và secrets vẫn ở trạng thái mới.
+Suppose `v2.4.1` breaks:
+- Switching images back to `v2.4.0` restores old code.
+- New DB migrations may be incompatible with old binaries.
+- Rows written under the new schema may need handling.
+- Queue messages in flight may carry new formats.
+- Caches/projections may hold new-version state.
+- Feature flags and secrets remain in newer states.
 
-Vì vậy “git revert + deploy” không phải một rollback plan đầy đủ. Cần **compatibility, migration, data recovery và verification**.
+Thus "`git revert` + deploy" is not a complete rollback plan. Address **compatibility, migrations, data recovery, and verification**.
 
-### 19.10. Expand–migrate–contract cho schema
+### 19.10. Expand–migrate–contract for schemas
 
-Một chiến lược để giảm rủi ro:
-1. **Expand:** Thêm schema mới nhưng vẫn giữ tương thích với client/version cũ.
-2. **Migrate:** Backfill và chuyển dần read/write logic.
-3. **Verify:** Kiểm tra dữ liệu/metrics, bảo đảm consumer đã sẵn sàng.
-4. **Contract:** Loại bỏ schema cũ khi chắc chắn không còn cần.
+Risk-reducing sequence:
+1. **Expand:** add new schema structures while keeping compatibility with older clients/builds.
+2. **Migrate:** backfill and gradually switch read/write logic.
+3. **Verify:** check data and metrics, ensuring consumers are ready.
+4. **Contract:** drop legacy schema once confirmed unneeded.
 
-Điều này giúp binary cũ/mới có thể cùng hoạt động trong một khoảng rollout, giảm tình huống muốn rollback nhưng DB đã không tương thích.
+This lets old and new binaries coexist safely during rollouts, avoiding traps where DB state blocks rolling back.
 
-### 19.11. Roll-forward đôi khi an toàn hơn rollback
+### 19.11. Roll-forward is sometimes safer than rollback
 
-Khi đã có dữ liệu production theo schema mới, quay binary cũ có thể nguy hiểm. Một hotfix (roll-forward) có thể phù hợp hơn nếu:
-- Có thể cô lập nguyên nhân nhanh.
-- Có test/mitigation cụ thể.
-- Schema mới đang được consumer dùng.
-- Rollback sẽ làm mất hoặc hiểu sai dữ liệu.
+Once production holds data written under a new schema, reverting to older binaries can corrupt or misread records. A hotfix (roll-forward) may be safer when:
+- Root cause is isolated quickly.
+- Targeted tests/mitigations exist.
+- Consumers already depend on the new schema.
+- Rollback risks data loss or misinterpretation.
 
-Không có quy tắc “rollback luôn đúng”; quyết định dựa trên **tính tương thích và rủi ro mất dữ liệu**.
+There is no rule that "rollback is always right"; decide based on **compatibility and data-loss risk**.
 
-## 20. Tag, release, SemVer và quản lý tương thích
+## 20. Tags, releases, SemVer, and compatibility management
 
-### 20.1. Tag đánh dấu mốc lịch sử
+### 20.1. Tags mark historical milestones
 
 ~~~bash
 git tag -a v2.4.1 -m "Release 2.4.1"
 git show v2.4.1
 ~~~
 
-Một annotated tag thường có message/metadata và tham chiếu tới object được tag. Tag giúp team nói rõ **mốc source** của release, nhưng không thay artifact digest và build record.
+Annotated tags store messages, metadata, and target object links. Tags clarify **source milestones** for releases without replacing artifact digests or build records.
 
-### 20.2. Release khác commit và tag
+### 20.2. Releases differ from commits and tags
 
-Một release thường gồm:
+A release typically encompasses:
 - Source commit/tag.
 - Binary/container artifact.
-- Version dependencies/toolchain.
+- Dependency/toolchain versions.
 - Notes: features, fixes, breaking changes.
-- Migration và deployment guidance.
+- Migration and deployment instructions.
 - Compatibility matrix.
-- Known issues/rollback guidance.
+- Known issues and rollback guidance.
 
-Không phải mọi dự án đều tạo binary; nhưng ý tưởng release là **một bản có mục tiêu phân phối/sử dụng** với hợp đồng rõ, không chỉ một ref Git.
+Not every project ships binaries, yet a release represents **a distributable target version** with explicit contracts—not merely a Git ref.
 
-### 20.3. Semantic Versioning ở mức nhập môn
+### 20.3. Introductory Semantic Versioning
 
-**Semantic Versioning (SemVer)** thường dùng dạng:
+**Semantic Versioning (SemVer)** uses:
 
 \[
 MAJOR.MINOR.PATCH
 \]
 
-đối với những hệ định nghĩa một **public API** và tuân thủ quy tắc:
-- **MAJOR:** Thay đổi không tương thích ngược với public API.
-- **MINOR:** Thêm chức năng tương thích ngược với public API.
-- **PATCH:** Sửa lỗi tương thích ngược với public API.
+for systems declaring a **public API** and honoring:
+- **MAJOR:** backward-incompatible public API changes.
+- **MINOR:** backward-compatible new public API functionality.
+- **PATCH:** backward-compatible bug fixes.
 
-Ví dụ: 2.4.1 là major=2, minor=4, patch=1. Đây là ý nghĩa theo chuẩn SemVer, **không phải mọi sản phẩm dùng ba con số đều tự tuân thủ SemVer**.
+For `2.4.1`: `major=2`, `minor=4`, `patch=1`. This reflects SemVer's standard meaning—**not every three-number version string follows SemVer strictly**.
 
-### 20.4. Thế nào là public API?
+### 20.4. What belongs to the public API?
 
-Không chỉ REST endpoints:
-- Library exported functions/types.
-- CLI arguments/output.
+Beyond REST endpoints:
+- Exported library functions/types.
+- CLI flags and outputs.
 - Event schemas.
-- Database contracts nếu consumer phụ thuộc.
+- Database contracts if external consumers query directly.
 - Configuration keys.
-- Behavior được tài liệu hóa.
-- Protocol hoặc file format.
+- Documented behavior.
+- Protocols or file formats.
 
-Nếu thay đổi một behavior mà consumer đang dựa vào, cần xác định nó có thuộc **hợp đồng public** được công bố hay không. Đặt nhãn patch cho thay đổi breaking chỉ vì ít dòng code là không đúng SemVer.
+When changing behavior consumers rely on, verify whether it belongs to the **published public contract**. Labeling a breaking change as `patch` merely because the diff was small violates SemVer.
 
-### 20.5. Major version 0 và prerelease
+### 20.5. Major version `0` and prereleases
 
-Theo SemVer, **0.y.z** dùng trong giai đoạn phát triển ban đầu, public API chưa được coi là ổn định theo quy ước của chuẩn.
+Under SemVer, **`0.y.z`** marks initial development where public APIs are not yet considered stable.
 
-Prerelease identifiers có thể gắn sau dấu gạch ngang, ví dụ:
+Prerelease identifiers append after a hyphen, e.g.:
 
 ~~~text
 2.5.0-alpha.1
@@ -1973,24 +1973,24 @@ Prerelease identifiers có thể gắn sau dấu gạch ngang, ví dụ:
 2.5.0
 ~~~
 
-SemVer định nghĩa quy tắc thứ tự ưu tiên cho prerelease. Không suy chỉ từ timestamp/tag name rằng hai release build thực tế có cùng semantics nếu không có quy trình.
+SemVer defines precedence ordering for prereleases. Never assume from tags or timestamps alone that two release builds share identical semantics without checking build provenance.
 
-### 20.6. SemVer và migration DB
+### 20.6. SemVer and DB migrations
 
-Một API version có thể từ 2.4.0 lên 2.4.1 nhưng schema DB cũng cần migration. Một migration tăng thêm column có thể backward-compatible, nhưng loại bỏ column ngay có thể phá binary cũ dù version sản phẩm được gắn patch.
+An API may bump from `2.4.0` to `2.4.1` while also running DB migrations. Adding a column can stay backward-compatible, whereas dropping one immediately breaks older binaries even on a `patch` release.
 
-Nên tách:
+Separate:
 - API compatibility.
 - Schema compatibility.
 - Data compatibility.
 - Deployment compatibility.
 - Message/event compatibility.
 
-**Một số version duy nhất không tự chứng minh tất cả lớp tương thích.**
+**A single version number does not verify compatibility across every layer.**
 
-### 20.7. Changelog
+### 20.7. Changelogs
 
-Changelog có thể nhóm:
+Changelogs commonly group:
 - Added.
 - Changed.
 - Deprecated.
@@ -1998,43 +1998,43 @@ Changelog có thể nhóm:
 - Fixed.
 - Security.
 
-Điểm quan trọng:
-- Viết cho người sử dụng/consumer, không chỉ copy commit subjects.
-- Nêu breaking changes và migration.
-- Gắn issue/PR khi hữu ích.
-- Tránh công khai chi tiết nhạy cảm chưa được xử lý.
-- Đặt release date và artifact/tag rõ ràng.
+Key habits:
+- Write for consumers and operators, not raw commit subjects.
+- Highlight breaking changes and migrations.
+- Link issues/PRs where useful.
+- Avoid disclosing unpatched sensitive vulnerability details prematurely.
+- Record release dates and clear tags/artifacts.
 
-Một commit message phục vụ developer; **release notes phục vụ người cần nâng cấp/vận hành**, hai đối tượng đọc khác nhau.
+Commit messages serve developers; **release notes serve upgraders and operators**—distinct audiences.
 
-### 20.8. Rollback contract của release
+### 20.8. Release rollback contracts
 
-Một release tốt có thể trả lời:
-- Có chạy song song với version trước không?
-- Migration có ngược được không?
-- Có thay định dạng dữ liệu trên disk không?
-- Feature flags nào mặc định bật?
-- Cần backup và checkpoint nào?
-- Có thể rollback chỉ bằng artifact switch không?
-- Nếu cần roll-forward, đường sửa tối thiểu là gì?
+A well-prepared release answers:
+- Can it coexist alongside the prior version?
+- Are migrations reversible?
+- Do on-disk data formats change?
+- Which feature flags default on?
+- Which backups and checkpoints are needed?
+- Can we roll back via artifact swap alone?
+- If roll-forward is needed, what is the minimal fix path?
 
-Không đợi đến lúc sự cố mới xác định **schema cũ đã không đọc được dữ liệu mới**.
+Never wait until an outage to learn **older code cannot read newer data**.
 
-## 21. Từ commit tới artifact: provenance và phát hành có thể kiểm chứng
+## 21. From commit to artifact: provenance and verifiable releases
 
-### 21.1. Tại sao commit ID chưa đủ?
+### 21.1. Why commit IDs are insufficient
 
-Cùng một commit source C có thể được build:
-- Trên JDK/Python/Node version khác.
-- Với dependency mới vì chưa lock.
-- Với flags khác.
-- Trên architecture khác.
-- Có environment variables khác.
-- Có bước code generation khác.
+The identical source commit `C` can be built:
+- With different JDK/Python/Node versions.
+- With newer unpinned dependencies.
+- With differing build flags.
+- On differing CPU architectures.
+- With differing environment variables.
+- With differing code-generation outputs.
 
-Kết quả binary/container có thể khác nhau. Vì vậy cần **provenance chain** từ source tới artifact thực.
+Resulting binaries/containers can diverge. Hence we need a **provenance chain** from source to real artifacts.
 
-### 21.2. Một chuỗi bằng chứng triển khai
+### 21.2. A deployment evidence chain
 
 ~~~text
 Repository + full commit ID
@@ -2049,10 +2049,10 @@ Dependency lock / resolved package digests
 Build and test results
              |
              v
-Artifact immutable digest
+Immutable artifact digest
              |
              v
-Signature/attestation (nếu quy trình có)
+Signature/attestation (if in workflow)
              |
              v
 Deployment event (environment/region/percent)
@@ -2064,90 +2064,90 @@ Runtime config + feature flag version
 Request traces / incident metrics
 ~~~
 
-Khi điều tra lỗi, đọc ngược từ **pod/container process đang chạy** về artifact digest rồi source commit là bằng chứng mạnh hơn việc nhìn main HEAD.
+During debugging, tracing backward from a **running pod/container** to its artifact digest and source commit beats guessing from `main` HEAD.
 
-### 21.3. Artifact digest khác tag
+### 21.3. Artifact digests vs. tags
 
-Một container image tag như:
+A container tag like:
 
 ~~~text
 learning-api:2.4.1
 ~~~
 
-có thể được registry cho phép cập nhật để trỏ tới image khác, tùy policy. **Content digest** dựa trên nội dung artifact có thể xác định chính xác image manifest tương ứng theo giao thức.
+can be repointed in registries if policy permits. **Content digests** derived from artifact bytes identify exact manifests per protocol.
 
-Một triển khai cần tính tái lập cao nên ghi **digest**, không dựa duy nhất vào tag có thể di chuyển.
+Reproducible deployments record **digests** rather than trusting mutable tags alone.
 
 ### 21.4. Build reproducibility
 
-**Reproducible build** thường nói đến khả năng tái tạo cùng artifact theo một định nghĩa output với source và build environment/input đã cố định.
+**Reproducible builds** aim to recreate identical outputs under defined output rules given pinned sources and build environments.
 
-Nguồn gây khác biệt:
-- Timestamp được nhúng vào binary.
-- Build path.
+Sources of drift:
+- Embedded build timestamps.
+- Build host paths.
 - Random IDs.
 - Unpinned dependencies.
-- Thứ tự file không ổn định.
-- Compiler/linker flags và version.
+- Non-deterministic file ordering.
+- Compiler/linker flags and versions.
 - Timezone/locale.
-- Network downloads thay đổi.
+- Shifting network downloads.
 
-Khả năng tái lập giúp kiểm chứng artifact nhưng **không tự chứng minh code không có lỗ hổng**.
+Reproducibility aids verification, yet **does not prove source code is vulnerability-free**.
 
-### 21.5. Source provenance và identity
+### 21.5. Source provenance and identity
 
-Một commit hash xác định nội dung object trong repo dưới giả định về hash/định dạng, nhưng **không chứng minh ai đã phê duyệt, ai đã build hay máy build có bị compromise**.
+A commit hash binds repository object contents under hash/format assumptions, yet **does not prove who approved it, who built it, or whether build runners were clean**.
 
-Có thể bổ sung:
-- Ký commit/tag theo quy trình.
-- Protected branches và reviews.
-- CI chạy trong runner được kiểm soát.
-- Artifact signing/attestations.
-- Dependency SBOM.
-- Audit release approvals.
+Strengthen provenance with:
+- Signed commits/tags per policy.
+- Protected branches and required reviews.
+- Hardened, controlled CI runners.
+- Artifact signing and attestations.
+- Dependency SBOMs.
+- Audited release approvals.
 
-Các cơ chế này phải có **trust roots, key management và verification**, không chỉ có chữ “signed” trong UI.
+Controls require **trust roots, key governance, and active verification**—not just a UI "Verified" badge.
 
 ### 21.6. Software Bill of Materials (SBOM)
 
-Một **SBOM** liệt kê các thành phần phần mềm/phụ thuộc theo định dạng và phạm vi xác định, giúp:
-- Biết artifact chứa library nào.
-- Truy vết phiên bản bị ảnh hưởng khi có advisory.
-- Đánh giá license/compliance theo quy trình.
-- Kết nối dependency thay đổi với sự cố.
+An **SBOM** catalogs software components and dependencies in a defined scope/format, helping:
+- Identify libraries inside an artifact.
+- Trace affected versions when advisories drop.
+- Track licensing and compliance.
+- Correlate dependency shifts with incidents.
 
-SBOM có thể thiếu thành phần runtime/download động nếu pipeline không thu thập, nên phải hiểu **phạm vi và độ đầy đủ** của bản ghi.
+SBOMs may miss dynamic runtime downloads if pipelines omit them, so understand **record scope and completeness**.
 
-### 21.7. Release provenance cần được lưu đủ lâu
+### 21.7. Retain release provenance long enough
 
-Sau vài tháng, CI logs hoặc artifacts cũ có thể bị xóa theo retention. Nếu điều tra một lỗi xuất hiện lại, mất build metadata sẽ khó truy nguyên.
+Months later, old CI logs or artifacts may expire. When recurring bugs return, missing build metadata blocks root-cause tracing.
 
-Cần chính sách:
-- Retain release artifacts/digests và SBOM đủ theo nhu cầu.
-- Lưu CI build ID và source mapping.
-- Bảo vệ quyền sửa/xóa attestation.
-- Có backup và cơ chế verify artifact.
-- Không nhúng secrets vào logs.
+Establish policies to:
+- Retain release artifacts, digests, and SBOMs for required windows.
+- Store CI build IDs and source mappings.
+- Protect attestations against tampering/deletion.
+- Back up and verify artifacts.
+- Keep secrets out of logs.
 
-**Lịch sử Git dài hạn chưa đủ nếu artifact provenance chỉ được giữ vài ngày.**
+**Long-lived Git history fails if artifact provenance expires in days.**
 
-### 21.8. Truy nguyên không đồng nghĩa tin tuyệt đối
+### 21.8. Provenance is not blind trust
 
-Ngay cả có signature, phải xem:
-- Khóa thuộc ai?
-- Có bị lộ/thu hồi không?
-- Ai được quyền ký?
-- Chữ ký bao trùm payload nào?
-- Metadata có chống replay/tampering không?
-- Chính sách build có được thực thi hay chỉ là giấy tờ?
+Even with signatures, check:
+- Who owns the signing key?
+- Was it ever leaked or revoked?
+- Who is authorized to sign?
+- What payload does the signature cover?
+- Is metadata guarded against replay/tampering?
+- Are build policies enforced technically or only on paper?
 
-Bằng chứng provenance mạnh khi có **chuỗi xác minh và chính sách bảo vệ nhất quán**, không chỉ xuất hiện một nhãn security.
+Strong provenance rests on **end-to-end verification chains and consistent controls**, not a bare security label.
 
-## 22. Lịch sử mã nguồn khác lịch sử dữ liệu, schema và cấu hình
+## 22. Source history differs from data, schema, and config history
 
-### 22.1. Những trạng thái có vòng đời độc lập
+### 22.1. Independent state lifecycles
 
-Một hệ thống thật có thể có nhiều dòng phiên bản:
+A live system spans distinct versioned layers:
 
 ~~~text
 Source commit:         C241
@@ -2160,38 +2160,38 @@ Queue protocol:        event schema version 3
 Client application:    mobile 2.3.8
 ~~~
 
-Dù source commit giữ nguyên, những thành phần khác có thể thay đổi. Truy nguyên production cần **tập trạng thái liên quan**, không chỉ một hash.
+Even with an unchanged source commit, any sibling layer can shift. Production investigations need the **relevant state tuple**, not one hash.
 
 ### 22.2. Database migrations
 
-Một migration có thể:
-- Thêm cột/index.
-- Chuyển dữ liệu từ field cũ sang field mới.
-- Tạo unique constraint.
-- Thay kiểu.
-- Gộp/tách bảng.
+Migrations can:
+- Add columns/indexes.
+- Backfill fields.
+- Enforce unique constraints.
+- Alter column types.
+- Split or merge tables.
 
-Nên version hóa **mã migration** trong repo, đồng thời theo dõi **migration nào thật sự đã chạy** trên từng DB/environment.
+Version **migration scripts** in Git, while tracking **which migrations actually executed** per DB/environment.
 
-Git history cho biết migration file đã thay đổi thế nào; **migration history table/audit** mới biết một instance DB đã áp những migration nào và tình trạng thành công ra sao.
+Git history shows how migration files changed; **migration history tables/audits** show what each DB instance applied and whether it succeeded.
 
-### 22.3. Schema và dữ liệu không thể rollback như text file
+### 22.3. Schemas and data cannot roll back like text files
 
-Giả sử migration biến một field:
+Suppose a migration transforms:
 
 ~~~text
-Trước:
+Before:
   completedCount = 12
 
-Sau:
+After:
   completedLessonIds = ["L01", ..., "L12"]
 ~~~
 
-Nếu dữ liệu mới đã ghi thêm L13/L14 và code cũ chỉ hiểu counter, “git revert migration source file” không tự tạo lại counter chính xác cho mọi record. Cần **kế hoạch chuyển đổi dữ liệu và tương thích**, có thể không đảo ngược đầy đủ nếu đã mất thông tin.
+Once new records add L13/L14 and old code understands only counters, "`git revert` migration file" will not reconstruct clean counters everywhere. Design **data transition and compatibility plans**, noting irreversible information loss where applicable.
 
 ### 22.4. Data lineage
 
-**Data lineage** mô tả dữ liệu kết quả được tạo từ nguồn và phép biến đổi nào. Ví dụ:
+**Data lineage** tracks how derived data arises from sources and transformations:
 
 ~~~text
 Completion events
@@ -2209,69 +2209,69 @@ Progress summary
 Student dashboard
 ~~~
 
-Nếu summary sai, lịch sử Git có thể giúp tìm phiên bản thuật toán aggregate, nhưng còn cần:
-- Input events thực tế.
-- Schema version.
-- Job/queue watermark.
-- Dedupe rules.
-- Cache/version state.
-- Thời gian chạy/reprocessing.
+If summaries go wrong, Git identifies the aggregation algorithm version, yet you also need:
+- Actual input events.
+- Schema versions.
+- Job/queue watermarks.
+- Deduplication rules.
+- Cache/version states.
+- Execution/reprocessing timings.
 
-**Truy nguyên dữ liệu và truy nguyên mã nguồn bổ sung cho nhau.**
+**Data lineage and source history complement one another.**
 
-### 22.5. Event sourcing và audit logs
+### 22.5. Event sourcing and audit logs
 
-Một hệ **event-sourced** có thể lưu lịch sử các sự kiện nghiệp vụ để dựng lại trạng thái, ví dụ:
-- StudentEnrolled.
-- LessonCompleted.
-- CertificateIssued.
+An **event-sourced** system stores business events to reconstruct state, e.g.:
+- `StudentEnrolled`.
+- `LessonCompleted`.
+- `CertificateIssued`.
 
-Nhưng event-sourced không tự nghĩa:
-- Mọi event luôn đúng.
-- Không có duplicate.
-- Có thể replay vô hạn.
-- Dữ liệu không bao giờ cần xóa theo policy.
-- Mọi read model cập nhật tức thì.
+Yet event sourcing does not automatically mean:
+- Every event is valid.
+- Zero duplicates exist.
+- Events can replay endlessly unchanged.
+- Data never needs deletion per privacy policy.
+- Read models update instantaneously.
 
-Phải định nghĩa event schema/version, idempotency, ordering, retention, quyền và reconciliation. Git không thay event store; event store không thay lịch sử code.
+Define event schemas/versions, idempotency, ordering, retention, permissions, and reconciliation. Git never replaces event stores, nor do event stores replace source history.
 
-### 22.6. Audit không phải just logging
+### 22.6. Auditing is more than logging
 
-Audit trail cho thay đổi quyền hoặc điểm cần:
-- Ai thực hiện và qua cơ chế xác thực nào.
-- Tài nguyên nào bị tác động.
-- Trạng thái trước/sau theo policy.
-- Thời gian và request ID.
-- Thao tác được chấp nhận/từ chối.
-- Bằng chứng không dễ sửa và quyền truy cập phù hợp.
+Audit trails for permission or grade changes require:
+- Who acted and via which authentication method.
+- Target resource.
+- Before/after states per policy.
+- Timestamp and request ID.
+- Accepted/denied outcome.
+- Tamper-resistant storage and strict access controls.
 
-Một log text trên cùng máy có thể bị rotate/mất hoặc sửa bởi tài khoản có quyền. Muốn audit có giá trị cần **chính sách bảo vệ, retention và kiểm tra**, không chỉ thêm logger.info.
+Local text logs can rotate away or be altered by privileged accounts. Real auditing needs **protection, retention, and verification policies**, not just `logger.info`.
 
-### 22.7. Configuration as Code và giới hạn
+### 22.7. Configuration as Code and its limits
 
-Infrastructure as Code hoặc config trong Git giúp review và diff một phần cấu hình. Nhưng:
-- Secret thường ở secret manager riêng.
-- Dynamic flags có thể thay qua dashboard.
-- Tham số môi trường được inject khi deploy.
-- Chính sách network/identity có thể bị thay ngoài pipeline.
-- External service cấu hình ở hệ khác.
+Infrastructure as Code (IaC) and Git-stored configs enable reviews and diffs. Still:
+- Secrets live in secret managers.
+- Dynamic flags flip via dashboards.
+- Runtime parameters inject at deploy time.
+- Network/IAM policies may be edited outside pipelines.
+- External services store config remotely.
 
-Nếu production không tuân một nguồn cấu hình có thẩm quyền, một commit IaC chưa chắc thể hiện trạng thái thực. Cần **drift detection và audit changes**.
+Unless production enforces one authoritative config source, IaC commits may diverge from live reality. Add **drift detection and change audits**.
 
-### 22.8. Đồng hồ, phiên bản và thứ tự sự kiện
+### 22.8. Clocks, versions, and event ordering
 
-Một bản ghi có timestamp gần thời điểm bug có thể không phản ánh thứ tự nhân quả vì clock skew, queue delay hoặc replay. Để truy vết:
-- Dùng event IDs và version của aggregate.
-- Ghi causal/correlation IDs.
-- Ghi ingest time và event time riêng nếu cần.
-- Hiểu offset/watermark khi xử lý stream.
-- Không dùng timestamp đơn lẻ làm duy nhất bằng chứng thứ tự trong hệ phân tán.
+A record timestamped near a bug may misrepresent causal order due to clock skew, queue delays, or replays. For tracing:
+- Use event IDs and aggregate versions.
+- Attach causal/correlation IDs.
+- Separate ingest time from event time where needed.
+- Understand stream offsets/watermarks.
+- Never trust bare timestamps alone for distributed causal order.
 
-Đây là nối kết giữa **lịch sử thay đổi trong repository** và **nhất quán/dòng thời gian trong hệ phân tán**.
+This bridges **repository change history** and **distributed timeline consistency**.
 
-### 22.9. Trace ID và request ID
+### 22.9. Trace IDs and request IDs
 
-Một API call đi qua:
+An API call traverses:
 
 ~~~text
 Browser
@@ -2283,270 +2283,270 @@ Browser
           -> Cache
 ~~~
 
-Nếu log của các thành phần có **trace ID/request ID** chung, điều tra có thể nối các bước. Nhưng:
-- Một event async có thể chạy lâu sau request.
-- Correlation ID phải được truyền và validate phù hợp.
-- Không nên dùng trace ID làm authorization token.
-- Log phải redacted và có retention.
+Shared **trace/request IDs** link logs across hops. Caveats:
+- Async events may execute long after the HTTP request finishes.
+- Propagate and validate correlation IDs properly.
+- Never use trace IDs as authorization tokens.
+- Redact sensitive fields and enforce log retention.
 
-Trace ID giúp liên kết chứng cứ, **không tự chứng minh bug bắt đầu từ service xuất hiện đầu tiên trong trace**.
+Trace IDs connect clues—they **never prove the bug started in whichever service appeared first in the trace**.
 
-## 23. Dependency, môi trường và tính tái lập của phiên bản
+## 23. Dependencies, environments, and version reproducibility
 
-### 23.1. Git có version source, không khóa mọi phụ thuộc
+### 23.1. Git versions source, not external dependencies
 
-Giả sử repository chứa:
+Suppose a repo holds:
 
 ~~~text
 requirements.txt:
   some-library>=1.0
 ~~~
 
-Hai lần cài cách nhau một tháng có thể lấy phiên bản library khác, tùy package repository và resolver. Build từ cùng commit có thể dẫn đến behavior khác.
+Installs a month apart can resolve different library versions depending on registries and resolvers, making identical commits behave differently.
 
-Đây là lý do cần quản lý **dependency versions và lockfiles** theo công cụ/dự án.
+Hence projects need **dependency versioning and lockfiles** matching their tools.
 
-### 23.2. Lockfile có ích như thế nào?
+### 23.2. How lockfiles help
 
-Một lockfile có thể ghi:
-- Phiên bản dependency đã resolve.
-- Transitive dependency graph.
-- Registry/source.
-- Checksums hoặc integrity metadata tùy hệ.
+Lockfiles capture:
+- Resolved dependency versions.
+- Transitive dependency graphs.
+- Package sources/registries.
+- Integrity checksums where supported.
 
-Nó giúp lập lại environment hơn so với chỉ range constraints, nhưng còn phụ thuộc:
-- Platform/architecture.
+They improve repeatability over bare range constraints, yet still depend on:
+- Platform/CPU architecture.
 - Runtime/toolchain version.
 - Registry availability.
 - Native system libraries.
-- Script trong quá trình install.
-- Hành vi package manager/version.
+- Install-time scripts.
+- Package manager behavior/version.
 
-**Có lockfile không tự chứng minh build reproducible tuyệt đối**.
+**Lockfiles alone do not guarantee bit-for-bit reproducible builds.**
 
-### 23.3. Container cũng là artifact có phiên bản
+### 23.3. Containers are versioned artifacts too
 
-Một Dockerfile được Git quản lý, nhưng nếu FROM một tag có thể đổi hoặc download package không pin, build sau có thể khác.
+Dockerfiles live in Git, yet `FROM` mutable tags or unpinned package downloads cause builds to drift over time.
 
-Nên:
-- Dùng base image digest nếu policy yêu cầu.
-- Khóa dependency.
-- Ghi build toolchain.
-- Hạn chế network downloads không xác định.
-- Test trên image thực sẽ deploy.
-- Ghi image digest vào deployment record.
+Prefer:
+- Pinned base-image digests where policy calls for it.
+- Locked dependencies.
+- Recorded build toolchains.
+- Minimized unpinned network fetches.
+- Testing the exact image destined for deployment.
+- Recording image digests in deployment logs.
 
-### 23.4. Khi cùng commit nhưng test khác kết quả
+### 23.4. Same commit, different test outcomes
 
-Giả sử commit C pass ở laptop nhưng fail trên CI:
-- Version runtime khác?
+Commit `C` passes on a laptop yet fails in CI:
+- Differing runtime version?
 - Locale/timezone?
-- Filesystem case-sensitive?
+- Filesystem case sensitivity?
 - Line endings?
-- Parallelism/scheduler?
+- Parallelism/scheduling?
 - Database driver?
-- Dependency transitive?
-- Seeded randomness?
-- External service responses?
+- Transitive dependency?
+- Unseeded randomness?
+- External API behavior?
 
-Cần tạo **environment matrix** và thu thập đủ thông tin để so sánh, không kết luận ngay “Git làm mất code”.
+Build an **environment matrix** and gather facts rather than blaming Git for "losing code."
 
-### 23.5. Data fixtures và seed
+### 23.5. Data fixtures and seeds
 
-Nếu test tiến độ phụ thuộc dữ liệu:
-- Học viên U42.
-- Khóa C7.
-- Danh sách bài L01..L20.
+If progress tests rely on:
+- Learner `U42`.
+- Course `C7`.
+- Lessons `L01..L20`.
 - Completion events.
 - Feature flags.
 
-Những fixture đó phải được tạo bằng script hoặc định dạng versioned phù hợp, có xác định **kết quả kỳ vọng**. Không copy raw production dump có dữ liệu cá nhân lên máy developer chỉ để tái hiện nhanh.
+Generate fixtures via versioned scripts or definitions with **explicit expected outputs**. Never copy raw production dumps holding real personal data onto laptops just to reproduce quickly.
 
-### 23.6. Build cache là một nguồn sai biệt
+### 23.6. Build caches as sources of divergence
 
-CI có thể cache dependency hoặc compile output để tăng tốc. Nếu cache key không phản ánh input quan trọng, một build có thể dùng output cũ.
+CI caches packages or compiled outputs for speed. If cache keys omit crucial inputs, builds reuse stale artifacts.
 
-Với sự cố khó tái hiện, thử **clean build có kiểm soát**, đối chiếu artifact digest và cache metadata. Không coi clean build luôn là giải pháp; cần tìm cơ chế để sửa cache key/invalidations.
+For elusive issues, run a **controlled clean build** and compare artifact digests and cache metadata. Do not treat clean builds as the permanent fix; repair cache keys and invalidation.
 
-### 23.7. Reproducible tests và kiểm thử lỗi môi trường
+### 23.7. Reproducible tests for environment bugs
 
-Một test phụ thuộc clock thật:
+Tests calling live clocks:
 
 ~~~python
 def is_expired(expires_at):
     return current_time() > expires_at
 ~~~
 
-có thể fail gần ranh giới thời gian. Tốt hơn là inject clock:
+flake near boundaries. Inject clocks instead:
 
 ~~~python
 def is_expired(expires_at, now):
     return now > expires_at
 ~~~
 
-Test có thể dùng một now cố định để xác minh biên. Nguyên lý tương tự với random, network và filesystem: **tách dependency không ổn định để tạo thí nghiệm có thể tái lập**.
+Fixed `now` values verify exact boundaries deterministically. Apply the same principle to randomness, networks, and filesystems: **isolate unstable dependencies to build repeatable experiments**.
 
-### 23.8. Software supply chain và cập nhật dependency
+### 23.8. Software supply chain and dependency updates
 
-Một dependency update nhỏ có thể:
-- Sửa lỗ hổng bảo mật.
-- Đổi API/behavior.
-- Thêm dependency transitive.
-- Tăng kích thước binary.
-- Tạo regression do incompatibility.
+A minor dependency bump can:
+- Patch a security flaw.
+- Change APIs/behavior.
+- Pull new transitive packages.
+- Grow binary sizes.
+- Introduce compatibility regressions.
 
-Cần review lockfile diff, changelog liên quan, security advisories và test. **Tìm nguyên nhân qua lịch sử phải xét cả thay đổi dependency**, không chỉ source trong src/.
+Inspect lockfile diffs, changelogs, security advisories, and tests. **Historical root-cause checks must inspect dependency shifts**, not just files under `src/`.
 
-## 24. Bảo mật và quản trị lịch sử phiên bản
+## 24. Security and version-history governance
 
-### 24.1. Git giữ lịch sử: secret bị commit có thể còn mãi trong clone
+### 24.1. Git keeps history: committed secrets linger across clones
 
-Nếu một developer vô tình commit API token, xóa token trong commit sau **không xóa mọi bản sao cũ** khỏi Git history. Commit cũ có thể vẫn reachable qua tag, branch, pull request refs hoặc clone của người khác.
+If someone commits an API token, deleting it in the next commit **never purges older copies** from Git history. Old commits stay reachable via tags, branches, PR refs, and teammates' clones.
 
-Phản ứng cần:
-1. **Thu hồi/rotate secret** tại hệ cấp quyền.
-2. Kiểm tra phạm vi lộ và audit sử dụng.
-3. Ngăn lộ thêm bằng secret scanning.
-4. Cân nhắc rewrite/purge history theo quy trình phối hợp khi cần.
-5. Kiểm tra các bản sao/cache/CI logs theo phạm vi.
-6. Ghi incident phù hợp mà không chép secret vào báo cáo.
+Proper response:
+1. **Revoke/rotate the secret** at the issuing authority.
+2. Audit exposure scope and access logs.
+3. Add secret scanning to prevent recurrence.
+4. Coordinate history rewriting/purging where warranted.
+5. Check caches, mirrors, and CI logs.
+6. Log the incident without pasting the secret into reports.
 
-Rewrite history **không thay thế revoke**, vì không thể đảm bảo mọi bản sao đã xóa secret.
+History rewrites **never substitute for revocation**, since you cannot guarantee every external clone purged the secret.
 
-### 24.2. Gitignore không phải cơ chế xóa lịch sử
+### 24.2. `.gitignore` does not erase committed history
 
-Thêm .env vào .gitignore có thể ngăn Git theo dõi file mới chưa tracked theo pattern, nhưng:
-- Một file .env đã được track tiếp tục được track cho tới khi thay đổi index.
-- Nội dung cũ vẫn tồn tại trong commit history.
-- File có thể đã bị copy sang CI logs/artifacts.
-- Secret đã lộ vẫn phải rotate.
+Adding `.env` to `.gitignore` keeps Git from tracking new untracked files matching the pattern, yet:
+- Already-tracked `.env` files stay tracked until removed from the index.
+- Prior contents remain in commit history.
+- Copies may persist in CI logs and artifacts.
+- Exposed secrets still demand rotation.
 
-Hệ thống bảo vệ secrets cần quy trình **lưu trữ, phát hành, thu hồi và phân quyền**, không chỉ .gitignore.
+Secret protection requires **proper storage, issuance, revocation, and access controls**, not `.gitignore` alone.
 
-### 24.3. Least privilege với repository
+### 24.3. Least privilege for repositories
 
-Một repository có thể chứa business logic quan trọng và infrastructure manifests. Quyền phù hợp:
-- Người đọc nguồn có thể không được push.
-- Người push feature không tự sửa main.
-- Thay đổi production/release cần review.
-- CI token chỉ có scope cần thiết.
-- Branch protection và release tag policy được thực thi.
-- Access logs/approval được giữ theo yêu cầu.
+Repositories hold valuable business logic and infra manifests. Enforce appropriate access:
+- Readers need not push.
+- Feature contributors cannot push directly to `main`.
+- Production/release edits require reviews.
+- CI tokens hold minimal scopes.
+- Branch protection and release-tag rules are enforced.
+- Access and approval logs are retained per policy.
 
-**Git cho phép ghi objects nhưng quyền trên server quyết định ai có thể cập nhật refs** theo workflow.
+**Git lets anyone craft local objects, while server permissions govern who updates shared refs.**
 
-### 24.4. Signed commits, tags và kiểm tra chữ ký
+### 24.4. Signed commits, tags, and signature verification
 
-Ký commit/tag có thể tăng khả năng xác minh rằng một đối tượng được ký bởi khóa nhất định. Tuy nhiên:
-- Key phải được quản lý và xác thực chủ sở hữu.
-- Chữ ký không chứng minh logic đúng.
-- Một khóa bị lộ có thể ký thay.
-- Review/CI/authorization vẫn cần thiết.
-- Quy trình verify ở phía nhận phải thực sự kiểm tra chữ ký và trust policy.
+Signing commits and tags helps verify an object was signed by a given key. Still:
+- Keys require lifecycle management and owner verification.
+- Signatures never prove code logic is right.
+- Compromised keys can forge signatures.
+- Reviews, CI, and authorization remain essential.
+- Receiving systems must actively verify signatures against trust policies.
 
-Một nhãn “Verified” từ hosting cần được hiểu theo **chính sách xác thực của nền tảng đó**, không là kết luận về an toàn mã nguồn.
+Hosting platforms' "Verified" badges reflect **that platform's verification policy**, not proof of source safety.
 
-### 24.5. Dependency confusion và nguồn package
+### 24.5. Dependency confusion and package sources
 
-Nếu build tải package từ nguồn không được kiểm soát, một tên dependency có thể bị resolve sang artifact không mong muốn theo cấu hình registry. Cần:
-- Khai báo nguồn/registry rõ.
-- Pin versions và integrity metadata.
-- Dùng registry mirror/private policy khi phù hợp.
-- Giới hạn quyền của build scripts.
-- Giám sát dependency updates và provenance.
+Fetching packages from uncontrolled registries can let dependency names resolve to unintended artifacts. Safeguards:
+- Declare registries/sources explicitly.
+- Pin versions and integrity hashes.
+- Use private registry mirrors/policies where suitable.
+- Restrict build-script permissions.
+- Monitor dependency updates and provenance.
 
-Git giúp ghi input, nhưng **không tự kiểm soát mọi artifact ngoài mạng** được build tải về.
+Git records declared inputs, yet **does not automatically control external network downloads**.
 
-### 24.6. License và lịch sử nguồn gốc
+### 24.6. Licenses and origin attribution
 
-Khi copy code từ dự án khác:
-- Xác định license và điều kiện phân phối.
-- Lưu attribution khi cần.
-- Không cố xóa lịch sử tác giả để che nguồn gốc.
-- Kiểm tra quyền sử dụng đoạn mã/binary.
-- Theo dõi dependency license qua SBOM.
+When reusing external code:
+- Check licenses and distribution terms.
+- Preserve required attribution.
+- Never strip author history to hide origins.
+- Verify usage rights for snippets and binaries.
+- Track dependency licenses via SBOMs.
 
-Truy nguyên nguồn gốc không chỉ phục vụ debug; nó còn hỗ trợ **quản trị, bảo mật và tuân thủ**.
+Origin traceability supports **governance, security, and compliance**, not just debugging.
 
-### 24.7. Lịch sử có dữ liệu cá nhân
+### 24.7. Personal data in commit metadata
 
-Tên tác giả và email trong Git metadata có thể là dữ liệu cá nhân. Một tổ chức cần policy phù hợp về:
-- Email dùng khi commit.
+Author names and emails in Git metadata can constitute personal data. Organizations need clear policies on:
+- Commit email addresses.
 - Repository access.
-- Retention và export.
-- Việc di chuyển repository ra ngoài.
-- Trích dẫn log trong báo cáo.
-- Yêu cầu pháp lý/nhân sự áp dụng.
+- Retention and exports.
+- External repository transfers.
+- Quoting logs in reports.
+- Applicable legal/HR obligations.
 
-Không tự dán toàn bộ git log kèm email vào báo cáo công khai nếu không cần thiết.
+Avoid pasting raw `git log` dumps with personal emails into public reports unnecessarily.
 
-### 24.8. Supply-chain incident không luôn có commit gây lỗi trong repo chính
+### 24.8. Supply-chain incidents need not touch the main repo
 
-Một dependency bị thay đổi hoặc một build runner bị compromise có thể tạo artifact không mong muốn dù source commit trong repo chính không đổi. Vì thế root cause có thể nằm ở:
-- Package release.
-- Registry.
-- Build environment.
+A tampered dependency or compromised build runner can produce poisoned artifacts without modifying any source commit. Root causes may reside in:
+- Published packages.
+- Registries.
+- Build environments.
 - Artifact signing/verification.
-- CI secret scope.
-- Deployment credential.
+- CI secret scopes.
+- Deployment credentials.
 
-Đây là lý do cần **artifact provenance và bảo vệ pipeline** bên cạnh Git history.
+That is why **artifact provenance and pipeline hardening** must accompany Git history.
 
-### 24.9. Force push có thể làm mất truy vết
+### 24.9. Force-pushing breaks traceability
 
-Nếu cho phép rewrite branch chính:
-- Refs bị thay đổi.
-- PR review refs và các local clones có thể diverge.
-- Một commit từng được deploy có thể không còn trên lịch sử main.
-- Incident investigator khó lần từ artifact về source nếu thiếu record.
+Rewriting primary branches causes:
+- Shifted refs.
+- Divergent PR refs and local clones.
+- Deployed commits vanishing from `main` history.
+- Investigators losing links from artifacts to source.
 
-Bảo vệ main/release tags và giữ immutable artifact references giúp tránh trường hợp **hợp thức hóa lịch sử sau khi đã triển khai**.
+Protect `main`/release tags and retain immutable artifact references so **history cannot be rewritten retroactively post-deployment**.
 
-### 24.10. Bảo mật repo là quá trình nhiều lớp
+### 24.10. Repository security is defense in depth
 
-Một quy trình tối thiểu có thể kết hợp:
+A minimal baseline combines:
 - Branch protection.
 - Required reviews/checks.
 - Secret scanning.
 - Dependency scanning.
 - Least-privilege CI tokens.
 - Signed release artifacts.
-- Backup/retention.
-- Audit và incident response.
-- Reproducible build/tracing.
+- Backups/retention.
+- Audits and incident response.
+- Reproducible builds/tracing.
 
-**Không một cơ chế riêng lẻ chứng minh toàn bộ chuỗi phát triển an toàn**.
+**No single control secures the entire development pipeline alone.**
 
-## 25. Một quy trình làm việc nhóm có khả năng truy nguyên
+## 25. A traceable team workflow
 
-### 25.1. Một yêu cầu mới đi từ đâu?
+### 25.1. Where does a new requirement go?
 
-Ví dụ yêu cầu:
+Example requirement:
 
-> “Khi học viên hoàn thành một bài, hệ thống phải hiển thị tiến độ mới ngay trong cùng phiên, kể cả khi người dùng nhấn nút lại.”
+> "When a learner completes a lesson, the system must display updated progress immediately in the same session, even if the user clicks again."
 
-Nhóm cần tạo:
-1. Requirement/issue có tiêu chí chấp nhận rõ.
-2. Thiết kế API/consistency và ràng buộc duy nhất.
-3. Branch thay đổi.
-4. Test fail trên code cũ.
-5. Thay đổi code/migration.
-6. PR với bằng chứng test.
-7. CI/review.
-8. Merge/release.
-9. Canary/monitoring.
-10. Liên kết từ issue tới artifact và deploy.
+The team produces:
+1. Requirement/issue with crisp acceptance criteria.
+2. API/consistency design and unique constraints.
+3. Working branch.
+4. Tests failing on legacy code.
+5. Code/migration changes.
+6. PR with test evidence.
+7. CI checks and review.
+8. Merge and release.
+9. Canary and monitoring.
+10. Bidirectional links from issue to artifact and deploy.
 
-Một chuỗi liên kết như vậy giúp về sau trả lời **không chỉ dòng code nào đổi**, mà còn **vì sao, đã kiểm tra thế nào và được đưa ra khi nào**.
+This chain later answers **not just which lines changed**, but **why, how verified, and when shipped**.
 
-### 25.2. Tiêu chí chấp nhận có thể kiểm thử
+### 25.2. Testable acceptance criteria
 
-Không nên chỉ viết:
+Avoid vague statements like:
 ~~~text
 Progress should work better.
 ~~~
 
-Tốt hơn:
+Prefer:
 
 ~~~text
 Given learner U42 has completed L01..L12
@@ -2556,43 +2556,43 @@ And the read-after-write progress summary for U42 returns 13
 And cross-user progress remains inaccessible
 ~~~
 
-Các câu Given/When/Then không tự là ngôn ngữ thực thi, nhưng giúp biến requirement thành **hành vi có thể kiểm chứng**.
+Given/When/Then prose is not itself an executable language, yet converts requirements into **verifiable behavior**.
 
-### 25.3. Thay đổi nhỏ, độc lập và có chiến lược migration
+### 25.3. Small, independent changes with migration strategy
 
-Một sequence có thể:
-- Commit A: Add unique constraint và test.
-- Commit B: Dedupe completion writes.
-- Commit C: Versioned progress summary.
+A clean sequence:
+- Commit A: add unique constraint and tests.
+- Commit B: deduplicate completion writes.
+- Commit C: versioned progress summary.
 - Commit D: UI handles pending/read-your-writes.
 
-Nhưng mỗi commit hoặc ít nhất mỗi merge candidate phải giữ trạng thái phù hợp với quy trình build/deploy. Nếu constraint cần backfill trước, không nên áp dụng tùy tiện trước khi dữ liệu cũ được dọn.
+Every commit—or at least every merge candidate—must stay buildable and deploy-safe. If unique constraints need data backfill first, never enforce constraints before cleaning legacy duplicates.
 
-### 25.4. Tránh vô tình gộp sửa lỗi với thay đổi không liên quan
+### 25.4. Keep fixes isolated from unrelated churn
 
-Một hotfix yêu cầu xử lý retry không nên kèm:
-- Nâng toàn bộ dependency không cần thiết.
-- Refactor UI mới.
-- Đổi tên 50 package.
-- Sửa mọi formatter warnings.
-- Thêm feature gợi ý khóa học.
+A retry hotfix should never bundle:
+- Unnecessary mass dependency upgrades.
+- Fresh UI redesigns.
+- Renaming 50 packages.
+- Resolving unrelated formatter warnings.
+- Adding course recommendation features.
 
-Không phải mọi thay đổi lớn đều sai, nhưng **độ rộng change set làm tăng số giả thuyết khi xảy ra regression**.
+Large changesets are not inherently wrong, yet **broad scope multiplies hypotheses during regressions**.
 
-### 25.5. Ownership và review không chỉ theo người viết
+### 25.5. Ownership and multi-discipline review
 
-Một thay đổi có thể cần review từ:
-- Người phụ trách API contract.
-- Người phụ trách database migration.
-- Người phụ trách bảo mật/phân quyền.
-- Người phụ trách vận hành rollout.
-- Người hiểu người dùng và nghiệp vụ.
+Changes may require sign-off from owners of:
+- API contracts.
+- Database migrations.
+- Security/authorization.
+- Operational rollouts.
+- User/domain behavior.
 
-Một code owner chính giúp xác định tuyến review, nhưng **nhiều chuyên môn khác nhau có thể cùng cần thiết**.
+A primary code owner routes reviews, yet **multiple specialties often must concur**.
 
-### 25.6. Feature flags giúp tách phát hành mã và kích hoạt
+### 25.6. Feature flags decouple code deployment from activation
 
-Một thay đổi có thể đã deploy nhưng chưa bật:
+Code can deploy dark before activation:
 ~~~text
 Code release: v2.4.1 deployed
 Flag: progress_cache_v2 = off
@@ -2601,46 +2601,46 @@ Later:
 Flag: progress_cache_v2 = on for 5% learners
 ~~~
 
-Nếu lỗi chỉ xuất hiện sau khi bật flag, việc xem code commit time là chưa đủ. Cần **versioned flag config/audit và cohort mapping**. Feature flag không là bản thay thế cho rollback data/schema.
+If errors surface only after toggling the flag, code commit timestamps mislead. Keep **versioned flag audits and cohort mappings**. Flags never replace data/schema rollback plans.
 
-### 25.7. Truy vết thay đổi yêu cầu tương thích lịch sử
+### 25.7. Traceability must survive history policies
 
-Nếu project liên tục squash/rebase/force-push:
-- PR ID phải còn liên kết tới commit kết quả.
-- CI phải test đúng merge candidate.
-- Release tag/manifest phải lưu artifact ID.
-- Incident tooling phải truy được bản deployed dù main đã thay đổi.
+If teams squash, rebase, or force-push:
+- PR IDs must remain linked to resulting commits.
+- CI must verify exact merge candidates.
+- Release tags/manifests must store artifact IDs.
+- Incident tools must resolve deployed builds even after `main` moves on.
 
-Không nhất thiết phải cấm mọi squash hoặc rebase. Cần **bảo tồn chuỗi chứng cứ mà tổ chức thực sự cần**.
+Teams need not ban squashing or rebasing outright—just **preserve the evidence chain the organization actually requires**.
 
-### 25.8. Postmortem cập nhật quy trình
+### 25.8. Postmortems feed back into process
 
-Giả sử incident cho thấy thiếu kiểm thử read-after-write:
-- Thêm contract test vào CI.
-- Thêm checklist bắt buộc khi sửa cache.
-- Cập nhật monitoring lag.
-- Đặt metric cho rollout.
-- Tạo remediation ticket có owner và deadline theo quy trình.
-- Theo dõi completion chứ không chỉ ghi ticket.
+If an incident exposes missing read-after-write tests:
+- Add contract tests to CI.
+- Add mandatory cache-change checklists.
+- Monitor lag metrics.
+- Track rollout indicators.
+- File owned remediation tickets with deadlines.
+- Track fixes to completion rather than filing and forgetting.
 
-Giá trị của postmortem là **học và giảm rủi ro hệ thống**, không phải chỉ lưu một file kể lại sự cố.
+Postmortem value lies in **learning and lowering systemic risk**, not archiving incident narratives.
 
-## 26. Case study xuyên suốt: tiến độ học bị đếm sai sau một release
+## 26. End-to-end case study: miscounted progress after a release
 
-### 26.1. Bối cảnh giả định
+### 26.1. Hypothetical setup
 
-Một nền tảng có:
+A platform includes:
 - Progress API.
-- Database chứa bảng lesson_completions.
-- Summary cache theo student/course.
-- Background worker nhận sự kiện CompletionRecorded.
-- Frontend hiển thị completedCount.
+- Database with `lesson_completions` table.
+- Per-student/course summary cache.
+- Background worker consuming `CompletionRecorded` events.
+- Frontend displaying `completedCount`.
 
-Người học U42 hoàn thành L13. API trả thành công, nhưng trang vẫn hiển thị 12/20.
+Learner `U42` completes `L13`. The API returns success, yet the page still shows `12/20`.
 
-### 26.2. Lịch sử thay đổi liên quan
+### 26.2. Relevant change history
 
-Giả sử lịch sử:
+Hypothetical history:
 
 ~~~text
 C100  feat(progress): initial completion endpoint
@@ -2652,36 +2652,36 @@ C105  feat(queue): process invalidation asynchronously
 C106  fix(progress): handle duplicate completion requests
 ~~~
 
-Các commit IDs chỉ là **mốc giả định**, không đại diện repository thật. Ghi nhớ: bản đang chạy có thể chỉ tới C105 dù main đã tới C106.
+Commit IDs are **illustrative milestones**, not a real repository. Remember: production might run `C105` even though `main` sits at `C106`.
 
-### 26.3. Bước 1 — Xác định artifact thực chạy
+### 26.3. Step 1 — Identify the running artifact
 
-Từ deployment record:
-- Region A chạy image digest D105 được build từ C105.
-- Region B chạy D104.
-- Feature flag async_invalidation bật ở A.
-- Migration progress_cache_schema_v2 đã chạy.
+From deployment records:
+- Region A runs image digest `D105` built from `C105`.
+- Region B runs `D104`.
+- Feature flag `async_invalidation` is on in Region A.
+- Migration `progress_cache_schema_v2` has run.
 
-Đây là thông tin quan trọng: cùng API endpoint nhưng **hai region không đồng nhất phiên bản** trong giai đoạn rollout.
+Crucial finding: behind the same API endpoint, **two regions run different versions** mid-rollout.
 
-### 26.4. Bước 2 — Xác định điểm khác nhau
+### 26.4. Step 2 — Isolate differences
 
-Phép đối chứng:
-- Cùng dữ liệu test, gọi POST rồi GET ở region B: tiến độ cập nhật ngay.
-- Ở region A: GET ngay trả cũ, sau khoảng 30 giây cập nhật.
-- Đọc DB authoritative sau POST: completion L13 đã tồn tại đúng một bản ghi.
-- Queue lag ở A tăng bất thường trong cùng thời gian.
+Controlled checks:
+- Same test input, `POST` then `GET` in Region B: progress updates immediately.
+- In Region A: immediate `GET` returns stale count; updates after ~30 seconds.
+- Authoritative DB read post-`POST`: `L13` completion exists once cleanly.
+- Region A queue lag spiked simultaneously.
 
-Những dữ kiện này làm mạnh giả thuyết **summary cache/invalidation lag** và làm yếu giả thuyết DB không lưu completion. Nhưng cần kiểm tra tiếp.
+These facts strengthen **summary cache/invalidation lag** and weaken DB-write failure—yet require deeper confirmation.
 
-### 26.5. Bước 3 — Đọc diff giữa hai bản
+### 26.5. Step 3 — Inspect the diff between builds
 
 ~~~bash
 git diff C104 C105 -- src/progress/
 git show C105
 ~~~
 
-Giả sử C105 chuyển invalidation từ synchronous call sang queue:
+Suppose `C105` moved invalidation from synchronous calls onto a queue:
 
 ~~~text
 Before:
@@ -2693,75 +2693,75 @@ After:
   enqueue_cache_invalidation()
 ~~~
 
-Sự thay đổi có thể ảnh hưởng yêu cầu **read-your-writes**, nhưng ta chưa biết worker có xử lý ngay không hoặc API có kiểm tra version không.
+That shift threatens **read-your-writes**, though we must still check worker throughput and cache version checks.
 
-### 26.6. Bước 4 — Kiểm tra contract và event worker
+### 26.6. Step 4 — Inspect contracts and event workers
 
-Contract API được công bố trước đó:
-- Sau response HTTP 200, GET progress trong cùng session phải thấy completion mới.
-- Dashboard quản trị có thể eventual.
+Published API contract:
+- After `HTTP 200`, `GET` progress in the same session must reflect the new completion.
+- Admin dashboards may be eventually consistent.
 
-Worker queue:
-- Một số event phiên bản 2 bị consumer cũ từ chối.
-- Dead-letter queue tăng.
-- Không có cache version guard.
-- GET ở region A đọc cache value cũ.
+Queue worker inspection:
+- Some v2 events were rejected by older consumers.
+- Dead-letter queue grew.
+- Cache lacked version guards.
+- Region A `GET` served stale cached values.
 
-Đây là chuỗi cơ chế có khả năng giải thích symptom.
+This chain plausibly explains the observed symptom.
 
-### 26.7. Bước 5 — Tái hiện có kiểm soát
+### 26.7. Step 5 — Controlled reproduction
 
-Trên staging:
-1. Nạp dữ liệu U42/C7/L13 bằng fixture.
-2. Chạy C104, test read-after-write pass.
-3. Chạy C105 với async_invalidation=on, delay worker có chủ đích.
-4. Test đọc ngay fail.
-5. Cho worker bắt kịp, test đọc sau 30 giây pass.
-6. Chạy test lại với một phương án sửa version guard, đọc ngay pass theo hợp đồng.
+In staging:
+1. Load `U42`/`C7`/`L13` fixtures.
+2. Run `C104`: read-after-write passes.
+3. Run `C105` with `async_invalidation=on`, intentionally delaying workers.
+4. Immediate read fails.
+5. Let workers catch up; read after 30 s passes.
+6. Re-test with a version-guard fix; immediate read passes per contract.
 
-Chú ý test phải ghi cả **response commit, cache version và trạng thái DB**, không chỉ HTTP status.
+Verify tests assert **commit response, cache version, and DB state**—not merely HTTP status.
 
-### 26.8. Bước 6 — Bisect nếu phạm vi commit chưa rõ
+### 26.8. Step 6 — Bisect if the commit window was unclear
 
-Nếu chưa biết C105:
-- Chọn C104 là good và C106 hoặc một commit đã tái hiện là bad **sau khi kiểm tra đúng behavior**.
-- Dùng regression test để bisect.
-- Nếu test không chạy được ở một commit do migration, mark skip phù hợp.
-- Khi bisect xác định C105 là first bad theo predicate, mở patch và phân tích.
+Without knowing `C105` beforehand:
+- Pick `C104` as `good` and `C106` (or a verified failing commit) as `bad` **after confirming behavior**.
+- Bisect using the regression test.
+- Mark `skip` where migrations block running an intermediate commit.
+- Once bisect isolates `C105`, inspect the patch and underlying mechanism.
 
-**Một bisect result chỉ hỗ trợ kết luận về biến đổi của predicate**, không tự cho biết tại sao queue bị backlog hoặc vì sao contract bị bỏ quên.
+**Bisect only locates where a predicate flips**; it never explains queue backlogs or overlooked contracts by itself.
 
-### 26.9. Bước 7 — Giảm ảnh hưởng
+### 26.9. Step 7 — Mitigate impact
 
-Có thể cân nhắc:
-- Tắt flag async_invalidation nếu đường đồng bộ cũ còn tương thích.
-- Route GET progress qua nguồn đủ mới theo contract.
-- Thêm version check và fallback khi cache cũ.
-- Sửa consumer để xử lý event schema.
-- Giới hạn backlog/khôi phục queue.
-- Roll-forward hotfix hoặc rollback artifact nếu schema tương thích.
+Options to weigh:
+- Disable `async_invalidation` flag if legacy sync path stays compatible.
+- Route `GET` progress to an up-to-date source per contract.
+- Add cache version checks with fallback.
+- Fix consumers for the event schema.
+- Drain/limit queue backlogs.
+- Roll forward a hotfix or roll back artifacts if schema-compatible.
 
-Trước khi chọn phải kiểm tra **rủi ro DB migration, traffic và dữ liệu đã ghi**. Chỉ xóa cache có thể tạm giảm symptom nhưng không sửa nguyên nhân nếu invalidation tiếp tục lỗi.
+Evaluate **DB migration risks, traffic, and persisted data** before acting. Flushing caches alone offers only temporary relief if invalidations keep failing.
 
-### 26.10. Bước 8 — Bản sửa và regression tests
+### 26.10. Step 8 — Fix and regression tests
 
-Một giải pháp giả định:
-- Write path trả progress version sau commit.
-- GET của cùng session yêu cầu version không cũ hơn giá trị vừa ghi; nếu cache chưa đủ mới, đọc nguồn có thẩm quyền hoặc trả trạng thái chờ theo contract.
-- Event consumer xử lý version tương thích và idempotent.
-- Có alert cho queue/projection lag.
+Hypothetical fix:
+- Write path returns post-commit progress version.
+- Same-session `GET` requires version >= written value; if cache lags, fall back to authoritative source or return pending state per contract.
+- Event consumers handle versions compatibly and idempotently.
+- Add queue/projection lag alerts.
 
 Tests:
-- Read-after-write trong cùng session.
-- Duplicate completion retry.
-- Queue event delayed/out-of-order.
-- Cache miss/stale.
+- Same-session read-after-write.
+- Duplicate completion retries.
+- Delayed/out-of-order queue events.
+- Cache misses and staleness.
 - Cross-tenant authorization.
-- Migration compatibility với hai version API.
+- Schema/migration compatibility across two API versions.
 
-### 26.11. Bước 9 — Truy vết release và rollback
+### 26.11. Step 9 — Trace release and rollback
 
-Hotfix được merge qua PR, CI chạy trên merge candidate, build artifact digest D107, canary ở A rồi mở rộng. Deployment record nối:
+Hotfix merges via PR, CI verifies the merge candidate, builds digest `D107`, canaries in A, then rolls out broadly. Deployment records link:
 - Issue.
 - PR.
 - Fix commit.
@@ -2769,246 +2769,246 @@ Hotfix được merge qua PR, CI chạy trên merge candidate, build artifact di
 - Image digest.
 - Feature flag revision.
 - Migration status.
-- Monitoring result.
+- Monitoring metrics.
 
-Nếu lỗi tái phát sau ba tháng, có thể **đi từ metric/trace của pod về đúng source và lý do sửa**.
+If the bug returns months later, teams trace straight **from pod metrics/traces back to exact source and rationale**.
 
-### 26.12. Bước 10 — Postmortem không đổ lỗi
+### 26.12. Step 10 — Blameless postmortem
 
-Một kết luận có thể viết:
+Sample summary:
 
 ~~~text
 Impact:
-  Khoảng 8% GET progress trong giai đoạn canary tại vùng A
-  trả summary cũ sau completion thành công.
+  Roughly 8% of progress GETs during Region A canary
+  returned stale summaries after successful completions.
 
 Trigger:
-  async_invalidation enabled cho cohort A.
+  async_invalidation enabled for cohort A.
 
 Mechanism:
-  Consumer không xử lý một số event schema mới;
-  read path không kiểm tra cache version.
+  Consumers dropped certain new schema events;
+  read path lacked cache version checks.
 
 Contributing factors:
-  Contract test chỉ kiểm tra read-after-write với worker chạy ngay.
-  Alert queue lag chưa được cấu hình.
-  Rollout dùng cohort có dữ liệu phức tạp hơn staging.
+  Contract tests checked read-after-write only with instant workers.
+  Queue lag alerts were unconfigured.
+  Canary cohort carried more complex data than staging.
 
 Remediation:
   Version-aware reads; consumer compatibility;
   delayed-event regression tests; queue lag alerts;
-  rollout guardrail và tài liệu consistency SLO.
+  rollout guardrails and documented consistency SLOs.
 
 Verification:
-  Reproducer fail trước fix, pass sau fix;
-  P95 và stale-read metrics trở lại ngưỡng mục tiêu.
+  Reproducer failed pre-fix, passed post-fix;
+  p95 and stale-read metrics returned inside targets.
 ~~~
 
-Các con số là ví dụ giả định, không phải báo cáo sự cố đã xảy ra. Cấu trúc tập trung **cơ chế, bằng chứng và cải tiến**.
+Numbers are hypothetical examples, not a real incident report. Structure focuses on **mechanism, evidence, and systemic fixes**.
 
-### 26.13. Điểm rút ra
+### 26.13. Key takeaways from the case study
 
-- Git diff giúp tìm **thay đổi code**.
-- CI/tests giúp chứng minh **behavior trong môi trường kiểm soát**.
-- Deployment/audit cho biết **thay đổi nào thực sự chạy và lúc nào**.
-- Logs/metrics cho biết **cơ chế runtime**.
-- DB/queue/cache state cho biết **dữ liệu nào đã được đọc/ghi**.
-- Postmortem nối các bằng chứng thành **giả thuyết nhân quả có thể kiểm tra**.
+- Git diffs pinpoint **code edits**.
+- CI/tests verify **behavior in controlled settings**.
+- Deployment/audit logs show **what actually ran and when**.
+- Logs/metrics reveal **runtime mechanics**.
+- DB/queue/cache state reveals **what data was actually read/written**.
+- Postmortems weave evidence into **testable causal explanations**.
 
-Kết luận tốt nhất không phải “commit C105 có lỗi” mà là **“việc chuyển invalidation sang async làm vi phạm hợp đồng read-your-writes vì consumer lag không được xử lý và read path thiếu kiểm tra version”**.
+The best conclusion is not "commit C105 broke it," but **"moving invalidation async broke the read-your-writes contract because consumer lag went unhandled and reads lacked version checks."**
 
-## 27. Những ngộ nhận thường gặp
+## 27. Common misconceptions
 
-| Ngộ nhận | Vì sao sai hoặc thiếu | Cách hiểu đúng |
+| Misconception | Why it is wrong or incomplete | Accurate understanding |
 | --- | --- | --- |
-| “Git chỉ là nơi backup code” | Git còn tổ chức lịch sử và cộng tác | Dùng commit DAG, diff, review, refs |
-| “Git lưu mọi lần sửa trong editor” | Chỉ thay đổi được ghi vào commit/stash theo thao tác | Lịch sử không bao phủ mọi hành động |
-| “Working tree và index luôn giống nhau” | File có thể đã sửa nhưng chưa stage | Xem status, diff và diff --staged |
-| “git commit tự lấy mọi file đang sửa” | Commit thường lấy snapshot index | Stage có chọn lọc |
-| “Untracked file luôn hiện trong git diff” | Diff thường chỉ xét tracked content | Xem git status và add phù hợp |
-| “Một commit là bản copy thư mục vật lý” | Git dùng objects và tree references | Phân biệt model logic với storage |
-| “Git chỉ lưu patch” | Mô hình commit trỏ tới tree snapshot | Hiểu snapshot/content addressing |
-| “Hash chứng minh ai đã viết code” | Hash xác định nội dung object, không xác thực identity | Kết hợp signature/provenance/review |
-| “Git chỉ dùng SHA-1 mãi mãi” | Có hỗ trợ object format SHA-256 | Xem repository configuration |
-| “Branch là một thư mục khác” | Branch thường là ref trỏ commit | Mô hình nhánh theo graph |
-| “Tag và branch là như nhau” | Tag thường là mốc release, branch di chuyển khi commit | Dùng đúng refs/policy |
-| “HEAD luôn là tên một branch” | Có detached HEAD | Hiểu direct vs symbolic ref |
-| “Clone luôn chứa mọi lịch sử” | Có shallow/partial clone | Kiểm tra history coverage |
-| “Remote-tracking ref luôn mới nhất” | Chỉ phản ánh lần fetch gần đây | Fetch/verify trước quyết định |
-| “git pull chỉ download file” | Có thể fetch rồi merge/rebase | Hiểu integration strategy |
-| “Push thành công đồng nghĩa code đã release” | Merge/push/deploy là các sự kiện khác nhau | Lưu deployment mapping |
-| “Merge không conflict nghĩa không có bug” | Semantic conflict vẫn có thể xảy ra | Chạy integration tests |
-| “Merge luôn tạo commit mới” | Có fast-forward | Hiểu topology và policy |
-| “Rebase không đổi commit ID” | Replay tạo commit mới | Tránh rewrite shared history tùy tiện |
-| “Squash giữ toàn bộ topology ở main” | Thường gộp thành commit mới | Lưu liên kết PR/original commits |
-| “Cherry-pick di chuyển commit gốc” | Thường tạo commit mới trên branch đích | Theo dõi source commit |
-| “Amend là sửa object cũ tại chỗ” | Tạo commit mới | Thận trọng với published commit |
-| “Force-with-lease an toàn tuyệt đối” | Phụ thuộc expected ref và workflow | Phối hợp và bảo vệ shared refs |
-| “Conflict markers xóa hết thì logic đúng” | Text resolution có thể sai semantics | Test và review result |
-| “Formatter sửa nhiều dòng là nguyên nhân lỗi” | Số dòng không đo mức tác động | Xem behavior, dependencies |
-| “Commit mới nhất gây lỗi mới nhất” | Có config/data/deploy/feature flag | Dựng timeline, tái hiện |
-| “Commit timestamp bằng deployment time” | Build/canary/flag có thể diễn ra sau | Ghi artifact/deployment event |
-| “git blame xác định người có lỗi” | Dòng có thể được di chuyển/format, bug do điều kiện khác | Blame là manh mối, không là phán quyết |
-| “Blame main HEAD là đúng cho lỗi trên release cũ” | Hai phiên bản có thể khác | Dùng deployed commit |
-| “git bisect luôn tìm root cause” | Tìm commit thay đổi predicate dưới giả định | Phân tích mechanism sau bisect |
-| “Bisect dùng được với test ngẫu nhiên” | Flaky tests làm đánh dấu sai | Stabilize predicate, repeat/skip |
-| “Mọi commit cũ đều build được hôm nay” | Dependency/toolchain có thể đã mất | Reproducible environment/skip |
-| “Good/bad của bisect là tất cả tiêu chí chất lượng” | Predicate là một behavior cụ thể | Định nghĩa thật rõ |
-| “Bug xuất hiện là chỉ có một commit sai” | Có latent bug + config/traffic | Điều tra nhiều điều kiện |
-| “git revert xóa commit gốc” | Revert tạo commit mới đảo effect | Bảo tồn audit trail |
-| “git reset --hard chỉ dọn branch” | Có thể mất thay đổi chưa commit | Hiểu scope và sao lưu |
-| “restore --staged giống restore thường” | Một thao tác thay index, một thao tác thay working tree theo default | Xác nhận đối tượng được sửa |
-| “reflog là backup vĩnh viễn” | Local, có expiration và GC | Dùng recovery có giới hạn |
-| “Stash là nơi lưu công việc lâu dài” | Có thể conflict/quên/expire | Dùng branch/commit có chủ đích |
-| “Rollback code đảo mọi DB changes” | Dữ liệu/migration có thể không tương thích | Có rollback/roll-forward plan |
-| “Tag name bảo đảm artifact bất biến” | Tag/ref có thể di chuyển nếu policy cho phép | Lưu digest và bảo vệ refs |
-| “Một commit = một release = một deployment” | Nhiều build/environments/flags có thể khác | Lưu mapping xuyên các tầng |
-| “SemVer patch nghĩa không thể có migration” | Cần xét compatibility contract | Tách API/schema/data/deploy |
-| “SemVer là đặt ba số bất kỳ” | Có quy tắc theo public API | Áp dụng đúng major/minor/patch |
-| “CI xanh chứng minh không có lỗi” | Test có coverage hữu hạn | Review, observability, canary |
-| “PR diff chứa tất cả lý do quyết định” | Review/ADR/issue có thông tin ngoài Git | Giữ links và retention |
-| “Dependency lock bảo đảm mọi máy build giống hệt” | Còn toolchain, OS, source và timestamp | Xây reproducibility policy |
-| “Image tag luôn chỉ một artifact” | Tag có thể bị đổi mapping | Ghi immutable digest |
-| “Hash commit là bảo đảm supply-chain secure” | Build runner/dependency có thể bị compromise | Provenance/signature/CI isolation |
-| “.gitignore xóa secret đã commit” | Lịch sử và clone còn giữ | Revoke/rotate và xử lý history |
-| “Rewrite Git history thu hồi được secret” | Secret có thể đã bị copy ra ngoài | Rotate secret tại nguồn quyền |
-| “Đã có replica là có backup” | Xóa nhầm có thể lan sang replica | Backup và thử restore |
-| “Git history lưu được DB transaction history” | Đây là hai dòng phiên bản khác nhau | Migration/audit/event logs riêng |
-| “Log timestamp luôn cho biết causal order” | Clock skew, queue delay và replay | Dùng request IDs/versions |
-| “Tương quan thời gian đủ chứng minh nguyên nhân” | Nhiều thay đổi đồng thời | Đối chứng và phản chứng |
-| “Restart làm hết lỗi chứng minh do RAM” | Restart có thể reset cache/connection/routing | Thu thập thêm bằng chứng |
-| “Khôi phục thành công thì không cần postmortem” | Có thể còn latent causes và missing detection | Sửa nguyên nhân và guardrails |
-| “Nguyên nhân gốc luôn là người sửa code” | Bug thường là hệ quả nhiều điều kiện | Blameless, evidence-based RCA |
-| “Mọi lỗi đều có thể khép lại với một nguyên nhân chắc chắn” | Có thể thiếu log/artifact/test | Ghi mức độ chắc chắn |
+| "Git is just a code backup tool" | Git structures history and collaboration | Leverage commit DAG, diffs, reviews, refs |
+| "Git saves every editor keystroke" | Only explicitly committed/stashed edits enter | History excludes unrecorded actions |
+| "Working tree and index always match" | Files can be edited without staging | Check `status`, `diff`, and `diff --staged` |
+| "`git commit` grabs all modified files" | Commits snapshot the index | Stage selectively |
+| "Untracked files show in `git diff`" | Diff normally inspects tracked content | Check `git status` and add intentionally |
+| "Each commit copies the whole directory on disk" | Git uses objects and tree pointers | Separate logical model from pack storage |
+| "Git stores only patches" | Commits point to tree snapshots | Understand snapshots and content addressing |
+| "Hashes prove who wrote the code" | Hashes identify content, not authorship | Pair with signatures, provenance, reviews |
+| "Git uses SHA-1 forever" | SHA-256 object formats are supported | Check repository config |
+| "Branches are separate folders" | Branches are refs pointing to commits | Graph-based branching |
+| "Tags and branches are identical" | Tags mark releases; branches advance on commit | Apply proper ref policies |
+| "`HEAD` always names a branch" | Detached `HEAD` points directly to a commit | Distinguish direct vs. symbolic refs |
+| "Every clone holds full history" | Shallow and partial clones omit history | Verify history depth |
+| "Remote-tracking refs are live server views" | Reflects last fetch only | Fetch/verify before acting |
+| "`git pull` only downloads files" | Fetches and merges/rebases | Understand integration strategy |
+| "Successful push means released" | Merge, push, and deploy are separate events | Track deployment mappings |
+| "Conflict-free merge means bug-free" | Semantic conflicts still happen | Run integration tests |
+| "Merges always create merge commits" | Fast-forwards move refs directly | Know topology and repo policy |
+| "Rebase keeps commit IDs" | Replaying mints new commit IDs | Avoid rewriting shared history casually |
+| "Squash keeps full branch topology on `main`" | Collapses into one new commit | Preserve PR/source commit links |
+| "Cherry-pick moves the original commit" | Creates a new commit on target branch | Track source commit links |
+| "Amend edits the old commit in place" | Replaces it with a new commit | Careful with published commits |
+| "`--force-with-lease` is 100% foolproof" | Relies on local ref state and fetch timing | Coordinate and protect shared refs |
+| "Clearing markers guarantees right logic" | Text merges can break semantics | Test and review merged code |
+| "Formatting commits with huge diffs caused the bug" | Line count ≠ causal impact | Inspect semantics and dependencies |
+| "Newest commit caused newest bug" | Configs, data, deploys, flags shift too | Build timelines and reproduce |
+| "Commit timestamp equals deploy time" | Builds, canaries, and flags lag commits | Log artifact and deployment events |
+| "`git blame` identifies who is guilty" | Lines move/reformat; triggers live elsewhere | Blame is a clue, never a verdict |
+| "Blaming `main` HEAD explains old releases" | Deployed versions differ | Blame the exact deployed commit |
+| "`git bisect` always finds root cause" | Finds where a predicate flips under assumptions | Analyze mechanism afterward |
+| "Bisect works with flaky tests" | Random failures misclassify commits | Stabilize predicates, repeat/skip |
+| "Every old commit still builds today" | Old dependencies/toolchains vanish | Use reproducible environments or `skip` |
+| "Bisect good/bad covers overall quality" | Predicates test one specific behavior | Define crisp predicates |
+| "Every bug comes from one bad commit" | Latent bugs meet config/traffic shifts | Investigate multiple conditions |
+| "`git revert` deletes the original commit" | Creates a new inverting commit | Preserves audit trails |
+| "`git reset --hard` just cleans branches" | Discards uncommitted tracked changes | Check scope and back up first |
+| "`restore --staged` equals plain `restore`" | One edits index, the other edits working tree | Confirm target before running |
+| "Reflog is permanent backup" | Local, expires, subject to GC | Bounded recovery aid only |
+| "Stash is long-term task storage" | Conflicts, forgotten, expires | Prefer intentional branches/commits |
+| "Code rollback reverts all DB changes" | Data/migrations may stay incompatible | Plan compatibility and data recovery |
+| "Tag names guarantee immutable artifacts" | Mutable tags can move if allowed | Store digests and protect refs |
+| "1 commit = 1 release = 1 deployment" | Multiple builds, configs, and flags exist | Map across every layer |
+| "SemVer patch means zero migrations" | Compatibility spans multiple contracts | Separate API/schema/data/deploy |
+| "SemVer is three arbitrary numbers" | Governed by public API contracts | Apply major/minor/patch rules |
+| "Green CI proves zero bugs" | Test suites have finite coverage | Combine reviews, observability, canaries |
+| "PR diffs hold all design rationale" | Reviews, ADRs, issues live outside Git | Maintain links and retention |
+| "Lockfiles make all builds identical" | Toolchains, OS, sources, timestamps vary | Build holistic reproducibility policies |
+| "Image tags identify unique artifacts" | Tags can repoint | Record immutable digests |
+| "Commit hashes ensure secure supply chains" | Runners or dependencies may be compromised | Provenance, signing, CI isolation |
+| "`.gitignore` removes committed secrets" | History and clones retain them | Revoke/rotate and scrub history |
+| "Rewriting Git history revokes leaked secrets" | Copied clones may still hold them | Rotate secrets at source authorities |
+| "Replicas count as backups" | Accidental deletes replicate too | Maintain backups and test restores |
+| "Git history tracks DB transaction history" | Separate state lifecycles | Keep migration/audit/event logs |
+| "Log timestamps guarantee causal order" | Clock skew, queue delays, replays | Use request IDs and versions |
+| "Time correlation proves causation" | Concurrent shifts occur | Use controlled tests and falsification |
+| "Restart fixed it, so RAM caused it" | Restarts clear caches, pools, routing | Gather deeper evidence |
+| "Service recovered so skip postmortem" | Latent causes and detection gaps remain | Fix mechanisms and guardrails |
+| "Root cause is always the coder" | Failures emerge from systemic conditions | Blameless, evidence-based RCA |
+| "Every incident ends with one certain cause" | Missing logs/artifacts limit certainty | State confidence levels honestly |
 
-### 27.1. Nhìn chữ “đã lưu”, “đã phát hành”, “đã triển khai” cho đúng
+### 27.1. Reading "saved," "released," and "deployed" accurately
 
-Ba phát biểu sau không tương đương:
+These three statements are not equivalent:
 
 ~~~text
-Commit đã được tạo ở local.
-Commit đã được merge vào main.
-Artifact chứa commit đã được deploy tới production.
+Commit created locally.
+Commit merged to main.
+Artifact containing commit deployed to production.
 ~~~
 
-Thậm chí câu cuối vẫn cần biết **vùng/cohort/feature flag/config**. Những khái niệm khác nhau này là nguồn gốc của rất nhiều kết luận sai khi debug.
+Even the last requires checking **region, cohort, feature flags, and config**. Confusing these states causes countless debugging detours.
 
-### 27.2. Không biến lịch sử thành bằng chứng một chiều
+### 27.2. Never treat history as one-way proof
 
-Một commit nghi vấn chỉ tạo giả thuyết. Cần:
-- Có test trước/sau.
-- Biết môi trường.
-- Biết dữ liệu đầu vào.
-- Biết deployment artifact.
-- Kiểm tra các nguyên nhân khác.
-- Ghi điều chưa chứng minh.
+A suspect commit yields only a hypothesis. Require:
+- Before/after tests.
+- Known environment.
+- Input data.
+- Deployed artifact ID.
+- Ruling out alternative causes.
+- Documenting remaining unknowns.
 
-**Truy nguyên kỹ thuật là một quá trình kiểm chứng giả thuyết, không phải cuộc thi tìm hash nhanh nhất.**
+**Technical root-cause analysis is hypothesis testing, not a race to find the fastest hash.**
 
-## 28. Checklist truy nguyên thay đổi và điều tra sự cố
+## 28. Change-tracing and incident-investigation checklist
 
-### 28.1. Trước khi sửa code
+### 28.1. Before editing code
 
-- [ ] Đã ghi symptom, tác động và điều kiện tái hiện?
-- [ ] Đã xác định release, artifact digest và source commit đang chạy?
-- [ ] Đã kiểm tra working tree trước khi thao tác Git?
-- [ ] Đã nắm status/ref/branch hiện tại?
-- [ ] Đã phân biệt lỗi dữ liệu, API, cache, DB, network hay config?
-- [ ] Đã ghi request/trace IDs có thể liên kết với log?
-- [ ] Đã xác định dữ liệu/tenant/phiên bản bị ảnh hưởng?
-- [ ] Đã tránh dùng dữ liệu cá nhân thật trong test không cần thiết?
+- [ ] Recorded symptom, impact, and reproduction conditions?
+- [ ] Identified running release, artifact digest, and source commit?
+- [ ] Checked working tree before running Git commands?
+- [ ] Verified current status, refs, and branch?
+- [ ] Separated data, API, cache, DB, network, and config failure modes?
+- [ ] Captured request/trace IDs correlating with logs?
+- [ ] Scoped affected data, tenants, and versions?
+- [ ] Avoided unnecessary real personal data in tests?
 
-### 28.2. Khi xem lịch sử
+### 28.2. Inspecting history
 
-- [ ] Đã dùng log/diff để xem phạm vi thay đổi thực tế?
-- [ ] Đã tìm theo path, message hoặc pickaxe theo giả thuyết?
-- [ ] Đã xem merge base và branch topology?
-- [ ] Đã kiểm tra PR/ADR/issue cùng test liên quan?
-- [ ] Đã xem dependency/lockfile và config changes?
-- [ ] Đã dùng blame trên đúng deployed commit nếu cần?
-- [ ] Đã biết có squash/rebase/cherry-pick làm đổi commit IDs không?
-- [ ] Đã kiểm tra history đủ sâu, không phải shallow clone thiếu phạm vi?
+- [ ] Used `log`/`diff` to inspect true change scope?
+- [ ] Searched by path, message, or pickaxe against hypotheses?
+- [ ] Checked merge bases and branch topology?
+- [ ] Reviewed related PRs, ADRs, issues, and tests?
+- [ ] Inspected dependency/lockfile and config edits?
+- [ ] Ran `blame` against the exact deployed commit when needed?
+- [ ] Accounted for squashes, rebases, or cherry-picks altering commit IDs?
+- [ ] Verified clone depth is sufficient, not a truncated shallow clone?
 
-### 28.3. Khi tạo reproducer
+### 28.3. Building reproducers
 
-- [ ] Có baseline good và bad đã xác minh?
-- [ ] Predicate pass/fail rõ ràng?
-- [ ] Test data và environment có thể tái lập?
-- [ ] Có khóa dependency/runtime và kiểm soát clock/randomness khi cần?
-- [ ] Test fail trên version có lỗi, pass trên version sửa?
-- [ ] Nếu flaky, có chạy nhiều lần và ghi xác suất?
-- [ ] Có transaction/concurrency cases phù hợp?
-- [ ] Có phân biệt lỗi build cũ với behavior đang điều tra?
+- [ ] Verified good and bad baselines?
+- [ ] Crisp pass/fail predicate?
+- [ ] Reproducible test data and environment?
+- [ ] Locked dependencies/runtime and controlled clocks/randomness?
+- [ ] Test fails on buggy build and passes on fix?
+- [ ] Repeated flaky runs and recorded probability?
+- [ ] Covered relevant transaction/concurrency cases?
+- [ ] Distinguished old build failures from the target bug?
 
-### 28.4. Khi dùng bisect hoặc thao tác lịch sử
+### 28.4. Bisecting and history operations
 
-- [ ] Working tree sạch hoặc công việc chưa lưu đã được bảo vệ?
-- [ ] Đã xác định bad/good commits?
-- [ ] Có hiểu revert/reset/restore/rebase khác nhau không?
-- [ ] Đã tránh rewrite shared branch?
-- [ ] Có gọi bisect reset sau khi hoàn tất?
-- [ ] Có biết skip khi không kiểm chứng được một commit?
-- [ ] Có ghi commit nghi vấn cùng bằng chứng, không kết luận vội?
-- [ ] Có tránh force push ngoài quy trình team?
+- [ ] Working tree clean or unsaved work backed up?
+- [ ] Confirmed `bad` and `good` commits?
+- [ ] Clear on `revert`/`reset`/`restore`/`rebase` differences?
+- [ ] Avoided rewriting shared branches?
+- [ ] Ran `git bisect reset` after finishing?
+- [ ] Used `skip` for untestable intermediate commits?
+- [ ] Recorded suspect commits with evidence rather than jumping to conclusions?
+- [ ] Avoided out-of-process force-pushes?
 
-### 28.5. Khi giảm ảnh hưởng production
+### 28.5. Mitigating production impact
 
-- [ ] Đã xác định tác động của rollback binary tới DB/schema?
-- [ ] Có feature flag/canary/traffic routing an toàn?
-- [ ] Có nguy cơ ghi trùng hoặc mất dữ liệu do retry?
-- [ ] Có cách kiểm tra quyền và dữ liệu private sau mitigation?
-- [ ] Có sao lưu và khả năng phục hồi nếu migration gây hỏng?
-- [ ] Có metric để xác nhận symptom giảm đúng không?
-- [ ] Có cần cleanup/reconcile dữ liệu đã sai?
-- [ ] Có communication plan theo severity?
+- [ ] Evaluated binary rollback compatibility with DB/schemas?
+- [ ] Safe feature flags, canaries, or traffic routing available?
+- [ ] Checked retry risks for duplicates or data loss?
+- [ ] Verified permissions and privacy post-mitigation?
+- [ ] Backups and recovery ready if migrations broke?
+- [ ] Metrics confirm symptom dropped?
+- [ ] Assessed need for data cleanup/reconciliation?
+- [ ] Executed severity-appropriate communications?
 
-### 28.6. Khi phát hành bản sửa
+### 28.6. Shipping the fix
 
-- [ ] Regression test được bổ sung?
-- [ ] PR có giải thích mechanism và trade-off?
-- [ ] Required CI/review chạy trên đúng candidate?
-- [ ] Source commit, build ID, artifact digest được ghi?
-- [ ] Có changelog/release notes cho người sử dụng?
-- [ ] Có migration/compatibility/rollback plan?
-- [ ] Có cảnh báo và dashboard cho cơ chế lỗi?
-- [ ] Có audit release/approval khi thuộc yêu cầu tổ chức?
+- [ ] Regression tests added?
+- [ ] PR explains mechanism and trade-offs?
+- [ ] Required CI/reviews ran on exact candidate?
+- [ ] Recorded source commit, build ID, and artifact digest?
+- [ ] Added user-facing changelog/release notes?
+- [ ] Migration, compatibility, and rollback plans documented?
+- [ ] Alerts and dashboards added for the failure mechanism?
+- [ ] Release/approval audits completed per org policy?
 
-### 28.7. Khi viết postmortem
+### 28.7. Writing postmortems
 
-- [ ] Có tách symptom, trigger, direct mechanism và systemic causes?
-- [ ] Dòng thời gian có nguồn và timezone rõ?
-- [ ] Có nêu rõ các giả thuyết đã loại trừ?
-- [ ] Có mô tả điều gì chưa chắc chắn?
-- [ ] Không quy kết lỗi cá nhân thiếu bằng chứng?
-- [ ] Action items có owner, tiêu chí thành công và ưu tiên?
-- [ ] Có xem lại test, rollout và monitoring?
-- [ ] Có giữ retention phù hợp cho logs và artifact evidence?
+- [ ] Separated symptom, trigger, direct mechanism, and systemic causes?
+- [ ] Timeline states sources and timezones clearly?
+- [ ] Listed ruled-out hypotheses?
+- [ ] Stated remaining uncertainties?
+- [ ] Avoided blaming individuals without systemic context?
+- [ ] Action items carry owners, success criteria, and priorities?
+- [ ] Reviewed test, rollout, and monitoring gaps?
+- [ ] Set appropriate retention for logs and artifact evidence?
 
-### 28.8. Quy trình quyết định đơn giản
+### 28.8. Simple decision workflow
 
 ~~~text
-Có một regression mới?
+New regression observed?
         |
         v
-Xác định artifact/env và symptom
+Identify artifact/env and symptom
         |
         v
-Có test tái hiện tin cậy?
+Reliable reproducer test exists?
      /              \
-    Có              Không
-     |                |
-     v                v
-Chọn good/bad       Thu thập log,
-baseline            data, config,
-     |              tạo reproducer
-     v                |
-Xem diff/log         |
-và bisect nếu hợp     |
-     |                |
-     +-------+--------+
+   Yes               No
+    |                 |
+    v                 v
+Pick good/bad     Gather logs,
+baselines         data, configs,
+    |             build reproducer
+    v                 |
+Inspect diff/log      |
+& bisect if apt       |
+    |                 |
+    +--------+--------+
              |
              v
-    Kiểm tra cơ chế bằng đối chứng
+    Verify mechanism via controls
              |
              v
     Mitigate/rollback/roll-forward
@@ -3017,41 +3017,41 @@ và bisect nếu hợp     |
     Regression tests + provenance
              |
              v
-    Postmortem và ngăn tái diễn
+    Postmortem & prevent recurrence
 ~~~
 
-Một nhánh điều tra có thể quay lại bước thu thập chứng cứ nhiều lần. **Không bắt buộc dùng bisect cho mọi sự cố** nếu nguyên nhân đã xác định bằng dữ liệu/metrics khác.
+Investigations frequently loop back to gather more evidence. **Bisect is optional** when metrics or logs already pinpoint the cause.
 
-## 29. Bài tập thực hành và hướng giải
+## 29. Practice exercises and guided answers
 
-### Bài tập 1 — Phân biệt ba vùng của Git
+### Exercise 1 — Git's three areas
 
-Bạn sửa src/progress.py, chạy git add src/progress.py, rồi lại sửa thêm một dòng nhưng chưa chạy git add lần hai. Nếu commit ngay, thay đổi nào được lưu?
+You edit `src/progress.py`, run `git add src/progress.py`, then add one more line without running `git add` again. If you commit now, what gets saved?
 
-**Hướng giải:** Commit thường lấy snapshot của **index/staging area**. Phần đã stage từ lần git add trước có trong commit, còn dòng mới chưa stage nằm trong working tree và thường **không có trong commit**. Dùng git diff để xem phần chưa stage và git diff --staged để xem phần sắp commit.
+**Answer:** `git commit` snapshots the **index/staging area**. Edits from the first `git add` enter the commit, while the newer unstaged line stays in the working tree **outside the commit**. Use `git diff` for unstaged edits and `git diff --staged` for staged edits.
 
-### Bài tập 2 — Trạng thái untracked
+### Exercise 2 — Untracked files
 
-Bạn tạo file tests/test_retry.py nhưng git diff không hiển thị nó. File đã bị mất chưa?
+You create `tests/test_retry.py`, yet `git diff` omits it. Was the file lost?
 
-**Đáp án:** Chưa thể kết luận. Tệp mới **untracked** có thể hiện trong git status nhưng không có trong git diff giữa tracked working tree và index. Kiểm tra status và chỉ git add khi file thực sự nên đưa vào commit. Không dùng reset --hard hay xóa file chỉ vì diff không hiện.
+**Answer:** Not necessarily. New **untracked** files appear in `git status`, not in `git diff` between tracked working-tree files and the index. Check `git status` and `git add` only if it belongs in the commit. Never run `reset --hard` or delete files just because `diff` looks empty.
 
-### Bài tập 3 — Tìm commit của một thay đổi
+### Exercise 3 — Finding when an identifier entered
 
-Bạn cần biết commit nào đã thêm identifier completedCount. Lệnh nào là điểm bắt đầu phù hợp?
+You need the commit that introduced `completedCount`. Which commands make good starting points?
 
-**Hướng giải:** Có thể dùng:
+**Answer:** Try:
 
 ~~~bash
 git log -S"completedCount" --oneline
 git log -p -- src/progress.py
 ~~~
 
--S tìm commit làm thay đổi số lần xuất hiện chuỗi theo quy tắc Git; kiểm tra patch/PR khi có kết quả. Nếu chỉ thay biểu thức mà số lần xuất hiện giữ nguyên, cân nhắc -G hoặc log theo path.
+`-S` finds commits changing the occurrence count of that string per Git rules; inspect resulting patches/PRs. If edits modified expressions while keeping occurrence counts unchanged, try `-G` or path logs.
 
-### Bài tập 4 — Branch và commit DAG
+### Exercise 4 — Branches and the commit DAG
 
-Cho sơ đồ:
+Given:
 
 ~~~text
 A --- B --- C           main
@@ -3059,217 +3059,217 @@ A --- B --- C           main
         D --- E         feature
 ~~~
 
-Hãy nêu merge base gần nhất của main và feature trong sơ đồ và số parent của một merge commit thông thường khi hợp nhất E vào C.
+Identify the nearest merge base of `main` and `feature`, and how many parents a normal merge commit has when merging `E` into `C`.
 
-**Đáp án:** Merge base là **B**; merge commit M thông thường có **hai parent** chỉ tới C và E. Nhưng nếu branch main chưa tiến từ B và Git có thể fast-forward thì không cần merge commit mới; sơ đồ hiện tại cả hai đã phát triển nên không phải trường hợp fast-forward đơn giản.
+**Answer:** Merge base is **`B`**; a standard merge commit `M` has **two parents** pointing to `C` and `E`. (Fast-forward happens only if `main` has not diverged from `B`; since both advanced here, a regular merge is needed.)
 
-### Bài tập 5 — Fast-forward
+### Exercise 5 — Fast-forward
 
-Lịch sử chỉ có A—B ở main và feature A—B—C—D. Nếu main chưa có thay đổi khác, có thể fast-forward tới D không?
+`main` sits at `A—B`, and `feature` sits at `A—B—C—D`. Since `main` has no other edits, can `main` fast-forward to `D`?
 
-**Đáp án:** Có, nếu D là descendant của B và policy/lệnh cho phép fast-forward. Ref main di chuyển tới D, không bắt buộc tạo merge commit. Điều này **không làm mất** C/D; chúng nằm trong lịch sử main sau khi ref di chuyển.
+**Answer:** Yes, because `D` descends from `B` and if repo policy/flags allow fast-forwards. `main` simply moves to `D` without a merge commit. Neither `C` nor `D` is lost—both remain in `main` history.
 
-### Bài tập 6 — Merge conflict nhưng không có bug?
+### Exercise 6 — Conflict-free merge means zero bugs?
 
-Hai branch sửa hai file khác nhau. Git tự merge và trả thành công. Có thể bỏ qua CI và review không?
+Two branches edit separate files. Git auto-merges cleanly. Can CI and reviews be skipped?
 
-**Đáp án:** Không. Có thể có **semantic conflict**: branch A đổi API, branch B gọi API cũ. Merge không conflict chỉ nói engine ghép được snapshots; cần integration tests và review behavior.
+**Answer:** No. **Semantic conflicts** can still lurk: branch A changed an API while branch B calls the old signature. Clean text merges prove only snapshot combination; run integration tests and behavioral reviews.
 
-### Bài tập 7 — Rebase có làm đổi commit ID?
+### Exercise 7 — Does rebase change commit IDs?
 
-Feature có commits E/F tách từ B. Main đã tới D. Rebase feature lên D tạo E'/F'. Các commit IDs E/F có còn là IDs của E'/F' không?
+`feature` has `E`/`F` off `B`. `main` moved to `D`. Rebasing `feature` onto `D` yields `E'`/`F'`. Do `E`/`F` and `E'`/`F'` share identical commit IDs?
 
-**Đáp án:** Thường **không**, vì parent graph và commit objects thay đổi. E'/F' là commit mới. Với branch đã chia sẻ, rewrite có thể khiến lịch sử diverge; nên phối hợp và hạn chế force push.
+**Answer:** Usually **no**, because parent links and commit objects change. `E'`/`F'` are brand-new commits. On shared branches, rewriting history causes divergence; coordinate and avoid casual force-pushes.
 
-### Bài tập 8 — Cherry-pick hotfix
+### Exercise 8 — Cherry-picking a hotfix
 
-Một fix H trên main cần đưa vào release/2.4 mà không lấy tất cả tính năng main mới. Có thể dùng thao tác nào và cần kiểm tra gì?
+Fix `H` on `main` must reach `release/2.4` without pulling newer `main` features. What operation fits and what needs checking?
 
-**Đáp án:** Có thể dùng **cherry-pick H** vào release branch, tạo commit mới có tác dụng patch tương ứng. Cần kiểm tra dependency của H, conflict, test release branch, compatibility schema và giữ liên kết với PR/source commit. Không cho rằng commit ID được giữ nguyên.
+**Answer:** **`git cherry-pick H`** applies `H`'s patch as a new commit on the release branch. Check `H`'s dependencies, conflicts, release-branch tests, schema compatibility, and keep PR/source commit links. Never assume the commit ID stays unchanged.
 
-### Bài tập 9 — Một commit quá nhiều mục đích
+### Exercise 9 — One commit with too many goals
 
-Một PR vừa sửa lỗi tính tiến độ, vừa đổi UI đăng nhập và nâng 30 dependencies. Vì sao khó truy nguyên về sau?
+A PR simultaneously fixes progress counting, redesigns login UI, and bumps 30 dependencies. Why is tracing harder later?
 
-**Đáp án:** Khi bug xuất hiện có nhiều cơ chế thay đổi đồng thời, diff/review/bisect khó cô lập. Nếu các việc độc lập, nên chia thành các change sets có mục đích và test riêng, **nhưng không tạo trạng thái trung gian hỏng** chỉ để giảm số dòng.
+**Answer:** When regressions occur, mixing unrelated mechanisms complicates diffs, reviews, and bisects. Split independent work into focused changesets with matching tests—**without leaving broken intermediate states** just to shrink diff sizes.
 
-### Bài tập 10 — So sánh diff và log range
+### Exercise 10 — Diff vs. log range
 
-Một người nói git log A..B và git diff A B luôn trả cùng nội dung. Đúng không?
+Someone claims `git log A..B` and `git diff A B` always convey identical information. Correct?
 
-**Đáp án:** Không. Log range mô tả **tập commit reachable từ B nhưng không từ A**, còn diff mô tả **sự khác biệt nội dung giữa hai snapshots**. Merge/revert có thể khiến danh sách commit và khác biệt nội dung không tương ứng một–một.
+**Answer:** No. Log ranges list **commits reachable from `B` but not `A`**, whereas diffs compare **content between two snapshots**. Merges and reverts mean commit lists and net content diffs do not map one-to-one.
 
-### Bài tập 11 — Commit timestamp
+### Exercise 11 — Commit timestamps
 
-Commit C được tạo thứ Hai. Bug xuất hiện chiều thứ Năm. Có thể kết luận bug chỉ bắt đầu tồn tại thứ Hai không?
+Commit `C` was created Monday. A bug surfaces Thursday afternoon. Can we conclude the bug started existing Monday?
 
-**Đáp án:** Chưa. Code có thể chưa được build/deploy tới thứ Năm; feature flag hoặc migration có thể bật sau; runtime data thay đổi. Cần xem **artifact digest, deploy/flag/audit timeline** và điều kiện tái hiện.
+**Answer:** No. Code may not have built/deployed until Thursday; flags or migrations may have toggled later; runtime data may have shifted. Check **artifact digests, deploy/flag/audit timelines**, and repro conditions.
 
-### Bài tập 12 — git blame có phải quy trách nhiệm?
+### Exercise 12 — Does `git blame` assign fault?
 
-Blame cho thấy dòng if mới được sửa bởi Developer A, nhưng lỗi chỉ xuất hiện sau khi B bật feature flag. Ai là nguyên nhân?
+Blame attributes an `if` line to Developer A, yet the bug surfaced only after B enabled a feature flag. Who caused it?
 
-**Đáp án:** Không thể quy kết từ hai thông tin ấy. Cần xác định **cơ chế kỹ thuật**: điều kiện if hoạt động ra sao khi flag bật, requirement/test trước đó thế nào và những điều kiện góp phần. Blame là manh mối lịch sử, không là phán quyết trách nhiệm cá nhân.
+**Answer:** Neither fact alone answers causation. Identify the **technical mechanism**: how the `if` behaved under the flag, prior specs/tests, and contributing conditions. Blame is a historical pointer, not personal guilt.
 
-### Bài tập 13 — Tính số bước của bisect
+### Exercise 13 — Counting bisect steps
 
-Một lịch sử tuyến tính lý tưởng có 128 commit ứng viên, một phép test xác định và tính đơn điệu tốt/xấu. Tìm kiếm nhị phân cần khoảng bao nhiêu lượt chia đôi trong trường hợp lý tưởng?
+An ideal linear history has 128 candidate commits, deterministic testing, and monotonic good/bad behavior. Roughly how many halving steps does binary search need in the ideal case?
 
-**Đáp án:** Vì \(128=2^7\), cần khoảng **7 lần chia đôi** để thu hẹp 128 khả năng xuống 1 theo mô hình lý tưởng, cộng những lượt kiểm tra baseline/đầu mút tùy quy trình. Git bisect trên commit DAG thực và các skip có thể khác.
+**Answer:** Since \(128=2^7\), roughly **7 halving checks** narrow 128 candidates to 1 in the ideal model, plus baseline endpoint checks per workflow. Real `git bisect` on merge DAGs with skips may vary.
 
-### Bài tập 14 — Flaky test
+### Exercise 14 — Flaky tests
 
-Test bug fail ở 20% lần chạy dù code không đổi. Có nên đánh dấu một commit là bad sau đúng một lần fail?
+A bug test fails 20% of runs on unchanged code. Should one failure mark a commit `bad`?
 
-**Đáp án:** Không nên nếu đang yêu cầu bisect có kết quả tin cậy. Cần ổn định environment, tăng số lần chạy theo tiêu chí, ghi logs, hoặc dùng skip nếu chưa phân loại được. **Bisect với predicate ngẫu nhiên dễ cho commit sai**.
+**Answer:** No, if reliable bisect results matter. Stabilize environments, run repeated trials, log runs, or `skip` uncertain commits. **Bisecting noisy predicates misidentifies commits.**
 
-### Bài tập 15 — Good baseline không chắc tốt
+### Exercise 15 — Untested "good" baselines
 
-Một team lấy commit đầu tháng làm good chỉ vì không có ticket lỗi, nhưng chưa chạy reproducer trên commit đó. Rủi ro?
+A team picks an early-month commit as `good` because no bug tickets existed then, without running the reproducer on it. Risk?
 
-**Đáp án:** Commit ấy có thể **đã chứa bug** nhưng chưa có dữ liệu/traffic kích hoạt. Cần chạy cùng regression predicate và điều kiện tái hiện trên good candidate. “Không có ticket” không phải bằng chứng test pass.
+**Answer:** That commit may **already carry the bug**, merely untriggered by data or traffic yet. Always execute the regression predicate on `good` candidates. "Zero tickets" is not passing test proof.
 
-### Bài tập 16 — Revert hay reset?
+### Exercise 16 — Revert vs. reset?
 
-Một commit H đã merge lên main, nhiều người đã fetch. Team muốn hủy hiệu ứng của H nhưng giữ audit trail. Nên ưu tiên phương án nào?
+Commit `H` merged into `main` and teammates fetched it. The team wants to undo `H` while keeping an audit trail. Which option fits?
 
-**Đáp án:** **git revert H** thường phù hợp hơn rewrite shared history bằng reset/force push, vì tạo commit mới đảo patch và vẫn thấy lịch sử. Cần kiểm tra conflict, thay đổi sau H và các tác dụng ngoài source; revert code **không tự rollback database**.
+**Answer:** **`git revert H`** beats rewriting shared history via reset/force-push because it adds a new inverting commit preserving history. Check conflicts, dependent edits, and external side effects; reverting code **never rolls back databases automatically**.
 
-### Bài tập 17 — Mất thay đổi chưa commit
+### Exercise 17 — Losing uncommitted edits
 
-Một developer định chạy git reset --hard HEAD để “làm sạch” repository, trong khi progress.py chứa hai giờ làm việc chưa commit. Hậu quả có thể là gì?
+A developer prepares to run `git reset --hard HEAD` to "clean up" while `progress.py` holds two hours of uncommitted work. What can happen?
 
-**Đáp án:** --hard có thể **loại bỏ thay đổi tracked chưa commit** trong working tree/index theo target. Phải xem git status/diff, tạo commit/stash/backup có kiểm soát trước nếu muốn giữ công việc. Không coi reflog là nơi chắc chắn cứu được các chỉnh sửa chưa commit.
+**Answer:** `--hard` can **wipe uncommitted tracked changes** in working tree/index to match the target. Inspect `git status`/`diff` and commit, stash, or back up intentionally first. Never trust reflog to rescue uncommitted edits.
 
-### Bài tập 18 — Bỏ stage nhưng giữ nội dung
+### Exercise 18 — Unstaging without losing work
 
-Bạn đã git add nhầm file cấu hình local, muốn bỏ stage mà không xóa chỉnh sửa trong working tree. Lệnh nào là lựa chọn phù hợp?
+You accidentally `git add` a local config file and want to unstage it while keeping working-tree edits. What command fits?
 
-**Đáp án:** Có thể dùng:
+**Answer:** Use:
 
 ~~~bash
 git restore --staged -- path/to/config
 ~~~
 
-Nó thay index theo nguồn phù hợp, thường giữ working tree. Sau đó kiểm tra git status và bảo đảm file không chứa secret đã được commit ở lịch sử khác.
+It resets the index entry while preserving the working tree. Inspect `git status` afterward and verify no secrets were committed earlier in history.
 
-### Bài tập 19 — Reflog và commit mồ côi
+### Exercise 19 — Reflog and orphaned commits
 
-Bạn reset branch khỏi một commit vừa tạo local. git log trên branch không còn thấy nó. Có khả năng nào tìm lại?
+You reset a branch past a recent local commit, and `git log` no longer shows it. Can it be recovered?
 
-**Hướng giải:** Kiểm tra **git reflog** để tìm HEAD/ref cũ, tạo branch/trỏ ref tới commit còn tồn tại nếu xác minh đúng. Nhưng reflog local có retention/expiration và garbage collection; không hứa cứu được mọi thay đổi.
+**Answer:** Check **`git reflog`** for the prior `HEAD`/ref entry and point a branch/ref back to that commit if intact. Note local reflogs expire and garbage collection eventually prunes unreachable objects; recovery is not guaranteed forever.
 
-### Bài tập 20 — Rollback sau migration
+### Exercise 20 — Rollback after migrations
 
-Release mới đã chuyển completedCount sang completedLessonIds và nhiều record được ghi theo schema mới. Team chỉ deploy binary cũ để rollback. Vấn đề gì?
+A release switched `completedCount` to `completedLessonIds` and wrote rows under the new schema. Deploying old binaries alone to roll back causes what issue?
 
-**Đáp án:** Binary cũ có thể **không đọc/ghi đúng schema/dữ liệu mới**. Cần kiểm tra expand–migrate–contract compatibility, backup, kế hoạch chuyển dữ liệu/roll-forward và test. Rollback source artifact không tự đảo migration và dữ liệu.
+**Answer:** Older binaries **may fail to read or write the new schema/data**. Check expand–migrate–contract compatibility, backups, data transitions/roll-forward plans, and tests. Rolling back source artifacts never reverts migrations or data.
 
-### Bài tập 21 — SemVer
+### Exercise 21 — SemVer
 
-Một library công bố public API ổn định ở v2.4.1. Bản mới thêm một hàm public tương thích ngược, không phá hợp đồng cũ. Theo SemVer nên tăng phần nào?
+A library exposes a stable public API at `v2.4.1`. The next release adds a backward-compatible public function without breaking old contracts. Under SemVer, which segment increments?
 
-**Đáp án:** Thông thường tăng **MINOR** thành v2.5.0 (giả sử không có yêu cầu khác). Sửa lỗi tương thích ngược thường tăng PATCH; breaking public API tăng MAJOR. Quy tắc dựa trên **hợp đồng public**, không số dòng diff.
+**Answer:** Normally **MINOR**, becoming `v2.5.0` (absent other changes). Backward-compatible bug fixes bump `PATCH`; breaking public API changes bump `MAJOR`. Versioning follows **public contracts**, not diff line counts.
 
-### Bài tập 22 — Tag và artifact digest
+### Exercise 22 — Tags vs. artifact digests
 
-Một tag v2.4.1 trỏ tới commit C, nhưng hai image build từ C có digest D1 và D2 khác nhau. Khi điều tra pod đang chạy, biết tag là đủ chưa?
+Tag `v2.4.1` points to commit `C`, yet two images built from `C` carry distinct digests `D1` and `D2`. When debugging a live pod, is knowing the tag sufficient?
 
-**Đáp án:** Chưa. Cần biết **artifact digest thực được deploy**, build ID, toolchain/dependency/config. Cùng source commit không tự bảo đảm binary giống nhau nếu input build khác. Tag có thể được cấu hình thay đổi trên remote nên cần policy bảo vệ.
+**Answer:** No. Identify the **exact deployed artifact digest**, build ID, toolchain, dependencies, and config. Identical source commits do not guarantee identical binaries if build inputs vary. Protect mutable tags on remotes.
 
-### Bài tập 23 — .gitignore và secret
+### Exercise 23 — `.gitignore` and secrets
 
-Một developer vô tình commit token rồi thêm .env vào .gitignore và xóa token ở commit tiếp theo. Token đã an toàn chưa?
+A developer accidentally commits a token, adds `.env` to `.gitignore`, and deletes the token in the next commit. Is the token safe?
 
-**Đáp án:** Chưa. Secret có thể tồn tại trong commit cũ, clone, CI logs hoặc artifacts. Cần **revoke/rotate token**, audit truy cập, cập nhật secret management/scanning và cân nhắc xử lý history theo quy trình. Xóa khỏi HEAD không thu hồi quyền của token đã lộ.
+**Answer:** No. The secret persists in older commits, clones, CI logs, and artifacts. **Revoke/rotate the token**, audit access, enforce secret scanning, and consider history purging per process. Deleting from `HEAD` never revokes exposed credentials.
 
-### Bài tập 24 — CI xanh nhưng production lỗi
+### Exercise 24 — Green CI yet production breaks
 
-Một PR pass unit tests và build. Sau deploy, production gặp lỗi do queue consumer dùng event schema cũ. “CI xanh” có sai không?
+A PR passes unit tests and builds cleanly. Post-deploy, production fails because queue consumers expect an older event schema. Was "CI green" wrong?
 
-**Đáp án:** CI pass đúng **những check đã chạy**, nhưng test suite thiếu hợp đồng tương thích producer/consumer hoặc rollout. Cần contract/integration tests, schema versioning, canary, monitoring lag và kế hoạch migration. Không đồng nhất CI xanh với chứng minh toàn hệ đúng.
+**Answer:** CI accurately passed **the checks configured**, yet lacked producer/consumer contract and rollout compatibility tests. Add contract/integration tests, schema versioning, canaries, lag monitors, and migration plans. Never equate green CI with whole-system proof.
 
-### Bài tập 25 — Lịch sử dữ liệu
+### Exercise 25 — Data lineage
 
-Một bản progress summary là 12 dù bảng completion đã có 13 record. Git log cho thấy code aggregate không đổi. Có thể loại trừ hoàn toàn bug được không?
+A progress summary reads `12` even though `lesson_completions` holds `13` records. Git logs show aggregation code stayed unchanged. Can we rule out bugs completely?
 
-**Đáp án:** Không. Cần kiểm tra **event processing, cache lag, query conditions, replica, data corruption hoặc deployment config**. Cùng source không đồng nghĩa dataflow đúng. Truy nguyên data lineage và job/watermark bên cạnh commit history.
+**Answer:** No. Inspect **event processing, cache lag, query filters, read replicas, data corruption, or deployment configs**. Unchanged source never guarantees accurate live dataflows. Trace data lineage and job watermarks alongside Git history.
 
-### Bài tập 26 — Correlation và causation
+### Exercise 26 — Correlation vs. causation
 
-Lỗi xuất hiện lúc 10:18, sau khi canary deploy lúc 10:15. Có thể tuyên bố chắc chắn canary gây lỗi không?
+Errors spiked at 10:18 following a 10:15 canary deploy. Can we conclude with certainty the canary caused them?
 
-**Đáp án:** Chưa. Có tương quan thời gian mạnh, nhưng còn migration, traffic, flag, external service hoặc cache expiry. Cần **so cohort, artifact, metrics, reproducer và đối chứng**, đồng thời ghi mức độ chắc chắn của kết luận.
+**Answer:** Not yet. Temporal correlation is strong, yet migrations, traffic surges, flags, external outages, or cache expirations could coincide. **Compare cohorts, artifacts, metrics, reproducers, and controlled tests**, stating confidence levels honestly.
 
-### Bài tập 27 — Khả năng tái hiện
+### Exercise 27 — Reproducibility
 
-Một regression chỉ fail trên laptop của một người, không fail trên CI. Hãy nêu ít nhất bốn biến môi trường cần so sánh.
+A regression fails only on one developer's laptop and passes on CI. Name at least four environmental variables to compare.
 
-**Hướng giải:** Runtime/compiler version, dependency lock, OS/architecture, timezone/locale, filesystem case sensitivity, build flags, database/fixture state, random seed, concurrency, external API responses, environment variables, feature flags. Có thể dùng container/test environment cố định và seed để thu hẹp.
+**Answer:** Runtime/compiler version, dependency lockfile, OS/architecture, timezone/locale, filesystem case sensitivity, build flags, DB/fixture state, random seeds, concurrency, external API responses, environment variables, and feature flags. Pinned containers/test environments and seeds help narrow discrepancies.
 
-### Bài tập 28 — Source provenance
+### Exercise 28 — Source provenance
 
-Một image production được gắn tên learning-api:latest. Team muốn tìm commit tương ứng nhưng tag đã bị cập nhật. Nên lưu gì ở lần deploy sau?
+A production image is tagged `learning-api:latest`. The team wants the matching commit, yet the tag already moved. What should future deployments record?
 
-**Đáp án:** Lưu **immutable artifact digest**, source repository/full commit ID, CI build run, toolchain/dependency information, environment/config/flag version và deployment event. Tên tag mutable không đủ làm chứng cứ có thể truy nguyên.
+**Answer:** Record **immutable artifact digests**, source repo/full commit IDs, CI build runs, toolchain/dependency metadata, environment/config/flag versions, and deployment events. Mutable tags never suffice for traceable evidence.
 
-### Bài tập 29 — Postmortem
+### Exercise 29 — Postmortem
 
-Một báo cáo viết “Developer A sửa dòng sai gây toàn bộ sự cố. Đã restart service và vấn đề hết”. Báo cáo còn thiếu gì?
+A report states: "Developer A broke a line causing the whole outage. Restarted service and issue resolved." What is missing?
 
-**Đáp án:** Thiếu symptom/impact, timeline, artifact/config, direct mechanism, các yếu tố góp phần, bằng chứng tái hiện/đối chứng, nguyên nhân restart có hiệu lực, dữ liệu cần repair, detection gaps, regression tests, action items và mức độ chưa chắc chắn. Nên dùng **blameless, evidence-based analysis**, không quy cá nhân từ blame.
+**Answer:** Missing impact/symptoms, timeline, artifact/config versions, direct mechanism, contributing factors, reproduction/control evidence, why restarting worked, data needing reconciliation, detection gaps, regression tests, action items, and uncertainty levels. Practice **blameless, evidence-based analysis**, never blaming individuals from `blame`.
 
-### Bài tập 30 — Thiết kế quy trình tổng hợp
+### Exercise 30 — Comprehensive workflow design
 
-Một nền tảng học tập có 20 developer, ba môi trường dev/staging/prod, database thường xuyên migrate, CI/CD, feature flags và dịch vụ cache/queue. Yêu cầu: **có thể truy nguyên bất kỳ regression nào tới phiên bản thực chạy, khôi phục an toàn và giảm tái diễn**. Hãy đề xuất quy trình từ yêu cầu đến incident.
+A learning platform has 20 developers, dev/staging/prod environments, frequent DB migrations, CI/CD, feature flags, and cache/queue services. Goal: **trace any regression to the exact running build, recover safely, and curb recurrence**. Propose a workflow from requirements to incident response.
 
-**Hướng giải tham khảo:**
+**Reference solution:**
 
-**1. Yêu cầu:** Mỗi feature/fix có issue với behavior, invariant, tiêu chí chấp nhận và impact. Có link tới ADR nếu thay kiến trúc.
+**1. Requirements:** Every feature/fix ticket states behaviors, invariants, acceptance criteria, and impacts. Link ADRs for architectural shifts.
 
-**2. Mã nguồn:** Sử dụng feature branch, commits có mục đích rõ, PR/approval, review API/database/security. Không đưa secrets vào Git; dùng secret scanning.
+**2. Source control:** Feature branches, clear commits, PR approvals, API/DB/security reviews. Keep secrets out of Git; enable secret scanning.
 
-**3. Kiểm thử:** Regression/unit/integration/contract tests gắn với commit và merge candidate; concurrency/feature flag/migration tests cho đường nhạy cảm. Khóa dependencies, lưu test configuration.
+**3. Testing:** Regression/unit/integration/contract suites tied to commits and merge candidates; concurrency, flag, and migration tests on critical paths. Lock dependencies and record test configs.
 
-**4. Lịch sử:** Git refs, merge strategy, tags/release branches có chính sách. Rebase/force push chỉ trong phạm vi cho phép và phải giữ PR→commit mapping.
+**4. History:** Govern refs, merge policies, and tags/release branches. Restrict rebases/force-pushes while preserving PR→commit mappings.
 
-**5. Build:** CI tạo immutable artifact, ghi full commit ID, build ID, digest, dependency lock/SBOM và test results. Artifact được lưu đủ thời hạn cần điều tra.
+**5. Build:** CI produces immutable artifacts recording full commit ID, build ID, digest, dependency locks/SBOMs, and test outcomes. Retain artifacts long enough for investigations.
 
-**6. Deploy:** Ghi environment, region, rollout cohort, image digest, migration version, feature flag revision và thời điểm. Canary theo dõi metric trước khi rollout toàn bộ.
+**6. Deployment:** Log environment, region, cohort, image digest, migration version, flag revision, and timestamp. Monitor canary metrics prior to full rollout.
 
-**7. Vận hành:** Trace IDs nối request qua API/DB/cache/queue, metrics replica/queue/cache lag, errors, latency và business invariants. Audit logs có quyền/retention.
+**7. Operations:** Propagate trace IDs across API/DB/cache/queue; monitor replica/queue/cache lag, error rates, latency, and business invariants. Retain protected audit logs.
 
-**8. Incident:** Xác định ảnh hưởng/phiên bản thực chạy; thu thập logs/metrics và config; tạo reproducer; dùng diff/log/blame/bisect phù hợp; phân biệt trigger với direct/systemic causes; thử phản chứng.
+**8. Incidents:** Scope impact and running build; gather logs/metrics/configs; build a reproducer; apply diff/log/blame/bisect as warranted; distinguish triggers from direct/systemic causes; test falsifying hypotheses.
 
-**9. Mitigation:** Rollback artifact, tắt flag hoặc roll-forward hotfix tùy schema/data compatibility. Kiểm tra transaction, retry/idempotency, dữ liệu bị ảnh hưởng và phục hồi sau thao tác.
+**9. Mitigation:** Roll back artifacts, disable flags, or roll forward hotfixes per schema/data compatibility. Check transactions, retry/idempotency safety, impacted rows, and post-action recovery.
 
-**10. Phòng ngừa:** Bổ sung regression/contract tests, monitor, checklist review, rollout guardrail, ADR, postmortem có action items và bằng chứng hoàn tất.
+**10. Prevention:** Add regression/contract tests, monitors, review checklists, rollout guardrails, ADRs, and blameless postmortems with tracked action items.
 
-**Tiêu chí thành công:** Từ một request lỗi ở production có thể tìm được **artifact digest → build/source commit → PR/issue → tests/decision → mitigation**, và từ một commit biết được **nó đã deploy ở đâu, khi nào, theo cấu hình nào**. Quy trình vẫn cần nhận diện điều chưa chắc chắn thay vì khẳng định một commit tự giải thích mọi nguyên nhân.
+**Success criteria:** Any production failure request traces cleanly **artifact digest → build/source commit → PR/issue → tests/decisions → mitigation**, and any commit maps forward to **where, when, and with what config it deployed**. Maintain honesty around unknowns rather than pretending one commit explains everything.
 
-## 30. Tổng kết
+## 30. Summary
 
-**Quản lý phiên bản** là phương pháp lưu và tổ chức trạng thái nguồn theo thời gian; **lịch sử thay đổi** là nguồn chứng cứ về nội dung và quan hệ phát triển; **truy nguyên nguyên nhân** là phương pháp kết hợp lịch sử ấy với điều kiện runtime, dữ liệu và thử nghiệm để giải thích một hành vi quan sát được.
+**Version control** organizes source states over time; **change history** provides evidence on contents and lineage; **root-cause investigation** combines that history with runtime conditions, data, and experiments to explain observed behavior.
 
-Ở mức khoa học máy tính:
-- Git vận hành theo **objects, content-addressing và commit DAG**.
-- Branch/tag là **refs** tới trạng thái, không phải thư mục sao chép độc lập.
-- Diff mô tả **khác biệt nội dung**, log range mô tả **quan hệ reachable trong graph**.
-- Bisect tận dụng **tìm kiếm theo phép chia đôi** khi có good/bad predicate đáng tin.
-- Root-cause analysis yêu cầu **lập giả thuyết, đối chứng và tính tái lập**, không dừng ở sự trùng thời gian.
+At the computer science level:
+- Git operates on **objects, content addressing, and a commit DAG**.
+- Branches and tags are **refs** to states, not isolated folder copies.
+- Diffs describe **content differences**, while log ranges describe **graph reachability**.
+- Bisect leverages **binary search** given deterministic good/bad predicates.
+- Root-cause analysis demands **hypotheses, controls, and reproducibility**, never stopping at temporal coincidence.
 
-Ở mức kỹ nghệ phần mềm:
-- Staging và commits có mục đích giúp review và phục hồi.
-- Merge, rebase, cherry-pick, reset, revert và reflog có **tác dụng khác nhau**, cần kiểm tra scope trước khi dùng.
-- PR/CI/issue/ADR giúp lưu lý do, kiểm tra và trách nhiệm quyết định.
-- Tag/SemVer/changelog mô tả release và compatibility, nhưng deployment phải có **artifact digest cùng cấu hình thực**.
-- Database schema, dữ liệu, queue và feature flags có lịch sử **khác với Git source**.
-- Security, dependency locks, signed artifacts, SBOM và audit giúp mở rộng truy nguyên sang **chuỗi cung ứng phần mềm**.
+At the software engineering level:
+- Selective staging and focused commits aid review and recovery.
+- Merge, rebase, cherry-pick, reset, revert, and reflog carry **distinct effects**—verify scope before running.
+- PRs, CI, issues, and ADRs preserve rationale, verification, and accountability.
+- Tags, SemVer, and changelogs frame releases and compatibility, while deployments demand **artifact digests plus live configs**.
+- Database schemas, data, queues, and feature flags carry **histories separate from Git source**.
+- Security controls, dependency locks, signed artifacts, SBOMs, and audits extend traceability across the **software supply chain**.
 
-Khi gặp một regression, quy trình đáng tin là: **xác định artifact thật → thu thập symptom và dữ liệu → tạo phép thử tái hiện → khoanh thay đổi bằng log/diff/bisect → xác minh cơ chế bằng đối chứng → chọn mitigation an toàn → viết regression test → lưu postmortem và cải tiến quy trình**.
+When facing a regression, follow a trustworthy workflow: **identify the actual artifact → capture symptoms and data → build a reproducible test → narrow changes with logs/diffs/bisect → confirm the mechanism via controls → choose safe mitigation → add regression tests → record postmortem learnings and strengthen guardrails**.
 
-Một commit có thể trả lời **“mã đã thay đổi như thế nào?”**; một deployment record trả lời **“thay đổi nào thực sự chạy?”**; metrics/traces và test trả lời **“vì sao người dùng quan sát hành vi ấy?”**. Ba câu hỏi cần được nối lại, không đánh đồng.
+Commits answer **"how did code change?"**; deployment records answer **"what actually ran?"**; metrics, traces, and tests answer **"why did users see that behavior?"** Connect all three instead of conflating them.
 
-Hãy luôn tự hỏi: **“Tôi đang xem đúng phiên bản không?”, “Tệp này đã stage hay chỉ ở working tree?”, “Thay đổi này có giữ nguyên behavior khi merge không?”, “Test có thật sự phân biệt good/bad không?”, “Có dữ liệu/config ngoài Git ảnh hưởng không?”, “Khôi phục code có làm hỏng schema mới không?”, “Tôi có bằng chứng về nguyên nhân hay chỉ thấy tương quan?”**.
+Keep asking: **"Am I inspecting the right version?", "Is this file staged or only in the working tree?", "Will this merge keep semantics intact?", "Does my test truly separate good from bad?", "Are off-Git data or configs involved?", "Will rolling back code break new schemas?", "Do I have causal evidence or just correlation?"**
 
-Nắm vững những câu hỏi ấy giúp nhóm phần mềm **cộng tác có kiểm soát, tái hiện được lỗi, truy nguyên thay đổi bằng chứng và phục hồi hệ thống mà không đánh đổi tính đúng hoặc sự an toàn của dữ liệu**.
+Mastering these questions enables teams to **collaborate with control, reproduce defects reliably, trace changes with evidence, and recover systems without sacrificing correctness or data safety**.

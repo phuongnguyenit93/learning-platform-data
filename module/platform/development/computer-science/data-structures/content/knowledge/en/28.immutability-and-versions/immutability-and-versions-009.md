@@ -1,158 +1,158 @@
-# Trie băm HAMT và ánh xạ bất biến
+# Hash Array Mapped Trie (HAMT) and Immutable Maps
 
-> **Chương:** Bất biến và phiên bản
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Immutability and Versions
+> **Module:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Một ánh xạ bất biến (*immutable map*) cho phép tra cứu khóa và giá trị nhưng không sửa phiên bản đang có. Khi thêm, thay hoặc xóa một cặp khóa-giá trị, thao tác trả về một ánh xạ mới; ánh xạ cũ vẫn đại diện cho trạng thái trước đó. Trie băm ánh xạ (*Hash Array Mapped Trie*, HAMT) là một cách triển khai phổ biến cho hợp đồng này.
+An *immutable map* allows looking up keys and values without mutating the existing version. When adding, replacing, or deleting a key-value pair, the operation returns a new map; the old map still represents the previous state. A *Hash Array Mapped Trie* (HAMT) is a popular implementation for this contract.
 
-HAMT kết hợp hai ý tưởng: dùng hàm băm để đưa khóa vào một đường đi có độ sâu giới hạn, và dùng trie phân nhánh để định vị các mục. Các phiên bản mới chỉ tạo lại những node trên đường đi thay đổi; các nhánh không đổi được chia sẻ. Cách này giữ được lịch sử phiên bản mà không phải sao chép toàn bộ map sau mỗi lần cập nhật.
+HAMT combines two ideas: using a hash function to route keys along a bounded-depth path, and using a branching trie to locate entries. New versions recreate only the nodes along the changed path; unchanged branches are shared. This retains version history without copying the entire map on every update.
 
-Bài học đặt HAMT trong phạm vi `COMPUTER_SCIENCE_DATA_STRUCTURES`, nơi ta học mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Trọng tâm ở đây là bất biến của node, thao tác get/set/delete, structural sharing và chi phí thời gian/bộ nhớ khi duy trì nhiều phiên bản.
+This lesson places HAMT within `COMPUTER_SCIENCE_DATA_STRUCTURES`, where we study arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. The focus here is on node immutability, `get`/`set`/`delete` operations, structural sharing, and time/memory costs when maintaining multiple versions.
 
-## 1. Ánh xạ bất biến là gì?
+## 1. What Is an Immutable Map?
 
-Map lưu các cặp khóa-giá trị. Với khóa `k`, thao tác lookup trả về giá trị đang gắn với khóa đó. Một map mutable có thể thay đổi tại chỗ; mọi alias trỏ tới map thường nhìn thấy trạng thái mới.
+Maps store key-value pairs. Given key `k`, lookup returns the value currently associated with that key. A mutable map can change in place; all aliases pointing to the map typically see the new state.
 
-Map bất biến có hợp đồng khác:
+An immutable map has a different contract:
 
-- Sau khi tạo, một phiên bản giữ nguyên các cặp khóa-giá trị của nó.
-- Phép set hoặc delete trả về một phiên bản mới.
-- Phiên bản cũ tiếp tục dùng được và không bị cập nhật ngầm.
-- Nhiều phiên bản có thể chia sẻ node không thay đổi.
-- Việc tra cứu một phiên bản không làm thay đổi cấu trúc của phiên bản đó.
+- After creation, a version retains its exact key-value pairs.
+- A `set` or `delete` operation returns a new version.
+- The old version remains usable and is never silently updated.
+- Multiple versions can share unchanged nodes.
+- Looking up in a version does not mutate that version's structure.
 
-Ví dụ, nếu `M0` chứa `{"a": 1, "b": 2}`, thao tác `M1 = M0.set("a", 9)` tạo map mới có `{"a": 9, "b": 2}`. `M0` vẫn chứa `{"a": 1, "b": 2}`.
+For example, if `M0` holds `{"a": 1, "b": 2}`, the operation `M1 = M0.set("a", 9)` creates a new map holding `{"a": 9, "b": 2}`. `M0` still holds `{"a": 1, "b": 2}`.
 
-### 1.1. Bất biến của container và bất biến của payload
+### 1.1. Container Immutability vs. Payload Immutability
 
-HAMT bảo vệ cấu trúc map: node, bitmap, thứ tự con và liên kết giữa các node không bị sửa tại chỗ. Điều đó chưa tự làm cho mọi giá trị được lưu trở thành bất biến sâu.
+HAMT protects the map structure: nodes, bitmaps, child ordering, and links between nodes are never modified in place. That does not automatically make every stored value deeply immutable.
 
-Nếu map lưu một list mutable làm value, hai phiên bản có thể cùng tham chiếu tới list đó. Sửa list qua một alias sẽ làm nội dung quan sát được thay đổi ở cả hai phiên bản, dù topology của HAMT không đổi.
+If a map stores a mutable list as a value, two versions can both reference that list. Mutating the list through one alias causes the observable contents to change in both versions, even though the HAMT topology does not change.
 
-Muốn snapshot sâu, khóa và value cần bất biến, hoặc phải sao chép/đóng gói payload theo hợp đồng rõ ràng. HAMT tự nó cung cấp persistence cho cấu trúc map, không tự đóng băng toàn bộ đồ thị object nằm bên trong.
+For deep snapshots, keys and values must be immutable, or payloads must be copied/wrapped according to a clear contract. HAMT itself provides persistence for the map structure, without automatically freezing the entire inner object graph.
 
-### 1.2. Vì sao không chỉ dùng read-only view?
+### 1.2. Why Not Just Use a Read-Only View?
 
-Một read-only view thường chỉ chặn thao tác ghi qua một tham chiếu. Chủ sở hữu map nền vẫn có thể cập nhật nó, và view live có thể nhìn thấy thay đổi đó.
+A read-only view typically only blocks write operations through a single reference. The owner of the backing map can still update it, and a live view can observe those changes.
 
-HAMT persistent cung cấp phiên bản ổn định: khi tạo phiên bản mới, root mới được trả về, còn root cũ tiếp tục trỏ tới trạng thái cũ. Không cần giữ một map mutable bên dưới rồi chỉ che phương thức ghi.
+A persistent HAMT provides stable versions: when creating a new version, a new root is returned, while the old root continues pointing to the old state. There is no need to keep a mutable map underneath and merely hide write methods.
 
-## 2. Từ hash tới trie
+## 2. From Hash to Trie
 
-Trie thông thường đi theo ký tự hoặc bit của khóa. HAMT trước tiên băm khóa rồi chia đầu ra hash thành các nhóm bit. Mỗi nhóm bit chọn một nhánh ở một tầng trie.
+Standard tries follow characters or bits of the key. HAMT first hashes the key and then splits the hash output into bit groups. Each bit group selects a branch at one trie level.
 
-Giả sử hash có `w` bit và mỗi tầng tiêu thụ `r` bit. Số nhánh tối đa ở mỗi tầng là:
+Suppose a hash has `w` bits and each level consumes `r` bits. The maximum number of branches at each level is:
 
 `B=2^r`.
 
-Với `r=5`, mỗi tầng có tối đa 32 nhánh. Một hash 32 bit cần tối đa `ceil(32/5)=7` tầng; hash 64 bit cần tối đa `ceil(64/5)=13` tầng.
+With `r=5`, each level has up to 32 branches. A 32-bit hash requires at most `ceil(32/5)=7` levels; a 64-bit hash requires at most `ceil(64/5)=13` levels.
 
-Tại tầng có độ lệch bit `s`, chỉ số nhánh là:
+At a level with bit offset `s`, the branch index is:
 
 `slot(h,s)=(h >> s) AND (B-1)`.
 
-Ở đây `h` là hash của khóa. Mỗi tầng dùng một nhóm bit khác nhau để đi sâu vào trie.
+Here `h` is the key's hash. Each level uses a different bit chunk to descend deeper into the trie.
 
-### 2.1. Ví dụ chia hash thành nhóm 5 bit
+### 2.1. Example Splitting a Hash into 5-Bit Chunks
 
-Với hash 64 bit, các tầng lần lượt xem những nhóm bit bắt đầu tại độ lệch 0, 5, 10, 15 và tiếp tục cho tới 60. Tầng cuối chỉ còn 4 bit có ý nghĩa; các giá trị slot của tầng đó vẫn nằm trong khoảng 0 đến 15.
+With a 64-bit hash, levels successively inspect bit chunks starting at offsets 0, 5, 10, 15, and so on up to 60. The final level only has 4 significant bits left; slot values at that level remain in the range 0 to 15.
 
-Độ sâu được giới hạn bởi độ rộng hash, không phải bởi số phần tử n theo cách cây tìm kiếm cân bằng hoạt động. Nếu dùng hash 64 bit và nhóm 5 bit, đường đi có tối đa 13 tầng trước khi xử lý collision cùng hash.
+Depth is bounded by hash width, not by element count `n` as in balanced search trees. Using 64-bit hashes and 5-bit chunks, paths have at most 13 levels before handling same-hash collisions.
 
-### 2.2. Vì sao gọi là trie băm?
+### 2.2. Why Is It Called a Hash Trie?
 
-Khóa gốc không quyết định trực tiếp nhánh bằng ký tự hay giá trị số của nó. Hash của khóa quyết định các nhóm bit dẫn đường. Vì vậy, HAMT giữ được đặc tính phân tán của hash table và dùng cấu trúc trie để hỗ trợ chia sẻ phiên bản.
+The original key does not directly determine branches by its characters or numeric value. The key's hash determines the routing bit chunks. Thus, HAMT preserves the distribution characteristics of a hash table while using a trie structure to support version sharing.
 
-HAMT không phải cây tìm kiếm có thứ tự theo khóa. Duyệt các mục không tạo ra thứ tự tăng dần, và predecessor/range query không phải thao tác tự nhiên của cấu trúc này.
+HAMT is not an ordered search tree by key. Iterating over entries does not produce ascending key order, and predecessor/range queries are not natural operations for this structure.
 
-## 3. Các loại node trong HAMT
+## 3. Node Types in HAMT
 
-Một HAMT cần biểu diễn mục dữ liệu, nhánh trie và trường hợp nhiều khóa có cùng hash.
+A HAMT needs to represent data entries, trie branches, and the case where multiple keys share the same hash.
 
-### 3.1. Leaf node
+### 3.1. Leaf Node
 
-Leaf chứa:
+A leaf holds:
 
-- Hash của khóa.
-- Khóa gốc.
-- Giá trị gắn với khóa.
+- The key's hash.
+- The original key.
+- The value associated with the key.
 
-Giữ khóa gốc là cần thiết vì hash có thể va chạm. Khi lookup thấy hash trùng, cấu trúc vẫn phải so sánh khóa bằng phép equality để xác định đúng mục.
+Retaining the original key is necessary because hashes can collide. When lookup sees matching hashes, the structure must still compare keys via equality to identify the right entry.
 
-### 3.2. Bitmap-indexed node
+### 3.2. Bitmap-Indexed Node
 
-Một node phân nhánh có thể có tới 32 vị trí con. Nếu lưu sẵn một mảng 32 con ở mọi node, nhiều node thưa sẽ lãng phí bộ nhớ. HAMT thường dùng bitmap để chỉ ra vị trí nào đang có con, sau đó lưu các con hiện diện trong một mảng gọn.
+A branching node can have up to 32 child positions. Always storing a 32-element array in every node would waste memory on sparse nodes. HAMT typically uses a bitmap to indicate which slots currently have children, then stores present children in a compact array.
 
-Với slot `i`:
+For slot `i`:
 
 `bit=1 << i`.
 
-Nếu bitmap có bit đó, child tồn tại. Vị trí của child trong tuple gọn là số bit 1 nằm trước slot i:
+If the bitmap has that bit set, the child exists. The child's index in the compact tuple is the number of 1-bits preceding slot `i`:
 
 `position=popcount(bitmap AND (bit-1))`.
 
-Ví dụ bitmap có các slot 1, 4 và 7. Mảng con chỉ có ba phần tử theo thứ tự slot tăng dần. Slot 4 nằm ở vị trí 1 trong mảng vì chỉ có một bit bật trước nó.
+For example, the bitmap has slots 1, 4, and 7 set. The child array has only three elements in ascending slot order. Slot 4 sits at index 1 in the array because only one bit is set before it.
 
-### 3.3. Collision node
+### 3.3. Collision Node
 
-Hai khóa khác nhau có thể tạo cùng hash đầy đủ. Khi đó các nhóm bit không thể tách chúng thành nhánh khác nhau. Collision node giữ nhiều leaf có cùng hash và lookup tiếp tục so sánh khóa gốc.
+Two different keys can produce the exact same full hash. In that case, bit chunks cannot separate them into distinct branches. A collision node holds multiple leaves with the same hash, and lookup continues by comparing original keys.
 
-Collision node bảo đảm tính đúng đắn khi hash va chạm, nhưng nếu nhiều khóa cố ý hoặc tình cờ có cùng hash, lookup trong collision node có thể tuyến tính theo số khóa ở đó.
+Collision nodes ensure correctness on hash collisions, though if many keys intentionally or accidentally share the same hash, lookup within a collision node can be linear in the number of keys there.
 
-### 3.4. Dense array node
+### 3.4. Dense Array Node
 
-Một số triển khai chuyển bitmap node sang dense array node khi số nhánh con đã đủ lớn. Dense node lưu trực tiếp mảng con có kích thước B để truy cập nhanh hơn; khi xóa làm node thưa đi, triển khai có thể nén trở lại bitmap node.
+Some implementations convert a bitmap node into a dense array node once its child count grows large enough. A dense node directly stores a child array of size B for faster access; when deletions make the node sparse again, the implementation can compress it back to a bitmap node.
 
-Bài cài đặt tham khảo bên dưới chỉ dùng bitmap-indexed node để làm rõ ý tưởng. Dense node là tối ưu hóa triển khai, không phải điều kiện bắt buộc để HAMT hoạt động.
+The reference implementation below uses only bitmap-indexed nodes to clarify the core idea. Dense nodes are an implementation optimization, not a requirement for HAMT to work.
 
-## 4. Các thao tác chính
+## 4. Core Operations
 
-### 4.1. Lookup: get(key)
+### 4.1. Lookup: `get(key)`
 
-Lookup tính hash của khóa, sau đó đi qua trie theo từng nhóm bit:
+Lookup computes the key's hash, then walks the trie by bit chunks:
 
-1. Tại bitmap node, tính slot từ nhóm bit hiện tại.
-2. Kiểm tra bit tương ứng trong bitmap.
-3. Nếu bit không bật, khóa không tồn tại.
-4. Nếu bit bật, dùng popcount để tìm child trong mảng gọn rồi đi xuống tầng tiếp theo.
-5. Tại leaf, so sánh hash và khóa gốc.
-6. Tại collision node, kiểm tra các leaf có cùng hash.
+1. At a bitmap node, compute the slot from the current bit chunk.
+2. Check the corresponding bit in the bitmap.
+3. If the bit is unset, the key does not exist.
+4. If the bit is set, use `popcount` to find the child in the compact array and descend to the next level.
+5. At a leaf, compare the hash and original key.
+6. At a collision node, inspect leaves sharing that hash.
 
-Lookup chỉ đọc node, không thay đổi bitmap hoặc mảng con. Vì node bất biến, nhiều reader có thể dùng chung một root mà không cần khóa để bảo vệ các thao tác ghi lên chính cấu trúc đó.
+Lookup only reads nodes and never modifies bitmaps or child arrays. Because nodes are immutable, multiple readers can share a root without locks protecting against writes to that structure itself.
 
-### 4.2. Insert hoặc update: set(key, value)
+### 4.2. Insert or Update: `set(key, value)`
 
-Set tính hash và đi theo đường trie giống lookup. Khi tới vị trí cần thay đổi:
+`set` computes the hash and follows the trie path just like lookup. Upon reaching the position to modify:
 
-- Nếu chưa có child tại slot, tạo leaf mới và bật bit trong bitmap.
-- Nếu gặp leaf có cùng hash và cùng khóa, tạo leaf mới chứa value mới.
-- Nếu gặp leaf có hash khác, tạo các bitmap node cần thiết để tách hai mục theo nhóm bit đầu tiên khác nhau.
-- Nếu gặp collision node cùng hash, thay leaf có khóa trùng hoặc thêm leaf mới vào nhóm collision.
-- Khi quay lui khỏi đệ quy, tạo lại các node tổ tiên trên đường đi và giữ nguyên các child không đổi.
+- If there is no child at the slot, create a new leaf and turn on the bit in the bitmap.
+- If encountering a leaf with the same hash and same key, create a new leaf containing the new value.
+- If encountering a leaf with a different hash, create the bitmap nodes needed to separate both entries at the first differing bit chunk.
+- If encountering a collision node with the same hash, replace the matching leaf or append a new leaf to the collision group.
+- While unwinding from recursion, recreate ancestor nodes along the path and keep unchanged children intact.
 
-Phiên bản cũ tiếp tục dùng các node cũ. Phiên bản mới trỏ tới root mới, trong đó nhánh vừa thay đổi được tạo lại.
+The old version continues using the old nodes. The new version points to the new root, where the modified branch has been recreated.
 
-### 4.3. Delete(key)
+### 4.3. `delete(key)`
 
-Delete đi tới leaf theo hash và slot. Nếu khóa không tồn tại, có thể trả lại chính phiên bản hiện tại. Nếu tìm thấy:
+`delete` walks to the leaf by hash and slot. If the key does not exist, it can return the current version itself. If found:
 
-- Xóa leaf khỏi bitmap node cha.
-- Tắt bit tương ứng và bỏ child khỏi mảng gọn.
-- Nếu node không còn child, trả về rỗng cho cha.
-- Nếu collision node chỉ còn một leaf, có thể thay collision node bằng leaf đó.
-- Nếu node chỉ còn một bitmap child, không phải lúc nào cũng được gộp ngay; child bitmap cần giữ đúng độ sâu hash của nó.
+- Remove the leaf from the parent bitmap node.
+- Turn off the corresponding bit and omit the child from the compact array.
+- If the node has no children left, return empty to the parent.
+- If a collision node has only one leaf remaining, the collision node can be replaced by that leaf.
+- If a node has only one bitmap child remaining, it cannot always be collapsed upward immediately; the bitmap child must maintain its exact hash depth.
 
-Sau đó, các node tổ tiên trên đường đi được tạo lại. Các nhánh không liên quan vẫn được chia sẻ với phiên bản cũ.
+Afterward, ancestor nodes along the path are recreated. Unrelated branches remain shared with the old version.
 
-### 4.4. Vì sao phải giữ đúng độ sâu?
+### 4.4. Why Must Depth Be Preserved?
 
-Slot ở mỗi tầng được lấy từ một nhóm bit cụ thể. Nếu xóa một node rồi gộp tùy tiện một bitmap child lên trên, child đó có thể bị đọc ở độ lệch bit sai. Leaf có thể được gộp an toàn hơn vì leaf tự giữ hash đầy đủ và không phụ thuộc tầng; bitmap node thì phụ thuộc vị trí tầng.
+The slot at each level is extracted from a specific bit chunk. If after deleting a node you arbitrarily collapse a bitmap child upward, that child may be read at the wrong bit offset. Leaves can be collapsed upward more safely because leaves store their full hash and do not depend on level depth; bitmap nodes depend on level position.
 
-Đây là một bất biến quan trọng của trie: mỗi bitmap node phải được diễn giải ở đúng độ lệch bit tương ứng với độ sâu của nó.
+This is a key trie invariant: every bitmap node must be interpreted at the exact bit offset corresponding to its depth.
 
-## 5. Structural sharing và các phiên bản
+## 5. Structural Sharing and Versions
 
-Giả sử map có root `R0`. Khi cập nhật một khóa, HAMT tạo root `R1` mới. Chỉ những node trên đường từ root tới leaf được tạo lại; các nhánh còn lại được giữ nguyên tham chiếu.
+Suppose a map has root `R0`. When updating one key, HAMT creates a new root `R1`. Only nodes on the path from root to leaf are recreated; remaining branches retain their existing references.
 
 ```text
              R0                         R1
@@ -161,79 +161,79 @@ Giả sử map có root `R0`. Khi cập nhật một khóa, HAMT tạo root `R1`
          |                            |
         ...                          ...
 
-A1 là đường đi đã được tạo lại.
-B0 và C0 vẫn được chia sẻ giữa hai phiên bản.
+A1 is the recreated path.
+B0 and C0 remain shared between both versions.
 ```
 
-Hình minh họa cho thấy root và nhánh A được tạo mới; nhánh B và C không đổi nên dùng chung. Không có node nào trong B0 hoặc C0 bị sửa.
+The illustration shows the root and branch A created new; branches B and C are unchanged and thus shared. No node in `B0` or `C0` is modified.
 
-### 5.1. Lợi ích của structural sharing
+### 5.1. Benefits of Structural Sharing
 
-- Giữ lịch sử phiên bản mà không copy toàn bộ map.
-- Tạo snapshot nhanh khi phần lớn dữ liệu không đổi.
-- Hỗ trợ undo/redo bằng cách giữ các root trước đó.
-- Cho phép reader cũ tiếp tục đọc phiên bản cũ trong khi writer tạo root mới.
-- Giảm lượng cấp phát so với copy toàn bộ map ở mỗi lần cập nhật.
+- Retains version history without copying the entire map.
+- Creates snapshots quickly when most data does not change.
+- Supports undo/redo by keeping previous roots.
+- Allows old readers to keep reading old versions while a writer creates a new root.
+- Reduces allocations compared to copying the entire map on every update.
 
-### 5.2. Bộ nhớ vẫn cần được quản lý
+### 5.2. Memory Still Must Be Managed
 
-Structural sharing không có nghĩa phiên bản cũ miễn phí. Mọi node chỉ được giải phóng khi không còn phiên bản hoặc tham chiếu nào cần nó. Nếu ứng dụng giữ vô hạn các root cũ, những node chỉ còn được root cũ sử dụng vẫn chiếm bộ nhớ.
+Structural sharing does not mean old versions are free. Every node is freed only when no version or reference needs it anymore. If an application keeps old roots indefinitely, nodes used solely by old roots still occupy memory.
 
-Cần xác định chính sách vòng đời phiên bản: giữ bao nhiêu snapshot, khi nào bỏ lịch sử, và cách runtime thu hồi node không còn tham chiếu.
+A version lifecycle policy is needed: how many snapshots to keep, when to drop history, and how the runtime reclaims unreferenced nodes.
 
-### 5.3. Nhiều reader và writer đồng thời
+### 5.3. Concurrent Readers and Writers
 
-Một reader có thể lấy root hiện tại `R0` rồi dùng root đó trong toàn bộ tác vụ. Writer tạo `R1` bằng cách cập nhật persistent map và công bố root mới. Reader đang giữ `R0` tiếp tục thấy phiên bản cũ; reader bắt đầu sau khi `R1` được công bố có thể nhận phiên bản mới.
+A reader can grab the current root `R0` and use that root for its entire task. A writer creates `R1` by updating the persistent map and publishing the new root. Readers holding `R0` continue seeing the old version; readers starting after `R1` is published can receive the new version.
 
-Node bất biến cho phép nhiều reader duyệt cùng một root mà không khóa từng node. Tuy nhiên, việc công bố root mới vẫn phải tuân theo cơ chế đồng bộ hoặc quy tắc atomic publication của ngôn ngữ/runtime. Nếu có nhiều writer, cần khóa, compare-and-swap hoặc cơ chế phối hợp tương đương để tránh writer sau ghi đè cập nhật của writer trước. Persistent structure không tự giải quyết xung đột cập nhật.
+Immutable nodes allow multiple readers to traverse the same root without per-node locks. However, publishing the new root must still obey the language/runtime's synchronization or atomic publication rules. If there are multiple writers, locks, compare-and-swap, or equivalent coordination is required to prevent a later writer from overwriting an earlier writer's update. Persistent structures do not automatically resolve update conflicts.
 
-Trong ngôn ngữ quản lý bộ nhớ thủ công, cần thêm quy tắc thu hồi node: không giải phóng node đang được reader cũ sử dụng. Garbage collector hoặc reference counting có thể hỗ trợ, nhưng vẫn cần quản lý lifetime đúng.
+In languages with manual memory management, node reclamation rules must also be added: do not free nodes still in use by old readers. Garbage collection or reference counting can help, yet lifetimes must still be managed properly.
 
-## 6. Độ phức tạp thời gian và bộ nhớ
+## 6. Time and Memory Complexity
 
-Gọi:
+Let:
 
-- `n` là số cặp khóa-giá trị trong map.
-- `w` là số bit của hash.
-- `r` là số bit được dùng ở mỗi tầng.
-- `B=2^r` là số slot tối đa ở mỗi node.
-- `c` là số leaf trong collision node được kiểm tra.
+- `n` be the number of key-value pairs in the map.
+- `w` be the number of bits in the hash.
+- `r` be the number of bits consumed per level.
+- `B=2^r` be the maximum number of slots per node.
+- `c` be the number of leaves inspected in a collision node.
 
-Độ sâu tối đa của trie là:
+The maximum trie depth is:
 
 `d=ceil(w/r)`.
 
-Nếu thao tác bit, hash và equality trên khóa có chi phí hằng số, mỗi tầng có chi phí hằng số vì B cố định. Do đó lookup có chi phí:
+Assuming bit operations, hashing, and key equality take constant time, each level has constant cost since `B` is fixed. Hence lookup costs:
 
 `O(d+c)=O(ceil(w/r)+c)`.
 
-Nếu hash phân bố tốt, collision node thường nhỏ và thời gian gần với `O(w/r)`. Với hash 64 bit và r=5, số tầng tối đa là 13, nên lookup thường rất ngắn trong thực tế.
+If hashes distribute well, collision nodes are typically small and time is close to `O(w/r)`. With 64-bit hashes and `r=5`, maximum depth is 13, so lookup paths are typically very short in practice.
 
-Set và delete cũng đi qua tối đa d tầng và tạo lại các node trên đường đi. Với B cố định, chi phí cập nhật cấu trúc là `O(d)` node mới, cộng chi phí xử lý collision node nếu có. Cập nhật collision node có thể cần copy tuple chứa c leaf, tức `O(c)`.
+`set` and `delete` also traverse at most `d` levels and recreate nodes along the path. With fixed `B`, structural update cost is `O(d)` new nodes, plus collision-node handling if present. Updating a collision node may need to copy a tuple of `c` leaves, i.e., `O(c)`.
 
-| Thao tác | Chi phí điển hình | Trường hợp xấu do collision |
+| Operation | Typical cost | Worst case due to collisions |
 |---|---:|---:|
-| get | `O(w/r)` | `O(w/r+c)` |
-| set mới | `O(w/r)` node mới | `O(w/r+c)` |
-| update value | `O(w/r)` node mới | `O(w/r+c)` |
-| delete | `O(w/r)` node mới | `O(w/r+c)` |
-| Duyệt toàn bộ | `O(n)` | `O(n)` |
-| Bộ nhớ ban đầu | `O(n)` node | `O(n)` node |
-| Bộ nhớ thêm mỗi phiên bản | Thường `O(w/r)` node | Có thể thêm `O(c)` khi copy collision node |
+| `get` | `O(w/r)` | `O(w/r+c)` |
+| `set` new key | `O(w/r)` new nodes | `O(w/r+c)` |
+| update value | `O(w/r)` new nodes | `O(w/r+c)` |
+| `delete` | `O(w/r)` new nodes | `O(w/r+c)` |
+| Full traversal | `O(n)` | `O(n)` |
+| Initial memory | `O(n)` nodes | `O(n)` nodes |
+| Extra memory per version | Usually `O(w/r)` nodes | May add `O(c)` when copying collision node |
 
-Hash một khóa dài hoặc tính equality trên khóa phức tạp có thể tốn thêm chi phí theo kích thước khóa. Phân tích trên giả định hash của khóa đã được tính trong thời gian hằng số hoặc tách riêng chi phí đó.
+Hashing a long key or evaluating equality on complex keys can incur extra cost proportional to key size. The analysis above assumes key hashing runs in constant time or accounts for that cost separately.
 
-### 6.1. So với copy toàn bộ map
+### 6.1. Compared to Copying the Entire Map
 
-Nếu copy toàn bộ map có n phần tử cho mỗi lần cập nhật, chi phí tạo phiên bản là `O(n)` thời gian và bộ nhớ thêm. HAMT thường chỉ tạo lại một đường đi có độ sâu theo số nhóm bit của hash, tức `O(w/r)` node mới.
+If copying an entire map of `n` entries on every update, version creation costs `O(n)` time and extra memory. HAMT typically recreates only a path of depth equal to the number of hash bit chunks, i.e., `O(w/r)` new nodes.
 
-Đổi lại, HAMT có nhiều node và con trỏ hơn một mảng liên tục; lookup phải đi qua một số tầng và tính bitmap/popcount. Với map nhỏ hoặc cập nhật hiếm, một bản sao đơn giản có thể dễ hiểu và đủ nhanh. HAMT phát huy lợi thế khi map lớn, nhiều phiên bản cùng tồn tại và mỗi phiên bản chỉ khác một phần nhỏ.
+In exchange, HAMT has more nodes and pointers than a contiguous array; lookups must traverse several levels and compute bitmap/popcount operations. For small maps or rare updates, a simple copy can be easier to understand and fast enough. HAMT shines when maps are large, multiple versions coexist, and each version differs only slightly.
 
-## 7. Cài đặt Python tham khảo
+## 7. Reference Python Implementation
 
-Ví dụ sau triển khai HAMT bitmap-indexed với branching factor 32 và hash 64 bit. Node được khai báo frozen để không sửa tại chỗ. API set/delete trả về PersistentHashMap mới.
+The following example implements a bitmap-indexed HAMT with branching factor 32 and 64-bit hashes. Nodes are declared frozen so they are never modified in place. `set`/`delete` APIs return a new `PersistentHashMap`.
 
-Cài đặt này nhằm minh họa các bất biến và structural sharing. Nó không phải thư viện production: không có dense array node, transient builder, serialization ổn định hay tối ưu cấp phát chuyên sâu. Khóa phải hashable và tuân theo hợp đồng Python: hai khóa bằng nhau phải có hash bằng nhau.
+This implementation is meant to illustrate invariants and structural sharing. It is not a production library: it omits dense array nodes, transient builders, stable serialization, and deep allocation optimizations. Keys must be hashable and follow Python's contract: two equal keys must have equal hashes.
 
 ```python
 from __future__ import annotations
@@ -274,7 +274,7 @@ Terminal = Leaf | Collision
 
 
 def hash_key(key: object) -> int:
-    """Chuẩn hóa hash Python thành một mẫu 64 bit không dấu."""
+    """Normalize Python hash into an unsigned 64-bit pattern."""
     return hash(key) & HASH_MASK
 
 
@@ -287,7 +287,7 @@ def merge_terminals(
     right: Terminal,
     shift: int,
 ) -> BitmapNode:
-    """Tạo nhánh chung cho hai terminal có hash khác nhau."""
+    """Create a shared branch for two terminals with distinct hashes."""
     left_hash = terminal_hash(left)
     right_hash = terminal_hash(right)
 
@@ -318,7 +318,7 @@ def assoc(
     shift: int,
     new_leaf: Leaf,
 ) -> tuple[Node, bool]:
-    """Trả về (root mới, added); added cho biết khóa có mới hay không."""
+    """Return (new root, added); added indicates whether the key is new."""
     if node is None:
         return new_leaf, True
 
@@ -414,7 +414,7 @@ def without(
     hash_code: int,
     key: object,
 ) -> tuple[Node | None, bool]:
-    """Xóa một khóa, trả về (root mới, removed)."""
+    """Delete a key, returning (new root, removed)."""
     if node is None:
         return None, False
 
@@ -464,7 +464,7 @@ def without(
         if not children:
             return None, True
 
-        # Chỉ gộp terminal lên; bitmap child cần giữ đúng độ sâu.
+        # Only collapse terminals upward; bitmap children must keep their depth.
         if len(children) == 1 and isinstance(
             children[0], (Leaf, Collision)
         ):
@@ -542,7 +542,7 @@ class PersistentHashMap:
             yield leaf.key, leaf.value
 
 
-# Tạo nhiều phiên bản mà không sửa phiên bản trước.
+# Create multiple versions without modifying previous versions.
 empty = PersistentHashMap()
 v1 = empty.set("language", "vi")
 v2 = v1.set("topic", "HAMT")
@@ -557,176 +557,176 @@ assert "topic" not in v4
 assert v2["topic"] == "HAMT"
 ```
 
-### 7.1. Đọc công thức bitmap
+### 7.1. Reading the Bitmap Formula
 
-Ở bitmap node, `bit=1 << slot` đánh dấu child tại slot đó. Nếu bit đã bật, vị trí child trong tuple gọn là:
+At a bitmap node, `bit=1 << slot` marks the child at that slot. If the bit is set, the child's position in the compact tuple is:
 
 `position=popcount(bitmap AND (bit-1))`.
 
-Phần `bit-1` có tất cả bit thấp hơn slot hiện tại được bật. AND với bitmap giữ lại những child nằm trước slot; popcount đếm chúng để tính vị trí trong tuple.
+The `bit-1` mask has all bits lower than the current slot turned on. Bitwise AND with `bitmap` retains children preceding the slot; `popcount` counts them to compute the tuple index.
 
-### 7.2. Vì sao set trả về root mới?
+### 7.2. Why Does `set` Return a New Root?
 
-Hàm assoc không gán lại field của node cũ. Nó tạo leaf hoặc bitmap node mới, rồi trả dần các node cha mới khi đệ quy quay lui. Những child không nằm trên đường cập nhật được chép tham chiếu vào tuple mới, nên vẫn dùng chung node cũ.
+The `assoc` function never reassigns fields of old nodes. It creates a new leaf or bitmap node, and then successively returns new parent nodes as recursion unwinds. Children not on the update path have their references copied into the new tuple, thus continuing to share old nodes.
 
-### 7.3. Collision node trong code
+### 7.3. Collision Nodes in the Code
 
-Nếu hai khóa có cùng hash 64 bit nhưng không bằng nhau, code tạo Collision. Lookup trong node đó so sánh từng khóa. Đây là xử lý cần thiết để hash collision không làm hai khóa khác nhau ghi đè lên nhau.
+If two keys have the same 64-bit hash but are not equal, the code creates a `Collision`. Lookup inside that node compares each key. This handling is essential so hash collisions do not cause two distinct keys to overwrite each other.
 
-Nếu khóa bằng nhau, hợp đồng hash của Python yêu cầu hash bằng nhau; assoc thay leaf cũ bằng leaf mới và không tăng size. Nếu khóa khác nhau nhưng hash giống nhau, assoc thêm leaf vào collision và tăng size.
+If keys are equal, Python's hash contract requires their hashes to be equal; `assoc` replaces the old leaf with the new leaf without increasing `size`. If keys differ while hashes match, `assoc` adds the leaf to the collision node and increments `size`.
 
-### 7.4. Giới hạn của ví dụ Python
+### 7.4. Limitations of the Python Example
 
-- Hash được chuẩn hóa về 64 bit trong tiến trình hiện tại. Hash của một số kiểu như string có thể được randomize giữa các tiến trình; không dùng trực tiếp hash này làm định dạng lưu trữ ổn định qua lần chạy.
-- Key phải hashable và không được thay đổi trạng thái ảnh hưởng tới hash/equality trong khi đang nằm trong map.
-- Value mutable vẫn có thể thay đổi qua alias. Cấu trúc map persistent không tự tạo deep copy.
-- Code chỉ dùng bitmap node; thư viện thực tế có thể thêm dense node, transient update, tối ưu collision và quản lý bộ nhớ chuyên biệt.
-- Tuple con được tạo mới khi cập nhật node; với branching factor 32, số tham chiếu copy ở mỗi tầng bị chặn bởi 32.
+- Hashes are normalized to 64 bits within the current process. Hashes of certain types like strings may be randomized across processes; do not use these hashes directly as a persistent cross-run storage format.
+- Keys must be hashable and must not mutate state affecting hash/equality while stored in the map.
+- Mutable values can still change through aliases. Persistent map structures do not automatically create deep copies.
+- The code uses only bitmap nodes; production libraries may add dense nodes, transient updates, collision optimizations, and specialized memory management.
+- Child tuples are recreated when updating a node; with branching factor 32, copied references per level are bounded by 32.
 
-## 8. Bất biến và lập luận tính đúng đắn
+## 8. Invariants and Correctness Arguments
 
-Một HAMT cần duy trì các bất biến sau:
+A HAMT must maintain the following invariants:
 
-1. Mỗi leaf nằm ở đúng đường đi được xác định bởi các nhóm bit của hash khóa.
-2. Bitmap có bit bật khi và chỉ khi child tương ứng hiện diện trong tuple gọn.
-3. Các child trong tuple được sắp theo slot tăng dần.
-4. Collision node chỉ chứa leaf có cùng hash đầy đủ.
-5. Mỗi node đã công bố không bị sửa tại chỗ.
-6. Mọi root đại diện cho một phiên bản hợp lệ và độc lập về mặt cấu trúc.
+1. Every leaf lies on the exact path determined by the bit chunks of its key's hash.
+2. The bitmap has a bit set if and only if the corresponding child is present in the compact tuple.
+3. Children in the tuple are ordered by ascending slot.
+4. Collision nodes contain only leaves sharing the exact same full hash.
+5. Published nodes are never modified in place.
+6. Every root represents a valid, structurally independent version.
 
-### 8.1. Lookup đúng
+### 8.1. Correct Lookup
 
-Lookup tính cùng hash và cùng chuỗi slot như insert. Bitmap và tuple con ánh xạ nhất quán từ slot tới child. Vì insert chỉ đặt leaf ở một vị trí được tạo từ chính hash đó, lookup đi theo đúng đường và tới leaf hoặc collision node chứa khóa.
+Lookup computes the same hash and same sequence of slots as insert. The bitmap and child tuple map consistently from slots to children. Because insert places a leaf only at a position derived from that exact hash, lookup follows the right path to the leaf or collision node containing the key.
 
-Cuối cùng, so sánh khóa gốc phân biệt các khóa khác nhau có cùng hash. Do đó hash collision không gây trả nhầm value, miễn là equality và hash của khóa tuân theo hợp đồng.
+Finally, comparing original keys distinguishes different keys that happen to share a hash. Thus, hash collisions never return the wrong value, provided key equality and hashing follow the contract.
 
-### 8.2. Set giữ phiên bản cũ
+### 8.2. `set` Preserves Old Versions
 
-Set tạo leaf mới và tạo lại các node trên đường đi. Nó không thay đổi bitmap hay tuple con của node cũ. Các nhánh khác được tham chiếu lại nhưng không bị sửa. Vì vậy, root cũ tiếp tục mô tả map trước cập nhật, còn root mới mô tả map sau cập nhật.
+`set` creates a new leaf and recreates nodes along the path. It does not change the bitmap or child tuple of old nodes. Other branches are re-referenced without modification. Therefore, the old root continues describing the pre-update map, while the new root describes the post-update map.
 
-### 8.3. Delete giữ ánh xạ còn lại
+### 8.3. `delete` Preserves Remaining Mappings
 
-Delete chỉ bỏ leaf khớp cả hash và key. Khi xóa child, bitmap tắt đúng bit và tuple loại đúng phần tử tại vị trí popcount. Nếu node còn child, thứ tự slot và child vẫn nhất quán. Nếu node rỗng, trạng thái rỗng được truyền lên cha. Nếu node còn một terminal child, terminal có thể được gộp lên vì leaf/collision không phụ thuộc độ sâu.
+`delete` removes only the leaf matching both hash and key. When removing a child, the bitmap clears the right bit and the tuple omits the right element at the `popcount` index. If the node still has children, slot and child ordering remain consistent. If the node is empty, emptiness propagates up to the parent. If the node has a single terminal child left, that terminal can be collapsed upward because leaves/collisions do not depend on depth.
 
-Bitmap child đơn lẻ không được gộp tùy tiện vì nó cần được đọc bằng nhóm bit của tầng tiếp theo. Quy tắc này giữ cho lookup sau delete dùng đúng độ lệch bit.
+A solitary bitmap child must not be collapsed arbitrarily because it must be read using the bit chunk of the next level. This rule keeps post-delete lookups at the proper bit offset.
 
-## 9. Collision, chất lượng hash và bảo mật
+## 9. Collisions, Hash Quality, and Security
 
-HAMT giải quyết collision chính xác bằng cách lưu khóa gốc và so sánh equality. Tuy vậy, collision vẫn ảnh hưởng hiệu năng.
+HAMT resolves collisions accurately by storing original keys and checking equality. Even so, collisions still impact performance.
 
-Nếu nhiều khóa có cùng hash đầy đủ, chúng nằm trong cùng collision node. Lookup phải quét các leaf cho tới khi tìm thấy khóa hoặc hết danh sách. Trường hợp xấu nhất, nếu n khóa có cùng hash, một lookup có thể tốn `O(n)`.
+If many keys share the same full hash, they sit in the same collision node. Lookup must scan leaves until it finds the key or reaches the end of the list. In the worst case, if `n` keys share a hash, a single lookup can take `O(n)`.
 
-Hash cần phân bố tốt trên các nhóm bit được dùng ở từng tầng. Nếu các bit thấp hoặc một số nhóm bit có phân bố lệch, trie có thể tạo các nhánh dài chung và nhiều collision cục bộ. Với đầu vào do đối thủ kiểm soát, nên dùng hash có khả năng chống tấn công hoặc cơ chế giới hạn tài nguyên phù hợp với môi trường.
+Hashes must distribute well across the bit chunks used at each level. If lower bits or certain bit groups have skewed distributions, the trie can form long shared branches and many local collisions. For adversary-controlled inputs, use attack-resistant hashes or resource limits appropriate for the environment.
 
-Cần phân biệt hai vấn đề:
+Distinguish two issues:
 
-- Collision không làm sai kết quả nếu leaf vẫn giữ key và lookup kiểm tra equality.
-- Collision có thể làm giảm hiệu năng và tăng chi phí copy collision node khi cập nhật.
+- Collisions do not produce wrong results if leaves retain keys and lookups check equality.
+- Collisions can degrade performance and increase collision-node copying cost on updates.
 
-HAMT là map chính xác, không phải probabilistic filter. Nó không trả false positive chỉ vì hash trùng; nó dùng hash để tìm vùng ứng viên rồi xác nhận bằng khóa gốc.
+HAMT is an exact map, not a probabilistic filter. It never returns false positives merely because hashes match; it uses the hash to locate candidate regions and confirms with the original key.
 
-## 10. So sánh HAMT với các lựa chọn khác
+## 10. Comparing HAMT with Other Options
 
-| Cấu trúc | Tra cứu | Cập nhật | Phiên bản cũ | Điểm mạnh |
+| Structure | Lookup | Update | Old versions | Strengths |
 |---|---:|---:|---|---|
-| Hash table mutable | Kỳ vọng `O(1)` | Kỳ vọng `O(1)` tại chỗ | Không giữ tự nhiên | Đơn giản, thường nhanh |
-| Copy toàn bộ hash map | Theo map gốc | `O(n)` để tạo bản sao | Có | Dễ triển khai snapshot nhỏ |
-| HAMT persistent | `O(w/r+c)` | `O(w/r+c)` node/chi phí collision | Có, structural sharing | Nhiều phiên bản với ít copy |
-| Balanced search tree persistent | `O(log n)` | `O(log n)` node mới | Có | Duyệt có thứ tự, range query |
-| Read-only view | Theo cấu trúc nền | Owner vẫn có thể cập nhật | Không đảm bảo snapshot | Giới hạn quyền ghi qua API |
+| Mutable hash table | Expected `O(1)` | Expected `O(1)` in place | Not retained naturally | Simple, usually fast |
+| Full hash map copy | Per backing map | `O(n)` to create copy | Yes | Easy snapshot implementation for small maps |
+| Persistent HAMT | `O(w/r+c)` | `O(w/r+c)` nodes/collision cost | Yes, structural sharing | Many versions with minimal copying |
+| Persistent balanced search tree | `O(log n)` | `O(log n)` new nodes | Yes | Ordered traversal, range queries |
+| Read-only view | Per backing structure | Owner can still update | No snapshot guarantee | Restricts write permission via API |
 
-HAMT phù hợp với map cần tra cứu theo khóa, cập nhật theo phiên bản và chia sẻ snapshot. Nếu cần thứ tự khóa hoặc range query, persistent balanced tree thường tự nhiên hơn. Nếu chỉ cần một map mutable và không giữ lịch sử, hash table thông thường có thể ít overhead hơn.
+HAMT suits maps needing key-based lookup, versioned updates, and shared snapshots. If key ordering or range queries are needed, persistent balanced trees are usually more natural. If only a single mutable map is needed with no history, a standard hash table usually has less overhead.
 
-## 11. Khi nào nên dùng HAMT?
+## 11. When Should You Use HAMT?
 
-Cân nhắc HAMT khi:
+Consider HAMT when:
 
-- Ứng dụng giữ nhiều phiên bản của một map lớn.
-- Mỗi lần cập nhật chỉ thay một số ít khóa.
-- Nhiều reader cần tiếp tục đọc snapshot cũ.
-- Muốn undo/redo hoặc lưu lịch sử trạng thái.
-- Cần cấu trúc map chính xác với structural sharing.
-- Có thể chấp nhận lookup qua một số tầng hash trie và overhead node.
+- The application keeps many versions of a large map.
+- Each update changes only a small number of keys.
+- Multiple readers need to keep reading old snapshots.
+- Undo/redo or state history is desired.
+- An exact map structure with structural sharing is needed.
+- Traversing a few hash trie levels and node overhead are acceptable.
 
-Không nên chọn HAMT chỉ vì từ “immutable” nghe an toàn hơn. Nếu map nhỏ, một bản copy đơn giản dễ hiểu và đủ nhanh. Nếu cần sắp xếp khóa hoặc truy vấn khoảng, hãy cân nhắc cây có thứ tự. Nếu value mutable và nhiều alias có thể sửa, cần xử lý payload riêng để đạt snapshot sâu.
+Do not choose HAMT merely because the word "immutable" sounds safer. If the map is small, a simple copy is easy to understand and fast enough. If key sorting or range queries are needed, consider an ordered tree. If values are mutable and multiple aliases can mutate them, handle payloads separately to achieve deep snapshots.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Sửa node cũ khi set | Các phiên bản cũ bị thay đổi | Tạo node mới trên đường đi |
-| Dùng hash mà không so key | Hai khóa collision bị coi là một | Leaf giữ key gốc và lookup kiểm tra equality |
-| Tính slot từ cùng một nhóm bit ở mọi tầng | Nhiều hash không được phân tách | Tăng shift theo số bit mỗi tầng |
-| Sai thứ tự child so với bitmap | Lookup đi tới nhầm child | Dùng popcount để tính vị trí và giữ thứ tự slot |
-| Gộp bitmap child lên sai tầng sau delete | Đọc nhầm nhóm bit | Chỉ gộp terminal an toàn hoặc giữ độ sâu |
-| Quên giảm size khi delete | Bộ đếm phần tử sai | Chỉ giảm khi tìm và xóa được key |
-| Coi map persistent là deep immutable | Value mutable vẫn đổi qua alias | Dùng payload bất biến hoặc copy theo hợp đồng |
-| Giữ mọi root vô thời hạn | Node cũ không được thu hồi, bộ nhớ tăng | Đặt chính sách vòng đời snapshot |
-| Cho rằng iteration có thứ tự khóa | Kết quả phụ thuộc đường đi hash | Dùng cấu trúc có thứ tự nếu cần sort/range |
-| Dùng hash không ổn định để serialize root | Không thể tái dựng đường trie ở tiến trình khác | Định nghĩa hash ổn định và định dạng serialization riêng |
+| Mutating old nodes during `set` | Old versions are altered | Create new nodes along the path |
+| Using hashes without comparing keys | Colliding keys are treated as identical | Keep original key in leaf and check equality on lookup |
+| Computing slots from the same bit chunk at every level | Multiple hashes fail to separate | Increment shift by bits per level |
+| Mismatched child order relative to bitmap | Lookup descends into wrong child | Use `popcount` for index and preserve slot order |
+| Collapsing bitmap child upward to wrong level after `delete` | Reads wrong bit chunk | Only collapse safe terminals or preserve depth |
+| Forgetting to decrement `size` on `delete` | Element count becomes wrong | Decrement only when key is found and removed |
+| Treating persistent map as deeply immutable | Mutable values still change via aliases | Use immutable payloads or copy per contract |
+| Retaining all roots indefinitely | Old nodes are not reclaimed, memory grows | Set a snapshot lifecycle policy |
+| Assuming iteration yields key order | Order depends on hash paths | Use an ordered structure if sorting/ranges are needed |
+| Using unstable hashes to serialize roots | Cannot reconstruct trie paths in another process | Define stable hashing and a separate serialization format |
 
-## 13. Bài tập tự luyện và gợi ý
+## 13. Practice Exercises and Hints
 
-**Bài 1 — Persistence.** Một map có `M0={"x":1}`. Sau `M1=M0.set("x",2)`, giá trị của x trong M0 và M1 là gì?
+**Exercise 1 — Persistence.** A map has `M0={"x":1}`. After `M1=M0.set("x",2)`, what is the value of `x` in `M0` and `M1`?
 
-*Gợi ý:* M0 vẫn là 1; M1 là 2.
+*Hint:* `M0` is still 1; `M1` is 2.
 
-**Bài 2 — Structural sharing.** Vì sao HAMT không cần copy mọi nhánh khi thay một value?
+**Exercise 2 — Structural sharing.** Why does HAMT not need to copy every branch when replacing one value?
 
-*Gợi ý:* Chỉ node trên đường từ root tới leaf thay đổi; các nhánh khác bất biến nên được chia sẻ.
+*Hint:* Only nodes on the path from root to leaf change; other branches are immutable and thus shared.
 
-**Bài 3 — Branching factor.** Nếu mỗi tầng dùng 5 bit hash, mỗi node có tối đa bao nhiêu slot?
+**Exercise 3 — Branching factor.** If each level uses 5 hash bits, how many slots can each node have at most?
 
-*Gợi ý:* `2^5=32` slot.
+*Hint:* `2^5=32` slots.
 
-**Bài 4 — Độ sâu.** Hash có 64 bit, mỗi tầng dùng 5 bit. Cần tối đa bao nhiêu tầng?
+**Exercise 4 — Depth.** A hash has 64 bits, and each level uses 5 bits. How many levels are needed at most?
 
-*Gợi ý:* `ceil(64/5)=13`.
+*Hint:* `ceil(64/5)=13`.
 
-**Bài 5 — Bitmap.** Bitmap bật các slot 1, 4 và 7. Child ở slot 7 có vị trí bao nhiêu trong tuple gọn?
+**Exercise 5 — Bitmap.** A bitmap has slots 1, 4, and 7 enabled. At what index is the child for slot 7 in the compact tuple?
 
-*Gợi ý:* Hai bit bật đứng trước slot 7, nên vị trí là 2 nếu đánh chỉ số từ 0.
+*Hint:* Two set bits precede slot 7, so its 0-based index is 2.
 
-**Bài 6 — Collision.** Hai khóa khác nhau có cùng hash đầy đủ. Vì sao HAMT vẫn trả đúng value?
+**Exercise 6 — Collision.** Two different keys have the exact same full hash. Why does HAMT still return the right value?
 
-*Gợi ý:* Collision node giữ từng key/value; lookup so sánh key gốc chứ không chỉ so hash.
+*Hint:* Collision nodes retain each key/value; lookup compares original keys rather than hashes alone.
 
-**Bài 7 — Hash quality.** Nếu nhiều khóa có cùng hash, chi phí lookup thay đổi thế nào?
+**Exercise 7 — Hash quality.** If many keys share the same hash, how does lookup cost change?
 
-*Gợi ý:* Lookup phải quét collision node; worst case có thể O(n).
+*Hint:* Lookup must scan the collision node; worst case can be `O(n)`.
 
-**Bài 8 — Delete.** Vì sao không thể luôn gộp bitmap child đơn lẻ lên cha sau khi xóa?
+**Exercise 8 — Delete.** Why can a solitary bitmap child not always be collapsed upward into its parent after deletion?
 
-*Gợi ý:* Bitmap child phụ thuộc độ sâu và nhóm bit của tầng tiếp theo; gộp làm lệch shift.
+*Hint:* A bitmap child depends on depth and the next level's bit chunk; collapsing shifts offsets.
 
-**Bài 9 — Value mutable.** Map persistent lưu một list làm value. Một alias append vào list. Các phiên bản có thể quan sát điều gì?
+**Exercise 9 — Mutable value.** A persistent map stores a list as a value. An alias appends to the list. What can the versions observe?
 
-*Gợi ý:* Cả hai có thể thấy list đã đổi vì payload được chia sẻ dù node map bất biến.
+*Hint:* Both can see the altered list because the payload is shared even though map nodes are immutable.
 
-**Bài 10 — So sánh copy.** Với map n phần tử, copy toàn bộ mỗi lần cập nhật tốn gì so với HAMT?
+**Exercise 10 — Copy comparison.** For a map of `n` elements, what does full copying on every update cost compared to HAMT?
 
-*Gợi ý:* Copy toàn bộ thường O(n); HAMT thường tạo lại O(w/r) node trên đường đi.
+*Hint:* Full copying is usually `O(n)`; HAMT typically recreates `O(w/r)` nodes along the path.
 
-**Bài 11 — Ordered query.** Vì sao HAMT không phải lựa chọn tự nhiên cho predecessor?
+**Exercise 11 — Ordered queries.** Why is HAMT not a natural choice for predecessor queries?
 
-*Gợi ý:* Nhánh dựa trên hash chứ không theo thứ tự khóa.
+*Hint:* Branching is based on hashes rather than key ordering.
 
-**Bài 12 — Read-only view.** Một wrapper chỉ đọc quanh hash map mutable có đảm bảo snapshot không?
+**Exercise 12 — Read-only view.** Does a read-only wrapper around a mutable hash map guarantee a snapshot?
 
-*Gợi ý:* Không; owner vẫn có thể sửa map nền và view live có thể thấy thay đổi.
+*Hint:* No; the owner can still mutate the backing map and a live view can observe changes.
 
-**Bài 13 — Size.** Khi set một khóa đã có, size của map mới thay đổi thế nào?
+**Exercise 13 — Size.** When calling `set` on an existing key, how does the new map's size change?
 
-*Gợi ý:* Không đổi; chỉ value được thay trong phiên bản mới.
+*Hint:* Unchanged; only the value is replaced in the new version.
 
-**Bài 14 — Bộ nhớ phiên bản.** Vì sao giữ quá nhiều root cũ có thể làm bộ nhớ tăng?
+**Exercise 14 — Version memory.** Why can retaining too many old roots cause memory to grow?
 
-*Gợi ý:* Những node chỉ còn được phiên bản cũ tham chiếu vẫn chưa thể thu hồi.
+*Hint:* Nodes still referenced solely by old versions cannot be reclaimed yet.
 
-**Bài 15 — Chọn cấu trúc.** Một ứng dụng cần lưu nhiều snapshot cấu hình lớn, mỗi snapshot chỉ khác vài khóa. Nên cân nhắc cấu trúc nào?
+**Exercise 15 — Choosing a structure.** An application needs to save many snapshots of a large configuration where each snapshot differs by only a few keys. Which structure should be considered?
 
-*Gợi ý:* HAMT persistent có thể tiết kiệm nhờ structural sharing; cần đo thêm overhead và đảm bảo payload bất biến.
+*Hint:* Persistent HAMT can save memory via structural sharing; measure overhead and ensure payloads are immutable.
 
 ---
 
-**Điểm cần nắm:** HAMT là trie dẫn đường bằng các nhóm bit của hash để triển khai map bất biến. Bitmap-indexed node lưu gọn các nhánh đang có; popcount ánh xạ slot sang vị trí child. Leaf giữ khóa gốc để xử lý collision chính xác, còn collision node chứa nhiều khóa có cùng hash. Set và delete tạo lại đường đi từ root tới mục thay đổi, giữ nguyên các nhánh khác bằng structural sharing. Với hash w bit và r bit mỗi tầng, độ sâu tối đa là ceil(w/r); chi phí thường theo số tầng, cộng chi phí collision. HAMT hữu ích khi cần nhiều phiên bản map ổn định, nhưng payload mutable, hash kém phân bố và giữ quá nhiều root cũ vẫn có thể gây lỗi hoặc tăng chi phí.
+**Key Points:** HAMT is a trie guided by bit chunks of a hash to implement immutable maps. Bitmap-indexed nodes compactly store present branches; `popcount` maps slots to child indices. Leaves hold original keys to handle collisions accurately, while collision nodes hold multiple keys sharing a hash. `set` and `delete` recreate the path from the root to the changed entry, preserving other branches via structural sharing. With a `w`-bit hash and `r` bits per level, maximum depth is `ceil(w/r)`; cost typically scales with level count plus collision cost. HAMT is valuable when many stable map versions are needed, though mutable payloads, poorly distributed hashes, and retaining too many old roots can still cause bugs or increase costs.

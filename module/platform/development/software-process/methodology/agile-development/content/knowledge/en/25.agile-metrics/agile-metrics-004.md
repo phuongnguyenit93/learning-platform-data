@@ -1,131 +1,131 @@
-# Đo thời gian dẫn (lead time) và xác định ranh giới đo
+# Measuring Lead Time and Defining Measurement Boundaries
 
-## 1. Tại sao đo lead time quan trọng trong Agile?
+## 1. Why Does Measuring Lead Time Matter in Agile?
 
-Một học viên phản hồi rằng khi quay lại nền tảng học trực tuyến, họ khó tìm đúng bài tiếp theo. Product Owner ghi nhận yêu cầu ngày 2/11. Developers bắt đầu phát triển ngày 5/11, hoàn thành và xác minh Increment ngày 10/11, nhưng tính năng tới ngày 12/11 mới được cung cấp cho học viên. Nhóm báo cáo “chỉ mất năm ngày làm việc để phát triển” trong khi người yêu cầu cảm thấy phải chờ lâu hơn.
+A learner reports that when returning to the online learning platform, it is hard to find the right next lesson. The Product Owner logs the request on 02/11. Developers start building on 05/11, finish and verify the Increment on 10/11, yet the feature is not made available to learners until 12/11. The team reports "it only took five working days to develop," while the requester feels the wait was much longer.
 
-Ai đúng? Cả hai có thể đang nhìn những khoảng thời gian **khác nhau**. Người học quan tâm thời gian từ lúc nhu cầu được ghi nhận đến lúc có thể sử dụng. Developers quan tâm thời gian từ khi bắt đầu triển khai đến khi công việc đạt tiêu chí hoàn tất. Nếu không nói rõ điểm bắt đầu và điểm kết thúc, chỉ số **lead time** rất dễ bị dùng sai.
+Who is right? Both may be looking at **different** intervals. Learners care about the time from when the need is logged until they can use it. Developers care about the time from starting implementation until the work meets completion criteria. Without stating the start point and end point clearly, the **lead time** metric is very easy to misuse.
 
-**Lead time (thời gian dẫn)** trong phát triển phần mềm thường diễn tả **thời gian đã trôi qua giữa một sự kiện yêu cầu/đưa công việc vào phạm vi phục vụ và sự kiện giao kết quả**, với ranh giới phải được công bố rõ. Nó giúp trả lời: **“Từ khi có nhu cầu được tính vào luồng đến khi người nhận có kết quả, phải chờ bao lâu?”**
+**Lead time** in software development typically describes **the elapsed time between an event requesting/bringing work into service scope and an event delivering the result**, with boundaries that must be explicitly stated. It helps answer: **"From when a need enters the flow until the recipient has the result, how long is the wait?"**
 
-Đo lead time có ích vì:
+Measuring lead time is useful because it:
 
-- Bộc lộ **thời gian chờ** giữa các bước mà số giờ lập trình không cho thấy.
-- Giúp người yêu cầu hiểu mức độ tin cậy của thời gian giao kết quả.
-- Cho nhóm nhận ra các **điểm nghẽn** như backlog chờ quyết định, code review, kiểm thử tích hợp hoặc phát hành.
-- Hỗ trợ **dự báo có xác suất** dựa trên dữ liệu, thay vì hứa chắc ngày giao cho từng story.
-- Cho phép kiểm tra liệu cải tiến WIP, slicing, CI và cộng tác nghiệp vụ có làm giá trị đến sớm hơn không.
+- Reveals **waiting time** between steps that coding hours do not show.
+- Helps requesters understand the reliability of delivery timeframes.
+- Lets teams spot **bottlenecks** such as backlog waiting for decisions, code review, integration testing, or release.
+- Supports **probabilistic forecasting** grounded in data, rather than promising fixed delivery dates for individual stories.
+- Enables checking whether improvements in WIP, slicing, CI, and business collaboration bring value sooner.
 
-Trong phạm vi **AGILE_DEVELOPMENT**, lead time không phải điểm số để xếp hạng nhân viên. Nó là **chỉ báo của cả hệ thống giao giá trị**, kết hợp với user story, Product Backlog, Scrum, Kanban, XP và phản hồi người dùng.
+Within **AGILE_DEVELOPMENT**, lead time is not a score for ranking staff. It is a **system-wide indicator of the value-delivery flow**, working alongside user stories, the Product Backlog, Scrum, Kanban, XP, and user feedback.
 
-> **Ghi nhớ ngay từ đầu:** Con số “lead time = 10 ngày” chưa đủ thông tin. Cần ghi **10 ngày kể từ sự kiện nào, đến sự kiện nào, theo ngày lịch hay ngày làm việc, cho loại hạng mục nào và trong khoảng quan sát nào**.
+> **Keep in mind from the start:** A number like "lead time = 10 days" lacks sufficient information. Always state **10 days from which event, to which event, in calendar days or working days, for which item type, and over which observation period**.
 
-## 2. Phân biệt lead time, cycle time và những loại thời gian khác
+## 2. Distinguishing Lead Time, Cycle Time, and Other Time Measures
 
-Không có một cách dùng thuật ngữ giống hệt nhau ở mọi tổ chức. Điều có thể giữ nhất quán là **định nghĩa mốc đo theo câu hỏi cần trả lời**.
+Not every organization uses identical terminology. What can stay consistent is **defining measurement points according to the question to be answered**.
 
-| Chỉ số | Ranh giới điển hình | Câu hỏi giúp trả lời |
+| Metric | Typical boundary | Question it helps answer |
 | --- | --- | --- |
-| **Customer/request lead time** | Yêu cầu được ghi nhận hoặc chấp nhận theo chính sách → kết quả tới người nhận | Người yêu cầu phải chờ bao lâu? |
-| **Commitment-to-delivery lead time** | Nhóm chấp nhận cam kết phục vụ một hạng mục → kết quả được giao | Khi đã nhận việc vào hệ thống cam kết, mất bao lâu để giao? |
-| **Cycle time** | Công việc bắt đầu thực hiện → trạng thái Done được định nghĩa | Việc đang thực hiện đi tới hoàn tất mất bao lâu? |
-| **Active/touch time** | Tổng các khoảng thời gian thực sự thao tác, điều tra, thiết kế, kiểm thử | Thời gian xử lý trực tiếp là bao nhiêu? |
-| **Waiting/blocked time** | Những khoảng chờ quyết định, review, môi trường hoặc phụ thuộc | Công việc mắc trong hàng đợi ở đâu? |
-| **Time to restore service** | Sự cố bắt đầu hoặc được phát hiện theo quy ước → dịch vụ được khôi phục | Hệ thống phục hồi nhanh đến mức nào? |
-| **Lead time for changes** | Thay đổi mã được commit → chạy trên production theo quy ước đo | Đường đi từ thay đổi kỹ thuật đến triển khai nhanh ra sao? |
-| **Time to value/outcome** | Nhu cầu hoặc đầu tư → lợi ích thực tế có bằng chứng | Khi nào người dùng thật sự đạt kết quả? |
+| **Customer/request lead time** | Request logged or accepted under policy → result reaches recipient | How long does the requester wait? |
+| **Commitment-to-delivery lead time** | Team commits to serving an item → result is delivered | Once accepted into the committed system, how long to deliver? |
+| **Cycle time** | Work starts execution → defined Done state | How long does work in progress take to finish? |
+| **Active/touch time** | Sum of intervals spent actively working, investigating, designing, testing | How much direct processing time was spent? |
+| **Waiting/blocked time** | Intervals waiting for decisions, review, environment, or dependencies | Where is work stuck in queues? |
+| **Time to restore service** | Incident starts or is detected per convention → service restored | How fast does the system recover? |
+| **Lead time for changes** | Code change committed → running in production per measurement convention | How fast is the path from technical change to deployment? |
+| **Time to value/outcome** | Need or investment → actual evidenced benefit | When do users genuinely achieve results? |
 
-### 2.1. Lead time không luôn bắt đầu khi lập trình
+### 2.1. Lead Time Does Not Always Start at Coding
 
-Một yêu cầu có thể được nhận từ khách hàng ngày thứ Hai nhưng nằm chờ phân loại, ưu tiên và làm rõ đến thứ Năm. Nếu chỉ tính từ khi Developers chuyển ticket sang “In Progress”, nhóm đã **bỏ qua khoảng người yêu cầu đang chờ**. Con số đó có thể là cycle time hữu ích, nhưng không nên gắn nhãn “thời gian từ yêu cầu đến giao” nếu ranh giới thực tế không bao gồm khâu chờ.
+A request may arrive from a customer on Monday and sit waiting for triage, prioritization, and clarification until Thursday. Measuring only from when Developers move the ticket to "In Progress" **ignores the time the requester spent waiting**. That number may be a useful cycle time, yet it should not be labeled "time from request to delivery" if the actual boundary excludes the queue.
 
-### 2.2. Cycle time cũng cần một mốc Done
+### 2.2. Cycle Time Also Needs a Done Point
 
-Nhóm A dừng đồng hồ khi PR được merge. Nhóm B dừng khi Increment đạt Definition of Done. Nhóm C dừng khi phát hành. Dù cả ba gọi chỉ số là cycle time, **dữ liệu không thể so sánh trực tiếp**. Mỗi nhóm cần đặt tên rõ, chẳng hạn “development-to-DoD cycle time” hoặc “work-start-to-release cycle time”.
+Team A stops the clock when a PR is merged. Team B stops when the Increment meets the Definition of Done. Team C stops at release. Even though all three call the metric cycle time, **the data cannot be compared directly**. Each team should label it clearly, such as "development-to-DoD cycle time" or "work-start-to-release cycle time."
 
-### 2.3. Lead time for changes không phải lead time của user story
+### 2.3. Lead Time for Changes Is Not User Story Lead Time
 
-Trong đo lường delivery kỹ thuật, một chỉ số thường gặp là **lead time for changes**: thời gian từ khi mã thay đổi được commit đến khi thay đổi đó có mặt trên production. Đây là một góc nhìn quan trọng của đường đi CI/CD, nhưng **không bao gồm thời gian khám phá nhu cầu, chờ Product Backlog hoặc làm rõ yêu cầu trước commit**.
+In technical delivery measurement, a common metric is **lead time for changes**: the time from when a code change is committed until it is running in production. This is an important view of the CI/CD pipeline, yet **it excludes discovering needs, waiting in the Product Backlog, or clarifying requirements before commit**.
 
-Nếu một user story mất 20 ngày từ lúc tiếp nhận đến khi học viên sử dụng, còn mã đi từ commit tới production chỉ hai giờ, hai số liệu **không mâu thuẫn**. Chúng soi hai đoạn khác nhau của cùng hệ thống.
+If a user story takes 20 days from intake to learner usage while code moves from commit to production in two hours, the two metrics **do not contradict each other**. They illuminate two different segments of the same system.
 
-### 2.4. Lead time chưa chứng minh sản phẩm có giá trị
+### 2.4. Lead Time Does Not Prove Product Value
 
-Giao nhanh một tính năng không ai dùng có thể cho lead time rất ngắn nhưng outcome kém. Vì vậy, cần theo dõi thêm **tỷ lệ học viên hoàn thành hành trình, chất lượng, lỗi sau phát hành hoặc guardrail**. Tốc độ là phương tiện giúp học hỏi và giao giá trị, không phải kết quả cuối cùng.
+Shipping an unused feature fast can produce a very short lead time alongside poor outcomes. Thus, teams must also monitor **learner journey completion rates, quality, post-release defects, or guardrails**. Speed is a means to learn and deliver value, not the final result.
 
-## 3. Chọn câu hỏi đo trước khi chọn mốc trên bảng công việc
+## 3. Choose the Measurement Question Before Picking Board Columns
 
-Thay vì nhìn bảng Jira/Trello rồi chọn bừa hai trạng thái có sẵn, hãy viết **câu hỏi ra quyết định** trước.
+Rather than staring at a Jira/Trello board and picking two convenient statuses, write the **decision question** first.
 
-| Câu hỏi | Ranh giới đo ứng viên | Người thường cần thông tin |
+| Question | Candidate measurement boundary | Who typically needs it |
 | --- | --- | --- |
-| “Học viên phải chờ bao lâu từ lúc gửi yêu cầu cải tiến?” | Yêu cầu hợp lệ được tiếp nhận → khả năng có thể sử dụng | Product Owner, stakeholder, người dùng |
-| “Sau khi chúng ta nhận làm, bao lâu mới giao?” | Commitment point → giao kết quả | Scrum Team, nhóm dịch vụ, stakeholder |
-| “Các PBI đã bắt đầu có bị mắc kẹt quá lâu?” | Bắt đầu thực hiện → Done | Developers, người điều phối dòng công việc |
-| “Chậm do review và test hay do viết mã?” | Timestamps vào/ra từng trạng thái | Developers, QA, nhóm vận hành |
-| “CI/CD chậm ở đâu?” | Commit → production | Nhóm kỹ thuật và nền tảng |
-| “Lần thử nghiệm tính năng tới người dùng nhanh hay chậm?” | Quyết định bắt đầu thử → cohort được tiếp cận | Product Owner, nhóm discovery/delivery |
+| "How long must learners wait after submitting an improvement request?" | Valid request received → capability usable | Product Owner, stakeholders, users |
+| "Once we accept the work, how long until delivery?" | Commitment point → result delivered | Scrum Team, service team, stakeholders |
+| "Are started PBIs getting stuck too long?" | Work started → Done | Developers, workflow facilitators |
+| "Are delays in review/test or in coding?" | Entry/exit timestamps per state | Developers, QA, operations |
+| "Where is CI/CD slow?" | Commit → production | Engineering and platform teams |
+| "Are feature trials reaching users fast or slow?" | Decision to start trial → cohort exposed | Product Owner, discovery/delivery teams |
 
-**Một hệ thống có thể đo nhiều loại thời gian** nếu mỗi loại có mục đích và tên rõ. Không nên tạo một số “lead time tổng hợp” rồi thay đổi điểm đầu/cuối tùy lần báo cáo.
+**One system can measure multiple time spans** if each has a clear purpose and distinct name. Do not create one "composite lead time" and silently shift start/end points between reports.
 
-### Chọn một loại việc đủ đồng nhất
+### Select a Sufficiently Homogeneous Work Type
 
-Một bug khẩn, một PBI phát triển tính năng, một spike nghiên cứu và một nhiệm vụ di chuyển dữ liệu có thể đi qua **các luồng và chính sách khác nhau**. Nếu trộn tất cả, phân phối lead time khó diễn giải.
+An urgent bug, a feature development PBI, a research spike, and a data-migration task may traverse **different flows and policies**. Mixing them all makes lead time distributions hard to interpret.
 
-Nên bắt đầu với một phân khúc rõ, ví dụ “user story phát triển tính năng tiêu chuẩn hoàn tất trong quý”, sau đó bổ sung các loại việc khác với ranh giới phù hợp. **Không cần mọi loại việc cùng một SLE**.
+Start with a clear segment, e.g., "standard feature development user stories completed in the quarter," then add other types with appropriate boundaries. **Not every work type needs the same SLE.**
 
-## 4. Bốn điểm bắt đầu thường gặp và hệ quả của chúng
+## 4. Four Common Start Points and Their Consequences
 
-Một yêu cầu có thể trải qua nhiều cột trước khi Developers bắt tay làm.
+A request can pass through many columns before Developers begin work.
 
-| Điểm bắt đầu | Ý nghĩa | Điều được bao gồm | Rủi ro diễn giải |
+| Start point | Meaning | What is included | Interpretation risk |
 | --- | --- | --- | --- |
-| **Request created** | Người dùng hoặc stakeholder gửi/ghi nhận nhu cầu | Chờ phân loại, nghiên cứu, ưu tiên và triển khai | Các yêu cầu không bao giờ được chọn làm có thể nằm rất lâu; cần phân loại kết quả |
-| **Request accepted for service** | Nhóm xác định yêu cầu hợp lệ và đưa vào phạm vi phục vụ | Chờ ưu tiên và thực hiện theo chính sách tiếp nhận | Cần quy tắc acceptance rõ, tránh giữ yêu cầu ngoài hệ thống |
-| **Commitment point** | Nhóm chấp nhận trách nhiệm giao một hạng mục trong luồng | Chờ nội bộ sau cam kết, xử lý và bàn giao | Không đại diện toàn bộ thời gian người yêu cầu đã chờ trước cam kết |
-| **Work started** | Hạng mục được kéo vào trạng thái đang thực hiện thực sự | Thực hiện, review, test và chờ sau khi bắt đầu | Đo cycle time, bỏ qua toàn bộ hàng đợi trước khi bắt đầu |
+| **Request created** | User or stakeholder submits/logs a need | Waiting for triage, research, prioritization, and implementation | Requests never selected may sit indefinitely; outcomes must be categorized |
+| **Request accepted for service** | Team confirms request is valid and brings it into service scope | Waiting for prioritization and execution under intake policy | Needs clear acceptance rules; avoid holding requests off-system |
+| **Commitment point** | Team accepts responsibility to deliver an item in the flow | Internal post-commitment waiting, processing, and delivery | Does not represent total time requester waited before commitment |
+| **Work started** | Item is pulled into active execution | Execution, review, test, and post-start waiting | Measures cycle time, omitting all pre-start queues |
 
-Không có điểm đầu nào “đúng nhất” cho mọi mục đích. Ví dụ, một nhóm hỗ trợ có trách nhiệm phản hồi từ lúc nhận yêu cầu nên **request-created lead time** hữu ích. Một đội sản phẩm có hàng nghìn ý tưởng chưa được quyết định có thể cần đo riêng **intake-to-decision** và **commitment-to-delivery**, thay vì gọi tất cả ý tưởng chưa ưu tiên là công việc đang chậm.
+No single start point is "most right" for all purposes. For example, a support team accountable for responding upon request receipt finds **request-created lead time** useful. A product team with thousands of un-decided ideas might measure **intake-to-decision** and **commitment-to-delivery** separately, rather than calling all unprioritized ideas "slow work."
 
-### Cam kết (commitment) là một chính sách, không phải nhãn tuỳ ý
+### Commitment Is a Policy, Not an Arbitrary Label
 
-Trong hệ thống Kanban, commitment point thường là thời điểm một yêu cầu **được chấp nhận để đưa vào hệ thống phục vụ**. Một nhóm có thể chọn điểm đó ở bước “Ready for Delivery”, một nhóm khác chọn “Selected/Committed”. Quan trọng là các bên biết **ý nghĩa của việc đã chấp nhận làm** và việc đo không bị đổi ngầm để làm số liệu đẹp.
+In a Kanban system, the commitment point is usually when a request is **accepted into the delivery system**. One team may place that at "Ready for Delivery," another at "Selected/Committed." What matters is that stakeholders understand **what accepting the work means** and the measurement point is not secretly moved to make numbers look prettier.
 
-### Tránh đặt điểm bắt đầu quá muộn
+### Avoid Setting the Start Point Too Late
 
-Nếu Product Owner chỉ đưa hạng mục sang “Committed” sau khi code gần xong, thời gian đo sẽ rất ngắn nhưng **không cho biết người dùng đã chờ bao lâu**. Chính sách điểm đầu phải phản ánh sự kiện thật, có thể kiểm tra lại.
+If the Product Owner only moves items to "Committed" when coding is nearly finished, measured duration will look tiny while **hiding how long users actually waited**. Start-point policy must reflect a real, auditable event.
 
-## 5. Điểm kết thúc: Done, sẵn sàng triển khai hay đã tới người dùng?
+## 5. End Points: Done, Ready to Deploy, or Reached Users?
 
-Một PBI có thể “xong code”, “qua test”, “đạt DoD”, “đã triển khai” hoặc “đã được học viên dùng”. Đây là những **sự kiện khác nhau**.
+A PBI can be "coding complete," "passed testing," "met DoD," "deployed," or "used by learners." These are **different events**.
 
-| Điểm kết thúc | Ý nghĩa thực tế | Dùng cho mục tiêu nào? |
+| End point | Practical meaning | Used for what goal? |
 | --- | --- | --- |
-| **Coding complete** | Hoàn thành viết mã theo cách nhóm định nghĩa | Theo dõi một công đoạn; **không đủ** để báo giao giá trị |
-| **Merged/integrated** | Mã được hợp nhất vào nhánh/bản tích hợp | Theo dõi integration và CI |
-| **Increment đạt DoD** | Phần sản phẩm đạt tiêu chuẩn chất lượng chung, sử dụng được theo định nghĩa Scrum | Đo năng lực hoàn thành Increment |
-| **Ready for deployment** | Đủ điều kiện chuẩn bị đưa lên môi trường đích theo chính sách | Theo dõi hàng đợi triển khai |
-| **Deployed to production** | Phần mềm đã được triển khai lên production | Đo chuỗi delivery kỹ thuật |
-| **Available to intended users** | Người dùng/cộng đồng mục tiêu thực sự có thể truy cập khả năng | Đo lead time giao khả năng cho người nhận |
-| **Value/outcome observed** | Có bằng chứng người dùng đạt kết quả mong đợi | Đo tác động; không thay thế mốc delivery |
+| **Coding complete** | Code written per team convention | Tracking one step; **insufficient** to report value delivery |
+| **Merged/integrated** | Code merged into integration branch/build | Tracking integration and CI |
+| **Increment meets DoD** | Product slice meets shared quality standards, usable per Scrum | Measuring capability to complete Increments |
+| **Ready for deployment** | Meets conditions for target environment rollout per policy | Tracking deployment queues |
+| **Deployed to production** | Software deployed to production | Measuring technical delivery pipeline |
+| **Available to intended users** | Target users/community can actually access capability | Measuring lead time to deliver capability to recipients |
+| **Value/outcome observed** | Evidence users achieved expected results | Measuring impact; does not replace delivery milestones |
 
-### Đạt DoD khác được phát hành
+### Meeting DoD Differs from Being Released
 
-Trong Scrum, một Increment đáp ứng DoD phải ở trạng thái **sử dụng được**. Increment **có thể** được phát hành trước Sprint Review, nhưng tổ chức có thể lựa chọn thời điểm rollout. Nếu đã đạt DoD ngày thứ Ba mà đến thứ Năm mới bật cho người dùng, nhóm có thể đo:
+In Scrum, an Increment meeting DoD must be in a **usable** state. An Increment **may** be released before the Sprint Review, though an organization can choose when to roll out. If it meets DoD on Tuesday yet is enabled for users on Thursday, the team can measure:
 
-- **Time to DoD**: xem tốc độ hoàn tất chất lượng.
-- **Time to availability**: xem người dùng phải chờ tới khi dùng được.
-- **Release waiting time**: xem phần chờ giữa DoD và availability.
+- **Time to DoD**: inspect quality-completion speed.
+- **Time to availability**: inspect how long users wait until usable.
+- **Release waiting time**: inspect the wait between DoD and availability.
 
-Không nên coi việc bật tính năng chỉ cho nhân viên nội bộ là đã “available to intended users” nếu mục tiêu thực sự là học viên. Nếu đo theo **cohort được chọn**, cần ghi rõ cohort ấy.
+Do not treat enabling a feature solely for internal staff as "available to intended users" if the true target is learners. When rolling out to a **selected cohort**, state that cohort clearly.
 
-### Feature flag và rollout dần
+### Feature Flags and Gradual Rollout
 
-Một thay đổi có thể được deploy lên production nhưng feature flag vẫn tắt cho mọi học viên. Nếu mục tiêu đo là **thời gian từ yêu cầu tới lúc học viên dùng được**, mốc kết thúc **chưa xảy ra**. Nếu flag mở cho 5% học viên, tổ chức phải quyết định đang đo **first-user availability**, **target-cohort availability** hay **general availability**; các mốc này có thể khác nhau nhiều ngày.
+A change can be deployed to production while a feature flag remains off for all learners. If the measurement goal is **time from request to learner usability**, the end point **has not occurred yet**. If the flag opens to 5% of learners, the organization must decide whether it is measuring **first-user availability**, **target-cohort availability**, or **general availability**; these milestones can differ by many days.
 
-## 6. Vẽ ranh giới lên dòng công việc có thật
+## 6. Mapping Boundaries onto a Real Workflow
 
-Giả sử dòng công việc từ nhu cầu tới người dùng:
+Suppose the workflow from need to user is:
 
 ~~~mermaid
 flowchart LR
@@ -133,125 +133,125 @@ flowchart LR
     B --> C["Committed / Ready"]
     C --> D["In progress"]
     D --> E["Review / Test"]
-    E --> F["Increment đạt DoD"]
+    E --> F["Increment meets DoD"]
     F --> G["Release queue"]
     G --> H["Available to users"]
     H --> I["Feedback / outcome"]
 ~~~
 
-Để đo một cách có trách nhiệm:
+To measure responsibly:
 
-1. Xác định **trạng thái tương ứng với sự kiện**, không chỉ tên cột hiển thị.
-2. Ghi rõ thời điểm công việc **bắt đầu được tính** và **kết thúc được tính**.
-3. Giữ các khoảng **chờ** trong dữ liệu nếu chúng thuộc ranh giới; không “tạm dừng đồng hồ” tùy ý.
-4. Nếu công việc quay lại từ review/test sang development, giữ lịch sử các lần chuyển.
-5. Nếu có công việc bị hủy hoặc không bao giờ được nhận làm, đánh dấu **kết quả riêng**, không giả vờ đó là delivery.
+1. Identify **states corresponding to events**, not merely display column names.
+2. Record precisely when work **starts counting** and **stops counting**.
+3. Keep **waiting** intervals in the data when inside the boundary; do not arbitrarily "pause the clock."
+4. If work moves backward from review/test to development, retain transition history.
+5. If work is canceled or never accepted, mark a **separate outcome**, not pretending it was delivered.
 
-### Ví dụ ba chiếc đồng hồ trên cùng một luồng
+### Example: Three Clocks on the Same Flow
 
 ~~~mermaid
 flowchart TD
-    A["2/11: nhận yêu cầu"] --> B["5/11: bắt đầu phát triển"]
-    B --> C["10/11: Increment đạt DoD"]
-    C --> D["12/11: học viên dùng được"]
+    A["02/11: request received"] --> B["05/11: development started"]
+    B --> C["10/11: Increment meets DoD"]
+    C --> D["12/11: learners can use it"]
     A -. "Lead time: request → available" .-> D
     B -. "Cycle time: start → DoD" .-> C
     C -. "Release waiting" .-> D
 ~~~
 
-Vì điểm cuối khác nhau, **không được tự trừ hai chỉ số có ranh giới khác nhau** để kết luận lượng thời gian chờ. Nếu muốn phân rã lead time, các khoảng thành phần phải nối đúng các mốc với nhau.
+Because endpoints differ, **never arbitrarily subtract two metrics with different boundaries** to deduce waiting time. To decompose lead time, constituent segments must share exact connecting milestones.
 
-## 7. Ví dụ tính lead time từng bước với thời điểm cụ thể
+## 7. Step-by-Step Lead Time Calculation with Concrete Timestamps
 
-Các mốc sau **chỉ là ví dụ**; mọi timestamp được giả định vào 09:00 theo múi giờ Việt Nam (UTC+07:00), không có ngày nghỉ lễ trong khoảng quan sát.
+The following milestones are **illustrative only**; all timestamps assume 09:00 Vietnam time (UTC+07:00), with no public holidays during the observation window.
 
-| Sự kiện | Thời điểm minh họa | Ý nghĩa |
+| Event | Illustrative timestamp | Meaning |
 | --- | --- | --- |
-| Yêu cầu được ghi nhận hợp lệ | Thứ Hai, **02/11/2026 09:00** | Request received |
-| Được lựa chọn/cam kết phục vụ | Thứ Tư, **04/11/2026 09:00** | Commitment point |
-| Developers bắt đầu thực hiện | Thứ Năm, **05/11/2026 09:00** | Work started |
-| Increment đạt DoD | Thứ Ba, **10/11/2026 09:00** | Quality-complete |
-| Học viên mục tiêu sử dụng được | Thứ Năm, **12/11/2026 09:00** | Available to users |
+| Request validly logged | Monday, **02/11/2026 09:00** | Request received |
+| Selected/committed to serve | Wednesday, **04/11/2026 09:00** | Commitment point |
+| Developers begin work | Thursday, **05/11/2026 09:00** | Work started |
+| Increment meets DoD | Tuesday, **10/11/2026 09:00** | Quality-complete |
+| Target learners can use | Thursday, **12/11/2026 09:00** | Available to users |
 
-### 7.1. Tính theo ngày lịch (calendar days)
+### 7.1. Calculating in Calendar Days
 
 ~~~text
-Request → Available          = 02/11 → 12/11 = 10 ngày lịch
-Commitment → Available       = 04/11 → 12/11 =  8 ngày lịch
-Work started → Available     = 05/11 → 12/11 =  7 ngày lịch
-Work started → DoD           = 05/11 → 10/11 =  5 ngày lịch
-DoD → Available              = 10/11 → 12/11 =  2 ngày lịch
-Request → Work started       = 02/11 → 05/11 =  3 ngày lịch
+Request → Available          = 02/11 → 12/11 = 10 calendar days
+Commitment → Available       = 04/11 → 12/11 =  8 calendar days
+Work started → Available     = 05/11 → 12/11 =  7 calendar days
+Work started → DoD           = 05/11 → 10/11 =  5 calendar days
+DoD → Available              = 10/11 → 12/11 =  2 calendar days
+Request → Work started       = 02/11 → 05/11 =  3 calendar days
 ~~~
 
-Nếu dùng **cùng điểm kết thúc là Available**, có thể phân rã:
+Using the **same endpoint Available**, we can decompose:
 
 ~~~text
 Lead time Request → Available
-  = Thời gian trước khi bắt đầu
-    + Thời gian từ bắt đầu đến Available
-  = 3 + 7 = 10 ngày lịch
+  = Time before start
+    + Time from start to Available
+  = 3 + 7 = 10 calendar days
 ~~~
 
-Nếu chọn điểm kết thúc là DoD, chuỗi khác:
+Choosing DoD as the endpoint gives a different chain:
 
 ~~~text
-Request → DoD = 3 ngày trước bắt đầu + 5 ngày từ bắt đầu đến DoD
-              = 8 ngày lịch
+Request → DoD = 3 days before start + 5 days from start to DoD
+              = 8 calendar days
 ~~~
 
-Đây là lý do **“mất 5 ngày làm việc” và “người học chờ 10 ngày” không nhất thiết mâu thuẫn**: một số có thể là thời gian tới DoD, số khác đo tới khả năng thực sự sử dụng được.
+This is why **"took 5 working days" and "learners waited 10 days" do not necessarily conflict**: one number may measure time to DoD, while the other measures time to actual usability.
 
-### 7.2. Ngày làm việc cho cùng ví dụ
+### 7.2. Working Days for the Same Example
 
-Nếu quy tắc là chỉ tính **thứ Hai đến thứ Sáu** và mỗi mốc đúng 09:00, khoảng từ 02/11 đến 12/11 gồm **8 ngày làm việc theo độ dài thời gian**, thay vì 10 ngày lịch. Khoảng từ 05/11 đến 10/11 gồm **3 ngày làm việc**, thay vì 5 ngày lịch.
+If the rule counts only **Monday through Friday** and each milestone occurs at 09:00, the span from 02/11 to 12/11 comprises **8 working days of elapsed time**, rather than 10 calendar days. The span from 05/11 to 10/11 comprises **3 working days**, rather than 5 calendar days.
 
-**Ngày làm việc** không nhất thiết là “giờ một lập trình viên thực sự viết mã”. Nó chỉ loại trừ những khoảng thời gian nằm ngoài lịch làm việc đã chọn. Nếu nhóm có ca trực, khách hàng toàn cầu hoặc ngày nghỉ lễ, cách tính phải điều chỉnh.
+**Working days** do not necessarily mean "hours a developer actually wrote code." They merely exclude intervals outside the chosen work calendar. If a team has shifts, global customers, or holidays, the rule must adjust.
 
-### 7.3. Đừng làm tròn mất độ chính xác
+### 7.3. Do Not Round Away Precision
 
-Nếu yêu cầu đến lúc 16:30 và được giao ngày hôm sau lúc 09:00, thời gian trôi qua không phải “hai ngày” chỉ vì có hai ngày xuất hiện trên lịch. Nên lưu **timestamp đầy đủ**, tính chênh lệch thời gian rồi mới làm tròn khi trình bày. Ngày lịch khác **số ngày có phát sinh một phần thời gian**.
+If a request arrives at 16:30 and is delivered the next day at 09:00, elapsed time is not "two days" merely because two calendar dates appear. Store **full timestamps**, compute elapsed differences, and round only when presenting. Calendar duration differs from **the count of calendar dates touched**.
 
-## 8. Chọn đơn vị thời gian: calendar time, business time hay touch time?
+## 8. Choosing Time Units: Calendar Time, Business Time, or Touch Time?
 
-| Đơn vị | Khi nào hữu ích | Cần ghi rõ |
+| Unit | When useful | Must specify |
 | --- | --- | --- |
-| **Giờ/ngày lịch** | Thể hiện thời gian người yêu cầu thực sự chờ; phù hợp service hoạt động liên tục | Múi giờ, thời điểm đầu/cuối, quy tắc đổi sang ngày |
-| **Giờ/ngày làm việc** | Phân tích năng lực của nhóm có lịch làm việc xác định | Lịch làm việc, lễ/tết, ca trực và múi giờ |
-| **Giờ xử lý chủ động (touch time)** | Tìm tỷ trọng thao tác so với chờ đợi | Cách ghi thời gian xử lý, tránh tự ước lượng thiếu căn cứ |
-| **Số Sprint/tuần** | Thảo luận ở cấp kế hoạch dài hơn | Sprint có độ dài khác nhau thì không nên dùng như đơn vị thời gian tuyệt đối |
+| **Calendar hours/days** | Reflects actual requester wait time; suits always-on services | Timezone, start/end timestamps, day-conversion rule |
+| **Working hours/days** | Analyzes capacity of a team on a defined schedule | Work calendar, holidays, shifts, and timezone |
+| **Active processing hours (touch time)** | Finds ratio of hands-on work vs. waiting | How active time is logged, avoiding unsupported estimates |
+| **Sprints/weeks** | Longer-horizon planning discussions | Variable Sprint lengths shouldn't be used as absolute time units |
 
-### Khi nào nên ưu tiên ngày lịch?
+### When Should Calendar Days Be Preferred?
 
-Nếu khách hàng gửi yêu cầu tối thứ Sáu và phải chờ đến thứ Hai, cuối tuần **vẫn là thời gian chờ thật của khách hàng**. Đối với dịch vụ số có người dùng mọi lúc, báo lead time bằng ngày lịch thường dễ giải thích hơn. Song song, nhóm vẫn có thể đo ngày làm việc để tìm vấn đề năng lực nội bộ.
+If a customer sends a request Friday evening and waits until Monday, the weekend **is still real waiting time for the customer**. For digital services with continuous user demand, reporting lead time in calendar days is often easier to explain. In parallel, teams can still track working days to diagnose internal capacity issues.
 
-### Không tự động loại thời gian bị chặn
+### Do Not Automatically Subtract Blocked Time
 
-Giả sử story chờ API của nhóm khác ba ngày. **Blocked time vẫn thuộc lead time**, vì người dùng vẫn đang chờ. Có thể tạo chỉ số riêng về blocked time để tìm nguyên nhân, nhưng không nên trừ nó khỏi lead time chính rồi báo “chúng ta giao nhanh” nếu nhu cầu thực tế chưa được phục vụ.
+Suppose a story waits three days for another team's API. **Blocked time still belongs to lead time**, because users are still waiting. Teams can create a separate metric for blocked time to find causes, yet should not subtract it from main lead time and claim "we deliver fast" while the real need went unserved.
 
-## 9. Thu dữ liệu bằng sự kiện và timestamp thay vì nhớ lại thời gian
+## 9. Collecting Data via Events and Timestamps Rather Than Memory
 
-Đo một lần có thể xem lịch sử trạng thái thủ công. Để theo dõi xu hướng, cần xác định **sự kiện đo có thể trích xuất đáng tin** từ công cụ quản lý công việc và triển khai.
+A one-off measurement can inspect status history manually. To track trends, define **measurement events that can be extracted reliably** from work-tracking and deployment tools.
 
-### 9.1. Bộ trường tối thiểu
+### 9.1. Minimum Field Set
 
-| Trường dữ liệu | Ý nghĩa | Quy tắc chất lượng |
+| Data field | Meaning | Quality rule |
 | --- | --- | --- |
-| **work_item_id** | Định danh ổn định của hạng mục | Không thay khi đổi tên story |
-| **work_item_type** | Story, bug, spike, sự cố, nhiệm vụ khác | Không trộn tùy tiện các loại việc |
-| **created_at/requested_at** | Thời điểm yêu cầu được ghi nhận | Là sự kiện thật, không sửa để làm số đẹp |
-| **accepted_at/committed_at** | Thời điểm nhóm nhận trách nhiệm phục vụ | Cần chính sách commitment nhất quán |
-| **started_at** | Thời điểm bắt đầu công việc theo định nghĩa | Không mặc định từ lúc ticket được gán |
-| **done_at** | Thời điểm đạt DoD hoặc trạng thái hoàn tất đã định nghĩa | Phải có quy tắc Done kiểm chứng được |
-| **available_at** | Thời điểm người dùng/cohort mục tiêu truy cập được | Không lấy deploy timestamp nếu feature còn tắt |
-| **cancelled_at** | Hạng mục bị hủy/không tiếp tục | Phân loại riêng, không giả là delivered |
-| **reopened events** | Lịch sử quay lại làm việc sau khi đóng | Không mất các lần mở/đóng trước |
-| **blocked intervals** | Các khoảng bị chặn và lý do | Là thông tin bổ sung, không tự trừ khỏi lead time |
-| **service/class-of-service** | Loại luồng hoặc mức phục vụ | Hỗ trợ phân tích riêng các loại công việc |
+| **work_item_id** | Stable identifier of the item | Does not change when story title changes |
+| **work_item_type** | Story, bug, spike, incident, other task | Do not arbitrarily mix work types |
+| **created_at/requested_at** | Timestamp request was logged | Real event, never edited to look pretty |
+| **accepted_at/committed_at** | Timestamp team accepted service accountability | Requires consistent commitment policy |
+| **started_at** | Timestamp work started per definition | Do not default to ticket assignment time |
+| **done_at** | Timestamp meeting DoD or defined completion state | Needs verifiable Done rules |
+| **available_at** | Timestamp target users/cohort can access | Do not use deploy timestamp if feature flag is off |
+| **cancelled_at** | Item canceled/discontinued | Categorize separately, never pretend delivered |
+| **reopened events** | History of returning to work after closing | Never lose prior open/close events |
+| **blocked intervals** | Blocked periods and reasons | Supplementary info, not subtracted from lead time |
+| **service/class-of-service** | Flow class or service tier | Supports separate analysis by work class |
 
-Nên lưu timestamps với múi giờ rõ ràng (thường dùng UTC trong hệ thống), chỉ đổi sang múi giờ địa phương khi trình bày. Nếu hai hệ thống có đồng hồ hoặc timezone khác nhau, cần kiểm tra trước khi tính.
+Store timestamps with explicit timezones (commonly UTC internally), converting to local timezone only for presentation. If two tools have unsynchronized clocks or different timezones, audit them before computing.
 
-### 9.2. Ví dụ sự kiện có thể lưu
+### 9.2. Example Storable Event
 
 ~~~json
 {
@@ -264,18 +264,18 @@ Nên lưu timestamps với múi giờ rõ ràng (thường dùng UTC trong hệ 
 }
 ~~~
 
-Timestamp UTC ở trên tương ứng **09:00 ngày 12/11/2026 tại UTC+07:00**. Đây chỉ là ví dụ về một mốc; một hạng mục còn cần các sự kiện bắt đầu và mốc trung gian nếu muốn đo nhiều đoạn khác nhau.
+The UTC timestamp above corresponds to **09:00 on 12/11/2026 in UTC+07:00**. This illustrates just one milestone; an item also needs start and intermediate milestone events to measure multiple segments.
 
-### 9.3. Đổi trạng thái bảng không luôn phản ánh sự kiện thực
+### 9.3. Board Status Changes Do Not Always Reflect Real Events
 
-Một người có thể kéo ticket sang Done sau hai ngày dù Increment đã hoàn tất trước đó; hoặc ticket được đánh Done khi QA chưa xong. Do đó, cần xem **chính sách cập nhật trạng thái**. Có thể nối dữ liệu work tracker với CI/release logs khi thích hợp, nhưng không tự cho rằng một commit hay deployment duy nhất luôn tương ứng một story.
+Someone might drag a ticket to Done two days after the Increment actually finished; or mark a ticket Done before QA completed. Hence, inspect **status-update policies**. Work-tracker data can be joined with CI/release logs where appropriate, though one commit or deployment should not automatically be assumed to equal one story.
 
-### 9.4. Ví dụ tính bằng SQL (PostgreSQL)
+### 9.4. Example SQL Calculation (PostgreSQL)
 
-Giả sử tổ chức đã có bảng dữ liệu phân tích riêng, một hàng ứng với một story đã được giao; các cột thời gian có kiểu **timestamptz**, được làm sạch theo ranh giới đã chọn.
+Suppose the organization has a dedicated analytics table, one row per delivered story, with `timestamptz` columns cleaned according to chosen boundaries.
 
 ~~~sql
--- Ví dụ minh họa: lead time từ yêu cầu đến available, theo ngày lịch
+-- Illustrative example: lead time from request to available, in calendar days
 WITH delivered AS (
     SELECT
         work_item_id,
@@ -299,375 +299,375 @@ SELECT
 FROM delivered;
 ~~~
 
-Đây là **mẫu logic phân tích**, không phải lệnh để chạy ngay trên mọi dự án. Nó cần đúng schema, xử lý hạng mục hủy/đóng lại, quyền truy cập và sự kiện availability đáng tin. **PERCENTILE_CONT** nội suy giữa các quan sát; **PERCENTILE_DISC** chọn một giá trị quan sát theo quy tắc phân vị rời rạc. Nếu công cụ sử dụng cách tính phân vị khác, kết quả có thể khác nhau một chút; cần ghi công thức.
+This is an **analytical logic template**, not a command to run blindly on every project. It requires matching schema, handling canceled/reopened items, access permissions, and trustworthy availability events. **PERCENTILE_CONT** interpolates between observations; **PERCENTILE_DISC** selects an observed value per discrete percentile rules. If tools use different percentile methods, results can vary slightly; disclose the formula.
 
-## 10. Xử lý hạng mục hủy, mở lại, chia nhỏ và chuyển luồng
+## 10. Handling Canceled, Reopened, Split, and Routed Items
 
-Chất lượng dữ liệu của lead time không chỉ ở timestamps. Các tình huống ngoại lệ có thể làm số liệu sai lớn nếu không có chính sách trước.
+Lead time data quality is not just about timestamps. Edge cases can severely skew metrics without upfront policies.
 
-| Tình huống | Vấn đề | Chính sách đo minh bạch gợi ý |
+| Situation | Issue | Suggested transparent measurement policy |
 | --- | --- | --- |
-| **Hạng mục bị hủy trước khi giao** | Không có thời điểm delivered | Ghi kết quả Cancelled và thời gian tới quyết định hủy riêng; không xem là giao thành công |
-| **Yêu cầu chưa được nhận làm** | Có thể chờ rất lâu trong intake | Theo dõi intake age và tỷ lệ quyết định; không dùng như cycle time của việc đã bắt đầu |
-| **Hạng mục tách thành hai story** | Nguy cơ “đặt lại đồng hồ” mất thời gian chờ ban đầu | Giữ liên kết parent/child và định nghĩa khi nào nhu cầu gốc được phục vụ |
-| **Gộp hai yêu cầu thành một PBI** | Hai người yêu cầu có hai mốc bắt đầu khác nhau | Lưu quan hệ yêu cầu nguồn; không giả định một mốc đại diện cho mọi người |
-| **Reopen trước khi thật sự giao** | Trạng thái Done được đánh quá sớm | Định nghĩa sự kiện Done hợp lệ; giữ lịch sử và cập nhật mốc theo chính sách |
-| **Lỗi phát hiện sau khi đã giao hợp lệ** | Có bug mới sau release | Ghi defect và ảnh hưởng, không âm thầm viết lại mọi lead time cũ |
-| **Đổi mức ưu tiên hoặc đội phụ trách** | Sự kiện phục vụ thay đổi | Giữ yêu cầu gốc và lịch sử chuyển; phân tích chờ theo bước |
-| **Feature được rollout theo cohort** | Có nhiều thời điểm khả dụng | Định nghĩa cohort đích hoặc đo riêng first/general availability |
-| **Hotfix/expedite** | Luồng ưu tiên khác việc thông thường | Phân tích riêng class of service thay vì dùng nó làm chuẩn cho mọi story |
+| **Item canceled before delivery** | No `delivered` timestamp | Log `Cancelled` outcome and time-to-cancel separately; never treat as delivered |
+| **Request not yet accepted** | May sit very long in intake | Track intake age and decision rate; do not treat as cycle time of started work |
+| **Item split into two stories** | Risk of "resetting the clock" and losing initial wait | Preserve parent/child links and define when the original need is served |
+| **Two requests merged into one PBI** | Two requesters have two different start points | Keep source request links; do not assume one start represents everyone |
+| **Reopened before true delivery** | Done marked prematurely | Define valid Done event; preserve history and update milestone per policy |
+| **Defect found after valid delivery** | New bug post-release | Log defect and impact; do not silently rewrite old lead times |
+| **Priority or owning team changed** | Serving events change | Keep original request and transfer history; analyze waiting per step |
+| **Feature rolled out by cohort** | Multiple availability timestamps | Define target cohort or separately measure first/general availability |
+| **Hotfix/expedite** | Priority flow differs from normal work | Analyze by separate class of service rather than setting norm for all stories |
 
-### 10.1. Hạng mục chưa hoàn tất không nên biến mất khỏi góc nhìn
+### 10.1. Unfinished Items Must Not Vanish from View
 
-Một bảng phân tích chỉ có các item đã Done có thể báo lead time rất đẹp trong lúc **nhiều item cũ đang mắc kẹt**. Cần xem thêm **work item age (tuổi công việc đang thực hiện)** và những yêu cầu chờ quyết định.
+An analysis table containing only Done items can report great lead times while **many old items sit stuck**. Also inspect **work item age** and requests awaiting decision.
 
-### 10.2. Reopen sau giao và sửa lỗi
+### 10.2. Reopening After Delivery vs. Bug Fixes
 
-Giả sử story đã đạt DoD, được người học dùng, sau đó một lỗi mới được phát hiện. Lead time lịch sử mô tả **thời điểm giao khả năng ban đầu**; defect sau giao cần được ghi ở hệ thống chất lượng, với lead time khắc phục riêng nếu phù hợp. Không nên sửa timestamp cũ để làm biến mất sự kiện đã xảy ra. Nếu trước đó đánh Done sai theo DoD, cần **đính chính dữ liệu và minh bạch lý do**.
+Suppose a story met DoD, reached learners, and later a new bug is discovered. Historical lead time describes **when initial capability was delivered**; the post-delivery defect belongs in the quality system, with its own remediation lead time if appropriate. Do not rewrite old timestamps to erase past events. If Done was previously marked wrongly against DoD, **correct the data and transparently document why**.
 
-## 11. Vì sao dùng trung bình chưa đủ để hiểu lead time?
+## 11. Why Averages Alone Are Insufficient to Understand Lead Time
 
-Hai đội có cùng lead time trung bình nhưng trải nghiệm người yêu cầu có thể rất khác. Một số story đến rất nhanh, trong khi vài story bị kẹt nhiều tuần.
+Two teams can share the exact same average lead time while delivering vastly different requester experiences. Some stories arrive quickly while a few remain stuck for weeks.
 
-Giả sử tám user story cùng loại, đều đo **từ request accepted đến available**, theo ngày lịch:
+Suppose eight user stories of the same type are all measured **from request accepted to available**, in calendar days:
 
 | Story | Lead time |
 | --- | ---: |
-| A | 4 ngày |
-| B | 6 ngày |
-| C | 7 ngày |
-| D | 8 ngày |
-| E | 11 ngày |
-| F | 13 ngày |
-| G | 17 ngày |
-| H | 22 ngày |
+| A | 4 days |
+| B | 6 days |
+| C | 7 days |
+| D | 8 days |
+| E | 11 days |
+| F | 13 days |
+| G | 17 days |
+| H | 22 days |
 
-### 11.1. Trung bình và trung vị
-
-~~~text
-Các giá trị đã sắp xếp: 4, 6, 7, 8, 11, 13, 17, 22
-Tổng = 88 ngày
-Mean (trung bình) = 88 / 8 = 11 ngày
-Median (trung vị) = (8 + 11) / 2 = 9,5 ngày
-Min = 4 ngày
-Max = 22 ngày
-~~~
-
-Trung bình **11 ngày** không có nghĩa một story mới “sẽ xong trong 11 ngày”. Nếu người yêu cầu tin chắc vào ngày 11, những hạng mục kéo dài 17–22 ngày có thể tạo bất ngờ lớn.
-
-### 11.2. Phân vị và đuôi phân phối
-
-Một phân vị giúp mô tả **bao nhiêu phần trăm hạng mục đã hoàn tất trong hoặc dưới ngưỡng thời gian**. Với cách tính phân vị rời rạc **nearest-rank** cho mẫu tám quan sát:
+### 11.1. Mean and Median
 
 ~~~text
-P85: vị trí = ceil(0,85 × 8) = ceil(6,8) = 7
-Giá trị ở vị trí thứ 7 trong dãy sắp xếp = 17 ngày
-Số story có lead time ≤ 17 ngày = 7 / 8 = 87,5%
+Sorted values: 4, 6, 7, 8, 11, 13, 17, 22
+Sum = 88 days
+Mean = 88 / 8 = 11 days
+Median = (8 + 11) / 2 = 9.5 days
+Min = 4 days
+Max = 22 days
 ~~~
 
-Như vậy, dữ liệu lịch sử nhỏ này cho thấy **7/8 story (87,5%)** được giao trong **17 ngày hoặc nhanh hơn**. Cách tính phân vị nội suy có thể cho con số khác, nên báo cáo cần công bố phương pháp tính.
+An average of **11 days** does not mean a new story "will finish in 11 days." If a requester counts on day 11, items stretching to 17–22 days can cause major surprises.
 
-**Cảnh báo quan trọng:** tám quan sát quá ít để ước lượng phân phối đáng tin cậy. Kết quả chỉ giúp học cách đọc số liệu, **không phải bằng chứng rằng 85% story tương lai chắc chắn xong trong 17 ngày**.
+### 11.2. Percentiles and Distribution Tails
 
-### 11.3. Những cách nhìn cần đi cùng nhau
+A percentile describes **what percentage of completed items finished at or below a time threshold**. Using the discrete **nearest-rank** percentile rule on this sample of eight observations:
 
-| Cách nhìn | Lợi ích | Giới hạn |
+~~~text
+P85: position = ceil(0.85 × 8) = ceil(6.8) = 7
+Value at position 7 in sorted list = 17 days
+Stories with lead time ≤ 17 days = 7 / 8 = 87.5%
+~~~
+
+Thus, this small historical sample shows **7/8 stories (87.5%)** were delivered in **17 days or faster**. Interpolated percentile methods may yield a different number, so reports should disclose the calculation rule.
+
+**Important warning:** eight observations are far too few to estimate a reliable distribution. This result only illustrates how to read the numbers, **not proof that 85% of future stories will definitely finish within 17 days**.
+
+### 11.3. Views That Should Be Read Together
+
+| View | Benefit | Limitation |
 | --- | --- | --- |
-| **Trung bình** | Dễ theo dõi mức chung theo thời gian | Nhạy với hạng mục rất dài |
-| **Trung vị** | Diễn tả một điểm giữa phân phối | Không nói rõ đuôi dài |
-| **P85/P95 theo quy tắc đã chọn** | Hữu ích để thảo luận mức độ tin cậy và hạng mục chậm | Cần đủ dữ liệu, định nghĩa ổn định |
-| **Histogram/phân phối** | Thấy cụm nhanh/chậm và đuôi phân phối | Ít mẫu dễ gây ngộ nhận |
-| **Scatterplot theo ngày hoàn tất** | Nhìn xu hướng, outlier và thay đổi chính sách | Cần phân loại và chú thích sự kiện |
-| **Tuổi hạng mục chưa Done** | Thấy rủi ro đang phát sinh trước khi hoàn tất | Không thể tính như lead time đã hoàn tất |
+| **Mean** | Easy to track general level over time | Sensitive to very long items |
+| **Median** | Expresses center of the distribution | Hides the long tail |
+| **P85/P95 per chosen rule** | Helpful for discussing reliability and slow items | Needs sufficient data and stable definitions |
+| **Histogram/distribution** | Shows fast/slow clusters and distribution tails | Small samples easily mislead |
+| **Scatterplot by completion date** | Reveals trends, outliers, and policy changes | Needs categorization and event annotations |
+| **Age of unfinished items** | Surfaces emerging risk before completion | Cannot be treated as completed lead time |
 
-Một biểu đồ lead time nên có **đơn vị, ranh giới đo, loại việc, cửa sổ hoàn tất và số lượng mẫu**. Không đủ các thông tin ấy, biểu đồ có thể đẹp nhưng khó hỗ trợ quyết định.
+A lead time chart should include **units, measurement boundaries, work type, completion window, and sample size**. Without these details, a chart may look polished yet poorly support decisions.
 
-## 12. Service Level Expectation: dùng lead time để dự báo có xác suất
+## 12. Service Level Expectation: Using Lead Time for Probabilistic Forecasting
 
-Trong thực hành Kanban, **Service Level Expectation (SLE)** là kỳ vọng về thời gian một hạng mục có thể hoàn tất, thường diễn đạt bằng **một khoảng thời gian và một xác suất**. SLE giúp nhóm đối thoại về rủi ro thời gian, không phải cam kết tuyệt đối cho mọi hạng mục.
+In Kanban practice, a **Service Level Expectation (SLE)** is an expectation of how long an item takes to complete, usually expressed as **a time duration and a probability**. An SLE helps teams converse about time risk, not make an absolute promise for every item.
 
-Ví dụ cách nói:
+Example phrasing:
 
-> “Với loại user story tiêu chuẩn đã được chấp nhận vào luồng và được giao cho cohort mục tiêu, chúng tôi kỳ vọng khoảng 85% hạng mục hoàn thành trong không quá 17 ngày lịch, theo dữ liệu và chính sách đo hiện tại.”
+> "For standard user stories accepted into the flow and delivered to the target cohort, we expect approximately 85% of items to complete in 17 calendar days or less, based on current data and measurement policies."
 
-Đây là **mẫu phát biểu**, không phải SLE thực tế của một nhóm. Cần đủ dữ liệu cùng loại và kiểm tra tính ổn định trước khi công bố như kỳ vọng đáng tin.
+This is a **template statement**, not an actual team's SLE. Gather sufficient homogeneous data and check stability before publishing as a reliable expectation.
 
-### SLE phải gắn với cùng điểm bắt đầu và kết thúc
+### SLE Must Match the Same Start and End Points
 
-Nếu SLE được xây từ **started → Done**, không thể dùng nó trực tiếp để hứa **request created → production**. Cần đo thêm thời gian chờ trước khi start và các bước tới availability. SLE cũng không tự chuyển thành xác suất cho một epic lớn, một hotfix hoặc một spike có tính bất định khác hẳn.
+If an SLE is built from **started → Done**, it cannot be used directly to promise **request created → production**. Pre-start waiting and steps to availability must also be measured. Nor does an SLE automatically transfer probability to a large epic, a hotfix, or a high-uncertainty spike.
 
-### Dùng SLE với Work Item Age
+### Using SLE with Work Item Age
 
-Giả sử SLE lịch sử gợi ý khoảng 85% story tiêu chuẩn hoàn tất trong 17 ngày. Một story đang mở có **tuổi 15 ngày** (cùng ranh giới start với SLE) chưa Done. Nhóm có thể xem đây là **tín hiệu cần kiểm tra blocker và phạm vi**, không đợi tới khi nó vượt 17 ngày mới tìm hiểu.
+Suppose historical SLE suggests roughly 85% of standard stories finish within 17 days. An open story currently has an **age of 15 days** (same start boundary as the SLE) and is not yet Done. The team can treat this as a **signal to check blockers and scope**, without waiting until it passes 17 days to investigate.
 
-Nhưng không được suy luận rằng story đó “chắc chắn còn hai ngày nữa” hoặc “vì đã qua 15 ngày nên chỉ còn hai ngày”. **Tuổi hiện tại và xác suất hoàn tất còn lại** cần dữ liệu về những item đang còn trong hệ thống và phân phối phù hợp; không thể lấy ngưỡng SLE trừ tuổi rồi coi là dự báo chắc chắn.
+Yet one must never infer that the story "definitely has two days left" or "since 15 days have passed, only two remain." **Current age and remaining completion probability** require data on items still in the system and appropriate conditional distributions; never subtract age from the SLE threshold and treat it as a guaranteed forecast.
 
-### Một quy ước theo dõi trực quan minh họa
+### An Illustrative Visual Tracking Convention
 
-| Tuổi hạng mục trong luồng đã chọn | Cách thảo luận |
+| Item age in chosen flow | How to discuss |
 | --- | --- |
-| Nhỏ hơn phần lớn quan sát lịch sử | Theo dõi bình thường, tháo blocker khi có |
-| Tiệm cận vùng đuôi phân phối | Hỏi phụ thuộc, kích thước, nguy cơ kéo dài và cách hỗ trợ |
-| Vượt SLE đã thống nhất | Làm rõ nguyên nhân, trao đổi kỳ vọng và điều chỉnh kế hoạch |
+| Below most historical observations | Monitor normally, clear blockers as they arise |
+| Approaching the distribution tail | Ask about dependencies, size, extension risks, and support options |
+| Exceeding agreed SLE | Clarify causes, align expectations, and adjust plans |
 
-Không nên dùng màu đỏ/đánh giá tiêu cực để **phạt một người phụ trách**. Hạng mục bị già thường phản ánh sự kết hợp của phạm vi, phụ thuộc, năng lực và chính sách hệ thống.
+Never use red highlights or negative ratings to **penalize an assignee**. Aging items usually reflect a combination of scope, dependencies, capacity, and system policies.
 
-## 13. Work Item Age: thấy vấn đề trước khi item đạt Done
+## 13. Work Item Age: Spotting Problems Before an Item Reaches Done
 
-**Lead time của hạng mục đã giao** chỉ xuất hiện sau khi có sự kiện kết thúc. **Work Item Age** là thời gian từ **điểm bắt đầu được chọn** đến **thời điểm hiện tại** của hạng mục vẫn chưa hoàn tất.
+**Completed item lead time** only exists after the end event occurs. **Work Item Age** is the time from the **chosen start point** to the **present moment** for an item still unfinished.
 
-Ví dụ:
+Example:
 
 ~~~text
 Story LEARN-231
 Work started: 11/11/2026 09:00 +07
-Thời điểm xem: 23/11/2026 09:00 +07
-Work item age: 12 ngày lịch
-Trạng thái: Review/Test, đang chờ môi trường tích hợp
+Inspection time: 23/11/2026 09:00 +07
+Work item age: 12 calendar days
+Status: Review/Test, waiting on integration environment
 ~~~
 
-Nếu nhóm chỉ xem những story đã hoàn thành, hạng mục này **chưa xuất hiện trong biểu đồ cycle time của việc Done**. Nhưng nó đã tồn tại 12 ngày và có thể còn già hơn nếu không gỡ trở ngại.
+If the team looks only at completed stories, this item **does not yet appear on the Done cycle time chart**. Yet it has already existed for 12 days and will grow older if obstacles are not removed.
 
-### Tuổi công việc không phải lead time cuối cùng
+### Work Item Age Is Not Final Lead Time
 
-Khi chưa có mốc giao, không thể khẳng định lead time là 12 ngày. Ta chỉ biết **nếu giữ ranh giới từ lúc bắt đầu, lead time cuối cùng phải ít nhất bằng 12 ngày**; các ngày tiếp theo sẽ làm nó tăng. Điều đó quan trọng khi so sánh với SLE hoặc thời gian các hạng mục tương tự.
+Until a delivery milestone exists, you cannot say lead time is 12 days. All we know is **if the start boundary holds, final lead time will be at least 12 days**; each passing day increases it. That matters when comparing against SLE or times of similar items.
 
-### Aging WIP giúp hỏi đúng câu hỏi
+### Aging WIP Prompts the Right Questions
 
-- Hạng mục có quá lớn và cần chia lát vẫn tạo được giá trị riêng không?
-- Đang chờ kiểm tra quyền, database, approval hay môi trường?
-- Có cách chuyển một người đang mở việc mới sang giúp hoàn tất item già không?
-- Có thể giảm vòng bàn giao hay hợp nhất review không cần thiết không?
-- Nếu phát hiện yêu cầu đã hết giá trị, ai quyết định hủy và ghi trạng thái minh bạch?
+- Is the item too big and can a slice still deliver standalone value?
+- Is it waiting on permission checks, database changes, approval, or an environment?
+- Can someone starting new work shift to help finish the aging item?
+- Can handoffs be reduced or redundant reviews consolidated?
+- If the request is found to no longer hold value, who decides to cancel and record status transparently?
 
-Không nên đóng ticket rồi mở ticket mới cùng nội dung **chỉ để reset tuổi**. Việc ấy che giấu dòng chảy thực tế và làm các số liệu kém tin cậy.
+Never close a ticket and open a new one with the same content **just to reset its age**. That hides actual flow and makes metrics untrustworthy.
 
-## 14. Tách thời gian thực hiện khỏi thời gian chờ để tìm điểm nghẽn
+## 14. Separating Active Time from Waiting Time to Find Bottlenecks
 
-Một lead time dài có thể do công việc phức tạp, nhiều phụ thuộc, chờ phản hồi nghiệp vụ hoặc kiểm thử tích hợp. **Muốn cải tiến, cần phân tích từng đoạn trong ranh giới** thay vì chỉ thúc người viết code.
+A long lead time can stem from complex work, heavy dependencies, waiting for business answers, or integration testing. **To improve, analyze each segment within the boundary** rather than just urging coders to type faster.
 
-Giả sử một loại user story có lịch sử thời gian trung bình sau, **mỗi hàng mô tả những khoảng không chồng lấp nhau**:
+Suppose a user story type has the following average historical breakdown, where **each row describes non-overlapping intervals**:
 
-| Đoạn trong lead time đã chọn | Thời gian xử lý chủ động | Thời gian chờ | Tổng |
+| Segment within chosen lead time | Active processing time | Waiting time | Total |
 | --- | ---: | ---: | ---: |
-| Intake và làm rõ nhu cầu | 0,5 ngày | 3 ngày | 3,5 ngày |
-| Chờ ưu tiên/năng lực rồi bắt đầu | 0 ngày | 4 ngày | 4 ngày |
-| Phát triển và code review | 2 ngày | 2,5 ngày | 4,5 ngày |
-| Kiểm thử tích hợp và hoàn thiện | 1 ngày | 2 ngày | 3 ngày |
-| Từ DoD tới availability | 0,5 ngày | 1,5 ngày | 2 ngày |
-| **Tổng** | **4 ngày** | **13 ngày** | **17 ngày** |
+| Intake and clarifying need | 0.5 days | 3 days | 3.5 days |
+| Waiting for priority/capacity before start | 0 days | 4 days | 4 days |
+| Development and code review | 2 days | 2.5 days | 4.5 days |
+| Integration testing and polish | 1 day | 2 days | 3 days |
+| From DoD to availability | 0.5 days | 1.5 days | 2 days |
+| **Total** | **4 days** | **13 days** | **17 days** |
 
-Theo giả định trên, **13/17 ngày (~76,5%)** được ghi nhận là thời gian chờ. Con số này chỉ mô tả mẫu minh họa; nó **không tự chứng minh 76,5% thời gian là lãng phí** vì một số thời gian chờ có thể liên quan nghĩa vụ hợp lệ hoặc giới hạn hạ tầng.
+In this hypothetical breakdown, **13/17 days (~76.5%)** are logged as waiting time. This figure merely describes the illustrative sample; it **does not prove 76.5% of time is waste**, because some waits may relate to valid obligations or infrastructure limits.
 
-### Chọn nơi can thiệp có tác động
+### Intervening Where Impact Is Real
 
-Nếu nhóm tối ưu một phép tính từ 2 giờ còn 1 giờ nhưng để story chờ năm ngày review, tác động lên lead time tổng thể có thể rất nhỏ. Nếu cải thiện cách chuẩn bị story, giảm WIP và tích hợp sớm giúp cắt vài ngày chờ, khách hàng có thể nhận giá trị nhanh hơn **mà không phải ép viết mã nhanh hoặc bỏ test**.
+If the team optimizes a calculation from 2 hours down to 1 hour yet leaves stories waiting five days for review, the impact on overall lead time may be tiny. If improving story readiness, limiting WIP, and integrating early cuts several days of waiting, customers can receive value sooner **without pressuring developers to code hastily or skip tests**.
 
-### Flow efficiency dùng thế nào?
+### How to Use Flow Efficiency
 
-Một cách tính trong phân tích dòng là:
+One calculation used in flow analysis is:
 
 ~~~text
-Flow efficiency = Thời gian được định nghĩa là hoạt động tạo giá trị
-                  / Tổng thời gian trong cùng ranh giới
+Flow efficiency = Time defined as value-creating activity
+                  / Total time within the same boundary
                   × 100%
 ~~~
 
-Nếu dùng **touch time / elapsed time**, cần gọi đúng là tỷ lệ thời gian xử lý chủ động, không tự đồng nhất với tỷ lệ thời gian **thật sự tạo giá trị**. Kiểm thử bảo mật hoặc phê duyệt pháp lý có thể là điều kiện cần để bảo vệ giá trị dù không trực tiếp tạo thêm tính năng.
+If using **touch time / elapsed time**, label it accurately as the active-processing ratio, not automatically equating it to **genuinely value-adding time**. Security testing or legal approval may be essential to protect value even without directly coding a new feature.
 
-## 15. WIP, throughput và Little's Law liên quan thế nào?
+## 15. How WIP, Throughput, and Little's Law Relate
 
-Trong dòng công việc ổn định, **Little's Law** liên hệ số hạng mục trung bình trong hệ thống, thông lượng và thời gian trung bình ở trong hệ thống:
+In a stable workflow, **Little's Law** relates average items in the system, throughput, and average time in the system:
 
 ~~~text
 Average WIP ≈ Average Throughput × Average Time in System
 
-Tương đương:
+Equivalently:
 Average Time in System ≈ Average WIP / Average Throughput
 ~~~
 
-**Ví dụ:** một luồng đang thực hiện ổn định có **WIP trung bình = 9 item** và **throughput trung bình = 3 item/tuần**. Khi các điều kiện của hệ thống và ranh giới đo phù hợp, thời gian trung bình từ điểm vào WIP đến điểm ra xấp xỉ:
+**Example:** a steady in-progress flow has **average WIP = 9 items** and **average throughput = 3 items/week**. When system conditions and measurement boundaries align, average time from entering WIP to exit is approximately:
 
 ~~~text
-9 item / (3 item/tuần) = 3 tuần/item
+9 items / (3 items/week) = 3 weeks/item
 ~~~
 
-Đây là quan hệ giữa **trung bình**, không phải công thức hứa một PBI cụ thể sẽ xong sau ba tuần. Hệ thống không ổn định, thay đổi phạm vi lớn, có nhiều loại việc không đồng nhất hoặc số liệu thiếu có thể làm phép ước tính không đáng tin.
+This is a relationship between **averages**, not a formula promising a specific PBI finishes in three weeks. Unstable systems, large scope shifts, heterogeneous work types, or missing data can make the estimate unreliable.
 
-### Ranh giới của WIP phải khớp với ranh giới của thời gian
+### WIP Boundaries Must Match Time Boundaries
 
-Nếu WIP chỉ tính các item **đã bắt đầu phát triển**, trong khi lead time bắt đầu từ **lúc khách hàng gửi yêu cầu**, không thể lấy WIP của development chia throughput rồi cho rằng đã tính **toàn bộ customer lead time**. Phải đo số item nằm **trong đúng phạm vi từ yêu cầu đến giao** hoặc dùng các đoạn luồng riêng.
+If WIP counts only items **already started in development**, while lead time starts from **when the customer submitted a request**, you cannot divide development WIP by throughput and claim to have computed **full customer lead time**. Measure items **inside the exact scope from request to delivery**, or analyze flow segments separately.
 
-### Tại sao hạn chế WIP có thể giảm thời gian chờ?
+### Why Limiting WIP Can Reduce Waiting Time
 
-Nếu nhóm liên tục bắt đầu nhiều story nhưng không đủ người review/test, hàng đợi phát triển lớn dần. Giới hạn WIP và chính sách **hoàn tất trước khi bắt đầu thêm** có thể giúp giảm chuyển ngữ cảnh, giảm việc chờ và phát hiện lỗi tích hợp sớm. Nhưng hiệu quả cần được **đo lại**, không phải cứ áp một con số WIP nhỏ là lead time chắc chắn giảm.
+If a team continually starts many stories while lacking review/test capacity, internal queues grow. Limiting WIP and adopting a **finish-before-starting-more** policy can cut context switching, reduce waiting, and surface integration bugs earlier. Yet effectiveness must be **re-measured**, as slapping on a small WIP number does not guarantee lead time drops.
 
-### Throughput không đo giá trị một cách trực tiếp
+### Throughput Does Not Measure Value Directly
 
-Throughput là số item hoàn thành trong khoảng thời gian. Nếu nhóm chia hạng mục rất nhỏ chỉ để tăng số ticket Done, throughput có thể tăng mà **outcome người học không đổi**. Cần giữ chính sách slicing có ý nghĩa và dùng **lead time + chất lượng + outcome** cùng nhau.
+Throughput is the count of items finished in a period. If a team splits items very small solely to inflate Done ticket counts, throughput can rise while **learner outcomes stay flat**. Keep meaningful slicing policies and read **lead time + quality + outcomes** together.
 
-## 16. Lead time trong Scrum, Kanban, XP và Lean
+## 16. Lead Time in Scrum, Kanban, XP, and Lean
 
-### 16.1. Với Scrum
+### 16.1. In Scrum
 
-Scrum không bắt buộc đội sử dụng một định nghĩa lead time hay một ngưỡng phân vị cụ thể. Tuy nhiên, số liệu dòng công việc có thể giúp:
+Scrum does not force teams to use a specific lead time definition or percentile threshold. Still, workflow data can help:
 
-- Product Owner xem thời gian từ một nhu cầu được chấp nhận tới Increment/khả năng được giao.
-- Developers phát hiện thời gian chờ review, tích hợp và kiểm thử làm Sprint Goal gặp rủi ro.
-- Scrum Team dùng Sprint Review để đối chiếu tốc độ giao với **outcome và phản hồi stakeholder**.
-- Sprint Retrospective chọn cải tiến làm hệ thống ổn định hơn, thay vì chỉ tăng story point.
+- The Product Owner sees time from an accepted need to Increment/delivered capability.
+- Developers spot waiting in review, integration, and testing that puts the Sprint Goal at risk.
+- The Scrum Team uses Sprint Review to weigh delivery speed against **outcomes and stakeholder feedback**.
+- Sprint Retrospective picks improvements making the system steadier, rather than merely inflating story points.
 
-**DoD phải không đổi về ý nghĩa khi đo cùng một luồng.** Nếu hôm qua Done nghĩa là đã tích hợp và kiểm thử, hôm nay Done chỉ nghĩa là code complete, lead time giảm giả tạo và Increment chưa chắc dùng được.
+**DoD must remain constant in meaning when measuring one flow.** If yesterday Done meant integrated and tested, and today Done means code-complete, lead time drops artificially and the Increment may not be usable.
 
-Một Sprint có thể tạo nhiều Increment. Việc đo lead time **không bắt buộc** kết thúc vào cuối Sprint; Increment có thể được phát hành trước Sprint Review khi thích hợp.
+One Sprint can produce multiple Increments. Measuring lead time **does not have to** wait until Sprint end; Increments may be released before Sprint Review when appropriate.
 
-### 16.2. Với Kanban
+### 16.2. In Kanban
 
-Kanban đặc biệt quan tâm tới **trực quan hóa luồng, giới hạn WIP, quản lý work item age, throughput và cycle time**. Nhóm có thể dùng **SLE** và biểu đồ phân tán để thấy thời gian hoàn tất, đồng thời quan sát hàng đợi để điều chỉnh chính sách.
+Kanban emphasizes **visualizing flow, limiting WIP, managing work item age, throughput, and cycle time**. Teams can use **SLE** and scatterplots to see completion times while monitoring queues to tune policies.
 
-Đừng đồng nhất “Kanban = không kế hoạch”. Dữ liệu lịch sử cùng chính sách làm việc có thể tạo **kỳ vọng giao hàng xác suất** tốt hơn cam kết cảm tính.
+Do not equate "Kanban = no planning." Historical data combined with clear work policies can yield **probabilistic delivery expectations** superior to gut-feel promises.
 
-### 16.3. Với XP
+### 16.3. In XP
 
-Các thực hành như **TDD, CI, refactoring và tích hợp thường xuyên** giúp tìm lỗi sớm, giảm thời gian làm lại và tránh lô thay đổi lớn. Chúng có thể giảm một số đoạn trong cycle/lead time khi chất lượng tín hiệu tốt, nhưng hiệu quả phải được quan sát cả ở **dòng giá trị tổng thể**, không chỉ số test chạy hay số commit.
+Practices such as **TDD, CI, refactoring, and frequent integration** find defects early, reduce rework, and avoid large batches. They can shrink segments of cycle/lead time when signal quality is high, though impact must be observed across the **overall value flow**, not just test-run or commit counts.
 
-### 16.4. Với Lean
+### 16.4. In Lean
 
-Lean thúc đẩy nhìn **end-to-end** và giảm công việc dở dang, chuyển tác vụ, bàn giao không cần thiết cùng thời gian chờ. Một nhóm backend tăng tốc gấp đôi nhưng QA trở thành hàng đợi dài thì **lead time của người dùng có thể không giảm**. Số liệu giúp nhận ra sự khác biệt giữa tối ưu cục bộ và cải thiện toàn hệ thống.
+Lean encourages looking **end-to-end** and cutting work in progress, task switching, unnecessary handoffs, and waiting time. If a backend team doubles its speed while QA becomes a massive queue, **user lead time may not shrink at all**. Metrics reveal the difference between local optimization and whole-system improvement.
 
-## 17. Thiết kế một thử nghiệm cải tiến lead time có trách nhiệm
+## 17. Designing a Responsible Lead Time Improvement Experiment
 
-Một chỉ số chỉ hữu ích khi dẫn tới **quyết định hoặc hành động có thể kiểm tra**.
+A metric is only useful when it leads to a **testable decision or action**.
 
-### Ví dụ: giảm chờ code review
+### Example: Reducing Code Review Waiting
 
-**Quan sát:** với các story tương tự trong bốn tuần, phần lớn thời gian sau khi code xong là chờ review. Nhiều Developers cùng lúc mở ba đến bốn PR. Các PR lớn khiến review lâu và thường phải chỉnh sửa nhiều vòng.
+**Observation:** for similar stories over four weeks, most time after coding is spent waiting for review. Several Developers simultaneously open three to four PRs. Large PRs make reviews slow and often require multiple revision rounds.
 
-**Giả thuyết:** nếu chia thay đổi thành PR nhỏ hơn, giới hạn số story đang phát triển và ưu tiên review trước khi kéo việc mới, **request-to-available lead time sẽ giảm** mà không tăng lỗi hồi quy.
+**Hypothesis:** if changes are split into smaller PRs, in-development stories are limited, and reviews are prioritized before pulling new work, **request-to-available lead time will decrease** without increasing regression bugs.
 
-**Thử nghiệm:**
+**Experiment:**
 
-1. Ghi đường cơ sở: loại story, ranh giới đo, lead time, review waiting time, WIP và lỗi sau release.
-2. Thống nhất chính sách: người đang rảnh ưu tiên giúp kết thúc PR đã mở trước khi kéo thêm story.
-3. Chia một số story thành **lát giá trị dọc** đủ nhỏ, vẫn giữ DoD và acceptance criteria.
-4. Trong giai đoạn thử, thu dữ liệu cùng cách đo; ghi các ngoại lệ như sự cố lớn hoặc thay đổi thành viên.
-5. Xem kết quả theo **trung vị/phân vị, tuổi item đang dở, thời gian chờ và chất lượng**.
-6. Giữ, chỉnh hoặc dừng chính sách nếu bằng chứng cho thấy lợi ích hoặc tác dụng phụ.
+1. Record baseline: story type, measurement boundaries, lead time, review waiting time, WIP, and post-release defects.
+2. Agree on policy: anyone free prioritizes finishing open PRs before pulling another story.
+3. Split select stories into small **vertical value slices**, keeping DoD and acceptance criteria intact.
+4. During the trial, collect data under the same definitions; log exceptions like major incidents or staffing changes.
+5. Inspect results via **medians/percentiles, age of open items, waiting time, and quality**.
+6. Keep, adjust, or stop the policy based on evidenced benefits or side effects.
 
-### Điều không nên làm
+### What Not to Do
 
-- Bỏ kiểm thử tích hợp để nhanh đưa ticket sang Done.
-- Chia một story thành ba ticket “UI Done”, “API Done”, “DB Done” rồi tính ba lần giao giá trị khi hành trình chưa sử dụng được.
-- Đổi điểm bắt đầu từ Request sang Work Started mà không đổi tên metric.
-- Đẩy hạng mục khó sang cột “Waiting External” để loại chúng khỏi báo cáo.
-- Chỉ so sánh trung bình của hai tuần có vài item rồi tuyên bố cải tiến đã chứng minh thành công.
+- Skip integration tests to rush tickets into Done.
+- Split one story into three tickets ("UI Done," "API Done," "DB Done") and count three value deliveries before the journey works.
+- Change start point from Request to Work Started without renaming the metric.
+- Push hard items into a "Waiting External" column to exclude them from reports.
+- Compare averages of two weeks containing a handful of items and claim proven success.
 
-### Luôn có guardrail
+### Always Have Guardrails
 
-| Mục tiêu flow | Guardrail gợi ý |
+| Flow goal | Suggested guardrail |
 | --- | --- |
-| Giảm request-to-available lead time | Không tăng lỗi production và sự cố dữ liệu |
-| Giảm thời gian review | Không giảm mức chất lượng review, không tạo PR khó bảo trì |
-| Tăng tần suất release | Không cấp sai quyền hoặc làm mất tiến độ |
-| Giảm WIP | Không bỏ mặc sự cố khẩn hoặc yêu cầu có hạn chót bắt buộc |
-| Rút ngắn CI | Các kiểm thử bảo vệ rủi ro quan trọng vẫn được thực thi đáng tin |
+| Reduce request-to-available lead time | No increase in production defects or data incidents |
+| Reduce review time | No drop in review thoroughness or creation of unmaintainable PRs |
+| Increase release frequency | No wrong permissions granted or progress lost |
+| Reduce WIP | Do not neglect urgent incidents or mandatory deadlines |
+| Shorten CI | Checks protecting critical risks still run reliably |
 
-## 18. Case study: hai đội nhìn cùng một tính năng nhưng báo lead time khác
+## 18. Case Study: Two Teams View One Feature Yet Report Different Lead Times
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-Một nền tảng học trực tuyến có ba nhóm cùng tham gia lát “Tiếp tục học”:
+An online learning platform has three teams contributing to the "Resume Learning" slice:
 
-- **Identity:** xác minh quyền học.
-- **Learning:** cập nhật và đọc tiến độ.
-- **Experience:** hiển thị nút và điều hướng.
+- **Identity:** verifies study permissions.
+- **Learning:** updates and reads progress.
+- **Experience:** renders the button and navigation.
 
-Product Owner nhận yêu cầu từ học viên. Mỗi nhóm kỹ thuật báo task Done theo phần việc riêng. Tuy nhiên, hành trình thực tế chỉ có thể sử dụng khi ba phần được tích hợp và quyền truy cập được xác minh.
+The Product Owner receives the learner request. Each technical team marks its own task Done. However, the real user journey only works once all three parts integrate and access permissions are verified.
 
-### 18.2. Dòng thời gian minh họa
+### 18.2. Illustrative Timeline
 
-| Mốc | Ngày | Quan sát |
+| Milestone | Date | Observation |
 | --- | --- | --- |
-| Yêu cầu được tiếp nhận | 02/11 | Người dùng báo không tìm được bài tiếp theo |
-| Làm rõ và xếp ưu tiên xong | 04/11 | Ba nhóm thống nhất acceptance criteria |
-| Bắt đầu phát triển | 05/11 | Các nhóm tạo các task kỹ thuật |
-| UI riêng lẻ báo code complete | 07/11 | Chưa tích hợp với quyền và tiến độ thật |
-| Hành trình tích hợp đạt DoD | 10/11 | Quyền, tiến độ và UI hoạt động cùng nhau |
-| Học viên mục tiêu sử dụng được | 12/11 | Feature được bật cho cohort đã xác định |
+| Request received | 02/11 | Users report trouble finding next lesson |
+| Clarified and prioritized | 04/11 | Three teams align on acceptance criteria |
+| Development started | 05/11 | Teams create technical tasks |
+| Standalone UI marked code complete | 07/11 | Not yet integrated with real auth and progress |
+| Integrated journey meets DoD | 10/11 | Auth, progress, and UI work together |
+| Target learners can use it | 12/11 | Feature enabled for defined cohort |
 
-Nếu nhóm Experience báo **2 ngày từ 05/11 tới 07/11**, đó chỉ là **thời gian code complete cho một phần kỹ thuật**. Nếu cả sản phẩm báo **10 ngày từ 02/11 tới 12/11**, đó là **request-to-availability lead time của lát giá trị** trong ví dụ này.
+If Experience reports **2 days from 05/11 to 07/11**, that is merely **code-complete time for one technical slice**. If the whole product reports **10 days from 02/11 to 12/11**, that is the **request-to-availability lead time of the value slice** in this example.
 
-Hai số có thể cùng đúng trong những ranh giới riêng. Sai lầm là **coi việc hoàn tất task của từng nhóm là hoàn tất user story ở mức sản phẩm**, hoặc cộng nhiều task thành nhiều Increment có giá trị độc lập.
+Both numbers can be accurate within their own boundaries. The mistake is **treating an individual team's task completion as product-level user story completion**, or summing multiple tasks as multiple independently valuable Increments.
 
-### 18.3. Cùng một story có thể có nhiều “điểm đến”
+### 18.3. One Story Can Have Multiple "Destinations"
 
-Product Owner cần biết học viên đã **sử dụng được** hay chưa. Developers cần biết phần mềm đã **đạt DoD** và đang chờ rollout hay chưa. Nhóm vận hành quan tâm **deployment latency** và dữ liệu lỗi. Một dashboard có thể hiển thị cả ba, nhưng phải đặt nhãn đầy đủ:
+The Product Owner needs to know whether learners can **use it**. Developers need to know whether the software **met DoD** and awaits rollout. Operations cares about **deployment latency** and error telemetry. One dashboard can display all three, provided labels are complete:
 
 - **Request → DoD**
 - **DoD → Available**
 - **Request → Available**
 
-Ba chỉ số cùng mốc sẽ giúp phân rã tổng thời gian. Nếu muốn đo **bài học được mở thành công**, cần thêm outcome/telemetry; không thể suy từ việc flag đã bật.
+Three metrics sharing exact milestones decompose total duration cleanly. To measure **lessons opened successfully**, add outcome/telemetry metrics; never infer it merely from enabling a flag.
 
-### 18.4. Ví dụ tiêu chí chấp nhận làm rõ điểm hoàn tất
+### 18.4. Example Acceptance Criteria Clarifying Completion
 
 ~~~gherkin
-Feature: Tiếp tục học trên nhiều thiết bị
+Feature: Resume learning across devices
 
-  Scenario: Học viên đủ điều kiện tiếp tục học
-    Given học viên có quyền học khóa tuyến tính ba bài
-    And học viên đã hoàn thành bài đầu theo quy tắc
-    When học viên mở trang khóa và chọn "Tiếp tục học"
-    Then hệ thống mở đúng bài thứ hai
+  Scenario: Eligible learner resumes study
+    Given the learner has access to a three-lesson linear course
+    And the learner has completed the first lesson per rules
+    When the learner opens the course page and chooses "Continue Learning"
+    Then the system opens the exact second lesson
 
-  Scenario: Đã hoàn tất bài cuối
-    Given học viên có quyền học và đã hoàn tất cả ba bài
-    When học viên mở trang khóa
-    Then hệ thống hiển thị trạng thái hoàn thành
-    And không điều hướng đến bài không tồn tại
+  Scenario: Final lesson already completed
+    Given the learner has access and completed all three lessons
+    When the learner opens the course page
+    Then the system displays completion status
+    And does not navigate to a non-existent lesson
 
-  Scenario: Không có quyền học
-    Given người dùng không có quyền truy cập nội dung khóa
-    When người dùng gửi yêu cầu mở bài học trực tiếp
-    Then hệ thống từ chối cấp nội dung bị hạn chế
+  Scenario: No course access permission
+    Given the user lacks permission to access course content
+    When the user sends a direct request to open a lesson
+    Then the system denies access to restricted content
 ~~~
 
-Các tiêu chí này giúp xác định **Increment có hành vi dùng được**, nhưng riêng Gherkin không quyết định mốc availability; cần thêm bằng chứng rollout tới cohort mục tiêu. Chất lượng chung vẫn phải theo DoD.
+These criteria help define a **usable Increment behavior**, though Gherkin alone does not determine the availability milestone; rollout evidence for the target cohort is also required. Overall quality still follows DoD.
 
-## 19. Những phản mẫu khi sử dụng lead time
+## 19. Anti-Patterns When Using Lead Time
 
-| Phản mẫu | Vì sao gây sai lệch | Cách làm tốt hơn |
+| Anti-pattern | Why misleading | Better practice |
 | --- | --- | --- |
-| **Báo lead time mà không nói mốc đầu/cuối** | Người nghe không biết đang đo điều gì | Ghi tên sự kiện, đơn vị, loại việc và cohort |
-| **Đổi Work Started thành Created giữa hai kỳ** | Xu hướng không còn cùng định nghĩa | Giữ phiên bản metric hoặc tính lại lịch sử khi cần |
-| **Chỉ đo item Done, bỏ qua item già đang dở** | Báo cáo đẹp khi hệ thống bị kẹt | Theo dõi Work Item Age và intake aging |
-| **Bỏ thời gian blocked ra khỏi lead time** | Che phần thời gian khách hàng vẫn chờ | Giữ elapsed time, đo blocked time riêng |
-| **Coi code complete là giao cho người dùng** | Bỏ qua tích hợp, DoD và phát hành | Chọn điểm cuối đúng mục tiêu đo |
-| **Trộn bug khẩn với feature chuẩn** | Phân phối khó diễn giải | Phân đoạn theo loại việc/class of service |
-| **Dùng mỗi trung bình** | Không thấy những item chậm ở đuôi | Xem trung vị, phân vị, phân phối và outlier |
-| **Coi P85 là lời hứa ngày hoàn thành** | Quên tính xác suất và bất định của item cụ thể | Dùng SLE như kỳ vọng có điều kiện, trao đổi rủi ro |
-| **Đếm item hủy là delivered** | Giảm lead time giả và sai throughput | Ghi cancellation với kết quả riêng |
-| **Đóng/reopen ticket để reset đồng hồ** | Mất lịch sử nhu cầu và WIP | Giữ sự kiện gốc, ghi reopening minh bạch |
-| **Chia ticket chỉ để tăng throughput** | Đo output giả thay vì giá trị | Bảo vệ lát giá trị end-to-end |
-| **Lấy WIP phát triển chia throughput để tính request lead time** | Ranh giới WIP không khớp | Dùng cùng phạm vi hệ thống cho Little's Law |
-| **So sánh các nhóm không cùng DoD** | Đội gắn Done sớm hơn có số đẹp giả | Thống nhất ý nghĩa Done trước khi so sánh |
-| **Đặt mục tiêu giảm số ngày bằng mọi giá** | Có thể bỏ review, kiểm thử hoặc ghi nhận muộn | Kèm chất lượng và outcome làm guardrail |
-| **Dùng lead time xếp hạng cá nhân** | Khuyến khích chọn việc dễ và che blocker | Đo hệ thống, cải thiện sự phối hợp |
-| **Bỏ qua timezone hoặc giờ trong ngày** | Đếm nhầm ngày và thứ tự sự kiện | Lưu timestamp có múi giờ, tính elapsed time |
-| **Dùng mẫu quá nhỏ để công bố SLE chắc chắn** | Phân vị nhiễu, dự báo thiếu cơ sở | Tăng số quan sát, làm rõ độ bất định |
-| **Đo thay đổi kỹ thuật rồi gọi là thời gian người dùng chờ** | Commit-to-prod bỏ qua nhiều khâu trước commit | Đặt nhãn tách biệt change lead time và customer lead time |
+| **Reporting lead time without start/end points** | Listeners do not know what is measured | State event names, units, work type, and cohort |
+| **Swapping Work Started with Created mid-stream** | Trend no longer uses one definition | Version metrics or recompute history when needed |
+| **Measuring only Done items, ignoring aging open ones** | Reports look rosy while the system stalls | Track Work Item Age and intake aging |
+| **Removing blocked time from lead time** | Hides waiting time customers still endure | Keep elapsed time, measure blocked time separately |
+| **Treating code complete as user delivery** | Ignores integration, DoD, and release | Choose endpoints matching measurement goal |
+| **Mixing urgent bugs with standard features** | Distribution hard to interpret | Segment by work type or class of service |
+| **Using only averages** | Misses slow tail items | Inspect median, percentiles, distribution, and outliers |
+| **Treating P85 as a completion date promise** | Forgets probability and specific-item uncertainty | Use SLE as conditional expectation, communicate risk |
+| **Counting canceled items as delivered** | Artificially lowers lead time and skews throughput | Record cancellations with a separate outcome |
+| **Closing/reopening tickets to reset clocks** | Loses demand history and WIP visibility | Retain original events, log reopening transparently |
+| **Splitting tickets just to inflate throughput** | Measures fake output rather than value | Protect end-to-end value slices |
+| **Dividing dev WIP by throughput to get request lead time** | WIP boundaries mismatch | Use identical system scope for Little's Law |
+| **Comparing teams with differing DoDs** | Team marking Done early gets fake better numbers | Align on Done meaning before comparing |
+| **Setting day-reduction quotas at all costs** | Encourages skipping review, testing, or late logging | Pair with quality and outcome guardrails |
+| **Using lead time to rank individuals** | Encourages picking easy work and hiding blockers | Measure the system, improve collaboration |
+| **Ignoring timezones or time of day** | Miscounts days and event ordering | Store timezone-aware timestamps, compute elapsed time |
+| **Using tiny samples to declare firm SLEs** | Noisy percentiles, weak forecasts | Gather more observations, clarify uncertainty |
+| **Measuring technical change time and calling it user wait time** | Commit-to-prod skips many pre-commit stages | Label change lead time separately from customer lead time |
 
-## 20. Bài thực hành: xác định ranh giới và đưa ra dự báo có điều kiện
+## 20. Practice Exercise: Defining Boundaries and Making Conditional Forecasts
 
-### 20.1. Bài toán
+### 20.1. Problem Statement
 
-Một nhóm phát triển nền tảng học muốn đo tốc độ giao user story **từ khi được chấp nhận phục vụ đến khi học viên mục tiêu dùng được**. Những hạng mục đã hoàn tất có lead time theo ngày lịch:
+A learning platform team wants to measure delivery speed for user stories **from service acceptance until target learners can use them**. Completed items have lead times in calendar days:
 
 ~~~text
 4, 6, 7, 8, 11, 13, 17, 22
 ~~~
 
-Ngoài ra, một story mới có mốc:
+Additionally, a new story has milestones:
 
 ~~~text
 Request accepted : 02/11/2026 09:00 +07
@@ -676,88 +676,88 @@ DoD achieved     : 10/11/2026 09:00 +07
 Available        : 12/11/2026 09:00 +07
 ~~~
 
-Một story khác bắt đầu thực hiện ngày 11/11 nhưng **vẫn chưa Done** vào 23/11 lúc 09:00. Nhóm còn phát hiện sáu ticket phụ về UI, API và database đã “Done cục bộ” nhưng chưa tích hợp thành hành trình dùng được.
+Another story started work on 11/11 yet **remains unfinished** on 23/11 at 09:00. The team also finds six UI, API, and database sub-tickets marked "locally Done" that are not yet integrated into a usable journey.
 
-### 20.2. Nhiệm vụ
+### 20.2. Tasks
 
-1. Định nghĩa chính xác **ranh giới** lead time phục vụ người yêu cầu, gồm sự kiện start/end và đơn vị.
-2. Tính **request-to-available lead time**, **work-start-to-DoD cycle time** và **DoD-to-available waiting time** của story thứ nhất.
-3. Giải thích vì sao **work-start-to-DoD** không thể được lấy trực tiếp làm thời gian chờ của học viên.
-4. Tính **mean, median, P85 nearest-rank** cho tám hạng mục đã giao.
-5. Viết một câu **SLE ứng viên** có xác suất, phạm vi và cảnh báo về độ tin cậy.
-6. Tính **Work Item Age** của story thứ hai tại thời điểm quan sát; giải thích vì sao nó chưa có lead time cuối cùng.
-7. Đề xuất cách xử lý **sáu ticket Done cục bộ** trong dashboard.
-8. Nêu hai cách cải tiến dòng công việc, một **chỉ số chất lượng** và một **outcome** để kiểm tra hiệu quả.
-9. Nếu một story bị hủy giữa chừng, bạn sẽ ghi trạng thái và đưa vào báo cáo thế nào?
-10. Nếu Product Owner đổi điểm bắt đầu từ “Request accepted” sang “Work started”, những so sánh nào cần chú thích hoặc tính lại?
+1. Precisely define the requester-serving lead time **boundary**, including start/end events and unit.
+2. Compute **request-to-available lead time**, **work-start-to-DoD cycle time**, and **DoD-to-available waiting time** for the first story.
+3. Explain why **work-start-to-DoD** cannot directly stand in for learner waiting time.
+4. Compute **mean, median, and P85 nearest-rank** for the eight delivered items.
+5. Write a **candidate SLE statement** including probability, scope, and reliability caveats.
+6. Compute **Work Item Age** for the second story at the inspection time; explain why it has no final lead time yet.
+7. Propose how to handle the **six locally Done tickets** on the dashboard.
+8. State two workflow improvements, one **quality metric**, and one **outcome** to verify effectiveness.
+9. If a story is canceled mid-way, how should you record its status and include it in reporting?
+10. If the Product Owner switches the start point from "Request accepted" to "Work started," which comparisons need annotation or recomputation?
 
-### 20.3. Đáp án và lời giải tham khảo
+### 20.3. Reference Answers and Solutions
 
-**Câu 1 – Ranh giới:** lead time đo từ **timestamp khi yêu cầu hợp lệ được chấp nhận phục vụ** tới **timestamp khả năng đã sẵn có cho cohort học viên được xác định**, tính bằng **ngày lịch theo thời gian đã trôi qua**. Những khoảng chờ trong phạm vi không bị loại trừ; nhóm báo riêng những chỉ số con khi cần.
+**Question 1 – Boundary:** lead time measures from the **timestamp when a valid request is accepted for service** to the **timestamp when capability becomes available to the defined learner cohort**, in **elapsed calendar days**. Waiting intervals inside the boundary are not excluded; sub-metrics are reported separately when needed.
 
-**Câu 2 – Chênh lệch:**
-
-~~~text
-Request accepted → Available = 10 ngày lịch
-Work started → DoD           =  5 ngày lịch
-DoD → Available              =  2 ngày lịch
-Work started → Available     =  7 ngày lịch
-Request accepted → Started   =  3 ngày lịch
-~~~
-
-**Câu 3 – Vì sao khác nhau?** Học viên còn chờ trước lúc bắt đầu và sau khi DoD tới khi được sử dụng. Thời gian viết mã hoặc thời gian tới DoD không tự bao gồm hai đoạn này.
-
-**Câu 4 – Thống kê:**
+**Question 2 – Differences:**
 
 ~~~text
-Tổng = 88 ngày; n = 8
-Mean = 88 / 8 = 11 ngày
-Median = (8 + 11) / 2 = 9,5 ngày
-P85 theo nearest-rank = phần tử thứ ceil(0,85 × 8) = thứ 7
-                         = 17 ngày
-Tỷ lệ quan sát ≤ 17 ngày = 7/8 = 87,5%
+Request accepted → Available = 10 calendar days
+Work started → DoD           =  5 calendar days
+DoD → Available              =  2 calendar days
+Work started → Available     =  7 calendar days
+Request accepted → Started   =  3 calendar days
 ~~~
 
-**Câu 5 – SLE ứng viên:** “Đối với user story tiêu chuẩn đo từ Request accepted tới Available cho nhóm học viên mục tiêu, có thể **tạm tham khảo** mốc 17 ngày lịch với mức kỳ vọng khoảng 85%, dựa trên tám quan sát hiện có; cần thêm dữ liệu trước khi dùng để cam kết hay dự báo nghiêm túc”. Không được nói “mọi story sẽ xong sau 17 ngày”.
+**Question 3 – Why do they differ?** Learners also wait before start and after DoD until usability. Coding or time-to-DoD omits both intervals.
 
-**Câu 6 – Work Item Age:** từ 11/11 tới 23/11 lúc 09:00 là **12 ngày lịch**. Item vẫn chưa Done nên **chưa có lead time cuối cùng**; cần xem blocker, phạm vi và vị trí trên luồng, không lấy 12 ngày làm thời gian đã giao.
+**Question 4 – Statistics:**
 
-**Câu 7 – Done cục bộ:** có thể ghi các task kỹ thuật đã hoàn thành để điều phối, nhưng **không đếm chúng là sáu user story đã delivered**. Story/hành trình chỉ được ghi nhận ở mốc kết thúc đã định nghĩa và đáp ứng chất lượng. Nếu thực sự có nhiều Increment độc lập sử dụng được, phải chứng minh và xác định chúng là những hạng mục giá trị riêng.
+~~~text
+Sum = 88 days; n = 8
+Mean = 88 / 8 = 11 days
+Median = (8 + 11) / 2 = 9.5 days
+P85 by nearest-rank = ceil(0.85 × 8)th element = 7th
+                    = 17 days
+Share observed ≤ 17 days = 7/8 = 87.5%
+~~~
 
-**Câu 8 – Cải tiến:** (1) giới hạn WIP và ưu tiên hoàn tất review/tích hợp trước khi mở nhiều task mới; (2) chuẩn hóa acceptance criteria liên nhóm và tự động hóa kiểm thử hợp đồng/luồng quan trọng để giảm chờ sửa lỗi. **Guardrail** có thể là lỗi production về quyền/tiến độ; **outcome** là tỷ lệ học viên đủ điều kiện mở đúng bài tiếp theo.
+**Question 5 – Candidate SLE:** "For standard user stories measured from Request accepted to Available for the target learner group, 17 calendar days at roughly an 85% expectation can serve as a **provisional reference** based on eight current observations; more data is needed before using it for serious commitments or forecasts." Never say "every story finishes in 17 days."
 
-**Câu 9 – Hủy:** ghi Cancelled với timestamp và lý do riêng; có thể đo **time to cancellation** nếu cần hiểu chi phí chờ quyết định. Không coi đó là item đã delivered hoặc gán lead time bằng 0.
+**Question 6 – Work Item Age:** from 11/11 to 23/11 at 09:00 is **12 calendar days**. Because the item is not yet Done, **it has no final lead time**; inspect blockers, scope, and flow position rather than treating 12 days as delivery time.
 
-**Câu 10 – Đổi ranh giới:** số liệu trước và sau **không còn cùng nghĩa**. Nhóm phải ghi phiên bản định nghĩa, tính lại lịch sử nếu có timestamp đầy đủ hoặc báo hai chuỗi riêng; tuyệt đối không vẽ một đường xu hướng duy nhất rồi kết luận cải tiến.
+**Question 7 – Locally Done:** technical sub-tasks can be tracked for coordination, yet **do not count them as six delivered user stories**. A story/journey is logged only at its defined, quality-verified endpoint. If multiple independently usable Increments genuinely exist, prove and define them as separate value items.
 
-### 20.4. Bài tập mở rộng: nhìn thời gian chờ có ý nghĩa
+**Question 8 – Improvements:** (1) limit WIP and prioritize completing reviews/integration before starting many new tasks; (2) standardize cross-team acceptance criteria and automate contract/critical-flow tests to cut bug-fix waiting. A **guardrail** could be production permission/progress defects; an **outcome** is the share of eligible learners opening the exact next lesson.
 
-Giả sử một team đo được WIP trung bình là 9 item **từ work started đến Done**, throughput trung bình 3 item/tuần trong giai đoạn đủ ổn định. Theo Little's Law, thời gian trung bình trong luồng này xấp xỉ **3 tuần**. Hãy giải thích tại sao đây **không phải** ước tính thời gian từ lúc học viên gửi yêu cầu đến khi dùng được và cần thu thêm những timestamp nào.
+**Question 9 – Canceled:** record `Cancelled` with its timestamp and separate reason; optionally measure **time to cancellation** to see decision-wait cost. Never count it as delivered or assign zero lead time.
 
-Gợi ý: phải bổ sung các mốc **request/accepted/commitment** trước work started và **availability** sau Done, đồng thời giữ chính sách phân đoạn dữ liệu nhất quán. Đây là bài thực hành về **ranh giới đo**, không chỉ về phép chia.
+**Question 10 – Boundary change:** before and after numbers **no longer share the same meaning**. Version the definition, recompute history if full timestamps exist, or report two separate series; never draw one continuous trendline to claim improvement.
 
-## 21. Checklist trước khi công bố và sử dụng lead time
+### 20.4. Extension Exercise: Seeing Meaningful Waiting Time
 
-- [ ] Nhóm đã viết rõ **câu hỏi ra quyết định** mà lead time nhằm trả lời?
-- [ ] Đã chọn **sự kiện bắt đầu và kết thúc** có ý nghĩa với người dùng hoặc nhóm phục vụ?
-- [ ] Mỗi metric có **tên riêng** cho request lead time, commitment lead time, cycle time hoặc change lead time?
-- [ ] **Definition of Done** và điều kiện availability được hiểu và áp dụng nhất quán?
-- [ ] Có nêu rõ **cohort mục tiêu** khi rollout theo feature flag/canary?
-- [ ] Dữ liệu có timestamp đầy đủ, timezone, nguồn sự kiện và lịch sử thay đổi?
-- [ ] Đã thống nhất **calendar days hoặc working days** và quy tắc làm tròn?
-- [ ] Thời gian blocked/waiting trong ranh giới vẫn được tính, đồng thời đo riêng nguyên nhân chờ?
-- [ ] Có chính sách với **cancelled, reopened, split, merged và hạng mục chưa hoàn tất**?
-- [ ] Báo cáo được phân đoạn theo **loại công việc hoặc class of service** khi khác biệt đáng kể?
-- [ ] Dùng mean đi cùng **median/phân vị/phân phối**, không chỉ một số trung bình?
-- [ ] Phương pháp tính P85/P95 đã được công bố, kể cả **nội suy hay nearest-rank**?
-- [ ] SLE nêu **ngưỡng thời gian, xác suất, ranh giới và điều kiện áp dụng**, không phải lời hứa tuyệt đối?
-- [ ] Có theo dõi **Work Item Age** của những việc chưa Done, không chỉ item đã hoàn tất?
-- [ ] Khi dùng Little's Law, **WIP, throughput và thời gian trong hệ thống** có cùng ranh giới?
-- [ ] Cải tiến lead time không được đạt bằng cách **hạ chất lượng, đổi điểm đo hoặc reset ticket**?
-- [ ] Có thể truy tìm điểm nghẽn thực tế như **chờ ưu tiên, review, test, tích hợp, release**?
-- [ ] Các thử nghiệm cải tiến có **đường cơ sở, giả thuyết, thời điểm đo lại và guardrail**?
-- [ ] Lead time được xem cùng **lỗi sản phẩm, chất lượng, outcome và phản hồi học viên**?
-- [ ] Chỉ số dùng để **cải thiện dòng công việc của hệ thống**, không để xếp hạng hay gây áp lực không lành mạnh lên cá nhân?
-- [ ] Nếu thay đổi ranh giới đo, đã **ghi phiên bản chính sách và chú thích dữ liệu lịch sử**?
+Suppose a team measures average WIP of 9 items **from work started to Done** and average throughput of 3 items/week over a sufficiently stable period. By Little's Law, average time in this flow is roughly **3 weeks**. Explain why this **is not** an estimate of time from when learners submit a request to when they can use it, and which additional timestamps are needed.
 
-**Ghi nhớ:** **Lead time đo thời gian từ một sự kiện đầu vào được xác định đến một sự kiện giao kết quả được xác định**; giá trị của chỉ số phụ thuộc trước hết vào **ranh giới đo rõ ràng và nhất quán**. Hãy phân biệt yêu cầu tới người dùng với thời gian triển khai kỹ thuật, quan sát cả phân phối lẫn công việc đang dở, và dùng SLE như một kỳ vọng xác suất có điều kiện. Khi kết hợp lead time với WIP, throughput, DoD, kiểm thử, Scrum, Kanban, XP và outcome người dùng, nhóm Agile có thể **giảm thời gian chờ thực sự, dự báo minh bạch và giao giá trị tăng dần một cách đáng tin cậy**.
+Hint: add **request/accepted/commitment** milestones before work started and **availability** after Done, while keeping data segmentation consistent. This is an exercise on **measurement boundaries**, not merely division.
+
+## 21. Checklist Before Publishing and Using Lead Time
+
+- [ ] Has the team written down the **decision question** lead time aims to answer?
+- [ ] Were **start and end events** chosen that matter to users or the serving team?
+- [ ] Does each metric have a **distinct name** for request lead time, commitment lead time, cycle time, or change lead time?
+- [ ] Are **Definition of Done** and availability criteria understood and applied consistently?
+- [ ] Is the **target cohort** specified when rolling out via feature flags/canary?
+- [ ] Does data include full timestamps, timezones, event sources, and transition history?
+- [ ] Have **calendar days or working days** and rounding rules been agreed upon?
+- [ ] Is blocked/waiting time within boundaries retained while measuring wait causes separately?
+- [ ] Are policies defined for **canceled, reopened, split, merged, and unfinished items**?
+- [ ] Are reports segmented by **work type or class of service** when differences are substantial?
+- [ ] Is mean paired with **median/percentiles/distribution**, not just a single average?
+- [ ] Is the P85/P95 calculation method disclosed, including **interpolation vs. nearest-rank**?
+- [ ] Does the SLE specify **time threshold, probability, boundaries, and applicability**, not an absolute promise?
+- [ ] Is **Work Item Age** tracked for unfinished work, not only completed items?
+- [ ] When applying Little's Law, do **WIP, throughput, and time in system** share identical boundaries?
+- [ ] Are lead time gains achieved without **lowering quality, shifting endpoints, or resetting tickets**?
+- [ ] Can real bottlenecks like **prioritization wait, review, test, integration, release** be traced?
+- [ ] Do improvement trials specify **baseline, hypothesis, re-measurement timing, and guardrails**?
+- [ ] Is lead time read alongside **product defects, quality, outcomes, and learner feedback**?
+- [ ] Are metrics used to **improve system workflow**, not rank or exert unhealthy pressure on individuals?
+- [ ] If measurement boundaries change, are **policy versions recorded and historical data annotated**?
+
+**Remember:** **Lead time measures elapsed time from a defined input event to a defined outcome-delivery event**; the metric's usefulness depends first on **clear and consistent measurement boundaries**. Distinguish user request waiting from technical deployment time, observe both distributions and unfinished work, and treat SLE as a conditional probabilistic expectation. Combining lead time with WIP, throughput, DoD, testing, Scrum, Kanban, XP, and user outcomes enables Agile teams to **reduce real waiting, forecast transparently, and reliably deliver incremental value**.

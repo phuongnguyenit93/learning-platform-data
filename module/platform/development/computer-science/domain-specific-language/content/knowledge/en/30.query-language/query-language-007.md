@@ -1,27 +1,27 @@
-# Kiểu kết quả trong DSL truy vấn
+# Result Types in a Query DSL
 
-Ngôn ngữ đặc tả miền dùng cho truy vấn (Query DSL) cho phép mô tả dữ liệu cần lấy bằng cú pháp gần với mô hình miền. Khi một truy vấn được thực thi, hệ thống không chỉ cần biết truy vấn đọc từ đâu và lọc theo điều kiện nào; nó còn phải xác định **kết quả có kiểu gì, chứa bao nhiêu phần tử, có thể vắng mặt hay không và được biểu diễn như thế nào**.
+A Domain-Specific Language for querying (Query DSL) enables describing what data to retrieve using syntax close to the domain model. When a query executes, the system needs to know more than just where the query reads from and how it filters; it must also determine **what type the result has, how many elements it contains, whether values can be absent, and how it is represented**.
 
-**Kiểu kết quả** (*result type*) mô tả hình dạng và ngữ nghĩa của giá trị mà một truy vấn trả về. Một truy vấn có thể trả một số, một chuỗi, một bản ghi, một hàng dữ liệu, một tập hợp, một cây lồng nhau, một luồng phần tử hoặc một kết quả có thể thành công hay thất bại. Việc xác định kiểu kết quả giúp compiler kiểm tra biểu thức phía sau, editor gợi ý thuộc tính, runtime cấp phát đúng cấu trúc và API tuần tự hóa dữ liệu nhất quán.
+**Result type** describes the shape and semantics of the value returned by a query. A query may return a number, a string, a record, a data row, a collection, a nested tree, a stream of elements, or a result that can succeed or fail. Defining result types lets the compiler validate downstream expressions, the editor suggest properties, the runtime allocate appropriate structures, and APIs serialize data consistently.
 
-Trong DSL truy vấn, kiểu kết quả thường được suy ra từ projection, nguồn dữ liệu, phép join, phép nhóm, hàm tổng hợp và các toán tử chuyển đổi. Một truy vấn lấy một trường có thể trả scalar; truy vấn chọn nhiều trường có thể trả record; truy vấn không có giới hạn số dòng có thể trả collection; truy vấn streaming có thể trả sequence được đọc dần. Những khác biệt này ảnh hưởng trực tiếp đến cách chương trình sử dụng dữ liệu.
+In a query DSL, result types are typically inferred from projections, data sources, joins, grouping, aggregate functions, and transformation operators. A query selecting one field can return a scalar; a query selecting multiple fields can return a record; an unbounded query can return a collection; a streaming query can return a lazily consumed sequence. These distinctions directly shape how programs consume the data.
 
-## 1. Kiểu kết quả là gì?
+## 1. What Is a Result Type?
 
-### 1.1. Định nghĩa
+### 1.1. Definition
 
-Kiểu kết quả mô tả loại giá trị mà biểu thức truy vấn tạo ra. Nó trả lời các câu hỏi:
+A result type describes the kind of value produced by a query expression. It answers:
 
-- Giá trị là scalar hay một cấu trúc gồm nhiều trường?
-- Truy vấn trả một phần tử hay nhiều phần tử?
-- Phần tử có thể không tồn tại không?
-- Một trường có thể null hoặc vắng mặt không?
-- Kết quả có thứ tự không?
-- Kết quả được tính ngay hay đọc dần?
-- Có metadata như tổng số dòng, cursor hoặc trạng thái phân trang không?
-- Truy vấn có thể thất bại và lỗi được biểu diễn ra sao?
+- Is the value a scalar or a multi-field structure?
+- Does the query return one element or many?
+- Can an element be absent?
+- Can a field be null or missing?
+- Is the result ordered?
+- Is the result computed eagerly or read incrementally?
+- Is metadata included, such as total row count, cursor, or pagination state?
+- Can the query fail, and how are errors represented?
 
-Ví dụ:
+Example:
 
 ~~~text
 query customerName:
@@ -30,13 +30,13 @@ query customerName:
     select name
 ~~~
 
-Nếu name có kiểu String và truy vấn chỉ tìm tối đa một Customer, kết quả có thể là Optional<String>, Nullable<String> hoặc Result<Option<String>, QueryError>, tùy hệ kiểu và chính sách DSL.
+If `name` has type `String` and the query finds at most one `Customer`, the result may be `Optional<String>`, `Nullable<String>`, or `Result<Option<String>, QueryError>`, depending on the type system and DSL policies.
 
-### 1.2. Kiểu nguồn khác kiểu kết quả
+### 1.2. Source Type vs. Result Type
 
-Kiểu nguồn mô tả dữ liệu đầu vào của truy vấn. Kiểu kết quả mô tả dữ liệu sau khi projection và các phép toán được áp dụng.
+Source type describes the query's input data. Result type describes data after projection and operators are applied.
 
-Ví dụ:
+Example:
 
 ~~~text
 from Order
@@ -44,57 +44,57 @@ where status == PAID
 select customer.name
 ~~~
 
-Nguồn là Order. Biểu thức projection lấy thuộc tính customer.name, nên kiểu phần tử đầu ra có thể là String hoặc Optional<String>. Nếu truy vấn trả nhiều đơn hàng, kiểu toàn bộ kết quả có thể là List<String> hoặc một collection tương đương.
+The source is `Order`. The projection extracts `customer.name`, so the output element type may be `String` or `Optional<String>`. If the query returns multiple orders, the overall result type may be `List<String>` or an equivalent collection.
 
-### 1.3. Kiểu kết quả là hợp đồng
+### 1.3. Result Type as a Contract
 
-Kiểu kết quả là hợp đồng giữa query producer và consumer:
+The result type is a contract between query producer and consumer:
 
-- Query producer là compiler, runtime hoặc dịch vụ thực thi truy vấn.
-- Consumer là đoạn DSL tiếp theo, ứng dụng, API hoặc giao diện sử dụng kết quả.
+- The query producer is the compiler, runtime, or query execution service.
+- The consumer is subsequent DSL code, an application, an API, or a UI consuming the output.
 
-Nếu kiểu kết quả thay đổi, consumer có thể phải thay đổi theo. Ví dụ, đổi từ một Customer sang List<Customer> làm thay đổi cách truy cập thuộc tính, vòng lặp và xử lý trường hợp không có dữ liệu.
+If the result type changes, consumers may need to adapt. For example, changing from a single `Customer` to `List<Customer>` changes property access, iteration, and empty-data handling.
 
-### 1.4. Kiểu tĩnh và kiểu động
+### 1.4. Static vs. Dynamic Typing
 
-DSL có thể xác định kiểu kết quả trước khi chạy hoặc chỉ xác định đầy đủ khi thực thi:
+A DSL can determine result types prior to running or resolve them fully only at runtime:
 
-- Kiểu tĩnh: compiler suy ra hoặc kiểm tra kiểu từ schema và biểu thức.
-- Kiểu động: runtime quyết định kiểu dựa trên dữ liệu thực tế.
-- Kiểu lai: compiler biết cấu trúc tổng quát, runtime kiểm tra một số chi tiết như union tag hoặc kiểu dữ liệu từ nguồn bên ngoài.
+- Static typing: the compiler infers or checks types from schemas and expressions.
+- Dynamic typing: the runtime determines types from actual data.
+- Hybrid typing: the compiler knows the general structure while the runtime checks details such as union tags or external source types.
 
-Kiểu tĩnh giúp phát hiện lỗi sớm và hỗ trợ IDE tốt hơn. Kiểu động linh hoạt với dữ liệu không có schema cố định nhưng cần kiểm tra runtime.
+Static types catch errors early and improve IDE tooling. Dynamic types offer flexibility for schemaless data but require runtime checks.
 
-## 2. Các chiều của kiểu kết quả
+## 2. Dimensions of a Result Type
 
-Không nên xem kiểu kết quả chỉ là tên một kiểu dữ liệu. Nó thường kết hợp nhiều chiều:
+Do not view a result type merely as a single type name. It usually combines several dimensions:
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 |---|---|---|
-| Shape | Giá trị có hình dạng gì? | Scalar, record, tuple |
-| Cardinality | Có bao nhiêu phần tử? | Exactly one, zero-or-one, many |
-| Nullability | Giá trị có thể null không? | String, Nullable<String> |
-| Ordering | Phần tử có thứ tự không? | List, Set |
-| Evaluation | Tính ngay hay đọc dần? | Materialized list, Stream |
-| Error | Lỗi được biểu diễn thế nào? | Exception, Result |
-| Metadata | Có thông tin phụ nào? | Count, cursor, warnings |
+| Shape | What structure does the value have? | Scalar, record, tuple |
+| Cardinality | How many elements? | Exactly one, zero-or-one, many |
+| Nullability | Can values be null? | String, Nullable<String> |
+| Ordering | Are elements ordered? | List, Set |
+| Evaluation | Eager or incremental? | Materialized list, Stream |
+| Error | How are failures represented? | Exception, Result |
+| Metadata | What auxiliary info is attached? | Count, cursor, warnings |
 
-Hai truy vấn có thể cùng trả Record nhưng khác cardinality. Một truy vấn trả một Record duy nhất khác truy vấn trả List<Record>. Tương tự, List<String> khác List<Nullable<String>> vì khả năng vắng mặt nằm ở cấp phần tử chứ không phải toàn collection.
+Two queries may both return a `Record` yet differ in cardinality. A query returning a single `Record` differs from one returning `List<Record>`. Likewise, `List<String>` differs from `List<Nullable<String>>` because absence occurs at the element level rather than the collection level.
 
-## 3. Scalar result
+## 3. Scalar Results
 
-### 3.1. Scalar là gì?
+### 3.1. What Is a Scalar?
 
-Scalar result là một giá trị đơn không được xem như một bản ghi gồm nhiều trường. Các kiểu scalar thường gặp:
+A scalar result is a single value not treated as a multi-field record. Common scalar types include:
 
-- Boolean.
-- Integer và Decimal.
-- String.
-- Date, Time và Timestamp.
-- UUID hoặc định danh miền.
-- Money, Duration và các kiểu giá trị miền khác.
+- `Boolean`.
+- `Integer` and `Decimal`.
+- `String`.
+- `Date`, `Time`, and `Timestamp`.
+- `UUID` or domain identifiers.
+- `Money`, `Duration`, and other domain value types.
 
-Ví dụ:
+Example:
 
 ~~~text
 query paidOrderCount:
@@ -103,22 +103,22 @@ query paidOrderCount:
     select count()
 ~~~
 
-Kiểu kết quả có thể là Integer hoặc Long tùy miền giá trị và hợp đồng của hàm count.
+The result type may be `Integer` or `Long` depending on value range and `count`'s contract.
 
-### 3.2. Scalar projection
+### 3.2. Scalar Projection
 
-Projection chọn một biểu thức:
+A projection selects a single expression:
 
 ~~~text
 from Customer
 select email
 ~~~
 
-Kiểu phần tử kết quả được suy ra từ email. Nếu Customer.email là String thì phần tử có kiểu String; nếu email có thể thiếu thì phần tử có thể là Optional<String> hoặc Nullable<String>.
+The result element type is inferred from `email`. If `Customer.email` is `String`, the element type is `String`; if `email` can be absent, it may be `Optional<String>` or `Nullable<String>`.
 
-### 3.3. Scalar query và nhiều dòng
+### 3.3. Scalar Queries and Multiple Rows
 
-Chọn một trường không có nghĩa truy vấn chỉ trả một giá trị. Nếu nguồn có nhiều Customer, truy vấn có thể trả nhiều String:
+Selecting a single field does not mean the query returns a single value. If the source contains many `Customer` records, the query returns multiple `String` values:
 
 ~~~text
 List<String> names =
@@ -126,28 +126,28 @@ List<String> names =
     select name
 ~~~
 
-Cần phân biệt kiểu của mỗi phần tử với kiểu của toàn bộ kết quả.
+Distinguish the type of each element from the type of the overall result.
 
-### 3.4. Scalar aggregate
+### 3.4. Scalar Aggregates
 
-Các hàm như count, sum, average, min và max có thể trả scalar. Kiểu kết quả phụ thuộc vào kiểu đầu vào và quy tắc aggregate:
+Functions like `count`, `sum`, `average`, `min`, and `max` can return scalars. The result type depends on input types and aggregate rules:
 
-| Hàm | Đầu vào | Kiểu kết quả thường gặp |
+| Function | Input | Typical result type |
 |---|---|---|
-| count | Collection hoặc group | Integer/Long |
-| sum | Integer | Integer hoặc Long |
+| count | Collection or group | Integer/Long |
+| sum | Integer | Integer or Long |
 | sum | Decimal | Decimal |
 | average | Numeric | Decimal |
-| min/max | Comparable<T> | T hoặc Optional<T> |
+| min/max | Comparable<T> | T or Optional<T> |
 | any/all | Boolean collection | Boolean |
 
-Đây là các quy ước phổ biến; DSL phải định nghĩa cụ thể cách xử lý collection rỗng, null và overflow.
+These are common conventions; the DSL must explicitly specify empty-collection behavior, null handling, and overflow.
 
-## 4. Record result
+## 4. Record Results
 
-### 4.1. Record là gì?
+### 4.1. What Is a Record?
 
-Record là cấu trúc có các trường được đặt tên. Nó phù hợp khi truy vấn chọn nhiều thuộc tính:
+A record is a structure with named fields. It fits queries selecting multiple properties:
 
 ~~~text
 from Customer
@@ -158,7 +158,7 @@ select {
 }
 ~~~
 
-Kiểu kết quả có thể được suy ra thành:
+The result type can be inferred as:
 
 ~~~text
 Record<
@@ -168,11 +168,11 @@ Record<
 >
 ~~~
 
-Record giúp consumer truy cập trường bằng tên thay vì nhớ vị trí.
+Records let consumers access fields by name instead of remembering positions.
 
-### 4.2. Record anonymous và named
+### 4.2. Anonymous vs. Named Records
 
-Một số DSL tạo anonymous record trực tiếp từ projection. DSL khác cho phép khai báo kiểu kết quả có tên:
+Some DSLs construct anonymous records directly from projections. Others allow declaring named result types:
 
 ~~~text
 type CustomerSummary = {
@@ -182,17 +182,17 @@ type CustomerSummary = {
 }
 ~~~
 
-Truy vấn có thể khai báo:
+Queries can declare:
 
 ~~~text
 query customerSummaries: List<CustomerSummary>
 ~~~
 
-Kiểu có tên dễ tái sử dụng trong nhiều query, API và module. Anonymous record thuận tiện cho projection cục bộ.
+Named types are easy to reuse across queries, APIs, and modules. Anonymous records are convenient for local projections.
 
-### 4.3. Tên trường và alias
+### 4.3. Field Names and Aliases
 
-Hai nguồn có thể có trường cùng tên. Projection cần alias để tránh xung đột:
+Two sources can share field names. Projections need aliases to avoid collisions:
 
 ~~~text
 from Order
@@ -204,15 +204,15 @@ select {
 }
 ~~~
 
-Nếu không đặt alias, compiler cần có quy tắc xử lý tên trùng, chẳng hạn yêu cầu alias tường minh thay vì tự đổi tên khó đoán.
+Without aliases, the compiler needs collision rules—such as requiring explicit aliases instead of unpredictable auto-renaming.
 
-### 4.4. Kiểu trường và thứ tự
+### 4.4. Field Types and Order
 
-Record thường được truy cập theo tên. Một số định dạng serialization vẫn giữ thứ tự trường để ổn định output hoặc hỗ trợ tương thích. Tuy nhiên, semantics của record cần quy định rõ việc thứ tự có ảnh hưởng đến equality hay không.
+Records are normally accessed by name. Some serialization formats still preserve field order for output stability or compatibility. Record semantics must clarify whether field order affects equality.
 
-### 4.5. Record lồng nhau
+### 4.5. Nested Records
 
-Projection có thể tạo cấu trúc lồng:
+Projections can create nested structures:
 
 ~~~text
 select {
@@ -228,34 +228,34 @@ select {
 }
 ~~~
 
-Kiểu kết quả phản ánh cấu trúc lồng nhau. Consumer có thể truy cập result.customer.name nếu customer tồn tại.
+The result type mirrors the nested structure. Consumers can access `result.customer.name` when `customer` exists.
 
-## 5. Tuple result
+## 5. Tuple Results
 
-### 5.1. Tuple là gì?
+### 5.1. What Is a Tuple?
 
-Tuple là một cấu trúc có số lượng phần tử cố định, truy cập theo vị trí hoặc tên tùy DSL. Ví dụ:
+A tuple is a fixed-arity structure accessed positionally or by name depending on the DSL. Example:
 
 ~~~text
 select (customer.id, customer.name)
 ~~~
 
-Kiểu có thể là Tuple<CustomerId, String>.
+The type may be `Tuple<CustomerId, String>`.
 
-### 5.2. Tuple và record
+### 5.2. Tuple vs. Record
 
-Tuple phù hợp với một nhóm giá trị nhỏ, thường dùng cục bộ. Record phù hợp khi từng thành phần có ý nghĩa riêng và cần truy cập bằng tên.
+Tuples fit small, usually local value groups. Records fit cases where each component has domain meaning and needs named access.
 
-| Đặc điểm | Tuple | Record |
+| Aspect | Tuple | Record |
 |---|---|---|
-| Truy cập | Theo vị trí hoặc tên | Theo tên |
-| Hợp đồng | Thứ tự phần tử quan trọng nếu positional | Tên trường quan trọng |
-| Tái sử dụng | Thường cục bộ | Dễ đặt tên và tái sử dụng |
-| Rủi ro | Đổi thứ tự làm thay đổi ý nghĩa | Đổi tên trường ảnh hưởng consumer |
+| Access | Positional or named | By name |
+| Contract | Element order matters if positional | Field names matter |
+| Reuse | Usually local | Easy to name and reuse |
+| Risk | Reordering elements changes meaning | Renaming fields breaks consumers |
 
-### 5.3. Tuple trong join
+### 5.3. Tuples in Joins
 
-Một query có thể trả cặp đối tượng:
+A query can return paired objects:
 
 ~~~text
 from Order
@@ -263,13 +263,13 @@ join Customer on Order.customerId == Customer.id
 select (Order, Customer)
 ~~~
 
-Kiểu phần tử là Tuple<Order, Customer>. Nếu join có thể không tìm thấy Customer, thành phần thứ hai có thể là Optional<Customer>.
+The element type is `Tuple<Order, Customer>`. If the join might not find a `Customer`, the second component may be `Optional<Customer>`.
 
-## 6. Row và table result
+## 6. Row and Table Results
 
 ### 6.1. Row
 
-Row thường biểu diễn một hàng trong kết quả quan hệ. Nó có thể được mô hình hóa như record có schema xác định.
+A row typically represents one row in a relational result. It can be modeled as a record with a defined schema.
 
 ~~~text
 Row<
@@ -281,41 +281,41 @@ Row<
 
 ### 6.2. Table
 
-Table result là tập hợp các row có cùng schema. Ví dụ:
+A table result is a collection of rows sharing the same schema. Example:
 
 ~~~text
 Table<OrderRow>
 ~~~
 
-Table có thể mang semantics gần với quan hệ dữ liệu: các row cùng cấu trúc, phép chiếu và lọc tạo table mới.
+Tables can carry relational semantics: uniform row structure where projection and selection yield new tables.
 
-### 6.3. Row và domain entity
+### 6.3. Rows vs. Domain Entities
 
-Row không nhất thiết là entity miền đầy đủ. Một projection có thể chỉ lấy một số trường, nên kết quả không có đầy đủ invariant hoặc hành vi của Customer hay Order.
+A row is not necessarily a full domain entity. A projection may select only a subset of fields, lacking the full invariants or behaviors of `Customer` or `Order`.
 
-Không nên gán một partial row vào entity đầy đủ nếu chưa có quy tắc mapping rõ.
+Do not assign a partial row to a full entity without explicit mapping rules.
 
-### 6.4. Schema của table result
+### 6.4. Schema of a Table Result
 
-Schema cần mô tả:
+The schema must specify:
 
-- Tên cột.
-- Kiểu dữ liệu.
+- Column names.
+- Data types.
 - Nullability.
-- Precision và scale.
-- Đơn vị hoặc semantic type.
-- Thứ tự cột nếu định dạng yêu cầu.
-- Metadata về nguồn nếu cần.
+- Precision and scale.
+- Units or semantic types.
+- Column ordering if required by formats.
+- Source metadata if needed.
 
-### 6.5. Table và collection
+### 6.5. Table vs. Collection
 
-Table thường có schema đồng nhất và có thể hỗ trợ operation quan hệ. Collection tổng quát có thể chứa object bất kỳ, có thể có semantics khác về thứ tự và uniqueness.
+Tables typically have homogeneous schemas and support relational operators. General collections can hold arbitrary objects and may have different ordering and uniqueness semantics.
 
-## 7. Collection result và cardinality
+## 7. Collection Results and Cardinality
 
-### 7.1. Collection là gì?
+### 7.1. What Is a Collection?
 
-Collection result chứa nhiều phần tử cùng kiểu phần tử:
+A collection result contains multiple elements of the same element type:
 
 ~~~text
 List<Customer>
@@ -323,23 +323,23 @@ Set<CustomerId>
 Sequence<Money>
 ~~~
 
-Kiểu phần tử và kiểu collection là hai lớp riêng. Ví dụ, List<Optional<Customer>> biểu diễn nhiều vị trí, mỗi vị trí có thể không có Customer; Optional<List<Customer>> biểu diễn một collection có thể hoàn toàn vắng mặt.
+Element type and collection type are distinct layers. For instance, `List<Optional<Customer>>` represents multiple slots where individual slots may lack a `Customer`; `Optional<List<Customer>>` represents a collection that may be completely absent.
 
 ### 7.2. Cardinality
 
-Cardinality mô tả số phần tử có thể xuất hiện:
+Cardinality describes how many elements may appear:
 
-| Cardinality | Ký hiệu khái niệm | Kiểu có thể dùng |
+| Cardinality | Conceptual notation | Possible type |
 |---|---|---|
-| Chính xác một | 1 | T |
-| Không hoặc một | 0..1 | Optional<T> |
-| Một hoặc nhiều | 1..N | NonEmptyList<T> |
-| Không hoặc nhiều | 0..N | List<T> |
-| Tối đa N | 0..N | BoundedList<T> |
+| Exactly one | 1 | T |
+| Zero or one | 0..1 | Optional<T> |
+| One or more | 1..N | NonEmptyList<T> |
+| Zero or more | 0..N | List<T> |
+| At most N | 0..N | BoundedList<T> |
 
-Tên kiểu và cách biểu diễn tùy DSL. Cardinality có thể được kiểm tra tĩnh nếu truy vấn và schema cho phép suy luận, hoặc chỉ xác nhận lúc chạy.
+Type names and syntax depend on the DSL. Cardinality can be checked statically when queries and schemas permit inference, or validated at runtime.
 
-### 7.3. Query trả nhiều phần tử
+### 7.3. Multi-Element Queries
 
 ~~~text
 query activeCustomers:
@@ -348,11 +348,11 @@ query activeCustomers:
     select Customer
 ~~~
 
-Kết quả thường là List<Customer>, Set<Customer> hoặc QueryResult<Customer>. Việc chọn kiểu nào phụ thuộc thứ tự, uniqueness và cách thực thi.
+Results are commonly `List<Customer>`, `Set<Customer>`, or `QueryResult<Customer>`. Choosing among them depends on ordering, uniqueness, and execution strategy.
 
-### 7.4. Query trả tối đa một phần tử
+### 7.4. At-Most-One Queries
 
-Nếu điều kiện dựa trên khóa duy nhất:
+When filtering on a unique key:
 
 ~~~text
 query customerById(id: CustomerId):
@@ -362,137 +362,137 @@ query customerById(id: CustomerId):
     singleOrNone
 ~~~
 
-Kết quả có thể là Optional<Customer>. Nếu khóa không thực sự duy nhất, query có thể vi phạm cardinality khi dữ liệu không hợp lệ.
+The result can be `Optional<Customer>`. If the key is not actually unique, the query may violate cardinality on invalid data.
 
-### 7.5. Query yêu cầu đúng một phần tử
+### 7.5. Exactly-One Queries
 
-Một query có thể yêu cầu:
+A query may require:
 
 ~~~text
 single Customer where id == input.id
 ~~~
 
-Khi không có dòng hoặc có nhiều hơn một dòng, runtime cần trả lỗi cardinality. Kiểu T biểu thị một giá trị duy nhất, nhưng điều kiện đó phải được bảo đảm bởi schema hoặc kiểm tra runtime.
+When zero rows or more than one row exist, the runtime must raise a cardinality error. Type `T` denotes a single guaranteed value, backed by schema constraints or runtime checks.
 
-### 7.6. Non-empty collection
+### 7.6. Non-Empty Collections
 
-Nếu query có điều kiện bảo đảm ít nhất một phần tử, hệ kiểu có thể dùng NonEmptyList<T>. Nếu bảo đảm này chỉ dựa trên dữ liệu runtime, constructor hoặc validator cần xác nhận trước khi tạo giá trị.
+If a query guarantees at least one element, the type system can use `NonEmptyList<T>`. When that guarantee depends on runtime data, constructors or validators must check non-emptiness before creating the value.
 
-## 8. List, Set, Bag và Sequence
+## 8. List, Set, Bag, and Sequence
 
 ### 8.1. List
 
-List là collection có thứ tự, có thể chứa phần tử trùng:
+A `List` is an ordered collection that may contain duplicates:
 
 ~~~text
 List<String>
 ~~~
 
-Thứ tự có thể đến từ ORDER BY hoặc semantics của nguồn. Nếu query không có order, không nên giả định kết quả có thứ tự ổn định.
+Order can come from `ORDER BY` or source semantics. If a query omits ordering, do not assume stable output order.
 
 ### 8.2. Set
 
-Set biểu diễn tập hợp phần tử duy nhất. Equality và hashing của phần tử ảnh hưởng việc loại trùng.
+A `Set` represents unique elements. Element equality and hashing govern deduplication.
 
 ~~~text
 Set<CustomerId>
 ~~~
 
-Nếu kiểu CustomerId không có equality ổn định, semantics của Set cần được định nghĩa qua key selector hoặc equality provider.
+If `CustomerId` lacks stable equality, `Set` semantics must be defined via a key selector or equality provider.
 
-### 8.3. Bag hoặc multiset
+### 8.3. Bag or Multiset
 
-Bag cho phép phần tử trùng nhưng không nhất thiết có thứ tự. Trong truy vấn quan hệ, kết quả thường có semantics bag vì hai row giống nhau vẫn có thể xuất hiện nhiều lần sau join.
+A bag permits duplicate elements without guaranteeing order. In relational queries, results typically have bag semantics because identical rows can appear multiple times after joins.
 
 ### 8.4. Sequence
 
-Sequence là chuỗi phần tử có thứ tự, có thể được tính lười. Nó phù hợp với pipeline biến đổi dữ liệu hoặc nguồn lớn.
+A `Sequence` is an ordered stream of elements that may be evaluated lazily. It suits transformation pipelines and large data sources.
 
-### 8.5. Phân biệt kiểu collection
+### 8.5. Comparing Collection Types
 
-| Kiểu | Có thứ tự | Cho phép trùng | Có thể lazy |
+| Type | Ordered | Allows duplicates | Can be lazy |
 |---|---|---|---|
-| List | Có | Có | Tùy implementation |
-| Set | Không nhất thiết | Không | Có thể |
-| Bag | Không nhất thiết | Có | Có thể |
-| Sequence | Có | Có | Thường có |
-| Table | Theo query order nếu xác định | Thường có | Tùy engine |
+| List | Yes | Yes | Implementation-dependent |
+| Set | Not necessarily | No | Possibly |
+| Bag | Not necessarily | Yes | Possibly |
+| Sequence | Yes | Yes | Typically yes |
+| Table | Per query order if specified | Typically yes | Engine-dependent |
 
-DSL cần chọn semantics phù hợp thay vì dùng từ collection chung chung cho mọi trường hợp.
+A DSL should pick clear semantics instead of using the generic term "collection" indiscriminately.
 
-## 9. Optional, null và giá trị vắng mặt
+## 9. Optional, Null, and Absent Values
 
 ### 9.1. Nullability
 
-Một trường nullable có thể chứa giá trị hoặc null. Ví dụ:
+A nullable field holds either a value or null. Example:
 
 ~~~text
 Customer.email: Nullable<String>
 ~~~
 
-Nullability thuộc về kiểu của trường hoặc phần tử, không đồng nghĩa với việc cả truy vấn không tìm thấy dòng.
+Nullability belongs to the field or element type, not to whether the entire query found zero rows.
 
 ### 9.2. Optional
 
-Optional<T> thường biểu diễn một giá trị có thể không tồn tại:
+`Optional<T>` typically represents a value that may not exist:
 
 ~~~text
 Optional<Customer>
 ~~~
 
-Nó thường phù hợp với query trả zero-or-one. Optional không nhất thiết cho phép giá trị null bên trong; nhiều hệ kiểu dùng Optional để tránh hai dạng vắng mặt chồng lấn.
+It fits zero-or-one queries well. `Optional` does not necessarily allow a null inside; many type systems use `Optional` to avoid overlapping absence representations.
 
-### 9.3. Phân biệt không có dòng và trường null
+### 9.3. Distinguishing Missing Rows from Null Fields
 
-Giả sử query tìm một customer nhưng email là null:
+Suppose a query searches for a customer whose `email` is null:
 
-- Không có Customer: kết quả không có entity.
-- Có Customer, email null: entity tồn tại nhưng trường email vắng mặt.
+- No `Customer` found: no entity exists.
+- `Customer` found, `email` is null: the entity exists, but the `email` field is absent.
 
-Hai tình huống này khác nhau:
+These two cases are distinct:
 
 ~~~text
 Optional<Customer>
 Customer { email: Nullable<String> }
 ~~~
 
-### 9.4. Optional lồng Nullable
+### 9.4. Optional Wrapping Nullable
 
-Một kiểu như Optional<Nullable<String>> có thể biểu diễn ba trạng thái:
+A type like `Optional<Nullable<String>>` can represent three states:
 
-1. Không có record.
-2. Có record nhưng trường null.
-3. Có record và trường có giá trị.
+1. No record.
+2. Record present, field null.
+3. Record present, field populated.
 
-Nếu DSL cho phép kiểu này, cần giải thích cách unwrap và serialize. Một số hệ thống chọn kiểu riêng như MissingOrNull<T> để làm rõ ba trạng thái.
+If the DSL allows this type, document how unwrapping and serialization work. Some systems introduce a dedicated type like `MissingOrNull<T>` to clarify all three states.
 
-### 9.5. SQL NULL và logic ba giá trị
+### 9.5. SQL NULL and Three-Valued Logic
 
-Trong SQL, so sánh với NULL thường tạo UNKNOWN thay vì TRUE hoặc FALSE. DSL truy vấn ánh xạ sang SQL cần xác định có giữ semantics này hay dùng Boolean hai giá trị với Optional rõ ràng.
+In SQL, comparisons with `NULL` yield `UNKNOWN` rather than `TRUE` or `FALSE`. A query DSL mapping to SQL must decide whether to preserve this semantics or adopt two-valued Boolean logic with explicit `Optional` handling.
 
-Ví dụ:
+Example:
 
 ~~~text
 email == null
 ~~~
 
-Không thể giả định mọi backend sẽ xử lý giống nhau nếu DSL không định nghĩa semantics chuẩn.
+Never assume all backends behave identically unless the DSL defines standard semantics.
 
-### 9.6. Null propagation
+### 9.6. Null Propagation
 
-Một số DSL cho phép biểu thức truy cập thuộc tính qua giá trị nullable và tự lan truyền null. DSL khác yêu cầu null-safe navigation hoặc unwrap tường minh. Quy tắc này ảnh hưởng kiểu kết quả:
+Some DSLs allow property navigation through nullable values with automatic null propagation. Others require safe-navigation syntax or explicit unwrapping. This choice impacts result types:
 
 ~~~text
 customer?.address?.city
 ~~~
 
-Kết quả có thể là Optional<String> ngay cả khi city vốn là String.
+The result may be `Optional<String>` even when `city` itself is `String`.
 
-## 10. Kết quả của JOIN
+## 10. Results of JOINs
 
-### 10.1. Inner join
+### 10.1. Inner Join
 
-Inner join chỉ giữ những cặp dòng có khóa khớp:
+An inner join keeps only matching key pairs:
 
 ~~~text
 from Order
@@ -503,11 +503,11 @@ select {
 }
 ~~~
 
-Mỗi kết quả chứa các trường được projection từ cả hai phía. Kiểu phần tử có thể là record gồm orderId và customerName.
+Each output contains projected fields from both sides. The element type can be a record with `orderId` and `customerName`.
 
-### 10.2. Left outer join
+### 10.2. Left Outer Join
 
-Left join giữ dòng bên trái dù không có dòng bên phải. Vì vậy, các trường lấy từ phía phải có thể trở thành Optional hoặc Nullable:
+A left join retains left rows even when no right row matches. Fields taken from the right side can become `Optional` or `Nullable`:
 
 ~~~text
 from Customer
@@ -518,11 +518,11 @@ select {
 }
 ~~~
 
-Kiểu kết quả cần phản ánh rằng Order có thể vắng mặt.
+The result type must reflect that `Order` may be absent.
 
-### 10.3. One-to-many join
+### 10.3. One-to-Many Join
 
-Một Customer có thể có nhiều Order. DSL có thể trả một dòng cho mỗi cặp Customer-Order hoặc gom các Order vào collection lồng nhau:
+One `Customer` can have many `Order` records. The DSL can return one row per `Customer`-`Order` pair or nest `Order` records inside a collection:
 
 ~~~text
 select {
@@ -531,36 +531,36 @@ select {
 }
 ~~~
 
-Hai hình dạng có semantics khác nhau và ảnh hưởng số dòng cũng như kích thước kết quả.
+Both shapes carry different semantics and impact row counts and payload size.
 
-### 10.4. Join và duplicate
+### 10.4. Joins and Duplicates
 
-Join có thể nhân số dòng. Nếu một Order khớp nhiều record ở bảng liên quan, query có thể tạo nhiều kết quả. Không nên tự loại trùng trừ khi DISTINCT hoặc semantics tương đương được yêu cầu.
+Joins can multiply rows. If an `Order` matches multiple related rows, the query emits multiple results. Do not deduplicate automatically unless `DISTINCT` or equivalent semantics are requested.
 
-### 10.5. Kiểu kết quả của join
+### 10.5. Join Result Types
 
-Compiler cần suy ra:
+The compiler must infer:
 
-- Kiểu của từng phía.
-- Nullability từ outer join.
-- Cardinality của quan hệ.
-- Shape của projection.
-- Có gom nhóm thành nested collection hay không.
+- Types of both sides.
+- Nullability introduced by outer joins.
+- Relationship cardinality.
+- Projection shape.
+- Whether rows are grouped into nested collections.
 
-Schema relationship như one-to-one, one-to-many và many-to-many có thể hỗ trợ suy luận cardinality.
+Schema relationship metadata (`one-to-one`, `one-to-many`, `many-to-many`) aids cardinality inference.
 
-## 11. Projection và kiểu kết quả
+## 11. Projections and Result Types
 
-### 11.1. Projection là gì?
+### 11.1. What Is Projection?
 
-Projection xác định những giá trị được lấy ra từ mỗi phần tử nguồn. Nó quyết định shape của phần tử kết quả.
+Projection specifies which values are extracted from each source element, determining the shape of output elements.
 
 ~~~text
 from Order
 select total
 ~~~
 
-trả scalar Money cho mỗi Order.
+returns a `Money` scalar per `Order`.
 
 ~~~text
 from Order
@@ -570,18 +570,18 @@ select {
 }
 ~~~
 
-trả record cho mỗi Order.
+returns a record per `Order`.
 
-### 11.2. Projection toàn đối tượng
+### 11.2. Whole-Entity Projection
 
 ~~~text
 from Customer
 select Customer
 ~~~
 
-Kết quả có thể là collection của entity đầy đủ. Một số engine trả object materialized; engine khác trả proxy hoặc record dữ liệu. Kiểu công bố cần phản ánh contract thực tế.
+The result can be a collection of full entities. Some engines return materialized objects; others return proxies or data records. Declared types must match the actual runtime contract.
 
-### 11.3. Projection một phần
+### 11.3. Partial Projection
 
 ~~~text
 from Customer
@@ -591,11 +591,11 @@ select {
 }
 ~~~
 
-Đây là projection một phần. Không nên coi kết quả là Customer đầy đủ nếu thiếu email, tier hoặc invariant khác.
+This is a partial projection. Do not treat the result as a full `Customer` when `email`, `tier`, or other invariants are missing.
 
-### 11.4. Projection biểu thức
+### 11.4. Expression Projection
 
-Projection có thể tính giá trị:
+Projections can compute values:
 
 ~~~text
 from Order
@@ -605,11 +605,11 @@ select {
 }
 ~~~
 
-Kiểu totalWithTax được suy ra từ kiểu Money và Decimal theo quy tắc toán tử.
+The type of `totalWithTax` is inferred from `Money` and `Decimal` according to operator rules.
 
-### 11.5. Projection lồng
+### 11.5. Nested Projection
 
-Nested projection tạo cây kết quả, thường hữu ích cho API hoặc báo cáo:
+Nested projections construct trees of results, useful for APIs and reports:
 
 ~~~text
 from Customer
@@ -625,15 +625,15 @@ select {
 }
 ~~~
 
-### 11.6. Alias và kiểu trường
+### 11.6. Aliases and Field Types
 
-Alias xác định tên trường đầu ra. Kiểu của mỗi trường được suy ra từ biểu thức tương ứng, gồm nullability, precision và semantic type.
+Aliases define output field names. Each field's type is inferred from its expression, including nullability, precision, and semantic type.
 
-## 12. Aggregate và grouped result
+## 12. Aggregates and Grouped Results
 
-### 12.1. Aggregate result
+### 12.1. Aggregate Results
 
-Aggregate biến nhiều phần tử thành một giá trị:
+Aggregates collapse multiple elements into one value:
 
 ~~~text
 from Order
@@ -641,9 +641,9 @@ where status == PAID
 select sum(total)
 ~~~
 
-Kiểu kết quả có thể là Money.
+The result type can be `Money`.
 
-### 12.2. Aggregate theo nhóm
+### 12.2. Grouped Aggregates
 
 ~~~text
 from Order
@@ -655,31 +655,31 @@ select {
 }
 ~~~
 
-Kết quả là collection các record nhóm. Mỗi record chứa key và các giá trị aggregate.
+The result is a collection of group records, each holding the key and aggregate values.
 
-### 12.3. Group object
+### 12.3. Group Objects
 
-Một số DSL trả Group<K, T> để consumer có thể truy cập key và các phần tử trong nhóm. DSL khác chỉ trả projection của key và aggregate.
+Some DSLs return `Group<K, T>` so consumers can access both the key and group elements. Others return only projections of keys and aggregates.
 
-### 12.4. Aggregate trên collection rỗng
+### 12.4. Aggregates on Empty Collections
 
-Hàm count thường trả 0 với collection rỗng. Sum có thể trả 0 hoặc null tùy đặc tả. Average, min và max thường không có giá trị nếu không có phần tử.
+`count` usually returns `0` on empty collections. `sum` may return `0` or `null` depending on specification. `average`, `min`, and `max` typically have no value when zero elements exist.
 
-Không nên để hành vi này phụ thuộc vào database backend.
+Never leave this behavior up to backend differences.
 
-### 12.5. Kiểu numeric của aggregate
+### 12.5. Numeric Types of Aggregates
 
-Sum trên Integer có thể trả Long để giảm nguy cơ overflow. Average thường cần Decimal dù đầu vào là Integer. Precision, scale và rounding cần được quy định.
+`sum` over `Integer` may return `Long` to reduce overflow risk. `average` usually requires `Decimal` even on `Integer` inputs. Precision, scale, and rounding rules must be specified.
 
-### 12.6. Group cardinality
+### 12.6. Group Cardinality
 
-Số nhóm không nhất thiết bằng số phần tử đầu vào. Mỗi key khác nhau tạo một group. Nếu có filter trước groupBy, nhóm có thể không xuất hiện.
+The number of groups does not necessarily equal the input element count. Each distinct key produces one group. Pre-`groupBy` filtering can eliminate groups entirely.
 
-## 13. Ordering, limit và pagination
+## 13. Ordering, Limit, and Pagination
 
 ### 13.1. ORDER BY
 
-Order by xác định thứ tự kết quả:
+`orderBy` specifies result sequence:
 
 ~~~text
 from Order
@@ -687,9 +687,9 @@ orderBy createdAt descending
 select Order
 ~~~
 
-Nếu không có order by, không nên giả định thứ tự dòng ổn định, kể cả khi một backend thường trả theo thứ tự vật lý.
+Without `orderBy`, never assume stable ordering, even if a backend commonly returns rows in storage order.
 
-### 13.2. LIMIT và OFFSET
+### 13.2. LIMIT and OFFSET
 
 ~~~text
 from Order
@@ -699,11 +699,11 @@ offset 40
 select Order
 ~~~
 
-Kiểu phần tử vẫn là Order, nhưng collection chỉ chứa một trang con. Metadata có thể cần cho biết offset và page size.
+Element type stays `Order`, while the collection holds only a slice. Metadata may be required to report offset and page size.
 
-### 13.3. Page result
+### 13.3. Page Results
 
-Một kiểu Page<T> có thể chứa:
+A `Page<T>` type may contain:
 
 ~~~text
 Page<T> {
@@ -715,11 +715,11 @@ Page<T> {
 }
 ~~~
 
-Tổng số phần tử có thể không được tính nếu query chỉ dùng cursor hoặc backend không cung cấp count hiệu quả.
+Total element counts may be omitted when queries use cursors or backends lack cheap exact counts.
 
-### 13.4. Cursor result
+### 13.4. Cursor Results
 
-Cursor pagination thường trả:
+Cursor pagination typically returns:
 
 ~~~text
 CursorPage<T> {
@@ -729,21 +729,21 @@ CursorPage<T> {
 }
 ~~~
 
-Cursor là token opaque; consumer không nên tự diễn giải nếu contract không công bố định dạng.
+Cursors are opaque tokens; consumers should not parse them unless the contract explicitly publishes a format.
 
-### 13.5. Pagination và ordering ổn định
+### 13.5. Pagination and Stable Ordering
 
-Nếu dữ liệu thay đổi trong lúc người dùng đọc nhiều trang, offset pagination có thể bỏ sót hoặc lặp phần tử. Cursor dựa trên thứ tự ổn định có thể giảm vấn đề này.
+If data mutates while a user pages through results, offset pagination can skip or repeat items. Cursors anchored to stable ordering mitigate this issue.
 
-### 13.6. Cardinality của page
+### 13.6. Page Cardinality
 
-Một trang có thể chứa ít hơn pageSize phần tử. Page result vẫn tồn tại ngay cả khi items rỗng. Điều này khác Optional<Page<T>>, biểu diễn trường hợp không có page result.
+A page may contain fewer than `pageSize` items. A `Page` result still exists even when `items` is empty. This differs from `Optional<Page<T>>`, which represents the absence of any page object.
 
-## 14. Streaming và lazy result
+## 14. Streaming and Lazy Results
 
-### 14.1. Streaming result
+### 14.1. Streaming Results
 
-Với dữ liệu lớn, không nhất thiết tải toàn bộ kết quả vào bộ nhớ. Query có thể trả Stream<T>, Iterator<T> hoặc AsyncSequence<T>.
+For large datasets, loading every row into memory is unnecessary. Queries can return `Stream<T>`, `Iterator<T>`, or `AsyncSequence<T>`.
 
 ~~~text
 stream from Event
@@ -751,45 +751,45 @@ where occurredAt >= input.start
 select Event
 ~~~
 
-Consumer đọc từng phần tử khi cần.
+Consumers pull elements on demand.
 
-### 14.2. Eager và lazy
+### 14.2. Eager vs. Lazy
 
-Eager evaluation tính và materialize kết quả trước khi trả về. Lazy evaluation trì hoãn việc đọc hoặc tính phần tử cho đến khi consumer yêu cầu.
+Eager evaluation computes and materializes all results before returning. Lazy evaluation defers reading or computing elements until requested by the consumer.
 
-| Đặc điểm | Eager collection | Lazy stream |
+| Aspect | Eager collection | Lazy stream |
 |---|---|---|
-| Thời điểm đọc | Trước khi trả kết quả | Khi consumer duyệt |
-| Bộ nhớ | Có thể cao | Có thể thấp hơn |
-| Lỗi | Có thể xuất hiện lúc thực thi query | Có thể xuất hiện giữa lúc duyệt |
-| Resource lifetime | Thường ngắn hơn | Có thể kéo dài |
-| Retry | Có thể chạy lại toàn query | Cần quy tắc cursor hoặc stream |
+| Read timing | Before returning result | During consumer iteration |
+| Memory | Can be high | Typically lower |
+| Errors | Surface at query execution | Can surface mid-iteration |
+| Resource lifetime | Usually shorter | Can stay open longer |
+| Retries | Re-run whole query | Require cursor or stream rules |
 
-### 14.3. Resource lifetime
+### 14.3. Resource Lifetime
 
-Stream có thể giữ connection, cursor hoặc transaction mở. Consumer phải đóng hoặc tiêu thụ stream theo hợp đồng để tránh rò rỉ tài nguyên.
+Streams can hold open connections, cursors, or transactions. Consumers must close or exhaust streams per contract to avoid resource leaks.
 
 ### 14.4. Backpressure
 
-Với stream bất đồng bộ, consumer có thể xử lý chậm hơn producer. Backpressure giúp giới hạn lượng dữ liệu đang chờ và tránh làm cạn bộ nhớ.
+In asynchronous streams, consumers may process slower than producers. Backpressure bounds queued items and prevents memory exhaustion.
 
 ### 14.5. Cancellation
 
-Nếu consumer không cần kết quả nữa, cần hủy query hoặc đóng cursor. Backend nên hỗ trợ cancellation để ngừng đọc dữ liệu và giải phóng resource.
+When a consumer no longer needs results, the query must be cancelled or the cursor closed. Backends should support cancellation to halt reads and release resources.
 
-### 14.6. Streaming aggregate
+### 14.6. Streaming Aggregates
 
-Một số aggregate có thể tính tăng dần như count hoặc sum. Các phép toán cần giữ toàn bộ dữ liệu như sort toàn cục có thể cần buffer hoặc external sort.
+Some aggregates compute incrementally, such as `count` or `sum`. Operations needing global state, such as full sorts, require buffering or external sorting.
 
-### 14.7. Snapshot consistency
+### 14.7. Snapshot Consistency
 
-Stream dài có thể đọc dữ liệu thay đổi trong lúc duyệt. DSL cần xác định kết quả phản ánh snapshot tại thời điểm bắt đầu, read committed hay một consistency model khác.
+Long-lived streams may traverse mutating data. The DSL must define whether results reflect a point-in-time snapshot, read committed, or another consistency model.
 
-## 15. Nested collection và hierarchical result
+## 15. Nested Collections and Hierarchical Results
 
-### 15.1. Nested result
+### 15.1. Nested Results
 
-Một query có thể trả cây dữ liệu:
+A query can return a data tree:
 
 ~~~text
 CustomerResult {
@@ -798,15 +798,15 @@ CustomerResult {
 }
 ~~~
 
-Đây là hình dạng phổ biến khi xây API hoặc báo cáo.
+This shape is common when building APIs or reports.
 
-### 15.2. Flat join và nested projection
+### 15.2. Flat Joins vs. Nested Projections
 
-Flat join trả một dòng cho mỗi cặp liên kết. Nested projection gom nhiều dòng con vào một collection bên trong record cha.
+Flat joins emit one row per linked pair. Nested projections group child rows into a collection inside the parent record.
 
-Hai dạng có thể mang cùng thông tin nhưng khác cardinality, serialization và cách tiêu thụ.
+Both can convey the same information while differing in cardinality, serialization, and consumption patterns.
 
-### 15.3. Nhiều cấp lồng nhau
+### 15.3. Multi-Level Nesting
 
 ~~~text
 Customer
@@ -815,21 +815,21 @@ Customer
             -> Product
 ~~~
 
-Kiểu kết quả cần phản ánh nullability và cardinality ở từng cấp. Ví dụ một Customer có thể không có Order; một Order có thể có nhiều Line; Product có thể optional nếu tham chiếu không còn hợp lệ.
+Result types must reflect nullability and cardinality at each level. For instance, a `Customer` may have zero `Order` records; an `Order` may have multiple `Line` items; `Product` may be optional if references can dangle.
 
-### 15.4. Tránh n+1 query
+### 15.4. Avoiding N+1 Queries
 
-Nested result có thể được thực hiện bằng một query join, batch fetch hoặc nhiều query lồng nhau. Kiểu kết quả không tự quyết định kế hoạch thực thi. Query planner cần chọn chiến lược tránh quá nhiều round trip.
+Nested results can be executed via a single join query, batch fetches, or nested queries. The result type does not dictate the physical execution plan. The query planner should choose a strategy avoiding excessive round trips.
 
-### 15.5. Giới hạn độ sâu
+### 15.5. Depth Limits
 
-Nested projection quá sâu có thể tạo payload lớn và khó kiểm soát. DSL có thể hỗ trợ giới hạn depth, field selection hoặc expansion option.
+Deeply nested projections can bloat payloads and complicate control. A DSL can enforce depth bounds, field selection, or expansion options.
 
-## 16. Union và polymorphic result
+## 16. Unions and Polymorphic Results
 
-### 16.1. Union type
+### 16.1. Union Types
 
-Union type cho phép kết quả thuộc một trong nhiều kiểu:
+Union types allow results to belong to one of several types:
 
 ~~~text
 PaymentResult =
@@ -838,11 +838,11 @@ PaymentResult =
   | CashPayment
 ~~~
 
-Query có thể trả union khi nguồn chứa nhiều subtype hoặc khi projection tạo nhiều dạng kết quả.
+Queries can return unions when sources hold subtypes or projections yield multiple shapes.
 
-### 16.2. Discriminated union
+### 16.2. Discriminated Unions
 
-Một dạng an toàn là có discriminator:
+A safer representation includes a discriminator:
 
 ~~~text
 PaymentResult {
@@ -851,56 +851,56 @@ PaymentResult {
 }
 ~~~
 
-Serializer có thể dùng kind để xác định cách giải mã.
+Serializers can inspect `kind` to decode values cleanly.
 
-### 16.3. Polymorphic query
+### 16.3. Polymorphic Queries
 
 ~~~text
 from Payment
 select Payment
 ~~~
 
-Nếu Payment có nhiều subtype, kiểu kết quả có thể là List<Payment> với runtime type cụ thể hoặc List<PaymentVariant>.
+If `Payment` has multiple subtypes, the result type may be `List<Payment>` with concrete runtime types or `List<PaymentVariant>`.
 
-### 16.4. Exhaustive handling
+### 16.4. Exhaustive Handling
 
-Consumer có thể cần xử lý mọi nhánh union. Khi thêm một subtype mới, compiler có thể cảnh báo những đoạn pattern matching chưa đầy đủ.
+Consumers may need to handle every union branch. When a new subtype is added, the compiler can flag incomplete pattern matches.
 
-### 16.5. Union và schema evolution
+### 16.5. Unions and Schema Evolution
 
-Thêm một nhánh union có thể phá consumer cũ nếu họ giả định tập nhánh đóng. API cần quy định cách xử lý unknown discriminator.
+Adding a union branch can break older consumers that assume a closed set of variants. APIs must define how unknown discriminators are handled.
 
-## 17. Type inference cho kết quả truy vấn
+## 17. Type Inference for Query Results
 
-### 17.1. Suy luận từ nguồn và projection
+### 17.1. Inferring from Sources and Projections
 
-Compiler suy ra kiểu phần tử từ biểu thức select:
+The compiler infers element types from the `select` expression:
 
 ~~~text
 from Customer
 select name
 ~~~
 
-Nếu name là String, element type là String.
+If `name` is `String`, the element type is `String`.
 
-### 17.2. Suy luận từ cardinality
+### 17.2. Inferring from Cardinality
 
-Các toán tử như first, single, firstOrNone và collect thay đổi kiểu kết quả:
+Operators such as `first`, `single`, `firstOrNone`, and `collect` transform result types:
 
-| Toán tử | Kiểu kết quả khái niệm |
+| Operator | Conceptual result type |
 |---|---|
-| select | Query<T> hoặc Collection<T> |
-| first | T hoặc lỗi nếu rỗng |
+| select | Query<T> or Collection<T> |
+| first | T or error if empty |
 | firstOrNone | Optional<T> |
-| single | T, lỗi nếu 0 hoặc nhiều hơn 1 |
-| singleOrNone | Optional<T>, lỗi nếu nhiều hơn 1 |
+| single | T, error if 0 or > 1 |
+| singleOrNone | Optional<T>, error if > 1 |
 | collect | List<T> |
 | exists | Boolean |
 | count | Long |
 
-### 17.3. Suy luận qua biểu thức
+### 17.3. Inferring Across Expressions
 
-Nếu projection chứa biểu thức:
+When projections include expressions:
 
 ~~~text
 select {
@@ -910,23 +910,23 @@ select {
 }
 ~~~
 
-Compiler suy ra từng field từ kiểu toán tử và operand.
+The compiler infers each field from operator and operand types.
 
-### 17.4. Type widening
+### 17.4. Type Widening
 
-Khi kết hợp Integer và Decimal, compiler có thể nâng kiểu kết quả lên Decimal. Khi kết hợp nhiều nhánh có kiểu khác nhau, nó có thể tìm common supertype hoặc yêu cầu chuyển đổi tường minh.
+Combining `Integer` and `Decimal` may widen the result type to `Decimal`. Combining branches of differing types may resolve to a common supertype or require explicit conversion.
 
-### 17.5. Inference với null
+### 17.5. Inference with Null
 
-Một biểu thức có nhánh trả String và nhánh trả null có thể được suy ra thành Nullable<String> hoặc Optional<String>. Quy tắc cần nhất quán giữa compiler và runtime.
+An expression with one branch returning `String` and another returning `null` can be inferred as `Nullable<String>` or `Optional<String>`. Rules must be consistent across compiler and runtime.
 
-### 17.6. Inference qua join
+### 17.6. Inference Across Joins
 
-Join ảnh hưởng kiểu do outer join tạo nullable side, còn relationship metadata có thể giúp xác định cardinality. Compiler cần kết hợp thông tin schema và kiểu biểu thức.
+Joins affect types because outer joins make the non-preserved side nullable, while relationship metadata guides cardinality inference. The compiler must combine schema metadata with expression typing.
 
-### 17.7. Type annotation
+### 17.7. Type Annotations
 
-Người dùng có thể khai báo kiểu mong đợi:
+Users can declare expected types:
 
 ~~~text
 query activeNames: List<String> =
@@ -935,53 +935,53 @@ query activeNames: List<String> =
     select name
 ~~~
 
-Compiler so sánh kiểu suy ra với kiểu khai báo và báo lỗi nếu không tương thích.
+The compiler checks the inferred type against the annotated type and reports mismatches.
 
-### 17.8. Khi inference không đủ
+### 17.8. When Inference Is Insufficient
 
-Nếu nguồn dữ liệu động hoặc projection phụ thuộc runtime schema, DSL có thể yêu cầu annotation, schema declaration hoặc cast có kiểm tra.
+With dynamic data sources or runtime-dependent projections, the DSL may require explicit annotations, schema declarations, or checked casts.
 
-## 18. Kiểu kết quả và schema stability
+## 18. Result Types and Schema Stability
 
-### 18.1. Schema của query
+### 18.1. Query Schemas
 
-Schema kết quả mô tả tên trường, kiểu, nullability, cardinality và metadata. Nó có thể được xuất ra để consumer tạo client, validate payload hoặc sinh tài liệu API.
+The result schema specifies field names, types, nullability, cardinality, and metadata. It can be exported for client generation, payload validation, or API documentation.
 
-### 18.2. Thay đổi tương thích
+### 18.2. Compatible Changes
 
-Một số thay đổi thường ít phá vỡ hơn:
+Generally less disruptive changes include:
 
-- Thêm trường optional nếu consumer bỏ qua trường chưa biết.
-- Mở rộng kiểu số nếu serialization và consumer hỗ trợ.
-- Thêm metadata không bắt buộc.
+- Adding optional fields when consumers ignore unknown fields.
+- Widening numeric types when serialization and consumers support it.
+- Adding optional metadata.
 
-Tuy nhiên, tính tương thích phụ thuộc quy tắc consumer và định dạng trao đổi.
+However, actual compatibility depends on consumer contracts and interchange formats.
 
-### 18.3. Thay đổi có thể phá vỡ
+### 18.3. Potentially Breaking Changes
 
-- Đổi scalar thành collection.
-- Đổi record field name.
-- Xóa trường đang được consumer sử dụng.
-- Đổi nullable thành required.
-- Đổi kiểu trả về.
-- Thay thứ tự hoặc uniqueness semantics.
-- Thay eager result bằng stream có vòng đời resource.
+- Changing a scalar to a collection.
+- Renaming record fields.
+- Removing fields used by consumers.
+- Changing nullable fields to required.
+- Altering return types.
+- Changing ordering or uniqueness semantics.
+- Replacing eager results with resource-bound streams.
 
-### 18.4. Version hóa result schema
+### 18.4. Versioning Result Schemas
 
-Nếu query result được công bố qua API hoặc được nhiều module sử dụng, schema có thể cần version riêng. Consumer nên biết version và cách xử lý trường chưa biết.
+When query results are exposed via APIs or shared across modules, result schemas may require explicit versioning. Consumers must know the version and how to handle unrecognized fields.
 
-### 18.5. Contract test
+### 18.5. Contract Tests
 
-Contract test xác nhận query vẫn trả shape, kiểu, cardinality và semantics mong đợi. Nó giúp phát hiện thay đổi không tương thích khi schema nguồn hoặc query DSL được nâng cấp.
+Contract tests verify that queries still return expected shapes, types, cardinalities, and semantics. They catch breaking shifts when source schemas or the query DSL evolve.
 
-## 19. Kiểu kết quả trong API và serialization
+## 19. Result Types in APIs and Serialization
 
 ### 19.1. Serialization
 
-Kết quả nội bộ có thể được serialize thành JSON, XML, binary format hoặc row set. Kiểu kết quả cần ánh xạ rõ sang định dạng trao đổi.
+Internal results can serialize to JSON, XML, binary formats, or row sets. Result types must map cleanly onto interchange formats.
 
-Ví dụ record:
+Record example:
 
 ~~~json
 {
@@ -991,138 +991,138 @@ Ví dụ record:
 }
 ~~~
 
-### 19.2. Optional và null khi serialize
+### 19.2. Optional and Null in Serialization
 
-Một field optional có thể:
+An optional field may:
 
-- Bị bỏ khỏi payload khi không có giá trị.
-- Xuất hiện với giá trị null.
-- Dùng wrapper hoặc discriminator.
+- Be omitted from the payload when absent.
+- Appear with a `null` value.
+- Use a wrapper or discriminator.
 
-Các cách này không tương đương. Consumer cần biết field vắng mặt khác field có giá trị null như thế nào.
+These representations are not equivalent. Consumers must know how absent fields differ from explicit `null` values.
 
-### 19.3. Decimal và độ chính xác
+### 19.3. Decimals and Precision
 
-Decimal có thể được serialize thành JSON number hoặc string tùy yêu cầu độ chính xác và consumer. Với tiền tệ, dùng số dấu phẩy động nhị phân có thể gây sai số; contract cần định nghĩa biểu diễn chính xác.
+`Decimal` can serialize as a JSON number or string depending on precision requirements and consumer support. For money, binary floating-point numbers introduce rounding errors; contracts must specify exact representations.
 
-### 19.4. Date, time và timezone
+### 19.4. Dates, Times, and Timezones
 
-Kiểu ngày giờ cần quy định timezone, offset và precision. Timestamp không có timezone có thể bị hiểu khác giữa hệ thống.
+Temporal types must specify timezone, offset, and precision. Timestamps lacking timezones risk misinterpretation across systems.
 
-### 19.5. Binary và large object
+### 19.5. Binary and Large Objects
 
-Kết quả chứa binary hoặc large object có thể được trả qua reference, stream hoặc URL tạm thay vì nhúng toàn bộ payload. Quyền truy cập và thời hạn của reference cần được kiểm soát.
+Binary or large object results can return references, streams, or temporary URLs instead of inline payloads. Access permissions and expiration of references must be controlled.
 
-### 19.6. Schema metadata
+### 19.6. Schema Metadata
 
-API có thể cung cấp schema hoặc content type để consumer biết kiểu kết quả. Không nên chỉ dựa vào tên trường hoặc giá trị mẫu để đoán schema.
+APIs can expose schemas or content types so consumers know result types reliably. Never infer schemas solely from sample field names or values.
 
-## 20. Kết quả và lỗi truy vấn
+## 20. Query Results and Errors
 
-### 20.1. Lỗi không phải là kết quả rỗng
+### 20.1. An Error Is Not an Empty Result
 
-Một query trả zero rows có thể là thành công. Query thất bại do timeout hoặc permission là một trạng thái khác.
+A query returning zero rows can still be a success. Failures from timeouts or permission denials represent an error state.
 
-### 20.2. Result type
+### 20.2. Result Types
 
-Một DSL có thể biểu diễn:
+A DSL can model:
 
 ~~~text
 Result<QueryData<T>, QueryError>
 ~~~
 
-QueryData chứa dữ liệu; QueryError chứa loại lỗi và thông tin chẩn đoán.
+`QueryData` holds data; `QueryError` holds error categories and diagnostics.
 
-### 20.3. Exception-based API
+### 20.3. Exception-Based APIs
 
-Một số runtime ném exception khi query thất bại. Khi đó, kiểu trả về mô tả dữ liệu thành công, còn lỗi đi qua exception channel. Hợp đồng cần tài liệu hóa loại lỗi có thể xảy ra.
+Some runtimes throw exceptions on query failure. In that case, the return type describes successful data while failures flow through the exception channel. Contracts must document possible exceptions.
 
-### 20.4. Error categories
+### 20.4. Error Categories
 
-Các nhóm lỗi có thể gồm:
+Categories may include:
 
-- Syntax hoặc validation error.
-- Type mismatch.
-- Unknown field hoặc source.
+- Syntax or validation errors.
+- Type mismatches.
+- Unknown fields or sources.
 - Permission denied.
-- Connection failure.
-- Timeout.
-- Cardinality violation.
-- Serialization error.
+- Connection failures.
+- Timeouts.
+- Cardinality violations.
+- Serialization errors.
 - Cancellation.
 
-### 20.5. Partial result
+### 20.5. Partial Results
 
-Với streaming query, lỗi có thể xảy ra sau khi một phần dữ liệu đã được tiêu thụ. Runtime cần quy định consumer có thể giữ phần đã nhận hay toàn bộ operation được xem là thất bại.
+In streaming queries, errors can occur after part of the stream has already been consumed. The runtime must specify whether consumers can keep received items or must treat the whole operation as failed.
 
-### 20.6. Warnings và metadata
+### 20.6. Warnings and Metadata
 
-Query có thể thành công nhưng kèm warning, ví dụ kết quả bị giới hạn hoặc một nguồn dữ liệu bị bỏ qua theo policy. Warning không nên bị nhập nhằng với error.
+Queries can succeed with warnings—for example, when results are truncated or a source is skipped by policy. Warnings must never be conflated with errors.
 
-## 21. Kiểu kết quả và query execution plan
+## 21. Result Types and Query Execution Plans
 
-### 21.1. Logical result type
+### 21.1. Logical Result Types
 
-Kiểu kết quả logic mô tả điều mà query cam kết trả về, không phụ thuộc query chạy trên database, in-memory engine hay remote service.
+Logical result types describe what a query commits to return regardless of whether it runs on a database, in-memory engine, or remote service.
 
-### 21.2. Physical representation
+### 21.2. Physical Representations
 
-Backend có thể biểu diễn kết quả bằng:
+Backends can represent results using:
 
-- Row cursor.
-- JDBC ResultSet.
-- In-memory record.
-- Arrow-like columnar batch.
-- Stream message.
-- Remote page response.
+- Row cursors.
+- JDBC `ResultSet`.
+- In-memory records.
+- Arrow-like columnar batches.
+- Stream messages.
+- Remote page responses.
 
-Physical representation có thể khác nhau nhưng cần ánh xạ về cùng logical result contract.
+Physical representations can vary while mapping to the exact same logical result contract.
 
 ### 21.3. Materialization
 
-Materialization chuyển kết quả backend thành object hoặc collection trong runtime. Việc này có thể tốn CPU và bộ nhớ. Query planner có thể trì hoãn materialization hoặc chỉ đọc những trường cần thiết.
+Materialization converts backend results into runtime objects or collections, consuming CPU and memory. The query planner can defer materialization or read only required fields.
 
-### 21.4. Projection pushdown
+### 21.4. Projection Pushdown
 
-Nếu consumer chỉ cần một vài trường, planner có thể đẩy projection xuống database để giảm dữ liệu truyền về. Kiểu kết quả vẫn phải phản ánh chính xác những trường đã chọn.
+When a consumer requests only a few fields, the planner can push projection down to the database to reduce transfer volume. Result types must still accurately reflect the chosen fields.
 
-### 21.5. Aggregate pushdown
+### 21.5. Aggregate Pushdown
 
-Count hoặc sum có thể được tính tại nguồn. Backend phải giữ semantics về null, overflow và kiểu numeric như DSL quy định.
+`count` or `sum` can be computed at the source. Backends must preserve null, overflow, and numeric type semantics defined by the DSL.
 
-### 21.6. Columnar và row-oriented result
+### 21.6. Columnar vs. Row-Oriented Results
 
-Row-oriented result lưu các trường theo từng hàng. Columnar result lưu các giá trị theo cột, có thể hiệu quả cho phân tích. Logical schema cần độc lập với physical layout.
+Row-oriented results store fields per row. Columnar results store values per column, often accelerating analytics. Logical schemas should remain independent of physical layout.
 
-### 21.7. Backend equivalence
+### 21.7. Backend Equivalence
 
-Hai backend cần trả kết quả tương đương về kiểu, cardinality, ordering, null và error semantics. Khác biệt physical representation không được làm thay đổi hợp đồng logic.
+Two backends must return equivalent results in type, cardinality, ordering, nulls, and error semantics. Physical representation differences must never alter the logical contract.
 
-## 22. Kết quả của query composition
+## 22. Results of Query Composition
 
-### 22.1. Query object
+### 22.1. Query Objects
 
-Một DSL có thể phân biệt query expression với dữ liệu đã thực thi:
+A DSL can distinguish an unevaluated query expression from materialized data:
 
 ~~~text
 Query<T>
 ~~~
 
-Query<T> là mô tả có thể thực thi; List<T> là kết quả đã materialize. Phân biệt này giúp xây dựng pipeline và trì hoãn thực thi.
+`Query<T>` is an executable specification; `List<T>` is materialized data. Separating them enables pipeline composition and deferred execution.
 
 ### 22.2. Filter
 
-Filter thường giữ nguyên kiểu phần tử nhưng thay đổi cardinality:
+Filtering preserves element type while potentially changing cardinality:
 
 ~~~text
 Query<Customer> -> Query<Customer>
 ~~~
 
-Số phần tử có thể giảm về zero.
+The element count can drop to zero.
 
-### 22.3. Map hoặc select
+### 22.3. Map or Select
 
-Projection thay đổi kiểu phần tử:
+Projection changes element type:
 
 ~~~text
 Query<Customer> -> Query<String>
@@ -1130,35 +1130,35 @@ Query<Customer> -> Query<String>
 
 ### 22.4. FlatMap
 
-FlatMap biến mỗi phần tử thành một collection rồi làm phẳng:
+`FlatMap` turns each element into a collection and flattens the result:
 
 ~~~text
 Query<Customer> -> Query<Order>
 ~~~
 
-Cardinality có thể tăng, giảm hoặc bằng zero tùy từng phần tử.
+Cardinality can grow, shrink, or become zero depending on each element.
 
 ### 22.5. Union
 
-Union kết hợp hai query có kiểu tương thích:
+Union combines two queries of compatible types:
 
 ~~~text
 Query<OnlineOrder> union Query<StoreOrder>
 ~~~
 
-Kiểu kết quả có thể là Query<Order> nếu cả hai nhánh có common supertype Order.
+The result type can be `Query<Order>` if both branches share the common supertype `Order`.
 
 ### 22.6. Distinct
 
-Distinct thường giữ kiểu phần tử nhưng thay đổi cardinality và uniqueness semantics.
+`Distinct` preserves element type while altering cardinality and uniqueness semantics.
 
 ### 22.7. Sort
 
-Sort giữ kiểu phần tử và cardinality nhưng thêm ordering semantics. Nếu sort key không tạo thứ tự toàn phần, thứ tự giữa các phần tử bằng nhau có thể không ổn định.
+`Sort` preserves element type and cardinality while adding ordering semantics. If the sort key does not establish a total order, ties remain unstable.
 
-## 23. Ví dụ tổng hợp: query báo cáo khách hàng
+## 23. Comprehensive Example: Customer Reporting Queries
 
-Giả sử schema có:
+Assume the schema contains:
 
 ~~~text
 Customer {
@@ -1175,7 +1175,7 @@ Order {
 }
 ~~~
 
-### 23.1. Lấy một khách hàng
+### 23.1. Fetching a Single Customer
 
 ~~~text
 query customerById(id: CustomerId):
@@ -1185,13 +1185,13 @@ query customerById(id: CustomerId):
     singleOrNone
 ~~~
 
-Kiểu kết quả:
+Result type:
 
 ~~~text
 Optional<Customer>
 ~~~
 
-### 23.2. Lấy danh sách tên
+### 23.2. Fetching a List of Names
 
 ~~~text
 query customerNames:
@@ -1200,13 +1200,13 @@ query customerNames:
     select name
 ~~~
 
-Kiểu kết quả:
+Result type:
 
 ~~~text
 List<String>
 ~~~
 
-### 23.3. Lấy record tóm tắt
+### 23.3. Fetching Summary Records
 
 ~~~text
 query customerSummaries:
@@ -1218,7 +1218,7 @@ query customerSummaries:
     }
 ~~~
 
-Kiểu kết quả:
+Result type:
 
 ~~~text
 List<{
@@ -1228,7 +1228,7 @@ List<{
 }>
 ~~~
 
-### 23.4. Đếm đơn hàng đã thanh toán
+### 23.4. Counting Paid Orders
 
 ~~~text
 query paidOrderCount(customerId: CustomerId):
@@ -1238,9 +1238,9 @@ query paidOrderCount(customerId: CustomerId):
     select count()
 ~~~
 
-Kiểu kết quả là Long hoặc Integer theo quy ước của DSL. Query trả một scalar ngay cả khi nguồn có nhiều Order.
+The result type is `Long` or `Integer` per DSL conventions. The query returns a single scalar even when the source holds many `Order` records.
 
-### 23.5. Tổng doanh thu
+### 23.5. Total Revenue
 
 ~~~text
 query paidRevenue:
@@ -1249,9 +1249,9 @@ query paidRevenue:
     select sum(total)
 ~~~
 
-Kiểu kết quả có thể là Money. Hành vi khi không có Order cần được định nghĩa, chẳng hạn Money.zero hoặc Optional<Money>.
+The result type can be `Money`. Behavior when zero `Order` records exist must be defined, such as `Money.zero` or `Optional<Money>`.
 
-### 23.6. Báo cáo nhóm theo khách hàng
+### 23.6. Revenue Report Grouped by Customer
 
 ~~~text
 query revenueByCustomer:
@@ -1265,7 +1265,7 @@ query revenueByCustomer:
     }
 ~~~
 
-Kiểu kết quả:
+Result type:
 
 ~~~text
 List<{
@@ -1275,90 +1275,90 @@ List<{
 }>
 ~~~
 
-### 23.7. Phân trang báo cáo
+### 23.7. Paginating the Report
 
-Nếu query có limit và cursor, kết quả có thể là CursorPage<RevenueByCustomer>. Consumer nhận items và nextCursor để lấy trang tiếp theo.
+If the query includes `limit` and a cursor, the result can be `CursorPage<RevenueByCustomer>`. Consumers receive `items` and `nextCursor` to fetch subsequent pages.
 
-Ví dụ này cho thấy kiểu kết quả được xác định bởi projection, aggregate, grouping và pagination, chứ không chỉ bởi kiểu của bảng nguồn.
+This example shows how result types are determined by projections, aggregates, grouping, and pagination—not solely by source table types.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-### 24.1. Nhầm kiểu phần tử với kiểu toàn kết quả
+### 24.1. Confusing Element Type with Overall Result Type
 
-Query chọn Customer.name có phần tử là String nhưng toàn kết quả có thể là List<String>. Cần phân biệt hai lớp kiểu.
+A query selecting `Customer.name` has element type `String`, yet the overall result may be `List<String>`. Keep both type levels distinct.
 
-### 24.2. Nhầm không có dòng với trường null
+### 24.2. Confusing Absent Rows with Null Fields
 
-Optional<Customer> và Customer có email nullable biểu diễn hai tình huống khác nhau. Gộp chúng có thể làm mất thông tin nghiệp vụ.
+`Optional<Customer>` and a `Customer` with a nullable `email` represent two distinct cases. Conflating them discards business meaning.
 
-### 24.3. Giả định query luôn có thứ tự
+### 24.3. Assuming Queries Always Have Ordering
 
-Nếu không có order by, thứ tự kết quả không nên được xem là hợp đồng. Dùng List không tự tạo ra ordering ổn định từ database.
+Without `orderBy`, result order must not be part of the contract. Using `List` does not magically create stable ordering from a database.
 
-### 24.4. Coi partial record là entity đầy đủ
+### 24.4. Treating Partial Records as Full Entities
 
-Projection chỉ lấy vài trường không thể tự động đáp ứng invariant của entity đầy đủ. Nên dùng kiểu projection riêng.
+Projections fetching only a few fields cannot satisfy full entity invariants. Use dedicated projection types.
 
-### 24.5. Không định nghĩa aggregate trên tập rỗng
+### 24.5. Failing to Define Aggregates on Empty Sets
 
-Sum, average, min và max có thể có hành vi khác nhau với dữ liệu rỗng. Quy tắc phải thống nhất giữa backend.
+`sum`, `average`, `min`, and `max` can vary across backends on empty inputs. Rules must be uniform across backends.
 
-### 24.6. Không phản ánh nullability của outer join
+### 24.6. Ignoring Outer Join Nullability
 
-Left join có thể không tìm thấy phía phải. Nếu kiểu kết quả vẫn khai báo non-null, consumer có thể gặp lỗi runtime.
+Left joins can miss right-side matches. Keeping result fields non-null causes runtime errors for consumers.
 
-### 24.7. Nhầm Page rỗng với không có Page
+### 24.7. Confusing Empty Pages with Absent Pages
 
-Page có items rỗng vẫn là một kết quả hợp lệ. Optional<Page<T>> là một khái niệm khác.
+A `Page` with empty `items` is still a valid result. `Optional<Page<T>>` represents a different concept.
 
-### 24.8. Không quản lý vòng đời stream
+### 24.8. Neglecting Stream Lifetimes
 
-Stream có thể giữ cursor hoặc connection. Không đóng stream có thể làm cạn connection pool.
+Streams hold open cursors or connections. Failing to close streams leaks pool connections.
 
-### 24.9. Bỏ qua error channel
+### 24.9. Ignoring Error Channels
 
-Empty result không có nghĩa query thất bại. Timeout, permission và cardinality violation cần được biểu diễn riêng.
+An empty result does not signify query failure. Timeouts, permission denials, and cardinality violations need dedicated representation.
 
-### 24.10. Để backend quyết định semantics
+### 24.10. Letting Backends Decide Semantics
 
-Nếu một backend trả null cho sum rỗng còn backend khác trả zero, cùng một DSL query sẽ có hành vi khác. Semantics cần thuộc DSL contract và được kiểm thử trên các backend.
+If one backend returns `null` for an empty `sum` while another returns `0`, identical DSL queries diverge. Semantics must live in the DSL contract and be tested across backends.
 
-## 25. Quy trình xác định kiểu kết quả
+## 25. Process for Determining Result Types
 
-Khi thiết kế một query hoặc một query DSL, có thể áp dụng các bước:
+When designing a query or query DSL, apply these steps:
 
-1. Xác định kiểu nguồn và schema.
-2. Phân tích projection để tìm shape của phần tử.
-3. Suy ra kiểu từng trường hoặc biểu thức.
-4. Xác định cardinality từ operator và constraint.
-5. Tính nullability từ schema, outer join và biểu thức.
-6. Xác định collection semantics: list, set, bag, table hay stream.
-7. Xác định ordering và pagination metadata.
-8. Quy định aggregate và hành vi trên dữ liệu rỗng.
-9. Xác định error channel và cancellation.
-10. Ánh xạ logical type sang physical backend representation.
-11. Xác định serialization contract và schema version.
-12. Viết contract test cho shape, kiểu và semantics.
+1. Identify source types and schemas.
+2. Analyze projections to determine element shapes.
+3. Infer types for each field or expression.
+4. Determine cardinality from operators and constraints.
+5. Compute nullability from schemas, outer joins, and expressions.
+6. Define collection semantics: list, set, bag, table, or stream.
+7. Define ordering and pagination metadata.
+8. Specify aggregates and empty-data behavior.
+9. Define error channels and cancellation.
+10. Map logical types to physical backend representations.
+11. Specify serialization contracts and schema versions.
+12. Write contract tests for shape, types, and semantics.
 
-## 26. Câu hỏi tự đánh giá
+## 26. Self-Assessment Questions
 
-1. Kiểu kết quả khác kiểu nguồn như thế nào?
-2. Phân biệt scalar, record, tuple, row và table result.
-3. Cardinality 1, 0..1 và 0..N có thể được biểu diễn ra sao?
-4. Optional<T> khác Nullable<T> như thế nào?
-5. Vì sao left join làm thay đổi nullability của kiểu kết quả?
-6. List, Set, Bag và Sequence có semantics gì khác nhau?
-7. Projection một phần có nên được xem là entity đầy đủ không?
-8. Aggregate xử lý collection rỗng như thế nào?
-9. Page result khác CursorPage result ra sao?
-10. Eager result khác lazy stream như thế nào?
-11. Query composition làm thay đổi kiểu kết quả ra sao?
-12. Vì sao logical result type cần độc lập với physical backend representation?
-13. Những thay đổi nào có thể phá vỡ result schema contract?
-14. Làm thế nào để kiểm thử sự tương đương giữa nhiều backend?
+1. How does a result type differ from a source type?
+2. Distinguish scalar, record, tuple, row, and table results.
+3. How can cardinalities `1`, `0..1`, and `0..N` be represented?
+4. How does `Optional<T>` differ from `Nullable<T>`?
+5. Why does a left join alter result type nullability?
+6. How do `List`, `Set`, `Bag`, and `Sequence` differ semantically?
+7. Should a partial projection be treated as a full domain entity?
+8. How do aggregates handle empty collections?
+9. How does a `Page` result differ from a `CursorPage` result?
+10. How do eager results differ from lazy streams?
+11. How does query composition transform result types?
+12. Why should logical result types remain independent of physical backend representations?
+13. Which changes can break a result schema contract?
+14. How can equivalence across multiple backends be tested?
 
-## Kết luận
+## Conclusion
 
-Kiểu kết quả xác định hình dạng, kiểu dữ liệu, cardinality, nullability, ordering, cách đánh giá và error semantics của một truy vấn. Trong DSL truy vấn, kiểu kết quả được hình thành từ nguồn dữ liệu, projection, join, aggregate, grouping, pagination và các phép biến đổi. Scalar, record, tuple, row, table, collection, stream, nested result và union type phục vụ những nhu cầu khác nhau.
+Result types define the shape, data types, cardinality, nullability, ordering, evaluation strategy, and error semantics of a query. In a query DSL, result types emerge from data sources, projections, joins, aggregates, grouping, pagination, and transformations. Scalar, record, tuple, row, table, collection, stream, nested, and union types each serve distinct needs.
 
-Một DSL truy vấn đáng tin cậy cần phân biệt kiểu phần tử với kiểu toàn kết quả, không có dòng với trường null, page rỗng với kết quả vắng mặt, và dữ liệu rỗng với lỗi thực thi. Compiler nên suy luận kiểu từ schema và biểu thức, còn runtime cần bảo toàn cardinality, ordering, precision, resource lifetime và semantics giữa các backend. Khi result type được xem như hợp đồng rõ ràng, query dễ kết hợp, API dễ tích hợp và thay đổi schema có thể được quản lý an toàn hơn.
+A reliable query DSL distinguishes element types from whole-result types, missing rows from null fields, empty pages from absent results, and empty data from execution errors. The compiler should infer types from schemas and expressions, while the runtime preserves cardinality, ordering, precision, resource lifetimes, and cross-backend semantics. When result types are treated as explicit contracts, queries compose cleanly, APIs integrate smoothly, and schema evolution can be managed safely.

@@ -1,27 +1,27 @@
-# Thực thể và đối tượng giá trị
+# Entities and Value Objects
 
-Trong mô hình miền (*domain model*), một khái niệm nghiệp vụ có thể được biểu diễn bằng **thực thể** (*entity*) hoặc **đối tượng giá trị** (*value object*). Cả hai đều giúp mô tả dữ liệu và quy tắc của miền, nhưng chúng trả lời hai câu hỏi khác nhau:
+In a domain model, a business concept can be represented as an **entity** or a **value object**. Both help describe the data and rules of a domain, but they answer two different questions:
 
-- Với thực thể, điều quan trọng là **đối tượng nào** đang được nói đến và nó tồn tại qua thời gian như thế nào.
-- Với đối tượng giá trị, điều quan trọng là **giá trị nào** đang được biểu diễn; hai đối tượng có cùng giá trị được xem là tương đương.
+- With an entity, what matters is **which object** is being referred to and how it persists over time.
+- With a value object, what matters is **what value** is being represented; two objects with the same value are considered equivalent.
 
-Đây là hai khái niệm nền tảng trong thiết kế hướng miền (*Domain-Driven Design – DDD*). Phân biệt đúng chúng giúp mô hình thể hiện quy tắc nghiệp vụ rõ ràng, xác định cách so sánh đối tượng, kiểm soát thay đổi trạng thái và lựa chọn cách lưu trữ phù hợp.
+These are two foundational concepts in Domain-Driven Design (DDD). Distinguishing them properly helps the model express business rules clearly, define how objects are compared, control state changes, and choose an appropriate persistence strategy.
 
-## 1. Thực thể là gì?
+## 1. What is an Entity?
 
-**Thực thể** là đối tượng trong miền có danh tính riêng (*identity*) và được theo dõi xuyên suốt vòng đời. Trạng thái của thực thể có thể thay đổi, nhưng những thay đổi đó không làm nó trở thành một thực thể khác.
+An **entity** is an object in the domain that has its own identity and is tracked throughout its lifecycle. An entity's state can change, but those changes do not turn it into a different entity.
 
-Ví dụ trong hệ thống bán hàng:
+Examples in a sales system:
 
-- Một khách hàng được nhận diện bằng mã khách hàng. Tên, địa chỉ hoặc số điện thoại có thể thay đổi, nhưng khách hàng vẫn là người đó.
-- Một đơn hàng có mã đơn hàng riêng. Trạng thái có thể chuyển từ `Draft` sang `Confirmed`, rồi `Shipped` hoặc `Cancelled`; đó vẫn là cùng một đơn hàng.
-- Một tài khoản ngân hàng giữ danh tính qua nhiều lần nạp, rút và thay đổi số dư.
+- A customer is identified by a customer ID. Their name, address, or phone number may change, yet they remain the same customer.
+- An order has its own order ID. Its status can transition from `Draft` to `Confirmed`, then `Shipped` or `Cancelled`; it is still the same order.
+- A bank account retains its identity across many deposits, withdrawals, and balance changes.
 
-### 1.1. Danh tính của thực thể
+### 1.1. Entity Identity
 
-Danh tính là đặc điểm quan trọng nhất của thực thể. Trong phần mềm, danh tính thường được biểu diễn bằng một mã định danh ổn định như `CustomerId`, `OrderId` hoặc UUID.
+Identity is the most important characteristic of an entity. In software, identity is typically represented by a stable identifier such as `CustomerId`, `OrderId`, or a UUID.
 
-Ví dụ:
+Example:
 
 ```java
 public record CustomerId(UUID value) {
@@ -58,21 +58,21 @@ public final class Customer {
 }
 ```
 
-`CustomerId` biểu diễn danh tính của khách hàng. Khi tên hoặc địa chỉ thay đổi, mã định danh vẫn giữ nguyên. Trong một hệ thống thực tế, việc tạo mã có thể do ứng dụng, domain factory hoặc cơ chế cấp mã của hệ thống đảm nhiệm. Nếu cần so sánh thực thể ngay từ khi tạo, nên có danh tính ổn định từ thời điểm đó; nếu mã chỉ được cấp khi lưu vào cơ sở dữ liệu, cần xử lý riêng trạng thái chưa được lưu.
+`CustomerId` represents the customer's identity. When the name or address changes, the identifier remains the same. In a real system, ID generation may be handled by the application, a domain factory, or the system's ID-allocation mechanism. If entities need to be compared immediately upon creation, they should have a stable identity from that moment; if an ID is only assigned when persisted to the database, the unpersisted state must be handled separately.
 
-### 1.2. So sánh thực thể
+### 1.2. Comparing Entities
 
-Hai thực thể được xem là cùng một thực thể khi chúng có cùng danh tính theo quy tắc của miền, dù trạng thái hiện tại có thể khác nhau.
+Two entities are considered the same entity when they share the same identity according to the domain's rules, even if their current states differ.
 
-Giả sử hai bản thể `Customer` cùng có `CustomerId = C-100`, nhưng một bản thể chứa tên cũ và bản thể còn lại chứa tên mới. Nếu chúng đại diện cho cùng khách hàng, chúng vẫn là cùng một thực thể.
+Suppose two `Customer` instances both have `CustomerId = C-100`, but one holds an old name and the other holds a new name. If they represent the same customer, they are still the same entity.
 
-Do đó, phép so sánh thực thể thường dựa trên định danh, không dựa trên toàn bộ thuộc tính. Trong Java, nếu ghi đè `equals()` và `hashCode()` cho một entity, quy tắc phải nhất quán với danh tính của nó. Cũng cần tránh dùng thuộc tính có thể thay đổi làm khóa trong `HashSet` hoặc `HashMap`, vì thay đổi thuộc tính đó có thể làm đối tượng không còn được tìm thấy đúng cách.
+Therefore, entity comparison is usually based on the identifier rather than on all attributes. In Java, if `equals()` and `hashCode()` are overridden for an entity, the rules must be consistent with its identity. One should also avoid using mutable attributes as keys in a `HashSet` or `HashMap`, because mutating such an attribute can prevent the object from being found properly.
 
-### 1.3. Vòng đời và trạng thái
+### 1.3. Lifecycle and State
 
-Thực thể thường có vòng đời được miền quy định. Ví dụ, một đơn hàng có thể được tạo, xác nhận, thanh toán, giao hàng hoặc hủy. Không phải mọi chuyển đổi đều hợp lệ: đơn đã giao có thể không được quay lại trạng thái bản nháp.
+An entity typically has a lifecycle governed by the domain. For example, an order may be created, confirmed, paid, shipped, or cancelled. Not every transition is valid: a shipped order may not be allowed to revert to draft status.
 
-Các hành vi nên được đặt ở nơi có đủ thông tin để bảo vệ quy tắc của thực thể:
+Behaviors should be placed where sufficient information exists to protect the entity's rules:
 
 ```java
 public final class Order {
@@ -93,26 +93,26 @@ public final class Order {
 }
 ```
 
-Ví dụ này cho thấy thực thể không chỉ là một túi thuộc tính. Nó có thể cung cấp hành vi để bảo đảm trạng thái luôn tuân theo quy tắc nghiệp vụ.
+This example shows that an entity is not merely a bag of attributes. It can provide behaviors to ensure that its state always obeys business rules.
 
-## 2. Đối tượng giá trị là gì?
+## 2. What is a Value Object?
 
-**Đối tượng giá trị** là đối tượng được xác định bằng các giá trị cấu thành nó, không có danh tính riêng cần theo dõi. Hai đối tượng giá trị có cùng các giá trị theo quy tắc so sánh của miền được xem là tương đương.
+A **value object** is an object defined by the values that compose it, with no separate identity that needs to be tracked. Two value objects that have the same values according to the domain's comparison rules are considered equivalent.
 
-Ví dụ:
+Examples:
 
-- `Money(100, VND)` biểu diễn một khoản tiền.
-- `Address("12 Nguyễn Huệ", "Quận 1", "TP. Hồ Chí Minh")` biểu diễn một địa chỉ.
-- `DateRange(2026-01-01, 2026-01-31)` biểu diễn một khoảng thời gian.
-- `Temperature(25, Celsius)` biểu diễn một giá trị nhiệt độ có đơn vị.
+- `Money(100, VND)` represents a monetary amount.
+- `Address("12 Nguyễn Huệ", "Quận 1", "TP. Hồ Chí Minh")` represents an address.
+- `DateRange(2026-01-01, 2026-01-31)` represents a date range.
+- `Temperature(25, Celsius)` represents a temperature value with a unit.
 
-Nếu hai đơn hàng cùng có địa chỉ giao hàng giống nhau, mô hình thường không cần tạo hai danh tính riêng cho hai địa chỉ đó. Chúng là hai giá trị tương đương được sử dụng trong ngữ cảnh khác nhau.
+If two orders share the same shipping address, the model usually does not need to create two separate identities for those two addresses. They are two equivalent values used in different contexts.
 
-### 2.1. Bình đẳng theo giá trị
+### 2.1. Value Equality
 
-Đối tượng giá trị được so sánh theo toàn bộ thuộc tính có ý nghĩa trong miền. Ví dụ, hai khoản tiền chỉ tương đương nếu cả số tiền và đơn vị tiền tệ tương đương. `100 USD` không bằng `100 VND`.
+A value object is compared by all of its domain-meaningful attributes. For example, two monetary amounts are equivalent only if both the amount and the currency match. `100 USD` does not equal `100 VND`.
 
-Trong Java, `record` thường là lựa chọn phù hợp để biểu diễn value object đơn giản vì Java tự tạo các phương thức `equals()`, `hashCode()` và `toString()` dựa trên các thành phần của record.
+In Java, a `record` is often a suitable choice for representing a simple value object because Java automatically generates `equals()`, `hashCode()`, and `toString()` based on the record components.
 
 ```java
 public record Money(BigDecimal amount, Currency currency) {
@@ -120,7 +120,7 @@ public record Money(BigDecimal amount, Currency currency) {
         Objects.requireNonNull(amount, "amount");
         Objects.requireNonNull(currency, "currency");
 
-        // Chuẩn hóa để 10.0 và 10.00 có cùng biểu diễn giá trị.
+        // Normalize so that 10.0 and 10.00 share the same value representation.
         amount = amount.stripTrailingZeros();
     }
 
@@ -133,15 +133,15 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Ở ví dụ này, `Money` không có mã định danh. Hai đối tượng có cùng `amount` và `currency` sẽ bằng nhau theo `equals()`. Phép cộng trả về một đối tượng mới, nhờ đó không làm thay đổi khoản tiền ban đầu.
+In this example, `Money` has no identifier. Two objects with the same `amount` and `currency` will be equal according to `equals()`. The addition operation returns a new object, thereby avoiding mutating the original monetary amount.
 
-Trong ứng dụng tài chính thực tế, quy tắc làm tròn và số chữ số thập phân cần dựa vào đơn vị tiền tệ và chính sách nghiệp vụ. Chuẩn hóa số thập phân trong ví dụ chỉ nhằm minh họa cách làm cho phép so sánh phù hợp với ý nghĩa giá trị.
+In real financial applications, rounding rules and decimal places need to be based on the currency and business policy. Decimal normalization in the example only illustrates how to make comparison match the value's meaning.
 
-### 2.2. Tính bất biến
+### 2.2. Immutability
 
-Đối tượng giá trị thường được thiết kế bất biến (*immutable*): sau khi được tạo, các giá trị cấu thành không thay đổi. Nếu cần một giá trị mới, chương trình tạo một đối tượng mới.
+Value objects are typically designed to be immutable: once created, their constituent values do not change. If a new value is needed, the program creates a new object.
 
-Ví dụ về địa chỉ:
+Example of an address:
 
 ```java
 public record Address(
@@ -161,97 +161,97 @@ public record Address(
 }
 ```
 
-Muốn đổi địa chỉ giao hàng, chương trình tạo `Address` mới rồi gán vào đơn hàng. Nó không sửa từng trường của đối tượng địa chỉ cũ.
+To change a shipping address, the program creates a new `Address` and assigns it to the order. It does not mutate individual fields of the old address object.
 
-Tính bất biến mang lại một số lợi ích:
+Immutability provides several benefits:
 
-- Dễ suy luận vì giá trị không thay đổi bất ngờ sau khi được truyền sang thành phần khác.
-- Có thể chia sẻ cùng một đối tượng giữa nhiều nơi mà ít lo tác dụng phụ.
-- Dễ kiểm thử và dùng làm khóa trong cấu trúc dữ liệu dựa trên `equals()` và `hashCode()`.
-- Có thể kiểm tra toàn bộ bất biến ngay khi tạo đối tượng.
+- Easier reasoning because values do not change unexpectedly after being passed to another component.
+- Ability to share the same object across multiple places with minimal risk of side effects.
+- Easier testing and safe use as keys in data structures based on `equals()` and `hashCode()`.
+- Ability to validate all invariants immediately when the object is created.
 
-Không phải mọi value object đều bắt buộc bất biến theo định nghĩa ở mọi ngôn ngữ và mọi hệ thống. Tuy nhiên, bất biến là lựa chọn thiết kế được ưu tiên vì phù hợp với bản chất của giá trị và làm giảm độ phức tạp khi quản lý trạng thái.
+Not every value object is strictly required to be immutable by definition in every language and every system. However, immutability is the preferred design choice because it aligns with the nature of a value and reduces complexity in state management.
 
-## 3. So sánh thực thể và đối tượng giá trị
+## 3. Comparing Entities and Value Objects
 
-| Tiêu chí | Thực thể (Entity) | Đối tượng giá trị (Value Object) |
+| Criterion | Entity | Value Object |
 |---|---|---|
-| Điều xác định đối tượng | Danh tính ổn định | Các giá trị cấu thành |
-| Phép so sánh | So sánh theo danh tính | So sánh theo giá trị |
-| Thay đổi trạng thái | Có thể thay đổi trong vòng đời | Thường bất biến; thay đổi bằng cách tạo giá trị mới |
-| Vòng đời | Có vòng đời cần theo dõi | Thường không có vòng đời độc lập cần theo dõi |
-| Chia sẻ | Hai tham chiếu có thể cùng trỏ đến một thực thể | Các đối tượng tương đương có thể thay thế nhau theo ngữ nghĩa |
-| Ví dụ | Khách hàng, đơn hàng, tài khoản | Tiền, địa chỉ, khoảng thời gian, tọa độ |
-| Câu hỏi thiết kế | “Đây có phải cùng một đối tượng qua thời gian?” | “Hai giá trị này có tương đương nhau không?” |
+| What defines the object | Stable identity | Constituent values |
+| Comparison | Compared by identity | Compared by value |
+| State changes | Can change over its lifecycle | Usually immutable; changed by creating a new value |
+| Lifecycle | Has a lifecycle to track | Usually has no independent lifecycle to track |
+| Sharing | Two references can point to the same entity | Equivalent objects are semantically interchangeable |
+| Examples | Customer, order, account | Money, address, date range, coordinates |
+| Design question | "Is this the same object over time?" | "Are these two values equivalent?" |
 
-Không nên phân loại chỉ dựa vào việc một đối tượng có nhiều trường hay ít trường, có được lưu trong cơ sở dữ liệu hay không, hoặc tên lớp là danh từ gì. Cần dựa vào ý nghĩa nghiệp vụ và cách hệ thống cần nhận diện đối tượng.
+Classification should not be based solely on whether an object has many or few fields, whether it is stored in a database, or what noun its class name is. It must be based on business meaning and how the system needs to identify the object.
 
-## 4. Một khái niệm có thể là entity hoặc value object tùy ngữ cảnh
+## 4. A Concept Can Be an Entity or Value Object Depending on Context
 
-Không có danh sách cố định nói rằng một khái niệm luôn luôn là thực thể hoặc luôn luôn là đối tượng giá trị trong mọi hệ thống. Vai trò của nó phụ thuộc vào miền và yêu cầu theo dõi.
+There is no fixed list stating that a concept is always an entity or always a value object in every system. Its role depends on the domain and tracking requirements.
 
-### 4.1. Địa chỉ
+### 4.1. Address
 
-Trong hệ thống bán hàng, địa chỉ giao hàng thường là value object nằm trong đơn hàng. Nếu khách hàng đổi địa chỉ, đơn hàng cũ có thể vẫn giữ địa chỉ tại thời điểm đặt mua.
+In a sales system, a shipping address is usually a value object inside an order. If a customer changes their address, past orders can still retain the address at the time of purchase.
 
-Trong hệ thống quản lý địa chỉ bưu chính, một địa chỉ có thể cần danh tính và vòng đời riêng vì nó được xác minh, quản lý lịch sử, gắn với nhiều dịch vụ hoặc có trạng thái hiệu lực. Khi đó, mô hình có thể xem địa chỉ như một entity.
+In a postal address management system, an address may need its own identity and lifecycle because it is verified, has history managed, is linked to multiple services, or has an effective status. In that case, the model may treat the address as an entity.
 
-### 4.2. Sản phẩm
+### 4.2. Product
 
-Một mặt hàng trong danh mục thường là entity: nó có mã sản phẩm, mô tả, trạng thái kinh doanh và có thể thay đổi giá hoặc thông tin theo thời gian.
+An item in a catalog is usually an entity: it has a product code, description, commercial status, and can change its price or information over time.
 
-Một dòng đơn hàng có thể lưu `ProductId`, tên sản phẩm và giá tại thời điểm mua. `UnitPrice` hoặc bản chụp thông tin sản phẩm trong dòng đơn hàng có thể được biểu diễn bằng value object để bảo toàn giá trị giao dịch, dù sản phẩm trong danh mục tiếp tục thay đổi.
+An order line may store `ProductId`, product name, and the price at the time of purchase. `UnitPrice` or a snapshot of product information on the order line can be represented as a value object to preserve the transaction values even if the product in the catalog continues to change.
 
-### 4.3. Dòng đơn hàng
+### 4.3. Order Line
 
-`OrderLine` có thể là value object nếu nó chỉ là tập hợp sản phẩm, số lượng và giá, không cần nhận diện riêng hoặc theo dõi độc lập. Nó có thể được thay thế bằng một giá trị mới khi số lượng thay đổi.
+`OrderLine` can be a value object if it is simply a combination of product, quantity, and price, with no need for separate identification or independent tracking. It can be replaced by a new value when the quantity changes.
 
-Trong một miền khác, dòng đơn hàng có thể có danh tính riêng nếu cần theo dõi việc xử lý, hoàn trả, phân bổ hoặc lịch sử thay đổi của từng dòng. Khi đó, nó có thể được mô hình hóa thành entity bên trong phạm vi đơn hàng.
+In another domain, an order line may have its own identity if fulfillment, returns, allocation, or change history needs to be tracked per line. In that case, it can be modeled as an entity within the scope of the order.
 
-Những ví dụ này nhấn mạnh rằng mô hình phải phản ánh quy tắc thực tế. Không nên quyết định loại đối tượng chỉ từ tên gọi quen thuộc.
+These examples emphasize that the model must reflect real-world rules. One should not decide an object's kind merely from a familiar name.
 
-## 5. Quan hệ giữa entity, value object và aggregate
+## 5. Relationship Between Entities, Value Objects, and Aggregates
 
-Trong DDD, entity và value object thường được tổ chức trong một **aggregate** (*cụm tổng hợp*). Aggregate là ranh giới nhất quán nghiệp vụ: nó nhóm các đối tượng cần bảo vệ những bất biến liên quan trong cùng một đơn vị thay đổi.
+In DDD, entities and value objects are often organized inside an **aggregate**. An aggregate is a business consistency boundary: it groups objects that need to protect related invariants within the same unit of change.
 
-**Aggregate root** là entity gốc mà các đối tượng bên ngoài sử dụng để truy cập và yêu cầu thay đổi aggregate. Nó kiểm soát những thao tác cần thiết để duy trì quy tắc của cụm.
+An **aggregate root** is the root entity through which external objects access and request changes to the aggregate. It controls the operations needed to maintain the cluster's rules.
 
-Ví dụ, `Order` có thể là aggregate root, chứa các `OrderLine` và value object `Money`, `ShippingAddress`. Khi thêm một dòng hàng, đơn hàng kiểm tra trạng thái, số lượng và quy tắc liên quan trước khi chấp nhận thay đổi.
+For example, `Order` can be an aggregate root containing `OrderLine` instances and value objects such as `Money` and `ShippingAddress`. When adding a line item, the order checks its status, quantity, and related rules before accepting the change.
 
 ```text
 Order (Aggregate Root / Entity)
 ├── OrderId (Value Object)
-├── Status (Value Object hoặc kiểu liệt kê)
+├── Status (Value Object or enum)
 ├── ShippingAddress (Value Object)
 ├── Total (Money - Value Object)
-└── OrderLine (Entity hoặc Value Object tùy miền)
+└── OrderLine (Entity or Value Object depending on domain)
     ├── ProductId (Value Object)
     ├── Quantity (Value Object)
     └── UnitPrice (Money - Value Object)
 ```
 
-Sơ đồ chỉ minh họa một cách tổ chức có thể có. Việc `OrderLine` là entity hay value object phải dựa vào yêu cầu nhận diện và vòng đời của dòng hàng. Aggregate root cũng không có nghĩa là mọi đối tượng trong hệ thống đều phải được đặt dưới một entity gốc duy nhất.
+This diagram only illustrates one possible organization. Whether `OrderLine` is an entity or a value object must be based on identification and lifecycle requirements for the line item. An aggregate root also does not mean every object in the system must be placed under a single root entity.
 
-## 6. Cách nhận diện một đối tượng trong mô hình miền
+## 6. How to Identify an Object's Kind in a Domain Model
 
-Khi phân tích một khái niệm nghiệp vụ, có thể lần lượt đặt các câu hỏi sau:
+When analyzing a business concept, you can ask the following questions in sequence:
 
-1. **Miền có cần phân biệt từng cá thể không?** Nếu hai đối tượng có cùng thuộc tính nhưng vẫn có thể là hai cá thể khác nhau, đó là dấu hiệu của entity.
-2. **Đối tượng có được theo dõi qua các lần thay đổi không?** Nếu cần biết cùng một đối tượng đã thay đổi trạng thái ra sao, entity thường phù hợp.
-3. **Hai đối tượng có cùng giá trị có thể thay thế nhau không?** Nếu có, value object thường là lựa chọn tự nhiên.
-4. **Có cần tham chiếu đến đối tượng bằng một mã ổn định không?** Nếu danh tính là một phần quan trọng của quy tắc miền, hãy xem xét entity.
-5. **Thay đổi một thành phần có tạo ra một giá trị mới không?** Nếu có, biểu diễn bất biến như value object có thể làm mô hình rõ ràng hơn.
-6. **Đối tượng có cần tồn tại độc lập ngoài đối tượng chứa nó không?** Nếu không, nó có thể là value object thuộc về entity hoặc aggregate khác.
+1. **Does the domain need to distinguish individual instances?** If two objects can have identical attributes yet still be two different individuals, that is a sign of an entity.
+2. **Is the object tracked across changes?** If you need to know how the same object changed state, an entity is usually appropriate.
+3. **Are two objects with the same value interchangeable?** If yes, a value object is usually the natural choice.
+4. **Does the object need to be referenced by a stable identifier?** If identity is an important part of the domain rules, consider an entity.
+5. **Does changing one component produce a new value?** If yes, an immutable representation such as a value object can make the model clearer.
+6. **Does the object need to exist independently outside its containing object?** If not, it may be a value object belonging to another entity or aggregate.
 
-Ví dụ, với `Money`, hai khoản tiền có cùng số tiền và loại tiền có thể thay thế nhau trong phép tính, nên thường là value object. Với `Customer`, hai khách hàng có cùng tên và địa chỉ vẫn có thể là hai người khác nhau, nên cần danh tính riêng và thường là entity.
+For example, with `Money`, two amounts with the same figure and currency are interchangeable in calculations, so it is usually a value object. With `Customer`, two customers with the same name and address can still be two different people, so they need separate identities and are usually entities.
 
-## 7. Cách triển khai trong Java
+## 7. Implementation in Java
 
-Java cung cấp nhiều cấu trúc để biểu diễn entity và value object. Việc chọn cấu trúc nên phục vụ ngữ nghĩa của miền.
+Java provides multiple constructs to represent entities and value objects. The choice of construct should serve the domain semantics.
 
-### 7.1. Dùng record cho value object
+### 7.1. Using record for Value Objects
 
-`record` phù hợp với các đối tượng chủ yếu mang dữ liệu và có phép so sánh theo giá trị. Các thành phần của record là `final`, và Java tự sinh các phương thức cơ bản dựa trên những thành phần đó.
+`record` is well suited for objects that primarily carry data and use value-based comparison. Record components are `final`, and Java automatically generates core methods based on those components.
 
 ```java
 public record Quantity(int value) {
@@ -263,11 +263,11 @@ public record Quantity(int value) {
 }
 ```
 
-`Quantity` vừa đóng gói kiểu số nguyên, vừa bảo vệ quy tắc số lượng phải lớn hơn 0. Thay vì truyền `int` ở mọi nơi và lặp lại kiểm tra, mô hình sử dụng một kiểu miền có ý nghĩa rõ ràng.
+`Quantity` both encapsulates an integer and enforces the rule that quantity must be greater than 0. Instead of passing `int` everywhere and repeating checks, the model uses a domain type with clear meaning.
 
-### 7.2. Dùng class cho entity
+### 7.2. Using class for Entities
 
-Entity thường cần kiểm soát trạng thái và cung cấp hành vi. Có thể dùng class thông thường với trường định danh bất biến, các trường trạng thái và phương thức nghiệp vụ.
+Entities usually need to control state and expose behavior. A regular class can be used with an immutable identifier field, state fields, and business methods.
 
 ```java
 public final class BankAccount {
@@ -293,13 +293,13 @@ public final class BankAccount {
 }
 ```
 
-Trong ví dụ này, `BankAccount` là entity vì tài khoản có danh tính riêng và số dư thay đổi qua các giao dịch. `Money` là value object vì mỗi khoản tiền được xác định bởi số tiền và đơn vị tiền tệ.
+In this example, `BankAccount` is an entity because an account has its own identity and its balance changes across transactions. `Money` is a value object because each monetary amount is defined by its amount and currency.
 
-Đây là ví dụ tập trung vào phân biệt loại đối tượng. Hệ thống ngân hàng thực tế cần thêm quy tắc như kiểm tra số tiền nạp, giới hạn tài khoản, tiền tệ, ghi sổ giao dịch và xử lý đồng thời.
+This example focuses on distinguishing object kinds. A real banking system needs additional rules such as deposit amount validation, account limits, currencies, transaction ledger entries, and concurrency handling.
 
-### 7.3. Dùng kiểu định danh riêng
+### 7.3. Using Dedicated Identifier Types
 
-Thay vì dùng `String` hoặc `UUID` trực tiếp ở mọi nơi, có thể tạo kiểu định danh riêng như `CustomerId`, `OrderId`, `AccountId`. Cách này giúp tránh truyền nhầm mã giữa các loại entity và làm chữ ký phương thức dễ hiểu hơn.
+Instead of using `String` or `UUID` directly everywhere, dedicated identifier types such as `CustomerId`, `OrderId`, and `AccountId` can be created. This prevents accidentally passing an ID between different entity types and makes method signatures easier to understand.
 
 ```java
 public record OrderId(UUID value) {
@@ -309,87 +309,87 @@ public record OrderId(UUID value) {
 }
 
 public Order findOrder(OrderId id) {
-    // Tìm đơn hàng theo đúng loại định danh.
+    // Find the order by the exact identifier type.
     return repository.findById(id);
 }
 ```
 
-Kiểu định danh riêng cũng có thể chứa quy tắc định dạng hoặc kiểm tra hợp lệ nếu miền yêu cầu.
+Dedicated identifier types can also contain formatting or validation rules if the domain requires them.
 
-## 8. Lưu trữ và ánh xạ cơ sở dữ liệu
+## 8. Persistence and Database Mapping
 
-Entity thường được lưu với định danh ổn định để có thể tải lại và nhận diện qua nhiều phiên làm việc. Value object có thể được lưu dưới dạng các cột trong bảng entity chứa nó, một bảng thành phần, kiểu nhúng hoặc cấu trúc JSON tùy công nghệ và nhu cầu truy vấn.
+Entities are usually persisted with a stable identifier so they can be reloaded and identified across sessions. Value objects can be stored as columns in the containing entity's table, a component table, an embedded type, or a JSON structure depending on the technology and querying needs.
 
-Ví dụ, bảng `orders` có thể chứa các cột địa chỉ giao hàng (`street`, `district`, `city`) cùng dữ liệu đơn hàng. Khi đọc, ứng dụng tạo một `ShippingAddress` bất biến từ các cột đó.
+For example, the `orders` table may hold shipping address columns (`street`, `district`, `city`) alongside order data. When reading, the application constructs an immutable `ShippingAddress` from those columns.
 
-Một số điểm cần lưu ý:
+Several points to keep in mind:
 
-- **Khóa chính không tự quyết định mô hình miền.** Một bảng có khóa chính không nhất thiết có nghĩa đối tượng nghiệp vụ tương ứng là entity; khóa có thể chỉ phục vụ lưu trữ.
-- **Không phải mọi value object đều cần bảng riêng.** Cách lưu phụ thuộc vào cách truy vấn, vòng đời và yêu cầu nhất quán.
-- **Không nên để ORM quyết định ngữ nghĩa miền.** Annotation hoặc cấu hình ORM là chi tiết ánh xạ; entity/value object cần được xác định từ quy tắc nghiệp vụ.
-- **Giữ quy tắc bình đẳng nhất quán.** Cách ORM tạo proxy, tải lười hoặc khôi phục đối tượng có thể ảnh hưởng đến `equals()` và `hashCode()`, nên cần thiết kế theo framework đang dùng.
-- **Lịch sử cần được mô hình hóa có chủ đích.** Nếu đơn hàng phải giữ giá và địa chỉ tại thời điểm mua, hãy lưu các giá trị đó trong đơn hàng thay vì luôn tham chiếu đến dữ liệu hiện tại của khách hàng hoặc sản phẩm.
+- **A primary key does not automatically determine the domain model.** A table having a primary key does not necessarily mean the corresponding business object is an entity; the key may exist solely for storage.
+- **Not every value object needs its own table.** Storage depends on querying patterns, lifecycle, and consistency requirements.
+- **Do not let the ORM dictate domain semantics.** ORM annotations or configurations are mapping details; entities and value objects must be determined from business rules.
+- **Keep equality rules consistent.** How an ORM creates proxies, lazy-loads, or reconstitutes objects can affect `equals()` and `hashCode()`, so design accordingly for the framework in use.
+- **History must be modeled intentionally.** If an order must preserve the price and address at the time of purchase, store those values in the order rather than always referencing the customer's or product's current data.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-### 9.1. Xem mọi lớp dữ liệu là entity
+### 9.1. Treating Every Data Class as an Entity
 
-Nếu mọi lớp đều có ID và được so sánh bằng ID, mô hình có thể tạo ra nhiều danh tính không mang ý nghĩa nghiệp vụ. Những khái niệm như tiền, địa chỉ, khoảng ngày hoặc tọa độ thường dễ hiểu hơn khi là value object.
+If every class has an ID and is compared by ID, the model can end up creating many identities with no business meaning. Concepts like money, address, date range, or coordinates are usually easier to understand as value objects.
 
-### 9.2. Xem entity là một túi dữ liệu
+### 9.2. Treating an Entity as a Data Bag
 
-Một entity chỉ có getter và setter có thể khiến quy tắc nghiệp vụ bị phân tán ở service hoặc controller. Khi phù hợp, hãy đưa hành vi và điều kiện chuyển trạng thái vào entity hoặc aggregate để bảo vệ bất biến.
+An entity with only getters and setters can cause business rules to scatter across services or controllers. When appropriate, place behavior and state-transition conditions inside the entity or aggregate to protect invariants.
 
-### 9.3. Dùng primitive thay cho kiểu miền
+### 9.3. Using Primitives Instead of Domain Types
 
-Sử dụng `int`, `String` hoặc `BigDecimal` ở mọi nơi có thể khiến chương trình khó phân biệt `CustomerId` với `OrderId`, hoặc số tiền với số lượng. Value object giúp đặt tên và kiểm tra quy tắc tại một nơi.
+Using `int`, `String`, or `BigDecimal` everywhere can make it hard to distinguish `CustomerId` from `OrderId`, or monetary amounts from quantities. Value objects help name and enforce rules in one place.
 
-### 9.4. Cho value object có thể thay đổi tùy tiện
+### 9.4. Allowing Arbitrary Mutation of Value Objects
 
-Nếu một `Address` được chia sẻ giữa nhiều entity rồi bị sửa trực tiếp, nhiều đối tượng có thể thay đổi ngoài ý muốn. Dùng value object bất biến và thay thế bằng giá trị mới thường giúp tránh vấn đề này.
+If an `Address` is shared across multiple entities and then mutated directly, multiple objects can change unexpectedly. Using immutable value objects and replacing them with new values usually avoids this problem.
 
-### 9.5. So sánh entity bằng toàn bộ thuộc tính
+### 9.5. Comparing Entities by All Attributes
 
-Nếu `equals()` của entity dựa trên tên, địa chỉ hoặc trạng thái, một thay đổi nghiệp vụ có thể làm cùng một entity bị xem là đối tượng khác. So sánh entity cần dựa trên danh tính ổn định theo quy tắc miền.
+If an entity's `equals()` relies on name, address, or status, a business update can cause the same entity to be treated as a different object. Entity comparison must rely on stable identity according to domain rules.
 
-### 9.6. Đồng nhất DTO với value object
+### 9.6. Equating DTOs with Value Objects
 
-DTO (*Data Transfer Object*) được thiết kế để chuyển dữ liệu giữa các tầng hoặc qua biên hệ thống. Value object là khái niệm trong mô hình miền và mang ý nghĩa nghiệp vụ. Một DTO có thể bất biến và có `equals()` theo giá trị, nhưng điều đó không tự động biến nó thành value object.
+A DTO (*Data Transfer Object*) is designed to transfer data between layers or across system boundaries. A value object is a concept in the domain model that carries business meaning. A DTO may be immutable and have value-based `equals()`, but that does not automatically make it a value object.
 
-## 10. Ví dụ tổng hợp: đơn hàng bán hàng
+## 10. Comprehensive Example: Sales Order
 
-Một mô hình đơn hàng có thể sử dụng cả entity và value object:
+An order model can use both entities and value objects:
 
-| Khái niệm | Loại thường gặp | Lý do |
+| Concept | Typical Kind | Reason |
 |---|---|---|
-| `Customer` | Entity | Khách hàng có danh tính riêng; tên và địa chỉ có thể thay đổi |
-| `Order` | Entity / Aggregate Root | Đơn hàng có mã riêng và vòng đời trạng thái |
-| `OrderId` | Value Object | Giá trị định danh có kiểu rõ ràng, được so sánh theo nội dung |
-| `Money` | Value Object | Được xác định bởi số tiền và loại tiền |
-| `ShippingAddress` | Value Object | Biểu diễn địa chỉ tại thời điểm giao hàng |
-| `Quantity` | Value Object | Đóng gói số lượng và quy tắc hợp lệ |
-| `OrderLine` | Tùy miền | Là value object nếu không cần danh tính riêng; là entity nếu cần theo dõi độc lập |
+| `Customer` | Entity | A customer has their own identity; name and address can change |
+| `Order` | Entity / Aggregate Root | An order has its own ID and state lifecycle |
+| `OrderId` | Value Object | Strongly typed identifier value compared by content |
+| `Money` | Value Object | Defined by amount and currency |
+| `ShippingAddress` | Value Object | Represents the address at the time of delivery |
+| `Quantity` | Value Object | Encapsulates quantity and validity rules |
+| `OrderLine` | Domain-dependent | Value object if no separate identity is needed; entity if tracked independently |
 
-Khi khách hàng đặt hàng, hệ thống có thể tạo `Order` với `OrderId` mới, sao chép địa chỉ giao hàng hiện tại thành `ShippingAddress`, và tạo các dòng hàng chứa `ProductId`, `Quantity`, `UnitPrice`. Sau khi đơn được xác nhận, trạng thái và các giá trị giao dịch cần được bảo toàn theo quy tắc miền. Nếu khách hàng đổi địa chỉ hoặc giá sản phẩm trong danh mục thay đổi, đơn hàng cũ vẫn giữ dữ liệu giao dịch tại thời điểm đặt mua.
+When a customer places an order, the system can create an `Order` with a new `OrderId`, copy the current shipping address into `ShippingAddress`, and create order lines containing `ProductId`, `Quantity`, and `UnitPrice`. Once the order is confirmed, its status and transaction values must be preserved according to domain rules. If the customer changes their address or a catalog product's price changes, the old order still retains the transaction data from the time of purchase.
 
-Mô hình này làm rõ ranh giới giữa danh tính và giá trị: khách hàng và đơn hàng được theo dõi qua thời gian; tiền, địa chỉ và số lượng được so sánh theo giá trị và có thể thay thế bằng một giá trị mới khi cần.
+This model clarifies the boundary between identity and value: customers and orders are tracked over time; money, addresses, and quantities are compared by value and can be replaced with a new value when needed.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- Entity có danh tính riêng và được theo dõi qua vòng đời; trạng thái có thể thay đổi mà danh tính vẫn giữ nguyên.
-- Value object được xác định bởi các thuộc tính có ý nghĩa; hai đối tượng có cùng giá trị được xem là tương đương.
-- Entity thường dùng định danh ổn định để so sánh; value object thường dùng so sánh theo giá trị và nên được thiết kế bất biến.
-- Một khái niệm có thể là entity hoặc value object tùy quy tắc và ngữ cảnh của miền.
-- Aggregate root bảo vệ các bất biến trong aggregate; entity và value object có thể cùng tồn tại bên trong aggregate.
-- Cách ánh xạ cơ sở dữ liệu không quyết định bản chất entity hay value object. Hãy bắt đầu từ ý nghĩa nghiệp vụ.
+- An entity has its own identity and is tracked across its lifecycle; its state can change while its identity stays the same.
+- A value object is defined by its meaningful attributes; two objects with the same values are considered equivalent.
+- Entities typically use stable identifiers for comparison; value objects typically use value-based comparison and should be designed as immutable.
+- A concept can be an entity or a value object depending on domain rules and context.
+- An aggregate root protects invariants within an aggregate; entities and value objects can coexist inside an aggregate.
+- Database mapping does not determine whether something is an entity or a value object. Start from business meaning.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao tên hoặc địa chỉ của khách hàng thay đổi mà khách hàng vẫn là cùng một entity?
-2. Hai đối tượng `Money` có cùng số tiền nhưng khác loại tiền có bằng nhau không? Giải thích.
-3. Tại sao value object thường được thiết kế bất biến?
-4. Nêu một trường hợp `Address` là value object và một trường hợp địa chỉ có thể được mô hình hóa như entity.
-5. `OrderLine` nên là entity hay value object? Những yêu cầu nào quyết định lựa chọn đó?
-6. Khóa chính trong bảng cơ sở dữ liệu có đủ để kết luận một khái niệm là entity trong mô hình miền không?
-7. Phân biệt DTO và value object.
-8. Trong một aggregate `Order`, vì sao các thay đổi đối với dòng hàng nên đi qua aggregate root khi chúng ảnh hưởng đến bất biến của đơn hàng?
+1. Why does a customer remain the same entity even when their name or address changes?
+2. Are two `Money` objects with the same amount but different currencies equal? Explain.
+3. Why are value objects typically designed to be immutable?
+4. Give one case where `Address` is a value object and one case where an address could be modeled as an entity.
+5. Should `OrderLine` be an entity or a value object? What requirements determine that choice?
+6. Is a primary key in a database table enough to conclude that a concept is an entity in the domain model?
+7. Distinguish between a DTO and a value object.
+8. Inside an `Order` aggregate, why should changes to order lines go through the aggregate root when they affect the order's invariants?

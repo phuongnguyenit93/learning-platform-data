@@ -1,81 +1,81 @@
-# Version hóa schema mà không phá client an toàn
+# Version schemas safely without breaking clients
 
-API contract mô tả hình dạng dữ liệu, hành vi endpoint và những điều client có thể dựa vào. Khi schema thay đổi, server và client có thể được triển khai ở những thời điểm khác nhau: mobile app cũ vẫn đang chạy, một đối tác chưa nâng cấp SDK, worker xử lý message còn dùng schema trước đó hoặc một bản web cũ vẫn nằm trong cache. Vì vậy, một thay đổi có vẻ nhỏ trong JSON hoặc OpenAPI vẫn có thể làm request bị từ chối, response không parse được hoặc nghiệp vụ chạy sai.
+An API contract describes data shapes, endpoint behavior, and guarantees that clients can rely on. When a schema changes, servers and clients may be deployed at different times: older mobile apps remain in use, a partner has not upgraded its SDK, a message worker still uses an earlier schema, or an older web build sits in cache. Therefore, even a seemingly minor change in JSON or OpenAPI can cause requests to be rejected, responses to fail parsing, or business logic to behave incorrectly.
 
-Trong module `SECURITY_API_SECURITY`, contract và schema còn là một phần của ranh giới bảo mật. Schema cần giới hạn dữ liệu đầu vào, tránh mass assignment, xác định trường nhạy cảm trong response và giữ nguyên các điều kiện nghiệp vụ. Version hóa an toàn phải phối hợp tương thích dữ liệu, kiểm soát quyền, triển khai nhiều phiên bản trong thời gian chuyển tiếp và quan sát việc sử dụng trước khi loại bỏ contract cũ.
+In the `SECURITY_API_SECURITY` module, contracts and schemas are also part of the security boundary. Schemas must constrain input data, prevent mass assignment, identify sensitive response fields, and preserve business conditions. Safe versioning must coordinate data compatibility, permission controls, running multiple versions during transition periods, and usage observability before retiring older contracts.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt version của API, version của schema và version của ứng dụng client.
-- Phân tích thay đổi nào tương thích ngược, tương thích xuôi hoặc có nguy cơ phá vỡ consumer.
-- Thiết kế thay đổi additive, optional field, enum, nullability và error schema một cách có kiểm soát.
-- Áp dụng expand-contract để triển khai schema mới khi client và server không nâng cấp đồng thời.
-- Chọn chiến lược versioning phù hợp cho REST API và event/message schema.
-- Dùng OpenAPI, consumer-driven contract test, compatibility check và telemetry để quản lý vòng đời contract.
-- Ngừng hỗ trợ version cũ có kế hoạch mà không làm mất dữ liệu hoặc mở rộng quyền truy cập.
+- Distinguish API versions, schema versions, and client application versions.
+- Analyze which changes are backward compatible, forward compatible, or risk breaking consumers.
+- Design additive changes, optional fields, enums, nullability, and error schemas in a controlled way.
+- Apply expand-contract to roll out new schemas when clients and servers do not upgrade simultaneously.
+- Choose an appropriate versioning strategy for REST APIs and event/message schemas.
+- Use OpenAPI, consumer-driven contract tests, compatibility checks, and telemetry to manage contract lifecycles.
+- Retire older versions in a planned manner without data loss or broadening access permissions.
 
-## 1. API contract, schema và compatibility
+## 1. API contracts, schemas, and compatibility
 
-API contract là thỏa thuận giữa producer và consumer. Với REST API, producer thường là server, consumer là web app, mobile app, đối tác hoặc service khác. Contract bao gồm nhiều phần hơn JSON schema:
+An API contract is an agreement between producer and consumer. For REST APIs, the producer is typically the server, and consumers are web apps, mobile apps, partners, or other services. A contract encompasses more than a JSON schema:
 
-- Endpoint, HTTP method, query/path/header parameter và content type.
-- Request schema, response schema và error response.
-- Authentication, authorization và scope cần thiết.
-- Quy tắc validation, giới hạn kích thước, pagination và rate limit.
-- Ngữ nghĩa nghiệp vụ: trạng thái, thứ tự thao tác, idempotency và side effect.
-- Các bảo đảm vận hành như timeout, retry, ordering hoặc thời gian lưu dữ liệu.
+- Endpoints, HTTP methods, query/path/header parameters, and content types.
+- Request schemas, response schemas, and error responses.
+- Required authentication, authorization, and scopes.
+- Validation rules, size limits, pagination, and rate limits.
+- Business semantics: states, operation ordering, idempotency, and side effects.
+- Operational guarantees such as timeouts, retries, ordering, or data retention periods.
 
-Schema mô tả cấu trúc dữ liệu, kiểu, trường bắt buộc, miền giá trị và quan hệ giữa các trường. Hai schema có thể trông gần giống nhau nhưng vẫn không tương thích nếu ý nghĩa của trường thay đổi. Ví dụ, `amount` từng biểu diễn số tiền theo đơn vị nhỏ nhất (cents) nhưng nay lại biểu diễn đơn vị tiền tệ chính; kiểu JSON vẫn là `integer`, nhưng client cũ sẽ tính toán sai.
+A schema describes data structure, types, required fields, value domains, and relationships between fields. Two schemas can look nearly identical yet still be incompatible if a field's meaning changes. For example, if `amount` previously represented the smallest currency unit (cents) and now represents the main currency unit, the JSON type remains `integer`, yet older clients will miscalculate.
 
-### 1.1. Producer và consumer đọc/ghi dữ liệu theo hai chiều
+### 1.1. Producers and consumers read/write data in two directions
 
-Khi đánh giá thay đổi, hãy xác định ai ghi và ai đọc:
+When evaluating a change, identify who writes and who reads:
 
-| Luồng | Producer | Consumer | Câu hỏi tương thích |
+| Flow | Producer | Consumer | Compatibility questions |
 |---|---|---|---|
-| REST request | Client | API server | Server mới có chấp nhận request từ client cũ không? Client mới có gửi request mà server cũ hiểu được không? |
-| REST response | API server | Client | Client cũ có parse và xử lý response mới không? Client mới có xử lý response từ server cũ không? |
-| Event/message | Service phát event | Consumer/worker | Consumer cũ có đọc event mới không? Consumer mới có đọc được event còn nằm trong queue với schema cũ không? |
-| Lưu trữ | Ứng dụng ghi dữ liệu | Ứng dụng đọc dữ liệu | Bản ứng dụng mới và cũ có thể cùng đọc/ghi dữ liệu trong giai đoạn rollout không? |
+| REST request | Client | API server | Does the new server accept requests from old clients? Do new clients send requests an old server understands? |
+| REST response | API server | Client | Can old clients parse and handle new responses? Can new clients handle responses from an old server? |
+| Event/message | Event-emitting service | Consumer/worker | Can old consumers read new events? Can new consumers read older events still in the queue? |
+| Storage | Writing application | Reading application | Can new and old application versions read/write data concurrently during rollout? |
 
-**Backward compatibility** thường nói đến khả năng consumer mới đọc hoặc xử lý dữ liệu được tạo theo contract cũ, hoặc server mới tiếp tục phục vụ client cũ. **Forward compatibility** thường nói đến khả năng consumer cũ chịu được dữ liệu có bổ sung từ producer mới. Cần nêu rõ chiều tương thích trong từng dự án vì thuật ngữ có thể được dùng khác nhau giữa REST, schema registry và hệ thống message.
+**Backward compatibility** generally refers to a new consumer's ability to read or process data produced under an old contract, or a new server continuing to serve old clients. **Forward compatibility** generally refers to an old consumer's ability to tolerate data containing additions from a new producer. Explicitly state compatibility direction within each project, as terminology can differ across REST, schema registries, and messaging systems.
 
-Không nên kết luận một thay đổi là an toàn chỉ bằng câu “không đổi endpoint”. Hãy đánh giá mọi consumer được triển khai độc lập, kể cả tác vụ nền và đối tác bên ngoài.
+Do not conclude a change is safe simply by saying "the endpoint didn't change." Evaluate all independently deployed consumers, including background jobs and external partners.
 
-## 2. Nhận diện thay đổi tương thích và thay đổi phá vỡ
+## 2. Identifying compatible and breaking changes
 
-### 2.1. Các thay đổi thường có khả năng tương thích
+### 2.1. Changes likely to be compatible
 
-Những thay đổi sau thường an toàn hơn nếu consumer tuân thủ contract và triển khai hỗ trợ trường mở rộng:
+The following changes are generally safer if consumers follow the contract and tolerate extensible fields:
 
-- Thêm một endpoint mới mà không thay đổi endpoint hiện tại.
-- Thêm một trường response tùy chọn với ý nghĩa rõ ràng, có kiểu ổn định và không làm thay đổi cách diễn giải trường cũ.
-- Thêm một trường request tùy chọn mà server cũ có thể bỏ qua hoặc xử lý theo mặc định an toàn.
-- Thêm một giá trị metadata không ảnh hưởng tới quyết định nghiệp vụ của client cũ.
-- Tăng giới hạn theo cách không làm giảm khả năng xử lý và không gây quá tải cho consumer.
+- Adding a new endpoint without altering existing endpoints.
+- Adding an optional response field with clear meaning, a stable type, and without changing how older fields are interpreted.
+- Adding an optional request field that older servers can ignore or handle with safe defaults.
+- Adding metadata that does not affect business decisions made by older clients.
+- Increasing limits in ways that do not degrade processing capability or overload consumers.
 
-Tuy nhiên, “thêm trường là non-breaking” không phải quy tắc tuyệt đối. Client dùng decoder nghiêm ngặt có thể từ chối response có field lạ. Server bật `additionalProperties: false` có thể từ chối request chứa field mới. Client dùng `switch` exhaustive trên enum có thể lỗi khi gặp giá trị mới. Tính tương thích phụ thuộc vào cách schema được validate và cách consumer xử lý dữ liệu không biết trước.
+However, "adding a field is non-breaking" is not an absolute rule. Clients using strict decoders may reject responses with unknown fields. Servers with `additionalProperties: false` may reject requests containing new fields. Clients using exhaustive `switch` statements on enums may fail upon encountering new values. Compatibility depends on how schemas are validated and how consumers handle unexpected data.
 
-### 2.2. Thay đổi thường phá vỡ contract
+### 2.2. Changes that typically break contracts
 
-| Thay đổi | Rủi ro với consumer hiện tại | Hướng xử lý an toàn hơn |
+| Change | Risk to existing consumers | Safer approach |
 |---|---|---|
-| Xóa hoặc đổi tên field | Client còn đọc field cũ sẽ thiếu dữ liệu hoặc lỗi parse | Thêm field mới, duy trì field cũ trong giai đoạn chuyển tiếp rồi mới loại bỏ theo version major |
-| Đổi kiểu `string` thành `integer` | Decoder và logic client có thể lỗi | Tạo field mới hoặc endpoint/version mới; chuyển dữ liệu có kiểm soát |
-| Đổi đơn vị hoặc ý nghĩa field | Parse thành công nhưng nghiệp vụ sai | Dùng tên field mới có đơn vị/ý nghĩa rõ ràng và tài liệu chuyển đổi |
-| Thêm field bắt buộc vào request | Client cũ không gửi field nên request bị từ chối | Bắt đầu bằng optional, triển khai client, đo mức sử dụng rồi mới cân nhắc bắt buộc trong version mới |
-| Làm field nullable hoặc non-nullable theo chiều chặt hơn | Client/server có thể không xử lý `null` hoặc thiếu field | Xác định riêng trạng thái absent, null và value; chuyển đổi có giai đoạn |
-| Thu hẹp miền giá trị hoặc giới hạn | Giá trị hợp lệ trước đây bị từ chối | Kiểm tra dữ liệu đang dùng, cảnh báo trước và phát hành version phù hợp |
-| Xóa giá trị enum hoặc đổi ý nghĩa enum | Client có thể không nhận diện giá trị hoặc hiểu sai | Giữ giá trị cũ; thêm giá trị mới theo quy tắc consumer tolerant hoặc version major |
-| Thay đổi cấu trúc object/array | Client truy cập đường dẫn cũ không còn tồn tại | Thêm cấu trúc mới song song và chuyển consumer dần |
-| Thay đổi status code/error shape | Client retry, hiển thị lỗi hoặc xử lý luồng sai | Duy trì error contract; công bố thay đổi và test hành vi client |
-| Thay đổi semantics hoặc side effect | Client hiểu sai kết quả dù schema không đổi | Tài liệu hóa, thêm operation mới hoặc phát hành version mới |
+| Remove or rename a field | Clients still reading the old field miss data or fail parsing | Add the new field, keep the old field during transition, then remove in a major version |
+| Change type `string` to `integer` | Client decoders and logic may fail | Create a new field or new endpoint/version; migrate data cleanly |
+| Change unit or field meaning | Parsing succeeds, but business calculations are wrong | Use a new field name with clear unit/meaning and migration docs |
+| Add a required field to a request | Old clients omit the field, so requests are rejected | Start as optional, roll out clients, measure usage, then require in a new version |
+| Tighten nullability or non-nullability | Clients/servers may fail on `null` or missing fields | Distinguish absent, null, and value states; transition in phases |
+| Narrow value domain or limits | Previously valid values get rejected | Audit live data, give advance notice, and release an appropriate version |
+| Remove enum values or change enum meaning | Clients may fail to recognize values or misinterpret them | Keep old values; add new values per tolerant-consumer rules or a major version |
+| Change object/array structure | Clients access paths that no longer exist | Add new structure alongside old and migrate consumers gradually |
+| Change status codes or error shapes | Clients retry, display errors, or handle flows incorrectly | Maintain the error contract; announce changes and test client behavior |
+| Change semantics or side effects | Clients misinterpret outcomes even if schema is unchanged | Document, add a new operation, or release a new version |
 
-### 2.3. Phân biệt absent, null và giá trị mặc định
+### 2.3. Distinguishing absent, null, and default values
 
-Ba trạng thái này có thể mang ý nghĩa khác nhau:
+These three states can carry different meanings:
 
 ```json
 {}
@@ -89,17 +89,17 @@ Ba trạng thái này có thể mang ý nghĩa khác nhau:
 {"middleName": "An"}
 ```
 
-Trường không xuất hiện có thể có nghĩa “client không yêu cầu thay đổi”; `null` có thể có nghĩa “xóa giá trị”; chuỗi có nội dung là “đặt giá trị”. Với PATCH, cần định nghĩa rõ hành vi cho từng trường hợp. Nếu server mới coi absent là xóa dữ liệu trong khi client cũ mong absent là giữ nguyên, đây là thay đổi semantics nguy hiểm dù schema vẫn cho phép cùng kiểu dữ liệu.
+An omitted field may mean "client requests no change"; `null` may mean "clear the value"; a populated string means "set the value." For PATCH, clearly define behavior for each case. If a new server treats absent as deleting data while an old client expects absent to preserve existing data, that is a dangerous semantic break even though the schema still allows the same types.
 
-Không tự ý biến trường tùy chọn thành bắt buộc, hoặc gán default làm thay đổi ý nghĩa nghiệp vụ. Default phải được xác định trong contract và giống nhau giữa các phiên bản.
+Do not arbitrarily turn an optional field into a required one, or introduce a default that changes business meaning. Defaults must be defined in the contract and remain consistent across versions.
 
-## 3. Thiết kế schema có khả năng mở rộng
+## 3. Designing extensible schemas
 
-### 3.1. Giữ trường hiện tại ổn định
+### 3.1. Keep existing fields stable
 
-Một khi field đã được công bố, consumer có thể đã dựa vào tên, kiểu, đơn vị, nullability, format và semantics của nó. Tránh tái sử dụng tên trường cũ cho ý nghĩa mới. Nếu cần thay đổi đơn vị, ví dụ từ cents sang decimal amount, hãy tạo field mới như `amountMinor` hoặc một cấu trúc tiền tệ có `value` và `currency`.
+Once a field is published, consumers may rely on its name, type, unit, nullability, format, and semantics. Avoid reusing an old field name for a new meaning. If you must change units—such as from cents to decimal amounts—introduce a new field like `amountMinor` or a currency object containing `value` and `currency`.
 
-Ví dụ response ban đầu:
+Initial response example:
 
 ```json
 {
@@ -109,7 +109,7 @@ Ví dụ response ban đầu:
 }
 ```
 
-Khi cần biểu diễn thêm số tiền đã định dạng để hiển thị, có thể thêm field mới:
+When a formatted amount is also needed for display, add a new field:
 
 ```json
 {
@@ -120,13 +120,13 @@ Khi cần biểu diễn thêm số tiền đã định dạng để hiển thị
 }
 ```
 
-`displayAmount` chỉ phục vụ hiển thị. Tính toán, đối soát và thanh toán vẫn phải dựa trên giá trị số có quy ước đơn vị và currency rõ ràng, không parse chuỗi hiển thị.
+`displayAmount` is solely for display. Calculations, reconciliation, and payments must still rely on numeric values with explicit unit and currency conventions, never by parsing display strings.
 
-### 3.2. Thiết kế field mới theo hướng optional trước
+### 3.2. Design new fields as optional first
 
-Khi thêm field vào response, mô tả kiểu, ý nghĩa, điều kiện xuất hiện và quyền đọc. Khi thêm field vào request, server nên xác định default hoặc hành vi khi field vắng mặt. Chỉ nâng thành bắt buộc sau khi có version mới hoặc đã chứng minh mọi consumer cần thiết đều gửi field đó.
+When adding a field to a response, document its type, meaning, appearance conditions, and read permissions. When adding a field to a request, the server should define a default or behavior when the field is absent. Promote it to required only in a new version or after proving all necessary consumers already send it.
 
-Ví dụ OpenAPI rút gọn:
+Abbreviated OpenAPI example:
 
 ```yaml
 components:
@@ -143,29 +143,29 @@ components:
         amountMinor:
           type: integer
           format: int64
-          description: Số tiền theo đơn vị nhỏ nhất của loại tiền tệ
+          description: Amount in the currency's smallest unit
         currency:
           type: string
           minLength: 3
           maxLength: 3
         displayAmount:
           type: string
-          description: Giá trị đã định dạng theo locale, chỉ dùng để hiển thị
+          description: Locale-formatted value, for display only
 ```
 
-Trong ví dụ này, `displayAmount` không nằm trong `required`, nên consumer có thể xử lý khi field chưa xuất hiện. Contract thực tế cần định nghĩa quy tắc locale, định dạng và quyền đọc nếu giá trị hiển thị phụ thuộc người dùng.
+In this example, `displayAmount` is not in `required`, so consumers can handle responses when the field is absent. Production contracts must specify locale rules, formatting, and read permissions if displayed values depend on the user.
 
-### 3.3. Cẩn thận với enum và giá trị mới
+### 3.3. Be careful with enums and new values
 
-Giả sử `orderStatus` ban đầu có `PENDING`, `PAID`, `CANCELLED`. Thêm `PARTIALLY_REFUNDED` có thể phá client dùng enum đóng hoặc logic mặc định coi mọi trạng thái lạ là thành công. Trước khi thêm giá trị:
+Suppose `orderStatus` initially has `PENDING`, `PAID`, and `CANCELLED`. Adding `PARTIALLY_REFUNDED` can break clients using closed enums or fallback logic that treats every unknown status as success. Before adding values:
 
-- Kiểm tra các client có decoder enum nghiêm ngặt hoặc `switch` exhaustive.
-- Yêu cầu consumer xử lý unknown value bằng nhánh fallback an toàn.
-- Không để unknown status kích hoạt hành động như giao hàng, hoàn tiền hoặc cấp quyền.
-- Nếu giá trị mới thay đổi workflow hoặc ý nghĩa bảo mật, cân nhắc version mới và cập nhật policy.
-- Thêm test với giá trị chưa biết để bảo đảm client không crash hoặc thực hiện side effect.
+- Check whether clients use strict enum decoders or exhaustive `switch` statements.
+- Require consumers to handle unknown values via a safe fallback branch.
+- Never allow an unknown status to trigger actions such as shipping, refunding, or granting access.
+- If a new value alters workflows or security semantics, consider a new version and update policies.
+- Add tests with unknown values to ensure clients do not crash or execute side effects.
 
-Ví dụ xử lý an toàn về mặt ý tưởng:
+Conceptual safe handling example:
 
 ```text
 switch (order.status):
@@ -175,86 +175,86 @@ switch (order.status):
     default: showUnknownStatusAndDisableSensitiveActions()
 ```
 
-### 3.4. Không để schema làm yếu validation hoặc authorization
+### 3.4. Do not let schemas weaken validation or authorization
 
-Schema validation kiểm tra cấu trúc và miền dữ liệu; nó không tự quyết định người gửi được thay đổi trường nào. Một request có `role: "ADMIN"` có thể hoàn toàn hợp lệ theo JSON Schema nhưng vẫn không được phép đối với user thường.
+Schema validation checks structure and data domains; it does not decide which fields a sender is allowed to modify. A request containing `role: "ADMIN"` may be completely valid against a JSON Schema while still unauthorized for a regular user.
 
-Khi version hóa schema:
+When versioning schemas:
 
-- Giữ `required`, enum, min/max và format phản ánh đúng quy tắc nghiệp vụ.
-- Không mở `additionalProperties` một cách vô điều kiện chỉ để tránh lỗi tương thích; trường lạ có thể trở thành mass assignment nếu mapper bind tự động.
-- Tách DTO theo use case và principal; chỉ cho phép trường mà endpoint hỗ trợ.
-- Không trả trường nhạy cảm chỉ vì schema response chung chứa trường đó.
-- Duy trì kiểm tra tenant, ownership, permission và workflow ở service xử lý nghiệp vụ.
-- Kiểm tra giới hạn payload, độ sâu object, số phần tử và kích thước string ở mọi version.
+- Keep `required`, enums, min/max, and formats aligned with business rules.
+- Do not unconditionally open `additionalProperties` just to avoid compatibility errors; unknown fields can become mass assignment vectors if mappers bind automatically.
+- Separate DTOs by use case and principal; allow only fields supported by the endpoint.
+- Do not return sensitive fields merely because a shared response schema includes them.
+- Maintain tenant, ownership, permission, and workflow checks in business-processing services.
+- Enforce payload limits, object depth, item counts, and string sizes across every version.
 
-Tính tương thích không được đánh đổi bằng việc chấp nhận dữ liệu không xác định hoặc bỏ qua kiểm tra bảo mật.
+Compatibility must never be traded for accepting unvalidated data or skipping security checks.
 
-## 4. Chiến lược version hóa API
+## 4. API versioning strategies
 
-Không có một chiến lược duy nhất phù hợp với mọi hệ thống. Chọn cách version sao cho consumer có thể nhận biết contract, cache/proxy xử lý đúng và server có thể theo dõi vòng đời từng phiên bản.
+No single strategy fits every system. Choose a versioning approach so consumers can identify the contract, caches/proxies behave properly, and the server can track each version's lifecycle.
 
 ### 4.1. URI path versioning
 
-Ví dụ:
+Example:
 
 ```http
 GET /api/v1/orders/ord_1001
 GET /api/v2/orders/ord_1001
 ```
 
-Ưu điểm là dễ nhìn, dễ định tuyến, dễ ghi log và thuận tiện cho tài liệu. Nhược điểm là version xuất hiện trong URL và có thể tạo nhiều route song song. Thường phù hợp khi có thay đổi contract lớn hoặc semantics không thể giữ tương thích.
+Advantages include visibility, easy routing, straightforward logging, and convenient documentation. Disadvantages are that versions appear in URLs and can create parallel routes. It usually fits major contract or semantic changes that cannot remain compatible.
 
-### 4.2. Header hoặc media type versioning
+### 4.2. Header or media type versioning
 
-Ví dụ dùng header riêng:
+Example using a custom media type header:
 
 ```http
 GET /api/orders/ord_1001
 Accept: application/vnd.example.order-v2+json
 ```
 
-Hoặc dùng header version được quy định rõ trong contract:
+Or using a contract-defined version header:
 
 ```http
 GET /api/orders/ord_1001
 API-Version: 2026-01-01
 ```
 
-Ưu điểm là URI tài nguyên không đổi và có thể tách representation theo version. Nhược điểm là khó quan sát bằng cách nhìn URL, cần cấu hình cache đúng theo header (`Vary`) và phải bảo đảm gateway, log, SDK cùng hiểu version. Không nên tự tạo nhiều header gần giống nhau mà không có quy ước thống nhất.
+Advantages are stable resource URIs and representation separation by version. Disadvantages are reduced URL visibility, the need for proper header-based caching (`Vary`), and ensuring gateways, logs, and SDKs all understand the version. Avoid creating multiple similar headers without a unified convention.
 
-### 4.3. Version theo ngày hoặc theo release
+### 4.3. Date-based or release-based versioning
 
-Một số API công bố version theo ngày hoặc mốc release để consumer chọn contract ổn định. Cách này hữu ích khi nhà cung cấp cần kiểm soát thay đổi thường xuyên, nhưng cần chính sách hỗ trợ rõ ràng, lịch nâng cấp và tài liệu liệt kê khác biệt giữa các mốc.
+Some APIs publish versions by date or release milestone so consumers can pin a stable contract. This works well when providers manage frequent changes, but requires clear support policies, upgrade schedules, and changelogs detailing differences across milestones.
 
-### 4.4. Version schema không nhất thiết là version API
+### 4.4. Schema version is not necessarily API version
 
-API `v1` có thể bổ sung field optional mà không cần đổi path. Một event `OrderCreated` có thể có schema version riêng vì vòng đời message và REST endpoint khác nhau. Không nên tăng version cho mọi thay đổi nhỏ; cũng không nên giữ cùng version nếu semantics hoặc cấu trúc đã phá vỡ consumer.
+API `v1` can add optional fields without changing its path. An `OrderCreated` event can have its own schema version because message lifecycles differ from REST endpoints. Do not bump versions for every tiny change; conversely, do not keep the same version if semantics or structures break consumers.
 
-Quy tắc thực tế:
+Practical rules:
 
-- Thay đổi tương thích và additive: thường giữ major API version, cập nhật schema/documentation và theo dõi consumer.
-- Thay đổi không tương thích về cấu trúc hoặc semantics: phát hành major version hoặc contract mới song song.
-- Thay đổi bảo mật khẩn cấp: có thể cần thu hồi hành vi cũ hoặc yêu cầu nâng cấp nhanh; cần đánh giá tác động và thông báo rõ.
-- Thay đổi nội bộ không ảnh hưởng contract công khai: không cần tăng API version chỉ vì implementation thay đổi.
+- Compatible and additive changes: typically keep the major API version, update schemas/documentation, and monitor consumers.
+- Incompatible structural or semantic changes: release a new major version or parallel contract.
+- Emergency security changes: may require revoking old behavior or forcing rapid upgrades; assess impact and communicate clearly.
+- Internal changes not affecting the public contract: no API version bump needed solely for implementation changes.
 
-## 5. Expand-contract: triển khai thay đổi mà client không phải nâng cấp cùng lúc
+## 5. Expand-contract: rolling out changes without simultaneous client upgrades
 
-Expand-contract là cách triển khai theo các bước tương thích để nhiều phiên bản ứng dụng cùng hoạt động trong một khoảng thời gian.
+Expand-contract is a phased, compatibility-preserving rollout pattern allowing multiple application versions to operate concurrently during a transition window.
 
 ```mermaid
 flowchart TD
-    A[Contract hiện tại] --> B[1. Expand: server chấp nhận cả dữ liệu cũ và mới]
-    B --> C[2. Mở rộng response hoặc ghi dữ liệu mới ở chế độ tương thích]
-    C --> D[3. Triển khai client/consumer mới theo từng đợt]
-    D --> E[4. Đo usage và xác minh consumer cũ đã chuyển]
-    E --> F[5. Deprecate và thông báo thời hạn]
-    F --> G[6. Contract: bỏ field/route cũ trong major version hoặc sau sunset]
+    A[Current contract] --> B[1. Expand: server accepts both old and new data]
+    B --> C[2. Expand responses or write new data in compatible mode]
+    C --> D[3. Roll out new clients/consumers in waves]
+    D --> E[4. Measure usage and verify old consumers migrated]
+    E --> F[5. Deprecate and announce deadlines]
+    F --> G[6. Contract: drop old fields/routes in major version or post-sunset]
 ```
 
-Ví dụ cần đổi `customerName` thành `customerDisplayName`:
+Suppose `customerName` must change to `customerDisplayName`:
 
-**Giai đoạn 1 — Expand:** server trả cả hai field, nhưng hai field cùng phản ánh một nguồn dữ liệu và cùng quy tắc quyền. Request mới có thể gửi field mới; server vẫn đọc field cũ trong thời gian chuyển tiếp. Nếu cả hai cùng xuất hiện, contract phải quy định rõ ưu tiên hoặc từ chối trường hợp xung đột để tránh dữ liệu mơ hồ.
+**Phase 1 — Expand:** the server returns both fields, backed by the same data source and identical authorization rules. New requests can send the new field while the server still reads the old field during transition. If both appear together, the contract must define precedence or reject conflicting values to prevent ambiguity.
 
 ```json
 {
@@ -264,21 +264,21 @@ Ví dụ cần đổi `customerName` thành `customerDisplayName`:
 }
 ```
 
-**Giai đoạn 2 — Migrate:** phát hành SDK/client mới, cập nhật consumer nội bộ và hướng dẫn đối tác. Theo dõi request nào còn gửi `customerName` và response nào còn cần field cũ. Không chỉ dựa vào số lượng phiên bản app được phát hành; cần quan sát request thực tế và tác vụ nền.
+**Phase 2 — Migrate:** release updated SDKs/clients, update internal consumers, and guide partners. Track which requests still send `customerName` and which responses still depend on the old field. Do not rely solely on published app version counts; observe actual requests and background jobs.
 
-**Giai đoạn 3 — Deprecate:** đánh dấu field cũ là deprecated trong OpenAPI, thông báo consumer, cung cấp mốc ngừng hỗ trợ và tài liệu chuyển đổi. Có thể dùng response header `Deprecation`, `Sunset` và đường dẫn tài liệu deprecation khi phù hợp với hạ tầng.
+**Phase 3 — Deprecate:** mark the old field as deprecated in OpenAPI, notify consumers, and provide sunset dates and migration guides. Response headers like `Deprecation`, `Sunset`, and a link to deprecation documentation can be used where infrastructure supports them.
 
-**Giai đoạn 4 — Contract:** chỉ loại bỏ field cũ sau khi đã hết consumer được hỗ trợ hoặc khi version major mới được chọn. Giữ dữ liệu lưu trữ và khả năng đọc lịch sử nếu còn yêu cầu nghiệp vụ.
+**Phase 4 — Contract:** remove the old field only after supported consumers have moved off it or when a new major version is adopted. Retain stored data and historical readability if business requirements demand it.
 
-Với trường dữ liệu được lưu trong database, không xóa cột cũ ngay khi deploy code mới. Dùng migration mở rộng trước, ghi/đọc song song có kiểm soát nếu cần, backfill dữ liệu, xác minh rồi mới thu hẹp schema. Cần tránh hai nguồn ghi có thể lệch nhau; xác định một nguồn chuẩn và cách giải quyết xung đột.
+For database-backed fields, do not drop old columns immediately when deploying new code. Run an expand migration first, dual-write/read under control if needed, backfill data, verify, and only then contract the schema. Avoid diverging write sources; establish one canonical source and a conflict-resolution rule.
 
-## 6. Version hóa event và message schema
+## 6. Versioning event and message schemas
 
-Event trong queue thường tồn tại lâu hơn một HTTP request. Message được phát hôm nay có thể chỉ được consumer xử lý ngày mai; queue retry hoặc dead-letter có thể giữ event cũ trong nhiều ngày. Vì vậy, consumer mới thường phải đọc được cả message cũ trong giai đoạn chuyển tiếp.
+Events in queues generally live longer than HTTP requests. A message emitted today might be processed tomorrow; retry or dead-letter queues can retain old events for days. Consequently, new consumers usually must read older messages during transition periods.
 
-### 6.1. Đặt schema version trong metadata
+### 6.1. Include schema version in metadata
 
-Ví dụ envelope:
+Envelope example:
 
 ```json
 {
@@ -294,22 +294,22 @@ Ví dụ envelope:
 }
 ```
 
-Metadata version giúp consumer chọn decoder hoặc adapter phù hợp. Không dùng version để bỏ qua validation; mỗi version vẫn cần schema xác định và giới hạn dữ liệu rõ ràng.
+Version metadata lets consumers choose the right decoder or adapter. Do not use versioning to bypass validation; each version still requires an explicit schema and clear data bounds.
 
-### 6.2. Chọn compatibility mode theo hệ thống schema
+### 6.2. Choose compatibility modes per schema system
 
-Schema registry có thể hỗ trợ các chế độ như backward, forward, full và các biến thể transitive. Ý nghĩa chính xác phụ thuộc định dạng và registry:
+Schema registries often support modes such as backward, forward, full, and transitive variants. Exact semantics depend on the format and registry:
 
-- **Backward:** schema mới có thể đọc dữ liệu được ghi bằng schema trước đó theo quy tắc của registry.
-- **Forward:** consumer/schema cũ có thể đọc dữ liệu được ghi bằng schema mới.
-- **Full:** đáp ứng cả hai chiều.
-- **Transitive:** so sánh với nhiều version trước đó, không chỉ version liền kề.
+- **Backward:** the new schema can read data written with the previous schema under registry rules.
+- **Forward:** older consumers/schemas can read data written with the new schema.
+- **Full:** satisfies both directions.
+- **Transitive:** checks compatibility across multiple prior versions, not just the immediately preceding one.
 
-Đối với Avro, default của field mới và quy tắc reader/writer schema resolution ảnh hưởng trực tiếp đến tương thích. Với Protocol Buffers, không tái sử dụng field number đã xóa; hãy reserve field number và tên nếu phù hợp. Với JSON Schema, cách xử lý property lạ, required, nullable và enum của từng consumer cần được kiểm thử. Đừng áp dụng một quy tắc compatibility của Avro hoặc Protobuf cho REST JSON mà không kiểm tra semantics của runtime.
+In Avro, defaults for new fields and reader/writer schema resolution directly govern compatibility. In Protocol Buffers, never reuse deleted field numbers; reserve removed field numbers and names when appropriate. In JSON Schema, test how each consumer handles unknown properties, required fields, nullability, and enums. Never apply Avro or Protobuf compatibility assumptions to REST JSON without verifying runtime semantics.
 
-### 6.3. Giữ consumer idempotent và chịu được dữ liệu cũ
+### 6.3. Keep consumers idempotent and tolerant of old data
 
-Consumer cần xử lý event trùng, event đến trễ và version cũ. Có thể đặt adapter chuyển các schema version cũ về một mô hình nội bộ ổn định:
+Consumers must handle duplicate events, delayed events, and older versions. Adapters can normalize older schema versions into a stable internal model:
 
 ```text
 function normalizeOrderCreated(event):
@@ -323,38 +323,38 @@ function normalizeOrderCreated(event):
             stopProcessing()
 ```
 
-Không âm thầm bỏ message không hiểu nếu việc đó làm mất giao dịch. Đưa message không hỗ trợ vào dead-letter/quarantine có kiểm soát, ghi nhận event ID và cảnh báo. Không thực hiện side effect trước khi xác định schema và xác thực dữ liệu.
+Do not silently drop unrecognized messages if doing so loses transactions. Route unsupported messages to a controlled dead-letter/quarantine queue, record the event ID, and raise an alert. Never perform side effects before identifying the schema and validating the payload.
 
-## 7. Bảo mật khi duy trì nhiều version song song
+## 7. Security when maintaining multiple parallel versions
 
-Hỗ trợ version cũ không có nghĩa duy trì lỗ hổng hoặc quyền cũ. Mỗi version phải đi qua cùng tiêu chuẩn bảo mật hiện hành:
+Supporting older versions does not mean keeping vulnerabilities or legacy permissions alive. Every version must enforce current security standards:
 
-- Xác thực token, issuer, audience, thời hạn và scope trên mọi version.
-- Kiểm tra quyền chức năng, tenant, ownership và thuộc tính tại service sở hữu dữ liệu.
-- Duy trì validation và giới hạn payload; không nới lỏng validation chỉ để client cũ tiếp tục gửi dữ liệu không hợp lệ.
-- Áp dụng rate limit, quota, timeout và giới hạn pagination cho cả route cũ.
-- Không trả thêm trường nhạy cảm trong response tương thích nếu client cũ không cần hoặc không có quyền xem.
-- Không để route v1 bỏ qua policy vì gateway chỉ bảo vệ v2.
-- Ghi audit version được gọi, principal, endpoint và kết quả authorization.
-- Có thể thu hẹp hoặc ngừng một version nếu có rủi ro bảo mật nghiêm trọng, theo quy trình ứng phó và thông báo phù hợp.
+- Verify tokens, issuer, audience, expiration, and scopes on every version.
+- Check function, tenant, ownership, and property permissions in the owning service.
+- Maintain validation and payload limits; never weaken validation just so older clients can keep sending invalid data.
+- Apply rate limits, quotas, timeouts, and pagination limits on legacy routes too.
+- Do not expose additional sensitive fields in compatibility responses if old clients do not need or lack permission to view them.
+- Never allow a v1 route to bypass policies because the gateway only protects v2.
+- Audit the version invoked, principal, endpoint, and authorization result.
+- Restrict or shut down a version if a critical security risk arises, following incident response and notification procedures.
 
-Nếu schema v1 có một field nhạy cảm đã được trả quá rộng, không nên giữ nguyên hành vi chỉ vì tương thích. Có thể cần sửa bảo mật có kiểm soát, thông báo breaking change khẩn cấp và cung cấp lộ trình di chuyển. Bảo vệ dữ liệu và quyền truy cập là điều kiện bắt buộc của mọi version.
+If a v1 schema previously exposed a sensitive field too broadly, do not preserve that behavior purely for compatibility. Controlled security remediation, urgent breaking-change notice, and a migration path may be required. Data protection and access control are mandatory across all versions.
 
-## 8. Contract testing và kiểm soát thay đổi trong CI/CD
+## 8. Contract testing and change control in CI/CD
 
-Không nên chỉ review diff OpenAPI bằng mắt. Một pipeline tốt có thể kiểm tra nhiều lớp:
+Do not review OpenAPI diffs by eye alone. A solid pipeline checks multiple layers:
 
-1. **Lint contract:** kiểm tra naming, mô tả, security scheme, response, pagination và quy ước error.
-2. **Schema validation:** xác minh ví dụ request/response hợp lệ với schema đã công bố.
-3. **Compatibility diff:** so sánh schema mới với version được hỗ trợ để phát hiện xóa field, thay kiểu, đổi required, enum hoặc response code.
-4. **Consumer-driven contract test:** chạy contract do consumer quan trọng công bố để bảo đảm producer mới vẫn đáp ứng.
-5. **Provider integration test:** kiểm tra server thực tế trả đúng schema, status code, header và semantics.
-6. **Security test:** kiểm tra authorization, mass assignment, field filtering, tenant isolation và validation trên từng version.
-7. **Deployment gate:** không phát hành thay đổi phá vỡ khi chưa có version mới hoặc kế hoạch migration được phê duyệt.
+1. **Lint contract:** verify naming, descriptions, security schemes, responses, pagination, and error conventions.
+2. **Schema validation:** verify example requests/responses against published schemas.
+3. **Compatibility diff:** compare new schemas against supported versions to flag removed fields, type changes, requiredness changes, enum shifts, or response code changes.
+4. **Consumer-driven contract tests:** run contracts published by key consumers to verify the new producer still satisfies them.
+5. **Provider integration tests:** verify the real server returns accurate schemas, status codes, headers, and semantics.
+6. **Security tests:** check authorization, mass assignment, field filtering, tenant isolation, and validation on every version.
+7. **Deployment gate:** block breaking changes without an approved new version or migration plan.
 
-### 8.1. Ví dụ kiểm tra tương thích
+### 8.1. Compatibility check example
 
-Giả sử schema trước:
+Suppose the prior schema is:
 
 ```yaml
 OrderResponse:
@@ -368,7 +368,7 @@ OrderResponse:
       enum: [PENDING, PAID, CANCELLED]
 ```
 
-Schema mới thêm trường tùy chọn:
+The new schema adds an optional field:
 
 ```yaml
 OrderResponse:
@@ -384,35 +384,35 @@ OrderResponse:
       type: string
 ```
 
-Thay đổi này có thể tương thích với consumer tolerant, nhưng cần test enum mới và decoder strict. Nếu đổi `id` thành integer, xóa `status` hoặc thêm `displayAmount` vào `required`, đó là dấu hiệu breaking change với nhiều consumer hiện tại.
+This change may be compatible with tolerant consumers, though new enum values and strict decoders still need testing. Changing `id` to integer, removing `status`, or adding `displayAmount` to `required` would signal a breaking change for many existing consumers.
 
-### 8.2. Kiểm thử consumer cũ và mới
+### 8.2. Testing old and new consumers
 
-Với mỗi thay đổi, nên có ma trận tối thiểu:
+For each change, test at least this matrix:
 
-| Producer | Consumer | Điều cần xác minh |
+| Producer | Consumer | What to verify |
 |---|---|---|
-| Server mới | Client cũ | Client cũ parse response, không gửi request bị server mới từ chối và không kích hoạt hành vi sai |
-| Server mới | Client mới | Contract mới hoạt động đúng và quyền vẫn được kiểm tra |
-| Server cũ | Client mới | Client mới có fallback hoặc không sử dụng field/operation chưa được server cũ hỗ trợ |
-| Consumer mới | Message cũ trong queue | Consumer đọc được message cũ hoặc xử lý quarantine theo chính sách |
-| Consumer cũ | Message mới | Consumer xử lý unknown field/value an toàn hoặc producer chưa phát message mới cho nhóm đó |
+| New server | Old client | Old client parses responses, does not send requests rejected by new server, and triggers no incorrect behavior |
+| New server | New client | New contract works properly and permissions are still enforced |
+| Old server | New client | New client falls back safely or avoids fields/operations unsupported by old server |
+| New consumer | Old message in queue | Consumer reads old messages or quarantines per policy |
+| Old consumer | New message | Consumer handles unknown fields/values safely or producer holds back new messages for that group |
 
-Không phải mọi tổ hợp đều phải được hỗ trợ vô thời hạn. Ma trận cần phản ánh những tổ hợp có thể tồn tại thực tế trong thời gian rollout và rollback.
+Not every combination must be supported indefinitely. The matrix should reflect combinations that can realistically coexist during rollout and rollback windows.
 
-## 9. Deprecation và retirement có thể quan sát được
+## 9. Observable deprecation and retirement
 
-Một version chỉ nên ngừng hỗ trợ khi có bằng chứng consumer đã chuyển hoặc đã có quyết định rõ ràng về việc chấp nhận ngắt kết nối. Quy trình nên bao gồm:
+A version should be retired only when evidence shows consumers have migrated or an explicit decision has been made to disconnect remaining callers. The process should include:
 
-- Công bố version hoặc field bị deprecate, lý do và lựa chọn thay thế.
-- Công bố ngày ngừng nhận request hoặc ngày ngừng phát hành dữ liệu cũ.
-- Gửi thông báo tới owner của consumer đã đăng ký; cung cấp migration guide và ví dụ code.
-- Theo dõi request theo version, client ID, API key hoặc consumer identity; không chỉ dựa vào user-agent vì có thể thiếu hoặc giả mạo.
-- Cảnh báo consumer còn hoạt động gần ngày sunset và hỗ trợ kiểm thử trước khi tắt.
-- Kiểm tra log, queue, retry và dead-letter để phát hiện consumer nền chưa migrate.
-- Sau khi tắt, trả lỗi có hướng dẫn nếu phù hợp và xóa route/schema cũ theo quy trình quản lý dữ liệu.
+- Announcing the deprecated version or field, the rationale, and the replacement option.
+- Publishing the cutoff date for accepting requests or emitting old data formats.
+- Notifying registered consumer owners; providing migration guides and code examples.
+- Tracking requests by version, client ID, API key, or consumer identity; do not rely solely on `User-Agent`, which may be missing or spoofed.
+- Alerting active consumers ahead of the sunset date and supporting pre-cutoff testing.
+- Inspecting logs, queues, retries, and dead-letter queues to catch unmigrated background consumers.
+- Returning helpful guidance errors after shutdown where appropriate and removing old routes/schemas per data governance procedures.
 
-Ví dụ response header khi công bố thời điểm kết thúc hỗ trợ:
+Example response headers announcing end-of-support timing:
 
 ```http
 Deprecation: @1798588800
@@ -420,37 +420,37 @@ Sunset: Wed, 30 Dec 2026 00:00:00 GMT
 Link: <https://developer.example.com/migrations/orders-v2>; rel="deprecation"
 ```
 
-Giá trị ngày trong ví dụ chỉ minh họa cách biểu diễn header; khi phát hành cần chọn thời điểm thực tế, thống nhất múi giờ và kiểm tra định dạng theo tiêu chuẩn đang áp dụng. Không gửi header sunset rồi âm thầm tắt API sớm hơn thông báo.
+Date values in the example only illustrate header formatting; at release time, pick real timestamps, align timezones, and validate formatting against applicable standards. Never send sunset headers and then silently shut down an API earlier than announced.
 
-## 10. Ví dụ lộ trình nâng cấp endpoint
+## 10. Example endpoint upgrade roadmap
 
-Giả sử API cũ trả `fullName`, nhưng contract mới cần tách `givenName` và `familyName` để hỗ trợ tìm kiếm và cá nhân hóa. Không nên đổi kiểu hoặc xóa `fullName` ngay trong một lần deploy.
+Suppose an older API returns `fullName`, while a new contract needs separate `givenName` and `familyName` fields to support search and personalization. Do not change types or remove `fullName` in a single deployment.
 
-| Giai đoạn | Server/API | Consumer | Điều kiện chuyển bước |
+| Phase | Server/API | Consumer | Transition criteria |
 |---|---|---|---|
-| 0. Baseline | Ghi nhận contract v1 và usage hiện tại | Client cũ đang dùng `fullName` | Có inventory consumer và owner |
-| 1. Expand | Bổ sung hai field mới, giữ `fullName`; cùng kiểm soát quyền đọc | Client cũ không cần đổi | Response cũ vẫn hợp lệ; test schema pass |
-| 2. Migrate | Chấp nhận request theo quy tắc rõ ràng cho field mới/cũ | Client mới ưu tiên hai field mới | Consumer test và telemetry cho thấy migration thành công |
-| 3. Deprecate | Đánh dấu `fullName` deprecated, gửi sunset | Owner chuyển SDK/app/job | Không còn consumer quan trọng chỉ đọc field cũ hoặc đã có ngoại lệ được phê duyệt |
-| 4. Contract | Bỏ field cũ trong v2 hoặc sau sunset đã công bố | Consumer chọn v2 | Monitoring, rollback và support plan sẵn sàng |
+| 0. Baseline | Document v1 contract and current usage | Old clients use `fullName` | Consumer inventory and owners identified |
+| 1. Expand | Add both new fields, keep `fullName`; enforce same read permissions | Old clients need no changes | Old responses remain valid; schema tests pass |
+| 2. Migrate | Accept requests per clear precedence rules for new/old fields | New clients prefer the two new fields | Consumer tests and telemetry confirm migration success |
+| 3. Deprecate | Mark `fullName` deprecated, send sunset headers | Owners update SDKs/apps/jobs | No critical consumer reads only the old field or approved exceptions exist |
+| 4. Contract | Remove old field in v2 or after announced sunset | Consumers adopt v2 | Monitoring, rollback, and support plans ready |
 
-Trong toàn bộ quá trình, không dùng `givenName`/`familyName` để thay thế quyền truy cập. Nếu hai trường có dữ liệu cá nhân, quyền đọc và log vẫn cần tuân theo policy dữ liệu. Việc chuyển đổi schema không được làm lộ trường trước đây bị giới hạn.
+Throughout the process, never use `givenName`/`familyName` as substitutes for access control. If both fields contain personal data, read permissions and logging must still follow data policy. Schema migration must never expose previously restricted fields.
 
-## 11. Checklist version hóa an toàn
+## 11. Safe versioning checklist
 
-- [ ] Đã xác định producer, consumer, hướng dữ liệu và những version có thể chạy đồng thời.
-- [ ] Đã phân loại thay đổi theo cấu trúc, kiểu, required/nullability, enum và semantics.
-- [ ] Không tái sử dụng tên field cũ cho ý nghĩa mới hoặc đổi đơn vị ngầm.
-- [ ] Field mới có mô tả, kiểu, default/absence semantics và quy tắc quyền rõ ràng.
-- [ ] Đã kiểm tra strict decoder, `additionalProperties`, enum exhaustive và client SDK được sinh tự động.
-- [ ] Request schema không vô tình cho phép mass assignment; response schema không làm lộ trường nhạy cảm.
-- [ ] Đã chọn version strategy và định nghĩa thời gian hỗ trợ cho breaking change.
-- [ ] Đã có expand-contract, rollback và kế hoạch xử lý dữ liệu/message cũ.
-- [ ] Đã chạy schema compatibility, consumer contract, provider integration và security tests.
-- [ ] Đã đo usage theo client/consumer identity và có owner cho consumer quan trọng.
-- [ ] Có thông báo deprecation, migration guide, sunset và quy trình retirement.
-- [ ] Mọi version vẫn thực thi authentication, authorization, validation, quota và audit.
+- [ ] Identified producers, consumers, data flow directions, and versions that may run concurrently.
+- [ ] Classified changes by structure, type, requiredness/nullability, enum, and semantics.
+- [ ] Avoided reusing old field names for new meanings or silently changing units.
+- [ ] New fields have clear descriptions, types, default/absence semantics, and permission rules.
+- [ ] Checked strict decoders, `additionalProperties`, exhaustive enums, and generated client SDKs.
+- [ ] Verified request schemas do not permit mass assignment and response schemas do not leak sensitive fields.
+- [ ] Chosen a versioning strategy and defined support windows for breaking changes.
+- [ ] Prepared expand-contract, rollback, and legacy data/message handling plans.
+- [ ] Executed schema compatibility, consumer contract, provider integration, and security tests.
+- [ ] Measured usage by client/consumer identity and mapped owners for key consumers.
+- [ ] Published deprecation notices, migration guides, sunset dates, and retirement procedures.
+- [ ] Every version enforces authentication, authorization, validation, quotas, and auditing.
 
-## Kết luận
+## Conclusion
 
-Version hóa schema an toàn đòi hỏi hiểu rõ producer, consumer và hướng tương thích của từng luồng dữ liệu. Ưu tiên thay đổi additive có semantics ổn định, giữ field cũ trong giai đoạn migrate, dùng expand-contract và kiểm tra compatibility bằng contract test cùng telemetry. Khi thay đổi thực sự phá vỡ contract, phát hành version mới có lộ trình chuyển đổi và retirement rõ ràng. Mọi version phải duy trì validation, authorization, bảo vệ dữ liệu và giới hạn tài nguyên như nhau.
+Safe schema versioning requires understanding producers, consumers, and compatibility directions for every data flow. Favor additive changes with stable semantics, retain legacy fields during migration windows, apply expand-contract, and verify compatibility through contract tests and telemetry. When a change genuinely breaks the contract, release a new version with a clear migration and retirement roadmap. Every version must uphold consistent validation, authorization, data protection, and resource limits.

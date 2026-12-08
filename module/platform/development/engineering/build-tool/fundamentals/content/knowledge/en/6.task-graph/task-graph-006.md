@@ -1,46 +1,46 @@
-# Từ mục tiêu dòng lệnh đến tập tác vụ cần chạy
+# From Command-Line Targets to the Set of Tasks to Run
 
-Khi gọi một lệnh build, người phát triển thường chỉ nêu một mục tiêu như **build**, **test** hoặc **run**. Công cụ build phải chuyển yêu cầu đó thành một tập công việc cụ thể: xác định tác vụ được yêu cầu, tìm các tác vụ phụ thuộc, áp dụng những ràng buộc về thứ tự, rồi thực thi các tác vụ đủ điều kiện chạy.
+When invoking a build command, developers typically only specify a single target such as **build**, **test**, or **run**. The build tool must translate that request into a concrete set of work: identifying the requested task, finding dependent tasks, applying ordering constraints, and executing the tasks eligible to run.
 
-Vì vậy, một lệnh như **gradlew build** không đơn giản có nghĩa là chạy một tác vụ duy nhất tên build. Trong dự án Gradle, tác vụ build thường là tác vụ tổng hợp phụ thuộc vào nhiều tác vụ khác. Gradle xây dựng đồ thị tác vụ từ mục tiêu dòng lệnh và các quan hệ được khai báo trong cấu hình dự án. Hiểu quá trình này giúp đọc log, dự đoán những gì sẽ chạy và tìm nguyên nhân khi một tác vụ xuất hiện hoặc bị bỏ qua ngoài dự kiến.
+Therefore, a command like **gradlew build** does not simply mean running a single task named `build`. In a Gradle project, the `build` task is usually an aggregate task that depends on many other tasks. Gradle constructs a task graph from the command-line target and the relationships declared in the project configuration. Understanding this process helps read logs, predict what will run, and find causes when a task appears or is skipped unexpectedly.
 
-## 1. Mục tiêu dòng lệnh là điểm bắt đầu
+## 1. The Command-Line Target Is the Starting Point
 
-Khi chạy Gradle Wrapper, đối số sau tên wrapper thường chỉ định tác vụ hoặc nhóm tác vụ mà người dùng muốn thực hiện.
+When running the Gradle Wrapper, arguments after the wrapper name usually specify the task or group of tasks the user wants to execute.
 
-Ví dụ:
+Examples:
 
     ./gradlew build
     ./gradlew test
     ./gradlew clean build
 
-Trên Windows:
+On Windows:
 
     gradlew.bat build
     gradlew.bat test
     gradlew.bat clean build
 
-Trong các lệnh trên:
+In the commands above:
 
-- **build** yêu cầu Gradle thực hiện tác vụ build của dự án.
-- **test** yêu cầu thực hiện tác vụ kiểm thử tương ứng.
-- **clean build** yêu cầu cả clean và build. Gradle sẽ xem xét quan hệ phụ thuộc và thứ tự cần thiết giữa những tác vụ này.
+- **build** asks Gradle to execute the project's `build` task.
+- **test** asks to execute the corresponding testing task.
+- **clean build** requests both `clean` and `build`. Gradle examines dependencies and required ordering between these tasks.
 
-Tên tác vụ trên dòng lệnh là điểm bắt đầu để chọn công việc. Nó chưa mô tả toàn bộ những gì sẽ chạy. Một tác vụ có thể phụ thuộc vào nhiều tác vụ khác, và các tác vụ phụ thuộc lại có thể có những phụ thuộc riêng.
+The task name on the command line is the starting point for selecting work. It does not yet describe everything that will run. One task can depend on many other tasks, and dependent tasks can have their own dependencies.
 
-Nếu không chỉ định tác vụ, Gradle có thể chạy tác vụ mặc định do dự án cấu hình bằng **defaultTasks**. Nếu dự án không cấu hình tác vụ mặc định, việc gọi wrapper mà không có task selector không đồng nghĩa với việc tự động chạy build. Có thể xem danh sách tác vụ bằng:
+If no task is specified, Gradle may run default tasks configured by the project using **defaultTasks**. If the project does not configure default tasks, invoking the wrapper without a task selector does not automatically mean running `build`. You can view the list of tasks with:
 
     ./gradlew tasks
 
-Lệnh này giúp khám phá những tác vụ được công bố trong dự án. Muốn xem chi tiết một tác vụ:
+This command helps discover tasks exposed in the project. To view details of a task:
 
     ./gradlew help --task build
 
-## 2. Tác vụ được yêu cầu có thể là tác vụ tổng hợp
+## 2. The Requested Task Can Be an Aggregate Task
 
-Trong Gradle, một tác vụ có thể phụ thuộc vào các tác vụ khác. Tác vụ tổng hợp thường gom nhiều bước thành một mục tiêu dễ gọi.
+In Gradle, a task can depend on other tasks. An aggregate task usually groups multiple steps into an easy-to-invoke target.
 
-Ví dụ giản lược:
+Simplified example:
 
     tasks.register('preparePackage') {
         dependsOn 'compileJava', 'processResources'
@@ -50,9 +50,9 @@ Ví dụ giản lược:
         dependsOn 'preparePackage', 'jar'
     }
 
-Khi yêu cầu **assembleApp**, Gradle cần đưa các tác vụ phụ thuộc vào đồ thị. Nếu **preparePackage** phụ thuộc vào **compileJava** và **processResources**, những tác vụ đó cũng được đưa vào tập công việc cần thực hiện.
+When **assembleApp** is requested, Gradle must bring its dependent tasks into the graph. If **preparePackage** depends on **compileJava** and **processResources**, those tasks are also brought into the set of work to perform.
 
-Quan hệ phụ thuộc có thể được hình dung như sau:
+The dependency relationship can be visualized as follows:
 
     assembleApp
        |----> preparePackage
@@ -61,25 +61,25 @@ Quan hệ phụ thuộc có thể được hình dung như sau:
        |
        +----> jar
 
-Sơ đồ cho thấy một mục tiêu dòng lệnh có thể mở rộng thành nhiều tác vụ. Trong dự án thực tế, các plugin Java, Application, War hoặc các plugin khác thường tạo sẵn nhiều tác vụ và quan hệ phụ thuộc. Người phát triển không cần tự khai báo toàn bộ đồ thị tiêu chuẩn đó.
+The diagram shows how one command-line target can expand into multiple tasks. In real projects, Java, Application, War, or other plugins automatically create many standard tasks and dependencies. Developers do not have to manually declare that entire standard graph themselves.
 
-## 3. Gradle hình thành đồ thị tác vụ
+## 3. Gradle Forms the Task Graph
 
-Có thể chia quá trình xử lý một lệnh Gradle thành ba giai đoạn lớn:
+Processing a Gradle command can be divided into three major phases:
 
-1. **Initialization:** Gradle xác định build nào tham gia, đọc cấu trúc dự án và các tệp settings cần thiết.
-2. **Configuration:** Gradle đánh giá các build script, tạo và cấu hình các project/task, đồng thời ghi nhận các quan hệ phụ thuộc và điều kiện liên quan.
-3. **Execution:** Gradle thực hiện các tác vụ trong đồ thị đã chọn theo các quan hệ phụ thuộc và thứ tự hợp lệ.
+1. **Initialization:** Gradle determines which builds participate, reads the project structure, and reads the necessary settings files.
+2. **Configuration:** Gradle evaluates build scripts, creates and configures projects/tasks, and records dependencies and related conditions.
+3. **Execution:** Gradle executes tasks in the selected graph according to valid dependencies and ordering constraints.
 
-Ví dụ, khi chạy **./gradlew build**, Gradle cần biết project nào có trong build, tác vụ build nằm ở đâu, task đó phụ thuộc vào những tác vụ nào và những task đó có phụ thuộc tiếp hay không. Sau khi cấu hình, Gradle xác định tập tác vụ cần thực hiện và thứ tự thực thi phù hợp.
+For example, when running **./gradlew build**, Gradle needs to know which projects exist in the build, where the `build` task is located, which tasks it depends on, and whether those tasks have further dependencies. After configuration, Gradle determines the set of tasks to execute and the appropriate execution order.
 
-Điểm quan trọng là Gradle không chạy mọi task chỉ vì chúng được khai báo trong build script. Một task có thể tồn tại trong dự án nhưng không được đưa vào đồ thị của lệnh hiện tại. Task chỉ tham gia khi được yêu cầu trực tiếp, được kéo vào qua quan hệ phụ thuộc, được thêm như finalizer phù hợp hoặc được chọn bởi cơ chế khác của build.
+The key point is that Gradle does not run every task just because it is declared in the build script. A task can exist in the project without being placed into the graph of the current command. A task only participates when it is directly requested, pulled in via a dependency relationship, added as an appropriate finalizer, or selected by another build mechanism.
 
-## 4. Đồ thị phụ thuộc quyết định những tác vụ nào được chọn
+## 4. The Dependency Graph Determines Which Tasks Are Selected
 
-Đồ thị tác vụ (task graph) biểu diễn các tác vụ và quan hệ giữa chúng. Với quan hệ **dependsOn**, tác vụ được yêu cầu kéo các tác vụ phụ thuộc vào đồ thị.
+The task graph represents tasks and the relationships between them. With a **dependsOn** relationship, the requested task pulls its dependent tasks into the graph.
 
-Ví dụ:
+Example:
 
     tasks.register('compileDomain') {
         dependsOn 'compileJava'
@@ -89,13 +89,13 @@ Ví dụ:
         dependsOn 'test', 'checkstyleMain'
     }
 
-Nếu chạy:
+If you run:
 
     ./gradlew verifyApp
 
-Gradle cần thực hiện **verifyApp**, **test** và **checkstyleMain**, cùng với những phụ thuộc của các tác vụ đó. Nếu **test** phụ thuộc vào **testClasses**, và **testClasses** phụ thuộc vào **compileTestJava**, các tác vụ này cũng được đưa vào đồ thị.
+Gradle needs to execute **verifyApp**, **test**, and **checkstyleMain**, along with their dependencies. If **test** depends on **testClasses**, and **testClasses** depends on **compileTestJava**, those tasks are also placed in the graph.
 
-Một sơ đồ ví dụ:
+An example diagram:
 
     verifyApp
        |----> test
@@ -105,29 +105,29 @@ Một sơ đồ ví dụ:
        |
        +----> checkstyleMain
 
-Đồ thị không nhất thiết là một cây. Hai tác vụ có thể cùng phụ thuộc vào một tác vụ khác. Ví dụ, cả **test** và **jar** đều có thể cần **classes**. Trong trường hợp đó, tác vụ chung chỉ cần được thực hiện một lần trong một lần gọi build, sau khi những điều kiện phụ thuộc của nó được đáp ứng.
+The graph does not have to be a tree. Two tasks can depend on the same task. For example, both **test** and **jar** may need **classes**. In that case, the shared task only needs to execute once within a single build invocation, after its dependency conditions are met.
 
-## 5. Yêu cầu nhiều tác vụ trên dòng lệnh
+## 5. Requesting Multiple Tasks on the Command Line
 
-Người dùng có thể yêu cầu nhiều task selector trong cùng một lệnh:
+Users can request multiple task selectors in the same command:
 
     ./gradlew clean test
 
-Hoặc:
+Or:
 
     ./gradlew test jar
 
-Gradle kết hợp các yêu cầu vào một đồ thị chung. Nếu hai mục tiêu cùng cần một tác vụ phụ thuộc, tác vụ đó không bị chạy lặp lại chỉ vì được tham chiếu từ hai nhánh.
+Gradle merges the requests into a single shared graph. If two targets both need a dependent task, that task is not run repeatedly just because it is referenced from two branches.
 
-Thứ tự các tên task trên dòng lệnh không phải lúc nào cũng là cách mô tả đầy đủ thứ tự thực thi. Các quan hệ phụ thuộc và ràng buộc thứ tự trong đồ thị mới quyết định thứ tự hợp lệ. Nếu cần bảo đảm một tác vụ chạy trước tác vụ khác, hãy khai báo quan hệ phù hợp thay vì dựa vào thứ tự gõ tên trên dòng lệnh.
+The order of task names on the command line is not always a complete description of execution order. Dependencies and ordering constraints in the graph determine valid execution order. If you need to guarantee that one task runs before another, declare the appropriate relationship instead of relying on the order typed on the command line.
 
-Ví dụ, nếu **clean** và **build** được yêu cầu cùng lúc, dự án nên có quan hệ rõ ràng để đầu ra được dọn trước khi build tạo lại chúng. Với những tác vụ được gọi độc lập, không nên dựa vào giả định rằng Gradle sẽ luôn chạy chúng theo đúng thứ tự xuất hiện trong lệnh.
+For example, if **clean** and **build** are requested together, the project should have clear relationships so outputs are cleaned before `build` recreates them. For independently invoked tasks, do not assume Gradle will always run them in the exact order they appear in the command.
 
-## 6. Task path trong dự án nhiều module
+## 6. Task Paths in Multi-Module Projects
 
-Một build Gradle có thể gồm nhiều project con. Khi đó, cùng một tên task có thể tồn tại trong nhiều project. Task path giúp xác định chính xác project và task.
+A Gradle build can consist of multiple subprojects. In that case, the same task name can exist in multiple projects. Task paths identify the exact project and task.
 
-Ví dụ cấu trúc:
+Example structure:
 
     product-app/
       settings.gradle
@@ -137,7 +137,7 @@ Ví dụ cấu trúc:
       domain/
         build.gradle
 
-Một số task path có thể là:
+Some task paths might be:
 
     :
     :app:build
@@ -145,53 +145,53 @@ Một số task path có thể là:
     :domain:build
     :domain:test
 
-Dấu hai chấm đầu tiên biểu thị root project. **:app:test** yêu cầu task test của project app; **:domain:build** yêu cầu task build của project domain.
+The leading colon represents the root project. **:app:test** requests the `test` task of project `app`; **:domain:build** requests the `build` task of project `domain`.
 
-Có thể chạy một task ở module cụ thể:
+You can run a task in a specific module:
 
     ./gradlew :app:test
 
-Hoặc yêu cầu nhiều module:
+Or request multiple modules:
 
     ./gradlew :app:build :domain:test
 
-Khi một task ở module phụ thuộc vào task của module khác, quan hệ project dependency có thể khiến các task cần thiết ở module kia cũng được đưa vào đồ thị. Ví dụ, nếu app phụ thuộc vào domain, quá trình biên dịch app cần có đầu ra phù hợp từ domain.
+When a task in one module depends on a task in another module, the project dependency relationship can cause required tasks in the other module to also be brought into the graph. For example, if `app` depends on `domain`, compiling `app` requires the appropriate outputs from `domain`.
 
-Nếu chỉ gõ tên task không có task path trong build nhiều module, Gradle có thể chọn những task khớp với tên đó theo quy tắc task selector. Để tránh mơ hồ, hãy dùng task path đầy đủ khi cần nhắm chính xác một project.
+If you type only a task name without a task path in a multi-module build, Gradle may select tasks matching that name according to task selector rules. To avoid ambiguity, use the full task path when targeting a specific project precisely.
 
-## 7. Phân biệt dependsOn với các ràng buộc thứ tự
+## 7. Distinguishing `dependsOn` from Ordering Constraints
 
-Không phải mọi quan hệ giữa task đều làm task kia được chọn để chạy. Gradle có một số cơ chế khác nhau, mỗi cơ chế có ý nghĩa riêng.
+Not every relationship between tasks causes the other task to be selected to run. Gradle has several different mechanisms, each with its own meaning.
 
 ### dependsOn
 
-**dependsOn** biểu thị một tác vụ cần tác vụ khác làm công việc phụ thuộc. Tác vụ phụ thuộc được đưa vào đồ thị khi tác vụ chính được yêu cầu.
+**dependsOn** expresses that one task needs another task as dependent work. The dependent task is placed in the graph when the main task is requested.
 
     tasks.register('verifyRelease') {
         dependsOn 'test'
     }
 
-Chạy **verifyRelease** sẽ kéo **test** vào tập tác vụ cần chạy.
+Running **verifyRelease** pulls **test** into the set of tasks to run.
 
 ### mustRunAfter
 
-**mustRunAfter** quy định thứ tự nếu cả hai tác vụ đã được đưa vào đồ thị. Nó không tự chọn tác vụ được nhắc tới để chạy.
+**mustRunAfter** specifies an order if both tasks have already been placed in the graph. It does not automatically select the mentioned task to run.
 
     tasks.named('publish') {
         mustRunAfter 'test'
     }
 
-Nếu chỉ chạy **publish**, task **test** không tự động được thêm chỉ vì có **mustRunAfter**. Nếu cả **test** và **publish** đều được chọn, Gradle sẽ cố gắng đặt test trước publish theo ràng buộc này.
+If you only run **publish**, the **test** task is not automatically added just because of **mustRunAfter**. If both **test** and **publish** are selected, Gradle will try to place `test` before `publish` according to this constraint.
 
 ### shouldRunAfter
 
-**shouldRunAfter** là ràng buộc thứ tự mềm. Gradle cố gắng tuân theo khi có thể, nhưng có thể bỏ qua nếu ràng buộc xung đột với các yêu cầu khác hoặc làm đồ thị không thể sắp xếp hợp lệ.
+**shouldRunAfter** is a soft ordering constraint. Gradle tries to follow it when possible, but may ignore it if the constraint conflicts with other requirements or makes the graph impossible to order validly.
 
-Nó cũng không tự thêm task được nhắc tới vào đồ thị.
+It also does not automatically add the mentioned task to the graph.
 
 ### finalizedBy
 
-**finalizedBy** đăng ký một tác vụ finalizer cần chạy sau tác vụ được hoàn tất. Finalizer có thể được đưa vào đồ thị khi tác vụ được finalize được chọn.
+**finalizedBy** registers a finalizer task that needs to run after the finalized task. The finalizer can be brought into the graph when the finalized task is selected.
 
     tasks.register('integrationTest') {
         finalizedBy 'collectTestReport'
@@ -203,24 +203,24 @@ Nó cũng không tự thêm task được nhắc tới vào đồ thị.
         }
     }
 
-Khi **integrationTest** được chọn, **collectTestReport** được thêm làm tác vụ hoàn tất. Cơ chế finalizer hữu ích cho việc thu thập báo cáo hoặc dọn tài nguyên sau một tác vụ. Cần thiết kế cẩn thận để finalizer không xóa dữ liệu mà tác vụ khác còn cần.
+When **integrationTest** is selected, **collectTestReport** is added as a completion task. Finalizers are useful for collecting reports or cleaning up resources after a task. Design carefully so the finalizer does not delete data that another task still needs.
 
-| Cơ chế | Có tự thêm task liên quan vào đồ thị? | Ý nghĩa chính |
+| Mechanism | Automatically adds related task to graph? | Main meaning |
 | --- | --- | --- |
-| **dependsOn** | Có | Chọn công việc phụ thuộc |
-| **mustRunAfter** | Không | Bắt buộc thứ tự khi cả hai đã được chọn |
-| **shouldRunAfter** | Không | Gợi ý thứ tự khi có thể |
-| **finalizedBy** | Có, như tác vụ hoàn tất | Chạy tác vụ finalizer sau task được finalize |
+| **dependsOn** | Yes | Selects dependent work |
+| **mustRunAfter** | No | Enforces ordering when both are selected |
+| **shouldRunAfter** | No | Suggests ordering when possible |
+| **finalizedBy** | Yes, as a completion task | Runs finalizer task after finalized task |
 
-Đây là khác biệt quan trọng khi phân tích vì sao một task xuất hiện hoặc không xuất hiện trong đồ thị.
+This is an important distinction when analyzing why a task appears or does not appear in the graph.
 
-## 8. Điều kiện chạy và loại trừ task
+## 8. Execution Conditions and Task Exclusion
 
-Sau khi tập tác vụ đã được xác định, vẫn có những lý do khiến một task không thực hiện phần công việc của nó.
+After the set of tasks has been determined, there are still reasons a task may not perform its work.
 
-### Điều kiện onlyIf
+### The onlyIf condition
 
-Task có thể khai báo điều kiện để chỉ chạy khi điều kiện đúng:
+A task can declare a condition to run only when the condition evaluates to true:
 
     tasks.register('publishSnapshot') {
         onlyIf {
@@ -231,78 +231,78 @@ Task có thể khai báo điều kiện để chỉ chạy khi điều kiện đ
         }
     }
 
-Nếu điều kiện **onlyIf** trả về false, task được bỏ qua khi thực thi. Task đã được chọn vào đồ thị nhưng không thực hiện hành động chính. Đây là khác biệt với việc task không được chọn ngay từ đầu.
+If the **onlyIf** condition returns false, the task is skipped at execution time. The task was selected into the graph, yet it does not perform its main action. This differs from the task not being selected in the first place.
 
-### Loại trừ bằng -x
+### Excluding with -x
 
-Có thể loại trừ một task bằng tùy chọn **-x**:
+You can exclude a task using the **-x** option:
 
     ./gradlew build -x test
 
-Lệnh này yêu cầu build nhưng loại trừ task test theo selector. Cần thận trọng vì những tác vụ khác có thể giả định rằng kiểm thử đã được thực hiện. Loại trừ task có thể làm thay đổi ý nghĩa của mục tiêu build và làm giảm mức kiểm chứng của kết quả.
+This command requests `build` while excluding the `test` task by selector. Be cautious because other tasks might assume tests were executed. Excluding a task can change the meaning of the build target and reduce verification of the result.
 
-### Task bị vô hiệu hóa hoặc không có nguồn
+### Disabled tasks or no sources
 
-Một task có thể bị vô hiệu hóa bằng thuộc tính **enabled**. Một số task xử lý tập tệp rỗng cũng có thể hiển thị **NO-SOURCE** vì không có đầu vào nguồn phù hợp để xử lý.
+A task can be disabled via the **enabled** property. Some tasks processing empty file collections may also show **NO-SOURCE** because there are no matching source inputs to process.
 
-Những trạng thái này cần được phân biệt với việc task không tồn tại hoặc không được chọn vào đồ thị.
+These statuses must be distinguished from a task not existing or not being selected into the graph.
 
-## 9. Task graph không đồng nghĩa với mọi task sẽ thực thi
+## 9. Being in the Task Graph Does Not Mean Every Task Will Execute
 
-Có ba khái niệm cần tách biệt:
+There are three concepts to keep separate:
 
-1. **Task được chọn:** task được yêu cầu trực tiếp hoặc được đưa vào do phụ thuộc, finalizer hay cơ chế lựa chọn khác.
-2. **Task trong đồ thị:** task thuộc tập công việc Gradle đã lập kế hoạch cho lần gọi hiện tại.
-3. **Task thực sự thực thi hành động:** task có thể chạy hành động, được đánh dấu up-to-date, lấy đầu ra từ cache, bị bỏ qua bởi điều kiện hoặc không có nguồn để xử lý.
+1. **Selected task:** a task requested directly or included via dependencies, finalizers, or other selection mechanisms.
+2. **Task in the graph:** a task belonging to the set of work Gradle planned for the current invocation.
+3. **Task actually executing actions:** a task may run its actions, be marked up-to-date, take outputs from cache, be skipped by a condition, or have no sources to process.
 
-Ví dụ, **compileJava** có thể nằm trong đồ thị nhưng hiển thị **UP-TO-DATE** vì đầu vào và đầu ra không thay đổi. Nó đã được chọn và được kiểm tra, nhưng phần biên dịch không cần thực hiện lại.
+For example, **compileJava** can be in the graph yet show **UP-TO-DATE** because inputs and outputs did not change. It was selected and checked, yet compilation did not need to run again.
 
-Một task khác có thể hiển thị **FROM-CACHE** vì đầu ra phù hợp được khôi phục từ build cache. Task được xử lý trong đồ thị, nhưng công việc không cần chạy lại trên máy hiện tại.
+Another task might show **FROM-CACHE** because matching outputs were restored from the build cache. The task is processed in the graph, yet the work does not need to re-run on the current machine.
 
-Do đó, khi đọc log, đừng kết luận rằng task không thuộc đồ thị chỉ vì nó không in ra thông điệp trong **doLast**. Hãy phân biệt trạng thái task và phần hành động mà task thực hiện.
+Therefore, when reading logs, do not conclude a task is outside the graph just because it did not print a message inside **doLast**. Distinguish task status from the actions the task executes.
 
-## 10. Xem trước tập tác vụ bằng dry-run
+## 10. Previewing the Task Set with Dry-Run
 
-Gradle có tùy chọn **--dry-run** để hiển thị các task sẽ được thực hiện mà không chạy các hành động của task:
+Gradle has the **--dry-run** option to show which tasks would execute without running task actions:
 
     ./gradlew build --dry-run
 
-Trên Windows:
+On Windows:
 
     gradlew.bat build --dry-run
 
-Tùy chọn này hữu ích để quan sát những task được chọn và thứ tự thực thi dự kiến. Gradle vẫn cần khởi tạo và cấu hình build để xác định đồ thị, vì vậy build script và logic cấu hình vẫn có thể được đánh giá. Dry-run không phải môi trường sandbox để kiểm tra mọi tác động của quá trình cấu hình.
+This option is useful for observing selected tasks and planned execution order. Gradle still needs to initialize and configure the build to determine the graph, so build scripts and configuration logic may still be evaluated. Dry-run is not a sandbox environment for testing every side effect of configuration.
 
-Có thể kết hợp dry-run với task path:
+You can combine dry-run with a task path:
 
     ./gradlew :app:build --dry-run
 
-Khi cần tìm hiểu tại sao một task được chọn, hãy xem quan hệ **dependsOn**, finalizer và cấu hình plugin. Khi một task không được chọn, kiểm tra xem có task nào thực sự kéo nó vào đồ thị hay không.
+When you need to find out why a task was selected, inspect **dependsOn** relationships, finalizers, and plugin configurations. When a task is not selected, check whether any task actually pulls it into the graph.
 
-## 11. Đọc log và tìm nguyên nhân task xuất hiện
+## 11. Reading Logs and Finding Why a Task Appears
 
-Tùy chọn **--info** cung cấp thêm thông tin trong quá trình build:
+The **--info** option provides additional information during the build:
 
     ./gradlew build --info
 
-Tùy chọn **--console=plain** có thể giúp log dễ đọc hơn trong terminal hoặc khi lưu vào tệp:
+The **--console=plain** option can make logs easier to read in a terminal or when saving to a file:
 
     ./gradlew build --console=plain --info
 
-Khi đọc log, hãy xác định:
+When reading logs, identify:
 
-- Task selector nào được truyền từ dòng lệnh.
-- Task path nào được chọn trong từng project.
-- Task nào được kéo vào qua phụ thuộc.
-- Task nào có ràng buộc thứ tự hoặc finalizer.
-- Task nào thực thi, up-to-date, from-cache, skipped hoặc no-source.
-- Có lỗi nào làm quá trình thực thi dừng lại hay không.
+- Which task selectors were passed on the command line.
+- Which task paths were selected in each project.
+- Which tasks were pulled in via dependencies.
+- Which tasks have ordering constraints or finalizers.
+- Which tasks executed, were up-to-date, from-cache, skipped, or no-source.
+- Whether any error caused execution to stop.
 
-Nếu build có nhiều module, tên đầy đủ như **:app:compileJava** dễ nhận biết hơn tên **compileJava** đứng riêng. Task path giúp xác định chính xác project sở hữu task.
+If a build has multiple modules, a full name like **:app:compileJava** is easier to identify than **compileJava** on its own. Task paths pinpoint the exact project owning the task.
 
-## 12. Ví dụ tổng hợp: từ lệnh build đến đồ thị
+## 12. Combined Example: From Build Command to Graph
 
-Giả sử một dự án Java có các task:
+Suppose a Java project has the tasks:
 
     build
       |----> check
@@ -318,52 +318,52 @@ Giả sử một dự án Java có các task:
                                   |----> compileJava
                                   +----> processResources
 
-Khi chạy:
+When running:
 
     ./gradlew build
 
-Gradle bắt đầu từ task build, mở rộng quan hệ phụ thuộc, đưa các task cần thiết vào đồ thị, rồi sắp xếp chúng theo quan hệ hợp lệ. Nếu **compileJava** và **processResources** đã up-to-date, Gradle có thể bỏ qua hành động của chúng nhưng vẫn dùng đầu ra hiện có để thực hiện **jar**.
+Gradle starts from the `build` task, expands dependency relationships, brings required tasks into the graph, and orders them according to valid relationships. If **compileJava** and **processResources** are already up-to-date, Gradle can skip their actions while still using existing outputs to run **jar**.
 
-Nếu chạy:
+If running:
 
     ./gradlew :app:test
 
-Gradle chọn task test ở project app và các task cần thiết cho việc kiểm thử. Task build tổng thể và những nhánh không liên quan không nhất thiết được chọn.
+Gradle selects the `test` task in the `app` project and the tasks needed for testing. The overall `build` task and unrelated branches are not necessarily selected.
 
-Nếu chạy:
+If running:
 
     ./gradlew build -x test
 
-Gradle vẫn chọn build và các phụ thuộc còn lại theo cấu hình, nhưng loại trừ task test. Điều này có thể làm thay đổi tập công việc thực hiện so với build thông thường.
+Gradle still selects `build` and remaining dependencies per configuration, while excluding the `test` task. This can change the set of work executed compared to a normal build.
 
-Các ví dụ cho thấy tên mục tiêu dòng lệnh chỉ là điểm bắt đầu. Tập tác vụ thực tế phụ thuộc vào cấu trúc dự án, plugin, quan hệ phụ thuộc, selector, tùy chọn dòng lệnh và điều kiện cấu hình.
+These examples show that a command-line target name is only the starting point. The actual set of tasks depends on project structure, plugins, dependencies, selectors, command-line options, and configuration conditions.
 
-## 13. Cách thiết kế đồ thị tác vụ dễ hiểu
+## 13. How to Design an Understandable Task Graph
 
-Một đồ thị tốt thể hiện rõ công việc và quan hệ dữ liệu giữa các bước:
+A good graph clearly expresses work and data relationships between steps:
 
-- Dùng task có ý nghĩa rõ ràng, thể hiện một công việc cụ thể.
-- Dùng **dependsOn** khi một task thực sự cần đầu ra hoặc công việc từ task khác.
-- Dùng ràng buộc thứ tự cho yêu cầu về thứ tự mà không tạo phụ thuộc dữ liệu.
-- Dùng finalizer cho công việc cần thực hiện sau task chính, chẳng hạn thu thập báo cáo.
-- Tránh tạo phụ thuộc vòng giữa các task.
-- Để plugin tiêu chuẩn quản lý các task biên dịch, kiểm thử và đóng gói khi có thể.
-- Dùng task path rõ ràng khi làm việc với build nhiều module.
+- Use tasks with clear names representing a specific piece of work.
+- Use **dependsOn** when a task genuinely needs outputs or work from another task.
+- Use ordering constraints for order requirements without creating data dependencies.
+- Use finalizers for work that needs to run after a main task, such as collecting reports.
+- Avoid creating circular dependencies between tasks.
+- Let standard plugins manage compilation, testing, and packaging tasks when possible.
+- Use explicit task paths when working with multi-module builds.
 
-Phụ thuộc vòng khiến Gradle không thể sắp xếp đồ thị thành thứ tự thực thi hợp lệ và build sẽ báo lỗi. Nếu hai task phụ thuộc lẫn nhau, hãy xem lại ranh giới công việc: có thể cần tách một bước dùng chung thành task thứ ba hoặc thay đổi cách tạo đầu vào.
+Circular dependencies prevent Gradle from ordering the graph into a valid execution sequence, causing the build to fail with an error. If two tasks depend on each other, review task boundaries: you may need to extract a shared step into a third task or change how inputs are produced.
 
-Không nên thêm **dependsOn** chỉ để ép log có vẻ chạy theo một thứ tự mong muốn. Phụ thuộc nên phản ánh quan hệ công việc thật. Nếu chỉ cần sắp xếp hai task đã được chọn, hãy dùng cơ chế thứ tự phù hợp.
+Do not add **dependsOn** just to force logs to appear to run in a desired order. Dependencies should reflect real work relationships. If you only need to order two already-selected tasks, use an appropriate ordering mechanism.
 
-## 14. Quy trình thực hành khi phân tích một lệnh build
+## 14. Practical Workflow When Analyzing a Build Command
 
-Khi muốn biết một mục tiêu dòng lệnh sẽ làm những gì, có thể làm theo trình tự:
+When you want to know what a command-line target will do, follow this sequence:
 
-1. Đọc lệnh đầy đủ, bao gồm wrapper, task selector, task path và tùy chọn như **-x**, **--continue** hoặc **--dry-run**.
-2. Xác định project và task được yêu cầu. Với build nhiều module, kiểm tra task path.
-3. Xem mô tả task bằng **help --task** và danh sách task bằng **tasks** nếu chưa biết task selector.
-4. Tìm các quan hệ **dependsOn**, **finalizedBy**, **mustRunAfter** và **shouldRunAfter** có liên quan.
-5. Chạy dry-run để quan sát tập task và thứ tự dự kiến.
-6. Chạy với **--info** khi cần biết trạng thái thực thi hoặc lý do một task bị bỏ qua.
-7. Đối chiếu kết quả với đầu vào, đầu ra và cấu hình của task nếu tập công việc không như dự kiến.
+1. Read the full command, including wrapper, task selectors, task paths, and options like **-x**, **--continue**, or **--dry-run**.
+2. Identify the requested project and task. In multi-module builds, check task paths.
+3. View task descriptions with **help --task** and task lists with **tasks** if you do not yet know the task selectors.
+4. Look up relevant **dependsOn**, **finalizedBy**, **mustRunAfter**, and **shouldRunAfter** relationships.
+5. Run dry-run to observe the set of tasks and planned order.
+6. Run with **--info** when you need execution statuses or reasons a task was skipped.
+7. Cross-check results with task inputs, outputs, and configuration if the set of work is unexpected.
 
-Lệnh build không phải danh sách thao tác cố định được chạy giống nhau trong mọi hoàn cảnh. Nó là một yêu cầu được giải quyết dựa trên cấu hình và đồ thị của dự án tại thời điểm build. Khi hiểu cách selector mở rộng thành task graph, người phát triển có thể dự đoán chính xác hơn những phần công việc cần chạy và giải thích được vì sao một task được đưa vào, bị loại trừ hoặc không cần thực thi.
+A build command is not a fixed list of operations executed identically in all circumstances. It is a request resolved based on the project's configuration and graph at build time. When you understand how selectors expand into a task graph, you can predict more accurately which parts of the work need to run and explain why a task is included, excluded, or does not need to execute.

@@ -1,83 +1,83 @@
-# Độ bao phủ câu lệnh, nhánh và giới hạn diễn giải
+# Statement Coverage, Branch Coverage, and Interpretation Limits
 
-Trong chương **Bằng chứng kiểm thử** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta học cách đọc một trong những nhóm chỉ số xuất hiện thường xuyên trên báo cáo CI: **độ bao phủ mã nguồn** (*code coverage*). Đặc biệt, hai cách đo phổ biến là **độ bao phủ câu lệnh** (*statement coverage*) và **độ bao phủ nhánh** (*branch coverage*).
+In the **Test Evidence** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we learn how to read one of the metrics that frequently appears in CI reports: **code coverage**. In particular, two common metrics are **statement coverage** and **branch coverage**.
 
-Mục tiêu của module là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Một bộ kiểm thử tốt giúp người bảo trì có bằng chứng khi sửa chương trình. Nhưng một báo cáo “coverage 100%” dễ tạo cảm giác yên tâm quá mức nếu không hiểu chính xác số đó đo điều gì.
+The module's goal is to understand the properties that determine whether source code is **reliable, understandable, and easy to change**. A strong test suite gives maintainers evidence when modifying programs. However, a “100% coverage” report easily creates excessive reassurance if we do not understand precisely what that number measures.
 
-> **Coverage cho biết phần cấu trúc chương trình nào đã được thực thi trong những lần kiểm thử được đo. Nó không tự cho biết kết quả mong đợi đúng hay chưa, assertion có đủ mạnh hay không, hoặc còn lỗi nào nằm ngoài các tình huống đã chạy.**
+> **Coverage tells you which parts of the program structure were executed during the measured test runs. It does not tell you whether expected outcomes are right, whether assertions are strong enough, or whether bugs lurk outside the executed scenarios.**
 
-Bài này tập trung vào cách diễn giải *statement coverage*, *branch coverage* và những giới hạn của chúng trong công việc phát triển Java.
+This lesson focuses on interpreting *statement coverage*, *branch coverage*, and their limits in Java development.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích độ bao phủ câu lệnh và độ bao phủ nhánh đo điều gì.
-2. Phân biệt một dòng mã đã được chạy với một hành vi đã được xác minh.
-3. Tính mức bao phủ từ ví dụ nhỏ, nhận ra vì sao bao phủ câu lệnh 100% vẫn có thể thiếu nhánh.
-4. Giải thích vì sao bao phủ nhánh 100% vẫn có thể bỏ sót lỗi ở giá trị biên, tổ hợp điều kiện, trạng thái hoặc tích hợp.
-5. Đọc báo cáo coverage trong Java mà không nhầm độ bao phủ dòng lệnh với độ bao phủ câu lệnh hoặc nhánh.
-6. Chọn ca kiểm thử bổ sung dựa trên yêu cầu và rủi ro, thay vì chỉ cố tăng một tỷ lệ phần trăm.
-7. Kết hợp coverage với assertion có ý nghĩa, giá trị biên, kiểm thử đột biến và kiểm thử tích hợp.
-8. Diễn đạt trung thực phạm vi bằng chứng khi đưa kết quả kiểm thử vào code review hoặc quyết định phát hành.
+1. Explain what statement coverage and branch coverage measure.
+2. Distinguish a line of code having executed from a behavior having been verified.
+3. Calculate coverage from small examples and recognize why 100% statement coverage can still miss branches.
+4. Explain why 100% branch coverage can still miss bugs in boundary values, condition combinations, state, or integration.
+5. Read Java coverage reports without confusing line coverage with statement or branch coverage.
+6. Choose additional test cases based on requirements and risks, rather than trying merely to raise a percentage.
+7. Combine coverage with meaningful assertions, boundary values, mutation testing, and integration testing.
+8. Communicate evidence scope honestly when bringing test results into code reviews or release decisions.
 
-## 2. Coverage thực chất đo cái gì?
+## 2. What does coverage actually measure?
 
-Công cụ coverage ghi nhận những phần mã đã được thực thi trong các lượt chạy được theo dõi. Tùy loại chỉ số và công cụ, “phần mã” có thể là câu lệnh, dòng nguồn, lệnh bytecode, nhánh điều kiện, phương thức hoặc những đơn vị khác.
+Coverage tools record which parts of code were executed during tracked runs. Depending on the metric and tool, a “code part” may be a statement, source line, bytecode instruction, conditional branch, method, or another unit.
 
-Có thể hình dung:
+Picture it as:
 
 ~~~text
-Mã chương trình
+Program code
     |
-    +-- Đường chạy được chọn bởi đầu vào và trạng thái
+    +-- Execution paths chosen by inputs and state
     |          |
     |          v
-    |     Các câu lệnh / nhánh được thực thi
+    |     Executed statements / branches
     |          |
     |          v
-    |     Công cụ ghi nhận coverage
+    |     Tool records coverage
     |
-    +-- Các đường chạy chưa xảy ra
+    +-- Unexecuted paths
                |
                v
-         Phần còn thiếu bằng chứng thực thi
+         Areas lacking execution evidence
 ~~~
 
-Coverage phụ thuộc vào **tập test được chạy**, **phiên bản chương trình**, **cấu hình công cụ đo** và **phạm vi mã được đưa vào báo cáo**. Một lần chạy chỉ có unit test có thể cho kết quả khác khi gộp thêm integration test. Một phần mã bị loại trừ khỏi báo cáo cũng làm thay đổi mẫu số tính toán.
+Coverage depends on the **executed test subset**, **code version**, **measurement tool configuration**, and **scope of code included in the report**. A run with only unit tests can yield different numbers than one combining integration tests. Excluding code from the report also changes the denominator.
 
-Coverage là **thông tin về mức độ thực thi**, không phải phép chứng minh tổng quát về tính đúng đắn.
+Coverage is **information about execution extent**, not a general proof of correctness.
 
-### 2.1. Một mô hình định lượng đơn giản
+### 2.1. A simple quantitative model
 
-Với các đơn vị được tính trong phạm vi báo cáo:
+For the counted units within report scope:
 
 \[
-\text{Coverage} = \frac{\text{Số đơn vị đã được bao phủ}}{\text{Tổng số đơn vị cần tính}} \times 100\%
+\text{Coverage} = \frac{\text{Number of covered units}}{\text{Total number of units counted}} \times 100\%
 \]
 
-Chỉ số cụ thể phụ thuộc vào cách xác định “đơn vị”. Nếu tổng mẫu số có 10 câu lệnh thực thi được và test đã chạy qua 8 câu lệnh, *statement coverage* theo mô hình đó là 80%. Nếu có 6 kết quả nhánh cần xét và test đã thực thi 4, *branch coverage* theo mô hình đó là khoảng 66,7%.
+The exact figure depends on how a “unit” is defined. If the denominator has 10 executable statements and tests ran through 8, *statement coverage* under that model is 80%. If there are 6 branch outcomes to consider and tests executed 4, *branch coverage* under that model is about 66.7%.
 
-Đây là **ví dụ về phép tính**, không có nghĩa mọi công cụ đều đếm câu lệnh và nhánh theo cùng một cách.
+This is an **example calculation**, not a claim that all tools count statements and branches identically.
 
-## 3. Độ bao phủ câu lệnh (*statement coverage*)
+## 3. Statement coverage
 
-**Độ bao phủ câu lệnh** là tỷ lệ các câu lệnh thực thi được đã được chạy ít nhất một lần trong tập kiểm thử được đo.
+**Statement coverage** is the proportion of executable statements that ran at least once during the measured test suite.
 
-Với cách hiểu khái niệm:
+Conceptually:
 
 \[
 C_{\text{statement}} =
-\frac{\text{Số câu lệnh đã thực thi ít nhất một lần}}
-{\text{Tổng số câu lệnh thực thi được}}
+\frac{\text{Number of statements executed at least once}}
+{\text{Total number of executable statements}}
 \times 100\%
 \]
 
-Một câu lệnh chỉ cần được thực thi **một lần** để được tính là đã bao phủ. Số lần nó chạy và các giá trị mà nó xử lý không phản ánh trực tiếp vào công thức.
+A statement only needs to execute **once** to be counted as covered. How many times it ran and which values it processed are not directly reflected in the formula.
 
-### 3.1. Ví dụ Java: toàn bộ câu lệnh đều chạy nhưng vẫn thiếu nhánh
+### 3.1. Java example: all statements run yet a branch is missed
 
-Giả sử chính sách vận chuyển: đơn hàng từ 500.000 đơn vị tiền nhỏ nhất được miễn phí; đơn thấp hơn chịu phí 30.000.
+Suppose a shipping policy states: orders of 500,000 minor currency units or more ship free; smaller orders incur a 30,000 fee.
 
 ~~~java
 static int shippingFee(long subtotalCents) {
@@ -89,7 +89,7 @@ static int shippingFee(long subtotalCents) {
 }
 ~~~
 
-Bài test đầu tiên:
+First test:
 
 ~~~java
 @Test
@@ -98,15 +98,15 @@ void offersFreeShippingForLargeOrder() {
 }
 ~~~
 
-Với đầu vào `600_000`, các câu lệnh gán giá trị ban đầu, gán lại `fee = 0` và trả về đều chạy. Theo mô hình đếm câu lệnh ở trên, **100% câu lệnh của phương thức đã được thực thi**.
+With input `600_000`, the initial assignment, the reassignment `fee = 0`, and the return statement all execute. Under the statement-counting model above, **100% of statements in the method were executed**.
 
-Nhưng điều kiện `subtotalCents >= 500_000` mới chỉ được đánh giá theo nhánh **đúng**. Chưa có lần chạy nào chứng minh phương thức trả phí 30.000 cho đơn **dưới** ngưỡng.
+Yet the condition `subtotalCents >= 500_000` was only evaluated for its **true** branch. No execution proved the method returns 30,000 for orders **below** the threshold.
 
-Đây là giới hạn quan trọng: **một lần thực thi tất cả câu lệnh không đồng nghĩa đã kiểm tra tất cả hướng rẽ của luồng điều khiển**.
+This is a key limit: **executing all statements once does not mean testing every control-flow direction**.
 
-### 3.2. Chỉ chạy qua câu lệnh chưa đủ để xác minh kết quả
+### 3.2. Simply running through statements does not verify outcomes
 
-Nếu viết:
+If someone writes:
 
 ~~~java
 @Test
@@ -115,24 +115,24 @@ void exercisesShippingFee() {
 }
 ~~~
 
-Bài test vẫn thực thi các câu lệnh tương tự, nhưng **không có assertion** nào xác nhận phí phải là 0. Ví dụ, nếu triển khai sai và trả 15.000, bài test này vẫn có thể đỗ miễn là không ném ngoại lệ.
+The test executes the exact same statements, yet **has no assertion** confirming the fee must be 0. For instance, if the implementation had a bug returning 15,000, this test would still pass as long as no exception was thrown.
 
-Một bài test có giá trị phải gắn với **yêu cầu và kết quả mong đợi**, chứ không chỉ tạo hoạt động thực thi để tăng coverage.
+A valuable test must connect to **requirements and expected outcomes**, not merely generate execution activity to inflate coverage.
 
-## 4. Độ bao phủ nhánh (*branch coverage*)
+## 4. Branch coverage
 
-**Độ bao phủ nhánh** đo tỷ lệ những hướng rẽ của luồng điều khiển đã được thực thi. Với một điều kiện `if` đơn giản có thể nhận cả `true` và `false`, ta quan tâm hai kết quả đó.
+**Branch coverage** measures the proportion of control-flow decision outcomes executed. For a simple `if` condition that can evaluate to both `true` and `false`, we care about both outcomes.
 
-Theo mô hình đơn giản:
+Under a simple model:
 
 \[
 C_{\text{branch}} =
-\frac{\text{Số kết quả nhánh đã thực thi}}
-{\text{Tổng số kết quả nhánh được tính}}
+\frac{\text{Number of branch outcomes executed}}
+{\text{Total number of counted branch outcomes}}
 \times 100\%
 \]
 
-Ở ví dụ phí vận chuyển, có hai hướng:
+In the shipping fee example, there are two paths:
 
 ~~~text
            subtotal >= 500_000?
@@ -141,21 +141,21 @@ C_{\text{branch}} =
               |           |
             true         false
               |           |
-           fee = 0    giữ fee = 30_000
+           fee = 0    keep fee = 30_000
               |           |
               +-----+-----+
                     |
                return fee
 ~~~
 
-| Tập đầu vào kiểm thử | Nhánh điều kiện đã xảy ra | Bao phủ câu lệnh theo ví dụ | Bao phủ nhánh theo ví dụ |
+| Test input set | Condition outcomes occurred | Statement coverage per example | Branch coverage per example |
 | --- | --- | --- | --- |
-| Chỉ `600_000` | Chỉ `true` | 100% | 1/2 = 50% |
-| `600_000` và `400_000` | `true` và `false` | 100% | 2/2 = 100% |
+| Only `600_000` | Only `true` | 100% | 1/2 = 50% |
+| `600_000` and `400_000` | Both `true` and `false` | 100% | 2/2 = 100% |
 
-Đây là minh họa theo **mô hình điều kiện của mã nguồn**. Công cụ cụ thể có thể đo các lệnh rẽ nhánh ở cấp bytecode và báo thêm những chỉ số khác, nên số hiển thị có thể khác cách đếm thủ công.
+This illustrates a **source-code condition model**. Specific tools may measure branching instructions at the bytecode level and report additional metrics, so displayed numbers can differ from manual counts.
 
-### 4.1. Bổ sung một ca test nhánh còn thiếu
+### 4.1. Adding a test for the missing branch
 
 ~~~java
 @Test
@@ -164,20 +164,20 @@ void chargesShippingBelowThreshold() {
 }
 ~~~
 
-Test mới khiến nhánh `false` được thực thi và đồng thời xác minh một phần yêu cầu cho đơn hàng dưới ngưỡng. Đây là cách sử dụng coverage hợp lý: **tìm ra nhánh bị bỏ sót, kiểm tra lý do nghiệp vụ và thêm assertion có ý nghĩa**.
+The new test executes the `false` branch while verifying part of the requirement for sub-threshold orders. This is the sensible way to use coverage: **find missed branches, examine the business reason, and add meaningful assertions**.
 
-### 4.2. Tại sao bao phủ nhánh thường giàu thông tin hơn bao phủ câu lệnh?
+### 4.2. Why is branch coverage generally more informative than statement coverage?
 
-Một nhánh `else` có thể không chứa câu lệnh riêng, nhưng vẫn là một tình huống hành vi khác. Branch coverage giúp nhìn thấy tình huống chưa chạy ấy.
+An `else` path might contain no explicit statements of its own, yet still represent a distinct behavioral case. Branch coverage exposes that unexecuted case.
 
-Tuy nhiên, nó không nói rõ **giá trị nào trong mỗi nhóm đầu vào** đã được chọn, hoặc liệu các kết quả có được kiểm tra đúng không. Branch coverage bổ sung thông tin cho statement coverage; nó không thay thế phân tích yêu cầu.
+However, it does not tell you **which values within each input group** were selected, or whether results were verified properly. Branch coverage adds information beyond statement coverage; it does not replace requirement analysis.
 
-## 5. Bao phủ nhánh 100% vẫn có thể để lọt lỗi giá trị biên
+## 5. 100% branch coverage can still miss boundary value bugs
 
-Giả sử lập trình viên viết sai toán tử so sánh:
+Suppose a developer writes the wrong comparison operator:
 
 ~~~java
-// Sai yêu cầu: đúng ngưỡng 500_000 vẫn bị tính phí.
+// Violates requirement: exact threshold 500_000 still gets charged.
 static int shippingFeeWithBug(long subtotalCents) {
     if (subtotalCents > 500_000) {
         return 0;
@@ -186,7 +186,7 @@ static int shippingFeeWithBug(long subtotalCents) {
 }
 ~~~
 
-Bộ test sau kiểm tra hai hướng rẽ:
+The following suite checks both directions:
 
 ~~~java
 @Test
@@ -200,33 +200,33 @@ void chargesForClearlySmallOrder() {
 }
 ~~~
 
-Hai test **đều đỗ**, và cả hai kết quả `true`/`false` của điều kiện đã được thực thi. Theo mô hình nhánh của `if` này, **branch coverage là 100%**.
+Both tests **pass**, and both `true` and `false` outcomes of the condition executed. Under this `if` branch model, **branch coverage is 100%**.
 
-Nhưng bài test ở **đúng ngưỡng** sẽ phát hiện lỗi:
+Yet a test at the **exact threshold** catches the defect:
 
 ~~~java
 @Test
 void freeAtExactThreshold() {
     assertEquals(0, shippingFeeWithBug(500_000));
-    // FAIL: thực tế là 30_000.
+    // FAIL: actual is 30_000.
 }
 ~~~
 
-Bảng quyết định cho ngưỡng:
+Decision table for the threshold:
 
-| Tiền hàng | Yêu cầu nghiệp vụ | Phiên bản dùng `>` |
+| Merchandise subtotal | Business requirement | Version using `>` |
 | ---: | --- | --- |
-| 499.999 | Phí 30.000 | Đúng |
-| 500.000 | Phí 0 | **Sai** |
-| 500.001 | Phí 0 | Đúng |
+| 499,999 | Fee 30,000 | Correct |
+| 500,000 | Fee 0 | **Wrong** |
+| 500,001 | Fee 0 | Correct |
 
-Bài học: **branch coverage kiểm tra hướng rẽ đã được đi qua, nhưng không tự bảo đảm test đã chọn những giá trị quan trọng nhất của hướng rẽ đó**.
+Lesson: **branch coverage checks that paths were traversed, but does not ensure tests selected the most critical values along those paths**.
 
-Các kỹ thuật bổ sung như **phân tích giá trị biên** (*boundary value analysis*), **phân hoạch tương đương** và **bảng quyết định** giúp chọn đầu vào có ý nghĩa hơn.
+Complementary techniques such as **boundary value analysis**, **equivalence partitioning**, and **decision tables** help select more meaningful inputs.
 
-## 6. Điều kiện ghép: một nhánh tổng thể có thể che nhiều khả năng
+## 6. Compound conditions: one overall branch can hide multiple possibilities
 
-Trong Java, biểu thức điều kiện có thể ghép nhiều mệnh đề:
+In Java, conditional expressions can combine multiple clauses:
 
 ~~~java
 static boolean eligible(boolean premium, long subtotalCents) {
@@ -234,39 +234,39 @@ static boolean eligible(boolean premium, long subtotalCents) {
 }
 ~~~
 
-Hành vi phụ thuộc vào cả hai phần: khách có hạng premium hay không và số tiền có đạt ngưỡng hay không.
+Behavior depends on both parts: whether the customer has premium status and whether the subtotal meets the threshold.
 
-| `premium` | `subtotalCents >= 200_000` | Kết quả |
+| `premium` | `subtotalCents >= 200_000` | Result |
 | --- | --- | --- |
 | `false` | `false` | `false` |
 | `false` | `true` | `false` |
 | `true` | `false` | `false` |
 | `true` | `true` | `true` |
 
-### 6.1. Đủ hai kết quả của quyết định tổng thể chưa có nghĩa đủ mọi tổ hợp
+### 6.1. Seeing both overall outcomes does not mean covering all combinations
 
-Nếu chỉ test:
+If we only test:
 
-- Khách thường, tiền thấp → `false`.
-- Khách premium, tiền cao → `true`.
+- Regular customer, low amount → `false`.
+- Premium customer, high amount → `true`.
 
-Ta đã thấy cả hai **kết quả tổng thể** của biểu thức, nhưng chưa kiểm tra khách premium có tiền thấp, hoặc khách thường có tiền cao. Sai sót ở một nhánh nghiệp vụ vẫn có thể bị bỏ qua.
+We have observed both **overall outcomes** of the expression, yet have not tested a premium customer with a low amount or a regular customer with a high amount. A mistake in one business clause can still slip through.
 
-**Cần phân biệt cách đo:** một số công cụ ghi nhận các nhánh của từng phép rẽ ở bytecode do toán tử `&&` tạo ra. Vì vậy, “đã thử kết quả true và false của toàn biểu thức” **không nhất thiết tương đương với 100% branch coverage do công cụ báo**.
+**Distinguish measurement methods:** some tools record branches for each bytecode jump generated by `&&`. Thus, “tested overall true and false of the expression” **does not necessarily equal 100% branch coverage reported by a tool**.
 
-### 6.2. Kiểm tra ảnh hưởng riêng của từng điều kiện
+### 6.2. Testing the independent effect of each condition
 
-Với hai mệnh đề A và B trong `A && B`, ba trường hợp sau giúp thấy mỗi mệnh đề có thể tự thay đổi kết quả khi mệnh đề còn lại được giữ thích hợp:
+For two clauses A and B in `A && B`, these three cases show each clause can independently alter the outcome when the other is held appropriately:
 
 1. A = `true`, B = `true` → `true`.
 2. A = `false`, B = `true` → `false`.
 3. A = `true`, B = `false` → `false`.
 
-Đây là trực giác đứng sau những tiêu chí chặt hơn như **Modified Condition/Decision Coverage (MC/DC)**, trong đó cần chứng minh từng điều kiện có ảnh hưởng độc lập đến quyết định theo định nghĩa áp dụng. Không nên coi ba ca ở ví dụ là công thức tổng quát cho mọi biểu thức phức tạp: điều kiện bị ràng buộc, lặp lại hoặc không thể độc lập có thể cần phân tích khác.
+This is the intuition behind stricter criteria such as **Modified Condition/Decision Coverage (MC/DC)**, where each condition must be shown to independently affect the decision outcome under the applicable definition. Do not treat those three example cases as a universal recipe for complex expressions: coupled, repeated, or non-independent conditions may require deeper analysis.
 
-### 6.3. Ngắn mạch làm cho việc đo càng cần đúng ngữ nghĩa công cụ
+### 6.3. Short-circuiting makes tool-accurate measurement even more important
 
-Java đánh giá `&&` và `||` từ trái sang phải và ngắn mạch:
+Java evaluates `&&` and `||` left-to-right with short-circuiting:
 
 ~~~java
 if (customer != null && customer.active()) {
@@ -274,33 +274,33 @@ if (customer != null && customer.active()) {
 }
 ~~~
 
-Nếu `customer == null`, `customer.active()` không được gọi. Hai nhánh “khách không tồn tại” và “khách tồn tại nhưng không hoạt động” cùng cho kết quả tổng thể `false`, nhưng có hành vi thực thi khác nhau.
+If `customer == null`, `customer.active()` is never called. The two cases “customer does not exist” and “customer exists but is inactive” both yield an overall `false`, yet have different execution behavior.
 
-Khi phân tích báo cáo cho biểu thức ghép, cần hiểu **những kết quả rẽ nhánh nào công cụ đã instrument**, tránh đồng nhất số phần trăm với “mọi tổ hợp đã được kiểm thử”.
+When analyzing coverage reports for compound expressions, understand **which branch outcomes the tool actually instrumented**, and avoid equating a percentage with “all combinations tested”.
 
-## 7. Vì sao bao phủ đường đi (*path coverage*) cũng khó đạt đầy đủ?
+## 7. Why is full path coverage also hard to achieve?
 
-*Path coverage* xét các đường đi khả dĩ qua một đoạn chương trình. Với nhiều điều kiện độc lập, số tổ hợp đường đi có thể tăng rất nhanh.
+*Path coverage* considers possible execution paths through a piece of code. With multiple independent conditions, the number of path combinations grows very quickly.
 
-Ví dụ, nếu có 10 quyết định nhị phân độc lập được thực hiện nối tiếp, có thể tồn tại tới \(2^{10} = 1024\) tổ hợp kết quả. Vòng lặp với số vòng tùy ý và các lần gọi phụ thuộc môi trường có thể tạo không gian đường đi lớn hơn rất nhiều, thậm chí không có giới hạn hữu hạn đơn giản.
+For example, with 10 sequential independent binary decisions, up to \(2^{10} = 1024\) outcome combinations can exist. Loops with arbitrary iteration counts and environment-dependent calls can create vastly larger—or unbounded—path spaces.
 
-Do đó:
+Thus:
 
-- **Statement coverage**: mỗi câu lệnh đã chạy chưa?
-- **Branch coverage**: những hướng rẽ được đo đã xảy ra chưa?
-- **Path coverage**: những đường đi cụ thể qua các hướng rẽ đã xảy ra chưa?
+- **Statement coverage:** did each statement run?
+- **Branch coverage:** did measured branch directions occur?
+- **Path coverage:** did specific paths across those branches occur?
 
-Branch coverage 100% **không đồng nghĩa** path coverage 100%. Một test có thể đi qua nhánh A-true trong một ca và B-true trong một ca khác, nhưng chưa chạy tổ hợp A-true rồi B-true nếu tổ hợp đó có ý nghĩa.
+100% branch coverage **does not imply** 100% path coverage. Tests might take A-true in one case and B-true in another, without ever running the sequence A-true followed by B-true if that combination matters.
 
-Trong thực tế, ta thường chọn **đường đi rủi ro cao** thay vì cố bao phủ mọi tổ hợp. Các kỹ thuật như pairwise, bảng quyết định, kiểm thử trạng thái, property-based testing hoặc fuzzing có thể hỗ trợ tùy loại vấn đề.
+In practice, teams select **high-risk paths** rather than trying to cover every combination. Techniques like pairwise testing, decision tables, state testing, property-based testing, or fuzzing can help depending on the problem.
 
-## 8. Ví dụ Java hoàn chỉnh: từ nhánh thiếu đến test có căn cứ
+## 8. Complete Java example: from missing branches to justified tests
 
-Giả sử yêu cầu của hệ thống là:
+Suppose the system requirement states:
 
-> Số tiền đơn hàng phải không âm. Khách hàng premium được giảm 10% khi tổng tiền hàng đạt ít nhất 200.000 đơn vị tiền nhỏ nhất. Số tiền chiết khấu được làm tròn xuống đến đơn vị nhỏ nhất. Khách không premium hoặc đơn dưới ngưỡng không được giảm.
+> Order subtotal must be non-negative. Premium customers receive a 10% discount when subtotal reaches at least 200,000 minor currency units. The discount is rounded down to the smallest unit. Non-premium customers or orders below the threshold get no discount.
 
-### 8.1. Hàm nghiệp vụ
+### 8.1. Business function
 
 ~~~java
 public final class DiscountPolicy {
@@ -324,17 +324,17 @@ public final class DiscountPolicy {
 }
 ~~~
 
-Hàm chứa ba quyết định `if`, mỗi quyết định có hai hướng rẽ `true` và `false` theo mô hình nguồn.
+The function contains three `if` decisions, each having `true` and `false` directions in the source model.
 
-Các tình huống cần xác minh không chỉ là “đã vào nhánh”, mà còn có:
+Scenarios to verify go beyond “entering a branch”:
 
-- Đầu vào âm phải ném ngoại lệ.
-- Khách thường không được giảm, dù đơn hàng cao.
-- Khách premium dưới ngưỡng không được giảm.
-- Khách premium **đúng ngưỡng** được giảm.
-- Giá trị không chia hết cho 10 phải làm tròn xuống theo phép chia nguyên.
+- Negative input must throw an exception.
+- Regular customers receive no discount, even on high subtotals.
+- Premium customers below threshold receive no discount.
+- Premium customers **at exact threshold** receive the discount.
+- Values not divisible by 10 must round down via integer division.
 
-### 8.2. Bộ test JUnit 5 với trường hợp rủi ro
+### 8.2. JUnit 5 suite covering risk cases
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -373,256 +373,256 @@ class DiscountPolicyTest {
 }
 ~~~
 
-Với bộ test này, cả hướng đúng và sai của ba `if` đều có tình huống được thực thi, và các assertion kiểm tra **nhiều yêu cầu khác nhau**. Đây là thiết kế test tốt hơn việc chọn ngẫu nhiên vài đầu vào chỉ để đạt màu xanh trên báo cáo.
+With this suite, both `true` and `false` directions of all three `if` statements execute, and assertions check **distinct requirements**. This is far better test design than picking a few random inputs just to turn a report green.
 
-### 8.3. Bảng đối chiếu nhánh và trường hợp kiểm thử
+### 8.3. Mapping decisions to test cases
 
-| Quyết định | Hướng `true` được kiểm tra bởi | Hướng `false` được kiểm tra bởi |
+| Decision | `true` path checked by | `false` path checked by |
 | --- | --- | --- |
-| `subtotalCents < 0` | `rejectsNegativeSubtotal` | Các ca đầu vào không âm |
-| `!premium` | `regularCustomerDoesNotGetDiscount` | Các ca premium |
-| `subtotalCents < 200_000` | `premiumCustomerBelowThresholdDoesNotGetDiscount` | Các ca premium đạt ngưỡng |
+| `subtotalCents < 0` | `rejectsNegativeSubtotal` | Non-negative input cases |
+| `!premium` | `regularCustomerDoesNotGetDiscount` | Premium cases |
+| `subtotalCents < 200_000` | `premiumCustomerBelowThresholdDoesNotGetDiscount` | Threshold-meeting premium cases |
 
-Khi thấy một nhánh chưa được bao phủ, ta có thể dùng bảng này để hỏi: **có một trường hợp hợp lệ hoặc lỗi nghiệp vụ tương ứng chưa được test không?** Nếu nhánh thực sự không thể đạt theo hợp đồng, cần xem thiết kế hoặc tiền điều kiện thay vì tạo dữ liệu vô nghĩa để “bôi xanh” báo cáo.
+When spotting an uncovered branch, use this table to ask: **is there a valid business or error case that hasn't been tested yet?** If the branch is genuinely unreachable per contract, re-examine the design or preconditions rather than inventing meaningless inputs to “paint” the report green.
 
-### 8.4. Một số lỗi vẫn có thể tồn tại dù bao phủ đầy đủ
+### 8.4. Bugs can still exist even with full coverage
 
-Ngay cả sau khi tất cả nhánh đã chạy, vẫn còn những câu hỏi nằm ngoài hàm:
+Even after every branch runs, questions remain outside the function:
 
-- `premium` được lấy đúng từ trạng thái khách hàng hay không?
-- Có hai luồng cùng dùng một mã giảm giá vượt giới hạn sử dụng hay không?
-- Giá trị tiền ở API/database có đúng đơn vị hay bị nhầm đồng với đơn vị nhỏ nhất?
-- Đặc tả làm tròn có đúng yêu cầu pháp lý và nghiệp vụ hay không?
-- Tỷ lệ chiết khấu có thay đổi theo chiến dịch mà hàm hiện chưa mô hình hóa không?
+- Is `premium` fetched accurately from customer state?
+- Can two threads concurrently redeem a promo code past its usage limit?
+- Are monetary amounts in API/database in the right units, or mixed up between major and minor units?
+- Does the rounding spec match legal and business requirements?
+- Do discount rates vary by campaign in ways the function does not yet model?
 
-Các câu hỏi này cần test tích hợp, đối chiếu đặc tả và những bằng chứng khác. **Coverage của một hàm không đánh giá được toàn bộ vòng đời nghiệp vụ.**
+These questions require integration tests, spec cross-checks, and other evidence. **Coverage of one function does not evaluate the entire business lifecycle.**
 
-## 9. Thực hành đo coverage trong Java: hiểu chỉ số đang xem
+## 9. Measuring coverage in Java practice: know which metric you are viewing
 
-Các công cụ coverage Java phổ biến, như **JaCoCo**, instrument chương trình khi test chạy và cung cấp những thước đo về phần mã đã được thực thi.
+Popular Java coverage tools such as **JaCoCo** instrument programs during test runs and report measures of executed code.
 
-Một lưu ý quan trọng: **không phải công cụ nào cũng hiển thị “statement coverage” như một chỉ số riêng**. Ví dụ, JaCoCo có các chỉ số như *instruction coverage*, *line coverage*, *branch coverage*, *method coverage* và *complexity coverage*. Các chỉ số này được xây dựng từ thông tin của bytecode và ánh xạ về mã nguồn khi có đủ thông tin debug.
+Important caveat: **not every tool displays “statement coverage” as a separate metric**. For example, JaCoCo reports metrics like *instruction coverage*, *line coverage*, *branch coverage*, *method coverage*, and *complexity coverage*. These are built from bytecode information and mapped back to source lines when debug symbols are available.
 
-### 9.1. Statement, line và instruction coverage khác nhau
+### 9.1. Statement, line, and instruction coverage differ
 
-| Chỉ số | Đơn vị được đo | Cách hiểu thực tế |
+| Metric | Unit measured | Practical interpretation |
 | --- | --- | --- |
-| **Statement coverage** | Câu lệnh thực thi được theo định nghĩa của công cụ/mô hình. | Câu lệnh đã chạy ít nhất một lần hay chưa? |
-| **Line coverage** | Dòng nguồn có mã thực thi được, theo cách ánh xạ của công cụ. | Dòng có lệnh đã chạy toàn bộ, một phần hoặc chưa chạy? |
-| **Instruction coverage** | Lệnh trong mã đã biên dịch, chẳng hạn bytecode JVM. | Bao nhiêu lệnh được thực thi? |
-| **Branch coverage** | Các hướng rẽ có điều kiện được công cụ đếm. | Những kết quả rẽ nhánh nào chưa được thực thi? |
+| **Statement coverage** | Executable statements as defined by tool/model. | Did each statement run at least once? |
+| **Line coverage** | Source lines containing executable code per tool mapping. | Was a line's code executed fully, partially, or not at all? |
+| **Instruction coverage** | Compiled instructions, e.g., JVM bytecode. | How many instructions executed? |
+| **Branch coverage** | Conditional branch targets counted by the tool. | Which branch outcomes have not executed? |
 
-Một dòng Java có thể chứa **nhiều biểu thức hoặc nhiều nhánh**; một câu lệnh nguồn có thể biên dịch thành nhiều lệnh bytecode. Vì vậy, **100% line coverage không được diễn giải tự động thành 100% statement coverage hay 100% branch coverage**.
+A single Java line can contain **multiple expressions or multiple branches**; a single source statement can compile into many bytecode instructions. Therefore, **100% line coverage must not be automatically interpreted as 100% statement coverage or 100% branch coverage**.
 
-### 9.2. Đọc báo cáo theo đúng phạm vi
+### 9.2. Reading reports within proper scope
 
-Khi xem báo cáo coverage, trước tiên cần xác nhận:
+When reviewing a coverage report, first verify:
 
-1. **Bộ test đã chạy:** chỉ unit test hay còn integration test?
-2. **Phạm vi tính:** package/class nào được tính, class nào bị loại trừ?
-3. **Phiên bản mã:** báo cáo thuộc commit/build nào?
-4. **Định nghĩa chỉ số:** đang xem line, instruction, branch hay một chỉ số khác?
-5. **Các điểm thiếu:** nhánh và phương thức chưa chạy thuộc nghiệp vụ quan trọng hay mã phụ trợ?
-6. **Cấu hình instrument:** thông tin debug, bộ lọc do công cụ hỗ trợ và cách xử lý mã được sinh có ảnh hưởng kết quả không?
+1. **Test suite run:** unit tests only, or integration tests as well?
+2. **Calculation scope:** which packages/classes are included, which are excluded?
+3. **Code version:** which commit/build does the report belong to?
+4. **Metric definition:** are you looking at line, instruction, branch, or another metric?
+5. **Gaps:** do uncovered branches/methods belong to critical business logic or auxiliary code?
+6. **Instrumentation config:** do debug info, tool filters, and generated-code handling affect the numbers?
 
-Nếu hai nhóm dùng cấu hình và phạm vi khác nhau, so sánh “nhóm A có 90%, nhóm B có 80%” dễ dẫn đến kết luận sai.
+If two teams use different configurations and scopes, comparing “team A has 90%, team B has 80%” easily leads to wrong conclusions.
 
-### 9.3. Nhánh trong bytecode và ngoại lệ
+### 9.3. Bytecode branches and exceptions
 
-Một số công cụ, trong đó có JaCoCo, đếm nhánh dựa trên các lệnh rẽ như `if` và `switch` trong bytecode; **cạnh điều khiển do xử lý ngoại lệ không nhất thiết được tính như branch coverage**. Vì vậy, kiểm tra đường đi `catch` hoặc tình huống ném ngoại lệ phải được thiết kế dựa trên rủi ro, kể cả khi báo cáo nhánh nhìn đã đầy đủ.
+Some tools, including JaCoCo, count branches based on bytecode jump instructions like `if` and `switch`; **control-flow edges caused by exception handling are not necessarily counted in branch coverage**. Thus, `catch` paths and exception-throwing cases must be designed from risk, even when branch reports look complete.
 
-Tương tự, các biểu thức ngắn mạch, biểu thức ba ngôi, `switch`, lambda hoặc mã được compiler sinh có thể ảnh hưởng cách một công cụ hiển thị phần chưa bao phủ. Khi một số liệu trông bất thường, hãy xem tài liệu của **đúng phiên bản công cụ** và đối chiếu mã nguồn với các tình huống thực tế.
+Similarly, short-circuit expressions, ternaries, `switch`, lambdas, or compiler-generated code can affect how a tool highlights uncovered code. When a metric looks unusual, consult the documentation for the **exact tool version** and compare source code against real scenarios.
 
-## 10. Tại sao 100% coverage không đồng nghĩa 100% đúng đắn?
+## 10. Why does 100% coverage not mean 100% correctness?
 
-Có nhiều nguyên nhân độc lập:
+There are multiple independent reasons:
 
-### 10.1. Oracle có thể sai
+### 10.1. The oracle may be wrong
 
-*Test oracle* là quy tắc xác định kết quả mong đợi. Nếu yêu cầu thật là miễn phí vận chuyển ở mức 500.000 nhưng test mong phí 30.000 tại đúng ngưỡng, một triển khai sai vẫn có thể làm test đỗ với coverage rất cao.
+A *test oracle* is the rule determining expected outcomes. If the true requirement is free shipping at 500,000 yet the test expects a 30,000 fee at the threshold, a buggy implementation can pass with very high coverage.
 
-### 10.2. Assertion có thể yếu hoặc thiếu
+### 10.2. Assertions may be weak or missing
 
-Bài test chỉ gọi hàm, hoặc chỉ kiểm tra kết quả khác `null`, không nhất thiết phát hiện sai lệch về giá trị nghiệp vụ. Coverage không đánh giá độ mạnh của assertion.
+A test that only invokes a function, or checks only non-null results, will not necessarily catch wrong business values. Coverage does not assess assertion strength.
 
-### 10.3. Các giá trị biên chưa được chọn
+### 10.3. Boundary values were not chosen
 
-Tập test có thể đi qua cả hai nhánh nhưng không có giá trị ở đúng ngưỡng, giá trị âm, số rất lớn hay ngày hết hạn. Lỗi tràn số, sai toán tử so sánh và làm tròn có thể bị bỏ sót.
+A test set can hit both branches without checking exact thresholds, negative numbers, huge numbers, or expiration dates. Overflow, wrong comparison operators, and rounding bugs can slip through.
 
-### 10.4. Các điều kiện và trạng thái tương tác
+### 10.4. Interacting conditions and states
 
-Nhánh A có thể đã chạy, nhánh B cũng đã chạy, nhưng chưa có trường hợp A và B cùng xảy ra. Với đối tượng có trạng thái, **thứ tự các lời gọi** cũng có thể ảnh hưởng hành vi.
+Branch A may have run, and branch B may have run, without any case where A and B happen together. For stateful objects, **call ordering** can also affect behavior.
 
-### 10.5. Lỗi tích hợp và môi trường
+### 10.5. Integration and environment defects
 
-Unit test có thể dùng fake repository và mock API, nên không phát hiện vấn đề commit, phân quyền, serialization, timeout hay cấu hình của hệ thống thật.
+Unit tests may use fake repositories and mock APIs, missing issues with commits, permissions, serialization, timeouts, or real environment configs.
 
-### 10.6. Đồng thời và các sự kiện hiếm
+### 10.6. Concurrency and rare events
 
-Hai test tuần tự chạy đúng không chứng minh thao tác đọc–kiểm tra–ghi là nguyên tử khi hai luồng cùng xử lý. Không gian các lịch thực thi đồng thời thường lớn hơn nhiều những lần chạy test đã đo.
+Two sequential tests passing do not prove read–check–write operations are atomic under concurrent threads. The space of concurrent schedules is usually vastly larger than measured test runs.
 
-### 10.7. Chức năng còn thiếu không xuất hiện trong mẫu số
+### 10.7. Missing functionality never appears in the denominator
 
-Nếu yêu cầu cần một bước xác thực nhưng bước ấy **chưa được viết**, coverage của các đoạn mã hiện có vẫn có thể là 100%. Coverage không biết những hành vi nghiệp vụ nào lẽ ra phải có nhưng chưa xuất hiện trong codebase.
+If a requirement demands a validation step that **has not been written yet**, coverage of existing code can still be 100%. Coverage has no knowledge of business behaviors that ought to exist but are absent from the codebase.
 
-## 11. Bổ sung bằng chứng: mutation testing và kiểm tra tính chất
+## 11. Supplementing evidence: mutation testing and property checks
 
-Coverage cho biết mã đã chạy; một câu hỏi tiếp theo là **“nếu mã sai một chút, test có nhận ra không?”**.
+Coverage shows code ran; the next question is **“if the code is slightly wrong, will tests notice?”**
 
-### 11.1. Kiểm thử đột biến (*mutation testing*)
+### 11.1. Mutation testing
 
-Công cụ mutation testing tạo những thay đổi nhỏ vào mã, chẳng hạn:
+Mutation testing tools make small edits to code, such as:
 
-- Đổi `>=` thành `>`.
-- Đổi `+` thành `-`.
-- Đảo một kết quả Boolean.
-- Bỏ một hành động hoặc thay một giá trị trả về.
+- Changing `>=` to `>`.
+- Changing `+` to `-`.
+- Negating a Boolean result.
+- Removing an action or altering a return value.
 
-Sau đó bộ test được chạy trên phiên bản biến đổi. Nếu test phát hiện sự khác biệt và thất bại, mutant được coi là **bị tiêu diệt**. Nếu vẫn đỗ, có thể test thiếu ca hoặc assertion chưa mạnh.
+The test suite then runs against the mutated version. If tests catch the difference and fail, the mutant is **killed**. If tests still pass, cases or assertion strength may be lacking.
 
-Ví dụ, mutant đổi `subtotalCents >= 500_000` thành `subtotalCents > 500_000` sẽ bị test ở **đúng ngưỡng 500.000** phát hiện, nhưng có thể sống sót nếu chỉ test 400.000 và 600.000 dù branch coverage đã 100%.
+For instance, a mutant changing `subtotalCents >= 500_000` to `subtotalCents > 500_000` will be caught by a test at **exact threshold 500,000**, yet may survive if tests only check 400,000 and 600,000—even with 100% branch coverage.
 
-**Giới hạn:** có mutant tương đương về hành vi trong miền hợp đồng; không phải mutant sống sót nào cũng là lỗ hổng test. Mutation testing bổ sung tín hiệu, không phải chứng minh tuyệt đối về tính đúng đắn.
+**Limit:** some mutants are behaviorally equivalent within the contract domain; not every surviving mutant is a test gap. Mutation testing adds signal, not absolute proof of correctness.
 
 ### 11.2. Property-based testing
 
-Thay vì chỉ liệt kê vài bộ dữ liệu, ta có thể nêu những tính chất đúng với một miền đầu vào.
+Instead of listing only a few datasets, you can state properties that hold across an input domain.
 
-Với hàm giảm giá:
+For the discount function:
 
-- Với `subtotalCents >= 0`, kết quả không âm.
-- Với khách không premium, chiết khấu luôn bằng 0.
-- Với khách premium, số tiền dưới ngưỡng không được giảm.
-- Với các giá trị hợp lệ, chiết khấu không lớn hơn tiền hàng.
+- For `subtotalCents >= 0`, the result is non-negative.
+- For non-premium customers, the discount is always 0.
+- For premium customers, subtotals below the threshold receive no discount.
+- For valid values, the discount never exceeds the subtotal.
 
-Một công cụ property-based testing có thể sinh nhiều trường hợp để tìm phản ví dụ. Nhưng **bộ sinh dữ liệu**, **miền áp dụng** và **tính chất được viết** cũng phải đúng; một tính chất quá yếu vẫn có thể bỏ sót lỗi.
+A property-based testing tool can generate many cases searching for counterexamples. Still, the **data generator**, **applicable domain**, and **written properties** must themselves be accurate; an overly weak property can still miss bugs.
 
-### 11.3. Những loại bằng chứng nên bổ sung theo rủi ro
+### 11.3. Evidence to add by risk
 
-| Rủi ro | Bằng chứng bổ sung phù hợp |
+| Risk | Appropriate supplementary evidence |
 | --- | --- |
-| Sai ở ranh giới số tiền hoặc ngày hết hạn | Giá trị biên, bảng quyết định, ví dụ từ nghiệp vụ. |
-| Một điều kiện ghép không thực sự ảnh hưởng kết quả | Ca làm từng điều kiện thay đổi kết quả, phân tích logic, MC/DC khi cần. |
-| Assertion yếu | Mutation testing, review oracle và review kết quả mong đợi. |
-| Sai sau một chuỗi thao tác | State-transition testing, kiểm thử bất biến trước/sau. |
-| Giao dịch bị mất cập nhật | Integration test với lưu trữ thật, lập luận về tính nguyên tử. |
-| API không tương thích | Contract test và kiểm thử nhiều phiên bản client. |
-| Đầu vào khó lường | Fuzzing, property-based testing, kiểm tra dữ liệu bất thường. |
+| Errors at monetary thresholds or expiration dates | Boundary values, decision tables, business examples. |
+| A compound condition clause has no real effect on outcome | Cases making each condition change the result, logic analysis, MC/DC when needed. |
+| Weak assertions | Mutation testing, oracle review, and expected-outcome review. |
+| Failures after a sequence of operations | State-transition testing, pre/post invariant checks. |
+| Transactions losing updates | Integration tests with real storage, atomicity reasoning. |
+| Incompatible APIs | Contract tests and multi-version client testing. |
+| Unpredictable inputs | Fuzzing, property-based testing, unusual data checks. |
 
-## 12. Coverage thấp có phải lúc nào cũng xấu?
+## 12. Is low coverage always bad?
 
-**Phần mã chưa được thực thi là một tín hiệu cần điều tra.** Tuy nhiên, không phải mọi dòng hoặc nhánh đều có cùng rủi ro và giá trị.
+**Unexecuted code is a signal to investigate.** However, not every line or branch carries equal risk and value.
 
-Ví dụ:
+Examples:
 
-- Một nhánh tính phí thanh toán sai có thể làm thất thoát tiền.
-- Một nhánh xử lý lỗi khi hệ thống phụ thuộc bị timeout có thể gây mất dữ liệu.
-- Một đường log hỗ trợ debug ít quan trọng hơn vẫn có thể được cân nhắc theo mức ưu tiên phù hợp.
-- Mã sinh tự động, mã chỉ chạy trên một nền tảng khác hoặc một đường lỗi bất khả đạt dưới giả định đã chứng minh có thể cần cách phân tích riêng.
+- A miscalculated payment fee branch can cause financial loss.
+- An error-handling branch for dependency timeouts can cause data loss.
+- A minor debug logging path may be weighed with appropriate priority.
+- Auto-generated code, code running only on another platform, or an error path unreachable under proven assumptions may warrant separate analysis.
 
-Không nên bỏ test cho hành vi quan trọng chỉ vì khó kích hoạt. Với nhánh lỗi, có thể cần thiết kế điểm điều khiển như stub, fake, môi trường tích hợp hoặc fault injection để tạo đúng điều kiện.
+Do not skip tests for critical behaviors merely because they are hard to trigger. For error branches, you may need control points like stubs, fakes, integration environments, or fault injection to create the right conditions.
 
-Ngược lại, ép mọi nhánh trở thành “xanh” bằng test không có assertion, thay đổi code chỉ để đo dễ hơn hoặc loại trừ tùy tiện khỏi báo cáo có thể làm chỉ số đẹp nhưng **làm suy yếu giá trị bằng chứng**.
+Conversely, forcing every branch “green” using assertionless tests, altering production code just to ease measurement, or arbitrarily excluding code from reports makes metrics look pretty while **weakening evidence value**.
 
-### 12.1. Trường hợp không thể đạt được
+### 12.1. Unreachable cases
 
-Nếu công cụ báo nhánh chưa chạy nhưng ta tin đó là trạng thái bất khả đạt, cần đặt câu hỏi:
+If a tool reports an unexecuted branch that you believe is unreachable, ask:
 
-1. Tiền điều kiện hay bất biến nào khiến nhánh đó không thể xảy ra?
-2. Bất biến có được kiểm tra hoặc bảo đảm ở mọi điểm gọi không?
-3. Nếu giả định sai trong môi trường thực, nhánh ấy có nên xử lý an toàn không?
-4. Có thể bỏ mã chết hoặc làm rõ hợp đồng để người đọc hiểu hơn không?
+1. Which precondition or invariant makes that branch impossible?
+2. Is that invariant checked or enforced at every call site?
+3. If the assumption fails in production, should that branch handle it safely?
+4. Can dead code be removed or the contract clarified for readers?
 
-Không nên ghi “unreachable” chỉ dựa vào trực giác. Một trường hợp hiếm trong production có thể là điều test bình thường chưa tái hiện được.
+Do not label code “unreachable” purely on intuition. A rare production scenario might simply be something ordinary tests have not reproduced yet.
 
-## 13. Dùng coverage như công cụ điều tra trong code review
+## 13. Using coverage as an investigation tool in code review
 
-Một quy trình thực tế khi nhận pull request sửa logic Java:
+A practical workflow when reviewing a pull request modifying Java logic:
 
-1. **Đọc yêu cầu trước.** Xác định hành vi cần thêm/sửa, trường hợp biên và điều phải giữ nguyên.
-2. **Đọc diff.** Tìm các `if`, `switch`, điều kiện ghép, ngoại lệ và các tác dụng phụ mới.
-3. **Xem coverage của mã thay đổi.** Những câu lệnh/nhánh nào vừa thêm hoặc sửa chưa được chạy trong test?
-4. **Liên hệ nhánh với nghiệp vụ.** Nhánh chưa chạy là một trường hợp hợp lệ, trường hợp lỗi, điều kiện hiếm hay mã chết?
-5. **Bổ sung test có oracle.** Viết assertion về kết quả, ngoại lệ, dữ liệu hoặc sự kiện theo hợp đồng.
-6. **Xem lại trường hợp biên dù coverage đã đủ.** Thử đúng ngưỡng, sát ngưỡng và những giá trị bất thường có rủi ro.
-7. **Kiểm tra cấp tích hợp nếu cần.** Coverage của unit test không thay thế các bảo đảm từ database, API hay hệ thống chạy đồng thời.
-8. **Ghi lại phạm vi bằng chứng.** Nói rõ những phần đã xác minh và rủi ro nào còn phụ thuộc môi trường hoặc mức kiểm thử khác.
+1. **Read requirements first.** Identify behaviors to add/modify, boundary cases, and what must remain unchanged.
+2. **Read the diff.** Locate new `if`, `switch`, compound conditions, exceptions, and side effects.
+3. **Check coverage of changed code.** Which newly added or edited statements/branches have not been executed in tests?
+4. **Tie branches to business rules.** Is an unexecuted branch a valid case, error case, rare condition, or dead code?
+5. **Add tests with oracles.** Write assertions on outputs, exceptions, data, or events per contract.
+6. **Review boundaries even if coverage is full.** Probe exact thresholds, near-threshold values, and risky unusual values.
+7. **Check integration level if needed.** Unit test coverage does not replace database, API, or concurrency guarantees.
+8. **Document evidence scope.** Clearly state what was verified and which risks still depend on environments or other test levels.
 
-### 13.1. Ví dụ nhận xét review rõ ràng
+### 13.1. Example of a clear review comment
 
-> “Nhánh đơn hàng dưới 500.000 chưa được thực thi trong tập unit test. Tôi đề nghị thêm ca ở 499.999 và kiểm tra phí 30.000. Hiện đã có test đơn 600.000, nhưng chưa có test ở đúng ngưỡng 500.000 để phát hiện lỗi `>` thay vì `>=`. Sau khi bổ sung, hãy xem kết quả assertion và coverage nhánh của phần thay đổi.”
+> “The branch for orders below 500,000 was not executed in the unit test suite. I suggest adding a case at 499,999 and checking for the 30,000 fee. There is currently a test for a 600,000 order, but no test at the exact 500,000 threshold to catch `>` instead of `>=`. After adding these, let's check both the assertion results and branch coverage of the changed code.”
 
-Nhận xét này chỉ ra **hành vi còn thiếu bằng chứng**, chứ không chỉ yêu cầu tăng phần trăm cho đẹp.
+This comment identifies **behavior lacking evidence**, rather than merely demanding a prettier percentage.
 
-### 13.2. Khi báo cáo coverage tăng mà chất lượng chưa chắc tăng
+### 13.2. When coverage rises while quality may not
 
-Giả sử một PR thêm test gọi hàng trăm phương thức nhưng ít assertion. Độ bao phủ dòng có thể tăng đáng kể. Vẫn cần xem các bài test mới có phát hiện được sai kết quả, thiếu cập nhật trạng thái hoặc sai trường hợp biên không.
+Suppose a PR adds tests invoking hundreds of methods with few assertions. Line coverage can jump significantly. You still must check whether the new tests catch wrong outputs, missed state updates, or wrong boundaries.
 
-Một PR khác thêm vài test giá trị biên làm coverage chỉ tăng nhẹ nhưng bắt được lỗi tính tiền thật. Trong bối cảnh này, **giá trị kiểm chứng** có thể cao hơn nhiều so với chênh lệch phần trăm.
+Another PR adds a few boundary tests that barely nudge coverage yet catch a real billing bug. In that context, **verification value** can far outweigh percentage delta.
 
-## 14. Xây dựng quality gate mà không biến chỉ số thành mục tiêu hình thức
+## 14. Setting quality gates without turning metrics into box-ticking
 
-Nhóm có thể dùng một ngưỡng coverage trong CI để cảnh báo khi một thay đổi làm giảm đáng kể mức kiểm thử. Đây là một công cụ quản trị hữu ích nếu hiểu đúng phạm vi.
+Teams can use a coverage threshold in CI to warn when a change sharply drops test levels. This is a useful governance tool when its scope is understood properly.
 
-### 14.1. Ngưỡng cần có ngữ cảnh
+### 14.1. Thresholds need context
 
-Một quy tắc “mọi module phải đạt 80% line coverage” không tự bảo đảm công bằng hay chất lượng như nhau. Các module có rủi ro, phụ thuộc, mức độ ổn định và khả năng kiểm soát môi trường khác nhau.
+A blanket rule like “every module must reach 80% line coverage” does not guarantee equal fairness or quality. Modules differ in risk, dependencies, stability, and environment controllability.
 
-Có thể ưu tiên:
+Prefer prioritizing:
 
-- Những quy tắc tài chính, phân quyền và trạng thái dữ liệu quan trọng có test cho cả nhánh thường và nhánh lỗi có thể đạt tới.
-- Những thay đổi mới có thêm bằng chứng tương xứng với hành vi mới.
-- Những nhánh chưa bao phủ được giải thích hoặc có kế hoạch kiểm tra theo mức rủi ro.
-- Không chấp nhận tăng coverage bằng cách bỏ assertion, làm yếu test hoặc loại trừ mã thiếu căn cứ.
+- Critical financial, authorization, and data-state rules having tests for both normal paths and reachable error paths.
+- New changes adding evidence proportional to new behavior.
+- Uncovered branches having documented explanations or risk-based verification plans.
+- Rejecting coverage increases achieved by dropping assertions, weakening tests, or excluding code without justification.
 
-### 14.2. Coverage của mã thay đổi và coverage toàn bộ
+### 14.2. Changed-code coverage vs. overall coverage
 
-Coverage toàn bộ repository có thể bị ảnh hưởng bởi nhiều mã cũ ít dùng. Coverage của **những phần vừa thay đổi** giúp xem PR có được kiểm tra phù hợp không.
+Whole-repository coverage can be skewed by lots of old, rarely touched code. Coverage of **recently changed code** helps assess whether a PR was tested adequately.
 
-Tuy vậy, chỉ nhìn *diff coverage* cũng có giới hạn: một thay đổi nhỏ ở dữ liệu hoặc hợp đồng có thể ảnh hưởng đoạn mã **không nằm trong diff**. Những test hồi quy và kiểm thử tích hợp liên quan vẫn cần được chạy.
+Still, looking only at *diff coverage* has limits: a small data or contract change can affect code **outside the diff**. Relevant regression and integration tests still need to run.
 
-### 14.3. Đặt mục tiêu học được điều gì từ một lần giảm coverage
+### 14.3. What to learn from a coverage drop
 
-Nếu sau một thay đổi, branch coverage giảm, câu hỏi hữu ích là:
+If branch coverage drops after a change, a helpful question is:
 
-> “Nhánh nào mới xuất hiện hoặc không còn chạy? Nó tương ứng tình huống nào? Cần test, thiết kế lại hay giải thích phạm vi?”
+> “Which branch was added or stopped running? What scenario does it represent? Should we test it, redesign it, or document the scope?”
 
-Câu hỏi này tạo giá trị kỹ thuật cụ thể hơn một thông báo tự động “đạt 79,9%, thất bại vì thiếu 0,1%”.
+This question generates concrete engineering value rather than an automated message saying “79.9%, failed by 0.1%”.
 
-## 15. Tình huống thực tế: coverage xanh nhưng bị tính sai phí giao hàng
+## 15. Real-world scenario: green coverage yet wrong shipping fee charged
 
-Một đội phát triển có báo cáo branch coverage 100% cho hàm phí vận chuyển. Họ dùng hai ca:
+A development team had a 100% branch coverage report for its shipping fee function. They used two cases:
 
-- Đơn 400.000 → phí 30.000.
-- Đơn 600.000 → phí 0.
+- Order 400,000 → fee 30,000.
+- Order 600,000 → fee 0.
 
-Sau khi phát hành, khách có đơn **đúng 500.000** vẫn bị tính phí. Mã dùng `subtotal > 500_000` thay vì `subtotal >= 500_000`.
+After release, customers with orders of **exactly 500,000** were still charged a fee. The code used `subtotal > 500_000` instead of `subtotal >= 500_000`.
 
-### 15.1. Phân tích nguyên nhân
+### 15.1. Root cause analysis
 
-Coverage đã ghi nhận đủ hai nhánh `true` và `false`, nên **chỉ số không bị tính sai**. Vấn đề nằm ở **thiết kế dữ liệu test**: nhóm chưa kiểm tra đúng ranh giới do đặc tả quy định.
+Coverage recorded both `true` and `false` branches, so **the metric itself was not miscalculated**. The problem lay in **test data design**: the team never checked the exact boundary defined in the spec.
 
-Có thể là lỗi ở nhiều tầng:
+Failures could span multiple layers:
 
-- Yêu cầu “từ 500.000 trở lên” chưa được chuyển thành test ở đúng 500.000.
-- Người review chỉ kiểm tra tỷ lệ coverage mà không xem các ca.
-- Test không đủ khẳng định điều kiện biên quan trọng.
+- The requirement “500,000 or more” was never translated into a test at exact 500,000.
+- Reviewers checked only the coverage percentage without inspecting the test cases.
+- Tests lacked assertions protecting key boundary conditions.
 
-### 15.2. Cách khắc phục có giá trị lâu dài
+### 15.2. Fixes with lasting value
 
-1. Xác nhận yêu cầu miễn phí ở **từ 500.000 trở lên** và đơn vị tiền được dùng.
-2. Thêm test hồi quy tại 499.999, 500.000 và 500.001.
-3. Sửa toán tử so sánh; giữ assertion theo yêu cầu nghiệp vụ.
-4. Kiểm tra đường đi từ dữ liệu giỏ hàng đến hàm tính phí để không nhầm tổng tiền trước/sau giảm giá.
-5. Giữ coverage làm tín hiệu về các nhánh chưa chạy; dùng bảng giá trị biên để kiểm tra mức độ **đúng và đủ của các ca**.
+1. Confirm the free-shipping requirement at **500,000 or more** and the currency unit used.
+2. Add regression tests at 499,999, 500,000, and 500,001.
+3. Fix the comparison operator; keep assertions tied to business requirements.
+4. Trace the path from cart data to the fee function so pre-discount and post-discount subtotals are not confused.
+5. Keep coverage as a signal for unexecuted branches; use boundary value tables to check **accuracy and sufficiency of test cases**.
 
-Tình huống này minh họa rằng **coverage chính xác vẫn có thể đi cùng bộ kiểm thử chưa đủ mạnh**. Cách cải thiện là kết hợp nhiều loại bằng chứng.
+This scenario illustrates that **accurate coverage can still coexist with an insufficiently strong test suite**. The improvement is combining multiple forms of evidence.
 
-## 16. Bài tập tự đánh giá
+## 16. Self-assessment exercises
 
-### Tình huống A: 100% câu lệnh, 50% nhánh
+### Scenario A: 100% statements, 50% branches
 
-Xét:
+Consider:
 
 ~~~java
 int handlingFee(boolean urgent) {
@@ -634,56 +634,55 @@ int handlingFee(boolean urgent) {
 }
 ~~~
 
-Bài test duy nhất gọi `handlingFee(true)` và kiểm tra kết quả 20.000.
+The only test calls `handlingFee(true)` and asserts 20,000.
 
-**Câu hỏi:** theo mô hình đếm câu lệnh và hai nhánh của `if`, mức bao phủ là bao nhiêu? Thiếu trường hợp nào?
+**Question:** under statement counting and two `if` branches, what is the coverage? Which case is missing?
 
-**Gợi ý:** các câu lệnh đều đã chạy, nhưng mới có hướng `true`. Cần test `handlingFee(false)` và kỳ vọng 10.000.
+**Hint:** all statements ran, but only the `true` path executed. Add a test for `handlingFee(false)` expecting 10,000.
 
-### Tình huống B: 100% nhánh, vẫn sai yêu cầu
+### Scenario B: 100% branches, still violates requirement
 
-Một hàm miễn phí khi giá trị đơn **lớn hơn hoặc bằng** 1.000, nhưng mã dùng `> 1_000`. Test với 900 và 1.100 đều đỗ.
+A function grants free shipping when order value is **greater than or equal to** 1,000, yet the code uses `> 1_000`. Tests with 900 and 1,100 both pass.
 
-**Câu hỏi:** vì sao độ bao phủ nhánh có thể đã đầy đủ nhưng lỗi vẫn còn?
+**Question:** why can branch coverage be complete while the bug remains?
 
-**Gợi ý:** hai hướng điều kiện đã được đi qua, song ca đúng ngưỡng 1.000 bị bỏ sót. Hãy bổ sung các giá trị biên 999, 1.000, 1.001.
+**Hint:** both condition outcomes were traversed, yet the exact 1,000 threshold was missed. Add boundary values 999, 1,000, and 1,001.
 
-### Tình huống C: nhánh xử lý timeout chưa chạy
+### Scenario C: unexecuted timeout-handling branch
 
-Mã gọi API thanh toán, bắt một loại ngoại lệ timeout rồi chuyển sang trạng thái “chờ xác nhận”. Báo cáo chỉ ra phần xử lý timeout chưa bao phủ.
+Code calls a payment API, catches a timeout exception, and transitions to “pending confirmation”. The report shows the timeout handler is uncovered.
 
-**Câu hỏi:** nên làm gì để có bằng chứng mà không chờ nhà cung cấp thật gặp sự cố?
+**Question:** what should you do to gather evidence without waiting for a real provider outage?
 
-**Gợi ý:** tạo stub hoặc môi trường tích hợp có thể trả timeout theo yêu cầu, kiểm tra trạng thái và số lần gọi. Nếu cần xác minh tính nhất quán giao dịch và hàng đợi, bổ sung kiểm thử tích hợp tại ranh giới thực.
+**Hint:** build a stub or integration environment that returns a timeout on demand, and check state and call counts. If transaction and queue consistency need verification, add integration tests at the real boundary.
 
-### Tình huống D: một điều kiện ghép
+### Scenario D: a compound condition
 
-Chức năng chỉ cho phép giảm giá khi `premium && amount >= threshold`. Bộ test chỉ có hai ca: khách thường với tiền thấp, khách premium với tiền cao.
+A feature only grants a discount when `premium && amount >= threshold`. The suite has only two cases: regular customer with low amount, premium customer with high amount.
 
-**Câu hỏi:** những tổ hợp nào còn thiếu và vì sao cần xem thêm cách công cụ đếm nhánh?
+**Question:** which combinations are missing and why should you also check how the tool counts branches?
 
-**Gợi ý:** khách thường có tiền cao và khách premium có tiền thấp chưa được thử. Hai kết quả Boolean tổng thể không tự nói rõ mọi điều kiện con đã được đánh giá theo cả hai hướng trong bytecode.
+**Hint:** regular customer with high amount and premium customer with low amount have not been tried. Two overall Boolean outcomes do not automatically show all sub-conditions evaluated both ways in bytecode.
 
-## 17. Checklist khi diễn giải báo cáo coverage
+## 17. Checklist for interpreting coverage reports
 
-- [ ] Tôi biết báo cáo đo **statement, line, instruction hay branch coverage**.
-- [ ] Tôi biết phiên bản mã, phạm vi và bộ test dùng để tạo báo cáo.
-- [ ] Tôi không coi “dòng đã chạy” là “hành vi đã được xác minh”.
-- [ ] Test có assertion dựa trên yêu cầu hoặc hợp đồng được xác nhận.
-- [ ] Các nhánh mới và nhánh lỗi quan trọng đã được phân tích.
-- [ ] Tôi đã kiểm tra **giá trị biên** ngay cả khi coverage đã là 100%.
-- [ ] Với điều kiện ghép, tôi hiểu những điều kiện con và tổ hợp nào đã được kiểm tra.
-- [ ] Tôi đã xem xét ngoại lệ, trạng thái, đồng thời và ranh giới tích hợp nếu phù hợp.
-- [ ] Tôi biết coverage không đo được hành vi còn thiếu trong đặc tả hoặc mã chưa viết.
-- [ ] Mọi loại trừ khỏi báo cáo có lý do và phạm vi rõ ràng.
-- [ ] Tôi không thêm test chỉ gọi hàm để làm đẹp phần trăm.
-- [ ] Tôi có thể giải thích bằng chứng nào giúp tin vào thay đổi và điều nào vẫn chưa được kiểm chứng.
+- [ ] I know whether the report measures **statement, line, instruction, or branch coverage**.
+- [ ] I know the code version, scope, and test suite used to generate the report.
+- [ ] I do not equate “line executed” with “behavior verified”.
+- [ ] Tests have assertions derived from confirmed requirements or contracts.
+- [ ] New branches and critical error branches have been analyzed.
+- [ ] I checked **boundary values** even when coverage was 100%.
+- [ ] For compound conditions, I understand which sub-conditions and combinations were checked.
+- [ ] I considered exceptions, state, concurrency, and integration boundaries where relevant.
+- [ ] I know coverage cannot measure missing behavior in specs or unwritten code.
+- [ ] Any report exclusions have clear justification and scope.
+- [ ] I do not add assertionless method-calling tests just to polish percentages.
+- [ ] I can explain what evidence supports confidence in the change and what remains unverified.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Độ bao phủ câu lệnh** cho biết câu lệnh nào đã chạy; **độ bao phủ nhánh** bổ sung thông tin về các hướng rẽ trong luồng điều khiển. Chúng là những tín hiệu quan trọng để tìm phần mã chưa được tập kiểm thử chạm tới, đặc biệt trong những thay đổi có thêm điều kiện và trường hợp lỗi.
+**Statement coverage** shows which statements ran; **branch coverage** adds information about control-flow directions. Both are valuable signals for finding code untouched by tests, especially in changes introducing new conditions and error cases.
 
-Tuy nhiên, **không có tỷ lệ coverage nào tự chứng minh phần mềm đúng**. Một test cần oracle đúng và assertion đủ mạnh; một nhánh được bao phủ cần đầu vào phù hợp, nhất là tại các giá trị biên; còn các rủi ro về dữ liệu, đồng thời và tích hợp đòi hỏi bằng chứng khác.
+However, **no coverage percentage by itself proves software is correct**. A test needs an accurate oracle and strong assertions; a covered branch needs suitable inputs, especially at boundary values; and data, concurrency, and integration risks demand other evidence.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, sử dụng coverage đúng cách nghĩa là biến báo cáo thành **câu hỏi cụ thể về những hành vi cần xác minh**. Người bảo trì có thể tự tin hơn khi mã thay đổi nếu họ biết rõ các trường hợp đã được kiểm thử, lý do lựa chọn chúng và giới hạn của kết luận — thay vì chỉ nhìn vào một con số phần trăm.
-
+In **CODE_QUALITY_FUNDAMENTALS**, using coverage properly means turning reports into **specific questions about behaviors needing verification**. Maintainers gain real confidence when changing code if they know precisely which cases were tested, why they were chosen, and the limits of the conclusion—rather than staring at a percentage alone.

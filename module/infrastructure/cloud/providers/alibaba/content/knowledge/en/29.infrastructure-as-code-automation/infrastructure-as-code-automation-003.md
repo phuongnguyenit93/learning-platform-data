@@ -1,57 +1,57 @@
-# Template ROS với parameter, output và dependency
+# ROS Templates with Parameters, Outputs, and Dependencies
 
-> **Chương:** IaC và tự động hóa  
+> **Chapter:** IaC and Automation  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Phạm vi:** Tạo và quản lý hạ tầng Alibaba Cloud bằng Resource Orchestration Service (ROS), tập trung vào cách tham số hóa template, xuất giá trị sau triển khai và thiết kế quan hệ phụ thuộc giữa các tài nguyên. Ví dụ dùng VPC, vSwitch và Security Group để tạo nền mạng cho ứng dụng Java/Spring Boot trên ECS hoặc ACK.
+> **Scope:** Creating and managing Alibaba Cloud infrastructure using Resource Orchestration Service (ROS), focusing on how to parameterize templates, export post-deployment values, and design dependency relationships between resources. Examples use VPC, vSwitch, and Security Group to build a network foundation for a Java/Spring Boot application on ECS or ACK.
 
-## 1. Tại sao cần ROS template?
+## 1. Why Use ROS Templates?
 
-Khi triển khai ứng dụng lên Alibaba Cloud, một hệ thống có thể cần tài khoản và quyền RAM, VPC/vSwitch, ECS, OSS, RDS, container ACK, cân bằng tải và các dịch vụ tích hợp sự kiện. Nếu mọi tài nguyên được tạo thủ công trên console, môi trường development, staging và production dễ trở nên không nhất quán: vSwitch khác CIDR, Security Group mở sai cổng, quyền RAM quá rộng hoặc tài nguyên thiếu nhãn quản lý chi phí.
+When deploying an application onto Alibaba Cloud, a system may require accounts and RAM permissions, VPC/vSwitch, ECS, OSS, RDS, ACK containers, load balancers, and event integration services. If every resource is created manually in the console, development, staging, and production environments easily drift out of alignment: vSwitches with mismatched CIDRs, Security Groups exposing wrong ports, overly broad RAM permissions, or resources missing cost-allocation tags.
 
-**Infrastructure as Code (IaC)** mô tả trạng thái mong muốn của hạ tầng trong tệp có thể kiểm soát phiên bản, review, kiểm tra và áp dụng lặp lại. **Alibaba Cloud Resource Orchestration Service (ROS)** cho phép khai báo các tài nguyên Alibaba Cloud bằng template JSON/YAML rồi triển khai chúng thành **stack**.
+**Infrastructure as Code (IaC)** describes desired infrastructure state in files that can be version-controlled, peer-reviewed, validated, and applied repeatedly. **Alibaba Cloud Resource Orchestration Service (ROS)** lets you declare Alibaba Cloud resources in JSON/YAML templates and deploy them as **stacks**.
 
-Trong một ROS template:
+Inside a ROS template:
 
-- **Parameters** biến template thành cấu hình có thể sử dụng cho nhiều môi trường.
-- **Resources** khai báo các tài nguyên và thuộc tính cần tạo.
-- **Outputs** trả về thông tin có ích sau khi stack triển khai, chẳng hạn VPC ID, vSwitch ID hoặc Security Group ID.
-- **Ref / Fn::GetAtt** tham chiếu parameter hoặc thuộc tính tài nguyên và giúp ROS xác định quan hệ phụ thuộc.
-- **DependsOn** khai báo phụ thuộc thứ tự một cách tường minh khi cần thêm điều kiện chờ ngoài các tham chiếu sẵn có.
-- **Conditions, Mappings, Rules, Metadata** có thể bổ sung khả năng chọn nhánh, ánh xạ cấu hình, kiểm tra tham số và hỗ trợ biểu diễn template.
+- **Parameters** turn a template into a reusable configuration across environments.
+- **Resources** declare the resources and properties to provision.
+- **Outputs** return useful details after stack deployment, such as VPC ID, vSwitch ID, or Security Group ID.
+- **Ref / Fn::GetAtt** reference parameters or resource attributes and help ROS infer dependency relationships.
+- **DependsOn** declares explicit ordering dependencies when additional wait conditions are required beyond implicit references.
+- **Conditions, Mappings, Rules, Metadata** add branching, configuration lookup tables, parameter validation, and template presentation metadata.
 
-Bài này đào sâu ba phần đầu cùng dependency graph để người học có thể tự đọc, viết và kiểm tra template ROS.
+This lesson dives into the first three sections along with the dependency graph so learners can read, author, and validate ROS templates independently.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt template, stack, logical ID và physical resource ID.
-2. Viết parameter với kiểu dữ liệu, default và ràng buộc đầu vào.
-3. Sử dụng Ref, Fn::GetAtt, Fn::Join trong một template có thể triển khai.
-4. Giải thích dependency ngầm và DependsOn tường minh.
-5. Xuất Outputs để kết nối hạ tầng với pipeline/ứng dụng, không lộ secrets.
-6. Tạo stack, kiểm tra events, cập nhật qua change set và xử lý rollback.
-7. Rà soát an toàn, quyền RAM, chi phí và drift trước khi đưa cấu hình vào production.
+1. Distinguish template, stack, logical ID, and physical resource ID.
+2. Author parameters with data types, defaults, and input constraints.
+3. Use `Ref`, `Fn::GetAtt`, and `Fn::Join` in a deployable template.
+4. Explain implicit dependencies and explicit `DependsOn`.
+5. Export `Outputs` to connect infrastructure with pipelines/applications without exposing secrets.
+6. Create stacks, inspect events, update via change sets, and handle rollbacks.
+7. Review security, RAM permissions, costs, and drift before promoting configurations to production.
 
-## 2. Template và stack không phải là một
+## 2. Templates and Stacks Are Not the Same
 
-| Khái niệm | Giải thích | Ví dụ |
+| Concept | Explanation | Example |
 |---|---|---|
-| Template | Tệp YAML/JSON mô tả tài nguyên và cấu hình mong muốn | network.yaml |
-| Stack | Một lần hiện thực hóa template trong tài khoản/region, với parameter cụ thể | checkout-network-dev |
-| Logical ID | Tên nội bộ của tài nguyên bên trong template | AppVPC |
-| Physical ID | Định danh do dịch vụ cloud cấp cho tài nguyên thật | vpc-... |
-| Stack parameter | Giá trị được cung cấp khi tạo hoặc cập nhật stack | Environment=dev |
-| Stack output | Giá trị được ROS trả về sau khi tạo tài nguyên | VpcId, VSwitchId |
-| Dependency graph | Đồ thị mô tả resource nào phải hoàn tất trước resource nào | VPC → vSwitch |
-| Change set | Tập thay đổi dự kiến trước khi áp dụng vào stack | Thêm một ingress rule |
-| Drift | Trạng thái resource thật không còn khớp trạng thái stack quản lý | Sửa Security Group ngoài ROS |
+| Template | YAML/JSON file describing desired resources and configuration | `network.yaml` |
+| Stack | A single instantiation of a template in an account/region with concrete parameters | `checkout-network-dev` |
+| Logical ID | Internal name of a resource inside the template | `AppVPC` |
+| Physical ID | Identifier assigned by the cloud service to the real resource | `vpc-...` |
+| Stack parameter | Value supplied when creating or updating a stack | `Environment=dev` |
+| Stack output | Value returned by ROS after provisioning resources | `VpcId`, `VSwitchId` |
+| Dependency graph | Graph showing which resource must finish before another starts | VPC → vSwitch |
+| Change set | Preview of proposed changes before applying them to a stack | Adding an ingress rule |
+| Drift | Actual resource state no longer matches stack-managed state | Editing a Security Group outside ROS |
 
-Một template có thể được dùng để tạo nhiều stack khác nhau. ROS áp dụng template cho từng **tài khoản, region, quyền và parameter**; resource name hoặc logical ID giống nhau trong hai stack không có nghĩa chúng trỏ tới cùng một resource vật lý.
+A single template can instantiate multiple distinct stacks. ROS applies the template per **account, region, permissions, and parameters**; identical resource names or logical IDs across two stacks do not mean they point to the same physical resource.
 
 ~~~mermaid
 flowchart LR
-    G["Git: ROS YAML template"] --> P["Parameters theo môi trường"]
+    G["Git: ROS YAML template"] --> P["Environment-specific Parameters"]
     P --> ROS["Alibaba Cloud ROS"]
     ROS --> DEV["Stack: checkout-dev"]
     ROS --> STG["Stack: checkout-staging"]
@@ -61,15 +61,15 @@ flowchart LR
     PROD --> OUT3["Outputs: VpcId, VSwitchId, SG ID"]
 ~~~
 
-**Lưu ý:** ví dụ chỉ minh họa tổ chức stack. Mỗi môi trường nên có cách quản lý quyền truy cập và lịch sử thay đổi phù hợp; không mặc định development và production được phép chia sẻ cùng RAM role hoặc network.
+**Note:** This example only illustrates stack organization. Each environment should maintain appropriate access control and change history; never assume development and production may share the same RAM role or network.
 
-## 3. Cấu trúc chung của ROS template
+## 3. General Structure of a ROS Template
 
-Một ROS template thường có cấu trúc:
+A ROS template typically has the following structure:
 
 ~~~yaml
 ROSTemplateFormatVersion: '2015-09-01'
-Description: Mô tả ngắn về hạ tầng sẽ tạo
+Description: Brief description of the infrastructure to be created
 
 Metadata: {}
 Parameters: {}
@@ -80,23 +80,23 @@ Outputs: {}
 Rules: {}
 ~~~
 
-**ROSTemplateFormatVersion** là trường bắt buộc, giá trị đang được ROS sử dụng trong các ví dụ tài liệu là **2015-09-01**. Các phần còn lại có thể tùy chọn tùy yêu cầu template. Trên thực tế, bạn thường cần **Resources** để tạo hạ tầng, và có thể sử dụng **Parameters** cùng **Outputs** để tái sử dụng và kết nối các thành phần.
+**`ROSTemplateFormatVersion`** is a required field; the value used across current ROS documentation examples is **`2015-09-01`**. The remaining sections are optional depending on template requirements. In practice, you usually need **`Resources`** to provision infrastructure and **`Parameters`** plus **`Outputs`** to reuse templates and wire components together.
 
-| Thành phần | Chức năng | Câu hỏi tự kiểm tra |
+| Component | Function | Self-check question |
 |---|---|---|
-| ROSTemplateFormatVersion | Khai báo phiên bản cú pháp template | Template dùng đúng format ROS không? |
-| Description | Mục đích, phạm vi, giả định | Người review biết nó tạo gì không? |
-| Parameters | Nhận giá trị đầu vào có ràng buộc | Có hard-code thứ đáng lẽ tùy môi trường không? |
-| Mappings | Bảng ánh xạ cấu hình | Cần chọn AMI/image/size theo region không? |
-| Conditions | Tạo resource có điều kiện | Có tài nguyên chỉ tồn tại trên production không? |
-| Resources | Tài nguyên chính và thuộc tính | Đã khai báo dependency đúng chưa? |
-| Outputs | Giá trị dùng sau triển khai | Có xuất quá nhiều thông tin nhạy cảm không? |
-| Rules | Xác minh các điều kiện parameter kết hợp | Có tổ hợp parameter bất hợp lệ cần từ chối không? |
-| Metadata | Thông tin bổ trợ như nhóm tham số | Console có đủ dễ sử dụng không? |
+| `ROSTemplateFormatVersion` | Declares template syntax version | Does the template use the valid ROS format? |
+| `Description` | Purpose, scope, and assumptions | Can reviewers understand what it creates? |
+| `Parameters` | Accepts constrained input values | Is anything hardcoded that should vary by environment? |
+| `Mappings` | Configuration lookup tables | Do we need to pick AMIs/images/sizes by region? |
+| `Conditions` | Conditional resource creation | Should certain resources exist only in production? |
+| `Resources` | Core resources and properties | Are dependencies declared properly? |
+| `Outputs` | Post-deployment values | Are we exposing excessive or sensitive information? |
+| `Rules` | Cross-parameter validation rules | Are there invalid parameter combinations to reject? |
+| `Metadata` | Supplementary info such as parameter groups | Is the console experience clear enough? |
 
-### 3.1. YAML và JSON
+### 3.1. YAML and JSON
 
-ROS hỗ trợ cả YAML và JSON. YAML thường dễ đọc, dễ review đối với template dài nhưng nhạy với indent và type. Ví dụ giá trị CIDR hoặc port range nên được viết dạng chuỗi khi resource property yêu cầu String:
+ROS supports both YAML and JSON. YAML is generally easier to read and review in longer templates, though sensitive to indentation and scalar typing. For example, CIDR blocks or port ranges should be quoted as strings when a resource property expects `String`:
 
 ~~~yaml
 CidrBlock: '10.20.0.0/16'
@@ -104,46 +104,46 @@ PortRange: '8080/8080'
 ROSTemplateFormatVersion: '2015-09-01'
 ~~~
 
-Trong template lớn, không trộn cú pháp gọi hàm của AWS CloudFormation với ROS mà không kiểm tra tài liệu. Dù có tên hàm tương tự, **resource types ALIYUN::...**, thuộc tính và giới hạn cập nhật do ROS và dịch vụ Alibaba Cloud quy định.
+In large templates, do not mix AWS CloudFormation intrinsic syntax with ROS without checking the documentation. Despite similar function names, **`ALIYUN::...` resource types**, properties, and update constraints are defined by ROS and Alibaba Cloud services.
 
-## 4. Parameters: đầu vào của template
+## 4. Parameters: Template Inputs
 
-### 4.1. Parameter dùng để giải quyết điều gì?
+### 4.1. What Problems Do Parameters Solve?
 
-Một template xây VPC cho nhiều môi trường có thể cần:
+A multi-environment VPC template might require:
 
-- **Environment:** dev, staging hay prod.
-- **ZoneId:** vùng khả dụng có trong region được chọn.
-- **VpcCidrBlock:** dải mạng của VPC.
-- **VSwitchCidrBlock:** dải subnet thuộc VPC.
-- **TrustedSourceCidr:** nguồn mạng nội bộ được phép truy cập một cổng dịch vụ.
-- **InstanceType hoặc ImageId:** nếu mở rộng template để tạo ECS.
+- **Environment:** `dev`, `staging`, or `prod`.
+- **ZoneId:** an availability zone present in the chosen region.
+- **VpcCidrBlock:** address range for the VPC.
+- **VSwitchCidrBlock:** subnet range inside the VPC.
+- **TrustedSourceCidr:** internal network source permitted to reach a service port.
+- **InstanceType or ImageId:** if extending the template to create ECS instances.
 
-Thay vì sửa trực tiếp template cho mỗi môi trường, người triển khai cung cấp giá trị parameter khi tạo/update stack. Điều này giúp code review tập trung vào kiến trúc và áp dụng chính sách khác nhau bằng giá trị có kiểm soát.
+Instead of editing the template directly for each environment, operators supply parameter values during stack creation or updates. This keeps code reviews focused on architecture while enforcing environment-specific policies through controlled inputs.
 
-### 4.2. Các thuộc tính parameter thường dùng
+### 4.2. Common Parameter Attributes
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 |---|---|---|
-| Type | Loại dữ liệu | String, Number, Boolean, CommaDelimitedList, Json |
-| Default | Giá trị nếu người tạo stack không cung cấp | dev |
-| AllowedValues | Chỉ chấp nhận tập giá trị liệt kê | dev, staging, prod |
-| AllowedPattern | Regex áp dụng cho String nếu hỗ trợ bởi tham số cụ thể | Chỉ các ký tự phù hợp quy ước |
-| MinLength / MaxLength | Ràng buộc chiều dài String | 3 đến 20 ký tự |
-| MinValue / MaxValue | Ràng buộc Number | 1 đến 10 |
-| Label | Tên hiển thị trong giao diện | Environment |
-| Description | Mô tả ý nghĩa đầu vào | ID của availability zone |
-| ConstraintDescription | Thông báo khi không đạt điều kiện | Chỉ được chọn môi trường đã duyệt |
-| NoEcho | Che giá trị parameter trong một số màn hình ROS | true |
-| AssociationProperty | Hỗ trợ UI chọn ID tài nguyên/loại thuộc tính được ROS hỗ trợ | ALIYUN::ECS::Instance::ZoneId |
+| `Type` | Data type | `String`, `Number`, `Boolean`, `CommaDelimitedList`, `Json` |
+| `Default` | Fallback value if the caller omits it | `dev` |
+| `AllowedValues` | Accepts only listed values | `dev`, `staging`, `prod` |
+| `AllowedPattern` | Regex applied to `String` if supported by that parameter | Characters matching naming conventions |
+| `MinLength` / `MaxLength` | `String` length bounds | 3 to 20 characters |
+| `MinValue` / `MaxValue` | `Number` range bounds | 1 to 10 |
+| `Label` | Display name in the UI | `Environment` |
+| `Description` | Explains the meaning of the input | Availability zone ID |
+| `ConstraintDescription` | Error message shown when validation fails | Must select an approved environment |
+| `NoEcho` | Masks parameter value in supported ROS screens | `true` |
+| `AssociationProperty` | Helps the UI pick ROS-supported resource IDs/attribute types | `ALIYUN::ECS::Instance::ZoneId` |
 
-Tài liệu ROS có thêm loại tham số liên quan **OOS Parameter Store** và metadata giúp xây giao diện nhập tham số. Nên ưu tiên cách quản lý parameter/secret phù hợp với phiên bản và môi trường thay vì cố gắng xây một bộ param quá linh hoạt.
+ROS documentation also provides parameter types linked to **OOS Parameter Store** and metadata for building parameter forms. Prefer parameter and secret management patterns compatible with your version and environment rather than over-engineering overly flexible parameter schemas.
 
 ~~~yaml
 Parameters:
   Environment:
     Type: String
-    Description: Môi trường sẽ triển khai
+    Description: Target deployment environment
     Default: dev
     AllowedValues:
       - dev
@@ -152,7 +152,7 @@ Parameters:
 
   ZoneId:
     Type: String
-    Description: Availability Zone trong region đã chọn
+    Description: Availability Zone in the selected region
 
   ReplicaCount:
     Type: Number
@@ -161,11 +161,11 @@ Parameters:
     MaxValue: 5
 ~~~
 
-ROS kiểm tra các ràng buộc có khai báo. Tuy vậy, **AllowedValues** của một CIDR không thay cho kiểm tra subnet thực tế, và tham số vùng khả dụng hợp cú pháp chưa chắc được hỗ trợ cho mọi resource/service đang triển khai.
+ROS validates declared constraints. However, `AllowedValues` on a CIDR does not replace real subnet validation, and a syntactically valid zone parameter is not guaranteed to support every resource or service being deployed.
 
-### 4.3. NoEcho không phải hệ thống quản lý secrets
+### 4.3. `NoEcho` Is Not a Secrets Management System
 
-Ví dụ:
+Example:
 
 ~~~yaml
 Parameters:
@@ -176,13 +176,13 @@ Parameters:
     MaxLength: 64
 ~~~
 
-**NoEcho** giúp che giá trị trên các màn hình hoặc API hiển thị parameter được ROS hỗ trợ. Nó **không tự đảm bảo** secret không xuất hiện ở application logs, UserData, command line, resource property, artifact CI, stack output hoặc hệ thống khác.
+**`NoEcho`** masks values in ROS-supported UI views or APIs that display parameters. It **does not guarantee** that a secret stays out of application logs, `UserData`, command lines, resource properties, CI artifacts, stack outputs, or external systems.
 
-Đối với mật khẩu RDS, credential ứng dụng, API key và khóa ký, nên dùng **Alibaba Cloud KMS/Secrets Manager hoặc cơ chế secret được duyệt**, cấp quyền RAM tối thiểu và không đưa secret vào Outputs. Nếu buộc phải cung cấp một secret dạng parameter, hãy kiểm tra đầy đủ nơi giá trị có thể bị lộ trong suốt lifecycle, kể cả lịch sử lệnh CI/CD.
+For RDS passwords, application credentials, API keys, and signing keys, use **Alibaba Cloud KMS/Secrets Manager or an approved secret mechanism**, grant least-privilege RAM permissions, and never expose secrets in `Outputs`. If a secret must be passed as a parameter, trace every place that value might surface across the entire lifecycle, including CI/CD command history.
 
-## 5. Resources: định nghĩa tài nguyên vật lý bằng logical ID
+## 5. Resources: Defining Physical Resources via Logical IDs
 
-Một resource có các thành phần thường gặp:
+A resource typically has these components:
 
 ~~~yaml
 Resources:
@@ -193,14 +193,14 @@ Resources:
       CidrBlock: '10.20.0.0/16'
 ~~~
 
-Ở đây:
+Here:
 
-- **AppVPC** là logical ID, ổn định trong template; không phải VPC ID thật.
-- **ALIYUN::ECS::VPC** là resource type của ROS, không có nghĩa bạn đã tạo một ECS instance.
-- **Properties** là danh sách thuộc tính ROS chuyển tới API tài nguyên tương ứng.
-- VPC vật lý sau khi tạo sẽ có ID như **vpc-...** do Alibaba Cloud cấp.
+- **`AppVPC`** is the logical ID, stable inside the template; it is not the real VPC ID.
+- **`ALIYUN::ECS::VPC`** is the ROS resource type; it does not mean you created an ECS instance.
+- **`Properties`** is the set of attributes ROS passes to the target resource API.
+- Once provisioned, the physical VPC receives an Alibaba Cloud-assigned ID such as **`vpc-...`**.
 
-Khi thêm vSwitch, cần tham chiếu VPC đã tạo:
+When adding a vSwitch, reference the created VPC:
 
 ~~~yaml
 Resources:
@@ -218,18 +218,18 @@ Resources:
       CidrBlock: '10.20.10.0/24'
 ~~~
 
-**Lưu ý:** ZoneId trong đoạn trên chỉ minh họa. Khi triển khai thật, dùng Zone ID mà tài khoản/region hỗ trợ và kiểm tra CIDR của vSwitch thuộc CIDR VPC, không trùng vùng đã dùng.
+**Note:** `ZoneId` above is illustrative only. In live deployments, choose a `ZoneId` supported in your account/region and confirm the vSwitch CIDR sits inside the VPC CIDR without overlapping existing subnets.
 
-## 6. Ref: tham chiếu tham số hoặc tài nguyên
+## 6. `Ref`: Referencing Parameters or Resources
 
-**Ref** có hai cách dùng quan trọng:
+**`Ref`** has two primary uses:
 
-| Cách dùng | Ví dụ | Giá trị thu được |
+| Usage | Example | Returned value |
 |---|---|---|
-| Tham chiếu parameter | Ref: VpcCidrBlock | Giá trị VpcCidrBlock người dùng nhập |
-| Tham chiếu resource | Ref: AppVPC | Giá trị Ref của resource; với ALIYUN::ECS::VPC là VPC ID |
+| Reference a parameter | `Ref: VpcCidrBlock` | The `VpcCidrBlock` value supplied by the caller |
+| Reference a resource | `Ref: AppVPC` | The resource's `Ref` return value; for `ALIYUN::ECS::VPC`, the VPC ID |
 
-Ví dụ:
+Example:
 
 ~~~yaml
 Parameters:
@@ -253,7 +253,7 @@ Resources:
       CidrBlock: '10.20.10.0/24'
 ~~~
 
-Đường đi dữ liệu:
+Data flow:
 
 ~~~mermaid
 flowchart LR
@@ -261,13 +261,13 @@ flowchart LR
     V -->|"Ref → VPC physical ID"| S["AppVSwitch.VpcId"]
 ~~~
 
-**Đừng nhầm:** Ref đến một resource không được đảm bảo luôn trả thuộc tính bạn mong muốn đối với mọi loại tài nguyên. Hãy kiểm tra phần **Return values** trong tài liệu đúng loại ALIYUN::...; nếu cần thuộc tính khác, dùng **Fn::GetAtt**.
+**Do not confuse:** `Ref` on a resource is not guaranteed to return whichever attribute you expect across every resource type. Check the **Return values** section in the docs for that exact `ALIYUN::...` type; when you need another attribute, use **`Fn::GetAtt`**.
 
-## 7. Fn::GetAtt: lấy thuộc tính resource
+## 7. `Fn::GetAtt`: Retrieving Resource Attributes
 
-Nếu Ref trả giá trị mặc định của resource, **Fn::GetAtt** cho phép lấy một thuộc tính đầu ra cụ thể được resource type hỗ trợ.
+While `Ref` returns a resource's default identifier/value, **`Fn::GetAtt`** retrieves a specific output attribute supported by that resource type.
 
-Cú pháp YAML dạng đầy đủ:
+Full YAML syntax:
 
 ~~~yaml
 Fn::GetAtt:
@@ -275,21 +275,21 @@ Fn::GetAtt:
   - VSwitchId
 ~~~
 
-Ví dụ với Outputs:
+Example in `Outputs`:
 
 ~~~yaml
 Outputs:
   VSwitchId:
-    Description: ID của vSwitch đã tạo
+    Description: ID of the created vSwitch
     Value:
       Fn::GetAtt:
         - AppVSwitch
         - VSwitchId
 ~~~
 
-Các thuộc tính xuất được khác nhau theo resource type. Chẳng hạn loại **ALIYUN::ECS::VPC** hỗ trợ các output như VpcId; **ALIYUN::ECS::SecurityGroup** hỗ trợ SecurityGroupId.
+Exportable attributes vary by resource type. For example, **`ALIYUN::ECS::VPC`** supports outputs such as `VpcId`, while **`ALIYUN::ECS::SecurityGroup`** supports `SecurityGroupId`.
 
-### 7.1. So sánh Ref và Fn::GetAtt
+### 7.1. Comparing `Ref` and `Fn::GetAtt`
 
 ~~~yaml
 Outputs:
@@ -304,11 +304,11 @@ Outputs:
         - VpcId
 ~~~
 
-Trong trường hợp **ALIYUN::ECS::VPC**, hai cách trên đều lấy VPC ID. Khi cần các thuộc tính không phải giá trị Ref mặc định, phải dùng tên attribute có trong phần output của resource type.
+For **`ALIYUN::ECS::VPC`**, both forms return the VPC ID. Whenever you need attributes other than the default `Ref` value, you must specify an attribute name listed in that resource type's output documentation.
 
-### 7.2. Fn::Join cho tên phụ thuộc tham số
+### 7.2. `Fn::Join` for Parameter-Driven Names
 
-Hàm **Fn::Join** nối các chuỗi:
+The **`Fn::Join`** function concatenates strings:
 
 ~~~yaml
 VpcName:
@@ -319,53 +319,53 @@ VpcName:
       - vpc
 ~~~
 
-Nếu **Environment = dev**, VpcName thành **checkout-dev-vpc**. Cách này phù hợp đặt tên theo môi trường nhưng cần kiểm tra giới hạn chiều dài/ký tự của tài nguyên đích. Không dùng tên hiển thị làm thay thế cho physical ID khi liên kết các resource.
+If **`Environment = dev`**, `VpcName` becomes **`checkout-dev-vpc`**. This pattern works well for environment-scoped naming, though you must check length and character restrictions on the target resource. Never use display names in place of physical IDs when linking resources.
 
-## 8. Outputs: giao diện kết quả của stack
+## 8. `Outputs`: The Stack's Result Interface
 
-Một stack thường cần trả lại thông tin để người vận hành hoặc CI/CD biết những resource đã được tạo:
+A stack often needs to return details so operators or CI/CD pipelines know which resources were provisioned:
 
 ~~~yaml
 Outputs:
   VpcId:
-    Description: VPC ID phục vụ tích hợp mạng
+    Description: VPC ID for network integration
     Value:
       Ref: AppVPC
 
   VSwitchId:
-    Description: ID của private vSwitch
+    Description: ID of the private vSwitch
     Value:
       Fn::GetAtt:
         - AppVSwitch
         - VSwitchId
 ~~~
 
-### 8.1. Outputs dùng để làm gì?
+### 8.1. What Are `Outputs` Used For?
 
-- Truyền VpcId/VSwitchId cho bước cấu hình ECS hoặc môi trường ứng dụng khác.
-- Cập nhật metadata triển khai để pipeline biết Security Group ID.
-- Ghi nhận resource IDs vào hồ sơ vận hành hoặc hệ thống inventory được phép.
-- Giúp người học kiểm tra stack mà không phải tra cứu từng resource thủ công.
+- Passing `VpcId`/`VSwitchId` into subsequent ECS provisioning or application environment steps.
+- Updating deployment metadata so pipelines know the Security Group ID.
+- Recording resource IDs in operational runbooks or authorized inventory systems.
+- Helping learners inspect stack results without looking up each resource manually.
 
-**Lưu ý quan trọng về an toàn:** Outputs không phải secret store. Không xuất password, API Key, token, private key, connection string có nhúng credential hoặc toàn bộ cấu hình nhạy cảm. Dù tên tài nguyên không phải secret, metadata có thể tiết lộ topology; quyền xem stack outputs vẫn cần được kiểm soát.
+**Important security note:** `Outputs` are not a secret store. Never output passwords, API keys, tokens, private keys, connection strings containing credentials, or full sensitive configurations. Even though resource names are not secrets, metadata can reveal internal topology; access to view stack outputs must still be controlled.
 
-### 8.2. Outputs không tự tạo kết nối giữa hai stack
+### 8.2. `Outputs` Do Not Automatically Link Two Stacks
 
-Stack A xuất **VpcId** không tự động có nghĩa Stack B được phép truy cập hoặc sẽ tự đọc output này. Để dùng chung dữ liệu, pipeline có thể đọc output thông qua ROS API/CLI rồi cung cấp làm parameter đầu vào cho Stack B, hoặc dùng cơ chế tham chiếu cross-stack được ROS hỗ trợ trong thiết kế đã xác minh.
+Stack A exporting **`VpcId`** does not automatically grant Stack B permission to access or read that output. To share values, a pipeline can read the output via the ROS API/CLI and pass it as an input parameter to Stack B, or use a ROS-supported cross-stack reference mechanism within a verified design.
 
-Khi thiết kế dependency giữa stack, nên chỉ rõ:
+When designing cross-stack dependencies, specify:
 
-1. Nguồn thật của giá trị.
-2. Ai được quyền đọc giá trị.
-3. Lúc nào giá trị được cập nhật.
-4. Nếu stack nguồn bị thay thế/xóa thì stack nhận phải xử lý thế nào.
-5. Có cần giữ vòng đời tài nguyên nguồn dài hơn tài nguyên đích không.
+1. The authoritative source of the value.
+2. Who is permitted to read the value.
+3. When the value is updated.
+4. How the consumer stack handles replacement or deletion of the source stack.
+5. Whether the source resource lifecycle must outlive the target resource.
 
-## 9. Dependency: ROS xác định thứ tự tạo tài nguyên như thế nào?
+## 9. Dependencies: How ROS Determines Provisioning Order
 
-### 9.1. Dependency ngầm từ Ref và Fn::GetAtt
+### 9.1. Implicit Dependencies via `Ref` and `Fn::GetAtt`
 
-ROS xây dựng quan hệ phụ thuộc khi một resource tham chiếu resource khác. Ví dụ:
+ROS builds dependency edges whenever one resource references another. For example:
 
 ~~~yaml
 AppVSwitch:
@@ -375,13 +375,13 @@ AppVSwitch:
       Ref: AppVPC
 ~~~
 
-Đây là một **dependency ngầm**: vSwitch phải chờ VPC tồn tại để nhận được VPC ID. Bạn **không cần** thêm DependsOn: AppVPC chỉ để nhắc lại mối quan hệ đã có.
+This is an **implicit dependency**: the vSwitch must wait for the VPC to exist so it can receive the VPC ID. You **do not need** to add `DependsOn: AppVPC` merely to repeat an existing relationship.
 
-Tương tự, Fn::GetAtt từ một resource khác cũng tạo phụ thuộc vì ROS phải có resource nguồn để lấy thuộc tính.
+Likewise, calling `Fn::GetAtt` on another resource creates a dependency because ROS must provision the source resource before reading its attribute.
 
-### 9.2. DependsOn tường minh
+### 9.2. Explicit `DependsOn`
 
-Sử dụng **DependsOn** khi một resource cần chờ resource khác nhưng giữa chúng **không có Ref/Fn::GetAtt tạo dependency** tương ứng.
+Use **`DependsOn`** when one resource must wait for another even though **no `Ref`/`Fn::GetAtt` relationship exists between them**.
 
 ~~~yaml
 Resources:
@@ -398,62 +398,62 @@ Resources:
       SourceCidrIp: '10.20.10.0/24'
 ~~~
 
-Trong đoạn này:
+In this snippet:
 
-- **AppIngress → AppSecurityGroup:** dependency ngầm thông qua **Ref**.
-- **AppIngress → AppVSwitch:** dependency tường minh nhờ **DependsOn**.
-- Đây là yêu cầu trình tự của template minh họa: chờ vSwitch hoàn tất trước khi tạo ingress rule. Về mặt API, rule không nhất thiết phải chờ vSwitch nếu không có yêu cầu của kiến trúc, nên có thể bỏ DependsOn này khi không có lý do vận hành.
+- **`AppIngress` → `AppSecurityGroup`:** implicit dependency via **`Ref`**.
+- **`AppIngress` → `AppVSwitch`:** explicit dependency via **`DependsOn`**.
+- This sequencing requirement belongs to the illustrative template: waiting for the vSwitch before creating the ingress rule. At the API level, an ingress rule does not strictly require waiting for a vSwitch unless dictated by architecture, so this `DependsOn` can be dropped when there is no operational reason for it.
 
-DependsOn nhận **một logical ID hoặc một danh sách logical IDs**. ROS đợi tài nguyên được nêu hoàn thành việc provision trước khi bắt đầu resource phụ thuộc, theo hành vi mà resource/provider hỗ trợ.
+`DependsOn` accepts **a single logical ID or a list of logical IDs**. ROS waits for the listed resource(s) to finish provisioning before starting the dependent resource, subject to resource/provider semantics.
 
-### 9.3. Dependency graph
+### 9.3. Dependency Graph
 
 ~~~mermaid
 flowchart TD
     V["AppVPC"] --> S["AppVSwitch"]
     V --> SG["AppSecurityGroup"]
     SG --> I["AppIngress"]
-    S -->|"DependsOn tường minh"| I
-    I --> O["Output/Sử dụng network cho workload"]
+    S -->|"Explicit DependsOn"| I
+    I --> O["Outputs / Network ready for workloads"]
 ~~~
 
-Các resource **AppVSwitch** và **AppSecurityGroup** cùng phụ thuộc **AppVPC** nhưng không phụ thuộc lẫn nhau, nên ROS có thể lên kế hoạch tạo song song khi phù hợp.
+`AppVSwitch` and `AppSecurityGroup` both depend on `AppVPC` but not on each other, so ROS can schedule their creation in parallel when appropriate.
 
-**Dependency không phải điều kiện sức khỏe ứng dụng.** Nếu ROS báo ECS/ACK resource đã provision, điều đó chưa khẳng định Spring Boot đã kết nối được RDS hoặc API readiness thành công. Tác vụ warm-up, migration, health checks và kiểm thử sau deploy phải có cơ chế riêng.
+**Dependencies are not application readiness checks.** When ROS reports an ECS/ACK resource as provisioned, that does not verify Spring Boot has connected to RDS or passed API readiness. Warm-up tasks, migrations, health checks, and post-deploy verification require separate mechanisms.
 
-### 9.4. Lỗi dependency cần tránh
+### 9.4. Dependency Mistakes to Avoid
 
-- **Vòng lặp:** A DependsOn B và B DependsOn A. Không thể sắp xếp thứ tự hợp lệ.
-- **Thừa DependsOn:** mọi resource đều phụ thuộc tuần tự, làm chậm stack và tăng độ phức tạp.
-- **Thiếu dependency hành vi:** lệnh bootstrap cần quyền/policy sẵn sàng nhưng template không thể hiện trình tự.
-- **Đọc sai hướng:** resource B DependsOn A nghĩa là **A phải hoàn tất trước B**, không phải ngược lại.
-- **Tham chiếu logical ID không tồn tại:** gây lỗi validation hoặc stack operation.
-- **Phụ thuộc điều kiện:** nếu resource được DependsOn có Condition=False, cách xử lý phải tuân theo semantics ROS, không mặc định dependency đó khiến resource kia bị bỏ qua.
+- **Cycles:** A `DependsOn` B and B `DependsOn` A. No valid ordering can be resolved.
+- **Excessive `DependsOn`:** chaining every resource sequentially slows stack execution and adds unnecessary complexity.
+- **Missing behavioral dependencies:** bootstrap commands require IAM roles/policies to be ready, yet the template omits that ordering.
+- **Reading direction backward:** `B` having `DependsOn: A` means **A must finish before B**, not the reverse.
+- **Referencing non-existent logical IDs:** causes validation or stack operation failures.
+- **Conditional dependencies:** if the target of `DependsOn` has `Condition=False`, behavior follows ROS semantics—never assume `DependsOn` automatically skips the dependent resource.
 
-Theo tài liệu ROS, việc target của DependsOn có Condition=False **không tự ngăn** resource phụ thuộc được tạo. Nếu muốn tạo/hủy cả hai đồng thời theo môi trường, hãy dùng **Conditions** phù hợp cho từng resource liên quan.
+According to ROS documentation, a `DependsOn` target evaluating to `Condition=False` **does not automatically prevent** the dependent resource from being created. If both resources should be created or skipped together per environment, apply matching **`Conditions`** to each relevant resource.
 
-## 10. Ví dụ hoàn chỉnh: một template mạng cho Java/Spring Boot
+## 10. Complete Example: A Network Template for Java/Spring Boot
 
-Ví dụ sau tạo:
+The following example provisions:
 
-- Một VPC.
-- Một vSwitch trong VPC.
-- Một Security Group gắn vào VPC.
-- Một ingress rule giới hạn TCP 8080 từ dải mạng nội bộ được chọn.
-- Các Outputs để tái sử dụng khi triển khai ECS/ACK.
+- One VPC.
+- One vSwitch inside that VPC.
+- One Security Group attached to the VPC.
+- One ingress rule allowing TCP 8080 only from a chosen internal CIDR.
+- Outputs for reuse when deploying ECS/ACK.
 
-Đây là **template học tập tối giản về network**, không tạo ECS/RDS/OSS và không tự triển khai Spring Boot. Người học cần chọn **ZoneId hiện có tại region** và xác nhận CIDR không trùng resource khác. Cấu hình Security Group mặc định và mọi rule thực tế phải được kiểm tra trước production.
+This is a **minimal network learning template**; it does not provision ECS/RDS/OSS or deploy Spring Boot. Learners must pick an **available `ZoneId` in their target region** and confirm CIDRs do not overlap other resources. Default Security Group rules and all effective rules must be audited before production use.
 
 ~~~yaml
 ROSTemplateFormatVersion: '2015-09-01'
 Description: >
-  Mạng cơ bản cho ứng dụng Java trên Alibaba Cloud:
-  VPC, vSwitch, Security Group và ingress nội bộ.
+  Basic network for a Java application on Alibaba Cloud:
+  VPC, vSwitch, Security Group, and internal ingress.
 
 Parameters:
   Environment:
     Type: String
-    Description: Tên môi trường triển khai
+    Description: Deployment environment name
     Default: dev
     AllowedValues:
       - dev
@@ -462,22 +462,22 @@ Parameters:
 
   ZoneId:
     Type: String
-    Description: Zone ID khả dụng trong region đã chọn
+    Description: Available Zone ID in the selected region
     AssociationProperty: ALIYUN::ECS::Instance::ZoneId
 
   VpcCidrBlock:
     Type: String
-    Description: CIDR IPv4 của VPC
+    Description: IPv4 CIDR of the VPC
     Default: '10.20.0.0/16'
 
   VSwitchCidrBlock:
     Type: String
-    Description: Subnet CIDR; phải thuộc VPC CIDR
+    Description: Subnet CIDR; must belong to the VPC CIDR
     Default: '10.20.10.0/24'
 
   TrustedSourceCidr:
     Type: String
-    Description: CIDR nguồn nội bộ được phép truy cập TCP 8080
+    Description: Internal source CIDR allowed to reach TCP 8080
     Default: '10.20.10.0/24'
 
 Resources:
@@ -538,69 +538,69 @@ Resources:
 
 Outputs:
   VpcId:
-    Description: VPC ID của môi trường
+    Description: VPC ID of the environment
     Value:
       Ref: AppVPC
 
   VSwitchId:
-    Description: vSwitch ID để cấp cho workload
+    Description: vSwitch ID for workloads
     Value:
       Fn::GetAtt:
         - AppVSwitch
         - VSwitchId
 
   SecurityGroupId:
-    Description: Security Group ID của workload
+    Description: Security Group ID for workloads
     Value:
       Fn::GetAtt:
         - AppSecurityGroup
         - SecurityGroupId
 
   EnvironmentName:
-    Description: Môi trường được triển khai
+    Description: Deployed environment
     Value:
       Ref: Environment
 ~~~
 
-### 10.1. Giải thích từng parameter
+### 10.1. Parameter Breakdown
 
-| Parameter | Kiểu | Có default | Cần chú ý |
+| Parameter | Type | Has default | Notes |
 |---|---|---|---|
-| Environment | String | dev | AllowedValues giới hạn dev/staging/prod |
-| ZoneId | String | Không | Người triển khai phải nhập/chọn AZ hợp lệ |
-| VpcCidrBlock | String | 10.20.0.0/16 | ROS không tự bảo đảm phù hợp mọi mạng hiện có |
-| VSwitchCidrBlock | String | 10.20.10.0/24 | Phải thuộc VPC CIDR, không xung đột |
-| TrustedSourceCidr | String | 10.20.10.0/24 | Chỉ là nguồn được phép; cần đánh giá reachability |
+| `Environment` | `String` | `dev` | `AllowedValues` restricts to `dev`/`staging`/`prod` |
+| `ZoneId` | `String` | No | Deployer must supply/choose a valid AZ |
+| `VpcCidrBlock` | `String` | `10.20.0.0/16` | ROS does not automatically verify fit with external networks |
+| `VSwitchCidrBlock` | `String` | `10.20.10.0/24` | Must be inside VPC CIDR and non-overlapping |
+| `TrustedSourceCidr` | `String` | `10.20.10.0/24` | Authorized source only; verify network reachability |
 
-**TrustedSourceCidr là một input nhạy cảm về bảo mật cấu hình**, dù không phải mật khẩu. Nếu người triển khai tùy ý thay bằng **0.0.0.0/0**, rule có thể mở rộng phạm vi truy cập. Cần thêm kiểm tra IaC/policy của tổ chức để ngăn cấu hình không được phê duyệt.
+**`TrustedSourceCidr` is a security-sensitive configuration input**, even though it is not a password. If an operator replaces it with **`0.0.0.0/0`**, the rule can expose access broadly. Add organizational IaC/policy checks to block unapproved configurations.
 
-### 10.2. Quan hệ dependency của ví dụ
+### 10.2. Dependency Relationships in This Example
 
-| Resource | Cần chờ | Cơ chế |
+| Resource | Must wait for | Mechanism |
 |---|---|---|
-| AppVPC | Không | Resource gốc |
-| AppVSwitch | AppVPC | Ref: AppVPC trong VpcId |
-| AppSecurityGroup | AppVPC | Ref: AppVPC trong VpcId |
-| AppIngress | AppSecurityGroup | Ref: AppSecurityGroup |
-| AppIngress | AppVSwitch | DependsOn tường minh |
+| `AppVPC` | None | Root resource |
+| `AppVSwitch` | `AppVPC` | `Ref: AppVPC` in `VpcId` |
+| `AppSecurityGroup` | `AppVPC` | `Ref: AppVPC` in `VpcId` |
+| `AppIngress` | `AppSecurityGroup` | `Ref: AppSecurityGroup` |
+| `AppIngress` | `AppVSwitch` | Explicit `DependsOn` |
 
-**Không đặt DependsOn cho Outputs:** Outputs lấy giá trị từ các resource và được ROS đánh giá theo lifecycle của stack. Nếu resource output không được tạo vì Condition, cần thiết kế Output Condition hoặc cách xử lý phù hợp.
+**Do not put `DependsOn` on `Outputs`:** `Outputs` read values from resources and are evaluated by ROS according to the stack lifecycle. If a referenced resource might be skipped due to a `Condition`, attach a matching `Condition` to the Output or use conditional output logic.
 
-### 10.3. Những điều template chưa làm
+### 10.3. What This Template Does Not Do Yet
 
-- Chưa tạo Internet-facing ALB, ECS instance hay cluster ACK.
-- Chưa kết nối VPC với RDS, OSS, SLS hoặc các dịch vụ ngoài.
-- Chưa cấu hình egress, DNS, NAT, TLS hoặc identity/RAM role cho ứng dụng.
-- Chưa áp dụng NetworkPolicy giữa Pods trong ACK; Security Group không thay thế Kubernetes NetworkPolicy.
-- Chưa bảo đảm chỉ có duy nhất một ingress rule: phải kiểm tra default Security Group behavior và mọi rule có hiệu lực.
-- Chưa xác minh Spring Boot chạy đúng port hoặc có liveness/readiness.
-- Chưa cấu hình cost tags hoặc tài khoản quản lý ngân sách theo chính sách tổ chức.
+- Does not create an Internet-facing ALB, ECS instance, or ACK cluster.
+- Does not connect the VPC to RDS, OSS, SLS, or external services.
+- Does not configure egress, DNS, NAT, TLS, or application identities/RAM roles.
+- Does not enforce Kubernetes `NetworkPolicy` between Pods in ACK; Security Groups do not replace Kubernetes `NetworkPolicy`.
+- Does not guarantee only a single ingress rule exists: inspect default Security Group behavior and all effective rules.
+- Does not verify Spring Boot listens on the expected port or passes liveness/readiness probes.
+- Does not configure cost tags or budget accounts per organizational policy.
 
-Đây là điểm khởi đầu an toàn để học ROS, không phải một blueprint production có thể triển khai nguyên trạng cho mọi hệ thống.
+This is a safe starting point for learning ROS, not a drop-in production blueprint for every system.
 
-## 11. Thêm Conditions để phân biệt dev và production
+## 11. Adding `Conditions` to Distinguish Dev and Production
 
-Một template có thể cần một resource chỉ xuất hiện trong production, ví dụ thành phần giám sát bổ sung. ROS cho phép dùng **Conditions** để điều khiển tạo tài nguyên.
+A template may need an extra resource only in production, such as an additional auditing/monitoring component. ROS supports **`Conditions`** to control resource creation.
 
 ~~~yaml
 Parameters:
@@ -618,7 +618,7 @@ Conditions:
       - prod
 ~~~
 
-Trên resource mong muốn:
+On the target resource:
 
 ~~~yaml
 Resources:
@@ -631,19 +631,19 @@ Resources:
       SecurityGroupName: prod-audit-sg
 ~~~
 
-Đây là **đoạn bổ sung**, không phải file template độc lập. Nó yêu cầu resource **AppVPC** đã được định nghĩa và có parameter/condition tương ứng; nếu lắp vào template hoàn chỉnh phần 10, phải hợp nhất các trường cùng tên, không được khai báo trùng Parameters/Resources.
+This is an **additive snippet**, not a standalone template file. It assumes **`AppVPC`** is already defined along with matching parameters/conditions; when merging into the complete template in Section 10, merge top-level keys rather than duplicating `Parameters` or `Resources`.
 
-Chú ý:
+Key points:
 
-- Conditions giúp tránh nhân bản cả template chỉ để bỏ/tạo một tài nguyên.
-- Nếu Output tham chiếu resource có thể không tồn tại, cần gắn Condition phù hợp cho Output hoặc thiết kế giá trị điều kiện.
-- Một DependsOn trỏ tới resource không được tạo do Condition **không mặc định làm tài nguyên phụ thuộc bị bỏ qua**; cần mô hình hóa điều kiện ở từng tài nguyên.
+- `Conditions` prevent duplicating entire templates just to include or omit one resource.
+- If an Output references a conditional resource, attach a matching `Condition` to the Output or provide a conditional fallback value.
+- A `DependsOn` pointing to a resource skipped by a `Condition` **does not automatically skip** the dependent resource; model conditions on every relevant resource.
 
-## 12. Có nên sử dụng DependsOn với mọi resource?
+## 12. Should `DependsOn` Be Used on Every Resource?
 
-Không. Sử dụng Ref/Fn::GetAtt khi có quan hệ dữ liệu và chỉ thêm DependsOn khi cần **quan hệ thứ tự ngoài quan hệ dữ liệu**.
+No. Rely on `Ref`/`Fn::GetAtt` whenever data references exist, and add `DependsOn` only when **explicit ordering is needed without a data reference**.
 
-### 12.1. Trường hợp chỉ Ref là đủ
+### 12.1. When `Ref` Alone Suffices
 
 ~~~yaml
 AppSecurityGroup:
@@ -653,11 +653,11 @@ AppSecurityGroup:
       Ref: AppVPC
 ~~~
 
-Vì Security Group cần VPC ID, dependency đã thể hiện tự nhiên.
+Because the Security Group requires the VPC ID, the dependency is expressed naturally.
 
-### 12.2. Trường hợp DependsOn có ý nghĩa
+### 12.2. When `DependsOn` Makes Sense
 
-Ví dụ một tác vụ cần chờ một rule mạng hoặc một resource cấp quyền hoàn tất dù không dùng output của nó. Khi đó:
+For example, when a resource must wait for a network rule or permission resource to finish even without consuming its output:
 
 ~~~yaml
 SomeDependentResource:
@@ -665,38 +665,38 @@ SomeDependentResource:
   DependsOn:
     - AppIngress
   Properties:
-    # Các properties khác của ECS bị lược bỏ trong đoạn minh họa.
+    # Other ECS properties omitted in this illustrative snippet.
     VSwitchId:
       Ref: AppVSwitch
 ~~~
 
-**Đây là đoạn giải thích dependency, không phải định nghĩa ECS hoàn chỉnh.** Khi sử dụng thật, còn cần ImageId, InstanceType, SecurityGroupId và các thuộc tính/billing/resource limits phù hợp. Nếu chỉ để ECS có VSwitchId, Ref tự tạo dependency với vSwitch; thêm DependsOn rule ingress chỉ có ích khi instance **phải** chờ rule sẵn sàng.
+**This snippet explains dependencies, not a complete ECS definition.** Real usage requires `ImageId`, `InstanceType`, `SecurityGroupId`, and valid billing/resource properties. For `VSwitchId` alone, `Ref` already orders the ECS instance after the vSwitch; adding `DependsOn` for an ingress rule is only useful when the instance **must** wait for that rule to become active.
 
-### 12.3. Cẩn trọng với readiness ngoài ROS
+### 12.3. Beware of Readiness Dependencies Outside ROS
 
-Một số phụ thuộc không thể giải quyết chỉ bằng DependsOn:
+Some dependencies cannot be solved by `DependsOn` alone:
 
-- Đợi ứng dụng Java đăng ký service hoặc khởi động Actuator.
-- Đợi RDS hoàn tất migration được chạy bởi pipeline.
-- Đợi secret được xoay vòng và Pod đã nạp secret mới.
-- Đợi ALB health check và SLO đạt ngưỡng sau deploy.
+- Waiting for a Java application to register in service discovery or expose Actuator endpoints.
+- Waiting for RDS schema migrations executed by an external pipeline.
+- Waiting for rotated secrets to be picked up by running Pods.
+- Waiting for ALB health checks and post-deploy SLOs to stabilize.
 
-Dùng **health checks, init job, CI/CD gates, migration tooling và giám sát** phù hợp. ROS chỉ quản lý trạng thái tài nguyên theo API và semantics của resource type.
+Use **health checks, init jobs, CI/CD gates, migration tooling, and monitoring**. ROS only manages resource states according to target APIs and resource-type semantics.
 
-## 13. Kiểm tra template trước khi tạo stack
+## 13. Validating Templates Before Stack Creation
 
-Một quy trình chuẩn nên gồm nhiều tầng:
+A sound workflow combines multiple layers:
 
-1. **Static review:** YAML hợp lệ, indent đúng, không có khóa trùng, logical IDs nhất quán.
-2. **ROS validation:** kiểm tra cấu trúc template và parameter với chức năng ROS được cung cấp.
-3. **Resource compatibility:** xác minh ALIYUN::... Type/Properties, availability zone, quotas và giá trị parameter thực tế.
-4. **Security/IaC policy:** rà soát SG không mở rộng quá mức, quyền RAM tối thiểu, secrets không hard-code.
-5. **Change review:** nếu cập nhật stack đang chạy, xem change set, replacement/delete/modify.
-6. **Post-deployment verification:** xác nhận output, trạng thái resource, network reachability và readiness của ứng dụng.
+1. **Static review:** valid YAML, proper indentation, no duplicate keys, consistent logical IDs.
+2. **ROS validation:** verify template structure and parameters using ROS validation tools.
+3. **Resource compatibility:** verify `ALIYUN::...` types/properties, availability zones, quotas, and concrete parameter values.
+4. **Security/IaC policy:** ensure Security Groups are not overly permissive, RAM permissions follow least privilege, and no secrets are hardcoded.
+5. **Change review:** for updates to running stacks, inspect the change set for replacements, deletions, and modifications.
+6. **Post-deployment verification:** confirm outputs, resource states, network reachability, and application readiness.
 
-### 13.1. ValidateTemplate
+### 13.1. `ValidateTemplate`
 
-Alibaba Cloud ROS cung cấp API **ValidateTemplate**; có thể gọi qua console hoặc Alibaba Cloud CLI được cấu hình quyền phù hợp. Một ví dụ dùng template đã upload lên OSS mà principal có quyền đọc:
+Alibaba Cloud ROS provides the **`ValidateTemplate`** API, callable via console or an appropriately authorized Alibaba Cloud CLI. Example referencing a template uploaded to OSS that the principal can read:
 
 ~~~bash
 aliyun ros ValidateTemplate \
@@ -704,97 +704,97 @@ aliyun ros ValidateTemplate \
   --TemplateURL oss://your-template-bucket/ros/network.yaml
 ~~~
 
-**Đây là cú pháp Bash với placeholder**, cần thay bucket/path, xác nhận API/region hỗ trợ và cấu hình CLI credentials an toàn. Bạn cũng có thể dùng TemplateBody theo quy định kích thước/format của API. Không đặt API Key/AccessKey trực tiếp vào command, không đăng template chứa secret lên bucket public.
+**This is Bash syntax with placeholders**: replace bucket/path, verify API/region support, and configure CLI credentials securely. You can also pass `TemplateBody` subject to API size/format limits. Never put API keys/AccessKeys directly in commands, and never upload templates containing secrets to public buckets.
 
-**Giới hạn:** syntax validation thành công không bảo đảm quota còn đủ, quyền tạo resource hợp lệ, property có thể cập nhật không thay thế hay mạng chạy được. Cần kiểm tra trong context stack trước khi triển khai production.
+**Limitation:** passing syntax validation does not guarantee sufficient quotas, valid creation permissions, in-place updatability, or working network routing. Always test in stack context before production rollout.
 
-### 13.2. Checklist trước khi triển khai
+### 13.2. Pre-Deployment Checklist
 
-| Hạng mục | Câu hỏi |
+| Item | Question |
 |---|---|
-| Scope | Đúng account/region và môi trường? |
-| Parameter | Value đúng? ZoneId có thật? CIDR hợp lệ, không trùng? |
-| Type | Resource types/attributes còn được hỗ trợ? |
-| Graph | Có vòng phụ thuộc hoặc DependsOn thừa không? |
-| Security | SG, IAM, storage policy theo quyền tối thiểu? |
-| Secrets | Không có mật khẩu/key trong template, Outputs hoặc CI logs? |
-| Cost | Có resource nào tính phí, quota hoặc mất tiền khi bỏ quên? |
-| Ownership | Ai tạo, xem, cập nhật và xóa stack? |
-| Rollback | Nếu tạo/update lỗi, điều gì bị xóa hoặc giữ lại? |
-| Evidence | Template version, stack ID, parameter set, approval được ghi nhận? |
+| Scope | Correct account/region and environment? |
+| Parameters | Valid values? Real `ZoneId`? Valid, non-overlapping CIDRs? |
+| Types | Are resource types/attributes still supported? |
+| Graph | Any dependency cycles or redundant `DependsOn`? |
+| Security | Least-privilege SG, IAM, and storage policies? |
+| Secrets | No passwords/keys in template, `Outputs`, or CI logs? |
+| Cost | Any billable resources, quota risks, or idle cost if forgotten? |
+| Ownership | Who creates, views, updates, and deletes the stack? |
+| Rollback | If creation/update fails, what is deleted vs. retained? |
+| Evidence | Are template version, stack ID, parameter set, and approval recorded? |
 
-## 14. Tạo stack, đọc Outputs và xem Events
+## 14. Creating a Stack, Reading Outputs, and Viewing Events
 
-Một luồng thực hành qua ROS console:
+Typical workflow in the ROS console:
 
-1. Chọn đúng Alibaba Cloud account/region và vào **Resource Orchestration Service (ROS)**.
-2. Tạo template mới hoặc sử dụng template đã lưu, tải YAML và kiểm tra cú pháp.
-3. Chọn **Create Stack** với template đó.
-4. Đặt tên stack rõ ràng, ví dụ **checkout-network-dev**.
-5. Nhập Environment, ZoneId, VpcCidrBlock, VSwitchCidrBlock, TrustedSourceCidr.
-6. Rà soát chính sách RAM role, điều kiện compliance precheck nếu môi trường hỗ trợ và các tùy chọn stack.
-7. Xác nhận tạo. ROS lập kế hoạch từ dependency graph và tạo tài nguyên.
-8. Theo dõi trạng thái stack, events và resources; không kết luận thành công khi chỉ thấy yêu cầu tạo đã gửi.
-9. Sau khi stack thành công, mở **Outputs** để lấy VpcId/VSwitchId/SecurityGroupId.
-10. Đối chiếu outputs với resource thật và kiểm tra Security Group effective rules.
+1. Select the target Alibaba Cloud account/region and open **Resource Orchestration Service (ROS)**.
+2. Create a new template or open a saved one, load the YAML, and validate syntax.
+3. Click **Create Stack** using that template.
+4. Enter a clear stack name, e.g., **`checkout-network-dev`**.
+5. Supply `Environment`, `ZoneId`, `VpcCidrBlock`, `VSwitchCidrBlock`, and `TrustedSourceCidr`.
+6. Review RAM role settings, compliance prechecks (if supported), and stack options.
+7. Confirm creation. ROS builds the execution plan from the dependency graph and provisions resources.
+8. Monitor stack status, events, and resources; never assume success just because the create request was accepted.
+9. After completion, open **Outputs** to retrieve `VpcId`/`VSwitchId`/`SecurityGroupId`.
+10. Cross-check outputs against physical resources and verify effective Security Group rules.
 
-Các trạng thái điển hình như **CREATE_COMPLETE**, **CREATE_FAILED**, **ROLLBACK_COMPLETE** và các trạng thái UPDATE/DELETE tương ứng giúp phân biệt kết quả; tên trạng thái cụ thể cần xem theo API/console phiên bản hiện hành.
+Typical statuses such as **`CREATE_COMPLETE`**, **`CREATE_FAILED`**, **`ROLLBACK_COMPLETE`**, and their `UPDATE`/`DELETE` counterparts distinguish outcomes; verify exact status names against your current API/console version.
 
-### 14.1. Ai đọc Outputs?
+### 14.1. Who Consumes `Outputs`?
 
-- Người vận hành cần biết tài nguyên mới tạo.
-- Pipeline tiếp theo dùng VSwitchId để tạo workload ECS hoặc thiết lập dịch vụ.
-- Hệ thống inventory hoặc tài liệu triển khai lưu reference cho troubleshooting.
-- Security reviewer kiểm chứng resource ID, region và thời điểm.
+- Operators checking newly provisioned resource IDs.
+- Downstream pipelines passing `VSwitchId` into ECS provisioning or service setup.
+- Inventory systems or deployment records storing IDs for troubleshooting.
+- Security reviewers auditing resource IDs, regions, and timestamps.
 
-Đừng đưa Outputs vào public frontend hoặc tài liệu mở nếu chúng có thể lộ thông tin topology nội bộ, và tuyệt đối không xuất credentials.
+Never expose `Outputs` on public frontends or open documentation if they reveal internal topology, and never output credentials.
 
-## 15. Cập nhật stack bằng change set
+## 15. Updating Stacks with Change Sets
 
-Khi stack đã chạy, **đừng chỉnh trực tiếp Security Group trong console rồi bỏ qua ROS** nếu resource thuộc quyền quản lý của stack. Cách đó tạo drift và làm mất tính tái lập.
+Once a stack is live, **do not edit Security Groups directly in the console while ignoring ROS** if those resources are stack-managed. Doing so introduces drift and breaks reproducibility.
 
-Một vòng update có kiểm soát:
+Controlled update cycle:
 
 ~~~mermaid
 flowchart LR
-    A["Sửa template hoặc parameter"] --> B["Validate + code review"]
-    B --> C["Tạo change set"]
-    C --> D{"Xem Add/Modify/Delete/Replace"}
-    D -- "Không an toàn" --> E["Sửa lại và tạo change set mới"]
+    A["Edit template or parameters"] --> B["Validate + code review"]
+    B --> C["Create change set"]
+    C --> D{"Review Add/Modify/Delete/Replace"}
+    D -- "Unsafe" --> E["Revise and create new change set"]
     E --> C
-    D -- "Đạt" --> F["Phê duyệt"]
+    D -- "Approved" --> F["Approve"]
     F --> G["Execute change set"]
-    G --> H["Xem events + outputs + verify"]
+    G --> H["Inspect events + outputs + verify"]
 ~~~
 
-Change set cho biết các thay đổi ROS dự định thực hiện **trước khi chạy**, giúp người review xem resource nào có thể thêm, sửa, xóa hoặc bị thay thế. Nó **không bảo đảm** update sẽ thành công: quota, quyền RAM, property không hỗ trợ cập nhật, giới hạn vùng hoặc lỗi dịch vụ vẫn có thể khiến update thất bại.
+A change set reveals the modifications ROS plans to perform **before execution**, allowing reviewers to see which resources will be added, modified, deleted, or replaced. It **does not guarantee** the update will succeed: quotas, RAM permissions, non-updatable properties, zone limits, or service failures can still break the update.
 
-Các bước:
+Steps:
 
-1. Chọn stack đang ở trạng thái được phép update.
-2. Tạo change set từ template/parameters mới.
-3. Mở danh sách thay đổi và kiểm tra rủi ro **replacement**, nhất là RDS, dữ liệu OSS, VPC và network.
-4. Đảm bảo yêu cầu an toàn, chi phí và rollback được chấp thuận.
-5. Chỉ **execute change set** sau approval.
-6. Theo dõi events và kiểm tra lại outputs, health, application SLI/metrics.
-7. Ghi lại template commit, change set ID, kết quả và thời điểm.
+1. Select a stack in an updatable state.
+2. Create a change set from the new template/parameters.
+3. Inspect the change list and check **replacement** risk—especially for RDS, OSS data, VPCs, and networking.
+4. Confirm security, cost, and rollback plans are approved.
+5. **Execute the change set** only after approval.
+6. Monitor events and re-verify outputs, health, and application SLIs/metrics.
+7. Record the template commit, change set ID, outcome, and timestamp.
 
-**Lưu ý vận hành:** sau khi execute một change set, các change sets khác của cùng stack có thể bị ROS tự động vô hiệu/xóa vì không còn phản ánh trạng thái mới. Nếu cần điều chỉnh tiếp, tạo change set mới.
+**Operational note:** after executing one change set, other pending change sets on the same stack may be automatically invalidated/deleted by ROS because they no longer reflect the current state. If further changes are needed, create a new change set.
 
-### 15.1. Không dựa vào rollback như bảo đảm dữ liệu
+### 15.1. Do Not Rely on Rollback as a Data Guarantee
 
-ROS có thể thử rollback khi update thất bại, nhưng không phải mọi thay đổi đều có thể khôi phục nguyên vẹn dữ liệu hoặc trạng thái dịch vụ. Đặc biệt:
+ROS may attempt rollback when an update fails, but not every change can restore data or service state intact. Specifically:
 
-- Thay đổi có **replacement** có thể tạo resource mới hoặc làm mất địa chỉ/ID cũ.
-- Thao tác xóa các resource chứa dữ liệu có thể có chính sách giữ lại riêng.
-- DB migration do pipeline chạy ngoài ROS thường không được ROS tự rollback.
-- Thay đổi networking có thể làm gián đoạn lưu lượng ngay cả khi stack cuối cùng trở về trạng thái cũ.
+- Changes triggering **replacement** can create a new resource or lose old addresses/IDs.
+- Deleting stateful resources depends on separate retention policies.
+- DB migrations executed by pipelines outside ROS are not automatically rolled back by ROS.
+- Network edits can disrupt live traffic even if the stack eventually reverts to its prior state.
 
-Vì vậy cần backup/restore, bảo vệ dữ liệu, change review và runbook phù hợp; không dựa vào nút rollback duy nhất.
+Therefore maintain backups/restores, data protections, change reviews, and runbooks rather than relying solely on automatic rollback.
 
-## 16. DeletionPolicy, vòng đời tài nguyên và chi phí
+## 16. `DeletionPolicy`, Resource Lifecycle, and Cost
 
-Một số tài nguyên quan trọng không nên bị xóa chỉ vì stack bị xóa nhầm. ROS hỗ trợ **DeletionPolicy** trên resource theo loại/hành vi tương ứng. Ví dụ minh họa:
+Critical resources should not be destroyed merely because a stack is accidentally deleted. ROS supports **`DeletionPolicy`** per resource type and documented semantics. Example:
 
 ~~~yaml
 Resources:
@@ -805,37 +805,37 @@ Resources:
       CidrBlock: '10.20.0.0/16'
 ~~~
 
-Với **Retain**, ROS không xóa resource tương ứng khi xóa stack theo semantics được hỗ trợ. Nhưng resource được giữ lại vẫn tồn tại trong tài khoản, có thể yêu cầu quản lý thủ công và **có thể tiếp tục phát sinh chi phí** nếu nó hoặc tài nguyên liên quan là loại tính phí.
+With **`Retain`**, ROS preserves the physical resource when the stack is deleted according to supported semantics. However, retained resources remain in your account, may require manual management, and **can continue incurring charges** if they or associated resources are billable.
 
-Không dùng Retain cho mọi thứ mà không có owner và quy trình thu hồi; điều đó tạo tài nguyên mồ côi. Đối với RDS, OSS và dữ liệu quan trọng, cần chính sách retention/backup phù hợp từng loại resource. Với VPC/vSwitch/SG, resource thường có thể bị từ chối xóa nếu còn phụ thuộc khác; lập kế hoạch cleanup theo dependency graph thay vì xóa mù.
+Do not set `Retain` everywhere without an owner and decommissioning process; that creates orphaned resources. For RDS, OSS, and critical data, apply service-appropriate retention and backup policies. For VPC/vSwitch/SG, deletion is often blocked while dependent resources still exist; plan cleanup along the dependency graph rather than deleting blindly.
 
-### 16.1. Tính chi phí của template
+### 16.1. Estimating Template Cost
 
-Bản demo mạng chỉ có VPC/vSwitch/Security Group và ingress rule. Nó không tạo ECS instance hoặc DB trả phí trong nội dung template hiện tại. Tuy vậy, một stack production có thể thêm NAT gateway, ALB, ECS, RDS, OSS, ACK, log services và bandwidth. Khi mở rộng, cần:
+This network demo only includes VPC, vSwitch, Security Group, and an ingress rule; it provisions no paid ECS instances or databases as written. However, production stacks add NAT gateways, ALB, ECS, RDS, OSS, ACK, log services, and bandwidth. When expanding:
 
-- Dự toán theo loại resource và region.
-- Dùng tag environment/project/owner/cost-center khi resource hỗ trợ.
-- Xem xét phí truyền dữ liệu, lưu trữ, request, egress và log retention.
-- Tạo lịch cleanup stack lab, nhưng không tự xóa stack có dữ liệu quan trọng.
-- Theo dõi hạn mức quota và resource limits để tránh tạo stack thất bại giữa chừng.
+- Estimate costs per resource type and region.
+- Apply `environment`/`project`/`owner`/`cost-center` tags where supported.
+- Account for data transfer, storage, API requests, egress, and log retention charges.
+- Schedule cleanup for lab stacks, but never auto-delete stacks holding important data.
+- Monitor quotas and resource limits so stacks do not fail mid-provisioning.
 
-## 17. Bảo mật ROS template và quy trình CI/CD
+## 17. Securing ROS Templates and CI/CD Workflows
 
-### 17.1. Quyền tối thiểu
+### 17.1. Least Privilege
 
-Tài khoản hoặc RAM role chạy ROS cần quyền tạo/cập nhật đúng nhóm tài nguyên trong phạm vi. Không cấp quyền AdministratorAccess chỉ để một template mạng đơn giản tạo VPC/vSwitch/SG. Nếu ROS assume một RAM role được chỉ định, phải kiểm tra trust policy, quyền thao tác và khả năng người dùng khác lạm dụng role đó.
+The account or RAM role running ROS needs permission to create/update only the scoped resource groups. Do not grant `AdministratorAccess` just so a basic network template can create a VPC, vSwitch, and Security Group. If ROS assumes a specified RAM role, audit its trust policy, operational permissions, and potential privilege-escalation paths.
 
-### 17.2. Dữ liệu nhạy cảm
+### 17.2. Sensitive Data
 
-- Không hard-code RAM AccessKey, mật khẩu RDS, private key, API token vào Parameters Default hoặc Properties.
-- Không xuất secrets qua Outputs.
-- Không commit file chứa credentials vào Git, artifact hay template library công khai.
-- Với thông tin bí mật, dùng KMS/Secrets Manager hoặc pattern được phê duyệt.
-- Lưu change set/template artifacts kèm kiểm soát truy cập và audit thích hợp.
+- Never hardcode RAM AccessKeys, RDS passwords, private keys, or API tokens in `Parameters` defaults or `Properties`.
+- Never export secrets through `Outputs`.
+- Never commit credential files to Git, CI artifacts, or public template libraries.
+- Use KMS/Secrets Manager or approved secret patterns for confidential values.
+- Store change set and template artifacts with appropriate access controls and auditing.
 
-### 17.3. Lint, scan và review
+### 17.3. Linting, Scanning, and Review
 
-Một pipeline mẫu:
+Sample pipeline:
 
 ~~~text
 Commit template
@@ -851,158 +851,158 @@ Commit template
   -> store evidence
 ~~~
 
-Kiểm tra IaC policy có thể chặn security group mở quá rộng, resource thiếu tag, bucket public hoặc unencrypted DB khi chúng thuộc policy tổ chức. Tính đầy đủ của scan phụ thuộc loại resource được hỗ trợ và rules thực tế, nên vẫn cần review kiến trúc.
+IaC policy checks can block overly broad Security Groups, missing tags, public buckets, or unencrypted databases when configured per organizational rules. Scan coverage depends on supported resource types and rule sets, so human architecture review remains essential.
 
-### 17.4. Drift detection
+### 17.4. Drift Detection
 
-Nếu admin chỉnh Security Group ngoài ROS, template có thể không còn phản ánh thực tế. ROS có khả năng **drift detection** theo loại tài nguyên được hỗ trợ; cần biết resource nào kiểm tra được và thuộc tính nào nằm ngoài coverage.
+If an admin modifies a Security Group outside ROS, the template no longer reflects reality. ROS provides **drift detection** for supported resource types; know which resources are covered and which attributes fall outside coverage.
 
-Quy trình:
+Workflow:
 
-1. Phát hiện drift hoặc nhận event thay đổi qua ActionTrail/Cloud Config.
-2. Xác định ai đổi, vì sao và tác động đến môi trường.
-3. Quyết định sửa ngược về baseline hay cập nhật template theo quyết định được duyệt.
-4. Chạy validation/change set nếu cần, áp thay đổi.
-5. Kiểm tra lại resource và chức năng; lưu evidence.
+1. Detect drift or receive change events via ActionTrail/Cloud Config.
+2. Identify who made the change, why, and its environmental impact.
+3. Decide whether to revert to the baseline or update the template per an approved decision.
+4. Run validation/change set if needed and apply the update.
+5. Re-verify resources and functionality; archive evidence.
 
-Không tự động sửa drift bằng cách ghi đè cấu hình production trong khi sự cố đang được khắc phục khẩn cấp mà thiếu sự phối hợp với on-call.
+Never automatically remediate drift by overwriting production configurations during an active emergency incident without coordinating with on-call responders.
 
-## 18. Những lỗi thường gặp
+## 18. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng khắc phục |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Template báo lỗi định dạng | Indent YAML, tag sai, trùng key | Parse YAML, dùng ROS ValidateTemplate |
-| Stack không thể tạo vSwitch | ZoneId sai, CIDR không thuộc VPC, subnet trùng | Xác minh zone và mạng tại region |
-| Ref không nhận được giá trị đúng | Nhầm parameter/logical ID/resource return | Đọc tài liệu Ref/Return values của resource |
-| Fn::GetAtt báo thuộc tính sai | Tên attribute không được hỗ trợ | Xem Return values của đúng ALIYUN::... type |
-| Resource chờ hoặc failed dependency | DependsOn vòng, resource nguồn failed | Xem events và graph, sửa thứ tự |
-| SG rule quá rộng | TrustedSourceCidr bị đặt 0.0.0.0/0 | Policy scan, kiểm tra nguồn truy cập |
-| Update làm thay resource | Property thay đổi không hỗ trợ in-place | Review change set, backup/plan migration |
-| Outputs không có giá trị mong đợi | Stack chưa complete, sai logical/attribute | Kiểm tra Resources, Events và output definitions |
-| Script CI dùng credentials trong log | Dùng CLI với secret inline | Chuyển sang RAM role/secret store và redaction |
-| Xóa stack vẫn còn resource | DeletionPolicy Retain hoặc còn dependency | Kiểm tra retained resources và kế hoạch cleanup |
-| Stack báo success nhưng app lỗi | ROS chỉ tạo hạ tầng, app chưa ready | Kiểm tra deployment, RDS, networking, traces |
-| Stack drift so với Git | Chỉnh resource bằng console ngoài quy trình | Drift detection và reconciliation có review |
+| Template format error | YAML indentation, bad tags, duplicate keys | Parse YAML and run ROS `ValidateTemplate` |
+| Stack fails creating vSwitch | Wrong `ZoneId`, CIDR outside VPC, overlapping subnet | Verify zone and CIDR design in the region |
+| `Ref` returns unexpected value | Confused parameter/logical ID/resource return value | Check `Ref`/Return values docs for that resource |
+| `Fn::GetAtt` reports invalid attribute | Unsupported attribute name | Check Return values for the exact `ALIYUN::...` type |
+| Resource stuck or dependency failed | Cyclic `DependsOn` or source resource failed | Inspect events and graph; fix ordering |
+| Overly broad SG rule | `TrustedSourceCidr` set to `0.0.0.0/0` | Run policy scans and verify allowed sources |
+| Update replaces resource | Modified property does not support in-place updates | Review change set; plan backups and migration |
+| Outputs missing expected values | Stack not complete, wrong logical ID/attribute | Inspect Resources, Events, and output definitions |
+| CI script leaks credentials in logs | Inline CLI secrets | Switch to RAM roles/secret stores and log redaction |
+| Deleted stack leaves resources behind | `DeletionPolicy: Retain` or lingering dependencies | Inspect retained resources and cleanup plan |
+| Stack succeeds but app fails | ROS provisions infra only; app not ready | Check deployment, RDS, networking, and traces |
+| Stack drifts from Git | Out-of-band console edits | Run drift detection and reviewed reconciliation |
 
-## 19. Bài thực hành: triển khai mạng cho Java application
+## 19. Lab: Deploying a Network for a Java Application
 
-**Bài toán:** đội ứng dụng có Spring Boot service sẽ chạy trên ECS hoặc ACK trong môi trường dev. Họ cần stack ROS tạo VPC, vSwitch, Security Group và chỉ mở cổng 8080 cho nguồn mạng nội bộ được duyệt.
+**Problem:** An application team has a Spring Boot service targeting ECS or ACK in dev. They need a ROS stack creating a VPC, vSwitch, and Security Group opening port 8080 only to an approved internal network range.
 
-### Bước 1 — Chọn thông số
+### Step 1 — Select Parameters
 
-Sử dụng giá trị minh họa sau, chỉ triển khai nếu region và zone thực tế hỗ trợ:
+Use these illustrative values, deploying only if your actual region and zone support them:
 
-| Parameter | Dev mẫu | Staging mẫu |
+| Parameter | Sample Dev | Sample Staging |
 |---|---|---|
-| Environment | dev | staging |
-| ZoneId | Chọn AZ hợp lệ từ ROS console | Chọn AZ hợp lệ khác hoặc cùng region tùy kiến trúc |
-| VpcCidrBlock | 10.20.0.0/16 | 10.30.0.0/16 |
-| VSwitchCidrBlock | 10.20.10.0/24 | 10.30.10.0/24 |
-| TrustedSourceCidr | 10.20.10.0/24 | 10.30.10.0/24 |
+| `Environment` | `dev` | `staging` |
+| `ZoneId` | Pick valid AZ in ROS console | Pick another or same valid AZ per architecture |
+| `VpcCidrBlock` | `10.20.0.0/16` | `10.30.0.0/16` |
+| `VSwitchCidrBlock` | `10.20.10.0/24` | `10.30.10.0/24` |
+| `TrustedSourceCidr` | `10.20.10.0/24` | `10.30.10.0/24` |
 
-**Không** dùng cấu hình staging mà giữ TrustedSourceCidr = 10.20.10.0/24 nếu nguồn staging thật ở 10.30.10.0/24, trừ khi thiết kế mạng có lý do rõ ràng.
+**Do not** deploy staging with `TrustedSourceCidr = 10.20.10.0/24` if real staging traffic originates from `10.30.10.0/24`, unless explicitly justified by the network architecture.
 
-### Bước 2 — Đọc template
+### Step 2 — Read the Template
 
-Với ví dụ phần 10, chỉ ra:
+Using the Section 10 example, identify:
 
-- Ref nào đọc parameter.
-- Ref nào đọc physical ID của resource.
-- Fn::GetAtt nào lấy một attribute.
-- Resource nào có DependsOn tường minh.
-- Outputs nào sẽ có sau khi stack được tạo.
+- Which `Ref` expressions read parameters.
+- Which `Ref` expressions read resource physical IDs.
+- Which `Fn::GetAtt` expressions retrieve attributes.
+- Which resource declares an explicit `DependsOn`.
+- Which `Outputs` become available after stack creation.
 
-### Bước 3 — Validate
+### Step 3 — Validate
 
-Kiểm tra cú pháp YAML và dùng ROS ValidateTemplate trong region phù hợp. Đối chiếu Type/Properties của VPC, vSwitch, Security Group và SecurityGroupIngress với tài liệu ROS đang áp dụng.
+Check YAML syntax and run ROS `ValidateTemplate` in the target region. Verify Types/Properties of VPC, vSwitch, Security Group, and SecurityGroupIngress against current ROS documentation.
 
-### Bước 4 — Tạo stack lab
+### Step 4 — Create the Lab Stack
 
-Tạo **checkout-network-dev** trên tài khoản lab có quyền được cấp. Nhập ZoneId và các CIDR không xung đột. Xem tab Events và Resources để quan sát thứ tự.
+Provision **`checkout-network-dev`** in an authorized lab account. Supply a valid `ZoneId` and non-conflicting CIDRs. Watch the Events and Resources tabs to observe provisioning order.
 
-### Bước 5 — Kiểm tra kết quả
+### Step 5 — Verify Outputs
 
-Sau CREATE_COMPLETE, đối chiếu:
+After `CREATE_COMPLETE`, verify:
 
-1. Output **VpcId** trùng với ID VPC thật.
-2. Output **VSwitchId** trùng vSwitch thuộc VPC.
-3. Output **SecurityGroupId** trùng Security Group gắn VPC.
-4. Ingress có TCP 8080 từ đúng TrustedSourceCidr.
-5. Các Security Group rules khác không mở rộng phạm vi trái mong muốn.
+1. Output **`VpcId`** matches the real VPC ID.
+2. Output **`VSwitchId`** matches the vSwitch inside that VPC.
+3. Output **`SecurityGroupId`** matches the Security Group attached to that VPC.
+4. Ingress allows TCP 8080 from the exact `TrustedSourceCidr`.
+5. No other Security Group rules expose unintended ranges.
 
-### Bước 6 — Thử thay đổi
+### Step 6 — Test an Update
 
-Thay đổi một parameter ít rủi ro như **EnvironmentName** không nhất thiết là update nhẹ nếu nó được dùng tạo **VpcName/VSwitchName/SecurityGroupName**; hãy xem change set thay vì dự đoán.
+Changing even a low-risk parameter like **`EnvironmentName`** is not guaranteed to be a trivial update if it feeds **`VpcName`/`VSwitchName`/`SecurityGroupName`**; inspect the change set rather than guessing.
 
-Tạo change set, xem có resource bị Modify/Replace/Delete không. Chỉ execute khi change set an toàn và được người hướng dẫn cho phép.
+Create a change set and check whether any resource is marked Modify/Replace/Delete. Execute only if safe and permitted by your instructor.
 
-### Bước 7 — Thử dependency
+### Step 7 — Experiment with Dependencies
 
-Trong bản sao template lab, tạm bỏ **DependsOn: AppVSwitch** ở AppIngress rồi kiểm tra cấu trúc graph: AppIngress vẫn phụ thuộc AppSecurityGroup qua Ref, nhưng không còn dependency tường minh với AppVSwitch. Giải thích vì sao hai resource có thể chạy song song; không tự chạy trên production để “xem điều gì xảy ra”.
+In a lab copy of the template, temporarily remove **`DependsOn: AppVSwitch`** from `AppIngress` and inspect the graph: `AppIngress` still depends on `AppSecurityGroup` via `Ref`, but no longer explicitly waits on `AppVSwitch`. Explain why those two resources can run in parallel; never experiment like this in production “just to see what happens.”
 
-### Bước 8 — Cleanup có kiểm soát
+### Step 8 — Controlled Cleanup
 
-Khi kết thúc lab, kiểm tra resource chưa bị workload khác sử dụng, xóa stack bằng quy trình được phép, xác nhận không còn tài nguyên phụ thuộc hoặc Retain ngoài kế hoạch. Ghi lại những gì được tạo/xóa và chi phí nếu có.
+When finished, confirm no external workloads use the resources, delete the stack via an approved workflow, and verify no stray dependencies or unplanned `Retain` resources remain. Record what was created/deleted and any costs incurred.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-- Giải thích đúng Parameter, Resource, Ref, Fn::GetAtt, Outputs và DependsOn.
-- Template hợp lệ theo kiểm tra của ROS trên môi trường lab.
-- Stack tạo được VPC, vSwitch và SG với CIDR/zone đã chọn.
-- Outputs khớp physical IDs; không chứa secret.
-- Dependency graph không có vòng và không có DependsOn không cần thiết được thêm tùy tiện.
-- Update được review bằng change set; không gây replacement bất ngờ.
-- Có thể kiểm tra rules bảo mật, resource ownership và cleanup.
+- Accurately explains Parameters, Resources, `Ref`, `Fn::GetAtt`, `Outputs`, and `DependsOn`.
+- Template passes ROS validation in the lab environment.
+- Stack provisions VPC, vSwitch, and SG with the chosen CIDRs/zone.
+- Outputs match physical IDs and contain no secrets.
+- Dependency graph is acyclic and free of arbitrary unnecessary `DependsOn`.
+- Updates are reviewed via change set with no surprise replacements.
+- Security rules, resource ownership, and cleanup are verified.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Template khác stack ở điểm nào? Hai stack dùng cùng template có trùng physical resource IDs không?
-2. Khi nào cần Parameter thay vì hard-code property?
-3. Ref tới parameter trả giá trị gì? Ref tới AppVPC trả về gì?
-4. Fn::GetAtt khác Ref như thế nào? Vì sao không thể tự đoán tên attribute?
-5. Outputs của stack dùng cho những bước nào trong pipeline triển khai Java/ECS/ACK?
-6. Vì sao không nên xuất database password hoặc AccessKey qua Outputs?
-7. AppVSwitch có Ref: AppVPC, vậy có cần DependsOn: AppVPC không?
-8. Trong graph AppIngress DependsOn AppVSwitch, resource nào phải hoàn tất trước?
-9. Một vòng phụ thuộc A → B → A sẽ ảnh hưởng stack như thế nào?
-10. Vì sao ROS CREATE_COMPLETE không chứng minh Spring Boot readiness?
-11. NoEcho có ngăn được credential lộ qua logs hoặc resource properties không?
-12. Tại sao ZoneId hợp cú pháp vẫn có thể khiến resource provisioning thất bại?
-13. Change set có chắc chắn dự báo được lỗi quota hoặc quyền RAM không?
-14. Nếu thay CIDR của VPC đang dùng, cần kiểm tra rủi ro nào trước execute?
-15. DeletionPolicy: Retain làm gì và có tác động nào đến cost/cleanup?
-16. Nếu một Security Group được chỉnh trực tiếp trên console, Git/ROS có thể gặp vấn đề gì?
-17. Vì sao security group ingress nội bộ cần kiểm tra cả SourceCidrIp và các rule hiện có?
-18. Vì sao một resource condition=False trong DependsOn không mặc định khiến resource phụ thuộc bị bỏ qua?
+1. How does a template differ from a stack? Do two stacks built from the same template share physical resource IDs?
+2. When should you use a Parameter instead of hardcoding a property?
+3. What does `Ref` return for a parameter vs. `Ref: AppVPC`?
+4. How does `Fn::GetAtt` differ from `Ref`? Why can you not guess attribute names?
+5. Which steps in a Java/ECS/ACK deployment pipeline consume stack `Outputs`?
+6. Why should database passwords or AccessKeys never be exported in `Outputs`?
+7. If `AppVSwitch` uses `Ref: AppVPC`, is `DependsOn: AppVPC` needed?
+8. In `AppIngress` having `DependsOn: AppVSwitch`, which resource finishes first?
+9. How does a dependency cycle `A → B → A` affect a stack?
+10. Why does ROS `CREATE_COMPLETE` not prove Spring Boot readiness?
+11. Does `NoEcho` prevent credentials from leaking through logs or resource properties?
+12. Why can a syntactically valid `ZoneId` still cause resource provisioning to fail?
+13. Does a change set guarantee no quota or RAM permission errors during execution?
+14. Before changing the CIDR of an active VPC, what risks must you evaluate?
+15. What does `DeletionPolicy: Retain` do, and how does it affect cost and cleanup?
+16. If a Security Group is edited directly in the console, what problems arise for Git and ROS?
+17. Why must internal Security Group ingress rules check both `SourceCidrIp` and all existing rules?
+18. Why does a resource with `Condition=False` in `DependsOn` not automatically cause the dependent resource to be skipped?
 
-## 21. Tóm tắt quy trình thực hành
+## 21. Practical Workflow Summary
 
 ~~~mermaid
 flowchart TD
-    A["Thiết kế resources & inputs"] --> B["Viết Parameters / Resources / Outputs"]
+    A["Design resources & inputs"] --> B["Author Parameters / Resources / Outputs"]
     B --> C["Ref / GetAtt / DependsOn → dependency graph"]
     C --> D["YAML parse + ROS ValidateTemplate"]
     D --> E["Security / cost / quota review"]
-    E --> F["Create stack hoặc change set"]
+    E --> F["Create stack or change set"]
     F --> G["Inspect Events / Resources / Outputs"]
-    G --> H["Kiểm thử network và ứng dụng"]
-    H --> I["Giám sát drift, update và cleanup"]
+    G --> H["Test network and application"]
+    H --> I["Monitor drift, update, and clean up"]
 ~~~
 
-Nguyên tắc chọn thiết kế: **dùng Parameters cho thứ thay đổi theo môi trường, dùng Ref/GetAtt cho dependency theo dữ liệu, dùng DependsOn chỉ khi cần thứ tự rõ ràng, và dùng Outputs làm giao diện trả về không chứa secret**. Với hệ thống lớn hơn, nên phân tách stacks theo vòng đời và quyền sở hữu, có pipeline review/change set và bằng chứng triển khai.
+Design rule of thumb: **use `Parameters` for values that vary by environment, `Ref`/`Fn::GetAtt` for data-driven dependencies, `DependsOn` only when explicit ordering is required, and `Outputs` as a secret-free return interface**. For larger systems, split stacks by lifecycle and ownership, backed by change-set reviews and deployment evidence.
 
-## Tài liệu tham khảo
+## References
 
-- [Alibaba Cloud ROS — Template structure](https://www.alibabacloud.com/help/en/ros/user-guide/template-structure): format và các section.
-- [Alibaba Cloud ROS — Parameters](https://www.alibabacloud.com/help/en/ros/user-guide/overview-10): kiểu, ràng buộc và NoEcho.
-- [Alibaba Cloud ROS — Outputs](https://www.alibabacloud.com/help/en/ros/user-guide/outputs): khai báo output values.
-- [Alibaba Cloud ROS — Fn::GetAtt](https://www.alibabacloud.com/help/en/ros/user-guide/function-getatt): lấy attribute tài nguyên.
-- [Alibaba Cloud ROS — Resources](https://www.alibabacloud.com/help/en/ros/user-guide/resources): DependsOn, DeletionPolicy và các thuộc tính resource.
-- [Alibaba Cloud ROS — Getting started with templates](https://www.alibabacloud.com/help/en/ros/user-guide/getting-started-with-templates): Ref/GetAtt và dependency ngầm.
-- [Alibaba Cloud ROS — ALIYUN::ECS::VPC](https://www.alibabacloud.com/help/en/ros/developer-reference/aliyun-ecs-vpc): properties và outputs VPC.
-- [Alibaba Cloud ROS — ALIYUN::ECS::SecurityGroup](https://www.alibabacloud.com/help/en/ros/developer-reference/aliyun-ecs-securitygroup): thuộc tính Security Group.
-- [Alibaba Cloud ROS — ALIYUN::ECS::SecurityGroupIngress](https://www.alibabacloud.com/help/en/ros/developer-reference/aliyun-ecs-securitygroupingress): cú pháp ingress rule.
+- [Alibaba Cloud ROS — Template structure](https://www.alibabacloud.com/help/en/ros/user-guide/template-structure): template format and sections.
+- [Alibaba Cloud ROS — Parameters](https://www.alibabacloud.com/help/en/ros/user-guide/overview-10): types, constraints, and `NoEcho`.
+- [Alibaba Cloud ROS — Outputs](https://www.alibabacloud.com/help/en/ros/user-guide/outputs): declaring output values.
+- [Alibaba Cloud ROS — Fn::GetAtt](https://www.alibabacloud.com/help/en/ros/user-guide/function-getatt): retrieving resource attributes.
+- [Alibaba Cloud ROS — Resources](https://www.alibabacloud.com/help/en/ros/user-guide/resources): `DependsOn`, `DeletionPolicy`, and resource properties.
+- [Alibaba Cloud ROS — Getting started with templates](https://www.alibabacloud.com/help/en/ros/user-guide/getting-started-with-templates): `Ref`/`Fn::GetAtt` and implicit dependencies.
+- [Alibaba Cloud ROS — ALIYUN::ECS::VPC](https://www.alibabacloud.com/help/en/ros/developer-reference/aliyun-ecs-vpc): VPC properties and outputs.
+- [Alibaba Cloud ROS — ALIYUN::ECS::SecurityGroup](https://www.alibabacloud.com/help/en/ros/developer-reference/aliyun-ecs-securitygroup): Security Group attributes.
+- [Alibaba Cloud ROS — ALIYUN::ECS::SecurityGroupIngress](https://www.alibabacloud.com/help/en/ros/developer-reference/aliyun-ecs-securitygroupingress): ingress rule syntax.
 - [Alibaba Cloud ROS — Create a stack](https://www.alibabacloud.com/help/en/ros/user-guide/use-a-template-to-create-a-stack): stack workflow.
-- [Alibaba Cloud ROS — Change sets](https://www.alibabacloud.com/help/en/ros/user-guide/change-set-management/): xem tác động update.
-- [Alibaba Cloud ROS — View stack information](https://www.alibabacloud.com/help/en/ros/user-guide/view-stack-information): resources, parameters, outputs, events và drift.
-- [Alibaba Cloud ROS — ValidateTemplate](https://www.alibabacloud.com/help/en/ros/api-operation-examples-template-operations): validate template qua API/CLI.
+- [Alibaba Cloud ROS — Change sets](https://www.alibabacloud.com/help/en/ros/user-guide/change-set-management/): previewing update impact.
+- [Alibaba Cloud ROS — View stack information](https://www.alibabacloud.com/help/en/ros/user-guide/view-stack-information): resources, parameters, outputs, events, and drift.
+- [Alibaba Cloud ROS — ValidateTemplate](https://www.alibabacloud.com/help/en/ros/api-operation-examples-template-operations): validating templates via API/CLI.

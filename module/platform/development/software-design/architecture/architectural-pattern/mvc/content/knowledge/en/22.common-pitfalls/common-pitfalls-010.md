@@ -1,67 +1,67 @@
-# Cố áp dụng cùng một biến thể MVC cho mọi loại giao diện
+# Trying to Apply the Same MVC Variant to Every Type of UI
 
-MVC là một cách tổ chức trách nhiệm, không phải một khuôn triển khai duy nhất phù hợp với mọi màn hình và mọi nền tảng. Một website chủ yếu hiển thị nội dung và biểu mẫu có thể hoạt động tốt với Controller phía server cùng template HTML. Một dashboard có nhiều vùng cập nhật độc lập có thể cần component UI và state ở client. Ứng dụng mobile có vòng đời màn hình, điều hướng và khả năng offline riêng; ứng dụng desktop có thể cần tách View khỏi logic trình bày để kiểm thử dễ hơn.
+MVC is a way of organizing responsibilities, not a single implementation template suitable for every screen and every platform. A website that mainly displays content and forms can work well with server-side Controllers and HTML templates. A dashboard with multiple independently updating regions may require client-side UI components and state. Mobile apps have their own screen lifecycles, navigation, and offline capabilities; desktop apps may need to separate Views from presentation logic for easier testing.
 
-Sai lầm thường gặp là chọn một biến thể MVC quen thuộc rồi áp dụng nguyên trạng cho tất cả giao diện. Khi đó, server-rendered page có thể bị biến thành một SPA phức tạp không cần thiết; ngược lại, giao diện tương tác cao bị buộc phải gửi request và render lại toàn trang cho từng thao tác. Ứng dụng mobile có thể bị thiết kế như một website thu nhỏ, còn frontend component có thể bị nhồi logic nghiệp vụ vốn phải được bảo vệ ở server.
+A common mistake is picking one familiar MVC variant and applying it unchanged to every UI. When that happens, server-rendered pages can get turned into unnecessarily complex SPAs; conversely, highly interactive interfaces get forced into sending requests and re-rendering the entire page for every single action. Mobile apps can end up designed like miniature websites, while frontend components get stuffed with business logic that should have been protected on the server.
 
-Với module Model–View–Controller, mục tiêu là phân tách trạng thái và nghiệp vụ, trình bày và tiếp nhận tương tác một cách rõ ràng. Muốn giữ được mục tiêu đó, cần chọn cách tổ chức presentation theo loại giao diện, đồng thời giữ các quy tắc nghiệp vụ quan trọng ở tầng ứng dụng và miền. Có thể dùng nhiều biến thể trong cùng một nền tảng nếu chúng cùng tuân theo hợp đồng use case và dữ liệu rõ ràng.
+With the Model–View–Controller module, the goal is cleanly separating state and business logic, presentation, and interaction handling. To preserve that goal, choose how presentation is organized based on the UI type while keeping critical business rules in the application and domain layers. Multiple variants can coexist within the same platform as long as they follow clear use case and data contracts.
 
-## 1. MVC là nguyên tắc phân tách, không phải một bộ khung cố định
+## 1. MVC Is a Principle of Separation, Not a Fixed Framework
 
-Ba vai trò cốt lõi của MVC thường được diễn giải như sau:
+The three core roles of MVC are commonly interpreted as follows:
 
-- **Model:** trạng thái và quy tắc của ứng dụng hoặc miền nghiệp vụ. Trong ứng dụng phân tầng, Model nghiệp vụ thường được phối hợp bởi application service và repository.
-- **View:** cách trình bày dữ liệu và trạng thái cho người dùng.
-- **Controller:** tiếp nhận tương tác hoặc request, điều phối thao tác và chọn kết quả trình bày.
+- **Model:** state and rules of the application or business domain. In layered applications, the business Model is usually coordinated by application services and repositories.
+- **View:** how data and state are presented to the user.
+- **Controller:** receives interactions or requests, orchestrates operations, and selects presentation output.
 
-Các nền tảng triển khai ba vai trò này khác nhau. Một framework web có thể có Controller nhận HTTP request và trả template. Một UI framework phía client có thể tổ chức giao diện bằng component, state store và event handler. Một ứng dụng desktop có thể dùng controller/presenter để phản hồi sự kiện từ widget. Tên gọi giống nhau không có nghĩa vòng đời, luồng dữ liệu hoặc ranh giới triển khai giống nhau.
+Different platforms implement these three roles differently. A web framework might have a Controller receiving HTTP requests and returning templates. A client-side UI framework might organize interfaces via components, state stores, and event handlers. A desktop app might use controllers/presenters to respond to widget events. Sharing the same terminology does not mean lifecycles, data flows, or deployment boundaries are identical.
 
-### 1.1. Phân biệt biến thể MVC với pattern lân cận
+### 1.1. Distinguishing MVC Variants from Neighboring Patterns
 
-Một số thuật ngữ thường bị gom chung dù chúng mô tả những khía cạnh khác nhau:
+Several terms are often grouped together even though they describe different aspects:
 
-| Cách tổ chức | Điều nó mô tả | Ví dụ |
+| Organization | What It Describes | Example |
 |---|---|---|
-| Page Controller | Mỗi trang hoặc nhóm trang có controller điều phối riêng | Controller trang danh sách đơn hàng |
-| Front Controller | Một điểm vào trung tâm tiếp nhận request và phân phối đến handler phù hợp | DispatcherServlet trong Spring MVC |
-| Server-rendered MVC | Server xử lý request và render HTML View | Spring MVC với Thymeleaf |
-| Client-side MVC | UI chạy trong client, có các vai trò model/view/controller ở phía client | Một số framework JavaScript đời đầu hoặc kiến trúc client tự tổ chức theo MVC |
-| MVP | Presenter điều phối View qua interface, thường phù hợp UI cần kiểm thử presentation độc lập | Ứng dụng desktop hoặc mobile |
-| MVVM | View bind với ViewModel và state/command | Nhiều framework desktop và mobile |
-| Component-based UI | Giao diện được ghép từ component có props, state và event | React, Vue, Angular |
+| Page Controller | Each page or group of pages has its own coordinating controller | Order list page controller |
+| Front Controller | A single central entry point receives requests and dispatches to the right handler | `DispatcherServlet` in Spring MVC |
+| Server-rendered MVC | Server processes requests and renders HTML Views | Spring MVC with Thymeleaf |
+| Client-side MVC | UI runs on the client, with client-side model/view/controller roles | Some early JavaScript frameworks or client architectures organized as MVC |
+| MVP | Presenter coordinates View via an interface, often suited for UIs needing independent presentation tests | Desktop or mobile apps |
+| MVVM | View binds to a ViewModel and state/commands | Many desktop and mobile frameworks |
+| Component-based UI | UI composed of components with props, state, and events | React, Vue, Angular |
 
-Page Controller và Front Controller chủ yếu mô tả cách định tuyến request ở phía server. MVP và MVVM là các mẫu tổ chức presentation có quan hệ với MVC nhưng không phải chỉ là tên khác của MVC. Component-based UI mô tả cách cấu tạo giao diện; một ứng dụng component có thể kết hợp với MVC backend mà không cần tự nhận là client-side MVC.
+Page Controller and Front Controller primarily describe server-side request routing. MVP and MVVM are presentation patterns related to MVC, not merely alternative names for MVC. Component-based UI describes how interfaces are composed; a component app can pair with an MVC backend without claiming to be client-side MVC.
 
-### 1.2. Những gì nên được giữ nhất quán
+### 1.2. What Should Stay Consistent
 
-Dù chọn biến thể nào, các nguyên tắc sau vẫn hữu ích:
+Regardless of the chosen variant, these principles remain helpful:
 
-- Quy tắc nghiệp vụ và invariant phải được bảo vệ ở server hoặc miền có thẩm quyền.
-- View không nên tự truy cập database hoặc chứa logic nghiệp vụ quan trọng.
-- Controller/Presenter điều phối thay vì trở thành nơi chứa toàn bộ nghiệp vụ.
-- Dữ liệu đi qua ranh giới nên có hợp đồng rõ như command, DTO hoặc View Model.
-- Trạng thái giao diện cần có nơi sở hữu xác định.
-- Lỗi, quyền truy cập và transaction phải được xử lý ở tầng có đủ ngữ cảnh và thẩm quyền.
+- Business rules and invariants must be enforced on the server or authoritative domain.
+- Views should not access databases directly or hold critical business logic.
+- Controllers/Presenters orchestrate instead of becoming containers for all business logic.
+- Data crossing boundaries should have clear contracts such as commands, DTOs, or View Models.
+- UI state must have a defined owner.
+- Errors, access permissions, and transactions must be handled at layers with sufficient context and authority.
 
-## 2. Vì sao một biến thể không phù hợp với mọi giao diện?
+## 2. Why One Variant Does Not Fit Every Interface
 
-Giao diện khác nhau ở cách người dùng tương tác, nơi state được giữ, cách điều hướng và môi trường thực thi.
+Interfaces differ in how users interact, where state lives, how navigation works, and execution environments.
 
-| Loại giao diện | Đặc điểm nổi bật | Nhu cầu kiến trúc thường gặp |
+| UI Type | Key Characteristics | Typical Architectural Needs |
 |---|---|---|
-| Website nội dung/biểu mẫu | Request/response, điều hướng trang, ít state phía client | Server-rendered MVC và template |
-| Cổng quản trị CRUD | Form, bảng, lọc, phân trang, một số tương tác động | Server MVC hoặc hybrid với component nhỏ |
-| SPA tương tác cao | Nhiều vùng cập nhật độc lập, state phía client, route client | API backend kết hợp component architecture và state/query layer |
-| Mobile app | Vòng đời app/screen, điều hướng stack, offline, push, thiết bị | Presentation pattern theo nền tảng như MVVM/MVP cùng API backend |
-| Desktop app | Widget event, nhiều cửa sổ, state cục bộ, tích hợp hệ điều hành | MVC/MVP/MVVM tùy framework và mức data binding |
-| Kiosk hoặc thiết bị chuyên dụng | Input đặc thù, trạng thái phiên dài, kết nối không ổn định | State machine/presentation controller kết hợp domain service |
-| Giao diện realtime | Event liên tục, cập nhật từng vùng, kết nối dài | Component UI, event stream và mô hình đồng bộ state |
+| Content/form website | Request/response, page navigation, minimal client state | Server-rendered MVC and templates |
+| CRUD admin portal | Forms, tables, filtering, pagination, some dynamic interactions | Server MVC or hybrid with small components |
+| Highly interactive SPA | Multiple independently updating regions, client state, client routing | API backend paired with component architecture and state/query layer |
+| Mobile app | App/screen lifecycle, stack navigation, offline, push, device hardware | Platform presentation pattern like MVVM/MVP with API backend |
+| Desktop app | Widget events, multiple windows, local state, OS integration | MVC/MVP/MVVM depending on framework and data-binding level |
+| Kiosk or specialized device | Custom inputs, long-lived session state, unstable connectivity | State machine/presentation controller paired with domain services |
+| Realtime UI | Continuous events, partial updates, long-lived connections | UI components, event streams, and state synchronization models |
 
-Áp dụng cùng một cách tổ chức cho các trường hợp trên thường dẫn đến một trong hai cực: kiến trúc quá nặng so với nhu cầu hoặc kiến trúc không đủ khả năng quản lý tương tác.
+Applying the exact same organization across all of these cases usually leads to one of two extremes: an architecture too heavy for the need, or an architecture incapable of managing interactions cleanly.
 
-## 3. Biến thể server-rendered MVC phù hợp với request/response
+## 3. Server-Rendered MVC Variant Fits Request/Response
 
-Với website nội dung, form đăng ký, trang quản trị đơn giản hoặc hệ thống nội bộ, server-rendered MVC thường là lựa chọn gọn. Controller nhận HTTP request, gọi use case, tạo View Model rồi trả template. Trình duyệt nhận HTML và điều hướng bằng request mới hoặc redirect.
+For content sites, registration forms, simple admin pages, or internal tools, server-rendered MVC is often a clean fit. The Controller receives an HTTP request, invokes a use case, builds a View Model, and returns a template. The browser receives HTML and navigates via new requests or redirects.
 
 ```mermaid
 flowchart TD
@@ -75,7 +75,7 @@ flowchart TD
     H --> B
 ```
 
-Ví dụ Spring MVC:
+Spring MVC example:
 
 ```java
 @Controller
@@ -95,25 +95,25 @@ public class OrderPageController {
 }
 ```
 
-Biến thể này phù hợp khi phần lớn thao tác có thể biểu diễn bằng request và response HTML. Template có thể tái sử dụng layout và fragment; validation lỗi có thể render lại form; thành công có thể dùng Post/Redirect/Get.
+This variant fits when most actions can be expressed as HTML requests and responses. Templates can reuse layouts and fragments; validation errors can re-render forms; successes can use Post/Redirect/Get.
 
-### 3.1. Dấu hiệu nên chọn server-rendered MVC
+### 3.1. Signs to Choose Server-Rendered MVC
 
-- Trang chủ yếu hiển thị nội dung, bảng dữ liệu hoặc biểu mẫu.
-- Mỗi thao tác có thể hoàn tất bằng một request rõ ràng.
-- Không cần giữ nhiều state tương tác phức tạp ở client.
-- SEO, HTML ban đầu và khả năng hoạt động với trình duyệt thông thường là ưu tiên.
-- Đội ngũ muốn giảm số runtime, build pipeline và state management phía client.
+- Pages primarily display content, data tables, or forms.
+- Each action completes cleanly in a single explicit request.
+- Little complex interactive state needs to live on the client.
+- SEO, initial HTML delivery, and compatibility with standard browsers are priorities.
+- The team wants to minimize runtimes, build pipelines, and client-side state management.
 
-### 3.2. Khi server-rendered MVC bị áp dụng quá mức
+### 3.2. When Server-Rendered MVC Is Over-Applied
 
-Nếu một màn hình có bảng realtime, nhiều panel độc lập, kéo thả, chỉnh sửa đồng thời hoặc thao tác liên tục, việc render lại toàn trang sau mỗi sự kiện có thể tạo cảm giác chậm và làm mất state tạm thời. Khi đó, có thể thêm component tương tác cho đúng vùng cần thiết hoặc chuyển riêng feature đó sang API + client UI.
+If a screen has realtime tables, multiple independent panels, drag-and-drop, concurrent editing, or continuous interactions, re-rendering the entire page after every event feels sluggish and loses transient state. In those cases, add interactive components only where needed, or move that specific feature to an API + client UI.
 
-Không cần chuyển toàn bộ website sang SPA chỉ vì một màn hình có tương tác cao. Có thể giữ các trang nội dung ở server-rendered MVC và chỉ dùng client component ở những feature cần thiết.
+You do not need to rewrite an entire website as an SPA just because one screen is highly interactive. Content pages can stay in server-rendered MVC while client components are used only for features that need them.
 
-## 4. Biến thể API backend và component frontend phù hợp với SPA
+## 4. API Backend and Component Frontend Variant Fits SPAs
 
-SPA thường cần nhiều vùng giao diện cập nhật độc lập, state tương tác tồn tại giữa các lần gọi API và điều hướng phía client. Trong mô hình này, MVC backend vẫn có vai trò rõ: Controller nhận request API, application service thực hiện use case và server trả DTO. Component frontend tổ chức View, state và event ở phía client.
+SPAs often need multiple UI regions updating independently, interactive state persisting across API calls, and client-side routing. In this model, the MVC backend still plays a clear role: Controllers receive API requests, application services run use cases, and the server returns DTOs. Frontend components organize Views, state, and events on the client.
 
 ```mermaid
 flowchart LR
@@ -138,56 +138,56 @@ flowchart LR
     C -->|DTO / error response| A
 ```
 
-### 4.1. Những điều cần quản lý ở client
+### 4.1. What Needs to Be Managed on the Client
 
-- UI state: dialog mở/đóng, tab đang chọn, nội dung đang nhập.
-- Server state: dữ liệu lấy từ API, thời điểm tải, cache và invalidation.
-- Navigation state: route, query parameter và lịch sử trình duyệt.
-- Async state: loading, success, empty, error, retry và request bị hủy.
-- Component composition: props, event và quyền sở hữu state.
+- UI state: open/closed dialogs, active tabs, text currently being typed.
+- Server state: data fetched from APIs, fetch timestamps, caching, and invalidation.
+- Navigation state: routes, query parameters, and browser history.
+- Async state: loading, success, empty, error, retries, and cancelled requests.
+- Component composition: props, events, and state ownership.
 
-Đây là những vấn đề mà một Controller server-rendered truyền thống không tự giải quyết cho SPA. Ép mọi trạng thái qua request mới hoặc cố mô phỏng page controller trên client có thể làm luồng dữ liệu rối.
+These are concerns a traditional server-rendered Controller does not solve automatically for an SPA. Forcing all state through new requests or trying to mimic page controllers on the client can tangle data flow.
 
-### 4.2. Những điều không được chuyển sang client
+### 4.2. What Must Never Move to the Client
 
-Client có thể kiểm tra đầu vào để cải thiện trải nghiệm và ẩn hành động không phù hợp. Tuy nhiên, quyền truy cập, giá trị cần tin cậy, invariant và transaction phải được kiểm tra ở server. Một component hiển thị nút “Hủy đơn” không có nghĩa server sẽ chấp nhận lệnh hủy.
+The client can validate inputs for better UX and hide unavailable actions. However, access permissions, trusted values, invariants, and transactions must be verified on the server. A component showing a "Cancel Order" button does not mean the server will accept the cancellation command.
 
-### 4.3. Không gọi API tùy tiện từ mọi component
+### 4.3. Do Not Call APIs Arbitrarily from Every Component
 
-Nếu mỗi component con tự gọi API, một trang có thể tạo nhiều request trùng, trạng thái lỗi phân tán và cache khó đồng bộ. Hãy xác định page/container hoặc query layer chịu trách nhiệm tải dữ liệu, sau đó truyền dữ liệu xuống component con. Chỉ để component tự tải dữ liệu khi nó có ranh giới độc lập và hợp đồng tải rõ ràng.
+If every child component calls APIs on its own, a single page can fire duplicate requests, scatter error states, and make caches hard to sync. Designate a page/container or query layer responsible for fetching data, then pass data down to child components. Let a component fetch data itself only when it has an independent boundary and an explicit loading contract.
 
-## 5. Mobile và desktop có vòng đời presentation riêng
+## 5. Mobile and Desktop Have Distinct Presentation Lifecycles
 
-Ứng dụng mobile và desktop không chỉ là website hiển thị trên màn hình nhỏ. Chúng có lifecycle, navigation, event và khả năng hoạt động khác nhau.
+Mobile and desktop apps are not merely websites displayed on smaller screens. They have different lifecycles, navigation, events, and operational capabilities.
 
-Ví dụ mobile có thể cần:
+For example, mobile may need to:
 
-- Giữ trạng thái biểu mẫu khi ứng dụng chuyển nền rồi quay lại.
-- Phục hồi màn hình sau khi hệ điều hành tạo lại Activity/View Controller.
-- Điều hướng theo stack hoặc tab.
-- Xử lý camera, vị trí, thông báo push và quyền thiết bị.
-- Đồng bộ dữ liệu khi offline rồi gửi lại khi có mạng.
+- Preserve form state when the app moves to the background and returns.
+- Restore screens after the OS recreates an Activity/View Controller.
+- Navigate via stacks or tabs.
+- Handle camera, location, push notifications, and device permissions.
+- Sync data offline and submit later when connectivity returns.
 
-Desktop có thể cần:
+Desktop may need to:
 
-- Quản lý nhiều cửa sổ, tab hoặc panel.
-- Tích hợp bàn phím tắt, menu, clipboard và file system.
-- Giữ state khi người dùng thay đổi kích thước hoặc sắp xếp cửa sổ.
-- Cập nhật UI theo event từ thiết bị hoặc tác vụ nền.
+- Manage multiple windows, tabs, or panels.
+- Integrate keyboard shortcuts, menus, clipboard, and the file system.
+- Preserve state when users resize or rearrange windows.
+- Update UI on events from hardware devices or background tasks.
 
-### 5.1. Khi nào cân nhắc MVP hoặc MVVM?
+### 5.1. When to Consider MVP or MVVM
 
-MVP có thể hữu ích khi muốn Presenter điều phối View thông qua interface, giúp test logic trình bày mà không cần dựng UI framework. MVVM phù hợp khi nền tảng hỗ trợ data binding và muốn View quan sát state/command trong ViewModel.
+MVP can be useful when you want a Presenter coordinating the View via an interface, making presentation logic testable without booting the UI framework. MVVM fits when the platform supports data binding and you want the View observing state/commands on a ViewModel.
 
-Không cần chọn MVP hoặc MVVM chỉ vì ứng dụng là mobile/desktop. Hãy xem framework đã cung cấp mô hình component, state và binding nào, cũng như nhóm phát triển có thể sử dụng nó nhất quán ra sao. Chọn mẫu phù hợp với lifecycle và công cụ của nền tảng.
+You do not have to choose MVP or MVVM merely because an app is mobile or desktop. Look at what component, state, and binding models the framework already provides, and how consistently the team can use them. Pick the pattern suited to the platform's lifecycle and tooling.
 
-### 5.2. Tránh nhồi logic nền tảng vào Domain Model
+### 5.2. Avoid Stuffing Platform Logic into the Domain Model
 
-Domain Model không nên phụ thuộc Activity, View, widget hoặc lifecycle callback. Logic như kiểm tra đơn có thể hủy hay không nên ở miền/application service. ViewModel hoặc Presenter chuyển kết quả thành state phù hợp với màn hình.
+The Domain Model should not depend on Activities, Views, widgets, or lifecycle callbacks. Logic such as checking whether an order can be cancelled belongs in the domain/application service. The ViewModel or Presenter translates results into screen-appropriate state.
 
-## 6. Giao diện lai: kết hợp server rendering và component
+## 6. Hybrid Interfaces: Combining Server Rendering and Components
 
-Không phải lựa chọn nào cũng là “toàn bộ server” hoặc “toàn bộ SPA”. Nhiều ứng dụng dùng MVC server-rendered cho phần lớn trang, nhưng tăng tính tương tác bằng component ở một số vùng. Một hướng khác là server-side rendering component rồi hydrate ở client.
+The choice is not always "all server" or "all SPA". Many applications use server-rendered MVC for most pages while adding interactive components to selected areas. Another option is server-side rendering components and hydrating them on the client.
 
 ```mermaid
 flowchart TD
@@ -203,130 +203,130 @@ flowchart TD
     API --> S
 ```
 
-Ví dụ trang quản lý đơn hàng có thể render tiêu đề, thông tin cơ bản và navigation ở server; vùng bộ lọc nâng cao hoặc bảng realtime được mount thành component. Như vậy, chỉ phần có nhu cầu tương tác cao mới cần client state phức tạp.
+For example, an order management page can render headers, basic info, and navigation on the server, while mounting advanced filter panels or realtime tables as components. That way, only regions with high interactivity incur client-state complexity.
 
-### 6.1. Lợi ích và chi phí của giao diện lai
+### 6.1. Benefits and Costs of Hybrid Interfaces
 
-Lợi ích:
+Benefits:
 
-- Giữ HTML ban đầu và điều hướng đơn giản cho phần lớn trang.
-- Tăng tương tác ở vùng cần thiết mà không chuyển toàn hệ thống.
-- Có thể tái sử dụng API cho một số client khác.
+- Keeps initial HTML and navigation simple for most pages.
+- Increases interactivity in targeted areas without converting the entire system.
+- Enables reusing APIs across other clients.
 
-Chi phí:
+Costs:
 
-- Cần thống nhất authentication/session giữa HTML và API.
-- Cần quản lý bundle, dependency và build frontend.
-- Cần xác định dữ liệu nào đến từ View Model ban đầu và dữ liệu nào tải qua API.
-- Có thể xuất hiện hai cơ chế state và hai cách xử lý lỗi trong cùng trang.
-- Cần test cả ranh giới server-rendered và component hydration.
+- Requires unifying authentication/sessions between HTML and APIs.
+- Requires managing bundles, dependencies, and frontend builds.
+- Requires deciding which data comes from the initial View Model versus API calls.
+- Can introduce two state mechanisms and two error-handling paths on the same page.
+- Requires testing both server-rendered boundaries and component hydration.
 
-Giao diện lai chỉ có lợi khi ranh giới được thiết kế rõ. Nếu mỗi vùng tự có một state store và gọi API theo cách riêng, trang sẽ khó bảo trì hơn cả một SPA thống nhất.
+Hybrid interfaces pay off only when boundaries are clearly designed. If each region creates its own state store and calls APIs differently, the page becomes harder to maintain than a unified SPA.
 
-## 7. Chọn biến thể theo loại tương tác, không theo trào lưu
+## 7. Choose Variants by Interaction Type, Not by Trend
 
-Trước khi chọn, hãy mô tả cách người dùng thao tác và cách trạng thái thay đổi.
+Before deciding, describe how users interact and how state changes.
 
-| Tiêu chí | Server-rendered MVC | SPA/component UI | MVP/MVVM hoặc presentation pattern nền tảng |
+| Criterion | Server-rendered MVC | SPA/Component UI | MVP/MVVM or Platform Presentation Pattern |
 |---|---|---|---|
-| Tương tác | Request/response theo trang | Cập nhật nhiều vùng, async liên tục | Event và lifecycle của app/widget |
-| State chính | Server + form/request; client state nhỏ | UI state và server state phía client | ViewModel/Presenter và state màn hình |
-| Điều hướng | Server route, redirect | Client router kết hợp API | Navigation framework của nền tảng |
-| HTML ban đầu/SEO | Tự nhiên | Cần SSR/prerender nếu quan trọng | Thường không phải mục tiêu chính |
-| Offline | Cần bổ sung cơ chế riêng | Có thể thiết kế cache/sync phía client | Có thể tích hợp local storage và sync |
-| Kiểm thử | Controller, template, integration | Component, state, API contract, E2E | Presenter/ViewModel và lifecycle test |
-| Vận hành | Một runtime web có thể đủ | Thêm bundle, API và state cache | Thêm cấu trúc theo nền tảng UI |
+| Interaction | Page-level request/response | Multi-region updates, continuous async | App/widget events and lifecycle |
+| Primary state | Server + form/request; minor client state | Client-side UI state and server state | ViewModel/Presenter and screen state |
+| Navigation | Server routes, redirects | Client router paired with APIs | Platform navigation framework |
+| Initial HTML/SEO | Natural | Requires SSR/prerender if critical | Usually not a primary goal |
+| Offline | Requires custom mechanisms | Can design client caching/sync | Can integrate local storage and sync |
+| Testing | Controllers, templates, integration | Components, state, API contracts, E2E | Presenter/ViewModel and lifecycle tests |
+| Operations | One web runtime may suffice | Adds bundles, APIs, and state caches | Adds UI-platform-specific structure |
 
-Một số câu hỏi giúp quyết định:
+A few guiding questions:
 
-1. Người dùng có thường xuyên cập nhật nhiều vùng mà không điều hướng trang không?
-2. Có cần giữ state tương tác lâu hơn một request không?
-3. Có yêu cầu offline hoặc đồng bộ nền không?
-4. Nội dung cần được crawler hoặc hiển thị ngay từ HTML ban đầu không?
-5. Có nhiều client khác nhau cần dùng cùng API không?
-6. Nền tảng UI hiện tại đã có state/binding/navigation mechanism nào?
-7. Đội ngũ có thể vận hành thêm runtime hoặc build pipeline không?
-8. Có thể giữ use case và Model độc lập với lựa chọn presentation không?
+1. Do users frequently update multiple regions without navigating pages?
+2. Must interactive state persist longer than one request?
+3. Are offline support or background sync required?
+4. Must content be crawlable or visible from the initial HTML?
+5. Do multiple different clients share the same API?
+6. What router, binding, and navigation mechanisms does the UI platform already provide?
+7. Can the team operate additional runtimes or build pipelines?
+8. Can use cases and Models remain independent of the presentation choice?
 
-Không có câu trả lời duy nhất cho mọi ứng dụng. Hãy chọn mẫu ít phức tạp nhất đáp ứng các yêu cầu đã xác định, sau đó mở rộng ở những feature có bằng chứng về nhu cầu.
+There is no single answer for every application. Choose the least complex pattern that meets established requirements, then expand only for features with demonstrated need.
 
-## 8. Ví dụ chọn biến thể cho ba màn hình
+## 8. Example Variant Choices for Three Screens
 
-### 8.1. Form cập nhật hồ sơ
+### 8.1. Profile Update Form
 
-Màn hình có vài trường, validation và nút lưu. Người dùng gửi form rồi xem kết quả. Server-rendered MVC thường đủ:
+The screen has a few fields, validation, and a save button. The user submits the form and sees the outcome. Server-rendered MVC usually suffices:
 
-- GET hiển thị form với View Model.
-- POST bind và validate dữ liệu.
-- Application service kiểm tra quyền và lưu thay đổi.
-- Lỗi trả lại form với field errors.
-- Thành công redirect theo Post/Redirect/Get.
+- GET displays the form with a View Model.
+- POST binds and validates data.
+- Application service checks permissions and saves changes.
+- Errors return to the form with field errors.
+- Success redirects via Post/Redirect/Get.
 
-Chuyển màn hình đơn giản này sang SPA có thể thêm router, API client, client state và error handling mà không đem lại lợi ích tương xứng.
+Converting this simple screen into an SPA adds a router, API client, client state, and error handling without commensurate value.
 
-### 8.2. Bảng quản trị có lọc và cập nhật nhanh
+### 8.2. Admin Table with Filtering and Quick Updates
 
-Màn hình có bộ lọc kết hợp, sort, phân trang, chọn nhiều dòng, cập nhật trạng thái và hiển thị kết quả nền. Có thể chọn SPA hoặc hybrid:
+The screen has combined filters, sorting, pagination, multi-row selection, status updates, and background status display. SPA or hybrid can work:
 
-- Backend MVC cung cấp API query/command.
-- Page component sở hữu filter và selection state.
-- Query layer tải trang dữ liệu và quản lý cache.
-- Component con hiển thị bảng, bộ lọc và dialog.
-- Server vẫn kiểm tra quyền và trạng thái cho mỗi command.
+- Backend MVC provides query/command APIs.
+- Page component owns filter and selection state.
+- Query layer loads paged data and manages cache.
+- Child components display the table, filters, and dialogs.
+- Server still verifies permissions and state for every command.
 
-Nếu chỉ có một vùng cập nhật động nhỏ, hybrid có thể đủ thay vì chuyển cả trang sang SPA.
+If only one small region updates dynamically, hybrid may suffice instead of converting the entire page into an SPA.
 
-### 8.3. Ứng dụng mobile cần offline
+### 8.3. Mobile App Requiring Offline Support
 
-Ứng dụng mobile cần lưu bản nháp khi mất mạng, đồng bộ sau và phục hồi state khi app bị hệ điều hành tạm dừng. MVVM hoặc presentation architecture phù hợp với framework mobile có thể giúp tách View lifecycle khỏi state và command.
+A mobile app needs to save drafts offline, sync later, and restore state when suspended by the OS. MVVM or a presentation architecture matching the mobile framework helps separate View lifecycle from state and commands.
 
-Backend vẫn cung cấp API và use case dùng chung. Client giữ bản nháp hoặc cache offline, nhưng khi đồng bộ, server phải kiểm tra version, quyền và invariant; xung đột cần có chính sách rõ thay vì âm thầm ghi đè.
+The backend still supplies shared APIs and use cases. The client keeps drafts or offline caches, yet upon sync the server must verify versions, permissions, and invariants; conflicts need an explicit policy instead of silent overwrites.
 
-## 9. Những sai lầm khi ép cùng một biến thể cho mọi UI
+## 9. Pitfalls When Forcing One Variant Across All UIs
 
-### 9.1. Dùng server page controller cho mọi tương tác
+### 9.1. Using Server Page Controllers for Every Interaction
 
-Mỗi thao tác nhỏ đều gửi request và render lại toàn trang. State tạm thời như tab, selection hoặc nội dung đang nhập có thể mất; mạng chậm làm trải nghiệm kém. Hãy dùng component hoặc endpoint tương tác cho những vùng thực sự cần cập nhật độc lập.
+Every minor action sends a request and re-renders the entire page. Transient state such as active tabs, selections, or in-progress typing can be lost; slow networks degrade the experience. Use interactive components or endpoints for regions that genuinely require independent updates.
 
-### 9.2. Chuyển mọi trang sang SPA dù không cần
+### 9.2. Converting Every Page to an SPA Unnecessarily
 
-Một trang nội dung đơn giản phải tải bundle, khởi tạo router và gọi API trước khi hiển thị. Nhóm phải vận hành thêm client state, build pipeline, authentication flow và lỗi mạng. Hãy giữ server-rendered MVC khi nó đáp ứng tốt nhu cầu.
+A simple content page has to download bundles, initialize a router, and call APIs before displaying. The team must operate additional client state, build pipelines, authentication flows, and network error handling. Keep server-rendered MVC when it already fits well.
 
-### 9.3. Coi REST Controller là một biến thể View khác
+### 9.3. Treating a REST Controller as Another View Variant
 
-REST Controller trả representation dữ liệu, thường là JSON; nó không render UI cho người dùng. API là adapter giao tiếp. Client có thể dùng React, mobile hoặc một hệ thống khác để trình bày dữ liệu đó.
+A REST Controller returns data representations, typically JSON; it does not render user UI. An API is a communication adapter. Clients can use React, mobile, or another system to present that data.
 
-### 9.4. Ép mobile UI dùng cấu trúc điều hướng của website
+### 9.4. Forcing Mobile UI to Mirror Website Navigation Structure
 
-Mobile có navigation stack, lifecycle và tương tác thiết bị. Sao chép nguyên cấu trúc trang web có thể tạo luồng khó dùng và state khó phục hồi. Chia sẻ use case/API, không bắt buộc chia sẻ cùng cây màn hình.
+Mobile has navigation stacks, lifecycles, and device interactions. Copying website page structure verbatim produces awkward flows and hard-to-restore state. Share use cases/APIs, not necessarily the exact same screen tree.
 
-### 9.5. Đưa toàn bộ state vào một global store
+### 9.5. Putting All State into One Global Store
 
-State toàn cục làm component phụ thuộc nhau, khó xác định nơi cập nhật và dễ stale. Chỉ đưa state lên phạm vi cần chia sẻ; state cục bộ nên ở gần component sở hữu nó. Server state nên có cache/invalidation riêng với UI state.
+Global state couples components, makes update origins hard to trace, and risks stale data. Promote state only to the scope that needs sharing; local state belongs near the component that owns it. Server state should have separate caching/invalidation from UI state.
 
-### 9.6. Cho View hoặc component quyết định nghiệp vụ
+### 9.6. Letting Views or Components Decide Business Rules
 
-Ẩn nút, kiểm tra form hoặc disable hành động chỉ cải thiện trải nghiệm. Client có thể bị sửa hoặc gọi API trực tiếp. Server cần xác thực, phân quyền và kiểm tra invariant cho mọi request.
+Hiding buttons, validating forms, or disabling actions only improves UX. Clients can be modified or APIs called directly. The server must enforce authentication, authorization, and invariants for every request.
 
-### 9.7. Dùng chung một Model cho mọi tầng
+### 9.7. Sharing One Model Across All Layers
 
-Entity persistence, Domain Model, API DTO và View Model có mục đích khác nhau. Dùng một class cho tất cả làm giao diện phụ thuộc schema database, dễ lộ trường và khó thay đổi hợp đồng. Hãy ánh xạ qua DTO/View Model theo use case.
+Persistence entities, Domain Models, API DTOs, and View Models serve different purposes. Using one class for everything ties UI to the database schema, leaks fields, and makes contract evolution hard. Map through DTOs/View Models per use case.
 
-### 9.8. Nhân đôi use case theo từng giao diện
+### 9.8. Duplicating Use Cases per UI
 
-HTML Controller và API Controller tự viết hai lần logic tạo đơn hoặc hủy đơn sẽ dần lệch quy tắc. Hãy để các adapter gọi cùng application service; mỗi adapter chỉ xử lý input/output của giao diện.
+HTML Controllers and API Controllers writing order creation or cancellation logic twice will gradually diverge in rules. Have adapters invoke the same application service; each adapter handles only its interface's input/output.
 
-### 9.9. Dùng một cách xử lý lỗi cho mọi client
+### 9.9. Using One Error-Handling Style for Every Client
 
-Form HTML cần giữ dữ liệu hợp lệ và gắn lỗi vào trường; API cần status cùng error code/DTO; mobile có thể cần trạng thái retry hoặc offline. Có thể dùng chung error code và quy tắc, nhưng presentation phải phù hợp với client.
+HTML forms need to preserve valid inputs and attach errors to fields; APIs need status codes with error codes/DTOs; mobile may need retry or offline states. Error codes and rules can be shared, yet presentation must match the client.
 
-### 9.10. Chia sẻ component quá mức giữa các nền tảng
+### 9.10. Over-Sharing Components Across Platforms
 
-Một nút hoặc màu sắc có thể chia sẻ ở design system, nhưng toàn bộ màn hình web không nhất thiết dùng lại được trên mobile. Chia sẻ component khi semantics, hành vi và môi trường tương thích; chia sẻ use case và hợp đồng dữ liệu thường có giá trị hơn việc ép dùng chung UI tree.
+A button token or color palette can be shared in a design system, yet full web screens do not necessarily translate directly to mobile. Share components when semantics, behavior, and environments are compatible; sharing use cases and data contracts usually brings more value than forcing one shared UI tree.
 
-## 10. Giữ Model nghiệp vụ độc lập với biến thể giao diện
+## 10. Keeping the Business Model Independent of UI Variants
 
-Khả năng hỗ trợ nhiều UI phụ thuộc vào việc Model và use case không bị khóa vào một framework trình bày.
+The ability to support multiple UIs depends on Models and use cases not being locked into one presentation framework.
 
 ```mermaid
 flowchart TD
@@ -339,86 +339,86 @@ flowchart TD
     P --> DB[(Persistence adapters)]
 ```
 
-Các adapter có thể khác nhau nhưng cùng gọi use case. Application service nhận command/query có cấu trúc, kiểm tra quyền và điều phối transaction. Domain Model thực thi quy tắc nghiệp vụ. Kết quả được adapter ánh xạ thành View Model, JSON DTO hoặc state phù hợp với nền tảng.
+Adapters can differ while calling the same use cases. The application service accepts structured commands/queries, checks permissions, and coordinates transactions. The Domain Model enforces business rules. Results are mapped by adapters into View Models, JSON DTOs, or platform-appropriate state.
 
-### 10.1. Dùng command/query theo ý định nghiệp vụ
+### 10.1. Using Commands/Queries with Business Intent
 
-Một command như `CancelOrderCommand` nên biểu diễn ý định hủy đơn, không chứa tên template hoặc component. Query như `GetOrderDetailsQuery` trả dữ liệu cần thiết cho use case; adapter có thể ánh xạ sang cấu trúc trình bày riêng.
+A command like `CancelOrderCommand` should express the intent to cancel an order, without containing template or component names. Queries like `GetOrderDetailsQuery` return data needed by the use case; adapters can map it into separate presentation structures.
 
-### 10.2. Không để domain phụ thuộc framework UI
+### 10.2. Never Let the Domain Depend on UI Frameworks
 
-Domain Model không nên import Spring MVC `Model`, React component, Android Activity hoặc widget desktop. Các framework này thuộc ranh giới giao diện. Giữ dependency hướng vào application/domain giúp có thể thay đổi UI mà không phải viết lại quy tắc nghiệp vụ.
+The Domain Model should not import Spring MVC `Model`, React components, Android Activities, or desktop widgets. Those frameworks belong at the UI boundary. Keeping dependencies pointing inward toward application/domain lets you change UIs without rewriting business rules.
 
-### 10.3. Phân quyền theo tài nguyên và use case
+### 10.3. Authorizing by Resource and Use Case
 
-Không nên chỉ kiểm tra quyền ở Controller HTML rồi giả định API an toàn vì dùng cùng database. Mọi adapter phải đi qua chính sách authorization phù hợp. Application service có thể nhận actor/context đã được xác thực và kiểm tra quyền nghiệp vụ; web security vẫn chịu trách nhiệm xác thực request.
+Do not check permissions only in the HTML Controller and assume the API is safe because it shares the database. Every adapter must pass through appropriate authorization policies. Application services can accept authenticated actor/context and verify business permissions; web security remains responsible for authenticating requests.
 
-## 11. Tiến hóa kiến trúc theo nhu cầu thực tế
+## 11. Evolving Architecture According to Real Needs
 
-Không cần chọn trước một biến thể duy nhất cho toàn bộ vòng đời sản phẩm. Có thể tiến hóa từng feature:
+You do not need to lock in one variant for the entire product lifecycle upfront. You can evolve feature by feature:
 
-1. Bắt đầu bằng server-rendered MVC cho các trang có tương tác đơn giản.
-2. Chuẩn hóa application service, command/query và View Model để nghiệp vụ không phụ thuộc template.
-3. Xác định một vùng có nhu cầu tương tác cao hoặc nhiều client cần dữ liệu.
-4. Tạo API DTO và endpoint cho use case đó, giữ nguyên application service.
-5. Thêm component frontend cho vùng tương tác; định nghĩa nơi sở hữu state và cách xử lý lỗi.
-6. Đo hiệu năng và độ phức tạp vận hành sau thay đổi.
-7. Chỉ mở rộng mô hình mới sang feature khác khi lợi ích đã rõ.
+1. Start with server-rendered MVC for simple interactive pages.
+2. Standardize application services, commands/queries, and View Models so business logic does not depend on templates.
+3. Identify a region with high interaction needs or multiple clients needing data.
+4. Create API DTOs and endpoints for that use case while keeping the application service unchanged.
+5. Add frontend components for the interactive region; define state ownership and error handling.
+6. Measure performance and operational complexity after the change.
+7. Expand the new model to other features only when benefits are clear.
 
-Nếu một SPA trở nên quá phức tạp, có thể chuyển một số trang nội dung sang SSR hoặc server-rendered MVC. Nếu một trang MVC chỉ có một widget tương tác cao, có thể mount component riêng thay vì viết lại toàn bộ hệ thống.
+If an SPA becomes overly complex, content pages can move back to SSR or server-rendered MVC. If an MVC page has just one highly interactive widget, mount a dedicated component rather than rewriting the entire system.
 
-### 11.1. Tiêu chí đánh giá sau khi thay đổi
+### 11.1. Evaluation Criteria After Changes
 
-- Số bước người dùng cần thực hiện và thời gian hoàn tất thao tác.
-- Thời gian hiển thị nội dung ban đầu và độ trễ khi tương tác.
-- Số request, kích thước bundle và chi phí render.
-- Tỷ lệ lỗi validation, network và server.
-- Khả năng phục hồi state khi refresh, điều hướng hoặc mất kết nối.
-- Độ khó kiểm thử và bảo trì component/use case.
-- Chi phí triển khai, giám sát và hỗ trợ nhiều client.
+- Number of user steps and time to complete tasks.
+- Initial content display time and interaction latency.
+- Request count, bundle size, and rendering cost.
+- Validation, network, and server error rates.
+- Ability to recover state across refreshes, navigation, or lost connectivity.
+- Difficulty of testing and maintaining components/use cases.
+- Deployment, monitoring, and multi-client support costs.
 
-Không đánh giá thành công chỉ bằng số component, số endpoint hoặc việc dùng một framework mới. Mục tiêu là đáp ứng tương tác với ranh giới trách nhiệm rõ và chi phí hợp lý.
+Do not measure success solely by component count, endpoint count, or adopting a new framework. The goal is serving interactions with clear responsibility boundaries and reasonable cost.
 
-## 12. Kiểm thử theo biến thể giao diện
+## 12. Testing by UI Variant
 
-Các biến thể khác nhau cần bộ test khác nhau, nhưng đều phải xác minh use case và invariant ở server.
+Different variants require different test suites, yet all must verify use cases and invariants on the server.
 
-| Phạm vi | Server-rendered MVC | SPA/component | Mobile/desktop |
+| Scope | Server-rendered MVC | SPA/Component | Mobile/Desktop |
 |---|---|---|---|
-| Presentation | Controller/View name, template và HTML | Props, event, state, component rendering | Presenter/ViewModel và UI state |
-| Input | Binding, validation, form error | Client validation và API error mapping | Form state, command và platform validation |
-| Navigation | Route, redirect, PRG | Client router, history và deep link | Navigation stack, lifecycle restoration |
-| Server contract | Controller/service integration | API DTO, status, authorization | API DTO, offline/sync conflict |
-| End-to-end | Browser form và page flow | Browser interaction và API | UI automation trên thiết bị/mô phỏng |
+| Presentation | Controller/View names, templates, and HTML | Props, events, state, component rendering | Presenter/ViewModel and UI state |
+| Input | Binding, validation, form errors | Client validation and API error mapping | Form state, commands, and platform validation |
+| Navigation | Routes, redirects, PRG | Client router, history, and deep links | Navigation stack, lifecycle restoration |
+| Server contract | Controller/service integration | API DTOs, status codes, authorization | API DTOs, offline/sync conflicts |
+| End-to-end | Browser forms and page flows | Browser interactions and APIs | UI automation on device/emulator |
 
-Không dùng unit test component để chứng minh server authorization. Không dùng Controller test để chứng minh giao diện mobile phục hồi state sau process death. Chọn test đúng ranh giới.
+Do not use component unit tests to prove server authorization. Do not use Controller tests to prove mobile UI restores state after process death. Choose tests at the right boundary.
 
-### 12.1. Kiểm thử use case dùng chung
+### 12.1. Testing Shared Use Cases
 
-Viết unit/integration test cho application service và Domain Model để bảo đảm invariant không phụ thuộc giao diện. Sau đó, mỗi adapter có test riêng cho mapping request/response và lỗi.
+Write unit/integration tests for application services and Domain Models to ensure invariants do not depend on UIs. Each adapter then has its own tests for request/response mapping and errors.
 
-### 12.2. Kiểm thử trạng thái giao diện
+### 12.2. Testing UI States
 
-Với SPA hoặc mobile, kiểm tra loading, empty, success, error, retry và state restoration. Với server-rendered MVC, kiểm tra template có dữ liệu, rỗng, validation lỗi và lỗi nghiệp vụ. Các trạng thái này phản ánh vòng đời khác nhau nên không nên ép vào một bộ assertion duy nhất.
+For SPA or mobile, test loading, empty, success, error, retry, and state restoration. For server-rendered MVC, test templates with data, empty states, validation errors, and business errors. These states reflect different lifecycles and should not be forced into a single assertion pattern.
 
-## 13. Checklist chọn biến thể MVC
+## 13. Checklist for Choosing an MVC Variant
 
-Trước khi quyết định cách tổ chức một giao diện, hãy tự hỏi:
+Before deciding how to organize an interface, ask:
 
-1. Giao diện chủ yếu là nội dung/form theo request hay có nhiều tương tác liên tục?
-2. State nào cần tồn tại qua request, qua route hoặc qua vòng đời app?
-3. Ai sở hữu state: server, page/container, component hay ViewModel?
-4. Cần HTML ban đầu, SEO, offline, realtime hoặc tích hợp thiết bị không?
-5. Nền tảng đã có router, binding, component và lifecycle mechanism nào?
-6. Server có cung cấp use case/API ổn định để nhiều UI dùng chung không?
-7. View Model, API DTO và Domain Model đã được tách đúng mục đích chưa?
-8. Quyền truy cập và invariant có được kiểm tra ở server không?
-9. Error handling có phù hợp với HTML, API và UI native không?
-10. Cache, navigation và đồng bộ state có được định nghĩa rõ không?
-11. Bộ test có bao phủ đúng lifecycle và tương tác của nền tảng không?
-12. Chi phí runtime, build, deployment và vận hành có tương xứng với lợi ích không?
-13. Có thể áp dụng từng feature và thay đổi dần thay vì chuyển toàn bộ ứng dụng không?
+1. Is the UI mainly request-based content/forms, or does it involve continuous interaction?
+2. Which state must survive across requests, routes, or app lifecycles?
+3. Who owns state: server, page/container, component, or ViewModel?
+4. Are initial HTML, SEO, offline mode, realtime updates, or device integrations required?
+5. What router, binding, component, and lifecycle mechanisms does the platform already provide?
+6. Does the server expose stable use cases/APIs for multiple UIs to share?
+7. Are View Models, API DTOs, and Domain Models separated by purpose?
+8. Are access permissions and invariants enforced on the server?
+9. Does error handling fit HTML, APIs, and native UIs?
+10. Are caching, navigation, and state synchronization clearly defined?
+11. Does the test suite cover the platform's real lifecycles and interactions?
+12. Are runtime, build, deployment, and operational costs proportional to the benefits?
+13. Can it be adopted per feature and evolved gradually instead of converting the entire application?
 
-## Kết luận
+## Conclusion
 
-Cố áp dụng cùng một biến thể MVC cho mọi loại giao diện thường làm kiến trúc hoặc quá phức tạp hoặc không đáp ứng được cách người dùng tương tác. Server-rendered MVC phù hợp với trang nội dung và biểu mẫu theo request/response; SPA cần component, client state và API contract; mobile/desktop cần tôn trọng lifecycle và cơ chế presentation của nền tảng; giao diện lai có thể kết hợp server rendering với component ở vùng tương tác cao. Dù lựa chọn nào, hãy giữ quy tắc nghiệp vụ và quyền truy cập ở server/domain, tách View Model khỏi DTO và entity, xác định nơi sở hữu state, rồi kiểm thử theo đúng ranh giới. Chọn biến thể dựa trên nhu cầu tương tác và chi phí vận hành của từng feature, không dựa trên mong muốn dùng một khuôn duy nhất cho toàn bộ sản phẩm.
+Trying to force the same MVC variant onto every type of UI usually makes the architecture either over-complicated or incapable of supporting how users interact. Server-rendered MVC fits request/response content and forms; SPAs require components, client state, and API contracts; mobile/desktop apps must respect platform lifecycles and presentation mechanisms; hybrid interfaces can combine server rendering with components in highly interactive areas. Whatever the choice, keep business rules and access control on the server/domain, separate View Models from DTOs and entities, define state ownership, and test at the proper boundaries. Pick variants based on interaction needs and operational costs per feature, not out of a desire to apply one uniform mold across the entire product.

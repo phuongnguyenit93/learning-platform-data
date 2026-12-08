@@ -1,84 +1,84 @@
-# Chẩn đoán query_shard_exception và kết quả tìm kiếm không như mong đợi
+# Diagnosing query_shard_exception and Unexpected Search Results
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, truy vấn Elasticsearch được phân phối đến các shard của những index, data stream hoặc alias được chỉ định. Mỗi shard thực thi phần truy vấn của mình, sau đó coordinating node hợp nhất kết quả và trả response. Vì vậy một lỗi khi search có thể bắt nguồn từ cú pháp Query DSL, mapping, dữ liệu, trạng thái shard, cấu hình index hoặc cách Elasticsearch phân tích và tính điểm.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, Elasticsearch queries are distributed to the shards of the specified indices, data streams, or aliases. Each shard executes its portion of the query, and then the coordinating node merges the results and returns the response. Consequently, a search issue can stem from Query DSL syntax, mappings, data, shard state, index configuration, or how Elasticsearch analyzes and scores documents.
 
-Hai nhóm sự cố cần được phân biệt:
+Two categories of incidents must be distinguished:
 
-- **Truy vấn lỗi khi thực thi**: request trả lỗi như `query_shard_exception`, `search_phase_execution_exception` hoặc `all shards failed`. Có shard không thể chạy phần truy vấn được giao.
-- **Truy vấn chạy nhưng kết quả sai kỳ vọng**: request thành công nhưng không có hit, thiếu document, thừa document, sort sai thứ tự, aggregation không đúng hoặc score không hợp lý.
+- **Queries failing during execution:** the request returns errors such as `query_shard_exception`, `search_phase_execution_exception`, or `all shards failed`. Some shard could not run its assigned query portion.
+- **Queries succeeding with unexpected results:** the request succeeds yet returns zero hits, missing documents, extra documents, wrong sort order, incorrect aggregations, or unreasonable scores.
 
-`query_shard_exception` là dấu hiệu ở tầng shard, không phải nguyên nhân gốc duy nhất. Cần đọc `reason`, `caused_by`, `root_cause`, index và shard cụ thể. Ví dụ thường gặp là sort/aggregation trên field `text` khi fielddata chưa bật, truy vấn số trên field có kiểu không tương thích, dùng nested query sai path hoặc query được gửi đến nhiều index có mapping khác nhau.
+`query_shard_exception` is a shard-layer symptom, not a single root cause. Read `reason`, `caused_by`, `root_cause`, the index, and the specific shard. Common causes include sorting/aggregating on a `text` field without fielddata, querying numeric values against an incompatible field type, using an invalid `nested` query path, or targeting multiple indices with differing mappings.
 
-Bài học sử dụng một index sản phẩm và một data stream log để minh họa. Người học sẽ đi từ response lỗi đến mapping, field capabilities, analyzer, query validation, explain và profile; sau đó sửa query hoặc thiết kế lại mapping có kiểm soát.
+This lesson uses a product index and a log data stream as examples. You will progress from error responses to mappings, field capabilities, analyzers, query validation, explain, and profile, then fix the query or redesign mappings in a controlled manner.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi parse request, lỗi thực thi shard và kết quả hợp lệ nhưng không đúng kỳ vọng.
-2. Đọc `failed_shards`, `root_cause`, `caused_by` và `_shards` trong response.
-3. Kiểm tra index, data stream, alias, document count và trạng thái shard.
-4. Dùng Field Capabilities API và Get Mapping API để phát hiện mapping mismatch.
-5. Chọn đúng `term`, `match`, `range`, `nested`, sort và aggregation theo field type.
-6. So sánh index analyzer với search analyzer bằng Analyze API.
-7. Dùng Validate Query, Explain API và Profile API đúng mục đích.
-8. Phân biệt query semantics, filter context, bool clauses và relevance scoring.
-9. Xử lý mapping conflict giữa nhiều index mà không che giấu lỗi bằng tùy chọn lenient.
-10. Viết runbook có thể tái hiện, xác minh và phòng ngừa sự cố search.
+1. Distinguish request parsing errors, shard execution errors, and valid responses with unexpected results.
+2. Read `failed_shards`, `root_cause`, `caused_by`, and `_shards` in search responses.
+3. Inspect indices, data streams, aliases, document counts, and shard states.
+4. Use the Field Capabilities API and Get Mapping API to detect mapping mismatches.
+5. Choose the right `term`, `match`, `range`, `nested`, sort, and aggregation for each field type.
+6. Compare index analyzers and search analyzers using the Analyze API.
+7. Use Validate Query, the Explain API, and the Profile API for their intended purposes.
+8. Distinguish query semantics, filter context, `bool` clauses, and relevance scoring.
+9. Resolve mapping conflicts across multiple indices without hiding errors behind `lenient` options.
+10. Write a runbook that can reproduce, verify, and prevent search incidents.
 
-## 2. Hiểu đúng các loại lỗi search
+## 2. Understanding Search Error Types
 
-### 2.1. Lỗi ở các giai đoạn khác nhau
+### 2.1. Errors at Different Stages
 
-Một search request đi qua nhiều giai đoạn:
+A search request passes through multiple stages:
 
 ```mermaid
 flowchart TD
-    A["Client gửi Search request"] --> B["Parse request và Query DSL"]
-    B -->|Lỗi cú pháp| C["Parsing / validation error"]
-    B -->|Hợp lệ| D["Resolve index, alias, data stream"]
-    D --> E["Fan out đến shard copies"]
-    E -->|Shard không chạy được query| F["query_shard_exception"]
-    E -->|Shard unavailable / timeout| G["Shard failure hoặc timeout"]
-    E -->|Thực thi thành công| H["Collect hits và aggregations"]
-    H --> I["Reduce, sort, score và response"]
-    I --> J["Kết quả hợp lệ nhưng có thể sai kỳ vọng"]
+    A["Client sends Search request"] --> B["Parse request and Query DSL"]
+    B -->|Syntax error| C["Parsing / validation error"]
+    B -->|Valid| D["Resolve index, alias, data stream"]
+    D --> E["Fan out to shard copies"]
+    E -->|Shard cannot execute query| F["query_shard_exception"]
+    E -->|Shard unavailable / timeout| G["Shard failure or timeout"]
+    E -->|Execution succeeds| H["Collect hits and aggregations"]
+    H --> I["Reduce, sort, score, and respond"]
+    I --> J["Valid result but possibly unexpected"]
 ```
 
-Không phải mọi lỗi search đều là `query_shard_exception`:
+Not every search error is a `query_shard_exception`:
 
-| Dấu hiệu | Ý nghĩa | Bước đầu tiên |
+| Symptom | Meaning | First Step |
 | --- | --- | --- |
-| `parsing_exception` | Request body hoặc Query DSL không đúng cấu trúc/cú pháp | Kiểm tra JSON và vị trí query/aggregation. |
-| `query_shard_exception` | Một shard không thể tạo hoặc thực thi query | Đọc `reason`, `caused_by`, field và shard. |
-| `search_phase_execution_exception` | Search phase thất bại; có thể bọc lỗi shard bên trong | Đọc `root_cause` và `failed_shards`. |
-| `all shards failed` | Không shard nào trong tập shard được hỏi trả kết quả thành công | Xác định lỗi chung trong query/mapping hoặc shard availability. |
-| `index_not_found_exception` | Index, alias hoặc data stream đích không tồn tại | Xác nhận target và ingestion destination. |
-| `illegal_argument_exception` | Tham số hoặc cấu hình không hợp lệ trong ngữ cảnh request | Đọc thông báo chi tiết và kiểm tra field/query option. |
-| HTTP 200 với `_shards.failed > 0` | Request có thể đã trả kết quả một phần | Không coi response là kết quả đầy đủ; kiểm tra shard failures. |
-| HTTP 200, không có hits | Query hợp lệ nhưng không document nào match, hoặc target/range/field sai | Kiểm tra target, count, mapping, field values và query semantics. |
+| `parsing_exception` | Request body or Query DSL has invalid structure/syntax | Check JSON and query/aggregation placement. |
+| `query_shard_exception` | A shard could not build or execute the query | Read `reason`, `caused_by`, field, and shard. |
+| `search_phase_execution_exception` | Search phase failed; may wrap underlying shard errors | Read `root_cause` and `failed_shards`. |
+| `all shards failed` | No queried shard returned a successful result | Identify common query/mapping error or shard availability issue. |
+| `index_not_found_exception` | Target index, alias, or data stream does not exist | Verify target and ingestion destination. |
+| `illegal_argument_exception` | Invalid parameter or setting in the request context | Read detailed message and check field/query options. |
+| HTTP 200 with `_shards.failed > 0` | Request may have returned partial results | Do not treat response as complete; inspect shard failures. |
+| HTTP 200, zero hits | Query is valid but no documents match, or target/range/field is wrong | Check target, count, mapping, field values, and query semantics. |
 
-### 2.2. `query_shard_exception` và `all shards failed`
+### 2.2. `query_shard_exception` and `all shards failed`
 
-`query_shard_exception` mô tả lỗi khi shard không thể thực thi phần query. Một số trường hợp phổ biến:
+`query_shard_exception` describes an error where a shard cannot execute the query portion. Common cases:
 
-- Sort hoặc terms aggregation trên field `text` không có fielddata.
-- Metric aggregation trên field `text` thay vì numeric.
-- Range query truyền giá trị không thể chuyển đổi sang kiểu field.
-- Query sử dụng nested path không tồn tại hoặc field không được map là `nested`.
-- Một index trong wildcard/alias có mapping không tương thích với các index còn lại.
-- Một thao tác aggregation đặt sai context, ví dụ `reverse_nested` không nằm trong `nested` aggregation.
+- Sorting or `terms` aggregation on a `text` field without fielddata.
+- Metric aggregation on a `text` field instead of numeric.
+- Range query passing a value that cannot be converted to the field type.
+- Query referencing a non-existent `nested` path or a field not mapped as `nested`.
+- An index inside a wildcard/alias having an incompatible mapping compared to other indices.
+- An aggregation placed in the wrong context, e.g., `reverse_nested` outside a `nested` aggregation.
 
-`all shards failed` là thông báo tổng quát rằng không shard nào trong request thực hiện thành công. Nguyên nhân có thể là query không tương thích với mapping, shard không active, recovery lỗi hoặc tài nguyên không đủ. Không nên chỉ nhìn chuỗi `all shards failed` rồi kết luận cluster hỏng.
+`all shards failed` is a summary message indicating no shard in the request succeeded. Causes include queries incompatible with mappings, inactive shards, failed recoveries, or insufficient resources. Never assume the cluster is broken just from seeing `all shards failed`.
 
-Response search có thể chứa:
+A search response may contain:
 
 - `_shards.total`, `_shards.successful`, `_shards.skipped`, `_shards.failed`.
-- `_shards.failures[]`: index, shard, node và `reason`.
+- `_shards.failures[]`: index, shard, node, and `reason`.
 - `error.type`, `error.reason`, `error.root_cause[]`.
-- `caused_by`: exception cấp thấp hơn giải thích nguyên nhân trực tiếp.
+- `caused_by`: lower-level exception explaining the direct cause.
 
-Ví dụ response rút gọn:
+Truncated example response:
 
 ```json
 {
@@ -98,13 +98,13 @@ Ví dụ response rút gọn:
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc, không phải response cố định cho mọi version. Thông điệp cụ thể và exception wrapper phụ thuộc thao tác, shard và phiên bản.
+This example illustrates structure and is not a fixed response across all versions. Exact messages and exception wrappers depend on operation, shard, and version.
 
-### 2.3. Partial results không đồng nghĩa với query đúng
+### 2.3. Partial Results Do Not Mean a Correct Query
 
-Search API mặc định cho phép trả partial results khi shard request timeout hoặc shard failure. Khi `allow_partial_search_results=true`, response có thể chứa hit từ các shard thành công cùng danh sách shard lỗi. Khi đặt `false`, request trả lỗi nếu có shard failure.
+By default, the Search API allows returning partial results when shard requests time out or fail. When `allow_partial_search_results=true`, the response can contain hits from successful shards alongside a list of failed shards. When set to `false`, the request fails if any shard fails.
 
-Có thể chủ động yêu cầu kết quả đầy đủ trong quá trình kiểm tra:
+You can proactively require complete results during testing:
 
 ```http
 GET /products/_search?allow_partial_search_results=false
@@ -115,9 +115,9 @@ GET /products/_search?allow_partial_search_results=false
 }
 ```
 
-Đây là cách phát hiện sớm shard failure trong một request kiểm tra. Nó không sửa mapping, không phục hồi shard và không làm query tương thích hơn. Trong production, lựa chọn này phụ thuộc yêu cầu của ứng dụng: hệ thống có chấp nhận kết quả một phần hay phải fail rõ ràng.
+This catches shard failures early in a test request. It does not fix mappings, recover shards, or make queries more compatible. In production, this choice depends on application requirements: whether the system tolerates partial results or must fail explicitly.
 
-Nếu cần điều tra sâu, có thể gửi `error_trace=true` để xem stack trace:
+If deep debugging is needed, pass `error_trace=true` to inspect stack traces:
 
 ```http
 GET /products/_search?error_trace=true
@@ -128,25 +128,25 @@ GET /products/_search?error_trace=true
 }
 ```
 
-Chỉ bật stack trace khi cần debug và bảo vệ response/log vì chúng có thể tiết lộ tên class, node hoặc thông tin nội bộ. Không dùng `error_trace` như một biện pháp sửa lỗi.
+Enable stack traces only when debugging and protect responses/logs because they can expose class names, nodes, or internal details. Never use `error_trace` as a fix.
 
-## 3. Quy trình khoanh vùng trước khi sửa query
+## 3. Isolation Workflow Before Modifying Queries
 
-### 3.1. Thu thập request và response nguyên bản
+### 3.1. Capture the Original Request and Response
 
-Khi gặp sự cố từ ứng dụng hoặc Kibana:
+When encountering an issue from an application or Kibana:
 
-1. Lấy request body thực tế mà client đã gửi, không chỉ bản query được viết trong source code.
-2. Ghi lại target index/data stream/alias, query parameters, routing và thời điểm chạy.
-3. Lưu HTTP status, response body, `_shards` và toàn bộ `failed_shards`.
-4. Ghi version Elasticsearch, môi trường và user/role thực hiện query.
-5. Nếu request đến từ Kibana, dùng **Inspect → Request** để sao chép request thực tế.
+1. Capture the exact request body sent by the client, not just the query string in source code.
+2. Record the target index/data stream/alias, query parameters, routing, and execution timestamp.
+3. Save the HTTP status, response body, `_shards`, and all `failed_shards`.
+4. Note the Elasticsearch version, environment, and executing user/role.
+5. If the request came from Kibana, use **Inspect → Request** to copy the actual request.
 
-Không sửa query ngay khi chưa lưu request gốc. Nếu thay nhiều điều kiện cùng lúc, sẽ khó xác định nguyên nhân nào thực sự gây lỗi.
+Do not modify the query before saving the original request. Changing multiple conditions simultaneously makes it hard to tell which change caused or fixed the issue.
 
-### 3.2. Xác nhận target tồn tại
+### 3.2. Confirm the Target Exists
 
-Kiểm tra index, alias hoặc data stream có tồn tại và request có trỏ đúng nơi chứa dữ liệu:
+Verify that the index, alias, or data stream exists and points where data is stored:
 
 ```http
 HEAD /products
@@ -156,11 +156,11 @@ GET /_data_stream
 GET /_cat/aliases?v=true
 ```
 
-Nếu target không tồn tại, kiểm tra typo, wildcard, alias filter, data stream name và nơi pipeline/ingest ghi document. `ignore_unavailable=true` có thể bỏ qua target không tồn tại nhưng cũng có thể che giấu lỗi cấu hình target; không dùng để kết luận dữ liệu đầy đủ.
+If the target does not exist, check typos, wildcards, alias filters, data stream names, and where pipelines/ingest write documents. `ignore_unavailable=true` can ignore missing targets, but can also mask misconfigured targets; do not use it to assume complete data.
 
-### 3.3. Xác nhận dữ liệu có tồn tại
+### 3.3. Confirm Data Exists
 
-Không có hit có thể đơn giản là index rỗng hoặc document được ghi vào index khác:
+Zero hits can simply mean the index is empty or documents were written to a different index:
 
 ```http
 GET /products/_count
@@ -179,9 +179,9 @@ GET /products/_search
 }
 ```
 
-Nếu count bằng 0, kiểm tra ingestion, write alias, data stream, pipeline failure và thời điểm dữ liệu được gửi. Nếu count lớn hơn 0 nhưng query trả rỗng, tiếp tục kiểm tra field và điều kiện lọc.
+If count is 0, check ingestion, write aliases, data streams, pipeline failures, and submission timestamps. If count is greater than 0 yet the query returns empty, proceed to checking fields and filter conditions.
 
-### 3.4. Kiểm tra trạng thái shard
+### 3.4. Check Shard Status
 
 ```http
 GET /_cluster/health?level=indices
@@ -189,7 +189,7 @@ GET /_cat/shards/products?v=true&h=index,shard,prirep,state,node,unassigned.reas
 GET /_cluster/pending_tasks
 ```
 
-Primary shard không active có thể làm search không thực hiện được trên shard đó. Nếu shard `UNASSIGNED`, `INITIALIZING` hoặc recovery thất bại, cần xử lý cluster/shard state riêng. Dùng Allocation Explain khi cần tìm lý do unassigned:
+An inactive primary shard prevents searches from running on that shard. If shards are `UNASSIGNED`, `INITIALIZING`, or failing recovery, address cluster/shard state separately. Use Allocation Explain when finding unassigned reasons:
 
 ```http
 GET /_cluster/allocation/explain
@@ -200,23 +200,23 @@ GET /_cluster/allocation/explain
 }
 ```
 
-Query mapping đúng vẫn không thể trả đủ kết quả nếu shard không khả dụng. Ngược lại, cluster green không bảo đảm query có semantics đúng.
+A correctly mapped query still cannot return complete results if shards are unavailable. Conversely, a `green` cluster does not guarantee query semantics are right.
 
-### 3.5. Kiểm tra log và tài nguyên khi lỗi không ổn định
+### 3.5. Check Logs and Resources When Errors Are Intermittent
 
-Nếu query chỉ lỗi ngắt quãng hoặc một số shard thất bại:
+If a query fails intermittently or only certain shards fail:
 
-- Kiểm tra Elasticsearch logs tại node thực thi shard.
-- Kiểm tra heap pressure, circuit breaker, CPU, disk và thread pool rejections.
-- So sánh lỗi theo index, shard, node và thời điểm.
-- Kiểm tra recovery, relocation hoặc node restart cùng thời điểm.
-- Kiểm tra timeout của client, coordinating node và shard request.
+- Check Elasticsearch logs on the nodes executing those shards.
+- Check heap pressure, circuit breakers, CPU, disk, and thread pool rejections.
+- Compare errors by index, shard, node, and timestamp.
+- Check concurrent recoveries, relocations, or node restarts.
+- Check client, coordinating node, and shard request timeouts.
 
-Không tăng timeout hoặc giới hạn tài nguyên trước khi xác định bottleneck. Timeout dài hơn có thể chỉ kéo dài request đang lỗi và tăng tải.
+Do not increase timeouts or resource limits before identifying the bottleneck. Longer timeouts may just prolong failing requests and increase load.
 
-## 4. Kiểm tra mapping và field capabilities
+## 4. Inspecting Mappings and Field Capabilities
 
-### 4.1. Đọc mapping của field
+### 4.1. Reading Field Mappings
 
 ```http
 GET /products/_mapping
@@ -224,57 +224,57 @@ GET /products/_mapping/field/product_name
 GET /products/_mapping/field/price
 ```
 
-Mapping cho biết field là `text`, `keyword`, numeric, date, object, nested, geo hoặc kiểu dữ liệu khác. Query phải tương thích với mapping thực tế, không chỉ với kiểu dữ liệu trong DTO hoặc JSON gửi từ ứng dụng.
+Mappings show whether a field is `text`, `keyword`, numeric, `date`, `object`, `nested`, geo, or another type. Queries must match the actual mapping, not just the data types in application DTOs or sent JSON.
 
-Ví dụ:
+Examples:
 
-| Kiểu field | Dùng phổ biến | Query/operation thường dùng |
+| Field Type | Common Use | Typical Queries/Operations |
 | --- | --- | --- |
 | `text` | Full-text search | `match`, `match_phrase`, `multi_match` |
 | `keyword` | Exact match, filter, sort, terms aggregation | `term`, `terms`, `sort`, `terms` aggregation |
-| `long`, `integer`, `double`, `scaled_float` | Số và metric | `term`, `range`, `sum`, `avg`, `stats` |
-| `date` | Timestamp và khoảng thời gian | `range`, date histogram, sort |
-| `boolean` | Cờ đúng/sai | `term`, filter |
-| `object` | JSON object thông thường | Query theo subfield; không bảo toàn quan hệ giữa các phần tử array object |
-| `nested` | Mảng object cần giữ quan hệ giữa các field cùng phần tử | `nested` query/aggregation |
-| `ip`, `geo_point`, `geo_shape` | Địa chỉ IP và dữ liệu không gian | Query chuyên biệt theo kiểu |
+| `long`, `integer`, `double`, `scaled_float` | Numbers and metrics | `term`, `range`, `sum`, `avg`, `stats` |
+| `date` | Timestamps and time ranges | `range`, date histogram, sort |
+| `boolean` | True/false flags | `term`, filter |
+| `object` | Standard JSON objects | Query by subfield; does not preserve relationships between array elements |
+| `nested` | Arrays of objects preserving per-element field relationships | `nested` query/aggregation |
+| `ip`, `geo_point`, `geo_shape` | IP addresses and spatial data | Type-specific queries |
 
-### 4.2. Dùng Field Capabilities API khi target nhiều index
+### 4.2. Using the Field Capabilities API When Targeting Multiple Indices
 
-Một alias, wildcard hoặc data stream có thể bao gồm backing indices được tạo ở những thời điểm khác nhau. Một field cùng tên có thể có mapping khác nhau giữa các index. Dùng Field Capabilities API:
+An alias, wildcard, or data stream may span backing indices created at different times. A field with the same name may have different mappings across indices. Use the Field Capabilities API:
 
 ```http
 GET /products-*/_field_caps?fields=product_name,price,created_at
 GET /logs-app-*/_field_caps?fields=host.name,event.duration,@timestamp
 ```
 
-Đọc:
+Read:
 
-- Các type family xuất hiện cho cùng một field.
-- `searchable`: field có thể dùng để search trên index tương ứng hay không.
-- `aggregatable`: field có thể dùng cho aggregation trên index tương ứng hay không.
-- `indices`: danh sách index có type family cụ thể khi có xung đột.
+- The type families appearing for the same field.
+- `searchable`: whether the field is searchable in the corresponding indices.
+- `aggregatable`: whether the field is aggregatable in the corresponding indices.
+- `indices`: list of indices with a specific type family when conflicts exist.
 
-Nếu `price` là `long` ở index cũ nhưng `keyword` ở index mới, một query trên wildcard có thể không thực hiện được thống nhất. Sửa ở template cho dữ liệu mới không tự thay mapping của index cũ.
+If `price` is `long` in older indices but `keyword` in newer indices, a wildcard query may not execute uniformly. Updating the template for new data does not automatically alter mappings on older indices.
 
-### 4.3. Không thể đổi tùy ý field type đã tồn tại
+### 4.3. Existing Field Types Cannot Be Changed Arbitrarily
 
-Elasticsearch không cho đổi trực tiếp field type của field đã được map, ngoại trừ một số mapping parameters được hỗ trợ. Ví dụ không thể biến `text` thành `keyword` hoặc `keyword` thành `long` bằng một lệnh update mapping đơn giản.
+Elasticsearch does not allow changing the field type of an already mapped field directly, except for certain supported mapping parameters. For example, you cannot convert `text` to `keyword` or `keyword` to `long` with a simple mapping update.
 
-Quy trình thường dùng:
+Standard workflow:
 
-1. Xác định type đúng và dữ liệu nào không hợp lệ.
-2. Tạo index mới với mapping đúng.
-3. Chuẩn hóa dữ liệu nếu cần.
-4. Reindex dữ liệu sang index mới.
-5. Kiểm tra count, sample documents, query và aggregation.
-6. Chuyển alias/write alias hoặc data stream theo kế hoạch migration.
+1. Determine the correct type and identify invalid data.
+2. Create a new index with the proper mapping.
+3. Normalize data if needed.
+4. Reindex data into the new index.
+5. Verify counts, sample documents, queries, and aggregations.
+6. Switch aliases/write aliases or data streams per your migration plan.
 
-Với data stream, cần dùng quy trình thay đổi mapping/backing indices phù hợp. Không chỉnh sửa trực tiếp backing index hoặc xóa index cũ chỉ để làm biến mất exception.
+For data streams, follow proper backing-index/mapping migration procedures. Never directly edit backing indices or delete old indices just to silence exceptions.
 
-### 4.4. Multi-fields và giới hạn keyword
+### 4.4. Multi-fields and Keyword Limits
 
-Một field có thể được index đồng thời theo nhiều cách:
+One field can be indexed simultaneously in multiple ways:
 
 ```json
 {
@@ -294,15 +294,15 @@ Một field có thể được index đồng thời theo nhiều cách:
 }
 ```
 
-`product_name` dùng cho full-text search; `product_name.keyword` dùng cho exact match, sorting và aggregation. Với chuỗi vượt `ignore_above`, giá trị có thể không được index vào subfield keyword, nên sort/aggregation có thể thiếu giá trị dù `_source` vẫn chứa chuỗi.
+`product_name` serves full-text search; `product_name.keyword` serves exact matching, sorting, and aggregations. For strings exceeding `ignore_above`, values are not indexed into the `keyword` subfield, so sorting/aggregating may omit values even though `_source` retains the string.
 
-Nếu thêm multi-field sau khi đã có document, các document cũ không tự có giá trị trong multi-field mới. Cần update-by-query hoặc reindex để backfill nếu use case yêu cầu.
+If you add a multi-field after documents already exist, old documents will not automatically gain values in the new multi-field. Use update-by-query or reindex to backfill if required by the use case.
 
-## 5. Những lỗi Query DSL thường gây query_shard_exception
+## 5. Query DSL Mistakes That Commonly Cause query_shard_exception
 
-### 5.1. Sort hoặc aggregation trên field text
+### 5.1. Sorting or Aggregating on a text Field
 
-Field `text` được thiết kế để phân tích full-text. Nó không phù hợp với exact-value sort hoặc terms aggregation theo mặc định. Ví dụ sau có thể gây `all shards failed` với nguyên nhân `Fielddata is disabled`:
+A `text` field is designed for full-text analysis. By default, it is not suited for exact-value sorting or `terms` aggregations. The following example can cause `all shards failed` with `Fielddata is disabled`:
 
 ```http
 GET /products/_search
@@ -318,7 +318,7 @@ GET /products/_search
 }
 ```
 
-Nếu mapping có multi-field, dùng `product_name.keyword`:
+If the mapping has a multi-field, use `product_name.keyword`:
 
 ```http
 GET /products/_search
@@ -346,13 +346,13 @@ GET /products/_search
 }
 ```
 
-Không bật `fielddata: true` trên field text chỉ để làm query chạy được nếu chưa đánh giá bộ nhớ. Fielddata có thể tiêu thụ nhiều heap. Với sort/aggregation theo giá trị đầy đủ, multi-field `keyword` thường là thiết kế phù hợp.
+Do not enable `fielddata: true` on a `text` field just to make a query run without evaluating memory impact. Fielddata can consume heavy heap. For sorting/aggregating on whole values, a `keyword` multi-field is usually the proper design.
 
-### 5.2. Metric aggregation trên field không phải numeric
+### 5.2. Metric Aggregations on Non-Numeric Fields
 
-`sum`, `avg`, `min`, `max` và `stats` cần field numeric phù hợp. Nếu `price` được map thành `text` hoặc `keyword`, aggregation có thể thất bại hoặc không cho kết quả số như mong đợi.
+`sum`, `avg`, `min`, `max`, and `stats` require appropriate numeric fields. If `price` is mapped as `text` or `keyword`, aggregations may fail or fail to produce numeric results as expected.
 
-Kiểm tra mapping và dữ liệu trước:
+Inspect mapping and data first:
 
 ```http
 GET /products/_mapping/field/price
@@ -371,11 +371,11 @@ GET /products/_search
 }
 ```
 
-Nếu dữ liệu là giá trị số, mapping nên dùng kiểu numeric phù hợp như `long` hoặc `scaled_float`. Nếu nguồn gửi số dưới dạng chuỗi, chuẩn hóa ở ingest/application và kiểm tra document lỗi. Script chuyển chuỗi thành số tại query time có thể dùng cho điều tra tạm thời, nhưng thường tốn chi phí và không thay thế mapping đúng.
+If the data represents numbers, the mapping should use an appropriate numeric type such as `long` or `scaled_float`. If the source sends numbers as strings, normalize at ingest/application and inspect failing documents. Query-time scripts converting strings to numbers can help during temporary investigations, but are costly and do not replace proper mappings.
 
-### 5.3. Query giá trị không tương thích với field type
+### 5.3. Querying Values Incompatible with the Field Type
 
-Ví dụ `price` được map là `long` nhưng query gửi chuỗi không phải số:
+For example, `price` is mapped as `long` but the query sends a non-numeric string:
 
 ```http
 GET /products/_search
@@ -390,7 +390,7 @@ GET /products/_search
 }
 ```
 
-Query có thể thất bại khi shard chuyển giá trị thành kiểu numeric. Sửa giá trị theo type, không dựa vào `lenient` để che lỗi dữ liệu. Với field numeric, gửi JSON number:
+The query can fail when the shard tries to convert the value to a numeric type. Fix the value to match the type instead of relying on `lenient` to hide bad inputs. For numeric fields, send JSON numbers:
 
 ```http
 GET /products/_search
@@ -406,11 +406,11 @@ GET /products/_search
 }
 ```
 
-### 5.4. Nhầm object với nested
+### 5.4. Confusing object with nested
 
-Array of objects được map là `object` có thể làm mất quan hệ giữa các field của từng phần tử khi index. Nếu cần đảm bảo các điều kiện cùng khớp trên một phần tử, mapping phải là `nested` và query phải dùng `nested` context.
+An array of objects mapped as `object` flattens fields and loses per-element field relationships at index time. When conditions must match within the same array element, the mapping must be `nested` and the query must use `nested` context.
 
-Ví dụ mapping:
+Example mapping:
 
 ```json
 {
@@ -432,7 +432,7 @@ Ví dụ mapping:
 }
 ```
 
-Query đúng:
+Correct query:
 
 ```http
 GET /orders/_search
@@ -463,18 +463,18 @@ GET /orders/_search
 }
 ```
 
-Nếu field không được map là nested mà query dùng nested path, Elasticsearch có thể báo lỗi nested path không tồn tại. Nếu mapping là nested mà query bỏ nested context, kết quả có thể không match như mong đợi. Kiểm tra mapping trước khi sửa query.
+If the field is not mapped as `nested` yet the query specifies a `nested` path, Elasticsearch may report that the nested path does not exist. If the mapping is `nested` yet the query omits the `nested` context, results may not match as expected. Inspect mappings before editing the query.
 
-### 5.5. Range query trên date và time zone
+### 5.5. Date Range Queries and Timezones
 
-Kiểm tra mapping date và format:
+Inspect date mappings and formats:
 
 ```http
 GET /logs-app-*/_mapping/field/@timestamp
 GET /logs-app-*/_field_caps?fields=@timestamp
 ```
 
-Range query nên dùng timestamp ISO-8601 có timezone rõ ràng:
+Range queries should use ISO-8601 timestamps with explicit timezones:
 
 ```http
 GET /logs-app-*/_search
@@ -490,28 +490,28 @@ GET /logs-app-*/_search
 }
 ```
 
-Dùng `lt` mốc đầu ngày kế tiếp thường tránh nhầm lẫn về phần milliseconds ở cuối ngày. Nếu dùng ngày không có timezone, kiểm tra timezone của ứng dụng, Kibana data view và query. Elasticsearch lưu date dưới dạng epoch value; hiển thị khác nhau có thể do timezone, không nhất thiết do dữ liệu bị sai.
+Using `lt` at the start of the next day avoids end-of-day millisecond ambiguities. When using dates without timezones, verify the timezones of the application, Kibana data view, and query. Elasticsearch stores dates as epoch values; differing displays often stem from timezone offsets rather than corrupted data.
 
-Với date math như `now-7d/d`, cần kiểm tra thời điểm request và timezone được áp dụng. Khi so sánh với biểu đồ Kibana, kiểm tra time picker, time field của data view và filter bổ sung.
+With date math like `now-7d/d`, verify the request timestamp and applied timezone. When comparing against Kibana charts, check the time picker, data view time field, and additional filters.
 
-### 5.6. Mapping conflict giữa nhiều index
+### 5.6. Mapping Conflicts Across Multiple Indices
 
-Giả sử `events-000001` map `event.duration` là `long` nhưng `events-000002` map cùng field thành `keyword`. Search một index có thể chạy, trong khi search wildcard có thể lỗi hoặc bỏ qua một phần dữ liệu tùy operation.
+Suppose `events-000001` maps `event.duration` as `long` while `events-000002` maps the same field as `keyword`. Searching one index may succeed, while searching via wildcard may fail or skip data depending on the operation.
 
 ```http
 GET /events-*/_field_caps?fields=event.duration
 GET /events-*/_mapping/field/event.duration
 ```
 
-Không chỉ nhìn mapping của index mới nhất. Kiểm tra tất cả backing indices được alias/data stream/wildcard mở rộng. Chuẩn hóa template cho index mới, rồi lập kế hoạch reindex hoặc chuyển alias để xử lý index cũ.
+Do not inspect only the newest index mapping. Check every backing index expanded by the alias, data stream, or wildcard. Standardize templates for new indices, then plan reindexing or alias cutovers for older indices.
 
-## 6. Query hợp lệ nhưng trả kết quả không đúng
+## 6. Valid Queries Returning Incorrect Results
 
-### 6.1. Dùng term query cho text
+### 6.1. Using a term Query on text
 
-`term` query tìm term chính xác đã được index, không phân tích query text. Vì vậy tìm cụm chữ trên field `text` bằng `term` có thể trả rỗng dù từ đó xuất hiện trong câu.
+`term` queries look up exact indexed terms without analyzing the query string. Searching a multi-word phrase on a `text` field with `term` can return zero hits even when those words appear in the text.
 
-Không phù hợp:
+Not appropriate:
 
 ```http
 GET /products/_search
@@ -524,7 +524,7 @@ GET /products/_search
 }
 ```
 
-Với full-text, dùng `match`:
+For full-text search, use `match`:
 
 ```http
 GET /products/_search
@@ -537,7 +537,7 @@ GET /products/_search
 }
 ```
 
-Với exact match trên subfield keyword, dùng `term`:
+For exact matching on the `keyword` subfield, use `term`:
 
 ```http
 GET /products/_search
@@ -550,9 +550,9 @@ GET /products/_search
 }
 ```
 
-### 6.2. Hiểu operator và minimum_should_match
+### 6.2. Understanding operator and minimum_should_match
 
-`match` mặc định dùng operator OR: chỉ cần một query token match là document có thể xuất hiện. Nếu yêu cầu tất cả token phải match, đặt operator AND:
+`match` defaults to the `OR` operator: matching any single query token allows a document to match. If all tokens must match, set `operator` to `and`:
 
 ```http
 GET /products/_search
@@ -568,7 +568,7 @@ GET /products/_search
 }
 ```
 
-Trong bool query, default của `minimum_should_match` phụ thuộc có `must` hoặc `filter` hay không. Nếu bool có `should` và không có `must`/`filter`, mặc định cần ít nhất một should clause. Nếu đã có must hoặc filter, should có thể chỉ đóng vai trò tăng score và không bắt buộc match. Khi nghiệp vụ yêu cầu điều kiện rõ ràng, đặt `minimum_should_match` tường minh.
+In a `bool` query, the default for `minimum_should_match` depends on whether `must` or `filter` clauses are present. When `bool` has `should` and no `must`/`filter`, at least one `should` clause must match by default. When `must` or `filter` is present, `should` acts only to boost scores and is not required to match. When business rules require a match, explicitly specify `minimum_should_match`.
 
 ```http
 GET /products/_search
@@ -600,9 +600,9 @@ GET /products/_search
 }
 ```
 
-### 6.3. Query vào sai field
+### 6.3. Querying the Wrong Field
 
-Một document có thể chứa từ cần tìm ở field khác với field query đang dùng. Dùng Explain API để xác định query có thật sự tìm đúng field hay không. Với multi-field search, kiểm tra `multi_match` fields, wildcard fields và mapping:
+A document may hold the search term in a different field than the query targets. Use the Explain API to verify whether the query actually checks the intended field. For multi-field searches, verify `multi_match` fields, wildcard fields, and mappings:
 
 ```http
 GET /products/_search
@@ -620,11 +620,11 @@ GET /products/_search
 }
 ```
 
-Boost `^3` chỉ ảnh hưởng score khi field match; nó không làm field trở nên searchable nếu mapping/analyzer không có token phù hợp.
+A `^3` boost affects score only when the field matches; it cannot make a field searchable if the mapping/analyzer lacks matching tokens.
 
-### 6.4. Filter context và score
+### 6.4. Filter Context vs. Score
 
-`filter` dùng để giới hạn document mà không tính relevance score. `must` và `should` trong query context có thể đóng góp score. Nếu kết quả có đúng document nhưng thứ tự không như kỳ vọng, kiểm tra query đang dùng filter hay query context, boost và sort.
+`filter` restricts matching documents without computing relevance scores. `must` and `should` in query context contribute to scores. If results contain the expected documents in an unexpected order, check whether clauses are in `filter` vs. query context, along with boosts and sorts.
 
 ```http
 GET /products/_search
@@ -657,9 +657,9 @@ GET /products/_search
 }
 ```
 
-### 6.5. Sort theo score hay field
+### 6.5. Sorting by Score vs. Field
 
-Nếu request đặt sort theo `created_at`, Elasticsearch sẽ sắp theo timestamp; `_score` không còn là tiêu chí sort chính. Nếu muốn score trước và timestamp làm tie-breaker, chỉ định cả hai:
+If a request specifies sorting by `created_at`, Elasticsearch orders by timestamp; `_score` is no longer the primary sort key. If you want relevance score first with timestamp as a tie-breaker, specify both:
 
 ```http
 GET /products/_search
@@ -680,21 +680,21 @@ GET /products/_search
 }
 ```
 
-Nếu chỉ cần kết quả mới nhất, dùng sort trên date và không diễn giải thứ tự như relevance ranking.
+If you strictly want the newest results, sort by date and do not interpret that order as relevance ranking.
 
-## 7. Chẩn đoán analyzer và token mismatch
+## 7. Diagnosing Analyzers and Token Mismatches
 
-### 7.1. Index analyzer và search analyzer
+### 7.1. Index Analyzer and Search Analyzer
 
-Với field `text`, Elasticsearch phân tích nội dung lúc index và phân tích query text lúc search. Nếu hai luồng tạo token khác nhau, document có thể không match dù `_source` chứa từ người dùng tìm.
+For `text` fields, Elasticsearch analyzes content at index time and analyzes query text at search time. If the two flows emit different tokens, documents may fail to match even though `_source` contains the searched words.
 
-Kiểm tra analyzer gắn với field:
+Inspect the analyzer attached to a field:
 
 ```http
 GET /products/_mapping/field/product_name
 ```
 
-Chạy Analyze API với field cụ thể:
+Run the Analyze API against a specific field:
 
 ```http
 POST /products/_analyze
@@ -704,7 +704,7 @@ POST /products/_analyze
 }
 ```
 
-Có thể kiểm tra analyzer chỉ định:
+You can also test a specified analyzer:
 
 ```http
 POST /products/_analyze
@@ -714,11 +714,11 @@ POST /products/_analyze
 }
 ```
 
-So sánh token, position và offset. Kiểm tra lowercase, stemming, stop words, synonym filters, tokenizer và `search_analyzer`. Một analyzer có thể bỏ stop word hoặc chuẩn hóa từ về dạng gốc; query override analyzer khác có thể tạo token không trùng với token đã index.
+Compare tokens, positions, and offsets. Inspect lowercasing, stemming, stop-word filters, synonym filters, tokenizers, and `search_analyzer`. An analyzer might drop stop words or stem terms; overriding a query with a different analyzer can produce tokens that do not match indexed tokens.
 
-### 7.2. Kiểm tra synonym và phrase
+### 7.2. Checking Synonyms and Phrases
 
-Nếu synonym không áp dụng, kiểm tra synonym set/analyzer đã gắn đúng field và synonym được nạp ở thời điểm thích hợp. Nếu `match_phrase` không trả kết quả, xem token positions và thứ tự từ sau analysis; phrase query cần vị trí token tương thích.
+If synonyms are not applying, verify the synonym set/analyzer is bound to the right field and loaded at the proper time. If `match_phrase` returns nothing, inspect token positions and word order after analysis; phrase queries require compatible token positions.
 
 ```http
 POST /products/_analyze
@@ -740,17 +740,17 @@ GET /products/_search
 }
 ```
 
-Nếu cần cho phép khoảng cách giữa các từ, điều chỉnh `slop` theo nghiệp vụ. Không tăng slop tùy tiện vì có thể làm kết quả rộng hơn.
+If gaps between words should be permitted, adjust `slop` per business needs. Do not increase `slop` arbitrarily, as doing so broadens matching results.
 
-### 7.3. Kiểm tra keyword normalization
+### 7.3. Checking Keyword Normalization
 
-Field `keyword` thường không tokenize thành nhiều term. Tuy nhiên mapping có thể dùng normalizer để lowercase hoặc chuẩn hóa chuỗi. `term` query phải khớp giá trị đã index sau normalization. Dùng Analyze API với normalizer nếu cần xác nhận cách chuẩn hóa.
+`keyword` fields are generally not tokenized into multiple terms. However, mappings can specify a normalizer to lowercase or standardize strings. `term` queries must match the indexed value after normalization. Use the Analyze API with the normalizer if you need to confirm normalization output.
 
-## 8. Validate, Explain và Profile query
+## 8. Validate, Explain, and Profile Queries
 
 ### 8.1. Validate Query API
 
-Validate API kiểm tra query có hợp lệ với target index hay không. Tham số `rewrite=true` hiển thị query được rewrite thành dạng Lucene:
+The Validate API checks whether a query is valid against target indices. Passing `rewrite=true` displays how the query rewrites into Lucene form:
 
 ```http
 GET /products/_validate/query?rewrite=true&explain=true
@@ -766,11 +766,11 @@ GET /products/_validate/query?rewrite=true&explain=true
 }
 ```
 
-API này hữu ích để phát hiện query rewrite hoặc lỗi cấu trúc trước khi chạy search đầy đủ. Query validate thành công không đảm bảo document tồn tại, có token phù hợp hoặc score/rank như kỳ vọng.
+This API helps detect query rewrites or structural errors before running full searches. Successful validation does not guarantee documents exist, contain matching tokens, or rank as expected.
 
-### 8.2. Explain API cho một document
+### 8.2. Explain API for a Single Document
 
-Khi biết `_id` của document đáng lẽ phải match hoặc đang xếp hạng sai, dùng Explain API với cùng query:
+When you know the `_id` of a document that should match or is ranking strangely, call the Explain API with the same query:
 
 ```http
 GET /products/_explain/product-1001
@@ -783,18 +783,18 @@ GET /products/_explain/product-1001
 }
 ```
 
-Đọc:
+Read:
 
-- `matched`: document có match hay không.
-- `description`: lý do tổng quát.
-- `details`: các clause/term đóng góp hoặc không đóng góp vào score.
-- `value`: score hoặc giá trị trung gian.
+- `matched`: whether the document matches.
+- `description`: summary explanation.
+- `details`: clauses/terms contributing or failing to contribute to score.
+- `value`: score or intermediate value.
 
-Nếu `matched=false` và `No matching clauses`, kiểm tra tokenization, field đang search, analyzer và nội dung document. Nếu `matched=true` nhưng score thấp, xem term frequency, inverse document frequency, field length và boost.
+If `matched=false` with `No matching clauses`, inspect tokenization, target search field, analyzer, and document contents. If `matched=true` yet score is low, inspect term frequency, inverse document frequency, field length, and boosts.
 
-### 8.3. Profile API cho thời gian thực thi
+### 8.3. Profile API for Execution Timing
 
-Profile API cung cấp timing chi tiết cho các thành phần query trên từng shard:
+The Profile API provides detailed timing breakdowns for query components on each shard:
 
 ```http
 GET /products/_search
@@ -821,23 +821,23 @@ GET /products/_search
 }
 ```
 
-Profile là công cụ debug, tạo overhead đáng kể và response rất dài. Nó không đo toàn bộ network latency, thời gian chờ trong queue hoặc thời gian coordinating node merge shard responses. Dùng để so sánh thành phần thực thi, không dùng làm số đo latency production cuối cùng.
+Profile is a debugging tool that adds significant overhead and produces very large responses. It does not measure total network latency, queue wait time, or coordinating node shard-merge time. Use it to compare execution components, not as a final production latency measurement.
 
-### 8.4. Explain và Profile giải quyết hai câu hỏi khác nhau
+### 8.4. Explain and Profile Answer Different Questions
 
-| Công cụ | Câu hỏi trả lời | Không dùng để |
+| Tool | Question Answered | Do Not Use To |
 | --- | --- | --- |
-| Validate Query | Query có hợp lệ/rewrite thành gì? | Chứng minh có document match. |
-| Explain | Vì sao một document match hoặc không match, score được tính thế nào? | Đo latency tổng thể của hệ thống. |
-| Profile | Thành phần query nào tiêu tốn thời gian trên shard? | Đo network/queue/coordinator latency đầy đủ. |
-| `_field_caps` | Field type và capabilities có thống nhất giữa index không? | Kiểm tra giá trị thực tế trong mọi document. |
-| `_analyze` | Text được biến thành token nào? | Kiểm tra dữ liệu đã được index vào đúng field hay chưa. |
+| Validate Query | Is the query valid and what does it rewrite to? | Prove matching documents exist. |
+| Explain | Why did a document match or fail to match, and how was its score computed? | Measure overall system latency. |
+| Profile | Which query components spent time on shards? | Measure complete network/queue/coordinator latency. |
+| `_field_caps` | Are field types and capabilities consistent across indices? | Inspect actual values in every document. |
+| `_analyze` | What tokens does text produce? | Verify whether data was indexed into the right field. |
 
-## 9. Kiểm tra dữ liệu và ingestion khi không có hit
+## 9. Checking Data and Ingestion When Hits Are Missing
 
-### 9.1. Field có tồn tại và có value không?
+### 9.1. Does the Field Exist and Hold Values?
 
-Field có trong mapping không có nghĩa document nào cũng có value. Dùng exists query:
+A field appearing in a mapping does not mean every document has a value for it. Use an `exists` query:
 
 ```http
 GET /products/_count
@@ -850,11 +850,11 @@ GET /products/_count
 }
 ```
 
-Nếu field tồn tại trong mapping nhưng không có document chứa value, kiểm tra ingestion pipeline, field rename, null handling, dynamic templates và nguồn gửi dữ liệu.
+If a field exists in the mapping yet no documents contain values, check ingestion pipelines, field renames, null handling, dynamic templates, and upstream data producers.
 
-### 9.2. Kiểm tra giá trị thực tế
+### 9.2. Inspecting Actual Values
 
-Với keyword field, dùng terms aggregation để xem các giá trị phổ biến; với numeric field, dùng stats:
+For `keyword` fields, use a `terms` aggregation to inspect common values; for numeric fields, use `stats`:
 
 ```http
 GET /products/_search
@@ -876,11 +876,11 @@ GET /products/_search
 }
 ```
 
-Nếu aggregation lỗi, kiểm tra type và `aggregatable` trước. Không dùng aggregation trên field chưa phù hợp chỉ để kiểm tra dữ liệu.
+If aggregations fail, check field types and `aggregatable` first. Do not run aggregations on unsuitable fields solely to inspect data.
 
-### 9.3. Kiểm tra document mới nhất và time range
+### 9.3. Checking the Latest Document and Time Range
 
-Với log/time-series, query có thể rỗng vì time picker hoặc range không chứa dữ liệu mới nhất:
+For logs/time-series data, a query may be empty because the time picker or range excludes the newest documents:
 
 ```http
 GET /logs-app-*/_search
@@ -902,58 +902,58 @@ GET /logs-app-*/_search
 }
 ```
 
-So sánh timestamp mới nhất với khoảng thời gian người dùng đang chọn. Kiểm tra timezone, time field của Kibana data view và dữ liệu đến trễ.
+Compare the latest timestamp against the user's selected window. Check timezones, the Kibana data view time field, and late-arriving data.
 
-### 9.4. Kiểm tra ingestion pipeline và dynamic mapping
+### 9.4. Checking Ingestion Pipelines and Dynamic Mapping
 
-Nếu field type bị suy luận sai, document đầu tiên có thể khiến dynamic mapping chọn kiểu không phù hợp. Kiểm tra mapping của backing indices, component/index templates và dữ liệu raw trước ingest.
+If a field type was inferred incorrectly, the first document may have caused dynamic mapping to pick an unsuitable type. Inspect mappings of backing indices, component/index templates, and raw data before ingest.
 
-Khi cần điều tra pipeline:
+When investigating pipelines:
 
 ```http
 GET /_ingest/pipeline
 GET /_index_template
 ```
 
-Trong môi trường lab hoặc với fixture đã làm sạch, dùng ingest simulate để xem document sau từng processor. Không gửi payload chứa secret/PII thật vào log hoặc công cụ chia sẻ ngoài chính sách dữ liệu.
+In a lab environment or using sanitized fixtures, run ingest `_simulate` to inspect documents after each processor. Never put real secrets or PII payloads into logs or sharing tools outside data policies.
 
-## 10. Relevance và thứ tự kết quả
+## 10. Relevance and Result Ordering
 
-### 10.1. Tách lỗi match khỏi lỗi ranking
+### 10.1. Separating Matching Issues from Ranking Issues
 
-Nếu document không xuất hiện, hãy kiểm tra:
+If expected documents do not appear, check:
 
-- Target index và shard có được search không.
-- Query đang tìm đúng field không.
-- Field có được index/searchable không.
-- Analyzer có tạo token phù hợp không.
-- Bool clauses, filter và `minimum_should_match` có loại document không.
+- Whether target indices and shards are being searched.
+- Whether the query targets the right field.
+- Whether the field is indexed/searchable.
+- Whether the analyzer emits expected tokens.
+- Whether `bool` clauses, filters, and `minimum_should_match` exclude documents.
 
-Nếu document xuất hiện nhưng thứ tự sai, kiểm tra:
+If documents appear but are ranked poorly, check:
 
-- Sort field có ghi đè relevance score không.
-- Field/query boost có đúng không.
-- Query có dùng `must`, `should`, `filter` đúng mục đích không.
-- Có tie-breaker ổn định cho cùng score không.
-- Document length và term frequency có làm score thay đổi không.
+- Whether a sort field overrides relevance scores.
+- Whether field/query boosts are configured accurately.
+- Whether `must`, `should`, and `filter` are used as intended.
+- Whether a stable tie-breaker exists for equal scores.
+- Whether document length and term frequency shift scores.
 
-### 10.2. Dùng explain để hiểu score
+### 10.2. Using Explain to Understand Scores
 
-BM25 score có thể chịu ảnh hưởng bởi boost, độ hiếm term (IDF), tần suất term (TF) và độ dài field. Không nên so sánh score tuyệt đối giữa những query khác nhau như thể chúng là xác suất.
+BM25 scores can be influenced by boosts, term rarity (IDF), term frequency (TF), and field length. Do not compare raw scores across different queries as if they were probabilities.
 
-Chạy Explain API cho document xếp hạng cao/thấp bất thường và so sánh `details`. Nếu một term không xuất hiện trong breakdown, có thể query không search field hoặc term đó không có trong index sau analysis.
+Run the Explain API on unexpectedly high- or low-ranking documents and compare `details`. If a term is missing from the breakdown, the query may not be searching that field or the term may be absent from the index after analysis.
 
-### 10.3. Khi nào dùng dfs_query_then_fetch?
+### 10.3. When to Use dfs_query_then_fetch?
 
-Mặc định `query_then_fetch` tính scoring dựa trên term/document frequency cục bộ của shard. `dfs_query_then_fetch` thu thập thống kê term toàn cục trước khi tính score, có thể giúp kết quả score nhất quán hơn giữa các shard nhưng tốn thêm một lượt giao tiếp.
+By default, `query_then_fetch` computes scores using shard-local term/document frequencies. `dfs_query_then_fetch` gathers global term statistics before scoring, which can yield more consistent scores across shards at the cost of an extra network round-trip.
 
-Chỉ thử `dfs_query_then_fetch` khi đã xác định ranking bị ảnh hưởng bởi phân bố term khác nhau giữa shards. Nó không sửa analyzer mismatch, field sai, mapping conflict hoặc query logic.
+Try `dfs_query_then_fetch` only after confirming ranking is skewed by uneven term distributions across shards. It will not fix analyzer mismatches, wrong fields, mapping conflicts, or query logic bugs.
 
-## 11. Thực hành: tái hiện và sửa query_shard_exception
+## 11. Hands-On: Reproducing and Fixing query_shard_exception
 
-Lab dùng index riêng, không đụng vào dữ liệu nghiệp vụ. Các query lỗi được tạo có chủ đích để quan sát response; sau đó sửa bằng cách chọn đúng field/query hoặc xác nhận mapping.
+The lab uses dedicated indices without touching business data. Failing queries are intentionally created to inspect responses, then fixed by choosing the right field/query or confirming mappings.
 
-### 11.1. Tạo index và mapping
+### 11.1. Creating the Index and Mapping
 
 ```http
 PUT /query-debug-lab-006
@@ -999,7 +999,7 @@ PUT /query-debug-lab-006
 }
 ```
 
-Index hai document:
+Index two documents:
 
 ```http
 PUT /query-debug-lab-006/_doc/p-1001
@@ -1039,7 +1039,7 @@ PUT /query-debug-lab-006/_doc/p-1002
 POST /query-debug-lab-006/_refresh
 ```
 
-Xác nhận baseline:
+Verify baseline:
 
 ```http
 GET /query-debug-lab-006/_count
@@ -1047,9 +1047,9 @@ GET /query-debug-lab-006/_mapping
 GET /query-debug-lab-006/_field_caps?fields=product_name,product_name.keyword,status,price,created_at,items.sku
 ```
 
-### 11.2. Tái hiện lỗi aggregation trên text
+### 11.2. Reproducing Aggregation Errors on text
 
-Query lỗi có chủ đích:
+Intentionally failing query:
 
 ```http
 GET /query-debug-lab-006/_search
@@ -1065,7 +1065,7 @@ GET /query-debug-lab-006/_search
 }
 ```
 
-Đọc `error.root_cause` hoặc `failed_shards`. Nguyên nhân mong đợi là fielddata bị tắt cho field text. Sửa bằng subfield keyword:
+Inspect `error.root_cause` or `failed_shards`. The expected cause is fielddata being disabled on the `text` field. Fix using the `keyword` subfield:
 
 ```http
 GET /query-debug-lab-006/_search
@@ -1082,11 +1082,11 @@ GET /query-debug-lab-006/_search
 }
 ```
 
-Nếu document cũ không có value trong multi-field keyword, cần backfill/reindex. Trong lab mapping được tạo từ đầu nên cả hai document đều có subfield này.
+If older documents lack values in the `keyword` multi-field, backfill/reindex is needed. In this lab, the mapping was created upfront so both documents populate the subfield.
 
-### 11.3. Phân biệt term và match
+### 11.3. Distinguishing term and match
 
-Thử exact term trên text field:
+Try exact `term` on the `text` field:
 
 ```http
 GET /query-debug-lab-006/_search
@@ -1099,7 +1099,7 @@ GET /query-debug-lab-006/_search
 }
 ```
 
-Kết quả có thể rỗng vì query term không phân tích chuỗi thành token giống analyzer. Thử match:
+Results may be empty because `term` does not analyze the string into tokens like the analyzer did. Try `match`:
 
 ```http
 GET /query-debug-lab-006/_search
@@ -1112,7 +1112,7 @@ GET /query-debug-lab-006/_search
 }
 ```
 
-Và exact match trên keyword:
+And exact match on `keyword`:
 
 ```http
 GET /query-debug-lab-006/_search
@@ -1125,11 +1125,11 @@ GET /query-debug-lab-006/_search
 }
 ```
 
-So sánh `hits.total` và document trả về để thấy khác biệt giữa full-text và exact-value search.
+Compare `hits.total` and returned documents to observe the difference between full-text search and exact-value search.
 
-### 11.4. Kiểm tra numeric field
+### 11.4. Testing Numeric Fields
 
-Thử range với chuỗi không phải số:
+Try a `range` query with a non-numeric string:
 
 ```http
 GET /query-debug-lab-006/_search
@@ -1144,7 +1144,7 @@ GET /query-debug-lab-006/_search
 }
 ```
 
-Request có thể trả lỗi chuyển đổi giá trị ở shard. Sửa bằng numeric value:
+The request fails with a shard-level conversion error. Fix with numeric values:
 
 ```http
 GET /query-debug-lab-006/_search
@@ -1160,9 +1160,9 @@ GET /query-debug-lab-006/_search
 }
 ```
 
-### 11.5. Query nested đúng path
+### 11.5. Querying Nested Fields with the Right Path
 
-Tìm document có một item vừa có SKU cụ thể vừa có quantity ít nhất 2:
+Find documents containing a single item that has both a specific SKU and quantity at least 2:
 
 ```http
 GET /query-debug-lab-006/_search
@@ -1193,9 +1193,9 @@ GET /query-debug-lab-006/_search
 }
 ```
 
-Sau đó thử thay path thành `line_items` để quan sát lỗi nested path. Đối chiếu path với mapping trước khi sửa.
+Then try changing `path` to `line_items` to observe the nested path error. Compare paths against the mapping before fixing.
 
-### 11.6. Dùng Validate, Analyze và Explain
+### 11.6. Using Validate, Analyze, and Explain
 
 ```http
 GET /query-debug-lab-006/_validate/query?rewrite=true&explain=true
@@ -1226,11 +1226,11 @@ GET /query-debug-lab-006/_explain/p-1001
 }
 ```
 
-Ghi lại query tokens, `matched`, `description` và score breakdown. Dùng cùng một query để so sánh các lần thử.
+Record query tokens, `matched`, `description`, and score breakdown. Reuse the same query to compare across iterations.
 
-### 11.7. Tái hiện mapping conflict giữa nhiều index
+### 11.7. Reproducing Cross-Index Mapping Conflicts
 
-Tạo hai index cùng tên field nhưng khác type:
+Create two indices sharing a field name with differing types:
 
 ```http
 PUT /query-debug-events-000001
@@ -1266,141 +1266,141 @@ PUT /query-debug-events-000002
 GET /query-debug-events-*/_field_caps?fields=event.duration
 ```
 
-Field Capabilities API cho thấy type family khác nhau. Đây là tín hiệu phải chuẩn hóa template và migration; không thể sửa bằng cách đổi query cho mọi type trong mọi index.
+The Field Capabilities API reveals differing type families. This signals that templates and migrations must be standardized; it cannot be fixed by rewriting queries to accommodate every type across all indices.
 
-### 11.8. Tiêu chí pass của lab
+### 11.8. Lab Pass Criteria
 
-- Xác định được nguyên nhân của aggregation lỗi trên text.
-- Phân biệt kết quả của term và match query.
-- Sửa range query để giá trị tương thích với numeric mapping.
-- Viết được nested query theo đúng path và field mapping.
-- Dùng Analyze, Validate và Explain để xác minh kết quả.
-- Phát hiện mapping conflict qua Field Capabilities API.
-- Giải thích được vì sao đổi mapping của index cũ thường cần reindex.
+- Identify the cause of aggregation failures on `text` fields.
+- Distinguish results between `term` and `match` queries.
+- Fix `range` queries so values match numeric mappings.
+- Write `nested` queries matching the mapped path and fields.
+- Use Analyze, Validate, and Explain to verify results.
+- Detect mapping conflicts via the Field Capabilities API.
+- Explain why changing mappings on older indices typically requires reindexing.
 
-## 12. Ma trận troubleshooting nhanh
+## 12. Quick Troubleshooting Matrix
 
-| Triệu chứng/exception | Nguyên nhân thường gặp | Kiểm tra | Hướng xử lý |
+| Symptom/Exception | Common Cause | Checks | Remedy |
 | --- | --- | --- | --- |
-| `all shards failed` | Query không tương thích với mapping, shard lỗi hoặc tài nguyên thiếu | `failed_shards`, `root_cause`, CAT Shards, logs | Xác định lỗi gốc ở từng shard; sửa query/mapping hoặc xử lý shard. |
-| `Fielddata is disabled` | Sort/aggregation trên text | `_mapping`, `_field_caps` | Dùng multi-field keyword; chỉ bật fielddata sau khi đánh giá heap. |
-| Metric aggregation lỗi | Dùng sum/avg trên text/keyword | Mapping và field capabilities | Dùng numeric mapping hoặc chuẩn hóa dữ liệu/reindex. |
-| `failed to create query` / format error | Query value không tương thích field type | Query body, mapping, `caused_by` | Gửi đúng numeric/date/IP value; sửa source nếu dữ liệu sai. |
-| Nested path error | Query path không tồn tại hoặc field không map nested | `_mapping` | Sửa nested path hoặc thiết kế mapping/reindex phù hợp. |
-| Wildcard search lỗi nhưng từng index chạy | Mapping conflict giữa indices | `_field_caps` trên toàn bộ target | Chuẩn hóa templates và reindex index cũ. |
-| `parsing_exception` | JSON/DSL sai cấu trúc | Request body và vị trí báo lỗi | Sửa cấu trúc query/aggregation trước khi kiểm tra dữ liệu. |
-| `index_not_found_exception` | Target sai hoặc data ghi nơi khác | HEAD, Resolve Index, aliases, data streams | Sửa target hoặc ingestion destination. |
-| HTTP 200 nhưng `_shards.failed > 0` | Partial results | `_shards.failures` | Không coi là đầy đủ; kiểm tra shard failure và chính sách partial results. |
-| Không có hits | Index rỗng, field sai, query semantics hoặc time range | `_count`, `exists`, `_mapping`, `_analyze` | Khoanh vùng target → dữ liệu → field → query. |
-| Term query trả rỗng trên text | Term query không analyze chuỗi | Mapping và Analyze API | Dùng match cho full-text hoặc keyword subfield cho exact match. |
-| Thiếu document trong khoảng thời gian | Timezone, timestamp sai hoặc time picker | Mapping date, latest document, data view | Dùng range rõ timezone và xác nhận time field. |
-| Sort đúng field nhưng thứ tự lạ | Field type sai hoặc sort đang ghi đè score | Mapping và request sort | Dùng keyword/numeric/date đúng type; khai báo `_score` nếu cần. |
-| Kết quả có nhưng rank sai | Analyzer, boost, bool logic hoặc BM25 | Explain API, query body | Sửa field/boost/clauses; không so score giữa query khác nhau. |
-| Query chậm | Query plan, nhiều shard, expensive clause hoặc queue pressure | Profile, logs, node stats | Tối ưu query và phân biệt execution time với queue/network. |
-| `too_many_buckets_exception` | Aggregation sinh quá nhiều buckets | Aggregation tree và bucket limits | Giảm cardinality/size, dùng composite aggregation hoặc phân trang bucket. |
-| `circuit_breaking_exception` | Request vượt memory breaker | Logs, heap, request size, aggregation | Giảm memory footprint, chia request và xử lý capacity. |
+| `all shards failed` | Query incompatible with mapping, shard error, or missing resources | `failed_shards`, `root_cause`, CAT Shards, logs | Identify root error per shard; fix query/mapping or resolve shard issues. |
+| `Fielddata is disabled` | Sort/aggregation on `text` | `_mapping`, `_field_caps` | Use `keyword` multi-field; enable fielddata only after evaluating heap impact. |
+| Metric aggregation failure | `sum`/`avg` on `text`/`keyword` | Mapping and field capabilities | Use numeric mapping or normalize data/reindex. |
+| `failed to create query` / format error | Query value incompatible with field type | Query body, mapping, `caused_by` | Send proper numeric/date/IP values; fix data source if input is malformed. |
+| Nested path error | Query path missing or field not mapped `nested` | `_mapping` | Fix nested path or update mapping/reindex appropriately. |
+| Wildcard search fails while single-index succeeds | Mapping conflict across indices | `_field_caps` across all targets | Standardize templates and reindex older indices. |
+| `parsing_exception` | Invalid JSON/DSL structure | Request body and error location | Fix query/aggregation structure before inspecting data. |
+| `index_not_found_exception` | Wrong target or data written elsewhere | `HEAD`, Resolve Index, aliases, data streams | Fix target or ingestion destination. |
+| HTTP 200 with `_shards.failed > 0` | Partial results | `_shards.failures` | Do not treat as complete; inspect shard failures and partial results policy. |
+| Zero hits | Empty index, wrong field, query semantics, or time range | `_count`, `exists`, `_mapping`, `_analyze` | Narrow down target → data → field → query. |
+| `term` query returns empty on `text` | `term` does not analyze strings | Mapping and Analyze API | Use `match` for full-text or `keyword` subfield for exact match. |
+| Missing documents in time range | Timezone, wrong timestamp, or time picker | Date mapping, latest document, data view | Use explicit timezone ranges and verify time field. |
+| Right sort field, strange order | Wrong field type or sort overriding score | Mapping and request sort | Use proper `keyword`/numeric/date type; specify `_score` if needed. |
+| Results present, wrong ranking | Analyzer, boost, `bool` logic, or BM25 | Explain API, query body | Fix fields/boosts/clauses; do not compare scores across different queries. |
+| Slow query | Query plan, many shards, expensive clauses, or queue pressure | Profile, logs, node stats | Optimize query and separate execution time from queue/network time. |
+| `too_many_buckets_exception` | Aggregation generates too many buckets | Aggregation tree and bucket limits | Lower cardinality/size, use composite aggregation, or paginate buckets. |
+| `circuit_breaking_exception` | Request exceeds memory breaker | Logs, heap, request size, aggregations | Shrink memory footprint, split requests, and address capacity. |
 
-Không dùng `ignore_unavailable`, `lenient` hoặc partial results như cách sửa lâu dài. Chúng có thể hữu ích để chẩn đoán hoặc phục vụ use case có chủ đích, nhưng cũng có thể che giấu dữ liệu bị bỏ qua.
+Do not rely on `ignore_unavailable`, `lenient`, or partial results as permanent fixes. They can be helpful for diagnostics or intentional use cases, but can also silently hide skipped data.
 
-## 13. Runbook xử lý sự cố search
+## 13. Search Incident Runbook
 
-### 13.1. Khi nhận lỗi query_shard_exception
+### 13.1. When Receiving query_shard_exception
 
-Thực hiện theo thứ tự:
+Follow in order:
 
-1. **Bảo toàn request**: lấy request/response nguyên bản, target, thời gian, client và version.
-2. **Đọc exception gốc**: xem `error.type`, `reason`, `root_cause`, `caused_by` và `failed_shards`.
-3. **Xác minh target**: HEAD/Resolve Index, alias, data stream và wildcard expansion.
-4. **Kiểm tra shard**: cluster health, CAT Shards, node logs và recovery.
-5. **Kiểm tra mapping**: Get Mapping và Field Capabilities trên toàn bộ target.
-6. **Cô lập query**: giảm query về `match_all`, sau đó thêm từng clause/aggregation/sort để tìm phần gây lỗi.
-7. **Validate và Analyze**: kiểm tra query rewrite và tokenization.
-8. **Sửa ở đúng lớp**: sửa query, chuẩn hóa dữ liệu, hoặc migration/reindex nếu mapping sai.
-9. **Xác minh đủ shard**: chạy lại với `allow_partial_search_results=false` trong kiểm thử.
-10. **Regression test**: kiểm tra các index/backing indices khác trong cùng alias/data stream.
+1. **Preserve the request:** capture the raw request/response, target, timestamp, client, and version.
+2. **Read root exception:** inspect `error.type`, `reason`, `root_cause`, `caused_by`, and `failed_shards`.
+3. **Verify target:** `HEAD`/Resolve Index, aliases, data streams, and wildcard expansions.
+4. **Check shards:** cluster health, CAT Shards, node logs, and recovery.
+5. **Check mappings:** Get Mapping and Field Capabilities across all targets.
+6. **Isolate the query:** simplify to `match_all`, then re-add clauses/aggregations/sorts incrementally to locate the failing part.
+7. **Validate and Analyze:** verify query rewrites and tokenization.
+8. **Fix at the right layer:** fix the query, normalize data, or migrate/reindex if mappings are wrong.
+9. **Verify all shards:** re-run with `allow_partial_search_results=false` during testing.
+10. **Regression test:** test other indices/backing indices in the same alias/data stream.
 
-### 13.2. Khi request thành công nhưng kết quả sai
+### 13.2. When the Request Succeeds with Wrong Results
 
-1. Xác nhận target và document count.
-2. Dùng exists query để xác nhận field có value.
-3. Kiểm tra mapping và searchable/aggregatable.
-4. Kiểm tra index/search analyzer bằng Analyze API.
-5. Dùng Explain API với một document cụ thể.
-6. Kiểm tra bool clauses, operator, minimum_should_match và filter.
-7. Kiểm tra sort field, `_score`, date range và timezone.
-8. Kiểm tra ingestion pipeline, field rename và data quality.
-9. Dùng Profile API chỉ khi cần tìm bottleneck thực thi.
-10. Lưu request đã sửa thành regression fixture.
+1. Verify target and document count.
+2. Use an `exists` query to verify fields hold values.
+3. Inspect mappings and `searchable`/`aggregatable` flags.
+4. Check index/search analyzers via the Analyze API.
+5. Run the Explain API on a concrete document.
+6. Verify `bool` clauses, `operator`, `minimum_should_match`, and `filter`.
+7. Verify sort fields, `_score`, date ranges, and timezones.
+8. Inspect ingestion pipelines, field renames, and data quality.
+9. Use the Profile API only when locating execution bottlenecks.
+10. Save the fixed request as a regression fixture.
 
-### 13.3. Cách cô lập query bằng binary search
+### 13.3. Isolating Queries via Binary Search
 
-Với một query dài có nhiều clause, có thể thu hẹp nguyên nhân theo từng bước:
+For a long query with many clauses, narrow down the culprit step by step:
 
-- Chạy `match_all` trên đúng target để xác nhận shard và target.
-- Thêm query chính, chưa có aggregation/sort.
-- Thêm từng filter hoặc must clause.
-- Thêm should/minimum_should_match.
-- Thêm sort.
-- Thêm aggregation từng nhóm một.
-- Cuối cùng thêm highlight, rescore, runtime fields hoặc script nếu có.
+- Run `match_all` on the exact target to verify shards and target.
+- Add the core query without aggregations/sorts.
+- Add each `filter` or `must` clause.
+- Add `should`/`minimum_should_match`.
+- Add `sort`.
+- Add aggregations one group at a time.
+- Finally add highlighting, rescoring, runtime fields, or scripts if used.
 
-Nếu query lỗi ngay khi thêm một thành phần, so sánh field type và context của thành phần đó. Với nhiều aggregation, giữ lại một aggregation tại một thời điểm để tìm chính xác aggregation gây lỗi.
+If the query breaks immediately after adding a component, compare that component's field types and context. With multiple aggregations, test one aggregation at a time to identify the exact failing aggregation.
 
-Không thay đổi mapping, index settings và query cùng lúc trong khi điều tra. Mỗi lần thay đổi nên có request trước/sau và kết quả xác minh riêng.
+Never change mappings, index settings, and queries simultaneously during investigation. Each change should have clear before/after requests and verification results.
 
-## 14. Checklist phòng ngừa và bài tập củng cố
+## 14. Prevention Checklist and Practice Exercises
 
-### 14.1. Checklist trước khi phát hành query
+### 14.1. Pre-Release Query Checklist
 
-**Target và shard**
+**Target and Shards**
 
-1. Index/alias/data stream target có đúng không?
-2. Wildcard có mở rộng đến index cũ hoặc index ngoài phạm vi không?
-3. Các primary shards cần thiết có active không?
-4. Ứng dụng có phát hiện `_shards.failed` và partial results không?
+1. Is the target index/alias/data stream correct?
+2. Can wildcards expand to legacy or out-of-scope indices?
+3. Are required primary shards active?
+4. Does the application detect `_shards.failed` and partial results?
 
-**Mapping và dữ liệu**
+**Mapping and Data**
 
-1. Field có mapping rõ ràng trước khi index dữ liệu production không?
-2. Field type có thống nhất trên mọi backing index không?
-3. Text/keyword, numeric/date và nested/object có được dùng đúng không?
-4. Multi-fields có được backfill cho document cũ nếu cần không?
-5. Ingestion pipeline có ghi đúng field và type không?
+1. Are fields explicitly mapped before production indexing?
+2. Are field types consistent across all backing indices?
+3. Are `text`/`keyword`, numeric/`date`, and `nested`/`object` chosen properly?
+4. Have multi-fields been backfilled for older documents if needed?
+5. Do ingestion pipelines write expected fields and types?
 
-**Query semantics**
+**Query Semantics**
 
-1. Dùng term cho exact value và match cho full-text đúng chưa?
-2. Bool should/`minimum_should_match` có rõ ràng không?
-3. Nested query có đúng path không?
-4. Date range có timezone và upper bound phù hợp không?
-5. Sort có đang ghi đè relevance score không?
+1. Are `term` (exact) and `match` (full-text) used appropriately?
+2. Are `bool` `should`/`minimum_should_match` explicit?
+3. Do `nested` queries specify valid paths?
+4. Do date ranges include proper timezones and upper bounds?
+5. Does `sort` unintentionally override relevance scores?
 
-**Quan sát và kiểm thử**
+**Observability and Testing**
 
-1. Có fixture cho dữ liệu thực tế và edge cases không?
-2. Có kiểm tra Validate/Analyze/Explain cho truy vấn quan trọng không?
-3. Có theo dõi shard failures, timeout và query latency không?
-4. Profile có chỉ bật trong quá trình debug không?
-5. Có regression test cho alias/data stream chứa nhiều generation không?
+1. Are there test fixtures covering realistic data and edge cases?
+2. Have Validate/Analyze/Explain been checked for critical queries?
+3. Are shard failures, timeouts, and query latencies monitored?
+4. Is Profile enabled only during debugging?
+5. Are there regression tests for aliases/data streams spanning multiple generations?
 
-### 14.2. Bài tập củng cố
+### 14.2. Reinforcement Exercises
 
-1. **Error taxonomy:** phân biệt parsing_exception, query_shard_exception, search_phase_execution_exception và all shards failed qua các response mẫu.
-2. **Partial results:** chạy search với allow_partial_search_results true/false và giải thích khác biệt.
-3. **Text aggregation:** tái hiện fielddata disabled rồi sửa bằng multi-field keyword.
-4. **Numeric mismatch:** tạo range query sai type, đọc caused_by và sửa input.
-5. **Mapping conflict:** tạo hai index có event.duration khác type, dùng _field_caps xác định index gây conflict.
-6. **Analyzer:** so sánh token của index analyzer và search analyzer khi có lowercase/stemming/stop words.
-7. **Nested:** tạo array object, so sánh mapping object với nested và viết query bảo toàn quan hệ giữa SKU/quantity.
-8. **Bool semantics:** thử should cùng must/filter với và không có minimum_should_match.
-9. **Explain:** tìm document không match và document score thấp; giải thích details.
-10. **Profile:** so sánh query trước/sau khi thêm aggregation và xác định phần tiêu tốn thời gian.
-11. **Date range:** tìm dữ liệu của một ngày theo UTC và timezone nghiệp vụ; giải thích chênh lệch.
-12. **Runbook:** viết báo cáo sự cố gồm symptom, request, root cause, correction, verification và regression prevention.
+1. **Error taxonomy:** differentiate `parsing_exception`, `query_shard_exception`, `search_phase_execution_exception`, and `all shards failed` using sample responses.
+2. **Partial results:** execute searches with `allow_partial_search_results` set to `true`/`false` and explain the difference.
+3. **Text aggregation:** reproduce `Fielddata is disabled` and fix it with a `keyword` multi-field.
+4. **Numeric mismatch:** construct a type-mismatched range query, read `caused_by`, and fix the input.
+5. **Mapping conflict:** create two indices with `event.duration` in different types and use `_field_caps` to pinpoint the conflicting index.
+6. **Analyzer:** compare index analyzer and search analyzer tokens when lowercasing/stemming/stop words are active.
+7. **Nested:** index an object array, compare `object` vs. `nested` mappings, and write a query preserving SKU/quantity pairing.
+8. **Bool semantics:** test `should` alongside `must`/`filter` with and without `minimum_should_match`.
+9. **Explain:** inspect an unmatched document and a low-scoring document; explain the `details`.
+10. **Profile:** compare a query before and after adding aggregations and identify time-consuming components.
+11. **Date range:** query one day's data in UTC vs. business timezone and explain the discrepancy.
+12. **Runbook:** write an incident report detailing symptom, request, root cause, fix, verification, and regression prevention.
 
-**Tiêu chí hoàn thành:** người học đọc được nguyên nhân gốc trong shard failure, xác định được mapping/query mismatch, giải thích được kết quả không có hit hoặc sai thứ tự và dùng đúng Validate, Analyze, Explain, Profile để xác minh cách sửa.
+**Completion criteria:** the learner can read root causes in shard failures, spot mapping/query mismatches, explain missing hits or incorrect ordering, and properly use Validate, Analyze, Explain, and Profile to verify fixes.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
 - [Elastic — Troubleshoot searches](https://www.elastic.co/docs/troubleshoot/elasticsearch/troubleshooting-searches)
 - [Elastic — Fix error: All shards failed](https://www.elastic.co/docs/troubleshoot/elasticsearch/all-shards-failed)
@@ -1413,4 +1413,4 @@ Không thay đổi mapping, index settings và query cùng lúc trong khi điề
 - [Elastic — Troubleshoot search relevance](https://www.elastic.co/docs/troubleshoot/elasticsearch/troubleshooting-search-relevance)
 - [Elastic — Profile search requests](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile)
 
-Các response, exception type và API options có thể thay đổi theo version. Hãy xác nhận tài liệu của version Elasticsearch đang chạy và giữ lại response thực tế khi viết incident report. Một query chỉ được coi là đã sửa khi chạy thành công trên toàn bộ target mong muốn, không còn shard failure ngoài dự kiến và kết quả được xác minh với dữ liệu mẫu.
+Responses, exception types, and API options may vary by version. Verify documentation for your running Elasticsearch version and retain actual responses in incident reports. A query is considered fixed only when it executes cleanly across all intended targets without unexpected shard failures and results are verified against sample data.

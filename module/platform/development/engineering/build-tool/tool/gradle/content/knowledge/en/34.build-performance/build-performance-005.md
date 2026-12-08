@@ -1,27 +1,27 @@
-# Đo tác động của test fork, compiler, I/O và dependency resolution trong Gradle
+# Measuring the Impact of Test Forks, Compiler, I/O, and Dependency Resolution in Gradle
 
-## 1. Bài toán cần giải quyết
+## 1. The Problem to Solve
 
-Một build Java chạy chậm có thể do việc biên dịch, khởi động các JVM chạy test, đọc và ghi hàng nghìn tệp, hoặc truy vấn Maven repositories. Nếu chỉ nhìn tổng thời gian rồi tăng số worker, tăng heap hay xóa caches, rất dễ tối ưu sai nguyên nhân.
+A Java build can be slow due to compilation, launching test JVMs, reading and writing thousands of files, or querying Maven repositories. Looking only at total build duration and blindly raising worker counts, bumping heap, or deleting caches makes it very easy to optimize the wrong cause.
 
-Bài học thuộc nhóm **Hiệu năng build**, chủ đề **Build Tool Gradle**, tập trung vào **“Đo tác động của test fork, compiler, I/O và dependency resolution”**.
+This lesson belongs to the **Build Performance** group under **Build Tool Gradle**, focusing on **“Measuring the impact of test forks, compiler, I/O, and dependency resolution”**.
 
-Mục tiêu:
+Objectives:
 
-1. Đo được **wall-clock build time**, **task duration**, thời gian configuration, dependency resolution và critical path.
-2. Hiểu hai tham số **Test.maxParallelForks** và **Test.forkEvery**, phân biệt với **--parallel**, **--max-workers** và JUnit parallelism.
-3. So sánh **JavaCompile.options.fork**, incremental compilation, compile avoidance và tác động của toolchain.
-4. Tách thời gian **I/O trên filesystem** khỏi CPU và network, đặc biệt với Copy/Sync, JARs và reports.
-5. Phân biệt **dependency graph resolution**, repository metadata lookup, artifact downloads và dependency cache.
-6. Thiết kế benchmark warm/cold, có warm-up, lặp lại và đo median, không lấy một lần chạy làm kết luận.
-7. Dùng **--profile**, **--info**, Build Scan/Develocity, logs và một chương trình Java 17 thu kết quả CSV.
-8. Thực hành bằng Gradle Groovy DSL, Java 17, JUnit 5, multi-project build và các thí nghiệm có thể lặp lại.
-9. Phát hiện tác dụng phụ: tăng CPU contention, GC, flakiness, quá tải RAM, slow Maven proxy và đo sai do UP-TO-DATE/FROM-CACHE.
-10. Đưa ra quyết định tối ưu phù hợp với desktop và CI mà vẫn giữ correctness/security.
+1. Measure **wall-clock build time**, **task duration**, configuration time, dependency resolution, and the critical path.
+2. Understand **Test.maxParallelForks** and **Test.forkEvery**, and distinguish them from **--parallel**, **--max-workers**, and JUnit parallelism.
+3. Compare **JavaCompile.options.fork**, incremental compilation, compile avoidance, and toolchain impact.
+4. Separate **filesystem I/O** time from CPU and network, especially for Copy/Sync, JARs, and reports.
+5. Distinguish **dependency graph resolution**, repository metadata lookups, artifact downloads, and the dependency cache.
+6. Design warm/cold benchmarks with warm-ups, repetitions, and median measurements instead of drawing conclusions from a single run.
+7. Use **--profile**, **--info**, Build Scan/Develocity, logs, and a Java 17 program outputting CSV results.
+8. Practice with Gradle Groovy DSL, Java 17, JUnit 5, a multi-project build, and repeatable experiments.
+9. Detect side effects: increased CPU contention, GC, flakiness, RAM exhaustion, slow Maven proxies, and distorted measurements due to `UP-TO-DATE`/`FROM-CACHE`.
+10. Make optimization decisions suited for desktops and CI without sacrificing correctness or security.
 
-**Nguyên tắc:** Phải xác định *điều gì bị đo*, *điều kiện nào được giữ cố định* và *bằng chứng nào chứng minh nguyên nhân* trước khi thay đổi Gradle configuration.
+**Principle:** Establish *what is being measured*, *which conditions are held fixed*, and *what evidence proves the cause* before altering Gradle configuration.
 
-## 2. Các loại thời gian khác nhau
+## 2. Different Categories of Time
 
 ~~~text
 Gradle invocation
@@ -32,38 +32,38 @@ Gradle invocation
   |
   +-- Project configuration
   |     +-- Plugin resolution / configuration cache
-  |     +-- Có thể phát sinh dependency resolution không mong muốn
+  |     +-- Possible unwanted dependency resolution
   |
   +-- Task graph
   |
-  +-- Tasks trên critical path
+  +-- Tasks on the critical path
          +-- compileJava              CPU, compiler, source/classpath I/O
          +-- compileTestJava          CPU, test classpath
-         +-- test                     fork JVMs, test body, GC, reports
+         +-- test                     forked JVMs, test bodies, GC, reports
          +-- processResources/Sync    filesystem metadata + bytes
-         +-- publish/artifact tasks   packaging, network (nếu được chọn)
+         +-- publish/artifact tasks   packaging, network (if selected)
   |
   v
 BUILD COMPLETE
 ~~~
 
-**Wall-clock duration** đo từ khi gọi Gradle đến khi process hoàn tất. **Task duration** đo riêng mỗi task. **CPU time** đo số thời gian CPU thực sự làm việc. **Elapsed wall time** của một task có thể lớn khi nó chờ I/O, process startup, locks, network hoặc JVM GC.
+**Wall-clock duration** measures from when Gradle is invoked until the process exits. **Task duration** measures an individual task. **CPU time** measures actual CPU execution time. A task's **elapsed wall time** can be large while it waits on I/O, process startup, locks, network, or JVM GC.
 
-Các tasks có thể chồng lấp nhờ parallel execution. Không được cộng mọi task durations rồi coi đó là tổng build duration.
+Tasks can overlap under parallel execution. Never sum all task durations and treat that total as the overall build duration.
 
-| Metric | Câu hỏi nó trả lời | Giới hạn |
+| Metric | Question it answers | Limitation |
 | --- | --- | --- |
-| Tổng wall time | Người dùng chờ bao lâu? | Gộp launcher, configuration, tasks, report |
-| Configuration time | Có tốn thời gian trước khi task chạy? | Không nói riêng compiler/test |
-| Task duration | Task nào mất lâu? | Không tách CPU khỏi I/O nếu thiếu metrics phụ |
-| Critical path | Những công việc nào chặn build xong? | Không phải mọi task lâu đều trên critical path |
-| CPU utilization/GC | JVM có CPU-bound/memory pressure? | Có thể che contention trên máy chia sẻ |
-| Disk throughput/IOPS/latency | Có đợi filesystem? | Filesystem cache có thể làm sai kết luận cold I/O |
-| Network requests/downloads | Maven repo/remote cache có chậm? | Không phải mọi dependency resolution đều download |
-| Test count/JUnit reports | Có thật sự chạy đủ tests? | Không phải trực tiếp performance metric |
-| Task outcome | EXECUTED, UP-TO-DATE, FROM-CACHE, NO-SOURCE? | Không thay thế benchmark timing |
+| Total wall time | How long did the user wait? | Bundles launcher, configuration, tasks, and reporting |
+| Configuration time | Did time go into setup before tasks ran? | Does not isolate compiler/test performance |
+| Task duration | Which task took the longest? | Does not separate CPU from I/O without auxiliary metrics |
+| Critical path | Which work blocks build completion? | Not every slow task lies on the critical path |
+| CPU utilization/GC | Is the JVM CPU-bound or under memory pressure? | Can hide contention on shared hosts |
+| Disk throughput/IOPS/latency | Is the build waiting on the filesystem? | Filesystem cache can skew cold-I/O conclusions |
+| Network requests/downloads | Is the Maven repo/remote cache slow? | Not all dependency resolution involves downloads |
+| Test count/JUnit reports | Did all intended tests actually run? | Not directly a performance metric |
+| Task outcome | `EXECUTED`, `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`? | Does not replace benchmark timing |
 
-## 3. Công cụ đo chính thức
+## 3. Official Measurement Tools
 
 ### 3.1. Gradle profile
 
@@ -71,7 +71,7 @@ Các tasks có thể chồng lấp nhờ parallel execution. Không được c�
 ./gradlew :app:test --profile --console=plain
 ~~~
 
-**--profile** tạo báo cáo HTML trong vùng **build/reports/profile/** của build. Báo cáo giúp phân tách thời gian ở các phần của build và task execution. Đây là timing overview; nó **không phải CPU sampling profiler** và không cho biết tự động test process nào GC bao lâu.
+**--profile** writes an HTML report under the build's **build/reports/profile/** directory. It breaks down time across build phases and task execution. This is a timing overview; it is **not a CPU sampling profiler** and will not automatically tell you how long each test process spent in GC.
 
 ### 3.2. Gradle info logs
 
@@ -79,9 +79,9 @@ Các tasks có thể chồng lấp nhờ parallel execution. Không được c�
 ./gradlew :app:compileJava --info --console=plain
 ~~~
 
-**--info** hữu ích để biết vì sao task chạy lại, lý do up-to-date/cache misses, một số dependency resolution/download events và compiler-related messages.
+**--info** helps reveal why a task re-ran, reasons for up-to-date/cache misses, certain dependency resolution/download events, and compiler-related messages.
 
-**Không đo các mẫu A/B khác nhau về logging level.** Ghi quá nhiều logs tăng I/O và console overhead, nhất là khi có hàng nghìn test cases.
+**Never compare A/B samples using different logging levels.** Excessive logging adds I/O and console overhead, especially across thousands of test cases.
 
 ### 3.3. Build Scan
 
@@ -89,95 +89,95 @@ Các tasks có thể chồng lấp nhờ parallel execution. Không được c�
 ./gradlew :app:test --scan
 ~~~
 
-Build Scan/Develocity có thể cung cấp task timeline, performance insights, network activity, dependency resolution breakdown, test class durations và caching. Nhưng việc bật scan có thể yêu cầu plugin/điều khoản/server, và có thể xuất bản dữ liệu về build. Chỉ dùng nếu tổ chức cho phép; với dự án có secrets hoặc internal paths, cần review chính sách chia sẻ diagnostics.
+Build Scan/Develocity provides task timelines, performance insights, network activity, dependency resolution breakdowns, test class durations, and caching data. Enabling scans may require plugins/terms/servers and publishes build data. Only use it if organizational policy permits; for projects with secrets or internal paths, review diagnostic-sharing policies first.
 
 ### 3.4. OS/JVM tools
 
-Dùng công cụ hệ điều hành phù hợp để theo dõi CPU %, vCPU quota, RSS/heap, garbage collection, disk read/write, file open latency và network. Linux có top, pidstat, iostat khi được cài; macOS có Activity Monitor; Windows có Task Manager, Resource Monitor, Performance Monitor. Với memory/CPU Java sâu hơn có thể dùng JFR, nhưng bật profiler cũng gây overhead: chạy riêng một lượt diagnostic, không trộn vào mọi sample benchmark.
+Use appropriate OS tools to watch CPU %, vCPU quota, RSS/heap, garbage collection, disk read/write, file-open latency, and network activity. Linux offers `top`, `pidstat`, and `iostat` when installed; macOS has Activity Monitor; Windows has Task Manager, Resource Monitor, and Performance Monitor. For deep Java CPU/memory profiling, use JFR, but keep in mind profilers add overhead: run them in a separate diagnostic pass rather than mixing them into benchmark samples.
 
-## 4. Thiết kế phép đo có kiểm soát
+## 4. Designing Controlled Measurements
 
-**Không đoán từ một lần chạy.** Quy trình:
+**Never guess from a single run.** Procedure:
 
-1. Ghi commit hash, Gradle Wrapper version, JVM chạy Gradle, Java toolchain, số CPU/vCPU, RAM, loại disk và CI image.
-2. Xác định một biến chính: testForks, forkEvery, compilerFork, file count/size hoặc dependency cache state.
-3. Chọn workload phù hợp và đảm bảo nó thực sự có công việc phải làm.
-4. Làm warm-up để tải dependencies, compile Java source và làm nóng Gradle Daemon.
-5. Đo tối thiểu vài lượt; với biến động lớn nên 5–10 lượt hoặc hơn.
-6. Dùng cùng cache policy, cùng test count và cùng input source.
-7. Đảo thứ tự A/B/B/A để giảm bias do thermal throttling/noisy neighbors.
-8. Lưu logs/CSV, tính median và độ phân tán.
-9. Đọc task timeline để xem thay đổi có rút ngắn critical path không.
-10. Kiểm tra tests pass, artifacts đúng, không tăng flakiness/OOM.
-11. Chỉ giữ thay đổi nếu lợi ích ổn định, có thể tái hiện.
-12. Rollback nếu cải thiện nằm trong noise.
+1. Record commit hash, Gradle Wrapper version, Gradle runtime JVM, Java toolchain, CPU/vCPU count, RAM, disk type, and CI image.
+2. Identify one primary variable: `testForks`, `forkEvery`, `compilerFork`, file count/size, or dependency cache state.
+3. Choose an appropriate workload and ensure it actually performs work.
+4. Run warm-ups to download dependencies, compile Java sources, and warm the Gradle Daemon.
+5. Measure at least several iterations; with high variance, run 5–10 or more.
+6. Hold cache policy, test counts, and source inputs constant.
+7. Alternate order (`A/B/B/A`) to mitigate thermal throttling or noisy-neighbor bias.
+8. Save logs/CSV, compute median and spread.
+9. Inspect the task timeline to verify whether the change shortened the critical path.
+10. Verify tests pass, artifacts are intact, and flakiness/OOMs did not rise.
+11. Keep a change only when the benefit is consistent and reproducible.
+12. Roll back if the improvement falls within noise.
 
-Ví dụ số liệu **giả định để minh họa**, không phải benchmark đã thực hiện:
+Example numbers (**hypothetical for illustration**, not actual benchmark measurements):
 
-| Biến thể | Lượt 1 | Lượt 2 | Lượt 3 | Median |
+| Variant | Run 1 | Run 2 | Run 3 | Median |
 | --- | ---: | ---: | ---: | ---: |
-| A | 5,10 s | 4,95 s | 7,20 s | 5,10 s |
-| B | 4,70 s | 4,80 s | 6,95 s | 4,80 s |
+| A | 5.10 s | 4.95 s | 7.20 s | 5.10 s |
+| B | 4.70 s | 4.80 s | 6.95 s | 4.80 s |
 
-Median B thấp hơn A, nhưng chênh lệch nhỏ có thể bị nhiễu. Không cherry-pick kết quả nhanh nhất.
+Median B is lower than A, yet small differences can be drowned out by noise. Never cherry-pick the single fastest run.
 
-## 5. Test forks: ba mức song song khác nhau
+## 5. Test Forks: Three Distinct Levels of Parallelism
 
-Trong Gradle:
+In Gradle:
 
-- **--parallel** cho phép scheduling tasks từ nhiều projects song song khi task graph và compatibility cho phép.
-- **--max-workers=N** giới hạn worker budget của Gradle cho công việc song song.
-- **Test.maxParallelForks=N** quy định số **JVM test workers** tối đa chạy đồng thời của một Test task.
-- **JUnit Jupiter parallel execution** có thể song song hóa tests ở bên trong một JVM: đây là tầng khác, không phải Test.maxParallelForks.
+- **--parallel** enables scheduling tasks from multiple projects concurrently when the task graph and compatibility allow.
+- **--max-workers=N** limits Gradle's worker budget for parallel work.
+- **Test.maxParallelForks=N** sets the maximum concurrent **JVM test workers** for a single `Test` task.
+- **JUnit Jupiter parallel execution** parallelizes tests inside one JVM: this is a different layer, not `Test.maxParallelForks`.
 
-Ví dụ:
+Example:
 
 ~~~text
---parallel            : task execution giữa projects
---max-workers=4       : giới hạn Gradle worker budget
-maxParallelForks = 2  : tới hai JVM test workers cùng lúc cho Test task
-JUnit parallel mode   : nhiều test threads trong JVM (nếu bật riêng)
+--parallel            : task execution across projects
+--max-workers=4       : Gradle worker budget cap
+maxParallelForks = 2  : up to two concurrent JVM test workers for a Test task
+JUnit parallel mode   : multiple test threads inside a JVM (if enabled separately)
 ~~~
 
-Giới hạn worker resources, số test classes, CPU/RAM và các tasks khác quyết định concurrency thực. Không tuyên bố maxParallelForks=4 có nghĩa luôn có đúng bốn JVM active trong mọi thời điểm.
+Worker resource limits, test class count, CPU/RAM, and concurrent tasks govern actual concurrency. Never claim `maxParallelForks=4` means four JVMs are active at every moment.
 
 ### 5.1. maxParallelForks
 
-Theo Gradle docs, mặc định **maxParallelForks=1**. Tăng lên 2, 4 hoặc số phù hợp có thể giảm thời gian test suite khi các test classes độc lập và có đủ CPU.
+Per Gradle docs, the default is **maxParallelForks=1**. Increasing it to 2, 4, or another suitable number can speed up a test suite when test classes are independent and sufficient CPU is available.
 
-Rủi ro:
+Risks:
 
-- CPU-bound tests tranh nhau cores, khiến latency tăng.
-- JVM startup, metaspace, thread stacks và heap dùng thêm RAM.
-- Shared database, TCP port cố định, temporary directory hoặc static state ngoài process gây race/flakiness.
-- I/O và report generation bị tranh băng thông.
-- CI container vCPU quota có thể thấp hơn số CPUs báo cáo.
-- Một test class rất dài có thể khiến một worker trở thành critical path.
+- CPU-bound tests contend for cores, increasing latency.
+- JVM startup, metaspace, thread stacks, and heaps consume additional RAM.
+- Shared databases, hardcoded TCP ports, temp directories, or out-of-process static state cause races/flakiness.
+- I/O and report generation contend for bandwidth.
+- CI container vCPU quotas can be lower than reported host CPUs.
+- One very slow test class can make a single worker the critical path.
 
 ### 5.2. forkEvery
 
-Theo Gradle docs:
+Per Gradle docs:
 
-- **forkEvery=0** mặc định: không giới hạn số test classes cho mỗi test worker JVM trước khi thay JVM.
-- **forkEvery=1**: mỗi test class chạy trong JVM worker mới, tốn startup.
-- **forkEvery=100**: JVM worker được đổi sau tối đa khoảng 100 test classes.
+- **forkEvery=0** (default): no limit on how many test classes a test worker JVM runs before replacement.
+- **forkEvery=1**: each test class runs in a fresh worker JVM, incurring high startup cost.
+- **forkEvery=100**: worker JVMs are replaced after at most roughly 100 test classes.
 
-forkEvery điều khiển **tần suất tái tạo process**, không quyết định số process được chạy **đồng thời**. Không cần đặt forkEvery=1 chỉ để “bật JVM fork”: Gradle Test task đã chạy test trong process riêng khỏi Gradle build process.
+`forkEvery` controls **process replacement frequency**, not **concurrent** process count. Do not set `forkEvery=1` thinking it is needed to “enable JVM forking”: Gradle `Test` tasks already run tests in separate processes from the Gradle build process.
 
-| maxParallelForks | forkEvery | Ý nghĩa |
+| maxParallelForks | forkEvery | Meaning |
 | ---: | ---: | --- |
-| 1 | 0 | Một worker, tái sử dụng trong suite |
-| 2 | 0 | Tối đa hai workers, mỗi worker reuse |
-| 4 | 0 | Nhiều workers, có thể tăng contention |
-| 1 | 1 | Nhiều lần startup JVM theo từng test class |
-| 2 | 1 | Parallel + liên tục thay test worker |
-| 2 | 100 | Parallel, giới hạn tái sử dụng để kiểm soát leak |
+| 1 | 0 | One worker, reused across the suite |
+| 2 | 0 | Up to two workers, each reused |
+| 4 | 0 | More workers, potential contention increase |
+| 1 | 1 | Frequent JVM startup per test class |
+| 2 | 1 | Parallel + continuous worker replacement |
+| 2 | 100 | Parallel, periodic replacement to contain leaks |
 
-forkEvery thấp đôi khi giúp giải quyết memory/static-state leak ở framework cũ. Nhưng tốt nhất vẫn là sửa root cause và chỉ dùng khi có bằng chứng.
+A low `forkEvery` can work around memory/static-state leaks in legacy frameworks, though fixing the root cause is preferable and `forkEvery` should only be lowered with evidence.
 
-## 6. Compiler fork là cơ chế khác Test fork
+## 6. Compiler Forking Differs from Test Forking
 
-**JavaCompile.options.fork** cho phép chạy Java compiler trong một process riêng thay vì đường thực thi compiler mặc định trong Gradle process. Một compiler process riêng có thể giảm pressure lên Gradle JVM và cải thiện GC behavior của build lớn. Gradle có thể tái sử dụng forked compiler process trong cùng build.
+**JavaCompile.options.fork** runs the Java compiler in a separate process rather than Gradle's default in-process compiler execution path. A separate compiler process can ease pressure on the Gradle JVM and improve GC behavior in large builds. Gradle can reuse forked compiler processes within the same build.
 
 Groovy DSL:
 
@@ -187,22 +187,22 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Đo cả **false** và **true**. Với ít Java files, forked compiler có thể không có lợi vì startup/memory overhead. Với nhiều source files hoặc compile song song trên máy đủ RAM, lợi ích có thể khác.
+Measure both **false** and **true**. With few Java files, a forked compiler may add startup/memory overhead with no gain. With many source files or parallel compilation on a machine with ample RAM, results can differ.
 
-**Không nhầm compiler fork với JVM Test forks**: compilerFork đo compiler process, maxParallelForks đo test worker processes.
+**Do not confuse compiler forks with JVM Test forks**: `compilerFork` controls the compiler process; `maxParallelForks` controls test worker processes.
 
-### 6.1. Incremental compilation và compile avoidance
+### 6.1. Incremental compilation and compile avoidance
 
-- **Incremental compilation**: JavaCompile task thực thi nhưng chỉ biên dịch lại những phần cần thiết dựa trên thay đổi.
-- **Compile avoidance**: một downstream project có thể không cần chạy JavaCompile nếu dependency thay đổi ở implementation nhưng public ABI không đổi.
-- **UP-TO-DATE**: task không cần chạy vì inputs/outputs hiện hành vẫn hợp lệ.
-- **FROM-CACHE**: task không chạy action vì khôi phục outputs từ cache.
+- **Incremental compilation**: `JavaCompile` runs, recompiling only the necessary subset of sources based on changes.
+- **Compile avoidance**: a downstream project can skip running `JavaCompile` when a dependency changes its implementation without changing its public ABI.
+- **UP-TO-DATE**: the task does not need to run because current inputs/outputs remain valid.
+- **FROM-CACHE**: the task skips its action by restoring outputs from the cache.
 
-Khi thử compiler fork, dùng **--rerun-tasks --no-build-cache** để buộc compilation thật. Khi thử incremental/compile avoidance, **không dùng --rerun-tasks**, vì chính cờ đó loại khả năng task được Gradle tránh chạy.
+When testing compiler forking, pass **--rerun-tasks --no-build-cache** to force real compilation. When testing incremental compilation/compile avoidance, **do not pass --rerun-tasks**, since that flag prevents Gradle from avoiding work.
 
-## 7. Lab Java 17 có cấu trúc rõ ràng
+## 7. Well-Structured Java 17 Lab
 
-Ta tạo **gradle-performance-lab** gồm:
+Create **gradle-performance-lab** containing:
 
 ~~~text
 gradle-performance-lab/
@@ -227,16 +227,16 @@ gradle-performance-lab/
     └── Measure.java
 ~~~
 
-Trong lab:
+In this lab:
 
-- **:library** cung cấp Java class được app tiêu thụ.
-- **:app** là Java application và có bốn test classes độc lập.
-- **copyIo** đo một Sync task với binary fixtures tự sinh.
-- **resolveTestArtifacts** cần actual JUnit dependency files, nên có thể quan sát resolution và download.
-- **Fixtures.java** tạo số lượng/bytes files cố định.
-- **Measure.java** gọi Gradle nhiều lần và ghi CSV thời gian.
+- **:library** provides a Java class consumed by `app`.
+- **:app** is a Java application with four independent test classes.
+- **copyIo** measures a `Sync` task using generated binary fixtures.
+- **resolveTestArtifacts** requires actual JUnit dependency files, letting us observe resolution and downloads.
+- **Fixtures.java** generates a fixed file count and byte size.
+- **Measure.java** invokes Gradle multiple times and logs timing to CSV.
 
-Cần **JDK 17**, Gradle Wrapper tương thích, Maven Central/mirror cho JUnit. Nếu chưa có Wrapper, dùng Gradle CLI đã cài chạy **gradle wrapper** một lần rồi commit Wrapper scripts, JAR và properties. Không dùng một Wrapper JAR chưa rõ nguồn.
+Requirements: **JDK 17**, a compatible Gradle Wrapper, and Maven Central/mirror for JUnit. If no Wrapper exists yet, run **gradle wrapper** once with an installed Gradle CLI, then commit the Wrapper scripts, JAR, and properties. Never use a Wrapper JAR of unknown provenance.
 
 ## 8. settings.gradle
 
@@ -253,7 +253,7 @@ rootProject.name = 'gradle-performance-lab'
 include 'library', 'app'
 ~~~
 
-Dùng **include** vì library và app là subprojects của cùng build. **mavenCentral()** chỉ cần cho JUnit dependencies, không cần publish library lên Maven Local vì app dùng project dependency.
+Use **include** because `library` and `app` are subprojects of the same build. **mavenCentral()** is only needed for JUnit dependencies; `library` does not need to be published to Maven Local since `app` uses a project dependency.
 
 ## 9. Root build.gradle
 
@@ -268,9 +268,9 @@ tasks.register('copyIo', Sync) {
 }
 ~~~
 
-Root **base** plugin cung cấp **clean**. Task copyIo đọc **io-fixtures/** được tạo ở phần sau và đồng bộ vào **build/io-copy/**.
+The root **base** plugin provides **clean**. `copyIo` reads **io-fixtures/** (created later) and syncs it into **build/io-copy/**.
 
-Không mặc định gọi duration của Sync là “disk throughput”: nó bao gồm Gradle startup/configuration, task snapshots, metadata operations, bytes transfer và OS page cache effects.
+Do not blindly label `Sync`'s duration “disk throughput”: it includes Gradle startup/configuration, task snapshots, metadata operations, byte transfers, and OS page cache effects.
 
 ## 10. library/build.gradle
 
@@ -301,12 +301,12 @@ tasks.withType(JavaCompile).configureEach {
 
 Knobs:
 
-- **-PcompilerFork=true/false** đổi compiler process policy.
-- **-PincrementalCompiler=true/false** điều khiển incremental compilation.
-- **Java toolchain 17** và **--release 17** giữ compiler target và Java API compatibility.
-- **UTF-8** tránh output khác do default charset.
+- **-PcompilerFork=true/false** toggles the compiler process policy.
+- **-PincrementalCompiler=true/false** controls incremental compilation.
+- **Java toolchain 17** and **--release 17** preserve compiler target and Java API compatibility.
+- **UTF-8** avoids output differences caused by default charsets.
 
-Khi đo tác động của compilerFork, giữ incrementalCompiler cố định. Khi đo compile avoidance, không dùng --rerun-tasks.
+When measuring `compilerFork`, hold `incrementalCompiler` constant. When measuring compile avoidance, do not pass `--rerun-tasks`.
 
 ## 11. library/src/main/java/demo/library/GreetingFormatter.java
 
@@ -327,7 +327,7 @@ public final class GreetingFormatter {
 }
 ~~~
 
-Public method **message(String)** có ABI ổn định. Khi muốn thử implementation-only change, có thể đổi **name.trim()** thành **name.strip()** mà không đổi method signature. Với input ASCII **" Gradle "**, cả hai đều trả **Hello, Gradle!**.
+The public method **message(String)** has a stable ABI. To test an implementation-only change, swap **name.trim()** for **name.strip()** without altering the method signature. For ASCII input **" Gradle "**, both return **Hello, Gradle!**.
 
 ## 12. app/build.gradle
 
@@ -388,7 +388,7 @@ tasks.named('test', Test) {
 
     if (providers.gradleProperty('benchTests')
             .map { it.toBoolean() }.getOrElse(false)) {
-        // Rerun chỉ task test trong benchmark, không ép compiler.
+        // Rerun only the test task during benchmarking, without forcing compilation.
         outputs.upToDateWhen { false }
     }
 }
@@ -399,16 +399,16 @@ tasks.register('resolveTestArtifacts', Sync) {
 }
 ~~~
 
-**Vì sao cấu hình này hữu ích?**
+**Why is this configuration helpful?**
 
-- testForks điều khiển số Gradle Test worker JVMs.
-- forkEvery điều khiển số test classes tối đa trước khi thay JVM.
-- maxHeapSize là heap **mỗi Test worker**, không phải tổng memory của CI. JVM còn metaspace, threads, native memory và Gradle Daemon.
-- showTestWorkers chỉ mở standard streams khi chẩn đoán, không mở khi benchmark để tránh tăng logging overhead.
-- **benchTests=true** khiến :app:test không UP-TO-DATE; kết hợp **--no-build-cache** để ngăn FROM-CACHE và buộc Test action chạy ở mỗi mẫu. Compiler task dependencies vẫn có thể UP-TO-DATE.
-- **resolveTestArtifacts** copy JARs từ testRuntimeClasspath vào app/build/dependency-probe; thời gian của nó gồm **resolution + downloads nếu cần + file copy**, không thể xem toàn bộ là network time.
+- `testForks` controls the number of Gradle Test worker JVMs.
+- `forkEvery` controls max test classes before replacing a JVM.
+- `maxHeapSize` is the heap **per Test worker**, not total CI memory. JVMs also use metaspace, threads, native memory, plus the Gradle Daemon.
+- `showTestWorkers` enables standard streams only for diagnostics, keeping it off during benchmarks to avoid logging overhead.
+- **benchTests=true** prevents `:app:test` from being `UP-TO-DATE`; pair with **--no-build-cache** to prevent `FROM-CACHE` and force the `Test` action to execute on every sample. Upstream compiler tasks can stay `UP-TO-DATE`.
+- **resolveTestArtifacts** copies JARs from `testRuntimeClasspath` into `app/build/dependency-probe`; its duration equals **resolution + downloads if needed + file copy**, so never treat the entire time as network latency.
 
-Cẩn trọng: một benchmark lặp lại **:app:test** trên JUnit test suite quá nhỏ có thể bị Gradle configuration/JVM startup chi phối. Vì vậy phải kiểm tra riêng task durations.
+Caution: repeatedly benchmarking **:app:test** on a tiny JUnit suite can be dominated by Gradle configuration and JVM startup. Always inspect task durations separately.
 
 ## 13. app/src/main/java/demo/app/Main.java
 
@@ -432,27 +432,27 @@ public final class Main {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew :app:run --console=plain
 ~~~
 
-**Stdout chính xác của Java program:**
+**Exact stdout of the Java program:**
 
 ~~~text
 RESULT=Hello, Gradle!
 ~~~
 
-Gradle có thể in thêm task status, daemon messages và warnings; khối này chỉ là output của class Main.
+Gradle also prints task statuses, daemon messages, and warnings; this block shows only `Main`'s output.
 
-## 14. Bốn JUnit Jupiter test classes
+## 14. Four JUnit Jupiter Test Classes
 
-Mỗi class có một test method ngủ 300 ms để mô phỏng một đoạn công việc có thể overlap khi chạy nhiều JVMs. Đây chỉ là **synthetic wait-bound workload**, không đại diện cho CPU-bound production tests.
+Each class has a test method sleeping for 300 ms to simulate work that can overlap across multiple JVMs. This is solely a **synthetic wait-bound workload**, not representative of CPU-bound production tests.
 
 ### AlphaTest.java
 
-Tạo **app/src/test/java/demo/app/AlphaTest.java**:
+Create **app/src/test/java/demo/app/AlphaTest.java**:
 
 ~~~java
 package demo.app;
@@ -478,7 +478,7 @@ class AlphaTest {
 
 ### BetaTest.java
 
-Tạo **app/src/test/java/demo/app/BetaTest.java**:
+Create **app/src/test/java/demo/app/BetaTest.java**:
 
 ~~~java
 package demo.app;
@@ -504,7 +504,7 @@ class BetaTest {
 
 ### GammaTest.java
 
-Tạo **app/src/test/java/demo/app/GammaTest.java**:
+Create **app/src/test/java/demo/app/GammaTest.java**:
 
 ~~~java
 package demo.app;
@@ -530,7 +530,7 @@ class GammaTest {
 
 ### DeltaTest.java
 
-Tạo **app/src/test/java/demo/app/DeltaTest.java**:
+Create **app/src/test/java/demo/app/DeltaTest.java**:
 
 ~~~java
 package demo.app;
@@ -554,9 +554,9 @@ class DeltaTest {
 }
 ~~~
 
-Bốn tests độc lập, không ghi shared file hoặc chiếm port. Property **org.gradle.test.worker** cho biết worker process identifier theo Gradle docs; giá trị thực phụ thuộc run, không đưa ra một stdout worker ID cố định.
+The four tests are independent and neither write shared files nor bind ports. The property **org.gradle.test.worker** gives the worker process identifier per Gradle docs; exact values depend on the run, so do not expect a fixed worker ID in stdout.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 ./gradlew :app:test \
@@ -565,11 +565,11 @@ Kiểm tra:
   --no-build-cache --console=plain
 ~~~
 
-Khi benchmark, **bỏ -PshowTestWorkers=true** vì console output tạo overhead.
+When benchmarking, **omit `-PshowTestWorkers=true`** because console output adds overhead.
 
-## 15. Sinh binary files để đo I/O
+## 15. Generating Binary Files to Measure I/O
 
-Tạo **tools/src/demo/tools/Fixtures.java**:
+Create **tools/src/demo/tools/Fixtures.java**:
 
 ~~~java
 package demo.tools;
@@ -621,7 +621,7 @@ public final class Fixtures {
 }
 ~~~
 
-Lệnh Linux/macOS:
+Linux/macOS commands:
 
 ~~~bash
 mkdir -p tools/out
@@ -632,7 +632,7 @@ java -cp tools/out demo.tools.Fixtures \
   io-fixtures 64 64
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 FILES=64;BYTES=4194304
@@ -648,13 +648,13 @@ javac --release 17 -encoding UTF-8 -d tools\out tools\src\demo\tools\Fixtures.ja
 java -cp tools\out demo.tools.Fixtures io-fixtures 64 64
 ~~~
 
-Nếu cần đo throughput thực, tạo đủ dữ liệu lớn hơn, ví dụ **64 × 1024 KiB** cho 64 MiB. Hãy bảo đảm quota/disk còn trống và chỉ ghi trong directory **io-fixtures** của lab.
+To measure real throughput, generate a larger dataset, e.g., **64 × 1024 KiB** for 64 MiB. Ensure sufficient disk space/quota and write only inside the lab's **io-fixtures** directory.
 
-**Quan trọng:** Khi đổi từ 512 files về 64 files mà vẫn dùng cùng folder, các tệp cũ có thể còn. Dùng directory mới cho mỗi workload hoặc dọn fixture directory có chủ đích để so sánh không bị nhiễu.
+**Important:** when changing from 512 files down to 64 files in the same folder, old files may remain. Use a new directory per workload or intentionally clean the fixture directory so comparisons are not skewed.
 
-## 16. Java 17 benchmark runner ghi CSV
+## 16. Java 17 Benchmark Runner Writing CSV
 
-Tạo **tools/src/demo/tools/Measure.java**:
+Create **tools/src/demo/tools/Measure.java**:
 
 ~~~java
 package demo.tools;
@@ -738,16 +738,16 @@ public final class Measure {
 }
 ~~~
 
-Ý nghĩa:
+Significance:
 
-- **System.nanoTime()** đo elapsed time theo monotonic clock, phù hợp hơn wall clock có thể thay đổi do NTP.
-- Ghi **bench-results/samples.csv** và một log riêng cho từng iteration.
-- **wall_ms** gồm launcher, configuration, compilation/test và report: không phải thời gian task duy nhất.
-- Exit code khác 0 khiến benchmark dừng, không tính build fail là một chiến thắng về performance.
-- Không xóa caches hoặc tự warm-up; người chạy phải kiểm soát workload và cache policy.
-- Khi chạy lại cùng label, log file iteration cũ có thể bị thay; dùng label khác cho đợt mới nếu muốn giữ lịch sử.
+- **System.nanoTime()** measures elapsed time on a monotonic clock, safer than wall-clock timestamps that can jump due to NTP.
+- Writes **bench-results/samples.csv** plus a separate log per iteration.
+- **wall_ms** covers launcher, configuration, compilation/testing, and reporting: it is not the duration of a single task.
+- A non-zero exit code halts the benchmark, preventing failed builds from counting as performance wins.
+- Does not clear caches or run warm-ups automatically; the operator controls workload and cache policy.
+- Re-running with the same label overwrites previous iteration logs; use a distinct label per batch to preserve history.
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 \
@@ -760,18 +760,18 @@ Windows:
 javac --release 17 -encoding UTF-8 -d tools\out tools\src\demo\tools\Measure.java
 ~~~
 
-Ví dụ một phép đo:
+Example measurement:
 
 ~~~bash
 java -cp tools/out demo.tools.Measure \
   smoke 1 ./gradlew :app:run --console=plain
 ~~~
 
-CSV có một sample chứa wall_ms thực tế, nên không có con số stdout cố định cho Measure.
+The CSV records the actual measured `wall_ms`, so `Measure` has no fixed stdout timing number.
 
-## 17. Baseline và warm-up
+## 17. Baseline and Warm-Up
 
-Chạy từ project root:
+Run from the project root:
 
 ~~~bash
 ./gradlew --version
@@ -782,13 +782,13 @@ Chạy từ project root:
 ./gradlew :app:run
 ~~~
 
-Stdout Java Main:
+Java Main stdout:
 
 ~~~text
 RESULT=Hello, Gradle!
 ~~~
 
-Làm warm-up:
+Run warm-up:
 
 ~~~bash
 ./gradlew :app:test \
@@ -797,13 +797,13 @@ Làm warm-up:
   --no-build-cache --console=plain
 ~~~
 
-Warm-up này giúp tải dependencies, compile source và làm nóng Daemon. Những lần benchmark sau phải kiểm tra **:library:compileJava** và **:app:compileJava** thường UP-TO-DATE, còn **:app:test** EXECUTED do benchTests=true.
+This warm-up downloads dependencies, compiles sources, and warms up the Daemon. During subsequent benchmarks, check that **:library:compileJava** and **:app:compileJava** stay `UP-TO-DATE`, while **:app:test** is `EXECUTED` due to `benchTests=true`.
 
-Nếu Test hiện **NO-SOURCE**, test count khác 4, một test fail hoặc JavaCompile chạy do source đổi, mẫu không phù hợp để kết luận hiệu quả test fork.
+If `Test` reports **NO-SOURCE**, test count differs from 4, a test fails, or `JavaCompile` runs because sources changed, the sample is invalid for evaluating test-fork performance.
 
-## 18. Đo maxParallelForks=1,2,4
+## 18. Measuring maxParallelForks=1, 2, 4
 
-Chạy ba biến thể trên cùng runner:
+Run three variants on the same runner:
 
 ~~~bash
 java -cp tools/out demo.tools.Measure \
@@ -822,27 +822,27 @@ java -cp tools/out demo.tools.Measure \
   --no-build-cache --max-workers=4 --console=plain
 ~~~
 
-Windows PowerShell ví dụ:
+Windows PowerShell example:
 
 ~~~powershell
 java -cp tools\out demo.tools.Measure forks1 3 cmd.exe /c gradlew.bat :app:test -PtestForks=1 -PforkEvery=0 -PbenchTests=true --no-build-cache --max-workers=4 --console=plain
 ~~~
 
-**Đây chỉ là bộ mẫu đầu.** Hãy đảo thứ tự variants ở đợt tiếp theo (4, 2, 1) và dùng labels mới. Nếu CPU quota chỉ 2 vCPU hoặc RAM thấp, không ép 4 forks rồi xem OOM là lỗi của Gradle.
+**This is only an initial batch.** Reverse the variant order in the next batch (4, 2, 1) using fresh labels. If the CPU quota is only 2 vCPUs or RAM is low, do not force 4 forks and blame Gradle for an OOM.
 
-### 18.1. Cách đọc kết quả
+### 18.1. How to read the results
 
-- **bench-results/samples.csv**: tổng elapsed wall time từng lượt.
-- **bench-results/logs/**: task outcomes/console diagnostics.
-- **--profile** hoặc Build Scan: thời gian thật của Test task và critical path.
-- **JUnit XML**: đủ 4 methods, không skipped/failed ngoài dự kiến.
-- **OS metrics**: CPU utilization, peak memory/RSS, I/O và GC.
+- **bench-results/samples.csv**: total elapsed wall time per iteration.
+- **bench-results/logs/**: task outcomes and console diagnostics.
+- **--profile** or Build Scan: actual `Test` task duration and critical path.
+- **JUnit XML**: verify all 4 methods ran with no unexpected skips/failures.
+- **OS metrics**: CPU utilization, peak memory/RSS, I/O, and GC.
 
-Không suy **forks4 nhanh nhất** chỉ vì bốn tests sleep 300 ms. JVM startup và JUnit initialization có thể lớn hơn phần sleep được chồng lấp.
+Do not assume **forks4 is automatically fastest** just because four tests sleep 300 ms. JVM startup and JUnit initialization overhead can outweigh the overlapped sleep time.
 
-## 19. Đo forkEvery=0 so với forkEvery=1
+## 19. Measuring forkEvery=0 vs. forkEvery=1
 
-Giữ testForks=1, chỉ thay tần suất thay JVM:
+Hold `testForks=1` and vary only JVM replacement frequency:
 
 ~~~bash
 java -cp tools/out demo.tools.Measure \
@@ -856,13 +856,13 @@ java -cp tools/out demo.tools.Measure \
   --no-build-cache --max-workers=4 --console=plain
 ~~~
 
-**forkEvery=1** thường tăng startup overhead, nhưng lợi ích isolation có thể quan trọng cho tests bị memory leak/static-state contamination. Thử 100 hoặc một giá trị phù hợp nếu có hàng nghìn classes.
+**forkEvery=1** normally increases startup overhead, though its isolation benefit can matter for tests suffering memory leaks or static-state contamination. Try 100 or another tuned value when suites contain thousands of classes.
 
-Một test class duy nhất thì so forks 1/4 khó cho thấy khác biệt, vì không có đủ classes để Gradle chia công việc. Lab dùng bốn classes để quan sát rõ hơn.
+With only a single test class, comparing forks 1 vs. 4 shows little difference because there are not enough classes to distribute across workers. The lab uses four classes to make the effect observable.
 
-## 20. Đo compiler fork
+## 20. Measuring Compiler Fork
 
-Ở cả **library** và **app**, Gradle property **compilerFork** điều khiển options.fork.
+In both **library** and **app**, the Gradle property **compilerFork** controls `options.fork`:
 
 ~~~bash
 java -cp tools/out demo.tools.Measure \
@@ -878,11 +878,11 @@ java -cp tools/out demo.tools.Measure \
   --max-workers=2 --console=plain
 ~~~
 
-Tại sao **--rerun-tasks --no-build-cache**? Nếu compileJava là UP-TO-DATE hoặc FROM-CACHE, bạn đang đo task avoidance/cache restore, không đo compiler process.
+Why **--rerun-tasks --no-build-cache**? If `compileJava` ends up `UP-TO-DATE` or `FROM-CACHE`, you are measuring task avoidance or cache restore, not the compiler process.
 
-Lệnh đo là **compiler chain** của :app, bao gồm producer :library. Với hai Java files, chênh lệch chủ yếu là startup/overhead và có thể rất nhỏ; production project lớn thường cho phép quan sát khác biệt có ý nghĩa hơn.
+The command measures `:app`'s **compiler chain**, including its producer `:library`. With only two Java files, the difference is mostly startup/overhead and may be negligible; large production projects reveal much clearer differences.
 
-Kết hợp profile:
+Combine with `--profile`:
 
 ~~~bash
 ./gradlew :app:compileJava \
@@ -891,81 +891,81 @@ Kết hợp profile:
   --profile --console=plain
 ~~~
 
-**Không tuyên bố compilerFork=true luôn nhanh hơn.** Với compile workload nhỏ, process startup và memory overhead có thể làm nó chậm. Khi đo bản lớn, theo dõi compiler daemon/process, GC của Gradle và CPU usage.
+**Never claim `compilerFork=true` is always faster.** For small compile workloads, process startup and memory overhead can slow it down. On large builds, monitor compiler daemons/processes, Gradle GC, and CPU usage.
 
-## 21. Đo incremental compilation và compile avoidance
+## 21. Measuring Incremental Compilation and Compile Avoidance
 
-### 21.1. Thay implementation nhưng giữ ABI
+### 21.1. Changing implementation while preserving ABI
 
-Trong library, thay:
+In `library`, replace:
 
 ~~~java
 return "Hello, " + name.trim() + "!";
 ~~~
 
-bằng:
+with:
 
 ~~~java
 return "Hello, " + name.strip() + "!";
 ~~~
 
-Giữ signature của **message(String)**. Chạy:
+Keep the signature of **message(String)** identical. Run:
 
 ~~~bash
 ./gradlew :app:compileJava \
   --no-build-cache --info --console=plain
 ~~~
 
-Kết quả **dự kiến trong điều kiện phù hợp**:
+**Expected outcome under normal conditions:**
 
 ~~~text
 > Task :library:compileJava
 > Task :app:compileJava UP-TO-DATE
 ~~~
 
-Vì Java source của library đổi nên library compile, nhưng public ABI không đổi, app có thể được compile avoidance. Đây là hành vi hữu ích khi project lớn.
+Because `library`'s Java source changed, `library` compiles, yet since the public ABI did not change, `app` benefits from compile avoidance. This is highly valuable in large projects.
 
-**Không dùng --rerun-tasks** trong thí nghiệm này, vì nó ép app compileJava thực thi và sẽ che compile avoidance.
+**Do not pass `--rerun-tasks`** in this experiment, as it forces `:app:compileJava` to execute and hides compile avoidance.
 
-### 21.2. Thay public API
+### 21.2. Changing the public API
 
-Thay method signature hay public type dependencies là thay ABI, có thể khiến downstream project phải recompile. Chạy compilation và đọc --info/task outputs. Sau đó khôi phục lab source. Đừng dùng thay đổi ABI để đo trường hợp implementation-only.
+Changing a method signature or public type dependency alters the ABI and forces downstream projects to recompile. Run compilation and inspect `--info` and task outputs. Afterward, restore the lab source. Never use an ABI change to benchmark an implementation-only case.
 
-### 21.3. api và implementation
+### 21.3. api and implementation
 
-Với **java-library**, dùng **api** cho dependencies trong public API và **implementation** cho dependencies chỉ dùng nội bộ. Điều này giảm compile classpath downstream và có thể giúp compile avoidance. Không đưa mọi dependency vào api để “đơn giản”, vì nó có thể làm nhiều projects recompile không cần thiết.
+With **java-library**, use **api** for dependencies exposed in the public API and **implementation** for internal-only dependencies. This trims downstream compile classpaths and improves compile avoidance. Do not put every dependency into `api` for “simplicity”, as it causes unnecessary downstream recompilations.
 
 ### 21.4. Annotation processors
 
-Annotation processors có thể làm compiler mất thời gian khởi tạo, scan và generate files. Khai báo processors trên **annotationProcessor**/ **testAnnotationProcessor**, kiểm tra incremental annotation processing support, generated source output và Classpath. Compiler fork không giải quyết mọi bottleneck của annotation processors.
+Annotation processors add compiler initialization, scanning, and file generation time. Declare processors on **annotationProcessor** / **testAnnotationProcessor**, and check incremental annotation processing support, generated source outputs, and classpaths. Compiler forking alone does not solve annotation processor bottlenecks.
 
-## 22. I/O: files, bytes, filesystem latency
+## 22. I/O: Files, Bytes, and Filesystem Latency
 
-Một Gradle build đọc nhiều source/JAR files, quét metadata, ghi class files, JUnit reports, JAR ZIP entries, copied resources và cached outputs.
+A Gradle build reads many source/JAR files, scans metadata, and writes class files, JUnit reports, JAR ZIP entries, copied resources, and cached outputs.
 
-Hai workloads cùng tổng 4 MiB có thể rất khác:
+Two workloads totaling 4 MiB can behave very differently:
 
-| Workload | Files | KiB/file | Tổng |
+| Workload | Files | KiB/file | Total |
 | --- | ---: | ---: | ---: |
 | A | 64 | 64 | 4 MiB |
 | B | 512 | 8 | 4 MiB |
 | C | 64 | 1024 | 64 MiB |
 | D | 128 | 1024 | 128 MiB |
 
-B có nhiều file opens/metadata entries; C nặng bytes throughput hơn. OS filesystem cache, antivirus, NFS/overlayfs, drive type và concurrent CI tasks ảnh hưởng kết quả.
+B incurs far more file opens and metadata entries; C stresses raw byte throughput. OS filesystem caches, antivirus software, NFS/overlayfs, drive hardware, and concurrent CI tasks all influence results.
 
-### 22.1. Chạy copyIo
+### 22.1. Running copyIo
 
-Sau khi đã dùng Fixtures tạo data:
+After generating data with `Fixtures`:
 
 ~~~bash
 ./gradlew copyIo --no-build-cache --console=plain
 ./gradlew copyIo --no-build-cache --console=plain
 ~~~
 
-Lần thứ hai có thể UP-TO-DATE nên **không đo được copy throughput**.
+The second run will be `UP-TO-DATE`, so it **does not measure copy throughput**.
 
-Để buộc task chạy:
+To force the task to execute:
 
 ~~~bash
 ./gradlew copyIo \
@@ -973,11 +973,11 @@ Lần thứ hai có thể UP-TO-DATE nên **không đo được copy throughput*
   --profile --console=plain
 ~~~
 
-Nhưng destination đang có đầy đủ files, Sync có thể tận dụng per-file checks hoặc OS cache. Điều này đo steady-state task overhead, không phải fresh physical disk copy.
+However, when the destination already holds all files, `Sync` can leverage per-file checks or OS cache. That measures steady-state task overhead, not a fresh physical disk copy.
 
-### 22.2. Fresh destination có kiểm soát
+### 22.2. Controlled fresh destination
 
-Linux/macOS từ **lab root**:
+Linux/macOS from the **lab root**:
 
 ~~~bash
 rm -rf build/io-copy
@@ -991,9 +991,9 @@ Remove-Item -LiteralPath build\io-copy -Recurse -Force -ErrorAction SilentlyCont
 .\gradlew.bat copyIo --no-build-cache --profile --console=plain
 ~~~
 
-Chỉ xóa **build/io-copy** của lab; không xóa production workspace hoặc ~/.gradle. Chạy vài lượt, xóa destination trước từng lượt và ghi duration. **OS page cache** vẫn có thể giữ source bytes trong RAM; phân biệt “fresh destination” với “cold disk cache”.
+Delete only the lab's **build/io-copy**; never delete a production workspace or `~/.gradle`. Run several iterations, clearing the destination before each run and recording durations. The **OS page cache** may still hold source bytes in RAM; distinguish “fresh destination” from “cold disk cache”.
 
-### 22.3. Generate workload lớn hơn
+### 22.3. Generating a larger workload
 
 ~~~bash
 java -cp tools/out demo.tools.Fixtures \
@@ -1006,29 +1006,29 @@ Stdout:
 FILES=64;BYTES=67108864
 ~~~
 
-Nếu thư mục fixtures còn những file từ workload trước với count lớn hơn, dùng một directory khác hoặc chủ động dọn đúng directory lab trước khi so sánh. Không đưa dữ liệu generated I/O vào Git.
+If the fixtures directory still contains files from an earlier run with a higher count, use a separate directory or explicitly clean the lab fixture directory before comparing. Do not commit generated I/O fixtures to Git.
 
-### 22.4. I/O của reports và packaging
+### 22.4. Reporting and packaging I/O
 
-Test task có thể ghi JUnit XML/HTML; plugin JaCoCo, Checkstyle và Javadoc tạo nhiều output files. Nếu reports có chi phí lớn, đo riêng. Không tắt JUnit XML trong CI nếu tổ chức dùng nó để phát hiện flaky tests; chỉ thay report formats khi biết downstream consumers và đã chứng minh lợi ích.
+`Test` tasks write JUnit XML/HTML; JaCoCo, Checkstyle, and Javadoc plugins emit many output files. If reporting is expensive, measure it separately. Never disable JUnit XML in CI if your organization relies on it to track flaky tests; only adjust report formats when downstream consumers are known and savings are proven.
 
-Khi JAR/ZIP task lâu, xem số entries, compression, reproducibility, signed archives, antivirus và disk latency. Không xem mọi ZIP packaging là “compiler chậm”.
+When JAR/ZIP tasks are slow, inspect entry count, compression, reproducibility, archive signing, antivirus, and disk latency. Do not lump all ZIP packaging into “slow compiler”.
 
-## 23. Dependency resolution khác việc tải JAR
+## 23. Dependency Resolution Differs from Downloading JARs
 
-Gradle có thể mất thời gian:
+Gradle can spend time on:
 
-1. Resolve requested versions và variants.
-2. Đọc POM/Gradle Module Metadata.
-3. Resolve transitive dependencies, constraints, platforms.
-4. Xác định repository gốc cho từng module.
-5. Kiểm tra metadata cho dynamic/changing versions.
-6. Download artifact files nếu chưa được cache.
-7. Snapshot inputs và cung cấp classpath cho JavaCompile/Test.
+1. Resolving requested versions and variants.
+2. Reading POM / Gradle Module Metadata.
+3. Resolving transitive dependencies, constraints, and platforms.
+4. Identifying the origin repository for each module.
+5. Checking metadata freshness for dynamic/changing versions.
+6. Downloading artifact files if not yet cached.
+7. Snapshotting inputs and supplying classpaths to `JavaCompile`/`Test`.
 
-**Dependency resolution không luôn có actual JAR download.** Các task như **dependencies** có thể chỉ resolve graph/metadata. Lệnh copyTestArtifacts/resolveTestArtifacts của lab buộc Gradle cung cấp file JAR, nhưng cũng có output copy I/O.
+**Dependency resolution does not always involve downloading JARs.** Tasks like `dependencies` may only resolve graphs/metadata. The lab's `resolveTestArtifacts` task forces Gradle to supply actual JAR files, though it also incurs copy I/O.
 
-### 23.1. Đọc dependency graph
+### 23.1. Inspecting the dependency graph
 
 ~~~bash
 ./gradlew :app:dependencies \
@@ -1036,26 +1036,26 @@ Gradle có thể mất thời gian:
   --profile --console=plain
 ~~~
 
-Đây là báo cáo metadata/graph. Nó không chứng minh tất cả JAR bytes đã được tải ở invocation hiện tại.
+This prints a metadata/graph report. It does not prove all JAR bytes were downloaded during the current invocation.
 
-### 23.2. Buộc artifact files được cần đến
+### 23.2. Forcing artifact files to be materialized
 
 ~~~bash
 ./gradlew :app:resolveTestArtifacts \
   --no-build-cache --info --profile --console=plain
 ~~~
 
-Task Sync đọc testRuntimeClasspath và copy các JARs vào **app/build/dependency-probe**.
+The `Sync` task reads `testRuntimeClasspath` and copies the JARs into **app/build/dependency-probe**.
 
-**Diễn giải đúng:** tổng thời gian task = dependency resolution nếu cần + artifact download nếu thiếu + snapshotting + file copy. Để tách network, dùng Build Scan Network Activity/Dependency Resolution tabs nếu được phép hoặc xem --info/network logs.
+**Proper interpretation:** total task time = dependency resolution (if needed) + artifact download (if missing) + snapshotting + file copy. To isolate network time, check the Build Scan Network Activity / Dependency Resolution tabs if permitted, or read `--info`/network logs.
 
 ### 23.3. Warm dependency cache
 
-Chạy task hai lần có thể gặp UP-TO-DATE ở lần hai vì copied output đã hợp lệ. Khi đó không được gọi đó là “dependency cache nhanh”. Nếu cần quan sát warmed artifact resolution, xóa riêng **app/build/dependency-probe** trong lab rồi chạy lại; giữ Gradle User Home cache.
+Running the task twice may hit `UP-TO-DATE` on the second run because the copied outputs are still valid. Never call that “fast dependency cache”. To observe warmed artifact resolution, delete only **app/build/dependency-probe** in the lab and re-run while preserving the Gradle User Home cache.
 
-### 23.4. Cold dependency cache an toàn
+### 23.4. Safe cold dependency cache
 
-Không xóa bừa **~/.gradle/caches/** của máy người dùng vì ảnh hưởng nhiều projects. Dùng một **GRADLE_USER_HOME riêng cho benchmark**:
+Do not wipe **~/.gradle/caches/** on a user machine, as that affects all projects. Use a **dedicated `GRADLE_USER_HOME` for benchmarking**:
 
 ~~~bash
 mkdir -p bench-gradle-home
@@ -1069,16 +1069,16 @@ GRADLE_USER_HOME="$PWD/bench-gradle-home" \
   --no-build-cache --info --profile --console=plain
 ~~~
 
-Khi so cold và warm, nhận diện thêm các confounders: Wrapper distribution, Daemon startup, Gradle plugin dependencies, JDK provisioning, filesystem snapshots và task output UP-TO-DATE. Một dedicated user home tốt cho cô lập cache, nhưng **lần đầu vẫn không phải thời gian network thuần**.
+When comparing cold vs. warm, note the confounders: Wrapper distribution, Daemon startup, Gradle plugin dependencies, JDK provisioning, filesystem snapshots, and `UP-TO-DATE` task outputs. A dedicated user home isolates caches well, yet **the first run is still not pure network time**.
 
-### 23.5. --refresh-dependencies không đồng nghĩa download lại tất cả
+### 23.5. --refresh-dependencies does not mean re-download everything
 
 ~~~bash
 ./gradlew :app:resolveTestArtifacts \
   --refresh-dependencies --info --console=plain
 ~~~
 
-Gradle có thể dùng HTTP HEAD hoặc checksums để xác định artifacts/metadata không đổi; bytes không nhất thiết được download lại. Cờ này kiểm tra freshness của dependency cache, không phải lệnh ép full cold download.
+Gradle can use HTTP HEAD or checksums to confirm artifacts/metadata have not changed; bytes are not necessarily re-downloaded. This flag verifies dependency cache freshness rather than forcing a full cold download.
 
 ### 23.6. --offline
 
@@ -1087,24 +1087,24 @@ Gradle có thể dùng HTTP HEAD hoặc checksums để xác định artifacts/m
   --offline --console=plain
 ~~~
 
-Gradle chỉ dùng dependencies đã có trong cache và không truy cập remote repositories cho resolution. Nếu JUnit artifact còn thiếu, fail là đúng; không tự tạo JAR giả.
+Gradle uses only dependencies already present in the cache and will not contact remote repositories for resolution. If a JUnit artifact is missing, failing is the expected behavior; never fabricate dummy JARs.
 
-## 24. Tác động của repository order và changing versions
+## 24. Impact of Repository Order and Changing Versions
 
-Gradle tìm dependencies theo thứ tự repositories. Một repo ở đầu liên tục 404/timeout, repo mirror quá xa, hoặc nhiều repos chứa cùng groups sẽ gây metadata lookup thừa.
+Gradle searches repositories in declared order. A repository listed first that repeatedly returns 404 or times out, a distant mirror, or multiple repositories hosting overlapping groups will trigger wasted metadata lookups.
 
-Hướng xử lý:
+Remedies:
 
-- Dùng repository hosting nhiều dependencies nhất ở vị trí phù hợp.
-- Giảm repositories thừa, dùng **content filters** để định tuyến groups.
-- Sử dụng repository mirror/proxy gần mạng CI khi đáng tin.
-- Pin stable versions hoặc dependency locking khi policy cần reproducibility.
-- Không tải POM/JAR thủ công bằng URL trong project configuration.
-- Không tắt TLS/dependency verification chỉ để giảm vài giây.
+- Place the repository serving most dependencies appropriately.
+- Trim redundant repositories and use **content filters** to route groups.
+- Use a trusted repository mirror/proxy close to the CI network.
+- Pin stable versions or enable dependency locking when reproducibility is required.
+- Never fetch POMs/JARs manually via URLs during project configuration.
+- Never disable TLS or dependency verification just to shave off a few seconds.
 
 ### 24.1. Dynamic/changing modules
 
-Một dependency động dạng:
+A dynamic dependency like:
 
 ~~~groovy
 dependencies {
@@ -1112,9 +1112,9 @@ dependencies {
 }
 ~~~
 
-là **snippet lý thuyết, không phải dependency trong lab runnable**. Dynamic versions hoặc SNAPSHOT/changing dependencies có TTL và có thể kích hoạt metadata refresh.
+is a **theoretical snippet, not a dependency in the runnable lab**. Dynamic versions or SNAPSHOT/changing dependencies carry a TTL and can trigger metadata refreshes.
 
-Gradle default thường cache resolution của dynamic versions/changing modules khoảng **24 giờ**, có thể điều chỉnh:
+Gradle defaults to caching dynamic version / changing module resolutions for roughly **24 hours**, which can be tuned:
 
 ~~~groovy
 configurations.configureEach {
@@ -1123,39 +1123,39 @@ configurations.configureEach {
 }
 ~~~
 
-TTL ngắn giúp thấy bản mới sớm nhưng tăng remote requests. TTL dài có thể làm development dùng metadata cũ. Không áp một TTL tùy ý lên mọi projects nếu không có nhu cầu.
+Short TTLs surface new builds sooner but increase remote requests. Long TTLs can leave developers on stale metadata. Do not impose arbitrary TTLs globally without a clear reason.
 
 ### 24.2. Repository stickiness
 
-Gradle lưu metadata gắn với repository nơi artifact được resolve, tránh âm thầm lấy cùng coordinate từ nguồn khác có bytes không giống. Đổi repository URL/order có thể thay hit rate và provenance. Repository strategy là **vấn đề correctness và supply chain**, không chỉ performance.
+Gradle records metadata tied to the repository from which an artifact was resolved, preventing silently pulling the same coordinates with differing bytes from another source. Changing repository URLs or ordering can alter hit rates and provenance. Repository strategy is a **correctness and supply-chain issue**, not merely a performance tweak.
 
-### 24.3. Antipattern: resolve trong configuration phase
+### 24.3. Anti-pattern: resolving during the configuration phase
 
-Không làm:
+Do not write:
 
 ~~~groovy
 def jars = configurations.testRuntimeClasspath.files
 println jars.size()
 ~~~
 
-ở top-level build.gradle. Nó buộc dependency resolution ngay khi cấu hình project, kể cả lệnh **help** không cần JUnit. Trong lab, **Sync.from(configurations.testRuntimeClasspath)** cho phép Gradle resolve khi task thực sự cần các file đầu vào.
+at the top level of `build.gradle`. It forces dependency resolution whenever the project is configured, even for `help` which needs nothing from JUnit. In the lab, **Sync.from(configurations.testRuntimeClasspath)** lets Gradle resolve only when the task actually requires its input files.
 
-## 25. Build cache, dependency cache, configuration cache
+## 25. Build Cache, Dependency Cache, and Configuration Cache
 
-| Cơ chế | Tác dụng | Dấu hiệu |
+| Mechanism | Effect | Signal |
 | --- | --- | --- |
-| **UP-TO-DATE** | Task outputs tại workspace còn hợp lệ | Task được skip |
-| **FROM-CACHE** | Khôi phục task outputs từ build cache | Task action không chạy |
-| **Dependency cache** | Tái sử dụng downloaded JARs và module metadata | Không đồng nghĩa Task FROM-CACHE |
-| **Configuration cache** | Tái sử dụng project configuration/task graph | Console báo configuration cache reused |
-| **Incremental JavaCompile** | Chỉ compile phần source thay đổi | JavaCompile vẫn có thể EXECUTED |
-| **Compile avoidance** | Downstream không cần compile nếu ABI không đổi | Downstream task có thể UP-TO-DATE |
+| **UP-TO-DATE** | Workspace task outputs remain valid | Task skipped |
+| **FROM-CACHE** | Task outputs restored from build cache | Task action does not run |
+| **Dependency cache** | Reuses downloaded JARs and module metadata | Not the same as task `FROM-CACHE` |
+| **Configuration cache** | Reuses project configuration/task graph | Console reports configuration cache reused |
+| **Incremental JavaCompile** | Compiles only changed source parts | `JavaCompile` may still be `EXECUTED` |
+| **Compile avoidance** | Downstream skips compile if ABI unchanged | Downstream task can be `UP-TO-DATE` |
 
-Benchmark **Test forks** cần các Test actions được thực thi thật, không phải FROM-CACHE. Benchmark **compiler fork** cũng vậy. Khi đo trải nghiệm developer warm build, lại nên **giữ caching** vì đó là điều kiện người dùng thật trải nghiệm. Hai kiểu benchmark trả lời hai câu hỏi khác nhau.
+Benchmarking **Test forks** requires `Test` actions to actually execute, not restore `FROM-CACHE`. The same applies to **compiler forks**. Conversely, when measuring a warm developer experience, **keep caching enabled**, because that matches what real users experience. The two benchmarks answer different questions.
 
-## 26. Task timing, critical path và hiệu quả thực sự
+## 26. Task Timing, Critical Path, and Real Impact
 
-Giả sử có các tasks:
+Suppose the tasks are:
 
 ~~~text
 :library:compileJava     4 s
@@ -1164,17 +1164,17 @@ Giả sử có các tasks:
 :app:copyResources       2 s
 ~~~
 
-Nếu tasks chạy tuần tự trên critical path, giảm Test từ 6 xuống 4 giây có thể giảm tổng build. Nếu Test chạy song song và task khác giữ critical path dài hơn, cải thiện Test chưa chắc giảm tổng wall time.
+If tasks execute sequentially on the critical path, cutting `Test` from 6 to 4 seconds shrinks total build time. If `Test` runs in parallel with another task holding a longer critical path, speeding up `Test` may not reduce total wall time at all.
 
-Do đó:
+Therefore:
 
-- Đo Test task duration khi điều chỉnh Test forks.
-- Đo compiler task durations khi điều chỉnh compiler options.
-- Đo resolution timing/network hoạt động khi điều chỉnh Maven repositories.
-- **Luôn** đo end-to-end wall-clock ở workflow mục tiêu.
-- Xem những tasks nào trên critical path; đừng chỉ tối ưu task có duration lớn nhất nếu nó không chặn hoàn tất.
+- Measure `Test` task duration when tuning Test forks.
+- Measure compiler task durations when tuning compiler options.
+- Measure resolution timing and network activity when tuning Maven repositories.
+- **Always** measure end-to-end wall-clock time on the target workflow.
+- Identify which tasks lie on the critical path; do not automatically optimize the single longest task if it does not block completion.
 
-Công thức cải thiện:
+Improvement formula:
 
 ~~~text
 improvement_percent =
@@ -1182,11 +1182,11 @@ improvement_percent =
     / baseline_median_ms * 100
 ~~~
 
-Ví dụ baseline median 5000 ms, variant median 4500 ms thì cải thiện minh họa 10%. Chỉ là phép tính, không phải số liệu thực nghiệm của lab.
+For example, a baseline median of 5000 ms and variant median of 4500 ms yields an illustrative 10% improvement. That is arithmetic, not an empirical lab measurement.
 
-## 27. Phân tích CSV
+## 27. Analyzing the CSV
 
-File **bench-results/samples.csv** có dạng:
+**bench-results/samples.csv** looks like:
 
 ~~~csv
 scenario,iteration,wall_ms,exit_code
@@ -1198,9 +1198,9 @@ forks2,2,2080.000,0
 forks2,3,2070.000,0
 ~~~
 
-Đây là **dữ liệu minh họa không phải kết quả thực đo**.
+This is **illustrative data, not real measured output**.
 
-Nếu có Python 3, có thể tính median:
+With Python 3, you can compute medians:
 
 ~~~python
 import csv
@@ -1225,11 +1225,11 @@ for label in sorted(samples):
           "max_ms=", round(values[-1], 3))
 ~~~
 
-Python ở đây chỉ dùng **phân tích kết quả**, không cần cho mã lab Java 17. Median của 3 samples chưa đủ chứng minh sự khác biệt nhỏ có ý nghĩa thống kê; dùng thêm mẫu/CI intervals khi quyết định quan trọng.
+Python is used here strictly for **post-run analysis** and is not needed for the Java 17 lab code. A median across 3 samples is too small to establish statistical significance for tiny differences; collect more samples and check confidence/spread for major decisions.
 
-## 28. CI minh họa
+## 28. Illustrative CI Workflow
 
-Ví dụ **.github/workflows/gradle-perf.yml**:
+Example **.github/workflows/gradle-perf.yml**:
 
 ~~~yaml
 name: Gradle performance lab
@@ -1298,185 +1298,185 @@ jobs:
           retention-days: 14
 ~~~
 
-**Giới hạn:** GitHub-hosted shared runner có noisy neighbors, vCPU/memory quotas và cache policy riêng. Script này giúp học quy trình, không tự tạo số liệu đủ tin cậy cho một quyết định vài phần trăm. Đối với benchmark quan trọng nên dùng dedicated runner, multiple batches, fixed JDK/Gradle images và đối chiếu logs.
+**Limitations:** GitHub-hosted shared runners have noisy neighbors, vCPU/memory quotas, and specific cache policies. This script teaches the workflow rather than delivering high-precision numbers for a few-percent delta. For critical benchmarks, use dedicated runners, multiple batches, pinned JDK/Gradle images, and log verification.
 
-Không cấp signing key hoặc Maven publish token cho PR benchmark. Không sử dụng **continue-on-error** hoặc **|| true** để che lỗi test/benchmark. Được phép upload logs nếu workflow fail, nhưng không đưa environment dumps hoặc Gradle user home chứa credentials lên artifact public.
+Never supply signing keys or Maven publish tokens to PR benchmarks. Never use **continue-on-error** or **|| true** to mask test/benchmark failures. Uploading logs on failure is fine, provided you do not upload environment dumps or a Gradle user home containing credentials as public artifacts.
 
-## 29. Các lỗi đo đạc phổ biến
+## 29. Common Measurement Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Phép kiểm tra/sửa |
+| Symptom | Likely cause | Check / fix |
 | --- | --- | --- |
-| Forks=4 chậm hơn forks=2 | CPU/RAM/I-O contention | Quan sát cores, RSS và test worker count |
-| forkEvery=1 rất chậm | JVM startup thường xuyên | Thử forkEvery=0 hoặc giá trị lớn khi có leak |
-| Tests fail khi parallel | Shared database, port, filesystem | Isolate per worker, reset state |
-| Test NO-SOURCE nhưng build xanh | Test classes không được phát hiện | Kiểm tra test source set/JUnit XML |
-| Test UP-TO-DATE trong benchmark | Action không chạy | benchTests=true, --no-build-cache |
-| Test FROM-CACHE | Outputs được restore | --no-build-cache để đo execution |
-| --rerun-tasks làm test benchmark chậm | Compiler dependencies cũng bị buộc chạy | Dùng benchTests opt-in trên Test task |
-| Compiler fork thấy không khác | Project quá nhỏ, startup/noise | Đo project thực có nhiều Java source |
-| Compiler fork gây OOM | Nhiều compiler/JVMs | Giảm workers, xem RSS/GC |
-| compileJava chạy sau source edit | Source/ABI/input changes | --info, incremental compilation |
-| :app:compileJava không chạy sau lib method body đổi | Compile avoidance hợp lệ | Kiểm tra ABI và output |
-| Copy task chạy rất nhanh lần 2 | UP-TO-DATE hoặc OS cache | Xóa riêng destination khi đo fresh copy |
-| Tiny files chậm | Metadata/IOPS overhead | So same bytes/different file counts |
-| Cold dependency resolution chậm | Metadata/downloads, new Daemon | Dùng dedicated GRADLE_USER_HOME và network logs |
-| --refresh-dependencies không download hết | HEAD/checksum reuse | Đây là hành vi đúng của Gradle |
-| --offline fail | JAR/metadata thiếu cache | Warm cache hoặc cấu hình repo |
-| Build Scan không khả dụng | Plugin/server/TOS/policy | Dùng --profile và --info local |
-| Task times cộng lớn hơn wall time | Tasks chồng lấp | Xem timeline/critical path |
-| CI nhanh bất thường | Test filtering/skip/cache | Kiểm tra outcomes và JUnit counts |
-| Console quá nhiều logs | showStandardStreams/--debug | Tắt khi đo |
-| Source thay giữa A/B | Workload không tương đương | Pin commit |
-| Wrapper/JDK thay đổi | Compiler/process behavior khác | Giữ toolchain cố định |
-| Maven mirror không tin cậy | Tối ưu gây supply-chain risk | TLS, verification, approval |
-| Reports bị tắt | Benchmark “nhanh” nhưng mất CI diagnostics | Giữ reports cần thiết |
-| Heap tăng mà không cải thiện | Không memory-bound | Xem GC, CPU và I/O |
-| Remote cache chậm | Download/unpack cost > execution | Đo hit cost thực |
-| Cache metric bị gọi là CPU time | Cache outputs không phải execution | Xem task outcomes |
-| Một lần fastest được chọn | Cherry-picking | Median/variance với samples đủ |
+| `forks=4` slower than `forks=2` | CPU/RAM/I/O contention | Inspect cores, RSS, and active test worker count |
+| `forkEvery=1` very slow | Frequent JVM startup | Use `forkEvery=0` or a large value if leaks exist |
+| Tests fail under parallel | Shared database, port, filesystem | Isolate per worker, reset state |
+| `Test` reports `NO-SOURCE` while build is green | Test classes not discovered | Inspect test source sets / JUnit XML |
+| `Test` is `UP-TO-DATE` during benchmark | Action did not run | Enable `benchTests=true`, `--no-build-cache` |
+| `Test` reports `FROM-CACHE` | Outputs restored | Use `--no-build-cache` to measure execution |
+| `--rerun-tasks` slows test benchmark | Forces compiler dependencies to re-run too | Use opt-in `benchTests` on the `Test` task |
+| Compiler fork shows no difference | Project too small, startup/noise dominates | Measure a real project with many Java sources |
+| Compiler fork triggers OOM | Too many compiler/JVMs | Reduce workers, inspect RSS/GC |
+| `compileJava` runs after source edit | Source/ABI/input changes | `--info`, incremental compilation |
+| `:app:compileJava` skips after lib method-body edit | Expected compile avoidance | Verify ABI and outputs |
+| Copy task is super fast on 2nd run | `UP-TO-DATE` or OS page cache | Clear only destination when measuring fresh copy |
+| Tiny files are slow | Metadata/IOPS overhead | Compare same total bytes with differing file counts |
+| Cold dependency resolution is slow | Metadata/downloads, new Daemon | Use dedicated `GRADLE_USER_HOME` and network logs |
+| `--refresh-dependencies` skips re-downloading all | HEAD/checksum reuse | Expected Gradle behavior |
+| `--offline` fails | JAR/metadata missing from cache | Warm cache or configure repo |
+| Build Scan unavailable | Plugin/server/TOS/policy | Use local `--profile` and `--info` |
+| Sum of task times exceeds wall time | Overlapping tasks | Inspect timeline / critical path |
+| CI suspiciously fast | Test filtering/skipping/cache | Check outcomes and JUnit counts |
+| Console flooded with logs | `showStandardStreams`/`--debug` | Turn off while benchmarking |
+| Source edited between A/B | Workloads no longer equivalent | Pin commit |
+| Wrapper/JDK changed | Compiler/process behavior differs | Hold toolchain fixed |
+| Untrusted Maven mirror | Optimization introduces supply-chain risk | Enforce TLS, verification, approval |
+| Reports disabled | Benchmark “faster” at cost of CI diagnostics | Retain required reports |
+| Increasing heap gives no speedup | Not memory-bound | Inspect GC, CPU, and I/O |
+| Remote cache slows build | Download/unpack cost > task execution | Measure actual hit cost |
+| Cache metric treated as CPU time | Cached outputs are not execution | Inspect task outcomes |
+| Single fastest run picked | Cherry-picking | Report median/variance with adequate samples |
 
-## 30. Bài tập thực hành
+## 30. Practice Exercises
 
-### Bài 1 — Baseline
+### Exercise 1 — Baseline
 
-Chạy **./gradlew :app:test --profile**. Đọc report và xác nhận bốn test methods; tách time của compilation và test task.
+Run **./gradlew :app:test --profile**. Read the report, confirm all four test methods ran, and separate compilation time from test task time.
 
-### Bài 2 — Test forks
+### Exercise 2 — Test forks
 
-Đo testForks=1, 2, 4 bằng Measure; đọc median và peak memory. Có chắc forks4 luôn nhanh nhất không? Vì sao?
+Measure `testForks=1, 2, 4` using `Measure`; check median and peak memory. Is `forks4` guaranteed to be fastest? Why or why not?
 
-### Bài 3 — forkEvery
+### Exercise 3 — forkEvery
 
-Giữ testForks=1, so forkEvery=0 và 1. Dùng showTestWorkers để nhìn worker IDs trong một run chẩn đoán, nhưng tắt logging khi benchmark.
+Hold `testForks=1`, compare `forkEvery=0` and `1`. Use `showTestWorkers` in a single diagnostic run to observe worker IDs, then turn logging back off when benchmarking.
 
-### Bài 4 — Compiler fork
+### Exercise 4 — Compiler fork
 
-So compilerFork=false/true với --rerun-tasks --no-build-cache, xem profile per JavaCompile. Giải thích sự khác biệt giữa compiler process và Test JVM.
+Compare `compilerFork=false/true` with `--rerun-tasks --no-build-cache` and inspect per-`JavaCompile` profile timings. Explain the difference between compiler processes and Test JVMs.
 
-### Bài 5 — Incremental compilation
+### Exercise 5 — Incremental compilation
 
-Chỉnh method body trong library nhưng giữ public signature, chạy :app:compileJava không --rerun-tasks. Giải thích compile avoidance.
+Edit a method body in `library` while keeping the public signature identical, and run `:app:compileJava` without `--rerun-tasks`. Explain compile avoidance.
 
-### Bài 6 — ABI change
+### Exercise 6 — ABI change
 
-Trong branch thử nghiệm, đổi public API library rồi sửa consumer. Vì sao app JavaCompile có thể phải chạy lại?
+On an experimental branch, change `library`'s public API and update the consumer. Why must `app`'s `JavaCompile` re-run?
 
-### Bài 7 — I/O small files
+### Exercise 7 — Small-file I/O
 
-Dùng Fixtures để so 64 × 64 KiB với 512 × 8 KiB. Cùng tổng bytes, different file count. Đo fresh copy và ghi OS cache state.
+Use `Fixtures` to compare 64 × 64 KiB vs. 512 × 8 KiB—same total bytes, different file counts. Measure a fresh copy and note the OS cache state.
 
-### Bài 8 — I/O throughput
+### Exercise 8 — I/O throughput
 
-Tăng workload lên 64 MiB, đo với local SSD và network-mounted directory nếu có quyền. Vì sao end-to-end wall time không thuần là disk throughput?
+Increase the workload to 64 MiB and measure on a local SSD vs. a network-mounted directory if permitted. Why is end-to-end wall time not purely disk throughput?
 
-### Bài 9 — Cold dependencies
+### Exercise 9 — Cold dependencies
 
-Dùng dedicated GRADLE_USER_HOME, chạy resolveTestArtifacts cold/warm. Ghi số lần download, task outcome và JVM startup confounders.
+Use a dedicated `GRADLE_USER_HOME` and run `resolveTestArtifacts` cold and warm. Record download counts, task outcomes, and JVM startup confounders.
 
-### Bài 10 — --refresh-dependencies
+### Exercise 10 — --refresh-dependencies
 
-Quan sát --info; vì sao việc refresh metadata không nhất thiết tải lại cùng JAR?
+Inspect `--info`; why does refreshing metadata not necessarily re-download the same JAR?
 
-### Bài 11 — --offline
+### Exercise 11 — --offline
 
-Sau khi warm cache, chạy --offline; thử cấu hình test dependency mới chưa có trong cache ở branch thử nghiệm. Giải thích failure.
+After warming the cache, run `--offline`; then test adding a new uncached test dependency on an experimental branch. Explain the failure.
 
-### Bài 12 — Configuration-phase anti-pattern
+### Exercise 12 — Configuration-phase anti-pattern
 
-Tạm đọc **configurations.testRuntimeClasspath.files** ở top-level build.gradle, chạy help. Quan sát phụ thuộc được resolve sớm; hoàn tác.
+Temporarily read **configurations.testRuntimeClasspath.files** at the top level of `build.gradle` and run `help`. Observe dependencies resolving prematurely; then revert.
 
-### Bài 13 — Reports và quality
+### Exercise 13 — Reports and quality
 
-Thử đo overhead JUnit HTML/XML khi có nhiều test classes. Những reports nào CI bắt buộc giữ để phát hiện lỗi?
+Measure JUnit HTML/XML overhead across many test classes. Which reports must CI keep to diagnose failures?
 
-### Bài 14 — Memory contention
+### Exercise 14 — Memory contention
 
-Trên runner giới hạn RAM, so 2 forks và 4 forks. Theo dõi RSS/GC để tránh đề xuất gây OOM.
+On a memory-constrained runner, compare 2 forks vs. 4 forks. Monitor RSS/GC to avoid recommending OOM-prone settings.
 
-### Bài 15 — CI regression
+### Exercise 15 — CI regression detection
 
-Xây quy trình 5–10 repetitions, lưu CSV/logs, chỉ báo regression khi chênh lệch vượt noise band và tests vẫn pass.
+Build a 5–10 repetition workflow, archive CSV/logs, and flag regressions only when deltas exceed the noise band while tests continue to pass.
 
-### Bài 16 — Critical path
+### Exercise 16 — Critical path
 
-Tìm một task lâu nhưng không thuộc critical path. Nếu tối ưu task ấy thì wall-clock có luôn giảm không?
+Identify a slow task that is not on the critical path. Will optimizing that task always lower wall-clock time?
 
-### Bài 17 — Security
+### Exercise 17 — Security
 
-Một repository proxy nội bộ nhanh hơn nhưng không có TLS hoặc dependency verification. Có chấp nhận chỉ vì nhanh không? Thiết kế biện pháp sửa đúng.
+An internal repository proxy is faster but lacks TLS and dependency verification. Should you adopt it purely for speed? Design a proper remediation.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-1. Wall time khác task duration ở đâu?
-2. Vì sao không cộng mọi task durations để ra build time?
-3. Test.maxParallelForks mặc định bao nhiêu?
-4. Test.forkEvery mặc định bao nhiêu?
-5. maxParallelForks điều khiển gì?
-6. forkEvery điều khiển gì?
-7. forkEvery=1 có đảm bảo nhanh hơn không?
-8. --parallel khác Test forks thế nào?
-9. --max-workers ảnh hưởng gì?
-10. JUnit Jupiter parallel mode có phải Gradle fork không?
-11. JVM test workers dùng bộ nhớ nào ngoài heap?
-12. Vì sao tăng forks gây flakiness?
-13. JavaCompile.options.fork làm gì?
-14. Khi nào compiler fork có thể có lợi?
-15. Incremental compilation khác compile avoidance thế nào?
-16. Khi nào không nên dùng --rerun-tasks?
-17. Vì sao benchTests=true đi kèm --no-build-cache?
-18. UP-TO-DATE và FROM-CACHE có đo task execution không?
-19. Dependency resolution có luôn download JAR không?
-20. --refresh-dependencies có tải lại mọi artifact không?
-21. --offline sẽ làm gì nếu thiếu artifact cache?
-22. Tại sao repository order ảnh hưởng latency?
-23. Vì sao không resolve dependencies trong configuration phase?
-24. Sync task UP-TO-DATE có đo disk I/O không?
-25. Vì sao nhiều files nhỏ thường khó xử lý hơn ít files lớn cùng tổng bytes?
-26. OS page cache ảnh hưởng benchmark thế nào?
-27. Vì sao cần warm-up?
-28. Vì sao phải đo nhiều samples và đảo thứ tự A/B?
-29. Median có loại hết noise không?
-30. Build Scan có thể có vấn đề quyền riêng tư gì?
-31. Gradle dependency cache khác build cache ở đâu?
-32. Configuration cache giúp phase nào?
-33. Vì sao tăng heap khi disk bị nghẽn thường không giải quyết?
-34. CPU quota trên CI khác số cores reported như thế nào?
-35. Khi đưa ra đề xuất performance cần lưu những gì?
+1. How does wall time differ from task duration?
+2. Why shouldn't you sum all task durations to get total build time?
+3. What is the default for `Test.maxParallelForks`?
+4. What is the default for `Test.forkEvery`?
+5. What does `maxParallelForks` control?
+6. What does `forkEvery` control?
+7. Does `forkEvery=1` guarantee faster builds?
+8. How does `--parallel` differ from Test forks?
+9. What does `--max-workers` affect?
+10. Is JUnit Jupiter parallel mode the same as Gradle forking?
+11. What memory do JVM test workers consume outside the heap?
+12. Why can increasing forks trigger flakiness?
+13. What does `JavaCompile.options.fork` do?
+14. When can compiler forking help?
+15. How does incremental compilation differ from compile avoidance?
+16. When should you NOT use `--rerun-tasks`?
+17. Why pair `benchTests=true` with `--no-build-cache`?
+18. Do `UP-TO-DATE` and `FROM-CACHE` measure task execution?
+19. Does dependency resolution always download JARs?
+20. Does `--refresh-dependencies` re-download every artifact?
+21. What happens with `--offline` if an artifact is missing from the cache?
+22. Why does repository order affect latency?
+23. Why avoid resolving dependencies in the configuration phase?
+24. Does an `UP-TO-DATE` `Sync` task measure disk I/O?
+25. Why are many small files harder to process than fewer large files of the same total bytes?
+26. How does the OS page cache affect benchmarks?
+27. Why is warm-up needed?
+28. Why collect multiple samples and alternate A/B order?
+29. Does the median eliminate all noise?
+30. What privacy concern can Build Scan raise?
+31. How does the Gradle dependency cache differ from the build cache?
+32. Which phase does the configuration cache optimize?
+33. Why doesn't increasing heap fix a disk bottleneck?
+34. How can CI CPU quota differ from reported host core counts?
+35. What should accompany any performance recommendation?
 
-**Đáp án gợi ý:** (1) toàn lệnh so với task; (2) parallel overlap; (3) 1; (4) 0; (5) số test JVMs đồng thời; (6) classes mỗi worker process; (7) không; (8) task scheduling so với test concurrency; (9) worker budget; (10) không; (11) metaspace/native/thread stacks; (12) shared state; (13) compiler process; (14) giảm GC pressure trong build lớn; (15) selective recompile so với skip downstream; (16) khi đo compile avoidance; (17) đảm bảo Test action chạy; (18) không; (19) không; (20) không; (21) fail nếu cache thiếu; (22) lookup tới repos; (23) gây network/I/O ngay cả help; (24) không; (25) metadata/opens/IOPS; (26) warm reads từ RAM; (27) JVM/dependency/daemon state; (28) giảm bias; (29) không; (30) tải build diagnostics ra dịch vụ; (31) task outputs so với dependencies; (32) configuration; (33) bottleneck khác; (34) virtualization/container quota; (35) commit/Gradle/JDK/hardware/cache/outcomes/test counts/timings/variance.
+**Suggested answers:** (1) full command vs. single task; (2) parallel overlap; (3) 1; (4) 0; (5) concurrent test JVMs; (6) classes per worker process; (7) no; (8) task scheduling vs. test concurrency; (9) worker budget; (10) no; (11) metaspace/native/thread stacks; (12) shared state; (13) separate compiler process; (14) easing GC pressure in large builds; (15) selective recompile vs. skipping downstream; (16) when measuring compile avoidance; (17) ensures `Test` action executes; (18) no; (19) no; (20) no; (21) fails if cache is missing artifacts; (22) sequential repo lookups; (23) triggers network/I/O even on `help`; (24) no; (25) metadata/opens/IOPS; (26) warm reads served from RAM; (27) JVM/dependency/daemon state; (28) reduces bias; (29) no; (30) uploading build diagnostics to a service; (31) task outputs vs. dependencies; (32) configuration; (33) different bottleneck; (34) virtualization/container quota; (35) commit/Gradle/JDK/hardware/cache/outcomes/test counts/timings/variance.
 
-## 32. Checklist áp dụng vào dự án thực
+## 32. Practical Project Application Checklist
 
-- [ ] Biết rõ workflow cần tối ưu: developer incremental hay cold CI.
-- [ ] Có baseline và chỉ một biến chính trong mỗi phép đo.
-- [ ] Ghi Gradle Wrapper, JDK, plugins và source commit.
-- [ ] Cố định CPU/vCPU, RAM, filesystem type và runner image.
-- [ ] Có warm-up và ít nhất vài repetitions.
-- [ ] Không so nhầm EXECUTED với UP-TO-DATE/FROM-CACHE.
-- [ ] Không gọi NO-SOURCE/SKIPPED là test pass.
-- [ ] Quan sát task duration và total wall-clock.
-- [ ] Biết Test.maxParallelForks/forkEvery là hai knobs khác nhau.
-- [ ] Không vượt resource budget khi tăng test forks.
-- [ ] Kiểm tra isolation của test files, DB, sockets và external services.
-- [ ] Kiểm tra GC, RSS và process startup nếu thay fork policy.
-- [ ] Compiler fork được so khi thực sự có compiler actions.
-- [ ] Incremental compilation được đo không dùng --rerun-tasks.
-- [ ] Compile avoidance được đánh giá theo public ABI changes.
-- [ ] I/O đo số files, bytes, disk type, latency và OS page cache.
-- [ ] Copy output destination được chuẩn bị đúng khi đo fresh copy.
-- [ ] Dependency metadata resolution khác downloads được ghi riêng.
-- [ ] Không xóa ~/.gradle bừa bãi; dùng dedicated Gradle User Home.
-- [ ] Không hiểu sai --refresh-dependencies thành “tải lại hết”.
-- [ ] Không resolve dependency files ở configuration time.
-- [ ] Giữ Maven repositories, TLS và verification an toàn.
-- [ ] CI giữ JUnit XML/report evidence khi fail.
-- [ ] Đọc critical path trước khi ưu tiên tối ưu.
-- [ ] Tính median, min/max và variance, không cherry-pick.
-- [ ] Đảo thứ tự A/B khi có thể.
-- [ ] Chỉ giữ thay đổi nhanh hơn ổn định và không giảm correctness.
-- [ ] Có rollback plan nếu change làm flakiness/OOM tăng.
+- [ ] Clearly identify the target workflow: incremental developer vs. cold CI.
+- [ ] Establish a baseline and isolate one primary variable per measurement.
+- [ ] Record Gradle Wrapper, JDK, plugins, and source commit.
+- [ ] Fix CPU/vCPU, RAM, filesystem type, and runner image.
+- [ ] Include warm-up runs and at least several repetitions.
+- [ ] Never confuse `EXECUTED` with `UP-TO-DATE`/`FROM-CACHE`.
+- [ ] Never treat `NO-SOURCE`/`SKIPPED` as a passing test suite.
+- [ ] Track both individual task durations and total wall-clock time.
+- [ ] Understand `Test.maxParallelForks` and `forkEvery` are distinct knobs.
+- [ ] Stay within the memory/CPU budget when raising test forks.
+- [ ] Verify isolation of test files, DBs, sockets, and external services.
+- [ ] Monitor GC, RSS, and process startup when adjusting fork policies.
+- [ ] Evaluate compiler forking only when compiler actions actually run.
+- [ ] Measure incremental compilation without `--rerun-tasks`.
+- [ ] Evaluate compile avoidance against public ABI changes.
+- [ ] Track file count, byte count, disk type, latency, and OS page cache in I/O tests.
+- [ ] Prepare clean copy destinations properly when measuring fresh copies.
+- [ ] Separate dependency metadata resolution from artifact downloads.
+- [ ] Never wipe `~/.gradle` indiscriminately; use a dedicated Gradle User Home.
+- [ ] Do not misinterpret `--refresh-dependencies` as “re-download everything”.
+- [ ] Never resolve dependency files during configuration time.
+- [ ] Keep Maven repositories, TLS, and verification secure.
+- [ ] Retain JUnit XML/report evidence in CI on failure.
+- [ ] Inspect the critical path before prioritizing optimizations.
+- [ ] Compute median, min/max, and variance instead of cherry-picking.
+- [ ] Alternate A/B execution order whenever possible.
+- [ ] Retain changes only when reproducibly faster without sacrificing correctness.
+- [ ] Keep a rollback plan if a change raises flakiness or OOMs.
 
-## 33. Tài liệu chính thức
+## 33. Official Documentation
 
 - [Gradle — Improve the Performance of Gradle Builds](https://docs.gradle.org/current/userguide/performance.html)
 - [Gradle — Testing in Java & JVM projects](https://docs.gradle.org/current/userguide/java_testing.html)
@@ -1493,4 +1493,4 @@ Một repository proxy nội bộ nhanh hơn nhưng không có TLS hoặc depend
 - [Gradle Develocity — Build Scans](https://gradle.com/develocity/)
 - [Gradle Profiler — GitHub project](https://github.com/gradle/gradle-profiler)
 
-**Kết luận:** Test forks, compiler, filesystem I/O và dependency resolution đều có thể làm Gradle build chậm nhưng cần những phép đo khác nhau. **maxParallelForks** kiểm soát concurrency của Test JVMs, **forkEvery** kiểm soát tần suất thay JVM; **JavaCompile.options.fork** ảnh hưởng compiler process; I/O cần đo số files/bytes và latency; dependency resolution cần phân biệt metadata lookups với artifact downloads. Kết hợp **--profile**, **--info**, task outcomes, Java 17 benchmark CSV, lặp lại có kiểm soát và critical path analysis sẽ giúp chọn tối ưu đúng thay vì đoán theo cảm giác.
+**Conclusion:** Test forks, the compiler, filesystem I/O, and dependency resolution can all slow down a Gradle build, yet each demands different measurements. **maxParallelForks** controls concurrent Test JVMs, while **forkEvery** controls JVM replacement frequency; **JavaCompile.options.fork** governs compiler processes; I/O requires tracking file counts, bytes, and latency; and dependency resolution must separate metadata lookups from artifact downloads. Combining **--profile**, **--info**, task outcomes, Java 17 CSV benchmarks, controlled repetitions, and critical-path analysis enables targeted optimizations grounded in evidence rather than guesswork.

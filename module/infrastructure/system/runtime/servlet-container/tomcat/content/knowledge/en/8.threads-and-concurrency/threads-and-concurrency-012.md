@@ -1,12 +1,12 @@
-# ThreadLocal và rủi ro lưu dữ liệu qua nhiều request
+# `ThreadLocal` and the Risk of Leaking Data Across Requests
 
-`ThreadLocal` lưu một giá trị riêng cho từng thread. Nó không tự tạo phạm vi dữ liệu theo HTTP request, session hay người dùng. Trong Tomcat, worker thread thường được tái sử dụng để xử lý nhiều request khác nhau; vì vậy, giá trị đặt vào `ThreadLocal` trong request trước có thể còn tồn tại khi cùng worker xử lý request tiếp theo nếu ứng dụng không gọi `remove()`.
+`ThreadLocal` stores a separate value per thread. It does not automatically scope data by HTTP request, session, or user. In Tomcat, worker threads are commonly reused to process many different requests; therefore, a value stored in a `ThreadLocal` during a previous request can still remain when the same worker processes the next request if the application fails to call `remove()`.
 
-Đây là nguồn gốc của nhiều lỗi khó phát hiện: thông tin người dùng hoặc tenant của request trước xuất hiện trong request sau, dữ liệu request bị giữ lâu hơn vòng đời mong muốn, hoặc classloader của ứng dụng không được giải phóng sau khi undeploy. Cách sử dụng an toàn cần gắn việc thiết lập và dọn dẹp `ThreadLocal` với ranh giới xử lý công việc, đồng thời truyền context tường minh khi công việc chuyển sang thread khác.
+This is the root cause of many subtle bugs: user or tenant details from a prior request appearing in a subsequent request, request data being retained longer than intended, or an application's classloader failing to be collected after undeploy. Safe usage requires binding `ThreadLocal` setup and cleanup to execution boundaries, while propagating context explicitly whenever work moves to another thread.
 
-## 1. `ThreadLocal` hoạt động như thế nào?
+## 1. How Does `ThreadLocal` Work?
 
-`ThreadLocal<T>` cung cấp một biến mà mỗi thread nhìn thấy giá trị riêng của mình. Khi thread A gọi `set(valueA)`, thread B không đọc được `valueA` qua cùng đối tượng `ThreadLocal`; B có vùng lưu trữ riêng.
+`ThreadLocal<T>` provides a variable where each thread sees its own separate value. When thread A calls `set(valueA)`, thread B cannot read `valueA` through the same `ThreadLocal` object; B has its own storage slot.
 
 ```java
 private static final ThreadLocal<String> CURRENT_USER = new ThreadLocal<>();
@@ -15,45 +15,45 @@ private static final ThreadLocal<String> CURRENT_USER = new ThreadLocal<>();
 CURRENT_USER.set("alice");
 System.out.println(CURRENT_USER.get()); // alice
 
-// Thread B, khi chưa set giá trị của chính nó
+// Thread B, when it has not set its own value
 System.out.println(CURRENT_USER.get()); // null
 ```
 
-Về mặt triển khai, mỗi thread có một bảng lưu trữ nội bộ cho các giá trị ThreadLocal. Đối tượng `ThreadLocal` đóng vai trò khóa để truy cập giá trị của thread hiện tại. `set()` ghi giá trị cho thread hiện tại, `get()` đọc giá trị của thread hiện tại và `remove()` xóa entry tương ứng khỏi bảng đó.
+Implementation-wise, each thread maintains an internal map storing `ThreadLocal` values. The `ThreadLocal` object acts as the key to look up the current thread's value. `set()` writes the value for the current thread, `get()` reads the value for the current thread, and `remove()` deletes the corresponding entry from that table.
 
-Nếu ThreadLocal chưa có giá trị, `get()` có thể gọi `initialValue()` hoặc supplier được cung cấp qua `withInitial(...)` để tạo giá trị ban đầu cho thread đó. Giá trị khởi tạo này cũng tồn tại theo vòng đời entry của thread, không tự biến mất khi một HTTP request kết thúc.
+If a `ThreadLocal` has no value yet, `get()` may invoke `initialValue()` or a supplier supplied via `withInitial(...)` to create an initial value for that thread. That initialized value also persists for the lifetime of the thread's map entry; it does not automatically vanish when an HTTP request finishes.
 
-## 2. ThreadLocal không đồng nghĩa với request scope
+## 2. `ThreadLocal` Is Not Synonymous with Request Scope
 
-Trong ứng dụng Java web chạy trên Tomcat, Connector giao request cho worker thread. Thread pool giữ các thread để tái sử dụng, thay vì tạo mới một thread cho mỗi request.
+In Java web applications running on Tomcat, the Connector hands requests to worker threads. The thread pool retains threads for reuse rather than spawning a fresh thread per request.
 
-Ví dụ một worker có thể xử lý lần lượt:
+For example, a single worker may sequentially handle:
 
 ```text
 Worker thread http-nio-8080-exec-7
     Request A: user=alice, tenant=tenant-a
-    Request A kết thúc
-    (thread được trả về pool)
+    Request A finishes
+    (thread returns to pool)
     Request B: user=bob, tenant=tenant-b
-    Request B bắt đầu trên cùng worker
+    Request B starts on the same worker
 ```
 
-Nếu request A gọi `ThreadLocal.set(contextA)` nhưng không gọi `remove()` khi kết thúc, request B có thể đọc nhầm `contextA` trước khi ghi đè. Nếu request B không đặt giá trị mới trên một nhánh xử lý nào đó, dữ liệu của A có thể được dùng nhầm.
+If Request A calls `ThreadLocal.set(contextA)` without calling `remove()` when finished, Request B may accidentally read `contextA` before overwriting it. If Request B skips setting a new value along some execution branch, A's data may be mistakenly used.
 
-Điều này không có nghĩa mọi request tiếp theo luôn chạy trên cùng một thread. Tomcat có thể chọn bất kỳ worker thread rảnh nào. Rủi ro xuất hiện khi một thread cụ thể được tái sử dụng và giá trị ThreadLocal chưa được dọn sạch.
+This does not mean every subsequent request always runs on the same thread. Tomcat can pick any free worker thread. The risk arises whenever a specific thread is reused and its `ThreadLocal` value has not been cleared.
 
-| Khái niệm | Vòng đời |
+| Concept | Lifecycle |
 |---|---|
-| `ThreadLocal` | Theo thread hiện tại cho tới khi giá trị bị thay thế, `remove()` hoặc thread kết thúc |
-| HTTP request | Từ lúc container tiếp nhận request tới khi request hoàn tất hoặc chuyển sang xử lý async |
-| HTTP session | Có thể tồn tại qua nhiều request và thường gắn với định danh session |
-| Servlet application context | Vòng đời của web application được triển khai trong Tomcat |
+| `ThreadLocal` | Bound to the current thread until the value is replaced, `remove()` is called, or the thread terminates |
+| HTTP request | From when the container receives the request until the request completes or enters async processing |
+| HTTP session | Can span multiple requests and is normally tied to a session identifier |
+| Servlet application context | Lifecycle of the web application deployed in Tomcat |
 
-Do đó, không dùng `ThreadLocal` như thể nó tự động là một request context. Nếu ứng dụng muốn lưu thông tin tạm trong một request, phải thiết kế rõ ai đặt, ai đọc và ai dọn dẹp.
+Therefore, do not treat `ThreadLocal` as though it were automatically a request context. If an application needs temporary per-request storage, explicitly design who sets it, who reads it, and who cleans it up.
 
-## 3. Ví dụ lỗi rò rỉ context giữa hai request
+## 3. Example of Context Leakage Between Two Requests
 
-Giả sử ứng dụng có một holder lưu user hiện tại:
+Suppose an application has a holder storing the current user:
 
 ```java
 public final class CurrentUser {
@@ -72,7 +72,7 @@ public final class CurrentUser {
 }
 ```
 
-Một filter đặt user khi request đến nhưng quên dọn:
+A filter sets the user on incoming requests but forgets to clean up:
 
 ```java
 public void doFilter(ServletRequest request,
@@ -86,13 +86,13 @@ public void doFilter(ServletRequest request,
 }
 ```
 
-Nếu `chain.doFilter()` kết thúc bình thường, ném exception hoặc request bị từ chối ở một nhánh khác, giá trị vẫn nằm trong ThreadLocal vì không có bước dọn dẹp. Khi worker thread được dùng lại, mã phía sau có thể nhìn thấy user cũ.
+Whether `chain.doFilter()` returns normally, throws an exception, or rejects the request on another branch, the value stays in `ThreadLocal` because there is no cleanup step. When the worker thread is reused, downstream code may observe the previous user.
 
-Một lỗi tương tự xảy ra nếu code chỉ gọi `set()` khi có user nhưng không xóa giá trị cũ khi request không có principal. Không nên phụ thuộc vào việc mọi request đều ghi đè giá trị trước đó.
+A similar bug occurs if code only calls `set()` when a user is present without clearing the stale value when a request has no principal. Never rely on every request overwriting the prior value.
 
-## 4. Thiết lập và dọn dẹp bằng `try/finally`
+## 4. Setting and Cleaning Up with `try/finally`
 
-Nguyên tắc cơ bản là mọi lần `set()` trong một phạm vi xử lý phải có đường dọn dẹp chắc chắn bằng `remove()` trong `finally`.
+The fundamental rule is that every `set()` within a processing scope must have a guaranteed cleanup path calling `remove()` inside `finally`.
 
 ```java
 public final class RequestContextHolder {
@@ -116,7 +116,7 @@ public final class RequestContextHolder {
 }
 ```
 
-Filter có thể thiết lập context và luôn xóa sau khi chuỗi xử lý kết thúc:
+A Filter can initialize the context and always clear it after the processing chain ends:
 
 ```java
 public class RequestContextFilter implements Filter {
@@ -129,7 +129,7 @@ public class RequestContextFilter implements Filter {
 
         HttpServletRequest httpRequest = (HttpServletRequest) request;
 
-        // Phòng vệ nếu thread từng có context từ một luồng xử lý lỗi.
+        // Defensive clear in case the thread still holds context from a faulty flow.
         RequestContextHolder.clear();
 
         try {
@@ -148,51 +148,51 @@ public class RequestContextFilter implements Filter {
 }
 ```
 
-`RequestContext` trong ví dụ là một đối tượng do ứng dụng định nghĩa; nên giữ nó bất biến và chỉ chứa dữ liệu cần thiết. Không đưa toàn bộ `HttpServletRequest`, response, session hoặc một object graph lớn vào ThreadLocal vì các đối tượng đó có vòng đời và tham chiếu riêng.
+`RequestContext` in the example is an application-defined object; keep it immutable and store only necessary fields. Never place an entire `HttpServletRequest`, response, session, or large object graph inside `ThreadLocal`, as those objects carry their own lifecycles and references.
 
-Việc `clear()` trước khi thiết lập là một lớp phòng vệ bổ sung. Điều quan trọng vẫn là `finally`: nó được thực thi khi chuỗi filter kết thúc bình thường hoặc ném exception. Không đặt `remove()` sau `chain.doFilter()` mà không dùng `finally`, vì exception sẽ bỏ qua dòng dọn dẹp.
+Calling `clear()` before setup is an added defensive layer. The critical part remains `finally`: it executes whether the filter chain finishes normally or throws an exception. Do not place `remove()` after `chain.doFilter()` without `finally`, because exceptions will bypass cleanup.
 
-## 5. Vì sao nên dùng `remove()` thay vì chỉ `set(null)`?
+## 5. Why Prefer `remove()` Over Simply `set(null)`?
 
-Hai cách này không hoàn toàn giống nhau:
+These two calls are not completely identical:
 
-- `set(null)` giữ entry của ThreadLocal trong bảng của thread nhưng thay giá trị thành `null`.
-- `remove()` xóa entry tương ứng khỏi bảng của thread.
+- `set(null)` keeps the `ThreadLocal` entry in the thread's map while replacing its value with `null`.
+- `remove()` deletes the corresponding entry from the thread's map.
 
-Với mục đích kết thúc một context tạm thời, `remove()` thể hiện đúng ý nghĩa và tránh giữ entry không cần thiết. Nếu ThreadLocal có `initialValue()` hoặc supplier, lần `get()` sau khi `remove()` có thể khởi tạo giá trị mới; vì vậy, chỉ gọi `get()` để kiểm tra sau cleanup cũng có thể tạo lại entry.
+To end a temporary context, `remove()` expresses the right intent and avoids retaining unnecessary entries. If the `ThreadLocal` defines `initialValue()` or a supplier, calling `get()` after `remove()` can re-initialize a fresh value; thus, even calling `get()` to verify after cleanup can recreate the entry.
 
-Không nên dùng `ThreadLocal.set(null)` như quy ước dọn dẹp mặc định. Dùng `remove()` trong `finally` giúp code rõ ràng và phù hợp với vòng đời của thread pool.
+Do not use `ThreadLocal.set(null)` as the default cleanup convention. Using `remove()` inside `finally` keeps code clear and aligns with thread pool lifecycles.
 
-## 6. Rủi ro bảo mật: lộ user, tenant và quyền truy cập
+## 6. Security Risk: Exposing Users, Tenants, and Permissions
 
-Rò rỉ ThreadLocal có thể trở thành lỗi bảo mật nghiêm trọng nếu lưu:
+A `ThreadLocal` leak can become a severe security vulnerability if it stores:
 
-- User ID hoặc principal.
-- Tenant ID trong hệ thống multi-tenant.
-- Role hoặc permission đã tính toán.
-- Access token hoặc thông tin xác thực.
-- Locale, timezone hoặc dữ liệu định danh nhạy cảm.
+- User IDs or principals.
+- Tenant IDs in multi-tenant systems.
+- Computed roles or permissions.
+- Access tokens or credentials.
+- Locale, timezone, or sensitive identifying attributes.
 
-Ví dụ, request của `tenant-a` đặt tenant vào ThreadLocal. Sau khi request kết thúc, worker được tái sử dụng cho `tenant-b`. Nếu một nhánh code không đặt tenant mới nhưng vẫn đọc ThreadLocal cũ, truy vấn dữ liệu có thể chạy dưới tenant sai. Đây có thể dẫn đến đọc hoặc ghi dữ liệu chéo tenant.
+For example, a request for `tenant-a` sets the tenant in `ThreadLocal`. After the request finishes, the worker is reused for `tenant-b`. If a code path skips setting the new tenant yet reads the old `ThreadLocal`, database queries may execute under the wrong tenant. This can lead to cross-tenant data reads or writes.
 
-Các nguyên tắc bảo vệ:
+Protective principles:
 
-1. Luôn xác thực và phân quyền từ nguồn tin cậy ở ranh giới request; không coi giá trị ThreadLocal còn sót là bằng chứng danh tính.
-2. Đặt context từ principal/credential đã được xác minh, không lấy một header tùy ý làm danh tính tin cậy.
-3. Dùng `try/finally` để xóa context trên mọi nhánh xử lý.
-4. Không lưu token hoặc secret nếu mã xử lý có thể nhận dữ liệu cần thiết qua tham số an toàn hơn.
-5. Kiểm thử nhiều request của các user/tenant khác nhau trên cùng worker để phát hiện rò rỉ.
-6. Không dùng ThreadLocal thay thế kiểm tra quyền ở tầng service hoặc repository.
+1. Always authenticate and authorize from trusted sources at request boundaries; never treat leftover `ThreadLocal` values as proof of identity.
+2. Populate context from verified principals/credentials, never trusting arbitrary headers as verified identity.
+3. Use `try/finally` to clear context across every execution path.
+4. Do not store tokens or secrets if processing code can receive needed data via safer explicit parameters.
+5. Test multiple requests from different users/tenants on the same worker to detect leaks.
+6. Never use `ThreadLocal` as a substitute for authorization checks at the service or repository layer.
 
-ThreadLocal chỉ cô lập giá trị giữa các thread. Nó không tự bảo đảm tính đúng đắn của authorization, không mã hóa dữ liệu và không bảo vệ dữ liệu khỏi code khác đang chạy trên cùng thread.
+`ThreadLocal` only isolates values between threads. It does not guarantee authorization correctness, encrypt data, or protect data from other code running on the same thread.
 
-## 7. `InheritableThreadLocal` không giải quyết an toàn việc truyền context vào thread pool
+## 7. `InheritableThreadLocal` Does Not Safely Propagate Context Into Thread Pools
 
-`InheritableThreadLocal` cho phép thread con nhận giá trị kế thừa từ thread cha tại thời điểm thread con được tạo. Cơ chế này thường bị nhầm với việc tự truyền context cho từng task được submit vào Executor.
+`InheritableThreadLocal` allows a child thread to inherit values from its parent thread at the moment the child thread is created. This mechanism is often confused with automatically propagating context for every task submitted to an Executor.
 
-Thread pool tái sử dụng thread. Worker có thể được tạo từ một request đầu tiên, kế thừa context của request đó, rồi sau này xử lý task của request khác. Việc submit task mới không tự động tạo worker thread mới và cũng không cập nhật giá trị kế thừa theo context của task hiện tại.
+Thread pools reuse threads. A worker might be created during an initial request, inherit that request's context, and later run tasks for completely different requests. Submitting a new task does not automatically create a new worker thread and does not refresh inherited values to match the submitting task's current context.
 
-Ví dụ minh họa rủi ro:
+Example illustrating the risk:
 
 ```java
 private static final InheritableThreadLocal<String> USER =
@@ -207,15 +207,15 @@ USER.set("bob");
 pool.submit(() -> System.out.println(USER.get()));
 ```
 
-Nếu worker được tạo trong lúc context của `alice` đang tồn tại, worker có thể giữ giá trị kế thừa đó cho cả hai task. Task thứ hai không tự động nhận `bob` chỉ vì thread submit đã đổi context. Hành vi thực tế còn phụ thuộc thời điểm worker được tạo, nhưng đây chính là lý do không dùng `InheritableThreadLocal` như một cơ chế context propagation cho thread pool.
+If the worker is created while `alice`'s context is active, the worker can retain that inherited value for both tasks. The second task does not automatically receive `bob` merely because the submitting thread changed its context. Actual behavior also depends on worker creation timing, which is precisely why `InheritableThreadLocal` must not be used for context propagation in thread pools.
 
-Ngoài ra, giá trị kế thừa mặc định có thể là cùng một object reference; nếu object mutable, thread cha và thread con có thể cùng nhìn thấy object đó. Không nên giả định cơ chế kế thừa tạo bản sao sâu an toàn.
+Furthermore, the inherited value by default may be the exact same object reference; if the object is mutable, parent and child threads can observe and mutate the same object. Do not assume inheritance makes a safe deep copy.
 
-## 8. Truyền context qua Executor một cách tường minh
+## 8. Propagating Context Explicitly Across Executors
 
-Khi task cần một phần context từ request hiện tại, hãy chụp một snapshot nhỏ, bất biến, rồi thiết lập và dọn dẹp trên worker thread.
+When a task needs part of the current request's context, capture a small, immutable snapshot, then set and clean it up on the worker thread.
 
-Ví dụ wrapper cho `Runnable`:
+Example wrapper for `Runnable`:
 
 ```java
 public final class ContextTasks {
@@ -246,7 +246,7 @@ public final class ContextTasks {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 executor.submit(ContextTasks.withContext(() -> {
@@ -255,15 +255,15 @@ executor.submit(ContextTasks.withContext(() -> {
 }));
 ```
 
-Ví dụ trên minh họa việc truyền context có kiểm soát. Trong thread pool thông thường, worker nên không có context trước task; việc khôi phục `previous` giúp wrapper hoạt động đúng hơn khi có lồng nhau hoặc executor chạy task ngay trên thread gọi. Cần bảo đảm `RequestContext` bất biến hoặc được sao chép an toàn, không giữ request/response hoặc đối tượng gắn với vòng đời servlet.
+The example illustrates controlled context propagation. In a normal thread pool, a worker should have no context prior to a task; restoring `previous` helps the wrapper behave properly even under nesting or callers-runs execution on the submitting thread. Ensure `RequestContext` is immutable or safely copied, holding no requests/responses or servlet-lifecycle objects.
 
-Nếu task không cần context, không truyền nó. Truyền ít dữ liệu nhất có thể giúp tránh kéo dài vòng đời của principal, session hoặc object graph của web application.
+If a task does not need context, do not propagate it. Passing minimal data avoids extending the lifetime of principals, sessions, or web application object graphs.
 
-## 9. Servlet asynchronous processing và thread khác
+## 9. Servlet Asynchronous Processing and Other Threads
 
-Khi servlet gọi `request.startAsync()`, việc xử lý có thể tiếp tục sau khi thread ban đầu rời khỏi filter/servlet. Callback, `AsyncContext.start(...)` hoặc một Executor có thể chạy trên thread khác. ThreadLocal của worker ban đầu không tự động xuất hiện trên thread tiếp tục xử lý.
+When a servlet calls `request.startAsync()`, processing may continue after the initial thread leaves the filter/servlet. Callbacks, `AsyncContext.start(...)`, or an Executor may run on a different thread. `ThreadLocal` from the initial worker does not automatically appear on the continuing thread.
 
-Ví dụ khái quát:
+Conceptual example:
 
 ```java
 AsyncContext asyncContext = request.startAsync();
@@ -275,11 +275,11 @@ asyncContext.start(() -> {
             RequestContextHolder.set(captured);
         }
 
-        // Thực hiện công việc async cần context.
+        // Perform async work needing context.
         processAsyncWork();
         asyncContext.complete();
     } catch (RuntimeException ex) {
-        // Ghi nhận lỗi và hoàn tất theo chính sách ứng dụng.
+        // Record error and complete per application policy.
         asyncContext.complete();
         throw ex;
     } finally {
@@ -288,15 +288,15 @@ asyncContext.start(() -> {
 });
 ```
 
-Đây là ví dụ khái niệm; code production cần quyết định cách xử lý exception, response, timeout và race condition để không gọi `complete()` nhiều lần hoặc ghi response sau khi request đã hoàn tất. Nếu `captured` có thể null, cần xóa context trước khi chạy task để không sử dụng giá trị cũ trên worker.
+This is a conceptual example; production code must handle exceptions, responses, timeouts, and race conditions so `complete()` is never called twice or responses written after completion. If `captured` can be null, clear any existing context before running the task so stale values on the worker are not used.
 
-`asyncSupported=true` trên filter/servlet chỉ cho phép async processing; nó không tự động truyền ThreadLocal. Nếu filter cần chạy lại ở async dispatch, cấu hình dispatcher type `ASYNC` phù hợp. Tuy nhiên, callback bất đồng bộ không nhất thiết là một dispatch qua filter; phải truyền context ở điểm chuyển thread thực tế.
+`asyncSupported=true` on filters/servlets only enables async processing; it does not propagate `ThreadLocal` automatically. If a filter needs to run again on async dispatch, configure the `ASYNC` dispatcher type appropriately. However, asynchronous callbacks are not necessarily dispatches through filters; context must be propagated at the actual thread boundary.
 
-## 10. ThreadLocal và logging MDC
+## 10. `ThreadLocal` and Logging MDC
 
-Nhiều logging framework cung cấp MDC (Mapped Diagnostic Context) để gắn thông tin như correlation ID, trace ID hoặc user ID vào log của thread hiện tại. MDC thường dựa trên cơ chế thread-local, vì vậy cũng chịu rủi ro còn dữ liệu sau khi thread được tái sử dụng.
+Many logging frameworks provide MDC (Mapped Diagnostic Context) to attach metadata such as correlation ID, trace ID, or user ID to logs on the current thread. MDC is commonly backed by `ThreadLocal`, so it faces the same risk of stale data surviving thread reuse.
 
-Ví dụ:
+Example:
 
 ```java
 try {
@@ -309,73 +309,73 @@ try {
 }
 ```
 
-Nếu ứng dụng chỉ đặt một số key và có thể tồn tại MDC context khác, có thể lưu trạng thái trước rồi khôi phục đúng cách hoặc xóa các key do filter sở hữu. Dùng `MDC.clear()` khi filter chịu trách nhiệm toàn bộ MDC của request và không có thành phần khác cần giữ giá trị trong phạm vi đó.
+If an application only sets specific keys and other MDC context might already exist, save and restore prior state properly or remove only keys owned by the filter. Use `MDC.clear()` when the filter owns the entire request MDC and no outer component needs values preserved within that scope.
 
-Khi gọi Executor hoặc xử lý async, MDC cũng cần được truyền qua snapshot và dọn dẹp trên thread thực thi. Một số framework có task decorator hoặc context propagation integration để làm việc này; vẫn cần hiểu cơ chế và xác minh cleanup.
+When calling Executors or handling async, MDC must also be propagated via snapshot and cleared on the executing thread. Some frameworks offer task decorators or context propagation integrations for this; still understand the mechanism and verify cleanup.
 
-## 11. Rò rỉ bộ nhớ và classloader khi undeploy
+## 11. Memory and Classloader Leaks on Undeploy
 
-Tomcat dùng thread pool có thread sống lâu hơn một web application. Nếu một worker thread của container giữ tham chiếu tới object được tạo bởi classloader của ứng dụng, classloader đó có thể không được garbage collector giải phóng sau khi ứng dụng undeploy.
+Tomcat uses thread pools whose threads outlive a single web application. If a container worker thread retains a reference to an object created by an application's classloader, that classloader may fail to be garbage-collected after undeploy.
 
-Một tình huống có thể gây rò rỉ:
+A scenario that can cause a leak:
 
-1. Web application khai báo một `static ThreadLocal` và giá trị của nó là object thuộc classloader của ứng dụng.
-2. Một thread sống lâu của Tomcat đặt giá trị đó vào ThreadLocalMap.
-3. Ứng dụng bị undeploy; classloader đáng lẽ có thể được thu hồi.
-4. Entry trong ThreadLocalMap hoặc một tham chiếu liên quan vẫn giữ object của ứng dụng.
-5. Object đó giữ tham chiếu tới classloader, khiến classloader không được giải phóng.
+1. The web application declares a `static ThreadLocal` whose value is an object loaded by the application's classloader.
+2. A long-lived Tomcat thread puts that value into its `ThreadLocalMap`.
+3. The application is undeployed; the classloader ought to be reclaimable.
+4. The entry in `ThreadLocalMap` or a related reference still retains the application's object.
+5. That object holds a reference to its classloader, preventing the classloader from being freed.
 
-Trong triển khai Java, khóa của một entry ThreadLocalMap được giữ bằng weak reference, nhưng value được giữ bằng strong reference. Nếu key bị thu gom mà value chưa được dọn khỏi bảng, entry stale vẫn có thể giữ value cho tới khi bảng được làm sạch. Đây là một trong các cơ chế khiến ThreadLocal không được cleanup có thể góp phần gây classloader leak.
+In Java's implementation, keys in a `ThreadLocalMap` entry are held via weak references, whereas values are held via strong references. Even if the key is collected, if the value has not been cleared from the map, the stale entry can still retain the value until the map is expunged. This is one of the mechanisms by which uncleaned `ThreadLocal`s contribute to classloader leaks.
 
-Các nguyên nhân liên quan khác gồm:
+Related causes include:
 
-- Ứng dụng tạo thread riêng nhưng không dừng thread khi context bị undeploy.
-- Thread hoặc executor sống lâu giữ `Runnable`, `Callable`, callback hoặc context classloader của ứng dụng.
-- Timer, JDBC driver, logging handler hoặc thư viện giữ tham chiếu tới classloader.
-- ThreadLocal chứa object lớn, request/session hoặc cache không được xóa.
+- Applications spawning custom threads without stopping them when the context undeploys.
+- Long-lived threads or executors retaining `Runnable`, `Callable`, callbacks, or the application's context classloader.
+- Timers, JDBC drivers, logging handlers, or libraries keeping references to the classloader.
+- `ThreadLocal`s storing large objects, requests/sessions, or caches that are never cleared.
 
-Tomcat có cơ chế phát hiện và trong một số trường hợp cố gắng xử lý các tham chiếu gây leak khi web application dừng. Log có thể cảnh báo về ThreadLocal hoặc thread do ứng dụng tạo. Không nên dựa vào cơ chế dọn dẹp của Tomcat thay cho việc ứng dụng tự quản lý vòng đời thread và gọi `remove()` đúng lúc.
+Tomcat includes detection mechanisms and in some cases attempts to clean up leak-causing references when a web application stops. Logs may warn about `ThreadLocal`s or app-created threads. Never rely on Tomcat's safety net instead of managing thread lifecycles and calling `remove()` properly.
 
-## 12. Không lưu object có vòng đời dài trong ThreadLocal
+## 12. Do Not Store Long-Lived Objects in `ThreadLocal`
 
-Một số loại dữ liệu không nên đặt trong ThreadLocal của worker Tomcat:
+Certain types of data should not be kept in Tomcat worker `ThreadLocal`s:
 
-| Dữ liệu | Rủi ro | Cách phù hợp hơn |
+| Data | Risk | Better Alternative |
 |---|---|---|
-| `HttpServletRequest` / `HttpServletResponse` | Giữ object request sau khi response kết thúc; dùng nhầm ở request khác | Truyền qua tham số trong chuỗi xử lý hoặc dùng request attribute |
-| `HttpSession` | Giữ session lâu hơn dự kiến, tạo tham chiếu và lỗi đồng thời | Dùng session API trong request; chỉ lưu dữ liệu cần thiết |
-| Principal hoặc security context | Rò rỉ danh tính/role giữa request | Dùng security framework và cleanup filter; truyền snapshot rõ ràng khi async |
-| Entity hoặc object graph lớn | Giữ heap và classloader | Truyền ID hoặc dữ liệu nhỏ, tải lại khi cần |
-| Database connection | Connection bị giữ ngoài transaction và pool lifecycle | Dùng connection/transaction manager theo scope |
-| Request body hoặc payload | Giữ bộ nhớ lớn và dữ liệu nhạy cảm | Xử lý theo luồng hoặc lưu trữ có vòng đời rõ ràng |
+| `HttpServletRequest` / `HttpServletResponse` | Retains request objects after response finishes; misused on other requests | Pass as parameters along the call chain or use request attributes |
+| `HttpSession` | Keeps sessions alive longer than expected; creates reference and concurrency bugs | Use session API during requests; keep only required data |
+| Principal or security context | Identity/role leakage across requests | Use security framework and cleanup filters; pass explicit snapshots for async |
+| Large entities or object graphs | Retains heap and classloader | Pass IDs or small primitives, reload when needed |
+| Database connections | Connections held outside transaction and pool lifecycles | Use connection/transaction managers per scope |
+| Request bodies or payloads | Holds large memory and sensitive data | Stream-process or store with an explicit lifecycle |
 
-ThreadLocal phù hợp hơn với dữ liệu nhỏ, tạm thời, gắn với thao tác trên một thread như correlation ID hoặc context bất biến ngắn hạn. Ngay cả các dữ liệu này cũng phải được cleanup.
+`ThreadLocal` is best suited for small, transient data tied to an operation on one thread, such as a correlation ID or short-lived immutable context. Even such data must be cleaned up.
 
-## 13. Thay thế ThreadLocal bằng cơ chế phù hợp hơn
+## 13. Replacing `ThreadLocal` with More Suitable Mechanisms
 
-Trước khi dùng ThreadLocal, hãy xem xét các cách sau:
+Before choosing `ThreadLocal`, consider these alternatives:
 
-- **Truyền tham số tường minh:** phù hợp nhất khi muốn thấy rõ dependency và luồng dữ liệu giữa các method.
-- **Servlet request attribute:** phù hợp với dữ liệu chỉ sống trong một HTTP request và cần được chia sẻ giữa filter, servlet hoặc component trong request đó.
-- **Session attribute:** chỉ dùng cho dữ liệu thực sự cần tồn tại qua nhiều request của cùng session; phải xét bảo mật và concurrency.
-- **Request-scoped bean:** Spring hoặc CDI có cơ chế scope theo request, giúp quản lý vòng đời ở framework thay vì tự duy trì ThreadLocal.
-- **Context propagation library:** phù hợp khi cần truyền trace/security context qua Executor, nhưng cần cấu hình và kiểm tra cleanup.
-- **ScopedValue hoặc cấu trúc scope hiện đại của Java:** có thể phù hợp cho một số luồng xử lý có lexical/dynamic scope rõ ràng khi phiên bản Java hỗ trợ; không tự giải quyết mọi tích hợp với Servlet async hoặc thư viện cũ.
+- **Explicit parameter passing:** best when clear dependencies and data flow between methods are desired.
+- **Servlet request attributes:** appropriate for data living only for one HTTP request and shared across filters, servlets, or components in that request.
+- **Session attributes:** use only for data that truly needs to persist across multiple requests in the same session; verify security and concurrency.
+- **Request-scoped beans:** Spring or CDI provide request scoping, delegating lifecycle management to the framework rather than maintaining manual `ThreadLocal`s.
+- **Context propagation libraries:** suitable when trace/security contexts must cross Executors, provided cleanup is configured and verified.
+- **`ScopedValue` or modern Java scope constructs:** can fit flows with clear lexical/dynamic scope on supported Java versions; does not automatically solve all Servlet async or legacy library integrations.
 
-Nếu dữ liệu cần sống qua nhiều request, ThreadLocal là lựa chọn sai phạm vi. Nếu dữ liệu cần đi qua nhiều thread, phải có cơ chế truyền context rõ ràng thay vì mong ThreadLocal tự chia sẻ.
+If data must outlive one request, `ThreadLocal` is the wrong scope. If data must cross multiple threads, use explicit context propagation rather than expecting `ThreadLocal` to share automatically.
 
-## 14. Kiểm thử rò rỉ ThreadLocal
+## 14. Testing for `ThreadLocal` Leaks
 
-Một bài kiểm thử hữu ích nên ép hai request chạy tuần tự trên cùng một worker thread, sau đó xác minh request thứ hai không nhìn thấy context của request thứ nhất.
+A useful test forces two sequential requests onto the same worker thread, then verifies the second request cannot see the first request's context.
 
-Có thể kiểm thử ở tầng unit bằng một Executor chỉ có một thread:
+You can unit-test using a single-threaded Executor:
 
 ```java
 ExecutorService singleWorker = Executors.newSingleThreadExecutor();
 try {
     singleWorker.submit(() -> {
         RequestContextHolder.set(contextFor("alice"));
-        // Giả lập kết thúc request.
+        // Simulate request completion.
         RequestContextHolder.clear();
     }).get();
 
@@ -390,57 +390,57 @@ try {
 }
 ```
 
-Trong integration test với Tomcat, cần tạo endpoint thử nghiệm có thể trả thread name và context hiện tại, rồi gửi request theo cách kiểm soát để tái sử dụng worker. Không dựa vào việc hai request bất kỳ tình cờ dùng cùng thread; cần giới hạn pool trong môi trường test hoặc dùng một cơ chế đồng bộ để buộc request đi qua cùng worker.
+In Tomcat integration tests, build a test endpoint that returns the current thread name and context, then dispatch controlled requests to force worker reuse. Do not rely on two arbitrary requests happening to hit the same thread; constrain the test pool or use synchronization to route requests through the same worker.
 
-Các kịch bản cần kiểm tra:
+Scenarios to test:
 
-1. Request thành công: context được xóa sau response.
-2. Request ném exception: context vẫn được xóa.
-3. Request bị từ chối hoặc principal null: không đọc lại context cũ.
-4. Async request: context được truyền rõ ràng tới thread tiếp tục và được xóa sau task.
-5. Executor task: worker không giữ context sau khi task kết thúc hoặc thất bại.
-6. Undeploy/redeploy: không còn thread ứng dụng hoặc ThreadLocal value giữ classloader cũ.
-7. Multi-tenant: request của tenant khác không thể nhìn thấy user, tenant hoặc quyền của request trước.
+1. Successful request: context is cleared after response.
+2. Request throwing an exception: context is still cleared.
+3. Rejected request or null principal: stale context is not read.
+4. Async request: context is explicitly passed to the continuing thread and cleared after the task.
+5. Executor tasks: workers do not retain context after task completion or failure.
+6. Undeploy/redeploy: no leftover app threads or `ThreadLocal` values holding old classloaders.
+7. Multi-tenant: requests from different tenants never see users, tenants, or permissions from previous requests.
 
-Khi kiểm tra production-like environment, có thể dùng thread dump, heap dump, log Tomcat và công cụ theo dõi classloader để điều tra. Không bật endpoint debug hiển thị principal/token thật cho người dùng cuối.
+In production-like environments, use thread dumps, heap dumps, Tomcat logs, and classloader inspection tools to investigate. Never expose debug endpoints revealing real principals/tokens to end users.
 
-## 15. Các lỗi thường gặp và hướng điều tra
+## 15. Common Issues and Investigation Steps
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Request B nhìn thấy user của request A | ThreadLocal không được remove trên worker tái sử dụng | Tìm mọi `set()` và xác nhận có `remove()` trong `finally` |
-| Chỉ rò rỉ khi request trước ném exception | Cleanup nằm sau lời gọi có thể ném exception | Đưa cleanup vào `finally` và kiểm thử exception path |
-| Async callback không có trace/user context | ThreadLocal không tự truyền sang thread khác | Chụp context và truyền rõ ràng tới callback/task |
-| Task Executor dùng nhầm context cũ | Worker pool giữ giá trị từ task trước hoặc InheritableThreadLocal bị dùng sai | Cleanup ở cuối task, bỏ inheritance không phù hợp và dùng task wrapper |
-| Heap tăng sau nhiều lần redeploy | Thread sống lâu giữ object/classloader của ứng dụng | Kiểm tra ThreadLocal, thread do app tạo, executor, timer và heap dump |
-| Log của request có correlation ID sai | MDC chưa được xóa hoặc context không được truyền đúng | Kiểm tra MDC put/clear và propagation qua async |
-| Dữ liệu tenant bị truy cập chéo | Context tenant cũ được dùng lại hoặc nguồn tenant không đáng tin | Kiểm tra ranh giới xác thực, filter setup/cleanup và authorization ở service |
+| Request B sees Request A's user | `ThreadLocal` not removed on reused worker | Locate every `set()` and verify `remove()` in `finally` |
+| Leaks only when prior request throws an exception | Cleanup placed after calls that may throw | Move cleanup into `finally` and test exception paths |
+| Async callbacks lack trace/user context | `ThreadLocal` does not auto-propagate across threads | Capture context and pass explicitly to callbacks/tasks |
+| Executor tasks use stale context | Worker pool keeps values from earlier tasks or `InheritableThreadLocal` misused | Clean up at end of tasks, remove improper inheritance, use task wrappers |
+| Heap grows after repeated redeploys | Long-lived threads retain app objects/classloaders | Check `ThreadLocal`s, app-created threads, executors, timers, and heap dumps |
+| Request logs show wrong correlation ID | MDC not cleared or context not propagated properly | Check MDC put/clear and async propagation |
+| Cross-tenant data access | Stale tenant context reused or untrusted tenant source | Audit authentication boundaries, filter setup/cleanup, and service authorization |
 
-## 16. Checklist sử dụng ThreadLocal an toàn trong Tomcat
+## 16. Checklist for Safe `ThreadLocal` Usage in Tomcat
 
-- Xác định dữ liệu thực sự cần gắn với thread; ưu tiên tham số tường minh hoặc request scope khi phù hợp.
-- Không nhầm ThreadLocal scope với HTTP request/session scope.
-- Đặt giá trị ở ranh giới xử lý rõ ràng và gọi `remove()` trong `finally`.
-- Cleanup cả khi request lỗi, bị từ chối, timeout hoặc xử lý bất đồng bộ.
-- Không dựa vào `InheritableThreadLocal` để truyền context theo từng task của thread pool.
-- Khi chuyển sang Executor hoặc async callback, truyền snapshot nhỏ và bất biến, sau đó cleanup trên worker.
-- Không lưu request, response, session, connection hoặc object graph lớn trong ThreadLocal.
-- Dọn MDC và security context theo đúng lifecycle của framework.
-- Dừng executor, timer và thread do ứng dụng tạo khi Context undeploy.
-- Kiểm thử request liên tiếp trên cùng worker, exception path, async path và redeploy.
-- Theo dõi log cảnh báo thread leak, classloader leak và heap growth.
+- Identify which data truly needs to be thread-bound; prefer explicit parameters or request scope when suitable.
+- Do not confuse `ThreadLocal` scope with HTTP request/session scope.
+- Set values at clear processing boundaries and call `remove()` in `finally`.
+- Clean up even on errors, rejections, timeouts, or asynchronous processing.
+- Do not rely on `InheritableThreadLocal` to propagate per-task context in thread pools.
+- When crossing to an Executor or async callback, pass a small immutable snapshot and clean up on the worker.
+- Do not store requests, responses, sessions, connections, or large object graphs in `ThreadLocal`.
+- Clean up MDC and security contexts per framework lifecycles.
+- Stop application-created executors, timers, and threads when the Context undeploys.
+- Test consecutive requests on the same worker, exception paths, async paths, and redeploys.
+- Watch logs for thread leak, classloader leak, and heap growth warnings.
 
-## 17. Tự kiểm tra kiến thức
+## 17. Knowledge Self-Check
 
-1. Vì sao `ThreadLocal` không phải request scope dù mỗi request thường được xử lý trên một worker thread?
-2. Điều gì có thể xảy ra nếu filter gọi `set()` nhưng không gọi `remove()` trong `finally`?
-3. Phân biệt `set(null)` và `remove()`.
-4. Vì sao `InheritableThreadLocal` không truyền context đúng theo từng task khi dùng thread pool?
-5. Cần làm gì khi Servlet chuyển sang asynchronous processing hoặc submit task vào Executor?
-6. ThreadLocal có thể góp phần gây classloader leak sau undeploy theo cơ chế nào?
-7. Vì sao lưu `HttpServletRequest`, `HttpSession` hoặc database connection trong ThreadLocal là rủi ro?
-8. Thiết kế một test chứng minh request của tenant B không nhìn thấy context của tenant A khi cùng worker thread được tái sử dụng.
+1. Why is `ThreadLocal` not request scope even though each request typically runs on a worker thread?
+2. What can happen if a filter calls `set()` without calling `remove()` in `finally`?
+3. Distinguish `set(null)` and `remove()`.
+4. Why does `InheritableThreadLocal` fail to propagate per-task context properly when using thread pools?
+5. What must be done when a Servlet switches to asynchronous processing or submits tasks to an Executor?
+6. Through what mechanism can `ThreadLocal` contribute to classloader leaks after undeploy?
+7. Why is storing `HttpServletRequest`, `HttpSession`, or database connections in `ThreadLocal` risky?
+8. Design a test proving that a request from tenant B cannot see tenant A's context when the same worker thread is reused.
 
-## 18. Kết luận
+## 18. Conclusion
 
-`ThreadLocal` cô lập giá trị theo thread, trong khi Tomcat tái sử dụng worker thread qua nhiều request. Vì vậy, dữ liệu không được dọn sạch có thể rò rỉ từ request trước sang request sau, gây sai ngữ cảnh, vi phạm phân tách tenant, giữ bộ nhớ hoặc cản trở giải phóng classloader khi undeploy. Hãy thiết lập context ở ranh giới xử lý, xóa bằng `remove()` trong `finally`, và truyền snapshot tường minh khi công việc chuyển sang Executor hoặc async thread. Khi dữ liệu thuộc request, session hoặc security scope, ưu tiên cơ chế quản lý vòng đời tương ứng thay vì dùng ThreadLocal như một kho lưu trữ lâu dài.
+`ThreadLocal` isolates values per thread, whereas Tomcat reuses worker threads across many requests. Consequently, uncleaned data can leak from a prior request to a subsequent one, corrupting context, breaking tenant isolation, holding memory, or blocking classloader reclamation on undeploy. Set context at clear processing boundaries, clear it with `remove()` in `finally`, and pass explicit snapshots when work transfers to Executors or async threads. When data belongs to request, session, or security scopes, prefer their dedicated lifecycle mechanisms rather than using `ThreadLocal` as long-term storage.

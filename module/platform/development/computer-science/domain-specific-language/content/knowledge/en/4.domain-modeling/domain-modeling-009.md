@@ -1,118 +1,118 @@
-# Mô hình hóa ví dụ
+# Modeling Examples
 
-## 1. Vai trò của ví dụ trong mô hình hóa miền
+## 1. The Role of Examples in Domain Modeling
 
-Khi thiết kế ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL), nhóm phát triển cần hiểu cách người dùng thực hiện công việc trong miền trước khi quyết định ngôn ngữ sẽ có những khái niệm, quy tắc và cấu trúc nào. Tài liệu mô tả quy trình hoặc danh sách thuật ngữ thường cung cấp cái nhìn tổng quát, nhưng chúng có thể chưa thể hiện đầy đủ cách các khái niệm phối hợp trong một tình huống cụ thể.
+When designing a Domain-Specific Language (DSL), the development team needs to understand how users perform work in the domain before deciding which concepts, rules, and constructs the language should provide. Process documentation or glossaries often offer an overview, yet they may not fully reveal how concepts collaborate in concrete situations.
 
-**Ví dụ miền** mô tả một tình huống có thật hoặc có thể xảy ra, gồm bối cảnh, dữ liệu, thao tác, quy tắc và kết quả mong muốn. Khi tập hợp và phân tích các ví dụ, nhóm có thể nhận ra:
+A **domain example** describes a real or plausible scenario, including context, data, operations, rules, and expected outcomes. By collecting and analyzing examples, the team can uncover:
 
-- Những đối tượng và khái niệm xuất hiện thường xuyên.
-- Các thuộc tính và quan hệ có ý nghĩa đối với công việc.
-- Những thao tác người dùng thực hiện và thứ tự của chúng.
-- Điều kiện khiến một thao tác hợp lệ hoặc không hợp lệ.
-- Những trường hợp khác nhau nhưng cùng tuân theo một quy tắc chung.
-- Ngoại lệ, giới hạn và điểm chưa thống nhất trong cách hiểu của người dùng.
+- Objects and concepts that appear repeatedly.
+- Attributes and relationships meaningful to the work.
+- Operations users perform and their ordering.
+- Conditions making an operation valid or invalid.
+- Different cases that obey the same underlying rule.
+- Exceptions, limits, and discrepancies in how users interpret concepts.
 
-Mô hình hóa ví dụ là quá trình chuyển những tình huống cụ thể thành một mô hình miền có cấu trúc. Mô hình này giúp nhóm thiết kế DSL biết ngôn ngữ cần biểu đạt điều gì và công cụ phải hiểu các biểu thức như thế nào.
+Modeling examples is the process of turning concrete scenarios into a structured domain model. This model tells the DSL design team what the language must express and how tooling must interpret expressions.
 
-Ví dụ không phải là mô hình hoàn chỉnh của cả miền. Một ví dụ đơn lẻ chỉ phản ánh một trường hợp. Cần nhiều ví dụ được chọn có chủ đích để phân biệt quy tắc chung với chi tiết ngẫu nhiên, đồng thời kiểm tra xem mô hình đề xuất có giải thích được các tình huống khác nhau hay không.
+An example is not a complete model of the whole domain. A single example reflects only one case. Multiple purposefully chosen examples are needed to distinguish general rules from incidental details, and to test whether the proposed model explains diverse scenarios.
 
-## 2. Ví dụ miền khác gì với mô hình miền?
+## 2. How Does a Domain Example Differ from a Domain Model?
 
-Hai khái niệm liên quan nhưng không giống nhau:
+These two concepts are related but not identical:
 
-- **Ví dụ miền (domain example):** mô tả một trường hợp cụ thể, chẳng hạn một pipeline đọc tệp đơn hàng, lọc đơn đã thanh toán, nhóm theo khách hàng và tính tổng tiền.
-- **Mô hình miền (domain model):** biểu diễn các khái niệm, thuộc tính, quan hệ, quy tắc và hành vi chung có thể giải thích nhiều trường hợp, chẳng hạn nguồn dữ liệu, trường dữ liệu, phép lọc, phép nhóm, phép tổng hợp và đích xuất.
+- **Domain example:** describes a concrete case—such as a pipeline reading an orders file, filtering paid orders, grouping by customer, and summing amounts.
+- **Domain model:** represents the general concepts, attributes, relationships, rules, and behaviors capable of explaining many cases—such as data source, field, filter, grouping, aggregation, and output target.
 
-Ví dụ cung cấp dữ liệu và tình huống để suy ra mô hình. Mô hình lại giúp giải thích ví dụ và dự đoán cách xử lý các trường hợp mới.
+Examples provide the data and scenarios from which the model is derived. Conversely, the model explains examples and predicts how new cases should be handled.
 
-| Khía cạnh | Ví dụ cụ thể | Mô hình miền rút ra |
+| Aspect | Concrete Example | Derived Domain Model |
 |---|---|---|
-| Nguồn dữ liệu | Tệp `orders.csv` | Một nguồn dữ liệu có tên, định dạng và lược đồ |
-| Trường dữ liệu | `status`, `customer_id`, `amount` | Trường có tên và kiểu dữ liệu |
-| Điều kiện | Chỉ lấy bản ghi có `status = PAID` | Biểu thức điều kiện tham chiếu trường và giá trị |
-| Nhóm | Nhóm theo `customer_id` | Phép nhóm nhận một hoặc nhiều khóa |
-| Tổng hợp | Tính tổng `amount` | Phép tổng hợp áp dụng hàm lên trường phù hợp |
-| Đầu ra | Tệp `customer-revenue.csv` | Một đích xuất có định dạng và vị trí |
+| Data source | File `orders.csv` | A data source with name, format, and schema |
+| Data field | `status`, `customer_id`, `amount` | A field with name and data type |
+| Condition | Keep only records where `status = PAID` | Conditional expression referencing fields and values |
+| Grouping | Group by `customer_id` | Grouping operation accepting one or more keys |
+| Aggregation | Sum `amount` | Aggregation operation applying a function to an eligible field |
+| Output | File `customer-revenue.csv` | An output target with format and location |
 
-Nếu chỉ lưu nguyên ví dụ, nhóm có thể biết cách xử lý đúng một tệp cụ thể nhưng chưa biết cách mô tả một pipeline khác. Nếu chỉ xây dựng mô hình trừu tượng mà không đối chiếu với ví dụ, mô hình có nguy cơ quá lý thuyết hoặc bỏ sót nhu cầu thực tế.
+If the team keeps only raw examples, it knows how to process one specific file yet not how to describe another pipeline. If it builds an abstract model without checking against examples, the model risks becoming overly theoretical or missing real-world needs.
 
-## 3. Chọn ví dụ để khám phá miền
+## 3. Selecting Examples to Explore the Domain
 
-Chất lượng mô hình phụ thuộc đáng kể vào chất lượng và độ đa dạng của ví dụ. Không nên chỉ chọn những tình huống dễ nhất hoặc những ví dụ do nhóm thiết kế ngôn ngữ tự nghĩ ra. Hãy thu thập tình huống từ người dùng, quy trình hiện có, dữ liệu mẫu, cấu hình, mã nguồn và các lỗi đã gặp.
+Model quality depends heavily on the quality and diversity of examples. Do not pick only the easiest cases or examples invented solely by the language design team. Collect scenarios from users, existing workflows, sample data, configurations, source code, and past incidents.
 
-### 3.1. Các loại ví dụ nên có
+### 3.1. Types of Examples to Include
 
-Một tập ví dụ hữu ích thường bao gồm:
+A useful example set typically covers:
 
-| Loại ví dụ | Mục đích | Ví dụ với DSL xử lý dữ liệu |
+| Example Type | Purpose | Example in a Data-Processing DSL |
 |---|---|---|
-| Trường hợp thông thường (happy path) | Xác định luồng chính và cách dùng phổ biến | Đọc tệp CSV hợp lệ, lọc, nhóm, tổng hợp và xuất kết quả |
-| Biến thể phổ biến | Tìm phần thay đổi giữa các trường hợp | Thay đổi điều kiện lọc hoặc khóa nhóm |
-| Trường hợp biên | Làm rõ giới hạn và cách xử lý dữ liệu đặc biệt | Tệp rỗng, giá trị `null`, số âm hoặc tên trường có ký tự đặc biệt |
-| Trường hợp không hợp lệ | Xác định quy tắc từ chối và thông báo lỗi | Tổng hợp một trường kiểu chuỗi bằng hàm `sum` |
-| Trường hợp ngoại lệ | Tìm hiểu cách xử lý sự cố hoặc gián đoạn | Một tệp đầu vào không đọc được hoặc thiếu trường bắt buộc |
-| Trường hợp quy mô lớn | Làm rõ yêu cầu hiệu năng và tài nguyên | Tập dữ liệu có hàng chục triệu bản ghi |
-| Trường hợp thay đổi theo ngữ cảnh | Phát hiện quy tắc phụ thuộc vai trò hoặc môi trường | Chỉ một nhóm người dùng được đọc nguồn dữ liệu nhạy cảm |
+| Happy path | Identify primary flow and common usage | Read valid CSV, filter, group, aggregate, and write output |
+| Common variants | Find what varies across cases | Change filter condition or grouping key |
+| Edge cases | Clarify boundaries and special data handling | Empty file, `null` values, negative numbers, or special characters in field names |
+| Invalid cases | Identify rejection rules and diagnostics | Aggregating a string-typed field with `sum` |
+| Exceptional cases | Understand failure or interruption handling | Unreadable input file or missing required field |
+| Large-scale cases | Clarify performance and resource requirements | Datasets with tens of millions of records |
+| Context-dependent cases | Uncover role- or environment-dependent rules | Only a specific user group may read sensitive data sources |
 
-Không phải mọi DSL đều cần mọi loại ví dụ. Hãy chọn loại phù hợp với miền và hậu quả của lỗi. Một DSL chỉ dùng để định dạng tài liệu có thể không cần mô hình hóa quyền thực thi như một DSL điều khiển hạ tầng.
+Not every DSL needs every type of example. Pick types fitting the domain and the consequences of errors. A DSL purely for document formatting may not need execution permissions modeled the way an infrastructure-control DSL does.
 
-### 3.2. Chọn ví dụ có tính đại diện
+### 3.2. Choosing Representative Examples
 
-Ví dụ đại diện phải phản ánh công việc mà người dùng thực sự làm. Khi chọn, cần xem xét:
+Representative examples should reflect work users actually perform. When selecting, consider:
 
-- Tần suất xuất hiện của tình huống.
-- Mức độ quan trọng đối với kết quả công việc.
-- Sự khác nhau về dữ liệu, quy trình và người dùng.
-- Các điều kiện hoặc ràng buộc thường gây lỗi.
-- Khả năng quan sát được đầu vào và kết quả mong đợi.
+- Frequency of occurrence.
+- Importance to business outcomes.
+- Diversity in data, workflows, and users.
+- Conditions or constraints that frequently cause errors.
+- Observability of inputs and expected results.
 
-Một tập ví dụ chỉ gồm những trường hợp giống nhau có thể khiến nhóm kết luận sai rằng một khái niệm luôn có cùng cấu trúc. Ngược lại, tập ví dụ chỉ gồm ngoại lệ hiếm gặp có thể làm mô hình trở nên quá phức tạp. Nên bắt đầu từ các tình huống phổ biến, sau đó bổ sung các biến thể và trường hợp biên có ảnh hưởng lớn.
+An example set made up of nearly identical cases can mislead the team into assuming a concept always has the same shape. Conversely, an example set full of rare edge cases can make the model overly complicated. Start with common scenarios, then add high-impact variants and edge cases.
 
-### 3.3. Ghi lại ví dụ có cấu trúc
+### 3.3. Recording Examples Structurally
 
-Mỗi ví dụ nên có đủ thông tin để người khác hiểu và kiểm chứng. Có thể dùng mẫu sau:
+Each example should carry enough detail for others to understand and verify. You can use the following template:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| Mã ví dụ | Mã định danh duy nhất, ví dụ `EX-PIPE-001` |
-| Tên tình huống | Mô tả ngắn, dễ nhận biết |
-| Người dùng và mục tiêu | Ai thực hiện, muốn đạt kết quả gì |
-| Bối cảnh | Điều kiện hoặc quy trình dẫn đến tình huống |
-| Đầu vào | Dữ liệu, tài nguyên hoặc cấu hình được sử dụng |
-| Các bước | Những thao tác theo đúng thứ tự nghiệp vụ |
-| Quy tắc | Điều kiện, giới hạn và ràng buộc áp dụng |
-| Kết quả mong đợi | Đầu ra hoặc trạng thái sau khi hoàn thành |
-| Trường hợp lỗi | Hành vi cần có khi đầu vào hoặc thao tác không hợp lệ |
-| Nguồn và độ tin cậy | Người cung cấp, tài liệu hoặc dữ liệu xác nhận |
+| Example ID | Unique identifier, e.g., `EX-PIPE-001` |
+| Scenario title | Short, recognizable description |
+| User and goal | Who performs it, what outcome they want |
+| Context | Conditions or workflow leading to the scenario |
+| Inputs | Data, resources, or configurations used |
+| Steps | Operations in business order |
+| Rules | Applicable conditions, limits, and constraints |
+| Expected outcome | Output or state after completion |
+| Error cases | Required behavior when inputs or operations are invalid |
+| Source and confidence | Provider, document, or verifying data |
 
-Ghi rõ nguồn giúp phân biệt ví dụ được quan sát từ quy trình thật với ví dụ giả định do nhóm tạo ra để kiểm tra mô hình.
+Recording the source helps distinguish examples observed in real workflows from hypothetical examples created by the team to test the model.
 
-## 4. Ví dụ xuyên suốt: mô hình hóa một pipeline báo cáo doanh thu
+## 4. Running Example: Modeling a Revenue Reporting Pipeline
 
-Giả sử nhóm phân tích dữ liệu thường xuyên tạo báo cáo doanh thu theo khách hàng. Quy trình hiện tại gồm đọc tệp đơn hàng, giữ các đơn đã thanh toán, nhóm theo mã khách hàng, tính tổng tiền và ghi kết quả ra tệp mới.
+Suppose a data analytics team regularly produces customer revenue reports. The current process reads an order file, keeps paid orders, groups by customer ID, sums amounts, and writes results to a new file.
 
-### 4.1. Mô tả tình huống bằng ngôn ngữ tự nhiên
+### 4.1. Natural-Language Scenario Description
 
-Người dùng cung cấp yêu cầu:
+A user provides the request:
 
-> Đọc dữ liệu đơn hàng từ `orders.csv`. Chỉ giữ các đơn có trạng thái `PAID`. Nhóm những đơn còn lại theo `customer_id`, tính tổng `amount` cho mỗi khách hàng và ghi kết quả vào `customer-revenue.csv`.
+> Read order data from `orders.csv`. Keep only orders with status `PAID`. Group the remaining orders by `customer_id`, calculate the sum of `amount` for each customer, and write the result to `customer-revenue.csv`.
 
-Ở giai đoạn này, chưa cần chuyển yêu cầu thành cú pháp DSL. Trước tiên hãy xác định mục tiêu, đầu vào, các bước và kết quả.
+At this stage, do not rush to convert the request into DSL syntax. First identify the goal, inputs, steps, and output.
 
-| Thành phần | Giá trị trong tình huống |
+| Component | Value in Scenario |
 |---|---|
-| Người dùng | Nhân viên phân tích dữ liệu |
-| Mục tiêu | Tạo tổng doanh thu theo khách hàng |
-| Nguồn | `orders.csv` |
-| Điều kiện lọc | `status` bằng `PAID` |
-| Khóa nhóm | `customer_id` |
-| Phép tổng hợp | Tính tổng `amount` |
-| Đầu ra | `customer-revenue.csv` |
+| User | Data analyst |
+| Goal | Produce total revenue per customer |
+| Source | `orders.csv` |
+| Filter condition | `status` equals `PAID` |
+| Grouping key | `customer_id` |
+| Aggregation | Sum `amount` |
+| Output | `customer-revenue.csv` |
 
-### 4.2. Xác định dữ liệu đầu vào
+### 4.2. Identifying Input Data
 
-Giả sử tệp đầu vào có cấu trúc như sau:
+Suppose the input file has the following structure:
 
 ```csv
 order_id,customer_id,status,amount
@@ -123,75 +123,75 @@ O-1004,C-03,PAID,210.00
 O-1005,C-02,PAID,45.00
 ```
 
-Từ dữ liệu này, nhóm nhận diện các trường và kiểu dữ liệu:
+From this data, the team identifies fields and data types:
 
-| Trường | Kiểu dữ liệu dự kiến | Vai trò |
+| Field | Expected Data Type | Role |
 |---|---|---|
-| `order_id` | Chuỗi | Định danh đơn hàng |
-| `customer_id` | Chuỗi | Khóa khách hàng dùng để nhóm |
-| `status` | Chuỗi hoặc kiểu trạng thái | Điều kiện lọc |
-| `amount` | Số thập phân | Giá trị được tổng hợp |
+| `order_id` | String | Order identifier |
+| `customer_id` | String | Customer key used for grouping |
+| `status` | String or status type | Filter criterion |
+| `amount` | Decimal | Value being aggregated |
 
-Đây là một lược đồ minh họa. Trong hệ thống thật, kiểu dữ liệu phải được xác định từ hợp đồng dữ liệu hoặc nguồn có thẩm quyền. Chỉ nhìn vào vài dòng dữ liệu không đủ để khẳng định mọi bản ghi đều tuân theo cùng kiểu và ràng buộc.
+This is an illustrative schema. In a real system, data types must come from a data contract or authoritative source. Inspecting just a few sample rows is not enough to assert every record obeys the same types and constraints.
 
-### 4.3. Mô tả các bước và kết quả
+### 4.3. Describing Steps and Outcomes
 
-Sau khi lọc, các bản ghi còn lại là O-1001, O-1003, O-1004 và O-1005. Khi nhóm theo `customer_id`, kết quả tổng hợp là:
+After filtering, the remaining records are O-1001, O-1003, O-1004, and O-1005. When grouped by `customer_id`, the aggregated result is:
 
-| customer_id | Tổng amount |
+| customer_id | Total amount |
 |---|---:|
 | C-01 | 155.50 |
 | C-02 | 45.00 |
 | C-03 | 210.00 |
 
-Kết quả này giúp xác nhận cách hiểu của người dùng. Nếu người dùng mong đợi số tiền đã bao gồm thuế, quy đổi tiền tệ hoặc loại trừ đơn hoàn tiền, các quy tắc đó phải được hỏi và ghi nhận. Không được tự suy ra từ tên trường `amount`.
+This result confirms understanding with the user. If the user expects amounts to include tax, apply currency conversion, or exclude refunded orders, those rules must be asked about and documented. Never infer them solely from the field name `amount`.
 
-### 4.4. Từ ví dụ cụ thể đến các khái niệm miền
+### 4.4. From Concrete Example to Domain Concepts
 
-Phân tích tình huống cho thấy các khái niệm sau:
+Analyzing the scenario reveals the following concepts:
 
-| Khái niệm miền | Ý nghĩa | Thuộc tính hoặc thông tin liên quan |
+| Domain Concept | Meaning | Related Attributes or Details |
 |---|---|---|
-| Data source (nguồn dữ liệu) | Nơi cung cấp các bản ghi | Vị trí, định dạng, lược đồ |
-| Field (trường) | Một thuộc tính trong bản ghi | Tên, kiểu dữ liệu, khả năng rỗng |
-| Record (bản ghi) | Một đơn vị dữ liệu đầu vào | Tập giá trị theo lược đồ |
-| Predicate (điều kiện) | Biểu thức quyết định bản ghi có được giữ lại không | Trường, toán tử, giá trị |
-| Filter (phép lọc) | Chọn các bản ghi thỏa điều kiện | Nguồn đầu vào và điều kiện |
-| Group key (khóa nhóm) | Xác định nhóm mà bản ghi thuộc về | Một hoặc nhiều trường |
-| Aggregate (phép tổng hợp) | Tính giá trị từ các bản ghi trong nhóm | Hàm, trường đầu vào, kiểu kết quả |
-| Output (đầu ra) | Nơi nhận kết quả | Vị trí, định dạng, lược đồ kết quả |
+| Data source | Where records are supplied from | Location, format, schema |
+| Field | An attribute in a record | Name, data type, nullability |
+| Record | One unit of input data | Value set matching schema |
+| Predicate | Expression deciding whether a record is kept | Field, operator, value |
+| Filter | Selects records satisfying a condition | Input source and predicate |
+| Group key | Identifies which group a record belongs to | One or more fields |
+| Aggregate | Computes a value from records in a group | Function, input field, result type |
+| Output | Where results are written | Location, format, output schema |
 
-Những tên gọi này tạo thành từ vựng ban đầu của miền. Cần xác minh với người dùng rằng chúng phản ánh đúng cách họ hiểu công việc. Ví dụ, một nhóm có thể gọi thao tác là “tổng hợp”, trong khi nhóm khác phân biệt “tính chỉ số” và “tổng hợp”. Sự khác nhau về từ vựng có thể cho thấy mô hình cần làm rõ thêm.
+These names form the initial domain vocabulary. Confirm with users that they match how users understand their work. For instance, one team may call the operation "aggregation," while another distinguishes "metric calculation" from "aggregation." Vocabulary differences may indicate areas where the model needs further clarification.
 
-## 5. Xây dựng mô hình khái niệm từ ví dụ
+## 5. Building a Conceptual Model from Examples
 
-Sau khi có một số ví dụ, hãy xác định các khái niệm ổn định và mối quan hệ giữa chúng. Mô hình khái niệm mô tả miền ở mức đủ để người dùng và nhóm phát triển cùng hiểu, chưa bị ràng buộc bởi cú pháp hay cấu trúc lớp của một ngôn ngữ lập trình cụ thể.
+Once several examples are gathered, identify stable concepts and their relationships. A conceptual model describes the domain clearly enough for both users and developers to understand, without yet being tied to the syntax or class structures of a specific programming language.
 
-### 5.1. Phân loại khái niệm
+### 5.1. Categorizing Concepts
 
-Một cách hữu ích là phân loại các thành phần được tìm thấy:
+A helpful step is classifying discovered elements:
 
-- **Thực thể (entity):** đối tượng có danh tính và vòng đời riêng trong miền. Ví dụ, một pipeline đã lưu có mã định danh và có thể được cập nhật qua nhiều phiên bản.
-- **Giá trị (value):** dữ liệu được xác định bởi giá trị của nó, không cần danh tính độc lập. Ví dụ, tên trường, đường dẫn tệp hoặc một biểu thức điều kiện.
-- **Tập hợp (collection):** nhóm các phần tử có cùng vai trò. Ví dụ, danh sách các bước trong pipeline hoặc danh sách khóa nhóm.
-- **Hành động (operation):** thao tác làm thay đổi dữ liệu hoặc tạo kết quả. Ví dụ, lọc, nhóm, tổng hợp và xuất.
-- **Quy tắc (rule):** điều kiện phải được thỏa mãn. Ví dụ, hàm `sum` chỉ áp dụng cho kiểu dữ liệu số được hỗ trợ.
-- **Trạng thái (state):** tình trạng của một đối tượng trong vòng đời. Ví dụ, một lần chạy pipeline có thể ở trạng thái đang chờ, đang chạy, thành công hoặc thất bại.
+- **Entity:** an object with its own identity and lifecycle in the domain. For instance, a saved pipeline has an identifier and can be updated across versions.
+- **Value:** data defined by its value, needing no independent identity. For instance, a field name, file path, or predicate expression.
+- **Collection:** a group of elements sharing a role. For instance, a list of steps in a pipeline or a list of grouping keys.
+- **Operation:** an action transforming data or producing results. For instance, filtering, grouping, aggregating, and outputting.
+- **Rule:** a condition that must be satisfied. For instance, `sum` applies only to supported numeric types.
+- **State:** the condition of an object during its lifecycle. For instance, a pipeline run can be pending, running, succeeded, or failed.
 
-Không nên mặc định mọi danh từ trong ví dụ đều phải trở thành một thực thể hoặc một lớp trong mô hình. Hãy xem xét vai trò, vòng đời, danh tính và cách người dùng thao tác với khái niệm đó.
+Do not assume every noun in an example must become an entity or class in the model. Examine its role, lifecycle, identity, and how users interact with that concept.
 
-### 5.2. Xác định quan hệ và số lượng
+### 5.2. Identifying Relationships and Multiplicity
 
-Ví dụ pipeline có thể được mô hình hóa bằng các quan hệ:
+The pipeline example can be modeled with the following relationships:
 
-- Một pipeline có một hoặc nhiều bước xử lý theo thứ tự.
-- Một bước lọc tham chiếu đến một biểu thức điều kiện.
-- Một biểu thức điều kiện tham chiếu đến trường và giá trị so sánh.
-- Một bước nhóm có một hoặc nhiều khóa nhóm.
-- Một bước tổng hợp có một hoặc nhiều phép tính.
-- Một pipeline có một đích đầu ra.
+- A pipeline has one or more ordered processing steps.
+- A filter step references a predicate expression.
+- A predicate expression references a field and a comparison value.
+- A group step has one or more grouping keys.
+- An aggregate step has one or more calculation expressions.
+- A pipeline has an output target.
 
-Biểu diễn khái niệm đơn giản:
+Simple conceptual representation:
 
 ```text
 Pipeline
@@ -208,75 +208,75 @@ Pipeline
   └── Output
 ```
 
-Sơ đồ này là mô hình khái niệm minh họa, không phải cấu trúc lớp bắt buộc. Trong mô hình chi tiết hơn, `Step` có thể là kiểu tổng quát với các dạng cụ thể như `FilterStep`, `GroupStep` và `AggregateStep`. Cách biểu diễn nên phụ thuộc vào ngữ nghĩa và nhu cầu mở rộng.
+This diagram is an illustrative conceptual model, not a mandatory class structure. In a more detailed model, `Step` can be a general type with specialized forms such as `FilterStep`, `GroupStep`, and `AggregateStep`. Representation should follow semantics and extensibility needs.
 
-### 5.3. Mô tả thuộc tính và kiểu dữ liệu
+### 5.3. Describing Attributes and Data Types
 
-Mỗi khái niệm cần có các thuộc tính đủ để phân biệt và kiểm tra. Ví dụ:
+Each concept needs enough attributes to distinguish and validate it. Example:
 
-| Khái niệm | Thuộc tính | Kiểu hoặc miền giá trị | Ràng buộc minh họa |
+| Concept | Attribute | Type or Value Domain | Illustrative Constraint |
 |---|---|---|---|
-| Source | `path` | Chuỗi đường dẫn | Không được rỗng |
-| Source | `format` | CSV, JSON, Parquet... | Phải là định dạng được hỗ trợ |
-| Field | `name` | Chuỗi | Phải tồn tại trong lược đồ nguồn |
-| Field | `type` | Kiểu dữ liệu | Dùng để kiểm tra toán tử và phép tổng hợp |
-| Predicate | `operator` | `=`, `!=`, `>`, `<`, `in`... | Toán tử phải tương thích với kiểu trường |
-| GroupBy | `keys` | Danh sách trường | Có ít nhất một trường hợp lệ |
-| AggregateExpression | `function` | `sum`, `count`, `min`, `max`... | Hàm phải được hỗ trợ |
-| Output | `path` | Chuỗi đường dẫn | Không được xung đột với đầu vào nếu miền cấm ghi đè |
+| Source | `path` | Path string | Must not be empty |
+| Source | `format` | CSV, JSON, Parquet... | Must be a supported format |
+| Field | `name` | String | Must exist in source schema |
+| Field | `type` | Data type | Used to validate operators and aggregations |
+| Predicate | `operator` | `=`, `!=`, `>`, `<`, `in`... | Operator must be compatible with field type |
+| GroupBy | `keys` | List of fields | Contains at least one valid field |
+| AggregateExpression | `function` | `sum`, `count`, `min`, `max`... | Function must be supported |
+| Output | `path` | Path string | Must not conflict with input if domain forbids overwriting |
 
-Các ràng buộc trong bảng là ví dụ. Quy tắc chính xác phải được xác định theo miền, hệ thống và yêu cầu của người dùng.
+Constraints in the table are examples. Exact rules must be determined from the domain, system, and user requirements.
 
-## 6. Mô hình hóa quy tắc và ngữ nghĩa
+## 6. Modeling Rules and Semantics
 
-Mô hình miền không chỉ liệt kê danh từ và quan hệ. Nó còn phải giải thích một thao tác có ý nghĩa gì, khi nào được phép thực hiện và kết quả ra sao.
+A domain model does not just list nouns and relationships. It must also explain what an operation means, when it is allowed, and what results it produces.
 
-### 6.1. Quy tắc hợp lệ
+### 6.1. Validity Rules
 
-Với pipeline báo cáo doanh thu, có thể xác định một số quy tắc:
+For the revenue-reporting pipeline, we can identify several rules:
 
-1. Nguồn dữ liệu phải được khai báo trước khi tham chiếu đến trường của nguồn.
-2. Tên trường trong điều kiện lọc phải tồn tại trong lược đồ nguồn.
-3. Toán tử so sánh phải tương thích với kiểu của trường và giá trị so sánh.
-4. Khóa nhóm phải tham chiếu đến trường hợp lệ.
-5. Hàm `sum` chỉ áp dụng cho kiểu số mà runtime hỗ trợ.
-6. Mỗi tên cột đầu ra phải duy nhất trong kết quả.
-7. Đích xuất phải được xác định và người chạy phải có quyền ghi vào vị trí đó.
+1. A data source must be declared before referencing its fields.
+2. Field names in filter predicates must exist in the source schema.
+3. Comparison operators must be compatible with the types of the field and comparison value.
+4. Grouping keys must reference valid fields.
+5. `sum` applies only to numeric types supported by the runtime.
+6. Every output column name must be unique in the result.
+7. Output target must be specified and the runner must have write permissions there.
 
-Các quy tắc nên được viết rõ, tránh chỉ mô tả bằng những cụm từ mơ hồ như “dữ liệu hợp lệ” hoặc “đầu vào phù hợp”.
+Rules should be written explicitly, avoiding vague phrasing such as "valid data" or "appropriate input."
 
-### 6.2. Quy tắc xử lý giá trị đặc biệt
+### 6.2. Rules for Special Values
 
-Ví dụ ban đầu có thể chưa chứa giá trị rỗng, số âm hoặc dữ liệu sai định dạng. Khi mở rộng tập ví dụ, nhóm phải xác định hành vi mong muốn:
+Initial examples may lack nulls, negative numbers, or malformed values. When expanding the example set, the team must determine desired behavior:
 
-| Tình huống | Câu hỏi cần làm rõ |
+| Situation | Question to Clarify |
 |---|---|
-| Trường `amount` có giá trị `null` | Bỏ qua, coi là 0, giữ nhóm riêng hay báo lỗi? |
-| `amount` là số âm | Có hợp lệ với khoản hoàn tiền hoặc điều chỉnh không? |
-| `status` có chữ thường như `paid` | So sánh có phân biệt hoa thường không? |
-| `customer_id` bị thiếu | Bản ghi bị loại, đưa vào nhóm không xác định hay làm pipeline thất bại? |
-| Tệp rỗng | Trả kết quả rỗng hay báo lỗi? |
-| Có hai trường cùng tên sau phép biến đổi | Có quy tắc đổi tên hoặc phát hiện xung đột không? |
+| `amount` field is `null` | Ignore, treat as 0, keep in a separate group, or raise an error? |
+| `amount` is negative | Valid for refunds or adjustments? |
+| `status` is lowercase like `paid` | Is comparison case-sensitive or case-insensitive? |
+| `customer_id` is missing | Drop record, place in an unknown group, or fail the pipeline? |
+| Empty file | Emit an empty result or report an error? |
+| Two fields share the same name after transformation | Are there renaming rules or conflict errors? |
 
-Không có đáp án mặc định đúng cho mọi miền. Quyết định phải dựa trên ý nghĩa dữ liệu và kỳ vọng của người dùng. Nếu chưa có câu trả lời, hãy ghi nhận là điểm cần xác minh thay vì tự chọn một hành vi.
+There is no default right answer across all domains. Decisions must rest on data semantics and user expectations. If no answer is available yet, log it as an item to verify instead of silently picking a behavior.
 
-### 6.3. Quy tắc thứ tự thao tác
+### 6.3. Operation Ordering Rules
 
-Thứ tự các bước có thể ảnh hưởng đến kết quả. Ví dụ, lọc trước khi nhóm có thể tạo kết quả khác với nhóm trước rồi lọc trên kết quả tổng hợp. Vì vậy, mô hình cần xác định thao tác nào được phép đứng ở vị trí nào và mỗi thao tác nhận loại dữ liệu gì.
+Step ordering can affect results. For instance, filtering before grouping can produce different results from grouping first and filtering on aggregated outputs. Thus, the model must specify which operations are allowed in which positions and what data shape each operation accepts.
 
-Với pipeline đơn giản, có thể quy định luồng dữ liệu tuyến tính:
+For a simple pipeline, a linear data flow can be defined:
 
 ```text
 Source -> Filter -> GroupBy -> Aggregate -> Output
 ```
 
-Nếu DSL hỗ trợ nhiều nhánh, kết hợp dữ liệu hoặc thao tác song song, mô hình cần biểu diễn đồ thị phụ thuộc thay vì giả định mọi bước chỉ có một bước trước và một bước sau.
+If the DSL supports branching, joining datasets, or parallel operations, the model must represent a dependency graph instead of assuming every step has only one predecessor and one successor.
 
-## 7. Từ mô hình miền đến ví dụ DSL
+## 7. From Domain Model to DSL Example
 
-Khi khái niệm và quy tắc đã đủ rõ, nhóm có thể thử biểu đạt tình huống bằng một cú pháp DSL giả định. Mục đích là kiểm tra xem mô hình có thể được diễn đạt tự nhiên và nhất quán hay không.
+Once concepts and rules are clear enough, the team can try expressing the scenario in hypothetical DSL syntax. The aim is checking whether the model can be written naturally and consistently.
 
-Ví dụ:
+Example:
 
 ```text
 pipeline "customer-revenue" {
@@ -292,36 +292,36 @@ pipeline "customer-revenue" {
 }
 ```
 
-Đây là cú pháp minh họa, không đại diện cho một DSL hoặc công cụ cụ thể. Có thể truy vết từng phần về mô hình miền:
+This is illustrative syntax, not representing any specific DSL or tool. Each part traces back to the domain model:
 
-| Thành phần DSL | Khái niệm miền được biểu đạt | Điều cần kiểm tra |
+| DSL Construct | Represented Domain Concept | Checks Required |
 |---|---|---|
-| `pipeline` | Pipeline | Tên và phạm vi của quy trình |
-| `source` | Nguồn dữ liệu | Định dạng và lược đồ nguồn |
-| `filter` | Phép lọc | Trường, toán tử, giá trị và kiểu dữ liệu |
-| `group_by` | Phép nhóm | Các khóa nhóm tồn tại và hợp lệ |
-| `aggregate` | Phép tổng hợp | Hàm, kiểu đầu vào và tên kết quả |
-| `output` | Đích xuất | Đường dẫn, định dạng và quyền ghi |
+| `pipeline` | Pipeline | Workflow name and scope |
+| `source` | Data source | Format and source schema |
+| `filter` | Filter | Field, operator, value, and data types |
+| `group_by` | Grouping | Grouping keys exist and are valid |
+| `aggregate` | Aggregation | Function, input type, and result name |
+| `output` | Output target | Path, format, and write permissions |
 
-Mỗi cấu trúc cú pháp phải có ngữ nghĩa tương ứng. Chẳng hạn, `filter status == "PAID"` cần được hiểu là giữ lại những bản ghi có giá trị trường `status` bằng chuỗi `PAID` theo quy tắc so sánh đã định nghĩa. Nếu DSL không xác định cách xử lý `null` hoặc khác biệt chữ hoa thường, kết quả có thể không rõ ràng.
+Every syntactic construct must have corresponding semantics. For example, `filter status == "PAID"` must mean keeping records whose `status` field equals the string `PAID` under defined comparison rules. If the DSL leaves `null` handling or case sensitivity unspecified, results remain ambiguous.
 
-### 7.1. Phân biệt mô hình miền và cú pháp DSL
+### 7.1. Distinguishing the Domain Model and DSL Syntax
 
-Mô hình miền trả lời câu hỏi “những khái niệm nào tồn tại và chúng liên hệ ra sao?”. Cú pháp DSL trả lời câu hỏi “người dùng viết những khái niệm đó bằng cách nào?”. Hai phần liên quan nhưng không nên bị đồng nhất.
+The domain model answers "which concepts exist and how do they relate?" DSL syntax answers "how do users write those concepts?" The two are related, yet should not be equated.
 
-Ví dụ, khái niệm phép lọc có thể được viết bằng nhiều cú pháp:
+For example, the filtering concept can be written in multiple syntaxes:
 
 ```text
 filter status == "PAID"
 ```
 
-Hoặc:
+Or:
 
 ```text
 where(status, equals, "PAID")
 ```
 
-Hoặc dạng cấu hình:
+Or configuration style:
 
 ```yaml
 filter:
@@ -330,236 +330,236 @@ filter:
   value: PAID
 ```
 
-Các cách viết có thể khác nhau nhưng cùng biểu đạt một khái niệm nếu ngữ nghĩa được định nghĩa thống nhất. Một mô hình miền tốt giúp thay đổi cú pháp mà không phải thay đổi tùy tiện ý nghĩa của miền.
+Written forms can differ while expressing the exact same concept if semantics are defined consistently. A solid domain model lets syntax change without arbitrarily changing domain meaning.
 
-## 8. Dùng ví dụ để phát hiện điểm thiếu trong mô hình
+## 8. Using Examples to Detect Gaps in the Model
 
-Sau khi xây dựng mô hình ban đầu, hãy đối chiếu lần lượt với từng ví dụ. Với mỗi trường hợp, cần hỏi:
+After drafting an initial model, check it against each example one by one. For every case, ask:
 
-- Mô hình có biểu diễn được toàn bộ đầu vào và kết quả không?
-- Có khái niệm nào đang bị dùng sai hoặc có tên không rõ nghĩa không?
-- Có quy tắc nào được giả định nhưng chưa được xác nhận không?
-- Có hai ví dụ cùng tên thao tác nhưng khác ngữ nghĩa không?
-- Mô hình có phải thêm ngoại lệ riêng cho một trường hợp hay không?
-- Nếu thêm một ví dụ mới, mô hình có cần thay đổi cấu trúc cơ bản không?
+- Can the model express all inputs and outputs?
+- Is any concept misused or ambiguously named?
+- Are any rules assumed without confirmation?
+- Do two examples use the same operation name with different semantics?
+- Does the model require ad-hoc exceptions for a single case?
+- When adding a new example, does the model require fundamental structural changes?
 
-Nếu một ví dụ không thể biểu diễn bằng mô hình, có thể có ba nguyên nhân:
+If an example cannot be expressed by the model, there are three possible causes:
 
-1. Ví dụ nằm ngoài phạm vi DSL đã xác định.
-2. Mô hình còn thiếu một khái niệm hoặc quy tắc quan trọng.
-3. Cách mô tả ví dụ chưa đủ rõ hoặc dữ liệu nguồn có vấn đề.
+1. The example falls outside the defined DSL scope.
+2. The model is missing an important concept or rule.
+3. The example description is unclear or source data has issues.
 
-Không nên thêm ngay một trường hoặc từ khóa mới chỉ để xử lý một ví dụ. Trước tiên cần xác định đó là nhu cầu phổ biến, một biến thể có ý nghĩa, hay một ngoại lệ nên được xử lý bên ngoài DSL.
+Do not immediately add a new field or keyword just to handle one example. First determine whether it is a common need, a meaningful variant, or an exception best handled outside the DSL.
 
-## 9. Chuyển ví dụ thành ca kiểm thử
+## 9. Turning Examples into Test Cases
 
-Ví dụ miền có thể trở thành cơ sở cho kiểm thử ngôn ngữ và công cụ thực thi. Khi một ví dụ có đầu vào và kết quả mong đợi rõ ràng, nhóm có thể kiểm tra liệu parser, bộ kiểm tra ngữ nghĩa và runtime có xử lý đúng hay không.
+Domain examples can become the basis for testing both the language and execution engine. When an example has clear inputs and expected results, the team can test whether the parser, semantic analyzer, and runtime behave properly.
 
-### 9.1. Kiểm thử trường hợp hợp lệ
+### 9.1. Testing Valid Cases
 
-Với ví dụ pipeline báo cáo doanh thu, có thể xác định:
+For the revenue-reporting pipeline example, specify:
 
-- DSL đầu vào phải được phân tích thành cấu trúc pipeline tương ứng.
-- Tên nguồn, trường, khóa nhóm và hàm tổng hợp phải được nhận diện đúng.
-- Kết quả sau khi chạy phải khớp với bảng tổng doanh thu mong đợi.
-- Định dạng và vị trí đầu ra phải tuân theo khai báo.
+- Valid DSL input parses into the corresponding pipeline structure.
+- Source name, fields, grouping keys, and aggregation functions are recognized accurately.
+- Execution results match the expected customer revenue table.
+- Output format and destination follow the declaration.
 
-### 9.2. Kiểm thử trường hợp không hợp lệ
+### 9.2. Testing Invalid Cases
 
-Các ví dụ lỗi giúp kiểm tra khả năng phát hiện và giải thích vấn đề:
+Error examples test detection and explanation capabilities:
 
-| DSL hoặc tình huống lỗi | Kết quả kiểm tra mong đợi |
+| DSL or Error Scenario | Expected Check Outcome |
 |---|---|
-| `filter unknown_field == "PAID"` | Báo trường không tồn tại trong lược đồ nguồn |
-| `aggregate total = sum(status)` | Báo kiểu trường không phù hợp với hàm `sum` |
-| `group_by` không có khóa | Báo thiếu khóa nhóm nếu ngữ nghĩa yêu cầu ít nhất một khóa |
-| Đầu ra không có đường dẫn | Báo thiếu thông tin đầu ra |
-| Nguồn có định dạng không được hỗ trợ | Báo định dạng không hợp lệ hoặc không được hỗ trợ |
+| `filter unknown_field == "PAID"` | Reports field does not exist in source schema |
+| `aggregate total = sum(status)` | Reports field type is incompatible with `sum` |
+| `group_by` with no keys | Reports missing grouping key if semantics require at least one |
+| Output missing path | Reports missing output target info |
+| Source with unsupported format | Reports invalid or unsupported format |
 
-Thông báo lỗi nên chỉ ra vị trí hoặc thành phần liên quan, nêu rõ điều kiện bị vi phạm và gợi ý cách khắc phục khi có thể.
+Error messages should pinpoint the location or element involved, state the violated condition, and suggest a fix when possible.
 
-### 9.3. Tách kiểm thử cú pháp, ngữ nghĩa và kết quả
+### 9.3. Separating Syntax, Semantic, and Result Tests
 
-Một ví dụ có thể được dùng ở nhiều tầng kiểm thử:
+One example can serve multiple testing layers:
 
-| Tầng kiểm thử | Điều cần xác nhận | Ví dụ |
+| Test Layer | What to Verify | Example |
 |---|---|---|
-| Phân tích cú pháp | Cấu trúc được viết có đúng ngữ pháp không? | Thiếu dấu ngoặc đóng phải tạo lỗi cú pháp |
-| Kiểm tra ngữ nghĩa | Các tham chiếu và thao tác có hợp lệ không? | `sum` không nhận trường kiểu chuỗi |
-| Thực thi | Kết quả tính toán có đúng không? | Tổng doanh thu của C-01 bằng 155.50 |
-| Tích hợp | Công cụ làm việc đúng với nguồn và đích thật không? | Đọc CSV và ghi CSV theo cấu hình |
+| Syntax analysis | Is the structure grammatically valid? | Missing closing brace triggers a syntax error |
+| Semantic checking | Are references and operations valid? | `sum` rejects string-typed fields |
+| Execution | Are computed results accurate? | Total revenue for C-01 equals 155.50 |
+| Integration | Does tooling work against real sources and targets? | Reads CSV and writes CSV per config |
 
-Phân biệt các tầng này giúp xác định lỗi xuất phát từ cú pháp, mô hình, quy tắc hay cơ chế thực thi.
+Separating these layers clarifies whether a failure comes from syntax, model, rules, or runtime execution.
 
-## 10. Mô hình hóa biến thể và điểm chung
+## 10. Modeling Variants and Commonalities
 
-Khi có nhiều ví dụ, hãy so sánh chúng để tìm phần giống nhau và khác nhau. Phần giống nhau có thể trở thành cấu trúc chung của DSL; phần khác nhau có thể là tham số, lựa chọn hoặc một khái niệm riêng.
+When you have multiple examples, compare them to find similarities and differences. Similarities can become shared DSL constructs; differences can become parameters, options, or separate concepts.
 
-Ví dụ ba yêu cầu:
+Consider three requests:
 
-1. Tính doanh thu theo khách hàng từ các đơn đã thanh toán.
-2. Tính số đơn hàng theo trạng thái.
-3. Tính giá trị đơn hàng lớn nhất theo từng khu vực.
+1. Calculate revenue by customer from paid orders.
+2. Count orders by status.
+3. Find the maximum order value per region.
 
-Các ví dụ có thể dùng chung một số khái niệm: nguồn dữ liệu, điều kiện lọc, khóa nhóm, hàm tổng hợp và đầu ra. Chúng khác nhau ở điều kiện, trường nhóm và phép tổng hợp.
+These examples share several concepts: data source, filter predicate, grouping key, aggregation function, and output. They vary in predicate, grouping field, and aggregation function.
 
-| Thành phần | Ví dụ 1 | Ví dụ 2 | Ví dụ 3 |
+| Component | Example 1 | Example 2 | Example 3 |
 |---|---|---|---|
-| Nguồn | `orders.csv` | `orders.csv` | `orders.csv` |
-| Lọc | `status == PAID` | Không bắt buộc | Có thể lọc theo thời gian |
-| Nhóm | `customer_id` | `status` | `region` |
-| Tổng hợp | `sum(amount)` | `count(order_id)` | `max(amount)` |
-| Kết quả | Doanh thu theo khách hàng | Số đơn theo trạng thái | Đơn hàng lớn nhất theo khu vực |
+| Source | `orders.csv` | `orders.csv` | `orders.csv` |
+| Filter | `status == PAID` | Optional | Can filter by time |
+| Group | `customer_id` | `status` | `region` |
+| Aggregate | `sum(amount)` | `count(order_id)` | `max(amount)` |
+| Result | Revenue per customer | Order count per status | Max order per region |
 
-Từ đó, DSL có thể cung cấp một cấu trúc pipeline chung với các tham số thay đổi. Tuy nhiên, không nên khái quát hóa quá sớm. Nếu hai thao tác có ngữ nghĩa khác nhau đáng kể, ép chúng vào cùng một cấu trúc có thể khiến ngôn ngữ khó hiểu.
+From this, the DSL can provide a common pipeline structure with varying parameters. However, avoid premature generalization. If two operations have substantially different semantics, forcing them into one construct can make the language confusing.
 
-### 10.1. Phân biệt điểm chung thực sự với sự giống nhau bề ngoài
+### 10.1. Distinguishing Real Commonalities from Surface Similarity
 
-Hai ví dụ có thể dùng cùng từ “nhóm” nhưng mang ý nghĩa khác nhau. Ví dụ, nhóm bản ghi theo khóa dữ liệu không nhất thiết giống nhóm người dùng theo quyền truy cập. Không nên hợp nhất khái niệm chỉ vì chúng có tên giống nhau hoặc cùng được biểu diễn bằng một danh sách.
+Two examples may use the same word "group" with different meanings. For instance, grouping records by data key is not necessarily the same as grouping users by access permissions. Do not merge concepts merely because they share a name or are both represented as lists.
 
-Hãy so sánh:
+Compare:
 
-- Mục tiêu nghiệp vụ của thao tác.
-- Đầu vào và đầu ra.
-- Các quy tắc hợp lệ.
-- Vòng đời và quan hệ với các khái niệm khác.
-- Những thay đổi có thể xảy ra trong tương lai.
+- Business goal of the operation.
+- Inputs and outputs.
+- Validity rules.
+- Lifecycle and relationships with other concepts.
+- Potential future changes.
 
-Nếu các yếu tố này khác nhau, nên giữ hai khái niệm riêng và chỉ dùng chung cơ chế triển khai ở tầng kỹ thuật khi phù hợp.
+If these factors differ, keep two distinct concepts and share implementation machinery only at the technical layer where appropriate.
 
-## 11. Ví dụ về mô hình hóa trạng thái và chuyển đổi
+## 11. Example of Modeling States and Transitions
 
-Không phải miền nào cũng chỉ gồm dữ liệu và phép biến đổi. Một số DSL mô tả quy trình có trạng thái, chẳng hạn phê duyệt yêu cầu, triển khai dịch vụ hoặc xử lý đơn hàng. Khi đó, ví dụ cần làm rõ trạng thái, sự kiện, điều kiện chuyển và hành động đi kèm.
+Not every domain consists solely of data and transformations. Some DSLs describe stateful workflows—such as approval requests, service deployments, or order processing. In those cases, examples must clarify states, events, transition conditions, and accompanying actions.
 
-Ví dụ một yêu cầu triển khai có các trạng thái:
+Example deployment request states:
 
 ```text
 Draft -> Validated -> Approved -> Deployed
                     \-> Rejected
 ```
 
-Mô hình có thể gồm:
+The model can include:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| State | Trạng thái hiện tại | `Draft`, `Approved`, `Deployed` |
-| Event | Sự kiện kích hoạt xử lý | `Submit`, `Approve`, `Reject`, `Deploy` |
-| Guard | Điều kiện để chuyển trạng thái | Chỉ được duyệt khi kiểm tra cấu hình thành công |
-| Action | Hành động khi chuyển trạng thái | Tạo bản ghi triển khai hoặc gửi thông báo |
-| Transition | Quy tắc chuyển trạng thái | `Approved` chuyển sang `Deployed` khi triển khai thành công |
+| State | Current condition | `Draft`, `Approved`, `Deployed` |
+| Event | Triggering event | `Submit`, `Approve`, `Reject`, `Deploy` |
+| Guard | Condition allowing state transition | Approved only after config check passes |
+| Action | Action during state transition | Create deployment record or send notification |
+| Transition | State transition rule | `Approved` moves to `Deployed` upon successful deploy |
 
-Một ví dụ cần thể hiện cả chuyển đổi hợp lệ và không hợp lệ. Chẳng hạn, yêu cầu đang ở trạng thái `Draft` không thể được triển khai trực tiếp nếu quy trình bắt buộc phải qua bước kiểm tra và phê duyệt.
+Examples must cover both valid and invalid transitions. For instance, a request in `Draft` cannot deploy directly if the workflow mandates validation and approval steps first.
 
-Từ các ví dụ, nhóm có thể rút ra bất biến: một yêu cầu chỉ được triển khai khi đã được phê duyệt; trạng thái cuối không được quay lại trạng thái nháp nếu miền không cho phép. Những quy tắc này có thể được DSL kiểm tra hoặc runtime thực thi.
+From examples, the team can extract invariants: a request can deploy only after approval; terminal states cannot revert to draft if the domain forbids it. These rules can be checked statically by the DSL or enforced at runtime.
 
-## 12. Quy trình thực hành mô hình hóa ví dụ
+## 12. Practical Workflow for Modeling Examples
 
-Có thể áp dụng quy trình sau trong một buổi khám phá miền hoặc khi xây dựng nguyên mẫu DSL:
+Use the following workflow during a domain discovery session or when prototyping a DSL:
 
-1. **Xác định mục tiêu khảo sát.** Nêu rõ nhóm muốn hiểu công việc, dữ liệu, quy tắc hay ngoại lệ nào.
-2. **Thu thập tình huống.** Lấy ví dụ từ người dùng, tài liệu, cấu hình và quy trình hiện có.
-3. **Ghi lại đầu vào, thao tác và kết quả.** Không bỏ qua các điều kiện, giả định và lỗi đã gặp.
-4. **Đánh dấu thuật ngữ miền.** Ghi lại danh từ, động từ, trạng thái và quy tắc được người dùng nhắc đến.
-5. **Phân loại khái niệm.** Xác định thực thể, giá trị, hành động, quan hệ và trạng thái khi có căn cứ.
-6. **Tìm quy tắc chung.** So sánh nhiều ví dụ để nhận ra điểm chung và biến thể.
-7. **Lập mô hình khái niệm.** Biểu diễn khái niệm, thuộc tính, quan hệ và ràng buộc.
-8. **Thử diễn đạt bằng DSL.** Viết một vài biểu thức giả định để xem mô hình có thể được sử dụng rõ ràng không.
-9. **Đối chiếu với ví dụ.** Kiểm tra cả trường hợp thông thường, biến thể, biên và không hợp lệ.
-10. **Cập nhật mô hình và ghi quyết định.** Lưu phần đã xác nhận, giả định còn mở và lý do của các thay đổi.
+1. **Define investigation goals.** State whether the team aims to understand workflows, data, rules, or exceptions.
+2. **Collect scenarios.** Gather examples from users, documents, configurations, and existing processes.
+3. **Record inputs, operations, and outcomes.** Do not skip conditions, assumptions, and encountered errors.
+4. **Highlight domain terms.** Capture nouns, verbs, states, and rules mentioned by users.
+5. **Categorize concepts.** Identify entities, values, actions, relationships, and states where justified.
+6. **Find shared rules.** Compare multiple examples to spot commonalities and variants.
+7. **Draft the conceptual model.** Represent concepts, attributes, relationships, and constraints.
+8. **Test expressing with the DSL.** Write a few hypothetical expressions to check if the model reads clearly.
+9. **Validate against examples.** Check happy paths, variants, edge cases, and invalid cases.
+10. **Update the model and record decisions.** Save confirmed items, open assumptions, and rationale for changes.
 
-Quy trình này có tính lặp. Khi mô hình được thử với ví dụ mới, nhóm có thể phát hiện thiếu khái niệm, quy tắc không rõ hoặc phạm vi quá rộng. Khi đó cần quay lại bước phân tích thay vì cố ép ví dụ vào mô hình hiện tại.
+This workflow is iterative. When testing the model against new examples, the team may discover missing concepts, unclear rules, or overly broad scope. Return to analysis rather than forcing the example into the current model.
 
-## 13. Những sai lầm thường gặp khi mô hình hóa ví dụ
+## 13. Common Mistakes When Modeling Examples
 
-### 13.1. Chỉ dùng một ví dụ
+### 13.1. Relying on Only One Example
 
-Một ví dụ không thể hiện hết biến thể và ngoại lệ. Mô hình suy ra từ một trường hợp dễ bị gắn chặt với dữ liệu hoặc quy trình cụ thể. Hãy thu thập các ví dụ khác nhau trước khi khái quát hóa.
+One example cannot reveal all variants and exceptions. A model inferred from a single case becomes tightly bound to that specific data or workflow. Collect diverse examples before generalizing.
 
-### 13.2. Nhầm dữ liệu mẫu với quy tắc miền
+### 13.2. Mistaking Sample Data for Domain Rules
 
-Một tệp mẫu có thể chứa năm trường, nhưng điều đó không chứng minh miền luôn chỉ có năm trường. Một trạng thái xuất hiện trong dữ liệu không có nghĩa đó là trạng thái duy nhất. Hãy phân biệt điều quan sát được với quy tắc được xác nhận.
+A sample file may contain five fields, yet that does not prove the domain always has only five fields. One status appearing in data does not mean it is the only status. Distinguish what is observed from rules that are confirmed.
 
-### 13.3. Biến mọi danh từ thành lớp
+### 13.3. Turning Every Noun into a Class
 
-Không phải mọi từ xuất hiện trong mô tả đều cần trở thành thực thể hoặc kiểu riêng. Chỉ tạo khái niệm khi nó có ý nghĩa rõ trong miền, có thuộc tính hoặc quy tắc riêng, hoặc cần được tham chiếu độc lập.
+Not every word appearing in a description needs to become an entity or separate type. Create a concept only when it carries clear domain meaning, owns specific attributes or rules, or must be referenced independently.
 
-### 13.4. Bỏ qua kết quả mong đợi
+### 13.4. Ignoring Expected Outcomes
 
-Nếu ví dụ không có đầu ra hoặc trạng thái mong đợi, nhóm khó xác định ngữ nghĩa của thao tác và khó kiểm thử. Hãy ghi rõ kết quả trước khi dùng ví dụ để đánh giá mô hình.
+If an example lacks expected outputs or states, the team struggles to define operation semantics and write tests. Write down expected outcomes before using an example to evaluate the model.
 
-### 13.5. Đưa cú pháp vào quá sớm
+### 13.5. Introducing Syntax Too Early
 
-Viết từ khóa và dấu ngoặc trước khi thống nhất khái niệm có thể khiến nhóm điều chỉnh mô hình để phù hợp với cú pháp đã chọn. Hãy xác định ý nghĩa và quy tắc trước, rồi thử nhiều cách biểu đạt.
+Writing keywords and braces before agreeing on concepts can lead the team to warp the model to fit chosen syntax. Establish meaning and rules first, then experiment with ways to express them.
 
-### 13.6. Bỏ qua trường hợp lỗi và ranh giới
+### 13.6. Skipping Error and Boundary Cases
 
-Chỉ mô hình hóa đường đi thành công khiến DSL có thể chấp nhận cấu hình sai hoặc tạo kết quả khó dự đoán. Hãy bổ sung ví dụ không hợp lệ, dữ liệu rỗng, thiếu trường và điều kiện xung đột.
+Modeling only happy paths leaves the DSL accepting broken configurations or producing unpredictable results. Add invalid examples, empty inputs, missing fields, and conflicting conditions.
 
-### 13.7. Khái quát hóa quá mức
+### 13.7. Over-Generalization
 
-Không phải mọi khác biệt đều nên được xử lý bằng một tham số chung. Một mô hình quá tổng quát có thể làm cú pháp phức tạp và che khuất ý nghĩa miền. Chỉ hợp nhất khi các ví dụ thực sự chia sẻ ngữ nghĩa.
+Not every difference belongs behind a generic parameter. An overly generalized model complicates syntax and obscures domain meaning. Unify only when examples genuinely share semantics.
 
-### 13.8. Không ghi lại giả định
+### 13.8. Failing to Record Assumptions
 
-Những quyết định như “giá trị rỗng được bỏ qua” hoặc “so sánh không phân biệt chữ hoa thường” có thể ảnh hưởng lớn đến kết quả. Nếu chưa được người dùng xác nhận, phải ghi là giả định và xác định cách kiểm chứng.
+Decisions such as "null values are ignored" or "comparisons are case-insensitive" heavily impact outcomes. Until confirmed by users, log them as assumptions and specify how to verify them.
 
-## 14. Mẫu ghi chép để thực hành
+## 14. Practice Templates
 
-### 14.1. Mẫu mô tả một ví dụ
+### 14.1. Example Description Template
 
 ```text
-Mã ví dụ:
-Tên tình huống:
-Nguồn ví dụ: (người dùng / tài liệu / dữ liệu / giả định)
+Example ID:
+Scenario Title:
+Example Source: (user / documentation / data / hypothetical)
 
-Người dùng:
-Mục tiêu:
-Bối cảnh:
+User:
+Goal:
+Context:
 
-Đầu vào:
+Inputs:
   - ...
 
-Các bước:
+Steps:
   1. ...
   2. ...
 
-Quy tắc và ràng buộc:
+Rules and Constraints:
   - ...
 
-Kết quả mong đợi:
+Expected Outcomes:
   - ...
 
-Trường hợp lỗi hoặc biên:
+Error or Edge Cases:
   - ...
 
-Giả định cần xác minh:
+Assumptions to Verify:
   - ...
 ```
 
-### 14.2. Mẫu rút trích mô hình miền
+### 14.2. Domain Model Extraction Template
 
-| Nhóm | Khái niệm | Định nghĩa | Thuộc tính / quan hệ | Quy tắc | Ví dụ tham chiếu |
+| Category | Concept | Definition | Attributes / Relationships | Rules | Reference Examples |
 |---|---|---|---|---|---|
-| Thực thể | [Tên] | [Ý nghĩa] | [Thông tin] | [Ràng buộc] | [Mã ví dụ] |
-| Giá trị | [Tên] | [Ý nghĩa] | [Kiểu] | [Ràng buộc] | [Mã ví dụ] |
-| Hành động | [Tên] | [Ý nghĩa] | [Đầu vào / đầu ra] | [Điều kiện] | [Mã ví dụ] |
-| Trạng thái | [Tên] | [Ý nghĩa] | [Chuyển đổi] | [Điều kiện] | [Mã ví dụ] |
+| Entity | [Name] | [Meaning] | [Details] | [Constraints] | [Example IDs] |
+| Value | [Name] | [Meaning] | [Type] | [Constraints] | [Example IDs] |
+| Action | [Name] | [Meaning] | [Inputs / Outputs] | [Conditions] | [Example IDs] |
+| State | [Name] | [Meaning] | [Transitions] | [Conditions] | [Example IDs] |
 
-### 14.3. Mẫu đối chiếu ví dụ với DSL
+### 14.3. Example-to-DSL Alignment Template
 
-| Ý định trong ví dụ | Khái niệm miền | Cấu trúc DSL dự kiến | Quy tắc ngữ nghĩa | Kết quả kiểm thử |
+| Intent in Example | Domain Concept | Proposed DSL Construct | Semantic Rules | Test Result |
 |---|---|---|---|---|
-| [Mô tả] | [Khái niệm] | [Biểu thức] | [Quy tắc] | [Đạt / lỗi / chưa xác minh] |
+| [Description] | [Concept] | [Expression] | [Rules] | [Pass / Fail / Unverified] |
 
-Mẫu này tạo liên kết giữa nhu cầu người dùng, mô hình, cú pháp và hành vi. Khi có thay đổi, nhóm có thể truy vết xem thay đổi đó ảnh hưởng đến ví dụ hoặc quy tắc nào.
+This template creates links across user needs, the model, syntax, and behavior. When changes occur, the team can trace which examples or rules are impacted.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Phân biệt một ví dụ miền với mô hình miền. Vì sao cần cả hai trong quá trình thiết kế DSL?
-2. Nêu ít nhất bốn loại ví dụ nên thu thập để mô hình hóa một miền và giải thích mục đích của từng loại.
-3. Với ví dụ pipeline báo cáo doanh thu, hãy xác định nguồn dữ liệu, trường, phép lọc, khóa nhóm, phép tổng hợp và đầu ra.
-4. Phân biệt thực thể, giá trị, hành động và quy tắc bằng ví dụ thuộc một miền bạn biết.
-5. Vì sao cần xác định hành vi đối với `null`, trường thiếu và kiểu dữ liệu không tương thích?
-6. Mô hình miền và cú pháp DSL khác nhau như thế nào? Một khái niệm miền có thể được biểu đạt bằng nhiều cú pháp ra sao?
-7. Hãy tạo hai ví dụ có cùng mục tiêu nhưng khác dữ liệu hoặc điều kiện, sau đó chỉ ra phần chung và phần biến thể trong mô hình.
-8. Chọn một ví dụ không hợp lệ và mô tả cách DSL cần phát hiện, giải thích lỗi đó.
+1. Distinguish a domain example from a domain model. Why are both needed during DSL design?
+2. Name at least four types of examples to collect when modeling a domain and explain each type's purpose.
+3. For the revenue-reporting pipeline example, identify the data source, fields, filter, grouping key, aggregation, and output.
+4. Distinguish entities, values, actions, and rules using examples from a domain you know.
+5. Why must behavior be defined for `null`, missing fields, and incompatible data types?
+6. How do a domain model and DSL syntax differ? How can one domain concept be expressed in multiple syntaxes?
+7. Create two examples with the same goal but different data or conditions, then highlight shared parts and variants in the model.
+8. Pick an invalid example and describe how the DSL should detect and explain that error.

@@ -1,146 +1,146 @@
-# Tệp văn bản, tệp nhị phân và định dạng trao đổi dữ liệu
+# Text Files, Binary Files, and Data Interchange Formats
 
-Khi một chương trình lưu cấu hình, xuất báo cáo hoặc gửi dữ liệu cho dịch vụ khác, nội dung cần tồn tại **ngoài vòng đời của những biến trong RAM**. Ứng dụng có thể ghi tệp rồi kết thúc; lần chạy sau đọc lại để khôi phục thông tin. Nhưng một tệp trên đĩa chỉ chứa **chuỗi byte**: máy tính cần quy ước mới biết byte nào là chữ, số, hình ảnh, bản ghi hay một cấu trúc lồng nhau.
+When a program saves configuration, exports a report, or sends data to another service, the content must exist **beyond the lifetime of variables in RAM**. An application can write a file and exit; a subsequent run reads it back to restore information. Yet a file on disk holds only a **sequence of bytes**: computers need conventions to know which bytes represent text, numbers, images, records, or nested structures.
 
-Trong chương **Dữ liệu bền vững** của nền tảng khoa học máy tính, bài này đi từ **bit → byte → tệp → encoding → cấu trúc → hợp đồng trao đổi**. Ta sẽ phân biệt **tệp văn bản**, **tệp nhị phân**, các định dạng như **JSON, CSV, XML**, và những định dạng nhị phân chuyên dụng; đồng thời nối kiến thức biểu diễn thông tin, cấu trúc dữ liệu, thuật toán, hệ điều hành, mạng và cơ sở dữ liệu.
+In the **Persistent Data** chapter of computer science fundamentals, this lesson moves from **bits → bytes → files → encodings → structures → interchange contracts**. We will distinguish **text files**, **binary files**, formats such as **JSON, CSV, XML**, and specialized binary formats, connecting information representation, data structures, algorithms, operating systems, networks, and databases.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao **“tệp văn bản” không phải là đối lập tuyệt đối với “dữ liệu nhị phân”** và vì sao đuôi tên tệp không quyết định nội dung.
-- Chọn đúng **mã hóa ký tự**, cách xử lý xuống dòng, số, ngày giờ và giá trị thiếu.
-- Đọc/ghi byte hoặc văn bản an toàn bằng Python, tránh lỗi Unicode, file chưa đóng và đọc tệp quá lớn vào RAM.
-- Thiết kế định dạng bản ghi có **schema, phiên bản và quy tắc tương thích**.
-- Phân biệt yêu cầu **dễ đọc, dễ trao đổi, nhỏ gọn, truy cập ngẫu nhiên, truyền theo luồng và khả năng khôi phục khi lỗi**.
-- Hiểu giới hạn của `flush`, `fsync`, việc thay tệp bằng thao tác nguyên tử, checksum và backup.
-- Nhận biết nguy cơ từ dữ liệu không tin cậy, deserialization, CSV formula injection và xử lý đường dẫn.
+- Explain why **"text file" is not an absolute opposite of "binary data"** and why a filename extension does not determine content.
+- Choose appropriate **character encodings**, handling of line endings, numbers, dates/times, and missing values.
+- Read/write bytes or text safely in Python, avoiding Unicode errors, unclosed files, and loading oversized files into RAM.
+- Design record formats with **schemas, versions, and compatibility rules**.
+- Distinguish requirements for **human readability, interchangeability, compactness, random access, streaming, and error recoverability**.
+- Understand the limits of `flush`, `fsync`, atomic file replacement, checksums, and backups.
+- Recognize risks from untrusted data, deserialization, CSV formula injection, and path handling.
 
-**Phạm vi:** Các ví dụ được viết chủ yếu bằng Python và hướng tới Windows, Linux, macOS thông thường. Cách filesystem, cache, durability và quyền truy cập hoạt động cụ thể thay đổi theo OS, ổ lưu trữ, filesystem, runtime, mạng và cấu hình. Mọi quy trình được mô tả ở đây cần được đối chiếu hợp đồng của môi trường triển khai khi dùng cho dữ liệu quan trọng.
+**Scope:** Examples are written mainly in Python and target typical Windows, Linux, and macOS environments. Exact behavior of filesystems, caches, durability, and permissions varies by OS, storage drive, filesystem, runtime, network, and configuration. Any procedure described here must be checked against your deployment environment's contract when handling critical data.
 
-## 1. Dữ liệu bền vững khác trạng thái tạm thời trong RAM như thế nào?
+## 1. How Persistent Data Differs from Transient State in RAM
 
-Trong quá trình chạy, chương trình có thể tạo danh sách, dictionary và đối tượng trong RAM:
+During execution, a program can create lists, dictionaries, and objects in RAM:
 
 ```python
 visits = {"home": 42, "products": 17}
 visits["home"] += 1
 ```
 
-Nếu process kết thúc mà không lưu, một lần khởi động mới không tự biết nội dung dictionary trước đó. Muốn giữ hoặc chia sẻ trạng thái, cần một **cơ chế lưu trữ bền vững**, chẳng hạn:
+If the process exits without saving, a fresh startup has no automatic knowledge of the previous dictionary's contents. To preserve or share state, you need a **persistent storage mechanism**, such as:
 
-- Tệp nằm trên filesystem và thiết bị lưu trữ.
-- Database quản lý bản ghi, chỉ mục và giao dịch.
-- Object storage có API và chính sách durability riêng.
-- Log hoặc message store được cấu hình để lưu dữ liệu.
+- Files on a filesystem and storage device.
+- A database managing records, indexes, and transactions.
+- Object storage with its own APIs and durability policies.
+- A log or message store configured to persist data.
 
-**Persistent (bền vững)** không có nghĩa “không bao giờ mất”. Dữ liệu có thể mất do hỏng ổ, lỗi phần mềm, ghi sai, mất khóa mã hóa hoặc thao tác người dùng. Durability là một **bảo đảm theo điều kiện**, không phải thuộc tính thần kỳ của việc có đuôi `.txt`.
+**Persistent** does not mean "never lost." Data can be lost through drive failure, software bugs, bad writes, lost encryption keys, or user actions. Durability is a **conditional guarantee**, not a magical property of having a `.txt` extension.
 
-### Ba vấn đề phải giải riêng
+### Three Separate Problems to Solve
 
-| Vấn đề | Câu hỏi | Ví dụ |
+| Problem | Question | Example |
 | --- | --- | --- |
-| **Biểu diễn** | Byte nào có nghĩa gì? | JSON UTF-8, số nguyên 32 bit little-endian |
-| **Lưu/đọc** | Byte được đặt ở đâu và truy cập bằng cách nào? | File path, stream, filesystem API |
-| **Bền vững/nhất quán** | Sau crash, ghi đồng thời hoặc mất điện, còn gì? | `fsync`, transaction, atomic replace, backup |
+| **Representation** | Which bytes mean what? | UTF-8 JSON, 32-bit little-endian integer |
+| **Storage/retrieval** | Where are bytes placed and how are they accessed? | File path, stream, filesystem API |
+| **Durability/consistency** | After crashes, concurrent writes, or power loss, what remains? | `fsync`, transactions, atomic replace, backups |
 
-Chương trình có thể **serialize rất đúng** nhưng mất dữ liệu vì chỉ ghi vào buffer; hoặc **ghi rất bền** một tệp sai định dạng. Phải kiểm tra cả ba.
+A program can **serialize impeccably** yet lose data because it only wrote to a buffer; or **durably write** a malformed file. All three must be verified.
 
-### File, database và giao thức mạng
+### Files, Databases, and Network Protocols
 
-Tệp thường biểu diễn một luồng byte có tên và metadata trong hệ thống tệp. Database thêm mô hình truy vấn, chỉ mục, giao dịch và concurrency. HTTP truyền byte theo một giao thức có request/response, nhưng nội dung có thể được lưu vào tệp hoặc database.
+Files typically represent a named byte stream with metadata inside a filesystem. Databases add query models, indexes, transactions, and concurrency control. HTTP transmits bytes under a request/response protocol, while contents may be persisted to files or databases.
 
-Một file JSON có thể được gửi trong HTTP body, được đặt trên object storage, hoặc được một process đọc từ đĩa. **Định dạng dữ liệu không tự quyết định phương tiện vận chuyển hay tính bền vững.**
+A JSON file can be sent in an HTTP body, placed in object storage, or read from disk by a process. **A data format alone does not dictate transport medium or durability.**
 
-## 2. Nền tảng chung của mọi tệp: bit và byte
+## 2. Common Foundation of Every File: Bits and Bytes
 
-Đối với phần lớn các API tệp quen thuộc, nội dung được xem như một chuỗi **byte**. Một byte có 8 bit, biểu diễn 256 giá trị từ 0 đến 255.
+For most familiar file APIs, content is viewed as a sequence of **bytes**. One byte has 8 bits, representing 256 values from 0 to 255.
 
 ```text
-Byte thập phân:  65
-Byte nhị phân:   01000001
-Byte hex:        0x41
+Decimal byte:    65
+Binary byte:     01000001
+Hex byte:        0x41
 
-Byte khác:
+Other bytes:
 0x00 0xFF 0x0A 0x20 ...
 ```
 
-Chuỗi byte `41 42 43` trong hệ hexadecimal có thể được diễn giải thành chữ `ABC` theo ASCII/UTF-8, nhưng cũng có thể là một phần của header hay pixel trong định dạng khác. **Ý nghĩa đến từ quy ước, không đến từ byte tự nó.**
+The byte sequence `41 42 43` in hexadecimal can be interpreted as the characters `ABC` in ASCII/UTF-8, yet it could equally be part of a header or pixel values in another format. **Meaning comes from convention, not from the bytes themselves.**
 
-### Cùng byte, nhiều cách diễn giải
+### Same Bytes, Multiple Interpretations
 
-Giả sử có hai byte:
+Suppose we have two bytes:
 
 ```text
 01 00    (hex)
 ```
 
-Cách hiểu:
+Possible meanings:
 
-- Hai số nguyên 8 bit lần lượt `1` và `0`.
-- Một số nguyên 16 bit **little-endian** bằng `1`.
-- Một số nguyên 16 bit **big-endian** bằng `256`.
-- Hai byte thuộc một cấu trúc có header/flag.
+- Two 8-bit integers: `1` and `0`.
+- One 16-bit **little-endian** integer equal to `1`.
+- One 16-bit **big-endian** integer equal to `256`.
+- Two bytes belonging to a header/flag structure.
 
-Nếu không biết **schema, kích thước trường, endianness và loại giá trị**, ta không thể suy ra một cách giải mã duy nhất.
+Without knowing the **schema, field sizes, endianness, and value types**, we cannot deduce a single unique decoding.
 
-### Hexdump để quan sát dữ liệu
+### Hexdumps for Inspecting Data
 
-Trong Python:
+In Python:
 
 ```python
 raw = b"ABC\n"
 print(raw.hex())          # 4142430a
 print(list(raw))          # [65, 66, 67, 10]
-print(len(raw))           # 4 byte
+print(len(raw))           # 4 bytes
 ```
 
-Khi phân tích tệp lạ, xem một số byte đầu theo hexadecimal thường hữu ích hơn việc cố mở bằng trình soạn thảo và đoán encoding. Tuy nhiên, **file signature không tự chứng minh file an toàn** hoặc nội dung hoàn toàn hợp lệ.
+When analyzing an unfamiliar file, inspecting the leading bytes in hexadecimal is often more useful than forcing it open in an editor and guessing the encoding. Still, **a file signature does not prove a file is safe** or completely valid.
 
-## 3. Tệp văn bản và tệp nhị phân: phân biệt thế nào?
+## 3. Text Files vs. Binary Files: How to Distinguish Them?
 
-Mọi tệp thông thường trên máy tính đều chứa byte. **Tệp văn bản (text file)** là tệp mà nội dung được tổ chức để diễn giải thành **ký tự** theo một encoding và quy tắc định dạng nào đó. **Tệp nhị phân (binary file)** thường được hiểu là tệp chứa cấu trúc byte không dành để hiển thị trực tiếp như văn bản thông thường, hoặc phải giải mã theo một cấu trúc nhị phân đặc thù.
+Every ordinary file on a computer holds bytes. A **text file** is one whose contents are organized to be interpreted as **characters** under some encoding and formatting rules. A **binary file** is generally understood as a file holding byte structures not meant for direct display as plain text, or requiring decoding under a specialized binary layout.
 
-Ví dụ:
+Examples:
 
-| Tệp | Nội dung logic | Cách diễn giải chính |
+| File | Logical content | Primary interpretation |
 | --- | --- | --- |
-| `notes.txt` | Dòng chữ | UTF-8/encoding được quy định |
-| `settings.json` | Đối tượng, mảng, số, chuỗi | JSON text + encoding |
-| `prices.csv` | Hàng và cột | CSV dialect + encoding + schema ứng dụng |
-| `image.png` | Header, chunk, dữ liệu nén | PNG binary format |
-| `archive.zip` | File entries, metadata, dữ liệu nén | ZIP binary format |
-| `record.bin` | Trường độ dài/giá trị theo giao thức nội bộ | Binary schema được định nghĩa |
+| `notes.txt` | Lines of text | Specified UTF-8/encoding |
+| `settings.json` | Objects, arrays, numbers, strings | JSON text + encoding |
+| `prices.csv` | Rows and columns | CSV dialect + encoding + application schema |
+| `image.png` | Headers, chunks, compressed data | PNG binary format |
+| `archive.zip` | File entries, metadata, compressed data | ZIP binary format |
+| `record.bin` | Length/value fields per internal protocol | Defined binary schema |
 
-### Dữ liệu văn bản cũng là bytes
+### Text Data Is Also Bytes
 
-Chữ `A` được mã hóa UTF-8 thành một byte `41`; chữ `ộ` thường cần **nhiều byte UTF-8**. Trình soạn thảo hiển thị ký tự chỉ vì nó giải mã các byte và áp dụng font/Unicode.
+The letter `A` encodes in UTF-8 as a single byte `41`; the letter `ộ` typically needs **multiple UTF-8 bytes**. An editor displays characters only because it decodes those bytes and applies fonts/Unicode rules.
 
-### Tệp nhị phân vẫn có thể chứa đoạn chữ
+### Binary Files Can Still Contain Text Segments
 
-Một file PNG có thể chứa metadata dạng text. Một executable có thể chứa chuỗi thông báo lỗi. Việc tìm thấy chữ `hello` trong hexdump **không khiến toàn bộ file trở thành file text**.
+A PNG file can contain text metadata. An executable can contain error message strings. Finding the word `hello` in a hexdump **does not turn the entire file into a text file**.
 
-### Đuôi file không phải tiêu chuẩn xác thực định dạng
+### File Extensions Are Not Format Validation
 
-Đổi tên `photo.png` thành `photo.txt` không chuyển đổi nội dung ảnh sang text. Đuôi tệp chỉ là gợi ý cho người dùng và phần mềm. Để nhận diện, cần dùng **giao thức, magic bytes, schema hoặc parser phù hợp**, không tin duy nhất extension do người gửi cung cấp.
+Renaming `photo.png` to `photo.txt` does not convert image contents into text. Extensions are merely hints for users and software. To identify formats, use **protocols, magic bytes, schemas, or appropriate parsers**, never trusting a sender-supplied extension alone.
 
-### Text mode và binary mode của API khác loại file trên đĩa
+### API Text Mode and Binary Mode Differ from Disk File Types
 
-Trong Python, mở `"r"`/`"w"` trả stream **text**, có decoding/encoding và có thể xử lý newline; mở `"rb"`/`"wb"` trả stream **bytes**. Đây là cách API xử lý nội dung, không phải tệp trên đĩa có hai loại vật chất khác nhau.
+In Python, opening `"r"`/`"w"` returns a **text** stream with decoding/encoding and optional newline translation; opening `"rb"`/`"wb"` returns a **bytes** stream. This reflects how the API processes contents, not two physically different file kinds on disk.
 
-## 4. Mã hóa ký tự: Unicode, UTF-8, UTF-16 và ASCII
+## 4. Character Encoding: Unicode, UTF-8, UTF-16, and ASCII
 
-**Unicode** định nghĩa các code point và nhiều quy tắc xử lý văn bản. **Encoding** quy định cách biểu diễn ký tự/code point bằng byte. Hai khái niệm khác nhau:
+**Unicode** defines code points and many text-processing rules. An **encoding** defines how characters/code points are represented as bytes. The two concepts differ:
 
-- Ký tự/chuỗi logic: `"Cà phê"`.
-- Chuỗi byte UTF-8: kết quả encode chuỗi đó.
-- Font/glyph: hình vẽ mà người dùng nhìn thấy; không phải dữ liệu byte hay code point.
+- Logical characters/string: `"Cà phê"`.
+- UTF-8 byte sequence: the result of encoding that string.
+- Font/glyph: the visual shapes users see; not byte data or code points.
 
-### UTF-8 có độ dài biến đổi
+### UTF-8 Has Variable Length
 
-UTF-8 dùng từ **1 đến 4 byte cho một Unicode scalar value**:
+UTF-8 uses **1 to 4 bytes per Unicode scalar value**:
 
-- ASCII cơ bản: 1 byte, ví dụ `A`.
-- Nhiều ký tự có dấu: 2–3 byte.
-- Nhiều emoji: 4 byte cho code point ngoài BMP; một emoji hiển thị có thể gồm nhiều code point.
+- Basic ASCII: 1 byte, e.g. `A`.
+- Many accented characters: 2–3 bytes.
+- Many emojis: 4 bytes for code points outside the BMP; a rendered emoji may consist of multiple code points.
 
 ```python
 samples = ["A", "é", "ộ", "😀"]
@@ -149,21 +149,21 @@ for value in samples:
     print(repr(value), len(value), len(raw), raw.hex())
 ```
 
-`len(str)` trong Python đếm **code point** theo mô hình Python thông thường, không đếm byte và không nhất thiết đếm *grapheme cluster* người dùng thấy như một “ký tự”.
+`len(str)` in Python counts **code points** under Python's standard string model, not bytes and not necessarily the *grapheme clusters* a user perceives as a single "character."
 
-### ASCII và UTF-8
+### ASCII and UTF-8
 
-Các ký tự ASCII cơ bản được UTF-8 mã hóa thành **cùng byte**. Vì vậy tệp chỉ chứa ASCII thường đọc được bằng UTF-8. Nhưng một tệp dùng encoding cũ như Windows-1252 hoặc một bảng mã cục bộ **không nhất thiết** đọc thành công hay đúng nội dung bằng UTF-8.
+Basic ASCII characters encode to the **same bytes** in UTF-8. Therefore ASCII-only files generally decode cleanly as UTF-8. However, a file encoded in a legacy encoding like Windows-1252 or a local codepage will **not necessarily** decode successfully or produce accurate text under UTF-8.
 
-### UTF-16 và byte order
+### UTF-16 and Byte Order
 
-UTF-16 dùng các code unit 16 bit, và một số code point cần **surrogate pair**. Khi lưu bằng byte, phải biết byte order (little/big endian) hoặc cơ chế BOM/quy ước được sử dụng.
+UTF-16 uses 16-bit code units, and some code points require a **surrogate pair**. When serialized to bytes, you must know the byte order (little/big endian) or the BOM/convention in use.
 
-Nếu một API có tham số `encoding="utf-16"`, runtime có thể xử lý BOM theo quy tắc riêng. Không nên dùng `utf-16-le` và `utf-16` như hai tên chắc chắn có cùng cách lưu metadata BOM ở mọi thư viện.
+If an API accepts `encoding="utf-16"`, the runtime may handle BOMs by its own rules. Do not assume `utf-16-le` and `utf-16` store BOM metadata identically across all libraries.
 
-### BOM: byte order mark
+### BOM: Byte Order Mark
 
-Một số tệp text có **Byte Order Mark (BOM)** ở đầu. Với UTF-8, BOM thường là chuỗi byte `EF BB BF`; UTF-8 **không cần BOM để xác định byte order** nhưng một số hệ thống vẫn tạo nó.
+Some text files begin with a **Byte Order Mark (BOM)**. For UTF-8, the BOM is commonly the byte sequence `EF BB BF`; UTF-8 **does not need a BOM to determine byte order**, yet some tools still emit it.
 
 ```python
 raw = b"\xef\xbb\xbfname,age\n"
@@ -171,17 +171,17 @@ print(raw.decode("utf-8").startswith("\ufeff"))  # True
 print(raw.decode("utf-8-sig"))                    # 'name,age\\n'
 ```
 
-`utf-8-sig` trong Python xử lý BOM ở đầu khi decode. Chọn cách này khi **hợp đồng nguồn** cho phép BOM, thay vì tự xóa ba byte đầu mọi tệp bất kể nội dung.
+`utf-8-sig` in Python strips a leading BOM during decoding. Choose this when the **source contract** allows BOMs rather than blindly stripping the first three bytes of every file regardless of content.
 
-## 5. Encoding/decoding và các loại lỗi thường gặp
+## 5. Encoding/Decoding and Common Errors
 
-Hai phép toán lõi:
+Two core operations:
 
 \[
-\mathrm{encode}:\ \text{chuỗi ký tự}\longrightarrow\text{chuỗi byte},
+\mathrm{encode}:\ \text{character string}\longrightarrow\text{byte sequence},
 \]
 \[
-\mathrm{decode}:\ \text{chuỗi byte}\longrightarrow\text{chuỗi ký tự}.
+\mathrm{decode}:\ \text{byte sequence}\longrightarrow\text{character string}.
 \]
 
 ```python
@@ -191,132 +191,132 @@ restored = raw.decode("utf-8")
 assert restored == message
 ```
 
-Điều kiện quan trọng là **cùng quy tắc mã hóa/giải mã** và byte đầu vào hợp lệ. Đảo chiều một cách tùy ý có thể thất bại hoặc tạo ký tự sai.
+Crucial requirements are **matching encode/decode rules** and valid input bytes. Mixing rules arbitrarily can fail or yield wrong characters.
 
-### Ví dụ decode lỗi
+### Decode Error Example
 
 ```python
 raw = b"\xff"
 try:
     print(raw.decode("utf-8"))
 except UnicodeDecodeError:
-    print("Byte không hợp lệ trong UTF-8")
+    print("Invalid byte in UTF-8")
 ```
 
-Giải pháp đúng thường là biết **encoding thật của nguồn** hoặc xử lý dữ liệu như **binary**. Không nên mặc định `errors="ignore"` vì có thể làm mất byte/ký tự mà không báo, phá khóa định danh, chữ ký hoặc nội dung nghiệp vụ.
+The right fix is usually knowing the **true source encoding** or treating the data as **binary**. Avoid defaulting to `errors="ignore"`, which silently drops bytes/characters and can corrupt identifiers, signatures, or business text.
 
-### Các chế độ xử lý lỗi
+### Error-Handling Policies
 
-| Chính sách | Ý nghĩa | Rủi ro |
+| Policy | Meaning | Risk |
 | --- | --- | --- |
-| `strict` | Báo lỗi khi dữ liệu không hợp lệ | Cần xử lý lỗi rõ ràng |
-| `replace` | Thay phần không giải mã được bằng ký tự thay thế | Có thể mất thông tin gốc |
-| `ignore` | Bỏ phần không hợp lệ | Mất dữ liệu im lặng |
-| `backslashreplace` hoặc chính sách khác | Hiển thị/ghi dạng escape theo quy tắc | Không còn chính xác nội dung text ban đầu |
+| `strict` | Raises error on invalid data | Requires explicit error handling |
+| `replace` | Substitutes undecodable parts with a replacement character | May lose original information |
+| `ignore` | Drops invalid parts | Silent data loss |
+| `backslashreplace` or other policies | Displays/writes escape sequences per rules | No longer matches original text accurately |
 
-Khi dữ liệu phải **không mất mát**, giữ nguyên raw bytes để điều tra thay vì âm thầm sửa lỗi.
+When data must be **lossless**, preserve raw bytes for investigation instead of silently altering errors.
 
 ### Mojibake
 
-Nếu bytes UTF-8 được giải mã nhầm thành một bảng mã khác, người dùng có thể thấy chuỗi kỳ lạ như `"CafÃ©"` thay cho `"Café"`. Đây là lỗi **mismatch encoding**, không phải vì ký tự gốc “không hỗ trợ Unicode”.
+If UTF-8 bytes are mistakenly decoded using another codepage, users see garbled text like `"CafÃ©"` instead of `"Café"`. This is an **encoding mismatch**, not because the source text "doesn't support Unicode."
 
-**Quy ước thực hành:** với tệp text mới do ứng dụng tự kiểm soát, nên chọn một encoding xác định như UTF-8, ghi rõ trong hợp đồng và dùng nhất quán khi đọc/ghi.
+**Practical convention:** for new text files controlled by your application, pick a single explicit encoding such as UTF-8, document it in the contract, and apply it consistently on reads and writes.
 
-## 6. Dòng văn bản, ký tự xuống dòng và tính di động
+## 6. Text Lines, Newline Characters, and Portability
 
-Văn bản có thể được tổ chức thành **các dòng**. Nhưng cách biểu diễn ranh giới dòng là một quy ước riêng, không phải thứ người dùng nhìn thấy từ font:
+Text can be organized into **lines**. Yet how line boundaries are represented is a convention, not something directly seen in glyphs:
 
-| Quy ước | Byte UTF-8/ASCII | Tên |
+| Convention | UTF-8/ASCII bytes | Name |
 | --- | --- | --- |
 | `\n` | `0A` | LF (Line Feed) |
 | `\r\n` | `0D 0A` | CRLF |
 | `\r` | `0D` | CR |
 
-Trong thực tế, Unix/Linux thường dùng LF, Windows truyền thống dùng CRLF cho nhiều tệp text; dữ liệu trao đổi từ nhiều nguồn có thể trộn quy ước. Các ngôn ngữ và thư viện cũng có thể **chuyển đổi newline trong text mode**.
+In practice, Unix/Linux commonly uses LF while Windows traditionally uses CRLF for many text files; exchanged data from multiple sources may mix conventions. Languages and libraries may also **translate newlines in text mode**.
 
-### Universal newlines trong Python
+### Universal Newlines in Python
 
 ```python
 raw = b"first\r\nsecond\nthird\r"
 text = raw.decode("utf-8")
 print(repr(text))
-# 'first\\r\\nsecond\\nthird\\r' theo biểu diễn repr
+# 'first\\r\\nsecond\\nthird\\r' in repr output
 ```
 
-Nếu dùng `open(..., newline=None)` ở text mode, Python có hỗ trợ **universal newline** khi đọc: các kiểu dòng phổ biến được nhận diện và thường được trả về dạng `\n`. Nhưng nếu cần giữ nguyên byte gốc, phải đọc bằng **binary mode**.
+When using `open(..., newline=None)` in text mode, Python enables **universal newlines** on reads: common line endings are recognized and normalized to `\n`. To preserve original bytes untouched, read in **binary mode**.
 
-### File cuối không có newline
+### Files Without a Trailing Newline
 
 ```text
 alpha\n
 beta
 ```
 
-Một file text hoàn toàn có thể kết thúc ngay sau chữ `beta` mà không có LF cuối. Các parser line-based nên xử lý cả hai trường hợp. Trong một số hệ thống công cụ, quy ước **thêm LF cuối file** giúp ghép tệp và diff nhất quán, nhưng đó là quy ước chứ không phải định luật.
+A text file can legitimately end right after `beta` without a final LF. Line-based parsers should handle both cases. In many toolchains, **ending files with a trailing LF** keeps concatenations and diffs clean, though that is a convention rather than a law.
 
-### Newline trong một trường CSV
+### Newlines Inside a CSV Field
 
-Một dòng bản ghi CSV không phải lúc nào trùng một dòng vật lý của file. Trường được đặt trong dấu nháy có thể **chứa newline**:
+A logical CSV record does not always match a single physical line in the file. A quoted field may **contain newlines**:
 
 ```csv
 name,notes
-Lan,"Hàng 1
-Hàng 2"
+Lan,"Line 1
+Line 2"
 ```
 
-Vì vậy không được mặc định `for line in file: line.split(",")` là CSV parser đúng.
+Hence never assume `for line in file: line.split(",")` is a valid CSV parser.
 
-## 7. Tên tệp, đường dẫn và metadata không phải nội dung tệp
+## 7. Filenames, Paths, and Metadata Are Not File Contents
 
-Một tệp có nhiều khía cạnh:
+A file has several facets:
 
-- **Nội dung byte** mà ứng dụng đọc/ghi.
-- **Tên/đường dẫn** để tìm đối tượng qua một filesystem namespace.
-- **Metadata:** kích thước, thời điểm, quyền, chủ sở hữu, thuộc tính, các liên kết tên tới tệp.
+- **Byte contents** read/written by the application.
+- **Name/path** locating the object through a filesystem namespace.
+- **Metadata:** size, timestamps, permissions, owner, attributes, hard links pointing to the file.
 
-Đường dẫn `data/report.json` là **vị trí tra cứu trong ngữ cảnh làm việc**, không phải một phần bắt buộc của những byte JSON được lưu bên trong.
+The path `data/report.json` is a **lookup location within a working context**, not a required part of the JSON bytes stored inside.
 
-### Relative và absolute path
+### Relative and Absolute Paths
 
 ```python
 from pathlib import Path
 
 relative = Path("data") / "report.json"
-absolute = Path("/srv/app/data/report.json")  # Ví dụ POSIX.
+absolute = Path("/srv/app/data/report.json")  # POSIX example.
 ```
 
-`relative` phụ thuộc **working directory** của process. Một chương trình chạy từ IDE có thể đọc được `data/report.json`, nhưng chạy dưới service manager ở working directory khác lại báo không tìm thấy.
+`relative` depends on the process's **working directory**. A program launched from an IDE may read `data/report.json` cleanly yet fail with "not found" under a service manager running from a different directory.
 
-### Một tên tệp không phải bảo đảm định dạng
+### A Filename Does Not Guarantee Format
 
-Đổi `report.json` thành `report.bin` không thay đổi byte. Và một file `.json` do người dùng tải lên có thể chứa dữ liệu hỏng, file lớn bất thường hoặc nội dung không phải JSON. **Parser và validation**, không phải extension, quyết định có hiểu được file hay không.
+Renaming `report.json` to `report.bin` does not change bytes. Conversely, a user-uploaded `.json` file may hold corrupt data, an oversized payload, or non-JSON content. **Parsers and validation**, not extensions, determine whether a file is understandable.
 
-### Quyền truy cập ảnh hưởng kết quả
+### Permissions Affect Outcomes
 
-Một process cần có quyền thích hợp trên tệp **và** khả năng đi qua các thư mục liên quan. Việc có đường dẫn đúng không đảm bảo kernel sẽ cho đọc/ghi. Đồng thời, dữ liệu tải từ Internet không nên được ghi ra một đường dẫn do client kiểm soát trực tiếp mà không có cơ chế giới hạn phạm vi.
+A process needs appropriate permissions on the file **and** traversal permissions along ancestor directories. Having the right path does not guarantee the kernel permits reading or writing. Likewise, data uploaded from the Internet should never be written directly to a client-controlled path without strict scoping.
 
-### Tệp đang mở và đường dẫn
+### Open Files and Paths
 
-Sau khi một process mở file, hệ điều hành có thể cấp một **file descriptor/handle**. Descriptor trỏ tới tài nguyên mở theo cơ chế OS, không đơn giản là lưu một chuỗi path. Điều đó giải thích vì sao hai process có thể giữ file đang mở, hoặc một tên file bị thay trong khi process vẫn đang sử dụng handle cũ.
+Once a process opens a file, the OS may issue a **file descriptor/handle**. That descriptor points to an open OS resource rather than merely holding a path string. This explains why two processes can hold an open file simultaneously, or why a filename can be replaced while an existing process still reads via an old handle.
 
-## 8. Các chế độ mở tệp và vòng đời tài nguyên
+## 8. File Open Modes and Resource Lifecycles
 
-Với Python `open`:
+In Python's `open`:
 
-| Mode | Ý nghĩa thông dụng | Trường hợp cần lưu ý |
+| Mode | Common meaning | Cases to watch |
 | --- | --- | --- |
-| `r` | Đọc text; file cần tồn tại | Encoding/newline |
-| `rb` | Đọc byte; file cần tồn tại | Không decode |
-| `w` | Tạo mới hoặc **truncate** file rồi ghi text | Có thể phá nội dung cũ ngay khi mở |
-| `wb` | Tạo/truncate rồi ghi byte | Byte chính xác; cần xem durability |
-| `a` | Append text; tạo file nếu thiếu | Append không tự là giao dịch cho mọi record |
-| `x` | Tạo mới text; thất bại nếu tên đã tồn tại | Hữu ích cho tránh ghi đè tên |
-| `r+` | Đọc/ghi text, không truncate lúc mở | Update trực tiếp có thể gây file nửa chừng |
-| `w+` | Đọc/ghi text, **truncate** lúc mở | Không dùng để bảo tồn nội dung cũ |
+| `r` | Read text; file must exist | Encoding/newlines |
+| `rb` | Read bytes; file must exist | No decoding |
+| `w` | Create new or **truncate** file, then write text | Can destroy old contents immediately upon open |
+| `wb` | Create/truncate, then write bytes | Exact bytes; consider durability |
+| `a` | Append text; creates file if missing | Append is not automatically transactional across records |
+| `x` | Create new text; fails if name exists | Useful to avoid overwriting existing names |
+| `r+` | Read/write text, no truncation on open | In-place updates can leave partial files |
+| `w+` | Read/write text, **truncates** on open | Do not use if preserving old contents |
 
-Các mode có thể thêm `b` hoặc `t` theo API. Đặc tính cụ thể phụ thuộc nền tảng và filesystem; ví dụ **append** không đồng nghĩa “mọi lần ghi nhiều byte đều không thể xen kẽ” với nhiều process.
+Modes can take `b` or `t` per API. Exact semantics vary by platform and filesystem; for instance, **append** does not mean "multi-byte writes cannot interleave" across concurrent processes.
 
-### Dùng context manager để đóng file
+### Using Context Managers to Close Files
 
 ```python
 from pathlib import Path
@@ -330,19 +330,19 @@ with path.open("r", encoding="utf-8") as handle:
     print(handle.read())
 ```
 
-`with` giúp đóng file khi thoát block, kể cả khi có exception. Nhưng **đóng file thành công không tự chứng minh dữ liệu an toàn trước mất điện**. Khái niệm flush/fsync/durability sẽ được phân tích riêng.
+`with` ensures the file closes when leaving the block, even on exceptions. Yet **closing a file successfully does not prove data is safe against power loss**. Flush/fsync/durability are analyzed separately below.
 
-### Tại sao không nên dùng `"w"` khi chỉ muốn xem?
+### Why Avoid `"w"` When You Only Want to Inspect?
 
-`open("important.txt", "w")` có thể **làm rỗng file tại thời điểm mở** theo hợp đồng text write mode. Đây là lỗi nghiêm trọng, dù người lập trình chưa gọi `write`.
+`open("important.txt", "w")` can **empty the file immediately upon open** under text write mode's contract. That is a severe mistake even if the programmer never calls `write`.
 
-### Đóng file và xử lý lỗi
+### Closing Files and Error Handling
 
-Nếu một thao tác ghi ném lỗi, context manager vẫn cố đóng handle khi thoát block, nhưng **không tự rollback** những byte đã ghi. Với dữ liệu quan trọng, nên ghi bản tạm hợp lệ rồi thay thế tên đích theo quy trình thích hợp.
+If a write throws an error, the context manager still tries to close the handle upon exit, yet it **does not automatically roll back** bytes already written. For critical data, write a valid temporary copy and replace the target name through an appropriate procedure.
 
-## 9. Đọc/ghi tệp văn bản với Python
+## 9. Reading and Writing Text Files in Python
 
-### Đọc một tệp nhỏ
+### Reading a Small File
 
 ```python
 from pathlib import Path
@@ -352,9 +352,9 @@ def read_utf8(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 ```
 
-Cách này gọn khi **đã biết file nhỏ** và muốn lấy toàn bộ nội dung vào bộ nhớ. Với file kích thước hàng GB, `read_text()` có thể cấp phát một chuỗi lớn, phát sinh RAM đỉnh cao và kéo dài thời gian xử lý.
+This is concise when **the file is known to be small** and you want the entire contents in memory. For multi-gigabyte files, `read_text()` allocates a huge string, spiking peak RAM and runtime.
 
-### Ghi text rõ encoding
+### Writing Text with Explicit Encoding
 
 ```python
 from pathlib import Path
@@ -365,9 +365,9 @@ def write_utf8(path: Path, value: str) -> None:
         handle.write(value)
 ```
 
-Chú ý: hàm này **ghi đè/truncate** file đích. Nó minh họa encoding, chưa bảo đảm atomic update hoặc durability.
+Note: this function **overwrites/truncates** the target file. It demonstrates encoding, not atomic updates or durability.
 
-### Duyệt từng dòng
+### Iterating Line by Line
 
 ```python
 from pathlib import Path
@@ -382,21 +382,21 @@ def count_errors(path: Path) -> int:
     return count
 ```
 
-Nếu file có `N` dòng, cách này thực hiện kiểm tra trên mỗi dòng; chi phí xử lý tương ứng kích thước dữ liệu đầu vào. RAM ứng dụng không cần chứa **toàn bộ file**, nhưng vẫn phụ thuộc vào độ dài dòng lớn nhất và buffering. Một dòng bất thường dài 100 MB có thể tạo chuỗi rất lớn dù dùng vòng lặp streaming.
+For an `N`-line file, this checks each line; processing cost scales with input size. Application RAM need not hold the **entire file**, though it still depends on longest line length and buffering. An abnormal 100 MB single line can still allocate a massive string despite streaming line by line.
 
-### Đừng tự sửa encoding bằng cách mất dữ liệu
+### Never "Fix" Encoding Lossily
 
 ```python
-# Chỉ dùng replace khi nghiệp vụ chấp nhận nội dung không khôi phục chính xác.
+# Only use replace when the business accepts non-recoverable content.
 with open("legacy.txt", "r", encoding="utf-8", errors="replace") as f:
     readable_preview = f.read(200)
 ```
 
-Là một **preview để điều tra**, có thể hợp lý. Nhưng nếu dùng kết quả đã thay ký tự để ghi đè file nguồn, dữ liệu bị mất có thể không thể khôi phục.
+As a **diagnostic preview**, this can be reasonable. Overwriting the source file with replaced characters causes irrecoverable data loss.
 
-## 10. Byte stream và làm việc với tệp nhị phân
+## 10. Byte Streams and Working with Binary Files
 
-Khi mở mode `rb`/`wb`, Python xử lý dữ liệu dưới dạng `bytes`, không tự giải mã text:
+When opening in `rb`/`wb` mode, Python handles data as `bytes` without automatic text decoding:
 
 ```python
 from pathlib import Path
@@ -409,7 +409,7 @@ assert restored == payload
 assert restored.hex() == "000102ff"
 ```
 
-### Bytes và str không giống nhau
+### `bytes` and `str` Are Distinct
 
 ```python
 text = "A"
@@ -421,19 +421,19 @@ assert isinstance(text, str)
 assert isinstance(raw, bytes)
 ```
 
-`bytes` là dãy giá trị byte; `str` là dãy ký tự Unicode theo ngữ nghĩa Python. Khi kết nối chúng, cần **encoding/decoding**, không tự coi hai loại có thể cộng/so sánh như nhau.
+`bytes` is a sequence of byte values; `str` is a sequence of Unicode characters in Python semantics. Bridging them requires **encoding/decoding**; they cannot be concatenated or compared interchangeably.
 
-### Binary mode giúp giữ byte chính xác
+### Binary Mode Preserves Exact Bytes
 
-Nếu đang copy file PNG, PDF, file nén hoặc ciphertext, không được decode sang UTF-8 rồi encode lại như một thao tác “cho tiện”. Decode có thể lỗi hoặc làm thay byte. Thay vì:
+When copying PNGs, PDFs, compressed archives, or ciphertext, never decode to UTF-8 and re-encode "for convenience." Decoding can raise errors or alter bytes. Instead of:
 
 ```python
-# Sai ý tưởng cho tệp binary tùy ý:
+# Wrong idea for arbitrary binary files:
 # raw = input_path.read_text(encoding="utf-8")
 # output_path.write_text(raw, encoding="utf-8")
 ```
 
-dùng byte mode:
+use binary mode:
 
 ```python
 from pathlib import Path
@@ -443,14 +443,14 @@ def copy_small_binary(source: Path, target: Path) -> None:
     target.write_bytes(source.read_bytes())
 ```
 
-Ví dụ này chỉ thích hợp **file nhỏ** và không giải quyết nguyên tử/đồng thời. Với file lớn, nên **stream theo khối**, xem phần sau.
+This example fits **small files** only and does not solve atomicity or concurrency. For large files, **stream in chunks**, shown next.
 
-### Đọc file theo khối
+### Reading Files in Chunks
 
 ```python
 def copy_streaming(source, target, chunk_size=1024 * 1024):
     if chunk_size <= 0:
-        raise ValueError("chunk_size phải dương")
+        raise ValueError("chunk_size must be positive")
 
     with open(source, "rb") as src, open(target, "wb") as dst:
         while True:
@@ -460,31 +460,31 @@ def copy_streaming(source, target, chunk_size=1024 * 1024):
             dst.write(block)
 ```
 
-Hàm trên là minh họa **copy theo khối**, không phải công cụ backup hoàn chỉnh: nếu source và target là cùng đối tượng hoặc target trùng source qua hard link/symlink, việc mở đích bằng `wb` có thể phá dữ liệu nguồn; nếu process chết giữa chừng, target có thể chỉ chứa một phần. Cần kiểm tra và dùng chiến lược temp/atomic phù hợp trong thực tế.
+This function demonstrates **chunked copying**, not a complete backup tool: if `source` and `target` refer to the same file (or share a hard link/symlink), opening `target` with `"wb"` destroys the source; if the process dies midway, `target` holds a partial file. Production code should validate paths and use temp/atomic strategies.
 
-## 11. Số nguyên, byte order và biểu diễn nhị phân
+## 11. Integers, Byte Order, and Binary Representation
 
-Để lưu **số nguyên** thành bytes cần quy định rõ:
+Storing **integers** as bytes requires specifying:
 
-1. **Kích thước:** 8, 16, 32, 64 bit hoặc độ dài biến đổi.
-2. **Dấu:** unsigned hay signed.
-3. **Endianness:** thứ tự byte nhiều chữ số.
-4. **Khoảng giá trị:** xử lý giá trị vượt giới hạn như thế nào.
+1. **Width:** 8, 16, 32, 64 bits, or variable-length encoding.
+2. **Signedness:** unsigned or signed.
+3. **Endianness:** multi-byte ordering.
+4. **Range:** how out-of-range values are handled.
 
-### Little-endian và big-endian
+### Little-Endian and Big-Endian
 
-Số `0x12345678` chiếm 4 byte:
+The number `0x12345678` takes 4 bytes:
 
 ```text
 Big-endian:    12 34 56 78
 Little-endian: 78 56 34 12
 ```
 
-**Endian không đảo thứ tự mọi bit trong từng byte**; nó quy định thứ tự các byte của một giá trị nhiều byte trong biểu diễn đang xét.
+**Endianness does not reverse the bits within each byte**; it governs the byte order of a multi-byte value in the chosen representation.
 
-Trong nhiều giao thức mạng, **network byte order** thường nghĩa là **big-endian**, nhưng cần đọc đặc tả của từng trường/giao thức. Không nên dùng endianness mặc định của host để định nghĩa một định dạng trao đổi.
+In many network protocols, **network byte order** typically means **big-endian**, yet you must check each protocol's specification. Never rely on the host's native endianness to define an interchange format.
 
-### Ví dụ encode/decode với Python
+### Python Encode/Decode Example
 
 ```python
 value = 0x12345678
@@ -497,11 +497,11 @@ assert int.from_bytes(big, "big") == value
 assert int.from_bytes(little, "little") == value
 ```
 
-Nếu đọc `big` bằng little-endian, kết quả vẫn là **một số nguyên hợp lệ** nhưng **khác giá trị mong muốn**. Đây là lỗi nguy hiểm vì dữ liệu không nhất thiết gây exception.
+Decoding `big` as little-endian still yields **a valid integer**, just **not the intended value**. This bug is insidious because it rarely raises an exception.
 
-### Biểu diễn số âm
+### Representing Negative Numbers
 
-Với một số nguyên có dấu 16 bit theo **two's complement**, `-2` được biểu diễn như `0xFFFE`:
+With a 16-bit **two's complement** signed integer, `-2` is represented as `0xFFFE`:
 
 ```python
 raw = (-2).to_bytes(2, "big", signed=True)
@@ -510,23 +510,23 @@ assert int.from_bytes(raw, "big", signed=True) == -2
 assert int.from_bytes(raw, "big", signed=False) == 65534
 ```
 
-**Cùng bytes nhưng khác ý nghĩa** nếu một bên giải mã signed và bên kia giải mã unsigned.
+**Same bytes, different meanings** if one side decodes signed and the other decodes unsigned.
 
-### Alignment và padding
+### Alignment and Padding
 
-Struct trong C/C++ có thể chứa **padding/alignment** do ABI và compiler quy định. Không nên ghi trực tiếp toàn bộ bytes vùng nhớ của struct rồi coi đó là định dạng bền vững, tương thích giữa máy khác kiến trúc hoặc compiler khác.
+C/C++ structs may include **padding/alignment** dictated by ABI and compiler. Never dump the raw memory bytes of an in-memory struct directly to disk and treat it as a durable, cross-architecture or cross-compiler format.
 
-Một định dạng trao đổi tốt phải định nghĩa **độ dài trường, thứ tự byte, giá trị hợp lệ và layout** độc lập với bộ nhớ nội bộ của chương trình.
+A sound interchange format defines **field widths, byte order, valid ranges, and layout** independently of internal process memory.
 
-## 12. Định nghĩa một bản ghi nhị phân bằng `struct`
+## 12. Defining a Binary Record with `struct`
 
-Giả sử một thiết bị đo nhiệt độ gửi bản ghi gồm:
+Suppose a temperature sensor sends records containing:
 
-- **sensor_id:** số nguyên unsigned 16 bit.
-- **temperature_milli_c:** số nguyên có dấu 32 bit biểu diễn **milli-độ C**.
-- **quality:** một byte unsigned.
+- **sensor_id:** unsigned 16-bit integer.
+- **temperature_milli_c:** signed 32-bit integer expressing **millidegrees Celsius**.
+- **quality:** one unsigned byte.
 
-Chọn định dạng **big-endian**, không padding:
+Choose **big-endian** format with no padding:
 
 ```text
 Offset  Size   Field
@@ -536,7 +536,7 @@ Offset  Size   Field
 Total:  7 bytes
 ```
 
-### Đóng/mở với Python
+### Packing and Unpacking in Python
 
 ```python
 import struct
@@ -554,58 +554,58 @@ assert quality == 1
 assert temperature_milli_c / 1000 == 23.5
 ```
 
-Trong format string, `!` chọn **network/big-endian, standard sizes và không native alignment**; `H` là unsigned short 2 byte, `i` là signed int 4 byte, `B` là unsigned char 1 byte theo định nghĩa module `struct`.
+In the format string, `!` selects **network/big-endian, standard sizes, and no native alignment**; `H` is 2-byte unsigned short, `i` is 4-byte signed int, and `B` is 1-byte unsigned char per the `struct` module specification.
 
-### Vì sao không gửi trực tiếp số float trong mọi trường hợp?
+### Why Not Always Send Floating-Point Numbers Directly?
 
-Số dấu phẩy động có những giới hạn biểu diễn và tính toán. Với dữ liệu như tiền tệ, thường cần **số nguyên đơn vị nhỏ nhất**. Với cảm biến, lưu nhiệt độ bằng milli-độ có thể đơn giản hóa quy ước độ chính xác và tránh một số bất đồng giải mã số thập phân.
+Floating-point numbers carry representation and arithmetic limits. For monetary values, **integers in minor units** are usually required. For sensors, storing millidegrees simplifies precision conventions and avoids decimal rounding disagreements.
 
-Tuy vậy, việc chọn `int32 milli_c` phải có **dải hợp lệ** và quy tắc xử lý sensor error; không phải mọi bài toán đo lường đều phù hợp fixed-point.
+Even so, choosing `int32 milli_c` requires defining a **valid range** and sensor-error encoding; fixed-point does not suit every measurement problem.
 
-### Kiểm tra độ dài trước khi giải mã
+### Checking Length Before Decoding
 
 ```python
 def decode_sensor_record(raw: bytes) -> tuple[int, int, int]:
     if len(raw) != RECORD_SIZE:
-        raise ValueError("Sai kích thước bản ghi")
+        raise ValueError("Invalid record size")
     sensor_id, milli_c, quality = struct.unpack(FORMAT, raw)
     if quality not in {0, 1}:
-        raise ValueError("Chất lượng bản ghi không hợp lệ")
+        raise ValueError("Invalid record quality")
     return sensor_id, milli_c, quality
 ```
 
-Chỉ kiểm tra kích thước **chưa chứng minh** dữ liệu thực sự đến từ sensor được cấp quyền; muốn xác thực nguồn và tính toàn vẹn trước tấn công, cần cơ chế bảo mật phù hợp.
+Checking size alone **does not prove** data truly came from an authorized sensor; authenticating origin and integrity against tampering requires proper security mechanisms.
 
-## 13. Binary file format: magic bytes, phiên bản và độ dài
+## 13. Binary File Format: Magic Bytes, Version, and Length
 
-Nếu một file nhị phân được thiết kế cho nhiều phiên bản phần mềm, chỉ ghi một dãy record có thể không đủ. Người đọc cần biết:
+If a binary file spans multiple software versions, writing just a sequence of records may be insufficient. Readers need to know:
 
-- **Đây có đúng loại file không?**
-- **Phiên bản nào đang được sử dụng?**
-- **Có bao nhiêu byte/record?**
-- **Có bị cắt cụt hoặc hỏng không?**
-- **Trường nào bắt buộc, trường nào tùy chọn?**
+- **Is this the right file type?**
+- **Which format version is used?**
+- **How many bytes/records exist?**
+- **Is the file truncated or corrupted?**
+- **Which fields are required or optional?**
 
-### Đề xuất một header minh họa
+### Illustrative Header Layout
 
 ```text
 Offset   Size   Meaning
 0        4      Magic ASCII: "SNSR"
 4        1      Version: 1
-5        1      Flags: 0 (chưa dùng)
+5        1      Flags: 0 (unused)
 6        4      Record count, uint32 big-endian
-10       ...    Exactly count records, mỗi record 7 byte
+10       ...    Exactly count records, 7 bytes each
 ```
 
-Tổng kích thước lý tưởng:
+Ideal total size:
 
 \[
-S=10+7N\ \text{byte}
+S=10+7N\ \text{bytes}
 \]
 
-với `N` là số bản ghi, không có metadata/trailer khác.
+with `N` records and no other metadata/trailers.
 
-### Mã hóa/giải mã đơn giản
+### Simple Encoder/Decoder
 
 ```python
 import struct
@@ -621,30 +621,30 @@ MAX_RECORDS = 100_000
 
 def encode_records(records: list[tuple[int, int, int]]) -> bytes:
     if len(records) > MAX_RECORDS:
-        raise ValueError("Quá nhiều bản ghi")
+        raise ValueError("Too many records")
 
     chunks = [struct.pack(HEADER_FMT, MAGIC, VERSION, 0, len(records))]
     for sensor_id, temp_milli, quality in records:
         if quality not in (0, 1):
-            raise ValueError("quality phải là 0 hoặc 1")
+            raise ValueError("quality must be 0 or 1")
         chunks.append(struct.pack(RECORD_FMT, sensor_id, temp_milli, quality))
     return b"".join(chunks)
 
 
 def decode_records(raw: bytes) -> list[tuple[int, int, int]]:
     if len(raw) < HEADER_SIZE:
-        raise ValueError("Header bị cắt cụt")
+        raise ValueError("Truncated header")
 
     magic, version, flags, count = struct.unpack(
         HEADER_FMT, raw[:HEADER_SIZE]
     )
     if magic != MAGIC or version != VERSION or flags != 0:
-        raise ValueError("Không hỗ trợ loại file hoặc phiên bản/flags")
+        raise ValueError("Unsupported file type or version/flags")
     if count > MAX_RECORDS:
-        raise ValueError("Vượt giới hạn bản ghi")
+        raise ValueError("Record limit exceeded")
     expected = HEADER_SIZE + count * ITEM_SIZE
     if len(raw) != expected:
-        raise ValueError("Kích thước file không khớp header")
+        raise ValueError("File size does not match header")
 
     records = []
     for i in range(count):
@@ -659,56 +659,56 @@ sample = [(17, 23500, 1), (18, -500, 0)]
 assert decode_records(encode_records(sample)) == sample
 ```
 
-Đây là ví dụ định dạng nhỏ **để học**, không phải giải pháp file log nhị phân tối ưu. Hàm trả bytes và list nên dùng RAM tỷ lệ dữ liệu; với file lớn có thể áp dụng **streaming** và kiểm tra giới hạn trước khi cấp phát.
+This is a small **educational** format example, not an optimal binary log design. Because it returns `bytes` and `list`, RAM scales with data size; large files should use **streaming** and enforce bounds before allocating.
 
-### Giới hạn của magic bytes
+### Limits of Magic Bytes
 
-Magic `SNSR` giúp parser phát hiện sai loại file một cách sơ bộ nhưng **bốn byte đầu có thể bị giả mạo**. Một file có header đúng vẫn có thể chứa record sai, giá trị vượt miền nghiệp vụ hoặc dữ liệu do kẻ tấn công điều khiển.
+The magic `SNSR` lets parsers spot obvious wrong file types, yet **the first four bytes can be forged**. A file with a valid header can still hold bad records, out-of-range business values, or attacker-controlled payloads.
 
-### Vì sao version là một field?
+### Why Include a Version Field?
 
-Khi bản ghi tương lai thêm trường mới, phần mềm cũ cần biết có thể đọc hay phải từ chối. Có version rõ ràng giúp tránh trường hợp chương trình âm thầm đọc sai offset rồi nhận giá trị “hợp lệ giả”.
+When future records add fields, older software must know whether it can parse the file or must reject it. An explicit version avoids silently reading at the wrong offsets and extracting "plausible-looking garbage."
 
-## 14. Serialization và deserialization là gì?
+## 14. What Are Serialization and Deserialization?
 
-**Serialization** chuyển trạng thái logic như dict, object hoặc record thành biểu diễn có thể lưu/truyền. **Deserialization** đọc biểu diễn đó để khôi phục dữ liệu theo một hợp đồng:
+**Serialization** converts logical state such as dicts, objects, or records into a storable/transmittable representation. **Deserialization** reads that representation to reconstruct data under a contract:
 
 ```mermaid
 flowchart LR
-    A["Dữ liệu trong chương trình"] --> B["Serializer + schema"]
-    B --> C["Bytes trong file hoặc network"]
+    A["Data in program"] --> B["Serializer + schema"]
+    B --> C["Bytes in file or network"]
     C --> D["Deserializer + validation"]
-    D --> E["Dữ liệu trong chương trình khác/lần chạy khác"]
+    D --> E["Data in another program/run"]
 ```
 
-Một serializer tốt **không nhất thiết** phục hồi toàn bộ object sống:
+A good serializer **does not necessarily** restore an entire live object:
 
-- File handle đang mở thường không thể phục hồi đúng bằng một số nguyên descriptor cũ.
-- Lock/thread/task có vòng đời và ngữ nghĩa hệ điều hành.
-- Python object có thể chứa aliasing, chu trình và tham chiếu tới dữ liệu ngoài.
-- Cấu trúc dữ liệu có thể có trường cache chỉ nên tính lại.
+- An open file handle normally cannot be restored meaningfully via an old descriptor integer.
+- Locks/threads/tasks carry OS-bound lifecycles and semantics.
+- Python objects can have aliasing, cycles, and external references.
+- Data structures may contain cached fields better recomputed.
 
-Trong trao đổi dữ liệu, thường ưu tiên **DTO (data transfer object)**: một biểu diễn rõ những trường được phép xuất, thay vì “ghi tất cả bộ nhớ của object”.
+In data interchange, prefer **DTOs (data transfer objects)**: explicit representations listing allowed exported fields rather than "dumping all object memory."
 
-### Serialization không giống compression
+### Serialization Differs from Compression
 
-- **Serialization:** quyết định **cấu trúc và ý nghĩa** bytes.
-- **Compression:** dùng cách biểu diễn khác để giảm dung lượng khi phù hợp.
-- **Encryption:** biến dữ liệu để bảo vệ bí mật theo cơ chế mật mã.
-- **Encoding:** có thể nói đến việc biến dữ liệu thành biểu diễn khác, ví dụ văn bản thành UTF-8 hoặc binary thành Base64.
+- **Serialization:** defines byte **structure and meaning**.
+- **Compression:** re-encodes data to reduce size where effective.
+- **Encryption:** transforms data cryptographically to protect confidentiality.
+- **Encoding:** may refer to converting data to another representation, such as text to UTF-8 or binary to Base64.
 
-Ví dụ “JSON → UTF-8 → gzip → encryption” gồm nhiều phép biến đổi theo **các hợp đồng riêng**. Đổi thứ tự hoặc giải mã sai có thể khiến dữ liệu không đọc được.
+For instance, "JSON → UTF-8 → gzip → encryption" layers multiple transformations under **separate contracts**. Reordering them or mis-decoding renders data unreadable.
 
-### Một bản sao bytes không tự tương đương bản sao dữ liệu nghiệp vụ
+### A Byte Copy Is Not Automatically a Consistent Business Copy
 
-Sao chép file JSON tạo một bản sao byte tại thời điểm thao tác phù hợp; nhưng nếu file gốc đang được ghi, nội dung bản copy có thể không phải một **snapshot nhất quán**. Với dữ liệu đang cập nhật, cần giao thức ghi/khóa/transaction rõ.
+Copying a JSON file produces a byte copy at that moment; yet if the source file is actively being modified, the copy may not capture a **consistent snapshot**. Mutating data requires clear write/locking/transactional protocols.
 
-## 15. JSON: định dạng trao đổi văn bản phổ biến
+## 15. JSON: A Ubiquitous Text Interchange Format
 
-**JSON (JavaScript Object Notation)** biểu diễn dữ liệu dưới dạng một tập kiểu cấu trúc đơn giản:
+**JSON (JavaScript Object Notation)** represents data using a small set of structured types:
 
-- Object: cặp **tên–giá trị**.
-- Array: danh sách có thứ tự.
+- Object: **name–value** pairs.
+- Array: ordered list.
 - String.
 - Number.
 - Boolean `true`/`false`.
@@ -727,9 +727,9 @@ Sao chép file JSON tạo một bản sao byte tại thời điểm thao tác ph
 }
 ```
 
-JSON dễ trao đổi giữa nhiều ngôn ngữ và hỗ trợ cấu trúc lồng nhau. Nhưng **JSON không tự định nghĩa schema nghiệp vụ**: người đọc vẫn cần biết `quantity` có phải số nguyên dương, `currency` được phép giá trị nào, và `coupon: null` khác gì trường vắng mặt.
+JSON exchanges smoothly across languages and supports nesting. Yet **JSON does not define business schemas by itself**: readers still need to know whether `quantity` must be a positive integer, which values `currency` allows, and how `coupon: null` differs from an omitted field.
 
-### Python đọc/ghi JSON đúng encoding
+### Reading/Writing JSON in Python with Proper Encoding
 
 ```python
 import json
@@ -753,49 +753,49 @@ with path.open("r", encoding="utf-8") as handle:
 assert restored == order
 ```
 
-`ensure_ascii=False` giúp người đọc nhìn trực tiếp chữ có dấu trong file UTF-8, thay vì các chuỗi escape Unicode dài. `indent=2` hỗ trợ đọc bằng mắt nhưng làm file lớn hơn so với compact JSON.
+`ensure_ascii=False` lets humans read accented characters directly in UTF-8 files instead of long Unicode escape sequences. `indent=2` aids human inspection while enlarging files compared to compact JSON.
 
-### JSON không có comment trong cú pháp chuẩn
+### Standard JSON Has No Comments
 
 ```text
-// comment kiểu này không nằm trong JSON tiêu chuẩn
+// comments like this are not part of standard JSON
 { "enabled": true }
 ```
 
-Một số sản phẩm hỗ trợ JSON với comment hoặc JSON5, nhưng đó là **dialect/định dạng khác** hoặc tiện ích bổ sung. Đừng gửi file có comment cho parser JSON chuẩn và mong nó luôn chấp nhận.
+Some tools support JSON with comments or JSON5, which are **separate dialects/formats** or extensions. Never send commented files to a standard JSON parser expecting universal acceptance.
 
-### Không có kiểu số nguyên/timestamp tiền tệ riêng trong JSON
+### JSON Lacks Dedicated Integer/Timestamp/Currency Types
 
-JSON có kiểu number theo cú pháp, nhưng **ngôn ngữ nhận** có thể ánh xạ number khác nhau. JSON cũng không có kiểu ngày giờ, bytes, set hoặc tuple native. Cần định nghĩa chúng bằng **schema và quy ước**, như chuỗi thời gian ISO 8601, số nguyên đơn vị tiền nhỏ nhất, Base64 có ghi rõ hoặc đối tượng có trường type.
+JSON has a syntactic `number` type, yet **receiving languages** may map numbers differently. JSON also has no native datetime, bytes, set, or tuple types. Specify them via **schemas and conventions**, such as ISO 8601 strings, integer minor currency units, explicitly documented Base64 strings, or typed objects.
 
-## 16. Những giới hạn cần thiết kế rõ khi dùng JSON
+## 16. Limits Requiring Explicit Design When Using JSON
 
-### Số lớn giữa các ngôn ngữ
+### Large Numbers Across Languages
 
-JavaScript thông thường sử dụng `Number` dựa trên IEEE 754 binary64; các số nguyên chỉ được biểu diễn **chính xác liên tiếp** trong vùng:
+JavaScript typically uses `Number` based on IEEE 754 binary64; integers are represented **contiguously and exactly** only within:
 
 \[
 -(2^{53}-1)\le n\le 2^{53}-1.
 \]
 
-Ví dụ một ID số lớn hơn giới hạn ấy được xuất thành JSON number có thể bị làm tròn khi phía nhận chuyển thành JavaScript `Number`:
+For example, a numeric ID beyond that bound emitted as a JSON number can be rounded when the receiver parses it into a JavaScript `Number`:
 
 ```javascript
 const value = JSON.parse('{"id":9007199254740993}');
-console.log(value.id); // 9007199254740992 trong môi trường JS Number thông thường
+console.log(value.id); // 9007199254740992 in standard JS Number environments
 ```
 
-Nếu ID là định danh chứ không dùng để tính toán, **dùng string** có thể phù hợp hơn:
+If an ID serves only as an identifier rather than arithmetic, **strings** are often safer:
 
 ```json
 {"id": "9007199254740993"}
 ```
 
-Không tự kết luận mọi number JSON lớn đều mất chính xác ở mọi ngôn ngữ: Python `int` có độ dài tùy ý theo giới hạn tài nguyên, nhưng **hợp đồng liên ngôn ngữ** phải xét bên nhận.
+Do not assume every large JSON number loses precision in all languages: Python's `int` has arbitrary precision within resource limits, yet **cross-language contracts** must account for every receiver.
 
-### NaN và Infinity
+### NaN and Infinity
 
-JSON tiêu chuẩn không có literal `NaN`, `Infinity` hoặc `-Infinity`. Python `json.dumps` mặc định có thể xuất các giá trị này theo chế độ không nghiêm ngặt trong một số trường hợp:
+Standard JSON has no `NaN`, `Infinity`, or `-Infinity` literals. Python's `json.dumps` emits them by default in non-strict mode:
 
 ```python
 import json
@@ -804,48 +804,48 @@ import math
 try:
     json.dumps({"measure": math.nan}, allow_nan=False)
 except ValueError:
-    print("Giá trị NaN không hợp lệ cho JSON chuẩn")
+    print("NaN is invalid in standard JSON")
 ```
 
-**Khi trao đổi hệ thống**, dùng `allow_nan=False` hoặc validation thích hợp để tránh tạo JSON không chuẩn. Quy tắc thay NaN bằng `null` hay từ chối record phải được quy định theo nghiệp vụ.
+**When exchanging across systems**, pass `allow_nan=False` or validate properly to avoid emitting non-standard JSON. Whether NaN becomes `null` or causes rejection must be defined by business rules.
 
-### Số tiền và số thập phân
+### Money and Decimals
 
-`0.1 + 0.2` trong floating-point nhị phân có thể không bằng chính xác `0.3`. Với tiền:
+`0.1 + 0.2` in binary floating point may not equal exact `0.3`. For money:
 
 ```json
 {"currency": "USD", "amount_minor": 1999}
 ```
 
-ý nghĩa `amount_minor=1999` cần được định nghĩa theo **đơn vị nhỏ nhất của tiền tệ/hợp đồng**. Một số tiền tệ không dùng hai chữ số thập phân; không nên giả định mọi `minor` bằng 1/100 đơn vị lớn.
+the meaning of `amount_minor=1999` must be defined per the **currency/contract's minor unit**. Not every currency uses two decimal places; never assume every `minor` unit equals 1/100 of the major unit.
 
-### Trường thiếu khác `null`
+### Missing Fields Differ from `null`
 
-Hai object:
+Two objects:
 
 ```json
 {"nickname": null}
 ```
 
-và
+and
 
 ```json
 {}
 ```
 
-không nhất thiết có cùng ý nghĩa. Một API cập nhật một phần có thể hiểu **thiếu field = không đổi**, **null = xóa giá trị**, hoặc quy tắc khác. Phải chỉ rõ trong schema, không suy theo trực giác.
+do not necessarily mean the same thing. A partial-update API might treat **missing field = leave unchanged** and **`null` = clear value**, or follow another convention. State this explicitly in the schema rather than guessing.
 
-### Khóa trùng tên
+### Duplicate Keys
 
-Một JSON object có thể xuất hiện văn bản như:
+A JSON object might contain text like:
 
 ```json
 {"role": "user", "role": "admin"}
 ```
 
-Các parser có thể xử lý khóa trùng khác nhau; nhiều thư viện giữ giá trị cuối. Với dữ liệu có ảnh hưởng bảo mật, nên **phát hiện/từ chối khóa trùng** nếu hợp đồng yêu cầu mỗi key duy nhất.
+Parsers handle duplicate keys differently; many keep the last value. For security-sensitive inputs, **detect and reject duplicate keys** when the contract requires unique keys.
 
-Ví dụ phát hiện với Python:
+Detection example in Python:
 
 ```python
 import json
@@ -855,7 +855,7 @@ def no_duplicate_keys(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"Khóa JSON bị trùng: {key}")
+            raise ValueError(f"Duplicate JSON key: {key}")
         result[key] = value
     return result
 
@@ -863,33 +863,33 @@ def no_duplicate_keys(pairs):
 json.loads('{"ok":true}', object_pairs_hook=no_duplicate_keys)
 ```
 
-Đây là ví dụ kiểm tra trùng key trong các object được giải mã; vẫn cần giới hạn kích thước, độ sâu và schema.
+This checks duplicate keys across decoded objects; you still need size limits, depth limits, and schema validation.
 
-### Thứ tự key
+### Key Ordering
 
-Không dùng thứ tự thành viên trong JSON object làm ngữ nghĩa nghiệp vụ nếu hợp đồng không quy định. Nếu cần **hash hoặc chữ ký số** trên nội dung JSON, phải định nghĩa **canonicalization** hoặc ký chính byte của biểu diễn đã thỏa thuận, thay vì giả định hai serializer tự tạo byte giống nhau.
+Do not attach business semantics to member order inside a JSON object unless the contract specifies it. If you need to **hash or digitally sign** JSON contents, define **canonicalization** or sign the exact agreed-upon bytes rather than assuming two serializers emit identical byte output.
 
-## 17. CSV: dữ liệu dạng bảng nhưng nhiều chi tiết không hiển nhiên
+## 17. CSV: Tabular Data with Non-Obvious Details
 
-**CSV (Comma-Separated Values)** thường biểu diễn các dòng gồm những trường phân cách, nhưng nhiều dialect được sử dụng:
+**CSV (Comma-Separated Values)** usually represents rows of separated fields, though many dialects exist:
 
-- Dấu phân cách `,`, `;` hoặc tab.
-- Quy tắc dấu nháy `"` và escape.
-- Header có hay không.
-- Encoding và newline.
-- Cách biểu diễn ô trống, `null`, số, ngày giờ và dấu thập phân.
+- Delimiters `,`, `;`, or tabs.
+- Quoting `"` and escaping rules.
+- Presence or absence of a header row.
+- Encoding and newline styles.
+- Representation of empty cells, `null`, numbers, dates/times, and decimal separators.
 
 ```csv
 order_id,name,quantity,notes
 OD-1,Lan,2,Normal
-OD-2,"Minh, An",1,"Ghi chú có dấu phẩy"
-OD-3,Hà,3,"Dòng một
-Dòng hai"
+OD-2,"Minh, An",1,"Note with comma"
+OD-3,Hà,3,"Line one
+Line two"
 ```
 
-Một trường CSV có thể chứa **dấu phẩy, dấu nháy hoặc newline** khi được quote theo dialect. Vì vậy **`split(",")` không phải CSV parser tổng quát**.
+A CSV field can contain **commas, quotes, or newlines** when properly quoted under a dialect. Hence **`split(",")` is not a general CSV parser**.
 
-### Đọc CSV bằng module chuẩn Python
+### Reading CSV with Python's Standard Module
 
 ```python
 import csv
@@ -901,16 +901,16 @@ with open("orders.csv", "r", encoding="utf-8", newline="") as handle:
         print(row["order_id"], quantity)
 ```
 
-`newline=""` là cách được khuyến nghị khi dùng `csv` module trong Python, để module xử lý newline theo dialect thay vì text layer chuyển đổi không mong muốn. `DictReader` mặc định trả **chuỗi** cho dữ liệu trong ô; ép kiểu và validation là trách nhiệm của ứng dụng.
+`newline=""` is recommended with Python's `csv` module so the module handles newlines per dialect without unwanted translation by the text layer. `DictReader` returns cell values as **strings** by default; casting and validation are the application's responsibility.
 
-### Ghi CSV đúng quoting
+### Writing CSV with Proper Quoting
 
 ```python
 import csv
 
 rows = [
-    {"id": "OD-1", "name": "Hà", "notes": 'Ghi "quan trọng"'},
-    {"id": "OD-2", "name": "Lan, An", "notes": "Hai dòng\nGhi chú"},
+    {"id": "OD-1", "name": "Hà", "notes": 'Say "important"'},
+    {"id": "OD-2", "name": "Lan, An", "notes": "Two lines\nNote"},
 ]
 
 with open("export.csv", "w", encoding="utf-8", newline="") as handle:
@@ -919,33 +919,33 @@ with open("export.csv", "w", encoding="utf-8", newline="") as handle:
     writer.writerows(rows)
 ```
 
-CSV writer chịu trách nhiệm quoting. Tệp kết quả có thể có nhiều **dòng vật lý** cho một record có newline trong trường `notes`, nhưng parser CSV hiểu đúng ranh giới record theo dialect.
+The CSV writer handles quoting. The output file may span multiple **physical lines** for a record whose `notes` field contains a newline, yet a CSV parser reads record boundaries accurately per dialect.
 
-### CSV không có schema kiểu dữ liệu tự mô tả
+### CSV Lacks Self-Describing Data Types
 
-Chuỗi `"00123"` có thể là **mã bưu chính/mã hàng** cần giữ số 0 đầu, không phải số 123. Nếu ứng dụng bảng tính tự đoán kiểu, dữ liệu có thể bị thay đổi khi import.
+The string `"00123"` may be a **postal code or item code** needing leading zeros preserved, not the number 123. If a spreadsheet tool auto-infers types, data can be corrupted on import.
 
-Ngoài ra, `"2026-01-02"` là ngày, chuỗi hay ID? `"1,25"` là số với dấu thập phân kiểu locale hay hai trường? **Phải định nghĩa schema và dialect** thay vì để trình nhập tự suy.
+Similarly, is `"2026-01-02"` a date, string, or ID? Is `"1,25"` a locale-formatted decimal or two fields? **Define schemas and dialects explicitly** instead of letting importers guess.
 
-### CSV formula injection
+### CSV Formula Injection
 
-Khi mở CSV trong một số ứng dụng bảng tính, ô bắt đầu bằng ký tự như `=`, `+`, `-` hoặc `@` có thể được diễn giải là **công thức** theo phần mềm/cấu hình. Nếu dữ liệu xuất chứa **giá trị do người dùng không tin cậy cung cấp**, có nguy cơ gây công thức ngoài ý muốn.
+When opening CSV in some spreadsheet applications, cells starting with characters like `=`, `+`, `-`, or `@` may be evaluated as **formulas** depending on software/settings. If exported rows contain **values supplied by untrusted users**, unintended formulas can run.
 
-Ví dụ giá trị tên do người dùng nhập:
+For example, user-entered name:
 
 ```text
 =1+1
 ```
 
-Không nên xuất bừa những giá trị này rồi giả định chúng luôn được hiển thị dưới dạng text. Cần chọn **chính sách escaping/sanitization dành cho phần mềm nhận cụ thể**, hoặc xuất dạng workbook với cell type text được kiểm soát khi phù hợp; tránh làm biến đổi dữ liệu nghiệp vụ trong kho nguồn chỉ để giải quyết một kiểu hiển thị.
+Do not export such values blindly assuming they will always render as plain text. Adopt an **escaping/sanitization policy tailored to the target spreadsheet software**, or export a workbook format with explicit text cell types when appropriate; avoid mutating business data in the authoritative store merely to fix one display medium.
 
-### Chọn CSV khi nào?
+### When to Choose CSV?
 
-CSV phù hợp với **bảng phẳng**, công cụ spreadsheet và hệ thống batch có dialect rõ. Nó kém phù hợp khi cần biểu diễn tự nhiên **object lồng nhau, array, kiểu dữ liệu phức tạp hoặc quan hệ nhiều–nhiều**, trừ khi có mô hình bảng và schema bên ngoài.
+CSV fits **flat tables**, spreadsheet tools, and batch pipelines with clear dialects. It fits poorly when naturally modeling **nested objects, arrays, rich types, or many-to-many relationships**, unless paired with relational tables and external schemas.
 
-## 18. XML: cấu trúc phân cấp, thuộc tính và namespace
+## 18. XML: Hierarchical Structure, Attributes, and Namespaces
 
-**XML (Extensible Markup Language)** biểu diễn dữ liệu dạng cây bằng element, attribute và text:
+**XML (Extensible Markup Language)** represents tree-structured data using elements, attributes, and text:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -958,15 +958,15 @@ CSV phù hợp với **bảng phẳng**, công cụ spreadsheet và hệ thống
 </order>
 ```
 
-XML có những khả năng như **namespace, schema, attribute, mixed content, processing instruction** tùy use case. Nó thường được dùng trong tài liệu, cấu hình, các hệ thống enterprise và những giao thức có hệ sinh thái XML.
+XML offers features such as **namespaces, schemas, attributes, mixed content, and processing instructions** depending on use cases. It appears commonly in documents, configs, enterprise systems, and XML-ecosystem protocols.
 
-### Element và attribute không có ngữ nghĩa nghiệp vụ mặc định
+### Elements and Attributes Carry No Default Business Semantics
 
-Trong ví dụ, `quantity="2"` ban đầu là **text trong thuộc tính**. Hợp đồng/schema phải nói đây là số nguyên dương. XML parser có thể xác nhận cú pháp well-formed mà vẫn chấp nhận một đơn hàng vô nghĩa về nghiệp vụ.
+In the example, `quantity="2"` begins as **attribute text**. The contract/schema must state it is a positive integer. An XML parser can confirm well-formed syntax while still accepting a semantically nonsensical order.
 
-### Namespace
+### Namespaces
 
-Hai nhóm có thể cùng dùng element `<id>` nhưng với nghĩa khác nhau. XML namespace giúp phân biệt tên theo URI namespace, chẳng hạn:
+Two teams might both use `<id>` elements with different meanings. XML namespaces disambiguate names via namespace URIs, for example:
 
 ```xml
 <root xmlns:pay="urn:example:payments">
@@ -974,27 +974,27 @@ Hai nhóm có thể cùng dùng element `<id>` nhưng với nghĩa khác nhau. X
 </root>
 ```
 
-Prefix `pay` là ký hiệu được ánh xạ tới namespace URI; không nên coi prefix chữ cái là danh tính duy nhất.
+The prefix `pay` is mapped to a namespace URI; never treat the prefix letters themselves as a unique identity.
 
-### XML và bảo mật parser
+### XML and Parser Security
 
-XML có những tính năng về **entity và tài nguyên ngoài**. Với dữ liệu XML không tin cậy, nếu parser bật xử lý thực thể/tài nguyên ngoài không phù hợp có thể gặp **XXE (XML External Entity)**, nội dung ngoài ý muốn hoặc cạn tài nguyên.
+XML includes features for **entities and external resources**. With untrusted XML, enabling external entity or external resource resolution improperly exposes **XXE (XML External Entity)** risks, unintended content inclusion, or resource exhaustion.
 
-Khi nhận XML từ mạng, cần dùng thư viện/parser với **cấu hình hạn chế external entities/DTD/network access**, giới hạn kích thước/độ sâu và validation theo schema.
+When accepting XML over a network, configure libraries/parsers to **disable external entities/DTDs/network access**, enforce size/depth limits, and validate against schemas.
 
-### JSON hay XML?
+### JSON or XML?
 
-JSON thường gọn cho API kiểu object/array; XML có ưu thế ở những hệ sinh thái cần **markup phức tạp, namespace, tài liệu có mixed content hoặc schema XML**. Không thể chọn chỉ từ câu “JSON mới hơn XML”: **hợp đồng giữa hai bên và công cụ hiện có** quyết định.
+JSON is typically concise for object/array APIs; XML excels in ecosystems needing **rich markup, namespaces, mixed-content documents, or XML schemas**. Never decide solely from "JSON is newer than XML": **interparty contracts and existing tooling** decide.
 
-## 19. YAML, TOML, INI: các định dạng cấu hình và giới hạn
+## 19. YAML, TOML, INI: Configuration Formats and Limits
 
-Không phải mọi tệp text cần là JSON. Một chương trình còn có thể đọc:
+Not every text file needs to be JSON. Programs also commonly read:
 
-- **YAML:** cấu trúc mapping/sequence, cú pháp thuận tiện cho nhiều cấu hình, nhưng có quy tắc đặc thù về typing, anchors/aliases và parser.
-- **TOML:** cú pháp cấu hình với bảng, mảng và những kiểu giá trị được quy định; phổ biến ở nhiều công cụ phát triển.
-- **INI:** nhóm section/key-value đơn giản, nhưng cú pháp/escaping/typing khác nhau giữa implementation.
+- **YAML:** mapping/sequence structures with convenient config syntax, yet tricky rules around typing, anchors/aliases, and parsers.
+- **TOML:** configuration syntax with tables, arrays, and explicit value types; popular in developer tooling.
+- **INI:** simple section/key-value groups, though syntax/escaping/typing vary widely across implementations.
 
-### Ví dụ cùng một ý tưởng
+### Same Idea Illustrated
 
 YAML:
 
@@ -1014,7 +1014,7 @@ port = 8080
 enabled = true
 ```
 
-INI (theo một dialect thông dụng):
+INI (in a common dialect):
 
 ```ini
 [service]
@@ -1023,29 +1023,29 @@ port = 8080
 enabled = true
 ```
 
-Các đoạn trên **không có nghĩa** ba parser luôn tạo đúng một object cùng kiểu. Ví dụ một INI parser có thể coi mọi giá trị ban đầu là chuỗi; YAML có các quy tắc typing/phiên bản/parser khác nhau.
+These snippets **do not guarantee** all three parsers yield identical types. An INI parser may return all values as strings initially; YAML varies across typing/spec versions/parsers.
 
-### Không dùng parser YAML cho object tùy ý từ nguồn lạ
+### Never Use Arbitrary-Object YAML Loaders on Untrusted Input
 
-Một số thư viện YAML hỗ trợ cơ chế tạo object/tags đặc biệt; **unsafe deserialization** có thể nguy hiểm khi dữ liệu do bên không tin cậy kiểm soát. Với PyYAML, khi chỉ cần kiểu dữ liệu cơ bản, dùng `safe_load` thay cho loader có thể dựng object tùy ý:
+Some YAML libraries support special tags constructing arbitrary objects; **unsafe deserialization** is dangerous on untrusted input. With PyYAML, when only basic data types are needed, use `safe_load` instead of loaders that instantiate arbitrary objects:
 
 ```python
-# Minh họa nếu môi trường đã cài PyYAML:
+# Illustrated assuming PyYAML is installed:
 import yaml
 
 data = yaml.safe_load("enabled: true\nport: 8080\n")
 assert data == {"enabled": True, "port": 8080}
 ```
 
-`safe_load` hạn chế một số cơ chế nguy hiểm **không có nghĩa** dữ liệu đã được tin cậy: vẫn cần giới hạn kích thước, độ sâu, aliases và validation schema theo nguồn.
+`safe_load` restricts one class of dangerous mechanisms **without making input trustworthy**: you still need size, depth, alias, and schema validation suited to the source.
 
-### Configuration file cũng là một giao diện
+### Config Files Are Also Interfaces
 
-Nếu file cấu hình sửa từ `timeout_seconds` sang `timeout_ms` mà không quản lý phiên bản, chương trình cũ có thể hiểu sai hoặc bỏ field. Vì vậy **cấu hình cũng cần schema, validation, thay đổi có kiểm soát và rollback**.
+Changing `timeout_seconds` to `timeout_ms` without version management causes older code to misread or ignore fields. Hence **configuration also requires schemas, validation, controlled changes, and rollback paths**.
 
-## 20. NDJSON/JSON Lines: nhiều bản ghi trong một luồng
+## 20. NDJSON/JSON Lines: Multiple Records in One Stream
 
-Một JSON document thông thường có thể là một object hoặc array:
+A standard JSON document may be one object or one array:
 
 ```json
 [
@@ -1054,13 +1054,13 @@ Một JSON document thông thường có thể là một object hoặc array:
 ]
 ```
 
-Nếu append trực tiếp thêm một JSON object phía sau document ấy, ta thường **không tạo một JSON document chuẩn duy nhất**:
+Appending another JSON object directly after that document usually **breaks single-document JSON validity**:
 
 ```text
 {"id":1}{"id":2}
 ```
 
-Một lựa chọn cho luồng record là **NDJSON (Newline Delimited JSON)** hoặc JSON Lines theo quy ước tương ứng: mỗi dòng không rỗng chứa **một JSON value** đã được mã hóa thành text, kết thúc bởi newline.
+One option for record streams is **NDJSON (Newline Delimited JSON)** or JSON Lines per convention: each non-empty line holds **one JSON value** encoded as text and terminated by a newline.
 
 ```text
 {"id":1,"event":"login"}
@@ -1068,9 +1068,9 @@ Một lựa chọn cho luồng record là **NDJSON (Newline Delimited JSON)** ho
 {"id":3,"event":"purchase","amount_minor":3400}
 ```
 
-### Vì sao dễ streaming?
+### Why Is It Streaming-Friendly?
 
-Người đọc có thể xử lý từng dòng mà không cần parse một array khổng lồ:
+Readers can process line by line without parsing one gigantic array:
 
 ```python
 import json
@@ -1081,60 +1081,60 @@ def read_events(path: Path):
     with path.open("r", encoding="utf-8") as handle:
         for line_number, line in enumerate(handle, start=1):
             if not line.strip():
-                continue  # Chỉ khi hợp đồng cho phép bỏ dòng trống.
+                continue  # Only if the contract allows skipping blank lines.
             try:
                 event = json.loads(line)
             except json.JSONDecodeError as error:
                 raise ValueError(
-                    f"Dòng {line_number} không phải JSON hợp lệ"
+                    f"Line {line_number} is not valid JSON"
                 ) from error
             yield event
 ```
 
-**Chú ý:** bỏ dòng trống có thể đúng với một bộ log, nhưng một dialect NDJSON nghiêm ngặt có thể không cho phép dòng trống hoặc có quy tắc khác. Cần thống nhất trong hợp đồng.
+**Note:** skipping blank lines may fit one log pipeline, while a strict NDJSON dialect might forbid blank lines or impose other rules. Agree on this in the contract.
 
-### Newline trong chuỗi JSON
+### Newlines Inside JSON Strings
 
-Khi một JSON string chứa ký tự xuống dòng logic, serializer chuẩn sẽ **escape newline** trong string thành dạng `\n` bên trong biểu diễn JSON; bản ghi vẫn nằm trên một dòng vật lý.
+When a JSON string contains logical newline characters, standard serializers **escape newlines** inside the string as `\n` in the JSON output; the record remains on one physical line.
 
 ```python
 import json
 
-value = {"message": "Dòng 1\nDòng 2"}
+value = {"message": "Line 1\nLine 2"}
 encoded = json.dumps(value, ensure_ascii=False)
-assert "\n" not in encoded  # Newline trong field được escape.
+assert "\n" not in encoded  # Newlines inside fields are escaped.
 ```
 
-### Vấn đề append nửa chừng
+### Partial Appends
 
-Nếu chương trình đang ghi một record nhưng process chết, file có thể có **dòng cuối bị cắt cụt**. Người đọc cần chính sách: từ chối toàn file, bỏ dòng cuối chưa hoàn chỉnh trong quy trình khôi phục có kiểm chứng, hay duy trì offset của record cuối đã được xác nhận.
+If the program crashes mid-write while appending a record, the file can end with a **truncated final line**. Readers need a clear policy: reject the entire file, discard the incomplete trailing line within a verified recovery procedure, or track the last confirmed record offset.
 
-**NDJSON thuận tiện để append/stream nhưng không tự cung cấp giao dịch, exactly-once hoặc durability.**
+**NDJSON makes appending/streaming convenient yet does not by itself provide transactions, exactly-once semantics, or durability.**
 
-## 21. Định dạng nhị phân để trao đổi: CBOR, MessagePack, Protobuf, Avro
+## 21. Binary Interchange Formats: CBOR, MessagePack, Protobuf, Avro
 
-Khi dữ liệu lớn hoặc được truyền thường xuyên, định dạng text có thể tạo overhead về **kích thước và parsing**. Một số định dạng nhị phân phục vụ những yêu cầu khác nhau:
+When data is large or exchanged frequently, text formats can introduce **size and parsing overhead**. Several binary formats address different needs:
 
-| Định dạng | Ý tưởng nổi bật | Khi đáng cân nhắc |
+| Format | Key idea | When worth considering |
 | --- | --- | --- |
-| **CBOR** | Biểu diễn kiểu dữ liệu theo binary, không nhất thiết cần schema ngoài cho các giá trị cơ bản | Hệ thống cần biểu diễn dữ liệu phong phú/gọn, giao thức IoT |
-| **MessagePack** | Cấu trúc dữ liệu giống các kiểu JSON phổ biến dưới dạng binary | Trao đổi object/array nhẹ trong hệ sinh thái hỗ trợ |
-| **Protocol Buffers** | Định dạng nhị phân theo message schema với field numbers | RPC, dịch vụ đa ngôn ngữ, schema evolution |
-| **Avro** | Dữ liệu gắn với schema và cơ chế schema resolution | Hệ thống dữ liệu phân tán, message hoặc file block |
+| **CBOR** | Binary typed representation not always needing external schemas for basic types | Systems needing compact/rich encoding, IoT protocols |
+| **MessagePack** | JSON-like data structures in binary form | Lightweight object/array interchange in supporting ecosystems |
+| **Protocol Buffers** | Binary format governed by message schemas with field numbers | RPCs, polyglot services, schema evolution |
+| **Avro** | Data paired with schemas and schema-resolution rules | Distributed data pipelines, messaging, or block files |
 
-Đây là **đặc trưng tổng quát**, không phải đánh giá chắc chắn rằng định dạng A luôn nhỏ/nhanh hơn B. Kích thước và tốc độ còn phụ thuộc schema, giá trị thực, thư viện, nén và cấu hình.
+These are **general characteristics**, not guarantees that format A is always smaller/faster than B. Size and speed depend on schemas, actual values, libraries, compression, and settings.
 
-### Binary không có nghĩa “không có schema”
+### Binary Does Not Mean "Schemaless"
 
-Một số định dạng binary tự mô tả kiểu cơ bản, một số cần schema ngoài hoặc field numbers:
+Some binary formats self-describe basic types, while others require external schemas or field numbers:
 
-- Protobuf reader cần biết **schema message** để diễn giải đầy đủ ý nghĩa field.
-- Avro có các cách mang hoặc cung cấp schema khác nhau, thường dựa vào schema để hiểu dữ liệu.
-- CBOR/MessagePack có thể giải mã nhiều kiểu cơ bản không cần file schema riêng, nhưng **ý nghĩa nghiệp vụ** vẫn phải được thỏa thuận.
+- Protobuf readers need the **message schema** to interpret fields fully.
+- Avro offers different ways to embed or supply schemas, typically relying on schemas to decode data.
+- CBOR/MessagePack can decode many basic types without a separate schema file, yet **business semantics** must still be agreed upon.
 
-### Protobuf và field number
+### Protobuf and Field Numbers
 
-Trong một kiểu schema Protobuf khái niệm:
+In a conceptual Protobuf schema:
 
 ```protobuf
 syntax = "proto3";
@@ -1146,57 +1146,57 @@ message SensorReading {
 }
 ```
 
-Các số `1`, `2`, `3` là **field numbers** dùng cho encoding; chúng không phải vị trí byte cố định. Các type và quy tắc của Protobuf quyết định wire representation. Khi tiến hóa schema, không tùy ý tái sử dụng field number đã xóa với ý nghĩa khác.
+Numbers `1`, `2`, `3` are **field numbers** used in encoding; they are not fixed byte offsets. Types and Protobuf wire rules govern representation. When evolving schemas, never reuse a deleted field number for a different meaning.
 
-### Binary format có thể không dễ diff bằng mắt
+### Binary Formats Are Harder to Visual-Diff
 
-Với JSON, Git diff có thể chỉ ra một field thay đổi; với binary, người dùng thường cần **công cụ giải mã/sơ đồ hóa schema**. Đổi lại, một số workload được lợi từ payload gọn và parse hiệu quả hơn. Phải đánh giá đúng môi trường và dữ liệu.
+With JSON, a Git diff highlights one changed field directly; with binary, developers usually need **decoding tools/schemas**. In exchange, certain workloads benefit from compact payloads and faster parsing. Evaluate your tooling and workload realistically.
 
-## 22. Dữ liệu phân tích theo cột: Parquet và sự khác biệt so với CSV
+## 22. Columnar Analytics Data: Parquet vs. CSV
 
-Đối với bảng dữ liệu rất lớn, định dạng như **Apache Parquet** tổ chức dữ liệu theo **cột** (cùng các cấu trúc row group/page và metadata) thay vì chỉ ghi từng dòng text như CSV.
+For massive tables, formats like **Apache Parquet** organize data by **column** (with row-group/page structures and metadata) rather than writing plain text rows like CSV.
 
-### Ví dụ bài toán
+### Problem Example
 
-Một bảng có 100 triệu record:
+A table has 100 million records:
 
 ```text
 timestamp | sensor_id | temperature | location | debug_notes
 ```
 
-Một truy vấn chỉ cần cột `temperature` và `timestamp`. Với định dạng cột, hệ thống có thể **chỉ đọc những cột cần**, tận dụng compression/encoding riêng cho cột và một số metadata để giảm I/O theo điều kiện.
+A query only needs `temperature` and `timestamp`. With a columnar format, the engine can **read only those needed columns**, leveraging column-specific compression/encoding and metadata to reduce I/O under favorable conditions.
 
-### Không có định dạng nào tối ưu cho mọi thao tác
+### No Format Is Optimal for Every Operation
 
-| Nhu cầu | CSV/text row-like | Parquet/columnar |
+| Need | CSV/row-oriented text | Parquet/columnar |
 | --- | --- | --- |
-| Người đọc bằng mắt | Dễ | Cần công cụ |
-| Append một sự kiện đơn giản | Có thể tiện với NDJSON/CSV theo hợp đồng | Không phải trường hợp lý tưởng nhất |
-| Quét vài cột trên dữ liệu lớn | Có thể phải parse nhiều trường không dùng | Có thể tiết kiệm I/O nhờ projection |
-| Cập nhật một dòng duy nhất tại chỗ | Không đơn giản | Cũng không là điểm mạnh mặc định |
-| Nén nhiều giá trị tương tự | Tùy công cụ | Thường có thiết kế cho nén/encoding theo cột |
-| Schema rõ ràng | Thường cần schema ngoài | Metadata/schema phong phú hơn |
+| Human reading | Easy | Requires tools |
+| Appending a single event | Convenient with NDJSON/CSV per contract | Not the ideal fit |
+| Scanning a few columns over huge datasets | Often must parse unused fields | Saves I/O via column projection |
+| Updating a single row in place | Not straightforward | Not a default strength either |
+| Compressing many similar values | Tool-dependent | Designed for per-column compression/encoding |
+| Explicit schema | Usually needs external schema | Richer embedded metadata/schema |
 
-Parquet là **định dạng lưu trữ**, không tự cung cấp transaction đa người ghi, index tùy ý hay quyền truy cập theo user. Những hệ thống lakehouse có thể thêm **metadata/transaction layer** để giải quyết các yêu cầu đó.
+Parquet is a **storage format**, not a multi-writer transactional database, general-purpose row index, or user access-control system. Lakehouse systems add **metadata/transaction layers** to provide those capabilities.
 
-### Row-oriented và column-oriented là đánh đổi truy cập
+### Row-Oriented vs. Column-Oriented Is an Access Trade-Off
 
-Đọc một bản ghi đầy đủ thường thuận với dữ liệu theo dòng; tính tổng một cột trên tập dữ liệu lớn thường thuận với dữ liệu theo cột. Đây là một ví dụ trực tiếp về **data locality và mô hình chi phí I/O** trong khoa học máy tính.
+Reading whole records favors row-oriented storage; summing one column across millions of rows favors columnar storage. This directly illustrates **data locality and I/O cost modeling** in computer science.
 
-## 23. Schema: hợp đồng khiến dữ liệu có thể được hiểu lâu dài
+## 23. Schemas: The Contract Keeping Data Understandable Long Term
 
-**Schema** mô tả cấu trúc và ràng buộc của dữ liệu, ví dụ:
+A **schema** specifies data structure and constraints, such as:
 
-- Danh sách các field, tên và kiểu.
-- Field bắt buộc/tùy chọn.
-- Giá trị có thể null hay không.
-- Miền giá trị, đơn vị và giới hạn.
-- Quan hệ giữa các trường.
-- Phiên bản và chính sách tương thích.
+- Field names and types.
+- Required vs. optional fields.
+- Nullability.
+- Value domains, units, and limits.
+- Cross-field relationships.
+- Versioning and compatibility policies.
 
-### Một record không chỉ gồm tên và kiểu
+### A Record Is More Than Names and Types
 
-Giả sử:
+Suppose:
 
 ```json
 {
@@ -1206,23 +1206,23 @@ Giả sử:
 }
 ```
 
-Nếu một hệ thống hiểu `temperature` bằng **độ C**, hệ thống khác hiểu bằng **độ F**, cả hai có thể parse JSON thành công mà kết quả nghiệp vụ sai. Một schema tốt nên dùng tên và tài liệu đủ rõ, ví dụ `temperature_c`, hoặc có field unit hợp lệ.
+If one system interprets `temperature` in **°C** and another in **°F**, both parse the JSON without error yet compute wrong business outcomes. Good schemas use explicit names and docs—such as `temperature_c`—or valid unit fields.
 
-### Ba mức kiểm tra
+### Three Layers of Validation
 
-1. **Cú pháp:** dữ liệu có phải JSON/CSV/binary hợp lệ?
-2. **Schema:** field/kiểu/giới hạn có đúng?
-3. **Nghiệp vụ:** quan hệ giữa các trường và quyền thao tác có hợp lệ?
+1. **Syntax:** is the input valid JSON/CSV/binary?
+2. **Schema:** do fields, types, and bounds match?
+3. **Business logic:** are cross-field invariants and caller permissions valid?
 
-Ví dụ JSON hợp lệ:
+Valid JSON example:
 
 ```json
 {"quantity": -10, "price_minor": 5000}
 ```
 
-Parser JSON không có lý do từ chối `-10` chỉ vì người bán không cho đặt số lượng âm. **Business validation** phải thực thi ràng buộc ấy.
+A JSON parser has no reason to reject `-10` merely because merchants disallow negative order quantities. **Business validation** must enforce that constraint.
 
-### Một schema JSON minh họa
+### Illustrative JSON Schema
 
 ```json
 {
@@ -1237,166 +1237,166 @@ Parser JSON không có lý do từ chối `-10` chỉ vì người bán không c
 }
 ```
 
-Đây là cấu trúc kiểu **JSON Schema** minh họa, không tự chạy khi gọi `json.loads`. Cần một **schema validator** tương thích draft/spec được chọn và những kiểm tra nghiệp vụ/authorization bổ sung.
+This is an illustrative **JSON Schema** document; calling `json.loads` does not run it automatically. You need a **schema validator** matching your chosen draft/spec plus additional business/authorization checks.
 
-### Schema cần được kiểm soát cùng dữ liệu
+### Schemas Should Be Tracked Alongside Data
 
-Nếu một file binary không lưu version hoặc schema ID, sau 5 năm có thể không biết bytes `00 01 02` từng có ý nghĩa gì. Nên lưu hoặc tham chiếu **schema/version** có thể xác định, cùng tài liệu về đơn vị, encoding và ý nghĩa field.
+If a binary file records no version or schema ID, five years later nobody may know what `00 01 02` once meant. Store or reference an identifiable **schema/version**, together with units, encoding, and field definitions.
 
-## 24. Thay đổi schema mà không làm hỏng người đọc cũ
+## 24. Evolving Schemas Without Breaking Old Readers
 
-Trong hệ thống phân tán, producer và consumer thường không được nâng cấp đồng thời. Một service mới có thể xuất field mới trong khi consumer cũ vẫn chạy.
+In distributed systems, producers and consumers rarely upgrade simultaneously. A new service may emit new fields while older consumers keep running.
 
-### Các khái niệm tương thích
+### Compatibility Concepts
 
-- **Backward compatibility:** reader mới có thể đọc dữ liệu do writer cũ tạo (theo quy ước đánh giá tương thích).
-- **Forward compatibility:** reader cũ có thể đọc dữ liệu do writer mới tạo (trong phạm vi thay đổi được hỗ trợ).
-- **Full compatibility:** cả hai chiều theo hợp đồng tương ứng.
+- **Backward compatibility:** new readers can read data written by old writers (under defined compatibility rules).
+- **Forward compatibility:** old readers can read data written by new writers (within supported change rules).
+- **Full compatibility:** both directions hold under the contract.
 
-Thuật ngữ có thể được định nghĩa khác nhau trong từng hệ schema registry/giao thức; khi áp dụng cần nêu rõ **“reader phiên bản nào đọc writer phiên bản nào”**.
+Terms vary across schema registries and protocols; always state clearly **"which reader version reads which writer version."**
 
-### Ví dụ thêm field tùy chọn
+### Example: Adding an Optional Field
 
-Phiên bản 1:
+Version 1:
 
 ```json
 {"id": "S-1", "temperature_c": 23.5}
 ```
 
-Phiên bản 2:
+Version 2:
 
 ```json
 {"id": "S-1", "temperature_c": 23.5, "quality": "good"}
 ```
 
-Nếu reader v1 **bỏ qua field lạ**, nó có thể vẫn đọc được v2. Nhưng nếu reader v1 từ chối mọi field ngoài schema, tính tương thích này **không tồn tại**. Muốn backward/forward compatible phải thiết kế **cả producer, consumer và validator** theo quy tắc thống nhất.
+If v1 readers **ignore unknown fields**, they can still read v2 data. But if v1 readers reject any field outside their schema, compatibility **does not hold**. Achieving backward/forward compatibility requires designing **producers, consumers, and validators** under unified rules.
 
-### Thay đơn vị là thay đổi ngữ nghĩa
+### Changing Units Is a Semantic Change
 
-Đổi `temperature_c` thành `temperature_f` hoặc vẫn giữ tên nhưng đổi đơn vị mà không có dấu hiệu là **breaking change về ngữ nghĩa**, dù kiểu number không đổi. Cần field mới, migration hoặc version rõ.
+Changing `temperature_c` to `temperature_f`—or keeping the name while changing units silently—is a **semantic breaking change** even though the `number` type stayed unchanged. Use a new field, migration, or explicit version.
 
-### Đổi tên và xóa field
+### Renaming and Removing Fields
 
-Nếu reader cũ cần `customer_id` mà writer mới chỉ xuất `client_id`, reader cũ có thể lỗi hoặc hiểu thiếu. Một lộ trình chuyển đổi:
+If old readers expect `customer_id` while new writers emit only `client_id`, old readers break or miss data. A transition path:
 
-1. Thêm field mới, tạm tiếp tục cung cấp field cũ trong giai đoạn cần.
-2. Nâng cấp consumer để chấp nhận quy ước mới.
-3. Đo producer/consumer còn dùng field cũ.
-4. Thu hồi field cũ theo chính sách version và migration.
+1. Add the new field while temporarily continuing to emit the old field.
+2. Upgrade consumers to adopt the new convention.
+3. Measure whether any producer/consumer still uses the old field.
+4. Retire the old field per versioning and migration policy.
 
-### Schema evolution của định dạng nhị phân
+### Schema Evolution in Binary Formats
 
-Một số định dạng như Protobuf và Avro có cơ chế thiết kế cho schema evolution, nhưng không phải **mọi thay đổi** đều an toàn. Thay field number, đổi kiểu không tương thích, thay ý nghĩa default hoặc tái sử dụng tag có thể gây lỗi nghiêm trọng.
+Formats like Protobuf and Avro provide schema-evolution mechanisms, yet **not every change** is safe. Changing field numbers, making incompatible type switches, altering default meanings, or reusing tags can cause severe bugs.
 
-### Không chỉ quản lý cú pháp
+### Manage More Than Syntax
 
-File có schema hợp lệ nhưng dữ liệu đã được **migrate sai**, timestamp bị đổi timezone, số tiền bị đổi đơn vị hoặc record trùng ID vẫn có thể hỏng nghiệp vụ. Do đó versioning cần đi cùng **kiểm thử giá trị, logic và quy trình khôi phục**.
+A syntactically valid file whose data was **migrated wrongly**—shifted timezones, altered currency units, or duplicated IDs—still corrupts the business. Versioning must pair with **value checks, logic tests, and recovery plans**.
 
-## 25. Dữ liệu không tin cậy và nguy cơ deserialization
+## 25. Untrusted Data and Deserialization Risks
 
-Một file đến từ Internet hoặc người dùng khác là **đầu vào không tin cậy**, dù có đuôi `.json`, `.yaml`, `.png` hoặc được nén trong archive. Parser có thể gặp dữ liệu cố ý làm sai quy tắc hoặc gây tiêu tốn tài nguyên.
+Any file arriving from the Internet or external users is **untrusted input**, regardless of `.json`, `.yaml`, `.png`, or archive extensions. Parsers may encounter inputs crafted to break rules or exhaust resources.
 
-### Không deserialization tùy ý thành object thực thi
+### Never Arbitrarily Deserialize Executable Objects
 
-Một số định dạng/khả năng serialize dùng nội bộ ngôn ngữ có thể **khôi phục object với hành vi thực thi code**, không chỉ giải mã dữ liệu.
+Some language-native serialization mechanisms can **reconstruct objects with code-execution behavior**, not merely decode passive data.
 
-Trong Python, **`pickle` không an toàn với dữ liệu không tin cậy**: việc unpickle dữ liệu do kẻ tấn công kiểm soát có thể thực thi hành vi ngoài ý muốn. Không dùng `pickle.load` cho file tải lên hoặc message từ phía không tin cậy chỉ vì nó “nhanh hơn JSON”.
+In Python, **`pickle` is unsafe on untrusted data**: unpickling attacker-controlled input can execute arbitrary unintended behavior. Never pass uploaded files or untrusted messages to `pickle.load` just because it seems "faster than JSON."
 
 ```python
 import json
 
-# Dữ liệu do client gửi: parse một định dạng dữ liệu, không unpickle.
+# Client-supplied data: parse a data format, never unpickle.
 raw = '{"id":"R-12","quantity":2}'
 record = json.loads(raw)
 if not isinstance(record, dict):
-    raise ValueError("Root JSON phải là object")
+    raise ValueError("JSON root must be an object")
 ```
 
-JSON parser **không tự thực thi object Python từ nội dung JSON theo cơ chế pickle**, nhưng JSON vẫn có thể gây **cạn RAM/CPU** nếu payload khổng lồ hoặc lồng sâu; app vẫn cần validation.
+A JSON parser **does not instantiate arbitrary Python code-executing objects like pickle**, yet JSON can still **exhaust RAM/CPU** via huge payloads or deep nesting; applications still need limits and validation.
 
-### Kích thước, độ sâu và số phần tử
+### Size, Depth, and Element Count Limits
 
-Hệ thống nhận file nên áp các giới hạn:
+Systems accepting files should enforce limits on:
 
-- Kích thước byte của input trước khi parse.
-- Độ sâu nesting.
-- Số record, số field, độ dài string.
-- Số bytes sau giải nén.
-- Thời gian xử lý và ngân sách CPU/RAM.
+- Input byte size before parsing.
+- Nesting depth.
+- Record count, field count, and string length.
+- Decompressed byte count.
+- Processing time and CPU/RAM budgets.
 
-Một file nén nhỏ có thể giải ra dữ liệu khổng lồ (**decompression bomb**). Đừng cấp phát buffer dựa hoàn toàn vào trường `length` tự khai báo từ dữ liệu chưa xác thực.
+A tiny compressed file can expand into massive data (**decompression bomb**). Never allocate buffers blindly from an unverified `length` field inside untrusted input.
 
-### Đường dẫn trong archive
+### Paths Inside Archives
 
-Archive có thể chứa entry path như `../outside.txt` hoặc absolute path. Nếu ứng dụng giải nén bằng cách nối path bất cẩn, nó có thể ghi ra ngoài thư mục dự kiến (**path traversal**). Symlink, hard link và cách giải quyết đường dẫn của OS cũng cần xem xét.
+Archives can include entry paths like `../outside.txt` or absolute paths. Naive extraction that concatenates paths carelessly can write outside the intended folder (**path traversal**). Symlinks, hard links, and OS path resolution rules also matter.
 
-Một chính sách an toàn cần giới hạn đường dẫn đích, xác thực entry, xử lý link đúng và kiểm tra quyền theo môi trường. **Không phải chỉ gọi `Path.resolve()` một lần là đủ chống mọi TOCTOU** nếu người khác có thể sửa cấu trúc thư mục trong lúc giải nén.
+Safe handling constrains target paths, validates entries, handles links carefully, and checks permissions for the environment. **Calling `Path.resolve()` once does not prevent all TOCTOU races** if another actor can alter directory layout during extraction.
 
-### MIME type và extension
+### MIME Types and Extensions
 
-Nội dung có thể không khớp `Content-Type` hoặc extension. Dùng parser phù hợp, giới hạn input và kiểm tra dữ liệu thật. Đừng dựa duy nhất vào chuỗi `image/png` do client cung cấp để quyết định file không chứa nguy cơ.
+File contents may disagree with `Content-Type` headers or filename extensions. Use proper parsers, input caps, and genuine data inspection. Never trust a client-supplied `image/png` string to declare a file harmless.
 
-### Lộ dữ liệu khi serialize
+### Unintended Data Exposure During Serialization
 
-`json.dumps(object.__dict__)` hoặc một serializer tự động có thể vô tình đưa **mật khẩu, access token, email riêng hoặc trạng thái nội bộ** vào file/log/response. DTO với danh sách field **được phép xuất** giúp thu hẹp rủi ro hơn cách tự xuất tất cả thuộc tính.
+`json.dumps(object.__dict__)` or automatic serializers can accidentally leak **passwords, access tokens, private emails, or internal state** into files, logs, or responses. Explicit DTOs listing **permitted export fields** constrain exposure far better than dumping all attributes.
 
-## 26. Buffering và ý nghĩa của `write`, `flush`, `close`
+## 26. Buffering and the Meaning of `write`, `flush`, `close`
 
-Khi một chương trình gọi `write`, dữ liệu có thể đi qua nhiều tầng:
+When a program calls `write`, data can traverse several layers:
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng tạo bytes"] --> B["Runtime/text encoder"]
+    A["Application creates bytes"] --> B["Runtime/text encoder"]
     B --> C["Buffered I/O"]
     C --> D["Kernel page cache / filesystem"]
     D --> E["Device cache / controller"]
     E --> F["Nonvolatile storage"]
 ```
 
-Không phải mọi hệ thống đều dùng đúng mọi tầng này, và một số I/O bypass cache, dùng memory-mapped I/O hoặc giao thức lưu trữ từ xa. Sơ đồ giúp phân biệt **đã được API nhận** và **đã bền sau crash**.
+Not every system uses all these layers identically; some I/O bypasses caches, uses memory-mapped I/O, or talks to remote storage protocols. This diagram distinguishes **accepted by the API** from **durable after a crash**.
 
 ### `write`
 
-Một lời gọi `write` ở tầng thư viện có thể đưa bytes vào **buffer user space** hoặc yêu cầu kernel nhận bytes, tùy kiểu stream. Nó không nhất thiết chờ thiết bị lưu trữ hoàn thành ghi bền.
+A library-level `write` call may place bytes into a **user-space buffer** or ask the kernel to accept bytes, depending on stream buffering. It does not necessarily wait for the storage device to finish durable persistence.
 
 ### `flush`
 
-`flush` trên một file object Python chuyển dữ liệu còn đệm của **stream Python** xuống tầng dưới phù hợp. Nó **không tự bảo đảm** tất cả trang trong OS cache hoặc device cache đã được ghi bền.
+Calling `flush` on a Python file object pushes buffered data from **Python's stream** down to the underlying layer. It **does not guarantee** OS cache pages or device caches have persisted to nonvolatile media.
 
 ### `close`
 
-`close` hoàn tất vòng đời handle/stream và thường flush theo quy tắc; nó cũng có thể báo lỗi. Nhưng “đã đóng thành công” vẫn không phải chứng cứ chung cho **durability sau mất điện** trên mọi OS/filesystem.
+`close` ends the handle/stream lifecycle and normally flushes per rules; it can also raise errors. Yet "closed cleanly" is still not a universal guarantee of **durability across power loss** on every OS/filesystem.
 
 ### `fsync`
 
-Trên những hệ hỗ trợ, `os.fsync(fd)` yêu cầu đồng bộ trạng thái file tới hệ thống lưu trữ theo ngữ nghĩa OS. Để đạt đúng **crash durability** cho một thao tác cập nhật, còn phải hiểu:
+On supported systems, `os.fsync(fd)` requests synchronizing file state to storage under OS semantics. Achieving true **crash durability** for an update also requires understanding:
 
-- Dữ liệu và metadata nào được đồng bộ.
-- Filesystem và thiết bị tôn trọng lệnh đồng bộ tới mức nào.
-- Tên file được tạo/thay có cần đồng bộ **directory** không.
-- Có storage/network filesystem với bảo đảm đặc thù không.
+- Which data and metadata are synchronized.
+- How faithfully the filesystem and device honor sync commands.
+- Whether file creation/replacement also requires syncing the **directory**.
+- Specific guarantees of networked or cloud storage.
 
-Không nên coi `fsync` là phép “làm mọi giao dịch đa file tự động nguyên tử”.
+Never treat `fsync` as making multi-file updates automatically atomic.
 
-## 27. Ghi file an toàn hơn: bản tạm rồi thay tên
+## 27. Safer File Writing: Temporary File Then Rename
 
-Đoạn mã:
+This snippet:
 
 ```python
 with open("config.json", "w", encoding="utf-8") as f:
     f.write(new_text)
 ```
 
-có thể **truncate file cũ ngay khi mở**, trước khi ghi xong file mới. Nếu process chết giữa chừng, file có thể rỗng hoặc chỉ chứa một phần JSON.
+can **truncate the old file immediately on open**, before writing finishes. If the process dies halfway, the file may be left empty or hold partial JSON.
 
-Một chiến lược hữu ích trên **filesystem hỗ trợ rename/replace nguyên tử khi đủ điều kiện**:
+A useful pattern on **filesystems supporting atomic rename/replace when preconditions hold**:
 
-1. Viết nội dung hoàn chỉnh vào **file tạm nằm cùng filesystem/directory**.
-2. Flush và đồng bộ file tạm nếu yêu cầu durability.
-3. Thay tên file đích bằng file tạm trong một thao tác **atomic replace** theo hợp đồng OS/filesystem.
-4. Nếu cần chịu được crash/mất điện ở mức tên file, đồng bộ metadata của **directory** theo cơ chế nền tảng.
+1. Write complete content to a **temporary file on the same filesystem/directory**.
+2. Flush and sync the temporary file if durability is required.
+3. Swap the target filename using an **atomic replace** call under the OS/filesystem contract.
+4. If filename durability across crashes/power loss is needed, sync **directory** metadata per platform mechanisms.
 
-### Ví dụ Python minh họa trên môi trường POSIX-like
+### Python Example for POSIX-like Environments
 
 ```python
 import json
@@ -1406,7 +1406,7 @@ from pathlib import Path
 
 
 def write_json_replace(path: Path, data: object) -> None:
-    """Ví dụ thay một file JSON; không xử lý cạnh tranh nhiều writer."""
+    """Example replacing one JSON file; does not handle multiple competing writers."""
     path = Path(path)
     parent = path.parent
     temporary_path = None
@@ -1429,8 +1429,8 @@ def write_json_replace(path: Path, data: object) -> None:
         os.replace(temporary_path, path)
         temporary_path = None
 
-        # Trên một số hệ POSIX, đồng bộ directory giúp
-        # tăng bảo đảm persistence của directory entry.
+        # On some POSIX systems, syncing the directory strengthens
+        # persistence guarantees for the directory entry.
         if hasattr(os, "O_DIRECTORY"):
             directory_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
             try:
@@ -1445,96 +1445,96 @@ def write_json_replace(path: Path, data: object) -> None:
                 pass
 ```
 
-Đây là **mẫu giảng giải**, không phải một API đa nền tảng hoàn chỉnh hoặc một transaction:
+This is a **teaching pattern**, not a universal cross-platform API or transaction:
 
-- `os.replace` có hành vi nguyên tử với những điều kiện phù hợp, thường cần file tạm và đích ở **cùng filesystem**; trên Windows có những ràng buộc về handle đang mở/quyền truy cập.
-- `O_DIRECTORY` và khả năng `fsync` directory không có sẵn/hợp lệ giống nhau trên mọi OS/filesystem; block kiểm tra ở trên **không bao phủ mọi ngoại lệ hoặc semantics**.
-- Nếu một bước sau `os.replace` thất bại, **tên đích có thể đã được thay** dù hàm báo exception; cần phân biệt lỗi trước và sau điểm commit.
-- **Quyền file tạm** có thể khác file cũ; khi thay tên, ACL/ownership/metadata cần được xét riêng.
-- File tạm cần nằm trong thư mục được kiểm soát để tránh vấn đề quyền/đường dẫn; nguồn dữ liệu không tin cậy cần validation trước khi ghi.
-- **Hai writer đồng thời** có thể cùng ghi rồi lần replace sau ghi đè lần trước. Atomic replace không tự tạo kiểm soát phiên bản.
-- Một bản backup hoặc log khôi phục có thể cần thiết nếu lỗi ứng dụng tạo **nội dung hoàn chỉnh nhưng sai**.
+- `os.replace` behaves atomically under suitable conditions, typically requiring temp and target on the **same filesystem**; Windows imposes additional constraints around open handles and permissions.
+- `O_DIRECTORY` and directory `fsync` are not identically supported or permitted on every OS/filesystem; the snippet above does not cover all exceptions or semantics.
+- If a step after `os.replace` fails, **the target name has already been replaced** even though the function raises; distinguish pre-commit and post-commit errors.
+- **Temporary file permissions** may differ from the original file; consider ACLs/ownership/metadata explicitly.
+- Keep temp files inside controlled directories to avoid permission/path issues; validate untrusted data before writing.
+- **Two concurrent writers** can both finish and let the later replace overwrite the earlier one. Atomic replace alone provides no version checking.
+- Backups or recovery logs remain necessary if application logic writes **syntactically complete yet wrong contents**.
 
-### Atomic visibility khác crash durability
+### Atomic Visibility Differs from Crash Durability
 
-Khi replace nguyên tử được hỗ trợ, người đọc mở bằng path thường thấy **phiên bản cũ hoặc phiên bản mới**, không thấy file đang được ghi dở vào tên đích. Nhưng điều đó không tự đảm bảo sau mất điện phiên bản mới đã được lưu bền nếu thiếu cơ chế đồng bộ thích hợp.
+When atomic replace is supported, readers opening by path generally observe **either the old version or the new version**, never a half-written target file. Yet without appropriate syncing, that alone does not ensure the new version survives power loss.
 
-**Một thao tác chỉ thay một tên file** cũng không tự đảm bảo thay nhiều file hoặc một record database trong cùng transaction.
+**Replacing a single filename** also does not atomically update multiple files or a database record together.
 
-## 28. Ghi đồng thời: lost update, khóa và version check
+## 28. Concurrent Writes: Lost Updates, Locks, and Version Checks
 
-Giả sử một file JSON lưu:
+Suppose a JSON file stores:
 
 ```json
 {"counter": 10}
 ```
 
-Hai process cùng làm:
+Two processes both do:
 
-1. Đọc `counter=10`.
-2. Tính `counter=11`.
-3. Ghi lại file.
+1. Read `counter=10`.
+2. Compute `counter=11`.
+3. Write back to the file.
 
-Kết quả có thể là **11 thay vì 12**, dù mỗi process dùng atomic replace an toàn để không tạo file dở. Đây là **lost update**, một vấn đề khác với partial write.
+The final value can be **11 instead of 12**, even if both processes used safe atomic replace and wrote valid files. This is a **lost update**, distinct from a partial write.
 
-### Các giải pháp tùy môi trường
+### Solutions Depending on Environment
 
-| Cơ chế | Giải quyết vấn đề gì? | Không tự giải quyết |
+| Mechanism | What it solves | What it does not solve by itself |
 | --- | --- | --- |
-| Atomic replace | Người đọc không thấy file đích được ghi nửa chừng, theo điều kiện hỗ trợ | Hai writer cùng đọc dữ liệu cũ |
-| File lock/advisory lock | Tổ chức phối hợp giữa những process hợp tác | Process không tuân khóa; chính sách cross-platform |
-| Optimistic concurrency/version | Phát hiện dữ liệu đã thay kể từ lúc đọc | Cần phép kiểm tra–ghi nguyên tử phù hợp |
-| Transaction database | Cập nhật nhiều record theo isolation/atomicity phù hợp | Tự sửa sai logic nghiệp vụ |
-| Append-only log | Giảm một số cập nhật trực tiếp, giữ sự kiện | Cạnh tranh append, phục hồi record cắt cụt, compaction |
+| Atomic replace | Readers avoid half-written target files under supported conditions | Two writers reading stale state concurrently |
+| File lock / advisory lock | Coordinates cooperating processes | Uncooperative processes; cross-platform nuances |
+| Optimistic concurrency / version | Detects changes since read | Requires atomic check-and-write |
+| Transactional database | Multi-record updates with isolation/atomicity | Fixing broken business logic |
+| Append-only log | Avoids certain in-place edits, keeps events | Append contention, truncated-tail recovery, compaction |
 
-### Một thiết kế đúng cần quy tắc sở hữu
+### Sound Design Needs Clear Ownership Rules
 
-Nếu nhiều writer phải cập nhật cùng trạng thái thường xuyên và cần tính đúng mạnh, **đặt trạng thái trong database hoặc dịch vụ sở hữu duy nhất** có thể đơn giản hơn tự viết giao thức khóa tệp. Một log append-only cũng cần quy định **kích thước record, vị trí commit, checksum, khôi phục sau crash và cơ chế multi-writer**.
+If multiple writers frequently update shared state needing strong correctness, **storing state in a database or single-owner service** is often simpler than rolling custom file-locking protocols. An append-only log likewise needs clear definitions for **record framing, commit boundaries, checksums, crash recovery, and multi-writer serialization**.
 
-### Checksum không sửa lost update
+### Checksums Do Not Fix Lost Updates
 
-Một file bị ghi đè bằng nội dung `{"counter":11}` hoàn toàn hợp lệ có thể có checksum đúng. Checksum chỉ kiểm tra một dạng **tính toàn vẹn dữ liệu**, không chứng minh rằng hai yêu cầu tăng counter đã được xử lý đủ.
+A file overwritten with `{"counter":11}` is completely valid and passes checksums. Checksums verify **byte integrity**, not that both increment requests took effect.
 
-## 29. Độ bền, sao lưu và tính nhất quán sau sự cố
+## 29. Durability, Backups, and Post-Failure Consistency
 
-Cần phân biệt:
+Distinguish:
 
-1. **File tồn tại:** có tên trong filesystem ở thời điểm quan sát.
-2. **File hợp lệ:** parser và schema chấp nhận bytes.
-3. **File được ghi bền:** theo bảo đảm hệ thống, nội dung đã được đồng bộ cần thiết.
-4. **Hệ thống có thể khôi phục:** có bản backup/log/phiên bản đúng và quy trình phục hồi đã được kiểm thử.
+1. **File exists:** its name appears in the filesystem when inspected.
+2. **File is valid:** parsers and schemas accept its bytes.
+3. **File was written durably:** under system guarantees, contents synced as required.
+4. **System is recoverable:** valid backups/logs/versions and a tested restore procedure exist.
 
-### Không đồng nhất lưu thành công với có backup
+### Do Not Confuse Save Success with Having Backups
 
-Nếu một chương trình ghi đè file với dữ liệu nghiệp vụ sai và `fsync` thành công, dữ liệu **sai** có thể được lưu rất bền. Cần **backup/version history** để khôi phục nội dung đúng trước đó.
+If a program overwrites a file with wrong business data and `fsync` succeeds, **wrong data** is persisted very durably. You need **backups/version history** to restore earlier valid content.
 
-### Sao lưu trong lúc dữ liệu đang thay đổi
+### Backing Up Actively Changing Data
 
-Copy file ứng dụng trong khi process khác đang ghi có thể thu được dữ liệu không nhất quán. Với database, phải dùng **giao thức backup/transaction log/snapshot** được hệ thống hỗ trợ; không tự copy vài file DB đang mở rồi kỳ vọng một bản backup hợp lệ.
+Copying application files while another process writes can yield an inconsistent snapshot. For databases, use **supported backup/transaction-log/snapshot protocols**; never copy arbitrary open DB files hoping for a valid backup.
 
-### Xác minh bản backup
+### Verifying Backups
 
-Một chiến lược phục hồi đáng tin:
+A reliable recovery strategy includes:
 
-- Có lịch backup và retention phù hợp.
-- Bản backup được bảo vệ khỏi quyền xóa không cần thiết.
-- Có checksum/hash và chính sách xác minh nguồn nếu cần.
-- Có **restore test** định kỳ trên môi trường phù hợp.
-- Có quy tắc mã hóa và quản lý khóa, tránh backup lưu secret công khai.
+- Appropriate backup schedules and retention.
+- Protection against unnecessary deletion permissions on backups.
+- Checksums/hashes and source verification policies where needed.
+- Periodic **restore tests** in an appropriate environment.
+- Encryption and key management avoiding plaintext secrets in backups.
 
-**Backup chưa được thử khôi phục** chỉ là một giả định về khả năng phục hồi.
+**An untested backup** is merely an assumption about recoverability.
 
-## 30. Streaming, buffering và độ phức tạp khi đọc tệp
+## 30. Streaming, Buffering, and Complexity When Reading Files
 
-Đọc một file theo `read_bytes()` là đơn giản nhưng thường phải giữ **toàn bộ bytes trong RAM**:
+Reading an entire file with `read_bytes()` is simple yet typically holds **all bytes in RAM**:
 
 ```python
-raw = open("events.log", "rb").read()  # Ví dụ, cần đóng file rõ trong code thật.
+raw = open("events.log", "rb").read()  # Example; always close files properly in production.
 ```
 
-Với một file kích thước `N` byte, vùng dữ liệu được đọc có chi phí bộ nhớ **`O(N)`** theo mô hình đơn giản, chưa tính overhead parser và object. Khi file rất lớn, đây có thể là nút thắt nghiêm trọng.
+For an `N`-byte file, the read buffer costs **`O(N)` memory** in the simple model, before parser and object overhead. For huge files, this becomes a severe bottleneck.
 
-### Streaming theo khối
+### Chunked Streaming
 
 ```python
 from pathlib import Path
@@ -1542,7 +1542,7 @@ from pathlib import Path
 
 def count_bytes(path: Path, block_size: int = 64 * 1024) -> int:
     if block_size <= 0:
-        raise ValueError("block_size phải dương")
+        raise ValueError("block_size must be positive")
     total = 0
     with path.open("rb") as handle:
         while True:
@@ -1552,61 +1552,61 @@ def count_bytes(path: Path, block_size: int = 64 * 1024) -> int:
             total += len(block)
 ```
 
-Hàm chỉ cần giữ **một buffer đang xử lý**, nên bộ nhớ ứng dụng cho khối là khoảng `O(B)` với `B` là `block_size`, không phụ thuộc trực tiếp tổng kích thước file. Chi phí thời gian vẫn phải duyệt mọi byte, ít nhất `Ω(N)` trong mô hình đọc hết.
+This function holds only **one active chunk buffer**, so application chunk memory stays roughly `O(B)` for `B = block_size`, independent of total file size. Time complexity still scans every byte, at least `Ω(N)` when reading the full file.
 
-### Kích thước block tạo đánh đổi
+### Block Size Trade-Offs
 
-Nếu block rất nhỏ, ví dụ 1 byte:
+If blocks are tiny (e.g., 1 byte):
 
-- Số lần gọi API rất lớn.
-- Overhead vòng lặp/hàm có thể chi phối.
+- API call counts explode.
+- Loop and function-call overhead dominates.
 
-Nếu block rất lớn:
+If blocks are huge:
 
-- Giảm overhead gọi nhưng tăng RAM tạm.
-- Có thể giảm tính linh hoạt trong pipeline hoặc gây latency đỉnh.
+- Fewer calls yet higher transient RAM usage.
+- Can reduce pipeline responsiveness or cause latency spikes.
 
-Block 64 KiB hoặc 1 MiB thường là **điểm khởi đầu để đo**, không phải kích thước tối ưu chung.
+Blocks of 64 KiB or 1 MiB are typical **starting points to benchmark**, not universal optima.
 
-### Buffered I/O có thể làm thay số system call
+### Buffered I/O Changes System-Call Counts
 
-Một lời gọi `read(100)` ở tầng Python không nhất thiết tạo đúng một syscall `read(100)`. Lớp `BufferedReader` có thể đọc trước một khối lớn rồi trả dữ liệu từ buffer cho các lần gọi sau.
+Calling `read(100)` in Python does not necessarily issue one `read(100)` syscall. `BufferedReader` may prefetch a larger block and serve subsequent small reads from its buffer.
 
-### Thời gian CPU và I/O tách biệt
+### Separate CPU Time from I/O Time
 
-Một chương trình parse CSV 10 GB có thể bị chi phối bởi:
+Parsing a 10 GB CSV can be bottlenecked by:
 
-- Thiết bị lưu trữ/page cache.
-- Decode UTF-8 và xử lý dấu nháy.
-- Cấp phát một số lượng rất lớn object chuỗi.
-- Validation hoặc chuyển đổi kiểu.
-- Ghi sang định dạng đầu ra.
+- Storage device / page cache.
+- UTF-8 decoding and quote parsing.
+- Allocating vast numbers of string objects.
+- Validation or type conversion.
+- Writing the output format.
 
-Cần đo **wall-clock time, CPU time, RAM đỉnh, bytes đọc/ghi, số record và throughput thực**, thay vì chỉ đếm độ dài code.
+Measure **wall-clock time, CPU time, peak RAM, bytes read/written, record counts, and sustained throughput** instead of guessing from code brevity.
 
-### Khi cần truy cập ngẫu nhiên
+### When Random Access Is Needed
 
-Tệp text biến độ dài như CSV/JSON/UTF-8 thường không hỗ trợ suy ra “record thứ một triệu ở byte offset nào” chỉ bằng `index * record_size`. Một số file binary có **record kích thước cố định** hoặc **offset index** có thể hỗ trợ seek trực tiếp hơn, nhưng còn phải xử lý header, alignment và tính nhất quán.
+Variable-length text formats like CSV/JSON/UTF-8 generally do not let you compute "where is the millionth record" via `index * record_size`. Some binary files with **fixed-size records** or **offset indexes** support direct seeking, though headers, alignment, and consistency still require management.
 
-## 31. Nén, kiểm tra toàn vẹn, mã hóa và chữ ký
+## 31. Compression, Integrity Checks, Encryption, and Signatures
 
-Một tệp có thể được lưu/transmit qua nhiều lớp biến đổi:
+A file can be stored/transmitted through layered transformations:
 
 ```text
-Dữ liệu logic
-  -> Serialize theo schema (ví dụ JSON UTF-8)
-  -> Compress (ví dụ gzip) nếu có ích
-  -> Encrypt (nếu bảo vệ bí mật)
-  -> Ghi xuống tệp / gửi mạng
+Logical data
+  -> Serialize per schema (e.g., UTF-8 JSON)
+  -> Compress (e.g., gzip) if beneficial
+  -> Encrypt (if protecting confidentiality)
+  -> Write to file / send over network
 ```
 
-Khi đọc, hệ thống phải **đảo chiều các bước** bằng công cụ/thông tin thích hợp. Thứ tự cụ thể và metadata cần được định nghĩa bởi một **định dạng container/giao thức rõ ràng**, không chỉ truyền chuỗi bytes không nói rõ đã mã hóa thế nào.
+On reads, the system must **reverse those layers** with matching tools and metadata. Exact ordering and metadata belong in an **explicit container format or protocol**, not raw undocumented byte blobs.
 
 ### Compression
 
-Nén giảm kích thước khi dữ liệu có mẫu lặp/phân bố phù hợp. Tệp văn bản log có thể nén rất tốt; ảnh JPEG đã nén hoặc dữ liệu ngẫu nhiên có thể khó giảm thêm.
+Compression shrinks size when data contains exploitable patterns/redundancy. Text logs often compress well; already-compressed JPEGs or random data barely shrink.
 
-Ví dụ:
+Example:
 
 ```python
 import gzip
@@ -1620,11 +1620,11 @@ restored = gzip.decompress(Path("events.gz").read_bytes())
 assert restored == text
 ```
 
-Một file gzip là **binary**, dù dữ liệu gốc là text. Nó có header, nội dung nén và metadata/checksum theo định dạng.
+A gzip file is **binary** even when compressing text. It carries format headers, compressed payload, and trailer checksums/metadata.
 
-### Checksum và hash
+### Checksums and Hashes
 
-Để phát hiện khác biệt ngoài ý muốn, có thể tính hash:
+To detect unintended differences, compute a hash:
 
 ```python
 import hashlib
@@ -1639,77 +1639,77 @@ def sha256_of_file(path: Path) -> str:
     return digest.hexdigest()
 ```
 
-Hash giúp so sánh nội dung hoặc kiểm tra tính toàn vẹn với một digest **đến từ nguồn đáng tin**. Nếu attacker có thể thay cả file lẫn checksum lưu cạnh file, chỉ so hash với checksum do cùng attacker cung cấp **không xác thực nguồn**.
+Hashes verify content integrity against a digest **obtained from a trusted source**. If an attacker can modify both the file and an adjacent checksum file, matching the attacker-provided checksum **does not authenticate the origin**.
 
-### Chữ ký số và authenticated encryption
+### Digital Signatures and Authenticated Encryption
 
-- **Chữ ký số** có thể giúp xác minh dữ liệu do bên giữ khóa ký hợp lệ phát hành theo giao thức/thuật toán phù hợp.
-- **Authenticated encryption** có thể bảo vệ bí mật và tính toàn vẹn của ciphertext, khi nonce/key và quy tắc sử dụng được xử lý đúng.
-- **TLS** bảo vệ kênh truyền giữa các endpoint được xác định; không tự bảo đảm file lưu ở máy nhận sẽ được phân quyền đúng.
+- **Digital signatures** verify data issued by a valid signing key under a matching cryptographic protocol.
+- **Authenticated encryption** protects both confidentiality and integrity of ciphertext when nonces, keys, and rules are handled properly.
+- **TLS** secures transport between authenticated endpoints; it does not ensure files stored on the receiving machine have safe permissions.
 
-Không nên thiết kế mã hóa bằng “XOR tự nghĩ” hoặc tự chế định dạng bảo mật mà không có tiêu chuẩn, kiểm thử và quản lý khóa.
+Never invent custom "XOR encryption" or ad hoc security formats lacking established standards, review, and key management.
 
-### Nén cũng là rủi ro tài nguyên
+### Compression Is Also a Resource Risk
 
-File nén 1 MB có thể giải ra hàng GB. Phần mềm nhận không tin cậy cần **giới hạn dữ liệu đã giải nén**, không chỉ giới hạn kích thước file đầu vào.
+A 1 MB archive can decompress to gigabytes. Software handling untrusted archives must **cap decompressed output size**, not just input file size.
 
-## 32. Chọn định dạng theo nhu cầu, không theo thói quen
+## 32. Choosing Formats by Requirements, Not Habit
 
-Không tồn tại một định dạng tốt nhất cho **mọi loại dữ liệu**. Hãy bắt đầu từ yêu cầu thay vì hỏi định dạng nào “hiện đại nhất”.
+No single format is best for **every kind of data**. Start from requirements rather than asking which format is "most modern."
 
-### Ma trận lựa chọn
+### Selection Matrix
 
-| Bài toán | Lựa chọn thường phù hợp để đánh giá | Câu hỏi phải xác nhận |
+| Use case | Reasonable candidates to evaluate | Questions to confirm |
 | --- | --- | --- |
-| Ghi chú người dùng dễ đọc | UTF-8 text/Markdown | Encoding, line ending, concurrency |
-| Cấu hình ứng dụng | JSON, TOML, YAML hoặc định dạng nền tảng | Comments, schema, secret, atomic update |
-| Xuất bảng cho công cụ spreadsheet | CSV/TSV hoặc XLSX | Dialect, Unicode, kiểu ô, formula injection |
-| API request/response phổ biến | JSON UTF-8 | Validation, số lớn, null, version |
-| Log có nhiều sự kiện append/stream | NDJSON, record binary, event store | Partial record, rotation, retention, ordering |
-| RPC nhiều ngôn ngữ | Protobuf/Avro/CBOR/JSON | Schema, version, công cụ sinh mã, kích thước |
-| Cảm biến dùng băng thông/CPU hạn chế | Fixed binary schema, CBOR, Protobuf | Dải giá trị, endian, schema ID, năng lượng |
-| Truy vấn phân tích vài cột trên tập lớn | Parquet hoặc định dạng cột | Projection, compression, schema, transaction layer |
-| Hình ảnh/âm thanh/video | Chuẩn media binary phù hợp | Codec, metadata, kích thước, quyền/phát |
-| Dữ liệu quan hệ nhiều người sửa | Database có transaction | Consistency, index, backup, quyền truy cập |
+| Human-editable user notes | UTF-8 text/Markdown | Encoding, line endings, concurrency |
+| Application configuration | JSON, TOML, YAML, or platform format | Comments, schemas, secrets, atomic updates |
+| Tabular exports for spreadsheets | CSV/TSV or XLSX | Dialect, Unicode, cell types, formula injection |
+| General API requests/responses | UTF-8 JSON | Validation, large ints, nulls, versioning |
+| Append/stream event logs | NDJSON, binary records, event store | Partial records, rotation, retention, ordering |
+| Polyglot RPCs | Protobuf/Avro/CBOR/JSON | Schemas, versioning, codegen, size |
+| Bandwidth/CPU-constrained sensors | Fixed binary schema, CBOR, Protobuf | Value ranges, endianness, schema IDs, power |
+| Columnar analytics on large datasets | Parquet or columnar formats | Projection, compression, schemas, transaction layer |
+| Images/audio/video | Standard binary media formats | Codecs, metadata, size, permissions/streaming |
+| Multi-writer relational data | Transactional database | Consistency, indexes, backups, access control |
 
-### Sáu chiều so sánh
+### Six Comparison Dimensions
 
-1. **Khả năng đọc/sửa bằng mắt:** text thường dễ hơn binary.
-2. **Kích thước và tốc độ:** phụ thuộc payload/schema/nén/implementation.
-3. **Khả năng mở rộng phiên bản:** có hay không schema/field ID/version strategy.
-4. **Mô hình truy cập:** đọc toàn bộ, stream, append, random access, scan cột.
-5. **Tính tương thích hệ sinh thái:** công cụ/khách hàng hiện có đọc được không?
-6. **Tính đúng và bảo mật:** parser, validation, giới hạn, giao dịch, quyền, durability.
+1. **Human readability/editability:** text is usually easier than binary.
+2. **Size and speed:** depends on payloads, schemas, compression, and implementations.
+3. **Version extensibility:** schemas, field IDs, and evolution strategies.
+4. **Access pattern:** full read, streaming, append, random access, column scans.
+5. **Ecosystem compatibility:** can existing tools and consumers read it?
+6. **Correctness and security:** parsers, validation, limits, transactions, permissions, durability.
 
-### Khi nào JSON không đủ?
+### When Is JSON Not Enough?
 
-Một file JSON rất lớn cần được **cập nhật một field nhỏ** có thể buộc đọc/parse/serialize toàn file, tùy cấu trúc. Nếu hệ thống cần nhiều writer, tìm kiếm theo key, transaction và kiểm soát phiên bản, việc chuyển sang **database** có thể phù hợp hơn thay vì cố phát triển một “database mini” trong một file JSON.
+Updating a **small field inside a massive JSON file** may force reading, parsing, and re-serializing the entire file depending on structure. When systems need concurrent writers, keyed lookups, transactions, and version control, moving to a **database** usually beats building a "mini database inside a JSON file."
 
-### Khi nào binary không phải lựa chọn tốt?
+### When Is Binary a Poor Choice?
 
-Nếu yêu cầu chính là **người vận hành có thể mở và sửa cấu hình bằng editor**, tiết kiệm vài trăm byte bằng binary có thể không đáng so với công cụ debug và rủi ro migration. Lựa chọn nên dựa trên **workload và quy trình vận hành**, không chỉ tốc độ microbenchmark.
+If the primary need is **operators opening and editing configs in a text editor**, saving a few hundred bytes via binary rarely justifies losing debuggability and adding migration friction. Choose by **workload and operational workflow**, not microbenchmark speed alone.
 
-## 33. Case study 1: xuất báo cáo CSV với tên tiếng Việt
+## 33. Case Study 1: Exporting a CSV Report with Vietnamese Names
 
-Một hệ thống bán hàng cần xuất danh sách đơn cho kế toán:
+A sales system needs to export an order list for accounting:
 
 ```text
-Mã đơn | Tên khách | Tổng tiền (đơn vị nhỏ nhất)
-OD-01  | Hà        | 32000
-OD-02  | Minh, An  | 45000
+Order ID | Customer Name | Total (minor units)
+OD-01    | Hà            | 32000
+OD-02    | Minh, An      | 45000
 ```
 
-### Yêu cầu hợp đồng
+### Contract Requirements
 
-- Encoding UTF-8; phía nhận có biết xử lý BOM hay không?
-- Dấu phân cách là comma, semicolon hay tab?
-- Hàng đầu là header.
-- Mã `OD-01` là chuỗi, không được tự đổi kiểu.
-- Số tiền là integer đơn vị nhỏ nhất, không dùng float để tính tiền.
-- Dữ liệu người dùng không được phép biến thành công thức spreadsheet ngoài ý muốn.
-- Trường chứa dấu phẩy và newline phải được quote đúng.
+- UTF-8 encoding; does the consumer expect or handle a BOM?
+- Delimiter: comma, semicolon, or tab?
+- First row is the header.
+- Code `OD-01` is a string and must not be coerced.
+- Money is an integer in minor units—never floats.
+- User-supplied data must not turn into unintended spreadsheet formulas.
+- Fields containing commas and newlines must be properly quoted.
 
-### Mã xuất dữ liệu
+### Export Code
 
 ```python
 import csv
@@ -1724,7 +1724,7 @@ def export_orders(path: Path, rows: list[dict[str, object]]) -> None:
         for row in rows:
             amount = row["amount_minor"]
             if type(amount) is not int or amount < 0:
-                raise ValueError("amount_minor phải là số nguyên không âm")
+                raise ValueError("amount_minor must be a non-negative integer")
             writer.writerow({
                 "order_id": str(row["order_id"]),
                 "customer_name": str(row["customer_name"]),
@@ -1732,19 +1732,19 @@ def export_orders(path: Path, rows: list[dict[str, object]]) -> None:
             })
 ```
 
-Đoạn mã minh họa encoding, quoting và kiểm tra số tiền. Nó **chưa xử lý CSV formula injection cho field do người dùng kiểm soát**, cũng chưa bảo đảm file được ghi nguyên tử hoặc bền sau crash.
+This snippet illustrates encoding, quoting, and integer amount checks. It **does not yet defend against CSV formula injection on user-controlled fields**, nor guarantee atomic or crash-durable file writes.
 
-### Xử lý formula injection đúng tầng
+### Handling Formula Injection at the Right Layer
 
-Đừng mặc định CSV writer tự bảo đảm ứng dụng bảng tính sẽ không thực thi công thức. Cần xác định **phần mềm spreadsheet đích**, quy tắc import, cách bảo vệ cell text và các ký tự/chuỗi có thể bị diễn giải thành công thức. Có trường hợp chọn **XLSX với kiểu cell text** sẽ dễ kiểm soát hơn; cũng cần kiểm tra các công cụ xuất khác và không tự tin rằng một ký tự escape giải quyết mọi dialect.
+Never assume `csv.writer` prevents spreadsheets from executing formulas. Identify the **target spreadsheet software**, import rules, text-cell protections, and characters/prefixes interpreted as formulas. In some cases, exporting **XLSX with explicit text cell types** gives cleaner control; also test downstream tools rather than trusting a single escape character across every dialect.
 
-### Xử lý rollback khi export lỗi
+### Handling Rollback When an Export Fails Mid-Way
 
-Nếu xuất 1 triệu record mà record thứ 500.000 sai, file có thể đã được ghi một nửa. Để không công bố file lỗi, có thể **ghi file tạm → validate → atomic replace** theo các điều kiện của hệ điều hành. Trong một hệ thống lớn, job export thường tạo artifact riêng có trạng thái `PENDING`/`READY` thay vì ghi đè tên dùng chung ngay lập tức.
+If exporting 1 million rows hits a validation error at row 500,000, the file may already be half-written. To avoid publishing a corrupt file, **write to a temporary file → validate → atomic replace** per OS constraints. In larger systems, export jobs typically produce separate artifacts transitioning from `PENDING` to `READY` instead of overwriting a shared filename directly.
 
-## 34. Case study 2: cập nhật JSON cấu hình không mất bản cũ
+## 34. Case Study 2: Updating a JSON Config Without Losing the Old Version
 
-Một dịch vụ có file:
+A service has a file:
 
 ```json
 {
@@ -1754,689 +1754,689 @@ Một dịch vụ có file:
 }
 ```
 
-Người quản trị muốn đổi `retry_limit` từ 3 lên 5. Yêu cầu:
+An administrator wants to change `retry_limit` from 3 to 5. Requirements:
 
-1. Phải giữ được cấu hình cũ nếu input mới không hợp lệ.
-2. Người đọc không thấy JSON đang bị ghi nửa chừng.
-3. Dịch vụ không được nhận giá trị port không hợp lệ hoặc retry âm.
-4. Nếu nhiều người cập nhật cùng lúc, tránh mất cập nhật.
-5. Có thể kiểm tra lại phiên bản và phục hồi khi sự cố.
+1. Preserve the old config if the new input is invalid.
+2. Readers never observe half-written JSON.
+3. The service never receives an invalid port or negative retry limit.
+4. Concurrent updates do not silently lose changes.
+5. Versions can be audited and restored after failure.
 
-### Cách xử lý khái niệm
+### Conceptual Flow
 
 ```mermaid
 flowchart TD
-    A["Đọc cấu hình hiện hành + version"] --> B["Tạo bản cấu hình dự kiến"]
-    B --> C{"Validate schema và nghiệp vụ"}
-    C -- "Sai" --> D["Từ chối, giữ nguyên cấu hình cũ"]
-    C -- "Đúng" --> E["Kiểm tra quyền/version với cơ chế đồng bộ"]
-    E --> F["Viết tệp tạm cùng filesystem"]
-    F --> G["Flush/fsync theo độ bền yêu cầu"]
-    G --> H["Atomic replace và sync directory khi phù hợp"]
-    H --> I["Thông báo/reload có kiểm soát"]
+    A["Read current config + version"] --> B["Build candidate config"]
+    B --> C{"Validate schema and business rules"}
+    C -- "Invalid" --> D["Reject; keep current config untouched"]
+    C -- "Valid" --> E["Check permissions/version with sync mechanism"]
+    E --> F["Write temp file on same filesystem"]
+    F --> G["Flush/fsync per durability requirement"]
+    G --> H["Atomic replace and directory sync where appropriate"]
+    H --> I["Controlled notification/reload"]
 ```
 
-### Ví dụ validation đơn giản
+### Simple Validation Example
 
 ```python
 def validate_config(value):
     if not isinstance(value, dict):
-        raise ValueError("Config phải là object")
+        raise ValueError("Config must be an object")
     if value.get("schema_version") != 1:
-        raise ValueError("Phiên bản không hỗ trợ")
+        raise ValueError("Unsupported version")
     port = value.get("listen_port")
     retry = value.get("retry_limit")
     if type(port) is not int or not (1 <= port <= 65535):
-        raise ValueError("Port ngoài miền hợp lệ")
+        raise ValueError("Port out of valid range")
     if type(retry) is not int or not (0 <= retry <= 20):
-        raise ValueError("retry_limit ngoài miền hợp lệ")
+        raise ValueError("retry_limit out of valid range")
     return value
 ```
 
-Trong Python, `bool` là subclass của `int`. Dùng `type(port) is int` ở ví dụ này tránh vô tình chấp nhận `True` làm port 1. Một schema thật còn nên kiểm tra **field thừa, kiểu thiếu, quyền và các phụ thuộc**.
+In Python, `bool` subclasses `int`. Using `type(port) is int` here avoids accidentally accepting `True` as port 1. A real schema validator should also check **extra fields, missing types, permissions, and cross-field dependencies**.
 
-### Điểm khó: concurrent writers
+### The Hard Part: Concurrent Writers
 
-Hai quản trị viên cùng đọc version 1, mỗi người sửa một field khác nhau, rồi cùng replace file. Nếu không có khóa/kiểm tra version gắn với write, **bản ghi sau có thể ghi đè thay đổi của bản trước** dù hai lần replace đều nguyên tử.
+Two admins read version 1, each edits a different field, and both replace the file. Without locking or write-time version checks, **the second write overwrites the first admin's change** even though both replaces were atomic.
 
-Muốn bảo đảm cập nhật hợp nhất, cần **giao thức đồng bộ/tài nguyên sở hữu chung**. Nếu cấu hình được nhiều thành phần sửa liên tục, lưu trạng thái trong database/config store có transaction và watch/version có thể phù hợp hơn.
+Guaranteeing merged updates requires **coordination protocols or single-owner resource access**. If multiple components modify config continuously, a database or config store supporting transactions and watches/versioning may fit better.
 
-## 35. Case study 3: từ bản ghi sensor nhị phân tới phân tích dữ liệu
+## 35. Case Study 3: From Binary Sensor Records to Data Analytics
 
-Một hệ thống IoT có hàng nghìn cảm biến, mỗi cảm biến gửi giá trị nhiệt độ theo chu kỳ. Ta muốn lưu dữ liệu ban đầu nhỏ gọn, giải mã được qua nhiều phiên bản, rồi phân tích lịch sử theo thời gian.
+An IoT platform has thousands of sensors periodically reporting temperatures. We want compact raw storage, decodable across versions, and time-series historical analytics.
 
-### Yêu cầu của hệ thống
+### System Requirements
 
-- Payload mỗi bản ghi phải có kích thước rõ.
-- Tránh nhầm nhiệt độ `milli °C` với `°C`.
-- Có định danh sensor và thời điểm đo.
-- Không mất thông tin khi dữ liệu đến trễ/nhận trùng.
-- Có thể lưu hàng triệu record rồi truy vấn một vài cột hiệu quả.
-- Cần một cách phát hiện record bị cắt cụt hoặc sai format.
+- Explicit per-record payload size.
+- No confusion between `milli °C` and `°C`.
+- Sensor identity and measurement time recorded.
+- No data loss when readings arrive late or duplicated.
+- Store millions of records and query a few columns efficiently.
+- Detect truncated or malformed records.
 
-### Thiết kế record on-wire
+### Designing the On-Wire Record
 
-Ví dụ một message binary có:
+Example binary message fields:
 
 ```text
 Magic/version | sensor_id | timestamp_ms | temp_milli_c | quality
 ```
 
-Hợp đồng phải nêu:
+The contract must specify:
 
-1. Độ dài từng trường và signedness.
+1. Exact width and signedness of each field.
 2. **Byte order**.
-3. Timezone và **epoch** của `timestamp_ms`, ví dụ milliseconds kể từ Unix epoch UTC.
-4. Dải giá trị của nhiệt độ và ý nghĩa `quality`.
-5. Quy tắc thứ tự, duplicate và message version.
+3. Timezone and **epoch** of `timestamp_ms`, e.g., milliseconds since Unix epoch UTC.
+4. Valid temperature range and meaning of `quality`.
+5. Ordering, duplicate handling, and message version rules.
 
-### Đừng dựa vào thứ tự gói để nhận biết thời gian đo
+### Never Rely on Packet Arrival Order to Infer Measurement Time
 
-Mạng có thể delay hoặc reorder packet. Nếu server dùng “thời điểm nhận” làm thời điểm sensor đo, dữ liệu có thể sai khi mất kết nối rồi gửi bù.
+Networks delay or reorder packets. If the server uses "arrival time" as the sensor's measurement time, offline buffering followed by catch-up bursts will distort timelines.
 
-Một bản ghi có thể lưu cả:
+Each record can carry:
 
-- `measured_at` — thời điểm **thiết bị đo** theo nguồn đồng hồ đã chọn.
-- `received_at` — thời điểm **server nhận**.
-- `sequence` — số thứ tự per device dùng để kiểm tra thiếu/trùng theo giao thức.
+- `measured_at` — **device measurement timestamp** under the chosen clock source.
+- `received_at` — **server receipt timestamp**.
+- `sequence` — per-device sequence number used to spot gaps/duplicates per protocol.
 
-Các trường này có ngữ nghĩa khác nhau; đồng hồ sensor có thể lệch, nên cần chính sách hiệu chỉnh và dữ liệu chất lượng.
+These fields carry distinct meanings; sensor clocks can drift, requiring calibration policies and quality flags.
 
-### Chuyển sang kho phân tích
+### Moving into the Analytics Store
 
-Luồng xử lý khái niệm:
+Conceptual pipeline:
 
 ```mermaid
 flowchart LR
-    S["Sensor bytes"] --> G["Gateway: kiểm tra header/version"]
+    S["Sensor bytes"] --> G["Gateway: check header/version"]
     G --> V["Decode + validate + deduplicate"]
-    V --> L["Log/message store có durability"]
+    V --> L["Durable log/message store"]
     L --> P["Batch/stream transform"]
     P --> C["Parquet/columnar partitions"]
     C --> Q["Query: time range, sensor_id, aggregation"]
 ```
 
-Ở khâu truyền/tiếp nhận có thể dùng định dạng binary để giảm overhead. Ở kho phân tích, Parquet có thể giúp lọc cột và nén. **Hai nơi không buộc phải dùng cùng định dạng**; việc chuyển định dạng phải giữ hợp đồng schema và tính toàn vẹn.
+Ingestion can use binary records to minimize wire overhead, while analytics uses Parquet for column pruning and compression. **Both stages need not share one format**; format conversion must preserve schema contracts and integrity.
 
-### Bảo đảm xử lý và chống trùng
+### Delivery Semantics and Deduplication
 
-Nếu gateway retry khi không nhận ACK, server có thể thấy cùng record hai lần. Một khóa logic như `(sensor_id, sequence)` có thể hỗ trợ deduplication trong một khoảng/vòng đời định danh xác định. Không nên mặc định `sequence` tăng vô hạn: có thể wrap hoặc reset sau restart; giao thức cần quy định.
+If a gateway retries after missing an ACK, the server may see the same record twice. A logical key like `(sensor_id, sequence)` aids deduplication over a bounded identifier lifetime. Never assume `sequence` grows endlessly without wrapping or resetting on reboot; the protocol must define this.
 
-### Khi nào dùng CSV thay binary?
+### When to Use CSV Instead of Binary?
 
-Nếu chỉ có vài cảm biến và kỹ thuật viên cần mở nội dung trực tiếp bằng spreadsheet, CSV có thể đơn giản hơn. Nếu có hàng triệu record/giây và băng thông/CPU nhạy cảm, cần benchmark định dạng compact và pipeline. **Tải thực tế**, không phải nhãn “nhị phân”, quyết định.
+With a handful of sensors and technicians opening data directly in spreadsheets, CSV may be simpler. With millions of records per second and tight bandwidth/CPU budgets, benchmark compact formats and streaming pipelines. **Actual workload**, not the label "binary," decides.
 
-## 36. Những nhầm lẫn thường gặp
+## 36. Common Misconceptions
 
-### “Tệp text không chứa binary”
+### "Text files do not contain binary"
 
-Sai. Trên filesystem, **mọi file thường đều là bytes**. “Text” nghĩa là bytes được diễn giải thành ký tự theo encoding và định dạng đã chọn.
+False. On a filesystem, **every regular file is bytes**. "Text" means bytes are interpreted as characters under a chosen encoding and format.
 
-### “Đổi `.bin` thành `.txt` sẽ biến file thành text”
+### "Renaming `.bin` to `.txt` turns a file into text"
 
-Không. Đuôi không thay nội dung. Cần **chuyển đổi/encode** theo định dạng mong muốn.
+No. Extensions do not alter bytes. You must **convert/encode** into the desired format.
 
-### “Chương trình biết encoding chỉ từ bytes”
+### "Programs can always deduce encoding from raw bytes alone"
 
-Không có cách tổng quát luôn đúng. Một số encoding có BOM hoặc signature; UTF-8 có tính chất phát hiện byte không hợp lệ, nhưng nhiều đoạn bytes có thể được hiểu theo nhiều bảng mã. Cần **hợp đồng/metadata đáng tin**.
+No universal guarantee exists. Some encodings carry BOMs or signatures; UTF-8 catches invalid byte sequences, yet many byte arrays are valid in multiple codepages. Rely on **trusted contracts/metadata**.
 
-### “`len(text)` luôn bằng số byte trên đĩa”
+### "`len(text)` always equals bytes on disk"
 
-Không. Một Unicode code point có thể chiếm nhiều byte UTF-8; một grapheme cũng có thể chứa nhiều code point.
+No. One Unicode code point can take multiple UTF-8 bytes; one visual grapheme can comprise multiple code points.
 
-### “UTF-8 đọc được ASCII thì mọi text legacy đều là UTF-8”
+### "Since UTF-8 reads ASCII, all legacy text files are UTF-8"
 
-Không. Nhiều encoding cũ có byte không hợp lệ theo UTF-8 hoặc được giải mã sai dù không ném exception.
+No. Many legacy encodings contain bytes invalid in UTF-8 or silently decode into wrong characters without raising errors.
 
-### “Cứ dùng `errors='ignore'` là sửa được file hỏng”
+### "Using `errors='ignore'` fixes corrupt files"
 
-Không. Chính sách này có thể xóa dữ liệu không báo, phá ID, chuỗi kiểm tra và văn bản quan trọng.
+No. It drops data silently, breaking IDs, validation strings, and critical text.
 
-### “BOM luôn bắt buộc với UTF-8”
+### "UTF-8 always requires a BOM"
 
-Không. UTF-8 không cần BOM để quy định byte order. Một số công cụ thêm BOM theo convention; parser cần chính sách rõ.
+No. UTF-8 does not need a BOM for byte ordering. Some tools emit BOMs by convention; parsers need an explicit policy.
 
-### “Newline chỉ có `\n`”
+### "Newlines are always `\n`"
 
-Không. CRLF/CR còn xuất hiện. Text mode có thể chuẩn hóa newline, nhưng binary mode giữ byte thô.
+No. CRLF and CR also occur. Text mode may normalize newlines, whereas binary mode preserves raw bytes.
 
-### “Mỗi dòng vật lý trong CSV là một record”
+### "Every physical line in CSV is one record"
 
-Không luôn đúng. Field CSV trong dấu nháy có thể chứa newline và làm record trải qua nhiều dòng vật lý.
+Not always. Quoted CSV fields can embed newlines, spanning one logical record across multiple physical lines.
 
-### “`split(',')` là đủ để parse CSV”
+### "`split(',')` is enough to parse CSV"
 
-Không. Dấu phân cách có thể nằm trong trường được quote; có escape, dialect và newline riêng.
+No. Commas can appear inside quoted fields alongside escapes, dialects, and embedded newlines.
 
-### “CSV giữ kiểu số, ngày giờ và null chính xác mặc định”
+### "CSV preserves numeric, date, and null types accurately by default"
 
-Không. Ô CSV là văn bản theo dialect; ứng dụng import phải áp schema. Mã `00123` có thể cần được giữ như chuỗi.
+No. CSV cells are text governed by dialect; importers must apply schemas. Codes like `00123` may need preservation as strings.
 
-### “CSV writer tự ngăn công thức độc hại”
+### "A CSV writer prevents malicious formulas automatically"
 
-Không. Writer xử lý cấu trúc CSV, không bảo đảm phần mềm bảng tính không diễn giải giá trị đầu ô thành công thức.
+No. The writer handles CSV syntax; it does not prevent spreadsheets from evaluating leading formula prefixes.
 
-### “JSON có thể tự biểu diễn mọi kiểu object của ngôn ngữ”
+### "JSON can represent every language object natively"
 
-Không. JSON có tập kiểu nhỏ và không có kiểu ngày giờ/bytes/tuple/function native; phải quy định mapping.
+No. JSON has a small type set and lacks native datetimes, bytes, tuples, or functions; explicit mappings are required.
 
-### “Một JSON document chỉ cần parse được là dữ liệu hợp lệ”
+### "If JSON parses without error, the data is valid"
 
-Không. Còn schema, ràng buộc nghiệp vụ, phân quyền và tính nhất quán.
+No. Schemas, business constraints, permissions, and consistency still apply.
 
-### “JSON number lớn luôn an toàn giữa Python và JavaScript”
+### "Large JSON numbers are always safe between Python and JavaScript"
 
-Không. JavaScript `Number` không biểu diễn chính xác mọi số nguyên ngoài phạm vi safe integer.
+No. JavaScript `Number` loses exact integer precision outside the safe integer range.
 
-### “JSON cho phép comment và NaN theo chuẩn”
+### "Standard JSON allows comments and NaN"
 
-Không. JSON chuẩn không có comment, `NaN` hay `Infinity`. Một số parser/serializer có extension nhưng phải thống nhất dialect.
+No. Standard JSON permits neither comments nor `NaN`/`Infinity`. Extensions exist, requiring explicit dialect agreement.
 
-### “Hai key trùng trong JSON luôn tạo lỗi”
+### "Duplicate keys in JSON always cause an error"
 
-Không. Parser có thể giữ key cuối hoặc xử lý khác. Với đầu vào nhạy cảm cần chính sách phát hiện/tránh ambiguity.
+No. Parsers may keep the last key or behave differently. Reject duplicate keys or eliminate ambiguity on sensitive inputs.
 
-### “Object có key theo thứ tự nào cũng luôn serialize thành cùng bytes”
+### "An object's keys always serialize to identical bytes regardless of order"
 
-Không. Whitespace, escape, thứ tự key và định dạng number có thể khác. Hash/chữ ký trên JSON cần chuẩn hóa hoặc thỏa thuận byte chính xác.
+No. Whitespace, escaping, key ordering, and number formatting can differ. Hashing/signing JSON requires canonicalization or exact byte agreements.
 
-### “Số nguyên binary tự biết signedness và endianness”
+### "Binary integers carry their own signedness and endianness"
 
-Không. `FF FE` là hai byte; phải có schema/byte order mới giải mã đúng.
+No. `FF FE` is just two bytes; schemas/byte order must specify how to decode it.
 
-### “Cứ dump raw C struct xuống file sẽ portable”
+### "Dumping raw C structs to disk is portable"
 
-Không. Padding, alignment, ABI, compiler và endian làm layout native không phải hợp đồng bền vững liên nền tảng.
+No. Padding, alignment, ABI, compilers, and endianness make native memory layouts non-portable across platforms.
 
-### “Magic bytes chứng minh file không bị giả mạo”
+### "Magic bytes prove a file has not been tampered with"
 
-Không. Magic hỗ trợ nhận dạng định dạng, không có tính xác thực mật mã.
+No. Magic bytes aid format recognition; they offer no cryptographic authenticity.
 
-### “Binary luôn nhanh và nhỏ hơn text”
+### "Binary is always faster and smaller than text"
 
-Không phải trong mọi workload. JSON gzip có thể nhỏ hơn một định dạng binary không nén; parser/performance phụ thuộc thư viện, dữ liệu và phần cứng.
+Not across all workloads. Gzipped JSON can be smaller than uncompressed binary; parser speed depends on libraries, data, and hardware.
 
-### “Parquet là một database giao dịch”
+### "Parquet is a transactional database"
 
-Không. Parquet là định dạng file theo cột; tính giao dịch/quản lý phiên bản multi-writer cần thêm tầng hệ thống phù hợp.
+No. Parquet is a columnar file format; multi-writer transactions and versioning require an additional metadata/transaction layer.
 
-### “Schema thay đổi field name nhưng giữ kiểu thì không ảnh hưởng”
+### "Renaming a schema field without changing its type has no impact"
 
-Không. Reader cũ có thể không tìm thấy field, hoặc ngữ nghĩa/đơn vị đã đổi.
+No. Older readers may miss the field, or semantics/units may have changed.
 
-### “Serialize object thành file nghĩa là mọi thứ được phục hồi”
+### "Serializing an object to a file restores everything"
 
-Không. Connection, lock, OS descriptor, thread, aliasing và tài nguyên ngoài process có vòng đời riêng.
+No. Connections, locks, OS descriptors, threads, aliasing, and external resources have process-bound lifecycles.
 
-### “`pickle` an toàn vì file nằm trên đĩa”
+### "`pickle` is safe because the file sits on disk"
 
-Không. Nguồn file có thể bị thay, và unpickle đầu vào không tin cậy có thể thực thi hành vi nguy hiểm.
+No. File sources can be tampered with, and unpickling untrusted input can execute dangerous behavior.
 
-### “File nén nhỏ nên giải nén không thể tốn nhiều RAM”
+### "Small compressed files cannot consume much RAM when decompressed"
 
-Không. Compression ratio có thể rất lớn; cần giới hạn **kích thước đã giải nén**.
+No. Compression ratios can be huge; enforce caps on **decompressed size**.
 
-### “`write`, `flush` và `fsync` giống nhau”
+### "`write`, `flush`, and `fsync` are the same"
 
-Không. Chúng phục vụ các tầng/bảo đảm khác nhau. Bất kể vậy, `fsync` một file không biến nhiều file thành một transaction.
+No. They target different layers/guarantees. Even then, `fsync` on one file does not make multiple files a transaction.
 
-### “`os.replace` tự chống mất cập nhật giữa nhiều writer”
+### "`os.replace` automatically prevents lost updates across writers"
 
-Không. Atomic replace giúp tránh công bố file đang viết dở trong điều kiện thích hợp, nhưng hai writer vẫn có thể dựa trên cùng bản cũ và ghi đè nhau.
+No. Atomic replace avoids publishing half-written target files under suitable conditions, yet two writers can still read the same stale version and overwrite one another.
 
-### “File có checksum đúng nghĩa là đúng nghiệp vụ”
+### "A valid checksum means business correctness"
 
-Không. Dữ liệu hoàn toàn hợp lệ về bytes có thể chứa giá âm, sai tenant hoặc bản cập nhật bị mất.
+No. Byte-valid data can contain negative prices, wrong tenants, or lost updates.
 
-### “Có file trên đĩa nghĩa là đã có backup”
+### "Having a file on disk means having a backup"
 
-Không. Backup cần một bản có thể khôi phục với retention, integrity, quyền và restore test.
+No. Backups require recoverable copies with retention, integrity checks, isolated permissions, and restore testing.
 
-### “Path đúng thì file chắc chắn mở được”
+### "If the path is right, opening the file always succeeds"
 
-Không. Quyền truy cập, working directory, symlink, mount và policy OS ảnh hưởng kết quả.
+No. Permissions, working directory, symlinks, mounts, and OS policies affect outcomes.
 
-### “File đã đóng nghĩa là mất điện không thể mất dữ liệu”
+### "Closing a file guarantees zero data loss on power failure"
 
-Không có bảo đảm chung như vậy. Cần hiểu cache, sync, filesystem/device và quy trình ghi đã thiết kế.
+No universal guarantee exists. You must account for caches, syncing, filesystems/devices, and write protocols.
 
-### “Một tệp JSON có thể thay database cho mọi workload”
+### "One JSON file can replace a database for every workload"
 
-Không. Khi có nhiều writer, truy vấn, transaction và isolation, một database có thể là lựa chọn đúng hơn.
+No. Under multiple writers, queries, transactions, and isolation requirements, a database is usually the right choice.
 
-## 37. Bài tập thực hành
+## 37. Practice Exercises
 
-Với các bài tính toán, hãy ghi rõ **đơn vị, encoding, phiên bản và những giả định**. Với bài thiết kế, xác định mức bảo đảm thực sự cần: dễ đọc, đúng bytes, nhất quán, ghi bền, bảo mật hay hỗ trợ concurrency. Nên làm trước khi xem phần đáp án.
+For calculation problems, state **units, encodings, versions, and assumptions**. For design problems, identify which guarantees are genuinely needed: readability, byte exactness, consistency, durability, security, or concurrency support. Attempt these before reading the answers.
 
-**Bài 1 — Byte và ký tự.** Một file chứa UTF-8 của chuỗi `"Aộ"`. Độ dài `str` Python và độ dài bytes UTF-8 có nhất thiết bằng nhau không? Giải thích.
+**Exercise 1 — Bytes and characters.** A file holds UTF-8 bytes for `"Aộ"`. Are Python `str` length and UTF-8 byte length guaranteed equal? Explain.
 
-**Bài 2 — Hex.** Chuỗi bytes `b"ABC\n"` có biểu diễn hexadecimal là gì? Ký tự xuống dòng chiếm byte nào trong UTF-8?
+**Exercise 2 — Hex.** What is the hexadecimal representation of `b"ABC\n"`? Which byte represents the newline in UTF-8?
 
-**Bài 3 — Text/binary.** Vì sao gọi tệp PNG là binary còn tệp JSON là text khi cả hai được lưu thành byte? Đuôi `.txt` có làm PNG trở thành text không?
+**Exercise 3 — Text vs. binary.** Why call PNG binary and JSON text when both are stored as bytes? Does renaming `.png` to `.txt` make a PNG into text?
 
-**Bài 4 — Encoding.** Một file có byte đầu `FF` được đọc bằng UTF-8 strict và báo lỗi. Có thể kết luận file hỏng không? Nêu hai khả năng khác.
+**Exercise 4 — Encoding.** A file beginning with byte `FF` fails strict UTF-8 decoding. Can you conclude the file is corrupt? Give two other possibilities.
 
-**Bài 5 — UTF-8 BOM.** Byte đầu `EF BB BF` có thể là gì khi một tệp được dự kiến là UTF-8? Trong Python, encoding nào giúp xử lý BOM ở đầu khi decode?
+**Exercise 5 — UTF-8 BOM.** What might leading bytes `EF BB BF` indicate in a file expected to be UTF-8? In Python, which encoding strips a leading BOM during decoding?
 
-**Bài 6 — Newline.** Phân biệt LF và CRLF theo hexadecimal. Vì sao đọc file ở text mode có thể không giữ byte newline gốc?
+**Exercise 6 — Newlines.** Distinguish LF and CRLF in hexadecimal. Why might reading in text mode not preserve original newline bytes?
 
-**Bài 7 — Working directory.** Chương trình chạy được từ IDE khi đọc `data/config.json` nhưng lỗi dưới service manager. Một giả thuyết về đường dẫn là gì?
+**Exercise 7 — Working directory.** A program reads `data/config.json` from an IDE yet fails under a service manager. What is one path hypothesis?
 
-**Bài 8 — File mode.** Tại sao `open("important.txt", "w")` có thể làm mất dữ liệu dù chưa gọi `write`? Mode nào dùng để đọc bytes?
+**Exercise 8 — File modes.** Why can `open("important.txt", "w")` lose data before `write` is called? Which mode reads raw bytes?
 
-**Bài 9 — Streaming.** So sánh RAM đỉnh của `Path.read_bytes()` và đọc file 10 GB theo khối 64 KiB. Có thể tuyên bố bộ nhớ streaming đúng 64 KiB không?
+**Exercise 9 — Streaming.** Compare peak RAM of `Path.read_bytes()` versus reading a 10 GB file in 64 KiB chunks. Can you claim streaming uses strictly 64 KiB total RAM?
 
-**Bài 10 — Byte order.** Hai byte `01 00` được đọc như uint16 little-endian và big-endian. Kết quả mỗi cách?
+**Exercise 10 — Byte order.** Bytes `01 00` are read as uint16 little-endian and big-endian. What are both results?
 
-**Bài 11 — Signedness.** Hai byte `FF FE` được đọc như signed 16-bit big-endian và unsigned 16-bit big-endian. Kết quả?
+**Exercise 11 — Signedness.** Bytes `FF FE` are read as signed 16-bit big-endian and unsigned 16-bit big-endian. What are the results?
 
-**Bài 12 — Struct layout.** Một record có uint16, int32 và uint8 theo thứ tự, không padding. Record dài bao nhiêu byte? Vì sao không dump nguyên native C struct?
+**Exercise 12 — Struct layout.** A record packs uint16, int32, and uint8 in order with no padding. How many bytes long is it? Why avoid dumping raw native C structs?
 
-**Bài 13 — Header binary.** Header 10 byte + mỗi record 7 byte. File chứa 250 record hợp lệ có kích thước tổng lý tưởng bao nhiêu byte?
+**Exercise 13 — Binary header.** A 10-byte header plus 7 bytes per record. What is the ideal total size in bytes of a valid file holding 250 records?
 
-**Bài 14 — Truncated binary.** Header khai có 20 record, nhưng file chỉ có 10 + 19×7 byte. Parser nên làm gì thay vì đọc quá giới hạn?
+**Exercise 14 — Truncated binary.** A header declares 20 records, yet the file contains only 10 + 19×7 bytes. What should the parser do instead of reading out of bounds?
 
-**Bài 15 — Serialization.** Một object có file handle và một list dữ liệu. Muốn gửi qua mạng, nên serialize phần nào, và vì sao không truyền raw descriptor?
+**Exercise 15 — Serialization.** An object holds a file handle and a data list. To send it over a network, which part should be serialized, and why not transmit the raw descriptor?
 
-**Bài 16 — JSON types.** JSON tiêu chuẩn có hỗ trợ `NaN`, comment và kiểu timestamp riêng không? Nếu không, cần làm gì?
+**Exercise 16 — JSON types.** Does standard JSON support `NaN`, comments, or native timestamp types? If not, what should you do?
 
-**Bài 17 — JSON số lớn.** Vì sao JSON number `9007199254740993` có thể nguy hiểm khi consumer dùng JavaScript Number? Một cách biểu diễn ID an toàn hơn?
+**Exercise 17 — Large JSON numbers.** Why is JSON number `9007199254740993` risky when consumers use JavaScript `Number`? Suggest a safer ID representation.
 
-**Bài 18 — `null` và thiếu field.** Hai JSON `{"nickname":null}` và `{}` có thể khác nhau như thế nào trong một API PATCH?
+**Exercise 18 — `null` vs. missing fields.** How might `{"nickname":null}` and `{}` differ in a PATCH API?
 
-**Bài 19 — Duplicate keys.** Nếu input là `{"role":"user","role":"admin"}`, có nên giả định mọi parser xử lý giống nhau không? Nêu một policy an toàn.
+**Exercise 19 — Duplicate keys.** Given `{"role":"user","role":"admin"}`, should you assume every parser behaves identically? State a safe policy.
 
-**Bài 20 — CSV quoting.** Tên khách `"Minh, An"` và ghi chú có newline được xuất CSV. Vì sao `split(",")` và đếm dòng vật lý không phải parser phù hợp?
+**Exercise 20 — CSV quoting.** Customer name `"Minh, An"` and multiline notes are exported to CSV. Why are `split(",")` and counting physical lines unsuitable parsers?
 
-**Bài 21 — CSV type.** Mã hàng `00123` được đọc vào spreadsheet và thành `123`. Đây là sai sót gì? Cách ngăn?
+**Exercise 21 — CSV types.** Item code `00123` becomes `123` when opened in a spreadsheet. What error occurred, and how do you prevent it?
 
-**Bài 22 — CSV formula.** Giá trị do người dùng nhập bắt đầu `=1+1`. Vì sao cần kiểm soát khi xuất CSV cho spreadsheet dù CSV writer tạo file đúng cú pháp?
+**Exercise 22 — CSV formulas.** User-entered input starts with `=1+1`. Why check this when exporting CSV for spreadsheets even though `csv.writer` emits valid syntax?
 
-**Bài 23 — XML.** Một XML parser đọc thành công `<quantity>zero</quantity>`. Có thể khẳng định dữ liệu nghiệp vụ hợp lệ không? Nêu rủi ro đặc thù khi parser xử lý external entities không kiểm soát.
+**Exercise 23 — XML.** An XML parser reads `<quantity>zero</quantity>` cleanly. Does that guarantee business validity? Name a specific risk if a parser resolves untrusted external entities unchecked.
 
-**Bài 24 — YAML.** Vì sao không dùng YAML loader có thể khôi phục object tùy ý trên input không tin cậy? Safe loader có làm dữ liệu tự hợp lệ về nghiệp vụ không?
+**Exercise 24 — YAML.** Why avoid YAML loaders capable of instantiating arbitrary objects on untrusted input? Does `safe_load` automatically guarantee business validity?
 
-**Bài 25 — NDJSON.** File có ba dòng JSON hợp lệ và một dòng cuối bị cắt cụt do crash. Người đọc nên chọn chính sách gì?
+**Exercise 25 — NDJSON.** A file has three valid JSON lines and a truncated final line from a crash. What policy should a reader adopt?
 
-**Bài 26 — Binary exchange.** Nêu một lý do chọn Protobuf, một lý do chọn CBOR và một trường hợp dùng JSON vẫn hợp lý hơn. Có định dạng nào mặc định luôn nhanh/nhỏ nhất không?
+**Exercise 26 — Binary interchange.** Give one reason to choose Protobuf, one to choose CBOR, and one case where JSON remains preferable. Is any single format always smallest/fastest?
 
-**Bài 27 — Parquet.** Kho có 100 triệu record với 40 cột nhưng query thường chỉ đọc 2 cột. Vì sao định dạng columnar có thể có lợi? Nó có tự tạo giao dịch multi-writer không?
+**Exercise 27 — Parquet.** A warehouse stores 100 million records with 40 columns while queries read only 2 columns. Why can columnar formats help? Does Parquet automatically provide multi-writer transactions?
 
-**Bài 28 — Schema.** JSON `{"temperature":23.5}` được hai hệ thống hiểu lần lượt bằng °C và °F. Parse có lỗi không? Hợp đồng còn thiếu điều gì?
+**Exercise 28 — Schemas.** `{"temperature":23.5}` is parsed by two systems assuming °C and °F respectively. Does parsing fail? What is missing from the contract?
 
-**Bài 29 — Schema evolution.** Writer mới thêm field `quality` nhưng reader cũ từ chối tất cả field không biết. Đây có phải thay đổi forward-compatible theo reader ấy không? Cách nâng cấp?
+**Exercise 29 — Schema evolution.** A new writer adds `quality`, while old readers reject unknown fields. Is this change forward-compatible for those readers? How should you upgrade?
 
-**Bài 30 — Pickle.** Vì sao không thể coi `pickle.load` trên file tải từ Internet là một thao tác parse dữ liệu vô hại? Nêu định dạng/thiết kế thay thế khi chỉ cần DTO.
+**Exercise 30 — Pickle.** Why is `pickle.load` on files downloaded from the Internet not harmless data parsing? Name alternative formats/designs when only DTOs are needed.
 
-**Bài 31 — Compression bomb.** Archive nén 2 MB nhưng khi giải nén có thể nở thành 10 GB. Giới hạn đầu vào 5 MB đã đủ bảo vệ RAM chưa?
+**Exercise 31 — Compression bombs.** A 2 MB compressed archive expands to 10 GB. Does a 5 MB input cap suffice to protect RAM?
 
-**Bài 32 — Hash.** Bạn tải file và checksum SHA-256 từ cùng một website không tin cậy. Việc hash trùng có tự chứng minh nhà phát hành chính thức không? Vì sao?
+**Exercise 32 — Hashes.** You download both a file and its SHA-256 checksum from an untrusted website. Does a matching hash prove authenticity from the official publisher? Why?
 
-**Bài 33 — `flush`/`fsync`.** Một ứng dụng gọi `file.flush()` xong rồi mất điện. Có thể cam kết dữ liệu bền không? Cần hiểu các tầng cache và thao tác nào nữa?
+**Exercise 33 — `flush`/`fsync`.** An application calls `file.flush()` right before power loss. Can durability be promised? What other cache layers and operations matter?
 
-**Bài 34 — Atomic replace.** Vì sao ghi file tạm rồi `os.replace` thường an toàn hơn truncate file đích trực tiếp? Nó có tự giải quyết mọi lỗi mất điện và hai writer đồng thời không?
+**Exercise 34 — Atomic replace.** Why is writing a temporary file then calling `os.replace` usually safer than truncating the target directly? Does it solve all power-loss and multi-writer issues automatically?
 
-**Bài 35 — Lost update.** Hai process cùng đọc `counter=10`, mỗi process tăng rồi ghi qua atomic replace. Kết quả cuối có thể là bao nhiêu? Nêu giải pháp đồng bộ.
+**Exercise 35 — Lost updates.** Two processes both read `counter=10`, increment it, and write via atomic replace. What can the final result be? Name synchronization solutions.
 
-**Bài 36 — Backup.** File JSON đã được ghi bền nhưng chứa cấu hình sai khiến dịch vụ không khởi động được. Vì sao `fsync` không giải quyết được việc phục hồi? Cần thêm gì?
+**Exercise 36 — Backups.** A JSON config was written durably yet contains bad settings preventing startup. Why does `fsync` fail to recover it? What else is required?
 
-**Bài 37 — Lựa chọn định dạng.** Chọn định dạng đáng cân nhắc cho ba tình huống: cấu hình người vận hành sửa tay; xuất bảng cho kế toán; quét vài cột của bảng sự kiện lớn.
+**Exercise 37 — Format selection.** Suggest formats to evaluate for: operator-edited configs; accounting tables; scanning a few columns across huge event tables.
 
-**Bài 38 — Biểu diễn ID.** Người dùng có mã `000017`. Tại sao không lưu thành số nguyên nếu cần bảo toàn chính xác? Quy tắc schema nào cần ghi?
+**Exercise 38 — ID representation.** User code `000017`. Why not store it as an integer if exact preservation matters? What schema rules should be documented?
 
-**Bài 39 — Case study CSV.** Một export đang ghi record thứ 500.000 thì gặp lỗi validation. Làm sao tránh công bố file `export.csv` bị ghi nửa chừng?
+**Exercise 39 — CSV case study.** An export hits a validation error at row 500,000. How do you avoid publishing a half-written `export.csv`?
 
-**Bài 40 — Case study cấu hình.** Hai quản trị viên đổi hai field khác nhau từ cùng phiên bản config. Dùng atomic replace nhưng không có khóa/version check. Kết quả có thể sai thế nào?
+**Exercise 40 — Config case study.** Two admins edit different fields from the same config version using atomic replace without locks/version checks. How can the outcome go wrong?
 
-**Bài 41 — Case study sensor.** Message cảm biến có `sensor_id`, `sequence`, `measured_at` và `received_at`. Vì sao cần phân biệt hai timestamp và sequence?
+**Exercise 41 — Sensor case study.** Messages carry `sensor_id`, `sequence`, `measured_at`, and `received_at`. Why distinguish both timestamps and sequence?
 
-**Bài 42 — Tính đúng end-to-end.** Một tệp truyền qua HTTPS đã được nhận đầy đủ, checksum đúng, lưu xuống đĩa. Vì sao ứng dụng vẫn cần schema, kiểm tra quyền và logic nghiệp vụ?
+**Exercise 42 — End-to-end correctness.** A file transmitted over HTTPS arrives intact, matches its checksum, and lands on disk. Why must the app still check schemas, permissions, and business logic?
 
-## 38. Đáp án và giải thích bài tập
+## 38. Answers and Explanations
 
-### Bài 1 — Byte khác ký tự
+### Exercise 1 — Bytes Differ from Characters
 
-Không nhất thiết bằng nhau. Chuỗi `"Aộ"` có `2` Unicode code point theo `len` Python; `A` là 1 byte UTF-8 và `ộ` trong ví dụ là 3 byte UTF-8 nên tổng là **4 byte**. Đếm ký tự hiển thị còn có thể khác số code point đối với grapheme phức hợp.
+Not necessarily equal. `"Aộ"` has `2` Unicode code points per Python `len`; `A` takes 1 UTF-8 byte and `ộ` takes 3 UTF-8 bytes here, totaling **4 bytes**. Visible character counts can also differ from code-point counts for complex graphemes.
 
-### Bài 2 — Hexadecimal
+### Exercise 2 — Hexadecimal
 
-`b"ABC\n"` được biểu diễn `41 42 43 0A` theo hex, hoặc chuỗi `4142430a`. Newline LF là byte `0A`. Nếu file dùng CRLF, nó sẽ chứa `0D 0A` thay vì một LF đơn.
+`b"ABC\n"` in hex is `41 42 43 0A`, or string `4142430a`. LF newline is byte `0A`. Files using CRLF contain `0D 0A` instead of a single LF.
 
-### Bài 3 — Text và binary
+### Exercise 3 — Text vs. Binary
 
-JSON thường dùng bytes được **giải mã thành Unicode text** rồi parse cấu trúc; PNG có định dạng binary với chunk/metadata/dữ liệu ảnh theo quy tắc riêng. Đổi extension **không thay bytes**, nên không chuyển đổi định dạng.
+JSON consists of bytes **decoded into Unicode text** and structurally parsed; PNG uses a binary layout with format-specific chunks/metadata/image payloads. Changing extensions **never modifies bytes**, so it does not convert formats.
 
-### Bài 4 — UTF-8 decode lỗi
+### Exercise 4 — UTF-8 Decode Failure
 
-Không thể kết luận file hỏng. Nó có thể:
+You cannot conclude the file is corrupted. It may be:
 
-- Là **file binary** không có nghĩa là UTF-8.
-- Là file text trong **encoding khác**, chẳng hạn một bảng mã legacy.
-- Thực sự là UTF-8 bị cắt/hỏng.
+- A **binary file** not meant as UTF-8.
+- A text file in **another encoding**, such as a legacy codepage.
+- Actually truncated/corrupted UTF-8.
 
-Cần xác định nguồn, hợp đồng encoding hoặc giữ bytes để điều tra trước khi sửa.
+Determine the source, check encoding contracts, or preserve raw bytes for analysis before altering anything.
 
-### Bài 5 — BOM
+### Exercise 5 — BOM
 
-`EF BB BF` ở đầu có thể là **UTF-8 BOM**. Trong Python, `decode("utf-8-sig")` hoặc mở file với `encoding="utf-8-sig"` có thể xử lý BOM ở đầu theo quy tắc. Không xóa byte đầu nếu file không được xác định là text UTF-8 có BOM.
+Leading `EF BB BF` may be a **UTF-8 BOM**. In Python, `decode("utf-8-sig")` or opening with `encoding="utf-8-sig"` strips a leading BOM cleanly per rules. Do not strip leading bytes unless the file is known to be BOM-prefixed UTF-8 text.
 
-### Bài 6 — LF/CRLF
+### Exercise 6 — LF/CRLF
 
-LF là byte `0A`; CRLF là `0D 0A` theo ASCII/UTF-8. Text mode có thể chuẩn hóa hoặc chuyển đổi newline; muốn kiểm tra bytes chính xác thì mở `rb`.
+LF is byte `0A`; CRLF is `0D 0A` in ASCII/UTF-8. Text mode can normalize or translate newlines; open `"rb"` to inspect exact bytes.
 
-### Bài 7 — Relative path
+### Exercise 7 — Relative Paths
 
-Đường `data/config.json` được giải quyết theo **current working directory** của process. IDE và service manager có thể chạy từ thư mục khác, dẫn đến tìm file khác hoặc không thấy file. Nên cấu hình đường dẫn rõ hoặc xác định relative path theo root ứng dụng đã định nghĩa.
+`data/config.json` resolves against the process's **current working directory**. An IDE and a service manager may launch from different directories, missing or finding different files. Configure explicit paths or resolve relative paths against a defined application root.
 
-### Bài 8 — Mode `w`
+### Exercise 8 — Mode `w`
 
-`w` tạo mới hoặc truncate file đích lúc mở, nên có thể làm mất nội dung trước khi `write`. Muốn đọc bytes của file đã tồn tại dùng `rb`. Muốn ghi mà không ghi đè tên hiện có có thể dùng `x` theo mục đích thích hợp.
+`w` creates or truncates the target immediately on open, wiping contents even before `write`. To read existing bytes use `rb`. To avoid overwriting an existing name, use `x` where appropriate.
 
-### Bài 9 — Streaming
+### Exercise 9 — Streaming
 
-`read_bytes()` thường cần vùng bytes tỷ lệ kích thước file (**`O(N)`**). Streaming theo khối có buffer tỷ lệ `B`, trong ví dụ là 64 KiB; nhưng không thể tuyên bố **chính xác 64 KiB RAM tổng**, vì còn object Python, runtime buffer, OS page cache, parser và biến tạm.
+`read_bytes()` allocates byte storage proportional to file size (**`O(N)`**). Chunk streaming uses chunk buffers proportional to `B` (64 KiB here); still, never claim **strictly 64 KiB total RAM**, because Python objects, runtime buffers, OS page cache, parsers, and temporaries also consume memory.
 
-### Bài 10 — Endianness
+### Exercise 10 — Endianness
 
-Với `01 00`:
+For `01 00`:
 
 - **Little-endian uint16:** `0x0001 = 1`.
 - **Big-endian uint16:** `0x0100 = 256`.
 
-Cùng bytes có thể mang giá trị khác; định dạng phải quy định byte order.
+Same bytes yield different values; formats must mandate byte order.
 
-### Bài 11 — Signedness
+### Exercise 11 — Signedness
 
-Với `FF FE` theo big-endian:
+For `FF FE` in big-endian:
 
-- **signed int16 two's complement:** `-2`.
+- **signed two's complement int16:** `-2`.
 - **unsigned uint16:** `65534`.
 
-Parser cần biết rõ signedness và width.
+Parsers must know exact signedness and width.
 
-### Bài 12 — Kích thước record
+### Exercise 12 — Record Size
 
-`uint16` 2 byte + `int32` 4 byte + `uint8` 1 byte = **7 byte** nếu không padding. Native C struct có thể có padding/alignment và layout phụ thuộc ABI/compiler, không nên dùng làm wire format mặc định.
+`uint16` 2 bytes + `int32` 4 bytes + `uint8` 1 byte = **7 bytes** without padding. Native C structs may insert ABI/compiler-dependent padding and alignment and should not serve as a default wire format.
 
-### Bài 13 — File binary có header
+### Exercise 13 — Binary File with Header
 
 \[
-S=10+250\times7=10+1750=\boxed{1760\ \mathrm{byte}}.
+S=10+250\times7=10+1750=\boxed{1760\ \mathrm{bytes}}.
 \]
 
-Đây là kích thước đúng theo định dạng minh họa, không tính trailing metadata.
+This assumes the illustrated layout with no trailing metadata.
 
-### Bài 14 — File bị cắt cụt
+### Exercise 14 — Truncated File
 
-Header yêu cầu `10+20×7=150` byte nhưng file chỉ có `10+19×7=143` byte. Parser phải **từ chối/ghi nhận truncated input** hoặc theo quy tắc khôi phục được định nghĩa, không đọc vượt vùng dữ liệu, không tự coi record cuối đã đủ.
+The header expects `10+20×7=150` bytes while the file holds only `10+19×7=143` bytes. The parser must **reject/flag truncated input** or follow defined recovery rules without reading past buffer bounds or treating the missing record as present.
 
-### Bài 15 — Serialization DTO
+### Exercise 15 — DTO Serialization
 
-Serialize **dữ liệu nghiệp vụ** cần chuyển, ví dụ list và các field được phép. File handle là tài nguyên OS với **danh tính, quyền và vòng đời của process**, nên raw descriptor integer không phải một tham chiếu có ý nghĩa chung giữa máy/process; giao thức cần chuyển nội dung hoặc dùng cơ chế handle passing thích hợp khi yêu cầu.
+Serialize **business data** needing transfer, such as the list and allowed fields. A file handle is an OS resource bound to **process identity, permissions, and lifetime**, so raw descriptor integers carry no general meaning across processes/machines; transmit content or use dedicated handle-passing OS mechanisms if truly needed.
 
-### Bài 16 — Những kiểu không có trong JSON
+### Exercise 16 — Types Missing in JSON
 
-JSON tiêu chuẩn **không có NaN, comment hoặc timestamp native**. Cần:
+Standard JSON **lacks native NaN, comments, or timestamps**. Therefore:
 
-- Từ chối/chuyển đổi NaN theo chính sách.
-- Dùng JSON hợp lệ hoặc quy định dialect có comment rõ.
-- Biểu diễn timestamp bằng string/number có định nghĩa timezone, đơn vị và schema.
+- Reject or convert NaN explicitly per policy.
+- Use valid JSON or explicitly agree on a commented dialect.
+- Represent timestamps via strings/numbers with defined timezone, units, and schemas.
 
-### Bài 17 — Số nguyên lớn
+### Exercise 17 — Large Integers
 
-JavaScript `Number` không biểu diễn chính xác mọi số nguyên ngoài vùng safe integer (đến `2^53 - 1` theo độ lớn). Dùng **JSON string cho ID lớn** với schema rõ, hoặc giao thức/kiểu số chính xác có quy tắc liên ngôn ngữ.
+JavaScript `Number` loses precision on integers beyond safe integer bounds (`2^53 - 1` magnitude). Use **JSON strings for large IDs** with an explicit schema, or use cross-language exact numeric encodings.
 
-### Bài 18 — Null và missing
+### Exercise 18 — Null vs. Missing
 
-Tùy hợp đồng PATCH, `null` có thể nghĩa **xóa/reset nickname**, còn field vắng mặt nghĩa **không đổi**. Các hệ thống khác có thể quy định khác. Phải mô tả rõ vì việc tự đồng nhất hai dạng có thể xóa dữ liệu ngoài ý muốn.
+Depending on the PATCH contract, `null` may mean **clear/reset nickname**, while an omitted field means **leave unchanged**. Other APIs define it differently. Document explicitly because conflating both can erase data unintentionally.
 
-### Bài 19 — Duplicate keys
+### Exercise 19 — Duplicate Keys
 
-Không. Parser có thể giữ giá trị đầu/cuối hoặc xử lý khác. Với input nhạy cảm, nên **từ chối duplicate keys**, có schema rõ và bảo đảm mọi thành phần proxy/validator/ứng dụng diễn giải nhất quán.
+No. Parsers may keep the first or last value or behave differently. On sensitive inputs, **reject duplicate keys**, enforce clear schemas, and ensure proxies/validators/applications agree consistently.
 
-### Bài 20 — CSV quoting
+### Exercise 20 — CSV Quoting
 
-Trường `"Minh, An"` có dấu phẩy thuộc **nội dung trường**, không phải dấu chia cột. Ghi chú có newline có thể trải qua nhiều dòng vật lý nhưng vẫn là **một record CSV**. Phải dùng parser biết quoting/escaping/dialect.
+The field `"Minh, An"` contains a comma belonging to **field data**, not a column boundary. Multiline notes can span multiple physical lines while remaining **one CSV record**. Use a dialect-aware parser supporting quoting and escaping.
 
-### Bài 21 — Bảo toàn mã hàng
+### Exercise 21 — Preserving Item Codes
 
-Đây là lỗi **tự suy kiểu khi import**, làm mất leading zeros. Mã hàng nên được lưu/nhập như **string**, khai báo schema và cấu hình công cụ nhận để không chuyển thành số.
+This is **type inference on import**, stripping leading zeros. Item codes should be stored/imported as **strings**, declared in schemas, and configured in importers to avoid numeric conversion.
 
-### Bài 22 — CSV formula injection
+### Exercise 22 — CSV Formula Injection
 
-Một ứng dụng bảng tính có thể coi ô bắt đầu `=` như công thức, dù CSV hợp lệ. Cần **chính sách xử lý dữ liệu untrusted cho phần mềm nhận**, quy tắc import text hoặc chọn định dạng như XLSX có cell type phù hợp, không mặc định csv.writer tự ngăn.
+Spreadsheets may interpret cells starting with `=` as formulas despite valid CSV syntax. Enforce **untrusted-data handling rules for target spreadsheets**, text import configurations, or formats like XLSX with explicit text cell types rather than expecting `csv.writer` to prevent it.
 
-### Bài 23 — XML
+### Exercise 23 — XML
 
-XML parser có thể chấp nhận element text `zero` hợp lệ về cú pháp, nhưng **không thỏa schema số lượng nguyên dương**. Với XML không tin cậy, xử lý external entities/DTD hoặc tài nguyên ngoài không phù hợp có thể dẫn tới **XXE, truy cập dữ liệu ngoài ý muốn hoặc cạn tài nguyên**.
+An XML parser accepts `<quantity>zero</quantity>` as well-formed syntax even though it **violates a positive-integer schema**. With untrusted XML, improper external entity/DTD/resource resolution risks **XXE, unauthorized data access, or resource exhaustion**.
 
-### Bài 24 — YAML loader
+### Exercise 24 — YAML Loaders
 
-Một unsafe loader có thể hỗ trợ **dựng object hoặc hành vi vượt việc parse dữ liệu cơ bản** khi nhận tags/cấu trúc từ input. Dùng loader an toàn phù hợp giúp giới hạn một lớp rủi ro, nhưng **không thay validation schema, giới hạn kích thước và quyền nghiệp vụ**.
+Unsafe loaders support **instantiating arbitrary objects or behaviors beyond plain data** via tags/constructs in input. Safe loaders block one risk class yet **do not replace schema validation, size limits, and business authorization**.
 
-### Bài 25 — NDJSON và record cuối
+### Exercise 25 — NDJSON and Final Record
 
-Cần chọn policy rõ: **từ chối toàn bộ file**, ghi nhận lỗi và yêu cầu khôi phục, hoặc **chỉ bỏ record cuối bị cắt** trong một thủ tục phục hồi có kiểm chứng vị trí commit/offset. Không được im lặng bỏ bất kỳ dòng lỗi nào nếu đó có thể là giao dịch quan trọng.
+Choose a clear policy: **reject the entire file** and trigger recovery, or **discard only a truncated trailing line** inside a verified offset/commit recovery procedure. Never silently drop arbitrary malformed lines that could represent critical transactions.
 
-### Bài 26 — Chọn format
+### Exercise 26 — Format Selection
 
-- **Protobuf:** hữu ích khi RPC đa ngôn ngữ cần schema/field numbers và quản lý tiến hóa message.
-- **CBOR:** phù hợp khi muốn dữ liệu cấu trúc binary nhỏ gọn với các kiểu cơ bản/khả năng mở rộng trong một giao thức như IoT.
-- **JSON:** dễ đọc và có công cụ phổ biến khi payload vừa phải hoặc người phát triển cần debug thủ công.
+- **Protobuf:** useful when polyglot RPCs need schemas, field numbers, and message evolution.
+- **CBOR:** fits compact binary structured data with extensibility in protocols like IoT.
+- **JSON:** readable with universal tooling when payloads are moderate or developers need easy debugging.
 
-Không có định dạng nào đảm bảo nhanh/nhỏ nhất với mọi dữ liệu và thư viện.
+No format guarantees smallest size and highest speed across every dataset and library.
 
-### Bài 27 — Columnar
+### Exercise 27 — Columnar
 
-Định dạng theo cột có thể **chỉ đọc 2 cột cần thiết**, tận dụng nén/encoding và metadata thay vì parse tất cả 40 cột trên mọi record. Parquet **không tự là database transaction**; concurrent write/commit cần một tầng metadata/transaction hoặc quy trình quản lý file phù hợp.
+Columnar formats can **read only the 2 needed columns**, using column-level compression/encoding and metadata instead of parsing all 40 columns on every record. Parquet **is not a transactional database**; concurrent writes/commits require a metadata/transaction layer or file coordination process.
 
-### Bài 28 — Đơn vị đo
+### Exercise 28 — Units of Measurement
 
-JSON hoàn toàn có thể parse thành công, nhưng hai bên **khác ngữ nghĩa** và có thể tính sai. Schema cần nêu **đơn vị rõ ràng** (ví dụ `temperature_c`) hoặc field `unit`, miền giá trị và quy tắc chuyển đổi.
+JSON parses fine, yet both systems **disagree semantically** and miscompute. Schemas must declare **explicit units** (e.g., `temperature_c`) or a `unit` field, valid ranges, and conversion rules.
 
-### Bài 29 — Tương thích phiên bản
+### Exercise 29 — Version Compatibility
 
-**Không** tương thích với reader cũ đã được mô tả: nó từ chối field lạ. Có thể nâng reader cũ để chấp nhận/ignore field tùy chọn, triển khai consumer trước producer hoặc version endpoint/schema và migration theo chính sách.
+**Not** compatible with the described old reader: it rejects unknown fields. Upgrade old readers to accept/ignore optional fields, deploy consumers before producers, or version endpoints/schemas and migrate per policy.
 
-### Bài 30 — Pickle
+### Exercise 30 — Pickle
 
-`pickle.load` trên input không tin cậy có thể dẫn tới thực thi hành vi nguy hiểm khi khôi phục object theo cơ chế Python. Với DTO, ưu tiên **JSON/CBOR/Protobuf** hoặc định dạng dữ liệu có parser và schema thích hợp, kết hợp validation/giới hạn.
+`pickle.load` on untrusted input can execute dangerous behavior when reconstructing Python objects. For DTOs, prefer **JSON/CBOR/Protobuf** or data formats with safe parsers and schemas combined with validation/bounds.
 
-### Bài 31 — Decompression bomb
+### Exercise 31 — Decompression Bombs
 
-**Không đủ.** File đầu vào 2 MB nhỏ hơn giới hạn 5 MB nhưng giải ra 10 GB. Cần giới hạn **bytes sau giải nén**, số file/entry, nesting, CPU/thời gian, dung lượng đĩa và bộ nhớ.
+**Insufficient.** A 2 MB input passes the 5 MB limit yet expands to 10 GB. Enforce caps on **decompressed bytes**, entry counts, nesting, CPU/time, disk usage, and memory.
 
-### Bài 32 — Hash và nguồn tin cậy
+### Exercise 32 — Hashes and Trusted Sources
 
-Không. Nếu attacker kiểm soát cả file và checksum, họ có thể cung cấp **hash của file đã thay**. Hash đối chiếu giúp xác nhận bytes nhất quán với digest **được tin cậy**, còn xác thực nhà phát hành có thể cần chữ ký số, metadata/kênh phân phối xác thực hoặc quy trình tin cậy thích hợp.
+No. If an attacker controls both file and checksum, they supply **the hash of the tampered file**. Matching hashes confirm consistency against a **trusted digest**, whereas verifying publishers requires digital signatures, authenticated metadata/channels, or proper trust chains.
 
-### Bài 33 — Flush và đồng bộ
+### Exercise 33 — Flush and Sync
 
-`file.flush()` thường chỉ đẩy buffer của stream xuống tầng OS; chưa chứng minh mọi dữ liệu bền sau mất điện. Cần hiểu `os.fsync(fd)` hoặc cơ chế tương đương, chính sách metadata/directory, filesystem và thiết bị. Mỗi OS/storage có giới hạn và bảo đảm riêng.
+`file.flush()` normally only flushes the user-space stream buffer to the OS; it does not ensure power-loss durability. Understand `os.fsync(fd)` or equivalents, metadata/directory policies, filesystems, and hardware devices. Each OS/storage stack has distinct limits and guarantees.
 
-### Bài 34 — Atomic replace
+### Exercise 34 — Atomic Replace
 
-Ghi bản tạm tránh **truncate file đích trước khi nội dung mới hoàn chỉnh**; thao tác replace nguyên tử khi được hỗ trợ thường giúp reader thấy bản cũ hoặc bản mới. Nhưng còn cần **đồng bộ file/directory** cho durability và **khóa/kiểm soát version** cho concurrent writers.
+Writing a temp file avoids **truncating the target before new contents are complete**; atomic replace when supported helps readers see old or new versions cleanly. You still need **file/directory syncing** for durability and **locks/version checks** for concurrent writers.
 
-### Bài 35 — Lost update
+### Exercise 35 — Lost Updates
 
-Kết quả có thể là **11** thay vì 12. Mỗi writer tạo một bản từ `counter=10` rồi người ghi sau replace bản trước. Có thể dùng lock xuyên suốt đọc–sửa–ghi, compare-and-swap/version check được thực hiện nguyên tử, hoặc database transaction phù hợp.
+The result can be **11** instead of 12. Each writer computes from `counter=10` and the second overwrites the first. Use locks spanning read–modify–write, atomic compare-and-swap/version checks, or suitable database transactions.
 
-### Bài 36 — Backup khác fsync
+### Exercise 36 — Backups Differ from `fsync`
 
-`fsync` có thể lưu bền **nội dung sai**, không có khả năng quay ngược lịch sử. Cần lưu bản cấu hình trước đó, kiểm tra validation/health trước khi công bố và có **backup/version history + quy trình rollback đã thử nghiệm**.
+`fsync` can durably persist **bad contents**, offering no rewind in time. Retain the previous valid config, validate/health-check before publishing, and maintain **backups/version history + tested rollback procedures**.
 
-### Bài 37 — Chọn định dạng
+### Exercise 37 — Format Choices
 
-- Cấu hình chỉnh bằng tay: **TOML, YAML, JSON** hoặc file text có schema rõ; chọn theo nhu cầu comments, typing và toolchain.
-- Xuất bảng kế toán: **CSV** với dialect/encoding/kiểu dữ liệu và chống formula injection rõ, hoặc **XLSX** nếu cần kiểu cell được kiểm soát.
-- Scan vài cột trên dữ liệu lớn: **Parquet/columnar** hoặc hệ thống phân tích có tổ chức cột phù hợp.
+- Hand-edited configs: **TOML, YAML, JSON**, or plain text with explicit schemas; weigh comments, typing, and tooling.
+- Accounting tables: **CSV** with explicit dialect/encoding/types and formula-injection guards, or **XLSX** for controlled cell types.
+- Scanning few columns on massive datasets: **Parquet/columnar** or an appropriate columnar analytics store.
 
-### Bài 38 — ID có leading zeros
+### Exercise 38 — IDs with Leading Zeros
 
-`000017` là **mã định danh**, không phải một đại lượng số học. Chuyển thành số nguyên `17` sẽ làm mất quy tắc hiển thị/so khớp. Nên dùng string và schema ghi rõ **độ dài, ký tự hợp lệ và việc phải giữ các số 0 đầu**.
+`000017` is an **identifier**, not an arithmetic quantity. Storing integer `17` breaks formatting and matching. Use strings with schema rules stating **length, allowed characters, and preservation of leading zeros**.
 
-### Bài 39 — Export lỗi giữa chừng
+### Exercise 39 — Failed Export Mid-Way
 
-Không công bố trực tiếp file `export.csv` cho người dùng trong khi đang ghi. Ghi ra file **tạm có quyền hạn chế**, validate toàn bộ record, flush/sync khi cần, sau đó **atomic replace/rename** theo bảo đảm filesystem và thay trạng thái job sang `READY`. Nếu lỗi, xóa file tạm hoặc lưu log lỗi, giữ bản công bố cũ.
+Do not publish `export.csv` directly while writing. Write to a **restricted temporary file**, validate every record, flush/sync if needed, then perform **atomic replace/rename** per filesystem semantics and transition job state to `READY`. On error, remove or log the temp file while keeping the prior published output intact.
 
-### Bài 40 — Hai writer cấu hình
+### Exercise 40 — Two Config Writers
 
-Mỗi admin đọc một snapshot cũ, sửa một trường và replace; lần replace cuối có thể **xóa thay đổi hợp lệ của người kia** dù file không bị partial write. Cần lock hoặc version-check nguyên tử, khả năng merge theo schema, hoặc một config store có transaction.
+Each admin reads an old snapshot, edits one field, and replaces; the later replace can **erase the other admin's valid change** even with zero partial writes. Add locks or atomic version checks, schema-aware merging, or a transactional config store.
 
-### Bài 41 — Timestamp và sequence của sensor
+### Exercise 41 — Sensor Timestamps and Sequence
 
-`measured_at` ghi **thời điểm đo theo thiết bị**, `received_at` ghi **thời điểm server nhận**; mạng có thể trì hoãn hoặc mất kết nối. `sequence` giúp phát hiện bản ghi thiếu/trùng/thứ tự trong phạm vi được quy định, nhưng cần xử lý wrap/reset và xác thực thiết bị.
+`measured_at` records **device measurement time** and `received_at` records **server arrival time**; networks delay or drop connections. `sequence` helps spot missing/duplicate/out-of-order messages within defined scopes, while wrap/reset and device authentication still need handling.
 
-### Bài 42 — End-to-end correctness
+### Exercise 42 — End-to-End Correctness
 
-HTTPS bảo vệ kênh theo giao thức, checksum giúp kiểm tra bytes và filesystem lưu nội dung. Nhưng một JSON đúng bytes có thể chứa `quantity=-10`, yêu cầu từ người dùng không có quyền hoặc dữ liệu của tenant khác. Cần **parse đúng, validate schema, kiểm tra quyền, tính nhất quán và logic nghiệp vụ** trước khi cho dữ liệu có hiệu lực.
+HTTPS protects transport per protocol, checksums verify bytes, and the filesystem persists bytes. Yet valid JSON bytes can still contain `quantity=-10`, unauthorized requests, or cross-tenant data. Enforce **proper parsing, schema validation, authorization, consistency, and business rules** before letting data take effect.
 
-**Tổng kết phần đáp án:** Lưu/truyền **đúng bytes** mới là một phần của tính đúng. Dữ liệu chỉ thật sự đáng tin để sử dụng khi người đọc biết **encoding, schema, phiên bản, nguồn, quyền, thời điểm và mức bền vững** của nó.
+**Section takeaway:** Saving/transmitting **exact bytes** is only part of correctness. Data is truly trustworthy only when readers know its **encoding, schema, version, origin, permissions, timestamps, and durability level**.
 
-## 39. Checklist thực hành: trước khi lưu hoặc trao đổi dữ liệu
+## 39. Practical Checklist Before Storing or Exchanging Data
 
-Một file format đáng tin cậy cần được thiết kế như **giao diện giữa những phiên chạy, process, nền tảng và phiên bản phần mềm**, không chỉ như cách “ghi bytes cho nhanh”.
+A reliable file format should be designed as an **interface across runs, processes, platforms, and software versions**, not merely a quick way to "dump bytes."
 
-### A. Biểu diễn dữ liệu
+### A. Data Representation
 
-1. **Đơn vị trao đổi là gì?** Toàn bộ document, từng record, từng message hay stream byte?
-2. **Dữ liệu là text hay có binary layout riêng?** Định nghĩa rõ, không chỉ dựa vào extension.
-3. **Nếu là text, encoding nào?** UTF-8, BOM, newline, normalization và ký tự không hợp lệ xử lý ra sao?
-4. **Nếu là binary, byte order và độ dài field nào?** Có signedness, alignment và padding được quy định không?
-5. **Có magic bytes hoặc format identifier không?** Dùng để nhận diện, không nhầm với xác thực mật mã.
-6. **Có trường độ dài/count không?** Parser kiểm tra overflow, truncated input và giới hạn trước cấp phát chưa?
-7. **Đã phân biệt string ID và số dùng tính toán chưa?** ID có leading zeros hoặc quá giới hạn safe integer không?
-8. **Ngày giờ có timezone, đơn vị và epoch không?** Một con số timestamp không đủ nếu hai bên dùng đơn vị khác.
-9. **Số tiền/đơn vị đo có quy tắc chính xác không?** Không để producer và consumer tự đoán.
+1. **What is the exchange unit?** Full document, per record, per message, or byte stream?
+2. **Is the data text or a binary layout?** Define explicitly rather than relying on extensions.
+3. **If text, which encoding?** UTF-8, BOM, newlines, normalization, and invalid-byte handling?
+4. **If binary, what byte order and field lengths?** Are signedness, alignment, and padding specified?
+5. **Are there magic bytes or format identifiers?** Use for identification, never confuse with cryptographic authentication.
+6. **Are there length/count fields?** Do parsers check overflow, truncation, and bounds before allocating?
+7. **Are string IDs separated from arithmetic numbers?** Could IDs carry leading zeros or exceed safe integers?
+8. **Do datetimes specify timezone, units, and epoch?** A bare numeric timestamp fails if peers use different units.
+9. **Do money/measurements specify exact unit rules?** Never let producers and consumers guess.
 
-### B. Định dạng và schema
+### B. Format and Schema
 
-10. **Tại sao chọn định dạng này?** Dễ đọc, tối ưu storage, stream, schema evolution hay compatibility?
-11. **Có schema chính thức không?** Tên field, kiểu, required/optional, null, giới hạn và ý nghĩa?
-12. **Có xử lý unknown field/duplicate key không?** Producer và consumer có cùng chính sách?
-13. **Có version và migration không?** Reader cũ, writer mới có tương thích theo trường hợp mong muốn?
-14. **Có kiểm tra giá trị nghiệp vụ không?** Parse đúng cú pháp không đủ.
-15. **Đã xử lý escaping/quoting chưa?** Dấu phẩy, dấu nháy và newline trong CSV/XML/JSON khác nhau.
-16. **Có test liên ngôn ngữ không?** Python, JavaScript, Java/C++ có cùng hiểu số lớn và kiểu dữ liệu không?
-17. **Byte phải được ký/hash có canonicalization không?** Không giả định serializer tạo cùng bytes.
+10. **Why choose this format?** Readability, storage efficiency, streaming, schema evolution, or compatibility?
+11. **Is there a formal schema?** Field names, types, required/optional, nullability, bounds, and semantics?
+12. **How are unknown fields/duplicate keys handled?** Do producers and consumers share one policy?
+13. **Are versioning and migration defined?** Are old readers and new writers compatible where required?
+14. **Are business rules validated?** Syntax parsing alone is insufficient.
+15. **Are escaping/quoting handled?** Commas, quotes, and newlines behave differently in CSV/XML/JSON.
+16. **Are cross-language tests run?** Do Python, JavaScript, and Java/C++ agree on large numbers and types?
+17. **Do signed/hashed payloads define canonicalization?** Never assume serializers emit identical bytes.
 
-### C. Đọc và ghi hiệu quả
+### C. Efficient Reading and Writing
 
-18. **File có thể lớn tới đâu?** Tránh đọc toàn bộ nếu không cần.
-19. **Streaming theo khối hoặc dòng có phù hợp không?** Kiểm soát dòng dài, record lớn và buffer.
-20. **Cần truy cập tuần tự hay ngẫu nhiên?** Có fixed-size record, offset index, row/column storage không?
-21. **Có nén không?** Đo kích thước, CPU nén/giải nén và giới hạn decompression.
-22. **Có đo thời gian và RAM không?** Gồm wall-clock, CPU time, bytes, record/sec và RAM đỉnh.
+18. **How large can files grow?** Avoid loading everything into RAM unnecessarily.
+19. **Is chunked or line-by-line streaming suitable?** Bound long lines, large records, and buffers.
+20. **Is sequential or random access needed?** Fixed-size records, offset indexes, or row/column formats?
+21. **Is compression used?** Measure size, compression/decompression CPU, and decompression caps.
+22. **Are time and RAM measured?** Include wall-clock time, CPU time, bytes, records/sec, and peak RAM.
 
-### D. Tính bền vững và đồng thời
+### D. Durability and Concurrency
 
-23. **Mode mở có phá file cũ không?** `w`/`wb` truncate; `a` không tạo transaction.
-24. **Khi process chết giữa chừng, file có thể hỏng thế nào?** Header mismatch, record cắt cụt, JSON chưa đóng.
-25. **Có ghi tạm và atomic replace không?** Xác nhận điều kiện cùng filesystem và quyền đích.
-26. **Có flush và đồng bộ đúng mức không?** Phân biệt stream buffer, OS cache, file sync và directory sync.
-27. **Có nhiều writer không?** Lock, version check hoặc database transaction có cần thiết?
-28. **Dữ liệu đã công bố có thể rollback không?** Có phiên bản trước và backup/restore test?
-29. **Đã tách durability khỏi tính hợp lệ chưa?** Lưu bền nội dung sai vẫn là lỗi.
+23. **Does the open mode destroy old files?** `w`/`wb` truncates; `a` does not create transactions.
+24. **If the process dies mid-write, how can the file break?** Header mismatch, truncated records, unclosed JSON.
+25. **Are temp writes and atomic replace used?** Confirm same-filesystem and target permission rules.
+26. **Are flushing and syncing applied appropriately?** Distinguish stream buffers, OS caches, file syncs, and directory syncs.
+27. **Are there multiple writers?** Are locks, version checks, or database transactions needed?
+28. **Can published data be rolled back?** Are prior versions and tested backup/restore flows available?
+29. **Are durability and validity kept distinct?** Durably persisting wrong data is still a failure.
 
-### E. Bảo mật và kiểm chứng
+### E. Security and Verification
 
-30. **Nguồn dữ liệu có đáng tin không?** Không unpickle/unsafe YAML deserialize đầu vào lạ.
-31. **Có giới hạn kích thước/độ sâu/số record không?** Cả trước và sau giải nén?
-32. **Có path traversal, symlink hoặc file permission risk không?** Đặc biệt khi giải nén và ghi theo tên do client đưa.
-33. **Có dữ liệu nhạy cảm bị serialize ngoài ý muốn không?** Không xuất nguyên internal object chứa secret.
-34. **Có nguy cơ CSV formula injection không?** Spreadsheet nhận dữ liệu như text hay công thức?
-35. **Có hash/chữ ký khi cần xác thực nguồn không?** Checksum không phải chứng minh tin cậy.
-36. **Có quyền đọc/ghi tối thiểu cho file và backup không?** Không cấp quyền rộng chỉ để giải quyết `PermissionError`.
-37. **Có xác thực và phân quyền ở tầng ứng dụng không?** File đúng bytes vẫn có thể thuộc tenant khác.
+30. **Is the data source trusted?** Never unpickle or unsafe-load YAML from untrusted inputs.
+31. **Are size/depth/record limits enforced?** Both before and after decompression?
+32. **Are path traversal, symlinks, or file-permission risks handled?** Especially during extraction and client-named writes.
+33. **Can sensitive fields leak during serialization?** Never dump internal objects carrying secrets directly.
+34. **Is CSV formula injection possible?** Will spreadsheets evaluate cells as text or formulas?
+35. **Are hashes/signatures used when origin authentication is needed?** Plain checksums do not prove trust.
+36. **Do files and backups enforce least-privilege permissions?** Never widen permissions broadly just to silence `PermissionError`.
+37. **Are authentication and authorization enforced at the app layer?** Byte-valid files can still belong to another tenant.
 
-### F. Test tối thiểu nên có
+### F. Minimum Recommended Tests
 
-38. **Round-trip:** encode → decode giữ giá trị và ý nghĩa theo hợp đồng.
-39. **Encoding:** tên tiếng Việt, emoji, byte invalid và BOM được xử lý đúng.
-40. **Boundary:** file rỗng, bản ghi thiếu, count cực lớn, header sai, JSON key trùng.
-41. **Compatibility:** reader/writer thuộc các phiên bản và ngôn ngữ khác nhau.
-42. **Crash/restart:** khôi phục từ bản tạm/record cuối không hoàn chỉnh theo chính sách.
-43. **Concurrency:** hai writer không làm mất cập nhật ngoài dự kiến.
-44. **Security:** payload lớn, nesting sâu, path traversal, CSV formula, parser không an toàn.
-45. **Recovery:** có thể phục hồi một bản backup thật và kiểm chứng dữ liệu sau phục hồi.
+38. **Round-trip:** encode → decode preserves values and contract semantics.
+39. **Encoding:** Vietnamese characters, emojis, invalid bytes, and BOMs handled properly.
+40. **Boundaries:** empty files, missing records, huge counts, bad headers, duplicate JSON keys.
+41. **Compatibility:** readers and writers across versions and languages.
+42. **Crash/restart:** recovery from temp files or incomplete trailing records per policy.
+43. **Concurrency:** concurrent writers do not silently drop updates.
+44. **Security:** huge payloads, deep nesting, path traversal, CSV formulas, unsafe parsers.
+45. **Recovery:** actually restore a real backup and validate restored records.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Nếu câu hỏi chính là… | Hướng tiếp cận |
+| If the primary question is… | Approach |
 | --- | --- |
-| Người dùng phải đọc/sửa bằng editor? | Text UTF-8, format dễ hiểu, schema và atomic write |
-| Truyền object lồng nhau qua API? | JSON hoặc format có schema, validation, versioning |
-| Xuất bảng cho người dùng? | CSV theo dialect hoặc XLSX có kiểu cell phù hợp |
-| Hàng triệu record cần append? | NDJSON/record binary/log store, xác định crash recovery |
-| Thiết bị hạn chế băng thông? | Binary schema rõ, đo kích thước/CPU/độ bền |
-| Phân tích vài cột trên dữ liệu lớn? | Parquet/columnar, partition và metadata phù hợp |
-| Có nhiều người cùng sửa trạng thái? | Database/config store có transaction/version thay vì file đơn không kiểm soát |
-| Cần chứng minh file chưa bị thay bởi đối thủ? | Chữ ký/MAC theo mô hình tin cậy, không chỉ CRC |
-| Cần sống sót khi mất điện? | Thiết kế durability cụ thể + fsync/transaction/backup theo nền tảng |
+| Users must read/edit in a text editor? | UTF-8 text, readable format, schema, atomic write |
+| Passing nested objects over APIs? | JSON or format with schema, validation, versioning |
+| Exporting tables for end users? | Dialect-explicit CSV or XLSX with proper cell types |
+| Appending millions of event records? | NDJSON/binary records/log store with defined crash recovery |
+| Bandwidth-constrained devices? | Explicit binary schema; measure size/CPU/durability |
+| Scanning few columns across massive data? | Parquet/columnar with suitable partitions and metadata |
+| Concurrent edits to shared state? | Transactional/versioned DB or config store instead of unmanaged single files |
+| Proving an adversary did not alter a file? | Signatures/MACs under a trust model, not plain CRC |
+| Surviving power loss? | Explicit durability design + fsync/transactions/backups per platform |
 
-## 40. Từ vựng và bức tranh tổng kết
+## 40. Vocabulary and Overall Synthesis
 
-### Từ vựng then chốt
+### Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Persistent data** | Dữ liệu cần tồn tại qua vòng đời process, theo bảo đảm lưu trữ |
-| **File** | Đối tượng lưu chuỗi byte và metadata qua filesystem |
-| **Text file** | Bytes được diễn giải thành văn bản bằng encoding/định dạng |
-| **Binary file** | Bytes có cấu trúc riêng hoặc không diễn giải trực tiếp thành text |
-| **Unicode** | Tiêu chuẩn về code point và quy tắc văn bản |
-| **Encoding** | Cách biểu diễn chuỗi ký tự thành bytes |
-| **UTF-8/BOM** | Một encoding Unicode phổ biến và dấu hiệu có thể ở đầu text |
-| **Endianness** | Thứ tự byte của một giá trị nhiều byte |
-| **Signedness** | Quy ước biểu diễn số âm hay chỉ số không âm |
-| **Serialization** | Chuyển dữ liệu logic thành biểu diễn có thể lưu/truyền |
-| **Deserialization** | Đọc biểu diễn và tạo dữ liệu theo một hợp đồng |
-| **Payload/header** | Nội dung và metadata điều khiển của một định dạng |
-| **Magic bytes** | Chuỗi byte nhận diện sơ bộ loại/phiên bản file |
-| **Schema** | Quy tắc field, kiểu, miền giá trị và ý nghĩa của dữ liệu |
-| **Schema evolution** | Thay đổi schema giữa phiên bản và quy tắc tương thích |
-| **JSON/CSV/XML** | Những họ định dạng trao đổi dữ liệu văn bản với thế mạnh riêng |
-| **NDJSON** | Nhiều JSON value được phân cách bằng dòng theo quy ước |
-| **Protobuf/Avro/CBOR** | Ví dụ những lựa chọn nhị phân/schema khác nhau |
-| **Parquet** | Định dạng file dữ liệu phân tích tổ chức theo cột |
-| **Stream/buffer** | Xử lý dần byte và vùng nhớ tạm để giảm chi phí I/O |
-| **Compression** | Biểu diễn dữ liệu để giảm dung lượng khi có thể |
-| **Checksum/hash** | Giá trị hỗ trợ phát hiện khác biệt/tính toàn vẹn |
-| **Authenticated encryption** | Cơ chế bảo vệ bí mật và tính toàn vẹn theo mật mã |
-| **Atomic replace** | Thay tệp bằng thao tác không lộ trạng thái ghi dở trong điều kiện phù hợp |
-| **Durability** | Bảo đảm dữ liệu còn tồn tại sau sự cố theo hợp đồng hệ thống |
-| **Lost update** | Nhiều tác vụ cùng sửa, một thay đổi bị ghi đè mất |
-| **TOCTOU** | Tình huống điều kiện thay đổi giữa lúc kiểm tra và sử dụng |
-| **Backup/restore** | Lưu và khôi phục phiên bản dữ liệu theo chính sách |
+| **Persistent data** | Data required to survive process lifetimes under storage guarantees |
+| **File** | Object storing byte sequences and metadata via a filesystem |
+| **Text file** | Bytes interpreted as text using a chosen encoding/format |
+| **Binary file** | Bytes with specialized layouts or not directly interpreted as plain text |
+| **Unicode** | Standard defining code points and text rules |
+| **Encoding** | Mapping from character strings to bytes |
+| **UTF-8/BOM** | Common Unicode encoding and optional leading byte-order marker |
+| **Endianness** | Byte ordering of multi-byte numeric values |
+| **Signedness** | Convention for representing negative numbers vs. non-negative only |
+| **Serialization** | Converting logical data into storable/transmittable representations |
+| **Deserialization** | Reading representations back into data under a contract |
+| **Payload/header** | Content and control metadata of a format |
+| **Magic bytes** | Leading bytes providing preliminary file-type/version hints |
+| **Schema** | Rules for fields, types, value domains, and data meaning |
+| **Schema evolution** | Modifying schemas across versions alongside compatibility rules |
+| **JSON/CSV/XML** | Text interchange format families with distinct strengths |
+| **NDJSON** | Multiple JSON values delimited by newlines per convention |
+| **Protobuf/Avro/CBOR** | Examples of diverse binary/schema-based options |
+| **Parquet** | Column-oriented file format for analytical datasets |
+| **Stream/buffer** | Incremental byte processing and temporary buffering to reduce I/O cost |
+| **Compression** | Re-encoding data to reduce storage size where effective |
+| **Checksum/hash** | Value aiding detection of byte differences/integrity issues |
+| **Authenticated encryption** | Mechanism cryptographically protecting confidentiality and integrity |
+| **Atomic replace** | Replacing files without exposing half-written state under suitable conditions |
+| **Durability** | Guarantee that data survives specified failures under a system contract |
+| **Lost update** | Concurrent writers overwriting one another's changes |
+| **TOCTOU** | Situation where conditions change between time of check and time of use |
+| **Backup/restore** | Saving and restoring data versions under policy |
 
-### Ghép các khái niệm thành một đường đi dữ liệu
+### Connecting Concepts into One Data Pipeline
 
 ```mermaid
 flowchart TB
-    A["Đối tượng/dữ liệu trong ứng dụng"] --> B["Schema + validation"]
-    B --> C{"Định dạng phù hợp?"}
+    A["Objects/data in application"] --> B["Schema + validation"]
+    B --> C{"Appropriate format?"}
     C --> D["Text: JSON, CSV, XML, NDJSON"]
-    C --> E["Binary: schema record, CBOR, Protobuf, Parquet"]
-    D --> F["Encode thành bytes"]
+    C --> E["Binary: schema records, CBOR, Protobuf, Parquet"]
+    D --> F["Encode to bytes"]
     E --> F
-    F --> G["Buffer + OS file API / network"]
+    F --> G["Buffers + OS file API / network"]
     G --> H["File/storage/remote service"]
     H --> I["Read bytes + decode/deserialize"]
-    I --> J["Validate phiên bản, cấu trúc, nghiệp vụ, quyền"]
-    J --> K["Dữ liệu được sử dụng/khôi phục"]
+    I --> J["Validate version, structure, business rules, permissions"]
+    J --> K["Data safely used/recovered"]
 ```
 
-Mỗi bước có thể có lỗi và bảo đảm riêng:
+Each step carries distinct failure modes and guarantees:
 
-- **Encoding đúng** không chứng minh schema hợp lệ.
-- **Schema hợp lệ** không chứng minh người gọi có quyền xem dữ liệu.
-- **Atomic replace** không chứng minh dữ liệu đã bền qua mất điện hoặc không bị lost update.
-- **Hash đúng** không tự xác minh nguồn nếu digest đến từ nguồn không đáng tin.
-- **Backup tồn tại** không tự chứng minh có thể restore thành công.
+- **Valid encoding** does not prove schema validity.
+- **Valid schema** does not prove caller authorization.
+- **Atomic replace** does not prove power-loss durability or freedom from lost updates.
+- **Valid hashes** do not authenticate sources if the digest comes from an untrusted source.
+- **Existing backups** do not prove restores will succeed.
 
-### Kết luận
+### Conclusion
 
-Tệp văn bản, tệp nhị phân và các định dạng trao đổi dữ liệu đều bắt đầu từ **chuỗi bit/byte**; khác biệt quan trọng nằm ở **quy tắc diễn giải và mục tiêu sử dụng**. Text cần encoding và quy tắc văn bản; binary cần field layout, byte order và version. JSON, CSV, XML, NDJSON hay những định dạng như Protobuf và Parquet là **các lựa chọn thiết kế**, không phải các bậc thang “mới hơn thì luôn tốt hơn”.
+Text files, binary files, and data interchange formats all begin as **sequences of bits/bytes**; the crucial distinction lies in **interpretation rules and operational goals**. Text requires encodings and text rules; binary requires field layouts, byte order, and versioning. JSON, CSV, XML, NDJSON, or formats like Protobuf and Parquet are **design choices**, not a ladder where "newer is always better."
 
-Để dữ liệu có thể tồn tại và được hiểu đúng qua nhiều lần chạy, nhiều ngôn ngữ và nhiều máy, phải định nghĩa **schema, tính tương thích, validation và bảo mật**. Để dữ liệu không bị mất hoặc hỏng khi chương trình gặp lỗi, còn cần **buffering có kiểm soát, cơ chế ghi bền, cập nhật nhất quán, xử lý đồng thời và backup**. Khi tách rõ những trách nhiệm đó, người học có thể thiết kế các chương trình và hệ thống lưu trữ, truyền nhận dữ liệu **đúng về byte, đúng về ý nghĩa và có khả năng phục hồi trong thực tế**.
+For data to survive and stay intelligible across runs, languages, and machines, define **schemas, compatibility, validation, and security**. To keep data from being lost or corrupted when failures hit, combine **controlled buffering, durable writes, consistent updates, concurrency control, and backups**. Separating these responsibilities clearly lets engineers build storage and data-exchange systems that are **byte-accurate, semantically sound, and practically recoverable**.

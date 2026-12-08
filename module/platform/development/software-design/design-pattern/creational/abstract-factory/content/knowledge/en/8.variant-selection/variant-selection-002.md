@@ -1,49 +1,49 @@
-# Tập trung ánh xạ cấu hình sang ConcreteFactory tại điểm lắp ráp
+# Centralizing Configuration-to-ConcreteFactory Mapping at the Composition Root
 
-Trong **Abstract Factory**, các lớp `ConcreteFactory` chịu trách nhiệm tạo những **họ sản phẩm tương thích**, còn ứng dụng phải quyết định **họ nào được sử dụng**. Một lỗi thiết kế phổ biến là để nhiều service tự đọc biến môi trường, tự kiểm tra tên nhà cung cấp rồi tự khởi tạo factory. Khi ấy, logic chọn biến thể bị rải rác và việc thay cấu hình có thể khiến các phần của hệ thống sử dụng những họ sản phẩm khác nhau.
+In **Abstract Factory**, `ConcreteFactory` classes are responsible for creating **compatible product families**, while the application must decide **which family is used**. A common design mistake is letting multiple services read environment variables on their own, inspect provider names themselves, and instantiate factories independently. When that happens, variant selection logic becomes scattered and a configuration change can cause different parts of the system to use different product families.
 
-Bài này thuộc chương **Lựa chọn biến thể** của module **SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY** — học về Abstract Factory trong nhóm creational design pattern. Trọng tâm là **đọc cấu hình, ánh xạ nó sang đúng `ConcreteFactory` tại điểm lắp ráp (composition root), rồi truyền factory dưới dạng interface cho mã sử dụng**.
+This lesson belongs to the **Variant Selection** chapter of the **SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY** module—studying Abstract Factory in the creational design patterns group. The focus is on **reading configuration, mapping it to the right `ConcreteFactory` at the composition root, and passing the factory as an interface to client code**.
 
-## 1. Vì sao phải tập trung quyết định chọn biến thể?
+## 1. Why Must the Variant Selection Decision Be Centralized?
 
-Giả sử một ứng dụng nhập dữ liệu cần dùng đồng thời:
+Suppose a data import application needs to use simultaneously:
 
-- Một dịch vụ lưu tệp: `BlobStorage`.
-- Một dịch vụ phát sự kiện sau khi nhập xong: `EventPublisher`.
+- A file storage service: `BlobStorage`.
+- An event publishing service after import finishes: `EventPublisher`.
 
-Ứng dụng chạy trên **AWS** thì dùng cặp `S3BlobStorage` và `SnsEventPublisher`; chạy trên **GCP** thì dùng cặp `GcsBlobStorage` và `PubSubEventPublisher`. Cả hai cặp là những **họ sản phẩm** của Abstract Factory. Các tên lớp dịch vụ ở đây chỉ minh họa kiến trúc; mã ví dụ không thực sự gọi API của AWS hoặc Google Cloud.
+When running on **AWS**, the application uses the pair `S3BlobStorage` and `SnsEventPublisher`; when running on **GCP**, it uses `GcsBlobStorage` and `PubSubEventPublisher`. Both pairs are **product families** of the Abstract Factory. The service class names here are only for architectural illustration; the example code does not actually call AWS or Google Cloud APIs.
 
-Một cách viết dễ gây rắc rối là:
+An error-prone way to write this is:
 
 ```java
-// Ví dụ KHÔNG NÊN áp dụng trong logic nghiệp vụ.
+// Example you SHOULD NOT apply in business logic.
 String provider = System.getenv("CLOUD_PROVIDER");
 
 BlobStorage storage = provider.equals("aws")
         ? new S3BlobStorage()
         : new GcsBlobStorage();
 
-// Ở một service khác lại có logic chọn nhà cung cấp riêng.
+// Another service has its own provider selection logic.
 EventPublisher publisher = provider.equals("gcp")
         ? new PubSubEventPublisher()
         : new SnsEventPublisher();
 ```
 
-Đoạn mã trên chỉ mô tả **phản ví dụ**, không phải chương trình độc lập có thể biên dịch ngay. Vấn đề không nằm ở cú pháp `if` hoặc toán tử ba ngôi; vấn đề là **quyết định kiến trúc bị nhân bản**. Mỗi nơi có thể chuẩn hóa cấu hình khác nhau, xử lý giá trị sai khác nhau hoặc chọn nhầm sản phẩm không cùng họ.
+The snippet above illustrates an **anti-pattern**, not a standalone compilable program. The issue is not the `if` syntax or the ternary operator; the issue is **duplicating an architectural decision**. Each place might normalize configuration differently, handle invalid values differently, or mistakenly pick products from different families.
 
-Cách tổ chức tốt hơn là **một điểm lắp ráp** nhận cấu hình, tạo đúng `CloudServicesFactory` và truyền nó vào ứng dụng. Các service chỉ biết `CloudServicesFactory`, `BlobStorage` và `EventPublisher`.
+A better structure is **a single assembly point** that receives the configuration, creates the right `CloudServicesFactory`, and passes it into the application. Services only know `CloudServicesFactory`, `BlobStorage`, and `EventPublisher`.
 
-## 2. Luồng ánh xạ cấu hình tại composition root
+## 2. Configuration Mapping Flow at the Composition Root
 
 ```mermaid
 flowchart TD
-    Config["Cấu hình<br/>CLI / môi trường / file cấu hình"]
-    Parse["Chuẩn hóa và kiểm tra<br/>CloudProvider"]
-    Select["CloudFactorySelector<br/>ở composition root"]
+    Config["Configuration<br/>CLI / environment / config file"]
+    Parse["Normalize and validate<br/>CloudProvider"]
+    Select["CloudFactorySelector<br/>at the composition root"]
     Aws["AwsCloudFactory"]
     Gcp["GcpCloudFactory"]
-    Client["ImportJob<br/>nhận CloudServicesFactory"]
-    Products["BlobStorage + EventPublisher<br/>cùng một họ"]
+    Client["ImportJob<br/>receives CloudServicesFactory"]
+    Products["BlobStorage + EventPublisher<br/>same family"]
 
     Config --> Parse
     Parse --> Select
@@ -54,22 +54,22 @@ flowchart TD
     Client --> Products
 ```
 
-Sơ đồ thể hiện **luồng cấu hình và lắp ghép lúc chạy**. Còn về phụ thuộc lúc biên dịch, `ImportJob` chỉ phụ thuộc vào các interface; `CloudFactorySelector` và chương trình khởi động mới được phép biết `AwsCloudFactory` và `GcpCloudFactory`.
+The diagram shows the **runtime configuration and assembly flow**. As for compile-time dependencies, `ImportJob` depends only on the interfaces; only `CloudFactorySelector` and the startup code are allowed to know `AwsCloudFactory` and `GcpCloudFactory`.
 
-Ta có thể tách trách nhiệm theo bốn bước:
+We can separate responsibilities into four steps:
 
-| Bước | Thành phần phụ trách | Việc phải làm |
+| Step | Responsible Component | What It Must Do |
 | --- | --- | --- |
-| 1. Đọc | Composition root hoặc bộ nạp cấu hình | Lấy `CLOUD_PROVIDER` từ nguồn cấu hình có thứ tự ưu tiên rõ ràng |
-| 2. Diễn giải | `CloudProvider.parse` | Chuẩn hóa chữ hoa/thường, loại khoảng trắng, từ chối giá trị thiếu hoặc không hỗ trợ |
-| 3. Ánh xạ | `CloudFactorySelector` | Ánh xạ `CloudProvider.AWS`/`GCP` sang một `ConcreteFactory` tương ứng |
-| 4. Lắp ghép | `Main` / DI container | Truyền `CloudServicesFactory` vào `ImportJob`, không cho `ImportJob` tự chọn biến thể |
+| 1. Read | Composition root or config loader | Retrieve `CLOUD_PROVIDER` from configuration sources with a clear precedence order |
+| 2. Interpret | `CloudProvider.parse` | Normalize case, trim whitespace, reject missing or unsupported values |
+| 3. Map | `CloudFactorySelector` | Map `CloudProvider.AWS`/`GCP` to the corresponding `ConcreteFactory` |
+| 4. Assemble | `Main` / DI container | Pass `CloudServicesFactory` into `ImportJob`, never letting `ImportJob` pick the variant itself |
 
-**Nguyên tắc cần nhớ:** cấu hình là **dữ liệu đầu vào** của quyết định lựa chọn; sau điểm lắp ráp, mã nghiệp vụ làm việc với một **đối tượng đã được chọn** thay vì liên tục kiểm tra chuỗi cấu hình.
+**Principle to remember:** configuration is the **input data** to the selection decision; after the composition root, business code works with an **already-selected object** instead of repeatedly checking configuration strings.
 
-## 3. Xây dựng các hợp đồng và hai ConcreteFactory
+## 3. Building the Contracts and Two ConcreteFactories
 
-Ví dụ dùng **Java 17** và package gốc `com.example.importer`. Cấu trúc nguồn:
+The example uses **Java 17** and the root package `com.example.importer`. Source structure:
 
 ```text
 src/main/java/com/example/importer/
@@ -90,7 +90,7 @@ src/main/java/com/example/importer/
     └── Main.java
 ```
 
-### 3.1. Abstract products và Abstract Factory
+### 3.1. Abstract Products and Abstract Factory
 
 `api/BlobStorage.java`:
 
@@ -124,9 +124,9 @@ public interface CloudServicesFactory {
 }
 ```
 
-Client sẽ nhận kiểu `CloudServicesFactory`. Hợp đồng này **không có phương thức `getProviderName()` để client tự quyết định nhánh xử lý**, cũng không trả về kiểu sản phẩm cụ thể như `S3BlobStorage`.
+The client will receive the `CloudServicesFactory` type. This contract **does not expose a `getProviderName()` method for the client to branch on**, nor does it return concrete product types such as `S3BlobStorage`.
 
-### 3.2. ConcreteFactory của AWS
+### 3.2. AWS ConcreteFactory
 
 `infrastructure/aws/AwsCloudFactory.java`:
 
@@ -151,7 +151,7 @@ public final class AwsCloudFactory implements CloudServicesFactory {
     private static final class S3BlobStorage implements BlobStorage {
         @Override
         public String put(String key, String content) {
-            return "AWS S3: " + key + " (" + content.length() + " ký tự)";
+            return "AWS S3: " + key + " (" + content.length() + " chars)";
         }
     }
 
@@ -164,9 +164,9 @@ public final class AwsCloudFactory implements CloudServicesFactory {
 }
 ```
 
-Factory AWS luôn tạo **cặp sản phẩm AWS**. Các class sản phẩm được viết lồng và để `private` để ví dụ gọn hơn; trong ứng dụng thực, chúng có thể là những class riêng trong cùng package.
+The AWS factory always creates the **AWS product pair**. The product classes are nested and marked `private` to keep the example concise; in a real application, they can be separate classes in the same package.
 
-### 3.3. ConcreteFactory của GCP
+### 3.3. GCP ConcreteFactory
 
 `infrastructure/gcp/GcpCloudFactory.java`:
 
@@ -191,7 +191,7 @@ public final class GcpCloudFactory implements CloudServicesFactory {
     private static final class GcsBlobStorage implements BlobStorage {
         @Override
         public String put(String key, String content) {
-            return "GCP Cloud Storage: " + key + " (" + content.length() + " ký tự)";
+            return "GCP Cloud Storage: " + key + " (" + content.length() + " chars)";
         }
     }
 
@@ -204,11 +204,11 @@ public final class GcpCloudFactory implements CloudServicesFactory {
 }
 ```
 
-Hai concrete factory tuân theo cùng một contract, nhưng mỗi factory **đóng gói riêng cách tạo bộ sản phẩm của nhà cung cấp đó**. Đây là lý do việc chọn factory một lần có thể thay thế nhiều lựa chọn sản phẩm nhỏ lẻ.
+Both concrete factories follow the same contract, but each **encapsulates how that provider's product suite is created**. This is why selecting the factory once replaces many scattered product-level choices.
 
-## 4. Chuẩn hóa cấu hình trước khi chọn ConcreteFactory
+## 4. Normalizing Configuration Before Selecting a ConcreteFactory
 
-Không nên so sánh một chuỗi thô như `" AWS "` với `"aws"` ở mọi service. Ta chuyển dữ liệu cấu hình thành một tập giá trị hợp lệ trước khi ánh xạ.
+You should not compare a raw string like `" AWS "` with `"aws"` across every service. Convert configuration data into a valid set of values before mapping.
 
 `bootstrap/CloudProvider.java`:
 
@@ -223,29 +223,29 @@ public enum CloudProvider {
 
     public static CloudProvider parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new IllegalArgumentException("Thiếu cấu hình CLOUD_PROVIDER");
+            throw new IllegalArgumentException("Missing CLOUD_PROVIDER configuration");
         }
 
         return switch (raw.trim().toLowerCase(Locale.ROOT)) {
             case "aws" -> AWS;
             case "gcp" -> GCP;
             default -> throw new IllegalArgumentException(
-                    "CLOUD_PROVIDER không được hỗ trợ; giá trị hợp lệ: aws, gcp");
+                    "Unsupported CLOUD_PROVIDER; valid values: aws, gcp");
         };
     }
 }
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-- `raw` được kiểm tra trước khi dùng; giá trị trống không được âm thầm chọn một nhà cung cấp.
-- `trim()` và `toLowerCase(Locale.ROOT)` giúp `" AWS "` và `"aws"` có cùng ý nghĩa.
-- Chuỗi không được hỗ trợ gây lỗi ngay khi khởi động (**fail fast**), thay vì tạo nhầm sản phẩm rồi phát hiện ở bước xử lý dữ liệu.
-- `enum CloudProvider` giúp selector hoạt động với tập biến thể được định nghĩa rõ, không dựa vào các chuỗi phân tán trong code.
+- `raw` is validated before use; blank values do not silently choose a provider.
+- `trim()` and `toLowerCase(Locale.ROOT)` give `" AWS "` and `"aws"` the same meaning.
+- Unsupported strings fail immediately at startup (**fail fast**), rather than creating the wrong products and failing later during data processing.
+- `enum CloudProvider` lets the selector work with a well-defined set of variants instead of scattered strings in the codebase.
 
-Trong hệ thống thực, có thể cho phép giá trị mặc định **nếu** đó là chính sách được xác định rõ. Ví dụ này cố ý yêu cầu cấu hình tường minh vì việc âm thầm chọn nhầm cloud provider có thể gây lưu trữ hoặc phát sự kiện sai môi trường.
+In a real system, a default value may be allowed **if** that is an explicitly defined policy. This example intentionally requires explicit configuration because silently choosing the wrong cloud provider could store data or publish events in the wrong environment.
 
-## 5. Đặt ánh xạ ConcreteFactory ở đúng điểm lắp ráp
+## 5. Placing the ConcreteFactory Mapping at the Right Composition Root
 
 `bootstrap/CloudFactorySelector.java`:
 
@@ -272,11 +272,11 @@ public final class CloudFactorySelector {
 }
 ```
 
-**Đây là chỗ duy nhất ánh xạ `CloudProvider` sang `ConcreteFactory`.** Selector biết tên các class cụ thể nhưng **trả về interface `CloudServicesFactory`**. Không đặt selector trong `app/ImportJob`, vì như vậy sẽ khiến client phụ thuộc trở lại vào các package hạ tầng.
+**This is the only place that maps `CloudProvider` to a `ConcreteFactory`.** The selector knows the concrete class names, yet **returns the `CloudServicesFactory` interface**. Do not put the selector inside `app/ImportJob`, because doing so would make the client depend back on infrastructure packages.
 
-Với Java 17, `switch` expression trên `enum` không có `default` sẽ buộc ta xử lý thêm một biến thể enum mới trước khi biên dịch thành công. Ví dụ sau này thêm `AZURE`, selector phải được cập nhật để chỉ ra `AzureCloudFactory` tương ứng.
+In Java 17, a `switch` expression over an `enum` without `default` forces you to handle any newly added enum variant before the code compiles. For example, if `AZURE` is added later, the selector must be updated to point to the corresponding `AzureCloudFactory`.
 
-### 5.1. Client chỉ sử dụng factory đã được chọn
+### 5.1. The Client Uses Only the Selected Factory
 
 `app/ImportJob.java`:
 
@@ -305,9 +305,9 @@ public final class ImportJob {
 }
 ```
 
-`ImportJob` không gọi `System.getenv()`, không kiểm tra `CloudProvider`, không import `AwsCloudFactory` hay `GcpCloudFactory`. Mọi thành phần cần một họ sản phẩm sẽ cùng nhận factory đã được lắp ghép. Nếu một số sản phẩm là tài nguyên tốn chi phí khởi tạo, concrete factory có thể quản lý vòng đời và tái sử dụng client bên trong thay vì luôn tạo kết nối mới.
+`ImportJob` does not call `System.getenv()`, does not inspect `CloudProvider`, and does not import `AwsCloudFactory` or `GcpCloudFactory`. Every component that needs a product family receives the assembled factory together. If some products wrap expensive-to-initialize resources, the concrete factory can manage their lifecycle and reuse internal clients instead of always opening new connections.
 
-### 5.2. Composition root đọc cấu hình và lắp ghép
+### 5.2. The Composition Root Reads Configuration and Wires Dependencies
 
 `bootstrap/Main.java`:
 
@@ -320,10 +320,10 @@ import com.example.importer.app.ImportJob;
 public final class Main {
     public static void main(String[] args) {
         if (args.length > 1) {
-            throw new IllegalArgumentException("Chỉ nhận tối đa một tham số provider");
+            throw new IllegalArgumentException("Accepts at most one provider argument");
         }
 
-        // CLI ưu tiên hơn biến môi trường; cả hai đều được kiểm tra như nhau.
+        // CLI takes precedence over environment variable; both are validated equally.
         String rawProvider = args.length == 1
                 ? args[0]
                 : System.getenv("CLOUD_PROVIDER");
@@ -337,44 +337,44 @@ public final class Main {
 }
 ```
 
-Chạy lớp `com.example.importer.bootstrap.Main` với tham số `aws`:
+Running `com.example.importer.bootstrap.Main` with argument `aws`:
 
 ```text
-AWS S3: imports/latest.csv (12 ký tự)
+AWS S3: imports/latest.csv (12 chars)
 AWS SNS: import.finished
 ```
 
-Chạy với `gcp`:
+Running with `gcp`:
 
 ```text
-GCP Cloud Storage: imports/latest.csv (12 ký tự)
+GCP Cloud Storage: imports/latest.csv (12 chars)
 GCP Pub/Sub: import.finished
 ```
 
-Kết quả chuỗi minh họa được tạo **trong bộ nhớ**; để dùng AWS/GCP thật, các lớp hạ tầng cần SDK, thông tin xác thực, xử lý lỗi và chính sách retry phù hợp. Việc thay SDK không làm thay đổi vị trí ánh xạ `CloudProvider` sang `ConcreteFactory`.
+The sample string results are generated **in memory**; to use real AWS/GCP services, the infrastructure classes need SDKs, credentials, error handling, and appropriate retry policies. Swapping SDKs does not change where `CloudProvider` is mapped to `ConcreteFactory`.
 
-Nếu truyền `azure` hoặc để trống cả tham số và biến môi trường, chương trình dừng ở bước `CloudProvider.parse`. Không có khả năng âm thầm đưa hai sản phẩm khác họ vào `ImportJob`.
+If `azure` is passed or both the argument and environment variable are empty, the program stops at `CloudProvider.parse`. There is no possibility of silently passing two products from different families into `ImportJob`.
 
-## 6. Phân biệt ba quyết định thường bị trộn vào nhau
+## 6. Separating Three Decisions That Are Often Mixed Together
 
-| Câu hỏi | Nên giải quyết ở đâu? | Ví dụ |
+| Question | Where Should It Be Resolved? | Example |
 | --- | --- | --- |
-| **Cấu hình hiện tại muốn dùng biến thể nào?** | Bộ nạp/chuẩn hóa cấu hình ở biên ứng dụng | `" AWS " → CloudProvider.AWS` |
-| **Biến thể đó ứng với factory nào?** | Selector hoặc cấu hình DI ở composition root | `AWS → new AwsCloudFactory()` |
-| **Factory đó tạo sản phẩm cụ thể nào?** | Bên trong từng `ConcreteFactory` | `AwsCloudFactory → S3BlobStorage + SnsEventPublisher` |
+| **Which variant does the current configuration want?** | Config loader/normalizer at the application boundary | `" AWS " → CloudProvider.AWS` |
+| **Which factory corresponds to that variant?** | Selector or DI config at the composition root | `AWS → new AwsCloudFactory()` |
+| **Which concrete products does that factory create?** | Inside each `ConcreteFactory` | `AwsCloudFactory → S3BlobStorage + SnsEventPublisher` |
 
-Giữ ba quyết định ở ba vai trò phù hợp giúp kiểm tra lỗi dễ hơn: dữ liệu cấu hình sai bị từ chối ngay; mapping sai được phát hiện trong bài kiểm tra selector; tạo sai họ sản phẩm được kiểm tra tại concrete factory.
+Keeping these three decisions in three dedicated roles makes error testing easier: bad configuration data is rejected immediately; wrong mappings are caught in selector tests; wrong product-family creation is tested at the concrete factory.
 
-Điểm dễ nhầm là **`CloudFactorySelector` không thay thế Abstract Factory**. Selector chỉ chọn *một factory*. Abstract Factory vẫn là `CloudServicesFactory` cùng các phương thức tạo nhiều loại sản phẩm tương thích.
+A common point of confusion is that **`CloudFactorySelector` does not replace Abstract Factory**. The selector only chooses *one factory*. Abstract Factory remains `CloudServicesFactory` along with its methods for creating multiple compatible product types.
 
-## 7. Kiểm tra ánh xạ và khả năng thay thế
+## 7. Testing Mapping and Substitutability
 
-Hai lớp cần được kiểm tra theo hai hướng khác nhau:
+Two layers need to be tested in two different ways:
 
-1. **Kiểm tra quyết định lắp ghép:** mỗi giá trị cấu hình hợp lệ chọn đúng concrete factory; giá trị không hỗ trợ bị từ chối.
-2. **Kiểm tra client độc lập với biến thể:** `ImportJob` chạy được với factory giả trong test, không cần AWS/GCP SDK hay biến môi trường.
+1. **Test the wiring decision:** every valid configuration value selects the right concrete factory; unsupported values are rejected.
+2. **Test client independence from variants:** `ImportJob` runs with a fake factory in tests, without needing AWS/GCP SDKs or environment variables.
 
-Ví dụ kiểm tra selector bằng JUnit 5 (cần cấu hình JUnit Jupiter trong dự án):
+Example selector test using JUnit 5 (requires JUnit Jupiter configured in the project):
 
 ```java
 package com.example.importer.bootstrap;
@@ -407,7 +407,7 @@ class CloudFactorySelectorTest {
 }
 ```
 
-Ví dụ kiểm tra `ImportJob` bằng factory giả để chứng minh không cần chọn provider trong client:
+Example test for `ImportJob` using a fake factory to prove the client does not need provider selection:
 
 ```java
 package com.example.importer.app;
@@ -440,63 +440,63 @@ class ImportJobTest {
 }
 ```
 
-Không cần mô phỏng lại toàn bộ cloud provider trong bài test client: chỉ cần một factory tuân theo hợp đồng để xác minh `ImportJob` làm việc với abstraction. Trong hệ thống thực, kiểm tra tích hợp từng concrete factory vẫn cần thiết để bảo đảm sản phẩm cùng họ và SDK hoạt động đúng.
+You do not need to mock an entire cloud provider in client tests: a factory adhering to the contract is enough to verify that `ImportJob` works with the abstraction. In a real system, integration tests for each concrete factory are still necessary to ensure same-family products and SDKs work properly.
 
-## 8. Khi chọn bằng `switch`, khi dùng registry hoặc DI container?
+## 8. When to Use `switch`, a Registry, or a DI Container?
 
-Với hai hoặc ba biến thể được biết trước, `switch` tập trung ở `CloudFactorySelector` là giải pháp dễ đọc và dễ kiểm soát. Khi có rất nhiều biến thể hoặc cần cơ chế đăng ký provider, có thể dùng `Map<CloudProvider, Supplier<CloudServicesFactory>>` tại cùng ranh giới:
+With two or three known variants, a centralized `switch` in `CloudFactorySelector` is readable and easy to control. When there are many variants or a provider registration mechanism is needed, you can use `Map<CloudProvider, Supplier<CloudServicesFactory>>` at the same boundary:
 
 ```java
-// Mã minh họa thay thế phần thân selector; các import vẫn ở bootstrap.
+// Illustrative code replacing the selector body; imports remain in bootstrap.
 Map<CloudProvider, Supplier<CloudServicesFactory>> registry = Map.of(
         CloudProvider.AWS, AwsCloudFactory::new,
         CloudProvider.GCP, GcpCloudFactory::new);
 
 Supplier<CloudServicesFactory> supplier = registry.get(provider);
 if (supplier == null) {
-    throw new IllegalArgumentException("Provider chưa được đăng ký: " + provider);
+    throw new IllegalArgumentException("Unregistered provider: " + provider);
 }
 CloudServicesFactory factory = supplier.get();
 ```
 
-Đoạn này dùng `java.util.Map` và `java.util.function.Supplier`; đặt nó ở `bootstrap`, không mang registry vào lớp nghiệp vụ. Registry có ích khi danh sách biến thể được cấu hình từ các module, nhưng không cần thêm nó chỉ để thay thế một `switch` ngắn.
+This snippet uses `java.util.Map` and `java.util.function.Supplier`; place it in `bootstrap`, and do not bring the registry into business classes. A registry is useful when the variant list is configured across modules, but there is no need to add one just to replace a short `switch`.
 
-Trong Spring hoặc một dependency injection container, composition root có thể khai báo bean `CloudServicesFactory` dựa trên property cấu hình. Container đảm nhiệm việc khởi tạo và inject, nhưng **nơi chọn một concrete factory vẫn phải rõ ràng**. Cần xử lý tình huống có nhiều bean cùng kiểu, ví dụ bằng cấu hình điều kiện, qualifier hoặc một selector duy nhất. Các lớp `ImportJob` vẫn chỉ phụ thuộc vào `CloudServicesFactory`.
+In Spring or a dependency injection container, the composition root can declare a `CloudServicesFactory` bean based on a configuration property. The container handles instantiation and injection, yet **the place where a single concrete factory is chosen must still be explicit**. You must handle multiple beans of the same type—for instance via conditional configuration, qualifiers, or a single selector. `ImportJob` classes still depend only on `CloudServicesFactory`.
 
-### 8.1. Chọn một lần khi khởi động hay chọn theo yêu cầu?
+### 8.1. Select Once at Startup or Select per Request?
 
-| Tình huống | Cách đặt điểm lắp ráp |
+| Scenario | Where to Place the Assembly Point |
 | --- | --- |
-| Toàn ứng dụng luôn sử dụng một provider | Đọc cấu hình, chọn factory **một lần ở lúc khởi động**, inject vào các client |
-| Mỗi tenant có provider khác nhau | Ở **biên xử lý tenant/request**, lấy cấu hình đã xác thực của tenant, chọn factory tương ứng cho phạm vi xử lý đó |
-| Provider được thay qua cấu hình sau khi ứng dụng đang chạy | Có cơ chế tái lắp ghép và quản lý vòng đời tài nguyên rõ ràng; không giả định factory đã inject tự động đổi |
+| The entire app always uses one provider | Read config, select factory **once at startup**, inject into clients |
+| Each tenant has a different provider | At the **tenant/request processing boundary**, load the tenant's verified config and select the matching factory for that processing scope |
+| Provider changes via config while the app is running | Provide an explicit re-wiring and resource lifecycle management mechanism; do not assume injected factories change automatically |
 
-Với mô hình đa tenant, không nên lưu `currentProvider` trong biến `static` có thể bị thay đổi bởi nhiều request đồng thời. Nơi lắp ghép có thể chọn factory theo tenant rồi truyền trực tiếp cho một tác vụ, hoặc sử dụng registry factory bất biến theo provider. Nguyên tắc vẫn là **logic nghiệp vụ không tự giải mã cấu hình và khởi tạo class cụ thể**.
+In a multi-tenant model, do not store `currentProvider` in a `static` variable that can be mutated by concurrent requests. The assembly point can select the factory per tenant and pass it directly to a task, or use an immutable per-provider factory registry. The rule remains that **business logic does not decode configuration or instantiate concrete classes itself**.
 
-## 9. Các lỗi thường gặp khi ánh xạ cấu hình
+## 9. Common Mistakes When Mapping Configuration
 
-| Cách làm có vấn đề | Vì sao gây lỗi? | Hướng xử lý |
+| Problematic Approach | Why It Causes Bugs | How to Fix |
 | --- | --- | --- |
-| Mỗi service tự gọi `System.getenv("CLOUD_PROVIDER")` | Quyết định chọn provider lặp lại và khó kiểm soát | Đọc một lần tại biên ứng dụng, inject factory đã chọn |
-| `switch(provider)` xuất hiện trong từng phương thức tạo sản phẩm | Hai loại sản phẩm có thể chọn provider khác nhau khi code thay đổi | Chọn **một concrete factory**; để nó tạo cả họ |
-| Client nhận `String provider` thay vì `CloudServicesFactory` | Client phải biết tên và cách tạo triển khai | Truyền abstraction qua constructor hoặc DI |
-| Giá trị không rõ được xử lý bằng `default -> AWS` | Lỗi cấu hình có thể bị che giấu; dễ chọn sai môi trường | Kiểm tra rõ giá trị cho phép; chỉ default khi có chính sách |
-| Dùng `Class.forName(rawConfig)` trực tiếp | Cấu hình điều khiển tên class được nạp; khó kiểm soát và bảo trì | Ánh xạ qua `enum`/registry các factory được đăng ký tường minh |
-| Selector được đặt trong package nghiệp vụ | Tầng nghiệp vụ phải import triển khai hạ tầng | Đặt selector ở bootstrap hoặc cấu hình DI |
-| Đăng ký factory thành singleton có trạng thái tenant biến đổi | Dữ liệu hoặc cấu hình có thể lẫn giữa các request | Chọn scope phù hợp; chia sẻ chỉ những object an toàn dùng chung |
-| Thêm provider mới chỉ sửa `enum` | Mapping chưa có và các loại sản phẩm có thể chưa đầy đủ | Bổ sung trọn bộ concrete products, concrete factory, selector và kiểm tra |
+| Every service calls `System.getenv("CLOUD_PROVIDER")` | Provider selection is duplicated and hard to control | Read once at the application boundary, inject the selected factory |
+| `switch(provider)` appears inside each product creation method | Two product types can pick different providers as code evolves | Select **one concrete factory**; let it create the whole family |
+| Client receives `String provider` instead of `CloudServicesFactory` | Client must know implementation names and how to create them | Pass the abstraction via constructor or DI |
+| Unknown values fall through to `default -> AWS` | Config mistakes can be hidden; easy to pick the wrong environment | Explicitly validate allowed values; only default when policy specifies |
+| Directly using `Class.forName(rawConfig)` | Config controls loaded class names; hard to control and maintain | Map via `enum`/registry of explicitly registered factories |
+| Selector placed in a business package | Business layer has to import infrastructure implementations | Place selector in bootstrap or DI configuration |
+| Registering a factory as a singleton with mutable tenant state | Data or config can leak across requests | Choose an appropriate scope; share only objects safe for shared use |
+| Adding a new provider by only editing the `enum` | Mapping is missing and product implementations may be incomplete | Add the full set of concrete products, concrete factory, selector case, and tests |
 
-Cấu hình và thông tin xác thực cũng nên được xử lý riêng: `CLOUD_PROVIDER` xác định **loại triển khai**, còn khóa API, region, bucket hay topic là **tham số cần cho triển khai đó**. Composition root có thể lấy các tham số này từ cơ chế cấu hình/bí mật phù hợp và truyền vào constructor của concrete factory. Không hardcode thông tin xác thực vào client và không ghi giá trị bí mật vào thông báo lỗi.
+Configuration and credentials should also be handled separately: `CLOUD_PROVIDER` determines the **implementation type**, while API keys, regions, buckets, or topics are **parameters needed by that implementation**. The composition root can retrieve those parameters from an appropriate config/secrets mechanism and pass them to the concrete factory constructor. Do not hardcode credentials in clients and do not include secret values in error messages.
 
-## 10. Checklist áp dụng trong dự án
+## 10. Project Adoption Checklist
 
-- [ ] Có một nơi được chỉ định để đọc, chuẩn hóa và kiểm tra cấu hình chọn biến thể.
-- [ ] Có một nơi ánh xạ giá trị cấu hình hợp lệ sang `ConcreteFactory`, thường thuộc composition root.
-- [ ] Selector trả về **interface Abstract Factory**, không buộc client xử lý class cụ thể.
-- [ ] Từng concrete factory tạo đầy đủ các sản phẩm tương thích thuộc cùng một họ.
-- [ ] Client không đọc cấu hình provider, không dùng `switch` provider và không import concrete factory.
-- [ ] Giá trị thiếu/sai có cách xử lý rõ ràng, ưu tiên báo lỗi sớm nếu chọn sai provider gây hậu quả.
-- [ ] Có bài kiểm tra cấu hình → factory và kiểm tra client dùng factory giả.
-- [ ] Khi cần chọn theo request/tenant, vòng đời factory và phạm vi cấu hình được xác định, tránh trạng thái global có thể thay đổi.
+- [ ] There is one designated place to read, normalize, and validate variant selection configuration.
+- [ ] There is one place that maps valid configuration values to a `ConcreteFactory`, typically in the composition root.
+- [ ] The selector returns the **Abstract Factory interface**, without forcing clients to handle concrete classes.
+- [ ] Each concrete factory creates the complete set of compatible products in the same family.
+- [ ] Clients do not read provider config, do not `switch` on provider, and do not import concrete factories.
+- [ ] Missing/invalid values have explicit handling, preferring fail-fast if choosing the wrong provider causes harm.
+- [ ] Tests cover configuration → factory mapping and client behavior using a fake factory.
+- [ ] When per-request/tenant selection is needed, factory lifetime and configuration scope are defined, avoiding mutable global state.
 
-**Ghi nhớ:** Abstract Factory quy định *cách tạo một họ sản phẩm*. Còn **composition root quyết định sử dụng họ nào**. Tập trung ánh xạ `configuration → ConcreteFactory` ở biên ứng dụng giúp mỗi client nhận một factory nhất quán, tránh nhân bản nhánh lựa chọn, đồng thời khiến việc thêm hoặc thay biến thể dễ kiểm soát và kiểm tra hơn.
+**Remember:** Abstract Factory defines *how to create a product family*. Meanwhile, **the composition root decides which family to use**. Centralizing `configuration → ConcreteFactory` mapping at the application boundary ensures every client receives a consistent factory, avoids duplicating selection branches, and makes adding or changing variants easier to control and test.

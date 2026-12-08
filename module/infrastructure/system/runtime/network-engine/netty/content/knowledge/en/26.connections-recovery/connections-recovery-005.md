@@ -1,138 +1,138 @@
-# Tự kết nối lại với backoff, jitter và giới hạn trong Netty
+# Reconnecting with Backoff, Jitter, and Limits in Netty
 
-> **Chương:** Kết nối và phục hồi  
+> **Chapter:** Connections and Recovery  
 > **Module:** RUNTIME_NETWORK_ENGINE_NETTY  
-> **Phạm vi:** Client Netty dùng `Bootstrap`, `Channel` và `EventLoop` để phục hồi kết nối TCP/TLS sau lỗi mạng, áp dụng giới hạn thử lại và điều tiết tải. Các ví dụ dựa trên phong cách API Netty 4.1.
+> **Scope:** Netty clients using `Bootstrap`, `Channel`, and `EventLoop` to recover TCP/TLS connections after network errors, applying retry limits and load throttling. Examples are based on Netty 4.1 API style.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao client không nên gọi `Bootstrap.connect()` liên tục ngay sau mỗi lỗi.
-2. Phân biệt **retry delay**, **exponential backoff**, **jitter**, **timeout kết nối**, **ngân sách retry** và **điều kiện dừng**.
-3. Xây dựng state machine chỉ cho phép **một lần kết nối đang tiến hành** cho một endpoint logic.
-4. Sử dụng `ChannelFuture`, `EventLoop.schedule()`, `SslHandler.handshakeFuture()` và `closeFuture()` theo hướng hoàn toàn bất đồng bộ.
-5. Chống các race khi attempt cũ hoàn tất sau khi đã stop, thay endpoint hoặc bắt đầu attempt mới.
-6. Thiết kế tiêu chí reset backoff sau kết nối ổn định, tránh vòng lặp *connect-success-close* quá nhanh.
-7. Phân loại lỗi nào nên thử lại, lỗi nào phải dừng; bảo vệ executor, queue outbound, `ByteBuf` và pending request trong thời gian mất kết nối.
-8. Kiểm thử backoff, jitter, giới hạn số lần/độ dài outage, TLS handshake, stop/cancel, backpressure và phục hồi thực tế.
+1. Explain why a client must not call `Bootstrap.connect()` repeatedly immediately after every error.
+2. Distinguish **retry delay**, **exponential backoff**, **jitter**, **connect timeout**, **retry budget**, and **stop conditions**.
+3. Build a state machine allowing **only one in-progress connection attempt** per logical endpoint.
+4. Use `ChannelFuture`, `EventLoop.schedule()`, `SslHandler.handshakeFuture()`, and `closeFuture()` in a fully asynchronous manner.
+5. Guard against races when an old attempt completes after stopping, switching endpoints, or starting a new attempt.
+6. Design criteria to reset backoff after a stable connection, avoiding rapid *connect-success-close* loops.
+7. Classify which errors should be retried and which must stop; protect executors, outbound queues, `ByteBuf`, and pending requests during disconnections.
+8. Test backoff, jitter, attempt/outage-duration limits, TLS handshakes, stop/cancel, backpressure, and real recovery.
 
-## 2. Vì sao reconnect liên tục nguy hiểm?
+## 2. Why Is Continuous Immediate Reconnecting Dangerous?
 
-Một ứng dụng Netty liên tục gửi dữ liệu tới upstream có thể mất kết nối vì restart server, mạng đứt, DNS lỗi, proxy quá tải, firewall chặn hoặc TLS handshake thất bại. Một cách triển khai ngây thơ là gọi lại `connect()` ngay mỗi khi thất bại:
+A Netty application continuously sending data upstream can lose connectivity due to server restarts, network cuts, DNS failures, overloaded proxies, firewall blocks, or TLS handshake failures. A naive implementation immediately calls `connect()` again on every failure:
 
 ```java
-// SAI: ví dụ ý tưởng, không phải một cơ chế reconnect an toàn.
+// WRONG: conceptual example, not a safe reconnect mechanism.
 void onConnectFailed() {
-    bootstrap.connect(host, port); // thử ngay, không giới hạn
+    bootstrap.connect(host, port); // retries immediately, unbounded
 }
 ```
 
-Nếu upstream chưa sẵn sàng, hàng nghìn client đồng loạt thử lại tạo ra:
+If upstream is not ready yet, thousands of clients retrying in unison create:
 
-- **Retry storm / thundering herd:** số lượng SYN, DNS lookup và handshake tăng vọt khi server đang phục hồi.
-- **Tải CPU/TLS:** handshake mật mã tốn CPU và bộ nhớ ở cả hai phía.
-- **Task/timer leak:** mỗi callback tự lên lịch attempt mới mà không kiểm soát số attempt còn sống.
-- **Mất ổn định dây chuyền:** upstream vừa hồi phục lại bị dồn nhiều kết nối trong cùng thời điểm.
-- **Tài nguyên ứng dụng phình ra:** request, message và `ByteBuf` vẫn được tạo trong lúc không có Channel sẵn sàng.
+- **Retry storm / thundering herd:** SYN packets, DNS lookups, and handshakes spike just as the server is recovering.
+- **CPU/TLS load:** cryptographic handshakes consume CPU and memory on both sides.
+- **Task/timer leaks:** each callback schedules a new attempt without bounding live attempts.
+- **Cascading instability:** an upstream that just recovered is immediately hit with a wave of concurrent connections.
+- **Bloated application resources:** requests, messages, and `ByteBuf` instances keep getting allocated while no Channel is ready.
 
-Reconnect đúng cần **giãn khoảng cách giữa các lần thử**, thêm tính ngẫu nhiên giữa client, và có **hạn mức rõ ràng**.
+Proper reconnecting requires **spacing out attempts**, adding randomness across clients, and enforcing **explicit limits**.
 
-### 2.1. Kết nối TCP thành công chưa chắc đã sẵn sàng nghiệp vụ
+### 2.1. TCP Connect Success Does Not Mean Business Readiness
 
-Quy trình có thể gồm:
+The sequence may include:
 
 ```text
-TCP connect thành công
+TCP connect succeeds
        ↓
-TLS handshake thành công (nếu dùng TLS)
+TLS handshake succeeds (if using TLS)
        ↓
-Xác minh danh tính / ALPN / mTLS phù hợp
+Identity verification / ALPN / matching mTLS
        ↓
-Đăng nhập hoặc handshake giao thức ứng dụng (nếu cần)
+Login or application protocol handshake (if needed)
        ↓
-Connection READY để nhận request
+Connection READY to accept requests
 ```
 
-`channelActive()` hoặc connect future thành công **chỉ phản ánh lớp transport TCP**. Với TLS, client không được coi kết nối sẵn sàng khi chưa có `SslHandler.handshakeFuture()` thành công và các kiểm tra danh tính cần thiết hoàn tất. Với WebSocket, còn có HTTP Upgrade handshake; với protocol riêng, có thể cần giai đoạn xác thực/login.
+`channelActive()` or connect future success **only reflects the TCP transport layer**. With TLS, the client must not treat the connection as ready until `SslHandler.handshakeFuture()` succeeds and required identity checks finish. With WebSocket, there is also an HTTP Upgrade handshake; with custom protocols, there may be an auth/login phase.
 
-## 3. Những thuật ngữ và trạng thái quan trọng
+## 3. Important Terms and States
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Attempt** | Một lần thử thiết lập kết nối | TCP connect, có thể thêm TLS/app handshake |
-| **Connect timeout** | Chờ TCP connect tối đa bao lâu | 5 giây |
-| **Handshake timeout** | Chờ TLS/app handshake tối đa | 10 giây cho TLS trong ví dụ |
-| **Backoff** | Tăng thời gian chờ sau lỗi liên tiếp | 250 ms, 500 ms, 1 s, 2 s... |
-| **Jitter** | Ngẫu nhiên hóa thời gian chờ | Random trong khoảng 0 đến ceiling |
-| **Backoff cap** | Giới hạn tối đa cho khoảng chờ | 30 giây |
-| **Retry budget** | Giới hạn số lỗi hoặc thời gian của đợt phục hồi | Tối đa 12 lỗi liên tiếp hoặc 10 phút |
-| **Connection generation** | Số/định danh mỗi attempt hoặc phiên | 51, 52, 53... |
-| **Stable connection** | Kết nối đủ lâu để reset lịch sử lỗi | Ít nhất 30 giây READY |
-| **Circuit breaker / terminal stop** | Ngừng tự thử thêm khi policy yêu cầu | Sai chứng chỉ hoặc vượt ngân sách |
+| **Attempt** | One effort to establish a connection | TCP connect, possibly plus TLS/app handshake |
+| **Connect timeout** | Maximum wait for TCP connect | 5 seconds |
+| **Handshake timeout** | Maximum wait for TLS/app handshake | 10 seconds for TLS in example |
+| **Backoff** | Increasing wait time after consecutive failures | 250 ms, 500 ms, 1 s, 2 s... |
+| **Jitter** | Randomizing the wait time | Random between 0 and ceiling |
+| **Backoff cap** | Maximum bound on wait duration | 30 seconds |
+| **Retry budget** | Limit on failure count or outage recovery duration | Max 12 consecutive failures or 10 minutes |
+| **Connection generation** | Number/identifier per attempt or session | 51, 52, 53... |
+| **Stable connection** | Connection lasting long enough to reset failure history | At least 30 seconds READY |
+| **Circuit breaker / terminal stop** | Stop retrying when policy demands | Bad certificate or budget exhausted |
 
-Không có một bộ giá trị nào phù hợp mọi hệ thống. Thiết bị IoT qua mạng di động, ứng dụng desktop và service-to-service trong datacenter sẽ có SLA và ngân sách khác nhau.
+No single set of values fits every system. IoT devices on cellular networks, desktop apps, and datacenter service-to-service links all have different SLAs and budgets.
 
-### 3.1. State machine
+### 3.1. State Machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> STOPPED
     STOPPED --> CONNECTING: start()
-    CONNECTING --> HANDSHAKING: TCP thành công, có TLS
-    CONNECTING --> READY: TCP thành công, không cần handshake thêm
-    HANDSHAKING --> READY: handshake/xác thực thành công
-    CONNECTING --> WAITING: lỗi có thể retry
-    HANDSHAKING --> WAITING: lỗi có thể retry
-    READY --> WAITING: Channel mất / chưa ổn định
-    WAITING --> CONNECTING: hết delay, còn budget
+    CONNECTING --> HANDSHAKING: TCP succeeds, TLS present
+    CONNECTING --> READY: TCP succeeds, no extra handshake needed
+    HANDSHAKING --> READY: handshake/auth succeeds
+    CONNECTING --> WAITING: retryable error
+    HANDSHAKING --> WAITING: retryable error
+    READY --> WAITING: Channel lost / unstable
+    WAITING --> CONNECTING: delay elapsed, budget left
     CONNECTING --> STOPPED: stop()/terminal error
     HANDSHAKING --> STOPPED: stop()/terminal error
-    WAITING --> STOPPED: stop()/hết retry budget
+    WAITING --> STOPPED: stop()/retry budget exhausted
     READY --> STOPPED: stop()
 ```
 
-**Bất biến quan trọng:** cho một endpoint logic, chỉ có **tối đa một attempt được coi là hiện hành** và **tối đa một Channel READY**. Nếu cần nhiều kết nối song song, mỗi kết nối/slot phải có state machine riêng và giới hạn tổng.
+**Crucial invariant:** for one logical endpoint, there is **at most one active in-progress attempt** and **at most one READY Channel**. If multiple parallel connections are needed, each connection/slot needs its own state machine and an overall limit.
 
-## 4. Exponential backoff và giới hạn tối đa
+## 4. Exponential Backoff and Maximum Cap
 
-Một công thức thường gặp:
+A common formula:
 
 \[
 d_n = \min(d_{\max}, d_0 \times 2^{n-1})
 \]
 
-Trong đó:
+Where:
 
-- `n` là số lần lỗi liên tiếp, bắt đầu từ 1.
-- `d_0` là độ trễ nền, ví dụ 250 ms.
-- `d_max` là trần delay, ví dụ 30.000 ms.
+- `n` is the consecutive failure count, starting at 1.
+- `d_0` is the base delay, e.g., 250 ms.
+- `d_max` is the delay ceiling, e.g., 30,000 ms.
 
-Nếu không jitter, lịch chờ sẽ như sau:
+Without jitter, the wait schedule looks like:
 
-| Lỗi liên tiếp | Delay chưa jitter |
+| Consecutive Failures | Delay Without Jitter |
 | ---: | ---: |
 | 1 | 250 ms |
 | 2 | 500 ms |
-| 3 | 1.000 ms |
-| 4 | 2.000 ms |
-| 5 | 4.000 ms |
-| 6 | 8.000 ms |
-| 7 | 16.000 ms |
-| 8 trở đi | Tăng tới và giữ ở mức trần 30.000 ms |
+| 3 | 1,000 ms |
+| 4 | 2,000 ms |
+| 5 | 4,000 ms |
+| 6 | 8,000 ms |
+| 7 | 16,000 ms |
+| 8 onward | Caps and stays at 30,000 ms |
 
-**Quan trọng:** trần delay không giới hạn **số lần retry**. Nếu chỉ có `d_max` mà không có retry budget, client vẫn có thể thử lại mỗi vài chục giây vô hạn.
+**Important:** a delay cap does not limit the **number of retries**. With only `d_max` and no retry budget, a client can still retry every few tens of seconds forever.
 
-### 4.1. Tránh tràn số khi nhân exponential
+### 4.1. Avoiding Overflow in Exponential Multiplication
 
-Không làm điều này với `int` hoặc với `long` không có kiểm soát:
+Do not do this with `int` or unguarded `long`:
 
 ```java
-// SAI khi n lớn: phép dịch có thể overflow hoặc dùng số bit không như mong đợi.
+// WRONG for large n: bit shift can overflow or behave unexpectedly.
 long delay = 250L * (1L << retries);
 ```
 
-Một cách an toàn là **nhân rồi chặn trần từng bước**, hoặc dùng so sánh trước phép nhân. Ví dụ:
+A safe approach is to **multiply and cap step by step**, or check bounds before multiplying. For example:
 
 ```java
 static long cappedCeilingMillis(int consecutiveFailures) {
@@ -144,22 +144,22 @@ static long cappedCeilingMillis(int consecutiveFailures) {
 }
 ```
 
-Trong ví dụ, sau khi đạt 30.000 ms, không tăng nữa nên phép nhân được kiểm soát. Với hệ thống khác có trần rất lớn, cần xử lý overflow một cách tổng quát.
+In the example, once `30_000L` is reached it stops growing, keeping multiplication controlled. For other systems with very large caps, guard against overflow generally.
 
-## 5. Jitter: tránh hàng nghìn client reconnect cùng lúc
+## 5. Jitter: Preventing Thousands of Clients from Reconnecting Together
 
-Nếu tất cả client nhận lỗi tại thời điểm T và áp cùng dãy 250, 500, 1.000, 2.000 ms, chúng có xu hướng thử lại **cùng thời điểm**. Jitter làm phân tán lịch.
+If all clients experience a failure at time T and apply the exact same sequence 250, 500, 1,000, 2,000 ms, they tend to retry **at the exact same instants**. Jitter spreads the schedule out.
 
-Các biến thể thường gặp:
+Common variants:
 
-| Chiến lược | Cách chọn delay | Đặc điểm |
+| Strategy | How Delay Is Chosen | Characteristics |
 | --- | --- | --- |
-| Không jitter | `d_n` | Dễ đồng bộ thành retry storm |
-| Full jitter | Ngẫu nhiên từ 0 đến `d_n` | Phân tán mạnh, trung bình thấp hơn ceiling |
-| Equal jitter | `d_n/2` cộng random từ 0 đến `d_n/2` | Tránh quá nhiều delay rất ngắn |
-| Decorrelated jitter | Random dựa trên delay trước đó, có trần | Điều chỉnh ngẫu nhiên theo lịch trước, cần giữ state |
+| No jitter | `d_n` | Easily synchronizes into a retry storm |
+| Full jitter | Random from 0 to `d_n` | Strong dispersion, lower average than ceiling |
+| Equal jitter | `d_n/2` plus random from 0 to `d_n/2` | Avoids too many near-zero delays |
+| Decorrelated jitter | Random based on previous delay, capped | Randomized from prior delay; requires state |
 
-Ví dụ **full jitter**:
+Example **full jitter**:
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -168,71 +168,71 @@ long ceilingMs = cappedCeilingMillis(consecutiveFailures);
 long delayMs = ThreadLocalRandom.current().nextLong(ceilingMs + 1L);
 ```
 
-Với ceiling 4 giây, mỗi client có thể chọn delay khác nhau trong khoảng 0–4 giây. Full jitter có thể chọn **0 ms**; vì vậy nó nên đi cùng retry budget và giới hạn tổng. Nếu hệ thống yêu cầu khoảng nghỉ tối thiểu, có thể thêm floor không bằng 0 theo policy.
+With a 4-second ceiling, each client picks a different delay between 0 and 4 seconds. Full jitter can pick **0 ms**; therefore it must be paired with a retry budget and overall limits. If the system requires a minimum pause, add a non-zero floor per policy.
 
-**Không dùng `Thread.sleep()` trong `EventLoop` để tạo backoff.** Dùng scheduler bất đồng bộ của Netty.
+**Do not use `Thread.sleep()` inside the `EventLoop` to implement backoff.** Use Netty's asynchronous scheduler.
 
-## 6. Giới hạn retry phải nhiều chiều
+## 6. Retry Limits Must Be Multi-Dimensional
 
-Nên đặt **ba giới hạn riêng**:
+Set **three separate limits**:
 
-1. **Số lần lỗi liên tiếp hoặc số attempt:** ví dụ dừng sau 12 lần thất bại liên tiếp.
-2. **Thời gian tối đa của một đợt outage:** ví dụ 10 phút nếu không có phiên ổn định.
-3. **Số attempt đang tồn tại và số timer:** thông thường một attempt và tối đa một retry timer cho một endpoint logic.
+1. **Consecutive failures or attempt count:** e.g., stop after 12 consecutive failures.
+2. **Maximum outage episode duration:** e.g., 10 minutes without a stable session.
+3. **Active attempts and timers:** typically one attempt and at most one retry timer per logical endpoint.
 
-Có thể bổ sung hạn mức theo toàn service/cluster khi có hàng nghìn endpoint hoặc thiết bị. Việc giới hạn theo từng client không đủ nếu toàn bộ hệ thống cùng gặp sự cố.
+Service/cluster-wide quotas can be added when managing thousands of endpoints or devices. Per-client limits alone are insufficient if the entire fleet fails simultaneously.
 
-### 6.1. Reset lịch sử lỗi khi nào?
+### 6.1. When to Reset Failure History?
 
-Không nên **reset backoff ngay khi TCP connect thành công**. Một server có thể accept TCP rồi đóng ngay do quá tải hoặc cấu hình sai; client sẽ lặp dãy delay nhỏ mãi.
+Do not **reset backoff as soon as TCP connect succeeds**. A server may accept TCP and immediately close due to overload or misconfiguration; the client would loop through tiny delays forever.
 
-Một chính sách minh họa:
+An illustrative policy:
 
-- Nếu kết nối đã **READY ổn định ít nhất 30 giây** trước khi mất, reset bộ đếm lỗi và bắt đầu outage episode mới.
-- Nếu kết nối vừa READY rồi đóng sau 100 ms, xem đó là **flapping** và tiếp tục tăng backoff.
-- Khi dừng chủ động, không xem đó là lỗi để tự retry.
+- If the connection stayed **stably READY for at least 30 seconds** before dropping, reset the failure counter and start a new outage episode.
+- If the connection became READY and closed after 100 ms, treat it as **flapping** and keep increasing backoff.
+- On an intentional stop, do not treat it as a failure triggering retries.
 
-Độ ổn định cần gắn với readiness thật của ứng dụng. Nếu yêu cầu heartbeat, có thể tính healthy khi heartbeat/readiness thành công, thay vì chỉ dùng thời gian Channel active.
+Stability should be tied to actual application readiness. If heartbeats are required, consider the session healthy only after heartbeat/readiness checks pass, rather than merely Channel active time.
 
-### 6.2. Khi vượt retry budget
+### 6.2. When the Retry Budget Is Exceeded
 
-Chọn hành động rõ ràng:
+Choose a clear action:
 
-- Chuyển client sang **OFFLINE/DEGRADED** và thông báo health status.
-- Dừng reconnect timer, giải phóng Channel chưa hoàn tất và không nhận việc mới.
-- Cho phép người vận hành hoặc circuit breaker mở lại sau khi điều kiện thay đổi.
-- Với thiết bị cần luôn trực tuyến, có thể dùng các đợt retry mới theo lịch dài hơn, nhưng **phải có chính sách cấp cao** và giới hạn tổng; không biến hạn mức vừa định nghĩa thành retry vô hạn trá hình.
+- Transition the client to **OFFLINE/DEGRADED** and report health status.
+- Stop the reconnect timer, release incomplete Channels, and refuse new work.
+- Allow operators or a circuit breaker to reopen once conditions change.
+- For devices that must stay online, longer-interval retry waves may be used, but **must be governed by a higher-level policy** and global limits; do not turn the defined cap into disguised infinite retries.
 
-## 7. Phân loại lỗi trước khi retry
+## 7. Classify Errors Before Retrying
 
-Không phải mọi lỗi kết nối đều có thể sửa bằng cách đợi thêm.
+Not every connection error can be fixed by waiting longer.
 
-| Nhóm lỗi | Ví dụ | Phản ứng hợp lý |
+| Error Category | Examples | Appropriate Reaction |
 | --- | --- | --- |
-| Mạng tạm thời | Connection refused khi server restart, timeout, route tạm mất | Backoff + jitter và retry có giới hạn |
-| Upstream quá tải | Server trả trạng thái tạm thời hoặc đóng vì quá tải | Backoff dài hơn, tôn trọng tín hiệu retry được tin cậy |
-| DNS tạm lỗi | Resolver timeout, lỗi tạm thời | Retry có kiểm soát; lưu ý caching DNS |
-| DNS/host cấu hình sai | Hostname không tồn tại bền vững, cấu hình nhầm | Báo cấu hình, hạn chế thử lại |
-| TLS certificate/hostname invalid | CA không tin cậy, SAN không khớp, chứng chỉ hết hạn | **Dừng/fail closed**, không tắt xác minh để kết nối |
-| TLS protocol/cipher mismatch | Không có tập thuật toán chung | Sửa chính sách tương thích có chủ đích; không bật lại cipher yếu |
-| Sai thông tin xác thực | Credential bị thu hồi hoặc token hết hạn | Cập nhật credential theo luồng an toàn; tránh retry mù |
-| Thoát chủ động | Người dùng stop, ứng dụng shutdown | Đóng và **không** reconnect |
+| Transient network | Connection refused during server restart, timeout, temporary route loss | Backoff + jitter and bounded retries |
+| Upstream overloaded | Server signals temporary status or closes due to overload | Longer backoff, honor trusted retry signals |
+| Transient DNS | Resolver timeout, temporary error | Controlled retries; watch DNS caching |
+| Misconfigured DNS/host | Permanently nonexistent hostname, wrong config | Alert on configuration, curb retries |
+| Invalid TLS certificate/hostname | Untrusted CA, SAN mismatch, expired cert | **Stop / fail closed**, never disable verification to connect |
+| TLS protocol/cipher mismatch | No common cipher suite | Fix compatibility policy intentionally; do not re-enable weak ciphers |
+| Bad credentials | Revoked credential or expired token | Refresh credentials via secure flow; avoid blind retries |
+| Intentional exit | User stop, application shutdown | Close and **do not** reconnect |
 
-Nếu không thể phân loại chính xác từ một exception, đặt policy thận trọng: cho phép retry tạm thời có hạn mức, ghi log đủ thông tin để chẩn đoán, và không tự nới bảo mật.
+If an exception cannot be classified precisely, adopt a conservative policy: allow bounded transient retries, log enough diagnostic details, and never weaken security.
 
-## 8. Ví dụ Netty: ReconnectSupervisor bất đồng bộ
+## 8. Netty Example: Asynchronous `ReconnectSupervisor`
 
-Ví dụ Java sau thể hiện **một supervisor cho một endpoint**, được tuần tự hóa trạng thái trên **một EventLoop điều khiển** (`owner`). Kết nối I/O có thể thuộc EventLoop khác trong cùng `EventLoopGroup`, nên mọi callback từ Channel được đưa về `owner` trước khi sửa state.
+The Java example below shows **one supervisor for one endpoint**, with all state serialized on **a single controlling EventLoop** (`owner`). I/O connections may belong to other EventLoops in the same `EventLoopGroup`, so every callback from a Channel is marshaled onto `owner` before mutating state.
 
-Các tham số minh họa:
+Illustrative parameters:
 
-- TCP connect timeout: 5 giây (đặt trên Bootstrap).
-- TLS handshake timeout: 10 giây (đặt trên `SslHandler`).
-- Delay nền: 250 ms, backoff cap: 30 giây, full jitter.
-- Dừng sau 12 lỗi liên tiếp hoặc một outage episode dài 10 phút.
-- Chỉ reset bộ đếm khi Channel đã READY ít nhất 30 giây.
+- TCP connect timeout: 5 seconds (set on Bootstrap).
+- TLS handshake timeout: 10 seconds (set on `SslHandler`).
+- Base delay: 250 ms, backoff cap: 30 seconds, full jitter.
+- Stop after 12 consecutive failures or a 10-minute outage episode.
+- Reset counters only once the Channel has been READY for at least 30 seconds.
 
-### 8.1. ReconnectSupervisor: kiểm soát một attempt và một timer
+### 8.1. `ReconnectSupervisor`: Enforcing One Attempt and One Timer
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -261,7 +261,7 @@ final class ReconnectSupervisor {
     private final String host;
     private final int port;
 
-    // Tất cả field dưới đây chỉ đọc/ghi trên owner EventLoop.
+    // All fields below are read/written only on owner EventLoop.
     private boolean running;
     private boolean connecting;
     private Channel candidate;
@@ -292,10 +292,10 @@ final class ReconnectSupervisor {
     }
 
     void stop() {
-        // Phải gọi trước khi shutdown EventLoopGroup.
+        // Must be called before shutting down EventLoopGroup.
         owner.execute(() -> {
             running = false;
-            generation++; // Vô hiệu hóa callback của attempt cũ.
+            generation++; // Invalidate callbacks from old attempts.
 
             if (retryTimer != null) {
                 retryTimer.cancel(false);
@@ -316,7 +316,7 @@ final class ReconnectSupervisor {
         });
     }
 
-    // Chỉ chạy trên owner EventLoop.
+    // Runs only on owner EventLoop.
     private void connectOnce() {
         if (!running || connecting
                 || active != null || retryTimer != null) {
@@ -328,7 +328,7 @@ final class ReconnectSupervisor {
         final ChannelFuture connectFuture;
 
         try {
-            // Không sync()/await(); đây là thao tác bất đồng bộ.
+            // No sync()/await(); this is asynchronous.
             connectFuture = bootstrap.connect(host, port);
         } catch (RuntimeException setupFailure) {
             connecting = false;
@@ -351,7 +351,7 @@ final class ReconnectSupervisor {
 
         if (!running || token != generation
                 || candidate != channel) {
-            channel.close(); // Callback từ attempt đã lỗi thời.
+            channel.close(); // Callback from an obsolete attempt.
             return;
         }
 
@@ -364,11 +364,11 @@ final class ReconnectSupervisor {
             channel.pipeline().get(SslHandler.class);
 
         if (tls == null) {
-            activate(token, channel); // TCP thuần.
+            activate(token, channel); // Plain TCP.
             return;
         }
 
-        // TLS phải bắt tay và xác minh thành công trước READY.
+        // TLS must complete handshake and verification before READY.
         tls.handshakeFuture().addListener(handshake ->
             owner.execute(() -> {
                 if (!running || token != generation
@@ -397,9 +397,9 @@ final class ReconnectSupervisor {
         active = channel;
         readySinceNanos = System.nanoTime();
 
-        // Phát tín hiệu READY cho tầng ứng dụng ở đây.
-        // Nếu protocol còn login/handshake riêng,
-        // chỉ activate SAU khi bước đó thành công.
+        // Emit READY signal to the application layer here.
+        // If protocol has an extra login/handshake step,
+        // activate ONLY AFTER that step succeeds.
     }
 
     private void onClosed(long token, Channel channel) {
@@ -408,13 +408,13 @@ final class ReconnectSupervisor {
         }
 
         if (candidate == channel) {
-            // Đã đóng trước khi TCP/TLS handshake xong.
+            // Closed before TCP/TLS handshake finished.
             failedCandidate(channel);
             return;
         }
 
         if (active != channel) {
-            return; // Không được đóng/xóa phiên khác.
+            return; // Must not close/clear a different session.
         }
 
         active = null;
@@ -422,7 +422,7 @@ final class ReconnectSupervisor {
         long readyDuration =
             System.nanoTime() - readySinceNanos;
         if (readyDuration >= STABLE_NS) {
-            // Thành công ổn định: bắt đầu episode lỗi mới.
+            // Stable success: start a new failure episode.
             consecutiveFailures = 0;
             outageSinceNanos = System.nanoTime();
         }
@@ -449,7 +449,7 @@ final class ReconnectSupervisor {
         if (consecutiveFailures
                     >= MAX_CONSECUTIVE_FAILURES
                 || outageNanos >= MAX_OUTAGE_NS) {
-            // Terminal: phát metric/alert OFFLINE ở tầng cao.
+            // Terminal: emit OFFLINE metric/alert at a higher layer.
             running = false;
             return;
         }
@@ -470,23 +470,23 @@ final class ReconnectSupervisor {
 }
 ```
 
-**Các bất biến kỹ thuật của ví dụ:**
+**Technical invariants of the example:**
 
-- `running` phân biệt kết nối chủ động với hệ thống đã `stop()`. Không reconnect sau stop.
-- `connecting` và `candidate` chặn việc tạo nhiều attempt đồng thời; `retryTimer` giúp chỉ có tối đa một retry đã được schedule.
-- `generation` tăng ở mỗi attempt và khi stop. Callback TCP/TLS/close giữ token; callback cũ không được thay state của attempt hiện tại.
-- `active` chỉ được gán sau khi kết nối đủ điều kiện READY. Khi có TLS, kết nối chưa đủ điều kiện nếu chỉ TCP connect thành công.
-- `onClosed` chỉ xử lý Channel đúng phiên; `closeFuture` của Channel cũ không làm xóa active Channel mới.
-- `failedCandidate` xóa candidate **trước** khi đóng Channel, nên sự kiện `closeFuture` tiếp theo không tạo retry lần hai.
-- Lịch retry dùng `EventLoop.schedule(...)`; không có `Thread.sleep()`, `sync()` hoặc `await()` chặn EventLoop.
-- Kết nối READY rồi đóng quá nhanh vẫn tăng `consecutiveFailures`, hạn chế flapping.
-- Khi đã vượt ngân sách, chuyển sang terminal OFFLINE. Không âm thầm khởi động thêm attempt.
+- `running` distinguishes active operation from a `stop()`ped system. No reconnect after stop.
+- `connecting` and `candidate` prevent multiple concurrent attempts; `retryTimer` ensures at most one scheduled retry.
+- `generation` increments on every attempt and on stop. TCP/TLS/close callbacks capture the token; old callbacks cannot mutate the current attempt's state.
+- `active` is assigned only after the connection meets READY conditions. With TLS, TCP connect success alone does not qualify.
+- `onClosed` handles only the matching session's Channel; an old Channel's `closeFuture` cannot wipe out the new active Channel.
+- `failedCandidate` clears `candidate` **before** closing the Channel, so the subsequent `closeFuture` event does not trigger a second retry.
+- Retry scheduling uses `EventLoop.schedule(...)`; no `Thread.sleep()`, `sync()`, or `await()` blocks the EventLoop.
+- A connection that reaches READY and drops quickly still increments `consecutiveFailures`, curbing flapping.
+- Once the budget is exceeded, it transitions to terminal OFFLINE. It never silently launches more attempts.
 
-**Phạm vi mẫu:** đây là code học thuật tập trung vào chính sách reconnect. Trong production cần thêm callback trạng thái cho ứng dụng, phân loại lỗi terminal như chứng chỉ TLS sai, giám sát/trace, quản lý deadline kết nối và app handshake, kiểm soát retry budget ở cấp node, và shutdown có kiểm soát. Các lời gọi `owner.execute(...)` cũng có thể bị từ chối nếu EventLoopGroup đã shutdown; hãy thực hiện `stop()` và chờ đóng tài nguyên **trước** khi shutdown group, đồng thời có handler lỗi lifecycle ở cấp ứng dụng.
+**Sample scope:** this is educational code focused on reconnect policy. Production needs application state callbacks, classification of terminal errors like invalid TLS certs, monitoring/tracing, connection and app-handshake deadlines, node-level retry budgets, and orderly shutdown. Calls to `owner.execute(...)` can also be rejected if the EventLoopGroup has already shut down; execute `stop()` and wait for resource cleanup **before** shutting down the group, and handle lifecycle errors at the application level.
 
-### 8.2. Khởi tạo Bootstrap và TLS client
+### 8.2. Initializing `Bootstrap` and TLS Client
 
-Một cách thiết lập pipeline Netty 4.1 cho TCP dạng dòng qua TLS:
+One way to set up a Netty 4.1 pipeline for line-based TCP over TLS:
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -525,7 +525,7 @@ Bootstrap bootstrap = new Bootstrap()
             SslHandler ssl = tlsContext.newHandler(
                 channel.alloc(), host, port);
 
-            // JSSE: xác minh hostname/SAN của peer.
+            // JSSE: verify peer hostname/SAN.
             SSLParameters params = ssl.engine().getSSLParameters();
             params.setEndpointIdentificationAlgorithm("HTTPS");
             ssl.engine().setSSLParameters(params);
@@ -539,9 +539,9 @@ Bootstrap bootstrap = new Bootstrap()
             channel.pipeline().addLast("encode",
                 new StringEncoder(StandardCharsets.UTF_8));
 
-            // Thêm handler nghiệp vụ cho TỪNG Channel ở đây.
-            // Handler không gửi request khi mới channelActive;
-            // chờ supervisor phát READY sau TLS handshake.
+            // Add business handlers per Channel here.
+            // Handlers must not send requests immediately on channelActive;
+            // wait for supervisor to emit READY after TLS handshake.
         }
     });
 
@@ -549,238 +549,238 @@ ReconnectSupervisor reconnect =
     new ReconnectSupervisor(bootstrap, ioGroup.next(), host, port);
 reconnect.start();
 
-// Trong shutdown của ứng dụng:
+// During application shutdown:
 // 1. reconnect.stop();
-// 2. Chờ thao tác stop/đóng Channel hoàn tất theo lifecycle;
-// 3. ioGroup.shutdownGracefully() và chờ từ thread ngoài EventLoop.
+// 2. Wait for stop/Channel close operations to complete per lifecycle;
+// 3. ioGroup.shutdownGracefully() and await from a thread outside EventLoop.
 ```
 
-Ví dụ endpoint `api.example.com:443` chỉ là tên minh họa; giao thức thực tế phải tương thích server. Phần `LineBasedFrameDecoder` dành cho **protocol dòng tự định nghĩa**, không phải HTTP mặc định chỉ vì dùng cổng 443. Với HTTP/2 hoặc WebSocket, thay pipeline/handshake tương ứng.
+The endpoint `api.example.com:443` is only an illustrative name; the real protocol must match the server. `LineBasedFrameDecoder` is for a **custom line protocol**, not default HTTP just because port 443 is used. For HTTP/2 or WebSocket, substitute the corresponding pipeline/handshake.
 
-Không sử dụng `InsecureTrustManagerFactory` hoặc tắt hostname verification để xử lý lỗi TLS. Nếu dùng CA nội bộ, hãy cấp đúng trust store và triển khai chính sách xác minh danh tính. Với provider khác JDK, kiểm tra cơ chế endpoint identification mà engine thực sự hỗ trợ.
+Do not use `InsecureTrustManagerFactory` or disable hostname verification to work around TLS errors. If using an internal CA, provide the proper trust store and implement identity verification policy. With providers other than JDK, verify which endpoint identification mechanism the engine actually supports.
 
-### 8.3. Hai giới hạn code mẫu không tự bảo đảm
+### 8.3. Two Guarantees the Sample Code Does Not Provide
 
-**Một:** code tập trung vào kết nối; nó **không cung cấp API gửi dữ liệu offline**. Tầng ứng dụng phải quyết định fail fast hoặc dùng queue hữu hạn khi chưa READY. Không tự đưa hàng nghìn `Channel.write(...)` vào một Channel chưa handshake.
+**First:** the code focuses on connectivity; it **does not provide an API for sending data while offline**. The application layer must decide to fail fast or use a bounded queue until READY. Do not push thousands of `Channel.write(...)` calls into a Channel that has not finished handshaking.
 
-**Hai:** trạng thái controller được cập nhật trên `owner`, nhưng `ChannelFuture` của connect và `SslHandler.handshakeFuture()` có thể hoàn tất trên EventLoop khác. Chuyển callback về `owner` tránh data race. Nếu EventLoopGroup đang shutdown, cần thiết kế vòng đời riêng để xử lý các callback bị từ chối.
+**Second:** controller state is updated on `owner`, while connect `ChannelFuture` and `SslHandler.handshakeFuture()` may complete on another EventLoop. Marshaling callbacks onto `owner` prevents data races. If the EventLoopGroup is shutting down, separate lifecycle handling is needed for rejected callbacks.
 
-## 9. Vì sao single-flight và generation guard quan trọng?
+## 9. Why Are Single-Flight and Generation Guards Important?
 
-Không chỉ cần delay ngẫu nhiên. Một lỗi thường thấy:
+Random delay alone is not enough. A common bug:
 
 ```text
-Attempt A được bắt đầu, TCP connect đang chờ.
-Timeout ứng dụng kích hoạt attempt B.
-Attempt B thành công, cài Channel B làm active.
-Attempt A hoàn thành muộn và ghi đè Channel B.
-Channel A lại đóng, callback xóa active bất kể owner.
+Attempt A starts, TCP connect pending.
+Application timeout triggers attempt B.
+Attempt B succeeds, sets Channel B as active.
+Attempt A finishes late and overwrites Channel B.
+Channel A closes later, callback clears active regardless of owner.
 ```
 
-Đây là race **stale callback**.
+This is a **stale callback** race.
 
-### 9.1. Cách chống
+### 9.1. How to Prevent It
 
-- Mỗi attempt nhận một `generation/token` tăng đơn điệu.
-- Chỉ callback của attempt hiện hành mới được mutate controller.
-- Mọi callback giữ tham chiếu tới **đúng Channel** và không tự truy cập một biến global “latest channel” để đóng bừa.
-- `stop()` tăng generation, hủy timer và đóng cả candidate/active.
-- Khi kết nối có TLS/app handshake, attempt vẫn đang **CONNECTING/HANDSHAKING**, chưa được active cho đến khi sẵn sàng.
-- Sau khi reconnect, pending request của Channel cũ phải thuộc session cũ; không chuyển response cũ vào pending map mới chỉ vì cùng request ID.
+- Every attempt gets a monotonically increasing `generation/token`.
+- Only callbacks of the current attempt may mutate controller state.
+- Every callback holds a reference to its **exact Channel** and never blindly accesses a global "latest channel" variable to close it.
+- `stop()` increments generation, cancels the timer, and closes both candidate and active Channels.
+- When a connection has a TLS/app handshake, the attempt stays in **CONNECTING/HANDSHAKING** and is not activated until ready.
+- After reconnecting, pending requests from the old Channel belong to the old session; never route an old response into a new pending map merely because request IDs match.
 
-Generation không thay thế auth, session hoặc idempotency. Nó chỉ bảo vệ **ownership của lifecycle** phía client.
+Generation does not replace auth, sessions, or idempotency. It only protects **client-side lifecycle ownership**.
 
-## 10. Heartbeat và phát hiện kết nối nửa mở
+## 10. Heartbeats and Half-Open Connection Detection
 
-Khi dây mạng bị đứt âm thầm, Channel có thể vẫn báo active trong một thời gian. Reconnect chỉ bắt đầu khi ứng dụng **phát hiện** lỗi.
+When a network cable is silently cut, a Channel may still report active for a while. Reconnect only starts once the application **detects** the failure.
 
-Cơ chế phát hiện có thể gồm:
+Detection mechanisms can include:
 
-- TCP keepalive (thường có chu kỳ dài; tùy OS).
-- `IdleStateHandler` của Netty để phát hiện thời gian không đọc/ghi.
-- Ping/Pong theo protocol (ví dụ WebSocket control frames).
-- Heartbeat ứng dụng có sequence/timeout rõ ràng.
-- Request deadline, write timeout và kết quả health check.
+- TCP keepalive (usually long cycles; OS-dependent).
+- Netty's `IdleStateHandler` to detect intervals without reads/writes.
+- Protocol Ping/Pong (e.g., WebSocket control frames).
+- Application heartbeats with explicit sequences/timeouts.
+- Request deadlines, write timeouts, and health check results.
 
-`IdleStateHandler` phát ra các sự kiện idle theo thời gian, **không tự chứng minh peer đã chết**. Cần quy tắc: gửi Ping ở một thời điểm, đợi Pong hợp lệ trong deadline, rồi đóng Channel nếu không hồi đáp. Khi close xảy ra, `closeFuture` kích hoạt state machine reconnect.
+`IdleStateHandler` emits idle events over time; it **does not by itself prove the peer is dead**. You need a rule: send Ping at some point, wait for a valid Pong within a deadline, then close the Channel if no reply arrives. Once closed, `closeFuture` triggers the reconnect state machine.
 
-Ví dụ khung cấu hình:
+Configuration skeleton example:
 
 ```java
 import io.netty.handler.timeout.IdleStateHandler;
 import java.util.concurrent.TimeUnit;
 
-// Trong pipeline; handler nghiệp vụ phải xử lý IdleStateEvent
-// và gửi heartbeat/đóng theo protocol.
+// Inside pipeline; business handler must handle IdleStateEvent
+// and send heartbeats/close according to the protocol.
 channel.pipeline().addLast(
     "idle",
     new IdleStateHandler(60, 20, 0, TimeUnit.SECONDS)
 );
 ```
 
-Không gửi Ping liên tục vô hạn khi upstream quá tải. Heartbeat cũng cần giới hạn in-flight và timeout; nếu qua TLS/WebSocket, dùng control frame thích hợp theo giao thức.
+Do not keep sending Pings endlessly when upstream is overloaded. Heartbeats also need in-flight limits and timeouts; over TLS/WebSocket, use appropriate protocol control frames.
 
-## 11. Xử lý request đang chờ và dữ liệu khi offline
+## 11. Handling In-Flight Requests and Data While Offline
 
-Vấn đề lớn nhất không chỉ là “kết nối lại”, mà là **việc gì xảy ra với các yêu cầu đã gửi nhưng chưa có phản hồi**.
+The biggest challenge is not merely "reconnecting", but **what happens to requests already sent without a response**.
 
-| Loại dữ liệu/yêu cầu | Chính sách gợi ý |
+| Data / Request Type | Recommended Policy |
 | --- | --- |
-| Truy vấn đọc idempotent | Fail request cũ rồi retry có giới hạn nếu còn deadline |
-| Lệnh tạo đơn/chuyển tiền | Không retry mù; dùng idempotency key, status lookup hoặc reconciliation |
-| Telemetry best-effort | Cho phép drop/coalesce có metric; bounded queue |
-| Event log bắt buộc giao đủ | Lưu bền vững, sequence/offset, ACK và replay |
-| Dashboard latest-state | Giữ trạng thái mới nhất, thay các cập nhật cũ |
-| Subscription WebSocket | Sau reconnect, subscribe lại; đối chiếu offset/snapshot để tránh khoảng trống |
+| Idempotent read query | Fail the old request and retry with limits if deadline remains |
+| Order creation / money transfer | Never retry blindly; use idempotency keys, status lookups, or reconciliation |
+| Best-effort telemetry | Allow dropping/coalescing with metrics; bounded queue |
+| Mandatory event log delivery | Durable storage, sequences/offsets, ACKs, and replay |
+| Latest-state dashboard | Keep only the latest state, replacing older updates |
+| WebSocket subscriptions | Resubscribe after reconnect; reconcile offsets/snapshots to avoid gaps |
 
-### 11.1. Không nhầm ba sự kiện
+### 11.1. Do Not Confuse Three Distinct Events
 
-- `writeAndFlush` complete thành công: Netty/transport đã hoàn tất thao tác ghi tương ứng; **không** chứng minh server đã xử lý nghiệp vụ.
-- Kết nối đứt: không chứng minh request chưa được thực thi.
-- Kết nối mới READY: không có nghĩa request đang chờ ở kết nối cũ tự chuyển sang kết nối mới.
+- `writeAndFlush` completes successfully: Netty/transport finished that write operation; it **does not** prove the server processed business logic.
+- Connection drops: does not prove the request was never executed.
+- New connection reaches READY: does not mean pending requests on the old connection automatically migrate to the new one.
 
-Trong RPC/client có correlation ID, mỗi ConnectionSession cần pending map riêng hoặc correlation key `(epoch, requestId)`. Khi Channel cũ đóng, fail và dọn pending/timer theo policy. Phản hồi đến muộn của phiên cũ không được hoàn tất request mới.
+In RPC/clients with correlation IDs, each `ConnectionSession` needs its own pending map or a scoped correlation key `(epoch, requestId)`. When the old Channel closes, fail and clean up pending entries/timers per policy. Late responses from an old session must not complete new requests.
 
-### 11.2. Hàng đợi offline phải hữu hạn
+### 11.2. Offline Queues Must Be Bounded
 
-Nếu chọn buffer offline, cần đặt:
+If choosing to buffer while offline, enforce:
 
-1. Max item và max bytes, tính cả payload đã schedule nhưng chưa vào queue.
-2. Tuổi tối đa/deadline để loại request đã quá hạn.
-3. Chính sách khi đầy: reject, coalesce, drop hoặc store-and-forward phù hợp nghiệp vụ.
-4. Thứ tự và retry semantics sau reconnect; không đẩy toàn bộ queue trong một vòng EventLoop.
-5. Điều tiết outbound theo `Channel.isWritable()`, `WriteBufferWaterMark` và các quota còn lại.
+1. Max item count and max bytes, counting payloads already scheduled even before entering the queue.
+2. Max age/deadline to evict expired requests.
+3. Full-queue policy: reject, coalesce, drop, or store-and-forward matching business needs.
+4. Ordering and retry semantics after reconnect; do not flush the entire queue in a single EventLoop turn.
+5. Outbound throttling using `Channel.isWritable()`, `WriteBufferWaterMark`, and remaining quotas.
 
-**Sai:** tạo `ByteBuf` cho 100.000 message trong lúc offline và giữ vô thời hạn. Ngoài heap, direct memory và reference count có thể làm quá tải node.
+**Wrong:** allocating `ByteBuf` for 100,000 messages while offline and holding them indefinitely. Beyond heap, direct memory and reference counts can overload the node.
 
-## 12. Kết hợp reconnect với backpressure
+## 12. Combining Reconnect with Backpressure
 
-Một Channel vừa kết nối lại có thể nhận rất nhiều message offline cùng lúc. Nếu ứng dụng gọi `writeAndFlush()` không kiểm tra tải, outbound buffer có thể phình ra ngay sau READY.
+A freshly reconnected Channel can suddenly receive a backlog of offline messages at once. If the application calls `writeAndFlush()` without checking load, the outbound buffer can balloon right after READY.
 
 ```mermaid
 flowchart LR
-    A[Offline queue bounded] --> B{Channel READY?}
-    B -->|Không| C[Fail fast hoặc giữ theo TTL]
-    B -->|Có| D{isWritable + quota còn?}
-    D -->|Có| E[Gửi một batch hữu hạn]
-    D -->|Không| F[Đợi writability/credit]
-    E --> G[Write futures + ACK ứng dụng]
-    G --> H[Cập nhật quota, drain tiếp]
+    A[Bounded offline queue] --> B{Channel READY?}
+    B -->|No| C[Fail fast or hold with TTL]
+    B -->|Yes| D{isWritable + quota left?}
+    D -->|Yes| E[Send a bounded batch]
+    D -->|No| F[Wait for writability/credit]
+    E --> G[Write futures + app ACKs]
+    G --> H[Update quota, drain next]
 ```
 
-- `WriteBufferWaterMark` đánh dấu channel có/không writable khi pending outbound byte thay đổi; **không** phải hard cap bộ nhớ.
-- `channelWritabilityChanged` cho phép tiếp tục drain queue một cách event-driven.
-- Nếu dùng `EventLoop.schedule` hoặc `execute` để đưa hàng loạt task mới, phải đặt quota **trước khi schedule**; task queue cũng có thể tích tụ.
-- Nếu phía server vừa hồi phục, nên tránh cùng lúc gửi burst retry lớn làm server lại quá tải. Có thể điều tiết batch, token bucket hoặc gửi theo ACK/credit.
-- Chọn policy cho `ByteBuf`: retained/copy/release đúng vòng đời; không dùng lại buffer đã giao ownership cho Netty.
+- `WriteBufferWaterMark` toggles whether the channel is writable as pending outbound bytes change; it is **not** a hard memory cap.
+- `channelWritabilityChanged` allows resuming queue draining in an event-driven way.
+- If using `EventLoop.schedule` or `execute` to enqueue bursts of tasks, enforce quotas **before scheduling**; task queues can accumulate too.
+- When the server has just recovered, avoid sending huge simultaneous retry bursts that overload it again. Throttle batches, use token buckets, or send based on ACK/credit.
+- Choose a clear `ByteBuf` policy: proper `retain()/copy/release` lifecycle; never reuse a buffer whose ownership was handed to Netty.
 
-## 13. Timeout, backoff và deadline phải độc lập
+## 13. Timeouts, Backoff, and Deadlines Must Be Independent
 
-Ba loại timeout dễ bị nhầm:
+Three timeout concepts easily confused:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 | --- | --- |
-| Connect timeout | Một attempt không chờ TCP connect mãi |
-| Handshake/application readiness timeout | Không treo vô hạn khi TLS/login chưa hoàn tất |
-| Request deadline | Một yêu cầu nghiệp vụ không kéo dài qua nhiều reconnect vô hạn |
+| Connect timeout | Prevents a single attempt from waiting forever on TCP connect |
+| Handshake / app readiness timeout | Prevents hanging indefinitely when TLS/login never finishes |
+| Request deadline | Prevents a business request from stretching across unlimited reconnects |
 
-Thêm **retry backoff delay** là thời gian chờ giữa các attempt. Không coi delay đó là thay thế timeout.
+In addition, **retry backoff delay** is the wait between attempts. Never treat that delay as a substitute for timeouts.
 
-Ví dụ timeline:
+Timeline example:
 
 ```text
-T0      Bắt đầu connect attempt #1
+T0      Start connect attempt #1
 T0+5s   TCP connect timeout
-        Chọn full jitter từ ceiling=250 ms
-T0+...  Attempt #2 bắt đầu
-        TCP OK, TLS handshake chờ tối đa 10 s
-        TLS fail vì lỗi mạng tạm thời
-        Chọn full jitter từ ceiling=500 ms
+        Pick full jitter from ceiling=250 ms
+T0+...  Attempt #2 starts
+        TCP OK, TLS handshake waits up to 10 s
+        TLS fails due to transient network error
+        Pick full jitter from ceiling=500 ms
 ...
-T0+...  Nếu đủ 12 lỗi hoặc outage >10 phút: dừng
+T0+...  If 12 failures or outage >10 min: stop
 ```
 
-Một request có deadline 15 giây không nên bị giữ đợi đến 10 phút chỉ vì controller chưa kết luận hết retry budget. Request deadline **cấp ứng dụng** phải được thực thi độc lập.
+A request with a 15-second deadline must not be kept waiting 10 minutes just because the controller has not exhausted its retry budget. **Application-level** request deadlines must be enforced independently.
 
-Nếu connect handshake thất bại do chứng chỉ không tin cậy, không đợi hết 12 attempt rồi mới công nhận lỗi cấu hình. Lớp phân loại lỗi nên cho phép **terminal fail ngay**, đồng thời phát thông tin chẩn đoán không chứa secret.
+If a connect handshake fails due to an untrusted certificate, do not wait through 12 attempts before acknowledging a configuration error. Error classification should allow **immediate terminal failure**, emitting diagnostic info without secrets.
 
-## 14. Thay đổi endpoint và failover
+## 14. Endpoint Changes and Failover
 
-Trong môi trường có nhiều upstream, có thể dùng:
+In multi-upstream environments, you can use:
 
-- DNS/service discovery cập nhật endpoint.
-- Load balancer hoặc danh sách server thay thế.
-- Circuit breaker theo endpoint riêng.
-- Chính sách tránh endpoint vừa thất bại khi còn endpoint khác khỏe.
+- DNS/service discovery to refresh endpoints.
+- A load balancer or list of fallback servers.
+- Per-endpoint circuit breakers.
+- Policies avoiding a recently failed endpoint while healthy endpoints exist.
 
-Không reset retry budget bằng cách chuyển qua lại vô hạn giữa nhiều endpoint. Nếu có danh sách endpoint, cần limit **tổng số attempt**, số concurrent connects và thời gian outage toàn client.
+Do not reset the retry budget by endlessly cycling among multiple endpoints. With an endpoint list, cap **total attempts**, concurrent connects, and client-wide outage duration.
 
-Khi đổi endpoint trong lúc attempt cũ đang kết nối:
+When switching endpoints while an old attempt is still connecting:
 
-1. Tăng generation hoặc thay token epoch.
-2. Cancel retry timer, đóng candidate và Channel active không còn hợp lệ nếu policy yêu cầu.
-3. Chọn target mới và tạo attempt mới theo budget.
-4. Bỏ qua callback cũ khi chúng đến muộn.
-5. Với TLS, xác minh hostname của **endpoint thực sự được chọn** và SNI tương ứng; không dùng trust-all.
+1. Increment the generation or swap the epoch token.
+2. Cancel the retry timer and close invalid candidates and active Channels if policy dictates.
+3. Pick the new target and start a new attempt within budget.
+4. Discard late callbacks from the old attempt.
+5. With TLS, verify the hostname of the **actually selected endpoint** and its matching SNI; never use trust-all.
 
-Trường hợp các upstream cùng làm việc với trạng thái nghiệp vụ, failover cần tính cả khả năng dữ liệu replica chưa đồng bộ. TCP reconnect thành công không tự bảo đảm consistency hoặc quyền truy cập dữ liệu.
+When multiple upstreams operate on business state, failover must account for unsynchronized replica data. A successful TCP reconnect does not guarantee consistency or data access permissions.
 
-## 15. Giám sát và vận hành
+## 15. Monitoring and Operations
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 | --- | --- |
-| `reconnect_attempt_total` | Tần suất thử lại theo loại lỗi? |
-| `reconnect_success_total` | Bao nhiêu attempt đạt READY? |
-| `reconnect_terminal_total` | Bao nhiêu client hết budget hoặc gặp lỗi không retry? |
-| `connect_latency_ms` | TCP connect mất bao lâu? |
-| `tls_handshake_latency_ms` | TLS handshake có bất thường không? |
-| `reconnect_delay_ms` histogram | Backoff/jitter thực tế phân bố ra sao? |
-| `connection_uptime_ms` | Có hiện tượng flapping không? |
-| `active_channels`, `connecting_channels` | Có rò Channel hoặc nhiều attempt cùng lúc không? |
-| `offline_queue_bytes`, `offline_queue_items` | Dữ liệu tích tụ trong outage? |
-| `pending_requests` và deadline exceeded | Request cũ có bị kẹt? |
-| `channels_unwritable` | Backpressure ngay sau reconnect? |
-| `eventloop_lag_ms`, heap/direct memory/RSS | Retry có làm nghẽn I/O hoặc hết RAM? |
+| `reconnect_attempt_total` | Retry frequency by error category? |
+| `reconnect_success_total` | How many attempts reach READY? |
+| `reconnect_terminal_total` | How many clients hit budget or non-retryable errors? |
+| `connect_latency_ms` | How long does TCP connect take? |
+| `tls_handshake_latency_ms` | Is TLS handshake behaving abnormally? |
+| `reconnect_delay_ms` histogram | How are backoff/jitter delays actually distributed? |
+| `connection_uptime_ms` | Is flapping occurring? |
+| `active_channels`, `connecting_channels` | Any leaked Channels or multiple concurrent attempts? |
+| `offline_queue_bytes`, `offline_queue_items` | How much data builds up during outages? |
+| `pending_requests` and deadline exceeded | Are old requests getting stuck? |
+| `channels_unwritable` | Backpressure right after reconnect? |
+| `eventloop_lag_ms`, heap/direct memory/RSS | Are retries stalling I/O or exhausting RAM? |
 
-Ghi log có phân loại attempt, endpoint, generation và nguyên nhân lỗi ở mức phù hợp. Tránh dùng ID attempt hoặc Channel làm nhãn metric cardinality cao; giữ thông tin chi tiết trong log/tracing có kiểm soát.
+Log attempt category, endpoint, generation, and failure cause at an appropriate level. Avoid using attempt IDs or Channels as high-cardinality metric labels; keep fine-grained details in controlled logs/traces.
 
-Khi một cụm upstream đồng loạt phục hồi, theo dõi tải TLS, số accept, latency và lỗi từ chối để đánh giá hiệu quả jitter ở cấp toàn hệ thống.
+When an upstream cluster recovers simultaneously, watch TLS load, accept rate, latency, and rejection errors to assess system-wide jitter effectiveness.
 
-## 16. Kiểm thử reconnect với Netty
+## 16. Testing Reconnects with Netty
 
-`EmbeddedChannel` hữu ích để kiểm tra pipeline, handler và lifecycle của logic gần Channel. Tuy nhiên, nó **không thay thế** integration test thực cho DNS, connect timeout, TLS handshake, TCP half-open, routing và network partition.
+`EmbeddedChannel` is useful for testing pipeline, handler, and Channel-adjacent lifecycle logic. However, it **does not replace** real integration tests for DNS, connect timeouts, TLS handshakes, TCP half-open states, routing, and network partitions.
 
-### 16.1. Các ca kiểm thử cốt lõi
+### 16.1. Core Test Cases
 
-| Trường hợp | Kết quả kỳ vọng |
+| Case | Expected Outcome |
 | --- | --- |
-| TCP connect lỗi một lần rồi thành công | Có delay đã schedule; không busy loop |
-| Lỗi liên tiếp | Ceiling tăng theo exponential, không vượt cap |
-| Nhiều client lỗi cùng lúc | Jitter tạo lịch thử lại phân tán |
-| Đạt 12 lỗi liên tiếp | Dừng tạo attempt mới |
-| Quá 10 phút không phục hồi ổn định | Chuyển OFFLINE theo budget |
-| Kết nối READY hơn 30 giây rồi mất | Bộ đếm được reset cho outage episode mới |
-| READY rồi đóng sau 100 ms lặp lại | Backoff tăng, không reset sau mỗi TCP connect |
-| Gọi `start()` hai lần | Vẫn chỉ có một attempt hiện hành |
-| Gọi `stop()` khi retry timer đang chờ | Timer hủy, không có connect mới |
-| Gọi `stop()` khi TCP connect đang chờ | Callback cũ không activate được Channel |
-| TLS handshake thất bại | Không thông báo READY hoặc gửi request |
-| Chứng chỉ TLS sai danh tính | Fail closed; không tắt xác minh |
-| Attempt A hoàn thành sau attempt B | Generation guard loại callback A |
-| Channel cũ đóng sau khi B READY | Không xóa nhầm Channel B |
-| Mạng hồi phục nhưng client gửi burst offline | Quota/writability chặn backlog vô hạn |
-| Pending request thuộc phiên cũ | Future timeout/fail đúng, không ghép response sang phiên mới |
+| TCP connect fails once then succeeds | Scheduled delay occurs; no busy-loop |
+| Consecutive failures | Ceiling grows exponentially without exceeding cap |
+| Many clients fail simultaneously | Jitter spreads out retry schedules |
+| Reaches 12 consecutive failures | Stops creating new attempts |
+| Over 10 minutes without stable recovery | Transitions to OFFLINE per budget |
+| Connection READY > 30 s then drops | Counter resets for a new outage episode |
+| READY then closes after 100 ms repeatedly | Backoff keeps increasing, does not reset on each TCP connect |
+| `start()` called twice | Still only one active attempt |
+| `stop()` called while retry timer pending | Timer cancelled, no new connects |
+| `stop()` called while TCP connect pending | Old callback cannot activate Channel |
+| TLS handshake fails | Does not signal READY or send requests |
+| TLS certificate identity mismatch | Fails closed; does not disable verification |
+| Attempt A completes after attempt B | Generation guard rejects callback A |
+| Old Channel closes after B is READY | Does not accidentally clear Channel B |
+| Network recovers while client sends offline burst | Quotas/writability prevent unbounded backlog |
+| Pending request from old session | Future times out/fails properly; never matches response to new session |
 
-### 16.2. Cách kiểm thử thời gian và jitter
+### 16.2. How to Test Time and Jitter
 
-Không nên viết unit test phụ thuộc `Thread.sleep(500)` rồi suy luận delay đúng. Với controller production, có thể tách:
+Do not write unit tests relying on `Thread.sleep(500)` to infer correct delays. For a production controller, extract:
 
-- `BackoffPolicy`: hàm thuần tính ceiling/delay từ số lỗi.
-- `RandomSource`: generator có thể cố định giá trị cho test.
-- `Clock/Ticker`: nguồn monotonic time để kiểm thử thời gian ổn định.
-- `Scheduler`: giao diện đặt lịch có thể ghi nhận delay mà chưa đợi thời gian thực.
+- `BackoffPolicy`: pure function computing ceiling/delay from failure count.
+- `RandomSource`: generator that can return fixed values in tests.
+- `Clock/Ticker`: monotonic time source for deterministic time testing.
+- `Scheduler`: scheduling interface capable of recording delays without waiting in real time.
 
-Các bất biến để assert:
+Invariants to assert:
 
 ```text
 0 <= delay <= cappedCeiling(failureCount)
@@ -792,80 +792,80 @@ stop() => no further reconnect attempts
 staleGeneration => no modification of active Channel
 ```
 
-Code `ReconnectSupervisor` ở trên dùng `System.nanoTime()`, `ThreadLocalRandom` và Netty scheduler trực tiếp cho dễ đọc. Với test cần deterministic, hãy **inject clock, jitter và scheduler** thay vì cố điều khiển thời gian bằng sleep.
+`ReconnectSupervisor` above uses `System.nanoTime()`, `ThreadLocalRandom`, and the Netty scheduler directly for readability. For deterministic tests, **inject clock, jitter, and scheduler** instead of controlling time with sleep.
 
-### 16.3. Integration test bằng socket thật
+### 16.3. Integration Tests with Real Sockets
 
-1. Dùng server TCP/TLS thử nghiệm trên cổng có thể bật/tắt.
-2. Bắt đầu client khi server chưa chạy; quan sát các attempt, delay và giới hạn.
-3. Mở server; xác nhận client đạt READY một lần.
-4. Đóng server đột ngột, rồi khởi động lại nhiều lần để kiểm tra flapping.
-5. Mô phỏng drop network thay vì TCP close, kiểm tra heartbeat phát hiện lỗi.
-6. Thử TLS certificate sai/đổi CA rồi xác nhận cơ chế fail closed.
-7. Gửi dữ liệu vào offline queue bounded, kiểm tra lúc reconnect không có write burst gây OOM.
-8. Dừng client trong lúc đang connect và trong lúc đang chờ timer; xác nhận không còn reconnect ngoài ý muốn.
+1. Use a test TCP/TLS server on a port that can be started and stopped.
+2. Start the client while the server is down; observe attempts, delays, and limits.
+3. Start the server; verify the client reaches READY once.
+4. Abruptly stop the server and restart repeatedly to test flapping.
+5. Simulate network packet drops instead of TCP close; verify heartbeat detection.
+6. Test wrong TLS certificate / changed CA and verify fail-closed behavior.
+7. Enqueue data into a bounded offline queue; verify reconnect causes no write burst leading to OOM.
+8. Stop the client while connecting and while waiting on a timer; verify no unintended reconnects occur.
 
-Cần kiểm tra cả **phục hồi sau lỗi** và **hệ thống không phục hồi**. Trường hợp sau đặc biệt quan trọng để phát hiện vòng lặp vô hạn, timer leak và queue không giới hạn.
+Test both **recovery after failure** and **systems that do not recover**. The latter is especially important for catching infinite loops, timer leaks, and unbounded queues.
 
-## 17. Những lỗi triển khai thường gặp
+## 17. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Sửa thế nào? |
+| Mistake | Consequence | How to Fix? |
 | --- | --- | --- |
-| Retry ngay lập tức sau mỗi lỗi | Busy loop và retry storm | Backoff + jitter |
-| Chỉ có max delay, không có max attempt | Retry vô hạn | Ngân sách số lỗi/thời gian |
-| Dùng `Thread.sleep()` trên EventLoop | Chặn I/O của nhiều Channel | `EventLoop.schedule()` |
-| Gọi `connect().sync()` trong callback Netty | Có thể block/deadlock | `ChannelFutureListener` |
-| Không giới hạn số attempt đồng thời | Nhiều kết nối cùng sống, race | Single-flight state machine |
-| Chỉ dùng boolean `connected` | Callback cũ ghi đè state mới | Generation/token + owner Channel |
-| Đánh dấu READY ngay khi TCP connect xong | TLS/login có thể chưa hoàn thành | Gating theo handshake |
-| Reset failures ngay khi connect TCP thành công | Hot reconnect khi server accept rồi close | Reset sau healthy/stable interval |
-| Retry TLS khi CA không tin cậy bằng trust-all | Mất an toàn MITM | Fail closed, sửa chứng chỉ/trust store |
-| Không hủy timer khi stop | Kết nối tự mọc lại sau shutdown | Cancel timer, tăng generation |
-| Không giới hạn offline queue | RAM và direct memory tăng | Quota byte/count và deadline |
-| Gửi toàn bộ queue ngay khi reconnect | Outbound buffer tăng, server quá tải | Batch bounded, `isWritable()` |
-| Retry request giao dịch bất kể side effect | Trùng giao dịch/đơn hàng | Idempotency key, ACK/status query |
-| Quên xử lý request pending của Channel cũ | Future treo, response stale | Session theo Channel/epoch, cleanup |
-| Dùng EventLoop shutdown trước stop | Timer/callback bị từ chối, khó dọn tài nguyên | Shutdown theo thứ tự lifecycle |
-| Không có metric về flapping | Khó phát hiện kết nối “thành công” nhưng đóng ngay | Uptime, reason, delay histogram |
+| Retry immediately after every failure | Busy-loop and retry storm | Backoff + jitter |
+| Max delay set, but no max attempt limit | Infinite retries | Failure count / outage duration budget |
+| `Thread.sleep()` on the EventLoop | Blocks I/O for multiple Channels | `EventLoop.schedule()` |
+| Calling `connect().sync()` inside a Netty callback | Can block or deadlock | `ChannelFutureListener` |
+| No limit on concurrent attempts | Multiple live connections, races | Single-flight state machine |
+| Using only a `connected` boolean | Old callback overwrites new state | Generation/token + owner Channel |
+| Marking READY immediately on TCP connect | TLS/login may still be incomplete | Gate on handshake completion |
+| Resetting failures immediately on TCP connect | Hot reconnect loop when server accepts then closes | Reset after healthy/stable interval |
+| Bypassing untrusted CA errors with trust-all | MITM security failure | Fail closed, fix certs/trust store |
+| Not cancelling timer on stop | Connections respawn after shutdown | Cancel timer, increment generation |
+| Unbounded offline queue | Heap and direct memory grow | Byte/count quotas and deadlines |
+| Flushing entire queue right on reconnect | Outbound buffer swells, server overloaded | Bounded batches, `isWritable()` |
+| Retrying transactional requests regardless of side effects | Duplicate transactions/orders | Idempotency key, ACK/status query |
+| Forgetting pending requests on the old Channel | Hung futures, stale responses | Per-Channel/epoch session, cleanup |
+| Shutting down EventLoop before stop | Rejected timers/callbacks, messy cleanup | Shut down in lifecycle order |
+| No flapping metrics | Hard to spot connections that "succeed" then drop immediately | Uptime, reason, delay histogram |
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-Trước khi đưa reconnect vào production, bảo đảm:
+Before deploying reconnects to production, ensure:
 
-1. Mỗi endpoint logic có một controller với state machine và **single-flight attempt**.
-2. TCP connect, TLS và application handshake có timeout, xác minh danh tính và readiness riêng.
-3. Backoff exponential được cap, có jitter và **ngân sách số lần lẫn thời gian outage**.
-4. Reset lỗi sau kết nối đủ ổn định, không reset ngay mỗi lần TCP connect.
-5. Callback từ attempt/Channel cũ bị loại bởi generation/identity guard.
-6. `stop()` hủy timer, đóng candidate/active và ngăn reconnect sau shutdown.
-7. Pending request/offline queue có giới hạn, cleanup và retry theo đúng semantics nghiệp vụ.
-8. Outbound drain có quota, tôn trọng writability và không blocking EventLoop.
-9. Có log/metric phân loại lỗi kết nối, TLS, flapping, retry budget exhausted.
-10. Có unit test thời gian deterministic và integration test mạng/TLS thật.
+1. Each logical endpoint has one controller with a state machine and **single-flight attempts**.
+2. TCP connect, TLS, and application handshakes have separate timeouts, identity verification, and readiness checks.
+3. Exponential backoff is capped, has jitter, and enforces **both attempt-count and outage-duration budgets**.
+4. Failure history resets after a sufficiently stable connection, not on every TCP connect.
+5. Callbacks from old attempts/Channels are rejected by generation/identity guards.
+6. `stop()` cancels timers, closes candidate/active Channels, and prevents post-shutdown reconnects.
+7. Pending requests/offline queues are bounded, cleaned up, and retried according to business semantics.
+8. Outbound draining has quotas, respects writability, and never blocks the EventLoop.
+9. Logs/metrics classify connection failures, TLS issues, flapping, and exhausted retry budgets.
+10. Deterministic timing unit tests and real network/TLS integration tests exist.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao giới hạn backoff ở 30 giây không đủ để ngăn retry vô hạn?
-2. Full jitter khác equal jitter thế nào? Khi nào muốn thêm delay floor?
-3. Tại sao cần giữ cả connect timeout lẫn handshake timeout?
-4. Vì sao TCP connect thành công chưa đủ để chuyển state sang READY nếu dùng TLS?
-5. Nếu Channel vừa active rồi đóng ngay, vì sao không nên reset backoff?
-6. Vai trò của `generation` là gì khi attempt A hoàn thành sau khi attempt B đã được chọn?
-7. Khi client `stop()` trong lúc timer đang chờ, cần làm gì để callback cũ không tạo kết nối mới?
-8. Phân biệt lỗi mạng có thể retry với lỗi CA/hostname certificate invalid.
-9. Khi một request chuyển tiền không nhận response rồi client reconnect, có nên gửi lại ngay không?
-10. Nếu offline queue có giới hạn nhưng EventLoop task queue đang vô hạn, còn nguy cơ memory pressure không?
-11. Dùng `IdleStateHandler` có tự chứng minh peer đã chết không?
-12. Vì sao phải đo cả uptime của Channel lẫn số lần connect thành công?
-13. Làm sao viết test cho jitter và retry budget mà không dùng `Thread.sleep()`?
-14. Điều gì cần bổ sung nếu protocol cho phép nhiều upstream endpoint để failover?
+1. Why is capping backoff at 30 seconds insufficient to prevent infinite retries?
+2. How does full jitter differ from equal jitter? When might you add a delay floor?
+3. Why must both connect timeout and handshake timeout be maintained?
+4. Why is TCP connect success insufficient to transition to READY when using TLS?
+5. If a Channel becomes active and immediately closes, why should backoff not be reset?
+6. What is the role of `generation` when attempt A completes after attempt B has been selected?
+7. When a client calls `stop()` while a timer is waiting, what must be done so an old callback cannot open a new connection?
+8. Distinguish retryable network errors from invalid CA/hostname certificate errors.
+9. When a money-transfer request receives no response and the client reconnects, should it be resent immediately?
+10. If the offline queue is bounded yet the EventLoop task queue is unbounded, is there still memory pressure risk?
+11. Does using `IdleStateHandler` by itself prove the peer is dead?
+12. Why must both Channel uptime and successful connect count be measured?
+13. How can you write tests for jitter and retry budgets without `Thread.sleep()`?
+14. What must be added if the protocol supports multiple upstream endpoints for failover?
 
-## 20. Tài liệu tham khảo
+## 20. References
 
 - **Netty 4.1 API:** `Bootstrap`, `ChannelFuture`, `ChannelFutureListener`, `Channel.closeFuture()`, `EventLoop.schedule()`, `ChannelOption.CONNECT_TIMEOUT_MILLIS`.
 - **Netty 4.1 API:** `SslHandler.handshakeFuture()`, `IdleStateHandler`, `Channel.isWritable()`, `WriteBufferWaterMark`, `EmbeddedChannel`.
-- **Java concurrency:** `ScheduledFuture`, `ThreadLocalRandom`, `TimeUnit` và monotonic clock qua `System.nanoTime()`.
-- **Mô hình retry:** exponential backoff, full/equal/decorrelated jitter, retry budget, circuit breaker, single-flight và idempotency.
-- **TLS:** nguyên tắc kiểm tra chứng chỉ, hostname và không hạ cấu hình bảo mật để “chữa” lỗi handshake.
+- **Java concurrency:** `ScheduledFuture`, `ThreadLocalRandom`, `TimeUnit`, and monotonic clock via `System.nanoTime()`.
+- **Retry patterns:** exponential backoff, full/equal/decorrelated jitter, retry budgets, circuit breakers, single-flight, and idempotency.
+- **TLS:** certificate and hostname verification principles, and never downgrading security settings to "fix" handshake errors.
 
-> **Ghi nhớ:** Reconnect an toàn không phải là “gọi `connect()` thêm lần nữa”. Nó là một **vòng đời bất đồng bộ có kiểm soát**: đúng thời điểm thử lại, ngẫu nhiên hóa lịch, giới hạn số lần/thời gian, xác minh readiness, loại callback lỗi thời và không để dữ liệu tiếp tục tích tụ khi đường truyền chưa hồi phục.
+> **Key takeaway:** Safe reconnecting is not just "calling `connect()` one more time." It is a **controlled asynchronous lifecycle**: timing retries properly, randomizing schedules, bounding attempts and outage duration, verifying readiness, rejecting stale callbacks, and preventing data from accumulating while the path has not yet recovered.

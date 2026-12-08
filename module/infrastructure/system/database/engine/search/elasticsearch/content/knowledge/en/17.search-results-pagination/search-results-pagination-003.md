@@ -1,34 +1,34 @@
-# Sắp xếp nhiều trường, missing value và thứ tự ổn định
+# Multi-field sorting, missing values, and stable ordering
 
-## 1. Vì sao kết quả tìm kiếm cần thứ tự ổn định?
+## 1. Why do search results need stable ordering?
 
-Một trang danh sách sản phẩm có thể sắp xếp theo giá tăng dần, sau đó theo mức độ phổ biến giảm dần. Nếu hai sản phẩm có cùng giá và cùng popularity, hệ thống cần một quy tắc cuối để quyết định sản phẩm nào đứng trước. Nếu không có tie-breaker, thứ tự giữa các document bằng điểm sort có thể thay đổi giữa các lần tìm kiếm hoặc giữa các trang.
+A product listing page might sort by ascending price, then by descending popularity. If two products have the same price and popularity, the system needs a final rule to decide which product comes first. Without a tie-breaker, the order among documents tied on sort values can change between searches or between pages.
 
-Tương tự, một số document không có ngày xuất bản, giá trị rating hoặc trường popularity. Nếu không quy định cách xử lý giá trị thiếu, kết quả có thể không đúng với kỳ vọng của giao diện hoặc nghiệp vụ. Khi dữ liệu nằm ở nhiều index, một số index còn có thể không có field được dùng để sort hoặc khai báo field với kiểu khác nhau.
+Similarly, some documents lack a publication date, rating value, or popularity field. Without specifying how to handle missing values, results may not match UI or business expectations. When data spans multiple indices, some indices may even lack the sorted field or declare it with a different type.
 
-Trong Elasticsearch, **sort** là danh sách các tiêu chí được áp dụng theo thứ tự ưu tiên. **Missing value** là giá trị không có để so sánh trong một field. **Thứ tự ổn định** yêu cầu có cách phân định thứ tự nhất quán giữa các document, đặc biệt khi phân trang.
+In Elasticsearch, **sort** is a list of criteria applied in priority order. A **missing value** is the absence of a comparable value in a field. **Stable ordering** requires a consistent way to break ties among documents, especially during pagination.
 
-Bài thuộc chương **Kết quả và phân trang** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối mapping, doc values, Query DSL, relevance score, shard, deep pagination và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Search Results and Pagination** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It connects mappings, doc values, Query DSL, relevance scoring, shards, deep pagination, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Sắp xếp kết quả theo nhiều field và hiểu thứ tự ưu tiên của từng khóa.
-2. Chọn asc/desc và xử lý field thiếu bằng _first, _last hoặc giá trị thay thế.
-3. Dùng mode cho field có nhiều giá trị và nested sort cho object lồng nhau.
-4. Sắp xếp trên keyword/numeric/date field đúng kiểu mapping.
-5. Xử lý field không được map hoặc có kiểu khác nhau khi tìm trên nhiều index.
-6. Tạo tie-breaker duy nhất để kết quả không bị đảo thứ tự tùy ý.
-7. Phân biệt phân trang nông bằng from/size với phân trang sâu bằng search_after.
-8. Dùng Point in Time (PIT) kết hợp search_after để duyệt một snapshot ổn định.
-9. Kiểm thử sort values, missing values và tính nhất quán qua nhiều trang.
+1. Sort results across multiple fields and understand the priority order of each key.
+2. Choose `asc`/`desc` and handle missing fields using `_first`, `_last`, or a substitute value.
+3. Use `mode` for multi-valued fields and nested sort for nested objects.
+4. Sort on `keyword`/`numeric`/`date` fields with proper mapping types.
+5. Handle unmapped fields or fields with differing types when searching across multiple indices.
+6. Create a unique tie-breaker so results do not reorder arbitrarily.
+7. Distinguish shallow pagination via `from`/`size` from deep pagination via `search_after`.
+8. Use Point in Time (PIT) combined with `search_after` to traverse a stable snapshot.
+9. Test sort values, missing values, and consistency across multiple pages.
 
-**Nguyên tắc cốt lõi:** mỗi sort key giải quyết một tiêu chí; khóa cuối cùng cần phân định các document còn hòa điểm. Khi phải duyệt nhiều trang trên index đang thay đổi, dùng PIT để giữ snapshot và truyền nguyên sort values của hit cuối sang request tiếp theo.
+**Core principle:** each sort key resolves one criterion; the final key must break ties among documents still tied. When traversing multiple pages on a changing index, use PIT to hold a snapshot and pass the last hit's exact sort values to the next request.
 
-## 2. Sắp xếp nhiều trường
+## 2. Multi-field sorting
 
-### 2.1. Cấu trúc sort
+### 2.1. Sort structure
 
-Một search request có thể có mảng sort:
+A search request can include a `sort` array:
 
 ~~~json
 {
@@ -45,15 +45,15 @@ Một search request có thể có mảng sort:
 }
 ~~~
 
-Elasticsearch áp dụng sort theo **thứ tự từ trái sang phải**:
+Elasticsearch applies sorting **in order from left to right**:
 
-1. So sánh price_minor tăng dần.
-2. Nếu hai document cùng giá, so sánh popularity giảm dần.
-3. Nếu cả giá và popularity đều bằng nhau, so sánh product_id tăng dần.
+1. Compare `price_minor` ascending.
+2. If two documents have the same price, compare `popularity` descending.
+3. If both price and popularity are equal, compare `product_id` ascending.
 
-Sort thứ hai chỉ có ý nghĩa khi sort thứ nhất hòa; sort thứ ba chỉ được dùng khi cả hai khóa trước đó hòa.
+The second sort only matters when the first sort ties; the third sort is only used when both preceding keys tie.
 
-Ví dụ:
+Example:
 
 | Document | price_minor | popularity | product_id |
 |---|---:|---:|---|
@@ -62,9 +62,9 @@ Ví dụ:
 | C | 500000 | 80 | p-005 |
 | D | 700000 | 99 | p-001 |
 
-Với sort price_minor asc, popularity desc, product_id asc, thứ tự là **B → C → A → D**.
+With sort `price_minor asc`, `popularity desc`, `product_id asc`, the order is **B → C → A → D**.
 
-### 2.2. Mỗi field có thể có hướng riêng
+### 2.2. Each field can have its own direction
 
 ~~~json
 {
@@ -76,15 +76,15 @@ Với sort price_minor asc, popularity desc, product_id asc, thứ tự là **B 
 }
 ~~~
 
-- Ngày mới nhất trước.
-- Trong cùng thời điểm, giá thấp hơn trước.
-- Nếu vẫn hòa, product ID tăng dần.
+- Newest date first.
+- At the same timestamp, lower price first.
+- If still tied, ascending product ID.
 
-Nếu không chỉ định order, hướng mặc định của field sort thường là asc; tuy nhiên nên khai báo rõ để query dễ đọc và tránh phụ thuộc vào suy đoán của người bảo trì.
+If `order` is omitted, the default direction for field sorting is typically `asc`; however, declare it explicitly so the query is readable and avoids relying on maintainer assumptions.
 
-### 2.3. Sort theo relevance score
+### 2.3. Sorting by relevance score
 
-Khi search full-text, có thể sort theo _score:
+In full-text search, you can sort by `_score`:
 
 ~~~json
 {
@@ -101,21 +101,21 @@ Khi search full-text, có thể sort theo _score:
 }
 ~~~
 
-Điểm liên quan cao nhất được ưu tiên. Nếu nhiều document có cùng _score, created_at quyết định tiếp; nếu ngày cũng trùng, product_id làm tie-breaker.
+Highest relevance score takes precedence. If multiple documents share the same `_score`, `created_at` decides next; if the date also ties, `product_id` acts as the tie-breaker.
 
-Khi khai báo một sort theo field khác mà không có _score, Elasticsearch không cần xếp hạng theo relevance score như truy vấn full-text thông thường. Nếu sản phẩm cần relevance đứng đầu rồi mới xét độ mới/giá, phải đưa _score vào danh sách sort.
+When declaring a sort on another field without `_score`, Elasticsearch does not need to rank by relevance score as in standard full-text search. If the product requires relevance first followed by recency/price, `_score` must be included in the sort list.
 
-### 2.4. Sort key phải có kiểu dữ liệu phù hợp
+### 2.4. Sort keys must have an appropriate data type
 
-| Mục tiêu | Mapping thường dùng | Ví dụ |
+| Goal | Common mapping | Example |
 |---|---|---|
-| Giá, số lượng | long, integer, scaled_float | price_minor |
-| Thời điểm | date, date_nanos | created_at |
-| Nhãn, mã, tên chuẩn hóa | keyword | product_id, brand |
-| Full-text | text kèm keyword subfield | title và title.raw |
-| Điểm relevance | _score | Điểm từ query |
+| Price, quantity | `long`, `integer`, `scaled_float` | `price_minor` |
+| Timestamp | `date`, `date_nanos` | `created_at` |
+| Labels, codes, normalized names | `keyword` | `product_id`, `brand` |
+| Full-text | `text` with `keyword` subfield | `title` and `title.raw` |
+| Relevance score | `_score` | Score from query |
 
-Không sort trực tiếp trên field text theo mặc định vì text field không có doc values. Cách thông dụng là tạo multi-field keyword:
+Do not sort directly on a `text` field by default because `text` fields lack doc values. The standard approach is creating a `keyword` multi-field:
 
 ~~~json
 {
@@ -134,7 +134,7 @@ Không sort trực tiếp trên field text theo mặc định vì text field kh�
 }
 ~~~
 
-Sau đó sort theo title.raw:
+Then sort by `title.raw`:
 
 ~~~json
 {
@@ -144,27 +144,27 @@ Sau đó sort theo title.raw:
 }
 ~~~
 
-Không bật fielddata trên text chỉ để sort nếu chưa đánh giá heap; fielddata có thể tiêu tốn bộ nhớ đáng kể. Keyword subfield thường là lựa chọn phù hợp hơn cho sort và aggregation.
+Do not enable fielddata on `text` just to sort without evaluating heap usage; fielddata can consume significant memory. A `keyword` subfield is generally the right choice for sorting and aggregations.
 
-## 3. Missing value: field không có giá trị
+## 3. Missing values: fields without a value
 
-### 3.1. Điều gì được xem là missing?
+### 3.1. What counts as missing?
 
-Một field có thể không có giá trị vì:
+A field may lack a value because:
 
-- Document không gửi field đó.
-- Giá trị JSON là null và mapping không cấu hình null_value.
-- Field không được index do ignore_above, ignore_malformed hoặc cấu hình liên quan.
-- Một index trong tập index tìm kiếm không có mapping cho field đó.
-- Một nested object phù hợp với nested filter không tồn tại.
+- The document omitted that field.
+- The JSON value is `null` and the mapping does not configure `null_value`.
+- The field was not indexed due to `ignore_above`, `ignore_malformed`, or related settings.
+- One index in a multi-index search has no mapping for that field.
+- A nested object matching the nested filter does not exist.
 
-**Chuỗi rỗng, số 0 và boolean false là các giá trị có thật**, không tự động tương đương missing. Ví dụ popularity: 0 vẫn có thể sort như một giá trị numeric bình thường.
+**Empty strings, the number `0`, and boolean `false` are real values**, not automatically equivalent to missing. For example, `popularity: 0` can still sort as a normal numeric value.
 
-Nếu mapping đặt null_value, giá trị null tường minh có thể được thay bằng giá trị cấu hình khi index; field bị bỏ hẳn vẫn là missing. Cần phân biệt hai trường hợp này khi thiết kế sort.
+If the mapping sets `null_value`, an explicit `null` can be replaced by the configured value at index time; an omitted field remains missing. Distinguish these two cases when designing sorting.
 
-### 3.2. Dùng _last và _first
+### 3.2. Using _last and _first
 
-Ví dụ giá tăng dần, sản phẩm không có giá xếp cuối:
+Example: ascending price, products without a price placed last:
 
 ~~~json
 {
@@ -182,7 +182,7 @@ Ví dụ giá tăng dần, sản phẩm không có giá xếp cuối:
 }
 ~~~
 
-Để sản phẩm thiếu ngày đứng đầu:
+To put products missing a date first:
 
 ~~~json
 {
@@ -200,13 +200,13 @@ Ví dụ giá tăng dần, sản phẩm không có giá xếp cuối:
 }
 ~~~
 
-_first và _last chỉ định vị trí của missing value một cách rõ ràng. Chúng vẫn có ý nghĩa tương ứng khi đổi hướng asc hoặc desc; _last luôn đưa missing xuống cuối theo khóa đó.
+`_first` and `_last` explicitly specify where missing values appear. They retain their respective meanings when toggling `asc` or `desc`; `_last` always pushes missing values to the end for that key.
 
-**Nên khai báo missing tường minh** cho những field có thể thiếu và có ý nghĩa hiển thị. Không để thứ tự thiếu giá trị phụ thuộc vào giả định không được ghi thành hợp đồng API.
+**Declare `missing` explicitly** for fields that can be absent and affect display order. Do not let missing-value ordering depend on undocumented assumptions in the API contract.
 
-### 3.3. Thay missing bằng giá trị tùy chỉnh
+### 3.3. Replacing missing with a custom value
 
-Có thể truyền một giá trị cùng kiểu với field:
+You can pass a value of the same type as the field:
 
 ~~~json
 {
@@ -221,7 +221,7 @@ Có thể truyền một giá trị cùng kiểu với field:
 }
 ~~~
 
-Với keyword field, giá trị missing phải là chuỗi tương thích:
+For a `keyword` field, the missing value must be a compatible string:
 
 ~~~json
 {
@@ -236,15 +236,15 @@ Với keyword field, giá trị missing phải là chuỗi tương thích:
 }
 ~~~
 
-Giá trị thay thế được dùng như một sort value thực. Vì vậy, nó có thể va chạm với dữ liệu thật hoặc không nằm ở vị trí mong muốn nếu hướng sort thay đổi. _last thường rõ nghĩa hơn khi yêu cầu chỉ là “đưa document thiếu xuống cuối”.
+The substitute value is treated as a real sort value. Therefore, it can collide with real data or land in an unintended position if the sort direction changes. `_last` is usually clearer when the requirement is simply "put missing documents at the end".
 
-Nếu dùng sentinel như 999999999, hãy xác nhận miền dữ liệu không thể chứa giá trị đó và ghi rõ hợp đồng trong API.
+If using a sentinel like `999999999`, verify the data domain cannot contain that value and document the contract clearly in the API.
 
-### 3.4. Missing và ignore_above
+### 3.4. Missing and ignore_above
 
-Với keyword subfield có ignore_above, chuỗi vượt giới hạn có thể không được index vào subfield đó. Khi sort theo subfield, document có thể được xem như không có giá trị cho khóa sort đó dù _source vẫn chứa title.
+For a `keyword` subfield with `ignore_above`, strings exceeding the limit may not be indexed into that subfield. When sorting by the subfield, the document may be treated as having no value for that sort key even though `_source` still contains `title`.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -260,11 +260,11 @@ Ví dụ:
 }
 ~~~
 
-Nếu title dài hơn giới hạn, title.raw không có term để sort. Dùng missing: "_last" nếu muốn những document đó ở cuối, hoặc thiết kế field sort riêng có độ dài/chuẩn hóa phù hợp.
+If `title` exceeds the limit, `title.raw` has no term to sort on. Use `missing: "_last"` if you want those documents at the end, or design a dedicated sort field with suitable length/normalization.
 
-## 4. Sort trên field có nhiều giá trị
+## 4. Sorting on multi-valued fields
 
-Một document có thể chứa nhiều giá trị trong cùng field:
+A document can contain multiple values in the same field:
 
 ~~~json
 {
@@ -274,17 +274,17 @@ Một document có thể chứa nhiều giá trị trong cùng field:
 }
 ~~~
 
-Với field multi-valued, Elasticsearch cần một giá trị đại diện để sort. Thuộc tính mode chọn cách tổng hợp các giá trị:
+For multi-valued fields, Elasticsearch needs one representative value to sort by. The `mode` property selects how values are aggregated:
 
-| Mode | Ý nghĩa | Phù hợp với |
+| Mode | Meaning | Suitable for |
 |---|---|---|
-| min | Giá trị nhỏ nhất | Giá thấp nhất, ngày sớm nhất |
-| max | Giá trị lớn nhất | Giá cao nhất, ngày mới nhất |
-| sum | Tổng các giá trị | Tổng số lượng/điểm khi có ý nghĩa |
-| avg | Trung bình | Điểm trung bình, số đo |
-| median | Trung vị | Dữ liệu có outlier, khi kiểu field hỗ trợ |
+| `min` | Minimum value | Lowest price, earliest date |
+| `max` | Maximum value | Highest price, latest date |
+| `sum` | Sum of values | Total quantity/score when meaningful |
+| `avg` | Average | Average score, measurements |
+| `median` | Median | Data with outliers, when field type supports it |
 
-Ví dụ sort theo giá thấp nhất trong mảng:
+Example sorting by the lowest price in an array:
 
 ~~~json
 {
@@ -299,15 +299,15 @@ Ví dụ sort theo giá thấp nhất trong mảng:
 }
 ~~~
 
-Nếu không chỉ định mode, Elasticsearch thường dùng min cho ascending và max cho descending. Hãy khai báo mode khi quy tắc nghiệp vụ cần rõ ràng, thay vì dựa vào default.
+If `mode` is not specified, Elasticsearch typically uses `min` for ascending and `max` for descending. Declare `mode` explicitly when business rules must be clear, rather than relying on defaults.
 
-Không phải mọi mode đều phù hợp với mọi kiểu field. sum, avg, median có ý nghĩa với numeric values; với keyword, chủ yếu dùng min/max theo thứ tự term.
+Not every mode applies to every field type. `sum`, `avg`, and `median` make sense for numeric values; for `keyword`, `min`/`max` by term order are primarily used.
 
-## 5. Nested sort cho object lồng nhau
+## 5. Nested sort for nested objects
 
-### 5.1. Vì sao nested object cần cấu hình riêng?
+### 5.1. Why do nested objects require separate configuration?
 
-Giả sử một sản phẩm có nhiều offer từ nhiều nhà bán:
+Suppose a product has multiple offers from different sellers:
 
 ~~~json
 {
@@ -320,11 +320,11 @@ Giả sử một sản phẩm có nhiều offer từ nhiều nhà bán:
 }
 ~~~
 
-Nếu offers được mapping kiểu nested, sort theo offers.price_minor cần xác định:
+If `offers` is mapped as `nested`, sorting by `offers.price_minor` needs to specify:
 
-- Nested path nào cung cấp giá trị.
-- Có filter nested nào loại offer không phù hợp không.
-- Dùng giá thấp nhất, cao nhất hay cách tổng hợp nào.
+- Which nested path supplies the values.
+- Whether a nested filter excludes ineligible offers.
+- Whether to use the lowest, highest, or another aggregation mode.
 
 Mapping:
 
@@ -346,7 +346,7 @@ Mapping:
 }
 ~~~
 
-### 5.2. Sort theo offer đang hoạt động rẻ nhất
+### 5.2. Sorting by the cheapest active offer
 
 ~~~json
 {
@@ -372,17 +372,17 @@ Mapping:
 }
 ~~~
 
-Nested filter chỉ lấy offer có active=true; mode: min chọn giá thấp nhất trong các offer đó. Nếu một sản phẩm không có offer active phù hợp, giá trị sort có thể là missing; kết hợp missing: "_last" nếu cần quy định rõ vị trí.
+The nested filter selects only offers with `active=true`; `mode: min` picks the lowest price among those offers. If a product has no matching active offer, the sort value may be missing; combine with `missing: "_last"` if you need to explicitly define its position.
 
-Đừng nhầm object thường với nested. Nếu mapping là object thường, các giá trị mảng được flatten theo cách khác và không thể dùng nested sort path như trên. Mapping phải được xác định trước khi index dữ liệu.
+Do not confuse regular objects with `nested`. If the mapping is a regular object, array values are flattened differently and cannot use a `nested` sort path like above. The mapping must be defined before indexing data.
 
-## 6. Sort trên nhiều index
+## 6. Sorting across multiple indices
 
-Khi search alias hoặc wildcard trỏ tới nhiều index, có thể gặp hai tình huống.
+When searching an alias or wildcard targeting multiple indices, two situations can occur.
 
-### 6.1. Field không được map ở một số index
+### 6.1. Field unmapped in some indices
 
-Ví dụ index mới có published_at, index cũ chưa có field đó. Dùng unmapped_type để chỉ định kiểu sort cho index không có mapping:
+For instance, a newer index has `published_at` while an older index does not. Use `unmapped_type` to specify the sort type for indices lacking the mapping:
 
 ~~~json
 {
@@ -401,11 +401,11 @@ Ví dụ index mới có published_at, index cũ chưa có field đó. Dùng unm
 }
 ~~~
 
-unmapped_type giúp query không thất bại chỉ vì một index không có field. Nó không sửa mapping và không chuyển đổi một field đã map sai kiểu.
+`unmapped_type` prevents the query from failing merely because one index lacks the field. It does not fix mappings and does not convert a field mapped with the wrong type.
 
-### 6.2. Field có kiểu khác nhau giữa các index
+### 6.2. Field has different types across indices
 
-Nếu cùng tên field là date ở index này nhưng date_nanos ở index khác, có thể dùng numeric_type để chuẩn hóa kiểu sort trong các trường hợp được hỗ trợ:
+If the same field name is `date` in one index and `date_nanos` in another, you can use `numeric_type` to normalize the sort type in supported cases:
 
 ~~~json
 {
@@ -421,25 +421,25 @@ Nếu cùng tên field là date ở index này nhưng date_nanos ở index khác
 }
 ~~~
 
-Khi chuyển giữa date và date_nanos, cần kiểm tra độ chính xác và giá trị sort trả về. Nếu client dùng search_after, truyền lại chính xác sort values do Elasticsearch trả về; không tự làm tròn timestamp.
+When converting between `date` and `date_nanos`, verify precision and returned sort values. If the client uses `search_after`, pass back the exact sort values returned by Elasticsearch; do not round timestamps yourself.
 
-Với các kiểu numeric khác nhau, chọn numeric_type tương thích nếu API hỗ trợ và kiểm tra miền giá trị. Giải pháp dài hạn tốt hơn là **đồng nhất mapping giữa các index** qua index template và quy trình rollover/migration.
+For differing numeric types, choose a compatible `numeric_type` if supported by the API and check value ranges. The better long-term solution is **standardizing mappings across indices** via index templates and rollover/migration workflows.
 
-### 6.3. unmapped_type và numeric_type khác nhau
+### 6.3. Differences between unmapped_type and numeric_type
 
-| Thuộc tính | Giải quyết tình huống | Không giải quyết |
+| Property | Solves | Does not solve |
 |---|---|---|
-| unmapped_type | Field không tồn tại trong mapping của một index | Field tồn tại nhưng mapping sai kiểu |
-| numeric_type | Chuẩn hóa một số kiểu numeric/date khi sort trên nhiều index | Không thay thế schema governance |
-| missing | Xác định vị trí document thiếu giá trị | Không sửa dữ liệu hoặc mapping |
+| `unmapped_type` | Field does not exist in an index's mapping | Field exists but is mapped with the wrong type |
+| `numeric_type` | Normalizes certain numeric/date types when sorting across indices | Does not replace schema governance |
+| `missing` | Determines position of documents lacking a value | Does not fix data or mappings |
 
-Đừng dùng unmapped_type để che giấu việc index mới và cũ đang có schema không nhất quán nếu hệ thống có thể sửa index template và reindex.
+Do not use `unmapped_type` to mask schema inconsistencies between old and new indices if the system can fix index templates and reindex.
 
-## 7. Tie-breaker: khóa cuối để thứ tự có tính xác định
+## 7. Tie-breaker: final key for deterministic ordering
 
-### 7.1. Tại sao sort nhiều field vẫn có thể chưa đủ?
+### 7.1. Why might multi-field sorting still be insufficient?
 
-Nếu sort chỉ theo giá và ngày:
+If sorting only by price and date:
 
 ~~~json
 {
@@ -450,9 +450,9 @@ Nếu sort chỉ theo giá và ngày:
 }
 ~~~
 
-Hai document có cùng giá và cùng ngày vẫn hòa. Elasticsearch không bảo đảm một thứ tự nghiệp vụ ổn định giữa các document hòa tất cả sort keys.
+Two documents with the same price and date still tie. Elasticsearch does not guarantee a stable business order among documents tied on all sort keys.
 
-Giải pháp là thêm một field có giá trị duy nhất và ổn định:
+The solution is adding a field with unique, stable values:
 
 ~~~json
 {
@@ -464,13 +464,13 @@ Giải pháp là thêm một field có giá trị duy nhất và ổn định:
 }
 ~~~
 
-product_id nên là keyword có doc values và duy nhất trong toàn bộ tập kết quả. Nếu tìm trên nhiều index mà ID chỉ duy nhất bên trong từng index, hãy dùng khóa kết hợp như catalog_id hoặc index_key + document_id để bảo đảm duy nhất toàn cục.
+`product_id` should be a `keyword` with doc values and unique across the entire result set. When searching across multiple indices where IDs are only unique per index, use a composite key such as `catalog_id` or `index_key + document_id` to guarantee global uniqueness.
 
-### 7.2. Không sort trực tiếp theo _id
+### 7.2. Do not sort directly by _id
 
-Field _id được Elasticsearch lưu để định danh document nhưng không phải field doc values thông thường để sort. Hãy copy khóa nghiệp vụ sang field keyword riêng, ví dụ product_id, khi index document.
+The `_id` field is stored by Elasticsearch to identify documents, not as a normal doc-values field for sorting. Copy the business key to a separate `keyword` field, such as `product_id`, when indexing the document.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -479,24 +479,24 @@ Ví dụ:
 }
 ~~~
 
-Field này vừa có thể sort vừa có thể dùng làm tie-breaker.
+This field can both be sorted on and serve as a tie-breaker.
 
-### 7.3. Tie-breaker cần ổn định theo thời gian
+### 7.3. Tie-breakers must remain stable over time
 
-Một tie-breaker tốt phải:
+A good tie-breaker must:
 
-- Không thay đổi sau mỗi lần cập nhật document.
-- Duy nhất trong phạm vi toàn bộ tập kết quả.
-- Có mapping keyword/numeric phù hợp để sort.
-- Không được tái sử dụng cho document khác trong khi phiên tìm kiếm cũ còn hiệu lực.
+- Not change on document updates.
+- Be unique across the entire result set.
+- Have a `keyword`/`numeric` mapping suitable for sorting.
+- Not be reused for a different document while old search sessions remain valid.
 
-Tie-breaker tạo thứ tự xác định khi các khóa trước hòa. Tuy nhiên, nếu index thay đổi giữa các request phân trang, chỉ tie-breaker thôi **không tạo snapshot nhất quán**. Để giữ cùng một tập dữ liệu, kết hợp PIT với search_after.
+A tie-breaker creates deterministic order when preceding keys tie. However, if the index changes between pagination requests, a tie-breaker alone **does not create a consistent snapshot**. To hold the same dataset, combine PIT with `search_after`.
 
-## 8. Phân trang: from/size và search_after
+## 8. Pagination: from/size and search_after
 
-### 8.1. Phân trang nông với from/size
+### 8.1. Shallow pagination with from/size
 
-Ví dụ trang 3, mỗi trang 20 kết quả:
+Example: page 3, 20 results per page:
 
 ~~~json
 {
@@ -514,25 +514,25 @@ Ví dụ trang 3, mỗi trang 20 kết quả:
 }
 ~~~
 
-Cách này đơn giản cho các trang đầu. Tuy nhiên, mỗi shard phải giữ và xử lý các hit cần thiết cho from + size, nên chi phí tăng khi offset sâu.
+This approach is simple for the first few pages. However, each shard must retain and process the hits needed for `from + size`, so cost increases as the offset deepens.
 
-Elasticsearch mặc định giới hạn from + size bằng index.max_result_window, thường là 10.000. Tăng giới hạn không phải cách tối ưu deep pagination vì có thể tăng memory và CPU trên shard/coordinating node.
+By default, Elasticsearch caps `from + size` using `index.max_result_window`, commonly 10,000. Raising this limit is not an optimal deep pagination strategy because it can increase memory and CPU usage on shards and coordinating nodes.
 
-### 8.2. Vì sao from/size có thể trùng hoặc bỏ sót?
+### 8.2. Why can from/size produce duplicates or omissions?
 
-Giả sử trang 1 đã trả 20 document. Trước khi client gọi trang 2, một document mới được index hoặc một document cũ được cập nhật khiến thứ tự thay đổi. Các hit dịch chuyển vị trí:
+Suppose page 1 returned 20 documents. Before the client requests page 2, a new document is indexed or an existing document is updated, shifting the order. Hits change position:
 
-- Document đã thấy có thể xuất hiện lại ở trang 2.
-- Document chưa thấy có thể bị đẩy qua vị trí khác và bị bỏ sót.
-- Score hoặc sort field thay đổi có thể làm thứ tự không còn giống lần gọi trước.
+- A previously seen document may reappear on page 2.
+- An unseen document may shift past the boundary and be skipped.
+- Changes to scores or sort fields can alter the ordering compared to the previous call.
 
-Một tie-breaker xử lý các trường hợp hòa sort keys trên cùng trạng thái dữ liệu, nhưng không ngăn index thay đổi. Cần snapshot nếu ứng dụng muốn duyệt một tập kết quả nhất quán.
+A tie-breaker handles ties in sort keys on the same data state, but it does not prevent the index from changing. A snapshot is needed if the application wants to traverse a consistent result set.
 
-### 8.3. search_after dùng sort values của hit cuối
+### 8.3. search_after uses the last hit's sort values
 
-search_after không dùng số trang. Client lấy mảng sort của hit cuối trang hiện tại rồi gửi nguyên mảng đó trong request tiếp theo.
+`search_after` does not use page numbers. The client takes the `sort` array of the last hit on the current page and sends that exact array in the next request.
 
-Trang đầu:
+First page:
 
 ~~~json
 {
@@ -547,7 +547,7 @@ Trang đầu:
 }
 ~~~
 
-Giả sử hit cuối trang đầu trả:
+Suppose the last hit on page 1 returns:
 
 ~~~json
 {
@@ -556,7 +556,7 @@ Giả sử hit cuối trang đầu trả:
 }
 ~~~
 
-Trang kế:
+Next page:
 
 ~~~json
 {
@@ -572,33 +572,33 @@ Trang kế:
 }
 ~~~
 
-Giá trị search_after phải tương ứng đúng thứ tự và kiểu của các sort fields. Không tự chuyển chuỗi thành số, không bỏ giá trị null, không chỉ truyền một phần mảng. Nếu sort có _score, ngày hoặc nhiều field, phải giữ đầy đủ từng giá trị.
+`search_after` values must match the exact order and types of the sort fields. Do not convert strings to numbers, drop `null` values, or pass only part of the array. If the sort includes `_score`, dates, or multiple fields, preserve every value completely.
 
-### 8.4. search_after không tự tạo snapshot
+### 8.4. search_after does not automatically create a snapshot
 
-Nếu index tiếp tục thay đổi giữa trang 1 và trang 2, search_after không đảm bảo tập kết quả cố định. Nó chỉ xác định vị trí tiếp tục dựa trên sort values.
+If the index keeps changing between page 1 and page 2, `search_after` does not guarantee a fixed result set. It only determines the continuation point based on sort values.
 
-Để có snapshot nhất quán, dùng **Point in Time (PIT)** cùng search_after.
+To achieve a consistent snapshot, use **Point in Time (PIT)** together with `search_after`.
 
-## 9. PIT + search_after cho deep pagination ổn định
+## 9. PIT + search_after for stable deep pagination
 
-### 9.1. PIT là gì?
+### 9.1. What is PIT?
 
-PIT giữ một góc nhìn nhất quán của index trong một khoảng thời gian. Các request search tiếp theo dùng cùng PIT ID để nhìn thấy cùng trạng thái dữ liệu, ngay cả khi index tiếp tục nhận ghi mới.
+PIT preserves a consistent view of an index for a period of time. Subsequent search requests using the same PIT ID see the same data state, even if the index continues receiving new writes.
 
-PIT không phải transaction lâu dài và không nên giữ mở vô hạn. keep_alive là thời gian PIT cần được giữ sau request; ứng dụng có thể gia hạn trong các trang tiếp theo. Khi kết thúc duyệt, đóng PIT để giải phóng tài nguyên.
+PIT is not a long-lived transaction and should not be kept open indefinitely. `keep_alive` is how long the PIT should remain open after a request; the application can extend it across subsequent pages. When finished traversing, close the PIT to free resources.
 
-### 9.2. Mở PIT
+### 9.2. Opening a PIT
 
 ~~~http
 POST /products/_pit?keep_alive=1m
 ~~~
 
-Response trả về PIT ID. Trong ví dụ sau, thay PIT_ID_FROM_RESPONSE bằng ID thật.
+The response returns a PIT ID. In the following examples, replace `PIT_ID_FROM_RESPONSE` with the actual ID.
 
-### 9.3. Trang đầu với PIT
+### 9.3. First page with PIT
 
-Khi search bằng PIT, gửi request tới /_search và không chỉ định index trong URL:
+When searching with PIT, send the request to `/_search` without specifying the index in the URL:
 
 ~~~http
 POST /_search
@@ -620,11 +620,11 @@ Content-Type: application/json
 }
 ~~~
 
-PIT search có tie-breaker nội bộ _shard_doc được thêm tự động nếu request không khai báo nó. Đây là giá trị duy nhất cho document trong phạm vi PIT, giúp thứ tự phân trang nhất quán và có chi phí thấp. Nếu cần thứ tự nghiệp vụ có thể tái hiện ngoài PIT, vẫn nên có field unique riêng như product_id.
+A PIT search automatically includes an internal tie-breaker `_shard_doc` if the request does not declare it. This is a unique value per document within the PIT scope, keeping pagination order consistent at low cost. If a reproducible business order outside PIT is needed, still include a dedicated unique field such as `product_id`.
 
-### 9.4. Trang tiếp theo
+### 9.4. Next page
 
-Lấy mảng sort của hit cuối từ response trước. Ví dụ giả định:
+Take the `sort` array from the last hit of the previous response. Illustrative example:
 
 ~~~json
 {
@@ -633,7 +633,7 @@ Lấy mảng sort của hit cuối từ response trước. Ví dụ giả địn
 }
 ~~~
 
-Trong ví dụ PIT, phần tử cuối là _shard_doc được Elasticsearch thêm vào. Gửi lại **toàn bộ mảng**:
+In the PIT example, the final element is `_shard_doc` added by Elasticsearch. Send back the **entire array**:
 
 ~~~http
 POST /_search
@@ -656,11 +656,11 @@ Content-Type: application/json
 }
 ~~~
 
-Không tự tạo hoặc tăng _shard_doc; hãy sao chép nguyên sort array. Nếu response trả PIT ID mới, dùng ID mới nhất cho request tiếp theo.
+Do not fabricate or increment `_shard_doc`; copy the exact `sort` array. If the response returns a new PIT ID, use the latest ID for the next request.
 
-### 9.5. Đóng PIT
+### 9.5. Closing PIT
 
-Khi duyệt xong:
+When traversal is complete:
 
 ~~~http
 DELETE /_pit
@@ -671,11 +671,11 @@ Content-Type: application/json
 }
 ~~~
 
-Đóng PIT sớm giúp giải phóng tài nguyên giữ snapshot. Nếu client bị lỗi giữa chừng, PIT sẽ hết hạn theo keep_alive, nhưng ứng dụng vẫn nên có cleanup rõ ràng.
+Closing PIT early releases snapshot resources. If the client fails midway, PIT expires per `keep_alive`, though the application should still perform explicit cleanup.
 
-### 9.6. Sort ổn định khi có _score
+### 9.6. Stable sorting with _score
 
-Ví dụ lexical search theo relevance, sau đó mới đến ngày và ID:
+Example lexical search by relevance, then date and ID:
 
 ~~~json
 {
@@ -697,42 +697,42 @@ Ví dụ lexical search theo relevance, sau đó mới đến ngày và ID:
 }
 ~~~
 
-Nếu nhiều document cùng _score và ngày, product ID phân định. PIT còn cung cấp _shard_doc nội bộ để xử lý trường hợp các sort key đã khai báo vẫn hòa.
+If multiple documents have the same `_score` and date, product ID breaks ties. PIT also provides internal `_shard_doc` to handle cases where all declared sort keys still tie.
 
-Lưu ý: sort theo _score có thể yêu cầu tính score cho candidate; nếu chỉ sort theo field nghiệp vụ, có thể cân nhắc track_scores: false khi không cần score trả về. Đo trên query thực tế thay vì bật mọi tùy chọn mặc định.
+Note: sorting by `_score` may require computing scores for candidates; if sorting solely by business fields, consider `track_scores: false` when returning scores is unnecessary. Measure on real queries instead of enabling every option by default.
 
-## 10. Quy tắc sort quan trọng trong thực tế
+## 10. Important practical sorting rules
 
 ### 10.1. track_scores
 
-Khi sort theo field, Elasticsearch không nhất thiết cần tính và trả _score. Nếu response cần score dù sort theo field, có thể bật track_scores: true. Nếu không cần score, tránh yêu cầu tính điểm không cần thiết.
+When sorting by a field, Elasticsearch does not necessarily need to compute and return `_score`. If the response needs scores despite field sorting, you can enable `track_scores: true`. If scores are not needed, avoid requesting unnecessary score computation.
 
 ### 10.2. track_total_hits
 
-track_total_hits điều khiển mức độ đếm tổng số hit chính xác. Nó không làm sort trở nên ổn định và không thay thế PIT. Với giao diện chỉ cần “còn kết quả tiếp theo không”, có thể dùng cách lấy thêm một hit hoặc cấu hình đếm phù hợp thay vì luôn yêu cầu exact total trên index lớn.
+`track_total_hits` controls exact counting of total hits. It does not make sorting stable and does not replace PIT. For UIs that only need "are there more results?", you can fetch one extra hit or configure counting appropriately rather than always requesting exact totals on large indices.
 
-### 10.3. search_after và sort array phải giống nhau
+### 10.3. search_after and the sort array must match
 
-Mỗi request trong cùng một phiên search_after cần giữ:
+Every request within the same `search_after` session must keep:
 
-- Cùng query logic.
-- Cùng sort fields và directions.
-- Cùng missing policy.
-- Cùng mode, nested, numeric_type và format liên quan.
-- Cùng PIT snapshot nếu cần consistency.
-- Cùng các tham số ảnh hưởng score như now_millis trong script scoring.
+- The same query logic.
+- The same sort fields and directions.
+- The same missing policy.
+- The same `mode`, `nested`, `numeric_type`, and related `format`.
+- The same PIT snapshot if consistency is required.
+- The same parameters affecting scores, such as `now_millis` in script scoring.
 
-Nếu đổi sort giữa các trang, search_after cũ không còn biểu diễn đúng vị trí tiếp tục.
+If the sort changes between pages, the old `search_after` cursor no longer represents a valid continuation point.
 
-### 10.4. Không dùng _doc làm sort nghiệp vụ
+### 10.4. Do not use _doc as a business sort
 
-_doc là thứ tự nội bộ hữu ích trong một số tác vụ như scroll tối ưu throughput, nhưng không biểu diễn thứ tự nghiệp vụ ổn định. Dùng field sort rõ ràng và tie-breaker cho giao diện phân trang.
+`_doc` is an internal order useful for tasks like throughput-optimized scrolling, but it does not represent a stable business order. Use explicit sort fields and tie-breakers for paginated UIs.
 
-## 11. REST lab: sort nhiều field, missing value và PIT
+## 11. REST lab: multi-field sorting, missing values, and PIT
 
-Lab dùng index riêng, document giả và REST API. Cần endpoint HTTPS cùng API key có quyền tạo index, index document, search, mở/đóng PIT và đọc mapping.
+The lab uses a dedicated index, dummy documents, and the REST API. An HTTPS endpoint and API key with permissions to create indices, index documents, search, open/close PIT, and read mappings are required.
 
-### 11.1. Chuẩn bị
+### 11.1. Preparation
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -740,9 +740,9 @@ export ES_API_KEY="your-api-key"
 export INDEX="lab_search_sort_003"
 ~~~
 
-Không ghi API key thật vào Git, URL hoặc log. Nếu index cùng tên đã tồn tại, chọn tên lab khác thay vì xóa dữ liệu không rõ nguồn gốc.
+Do not commit real API keys into Git, URLs, or logs. If an index with the same name already exists, choose another lab name instead of deleting unknown data.
 
-### 11.2. Tạo mapping
+### 11.2. Create mapping
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -777,7 +777,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-### 11.3. Index document có và không có field
+### 11.3. Index documents with and without fields
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -885,9 +885,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Nếu tất cả thao tác thành công, _count dự kiến là **6**. Document p-003 thiếu created_at; p-004 thiếu popularity; p-002 và p-006 có cùng giá, ngày và popularity để kiểm tra tie-breaker.
+If all operations succeed, `_count` is expected to be **6**. Document `p-003` lacks `created_at`; `p-004` lacks `popularity`; `p-002` and `p-006` share the same price, date, and popularity to test the tie-breaker.
 
-### 11.4. Sort giá tăng, ngày mới trước, ID tăng
+### 11.4. Sort price ascending, newest date first, ID ascending
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -911,18 +911,18 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Thứ tự kỳ vọng:
+Expected order:
 
-1. **p-004** — giá 300.000.
-2. **p-002** — giá 500.000, ngày 22/11, product ID nhỏ hơn.
-3. **p-006** — giá 500.000, ngày 22/11, product ID lớn hơn.
-4. **p-001** — giá 500.000, ngày 20/11.
-5. **p-003** — giá 500.000, thiếu ngày nên đứng cuối trong nhóm giá này.
-6. **p-005** — giá 700.000.
+1. **p-004** — price 300,000.
+2. **p-002** — price 500,000, date Nov 22, smaller product ID.
+3. **p-006** — price 500,000, date Nov 22, larger product ID.
+4. **p-001** — price 500,000, date Nov 20.
+5. **p-003** — price 500,000, missing date so placed last in this price group.
+6. **p-005** — price 700,000.
 
-Ví dụ này minh họa thứ tự ưu tiên: giá quyết định trước, ngày chỉ so sánh khi giá bằng nhau, ID giải quyết trường hợp hai khóa đầu đều bằng nhau.
+This example illustrates priority order: price decides first, date is compared only when prices tie, and ID resolves cases where both preceding keys tie.
 
-### 11.5. Missing popularity xuống cuối
+### 11.5. Missing popularity pushed last
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -945,9 +945,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-p-004 không có popularity nên đứng cuối. Các document khác được xếp theo popularity giảm dần; nếu trùng popularity, product_id tăng dần.
+`p-004` lacks `popularity` so it stands last. Other documents are ordered by descending popularity; ties are ordered by ascending `product_id`.
 
-### 11.6. Sort theo title keyword
+### 11.6. Sort by keyword title
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -965,9 +965,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Sort trên title.raw theo thứ tự term keyword. Đây không phải relevance ranking và không phải thứ tự ngôn ngữ tự nhiên theo locale. Nếu sản phẩm yêu cầu collation theo ngôn ngữ, cần giải pháp sort/collation phù hợp thay vì mặc định cho rằng keyword sort giống cách con người sắp xếp từ.
+Sorting on `title.raw` follows keyword term order. This is neither relevance ranking nor locale-aware natural language ordering. If the product requires language-specific collation, use an appropriate collation/sort solution instead of assuming keyword sort matches how humans order words.
 
-### 11.7. Sort theo offer active rẻ nhất
+### 11.7. Sort by cheapest active offer
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -999,9 +999,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Nested sort chỉ xét offer active. p-003 không có offer; p-005 chỉ có offer inactive nên không có giá trị sort phù hợp. Hai document này được đưa xuống cuối theo missing: _last; ID phân định nếu cùng missing.
+Nested sort considers only active offers. `p-003` has no offers; `p-005` has only an inactive offer, so neither has an eligible sort value. Both documents are placed last via `missing: _last`; ID breaks ties among missing values.
 
-### 11.8. Phân trang nông bằng from/size
+### 11.8. Shallow pagination with from/size
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1019,11 +1019,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Đổi from thành 2 để lấy trang kế tiếp trong lab tĩnh. Trong index đang thay đổi, hai request riêng vẫn có thể nhìn thấy trạng thái khác nhau.
+Change `from` to 2 to fetch the next page in this static lab. In a changing index, two separate requests can still see different states.
 
-### 11.9. PIT + search_after qua REST API
+### 11.9. PIT + search_after via REST API
 
-Mở PIT:
+Open PIT:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1031,13 +1031,13 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Copy id từ response vào biến:
+Copy `id` from the response into a variable:
 
 ~~~bash
 export PIT_ID="PIT_ID_FROM_RESPONSE"
 ~~~
 
-Request trang đầu:
+First page request:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1058,7 +1058,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Lấy nguyên mảng sort của hit cuối response. Ví dụ minh họa:
+Take the exact `sort` array of the last hit in the response. Illustrative example:
 
 ~~~json
 {
@@ -1067,7 +1067,7 @@ Lấy nguyên mảng sort của hit cuối response. Ví dụ minh họa:
 }
 ~~~
 
-Dùng toàn bộ mảng này trong request tiếp theo:
+Use the entire array in the next request:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1089,9 +1089,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Giá trị _shard_doc trong ví dụ chỉ minh họa; không tự tạo số này. Sao chép mảng sort thật từ hit cuối. Nếu Elasticsearch trả PIT ID mới, dùng ID mới nhất cho request tiếp theo.
+The `_shard_doc` value in the example is illustrative only; do not invent this number. Copy the real `sort` array from the last hit. If Elasticsearch returns a new PIT ID, use the latest ID for the next request.
 
-Đóng PIT khi hoàn tất:
+Close PIT when finished:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1101,13 +1101,13 @@ curl --fail-with-body --silent --show-error \
   --data '{"id":"'"$PIT_ID"'"}'
 ~~~
 
-PIT giữ tài nguyên snapshot trong cluster. Không mở nhiều PIT lâu hơn nhu cầu; đóng ngay khi client hoàn thành hoặc hủy quá trình duyệt.
+PIT holds snapshot resources in the cluster. Do not keep PITs open longer than needed; close them immediately once the client finishes or cancels traversal.
 
-## 12. Tích hợp Java và Spring Data Elasticsearch
+## 12. Java and Spring Data Elasticsearch integration
 
-### 12.1. Sort nhiều field trong Java
+### 12.1. Multi-field sorting in Java
 
-Trong Java, mỗi sort option tương ứng một khóa trong danh sách, giữ đúng thứ tự. Với Elasticsearch Java API Client, request có thể được xây bằng các sort options theo version client đang dùng. Pseudocode:
+In Java, each sort option corresponds to a key in the list, preserving order. With the Elasticsearch Java API Client, requests can be built using the sort options for your client version. Pseudocode:
 
 ~~~java
 var request = SearchRequest.of(s -> s
@@ -1129,173 +1129,173 @@ var request = SearchRequest.of(s -> s
 );
 ~~~
 
-Đây là ví dụ định hướng; builder overload có thể khác theo version Java API Client. Điểm cần giữ là thứ tự các sort clause và cách biểu diễn missing.
+This is an illustrative example; builder overloads may differ across Java API Client versions. The key things to preserve are the order of sort clauses and how `missing` is represented.
 
-### 12.2. search_after trong ứng dụng
+### 12.2. search_after in the application
 
-Luồng ứng dụng:
+Application flow:
 
-1. Mở PIT và giữ PIT ID ở server-side pagination context.
-2. Gửi request search với query/sort cố định.
-3. Trả kết quả và cursor được tạo từ sort values của hit cuối.
-4. Request tiếp theo gửi lại PIT ID và cursor.
-5. Gia hạn keep_alive khi cần và cập nhật PIT ID mới nhất.
-6. Đóng PIT khi kết thúc hoặc hết phiên.
+1. Open PIT and store the PIT ID in a server-side pagination context.
+2. Send search requests with fixed query/sort.
+3. Return results and a cursor built from the last hit's sort values.
+4. The next request sends back the PIT ID and cursor.
+5. Extend `keep_alive` as needed and update to the latest PIT ID.
+6. Close PIT on completion or session expiration.
 
-Không tin cursor tùy ý từ client nếu nó cho phép sửa sort values, PIT ID hoặc query filters. Có thể mã hóa/ký cursor để bảo đảm tính toàn vẹn và gắn nó với user/tenant/session.
+Do not trust arbitrary cursors from clients if they allow modifying sort values, PIT ID, or query filters. You can sign/encrypt cursors to ensure integrity and bind them to the user/tenant/session.
 
 ### 12.3. Spring Data Elasticsearch
 
-Spring Data có abstraction cho Sort, Pageable và SearchHits, nhưng hỗ trợ PIT/search_after phụ thuộc phiên bản. Khi cần deep pagination ổn định, có thể dùng Elasticsearch Java API Client trực tiếp ở tầng repository adapter hoặc native query API được phiên bản Spring Data hỗ trợ.
+Spring Data provides abstractions for `Sort`, `Pageable`, and `SearchHits`, though PIT/`search_after` support depends on the version. When stable deep pagination is required, you can use the Elasticsearch Java API Client directly in a repository adapter or native query APIs supported by your Spring Data version.
 
-Hãy kiểm tra request JSON thực tế được gửi, đặc biệt:
+Inspect the actual JSON request sent, especially:
 
-- Thứ tự sort fields.
+- Order of sort fields.
 - Missing policy.
-- Sort values trong response.
-- PIT ID và keep_alive.
-- search_after array.
-- Tie-breaker và filter tenant.
-- Precision của date/date_nanos.
+- Sort values in the response.
+- PIT ID and `keep_alive`.
+- `search_after` array.
+- Tie-breaker and tenant filters.
+- Precision of `date`/`date_nanos`.
 
-Đừng giả định Pageable với PageRequest.of(page, size) sẽ tự chuyển thành PIT + search_after. Offset pagination và cursor pagination là hai cơ chế khác nhau.
+Do not assume `Pageable` with `PageRequest.of(page, size)` automatically translates to PIT + `search_after`. Offset pagination and cursor pagination are two different mechanisms.
 
-## 13. Hiệu năng và vận hành
+## 13. Performance and operations
 
-### 13.1. Ưu tiên field có doc values
+### 13.1. Prefer fields with doc values
 
-Sort thường đọc doc values. Numeric, date và keyword fields thường bật doc values mặc định. Tắt doc values để giảm dung lượng index có thể khiến field không dùng được cho sort/aggregation thông thường.
+Sorting typically reads doc values. Numeric, date, and keyword fields usually enable doc values by default. Disabling doc values to save index space can prevent a field from being used in standard sorting/aggregations.
 
-Không sort theo text field bằng fielddata nếu keyword multi-field có thể giải quyết. Fielddata có thể nạp dữ liệu lớn lên heap.
+Do not sort on `text` fields via fielddata if a `keyword` multi-field can solve the problem. Fielddata can load large amounts of data into heap.
 
-### 13.2. Giữ số sort keys vừa đủ
+### 13.2. Keep the number of sort keys minimal
 
-Mỗi sort key thêm công việc so sánh và yêu cầu field value. Dùng đúng các khóa cần cho UX:
+Each sort key adds comparison work and requires field value lookups. Use only the keys needed for UX:
 
-- Một khóa chính để đáp ứng yêu cầu sắp xếp.
-- Một hoặc hai khóa phụ nếu có quy tắc nghiệp vụ.
-- Một tie-breaker cuối cùng.
+- One primary key to meet the sorting requirement.
+- One or two secondary keys if business rules require them.
+- One final tie-breaker.
 
-Tránh thêm nhiều sort key tùy tiện vì chúng làm API phức tạp và tăng chi phí.
+Avoid adding arbitrary extra sort keys as they complicate the API and increase cost.
 
 ### 13.3. Index sorting
 
-Elasticsearch hỗ trợ index sorting cấu hình khi tạo index. Nếu workload thường xuyên sort theo cùng một thứ tự, index sort có thể giúp một số truy vấn top-N dừng sớm hơn hoặc giảm công việc sort.
+Elasticsearch supports index sorting configured at index creation time. If workloads frequently sort in the exact same order, index sorting can help certain top-N queries terminate earlier or reduce sorting work.
 
-Tuy nhiên:
+However:
 
-- Index sorting phải được thiết lập khi tạo index; không phải thay đổi tùy ý sau khi đã có dữ liệu.
-- Nó làm tăng chi phí indexing/flush và có thể ảnh hưởng throughput ghi.
-- Cấu hình sort của query cần tương thích với index sort để tận dụng tối đa.
-- Phải benchmark trên workload đọc/ghi thực tế.
+- Index sorting must be configured at index creation; it cannot be changed arbitrarily after data exists.
+- It increases indexing/flush overhead and can affect write throughput.
+- Query sort configurations must align with the index sort to gain the full benefit.
+- You must benchmark on realistic read/write workloads.
 
-Không bật index sorting chỉ vì một endpoint có nhiều sort options khác nhau.
+Do not enable index sorting just because an endpoint offers many different sort options.
 
-### 13.4. Deep pagination và giới hạn result window
+### 13.4. Deep pagination and result window limits
 
-Dùng from/size cho trang đầu và các trang nông. Với deep pagination, ưu tiên search_after; nếu cần snapshot nhất quán, kết hợp PIT.
+Use `from`/`size` for the first page and shallow pages. For deep pagination, prefer `search_after`; if a consistent snapshot is needed, combine with PIT.
 
-Không tăng index.max_result_window lên rất lớn như cách mặc định xử lý deep pagination. Điều đó có thể làm mỗi shard cần giữ nhiều kết quả hơn và tăng memory/CPU.
+Do not raise `index.max_result_window` to a very large number as a default way to handle deep pagination. Doing so forces each shard to retain more results and increases memory/CPU consumption.
 
-### 13.5. Theo dõi shard và query latency
+### 13.5. Monitor shard and query latency
 
-Một sort có thể chậm nếu field có cardinality lớn, dữ liệu nằm trên nhiều shard hoặc query candidate rộng. Theo dõi:
+A sort can be slow if a field has high cardinality, data spans many shards, or the candidate query set is broad. Monitor:
 
 - Search latency p50/p95/p99.
 - Shard-level query time.
-- Heap và GC.
-- Số hit cần sort/candidate count.
-- Tỷ lệ request deep pagination.
-- PIT đang mở và thời gian sống.
-- Tỷ lệ lỗi cursor/search_after.
-- Tải đọc khi indexing/merge diễn ra.
+- Heap and GC.
+- Number of hits sorted / candidate count.
+- Proportion of deep pagination requests.
+- Open PITs and lifetimes.
+- Cursor/`search_after` error rates.
+- Read load while indexing/merging occurs.
 
-Nếu cùng một sort query chậm trên một shard, kiểm tra phân bố dữ liệu, mapping và shard skew trước khi tăng số shard.
+If the same sort query is slow on a single shard, check data distribution, mappings, and shard skew before increasing shard counts.
 
-## 14. Các lỗi thường gặp
+## 14. Common mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Sort trên text báo lỗi | Field không có doc values | Dùng keyword subfield |
-| Document thiếu giá đứng đầu ngoài ý muốn | Missing policy không rõ | Khai báo missing: _last hoặc _first |
-| Hai document đảo vị trí giữa lần gọi | Sort keys hòa, không có tie-breaker | Thêm field unique ổn định |
-| Trùng/bỏ sót kết quả giữa trang | Index thay đổi giữa các request | PIT + search_after |
-| search_after trả kết quả lặp | Sort array thiếu/sai thứ tự hoặc query thay đổi | Copy nguyên sort values và giữ query/sort cố định |
-| Search trên nhiều index báo unmapped field | Một số index thiếu field | Dùng unmapped_type và chuẩn hóa schema |
-| Search nhiều index lỗi kiểu date | date/date_nanos không đồng nhất | Dùng numeric_type nếu phù hợp; sửa template |
-| Nested sort không đúng offer | Thiếu nested path/filter | Khai báo nested sort và filter |
-| Giá multi-value sort sai | Dùng mode không đúng nghiệp vụ | Chọn min/max/sum/avg phù hợp |
-| Sort title dài thành missing | Keyword subfield bị ignore_above | Điều chỉnh mapping hoặc field sort riêng |
-| Trang sâu rất chậm | Offset from/size lớn | Chuyển sang search_after |
-| PIT hết hạn giữa phiên | keep_alive quá ngắn hoặc client không gia hạn | Gia hạn đúng hạn, xử lý cursor expired |
-| Cursor lỗi khi đổi sort | sort values không còn khớp query | Tạo phiên pagination mới |
-| Sort theo score không ổn định | Score trùng và không có tie-breaker | Thêm field phụ và dùng PIT khi duyệt sâu |
+| Sorting on `text` throws an error | Field lacks doc values | Use a `keyword` subfield |
+| Documents missing prices unexpectedly appear first | Unspecified missing policy | Declare `missing: _last` or `_first` |
+| Two documents swap positions across calls | Sort keys tie without a tie-breaker | Add a stable unique field |
+| Duplicate or skipped results across pages | Index changed between requests | PIT + `search_after` |
+| `search_after` returns repeated results | Sort array missing/misordered or query changed | Copy exact sort values and keep query/sort fixed |
+| Multi-index search reports unmapped field | Some indices lack the field | Use `unmapped_type` and standardize schemas |
+| Multi-index search fails on date type | Inconsistent `date`/`date_nanos` | Use `numeric_type` if suitable; fix templates |
+| Nested sort picks wrong offer | Missing nested path/filter | Declare nested sort and filter |
+| Multi-value price sorts incorrectly | `mode` does not match business rule | Choose appropriate `min`/`max`/`sum`/`avg` |
+| Long title sort treated as missing | `keyword` subfield hit `ignore_above` | Adjust mapping or use a dedicated sort field |
+| Deep pages are very slow | Large `from`/`size` offset | Switch to `search_after` |
+| PIT expires mid-session | `keep_alive` too short or client failed to extend | Extend in time, handle cursor expired |
+| Cursor fails when changing sort | Sort values no longer match query | Start a new pagination session |
+| Relevance score sort is unstable | Tied scores with no tie-breaker | Add secondary field and use PIT for deep traversal |
 
-### 14.1. Trình tự chẩn đoán
+### 14.1. Diagnostic sequence
 
-1. Đọc mapping để xác nhận sort field có đúng kiểu và doc values.
-2. Kiểm tra document có field thật hay đang missing/ignore_above.
-3. Chạy query với một sort key, sau đó thêm từng khóa.
-4. Xác minh thứ tự ưu tiên và missing policy.
-5. Thêm tie-breaker unique và kiểm tra sort array trả về.
-6. Nếu phân trang sâu, chuyển sang PIT + search_after.
-7. Nếu nhiều index, kiểm tra unmapped_type/numeric_type và mapping consistency.
-8. Dùng Profile API khi cần chẩn đoán, sau đó benchmark lại không bật profile.
+1. Inspect the mapping to confirm the sort field has the right type and doc values.
+2. Check whether documents actually have the field or are missing/`ignore_above`.
+3. Run the query with one sort key, then add each subsequent key.
+4. Verify priority order and missing policy.
+5. Add a unique tie-breaker and inspect the returned `sort` array.
+6. For deep pagination, switch to PIT + `search_after`.
+7. Across multiple indices, verify `unmapped_type`/`numeric_type` and mapping consistency.
+8. Use the Profile API when diagnosing, then re-benchmark without profiling enabled.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercises
 
-1. Với sort price asc, popularity desc, product_id asc, document nào được so sánh trước và khóa thứ ba được dùng khi nào?
-2. Vì sao chuỗi rỗng, 0 và false không tự động được xem là missing?
-3. Khi nào nên dùng missing: _first và khi nào dùng _last?
-4. Vì sao sentinel numeric như 999999999 có thể gây lỗi thứ tự?
-5. Phân biệt unmapped_type và numeric_type.
-6. Một field chứa nhiều giá trị số; giải thích khác nhau giữa mode min, max, avg và sum.
-7. Vì sao nested sort cần path và có thể cần nested filter?
-8. Vì sao _id không phải tie-breaker sort phù hợp; cần tạo field nào thay thế?
-9. Tie-breaker unique có giải quyết được dữ liệu thay đổi giữa các trang không? Vì sao?
-10. Khi nào from/size phù hợp và khi nào chuyển sang search_after?
-11. Vì sao search_after phải truyền toàn bộ sort values của hit cuối?
-12. PIT giải quyết vấn đề nào mà search_after đơn lẻ không giải quyết?
-13. Vì sao PIT cần keep_alive và cần đóng khi hoàn tất?
-14. Khi sort theo _score, tại sao vẫn nên có sort key phụ?
-15. Thiết kế query sort giá tăng, ngày mới trước, missing date xuống cuối và ID tăng làm tie-breaker.
-16. Một alias trỏ tới index có created_at: date và index có created_at: date_nanos; bạn xử lý thế nào?
-17. Khi nào index sorting có ích và chi phí của nó là gì?
-18. Thiết kế cursor pagination cho REST API để client không thể sửa PIT ID hoặc search_after values tùy ý.
+1. With sort `price asc`, `popularity desc`, `product_id asc`, which document property is compared first and when is the third key used?
+2. Why are empty strings, `0`, and `false` not automatically treated as missing?
+3. When should you use `missing: _first` versus `missing: _last`?
+4. Why can a numeric sentinel such as `999999999` cause ordering bugs?
+5. Distinguish `unmapped_type` from `numeric_type`.
+6. A field contains multiple numeric values; explain the difference between `mode` `min`, `max`, `avg`, and `sum`.
+7. Why does nested sort require `path` and potentially a nested `filter`?
+8. Why is `_id` unsuitable as a sort tie-breaker; what field should be created instead?
+9. Does a unique tie-breaker solve data changing between pages? Why?
+10. When is `from`/`size` appropriate and when should you switch to `search_after`?
+11. Why must `search_after` pass all sort values of the last hit?
+12. What problem does PIT solve that standalone `search_after` does not?
+13. Why does PIT need `keep_alive` and need to be closed when finished?
+14. When sorting by `_score`, why should you still have a secondary sort key?
+15. Design a sort query for ascending price, newest date first, missing dates at the end, and ascending ID as a tie-breaker.
+16. An alias points to an index with `created_at: date` and an index with `created_at: date_nanos`; how do you handle this?
+17. When is index sorting useful and what are its costs?
+18. Design cursor pagination for a REST API so clients cannot arbitrarily tamper with PIT ID or `search_after` values.
 
-## 16. Checklist trước khi phát hành
+## 16. Pre-release checklist
 
-- [ ] Mỗi sort field có mapping numeric/date/keyword đúng mục đích.
-- [ ] Text field dùng keyword subfield khi cần sort.
-- [ ] Thứ tự sort keys được ghi rõ theo ưu tiên nghiệp vụ.
-- [ ] Mỗi sort key có hướng asc/desc tường minh.
-- [ ] Field có thể thiếu đã khai báo missing policy.
-- [ ] Không nhầm empty string, 0 hoặc false với missing.
-- [ ] Custom missing value cùng kiểu và không va chạm miền dữ liệu.
-- [ ] Multi-valued field có mode phù hợp.
-- [ ] Nested sort có đúng path/filter.
-- [ ] Multi-index search có unmapped_type/numeric_type khi cần.
-- [ ] Mapping giữa index mới/cũ được chuẩn hóa bằng template.
-- [ ] Có tie-breaker keyword/numeric duy nhất và ổn định.
-- [ ] Không dùng _id trực tiếp làm sort key.
-- [ ] from/size chỉ dùng cho trang nông trong giới hạn hợp lý.
-- [ ] Deep pagination dùng search_after.
-- [ ] PIT được dùng khi cần snapshot nhất quán.
-- [ ] search_after copy nguyên sort array từ hit cuối.
-- [ ] PIT keep_alive được gia hạn và đóng khi hoàn tất.
-- [ ] Cursor gắn với query, sort và quyền tenant/user.
-- [ ] Đã benchmark latency, heap, shard và workload đọc/ghi.
-- [ ] Regression tests có document missing, tie values và dữ liệu nhiều index.
+- [ ] Each sort field has an appropriate `numeric`/`date`/`keyword` mapping.
+- [ ] `text` fields use a `keyword` subfield when sorting is required.
+- [ ] Order of sort keys is documented per business priority.
+- [ ] Every sort key has an explicit `asc`/`desc` direction.
+- [ ] Potentially absent fields declare a `missing` policy.
+- [ ] Empty strings, `0`, or `false` are not confused with missing.
+- [ ] Custom missing values match field type and do not collide with real data ranges.
+- [ ] Multi-valued fields use an appropriate `mode`.
+- [ ] Nested sorts specify the exact `path`/`filter`.
+- [ ] Multi-index searches specify `unmapped_type`/`numeric_type` when needed.
+- [ ] Mappings between old/new indices are standardized via templates.
+- [ ] A unique, stable `keyword`/`numeric` tie-breaker is present.
+- [ ] `_id` is not used directly as a sort key.
+- [ ] `from`/`size` is used only for shallow pages within reasonable limits.
+- [ ] Deep pagination uses `search_after`.
+- [ ] PIT is used when a consistent snapshot is needed.
+- [ ] `search_after` copies the exact `sort` array from the last hit.
+- [ ] PIT `keep_alive` is extended and closed on completion.
+- [ ] Cursors are bound to the query, sort, and tenant/user permissions.
+- [ ] Latency, heap, shards, and read/write workloads are benchmarked.
+- [ ] Regression tests cover missing fields, tied values, and multi-index data.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official references
 
-- [Elasticsearch — Sort search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/sort-search-results): field sort, multi-field sort, missing, mode, nested và sort values.
-- [Elasticsearch — Paginate search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results): from/size, search_after, PIT và deep pagination.
-- [Elasticsearch — Point in Time API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-open-point-in-time): mở snapshot cho các search request.
-- [Elasticsearch — Close Point in Time API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-close-point-in-time): giải phóng PIT.
-- [Elasticsearch — Doc values](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/doc-values): cấu trúc cột phục vụ sort và aggregation.
-- [Elasticsearch — Multi-fields](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/multi-fields): tạo keyword subfield cho text.
-- [Elasticsearch — Nested field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/nested): mapping và truy vấn object lồng nhau.
-- [Elasticsearch — Index sorting](https://www.elastic.co/docs/reference/elasticsearch/index-settings/sorting): tối ưu một số pattern sort khi tạo index.
+- [Elasticsearch — Sort search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/sort-search-results): field sort, multi-field sort, missing, mode, nested, and sort values.
+- [Elasticsearch — Paginate search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results): `from`/`size`, `search_after`, PIT, and deep pagination.
+- [Elasticsearch — Point in Time API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-open-point-in-time): opening a snapshot for search requests.
+- [Elasticsearch — Close Point in Time API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-close-point-in-time): releasing PIT.
+- [Elasticsearch — Doc values](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/doc-values): columnar structures for sorting and aggregations.
+- [Elasticsearch — Multi-fields](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/multi-fields): creating keyword subfields for text.
+- [Elasticsearch — Nested field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/nested): mapping and querying nested objects.
+- [Elasticsearch — Index sorting](https://www.elastic.co/docs/reference/elasticsearch/index-settings/sorting): optimizing certain sort patterns at index creation.
 
-**Ghi nhớ:** sort nhiều trường được áp dụng theo thứ tự ưu tiên từ trái sang phải. Missing policy quyết định document thiếu field đứng ở đâu; tie-breaker duy nhất xử lý trường hợp các khóa trước hòa. Với phân trang sâu trên dữ liệu có thể thay đổi, hãy dùng PIT + search_after, sao chép nguyên sort values và đóng PIT khi hoàn tất.
+**Takeaway:** multi-field sorting is applied in priority order from left to right. The missing policy decides where documents without the field appear; a unique tie-breaker handles ties among earlier keys. For deep pagination on mutable data, use PIT + `search_after`, copy the exact sort values, and close PIT when finished.

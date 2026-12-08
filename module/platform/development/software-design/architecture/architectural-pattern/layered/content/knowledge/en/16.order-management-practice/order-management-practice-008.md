@@ -1,33 +1,33 @@
-# Bổ sung tác vụ nền dùng lại ca sử dụng đang có
+# Adding Background Jobs That Reuse Existing Use Cases
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, trong chương **Thực hành hệ thống đơn hàng**. Module hướng tới cách tổ chức phần mềm theo kiến trúc phân tầng, trong đó presentation tiếp nhận yêu cầu, application điều phối ca sử dụng, business/domain bảo vệ quy tắc và data access/infrastructure làm việc với cơ sở dữ liệu hoặc hệ thống bên ngoài. Khi bổ sung tác vụ nền, mục tiêu là thêm một cách kích hoạt công việc mà vẫn dùng lại hành vi ứng dụng đã có, giữ nguyên quy tắc nghiệp vụ và quản lý đúng transaction, lỗi, tính lặp và tính nhất quán.
+This lesson belongs to the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, in the **Order Management Practice** chapter. The module focuses on organizing software using a layered architecture, where presentation accepts requests, application orchestrates use cases, business/domain protects rules, and data access/infrastructure interacts with databases or external systems. When adding a background job, the goal is to introduce another way to trigger work while reusing existing application behavior, preserving business rules, and properly managing transactions, errors, idempotency, and consistency.
 
-Một tác vụ nền có thể được kích hoạt bởi lịch chạy, message từ broker, yêu cầu vận hành hoặc một quy trình khác. Dù nguồn kích hoạt khác HTTP, nó vẫn có thể gọi cùng application use case mà controller đang dùng. Nhờ vậy, một hành vi như xác nhận đơn hàng, giải phóng giữ chỗ hoặc tạo hóa đơn chỉ có một nơi điều phối và bảo vệ quy tắc.
+A background job can be triggered by a schedule, a broker message, an operational request, or another workflow. Even though the trigger source differs from HTTP, it can invoke the same application use case that a controller uses. Thus, an action such as confirming an order, releasing a reservation, or generating an invoice has a single place for orchestration and rule enforcement.
 
-## 1. Vì sao tác vụ nền nên dùng lại ca sử dụng?
+## 1. Why should background jobs reuse use cases?
 
-Giả sử hệ thống đơn hàng đã có chức năng xác nhận đơn. Người dùng có thể xác nhận qua REST API sau khi kiểm tra điều kiện. Sau đó, nghiệp vụ bổ sung yêu cầu tự động xác nhận những đơn đủ điều kiện vào một thời điểm nhất định, hoặc xử lý đơn được phát ra từ một message.
+Suppose the order system already has an order confirmation feature. Users can confirm via a REST API after condition checks. Later, the business adds a requirement to automatically confirm eligible orders at a certain time, or process orders emitted from a message.
 
-Nếu viết một luồng xử lý riêng trong scheduler, nhóm có thể vô tình nhân đôi các bước:
+If the team writes a separate processing flow inside the scheduler, it can accidentally duplicate steps:
 
-- Tải đơn hàng và kiểm tra trạng thái.
-- Kiểm tra quyền hoặc điều kiện nghiệp vụ.
-- Tính toán dữ liệu liên quan.
-- Cập nhật tồn kho hoặc trạng thái.
-- Ghi dữ liệu và phát sự kiện.
+- Load the order and inspect status.
+- Check permissions or business conditions.
+- Compute related data.
+- Update inventory or status.
+- Persist data and emit events.
 
-Sau một thời gian, luồng HTTP có thể được cập nhật quy tắc mới nhưng tác vụ nền vẫn dùng logic cũ. Kết quả là cùng một hành động nghiệp vụ nhưng cho kết quả khác nhau tùy cách kích hoạt.
+Over time, the HTTP flow may be updated with new rules while the background job retains old logic. The result is the same business action yielding different outcomes depending on how it was triggered.
 
-Nên tách rõ hai việc:
+Clearly separate two responsibilities:
 
-- **Trigger/adapter:** quyết định khi nào công việc được gọi, đọc payload hoặc tìm các ứng viên cần xử lý, rồi chuyển thành command.
-- **Application use case:** thực hiện ca sử dụng, phối hợp repository/gateway, gọi domain và xác định transaction boundary.
+- **Trigger/adapter:** decides when work is invoked, reads the payload or queries candidates to process, and maps it into a command.
+- **Application use case:** executes the use case, coordinates repositories/gateways, invokes domain logic, and defines the transaction boundary.
 
-Tác vụ nền không nên gọi controller để tái sử dụng nghiệp vụ. Controller là adapter HTTP, có trách nhiệm xử lý URL, header, request/response và mã trạng thái. Scheduler hoặc message consumer là adapter khác. Cả hai cùng gọi application contract.
+Background jobs should not call controllers to reuse business logic. A controller is an HTTP adapter responsible for URLs, headers, requests/responses, and status codes. A scheduler or message consumer is simply another adapter. Both invoke the application contract.
 
-## 2. Nhìn luồng theo kiến trúc phân tầng
+## 2. View the flow through a layered architecture
 
-Một luồng đồng bộ và một luồng nền có thể cùng đi vào một use case:
+A synchronous flow and a background flow can both enter the same use case:
 
 ```text
                  +----------------------+
@@ -69,15 +69,15 @@ Message -------->| OrderMessageConsumer |
                             +-----------> ConfirmOrderUseCase
 ```
 
-Controller, scheduler và message consumer chỉ khác nhau ở cách nhận tín hiệu và chuyển đổi dữ liệu. Use case không cần biết nó được gọi từ HTTP, cron hay broker. Domain không cần biết thread nào hoặc lịch nào đã kích hoạt thao tác.
+Controllers, schedulers, and message consumers differ only in how they receive signals and convert data. The use case does not need to know whether it was invoked from HTTP, cron, or a broker. The domain does not need to know which thread or schedule triggered the operation.
 
-Đây là ranh giới logic. Các adapter có thể chạy trong cùng một ứng dụng Spring Boot, hoặc worker có thể được đóng gói thành một tiến trình triển khai riêng. Việc tách tiến trình là quyết định triển khai; nó không đòi hỏi phải viết lại use case.
+This is a logical boundary. Adapters can run inside the same Spring Boot application, or workers can be packaged as a separate deployable process. Separating processes is a deployment decision; it does not require rewriting use cases.
 
-## 3. Thiết kế application use case có thể dùng từ nhiều adapter
+## 3. Design application use cases usable by multiple adapters
 
-Use case nên nhận một command chứa đủ dữ liệu để thực hiện hành động. Không nên truyền trực tiếp `HttpServletRequest`, HTTP DTO, `SecurityContext` hoặc message payload vào domain/application core.
+A use case should accept a command containing sufficient data to perform the action. Do not pass `HttpServletRequest`, HTTP DTOs, `SecurityContext`, or raw message payloads directly into the domain/application core.
 
-Ví dụ:
+For example:
 
 ```java
 public record ConfirmOrderCommand(
@@ -96,9 +96,9 @@ public interface ConfirmOrderUseCase {
 }
 ```
 
-Command biểu diễn ý định xác nhận một đơn hàng. `actorId` giúp use case biết ai hoặc thành phần nào thực hiện hành động; `correlationId` giúp theo dõi một lần xử lý qua log và trace. Nếu một trường không cần cho nghiệp vụ hay quan sát, không nên thêm chỉ để giống HTTP request.
+The command expresses the intent to confirm an order. `actorId` tells the use case who or what component performed the action; `correlationId` enables tracing an execution across logs and traces. If a field is needed neither by business logic nor observability, do not add it merely to mirror an HTTP request.
 
-Implementation có thể điều phối nghiệp vụ và lưu dữ liệu:
+The implementation can orchestrate business logic and persist data:
 
 ```java
 @Service
@@ -131,15 +131,15 @@ class ConfirmOrderService implements ConfirmOrderUseCase {
 }
 ```
 
-Ví dụ giả định `Order.confirm` kiểm tra các bất biến và quyền nghiệp vụ phù hợp, còn `OrderRepository` và `OutboxRepository` dùng cùng database và transaction manager. Khi đó cập nhật đơn hàng và ghi outbox record có thể commit hoặc rollback cùng nhau.
+This example assumes `Order.confirm` enforces appropriate invariants and business permissions, and that `OrderRepository` and `OutboxRepository` share the same database and transaction manager. Then updating the order and writing the outbox record can commit or roll back together.
 
-Nếu sự kiện được gửi tới broker, không nên gửi trực tiếp trước khi transaction database commit. Ghi outbox trong cùng transaction giúp lưu bền vững ý định phát sự kiện. Một dispatcher sẽ publish sau đó; phần này được trình bày ở mục về tính nhất quán.
+If events are sent to a broker, avoid sending them directly before the database transaction commits. Writing an outbox record within the same transaction durably records the intent to publish. A dispatcher publishes afterward; this is covered in the consistency section.
 
-Use case không nên phụ thuộc vào scheduler, Kafka, RabbitMQ hoặc Spring MVC. Các framework có thể xuất hiện ở adapter hoặc application orchestration theo lựa chọn của dự án, nhưng hợp đồng use case nên diễn đạt hành động nghiệp vụ.
+The use case should not depend on a scheduler, Kafka, RabbitMQ, or Spring MVC. Frameworks may appear in adapters or application orchestration depending on project choices, yet the use case contract should express business actions.
 
-## 4. Giữ controller và tác vụ nền là hai adapter riêng
+## 4. Keep controllers and background jobs as separate adapters
 
-Controller chuyển HTTP request thành command và chuyển kết quả thành response:
+The controller translates an HTTP request into a command and turns the result into a response:
 
 ```java
 @RestController
@@ -173,7 +173,7 @@ class OrderController {
 }
 ```
 
-Tác vụ nền có thể tìm các đơn hàng đến hạn rồi gọi cùng use case:
+The background job can query due orders and invoke the exact same use case:
 
 ```java
 @Component
@@ -204,30 +204,30 @@ class OrderConfirmationJob {
 
                 confirmOrder.handle(command);
             } catch (OrderNotEligibleException exception) {
-                // Đơn đã đổi trạng thái hoặc không còn đủ điều kiện.
-                // Ghi nhận kết quả bỏ qua theo chính sách của job.
+                // Order changed status or is no longer eligible.
+                // Record skipped outcome per job policy.
             } catch (RuntimeException exception) {
-                // Ghi lỗi theo orderId; không đánh dấu thành công.
-                // Việc retry được quyết định theo loại lỗi và chính sách job.
-                log.error("Không thể xác nhận đơn {}", id, exception);
+                // Log error by orderId; do not mark as succeeded.
+                // Retry is decided by error type and job policy.
+                log.error("Unable to confirm order {}", id, exception);
             }
         }
     }
 }
 ```
 
-Ví dụ rút gọn, cần bổ sung logger, cấu hình scheduling và cách phân loại lỗi phù hợp trong ứng dụng thực tế. `OrderCandidateQuery` chỉ tìm các ứng viên có vẻ đến hạn; nó không thay thế kiểm tra nghiệp vụ. Giữa lúc truy vấn và lúc use case chạy, đơn hàng có thể đã bị người dùng hủy hoặc một worker khác xử lý. Use case/domain phải kiểm tra lại trạng thái hiện tại.
+This is a condensed example; add logging, scheduling configuration, and proper error classification in a real application. `OrderCandidateQuery` only finds candidates that appear due; it does not replace business checks. Between the query and use case execution, the order may have been cancelled by a user or processed by another worker. The use case/domain must re-verify current state.
 
-Điểm quan trọng là job không tự sửa entity hoặc lặp lại quy tắc xác nhận. Nó chọn công việc cần thử và gọi `ConfirmOrderUseCase`. Controller và job dùng cùng use case nhưng có thể có actor, quyền, correlation ID và chính sách lỗi khác nhau.
+The key point is that the job does not mutate entities directly or duplicate confirmation rules. It selects work to attempt and calls `ConfirmOrderUseCase`. The controller and job share the same use case while potentially differing in actors, permissions, correlation IDs, and error policies.
 
-## 5. Đặt transaction tại ranh giới của từng lần thực hiện
+## 5. Place transactions at the boundary of each execution
 
-Một lỗi thiết kế phổ biến là mở transaction bao quanh toàn bộ batch rồi xử lý hàng nghìn đơn hàng. Nếu batch kéo dài, transaction sẽ giữ connection, lock và persistence context lâu; một lỗi ở cuối có thể làm rollback toàn bộ công việc đã xử lý, đồng thời tăng nguy cơ timeout.
+A common design mistake is opening one transaction around an entire batch and processing thousands of orders inside it. If the batch runs long, the transaction holds connections, locks, and the persistence context for a long time; a single error near the end can roll back all previously processed work while increasing timeout risk.
 
-Thông thường, job nên làm nhiệm vụ điều phối batch, còn use case xử lý một đơn hàng trong transaction riêng:
+Normally, the job orchestrates the batch while the use case processes each order in its own transaction:
 
 ```text
-OrderConfirmationJob (không mở transaction cho toàn batch)
+OrderConfirmationJob (does not open a transaction for the entire batch)
        |
        +--> ConfirmOrderUseCase.handle(order-1)
        |       BEGIN -> load -> validate -> update -> COMMIT
@@ -239,60 +239,60 @@ OrderConfirmationJob (không mở transaction cho toàn batch)
                BEGIN -> load -> validate -> update -> COMMIT
 ```
 
-Với Spring, `@Transactional` trên implementation use case được áp dụng khi lời gọi đi qua proxy của Spring. Job nên inject interface/bean use case và gọi từ bean khác như ví dụ. Không nên đặt `@Transactional` trên một phương thức rồi gọi nội bộ bằng `this.handle(...)` và kỳ vọng proxy mở transaction cho mỗi lần; self-invocation thường không đi qua proxy trong cấu hình proxy mặc định.
+With Spring, `@Transactional` on the use case implementation applies when calls go through the Spring proxy. The job should inject the use case interface/bean and call it from a separate bean as shown. Do not place `@Transactional` on a method and invoke it internally via `this.handle(...)` expecting a proxy transaction per call; self-invocation usually bypasses the proxy in default proxy mode.
 
-Nếu một batch nhỏ cần tất cả bản ghi cùng thành công hoặc thất bại, transaction theo chunk có thể là lựa chọn có chủ đích. Khi đó cần xác định rõ kích thước chunk, thời gian chạy, lock, rollback và khả năng chạy lại. Đừng mặc định toàn bộ job phải là một transaction duy nhất.
+If a small batch genuinely requires all records to succeed or fail together, chunk-level transactions can be a deliberate choice. In that case, define chunk size, runtime limits, locking, rollback, and rerun behavior explicitly. Do not default to making an entire job a single transaction.
 
-### 5.1. Phân biệt transaction của use case và transaction của trigger
+### 5.1. Distinguish use case transactions from trigger transactions
 
-- Scheduler không cần giữ transaction trong lúc chờ lịch hoặc duyệt danh sách.
-- Truy vấn lấy ứng viên có thể dùng một transaction đọc ngắn.
-- Mỗi lần gọi use case mở transaction ghi riêng nếu đó là đơn vị nghiệp vụ độc lập.
-- Message consumer cần bảo đảm transaction xử lý dữ liệu hoàn tất trước khi xác nhận message theo cấu hình broker/container.
-- Gọi HTTP hoặc gửi email ra ngoài không tự tham gia transaction database.
+- Schedulers do not need to hold a transaction while waiting on a schedule or iterating lists.
+- Queries fetching candidates can use a short read transaction.
+- Each use case invocation opens its own write transaction when it is an independent business unit.
+- Message consumers must ensure the data-processing transaction finishes before acknowledging messages per broker/container configuration.
+- Outbound HTTP or email calls do not automatically join database transactions.
 
-Một transaction database không thể rollback một HTTP request đã tới dịch vụ khác hoặc một email đã gửi. Nếu use case cần yêu cầu tác động ngoài, hãy ghi outbox hoặc thiết kế quy trình bù trừ/idempotency phù hợp.
+A database transaction cannot roll back an HTTP request that already reached another service or an email already sent. If a use case must trigger external effects, record an outbox entry or design appropriate compensation/idempotency workflows.
 
-### 5.2. Khi nào dùng `@Async`?
+### 5.2. When to use `@Async`?
 
-`@Async` có thể hữu ích khi cần chuyển một thao tác sang executor trong cùng ứng dụng và không cần hàng đợi bền vững. Tuy nhiên:
+`@Async` can be useful for offloading an operation to an executor within the same application when a durable queue is unnecessary. However:
 
-- Công việc thường nằm trong bộ nhớ của tiến trình; tiến trình dừng đột ngột có thể làm mất tác vụ chưa chạy.
-- Không nên giả định transaction của thread gọi được truyền sang thread nền.
-- Cần cấu hình executor, giới hạn queue và xử lý từ chối khi quá tải.
-- Lỗi của phương thức bất đồng bộ không được trả trực tiếp như lỗi của request đã kết thúc; cần cơ chế quan sát và xử lý.
-- Lời gọi qua proxy cần đúng cách; self-invocation có thể khiến `@Async` không được áp dụng.
+- Work typically resides in process memory; an abrupt process shutdown can lose queued tasks.
+- Never assume the calling thread's transaction carries over to the background thread.
+- Configure executors, bounded queues, and rejection policies under overload.
+- Errors in async methods do not propagate directly as errors to an already-finished request; observability and error handling are required.
+- Calls must go through the proxy properly; self-invocation can bypass `@Async`.
 
-Hãy truyền ID hoặc command bất biến, không truyền JPA entity đang được quản lý hoặc persistence context sang thread khác. Nếu công việc cần độ bền, retry sau restart, phân phối nhiều worker hoặc quản lý backlog, message broker hay bảng job thường phù hợp hơn `@Async`.
+Pass IDs or immutable commands rather than passing managed JPA entities or a persistence context across threads. When work needs durability, post-restart retries, multi-worker distribution, or backlog management, a message broker or job table is generally more suitable than `@Async`.
 
-## 6. Chọn cơ chế kích hoạt: scheduler, queue hay bảng job?
+## 6. Choose the trigger mechanism: scheduler, queue, or job table?
 
-Không phải mọi tác vụ nền đều cần message broker. Chọn cơ chế theo cách công việc được phát sinh và yêu cầu phục hồi.
+Not every background job needs a message broker. Choose based on how work originates and recovery requirements.
 
-| Cơ chế | Phù hợp khi | Đánh đổi |
+| Mechanism | Best suited when | Trade-offs |
 |---|---|---|
-| `@Scheduled` polling | Công việc định kỳ, có thể tìm ứng viên từ database | Mỗi instance có thể chạy lịch; cần phối hợp khi scale ngang |
-| Message broker | Công việc phát sinh theo sự kiện, cần buffering và worker độc lập | Có delivery lặp, retry, DLQ và vận hành broker |
-| Bảng job trong database | Cần lưu trạng thái, lịch chạy, lease và tiến độ | Cần thiết kế claim, polling, cleanup và khả năng mở rộng |
-| `@Async`/executor | Công việc ngắn, không cần đảm bảo bền vững sau restart | Tác vụ trong bộ nhớ, giới hạn tài nguyên và xử lý lỗi do ứng dụng tự chịu |
+| `@Scheduled` polling | Periodic tasks where candidates can be queried from the database | Every instance may run the schedule; coordination needed when scaling horizontally |
+| Message broker | Event-driven tasks needing buffering and independent workers | Duplicate deliveries, retries, DLQs, and broker operations |
+| Database job table | Need to store status, schedules, leases, and progress | Requires designing claiming, polling, cleanup, and scalability |
+| `@Async`/executor | Short tasks not requiring durability across restarts | In-memory tasks; resource limits and error handling rest on the app |
 
-Có thể bắt đầu bằng scheduler polling đơn giản khi lưu lượng thấp. Nếu công việc tăng, cần xử lý bất đồng bộ theo sự kiện hoặc nhiều worker, có thể chuyển sang queue hoặc bảng job. Dù thay cơ chế kích hoạt, application use case vẫn giữ hợp đồng và quy tắc.
+You can start with simple scheduler polling under low traffic. As workload grows or event-driven async processing and multiple workers are needed, move to a queue or job table. Even when swapping the trigger mechanism, the application use case keeps its contract and rules.
 
-## 7. Chạy nhiều instance và tránh xử lý trùng
+## 7. Running multiple instances and avoiding duplicate processing
 
-Trong môi trường có nhiều replica của ứng dụng, mỗi instance có thể kích hoạt cùng một `@Scheduled` method. Ví dụ ba pod cùng chạy mỗi 30 giây có thể cùng truy vấn một danh sách đơn hàng và cùng gọi use case.
+In environments with multiple application replicas, each instance can trigger the same `@Scheduled` method. For example, three pods running every 30 seconds may query the same list of orders and call the use case concurrently.
 
-Không thể giải quyết đầy đủ vấn đề này chỉ bằng một biến `boolean` trong bộ nhớ, vì mỗi instance có trạng thái riêng và có thể khởi động lại. Cần phối hợp ở nơi dùng chung hoặc làm thao tác xử lý an toàn khi được giao nhiều lần.
+An in-memory `boolean` flag cannot fully solve this, because every instance has separate state and can restart. Coordinate in shared storage or make processing safe under repeated delivery.
 
-### 7.1. Khóa hoặc lease cho lịch chạy
+### 7.1. Locks or leases for scheduled runs
 
-Một distributed lock hoặc scheduler lock có thể bảo đảm chỉ một instance thực hiện một lần lịch trong khoảng thời gian nhất định. Cần đặt thời hạn khóa lớn hơn thời gian dự kiến, có cơ chế gia hạn nếu cần và xử lý trường hợp tiến trình chết khi đang giữ khóa.
+A distributed lock or scheduler lock can ensure only one instance runs a scheduled tick within a given window. Set the lock duration longer than expected runtime, support renewal if needed, and handle processes dying while holding the lock.
 
-Khóa lịch chỉ giảm khả năng nhiều instance cùng chạy batch. Nó không thay thế idempotency của từng đơn hàng: job có thể chạy lại sau restart, lock hết hạn hoặc một lần xử lý trước đã commit nhưng worker chưa ghi nhận hoàn tất.
+A schedule lock only reduces multiple instances running the same batch together. It does not replace per-order idempotency: jobs can re-run after restarts, lock expiration, or when a previous execution committed before the worker recorded completion.
 
-### 7.2. Claim từng công việc bằng database
+### 7.2. Claiming individual jobs via the database
 
-Với nhiều worker, có thể dùng trạng thái `PENDING`, `PROCESSING`, `COMPLETED`, `FAILED` cùng lease hoặc thời điểm hết hạn. Worker claim một nhóm bản ghi bằng thao tác nguyên tử rồi xử lý từng công việc.
+With multiple workers, you can use `PENDING`, `PROCESSING`, `COMPLETED`, and `FAILED` statuses alongside a lease or expiration timestamp. Workers atomically claim a batch of records and then process each task.
 
 ```text
 PENDING
@@ -310,27 +310,27 @@ COMPLETED          PENDING (nextAttemptAt)
                    FAILED
 ```
 
-Cách claim cụ thể phụ thuộc database. Một số database hỗ trợ `SELECT ... FOR UPDATE SKIP LOCKED`; đây là khả năng đặc thù cần kiểm tra theo hệ quản trị và driver. Một lựa chọn khác là câu lệnh cập nhật có điều kiện và kiểm tra số dòng bị cập nhật. Không nên đọc trạng thái rồi cập nhật riêng rẽ mà không khóa hoặc kiểm tra version, vì hai worker có thể cùng nghĩ rằng mình đã claim thành công.
+The exact claiming query depends on the database. Some databases support `SELECT ... FOR UPDATE SKIP LOCKED`; check DBMS and driver support. Another option is a conditional update statement checking affected row counts. Never read status and update separately without locking or version checks, because two workers can both believe they claimed the job.
 
-Lease cần có thời hạn để công việc không bị kẹt vĩnh viễn khi worker chết. Nếu xử lý lâu hơn lease, worker có thể gia hạn hoặc hệ thống có thể cho worker khác claim lại. Khi đó, cần fencing token/version hoặc idempotency để một worker cũ không ghi đè kết quả của worker mới sau khi lease đã hết.
+Leases must expire so work does not stay stuck permanently if a worker crashes. If processing runs longer than the lease, the worker can extend it or let another worker reclaim it. In that case, fencing tokens/versions or idempotency are required so a stale worker cannot overwrite a newer worker's results after its lease expired.
 
-## 8. Idempotency và trạng thái nghiệp vụ
+## 8. Idempotency and business state
 
-Một tác vụ nền có thể được chạy lại vì:
+A background job can execute multiple times because:
 
-- Scheduler chạy lại sau khi ứng dụng restart.
-- Message broker redeliver vì consumer chưa xác nhận.
-- Worker xử lý thành công nhưng chết trước khi cập nhật trạng thái job.
-- Client hoặc dispatcher gửi lại sau timeout.
-- Người vận hành yêu cầu chạy lại một công việc thất bại.
+- A scheduler reruns after an application restart.
+- A message broker redelivers because the consumer did not acknowledge.
+- A worker succeeds in processing but crashes before updating job status.
+- A client or dispatcher retries after a timeout.
+- An operator triggers a rerun of a failed job.
 
-Vì vậy, xử lý lặp là tình huống bình thường cần thiết kế, không phải trường hợp hiếm có thể bỏ qua.
+Therefore, repeated execution is a normal scenario to design for, not a rare edge case to ignore.
 
-### 8.1. Bảo vệ bằng chuyển trạng thái hợp lệ
+### 8.1. Guard via valid state transitions
 
-Nếu use case chỉ cho phép xác nhận đơn nháp, gọi lại sau khi đơn đã xác nhận phải có kết quả xác định: trả kết quả đã hoàn thành, bỏ qua như một thao tác idempotent hoặc trả lỗi nghiệp vụ tùy hợp đồng. Không được tạo thêm một đơn hàng hoặc ghi nhận thanh toán lần nữa.
+If a use case only allows confirming draft orders, calling it again once an order is already confirmed must yield a deterministic outcome: return the completed result, treat it as an idempotent no-op, or return a business error depending on contract. It must never create an extra order or record payment twice.
 
-Có thể dùng optimistic locking:
+Optimistic locking can be used:
 
 ```java
 @Entity
@@ -346,33 +346,33 @@ class OrderJpaEntity {
 }
 ```
 
-Nếu hai transaction cùng đọc một version và cùng cập nhật, một transaction có thể commit; transaction còn lại nhận lỗi optimistic locking. Application cần phân loại lỗi xung đột, đọc lại trạng thái và quyết định bỏ qua, retry toàn bộ use case trong transaction mới hoặc báo lỗi.
+If two transactions read the same version and both attempt updates, one can commit while the other receives an optimistic locking failure. Application must classify the conflict error, reload state, and decide whether to skip, retry the entire use case in a new transaction, or fail.
 
-Với trạng thái cần loại trừ đồng thời mạnh hơn, có thể dùng pessimistic lock hoặc cập nhật có điều kiện. Lựa chọn phụ thuộc tần suất xung đột và khả năng database.
+For state requiring stricter mutual exclusion, use pessimistic locks or conditional updates. The choice depends on conflict frequency and database capabilities.
 
-### 8.2. Idempotency key cho một công việc logic
+### 8.2. Idempotency keys for logical tasks
 
-Với công việc có ID duy nhất như `jobId`, `messageId` hoặc `paymentRequestId`, có thể lưu một processing record với unique constraint theo phạm vi phù hợp. Khi nhận lại cùng ID:
+For work with a unique ID such as `jobId`, `messageId`, or `paymentRequestId`, store a processing record with a suitably scoped unique constraint. When seeing the same ID again:
 
-- Nếu đã hoàn thành, trả hoặc sử dụng kết quả đã lưu.
-- Nếu đang xử lý, không khởi chạy song song một bản sao không được phép.
-- Nếu thất bại tạm thời, lên lịch retry theo chính sách.
-- Nếu payload khác nhưng dùng lại cùng ID, từ chối hoặc đưa vào xử lý lỗi vì hợp đồng đã bị vi phạm.
+- If already completed, return or reuse the stored outcome.
+- If currently processing, prevent launching an unauthorized parallel duplicate.
+- If transiently failed, schedule a retry per policy.
+- If the payload differs while reusing the same ID, reject or route to error handling because the contract was violated.
 
-Không chỉ kiểm tra “đã tồn tại chưa” rồi mới insert, vì hai worker có thể cùng kiểm tra thấy chưa có. Ràng buộc unique và transaction cần bảo vệ thao tác nhận quyền xử lý.
+Do not merely check "does it exist yet?" before inserting, as two workers can both check and see nothing. Unique constraints and transactions must protect acquiring processing ownership.
 
-Idempotency phải bao phủ side effect thực sự. Nếu use case cập nhật database rồi gửi thanh toán qua provider, việc chống lặp trong database không tự bảo đảm provider không thu tiền hai lần. Hãy dùng idempotency key mà provider hỗ trợ hoặc quy trình tra cứu/đối soát.
+Idempotency must cover actual side effects. If a use case updates the database and then charges a payment provider, database deduplication alone does not prevent the provider from charging twice. Use provider-supported idempotency keys or lookup/reconciliation workflows.
 
-## 9. Tính nhất quán khi phát sự kiện sau use case
+## 9. Consistency when emitting events after a use case
 
-Một use case có thể cần vừa cập nhật đơn hàng vừa thông báo cho dịch vụ vận chuyển hoặc phát event `OrderConfirmed`. Nếu ghi database rồi publish message trực tiếp, có hai tình huống lỗi:
+A use case may need to both update an order and notify a shipping service or emit an `OrderConfirmed` event. Updating the database and publishing a message directly leaves two failure cases:
 
-- Database commit thành công nhưng publish thất bại: dịch vụ khác không biết đơn đã xác nhận.
-- Publish thành công nhưng database rollback: dịch vụ khác nhận event cho một thay đổi chưa tồn tại.
+- Database commits successfully, but publish fails: other services never learn the order was confirmed.
+- Publish succeeds, but database rolls back: other services receive an event for a change that never persisted.
 
 ### 9.1. Transactional outbox
 
-Với database hỗ trợ transaction cục bộ, có thể ghi thay đổi nghiệp vụ và outbox record trong cùng transaction:
+With a database supporting local transactions, write business changes and an outbox record in the same transaction:
 
 ```java
 @Transactional
@@ -389,13 +389,13 @@ public ConfirmOrderResult handle(ConfirmOrderCommand command) {
 }
 ```
 
-Sau commit, một dispatcher đọc các outbox record chưa publish, gửi message và cập nhật trạng thái gửi. Nếu transaction rollback, cả đơn hàng và outbox record đều không được commit. Nếu commit thành công, ý định phát event đã được lưu bền vững.
+After commit, a dispatcher reads unpublished outbox records, sends messages, and updates delivery status. If the transaction rolls back, neither the order nor the outbox record commits. If it commits, the intent to emit the event is durably persisted.
 
-Outbox không tạo một transaction nguyên tử giữa database và broker. Có thể dispatcher publish thành công rồi chết trước khi đánh dấu record đã gửi, khiến message được publish lại. Consumer vẫn cần idempotency hoặc deduplication.
+An outbox does not create an atomic transaction spanning database and broker. A dispatcher can publish successfully and crash before marking the record sent, causing redelivery. Consumers still need idempotency or deduplication.
 
-### 9.2. Consumer xử lý và xác nhận message
+### 9.2. Consumer processing and message acknowledgement
 
-Một consumer có thể chuyển message thành command rồi gọi cùng use case:
+A consumer can turn a message into a command and invoke the same use case:
 
 ```java
 @Component
@@ -406,7 +406,7 @@ class PaymentCapturedConsumer {
         this.confirmOrder = confirmOrder;
     }
 
-    // Chữ ký listener và acknowledgement phụ thuộc broker/framework.
+    // Listener signature and acknowledgement depend on broker/framework.
     public void onMessage(PaymentCapturedMessage message) {
         var command = new ConfirmOrderCommand(
                 new OrderId(message.orderId()),
@@ -414,121 +414,120 @@ class PaymentCapturedConsumer {
                 message.correlationId());
 
         confirmOrder.handle(command);
-        // Chỉ trả thành công sau khi lời gọi use case hoàn tất.
+        // Acknowledge success only after the use case call completes.
     }
 }
 ```
 
-Nếu transaction của use case được quản lý qua Spring proxy, transaction commit/rollback hoàn tất trước khi lời gọi proxy trả về bình thường hoặc ném lỗi. Cấu hình listener/container phải xác nhận message sau khi xử lý thành công theo semantics của broker. Chi tiết acknowledgement, transaction integration và redelivery khác nhau giữa Kafka, RabbitMQ và các nền tảng khác; không nên giả định chỉ thêm `@Transactional` vào listener là database và broker đã cùng commit nguyên tử.
+When the use case's transaction is managed via a Spring proxy, transaction commit/rollback completes before the proxy call returns normally or throws an exception. Listener/container configuration must acknowledge messages only after successful processing according to broker semantics. Acknowledgement, transaction integration, and redelivery details vary across Kafka, RabbitMQ, and other platforms; do not assume merely putting `@Transactional` on a listener makes the database and broker commit atomically together.
 
-Ngay cả khi xác nhận message sau commit database, vẫn có khoảng thời gian consumer commit dữ liệu rồi chết trước khi broker nhận acknowledgement. Broker có thể gửi lại message; vì vậy consumer cần idempotent. Với một số hệ thống, có thể lưu message ID đã xử lý trong cùng transaction với dữ liệu nghiệp vụ.
+Even when acknowledging after database commit, there remains a window where the consumer commits data and crashes before the broker receives the acknowledgement. The broker can redeliver the message, so consumers must be idempotent. Some systems store processed message IDs in the same transaction as business data.
 
-## 10. Retry, lỗi vĩnh viễn và dead-letter
+## 10. Retries, permanent errors, and dead-letter queues
 
-Không phải lỗi nào cũng cần retry. Tác vụ nền cần phân biệt:
+Not every error merits a retry. Background jobs should distinguish:
 
-- **Lỗi tạm thời:** timeout, connection reset, database deadlock hoặc dependency tạm quá tải; có thể retry có giới hạn.
-- **Lỗi nghiệp vụ:** đơn đã hủy, không đủ điều kiện, dữ liệu không hợp lệ; thường cần bỏ qua hoặc chuyển trạng thái theo quy tắc, không retry vô hạn.
-- **Lỗi cấu hình/lập trình:** sai endpoint, schema không tương thích hoặc bug; cần cảnh báo và điều tra.
-- **Lỗi không xác định kết quả:** timeout sau khi thao tác có thể đã commit; cần idempotency hoặc tra cứu trạng thái trước khi chạy lại.
+- **Transient errors:** timeouts, connection resets, database deadlocks, or temporarily overloaded dependencies; eligible for bounded retries.
+- **Business errors:** order already cancelled, ineligible, invalid data; typically skip or transition status per rules rather than retrying infinitely.
+- **Configuration/programming errors:** wrong endpoints, incompatible schemas, or bugs; raise alerts and investigate.
+- **Indeterminate-outcome errors:** timeouts after an operation may have committed; require idempotency or status lookup before rerunning.
 
-Một chính sách retry nên có số lần tối đa, exponential backoff, jitter, deadline và phân loại exception. Với queue, message vượt quá số lần thử có thể chuyển sang dead-letter queue (DLQ) để điều tra và xử lý thủ công hoặc theo quy trình sửa dữ liệu.
+A retry policy should define max attempts, exponential backoff, jitter, deadlines, and exception classification. With queues, messages exceeding max attempts can route to a dead-letter queue (DLQ) for investigation and manual handling or data remediation.
 
-Không nên bắt mọi exception rồi log và tiếp tục như thể công việc đã hoàn tất. Nếu xử lý thất bại, trạng thái job/message phải phản ánh điều đó để hệ thống có thể retry hoặc báo người vận hành. Cũng tránh retry ở nhiều tầng cùng lúc mà không tính tổng số lần thử, vì có thể khuếch đại tải.
+Never catch every exception, log it, and continue as if the task succeeded. When processing fails, job/message state must reflect failure so the system can retry or alert operators. Also avoid stacking retries at multiple layers without accounting for total attempts, which can amplify load.
 
-## 11. Truyền danh tính, tenant và ngữ cảnh chạy nền
+## 11. Propagating identity, tenant, and background context
 
-HTTP request thường có security context, tenant, locale, correlation ID và thông tin người dùng trong thread hiện tại. Tác vụ nền không có các giá trị đó một cách tự nhiên. Không nên giả định `SecurityContextHolder`, `RequestContextHolder` hoặc MDC tự động có sẵn trong thread scheduler/worker.
+HTTP requests normally carry security context, tenant, locale, correlation ID, and user details on the active thread. Background jobs do not receive these naturally. Do not assume `SecurityContextHolder`, `RequestContextHolder`, or MDC are automatically populated on scheduler/worker threads.
 
-Hãy quyết định rõ:
+Decide explicitly:
 
-- **Actor:** thao tác được thực hiện bởi người dùng, hệ thống hay một tài khoản dịch vụ? Ghi nhận actor có ý nghĩa kiểm toán.
-- **Authorization:** use case có kiểm tra quyền không? Tác vụ hệ thống cần quyền riêng và phạm vi hẹp; không nên bỏ qua kiểm tra chỉ vì chạy nền.
-- **Tenant:** job xử lý một tenant hay nhiều tenant? Tenant ID phải được truyền tường minh và truy vấn phải luôn giới hạn đúng phạm vi.
-- **Correlation/trace:** tạo hoặc truyền correlation ID để nối log giữa scheduler, worker, use case và downstream.
-- **Dữ liệu nhạy cảm:** không ghi payload, token hoặc thông tin cá nhân vào log chỉ để theo dõi job.
+- **Actor:** is the action performed by a user, the system, or a service account? Record meaningful actors for auditing.
+- **Authorization:** does the use case enforce permissions? System jobs need dedicated, narrow permissions rather than bypassing checks simply because they run in the background.
+- **Tenant:** does the job handle a single tenant or multiple tenants? Pass tenant IDs explicitly and always scope queries appropriately.
+- **Correlation/trace:** create or propagate correlation IDs to link logs across schedulers, workers, use cases, and downstream calls.
+- **Sensitive data:** do not log payloads, tokens, or personal information just to monitor jobs.
 
-Nếu một use case được gọi từ HTTP và background, đừng lấy actor bằng cách đọc thread-local bên trong domain. Adapter nên xác định actor và truyền vào command hoặc một context application được thiết kế rõ. Với job hệ thống, có thể dùng service identity được phân quyền cụ thể.
+If a use case is called from both HTTP and background jobs, do not fetch the actor by reading thread-locals inside the domain. Adapters should resolve the actor and pass it via the command or an explicit application context. System jobs can use an appropriately scoped service identity.
 
-## 12. Backpressure, batch và vòng đời worker
+## 12. Backpressure, batching, and worker lifecycle
 
-Tác vụ nền có thể tạo tải lớn hơn request đồng bộ vì nó chạy liên tục hoặc xử lý backlog. Cần giới hạn công việc để bảo vệ database và dependency.
+Background jobs can generate heavier load than synchronous requests because they run continuously or drain backlogs. Bound work to protect databases and dependencies.
 
-- Lấy ứng viên theo trang hoặc batch có giới hạn, không tải toàn bộ bảng vào bộ nhớ.
-- Giới hạn số worker đồng thời theo khả năng database và dịch vụ phụ thuộc.
-- Dùng queue có dung lượng và chính sách backpressure; không tăng thread vô hạn.
-- Đặt timeout cho lời gọi ngoài và giới hạn thời gian một job.
-- Dùng transaction ngắn; tránh giữ entity manager trong lúc chờ mạng.
-- Có thể tạm dừng nhận công việc khi dependency quá tải.
-- Khi shutdown, ngừng claim công việc mới, cho phép công việc đang chạy hoàn tất trong thời gian giới hạn và để lease/message redelivery xử lý phần chưa hoàn tất.
-- Theo dõi tuổi của công việc lâu nhất trong backlog, không chỉ tổng số message.
+- Fetch candidates in pages or bounded batches; never load entire tables into memory.
+- Cap concurrent workers to match database and dependency capacity.
+- Use bounded queues and backpressure policies; never grow threads unboundedly.
+- Set timeouts on outbound calls and duration limits on jobs.
+- Keep transactions short; avoid holding an entity manager across network waits.
+- Pause pulling new work when dependencies are overloaded.
+- On shutdown, stop claiming new work, allow in-flight work a bounded grace period to finish, and let leases/message redelivery pick up unfinished tasks.
+- Track the age of the oldest item in the backlog, not just total message count.
 
-Với batch lớn, có thể chia thành trang hoặc chunk và lưu checkpoint. Checkpoint cần được cập nhật theo semantics rõ ràng: nếu checkpoint ghi trước khi xử lý commit, có thể bỏ sót công việc; nếu ghi sau commit nhưng trước acknowledgement, có thể xử lý lặp. Thiết kế idempotency giúp xử lý trường hợp lặp an toàn.
+For large batches, split into pages or chunks and persist checkpoints. Checkpoints must follow clear semantics: updating a checkpoint before processing commits risks skipping work; updating after commit but before acknowledgement risks duplicate processing. Idempotent design makes duplicate processing safe.
 
-## 13. Quan sát và vận hành tác vụ nền
+## 13. Observing and operating background jobs
 
-Một tác vụ nền không có người dùng đang chờ trên màn hình, nhưng vẫn cần khả năng chẩn đoán. Nên ghi nhận:
+A background job has no user staring at a screen, yet it still requires diagnosability. Record:
 
-- Tên job/consumer, batch ID hoặc message ID.
-- Thời điểm bắt đầu, kết thúc và thời lượng.
-- Số công việc tìm thấy, claim, hoàn thành, bỏ qua và thất bại.
-- Số lần retry, lỗi theo loại và số message chuyển DLQ.
-- Tuổi backlog và thời điểm xử lý gần nhất.
-- Tenant hoặc phạm vi dữ liệu ở dạng an toàn.
-- Correlation ID để truy vết qua các thành phần.
+- Job/consumer name, batch ID, or message ID.
+- Start time, end time, and duration.
+- Counts of items found, claimed, completed, skipped, and failed.
+- Retry counts, errors by category, and messages routed to DLQ.
+- Backlog age and timestamp of the latest processed item.
+- Tenant or data scope in a safe format.
+- Correlation ID for cross-component tracing.
 
-Log cần có ngữ cảnh đủ để tìm một đơn hàng nhưng không chứa dữ liệu nhạy cảm không cần thiết. Metric nên dùng nhãn có cardinality giới hạn; không đưa order ID hoặc message ID duy nhất vào label metric. Những ID đó phù hợp hơn trong log hoặc trace.
+Logs need enough context to locate an order without exposing unnecessary sensitive data. Metrics should use bounded-cardinality labels; never place unique order IDs or message IDs into metric labels. Those IDs belong in logs or traces.
 
-Cần có cảnh báo khi job không chạy trong khoảng thời gian dự kiến, backlog tăng liên tục, lease hết hạn bất thường, tỷ lệ lỗi vượt ngưỡng hoặc DLQ có message mới. Một job có thể không ném exception nhưng vẫn không làm được việc nếu truy vấn ứng viên trả về rỗng do sai điều kiện; vì vậy nên theo dõi kết quả nghiệp vụ và tiến độ, không chỉ trạng thái tiến trình.
+Set alerts for when a job fails to run within its expected window, backlogs grow continuously, leases expire abnormally, error rates cross thresholds, or new messages enter the DLQ. A job can throw zero exceptions yet fail to do useful work if its candidate query returns empty due to a bad predicate; monitor business progress and throughput, not just process health.
 
-## 14. Kiểm thử khi bổ sung tác vụ nền
+## 14. Testing when adding background jobs
 
-Không cần kiểm thử toàn bộ hệ thống qua một E2E test cho mọi trường hợp. Hãy kiểm tra từng ranh giới và các rủi ro quan trọng.
+You do not need full E2E tests for every case. Test each boundary and key risk directly.
 
-| Mức kiểm thử | Nội dung cần xác minh |
+| Test level | What to verify |
 |---|---|
-| Unit test use case/domain | Quy tắc xác nhận, trạng thái không hợp lệ, quyền và kết quả |
-| Unit test scheduler/job | Tìm ứng viên, giới hạn batch, gọi use case và phân loại lỗi |
-| Adapter test cho message | Chuyển payload thành command, xử lý schema và acknowledgement/error |
-| Integration test transaction | Mỗi use case commit/rollback đúng; lỗi không để dữ liệu một phần |
-| Concurrency test | Hai worker cùng claim hoặc cùng xử lý một đơn không tạo tác động trùng |
-| Outbox/consumer integration test | Outbox được ghi cùng transaction; message lặp được xử lý an toàn |
-| Operational test | Retry, DLQ, shutdown, lease hết hạn và backlog được quan sát |
+| Use case/domain unit test | Confirmation rules, invalid states, permissions, and outcomes |
+| Scheduler/job unit test | Candidate lookup, batch limits, use case invocation, and error classification |
+| Message adapter test | Payload-to-command conversion, schema handling, and acknowledgement/error handling |
+| Transaction integration test | Each use case commits/rolls back properly; failures leave no partial data |
+| Concurrency test | Two workers claiming or processing the same order produce no duplicate effects |
+| Outbox/consumer integration test | Outbox commits with data; duplicate messages are handled safely |
+| Operational test | Retries, DLQ, shutdown, lease expiration, and backlog visibility |
 
-Ví dụ unit test cho job có thể xác minh nó gọi use case với từng ID được chọn và không tự sửa trạng thái đơn hàng. Dùng fake query và mock use case là đủ cho logic điều phối.
+For example, a unit test for the job can verify it invokes the use case for each selected ID without mutating order status directly. A fake query and mocked use case suffice for orchestration logic.
 
-Integration test cần kiểm tra hành vi thực tế của transaction. Ví dụ, ép lưu outbox thất bại sau khi đơn hàng đã được thay đổi trong persistence context; sau khi transaction rollback, đọc lại bằng transaction mới để xác minh trạng thái đơn vẫn như cũ và không có outbox record. Với message consumer, gửi cùng message ID hai lần và xác minh chỉ có một tác động nghiệp vụ.
+Integration tests must verify real transaction behavior. For instance, force outbox persistence to fail after modifying the order in the persistence context; after rollback, read in a new transaction to verify the order status remained unchanged and no outbox record exists. For message consumers, deliver the same message ID twice and verify only one business effect occurred.
 
-Test chạy nhiều instance cần mô phỏng claim đồng thời hoặc dùng database thật phù hợp với cơ chế khóa. Mock repository không chứng minh `SKIP LOCKED`, unique constraint hoặc optimistic locking hoạt động như dự kiến.
+Multi-instance tests should simulate concurrent claims or run against a real database matching locking behavior. Mocked repositories cannot prove `SKIP LOCKED`, unique constraints, or optimistic locking work as intended.
 
-## 15. Checklist trước khi phát hành tác vụ nền
+## 15. Pre-release checklist for background jobs
 
-Trước khi bật job hoặc consumer, hãy kiểm tra:
+Before enabling a job or consumer, check:
 
-1. Tác vụ có gọi application use case hiện có thay vì sao chép quy tắc nghiệp vụ không?
-2. Command có chứa actor, tenant và correlation context cần thiết không?
-3. Trigger có chỉ tìm/nhận công việc và chuyển đổi payload, không tự quyết định nghiệp vụ không?
-4. Transaction nằm ở đúng đơn vị xử lý: mỗi item, chunk hay toàn batch? Lý do chọn đã rõ chưa?
-5. Có lời gọi mạng hoặc side effect bên ngoài nằm trong transaction không?
-6. Nếu chạy nhiều instance, công việc được claim hoặc khóa như thế nào?
-7. Nếu cùng một ID được gửi hai lần, kết quả có an toàn và xác định không?
-8. Nếu worker chết sau commit nhưng trước acknowledgement, hệ thống xử lý redelivery ra sao?
-9. Retry có giới hạn, backoff, jitter và phân loại lỗi không? Lỗi vĩnh viễn được đưa vào đâu?
-10. Nếu phát event sau commit, có outbox hoặc cơ chế đảm bảo ý định phát không bị mất không?
-11. Batch, concurrency, timeout và shutdown có giới hạn rõ không?
-12. Có log, metric, trace, cảnh báo và hướng dẫn xử lý DLQ/backlog không?
-13. Unit test, integration test và concurrency test đã bảo vệ các rủi ro quan trọng chưa?
+1. Does the job invoke an existing application use case instead of duplicating business rules?
+2. Does the command carry the necessary actor, tenant, and correlation context?
+3. Does the trigger only discover/receive work and convert payloads without making business decisions?
+4. Are transactions placed at the right processing unit: per item, chunk, or full batch? Is the rationale clear?
+5. Are there any network calls or external side effects inside transactions?
+6. When running multiple instances, how is work claimed or locked?
+7. If the same ID is delivered twice, is the outcome safe and deterministic?
+8. If a worker crashes after commit but before acknowledgement, how is redelivery handled?
+9. Do retries have caps, backoff, jitter, and error classification? Where do permanent failures go?
+10. When emitting post-commit events, is an outbox or equivalent mechanism preventing lost emit intent?
+11. Are batch sizes, concurrency, timeouts, and shutdown gracefully bounded?
+12. Are logs, metrics, traces, alerts, and DLQ/backlog runbooks in place?
+13. Do unit, integration, and concurrency tests cover key risks?
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-- Scheduler, message consumer và controller là các adapter khác nhau; chúng có thể gọi chung application use case.
-- Tác vụ nền nên chuyển tín hiệu thành command rõ ràng, truyền actor/tenant/correlation context cần thiết và để use case/domain thực hiện quy tắc.
-- Không gọi controller để tái sử dụng nghiệp vụ và không sao chép logic vào scheduler.
-- Đặt transaction ở đơn vị xử lý phù hợp, thường là một use case cho mỗi bản ghi; tránh giữ transaction cho toàn batch dài nếu không có yêu cầu nguyên tử rõ ràng.
-- `@Transactional` cần lời gọi qua Spring proxy; không dựa vào self-invocation để mở transaction mới cho từng lần xử lý.
-- `@Async` phù hợp với một số công việc ngắn không cần độ bền; queue hoặc bảng job phù hợp hơn khi cần phục hồi, retry và phân phối worker.
-- Nhiều instance có thể chạy cùng lịch hoặc nhận cùng message; cần claim/lease, locking, version hoặc cơ chế idempotency.
-- Transaction database không tự bao phủ broker, email hoặc HTTP service; dùng outbox và consumer idempotent khi cần phát sự kiện tin cậy.
-- Retry phải phân loại lỗi và có giới hạn; lỗi nghiệp vụ không nên bị retry vô hạn.
-- Tác vụ nền cần backpressure, shutdown có kiểm soát, quan sát vận hành và kiểm thử transaction/concurrency thực tế.
-
+- Schedulers, message consumers, and controllers are different adapters; they can all call shared application use cases.
+- Background jobs should translate signals into clear commands, pass necessary actor/tenant/correlation context, and let use cases/domain execute rules.
+- Never call controllers to reuse business logic, and never duplicate logic inside schedulers.
+- Place transactions at the appropriate unit of work, usually one use case per record; avoid holding transactions across entire long batches unless strict all-or-nothing atomicity is required.
+- `@Transactional` requires calls through the Spring proxy; do not rely on self-invocation to start new per-item transactions.
+- `@Async` suits short tasks not needing durability; queues or job tables are better when recovery, retries, and worker distribution are needed.
+- Multiple instances can run the same schedule or receive the same message; use claim/lease, locking, versioning, or idempotency mechanisms.
+- Database transactions do not cover brokers, email, or HTTP services; use an outbox and idempotent consumers when reliable event emission is required.
+- Retries must classify errors and be bounded; business errors should not be retried infinitely.
+- Background jobs require backpressure, controlled shutdown, operational observability, and real transaction/concurrency testing.

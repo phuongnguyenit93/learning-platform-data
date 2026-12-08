@@ -1,316 +1,316 @@
-# Xác thực, phân quyền và ghi nhận truy cập
+# Authentication, Authorization, and Access Auditing
 
-Một người dùng mở ứng dụng và nhấn **“Xem đơn hàng”**. Hệ thống cần giải quyết ít nhất ba câu hỏi khác nhau:
+A user opens an application and clicks **"View Order."** The system must resolve at least three separate questions:
 
-1. **Ai đang đưa ra yêu cầu này?** Có đủ bằng chứng đáng tin để xác định danh tính hoặc vai trò phiên hiện hành không?
-2. **Chủ thể ấy có được phép xem đơn hàng cụ thể này không?** Có quyền đọc loại tài nguyên đó chưa đủ; đơn hàng phải thuộc đúng người, tổ chức hoặc phạm vi đã được ủy quyền.
-3. **Có thể giải thích và điều tra về sau chuyện gì đã xảy ra không?** Những quyết định truy cập, thay đổi quyền và thao tác nhạy cảm có được ghi nhận đúng mức, bảo vệ và truy vết không?
+1. **Who is making this request?** Is there trustworthy evidence identifying the current principal or session?
+2. **Is that principal allowed to view this specific order?** Having permission to read that resource type is not enough; the order must belong to the right person, organization, or authorized scope.
+3. **Can we later explain and investigate what happened?** Are access decisions, privilege changes, and sensitive actions logged properly, protected, and traceable?
 
-Ba câu hỏi tương ứng với **xác thực (authentication)**, **phân quyền/ủy quyền (authorization)** và **ghi nhận truy cập (accounting/auditing)**. Chúng có quan hệ chặt chẽ nhưng **không thay thế nhau**. Một tài khoản đã đăng nhập hợp lệ vẫn có thể tìm cách xem dữ liệu của người khác. Một quyết định từ chối đúng vẫn có thể bị bỏ sót trong audit log. Một log đầy đủ cũng không ngăn được việc dữ liệu đã bị lộ nếu kiểm tra quyền sai.
+These three questions correspond to **authentication**, **authorization**, and **accounting/auditing**. They are closely connected yet **do not replace one another**. A validly logged-in account can still attempt to view someone else's data. A correct denial decision might still be missing from the audit log. And a complete audit log cannot prevent data exposure if permission checks failed.
 
-Trong chương **An toàn thông tin** của môn **COMPUTER_SCIENCE_FUNDAMENTALS**, bài học kết nối tư duy logic, tập hợp và quan hệ, giao thức mạng, hệ điều hành, cơ sở dữ liệu, thuật toán và thiết kế chương trình để xây dựng một mô hình kiểm soát truy cập có thể giải thích và kiểm thử.
+Within the **Information Security** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, this lesson links logical thinking, sets and relations, network protocols, operating systems, databases, algorithms, and program design to build an explainable and testable access-control model.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **identification, authentication, authorization, audit** và khái niệm **principal**, **credential**, **session**, **role**, **permission**.
-- Mô tả đúng giới hạn của mật khẩu, MFA, passkey, cookie phiên, access token và giao thức định danh liên kết.
-- Xây dựng quy tắc truy cập theo **RBAC, ABAC và quan hệ giữa người dùng với đối tượng**.
-- Nhận diện lỗi **IDOR/BOLA**, lộ dữ liệu giữa các tenant, kiểm tra quyền chỉ ở giao diện, quyền quá rộng và lỗi **TOCTOU**.
-- Thiết kế audit event có chủ thể, hành động, đối tượng, thời điểm, kết quả và correlation ID mà không ghi lộ bí mật.
-- Đặt kiểm thử cho cả trường hợp **được phép lẫn bị từ chối**, cùng kế hoạch theo dõi và thu hồi quyền.
+- Distinguish **identification, authentication, authorization, and audit**, alongside **principal, credential, session, role, and permission**.
+- Accurately describe the limits of passwords, MFA, passkeys, session cookies, access tokens, and federated identity protocols.
+- Formulate access rules using **RBAC, ABAC, and user-to-object relationships**.
+- Spot **IDOR/BOLA**, cross-tenant leaks, UI-only permission checks, overly broad privileges, and **TOCTOU** flaws.
+- Design audit events capturing actor, action, object, timestamp, outcome, and correlation IDs without leaking secrets.
+- Write tests for both **allowed and denied** cases alongside monitoring and privilege-revocation plans.
 
-Các ví dụ Python, HTTP và SQL trong bài chủ yếu là **mẫu tư duy và mã minh họa**; một hệ thống production còn cần framework/library đáng tin, vận hành khóa, cấu hình triển khai, giám sát, khả năng chống lỗi và đánh giá theo mô hình đe dọa cụ thể. Không dùng các đoạn ngắn trong bài làm giải pháp bảo mật hoàn chỉnh.
+The Python, HTTP, and SQL snippets in this lesson are primarily **mental models and illustrative examples**; production systems also require maintained frameworks/libraries, key operations, deployment hardening, monitoring, fault resilience, and evaluation against a concrete threat model. Do not treat short illustrative snippets here as complete security implementations.
 
-## 1. Vì sao bảo mật truy cập không chỉ là màn hình đăng nhập?
+## 1. Why Is Access Security More Than a Login Screen?
 
-Giả sử một ứng dụng quản lý hồ sơ sức khỏe có hai tài khoản, Lan và Minh. Lan đăng nhập bằng mật khẩu đúng, sau đó sửa URL:
+Suppose a health-records app has two accounts, Lan and Minh. Lan signs in with a valid password, then alters the URL:
 
 ```text
 GET /api/records/152
 GET /api/records/153
 ```
 
-Nếu record `152` thuộc Lan nhưng `153` thuộc Minh, câu hỏi cốt lõi không phải **“Lan đã đăng nhập chưa?”**. Câu hỏi là **“Lan có quyền đọc record 153 tại thời điểm request này không?”**
+If record `152` belongs to Lan while `153` belongs to Minh, the central question is not **"Has Lan logged in?"** The question is **"Is Lan authorized to read record 153 at the time of this request?"**
 
-Một hệ thống có thể xác thực tốt nhưng phân quyền sai:
+A system can authenticate correctly yet authorize wrongly:
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> A["Xác thực danh tính"]
-    A --> B{"Có quyền với đối tượng cụ thể?"}
-    B -- "Có" --> C["Thực hiện thao tác"]
-    B -- "Không" --> D["Từ chối"]
-    C --> E["Ghi audit theo chính sách"]
+    U["User"] --> A["Authenticate identity"]
+    A --> B{"Authorized for specific object?"}
+    B -- "Yes" --> C["Perform operation"]
+    B -- "No" --> D["Deny"]
+    C --> E["Record audit per policy"]
     D --> E
 ```
 
-### Ba đường biên cần tách
+### Three Boundaries to Separate
 
-| Ranh giới | Cần trả lời | Ví dụ lỗi khi bỏ qua |
+| Boundary | Must Answer | Failure Example When Ignored |
 | --- | --- | --- |
-| **Danh tính** | Đang tương tác với principal nào? | Nhầm token đã hết hạn thành đăng nhập hợp lệ |
-| **Quyền** | Principal ấy được thao tác gì trên đối tượng nào? | Người A đọc hóa đơn của người B |
-| **Bằng chứng/giám sát** | Hành động và quyết định truy cập được ghi, đối soát ra sao? | Không thể tìm ra ai đổi quyền admin |
+| **Identity** | Which principal are we interacting with? | Mistaking an expired token for a valid login |
+| **Privilege** | What may that principal do to which object? | User A reads User B's invoice |
+| **Evidence/Monitoring** | How are actions and access decisions recorded and reconciled? | Cannot determine who granted admin rights |
 
-Nếu hệ thống chỉ lưu “user đã login”, nó chưa đủ để cho phép đọc tất cả tài nguyên. Nếu chỉ ghi một dòng `Access denied` không có chủ thể hay request ID, người vận hành rất khó điều tra.
+Recording only "user logged in" is insufficient to permit reading every resource. Logging only `Access denied` without actor or request ID makes incident investigation very difficult.
 
-### Một hợp đồng truy cập là mệnh đề có thể kiểm tra
+### An Access Contract Is a Testable Proposition
 
-Ví dụ:
+For example:
 
-> “Một người dùng được xem đơn hàng khi đã xác thực và là chủ sở hữu đơn hàng hoặc có quyền hỗ trợ đã được cấp trong cùng tenant, với các điều kiện bổ sung phù hợp.”
+> "A user may view an order when authenticated and either the order owner or holding delegated support permission within the same tenant, subject to applicable conditions."
 
-Mệnh đề có thể chuyển thành hàm quyết định, test cases và audit event. Trái lại, phát biểu “mọi người trong hệ thống đều an toàn” quá mơ hồ để triển khai hay chứng minh.
+This proposition translates directly into decision functions, test cases, and audit events. By contrast, "everyone in the system is secure" is too vague to implement or verify.
 
 ## 2. AAA: Authentication, Authorization, Accounting
 
-Trong nhiều tài liệu về an toàn mạng, cụm **AAA** chỉ ba nhóm chức năng:
+In security and networking literature, **AAA** denotes three functional pillars:
 
-- **Authentication:** xác minh những bằng chứng mà bên yêu cầu đưa ra để gắn yêu cầu với một principal.
-- **Authorization:** quyết định principal được thực hiện thao tác nào trên tài nguyên nào, trong ngữ cảnh nào.
-- **Accounting/auditing:** ghi nhận hoạt động hoặc quyết định phục vụ đối soát, điều tra, giám sát và trách nhiệm giải trình.
+- **Authentication:** verifying evidence presented by the requester to bind the request to a principal.
+- **Authorization:** deciding which actions a principal may perform on which resources in which context.
+- **Accounting/auditing:** recording usage or decisions to support reconciliation, investigation, monitoring, and accountability.
 
-Một ví dụ gần gũi là tòa nhà văn phòng:
+A familiar analogy is an office building:
 
-1. **Authentication:** nhân viên xuất trình thẻ và hệ thống kiểm tra thông tin hợp lệ.
-2. **Authorization:** thẻ được phép mở cửa khu nào, vào giờ nào.
-3. **Accounting:** hệ thống ghi nhận sự kiện qua cửa theo chính sách.
+1. **Authentication:** an employee presents a badge and the reader verifies it is valid.
+2. **Authorization:** policy dictates which zone doors that badge can open and during which hours.
+3. **Accounting:** the turnstile logs badge swipes per policy.
 
-Một thẻ hợp lệ **không mở được mọi cửa**. Một sự kiện vào cửa được ghi nhận **không chứng minh người qua cửa đã làm gì bên trong phòng**. Đây cũng là giới hạn của từng chức năng khi áp dụng vào phần mềm.
+A valid badge **does not open every door**. A logged door swipe **does not prove what the employee did inside the room**. The exact same boundaries apply in software.
 
-### Identification khác authentication
+### Identification Differs from Authentication
 
-**Identification** là việc nêu một danh tính được yêu cầu, ví dụ gõ username `lan`. **Authentication** là việc kiểm tra bằng chứng gắn với danh tính ấy, ví dụ một bước đăng nhập được bảo vệ.
+**Identification** claims a requested identity—for example typing username `lan`. **Authentication** verifies evidence tied to that identity—such as a protected login verification step.
 
-Nếu API nhận:
+If an API receives:
 
 ```http
 GET /profile?user_id=lan
 ```
 
-thì tham số `user_id=lan` **không phải bằng chứng** caller chính là Lan. Không được dựa vào một field người dùng tự điền để xây danh tính tin cậy cho request.
+the query parameter `user_id=lan` is **not proof** that the caller is Lan. Never build trusted request identity from a caller-supplied field.
 
-### Authentication khác authorization
+### Authentication Differs from Authorization
 
-Một token xác thực hợp lệ nói rằng server có cơ sở liên hệ request với một chủ thể theo hợp đồng. Nó không tự cấp quyền:
+A valid auth token states that the server has grounds to associate the request with a principal per contract. It grants no automatic permissions:
 
 ```text
 authenticated = true
 is_admin = false
 owner_of_record_153 = false
 
-=> không được đọc record_153 nếu policy chỉ cho owner/admin.
+=> must not read record_153 if policy allows only owner/admin.
 ```
 
-### Accounting khác auditing
+### Accounting Differs from Auditing
 
-Trong một số hệ thống, **accounting** nhấn mạnh việc đo ai sử dụng bao nhiêu tài nguyên hoặc phiên kết nối; **auditing** nhấn mạnh bằng chứng kiểm soát, thay đổi và hành vi truy cập. Hai thuật ngữ chồng lấn, nhưng không nên đồng nhất **log số byte truyền** với **audit log thay đổi quyền**.
+In some systems, **accounting** emphasizes metering who consumed how many resources or connection minutes; **auditing** emphasizes verifiable records of controls, changes, and access behavior. The terms overlap, yet never equate **bytes-transferred counters** with **privilege-change audit logs**.
 
-## 3. Principal, subject, identity và credential
+## 3. Principal, Subject, Identity, and Credential
 
-**Principal** là thực thể được hệ thống xem là có danh tính/quyền, chẳng hạn:
+A **principal** is an entity recognized by the system as carrying identity/privileges, such as:
 
-- Người dùng cuối `user:42`.
-- Tài khoản dịch vụ `service:invoice-worker`.
-- Process chạy với một OS user/group.
-- Ứng dụng OAuth client với danh tính đã đăng ký.
-- Thiết bị được cấp chứng chỉ hoặc khóa.
+- End user `user:42`.
+- Service account `service:invoice-worker`.
+- OS process running under a UID/GID.
+- Registered OAuth client application identity.
+- Device provisioned with a certificate or key.
 
-**Subject** thường là thực thể đang thực hiện hành động trong một quyết định truy cập; **resource/object** là đối tượng bị thao tác. Tùy mô hình, subject có thể là phiên, process hoặc principal đã được ánh xạ.
+**Subject** typically refers to the acting entity within an access decision; **resource/object** is the target operated upon. Depending on the model, a subject may be a session, process, or resolved principal.
 
-### Identity không phải credential
+### Identity Is Not Credential
 
-Một danh tính có thể được xác minh bằng các credential khác nhau:
+One identity can be verified via different credentials:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| User ID | Định danh tài khoản trong hệ thống |
-| Password/passkey | Bằng chứng/phương thức tham gia xác thực |
-| Session ID | Tham chiếu tới một phiên đã được thiết lập |
-| Access token | Vật mang thông tin/quyền truy cập theo hợp đồng |
-| Client certificate | Phương tiện xác thực endpoint/client trong giao thức phù hợp |
-| Role | Nhóm quyền, không phải tự thân một credential |
-| Permission | Quy tắc cho phép/thao tác, không phải một danh tính |
+| User ID | Account identifier in the system |
+| Password / passkey | Proof/method participating in authentication |
+| Session ID | Reference to an established authenticated session |
+| Access token | Bearer/bound carrier of identity and scoped rights per contract |
+| Client certificate | Credential authenticating endpoint/client in suitable protocols |
+| Role | Named group of permissions, not itself a credential |
+| Permission | Rule allowing an action, not an identity |
 
-Đổi mật khẩu **không nhất thiết đổi user ID**. Thu hồi một access token **không tự xóa tài khoản**. Cấp role `support-agent` **không chứng minh** một người đang giữ credential của tài khoản support.
+Changing a password **does not necessarily change a user ID**. Revoking an access token **does not delete an account**. Assigning role `support-agent` **does not prove** someone possesses a support account's credential.
 
-### Nhiều danh tính trong một yêu cầu
+### Multiple Identities in a Single Request
 
-Một HTTP request có thể đi qua:
+One HTTP request can traverse:
 
 ```text
-Người dùng Lan
+User Lan
    -> Browser session
    -> Reverse proxy / API gateway
-   -> Order service chạy dưới service account
-   -> Database connection có DB principal riêng
+   -> Order service running under a service account
+   -> Database connection with its own DB principal
 ```
 
-Cần biết **principal nào** được sử dụng ở mỗi tầng. Database có thể thấy `db_user=app_rw` chứ không biết người dùng cuối Lan, trừ khi ứng dụng truyền ngữ cảnh đáng tin theo cơ chế được thiết kế.
+Know **which principal** operates at each tier. The database may see `db_user=app_rw` without knowing end user Lan, unless the app propagates trusted context through an explicitly designed mechanism.
 
-### Nhận diện và quyền của OS không thay quyền nghiệp vụ
+### OS Identity and Permissions Do Not Replace Business Authorization
 
-Một process có quyền đọc file trên đĩa **không tự có quyền trả nội dung file đó cho mọi user API**. Quyền OS, DB và application bảo vệ những ranh giới khác nhau; một thiết kế đúng cần phối hợp chúng.
+A process holding OS permission to read disk files **does not automatically have authorization to return those file contents to every API user**. OS, DB, and application permissions guard distinct boundaries; sound design coordinates all three.
 
-## 4. Luồng đăng nhập: ai phát biểu điều gì, ai kiểm chứng điều gì?
+## 4. Login Flows: Who Asserts What, Who Verifies What?
 
-Trong một ứng dụng web dùng tài khoản/mật khẩu, trình tự khái niệm:
+In a username/password web application, the conceptual sequence is:
 
 ```mermaid
 sequenceDiagram
     participant U as User/Browser
     participant S as Auth server
     participant D as Credential store
-    U->>S: Username + password qua kênh bảo vệ
-    S->>D: Tìm account và password verifier
+    U->>S: Username + password over protected channel
+    S->>D: Look up account and password verifier
     D-->>S: Hash + policy metadata
-    S->>S: Kiểm tra password và điều kiện đăng nhập
-    alt Thành công
-        S-->>U: Thiết lập session/credential phiên
-    else Thất bại
-        S-->>U: Từ chối, không lộ dữ liệu nhạy cảm
+    S->>S: Verify password and login conditions
+    alt Success
+        S-->>U: Establish session/credential
+    else Failure
+        S-->>U: Reject without leaking sensitive details
     end
 ```
 
-Trong hệ thống dùng MFA, passkey hay Identity Provider (IdP), số bước và bên tham gia sẽ khác. Đặc biệt, “xác thực bằng SSO” không có nghĩa mọi backend có quyền tin mọi request mang tên user trong header.
+In systems using MFA, passkeys, or an Identity Provider (IdP), steps and participants expand. Crucially, "SSO authentication" does not mean backends can blindly trust any request carrying a user header.
 
-### Tin cậy chỉ sau khi kiểm tra
+### Trust Only After Verification
 
-Một request như:
+A request like:
 
 ```http
 GET /api/me
 X-User-Id: 42
 ```
 
-không có nghĩa caller là `user:42`. Nếu header được phép đi thẳng từ client ngoài vào backend rồi backend tin nó, client có thể tự nhận danh tính khác.
+does not prove the caller is `user:42`. If clients can forward that header straight to the backend and the backend trusts it, callers can spoof any identity.
 
-Trong hạ tầng có proxy xác thực, header danh tính chỉ có thể được tin **nếu boundary mạng, xác thực giữa proxy/backend, việc loại bỏ header không tin cậy và chính sách tin cậy đã được thiết kế đúng**.
+Behind authenticating proxies, identity headers may only be trusted **when network boundaries, proxy-to-backend authentication, stripping of untrusted client headers, and explicit trust policies are properly enforced**.
 
-### Tài khoản bị khóa, vô hiệu hóa và thu hồi phiên
+### Disabled Accounts, Locks, and Session Revocation
 
-Một credential có thể đã hợp lệ khi đăng nhập nhưng **tài khoản bị vô hiệu hóa sau đó**. Ứng dụng phải định nghĩa thời điểm thay đổi này có hiệu lực đối với các phiên/token đang tồn tại. Hệ thống chỉ kiểm tra một lần lúc login có thể để quyền cũ tồn tại lâu ngoài ý muốn.
+A credential valid at login time may belong to an **account later disabled**. Applications must define when account disablement takes effect across existing sessions and tokens. Checking status only once at login leaves stale access open longer than intended.
 
-## 5. Yếu tố xác thực và giới hạn của từng phương thức
+## 5. Authentication Factors and Their Limits
 
-Thường nhóm yếu tố xác thực thành:
+Authentication factors typically fall into three groups:
 
-1. **Something you know:** mật khẩu, PIN.
-2. **Something you have:** thiết bị/khóa bảo mật, authenticator phù hợp.
-3. **Something you are:** đặc điểm sinh trắc học được sử dụng theo cơ chế nhất định.
+1. **Something you know:** passwords, PINs.
+2. **Something you have:** hardware keys, devices, authenticator apps.
+3. **Something you are:** biometrics applied through proper mechanisms.
 
-**MFA (Multi-Factor Authentication)** cần nhiều yếu tố **thực sự khác loại** theo mô hình; dùng hai mật khẩu không tự thành MFA. Một ứng dụng có thể dùng thêm tín hiệu rủi ro như thiết bị, vị trí, lịch sử hành vi, nhưng các tín hiệu ấy **không tự là yếu tố xác thực mạnh**.
+**MFA (Multi-Factor Authentication)** requires genuinely **independent factor classes**; entering two passwords does not make MFA. Risk signals such as device fingerprint, location, and behavior history help, yet **do not by themselves constitute strong authentication factors**.
 
-### Bảng so sánh khái niệm
+### Conceptual Comparison Table
 
-| Phương thức | Điểm mạnh chính | Hạn chế cần lưu ý |
+| Method | Primary Strengths | Limitations to Watch |
 | --- | --- | --- |
-| Mật khẩu | Phổ biến, dễ triển khai giao diện | Phishing, reuse, credential stuffing |
-| TOTP trên authenticator | Thêm một yếu tố, hoạt động không cần SMS | Mã có thể bị phishing theo thời gian thực |
-| SMS OTP | Dễ tiếp cận trong một số bối cảnh | SIM swap, chiếm số, độ tin cậy mạng, phishing |
-| Push approval | Có thể thuận tiện | Push fatigue/approval nhầm; cần ràng buộc ngữ cảnh |
-| Security key/passkey FIDO | Có thể chống phishing nhờ ràng buộc origin/RP | Enrollment/recovery và quản lý thiết bị cần thiết kế |
-| Client certificate/mTLS | Thích hợp một số service-to-service | Vận hành PKI, rotate/revoke, bảo vệ private key |
+| Password | Ubiquitous, simple UI | Phishing, reuse, credential stuffing |
+| Authenticator TOTP | Adds a second factor without SMS | Codes can be phished in real time |
+| SMS OTP | Accessible in many contexts | SIM swap, number hijacking, carrier reliability, phishing |
+| Push approval | Convenient UX | Push fatigue / accidental approval; needs context binding |
+| FIDO security key / passkey | Phishing-resistant via origin/RP binding | Enrollment, recovery, and device management design |
+| Client certificate / mTLS | Well suited to service-to-service auth | PKI ops, rotation/revocation, private key protection |
 
-### Không dùng mã OTP như toàn bộ bằng chứng quyền truy cập
+### Do Not Treat an OTP as Complete Authorization
 
-OTP thường chỉ phục vụ một bước **xác thực theo thời gian hoặc thử thách**. Sau khi xác minh, hệ thống vẫn phải tạo session an toàn, kiểm tra authorization cho request và ghi nhận hành động phù hợp.
+OTPs typically serve one **time-bound or challenge-response authentication step**. Once verified, the system must still create a secure session, enforce request authorization, and log appropriately.
 
-### Khôi phục tài khoản là một phần của bảo mật
+### Account Recovery Is Part of Security
 
-Nếu quy trình “quên mật khẩu” chỉ cần biết email hiển thị hoặc gọi hỗ trợ với thông tin dễ đoán, kẻ tấn công có thể bỏ qua MFA mạnh. Account recovery, thay thiết bị, đổi email, reset MFA và thông báo bất thường cần mức xác minh và bảo vệ cân xứng với độ nhạy tài khoản.
+If "forgot password" only asks for a visible email or easily guessed helpdesk questions, attackers can bypass strong MFA. Account recovery, device replacement, email changes, MFA resets, and alerts demand verification proportional to account sensitivity.
 
-## 6. Mật khẩu: lưu password verifier, không lưu mật khẩu rõ
+## 6. Passwords: Store Password Verifiers, Not Plaintext Passwords
 
-Trong một hệ thống xác thực bằng mật khẩu, server phải **xác minh** secret người dùng cung cấp mà không cần lưu mật khẩu gốc dưới dạng plaintext. Cách đúng là sử dụng **password hashing/KDF được thiết kế để xử lý mật khẩu**, ví dụ Argon2id với cấu hình thích hợp, hoặc cơ chế được khuyến nghị và hỗ trợ bởi nền tảng theo chính sách hiện hành.
+In password-based authentication, servers must **verify** user-submitted secrets without storing raw plaintext passwords. Use a **dedicated password hashing/KDF algorithm designed for passwords**—such as Argon2id with appropriate parameters, or another current platform-recommended standard.
 
-### Vì sao hash thông thường chưa đủ?
+### Why Standard Hashes Are Not Enough
 
-Hàm hash nhanh như SHA-256 được thiết kế để tính nhanh, phù hợp nhiều tác vụ kiểm tra tính toàn vẹn. Nhưng người dùng thường chọn mật khẩu có entropy thấp hơn nhiều một khóa mật mã ngẫu nhiên. Kẻ tấn công có thể thử một số lượng lớn mật khẩu đoán được trên dữ liệu verifier bị lộ.
+Fast hashes like SHA-256 are built for high throughput in integrity checks. User-chosen passwords usually have far lower entropy than random cryptographic keys, letting attackers test huge volumes of guesses quickly against a leaked verifier dump.
 
-Password hashing chuyên dụng dùng **work factor** và trong một số thuật toán còn dùng **bộ nhớ đáng kể**, làm chi phí đoán thử mỗi mật khẩu cao hơn. Chi phí phải được hiệu chỉnh theo khả năng phần cứng, yêu cầu latency và nguy cơ DoS.
+Purpose-built password KDFs enforce a **work factor** and often **significant memory cost**, raising per-guess cost for attackers. Tune cost carefully against hardware capacity, latency targets, and DoS risk.
 
-### Salt và pepper
+### Salt and Pepper
 
-- **Salt:** giá trị ngẫu nhiên riêng cho mỗi mật khẩu, thường **không bí mật**, được lưu cùng verifier. Salt giúp tránh những tài khoản có cùng mật khẩu tự cho cùng kết quả và ngăn bảng hash tái sử dụng đơn giản.
-- **Pepper:** secret bổ sung do hệ thống quản lý ở nơi tách khỏi database verifier, nếu kiến trúc sử dụng. Pepper cần quản lý khóa, rotation và kế hoạch khi bị lộ.
+- **Salt:** a unique random value per password, normally **non-secret**, stored alongside the verifier. Salts prevent identical passwords from yielding identical verifiers and thwart precomputed lookup tables.
+- **Pepper:** an optional system-managed secret stored separately from the verifier database. Peppers require key management, rotation, and compromise plans.
 
-Không dùng một “salt bí mật toàn hệ” thay cho salt ngẫu nhiên từng bản ghi. Và cũng không coi pepper là lý do được phép dùng thuật toán hash mật khẩu yếu.
+Never use one global static "secret salt" in place of per-record random salts. And never treat pepper as an excuse to use a weak hash algorithm.
 
-### Mã giả quy trình xác minh
+### Verification Pseudocode
 
 ```text
-Khi đăng ký/đổi mật khẩu:
-    salt <- sinh ngẫu nhiên theo API an toàn
+On registration / password change:
+    salt <- cryptographically random bytes from safe API
     verifier <- password_KDF(password, salt, parameters)
     store(account_id, verifier, parameters)
 
-Khi đăng nhập:
+On login:
     verifier, parameters <- lookup(account_id)
     result <- password_KDF_verify(candidate, verifier, parameters)
-    nếu đúng và policy hợp lệ -> tiếp tục cấp phiên/MFA
-    nếu sai -> từ chối, giới hạn nỗ lực, ghi security event
+    if valid and policy allows -> continue to session/MFA
+    else -> deny, rate limit attempts, log security event
 ```
 
-Hệ thống nên dùng **thư viện password hashing được duy trì**, không tự thiết kế một hàm mã hóa/mật mã bằng phép cộng hay nối chuỗi.
+Use **well-maintained password hashing libraries**—never invent custom obfuscation using string concatenation or arithmetic.
 
-### Hash không phải encryption
+### Hashing Is Not Encryption
 
-Hash mật khẩu không nhằm để giải mã trở lại. Encryption hai chiều có chỗ dùng riêng, nhưng **không nên lưu mật khẩu người dùng theo cách chương trình thường ngày có thể giải mã để hiển thị**.
+Password hashing is not meant for reversal back to plaintext. Reversible encryption serves other needs, and **passwords should never be stored in a way routine code can decrypt and display**.
 
-### So sánh verifier và cập nhật thuật toán
+### Comparing Verifiers and Upgrading Algorithms
 
-Phần lớn thư viện password hashing an toàn cung cấp cả chức năng **verify** và metadata thuật toán/parameters để nâng cấp verifier sau khi người dùng đăng nhập hợp lệ. Không tự thực hiện so sánh raw hash bằng những cách có thể gây lỗi thời gian hoặc encoding; dùng API thư viện thích hợp.
+Most sound password-hashing libraries expose a **verify** API plus embedded algorithm/parameter metadata so verifiers can transparently upgrade upon valid logins. Never write custom raw-hash comparisons prone to timing or encoding bugs; rely on library verification APIs.
 
-### Mật khẩu bị lộ qua những kênh khác
+### Passwords Can Leak Outside the Database
 
-Ngay cả khi database lưu verifier đúng, plaintext password vẫn có thể bị lộ nếu:
+Even with proper DB verifiers, plaintext passwords still leak if:
 
-- Ghi log nguyên request body.
-- Đưa mật khẩu vào URL/query string.
-- Chia sẻ bằng email không bảo vệ.
-- Bị phishing hoặc malware trên client.
-- Thu thập qua kết nối không được bảo vệ.
+- Full request bodies are logged.
+- Passwords travel in URLs/query strings.
+- Passwords are emailed in plaintext.
+- Users face phishing or client malware.
+- Traffic crosses unencrypted links.
 
-**Lưu verifier đúng là điều kiện quan trọng, không phải bảo đảm toàn bộ luồng xác thực đã an toàn.**
+**Proper verifier storage is essential, yet never proves the entire auth flow is safe.**
 
-## 7. Chống đoán mật khẩu, credential stuffing và enumeration
+## 7. Defending Against Password Guessing, Credential Stuffing, and Enumeration
 
-Một login endpoint cho phép thử vô hạn có thể bị lạm dụng để dò mật khẩu. Hai kiểu khác nhau:
+An unconstrained login endpoint invites automated guessing. Two distinct patterns:
 
-- **Brute force / password guessing:** thử các mật khẩu khả dĩ với một hoặc nhiều account.
-- **Credential stuffing:** dùng cặp username/password đã lộ từ nơi khác để thử tự động.
+- **Brute force / password guessing:** trying candidate passwords against one or more accounts.
+- **Credential stuffing:** automating login attempts with username/password pairs leaked elsewhere.
 
-### Những cơ chế phòng thủ cần phối hợp
+### Coordinated Defenses
 
-1. Giới hạn số lần thử theo **account, IP, device và tín hiệu rủi ro**, tránh chỉ một khóa đếm dễ bị né.
-2. Backoff hoặc throttling có chính sách rõ, cân nhắc nguy cơ bị lợi dụng để khóa tài khoản người khác.
-3. MFA/phishing-resistant authentication cho trường hợp nhạy cảm.
-4. Phát hiện mật khẩu yếu hoặc đã lộ qua dịch vụ/chính sách phù hợp.
-5. Giám sát tỷ lệ thất bại, source bất thường và đợt tăng request.
-6. Bảo vệ cả **password reset, OTP verification, recovery, token issuance**, không chỉ đường `/login`.
+1. Rate limit attempts across **account, IP, device, and risk signals** rather than one easily evaded counter.
+2. Clear throttling/backoff policies mindful of intentional account-lockout DoS against legitimate users.
+3. MFA and phishing-resistant auth for sensitive access.
+4. Screening weak or breached passwords per policy/service.
+5. Monitoring failure rates, anomalous sources, and request spikes.
+6. Protecting **password resets, OTP checks, recovery, and token issuance**, not just `/login`.
 
 ### Enumeration
 
-Nếu endpoint trả:
+If an endpoint returns:
 
 ```text
-"Username không tồn tại"
+"Username does not exist"
 ```
 
-cho tài khoản lạ nhưng:
+for unknown accounts and:
 
 ```text
-"Sai mật khẩu"
+"Wrong password"
 ```
 
-cho tài khoản có thật, attacker có thể suy ra danh sách tài khoản. Thông báo công khai thường nên tránh lộ chi tiết không cần thiết, đồng thời log vận hành vẫn giữ lý do nội bộ với quyền hạn chặt.
+for existing accounts, attackers can enumerate valid accounts. Public messages should generally avoid leaking unnecessary details while operational logs retain protected internal reason codes.
 
-Tuy nhiên, không thể cam kết chống enumeration chỉ bằng **một câu thông báo chung**; response time, luồng email reset và các thay đổi hành vi cũng có thể tạo tín hiệu. Cần đo và kiểm thử dưới threat model.
+However, a generic message alone **does not guarantee anti-enumeration**; response timings, password-reset email paths, and behavioral differences also leak signals. Measure and test under your threat model.
 
-### Không lưu credential trong log
+### Keep Credentials Out of Logs
 
-Log chỉ nên lưu metadata cần thiết như:
+Log only needed metadata:
 
 ```json
 {
@@ -322,136 +322,136 @@ Log chỉ nên lưu metadata cần thiết như:
 }
 ```
 
-Không đưa password, mã OTP, session cookie, access token hay secret recovery vào audit log. Ngay cả `principal_hint` cũng cần giới hạn truy cập và retention vì có thể là dữ liệu cá nhân.
+Never log passwords, OTPs, session cookies, access tokens, or recovery codes. Even `principal_hint` warrants access limits and retention control as potentially personal data.
 
-## 8. MFA, passkey và ràng buộc xác thực với website
+## 8. MFA, Passkeys, and Binding Authentication to the Website
 
-**MFA** làm tăng độ khó của việc chiếm tài khoản khi một yếu tố bị lộ. Nhưng không phải mọi phương thức MFA đều chống phishing ở cùng mức.
+**MFA** raises takeover difficulty when one factor leaks. Yet MFA methods vary sharply in phishing resistance.
 
 ### TOTP
 
-Ứng dụng authenticator có thể tạo mã một lần dựa trên secret chung và bước thời gian. Server kiểm tra mã theo **cửa sổ thời gian có giới hạn** và có thể áp thêm kiểm soát chống replay/rate limit.
+Authenticator apps generate one-time codes from a shared secret and time step. Servers validate codes within a **bounded time window**, paired with replay protection and rate limiting.
 
-Mã TOTP vẫn có thể bị trang phishing thu thập rồi dùng lại ngay tại dịch vụ thật, nên **có MFA không đồng nghĩa phishing-resistant**.
+TOTP codes can still be captured by a real-time phishing proxy and replayed immediately at the genuine site—so **MFA does not automatically mean phishing-resistant**.
 
-### WebAuthn/FIDO2/passkey
+### WebAuthn / FIDO2 / Passkeys
 
-Trong mô hình WebAuthn, client và authenticator sử dụng **cặp khóa bất đối xứng**. Khóa riêng được bảo vệ theo mô hình của authenticator; server giữ thông tin khóa công khai tương ứng để xác minh chữ ký của một thử thách. Việc ràng buộc với **relying party ID/origin** giúp chống nhiều kiểu phishing chuyển tiếp.
+In WebAuthn, the client and authenticator use an **asymmetric key pair**. The private key stays protected by the authenticator; the server stores the public key to verify signed challenges. Binding assertions to the **relying party ID / origin** mitigates many credential-forwarding phishing attacks.
 
 ```mermaid
 sequenceDiagram
     participant U as Browser + Authenticator
     participant S as Relying Party Server
-    U->>S: Bắt đầu authentication
+    U->>S: Start authentication
     S-->>U: Challenge + RP context
-    U->>U: Kiểm tra origin/RP, user verification theo policy
-    U-->>S: Assertion có chữ ký và metadata
-    S->>S: Verify challenge, RP, origin, signature và policy
-    S-->>U: Thiết lập session phù hợp
+    U->>U: Verify origin/RP, user verification per policy
+    U-->>S: Signed assertion and metadata
+    S->>S: Verify challenge, RP, origin, signature, and policy
+    S-->>U: Establish appropriate session
 ```
 
-Đây là mô hình khái niệm, không phải toàn bộ thông điệp WebAuthn. Server cần dùng **implementation chuẩn**, xác thực các trường theo phiên bản/giao thức và quản lý credential lifecycle đúng.
+This is a conceptual sketch, not the entire WebAuthn protocol. Servers must use **standards-compliant implementations**, validate fields per spec, and manage credential lifecycles properly.
 
-### Passkey không làm authorization biến mất
+### Passkeys Do Not Eliminate Authorization
 
-Passkey giúp xác thực chủ thể đáng tin hơn trước một số tấn công. Nhưng sau login, server vẫn phải kiểm tra:
+Passkeys strengthen who authenticated. Post-login, the server still must check:
 
 ```text
-User 42 được đọc tài liệu 101?
-User 42 được xóa tài liệu 101?
-User 42 được cấp role admin cho user 99?
+May User 42 read Document 101?
+May User 42 delete Document 101?
+May User 42 grant admin role to User 99?
 ```
 
-Ba câu hỏi có thể có **ba kết quả khác nhau** cho cùng một user đã xác thực bằng passkey.
+All three questions can yield **three different answers** for the exact same passkey-authenticated user.
 
-### Recovery và step-up authentication
+### Recovery and Step-Up Authentication
 
-Thao tác nhạy cảm như đổi phương thức xác thực, xuất dữ liệu hàng loạt hoặc cấp quyền admin có thể yêu cầu **step-up authentication**, tức xác minh bổ sung theo chính sách trước khi thực hiện. Recovery phải được thiết kế với mức bảo đảm tương ứng; nếu có đường reset quá dễ, passkey mạnh không đủ bảo vệ toàn bộ tài khoản.
+Sensitive operations—changing auth factors, bulk exports, or granting admin roles—may require **step-up authentication** per policy. Account recovery must match that assurance level; trivial reset paths undermine strong passkeys.
 
-## 9. Session: đăng nhập một lần, xác thực các yêu cầu tiếp theo
+## 9. Sessions: Authenticate Once, Validate Subsequent Requests
 
-Web application thường sử dụng **session** để liên kết nhiều request với một trạng thái đăng nhập. Trong mô hình server-side session:
+Web apps use **sessions** to tie subsequent HTTP requests to an authenticated state. Under server-side sessions:
 
-1. Client xác thực.
-2. Server tạo một **session identifier khó đoán**, liên kết với principal và metadata phiên trong nơi lưu trữ thích hợp.
-3. Client gửi identifier cùng các request sau, thường qua cookie.
-4. Server tra session, kiểm tra còn hiệu lực và áp authorization cho tài nguyên cụ thể.
+1. Client authenticates.
+2. Server creates an **unguessable session identifier**, mapping it to principal and session metadata in a session store.
+3. Client presents the identifier on subsequent requests, usually via cookie.
+4. Server looks up the session, checks validity, and enforces resource authorization.
 
 ```mermaid
 flowchart LR
-    B["Browser"] -- "Cookie chứa opaque session ID" --> S["API"]
+    B["Browser"] -- "Cookie holding opaque session ID" --> S["API"]
     S --> T[("Session store")]
     T --> S
-    S --> P{"Policy trên resource?"}
+    S --> P{"Resource policy?"}
     P -- Allow --> R["Response"]
-    P -- Deny --> D["403 / xử lý từ chối"]
+    P -- Deny --> D["403 / denial handling"]
 ```
 
-### Session ID không phải username
+### Session IDs Are Not Usernames
 
-Một session ID phải không dễ đoán; không dùng `session_id = user_id` hoặc giá trị đếm tăng đơn giản làm bearer credential. ID cần được tạo bằng nguồn ngẫu nhiên mật mã an toàn hoặc cơ chế tương đương do framework cung cấp.
+A session ID must be unpredictable; never use `session_id = user_id` or sequential counters as bearer credentials. Generate IDs via cryptographically secure randomness or trusted framework session managers.
 
-### Session fixation
+### Session Fixation
 
-Nếu một session ID tồn tại **trước khi đăng nhập** và được giữ nguyên sau khi nâng cấp trạng thái xác thực, attacker có thể tìm cách buộc người dùng dùng một ID đã biết. Hệ thống nên **rotate/regenerate session identifier** khi có sự thay đổi đáng kể về mức đặc quyền theo cơ chế framework.
+If a pre-login session ID stays unchanged after authentication elevates privileges, an attacker may force a victim onto a known ID. Always **rotate/regenerate session identifiers** upon privilege transitions via framework support.
 
-### Session lifetime
+### Session Lifetimes
 
-Thường có nhiều hạn:
+Apply layered bounds:
 
-- **Idle timeout:** hết hạn sau một thời gian không hoạt động.
-- **Absolute lifetime:** không kéo dài vô hạn dù có hoạt động.
-- **Reauthentication/step-up:** yêu cầu xác minh lại trước thao tác nhạy cảm.
-- **Revocation:** logout, khóa tài khoản, sự kiện bảo mật có thể làm session không còn hiệu lực.
+- **Idle timeout:** expires after inactivity.
+- **Absolute lifetime:** hard ceiling regardless of activity.
+- **Reauthentication / step-up:** prompt again before sensitive changes.
+- **Revocation:** logout, account locks, or security events invalidate sessions immediately.
 
-Việc thu hồi session phải được thực thi ở nơi **kiểm tra** session. Chỉ xóa cookie trên một browser không nhất thiết thu hồi một ID đã bị đánh cắp trên máy khác.
+Revocation must happen where sessions are **validated**. Clearing a browser cookie locally does not revoke a copy stolen on another machine.
 
-### Session store và hệ phân tán
+### Session Stores in Distributed Systems
 
-Nếu API có nhiều replica, session có thể được quản lý trong storage chung hoặc cơ chế thích hợp. Khi vừa thu hồi session, các replica có thể có **cache lag**; cần xác định độ trễ thu hồi tối đa chấp nhận được và trường hợp không thể liên lạc session store.
+Multi-replica APIs typically share a central session store or equivalent. Upon revocation, local caches across replicas may incur **cache lag**; define maximum acceptable revocation delay and behavior if the session store is unreachable.
 
-## 10. Cookie phiên: Secure, HttpOnly, SameSite và phạm vi
+## 10. Session Cookies: Secure, HttpOnly, SameSite, and Scope
 
-HTTP cookie là một cơ chế browser gửi dữ liệu theo những quy tắc origin/domain/path và thuộc tính cookie. Với session cookie mang bearer credential, cần cấu hình phù hợp.
+HTTP cookies obey browser origin/domain/path rules and cookie flags. Protect bearer session cookies properly.
 
-Ví dụ minh họa:
+Example header:
 
 ```http
 Set-Cookie: __Host-session=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Trong cấu hình browser hiện đại hỗ trợ prefix `__Host-`, cookie này phải được đặt từ một kết nối an toàn, có `Secure`, `Path=/` và **không có `Domain`**, giúp ràng buộc phạm vi host chặt hơn. Giá trị placeholder `<opaque-id>` phải là một ID khó đoán thực sự.
+In modern browsers supporting the `__Host-` prefix, the cookie must come from a secure connection, set `Secure` and `Path=/`, and **omit `Domain`**, tightly scoping it to the host. `<opaque-id>` must be a genuinely unpredictable token.
 
-### Từng thuộc tính giúp gì?
+### What Does Each Attribute Help With?
 
-| Thuộc tính | Ý nghĩa chính | Không tự bảo đảm |
+| Attribute | Primary Purpose | What It Does Not Guarantee Alone |
 | --- | --- | --- |
-| `Secure` | Chỉ gửi cookie qua kênh an toàn theo chính sách browser | Server không có lỗi authorization |
-| `HttpOnly` | Script phía client không truy cập cookie qua API thông thường | Không ngăn mọi tác hại của XSS |
-| `SameSite` | Hạn chế cookie trong một số ngữ cảnh cross-site | Không thay thế mọi biện pháp CSRF |
-| `Path` | Xác định phạm vi path gửi cookie | Không phải ranh giới bảo mật mạnh giữa app cùng host |
-| `Domain` | Quy định phạm vi domain/subdomain nếu cho phép | Không xác thực được danh tính ứng dụng |
-| `Max-Age`/`Expires` | Tuổi cookie ở browser | Không thay logic thu hồi session tại server |
+| `Secure` | Sends cookie only over secure channels per browser rules | Server authorization correctness |
+| `HttpOnly` | Blocks routine client JS APIs from reading the cookie | Protection against all XSS impacts |
+| `SameSite` | Restricts cross-site cookie attachment in some contexts | Complete CSRF elimination |
+| `Path` | Scopes cookie delivery by URL path | Strong isolation between apps on the same host |
+| `Domain` | Sets allowed domain/subdomain scope if specified | Application identity verification |
+| `Max-Age` / `Expires` | Browser-side expiration | Server-side session revocation |
 
-### Cookie do browser tự gửi
+### Browser-Managed Cookies Get Sent Automatically
 
-Nếu browser tự đính kèm session cookie cho một request, ứng dụng có thể gặp **CSRF**: kẻ tấn công khiến browser của người dùng gửi request trái ý muốn tới một website mà browser đang có cookie hợp lệ.
+Because browsers attach session cookies automatically, apps face **CSRF**: malicious sites tricking browsers into issuing unintended requests to authenticated sites.
 
-Vì vậy cookie an toàn cần đi cùng **CSRF protection**, thiết kế HTTP method đúng và kiểm tra origin/request theo mô hình phù hợp. Các biện pháp sẽ được phân tích ở phần sau.
+Pair secure cookies with **CSRF protections**, strict HTTP method semantics, and origin/request validation.
 
-### Không đặt secret vào URL
+### Never Put Secrets in URLs
 
-Session ID và token có thể bị ghi vào browser history, reverse proxy log, referer hoặc analytics nếu đặt trong query string. Nên tránh truyền bearer credential qua URL; dùng phương thức/header/cookie phù hợp với giao thức và threat model.
+Session IDs and tokens in query strings leak into browser histories, reverse proxy logs, referrers, and analytics. Avoid bearer credentials in URLs; use protocol-appropriate headers or cookies.
 
-## 11. CSRF và XSS: hai rủi ro khác nhau quanh phiên đăng nhập
+## 11. CSRF and XSS: Two Distinct Risks Around Logged-In Sessions
 
-**Cross-Site Request Forgery (CSRF)** và **Cross-Site Scripting (XSS)** đều có thể ảnh hưởng ứng dụng web đã đăng nhập, nhưng có cơ chế khác nhau.
+Both **Cross-Site Request Forgery (CSRF)** and **Cross-Site Scripting (XSS)** affect authenticated web apps, through completely different mechanisms.
 
 ### CSRF
 
-Browser có thể tự động gửi cookie tới website đang đăng nhập, kể cả khi request được kích hoạt từ một trang khác trong một số điều kiện. Nếu endpoint nhận thao tác thay đổi dữ liệu chỉ dựa vào cookie mà không kiểm tra ý định/ngữ cảnh thích hợp, kẻ tấn công có thể lừa browser gửi yêu cầu.
+Browsers attach cookies automatically to requests targeting a logged-in site, even when initiated from another page under certain conditions. If state-changing endpoints rely solely on cookies without verifying intent/origin, attackers can induce forged requests.
 
-Ví dụ một endpoint đổi email:
+Example email-change endpoint:
 
 ```http
 POST /account/change-email
@@ -460,89 +460,89 @@ Content-Type: application/x-www-form-urlencoded
 new_email=example@invalid.test
 ```
 
-Nếu request này mang session của nạn nhân do browser tự gửi, server phải có cơ chế xác minh yêu cầu hợp lệ, không được suy rằng **cookie hợp lệ đồng nghĩa chính người dùng đã chủ động yêu cầu**.
+If sent with the victim's automatic session cookie, the server must verify request legitimacy—never assuming **a valid cookie implies intentional user action**.
 
-Biện pháp thường gặp:
+Common defenses:
 
-- **CSRF token** được ràng buộc với session/ngữ cảnh theo thiết kế framework.
-- Kiểm tra **Origin** hoặc metadata request phù hợp theo policy, với xử lý giá trị thiếu hợp lý.
-- Thiết lập `SameSite` thích hợp theo nhu cầu UX và đường đăng nhập.
-- Không thực hiện thao tác thay đổi trạng thái qua GET theo kiểu vô tình.
-- Với giao thức/API dùng token thủ công trong header, đánh giá riêng khả năng bị browser hoặc website khác gọi; không áp dụng máy móc mọi quy tắc cookie.
+- Framework-managed **CSRF tokens** bound to session/context.
+- Validating **`Origin`** or Fetch Metadata headers per policy, handling missing headers cleanly.
+- Setting `SameSite` appropriately for UX and login redirects.
+- Avoiding accidental state changes over HTTP `GET`.
+- For APIs reading tokens manually from custom headers, assess browser/cross-origin exposure explicitly rather than copying cookie rules mechanically.
 
 ### XSS
 
-**XSS** xảy ra khi dữ liệu không tin cậy được đưa vào ngữ cảnh thực thi nội dung web mà không được mã hóa/kiểm soát đúng. Script độc hại có thể thao tác giao diện hoặc gửi request với quyền của phiên, ngay cả khi session cookie có `HttpOnly`.
+**XSS** occurs when untrusted data executes as active web content without proper encoding/control. Malicious scripts can manipulate the UI or trigger authenticated requests with the user's session—even when cookies carry `HttpOnly`.
 
-Các biện pháp gồm:
+Defenses include:
 
-- **Output encoding theo ngữ cảnh** HTML text, HTML attribute, URL, JavaScript hoặc CSS.
-- Framework template có auto-escaping đúng và tránh tạo HTML động không an toàn.
-- Hạn chế các API như `innerHTML` với dữ liệu chưa được kiểm soát.
-- Content Security Policy (CSP) như lớp phòng thủ bổ sung.
-- Xác thực input và quản lý thư viện, không dùng chỉ một regex làm giải pháp tổng thể.
+- **Context-aware output encoding** for HTML text, HTML attributes, URLs, JavaScript, and CSS.
+- Auto-escaping template engines, avoiding unsafe dynamic HTML string building.
+- Avoiding risky DOM sinks like `innerHTML` with untrusted inputs.
+- Content Security Policy (CSP) as defense in depth.
+- Input validation and dependency hygiene—never relying on one regex alone.
 
-### Phân biệt ngắn
+### Brief Comparison
 
-| Tấn công | Cốt lõi | Ví dụ biện pháp |
+| Attack | Core Mechanism | Example Controls |
 | --- | --- | --- |
-| CSRF | Browser gửi yêu cầu ngoài ý muốn nhưng mang cookie hợp lệ | CSRF token, Origin checks, SameSite, method discipline |
-| XSS | Nội dung không tin cậy được thực thi trong ứng dụng web | Contextual output encoding, safe DOM APIs, CSP |
+| CSRF | Browser sends unintended request carrying valid cookies | CSRF tokens, Origin checks, SameSite, method discipline |
+| XSS | Untrusted content executes inside the web origin | Contextual output encoding, safe DOM APIs, CSP |
 
-**Chặn CSRF không sửa được XSS và ngược lại.** Phân quyền server-side vẫn phải được áp dụng với mọi request dù nguồn kích hoạt là gì.
+**Fixing CSRF does not fix XSS, and vice versa.** Server-side authorization remains mandatory regardless of request origin.
 
-## 12. Access token, refresh token và bearer credential
+## 12. Access Tokens, Refresh Tokens, and Bearer Credentials
 
-Một **access token** là credential cho phép caller yêu cầu truy cập một API theo **phạm vi và điều kiện** được định nghĩa. Token có thể là một chuỗi opaque được server tra cứu hoặc là một cấu trúc có chữ ký như JWT; **loại token và cách kiểm tra là lựa chọn kiến trúc**.
+An **access token** lets callers request API access within defined **scope and conditions**. Tokens may be opaque lookup strings or signed structures like JWTs; **token format and verification strategy are architectural choices**.
 
-### Bearer token
+### Bearer Tokens
 
-Với bearer token, ai giữ token hợp lệ thường có thể dùng nó trong phạm vi được cấp, trừ khi có ràng buộc bổ sung theo protocol. Vì vậy:
+With bearer tokens, anyone holding a valid token can generally use it within its granted scope unless extra protocol bindings apply. Therefore:
 
-- Không ghi token rõ vào log hoặc URL.
-- Dùng kênh truyền bảo vệ như TLS phù hợp.
-- Giới hạn **lifetime, audience, scope và quyền**.
-- Có kế hoạch thu hồi/rotation và xử lý rò rỉ.
+- Never write raw tokens into logs or URLs.
+- Use protected transport such as TLS.
+- Constrain **lifetime, audience, scope, and privileges**.
+- Plan revocation, rotation, and leak response.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /api/orders/OD-17
 Authorization: Bearer <access-token>
 ```
 
-Đây là **cú pháp minh họa**; không nên chép token thật vào tài liệu, repository hay output debug.
+This shows **illustrative syntax**; never commit real tokens to docs, repositories, or debug dumps.
 
-### Refresh token
+### Refresh Tokens
 
-Refresh token thường được dùng để xin access token mới mà không bắt người dùng đăng nhập lại toàn bộ theo cơ chế cho phép. Nó có thể có **thời hạn dài hơn** và là credential rất nhạy cảm.
+Refresh tokens obtain new access tokens without forcing full re-login per policy. They typically carry **longer lifetimes** and high sensitivity.
 
-Thiết kế cần xem:
+Design considerations:
 
-- Lưu trữ an toàn theo loại client.
-- Rotation và **reuse detection** khi protocol/issuer hỗ trợ.
-- Thu hồi theo device/session/account.
-- Phạm vi ràng buộc và xử lý client bị mất thiết bị.
-- Không trao refresh token rộng rãi cho mọi backend downstream.
+- Secure storage tailored to client type.
+- Token rotation and **reuse detection** where supported.
+- Revocation per device, session, or account.
+- Tight scope binding and lost-device handling.
+- Never distribute refresh tokens broadly across downstream backends.
 
-### Opaque token và token tự chứa
+### Opaque vs. Self-Contained Tokens
 
-| Kiểu | Ưu điểm có thể có | Chi phí/giới hạn |
+| Type | Potential Advantages | Costs / Limits |
 | --- | --- | --- |
-| Opaque token | Server/introspection kiểm soát trạng thái trung tâm, có thể thu hồi nhanh hơn | Phụ thuộc lookup/introspection và khả năng cache |
-| Token tự chứa có chữ ký | Resource server có thể kiểm tra chữ ký và claims cục bộ | Thu hồi sớm phức tạp hơn nếu token sống lâu |
+| Opaque token | Central state control and faster immediate revocation | Requires lookup/introspection and cache design |
+| Signed self-contained token | Local signature and claim verification at resource servers | Immediate early revocation is harder if long-lived |
 
-Token tự chứa **không tự an toàn hơn** opaque token. Cả hai đều phải có issuer/audience/lifetime/policy phù hợp.
+Self-contained tokens are **not inherently safer** than opaque tokens. Both require strict issuer, audience, lifetime, and policy enforcement.
 
-### Scope không thay kiểm tra quyền đối tượng
+### Scopes Do Not Replace Object Authorization
 
-Token có scope `orders:read` có thể cho biết caller được dùng chức năng đọc đơn trong phạm vi đã cấp, nhưng **chưa chứng minh** caller được đọc **đơn OD-17**. Server vẫn cần kiểm tra quan hệ với đơn hàng, tenant và trạng thái.
+A scope `orders:read` may permit calling order-reading endpoints within policy, yet **never proves** the caller may read **order OD-17**. Servers still check order ownership, tenant, and status.
 
-## 13. JWT: chữ ký xác minh nguồn, không thay chính sách phân quyền
+## 13. JWT: Signatures Verify Origin, Not Authorization Policy
 
-**JSON Web Token (JWT)** là một định dạng claim có các phần được mã hóa theo quy tắc của JWT/JWS/JWE. JWT thường gặp dưới dạng **JWS có chữ ký**, biểu diễn ba phần phân cách bằng dấu chấm; nhưng không phải mọi JWT đều là “ba phần Base64 và một chữ ký” trong mọi cấu hình.
+**JSON Web Token (JWT)** encodes claims under JWT/JWS/JWE specs. Commonly seen as a signed three-part dot-separated **JWS**, not all JWTs in all setups share that exact structure.
 
-### Một payload ví dụ
+### Example Payload
 
 ```json
 {
@@ -555,54 +555,54 @@ Token có scope `orders:read` có thể cho biết caller được dùng chức 
 }
 ```
 
-Đây là **claims minh họa**, không phải token có thể sử dụng. Timestamp và issuer chỉ phục vụ ví dụ.
+These are **illustrative claims**, not a usable token. Timestamps and issuer serve purely as examples.
 
-### Một resource server cần kiểm tra gì?
+### What Must a Resource Server Verify?
 
-Với JWT ký số dùng làm access token, tùy giao thức cần:
+For signed JWT access tokens, depending on protocol:
 
-1. Token đúng format và loại mong đợi.
-2. Chữ ký hợp lệ theo **thuật toán được cho phép**, khóa tin cậy và key ID/rotation được xử lý đúng.
-3. `iss` đúng **issuer** mà API tin cậy cho loại token ấy.
-4. `aud` chứa **audience** của API, tránh dùng token được phát cho dịch vụ khác.
-5. `exp`, `nbf`, `iat` theo các quy tắc thời gian và clock skew đã định.
-6. Claims bắt buộc, scope, client/subject binding và token status theo chính sách.
-7. **Authorization trên resource cụ thể** sau khi token đã được xác thực.
+1. Expected format and token type.
+2. Valid signature under an **explicitly allowlisted algorithm**, trusted key, and proper key-ID/rotation logic.
+3. `iss` matches an **issuer** trusted for this token type.
+4. `aud` includes this API's **audience**, rejecting tokens minted for other services.
+5. `exp`, `nbf`, and `iat` satisfy time and bounded clock-skew rules.
+6. Mandatory claims, scopes, client/subject bindings, and status per policy.
+7. **Resource-level authorization** after token verification.
 
-Không cho dữ liệu từ header không tin cậy tự chọn thuật toán hoặc khóa ngoài policy của server. Không chấp nhận token vô chữ ký hoặc token ID tùy ý chỉ vì một parser trả ra JSON đọc được.
+Never let untrusted token headers pick verification algorithms or arbitrary external keys outside server policy. Reject unsigned tokens or arbitrary ID tokens merely because a JSON parser decoded them.
 
-### Base64url không phải encryption
+### Base64url Is Not Encryption
 
-Payload một JWT dạng JWS thường có thể được **đọc** bởi người giữ token vì encode Base64url chỉ đổi cách biểu diễn. Không đặt password, secret hoặc dữ liệu cá nhân nhạy cảm trong claim chỉ vì token có chữ ký.
+JWS payloads are normally **readable** by anyone holding the token because Base64url is encoding, not secrecy. Never place passwords, secrets, or sensitive personal data in claims merely because a token is signed.
 
-Chữ ký chứng minh token không bị sửa ngoài điều kiện của thuật toán/khóa, **không che nội dung**. Nếu cần bảo mật nội dung token, chọn giao thức/định dạng phù hợp và bảo vệ kênh/lưu trữ.
+Signatures prevent undetected modification under key/algorithm assumptions—they **do not hide contents**. If confidentiality of claims is needed, choose an encrypted format/protocol and guard transit/storage.
 
-### Vấn đề thu hồi
+### The Revocation Challenge
 
-Một JWT access token còn `exp` nhưng user đã bị khóa có thể vẫn được validator cục bộ chấp nhận nếu hệ thống **không có cơ chế thu hồi/phiên bản quyền/introspection** thích hợp. TTL ngắn, denylist, key rotation hay phiên bản quyền đều có tradeoff; phải chọn theo độ trễ thu hồi chấp nhận được.
+An unexpired JWT whose user was suspended can still pass local signature checks unless systems implement **revocation, permission versioning, introspection, or short lifetimes**. Short TTLs, denylists, key rotation, and version stamps each involve trade-offs; choose based on tolerable revocation lag.
 
-### Không dùng decode như verify
+### Never Use `decode()` as `verify()`
 
-Một hàm giải mã payload thành JSON **không tự xác minh chữ ký**. Khi dùng thư viện JWT, cần gọi đúng chức năng **verify/validate** với các tham số bị giới hạn bởi cấu hình server, không tin nội dung token tự tuyên bố là hợp lệ.
+Decoding payload JSON **does not verify the signature**. Always call library **verify/validate** functions with server-enforced expected parameters, never trusting claims self-asserted inside the token.
 
-## 14. OAuth 2.0 và OpenID Connect: ủy quyền và đăng nhập liên kết
+## 14. OAuth 2.0 and OpenID Connect: Delegation and Federated Login
 
-**OAuth 2.0** là một framework ủy quyền, thường dùng để cấp token cho client truy cập tài nguyên theo quyền đã được chấp thuận trong một phạm vi. **OpenID Connect (OIDC)** xây dựng trên OAuth 2.0 để cung cấp lớp **định danh và xác thực** cho ứng dụng theo giao thức.
+**OAuth 2.0** is an authorization framework issuing scoped tokens for clients accessing protected resources. **OpenID Connect (OIDC)** builds an **identity and authentication** layer atop OAuth 2.0.
 
-### Vai trò khái niệm trong OAuth
+### Conceptual OAuth Roles
 
-- **Resource owner:** chủ thể sở hữu/quản lý quyền truy cập tài nguyên trong mô hình tương ứng.
-- **Client:** ứng dụng muốn truy cập.
-- **Authorization server:** cấp token sau quy trình phù hợp.
-- **Resource server:** API/tài nguyên được bảo vệ, kiểm tra token và authorization.
+- **Resource owner:** entity controlling access permissions to the resource.
+- **Client:** application requesting access.
+- **Authorization server:** issues tokens after authorized flows.
+- **Resource server:** protected API verifying tokens and permissions.
 
-### OAuth access token không mặc định là bằng chứng đăng nhập
+### An OAuth Access Token Is Not Automatically Login Proof
 
-Một ứng dụng nhận access token dùng để gọi `photos-api` không nên coi token đó tự là “ID token đăng nhập người dùng cho ứng dụng tôi”. OIDC có **ID token** với những yêu cầu kiểm tra riêng cho relying party/client.
+An app receiving an access token meant for `photos-api` must not treat it as an "ID token proving user login to my app." OIDC defines **ID tokens** with specific relying-party validation checks.
 
 ### Authorization Code + PKCE
 
-Một luồng phổ biến cho ứng dụng người dùng là **Authorization Code Flow với PKCE**:
+A standard interactive flow is **Authorization Code Flow with PKCE**:
 
 ```mermaid
 sequenceDiagram
@@ -610,98 +610,98 @@ sequenceDiagram
     participant C as Client App
     participant I as Authorization Server/IdP
     participant R as Resource API
-    U->>C: Bắt đầu đăng nhập/ủy quyền
-    C->>I: Authorization request + code challenge + state/nonce theo protocol
-    I->>U: Xác thực và lấy consent nếu cần
-    I-->>C: Authorization code qua redirect
-    C->>I: Đổi code + code verifier theo protocol
-    I-->>C: Tokens phù hợp
-    C->>R: Access token cho đúng audience
-    R-->>C: Resource sau authorization
+    U->>C: Start login/authorization
+    C->>I: Authorization request + code challenge + state/nonce per protocol
+    I->>U: Authenticate and collect consent if needed
+    I-->>C: Authorization code via redirect
+    C->>I: Exchange code + code verifier per protocol
+    I-->>C: Appropriate tokens
+    C->>R: Access token for matching audience
+    R-->>C: Resource after authorization
 ```
 
-**PKCE** ràng buộc lần đổi authorization code với proof ban đầu, giúp giảm rủi ro code interception theo threat model. Các tham số như `state`, `nonce`, redirect URI và issuer validation phục vụ những vai trò khác nhau; ứng dụng phải dùng đúng quy tắc cho protocol/flow của mình.
+**PKCE** binds code exchange to the original client challenge, mitigating code interception under applicable threat models. `state`, `nonce`, redirect URI matching, and issuer validation serve distinct roles—follow your protocol's exact rules.
 
-### Consent không đồng nghĩa quyền vô hạn
+### Consent Does Not Imply Unlimited Authority
 
-Người dùng đồng ý cho ứng dụng đọc một phạm vi dữ liệu không tự cấp quyền admin của toàn hệ thống. Access token vẫn phải có scope, audience và điều kiện đối tượng; API không được tin rằng đã có màn hình consent thì không cần kiểm tra quyền.
+User consent to read one scope never grants system-wide admin authority. Access tokens remain constrained by scope, audience, and object rules; APIs must never skip permission checks because consent occurred.
 
-### SSO và logout
+### SSO and Logout
 
-Single Sign-On (SSO) cho phép dùng một phiên với IdP để truy cập nhiều ứng dụng theo giao thức, nhưng **logout tại ứng dụng, logout IdP và thu hồi token downstream có thể là những hành động khác nhau**. Cần định nghĩa session lifecycle và các luồng front-channel/back-channel nếu sử dụng.
+Single Sign-On (SSO) lets one IdP session sign users into multiple apps, yet **app logout, IdP logout, and downstream token revocation can be separate actions**. Define session lifecycles and front-channel/back-channel logout flows explicitly when used.
 
-## 15. Xác thực máy với máy và danh tính dịch vụ
+## 15. Machine-to-Machine Authentication and Service Identity
 
-Không phải mọi yêu cầu đến từ con người. Một worker tự động có thể gọi API hóa đơn mỗi giờ, hoặc một service đọc message từ queue rồi ghi kết quả vào database.
+Not every caller is human. A scheduled worker calls an invoicing API hourly, or a consumer reads queue events and writes to a DB.
 
-### Service identity khác user identity
+### Service Identity Differs from User Identity
 
-`service:inventory-worker` có thể được xác thực là một chương trình/điểm cuối đáng tin theo cơ chế mTLS, workload identity hoặc token phù hợp. Điều đó **không đồng nghĩa** worker được đọc mọi dữ liệu mọi tenant.
+`service:inventory-worker` may authenticate reliably via mTLS, workload identity, or scoped tokens. That **does not mean** the worker may read every tenant's data.
 
-Một yêu cầu chạy thay người dùng có thể cần biết:
+Requests executed on a user's behalf may need:
 
-- **Actor:** service thực hiện request.
-- **Subject/on-behalf-of:** người dùng hoặc thực thể mà service đang phục vụ.
-- **Delegation:** quyền cụ thể đã được ủy quyền.
-- **Resource tenant/context:** dữ liệu thuộc tổ chức nào.
+- **Actor:** the service making the call.
+- **Subject / on-behalf-of:** the user or tenant being served.
+- **Delegation:** concrete delegated scope.
+- **Resource tenant/context:** which organization owns the target data.
 
-Các khái niệm này phải được thể hiện theo protocol được tin cậy, không dựa vào chuỗi `X-User-Id` do caller ngoài tự đặt.
+Represent these cleanly in trusted protocols—never trust an arbitrary caller-provided `X-User-Id`.
 
 ### mTLS
 
-**Mutual TLS** cho phép hai đầu xác thực lẫn nhau bằng chứng chỉ/khóa theo cấu hình trust và policy. Nó có thể giúp xác định danh tính service ở lớp kênh truyền, nhưng **resource server vẫn phải ánh xạ chứng chỉ/service identity sang permissions và kiểm tra thao tác cụ thể**.
+**Mutual TLS** lets both sides authenticate via certificates/keys under trusted CAs and policies. It establishes channel-level service identity, yet **resource servers still must map certificates/identities to permissions and verify specific operations**.
 
-### API key
+### API Keys
 
-API key thường là bearer secret hoặc định danh kèm bí mật, dùng cho truy cập từ client/service trong những hệ thống nhất định. Thiết kế nên:
+API keys act as bearer secrets or credentialed client IDs in select architectures. Sound design requires:
 
-- Cấp key riêng cho từng client/ứng dụng và phạm vi.
-- Chỉ lưu/truyền theo cách phù hợp, tránh đưa vào URL/log.
-- Hỗ trợ rotation/revocation.
-- Rate-limit và giám sát theo key.
-- Không coi một key dùng chung cho mọi service là danh tính đủ chi tiết để audit.
+- Unique keys per client/app and minimal scope.
+- Secure storage and transport outside URLs/logs.
+- Rotation and revocation support.
+- Per-key rate limiting and monitoring.
+- Never sharing one key across many services if individual accountability is needed.
 
-### Workload identity và secret rotation
+### Workload Identity and Secret Rotation
 
-Trong hạ tầng hiện đại, hệ thống có thể cấp token ngắn hạn dựa trên danh tính workload được xác thực, giảm nhu cầu gắn secret tĩnh dài hạn vào source code. Nhưng điều kiện bootstrap, quyền cấp token và rotation vẫn phải bảo vệ. Một credential hết hạn/được rotate không được làm toàn bộ retry loop ghi log token ra ngoài khi lỗi.
+Modern platforms issue short-lived tokens tied to verified workload identities, cutting static secrets in source code. Still guard bootstrap steps, token minting rights, and rotation transitions so expired credentials never trigger retry loops dumping tokens into error logs.
 
-## 16. Authorization như một hàm quyết định
+## 16. Authorization as a Decision Function
 
-Xác thực trả lời **ai đang yêu cầu**. Phân quyền trả lời **yêu cầu đó có được phép không** theo chính sách của hệ thống.
+Authentication answers **who is asking**. Authorization answers **whether the request is permitted** under policy.
 
-Một cách mô hình hóa:
+Formal representation:
 
 \[
 \operatorname{Allow}(s,a,r,c)\in\{\mathrm{true},\mathrm{false}\},
 \]
 
-trong đó:
+where:
 
-- `s` (*subject/principal*): chủ thể.
-- `a` (*action*): thao tác, ví dụ read, update, delete, approve.
-- `r` (*resource*): đối tượng cụ thể, ví dụ đơn hàng OD-17.
-- `c` (*context*): tenant, thời gian, môi trường, trạng thái đối tượng và thuộc tính liên quan.
+- `s` (*subject/principal*): the acting entity.
+- `a` (*action*): e.g., read, update, delete, approve.
+- `r` (*resource*): specific object, e.g., order OD-17.
+- `c` (*context*): tenant, time, environment, object state, and related attributes.
 
-Ví dụ:
+Example:
 
 ```text
 Allow(user=42, action="orders.read", resource=OD-17, context=tenant-A)
-=> true nếu policy và dữ liệu đáng tin cùng xác nhận.
+=> true if policy and trusted data confirm.
 
 Allow(user=42, action="orders.delete", resource=OD-17, context=tenant-A)
-=> có thể false dù read=true.
+=> may be false even when read=true.
 ```
 
-### Permission là cặp hành động–đối tượng hoặc phạm vi
+### Permissions Pair Actions with Objects or Scopes
 
-Một role `report-viewer` có thể cho phép:
+A `report-viewer` role might grant:
 
 ```text
-reports.list  trong tenant A
-reports.read  với report thuộc tenant A
+reports.list  within tenant A
+reports.read  on reports in tenant A
 ```
 
-nhưng không cho phép:
+while denying:
 
 ```text
 reports.delete
@@ -709,38 +709,38 @@ users.grant_admin
 secrets.read
 ```
 
-**Scope** thường là phạm vi quyền trong một token hoặc policy, nhưng phạm vi ấy vẫn phải được ánh xạ tới **resource và context đang thao tác**.
+**Scope** bounds capabilities inside a token or policy, yet still must resolve against **specific target resources and context**.
 
-### Default deny
+### Default Deny
 
-Một chính sách an toàn thường dùng:
+Sound policy defaults to:
 
 \[
-\text{Nếu không chứng minh được Allow, quyết định Deny.}
+\text{If Allow cannot be proven, decide Deny.}
 \]
 
-Nguyên tắc này đặc biệt quan trọng khi thiếu field, tenant không xác định, token không hợp lệ hoặc policy service bị lỗi. Tuy vậy cần thiết kế các đường **khôi phục/hỗ trợ vận hành** có kiểm soát để tránh sự cố availability khi policy store không hoạt động.
+This matters especially when fields are missing, tenant is unknown, tokens fail validation, or policy engines error out. Still design controlled **recovery/operational paths** to avoid availability collapse if policy stores go down.
 
-### Chính sách phải được thực thi tại điểm đáng tin
+### Enforce Policies at a Trusted Boundary
 
-Giao diện có thể ẩn nút “Xóa”, nhưng user vẫn có thể gửi HTTP request trực tiếp. Vì vậy authorization phải được **enforce ở server/resource boundary**, không dựa riêng vào trạng thái UI hoặc logic JavaScript trên trình duyệt.
+UIs can hide "Delete" buttons, yet users can still fire direct HTTP requests. Enforce authorization at the **server / resource boundary**, never relying solely on UI state or browser JS.
 
-## 17. Mô hình access-control matrix, ACL và capability
+## 17. Access-Control Matrices, ACLs, and Capabilities
 
-Trong tư duy khoa học máy tính, một hệ thống có thể được mô hình bằng **ma trận truy cập**:
+In computer science terms, access rules can be modeled as an **access control matrix**:
 
-| Subject \ Resource | Đơn OD-1 | Đơn OD-2 | Danh mục sản phẩm | Bảng nhân viên |
+| Subject \ Resource | Order OD-1 | Order OD-2 | Product Catalog | Employee Table |
 | --- | --- | --- | --- | --- |
-| Khách Lan | read | deny | read | deny |
-| Khách Minh | deny | read | read | deny |
-| Nhân viên hỗ trợ | read theo tenant/policy | read theo tenant/policy | read | deny |
-| Quản trị nhân sự | deny | deny | read | read/update |
+| Customer Lan | read | deny | read | deny |
+| Customer Minh | deny | read | read | deny |
+| Support Staff | read per tenant/policy | read per tenant/policy | read | deny |
+| HR Admin | deny | deny | read | read/update |
 
-Các ô thể hiện **tập thao tác** được phép, không chỉ yes/no nếu mỗi tài nguyên có nhiều hành động.
+Cells list **allowed action sets**, not just yes/no when resources support multiple operations.
 
 ### Access Control List (ACL)
 
-Với mỗi **resource**, lưu danh sách principal/role và quyền được cấp cho nó. Ví dụ:
+Attached per **resource**, an ACL lists authorized principals/roles and actions:
 
 ```text
 Document DOC-7:
@@ -749,27 +749,27 @@ Document DOC-7:
     viewer: user:81      -> read
 ```
 
-ACL phù hợp một số hệ thống chia sẻ file và tài liệu, nhưng cần xử lý inheritance, nhóm, thu hồi và cách policy mặc định tương tác.
+ACLs suit document/file sharing, though they require clear handling of inheritance, groups, revocation, and defaults.
 
-### Capability
+### Capabilities
 
-Một **capability** là tham chiếu/credential chứa quyền đối với tài nguyên theo mô hình hệ thống. Sở hữu capability có thể cho phép thao tác mà không cần tra ACL theo cùng cách, tùy implementation.
+A **capability** is an unforgeable reference/credential encapsulating authority over a resource. Possessing a valid capability grants permitted access without inspecting a central ACL in the same way, depending on implementation.
 
-Khả năng ủy quyền, truyền capability, thu hồi hoặc giới hạn thời hạn cần được thiết kế rõ. Không xem “link chia sẻ có token bí mật” là hoàn toàn vô hại: ai có link/token có thể có quyền trong phạm vi link, và link có thể bị lộ.
+Delegation, transfer, revocation, and expiration of capabilities require explicit design. Never treat a "secret share link with embedded token" as harmless: anyone holding the link/token wields its granted power, and links leak easily.
 
-### ACL/capability và RBAC/ABAC có thể kết hợp
+### ACL/Capabilities Combine Well with RBAC/ABAC
 
-Một ứng dụng có thể:
+One app might:
 
-- Dùng role `editor` cho quyền chung.
-- Dùng ACL để chia sẻ tài liệu cụ thể.
-- Dùng attribute tenant, trạng thái khóa, độ nhạy và thời gian để hạn chế thêm.
+- Use role `editor` for general functional rights.
+- Use ACLs for sharing specific documents.
+- Use attributes like tenant, lock state, classification, and time for finer constraints.
 
-Các mô hình không nhất thiết loại trừ nhau. Điều quan trọng là có **quy tắc tổng hợp** rõ khi nhiều nguồn quyền cùng áp dụng.
+Models are not mutually exclusive. What matters is a clear **policy combination rule** when multiple sources apply.
 
-## 18. RBAC: quyền theo vai trò
+## 18. RBAC: Role-Based Access Control
 
-**Role-Based Access Control (RBAC)** gán permission cho role và role cho user/principal. Thay vì cấp trực tiếp từng quyền lẻ cho hàng nghìn người, hệ thống quản lý nhóm quyền có tên và ý nghĩa.
+**Role-Based Access Control (RBAC)** assigns permissions to roles and roles to users/principals. Instead of managing thousands of raw per-user permission entries, admins manage meaningful named roles.
 
 ```mermaid
 flowchart LR
@@ -781,32 +781,32 @@ flowchart LR
     R2 --> P3["reports.create"]
 ```
 
-### Mô hình quan hệ
+### Relational Model
 
-Gọi:
+Let:
 
-- `U` là tập user.
-- `R` là tập role.
-- `P` là tập permission.
-- `UA\subseteq U\times R` là quan hệ user–role.
-- `PA\subseteq R\times P` là quan hệ role–permission.
+- `U` be the set of users.
+- `R` be the set of roles.
+- `P` be the set of permissions.
+- `UA\subseteq U\times R` be the user–role assignment relation.
+- `PA\subseteq R\times P` be the role–permission assignment relation.
 
-Quyền hiệu lực của user `u` có thể được tính:
+Effective permissions for user `u` can be expressed as:
 
 \[
 \operatorname{Perm}(u)
 =\{p\in P:\exists r\in R,\ (u,r)\in UA\land(r,p)\in PA\}.
 \]
 
-Đây là mô hình RBAC đơn giản, chưa tính session activation, role hierarchy hay ràng buộc xung đột nhiệm vụ.
+This is basic flat RBAC, omitting session activation, role hierarchies, and separation-of-duties constraints.
 
-### Vì sao RBAC dễ quản lý?
+### Why Is RBAC Easy to Administer?
 
-Khi người dùng chuyển từ role viewer sang editor, quản trị viên thay **gán role**, không phải duyệt và sửa từng permission lẻ trên mọi API.
+When a user moves from viewer to editor, admins update **role membership** rather than hunting down individual permissions across every API.
 
-### Role explosion
+### Role Explosion
 
-Nếu mỗi nhóm, tenant, dự án, trạng thái và vùng dữ liệu đều được biểu diễn thành một role riêng, số role có thể tăng rất nhanh:
+Encoding every group, tenant, project, state, and region into separate roles causes explosive growth:
 
 ```text
 editor-tenant-A-project-1
@@ -815,23 +815,23 @@ editor-tenant-B-project-1
 ...
 ```
 
-Khi đó nên cân nhắc **role cho chức năng** và **attribute/relationship cho phạm vi**, thay vì tạo role cho mọi tổ hợp.
+Prefer **roles for functional capabilities** paired with **attributes/relationships for scope**, rather than minting a role per combination.
 
-### Role hierarchy và separation of duties
+### Role Hierarchies and Separation of Duties
 
-Một hệ có thể cho role quản lý kế thừa quyền của role nhân viên, nhưng kế thừa phải được định nghĩa theo policy và tránh vô tình tạo quyền mạnh.
+Systems may let manager roles inherit staff permissions, provided inheritance obeys policy and avoids unintended privilege creep.
 
-**Separation of Duties (SoD)** tách những trách nhiệm nhạy cảm, ví dụ người tạo yêu cầu chi tiền không thể tự duyệt yêu cầu đó. Hai người cùng có role `finance` không đủ nếu hệ thống không kiểm tra **người tạo khác người duyệt** ở chính giao dịch.
+**Separation of Duties (SoD)** splits sensitive workflows—for instance, the person requesting a payment cannot approve it. Checking only that two staff members hold role `finance` is insufficient unless the transaction itself verifies **requester differs from approver**.
 
-## 19. ABAC: thuộc tính của chủ thể, tài nguyên và ngữ cảnh
+## 19. ABAC: Subject, Resource, and Context Attributes
 
-**Attribute-Based Access Control (ABAC)** quyết định quyền từ những thuộc tính đáng tin của subject, resource, action và environment.
+**Attribute-Based Access Control (ABAC)** evaluates policies against trusted attributes of subjects, resources, actions, and environment.
 
-Ví dụ chính sách:
+Example policy:
 
-> “Cho phép đọc tài liệu khi user thuộc cùng tenant, có chức năng đọc tài liệu, mức phân loại của tài liệu không vượt quyền được cấp, và tài liệu không ở trạng thái pháp lý hạn chế.”
+> "Allow document reads when the user belongs to the same tenant, holds read capability, has clearance at or above the document classification, and the document is not under legal hold."
 
-Một mô hình khái niệm:
+Conceptual expression:
 
 \[
 \operatorname{Allow}(u,\mathrm{read},d,c)=
@@ -842,7 +842,7 @@ Một mô hình khái niệm:
 \land\mathrm{ContextOK}(c).
 \]
 
-### Ví dụ policy
+### Policy Example
 
 ```python
 def may_view_document(principal, document, context) -> bool:
@@ -859,83 +859,83 @@ def may_view_document(principal, document, context) -> bool:
     return True
 ```
 
-**Quan trọng:** đây là pseudo-implementation minh họa. Các thuộc tính `principal` và `document` phải lấy từ **nguồn đáng tin**, không lấy `tenant_id` hay `permissions` do caller tự gửi trong body/query. Cần thêm validation về loại và giá trị, xử lý lỗi/thiếu field, policy precedence và audit trước khi triển khai thật.
+**Important:** this is illustrative pseudocode. `principal` and `document` attributes must come from **trusted stores**, never caller-supplied `tenant_id` or `permissions` in request payloads. Production code also needs type/value validation, missing-field handling, precedence rules, and auditing.
 
-### Lợi ích và chi phí
+### Benefits and Costs
 
-ABAC cho phép diễn tả quyền theo ngữ cảnh linh hoạt hơn RBAC đơn giản, nhưng:
+ABAC captures rich contextual policies beyond simple RBAC, yet:
 
-- Policy có thể khó đọc và khó kiểm thử hơn.
-- Attribute có thể stale, bị thay trong thời gian xử lý.
-- Nguồn thuộc tính có thể không đáng tin.
-- Caching policy decision có thể tạo cửa sổ giữ quyền cũ.
+- Policies can grow harder to read and test.
+- Attributes can go stale or mutate mid-flight.
+- Attribute sources might lack trust.
+- Decision caching introduces stale-grant windows.
 
-Vì vậy không chỉ hỏi “chính sách đúng không”, mà còn hỏi **dữ liệu đầu vào của chính sách đến từ đâu và mới tới mức nào**.
+Always check **where policy inputs originate and how fresh they are**, not just policy syntax.
 
-## 20. ReBAC: phân quyền theo quan hệ
+## 20. ReBAC: Relationship-Based Access Control
 
-**Relationship-Based Access Control (ReBAC)** biểu diễn quyền bằng **quan hệ giữa các chủ thể và tài nguyên**, rất phù hợp với hệ thống nhiều tổ chức, nhóm, dự án và tài liệu.
+**Relationship-Based Access Control (ReBAC)** derives permissions from **relationships among subjects and resources**, fitting multi-org, group, project, and document hierarchies well.
 
-Ví dụ đồ thị:
+Example graph:
 
 ```mermaid
 flowchart LR
-    U["User Lan"] -- "member" --> T["Team Kế toán"]
-    T -- "editor" --> P["Project Báo cáo"]
+    U["User Lan"] -- "member" --> T["Accounting Team"]
+    T -- "editor" --> P["Reports Project"]
     P -- "contains" --> D["Document DOC-12"]
 ```
 
-Một policy có thể cho phép Lan cập nhật DOC-12 nếu Lan là thành viên Team Kế toán và team có quan hệ editor với project chứa tài liệu.
+A policy can permit Lan to edit DOC-12 because Lan is a member of Accounting Team, which holds editor relationship on the project containing DOC-12.
 
-### Đồ thị quan hệ không tự cho phép mọi đường
+### Not Every Graph Path Grants Permission
 
-Nếu `Lan→Team→Project→Document` tồn tại, vẫn cần xác định **loại cạnh nào** có ý nghĩa cấp quyền và phép hợp thành nào được phép. Quan hệ `follows` hoặc `viewed` không nên vô tình bị coi là quan hệ `editor`.
+Even when `Lan→Team→Project→Document` connects, policy must define **which edge types** propagate rights and how composition works. `follows` or `viewed` edges must never silently confer `editor` rights.
 
-### Bài toán thay đổi quan hệ
+### Handling Relationship Updates
 
-Khi Lan rời Team Kế toán, hệ thống phải cập nhật quyền hiệu lực. Nếu các service cache danh sách membership trong 10 phút, Lan có thể tiếp tục được cho phép trong khoảng ấy theo thiết kế; mức chấp nhận được tùy độ nhạy.
+When Lan leaves Accounting Team, effective permissions must update. If services cache team memberships for 10 minutes, Lan retains cached access for that window by design—acceptable lag depends on data sensitivity.
 
-### Kết hợp RBAC, ABAC, ReBAC
+### Combining RBAC, ABAC, and ReBAC
 
-Ví dụ:
+Example:
 
 ```text
-Allow document.update nếu:
-    user có chức năng editor chung (RBAC)
-    AND user có quan hệ editor tới project chứa document (ReBAC)
+Allow document.update if:
+    user holds general editor capability (RBAC)
+    AND user holds editor relationship to parent project (ReBAC)
     AND document.tenant_id == user.active_tenant_id (ABAC)
     AND document.status != "archived" (ABAC)
 ```
 
-Đây là một mô hình tổ hợp. Nếu thiết kế thay `AND` thành `OR` sai chỗ, quyền có thể mở rộng vượt ý định. **Policy composition** là phần phải được đặc tả và kiểm thử rõ.
+Composed rules must be specified and tested carefully—accidentally flipping `AND` to `OR` can open unintended access.
 
-## 21. PEP, PDP và nơi thực thi chính sách
+## 21. PEP, PDP, and Where Policy Is Enforced
 
-Trong thiết kế kiểm soát truy cập, hai vai trò khái niệm thường được phân biệt:
+Access-control architectures separate two conceptual roles:
 
-- **Policy Enforcement Point (PEP):** điểm nhận request và **thực thi** quyết định, cho phép hay từ chối thao tác.
-- **Policy Decision Point (PDP):** thành phần **đánh giá** chính sách để đưa ra quyết định.
+- **Policy Enforcement Point (PEP):** intercepts requests and **enforces** allow/deny decisions.
+- **Policy Decision Point (PDP):** evaluates policies to produce decisions.
 
-Có thể còn có **Policy Information Point (PIP)** cung cấp thuộc tính và **Policy Administration Point (PAP)** quản lý chính sách theo kiến trúc.
+Architectures may also include **Policy Information Points (PIPs)** supplying attributes and **Policy Administration Points (PAPs)** managing policies.
 
 ```mermaid
 flowchart LR
     C["Caller"] --> PEP["PEP: API/DB boundary"]
     PEP --> PDP["PDP: evaluate policy"]
-    PDP --> PIP["Nguồn thuộc tính đáng tin"]
+    PDP --> PIP["Trusted attribute source"]
     PIP --> PDP
     PDP -- "Allow / Deny + obligations" --> PEP
-    PEP --> DB[("Dữ liệu nếu Allow")]
+    PEP --> DB[("Data if Allow")]
     PEP --> AUD["Audit event"]
 ```
 
-### PDP có thể nằm cùng process hoặc ở dịch vụ riêng
+### PDPs May Run In-Process or as Separate Services
 
-Không phải mọi ứng dụng cần một authorization server độc lập. Với hệ thống nhỏ, một hàm policy được dùng nhất quán trong service có thể dễ kiểm soát hơn. Khi số service/policy tăng, tách một policy engine có thể giúp thống nhất nhưng đồng thời thêm **network latency, availability và caching**.
+Not every app needs an external authorization server. Smaller systems benefit from a shared, consistently invoked in-process policy module. As services proliferate, centralized PDPs unify logic while adding **network latency, availability dependencies, and caching concerns**.
 
-### Không thực hiện side effect trước khi kiểm tra
+### Never Execute Side Effects Before Checking Policy
 
-Sai về thứ tự:
+Broken order:
 
 ```text
 UPDATE balance
@@ -945,39 +945,39 @@ ELSE:
     return 403
 ```
 
-Khi kiểm tra quyền sau thay đổi, việc trả 403 không “hoàn tác” được side effect đã commit. PEP phải ngăn thao tác trái phép **trước/đồng thời với điểm ghi có hiệu lực** theo transaction đúng.
+Checking permissions after mutation cannot undo committed effects. The PEP must block unauthorized operations **before or atomically with the authoritative write** inside proper transactions.
 
-### Không dùng “fail open” vô tình
+### Avoid Accidental Fail-Open
 
-Nếu PDP timeout, code như:
+If the PDP times out, writing:
 
 ```python
 try:
     allowed = policy_check()
 except Exception:
-    allowed = True  # Sai cho tài nguyên cần bảo vệ.
+    allowed = True  # Wrong for protected resources.
 ```
 
-có thể biến sự cố authorization thành **bỏ qua phân quyền**. Default deny là nguyên tắc phù hợp cho các thao tác nhạy cảm; với hệ thống cần availability cao, thiết kế policy cache và điều kiện sử dụng khi mất kết nối phải được **định nghĩa tường minh**.
+turns an authorization outage into **complete permission bypass**. Default deny suits sensitive operations; high-availability systems needing fallback must specify **explicitly designed policy caches and outage constraints**.
 
-### Không nhầm policy decision với policy enforcement
+### Never Confuse Policy Decision with Enforcement
 
-Một PDP trả `allow` không bảo đảm backend sẽ tuân theo nếu developer bỏ qua kết quả ở một endpoint. Cần kiểm thử **mỗi entry point**: HTTP, background job, GraphQL resolver, batch export, WebSocket, CLI nội bộ và thao tác DB.
+A PDP returning `allow` guarantees nothing if one endpoint forgets to invoke or obey it. Verify enforcement across **every entry point**: HTTP handlers, background jobs, GraphQL resolvers, batch exports, WebSockets, internal CLIs, and DB operations.
 
-## 22. IDOR/BOLA: truy cập sai đối tượng khi chỉ kiểm tra đã đăng nhập
+## 22. IDOR/BOLA: Accessing Wrong Objects When Only Login Is Checked
 
-**Insecure Direct Object Reference (IDOR)** và **Broken Object Level Authorization (BOLA)** chỉ nhóm lỗi mà user có thể dùng một định danh đối tượng để truy cập tài nguyên **không thuộc quyền của mình**. Đây là một trong những lỗi API nguy hiểm nhất vì API trông rất hợp lệ.
+**Insecure Direct Object Reference (IDOR)** and **Broken Object Level Authorization (BOLA)** describe flaws where users supply an object identifier to access resources **they are not authorized to touch**. These are among the severest API flaws because requests look completely normal.
 
-### Ví dụ
+### Example
 
-API:
+API call:
 
 ```http
 GET /api/invoices/INV-0027
 Authorization: Bearer <token-user-A>
 ```
 
-Server kiểm tra token hợp lệ rồi:
+The server validates the token and runs:
 
 ```sql
 SELECT *
@@ -985,11 +985,11 @@ FROM invoices
 WHERE invoice_id = :invoice_id;
 ```
 
-Nếu không kiểm tra tenant/owner/policy, user A có thể đọc hóa đơn của user B chỉ bằng cách chỉ ra `invoice_id` khác. Vấn đề **không phải** ID quá dễ đoán; ngay cả UUID ngẫu nhiên cũng không thay quyền truy cập.
+Without checking tenant/owner/policy, User A reads User B's invoice merely by supplying a different `invoice_id`. The flaw is **not** guessable IDs; even random UUIDs never substitute for access control.
 
-### Query ràng buộc phạm vi
+### Scoping Queries
 
-Một ví dụ đơn giản hơn:
+A tighter query:
 
 ```sql
 SELECT invoice_id, amount_minor, status
@@ -998,38 +998,38 @@ WHERE invoice_id = :invoice_id
   AND tenant_id = :authenticated_tenant_id;
 ```
 
-Trong đó `:authenticated_tenant_id` phải lấy từ ngữ cảnh đã được xác thực/ủy quyền tại server, **không tin tham số tenant_id do client tự chọn**. Nếu tài nguyên còn có chính sách owner, chia sẻ, trạng thái pháp lý, query cần phối hợp kiểm tra phù hợp; **same tenant** không tự cấp mọi quyền.
+Here `:authenticated_tenant_id` must originate from server-verified auth/authz context—**never trust a client-supplied `tenant_id`**. Where owner, sharing, or legal-hold rules apply, enforce those too; **same tenant** does not imply blanket visibility.
 
-### Read, update, delete đều cần kiểm tra
+### Check Read, Update, and Delete Equally
 
-Không chỉ endpoint GET. Một user có thể bị từ chối đọc nhưng vẫn gửi:
+Never guard only `GET`. A user denied reads might still send:
 
 ```http
 PATCH /api/invoices/INV-0027
 DELETE /api/invoices/INV-0027
 ```
 
-Mỗi thao tác có permission riêng. Việc frontend không hiển thị nút không thay server-side authorization.
+Each action demands its own permission check. Hiding UI buttons never substitutes for server-side enforcement.
 
-### Kết quả 403 và 404
+### Choosing Between 403 and 404
 
-Khi tài nguyên tồn tại nhưng user không có quyền, có hệ thống trả **403 Forbidden**, có hệ thống dùng **404 Not Found** để không xác nhận sự tồn tại của tài nguyên. Lựa chọn phải nhất quán với threat model và hợp đồng API; đừng làm lộ sự tồn tại qua chênh lệch thông báo, thời gian và các endpoint khác.
+When a record exists outside the user's rights, some APIs return **403 Forbidden** while others return **404 Not Found** to avoid confirming existence. Stay consistent with your threat model and API contract, avoiding existence leaks via differing error strings, timings, or sibling endpoints.
 
-### Không nhầm phân trang với bảo mật
+### Never Mistake Pagination for Authorization
 
-API list trả 20 hóa đơn/trang nhưng nếu query danh sách **không lọc tenant**, nó đã lộ dữ liệu dù endpoint detail được bảo vệ. Authorization phải kiểm soát **mọi tập kết quả**, bao gồm search, export, aggregation và count.
+A listing endpoint returning 20 invoices per page **without tenant/owner filtering** leaks data even if the detail endpoint is hardened. Authorization must constrain **every result path**, including search, exports, aggregations, and counts.
 
-## 23. Multi-tenancy: cùng hệ thống, khác ranh giới dữ liệu
+## 23. Multi-Tenancy: Shared Infrastructure, Separate Data Boundaries
 
-Một ứng dụng SaaS có thể phục vụ nhiều tổ chức trong cùng cơ sở dữ liệu hoặc hạ tầng. Mỗi tổ chức là một **tenant** theo mô hình ứng dụng. User có thể thuộc **một hoặc nhiều tenant**, với vai trò khác nhau ở từng tenant.
+A SaaS application serves multiple organizations in shared databases or infrastructure. Each organization is a **tenant**. Users may belong to **one or multiple tenants** with different roles in each.
 
-### Ba lớp cần khớp nhau
+### Three Layers That Must Agree
 
-1. **Subject membership:** user hiện đang được cấp quyền trong tenant nào?
-2. **Resource ownership:** đối tượng thuộc tenant nào?
-3. **Action policy:** trong tenant đó, user có vai trò/quan hệ/thao tác tương ứng không?
+1. **Subject membership:** in which tenants is the user authorized?
+2. **Resource ownership:** which tenant owns the target record?
+3. **Action policy:** inside that tenant, does the user hold the required role, relationship, and permission?
 
-Ví dụ:
+Example:
 
 ```text
 user:42
@@ -1041,15 +1041,15 @@ document:777
   classification:internal
 ```
 
-User có role admin ở tenant A **không mặc định** có quyền admin với document 777 ở tenant B.
+Admin rights in Tenant A **do not grant** admin rights over Document 777 in Tenant B.
 
-### Chọn active tenant
+### Selecting Active Tenant
 
-Một giao diện có thể cho user chọn tenant đang làm việc. Giá trị `active_tenant_id` cần được kiểm tra với **membership đáng tin và resource target**. Không được lấy `X-Tenant-Id` do client gửi rồi coi đó là quyền admin tương ứng.
+UIs may let users switch active workspaces. Validate `active_tenant_id` against **verified memberships and target resources**. Never trust a raw client header `X-Tenant-Id` as proof of admin authority there.
 
-### Scoping trong database
+### Database Scoping
 
-Một pattern hữu ích:
+Useful pattern:
 
 ```sql
 UPDATE documents
@@ -1059,115 +1059,115 @@ WHERE id = :document_id
   AND owner_user_id = :authenticated_user_id;
 ```
 
-Đây là **một ví dụ policy owner-only**, không bao quát sharing/role/ABAC. Server cần kiểm tra affected rows, xử lý transaction và bảo vệ dữ liệu ngược chiều. Ở hệ lớn, có thể dùng **Row-Level Security (RLS)** làm defense in depth, nhưng phải cấu hình DB role, session context và connection pooling cẩn thận.
+This illustrates an **owner-only policy**, omitting sharing/RBAC/ABAC. Servers must check affected row counts, run inside transactions, and guard return paths. Large systems can add **Row-Level Security (RLS)** for defense in depth, configuring DB roles, session variables, and connection pools carefully.
 
-### Không để tenant “rơi khỏi” pipeline
+### Keep Tenant Context Through the Entire Pipeline
 
-Rò rỉ dữ liệu còn có thể xuất hiện ở:
+Leaks happen whenever tenant drops out of:
 
-- Cache key chỉ dùng `document_id` mà thiếu tenant.
-- Search index không lọc tenant.
-- Object storage path hoặc pre-signed URL được cấp quá rộng.
-- Background export chạy service account nhưng không giới hạn scope.
-- Queue event thiếu tenant, consumer dùng context mặc định.
-- Metrics hoặc report tổng hợp không áp row filter.
+- Cache keys keyed only by `document_id`.
+- Search indices lacking tenant filters.
+- Overly broad object storage paths or pre-signed URLs.
+- Background exports running under service accounts without tenant scoping.
+- Queue events missing tenant IDs where consumers apply default context.
+- Aggregate metrics or summary reports omitting row filters.
 
-**Ranh giới tenant phải theo dữ liệu qua mọi đường truy cập**, không chỉ màn hình chính.
+**Tenant boundaries must travel everywhere data goes**, not only primary UI routes.
 
-## 24. Least privilege, deny-by-default và phân tách nhiệm vụ
+## 24. Least Privilege, Deny-by-Default, and Separation of Duties
 
-**Nguyên tắc đặc quyền tối thiểu (least privilege)** yêu cầu mỗi principal chỉ có những quyền **cần thiết** để hoàn thành nhiệm vụ trong **phạm vi, thời gian và điều kiện** đã được xác định.
+The **principle of least privilege** limits every principal to **only the rights required** to finish its task within defined **scope, duration, and conditions**.
 
-### Ví dụ tài khoản dịch vụ
+### Service Account Example
 
-Thay vì:
+Instead of:
 
 ```text
 service:reporting
 role:database-superuser
 ```
 
-có thể cấp:
+grant:
 
 ```text
 service:reporting
-permission:SELECT đối với reporting_view thuộc tenant/phạm vi đã định
-permission:ghi vào khu vực output riêng
-no permission:DELETE bảng giao dịch, ALTER schema, đọc secret
+permission:SELECT on reporting_view scoped to defined tenant/boundary
+permission:write strictly to dedicated output prefix
+no permission:DELETE transaction tables, ALTER schemas, read secrets
 ```
 
-Nếu service bị khai thác, phạm vi tác động được giảm theo quyền thực cấp. Least privilege không làm bug biến mất nhưng **giảm blast radius**.
+If compromised, blast radius shrinks to the granted permissions. Least privilege does not prevent bugs, yet **bounds impact**.
 
-### Theo thời gian
+### Time-Bounded Privilege
 
-Một người cần quyền admin để sửa một sự cố có thể được cấp **quyền tạm thời** qua quy trình phê duyệt và hết hạn. Cần audit ai yêu cầu, ai duyệt, từ lúc nào, thu hồi lúc nào.
+Engineers resolving an incident may receive **temporary elevated access** through approval workflows with automatic expiry. Audit requester, approver, activation window, and revocation.
 
-### Phân tách nhiệm vụ
+### Separation of Duties
 
-Trong thanh toán:
+In payments:
 
-- Người tạo yêu cầu chuyển tiền không được duyệt chính yêu cầu đó.
-- Người có quyền cập nhật số tài khoản nhận không mặc định có quyền phê duyệt chuyển tiền.
-- Người quản trị hệ thống không nhất thiết được đọc dữ liệu khách hàng nguyên bản.
+- Whoever initiates a transfer cannot approve that same transfer.
+- Whoever updates payee bank accounts cannot unilaterally approve payouts.
+- Infrastructure administrators need not read raw customer business payloads.
 
-SoD phải được kiểm tra ở **giao dịch**, không chỉ trong danh sách role. Một người có hai role do nhiều nguồn cấp có thể vô tình phá chính sách nếu không có ràng buộc.
+Enforce SoD on **live transactions**, not solely in role catalogs. Holding two roles via separate groups must never silently violate SoD.
 
-### Break-glass access
+### Break-Glass Access
 
-Tình huống khẩn cấp có thể cần đường truy cập nâng quyền được giám sát. Đường này phải có **trường hợp kích hoạt, phê duyệt hoặc kiểm soát thay thế, thời hạn, ghi nhận đầy đủ và rà soát sau sự kiện**, tránh tạo một “mật khẩu admin vĩnh viễn dùng chung” không thể truy trách nhiệm.
+Emergencies may warrant monitored emergency access. Protect break-glass paths with **explicit activation criteria, approvals or compensating controls, short expiration, full auditing, and post-event review**—never one permanent shared admin password lacking individual accountability.
 
-## 25. Phân quyền từ OS và database tới business logic
+## 25. Authorization from OS and Database Up to Business Logic
 
-Các cơ chế bảo vệ hoạt động ở nhiều tầng:
+Controls reinforce one another across layers:
 
-| Tầng | Principal thường được thấy | Kiểm soát ví dụ |
+| Layer | Typical Principal | Example Control |
 | --- | --- | --- |
-| OS/filesystem | UID/GID, token process, ACL | Process có được mở tệp hoặc socket không? |
-| Network | IP/port/identity kết nối theo policy | Kết nối tới DB port có được phép không? |
-| Transport/TLS | Endpoint/chứng chỉ theo giao thức | Channel có xác thực và bảo mật không? |
-| Database | DB user/role, RLS/session context | Query có được đọc bảng/hàng nhất định không? |
-| Application | End user/tenant/role/relationship | User có được xem invoice này không? |
-| Domain transaction | Người tạo/duyệt/trạng thái nghiệp vụ | Có được xác nhận thanh toán này không? |
+| OS / filesystem | UID/GID, process token, ACL | May the process open this file or socket? |
+| Network | Connection IP/port/identity per policy | Are connections to the DB port allowed? |
+| Transport / TLS | Protocol endpoint/certificate | Is the channel authenticated and confidential? |
+| Database | DB user/role, RLS/session context | May this query read specific tables or rows? |
+| Application | End user / tenant / role / relationship | May this user view this invoice? |
+| Domain transaction | Creator / approver / business state | May this payment be approved now? |
 
-### Lớp dưới không tự thay lớp trên
+### Lower Layers Do Not Replace Upper Layers
 
-Một DB user `app_rw` có quyền `SELECT` mọi hóa đơn để phục vụ ứng dụng. Nếu API không kiểm tra caller, **DB permission vẫn cho ứng dụng lấy hóa đơn của người khác**. Ngược lại, dù API kiểm tra đúng, một DB credential bị lộ với quyền quá rộng vẫn có thể gây thiệt hại.
+DB user `app_rw` needs `SELECT` on invoices to serve the app. If the API forgets caller checks, **valid DB privileges let the app serve another user's invoice**. Conversely, strict API checks cannot stop an overly privileged leaked DB credential from causing wide damage.
 
-### Defense in depth
+### Defense in Depth
 
-Hạn chế đường truy cập theo mạng, DB role, bảng/view, RLS và application policy giúp tạo nhiều lớp bảo vệ. Nhưng tránh thiết kế hai lớp cùng tin **một thuộc tính do client tự cung cấp**: khi nguồn danh tính bị giả mạo, cả hai có thể cùng thất bại.
+Layering network ACLs, DB roles, views, RLS, and app policies builds depth. Just never make two layers rely on **the same unverified client-supplied claim**—if that claim is forged, both layers fail together.
 
-### Quyền object storage
+### Object Storage Permissions
 
-Một API trả pre-signed URL để tải tài liệu cần kiểm tra quyền **trước khi cấp URL** và giới hạn method, path/key, thời hạn theo cơ chế storage. URL đã cấp có thể là một capability tạm thời; thu hồi quyền ứng dụng **không chắc lập tức thu hồi URL** đã phát nếu storage không hỗ trợ cơ chế tương ứng.
+APIs minting pre-signed URLs must authorize access **before generating the URL** and restrict HTTP method, key, and short expiry. Issued URLs act as bearer capabilities; revoking app roles **does not automatically cancel already-issued URLs** unless storage mechanisms support it.
 
-### Truy cập từ job nền
+### Background Job Access
 
-Worker chạy không có user login tương tác vẫn cần xác thực service và biết **phạm vi công việc**: tenant, object ID, action, delegated authority. Không để worker tự coi `queue message từ hệ thống nội bộ` là đáng tin vô điều kiện nếu producer hoặc broker boundary có thể bị lạm dụng.
+Workers lacking live user logins still require service authentication and explicit **work scope**: tenant, object ID, action, and delegated authority. Never treat `"queue message from internal network"` as unconditionally trusted if producers or brokers can be misused.
 
-## 26. TOCTOU, quyền thay đổi và những quyết định bị lỗi thời
+## 26. TOCTOU, Changing Permissions, and Stale Decisions
 
-**Time Of Check To Time Of Use (TOCTOU)** là tình huống điều kiện được kiểm tra ở một thời điểm nhưng thay đổi trước lúc hành động có hiệu lực.
+**Time Of Check To Time Of Use (TOCTOU)** happens when conditions checked upfront change before effects commit.
 
-Giả sử service:
+Suppose a service:
 
-1. Đọc thấy user 42 còn quyền `orders.refund`.
-2. Trả về chương trình xử lý để tính toán 3 giây.
-3. Trong khoảng đó, admin thu hồi quyền user 42.
-4. Service tiếp tục hoàn tiền dựa trên **kết quả check cũ**.
+1. Sees User 42 holds `orders.refund`.
+2. Performs 3 seconds of calculation.
+3. Meanwhile, an admin revokes User 42's permission.
+4. The service commits the refund using the **stale check result**.
 
-Mức độ đúng/sai phụ thuộc hợp đồng: có hệ thống cho phép request **đã được chấp thuận lúc bắt đầu** hoàn tất; hệ khác yêu cầu quyền còn hiệu lực **ngay lúc commit**. Phải định nghĩa rõ.
+Whether this violates policy depends on contract: some systems allow an initially authorized workflow to finish, while others require authority **at commit time**. Specify explicitly.
 
-### Check cùng transaction hoặc boundary phù hợp
+### Checking Near Commit or Inside Transactions
 
-Với những thao tác cần ràng buộc quyền và trạng thái đối tượng tại thời điểm commit, nên phối hợp:
+For actions requiring permission and state consistency at commit time, combine:
 
-- Transaction và isolation của database.
-- Predicate/update có điều kiện.
-- Lock/version check khi cần.
-- Policy trên DB hoặc authorization được thực thi gần nguồn dữ liệu.
+- Database transactions and isolation levels.
+- Conditional predicates/updates.
+- Locking or optimistic version checks.
+- DB policies or authorization executed close to authoritative writes.
 
-Ví dụ một tài liệu không được xóa nếu đang bị giữ vì pháp lý:
+Example: blocking deletion of documents under legal hold:
 
 ```sql
 DELETE FROM documents
@@ -1176,24 +1176,24 @@ WHERE id = :document_id
   AND legal_hold = FALSE;
 ```
 
-Lệnh này chỉ minh họa ràng buộc **trạng thái đối tượng** tại thời điểm thực hiện; điều kiện principal/permission vẫn phải được bảo vệ theo chính sách thích hợp, không nghĩ rằng query đã giải quyết mọi authorization.
+This guards **object state** atomically at execution; still enforce principal/permission checks at proper boundaries rather than assuming one SQL predicate handles all authz.
 
-### Policy cache và stale permissions
+### Policy Caches and Stale Permissions
 
-Nếu authorization service cache quyết định `allow` trong 5 phút:
+Caching `allow` decisions for 5 minutes:
 
-- Tăng hiệu năng, giảm network calls.
-- Nhưng người bị thu hồi role có thể vẫn được chấp nhận nếu backend dùng kết quả cũ.
+- Cuts latency and policy-store traffic.
+- Yet revoked users remain accepted until cache expiry.
 
-Các lựa chọn: TTL ngắn, cache version/policy revision, invalidation event, check lại quyền nhạy cảm, hoặc tra trung tâm với bảo đảm latency/availability rõ. **Không có cấu hình cache tối ưu chung**, mà là đánh đổi giữa hiệu năng và thời gian hiệu lực của thu hồi.
+Mitigations include short TTLs, policy-version keys, invalidation events, synchronous re-checks for high-risk actions, or direct PDP calls with clear latency/availability budgets. **No single cache TTL fits everywhere**; trade off latency against revocation lag.
 
-### Audit sự kiện thu hồi
+### Auditing Revocation Events
 
-Khi role bị thay đổi, cần lưu **ai thay**, **tài khoản đích**, **role cũ/mới** theo chính sách, **lý do/ticket** khi cần và thời điểm có hiệu lực. Đồng thời, định nghĩa session/token hiện hữu xử lý ra sao.
+When roles change, log **who changed**, **target account**, **old/new roles** per policy, **reason/ticket**, and effective timestamp—plus define how active tokens and sessions respond.
 
-## 27. Authorization trong code: tránh phân tán chính sách
+## 27. Authorization in Code: Avoid Scattered Ad-Hoc Checks
 
-Một lỗi phổ biến là mỗi endpoint tự viết điều kiện quyền khác nhau:
+A common anti-pattern scatters differing inline checks across endpoints:
 
 ```python
 # Endpoint A:
@@ -1206,12 +1206,12 @@ if current_user.is_admin:
 
 # Endpoint C:
 if current_user:
-    ...  # Lỗi: chỉ check có login.
+    ...  # Bug: checks login only.
 ```
 
-Khi nghiệp vụ thay đổi, người lập trình có thể sửa endpoint A mà quên B/C. Giải pháp là **đặc tả policy có tên, sử dụng nhất quán**, kèm test ở các đường truy cập.
+As rules evolve, engineers update Endpoint A while forgetting B and C. Centralize **named, testable policy functions** enforced uniformly across all entry points.
 
-### Một interface policy khái niệm
+### Conceptual Policy Interface
 
 ```python
 from dataclasses import dataclass
@@ -1253,11 +1253,11 @@ def can_cancel_order(principal: Principal, order: Order) -> bool:
     )
 ```
 
-### Giới hạn của hàm thuần
+### Limits of Pure Functions
 
-Các dataclass được khởi tạo từ **nguồn dữ liệu đã xác thực/đáng tin**, không phải từ request JSON tự do. Chức năng policy chỉ ra quyết định trên snapshot thuộc tính đầu vào; khi thuộc tính thay đổi trước thao tác ghi, cần transaction/đồng bộ để bảo vệ điều kiện tại lúc commit.
+Dataclasses must be populated from **verified trusted data stores**, never raw caller JSON. Pure policy functions evaluate an input snapshot; if state mutates before commit, pair with transactions/synchronization at commit time.
 
-### Test both allow and deny
+### Test Both Allow and Deny
 
 ```python
 lan = Principal("u42", "tenant-A",
@@ -1273,76 +1273,76 @@ assert can_cancel_order(lan, own)
 assert not can_cancel_order(lan, other)
 ```
 
-Test trên **không thay integration test** kiểm tra handler HTTP, middleware, database query, job và cache đều gọi đúng policy.
+Unit tests **never replace integration tests** verifying HTTP handlers, middleware, DB queries, jobs, and caches actually invoke and respect policy.
 
-### Từ unit test tới property test
+### From Unit Tests to Property-Based Thinking
 
-Một vài bất biến hữu ích:
+High-value invariants:
 
-- Nếu principal bị vô hiệu hóa thì **mọi quyền nhạy cảm phải bị từ chối**.
-- Không có đường truy cập nào dùng tenant A để đọc dữ liệu tenant B ngoài policy được phép rõ.
-- Một người chỉ có `read` không tự có `delete`.
-- Permission chưa được định nghĩa thì mặc định deny.
-- Nếu resource bị legal hold, không ai được bypass ngoài cơ chế ngoại lệ đã phê duyệt.
+- If a principal is inactive, **all sensitive permissions fail**.
+- No access path lets Tenant A read Tenant B data outside explicit policy grants.
+- Holding `read` never implies `delete`.
+- Undefined permissions default to deny.
+- Legal-hold resources block deletion outside approved exception flows.
 
-Property-based testing có thể sinh nhiều tổ hợp user/role/tenant/status để tìm lỗi logic ngoài những ví dụ thủ công.
+Property-based tests generate wide user/role/tenant/state combinations to uncover edge bugs missed by handpicked cases.
 
-## 28. Audit log: tại sao “log mọi request” vẫn chưa đủ?
+## 28. Audit Logs: Why "Logging Every Request" Still Falls Short
 
-**Audit log** ghi bằng chứng có cấu trúc về **những sự kiện liên quan tới truy cập và thay đổi quan trọng**. Nó giúp trả lời những câu hỏi như:
+**Audit logs** record structured evidence of **security-relevant access and state changes**, answering:
 
-- Ai đã đăng nhập hoặc bị từ chối?
-- Ai xuất một bộ dữ liệu nhạy cảm?
-- Ai cấp quyền admin cho ai, khi nào?
-- Một hành động được cho phép hay bị chặn vì policy nào?
-- Khi xảy ra sự cố, có thể nối các bước của request qua nhiều dịch vụ không?
+- Who signed in or got rejected?
+- Who exported a sensitive dataset?
+- Who granted admin privileges to whom, and when?
+- Was an action allowed or blocked by which policy?
+- During an incident, can we trace a request step by step across services?
 
-Một access log chỉ ghi:
+A plain web access log like:
 
 ```text
 2026-11-29T10:00:01Z GET /api/orders/OD-17 200
 ```
 
-có thể **thiếu** user ID, tenant, decision, lý do/role, trace ID và các sự kiện nội bộ dẫn tới thay đổi dữ liệu. Nó có ích cho vận hành nhưng chưa đủ cho mọi câu hỏi audit.
+typically **omits** user ID, tenant, policy decision, reason/role, trace ID, and internal state mutations. Useful for ops traffic, insufficient for auditability.
 
-### Audit event nên có hợp đồng
+### Audit Events Need a Clear Contract
 
-Tùy use case, một sự kiện có thể gồm:
+Depending on use case, fields include:
 
-| Nhóm trường | Ví dụ | Cần chú ý |
+| Field Group | Example | Notes |
 | --- | --- | --- |
-| Event ID | UUID/ID duy nhất | Hỗ trợ dedup/đối soát |
-| Event type | `auth.login_success`, `access.denied` | Dùng taxonomy thống nhất |
-| Actor/principal | `user:42`, `service:reporting` | Nguồn danh tính tin cậy |
-| Action | `orders.export` | Cấp độ nghiệp vụ, không chỉ HTTP verb |
-| Resource | `order:OD-17` | Tránh log payload nhạy cảm |
-| Tenant/scope | `tenant-A` | Giới hạn truy cập log giữa tenant |
-| Outcome | `allow`, `deny`, `success`, `failure` | Phân biệt quyết định và kết quả |
-| Reason/policy version | `POLICY_NO_ACCESS` | Không lộ policy bí mật ra phản hồi công khai |
-| Timestamp | UTC + nguồn clock | Không dùng làm bằng chứng nhân quả duy nhất |
-| Correlation | trace/request/message ID | Nối event qua hệ phân tán |
-| Actor context | app, device class, network zone | Giới hạn dữ liệu cá nhân |
+| Event ID | Unique UUID/ID | Supports deduplication/reconciliation |
+| Event type | `auth.login_success`, `access.denied` | Follow a consistent taxonomy |
+| Actor / principal | `user:42`, `service:reporting` | Proven identity source |
+| Action | `orders.export` | Business-level verb, not just HTTP method |
+| Resource | `order:OD-17` | Avoid logging sensitive payloads |
+| Tenant / scope | `tenant-A` | Enforce tenant isolation on logs too |
+| Outcome | `allow`, `deny`, `success`, `failure` | Separate decision from execution result |
+| Reason / policy version | `POLICY_NO_ACCESS` | Never expose internal policy details publicly |
+| Timestamp | UTC + clock source | Not sole proof of distributed causality |
+| Correlation | trace/request/message ID | Links steps across distributed services |
+| Actor context | app, device class, network zone | Minimize personal data |
 
-### Quyết định Allow khác hành động Success
+### Allow Decision Differs from Operation Success
 
-Nếu policy cho phép xóa file nhưng filesystem báo lỗi I/O, ta có:
+If policy permits file deletion yet disk I/O fails:
 
 ```text
 authorization_decision = ALLOW
 operation_outcome = FAILED
 ```
 
-Hai điều này khác nhau. Một event chỉ ghi `allowed=true` không chứng minh thao tác đã xảy ra; event chỉ ghi `success=true` không tự chứng minh quyền đã được kiểm tra đúng.
+These are distinct facts. Recording only `allowed=true` never proves the change occurred; recording only `success=true` never proves permissions were properly evaluated.
 
-### Không lưu quá nhiều
+### Avoid Over-Collecting Sensitive Payloads
 
-Ghi nguyên HTTP body, query, cookie, token, dữ liệu y tế hoặc số thẻ thanh toán có thể tạo **một kho rủi ro mới**. Audit cần nguyên tắc **data minimization** và masking/pseudonymization phù hợp với yêu cầu điều tra và pháp luật liên quan.
+Logging raw HTTP bodies, queries, cookies, tokens, health records, or card numbers turns audit storage into **a new breach target**. Apply **data minimization** and masking/pseudonymization matched to investigative and legal needs.
 
-## 29. Thiết kế event schema: ai, làm gì, với gì, kết quả ra sao?
+## 29. Designing Event Schemas: Who, What, On Which Resource, With What Outcome?
 
-Một audit event có cấu trúc giúp tìm kiếm, kiểm thử và đối soát tốt hơn log text tự do.
+Structured audit events beat free-form text logs for querying, testing, and reconciliation.
 
-Ví dụ (dữ liệu giả):
+Illustrative example (hypothetical data):
 
 ```json
 {
@@ -1365,20 +1365,20 @@ Ví dụ (dữ liệu giả):
 }
 ```
 
-### Phân biệt hai thời điểm
+### Distinguish Two Timestamps
 
-- `occurred_at`: thời điểm phát sinh sự kiện theo clock của nguồn.
-- `recorded_at`: thời điểm collector/store ghi nhận, có thể ở node khác.
+- `occurred_at`: timestamp when the source emitted the event.
+- `recorded_at`: timestamp when the collector/store ingested it, possibly on another node.
 
-Trong hệ phân tán, hai giá trị này có thể lệch vì network delay, queue và clock skew. Không nên giả định sự kiện có `occurred_at` nhỏ hơn luôn có quan hệ nhân quả trước sự kiện khác.
+Across distributed hosts, network lag, queues, and clock skew shift these values. Never infer strict causality merely from a smaller `occurred_at`.
 
-### Stable IDs và privacy
+### Stable IDs and Privacy
 
-`actor_id` nên là định danh ổn định trong phạm vi cần audit, nhưng người đọc log không mặc định được xem đầy đủ hồ sơ cá nhân. Nếu yêu cầu privacy cao, có thể dùng mã tham chiếu/pseudonymization và chỉ giải mã/đối chiếu theo quyền kiểm soát riêng.
+`actor_id` should remain stable across audit trails, while log viewers need not automatically read full personal profiles. Where strict privacy applies, use pseudonymous references resolvable only under elevated investigative permissions.
 
-### Thiết kế outcome đúng
+### Designing Outcomes Accurately
 
-Ví dụ một thao tác đổi role:
+Example role-grant audit:
 
 ```text
 event_type = "iam.role_grant"
@@ -1391,15 +1391,15 @@ authorization_decision = "allow"
 approval_reference = "ticket-281"
 ```
 
-Đây là **sự kiện thay đổi quyền**, không phải chỉ một event `HTTP POST 200`. Với tác vụ nhiều bước, cần ghi trạng thái phù hợp như **requested, approved, applied, revoked**, tránh kết luận granted khi chưa áp thành công.
+This captures a **privilege mutation**, not merely `HTTP POST 200`. Multi-stage approvals should emit distinct states—**requested, approved, applied, revoked**—never logging granted before propagation completes.
 
-### Audit record không phải dữ liệu có thể tự tin hoàn toàn
+### Audit Records Require Provenance and Integrity
 
-Một event có nội dung JSON hợp lệ vẫn có thể bị phát giả nếu producer không được xác thực, thời gian bị sửa hoặc log collector không bảo vệ nguồn. Audit cần quản lý **source identity, integrity, quyền ghi và chuỗi xử lý**.
+Valid JSON events can still be forged if producers go unauthenticated, clocks are altered, or log collectors trust open endpoints. Protect **source identity, integrity, write ACLs, and ingestion paths**.
 
-## 30. Hệ thống ghi nhận: từ ứng dụng tới nơi lưu bền
+## 30. Audit Pipelines: From Application to Durable Storage
 
-Một kiến trúc thu nhận audit có thể gồm:
+A typical audit ingestion pipeline:
 
 ```mermaid
 flowchart LR
@@ -1410,48 +1410,48 @@ flowchart LR
     S --> R["Review / Investigation"]
 ```
 
-Những câu hỏi cần trả lời:
+Questions to resolve:
 
-1. Event được tạo tại điểm nào: **trước hay sau** commit?
-2. Nếu collector không sẵn sàng, application **chờ, dùng buffer bền, hay bỏ event**?
-3. Có khả năng event **mất, đến trễ hoặc đến trùng** không?
-4. Ai được **ghi, đọc, xóa, sửa cấu hình retention**?
-5. Lỗi audit có ảnh hưởng tới thao tác nghiệp vụ hay không, theo chính sách nào?
+1. Are events emitted **before or after** commit?
+2. If collectors are down, does the app **block, durably buffer, or drop events**?
+3. Can events be **lost, delayed, or duplicated**?
+4. Who may **write, read, delete, or alter retention**?
+5. Do audit failures halt business actions, under which policy?
 
-### Ghi event trước commit có thể gây sai
+### Emitting Events Before Commit Causes Phantom Audits
 
-Nếu service ghi log `payment.completed` rồi transaction DB rollback, audit có thể báo một khoản thanh toán hoàn tất **không tồn tại**. Vì vậy cần phân biệt `payment.attempted`, `payment.authorized`, `payment.committed` và đảm bảo event gắn đúng **điểm có hiệu lực**.
+Logging `payment.completed` before a DB rollback leaves audit records claiming a non-existent payment succeeded. Distinguish `payment.attempted`, `payment.authorized`, and `payment.committed`, aligning completion events with **true commit points**.
 
-### Transactional outbox
+### Transactional Outbox
 
-Một cách thường dùng: ghi **business change** và **outbox event** trong cùng transaction của một DB, sau đó một process phát event sang message pipeline. Điều đó giảm nguy cơ “DB commit thành công nhưng không có record event để phát”. Tuy nhiên publisher/consumer còn có thể retry và tạo sự kiện **trùng**, nên cần dedup và định nghĩa delivery semantics.
+A common pattern writes **business state** and an **outbox event** in one DB transaction, after which a relay publishes events downstream. This closes the gap between DB commits and missing audit emission. Publishers/consumers can still retry and produce **duplicates**, requiring deduplication and explicit delivery semantics.
 
-### Khi audit là yêu cầu bắt buộc
+### Mandatory Audit Guarantees
 
-Với một số thao tác quan trọng, tổ chức có thể quy định **không thực hiện nếu không thể ghi audit theo mức bền vững bắt buộc**. Hệ khác cho phép xử lý tiếp với buffer cục bộ và cảnh báo khẩn cấp. Không có policy “fail open/fail closed” duy nhất phù hợp mọi loại sự kiện; phải phân loại theo tác động và yêu cầu lưu dấu vết.
+For critical operations, policy may require **blocking execution if durable audit persistence fails**. Other paths allow continuing via local durable buffers plus urgent alerts. No universal fail-open/fail-closed rule suits all events—classify by impact and audit requirements.
 
-### Audit store không phải cùng quyền với ứng dụng
+### Separate Audit Store Privileges from Application Writers
 
-Nếu process ứng dụng có thể **xóa hoặc sửa vô hạn** audit records của chính nó, việc điều tra sau khi process bị chiếm có thể không đáng tin. Nên tách quyền/role và thiết kế storage theo nguyên tắc **append/restrict deletion**, cùng retention và quy trình khôi phục.
+If an app process can **freely edit or delete** its own audit entries, post-compromise forensics fail. Isolate writer vs. reader/admin roles using **append-only / deletion-restricted** stores with explicit retention and backup workflows.
 
-## 31. Bảo vệ quyền riêng tư trong log và thiết kế retention
+## 31. Protecting Privacy in Logs and Designing Retention
 
-Audit log thường chứa nhiều thông tin liên kết một người với hành động, tài nguyên và thời điểm. Dù mục tiêu là an toàn, tập log ấy vẫn là một **nguồn dữ liệu nhạy cảm**.
+Audit logs link people to actions, objects, and timestamps. Despite serving security, audit archives themselves constitute **sensitive datasets**.
 
-### Data minimization
+### Data Minimization
 
-Hỏi **trường nào thực sự cần**:
+Ask **which fields are genuinely needed**:
 
-- Cần ID đơn hàng để xác định sự kiện, hay phải ghi cả địa chỉ giao hàng?
-- Cần principal ID để điều tra, hay phải đưa tên đầy đủ và email vào mọi log?
-- Cần kết quả authorization, hay cần copy toàn bộ token?
-- Cần vị trí địa lý chính xác, hay chỉ cần dấu hiệu vùng/network zone có rủi ro?
+- Need order ID to trace the event, or full street address too?
+- Need stable principal ID, or full name and email on every line?
+- Need authorization decision, or the entire bearer token?
+- Need exact GPS coordinates, or coarse network zone / region?
 
-Thông thường, **không ghi credential, token, cookie, mật khẩu, OTP, mã khôi phục, dữ liệu thanh toán đầy đủ hoặc nội dung riêng tư** trừ khi có yêu cầu đặc biệt được kiểm soát chặt và cơ sở xử lý phù hợp.
+Generally, **omit credentials, tokens, cookies, passwords, OTPs, recovery secrets, full payment details, and raw personal contents** unless strictly justified under tight access controls.
 
-### Redaction tại nguồn
+### Redaction at the Source
 
-Một logging middleware không nên mặc định in toàn bộ header/request body của endpoint đăng nhập:
+Logging middleware must never dump full login headers or bodies by default:
 
 ```text
 BAD:
@@ -1466,81 +1466,81 @@ reason_code=INVALID_CREDENTIAL
 credential_fields=OMITTED
 ```
 
-Đừng chỉ che vài ký tự trong giao diện xem log, vì bytes gốc có thể **đã được lưu vào aggregator hoặc backup**.
+Never rely solely on masking in a log-viewer UI when raw secret bytes **already hit aggregators and backups**.
 
-### Retention và quyền truy cập
+### Retention and Access Policy
 
-Một chính sách cần xác định:
+Policies should define:
 
-- **Mục đích** ghi và đọc.
-- **Thời gian lưu** theo quy định nghiệp vụ/pháp luật áp dụng.
-- Những vai trò được phép xem/điều tra/xuất log.
-- Chính sách mã hóa, quản lý khóa và truy xuất.
-- Cách xử lý yêu cầu xóa dữ liệu theo nghĩa vụ pháp lý và kỹ thuật liên quan.
-- Trường hợp **legal hold** và kiểm soát đặc biệt.
+- Allowed **purposes** for writing and reading.
+- **Retention durations** matching business and legal duties.
+- Authorized **roles** to search, view, or export logs.
+- Encryption, key handling, and retrieval procedures.
+- How user deletion requests align with legal and technical constraints.
+- **Legal hold** rules and exceptional access gates.
 
-Không nên tuyên bố một thời gian lưu mặc định là luôn đúng cho mọi quốc gia/ngành. Retention phải dựa vào **yêu cầu áp dụng cụ thể**.
+Never declare one fixed day count valid everywhere; align retention with **applicable laws and organizational requirements**.
 
-### Giới hạn tìm kiếm và export
+### Restricting Search and Export
 
-Người có quyền xem audit log của tenant A không mặc định được xuất log tenant B. Việc **tìm kiếm/xuất chính audit log** cũng có thể cần audit: ai truy cập dữ liệu giám sát, từ đâu và để làm gì.
+Permission to inspect Tenant A's audit logs must never grant exports of Tenant B's logs. **Queries and exports against audit logs** themselves warrant auditing: who inspected security telemetry, when, and why.
 
-## 32. Integrity và tamper-evident logging
+## 32. Integrity and Tamper-Evident Logging
 
-Khi sự cố xảy ra, một trong những câu hỏi quan trọng là: **log có bị xóa hoặc sửa không?**
+During investigations, a critical question is: **were logs altered or deleted?**
 
-### Log integrity
+### Log Integrity Measures
 
-Một số biện pháp:
+Key practices:
 
-- Quyền ghi chỉ cấp cho thành phần cần thiết.
-- Quyền xóa/đổi retention được tách khỏi application writer.
-- Ghi tới hệ thống lưu trữ tập trung, phân vùng và backup phù hợp.
-- Giám sát những khoảng trống bất thường trong luồng event.
-- Có thể sử dụng cơ chế **append-only/WORM** theo khả năng thiết bị và chính sách.
-- Kiểm chứng integrity, xác thực nguồn và đối soát giữa các điểm ghi độc lập.
+- Restrict write access strictly to authorized emitters.
+- Remove delete and retention-edit privileges from app writers.
+- Ship logs promptly to segregated centralized storage and backups.
+- Monitor for unexpected sequence gaps in event streams.
+- Leverage **append-only / WORM** storage where supported and warranted.
+- Verify integrity, authenticate emitters, and reconcile across independent checkpoints.
 
-### Hash chain khái niệm
+### Conceptual Hash Chains
 
-Một chuỗi có thể tính:
+A hash-linked chain computes:
 
 \[
 h_i = H(h_{i-1}\Vert \mathrm{canonical}(event_i)).
 \]
 
-Ở đó `H` là hàm hash phù hợp và `canonical(event_i)` là biểu diễn byte được định nghĩa ổn định, `\Vert` là phép nối bytes. Nếu thay một event ở giữa mà vẫn giữ hash chain và **đầu mối tin cậy độc lập**, việc sửa có thể bị phát hiện.
+where `H` is a suitable hash function, `canonical(event_i)` is a deterministic byte serialization, and `\Vert` is byte concatenation. Altering an earlier record while preserving chain verification against an **independent trust anchor** exposes tampering.
 
-### Hash chain có giới hạn
+### Limits of Hash Chains
 
-Nếu attacker có quyền sửa **mọi event, mọi hash và cả checkpoint cuối** lưu cùng nơi, họ có thể tính lại chuỗi. Vì vậy hash chain đơn lẻ **không tự bảo đảm log bất biến**.
+If an attacker can edit **all events, all hashes, and the final checkpoint** stored together, they can recompute a valid chain from scratch. Thus, standalone hash chains **do not guarantee immutability**.
 
-Muốn chứng cứ chống sửa mạnh hơn, cần cân nhắc:
+Stronger tamper evidence requires:
 
-- Chốt hash/checkpoint tới hệ thống/miền tin cậy độc lập.
-- Chữ ký/MAC với khóa được quản lý tách biệt.
-- Quy tắc số thứ tự, phát hiện đoạn log bị cắt hoặc mất.
-- Đồng bộ và kiểm tra định kỳ, bảo vệ thời điểm/nguồn ghi.
+- Anchoring checkpoints in an external/independent trust domain.
+- Signatures/MACs using separately managed keys.
+- Monotonic sequence numbers detecting truncation or gaps.
+- Periodic verification and source/time integrity controls.
 
-### Chữ ký khác bí mật
+### Signatures Differ from Secrecy
 
-Chữ ký có thể xác minh integrity/origin theo thuật toán và quản lý khóa phù hợp, nhưng không mã hóa nội dung. Một log có chữ ký vẫn có thể làm lộ thông tin nếu quá nhiều người được đọc plaintext.
+Signatures authenticate origin and integrity under key/algorithm assumptions without hiding plaintext. Signed logs still leak sensitive info if over-shared.
 
-### Audit không thay sao lưu
+### Audits Do Not Replace Backups
 
-Log có thể cho biết ai xóa tài liệu, nhưng để **khôi phục tài liệu** cần backup/version history hoặc cơ chế lưu dữ liệu nguồn thích hợp. Ngược lại, backup tồn tại không tự ghi lại ai gây sự cố.
+Logs record who deleted a document, whereas **restoring content** requires backups, version history, or authoritative archives. Conversely, backups alone don't tell who triggered an incident.
 
-## 33. Đồng hồ phân tán, trace ID và giới hạn của việc sắp log
+## 33. Distributed Clocks, Trace IDs, and Limits of Log Ordering
 
-Trong hệ nhiều server, log các node có timestamp riêng. Nếu clock A nhanh hơn clock B, khi sort event theo `occurred_at` ta có thể thấy:
+Across multiple servers, nodes stamp local clocks. If Clock A runs ahead of Clock B, sorting by `occurred_at` shows:
 
 ```text
 10:00:00.015Z  B receives request
 10:00:00.025Z  A sends request
 ```
 
-Điều đó không chứng minh B nhận trước khi A gửi. Cần phân biệt **timestamp vật lý** với quan hệ **send-before-receive**, cùng sai lệch clock, queue và thời điểm ghi log.
+This does not prove B received before A sent. Distinguish **physical timestamps** from **happens-before (send-before-receive)** causal order, accounting for clock drift, queues, and logging latency.
 
-### Một chuỗi sự kiện có thể gắn ID
+### Linking Events with Correlation IDs
 
 ```text
 trace_id: tr-202
@@ -1554,72 +1554,72 @@ B: invoice.read.succeeded
 A: http.response.sent
 ```
 
-Trật tự nhân quả giữa các bước có thể suy từ **RPC linkage, request/message ID và local program order**, ngay khi timestamp lệch. Trace giúp nối các span, nhưng **trace ID không thay chứng cứ đã commit** và không tự cung cấp exactly-once.
+Causal sequence follows **RPC linkage, request/message IDs, and local execution order** even across skewed clocks. Traces stitch spans together, yet **trace IDs do not verify DB commits** or deliver exactly-once semantics.
 
-### Ghi nhiều loại thời điểm
+### Distinguishing Event Timestamps
 
-Một audit event có thể có `occurred_at` từ service và `ingested_at` từ log collector. Cần biết giá trị nào để:
+Audit records may include service `occurred_at` and collector `ingested_at`. Know which to rely on for:
 
-- Điều tra thời điểm người dùng thực hiện thao tác.
-- Đo độ trễ đưa log tới nơi lưu.
-- Phát hiện sự kiện đến muộn.
-- Sắp event theo thứ tự business version/commit log khi cần.
+- Investigating when a user triggered an action.
+- Measuring ingestion pipeline delay.
+- Spotting late-arriving logs.
+- Ordering state transitions via business version numbers or commit logs.
 
-Không dùng `ingested_at` làm “thời gian chính xác nhất” cho sự kiện gốc nếu message có thể đến trễ; cũng không dùng `occurred_at` làm total commit order nếu clock không có bảo đảm tương ứng.
+Never assume `ingested_at` reflects exact origin time under queue lag, nor use wall-clock `occurred_at` as a strict global commit order without synchronized guarantees.
 
-### Quy tắc kiểm chứng
+### Corroboration Rules
 
-Khi audit một thay đổi nhạy cảm, nên kết hợp:
+When auditing sensitive mutations, correlate:
 
-1. Event application ở điểm policy.
-2. Transaction/DB audit hoặc version/commit metadata khi thích hợp.
-3. Idempotency/correlation IDs.
-4. Event log của token/role changes.
-5. Thông tin về clock synchronization, độ trễ và tình trạng mất log.
+1. Application policy-point events.
+2. Transaction/DB audit trails or commit/version metadata.
+3. Idempotency and correlation IDs.
+4. Token and role change logs.
+5. Clock sync telemetry, ingestion lag, and drop metrics.
 
-**Một dòng log đơn lẻ hiếm khi đủ** để kết luận toàn bộ chuỗi sự kiện phân tán.
+**A single log line rarely settles** a complex distributed incident.
 
-## 34. Phát hiện bất thường và phản ứng từ audit
+## 34. Anomaly Detection and Audit-Driven Response
 
-Audit chỉ có giá trị vận hành khi những sự kiện quan trọng được **phân tích** và có quy trình phản ứng phù hợp.
+Audits deliver operational value only when signals are **analyzed** and backed by clear response workflows.
 
-### Một số tín hiệu đáng theo dõi
+### Signals Worth Monitoring
 
-| Tín hiệu | Khả năng cần điều tra | Không nên kết luận vội |
+| Signal | Potential Reason to Investigate | Do Not Jump to Conclusion |
 | --- | --- | --- |
-| Login failures tăng vọt | Credential stuffing, lỗi cấu hình client | Mọi thất bại đều là tấn công |
-| MFA reset hàng loạt | Compromise, lỗi quy trình, đợt hỗ trợ | Mọi reset đều bất hợp pháp |
-| Cấp role admin ngoài giờ thông thường | Privilege escalation hoặc công việc khẩn cấp | Chỉ dựa vào giờ là đủ kết án |
-| Export dữ liệu tăng bất thường | Exfiltration, batch job mới | Mọi export đều là lộ dữ liệu |
-| Policy denies hàng loạt cho một API | Client bug, scanning, rollout lỗi | Luôn do hacker |
-| Thiếu log đột ngột | Collector lỗi, service down, bypass | Không có sự kiện nào xảy ra |
-| Token sử dụng từ ngữ cảnh khác lạ | Token leak, thay thiết bị, NAT/VPN | IP khác là bằng chứng chắc chắn |
+| Login failure spike | Credential stuffing, broken client config | Every failure is malicious |
+| Mass MFA resets | Compromise, broken process, support wave | Every reset is unauthorized |
+| After-hours admin role grant | Privilege escalation or emergency patch | Timestamp alone proves malice |
+| Abnormal data exports | Exfiltration or new batch job | Every export is a breach |
+| Burst of API policy denies | Client bug, scanning, bad deploy | Definitely a hacker |
+| Sudden log silence | Broken collector, outage, bypass | Nothing happened |
+| Token used from odd context | Token theft, mobile roaming, NAT/VPN | Different IP proves theft |
 
-### Alert cần ngữ cảnh
+### Alerts Need Context
 
-Một rule “5 login failures trong 10 phút” có thể gây báo động giả cho người dùng nhập sai và bị lợi dụng làm khóa account. Cần phối hợp **tần suất, phạm vi, hành vi trước/sau, loại tài khoản và mức độ rủi ro**.
+A naive rule like "5 failed logins in 10 minutes" triggers false alarms on typos and lets attackers trigger account-lockout DoS. Combine **rates, blast radius, surrounding behavior, account tier, and risk impact**.
 
-### Sự kiện nào thường cần ưu tiên?
+### Which Events Warrant Priority?
 
-- Thay đổi role/permission của account có đặc quyền.
-- Thay đổi cấu hình IdP, MFA, SSO, signing keys.
-- Tắt audit hoặc thay retention/collector.
-- Truy cập dữ liệu nhạy cảm ngoài phạm vi thường lệ.
-- Thất bại authorization số lượng lớn hoặc thử nhiều resource IDs.
-- Các lần xác thực từ thiết bị/ngữ cảnh đáng ngờ theo policy.
+- Role/permission changes on privileged accounts.
+- Edits to IdP, MFA, SSO, or signing key configs.
+- Disabling auditing or changing retention/collectors.
+- Sensitive data access outside baseline scope.
+- High-volume authz denials or enumeration across resource IDs.
+- Authentications from anomalous devices/contexts per policy.
 
-### Incident response
+### Incident Response
 
-Một quy trình điều tra thường gồm **phát hiện → xác minh → khoanh vùng → khắc phục → phục hồi → rút kinh nghiệm**. Audit event là nguồn chứng cứ, không phải cơ chế tự động ngăn sự cố. Việc thu hồi token, khóa account hoặc chặn IP cần cân nhắc tác động phụ, tránh gây sự cố lớn hơn do phản ứng tự động thiếu điều kiện.
+Investigations typically follow **detect → verify → contain → eradicate → recover → postmortem**. Audit logs supply evidence rather than automatic prevention. Weigh collateral impact before auto-revoking tokens, locking accounts, or blocking IPs so automated responses do not trigger larger outages.
 
-## 35. Case study 1: API hóa đơn và lỗi IDOR giữa hai tenant
+## 35. Case Study 1: Invoice API and Cross-Tenant IDOR
 
-Giả sử SaaS có tenant A, B. User `u42` thuộc tenant A và được xem hóa đơn của A.
+Suppose a SaaS app serves Tenants A and B. User `u42` belongs to Tenant A and may view A's invoices.
 
-### Phiên bản API lỗi
+### Vulnerable API Version
 
 ```python
-# Mã giả: KHÔNG dùng như API production.
+# Pseudocode: DO NOT deploy in production.
 def get_invoice_bad(request, invoice_id):
     if not request.user.is_authenticated:
         return {"error": "login required"}, 401
@@ -1627,16 +1627,16 @@ def get_invoice_bad(request, invoice_id):
     return invoice.to_dict(), 200
 ```
 
-Lỗi là server chỉ biết request đã xác thực, không kiểm tra **invoice thuộc tenant nào** và user có quyền với invoice cụ thể.
+The bug: the server verifies authentication only, omitting **which tenant owns the invoice** and whether the user holds access to that invoice.
 
-### Phiên bản kiểm soát hơn
+### Better-Controlled Design
 
 ```python
 def get_invoice_conceptual(principal, invoice_id):
     if principal is None or not principal.active:
         raise AuthenticationRequired()
 
-    # Repository chỉ nhận tenant đáng tin từ auth context.
+    # Repository accepts only trusted tenant from verified auth context.
     invoice = repo.find_invoice(
         invoice_id=invoice_id,
         tenant_id=principal.active_tenant_id,
@@ -1652,107 +1652,107 @@ def get_invoice_conceptual(principal, invoice_id):
     return invoice.to_public_dto()
 ```
 
-Đây là mã **khái niệm** để chỉ những ranh giới, không phải Python độc lập có thể chạy (các class/repository chưa được định nghĩa). Cần thêm transaction, xử lý lỗi audit, validation/serialization, bảo vệ tải đồng thời và kiểm tra quyền **trong mọi đường truy cập khác**.
+This **conceptual** snippet highlights boundaries rather than standalone runnable Python (helper classes aren't defined here). Production systems add transactions, audit-failure handling, input validation, concurrency controls, and matching authorization across **all alternate read paths**.
 
-### Tại sao query phải scope ngay từ đầu?
+### Why Scope the Query Upfront?
 
-Nếu repository tìm global invoice trước rồi log nội dung chi tiết khi deny, server có thể đã **lấy và ghi lộ dữ liệu** ngoài tenant vào log/metrics. Scoping truy vấn sớm giúp giảm cơ hội xử lý dữ liệu không liên quan, nhưng vẫn không thay authorization nghiệp vụ.
+If a repository fetches any tenant's invoice globally and logs its details on denial, the app has already **loaded and exposed cross-tenant fields** in logs or metrics. Early query scoping minimizes unnecessary data handling while still pairing with domain authorization.
 
-### Bộ test tối thiểu
+### Minimum Test Suite
 
-| Test | Kỳ vọng |
+| Test | Expected Outcome |
 | --- | --- |
-| u42 đọc invoice thuộc A mà được cấp quyền | 200, DTO đúng field |
-| u42 đọc invoice thuộc B | Từ chối/không lộ nội dung |
-| u42 xóa invoice A khi chỉ có read | Từ chối |
-| User bị vô hiệu hóa dùng session cũ | Từ chối theo policy |
-| Search/export hóa đơn qua tenant | Không trả record ngoài phạm vi |
-| Audit được bật | Ghi đúng actor/action/outcome mà không chứa secret |
+| u42 reads permitted invoice in A | 200 with minimal allowed DTO fields |
+| u42 reads invoice in B | Denied without disclosing content |
+| u42 deletes invoice A holding only read | Denied |
+| Disabled user reuses old session | Denied per policy |
+| Cross-tenant search/export | Zero cross-tenant records returned |
+| Auditing verified | Captures actor/action/outcome without secrets |
 
-### Cần audit cả thay đổi chính sách
+### Audit Policy Changes Too
 
-Một nhân viên support có thể được cấp quyền tạm xem hóa đơn tenant A để xử lý sự cố. Cần audit **lý do cấp quyền, ai duyệt, thời gian hiệu lực, truy cập đã thực hiện và lúc thu hồi**. Chỉ có dòng `GET 200` không đủ để xem truy cập có đúng mục đích không.
+Support staff might receive temporary permission to view Tenant A invoices during a ticket. Audit **grant reason, approver, validity window, individual accesses, and revocation**. A bare `GET 200` line cannot prove access matched a valid support justification.
 
-## 36. Case study 2: cấp quyền quản trị có hai người phê duyệt
+## 36. Case Study 2: Two-Person Approval for Admin Privilege Grants
 
-Một tổ chức yêu cầu mọi lần cấp quyền `billing-admin` phải do **người đề xuất khác người phê duyệt** và chỉ có hiệu lực trong một thời hạn.
+An organization mandates that granting `billing-admin` requires **requester ≠ approver** and a finite expiration window.
 
-### Trạng thái công việc
+### Workflow State Machine
 
 ```mermaid
 flowchart LR
-    A["REQUESTED"] --> B{"Approver hợp lệ, khác requester?"}
-    B -- "Không" --> R["REJECTED"]
-    B -- "Có" --> C["APPROVED"]
+    A["REQUESTED"] --> B{"Valid approver != requester?"}
+    B -- "No" --> R["REJECTED"]
+    B -- "Yes" --> C["APPROVED"]
     C --> D["APPLIED"]
     D --> E["EXPIRED / REVOKED"]
 ```
 
-### Kiểm tra tách trách nhiệm
+### Enforcing Separation of Duties
 
-Ví dụ policy:
+Example policy:
 
 ```text
-approval.allowed nếu:
-    actor đã xác thực với mức bảo đảm cần thiết
-    AND actor có permission "roles.approve"
+approval.allowed if:
+    actor authenticated at required assurance level
+    AND actor holds permission "roles.approve"
     AND actor.id != request.requester_id
     AND request.status == "REQUESTED"
-    AND request.target_role thuộc phạm vi actor được duyệt
-    AND approvals/policy conditions đều thỏa
+    AND request.target_role sits within actor's approval scope
+    AND all approval/policy constraints hold
 ```
 
-Người có role admin chung không tự được phép bỏ qua `actor.id != requester_id` nếu SoD là bất biến bắt buộc.
+Even broad admins must not silently bypass `actor.id != requester_id` when SoD is an invariant.
 
-### Transaction và race
+### Transactions and Races
 
-Hai người cùng phê duyệt một request có thể tạo cập nhật đua. Nên dùng **state transition có điều kiện/version check hoặc transaction**, không chỉ đọc status rồi update ở một bước tách rời.
+Two approvers acting concurrently on one request can race. Enforce **conditional state transitions / version checks inside transactions**, never reading status separately before updating.
 
-### Audit của quy trình
+### Workflow Auditing
 
-Mỗi chuyển trạng thái có event riêng:
+Record distinct events per transition:
 
-- `role_grant.requested` với requester, target, role, lý do/ticket.
-- `role_grant.approved` với approver và kết quả policy.
-- `role_grant.applied` sau khi quyền thật sự có hiệu lực.
-- `role_grant.revoked` hoặc `expired` khi quyền bị thu hồi.
+- `role_grant.requested` with requester, target, role, justification/ticket.
+- `role_grant.approved` with approver and policy outcome.
+- `role_grant.applied` once access actually takes effect downstream.
+- `role_grant.revoked` or `expired` upon removal.
 
-Nếu việc áp quyền vào các hệ thống downstream là bất đồng bộ, `APPROVED` **không đồng nghĩa** `APPLIED`. Giữa các trạng thái cần có ID yêu cầu, retry có kiểm soát và reconciliation.
+When downstream propagation is asynchronous, `APPROVED` **does not equal** `APPLIED`. Track request IDs, controlled retries, and reconciliation across states.
 
-## 37. Case study 3: nghi ngờ lộ session/token
+## 37. Case Study 3: Suspected Session/Token Compromise
 
-Một người dùng báo tài khoản có hoạt động bất thường. Hệ thống ghi nhận cùng principal có hai phiên hoạt động từ những ngữ cảnh khác nhau và có các yêu cầu export dữ liệu.
+A user reports suspicious account activity. Telemetry shows concurrent sessions from differing contexts alongside data export requests.
 
-### Không kết luận chỉ từ IP
+### Never Conclude from IP Alone
 
-IP có thể thay đổi vì di động, NAT, VPN hoặc proxy. Hai IP khác nhau không phải bằng chứng chắc chắn bị chiếm account. Nhưng đây là **tín hiệu rủi ro** cần kết hợp thời điểm, thiết bị, loại thao tác và lịch sử phiên.
+IPs shift across cellular roaming, NAT, VPNs, and proxies. Two distinct IPs never definitively prove takeover—rather treat IP changes as **one risk signal** combined with timing, device metadata, action sensitivity, and session history.
 
-### Luồng kiểm tra
+### Investigation Flow
 
 ```mermaid
 flowchart TD
-    S["Phát hiện hoạt động đáng ngờ"] --> V["Xác minh sự kiện và actor"]
-    V --> C["Đánh giá phạm vi token/session liên quan"]
-    C --> R["Thu hồi, khóa hoặc step-up theo risk policy"]
-    R --> K["Xoay credential/key khi cần"]
-    K --> A["Đối soát truy cập, audit và điều tra"]
-    A --> F["Khôi phục account và phòng tái diễn"]
+    S["Detect suspicious activity"] --> V["Verify events and actor"]
+    V --> C["Assess affected token/session scope"]
+    C --> R["Revoke, lock, or step-up per risk policy"]
+    R --> K["Rotate credentials/keys as needed"]
+    K --> A["Reconcile accesses, audit, and investigate"]
+    A --> F["Restore account and prevent recurrence"]
 ```
 
-### Câu hỏi quyết định
+### Key Decision Questions
 
-1. Credential nào có thể bị lộ: password, session ID, access token, refresh token hay khóa API?
-2. Token có audience/scope/lifetime nào?
-3. Resource server kiểm tra revocation theo cơ chế nào?
-4. Có active session khác của người dùng cần giữ để tránh gây gián đoạn không?
-5. Có nguy cơ attacker **đã tải dữ liệu** trước khi token bị thu hồi không?
-6. Ai được xem audit log điều tra và làm sao bảo vệ dữ liệu nhạy cảm trong log?
+1. Which credential leaked: password, session ID, access token, refresh token, or API key?
+2. What audience, scope, and lifetime does the token hold?
+3. How do resource servers enforce revocation?
+4. Should other benign sessions stay active or terminate too?
+5. Could the attacker have **exfiltrated data** prior to revocation?
+6. Who may inspect investigative audit logs, and how are sensitive log fields shielded?
 
-### Đổi mật khẩu không tự thu hồi tất cả token
+### Password Changes Do Not Automatically Revoke All Tokens
 
-Tùy thiết kế, phiên và refresh token có thể tồn tại độc lập với verifier mật khẩu. Quy trình xử lý sự cố cần định nghĩa rõ: reset password sẽ thu hồi session nào, refresh tokens nào và credential của thiết bị nào, với thời gian hiệu lực tối đa ra sao.
+Depending on architecture, active sessions and refresh tokens can outlive password updates. Incident runbooks must specify exactly which sessions, refresh tokens, and device grants reset upon password change, plus maximum revocation lag.
 
-### Bản ghi audit minh họa
+### Illustrative Audit Entry
 
 ```json
 {
@@ -1767,425 +1767,425 @@ Tùy thiết kế, phiên và refresh token có thể tồn tại độc lập v
 }
 ```
 
-Không ghi session ID bí mật thật vào log; dùng một **tham chiếu an toàn** phù hợp phục vụ đối soát. Thao tác thu hồi và ghi audit cần được bảo vệ theo phân quyền chuyên biệt.
+Never log raw secret session IDs; emit a safe **correlatable reference**. Protect revocation and audit APIs under dedicated privileges.
 
-### Bài học
+### Key Lesson
 
-Một alert không phải bằng chứng cuối cùng, nhưng **phản ứng phải có cơ sở và giới hạn**. Quan trọng nhất là có đường xác định credential nào đã được cấp, thu hồi được ở đâu, và truy vết những hành động nhạy cảm có thể đã xảy ra.
+Alerts are starting signals, not verdicts—yet **responses must stay disciplined and bounded**. Ensure you can trace issued credentials, revoke them everywhere needed, and reconstruct sensitive actions taken during exposure.
 
-## 38. Case study 4: xuất dữ liệu hàng loạt và audit end-to-end
+## 38. Case Study 4: Bulk Data Export and End-to-End Auditing
 
-Một nhân viên hỗ trợ được cấp permission đọc một số hồ sơ khách hàng. Họ muốn tải một CSV gồm 100.000 bản ghi để xử lý công việc.
+A support specialist holds permission to view select customer profiles. They now request exporting a 100,000-row CSV for operational work.
 
-### Vì sao read permission chưa đủ?
+### Why Read Permission Is Insufficient
 
-**Đọc từng record** và **export hàng loạt** có mức rủi ro khác nhau:
+**Reading single records** vs. **bulk exporting** carry vastly different risks:
 
-- Khả năng lấy dữ liệu với quy mô lớn.
-- Khả năng nội dung bị lưu xuống máy cá nhân.
-- Khả năng file export sống lâu ngoài thời gian session.
-- Rủi ro nhiều tenant/field nhạy cảm bị đưa vào cùng file.
+- Mass data exfiltration scale.
+- Uncontrolled local files landing on laptops.
+- Export files outliving the original session.
+- Risk of mixing multiple tenants or excessive sensitive columns.
 
-Do đó có thể cần permission **`customers.export` riêng**, kiểm tra purpose/ticket, hạn mức, step-up authentication và phạm vi trường dữ liệu.
+Require a dedicated **`customers.export` permission**, checking purpose/ticket justification, quotas, step-up MFA, and strict field allowlists.
 
-### Pipeline minh họa
+### Illustrative Pipeline
 
 ```mermaid
 flowchart TD
-    U["User yêu cầu export"] --> A["Authenticate + authorize export"]
-    A --> B["Ghi yêu cầu export với scope, ticket"]
-    B --> Q["Queue job với principal/tenant context đáng tin"]
-    Q --> W["Worker xác thực danh tính service và job scope"]
-    W --> D[("DB query đã scope tenant/field")]
-    D --> F["Ghi artifact bảo vệ, có thời hạn"]
-    F --> E["Đánh dấu job READY và audit"]
-    E --> L["Kiểm tra quyền trước cấp link tải"]
-    L --> C["Client tải qua kênh bảo vệ"]
+    U["User requests export"] --> A["Authenticate + authorize export"]
+    A --> B["Persist export job with scope and ticket"]
+    B --> Q["Queue job with trusted principal/tenant context"]
+    Q --> W["Worker verifies service identity and job scope"]
+    W --> D[("Tenant/field-scoped DB query")]
+    D --> F["Write protected, expiring artifact"]
+    F --> E["Mark job READY and audit"]
+    E --> L["Re-verify permission before issuing download link"]
+    L --> C["Client downloads over protected channel"]
 ```
 
-### Hai thời điểm cần kiểm quyền
+### Two Authorization Checkpoints
 
-1. **Lúc xin export:** caller có quyền yêu cầu job với phạm vi này không?
-2. **Lúc tải artifact:** caller hiện tại có quyền nhận file không, job còn hiệu lực không?
+1. **At request time:** may the caller initiate an export with this scope?
+2. **At download time:** is the caller still authorized to fetch the artifact, and is the job valid?
 
-Nếu quyền bị thu hồi sau khi job tạo nhưng trước khi user tải, hệ thống cần quy định có hủy/ẩn artifact hay vẫn cho phép theo phê duyệt ban đầu; quyết định phụ thuộc data classification và policy. Không được mặc định “đã tạo link thì ai có link cũng xem được mãi”.
+If permissions are revoked after job completion but before download, policy must dictate disabling access rather than assuming "anyone holding an earlier URL keeps permanent access."
 
-### Audit theo mốc nghiệp vụ
+### Milestone Auditing
 
-| Event | Thời điểm | Metadata chính |
+| Event | Timing | Key Metadata |
 | --- | --- | --- |
-| `export.requested` | Request được ghi nhận | actor, tenant, filter scope, ticket |
-| `export.authorized` | Quyết định policy | action, policy version, outcome |
-| `export.started` | Worker bắt đầu | job ID, worker identity |
-| `export.completed` | Artifact sẵn sàng | row count, artifact reference, integrity metadata |
-| `export.downloaded` | Có sự kiện tải theo điểm đo | user/session, artifact, thời điểm |
-| `export.expired` | Artifact bị vô hiệu hóa/xóa theo policy | lifecycle và retention |
+| `export.requested` | Request accepted | actor, tenant, filter scope, ticket |
+| `export.authorized` | Policy evaluated | action, policy version, outcome |
+| `export.started` | Worker begins | job ID, worker identity |
+| `export.completed` | Artifact ready | row count, artifact reference, integrity metadata |
+| `export.downloaded` | Download observed | user/session, artifact, timestamp |
+| `export.expired` | Artifact purged/disabled | lifecycle and retention |
 
-Không log toàn bộ 100.000 record vào audit, vì khi đó audit store có thể tạo **một bản sao dữ liệu nhạy cảm không được kiểm soát**.
+Never dump all 100,000 exported rows into the audit log—turning the audit store into an **uncontrolled sensitive data replica**.
 
-### CSV formula injection và dữ liệu đầu ra
+### CSV Formula Injection and Output Formatting
 
-Nếu CSV chứa trường người dùng có thể sửa, cần bảo vệ việc trình bảng tính diễn giải text thành công thức ngoài ý muốn. Đây là vấn đề **định dạng trao đổi dữ liệu**, không giải quyết bằng xác thực user tải file.
+When exported CSV fields contain user-editable text, guard against spreadsheet clients interpreting cells as formulas. This is a **data-serialization issue**, independent of download authorization.
 
-### Kết quả “downloaded” phải được định nghĩa
+### Define What "Downloaded" Means
 
-Nếu server log “download completed” sau khi đã gửi bytes tới network socket, chưa chắc người dùng đã mở/đọc file; connection có thể mất giữa chừng. Audit nên dùng **tên event đúng với điểm quan sát** như `download_response_started`, `bytes_sent` hoặc một trạng thái xác nhận ứng dụng riêng nếu có cơ sở.
+Logging "download completed" immediately after writing bytes to a socket does not prove the client saved or opened the file if connections drop mid-transfer. Name events truthfully for what the server observed—such as `download_response_started`, `bytes_sent`, or explicit client confirmation where grounded.
 
-### Bài học
+### Key Lesson
 
-Một chức năng export an toàn yêu cầu **quyền khác biệt theo rủi ro, định danh xuyên job, truy vấn có scope, artifact có vòng đời, bảo mật nội dung và audit ở các điểm commit/quan sát thích hợp**.
+Safe bulk exports combine **risk-differentiated permissions, preserved job identity, scoped queries, expiring artifacts, safe file encoding, and honest milestone auditing**.
 
-## 39. Những ngộ nhận thường gặp
+## 39. Common Misconceptions
 
-### “Đăng nhập thành công nghĩa là có thể xem mọi tài nguyên”
+### "Valid login means access to every resource"
 
-Không. Authentication chỉ cung cấp danh tính/phiên theo hợp đồng. Authorization quyết định **đúng hành động trên đúng resource trong đúng context**.
+No. Authentication provides identity/session context per contract. Authorization governs **specific actions on specific resources in specific contexts**.
 
-### “Username trong request là bằng chứng danh tính”
+### "A username in the request proves identity"
 
-Không. Caller có thể tự gửi username, user_id hoặc email. Chỉ tin principal từ **cơ chế xác thực đáng tin**.
+No. Callers can supply any username, `user_id`, or email. Trust principals strictly from **verified authentication mechanisms**.
 
-### “Role admin ở tenant A là admin cả tenant B”
+### "Admin in Tenant A equals admin in Tenant B"
 
-Không. Role cần có **phạm vi tenant** và kiểm tra trên resource mục tiêu.
+No. Roles require **tenant scoping** and validation against target resources.
 
-### “Ẩn nút Xóa trên frontend là đủ”
+### "Hiding the Delete button in the UI suffices"
 
-Không. API/server vẫn có thể bị gọi trực tiếp; phải enforce policy ở boundary đáng tin.
+No. APIs remain directly callable; enforce policy at trusted server boundaries.
 
-### “ID khó đoán thay cho object authorization”
+### "Hard-to-guess IDs replace object authorization"
 
-Không. UUID ngẫu nhiên giảm một số khả năng đoán nhưng người không có quyền **vẫn không được truy cập** object nếu biết ID.
+No. Random UUIDs reduce enumeration while leaving resources exposed to anyone learning the ID.
 
-### “Có scope `orders:read` thì đọc được mọi order”
+### "Holding scope `orders:read` grants access to every order"
 
-Không. Scope không tự thay owner/tenant/object-level policy.
+No. Token scopes do not replace owner, tenant, and object-level checks.
 
-### “TLS xác thực server thì đã phân quyền người dùng”
+### "TLS server authentication handles user authorization"
 
-Không. TLS bảo vệ/xác thực kênh theo thiết kế; quyền nghiệp vụ là lớp riêng.
+No. TLS secures transport and endpoints; application rules remain a separate layer.
 
-### “Hash SHA-256 nhanh với salt là password storage tối ưu”
+### "Fast salted SHA-256 is optimal for passwords"
 
-Không mặc định. Password hashing cần thuật toán/parameters được thiết kế chống đoán mật khẩu, ví dụ Argon2id hoặc cơ chế phù hợp.
+Not by default. Passwords demand slow memory-hard **password KDFs** like Argon2id or approved equivalents.
 
-### “Salt phải được giấu để bảo mật”
+### "Salts must be kept secret"
 
-Salt thường **không bí mật**; nó cần khác nhau/ngẫu nhiên theo bản ghi. Pepper mới là secret bổ sung nếu sử dụng.
+Salts are normally **public per-record random values**. Peppers add optional external secrecy.
 
-### “MFA nào cũng chống phishing ngang nhau”
+### "All MFA methods resist phishing equally"
 
-Không. TOTP/SMS có thể bị phish/replay trong cửa sổ; FIDO/WebAuthn có ràng buộc origin/RP theo protocol.
+No. TOTP/SMS codes can be phished/replayed in real time; FIDO/WebAuthn cryptographically bind assertions to origin/RP ID.
 
-### “Có passkey thì không cần phân quyền”
+### "Passkeys eliminate authorization"
 
-Không. Passkey giúp xác thực; vẫn phải kiểm tra role, resource, tenant và action.
+No. Passkeys verify identity strongly; servers still verify roles, resources, tenants, and actions.
 
-### “Cookie có HttpOnly khiến XSS vô hại”
+### "`HttpOnly` makes XSS harmless"
 
-Không. XSS có thể thao tác UI và gửi request với session hợp lệ dù không đọc cookie qua JS.
+No. XSS still acts on the DOM and triggers authenticated requests inside the user's session even without reading cookies.
 
-### “SameSite thay thế mọi biện pháp CSRF”
+### "`SameSite` replaces all CSRF defenses"
 
-Không. Cần đánh giá context/browser và dùng CSRF token/Origin validation/chính sách phù hợp.
+No. Evaluate browser/flow subtleties and pair with CSRF tokens, `Origin` checks, and safe HTTP methods.
 
-### “JWT được Base64 nên không ai đọc được payload”
+### "Base64-encoded JWT payloads are unreadable"
 
-Không. Base64url là encoding; claim có thể đọc được. Chữ ký không mã hóa nội dung.
+No. Base64url is public encoding; signatures protect integrity without hiding claims.
 
-### “Decode JWT thành JSON đồng nghĩa đã verify”
+### "Decoding JWT JSON verifies the token"
 
-Không. Phải kiểm chữ ký, thuật toán, issuer, audience, thời gian và policy tương ứng.
+No. Explicitly verify signature, allowlisted algorithms, issuer, audience, timestamps, and policy.
 
-### “JWT tự thu hồi ngay khi user logout”
+### "JWTs revoke instantly upon logout"
 
-Không. Token tự chứa có thể tiếp tục hợp lệ đến hạn trừ khi thiết kế có revocation/short lifetime/key hoặc version strategy phù hợp.
+No. Self-contained tokens remain valid until expiry unless backed by revocation lists, short lifetimes, key rotation, or permission versions.
 
-### “OAuth access token là ID token đăng nhập”
+### "OAuth access tokens prove user login like ID tokens"
 
-Không. OAuth ủy quyền truy cập tài nguyên; OIDC định nghĩa lớp định danh và ID token với kiểm tra dành cho relying party.
+No. OAuth delegates resource access; OIDC ID tokens provide relying-party authentication proofs with dedicated rules.
 
-### “API key biết được user thật đã thực hiện request”
+### "API keys identify individual human actors"
 
-Không nhất thiết. Key thường xác định client/service theo scope; nếu nhiều người dùng chung key, audit không tự quy về cá nhân.
+Not necessarily. Keys identify client apps/services; shared keys collapse individual accountability.
 
-### “mTLS service có quyền đọc mọi tenant”
+### "mTLS grants a service access to every tenant"
 
-Không. Xác thực service không tự cấp permissions nghiệp vụ cho mọi resource.
+No. Service authentication never replaces operation, tenant, and delegation authorization.
 
-### “RBAC giải quyết mọi điều kiện theo owner, tenant, thời gian”
+### "Plain RBAC captures every owner, tenant, and time constraint"
 
-RBAC cơ bản gán role→permission. Những ràng buộc theo resource/context có thể cần ABAC/ReBAC/policy bổ sung.
+Flat RBAC maps roles to permissions. Dynamic resource/context constraints often need ABAC, ReBAC, or supplemental policy logic.
 
-### “Thêm role càng nhiều thì luôn dễ quản lý”
+### "More granular roles always ease administration"
 
-Không. **Role explosion** có thể khiến policy khó kiểm soát, khó thu hồi và dễ cấp nhầm.
+No. **Role explosion** creates brittle, unmaintainable policy sprawl prone to over-privileging.
 
-### “ACL/capability giống nhau hoàn toàn”
+### "ACLs and capabilities are identical"
 
-Không. ACL thường lấy resource làm tâm để liệt kê quyền; capability trao một tham chiếu/credential có quyền theo mô hình. Thu hồi/ủy quyền và trust boundary khác nhau.
+No. ACLs attach permissions to objects by subject; capabilities grant unforgeable authority tokens/references with distinct revocation and delegation traits.
 
-### “PDP trả allow là thao tác chắc chắn thành công”
+### "PDP returning `allow` guarantees execution succeeds"
 
-Không. PEP phải thực thi allow đúng, và operation có thể thất bại vì lỗi DB/OS. **Decision** và **outcome** khác nhau.
+No. PEPs must enforce decisions, and downstream DB/OS writes can still fail. **Decision** differs from **outcome**.
 
-### “Policy service lỗi thì tạm allow mọi request để giảm downtime”
+### "Fail open during policy outages to cut downtime"
 
-Đây có thể là một lỗ hổng nghiêm trọng. Default deny hoặc failover/cache phải theo **risk policy rõ**, không tự mở quyền khi lỗi.
+Dangerous vulnerability. Default deny or explicitly risk-reviewed fallback/caching must follow policy—never blindly grant access on errors.
 
-### “Truy vấn có tenant filter là đủ cho mọi permission”
+### "Tenant filtering covers all permissions"
 
-Không. Cùng tenant vẫn có owner, role, classification, state và action riêng.
+No. Inside one tenant, ownership, roles, classification, state, and specific actions still govern access.
 
-### “Row-Level Security của DB thay thế toàn bộ authorization ứng dụng”
+### "DB Row-Level Security replaces application authorization"
 
-Không. RLS giúp bảo vệ dữ liệu ở DB theo cấu hình nhưng còn có quy tắc workflow, dữ liệu ngoài DB, job và chính sách nghiệp vụ.
+No. RLS hardens DB row access while workflows, non-DB assets, delegation, and connection-pooling bugs still require app-layer checks.
 
-### “Check quyền một lần lúc bắt đầu rồi có thể dùng mãi”
+### "Check permissions once upfront and proceed forever"
 
-Không nếu policy yêu cầu quyền tại thời điểm sử dụng hoặc quyền đã bị thu hồi. Cần giải quyết stale decision và TOCTOU.
+Unsafe when policies demand commit-time validity or quick revocation. Handle stale caches and TOCTOU explicitly.
 
-### “Ghi log mọi HTTP request là đủ audit”
+### "Access logs of every HTTP request suffice as audits"
 
-Không. Log truy cập có thể thiếu actor, target, policy, outcome, giao dịch và thay đổi quyền.
+No. Raw HTTP logs miss principals, target context, policy versions, outcomes, and privilege mutations.
 
-### “Ghi audit event allow nghĩa là đã commit”
+### "Audit event `allow` proves the action committed"
 
-Không. `allow` là quyết định authorization; operation outcome có thể fail hoặc chưa hoàn tất.
+No. `allow` tracks authorization decisions; operations can still roll back or fail.
 
-### “Log có timestamp UTC thì đủ suy thứ tự nhân quả giữa server”
+### "UTC timestamps prove exact cross-server causality"
 
-Không. Đồng hồ vẫn có offset/drift; cần correlation IDs và message/transaction ordering.
+No. Clocks drift; rely on correlation IDs plus RPC/transaction/message ordering.
 
-### “Hash chain bảo đảm không ai xóa được log”
+### "Hash chains prevent attackers from deleting logs"
 
-Không. Nếu attacker sửa luôn chain và anchor, có thể không phát hiện. Cần trust anchor/kiểm chứng độc lập và chính sách storage.
+No. Attackers controlling both logs and final hashes can recompute chains; pair with independent trust anchors and restricted deletion.
 
-### “Log có nhiều dữ liệu nhạy cảm càng tốt cho điều tra”
+### "Logging maximum sensitive payload details helps forensics"
 
-Không. Log dư thừa có thể trở thành kênh lộ token, PII và bí mật. Cần data minimization và phân quyền xem log.
+No. Over-logging turns audit stores into token and PII leak risks; enforce minimization and access restrictions.
 
-### “Có alert là chắc chắn bị tấn công”
+### "An alert means an active breach is confirmed"
 
-Không. Alert là tín hiệu, cần xác minh dựa trên nhiều nguồn chứng cứ, false positives và bối cảnh.
+No. Alerts signal conditions needing triage alongside false positives and broader evidence.
 
-### “Đổi mật khẩu chắc chắn thu hồi tất cả session”
+### "Password resets automatically revoke every session"
 
-Không, trừ khi session/token lifecycle được thiết kế và thực thi như vậy.
+Not unless explicitly engineered across session stores and refresh tokens.
 
-### “Có log export completed nghĩa là người dùng đã mở file”
+### "`export.completed` means the user read the file"
 
-Không. Phải định nghĩa event theo **điểm hệ thống quan sát được**, không suy trạng thái của thiết bị người dùng từ một phản hồi mạng.
+No. Record what the server actually observed rather than assuming client-side file handling.
 
-### “Audit store có quyền admin chung với app vẫn là bất biến”
+### "Audit stores sharing admin rights with apps remain immutable"
 
-Không. Nếu attacker chiếm app có thể sửa/xóa log, khả năng điều tra giảm. Tách quyền và bảo vệ integrity/retention là cần thiết.
+No. Shared privileges let compromised apps tamper with logs; isolate audit storage rights and retention.
 
-## 40. Bài tập thực hành
+## 40. Practice Exercises
 
-Hãy làm trước khi đọc đáp án. Với mỗi bài, ghi rõ **chủ thể, thao tác, tài nguyên, ngữ cảnh, nguồn tin cậy và điều gì được quan sát**. Khi đề cập một công nghệ, phân biệt tính chất của giao thức với cấu hình cụ thể.
+Work through every problem before reading solutions. Specify **subject, action, resource, context, trust source, and observed state** in your answers, distinguishing protocol properties from specific implementations.
 
-**Bài 1 — AAA.** Một nhân viên đăng nhập thành công, được phép mở báo cáo nhưng không được xóa, và mọi lần export được ghi nhận. Hành động nào tương ứng authentication, authorization và auditing?
+**Exercise 1 — AAA.** An employee signs in, opens a report without deleting it, and every export gets logged. Map each piece to authentication, authorization, and auditing.
 
-**Bài 2 — Identity.** API nhận `GET /me?user_id=99` từ một browser chưa có session/token hợp lệ. Có được xem caller là user 99 không? Vì sao?
+**Exercise 2 — Identity.** An API receives `GET /me?user_id=99` from a browser with no valid session or token. Should it treat the caller as User 99? Why?
 
-**Bài 3 — Principal.** Một user gửi lệnh qua web tới reporting worker chạy bằng service account. Database nhìn thấy `db_user=reporter`. Có thể kết luận DB đã xác thực user cuối không? Cần những ngữ cảnh nào?
+**Exercise 3 — Principals.** A user clicks an action routed through a web app to a reporting worker running under a service account. The database sees `db_user=reporter`. Did the DB authenticate the end user? What context is needed?
 
-**Bài 4 — Mật khẩu.** Vì sao không nên lưu plaintext password hay chỉ SHA-256 đơn giản? Salt và password KDF có vai trò gì?
+**Exercise 4 — Passwords.** Why avoid storing plaintext passwords or plain fast SHA-256 hashes? What roles do salts and password KDFs play?
 
-**Bài 5 — Salt.** Hai user có cùng mật khẩu. Nếu có salt ngẫu nhiên riêng, password verifiers có nhất thiết giống nhau không? Salt có phải secret không?
+**Exercise 5 — Salts.** Two users share the exact same password. With unique random salts per record, will their password verifiers match? Must salts stay secret?
 
-**Bài 6 — Login attacks.** Một endpoint cho phép thử 100.000 mật khẩu/phút và thông báo rõ username tồn tại. Nêu ít nhất ba rủi ro và ba nhóm biện pháp.
+**Exercise 6 — Login attacks.** A login endpoint permits 100,000 attempts/minute and reveals whether a username exists. Name at least three risks and three defensive control groups.
 
-**Bài 7 — MFA.** Vì sao mã TOTP bị phishing trong thời gian thực có thể vẫn nguy hiểm? WebAuthn/passkey hỗ trợ chống phishing bằng ràng buộc gì?
+**Exercise 7 — MFA.** Why do real-time phished TOTP codes remain risky? How do WebAuthn/passkeys resist phishing?
 
-**Bài 8 — Account recovery.** Hệ có passkey nhưng reset MFA chỉ cần trả lời câu hỏi bảo mật dễ đoán. Điểm yếu nằm ở đâu?
+**Exercise 8 — Account recovery.** An account uses passkeys, yet MFA resets require only easily guessed security questions. Where is the weak link?
 
-**Bài 9 — Session fixation.** Vì sao nên rotate session ID sau khi user login hoặc nâng quyền?
+**Exercise 9 — Session fixation.** Why rotate session IDs right after login or privilege elevation?
 
-**Bài 10 — Logout.** Client xóa session cookie, nhưng server vẫn chấp nhận session ID bị đánh cắp. Logout đã thu hồi credential phía server chưa?
+**Exercise 10 — Logout.** The client deletes its local session cookie, yet the server keeps honoring a stolen copy of the session ID. Did logout revoke credentials server-side?
 
-**Bài 11 — Cookie.** Giải thích mục đích của `Secure`, `HttpOnly` và `SameSite`. Có thuộc tính nào một mình thay tất cả kiểm tra quyền không?
+**Exercise 11 — Cookies.** Explain `Secure`, `HttpOnly`, and `SameSite`. Can any single flag replace server authorization?
 
-**Bài 12 — CSRF/XSS.** Browser gửi request đổi email với cookie phiên hợp lệ từ một trang khác; tình huống này gợi ý rủi ro gì? Nếu script do input độc hại chạy trên trang thật thì đó là gì?
+**Exercise 12 — CSRF/XSS.** Another site triggers an email-change POST while the victim's browser attaches session cookies; what risk is shown? What if untrusted input executes script inside the genuine page?
 
-**Bài 13 — Bearer token.** Vì sao không nên đặt access token vào URL hoặc log? Scope `orders:read` có tự cho phép đọc đơn của mọi người không?
+**Exercise 13 — Bearer tokens.** Why keep access tokens out of URLs and logs? Does scope `orders:read` permit reading everyone's orders?
 
-**Bài 14 — JWT.** Một chương trình chỉ Base64url decode payload và thấy `sub=user:42`. Đủ để tin danh tính và cấp quyền chưa? Cần kiểm tra những gì?
+**Exercise 14 — JWT.** Code Base64url-decodes a payload and sees `sub=user:42`. Is that enough to trust identity and grant access? What checks are required?
 
-**Bài 15 — Audience.** Access token được cấp với `aud=photos-api` nhưng request gọi `payments-api`. Resource server nên xử lý ra sao theo một hợp đồng chỉ nhận token có audience đúng?
+**Exercise 15 — Audience.** A token issued for `aud=photos-api` is presented to `payments-api`. How must the resource server respond under an audience-enforcing contract?
 
-**Bài 16 — Revocation.** User bị khóa nhưng JWT tự chứa còn hạn 20 phút. Nếu API chỉ verify chữ ký/exp mà không có cơ chế thu hồi, rủi ro gì?
+**Exercise 16 — Revocation.** A user is suspended while holding a self-contained JWT valid for 20 more minutes. If APIs validate only signatures and `exp`, what risk remains?
 
-**Bài 17 — OAuth/OIDC.** Phân biệt OAuth access token và OIDC ID token về mục đích; PKCE giúp giải quyết nhóm nguy cơ nào?
+**Exercise 17 — OAuth/OIDC.** Contrast the purpose of an OAuth access token vs. an OIDC ID token, and state what threat PKCE addresses.
 
-**Bài 18 — Service auth.** Worker dùng mTLS để chứng minh danh tính service. Có phải vậy là được xem mọi tenant không? Nêu hai kiểm tra bổ sung.
+**Exercise 18 — Service auth.** A worker proves identity via mTLS. Does that entitle it to read every tenant? Name two extra checks needed.
 
-**Bài 19 — Access matrix.** Một user có `reports.read` nhưng không có `reports.delete`. Có thể suy ra quyền delete từ read không? Vì sao nên biểu diễn từng action riêng?
+**Exercise 19 — Access matrix.** A user holds `reports.read` without `reports.delete`. Can delete be inferred from read? Why track actions explicitly?
 
-**Bài 20 — RBAC.** User được gán role `viewer`, role này có `documents.read`. Mô tả quan hệ user–role–permission và một giới hạn của RBAC thuần.
+**Exercise 20 — RBAC.** A user receives role `viewer` carrying `documents.read`. Trace user–role–permission mapping and state one limit of pure RBAC.
 
-**Bài 21 — ABAC.** User và tài liệu cùng tenant, user có chức năng đọc, nhưng classification của tài liệu vượt clearance. Nếu policy là phép AND của ba điều kiện, quyết định?
+**Exercise 21 — ABAC.** User and document share the same tenant and user has read capability, yet document classification exceeds user clearance. Under an `AND` policy, what is the decision?
 
-**Bài 22 — ReBAC.** Lan thuộc Team K, Team K là editor của Project P, document D thuộc P. Những quan hệ nào phải được định nghĩa trước khi kết luận Lan có quyền update D?
+**Exercise 22 — ReBAC.** Lan belongs to Team K, Team K is editor on Project P, and Document D sits in P. Which edge semantics must policy define before granting Lan update rights on D?
 
-**Bài 23 — PDP/PEP.** PDP trả `DENY`, nhưng controller bỏ qua và ghi DB. Lỗi thuộc phần nào? Nếu PDP timeout, có nên mặc định `ALLOW` mọi thao tác?
+**Exercise 23 — PDP/PEP.** The PDP returns `DENY`, yet the controller ignores it and writes the DB. Where is the failure? Should PDP timeouts default to `ALLOW`?
 
-**Bài 24 — IDOR.** Lan đăng nhập hợp lệ nhưng thay invoice ID để truy cập hóa đơn của Minh. Lỗi cần kiểm thử ở tầng nào? UUID không đoán được có đủ thay authorization không?
+**Exercise 24 — IDOR.** Logged-in Lan swaps `invoice_id` to inspect Minh's invoice. Where should fixes and tests target? Do unguessable UUIDs suffice instead of authz?
 
-**Bài 25 — Multi-tenant.** User có role admin trong tenant A và viewer trong B. Có được xóa tài liệu tenant B dựa vào role admin ở A không?
+**Exercise 25 — Multi-tenant.** User holds admin in Tenant A and viewer in Tenant B. May they delete Tenant B documents using A's admin role?
 
-**Bài 26 — List/export.** Endpoint detail lọc tenant đúng nhưng endpoint `/export` không lọc tenant. Hệ thống đã an toàn với IDOR/BOLA chưa?
+**Exercise 26 — List/export.** Detail routes filter by tenant properly, whereas `/export` omits the tenant check. Is IDOR/BOLA resolved?
 
-**Bài 27 — RLS.** DB triển khai Row-Level Security. Có còn cần business authorization ở API không? Nêu hai lý do.
+**Exercise 27 — RLS.** The DB enforces Row-Level Security. Does the API still need business authorization? Give two reasons.
 
-**Bài 28 — Least privilege.** Reporting service chỉ cần xem một view và ghi vào thư mục output riêng. Cấp DB superuser và quyền xóa mọi bucket có phù hợp không?
+**Exercise 28 — Least privilege.** A reporting worker only reads one view and writes to one output bucket prefix. Are DB superuser and global bucket delete rights appropriate?
 
-**Bài 29 — SoD.** Người tạo yêu cầu chuyển tiền cũng có role `finance`. Có nên cho phép họ duyệt chính request ấy nếu policy yêu cầu hai người khác nhau?
+**Exercise 29 — SoD.** The requester of a fund transfer also holds `finance`. Should they approve their own transfer if policy enforces two-person SoD?
 
-**Bài 30 — TOCTOU.** User được cho phép hủy đơn, nhưng đơn chuyển sang trạng thái `SHIPPED` trước khi lệnh hủy commit. Kiểm tra cũ có đủ không? Gợi ý một kỹ thuật DB.
+**Exercise 30 — TOCTOU.** Cancellation checks passed, then the order transitioned to `SHIPPED` before commit. Is the initial check enough? Suggest a DB guard.
 
-**Bài 31 — Policy cache.** Role của user vừa bị thu hồi nhưng một API cache `ALLOW` trong 10 phút. Đây là một vấn đề gì, và những tradeoff nào cần quyết định?
+**Exercise 31 — Policy caches.** A revoked role keeps passing due to a 10-minute `ALLOW` cache. Identify the problem and key design trade-offs.
 
-**Bài 32 — Audit event.** Một yêu cầu có policy `ALLOW` nhưng DB rollback. Audit nên ghi `decision` và `operation outcome` thế nào để không tạo ấn tượng đã thành công?
+**Exercise 32 — Audit events.** Policy returned `ALLOW`, yet the DB transaction rolled back. How should `decision` and `operation_outcome` be logged truthfully?
 
-**Bài 33 — Audit schema.** Nêu tối thiểu tám loại metadata hữu ích để điều tra một lần đọc tài liệu nhạy cảm mà không lưu nội dung tài liệu.
+**Exercise 33 — Audit schema.** List at least eight metadata fields helpful for auditing a sensitive document read without recording document contents.
 
-**Bài 34 — Clock.** Log service B có timestamp sớm hơn log A dù B nhận RPC từ A. Có thể suy rằng B xử lý trước không? Nên dựa vào những trường nào khác?
+**Exercise 34 — Clocks.** Service B's log timestamp precedes Service A's despite B handling an RPC from A. Can we conclude B acted first? What fields establish sequence reliably?
 
-**Bài 35 — Privacy.** Có nên log toàn bộ request body của login, MFA reset và export dữ liệu không? Vì sao?
+**Exercise 35 — Privacy.** Should systems log full request bodies for login, MFA resets, and exports? Why or why not?
 
-**Bài 36 — Tamper evidence.** Một chuỗi log có `h_i=H(h_{i-1}||event_i)` nhưng cùng admin có thể sửa mọi log và hash cuối. Chuỗi ấy có tự chống sửa không?
+**Exercise 36 — Tamper evidence.** Logs maintain `h_i = H(h_{i-1} || event_i)`, yet one admin can edit all stored logs and the final hash. Is this chain self-protecting?
 
-**Bài 37 — Alert.** Trong 5 phút có 500 lỗi login từ nhiều IP tới một account. Có thể là tấn công; còn giả thuyết lành tính nào? Alert cần hành động/kiểm tra ra sao?
+**Exercise 37 — Alerts.** 500 failed logins hit one account across many IPs within 5 minutes. Beyond an attack, name benign causes and measured triage steps.
 
-**Bài 38 — Case study role grant.** Một yêu cầu cấp quyền đang `APPROVED` nhưng worker chưa áp sang hệ thống đích. Audit có nên ghi đã `APPLIED` không? Cần ràng buộc giao dịch/đối soát nào?
+**Exercise 38 — Role-grant case study.** A role request reaches `APPROVED`, yet the sync worker has not provisioned downstream access yet. Should audits emit `APPLIED`? What controls ensure consistency?
 
-**Bài 39 — Case study export.** Job export hoàn tất, user bị thu hồi quyền trước khi tải. Có được gửi file bằng link cũ không? Những điểm kiểm soát nào cần thiết?
+**Exercise 39 — Export case study.** An export job finishes, then the requester's permissions are revoked prior to download. Should old download URLs still succeed? List required checkpoints.
 
-**Bài 40 — Thiết kế tổng hợp.** Hãy mô tả kiến trúc bảo vệ API `GET /orders/{id}` và `POST /orders/{id}/refund` cho SaaS nhiều tenant: xác thực, phân quyền, kiểm tra trạng thái, chống yêu cầu lặp, audit và quy tắc thu hồi.
+**Exercise 40 — Integrated design.** Design protections for `GET /orders/{id}` and `POST /orders/{id}/refund` in a multi-tenant SaaS: authn, authz, state checks, idempotency, auditing, and revocation rules.
 
-## 41. Đáp án và lời giải bài tập
+## 41. Solutions and Explanations
 
-### Bài 1 — AAA
+### Exercise 1 — AAA
 
-**Authentication:** kiểm tra credential để xác định nhân viên đang đăng nhập. **Authorization:** cho phép đọc báo cáo nhưng không cho phép xóa. **Auditing:** ghi sự kiện export và metadata cần thiết để đối soát. Một quyết định allow không tự chứng minh thao tác đã hoàn thành.
+**Authentication:** validating login credentials to establish staff identity. **Authorization:** allowing report reads while denying deletion. **Auditing:** recording export events with reconciliation metadata. Remember an allow decision does not guarantee operation completion.
 
-### Bài 2 — Identity
+### Exercise 2 — Identity
 
-**Không.** `user_id=99` là giá trị do caller cung cấp và không phải bằng chứng xác thực. API cần xác định principal từ session/token/chứng chỉ được kiểm tra theo hợp đồng, sau đó mới trả resource và áp authorization.
+**No.** `user_id=99` is caller-supplied and provides zero proof of identity. Derive principals solely from verified sessions, tokens, or certificates before evaluating access.
 
-### Bài 3 — Nhiều principal
+### Exercise 3 — Multiple Principals
 
-**Không thể kết luận** database đã xác thực user cuối. DB thấy service credential của reporting worker; cần ngữ cảnh user/tenant/delegation được truyền qua boundary đáng tin, và service phải kiểm tra permission trước khi query dữ liệu. OS/DB principal khác end-user identity.
+**Cannot conclude** the DB authenticated the end user. The DB sees the worker's service credential; propagate trusted user/tenant/delegation context across verified boundaries and enforce permissions before querying. OS/DB principals differ from end-user identity.
 
-### Bài 4 — Password storage
+### Exercise 4 — Password Storage
 
-Plaintext password khiến một sự cố lộ DB trực tiếp lộ secret. SHA-256 đơn giản tính quá nhanh và cho phép thử mật khẩu đoán được với chi phí thấp. Dùng **password hashing/KDF chuyên dụng** như Argon2id với work factor/salt thích hợp, lưu verifier và metadata cần thiết, không thiết kế hash thủ công.
+Plaintext passwords expose secrets directly upon DB leaks. Plain SHA-256 computes too quickly for low-entropy user passwords, permitting cheap offline brute forcing. Use **purpose-built password KDFs** like Argon2id with suitable salts and cost factors—never custom hash schemes.
 
-### Bài 5 — Salt
+### Exercise 5 — Salts
 
-Với salt ngẫu nhiên riêng, các verifier của hai account có cùng password **thường khác nhau**, giảm khả năng phát hiện password reuse chỉ từ hash và tái sử dụng bảng tính sẵn. Salt **không cần bí mật**; điều quan trọng là chất lượng, độ dài/ngẫu nhiên và tính riêng biệt theo record. Pepper là secret bổ sung nếu có.
+Unique random per-record salts yield **distinct verifiers** even for identical passwords, hiding password reuse and defeating simple precomputed lookup tables. Salts **need not stay secret**; uniqueness, sufficient length/randomness, and per-record separation matter. Peppers add optional external secrecy.
 
-### Bài 6 — Login và enumeration
+### Exercise 6 — Login Attacks and Enumeration
 
-Rủi ro: đoán password tự động, credential stuffing, enumeration và có thể DoS bằng thử sai. Phòng thủ: rate limiting/throttling theo nhiều tín hiệu, MFA/thiết lập đăng nhập chống phishing, kiểm soát account recovery/OTP, thông báo không lộ tồn tại tài khoản và giám sát bất thường. Chỉ khóa account cứng sau vài lần sai có thể bị lạm dụng gây từ chối dịch vụ.
+Risks: automated password guessing, credential stuffing, account enumeration, and lockout DoS. Defenses: multi-signal rate limiting/throttling, phishing-resistant MFA, hardened recovery/OTP flows, non-enumerating public responses, and anomaly monitoring. Hard lockouts after few failures invite denial-of-service abuse.
 
-### Bài 7 — MFA và passkey
+### Exercise 7 — MFA and Passkeys
 
-TOTP có thể bị thu thập qua trang phishing và dùng ngay trong cửa sổ hiệu lực. WebAuthn/FIDO dùng public-key challenge và **ràng buộc với relying party ID/origin** theo browser/authenticator, giúp chống nhiều hình thức phishing credential. Vẫn cần quản lý thiết bị/recovery và kiểm quyền sau xác thực.
+TOTP codes can be harvested by phishing proxies and replayed within their validity window. WebAuthn/FIDO pairs asymmetric challenge signatures with **relying-party ID and origin binding**, blocking relayed credential phishing. Device lifecycle, recovery, and post-login authz remain vital.
 
-### Bài 8 — Recovery
+### Exercise 8 — Recovery
 
-**Đường khôi phục là mắt xích yếu.** Nếu reset MFA chỉ dựa trên câu trả lời dễ đoán, attacker có thể đi vòng quanh passkey mạnh. Cần kiểm chứng danh tính và policy recovery phù hợp độ nhạy, thông báo thay đổi, thời gian chờ hoặc kiểm soát bổ sung khi cần.
+**Account recovery becomes the weakest link.** Resetting MFA via guessable security questions bypasses passkeys completely. Match recovery assurance to account sensitivity using stronger verification, notifications, cooling-off delays, or extra checks.
 
-### Bài 9 — Session fixation
+### Exercise 9 — Session Fixation
 
-Nếu ID từ trước login được giữ nguyên sau khi đăng nhập, attacker có thể biết/kiểm soát một ID mà sau đó trở thành phiên có quyền. **Regenerate/rotate session ID** khi nâng mức xác thực, tránh gắn đặc quyền mới vào một identifier cũ có thể đã bị lộ.
+If a pre-login ID persists post-authentication, an attacker who planted/knew that ID inherits an authenticated session. **Rotate/regenerate session identifiers** upon authentication and privilege changes.
 
-### Bài 10 — Logout
+### Exercise 10 — Logout
 
-**Chưa**, nếu server tiếp tục chấp nhận ID bị đánh cắp. Xóa cookie chỉ làm browser của user ngừng gửi cookie đó; cần invalidate session server-side hoặc cơ chế thu hồi theo loại token để những bản sao không được dùng tiếp.
+**No**, if the server still accepts stolen IDs. Deleting client cookies only stops that browser sending them; invalidate sessions/tokens server-side so copied credentials fail immediately.
 
-### Bài 11 — Cookie attributes
+### Exercise 11 — Cookie Attributes
 
-`Secure` giới hạn việc gửi cookie qua kết nối an toàn theo browser; `HttpOnly` chặn đọc cookie bằng JavaScript thông thường; `SameSite` giảm một số ngữ cảnh cross-site gửi cookie. Không thuộc tính nào **thay authorization trên resource**, chống mọi XSS hoặc giải quyết toàn bộ CSRF.
+`Secure` limits delivery to secure connections; `HttpOnly` blocks routine JS reads; `SameSite` curtails select cross-site attachments. None **replaces resource authorization**, stops all XSS harm, or eliminates all CSRF variants alone.
 
-### Bài 12 — CSRF vs XSS
+### Exercise 12 — CSRF vs. XSS
 
-Yêu cầu đổi email do trang khác kích hoạt mà browser tự mang cookie gợi ý **CSRF**. Script không tin cậy chạy trong origin ứng dụng gợi ý **XSS**. Phòng thủ khác nhau: CSRF token/Origin checks/SameSite và safe HTML/DOM output encoding/CSP tương ứng, cùng kiểm tra quyền server.
+Cross-site email-change requests piggybacking automatic browser cookies point to **CSRF**. Untrusted data executing scripts inside the genuine origin points to **XSS**. Mitigate respectively with CSRF tokens / Origin checks / SameSite and context-aware output encoding / safe DOM APIs / CSP, plus server-side authz.
 
-### Bài 13 — Bearer token và scope
+### Exercise 13 — Bearer Tokens and Scopes
 
-Bearer token là credential; URL/log có thể bị lưu lại, sao chép hoặc lộ cho hệ thống thứ ba. Scope `orders:read` chỉ là một phần policy; vẫn phải kiểm tra **đúng order, tenant/owner và context**, không cho đọc mọi đơn của mọi người.
+Bearer credentials grant authority to whoever holds them; URLs and logs persist, replicate, and expose secrets. `orders:read` covers only API capability scope—servers must still enforce **ownership, tenant, and record context**, never exposing everyone's orders.
 
-### Bài 14 — JWT validation
+### Exercise 14 — JWT Validation
 
-**Chưa đủ.** Decode không bằng verify. Cần kiểm **signature/algorithm/key**, issuer, audience, token type, exp/nbf/iat theo policy, trạng thái thu hồi nếu cần, scope và authorization cấp đối tượng. `sub=user:42` chỉ là claim, chưa đáng tin trước khi token được xác minh.
+**Insufficient.** Decoding is not verifying. Check **signature, allowlisted algorithm, trusted key**, issuer, audience, token type, `exp`/`nbf`/`iat`, revocation state, scope, and resource authorization. `sub=user:42` is untrusted until verified.
 
-### Bài 15 — Audience mismatch
+### Exercise 15 — Audience Mismatch
 
-`payments-api` phải **từ chối** access token dành cho `photos-api` theo hợp đồng audience đã định. Token ký đúng bởi issuer vẫn không được tự dùng chéo dịch vụ, vì có thể gây token substitution/confused deputy.
+`payments-api` must **reject** tokens issued for `aud=photos-api`. Validly signed tokens must never cross unintended service audiences, preventing token substitution / confused-deputy abuse.
 
-### Bài 16 — JWT revocation
+### Exercise 16 — JWT Revocation
 
-Nếu API chỉ kiểm tra chữ ký/hạn, nó có thể chấp nhận token còn hạn của user đã bị khóa thêm tối đa khoảng 20 phút trong ví dụ. Cần định nghĩa cơ chế **thu hồi/phiên bản quyền/introspection/short-lived token**, với tradeoff latency, availability và độ trễ hiệu lực.
+Checking only signatures and `exp` leaves a revoked user active for up to ~20 minutes here. Decide revocation architecture—**revocation lists, permission version stamps, introspection, or shorter TTLs**—balancing latency, availability, and revocation lag.
 
-### Bài 17 — OAuth, OIDC, PKCE
+### Exercise 17 — OAuth, OIDC, PKCE
 
-OAuth access token cho phép client gọi **resource server trong scope/audience**. OIDC ID token phục vụ xác thực/nhận diện tại **relying party** theo giao thức và kiểm tra riêng. PKCE ràng buộc authorization code với verifier của client trong authorization code flow, giảm nguy cơ dùng code bị chặn/đánh cắp trong threat model phù hợp.
+OAuth access tokens authorize calling **resource servers within scope/audience**. OIDC ID tokens authenticate users to **relying parties** with dedicated claim checks. PKCE cryptographically ties code exchange to the originating client's verifier, blocking intercepted authorization code theft under applicable threat models.
 
-### Bài 18 — mTLS không tự cấp mọi quyền
+### Exercise 18 — mTLS Does Not Grant Universal Access
 
-**Không.** mTLS xác thực service endpoint theo trust/policy, không chứng minh mọi request hợp lệ cho mọi tài nguyên. Cần kiểm tra **permission của service**, **tenant và resource scope**, cùng delegated user context/authorization khi service hành động thay người khác.
+**No.** mTLS authenticates transport identities per trust policy without granting cross-tenant business rights. Enforce **service-level permissions**, **tenant/resource scoping**, and **delegated user authorization** when acting on a user's behalf.
 
-### Bài 19 — Ma trận quyền
+### Exercise 19 — Access Matrices
 
-Không. Quyền `read` và `delete` là **hai action khác nhau**, có tác động khác nhau. Tách action giúp thể hiện least privilege và test chính xác những kết quả allow/deny.
+No. `read` and `delete` are **distinct actions** carrying different risk. Granular actions express least privilege cleanly and enable crisp allow/deny tests.
 
-### Bài 20 — RBAC
+### Exercise 20 — RBAC
 
-User gắn với role `viewer`, role gắn với permission `documents.read` nên user có thể được phép đọc theo phạm vi policy. RBAC đơn giản **chưa diễn tả** tài liệu thuộc owner/tenant nào, classification, thời gian hoặc trạng thái; cần kiểm soát context và resource bằng ABAC/ReBAC hoặc policy bổ sung.
+User maps to `viewer`, and `viewer` holds `documents.read`, granting read rights within policy scope. Pure flat RBAC **lacks resource ownership, tenancy, classification, time, or state context**—pair with ABAC, ReBAC, or policy rules.
 
-### Bài 21 — ABAC
+### Exercise 21 — ABAC
 
-**Deny.** Trong chính sách là phép AND, một điều kiện `classification≤clearance` không thỏa khiến toàn biểu thức false, dù user cùng tenant và có quyền đọc loại tài liệu. Nếu có ngoại lệ, ngoại lệ phải được định nghĩa, phê duyệt và kiểm tra riêng.
+**Deny.** Under an `AND` policy, failing `classification <= clearance` makes the entire expression false regardless of tenant or functional permission. Exceptions require explicit design, approval, and separate tests.
 
-### Bài 22 — ReBAC
+### Exercise 22 — ReBAC
 
-Phải định nghĩa rằng **membership trong Team K** cùng quan hệ `Team K editor Project P` **truyền quyền editor** tới document D thuộc P, đồng thời xác định inheritance, tenant boundaries và policy trạng thái tài liệu. Không phải mọi đường trong đồ thị đều cấp quyền; chỉ những loại cạnh/quy tắc được cho phép.
+Policy must explicitly specify that **membership in Team K** plus `Team K editor Project P` **propagates editor rights** to Document D inside P, alongside inheritance, tenant boundaries, and document-state constraints. Arbitrary graph paths do not imply access; only explicitly allowed edge compositions do.
 
-### Bài 23 — PDP/PEP
+### Exercise 23 — PDP/PEP
 
-Lỗi thuộc **enforcement**: PEP/controller không tuân quyết định DENY. Khi PDP timeout, default allow tất cả là một lỗi nghiêm trọng với tài nguyên nhạy cảm; cần cơ chế **deny hoặc policy fallback/cache được định nghĩa rõ**, không tự “mở cửa” vì dịch vụ policy bị lỗi.
+Failure sits in **enforcement**: the PEP/controller ignored `DENY`. Defaulting to `ALLOW` on PDP timeout creates severe bypasses on protected data; define **fail-closed defaults or explicit bounded policy caches**, never opening gates blindly during policy outages.
 
-### Bài 24 — IDOR/BOLA
+### Exercise 24 — IDOR/BOLA
 
-Kiểm tra ở **API/resource boundary và nơi query dữ liệu**, với owner/tenant/permission đúng, không chỉ login. UUID khó đoán không phải quyền. Cần test đổi ID, list/search/export, các action write và những nguồn dữ liệu khác cùng đối tượng.
+Enforce ownership/tenant/policy checks at **API resource boundaries and data queries**, not merely login status. Unguessable UUIDs never replace authz. Test swapped IDs across detail, list, search, export, write endpoints, and alternate stores.
 
-### Bài 25 — Quyền trong tenant
+### Exercise 25 — Tenant Scoping
 
-**Không.** User là admin ở A nhưng chỉ viewer ở B; quyền phải được gắn **đúng tenant B** và hành động `delete` trên document cụ thể. Có role rộng ở tenant khác không phải đường hợp lệ để nâng quyền.
+**No.** Tenant A admin rights carry no weight inside Tenant B, where the user is only a viewer lacking `delete` permission on that document. Enforce tenant-scoped role resolution per request.
 
-### Bài 26 — Export không lọc tenant
+### Exercise 26 — Unscoped Exports
 
-**Chưa an toàn.** Đường export có thể lộ dữ liệu hàng loạt ngoài phạm vi dù endpoint detail kiểm tra đúng. Authorization cần được áp cho mọi data path, cả search, list, count, export, background job và cache.
+**Still vulnerable.** `/export` exposes bulk records cross-tenant despite hardened detail routes. Enforce identical authorization scoping across search, list, count, export, batch jobs, and caches.
 
-### Bài 27 — RLS và policy ứng dụng
+### Exercise 27 — RLS Plus Application Authorization
 
-**Có.** RLS bảo vệ những hàng DB theo policy/DB session role, nhưng API vẫn cần kiểm soát workflow như approve/refund, data ngoài DB, service-to-service delegation, object storage và resource-specific actions. Connection pool/context RLS sai cũng có thể khiến bảo vệ DB không đúng; cần defense in depth.
+**Yes.** RLS enforces row policies at the DB connection level, yet APIs must govern workflows (approvals/refunds), off-DB stores (object storage), service delegation, and domain state transitions—plus connection-pooling or session-variable bugs can weaken RLS. Maintain defense in depth.
 
-### Bài 28 — Least privilege
+### Exercise 28 — Least Privilege
 
-**Không.** Cấp DB superuser và quyền xóa bucket vượt xa nhu cầu báo cáo, tăng blast radius. Nên cấp read vào view/table được phép và write vào output scope riêng, giới hạn thời gian và quyền quản lý secret.
+**No.** Superuser DB access and global bucket deletion far exceed reporting needs and magnify blast radius. Grant read access solely to approved views/tables, write access strictly to the dedicated output prefix, short-lived credentials, and restricted secret access.
 
-### Bài 29 — Separation of Duties
+### Exercise 29 — Separation of Duties
 
-**Không** nếu policy SoD quy định requester và approver phải khác nhau. Điều kiện phải được kiểm tra trên request cụ thể trong transaction/workflow, không chỉ xem cả hai có role `finance`.
+**No** if policy requires requester ≠ approver. Check that invariant directly on the live transaction/workflow rather than merely verifying `finance` role membership.
 
-### Bài 30 — TOCTOU và trạng thái đơn
+### Exercise 30 — TOCTOU and Order State
 
-**Không đủ.** Đơn đã `SHIPPED` nên điều kiện `status=PENDING` cần được kiểm tra tại **lúc cập nhật có hiệu lực**. Có thể dùng conditional update trong transaction:
+**Insufficient.** Since state changed to `SHIPPED`, enforce `status = 'PENDING'` atomically at **commit time**, e.g.:
 
 ```sql
 UPDATE orders
@@ -2195,233 +2195,233 @@ WHERE id = :id
   AND status = 'PENDING';
 ```
 
-Sau đó kiểm tra affected rows; authorization của principal vẫn phải được phối hợp trong boundary phù hợp, không mặc định query trên là đủ.
+Then inspect affected row counts while still pairing with proper principal authorization at boundaries.
 
-### Bài 31 — Cache quyền
+### Exercise 31 — Policy Caches
 
-Đây là **stale authorization decision**. Cần xác định độ trễ thu hồi tối đa và đánh đổi giữa cache performance/availability với nguy cơ quyền cũ. Những kỹ thuật gồm TTL ngắn, invalidation, versioned policy/role, check trực tiếp cho thao tác rủi ro cao.
+This is a **stale authorization decision**. Set maximum tolerable revocation lag and weigh performance/availability against stale exposure using short TTLs, invalidation hooks, version stamps, or uncached checks for high-risk actions.
 
-### Bài 32 — Decision khác outcome
+### Exercise 32 — Decision vs. Outcome
 
-`authorization_decision=allow`, nhưng `operation_outcome=failed/rolled_back` theo nguyên nhân thực. Không được ghi `payment.completed` hoặc `document.deleted` nếu transaction đã rollback. Có thể ghi event `operation.attempted` và `operation.failed` để phản ánh các mốc.
+Log `authorization_decision=allow` paired with `operation_outcome=failed` / `rolled_back`. Never emit `payment.completed` or `document.deleted` when transactions roll back; log `operation.attempted` and `operation.failed` accurately.
 
-### Bài 33 — Audit schema
+### Exercise 33 — Audit Schema
 
-Ít nhất tám nhóm thông tin:
+At least eight groups:
 
-1. Event ID duy nhất.
+1. Unique Event ID.
 2. Event type.
-3. Actor/principal ID.
+3. Actor / principal ID.
 4. Action.
-5. Resource type/ID tham chiếu.
-6. Tenant/scope.
+5. Resource type and reference ID.
+6. Tenant / scope.
 7. Authorization decision.
 8. Operation outcome.
-9. Reason/policy version.
-10. UTC timestamp với nguồn/ý nghĩa.
-11. Trace/request ID.
-12. Service/endpoint identity.
+9. Reason code / policy version.
+10. UTC timestamp with source metadata.
+11. Trace / request ID.
+12. Service / endpoint identity.
 
-Chỉ giữ những field cần thiết, bảo vệ quyền xem và **không log nội dung tài liệu, cookie hoặc token**.
+Retain only needed fields, guard log readers, and **omit document contents, cookies, and tokens**.
 
-### Bài 34 — Clock và causality
+### Exercise 34 — Clocks and Causality
 
-**Không.** NTP drift/offset, queue và instrumentation khiến timestamp giữa host không so trực tiếp được như total causal order. Dùng **trace/request/message ID, local event order, send→receive relation và DB commit metadata**, cùng quan sát clock uncertainty.
+**No.** NTP skew, queueing, and logging delays break cross-host timestamp ordering. Rely on **trace/request/message IDs, local program order, send→receive relationships, and DB commit metadata**, respecting clock uncertainty.
 
-### Bài 35 — Privacy
+### Exercise 35 — Privacy
 
-**Không nên log toàn bộ request body**. Nó có thể chứa password, OTP, recovery secret, token và nội dung dữ liệu cá nhân. Chỉ log event schema/metadata đã chọn, redact từ nguồn, kiểm soát retention/access và tránh đưa secret vào pipeline trung tâm.
+**Never log raw request bodies** containing passwords, OTPs, recovery secrets, tokens, or personal payloads. Log minimal structured schemas, redact at emission, govern retention/access, and avoid injecting secrets into central log pipelines.
 
-### Bài 36 — Hash chain
+### Exercise 36 — Hash Chains
 
-**Không.** Attacker có thể sửa mọi event và tính lại toàn chuỗi nếu cũng thay được hash/checkpoint cuối. Cần **trust anchor/kiểm chứng độc lập, chữ ký/MAC hoặc checkpoint bên ngoài phạm vi kẻ tấn công**, cùng kiểm soát xóa và detection gap.
+**No.** One attacker able to rewrite both logs and the final hash can forge a consistent chain. Add **independent trust anchors, separately keyed signatures/MACs, sequence gap alerts, and restricted delete rights**.
 
-### Bài 37 — Alert login
+### Exercise 37 — Login Alerts
 
-Có thể do credential stuffing, nhưng cũng có thể là client lỗi phiên bản, script kiểm thử được phép, hệ thống SSO lỗi hoặc người dùng có automation nhập credential cũ. Cần tương quan account/IP/device, phân loại endpoint và kết quả, xác minh trước khi khóa hàng loạt; áp throttling phù hợp, thông báo và quy trình ứng cứu khi nguy cơ cao.
+Could reflect credential stuffing, yet also broken client updates, authorized test scripts, SSO hiccups, or user scripts holding stale passwords. Correlate accounts/IPs/devices, endpoints, and results before mass-locking; apply targeted throttling, user alerts, and incident escalation for true abuse.
 
-### Bài 38 — Role grant có trạng thái
+### Exercise 38 — Stateful Role Grants
 
-**Không.** `APPROVED` chỉ cho biết phê duyệt; `APPLIED` phải dựa trên kết quả thay đổi quyền thật. Cần ID request, transaction hoặc outbox, retry/dedup, ghi event theo transition, kiểm tra trạng thái downstream và reconciliation để không bỏ sót hoặc ghi lặp.
+**No.** `APPROVED` tracks authorization only; emit `APPLIED` strictly once downstream provisioning succeeds. Pair request IDs, transactional outboxes, bounded retries/dedup, per-step events, and downstream state reconciliation.
 
-### Bài 39 — Export sau thu hồi quyền
+### Exercise 39 — Revoked Access Before Export Download
 
-Phải theo **policy đã được định nghĩa**, và trong đa số hệ thống dữ liệu nhạy cảm cần **kiểm tra quyền lại lúc tải**, giới hạn URL/expiry và có khả năng vô hiệu hóa artifact. Quyền ở lúc yêu cầu job không tự chứng minh caller còn quyền khi download; cũng cần bảo vệ file tồn tại trong storage và audit những lần truy cập.
+Follow explicit **policy**—for sensitive data, **re-verify authorization at download time**, issue short-lived scoped URLs, and support artifact invalidation. Request-time approval does not prove download-time entitlement; guard stored artifacts and audit downloads.
 
-### Bài 40 — Thiết kế tổng hợp
+### Exercise 40 — Integrated Design
 
-Một kiến trúc khả thi:
+Sound architecture:
 
-1. **Authenticate** session/token qua cơ chế server đáng tin; kiểm lifetime/revocation theo policy.
-2. **Build principal context** từ nguồn xác thực: user, active tenant được xác minh, permissions, assurance.
-3. **Read endpoint:** query order có tenant scope, kiểm owner/share/role và classification; chỉ trả DTO được phép.
-4. **Refund endpoint:** yêu cầu permission `orders.refund` riêng, kiểm trạng thái order, policy SoD hoặc hạn mức nếu cần; thực hiện authorization gần điểm commit/transaction để tránh TOCTOU.
-5. **Idempotency:** key gắn với ý định refund, target order và principal/scope; lưu kết quả có unique constraint/transaction để retry không hoàn tiền hai lần.
-6. **Audit:** sự kiện request/authorization/operation commit hoặc fail, actor/action/resource, tenant, request/trace ID, policy version, không lộ secret/payment details.
-7. **Revocation:** định nghĩa thu hồi role/session/token hiệu lực ở những API nào, cache TTL tối đa và cách xử lý request đang chạy.
-8. **Test:** authenticated allow, unauthenticated deny, cross-tenant deny, read không suy ra refund, status không phù hợp, duplicate retry, DB rollback, audit outage và concurrent requests.
+1. **Authenticate** sessions/tokens via trusted server validation enforcing lifetimes and revocation.
+2. **Construct principal context** strictly from verified auth sources: user, verified active tenant, permissions, assurance level.
+3. **Read route:** tenant-scoped order lookup checking owner/share/role and classification; return minimal permitted DTO.
+4. **Refund route:** require explicit `orders.refund`, verify order state, apply SoD/amount limits, and enforce commit-time authorization inside transactions to block TOCTOU.
+5. **Idempotency:** key on refund intent, target order, and principal/scope; store outcomes via unique constraints/transactions so retries never double-refund.
+6. **Auditing:** log request/decision/commit-or-fail events capturing actor/action/resource, tenant, trace/request ID, and policy version with zero secrets or payment numbers.
+7. **Revocation:** specify role/session/token revocation propagation across APIs, cache TTL ceilings, and in-flight request rules.
+8. **Testing:** verify authorized allow, unauthenticated deny, cross-tenant deny, read cannot trigger refund, invalid order state, duplicate retry idempotency, DB rollback handling, audit failure behavior, and concurrent requests.
 
-Mục tiêu không phải một middleware “check role” duy nhất, mà là **chuỗi các bảo đảm được kiểm tra tại đúng ranh giới**.
+Security rests not on a single "check role" middleware, but on a **verified chain of guarantees at every boundary**.
 
-**Tổng kết bài tập:** Đúng danh tính, đúng quyền và đúng audit là ba mục tiêu độc lập nhưng phối hợp. Một token được ký đúng vẫn có thể được dùng sai audience; một query đúng tenant vẫn có thể cho thao tác sai; một event `ALLOW` vẫn có thể không phản ánh giao dịch đã commit. Hệ thống cần kiểm chứng từng mệnh đề bằng chính nguồn dữ liệu và giao thức có thẩm quyền.
+**Exercise takeaway:** Valid identity, scoped authorization, and truthful auditing are three distinct yet cooperative goals. A validly signed token can hit the wrong service audience; a tenant-filtered query can still permit the wrong action; an `ALLOW` audit can still precede a DB rollback. Verify each assertion at authoritative data and protocol boundaries.
 
-## 42. Checklist triển khai xác thực, phân quyền và audit
+## 42. Implementation Checklist for AuthN, AuthZ, and Auditing
 
-Checklist này giúp biến kiến thức thành câu hỏi có thể **kiểm tra trên thiết kế, code, cấu hình, test và log**. Đừng đánh dấu “đạt” chỉ vì có tên một công nghệ trong sơ đồ.
+Use this checklist to inspect **designs, code, configs, tests, and logs** directly—never check off an item just because a product name appears on a diagram.
 
-### A. Nhận dạng và xác thực
+### A. Identification and Authentication
 
-1. **Principal được xác định ở đâu?** Có boundary đáng tin giữa caller không tin cậy và identity provider/server không?
-2. **Identifier và credential có bị nhầm không?** Username, email, `user_id` không phải bằng chứng login.
-3. **Có dùng giao thức/libraries được duy trì không?** Không tự sáng chế cryptography/password verification.
-4. **Password verifier lưu đúng không?** Thuật toán password hashing/KDF, salt, parameters và migration?
-5. **Có giới hạn thử credential không?** Login, OTP, reset/recovery, token endpoints đều được bảo vệ?
-6. **Có MFA/step-up theo mức rủi ro không?** Đã hiểu khác biệt giữa TOTP và phishing-resistant WebAuthn?
-7. **Account recovery có yếu hơn login quá mức không?** Quy trình khôi phục bị kiểm soát và audit không?
-8. **Identity bị vô hiệu hóa sẽ ảnh hưởng các phiên hiện hành ra sao?** Có SLA về thời gian thu hồi?
-9. **Service identity và end-user identity được tách không?** Có cơ chế delegation rõ khi service hành động thay user?
+1. **Where is the principal resolved?** Is there a verified boundary between untrusted callers and your identity provider/server?
+2. **Are identifiers confused with credentials?** Usernames, emails, and `user_id` values never prove login.
+3. **Are maintained libraries/protocols used?** Zero homegrown cryptography or custom password checks.
+4. **Are password verifiers stored properly?** Memory-hard password KDF, unique random salts, tuned parameters, and upgrade paths?
+5. **Are guessing attempts throttled?** Protected across login, OTP, password reset/recovery, and token endpoints?
+6. **Do sensitive paths enforce MFA / step-up auth?** Team understands TOTP vs. phishing-resistant WebAuthn?
+7. **Is account recovery weaker than login?** Hardened verification and audited recovery flows?
+8. **How do disabled accounts affect active sessions?** Clear revocation SLA?
+9. **Are service identities separate from user identities?** Explicit delegation when services act on users' behalf?
 
-### B. Session, token và giao thức
+### B. Sessions, Tokens, and Protocols
 
-10. **Session ID có khó đoán và được rotate đúng lúc không?** Có chống session fixation?
-11. **Cookie có thuộc tính phù hợp không?** `Secure`, `HttpOnly`, `SameSite`, Domain/Path, lifetime?
-12. **Có đánh giá CSRF và XSS riêng không?** Cookie flags không đủ cho mọi tình huống.
-13. **Token có được giữ khỏi URL/log/repository không?** Bearer secret có lifecycle và storage phù hợp?
-14. **Validator kiểm chữ ký đúng cách không?** Không dùng chỉ decode làm verify?
-15. **Issuer, audience, token type và thời gian có được kiểm tra không?** Có clock skew policy?
-16. **Scope có gắn với resource không?** Token `read` không tự được đọc mọi tenant.
-17. **Refresh token có rotation/revocation theo client type không?** Có reuse detection khi được hỗ trợ?
-18. **OAuth/OIDC flow phù hợp chưa?** Redirect URIs, state, nonce, PKCE và ID/access token dùng đúng mục đích?
-19. **Sự cố lộ token được xử lý thế nào?** Có khả năng thu hồi và đối soát truy cập?
+10. **Are session IDs unpredictable and rotated on privilege changes?** Session fixation prevented?
+11. **Are cookies properly flagged?** `Secure`, `HttpOnly`, `SameSite`, host/path scoping, lifetimes?
+12. **Are CSRF and XSS addressed explicitly?** Knowing cookie flags alone fall short?
+13. **Are tokens kept out of URLs, logs, and git?** Proper storage and rotation lifecycles?
+14. **Do validators strictly verify signatures?** Never trusting raw JSON decoding alone?
+15. **Are issuer, audience, type, and timestamps enforced?** Bounded clock skew configured?
+16. **Are scopes paired with resource rules?** `read` scopes never expose every tenant?
+17. **Do refresh tokens rotate with reuse detection where supported?** Appropriate storage by client class?
+18. **Are OAuth/OIDC flows hardened?** Exact redirect URIs, `state`, `nonce`, PKCE, and proper ID vs. access token usage?
+19. **Can leaked tokens be contained?** Clear revocation paths and access forensics?
 
-### C. Quyết định và thực thi quyền
+### C. Authorization Decisions and Enforcement
 
-20. **Policy có định nghĩa subject/action/resource/context không?** Không chỉ có boolean `is_admin` toàn hệ.
-21. **Mặc định là deny không?** Khi thiếu field, PDP lỗi hoặc quyền không rõ, policy gì áp dụng?
-22. **RBAC/ABAC/ReBAC có được tổng hợp đúng không?** `AND`/`OR`, inheritance và exception đã có test?
-23. **Nguồn attribute có đáng tin không?** Tenant/role không lấy tùy tiện từ request body?
-24. **Object-level authorization được enforce không?** Detail, list, search, count, export, batch/job?
-25. **Có phân quyền từng action không?** Read không tự cho update/delete/export/approve.
-26. **Multi-tenant scoping đầy đủ không?** DB query, cache key, storage, event và search index?
-27. **Role admin có phạm vi không?** Admin tenant A không mặc định admin tenant B.
-28. **Có least privilege cho service/DB/OS không?** Quyền tạm thời, rotation và phân tách trách nhiệm?
-29. **Có kiểm tra SoD tại giao dịch không?** Người tạo khác người duyệt theo bất biến?
-30. **TOCTOU được xử lý không?** Quyền/trạng thái thay đổi từ check tới commit?
-31. **Policy cache có độ trễ thu hồi đã định không?** Thao tác nhạy cảm có cần recheck?
-32. **PEP thực sự chặn side effect không?** Không chỉ ghi log/ẩn UI rồi vẫn commit?
-33. **Các đường quyền khẩn cấp có bị giám sát không?** Break-glass/step-up/approval có thời hạn và audit?
+20. **Do policies evaluate subject/action/resource/context?** Beyond a single global `is_admin` flag?
+21. **Is default deny enforced?** Clear policy when fields vanish, PDPs error, or permissions are ambiguous?
+22. **Are RBAC/ABAC/ReBAC rules composed cleanly?** Tested `AND`/`OR`, inheritance, and exceptions?
+23. **Are policy attributes sourced safely?** Never trusting caller-submitted tenants or roles?
+24. **Is object-level authz enforced everywhere?** Detail, list, search, count, export, batch, and background jobs?
+25. **Are permissions split by action?** Read never implies update, delete, export, or approve?
+26. **Is multi-tenancy enforced end-to-end?** DB queries, cache keys, storage paths, events, and search indices?
+27. **Are admin roles scoped cleanly?** Admin in Tenant A has zero rights in Tenant B?
+28. **Do services, DBs, and OS processes follow least privilege?** Temporary grants, rotation, and duty separation?
+29. **Is SoD checked at transaction execution?** Enforcing requester ≠ approver invariants?
+30. **Is TOCTOU addressed?** Handling permission or state mutations between check and commit?
+31. **Do policy caches bound revocation lag?** High-risk actions re-verified directly?
+32. **Do PEPs genuinely block unauthorized side effects?** Not just hiding UI or logging warnings before committing?
+33. **Are emergency break-glass paths controlled?** Time-boxed, approved, and fully audited?
 
-### D. Ghi nhận truy cập và bảo vệ chứng cứ
+### D. Access Auditing and Evidence Protection
 
-34. **Event taxonomy có rõ không?** `auth.login_failed` khác `authorization.denied` và `operation.failed`.
-35. **Audit event có actor/action/resource/outcome không?** Có tenant, policy version, correlation ID khi cần?
-36. **Có phân biệt decision và operation result không?** Cho phép không đồng nghĩa commit thành công.
-37. **Có phân biệt occurred/ingested/committed time không?** Clock skew và truyền log được tính đến?
-38. **Có ngăn credential/PII vào log không?** Redaction tại nguồn, schema data minimization?
-39. **Ai được đọc/export/xóa log?** Audit store và app writer có được tách quyền?
-40. **Log có chống sửa và phát hiện mất đoạn không?** Tamper evidence/anchor độc lập khi cần?
-41. **Collector chậm hoặc lỗi thì sao?** Buffer, retry, loss policy, delivery/idempotency đã rõ?
-42. **Audit có bền đúng mốc không?** Event commit gắn đúng business transaction hoặc reconciliation?
-43. **Retention/backup/restore hợp lý không?** Chính sách riêng theo yêu cầu áp dụng, quyền và khả năng khôi phục?
-44. **Giám sát bất thường có false-positive strategy không?** Alert, xác minh và incident response?
-45. **Người điều tra truy cập log có được audit không?** Bảo vệ audit trên chính audit store.
+34. **Is event taxonomy unambiguous?** Distinct `auth.login_failed`, `authorization.denied`, and `operation.failed`?
+35. **Do audit events record actor/action/resource/outcome?** Plus tenant, policy version, correlation IDs?
+36. **Are decisions separated from execution outcomes?** `allow` does not imply committed success?
+37. **Are occurred, ingested, and committed times distinct?** Respecting clock drift and pipeline lag?
+38. **Are credentials and PII kept out of logs?** Source-side redaction and minimal schemas?
+39. **Who reads, exports, or deletes logs?** Isolated permissions separating app writers from audit administration?
+40. **Are logs tamper-evident with gap detection?** Independent trust anchors where needed?
+41. **What happens when collectors lag or fail?** Explicit buffering, retries, drop policy, and idempotency?
+42. **Do audits align with true commit points?** Outbox patterns or transaction reconciliation?
+43. **Are retention, backup, and restore policies sound?** Compliant durations, encryption, and recovery tests?
+44. **Does anomaly monitoring handle false positives?** Verified alerts tied to response playbooks?
+45. **Is access to audit logs itself audited?** Oversight over investigative queries and exports?
 
-### E. Kiểm thử bắt buộc
+### E. Mandatory Tests
 
-46. **Unauthenticated request** bị từ chối đúng, không rò dữ liệu qua lỗi.
-47. **Authenticated nhưng thiếu permission** bị từ chối; chỉ có read không thực hiện delete/export.
-48. **Đổi object ID/tenant** không truy cập được dữ liệu ngoài phạm vi ở mọi endpoint.
-49. **Token sai audience/issuer/expired** bị từ chối, token decode được nhưng chữ ký sai không được tin.
-50. **Logout/thu hồi role/session** có hiệu lực trong giới hạn đã cam kết ở mọi replica.
-51. **Hai request đồng thời** không vượt trạng thái/quyền bắt buộc và không tạo side effect trùng.
-52. **Audit outage** không khiến các thao tác nhạy cảm tự fail-open ngoài policy.
-53. **Event không chứa secret**, nhưng vẫn đủ metadata để điều tra theo mục đích.
-54. **Đường export/job nền** giữ tenant scope và dùng service identity phù hợp.
-55. **Incident drill** thử truy dấu và thu hồi credential trên một môi trường được phép.
+46. **Unauthenticated requests** fail cleanly without leaking data in errors.
+47. **Authenticated unauthorized requests** fail cleanly; read access cannot trigger delete/export.
+48. **Cross-ID and cross-tenant probes** fail across all endpoints, lists, searches, and exports.
+49. **Invalid tokens** (wrong audience/issuer/expired/bad signature) fail even if decodable.
+50. **Logout and role/session revocation** propagate within SLA across every replica.
+51. **Concurrent requests** honor state/permission invariants without duplicate side effects.
+52. **Audit collector outages** never silently fail sensitive actions open outside policy.
+53. **Audit fixtures contain zero secrets** while retaining investigative metadata.
+54. **Background exports and jobs** preserve tenant scope and service identities.
+55. **Incident drills** rehearse tracing and revoking credentials in authorized labs.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Tình huống | Câu hỏi cần hỏi đầu tiên | Cơ chế trọng tâm |
+| Scenario | First Question to Ask | Core Mechanism |
 | --- | --- | --- |
-| User chưa đăng nhập | Có bằng chứng danh tính hợp lệ? | Authentication/session/token |
-| User đọc order người khác | Có quyền trên order cụ thể? | Object-level authorization |
-| Một admin có quyền ở tenant khác | Phạm vi role ở đâu? | RBAC + tenant scoping |
-| Worker gọi API thay user | Actor và delegated subject là ai? | Service identity + delegation |
-| Login endpoint bị thử liên tục | Có credential attack và rate policy? | Throttling, MFA, monitoring |
-| Cần đổi email thanh toán | Có đủ mức xác thực gần đây? | Step-up/recovery policy |
-| Cần thu hồi quyền gấp | Validator/cache/replica còn tin gì? | Revocation/TTL/invalidation |
-| API allow nhưng DB rollback | Event nào thể hiện outcome thật? | Audit decision vs commit |
-| Log xuất hiện từ hai server sai thứ tự | Nguồn clock và quan hệ nhân quả? | Trace ID, clock context |
-| Có sự kiện export nhạy cảm | Actor, scope, ticket, row count, artifact? | Structured audit + investigation |
-| Mất audit collector | Có được tiếp tục thao tác không? | Risk policy, durable buffer |
-| Sự cố liên quan admin | Ai đã cấp quyền, khi nào, có phê duyệt? | SoD, privileged access audit |
+| Unauthenticated user | Is there valid identity proof? | Authentication / session / token |
+| User reads someone else's order | Authorized for this specific order? | Object-level authorization |
+| Admin accesses another tenant | Where is the role scoped? | RBAC + tenant scoping |
+| Worker acts for a user | Who are the actor and delegated subject? | Service identity + delegation |
+| Login endpoint hammered | Credential attack + rate policy active? | Throttling, MFA, monitoring |
+| Changing payout email | Sufficient recent auth assurance? | Step-up / recovery policy |
+| Emergency permission revoke | What do validators, caches, replicas trust? | Revocation / TTL / invalidation |
+| API allows yet DB rolls back | Which event shows true state? | Audit decision vs. commit outcome |
+| Logs arrive out of order | Clock sources and causal links? | Trace IDs, clock context |
+| Sensitive bulk export | Actor, scope, ticket, rows, artifact? | Structured audit + review |
+| Audit collector down | Can business operations continue? | Risk policy, durable buffer |
+| Admin-related incident | Who granted access, when, approved? | SoD, privileged access audits |
 
-## 43. Bảng thuật ngữ và tổng kết
+## 43. Glossary and Summary
 
-### Từ vựng cần nhớ
+### Key Vocabulary
 
-| Thuật ngữ | Giải thích ngắn |
+| Term | Brief Definition |
 | --- | --- |
-| **Identification** | Việc nêu/khai báo danh tính được yêu cầu |
-| **Authentication (AuthN)** | Kiểm tra bằng chứng gắn request với principal |
-| **Authorization (AuthZ)** | Quyết định thao tác trên resource có được phép không |
-| **Accounting / auditing** | Ghi nhận sử dụng, quyết định và sự kiện quan trọng để đối soát/điều tra |
-| **Principal / subject** | Thực thể có danh tính/quyền / thực thể đang hành động trong policy |
-| **Credential** | Bằng chứng/phương tiện xác thực, như password, key, token |
-| **MFA / passkey** | Nhiều yếu tố xác thực / phương thức mật mã khóa công khai trong mô hình phù hợp |
-| **Password verifier / salt** | Dữ liệu xác minh password / giá trị riêng hỗ trợ password KDF |
-| **Session** | Trạng thái hoặc credential liên kết các request với phiên xác thực |
-| **Bearer token** | Credential thường có thể dùng bởi ai nắm giữ nó trong phạm vi hiệu lực |
-| **JWT** | Định dạng token claims, cần kiểm tra chữ ký/claim theo trường hợp |
-| **OAuth / OIDC** | Framework ủy quyền / lớp định danh dựa trên OAuth |
-| **CSRF / XSS** | Yêu cầu ngoài ý muốn mang phiên / script không tin cậy chạy trong ngữ cảnh web |
-| **Permission / role / scope** | Quyền thao tác / nhóm quyền / phạm vi được cấp |
-| **ACL / capability** | Danh sách quyền theo resource / tham chiếu hoặc credential có quyền |
-| **RBAC** | Quyền theo vai trò |
-| **ABAC** | Quyền theo thuộc tính và ngữ cảnh |
-| **ReBAC** | Quyền theo quan hệ giữa chủ thể và đối tượng |
-| **PEP / PDP** | Điểm thực thi / điểm quyết định chính sách |
-| **Default deny** | Nếu không đủ cơ sở cho phép thì từ chối |
-| **IDOR / BOLA** | Lỗi truy cập sai đối tượng do thiếu authorization ở cấp object |
-| **Tenant** | Miền tổ chức/khách hàng có ranh giới dữ liệu và quyền riêng |
-| **Least privilege** | Chỉ cấp quyền cần thiết theo chủ thể, tác vụ, phạm vi, thời gian |
-| **Separation of Duties** | Tách người/quyền thực hiện và phê duyệt thao tác nhạy cảm |
-| **TOCTOU** | Điều kiện thay đổi giữa lúc kiểm tra và sử dụng |
-| **Audit event / correlation ID** | Bằng chứng sự kiện có cấu trúc / ID nối các bước xuyên dịch vụ |
-| **Tamper-evident log** | Log có cơ chế hỗ trợ phát hiện sửa đổi khi trust assumptions đúng |
-| **Retention** | Chính sách thời hạn và điều kiện lưu/thu hồi log |
-| **Revocation** | Vô hiệu hóa quyền/credential/session trước hoặc khi hết thời hạn |
+| **Identification** | Claiming/declaring an identity |
+| **Authentication (AuthN)** | Verifying evidence binding a request to a principal |
+| **Authorization (AuthZ)** | Deciding whether an operation on a resource is allowed |
+| **Accounting / Auditing** | Recording usage, decisions, and key events for reconciliation/forensics |
+| **Principal / Subject** | Entity with identity/rights / acting entity in a policy check |
+| **Credential** | Proof/carrier of authentication (password, key, token) |
+| **MFA / Passkey** | Multi-factor auth / origin-bound public-key authentication |
+| **Password verifier / Salt** | Stored password proof / unique per-record KDF input |
+| **Session** | Server state or credential tying requests to an authenticated session |
+| **Bearer token** | Credential usable by whoever possesses it within its valid scope |
+| **JWT** | Claim token format requiring signature/claim verification per context |
+| **OAuth / OIDC** | Delegation framework / identity authentication layer atop OAuth |
+| **CSRF / XSS** | Cross-site unintended credentialed requests / untrusted script execution |
+| **Permission / Role / Scope** | Allowed action / named permission set / bounded capability grant |
+| **ACL / Capability** | Per-resource permission list / unforgeable transferable authority handle |
+| **RBAC** | Role-Based Access Control |
+| **ABAC** | Attribute-Based Access Control |
+| **ReBAC** | Relationship-Based Access Control |
+| **PEP / PDP** | Policy Enforcement Point / Policy Decision Point |
+| **Default deny** | Reject whenever authorization cannot be proven |
+| **IDOR / BOLA** | Accessing unauthorized objects due to missing object-level authorization |
+| **Tenant** | Customer/organization domain with isolated data and permissions |
+| **Least privilege** | Granting only minimal rights per actor, task, scope, and duration |
+| **Separation of Duties** | Splitting execution and approval of sensitive actions across principals |
+| **TOCTOU** | Conditions mutating between check time and commit/use time |
+| **Audit event / Correlation ID** | Structured event record / ID linking distributed request steps |
+| **Tamper-evident log** | Logging scheme exposing tampering under verified trust anchors |
+| **Retention** | Policy governing storage duration and disposal of logs/records |
+| **Revocation** | Invalidating permissions, credentials, or sessions prior to or at expiry |
 
-### Sơ đồ kết nối toàn bài
+### End-to-End Integration Diagram
 
 ```mermaid
 flowchart TD
-    C["Request từ người dùng hoặc service"] --> I["Xác minh AuthN và phiên/credential"]
-    I -- "Sai" --> D1["Deny + security event"]
-    I -- "Đúng" --> P["Principal + trusted context"]
+    C["Request from user or service"] --> I["Verify AuthN and session/credential"]
+    I -- "Invalid" --> D1["Deny + security event"]
+    I -- "Valid" --> P["Principal + trusted context"]
     P --> Z["AuthZ: action + resource + tenant + policy"]
-    Z -- "Deny" --> D2["Từ chối + audit decision"]
-    Z -- "Allow" --> E["Enforce tại resource/transaction"]
+    Z -- "Deny" --> D2["Deny + audit decision"]
+    Z -- "Allow" --> E["Enforce at resource/transaction"]
     E --> O["Operation outcome / commit state"]
     O --> A["Audit outcome + correlation"]
-    D1 --> L["Audit pipeline bảo vệ"]
+    D1 --> L["Protected audit pipeline"]
     D2 --> L
     A --> L
-    L --> M["Giám sát + điều tra + retention"]
+    L --> M["Monitoring + investigation + retention"]
 ```
 
-### Năm nguyên tắc then chốt
+### Five Core Principles
 
-1. **Danh tính không đồng nghĩa quyền:** username, token hay session chỉ có ý nghĩa sau khi xác thực đúng, và quyền phải được kiểm tra với tài nguyên/hoạt động đang được yêu cầu.
-2. **Quyền phải đúng phạm vi:** có role `editor` chưa đủ nếu đối tượng nằm trong tenant khác, đã khóa hoặc yêu cầu approval.
-3. **Kiểm soát ở ranh giới thực thi:** UI, API gateway, policy engine, database và worker phải phối hợp; một bước bị bỏ qua có thể mở đường truy cập trái phép.
-4. **Quyết định truy cập khác kết quả thao tác:** `ALLOW` không chứng minh `COMMITTED`; timeout không chứng minh chưa xảy ra side effect.
-5. **Audit là hệ thống dữ liệu cần bảo vệ:** phải ghi đúng ngữ nghĩa, đủ bằng chứng nhưng không lộ secret, có kiểm soát toàn vẹn/quyền/retention và nhận thức được giới hạn thời gian trong hệ phân tán.
+1. **Identity is not authorization:** usernames, tokens, and sessions identify callers only after verification, and permissions still must match the requested object and operation.
+2. **Permissions must fit scope:** holding `editor` never suffices across tenant walls, locked objects, or unapproved transitions.
+3. **Enforce at execution boundaries:** UI, gateway, policy engine, database, and background workers must align; skipping one opens bypasses.
+4. **Access decisions differ from operation outcomes:** `ALLOW` does not guarantee `COMMITTED`; timeouts never guarantee zero side effects.
+5. **Audit trails are sensitive data assets:** log truthful semantics and needed evidence without leaking secrets, protecting integrity, access, retention, and distributed time limits.
 
-### Kết luận cuối bài
+### Final Conclusion
 
-**Xác thực** giúp xác định caller đang gắn với principal nào theo những bằng chứng được kiểm chứng. **Phân quyền** dùng principal ấy cùng hành động, đối tượng và ngữ cảnh để quyết định một thao tác cụ thể có được phép hay không. **Ghi nhận truy cập** xây dựng dấu vết phục vụ vận hành, đối soát và điều tra, đồng thời phải được bảo vệ để không trở thành nơi lộ dữ liệu mới.
+**Authentication** establishes which principal stands behind a request using verified evidence. **Authorization** evaluates that principal, action, object, and context to permit or deny execution. **Access auditing** builds reliable trails for operations, reconciliation, and forensics while requiring protection against becoming a new breach vector.
 
-Ba nhiệm vụ đó liên kết trực tiếp với những khái niệm nền tảng của khoa học máy tính: quan hệ và tập hợp trong RBAC/ReBAC, hàm logic trong ABAC, trạng thái/phiên trong hệ điều hành, credential và giao thức trên mạng, transaction và isolation trong database, cũng như độ trễ/đồng hồ khác nhau trong hệ thống phân tán.
+These three pillars connect straight to computer science fundamentals: sets and relations in RBAC/ReBAC, boolean logic in ABAC, process/session state in operating systems, credentials and protocols across networks, transactions and isolation in databases, and clock skew in distributed systems.
 
-Khi một hệ thống trả lời được **“ai đã yêu cầu, quyền nào cho phép hoặc từ chối, thao tác thực sự đã đến trạng thái nào và bằng chứng được lưu thế nào”** bằng những quy tắc có thể kiểm chứng, hệ thống ấy mới có nền tảng để bảo vệ dữ liệu và xử lý sự cố **một cách nhất quán, có trách nhiệm và đáng tin cậy**.
+Only when a system can answer **"who requested it, which policy allowed or denied it, what commit state resulted, and how trustworthy evidence was preserved"** through verifiable rules does it establish a foundation to protect data and respond to incidents **consistently, accountably, and reliably**.

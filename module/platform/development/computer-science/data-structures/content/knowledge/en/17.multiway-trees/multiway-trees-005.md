@@ -1,12 +1,12 @@
-# Tìm kiếm khóa trong một nút và chọn nhánh con
+# Searching Keys Inside a Node and Selecting a Child Branch
 
-Trong **cây tìm kiếm nhiều nhánh** (*multiway search tree*), một nút có thể lưu nhiều khóa đã được sắp xếp và có nhiều con. Khi tìm một khóa, thuật toán trước hết xác định khóa có nằm ngay trong nút hiện tại hay không; nếu không, nó chọn **đúng một nhánh con** dựa trên khoảng giá trị mà nhánh đó phụ trách. Đây là điểm khác biệt quan trọng so với BST: một nút nhiều nhánh có thể cần so sánh khóa với nhiều khóa phân cách trước khi đi xuống.
+In a **multiway search tree**, a node can store multiple sorted keys and have multiple children. When searching for a key, the algorithm first determines whether the key resides directly in the current node; if not, it selects **exactly one child branch** based on the value interval that branch is responsible for. This is an important difference from a BST: a multiway node may need to compare the key against multiple separator keys before descending.
 
-Bài thuộc chương **Cây nhiều nhánh** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta sẽ xây dựng bất biến thứ tự trong nút, hiểu cách chia miền khóa thành các khoảng, dùng **lower bound** và **upper bound** để tìm vị trí trong danh sách khóa, rồi áp dụng cho **B-tree** và **B+ tree**. Bài cũng phân tích khóa trùng, truy vấn khoảng, chi phí CPU/I/O, và các lỗi thường gặp khi chọn nhánh sai.
+This lesson belongs to the **Multiway Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We will establish the ordering invariant inside a node, understand how the key domain is partitioned into intervals, use **lower bound** and **upper bound** to locate positions in the key list, and apply this to **B-trees** and **B+ trees**. The lesson also analyzes duplicate keys, range queries, CPU/I/O costs, and common mistakes when selecting the wrong branch.
 
-## 1. Từ nút nhị phân đến nút nhiều nhánh
+## 1. From Binary Nodes to Multiway Nodes
 
-Trong BST, một nút thường giữ một khóa và tối đa hai con:
+In a BST, a node typically holds one key and at most two children:
 
 ~~~text
        30
@@ -14,40 +14,40 @@ Trong BST, một nút thường giữ một khóa và tối đa hai con:
     <30  >30
 ~~~
 
-Trong cây tìm kiếm nhiều nhánh, một nút có thể chứa nhiều khóa:
+In a multiway search tree, a node can contain multiple keys:
 
 ~~~text
               [20 | 40 | 70]
              /     |     |     \
             C0    C1    C2     C3
 
-C0: khóa < 20
-C1: 20 < khóa < 40
-C2: 40 < khóa < 70
-C3: khóa > 70
+C0: key < 20
+C1: 20 < key < 40
+C2: 40 < key < 70
+C3: key > 70
 ~~~
 
-Với nút có k khóa phân biệt được sắp tăng dần, ta thường có **k + 1 nhánh con**. Các khóa trong nút đóng vai trò **khóa phân cách** (*separator keys*), chia miền giá trị thành các khoảng không giao nhau.
+For a node with k distinct keys sorted in ascending order, there are typically **k + 1 child branches**. The keys in the node serve as **separator keys**, partitioning the value domain into disjoint intervals.
 
-Trong một B-tree chuẩn, khóa có thể được lưu ở cả **nút trong** và **nút lá**. Nếu tìm thấy khóa trong một nút trong, phép tìm kiếm thành công ngay. Trong B+ tree, nút trong thường chỉ chứa separator để định tuyến; bản ghi dữ liệu nằm ở lá, nên dù gặp khóa bằng separator vẫn phải đi xuống lá theo quy ước của cấu trúc.
+In a standard B-tree, keys can be stored in both **internal nodes** and **leaf nodes**. If the key is found in an internal node, the search succeeds immediately. In a B+ tree, internal nodes typically store only separators for routing; data records reside at the leaves, so even encountering a key equal to a separator still requires descending to a leaf according to the structure's convention.
 
-## 2. Bất biến thứ tự của một nút nhiều nhánh
+## 2. Ordering Invariant of a Multiway Node
 
-Giả sử nút x chứa k khóa:
+Suppose node x contains k keys:
 
 \[
 a_0 < a_1 < \dots < a_{k-1}.
 \]
 
-Nút có k + 1 con:
+The node has k + 1 children:
 
 \[
 C_0,C_1,\dots,C_k.
 \]
 
-Với quy ước **khóa phân biệt, không có giá trị trùng**, các miền khóa là:
+Under the **distinct keys, no duplicates** convention, the key domains are:
 
-| Nhánh | Khoảng khóa được phép |
+| Branch | Allowed key interval |
 | --- | --- |
 | C0 | key < a0 |
 | C1 | a0 < key < a1 |
@@ -56,13 +56,13 @@ Với quy ước **khóa phân biệt, không có giá trị trùng**, các mi�
 | Ck-1 | a(k-2) < key < a(k-1) |
 | Ck | key > a(k-1) |
 
-Nếu nút là nút lá, nó không có con và các khóa trong nó vẫn được sắp thứ tự.
+If the node is a leaf node, it has no children and its keys remain sorted.
 
-**Bất biến toàn cây:** mọi khóa trong một cây con phải nằm trong khoảng được xác định bởi tất cả separator trên đường từ gốc tới nút đó. Chỉ kiểm tra các khóa trong cùng một nút là chưa đủ; một khóa có thể được đặt sai khoảng so với separator ở tổ tiên.
+**Tree-wide invariant:** every key in a subtree must fall within the interval defined by all separators along the path from the root to that node. Checking only keys within the same node is not enough; a key could be placed in the wrong interval relative to an ancestor separator.
 
-## 3. Ví dụ chọn nhánh bằng các khoảng khóa
+## 3. Example of Branch Selection Using Key Intervals
 
-Xét nút:
+Consider node:
 
 ~~~text
                  [20 | 40 | 70]
@@ -70,37 +70,37 @@ Xét nút:
               C0     C1    C2      C3
 ~~~
 
-Ta có thể tìm khóa như sau:
+We can search for keys as follows:
 
-| Khóa cần tìm | So sánh | Hành động |
+| Search key | Comparison | Action |
 | --- | --- | --- |
-| 12 | 12 < 20 | Đi C0 |
-| 20 | Bằng separator đầu tiên | Tìm thấy trong nút nếu là B-tree |
-| 31 | 20 < 31 < 40 | Đi C1 |
-| 40 | Bằng separator thứ hai | Tìm thấy trong nút nếu là B-tree |
-| 55 | 40 < 55 < 70 | Đi C2 |
-| 70 | Bằng separator cuối | Tìm thấy trong nút nếu là B-tree |
-| 95 | 95 > 70 | Đi C3 |
+| 12 | 12 < 20 | Go to C0 |
+| 20 | Equals first separator | Found in node if B-tree |
+| 31 | 20 < 31 < 40 | Go to C1 |
+| 40 | Equals second separator | Found in node if B-tree |
+| 55 | 40 < 55 < 70 | Go to C2 |
+| 70 | Equals last separator | Found in node if B-tree |
+| 95 | 95 > 70 | Go to C3 |
 
-Một phép tìm kiếm trong nút phải phân biệt ba kết quả:
+An in-node search must distinguish three outcomes:
 
-1. **Bằng một khóa đang lưu:** trả về vị trí khóa nếu cấu trúc lưu dữ liệu tại nút này.
-2. **Nằm giữa hai khóa:** chọn con ở giữa tương ứng.
-3. **Nhỏ hơn tất cả hoặc lớn hơn tất cả:** chọn con đầu hoặc con cuối.
+1. **Equal to a stored key:** return the key position if the structure stores data at this node.
+2. **Between two keys:** choose the corresponding intermediate child.
+3. **Smaller than all or larger than all:** choose the first or last child.
 
-Với nút B-tree, trường hợp 1 kết thúc phép tìm. Với nút trong B+ tree, separator không phải bản ghi dữ liệu; ta tiếp tục xuống con đã được quy ước cho khóa đó.
+For a B-tree node, case 1 finishes the search. For a B+ tree internal node, the separator is not the data record; we continue down the child dictated by the separator convention.
 
-## 4. Vị trí chèn vào danh sách khóa: lower bound
+## 4. Insertion Position in the Key List: Lower Bound
 
-Để chọn nhánh hiệu quả, ta cần tìm **vị trí đầu tiên có khóa lớn hơn hoặc bằng key**. Vị trí này được gọi là **lower bound**:
+To choose a branch efficiently, we need **the first position whose key is greater than or equal to key**. This position is called the **lower bound**:
 
 \[
 lower\_bound(A,key)=\min\{i\mid A[i]\ge key\}.
 \]
 
-Nếu không có phần tử nào thỏa điều kiện, kết quả là **len(A)**.
+If no element satisfies the condition, the result is **len(A)**.
 
-Ví dụ:
+Example:
 
 ~~~text
 A = [20, 40, 70]
@@ -113,20 +113,20 @@ key = 55 -> lower_bound = 2
 key = 95 -> lower_bound = 3
 ~~~
 
-Với B-tree lưu khóa phân biệt:
+For a B-tree storing distinct keys:
 
-- Nếu vị trí i nhỏ hơn k và A[i] == key, khóa nằm trong nút.
-- Nếu không bằng, đi xuống **children[i]**.
+- If index i is less than k and A[i] == key, the key is inside the node.
+- If not equal, descend into **children[i]**.
 
-Lý do là A[i] là separator đầu tiên không nhỏ hơn key. Khi không bằng, key nằm trong khoảng ngay trước separator A[i], chính là nhánh i.
+The reason is that A[i] is the first separator not less than key. When not equal, key lies in the interval immediately preceding separator A[i], which is branch i.
 
-## 5. Cài đặt lower bound bằng tìm kiếm nhị phân
+## 5. Implementing Lower Bound with Binary Search
 
-Vì các khóa trong nút đã được sắp tăng, ta có thể dùng **binary search**:
+Since keys in a node are sorted in ascending order, we can use **binary search**:
 
 ~~~python
 def lower_bound(keys, target):
-    """Chỉ số đầu tiên i sao cho keys[i] >= target."""
+    """First index i such that keys[i] >= target."""
     lo = 0
     hi = len(keys)
 
@@ -149,17 +149,17 @@ assert lower_bound(keys, 55) == 2
 assert lower_bound(keys, 95) == 3
 ~~~
 
-**Bất biến của vòng lặp:**
+**Loop invariant:**
 
-- Mọi vị trí nhỏ hơn lo đều có khóa nhỏ hơn target.
-- Mọi vị trí từ hi trở đi đều có khóa lớn hơn hoặc bằng target.
-- Vị trí lower bound thật luôn nằm trong đoạn [lo, hi).
+- Every index smaller than lo has a key smaller than target.
+- Every index from hi onward has a key greater than or equal to target.
+- The true lower bound position always lies in [lo, hi).
 
-Mỗi bước giảm ít nhất một nửa độ dài đoạn đang xét, nên thời gian là **O(log(k + 1))** với k khóa trong nút; bộ nhớ phụ O(1).
+Each step halves the length of the active range, so time complexity is **O(log(k + 1))** for k keys in the node; auxiliary space is O(1).
 
-## 6. Tìm tuyến tính hay tìm nhị phân trong một nút?
+## 6. Linear Search or Binary Search Inside a Node?
 
-Một nút có ít khóa có thể dùng quét tuyến tính:
+A node with few keys can use linear scan:
 
 ~~~python
 def lower_bound_linear(keys, target):
@@ -169,29 +169,29 @@ def lower_bound_linear(keys, target):
     return i
 ~~~
 
-So sánh:
+Comparison:
 
-| Cách tìm | Thời gian trong nút | Đặc điểm |
+| Search method | In-node time | Characteristics |
 | --- | --- | --- |
-| Quét tuyến tính | O(k) | Đơn giản, truy cập tuần tự, có thể nhanh với nút rất nhỏ |
-| Tìm nhị phân | O(log k) | Ít phép so sánh hơn khi nút có nhiều khóa |
+| Linear scan | O(k) | Simple, sequential access, can be fast for very small nodes |
+| Binary search | O(log k) | Fewer comparisons when nodes hold many keys |
 
-Trong thực tế, B-tree thường đặt nhiều khóa trong một **trang lưu trữ**. Nút có thể đủ lớn để binary search giảm đáng kể số phép so sánh. Tuy nhiên, quét tuyến tính vẫn có thể hiệu quả khi số khóa nhỏ hoặc dữ liệu nằm liên tục trong cache. Việc chọn cách nào nên dựa trên kích thước node, chi phí comparator và phép đo thực tế.
+In practice, B-trees typically place many keys on a **storage page**. A node can be large enough that binary search substantially cuts comparisons. However, linear scan can still be effective when key count is small or data sits contiguously in cache. Choosing between them should be guided by node size, comparator cost, and empirical measurement.
 
-**Không nhầm số phép so sánh với số lần đọc trang:** nếu toàn bộ khóa trong một node nằm trong một trang đã được đọc vào RAM, binary search giảm CPU so sánh nhưng không nhất thiết giảm số I/O đĩa cho node đó.
+**Do not confuse comparison count with page read count:** if all keys in a node reside in a page already loaded into RAM, binary search reduces CPU comparisons but does not necessarily reduce disk I/O for that node.
 
-## 7. Thuật toán tìm trong B-tree
+## 7. Search Algorithm in a B-tree
 
-Trong B-tree, mỗi nút chứa các khóa đã sắp thứ tự và có thể chứa các bản ghi tương ứng. Nếu nút có k khóa thì nút trong có k + 1 con.
+In a B-tree, each node stores sorted keys and may hold corresponding records. If a node has k keys, an internal node has k + 1 children.
 
-Thuật toán:
+Algorithm:
 
-1. Bắt đầu tại root.
-2. Tìm lower bound của key trong node.keys.
-3. Nếu vị trí hợp lệ và khóa bằng key, trả về nút cùng vị trí.
-4. Nếu node là lá, báo không tìm thấy.
-5. Nếu node là nút trong, đi xuống children[i].
-6. Lặp lại cho đến khi tìm thấy hoặc chạm lá.
+1. Start at root.
+2. Find the lower bound of key in node.keys.
+3. If the index is valid and the key equals key, return the node and position.
+4. If node is a leaf, report not found.
+5. If node is internal, descend into children[i].
+6. Repeat until found or a leaf is reached.
 
 ~~~text
 search_btree(node, key):
@@ -209,11 +209,11 @@ search_btree(node, key):
     return NOT_FOUND
 ~~~
 
-**Vì sao chọn children[i]?** Lower bound trả về separator đầu tiên không nhỏ hơn key. Nếu key không bằng separator đó, key phải nằm trong khoảng phía trước separator, được quản lý bởi children[i]. Nếu i bằng số khóa, key lớn hơn mọi separator và đi xuống con cuối cùng.
+**Why choose children[i]?** Lower bound returns the first separator not less than key. If key does not equal that separator, key must lie in the interval preceding the separator, which is managed by children[i]. If i equals the key count, key is greater than all separators and descends into the last child.
 
-## 8. Lần theo một phép tìm cụ thể trong B-tree
+## 8. Tracing a Concrete Search in a B-tree
 
-Giả sử root có các khóa [20, 40, 70], và các cây con được minh họa:
+Suppose the root has keys [20, 40, 70], and subtrees are shown as:
 
 ~~~text
                      [20 | 40 | 70]
@@ -221,54 +221,54 @@ Giả sử root có các khóa [20, 40, 70], và các cây con được minh h�
              [5 | 12]  [25 | 31] [50 | 60] [80 | 95]
 ~~~
 
-Tìm **31**:
+Search for **31**:
 
-1. Ở root, lower bound của 31 là chỉ số 1, vì 40 là khóa đầu tiên không nhỏ hơn 31.
-2. 31 không bằng 40.
-3. Đi children[1], tức nút [25 | 31].
-4. Trong nút này, lower bound của 31 là 1.
-5. Khóa tại vị trí 1 bằng 31, trả về thành công.
+1. At root, lower bound of 31 is index 1, since 40 is the first key not less than 31.
+2. 31 does not equal 40.
+3. Descend into children[1], which is node [25 | 31].
+4. In this node, lower bound of 31 is 1.
+5. Key at index 1 equals 31, return found.
 
-Tìm **55**:
+Search for **55**:
 
-1. Ở root, lower bound của 55 là 2, separator là 70.
-2. 55 không bằng 70, đi children[2].
-3. Nút [50 | 60] có lower bound là 1.
-4. 55 không bằng 60 và đây là lá, trả về NOT_FOUND.
+1. At root, lower bound of 55 is 2, separator is 70.
+2. 55 does not equal 70, go to children[2].
+3. Node [50 | 60] gives lower bound 1.
+4. 55 does not equal 60 and this is a leaf, return NOT_FOUND.
 
-Tìm **72**:
+Search for **72**:
 
-1. Ở root, lower bound là 3, bằng số khóa.
-2. Đi children[3], nút [80 | 95].
-3. 72 nhỏ hơn 80 và nút là lá, không tìm thấy.
+1. At root, lower bound is 3, equal to the key count.
+2. Go to children[3], node [80 | 95].
+3. 72 is less than 80 and the node is a leaf, not found.
 
-Ví dụ minh họa đường tìm, không phải một B-tree hoàn chỉnh theo mọi tham số bậc; trong B-tree thật, số khóa tối thiểu/tối đa của mỗi nút còn bị ràng buộc bởi bậc cây.
+This example illustrates the search path rather than a full B-tree under all degree parameters; in a real B-tree, minimum/maximum key counts per node are also constrained by tree degree.
 
-## 9. B-tree và bậc tối thiểu t
+## 9. B-tree and Minimum Degree t
 
-Một cách định nghĩa phổ biến của B-tree dùng **minimum degree t**, với t ≥ 2:
+A common B-tree definition uses **minimum degree t**, with t ≥ 2:
 
-- Một nút có tối đa **2t − 1 khóa**.
-- Một nút không phải root có ít nhất **t − 1 khóa**.
-- Nút trong có k khóa thì có đúng **k + 1 con**.
-- Nút trong không phải root có ít nhất **t con**.
-- Root nếu không phải lá có ít nhất **2 con**.
-- Tất cả lá nằm trên cùng một độ sâu.
+- A node has at most **2t − 1 keys**.
+- A non-root node has at least **t − 1 keys**.
+- An internal node with k keys has exactly **k + 1 children**.
+- A non-root internal node has at least **t children**.
+- The root, if not a leaf, has at least **2 children**.
+- All leaves lie at the same depth.
 
-Ví dụ t = 2:
+Example t = 2:
 
-| Thuộc tính | Giới hạn |
+| Property | Bound |
 | --- | --- |
-| Khóa tối thiểu của nút không phải root | 1 |
-| Khóa tối đa mỗi nút | 3 |
-| Con tối đa của nút trong | 4 |
-| Con tối thiểu của nút trong không phải root | 2 |
+| Min keys in non-root node | 1 |
+| Max keys per node | 3 |
+| Max children of internal node | 4 |
+| Min children of non-root internal node | 2 |
 
-Một nút có thể chứa nhiều khóa nên chiều cao của B-tree thấp hơn đáng kể so với BST có cùng số khóa. Tăng t làm tăng số khóa mỗi trang và giảm số tầng, nhưng mỗi node cần nhiều công việc tìm kiếm hơn.
+Because a single node can hold many keys, B-tree height is substantially smaller than a BST with the same key count. Increasing t increases keys per page and reduces levels, though each node requires more search work.
 
-## 10. Cài đặt cấu trúc nút và tìm kiếm B-tree bằng Python
+## 10. Implementing Node Structure and B-tree Search in Python
 
-Ta dùng một biểu diễn tối giản cho mục đích tìm kiếm. Nút lá có danh sách children rỗng; nút trong có k + 1 children cho k khóa.
+We use a minimal representation for searching. Leaf nodes have an empty children list; internal nodes have k + 1 children for k keys.
 
 ~~~python
 class BTreeNode:
@@ -294,7 +294,7 @@ def btree_search(root, key):
             return None
 
         if len(node.children) != len(node.keys) + 1:
-            raise ValueError("Nút B-tree sai số lượng con")
+            raise ValueError("B-tree node has invalid child count")
 
         node = node.children[i]
 
@@ -318,19 +318,19 @@ assert btree_search(tree, 55) is None
 assert btree_search(tree, 12)[0].keys == [5, 12]
 ~~~
 
-Hàm trả về **(node, index)** thay vì chỉ True/False để bên gọi có thể lấy bản ghi hoặc cập nhật giá trị đi kèm. Nếu ứng dụng chỉ cần kiểm tra tồn tại, có thể trả boolean hoặc dùng một kiểu kết quả thống nhất cho cả thành công/thất bại.
+The function returns **(node, index)** instead of just True/False so callers can retrieve the record or update an associated value. If an application only needs an existence check, it can return a boolean or use a uniform result type for both success and failure.
 
-**Mã trên tập trung vào phép tìm:** nó kiểm tra số con khi đi vào nút trong, nhưng chưa xác minh toàn bộ bất biến của B-tree như thứ tự toàn cây, độ sâu lá và giới hạn số khóa. Dữ liệu node cần được xây dựng hoặc kiểm tra theo hợp đồng B-tree riêng.
+**The code above focuses on search:** it checks child counts when entering an internal node, but does not verify full B-tree invariants such as tree-wide ordering, leaf depth, and key-count limits. Node data must be built or validated according to the B-tree contract separately.
 
-## 11. B+ tree: separator dùng để định tuyến, dữ liệu ở lá
+## 11. B+ Tree: Separators for Routing, Data at Leaves
 
-B+ tree có cách lưu trữ khác B-tree:
+A B+ tree stores data differently from a B-tree:
 
-- **Nút trong** chủ yếu lưu separator và con trỏ tới con.
-- **Bản ghi dữ liệu** được lưu ở các nút lá.
-- Các nút lá thường được liên kết với nhau theo thứ tự để hỗ trợ range scan.
+- **Internal nodes** mainly store separators and child pointers.
+- **Data records** are stored in leaf nodes.
+- Leaf nodes are commonly linked together in order to support range scans.
 
-Trong bài này ta dùng quy ước separator là **khóa nhỏ nhất của cây con bên phải**:
+In this lesson we use the convention that a separator is the **smallest key of the right subtree**:
 
 ~~~text
               [20 | 40 | 70]
@@ -343,28 +343,28 @@ C2: 40 <= key < 70
 C3: key >= 70
 ~~~
 
-Với quy ước này, nếu key bằng separator, phải đi vào **cây con bên phải** chứa separator đó. Vì vậy B+ tree dùng **upper bound** để chọn con:
+Under this convention, if key equals a separator, we must go into the **right subtree** containing that separator. Therefore, a B+ tree uses **upper bound** to pick the child:
 
 \[
 upper\_bound(S,key)=\min\{i\mid S[i]>key\}.
 \]
 
-Khác biệt cốt lõi:
+Core difference:
 
-| Cấu trúc | Khi key bằng một khóa ở nút trong |
+| Structure | When key equals a key in an internal node |
 | --- | --- |
-| **B-tree** | Có thể trả về ngay vì khóa đó là khóa dữ liệu |
-| **B+ tree** | Separator chỉ định tuyến; tiếp tục xuống lá theo quy tắc separator |
+| **B-tree** | Can return immediately because that key is a data key |
+| **B+ tree** | Separator only routes; continue down to the leaf following separator rules |
 
-Các biến thể B+ tree có thể chọn quy ước separator khác; điều quan trọng là điều kiện khoảng và cách chọn con phải nhất quán với quy ước đó.
+B+ tree variants may choose other separator conventions; what matters is that interval conditions and child selection stay consistent with that convention.
 
-## 12. Upper bound và tìm kiếm trong B+ tree
+## 12. Upper Bound and Searching in a B+ Tree
 
-Upper bound trả về vị trí đầu tiên có separator **lớn hơn nghiêm ngặt** key:
+Upper bound returns the first index whose separator is **strictly greater than** key:
 
 ~~~python
 def upper_bound(keys, target):
-    """Chỉ số đầu tiên i sao cho keys[i] > target."""
+    """First index i such that keys[i] > target."""
     lo = 0
     hi = len(keys)
 
@@ -387,7 +387,7 @@ assert upper_bound(separators, 70) == 3
 assert upper_bound(separators, 95) == 3
 ~~~
 
-Tìm trong B+ tree theo quy ước separator là **min của con phải**:
+Searching in a B+ tree under the **min of right child** separator convention:
 
 ~~~python
 def bplus_find_leaf(root, key):
@@ -396,7 +396,7 @@ def bplus_find_leaf(root, key):
     while node is not None and not node.is_leaf:
         i = upper_bound(node.keys, key)
         if len(node.children) != len(node.keys) + 1:
-            raise ValueError("Nút trong B+ tree sai số lượng con")
+            raise ValueError("B+ tree internal node has invalid child count")
         node = node.children[i]
 
     return node
@@ -413,11 +413,11 @@ def bplus_search(root, key):
     return None
 ~~~
 
-**Vì sao dùng upper bound ở nút trong nhưng lower bound ở lá?** Ở nút trong, equality phải đi sang con phải theo quy ước separator. Ở lá, ta cần tìm vị trí đầu tiên có khóa bằng hoặc lớn hơn để kiểm tra bản ghi có thực sự tồn tại hay không.
+**Why use upper bound in internal nodes but lower bound in leaves?** In internal nodes, equality must branch right per the separator convention. In the leaf, we need the first position with a key equal to or greater than target to check whether the record actually exists.
 
-## 13. Minh họa equality trong B+ tree
+## 13. Illustrating Equality in a B+ Tree
 
-Giả sử:
+Suppose:
 
 ~~~text
                 [20 | 40 | 70]
@@ -426,46 +426,46 @@ Giả sử:
         [5,12]  [20,31] [40,60] [70,95]
 ~~~
 
-Với quy ước min-right:
+Under the min-right convention:
 
-- Tìm 20: upper bound của separator [20,40,70] là 1, đi L1; ở lá lower bound tìm thấy 20.
-- Tìm 40: upper bound là 2, đi L2; ở lá tìm thấy 40.
-- Tìm 70: upper bound là 3, đi L3; ở lá tìm thấy 70.
-- Tìm 35: upper bound là 1, đi L1; lower bound tại lá trả vị trí cuối, không có khóa 35.
+- Search 20: upper bound of separators [20,40,70] is 1, go to L1; at leaf, lower bound finds 20.
+- Search 40: upper bound is 2, go to L2; at leaf, finds 40.
+- Search 70: upper bound is 3, go to L3; at leaf, finds 70.
+- Search 35: upper bound is 1, go to L1; lower bound at leaf returns the end position, key 35 is absent.
 
-**Không trả về thành công chỉ vì thấy 20 ở nút trong.** Separator có thể được sao chép từ lá để định tuyến; bản ghi cần tìm vẫn phải được xác nhận ở lá.
+**Do not return success just upon seeing 20 in an internal node.** A separator may be a routing copy from a leaf; the target record must still be confirmed at the leaf.
 
-## 14. Khóa trùng và quy tắc separator
+## 14. Duplicate Keys and Separator Rules
 
-Khóa trùng cần được xử lý rõ vì nó ảnh hưởng trực tiếp đến việc chọn nhánh.
+Duplicate keys must be explicitly addressed because they directly affect branch selection.
 
-Một số chính sách thường gặp:
+Common policies:
 
-1. **Khóa duy nhất:** mỗi key chỉ có một record; insert trùng cập nhật record hoặc báo lỗi.
-2. **Đếm số lần xuất hiện:** lưu một key cùng count hoặc danh sách record trong một entry.
-3. **Nhiều record cùng key:** dùng khóa tổng hợp (key, record_id) để tạo thứ tự toàn phần, hoặc giữ các record trùng trong một nhóm.
+1. **Unique keys:** each key has one record; duplicate insert updates the record or signals an error.
+2. **Occurrence counting:** store one key along with a count or list of records in a single entry.
+3. **Multiple records per key:** use a composite key (key, record_id) to impose a total order, or keep duplicate records grouped together.
 
-Với B+ tree dùng separator là min của con phải và phép chọn con bằng upper bound, điều kiện khoảng là **con trái < separator, con phải >= separator**. Nếu cùng một key trùng xuất hiện ở cả hai phía của separator, bất biến khoảng này bị phá.
+For a B+ tree using min-of-right-child separators and upper-bound routing, the interval condition is **left child < separator, right child >= separator**. If the same duplicate key appears on both sides of a separator, this interval invariant breaks.
 
-Vì vậy nếu một key có nhiều record và có thể trải qua nhiều lá:
+Therefore, if a key has multiple records that can span multiple leaves:
 
-- Dùng **khóa tổng hợp** như (key, unique_id) để phân biệt thứ tự từng record.
-- Hoặc bảo đảm toàn bộ nhóm record có cùng key được giữ trong một leaf entry/bucket.
-- Khi tìm theo key gốc, dùng lower/upper bound trên phần key và quét mọi record có cùng key theo thiết kế.
+- Use a **composite key** such as (key, unique_id) to establish a distinct order per record.
+- Or ensure the entire group of records sharing a key stays inside one leaf entry/bucket.
+- When searching by the original key, use lower/upper bound on the key prefix and scan all records matching that key per the design.
 
-**Không tùy tiện đổi upper bound thành lower bound** chỉ để tìm thấy một bản sao. Điều đó có thể đưa truy vấn tới nhánh không đúng theo bất biến separator của cây.
+**Do not arbitrarily swap upper bound for lower bound** just to find a single copy. Doing so can send queries into the wrong branch relative to the tree's separator invariant.
 
-## 15. Truy vấn khoảng trên B+ tree
+## 15. Range Queries in a B+ Tree
 
-Liên kết giữa các lá là lợi thế lớn của B+ tree cho truy vấn khoảng.
+Links between leaves are a major advantage of B+ trees for range queries.
 
-Ví dụ cần lấy mọi khóa trong [25, 65]:
+Suppose we need all keys in [25, 65]:
 
-1. Dùng separator ở các nút trong để tìm lá có thể chứa khóa đầu tiên ≥ 25.
-2. Tại lá, dùng lower bound để tìm vị trí đầu tiên ≥ 25.
-3. Đọc các khóa từ vị trí đó.
-4. Khi hết lá, đi theo con trỏ next sang lá kế tiếp.
-5. Dừng khi gặp khóa > 65.
+1. Use internal-node separators to find the leaf that can contain the first key ≥ 25.
+2. At that leaf, use lower bound to find the first position ≥ 25.
+3. Read keys from that position onward.
+4. When reaching the end of a leaf, follow the next pointer to the subsequent leaf.
+5. Stop upon encountering a key > 65.
 
 ~~~text
 Root / internal separators
@@ -476,86 +476,86 @@ Root / internal separators
                                          └──── next ────► Leaf L3: [70, 95]
 
 Range [25, 65]:
-    bỏ 20
-    lấy 31, 40, 60
-    gặp 70 > 65 thì dừng
+    skip 20
+    emit 31, 40, 60
+    see 70 > 65 and stop
 ~~~
 
-Nếu cây có chiều cao h, truy cập lá đầu tiên tốn O(h) lần đi qua nút; sau đó đọc q khóa phù hợp tốn O(q) theo số bản ghi xuất ra, cộng chi phí chuyển trang/lá. Tổng thời gian thường được mô tả **O(h + q)** khi các lá được liên kết và dữ liệu mỗi trang được đọc tuần tự.
+If the tree has height h, reaching the first leaf takes O(h) node traversals; then reading q matching keys takes O(q) in emitted records, plus page/leaf transition costs. Total time is commonly expressed as **O(h + q)** when leaves are linked and each page's data is read sequentially.
 
-## 16. Chi phí tìm kiếm và ảnh hưởng của fan-out
+## 16. Search Cost and the Effect of Fan-out
 
-Đặt:
+Let:
 
-- **n:** số khóa hoặc bản ghi.
-- **f:** fan-out, số con tối đa của một nút.
-- **k:** số khóa trong một nút cụ thể, thường k ≤ f − 1.
-- **h:** chiều cao tính theo số nút trên đường gốc tới lá.
+- **n:** number of keys or records.
+- **f:** fan-out, maximum children of a node.
+- **k:** number of keys in a specific node, typically k ≤ f − 1.
+- **h:** height counted as nodes on a root-to-leaf path.
 
-Với B-tree/B+ tree cân bằng, mọi lá cùng độ sâu và fan-out tương đối lớn nên:
+In a balanced B-tree/B+ tree, all leaves share the same depth and fan-out is relatively large, so:
 
 \[
 h=O(\log_f n).
 \]
 
-Nếu dùng binary search trong node:
+If binary search is used inside nodes:
 
-- Mỗi tầng cần O(log f) phép so sánh CPU.
-- Đi qua O(log_f n) tầng.
-- Tổng phép so sánh xấp xỉ O(log f · log_f n) = O(log n).
+- Each level takes O(log f) CPU comparisons.
+- Traverses O(log_f n) levels.
+- Total comparisons roughly O(log f · log_f n) = O(log n).
 
-Nếu quét tuyến tính mỗi node:
+If linear scan is used in each node:
 
-- Mỗi tầng có thể cần O(f) so sánh.
-- Tổng là O(f log_f n) theo mô hình so sánh đơn giản.
+- Each level can take O(f) comparisons.
+- Total is O(f log_f n) in a simple comparison model.
 
-Trong cơ sở dữ liệu, mục tiêu quan trọng còn là **số lần đọc trang**. Một phép tìm chính xác thường đọc hoặc truy cập khoảng O(log_f n) node/page nếu root được cache và mỗi node tương ứng một trang. Tăng fan-out giúp giảm số tầng và I/O, nhưng làm node lớn hơn, có nhiều separator hơn và tăng công tìm trong node.
+In databases, an equally important target is **number of page reads**. An exact search typically reads or accesses roughly O(log_f n) nodes/pages if the root is cached and each node corresponds to a page. Increasing fan-out reduces levels and I/O, but makes nodes larger, adds more separators, and increases in-node search work.
 
-## 17. Bất biến cần kiểm tra trước khi tin kết quả tìm kiếm
+## 17. Invariants to Check Before Trusting Search Results
 
-Một node nhiều nhánh hợp lệ cần:
+A valid multiway node requires:
 
-1. **Khóa được sắp thứ tự:** keys[i] < keys[i+1] nếu dùng khóa phân biệt.
-2. **Đúng số con:** node trong có len(children) = len(keys) + 1.
-3. **Nút lá không có con:** theo biểu diễn dùng trong bài.
-4. **Miền khóa của con đúng:** mọi khóa trong children[i] thuộc khoảng do các separator xác định.
-5. **Độ sâu lá nhất quán:** với B-tree/B+ tree cân bằng, tất cả lá cùng độ sâu.
-6. **Giới hạn số khóa:** không vượt max keys và (trừ root) không thấp hơn min keys theo bậc đã chọn.
-7. **Không có chu trình/chia sẻ nút ngoài ý muốn:** mỗi node thuộc đúng vị trí trong cây, trừ cấu trúc liên kết lá riêng của B+ tree.
+1. **Sorted keys:** keys[i] < keys[i+1] when using distinct keys.
+2. **Exact child count:** internal node has len(children) = len(keys) + 1.
+3. **Leaves have no children:** under the representation used in this lesson.
+4. **Valid child key domains:** every key in children[i] lies in the interval defined by the separators.
+5. **Consistent leaf depth:** in a balanced B-tree/B+ tree, all leaves sit at the same depth.
+6. **Key-count bounds:** does not exceed max keys and (except root) does not drop below min keys for the chosen degree.
+7. **No unintended cycles or shared nodes:** each node belongs to a unique tree position, aside from B+ tree leaf links.
 
-Một ví dụ sai:
+An invalid example:
 
 ~~~text
-Nút cha: [20 | 40]
-children[1] phải chỉ chứa khóa 20 < key < 40
+Parent node: [20 | 40]
+children[1] must only contain keys 20 < key < 40
 
-Nhưng children[1] có [25, 45]
+Yet children[1] has [25, 45]
                          ^^
-45 vi phạm khoảng vì lớn hơn separator 40.
+45 violates the interval because it is greater than separator 40.
 ~~~
 
-Một thuật toán tìm kiếm vẫn có thể chạy và trả NOT_FOUND cho 45 dù khóa 45 đang hiện diện trong cây con sai vị trí. Đây là lỗi **cấu trúc**, không phải lỗi lower bound.
+A search algorithm can still execute and return NOT_FOUND for 45 even though key 45 exists in a misplaced subtree. This is a **structural** bug, not a lower-bound bug.
 
-## 18. Kiểm thử đường tìm và các trường hợp biên
+## 18. Testing Search Paths and Edge Cases
 
-Các ca quan trọng:
+Important cases:
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | Expected outcome to verify |
 | --- | --- |
-| Khóa bằng separator trong B-tree | Trả về ngay tại node |
-| Khóa nhỏ hơn mọi separator | Chọn con đầu tiên |
-| Khóa lớn hơn mọi separator | Chọn con cuối |
-| Khóa nằm giữa hai separator | Chọn đúng con khoảng giữa |
-| Khóa vắng mặt tại lá | NOT_FOUND |
-| Nút có một khóa | Có hai nhánh nếu là node trong |
-| Nút có số khóa tối đa | lower/upper bound vẫn đúng tại đầu/cuối |
-| B+ tree key bằng separator | Đi con phải theo min-right |
-| B+ tree key không có ở lá | NOT_FOUND dù từng bằng separator ở tầng trên |
-| Khóa trùng | Tuân thủ đúng chính sách unique/count/composite key |
-| Cây rỗng | NOT_FOUND |
-| Cấu trúc sai số con | Báo lỗi cấu trúc, không truy cập index tùy tiện |
+| Key equals separator in B-tree | Return immediately at node |
+| Key smaller than all separators | Pick first child |
+| Key larger than all separators | Pick last child |
+| Key between two separators | Pick exact intermediate child |
+| Key absent at leaf | NOT_FOUND |
+| Node with one key | Has two branches if internal |
+| Node at maximum keys | lower/upper bound still works at start/end |
+| B+ tree key equals separator | Go to right child per min-right |
+| B+ tree key absent at leaf | NOT_FOUND even if equal to an upper-level separator |
+| Duplicate keys | Obey exact unique/count/composite key policy |
+| Empty tree | NOT_FOUND |
+| Structural wrong child count | Raise structural error, do not index arbitrarily |
 
-Có thể kiểm thử lower bound và upper bound độc lập bằng các giá trị trước, bằng, giữa và sau phần tử:
+Lower bound and upper bound can be tested independently with values before, equal to, between, and after elements:
 
 ~~~python
 values = [20, 40, 70]
@@ -573,57 +573,57 @@ for key, expected in [
     assert upper_bound(values, key) == expected
 ~~~
 
-## 19. Lỗi thường gặp và cách chọn cấu trúc
+## 19. Common Mistakes and Choosing a Structure
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Cho rằng nút nhiều khóa có cùng số con | Đi nhánh sai hoặc thiếu nhánh | Nút trong k khóa cần k + 1 con |
-| Quên sắp xếp keys | lower bound/binary search cho kết quả sai | Giữ keys tăng dần sau mọi cập nhật |
-| Dùng children[i+1] khi đã tính lower bound | Đi sang khoảng bên phải separator | B-tree không bằng khóa thì đi children[i] |
-| Dùng lower bound cho B+ min-right | Separator bằng key sẽ đi con trái sai | Dùng upper bound ở nút trong |
-| Trả về khi gặp separator trong B+ tree | Nhầm khóa định tuyến với bản ghi dữ liệu | Tiếp tục tìm ở lá |
-| Chỉ kiểm tra khóa trong node | Bỏ sót khóa nằm sai khoảng ở hậu duệ | Kiểm tra cận trên/dưới toàn đường |
-| Không định nghĩa khóa trùng | Có thể bỏ sót bản sao ở lá khác | Dùng unique key, count hoặc composite key |
-| Nhầm binary search trong node với số I/O | Đánh giá sai hiệu năng lưu trữ | Phân biệt CPU compare và page access |
-| Nghĩ multiway tree bất kỳ đều cân bằng | Ước lượng sai chiều cao | Chỉ dùng O(log_f n) khi có bất biến cân bằng |
-| Duyệt lá B+ tree bằng cách quay lại root mỗi lần | Tốn nhiều lần tìm đường | Dùng liên kết next giữa các lá |
+| Assuming a multi-key node has the same number of children | Wrong branch or missing branch | Internal node with k keys needs k + 1 children |
+| Forgetting to keep keys sorted | lower bound / binary search gives wrong results | Keep keys ascending after every update |
+| Using children[i+1] after computing lower bound | Enters the interval to the right of separator | In B-tree, if not equal to key, go to children[i] |
+| Using lower bound for B+ min-right | Key equal to separator wrongly branches left | Use upper bound in internal nodes |
+| Returning upon seeing separator in B+ tree | Confuses routing key with data record | Continue searching down to the leaf |
+| Checking keys only inside a single node | Misses out-of-interval keys in descendants | Check upper/lower bounds along entire path |
+| Failing to define duplicate keys | May miss copies in another leaf | Use unique keys, counts, or composite keys |
+| Confusing in-node binary search with I/O count | Misjudges storage performance | Separate CPU comparisons from page accesses |
+| Assuming any multiway tree is balanced | Misestimates height | Apply O(log_f n) only when balance invariants hold |
+| Traversing B+ tree leaves by returning to root each time | Wastes many path lookups | Follow next links between leaves |
 
-### Chọn B-tree hay B+ tree?
+### Choosing B-tree or B+ Tree?
 
-- Chọn **B-tree** khi mô hình dữ liệu và triển khai muốn lưu record ngay tại các nút trong lẫn lá; tìm thấy separator có thể kết thúc sớm.
-- Chọn **B+ tree** khi cần dải khóa/range scan, muốn nút trong gọn để tăng fan-out, và dữ liệu có thể được duyệt tuần tự qua liên kết lá.
-- Chọn **BST tự cân bằng** khi dữ liệu chủ yếu ở RAM, mỗi nút ít khóa và cần thao tác theo thứ tự.
-- Chọn **hash map** khi chỉ cần tra cứu chính xác, không cần thứ tự hay truy vấn khoảng.
+- Choose **B-tree** when the data model and implementation want records stored in both internal nodes and leaves; finding a separator can terminate early.
+- Choose **B+ tree** when you need key ranges / range scans, want lean internal nodes for higher fan-out, and can scan data sequentially via leaf links.
+- Choose a **self-balancing BST** when data fits primarily in RAM, nodes hold few keys, and ordered operations are needed.
+- Choose a **hash map** when only exact lookups are required and neither ordering nor range queries are needed.
 
-## 20. Quy trình tìm kiếm và câu hỏi tự kiểm tra
+## 20. Search Workflow and Self-Check Questions
 
-Khi triển khai tìm khóa trong cây nhiều nhánh:
+When implementing key lookup in a multiway tree:
 
-1. **Xác định biến thể:** multiway search tree tổng quát, B-tree hay B+ tree.
-2. **Chốt ý nghĩa khóa trong node:** khóa dữ liệu hay separator định tuyến?
-3. **Chốt khoảng con:** separator phân chia khoảng trái/phải như thế nào, đặc biệt với equality?
-4. **Giữ keys tăng dần:** mọi thao tác chèn/tách/gộp phải bảo toàn thứ tự.
-5. **Chọn bound phù hợp:** B-tree dùng lower bound để tìm hoặc chọn con; B+ min-right dùng upper bound để chọn con trong và lower bound tại lá.
-6. **Kiểm tra arity:** node trong k khóa phải có k + 1 con.
-7. **Xử lý khóa trùng:** quy định unique, count, group hoặc composite key.
-8. **Đo chi phí:** số tầng/page access, số phép so sánh trong node và lượng dữ liệu xuất ra.
-9. **Kiểm thử ranh giới:** trước, bằng, giữa và sau từng separator; lá đầu/cuối; khóa vắng mặt.
+1. **Identify the variant:** general multiway search tree, B-tree, or B+ tree.
+2. **Clarify the role of keys in nodes:** data keys or routing separators?
+3. **Clarify child intervals:** how do separators split left/right intervals, especially on equality?
+4. **Keep keys ascending:** all insert/split/merge operations must preserve order.
+5. **Choose the right bound:** B-tree uses lower bound to match or select a child; B+ min-right uses upper bound internally and lower bound at leaves.
+6. **Verify arity:** internal node with k keys must have k + 1 children.
+7. **Handle duplicates:** specify unique, count, group, or composite key.
+8. **Measure costs:** levels/page accesses, in-node comparisons, and output data volume.
+9. **Test boundaries:** before, equal to, between, and after every separator; first/last leaves; absent keys.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Một node có k khóa phân biệt thì cần bao nhiêu nhánh con? Vì sao?
-2. Với keys = [20, 40, 70], key = 55 phải đi nhánh nào?
-3. lower bound trả về vị trí đầu tiên thỏa điều kiện gì? Khi không có phần tử phù hợp thì trả gì?
-4. Vì sao B-tree dùng lower bound và chọn children[i] khi khóa không bằng separator?
-5. Trong B+ tree dùng separator là khóa nhỏ nhất của con phải, vì sao equality phải đi sang phải?
-6. Phân biệt vai trò của lower bound ở lá với upper bound ở nút trong B+ tree.
-7. Vì sao không thể trả về ngay khi key bằng separator của B+ tree?
-8. Khi cho phép nhiều record cùng key, vì sao có thể cần composite key hoặc nhóm record?
-9. Nếu node có 3 khóa nhưng chỉ 3 con, bất biến nào bị vi phạm?
-10. Tìm tuyến tính và tìm nhị phân trong một node khác nhau thế nào về CPU?
-11. Tại sao tăng fan-out thường giảm số tầng và số page access?
-12. Vì sao tìm kiếm một khóa vẫn có thể thất bại dù khóa đó tồn tại ở một cây con bị đặt sai khoảng?
-13. B+ tree dùng liên kết giữa các lá để cải thiện truy vấn khoảng ra sao?
-14. Khi nào nên chọn BST tự cân bằng hoặc hash map thay cho cây nhiều nhánh?
+1. How many child branches does a node with k distinct keys need? Why?
+2. Given keys = [20, 40, 70], which branch should key = 55 take?
+3. What is the first position returned by lower bound? What does it return if no element matches?
+4. Why does a B-tree use lower bound and select children[i] when the key does not equal the separator?
+5. In a B+ tree using the smallest key of the right child as separator, why must equality branch right?
+6. Distinguish the role of lower bound at a leaf from upper bound at an internal node in a B+ tree.
+7. Why can't you return immediately when a key equals a B+ tree separator?
+8. When allowing multiple records per key, why might composite keys or record groups be needed?
+9. If a node has 3 keys but only 3 children, which invariant is violated?
+10. How do linear search and binary search inside a node differ in CPU work?
+11. Why does increasing fan-out usually reduce levels and page accesses?
+12. Why can searching for a key still fail even if that key exists in a subtree placed in the wrong interval?
+13. How does a B+ tree use links between leaves to improve range queries?
+14. When should you choose a self-balancing BST or a hash map instead of a multiway tree?
 
-**Ghi nhớ:** một nút có k khóa đã sắp thứ tự thường có **k + 1 nhánh**, mỗi nhánh phụ trách một khoảng giá trị. Trong **B-tree**, lower bound vừa tìm khóa ngay trong node vừa xác định children[i] nếu không bằng. Trong **B+ tree** với separator là min của con phải, dùng upper bound để định tuyến equality sang phải, rồi dùng lower bound để xác nhận bản ghi ở lá. Tìm kiếm đúng phụ thuộc vào **bất biến khoảng trên toàn cây**, quy ước khóa trùng và số con hợp lệ; hiệu năng phụ thuộc cả số tầng, phép so sánh trong node và chi phí đọc trang.
+**Key takeaways:** a node with k sorted keys typically has **k + 1 branches**, each responsible for a value interval. In a **B-tree**, lower bound both checks for a key inside the node and identifies children[i] if not equal. In a **B+ tree** with min-of-right-child separators, use upper bound to route equality to the right, then lower bound to verify the record at the leaf. Correct search relies on **tree-wide interval invariants**, duplicate-key rules, and valid child counts; performance depends on level count, in-node comparisons, and page-read costs.

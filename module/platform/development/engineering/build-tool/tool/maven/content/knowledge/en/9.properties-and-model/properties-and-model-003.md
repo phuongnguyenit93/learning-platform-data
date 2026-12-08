@@ -1,25 +1,25 @@
-# `project.basedir`, `build.directory` và đường dẫn đầu ra trong Maven
+# `project.basedir`, `build.directory`, and Output Paths in Maven
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Trong Maven, **thư mục dự án**, **thư mục nguồn** và **thư mục chứa kết quả build** là các khái niệm khác nhau. Vì dự án đơn giản thường được build ngay tại nơi chứa `pom.xml`, người mới dễ tưởng mọi đường dẫn đều tính từ terminal, hoặc cho rằng `target/` là vị trí cố định không thể thay đổi.
+In Maven, the **project directory**, **source directory**, and **build output directory** are distinct concepts. Because simple projects are usually built right where `pom.xml` lives, beginners often assume all paths are resolved relative to the terminal, or think `target/` is a fixed location that cannot be changed.
 
-Bài này giúp bạn:
+This lesson helps you:
 
-- Hiểu `project.basedir`, `project.build.directory` và các đường dẫn đầu ra có liên quan.
-- Tìm được vị trí `target/classes`, `target/test-classes`, JAR và tài nguyên đã đóng gói.
-- Dùng `mvn help:evaluate` và `help:effective-pom` kiểm tra đường dẫn hiệu lực.
-- Thay đổi `build.directory` hoặc `finalName` có chủ đích, biết những gì **không tự thay đổi**.
-- Xử lý đường dẫn tương đối khi gọi `mvn -f`, chạy Java từ thư mục khác, dùng IDE/CI và dự án đa module.
-- Tạo và chạy một ví dụ Java 17 có kết quả kiểm chứng rõ ràng.
+- Understand `project.basedir`, `project.build.directory`, and related output paths.
+- Locate `target/classes`, `target/test-classes`, JARs, and packaged resources.
+- Use `mvn help:evaluate` and `help:effective-pom` to inspect effective paths.
+- Intentionally change `build.directory` or `finalName`, and know what **does not automatically change**.
+- Handle relative paths when invoking `mvn -f`, running Java from another directory, using IDEs/CI, and working with multi-module projects.
+- Create and run a Java 17 example with clearly verifiable results.
 
-Giả định có JDK 17+ và Maven tương thích. Trước khi thực hành, kiểm tra bằng `mvn --version`, `java -version` và `javac -version` từ đúng terminal sử dụng.
+Assumes JDK 17+ and a compatible Maven installation. Before practicing, verify using `mvn --version`, `java -version`, and `javac -version` from the exact terminal you will use.
 
-## 2. `project.basedir`: gốc của project Maven
+## 2. `project.basedir`: Root of the Maven Project
 
-`project.basedir` là thư mục gốc của **project Maven đang xét**, thông thường là thư mục chứa `pom.xml` tương ứng. Trong POM, bạn tham chiếu bằng biểu thức `${project.basedir}`.
+`project.basedir` is the root directory of the **Maven project being evaluated**, usually the directory containing the corresponding `pom.xml`. In the POM, you reference it with the expression `${project.basedir}`.
 
-Ví dụ:
+Example:
 
 ~~~text
 work/
@@ -30,9 +30,9 @@ work/
             └── java/
 ~~~
 
-Với project `path-demo`, giá trị `project.basedir` là thư mục `work/path-demo` sau khi được Maven giải quyết thành đường dẫn thực tế. Nó có thể có dạng `/home/student/work/path-demo` trên Linux/macOS hoặc `C:\work\path-demo` trên Windows; không nên hard-code đường dẫn của một máy vào POM dùng chung.
+For the `path-demo` project, the value of `project.basedir` is the `work/path-demo` directory once resolved by Maven to a real path. It might look like `/home/student/work/path-demo` on Linux/macOS or `C:\work\path-demo` on Windows; you should not hardcode one machine's path into a shared POM.
 
-Ví dụ một **mảnh cấu hình** trong POM:
+Example **configuration snippet** in the POM:
 
 ~~~xml
 <properties>
@@ -40,44 +40,44 @@ Ví dụ một **mảnh cấu hình** trong POM:
 </properties>
 ~~~
 
-Đây chỉ là khai báo property tên `input.file`; nó **không tự tạo hoặc mở** tệp `data/input.txt`. Một plugin hoặc chương trình phải được cấu hình sử dụng property thì tệp mới được truy cập.
+This only declares a property named `input.file`; it **does not automatically create or open** `data/input.txt`. A plugin or program must be configured to use the property for the file to be accessed.
 
-### `basedir` không đồng nghĩa với working directory
+### `basedir` Is Not Synonymous with Working Directory
 
-| Khái niệm | Được quyết định bởi | Tình huống |
+| Concept | Determined By | Context |
 | --- | --- | --- |
-| `project.basedir` | POM của project Maven | Gốc cho các đường dẫn dự án. |
-| Thư mục hiện hành của shell | Vị trí terminal khi gọi lệnh | Dùng để tìm tệp theo đường dẫn tương đối của shell. |
-| `System.getProperty("user.dir")` | Working directory của JVM đang chạy | Có thể là nơi chạy ứng dụng đã đóng gói, không phải thư mục của POM. |
-| Thư mục gốc Git/repository | Cấu trúc repository | Có thể chứa nhiều project hoặc module Maven. |
+| `project.basedir` | The Maven project's POM | Anchor root for project paths. |
+| Shell current directory | Terminal location when invoking the command | Used to find files via shell relative paths. |
+| `System.getProperty("user.dir")` | Working directory of the running JVM | May be where the packaged application was launched, not the POM directory. |
+| Git/repository root directory | Repository layout | May contain multiple Maven projects or modules. |
 
-Nếu đang đứng tại `work/` và gọi:
+If you are standing in `work/` and run:
 
 ~~~bash
 mvn -f path-demo/pom.xml validate
 ~~~
 
-Maven chọn POM trong `work/path-demo`. `project.basedir` của project **vẫn là thư mục chứa POM**, không biến thành `work/` chỉ vì terminal đang đứng ở đó.
+Maven selects the POM inside `work/path-demo`. The project's `project.basedir` **is still the directory containing the POM**, and does not turn into `work/` just because the terminal is there.
 
-Để tự chứng minh:
+To prove it yourself:
 
 ~~~bash
 mvn -f path-demo/pom.xml help:evaluate -Dexpression=project.basedir -q -DforceStdout
 ~~~
 
-Giá trị in ra phụ thuộc máy; hãy kiểm tra phần cuối của đường dẫn trỏ về `path-demo`. Đường dẫn có khoảng trắng nên được đặt trong ngoặc kép, chẳng hạn `-f "my projects/path-demo/pom.xml"`.
+The printed value depends on the machine; verify that the end of the path points to `path-demo`. Paths with spaces should be enclosed in quotes, such as `-f "my projects/path-demo/pom.xml"`.
 
-## 3. `project.build.directory`: gốc của kết quả build
+## 3. `project.build.directory`: Root of Build Outputs
 
-Trong Maven 3.x, đường dẫn build mặc định thường tương đương:
+In Maven 3.x, the default build path is usually equivalent to:
 
 ~~~text
 ${project.basedir}/target
 ~~~
 
-Thuộc tính để xem là **`project.build.directory`**; còn trong `pom.xml`, bạn cấu hình nó bằng thẻ `<build><directory>...</directory></build>`. Không cần tự khai báo nếu muốn giữ mặc định.
+The property to inspect is **`project.build.directory`**; whereas in `pom.xml`, you configure it using `<build><directory>...</directory></build>`. You do not need to declare it if you want to keep the default.
 
-Một dự án đã chạy `mvn package` có thể có:
+A project that has run `mvn package` might have:
 
 ~~~text
 path-demo/
@@ -90,28 +90,28 @@ path-demo/
     └── path-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Cây trên giản lược: không phải mọi thư mục đều xuất hiện trong một dự án không có test; Maven/plugin còn có thể sinh metadata và báo cáo khác.
+The tree above is simplified: not every directory appears in a project without tests; Maven/plugins may also generate other metadata and reports.
 
-`target/` là **đầu ra sinh ra được**, không phải nơi lưu bản gốc mã nguồn. `mvn clean` thông thường xóa output theo cấu hình Maven Clean Plugin. Không đặt file duy nhất, tài liệu không thể tái tạo hoặc dữ liệu người dùng trong thư mục build.
+`target/` is **generated output**, not where original source code is stored. `mvn clean` normally deletes outputs according to the Maven Clean Plugin configuration. Do not put unique files, irreproducible documents, or user data inside the build directory.
 
-### Phân biệt các trường trong model
+### Distinguishing Model Fields
 
-| Thuộc tính | Giá trị mặc định thường gặp | Mục đích |
+| Property | Typical Default Value | Purpose |
 | --- | --- | --- |
-| `project.basedir` | Thư mục chứa POM | Mốc gốc của project. |
-| `project.build.sourceDirectory` | `src/main/java` | Nguồn Java chính. |
-| `project.build.testSourceDirectory` | `src/test/java` | Nguồn Java cho test. |
-| `project.build.resources` | Danh sách tài nguyên, mặc định có `src/main/resources` | Khai báo tài nguyên của ứng dụng. |
-| `project.build.testResources` | Danh sách tài nguyên, mặc định có `src/test/resources` | Khai báo tài nguyên test. |
-| `project.build.directory` | `target` | Thư mục build output gốc. |
-| `project.build.outputDirectory` | `target/classes` | Bytecode và resource chính đã xử lý. |
-| `project.build.testOutputDirectory` | `target/test-classes` | Bytecode và resource test. |
-| `project.build.finalName` | `artifactId-version` | Tên cơ sở của artifact build. |
-| `project.reporting.outputDirectory` | `target/site` | Đầu ra site/reporting thường dùng. |
+| `project.basedir` | Directory containing the POM | Root anchor of the project. |
+| `project.build.sourceDirectory` | `src/main/java` | Main Java sources. |
+| `project.build.testSourceDirectory` | `src/test/java` | Java sources for tests. |
+| `project.build.resources` | List of resources, defaulting to `src/main/resources` | Declares application resources. |
+| `project.build.testResources` | List of resources, defaulting to `src/test/resources` | Declares test resources. |
+| `project.build.directory` | `target` | Root build output directory. |
+| `project.build.outputDirectory` | `target/classes` | Processed main bytecode and resources. |
+| `project.build.testOutputDirectory` | `target/test-classes` | Test bytecode and resources. |
+| `project.build.finalName` | `artifactId-version` | Base name of the build artifact. |
+| `project.reporting.outputDirectory` | `target/site` | Commonly used site/reporting output. |
 
-Các giá trị trong bảng chỉ là **mặc định phổ biến**: parent POM, profile và plugin có thể thay đổi chúng. `resources` và `testResources` là tập hợp resource descriptors, không chỉ một chuỗi đường dẫn. Mỗi plugin cũng có thể có output parameter riêng, vì thế không suy luận mọi file do mọi plugin tạo đều nằm dưới một thư mục duy nhất.
+The values in the table are only **common defaults**: parent POMs, profiles, and plugins can change them. `resources` and `testResources` are collections of resource descriptors, not just a single path string. Each plugin may also have its own output parameter, so do not assume every file created by every plugin resides under a single directory.
 
-### Từ nguồn tới kết quả
+### From Source to Output
 
 ~~~text
 src/main/java/com/example/App.java
@@ -120,7 +120,7 @@ src/main/java/com/example/App.java
        ▼
 target/classes/com/example/App.class
        │
-       │ jar:jar với packaging=jar
+       │ jar:jar with packaging=jar
        ▼
 target/path-demo-1.0-SNAPSHOT.jar
 
@@ -130,16 +130,16 @@ src/main/resources/messages/hello.txt
        ▼
 target/classes/messages/hello.txt
        │
-       │ đóng gói vào JAR
+       │ packaged into JAR
        ▼
-Entry trong JAR: messages/hello.txt
+Entry in JAR: messages/hello.txt
 ~~~
 
-**Maven không biên dịch ở ngay nơi chứa mã nguồn.** Các goal biên dịch và xử lý tài nguyên viết kết quả vào output directory; goal đóng gói dùng những kết quả đó để tạo JAR. Khi đổi nơi xuất kết quả, thư mục nguồn chưa chắc thay đổi.
+**Maven does not compile in-place where source code resides.** Compilation and resource-processing goals write results to the output directory; the packaging goal uses those outputs to produce the JAR. When changing where outputs are written, source directories do not necessarily change.
 
-## 4. `finalName` và tên artifact khác `build.directory` như thế nào?
+## 4. How Do `finalName` and Artifact Name Differ from `build.directory`?
 
-Với tọa độ:
+With coordinates:
 
 ~~~xml
 <groupId>org.example</groupId>
@@ -148,19 +148,19 @@ Với tọa độ:
 <packaging>jar</packaging>
 ~~~
 
-JAR được tạo trong thư mục output mặc định thường có tên:
+The JAR created in the default output directory is usually named:
 
 ~~~text
 target/path-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Maven thường lấy phần tên cơ sở từ `project.build.finalName`, mặc định là `${project.artifactId}-${project.version}`. Đổi `<finalName>demo-app</finalName>` trong `<build>` có thể khiến file JAR thành `target/demo-app.jar`, **nhưng tọa độ Maven vẫn là `org.example:path-demo:1.0-SNAPSHOT`**.
+Maven usually derives the base name from `project.build.finalName`, which defaults to `${project.artifactId}-${project.version}`. Changing `<finalName>demo-app</finalName>` inside `<build>` can make the JAR file become `target/demo-app.jar`, **but the Maven coordinates remain `org.example:path-demo:1.0-SNAPSHOT`**.
 
-Tên tệp tại `target/` không quyết định cách artifact được đặt tên trong repository cục bộ hoặc remote Maven repository. Khi `mvn install` hoặc publish, Maven dùng tọa độ artifact và quy tắc lưu trữ của repository. Không nhầm `finalName` với `artifactId`, và không nhầm nó với đường dẫn thư mục.
+The filename inside `target/` does not determine how the artifact is named in the local repository or a remote Maven repository. During `mvn install` or publishing, Maven uses the artifact coordinates and the repository's storage layout rules. Do not confuse `finalName` with `artifactId`, and do not confuse it with a directory path.
 
-## 5. Thực hành đầy đủ: Java 17 với đường dẫn mặc định
+## 5. Complete Hands-On: Java 17 with Default Paths
 
-Ta tạo project `path-demo` với một lớp Java và một tài nguyên classpath. Cây thư mục cần có:
+Let's create the `path-demo` project with one Java class and one classpath resource. Required directory tree:
 
 ~~~text
 path-demo/
@@ -176,7 +176,7 @@ path-demo/
                 └── hello.txt
 ~~~
 
-**Bash trên Linux/macOS:**
+**Bash on Linux/macOS:**
 
 ~~~bash
 mkdir -p path-demo/src/main/java/com/example
@@ -184,7 +184,7 @@ mkdir -p path-demo/src/main/resources/messages
 cd path-demo
 ~~~
 
-**PowerShell trên Windows:**
+**PowerShell on Windows:**
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path "path-demo\src\main\java\com\example" | Out-Null
@@ -192,9 +192,9 @@ New-Item -ItemType Directory -Force -Path "path-demo\src\main\resources\messages
 Set-Location path-demo
 ~~~
 
-Các lệnh trên chỉ tạo thư mục. Hãy tạo nội dung ba file bên dưới bằng một trình soạn thảo UTF-8.
+These commands only create directories. Create the contents of the three files below using a UTF-8 editor.
 
-### 5.1. Tệp `pom.xml`
+### 5.1. The `pom.xml` File
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -230,9 +230,9 @@ Các lệnh trên chỉ tạo thư mục. Hãy tạo nội dung ba file bên dư
 </project>
 ~~~
 
-Ở POM này, `directory`, `outputDirectory`, `sourceDirectory` và `finalName` **không được khai báo**. Maven sẽ sử dụng cấu hình nền tương ứng. Ta chỉ chốt các thông số cần thiết cho Java 17 và hai plugin trọng tâm của ví dụ. Mặc định `jar` của packaging có thể được suy ra ngay cả khi bỏ thẻ `<packaging>jar</packaging>`, nhưng viết rõ để dễ học.
+In this POM, `directory`, `outputDirectory`, `sourceDirectory`, and `finalName` **are not declared**. Maven will use the corresponding baseline configuration. We only pin the parameters needed for Java 17 and the two core plugins in the example. The default `jar` packaging can be inferred even if `<packaging>jar</packaging>` is omitted, though writing it explicitly helps learning.
 
-### 5.2. Tệp Java `src/main/java/com/example/App.java`
+### 5.2. The Java File `src/main/java/com/example/App.java`
 
 ~~~java
 package com.example;
@@ -259,25 +259,25 @@ public final class App {
 }
 ~~~
 
-Đây là chương trình Java 17 hoàn chỉnh, không dùng dependency ngoài JDK. Nó cố ý đọc resource bằng **classpath**, vì khi chạy từ JAR tài nguyên không còn là file trong `src/main/resources` trên máy triển khai.
+This is a complete Java 17 program with no dependencies outside the JDK. It intentionally reads the resource via the **classpath**, because when running from a JAR the resource is no longer a file in `src/main/resources` on the deployment machine.
 
-### 5.3. Tệp `src/main/resources/messages/hello.txt`
+### 5.3. The File `src/main/resources/messages/hello.txt`
 
 ~~~text
 Maven output paths are clear!
 ~~~
 
-Mẫu văn bản chỉ có một dòng. Ký tự newline cuối file (nếu có) được loại bỏ bởi `String.strip()` trong ví dụ.
+The sample text has only one line. Trailing newline characters (if any) are removed by `String.strip()` in the example.
 
-### 5.4. Build và chạy từ output mặc định
+### 5.4. Build and Run from Default Output
 
-Đứng trong `path-demo/`, chạy:
+Standing inside `path-demo/`, run:
 
 ~~~bash
 mvn clean package
 ~~~
 
-Khi Maven tải được các plugin cần thiết và biên dịch thành công, log kết thúc bằng `BUILD SUCCESS`. Các file quan trọng sẽ xuất hiện:
+When Maven downloads the required plugins and compiles successfully, the log ends with `BUILD SUCCESS`. Key files will appear:
 
 ~~~text
 target/
@@ -287,43 +287,43 @@ target/
 └── path-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Đây không phải cây liệt kê đầy đủ mọi file phát sinh. Kiểm tra classpath bằng lệnh:
+This is not an exhaustive listing of every generated file. Test the classpath with the command:
 
 ~~~bash
 java -cp target/classes com.example.App
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Maven output paths are clear!
 ~~~
 
-Chạy từ JAR vừa tạo:
+Run from the newly built JAR:
 
 ~~~bash
 java -cp target/path-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-**Stdout chính xác cũng là:**
+**Exact stdout is also:**
 
 ~~~text
 Maven output paths are clear!
 ~~~
 
-Dùng `-cp` thay vì `java -jar`, vì ví dụ chưa cấu hình `Main-Class` trong manifest. Chương trình chạy được từ cả `target/classes` lẫn JAR chứng minh resource đã được copy và đóng gói đúng.
+Use `-cp` instead of `java -jar`, because the example does not configure `Main-Class` in the manifest. Running successfully from both `target/classes` and the JAR proves the resource was copied and packaged properly.
 
-Liệt kê entry trong JAR nếu cần:
+List entries in the JAR if needed:
 
 ~~~bash
 jar tf target/path-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Trong kết quả, tìm `com/example/App.class` và `messages/hello.txt`. Entry JAR không có tiền tố `src/main/resources`.
+In the output, look for `com/example/App.class` and `messages/hello.txt`. JAR entries do not have the `src/main/resources` prefix.
 
-## 6. Kiểm tra đường dẫn bằng `help:evaluate` và `effective-pom`
+## 6. Inspecting Paths with `help:evaluate` and `effective-pom`
 
-Maven Help Plugin giúp xem **giá trị hiệu lực**, không phải tự đoán bằng cách nhìn tên thư mục. Trong `path-demo/`, chạy độc lập các lệnh:
+The Maven Help Plugin helps inspect **effective values**, rather than guessing from directory names. Inside `path-demo/`, run each command independently:
 
 ~~~bash
 mvn help:evaluate -Dexpression=project.basedir -q -DforceStdout
@@ -333,7 +333,7 @@ mvn help:evaluate -Dexpression=project.build.testOutputDirectory -q -DforceStdou
 mvn help:evaluate -Dexpression=project.build.finalName -q -DforceStdout
 ~~~
 
-Giá trị khái niệm cần quan sát:
+Conceptual values to observe:
 
 ~~~text
 <project-directory>
@@ -343,27 +343,27 @@ Giá trị khái niệm cần quan sát:
 path-demo-1.0-SNAPSHOT
 ~~~
 
-Năm dòng này là **minh họa từ năm lời gọi riêng**, không phải một transcript thống nhất. Dấu phân cách và đường dẫn tuyệt đối trên máy bạn có thể khác.
+These five lines are **an illustration from five separate invocations**, not a single unified transcript. Path separators and absolute paths on your machine may differ.
 
-Để thấy model POM đã kết hợp cấu hình nguồn, Super POM, parent và profile:
+To see the POM model combining source configuration, Super POM, parent, and profiles:
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Tìm các thẻ `<directory>`, `<outputDirectory>`, `<testOutputDirectory>`, `<sourceDirectory>`, `<finalName>` trong file sinh ra. Nếu Help Plugin hỗ trợ, thử:
+Find `<directory>`, `<outputDirectory>`, `<testOutputDirectory>`, `<sourceDirectory>`, and `<finalName>` in the generated file. If supported by the Help Plugin, try:
 
 ~~~bash
 mvn help:effective-pom -Dverbose=true -Doutput=effective-pom-verbose.xml
 ~~~
 
-Chế độ verbose có thể thêm thông tin nguồn gốc khai báo. `effective-pom.xml` là **tệp báo cáo**, không phải nơi sửa cấu hình dự án. Tùy Maven/Help Plugin, có thể cần tải plugin qua mạng trong lần chạy đầu.
+Verbose mode can include origin annotation information. `effective-pom.xml` is a **report file**, not a place to edit project configuration. Depending on Maven/Help Plugin, network access may be needed to download the plugin on the first run.
 
-Không quên: một plugin có thể có tham số output riêng. Nếu model nói một nơi nhưng file xuất hiện nơi khác, cần xem **log plugin** và cấu hình plugin tương ứng.
+Remember: a plugin can have its own output parameter. If the model specifies one location but files appear elsewhere, inspect the **plugin log** and the corresponding plugin configuration.
 
-## 7. Đổi `build.directory` thành một thư mục khác
+## 7. Changing `build.directory` to Another Directory
 
-Giả sử bạn muốn kết quả build nằm trong `build-output/`. **Thay trọn thẻ `<build>`** trong POM của mục 5 bằng:
+Suppose you want build outputs to reside in `build-output/`. **Replace the entire `<build>` element** in the POM from section 5 with:
 
 ~~~xml
 <build>
@@ -383,9 +383,9 @@ Giả sử bạn muốn kết quả build nằm trong `build-output/`. **Thay tr
 </build>
 ~~~
 
-Đây là **mảnh cấu hình thay thế**, không phải một POM đầy đủ. Không tạo hai thẻ `<build>` cùng cấp trong một project.
+This is a **replacement configuration snippet**, not a complete POM. Do not create two `<build>` tags at the same level in one project.
 
-Chạy:
+Run:
 
 ~~~bash
 mvn clean package
@@ -393,7 +393,7 @@ mvn help:evaluate -Dexpression=project.build.directory -q -DforceStdout
 mvn help:evaluate -Dexpression=project.build.outputDirectory -q -DforceStdout
 ~~~
 
-Với project mẫu, đầu ra quan trọng sẽ chuyển thành:
+With the sample project, key outputs will move to:
 
 ~~~text
 build-output/
@@ -403,58 +403,58 @@ build-output/
 └── path-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Chạy JAR theo đường dẫn mới:
+Run the JAR at the new path:
 
 ~~~bash
 java -cp build-output/path-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Maven output paths are clear!
 ~~~
 
-### Điều gì thay đổi, điều gì giữ nguyên?
+### What Changed and What Stayed the Same?
 
-- `project.build.directory` đổi từ `target` sang `build-output`.
-- `project.build.outputDirectory` mặc định dựa trên build directory nên thường đổi thành `build-output/classes`.
-- Đầu ra resource chính đi cùng output classes theo cấu hình Maven Resources Plugin mặc định.
-- `src/main/java`, `src/main/resources` và `project.basedir` **không tự chuyển vị trí**.
-- Tọa độ `org.example:path-demo:1.0-SNAPSHOT` không đổi.
-- `target/` từ lần build trước **có thể vẫn tồn tại**. `mvn clean` sau khi cấu hình đổi không tự đi quét các thư mục output cũ từng dùng. Đừng chạy nhầm JAR cũ rồi cho rằng cấu hình mới không có tác dụng.
+- `project.build.directory` changed from `target` to `build-output`.
+- `project.build.outputDirectory` defaults based on the build directory, so it usually changes to `build-output/classes`.
+- Main resource output goes along with output classes under the default Maven Resources Plugin configuration.
+- `src/main/java`, `src/main/resources`, and `project.basedir` **do not automatically move**.
+- Coordinates `org.example:path-demo:1.0-SNAPSHOT` do not change.
+- `target/` from the previous build **may still exist**. `mvn clean` after a configuration change does not automatically scan previously used output directories. Do not accidentally run the old JAR and think the new configuration had no effect.
 
-Khi cần dọn file cũ, hãy xác minh nguồn gốc và phạm vi thư mục trước khi xóa thủ công.
+When old files need cleanup, verify the directory's origin and scope before deleting manually.
 
-## 8. Đổi riêng `outputDirectory` và `finalName`
+## 8. Changing `outputDirectory` and `finalName` Individually
 
-Thay `build.directory` là thay gốc output. Maven cũng cho phép điều chỉnh các thành phần riêng, nhưng cần hiểu hậu quả.
+Changing `build.directory` changes the output root. Maven also lets you adjust individual components, provided you understand the consequences.
 
-### 8.1. `outputDirectory` — nơi chứa class/resource chính
+### 8.1. `outputDirectory` — Where Main Classes/Resources Live
 
-Đây là mảnh XML **đặt bên trong `<build>`**:
+This is an XML snippet **placed inside `<build>`**:
 
 ~~~xml
 <outputDirectory>${project.build.directory}/bytecode</outputDirectory>
 ~~~
 
-Nếu build directory vẫn mặc định, đường dẫn output class sẽ thường thành `target/bytecode`. Các plugin biên dịch/đóng gói tuân theo các trường model phù hợp, trừ khi bị cấu hình riêng. Thay `outputDirectory` **không tự đổi** nguồn `src/main/java`, test output directory hay tên JAR.
+If the build directory remains the default, the class output path will usually become `target/bytecode`. Compilation/packaging plugins follow the appropriate model fields unless configured separately. Changing `outputDirectory` **does not automatically change** `src/main/java`, the test output directory, or the JAR name.
 
-Với dự án có plugin đặc thù, hãy kiểm tra tham số output của chính plugin, tránh giả định mọi file cùng chuyển nơi.
+For projects with specialized plugins, check the plugin's own output parameters to avoid assuming all files move together.
 
-### 8.2. `finalName` — tên file sản phẩm đóng gói
+### 8.2. `finalName` — Name of the Packaged Product File
 
-Đây cũng là mảnh cấu hình **bên trong `<build>`**:
+This is also a configuration snippet **inside `<build>`**:
 
 ~~~xml
 <finalName>demo-app</finalName>
 ~~~
 
-Với packaging `jar` và build directory mặc định, JAR chính thường có tên `target/demo-app.jar`. Nếu build directory đã đổi sang `build-output`, file tương ứng thường ở `build-output/demo-app.jar`. Tuy nhiên **`artifactId` và `version` vẫn giữ nguyên**.
+With `jar` packaging and the default build directory, the main JAR is usually named `target/demo-app.jar`. If the build directory was changed to `build-output`, the corresponding file is usually at `build-output/demo-app.jar`. However, **`artifactId` and `version` remain unchanged**.
 
-Không dùng `finalName` như đường dẫn tuyệt đối đến JAR. Nó là **tên cơ sở**; plugin đóng gói quyết định phần mở rộng, classifier và đích output theo cấu hình.
+Do not treat `finalName` as an absolute path to the JAR. It is a **base name**; the packaging plugin determines the extension, classifier, and output destination per configuration.
 
-### 8.3. Xem cấu hình nào bị ảnh hưởng
+### 8.3. Checking Which Configurations Are Affected
 
 ~~~text
 project.basedir                   = <project-directory>
@@ -464,53 +464,53 @@ project.build.testOutputDirectory = <project-directory>/target/test-classes
 project.build.finalName           = path-demo-1.0-SNAPSHOT
 ~~~
 
-Một mảnh `<directory>build-output</directory>` thường kéo theo các đường dẫn phụ thuộc `project.build.directory`. Một mảnh `<outputDirectory>...</outputDirectory>` tác động trực tiếp đến class/resource output, không phải toàn bộ hệ thống. Một mảnh `<finalName>...</finalName>` chủ yếu thay tên artifact.
+A `<directory>build-output</directory>` snippet usually pulls along paths that depend on `project.build.directory`. An `<outputDirectory>...</outputDirectory>` snippet directly affects class/resource output, not the entire system. A `<finalName>...</finalName>` snippet primarily changes the artifact filename.
 
-## 9. Đường dẫn tương đối, tuyệt đối và tính di động
+## 9. Relative Paths, Absolute Paths, and Portability
 
-### 9.1. Sử dụng đường dẫn tương đối có mốc rõ ràng
+### 9.1. Using Relative Paths with Clear Anchors
 
-Trong `<build>`, cấu hình:
+Inside `<build>`, the configuration:
 
 ~~~xml
 <directory>build-output</directory>
 ~~~
 
-thường giúp mỗi checkout dùng thư mục output riêng bên dưới basedir. Cách khai báo có mốc rõ là:
+typically lets each checkout use its own output directory beneath `basedir`. An explicitly anchored declaration is:
 
 ~~~xml
 <directory>${project.basedir}/build-output</directory>
 ~~~
 
-Cả hai mô tả ý định đặt output trong project khi được Maven giải quyết thông thường. Tránh viết đường dẫn tuyệt đối phụ thuộc một máy như `C:\Users\someone\Desktop\project\target` hoặc `/home/someone/project/target` vào POM dùng chung, trừ khi có yêu cầu môi trường rõ ràng.
+Both express the intent to place output inside the project when resolved normally by Maven. Avoid writing machine-dependent absolute paths like `C:\Users\someone\Desktop\project\target` or `/home/someone/project/target` into a shared POM, unless there is a specific environmental requirement.
 
-Cú pháp `${project.basedir}` là **Maven expression trong POM**, không phải phép mở rộng biến shell. Để biểu diễn dấu `&` trong nội dung XML, phải escape thành `&amp;`.
+The `${project.basedir}` syntax is a **Maven expression in the POM**, not shell variable expansion. To represent an `&` character inside XML content, escape it as `&amp;`.
 
-### 9.2. Với `mvn -f`, Java launcher vẫn có working directory riêng
+### 9.2. With `mvn -f`, the Java Launcher Still Has Its Own Working Directory
 
-Nếu ở thư mục cha của project:
+If you are in the project's parent directory:
 
 ~~~bash
 mvn -f path-demo/pom.xml package
 ~~~
 
-Maven build project `path-demo` vào output đã cấu hình của **project**. Nhưng sau đó:
+Maven builds the `path-demo` project into the **project's** configured output. However, afterward:
 
 ~~~bash
 java -cp target/path-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-có thể lỗi vì Java launcher giải quyết `target/...` theo **working directory của JVM tại thời điểm chạy**. Khi vẫn đứng ở thư mục cha, dùng:
+may fail because the Java launcher resolves `target/...` relative to the **JVM's working directory at runtime**. While still standing in the parent directory, use:
 
 ~~~bash
 java -cp path-demo/target/path-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-Nếu project đã đổi build directory thì thay `target` bằng `build-output`. Nguyên tắc: `-f` chọn POM cho Maven, nhưng **không làm Java launcher tự hiểu basedir Maven**.
+If the project changed its build directory, replace `target` with `build-output`. Rule: `-f` selects the POM for Maven, but **does not make the Java launcher automatically aware of Maven's basedir**.
 
-### 9.3. Trong dự án nhiều module
+### 9.3. In Multi-Module Projects
 
-Một repository có thể như sau:
+A repository might look like this:
 
 ~~~text
 repo/
@@ -522,7 +522,7 @@ repo/
         └── pom.xml
 ~~~
 
-Nếu mỗi module dùng default output và reactor được cấu hình đúng, các thư mục thường tách biệt:
+If each module uses default outputs and the reactor is properly configured, directories are usually separate:
 
 ~~~text
 repo/target/
@@ -530,27 +530,27 @@ repo/modules/api/target/
 repo/modules/service/target/
 ~~~
 
-`project.basedir` trong mỗi module tương ứng với thư mục của chính module. Nó **không luôn là Git root, không luôn là basedir của aggregator**. Parent/aggregator `pom` packaging có thể không tạo JAR, trong khi module `jar` tạo artifact riêng.
+`project.basedir` in each module corresponds to that module's own directory. It is **not always the Git root, nor always the aggregator's basedir**. A parent/aggregator with `pom` packaging may not produce a JAR, whereas `jar` modules produce their own artifacts.
 
-Ví dụ từ `repo/`:
+Example from `repo/`:
 
 ~~~bash
 mvn -pl modules/api -am package
 ~~~
 
-Lệnh chọn module và các project cần thiết trong reactor theo cơ chế Maven; nó **không đổi basedir của module `api`** thành dự án gốc. Tránh ép nhiều module ghi cùng một thư mục output tuyệt đối vì có nguy cơ đè `classes`, report và plugin metadata của nhau, nhất là khi build song song.
+The command selects the module and the reactor projects it needs via Maven's mechanism; it **does not change the `api` module's basedir** to the root project. Avoid forcing multiple modules to write to the same absolute output directory, as this risks overwriting each other's `classes`, reports, and plugin metadata, especially during parallel builds.
 
-## 10. `target` khác `~/.m2/repository`
+## 10. `target` vs. `~/.m2/repository`
 
-Đây là nhầm lẫn phổ biến khi học Maven.
+This is a common confusion when learning Maven.
 
-| Thư mục | Vai trò |
+| Directory | Role |
 | --- | --- |
-| `target/` hoặc `build-output/` | Kết quả build ngay trong workspace project. |
-| `~/.m2/repository/` | Cache và Maven local repository, nơi dependency được lưu/cài; vị trí có thể tùy cấu hình. |
-| Maven remote repository | Máy chủ tải dependency hoặc đích phát hành artifact theo cấu hình riêng. |
+| `target/` or `build-output/` | Build output right inside the project workspace. |
+| `~/.m2/repository/` | Cache and Maven local repository, where dependencies are stored/installed; location is configurable. |
+| Maven remote repository | Server for downloading dependencies or target for publishing artifacts per separate configuration. |
 
-`mvn package` tạo artifact trong build output directory; `mvn install` còn đưa artifact/POM vào repository Maven cục bộ theo tọa độ dự án. Ví dụ một kho local có thể chứa:
+`mvn package` creates the artifact inside the build output directory; `mvn install` also places the artifact/POM into the local Maven repository by project coordinates. For example, a local repository might contain:
 
 ~~~text
 ~/.m2/repository/
@@ -562,67 +562,67 @@ Lệnh chọn module và các project cần thiết trong reactor theo cơ chế
                 └── path-demo-1.0-SNAPSHOT.pom
 ~~~
 
-Cấu trúc minh họa bỏ qua file metadata phụ. `mvn clean` **không xóa kho repository cục bộ** và đổi `build.directory` cũng không làm kho này đổi vị trí. Nếu thay vị trí local repository qua Maven settings hoặc `maven.repo.local`, đó là một cấu hình khác.
+The illustrative tree omits auxiliary metadata files. `mvn clean` **does not delete the local repository**, and changing `build.directory` does not move this repository either. Changing the local repository location via Maven settings or `maven.repo.local` is a separate configuration.
 
-## 11. Debug khi đường dẫn đầu ra không như mong đợi
+## 11. Debugging When Output Paths Are Unexpected
 
-Làm theo thứ tự để tránh sửa nhầm:
+Follow this order to avoid making wrong fixes:
 
-1. **Kiểm tra lệnh đang chạy ở đâu:** xem terminal current directory (Bash: `pwd`; PowerShell: `Get-Location`) và có dùng `-f` không.
-2. **Xác định Maven/JDK:** chạy `mvn --version`, lưu ý Maven Wrapper/IDE/CI có thể chọn bản khác.
-3. **Hỏi model hiệu lực:** `help:evaluate` cho `project.basedir`, `project.build.directory`, `project.build.outputDirectory` và `project.build.finalName`.
-4. **Xem POM hợp nhất:** `help:effective-pom`, parent, profile, `pluginManagement` và cấu hình plugin cụ thể.
-5. **Kiểm tra phase đã yêu cầu:** `mvn compile` biên dịch nhưng chưa bắt buộc tạo JAR; `mvn package` mới tới pha đóng gói.
-6. **Đọc log plugin:** goal thực tế có thể có `outputDirectory` hoặc tham số riêng.
-7. **Đối chiếu file thật:** kiểm tra vị trí và tên JAR mới, tránh dùng artifact cũ còn sót từ cấu hình trước.
+1. **Check where the command is running:** look at the terminal's current directory (Bash: `pwd`; PowerShell: `Get-Location`) and whether `-f` is used.
+2. **Identify Maven/JDK:** run `mvn --version`, noting that Maven Wrapper/IDE/CI may pick different versions.
+3. **Query the effective model:** `help:evaluate` for `project.basedir`, `project.build.directory`, `project.build.outputDirectory`, and `project.build.finalName`.
+4. **Inspect the merged POM:** `help:effective-pom`, parent, profiles, `pluginManagement`, and specific plugin configurations.
+5. **Check the requested phase:** `mvn compile` compiles but does not necessarily create a JAR; `mvn package` reaches the packaging phase.
+6. **Read plugin logs:** the actual goal may have its own `outputDirectory` or separate parameters.
+7. **Verify actual files:** check the location and name of the new JAR to avoid using stale artifacts left over from a previous configuration.
 
-Nếu cần log chi tiết:
+If detailed logs are needed:
 
 ~~~bash
 mvn -X package
 ~~~
 
-`-X` xuất thông tin debug, có thể tiết lộ đường dẫn, biến môi trường và cấu hình nhạy cảm. Chỉ chia sẻ phần log đã rà soát.
+`-X` prints debug information, which can expose paths, environment variables, and sensitive configuration. Share only reviewed log excerpts.
 
-### Các lỗi thường gặp
+### Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Không thấy `target/` sau `mvn package` | `build.directory` đã được override hoặc build chưa thành công. | Hỏi `project.build.directory` và xem log. |
-| `ClassNotFoundException` sau khi build thành công | `java -cp` trỏ vào thư mục/JAR sai hoặc gọi sai tên class đầy đủ. | Kiểm tra `outputDirectory`, basedir và `com.example.App`. |
-| Dùng `mvn -f` được nhưng `java -cp target/...` lỗi | CWD của Java khác basedir của POM. | Điều chỉnh classpath theo working directory của Java. |
-| Không có JAR sau `mvn compile` | Chưa chạy phase `package`. | Chạy `mvn package`. |
-| Đổi `finalName` nhưng tọa độ Maven vẫn cũ | `finalName` chỉ đổi tên cơ sở của đầu ra build. | Đổi GAV riêng nếu thực sự muốn đổi định danh artifact. |
-| Thấy cả `target` và `build-output` | Thư mục cũ chưa được dọn sau khi đổi directory. | Dùng output hiện tại; chỉ xóa thư mục cũ sau khi xác nhận an toàn. |
-| Test report nằm khác chỗ dự đoán | Plugin test/report có output parameter riêng. | Xem plugin config và log goal tạo báo cáo. |
-| Resource có trong source nhưng không nằm trong JAR | Chưa xử lý resources, bị excludes loại hoặc plugin tùy chỉnh. | Kiểm tra `target/classes`, `jar tf` và cấu hình resource. |
-| Các module ghi đè file nhau | Nhiều module được gán chung output path. | Tách output theo từng module. |
-| `mvn clean` không dọn một thư mục | Clean áp dụng vào output hiện tại và cấu hình plugin. | Xem model và Maven Clean Plugin trước khi sửa. |
-| IDE build được nhưng CLI khác | Khác Maven/JDK, working directory, profile hoặc settings. | So sánh invocation/effective POM giữa các môi trường. |
+| `target/` missing after `mvn package` | `build.directory` was overridden or build did not succeed. | Query `project.build.directory` and read the log. |
+| `ClassNotFoundException` after successful build | `java -cp` points to wrong dir/JAR or wrong fully qualified class name. | Check `outputDirectory`, `basedir`, and `com.example.App`. |
+| `mvn -f` works but `java -cp target/...` fails | Java's CWD differs from the POM's basedir. | Adjust classpath relative to Java's working directory. |
+| No JAR after `mvn compile` | `package` phase was not run. | Run `mvn package`. |
+| Changed `finalName` but Maven coordinates stay the same | `finalName` only changes the base name of the build output. | Change GAV separately if you truly want to change artifact identity. |
+| Both `target` and `build-output` exist | Old directory was not cleaned up after changing `directory`. | Use current output; delete old directory only after confirming it is safe. |
+| Test report appears in an unexpected location | Test/reporting plugin has its own output parameter. | Check plugin config and goal log generating the report. |
+| Resource exists in source but not in JAR | Resources not processed, excluded by `excludes`, or custom plugin. | Check `target/classes`, `jar tf`, and resource configuration. |
+| Modules overwrite each other's files | Multiple modules assigned the same output path. | Separate output per module. |
+| `mvn clean` does not clean a directory | Clean applies to current output and plugin configuration. | Inspect model and Maven Clean Plugin before editing. |
+| IDE build works but CLI differs | Different Maven/JDK, working directory, profile, or settings. | Compare invocation/effective POM between environments. |
 
-## 12. Bài tập thực hành và tiêu chí đạt
+## 12. Hands-On Exercises and Acceptance Criteria
 
-Thực hiện tuần tự:
+Follow sequentially:
 
-1. Tạo project `path-demo` và ba file từ mục 5.
-2. Kiểm tra `mvn --version` rồi chạy `mvn clean package`; ghi nhận output thật trong `target/`.
-3. Chạy `java -cp target/path-demo-1.0-SNAPSHOT.jar com.example.App`, xác nhận đúng một dòng `Maven output paths are clear!`.
-4. Dùng `help:evaluate` để xác định `project.basedir`, `project.build.directory`, `project.build.outputDirectory` và `project.build.finalName`.
-5. Đổi `<directory>` thành `build-output` theo mục 7; build và chạy bằng đường dẫn JAR mới.
-6. Từ thư mục cha, chạy `mvn -f path-demo/pom.xml help:evaluate -Dexpression=project.basedir -q -DforceStdout`; xác nhận basedir vẫn trỏ tới `path-demo`.
-7. Chạy Java từ thư mục cha bằng classpath có tiền tố `path-demo/build-output/`.
-8. Đặt `<finalName>demo-app</finalName>` vào `<build>` và quan sát tên JAR thay đổi trong khi `groupId:artifactId:version` không đổi.
-9. Nêu hai lý do vì sao trong reactor multi-module không nên cho nhiều module dùng chung output directory tuyệt đối.
+1. Create the `path-demo` project and the three files from section 5.
+2. Check `mvn --version` and run `mvn clean package`; note the actual output in `target/`.
+3. Run `java -cp target/path-demo-1.0-SNAPSHOT.jar com.example.App` and confirm the single line `Maven output paths are clear!`.
+4. Use `help:evaluate` to inspect `project.basedir`, `project.build.directory`, `project.build.outputDirectory`, and `project.build.finalName`.
+5. Change `<directory>` to `build-output` per section 7; build and run using the new JAR path.
+6. From the parent directory, run `mvn -f path-demo/pom.xml help:evaluate -Dexpression=project.basedir -q -DforceStdout`; confirm `basedir` still points to `path-demo`.
+7. Run Java from the parent directory using a classpath prefixed with `path-demo/build-output/`.
+8. Add `<finalName>demo-app</finalName>` inside `<build>` and observe the JAR filename changing while `groupId:artifactId:version` stays the same.
+9. Give two reasons why multiple modules in a multi-module reactor should not share a single absolute output directory.
 
-**Tự kiểm tra:** `project.basedir` khác `user.dir` ra sao? `build.directory` có đồng nghĩa `outputDirectory` không? Vì sao `mvn clean` không xóa `~/.m2/repository`? Thay `finalName` có đổi tọa độ artifact không? Vì sao Maven `-f` build thành công nhưng Java launcher có thể không tìm được class?
+**Self-check:** How does `project.basedir` differ from `user.dir`? Is `build.directory` synonymous with `outputDirectory`? Why doesn't `mvn clean` delete `~/.m2/repository`? Does changing `finalName` change the artifact coordinates? Why can Maven `-f` build successfully while the Java launcher fails to find the class?
 
-### Ghi nhớ
+### Key Takeaways
 
-**`project.basedir` xác định gốc project; `project.build.directory` xác định gốc đầu ra; `project.build.outputDirectory` xác định nơi chứa bytecode/resource chính; `project.build.finalName` xác định tên cơ sở của artifact đóng gói.** Maven giải quyết cấu hình theo POM hiệu lực và plugin, còn JVM cần classpath phù hợp với thư mục chạy hiện tại.
+**`project.basedir` defines the project root; `project.build.directory` defines the output root; `project.build.outputDirectory` defines where main bytecode/resources live; `project.build.finalName` defines the base name of the packaged artifact.** Maven resolves configuration via the effective POM and plugins, while the JVM needs a classpath aligned with the current working directory.
 
-Khi gặp đường dẫn bất ngờ, hãy **hỏi Maven về giá trị hiệu lực, kiểm tra plugin tạo file rồi đối chiếu artifact thật**, thay vì đoán theo một thư mục `target` cố định.
+When encountering an unexpected path, **ask Maven for the effective value, check which plugin creates the file, and verify the real artifact**, instead of assuming a fixed `target` directory.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - Maven POM Reference: https://maven.apache.org/pom.html
 - Maven Introduction to the POM: https://maven.apache.org/guides/introduction/introduction-to-the-pom.html

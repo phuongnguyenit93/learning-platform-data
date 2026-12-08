@@ -1,40 +1,40 @@
-# Giám sát độ trễ, bản ghi kẹt và lỗi chuyển tiếp trong truyền sự kiện tin cậy
+# Monitoring Latency, Stuck Records, and Forwarding Failures in Reliable Event Delivery
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Giao tiếp bất đồng bộ làm cho request ban đầu có thể kết thúc trước khi công việc nghiệp vụ thực sự hoàn tất. Một Order Service có thể ghi Order(PENDING) và một bản ghi transactional outbox, trả 202 Accepted cho client, rồi relay chuyển sự kiện đến broker. Consumer Inventory tiếp nhận event, thực hiện reservation, lưu kết quả và phát event tiếp theo cho Order. Mỗi bước có thể thành công, chậm, thất bại hoặc rơi vào trạng thái không rõ.
+Asynchronous communication lets an initial request finish before the actual business work completes. An Order Service can write `Order(PENDING)` and a transactional outbox record, return `202 Accepted` to the client, and then have a relay deliver the event to the broker. Inventory Consumer receives the event, performs a reservation, saves the outcome, and emits the next event back to Order. Every step can succeed, slow down, fail, or fall into an unknown state.
 
-Khi không giám sát đúng, hệ thống có thể trông khỏe ở API gateway vì mọi request trả 202 rất nhanh, trong khi hàng nghìn bản ghi outbox không được phát, consumer lag nhiều giờ, một số sự kiện bị retry vô hạn và người dùng nhìn thấy đơn hàng PENDING quá thời hạn. **Truyền sự kiện tin cậy không chỉ là không mất message; còn là phát hiện được công việc bị trì hoãn, biết chính xác nó đang mắc ở đâu, có cách phục hồi và đo thời gian đến kết quả nghiệp vụ cuối.**
+Without proper monitoring, the system can look healthy at the API gateway because every request returns 202 rapidly, while thousands of outbox records sit unpublished, consumer lag stretches for hours, certain events retry indefinitely, and users see orders stuck `PENDING` past deadlines. **Reliable event delivery is not just about avoiding lost messages; it is also about detecting delayed work, knowing exactly where it is stuck, having recovery paths, and measuring time to final business outcome.**
 
-Bài học tập trung vào:
+This lesson focuses on:
 
-- **Độ trễ (latency/lag):** Thời gian từ một mốc nghiệp vụ đến các mốc publish, delivery, processing và completion; phân biệt từng đoạn với end-to-end.
-- **Bản ghi kẹt (stuck records):** Outbox, inbox, message, consumer offset hoặc business operation quá hạn/không có tiến triển dù chưa được đánh dấu kết thúc.
-- **Lỗi chuyển tiếp (relay/forwarding failures):** Chuyển bản ghi outbox/CDC sang broker, broker giao cho consumer, consumer chuyển đến hệ thống đích hoặc công bố event tiếp theo thất bại.
-- **Độ tin cậy khôi phục:** Retry có giới hạn, idempotency, DLQ, replay, reconciliation, supervision và runbook.
+- **Latency/lag:** Time from a business milestone to publishing, delivery, processing, and completion; distinguishing individual segments from end-to-end.
+- **Stuck records:** Outboxes, inboxes, messages, consumer offsets, or business operations overdue/making no progress despite not reaching a terminal state.
+- **Forwarding failures (relay/forwarding failures):** Failures moving outbox/CDC records to the broker, delivering from broker to consumers, or forwarding to target systems/emitting follow-up events.
+- **Recovery reliability:** Bounded retries, idempotency, DLQs, replays, reconciliation, supervision, and runbooks.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả được chuỗi trạng thái **business commit → outbox committed → relay attempted → broker acknowledged → consumer received → business effect committed → ACK/offset committed → workflow completed**.
-2. Định nghĩa và đo **outbox age, publish delay, queue depth, consumer lag, oldest unprocessed age, processing time, end-to-end completion time** mà không nhầm các mốc.
-3. Thiết kế schema trạng thái outbox/inbox với attemptCount, nextAttemptAt, lastError, lease/lock, publishedAt, correlationId và idempotency.
-4. Phát hiện bản ghi kẹt bằng ngưỡng tuổi, tiến độ, retry, heartbeat/lease và số operation ở trạng thái trung gian quá lâu.
-5. Phân loại lỗi transient, permanent, ambiguous outcome, poison message, throttling, serialization/schema, broker unavailable và dependency outage.
-6. Dùng **metrics + structured logs + distributed tracing + audit status** để xác định điểm đứt gãy.
-7. Thiết kế cảnh báo dựa trên **SLO và khả năng hành động**, có thời gian duy trì, ngưỡng theo mức ưu tiên và giảm nhiễu.
-8. Thực hiện runbook recovery an toàn với at-least-once delivery, tránh nhân bản side effects khi replay/retry.
-9. Kiểm thử failure injection: relay crash sau broker ACK, consumer commit trước ACK, CDC lag, network partition, backlog burst và stuck payment.
-10. Viết ADR về các ngưỡng, kiến trúc quan sát và quy trình vận hành hệ thống event-driven.
+1. Describe the state chain **business commit -> outbox committed -> relay attempted -> broker acknowledged -> consumer received -> business effect committed -> ACK/offset committed -> workflow completed**.
+2. Define and measure **outbox age, publish delay, queue depth, consumer lag, oldest unprocessed age, processing time, and end-to-end completion time** without conflating milestones.
+3. Design outbox/inbox status schemas with `attemptCount`, `nextAttemptAt`, `lastError`, lease/lock, `publishedAt`, `correlationId`, and idempotency.
+4. Detect stuck records using age thresholds, progress, retries, heartbeats/leases, and counts of operations lingering in intermediate states.
+5. Classify transient, permanent, ambiguous outcome, poison message, throttling, serialization/schema, broker unavailable, and dependency outage failures.
+6. Use **metrics + structured logs + distributed tracing + audit status** to pinpoint break points.
+7. Design alerts based on **SLOs and actionability**, with sustained duration windows, priority-based thresholds, and noise reduction.
+8. Execute safe recovery runbooks under at-least-once delivery, avoiding multiplying side effects during replays/retries.
+9. Test fault injection: relay crash after broker ACK, consumer commit before ACK, CDC lag, network partitions, backlog bursts, and stuck payments.
+10. Write ADRs covering thresholds, observability architecture, and operational procedures for event-driven systems.
 
-**Ngữ cảnh:** Đây là bài thuộc nhóm **Truyền sự kiện tin cậy** của Software Design / System Architecture / Microservices. Ví dụ sử dụng Order–Inventory–Payment và mô hình transactional outbox + broker + consumer. Những tên bảng, topic, event và số liệu bên dưới là ví dụ, không phải tiêu chuẩn áp dụng nguyên trạng.
+**Context:** This lesson belongs to **Reliable Event Delivery** under Software Design / System Architecture / Microservices. Examples use Order–Inventory–Payment and the transactional outbox + broker + consumer model. Table names, topics, events, and numbers below are illustrative, not prescribed verbatim standards.
 
-**Nguyên tắc:** Một message được ACK tại broker hoặc một HTTP response 202 **không đồng nghĩa nghiệp vụ đã hoàn tất**. Phải đo cả vận chuyển kỹ thuật lẫn tiến độ nghiệp vụ.
+**Principle:** A message ACKed at the broker or an HTTP 202 response **does not mean business work is complete**. Measure both technical transport and business progress.
 
 ---
 
-## 1. Đường đi đầy đủ của một sự kiện
+## 1. The Complete Path of an Event
 
-Xét quá trình tạo đơn và giữ hàng:
+Consider placing an order and reserving inventory:
 
 ~~~mermaid
 sequenceDiagram
@@ -49,7 +49,7 @@ sequenceDiagram
     O->>DB: Transaction: Order PENDING + Outbox ReserveInventory
     DB-->>O: COMMIT OK
     O-->>U: 202 Accepted + orderId
-    R->>DB: Claim bản ghi chưa publish
+    R->>DB: Claim unpublished record
     DB-->>R: Outbox row
     R->>B: Publish ReserveInventory
     B-->>R: Publish acknowledged
@@ -58,47 +58,47 @@ sequenceDiagram
     I->>IDB: Reserve idempotently + commit
     IDB-->>I: Commit OK
     I-->>B: ACK/commit offset
-    Note over O,I: Kết quả InventoryReserved cần đến Order để hoàn thành workflow
+    Note over O,I: InventoryReserved result must reach Order to complete workflow
 ~~~
 
-Ở đây có nhiều mốc riêng biệt:
+Several distinct milestones exist here:
 
-1. Request được nhận vào Order.
-2. Transaction trong Order DB commit, lưu trạng thái và outbox.
-3. Relay phát hiện bản ghi cần gửi.
-4. Relay thực hiện một lần publish.
-5. Broker phản hồi xác nhận theo cơ chế và cấu hình độ bền của nó.
-6. Relay cập nhật trạng thái outbox.
-7. Message được phân phối/đọc bởi consumer.
-8. Consumer thực hiện side effect và commit trạng thái trong domain của mình.
-9. Consumer ACK/commit offset.
-10. Event kết quả được công bố, workflow chủ cập nhật trạng thái cuối.
+1. Request enters Order.
+2. Transaction in Order DB commits, persisting state and outbox.
+3. Relay detects the record ready to send.
+4. Relay performs a publish attempt.
+5. Broker responds with acknowledgment per its durability mechanism and settings.
+6. Relay updates outbox state.
+7. Message is delivered to/read by consumer.
+8. Consumer executes side effects and commits state in its domain.
+9. Consumer ACKs/commits offset.
+10. Result event is published; owning workflow updates terminal state.
 
-**Không có một mốc ACK nào chứng minh mọi bước 1–10 đều đã xong.** Monitoring tốt phải có thước đo và ngữ nghĩa cho từng mốc.
+**No single ACK milestone proves all steps 1–10 finished.** Good monitoring needs metrics and semantics for each milestone.
 
-### 1.1. Ba lớp thành công
+### 1.1. Three Classes of Success
 
-| Lớp | Thành công khi nào? | Ví dụ |
+| Class | When does it succeed? | Example |
 |---|---|---|
-| Acceptance | Yêu cầu đã được nhận và lưu theo contract | Order(PENDING) + outbox commit |
-| Transport | Event đã được broker nhận/đọc theo acknowledgment semantics | Publish confirmed, delivery/offset progressed |
-| Business completion | Domain owner đã commit outcome và workflow tới state đúng | Reservation RESERVED, Order CONFIRMED/REJECTED |
+| Acceptance | Request received and persisted per contract | `Order(PENDING)` + outbox commit |
+| Transport | Event accepted/read by broker per acknowledgment semantics | Publish confirmed, delivery/offset progressed |
+| Business completion | Domain owner committed outcome and workflow reached valid state | Reservation `RESERVED`, Order `CONFIRMED`/`REJECTED` |
 
-Nếu dashboard chỉ có metric HTTP 202 hoặc broker publish success, nó bỏ qua phần quan trọng nhất: **người dùng nhận được kết quả nghiệp vụ khi nào**.
+If a dashboard tracks only HTTP 202 or broker publish success, it misses what matters most: **when does the user receive the business outcome**.
 
-### 1.2. Ba loại thời gian
+### 1.2. Three Types of Duration
 
-**Thời gian hàng đợi:** Từ enqueue/commit đến lúc worker bắt đầu xử lý.
+**Queue time:** From enqueue/commit until a worker starts processing.
 
-**Thời gian xử lý attempt:** Từ lúc worker bắt đầu đến lúc nó commit kết quả hoặc kết thúc attempt.
+**Attempt processing time:** From when a worker starts until it commits the outcome or ends the attempt.
 
-**Thời gian nghiệp vụ end-to-end:** Từ command được chấp nhận đến kết quả cuối, có thể bao gồm nhiều queue, retry và compensation.
+**End-to-end business time:** From command acceptance to final outcome, potentially spanning multiple queues, retries, and compensations.
 
-Tránh dùng một metric có tên generic latency cho cả ba vì sẽ làm cảnh báo và chẩn đoán sai.
+Avoid using one generic `latency` metric for all three, which misleads alerts and diagnostics.
 
-## 2. Định nghĩa mốc thời gian rõ trước khi xây metrics
+## 2. Define Timestamps Clearly Before Building Metrics
 
-Một event có thể mang:
+An event may carry:
 
 ~~~json
 {
@@ -117,155 +117,155 @@ Một event có thể mang:
 }
 ~~~
 
-Event metadata giúp tương quan nhưng cần phân biệt:
+Event metadata aids correlation, yet you must distinguish:
 
-- **occurredAt:** Lúc sự kiện nghiệp vụ xảy ra, do owner định nghĩa.
-- **outboxCreatedAt:** Lúc outbox row được tạo trong transaction, có thể trùng hoặc khác occurredAt.
-- **committedAt:** Lúc transaction bền vững, nếu hệ thống có nguồn ghi nhận đáng tin.
-- **firstAttemptAt/lastAttemptAt:** Mốc relay thử publish.
-- **brokerAcceptedAt:** Mốc broker xác nhận publish, có thể không có field trực tiếp trong mọi nền tảng.
-- **publishedAt:** Mốc relay đánh dấu xong; không phải bằng chứng tuyệt đối broker có hoặc chưa giao.
-- **deliveredAt/receivedAt:** Mốc consumer nhìn thấy message.
-- **processingStartedAt:** Mốc worker bắt đầu business handler.
-- **businessCommittedAt:** Mốc side effect được commit.
-- **ackedAt/offsetCommittedAt:** Mốc consumer xác nhận tiến độ với broker.
-- **workflowCompletedAt:** Mốc Order hoặc workflow owner ghi terminal state.
+- **`occurredAt`:** When the business event happened, defined by the owner.
+- **`outboxCreatedAt`:** When the outbox row was created in the transaction; may match or differ from `occurredAt`.
+- **`committedAt`:** When the transaction became durable, if the system has a reliable recorder.
+- **`firstAttemptAt`/`lastAttemptAt`:** When the relay attempted publishing.
+- **`brokerAcceptedAt`:** When the broker confirmed publish; may lack a direct field on some platforms.
+- **`publishedAt`:** When the relay marked done; not absolute proof the broker has or has not delivered.
+- **`deliveredAt`/`receivedAt`:** When the consumer saw the message.
+- **`processingStartedAt`:** When the worker entered the business handler.
+- **`businessCommittedAt`:** When the side effect committed.
+- **`ackedAt`/`offsetCommittedAt`:** When the consumer confirmed progress to the broker.
+- **`workflowCompletedAt`:** When Order or workflow owner wrote the terminal state.
 
-Một luồng có thể cần timestamp tại nhiều service với đồng hồ không hoàn toàn đồng bộ. Khi tính duration **bên trong cùng một process**, ưu tiên monotonic clock. Khi so mốc xuyên máy, cần đồng bộ clock, ghi nhận sai số và không coi duration âm nhỏ là kết quả nghiệp vụ âm. Một số thông số nên đo từ broker/server ở một miền đồng hồ nhất quán hoặc ghi latency histogram tại nơi trực tiếp quan sát.
+A flow may compare timestamps across services whose clocks are not perfectly synchronized. For durations **inside a single process**, prefer a monotonic clock. When comparing timestamps across machines, synchronize clocks, account for skew, and never treat tiny negative durations as negative business latencies. Measure certain metrics at a single consistent clock domain (e.g., broker/server) or record latency histograms directly where observed.
 
-## 3. Các chỉ số độ trễ phải tách theo chặng
+## 3. Latency Metrics Must Be Split by Stage
 
-### 3.1. Outbox waiting age
+### 3.1. Outbox Waiting Age
 
-Thời gian từ lúc một row đủ điều kiện publish tới thời điểm hiện tại khi nó còn đang pending:
+Time elapsed since a row became eligible to publish while it remains pending:
 
 ~~~text
 outbox_wait_age = now - eligibleAt
 ~~~
 
-eligibleAt có thể là createdAt đối với row bình thường hoặc nextAttemptAt đối với một attempt được hoãn. **Không đánh mất originalCreatedAt**, vì retry liên tục không được xóa bằng chứng một operation đã tồn tại quá lâu.
+`eligibleAt` may be `createdAt` for normal rows or `nextAttemptAt` for deferred attempts. **Do not lose `originalCreatedAt`**, because continuous retries must not erase proof that an operation has waited too long.
 
-Theo dõi:
+Track:
 
 - oldest unpublished outbox age;
-- số outbox rows đang chưa publish;
-- số row theo trạng thái PENDING, IN_PROGRESS, RETRY_WAIT, FAILED/QUARANTINED;
-- rows tạo/giây so với rows publish thành công/giây.
+- number of unpublished outbox rows;
+- row counts by status: `PENDING`, `IN_PROGRESS`, `RETRY_WAIT`, `FAILED`/`QUARANTINED`;
+- rows created/sec vs. rows successfully published/sec.
 
-### 3.2. Commit-to-publish latency
+### 3.2. Commit-to-Publish Latency
 
 ~~~text
 commit_to_publish = brokerPublishConfirmedAt - businessCommittedAt
 ~~~
 
-Đây là metric quan trọng của outbox relay. Nó phản ánh thời gian row chờ relay, thời gian retry, broker availability và tốc độ relay. Nếu không có committedAt đáng tin, dùng outboxCreatedAt và nêu rõ đây là approximation.
+This is a key metric for the outbox relay. It reflects outbox wait time, retry delays, broker availability, and relay speed. Without a reliable `committedAt`, use `outboxCreatedAt` and explicitly document it as an approximation.
 
-### 3.3. Broker-to-consumer delay
+### 3.3. Broker-to-Consumer Delay
 
 ~~~text
 broker_to_consumer = consumerReceivedAt - brokerAcceptedAt
 ~~~
 
-Có thể dùng broker message timestamp, offset lag, queue delivery timestamp hoặc receivedAt tùy nền tảng. Không suy ra trực tiếp từ offset lag nếu tốc độ message thay đổi; 10.000 messages có thể là vài mili giây hoặc nhiều giờ tùy throughput.
+You can use broker message timestamps, offset lag, queue delivery timestamps, or `receivedAt` depending on the platform. Do not infer duration directly from offset lag when message rates vary; 10,000 messages could mean milliseconds or hours depending on throughput.
 
-### 3.4. Processing latency
+### 3.4. Processing Latency
 
 ~~~text
 processing_attempt_duration = processingFinishedAt - processingStartedAt
 ~~~
 
-Nên đo histogram p50/p95/p99 và phân tách outcome success, business rejection, transient failure. Nếu một message retry 10 lần, histogram từng attempt không thể thay cho **total business completion time**.
+Measure p50/p95/p99 histograms split by outcome: success, business rejection, transient failure. If a message retries 10 times, per-attempt histograms cannot substitute for **total business completion time**.
 
-### 3.5. End-to-end event latency
+### 3.5. End-to-End Event Latency
 
 ~~~text
 event_e2e_latency = businessEffectCommittedAt - originalBusinessEventAt
 ~~~
 
-Với một workflow có nhiều events, cần thêm:
+For multi-event workflows, add:
 
 ~~~text
 operation_completion_time = terminalStateAt - operationAcceptedAt
 ~~~
 
-Ví dụ trong Order–Payment, thời gian event tới Inventory được xử lý chỉ là một phần của thời gian Order CONFIRMED. Business SLO thường yêu cầu đo operation completion, không chỉ relay p99.
+For instance, in Order–Payment, the time until Inventory processes its event is only part of the time until Order becomes `CONFIRMED`. Business SLOs typically require measuring operation completion, not merely relay p99.
 
-### 3.6. Phân biệt latency với lag/backlog
+### 3.6. Distinguishing Latency from Lag/Backlog
 
-| Đại lượng | Ý nghĩa | Hạn chế |
+| Quantity | Meaning | Limitation |
 |---|---|---|
-| API acceptance latency | Request nhận vào nhanh không? | Không bảo đảm job chạy |
-| Outbox depth | Bao nhiêu row chờ publish? | Không cho biết tuổi từng row |
-| Oldest outbox age | Có row nào chờ quá lâu? | Một row poison có thể làm metric kéo dài |
-| Publish success rate | Relay gửi thành công bao nhiêu? | Không chứng minh consumer xử lý |
-| Broker queue depth | Bao nhiêu message đang chờ? | Có thể không gồm inflight/unacked |
-| Kafka consumer lag | Offset chênh với log end | Không phải duration, không luôn tương đương xử lý xong |
-| Oldest unprocessed message age | Message lâu nhất chưa hoàn thành đã tồn tại bao lâu? | Cần đo đúng semantics ACK/commit |
-| Processing p99 | Handler chậm không? | Không gồm queue/retry wait |
-| Stuck operations count | Bao nhiêu operation chưa terminal quá hạn? | Cần domain deadline và state model |
-| Completion SLO | Tỷ lệ operation hoàn thành đúng hạn | Phải biết outcome và cohort |
+| API acceptance latency | Is the request accepted quickly? | Does not guarantee background work runs |
+| Outbox depth | How many rows await publishing? | Does not show how old each row is |
+| Oldest outbox age | Is any row waiting too long? | A single poison row can keep the metric elevated |
+| Publish success rate | How many does the relay send cleanly? | Does not prove consumers processed |
+| Broker queue depth | How many messages wait in broker? | May exclude inflight/unacked messages |
+| Kafka consumer lag | Offset difference from log end | Not a duration; does not always mean processing completed |
+| Oldest unprocessed message age | How old is the longest-unfinished message? | Requires accurate ACK/commit semantics |
+| Processing p99 | Is the handler slow? | Excludes queue/retry wait times |
+| Stuck operations count | How many non-terminal operations are overdue? | Needs domain deadlines and a state model |
+| Completion SLO | Fraction of operations finishing on time | Requires knowing outcomes and cohorts |
 
-**Quy tắc:** Cần ít nhất một metric về **độ già của công việc chưa hoàn thành**, không chỉ số lượng message.
+**Rule:** Always include at least one metric for **the age of unfinished work**, not only message counts.
 
-## 4. Bài toán backlog: ví dụ tính toán
+## 4. The Backlog Math Problem: Calculation Example
 
-Giả sử:
+Suppose:
 
-- Producer tạo 900 sự kiện/giây.
-- Relay hoặc consumer chỉ hoàn thành 600 sự kiện/giây.
-- Tốc độ tăng tồn đọng lý tưởng: 300 sự kiện/giây.
+- Producer generates 900 events/sec.
+- Relay or consumer completes only 600 events/sec.
+- Ideal backlog growth rate: 300 events/sec.
 
-Sau 5 phút:
+After 5 minutes:
 
 ~~~text
-backlog_growth = (900 - 600) × 300 = 90.000 sự kiện
+backlog_growth = (900 - 600) × 300 = 90,000 events
 ~~~
 
-Nếu mọi event giữ nguyên payload trung bình 2 KB, nội dung payload tăng tương đương khoảng 180 MB, chưa tính replication, indexes, metadata và log storage.
+If each event averages a 2 KB payload, payload data grows by roughly 180 MB—excluding replication, indexes, metadata, and log storage.
 
-Nếu producer giảm còn 200 event/giây trong khi consumer tiếp tục xử lý 600 event/giây:
+If the producer drops to 200 events/sec while the consumer sustains 600 events/sec:
 
 ~~~text
-net_drain = 600 - 200 = 400 sự kiện/giây
-time_to_drain = 90.000 / 400 = 225 giây (xấp xỉ)
+net_drain = 600 - 200 = 400 events/sec
+time_to_drain = 90,000 / 400 = 225 seconds (approximate)
 ~~~
 
-Đây là mô hình đơn giản; latency DB, retry, partition skew và consumer restarts có thể kéo dài thời gian thực tế.
+This is a simplified model; DB latency, retries, partition skew, and consumer restarts can lengthen actual drain times.
 
-### 4.1. Vì sao depth = 0 chưa đủ?
+### 4.1. Why `depth = 0` Is Not Enough
 
-Một queue depth thấp có thể do:
+Low queue depth can happen because:
 
-- Consumer đã đọc message nhưng giữ chúng unacked/inflight;
-- Offset được commit quá sớm trước business transaction;
-- Message bị drop theo retention/TTL mà workflow còn PENDING;
-- Relay chưa từng publish nên broker hoàn toàn trống;
-- Có event vào DLQ/parking lot thay vì main queue;
-- Producer đã ngừng tạo events do lỗi app.
+- Consumers read messages yet hold them unacked/inflight;
+- Offsets committed too early before business transactions;
+- Messages expired via retention/TTL while workflows stayed `PENDING`;
+- Relay never published, leaving the broker completely empty;
+- Events moved to a DLQ/parking lot rather than the main queue;
+- Producer stopped creating events due to an app crash.
 
-Do vậy dashboard cần nhìn **outbox → broker → consumer → workflow**, không chỉ một topic.
+Dashboards therefore need visibility across **outbox -> broker -> consumer -> workflow**, not just one topic.
 
-### 4.2. Đếm sự kiện tạo, phát, nhận và hoàn thành
+### 4.2. Counting Created, Published, Received, and Completed Events
 
-Các counter từ nhiều service có thể không khớp 1:1 vì retry, duplicate, fan-out và nhiều consumer groups. Tuy nhiên nếu được gắn **event type, source, destination và logical operation** rõ, chúng giúp phát hiện điểm mất tiến độ.
+Counters across services may not match 1:1 due to retries, duplicates, fan-out, and multiple consumer groups. Still, when tagged clearly by **event type, source, destination, and logical operation**, they help spot where progress stalls.
 
-Ví dụ:
+Example:
 
 ~~~text
-Outbox inserted:             10.000 events
-Publish confirmed:           10.020 attempts
-Unique events published:     10.000 events
-Consumer delivery attempts:  10.030 attempts
-Unique events processed:     10.000 events
-Workflow terminals:           9.990 operations
+Outbox inserted:             10,000 events
+Publish confirmed:           10,020 attempts
+Unique events published:     10,000 events
+Consumer delivery attempts:  10,030 attempts
+Unique events processed:     10,000 events
+Workflow terminals:           9,990 operations
 Still pending:                   10 operations
 ~~~
 
-Các số trên minh họa. Chênh 10 operations không nhất thiết do mất event: có thể là công việc còn trong deadline, chờ một bước nghiệp vụ hoặc cần compensation. Quan trọng là **xác định và giải thích được**.
+These numbers are illustrative. A 10-operation gap does not automatically mean lost events: they may still be within deadline, awaiting a business step, or needing compensation. What matters is **being able to identify and explain them**.
 
-## 5. Transactional outbox và những trạng thái cần quan sát
+## 5. Transactional Outbox and Observable States
 
-Outbox giúp tránh cửa sổ lỗi giữa commit domain transaction và publish event:
+Outbox avoids the failure window between domain commit and event publish:
 
 ~~~text
 BEGIN TRANSACTION
@@ -274,9 +274,9 @@ BEGIN TRANSACTION
 COMMIT
 ~~~
 
-Relay đọc outbox, publish tới broker, rồi cập nhật trạng thái. Nếu relay crash sau publish nhưng trước mark published, message có thể được publish lại. Vì vậy outbox cho phép **at-least-once-ish transfer theo cơ chế đảm bảo và cấu hình**, không tự tạo exactly-once side effect xuyên các hệ thống.
+The relay reads the outbox, publishes to the broker, and updates status. If the relay crashes after publishing yet before marking published, the message may republish. Thus outbox offers **at-least-once-ish transfer per configured guarantees**, not automatic cross-system exactly-once side effects.
 
-### 5.1. Schema outbox minh họa
+### 5.1. Illustrative Outbox Schema
 
 ~~~sql
 CREATE TABLE outbox_events (
@@ -300,9 +300,9 @@ CREATE TABLE outbox_events (
 );
 ~~~
 
-Cột và kiểu dữ liệu chỉ minh họa; có thể cần event partition key, destination, headers, tenant ID, priority, payload reference, trace context và độ dài theo giới hạn storage thực.
+Columns and types are illustrative; you may also need partition keys, destinations, headers, tenant IDs, priorities, payload references, trace contexts, and lengths matching real storage limits.
 
-### 5.2. State machine
+### 5.2. State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -317,41 +317,41 @@ stateDiagram-v2
     PUBLISHED --> [*]
 ~~~
 
-Không nhất thiết mọi hệ thống dùng đủ các trạng thái. Nhưng phải trả lời được:
+Not every system uses all of these states. Still, you must be able to answer:
 
-- Bản ghi này đã được commit lúc nào?
-- Nó đã được relay claim chưa, ai đang giữ lease?
-- Lần thử publish gần nhất khi nào, attempt thứ mấy?
-- Có đang chờ backoff đúng policy hay bị kẹt?
-- Broker đã xác nhận theo điều kiện durability nào?
-- Có kết quả không rõ vì timeout sau khi broker có thể đã nhận?
-- Ai có quyền sửa, replay hoặc đánh dấu quarantine?
-- Bản ghi được dọn dẹp khi nào và lưu bằng chứng audit ở đâu?
+- When did this record commit?
+- Has a relay claimed it, and who holds the lease?
+- When was the last publish attempt, and which attempt number?
+- Is it waiting in valid backoff per policy, or is it stuck?
+- Under what durability conditions did the broker confirm?
+- Is there an ambiguous outcome from timing out after the broker may have persisted it?
+- Who is authorized to fix, replay, or quarantine?
+- When is the record cleaned up, and where is audit evidence stored?
 
-### 5.3. Thời điểm đánh dấu published
+### 5.3. When to Mark Published
 
-Nếu relay cập nhật PUBLISHED **trước khi broker confirm**, crash giữa hai thao tác có thể làm mất message. Nếu relay cập nhật **sau khi broker confirm**, crash giữa hai thao tác có thể tạo duplicate. Thường ưu tiên tránh mất bằng cách có khả năng publish lại, kết hợp idempotent consumers.
+If the relay marks `PUBLISHED` **before broker confirmation**, a crash between the two drops the message. If it updates **after broker confirmation**, a crash between the two can cause duplicates. Usually we prioritize avoiding loss by allowing safe re-publishing paired with idempotent consumers.
 
-**PUBLISHED chứng minh relay đã quan sát broker confirm và ghi nhận trạng thái**, không chứng minh mọi consumer đã xử lý hoặc workflow terminal.
+**`PUBLISHED` proves the relay observed broker confirmation and recorded state**, not that every consumer finished or the workflow reached terminal state.
 
-## 6. Phát hiện bản ghi outbox bị kẹt
+## 6. Detecting Stuck Outbox Records
 
-Không phải mọi record chưa publish đều kẹt. Một record có thể ở RETRY_WAIT theo backoff hợp lệ. Cần phân biệt **đúng lịch**, **đang tiến triển**, **hết lease**, **quá business deadline** và **không còn khả năng phục hồi tự động**.
+Not every unpublished record is stuck. A row may sit in `RETRY_WAIT` under valid backoff. Distinguish **on schedule**, **making progress**, **lease expired**, **past business deadline**, and **unable to recover automatically**.
 
-### 6.1. Các tiêu chí gợi ý
+### 6.1. Suggested Criteria
 
-Một row có thể bị nghi kẹt khi:
+A row can be suspected stuck when:
 
-- status=PENDING và now-createdAt vượt ngưỡng SLO publish;
-- status=IN_PROGRESS nhưng leaseUntil đã qua;
-- attemptCount vượt ngưỡng và lastAttemptAt đã quá lâu;
-- status=RETRY_WAIT nhưng now > nextAttemptAt + scheduling tolerance mà chưa có attempt mới;
-- không có relay progress trong thời gian dài dù outbox depth tăng;
-- event đã publish nhưng consumer business effect chưa xảy ra đúng hạn;
-- tương quan với operation vẫn PENDING dù các thời hạn đã hết;
-- record đi qua nhiều retries với cùng lỗi không hồi phục.
+- `status=PENDING` and `now - createdAt` exceeds the publish SLO threshold;
+- `status=IN_PROGRESS` yet `leaseUntil` is in the past;
+- `attemptCount` exceeds threshold and `lastAttemptAt` is too old;
+- `status=RETRY_WAIT` yet `now > nextAttemptAt + scheduling tolerance` with no new attempt;
+- zero relay progress over a long window while outbox depth climbs;
+- event was published, yet consumer business effect has not happened on time;
+- correlated operation stays `PENDING` even after deadlines expired;
+- record repeats multiple retries with the same unrecoverable error.
 
-### 6.2. Ví dụ truy vấn phát hiện
+### 6.2. Example Detection Query
 
 ~~~sql
 SELECT id, event_type, aggregate_id, status,
@@ -369,9 +369,9 @@ ORDER BY created_at ASC
 LIMIT 100;
 ~~~
 
-Ví dụ minh họa, không phải truy vấn portable cho mọi DB. Có thể cần index phù hợp và hạn chế tần suất quét để monitoring không tự làm DB quá tải. Đặc biệt, record RETRY_WAIT chưa đến nextAttemptAt **không mặc nhiên stuck**, dù tuổi gốc cao; business SLO có thể vẫn yêu cầu cảnh báo nếu vượt thời hạn.
+Illustrative example, not a universally portable SQL query. Appropriate indexes and scan-rate limits are needed so monitoring never overloads the DB. Notably, a `RETRY_WAIT` row whose `nextAttemptAt` has not arrived is **not automatically stuck**, even if `createdAt` is old; business SLOs may still warrant alerting if deadlines pass.
 
-### 6.3. Truy vấn theo trạng thái và tuổi
+### 6.3. Querying by Status and Age
 
 ~~~sql
 SELECT status, COUNT(*) AS count_rows
@@ -385,64 +385,64 @@ FROM outbox_events
 WHERE status IN ('PENDING', 'RETRY_WAIT', 'IN_PROGRESS');
 ~~~
 
-Nếu muốn đo **oldest age** chính xác và tránh chi phí full table scan, cân nhắc index hoặc aggregate theo bucket thời gian. Không biến một truy vấn monitoring rất nặng thành nguyên nhân khiến relay chậm hơn.
+To measure **oldest age** accurately without expensive full table scans, consider dedicated indexes or time-bucketed aggregates. Never turn a heavy monitoring query into the reason the relay slows down.
 
-### 6.4. Lease và zombie workers
+### 6.4. Leases and Zombie Workers
 
-Nhiều relay instances có thể claim cùng nguồn dữ liệu. Nếu worker A giữ lease nhưng bị pause lâu, lease hết; worker B claim lại. Worker A hồi phục rồi tiếp tục publish; hệ thống có thể phát duplicate.
+Multiple relay instances can claim from the same source. If worker A holds a lease and stalls long enough for it to expire, worker B reclaims it. Worker A may later wake up and publish too; the system can emit duplicates.
 
-Dùng:
+Use:
 
-- Lease timeout phù hợp với thời gian xử lý;
-- Heartbeat/renew nếu cần;
-- Lock/row claim có transaction và fencing token/version khi cần bảo vệ cập nhật;
-- Update trạng thái có điều kiện theo owner/version;
-- Stable eventId và idempotent consumer;
-- Kiểm soát shutdown/drain.
+- Lease timeouts sized to processing duration;
+- Heartbeats/renewals if needed;
+- Transactional lock/row claims plus fencing tokens/versions when protecting updates;
+- Conditional status updates checking owner/version;
+- Stable `eventId`s and idempotent consumers;
+- Controlled shutdown/drain handling.
 
-Lease ngăn nhiều worker đồng thời trong điều kiện thông thường nhưng không chứng minh exactly-once delivery. Sau timeout, trạng thái publish có thể không rõ.
+Leases block concurrent workers under normal conditions, yet do not prove exactly-once delivery. After a timeout, publish status can be ambiguous.
 
-## 7. Lỗi chuyển tiếp outbox → broker
+## 7. Forwarding Failures: Outbox -> Broker
 
-### 7.1. Phân loại lỗi
+### 7.1. Error Classification
 
-| Lỗi | Ví dụ | Xử lý gợi ý |
+| Failure | Example | Suggested handling |
 |---|---|---|
-| Network/connect timeout | Broker không kết nối được | Backoff + jitter, retry budget, quan sát |
-| Broker unavailable | Cluster mất quorum hoặc leader | Ngừng gửi ồ ạt, retry có giới hạn, cảnh báo |
-| Broker throttling | Quota/overload, phản hồi cần chậm | Tôn trọng quota, giảm publish rate |
-| Authorization failure | Credential hết hạn, ACL topic sai | Cảnh báo cấu hình/bảo mật, không retry nóng vô hạn |
-| Unknown destination | Topic/exchange không tồn tại | Quarantine hoặc sửa route, kiểm tra cấu hình |
-| Serialization failure | Payload/schema không thể mã hóa | Quarantine, sửa dữ liệu/schema, replay |
-| Payload quá lớn | Vượt message size | Điều chỉnh hợp đồng/payload, không retry lặp vô ích |
-| Invalid partition key | Routing key không đúng contract | Sửa mapping và kiểm ordering |
-| Publish ACK timeout | Broker có thể đã nhận hoặc chưa | Kết quả mơ hồ, retry với stable eventId |
-| State update failure | Publish thành công, DB mark failed | Có thể publish trùng, cần dedup |
-| CDC connector lag | Đọc log/offset chậm hoặc ngừng | Theo dõi connector offsets, checkpoint, retention |
-| Outbox DB unavailable | Relay không đọc/claim được | Đánh giá DB health, không đánh dấu published giả |
+| Network/connect timeout | Broker unreachable | Backoff + jitter, retry budget, observe |
+| Broker unavailable | Cluster lost quorum or leader | Back off rapid sends, bounded retries, alert |
+| Broker throttling | Quota/overload, slow-down response | Respect quotas, reduce publish rate |
+| Authorization failure | Expired credentials, wrong topic ACL | Alert on config/security, never hot-retry infinitely |
+| Unknown destination | Missing topic/exchange | Quarantine or fix route, check configuration |
+| Serialization failure | Payload/schema cannot encode | Quarantine, fix data/schema, replay |
+| Oversized payload | Exceeds message size limit | Fix contract/payload, do not retry fruitlessly |
+| Invalid partition key | Routing key violates contract | Fix mapping and verify ordering |
+| Publish ACK timeout | Broker may or may not have stored it | Ambiguous outcome, retry with stable `eventId` |
+| State update failure | Publish succeeded, DB mark failed | May publish duplicate, deduplicate downstream |
+| CDC connector lag | Log/offset reading slow or stalled | Track connector offsets, checkpoints, retention |
+| Outbox DB unavailable | Relay cannot read/claim | Check DB health, never fake published marks |
 
-### 7.2. Không retry mọi lỗi giống nhau
+### 7.2. Do Not Retry Every Error Identically
 
-Lỗi network ngắn có thể hồi phục; lỗi schema không đúng có thể lặp mãi nếu dữ liệu không được sửa. Cần policy retry theo error code và có giới hạn:
+Brief network glitches recover; bad schemas repeat forever unless data is fixed. Apply retry policies by error class with hard bounds:
 
 - transient: exponential backoff + jitter;
-- throttled: respect retry-after hoặc quota policy;
-- ambiguous: stable eventId, status lookup nếu có;
-- permanent: quarantine/DLQ tương ứng, cảnh báo owner;
-- security: sửa credential/ACL, không nới quyền bừa bãi;
-- business deadline expired: xử lý state machine và reconciliation.
+- throttled: honor `Retry-After` or quota policies;
+- ambiguous: stable `eventId`, status lookup where supported;
+- permanent: quarantine/DLQ as appropriate, alert owner;
+- security: fix credentials/ACLs, never loosen permissions carelessly;
+- business deadline expired: handle via state machine and reconciliation.
 
-### 7.3. Broker ACK không đơn nghĩa “đã được lưu bền”
+### 7.3. Broker ACK Does Not Universally Mean "Durably Persisted"
 
-Bảo đảm xác nhận phụ thuộc công nghệ, cấu hình replication/acks/durability và failure modes. Nếu producer chỉ xác nhận gửi tới socket hoặc nhận một acknowledgment quá yếu, message vẫn có thể mất trong một số sự cố. Monitoring cần biết ý nghĩa **publishConfirmed** trong môi trường cụ thể.
+Confirmation guarantees depend on broker technology, replication/acks/durability configuration, and failure modes. If the producer merely confirms socket writes or receives a weak acknowledgment, messages can still vanish in crashes. Monitoring must know what `publishConfirmed` actually means in your environment.
 
-### 7.4. Publisher retry có thể nhân tải
+### 7.4. Publisher Retries Can Multiply Load
 
-Nếu broker chậm và mỗi relay worker retry ngay không backoff, rất nhiều event có thể được gửi đồng thời khi broker hồi phục. Cần hạn chế outbound concurrency, batch size, retry budget, ramp-up và global rate control. Broker trở lại hoạt động không có nghĩa nó chịu được toàn bộ backlog được xả trong một giây.
+If the broker slows down and every relay worker retries immediately without backoff, a flood of events hits simultaneously upon broker recovery. Cap outbound concurrency, batch sizes, retry budgets, ramp-up speed, and global rates. A broker coming back online does not mean it can absorb an entire drained backlog in one second.
 
-## 8. CDC relay: các điểm đo bổ sung
+## 8. CDC Relays: Additional Measurement Points
 
-Transactional outbox có thể được phát qua polling relay hoặc Change Data Capture (CDC). Với CDC, connector đọc database log rồi chuyển sự kiện sang broker.
+Transactional outboxes can be published via polling relays or Change Data Capture (CDC). With CDC, a connector reads the database log and forwards events to the broker.
 
 ~~~mermaid
 flowchart LR
@@ -452,25 +452,25 @@ flowchart LR
     B --> C["Consumers"]
 ~~~
 
-Cần giám sát thêm:
+Additional metrics to monitor:
 
-- Database log position/LSN hoặc nguồn checkpoint tương ứng;
+- Database log position/LSN or equivalent source checkpoint;
 - Connector source offset;
-- Thời gian từ DB commit đến connector đọc được;
-- Thời gian connector giữ record trước khi publish;
-- Connector status RUNNING/PAUSED/FAILED;
-- Task restarts và lỗi parsing/schema;
-- Log retention còn đủ cho connector bắt kịp không;
-- Snapshot/backfill status;
+- Time from DB commit until connector reads the change;
+- Time connector holds records before publishing;
+- Connector status (`RUNNING`/`PAUSED`/`FAILED`);
+- Task restarts and parsing/schema errors;
+- Whether log retention has enough headroom for the connector to catch up;
+- Snapshot/backfill progress;
 - Destination topic write errors;
-- CDC event ordering và partitioning;
-- Có bỏ qua những thay đổi cần thiết khi connector restart hoặc schema evolution không.
+- CDC event ordering and partitioning;
+- Whether required changes could be skipped on connector restarts or schema evolution.
 
-**CDC connector “RUNNING” không chứng minh nó có tiến triển.** Có thể connector vẫn sống nhưng không advance source offset, bị kẹt vào một record poison hoặc topic permissions sai. Vì vậy đo **last successful record/offset/time** và oldest unprocessed age.
+**A CDC connector in `RUNNING` state does not prove it is making progress.** A connector can stay alive without advancing its source offset—stuck on a poison record or broken topic permissions. Measure **last successful record/offset/time** and oldest unprocessed age.
 
-### 8.1. Không suy ra liveness từ heartbeat duy nhất
+### 8.1. Do Not Infer Liveness from Heartbeats Alone
 
-Heartbeat đều đặn có thể chứng minh process/connection còn hoạt động, nhưng nếu production change log đang có dữ liệu mà source offset không tiến, pipeline vẫn kẹt. Cần kết hợp:
+Regular heartbeats prove the process/connection is alive, yet if the production change log has entries while the source offset stands still, the pipeline is stuck. Combine:
 
 - Is connector alive?
 - Is source producing data?
@@ -478,45 +478,45 @@ Heartbeat đều đặn có thể chứng minh process/connection còn hoạt đ
 - Is destination receiving/acknowledging?
 - Is downstream consumer processing?
 
-Nếu nguồn thật sự không có events, “0 throughput” là bình thường. Alert phải xét arrival rate và trạng thái kỳ vọng của workload.
+If the source genuinely produces no events, "0 throughput" is normal. Alerts must account for arrival rates and expected workload patterns.
 
-## 9. Broker → consumer: queue depth, lag, offset và ACK
+## 9. Broker -> Consumer: Queue Depth, Lag, Offsets, and ACKs
 
-### 9.1. Với queue kiểu push
+### 9.1. Push-Style Queues
 
-Một queue có thể có:
+A queue can track:
 
-- ready messages chờ giao;
-- unacked/inflight messages đã giao nhưng chưa ACK;
-- redelivery count;
-- consumer count;
+- ready messages awaiting delivery;
+- unacked/inflight messages delivered yet unacknowledged;
+- redelivery counts;
+- consumer counts;
 - oldest ready age;
-- dead-letter count;
-- delivery rate và ack rate.
+- dead-letter counts;
+- delivery rate and ack rate.
 
-Nếu ready depth thấp nhưng unacked rất cao, worker có thể đang giữ quá nhiều message hoặc processing chậm. Không cho rằng queue đã được xả.
+If ready depth is low while unacked is high, workers may be holding too many messages or processing slowly. Never assume the queue is drained.
 
-### 9.2. Với log-based broker như Kafka
+### 9.2. Log-Based Brokers Like Kafka
 
-Cần theo dõi:
+Monitor:
 
-- log-end offset và consumer committed offset theo partition/group;
-- consumer lag theo partition;
-- tốc độ tăng log-end và tốc độ commit;
-- thời gian consumer không poll/không commit;
-- rebalances, assignment changes;
+- log-end offset and consumer committed offset per partition/group;
+- consumer lag per partition;
+- log-end growth rate vs. commit rate;
+- duration since consumer last polled or committed;
+- rebalances and assignment changes;
 - consumer processing/commit errors;
-- message event-time age hoặc processing-time delay;
-- hot partition/poison record;
-- retention và khả năng consumer bắt kịp.
+- message event-time age or processing-time delay;
+- hot partitions / poison records;
+- retention and consumer catch-up headroom.
 
-**Offset lag không tự là thời gian.** 5.000 records có thể tương ứng 0,5 giây ở throughput 10.000/s hoặc nhiều giờ ở stream thưa. Cần age metric hoặc ước tính có điều kiện.
+**Offset lag is not time.** Five thousand records could be 0.5 seconds at 10,000/s or hours on a sparse stream. Use age metrics or rate-conditioned estimates.
 
-### 9.3. ACK/offset commit semantics
+### 9.3. ACK / Offset Commit Semantics
 
-Nếu consumer ACK/commit offset **trước** business commit, crash sau ACK có thể làm mất công việc. Nếu consumer commit domain state **trước** ACK, crash giữa hai bước có thể gây redelivery; cần idempotency.
+If a consumer ACKs/commits offsets **before** business commit, crashing after ACK drops work. If it commits domain state **before** ACK, crashing between steps triggers redelivery; idempotency is required.
 
-Một lý tưởng:
+An ideal sequence:
 
 ~~~text
 Receive message
@@ -526,40 +526,40 @@ Receive message
   → ACK/commit offset
 ~~~
 
-Không phải broker nào cũng hỗ trợ một atomic transaction với external DB. Vì vậy cần chấp nhận khả năng redelivery và thiết kế handler chịu được.
+Not every broker supports an atomic transaction spanning an external DB. Accept redeliveries and design tolerant handlers.
 
-### 9.4. Một poison message có thể giữ partition kẹt
+### 9.4. One Poison Message Can Stall a Partition
 
-Nếu consumer phải xử lý theo thứ tự trong một partition, event có schema sai hoặc handler liên tục exception có thể chặn những records sau nó.
+When a consumer must process partition records in order, an event with malformed schema or an unhandled exception can block every record behind it.
 
-Giải pháp cần cân nhắc:
+Options to weigh:
 
-- Retry hạn chế cho lỗi transient;
-- Quarantine/DLQ cho lỗi permanent;
-- Không “bỏ qua để chạy tiếp” nếu sequencing và domain invariant yêu cầu xử lý record đó;
-- Đảm bảo event lỗi vẫn có business owner, audit và recovery plan;
-- Cho phép replay sau sửa bug, không phá idempotency.
+- Bounded retries for transient failures;
+- Quarantine/DLQ for permanent errors;
+- Never "skip and move on" when sequencing and domain invariants require processing that record;
+- Ensure failed events still have a business owner, audit trail, and recovery plan;
+- Support safe replay after bug fixes without breaking idempotency.
 
-Không có quy tắc duy nhất cho mọi event type: analytics có thể chấp nhận bỏ một event theo policy, PaymentCaptured thường không.
+No single rule fits every event type: analytics may accept dropping an event per policy; `PaymentCaptured` usually cannot.
 
-## 10. Bản ghi kẹt ở consumer và workflow
+## 10. Stuck Records at Consumers and Workflows
 
-Một event có thể rời outbox và được broker giao, nhưng business operation vẫn không tiến triển.
+An event can leave the outbox and get delivered by the broker, yet the business operation still stalls.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order PENDING
   → InventoryReserved
   → PaymentCommand queued
-  → Payment provider đã charge
-  → Payment consumer timeout trước khi ghi kết quả
-  → Order vẫn PAYMENT_PENDING
+  → Payment provider already charged
+  → Payment consumer timed out before saving outcome
+  → Order remains PAYMENT_PENDING
 ~~~
 
-Đây là **stuck business operation** ngay cả khi broker queue depth bằng 0 hoặc message đã ACK nhầm. Muốn nhận diện, workflow owner phải lưu state và thời gian chuyển trạng thái.
+This is a **stuck business operation** even if broker queue depth is 0 or the message was mistakenly ACKed. To detect it, the workflow owner must persist state and transition timestamps.
 
-### 10.1. Business state với updatedAt và deadline
+### 10.1. Business State with `updatedAt` and Deadlines
 
 ~~~text
 ORDER_PENDING:
@@ -572,7 +572,7 @@ ORDER_PENDING:
     lastKnownOutcome
 ~~~
 
-Tạo một scanner hoặc workflow monitor:
+Build a scanner or workflow monitor:
 
 ~~~text
 find operations where
@@ -580,9 +580,9 @@ find operations where
   and now > stateDeadlineAt
 ~~~
 
-Các terminal states có thể là CONFIRMED, REJECTED, CANCELLED, FAILED_CLOSED theo contract. Một trạng thái REVIEW_REQUIRED có thể chưa phải terminal nếu cần người xử lý. **“Quá hạn” không đồng nghĩa “thất bại chắc chắn”** khi đã có external side effect chưa rõ.
+Terminal states might be `CONFIRMED`, `REJECTED`, `CANCELLED`, `FAILED_CLOSED` per contract. A `REVIEW_REQUIRED` state may remain non-terminal if human intervention is needed. **"Overdue" does not automatically mean "definitely failed"** when an uncertain external side effect occurred.
 
-### 10.2. Thiết kế state machine recovery
+### 10.2. Designing a Recovery State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -599,24 +599,24 @@ stateDiagram-v2
     COMPENSATING --> REVIEW_REQUIRED: Compensation uncertain
 ~~~
 
-Không chuyển REVIEW_REQUIRED thành FAILED chỉ vì một timer hết hạn nếu Payment provider có thể đã charge. Phải query theo stable operationId/idempotency key hoặc đối soát dữ liệu kết quả.
+Never transition `REVIEW_REQUIRED` to `FAILED` merely because a timer expired if the payment provider might have charged. Query by stable `operationId`/idempotency key or reconcile outcomes.
 
-### 10.3. Stuck detection cần biết loại công việc
+### 10.3. Stuck Detection Must Know Work Types
 
-- Notification có thể chậm vài phút mà không ảnh hưởng OrderConfirmed;
-- Inventory reservation cần kết quả trước reservation expiry;
-- Payment cần bảo đảm không duplicate charge;
-- Audit event không được mất theo policy;
-- Export report có thể mất hàng chục phút;
-- Telemetry có thể cho phép sampling/drop.
+- Notifications can lag minutes without blocking `OrderConfirmed`;
+- Inventory reservations need results before reservation expiry;
+- Payments must prevent duplicate charges;
+- Audit events must not be lost per policy;
+- Export reports can legitimately take tens of minutes;
+- Telemetry may allow sampling/dropping.
 
-Một ngưỡng “mọi message trên 30 giây là stuck” thường gây false positives. SLO phải theo event type, destination, priority và business deadline.
+A blanket threshold of "every message over 30 seconds is stuck" causes false positives. Set SLOs by event type, destination, priority, and business deadline.
 
-## 11. Metrics cần phát ra ở producer/outbox/relay
+## 11. Metrics to Emit from Producers / Outbox / Relays
 
-### 11.1. Counter
+### 11.1. Counters
 
-Gợi ý tên logic:
+Suggested logical names:
 
 ~~~text
 outbox_events_created_total
@@ -630,9 +630,9 @@ relay_claim_conflicts_total
 relay_lease_expirations_total
 ~~~
 
-Label ví dụ nên chứa **service, eventType, destination, errorClass, outcome** với tập giá trị được kiểm soát. Không đưa eventId, orderId, correlationId, userId hoặc exception message tùy ý làm metric labels vì cardinality cao.
+Example labels should hold **service, eventType, destination, errorClass, outcome** with bounded value sets. Never put `eventId`, `orderId`, `correlationId`, `userId`, or arbitrary exception strings as metric labels because of high cardinality.
 
-### 11.2. Gauge
+### 11.2. Gauges
 
 ~~~text
 outbox_pending_records
@@ -646,9 +646,9 @@ relay_last_success_age_seconds
 relay_last_progress_age_seconds
 ~~~
 
-Gauge last-success age cần được diễn giải theo arrival: nếu không có events trong nhiều giờ, không có publish success là bình thường. Có thể dùng một synthetic heartbeat/event riêng ở nơi yêu cầu pipeline liên tục, nhưng heartbeat cũng phải đi qua **cùng đường dữ liệu** nếu muốn kiểm chứng end-to-end.
+Interpret `last-success` age relative to arrivals: if no events arrive for hours, zero publish successes is normal. A synthetic heartbeat event can test continuous pipelines, provided it travels **the exact same data path** to genuinely validate end-to-end flow.
 
-### 11.3. Histogram
+### 11.3. Histograms
 
 ~~~text
 outbox_commit_to_publish_seconds
@@ -658,15 +658,15 @@ outbox_claim_wait_seconds
 relay_retry_delay_seconds
 ~~~
 
-Đo latency distribution theo SLO phù hợp. P99 chỉ của các event đã publish có thể che những event **chưa bao giờ được publish**. Kết hợp histogram với oldest pending age và overdue count.
+Measure latency distributions against proper SLOs. A p99 measured only across already-published events hides events **that never published at all**. Pair histograms with oldest pending age and overdue counts.
 
-### 11.4. Sử dụng createdAt thay requestId để đo age
+### 11.4. Using `createdAt` Instead of `requestId` for Age
 
-Để tính oldest age, cần nguồn timestamp tương đối đáng tin. Bản ghi createdAt có thể là mốc đủ tốt nếu dùng DB time, nhưng phải hiểu sai lệch clock giữa DB và monitoring process. Thực tế có thể dùng SQL age tính ở DB rồi export như gauge để giảm drift.
+To compute oldest age, use a reasonably reliable timestamp source. Record `createdAt` works well using DB time, accounting for clock drift between the DB and monitoring process. You can compute SQL age in the DB and export it as a gauge to minimize drift.
 
-## 12. Metrics ở broker và consumer
+## 12. Broker and Consumer Metrics
 
-Gợi ý:
+Suggestions:
 
 ~~~text
 broker_messages_published_total
@@ -687,23 +687,23 @@ consumer_ack_failures_total
 consumer_rebalances_total
 ~~~
 
-**Lưu ý:** Tên, khả năng đo và định nghĩa metric phụ thuộc broker/client. Kafka consumer lag thường là record/offset based; RabbitMQ ready/unacked là queue state; cloud queues có approximate counts và age metrics. Không giả định chúng tương đương tuyệt đối.
+**Note:** Exact metric names, availability, and definitions depend on the broker/client. Kafka consumer lag is usually record/offset-based; RabbitMQ ready/unacked reflect queue state; cloud queues report approximate counts and age metrics. Do not treat them as strictly interchangeable.
 
-### 12.1. Đo processed success, không chỉ poll rate
+### 12.1. Measure Processed Success, Not Only Poll Rate
 
-Một consumer poll được 1.000 records/s nhưng chỉ xử lý bền vững 100 records/s có thể tạo một backlog **in-process** hoặc ACK sai. Chỉ số quan trọng là unique logical operations successfully committed/s và age của công việc chưa hoàn thành.
+A consumer polling 1,000 records/s while durably finishing only 100 records/s builds an **in-process** backlog or ACKs wrongly. What matters is unique logical operations durably committed/sec and the age of unfinished work.
 
-### 12.2. Throughput và attempt count khác nhau
+### 12.2. Throughput and Attempt Counts Differ
 
-At-least-once delivery có thể tạo duplicates. Nếu mỗi event retry 5 lần, attempts/s tăng nhưng số events hoàn thành/s không tăng. Theo dõi unique eventId/operationId (ở logs/store; metrics đếm aggregate), tỷ lệ duplicate detected và retry amplification.
+At-least-once delivery creates duplicates. If each event retries 5 times, attempts/sec rises while completed events/sec stalls. Track unique `eventId`/`operationId` (in logs/stores; aggregate metrics), duplicate detection rates, and retry amplification.
 
-### 12.3. Partition skew
+### 12.3. Partition Skew
 
-Có thể tổng consumer lag vừa phải nhưng một partition cụ thể lag rất cao vì một hot key, poison record hoặc worker bị nghẽn. Dashboard cần phân tích theo partition/consumer group ở mức vận hành, không chỉ aggregate.
+Aggregate consumer lag can look moderate while one specific partition lags heavily due to a hot key, poison record, or stalled worker. Dashboards need operational breakdowns by partition/consumer group, not only totals.
 
-## 13. Tracing xuyên ranh giới async
+## 13. Tracing Across Async Boundaries
 
-Một distributed trace request đồng bộ dễ nối qua HTTP headers. Với async:
+Synchronous distributed traces link easily via HTTP headers. For async flows:
 
 ~~~mermaid
 flowchart LR
@@ -716,35 +716,35 @@ flowchart LR
     G --> H["Order workflow transition"]
 ~~~
 
-Traces có thể cần **context propagation**, span links hoặc correlation attributes để liên kết những quá trình diễn ra sau nhiều giây/phút hoặc sau restart.
+Traces may need **context propagation**, span links, or correlation attributes to connect flows spanning seconds, minutes, or process restarts.
 
-### 13.1. Các định danh nên phân biệt
+### 13.1. Identifiers to Distinguish
 
-- **traceId:** Liên kết spans theo tracing system.
-- **spanId:** Định danh một thao tác trong trace.
-- **correlationId:** Liên kết chuỗi hoạt động của cùng business workflow.
-- **causationId:** Chỉ ra command/event nào dẫn tới message hiện tại.
-- **eventId/messageId:** Định danh message để dedup/audit.
-- **operationId/orderId:** Định danh nghiệp vụ ổn định.
-- **attemptNumber:** Lần thử publish/process.
-- **destination/topic/partition:** Ngữ cảnh tuyến vận chuyển.
-- **schemaVersion:** Hỗ trợ chẩn đoán compatibility.
+- **`traceId`:** Links spans in the tracing system.
+- **`spanId`:** Identifies a single operation within a trace.
+- **`correlationId`:** Links activities across the same business workflow.
+- **`causationId`:** Points to the command/event that triggered the current message.
+- **`eventId`/`messageId`:** Message identity for deduplication/auditing.
+- **`operationId`/`orderId`:** Stable business identity.
+- **`attemptNumber`:** Publish/process attempt number.
+- **`destination`/`topic`/`partition`:** Transport routing context.
+- **`schemaVersion`:** Aids compatibility diagnostics.
 
-Không dùng orderId làm traceId mặc định; hai identifier có vòng đời, quyền dữ liệu và semantics khác nhau. Có thể liên kết chúng bằng attribute có kiểm soát.
+Do not default `orderId` as `traceId`; the two identifiers have different lifecycles, data permissions, and semantics. Link them via controlled attributes.
 
-### 13.2. Vì sao trace sampling có thể che lỗi hiếm?
+### 13.2. Why Trace Sampling Can Hide Rare Failures
 
-Nếu chỉ sample 1% traces ngẫu nhiên, một event kẹt hiếm có thể không có trace đầy đủ. Cần kết hợp:
+If you sample only 1% of traces randomly, a rare stuck event may lack a complete trace. Combine:
 
-- Metrics luôn-on và được aggregate;
-- Structured logs có correlationId;
-- Tail-based sampling có khả năng giữ error/slow traces nếu nền tảng hỗ trợ;
-- Durable operation/outbox status để điều tra;
-- Audit records cho workflow nhạy cảm.
+- Always-on aggregated metrics;
+- Structured logs with `correlationId`;
+- Tail-based sampling retaining error/slow traces where supported;
+- Durable operation/outbox statuses for investigation;
+- Audit records for sensitive workflows.
 
-Không coi tracing là nguồn chân lý duy nhất về business completion; traces có thể bị drop, retention hạn chế hoặc không kết nối được mọi async spans.
+Never rely on tracing as the sole source of truth for business completion; traces can be dropped, have short retention, or miss async span links.
 
-### 13.3. Ví dụ structured log
+### 13.3. Structured Log Example
 
 ~~~text
 timestamp=2026-11-11T10:01:00Z
@@ -761,211 +761,211 @@ retryAt=2026-11-11T10:01:30Z
 durationMs=850
 ~~~
 
-Log đủ để truy vết, nhưng không nên ghi access token, toàn bộ dữ liệu nhạy cảm của payment/customer, connection secrets hay các thông tin không cần thiết. EventId/correlationId có thể xuất hiện ở logs nhưng không nên là metric labels.
+Log enough to trace, yet exclude access tokens, sensitive payment/customer details, connection secrets, and unneeded data. `eventId`/`correlationId` belong in logs, not as metric labels.
 
-## 14. Thiết kế dashboard theo pipeline
+## 14. Designing Pipeline-Oriented Dashboards
 
-Một dashboard tốt cần kể được câu chuyện “dữ liệu đang mắc ở đoạn nào”.
+A good dashboard tells the story of "where data is getting stuck."
 
-### Bảng chính
+### Core Panels
 
-| Panel | Metric chính | Câu hỏi |
+| Panel | Key metrics | Question |
 |---|---|---|
-| Ingress | Business accepted/s | Có bao nhiêu operation được nhận? |
-| Outbox | Created/s vs confirmed published/s | Relay có theo kịp không? |
-| Outbox age | Oldest pending + p95 commit-to-publish | Event nằm chờ bao lâu? |
-| Relay | Attempts, success, error classes, lease expiries | Lỗi chuyển tiếp do đâu? |
-| Broker | Queue depth/lag, oldest message age, storage | Broker đang tích lũy hay bị nghẽn? |
-| Consumer | Unique processed/s, processing p99, in-flight | Consumer có thực sự hoàn thành? |
-| Retry/DLQ | Retries, quarantined, DLQ age | Có message không tự phục hồi? |
-| Workflow | Stuck operations, completion SLO | Người dùng có nhận kết quả đúng hạn? |
-| Dependencies | DB latency, 429, network/TLS failures | Nút thắt nằm ở đâu? |
-| Recovery | Backlog drain rate, reconciliation count | Hệ thống có phục hồi sau outage không? |
+| Ingress | Business accepted/s | How many operations are entering? |
+| Outbox | Created/s vs. confirmed published/s | Is the relay keeping up? |
+| Outbox age | Oldest pending + p95 commit-to-publish | How long do events wait? |
+| Relay | Attempts, successes, error classes, lease expirations | Where do forwarding errors come from? |
+| Broker | Queue depth/lag, oldest message age, storage | Is the broker accumulating or bottlenecked? |
+| Consumer | Unique processed/s, processing p99, in-flight | Are consumers genuinely finishing? |
+| Retry/DLQ | Retries, quarantined, DLQ age | Are messages failing to self-recover? |
+| Workflow | Stuck operations, completion SLO | Do users get results on time? |
+| Dependencies | DB latency, 429s, network/TLS failures | Where is the bottleneck? |
+| Recovery | Backlog drain rate, reconciliation count | Is the system recovering after outages? |
 
-### 14.1. Mỗi panel nên có chiều thời gian
+### 14.1. Every Panel Should Have a Time Dimension
 
-Tức thời depth=1.000 không rõ bình thường hay quá tải. Nếu nó tăng từ 0 lên 1.000 rồi giảm nhanh, có thể là burst lành mạnh. Nếu 1.000 không đổi nhưng oldest age tăng 20 phút, pipeline có thể bị kẹt. Cần trend **arrival vs completion**, age và last progress.
+An instantaneous `depth=1,000` is unclear—normal or overloaded? Rising from 0 to 1,000 and dropping quickly may be a healthy burst. Holding steady at 1,000 while oldest age climbs 20 minutes means the pipeline is likely stalled. Plot **arrival vs. completion** trends, age, and last progress.
 
-### 14.2. Business criticality
+### 14.2. Business Criticality
 
-Tách dashboard/alert theo event class:
+Split dashboards/alerts by event class:
 
 - Payment/Inventory commands;
 - Order state transitions;
-- Notification;
+- Notifications;
 - Analytics;
-- Search projection;
+- Search projections;
 - Audit/security events.
 
-Mức độ ưu tiên và thời hạn khác nhau. Không để hàng triệu telemetry events che mất 10 payment operations chưa rõ kết quả.
+Priorities and deadlines differ. Never let millions of telemetry events drown out 10 uncertain payment operations.
 
-### 14.3. Tránh alert từ metrics không có data
+### 14.3. Avoid Alerting Blindness from Missing Metrics
 
-Khi exporter mất kết nối, metric có thể biến mất và dashboard trông giống zero. Phải giám sát cả **metric availability, scraper/up status, heartbeat và last sample timestamp**. “0 pending” từ dữ liệu thiếu không chứng minh pipeline đã xả xong.
+When an exporter disconnects, metrics can vanish and dashboards look like zero. Monitor **metric availability, scraper/up status, heartbeats, and last sample timestamps**. "0 pending" from missing data does not prove a pipeline drained.
 
-## 15. Đặt SLO cho event delivery
+## 15. Setting SLOs for Event Delivery
 
-Một SLO tốt có đối tượng và thời hạn rõ:
+A strong SLO names clear targets and deadlines:
 
 ~~~text
 SLO A:
-99.9% ReserveInventory outbox events được broker xác nhận
-trong 10 giây kể từ commit, tính theo cohort event đã commit.
+99.9% of ReserveInventory outbox events are confirmed by the broker
+within 10 seconds of commit, measured across the committed event cohort.
 
 SLO B:
-99.5% ReserveInventory commands được Inventory xử lý
-trong 30 giây kể từ khi Order chấp nhận yêu cầu.
+99.5% of ReserveInventory commands are processed by Inventory
+within 30 seconds of Order accepting the request.
 
 SLO C:
-99.0% Orders đạt terminal business state
-trong 2 phút kể từ acceptance, trừ loại workflow có ngoại lệ công bố.
+99.0% of Orders reach a terminal business state
+within 2 minutes of acceptance, excluding workflows with published exceptions.
 ~~~
 
-Các con số là minh họa. Cần đo baseline và đàm phán theo business requirements, không chọn tùy ý.
+Numbers are illustrative. Measure baselines and align with business requirements instead of picking arbitrarily.
 
-### 15.1. Numerator và denominator
+### 15.1. Numerator and Denominator
 
-Nếu chỉ đo histogram của events **đã được publish**, những events kẹt mãi không bao giờ được tính vào mẫu, khiến p99 giả đẹp.
+If you measure histograms solely over **already-published** events, permanently stuck events never enter the sample, inflating p99 artificially.
 
-Định nghĩa nên theo **cohort đã tạo/được chấp nhận**:
+Define by **created/accepted cohort**:
 
 ~~~text
-good = số events được publish trong hạn
-eligible = số events đã commit đủ lâu để đánh giá deadline
+good = events published within deadline
+eligible = events committed long enough ago to evaluate the deadline
 SLO = good / eligible
 ~~~
 
-Tương tự completion SLO phải xét các operations đã đủ thời gian để quan sát, kể cả những operation vẫn PENDING.
+Similarly, completion SLOs must include all operations old enough to be evaluated, including ones still `PENDING`.
 
-### 15.2. Ngưỡng alert theo SLO
+### 15.2. SLO-Based Alert Thresholds
 
-Có thể kết hợp:
+Combine:
 
-- **Fast burn:** Tỷ lệ vi phạm SLO cao trong cửa sổ ngắn;
-- **Slow burn:** Vi phạm tích lũy kéo dài;
-- **Oldest pending age:** Có records vượt thời hạn;
-- **Stuck operations count:** Một số operation giá trị cao bị kẹt;
-- **Complete outage:** Trong khi event creation vẫn tăng, publish/processing progress dừng.
+- **Fast burn:** High SLO violation rate in a short window;
+- **Slow burn:** Sustained cumulative violations;
+- **Oldest pending age:** Records exceeding deadlines;
+- **Stuck operations count:** High-value operations stalled;
+- **Complete outage:** Event creation keeps rising while publish/processing stalls.
 
-Một alert tốt chỉ bắn khi có hành động rõ: giảm intake, kiểm tra relay, mở runbook DLQ, đối soát Payment hoặc rollback config.
+A good alert triggers a clear action: throttle intake, check relay, open DLQ runbook, reconcile Payment, or roll back config.
 
-### 15.3. Hysteresis và thời gian duy trì
+### 15.3. Hysteresis and Sustained Windows
 
-Nếu queue age dao động quanh một ngưỡng, alert mỗi phút rồi tự khỏi dễ gây mệt mỏi. Có thể yêu cầu ngưỡng vượt trong 5 phút, chọn warning/critical theo tuổi và rate tăng, cùng hysteresis để chỉ clear sau khi backlogs giảm ổn định. Với workflow thanh toán giá trị cao, alert theo một operation quá hạn nghiêm trọng vẫn có thể cần ngay.
+If queue age oscillates around a threshold, alerting every minute and self-resolving causes alert fatigue. Require threshold breaches for e.g. 5 minutes, separate warning/critical by age and growth rate, and add hysteresis so alerts clear only after backlogs drop steadily. For high-value payment workflows, single overdue critical operations may still warrant immediate alerts.
 
-### 15.4. Một alert không được che một sự cố khác
+### 15.4. One Alert Must Not Mask Another Failure
 
-Không cấu hình alert chỉ khi depth > 1000. Một poison message duy nhất kẹt 2 giờ có depth=1 nhưng vẫn đáng cảnh báo. Cần điều kiện **oldest age** và **per-operation deadline** riêng.
+Do not alert only on `depth > 1000`. A single poison message stuck for 2 hours has `depth=1` yet still needs attention. Use separate **oldest age** and **per-operation deadline** conditions.
 
-## 16. Lỗi relay phổ biến và triệu chứng
+## 16. Common Relay Failures and Symptoms
 
-### 16.1. Broker outage
+### 16.1. Broker Outage
 
-**Triệu chứng:** Outbox pending tăng, oldest age tăng, publish failures nhiều, attempts tăng; broker connections fail.
+**Symptoms:** Outbox pending climbs, oldest age climbs, publish failures and attempts spike; broker connections fail.
 
-**Xử lý:** Xác minh broker health và quota, giảm producer admissions nếu completion SLO nguy cơ vỡ, backoff relay, tránh retry storm. Khi broker hồi phục, xả backlog có giới hạn và theo dõi duplicate handling.
+**Response:** Verify broker health and quotas, shed producer admissions if completion SLOs are threatened, back off relay to avoid retry storms. Once the broker recovers, drain backlog gradually and monitor deduplication.
 
-### 16.2. Sai topic/ACL
+### 16.2. Wrong Topic / ACL
 
-**Triệu chứng:** Nhiều lỗi authorization/unknown topic, thường bắt đầu sau deploy/config change, không có publish confirmations dù network hoạt động.
+**Symptoms:** Spikes in authorization/unknown-topic errors, often right after a deploy/config change; zero publish confirmations despite working network.
 
-**Xử lý:** So sánh cấu hình version, quyền principal, destination mapping và schema; rollback/sửa. Không cấp quyền wildcard cho mọi topic chỉ để bỏ lỗi.
+**Response:** Diff config versions, principal permissions, destination mappings, and schemas; roll back or fix. Never grant wildcard permissions across all topics just to silence errors.
 
-### 16.3. Một event không serialize được
+### 16.3. An Unserializable Event
 
-**Triệu chứng:** Một id/event type có attempts tăng đều và cùng lỗi, những event khác vẫn publish.
+**Symptoms:** One ID/event type climbs steadily in attempts with the exact same error while other events publish cleanly.
 
-**Xử lý:** Quarantine event, ghi lastErrorClass, giữ payload an toàn, xác minh schemaVersion; sửa producer/serializer hoặc migration; replay có kiểm soát. Không xóa row khỏi outbox để “số pending về 0”.
+**Response:** Quarantine the event, record `lastErrorClass`, keep payload safe, verify `schemaVersion`; fix producer/serializer or migrate; replay under control. Never delete the outbox row to "bring pending to 0."
 
-### 16.4. Relay mất lease
+### 16.4. Relay Loses Lease
 
-**Triệu chứng:** IN_PROGRESS rows có leaseUntil trong quá khứ, worker heartbeat ngừng, một số row bị claim lặp.
+**Symptoms:** `IN_PROGRESS` rows have `leaseUntil` in the past, worker heartbeats stopped, some rows claimed repeatedly.
 
-**Xử lý:** Kiểm process/DB locks, lease TTL, worker pause và concurrency. Re-claim có điều kiện, chấp nhận khả năng duplicate publish; consumer idempotent.
+**Response:** Inspect process/DB locks, lease TTLs, worker pauses, and concurrency. Re-claim conditionally, accepting duplicate publish risk; ensure consumer idempotency.
 
-### 16.5. Publish thành công nhưng mark published lỗi
+### 16.5. Publish Succeeds Yet Marking Published Fails
 
-**Triệu chứng:** Broker có message, outbox vẫn PENDING/IN_PROGRESS và có thể retry lại.
+**Symptoms:** Broker holds the message while outbox remains `PENDING`/`IN_PROGRESS` and may retry.
 
-**Xử lý:** Không giả định message chưa gửi. Relay có thể thử lại với cùng eventId; consumer dedup. Nếu broker hỗ trợ truy vấn trạng thái bằng key phù hợp, có thể dùng để điều tra nhưng không biến nó thành transaction xuyên hệ thống.
+**Response:** Never assume the message was not sent. Relay can retry using the same `eventId`; consumer deduplicates. If the broker supports keyed lookup, inspect it—without turning it into a cross-system transaction.
 
-### 16.6. CDC connector đứng im
+### 16.6. CDC Connector Stalled
 
-**Triệu chứng:** Source DB vẫn có commits/outbox rows nhưng connector offset không advance; outbox age tăng; connector có thể vẫn báo RUNNING.
+**Symptoms:** Source DB keeps committing outbox rows yet connector offset stops advancing; outbox age climbs; connector might still report `RUNNING`.
 
-**Xử lý:** Kiểm snapshot/cdc task status, source log retention, permission, schema change, destination errors, retries. Không reset offsets mù vì có thể bỏ records hoặc replay ngoài dự kiến.
+**Response:** Check snapshot/CDC task status, source log retention, permissions, schema changes, destination errors, retries. Never blindly reset offsets, which skips records or causes unexpected replays.
 
-### 16.7. Consumer lag do downstream DB
+### 16.7. Consumer Lag Due to Downstream DB
 
-**Triệu chứng:** Broker publish ổn nhưng lag và oldest message age tăng; processing duration p99 tăng; DB locks/pool saturation.
+**Symptoms:** Broker publishing is steady while lag and oldest message age climb; processing p99 rises; DB locks/pools saturate.
 
-**Xử lý:** Giảm concurrency nếu contention, tối ưu transaction/index, kiểm hot key, rate limit producer nếu cần; không chỉ scale consumer khiến DB càng nghẽn.
+**Response:** Reduce concurrency if contending, optimize transactions/indexes, check hot keys, rate-limit producers if needed; do not blindly scale consumers into an already saturated DB.
 
-### 16.8. DLQ tích lũy
+### 16.8. DLQ Accumulation
 
-**Triệu chứng:** Main queue có vẻ thông suốt nhưng DLQ count/oldest age tăng; business operations PENDING.
+**Symptoms:** Main queue appears clear while DLQ count/oldest age grows; business operations remain `PENDING`.
 
-**Xử lý:** Phân nhóm theo errorClass/schemaVersion, tìm owner, sửa nguyên nhân, replay idempotently với quota, đối soát state. DLQ không phải nơi “đưa vào là xong”.
+**Response:** Group by `errorClass`/`schemaVersion`, assign owner, fix root cause, replay idempotently within quotas, reconcile state. DLQ does not mean "handled."
 
-## 17. Retry, DLQ và parking lot
+## 17. Retries, DLQs, and Parking Lots
 
-Một message có thể lỗi tạm thời do DB timeout, lỗi vĩnh viễn do schema không tương thích hoặc kết quả mơ hồ do external side effect. Retry policy nên dựa trên loại lỗi.
+Messages can fail transiently from DB timeouts, permanently from incompatible schemas, or ambiguously from external side effects. Retry policies must follow error class.
 
-### 17.1. Retry có giới hạn
+### 17.1. Bounded Retries
 
 ~~~text
-attempt 1: ngay khi đủ điều kiện
-attempt 2: sau 1 giây + jitter
-attempt 3: sau 5 giây + jitter
-attempt 4: sau 30 giây + jitter
-attempt 5: sau 2 phút + jitter
-sau đó: quarantine/reconcile theo contract
+attempt 1: immediately when eligible
+attempt 2: after 1 second + jitter
+attempt 3: after 5 seconds + jitter
+attempt 4: after 30 seconds + jitter
+attempt 5: after 2 minutes + jitter
+thereafter: quarantine/reconcile per contract
 ~~~
 
-Thời gian chỉ minh họa. Cần maxAttempts, maximum elapsed time, business deadline và retry budget theo event type. Khi downstream trả Retry-After, tôn trọng chỉ dẫn phù hợp. Không để producer, gateway, relay và consumer cùng retry không phối hợp làm attempts bùng nổ.
+Durations are illustrative. Define `maxAttempts`, maximum elapsed time, business deadlines, and retry budgets per event type. Honor downstream `Retry-After` headers when present. Prevent producer, gateway, relay, and consumer from stacking uncoordinated retries that amplify attempts exponentially.
 
-### 17.2. DLQ không thay business recovery
+### 17.2. DLQ Does Not Replace Business Recovery
 
-Message vào DLQ có thể được lưu để xử lý sau, nhưng workflow owner vẫn cần biết operation nào chưa terminal. Một payment event ở DLQ không được coi tự động là FAILED nếu charge có thể đã xảy ra.
+DLQ messages are stored for later action, yet the workflow owner still needs to know which operations remain non-terminal. A payment event in the DLQ must never automatically become `FAILED` if a charge could have succeeded.
 
-### 17.3. Parking lot/quarantine
+### 17.3. Parking Lot / Quarantine
 
-Với lỗi không thể giải quyết tự động:
+For errors unresolvable automatically:
 
-- Lưu eventId, operationId, destination, schemaVersion;
-- Ghi class lỗi, thời điểm, attempts;
-- Bảo vệ payload chứa dữ liệu nhạy cảm;
-- Xác định owner/runbook;
-- Có quy trình sửa và replay;
-- Ghi audit ai thực hiện và lý do;
-- Có chỉ số age của bản ghi quarantine;
-- Không cho replay trùng side effect.
+- Store `eventId`, `operationId`, destination, `schemaVersion`;
+- Record error class, timestamps, attempts;
+- Protect payloads containing sensitive data;
+- Assign owner/runbook;
+- Provide repair and replay procedures;
+- Audit who executed actions and why;
+- Track quarantine record age;
+- Prevent replays from duplicating side effects.
 
-### 17.4. Retry storm
+### 17.4. Retry Storms
 
-Một broker outage vài phút có thể khiến hàng triệu events chờ. Nếu tất cả retries đến đúng phút thứ 5, broker hoặc DB bị quá tải ngay khi hồi phục. Cần jitter, per-destination token bucket/concurrency limits, phased recovery và rate ramp-up.
+A multi-minute broker outage can leave millions of events waiting. If all retries fire at minute 5, the broker or DB immediately collapses upon recovery. Use jitter, per-destination token buckets/concurrency caps, phased recovery, and rate ramp-ups.
 
-## 18. Idempotency và kết quả không chắc chắn
+## 18. Idempotency and Uncertain Outcomes
 
-**At-least-once delivery** có thể phát một event nhiều lần. Theo dõi duplicate count là hữu ích, nhưng mục tiêu là ngăn **business side effect trùng**.
+**At-least-once delivery** can deliver an event multiple times. Tracking duplicate counts is useful, while the real goal is preventing **duplicate business side effects**.
 
-### 18.1. Stable eventId và operationId
+### 18.1. Stable `eventId` and `operationId`
 
-- eventId: định danh một event cụ thể, dùng dedup khi redelivery/publish lặp;
-- operationId: định danh một logical business command (một charge/reservation) qua nhiều attempts;
-- correlationId: nối toàn bộ workflow;
-- causationId: chỉ ra message gây event.
+- `eventId`: identifies a specific event for deduplicating redeliveries/re-publishes;
+- `operationId`: identifies a logical business command (a charge/reservation) across attempts;
+- `correlationId`: links the overall workflow;
+- `causationId`: identifies the triggering message.
 
-Một eventId khác nhưng cùng operationId có thể vẫn yêu cầu business idempotency để không tạo giao dịch trùng.
+Differing `eventId`s sharing the same `operationId` still require business idempotency to avoid creating duplicate transactions.
 
-### 18.2. Consumer inbox/dedup
+### 18.2. Consumer Inbox / Deduplication
 
 ~~~sql
 BEGIN;
 
 INSERT INTO processed_events(event_id, processed_at)
 VALUES (:event_id, CURRENT_TIMESTAMP);
--- Khi trùng unique key: xử lý theo semantics "already processed".
+-- On unique key conflict: handle per "already processed" semantics.
 
 UPDATE inventory_reservations
 SET status = 'RESERVED'
@@ -977,9 +977,9 @@ INSERT INTO outbox_events (... InventoryReserved ...);
 COMMIT;
 ~~~
 
-Đây là pseudocode SQL. Thực tế phải xử lý duplicate conflict rõ và tránh việc cùng command tạo nhiều outbox events trong transaction khác. Sử dụng khóa uniqueness và state transition guard theo domain.
+This is SQL pseudocode. Production code must handle duplicate conflicts explicitly and prevent the same command from creating multiple outbox events across separate transactions. Enforce unique keys and domain state transition guards.
 
-### 18.3. Crash sau commit trước ACK
+### 18.3. Crash After Commit Before ACK
 
 ~~~mermaid
 sequenceDiagram
@@ -989,200 +989,200 @@ sequenceDiagram
     B->>C: Event E
     C->>DB: Commit business state + processed E
     DB-->>C: Success
-    Note over C: Crash trước ACK
+    Note over C: Crash before ACK
     B->>C: Redeliver E
     C->>DB: Check processed E
     DB-->>C: Already done
     C-->>B: ACK
 ~~~
 
-Một metric delivery attempts có thể tăng, nhưng business completed unique count không tăng lại. Monitoring phải phân biệt duplicate delivery là expected recovery với duplicate side effect là sự cố nghiêm trọng.
+A delivery-attempts metric may increase while unique completed business operations do not double-count. Monitoring must distinguish expected duplicate-delivery recovery from severe duplicate side-effect incidents.
 
-### 18.4. Timeout sau external side effect
+### 18.4. Timeouts After External Side Effects
 
-Payment provider có thể charge thành công rồi connection timeout. Consumer không thể chỉ retry với key mới vì dễ charge hai lần. Cần:
+A payment provider may capture funds and then drop the connection on timeout. Consumers cannot simply retry with a new key without risking double charges. Required measures:
 
-- Stable idempotency key nếu provider hỗ trợ;
-- Query transaction status;
+- Stable idempotency keys where supported by providers;
+- Transaction status queries;
 - Reconciliation;
-- State REVIEW_REQUIRED/UNKNOWN;
-- Alert khi outcome không rõ quá hạn;
-- Audit của người can thiệp;
-- Không tự đánh dấu PAYMENT_FAILED chỉ vì HTTP timeout.
+- `REVIEW_REQUIRED`/`UNKNOWN` states;
+- Alerts when outcomes remain unclear past deadlines;
+- Audits of manual interventions;
+- Never auto-marking `PAYMENT_FAILED` solely due to HTTP timeouts.
 
-## 19. Reconciliation: lớp bảo đảm cuối cùng
+## 19. Reconciliation: The Final Layer of Assurance
 
-Một số sự cố không thể suy ra chỉ từ broker metrics:
+Some failures cannot be deduced from broker metrics alone:
 
-- Event đã được ACK sai trước DB commit;
-- Outbox row mất do lỗi migration;
-- Consumer ghi DB nhưng event kết quả không publish;
-- Một operation bị stale ở Order dù Payment đã hoàn tất;
-- DLQ chứa event quan trọng chưa được replay;
-- Business idempotency store ghi thiếu;
-- CDC connector bỏ qua một khoảng log do retention.
+- Events mistakenly ACKed before DB commit;
+- Outbox rows lost due to migration bugs;
+- Consumers writing DB yet failing to publish result events;
+- An operation staying stale on Order even though Payment finished;
+- Critical events sitting un-replayed in a DLQ;
+- Incomplete business idempotency records;
+- CDC connectors skipping a log segment due to retention.
 
-**Reconciliation** đối chiếu nguồn sự thật hoặc trạng thái các bên để tìm sai lệch và đưa workflow về trạng thái đúng.
+**Reconciliation** cross-checks sources of truth or participant states to find discrepancies and bring workflows back to valid states.
 
-### 19.1. Đối soát Operation
+### 19.1. Operation Reconciliation
 
-Ví dụ:
+Example:
 
 ~~~text
-Order O-101 = PAYMENT_PENDING quá 10 phút
+Order O-101 = PAYMENT_PENDING over 10 minutes
 Payment lookup(operationId=O-101) = AUTHORIZED
 Inventory reservation = RESERVED
 
 Action:
-  xác minh ownership và contract
-  ghi state transition hợp lệ ở Order
-  phát OrderConfirmed nếu chưa có
+  verify ownership and contract
+  apply valid state transition on Order
+  emit OrderConfirmed if missing
   audit reconciliation
 ~~~
 
-Nếu Payment lookup không có kết quả nhưng provider có thể đang xử lý bất đồng bộ, không kết luận FAILED quá sớm. Recovery có thể cần chờ hoặc điều tra.
+If the Payment lookup returns nothing yet the provider may still be processing asynchronously, do not conclude `FAILED` prematurely. Recovery may require waiting or deeper investigation.
 
-### 19.2. Đối soát Outbox
+### 19.2. Outbox Reconciliation
 
-Có thể định kỳ tìm Orders ở PENDING nhưng không có outbox command tương ứng, hoặc những outbox events đã publish nhưng workflow chưa tiến triển. Cần xác định mối liên hệ giữa business state, outbox rows và downstream outcomes.
+Periodically scan for Orders stuck `PENDING` without corresponding outbox commands, or published outbox events whose workflows never progressed. Verify alignment between business states, outbox rows, and downstream outcomes.
 
-### 19.3. Không sửa DB thủ công thiếu contract
+### 19.3. Never Patch Production DB Manually Without Contracts
 
-Một thao tác UPDATE order SET status='CONFIRMED' trong production có thể bỏ qua invariant, audit và event cần phát. Runbook nên dùng domain repair command hoặc transaction được owner kiểm soát, lưu idempotency/audit.
+Running `UPDATE order SET status='CONFIRMED'` directly in production bypasses invariants, audits, and follow-up events. Runbooks should invoke owner-controlled domain repair commands or guarded transactions that preserve idempotency and audits.
 
-### 19.4. Mức độ ưu tiên
+### 19.4. Prioritization
 
-- Payment/financial mismatch: cảnh báo cao, kiểm tra không charge/refund trùng;
-- Inventory reservations quá hạn: xử lý compensation/release;
-- Notification delay: retry trong giới hạn, không đảo trạng thái OrderConfirmed;
-- Analytics projection lag: xác nhận eventual consistency và lịch backfill.
+- Payment/financial mismatches: high alert, verify no duplicate charges/refunds;
+- Expired inventory reservations: run compensation/release;
+- Notification delays: bounded retries, never revert `OrderConfirmed`;
+- Analytics projection lag: confirm eventual consistency and backfill schedules.
 
-## 20. Runbook: khi oldest outbox age tăng
+## 20. Runbook: When Oldest Outbox Age Climbs
 
-**Mục tiêu:** Tìm đúng nguyên nhân, bảo vệ dữ liệu và khôi phục mà không tạo duplicate side effects.
+**Goal:** Find the true cause, protect data, and recover without causing duplicate side effects.
 
-### Bước 1 — Xác nhận sự cố
+### Step 1 — Confirm the Incident
 
-Kiểm tra:
+Check:
 
-- Outbox pending depth và oldest age tăng liên tục hay chỉ burst;
-- Created/s và published unique/s;
+- Are outbox pending depth and oldest age climbing steadily, or just a burst?
+- Created/sec vs. unique published/sec;
 - Relay last progress;
-- Error classes, retry rate, lease expires;
-- Broker health, quota, disk/replication;
-- Mức ảnh hưởng theo eventType, tenant, destination và zone.
+- Error classes, retry rates, lease expirations;
+- Broker health, quotas, disk/replication;
+- Impact scope by `eventType`, tenant, destination, and zone.
 
-Không chỉ nhìn một gauge vì exporter có thể stale.
+Do not rely on a single gauge since exporters can go stale.
 
-### Bước 2 — Xác định đoạn kẹt
+### Step 2 — Locate the Bottleneck
 
 ~~~text
 Outbox created > published?
-  → Relay hoặc broker publish path
+  → Relay or broker publish path
 
-Outbox published bình thường, consumer lag tăng?
-  → Broker delivery hoặc consumer processing
+Outbox published normally, consumer lag climbing?
+  → Broker delivery or consumer processing
 
-Consumer progress bình thường, workflow vẫn PENDING?
-  → Result event, state transition hoặc reconciliation path
+Consumer progressing normally, workflow still PENDING?
+  → Result events, state transitions, or reconciliation path
 ~~~
 
-### Bước 3 — Chặn khuếch đại tải
+### Step 3 — Stop Load Amplification
 
-Giảm retry storms, giới hạn relay publish concurrency, tôn trọng broker quotas; nếu completion SLO nguy hiểm, điều chỉnh admission policy ở producer/API. Không đơn thuần tăng replica relay nếu broker/DB đã saturation.
+Dampen retry storms, cap relay publish concurrency, respect broker quotas; if completion SLOs are endangered, tighten producer/API admission policies. Do not simply add relay replicas if the broker/DB is already saturated.
 
-### Bước 4 — Sửa nguyên nhân
+### Step 4 — Fix the Root Cause
 
-Ví dụ: credentials, routing, broker outage, serializer regression, DB index, poison event, CDC connector checkpoint. Dùng deploy/rollback có kiểm soát; không xóa pending rows để làm metric xanh.
+Examples: credentials, routing, broker outage, serializer regression, DB indexes, poison events, CDC connector checkpoints. Deploy/roll back under control; never delete pending rows to make dashboards green.
 
-### Bước 5 — Xả backlog có kiểm soát
+### Step 5 — Drain Backlog Safely
 
-Tăng publish rate dần khi broker và consumers có capacity; theo dõi age, consumer lag, error rate, DB p99 và duplicates. Nếu consumer vẫn chậm hơn producer, backlog sẽ không tự giảm.
+Ramp publish rates gradually as broker and consumers regain capacity; watch age, consumer lag, error rates, DB p99, and duplicates. If consumers remain slower than producers, backlogs will not clear by themselves.
 
-### Bước 6 — Đối soát
+### Step 6 — Reconcile
 
-Tìm operations quá hạn, payment outcomes không rõ, event kết quả thiếu và cần compensation. Chứng minh business terminal states đúng.
+Identify overdue operations, uncertain payment outcomes, missing result events, and needed compensations. Verify business terminal states are accurate.
 
-### Bước 7 — Kết thúc và ghi nhận
+### Step 7 — Close and Document
 
-Lưu timeline, root cause, số bản ghi ảnh hưởng, thời gian violation, actions, khối lượng replay/reconciliation và preventive fixes. Kiểm tra alert có phát đúng người/đúng thời điểm không.
+Record timeline, root cause, affected record counts, violation duration, actions, replay/reconciliation volume, and preventive fixes. Check whether alerts paged the right people on time.
 
-## 21. Runbook: bản ghi stuck một mình
+## 21. Runbook: Single Stuck Record
 
-Một outbox row EVENT-789 ở RETRY_WAIT hơn một giờ, trong khi mọi row khác bình thường.
+One outbox row `EVENT-789` stays in `RETRY_WAIT` for over an hour while all other rows flow normally.
 
-1. Xác minh eventId, operationId, event type, createdAt và business deadline.
-2. Xem status, attemptCount, lastErrorClass, nextAttemptAt, lease owner.
-3. Tìm logs/traces theo correlationId và eventId.
-4. Xác định lỗi permanent hay transient; có phải poison message không?
-5. Xác minh bản ghi đã được broker nhận trước đó chưa; outcome có thể mơ hồ.
-6. Nếu đã có side effect, không replay bằng logical operation key mới.
-7. Nếu cần sửa payload/schema, dùng quy trình có audit và owner xác nhận.
-8. Replay/quarantine theo contract, giữ event ID/causation nếu phù hợp.
-9. Theo dõi đến business terminal state, không dừng ở broker ACK.
-10. Ghi lại nguyên nhân và bổ sung test tránh tái diễn.
+1. Inspect `eventId`, `operationId`, event type, `createdAt`, and business deadline.
+2. Inspect status, `attemptCount`, `lastErrorClass`, `nextAttemptAt`, lease owner.
+3. Search logs/traces by `correlationId` and `eventId`.
+4. Determine whether the error is permanent or transient; is it a poison message?
+5. Check whether the broker already received it earlier; outcome may be ambiguous.
+6. If a side effect may have occurred, never replay under a new logical operation key.
+7. If payload/schema fixes are needed, follow audited, owner-approved procedures.
+8. Replay/quarantine per contract, preserving event ID/causation where appropriate.
+9. Track through to business terminal state rather than stopping at broker ACK.
+10. Document root cause and add regression tests.
 
-**Một row kẹt vẫn có thể là sự cố nghiêm trọng**, nhất là Payment/Inventory. Không đặt alert chỉ dựa trên queue depth lớn.
+**Even one stuck row can be a critical incident**, especially for Payment/Inventory. Never gate alerts solely on large queue depths.
 
-## 22. Runbook: consumer lag tăng nhưng relay bình thường
+## 22. Runbook: Consumer Lag Rising While Relay Is Healthy
 
-### Chẩn đoán
+### Diagnosis
 
-- Publish/s còn tăng nhưng processed unique/s không theo kịp;
-- Kafka lag per partition hoặc queue ready/unacked tăng;
-- Processing duration p99 tăng;
-- DB locks/pool hoặc external API 429 tăng;
-- Rebalance, consumer crash hoặc poison message;
-- Partition skew/hot key;
-- Broker/network throughput.
+- Publish/sec keeps climbing while unique processed/sec lags behind;
+- Kafka per-partition lag or queue ready/unacked grows;
+- Processing duration p99 rises;
+- DB locks/pools or external API 429s spike;
+- Rebalances, consumer crashes, or poison messages;
+- Partition skew / hot keys;
+- Broker/network throughput limits.
 
-### Hành động có điều kiện
+### Conditional Actions
 
-| Nguyên nhân | Hành động |
+| Cause | Action |
 |---|---|
-| Thiếu worker, downstream còn capacity | Scale consumer theo giới hạn partition/capacity |
-| DB lock contention | Tối ưu transaction, giới hạn concurrency, phân vùng workload |
-| External provider quota | Throttle outbound, respect Retry-After |
-| Poison message | Quarantine/DLQ theo ordering semantics và owner policy |
-| Consumer rebalance liên tục | Kiểm poll loop, heartbeat, max processing, partition assignments |
-| Partition hotspot | Xem key distribution, data model và ordering constraints |
-| Broker outage | Sửa broker trước, giới hạn retry |
-| Event schema regression | Rollback/sửa compatibility, replay có kiểm soát |
+| Too few workers, downstream has capacity | Scale consumers within partition/capacity limits |
+| DB lock contention | Optimize transactions, cap concurrency, partition workload |
+| External provider quota | Throttle outbound calls, honor `Retry-After` |
+| Poison message | Quarantine/DLQ per ordering semantics and owner policy |
+| Frequent consumer rebalances | Inspect poll loop, heartbeats, max processing time, assignments |
+| Partition hotspot | Inspect key distribution, data model, ordering constraints |
+| Broker outage | Fix broker first, bound retries |
+| Event schema regression | Roll back/restore compatibility, controlled replay |
 
-**Không mặc định scale consumer là đáp án.** Tăng consumer có thể đẩy nhiều request đồng thời vào một DB đã chạm trần và làm completion latency tệ hơn.
+**Do not assume scaling consumers is always the answer.** Adding consumers can push more concurrent queries into an exhausted DB, worsening completion latency.
 
-## 23. Chỉ số kinh doanh và trải nghiệm người dùng
+## 23. Business Metrics and User Experience
 
-Một API chấp nhận 10.000 đơn trong một phút nhưng 300 đơn vẫn PENDING sau 30 phút là vấn đề người dùng, dù mọi broker producer confirms đều xanh.
+An API accepting 10,000 orders/minute while 300 orders remain `PENDING` after 30 minutes is a user-facing failure even if all broker producer confirms are green.
 
-Theo dõi:
+Track:
 
-- accepted orders / phút;
-- confirmed/rejected / phút;
+- accepted orders / minute;
+- confirmed/rejected / minute;
 - p95/p99 acceptance-to-terminal duration;
-- số orders pending quá business deadline;
-- số operations ở UNKNOWN/REVIEW_REQUIRED;
-- số compensations pending;
-- số bản ghi replay cần can thiệp;
-- tỷ lệ cần manual reconciliation;
-- số complaint/ticket liên quan pending operations nếu hệ thống có;
-- đối chiếu payment authorization và order confirmation.
+- orders pending past business deadlines;
+- operations in `UNKNOWN`/`REVIEW_REQUIRED`;
+- pending compensations;
+- replayed records needing intervention;
+- fraction needing manual reconciliation;
+- support complaints/tickets tied to pending operations if available;
+- payment authorization vs. order confirmation parity.
 
-### 23.1. Đừng nhầm throughput với success
+### 23.1. Do Not Confuse Throughput with Success
 
-Nếu consumer xử lý 1000 attempts/s nhưng 900 attempts là retries của 100 events độc nhất, throughput “attempts” cao không phản ánh công việc hoàn tất nhiều.
+If a consumer runs 1,000 attempts/s where 900 are retries of 100 unique events, high "attempt throughput" hides sluggish real completion.
 
-### 23.2. Phân loại thành công
+### 23.2. Classify Outcomes Properly
 
-PaymentRejected vì thẻ không đủ tiền là một **business outcome xác định**, không phải transport failure. Monitoring nên phân biệt business rejection với technical errors. Nếu gom tất cả vào error_total, alert có thể báo incident trong lúc nghiệp vụ bình thường.
+`PaymentRejected` due to insufficient funds is a **deterministic business outcome**, not a transport failure. Monitoring should separate business rejections from technical errors. Lumping everything into `error_total` triggers false incidents during normal business traffic.
 
-### 23.3. Tổng thời gian với compensation
+### 23.3. Total Time Including Compensation
 
-Nếu Order phải release Inventory sau PaymentRejected, thời gian tới CANCELLED terminal state gồm compensation delay. Không đo completion tại thời điểm “đã gửi ReleaseInventory” rồi coi workflow xong.
+If Order must release Inventory after `PaymentRejected`, time to `CANCELLED` terminal state includes compensation delay. Never measure completion at "sent `ReleaseInventory`" and assume the workflow ended.
 
-## 24. Ví dụ Java: instrument outbox relay
+## 24. Java Example: Instrumenting an Outbox Relay
 
-Đây là pseudocode Java định hướng, sử dụng interface thay vì thư viện metrics cụ thể.
+Illustrative Java pseudocode using interfaces instead of a specific metrics library.
 
 ~~~java
 public interface RelayMetrics {
@@ -1236,7 +1236,7 @@ public final class OutboxRelay {
         try {
             publisher.publishAndAwaitConfirmation(row);
 
-            // Update phải kiểm lease/version để tránh stale worker.
+            // Update must check lease/version to guard against stale workers.
             repository.markPublished(row.eventId(), row.leaseToken());
 
             metrics.publishAttempt(row.eventType(), "SUCCESS", "none");
@@ -1248,8 +1248,8 @@ public final class OutboxRelay {
             String errorClass = classify(ex);
             metrics.publishAttempt(row.eventType(), "FAILED", errorClass);
 
-            // classify() quyết định transient hay permanent.
-            // scheduleRetry/quarantine phải có transaction và policy rõ.
+            // classify() decides transient vs. permanent.
+            // scheduleRetry/quarantine must have explicit transactions and policies.
             handleFailure(row, errorClass);
         }
     }
@@ -1265,13 +1265,13 @@ public final class OutboxRelay {
 }
 ~~~
 
-**Giới hạn của ví dụ:** Không phải code production-ready. Chưa thể hiện transaction claim, leasing heartbeat, connection pooling, retry budget, circuit breaker, key-based partitioning hoặc đầy đủ API của metrics library. Nếu markPublished thất bại sau publish ACK, catch có thể chạy và lên lịch retry; cần giữ stable eventId và consumer idempotency.
+**Example limits:** Not production-ready code. Omits claim transactions, lease heartbeats, connection pooling, retry budgets, circuit breakers, key partitioning, and real metrics library APIs. If `markPublished` fails after publish ACK, `catch` may run and schedule a retry; retain stable `eventId` and consumer idempotency.
 
-### 24.1. Đừng dùng exception class làm high-cardinality label
+### 24.1. Never Use Exception Class Names as High-Cardinality Labels
 
-Metrics chỉ nên dùng errorClass chuẩn hóa: BROKER_TIMEOUT, AUTH, PAYLOAD_INVALID, SCHEMA, UNKNOWN_DESTINATION, DB_FAILURE. Để biết stack trace/exception cụ thể, sử dụng structured logs và trace có giới hạn.
+Metrics should use standardized `errorClass` values: `BROKER_TIMEOUT`, `AUTH`, `PAYLOAD_INVALID`, `SCHEMA`, `UNKNOWN_DESTINATION`, `DB_FAILURE`. Keep full stack traces and specific exceptions in bounded structured logs and traces.
 
-## 25. Ví dụ pseudocode: scanner phát hiện stuck
+## 25. Pseudocode Example: Stuck-Detection Scanner
 
 ~~~text
 every interval:
@@ -1298,21 +1298,21 @@ every interval:
     metrics.stuckOperations = count(stuckOperations)
 ~~~
 
-Scanner phải có **bounded batch**, indexes, scheduling jitter và concurrency control. Không chạy full table scan vài giây một lần trên hàng trăm triệu outbox records. Kế hoạch partition/archival giúp bảng duy trì hiệu năng.
+Scanners must enforce **bounded batches**, indexes, scheduling jitter, and concurrency limits. Never run full table scans every few seconds over hundreds of millions of outbox records. Partitioning/archiving keeps the table performant.
 
-### 25.1. Tránh trùng alert
+### 25.1. Avoiding Duplicate Alerts
 
-Nếu một event kẹt được scanner phát hiện mỗi phút, không gửi 60 pages cho on-call trong một giờ. Dùng alert grouping/dedup theo service/destination/error class, incident lifecycle và runbook. Với những operations cá biệt có giá trị cao, có thể tạo ticket/case theo operationId mà không đưa nó thành metric label.
+If a scanner detects a stuck event every minute, do not send 60 pages in an hour. Group/deduplicate alerts by service/destination/error class, incident lifecycle, and runbook. For isolated high-value operations, open tickets/cases referencing `operationId` without turning it into a metric label.
 
-### 25.2. Tránh scanner tự tạo race
+### 25.2. Preventing the Scanner from Causing Races
 
-Nếu scanner tự retry message chỉ vì age cao, nó có thể cạnh tranh với relay chính, tạo duplicate publish. Phân tách **detection** và **authorized recovery action**; mọi recovery phải tôn trọng lease/version, idempotency và retry policy.
+If the scanner auto-retries messages solely due to high age, it can race the main relay and generate duplicate publishes. Separate **detection** from **authorized recovery actions**; all recovery must honor leases/versions, idempotency, and retry policies.
 
-## 26. Prometheus/PromQL minh họa
+## 26. Illustrative Prometheus/PromQL Queries
 
-Giả sử hệ thống export counters/gauges chuẩn hóa theo tên trên. Cú pháp sau chỉ minh họa truy vấn; cần xác thực phiên bản Prometheus, labels thực và cách scrape.
+Assume the system exports standardized counters/gauges matching the names above. Query syntax below is illustrative; verify your Prometheus version, real labels, and scrape setup.
 
-### 26.1. Lưu lượng event tạo và publish
+### 26.1. Event Creation vs. Publish Rates
 
 ~~~promql
 sum by (service, event_type) (
@@ -1326,9 +1326,9 @@ sum by (service, event_type) (
 )
 ~~~
 
-Nếu events created > unique published kéo dài, outbox backlog có thể tăng. Nhưng publish confirmed counter có thể đếm attempts nếu instrument sai; nên thống nhất name và semantics.
+If created > unique published persistently, the outbox backlog grows. Watch out if `publish_confirmed` accidentally counts retry attempts due to bad instrumentation; standardize names and semantics.
 
-### 26.2. Tuổi outbox cũ nhất
+### 26.2. Oldest Outbox Age
 
 ~~~promql
 max by (service, event_type) (
@@ -1336,9 +1336,9 @@ max by (service, event_type) (
 )
 ~~~
 
-Đây là gauge đo tại DB/relay; một event poison có thể giữ metric cao, nên có thêm overdue count/errorClass để xác định nguồn vấn đề.
+This gauge comes from the DB/relay; one poison event can hold it high, so inspect overdue counts and `errorClass` alongside it to isolate the issue.
 
-### 26.3. Tỷ lệ publish failures
+### 26.3. Publish Failure Rate
 
 ~~~promql
 sum by (service, destination) (
@@ -1353,9 +1353,9 @@ clamp_min(
 )
 ~~~
 
-Tỷ lệ này là theo **attempts**, không phải theo unique events. Trong giai đoạn retry storm, nhiều failures có thể thuộc ít events. Cần xem cùng backlog age và affected unique operations.
+This ratio is per **attempt**, not per unique event. During retry storms, many failures can stem from few events. Read it alongside backlog age and affected unique operations.
 
-### 26.4. Alert minh họa
+### 26.4. Illustrative Alert
 
 ~~~yaml
 groups:
@@ -1371,187 +1371,187 @@ groups:
           description: "Check relay, broker, retry and outbox state"
 ~~~
 
-Ngưỡng 60 giây chỉ để minh họa. Thực tế cần alert theo event type/business SLO, tránh thiếu metric bị hiểu là 0, và có runbook link/quyền truy cập phù hợp.
+The 60-second threshold is illustrative. Set real alerts per event type/business SLO, guard against missing metrics reading as 0, and attach runbook links and proper access.
 
-## 27. Alert matrix theo mức độ ưu tiên
+## 27. Priority-Based Alert Matrix
 
-| Điều kiện | Mức gợi ý | Action |
+| Condition | Suggested severity | Action |
 |---|---|---|
-| Outbox oldest age tăng nhưng dưới business SLO | Dashboard/warning | Xem tốc độ created vs publish |
-| Publish progress dừng khi nguồn đang tạo events | Critical nếu kéo dài theo SLO | Kiểm relay, broker và source DB |
-| Một Payment operation UNKNOWN quá hạn | High/critical theo rủi ro | Đối soát provider và domain owner |
-| Inventory stuck compensation | High | Chạy recovery/compensation |
-| Analytics projection lag tăng | Warning theo freshness SLO | Kiểm consumer/index |
-| DLQ có poison message mới | Warning/critical theo event type | Phân loại, sửa, replay |
-| Quota broker gần đầy | Critical trước retention risk | Throttle producer và mở capacity |
-| Metrics exporter mất data | Monitoring incident | Khôi phục telemetry, dùng nguồn kiểm tra khác |
-| Retries tăng nhiều nhưng unique throughput giảm | High | Chặn retry amplification và tìm downstream |
-| Oldest age giảm, backlog đang xả ổn định | Informational | Tiếp tục theo dõi recovery |
+| Outbox oldest age rises yet remains under business SLO | Dashboard/warning | Compare created vs. publish rates |
+| Publish progress stops while source creates events | Critical if sustained per SLO | Check relay, broker, and source DB |
+| Payment operation `UNKNOWN` past deadline | High/critical per risk | Reconcile provider and domain owner |
+| Inventory compensation stuck | High | Run recovery/compensation |
+| Analytics projection lag rises | Warning per freshness SLO | Inspect consumer/index |
+| New poison message in DLQ | Warning/critical per event type | Classify, fix, replay |
+| Broker quota nearly full | Critical before retention risk | Throttle producers and expand capacity |
+| Metrics exporter stops reporting | Monitoring incident | Restore telemetry; use secondary check |
+| Retries spike while unique throughput drops | High | Stop retry amplification; inspect downstream |
+| Oldest age drops, backlog draining steadily | Informational | Keep monitoring recovery |
 
-**Không cố áp một mức severity cho mọi hệ thống.** Số lượng tenant ảnh hưởng, business criticality và thời hạn phải được quyết định trước. Một event xác nhận email chậm có thể ít nghiêm trọng hơn một payment đã thu tiền nhưng Order chưa ghi kết quả.
+**Never force one severity across all systems.** Affected tenant count, business criticality, and deadlines must be decided upfront. A delayed confirmation email is usually less severe than a captured payment missing from Order state.
 
-## 28. Failure injection và test matrix
+## 28. Fault Injection and Test Matrix
 
-| Kịch bản | Cách tạo lỗi | Điều cần chứng minh |
+| Scenario | Fault method | What to prove |
 |---|---|---|
-| Relay không chạy | Dừng relay process | Outbox oldest age tăng, cảnh báo phát |
-| Broker unavailable | Chặn kết nối broker | Retry/backoff, outbox không mất |
-| Publish ACK mất | Broker nhận, relay không nhận response | Retry với stable eventId, consumer dedup |
-| Relay crash sau ACK trước mark | Kill relay đúng điểm | Không mất event, duplicate được xử lý an toàn |
-| Relay lease hết hạn | Pause worker lâu hơn TTL | Re-claim và version guard hoạt động |
-| Một payload invalid | Publish event schema sai | Quarantine/DLQ, không spin nóng |
-| CDC connector đứng im | Pause CDC task | Source offset/lag/oldest age phản ánh |
-| Consumer crash trước ACK | Commit effect rồi kill consumer | Redelivery không lặp business side effect |
-| Consumer ACK sớm | Mô phỏng lỗi code | Test phát hiện nguy cơ mất event, sửa policy |
-| Poison Kafka partition | Event không parse được đầu partition | Alert lag per partition, recovery có ordering plan |
-| External provider 429 | Quota provider thấp | Delayed retries, concurrency limit |
-| DB lock contention | Đánh vào hot aggregate | Không scale vô hạn, invariant vẫn đúng |
-| Broker backlog burst | Producer > consumer 10 phút | Admission/backpressure, tính time-to-drain |
-| Workflow event kết quả mất | Chặn InventoryReserved | Stuck operation scanner tìm đúng |
-| Payment timeout after charge | Provider commit, response mất | REVIEW_REQUIRED và reconciliation, không charge trùng |
-| DLQ replay lặp | Replay cùng event nhiều lần | Idempotency và audit |
-| Metric exporter lỗi | Chặn scrape | Alert missing data, không báo queue=0 giả |
-| Duplicate/out-of-order event | Đảo thứ tự delivery | Version/state transition guard |
-| Index/replay sau schema update | Deploy phiên bản khác | Event compatibility, recovery và SLO |
+| Relay not running | Stop relay process | Outbox oldest age grows, alert fires |
+| Broker unavailable | Block broker network | Retries/backoff run, outbox intact |
+| Publish ACK lost | Broker stores, relay misses response | Retries with stable `eventId`, consumer deduplicates |
+| Relay crashes after ACK before mark | Kill relay right at boundary | Zero lost events, duplicates handled safely |
+| Relay lease expires | Pause worker longer than TTL | Re-claim and version guards work |
+| Invalid payload | Emit malformed event schema | Quarantined/DLQed, no hot spin |
+| CDC connector stalled | Pause CDC task | Source offset/lag/oldest age reflect stall |
+| Consumer crashes before ACK | Commit effect then kill consumer | Redelivery avoids repeating business side effects |
+| Consumer ACKs early | Simulate code bug | Test detects lost-event risk, fix policy |
+| Poison Kafka partition | Unparseable event at partition head | Per-partition lag alert, ordered recovery plan |
+| External provider 429 | Low provider quota | Delayed retries, concurrency limit |
+| DB lock contention | Hammer hot aggregate | Bounded scaling, invariants hold |
+| Broker backlog burst | Producer > consumer for 10 min | Admission/backpressure, measurable drain time |
+| Workflow result event lost | Block `InventoryReserved` | Stuck operation scanner catches it |
+| Payment timeout after charge | Provider commits, drops response | `REVIEW_REQUIRED` and reconciliation, no double charge |
+| Repeated DLQ replay | Replay same event multiple times | Idempotency and audit trail |
+| Metric exporter fails | Block scrape | Missing-data alert fires, no fake `queue=0` |
+| Duplicate/out-of-order event | Swap delivery order | Version/state transition guards hold |
+| Index/replay after schema update | Deploy newer version | Event compatibility, recovery, and SLO hold |
 
-### 28.1. Test đủ các mốc trung gian
+### 28.1. Test Every Intermediate Boundary
 
-Không chỉ viết test “publish thành công”. Cần điều khiển crash tại **trước/sau commit, trước/sau broker confirmation và trước/sau ACK**, vì các cửa sổ lỗi đó quyết định có mất hay trùng event.
+Do not write only "publish succeeded" tests. Inject crashes **before/after commit, before/after broker confirmation, and before/after ACK**, because those exact windows govern loss vs. duplication.
 
-### 28.2. Golden signals
+### 28.2. Golden Signals
 
-Với mỗi kịch bản, ghi:
+For each scenario, record:
 
 - accepted operations;
 - created outbox rows;
-- publish attempts và unique confirmations;
+- publish attempts and unique confirmations;
 - broker lag/age;
-- consumer unique completed;
-- operation terminal states;
+- consumer unique completions;
+- terminal operation states;
 - retry attempts, DLQ/quarantine;
-- thời gian alert xuất hiện;
-- thời gian xả backlog;
-- số side effects trùng (mục tiêu bằng 0);
-- số operation cần manual reconciliation.
+- time to alert;
+- time to drain backlog;
+- duplicate side effects (target = 0);
+- operations requiring manual reconciliation.
 
-### 28.3. Chaos test phải có giới hạn
+### 28.3. Chaos Tests Must Be Bounded
 
-Chạy failure injection trong môi trường an toàn, có rollback/cleanup và giới hạn số message. Với payment thực, không làm phát sinh giao dịch thật ngoài ý muốn; dùng sandbox/test doubles phù hợp và idempotency.
+Run fault injection in safe environments with rollback/cleanup and message caps. For real payment rails, avoid unintended real charges; use sandboxes/test doubles and idempotency.
 
-## 29. Bài thực hành: xây dashboard event reliability
+## 29. Applied Exercise: Building an Event Reliability Dashboard
 
-**Bài toán:** Order Service dùng outbox để gửi ReserveInventory và AuthorizePayment. Có broker, Inventory consumer, Payment consumer và một workflow coordinator. Khi broker dừng 5 phút, Order vẫn có thể tiếp nhận một phần công việc theo policy; sau đó backlog tăng. Một bản ghi Payment bị stuck do provider timeout.
+**Scenario:** Order Service uses an outbox to send `ReserveInventory` and `AuthorizePayment`. A broker, Inventory consumer, Payment consumer, and workflow coordinator exist. When the broker stops for 5 minutes, Order still accepts partial work per policy; backlog grows. One Payment record gets stuck due to a provider timeout.
 
-### Bước 1 — Xác định mốc và trạng thái
+### Step 1 — Define Milestones and States
 
-Vẽ sequence diagram từ Order Accepted đến Order terminal state. Đánh dấu outbox commit, relay attempt, broker confirm, consumer receipt, business commit và ACK. Ghi rõ ai sở hữu dữ liệu cho mỗi mốc.
+Draw a sequence diagram from Order Accepted to Order terminal state. Mark outbox commit, relay attempt, broker confirm, consumer receipt, business commit, and ACK. Indicate data ownership at each milestone.
 
-### Bước 2 — Thiết kế schema
+### Step 2 — Design the Schema
 
-Lập bảng các cột outbox tối thiểu: eventId, aggregateId, destination, createdAt, status, attemptCount, lastAttemptAt, nextAttemptAt, lastErrorClass, leaseUntil, publishedAt, correlationId. Nêu index cần cho scanner.
+List minimal outbox columns: `eventId`, `aggregateId`, `destination`, `createdAt`, `status`, `attemptCount`, `lastAttemptAt`, `nextAttemptAt`, `lastErrorClass`, `leaseUntil`, `publishedAt`, `correlationId`. Specify scanner indexes.
 
-### Bước 3 — Chọn metrics
+### Step 3 — Select Metrics
 
-Tối thiểu: outbox pending count, oldest pending age, created/s, unique published/s, broker lag/age, consumer completed/s, processing p99, DLQ count, stuck operations và completion SLO.
+Minimum: outbox pending count, oldest pending age, created/s, unique published/s, broker lag/age, consumer completed/s, processing p99, DLQ count, stuck operations, and completion SLO.
 
-### Bước 4 — Định nghĩa SLO và alert
+### Step 4 — Define SLOs and Alerts
 
-Đề xuất ngưỡng có lý do cho ReserveInventory và Payment events, thời gian chờ, warning/critical, và một alert cho metrics missing. Gắn mỗi alert với runbook và owner.
+Propose justified thresholds for `ReserveInventory` and Payment events, hold times, warning/critical levels, and a missing-metrics alert. Link each alert to a runbook and owner.
 
-### Bước 5 — Tiêm lỗi
+### Step 5 — Inject Faults
 
-- Relay crash sau broker ACK nhưng trước markPublished;
-- Consumer crash sau business commit nhưng trước ACK;
+- Relay crash after broker ACK yet before `markPublished`;
+- Consumer crash after business commit yet before ACK;
 - Broker outage;
 - Payment provider 429;
 - Poison message;
-- CDC lag nếu dùng CDC.
+- CDC lag if using CDC.
 
-Với mỗi lỗi, ghi expected outbox/broker/operation state, metrics, alert và cách phục hồi.
+For each fault, record expected outbox/broker/operation states, metrics, alerts, and recovery steps.
 
-### Bước 6 — Tính backlog
+### Step 6 — Calculate Backlog
 
-Nếu producer 900 events/s nhưng relay chỉ publish 600 events/s trong 5 phút, tồn đọng tăng bao nhiêu? Nếu producer hạ còn 200 events/s và relay đạt 600/s, cần bao lâu để xả backlog phần tăng đó trong mô hình lý tưởng?
+If producer emits 900 events/s while relay publishes only 600 events/s for 5 minutes, how much does the backlog grow? If producer drops to 200 events/s and relay stays at 600/s, how long to drain that added backlog in the ideal model?
 
-### Bước 7 — Viết runbook
+### Step 7 — Write a Runbook
 
-Tạo runbook có các bước: detect, scope, classify, mitigate, recover, reconcile, verify và postmortem. Không dùng “xóa outbox pending” hoặc “reset offsets” như hành động mặc định.
+Create a runbook covering: detect, scope, classify, mitigate, recover, reconcile, verify, and postmortem. Never list "delete pending outbox" or "reset offsets" as default steps.
 
-### Bước 8 — Viết ADR
+### Step 8 — Write an ADR
 
-Nêu lý do chọn polling hay CDC, metrics/trace retention, SLO, retry/DLQ/replay policy, business reconciliation và chi phí vận hành. Xác định điều kiện xem xét lại.
+State the rationale for polling vs. CDC, metrics/trace retention, SLOs, retry/DLQ/replay policies, business reconciliation, and operational costs. Define review triggers.
 
-**Sản phẩm:** Sơ đồ đường đi, schema trạng thái, dashboard metrics, alert definitions, test evidence, runbook và ADR.
+**Deliverables:** Flow diagram, state schema, dashboard metrics, alert definitions, test evidence, runbook, and ADR.
 
-## 30. Câu hỏi ôn tập
+## 30. Review Questions
 
-1. Vì sao HTTP 202 Accepted không chứng minh một event đã đến consumer?
-2. Những mốc nào cần đo giữa outbox commit và business terminal state?
-3. Commit-to-publish latency khác consumer processing latency ở đâu?
-4. Vì sao p99 publish latency của những events đã thành công có thể che events kẹt mãi?
-5. Oldest pending age khác outbox depth như thế nào?
-6. Broker queue depth bằng 0 có thể đi kèm pending Order nào?
-7. Kafka consumer lag đo records hay thời gian? Vì sao phải có age metric?
-8. Trong RabbitMQ/queue push, ready và unacked khác nhau thế nào?
-9. Vì sao publish confirmed không đồng nghĩa các consumers đã xử lý?
-10. Transactional outbox giảm cửa sổ lỗi nào giữa DB và broker?
-11. Relay crash sau broker ACK trước DB mark tạo rủi ro gì?
-12. Khi một lease hết hạn nhưng worker cũ hồi phục, cần guard gì?
-13. Một event poison ảnh hưởng Kafka partition ordering ra sao?
-14. Vì sao không nên retry lỗi schema giống retry network timeout?
-15. Retry storm có thể làm broker hồi phục chậm thêm như thế nào?
-16. DLQ có phải terminal state của business operation không?
-17. Khi Payment provider đã charge nhưng response mất, cần xử lý gì?
-18. EventId và operationId khác vai trò trong idempotency như thế nào?
-19. Vì sao consumer ACK trước DB commit có thể làm mất công việc?
-20. Vì sao consumer commit rồi ACK sau có thể gây duplicate delivery?
-21. CDC connector RUNNING có thể vẫn kẹt như thế nào?
-22. Làm sao phát hiện registry/broker/consumer metrics thiếu thay vì queue thực sự trống?
-23. Vì sao việc tăng consumer không giải quyết DB lock contention?
-24. Một operation đã PENDING quá hạn được xem là FAILED chắc chắn không?
-25. Reconciliation khác replay message ở điểm nào?
-26. Bạn sẽ dùng correlationId, causationId, eventId và traceId ra sao?
-27. Vì sao không đặt eventId làm Prometheus label?
-28. Cách tách business rejection khỏi technical failure trong metrics?
-29. SLO denominator nên tính theo events nào để không bỏ những event chưa bao giờ publish?
-30. Alert nên chỉ dựa trên pending count hay cần thời gian/tiến độ?
-31. Khi nào cần quarantine message thay vì delayed retry?
-32. Vì sao việc xóa outbox pending để dashboard xanh là nguy hiểm?
-33. Cách xác minh recovery không tạo side effect trùng?
-34. Làm sao chứng minh end-to-end completion SLO sau một broker outage?
-35. Với một event duy nhất bị stuck nhiều giờ, làm sao phát hiện mà không đợi depth lớn?
+1. Why does HTTP `202 Accepted` not prove an event reached consumers?
+2. Which milestones should be measured between outbox commit and terminal business state?
+3. How does commit-to-publish latency differ from consumer processing latency?
+4. Why can p99 publish latency over successful events hide permanently stuck events?
+5. How does oldest pending age differ from outbox depth?
+6. How can broker queue depth be 0 while Orders remain pending?
+7. Does Kafka consumer lag measure records or time? Why are age metrics necessary?
+8. In RabbitMQ/push queues, how do ready and unacked differ?
+9. Why does `publish confirmed` not mean consumers have processed?
+10. Which failure window between DB and broker does transactional outbox reduce?
+11. What risk arises if a relay crashes after broker ACK before DB mark?
+12. When a lease expires yet the old worker wakes up, what guard is required?
+13. How does a poison event impact Kafka partition ordering?
+14. Why should schema errors not be retried like network timeouts?
+15. How can retry storms slow down broker recovery?
+16. Is a DLQ a terminal state for a business operation?
+17. When a payment provider charged yet the response was lost, what must happen?
+18. How do `eventId` and `operationId` play different roles in idempotency?
+19. Why can consumer ACK before DB commit drop business work?
+20. Why can consumer commit followed by ACK trigger duplicate delivery?
+21. How can a CDC connector reporting `RUNNING` still be stuck?
+22. How do you detect missing registry/broker/consumer metrics instead of assuming an empty queue?
+23. Why does adding consumers fail to fix DB lock contention?
+24. Should an overdue `PENDING` operation automatically be marked `FAILED`?
+25. How does reconciliation differ from message replay?
+26. How would you use `correlationId`, `causationId`, `eventId`, and `traceId`?
+27. Why should `eventId` not be a Prometheus label?
+28. How do you separate business rejections from technical failures in metrics?
+29. Which events belong in an SLO denominator so never-published events are not excluded?
+30. Should alerts rely purely on pending counts or include age/progress?
+31. When should messages be quarantined rather than delayed-retried?
+32. Why is deleting pending outbox rows to turn dashboards green dangerous?
+33. How do you verify recovery did not generate duplicate side effects?
+34. How do you prove end-to-end completion SLO after a broker outage?
+35. How do you catch a single event stuck for hours without waiting for high queue depth?
 
-## 31. Checklist triển khai
+## 31. Implementation Checklist
 
-- [ ] Các mốc accepted, outbox committed, published, received, business committed, ACK và workflow terminal có semantics riêng.
-- [ ] Outbox row có eventId, aggregateId, correlationId, createdAt, status và retry metadata.
-- [ ] Có claim/lease/version protection cho relay đồng thời nếu cần.
-- [ ] Ghi publish confirmation theo broker durability semantics được hiểu rõ.
-- [ ] Không mark PUBLISHED trước khi broker ACK theo chính sách đã chọn.
-- [ ] Consumer idempotent theo event và logical operation.
-- [ ] Không ACK/commit offset trước business effect durable.
-- [ ] Có pending/outbox depth, oldest age, publish throughput, error classes.
-- [ ] Có broker queue/partition lag, unacked/inflight, oldest message age.
-- [ ] Có consumer processed unique/s, retries, processing latency, DLQ.
-- [ ] Có stuck workflow operations count theo business deadline.
-- [ ] Có completion SLO với denominator không bỏ các events còn pending.
-- [ ] Monitoring phân biệt lỗi technical với business rejection.
-- [ ] Không dùng eventId/userId/orderId làm metric labels high-cardinality.
-- [ ] Structured logs và tracing có correlationId/causationId phù hợp.
-- [ ] Retry theo transient/permanent/ambiguous outcome, backoff và jitter.
-- [ ] Có retry budget, rate/backpressure policy và phương án xả backlog.
-- [ ] DLQ/quarantine có owner, alerts, retention và runbook replay.
-- [ ] Stuck scanner dùng index, bounded batches, không tạo lock contention.
-- [ ] CDC nếu có được theo dõi bằng progress/offset/lag, không chỉ status RUNNING.
-- [ ] Có cảnh báo khi exporter/metrics bị thiếu.
-- [ ] Có runbook theo từng vị trí lỗi: outbox, relay, broker, consumer, workflow.
-- [ ] Có reconciliation cho Payment/Inventory và những outcome mơ hồ.
-- [ ] Không tự động retry Payment với idempotency key mới khi timeout.
-- [ ] Đã thử crash sau broker ACK trước mark và sau DB commit trước ACK.
-- [ ] Đã thử broker outage, poison message, retry storm, backlog burst, CDC pause.
-- [ ] Đã đo time-to-detect, time-to-recover và thời gian xả backlog.
-- [ ] Đã kiểm tra business terminal states và không có duplicate side effects.
-- [ ] Alert có owner/runbook, severity theo business risk và chính sách giảm nhiễu.
-- [ ] Có audit hoạt động manual repair/replay và postmortem khi vi phạm SLO.
+- [ ] Accepted, outbox committed, published, received, business committed, ACKed, and workflow terminal milestones have distinct semantics.
+- [ ] Outbox rows include `eventId`, `aggregateId`, `correlationId`, `createdAt`, `status`, and retry metadata.
+- [ ] Concurrent relays have claim/lease/version protection where needed.
+- [ ] Publish confirmations match clearly understood broker durability semantics.
+- [ ] Never mark `PUBLISHED` before broker ACK per chosen policy.
+- [ ] Consumers are idempotent per event and logical operation.
+- [ ] Never ACK/commit offsets before business effects are durable.
+- [ ] Track pending/outbox depth, oldest age, publish throughput, error classes.
+- [ ] Track broker queue/partition lag, unacked/inflight, oldest message age.
+- [ ] Track consumer unique processed/s, retries, processing latency, DLQs.
+- [ ] Track stuck workflow operations by business deadline.
+- [ ] Completion SLOs use denominators that include still-pending events.
+- [ ] Monitoring separates technical errors from business rejections.
+- [ ] Never use `eventId`/`userId`/`orderId` as high-cardinality metric labels.
+- [ ] Structured logs and traces carry appropriate `correlationId`/`causationId`.
+- [ ] Retries follow transient/permanent/ambiguous outcomes, backoff, and jitter.
+- [ ] Retry budgets, rate/backpressure policies, and backlog-drain plans exist.
+- [ ] DLQ/quarantine have owners, alerts, retention, and replay runbooks.
+- [ ] Stuck scanners use indexes and bounded batches without creating lock contention.
+- [ ] CDC (if used) is monitored by progress/offset/lag, not just `RUNNING` status.
+- [ ] Alerts exist for missing exporter/metrics.
+- [ ] Runbooks exist per failure point: outbox, relay, broker, consumer, workflow.
+- [ ] Reconciliation exists for Payment/Inventory and ambiguous outcomes.
+- [ ] Never auto-retry Payment with a fresh idempotency key on timeout.
+- [ ] Tested crashes after broker ACK before mark and after DB commit before ACK.
+- [ ] Tested broker outages, poison messages, retry storms, backlog bursts, CDC pauses.
+- [ ] Measured time-to-detect, time-to-recover, and backlog drain time.
+- [ ] Verified terminal business states and absence of duplicate side effects.
+- [ ] Alerts specify owners/runbooks, business-risk severities, and noise-reduction policies.
+- [ ] Manual repair/replay actions are audited and followed by postmortems on SLO breaches.
 
-**Kết luận:** Truyền sự kiện tin cậy đòi hỏi nhiều hơn việc thấy broker hoạt động hay relay đã gửi thành công. Hệ thống phải biết **event được commit lúc nào, chờ ở đâu, đã thử chuyển bao nhiêu lần, đã được broker xác nhận chưa, consumer đã commit business effect chưa và workflow có đạt trạng thái cuối đúng hạn không**. Bằng cách kết hợp **oldest-age và backlog metrics, tiến độ relay/consumer, tracing, state machine, cảnh báo theo SLO, idempotency, retry có giới hạn, DLQ, runbook và reconciliation**, đội vận hành có thể phát hiện bản ghi kẹt sớm, xác định đúng điểm lỗi và khôi phục mà không làm mất hoặc nhân đôi tác dụng nghiệp vụ.
+**Conclusion:** Reliable event delivery demands more than seeing a running broker or successful relay sends. The system must know **when an event committed, where it is waiting, how many forwarding attempts ran, whether the broker confirmed it, whether consumers committed business effects, and whether workflows reached terminal states on time**. By combining **oldest-age and backlog metrics, relay/consumer progress, tracing, state machines, SLO-based alerts, idempotency, bounded retries, DLQs, runbooks, and reconciliation**, operations teams detect stuck records early, isolate exact failure points, and recover without dropping or duplicating business effects.

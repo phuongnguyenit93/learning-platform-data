@@ -1,27 +1,27 @@
-# Trigger HTTP, OSS và lịch chạy cho Function Compute trên Alibaba Cloud
+# HTTP, OSS, and Time Triggers for Function Compute on Alibaba Cloud
 
-Trong một ứng dụng cloud, không phải mọi công việc đều cần máy chủ chạy liên tục. Một API có thể cần phản hồi **HTTP request**, file ảnh tải lên **Object Storage Service (OSS)** cần sinh thumbnail, còn báo cáo doanh thu chỉ phải chạy mỗi ngày lúc 02:00. **Alibaba Cloud Function Compute (FC) 3.0** hỗ trợ các **trigger** gọi hàm khi có HTTP request, sự kiện dịch vụ hoặc lịch định kỳ; hạ tầng thực thi được cấp theo mô hình serverless.
+In a cloud application, not every job needs an always-on server. An API may need to respond to **HTTP requests**, image files uploaded to **Object Storage Service (OSS)** need thumbnails generated, and a revenue report only needs to run daily at 02:00. **Alibaba Cloud Function Compute (FC) 3.0** supports **triggers** that invoke functions on HTTP requests, service events, or recurring schedules; the execution infrastructure is provisioned serverlessly.
 
-Bài nằm trong chương **Serverless và nền tảng ứng dụng**, mô-đun **CLOUD_PROVIDERS_ALIBABA**. Người học liên hệ FC với API Spring Boot, ECS, ACK, RAM, OSS, RDS, hàng đợi sự kiện, vận hành, bảo mật và kiểm soát chi phí. Trọng tâm là **chọn trigger đúng nghiệp vụ, hiểu payload, cấp quyền tối thiểu, chống xử lý lặp và đo được hành vi khi tăng tải**.
+This lesson is in the **Serverless and Application Platforms** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Learners connect FC with Spring Boot APIs, ECS, ACK, RAM, OSS, RDS, event queues, operations, security, and cost control. The focus is on **choosing the right trigger for business logic, understanding payloads, granting least-privilege permissions, preventing duplicate processing, and measuring behavior under load**.
 
-> **Phạm vi:** Function Compute 3.0 với HTTP, OSS và Time triggers theo tài liệu Alibaba Cloud công bố đến tháng 11/2026. Tên bucket/function, endpoint, token, giá và thời điểm trong ví dụ là giả định học tập. Cần kiểm tra region, runtime, version, quota và billing thực tế trước production.
+> **Scope:** Function Compute 3.0 with HTTP, OSS, and Time triggers per Alibaba Cloud documentation published through November 2026. Bucket/function names, endpoints, tokens, prices, and timestamps in examples are learning assumptions. Verify actual regions, runtimes, versions, quotas, and billing before production.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Mô tả luồng **event source → trigger → function → downstream service** và phân biệt quyền invoke với execution role.
-2. Tạo **HTTP trigger** với GET/POST, cơ chế xác thực thích hợp và hiểu request/response mapping của **FC 3.0 built-in runtime**.
-3. So sánh **event function** với **web function/custom runtime** khi nhận HTTP.
-4. Tạo **native OSS trigger** theo event type, prefix, suffix; parse OSSEvents, chặn vòng lặp tự kích hoạt khi ghi kết quả vào OSS.
-5. Phân biệt **native OSS** với **EventBridge-based OSS trigger** về region, số rule, prefix/suffix và CloudEvents.
-6. Thiết lập **Time trigger** theo interval/cron/CRON_TZ, chuyển đổi UTC và giờ Việt Nam.
-7. Thiết kế **retry, idempotency, DLQ/failure destination, giới hạn concurrency, logs và alerts** phù hợp.
-8. Thực hành ba trigger trên tài nguyên lab và lập kế hoạch đo chi phí vận hành.
+1. Describe the **event source → trigger → function → downstream service** flow and distinguish invoke permissions from the execution role.
+2. Create an **HTTP trigger** with GET/POST, suitable authentication, and understand **FC 3.0 built-in runtime** request/response mapping.
+3. Compare **event functions** with **web functions/custom runtimes** when receiving HTTP.
+4. Create a **native OSS trigger** by event type, prefix, and suffix; parse OSSEvents; and prevent self-triggering loops when writing outputs to OSS.
+5. Distinguish **native OSS** from **EventBridge-based OSS triggers** across regions, rule counts, prefixes/suffixes, and CloudEvents.
+6. Configure a **Time trigger** by interval/cron/CRON_TZ and convert between UTC and Vietnam time.
+7. Design appropriate **retries, idempotency, DLQ/failure destinations, concurrency limits, logs, and alerts**.
+8. Practice all three triggers on lab resources and plan operational cost measurement.
 
-## 2. Trigger là gì?
+## 2. What Is a Trigger?
 
-**Function** chứa code, runtime, memory/vCPU, timeout, execution role, VPC, logs và cấu hình concurrency. **Trigger** định nghĩa nguồn sự kiện và điều kiện để FC invoke function. Một function có thể dùng nhiều trigger nhưng handler phải nhận biết từng payload; production thường đơn giản hơn khi chia function theo trách nhiệm.
+A **Function** holds code, runtime, memory/vCPU, timeout, execution role, VPC, logs, and concurrency settings. A **Trigger** defines the event source and conditions for FC to invoke the function. One function can have multiple triggers, though the handler must recognize each payload; in production it is usually simpler to split functions by responsibility.
 
 ~~~mermaid
 flowchart TD
@@ -36,117 +36,117 @@ flowchart TD
   F --> LOG["SLS + CloudMonitor"]
 ~~~
 
-Trigger **không phải process polling chạy mãi**. Dịch vụ nguồn hoặc scheduler gọi FC khi sự kiện phù hợp. Function instance có thể được tái sử dụng giữa các lần invoke, nhưng biến toàn cục hoặc filesystem tạm **không phải nơi lưu state bền vững**.
+A trigger **is not a permanently running polling process**. The source service or scheduler calls FC when an event matches. Function instances may be reused across invocations, but global variables or temporary filesystems **are not durable state storage**.
 
-### 2.1 Các thực thể cần phân biệt
+### 2.1 Entities to Distinguish
 
-| Thực thể | Vai trò | Ví dụ |
+| Entity | Role | Example |
 | --- | --- | --- |
-| Function | Code và runtime được invoke | orders-thumbnail |
-| Trigger | Quy tắc kích hoạt | HTTP POST, OSS PutObject, cron |
-| Trigger permission/role | Cho **event source** gọi function | AliyunOSSEventNotificationRole |
-| Function execution role | Cho **code trong function** dùng tài nguyên cloud | Đọc prefix source/, ghi prefix processed/ |
-| Function version/alias | Chọn version thực thi | alias prod |
-| Synchronous invocation | Caller đợi kết quả | HTTP API |
-| Asynchronous invocation | Yêu cầu được đưa vào cơ chế xử lý bất đồng bộ | Job xử lý file |
-| Logs/metrics | Theo dõi invocation và lỗi | Request ID, SLS, CloudMonitor |
+| Function | Code and runtime invoked | orders-thumbnail |
+| Trigger | Activation rule | HTTP POST, OSS PutObject, cron |
+| Trigger permission/role | Allows **event source** to call function | AliyunOSSEventNotificationRole |
+| Function execution role | Allows **function code** to use cloud resources | Read prefix source/, write prefix processed/ |
+| Function version/alias | Selects execution version | alias prod |
+| Synchronous invocation | Caller waits for result | HTTP API |
+| Asynchronous invocation | Request queued for async processing | File processing job |
+| Logs/metrics | Tracks invocations and errors | Request ID, SLS, CloudMonitor |
 
-**Cấp quyền cho OSS được invoke function không tự cấp quyền đọc object cho code.** Execution role cần RAM policy riêng; tránh dùng Alibaba Cloud AccessKey dài hạn trong environment variables hoặc mã nguồn.
+**Granting OSS permission to invoke a function does not automatically grant the code permission to read objects.** The execution role needs its own RAM policy; avoid long-lived Alibaba Cloud AccessKeys in environment variables or source code.
 
-### 2.2 Đồng bộ và bất đồng bộ
+### 2.2 Synchronous vs. Asynchronous
 
-| Tiêu chí | Sync | Async |
+| Criterion | Sync | Async |
 | --- | --- | --- |
-| Phản hồi caller | Chờ function xong rồi nhận response | Chỉ xác nhận đã tiếp nhận, không phải kết quả nghiệp vụ |
-| Khi handler lỗi | Không tự retry ở FC sync; caller quyết định retry | Retry theo cấu hình/lỗi; có thể dùng failure destination |
-| Quan sát | HTTP status, request ID, response time | Async invocation metrics, task status, queue age, retries |
-| Thích hợp | API kiểm tra và phản hồi nhanh | Transform ảnh, video, event processing |
-| Nguy cơ | Client timeout và gọi lại gây trùng | At-least-once/duplicate processing nếu thiếu idempotency |
+| Response to caller | Waits for function to finish, then receives response | Only confirms acceptance, not business completion |
+| On handler error | No automatic FC sync retry; caller decides retry | Retried per config/error; can use failure destination |
+| Observability | HTTP status, request ID, response time | Async invocation metrics, task status, queue age, retries |
+| Best suited for | Validation APIs and fast responses | Image/video transforms, event processing |
+| Risk | Client timeouts and retries causing duplicates | At-least-once/duplicate processing without idempotency |
 
-Tài liệu **Asynchronous invocation** cập nhật 29/10/2026 mô tả lỗi handler thường được retry tối đa **3 lần mặc định**, tùy cấu hình và loại lỗi; lỗi throttling có cơ chế backoff khác. **Không mặc định áp quy tắc này cho mọi native trigger hoặc mọi sự kiện**: cần xác minh invocation mode và error policy cụ thể.
+The **Asynchronous invocation** doc updated 2026-10-29 describes handler errors typically retrying up to **3 times by default**, depending on config and error type; throttling errors use a different backoff mechanism. **Do not apply this rule by default to every native trigger or every event**: verify the specific invocation mode and error policy.
 
-## 3. Chọn trigger theo nghiệp vụ
+## 3. Choosing Triggers by Business Requirement
 
-| Nhu cầu | Trigger | Ràng buộc chủ yếu |
+| Requirement | Trigger | Main constraints |
 | --- | --- | --- |
 | REST API / webhook | **HTTP** | Authentication, authorization, methods, latency |
-| Nhận yêu cầu rồi trả task ID | **HTTP async** hoặc HTTP → MQ | Status 202 không chứng minh xử lý xong |
-| Upload ảnh/video lên OSS | **OSS ObjectCreated** | Filter, output prefix, chống loop, idempotency |
-| Sự kiện OSS nhiều region/nhiều quy tắc | **EventBridge OSS** | Event shape, cross-region routing, retry |
-| Báo cáo mỗi ngày | **Time trigger cron** | Timezone, duplicate run, lịch và dữ liệu |
-| Quét backlog mỗi 15 phút | **Time interval** | Overlap, deadline, partial progress |
-| Nhiều bước/compensation | Kết hợp trigger với **MQ/CloudFlow** | Orchestration và business transactions |
+| Accept request then return task ID | **HTTP async** or HTTP → MQ | Status 202 does not prove processing finished |
+| Upload image/video to OSS | **OSS ObjectCreated** | Filters, output prefix, loop prevention, idempotency |
+| Multi-region/multi-rule OSS events | **EventBridge OSS** | Event shape, cross-region routing, retries |
+| Daily report | **Time trigger cron** | Timezone, duplicate runs, schedule and data alignment |
+| Scan backlog every 15 minutes | **Time interval** | Overlaps, deadlines, partial progress |
+| Multi-step/compensation | Combine trigger with **MQ/CloudFlow** | Orchestration and business transactions |
 
 ~~~mermaid
 flowchart LR
   C["Partner webhook"] --> H["HTTP Trigger"] --> API["FC webhook"] --> MQ["MQ"]
   U["Upload input/a.jpg"] --> OSS["OSS Trigger"] --> IMG["FC thumbnail"] --> OUT["OSS output/a-small.jpg"]
-  T["02:00 mỗi ngày"] --> TIME["Time Trigger"] --> REP["FC reporting"] --> DB["RDS"]
+  T["02:00 daily"] --> TIME["Time Trigger"] --> REP["FC reporting"] --> DB["RDS"]
 ~~~
 
-Đừng nhét cả ba luồng vào một handler lớn chỉ vì FC cho phép gắn nhiều trigger. Mỗi luồng có **payload, xác thực, SLA và retry semantics khác nhau**.
+Do not cram all three flows into one huge handler just because FC lets you attach multiple triggers. Each flow has **different payloads, authentication, SLAs, and retry semantics**.
 
-## 4. Chuẩn bị Function Compute 3.0
+## 4. Preparing Function Compute 3.0
 
-### 4.1 Điều kiện và cấu hình ban đầu
+### 4.1 Prerequisites and Initial Setup
 
-1. Account có FC đã kích hoạt, chọn region, ví dụ **ap-southeast-1** (Singapore).
-2. Tạo RAM role vận hành/CI có quyền FC cần thiết; tách role deploy khỏi **function execution role**.
-3. Chọn runtime được hỗ trợ như Python built-in/event runtime, Node.js hoặc web/custom runtime.
-4. Xác định **handler**, code package, memory/vCPU, timeout và concurrency; cần đo chứ không chọn tùy ý.
-5. Nếu gọi RDS trong private VPC, cấu hình VPC/vSwitch/security group, DNS và network egress phù hợp.
-6. Bật **Simple Log Service (SLS)** và CloudMonitor; chọn log retention, alerts, cost tags và ngân sách.
-7. Tạo OSS bucket private hoặc các dịch vụ phụ trợ **chỉ nếu bài lab cần**, để tránh hóa đơn không mong muốn.
+1. Account with FC activated; select a region, e.g., **ap-southeast-1** (Singapore).
+2. Create an operations/CI RAM role with needed FC permissions; separate deploy role from **function execution role**.
+3. Choose a supported runtime such as Python built-in/event runtime, Node.js, or web/custom runtime.
+4. Define **handler**, code package, memory/vCPU, timeout, and concurrency; measure rather than guessing.
+5. If calling RDS inside a private VPC, configure VPC/vSwitch/security group, DNS, and suitable network egress.
+6. Enable **Simple Log Service (SLS)** and CloudMonitor; configure log retention, alerts, cost tags, and budgets.
+7. Create a private OSS bucket or supporting services **only if the lab requires them**, to avoid unwanted charges.
 
-### 4.2 Event function và web function
+### 4.2 Event Function and Web Function
 
-| Kiểu chạy | Cách nhận HTTP | Thích hợp |
+| Execution model | How HTTP is received | Suitable for |
 | --- | --- | --- |
-| FC 3.0 **built-in event runtime** | HTTP request được ánh xạ thành JSON **event** rồi chuyển tới handler | API nhỏ, webhook handler, thao tác xử lý event |
-| **Custom runtime/web function** | Chạy web server nhận request theo hợp đồng runtime FC | Flask/FastAPI/Express/Spring Boot hoặc framework tùy biến |
-| **Custom container** | Chạy web server/process trong container theo cấu hình FC | Image tự xây, dependency native hoặc runtime riêng |
+| FC 3.0 **built-in event runtime** | HTTP request mapped to JSON **event** passed to handler | Small APIs, webhook handlers, event processors |
+| **Custom runtime/web function** | Runs a web server receiving requests per FC runtime contract | Flask/FastAPI/Express/Spring Boot or custom frameworks |
+| **Custom container** | Runs web server/process in container per FC config | Custom images, native dependencies, or custom runtimes |
 
-**Không dùng code handler event để thay thẳng cho web server của custom runtime.** HTTP trigger của built-in runtime **FC 3.0 có mapping khác FC 2.0**, trong khi custom runtime/custom container dùng giao thức web tương ứng.
+**Do not drop an event handler directly in place of a custom runtime web server.** **FC 3.0 built-in runtime** HTTP triggers have different mappings than FC 2.0, while custom runtimes/custom containers use their corresponding web protocols.
 
-### 4.3 Tạo function và trigger từ console
+### 4.3 Creating a Function and Trigger from the Console
 
-Vào **Function Compute → Functions → Create Function**, chọn runtime, code/handler và cấu hình tài nguyên, execution role, networking, logs. Deploy function rồi mở **Function Details → Trigger → Create Trigger**. Mỗi trigger cần được chọn **version hoặc alias** đã kiểm thử thay vì tùy tiện trỏ tới LATEST ở production. Theo tài liệu quản lý triggers cập nhật 09/2026, một function hỗ trợ **tối đa 10 triggers**, nhưng các giới hạn riêng theo nguồn cũng có thể áp dụng.
+Go to **Function Compute → Functions → Create Function**, choose runtime, code/handler, and configure resources, execution role, networking, and logs. Deploy the function, then open **Function Details → Trigger → Create Trigger**. Each trigger should target a tested **version or alias** rather than carelessly pointing to LATEST in production. Per trigger management docs updated 09/2026, a function supports **up to 10 triggers**, though source-specific limits may also apply.
 
-## 5. HTTP Trigger: gọi function bằng HTTP(S)
+## 5. HTTP Trigger: Calling Functions via HTTP(S)
 
-HTTP trigger cung cấp **function URL** để nhận GET/POST/PUT/DELETE hoặc phương thức được bật. Đây là cách phù hợp khi ứng dụng cần response đồng bộ, hoặc muốn đẩy request vào xử lý bất đồng bộ rồi trả về task ID.
+An HTTP trigger provides a **function URL** to accept GET/POST/PUT/DELETE or enabled methods. This fits when an app needs synchronous responses, or wants to push requests into async processing and return a task ID.
 
-### 5.1 Thiết lập HTTP Trigger
+### 5.1 Configuring an HTTP Trigger
 
-Trên **Function Details → Trigger → Create Trigger → HTTP Trigger**:
+Under **Function Details → Trigger → Create Trigger → HTTP Trigger**:
 
-| Trường | Khuyến nghị | Ý nghĩa |
+| Field | Recommendation | Meaning |
 | --- | --- | --- |
-| Name | orders-http | Phân biệt trigger trong audit |
-| Version / Alias | prod đã kiểm thử | Tránh vô tình đưa LATEST chưa QA ra public |
-| Request Methods | GET và POST nếu đủ | Không mở mọi method khi không cần |
-| Authentication | Signature / JWT / Bearer | Ngăn caller không hợp lệ |
-| Disable Internet URL | Bật nếu không dùng public default endpoint | **Không tự chặn custom domain** |
-| Domain/TLS | HTTPS và custom domain được quản trị | Ổn định hostname, vận hành browser/API |
+| Name | orders-http | Distinguishes trigger in audits |
+| Version / Alias | Tested prod | Avoids accidentally exposing untested LATEST |
+| Request Methods | GET and POST if sufficient | Do not open all methods unnecessarily |
+| Authentication | Signature / JWT / Bearer | Blocks invalid callers |
+| Disable Internet URL | Enable if not using public default endpoint | **Does not auto-block custom domains** |
+| Domain/TLS | HTTPS and managed custom domain | Stable hostname, browser/API behavior |
 
-**No Authentication** nghĩa là bất kỳ ai truy cập endpoint đều có thể invoke nếu mạng cho phép. Với API xử lý hóa đơn/đơn hàng, phải xác thực trigger hoặc tại gateway/function và kiểm tra **business authorization**, rate limits, payload limits.
+**No Authentication** means anyone reaching the endpoint can invoke it if the network allows. For invoice/order APIs, enforce auth at the trigger or gateway/function and verify **business authorization**, rate limits, and payload limits.
 
-Theo tài liệu 09/2026, **Disable Internet URL** ngăn truy cập public default URL nhưng **custom domain access không bị vô hiệu hóa tự động**. FC có thể xoay VIP, nên không hardcode địa chỉ IP.
+Per 09/2026 docs, **Disable Internet URL** blocks access via the public default URL, but **custom domain access is not automatically disabled**. FC may rotate VIPs, so never hardcode IP addresses.
 
-### 5.2 Các phương thức xác thực
+### 5.2 Authentication Methods
 
-| Cơ chế | Phù hợp | Điều phải kiểm tra |
+| Mechanism | Suitable for | What must be checked |
 | --- | --- | --- |
-| **Signature Authentication** | Backend dùng Alibaba Cloud SDK/STS | Thời gian ký, headers, bảo vệ secret |
-| **JWT Authentication** | Client/identity provider phát JWT | Issuer, audience, expiry, signature, scopes |
-| **Bearer Authentication** | Caller có token được cấp | TTL, rotation, lưu token an toàn |
-| **No Authentication** | Endpoint public thực sự | Tự kiểm tra auth nghiệp vụ/WAF/rate limiting |
+| **Signature Authentication** | Backends using Alibaba Cloud SDK/STS | Signing timestamp, headers, secret protection |
+| **JWT Authentication** | Clients/identity providers issuing JWTs | Issuer, audience, expiry, signature, scopes |
+| **Bearer Authentication** | Callers with issued tokens | TTL, rotation, secure token storage |
+| **No Authentication** | Truly public endpoints | Implement business auth/WAF/rate limiting yourself |
 
-Với chữ ký, ưu tiên **STS credentials tạm** thay AccessKey dài hạn. JWT/Bearer xác thực caller nhưng **không thay phép kiểm tra người dùng có được xem một đơn hàng cụ thể hay không**.
+For signatures, prefer **temporary STS credentials** over long-lived AccessKeys. JWT/Bearer authenticates the caller, but **does not replace checking whether a user is authorized to view a specific order**.
 
-### 5.3 HTTP event của FC 3.0 built-in runtime
+### 5.3 FC 3.0 Built-In Runtime HTTP Event
 
-Một POST được chuyển thành payload JSON (lược giản):
+A POST is converted into a JSON payload (simplified):
 
 ~~~json
 {
@@ -168,12 +168,12 @@ Một POST được chuyển thành payload JSON (lược giản):
 }
 ~~~
 
-Đây là **subset minh họa**. Field **rawPath** có thể URL-encoded; **requestContext.http.path** là path đã được giải mã; body nhị phân có thể được Base64 hóa với **isBase64Encoded=true**. Không giả định body luôn là JSON hợp lệ hoặc headers luôn đủ.
+This is an **illustrative subset**. The **rawPath** field may be URL-encoded; **requestContext.http.path** is the decoded path; binary bodies may be Base64-encoded with **isBase64Encoded=true**. Do not assume the body is always valid JSON or that all headers are always present.
 
-### 5.4 Python handler built-in event function
+### 5.4 Python Built-In Event Function Handler
 
 ~~~python
-# index.py — cấu hình handler=index.handler cho FC built-in runtime
+# index.py — configure handler=index.handler for FC built-in runtime
 import base64
 import json
 import logging
@@ -208,23 +208,23 @@ def handler(event, context):
         if not isinstance(order_id, str) or not order_id.startswith("o-"):
             return http_response(400, {"error": "invalid_order_id"})
 
-        # Minh họa format thôi: production phải kiểm tra danh tính caller,
-        # quyền xem/chỉnh orderId, idempotency và validate schema chi tiết.
+        # Format illustration only: production must verify caller identity,
+        # permission on orderId, idempotency, and full schema validation.
         logger.info("request_validated")
         return http_response(200, {"accepted": True, "orderId": order_id})
     except (ValueError, TypeError, KeyError):
         return http_response(400, {"error": "invalid_request"})
 ~~~
 
-Đoạn trên **không phải API đặt hàng production hoàn chỉnh**. Cần auth/authz, schema validation, request size limit, chống replay, phương án database transaction và che PII trong logs. Handler trả **statusCode, headers, body** để FC map sang HTTP response; lỗi uncaught qua function URL có thể trả **502**, nên sử dụng **X-Fc-Request-Id** để truy log.
+The snippet above **is not a complete production ordering API**. You need auth/authz, schema validation, request size limits, replay protection, database transaction design, and PII redaction in logs. The handler returns **statusCode, headers, body** for FC to map to an HTTP response; uncaught errors via the function URL can return **502**, so use **X-Fc-Request-Id** to trace logs.
 
-### 5.5 HTTP đồng bộ và bất đồng bộ
+### 5.5 Synchronous and Asynchronous HTTP
 
-HTTP trigger mặc định **sync**. Nếu function hỗ trợ async invocation, gửi header **X-Fc-Invocation-Type: Async**:
+HTTP triggers are **sync** by default. If the function supports async invocation, send header **X-Fc-Invocation-Type: Async**:
 
 ~~~bash
-# Chỉ gọi URL của function lab đã được phép truy cập.
-# Thay FUNCTION_URL bằng endpoint thật; các lệnh chưa có auth headers.
+# Only call lab function URLs you are authorized to access.
+# Replace FUNCTION_URL with real endpoint; sample commands omit auth headers.
 curl -i -X POST "<FUNCTION_URL>/orders/validate" \
   -H "Content-Type: application/json" \
   -d '{"orderId":"o-123"}'
@@ -235,19 +235,19 @@ curl -i -X POST "<FUNCTION_URL>/orders/validate" \
   -d '{"orderId":"o-123"}'
 ~~~
 
-Với async, HTTP **202** chỉ báo **nhận yêu cầu vào xử lý bất đồng bộ**, **không chứng minh tác vụ thành công**; phải theo dõi async task/result destination, error metrics và business task ID. Nếu trigger yêu cầu JWT/Bearer/Signature, thêm credentials hợp lệ theo cơ chế đó, không dùng các lệnh mẫu để bỏ qua auth. Synchronous handler lỗi không được FC tự retry; client phải chọn chính sách retry và idempotency phù hợp.
+With async, HTTP **202** only indicates **the request was accepted for async processing**; it **does not prove the task succeeded**—you must track async task/result destinations, error metrics, and business task IDs. If the trigger requires JWT/Bearer/Signature, include valid credentials for that scheme; do not use sample commands to bypass auth. Failed synchronous handlers are not retried automatically by FC; the client must choose an appropriate retry and idempotency policy.
 
-### 5.6 Một số lưu ý HTTP riêng của FC
+### 5.6 FC-Specific HTTP Notes
 
-- **Content-Disposition** trên default function URL có thể khiến browser tải response như file; dùng custom domain nếu cần render web content.
-- CORS chỉ kiểm soát cross-origin browser behavior, không tự xác thực caller.
-- Headers bắt đầu bằng **X-Fc-** và một số headers hệ thống được FC quản lý, không nên override.
-- Không có bảo đảm cold start = 0; đo **p95/p99**, đặc biệt với JVM/Spring Boot hoặc image lớn.
-- Với webhook đến từ hệ thống đối tác, cần verify chữ ký/nonce/timestamp theo giao thức đối tác và **ghi idempotency key trước khi side effect**.
+- **Content-Disposition** on the default function URL can cause browsers to download the response as a file; use a custom domain when rendering web content.
+- CORS only governs cross-origin browser behavior; it does not authenticate callers.
+- Headers starting with **X-Fc-** and certain system headers are managed by FC and should not be overridden.
+- There is no zero cold-start guarantee; measure **p95/p99**, especially with JVM/Spring Boot or large images.
+- For partner webhooks, verify signature/nonce/timestamp per the partner's protocol and **record an idempotency key before side effects**.
 
-## 6. OSS Trigger: chạy function khi object thay đổi
+## 6. OSS Trigger: Running Functions When Objects Change
 
-**OSS trigger** dùng các sự kiện từ bucket để gọi FC. Ví dụ khi client upload ảnh vào **source/**, một function kiểm tra đầu vào, tạo thumbnail và lưu ảnh mới vào **processed/**. Với dữ liệu riêng tư, bucket vẫn có thể để **private và Block Public Access ON**, không cần mở quyền anonymous.
+An **OSS trigger** uses bucket events to invoke FC. For example, when a client uploads an image to **source/**, a function validates the input, generates a thumbnail, and saves the new image to **processed/**. For private data, the bucket can stay **private with Block Public Access ON**, without enabling anonymous access.
 
 ~~~mermaid
 sequenceDiagram
@@ -257,63 +257,63 @@ sequenceDiagram
   participant FC as FC thumbnail function
   participant DB as Metadata store
   User->>OSS: Signed PutObject source/a.jpg
-  OSS->>TR: ObjectCreated:PutObject nếu rule khớp
-  TR->>FC: Invoke với OSSEvents
+  OSS->>TR: ObjectCreated:PutObject if rule matches
+  TR->>FC: Invoke with OSSEvents
   FC->>OSS: GetObject source/a.jpg (execution role)
-  FC->>FC: Validate và resize
+  FC->>FC: Validate and resize
   FC->>OSS: PutObject processed/a-thumb.jpg
   FC->>DB: Atomic mark processed
-  Note over OSS,TR: processed/ không khớp filter source/
+  Note over OSS,TR: processed/ does not match source/ filter
 ~~~
 
-### 6.1 Các loại sự kiện OSS thường gặp
+### 6.1 Common OSS Event Types
 
-| Event | Khi nào phát sinh | Ghi chú |
+| Event | When emitted | Notes |
 | --- | --- | --- |
-| **oss:ObjectCreated:PutObject** | Upload bằng PutObject | Phù hợp SDK upload object thông thường |
-| **oss:ObjectCreated:PostObject** | Upload bằng HTML form | Cần nếu browser dùng form POST |
-| **oss:ObjectCreated:CompleteMultipartUpload** | Ghép xong các phần tải file lớn | Chỉ xử lý khi object hoàn chỉnh |
-| **oss:ObjectCreated:CopyObject** | Sao chép object | Có thể kích hoạt khi pipeline copy file |
-| **oss:ObjectRemoved:DeleteObject** | Xóa object | Xóa/chỉnh metadata hoặc index tương ứng |
-| **oss:ObjectCreated:*** | Nhóm thao tác tạo object | Bao phủ rộng, cần phân biệt semantics từng API |
+| **oss:ObjectCreated:PutObject** | Uploaded via PutObject | Suitable for standard SDK object uploads |
+| **oss:ObjectCreated:PostObject** | Uploaded via HTML form | Needed if browser uses form POST |
+| **oss:ObjectCreated:CompleteMultipartUpload** | Parts of large file finished assembling | Process only when object is complete |
+| **oss:ObjectCreated:CopyObject** | Object copied | Can trigger when pipelines copy files |
+| **oss:ObjectRemoved:DeleteObject** | Object deleted | Delete/update corresponding metadata or index |
+| **oss:ObjectCreated:*** | Group of object-creation operations | Broad coverage; distinguish each API's semantics |
 
-Đừng chỉ lắng nghe **PutObject** nếu SDK dùng **multipart upload**; nhiều file lớn chỉ tạo sự kiện cuối khi gọi **CompleteMultipartUpload**. Ngược lại, không coi sự kiện **UploadPart** là báo hiệu object đã sẵn sàng xử lý.
+Do not listen only to **PutObject** if the SDK uses **multipart upload**; many large files emit their final event only on **CompleteMultipartUpload**. Conversely, do not treat **UploadPart** events as indicating the object is ready for processing.
 
-### 6.2 Cấu hình native OSS trigger trên console
+### 6.2 Configuring a Native OSS Trigger in the Console
 
-1. Tạo một **event function** có handler như index.handler ở **ap-southeast-1**.
-2. Tạo OSS bucket lab private **cùng region**, ví dụ orders-media-lab (tên chỉ minh họa, phải thay bằng tên bucket có thật).
-3. Vào **Function Details → Trigger → Create Trigger → OSS**.
-4. Chọn bucket, event **oss:ObjectCreated:PutObject**; thêm **CompleteMultipartUpload** nếu nhu cầu có multipart.
-5. Đặt **Object Prefix: source/** và **Object Suffix: .jpg**; không bắt đầu prefix bằng **/** và không dùng regex.
-6. Chọn function version/alias phù hợp, kích hoạt trigger; cấp quyền event source invoke function theo role được tài liệu hướng dẫn, ví dụ **AliyunOSSEventNotificationRole**.
-7. Gắn **function execution role** chỉ có quyền **oss:GetObject** ở source/* và **oss:PutObject** ở processed/*.
-8. Dùng simulated event để kiểm tra parser, sau đó upload file thử thật để xác minh end-to-end.
+1. Create an **event function** with a handler like index.handler in **ap-southeast-1**.
+2. Create a private lab OSS bucket **in the same region**, e.g., orders-media-lab (illustrative name only; replace with a real bucket name).
+3. Go to **Function Details → Trigger → Create Trigger → OSS**.
+4. Select the bucket and **oss:ObjectCreated:PutObject**; add **CompleteMultipartUpload** if multipart uploads are expected.
+5. Set **Object Prefix: source/** and **Object Suffix: .jpg**; do not start the prefix with **/** and do not use regex.
+6. Select the appropriate function version/alias and enable the trigger; grant the event source permission to invoke the function using the documented role, e.g., **AliyunOSSEventNotificationRole**.
+7. Attach a **function execution role** with only **oss:GetObject** on source/* and **oss:PutObject** on processed/*.
+8. Use a simulated event to test the parser, then upload a real test file to verify end-to-end.
 
-**Giới hạn quan trọng:** native OSS trigger yêu cầu bucket và function **cùng region**; tối đa **10 native triggers cho mỗi bucket** theo tài liệu 2026. Mỗi native trigger hỗ trợ **một prefix và một suffix**, không có regex. Nếu tạo rule trùng hoặc chồng lấn **event type + prefix + suffix** với một native trigger có trước, việc tạo rule mới có thể bị từ chối.
+**Important limits:** Native OSS triggers require the bucket and function to be in the **same region**; up to **10 native triggers per bucket** per 2026 documentation. Each native trigger supports **one prefix and one suffix**, with no regex. Creating a new rule whose **event type + prefix + suffix** duplicates or overlaps an existing native trigger may be rejected.
 
-### 6.3 Chống loop khi function tự ghi output
+### 6.3 Preventing Loops When a Function Writes Output
 
 ~~~text
-Sai:
+Wrong:
   OSS upload source/a.jpg
-    → function ghi source/a-small.jpg
-    → function lại nhận source/a-small.jpg
-    → function ghi source/a-small-small.jpg
-    → ... liên tục, vừa lỗi nghiệp vụ vừa tăng chi phí.
+    → function writes source/a-small.jpg
+    → function receives source/a-small.jpg again
+    → function writes source/a-small-small.jpg
+    → ... continuously, breaking business logic and inflating costs.
 
-Đúng:
+Right:
   Trigger filter: source/ + .jpg
   Input:  source/a.jpg
   Output: processed/a-small.jpg
-  Output không nằm trong trigger filter.
+  Output does not match the trigger filter.
 ~~~
 
-Nên dùng **hai bucket tách biệt** khi dữ liệu đầu ra có yêu cầu bảo mật/retention khác input, hoặc tách **prefix không giao nhau**. Trong code, vẫn phải **kiểm tra lại bucket/key** và chặn tên file bất thường. Giới hạn concurrency, budget alerts, object size và rate limit để một vòng lặp hoặc event burst không gây hóa đơn ngoài dự kiến.
+Use **two separate buckets** when output data has different security/retention requirements than input, or separate **non-overlapping prefixes**. In code, still **re-verify bucket/key** and reject malformed filenames. Set concurrency limits, budget alerts, object size limits, and rate limits so a loop or event burst cannot cause runaway bills.
 
-### 6.4 Native OSSEvents: payload và handler
+### 6.4 Native OSSEvents: Payload and Handler
 
-Event native có root **events** là mảng, mỗi record có **eventName, eventTime, region, oss.bucket.name, oss.object.key** và các field khác:
+The native event has a root **events** array; each record includes **eventName, eventTime, region, oss.bucket.name, oss.object.key**, and other fields:
 
 ~~~json
 {
@@ -336,10 +336,10 @@ Event native có root **events** là mảng, mỗi record có **eventName, event
 }
 ~~~
 
-Đây là **payload rút gọn để học**, không phải toàn bộ cấu trúc JSON được OSS phát hành. Một invocation có thể chứa nhiều records; code cần lặp qua từng record và có chiến lược lỗi từng phần.
+This is an **abbreviated payload for learning**, not the entire JSON structure emitted by OSS. One invocation can contain multiple records; code must iterate through every record and handle partial failures.
 
 ~~~python
-# index.py — parser OSS native, CHƯA thực sự download/resize/upload
+# index.py — native OSS parser, does NOT actually download/resize/upload
 import json
 import logging
 
@@ -381,14 +381,14 @@ def handler(event, context):
     return {"acceptedRecords": accepted}
 ~~~
 
-Code trên chỉ giúp phân biệt **event structure và filtering**. Chưa có kiểm tra file độc hại, chưa thực hiện OSS SDK/credentials, chưa có atomic idempotency claim, chưa xử lý đầy đủ lỗi partial batch. Production cần xử lý URL-encoded key theo event spec và **không coi eTag luôn là hash MD5 hoặc khóa nghiệp vụ duy nhất**.
+The code above only distinguishes **event structure and filtering**. It lacks malicious file scanning, OSS SDK/credential calls, atomic idempotency claims, and full partial-batch error handling. Production code must handle URL-encoded keys per the event spec and **must not assume eTag is always an MD5 hash or unique business key**.
 
-### 6.5 Idempotency cho xử lý object
+### 6.5 Idempotency for Object Processing
 
-Một event có thể tới lại khi retry hoặc được gửi từ nhiều nguồn. Nên tạo **idempotency key** dựa trên danh tính object được xử lý, ví dụ:
+An event may arrive again on retry or from multiple sources. Build an **idempotency key** based on the identity of the object being processed, for example:
 
 ~~~text
-jobKey = hash(bucketName, objectKey, versionId hoặc định danh nội dung ổn định, operation)
+jobKey = hash(bucketName, objectKey, versionId or stable content identifier, operation)
 
 Business state:
   UNSEEN → PROCESSING → SUCCEEDED
@@ -396,40 +396,40 @@ Business state:
              └── timeout/recoverable failure → retryable
 ~~~
 
-- Dùng **unique constraint/conditional write/atomic claim** trong database để chỉ một worker sở hữu job.
-- Cần giải pháp cho claim bị kẹt nếu worker crash: lease/expiry, ownership token và retry có giới hạn.
-- Nếu output đã ghi OSS nhưng DB chưa commit, retry phải **kiểm tra output hiện có** hoặc tạo output bằng tên deterministic và operation idempotent.
-- Đừng dùng một biến global của function instance làm lock: FC có thể chạy nhiều instances độc lập.
-- Nếu input object có thể bị ghi đè trên cùng key, dùng versioning/định danh version thật để tránh event cũ xử lý nhầm nội dung mới.
+- Use a **unique constraint/conditional write/atomic claim** in the database so only one worker owns the job.
+- Handle stuck claims if a worker crashes: lease/expiry, ownership token, and bounded retries.
+- If output was written to OSS before the DB committed, retries must **check existing output** or use deterministic output names and idempotent operations.
+- Do not use a global variable inside a function instance as a lock: FC can run many independent instances.
+- If input objects can be overwritten at the same key, use versioning/true version identifiers to prevent stale events from processing newer content.
 
-## 7. Native OSS so với EventBridge-based OSS trigger
+## 7. Native OSS vs. EventBridge-Based OSS Trigger
 
-**EventBridge** hỗ trợ định tuyến OSS events trước khi gọi FC. So với native trigger, đường này mở rộng cách lọc và khả năng cross-region, nhưng có thêm các thành phần cấu hình, billing và failure semantics.
+**EventBridge** supports routing OSS events before invoking FC. Compared to native triggers, this path expands filtering and cross-region capabilities, while adding configuration components, billing, and failure semantics.
 
-| Tiêu chí | Native OSS trigger | EventBridge OSS trigger |
+| Criterion | Native OSS trigger | EventBridge OSS trigger |
 | --- | --- | --- |
-| Region | **Bucket và function cùng region** | Có thể triển khai định tuyến cross-region theo EventBridge |
-| Prefix/suffix | Một giá trị mỗi loại | **Nhiều prefix/suffix** |
-| Regular expressions | Không | Không |
-| Số trigger | Tối đa **10 native/bucket** | Có thể vượt giới hạn native; còn quota riêng của EventBridge |
-| Rule overlap | Tổ hợp event + prefix + suffix trùng/overlap bị kiểm tra | Có thể có nhiều event rules cùng match, cần kiểm soát duplicate |
-| Payload | **OSSEvents** root events | **CloudEvents** hoặc **RawData** được chọn |
-| Invocation mode | Theo cấu hình native tích hợp | Hỗ trợ sync/async tại phần cấu hình EventBridge trigger |
-| Retry/DLQ | Theo cơ chế invoke và event source | Có advanced trigger settings và EventBridge policies |
-| Phí | OSS requests + FC + logs/network | Có thể thêm EventBridge usage và các đích/queues liên quan |
+| Region | **Bucket and function in same region** | Supports cross-region routing via EventBridge |
+| Prefix/suffix | One value of each type | **Multiple prefixes/suffixes** |
+| Regular expressions | No | No |
+| Trigger limit | Up to **10 native/bucket** | Can exceed native limit; subject to EventBridge quotas |
+| Rule overlap | Duplicate/overlapping event + prefix + suffix checked | Multiple event rules may match; duplicates must be controlled |
+| Payload | **OSSEvents** root events | Selectable **CloudEvents** or **RawData** |
+| Invocation mode | Per native integration config | Supports sync/async in EventBridge trigger config |
+| Retry/DLQ | Per invocation mechanism and event source | Has advanced trigger settings and EventBridge policies |
+| Cost | OSS requests + FC + logs/network | May add EventBridge usage and related destinations/queues |
 
-### 7.1 Cấu hình EventBridge-based OSS
+### 7.1 Configuring EventBridge-Based OSS
 
-1. Kích hoạt **EventBridge** và cho phép các role/service-linked permissions được yêu cầu.
-2. Vào **FC → Functions → Function Details → Trigger → Create Trigger** rồi chọn trigger OSS theo đường **EventBridge-based**.
-3. Chọn bucket, **một hoặc nhiều** prefixes/suffixes, OSS event types.
-4. Chọn **CloudEvents hoặc RawData** push format phù hợp với parser của handler.
-5. Chọn sync/async và cấu hình retry/dead-letter/failure route theo khả năng của trigger.
-6. Test bằng event mẫu và event OSS thật, kiểm tra logs và event bus metrics.
+1. Activate **EventBridge** and grant required roles/service-linked permissions.
+2. Go to **FC → Functions → Function Details → Trigger → Create Trigger** and select the **EventBridge-based** OSS trigger.
+3. Choose the bucket, **one or more** prefixes/suffixes, and OSS event types.
+4. Choose **CloudEvents or RawData** push format matching the handler's parser.
+5. Choose sync/async and configure retry/dead-letter/failure routing as supported by the trigger.
+6. Test with sample events and real OSS events; inspect logs and event bus metrics.
 
-**CloudEvents không giống OSSEvents native.** Nếu chuyển function từ native sang EventBridge mà không sửa handler, lỗi parse root events là tình huống thường gặp. EventBridge trigger có thể cần một khoảng thời gian ngắn sau tạo mới bắt đầu nhận event (tài liệu nêu khoảng 30 giây); đừng dùng khoảng trễ này làm SLA.
+**CloudEvents does not match native OSSEvents.** Switching a function from native to EventBridge without updating the handler commonly causes root `events` parsing failures. An EventBridge trigger may take a short interval after creation before receiving events (documentation notes about 30 seconds); do not rely on this delay as an SLA.
 
-### 7.2 Ví dụ CloudEvents (rút gọn)
+### 7.2 CloudEvents Example (Abbreviated)
 
 ~~~json
 {
@@ -449,61 +449,61 @@ Business state:
 }
 ~~~
 
-EventBridge có thêm metadata như **subject, aliyunaccountid, region** tùy cấu hình; **RawData** bỏ lớp CloudEvents metadata theo chế độ chọn. Handler production phải đọc **schema thực tế từ Test Function** của chính trigger đang dùng, validate **source/type/bucket** và bảo vệ khỏi duplicate.
+EventBridge includes additional metadata such as **subject, aliyunaccountid, region** depending on configuration; **RawData** strips the CloudEvents metadata wrapper depending on the selected mode. Production handlers must inspect the **actual schema from Test Function** for the exact trigger in use, validate **source/type/bucket**, and guard against duplicates.
 
-### 7.3 Một event cần kích hoạt nhiều công việc?
+### 7.3 One Event Triggering Multiple Jobs?
 
-Nếu cùng một ObjectCreated phải đồng thời tạo thumbnail, scan virus và lập search index:
+If a single ObjectCreated event must simultaneously generate thumbnails, scan for viruses, and update a search index:
 
-- Có thể dùng **EventBridge rules** để fan-out tới các function khác nhau.
-- Hoặc có một function nhận event và phát message tới MQ để các consumers độc lập xử lý.
-- Tách trách nhiệm, quyền và retry: lỗi thumbnail không nhất thiết khiến scan virus bị chạy lại.
-- Không tạo nhiều native OSS triggers trùng rule rồi dựa vào thứ tự xử lý không được cam kết.
+- Use **EventBridge rules** to fan out to different functions.
+- Or have one function receive the event and publish a message to MQ for independent consumers.
+- Separate responsibilities, permissions, and retries: a thumbnail failure should not force virus scanning to re-run.
+- Do not create multiple native OSS triggers with identical rules and rely on unguaranteed processing order.
 
-## 8. Time Trigger: chạy function định kỳ
+## 8. Time Trigger: Running Functions Periodically
 
-**Time trigger** gọi function tại một thời điểm hoặc theo chu kỳ, không cần HTTP client hay OSS upload. Các trường hợp điển hình: tổng hợp báo cáo mỗi đêm, dọn dữ liệu hết hạn, kiểm tra trạng thái hợp đồng, cập nhật cache, gửi thông báo định kỳ.
+A **Time trigger** invokes a function at a specific time or interval without an HTTP client or OSS upload. Typical use cases: nightly report aggregation, cleaning expired data, checking contract statuses, refreshing caches, and sending periodic notifications.
 
-### 8.1 Ba kiểu lịch
+### 8.1 Three Schedule Types
 
-| Kiểu | Ví dụ | Khi dùng |
+| Type | Example | When to use |
 | --- | --- | --- |
-| **Interval** | Mỗi 15 phút | Poll backlog nhỏ/đồng bộ dữ liệu theo nhịp |
-| **Select Custom Time** | Mỗi ngày 02:00 theo múi giờ chọn | Lịch nghiệp vụ dễ kiểm tra trên UI |
-| **Custom Cron** | Cron 6 trường của FC và timezone | Lịch nhiều điều kiện/giờ chính xác |
+| **Interval** | Every 15 minutes | Small backlog polling / periodic data sync |
+| **Select Custom Time** | Daily at 02:00 in chosen timezone | Business schedules easy to verify in UI |
+| **Custom Cron** | FC 6-field cron and timezone | Complex schedules/exact times |
 
-**Cron của FC không nhất thiết giống cron 5 trường trên Linux**. Tài liệu FC dùng **sáu thành phần**, ví dụ **0 0 4 * * *** để chạy lúc 04:00 UTC mỗi ngày:
+**FC cron is not necessarily identical to 5-field Linux cron.** FC documentation uses **six fields**, for example **0 0 4 * * *** to run at 04:00 UTC every day:
 
 ~~~text
 0    0    4    *    *    *
-giây phút giờ  ngày tháng thứ
+sec  min  hour day  mon  weekday
 
-# 02:00 giờ Việt Nam (UTC+7) = 19:00 UTC ngày trước.
+# 02:00 Vietnam time (UTC+7) = 19:00 UTC the previous day.
 0 0 19 * * *
 
-# Minh họa có timezone định danh, nếu region hỗ trợ cú pháp CRON_TZ:
+# Illustrative named timezone, if region supports CRON_TZ syntax:
 CRON_TZ=Asia/Ho_Chi_Minh 0 0 2 * * *
 
-# Mỗi 15 phút có thể chọn Interval=15 minutes trong console,
-# hoặc cú pháp @every 15m nếu API/trigger mode đang dùng hỗ trợ.
+# Every 15 minutes can use Interval=15 minutes in console,
+# or @every 15m syntax if supported by the API/trigger mode in use.
 ~~~
 
-**Mốc giờ Việt Nam:** 02:00 ngày 30/11 tại TP.HCM tương ứng **19:00 UTC ngày 29/11**. Vì cron UTC chạy theo ngày UTC, phải kiểm tra lịch qua **lần chạy thật** hoặc công cụ kiểm tra cron, nhất là các biểu thức ngày đầu tháng/cuối tháng.
+**Vietnam time milestone:** 02:00 on November 30 in HCMC corresponds to **19:00 UTC on November 29**. Because UTC cron evaluates against UTC dates, verify schedules via **actual runs** or a cron validator, especially for first-of-month or end-of-month expressions.
 
-Theo tài liệu **Time triggers** cập nhật 19/03/2026, cron chạy theo **UTC mặc định**, còn **CRON_TZ** cho phép chọn múi giờ khi cấu hình tương ứng được hỗ trợ. Với múi giờ có **DST**, một thời điểm local có thể lặp hoặc bị bỏ qua khi chuyển giờ; cần chọn lịch tránh khoảng giao mùa. **Asia/Ho_Chi_Minh** hiện không dùng DST, nhưng vẫn nên lưu triggerTime UTC để kiểm toán.
+Per **Time triggers** documentation updated 2026-03-19, cron runs in **UTC by default**, while **CRON_TZ** allows selecting a timezone when supported by the corresponding configuration. In timezones with **DST**, a local timestamp can repeat or be skipped during clock transitions; schedule away from transition windows. **Asia/Ho_Chi_Minh** currently has no DST, though you should still log UTC triggerTime for auditing.
 
-### 8.2 Cấu hình Time Trigger trong Console
+### 8.2 Configuring a Time Trigger in the Console
 
-1. Chọn **Functions → function báo cáo → Trigger → Create Trigger → Time Trigger**.
-2. Đặt name **daily-report**, chọn version/alias đã kiểm thử.
-3. Chọn **Interval, Custom Time** hoặc **Custom Settings/Cron Expression**.
-4. Thiết lập timezone rõ ràng; với báo cáo 02:00 giờ Việt Nam, tránh vô tình đặt 02:00 UTC thành **09:00 giờ Việt Nam**.
-5. Chọn **Trigger Message** ngắn, ví dụ tên công việc hoặc khoảng kỳ báo cáo. Giới hạn payload theo docs là **128 KB**; không đưa passwords/AccessKeys.
-6. Tạo trigger, xem **next execution** nếu UI hiển thị, chạy Test Function với sample event và theo dõi lần chạy thực tế.
+1. Select **Functions → reporting function → Trigger → Create Trigger → Time Trigger**.
+2. Set name **daily-report** and choose a tested version/alias.
+3. Choose **Interval, Custom Time**, or **Custom Settings/Cron Expression**.
+4. Set the timezone explicitly; for a 02:00 Vietnam time report, avoid accidentally setting 02:00 UTC which fires at **09:00 Vietnam time**.
+5. Set a concise **Trigger Message**, such as job name or reporting period. Payload limit per docs is **128 KB**; never include passwords/AccessKeys.
+6. Create the trigger, check **next execution** if shown by the UI, run Test Function with a sample event, and monitor the actual trigger firing.
 
-### 8.3 Timer event format
+### 8.3 Timer Event Format
 
-Time trigger truyền JSON có các trường **triggerTime, triggerName, payload**:
+A Time trigger passes JSON with fields **triggerTime, triggerName, payload**:
 
 ~~~json
 {
@@ -513,12 +513,12 @@ Time trigger truyền JSON có các trường **triggerTime, triggerName, payloa
 }
 ~~~
 
-**payload là string do người tạo trigger nhập**, có thể chứa một chuỗi JSON-serialized. Nếu dùng JSON bên trong payload, parse thêm lần nữa; đừng giả định payload luôn là object. TriggerTime là thời điểm được scheduler phát, **không tự bằng business_date** khi cần tổng hợp theo múi giờ.
+**payload is a string entered by the trigger creator**, which may contain a JSON-serialized string. If using JSON inside payload, parse it a second time; never assume payload is always an object. TriggerTime is when the scheduler fired, **not automatically equal to business_date** when aggregating by timezone.
 
-### 8.4 Python handler kiểm tra lịch (lab)
+### 8.4 Python Handler Validating Schedule (Lab)
 
 ~~~python
-# index.py — Event Function Python built-in
+# index.py — Python built-in Event Function
 import json
 import logging
 from datetime import datetime, timezone
@@ -539,136 +539,136 @@ def handler(event, context):
     if params.get("job") != "orders-daily-report":
         raise ValueError("Unexpected job type")
 
-    # Production: xác định business_date theo Asia/Ho_Chi_Minh,
-    # atomic claim (job_name, business_date), chạy truy vấn read-only,
-    # ghi báo cáo OSS và commit trạng thái thành công.
+    # Production: compute business_date in Asia/Ho_Chi_Minh,
+    # atomic claim (job_name, business_date), run read-only query,
+    # write report to OSS, and commit success status.
     log.info("daily report scheduled at %s", trigger_time)
     return {"accepted": True, "triggerTime": trigger_time}
 ~~~
 
-Đoạn code chỉ parse/validate, **chưa tổng hợp dữ liệu RDS**; phải có role, connection/timeouts, retry/idempotency và business_date calculation. Nếu timer dùng trigger message không phải JSON, sửa parser cho đúng. Không log toàn bộ payload nếu nó chứa dữ liệu nhạy cảm.
+This snippet only parses/validates and **does not aggregate RDS data yet**; it requires roles, connection/timeouts, retry/idempotency, and business_date calculation. If the timer uses a non-JSON trigger message, adjust the parser accordingly. Do not log the entire payload if it contains sensitive data.
 
-### 8.5 Overlapping runs: một cron không bảo đảm chạy độc quyền
+### 8.5 Overlapping Runs: A Cron Does Not Guarantee Exclusive Execution
 
-Ví dụ job chạy **20 phút** nhưng trigger đặt mỗi **15 phút**; invocation thứ hai có thể bắt đầu khi job trước chưa hoàn tất. Giải pháp:
+Suppose a job runs for **20 minutes** while the trigger fires every **15 minutes**; the second invocation can start before the first completes. Solutions:
 
-- Chọn interval lớn hơn thời gian xử lý tối đa nếu có thể.
-- Dùng **distributed lock** trong RDS/Redis/Tablestore với lease, fencing token và kiểm tra hết hạn.
-- Dùng **unique key theo job_name + business_date/time_window** để retry không tạo báo cáo trùng.
-- Nếu workload quá dài, timer chỉ **enqueue công việc** vào MQ/CloudFlow hoặc async task, không giữ toàn bộ logic trong một invocation.
-- Nếu job đã chạy trễ, phải có chiến lược **catch-up/backfill** chứ không mặc định scheduler sẽ bù đủ mọi kỳ.
+- Choose an interval larger than max processing duration when possible.
+- Use a **distributed lock** in RDS/Redis/Tablestore with a lease, fencing token, and expiry checks.
+- Use a **unique key on job_name + business_date/time_window** so retries do not generate duplicate reports.
+- If the workload is too long, have the timer only **enqueue the job** into MQ/CloudFlow or an async task rather than running all logic in one invocation.
+- If a job runs late, have a **catch-up/backfill** strategy rather than assuming the scheduler will replay all missed periods.
 
 ~~~text
-Trigger: mỗi 15 phút
-Job A bắt đầu 01:00, kết thúc 01:20
-Job B bắt đầu 01:15 → có 5 phút overlap
+Trigger: every 15 minutes
+Job A starts 01:00, finishes 01:20
+Job B starts 01:15 → 5-minute overlap
 
-Không dùng biến global locked=True trong function:
-FC có thể tạo nhiều runtime instances đồng thời.
-Phải dùng một datastore/lock service có thao tác atomic.
+Do not use a global variable locked=True in the function:
+FC can spin up multiple concurrent runtime instances.
+Use a datastore/lock service with atomic operations.
 ~~~
 
-## 9. Phân quyền và bảo mật xuyên suốt ba trigger
+## 9. Permissions and Security Across All Three Triggers
 
-Serverless giảm trách nhiệm **quản trị OS và compute nền**, nhưng không giảm trách nhiệm **IAM, dữ liệu, network và xác thực ứng dụng**. Một function bị cấp OSS FullAccess rồi mở HTTP endpoint No Authentication là cấu hình rủi ro nghiêm trọng dù server nền được quản lý.
+Serverless reduces responsibility for **managing the OS and underlying compute**, but does not reduce responsibility for **IAM, data, networking, and application authentication**. A function granted OSS FullAccess with an HTTP endpoint set to No Authentication is a severe risk even though the underlying server is managed.
 
-### 9.1 Hai hướng quyền độc lập
+### 9.1 Two Independent Permission Directions
 
 ~~~mermaid
 flowchart LR
     SOURCE["OSS / EventBridge / HTTP Caller / Scheduler"] --> INVOKE["Trigger invokes FC"]
     INVOKE --> FUNC["FC function"]
     FUNC --> DATA["OSS / RDS / SLS / MQ"]
-    GRANT["Trigger permission / service role"] -. "Cho phép invoke" .-> INVOKE
-    EXEC["Function execution role + STS"] -. "Cho phép API Get/Put" .-> DATA
+    GRANT["Trigger permission / service role"] -. "Allows invoke" .-> INVOKE
+    EXEC["Function execution role + STS"] -. "Allows Get/Put API" .-> DATA
 ~~~
 
-| Đối tượng | Quyền cần có | Tránh |
+| Subject | Required permissions | Avoid |
 | --- | --- | --- |
-| OSS trigger/service role | Gọi function theo tích hợp được hỗ trợ | Quyền đọc/xóa toàn bộ bucket nếu chỉ invoke |
-| Execution role xử lý ảnh | GetObject input prefix; PutObject output prefix | OSS FullAccess, RAM AdministratorAccess |
-| Execution role báo cáo | Đọc dữ liệu cần thiết và PutObject đúng prefix | Quyền xóa cả database/bucket |
-| HTTP backend caller | Invoke function + identity/auth hợp lệ | AccessKey root gắn vào client |
-| CI/CD deployer | Deploy functions/triggers đúng dự án | Quản trị mọi cloud services |
-| Người dùng cuối | Quyền nghiệp vụ qua API/STS/presigned URL | Bí mật của function role |
+| OSS trigger/service role | Invoke function via supported integration | Read/delete access on entire bucket if only invoking |
+| Image-processing execution role | GetObject input prefix; PutObject output prefix | OSS FullAccess, RAM AdministratorAccess |
+| Reporting execution role | Read required data and PutObject on exact prefix | Permission to delete entire databases/buckets |
+| HTTP backend caller | Invoke function + valid identity/auth | Root AccessKey embedded in client |
+| CI/CD deployer | Deploy functions/triggers in specific project | Admin access across all cloud services |
+| End user | Business permissions via API/STS/presigned URL | Secrets belonging to function role |
 
-**Execution role** cấp STS credentials tạm qua context/SDK được hỗ trợ. Không hardcode AccessKey trong code package, image, logs, configuration hoặc Dockerfile.
+The **execution role** supplies temporary STS credentials via supported context/SDK mechanisms. Never hardcode AccessKeys in code packages, images, logs, config, or Dockerfiles.
 
-### 9.2 Bảo vệ OSS và HTTP inbound
+### 9.2 Securing OSS and Inbound HTTP
 
-1. OSS bucket **private**, bật **Block Public Access** khi không cần public.
-2. Function chỉ đọc **source/** và ghi **processed/**, không được thay bucket ACL.
-3. Dùng HTTPS, authN ở HTTP trigger/gateway hoặc function, authZ theo **user/tenant/resource**.
-4. Ngăn replay webhook với **timestamp + signature + nonce**, lưu idempotency key theo thời hạn hợp lý.
-5. Rate limit/WAF cho public HTTP endpoint; giới hạn body và loại dữ liệu.
-6. Không tin **CORS** là firewall hoặc authorization: non-browser clients không bị ràng buộc bởi CORS.
-7. Khi dùng OSS event, kiểm tra lại **object existence, version, size, MIME** và content, không chỉ tin metadata trong event.
-8. Mã hóa khi lưu/truyền theo yêu cầu, gắn backup/versioning và retention cho dữ liệu quan trọng.
+1. Keep the OSS bucket **private** with **Block Public Access** enabled when public access is unnecessary.
+2. The function only reads **source/** and writes **processed/**, and must not alter bucket ACLs.
+3. Use HTTPS, authN at the HTTP trigger/gateway or function, and authZ per **user/tenant/resource**.
+4. Prevent webhook replay with **timestamp + signature + nonce**, storing idempotency keys for a reasonable TTL.
+5. Apply rate limiting/WAF to public HTTP endpoints; cap body size and data types.
+6. Never treat **CORS** as a firewall or authorization: non-browser clients are not bound by CORS.
+7. On OSS events, re-verify **object existence, version, size, MIME**, and content rather than trusting event metadata alone.
+8. Encrypt data in transit/at rest as required, and configure backups/versioning and retention for critical data.
 
-### 9.3 Network dependencies
+### 9.3 Network Dependencies
 
-| Đích của function | Điều cần kiểm tra |
+| Function target | What to check |
 | --- | --- |
 | RDS private endpoint | VPC/vSwitch/SG, route, DNS, DB auth, connection timeout |
-| OSS internal endpoint | Đúng region, execution role, đường private nếu hỗ trợ |
-| External webhook/API | Egress qua Internet/NAT theo FC/VPC mode, TLS, allowlists |
-| SLS | Quyền ghi log, retention, không lộ secrets |
-| MQ/EventBridge | Trigger/service role, queue/bus quotas và destination policies |
+| OSS internal endpoint | Matching region, execution role, private path if supported |
+| External webhook/API | Internet/NAT egress per FC/VPC mode, TLS, allowlists |
+| SLS | Log write permission, retention, no leaked secrets |
+| MQ/EventBridge | Trigger/service role, queue/bus quotas, and destination policies |
 
-**Cold starts cùng hàng trăm instances** có thể tạo quá nhiều kết nối RDS. Giới hạn database connections, dùng proxy/queue/concurrency và kiểm thử tải đột biến. Không tạo connection hoặc pool không giới hạn ở mỗi invocation.
+**Simultaneous cold starts across hundreds of instances** can open too many RDS connections. Cap database connections, use proxies/queues/concurrency controls, and test traffic spikes. Never create unbounded connections or pools per invocation.
 
-## 10. Retry, idempotency và xử lý lỗi
+## 10. Retries, Idempotency, and Error Handling
 
-**Event được nhận không đồng nghĩa side effect chỉ xảy ra đúng một lần.** Với OSS/EventBridge/async, lời gọi có thể được gửi lại; với HTTP, client tự retry sau timeout. Handler phải thiết kế kết quả **idempotent** để không tạo thêm hóa đơn, tăng số dư hoặc ghi trùng object.
+**Receiving an event does not mean side effects execute only once.** With OSS/EventBridge/async, invocations can be redelivered; with HTTP, clients retry after timeouts. Handlers must be designed for **idempotent** outcomes so they do not create extra invoices, double-credit balances, or write duplicate objects.
 
-### 10.1 Các tình huống cần phòng thủ
+### 10.1 Scenarios Requiring Defense
 
-| Trường hợp | Nguy cơ | Biện pháp |
+| Scenario | Risk | Mitigation |
 | --- | --- | --- |
-| HTTP client timeout sau khi function commit | Client gửi lại POST | Idempotency-Key + kết quả được lưu |
-| OSS event retry/duplicate | Cùng ảnh xử lý hai lần | Unique key theo object/version |
-| Async handler ném lỗi | FC retry nhiều lần | Bounded retries, backoff, failure destination |
-| Quota concurrency bị vượt | Backlog và latency tăng | Concurrency limit, queue metrics, circuit breaker |
-| Timer chạy lâu hơn interval | Hai invocation cùng business period | Distributed lease/lock + unique key |
-| Output đã PutObject rồi DB commit thất bại | Retry ghi lặp | Output deterministic, conditional commit/reconciliation |
+| HTTP client times out after function commits | Client resends POST | Idempotency-Key + stored result |
+| OSS event retry/duplicate | Same image processed twice | Unique key per object/version |
+| Async handler throws error | FC retries multiple times | Bounded retries, backoff, failure destination |
+| Concurrency quota exceeded | Backlog and latency rise | Concurrency limit, queue metrics, circuit breaker |
+| Timer runs longer than interval | Two invocations for same business period | Distributed lease/lock + unique key |
+| Output PutObject succeeded, DB commit failed | Retry writes duplicate | Deterministic output, conditional commit/reconciliation |
 
-### 10.2 HTTP sync và idempotency key
+### 10.2 Sync HTTP and Idempotency Keys
 
-**Synchronous invocation không được FC tự retry**. Caller nên retry 429/5xx với backoff + jitter và giới hạn số lần, nhưng tránh retry 400 khi input sai. Với POST tạo order/task:
+**Synchronous invocations are not automatically retried by FC.** Callers should retry 429/5xx with backoff + jitter and a retry limit, while avoiding retries on 400 invalid input. For order/task creation POSTs:
 
 ~~~text
 idempotency_key = tenant_id + ":" + caller_key
 
 Atomic business state:
-  IF key chưa tồn tại:
+  IF key does not exist:
      INSERT key, status=PROCESSING
-     thực hiện nghiệp vụ với transaction/outbox thích hợp
+     execute business logic with proper transaction/outbox
      UPDATE key, status=SUCCEEDED, result=...
   ELSE:
-     RETURN kết quả/trạng thái đã lưu
+     RETURN stored result/status
 ~~~
 
-Không chỉ SELECT rồi INSERT không đồng bộ: hai concurrent calls có thể cùng thấy key chưa có. Dùng unique constraint/conditional write và xử lý lock lease, TTL, lỗi giữa hai bước.
+Do not just SELECT then INSERT non-atomically: two concurrent calls can both see the key missing. Use unique constraints/conditional writes and handle lock leases, TTLs, and mid-step failures.
 
-### 10.3 Asynchronous retry và failure destinations
+### 10.3 Asynchronous Retries and Failure Destinations
 
-Theo tài liệu **FC Asynchronous invocation** cập nhật **29/10/2026**:
+Per **FC Asynchronous invocation** documentation updated **2026-10-29**:
 
-- Lỗi handler thường có **3 retries mặc định**, có thể cấu hình phù hợp từng chế độ.
-- Throttling do concurrency có cơ chế retry/backoff và thời hạn riêng.
-- Có thể đặt **maximum message lifetime** để tránh chạy task quá cũ.
-- **Success/failure destinations** có thể gửi kết quả/context tới FC, EventBridge hoặc MQ theo dịch vụ được hỗ trợ.
-- **Task Mode** cho phép xem Enqueued, Running, Succeeded, Failed và trạng thái khác của async tasks.
+- Handler errors typically have **3 default retries**, configurable per mode.
+- Concurrency throttling has separate retry/backoff and duration rules.
+- You can set a **maximum message lifetime** to avoid executing stale tasks.
+- **Success/failure destinations** can send results/context to FC, EventBridge, or MQ per supported services.
+- **Task Mode** lets you inspect Enqueued, Running, Succeeded, Failed, and other async task states.
 
-Không gộp retry của **event source**, **EventBridge**, **FC async** và **business application** thành một số lần cố định. Ghi rõ các tầng retry trong runbook, thử lỗi có chủ đích trong lab.
+Do not lump retries across **event source**, **EventBridge**, **FC async**, and **business application** into one fixed number. Document each retry layer in the runbook and intentionally test failures in the lab.
 
-### 10.4 Poison events, DLQ và replay
+### 10.4 Poison Events, DLQs, and Replay
 
-1. Phân biệt **permanent error** (schema sai, file độc hại, format không hỗ trợ) và **transient error** (OSS/RDS timeout).
-2. Với permanent error, đưa vào quarantine/failure route thay vì lặp mãi.
-3. Với transient error, retry có giới hạn, exponential backoff + jitter.
-4. Sau khi quá ngưỡng, đẩy **failure destination/DLQ** theo cơ chế đã cấu hình; gửi alert và giữ context tối thiểu.
-5. Cung cấp công cụ replay được kiểm soát, không tạo thêm tác dụng phụ khi xử lý lại.
+1. Distinguish **permanent errors** (bad schema, malicious file, unsupported format) from **transient errors** (OSS/RDS timeout).
+2. For permanent errors, route to quarantine/failure handling instead of looping forever.
+3. For transient errors, retry with bounded attempts, exponential backoff + jitter.
+4. Once thresholds are exceeded, send to the configured **failure destination/DLQ**; fire alerts and retain minimal context.
+5. Provide a controlled replay tool that causes no extra side effects when reprocessing.
 
 ~~~mermaid
 flowchart TD
@@ -683,22 +683,22 @@ flowchart TD
     RETRY -->|No| DLQ["Failure destination + alert"]
 ~~~
 
-Sơ đồ là **logic ứng dụng đề xuất**, không phải mọi loại trigger đều có DLQ tự động. Phải cấu hình callback/failure destination hoặc EventBridge/MQ theo khả năng thực tế.
+The diagram shows **recommended application logic**; not every trigger type has an automatic DLQ. Configure callbacks/failure destinations or EventBridge/MQ according to actual capabilities.
 
-## 11. Logging, tracing và monitoring
+## 11. Logging, Tracing, and Monitoring
 
-| Lớp | Metrics và logs | Mục đích |
+| Layer | Metrics and logs | Purpose |
 | --- | --- | --- |
-| FC execution | Invocations, errors, duration p50/p95/p99 | Phát hiện lỗi/độ trễ |
-| Compute | Memory/vCPU, cold start, concurrency | Sizing và quota |
-| HTTP | 4xx/5xx, latency, request ID | Auth, validation, timeout |
-| OSS | New objects, matched events, output counts, PUT/GET | Không bỏ sót event hoặc loop |
-| Timer | Scheduled counts, actual start, last successful business period | Missed và overlapping runs |
-| Async | Queue age, retry, failed/expired, task status | Reliability và backlog |
-| Dependencies | RDS connections, OSS latency, MQ backlog | Tránh nhầm lỗi downstream là lỗi FC |
-| Billing | CU, min/resident instances, SLS/NAT/OSS usage | Chi phí thật |
+| FC execution | Invocations, errors, duration p50/p95/p99 | Detect errors/latency |
+| Compute | Memory/vCPU, cold starts, concurrency | Sizing and quotas |
+| HTTP | 4xx/5xx, latency, request ID | Auth, validation, timeouts |
+| OSS | New objects, matched events, output counts, PUT/GET | Ensure no missed events or loops |
+| Timer | Scheduled counts, actual start, last successful business period | Missed and overlapping runs |
+| Async | Queue age, retries, failed/expired, task status | Reliability and backlogs |
+| Dependencies | RDS connections, OSS latency, MQ backlog | Avoid mistaking downstream errors for FC errors |
+| Billing | CU, min/resident instances, SLS/NAT/OSS usage | True cost visibility |
 
-### 11.1 Log có cấu trúc
+### 11.1 Structured Logs
 
 ~~~json
 {
@@ -712,44 +712,44 @@ Sơ đồ là **logic ứng dụng đề xuất**, không phải mọi loại tr
 }
 ~~~
 
-Không log toàn bộ HTTP Authorization, STS tokens, presigned URLs, ảnh hay thông tin hóa đơn. Dùng **request ID** từ function URL/logs và **OSS event ID / EventBridge event ID** để nối một giao dịch qua nhiều bước.
+Do not log full HTTP Authorization headers, STS tokens, presigned URLs, images, or invoice details. Use the **request ID** from function URL/logs and the **OSS event ID / EventBridge event ID** to correlate a transaction across steps.
 
-### 11.2 Các cảnh báo cơ bản
+### 11.2 Essential Alerts
 
-- HTTP 5xx hoặc timeout vượt ngưỡng ở cửa sổ 5–10 phút.
-- Có OSS PutObject thử nghiệm nhưng không thấy function invocation.
-- Số invocations tăng gấp nhiều lần số source objects mới (nghi loop).
-- Async failure destination tăng liên tục hoặc queue age vượt SLO.
-- Timer đã qua giờ nhưng chưa có **last_successful_business_period**.
-- RDS connection spike, OSS AccessDenied, SLS logging bị tắt.
-- Phí compute/OSS/NAT vượt ngân sách hoặc tạo warm instances ngoài ý muốn.
+- HTTP 5xx or timeouts exceeding threshold over a 5–10 minute window.
+- Test OSS PutObject executed, but no function invocation observed.
+- Invocation count jumping to multiples of new source objects (suspected loop).
+- Async failure destination growing steadily or queue age exceeding SLO.
+- Scheduled timer time passed without updating **last_successful_business_period**.
+- RDS connection spikes, OSS AccessDenied, or SLS logging disabled.
+- Compute/OSS/NAT costs exceeding budget or unintended warm instances created.
 
-**Function invocation thành công không tự đồng nghĩa giao dịch thành công**. Thêm application metrics/synthetic transaction và kiểm tra output RDS/OSS.
+**A successful function invocation does not automatically mean the business transaction succeeded.** Add application metrics/synthetic transactions and verify RDS/OSS outputs.
 
-## 12. Mô hình chi phí
+## 12. Cost Model
 
-FC 3.0 tính theo **resource usage quy đổi thành Compute Unit (CU)**, invocation và chế độ cấu hình instance; có thể phát sinh phí instance idle khi bật minimum/resident capacity. Các sản phẩm OSS, EventBridge, RDS, NAT/EIP, SLS tính phí riêng. Không gán một đơn giá USD cố định cho mọi region.
+FC 3.0 meters **resource usage converted into Compute Units (CU)**, invocations, and instance configuration modes; idle instance charges can apply when minimum/resident capacity is enabled. OSS, EventBridge, RDS, NAT/EIP, and SLS are billed separately. Do not assume a single fixed USD unit price across all regions.
 
-| Trigger | FC charges | Phí liên quan |
+| Trigger | FC charges | Related charges |
 | --- | --- | --- |
-| HTTP | Invocation/resource usage, warm capacity nếu chọn | Gateway/WAF, NAT, RDS, logs |
-| OSS native | Compute xử lý event/retries | OSS GET/PUT, storage, transfer, SLS |
-| EventBridge OSS | FC usage | EventBridge routing, failure destination, OSS |
-| Timer | Invocation mỗi kỳ và compute | RDS queries, OSS exports, logging |
+| HTTP | Invocations/resource usage, warm capacity if selected | Gateway/WAF, NAT, RDS, logs |
+| Native OSS | Compute for event processing/retries | OSS GET/PUT, storage, transfer, SLS |
+| EventBridge OSS | FC usage | EventBridge routing, failure destinations, OSS |
+| Timer | Per-period invocations and compute | RDS queries, OSS exports, logging |
 
-### 12.1 Ví dụ định lượng giả định
+### 12.1 Hypothetical Quantitative Example
 
 ~~~text
-HTTP 100.000 requests/ngày × 30 = 3.000.000 invocations/tháng
-OSS 20.000 ảnh/ngày × 30 = 600.000 events gốc/tháng
-Nếu avg 1,2 lần xử lý mỗi OSS event do duplicate/retry:
-  600.000 × 1,2 = 720.000 executions/tháng
-Timer mỗi ngày 1 lần × 30 = 30 executions/tháng
+HTTP 100,000 requests/day × 30 = 3,000,000 invocations/month
+OSS 20,000 images/day × 30 = 600,000 source events/month
+If avg 1.2 runs per OSS event due to duplicates/retries:
+  600,000 × 1.2 = 720,000 executions/month
+Timer 1 time/day × 30 = 30 executions/month
 
-Tổng executions/invocations minh họa ≈ 3.720.030 / tháng
+Illustrative total executions/invocations ≈ 3,720,030 / month
 ~~~
 
-Đây **không phải hóa đơn USD**. Phải cộng CPU/memory/duration, min instances nếu có, OSS GET/PUT, EventBridge, SLS, egress, RDS, NAT và phí thành phần khác. Invocations đã nhận và billable invocations có thể khác khi lỗi/rejection/throttling theo chính sách sản phẩm.
+This **is not a USD bill**. You must add CPU/memory/duration, min instances if any, OSS GET/PUT, EventBridge, SLS, egress, RDS, NAT, and other component fees. Received invocations and billable invocations can differ on rejections/throttling depending on product policy.
 
 ~~~text
 TCO_month =
@@ -762,243 +762,243 @@ TCO_month =
   + Operations_incident_cost
 ~~~
 
-Không kết luận serverless luôn rẻ hơn ECS/ACK: với tải **24/7**, yêu cầu warm p99 và nhiều retries, compute + idle capacity có thể cao; với tải rất thưa, FC thường giúp giảm server idle. So sánh trên **cùng workload, SLO, region và thời gian quan sát**.
+Do not conclude serverless is always cheaper than ECS/ACK: for **24/7** workloads requiring low warm p99 and many retries, compute + idle capacity can be high; for sparse workloads, FC often reduces idle server costs. Compare under the **same workload, SLO, region, and observation window**.
 
-## 13. Bài thực hành: tạo ba trigger cho ba function
+## 13. Hands-On Lab: Creating Three Triggers for Three Functions
 
-**Bối cảnh:** một ứng dụng orders-api tại Singapore cần API webhook, biến đổi ảnh upload lên OSS và tổng hợp báo cáo hằng ngày. Mỗi nghiệp vụ có **một function riêng** để dễ test, cấp quyền và đặt retry policy.
+**Scenario:** An orders-api application in Singapore needs a webhook API, thumbnail generation for OSS uploads, and daily report aggregation. Each business task gets **its own function** for easier testing, permissions, and retry policies.
 
-| Function lab | Trigger | Input | Output mong đợi |
+| Lab function | Trigger | Input | Expected output |
 | --- | --- | --- | --- |
-| **orders-http-lab** | HTTP GET/POST | JSON giả lập | HTTP status 200/400/404 và log |
-| **orders-oss-lab** | OSS ObjectCreated | source/test.jpg | Log hợp lệ; có thể ghi processed/ trong bài nâng cao |
-| **orders-timer-lab** | Time interval/cron | triggerTime + payload | Log period được nhận, không ghi trùng |
+| **orders-http-lab** | HTTP GET/POST | Mock JSON | HTTP status 200/400/404 and logs |
+| **orders-oss-lab** | OSS ObjectCreated | source/test.jpg | Valid log; optionally write processed/ in advanced step |
+| **orders-timer-lab** | Time interval/cron | triggerTime + payload | Period logged, no duplicate writes |
 
-### 13.1 Phần A — Chuẩn bị tài nguyên lab
+### 13.1 Part A — Preparing Lab Resources
 
-1. Chọn account/region lab được ủy quyền; dùng resource group/tags **environment=lab**, **project=orders-fc**.
-2. Tạo một bucket OSS **private + Block Public Access** và object test không chứa dữ liệu nhạy cảm.
-3. Tạo execution roles riêng theo nhu cầu: HTTP không cần OSS nếu chỉ echo; OSS chỉ đọc source/ và ghi processed/ nếu tạo thumbnail; timer chỉ đọc nguồn báo cáo và ghi output.
-4. Tạo ba functions Python built-in với handler entry point hợp lệ, cấu hình log/monitoring, timeout/memory.
-5. Đặt budget alerts và retention ngắn cho logs lab. Không dùng AdministratorAccess cho runtime.
+1. Select an authorized lab account/region; apply resource group/tags **environment=lab**, **project=orders-fc**.
+2. Create an OSS bucket with **private + Block Public Access** and a test object containing no sensitive data.
+3. Create separate execution roles as needed: HTTP needs no OSS if only echoing; OSS only reads source/ and writes processed/ if creating thumbnails; timer only reads report sources and writes output.
+4. Create three Python built-in functions with valid handler entry points, logging/monitoring, and timeouts/memory.
+5. Set budget alerts and short retention for lab logs. Never use AdministratorAccess for runtime roles.
 
-### 13.2 Phần B — HTTP trigger
+### 13.2 Part B — HTTP Trigger
 
-1. Tạo **orders-http-lab** và deploy Python code mục 5.4.
-2. Tạo HTTP trigger, chỉ cho GET và POST, chọn **Signature/JWT/Bearer** phù hợp. Nếu dùng **No Authentication** trong lab thì function không được chạm dữ liệu nhạy cảm và phải dọn ngay sau bài.
-3. Test **GET /health**, **POST /orders/validate** với JSON hợp lệ và sai, method/path không hỗ trợ.
-4. Đối chiếu HTTP status, headers, body, **X-Fc-Request-Id**, function logs và execution duration.
-5. Thử **X-Fc-Invocation-Type: Async** nếu mode được hỗ trợ, xác nhận response 202 khác với task hoàn thành.
-6. Thảo luận cách thêm idempotency key nếu POST thật sự ghi vào RDS hoặc phát MQ event.
+1. Create **orders-http-lab** and deploy the Python code from Section 5.4.
+2. Create an HTTP trigger allowing only GET and POST, choosing appropriate **Signature/JWT/Bearer**. If using **No Authentication** in the lab, the function must not touch sensitive data and must be cleaned up immediately after the lab.
+3. Test **GET /health**, **POST /orders/validate** with valid and invalid JSON, and unsupported methods/paths.
+4. Compare HTTP status, headers, body, **X-Fc-Request-Id**, function logs, and execution duration.
+5. Test **X-Fc-Invocation-Type: Async** if supported, confirming a 202 response differs from task completion.
+6. Discuss adding an idempotency key if POST actually writes to RDS or emits an MQ event.
 
-### 13.3 Phần C — OSS trigger
+### 13.3 Part C — OSS Trigger
 
-1. Tạo **orders-oss-lab** và code parser mục 6.4.
-2. Gắn native OSS trigger **PutObject** từ bucket cùng region, prefix **source/**, suffix **.jpg**.
-3. Chạy **Test Function** với OSSEvents JSON, xác minh parser không chấp nhận bucket lạ và key ngoài source/.
-4. Upload **source/test.jpg** bằng đường signed OSS SDK/Console; xác nhận invocation và log.
-5. Upload **other/test.jpg**; xác nhận không có invocation tương ứng.
-6. Nếu nguồn upload dùng multipart, cấu hình **CompleteMultipartUpload** rồi kiểm tra riêng event hoàn tất.
-7. Ở bài nâng cao, ghi ảnh thumb vào **processed/** và xác nhận không có trigger loop.
-8. Kiểm tra function role không có quyền **oss:DeleteBucket, oss:PutBucketAcl** hay policy public.
+1. Create **orders-oss-lab** with the parser code from Section 6.4.
+2. Attach a native OSS trigger for **PutObject** from a same-region bucket, prefix **source/**, suffix **.jpg**.
+3. Run **Test Function** with OSSEvents JSON, confirming the parser rejects foreign buckets and keys outside source/.
+4. Upload **source/test.jpg** via signed OSS SDK/Console; confirm invocation and logs.
+5. Upload **other/test.jpg**; confirm no corresponding invocation occurs.
+6. If uploads use multipart, configure **CompleteMultipartUpload** and separately test the completion event.
+7. In the advanced step, write a thumbnail to **processed/** and verify no trigger loop occurs.
+8. Verify the function role lacks **oss:DeleteBucket, oss:PutBucketAcl**, or public policies.
 
-### 13.4 Phần D — Time trigger
+### 13.4 Part D — Time Trigger
 
-1. Tạo **orders-timer-lab** và code mục 8.4.
-2. Chọn **interval 5–15 phút** trong thời gian lab để quan sát; không đặt lịch quá ngắn làm bùng invocation.
-3. Đặt Trigger Message là chuỗi JSON nhỏ như {"job":"orders-daily-report","version":"v1"}; không đặt mật khẩu hoặc AccessKey.
-4. Xem **triggerTime, triggerName, payload** trong logs và đối chiếu với UTC.
-5. Sau khi test, chỉnh thành lịch **02:00 theo Asia/Ho_Chi_Minh** hoặc **19:00 UTC của ngày trước**, xác minh lần nổ thực tế.
-6. Dựng phương án distributed lock hoặc unique business_date trong database cho trường hợp hai lượt chạy chồng nhau.
+1. Create **orders-timer-lab** with the code from Section 8.4.
+2. Choose a **5–15 minute interval** during the lab to observe runs; do not set a tiny interval that floods invocations.
+3. Set Trigger Message to a small JSON string like {"job":"orders-daily-report","version":"v1"}; do not put passwords or AccessKeys there.
+4. Inspect **triggerTime, triggerName, payload** in logs and cross-check against UTC.
+5. After testing, adjust the schedule to **02:00 Asia/Ho_Chi_Minh** or **19:00 UTC previous day** and verify actual firing.
+6. Design a distributed lock or unique business_date in the database for overlapping runs.
 
-### 13.5 Ma trận kiểm thử end-to-end
+### 13.5 End-to-End Test Matrix
 
-| Case | Hành động | Kết quả mong đợi |
+| Case | Action | Expected result |
 | --- | --- | --- |
-| H1 | HTTP POST JSON đúng | 200 và response struct hợp lệ |
-| H2 | HTTP JSON lỗi | 400, không crash/mất dữ liệu |
-| H3 | Anonymous request tới HTTP protected | Reject đúng auth method |
-| H4 | HTTP async | 202 là đã nhận, không phải đã hoàn tất |
-| O1 | OSS source/test.jpg | Có event và invocation |
-| O2 | OSS other/test.jpg | Không khớp filter |
-| O3 | Output processed/test-thumb.jpg | Không tự kích hoạt lại |
-| O4 | Input object không tồn tại do xóa ngay sau event | Lỗi được phân loại, retry/quarantine theo thiết kế |
-| O5 | Một event được gửi lại | Không tạo output/DB record trùng |
-| T1 | Timer theo lịch | triggerTime và business period đúng |
-| T2 | Hai lần timer overlap | Một business period không sinh báo cáo trùng |
-| F1 | Simulate transient OSS/RDS timeout | Retry/backoff/failure destination như cấu hình |
-| F2 | Tắt/tạo sai IAM policy trong lab có kiểm soát | AccessDenied rõ, không workaround bằng quyền admin |
+| H1 | HTTP POST valid JSON | 200 and valid response structure |
+| H2 | HTTP malformed JSON | 400, no crash/data loss |
+| H3 | Anonymous request to protected HTTP | Rejected per auth method |
+| H4 | HTTP async | 202 means accepted, not completed |
+| O1 | OSS source/test.jpg | Event and invocation observed |
+| O2 | OSS other/test.jpg | Does not match filter |
+| O3 | Output processed/test-thumb.jpg | Does not re-trigger itself |
+| O4 | Input object missing due to deletion right after event | Error classified, retry/quarantine per design |
+| O5 | Same event redelivered | No duplicate output/DB record created |
+| T1 | Scheduled timer | triggerTime and business period accurate |
+| T2 | Two overlapping timer runs | One business period does not produce duplicate reports |
+| F1 | Simulate transient OSS/RDS timeout | Retry/backoff/failure destination as configured |
+| F2 | Disable/misconfigure IAM policy in controlled lab | Clear AccessDenied, no admin workaround |
 
-**Test Function không tương đương test trigger thật.** Test Function kiểm tra parser/code, còn sự kiện thật mới chứng minh event source match, role, permission, region, network và hoạt động khi có tải.
+**Test Function is not equivalent to testing a real trigger.** Test Function validates parser/code, whereas real events prove event source matching, role, permissions, region, network, and behavior under load.
 
-### 13.6 Dọn dẹp lab và chi phí
+### 13.6 Lab Cleanup and Cost Control
 
-Sau bài thực hành, **disable/delete triggers**, xóa functions lab theo quyền, dọn các OSS objects đã tạo và kiểm tra EventBridge rules, SLS logstores, NAT/EIP, minimum instances, RDS/MQ resources còn tồn tại. Không xóa bucket, log hoặc dữ liệu thuộc công việc thật. Dùng quy trình change review và kiểm tra hóa đơn sau cleanup.
+After the lab, **disable/delete triggers**, delete lab functions per permissions, remove created OSS objects, and check for remaining EventBridge rules, SLS logstores, NAT/EIP, minimum instances, and RDS/MQ resources. Never delete production buckets, logs, or data. Follow change review and verify billing after cleanup.
 
-## 14. Runbook khắc phục sự cố trigger
+## 14. Trigger Troubleshooting Runbook
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| HTTP trả 401/403 | Chưa ký request, JWT/Bearer sai, URL bị chặn | Auth mode, signer, time drift, headers, Disable Internet URL |
-| HTTP trả 502 | Handler crash, response mapping sai, init runtime lỗi | X-Fc-Request-Id, FC invocation logs, handler traceback |
-| Browser tự tải response | Default function URL thêm attachment behavior | Dùng custom domain/headers được hỗ trợ, kiểm tra frontend |
-| HTTP 202 nhưng job chưa chạy xong | Async invocation chỉ xác nhận nhận yêu cầu | Xem async tasks, status và failure destination |
-| OSS upload không trigger | Event type không khớp PutObject/CompleteMultipartUpload, sai prefix/suffix | Xem OSS API thực tế, trigger config, logs |
-| Native OSS trigger tạo không được | Khác region, quá 10 triggers/bucket hoặc filter overlap | Region, bucket rules, EventBridge option |
-| OSS trigger bị lặp liên tục | Output ghi vào prefix/bucket cùng trigger | Disable trigger khẩn cấp, kiểm tra prefix và xử lý policy |
-| OSS function nhận event nhưng 403 khi đọc ảnh | Trigger role cho invoke có nhưng execution role thiếu GetObject | RAM function role và object ARN/prefix, bucket policy |
-| EventBridge OSS handler báo thiếu events | Code parser native áp cho CloudEvents/RawData | Kiểm tra Push Format, data/root schema |
-| EventBridge trigger mới chưa hoạt động | Rule chưa active hoặc thiếu role/event bus | Trigger state, chờ kích hoạt, EventBridge delivery metrics |
-| Timer chạy lệch 7 giờ | Cron ghi theo UTC nhưng hiểu là giờ Việt Nam | CRON_TZ, cron 6 trường, triggerTime |
-| Timer báo cáo trùng | Scheduler overlap/duplicate invoke/retry | Unique business period, distributed lock, logs |
-| Không có log | SLS chưa bật, sai role/logstore/retention | Function configuration, log service permissions |
-| Thời gian xử lý tăng | Cold start, image lớn, OSS/RDS chậm, thiếu CPU | Duration, memory/CPU, init time, dependency metrics |
-| Async task hết hạn | Queue backlog, concurrency quota hoặc timeout/policy | Async message lifetime, task state, CloudMonitor metrics |
-| Bill tăng bất thường | Trigger loop, retry storm, idle min instances, OSS egress | Billing details, invocation counts, storage/network |
+| HTTP returns 401/403 | Unsigned request, invalid JWT/Bearer, URL blocked | Auth mode, signer, time drift, headers, Disable Internet URL |
+| HTTP returns 502 | Handler crash, bad response mapping, runtime init error | X-Fc-Request-Id, FC invocation logs, handler traceback |
+| Browser downloads response | Default function URL adds attachment behavior | Use supported custom domain/headers, check frontend |
+| HTTP 202 but job unfinished | Async invocation only confirms acceptance | Check async tasks, status, and failure destination |
+| OSS upload does not trigger | Event type mismatch PutObject/CompleteMultipartUpload, wrong prefix/suffix | Inspect actual OSS API used, trigger config, logs |
+| Native OSS trigger fails to create | Cross-region, >10 triggers/bucket, or overlapping filters | Region, bucket rules, EventBridge option |
+| OSS trigger loops continuously | Output written to same trigger prefix/bucket | Emergency-disable trigger, fix prefix and policy |
+| OSS function receives event but 403 reading image | Trigger invoke role works, execution role lacks GetObject | Function RAM role and object ARN/prefix, bucket policy |
+| EventBridge OSS handler reports missing events | Native parser applied to CloudEvents/RawData | Check Push Format, data/root schema |
+| Newly created EventBridge trigger inactive | Rule not active yet or missing role/event bus | Trigger state, activation wait, EventBridge delivery metrics |
+| Timer fires 7 hours off | Cron written as UTC but interpreted as Vietnam time | CRON_TZ, 6-field cron, triggerTime |
+| Timer duplicates reports | Scheduler overlap/duplicate invoke/retry | Unique business period, distributed lock, logs |
+| Missing logs | SLS not enabled, wrong role/logstore/retention | Function configuration, log service permissions |
+| Execution duration increasing | Cold starts, large images, slow OSS/RDS, low CPU | Duration, memory/CPU, init time, dependency metrics |
+| Async task expired | Queue backlog, concurrency quota, or timeout/policy | Async message lifetime, task state, CloudMonitor metrics |
+| Unexpected bill spike | Trigger loop, retry storm, idle min instances, OSS egress | Billing details, invocation counts, storage/network |
 
-### 14.1 Quy trình chẩn đoán theo thứ tự
+### 14.1 Ordered Diagnostic Workflow
 
 ~~~text
-Xác nhận: Account + Region + Function + Version/Alias + TriggerName
+Confirm: Account + Region + Function + Version/Alias + TriggerName
   ↓
-Trigger tồn tại, enabled, event filter/method/timezone đúng?
+Is trigger present, enabled, with correct event filter/method/timezone?
   ↓
-Event source thực tế phát event phù hợp?
+Did the event source actually emit a matching event?
   ↓
-Invoke permission/service role hợp lệ?
+Is invoke permission/service role valid?
   ↓
-Execution role đủ quyền OSS/RDS/MQ?
+Does execution role have sufficient OSS/RDS/MQ permissions?
   ↓
-Runtime handler parse đúng loại payload?
+Does runtime handler parse the right payload type?
   ↓
 Function logs + X-Fc-Request-Id + error type + metrics?
   ↓
-Downstream state và business idempotency?
+Downstream state and business idempotency?
   ↓
 Retry/DLQ/failure destination + cost impact?
 ~~~
 
-**Không sửa sự cố bằng cách mở bucket public, tắt HTTP authentication, cấp AdministratorAccess hoặc bỏ giới hạn concurrency**. Cần xác định đúng lớp lỗi trước khi thay cấu hình.
+**Never troubleshoot by making buckets public, disabling HTTP authentication, granting AdministratorAccess, or removing concurrency limits.** Pinpoint the exact failing layer before changing configuration.
 
-## 15. Mẫu thiết kế production theo trigger
+## 15. Production Design Patterns by Trigger
 
-### 15.1 HTTP: webhook nhận đơn hàng
+### 15.1 HTTP: Order Webhook Receiver
 
-**Mục tiêu:** đối tác gửi POST webhook, API phải xác minh chữ ký và tạo một record đơn hàng duy nhất, tránh nhận hai lần nếu caller timeout.
+**Goal:** Partner sends a POST webhook; the API must verify the signature and create a single order record without duplicating on caller timeout.
 
-- HTTP trigger với **Signature/JWT/Bearer** theo giao thức; HTTPS custom domain nếu cần.
-- Handler kiểm tra timestamp/nonce/request size/schema trước khi ghi.
-- Ghi **idempotency key** vào RDS/Tablestore bằng thao tác atomic.
-- Nếu xử lý dài, chỉ enqueue MQ/async task, trả **202 + task ID** cho caller.
-- Downstream consumer cập nhật state và có failure route riêng.
-- Giám sát HTTP error rate, p95 latency, task completion và số duplicate bị chặn.
+- HTTP trigger with **Signature/JWT/Bearer** per protocol; HTTPS custom domain if needed.
+- Handler validates timestamp/nonce/request size/schema before writing.
+- Persist **idempotency key** in RDS/Tablestore atomically.
+- If processing is long, simply enqueue to MQ/async task and return **202 + task ID** to the caller.
+- Downstream consumer updates state and has its own failure route.
+- Monitor HTTP error rate, p95 latency, task completion, and blocked duplicates.
 
-### 15.2 OSS: ảnh đại diện người dùng
+### 15.2 OSS: User Profile Avatars
 
-**Mục tiêu:** sau upload ảnh, tạo thumbnail nhưng không cho chức năng xử lý ảnh đọc hóa đơn hoặc object ngoài phạm vi.
+**Goal:** After an image upload, generate a thumbnail without letting the image processor read invoices or out-of-scope objects.
 
-- Bucket private; application tạo signed upload URL hoặc STS theo prefix **source/{tenant}/**.
-- Native OSS trigger cho ObjectCreated, suffix ảnh, source prefix.
-- Function execution role chỉ đọc source/ và ghi processed/.
-- Validate object size/format, chống mã độc, idempotent output key.
-- Dùng versioning hoặc immutable object key nếu input có thể thay đổi trong khi job đang chạy.
-- Theo dõi failed events, quarantine và retry; không ghi output vào source/.
+- Private bucket; application issues signed upload URLs or STS scoped to **source/{tenant}/**.
+- Native OSS trigger for ObjectCreated, image suffix, source prefix.
+- Function execution role only reads source/ and writes processed/.
+- Validate object size/format, scan for malware, use idempotent output keys.
+- Use versioning or immutable object keys if inputs can change while a job is running.
+- Monitor failed events, quarantine, and retries; never write output to source/.
 
-### 15.3 Time: báo cáo doanh thu mỗi ngày
+### 15.3 Time: Daily Revenue Report
 
-**Mục tiêu:** mỗi ngày 02:00 theo giờ Việt Nam tạo một báo cáo cho ngày hôm trước, lưu OSS và đánh dấu đã xử lý.
+**Goal:** Generate a report for the previous day every day at 02:00 Vietnam time, save to OSS, and mark processed.
 
-- Time trigger theo timezone **Asia/Ho_Chi_Minh** hoặc chuyển UTC chính xác.
-- Handler xác định **business_date = ngày trước tại timezone nghiệp vụ**, không lấy ngày UTC một cách mù quáng.
-- Database có unique key theo **job_name + business_date**; dùng lease/lock khi job dài.
-- Query dữ liệu trong transaction/snapshot isolation nếu cần consistency.
-- Đặt timeout, pagination/checkpoint để tránh một invocation quá dài.
-- Ghi kết quả OSS với key deterministic; lưu checksum/row counts và trạng thái hoàn thành.
-- Có backfill procedure cho ngày bị bỏ sót và cảnh báo khi last_successful_date chậm hơn lịch.
+- Time trigger using **Asia/Ho_Chi_Minh** timezone or exact UTC conversion.
+- Handler computes **business_date = previous day in business timezone**, rather than blindly taking the UTC date.
+- Database enforces unique key on **job_name + business_date**; use lease/lock for long jobs.
+- Query data under transaction/snapshot isolation if consistency is needed.
+- Set timeouts and pagination/checkpoints to avoid overly long single invocations.
+- Write results to OSS with deterministic keys; store checksum/row counts and completion status.
+- Maintain a backfill procedure for missed days and alert when last_successful_date falls behind schedule.
 
-## 16. Bài tập tự đánh giá
+## 16. Self-Assessment Exercises
 
-### Tình huống A — Chọn HTTP invocation
+### Scenario A — Choosing HTTP Invocation
 
-Một webhook từ đối tác tạo yêu cầu hoàn tiền. Đối tác sẽ retry nếu HTTP timeout, còn thao tác backend thực tế mất 45 giây.
+A partner webhook creates a refund request. The partner retries on HTTP timeout, while the backend operation actually takes 45 seconds.
 
-1. Vì sao HTTP sync có thể khiến đối tác retry dù công việc đã hoàn tất?
-2. Thiết kế **HTTP → async task/MQ → RDS** với task ID và callback/query status.
-3. Đề xuất idempotency key, TTL và bước atomic claim.
-4. Nêu cần dùng Signature/JWT/Bearer ở đâu và authorization ở đâu.
-5. Khi HTTP trả 202, đối tác nên kiểm tra kết quả cuối bằng cách nào?
+1. Why can sync HTTP cause the partner to retry even when the work succeeded?
+2. Design **HTTP → async task/MQ → RDS** with a task ID and callback/query status.
+3. Propose an idempotency key, TTL, and atomic claim step.
+4. State where Signature/JWT/Bearer is used and where authorization lives.
+5. When HTTP returns 202, how should the partner check the final outcome?
 
-**Gợi ý:** 202 là accepted, không phải refunded; tránh tạo refund thứ hai bằng khóa nghiệp vụ và transaction.
+**Hint:** 202 means accepted, not refunded; prevent a second refund with business keys and transactions.
 
-### Tình huống B — Sự kiện OSS lặp vô hạn
+### Scenario B — Infinite OSS Event Loop
 
-Bucket có trigger cho mọi ObjectCreated. Function đọc **source/a.jpg**, tạo **source/a-small.jpg** rồi ghi lại cùng bucket.
+A bucket has a trigger for all ObjectCreated events. The function reads **source/a.jpg**, produces **source/a-small.jpg**, and writes it back to the same bucket.
 
-1. Vẽ đồ thị vòng lặp invoke và giải thích tác động lên chi phí.
-2. Sửa bằng **prefix source/** và **processed/** hoặc tách bucket.
-3. Cần thêm kiểm tra nào ở handler ngay cả khi trigger filter đã đúng?
-4. Nếu 1 event có thể được retry ba lần, làm sao tránh ba output/DB records?
-5. Nếu muốn cùng event khởi chạy 3 bước scan, resize và indexing, nên dùng Native OSS hay EventBridge/MQ và vì sao?
+1. Draw the invocation loop graph and explain the cost impact.
+2. Fix using **prefix source/** and **processed/** or separate buckets.
+3. What extra checks are needed in the handler even when trigger filters are right?
+4. If one event can be retried three times, how do you avoid three outputs/DB records?
+5. To trigger 3 steps—scan, resize, and indexing—from the same event, should you use Native OSS or EventBridge/MQ, and why?
 
-**Gợi ý:** event filter giảm loop; idempotency datastore bảo vệ trước duplicate delivery; EventBridge/MQ hỗ trợ fan-out có kiểm soát.
+**Hint:** Event filters prevent loops; an idempotency datastore protects against duplicate delivery; EventBridge/MQ supports controlled fan-out.
 
-### Tình huống C — Lịch 02:00 tại Việt Nam
+### Scenario C — 02:00 Schedule in Vietnam
 
-Doanh nghiệp yêu cầu báo cáo lúc 02:00 mỗi ngày theo **Asia/Ho_Chi_Minh**.
+The business requires a daily report at 02:00 in **Asia/Ho_Chi_Minh**.
 
-1. Chuyển 02:00 giờ Việt Nam sang UTC cho lịch hàng ngày.
-2. Giải thích tại sao cron **0 0 2 * * *** không tương ứng 02:00 Việt Nam nếu mặc định timezone UTC.
-3. Nêu hai cách cấu hình (CRON_TZ và cron UTC) và cách xác minh.
-4. Nếu job mất 90 phút nhưng trigger chạy mỗi giờ thì hậu quả nào xảy ra?
-5. Đề xuất unique key và backfill process cho ngày bị trễ/mất.
+1. Convert 02:00 Vietnam time to UTC for a daily schedule.
+2. Explain why cron **0 0 2 * * *** does not correspond to 02:00 Vietnam if timezone defaults to UTC.
+3. Name two configuration methods (CRON_TZ and UTC cron) and how to verify them.
+4. If the job takes 90 minutes while the trigger runs hourly, what happens?
+5. Propose a unique key and backfill process for late/missed days.
 
-**Gợi ý:** **02:00 UTC+7 = 19:00 UTC của ngày trước**; dùng cron 6 trường và kiểm tra triggerTime thực tế.
+**Hint:** **02:00 UTC+7 = 19:00 UTC of the previous day**; use 6-field cron and verify actual triggerTime.
 
-### Tình huống D — Billing và reliability
+### Scenario D — Billing and Reliability
 
-Một function xử lý 15.000 OSS events/ngày, duration 2 giây, mỗi lần retry tăng số lần chạy trung bình lên 1,1; một Time trigger chạy 1 lần/ngày.
+A function processes 15,000 OSS events/day with 2-second duration, retries increasing average runs by 1.1x; a Time trigger runs once/day.
 
-1. Trong tháng 30 ngày có bao nhiêu **OSS events gốc**? Bao nhiêu **executions kỳ vọng** do retry?
-2. Tính số lần Time trigger, chưa tính khi retry.
-3. Giải thích vì sao executions không thể quy ra giá USD nếu chưa có CPU/memory/CU và các phí khác.
-4. Đưa ra các cảnh báo với retry storm, output loops và concurrent function bursts.
-5. Phân biệt lỗi handler, throttling quota, event mismatch và IAM AccessDenied trong runbook.
+1. In a 30-day month, how many **source OSS events** occur? How many **expected executions** including retries?
+2. Calculate the Time trigger run count, excluding retries.
+3. Explain why executions cannot be converted to USD without CPU/memory/CU and other fees.
+4. Propose alerts for retry storms, output loops, and concurrent function bursts.
+5. Distinguish handler errors, quota throttling, event mismatches, and IAM AccessDenied in a runbook.
 
-**Gợi ý:** OSS events gốc = **450.000**, executions trung bình = **495.000**, timer = **30**; chưa có cơ sở định giá bằng USD.
+**Hint:** Source OSS events = **450,000**, average executions = **495,000**, timer = **30**; insufficient data to price in USD.
 
-## 17. Checklist trước production
+## 17. Pre-Production Checklist
 
-- [ ] Đã xác định đúng **HTTP, OSS native/EventBridge hoặc Time** theo nguồn nghiệp vụ.
-- [ ] Có function **version/alias** được kiểm thử; không đẩy code thử trực tiếp vào traffic production ngoài quy trình.
-- [ ] HTTP chỉ mở methods cần thiết, auth và business authorization đầy đủ.
-- [ ] HTTP async trả task ID/status; client không nhầm 202 với thành công nghiệp vụ.
-- [ ] OSS native bucket/function đúng region; filter event, prefix, suffix và số triggers không vượt quota.
-- [ ] EventBridge parser đúng **CloudEvents/RawData**, không dùng parser native không tương thích.
-- [ ] OSS input/output prefix không trùng; handler chống loop và dữ liệu xấu.
-- [ ] Time cron/CRON_TZ đã kiểm chứng bằng **triggerTime** và timezone nghiệp vụ.
-- [ ] Retry/backoff, idempotency, failure destination/DLQ, replay và timeout có thiết kế rõ.
-- [ ] RAM trigger invoke role và function execution role được tách; không cấp quyền admin không cần.
-- [ ] Bucket private, VPC, RDS, SLS và credentials có phạm vi tối thiểu.
-- [ ] Có monitoring cho HTTP 5xx, function errors, queue age, trigger misses, duplicate/loop, last successful business period.
-- [ ] Đã thử event thật, lỗi thật trong lab, rollback và quy trình cleanup.
-- [ ] Đã tính FC compute/CU + OSS/EventBridge/RDS/NAT/SLS phí và có budget alarms.
+- [ ] Correctly identified **HTTP, OSS native/EventBridge, or Time** trigger per business source.
+- [ ] Tested function **version/alias** exists; test code is not pushed straight to production traffic outside process.
+- [ ] HTTP exposes only required methods, with complete auth and business authorization.
+- [ ] HTTP async returns task ID/status; clients do not mistake 202 for business success.
+- [ ] Native OSS bucket/function match region; event filters, prefix, suffix, and trigger count stay within quota.
+- [ ] EventBridge parser handles **CloudEvents/RawData**, not an incompatible native parser.
+- [ ] OSS input/output prefixes do not overlap; handler guards against loops and malformed data.
+- [ ] Time cron/CRON_TZ verified via **triggerTime** and business timezone.
+- [ ] Retry/backoff, idempotency, failure destination/DLQ, replay, and timeouts clearly designed.
+- [ ] RAM trigger invoke role and function execution role separated; no unnecessary admin grants.
+- [ ] Private bucket, VPC, RDS, SLS, and credentials scoped to least privilege.
+- [ ] Monitoring covers HTTP 5xx, function errors, queue age, trigger misses, duplicates/loops, and last successful business period.
+- [ ] Real events and real errors tested in lab, with rollback and cleanup procedures.
+- [ ] Calculated FC compute/CU + OSS/EventBridge/RDS/NAT/SLS costs and set budget alarms.
 
-## 18. Tài liệu Alibaba Cloud chính thức
+## 18. Official Alibaba Cloud Documentation
 
-Các nguồn tham khảo dưới đây đã được đối chiếu với tài liệu Alibaba Cloud công bố đến **11/2026**. Khi triển khai production, kiểm tra lại region, runtime, version và các giới hạn hiện tại.
+The references below were verified against Alibaba Cloud documentation published through **November 2026**. Before production deployment, verify current regions, runtimes, versions, and limits.
 
-- [Function Compute — Trigger Management](https://www.alibabacloud.com/help/en/functioncompute/manage-triggers) — trigger types, version/alias và quota.
-- [Function Compute — Configure an HTTP trigger](https://www.alibabacloud.com/help/en/functioncompute/configure-an-http-trigger-for-a-function-and-invoke-the-function-by-using-http-requests) — methods, authentication và Disable Internet URL.
+- [Function Compute — Trigger Management](https://www.alibabacloud.com/help/en/functioncompute/manage-triggers) — trigger types, version/alias, and quotas.
+- [Function Compute — Configure an HTTP trigger](https://www.alibabacloud.com/help/en/functioncompute/configure-an-http-trigger-for-a-function-and-invoke-the-function-by-using-http-requests) — methods, authentication, and Disable Internet URL.
 - [Function Compute — HTTP Trigger Overview](https://www.alibabacloud.com/help/en/functioncompute/http-triggers-overview) — function URL, async invocation, default domain, HTTP headers.
-- [Function Compute — Invoke HTTP built-in function](https://www.alibabacloud.com/help/en/functioncompute/http-trigger-invoking-function-1) — request/response event format của FC 3.0.
-- [Function Compute — Signature Authentication](https://www.alibabacloud.com/help/en/functioncompute/configure-signature-authentication-for-http-triggers) — ký request và xác thực.
-- [Function Compute — OSS triggers and limitations](https://www.alibabacloud.com/help/en/functioncompute/overview-of-oss-trigger) — event types, cross-region, limits và tránh loop.
-- [Function Compute — Configure a native OSS trigger](https://www.alibabacloud.com/help/en/functioncompute/configure-a-native-oss-trigger-1) — chọn event, prefix, suffix và trigger role.
-- [Function Compute — Process OSS file uploads](https://www.alibabacloud.com/help/en/functioncompute/use-event-functions-to-handle-oss-file-upload-events) — native OSSEvents handler, event/context và STS function role.
-- [Function Compute — EventBridge OSS trigger](https://www.alibabacloud.com/help/en/functioncompute/configure-an-eventbridge-based-oss-trigger) — CloudEvents/RawData, multi-prefix và async mode.
-- [Function Compute — Time triggers](https://www.alibabacloud.com/help/en/functioncompute/time-triggers) — interval, cron 6 trường, timezone, payload.
+- [Function Compute — Invoke HTTP built-in function](https://www.alibabacloud.com/help/en/functioncompute/http-trigger-invoking-function-1) — FC 3.0 request/response event format.
+- [Function Compute — Signature Authentication](https://www.alibabacloud.com/help/en/functioncompute/configure-signature-authentication-for-http-triggers) — request signing and verification.
+- [Function Compute — OSS triggers and limitations](https://www.alibabacloud.com/help/en/functioncompute/overview-of-oss-trigger) — event types, cross-region, limits, and loop avoidance.
+- [Function Compute — Configure a native OSS trigger](https://www.alibabacloud.com/help/en/functioncompute/configure-a-native-oss-trigger-1) — selecting events, prefix, suffix, and trigger role.
+- [Function Compute — Process OSS file uploads](https://www.alibabacloud.com/help/en/functioncompute/use-event-functions-to-handle-oss-file-upload-events) — native OSSEvents handler, event/context, and STS function role.
+- [Function Compute — EventBridge OSS trigger](https://www.alibabacloud.com/help/en/functioncompute/configure-an-eventbridge-based-oss-trigger) — CloudEvents/RawData, multi-prefix, and async mode.
+- [Function Compute — Time triggers](https://www.alibabacloud.com/help/en/functioncompute/time-triggers) — interval, 6-field cron, timezone, payload.
 - [Function Compute API — TimerTriggerConfig](https://www.alibabacloud.com/help/en/functioncompute/api-fc-2023-03-30-struct-timertriggerconfig) — cronExpression, enable, payload.
-- [Function Compute — Asynchronous invocation](https://www.alibabacloud.com/help/en/functioncompute/fc-asynchronous-invocation) — retry, message lifetime, success/failure destinations.
-- [Function Compute — Retry mechanism](https://www.alibabacloud.com/help/en/functioncompute/error-handling-1-2) — sync vs async error behavior.
-- [Function Compute — Asynchronous tasks](https://www.alibabacloud.com/help/en/functioncompute/asynchronous-task) — task states và quản lý async execution.
-- [Function Compute — Troubleshoot trigger failures](https://www.alibabacloud.com/help/en/functioncompute/what-to-do-if-a-trigger-cannot-trigger-function-execution) — source mismatch, IAM và payload.
+- [Function Compute — Asynchronous invocation](https://www.alibabacloud.com/help/en/functioncompute/fc-asynchronous-invocation) — retries, message lifetime, success/failure destinations.
+- [Function Compute — Retry mechanism](https://www.alibabacloud.com/help/en/functioncompute/error-handling-1-2) — sync vs. async error behavior.
+- [Function Compute — Asynchronous tasks](https://www.alibabacloud.com/help/en/functioncompute/asynchronous-task) — task states and managing async execution.
+- [Function Compute — Troubleshoot trigger failures](https://www.alibabacloud.com/help/en/functioncompute/what-to-do-if-a-trigger-cannot-trigger-function-execution) — source mismatch, IAM, and payloads.

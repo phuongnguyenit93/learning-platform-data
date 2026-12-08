@@ -1,33 +1,33 @@
-# DI với Decorator để thêm hành vi qua cùng một hợp đồng
+# DI with Decorator to Add Behavior Through the Same Contract
 
-## 1. Bài toán: thêm hành vi mà không sửa service nghiệp vụ
+## 1. The Problem: Adding Behavior Without Editing the Business Service
 
-Giả sử hệ thống gửi thông báo cho người dùng. Ban đầu, một `GreetingService` chỉ cần gọi `MessageSender.send(...)`. Sau đó, sản phẩm yêu cầu ghi log mỗi lần gửi và thống kê số lượt gửi thành công/thất bại. Ta có thể đưa việc ghi log, đếm số lượt vào `GreetingService`, nhưng như vậy service phải biết về hệ thống quan sát, tăng số dependency và gánh thêm trách nhiệm không thuộc nghiệp vụ chính.
+Suppose a system sends notifications to users. Initially, `GreetingService` only needs to call `MessageSender.send(...)`. Later, product requirements ask to log every send attempt and count successful vs. failed deliveries. We could put logging and counting inside `GreetingService`, but then the service has to know about observability systems, gains extra dependencies, and takes on responsibilities outside its core business logic.
 
-**Decorator** cho phép bọc một đối tượng bằng một đối tượng khác **cùng triển khai hợp đồng mà consumer đang dùng**. Đối tượng bọc có thể thực hiện hành vi trước hoặc sau khi chuyển lời gọi cho đối tượng bên trong (delegate). Kết hợp với **Dependency Injection (DI)**, composition root có thể tạo chuỗi decorator và inject lớp ngoài cùng cho service. Service vẫn chỉ thấy một `MessageSender`.
+**Decorator** lets you wrap an object in another object that **implements the same contract used by the consumer**. The wrapper can perform behavior before or after forwarding the call to the inner object (the delegate). Combined with **Dependency Injection (DI)**, the composition root can build a decorator chain and inject the outermost layer into the service. The service still sees only a single `MessageSender`.
 
-Đây là bài thuộc chương **Kỹ thuật kết hợp** của module **Dependency Injection**. Ta tiếp nối mục tiêu của **Dependency Injection và Inversion of Control (IoC)**: tách việc sử dụng dependency khỏi quá trình tạo, lựa chọn và lắp ghép; thực hành **constructor injection**, **composition root**, quản lý **scope và vòng đời**, kiểm thử bằng **Java thuần** trước khi xem xét DI container hoặc các cơ chế tương tự interceptor/AOP.
+This lesson belongs to the **Combined Techniques** chapter of the **Dependency Injection** module. We continue the goals of **Dependency Injection and Inversion of Control (IoC)**: separating dependency usage from creation, selection, and assembly; practicing **constructor injection**, the **composition root**, **scope and lifecycle** management, and testing in **plain Java** before considering a DI container or mechanisms like interceptors/AOP.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện các vai trò Component, Concrete Component, Decorator và Client.
-2. Tạo nhiều decorator dùng **cùng một interface** và lắp chúng thành chuỗi bằng constructor injection.
-3. Giải thích thứ tự chạy, truyền exception, kết quả trả về và việc cấu hình bật/tắt từng lớp bọc.
-4. Phân biệt Decorator với Strategy, Adapter, Proxy và các cơ chế interception.
-5. Kiểm thử từng lớp cũng như chuỗi hoàn chỉnh, đồng thời tránh lỗi liên quan đến ownership, scope và concurrency.
+1. Identify the roles Component, Concrete Component, Decorator, and Client.
+2. Create multiple decorators sharing **the same interface** and chain them via constructor injection.
+3. Explain execution order, exception propagation, return values, and toggling each wrapper layer via configuration.
+4. Distinguish Decorator from Strategy, Adapter, Proxy, and interception mechanisms.
+5. Test individual layers as well as the full chain while avoiding ownership, scope, and concurrency bugs.
 
-## 2. Cấu trúc của Decorator
+## 2. Structure of a Decorator
 
-Một Decorator điển hình có bốn vai trò:
+A typical Decorator has four roles:
 
-| Vai trò | Trách nhiệm | Trong ví dụ |
+| Role | Responsibility | In this example |
 | --- | --- | --- |
-| **Component (hợp đồng chung)** | API mà client có thể gọi | `MessageSender` |
-| **Concrete Component** | Thực hiện chức năng cốt lõi | `ConsoleSender` |
-| **Decorator** | Cùng triển khai Component, giữ tham chiếu tới Component khác | `LoggingSender`, `CountingSender` |
-| **Client** | Chỉ biết Component, không phụ thuộc chuỗi decorator | `GreetingService` |
+| **Component (shared contract)** | API that the client can call | `MessageSender` |
+| **Concrete Component** | Performs the core functionality | `ConsoleSender` |
+| **Decorator** | Implements Component and holds a reference to another Component | `LoggingSender`, `CountingSender` |
+| **Client** | Knows only Component, unaware of the decorator chain | `GreetingService` |
 
-Một Decorator **khác với helper đơn thuần** ở chỗ nó có thể đứng vào vị trí của đối tượng được bọc vì nó triển khai đúng contract mà client yêu cầu.
+A Decorator **differs from a plain helper** in that it can stand in for the wrapped object because it implements the exact contract the client expects.
 
 ```mermaid
 flowchart LR
@@ -45,27 +45,27 @@ flowchart LR
     Inner -.->|"increment"| Metrics
 ```
 
-Trong đồ thị này, cạnh **`Service → LoggingSender`** là quan hệ sử dụng dependency. Các cạnh **`LoggingSender → CountingSender → ConsoleSender`** biểu diễn chuỗi ủy quyền. Hai cạnh đến `EventLog` và `DeliveryMetrics` là các dependency bổ sung của decorator; cả hai cũng có thể được inject.
+In this graph, the **`Service → LoggingSender`** edge is a dependency usage relationship. The **`LoggingSender → CountingSender → ConsoleSender`** edges represent the delegation chain. The two edges to `EventLog` and `DeliveryMetrics` are additional dependencies of the decorators; both can also be injected.
 
-Chương trình không bắt buộc có abstract class `BaseDecorator`. Một lớp chỉ cần triển khai interface chung và giữ `delegate` là đã đủ. Base class chỉ hữu ích khi nhiều decorator thực sự có logic chung cần tái sử dụng.
+The program does not require an abstract `BaseDecorator` class. A class only needs to implement the shared interface and hold a `delegate`. A base class is only useful when multiple decorators genuinely share reusable logic.
 
-### 2.1. Cùng interface nhưng không nhất thiết cùng nhiệm vụ
+### 2.1. Same Interface, Not Necessarily the Same Job
 
-`ConsoleSender` thực sự chuyển nội dung đến một đích (trong demo là console). `LoggingSender` không tự gửi thay cho delegate; nó thêm log quanh hành động gửi. `CountingSender` thêm số liệu. Cả ba có cùng chữ ký `send` và có thể thay nhau ở vị trí mà `GreetingService` cần `MessageSender`.
+`ConsoleSender` actually delivers content to a destination (the console in the demo). `LoggingSender` does not send in place of its delegate; it adds logging around the send action. `CountingSender` adds metrics. All three share the same `send` signature and can substitute wherever `GreetingService` expects a `MessageSender`.
 
-Tuy nhiên, **cùng chữ ký Java chưa đủ để bảo đảm thay thế được về ngữ nghĩa**. Nếu hợp đồng yêu cầu “gửi tối đa một lần”, decorator tự động retry có thể vi phạm. Nếu hợp đồng quy định exception phải được truyền nguyên vẹn, decorator không nên lặng lẽ nuốt lỗi. Khi thiết kế, hãy xác định rõ hành vi nào decorator được phép thêm và hành vi nào phải giữ nguyên.
+However, **the same Java signature is not enough to guarantee semantic substitutability**. If the contract requires “at-most-once delivery,” a decorator that automatically retries could violate it. If the contract states exceptions must propagate intact, a decorator should not silently swallow errors. When designing, specify clearly which behaviors a decorator may add and which must be preserved.
 
-## 3. DI hỗ trợ Decorator ở đâu?
+## 3. Where Does DI Help Decorator?
 
-Decorator và DI trả lời hai câu hỏi khác nhau:
+Decorator and DI answer two different questions:
 
-- **Decorator**: làm thế nào để thêm trách nhiệm quanh một thao tác mà không thay đổi interface client sử dụng?
-- **DI**: ai tạo các đối tượng và cung cấp dependency cho client/decorator?
+- **Decorator**: how do we add responsibilities around an operation without changing the interface the client uses?
+- **DI**: who creates the objects and supplies dependencies to the client and decorators?
 
-Không có DI, một decorator có thể tự tạo đối tượng bên trong:
+Without DI, a decorator might instantiate its inner object directly:
 
 ```java
-// Ví dụ cần tránh khi muốn cấu hình và kiểm thử linh hoạt:
+// Example to avoid when flexible configuration and testing are desired:
 final class LoggingSender implements MessageSender {
     private final MessageSender delegate = new ConsoleSender();
 
@@ -73,9 +73,9 @@ final class LoggingSender implements MessageSender {
 }
 ```
 
-Đoạn trên chỉ minh họa ý tưởng, chưa có phương thức `send` nên không biên dịch độc lập. Lớp `LoggingSender` đã biết cứng `ConsoleSender`; test muốn thay delegate bằng fake sẽ khó hơn, và không thể tùy ý thêm `CountingSender` vào giữa mà không sửa lớp.
+The snippet above only illustrates the idea and lacks a `send` method, so it does not compile standalone. `LoggingSender` is hard-coded to `ConsoleSender`; swapping the delegate for a fake in tests becomes harder, and you cannot insert `CountingSender` in between without editing the class.
 
-Với **constructor injection**:
+With **constructor injection**:
 
 ```java
 final class LoggingSender implements MessageSender {
@@ -87,15 +87,15 @@ final class LoggingSender implements MessageSender {
         this.eventLog = java.util.Objects.requireNonNull(eventLog);
     }
 
-    // send(...) thực hiện log và chuyển lời gọi cho delegate.
+    // send(...) logs and forwards the call to delegate.
 }
 ```
 
-Constructor công khai **hai dependency thực sự cần có**. Composition root quyết định delegate cụ thể là `ConsoleSender` hay một decorator khác. Đây chính là **Inversion of Control** tại điểm lắp ghép: `LoggingSender` sử dụng các đối tượng đã nhận, không tự chọn và tạo chúng.
+The constructor exposes **the two dependencies it actually needs**. The composition root decides whether the concrete delegate is `ConsoleSender` or another decorator. This is **Inversion of Control** at the assembly point: `LoggingSender` uses the objects it receives rather than choosing and creating them itself.
 
-## 4. Ví dụ hoàn chỉnh bằng Java thuần
+## 4. Complete Plain-Java Example
 
-Ta xây dựng chuỗi:
+We build the chain:
 
 ```text
 GreetingService
@@ -104,20 +104,20 @@ GreetingService
             -> ConsoleSender
 ```
 
-Lớp ngoài cùng ghi thông báo bắt đầu/kết thúc; lớp giữa ghi bộ đếm attempt/success/failure; lớp trong cùng thực hiện gửi. Những sự kiện quan sát được không chứa nội dung thông báo hay thông tin nhạy cảm của người nhận.
+The outermost layer records start/end events; the middle layer records attempt/success/failure counters; the innermost layer performs the send. Observable events omit message content and sensitive recipient details.
 
-Tạo file **`App.java`** (JDK 11 trở lên):
+Create **`App.java`** (JDK 11 or later):
 
 ```java
 import java.io.IOException;
 import java.util.Objects;
 
-// Component: cùng một hợp đồng cho mọi hiện thực và decorator.
+// Component: shared contract for all implementations and decorators.
 interface MessageSender {
     void send(String recipient, String message) throws IOException;
 }
 
-// Concrete Component: chức năng cốt lõi của ví dụ.
+// Concrete Component: core functionality of the example.
 final class ConsoleSender implements MessageSender {
     @Override
     public void send(String recipient, String message) {
@@ -125,7 +125,7 @@ final class ConsoleSender implements MessageSender {
     }
 }
 
-// Các cộng tác viên ghi nhận hành vi quan sát được.
+// Collaborators recording observable behavior.
 interface EventLog {
     void record(String event);
 }
@@ -134,7 +134,7 @@ interface DeliveryMetrics {
     void increment(String counter);
 }
 
-// Decorator 1: thêm log trước và sau khi delegate xử lý.
+// Decorator 1: adds logging before and after delegate execution.
 final class LoggingSender implements MessageSender {
     private final MessageSender delegate;
     private final EventLog log;
@@ -152,12 +152,12 @@ final class LoggingSender implements MessageSender {
             log.record("send.success");
         } catch (IOException | RuntimeException error) {
             log.record("send.failure");
-            throw error; // Giữ nguyên lỗi do delegate hoặc log gây ra.
+            throw error; // Preserve errors thrown by delegate or log.
         }
     }
 }
 
-// Decorator 2: đếm số lần gọi và kết quả.
+// Decorator 2: counts call attempts and outcomes.
 final class CountingSender implements MessageSender {
     private final MessageSender delegate;
     private final DeliveryMetrics metrics;
@@ -180,7 +180,7 @@ final class CountingSender implements MessageSender {
     }
 }
 
-// Client: chỉ sử dụng MessageSender, không biết các lớp bọc.
+// Client: uses only MessageSender, unaware of wrappers.
 final class GreetingService {
     private final MessageSender sender;
 
@@ -198,7 +198,7 @@ final class GreetingService {
 
 public final class App {
     public static void main(String[] args) throws IOException {
-        // Composition root: tạo từng dependency và quyết định thứ tự bọc.
+        // Composition root: creates each dependency and decides wrapping order.
         MessageSender core = new ConsoleSender();
         DeliveryMetrics metrics =
             name -> System.out.println("METRIC " + name);
@@ -208,21 +208,21 @@ public final class App {
         MessageSender counted = new CountingSender(core, metrics);
         MessageSender logged = new LoggingSender(counted, log);
 
-        // Inject lớp bọc ngoài cùng qua constructor của client.
+        // Inject the outermost wrapper via the client's constructor.
         GreetingService greetings = new GreetingService(logged);
         greetings.greet("alice@example.test");
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac App.java
 java App
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 LOG send.start
@@ -232,9 +232,9 @@ METRIC send.success
 LOG send.success
 ```
 
-Ví dụ không gửi email thật: `ConsoleSender` chỉ ghi ra console. `IOException` trong interface biểu diễn khả năng adapter hạ tầng tương lai thất bại khi gửi. `EventLog` và `DeliveryMetrics` trong ví dụ có thao tác đồng bộ; contract thực tế cần quy định lỗi của các hệ thống quan sát được xử lý thế nào.
+The example does not send real email: `ConsoleSender` only prints to the console. `IOException` on the interface represents the possibility that a future infrastructure adapter fails while sending. `EventLog` and `DeliveryMetrics` are synchronous here; real-world contracts must define how failures in observability systems are handled.
 
-### 4.1. Đọc thứ tự chạy từ ngoài vào trong
+### 4.1. Reading Execution Order Outside-In
 
 ```mermaid
 sequenceDiagram
@@ -248,18 +248,18 @@ sequenceDiagram
     L->>M: send(recipient, message)
     Note over M: increment attempt
     M->>C: send(recipient, message)
-    C-->>M: thành công
+    C-->>M: succeed
     Note over M: increment success
-    M-->>L: trả về
+    M-->>L: return
     Note over L: log send.success
-    L-->>S: trả về
+    L-->>S: return
 ```
 
-**Trước lời gọi delegate**, các decorator chạy từ **ngoài vào trong**. **Sau khi delegate trả về**, phần kết thúc chạy theo **chiều ngược lại**. Nếu delegate ném exception, những nhánh `catch` ở lớp bên trong và bên ngoài sẽ được xử lý theo thứ tự unwind của call stack.
+**Before the delegate call**, decorators execute from **outside in**. **After the delegate returns**, the trailing code runs in the **reverse direction**. If the delegate throws an exception, inner and outer `catch` blocks execute in call-stack unwind order.
 
-### 4.2. Đổi thứ tự bọc sẽ đổi ý nghĩa đo lường
+### 4.2. Changing Wrapping Order Changes Measurement Semantics
 
-Nếu root lắp:
+If the root wires:
 
 ```java
 MessageSender loggedFirst = new LoggingSender(core, log);
@@ -267,23 +267,23 @@ MessageSender countedOuter = new CountingSender(loggedFirst, metrics);
 GreetingService service = new GreetingService(countedOuter);
 ```
 
-thì bộ đếm attempt chạy **trước** log start; bộ đếm success chạy **sau** log success. Nếu thêm decorator cache, retry, rate limit hoặc transaction, thứ tự bọc còn tác động trực tiếp đến ý nghĩa nghiệp vụ:
+then the attempt counter runs **before** the start log; the success counter runs **after** the success log. When adding caching, retry, rate-limiting, or transaction decorators, wrapping order also directly affects business semantics:
 
-| Chuỗi (ngoài → trong) | Điều cần hiểu |
+| Chain (outer → inner) | What to understand |
 | --- | --- |
-| Logging → Counting → Core | Log bao trọn cả thao tác đếm và gửi; metric đếm một lần gọi delegate |
-| Counting → Logging → Core | Metric bao trọn thao tác log và gửi; metric có thể tính cả lỗi của logger |
-| Retry → Counting → Core | Nếu retry được thực hiện, Count thường ghi theo **mỗi lần thử bên trong** |
-| Counting → Retry → Core | Count thường ghi **một lần yêu cầu bên ngoài** bất kể có bao nhiêu lần retry |
+| Logging → Counting → Core | Logging wraps both counting and sending; metrics count one delegate call |
+| Counting → Logging → Core | Metrics wrap logging and sending; metrics may also count logger errors |
+| Retry → Counting → Core | If retries happen, Count typically records **each inner attempt** |
+| Counting → Retry → Core | Count typically records **one outer request** regardless of retry count |
 
-Hai ví dụ retry ở bảng **chỉ nói về thứ tự**, không khuyến nghị tự động retry thao tác gửi thực. Với I/O có tác dụng bên ngoài, retry cần hợp đồng idempotency, timeout, xử lý trùng lặp và điều kiện xác định kết quả lần gọi trước. **Decorator không tự tạo bảo đảm exactly-once**.
+The two retry rows in the table **illustrate ordering only**, not a recommendation to automatically retry real send operations. For I/O with external side effects, retries require an idempotency contract, timeouts, deduplication, and a way to determine the outcome of prior calls. **Decorators do not automatically provide exactly-once guarantees.**
 
-## 5. Bật/tắt decorator tại composition root
+## 5. Toggling Decorators at the Composition Root
 
-Khi có cấu hình khởi động, root có thể chỉ tạo những lớp bọc phù hợp. `GreetingService` không cần biến `boolean enableLogging` hay nhánh `if` cho logic quan sát:
+With startup configuration, the root can create only the needed wrappers. `GreetingService` does not need a `boolean enableLogging` flag or `if` branches for observability logic:
 
 ```java
-// Minh họa lắp ghép; core/metrics/log là các biến đã được root chuẩn bị.
+// Assembly illustration; core/metrics/log are already prepared by the root.
 MessageSender sender = core;
 
 if (enableMetrics) {
@@ -296,22 +296,22 @@ if (enableLogging) {
 GreetingService greetings = new GreetingService(sender);
 ```
 
-Đoạn trên là fragment về cấu hình, trong đó các biến `enableMetrics`, `enableLogging` đến từ nguồn cấu hình đã được parse/validate tại startup. Có thể tạo các biến này từ cấu hình ứng dụng theo cách dự án quy định. Khi bật cả hai, Logging là lớp ngoài cùng; khi tắt cả hai, client vẫn nhận `core` qua cùng một constructor.
+This is a configuration fragment where `enableMetrics` and `enableLogging` come from configuration parsed and validated at startup. Those flags can come from application config in whatever way the project defines. When both are enabled, Logging is outermost; when both are disabled, the client still receives `core` through the exact same constructor.
 
-Điểm mạnh của DI là **một API của consumer** hoạt động với mọi cách lắp ghép:
+DI's strength is that **a single consumer API** works with every assembly:
 
-- Không decorator: `new GreetingService(core)`.
-- Có log: `new GreetingService(new LoggingSender(core, log))`.
-- Có metric: `new GreetingService(new CountingSender(core, metrics))`.
-- Cả hai: truyền vào chuỗi do composition root đã xây.
+- No decorators: `new GreetingService(core)`.
+- With logging: `new GreetingService(new LoggingSender(core, log))`.
+- With metrics: `new GreetingService(new CountingSender(core, metrics))`.
+- Both: pass the chain built by the composition root.
 
-Tùy yêu cầu, một ứng dụng có thể dùng profile/`@Bean`/conditional registration trong DI container để tạo chuỗi tương đương. Nhưng ngay cả khi dùng framework, **quy tắc thứ tự bọc phải rõ ràng** và tránh vô tình đăng ký nhiều bean cùng kiểu khiến phân giải mơ hồ hoặc tự tham chiếu vòng.
+Depending on requirements, an application can use profiles/`@Bean`/conditional registration in a DI container to produce an equivalent chain. Even with a framework, **the wrapping order rule must be explicit** and avoid accidentally registering multiple beans of the same type that cause ambiguous resolution or self-referential cycles.
 
-## 6. Kiểm thử Decorator bằng Java thuần
+## 6. Testing Decorators in Plain Java
 
-Chìa khóa là tạo **fake delegate** và **fake collaborator** rồi kiểm tra lời gọi quan sát được. Nhờ constructor injection, unit test không cần mở console thực, database, HTTP client hay DI container.
+The key is creating a **fake delegate** and **fake collaborators**, then asserting the observed calls. Thanks to constructor injection, unit tests need no real console, database, HTTP client, or DI container.
 
-Tạo file **`AppTest.java`** cùng thư mục với `App.java`:
+Create **`AppTest.java`** in the same directory as `App.java`:
 
 ```java
 import java.io.IOException;
@@ -392,40 +392,40 @@ public final class AppTest {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac App.java AppTest.java
 java AppTest
 ```
 
-Kết quả dự kiến là `PASS`. Test chứng minh ba điểm riêng biệt:
+Expected output is `PASS`. The tests prove three distinct points:
 
-1. **Client không biết decorator:** `GreetingService` được tạo từ fake hoặc chuỗi thật qua cùng một constructor.
-2. **Đúng thứ tự:** các lớp bọc chạy trước/sau delegate như thiết kế.
-3. **Không nuốt lỗi của delegate:** khi delegate ném `IOException`, hai decorator ghi nhận failure và đẩy exception lên bên gọi.
+1. **Client is unaware of decorators:** `GreetingService` is constructed with a fake or a real chain via the same constructor.
+2. **Correct ordering:** wrappers run before and after the delegate as designed.
+3. **Delegate errors are not swallowed:** when the delegate throws `IOException`, both decorators record failure and propagate the exception to the caller.
 
-Ví dụ ghi nhận mọi sự kiện vào một `List<String>` duy nhất để kiểm tra thứ tự. Vì test chạy một luồng, `ArrayList` là đủ; nếu kiểm thử nhiều luồng thì danh sách này cần cơ chế an toàn đồng thời hoặc phương pháp kiểm chứng khác.
+The example records all events into a single `List<String>` to verify order. Since the test runs single-threaded, `ArrayList` suffices; under multithreaded testing, that list would need thread safety or another verification mechanism.
 
-### 6.1. Nên test từng decorator hay chỉ test chuỗi?
+### 6.1. Test Each Decorator Individually or Just the Chain?
 
-Nên có những kiểm thử có mục đích:
+Use purposeful tests:
 
-| Đối tượng test | Điều cần xác minh |
+| Test target | What to verify |
 | --- | --- |
-| `LoggingSender` với fake delegate | Log bắt đầu/kết thúc hoặc failure, gọi delegate đúng một lần, truyền lỗi phù hợp |
-| `CountingSender` với fake delegate | Attempt/success/failure đúng theo contract của một lời gọi |
-| Chuỗi cả hai | Thứ tự wrapper và kết quả tổng hợp đúng |
-| `GreetingService` với fake `MessageSender` | Nghiệp vụ cung cấp đúng recipient/message, không cần quan tâm decorator |
-| Composition root/configuration | Đã bật đúng decorator và thứ tự bọc, không thiếu/trùng binding |
+| `LoggingSender` with fake delegate | Logs start/end or failure, calls delegate once, propagates errors appropriately |
+| `CountingSender` with fake delegate | Attempt/success/failure match single-call contract |
+| Combined chain | Wrapper order and combined result are right |
+| `GreetingService` with fake `MessageSender` | Business logic supplies right recipient/message without caring about decorators |
+| Composition root/configuration | Expected decorators and wrapping order are enabled, no missing/duplicate bindings |
 
-Đừng chỉ kiểm tra việc `new LoggingSender(...)` trả về object khác `null`: test như vậy không xác nhận Decorator đã bảo toàn hành vi. Ngược lại, cũng không cần test lại tất cả quy tắc `GreetingService` qua từng chuỗi decorator nếu có thể kiểm tra riêng phần nghiệp vụ và phần lắp ghép.
+Do not just check that `new LoggingSender(...)` returns a non-`null` object: such a test does not verify the Decorator preserves behavior. Conversely, you do not need to re-test every `GreetingService` rule through every decorator chain when you can test business logic and assembly separately.
 
-## 7. Xử lý exception và kết quả trả về
+## 7. Exception and Return-Value Handling
 
-### 7.1. Decorator phải giữ nghĩa của hợp đồng
+### 7.1. Decorators Must Preserve Contract Semantics
 
-Trong ví dụ, `MessageSender.send` có kiểu trả về `void` và có thể ném `IOException`. Lớp bọc ghi log/metric rồi cho exception tiếp tục đi lên. Nếu một API trả về kết quả, decorator phải trả lại **kết quả từ delegate** trừ khi hợp đồng cho phép biến đổi:
+In the example, `MessageSender.send` returns `void` and may throw `IOException`. Wrappers record logs/metrics and let exceptions continue upward. If an API returns a value, a decorator must return **the delegate's result** unless its contract allows transforming it:
 
 ```java
 interface PriceCalculator {
@@ -451,91 +451,91 @@ final class LoggingPriceCalculator implements PriceCalculator {
 }
 ```
 
-Trong đoạn này, `LoggingPriceCalculator` không đổi giá. Nếu nó âm thầm cộng 10% phí, đó đã là thay đổi **ngữ nghĩa tính giá**, cần thiết kế và đặt tên rõ thay vì coi là quan sát thuần túy.
+Here, `LoggingPriceCalculator` does not alter the price. If it silently added a 10% fee, that would change **pricing semantics** and should be designed and named explicitly rather than treated as pure observation.
 
-### 7.2. Hãy định nghĩa chính sách lỗi của chính decorator
+### 7.2. Define the Error Policy of the Decorator Itself
 
-Mã `LoggingSender` và `CountingSender` ở mục 4 minh họa kiểu **quan sát đồng bộ**. Nếu `log.record` hoặc `metrics.increment` ném `RuntimeException`, chúng **có thể làm thao tác gửi bị thất bại hoặc bị báo lỗi**, thậm chí khi delegate đã gửi thành công. Ví dụ, nếu `metrics.increment("send.success")` ném lỗi, `CountingSender` sẽ vào `catch`, thử ghi `send.failure` và truyền exception đi tiếp. Điều đó cho thấy mô hình minh họa **không bảo đảm metric tương ứng trạng thái gửi khi chính metric backend lỗi**.
+`LoggingSender` and `CountingSender` in section 4 illustrate **synchronous observation**. If `log.record` or `metrics.increment` throws a `RuntimeException`, they **can cause the send operation to fail or report an error**, even when the delegate already sent successfully. For example, if `metrics.increment("send.success")` throws, `CountingSender` enters `catch`, tries to record `send.failure`, and rethrows. This shows the illustrative model **does not guarantee metrics match send status when the metrics backend itself fails**.
 
-Trong ứng dụng thật, cần chọn chính sách phù hợp:
+In real applications, choose an appropriate policy:
 
-- **Fail-open cho telemetry:** lỗi của hệ thống log/metrics không được làm thất bại thao tác nghiệp vụ; ghi nhận hoặc chuyển lỗi telemetry theo kênh riêng. Tránh catch tràn lan rồi im lặng bỏ qua mọi lỗi.
-- **Fail-closed cho yêu cầu bắt buộc:** audit bắt buộc hoặc policy bảo mật có thể yêu cầu từ chối thao tác khi không ghi nhận được sự kiện. Khi đó việc decorator chặn luồng phải là phần được công bố trong contract.
-- **Nếu delegate đã có side effect:** exception sau khi delegate trả về không đồng nghĩa với việc tác vụ gửi chắc chắn chưa xảy ra. Người gọi không nên retry vô điều kiện nếu API không có idempotency.
+- **Fail-open for telemetry:** failures in logging/metrics systems must not fail the business operation; record or route telemetry errors via a separate channel. Avoid catching broadly and silently ignoring every error.
+- **Fail-closed for mandatory requirements:** mandatory auditing or security policies may require rejecting the operation when an event cannot be recorded. In that case, blocking the flow must be a documented part of the contract.
+- **When the delegate already caused side effects:** an exception after the delegate returns does not mean the send definitely did not occur. Callers must not retry unconditionally if the API lacks idempotency.
 
-Do đó, khi sử dụng Decorator, phải phân biệt **lỗi từ delegate** và **lỗi từ hành vi bổ sung**. Các test ở mục 6 chỉ kiểm tra trường hợp delegate thất bại, chưa kiểm thử chính sách lỗi của log/metric.
+Therefore, when using Decorator, distinguish **errors from the delegate** from **errors from added behavior**. The tests in section 6 only check delegate failure and have not tested log/metrics failure policies.
 
-### 7.3. Ghi nhận lỗi mà không làm lộ dữ liệu
+### 7.3. Record Errors Without Exposing Sensitive Data
 
-Chỉ log thông tin cần thiết cho quan sát: tên thao tác, mã sự kiện, thời gian, correlation ID theo quy định. Không tự động ghi toàn bộ nội dung thông báo, mật khẩu, token hoặc dữ liệu người nhận vào telemetry. Decorator nằm ở ranh giới chung nên tác động lan rộng đến nhiều consumer; lỗi ghi log dữ liệu nhạy cảm cũng lan rộng tương tự.
+Log only information needed for observability: operation name, event code, timestamp, approved correlation ID. Do not automatically log full message contents, passwords, tokens, or recipient data in telemetry. Decorators sit at shared boundaries affecting many consumers; sensitive-data logging bugs spread just as broadly.
 
-## 8. Quản lý scope, ownership và vòng đời trong chuỗi Decorator
+## 8. Managing Scope, Ownership, and Lifecycle in Decorator Chains
 
-**Constructor injection chuyển tham chiếu, không tự chuyển quyền sở hữu.** Trong demo, các decorator được root tạo và giữ trong vòng đời ứng dụng; chúng **mượn** delegate do root lắp ghép, trừ khi có hợp đồng khác. `GreetingService` cũng chỉ mượn `MessageSender`.
+**Constructor injection transfers references, not ownership.** In the demo, decorators are created by the root and live for the application lifecycle; they **borrow** delegates wired by the root unless another contract specifies otherwise. `GreetingService` likewise only borrows `MessageSender`.
 
-Giả sử core là một adapter nắm HTTP client hoặc file writer cần đóng, còn log dùng một file khác:
+Suppose the core is an adapter holding an HTTP client or file writer that must be closed, while the log uses another file:
 
 ```text
 Composition root (owner)
-  ├── mở và sở hữu CoreSender có close()
-  ├── mở và sở hữu EventLog có close()
-  ├── tạo LoggingSender(CountingSender(core, metrics), log)
-  └── cấp lớp ngoài cùng cho GreetingService
+  ├── opens and owns CoreSender with close()
+  ├── opens and owns EventLog with close()
+  ├── builds LoggingSender(CountingSender(core, metrics), log)
+  └── provides outermost layer to GreetingService
 ```
 
-Một trình tự đóng phù hợp là:
+A reasonable shutdown sequence is:
 
-1. Dừng nhận công việc mới và bảo đảm các lần gọi `send` còn chạy đã hoàn tất hoặc được hủy an toàn.
-2. Đóng những decorator có **tài nguyên riêng** theo hợp đồng nếu có.
-3. Đóng core adapter và các resource nền do root sở hữu khi không còn consumer cần.
-4. Đóng log/metrics backend sau khi không còn decorator cần ghi sự kiện shutdown.
+1. Stop accepting new work and ensure in-flight `send` calls complete or are safely canceled.
+2. Close decorators that have their **own resources** per contract, if any.
+3. Close the core adapter and underlying resources owned by the root once no consumers still need them.
+4. Close log/metrics backends after no decorators remain that need to record shutdown events.
 
-Nếu một decorator được thiết kế để **sở hữu delegate và tự đóng delegate** khi `close()`, phải ghi điều đó rõ trong contract; root **không được đồng thời đóng cùng instance như một owner thứ hai**. Ngược lại, nếu decorator chỉ mượn delegate, `close()` của decorator (nếu có) chỉ quản lý resource riêng của nó. Không có quy tắc Java bắt buộc một decorator phải implement `AutoCloseable`; vòng đời phụ thuộc vào tài nguyên nó giữ.
+If a decorator is designed to **own its delegate and close it** on `close()`, state that clearly in its contract; the root **must not also close the same instance as a second owner**. Conversely, if a decorator only borrows its delegate, its `close()` (if any) manages only its own resources. No Java rule requires every decorator to implement `AutoCloseable`; lifecycle depends on the resources it holds.
 
-### 8.1. Tại sao scope phải tương thích?
+### 8.1. Why Must Scopes Be Compatible?
 
-Một `LoggingSender` singleton giữ trực tiếp `RequestContext` thuộc một request có thể dùng context sau khi request kết thúc. Nếu decorator cần dữ liệu request, hãy nhận dữ liệu qua từng lời gọi (ví dụ correlation ID do lớp trên cung cấp), hoặc inject provider/scope abstraction được thiết kế cho runtime và bảo đảm đúng vòng đời.
+A singleton `LoggingSender` holding a per-request `RequestContext` directly could use that context after the request finishes. If a decorator needs request data, pass it per call (e.g., a correlation ID supplied by the caller), or inject a provider/scope abstraction designed for the runtime with guaranteed lifecycle semantics.
 
-Trong ứng dụng nhiều luồng, state mutable như counter thủ công phải được đồng bộ, dùng `AtomicLong` hoặc metrics backend phù hợp. Bản thân decorator giữ trường `final` không đồng nghĩa với thread-safe: delegate, logger và bộ đếm đều cần có hợp đồng concurrency nhất quán. Đặc biệt, `close()` không được chạy đồng thời với `send` nếu implementation không hỗ trợ.
+In multithreaded applications, mutable state such as manual counters must be synchronized, use `AtomicLong`, or delegate to a suitable metrics backend. Holding `final` fields in a decorator does not make it thread-safe: the delegate, logger, and counters all need consistent concurrency contracts. In particular, `close()` must not run concurrently with `send` unless the implementation supports it.
 
-### 8.2. Decorator được dùng chung hay tạo mới?
+### 8.2. Should Decorators Be Shared or Created Fresh?
 
-| Tình huống | Lựa chọn thường hợp lý | Câu hỏi cần kiểm tra |
+| Situation | Typically sensible option | Question to check |
 | --- | --- | --- |
-| Logging/metrics stateless của toàn ứng dụng | Có thể chia sẻ một chuỗi wrapper | Dependency nền và logger có thread-safe không? |
-| Thông tin riêng một request | Cấp dữ liệu từng lần gọi hoặc decorator theo request | Không để instance/request state sống quá scope |
-| Retry với state tạm cho mỗi lần gọi | Giữ state ở biến cục bộ của lời gọi | Có an toàn khi nhiều request dùng cùng decorator không? |
-| Decorator có file/socket riêng | Scope gắn với owner của resource | Ai đóng và theo thứ tự nào? |
+| Application-wide stateless logging/metrics | A single wrapper chain can be shared | Are underlying dependencies and logger thread-safe? |
+| Per-request data | Pass data per call or use per-request decorators | Ensure instances/request state never outlive scope |
+| Retry with per-call temporary state | Keep state in local variables inside the method call | Is it safe when concurrent requests share the decorator? |
+| Decorator owns a dedicated file/socket | Scope tied to the resource's owner | Who closes it and in what order? |
 
-Không nên tạo lại cả chuỗi cho từng lời gọi chỉ vì muốn dùng DI. Ngược lại, không nên để một singleton giữ dữ liệu request hoặc transaction đã hết hạn.
+Do not recreate the entire chain on every call just for the sake of DI. Conversely, never let a singleton retain expired request or transaction data.
 
-## 9. Decorator khác Strategy, Adapter, Proxy và AOP
+## 9. How Decorator Differs from Strategy, Adapter, Proxy, and AOP
 
-Các kỹ thuật này đều có thể xuất hiện quanh dependency, nhưng trọng tâm thiết kế khác nhau:
+These techniques can all appear around dependencies, yet their design focus differs:
 
-| Kỹ thuật | Mục tiêu chính | Dấu hiệu phân biệt |
+| Technique | Primary goal | Distinguishing sign |
 | --- | --- | --- |
-| **Decorator** | Bổ sung hành vi cho một đối tượng trong khi giữ cùng hợp đồng | Giữ một delegate cùng Component, thường gọi trước/sau |
-| **Strategy** | Hoán đổi một thuật toán/chính sách | Context chọn chiến lược; không nhất thiết bọc chiến lược khác |
-| **Adapter** | Biến đổi một API/hợp đồng bên ngoài thành API client cần | Input/output interface thường khác nhau |
-| **Proxy** | Kiểm soát truy cập vào đối tượng: lazy, remote, bảo vệ, cache... | Có thể cùng interface; trọng tâm là đại diện/kiểm soát truy cập |
-| **AOP / interceptor** | Chèn hành vi cắt ngang tại join point theo cấu hình/framework | Có thể tạo hiệu ứng tương tự Decorator nhưng được lắp tự động |
-| **DI** | Cung cấp/lắp ghép dependency | Không tự quy định hành vi bọc |
+| **Decorator** | Add behavior to an object while keeping the same contract | Holds a delegate of the same Component, usually runs before/after |
+| **Strategy** | Swap an algorithm/policy | Context selects a strategy; does not necessarily wrap another strategy |
+| **Adapter** | Convert an external API/contract into what the client needs | Input/output interfaces typically differ |
+| **Proxy** | Control access to an object: lazy, remote, protection, caching... | May share interface; focus is representation/access control |
+| **AOP / interceptor** | Insert cross-cutting behavior at join points via config/framework | Can achieve Decorator-like effects but is wired automatically |
+| **DI** | Supply/wire dependencies | Does not dictate wrapping behavior itself |
 
-Đôi khi ranh giới không tuyệt đối: một caching proxy cùng interface cũng có thể được mô tả bằng cấu trúc Decorator. Điều quan trọng là **đọc trách nhiệm và hợp đồng**, không chỉ nhận diện “class triển khai cùng interface”.
+Sometimes boundaries overlap: a caching proxy sharing an interface can also be described structurally as a Decorator. What matters is **reading responsibilities and contracts**, not merely spotting “a class implementing the same interface.”
 
-### 9.1. Khi nào Decorator tốt hơn sửa service?
+### 9.1. When Is Decorator Better Than Editing the Service?
 
-Nếu muốn thêm logging/metrics cho nhiều service cùng sử dụng một hợp đồng, Decorator giúp tái sử dụng và giữ lớp nghiệp vụ ít phụ thuộc hơn. Nếu một hành vi là **quy tắc nghiệp vụ riêng**, ví dụ tính mức giảm giá cho khách VIP, nên xem xét Strategy hoặc logic domain có tên rõ ràng thay vì giấu trong “logging decorator”.
+If you want to add logging/metrics across multiple services sharing a contract, Decorator promotes reuse and keeps business classes less coupled. If a behavior is a **distinct business rule**—such as computing VIP discounts—consider Strategy or explicitly named domain logic instead of hiding it inside a “logging decorator.”
 
-Decorator phát huy hiệu quả khi phần bổ sung thực sự nên nằm ở **ranh giới của một dependency**. Một điều kiện liên quan nhiều thao tác giao dịch hoặc cả quy trình nghiệp vụ có thể cần orchestration/interceptor ở ranh giới khác, thay vì chèn vào từng adapter.
+Decorator shines when the addition truly belongs at the **boundary of a single dependency**. A condition spanning multiple transactional operations or an entire business workflow may call for orchestration or an interceptor at a different boundary rather than wrapping individual adapters.
 
-### 9.2. Container và framework chỉ thay đổi cách lắp ghép
+### 9.2. Containers and Frameworks Only Change the Assembly Mechanism
 
-Trong một DI container, có thể đăng ký:
+In a DI container, you might register:
 
 ```java
-// Ví dụ khái niệm tại composition root, không phụ thuộc framework.
+// Conceptual example at the composition root, framework-agnostic.
 MessageSender concrete = new ConsoleSender();
 MessageSender decorated = new LoggingSender(
     new CountingSender(concrete, metrics),
@@ -544,67 +544,67 @@ MessageSender decorated = new LoggingSender(
 GreetingService service = new GreetingService(decorated);
 ```
 
-Spring có thể làm công việc tương tự với các phương thức `@Bean`. Nhưng nếu đăng ký cả core và decorator dưới cùng interface rồi để Spring tự inject theo type, phải có quy tắc chỉ rõ **bean nào là core, bean nào là outermost**, ví dụ tên/qualifier có ý nghĩa hoặc cấu hình wiring cụ thể. Nếu một `@Bean` đang tạo decorator lại nhận vô điều kiện chính bean type mà nó đang đăng ký, có thể tạo circular dependency hoặc ambiguity.
+Spring can do the same with `@Bean` methods. However, if both the core and decorators are registered under the same interface and Spring autowires by type, there must be a rule distinguishing **which bean is core and which is outermost**—for example, meaningful names/qualifiers or explicit wiring config. If a `@Bean` creating a decorator unconditionally injects the very bean type it is registering, it can create a circular dependency or ambiguity.
 
-Vì vậy, viết được **đồ thị bọc rõ ràng bằng Java thuần** là bước tốt trước khi đưa vào container.
+Therefore, writing a **clear wrapping graph in plain Java** is good practice before moving to a container.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Dấu hiệu | Hậu quả | Cách điều chỉnh |
+| Symptom | Consequence | Fix |
 | --- | --- | --- |
-| Decorator tự `new` core thay vì nhận qua constructor | Khó thay core và test riêng | Inject delegate qua constructor |
-| Decorator không triển khai cùng contract | Client phải biết lớp bọc cụ thể | Giữ interface dùng chung, tách API quản trị nếu cần |
-| Quên gọi delegate | Chức năng chính bị mất | Test lời gọi delegate đúng số lần và thứ tự |
-| Gọi delegate hai lần do thao tác “đo thời gian” | Có thể thực hiện side effect hai lần | Gọi delegate một lần; đo trước/sau lời gọi đó |
-| Nuốt exception để log thành công | Báo kết quả sai và khó retry đúng | Truyền lỗi hoặc dùng policy xử lý lỗi được công bố |
-| Telemetry failure làm logic thành công bị báo lỗi | Người gọi có thể retry dù tác vụ đã xảy ra | Quy định fail-open/fail-closed theo hợp đồng |
-| Không xác định thứ tự giữa Retry/Count/Cache | Metric sai ngữ nghĩa hoặc sai kết quả | Vẽ chuỗi wrapper và test thứ tự |
-| Hai wrapper cùng tự đóng core | Double close hoặc use-after-close | Một owner rõ ràng; các wrapper mượn hoặc chuyển giao có hợp đồng |
-| Đưa request state vào singleton decorator | Dữ liệu cũ, race hoặc hết scope | Scope tương thích hoặc cấp dữ liệu mỗi lời gọi |
-| Đăng ký nhiều bean cùng interface nhưng không phân biệt core/decorator | Missing/ambiguous/circular DI binding | Wiring tường minh tại composition root |
-| Dùng decorator cho mọi hành vi chỉ vì có thể | Chuỗi khó theo dõi, nhiều lớp không cần thiết | Chỉ thêm khi có trách nhiệm độc lập thật |
+| Decorator calls `new` on core instead of receiving via constructor | Hard to swap core and test separately | Inject delegate via constructor |
+| Decorator does not implement the same contract | Client has to know concrete wrapper | Keep shared interface, separate management APIs if needed |
+| Forgetting to call delegate | Core functionality disappears | Test delegate invocation count and order |
+| Calling delegate twice due to “timing” logic | May execute side effects twice | Call delegate once; measure before/after that call |
+| Swallowing exceptions to log success | Reports wrong outcome and breaks retry logic | Propagate errors or use a documented error policy |
+| Telemetry failure fails a successful business action | Caller might retry even though work happened | Define fail-open/fail-closed in the contract |
+| Undefined order among Retry/Count/Cache | Misleading metrics or wrong results | Diagram wrapper chain and test ordering |
+| Two wrappers both close the core | Double close or use-after-close | One clear owner; wrappers borrow or transfer ownership by contract |
+| Storing request state in a singleton decorator | Stale data, races, or out-of-scope access | Compatible scope or pass data per call |
+| Registering multiple beans of same interface without distinguishing core/decorator | Missing/ambiguous/circular DI bindings | Explicit wiring at composition root |
+| Wrapping every behavior just because you can | Hard-to-trace chains, unnecessary classes | Add only when a genuinely independent responsibility exists |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1 — Tìm đúng vai trò.** Trong chuỗi `GreetingService → LoggingSender → CountingSender → ConsoleSender`, đâu là Component, Concrete Component, Decorator và Client?
+**Exercise 1 — Identify the roles.** In the chain `GreetingService → LoggingSender → CountingSender → ConsoleSender`, which are Component, Concrete Component, Decorator, and Client?
 
-*Gợi ý:* `MessageSender` là Component; `ConsoleSender` là Concrete Component; hai lớp bọc là Decorator; `GreetingService` là Client.
+*Hint:* `MessageSender` is Component; `ConsoleSender` is Concrete Component; the two wrappers are Decorators; `GreetingService` is Client.
 
-**Bài 2 — Đổi thứ tự và dự đoán log.** Root chuyển `CountingSender` thành wrapper ngoài cùng, `LoggingSender` thành wrapper bên trong. Hãy liệt kê thứ tự sự kiện của một lần gửi thành công.
+**Exercise 2 — Swap order and predict logs.** The root makes `CountingSender` outermost and `LoggingSender` inner. List the event sequence for a successful send.
 
-*Gợi ý:* metric attempt, log start, core send, log success, metric success. Viết test dựa trên một danh sách sự kiện chung để xác minh.
+*Hint:* metric attempt, log start, core send, log success, metric success. Write a test using a shared event list to verify.
 
-**Bài 3 — Thêm kiểm tra dữ liệu.** Tạo `ValidatingSender` triển khai `MessageSender`, từ chối recipient rỗng và chuyển dữ liệu hợp lệ tới delegate. Bạn đặt lớp bọc này ở ngoài hay trong Logging/Counting? Quyết định nào làm metric attempt tính cả request bị từ chối?
+**Exercise 3 — Add input validation.** Create `ValidatingSender` implementing `MessageSender`, rejecting blank recipients and forwarding valid inputs to the delegate. Would you place this wrapper outside or inside Logging/Counting? Which decision causes the attempt metric to count rejected requests too?
 
-*Gợi ý:* cấu hình thứ tự có ý nghĩa. Nếu validation ở ngoài toàn chuỗi, request invalid không đi vào Counting; nếu Counting ở ngoài Validating, attempt có thể tính cả request invalid.
+*Hint:* ordering is meaningful. If validation is outside the entire chain, invalid requests never enter Counting; if Counting is outside Validating, attempts may include invalid requests.
 
-**Bài 4 — Gặp exception của metrics.** Delegate gửi thành công, nhưng `metrics.increment("send.success")` ném exception. Hãy dự đoán hành vi của mã minh họa mục 4 và đề xuất một chính sách fail-open thích hợp khi metric chỉ phục vụ quan sát.
+**Exercise 4 — Handling metrics exceptions.** The delegate succeeds, but `metrics.increment("send.success")` throws an exception. Predict the behavior of the code in section 4 and propose a suitable fail-open policy when metrics exist solely for observation.
 
-*Gợi ý:* exception từ metric bị nhánh catch của Counting bắt, sau đó Counting cố ghi failure; caller có thể nhận lỗi dù gửi đã xong. Cần tách lỗi telemetry khỏi lỗi delegate và test chính sách mong muốn.
+*Hint:* the metric exception is caught by Counting's catch block, then Counting attempts to record failure; the caller may receive an error even though the send completed. Separate telemetry errors from delegate errors and test the desired policy.
 
-**Bài 5 — Scope.** Một `LoggingSender` singleton giữ một `RequestContext` có thời gian sống theo request. Hãy chỉ ra nguy cơ và đề xuất API mới.
+**Exercise 5 — Scope.** A singleton `LoggingSender` holds a request-scoped `RequestContext`. Point out the risk and propose a revised API.
 
-*Gợi ý:* truyền dữ liệu request cần thiết theo lời gọi hoặc dùng provider đúng scope; không giữ trực tiếp context đã hết hiệu lực.
+*Hint:* pass needed request data per call or use a properly scoped provider; never hold an expired context directly.
 
-**Bài 6 — Ownership.** `FileSender` và `FileEventLog` đều cần `close()`. Root tạo hai resource, rồi inject chúng vào `LoggingSender`. Nếu decorator không sở hữu resource, ai đóng và theo thứ tự nào?
+**Exercise 6 — Ownership.** Both `FileSender` and `FileEventLog` require `close()`. The root creates both resources and injects them into `LoggingSender`. If the decorator does not own the resources, who closes them and in what order?
 
-*Gợi ý:* root dừng các consumer trước; sau đó đóng core và logger khi không còn sử dụng. Không để `GreetingService` đóng dependency được inject.
+*Hint:* the root stops consumers first, then closes the core and logger when no longer in use. Do not let `GreetingService` close injected dependencies.
 
-## 12. Checklist khi phối hợp DI và Decorator
+## 12. Checklist When Combining DI and Decorator
 
-1. **Có một Component contract rõ ràng?** Client chỉ cần contract đó?
-2. **Decorator có thực sự giữ cùng contract?** Tham số, kết quả và exception vẫn mang cùng ý nghĩa?
-3. **Delegate được inject?** Có lớp nào tự tạo core/đọc service locator?
-4. **Mỗi lần gọi delegate đúng số lần dự kiến?** Có nguy cơ duplicate side effect?
-5. **Thứ tự wrapper có chủ ý?** Log, metric, retry, cache có ý nghĩa đúng vị trí?
-6. **Hành vi lỗi được định nghĩa?** Lỗi do delegate hay telemetry, ai truyền lên?
-7. **Có thể bật/tắt lớp bọc từ composition root?** Business service giữ nguyên?
-8. **Scope phù hợp?** Shared singleton có state mutable hoặc request context không?
-9. **Ownership được xác định?** Ai đóng tài nguyên core/decorator và khi nào?
-10. **Có test bằng fake?** Kiểm tra thứ tự, exception, kết quả và cả cấu hình graph cần thiết?
+1. **Is there a clear Component contract?** Does the client need only that contract?
+2. **Does the Decorator truly preserve the contract?** Do parameters, return values, and exceptions retain the same meaning?
+3. **Is the delegate injected?** Does any class instantiate the core or query a service locator?
+4. **Is the delegate called the expected number of times per invocation?** Any risk of duplicate side effects?
+5. **Is the wrapper order deliberate?** Do logging, metrics, retry, and caching make sense in their positions?
+6. **Is error behavior defined?** Delegate errors vs. telemetry errors—who propagates what?
+7. **Can wrappers be toggled on/off from the composition root?** Does the business service stay untouched?
+8. **Are scopes compatible?** Does any shared singleton hold mutable state or request context?
+9. **Is ownership defined?** Who closes core/decorator resources and when?
+10. **Are there tests with fakes?** Covering order, exceptions, results, and the required graph configuration?
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Decorator thêm hành vi qua cùng một hợp đồng** bằng cách giữ và gọi một delegate. **Dependency Injection quyết định ai cung cấp delegate và các cộng tác viên bổ sung**, để từng decorator không phải tự tìm hoặc tạo hạ tầng. Composition root là nơi tự nhiên để quyết định lớp nào bọc lớp nào, thứ tự và cấu hình bật/tắt, rồi inject lớp ngoài cùng cho consumer.
+**Decorator adds behavior through the same contract** by holding and calling a delegate. **Dependency Injection decides who supplies the delegate and extra collaborators**, so each decorator does not have to locate or build infrastructure itself. The composition root is the natural place to decide which layer wraps which, in what order, and with what toggle config, then inject the outermost layer into the consumer.
 
-Mô hình này giúp service nghiệp vụ tập trung vào việc sử dụng dependency, còn logging, metrics và các trách nhiệm độc lập có thể kiểm thử riêng bằng Java thuần. Khi mở rộng sang DI container, vẫn phải giữ tường minh **thứ tự bọc, hợp đồng kết quả/lỗi, scope, ownership và vòng đời**; container tự động hóa việc tạo/lắp ghép nhưng không thay thế các quyết định thiết kế ấy.
+This model lets business services focus on using dependencies while logging, metrics, and independent concerns can be tested individually in plain Java. When scaling up to a DI container, keep **wrapping order, result/error contracts, scope, ownership, and lifecycle** explicit; the container automates instantiation and wiring but does not replace those design decisions.

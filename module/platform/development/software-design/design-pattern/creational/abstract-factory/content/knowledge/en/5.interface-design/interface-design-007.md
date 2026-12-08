@@ -1,52 +1,52 @@
-# Áp dụng DIP, OCP và ISP vào ranh giới giữa client, factory và product
+# Applying DIP, OCP, and ISP to Boundaries Between Client, Factory, and Product
 
-> **Chương:** Thiết kế interface  
-> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về abstract factory trong design pattern.
+> **Chapter:** Interface Design  
+> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning Abstract Factory in Design Patterns.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong mẫu thiết kế **Abstract Factory**, client yêu cầu tạo ra **các loại sản phẩm liên quan** thông qua một abstract factory, còn concrete factory quyết định dùng biến thể nào của từng loại sản phẩm. Thiết kế này có liên hệ chặt chẽ với ba nguyên tắc SOLID:
+In the **Abstract Factory** design pattern, clients request creation of **related product types** through an abstract factory, while a concrete factory decides which variant of each product type to supply. This design closely relates to three SOLID principles:
 
-- **DIP (Dependency Inversion Principle):** thành phần điều phối nghiệp vụ cấp cao và thành phần triển khai cấp thấp phụ thuộc vào các abstraction phù hợp, thay vì client phụ thuộc trực tiếp vào concrete class.
-- **OCP (Open/Closed Principle):** xác định những phần có thể được **mở rộng bằng implementation mới** mà không phải sửa mã sử dụng đã ổn định, đồng thời nhìn nhận những điểm vẫn phải chỉnh sửa.
-- **ISP (Interface Segregation Principle):** một client chỉ cần phụ thuộc vào những phương thức mà nó sử dụng; không ép client hay implementation làm việc với một interface quá nhiều trách nhiệm.
+- **DIP (Dependency Inversion Principle):** high-level business orchestration components and low-level implementation components both depend on suitable abstractions, rather than clients depending directly on concrete classes.
+- **OCP (Open/Closed Principle):** identifies the parts that can be **extended with new implementations** without modifying stable consumer code, while acknowledging the places that still require edits.
+- **ISP (Interface Segregation Principle):** a client should depend only on the methods it uses; do not force clients or implementations to deal with bloated interfaces carrying too many responsibilities.
 
-Sau bài học, bạn có thể đọc một thiết kế Abstract Factory, xác định **ranh giới giữa client–factory–product**, phân tích ba nguyên tắc trên từng ranh giới, thiết kế các interface vừa đủ và đánh giá chi phí khi **thêm họ sản phẩm** hoặc **thêm loại sản phẩm**.
+After this lesson, you will be able to read an Abstract Factory design, locate the **client–factory–product boundaries**, analyze all three principles at each boundary, design right-sized interfaces, and evaluate the cost of **adding a product family** versus **adding a product type**.
 
-## 2. Tình huống: giao diện thanh toán có nhiều họ UI
+## 2. Scenario: A Checkout UI with Multiple UI Families
 
-Giả sử ứng dụng bán vé có hai họ thành phần giao diện:
+Suppose a ticketing application has two UI component families:
 
-| Loại sản phẩm | Họ Light | Họ Dark |
+| Product type | Light family | Dark family |
 | --- | --- | --- |
 | `Button` | `LightButton` | `DarkButton` |
 | `Dialog` | `LightDialog` | `DarkDialog` |
 | Factory | `LightUIFactory` | `DarkUIFactory` |
 
-Ứng dụng có hai client:
+The application has two clients:
 
-1. **`CheckoutScreen`** cần **cả `Button` và `Dialog`**: nhấn nút thanh toán và mở hộp thoại xác nhận. Hai sản phẩm phải cùng một họ giao diện.
-2. **`QuickAction`** chỉ cần **`Button`**: một thao tác nhỏ trên thanh công cụ, không có nhu cầu tạo hộp thoại.
+1. **`CheckoutScreen`** needs **both `Button` and `Dialog`**: click the pay button and open a confirmation dialog. Both products must come from the same UI family.
+2. **`QuickAction`** needs only **`Button`**: a small toolbar action with no need to create dialogs.
 
-Sau này có thể bổ sung họ **High Contrast** và những loại sản phẩm khác như `Tooltip` hoặc `Slider`.
+Later, a **High Contrast** family and additional product types such as `Tooltip` or `Slider` may be added.
 
-Yêu cầu thiết kế:
+Design requirements:
 
-- Logic của `CheckoutScreen` không có nhánh `if (theme)` để trực tiếp tạo từng class Light/Dark.
-- Đổi họ UI không buộc viết lại phần thao tác của hai client.
-- `QuickAction` không phải phụ thuộc vào khả năng tạo `Dialog` mà nó không dùng.
-- Đối với `CheckoutScreen`, nút và hộp thoại phải được tạo từ **cùng một factory đã chọn**.
+- `CheckoutScreen` logic must not contain `if (theme)` branches directly instantiating Light/Dark classes.
+- Switching UI families must not require rewriting the action logic of either client.
+- `QuickAction` must not depend on `Dialog` creation capabilities it does not use.
+- For `CheckoutScreen`, the button and dialog must be created from the **same selected factory**.
 
-Đây là một ví dụ vừa đủ để chỉ ra vì sao DIP, OCP và ISP **bổ trợ nhau nhưng có thể tạo ra các quyết định thiết kế khác nhau**.
+This is a well-scoped example illustrating how DIP, OCP, and ISP **complement each other yet can lead to distinct design choices**.
 
-## 3. Sơ đồ các ranh giới phụ thuộc
+## 3. Dependency Boundaries Diagram
 
 ```mermaid
 flowchart TB
-    subgraph Composition["Composition root - chọn họ và lắp ghép"]
+    subgraph Composition["Composition root - chooses family and wires dependencies"]
         Main["Application.main / chooseFactory"]
     end
-    subgraph Client["Client sử dụng sản phẩm"]
+    subgraph Client["Clients using products"]
         Checkout["CheckoutScreen"]
         Quick["QuickAction"]
     end
@@ -64,8 +64,8 @@ flowchart TB
         DARK["DarkButton / DarkDialog"]
     end
 
-    Main -->|"chọn và inject"| Checkout
-    Main -->|"chọn và inject"| Quick
+    Main -->|"selects and injects"| Checkout
+    Main -->|"selects and injects"| Quick
     Main --> LF
     Main --> DARKF
     Checkout --> UIF
@@ -84,22 +84,22 @@ flowchart TB
     DARK -.->|"implements"| D
 ```
 
-Sơ đồ thể hiện:
+The diagram shows:
 
-- **DIP:** hai client hướng tới các hợp đồng `UIFactory`, `ButtonFactory` và product interface, không gọi concrete class.
-- **OCP:** bổ sung `HighContrastUIFactory` và các concrete product tương ứng mà không đổi mã thao tác đã viết theo interface.
-- **ISP:** `QuickAction` chỉ phụ thuộc `ButtonFactory`; `CheckoutScreen` dùng `UIFactory` vì cần cả hai loại sản phẩm cùng họ.
+- **DIP:** both clients point to the `UIFactory`, `ButtonFactory`, and product interface contracts, never calling concrete classes.
+- **OCP:** adding `HighContrastUIFactory` and its concrete products requires no changes to existing interface-based consumer code.
+- **ISP:** `QuickAction` depends only on `ButtonFactory`; `CheckoutScreen` uses `UIFactory` because it needs both product types from the same family.
 
-**Composition root** là ngoại lệ có chủ đích: nó được phép biết concrete factories để tạo và truyền implementation vào client. DIP không yêu cầu toàn bộ chương trình không bao giờ nhắc đến `new LightUIFactory()`.
+The **composition root** is an intentional exception: it is allowed to know concrete factories in order to instantiate and pass implementations into clients. DIP does not demand that the entire program never mention `new LightUIFactory()`.
 
-## 4. DIP: đảo chiều phụ thuộc tại đúng ranh giới
+## 4. DIP: Inverting Dependencies at the Right Boundary
 
-### 4.1. Phụ thuộc sai: client biết biến thể cụ thể
+### 4.1. Wrong Dependency: Client Knows Concrete Variants
 
-Một thiết kế ban đầu thường đặt lựa chọn theme ngay trong màn hình:
+An initial design often puts theme selection right inside the screen:
 
 ```java
-// Ví dụ cần cải thiện: mỗi màn hình tự chọn sản phẩm cụ thể.
+// Example to improve: each screen chooses concrete products itself.
 final class CheckoutScreen {
     private final Button payButton;
     private final Dialog confirmDialog;
@@ -116,11 +116,11 @@ final class CheckoutScreen {
 }
 ```
 
-Vấn đề không nằm ở sự tồn tại của `if`. Vấn đề là **mã điều phối màn hình cấp cao đang phụ thuộc vào tên và constructor của các concrete product**. Khi thêm theme, nhiều màn hình có thể phải sửa cùng một logic lựa chọn. Việc giữ nút và dialog cùng họ phụ thuộc vào lập trình viên nhớ cập nhật cả hai nhánh.
+The issue is not the mere existence of an `if`. The issue is that **high-level screen orchestration code depends on the names and constructors of concrete products**. When adding a theme, multiple screens may have to modify the same selection logic. Keeping button and dialog in the same family relies on developers remembering to update both branches.
 
-### 4.2. Đặt abstraction ở ranh giới sử dụng
+### 4.2. Placing Abstractions at Usage Boundaries
 
-Bắt đầu bằng các product interface:
+Start with the product interfaces:
 
 ```java
 interface Button {
@@ -132,7 +132,7 @@ interface Dialog {
 }
 ```
 
-Và hợp đồng tạo sản phẩm:
+And the product creation contract:
 
 ```java
 interface UIFactory {
@@ -141,7 +141,7 @@ interface UIFactory {
 }
 ```
 
-Client sử dụng factory được **truyền vào**:
+The client uses the **injected** factory:
 
 ```java
 final class CheckoutScreen {
@@ -160,7 +160,7 @@ final class CheckoutScreen {
 }
 ```
 
-Điểm lắp ghép quyết định họ:
+The wiring point chooses the family:
 
 ```java
 UIFactory factory = new DarkUIFactory();
@@ -168,48 +168,48 @@ CheckoutScreen screen = new CheckoutScreen(factory);
 screen.submit();
 ```
 
-Giờ hai phía có trách nhiệm khác nhau:
+Now the two sides have distinct responsibilities:
 
-| Phía | Phụ thuộc chính | Trách nhiệm |
+| Side | Primary dependencies | Responsibility |
 | --- | --- | --- |
-| `CheckoutScreen` (client cấp cao) | `UIFactory`, `Button`, `Dialog` | Điều phối thao tác màn hình |
-| `UIFactory` (abstraction) | `Button`, `Dialog` | Định nghĩa khả năng tạo các loại sản phẩm |
-| `DarkUIFactory` (implementation) | `UIFactory`, `DarkButton`, `DarkDialog` | Tạo bộ sản phẩm của họ Dark |
-| `Application` (composition root) | Các concrete factory và abstract factory | Đọc cấu hình, chọn họ và lắp ghép |
+| `CheckoutScreen` (high-level client) | `UIFactory`, `Button`, `Dialog` | Orchestrates screen actions |
+| `UIFactory` (abstraction) | `Button`, `Dialog` | Defines creation capabilities for product types |
+| `DarkUIFactory` (implementation) | `UIFactory`, `DarkButton`, `DarkDialog` | Creates the Dark family suite |
+| `Application` (composition root) | Concrete factories and abstract factory | Reads config, selects family, and wires dependencies |
 
-### 4.3. Hướng phụ thuộc mã nguồn
+### 4.3. Source-Code Dependency Direction
 
-Về **phụ thuộc mã nguồn ở thời điểm biên dịch**:
+Regarding **compile-time source-code dependencies**:
 
-- Client biết `UIFactory` nhưng **không cần biết** `DarkUIFactory`.
-- Concrete factory implements `UIFactory`.
-- Client nhận product interface `Button`/`Dialog`; concrete products implements các interface đó.
+- The client knows `UIFactory` and **does not need to know** `DarkUIFactory`.
+- Concrete factories implement `UIFactory`.
+- The client receives `Button`/`Dialog` product interfaces; concrete products implement those interfaces.
 
-Do đó cả mã cấp cao và implementation cấp thấp đều được tổ chức quanh hợp đồng mà client cần. Đây là ý nghĩa của DIP trong tình huống này.
+Thus both high-level code and low-level implementations are organized around the contracts the client needs. That is what DIP means in this situation.
 
-**Một điểm tinh tế:** định nghĩa interface ở một package có tên `api` chưa tự tạo ra DIP. Nếu interface phơi bày class cụ thể, ví dụ `DarkButton createButton()`, client vẫn bị buộc vào Dark. Tương tự, nếu client nhận `UIFactory` nhưng sau đó ép kiểu sản phẩm sang `DarkButton`, ranh giới phụ thuộc vẫn bị phá vỡ.
+**A subtle point:** placing an interface in a package named `api` does not automatically achieve DIP. If the interface exposes concrete classes, such as `DarkButton createButton()`, the client is still tied to Dark. Similarly, if the client accepts `UIFactory` and then casts the product to `DarkButton`, the dependency boundary is broken again.
 
-### 4.4. Không đánh đồng DIP với dependency injection
+### 4.4. Do Not Equate DIP with Dependency Injection
 
-**DIP là nguyên tắc thiết kế hướng phụ thuộc.** **Dependency injection (DI)** là một cách cung cấp dependency từ bên ngoài, thường qua constructor hoặc một framework lắp ghép.
+**DIP is a design principle about dependency direction.** **Dependency injection (DI)** is a technique for supplying dependencies from outside, often via constructors or a wiring framework.
 
-Trong ví dụ, constructor `CheckoutScreen(UIFactory factory)` là **constructor injection**; nó hỗ trợ DIP, nhưng DIP không đòi hỏi phải có DI framework.
+In the example, the `CheckoutScreen(UIFactory factory)` constructor is **constructor injection**; it supports DIP, yet DIP does not require a DI framework.
 
-Một dự án có thể dùng DI framework nhưng vẫn vi phạm DIP nếu client yêu cầu trực tiếp `DarkUIFactory` hoặc kiểm tra concrete type bên trong nghiệp vụ.
+A project can use a DI framework and still violate DIP if clients directly request `DarkUIFactory` or inspect concrete types inside business logic.
 
-## 5. OCP: mở rộng họ sản phẩm mà ít sửa client
+## 5. OCP: Extending Product Families with Minimal Client Edits
 
-### 5.1. Mở rộng theo chiều họ
+### 5.1. Extending Along the Family Axis
 
-Giả sử ứng dụng bổ sung họ `HighContrast`:
+Suppose the application adds the `HighContrast` family:
 
-| Loại sản phẩm | Light | Dark | High Contrast |
+| Product type | Light | Dark | High Contrast |
 | --- | --- | --- | --- |
 | `Button` | `LightButton` | `DarkButton` | `HighContrastButton` |
 | `Dialog` | `LightDialog` | `DarkDialog` | `HighContrastDialog` |
 | Factory | `LightUIFactory` | `DarkUIFactory` | `HighContrastUIFactory` |
 
-Nếu những interface hiện tại vẫn đáp ứng nhu cầu, ta có thể triển khai:
+If existing interfaces still meet requirements, we can implement:
 
 ```java
 final class HighContrastUIFactory implements UIFactory {
@@ -225,50 +225,50 @@ final class HighContrastUIFactory implements UIFactory {
 }
 ```
 
-Mã `CheckoutScreen` và `submit()` **giữ nguyên**. Đây là lợi ích OCP của Abstract Factory trên chiều mở rộng **họ sản phẩm**: phần sử dụng đã ổn định, còn những họ mới được bổ sung qua implementation mới.
+`CheckoutScreen` and `submit()` **remain untouched**. This is the OCP benefit of Abstract Factory along the **product family** extension axis: usage code stays stable while new families are added via new implementations.
 
-**Không nên khẳng định “không sửa dòng code nào”.** Composition root hoặc registry có thể cần cập nhật để người dùng chọn `high-contrast`. OCP tập trung vào việc giới hạn phạm vi chỉnh sửa ở **điểm cấu hình/lắp ghép**, tránh lan vào mã điều phối nghiệp vụ của nhiều client.
+**Do not claim “zero lines of code modified.”** The composition root or registry may need an update so users can select `high-contrast`. OCP focuses on confining edits to **configuration/wiring points**, rather than letting changes ripple across business orchestration in many clients.
 
-### 5.2. Ranh giới đóng và điểm mở
+### 5.2. Closed Boundaries and Open Extension Points
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu hỗ trợ họ High Contrast"] --> B["Tạo HighContrastButton và HighContrastDialog"]
-    B --> C["Tạo HighContrastUIFactory"]
-    C --> D["Cập nhật composition root / registry"]
-    D --> E["CheckoutScreen dùng UIFactory như trước"]
-    E --> F["Chạy contract test và compatibility test"]
+    A["Requirement to support High Contrast family"] --> B["Create HighContrastButton and HighContrastDialog"]
+    B --> C["Create HighContrastUIFactory"]
+    C --> D["Update composition root / registry"]
+    D --> E["CheckoutScreen uses UIFactory as before"]
+    E --> F["Run contract tests and compatibility tests"]
 ```
 
-Thiết kế có lợi khi:
+This design pays off when:
 
-- Hệ thống dự kiến thêm nhiều theme, nhà cung cấp hoặc nền tảng.
-- Các **loại sản phẩm tương đối ổn định**, ví dụ nhiều họ cùng có Button và Dialog.
-- Client nên tiếp tục làm việc qua cùng một hợp đồng.
+- The system is expected to add more themes, vendors, or platforms.
+- **Product types are relatively stable**, e.g., multiple families all have Button and Dialog.
+- Clients should continue operating through the same contract.
 
-### 5.3. OCP không đồng nghĩa dễ thêm mọi thứ
+### 5.3. OCP Does Not Mean Everything Is Easy to Add
 
-Nếu yêu cầu mới là thêm **loại sản phẩm `Tooltip`** cho mọi họ, abstract factory hiện tại không đủ khả năng tạo nó. Ta thường phải:
+If a new requirement adds a **`Tooltip` product type** across all families, the existing abstract factory cannot create it. You typically must:
 
-1. Thêm `Tooltip` interface.
-2. Thêm `Tooltip createTooltip()` vào abstract factory.
-3. Thêm `LightTooltip`, `DarkTooltip` và các biến thể của những họ còn lại.
-4. Cập nhật **mọi concrete factory** đang triển khai hợp đồng.
-5. Mở rộng kiểm thử và client thực sự cần tooltip.
+1. Add the `Tooltip` interface.
+2. Add `Tooltip createTooltip()` to the abstract factory.
+3. Add `LightTooltip`, `DarkTooltip`, and variants for all remaining families.
+4. Update **every concrete factory** implementing the contract.
+5. Extend tests and the clients that actually need tooltips.
 
-| Thay đổi | Phần thường được giữ ổn định | Phần phải mở rộng/chỉnh sửa |
+| Change | Parts usually kept stable | Parts that must be extended/modified |
 | --- | --- | --- |
-| **Thêm họ High Contrast** | Product interfaces, `UIFactory`, mã client | Một concrete factory, sản phẩm của họ mới, điểm chọn họ, test |
-| **Thêm loại Tooltip** | Nhiều client không dùng tooltip | Abstract product, abstract factory, concrete products và **mọi concrete factory** |
-| **Thay đổi hợp đồng Button** | Có thể không giữ được mã cũ | Interface, implementation và client liên quan theo quy mô thay đổi |
+| **Add High Contrast family** | Product interfaces, `UIFactory`, client code | One concrete factory, new family's products, selection point, tests |
+| **Add Tooltip type** | Many clients not using tooltips | Abstract product, abstract factory, concrete products, and **every concrete factory** |
+| **Change Button contract** | Existing code may not remain untouched | Interfaces, implementations, and affected clients according to change scope |
 
-OCP có nghĩa là **chọn những trục thay đổi chủ yếu để thiết kế cho khả năng mở rộng**, chứ không thể dự đoán và ngăn mọi sửa đổi trong tương lai.
+OCP means **designing for extensibility along the primary axes of change**, not predicting and preventing every future edit.
 
-## 6. ISP: client chỉ phụ thuộc vào khả năng nó dùng
+## 6. ISP: Clients Depend Only on Capabilities They Use
 
-### 6.1. Dấu hiệu một interface quá rộng
+### 6.1. Signs of an Overly Broad Interface
 
-Giả sử toàn bộ hệ thống dùng interface chung:
+Suppose the entire system uses one shared interface:
 
 ```java
 interface MegaUIFactory {
@@ -280,9 +280,9 @@ interface MegaUIFactory {
 }
 ```
 
-Một client chỉ cần nút bấm vẫn bị gắn với abstraction định nghĩa cả dialog, tooltip, chart và audio player. Mỗi lần hợp đồng phình thêm một loại sản phẩm, các implementation phải cập nhật, và client có thể chịu ảnh hưởng của thay đổi ở những khả năng nó không dùng.
+A client needing only a button is still coupled to an abstraction defining dialogs, tooltips, charts, and audio players. Whenever the contract grows by another product type, implementations must be updated, and clients can be impacted by changes to capabilities they never use.
 
-ISP đề nghị tổ chức các **giao diện hướng tới nhu cầu client**. Ta có thể tách:
+ISP advises organizing **interfaces around client needs**. We can split them:
 
 ```java
 interface ButtonFactory {
@@ -294,32 +294,32 @@ interface DialogFactory {
 }
 
 interface UIFactory extends ButtonFactory, DialogFactory {
-    // Hợp đồng tổng hợp: sản phẩm của cùng một họ UI.
+    // Composite contract: products from the same UI family.
 }
 ```
 
-Giờ:
+Now:
 
-- `QuickAction` chỉ nhận `ButtonFactory`.
-- `CheckoutScreen` nhận `UIFactory` vì cần cả `Button` và `Dialog` thuộc **cùng một họ**.
-- Mỗi concrete family factory implements `UIFactory` và nhờ đó cung cấp đầy đủ hai khả năng.
+- `QuickAction` accepts only `ButtonFactory`.
+- `CheckoutScreen` accepts `UIFactory` because it needs both `Button` and `Dialog` from **the same family**.
+- Each concrete family factory implements `UIFactory`, thereby supplying both capabilities.
 
-### 6.2. ISP không có nghĩa “mỗi method một interface” mọi lúc
+### 6.2. ISP Does Not Always Mean “One Method per Interface”
 
-Nếu `Button` và `Dialog` cần được tạo đồng bộ theo một trục theme, một **composite factory** như `UIFactory` vẫn có giá trị. Không nên thay nó bằng hai factory hoàn toàn độc lập rồi để `CheckoutScreen` nhận một `ButtonFactory` Light và một `DialogFactory` Dark mà không có ràng buộc.
+If `Button` and `Dialog` must be created consistently along one theme axis, a **composite factory** like `UIFactory` still adds value. Do not replace it with two completely independent factories and let `CheckoutScreen` receive a Light `ButtonFactory` and a Dark `DialogFactory` without constraint.
 
-ISP hướng tới **những abstraction đủ nhỏ cho từng nhóm client**, trong khi Abstract Factory hướng tới **tính nhất quán của họ sản phẩm**. Cách tiếp cận thường tốt là:
+ISP aims for **abstractions small enough for each client group**, whereas Abstract Factory aims for **product family consistency**. A sound approach is usually:
 
-- Có các **capability interface** nhỏ cho client chỉ cần một tập con.
-- Có một **composite family factory** cho các luồng cần nhiều loại sản phẩm cùng họ.
-- Để composition root cấp đúng interface cho client tương ứng.
+- Define small **capability interfaces** for clients needing only a subset.
+- Provide a **composite family factory** for workflows needing multiple product types from the same family.
+- Let the composition root supply the appropriate interface to each client.
 
-### 6.3. ISP cũng áp dụng cho product interface
+### 6.3. ISP Also Applies to Product Interfaces
 
-Ví dụ giao diện `Dialog` chứa nhiều khả năng:
+For example, a `Dialog` interface packed with capabilities:
 
 ```java
-// Có thể quá rộng nếu các client chỉ cần mở/đóng.
+// May be too broad if clients only need open/close.
 interface HugeDialog {
     void open();
     void close();
@@ -329,21 +329,21 @@ interface HugeDialog {
 }
 ```
 
-Nếu một loại hộp thoại chỉ dùng để xác nhận thao tác, nó không cần giả vờ hỗ trợ `playVideo()` hoặc `recordAudio()`. Hãy cân nhắc các abstraction như `Dialog` (mở/đóng), `VideoPlayer` (phát video) và `DocumentExporter` (xuất tệp) theo các nhóm client thực sự cần.
+If a dialog kind only confirms actions, it should not have to pretend to support `playVideo()` or `recordAudio()`. Consider splitting abstractions such as `Dialog` (open/close), `VideoPlayer` (play video), and `DocumentExporter` (export files) according to what client groups actually need.
 
-**Nhưng:** không nên tách mọi phương thức nhỏ thành một interface khi các hành vi cùng tạo thành một hợp đồng nghiệp vụ gắn kết. ISP không có quy tắc định lượng về số phương thức tối đa.
+**However:** do not split every single small method into its own interface when behaviors form one cohesive business contract. ISP has no numeric rule on maximum methods per interface.
 
-## 7. Ví dụ Java 17 hoàn chỉnh: kết hợp DIP, OCP và ISP
+## 7. Complete Java 17 Example: Combining DIP, OCP, and ISP
 
-Ví dụ sau minh họa một cấu trúc có ba họ `Light`, `Dark` và `HighContrast`. `CheckoutScreen` dùng composite factory, còn `QuickAction` chỉ yêu cầu `ButtonFactory`.
+The following example demonstrates a structure with three families: `Light`, `Dark`, and `HighContrast`. `CheckoutScreen` uses the composite factory, while `QuickAction` requires only `ButtonFactory`.
 
-Lưu thành `SolidAbstractFactoryDemo.java`:
+Save as `SolidAbstractFactoryDemo.java`:
 
 ```java
 import java.util.Objects;
 
 public class SolidAbstractFactoryDemo {
-    // Abstract products: client chỉ dùng hành vi chung.
+    // Abstract products: clients use only shared behaviors.
     interface Button {
         String click();
     }
@@ -352,7 +352,7 @@ public class SolidAbstractFactoryDemo {
         String open();
     }
 
-    // Capability interfaces nhỏ cho từng nhóm client.
+    // Small capability interfaces for specific client groups.
     interface ButtonFactory {
         Button createButton();
     }
@@ -361,7 +361,7 @@ public class SolidAbstractFactoryDemo {
         Dialog createDialog();
     }
 
-    // Composite Abstract Factory: tạo một họ giao diện.
+    // Composite Abstract Factory: creates one UI family.
     interface UIFactory extends ButtonFactory, DialogFactory {
     }
 
@@ -407,7 +407,7 @@ public class SolidAbstractFactoryDemo {
         }
     }
 
-    // Các concrete factory chỉ tạo sản phẩm của họ tương ứng.
+    // Concrete factories create only products of their own family.
     static final class LightUIFactory implements UIFactory {
         @Override
         public Button createButton() {
@@ -444,7 +444,7 @@ public class SolidAbstractFactoryDemo {
         }
     }
 
-    // Client cần hai sản phẩm cùng họ.
+    // Client needing two products from the same family.
     static final class CheckoutScreen {
         private final Button payButton;
         private final Dialog confirmDialog;
@@ -461,7 +461,7 @@ public class SolidAbstractFactoryDemo {
         }
     }
 
-    // Client chỉ cần một capability, không cần DialogFactory.
+    // Client needing only one capability, not DialogFactory.
     static final class QuickAction {
         private final Button actionButton;
 
@@ -475,7 +475,7 @@ public class SolidAbstractFactoryDemo {
         }
     }
 
-    // Composition root: nơi hợp lệ để biết concrete factory.
+    // Composition root: legitimate place to know concrete factories.
     static UIFactory chooseFactory(String theme) {
         return switch (theme.toLowerCase(java.util.Locale.ROOT)) {
             case "light" -> new LightUIFactory();
@@ -499,14 +499,14 @@ public class SolidAbstractFactoryDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac SolidAbstractFactoryDemo.java
 java SolidAbstractFactoryDemo high-contrast
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 [HighContrast] Đã nhấn nút
@@ -514,39 +514,39 @@ Kết quả dự kiến:
 [HighContrast] Đã nhấn nút
 ```
 
-Thay tham số bằng `light` hoặc `dark` sẽ đổi bộ implementation tại `chooseFactory()`; cả hai client vẫn chạy cùng phần xử lý.
+Changing the argument to `light` or `dark` switches the implementation suite in `chooseFactory()`; both clients run the exact same processing logic.
 
-### Đối chiếu ba nguyên tắc trong code
+### Mapping the Three Principles in the Code
 
-| Nguyên tắc | Dấu hiệu trong ví dụ | Lợi ích trực tiếp |
+| Principle | Evidence in the example | Direct benefit |
 | --- | --- | --- |
-| **DIP** | `CheckoutScreen(UIFactory)`, `QuickAction(ButtonFactory)` và các product interface | Mã client không phải import/tạo Light/Dark/HighContrast products |
-| **OCP** | `HighContrastUIFactory` implements hợp đồng đang có; không sửa `CheckoutScreen.submit()` | Thêm họ bằng implementation mới và cập nhật nơi chọn |
-| **ISP** | `ButtonFactory` và `DialogFactory`; `UIFactory` extends cả hai | Client chỉ dùng một khả năng có thể yêu cầu interface nhỏ |
-| **Ràng buộc của Abstract Factory** | `CheckoutScreen` lấy hai product từ một `UIFactory` | Hạn chế việc trộn sản phẩm từ các họ khác nhau |
+| **DIP** | `CheckoutScreen(UIFactory)`, `QuickAction(ButtonFactory)`, and product interfaces | Client code does not import/instantiate Light/Dark/HighContrast products |
+| **OCP** | `HighContrastUIFactory` implements the existing contract; `CheckoutScreen.submit()` unchanged | Add families via new implementations and update only the selection point |
+| **ISP** | `ButtonFactory` and `DialogFactory`; `UIFactory` extends both | Clients using one capability can request the smaller interface |
+| **Abstract Factory constraint** | `CheckoutScreen` retrieves both products from one `UIFactory` | Prevents mixing products from different families |
 
-**Giới hạn:** code trên không chứng minh ở cấp hệ kiểu rằng một concrete factory không bao giờ tạo nhầm họ. Ví dụ `HighContrastUIFactory.createDialog()` có thể trả về `DarkDialog` mà vẫn hợp lệ về kiểu `Dialog`. Cần contract test và kiểm thử tương thích cho mỗi họ.
+**Limitation:** the code above does not prove at the type-system level that a concrete factory can never return the wrong family. For example, `HighContrastUIFactory.createDialog()` could return `DarkDialog` and still satisfy the `Dialog` type. Contract tests and compatibility tests are needed for each family.
 
-## 8. Phân tích một số lựa chọn thiết kế khó
+## 8. Analyzing Difficult Design Choices
 
-### 8.1. Có nên luôn tách `UIFactory` thành nhiều factory nhỏ?
+### 8.1. Should `UIFactory` Always Be Split into Small Factories?
 
-**Không nhất thiết.** Nếu mọi client trong hệ thống đều cần một bộ sản phẩm đầy đủ và tập loại sản phẩm ổn định, một `UIFactory` duy nhất có thể dễ hiểu nhất.
+**Not necessarily.** If every client in the system needs the full product suite and the set of product types is stable, a single `UIFactory` can be the simplest to understand.
 
-Việc tách capability interfaces hữu ích khi có các client rõ ràng chỉ dùng một phần nhỏ, khi nhiều implementation không cần cùng khả năng, hoặc khi thay đổi ở một nhóm khả năng thường xuyên gây ảnh hưởng không cần thiết đến các client khác.
+Splitting capability interfaces is helpful when there are clear clients needing only a small subset, when multiple implementations do not share the same capabilities, or when changes in one capability group frequently impact unrelated clients unnecessarily.
 
-Ngay cả khi có interface nhỏ, **concrete factory tổng hợp** vẫn phải bảo đảm các sản phẩm của mình cùng họ. Không nên áp dụng ISP theo cách phá bỏ bất biến của Abstract Factory.
+Even with smaller interfaces, the **composite concrete factory** must still guarantee its products belong to the same family. Do not apply ISP in a way that breaks Abstract Factory's core invariant.
 
-### 8.2. Client nhận `ButtonFactory` có tạo ra Button đúng theme không?
+### 8.2. Does a Client Receiving `ButtonFactory` Always Get the Right Theme's Button?
 
-`QuickAction` chỉ biết `ButtonFactory`; nó không thể tự khẳng định rằng factory được truyền vào tương ứng với theme hiện tại. Quyết định đó thuộc composition root.
+`QuickAction` knows only `ButtonFactory`; it cannot verify on its own that the supplied factory matches the current theme. That decision belongs to the composition root.
 
-Nếu cùng một phạm vi màn hình cần đồng bộ các sản phẩm, thành phần lắp ghép phải cấp cùng một quyết định họ. Dùng singleton factory toàn cục có thể thay đổi theo thời gian cũng không tự bảo đảm tính nhất quán giữa các request hoặc session.
+If the same screen scope needs synchronized products, the wiring component must supply the same family decision. Using a mutable global singleton factory does not automatically guarantee consistency across requests or sessions either.
 
-### 8.3. Vì sao không đưa `theme` vào client?
+### 8.3. Why Not Pass `theme` into the Client?
 
 ```java
-// Không nên đưa logic cấu hình theme quay về client.
+// Do not push theme configuration logic back into the client.
 void submit(String theme) {
     if ("dark".equals(theme)) {
         new DarkButton().click();
@@ -556,36 +556,36 @@ void submit(String theme) {
 }
 ```
 
-Cách này lại làm client phụ thuộc vào các concrete products. Có thể giữ `theme` làm dữ liệu trình bày khi client thực sự cần, nhưng việc **tạo bộ sản phẩm** nên được thực hiện bởi factory đã chọn.
+This makes the client depend on concrete products again. You may keep `theme` as presentation data when the client genuinely needs it, but **creating the product suite** should be handled by the selected factory.
 
-### 8.4. Có cần interface cho mọi class?
+### 8.4. Does Every Class Need an Interface?
 
-Không. DIP và ISP không yêu cầu mọi class đều có một interface “đối xứng” với duy nhất một implementation. Nên tạo abstraction khi có **hợp đồng sử dụng ổn định** hoặc khi sự khác biệt implementation là một chiều thay đổi cần che giấu.
+No. DIP and ISP do not require every class to have a “mirror” interface with a single implementation. Introduce abstractions when there is a **stable usage contract** or when implementation differences represent an axis of change to hide.
 
-Các value object thuần dữ liệu, helper nội bộ hay class không nằm ở ranh giới thay thế có thể không cần interface riêng.
+Pure data value objects, internal helpers, or classes not sitting at a substitution boundary often do not need separate interfaces.
 
-## 9. Anti-pattern: dấu hiệu áp dụng sai DIP, OCP hoặc ISP
+## 9. Anti-Patterns: Signs of Misapplying DIP, OCP, or ISP
 
-### Lỗi 1 — Abstract Factory phơi bày concrete product
+### Mistake 1 — Abstract Factory Exposing Concrete Products
 
 ```java
 interface UIFactory {
-    DarkButton createButton(); // Client vẫn bị buộc vào Dark.
+    DarkButton createButton(); // Client is still locked to Dark.
 }
 ```
 
-Đây là một interface về hình thức nhưng không bảo vệ ranh giới phụ thuộc. Hãy trả về `Button` và để concrete factory quyết định implementation.
+This is an interface in syntax only and fails to protect the dependency boundary. Return `Button` and let concrete factories choose the implementation.
 
-### Lỗi 2 — Ép kiểu để gọi hành vi riêng của họ
+### Mistake 2 — Casting to Call Family-Specific Behavior
 
 ```java
 Button button = factory.createButton();
-((DarkButton) button).enableDarkGlow(); // Phá tính thay thế.
+((DarkButton) button).enableDarkGlow(); // Breaks substitutability.
 ```
 
-Nếu client cần một khả năng chung, hãy mô hình hóa bằng hợp đồng thích hợp. Nếu đây là chi tiết riêng của một họ, hãy xử lý phía implementation/configuration. Đừng thêm vô số `instanceof` để vá từng họ.
+If clients need a shared capability, model it with an appropriate contract. If it is a detail specific to one family, handle it on the implementation/configuration side. Do not add chains of `instanceof` checks to patch each family.
 
-### Lỗi 3 — Dùng `UnsupportedOperationException` để né ISP
+### Mistake 3 — Throwing `UnsupportedOperationException` to Bypass ISP
 
 ```java
 final class LegacyFactory implements MegaUIFactory {
@@ -593,89 +593,89 @@ final class LegacyFactory implements MegaUIFactory {
     public Chart createChart() {
         throw new UnsupportedOperationException("Không hỗ trợ chart");
     }
-    // Các phương thức khác...
+    // Other methods...
 }
 ```
 
-Nếu các client được hứa rằng `createChart()` luôn khả dụng nhưng implementation không thể cung cấp, hợp đồng đã không khớp khả năng thật. Cần xem lại phạm vi factory, tách capability thích hợp hoặc biểu diễn khả năng tùy chọn một cách tường minh.
+If clients are promised that `createChart()` is always available yet an implementation cannot provide it, the contract does not match actual capabilities. Revisit factory scope, split appropriate capabilities, or model optional capabilities explicitly.
 
-### Lỗi 4 — Tách factory khiến client trộn hai họ
+### Mistake 4 — Splitting Factories So Clients Mix Two Families
 
 ```java
-// Cả hai factory đều hợp lệ riêng lẻ, nhưng nguồn khác nhau.
+// Both factories are valid individually, but come from different sources.
 Button button = lightButtonFactory.createButton();
 Dialog dialog = darkDialogFactory.createDialog();
 ```
 
-ISP không cho phép bỏ qua ràng buộc **cùng họ**. Với client cần phối hợp sản phẩm, nên nhận một composite `UIFactory` hoặc dùng cơ chế ràng buộc tương thích phù hợp.
+ISP is not license to discard the **same-family** constraint. For clients coordinating multiple products, accept a composite `UIFactory` or use an appropriate compatibility-enforcing mechanism.
 
-### Lỗi 5 — Đòi OCP tuyệt đối
+### Mistake 5 — Demanding Absolute OCP
 
-“Thêm bất kỳ sản phẩm mới nào cũng không sửa interface” là kỳ vọng không thực tế đối với Abstract Factory dùng interface cố định. Mỗi lần thêm **loại sản phẩm** vào bộ bắt buộc, contract phải phản ánh loại mới và tất cả concrete factory cần đáp ứng.
+“Adding any new product without touching any interface” is an unrealistic expectation for an Abstract Factory with fixed interfaces. Every time a **product type** is added to the mandatory suite, the contract must reflect the new type and every concrete factory must fulfill it.
 
-Một số thiết kế dynamic registry có thể làm giảm thay đổi chữ ký, nhưng đổi lại mất một phần kiểm tra kiểu và tăng gánh nặng xác minh runtime. Đừng chọn dynamic registry chỉ vì muốn không bao giờ sửa interface.
+Dynamic registry designs can reduce signature changes, but at the cost of losing static type checking and increasing runtime verification burden. Do not pick a dynamic registry solely to avoid ever editing an interface.
 
-### Lỗi 6 — Tạo hàng chục interface quá nhỏ không có người dùng
+### Mistake 6 — Creating Dozens of Tiny Unused Interfaces
 
-Tách `ButtonFactory`, `DialogFactory`, `ChartFactory`, `TooltipFactory`, rồi bắt mọi client ghép nhiều factory theo cách tùy ý sẽ làm tăng độ phức tạp và có thể tạo sản phẩm lệch họ.
+Splitting `ButtonFactory`, `DialogFactory`, `ChartFactory`, and `TooltipFactory`, then making every client arbitrarily wire multiple factories together increases complexity and risks mismatched families.
 
-ISP cần dựa vào **nhóm client và nhu cầu có thật**. Một composite factory có trách nhiệm rõ ràng vẫn là một abstraction hữu ích.
+ISP should be grounded in **real client groups and needs**. A composite factory with a clear responsibility remains a valuable abstraction.
 
-## 10. Quy trình review thiết kế theo ba nguyên tắc
+## 10. Design Review Workflow Based on the Three Principles
 
-Khi review một pull request liên quan Abstract Factory, hãy thực hiện theo thứ tự:
+When reviewing a pull request involving Abstract Factory, follow these steps in order:
 
-### Bước 1 — Xác định client, family và product
+### Step 1 — Identify Clients, Families, and Products
 
-Vẽ ma trận **loại sản phẩm × họ sản phẩm**. Ghi rõ client nào cần một loại, client nào cần nhiều loại và bất biến tương thích của từng phạm vi.
+Draw the **product type × product family** matrix. Note which clients need one type, which need multiple types, and the compatibility invariants for each scope.
 
-### Bước 2 — Kiểm tra DIP tại từng client
+### Step 2 — Check DIP at Each Client
 
-Đọc constructor, field, kiểu trả về, import và thân phương thức:
+Inspect constructors, fields, return types, imports, and method bodies:
 
-- Client có gọi `new LightButton()` hoặc `new DarkDialog()` không?
-- Client có phụ thuộc vào `LightUIFactory` thay vì `UIFactory` khi không cần thiết không?
-- Product interface có phơi bày kiểu trả về concrete không?
-- Client có `instanceof` hoặc ép kiểu sang implementation không?
+- Does the client call `new LightButton()` or `new DarkDialog()`?
+- Does the client depend on `LightUIFactory` instead of `UIFactory` unnecessarily?
+- Do product interfaces expose concrete return types?
+- Does the client use `instanceof` or cast to implementations?
 
-Phân biệt **composition root** (được phép biết concrete class) với **client logic** (cần dùng abstraction). Không dùng tìm kiếm từ khóa `new` làm quy tắc cấm tuyệt đối.
+Distinguish the **composition root** (permitted to know concrete classes) from **client logic** (must use abstractions). Do not treat searching for the `new` keyword as an absolute ban.
 
-### Bước 3 — Kiểm tra OCP bằng tình huống thêm họ
+### Step 3 — Check OCP via an Add-Family Scenario
 
-Hãy giả định bổ sung `HighContrastUIFactory`:
+Assume `HighContrastUIFactory` is being added:
 
-- Có cần sửa `CheckoutScreen` hoặc `QuickAction` không?
-- Có cần thêm điều kiện vào nhiều client không?
-- Thay đổi có tập trung ở việc tạo implementation, đăng ký/chọn factory và test không?
+- Do `CheckoutScreen` or `QuickAction` need modifications?
+- Must conditionals be added across multiple clients?
+- Are changes confined to creating implementations, registering/selecting the factory, and tests?
 
-Nếu phải sửa nhiều client chỉ để thêm một họ cùng hợp đồng, ranh giới có thể chưa đủ tách biệt.
+If multiple clients must change just to add a family under the same contract, boundaries may not be cleanly separated.
 
-### Bước 4 — Kiểm tra ISP bằng ma trận khả năng của client
+### Step 4 — Check ISP Using a Client Capability Matrix
 
-| Client | Cần Button? | Cần Dialog? | Interface phù hợp |
+| Client | Needs Button? | Needs Dialog? | Appropriate interface |
 | --- | ---: | ---: | --- |
-| `QuickAction` | Có | Không | `ButtonFactory` |
-| `CheckoutScreen` | Có | Có, phải cùng họ | `UIFactory` tổng hợp |
-| `ConfirmationDialogOnly` | Không | Có | `DialogFactory` |
+| `QuickAction` | Yes | No | `ButtonFactory` |
+| `CheckoutScreen` | Yes | Yes, must match family | Composite `UIFactory` |
+| `ConfirmationDialogOnly` | No | Yes | `DialogFactory` |
 
-Nếu một client chỉ cần một khả năng nhưng đang phụ thuộc interface lớn, cân nhắc có cần một **abstraction hẹp hơn**. Nếu hai sản phẩm phải đồng bộ, bảo đảm interface hẹp không vô tình làm mất ràng buộc họ.
+If a client needs only one capability yet depends on a large interface, consider whether a **narrower abstraction** is warranted. If two products must stay in sync, ensure narrower interfaces do not accidentally break the family constraint.
 
-### Bước 5 — Kiểm tra implementation và chạy test
+### Step 5 — Verify Implementations and Run Tests
 
-- Mỗi concrete factory phải tạo sản phẩm đầy đủ, đúng họ.
-- Các sản phẩm phải đáp ứng hợp đồng hành vi chung.
-- Client có thể hoạt động với factory giả trong test mà không cần concrete Light/Dark.
-- Thêm họ mới phải tiếp tục qua các contract test và compatibility test dùng chung.
-- Nơi chọn factory phải có trường hợp cấu hình họ mới và xử lý giá trị không được hỗ trợ.
+- Each concrete factory must create complete, right-family products.
+- Products must satisfy shared behavioral contracts.
+- Clients must work with fake factories in tests without needing concrete Light/Dark classes.
+- Adding a new family must continue passing shared contract tests and compatibility tests.
+- Factory selection points must include cases for configuring new families and handling unsupported values.
 
-Một thiết kế có thể **đạt DIP trên chữ ký** nhưng vẫn tạo sai họ tại runtime; đó là lý do phải kiểm chứng cả cấu trúc lẫn hành vi.
+A design can **satisfy DIP in its signatures** yet still produce the wrong family at runtime; that is why both structure and behavior must be verified.
 
-## 11. Kiểm thử minh họa với factory giả
+## 11. Illustrative Testing with Fake Factories
 
-Để kiểm tra client phụ thuộc vào abstraction, có thể cấp một factory giả:
+To test that clients depend only on abstractions, pass a fake factory:
 
 ```java
-// Phác thảo; dùng cùng các interface từ ví dụ trước.
+// Sketch; uses the same interfaces from the previous example.
 final class FakeUIFactory implements UIFactory {
     int buttonsCreated;
     int dialogsCreated;
@@ -694,11 +694,11 @@ final class FakeUIFactory implements UIFactory {
 }
 ```
 
-Vì `Button` và `Dialog` trong ví dụ đều là functional interface một phương thức, có thể dùng lambda.
+Because `Button` and `Dialog` in the example are single-method functional interfaces, lambdas can be used.
 
-Khi khởi tạo `CheckoutScreen` với `FakeUIFactory`, số lượt tạo nút và dialog phải tương ứng với cách client sử dụng; có thể khẳng định hai loại đều được yêu cầu mà không cần đến `LightUIFactory`. Khi khởi tạo `QuickAction`, factory giả chỉ cần cung cấp khả năng `ButtonFactory`.
+When instantiating `CheckoutScreen` with `FakeUIFactory`, the button and dialog creation counts should match the client's usage; this confirms both types are requested without needing `LightUIFactory`. When instantiating `QuickAction`, the fake factory only needs to provide `ButtonFactory`.
 
-Ví dụ để kiểm tra tính hẹp của contract:
+Example verifying interface narrowness:
 
 ```java
 final class FakeButtonFactory implements ButtonFactory {
@@ -712,34 +712,34 @@ QuickAction action = new QuickAction(new FakeButtonFactory());
 action.run();
 ```
 
-`FakeButtonFactory` không phải triển khai `createDialog()`. Đây là một bằng chứng đơn giản về lợi ích ISP.
+`FakeButtonFactory` does not have to implement `createDialog()`. That is a simple demonstration of ISP's benefit.
 
-Tuy nhiên, factory giả chỉ kiểm tra **mức độ độc lập của client**. Nó không thay thế việc kiểm tra `DarkUIFactory` thực sự tạo `DarkButton`, `DarkDialog` hoặc các sản phẩm tương thích. Phần đó thuộc contract test/compatibility test trên từng factory thực.
+However, fake factories test only **client decoupling**. They do not replace testing that `DarkUIFactory` actually creates `DarkButton`, `DarkDialog`, or compatible products. That belongs in contract tests and compatibility tests on each real factory.
 
-## 12. Bài tập thực hành: hệ thống giao diện đa nền tảng
+## 12. Practice Exercise: Cross-Platform UI System
 
-Giả sử một ứng dụng chạy trên **Windows** và **macOS**, mỗi nền tảng có `Button`, `Dialog` và `NotificationBadge`. Các sản phẩm phải thống nhất theo nền tảng trong cùng một màn hình.
+Suppose an application runs on **Windows** and **macOS**, and each platform has `Button`, `Dialog`, and `NotificationBadge`. Products must match the same platform within a single screen.
 
-Có ba client:
+There are three clients:
 
-- `CheckoutScreen` cần `Button` và `Dialog` cùng nền tảng.
-- `NotificationCounter` chỉ cần `NotificationBadge`.
-- `SettingsScreen` cần cả ba loại.
+- `CheckoutScreen` needs `Button` and `Dialog` from the same platform.
+- `NotificationCounter` needs only `NotificationBadge`.
+- `SettingsScreen` needs all three types.
 
-### Nhiệm vụ
+### Tasks
 
-1. Lập ma trận ba loại sản phẩm với hai họ Windows/macOS.
-2. Phác thảo `Button`, `Dialog`, `NotificationBadge` và một abstract factory tổng hợp.
-3. Xác định những capability interface nhỏ hợp lý cho `NotificationCounter` và giải thích vì sao `CheckoutScreen` nên nhận một factory bảo đảm cùng họ.
-4. Viết lại một `CheckoutScreen` đang gọi `new WindowsButton()` và `new WindowsDialog()` thành client dùng abstraction; chỉ ra điểm áp dụng DIP.
-5. Thêm họ `Linux`. Liệt kê những class mới và điểm chọn factory cần cập nhật; lý giải phần nào được giữ ổn định theo OCP.
-6. Bổ sung loại sản phẩm `Slider` bắt buộc cho mọi họ; chỉ ra vì sao abstract factory và từng concrete factory phải thay đổi.
-7. Giả sử `LinuxNotificationBadge` chưa được hỗ trợ nhưng client vẫn yêu cầu khả năng này. Hãy đề xuất cách làm rõ hợp đồng thay vì trả `null` hoặc ném `UnsupportedOperationException` bất ngờ.
-8. Nêu ít nhất ba ca kiểm thử: tính thay thế client, tính tương thích trong họ và kiểm tra factory mới đã được đăng ký.
+1. Build the matrix of three product types across the two Windows/macOS families.
+2. Sketch `Button`, `Dialog`, `NotificationBadge`, and a composite abstract factory.
+3. Identify sensible small capability interfaces for `NotificationCounter` and explain why `CheckoutScreen` should receive a factory guaranteeing the same family.
+4. Rewrite a `CheckoutScreen` currently calling `new WindowsButton()` and `new WindowsDialog()` into an abstraction-based client; point out where DIP applies.
+5. Add the `Linux` family. List the new classes and factory selection point to update; explain which parts stay stable per OCP.
+6. Add a mandatory `Slider` product type for all families; show why the abstract factory and every concrete factory must change.
+7. Suppose `LinuxNotificationBadge` is not yet supported while a client still requests this capability. Propose how to make the contract explicit instead of returning `null` or throwing an unexpected `UnsupportedOperationException`.
+8. State at least three test cases: client substitutability, intra-family compatibility, and verifying the new factory is registered.
 
-### Gợi ý thiết kế
+### Design Hint
 
-Một hướng khai báo:
+One possible declaration layout:
 
 ```java
 interface ButtonFactory {
@@ -754,36 +754,36 @@ interface BadgeFactory {
     NotificationBadge createBadge();
 }
 
-// Khi cần đảm bảo một bộ sản phẩm theo cùng một nền tảng:
+// When needing to guarantee a product suite for the same platform:
 interface PlatformUIFactory
         extends ButtonFactory, DialogFactory, BadgeFactory {
 }
 ```
 
-Khi đó `NotificationCounter` chỉ nhận `BadgeFactory`; `SettingsScreen` nhận `PlatformUIFactory`. Với `CheckoutScreen`, có thể nhận `PlatformUIFactory` hoặc một composite interface được thiết kế cho cặp Button/Dialog, miễn là **việc cấp implementation giữ ràng buộc cùng họ**.
+Then `NotificationCounter` takes only `BadgeFactory`; `SettingsScreen` takes `PlatformUIFactory`. For `CheckoutScreen`, it can take `PlatformUIFactory` or a composite interface designed for the Button/Dialog pair, as long as **supplying the implementation preserves the same-family constraint**.
 
-## 13. Bảng tiêu chí tự đánh giá
+## 13. Self-Assessment Rubric
 
-| Tiêu chí | Điểm tối đa | Dấu hiệu đạt |
+| Criterion | Max points | Passing indicator |
 | --- | ---: | --- |
-| **DIP** | 25 | Client chỉ dùng factory/product interface tại ranh giới đã định; biết phân biệt composition root |
-| **OCP** | 25 | Thêm họ mới không buộc sửa logic client; hiểu giới hạn khi thêm loại sản phẩm |
-| **ISP** | 20 | Client nhỏ chỉ nhận khả năng cần dùng; composite factory được dùng khi cần cùng họ |
-| **Tính tương thích** | 20 | Không trộn các product khác họ; có kiểm thử behavior và family consistency |
-| **Khả năng giải thích và kiểm thử** | 10 | Có ví dụ thay đổi, factory giả và quy trình review |
-| **Tổng** | **100** | |
+| **DIP** | 25 | Clients use only factory/product interfaces at defined boundaries; distinguishes composition root |
+| **OCP** | 25 | Adding a new family requires no client logic edits; understands limits when adding product types |
+| **ISP** | 20 | Small clients receive only needed capabilities; composite factory used when same family is required |
+| **Compatibility** | 20 | Never mixes products from different families; includes behavioral and family-consistency tests |
+| **Explainability and testing** | 10 | Provides change scenarios, fake factories, and a review workflow |
+| **Total** | **100** | |
 
-## 14. Checklist áp dụng trong dự án
+## 14. Project Adoption Checklist
 
-- [ ] Đã định nghĩa rõ các loại sản phẩm, các họ và bất biến tương thích.
-- [ ] Client dùng factory/product interface thay vì tạo concrete product trực tiếp.
-- [ ] Interface không để lộ concrete class trong các phương thức trả về khi không có lý do rõ ràng.
-- [ ] Composition root chịu trách nhiệm chọn concrete factory và truyền vào client.
-- [ ] Thêm **họ mới** không buộc sửa mã điều phối của những client dùng hợp đồng chung.
-- [ ] Khi thêm **loại sản phẩm**, đã rà soát tác động tới toàn bộ concrete factories.
-- [ ] Mỗi client phụ thuộc vào những khả năng tạo sản phẩm nó thực sự cần.
-- [ ] Những client cần các product phối hợp không nhận các factory độc lập có nguy cơ lệch họ.
-- [ ] Không che giấu khả năng thiếu bằng `null`, default no-op hoặc ngoại lệ bất ngờ.
-- [ ] Có contract test cho sản phẩm, compatibility test cho bộ sản phẩm cùng họ và integration test cho điểm chọn factory.
+- [ ] Clearly defined product types, families, and compatibility invariants.
+- [ ] Clients use factory/product interfaces instead of instantiating concrete products directly.
+- [ ] Interfaces do not expose concrete classes in return types without clear justification.
+- [ ] The composition root is responsible for choosing the concrete factory and passing it to clients.
+- [ ] Adding a **new family** does not force edits to orchestration code in clients using shared contracts.
+- [ ] When adding a **product type**, impact across all concrete factories has been reviewed.
+- [ ] Each client depends only on the product-creation capabilities it actually needs.
+- [ ] Clients needing coordinated products do not accept independent factories that risk family mismatches.
+- [ ] Missing capabilities are never hidden behind `null`, silent no-op defaults, or unexpected exceptions.
+- [ ] Contract tests exist for products, compatibility tests exist for same-family suites, and integration tests exist for factory selection.
 
-**Ghi nhớ:** Trong Abstract Factory, **DIP** giúp client phụ thuộc vào những hợp đồng phù hợp; **OCP** làm việc bổ sung **họ sản phẩm** tập trung ở các implementation và điểm lắp ghép; **ISP** giữ interface vừa đủ cho từng nhóm client. Áp dụng cả ba cần luôn bảo vệ bất biến quan trọng của pattern: **những sản phẩm được phối hợp trong cùng phạm vi phải thuộc một họ tương thích**.
+**Takeaway:** In Abstract Factory, **DIP** keeps clients depending on the right contracts; **OCP** concentrates adding **product families** in implementations and wiring points; **ISP** keeps interfaces right-sized for each client group. Applying all three must always protect the pattern's core invariant: **products coordinated within the same scope must belong to a compatible family**.

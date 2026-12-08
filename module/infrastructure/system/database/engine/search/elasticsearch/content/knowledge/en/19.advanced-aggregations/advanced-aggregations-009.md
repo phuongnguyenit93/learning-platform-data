@@ -1,74 +1,74 @@
-# Thiết kế bộ lọc nhiều chiều cho trang tìm kiếm
+# Designing Multi-Dimensional Filters for Search Pages
 
-## 1. Faceted search giải quyết bài toán gì?
+## 1. What problem does faceted search solve?
 
-Một trang tìm kiếm sản phẩm thường có ô nhập từ khóa và danh sách kết quả. Khi catalog lớn, người dùng cần thu hẹp kết quả theo nhiều tiêu chí:
+A product search page usually has a keyword input box and a list of results. When a catalog is large, users need to narrow results across multiple criteria:
 
-- Danh mục: keyboard, mouse, monitor.
-- Thương hiệu: Logitech, Keychron, Dell.
-- Khoảng giá: dưới 1 triệu, 1–3 triệu, trên 3 triệu.
-- Trạng thái: còn hàng, hết hàng.
-- Khu vực giao hàng hoặc cửa hàng.
-- Thời gian tạo hoặc cập nhật.
+- Category: keyboard, mouse, monitor.
+- Brand: Logitech, Keychron, Dell.
+- Price range: under 1M, 1–3M, over 3M.
+- Status: in stock, out of stock.
+- Delivery region or store.
+- Creation or update time.
 
-Giao diện có thể hiển thị số lượng cạnh từng lựa chọn:
+The UI can display counts next to each option:
 
 ```text
-Danh mục
+Category
   Keyboard (124)
   Mouse (86)
   Monitor (42)
 
-Thương hiệu
+Brand
   Logitech (70)
   Keychron (35)
   Dell (21)
 
-Giá
-  Dưới 1.000.000đ (18)
-  1.000.000–3.000.000đ (96)
-  Trên 3.000.000đ (138)
+Price
+  Under 1,000,000 VND (18)
+  1,000,000–3,000,000 VND (96)
+  Over 3,000,000 VND (138)
 ```
 
-Mẫu giao diện này gọi là **faceted search**: người dùng kết hợp truy vấn văn bản với các facet để khám phá và lọc tập kết quả. Elasticsearch có thể trả về hits và thống kê facet trong cùng một Search request bằng Query DSL và aggregation.
+This UI pattern is called **faceted search**: users combine a text query with facets to explore and filter the result set. Elasticsearch can return both hits and facet statistics in a single Search request using Query DSL and aggregations.
 
-Thách thức chính nằm ở semantics của bộ lọc. Khi người dùng chọn “Keyboard” và “Logitech”, hits cần thỏa cả hai lựa chọn. Nhưng facet Danh mục vẫn nên cho biết số lượng theo từng danh mục trong ngữ cảnh thương hiệu Logitech; facet Thương hiệu vẫn nên cho biết số lượng theo từng thương hiệu trong ngữ cảnh Keyboard. Nếu mọi facet đều bị áp dụng tất cả bộ lọc đã chọn, các lựa chọn thay thế có thể biến mất hoặc chỉ còn một bucket được chọn.
+The main challenge lies in filter semantics. When a user selects "Keyboard" and "Logitech", hits must satisfy both selections. However, the Category facet should still show counts per category within the Logitech brand context; the Brand facet should still show counts per brand within the Keyboard context. If every facet were restricted by all selected filters, alternative options could disappear or leave only the single currently selected bucket.
 
-Bài thuộc chương **Aggregation nâng cao** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Module học lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search, shard, tối ưu truy vấn, bảo mật và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Advanced Aggregations** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. The module covers indexing, full-text search, and document analytics—from mapping, analyzers, Query DSL, and relevance scoring to aggregations, vector search, shards, query optimization, security, and Java/Spring Data Elasticsearch integration.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế luồng faceted search gồm query, mandatory filters, selected filters và aggregations.
-2. Phân biệt query filter, `post_filter`, filter aggregation và filters aggregation.
-3. Tạo facet counts theo kiểu self-excluding để mỗi facet bỏ qua lựa chọn hiện tại của chính nó.
-4. Thiết kế semantics OR trong cùng một facet và AND giữa các facet.
-5. Xây dựng facet cho keyword, numeric range, date và nested fields.
-6. Xử lý selected values, bucket count, sai số và cardinality.
-7. Giới hạn số bucket và tối ưu hiệu năng.
-8. Tích hợp truy vấn vào API Java/Spring và quản lý trạng thái bộ lọc ở giao diện.
+1. Design a faceted search flow consisting of query, mandatory filters, selected filters, and aggregations.
+2. Distinguish query filters, `post_filter`, `filter` aggregation, and `filters` aggregation.
+3. Build self-excluding facet counts so each facet ignores its own current selection.
+4. Design OR semantics within the same facet and AND semantics across different facets.
+5. Build facets for keyword, numeric range, date, and nested fields.
+6. Handle selected values, bucket counts, approximation errors, and cardinality.
+7. Bound bucket counts and optimize performance.
+8. Integrate queries into Java/Spring APIs and manage filter state in the frontend.
 
-## 2. Mô hình dữ liệu và document grain
+## 2. Data model and document grain
 
-Ví dụ chính sử dụng catalog sản phẩm. Một document đại diện cho một sản phẩm, với các thuộc tính:
+The primary example uses a product catalog. One document represents one product, with these attributes:
 
-| Field | Kiểu mapping | Vai trò |
+| Field | Mapping type | Role |
 |---|---|---|
-| `product_id` | `keyword` | Mã sản phẩm |
-| `tenant_id` | `keyword` | Phạm vi dữ liệu theo tenant |
-| `name` | `text` | Tìm kiếm toàn văn |
-| `description` | `text` | Tìm kiếm toàn văn |
-| `category` | `keyword` | Facet danh mục |
-| `brand` | `keyword` | Facet thương hiệu |
-| `region` | `keyword` | Facet khu vực |
-| `status` | `keyword` | Trạng thái sản phẩm |
-| `price` | `long` hoặc `scaled_float` | Facet giá và sort |
-| `available` | `boolean` | Lọc còn hàng |
-| `created_at` | `date` | Facet thời gian |
-| `variants` | `nested` | Thuộc tính biến thể có quan hệ với nhau |
+| `product_id` | `keyword` | Product ID |
+| `tenant_id` | `keyword` | Tenant-level data scope |
+| `name` | `text` | Full-text search |
+| `description` | `text` | Full-text search |
+| `category` | `keyword` | Category facet |
+| `brand` | `keyword` | Brand facet |
+| `region` | `keyword` | Region facet |
+| `status` | `keyword` | Product status |
+| `price` | `long` or `scaled_float` | Price facet and sorting |
+| `available` | `boolean` | In-stock filter |
+| `created_at` | `date` | Time facet |
+| `variants` | `nested` | Correlated variant attributes |
 
-Facet thường dùng field `keyword`, numeric hoặc date. Không aggregate trực tiếp trên field `text` mặc định chỉ để lấy danh sách lựa chọn; hãy khai báo multi-field nếu cần vừa full-text vừa exact-value grouping:
+Facets typically use `keyword`, numeric, or `date` fields. Never aggregate directly on a default `text` field just to retrieve option lists; declare a multi-field when both full-text search and exact-value grouping are required:
 
 ```json
 {
@@ -83,13 +83,13 @@ Facet thường dùng field `keyword`, numeric hoặc date. Không aggregate tr�
 }
 ```
 
-Search trên `name`; terms aggregation trên `name.raw` nếu thực sự cần facet theo tên chính xác.
+Search on `name`; run `terms` aggregation on `name.raw` if you actually need a facet on exact names.
 
-### 2.1. Một document đại diện cho một sản phẩm
+### 2.1. One document represents one product
 
-Trong ví dụ này, `doc_count` của facet category là số sản phẩm thuộc category. Nếu index lưu một document cho mỗi SKU/variant hoặc một document cho mỗi order line, ý nghĩa count sẽ khác. Hãy xác định document grain trước khi đặt tên cho số lượng trên giao diện.
+In this example, the `doc_count` of the `category` facet is the number of products in that category. If an index stored one document per SKU/variant or one document per order line, the meaning of `doc_count` would change. Clarify document grain before labeling counts in the UI.
 
-### 2.2. Tạo index lab
+### 2.2. Create the lab index
 
 ```http
 PUT /catalog-facets-lab
@@ -122,9 +122,9 @@ PUT /catalog-facets-lab
 }
 ```
 
-`number_of_replicas: 0` chỉ dành cho lab một node. Production cần replica theo yêu cầu sẵn sàng và topology của cluster.
+`number_of_replicas: 0` is for a single-node lab only. Production requires replicas matching availability and cluster topology needs.
 
-### 2.3. Nạp dữ liệu mẫu
+### 2.3. Index sample data
 
 ```http
 POST /catalog-facets-lab/_bulk?refresh=wait_for
@@ -148,18 +148,18 @@ POST /catalog-facets-lab/_bulk?refresh=wait_for
 {"product_id":"p-009","tenant_id":"tenant-a","name":"Generic USB hub","description":"USB hub for laptop accessories","category":"accessory","brand":"Generic","region":"central","status":"active","price":390000,"available":true,"created_at":"2026-05-02T10:00:00+07:00"}
 ```
 
-Bulk body dùng NDJSON, không phải JSON array. Mỗi action và source là một dòng riêng; request thực tế cần newline cuối. Kiểm tra `errors` và từng `items`.
+The bulk body uses NDJSON, not a JSON array. Each action and source is on its own line; real requests require a trailing newline. Check `errors` and each item in `items`.
 
-## 3. Luồng xử lý một faceted search request
+## 3. Processing flow of a faceted search request
 
-Một request thường gồm bốn phần:
+A request typically consists of four parts:
 
-1. **Text query:** nội dung người dùng nhập, ví dụ `wireless keyboard`.
-2. **Mandatory filters:** điều kiện bắt buộc do hệ thống áp dụng, như tenant, quyền truy cập, trạng thái được phép.
-3. **Selected facet filters:** lựa chọn người dùng đang bật, như category, brand, region, price range.
-4. **Facet aggregations:** thống kê các lựa chọn có thể hiển thị cùng số lượng.
+1. **Text query:** keywords entered by the user, e.g., `wireless keyboard`.
+2. **Mandatory filters:** system-enforced conditions such as tenant, access permissions, and allowed statuses.
+3. **Selected facet filters:** options currently enabled by the user, such as category, brand, region, and price range.
+4. **Facet aggregations:** statistics for displayable options along with their counts.
 
-Luồng dữ liệu:
+Data flow:
 
 ```text
 Text query + mandatory filters
@@ -185,27 +185,27 @@ Text query + mandatory filters
              Faceted search UI
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Query filter áp dụng cho hits và aggregation.
-- `post_filter` áp dụng cho hits sau khi aggregation đã được tính.
-- Filter aggregation áp dụng điều kiện cho một nhánh aggregation.
-- Muốn mỗi facet phản ánh lựa chọn của các facet khác nhưng bỏ qua lựa chọn của chính nó, cần tạo filter riêng cho từng facet.
+- Query filters apply to both hits and aggregations.
+- `post_filter` applies to hits after aggregations have been computed.
+- `filter` aggregation applies conditions to a single aggregation branch.
+- To make each facet reflect other facets' selections while ignoring its own, build a separate filter for each facet.
 
-## 4. Query filter, post_filter và filter aggregation
+## 4. Query filter, post_filter, and filter aggregation
 
-Ba cơ chế này dễ bị nhầm lẫn nhưng có phạm vi khác nhau.
+These three mechanisms are easily confused, yet they operate at different scopes.
 
-| Cơ chế | Ảnh hưởng hits | Ảnh hưởng aggregations | Mục đích |
+| Mechanism | Affects hits | Affects aggregations | Purpose |
 |---|---|---|---|
-| `query.bool.filter` | Có | Có | Điều kiện nền bắt buộc và phạm vi dữ liệu chung |
-| `post_filter` | Có | Không | Áp dụng selected facets lên hits nhưng giữ aggregation ở query scope |
-| `filter` aggregation | Không lọc hits trực tiếp | Chỉ lọc nhánh aggregation chứa nó | Tính một facet trong một tập con riêng |
-| `filters` aggregation | Không lọc hits trực tiếp | Tạo nhiều bucket theo nhiều filter | Thống kê các nhóm điều kiện cố định |
+| `query.bool.filter` | Yes | Yes | Mandatory baseline conditions and shared data scope |
+| `post_filter` | Yes | No | Applies selected facets to hits while keeping aggregations at query scope |
+| `filter` aggregation | Does not filter hits directly | Filters only the branch containing it | Computes a facet over a dedicated subset |
+| `filters` aggregation | Does not filter hits directly | Creates multiple buckets for multiple filters | Aggregates predefined condition groups |
 
-### 4.1. Mandatory filter đặt trong query
+### 4.1. Place mandatory filters in query
 
-Tenant và quyền truy cập phải được áp dụng ở server:
+Tenant and access control must be enforced server-side:
 
 ```json
 {
@@ -228,11 +228,11 @@ Tenant và quyền truy cập phải được áp dụng ở server:
 }
 ```
 
-Mọi hit và aggregation bên dưới đều bị giới hạn trong tenant A và status active. Không đưa điều kiện bảo mật vào `post_filter` do client tự điều khiển.
+All hits and aggregations below are scoped to `tenant-a` and `status=active`. Never put security conditions in `post_filter` controlled by clients.
 
-### 4.2. Selected facets đặt trong post_filter
+### 4.2. Place selected facets in post_filter
 
-Ví dụ người dùng chọn category keyboard và brand Logitech:
+Suppose the user selects `category=keyboard` and `brand=Logitech`:
 
 ```http
 GET /catalog-facets-lab/_search
@@ -273,31 +273,31 @@ GET /catalog-facets-lab/_search
 }
 ```
 
-Hits chỉ gồm sản phẩm keyboard của Logitech trong tenant A và đang active. Aggregation `categories` không bị `post_filter` tác động; nó thống kê category trong query scope gồm tenant A và status active.
+Hits only include Logitech keyboards in `tenant-a` that are `active`. The `categories` aggregation is unaffected by `post_filter`; it aggregates categories across the query scope (`tenant-a` and `active`).
 
-Đây là hành vi hữu ích khi muốn facet không bị thu hẹp bởi chính các lựa chọn người dùng. Tuy nhiên, nếu muốn category counts vẫn chịu ảnh hưởng của brand/region đang chọn nhưng bỏ qua category selection, cần self-excluding filter aggregations ở phần tiếp theo.
+This behavior is helpful when you want facets not to shrink due to user selections. However, if you want category counts to still reflect selected brand/region filters while ignoring the category selection itself, use self-excluding filter aggregations as shown in the next section.
 
-## 5. OR trong một facet, AND giữa các facet
+## 5. OR within one facet, AND across facets
 
-Semantics phổ biến trong faceted search:
+Common semantics in faceted search:
 
-- Chọn nhiều giá trị trong cùng một facet thường là OR.
-- Chọn giá trị ở các facet khác nhau thường là AND.
+- Selecting multiple values within the same facet is typically OR.
+- Selecting values across different facets is typically AND.
 
-Ví dụ:
+Example:
 
 ```text
 category = keyboard OR mouse
 brand = Logitech OR Keychron
 region = south
 
-Kết quả:
+Result:
 (keyboard OR mouse)
 AND (Logitech OR Keychron)
 AND south
 ```
 
-### 5.1. Terms query biểu diễn OR
+### 5.1. Terms query expresses OR
 
 ```json
 {
@@ -307,9 +307,9 @@ AND south
 }
 ```
 
-Document khớp nếu field `brand` có một trong các giá trị được liệt kê. Với multi-valued field, chỉ cần có ít nhất một giá trị giao với danh sách terms.
+A document matches if `brand` has any of the listed values. With multi-valued fields, it only needs at least one value intersecting the terms list.
 
-### 5.2. Bool filter biểu diễn AND
+### 5.2. Bool filter expresses AND
 
 ```json
 {
@@ -323,11 +323,11 @@ Document khớp nếu field `brand` có một trong các giá trị được li�
 }
 ```
 
-Mỗi filter trong `bool.filter` phải được thỏa mãn. Bên trong từng `terms` query, các giá trị vẫn mang semantics OR.
+Every filter in `bool.filter` must be satisfied. Inside each `terms` query, the listed values still carry OR semantics.
 
-### 5.3. Khi cần AND giữa các giá trị cùng facet
+### 5.3. When AND is needed within the same facet
 
-Ví dụ facet Tags yêu cầu sản phẩm phải có cả `wireless` và `office`. Một `terms` query chỉ yêu cầu có ít nhất một giá trị. Dùng nhiều term clauses:
+For example, a Tags facet requires products to have both `wireless` and `office`. A single `terms` query only requires at least one value. Use multiple `term` clauses:
 
 ```json
 {
@@ -340,29 +340,29 @@ Ví dụ facet Tags yêu cầu sản phẩm phải có cả `wireless` và `offi
 }
 ```
 
-Nếu field là mảng keyword, hai term filter buộc document phải chứa cả hai tag. Hãy định nghĩa semantics này ở API và UI, vì người dùng có thể kỳ vọng OR hoặc AND tùy loại facet.
+If the field is a keyword array, two `term` filters require the document to contain both tags. Define this semantics clearly in the API and UI, as users may expect OR or AND depending on the facet type.
 
-## 6. Self-excluding facets: mỗi facet bỏ qua chính lựa chọn của nó
+## 6. Self-excluding facets: each facet ignores its own selection
 
-Đây là mẫu thiết kế quan trọng cho trang tìm kiếm nhiều chiều.
+This is an essential design pattern for multi-dimensional search pages.
 
-Giả sử người dùng đang chọn:
+Suppose the user currently selects:
 
-- Category: keyboard.
-- Brand: Logitech.
-- Region: south.
+- Category: `keyboard`.
+- Brand: `Logitech`.
+- Region: `south`.
 
-Hits cần thỏa cả ba điều kiện. Nhưng facet counts nên được tính như sau:
+Hits must satisfy all three conditions. However, facet counts should be computed as follows:
 
-| Facet đang hiển thị | Các lựa chọn được áp dụng để tính count |
+| Displayed facet | Selections applied to compute counts |
 |---|---|
 | Category | Brand + Region |
 | Brand | Category + Region |
 | Region | Category + Brand |
 
-Ví dụ, facet Category trả lời: “Trong sản phẩm của Logitech ở khu vực south, có bao nhiêu keyboard, mouse, monitor?” Nó bỏ qua lựa chọn category keyboard hiện tại để người dùng có thể nhìn thấy các category khác.
+For example, the Category facet answers: "Among Logitech products in the south region, how many keyboards, mice, and monitors are there?" It ignores the current `keyboard` category selection so the user can see alternative categories.
 
-### 6.1. Query đầy đủ với post_filter và filter aggregation
+### 6.1. Full query with post_filter and filter aggregations
 
 ```http
 GET /catalog-facets-lab/_search
@@ -452,11 +452,11 @@ GET /catalog-facets-lab/_search
 }
 ```
 
-Mỗi facet có một filter bucket riêng. Điều kiện chung tenant/status nằm trong top-level query nên được áp dụng cho tất cả facet. Mỗi filter bucket thêm các selected dimensions khác, bỏ qua chính dimension đang thống kê.
+Each facet has its own `filter` bucket. Shared conditions (`tenant_id`/`status`) sit in the top-level query, so they apply to all facets. Each filter bucket adds the other selected dimensions while excluding the dimension being aggregated.
 
-### 6.2. Đọc response
+### 6.2. Reading the response
 
-Response có cấu trúc rút gọn:
+Abbreviated response structure:
 
 ```json
 {
@@ -496,24 +496,24 @@ Response có cấu trúc rút gọn:
 }
 ```
 
-Đây là response minh họa để đọc cấu trúc, không phải output được bảo đảm cho mọi dữ liệu. `doc_count` của filter bucket cha là số document sau các điều kiện facet khác; `values.buckets` là danh sách lựa chọn và count của facet đó.
+This is an illustrative response to demonstrate structure, not guaranteed output for arbitrary data. The parent filter bucket's `doc_count` is the number of documents remaining after the other facet conditions; `values.buckets` holds the facet's options and counts.
 
-### 6.3. Vì sao không chỉ dùng post_filter?
+### 6.3. Why not use post_filter alone?
 
-Nếu chỉ dùng `post_filter` với tất cả selected facets, aggregation sẽ không nhìn thấy các selected filters. Điều đó có thể phù hợp với kiểu “luôn hiển thị facet counts trong toàn bộ query scope”, nhưng không tạo được self-excluding counts có xét các facet khác.
+If you only use `post_filter` with all selected facets, aggregations never see any selected filters. That can suit a "always show facet counts across the whole query scope" UX, but it cannot produce self-excluding counts that respond to other active facets.
 
-Filter aggregation giải quyết phần còn thiếu bằng cách áp dụng riêng các lựa chọn cần thiết cho từng chiều.
+`filter` aggregations fill the gap by applying the needed selections per dimension.
 
-## 7. Facet dạng khoảng giá
+## 7. Price range facets
 
-Facet giá thường hiển thị các dải cố định:
+Price facets typically display fixed brackets:
 
-- Dưới 1.000.000.
-- 1.000.000 đến dưới 3.000.000.
-- 3.000.000 đến dưới 8.000.000.
-- Từ 8.000.000 trở lên.
+- Under 1,000,000.
+- 1,000,000 to under 3,000,000.
+- 3,000,000 to under 8,000,000.
+- 8,000,000 and above.
 
-Có thể dùng `range` aggregation:
+You can use a `range` aggregation:
 
 ```http
 GET /catalog-facets-lab/_search
@@ -541,20 +541,20 @@ GET /catalog-facets-lab/_search
 }
 ```
 
-### 7.1. Biên khoảng
+### 7.1. Range boundaries
 
-Range aggregation dùng khoảng nửa mở:
+`range` aggregation uses half-open intervals:
 
-- `from` được tính gồm.
-- `to` không được tính gồm.
+- `from` is inclusive.
+- `to` is exclusive.
 
-Do đó các khoảng liền nhau không bị đếm trùng ở biên. Giá đúng 1.000.000 thuộc bucket `1m_3m`, không thuộc `under_1m`.
+Adjacent ranges therefore never double-count boundary values. A price of exactly 1,000,000 falls into `1m_3m`, not `under_1m`.
 
-### 7.2. Self-excluding cho price facet
+### 7.2. Self-excluding price facet
 
-Nếu người dùng đang chọn price range, hits phải áp dụng range đã chọn. Nhưng price facet nên được tính với các facet khác và bỏ qua selected price range. Đặt range selection trong `post_filter`; trong aggregation `price_facet`, dùng filter bucket áp dụng category/brand/region nhưng không thêm price range.
+If the user has selected a price range, hits must respect that range. However, the price facet should be computed with the other facets applied while omitting the selected price range. Put the range selection in `post_filter`; inside `price_facet`, use a `filter` bucket applying `category`/`brand`/`region` without adding the price range.
 
-Ví dụ:
+Example:
 
 ```http
 GET /catalog-facets-lab/_search
@@ -613,9 +613,9 @@ GET /catalog-facets-lab/_search
 }
 ```
 
-## 8. Facet dạng thời gian
+## 8. Time-based facets
 
-Facet thời gian có thể hiển thị số kết quả theo ngày, tuần hoặc tháng. Dùng `date_histogram` khi muốn bucket theo timeline:
+Time facets can show result counts by day, week, or month. Use `date_histogram` when timeline buckets are needed:
 
 ```http
 GET /catalog-facets-lab/_search
@@ -643,18 +643,18 @@ GET /catalog-facets-lab/_search
 }
 ```
 
-- `calendar_interval: month` theo tháng lịch.
-- `fixed_interval: 30d` theo khoảng cố định 30 ngày, không tương đương tháng lịch.
-- `time_zone` căn bucket theo múi giờ nghiệp vụ.
-- `min_doc_count: 0` cùng bounds phù hợp để hiển thị bucket không có document.
+- `calendar_interval: month` follows calendar months.
+- `fixed_interval: 30d` uses fixed 30-day spans, not calendar months.
+- `time_zone` aligns buckets to the business time zone.
+- `min_doc_count: 0` with appropriate bounds shows buckets that have no documents.
 
-Nếu người dùng chọn một khoảng thời gian, áp dụng range vào hits qua `post_filter` và tính facet timeline trong filter bucket bỏ qua lựa chọn thời gian nhưng vẫn giữ các facet khác. Top-level query range dùng cho phạm vi báo cáo bắt buộc, ví dụ chỉ dữ liệu của một năm tài chính.
+If the user picks a date range, apply that range to hits via `post_filter` and compute the timeline facet in a `filter` bucket that omits the time selection while retaining the other facets. Top-level query ranges are for mandatory report scopes, such as restricting data to a single fiscal year.
 
-## 9. Filters aggregation cho các lựa chọn cố định
+## 9. Filters aggregation for fixed options
 
-Khi các bucket là nhóm nghiệp vụ được định nghĩa trước, dùng `filters` aggregation thay cho `terms`.
+When buckets represent predefined business groups, use `filters` aggregation instead of `terms`.
 
-Ví dụ trạng thái còn hàng và hết hàng:
+Example for in-stock and out-of-stock status:
 
 ```http
 GET /catalog-facets-lab/_search
@@ -686,20 +686,20 @@ GET /catalog-facets-lab/_search
 }
 ```
 
-Mỗi filter tạo một bucket có key do ứng dụng đặt. Các filter có thể chồng lấn; một document có thể đóng góp vào nhiều bucket nếu thỏa nhiều điều kiện.
+Each filter creates a bucket with an application-defined key. Filters can overlap; a single document can contribute to multiple buckets if it satisfies multiple conditions.
 
-### 9.1. Khi nào dùng filters aggregation?
+### 9.1. When to use filters aggregation
 
-- Facet có tập lựa chọn cố định, ví dụ còn hàng/hết hàng.
-- Muốn gắn nhãn bucket thân thiện với UI.
-- Muốn thống kê các điều kiện phức tạp không tương ứng một field đơn.
-- Muốn tạo nhiều nhánh thống kê khác nhau trong cùng request.
+- Facets with a fixed set of options, such as in stock / out of stock.
+- Wanting UI-friendly bucket keys.
+- Aggregating complex conditions that do not map to a single field.
+- Creating several distinct condition branches in one request.
 
-Với danh sách brand/category không biết trước, `terms` thường phù hợp hơn.
+For dynamic brand or category lists not known in advance, `terms` is usually a better fit.
 
-## 10. Nested facets cho biến thể sản phẩm
+## 10. Nested facets for product variants
 
-Một sản phẩm có thể có nhiều biến thể với màu và kích cỡ. Nếu các field trong mỗi phần tử cần giữ quan hệ, mapping `variants` là `nested`.
+A product may have multiple variants with color and size. If attributes within each element must stay correlated, map `variants` as `nested`.
 
 ### 10.1. Mapping
 
@@ -725,9 +725,9 @@ PUT /catalog-variants-lab
 }
 ```
 
-### 10.2. Query và aggregation trong nested scope
+### 10.2. Querying and aggregating in nested scope
 
-Để tìm sản phẩm có variant màu black, dùng nested query. Để hiển thị facet màu, chuyển sang nested scope bằng nested aggregation:
+To find products with a black variant, use a `nested` query. To display a color facet, enter the nested scope using a `nested` aggregation:
 
 ```http
 GET /catalog-variants-lab/_search
@@ -792,37 +792,37 @@ GET /catalog-variants-lab/_search
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Query nested bắt buộc sản phẩm có ít nhất một variant available.
-- `post_filter` yêu cầu sản phẩm có variant màu black.
-- Aggregation `variant_scope` chuyển vào nested scope; bucket `available_variants` chỉ giữ các variant còn hàng trước khi thống kê màu. Nhánh này không bị post_filter màu black tác động.
-- `colors.buckets[].doc_count` đếm nested variant documents.
-- `parent_products.doc_count` đếm parent product documents được liên kết với bucket màu.
+- The nested query requires products to have at least one available variant.
+- `post_filter` requires products to have a black variant.
+- `variant_scope` enters the nested scope; `available_variants` keeps only in-stock variants before grouping colors. This branch is unaffected by the `post_filter` for black.
+- `colors.buckets[].doc_count` counts nested variant documents.
+- `parent_products.doc_count` counts parent product documents associated with each color bucket.
 
-Nếu cần facet color tự loại trừ lựa chọn color nhưng vẫn chịu ảnh hưởng của selected size, hãy đưa nested filter size vào nhánh facet color; không đưa selected color vào nhánh đó. Khi nhiều nested dimensions phải cùng thuộc một variant, đặt các điều kiện trong cùng một nested query để giữ quan hệ trên cùng nested object. Hai nested query riêng có thể khớp hai variant khác nhau của cùng một parent.
+If the color facet must self-exclude the color selection while still reflecting a selected size, add the nested `size` filter inside the color facet branch and omit the selected color. When multiple nested dimensions must belong to the same variant, place those conditions inside a single `nested` query to preserve correlation on the same nested object. Two separate `nested` queries could match two different variants of the same parent.
 
-## 11. Selected values và lựa chọn không còn xuất hiện trong top buckets
+## 11. Selected values and options missing from top buckets
 
-Terms aggregation thường chỉ trả top N bucket theo ordering. Một lựa chọn đang được chọn có thể biến mất khỏi mảng `buckets` nếu count của nó thấp hoặc `size` quá nhỏ.
+`terms` aggregation usually returns only the top N buckets according to its ordering. An actively selected option can disappear from `buckets` if its count is low or `size` is too small.
 
-Điều này gây lỗi giao diện:
+This causes UI bugs:
 
-- Người dùng không nhìn thấy checkbox đang bật.
-- Không thể bỏ lựa chọn dễ dàng.
-- Facet counts có thể thay đổi khi chọn một giá trị và làm mất chính giá trị đó khỏi response.
+- The user cannot see the checked checkbox.
+- The selection cannot be easily unchecked.
+- Facet counts shift when an option is selected and cause that very option to vanish from the response.
 
-### 11.1. Các cách xử lý
+### 11.1. Ways to handle this
 
-1. Đảm bảo UI luôn giữ selected values từ trạng thái filter hiện tại, kể cả khi response không có bucket.
-2. Tăng Terms `size` hợp lý để trả thêm lựa chọn.
-3. Dùng `include` nếu chỉ cần một tập giá trị được chỉ định; lưu ý include giới hạn kết quả vào các giá trị đó và không tự kết hợp top N khác.
-4. Tạo các filter buckets riêng cho selected values để lấy count chính xác cho chúng, sau đó merge với top terms ở tầng ứng dụng.
-5. Trả selected values trong một phần response riêng của API, không phụ thuộc hoàn toàn vào danh sách top terms.
+1. Ensure the UI always retains selected values from the current filter state even if missing from response buckets.
+2. Increase `terms.size` reasonably to return more options.
+3. Use `include` if only a specific set of values is needed; note that `include` restricts results to those values and does not automatically combine with other top N terms.
+4. Create dedicated `filter` buckets for selected values to obtain their exact counts, then merge with top terms at the application layer.
+5. Return selected values in a separate API response section rather than relying exclusively on the top terms list.
 
-### 11.2. Giữ trạng thái filter trong URL
+### 11.2. Keeping filter state in the URL
 
-URL có thể biểu diễn trạng thái:
+A URL can represent the state:
 
 ```text
 /search?q=wireless
@@ -833,40 +833,40 @@ URL có thể biểu diễn trạng thái:
   &region=south
 ```
 
-Lợi ích:
+Benefits:
 
-- Người dùng có thể bookmark/chia sẻ kết quả.
-- Back/forward của trình duyệt khôi phục lựa chọn.
-- Backend có thể tái tạo request từ trạng thái rõ ràng.
-- Analytics có thể phân tích cách người dùng kết hợp facet.
+- Users can bookmark and share results.
+- Browser back/forward restores selections.
+- The backend can reconstruct requests from explicit state.
+- Analytics can track how users combine facets.
 
-Backend phải parse và validate từng giá trị; không tin trực tiếp URL như nguồn phân quyền.
+The backend must parse and validate every value; never trust URL parameters as a source of authorization.
 
-## 12. Sort, pagination và facet counts
+## 12. Sorting, pagination, and facet counts
 
-Hits và facet buckets có hai quy tắc phân trang riêng:
+Hits and facet buckets follow two separate pagination rules:
 
-- Hits dùng `from`/`size` hoặc `search_after`/PIT cho pagination sâu.
-- Terms aggregation dùng `size` để trả top bucket, không phải pagination tất cả bucket.
-- Composite aggregation dùng `after`/`after_key` để duyệt bucket theo từng trang.
+- Hits use `from`/`size` or `search_after`/PIT for deep pagination.
+- `terms` aggregation uses `size` to return top buckets, not to paginate all buckets.
+- `composite` aggregation uses `after`/`after_key` to paginate through buckets page by page.
 
-Nếu UI chỉ hiển thị top 10 brand, Terms aggregation là phù hợp. Nếu cần duyệt hàng nghìn category/tag để export hoặc xử lý batch, cân nhắc Composite aggregation thay vì tăng Terms `size` quá lớn.
+If the UI only displays the top 10 brands, `terms` aggregation fits. If you need to scan thousands of categories or tags for export or batch processing, consider `composite` aggregation instead of raising `terms.size` too high.
 
-### 12.1. Count và sai số phân tán
+### 12.1. Counts and distributed approximation error
 
-Terms aggregation chạy trên nhiều shard có thể có count chưa chính xác tuyệt đối nếu shard không gửi đủ candidate. Với facet cần count đáng tin cậy:
+A `terms` aggregation across multiple shards can yield slightly approximate counts if shards do not send enough candidates. For facets requiring reliable counts:
 
-- Chọn ordering phù hợp, thường là `_count: desc` cho top phổ biến.
-- Tăng `shard_size` có kiểm soát.
-- Dùng `show_term_doc_count_error` khi ordering hỗ trợ.
-- Đọc `doc_count_error_upper_bound`.
-- Không coi `sum_other_doc_count` là số document duy nhất ngoài top.
+- Choose appropriate ordering, usually `_count: desc` for popular items.
+- Increase `shard_size` in a controlled manner.
+- Use `show_term_doc_count_error` when ordering supports it.
+- Read `doc_count_error_upper_bound`.
+- Do not treat `sum_other_doc_count` as the count of unique documents outside the top buckets.
 
-Nếu facet cần liệt kê mọi giá trị theo key, xem xét Composite aggregation. Việc đổi sang Composite không tự làm một query top-N có semantics tương đương; cần thiết kế cách duyệt và tổng hợp riêng.
+If a facet must list every value by key, consider `composite` aggregation. Switching to `composite` does not give top-N semantics automatically; design the traversal and aggregation logic accordingly.
 
-## 13. Thiết kế response API cho giao diện
+## 13. Designing the API response for the UI
 
-Không nhất thiết phải trả nguyên cấu trúc Elasticsearch cho frontend. Service có thể chuyển kết quả sang DTO ổn định:
+You do not need to expose the raw Elasticsearch response structure to the frontend. The service can map results into a stable DTO:
 
 ```json
 {
@@ -915,60 +915,60 @@ Không nhất thiết phải trả nguyên cấu trúc Elasticsearch cho fronten
 }
 ```
 
-Đây là schema minh họa. DTO nên thống nhất:
+This is an illustrative schema. DTOs should standardize:
 
-- `value` hoặc `key`: giá trị máy đọc.
-- `label`: nhãn hiển thị do ứng dụng quản lý.
-- `count`: số document theo semantics đã định nghĩa.
-- `selected`: trạng thái lựa chọn hiện tại.
-- `from`/`to`: biên range, thống nhất inclusive/exclusive.
-- `errorUpperBound`: có thể trả khi count của Terms aggregation có sai số.
+- `value` or `key`: machine-readable value.
+- `label`: display label managed by the application.
+- `count`: document count according to defined semantics.
+- `selected`: current selection state.
+- `from`/`to`: range boundaries with consistent inclusive/exclusive semantics.
+- `errorUpperBound`: optionally returned when `terms` counts have approximation bounds.
 
-### 13.1. Đếm kết quả
+### 13.1. Counting results
 
-Search response có `hits.total.value` và `hits.total.relation`. Nếu bật `track_total_hits` với giới hạn hoặc để mặc định, total có thể là lower bound thay vì số chính xác. UI nên xử lý `relation: "gte"` khác với `relation: "eq"` và tránh hiển thị số chính xác khi backend chỉ đảm bảo cận dưới.
+Search responses include `hits.total.value` and `hits.total.relation`. When `track_total_hits` is capped or left at default, `total` may be a lower bound rather than an exact count. The UI should treat `relation: "gte"` differently from `relation: "eq"` and avoid displaying an exact total when the backend only guarantees a lower bound.
 
-## 14. Tối ưu hiệu năng faceted search
+## 14. Optimizing faceted search performance
 
-Một Search request nhiều facet có thể tạo nhiều bucket và sub-aggregation. Một số nguyên tắc:
+A Search request with many facets can produce numerous buckets and sub-aggregations. Key principles:
 
-1. Dùng `size: 0` nếu endpoint chỉ trả facet counts; nếu cần hits thì đặt Search size đúng nhu cầu.
-2. Đưa mandatory filters vào top-level query để giảm tập document đầu vào.
-3. Chỉ tạo facet mà giao diện đang hiển thị hoặc cần cho bước tiếp theo.
-4. Giữ Terms `size` nhỏ theo số lựa chọn UI cần.
-5. Chọn `shard_size` dựa trên sai số và latency thực tế.
-6. Tránh Terms trên field cardinality rất cao nếu không cần.
-7. Giới hạn số facet và độ sâu lồng nhau.
-8. Dùng `keyword`, numeric và date mapping đúng loại; tránh fielddata trên text.
-9. Theo dõi heap, latency, response size và aggregation circuit breaker.
-10. Với facet lặp lại và dữ liệu lớn, cân nhắc pre-aggregation hoặc transform.
+1. Use `size: 0` if an endpoint returns only facet counts; if hits are needed, set Search `size` to match actual needs.
+2. Put mandatory filters in the top-level `query` to shrink the input document set.
+3. Only build facets that the UI currently displays or needs next.
+4. Keep `terms.size` small to match UI choices.
+5. Tune `shard_size` based on measured error bounds and latency.
+6. Avoid `terms` on very high-cardinality fields unless necessary.
+7. Limit the number of facets and nesting depth.
+8. Use proper `keyword`, numeric, and `date` mappings; avoid `fielddata` on `text`.
+9. Monitor heap, latency, response size, and aggregation circuit breakers.
+10. For repetitive facets over large datasets, consider pre-aggregation or Transforms.
 
 ### 14.1. Bucket explosion
 
-Nếu một request có 20 category × 30 brand × 12 month, cây aggregation có thể tạo hàng nghìn bucket trung gian. Mỗi facet self-excluding còn có thể lặp lại một số điều kiện và tạo thêm công việc.
+If a request spans 20 categories × 30 brands × 12 months, the aggregation tree can build thousands of intermediate buckets. Self-excluding facets can also repeat filter conditions and add extra work.
 
-Elasticsearch có giới hạn `search.max_buckets`. Không tăng giới hạn này chỉ để che một query tạo quá nhiều bucket; hãy giảm cardinality, số chiều, size hoặc chuyển sang Composite/pipeline phù hợp.
+Elasticsearch enforces `search.max_buckets`. Do not increase this limit simply to hide a query producing too many buckets; reduce cardinality, dimensions, or `size`, or switch to an appropriate `composite`/pipeline approach.
 
-### 14.2. Cache và request stability
+### 14.2. Caching and request stability
 
-Filter context có thể tận dụng cơ chế cache phù hợp của Elasticsearch, nhưng không phải mọi filter đều được cache và không nên thiết kế dựa trên giả định mọi request sẽ cache hit. URL/state ổn định và query structure nhất quán có thể giúp vận hành dễ quan sát hơn; đo trên workload thực tế.
+Filter context can leverage Elasticsearch caching mechanisms, though not every filter is cached and you should not design around the assumption that every request hits cache. Stable URL/state conventions and consistent query structures make operations easier to observe; measure on real workloads.
 
-## 15. Bảo mật và multi-tenancy
+## 15. Security and multi-tenancy
 
-Faceted search thường trả về count, tên category, brand hoặc region. Các con số này cũng có thể làm lộ thông tin tenant nếu filter bảo mật bị thiếu.
+Faceted search exposes counts and names of categories, brands, or regions. Those numbers can leak tenant information if security filters are missing.
 
-- Tenant ID phải lấy từ identity/security context phía server.
-- Mọi nhánh aggregation phải nằm dưới top-level query đã áp dụng mandatory tenant filter.
-- Không để client truyền raw Query DSL hoặc field name tùy ý.
-- Whitelist các facet field, range và sort được hỗ trợ.
-- Giới hạn `size`, `shard_size`, khoảng thời gian và số chiều.
-- Phân quyền endpoint debug/aggregation và ghi audit khi cần.
+- Tenant ID must come from server-side identity/security context.
+- Every aggregation branch must run beneath a top-level query enforcing the mandatory tenant filter.
+- Never let clients submit arbitrary raw Query DSL or field names.
+- Whitelist supported facet fields, ranges, and sorts.
+- Bound `size`, `shard_size`, time spans, and dimension counts.
+- Enforce authorization on debug/aggregation endpoints and audit when needed.
 
-`post_filter` chỉ là cơ chế lọc kết quả tìm kiếm theo lựa chọn UI. Nó không phải ranh giới bảo mật thay cho top-level authorization filter.
+`post_filter` is solely a mechanism for filtering search results by UI selections. It is not a security boundary replacing top-level authorization filters.
 
-## 16. Tích hợp Java API Client
+## 16. Java API Client integration
 
-Ví dụ service tạo Search request có text query, mandatory tenant filter, selected facets trong `post_filter` và Terms aggregation:
+Example service building a Search request with a text query, mandatory tenant filter, selected facets in `post_filter`, and `terms` aggregations:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -1041,11 +1041,11 @@ public class ProductSearchService {
 }
 ```
 
-Đoạn code minh họa phần query và `post_filter`; hai aggregation `categories`/`brands` ở đây chưa phải self-excluding. Để có self-excluding counts, khai báo từng aggregation dưới filter bucket như REST request ở mục 6, lặp lại các selected dimensions ngoại trừ dimension đang thống kê. Tên builder và generated types có thể khác theo phiên bản Java API Client.
+This snippet illustrates the query and `post_filter`; the `categories` and `brands` aggregations here are not yet self-excluding. To obtain self-excluding counts, wrap each aggregation inside a `filter` bucket as shown in the REST request in Section 6, repeating the selected dimensions except the one being aggregated. Builder names and generated types may differ across Java API Client versions.
 
 ### 16.1. Spring Data Elasticsearch
 
-Trong ứng dụng Spring Boot, có thể inject `ElasticsearchClient` hoặc `ElasticsearchOperations` vào service. Một cách tổ chức:
+In Spring Boot applications, you can inject `ElasticsearchClient` or `ElasticsearchOperations` into a service. One way to structure it:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -1067,11 +1067,11 @@ public class FacetedCatalogService {
 }
 ```
 
-Tách việc parse filter, build Query DSL và map response thành các thành phần riêng để dễ test. Không đưa toàn bộ logic filter vào controller.
+Separate filter parsing, Query DSL building, and response mapping into distinct components for easier testing. Do not place all filter logic inside controllers.
 
-## 17. Thiết kế trạng thái filter ở frontend
+## 17. Designing filter state on the frontend
 
-Frontend nên quản lý state có cấu trúc:
+The frontend should manage structured state:
 
 ```json
 {
@@ -1087,150 +1087,150 @@ Frontend nên quản lý state có cấu trúc:
 }
 ```
 
-Các thao tác thường gặp:
+Common interactions:
 
-- Chọn/bỏ một option trong facet.
-- Chọn nhiều option cùng facet.
-- Xóa một facet hoặc một chip filter.
+- Checking/unchecking an option in a facet.
+- Selecting multiple options in the same facet.
+- Clearing a single facet or a filter chip.
 - Clear all.
-- Cập nhật URL query parameters.
-- Gửi request mới và reset pagination về trang đầu.
+- Updating URL query parameters.
+- Sending a new request and resetting pagination to page 1.
 
-Khi một lựa chọn thay đổi, backend cần tính lại hits và facet counts theo semantics đã thống nhất. UI không nên tự suy ra count bằng cách cộng/trừ từ response cũ vì các facet counts phụ thuộc những chiều còn lại.
+When a selection changes, the backend must recompute hits and facet counts using the agreed semantics. The UI should not try to derive counts by adding or subtracting from an old response, because facet counts depend on the remaining dimensions.
 
-### 17.1. Debounce và request race
+### 17.1. Debouncing and request races
 
-Với text input, có thể debounce để tránh gửi request cho từng phím. Khi người dùng thay đổi facet liên tục, request cũ có thể hoàn tất sau request mới. Frontend cần gắn request sequence hoặc cơ chế cancellation để không ghi đè kết quả mới bằng response cũ.
+For text inputs, debounce to avoid firing a request on every keystroke. When users toggle facets rapidly, an older request can finish after a newer one. The frontend should attach request sequence numbers or cancellation tokens so stale responses never overwrite newer results.
 
-### 17.2. Không nhầm zero count với không có bucket
+### 17.2. Do not confuse zero count with an absent bucket
 
-Bucket không xuất hiện có thể vì:
+A bucket can be absent because:
 
-- Không có document thỏa điều kiện.
-- Terms `size` không đủ hoặc bucket không nằm trong top N.
-- Selected filter ở dimension khác đã loại hết document.
-- Giá trị được chọn chưa được merge vào danh sách selected options.
+- No documents match the conditions.
+- `terms.size` is too small or the bucket fell outside the top N.
+- Selected filters on other dimensions excluded all documents.
+- Selected values were not merged back into the selected options list.
 
-Nếu UI cần hiển thị lựa chọn count 0, backend phải có danh sách facet vocabulary hoặc filter buckets cố định; Terms aggregation chỉ tạo bucket cho giá trị có document phù hợp.
+If the UI needs to show zero-count options, the backend must maintain a facet vocabulary or fixed `filters` buckets; `terms` aggregation only creates buckets for values present in matching documents.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common mistakes and fixes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Facet chỉ còn giá trị đang chọn | Aggregation bị lọc bởi chính selected facet | Dùng self-excluding filter aggregation cho từng chiều. |
-| Hits không áp dụng lựa chọn UI | Selected filters chưa nằm trong `post_filter` hoặc query | Xây selected filters nhất quán và kiểm tra request thực tế. |
-| Facet counts bỏ qua tất cả selected dimensions | Chỉ dùng `post_filter`; aggregation không chịu tác động của nó | Thêm filter bucket riêng cho từng facet và áp dụng các chiều còn lại. |
-| Chọn hai brand nhưng kết quả yêu cầu cả hai | Dùng nhiều filter `term` thay vì một `terms` query | Dùng `terms` cho OR trong cùng facet. |
-| Tags phải chứa tất cả giá trị nhưng kết quả chỉ chứa một | Dùng `terms` query có semantics OR | Dùng nhiều `term` clauses trong `bool.filter` cho AND. |
-| Giá ở biên bị đếm hai lần | Range boundaries bị định nghĩa chồng lấn | Dùng khoảng nửa mở, thống nhất inclusive/exclusive. |
-| Selected value biến mất khỏi danh sách | Bucket nằm ngoài Terms top N | Giữ selected values riêng, tăng size hợp lý hoặc lấy bucket count riêng. |
-| Facet nested đếm nhiều hơn số sản phẩm | `doc_count` đang đếm nested documents | Dùng `reverse_nested` để đếm parent documents. |
-| Nested color và size khớp hai variant khác nhau | Điều kiện được đặt trong hai nested query riêng | Đặt điều kiện cần cùng variant trong một nested query. |
-| Count thay đổi giữa các shard | Terms candidate selection và shard size | Kiểm tra error bound, ordering và tăng shard_size có đo lường. |
-| Query facet chậm | Nhiều facet/cardinality/bucket hoặc nested aggregation lớn | Giảm chiều, size, filter tập dữ liệu và đo từng nhánh. |
-| Tenant khác xuất hiện trong count | Thiếu mandatory tenant filter ở query scope | Lấy tenant từ security context và áp dụng top-level filter cho mọi aggregation. |
-| UI hiển thị total chính xác dù backend chỉ có lower bound | Bỏ qua `hits.total.relation` | Hiển thị trạng thái ước lượng hoặc bật track_total_hits phù hợp. |
+| Facet only shows the selected value | Aggregation is filtered by its own selected facet | Use a self-excluding `filter` aggregation per dimension |
+| Hits ignore UI selections | Selected filters are missing from `post_filter` or `query` | Build selected filters consistently and inspect the actual request |
+| Facet counts ignore all selected dimensions | Only `post_filter` is used; aggregations are unaffected by it | Add a dedicated `filter` bucket per facet applying the other dimensions |
+| Selecting two brands requires both | Used multiple `term` filters instead of one `terms` query | Use `terms` for OR within the same facet |
+| Tags must match all values but hits match just one | Used `terms` query with OR semantics | Use multiple `term` clauses inside `bool.filter` for AND |
+| Boundary prices are double-counted | Overlapping range boundaries defined | Use half-open ranges with consistent inclusive/exclusive bounds |
+| Selected value disappears from the list | Bucket fell outside `terms` top N | Retain selected values separately, raise `size` reasonably, or fetch dedicated bucket counts |
+| Nested facet counts more than total products | `doc_count` counts nested documents | Use `reverse_nested` to count parent documents |
+| Nested color and size match two different variants | Conditions placed in two separate `nested` queries | Put conditions targeting the same variant inside one `nested` query |
+| Counts vary across shards | Terms candidate selection and `shard_size` | Inspect error bounds, ordering, and raise `shard_size` with measurement |
+| Faceted query is slow | Too many facets/cardinality/buckets or large nested aggregations | Reduce dimensions and sizes, filter early, and profile each branch |
+| Another tenant appears in counts | Missing mandatory tenant filter in query scope | Read tenant from security context and enforce a top-level filter for all aggregations |
+| UI displays exact total despite backend returning lower bound | Ignored `hits.total.relation` | Show an approximate indicator or enable `track_total_hits` appropriately |
 
-## 19. Checklist trước khi phát hành faceted search
+## 19. Pre-release faceted search checklist
 
 **Semantics**
 
-- Cùng facet chọn nhiều giá trị là OR hay AND?
-- Các facet khác nhau kết hợp AND hay có ngoại lệ?
-- Facet counts là self-excluding hay luôn theo query scope?
-- Count đại diện cho document, SKU, order hay nested variant?
+- Is selecting multiple values in the same facet OR or AND?
+- Do different facets combine with AND or have exceptions?
+- Are facet counts self-excluding or always at query scope?
+- Do counts represent products, SKUs, orders, or nested variants?
 
-**Query và aggregation**
+**Queries and aggregations**
 
-- Mandatory filters có nằm trong top-level query?
-- Selected facets có áp dụng lên hits?
-- Mỗi facet có bỏ qua chính selected dimension của nó?
-- Range boundaries và timezone có nhất quán?
-- Nested filters có giữ quan hệ trên cùng object?
-- Selected values có được giữ lại khi không nằm trong top terms?
+- Are mandatory filters in the top-level `query`?
+- Are selected facets applied to hits?
+- Does each facet ignore its own selected dimension?
+- Are range boundaries and time zones consistent?
+- Do nested filters enforce correlation on the same object?
+- Are selected values retained when they fall outside top terms?
 
-**Độ chính xác**
+**Accuracy**
 
-- Terms ordering và `shard_size` có phù hợp?
-- Có đọc error bound khi cần?
-- `hits.total.relation` có được xử lý?
-- Cardinality có được ghi rõ là ước lượng?
+- Are `terms` ordering and `shard_size` appropriate?
+- Are error bounds checked when needed?
+- Is `hits.total.relation` handled?
+- Is `cardinality` explicitly documented as an estimate?
 
-**Hiệu năng**
+**Performance**
 
-- Số facet và bucket có giới hạn?
-- Có tránh high-cardinality terms không cần thiết?
-- Có dùng Composite khi cần duyệt toàn bộ bucket?
-- Đã đo latency, heap và response size trên dữ liệu gần production?
+- Are facet and bucket counts bounded?
+- Are unnecessary high-cardinality `terms` avoided?
+- Is `composite` used when scanning all buckets?
+- Have latency, heap, and response size been measured on production-like data?
 
-**Bảo mật và UX**
+**Security and UX**
 
-- Tenant/authorization filters do server áp dụng?
-- Client chỉ truyền giá trị facet đã whitelist?
-- URL có thể tái tạo trạng thái filter?
-- Có xử lý request race và reset pagination?
-- API response có DTO ổn định, label và selected state rõ ràng?
+- Are tenant/authorization filters enforced server-side?
+- Can clients only submit whitelisted facet values?
+- Can the URL reconstruct filter state?
+- Are request races and pagination resets handled?
+- Does the API response have a stable DTO with clear labels and selection states?
 
-## 20. Bài tập thực hành và câu hỏi tự kiểm tra
+## 20. Practice exercises and self-check questions
 
-### Bài tập 1 — Facet category và brand
+### Exercise 1 — Category and brand facets
 
-Trong `catalog-facets-lab`:
+In `catalog-facets-lab`:
 
-1. Tạo text query `wireless`.
-2. Chọn category keyboard và brand Logitech.
-3. Đặt selected filters trong `post_filter`.
-4. Tạo self-excluding aggregations cho category và brand.
-5. Giải thích vì sao category facet bỏ qua category selection nhưng vẫn chịu ảnh hưởng của brand.
+1. Create a text query `wireless`.
+2. Select category `keyboard` and brand `Logitech`.
+3. Place selected filters in `post_filter`.
+4. Build self-excluding aggregations for `category` and `brand`.
+5. Explain why the category facet ignores the category selection while still reflecting the brand filter.
 
-### Bài tập 2 — OR và AND
+### Exercise 2 — OR and AND
 
-Tạo request chọn keyboard hoặc mouse, Logitech hoặc Keychron, và region south. Sau đó đổi semantics tags từ OR sang AND. So sánh tập hits.
+Build a request selecting `keyboard` or `mouse`, `Logitech` or `Keychron`, and region `south`. Then change tag semantics from OR to AND. Compare the hit sets.
 
-### Bài tập 3 — Price facet
+### Exercise 3 — Price facet
 
-Tạo các range dưới 1 triệu, 1–3 triệu, 3–8 triệu và trên 8 triệu. Chọn một range và kiểm tra price facet có tiếp tục hiển thị các khoảng còn lại theo điều kiện category/brand hay không.
+Define ranges for under 1M, 1–3M, 3–8M, and over 8M. Select one range and verify whether the price facet continues showing the remaining ranges filtered by category/brand.
 
-### Bài tập 4 — Nested variant facets
+### Exercise 4 — Nested variant facets
 
-Tạo sản phẩm có nhiều variant màu và size. Viết một nested query yêu cầu cùng variant vừa màu black vừa size M. Dùng nested aggregation và reverse_nested để thống kê variant và parent product.
+Create products with multiple color and size variants. Write a `nested` query requiring the same variant to be both `black` and size `M`. Use `nested` aggregation and `reverse_nested` to aggregate variants and parent products.
 
-### Bài tập 5 — Selected values và top terms
+### Exercise 5 — Selected values and top terms
 
-Tạo nhiều brand với cardinality lớn. Đặt Terms `size` nhỏ để selected brand không lọt top. Thiết kế cách merge selected values với top buckets mà không làm mất lựa chọn đang bật.
+Create many brands with high cardinality. Set a small `terms.size` so a selected brand drops out of the top list. Design a way to merge selected values with top buckets without losing active selections.
 
-### Bài tập 6 — Đánh giá hiệu năng
+### Exercise 6 — Performance evaluation
 
-Thêm nhiều chiều facet và tăng số bucket. Đo latency/response size, sau đó giảm số chiều và size. Ghi lại giới hạn phù hợp cho endpoint.
+Add more facet dimensions and increase bucket counts. Measure latency and response size, then trim dimensions and sizes. Document appropriate limits for the endpoint.
 
-### Câu hỏi
+### Questions
 
-1. Faceted search khác một Search request chỉ có hits như thế nào?
-2. `query.bool.filter` khác `post_filter` ở phạm vi aggregation ra sao?
-3. Vì sao self-excluding facet cần một filter aggregation cho từng dimension?
-4. `terms` query biểu diễn OR như thế nào?
-5. Làm thế nào biểu diễn AND giữa nhiều tag trong cùng field?
-6. Khi nào dùng `filters` aggregation thay vì `terms`?
-7. Vì sao selected values có thể biến mất khỏi Terms top N?
-8. Nested `doc_count` khác parent product count như thế nào?
-9. Khi nào nhiều điều kiện phải nằm trong cùng một nested query?
-10. Vì sao tenant filter không được chỉ đặt trong `post_filter`?
-11. Khi nào dùng Composite aggregation thay cho Terms?
-12. UI nên xử lý `hits.total.relation = gte` ra sao?
+1. How does faceted search differ from a Search request that returns only hits?
+2. How does `query.bool.filter` differ from `post_filter` regarding aggregation scope?
+3. Why does a self-excluding facet require a `filter` aggregation per dimension?
+4. How does a `terms` query represent OR?
+5. How do you represent AND across multiple tags on the same field?
+6. When should `filters` aggregation be used instead of `terms`?
+7. Why can selected values disappear from `terms` top N?
+8. How does nested `doc_count` differ from parent product count?
+9. When must multiple conditions be placed inside the same `nested` query?
+10. Why must a tenant filter never be placed solely in `post_filter`?
+11. When should `composite` aggregation be used instead of `terms`?
+12. How should the UI handle `hits.total.relation = gte`?
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official references
 
-- [Filter search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/filter-search-results): query filter và post-filter.
-- [Post filter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/filter-search-results#post-filter): lọc hits sau khi aggregation được tính.
-- [Filter aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-filter-aggregation): giới hạn một nhánh aggregation.
-- [Filters aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-filters-aggregation): nhiều bucket theo điều kiện.
-- [Terms aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-terms-aggregation): top terms, size, shard_size và sai số count.
-- [Range aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-range-aggregation): facet theo khoảng số.
-- [Date histogram aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-datehistogram-aggregation): bucket thời gian và timezone.
-- [Nested query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-nested-query): truy vấn nested documents.
-- [Nested aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-nested-aggregation): aggregation trong nested scope.
-- [Reverse nested aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-reverse-nested-aggregation): quay về parent scope.
-- [Composite aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-composite-aggregation): phân trang qua bucket.
-- [Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java): tích hợp Elasticsearch từ Java.
+- [Filter search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/filter-search-results): query filters and post-filter.
+- [Post filter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/filter-search-results#post-filter): filtering hits after aggregations are computed.
+- [Filter aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-filter-aggregation): restricting a single aggregation branch.
+- [Filters aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-filters-aggregation): multiple buckets by condition.
+- [Terms aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-terms-aggregation): top terms, `size`, `shard_size`, and count error.
+- [Range aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-range-aggregation): numeric range facets.
+- [Date histogram aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-datehistogram-aggregation): time buckets and time zones.
+- [Nested query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-nested-query): querying nested documents.
+- [Nested aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-nested-aggregation): aggregations in nested scope.
+- [Reverse nested aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-reverse-nested-aggregation): returning to parent scope.
+- [Composite aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-composite-aggregation): paginating across buckets.
+- [Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java): integrating Elasticsearch from Java.
 
-**Ghi nhớ:** Faceted search cần tách rõ query scope, mandatory filters, selected filters và facet aggregations. `post_filter` áp dụng lựa chọn lên hits nhưng không lọc aggregation. Để mỗi facet hiển thị count theo các chiều còn lại, hãy tạo filter aggregation riêng và bỏ qua selected filter của chính facet đó. Dùng `terms` cho nhóm giá trị, `range` cho giá, `date_histogram` cho thời gian, `filters` cho nhóm điều kiện cố định và nested/reverse_nested khi dữ liệu có object array. Xác định OR/AND rõ ràng, giữ selected values, kiểm soát bucket và luôn áp dụng tenant authorization ở top-level query.
+**Takeaway:** Faceted search requires clearly separating query scope, mandatory filters, selected filters, and facet aggregations. `post_filter` applies selections to hits without filtering aggregations. To make each facet reflect the other dimensions' counts, create a separate `filter` aggregation that omits its own selected filter. Use `terms` for value groups, `range` for prices, `date_histogram` for time, `filters` for fixed condition groups, and `nested`/`reverse_nested` for correlated object arrays. Define OR/AND semantics explicitly, preserve selected values, bound buckets, and always enforce tenant authorization in the top-level query.

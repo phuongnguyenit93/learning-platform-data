@@ -1,21 +1,21 @@
-# Attributes, schema và quy tắc ghép producer với consumer trong Gradle
+# Attributes, Schema, and Producer–Consumer Matching Rules in Gradle
 
-Khi một ứng dụng phụ thuộc vào một project hoặc module khác, Gradle không chỉ hỏi **“thư viện này có tồn tại không?”**. Nó còn phải hỏi **“trong các dạng mà thư viện cung cấp, dạng nào phù hợp với nhu cầu hiện tại?”**. Khi biên dịch Java, consumer cần API dùng cho compile classpath; khi chạy, consumer cần các thành phần runtime; với dự án nhiều nền tảng, nó có thể cần Android, JVM, Linux, Windows hoặc một biến thể được tạo cho một phiên bản Java nhất định.
+When an application depends on another project or module, Gradle does not only ask **"does this library exist?"**. It must also ask **"among the forms this library provides, which one fits the current need?"**. When compiling Java, the consumer needs the API for the compile classpath; when running, the consumer needs the runtime components; in multi-platform projects, it may need Android, JVM, Linux, Windows, or a variant built for a specific Java version.
 
-Gradle giải quyết bằng **variant-aware dependency resolution**. Producer công bố **variants** cùng các **attributes** mô tả từng variant. Consumer công bố các attributes cần thiết trên **resolvable configuration**. Gradle đối chiếu theo **attribute schema**, các **compatibility rules**, **disambiguation rules** và thứ tự ưu tiên thuộc tính để chọn variant phù hợp — hoặc báo lỗi rõ ràng khi không thể chọn an toàn.
+Gradle solves this using **variant-aware dependency resolution**. Producers publish **variants** along with **attributes** describing each variant. Consumers declare required attributes on a **resolvable configuration**. Gradle matches them using the **attribute schema**, **compatibility rules**, **disambiguation rules**, and attribute precedence to select the right variant—or report a clear diagnostic error when no safe selection can be made.
 
-Bài học thuộc nhóm **Variant và capability** của Build Tool Gradle, tập trung đúng chủ đề **“Attributes, schema và quy tắc ghép producer với consumer”**. Nội dung bao gồm khái niệm, thuật toán chọn, các attribute chuẩn, cách viết schema/rules tùy chỉnh, ví dụ Java 17 chạy được và công cụ chẩn đoán.
+This lesson belongs to the **Variants and Capabilities** section of the Gradle Build Tool track, focusing specifically on **"Attributes, schema, and producer–consumer matching rules"**. It covers core concepts, the selection algorithm, standard attributes, writing custom schemas/rules, runnable Java 17 examples, and diagnostic tooling.
 
-## 1. Mô hình tối thiểu: component → variants → artifacts và dependencies
+## 1. Minimal Model: Component → Variants → Artifacts and Dependencies
 
-Một **component** (ví dụ `org.example:shared-lib:1.0` hoặc project `:lib`) có thể cung cấp nhiều **variant**. Mỗi variant thường mang:
+A **component** (for example `org.example:shared-lib:1.0` or project `:lib`) can provide multiple **variants**. Each variant typically carries:
 
-- Một tập **attributes** để mô tả mục đích, môi trường, hình thức artifact.
-- Một hoặc nhiều **artifacts** (JAR, thư mục classes, file tài liệu...).
-- Các **dependencies** và dependency constraints tương ứng với variant.
-- Một hoặc nhiều **capabilities** để cho biết chức năng mà component/variant cung cấp.
+- A set of **attributes** describing purpose, environment, and artifact form.
+- One or more **artifacts** (JAR, classes directory, documentation files, etc.).
+- **Dependencies** and dependency constraints belonging to that variant.
+- One or more **capabilities** indicating what functionality the component/variant provides.
 
-Ví dụ ý niệm của Java Library plugin:
+Conceptual example from the Java Library plugin:
 
 ```text
 Component: :lib
@@ -24,29 +24,29 @@ Component: :lib
 │   ├── org.gradle.usage=java-api
 │   ├── org.gradle.libraryelements=jar
 │   ├── artifact: lib.jar
-│   └── dependencies: phần cần cho API của consumer
+│   └── dependencies: parts needed for the consumer's API
 │
 └── variant runtimeElements
     ├── org.gradle.category=library
     ├── org.gradle.usage=java-runtime
     ├── org.gradle.libraryelements=jar
     ├── artifact: lib.jar
-    └── dependencies: phần cần ở runtime
+    └── dependencies: parts needed at runtime
 ```
 
-Cùng một JAR có thể xuất hiện ở hai variants, nhưng **dependency graph liên quan** không nhất thiết giống nhau. Ví dụ Java Library plugin phân biệt `api` và `implementation` để quyết định dependency nào được lộ trên compile classpath của consumer.
+The same JAR may appear in both variants, yet the **associated dependency graphs** are not necessarily identical. For instance, the Java Library plugin distinguishes `api` and `implementation` to decide which dependencies are exposed on the consumer's compile classpath.
 
-**Variant không phải version.** Một component phiên bản `1.0` có thể có nhiều variant. Chọn `runtimeElements` thay `apiElements` không có nghĩa nâng version của component từ `1.0` lên `2.0`.
+**A variant is not a version.** One component version `1.0` can have multiple variants. Selecting `runtimeElements` instead of `apiElements` does not mean upgrading the component from version `1.0` to `2.0`.
 
-**Variant cũng không đồng nghĩa một file.** Sau khi chọn variant để lập dependency graph, Gradle còn có bước chọn artifact, có thể sử dụng **secondary variants** như thư mục classes hoặc artifact transform phù hợp.
+**Nor is a variant synonymous with a single file.** After choosing a variant to build the dependency graph, Gradle performs an artifact selection step, which may use **secondary variants** like a classes directory or an appropriate artifact transform.
 
-## 2. Producer và consumer là hai vai trò đối xứng
+## 2. Producer and Consumer Are Symmetric Roles
 
-**Producer** là project/module **cung cấp** những gì có thể được tiêu thụ; **consumer** là project/configuration **yêu cầu** những gì nó cần.
+**Producer** is the project/module **providing** what can be consumed; **consumer** is the project/configuration **requesting** what it needs.
 
 ```mermaid
 flowchart LR
-    C["Consumer: resolvable configuration"] --> CA["Attributes yêu cầu"]
+    C["Consumer: resolvable configuration"] --> CA["Requested attributes"]
     P["Producer: component"] --> V1["Variant A + attributes"]
     P --> V2["Variant B + attributes"]
     P --> V3["Variant C + attributes"]
@@ -54,191 +54,191 @@ flowchart LR
     V1 --> M
     V2 --> M
     V3 --> M
-    M -->|"Chọn được"| X["Artifact + dependencies phù hợp"]
-    M -->|"Không phù hợp / mơ hồ"| E["Resolution failure có chẩn đoán"]
+    M -->|"Selected"| X["Matching artifacts + dependencies"]
+    M -->|"Incompatible / ambiguous"| E["Resolution failure with diagnostics"]
 ```
 
-Ví dụ thực tế:
+Real-world example:
 
-- `:app` là consumer, có `compileClasspath` với `org.gradle.usage=java-api`.
-- `:lib` là producer, công bố `apiElements` (`java-api`) và `runtimeElements` (`java-runtime`).
-- Khi `:app:compileJava` cần classpath, Gradle chọn biến thể phù hợp để lấy API.
-- Khi `:app:run` cần runtime classpath, Gradle chọn phần có mục đích chạy ứng dụng.
-- Cùng một dependency declaration `implementation project(':lib')` có thể được giải quyết theo **những attributes khác nhau** ở compile và runtime.
+- `:app` is the consumer, having `compileClasspath` with `org.gradle.usage=java-api`.
+- `:lib` is the producer, publishing `apiElements` (`java-api`) and `runtimeElements` (`java-runtime`).
+- When `:app:compileJava` needs its classpath, Gradle selects the variant suitable for obtaining the API.
+- When `:app:run` needs its runtime classpath, Gradle selects the variant intended for running the application.
+- The very same dependency declaration `implementation project(':lib')` can resolve with **different attributes** at compile time and runtime.
 
-Đây là lý do Gradle không yêu cầu bạn viết `project(path: ':lib', configuration: 'apiElements')` cho mọi tình huống. Consumer mô tả **nhu cầu**, producer mô tả **khả năng**, còn Gradle chọn theo quy tắc.
+This is why Gradle does not require you to write `project(path: ':lib', configuration: 'apiElements')` for every scenario. The consumer describes **needs**, the producer describes **capabilities/offerings**, and Gradle matches them by rule.
 
-### Bảng vai trò configuration
+### Configuration role table
 
-| Vai trò | Cờ chính | Ví dụ | Chức năng |
+| Role | Primary flag | Examples | Purpose |
 | --- | --- | --- | --- |
-| **Declarable / dependency scope** | `canBeDeclared=true` | `implementation`, `api` | Nơi khai báo dependency, không phải nơi resolve thành file. |
-| **Resolvable** | `canBeResolved=true` | `compileClasspath`, `runtimeClasspath` | Consumer: có attributes yêu cầu; resolve dependencies ra kết quả cụ thể. |
-| **Consumable** | `canBeConsumed=true` | `apiElements`, `runtimeElements` | Producer: công bố variant cho project/module khác. |
+| **Declarable / dependency scope** | `canBeDeclared=true` | `implementation`, `api` | Place to declare dependencies; not where files are resolved. |
+| **Resolvable** | `canBeResolved=true` | `compileClasspath`, `runtimeClasspath` | Consumer: holds requested attributes; resolves dependencies into concrete results. |
+| **Consumable** | `canBeConsumed=true` | `apiElements`, `runtimeElements` | Producer: publishes a variant for other projects/modules. |
 
-Trong thiết kế mới, một configuration thường nên giữ **một vai trò**: không biến nó vừa là kho khai báo, vừa là consumer, vừa là producer. Những phiên bản Gradle mới có factory như `configurations.dependencyScope(...)`, `configurations.resolvable(...)`, `configurations.consumable(...)`; với các phiên bản cũ hơn có thể phải thiết lập cờ `canBeDeclared`, `canBeResolved`, `canBeConsumed` thủ công.
+In modern design, a configuration should normally hold **a single role**: do not turn one into a declaration bucket, consumer, and producer at the same time. Newer Gradle versions offer factories like `configurations.dependencyScope(...)`, `configurations.resolvable(...)`, and `configurations.consumable(...)`; older versions may require setting `canBeDeclared`, `canBeResolved`, and `canBeConsumed` flags manually.
 
-**Tên configuration không phải tiêu chí ghép chính.** Gradle không mặc nhiên chọn `runtimeElements` vì consumer có chữ `runtime` trong tên. Nó ghép bằng attributes/capabilities theo mô hình resolution. Tên variant chủ yếu hữu ích để xem report và đọc thông báo lỗi.
+**Configuration name is not the primary matching criterion.** Gradle does not pick `runtimeElements` by default merely because the consumer has `runtime` in its name. It matches by attributes/capabilities according to the resolution model. Variant names are mainly helpful for reading reports and error messages.
 
-## 3. Attribute là khóa có kiểu, không chỉ là chuỗi tùy ý
+## 3. Attributes Are Typed Keys, Not Arbitrary Strings
 
-Mỗi attribute được nhận diện bằng một **tên** và một **kiểu giá trị**:
+Each attribute is identified by a **name** and a **value type**:
 
 ```groovy
-// build.gradle — mảnh Groovy DSL
+// build.gradle — Groovy DSL snippet
 import org.gradle.api.attributes.Attribute
 
 def TIER = Attribute.of('com.example.tier', String)
 def LEVEL = Attribute.of('com.example.level', Integer)
 ```
 
-Ở đây:
+Here:
 
-- `com.example.tier` là **tên attribute** dạng namespaced.
-- `String` là **kiểu**; giá trị có thể là `'basic'`, `'premium'`...
-- `com.example.level` nhận `Integer`, không thể âm thầm truyền một chuỗi `'17'` thay cho số nguyên `17`.
-- Producer và consumer phải thống nhất **cả tên lẫn kiểu**. Chỉ trùng chữ tên nhưng khác kiểu không tạo ra một hợp đồng tương thích.
+- `com.example.tier` is a namespaced **attribute name**.
+- `String` is the **type**; values can be `'basic'`, `'premium'`, etc.
+- `com.example.level` takes `Integer`; you cannot silently pass a string `'17'` instead of the integer `17`.
+- Producer and consumer must agree on **both name and type**. Matching just the name string with different types does not form a compatible contract.
 
-Gradle cũng có nhiều attribute với kiểu là một interface con của `Named`, như `Usage`, `Category`, `LibraryElements` và `Bundling`. Giá trị của các attribute kiểu `Named` nên được tạo qua `ObjectFactory`:
+Gradle also defines many attributes whose type is a sub-interface of `Named`, such as `Usage`, `Category`, `LibraryElements`, and `Bundling`. Values for `Named` attributes should be created via `ObjectFactory`:
 
 ```groovy
-// Mảnh cấu hình
+// Configuration snippet
 def runtimeUsage = objects.named(Usage, Usage.JAVA_RUNTIME)
 def libraryCategory = objects.named(Category, Category.LIBRARY)
 ```
 
-Khi bạn thấy:
+When you see:
 
 ```text
 org.gradle.usage = java-runtime
 ```
 
-đó là **cách report hiển thị** tên giá trị. Trong API, khóa chuẩn thường là `Usage.USAGE_ATTRIBUTE`, có kiểu `Usage`; không nên thay nó bằng một attribute mới tên giống hệt nhưng kiểu `String`.
+that is **how reports render** the value name. In the API, the standard key is `Usage.USAGE_ATTRIBUTE`, of type `Usage`; do not replace it with a new attribute of the same name typed as `String`.
 
-### Attribute container ở hai phía
+### Attribute containers on both sides
 
-Producer công bố khả năng:
+The producer publishes offerings:
 
 ```groovy
-// Trong một consumable configuration, minh họa
+// Inside a consumable configuration, illustrative
 attributes {
     attribute(TIER, 'premium')
 }
 ```
 
-Consumer công bố yêu cầu:
+The consumer declares requests:
 
 ```groovy
-// Trong một resolvable configuration, minh họa
+// Inside a resolvable configuration, illustrative
 attributes {
     attribute(TIER, 'premium')
 }
 ```
 
-Cả hai dùng cùng khóa `TIER`. Tuy nhiên, đặt `attribute` trên **dependency declaration** cũng có thể bổ sung yêu cầu riêng cho dependency ấy; do đó khi debug phải kiểm tra attributes của configuration **và** những overrides ở dependency/artifact view khi có.
+Both use the same key `TIER`. However, placing an `attribute` on a **dependency declaration** can also add per-dependency requirements; thus when debugging, check both the configuration's attributes **and** any overrides on the dependency or artifact view if present.
 
-## 4. Các attribute chuẩn nên biết trong hệ sinh thái Gradle
+## 4. Standard Attributes to Know in the Gradle Ecosystem
 
-| Attribute | Kiểu/giá trị thường gặp | Diễn giải |
+| Attribute | Common type/values | Interpretation |
 | --- | --- | --- |
-| `org.gradle.usage` | `java-api`, `java-runtime` | Artifact/dependency dùng cho biên dịch hay chạy. |
-| `org.gradle.category` | `library`, `platform`, `documentation`, `verification` | Đây là thư viện, nền tảng dependency, tài liệu hay kết quả kiểm tra. |
-| `org.gradle.libraryelements` | `jar`, `classes`, `resources` | Kiểu thành phần thư viện mong nhận. |
-| `org.gradle.dependency.bundling` | `external`, `embedded`, `shadowed` | Dependency được cung cấp riêng hay đã được nhúng/đóng gói. |
-| `org.gradle.jvm.version` | Số nguyên như `8`, `11`, `17` | Phiên bản Java tối thiểu mà variant producer yêu cầu để chạy. |
-| `org.gradle.jvm.environment` | `standard-jvm`, `android` | Môi trường JVM mà variant hướng đến. |
-| `org.gradle.docstype` | `sources`, `javadoc` hoặc loại tài liệu khác | Phân biệt loại documentation artifact. |
-| `org.gradle.plugin.api-version` | Version Gradle plugin API | Giúp plugin variant thể hiện mức tương thích với bản Gradle chạy. |
+| `org.gradle.usage` | `java-api`, `java-runtime` | Whether artifacts/dependencies are for compiling or running. |
+| `org.gradle.category` | `library`, `platform`, `documentation`, `verification` | Whether this is a library, dependency platform, documentation, or verification output. |
+| `org.gradle.libraryelements` | `jar`, `classes`, `resources` | Expected library element format. |
+| `org.gradle.dependency.bundling` | `external`, `embedded`, `shadowed` | Whether dependencies are supplied externally or embedded/shaded. |
+| `org.gradle.jvm.version` | Integers such as `8`, `11`, `17` | Minimum Java version required by the producer variant to run. |
+| `org.gradle.jvm.environment` | `standard-jvm`, `android` | JVM environment targeted by the variant. |
+| `org.gradle.docstype` | `sources`, `javadoc`, or other doc types | Distinguishes documentation artifact kinds. |
+| `org.gradle.plugin.api-version` | Gradle plugin API version | Helps plugin variants express compatibility with the running Gradle version. |
 
-Các giá trị và quy tắc mặc định tùy hệ sinh thái/plugin. Trong JVM world, những quy tắc đáng nhớ là:
+Default values and rules depend on the ecosystem/plugin. In the JVM world, notable rules are:
 
-- `java-runtime` có thể **tương thích** khi consumer cần `java-api` trong một số trường hợp, nhưng chiều ngược lại không được suy ra. Nếu cả API và runtime variants phù hợp, Gradle ưu tiên theo **usage** được yêu cầu và quy tắc disambiguation.
-- Với `org.gradle.jvm.version`, producer target Java **thấp hơn hoặc bằng** Java mà consumer có thể sử dụng thường là tương thích. Gradle có thể ưu tiên bản **cao nhất vẫn tương thích** khi nhiều variants đủ điều kiện.
-- `org.gradle.libraryelements=jar` có thể tương thích với yêu cầu `classes` theo quy tắc JVM; việc cuối cùng consumer nhận JAR hay thư mục classes còn liên quan **artifact selection**.
-- `org.gradle.category=library` không thay thế `category=platform` vô điều kiện; đây là hai loại component khác mục đích.
-- Với `org.gradle.jvm.environment`, nhiều giá trị có thể tương thích và quy tắc ưu tiên giúp chọn biến thể phù hợp hơn.
+- `java-runtime` can be **compatible** when a consumer needs `java-api` in certain cases, though the reverse is not inferred. When both API and runtime variants qualify, Gradle prefers the requested **usage** via disambiguation rules.
+- For `org.gradle.jvm.version`, a producer targeting Java **less than or equal to** what the consumer can run is typically compatible. Gradle usually prefers the **highest compatible** version when multiple variants qualify.
+- `org.gradle.libraryelements=jar` can be compatible with a `classes` request under JVM rules; whether the consumer ultimately receives a JAR or a classes directory also involves **artifact selection**.
+- `org.gradle.category=library` does not unconditionally substitute for `category=platform`; these are two component types with different purposes.
+- For `org.gradle.jvm.environment`, multiple values can be compatible and preference rules select the better match.
 
-**Không tự suy ra quy tắc chung từ tên giá trị.** Chẳng hạn, `premium` không tự động tương thích `basic` chỉ vì con người thấy “premium bao gồm basic”. Bạn phải mô tả quan hệ ấy bằng **compatibility rule** nếu Gradle chưa có.
+**Do not assume general rules from value names.** For instance, `premium` is not automatically compatible with `basic` simply because humans think "premium includes basic." You must express that relationship with a **compatibility rule** if Gradle does not already provide one.
 
-### JVM version và Java toolchain
+### JVM version and Java toolchain
 
-`JavaLanguageVersion.of(17)` trong `java.toolchain` giúp Gradle chọn compiler/toolchain Java 17 cho task; Java plugin còn công bố hoặc yêu cầu thông tin JVM variant theo cấu hình thích hợp. Trong trường hợp bạn quản lý bytecode bằng cách khác, cần bảo đảm `targetCompatibility` / `options.release` và metadata JVM được công bố nhất quán.
+`JavaLanguageVersion.of(17)` in `java.toolchain` tells Gradle to select a Java 17 compiler/toolchain for tasks; the Java plugin also publishes or requests JVM variant information accordingly. If you manage bytecode by other means, ensure `targetCompatibility` / `options.release` and published JVM metadata stay consistent.
 
-**Không đặt `org.gradle.jvm.version=8` bằng tay trên một JAR đã biên dịch ra class file đòi Java 17** chỉ để né lỗi resolution. Khi đó Gradle có thể chấp nhận variant nhưng JVM 8 thật sẽ báo `UnsupportedClassVersionError`. Metadata phải phản ánh khả năng thực tế.
+**Do not manually set `org.gradle.jvm.version=8` on a JAR compiled to class files requiring Java 17** just to dodge a resolution error. Gradle might accept the variant, only for a real JVM 8 to throw `UnsupportedClassVersionError`. Metadata must reflect real capabilities.
 
-## 5. Ghép variant diễn ra theo những bước nào?
+## 5. What Steps Does Variant Matching Follow?
 
-Một cách mô tả dễ nhớ là:
+A memorable description is:
 
-1. **Tìm candidates:** producer có những variants nào có thể tiêu thụ?
-2. **Compatibility:** so yêu cầu consumer với attributes producer. Giá trị bằng nhau thường tương thích; khác nhau có thể được rule cho phép hoặc bị loại.
-3. **Disambiguation:** nếu còn nhiều candidates, chọn bản “tốt nhất” bằng rules và thứ tự ưu tiên attributes.
-4. **Kết luận:** một variant phù hợp được chọn, hoặc Gradle báo không có/mơ hồ và cung cấp thông tin chẩn đoán.
-5. **Artifact resolution:** sau graph selection, Gradle lựa chọn artifact/secondary variant hay transform để đáp ứng định dạng thực tế.
+1. **Find candidates:** which consumable variants does the producer offer?
+2. **Compatibility:** compare consumer requests with producer attributes. Equal values are usually compatible; differing values may be allowed or rejected by rules.
+3. **Disambiguation:** if multiple candidates remain, pick the "best" one using rules and attribute precedence.
+4. **Conclusion:** a single matching variant is selected, or Gradle reports none/ambiguous with diagnostic details.
+5. **Artifact resolution:** after graph selection, Gradle chooses the artifact/secondary variant or transform to satisfy the physical format.
 
-Đây là mô hình học tập; thuật toán thực tế có thêm bước xem số thuộc tính trùng khớp, sự vắng mặt của attribute, thuộc tính phụ và attribute precedence.
+This is a learning model; the actual algorithm includes steps for counting matching attributes, handling missing attributes, extra attributes, and attribute precedence.
 
 ```mermaid
 flowchart TD
-    A["Consumer cần attributes và capabilities"] --> B["Lấy variants từ producer"]
-    B --> C["Loại candidates không tương thích"]
-    C --> D{"Còn ứng viên?"}
-    D -- "Không" --> E["No matching variant"]
-    D -- "Một" --> F["Chọn variant"]
-    D -- "Nhiều" --> G["Áp disambiguation / precedence"]
-    G --> H{"Chỉ còn một?"}
-    H -- "Có" --> F
-    H -- "Không" --> I["Ambiguous variants"]
-    F --> J["Resolve artifact + dependencies của variant"]
+    A["Consumer needs attributes and capabilities"] --> B["Fetch variants from producer"]
+    B --> C["Eliminate incompatible candidates"]
+    C --> D{"Any candidates left?"}
+    D -- "None" --> E["No matching variant"]
+    D -- "One" --> F["Select variant"]
+    D -- "Multiple" --> G["Apply disambiguation / precedence"]
+    G --> H{"Only one left?"}
+    H -- "Yes" --> F
+    H -- "No" --> I["Ambiguous variants"]
+    F --> J["Resolve variant artifacts + dependencies"]
 ```
 
-### 5.1. Compatibility rule trả lời câu hỏi gì?
+### 5.1. What question does a compatibility rule answer?
 
-**“Variant producer này có thể đáp ứng yêu cầu consumer không?”** Ví dụ consumer có thể chạy trên Java 17, producer cung cấp bytecode Java 11; thông thường có thể chấp nhận. Nhưng producer bytecode Java 21 không thể chạy trên môi trường chỉ Java 17, nên bị loại.
+**"Can this producer variant satisfy the consumer's request?"** For instance, if the consumer can run on Java 17 and the producer provides Java 11 bytecode, it is normally acceptable. Conversely, producer Java 21 bytecode cannot run in a Java 17-only environment and is rejected.
 
-Một compatibility rule có thể cho phép **giá trị khác nhau** vẫn tương thích. Nó không nói “hãy luôn chọn variant này”. Nếu có nhiều candidates phù hợp, cần **disambiguation**.
+A compatibility rule can allow **different values** to still be compatible. It does not say "always choose this variant." When multiple compatible candidates remain, **disambiguation** is needed.
 
-### 5.2. Disambiguation rule trả lời câu hỏi gì?
+### 5.2. What question does a disambiguation rule answer?
 
-**“Khi có nhiều variants đều tương thích, nên chọn cái nào?”**
+**"When multiple variants are all compatible, which one should be chosen?"**
 
-Ví dụ producer cung cấp Java 8 và Java 11; consumer dùng Java 17. Cả hai có thể tương thích. Quy tắc JVM thường ưu tiên **Java 11** vì đó là bản cao nhất vẫn chạy trên Java 17, giả sử không có attribute/rule khác chi phối.
+For example, a producer provides Java 8 and Java 11; the consumer runs Java 17. Both are compatible. JVM rules normally prefer **Java 11** because it is the highest version still runnable on Java 17, assuming no other attribute/rule overrides it.
 
-Một rule tùy chỉnh có thể ưu tiên `premium` thay `basic` trong nhóm candidates tương thích. Đó là chính sách riêng của hệ thống, **không phải quy tắc mặc định của Gradle** cho những tên đó.
+A custom rule might prefer `premium` over `basic` among compatible candidates. That is a system-specific policy, **not a built-in Gradle default** for those names.
 
-### 5.3. Tại sao attribute thiếu không phải luôn bị loại?
+### 5.3. Why is a missing attribute not always rejected?
 
-Giả sử consumer yêu cầu attribute `com.example.tier=premium`, nhưng producer từ một metadata cũ không công bố attribute `com.example.tier`. Gradle có thể xem candidate **thiếu thông tin**, chứ không tự động coi nó mang giá trị `basic` hoặc chắc chắn không tương thích.
+Suppose a consumer requests `com.example.tier=premium`, while a producer from older metadata does not publish `com.example.tier`. Gradle treats the candidate as **lacking information**, rather than automatically assuming it has value `basic` or is definitely incompatible.
 
-Việc thiếu attribute ảnh hưởng bước so khớp và bước phân giải mơ hồ; với nhiều candidates, các variant có giá trị rõ ràng hoặc tương thích cụ thể thường được phân biệt theo các quy tắc khác. Vì thế **không nên coi thiếu attribute là “tương đương wildcard”** khi thiết kế một ecosystem mới.
+Missing attributes affect matching and disambiguation; among multiple candidates, variants with explicit or specifically compatible values are typically distinguished by other rules. Therefore, **do not treat a missing attribute as "equivalent to a wildcard"** when designing a new ecosystem.
 
-Khi mở rộng plugin hoặc module công bố ra bên ngoài, nên **khai báo attributes rõ ràng trên consumable variants**, kể cả khi chỉ có một variant, để người dùng không phải dựa vào fallback/legacy selection.
+When extending plugins or publishing modules externally, **explicitly declare attributes on consumable variants**, even if only one variant exists, so users do not have to rely on fallback or legacy selection.
 
-### 5.4. Thứ tự ưu tiên của attributes cũng quan trọng
+### 5.4. Attribute precedence also matters
 
-Khi nhiều attributes đều có quy tắc disambiguation, thứ tự kiểm tra có thể quyết định candidate nào bị loại trước. Trong JVM ecosystem, `org.gradle.usage` được ưu tiên cao hơn `org.gradle.libraryelements`. Vì vậy đừng thiết kế logic dựa trên một thuộc tính đóng gói như `jar` mà quên nhu cầu chính `java-api` hay `java-runtime`.
+When multiple attributes have disambiguation rules, the check order can decide which candidate gets eliminated first. In the JVM ecosystem, `org.gradle.usage` takes higher precedence than `org.gradle.libraryelements`. So do not design logic around a packaging attribute like `jar` while overlooking the primary `java-api` vs `java-runtime` need.
 
-Trong schema có thể định nghĩa **attribute precedence**, nhưng chỉ nên tùy chỉnh nếu bạn đang phát triển một ecosystem/plugin có chính sách rõ ràng và đã kiểm thử xung đột; không cần viết lại quy tắc Java chuẩn cho ứng dụng thông thường.
+You can define **attribute precedence** in a schema, though you should only customize it if you are developing an ecosystem/plugin with a clear policy and have tested interactions; regular applications do not need to rewrite standard Java rules.
 
-## 6. Minh họa: compileClasspath và runtimeClasspath chọn gì?
+## 6. Illustration: What Do compileClasspath and runtimeClasspath Select?
 
-Giả sử một producer Java Library có:
+Suppose a Java Library producer has:
 
-| Variant | `org.gradle.usage` | `org.gradle.jvm.version` | Ý nghĩa |
+| Variant | `org.gradle.usage` | `org.gradle.jvm.version` | Meaning |
 | --- | --- | --- | --- |
-| `apiElements` | `java-api` | `17` | API phục vụ biên dịch. |
-| `runtimeElements` | `java-runtime` | `17` | Thành phần phục vụ chạy chương trình. |
+| `apiElements` | `java-api` | `17` | API for compilation. |
+| `runtimeElements` | `java-runtime` | `17` | Components for program execution. |
 
-Consumer Java 17 có hai configuration:
+A Java 17 consumer has two configurations:
 
-| Consumer | `org.gradle.usage` yêu cầu | Kết quả thông thường |
+| Consumer | Requested `org.gradle.usage` | Typical result |
 | --- | --- | --- |
-| `compileClasspath` | `java-api` | Chọn **apiElements** cho resolution đồ thị dependency. |
-| `runtimeClasspath` | `java-runtime` | Chọn **runtimeElements** cho resolution runtime. |
+| `compileClasspath` | `java-api` | Selects **apiElements** for dependency graph resolution. |
+| `runtimeClasspath` | `java-runtime` | Selects **runtimeElements** for runtime resolution. |
 
-Khi compile, Java plugin có thể sử dụng secondary variant `classes` thay cho JAR nếu phù hợp. Điều này **không đổi sự phân biệt** giữa API/runtime graph: chọn variant để giải dependency và chọn file artifact là hai quyết định liên quan nhưng không đồng nhất.
+During compilation, the Java plugin may use the secondary variant `classes` instead of a JAR if suitable. That **does not change the distinction** between the API/runtime graphs: choosing a variant to resolve dependencies and choosing an artifact file are two related but distinct decisions.
 
-Nếu một producer Java Library chỉ target Java 21, một consumer yêu cầu Java 17 có thể gặp:
+If a Java Library producer only targets Java 21, a consumer requesting Java 17 may encounter:
 
 ```text
 No matching variant of project :lib was found
@@ -247,13 +247,13 @@ Incompatible because this component declares a component compatible with Java 21
 and the consumer needed Java 17
 ```
 
-Đây là **dạng thông báo minh họa**; wording thực tế tùy phiên bản Gradle và attributes. Sửa đúng bằng cách dùng thư viện được build cho Java phù hợp, nâng runtime/toolchain có kiểm soát, hoặc xây variant riêng tương thích. Không làm giả metadata chỉ để ép Gradle chọn.
+This is an **illustrative message shape**; exact wording varies with Gradle version and attributes. Fix it properly by using a library built for a compatible Java version, upgrading runtime/toolchain in a controlled manner, or building a compatible variant. Do not fake metadata just to force Gradle's selection.
 
-## 7. Ví dụ chạy được số 1: Java 17, producer `:lib` và consumer `:app`
+## 7. Runnable Example 1: Java 17 Producer `:lib` and Consumer `:app`
 
-Ví dụ này không dùng plugin bên ngoài, không cần Maven Central và nhằm minh họa **các variants Java chuẩn**. Chuẩn bị JDK 17 và Gradle Wrapper hỗ trợ JDK 17, ví dụ Gradle 8.10.2.
+This example uses no external plugins, needs no Maven Central, and illustrates **standard Java variants**. Prepare JDK 17 and a Gradle Wrapper supporting JDK 17, such as Gradle 8.10.2.
 
-Cấu trúc project:
+Project structure:
 
 ```text
 gradle-variant-lab/
@@ -272,13 +272,13 @@ gradle-variant-lab/
     └── src/main/java/demo/app/Main.java
 ```
 
-Các file Wrapper là file được Gradle tạo, không nên tự điền nội dung giả. Nếu máy đã có Gradle phù hợp, tạo một lần từ root bằng:
+Wrapper files are generated by Gradle and should not be hand-authored with fake contents. If a suitable Gradle is already installed on the machine, generate them once from the root using:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2
 ```
 
-Sau đó dùng `./gradlew` trên Linux/macOS, hoặc `gradlew.bat` trên Windows. Nếu nhóm đã có Wrapper, giữ nguyên bản đã duyệt.
+Then run `./gradlew` on Linux/macOS or `gradlew.bat` on Windows. If your team already maintains a Wrapper, keep the approved version.
 
 **`settings.gradle`:**
 
@@ -290,7 +290,7 @@ include 'lib', 'app'
 **`build.gradle` (root):**
 
 ```groovy
-// Root build để trống: mỗi subproject áp dụng plugin đúng vai trò.
+// Root build left empty: each subproject applies plugins for its role.
 ```
 
 **`lib/build.gradle` (producer):**
@@ -364,30 +364,30 @@ public final class Main {
 }
 ```
 
-Chạy từ root:
+Run from root:
 
 ```bash
 ./gradlew -q :app:run
 ```
 
-Dòng stdout do ứng dụng Java in ra là:
+The stdout line printed by the Java application is:
 
 ```text
 Hello, Gradle variants!
 ```
 
-Giải thích từng giai đoạn:
+Step-by-step explanation:
 
-1. `:lib` dùng `java-library`, Gradle tạo các **outgoing variants** mặc định như `apiElements` và `runtimeElements`.
-2. `:app` dùng `application`, đồng thời có các **resolvable configurations** như `compileClasspath` và `runtimeClasspath`.
-3. `implementation project(':lib')` khai báo một dependency vào component `:lib` chứ không chỉ định tên configuration producer.
-4. Khi biên dịch `:app`, Gradle lựa chọn variant cho compile (usage `java-api`) và dựng classpath phù hợp.
-5. Khi chạy `:app:run`, Gradle giải quyết runtime classpath với usage `java-runtime`.
-6. `Greeter.message(...)` được biên dịch từ Java 17 và gọi thành công qua dependency project.
+1. `:lib` applies `java-library`, so Gradle creates default **outgoing variants** such as `apiElements` and `runtimeElements`.
+2. `:app` applies `application`, creating **resolvable configurations** like `compileClasspath` and `runtimeClasspath`.
+3. `implementation project(':lib')` declares a dependency on component `:lib` without specifying a producer configuration name.
+4. When compiling `:app`, Gradle selects the compile variant (usage `java-api`) and constructs the appropriate classpath.
+5. When running `:app:run`, Gradle resolves the runtime classpath with usage `java-runtime`.
+6. `Greeter.message(...)` is compiled under Java 17 and invoked successfully via the project dependency.
 
-### 7.1. Tự kiểm chứng bằng Java compiler/runtime
+### 7.1. Verifying directly with the Java compiler/runtime
 
-Nếu muốn chạy Java 17 **không qua Gradle**, sau khi tạo đủ các file Java ở trên:
+If you want to run Java 17 **without Gradle**, after creating all the Java files above:
 
 ```bash
 mkdir -p manual-lib manual-app
@@ -396,27 +396,27 @@ javac -cp manual-lib -d manual-app app/src/main/java/demo/app/Main.java
 java -cp manual-lib:manual-app demo.app.Main
 ```
 
-Stdout vẫn là:
+Stdout is still:
 
 ```text
 Hello, Gradle variants!
 ```
 
-Trên Windows, dấu phân cách classpath là `;` và lệnh cuối là:
+On Windows, the classpath separator is `;` and the final command is:
 
 ```powershell
 java -cp "manual-lib;manual-app" demo.app.Main
 ```
 
-Đây là bước kiểm tra rằng **mã Java tự nó chạy được**. Nó không mô phỏng toàn bộ variant resolution của Gradle; phần variant nằm ở cấu hình build và các diagnostic tasks sau.
+This checks that **the Java code itself runs**. It does not simulate Gradle's variant resolution; the variant behavior is shown in the build configuration and diagnostic tasks below.
 
-### 7.2. Xem outgoing variants của producer
+### 7.2. Inspecting producer outgoing variants
 
 ```bash
 ./gradlew :lib:outgoingVariants -q
 ```
 
-Các trường thông tin quan trọng cần tìm trong output:
+Key fields to look for in the output:
 
 ```text
 Variant apiElements
@@ -428,19 +428,19 @@ Variant runtimeElements
   org.gradle.usage = java-runtime
 ```
 
-Đây là **trích đoạn diễn giải**, không phải stdout đầy đủ. Gradle còn hiển thị category, bundling, JVM version, library elements, capabilities, artifacts và secondary variants tùy phiên bản. Tên artifact ở root project lab có thể chứa `lib-1.0.0.jar`.
+This is an **explanatory excerpt**, not full stdout. Gradle also displays category, bundling, JVM version, library elements, capabilities, artifacts, and secondary variants depending on version. The artifact name in the lab root project may include `lib-1.0.0.jar`.
 
-### 7.3. Xem yêu cầu của consumer
+### 7.3. Inspecting consumer requests
 
 ```bash
 ./gradlew :app:resolvableConfigurations -q
 ```
 
-Tìm các configurations `compileClasspath` và `runtimeClasspath`; nhìn `org.gradle.usage`, `org.gradle.jvm.version`, `org.gradle.libraryelements`, `org.gradle.category`.
+Locate `compileClasspath` and `runtimeClasspath`; inspect `org.gradle.usage`, `org.gradle.jvm.version`, `org.gradle.libraryelements`, and `org.gradle.category`.
 
-Có thể lọc lệnh theo API task của Gradle phiên bản đang dùng nếu cần, nhưng không nên suy diễn attributes từ mỗi tên configuration.
+You can filter the command using task options available in your Gradle version if needed, but do not infer attributes solely from configuration names.
 
-### 7.4. Đối chiếu dependency graph
+### 7.4. Inspecting the dependency graph
 
 ```bash
 ./gradlew :app:dependencies --configuration compileClasspath
@@ -448,13 +448,13 @@ Có thể lọc lệnh theo API task của Gradle phiên bản đang dùng nếu
 ./gradlew :app:dependencyInsight --configuration runtimeClasspath --dependency lib
 ```
 
-Output phụ thuộc phiên bản Gradle, nhưng cần thấy dependency `project :lib` trong đồ thị và lựa chọn variant phù hợp với runtime. `dependencyInsight` đặc biệt hữu ích khi cần hiểu vì sao một variant/version được chọn.
+Output varies with Gradle version, though you should see `project :lib` in the graph and the variant selected for runtime. `dependencyInsight` is especially helpful when investigating why a variant/version was chosen.
 
-## 8. Attribute schema: “luật chơi” chung cho một tên attribute
+## 8. Attribute Schema: Shared "Rules of the Game" for an Attribute Name
 
-**Attribute schema** là tập các định nghĩa và quy tắc Gradle sử dụng để **so khớp** attributes trong dependency resolution. Nó không phải XML Schema, JSON Schema hay file cấu hình bắt buộc phải lưu ở đâu đó.
+An **attribute schema** is the set of definitions and rules Gradle uses to **match** attributes during dependency resolution. It is not an XML Schema, JSON Schema, or a config file you must store somewhere.
 
-Tại build script hoặc plugin, API quan trọng là:
+In a build script or plugin, the key API is:
 
 ```groovy
 import org.gradle.api.attributes.Attribute
@@ -466,9 +466,9 @@ dependencies.attributesSchema {
 }
 ```
 
-Đoạn này **đăng ký tên+kiểu attribute** vào schema của dependency handler hiện tại. Nhưng nó chưa mô tả rằng `'premium'` tương thích với `'basic'`; nếu chỉ có mặc định, hai giá trị khác nhau thường không tương thích cho custom String attribute.
+This snippet **registers the attribute name+type** in the current dependency handler's schema. However, it does not yet say that `'premium'` is compatible with `'basic'`; with only the default behavior, two different values are usually incompatible for a custom String attribute.
 
-Muốn thay đổi logic, thêm:
+To customize the logic, add:
 
 ```groovy
 dependencies.attributesSchema {
@@ -479,20 +479,20 @@ dependencies.attributesSchema {
 }
 ```
 
-Đây là **mảnh khung**: bạn phải cung cấp hai class rule thật, ví dụ đầy đủ nằm ở mục 10. Không copy đoạn trên một mình khi class chưa được khai báo.
+This is a **skeleton snippet**: you must supply two real rule classes, with a full example given in section 10. Do not copy this snippet by itself before declaring the classes.
 
-### Ai nên khai báo schema?
+### Who should declare the schema?
 
-- **Plugin của ecosystem:** nên đăng ký custom attributes và rules của nó để mọi consumer/producer cùng hiểu semantics.
-- **Producer project:** khai báo attributes mô tả variants mà nó phát hành; nên dùng key/kiểu chuẩn và schema nhất quán.
-- **Consumer project:** phải áp dụng schema/rules phù hợp khi yêu cầu custom variant. Quy tắc của consumer đặc biệt quan trọng vì **việc chọn** diễn ra khi consumer resolve.
-- **Project dùng plugin Gradle chuẩn:** thường **không cần tự viết** schema cho `Usage`, `Category`, `LibraryElements`, JVM version; core ecosystem plugin đã cung cấp nhiều quy tắc.
+- **Ecosystem plugins:** should register their custom attributes and rules so all consumers and producers share the same semantics.
+- **Producer projects:** declare attributes describing the variants they publish; use standard keys/types and consistent schemas.
+- **Consumer projects:** must apply appropriate schemas/rules when requesting custom variants. Consumer-side rules are especially important because **selection** happens when the consumer resolves.
+- **Projects using standard Gradle plugins:** usually **do not need to write** schemas for `Usage`, `Category`, `LibraryElements`, or JVM version; core ecosystem plugins already provide the rules.
 
-Khi publish custom variants thành thư viện cho tổ chức hoặc cộng đồng, bạn phải bảo đảm consumer cũng có cách hiểu attributes qua plugin hoặc convention chung. Công bố một attribute tùy chỉnh mà không công bố hợp đồng compatibility/disambiguation sẽ khiến người dùng khó giải quyết khi nhiều variants xuất hiện.
+When publishing custom variants as a library for an organization or community, ensure consumers also know how to interpret the attributes through a shared plugin or convention. Publishing a custom attribute without publishing its compatibility/disambiguation contract makes it hard for users to resolve when multiple variants appear.
 
-## 9. Viết compatibility và disambiguation rules đúng nghĩa
+## 9. Writing Proper Compatibility and Disambiguation Rules
 
-Hai interface quan trọng:
+Two key interfaces:
 
 ```groovy
 import org.gradle.api.attributes.AttributeCompatibilityRule
@@ -504,7 +504,7 @@ import org.gradle.api.attributes.MultipleCandidatesDetails
 ### Compatibility rule
 
 ```groovy
-// Mảnh class minh họa: premium consumer được chấp nhận basic producer.
+// Illustrative class snippet: a premium consumer may accept a basic producer.
 class TierCompatibilityRule implements AttributeCompatibilityRule<String> {
     @Override
     void execute(CompatibilityCheckDetails<String> details) {
@@ -516,19 +516,19 @@ class TierCompatibilityRule implements AttributeCompatibilityRule<String> {
 }
 ```
 
-Rule này nói **có thể dùng basic khi consumer muốn premium** theo một hợp đồng giả định. Bạn phải tự quyết xem logic đó có thật sự đúng nghiệp vụ hay không; trong một sản phẩm thực tế, có thể chiều ngược lại mới hợp lý. Từ `compatible()` không có nghĩa “được ưu tiên hơn mọi variant khác”.
+This rule states that **basic can be used when the consumer asks for premium** under a hypothetical contract. You must decide whether that logic fits your real domain; in an actual product, the reverse direction might make more sense. Calling `compatible()` does not mean "preferred over all other variants."
 
-Khi viết rule:
+When writing rules:
 
-- Đọc `consumerValue` và `producerValue` đúng chiều.
-- Đặt điều kiện hẹp; không gọi `compatible()` cho mọi giá trị một cách vô điều kiện.
-- Tránh đọc filesystem, gọi network hoặc thao tác side effect trong rule; rule cần ổn định và dễ kiểm thử.
-- Đảm bảo rule không làm mất các ràng buộc bảo mật hoặc tương thích runtime thật.
+- Read `consumerValue` and `producerValue` in the right direction.
+- Keep conditions narrow; never call `compatible()` unconditionally for every value.
+- Avoid filesystem reads, network calls, or side effects inside rules; rules must be deterministic and easy to test.
+- Ensure the rule does not break security constraints or real runtime compatibility.
 
 ### Disambiguation rule
 
 ```groovy
-// Mảnh class minh họa: nếu có nhiều lựa chọn, ưu tiên premium.
+// Illustrative class snippet: given multiple choices, prefer premium.
 class TierDisambiguationRule
         implements AttributeDisambiguationRule<String> {
 
@@ -541,15 +541,15 @@ class TierDisambiguationRule
 }
 ```
 
-`candidateValues` là các giá trị attribute của những candidates còn tương thích; `closestMatch(...)` chỉ giá trị ưu tiên trong số đó. Rule này **không tự biến** variant không tương thích thành tương thích. Nếu candidate premium đã bị loại vì một attribute khác, nó không thể “hồi sinh” bằng disambiguation.
+`candidateValues` holds the attribute values of the remaining compatible candidates; `closestMatch(...)` indicates the preferred value among them. This rule **cannot turn** an incompatible variant into a compatible one. If the `premium` candidate was already eliminated by another attribute, disambiguation cannot "resurrect" it.
 
-Quan trọng: **không nên thay đổi rules của built-in `org.gradle.usage` hoặc JVM version** chỉ để làm lỗi biến mất. Trong Java ecosystem, điều đó có thể khiến compile classpath nhận runtime-only dependency hoặc chọn bytecode đòi JDK cao hơn máy chạy thực tế.
+Important: **do not alter rules of built-in `org.gradle.usage` or JVM version** just to make an error disappear. In the Java ecosystem, doing so can cause compile classpaths to pull runtime-only dependencies or select bytecode requiring a newer JDK than the actual runtime machine.
 
-## 10. Ví dụ chạy được số 2: custom attribute + hai variants + hai rules
+## 10. Runnable Example 2: Custom Attribute + Two Variants + Two Rules
 
-Ví dụ này **độc lập** với project Java 17 ở mục 7. Nó dùng hai file TXT có nội dung rõ ràng để bạn có thể quan sát **variant nào được chọn**, không cần tải dependency từ internet.
+This example is **independent** of the Java 17 project in section 7. It uses two TXT files with clear contents so you can observe **which variant gets selected**, without downloading dependencies from the internet.
 
-Mô hình:
+Layout:
 
 ```text
 custom-tier-lab/
@@ -579,7 +579,7 @@ include 'assets', 'consumer'
 **`build.gradle` (root):**
 
 ```groovy
-// Không cần plugin ở root cho ví dụ này.
+// No plugins needed at root for this example.
 ```
 
 **`assets/variants/basic.txt`:**
@@ -608,7 +608,7 @@ dependencies.attributesSchema {
 
 def docsCategory = objects.named(Category, Category.DOCUMENTATION)
 
-// Hai consumable configurations = hai variants.
+// Two consumable configurations = two variants.
 configurations {
     basicElements {
         canBeConsumed = true
@@ -631,16 +631,16 @@ configurations {
     }
 }
 
-// File nguồn đã có sẵn trong repo; không cần task tạo ra nó.
+// Source files already exist in repo; no task needed to generate them.
 artifacts {
     add('basicElements', file('variants/basic.txt'))
     add('premiumElements', file('variants/premium.txt'))
 }
 ```
 
-Hai variants khác nhau ở **`com.example.tier`**, trong khi cả hai đều là tài liệu (`Category.DOCUMENTATION`). `artifacts` gắn đúng file với configuration tương ứng. Trong build thật, nếu file là output được sinh ra bởi task, phải liên kết artifact với task/provider producer để Gradle biết task dependency; ở đây file được commit sẵn nên không cần producer task.
+The two variants differ in **`com.example.tier`**, while both are documentation (`Category.DOCUMENTATION`). `artifacts` attaches each file to its corresponding configuration. In a real build, if a file is generated by a task, bind the artifact to the producer task/provider so Gradle knows the task dependency; here the files are pre-committed so no producer task is needed.
 
-**`consumer/build.gradle` — consumer, schema và rules:**
+**`consumer/build.gradle` — consumer, schema, and rules:**
 
 ```groovy
 import org.gradle.api.attributes.Attribute
@@ -650,7 +650,7 @@ import org.gradle.api.attributes.CompatibilityCheckDetails
 import org.gradle.api.attributes.AttributeDisambiguationRule
 import org.gradle.api.attributes.MultipleCandidatesDetails
 
-// Ví dụ giả định consumer hạng gold có thể dùng basic hoặc premium.
+// Hypothetical example: a gold-tier consumer can use basic or premium.
 class GoldCompatibilityRule implements AttributeCompatibilityRule<String> {
     @Override
     void execute(CompatibilityCheckDetails<String> details) {
@@ -661,7 +661,7 @@ class GoldCompatibilityRule implements AttributeCompatibilityRule<String> {
     }
 }
 
-// Khi nhiều tier tương thích, ưu tiên premium.
+// When multiple tiers are compatible, prefer premium.
 class PreferPremiumRule implements AttributeDisambiguationRule<String> {
     @Override
     void execute(MultipleCandidatesDetails<String> details) {
@@ -674,7 +674,7 @@ class PreferPremiumRule implements AttributeDisambiguationRule<String> {
 def TIER = Attribute.of('com.example.tier', String)
 def docsCategory = objects.named(Category, Category.DOCUMENTATION)
 
-// Rules được đăng ký ở bên CONSUMER đang giải quyết dependency.
+// Rules are registered on the CONSUMER side resolving dependencies.
 dependencies.attributesSchema {
     attribute(TIER) {
         compatibilityRules.add(GoldCompatibilityRule)
@@ -709,7 +709,7 @@ dependencies {
     docsGold project(':assets')
 }
 
-// Task chẩn đoán: giải quyết hai resolvable configurations.
+// Diagnostic task: resolves both resolvable configurations.
 tasks.register('showSelected') {
     group = 'learning'
     doLast {
@@ -719,67 +719,67 @@ tasks.register('showSelected') {
 }
 ```
 
-**Chạy:**
+**Run:**
 
 ```bash
 ./gradlew -q :consumer:showSelected
 ```
 
-Với hai file TXT và đúng quy tắc nêu trên, stdout của task là:
+With the two TXT files and exact rules above, the task's stdout is:
 
 ```text
 basic=BASIC
 gold=PREMIUM
 ```
 
-Giải thích từng dòng:
+Line-by-line explanation:
 
-1. `docsBasic` yêu cầu `tier=basic`. Producer có variant `basicElements` trùng khớp, còn `premiumElements` không được compatibility rule này chấp nhận cho yêu cầu `basic`. Kết quả là file `basic.txt`.
-2. `docsGold` yêu cầu `tier=gold`, trong khi producer không có variant nào mang giá trị `gold`.
-3. `GoldCompatibilityRule` cho phép **cả basic và premium** đáp ứng yêu cầu `gold`.
-4. Vì còn **hai candidates tương thích**, `PreferPremiumRule` đánh dấu `premium` là gần yêu cầu nhất.
-5. Gradle chọn `premiumElements`, và task đọc file `premium.txt`.
+1. `docsBasic` requests `tier=basic`. The producer has an exact match `basicElements`, while `premiumElements` is not accepted by this compatibility rule for `basic`. The result is `basic.txt`.
+2. `docsGold` requests `tier=gold`, whereas the producer has no variant with value `gold`.
+3. `GoldCompatibilityRule` allows **both basic and premium** to satisfy the `gold` request.
+4. Because **two compatible candidates** remain, `PreferPremiumRule` marks `premium` as the closest match.
+5. Gradle selects `premiumElements`, and the task reads `premium.txt`.
 
-Không có “phép màu” nào ở tên `docsGold`: chính attributes và rules giải quyết biến thể, còn tên configuration chỉ giúp ta tổ chức cấu hình.
+There is no "magic" in the name `docsGold`: attributes and rules resolve the variants, while configuration names simply organize the configuration.
 
-### 10.1. Thử bỏ compatibility rule
+### 10.1. Experiment: removing the compatibility rule
 
-Nếu **chỉ** bỏ đăng ký `compatibilityRules.add(GoldCompatibilityRule)` ở consumer, `docsGold` yêu cầu `gold` nhưng producer chỉ có `basic` và `premium`. Với custom String attribute và không có rule cho quan hệ khác giá trị, Gradle không tìm thấy variant tương thích và báo **no matching variant**. `docsBasic` vẫn có thể resolve.
+If you **only** remove `compatibilityRules.add(GoldCompatibilityRule)` on the consumer, `docsGold` requests `gold` while the producer only has `basic` and `premium`. With a custom String attribute and no rule relating different values, Gradle finds no compatible variant and reports **no matching variant**. `docsBasic` can still resolve.
 
-### 10.2. Thử bỏ disambiguation rule
+### 10.2. Experiment: removing the disambiguation rule
 
-Nếu giữ compatibility rule nhưng bỏ `disambiguationRules.add(PreferPremiumRule)`, `docsGold` có thể có **nhiều biến thể đều tương thích** mà không có cách chọn duy nhất; Gradle báo **ambiguous variants** thay vì tự coi `premium` cao cấp hơn theo tên. Điều đó minh họa disambiguation không phải phần trang trí.
+If you keep the compatibility rule but remove `disambiguationRules.add(PreferPremiumRule)`, `docsGold` has **multiple compatible variants** with no unique choice; Gradle reports **ambiguous variants** instead of assuming `premium` is superior by name. This illustrates that disambiguation is not decorative.
 
-### 10.3. Thử đổi consumer yêu cầu `premium`
+### 10.3. Experiment: changing the consumer to request `premium`
 
-Nếu đổi:
+If you change:
 
 ```groovy
 attribute(TIER, 'premium')
 ```
 
-trong `docsGold`, producer có một variant `premiumElements` **trùng giá trị**, nên không cần compatibility rule tùy chỉnh để cho phép `gold` nữa. Đây là lý do nên yêu cầu chính xác khi bạn biết rõ cần gì, và chỉ dùng fallback rule khi có hợp đồng tương thích.
+in `docsGold`, the producer has a `premiumElements` variant with an **exact value match**, so no custom compatibility rule is needed to allow `gold`. This is why you should request the exact value when you know what you need, and only use fallback rules when a compatibility contract exists.
 
-### 10.4. Xem producer và consumer report
+### 10.4. Inspecting producer and consumer reports
 
 ```bash
 ./gradlew :assets:outgoingVariants -q
 ./gradlew :consumer:resolvableConfigurations -q
 ```
 
-Tìm:
+Look for:
 
-- Phía producer: `basicElements` và `premiumElements`, cùng `org.gradle.category=documentation`, khác `com.example.tier`.
-- Phía consumer: `docsBasic` và `docsGold`, cùng category, khác tier yêu cầu.
-- Khi resolution xảy ra, rule từ schema ở consumer quyết định cách ghép.
+- Producer side: `basicElements` and `premiumElements`, sharing `org.gradle.category=documentation` and differing in `com.example.tier`.
+- Consumer side: `docsBasic` and `docsGold`, same category, different requested tier.
+- When resolution occurs, schema rules on the consumer govern how they match.
 
-Đây là một mô hình nhỏ có kiểm soát. Với Gradle/plugin phiên bản khác, định dạng report có thể khác; không nên kiểm tra bài bằng cách khớp nguyên văn toàn stdout của Gradle.
+This is a small controlled model. On different Gradle/plugin versions, report formatting may vary; do not validate exercises by matching Gradle's entire stdout verbatim.
 
-## 11. Viết ví dụ tương đương Kotlin DSL
+## 11. Writing the Equivalent Example in Kotlin DSL
 
-Mô hình không phụ thuộc vào Groovy. Kotlin DSL sử dụng generic syntax và lambda khác:
+The model does not depend on Groovy. Kotlin DSL uses different generic syntax and lambdas:
 
-**`assets/build.gradle.kts` (mảnh config):**
+**`assets/build.gradle.kts` (config snippet):**
 
 ```kotlin
 import org.gradle.api.attributes.Attribute
@@ -807,9 +807,9 @@ val premium = configurations.consumable("premiumElements") {
 }
 ```
 
-Mảnh này dùng `configurations.consumable` trong Gradle hỗ trợ API đó (Gradle 8.4+); không trộn vào cùng một project đã tạo `basicElements`/`premiumElements` bằng Groovy DSL.
+This snippet uses `configurations.consumable` in Gradle versions supporting that API (Gradle 8.4+); do not mix it into the same project where `basicElements`/`premiumElements` were already created with Groovy DSL.
 
-**`consumer/build.gradle.kts` (mảnh config):**
+**`consumer/build.gradle.kts` (config snippet):**
 
 ```kotlin
 import org.gradle.api.attributes.Attribute
@@ -832,9 +832,9 @@ dependencies {
 }
 ```
 
-Đoạn Kotlin chỉ minh họa **khai báo type-safe attributes và configuration roles**, chưa triển khai `GoldCompatibilityRule`/`PreferPremiumRule`. Để có hành vi `gold` như ví dụ Groovy, phải thêm các class Kotlin triển khai `AttributeCompatibilityRule<String>` và `AttributeDisambiguationRule<String>`, rồi đăng ký ở schema của consumer; không thể kỳ vọng Kotlin tự nội suy quan hệ `gold` với `premium`.
+This Kotlin snippet only illustrates **declaring type-safe attributes and configuration roles**; it does not yet implement `GoldCompatibilityRule`/`PreferPremiumRule`. To get the `gold` behavior from the Groovy example, add Kotlin classes implementing `AttributeCompatibilityRule<String>` and `AttributeDisambiguationRule<String>` and register them in the consumer's schema; do not expect Kotlin to infer any `gold`-to-`premium` relationship automatically.
 
-Tương đương phương thức đăng ký rule trong Kotlin:
+Equivalent rule registration syntax in Kotlin:
 
 ```kotlin
 dependencies.attributesSchema {
@@ -845,11 +845,11 @@ dependencies.attributesSchema {
 }
 ```
 
-Đây chỉ là **mảnh cú pháp**: hai class cần được cung cấp như trong một plugin/build logic Kotlin hợp lệ. Mục tiêu là không lẫn **cú pháp DSL** với **ngữ nghĩa matching**.
+This is solely a **syntax snippet**: the two classes must be supplied as in a valid Kotlin plugin or build logic. The point is not to confuse **DSL syntax** with **matching semantics**.
 
-## 12. Đối chiếu giữa compatibility và disambiguation qua bảng
+## 12. Comparing Compatibility and Disambiguation in a Table
 
-Giả định một producer có ba variants với attribute `tier`:
+Suppose a producer has three variants with attribute `tier`:
 
 | Variant | `tier` |
 | --- | --- |
@@ -857,118 +857,118 @@ Giả định một producer có ba variants với attribute `tier`:
 | `premiumElements` | `premium` |
 | `enterpriseElements` | `enterprise` |
 
-Consumer muốn `gold`; schema chỉ chấp nhận basic/premium cho gold; disambiguation thích premium.
+Consumer wants `gold`; schema accepts only basic/premium for gold; disambiguation prefers premium.
 
-| Candidate | Có tương thích `gold`? | Lý do | Kết quả |
+| Candidate | Compatible with `gold`? | Reason | Outcome |
 | --- | --- | --- | --- |
-| `basicElements` | Có | Compatibility rule cho phép. | Vào vòng disambiguation. |
-| `premiumElements` | Có | Compatibility rule cho phép. | **Được chọn** vì ưu tiên premium. |
-| `enterpriseElements` | Không | Không có rule chấp nhận. | Bị loại trước khi chọn. |
+| `basicElements` | Yes | Allowed by compatibility rule. | Enters disambiguation round. |
+| `premiumElements` | Yes | Allowed by compatibility rule. | **Selected** because premium is preferred. |
+| `enterpriseElements` | No | No rule accepts it. | Eliminated before selection. |
 
-**Khác biệt tư duy:**
+**Key mental distinction:**
 
-- Compatibility làm thay đổi **tập candidates được phép xét**.
-- Disambiguation chọn **một candidate trong tập còn lại**.
-- Nếu không có candidate: **no matching variant**.
-- Nếu vẫn còn nhiều candidate ngang nhau: **ambiguous variants**.
-- Nếu chỉ có một candidate: không cần gọi disambiguation để chọn giữa nhiều cái nữa.
+- Compatibility changes **the set of eligible candidates**.
+- Disambiguation selects **one candidate from the remaining set**.
+- If zero candidates remain: **no matching variant**.
+- If multiple tied candidates remain: **ambiguous variants**.
+- If only one candidate remains: disambiguation does not need to choose among multiple candidates.
 
-Trong project lab ở mục 10 chỉ tạo hai variants basic/premium nên không có enterprise; bảng trên là tình huống bổ sung để luyện suy luận.
+The lab project in section 10 only creates two variants (basic/premium), so there is no enterprise variant; the table above is an additional scenario for practicing reasoning.
 
-## 13. Khác biệt giữa “mismatch attribute” và “không có capability”
+## 13. Difference Between "Attribute Mismatch" and "Missing Capability"
 
-Phạm vi bài này thuộc nhóm Variant và capability, nên cần biết **capability** có vai trò riêng.
+Because this lesson belongs to the Variants and Capabilities group, note that **capability** plays a distinct role.
 
-- **Attribute:** mô tả *dạng* component mà consumer cần; ví dụ `usage=java-api`, `tier=premium`.
-- **Capability:** mô tả *chức năng/identity* mà component/variant cung cấp; có thể dùng để yêu cầu một tính năng cụ thể hoặc phát hiện nhiều modules cung cấp cùng một capability.
-- **Module/version:** mô tả *component nào và phiên bản nào* được yêu cầu.
-- **Artifact:** file/dữ liệu thực tế được tải hoặc được task tạo.
+- **Attribute:** describes the *form/usage* of the component needed by the consumer, e.g., `usage=java-api`, `tier=premium`.
+- **Capability:** describes the *functionality/identity* provided by the component/variant; used to request a specific feature or detect multiple modules providing the same capability.
+- **Module/version:** describes *which component and which version* is requested.
+- **Artifact:** actual file/data downloaded or produced by a task.
 
-Ví dụ producer có hai variants `debug` và `release` cùng cung cấp capability mặc định. Attributes giúp chọn debug/release theo nhu cầu. Một feature variant đặc biệt có thể công bố capability khác để consumer yêu cầu tính năng ấy. Khi hai modules khác nhau cùng công bố một capability, Gradle có thể phát hiện **capability conflict**: đó không phải lỗi “mismatch usage”.
+For example, a producer has `debug` and `release` variants both providing the default capability. Attributes select debug vs. release as needed. A specialized feature variant may publish a different capability so consumers can opt into that feature. When two different modules publish the same capability, Gradle can detect a **capability conflict**: that is not a "usage mismatch" error.
 
-Với Java Library plugin, default capability thường gắn với `group:name:version`. Custom configurations công bố như variants trong cùng project có thể cùng capability mặc định nếu bạn không khai báo khác.
+With the Java Library plugin, the default capability is typically tied to `group:name:version`. Custom configurations published as variants in the same project share the default capability unless you declare otherwise.
 
-**Không dùng custom attribute để che một capability conflict.** Trước tiên xác định đó là xung đột chức năng giữa các modules hay lỗi chọn dạng artifact trong cùng một component.
+**Do not use a custom attribute to mask a capability conflict.** First determine whether it is a functional conflict between modules or an artifact-form selection issue within one component.
 
-## 14. Gradle Module Metadata, Maven POM và giới hạn của thông tin variant
+## 14. Gradle Module Metadata, Maven POM, and Variant Metadata Limits
 
-Gradle Module Metadata (file `.module`) có thể công bố thông tin **variants, attributes, dependencies, capabilities** chi tiết hơn metadata truyền thống của Maven POM.
+Gradle Module Metadata (`.module` file) can publish **variants, attributes, dependencies, and capabilities** in much greater detail than traditional Maven POM metadata.
 
-Với Maven POM:
+With a Maven POM:
 
-- POM có các dependency scopes và artifact coordinates, nhưng **không có mô hình variant phong phú nguyên bản như Gradle**.
-- Gradle có thể **suy ra các variants** phù hợp từ thông tin POM để tích hợp vào variant-aware resolution.
-- Nhưng những custom attributes không được publish/biểu diễn bằng metadata phù hợp có thể không đến được consumer như tác giả plugin kỳ vọng.
+- POMs express dependency scopes and artifact coordinates, but **lack a native rich variant model like Gradle's**.
+- Gradle can **derive variants** from POM information to integrate into variant-aware resolution.
+- However, custom attributes not published/represented by suitable metadata may not reach consumers as the plugin author expected.
 
-Vì thế, nếu một producer được publish ra Maven repository nhưng consumer không thấy `com.example.tier`, đừng mặc định Gradle hỏng. Kiểm tra:
+So if a producer is published to a Maven repository and the consumer cannot see `com.example.tier`, do not assume Gradle is broken. Check:
 
-1. Producer có công bố đúng consumable variants và attributes không?
-2. Publication có gắn variants vào component được publish không?
-3. Artifact có `.module` metadata không và repository có phục vụ file ấy không?
-4. Consumer có chấp nhận Gradle Module Metadata trong repository configuration không?
-5. Có rule thay đổi metadata hoặc version substitution không?
-6. Consumer có cùng schema/attribute type/rule không?
+1. Did the producer publish the right consumable variants and attributes?
+2. Did the publication attach variants to the published component?
+3. Does the artifact have `.module` metadata, and does the repository serve that file?
+4. Is the consumer configured to read Gradle Module Metadata in its repository configuration?
+5. Is any rule modifying metadata or performing version substitution?
+6. Does the consumer share the same schema, attribute type, and rules?
 
-**Không tự ghép file `.module` bằng tay để “chữa” mismatch** nếu chưa hiểu publish model; ưu tiên dùng plugin/publishing API của Gradle. Ví dụ project dependency trực tiếp giữa hai subprojects không yêu cầu publish để thấy variants của nhau.
+**Do not hand-edit `.module` files to "fix" mismatches** without understanding the publishing model; prefer Gradle's plugins and publishing APIs. Note that direct project dependencies between subprojects do not require publishing to see each other's variants.
 
-## 15. Secondary variants và artifact transforms không phải cùng một phép chọn
+## 15. Secondary Variants and Artifact Transforms Are Not the Same Selection Step
 
-Một Java Library có thể có `apiElements` và `runtimeElements` là **primary graph variants**; trong đó có secondary artifact variants như `classes` hoặc `resources`.
+A Java Library can have `apiElements` and `runtimeElements` as **primary graph variants**, containing secondary artifact variants such as `classes` or `resources`.
 
-Quy trình khái niệm:
+Conceptual flow:
 
 ```text
 Consumer compileClasspath
         │
         ▼
-Chọn API graph variant (apiElements)
+Select API graph variant (apiElements)
         │
         ▼
-Chọn artifact phù hợp:
-- JAR của library, hoặc
-- classes directory nếu được hỗ trợ, hoặc
-- artifact transform nếu có quy tắc chuyển đổi
+Select suitable artifact:
+- library JAR, or
+- classes directory if supported, or
+- artifact transform if a conversion rule exists
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Secondary variant thường phục vụ **artifact selection**, không nhất thiết mang dependency graph riêng như primary variant.
-- Artifact transform có thể chuyển từ loại artifact đang có sang loại consumer cần; ví dụ từ JAR chưa xử lý sang JAR đã được instrument.
-- Không có nghĩa Gradle “biên dịch lại dependency theo Java 17” khi thấy mismatched `org.gradle.jvm.version`.
-- **Không sửa khả năng tương thích JVM thực tế** bằng artifact transform thông thường; đây là vấn đề target bytecode/API.
+- Secondary variants mainly serve **artifact selection** and do not necessarily carry separate dependency graphs like primary variants.
+- Artifact transforms can convert an existing artifact format into one the consumer needs—for example, from a raw JAR to an instrumented JAR.
+- They do not mean Gradle "recompiles a dependency for Java 17" upon seeing a mismatched `org.gradle.jvm.version`.
+- **Do not fix real JVM compatibility issues** with a regular artifact transform; that is a bytecode/API target issue.
 
-Khi debug lỗi `No matching variant`, phải xem nó xảy ra trong **graph selection** hay **artifact resolution**. Thông báo lỗi, attributes, biến thể sẵn có và transform chain sẽ cho manh mối khác nhau.
+When debugging a `No matching variant` error, determine whether it happens during **graph selection** or **artifact resolution**. Error messages, attributes, available variants, and transform chains provide different clues.
 
-## 16. Debug bằng các report chính thức của Gradle
+## 16. Debugging with Official Gradle Reports
 
-Các lệnh nên biết trong multi-project build:
+Essential commands in a multi-project build:
 
 ```bash
-# Producer cung cấp những variants nào?
+# Which variants does the producer provide?
 ./gradlew :lib:outgoingVariants -q
 
-# Chỉ xem variant cụ thể (nếu Gradle hỗ trợ option này).
+# View a specific variant only (if Gradle supports this option).
 ./gradlew :lib:outgoingVariants --variant apiElements
 
-# Consumer yêu cầu những attributes nào?
+# Which attributes does the consumer request?
 ./gradlew :app:resolvableConfigurations -q
 
-# Xem graph dependency của một configuration.
+# View a configuration's dependency graph.
 ./gradlew :app:dependencies --configuration runtimeClasspath
 
-# Vì sao một dependency được chọn?
+# Why was a dependency chosen?
 ./gradlew :app:dependencyInsight --configuration runtimeClasspath --dependency lib
 
-# Thêm thông tin khi lỗi resolution.
+# Extra detail on resolution failure.
 ./gradlew :app:dependencies --configuration runtimeClasspath --info
 ./gradlew :app:dependencies --configuration runtimeClasspath --stacktrace
 ```
 
-Chọn `compileClasspath` hoặc `runtimeClasspath` theo task thực sự thất bại. Các report in cả values từ producer và consumer; không nên chỉ nhìn một phía.
+Choose `compileClasspath` or `runtimeClasspath` matching the task that actually failed. Reports print values from both producer and consumer; never inspect only one side.
 
-### Checklist đọc lỗi no matching variant
+### Checklist for reading a no matching variant error
 
-Với dạng lỗi:
+For an error like:
 
 ```text
 No matching variant of project :lib was found
@@ -979,164 +979,164 @@ Variant 'apiElements' ...
 Variant 'runtimeElements' ...
 ```
 
-Hãy kiểm tra theo trình tự:
+Check in order:
 
-1. Consumer yêu cầu **category** gì? `library`, `platform`, `documentation`?
-2. Consumer yêu cầu **usage** gì? `java-api`, `java-runtime` hay usage của ecosystem khác?
-3. Consumer yêu cầu **JVM version** bao nhiêu? Producer có bytecode tối thiểu phù hợp không?
-4. Producer có outgoing variants/consumable configurations **thật** không?
-5. Attributes của producer có **tên và kiểu** chính xác như consumer không?
-6. Có custom compatibility rule để xử lý giá trị khác nhau khi điều đó hợp lệ không?
-7. Có extra attribute làm ứng viên còn lại bị loại hay trở nên mơ hồ không?
-8. Có capability yêu cầu mà producer không cung cấp không?
-9. Module được publish có đầy đủ Gradle Module Metadata không?
-10. Plugin/Gradle Wrapper có tương thích với metadata đang sử dụng không?
+1. Which **category** does the consumer request? `library`, `platform`, `documentation`?
+2. Which **usage** does the consumer request? `java-api`, `java-runtime`, or another ecosystem's usage?
+3. Which **JVM version** does the consumer request? Does the producer have compatible minimum bytecode?
+4. Does the producer actually have outgoing variants / consumable configurations?
+5. Do the producer's attributes have the **exact same name and type** as the consumer's?
+6. Is a custom compatibility rule needed to allow different values when valid?
+7. Is an extra attribute eliminating remaining candidates or causing ambiguity?
+8. Is a capability requested that the producer does not provide?
+9. Does the published module include complete Gradle Module Metadata?
+10. Are plugins and the Gradle Wrapper compatible with the metadata in use?
 
-**Không chữa bằng cách gọi `compileClasspath.files` ở top-level build script rồi hard-code file**. Cách đó có thể ép dependency resolution quá sớm, làm mất tính lazy và che lỗi mô hình producer–consumer.
+**Do not work around it by calling `compileClasspath.files` at the top level of a build script and hardcoding files.** That can force eager dependency resolution, break laziness, and hide producer–consumer modeling bugs.
 
-### Checklist đọc lỗi ambiguous variants
+### Checklist for reading an ambiguous variants error
 
-Nếu thông báo nói có nhiều variants đều phù hợp:
+If the message says multiple variants match:
 
-1. Xem **toàn bộ attributes** của các candidates, không chỉ tên variant.
-2. Xác định giá trị nào consumer chưa yêu cầu, gây khó phân biệt.
-3. Nếu consumer biết chính xác nhu cầu, **khai báo thêm attribute trên resolvable configuration**.
-4. Nếu có policy fallback, tạo **disambiguation rule** rõ ràng.
-5. Đảm bảo producer không công bố **hai consumable variants cùng bộ attributes và capabilities** mà không có cách phân biệt hợp lệ.
-6. Viết test cho trường hợp một candidate, nhiều candidates và không candidate nào compatible.
+1. Inspect **all attributes** of the candidates, not just variant names.
+2. Identify which value the consumer left unspecified, preventing disambiguation.
+3. If the consumer knows its exact need, **declare the missing attribute on the resolvable configuration**.
+4. If a fallback policy exists, write a clear **disambiguation rule**.
+5. Ensure the producer does not publish **two consumable variants with the exact same attributes and capabilities** without a valid way to distinguish them.
+6. Write tests covering one candidate, multiple candidates, and zero compatible candidates.
 
-Trong nhiều dự án, thêm **một attribute cụ thể** ở consumer dễ hiểu và an toàn hơn việc viết một rule toàn cục chọn theo tên.
+In many projects, adding **one specific attribute** on the consumer is clearer and safer than writing a global rule selecting by name.
 
-## 17. Những sai lầm hay gặp
+## 17. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tưởng version `1.0` = một variant | Không hiểu API/runtime hoặc JVM variants của cùng module. | Phân biệt component version với variants. |
-| Dùng tên `runtimeElements` làm điều kiện chọn | Phụ thuộc chi tiết nội bộ của producer. | Dùng attributes và capability phù hợp. |
-| Tạo consumable configuration nhưng **không có attributes** | Consumer có thể không nhìn thấy variant trong variant-aware resolution. | Công bố ít nhất một attribute có ý nghĩa. |
-| Hai consumable variants có cùng attributes/capabilities | Không có cách phân biệt và có thể bị Gradle từ chối/ báo mơ hồ. | Khai báo attributes phân biệt hoặc chỉnh mô hình variants. |
-| Producer và consumer dùng cùng tên custom attribute nhưng **khác kiểu** | Schema/type mismatch. | Chia sẻ một định nghĩa `Attribute<T>` chuẩn trong plugin/convention. |
-| Chỉ viết compatibility rule mà không dự trù trường hợp nhiều candidates | Ambiguous variants. | Thêm yêu cầu consumer hoặc disambiguation rule. |
-| Chỉ viết disambiguation rule khi mọi candidate đã incompatible | Vẫn no matching variant. | Chỉnh yêu cầu/producer, chỉ dùng compatibility nếu thực sự hợp lệ. |
-| Ghi `org.gradle.jvm.version=8` cho JAR Java 17 | Resolution có thể qua nhưng chạy trên Java 8 bị lỗi class version. | Build bytecode thật tương thích hoặc yêu cầu runtime đúng. |
-| Tự đổi `Usage` của core Java plugin | Có thể chọn runtime-only dependency cho compile. | Dùng quy tắc chuẩn trước; chỉ mở rộng khi có lý do. |
-| Nhầm `implementation` là resolvable configuration | Cố resolve không đúng scope. | Dùng `compileClasspath`/`runtimeClasspath` hoặc config resolvable đúng vai trò. |
-| Quên dùng `dependencies.attributesSchema` cho custom matching | Rules không được đăng ký ở nơi resolution cần. | Áp dụng schema trên consumer/plugin. |
-| Consumer yêu cầu variant mà producer không publish metadata | Project chạy được nhưng published module lỗi. | Cấu hình publication Gradle Module Metadata phù hợp. |
-| Nhầm secondary classes artifact với một module version khác | Debug sai tầng resolution. | Phân biệt graph variant và artifact selection. |
-| Xem lỗi capability như mismatch `Usage` | Sửa attribute không giải được conflict giữa modules. | Chẩn đoán capability requirements/conflicts riêng. |
-| Dùng `--refresh-dependencies` để chữa mismatch JVM | Tải metadata lại nhưng vẫn không compatible. | Điều chỉnh thực tế Java target, plugin/consumer attributes. |
+| Assuming version `1.0` = one variant | Misunderstands API/runtime or JVM variants of the same module. | Distinguish component version from variants. |
+| Using the name `runtimeElements` as a selection criterion | Couples to internal producer details. | Use appropriate attributes and capabilities. |
+| Creating a consumable configuration **without attributes** | Consumers may not see the variant in variant-aware resolution. | Publish at least one meaningful attribute. |
+| Two consumable variants sharing identical attributes/capabilities | Indistinguishable; Gradle may reject or report ambiguity. | Declare distinguishing attributes or fix variant model. |
+| Producer and consumer using the same custom attribute name with **different types** | Schema/type mismatch. | Share a single standard `Attribute<T>` definition in a plugin/convention. |
+| Writing only a compatibility rule without handling multiple candidates | Ambiguous variants. | Add consumer requirement or disambiguation rule. |
+| Writing only a disambiguation rule when all candidates are incompatible | Still no matching variant. | Adjust requests/producer; only add compatibility when genuinely valid. |
+| Setting `org.gradle.jvm.version=8` on a Java 17 JAR | Resolution may pass, but running on Java 8 throws class version errors. | Build genuinely compatible bytecode or request the right runtime. |
+| Altering `Usage` rules of the core Java plugin | Can pull runtime-only dependencies onto compile classpath. | Stick to standard rules first; extend only with justification. |
+| Mistaking `implementation` for a resolvable configuration | Tries to resolve the wrong scope. | Use `compileClasspath`/`runtimeClasspath` or a proper resolvable config. |
+| Forgetting `dependencies.attributesSchema` for custom matching | Rules are not registered where resolution needs them. | Apply the schema on the consumer/plugin. |
+| Consumer requests a variant whose metadata the producer did not publish | Local project works, published module fails. | Configure Gradle Module Metadata publication properly. |
+| Confusing secondary `classes` artifact with another module version | Debugs the wrong resolution layer. | Separate graph variant selection from artifact selection. |
+| Treating capability errors as `Usage` mismatches | Tweaking attributes will not resolve module conflicts. | Diagnose capability requirements/conflicts separately. |
+| Using `--refresh-dependencies` to fix a JVM mismatch | Re-fetches metadata but remains incompatible. | Adjust actual Java target, plugin, or consumer attributes. |
 
-## 18. Thiết kế custom attributes cho hệ thống thật
+## 18. Designing Custom Attributes for Real Systems
 
-Một plugin doanh nghiệp có thể xây dựng `com.company.distribution` với các giá trị `slim`, `full`, `offline`. Trước khi triển khai:
+An enterprise plugin might build `com.company.distribution` with values `slim`, `full`, and `offline`. Before rolling it out:
 
-1. **Đặt namespace ổn định.** Tránh khóa chung như `flavor`; dùng `com.company.distribution` để không va với ecosystem khác.
-2. **Chọn kiểu có chủ đích.** `String` đơn giản nhưng dễ sai chính tả. Dùng `Named` custom type khi cần một hợp đồng có type-safe names.
-3. **Xác định semantics producer.** Mỗi variant phải thật sự cung cấp artifact/dependencies đúng attributes mà nó công bố.
-4. **Xác định semantics consumer.** Nếu cần `offline`, một artifact `slim` có thực sự đáp ứng hay không?
-5. **Định nghĩa compatibility theo nghiệp vụ.** Chỉ nới lỏng khi producer thực sự tương thích.
-6. **Định nghĩa disambiguation cho trường hợp nhiều candidates.** Quy tắc phải dự đoán được và không đảo ưu tiên vô cớ.
-7. **Kiểm thử những tổ hợp khó.** Một candidate đúng, nhiều candidates, thiếu attribute, sai kiểu, JVM version không tương thích, capability xung đột.
-8. **Publish metadata hợp lệ.** Nếu consumer nhận module qua repository, đảm bảo variant metadata còn nguyên.
-9. **Dùng Gradle TestKit hoặc integration test build nhỏ.** Kiểm tra selected files/attributes thay vì chỉ dựa vào việc build không báo lỗi.
-10. **Ghi chính sách rõ ràng.** Consumer, producer và plugin triển khai cùng hợp đồng, tránh project A hiểu `premium` là “đòi nhiều” còn project B hiểu là “có thể dùng mọi thứ”.
+1. **Choose a stable namespace.** Avoid generic keys like `flavor`; use `com.company.distribution` to avoid ecosystem collisions.
+2. **Choose the type deliberately.** `String` is simple but prone to typos. Use a custom `Named` type when you want a contract with type-safe names.
+3. **Define producer semantics.** Every variant must actually provide artifacts and dependencies matching the attributes it publishes.
+4. **Define consumer semantics.** If `offline` is needed, does a `slim` artifact truly satisfy it?
+5. **Define compatibility from domain rules.** Relax matching only when the producer is genuinely compatible.
+6. **Define disambiguation for multiple candidates.** Rules must be predictable and never invert priorities arbitrarily.
+7. **Test tricky combinations.** One matching candidate, multiple candidates, missing attribute, wrong type, incompatible JVM version, capability conflict.
+8. **Publish valid metadata.** If consumers fetch the module from a repository, verify variant metadata remains intact.
+9. **Use Gradle TestKit or small integration builds.** Assert selected files and attributes rather than merely checking that the build does not error.
+10. **Document the policy clearly.** Consumers, producers, and plugins must implement the same contract so project A does not interpret `premium` as "strictly requires more" while project B interprets it as "accepts anything."
 
-**Tránh phụ thuộc cấu hình mutable không được công bố.** Nếu một rule cần đọc trạng thái môi trường hoặc file ngoài để quyết định compatibility, build có thể trở nên khó tái lập và khó hỗ trợ configuration cache. Giá trị attributes của variants nên chứa chính xác thông tin dùng để quyết định.
+**Avoid depending on unpublished mutable state.** If a rule reads environment state or external files to decide compatibility, the build becomes hard to reproduce and breaks configuration caching. Variant attribute values themselves should carry the exact decision data.
 
-### Khi nào không cần custom schema?
+### When do you NOT need a custom schema?
 
-- Chỉ có Java Library bình thường, không có variants ngoài `apiElements`/`runtimeElements`.
-- Consumer Java plugin có `compileClasspath`/`runtimeClasspath` chuẩn.
-- Việc phân biệt chỉ là **version** thay vì dạng component, ví dụ `commons-lang3:3.14` vs `3.15`; đó là version resolution/constraints, không nhất thiết cần custom attribute.
-- Việc phân biệt là **dependency tự chọn có dùng hay không**, không phải variant khác của cùng component.
-- Nhu cầu thật sự là **capability conflict resolution** chứ không phải thuộc tính phù hợp.
+- Standard Java Libraries with no variants beyond `apiElements`/`runtimeElements`.
+- Standard Java plugin consumers with `compileClasspath`/`runtimeClasspath`.
+- Differences are solely **versions** rather than component forms, e.g., `commons-lang3:3.14` vs `3.15`; that is version resolution/constraints, not custom attributes.
+- Differences are **whether an optional dependency is used**, not a different variant of the same component.
+- The real need is **capability conflict resolution** rather than attribute matching.
 
-Viết ít rules hơn thường là tốt, vì rules càng nhiều càng khó dự đoán tương tác giữa các ecosystems.
+Fewer rules are usually better, because more rules make cross-ecosystem interactions harder to predict.
 
-## 19. Bài tập kiểm tra hiểu và đáp án
+## 19. Comprehension Check Exercises and Answers
 
-**Câu 1.** Một component `lib:1.0` có `apiElements` và `runtimeElements`. Chúng có phải hai version khác nhau không?
+**Question 1.** Component `lib:1.0` has `apiElements` and `runtimeElements`. Are they two different versions?
 
-**Đáp án:** Không. Đó là hai variants của cùng component/version, có mục đích và tập dependencies khác nhau.
+**Answer:** No. They are two variants of the same component/version, with different purposes and dependency sets.
 
-**Câu 2.** Consumer `compileClasspath` hỏi `Usage=java-api`. Producer cung cấp `apiElements=java-api` và `runtimeElements=java-runtime`. Thường chọn gì?
+**Question 2.** Consumer `compileClasspath` asks for `Usage=java-api`. Producer offers `apiElements=java-api` and `runtimeElements=java-runtime`. Which is usually chosen?
 
-**Đáp án:** `apiElements`, vì đó là variant phù hợp nhất với usage compile; Java ecosystem còn có compatibility rules hỗ trợ một số fallback khi cần.
+**Answer:** `apiElements`, because it is the closest match for compile usage; the Java ecosystem also has compatibility rules supporting certain fallbacks when needed.
 
-**Câu 3.** Consumer chạy Java 17, producer có variants target Java 8 và 11. Cả hai cùng runtime usage và các attributes khác tương thích. Gradle thường ưu tiên version nào?
+**Question 3.** Consumer runs Java 17; producer has variants targeting Java 8 and 11. Both share runtime usage and other attributes are compatible. Which version does Gradle normally prefer?
 
-**Đáp án:** Variant target Java **11**, vì cả hai chạy được trên 17 và quy tắc JVM ưu tiên **cao nhất vẫn tương thích**.
+**Answer:** The variant targeting Java **11**, because both can run on 17 and JVM rules prefer the **highest compatible** version.
 
-**Câu 4.** Producer chỉ có variant yêu cầu Java 21; consumer Java 17 có nên ép `TargetJvmVersion=17` trên producer cho xong không?
+**Question 4.** Producer only has a variant requiring Java 21; should a Java 17 consumer force `TargetJvmVersion=17` on the producer to get past it?
 
-**Đáp án:** Không. Metadata phải phản ánh bytecode thật; cần build artifact tương thích hoặc nâng môi trường chạy phù hợp.
+**Answer:** No. Metadata must reflect real bytecode; build a compatible artifact or upgrade the runtime environment appropriately.
 
-**Câu 5.** Tên configuration `superRuntime` của producer có làm Gradle luôn chọn nó cho runtime consumer không?
+**Question 5.** Will naming a producer configuration `superRuntime` automatically make Gradle choose it for runtime consumers?
 
-**Đáp án:** Không. Tên chủ yếu để báo cáo/diagnostics; matching dựa trên attributes/capabilities.
+**Answer:** No. Names are mainly for reporting/diagnostics; matching relies on attributes and capabilities.
 
-**Câu 6.** Compatibility rule khác disambiguation rule ở điểm cốt lõi nào?
+**Question 6.** What is the core difference between a compatibility rule and a disambiguation rule?
 
-**Đáp án:** Compatibility nói **candidates nào được chấp nhận**; disambiguation chọn **candidate tốt nhất trong những cái đã chấp nhận**.
+**Answer:** Compatibility states **which candidates are acceptable**; disambiguation chooses the **best candidate among those already accepted**.
 
-**Câu 7.** Consumer yêu cầu `gold`; producer có `basic` và `premium`. Không có custom rule, Gradle có tự hiểu `gold` là cao hơn `premium` không?
+**Question 7.** Consumer requests `gold`; producer has `basic` and `premium`. Without custom rules, does Gradle automatically understand that `gold` is higher than `premium`?
 
-**Đáp án:** Không. Với custom String attribute, tên giá trị không tự tạo thứ bậc; cần định nghĩa compatibility và disambiguation phù hợp.
+**Answer:** No. With custom String attributes, value names do not create an automatic hierarchy; you must define appropriate compatibility and disambiguation rules.
 
-**Câu 8.** Nếu compatibility cho phép cả basic và premium, nhưng không có disambiguation, điều gì có thể xảy ra?
+**Question 8.** If compatibility allows both basic and premium, but there is no disambiguation rule, what can happen?
 
-**Đáp án:** Nhiều variants đều tương thích, resolution có thể thất bại do **ambiguous variants**.
+**Answer:** Multiple variants are compatible, so resolution can fail with **ambiguous variants**.
 
-**Câu 9.** Nếu không có candidate compatible, thêm disambiguation rule “ưu tiên premium” có tự sửa lỗi không?
+**Question 9.** If zero candidates are compatible, will adding a disambiguation rule "prefer premium" fix the error?
 
-**Đáp án:** Không. Disambiguation chỉ xét candidates còn lại sau compatibility.
+**Answer:** No. Disambiguation only evaluates candidates remaining after compatibility filtering.
 
-**Câu 10.** Tại sao consumer nên khai báo `Category.CATEGORY_ATTRIBUTE` thay vì chỉ custom `tier`?
+**Question 10.** Why should the consumer declare `Category.CATEGORY_ATTRIBUTE` instead of only custom `tier`?
 
-**Đáp án:** Để thể hiện cả **loại thành phần** mà consumer cần (ví dụ documentation), giúp giảm mơ hồ khi producer cung cấp library/platform/docs cùng lúc.
+**Answer:** To express the **component category** the consumer needs (e.g., documentation), reducing ambiguity when a producer offers libraries, platforms, and docs together.
 
-**Câu 11.** `implementation project(':lib')` có chỉ định trực tiếp tên `apiElements` không?
+**Question 11.** Does `implementation project(':lib')` directly name `apiElements`?
 
-**Đáp án:** Không. Dependency tham chiếu component, còn configuration được resolve (`compileClasspath`, `runtimeClasspath`) mang attributes để Gradle chọn variant.
+**Answer:** No. The dependency references the component, while the resolved configuration (`compileClasspath`, `runtimeClasspath`) carries attributes for Gradle to choose the variant.
 
-**Câu 12.** Cùng một Gradle module có thể cấp classes directory lúc compile và JAR lúc runtime không?
+**Question 12.** Can the same Gradle module provide a classes directory at compile time and a JAR at runtime?
 
-**Đáp án:** Có thể. Artifact selection/secondary variants có thể chọn file đầu ra phù hợp sau khi graph variant đã được chọn.
+**Answer:** Yes. Artifact selection / secondary variants can pick the appropriate output after the graph variant is selected.
 
-**Câu 13.** `Attribute.of('com.example.tier', String)` và `Attribute.of('com.example.tier', Integer)` có tương đương không?
+**Question 13.** Are `Attribute.of('com.example.tier', String)` and `Attribute.of('com.example.tier', Integer)` equivalent?
 
-**Đáp án:** Không. Attribute có tên và **kiểu**; producer/consumer phải thống nhất cả hai.
+**Answer:** No. Attributes have both a name and a **type**; producer and consumer must agree on both.
 
-**Câu 14.** Với multi-project Java 17 ở mục 7, lệnh nào cho thấy producer có `apiElements` và `runtimeElements`?
+**Question 14.** In the Java 17 multi-project build in section 7, which command shows that the producer has `apiElements` and `runtimeElements`?
 
-**Đáp án:** `./gradlew :lib:outgoingVariants -q`.
+**Answer:** `./gradlew :lib:outgoingVariants -q`.
 
-**Câu 15.** Lệnh nào hiển thị các attributes mà consumer yêu cầu?
+**Question 15.** Which command displays the attributes requested by the consumer?
 
-**Đáp án:** `./gradlew :app:resolvableConfigurations -q`, rồi xem `compileClasspath`/`runtimeClasspath`.
+**Answer:** `./gradlew :app:resolvableConfigurations -q`, then inspect `compileClasspath`/`runtimeClasspath`.
 
-**Câu 16.** Lệnh nào hỗ trợ xem dependency cụ thể và lý do được chọn?
+**Question 16.** Which command helps inspect a specific dependency and why it was selected?
 
-**Đáp án:** `./gradlew :app:dependencyInsight --configuration runtimeClasspath --dependency lib`, thay tên dependency nếu khác.
+**Answer:** `./gradlew :app:dependencyInsight --configuration runtimeClasspath --dependency lib`, substituting the dependency name if different.
 
-**Câu 17.** Khi công bố custom attribute `com.company.flavor` lên Maven repository, chỉ có POM có chắc mang đủ variant metadata không?
+**Question 17.** When publishing a custom attribute `com.company.flavor` to a Maven repository, is a POM alone guaranteed to carry full variant metadata?
 
-**Đáp án:** Không. Gradle Module Metadata có thể mang đầy đủ variants/attributes/capabilities; POM không có mô hình tương đương nguyên bản.
+**Answer:** No. Gradle Module Metadata can carry full variants/attributes/capabilities; POMs have no native equivalent model.
 
-**Câu 18.** Một module được chọn rồi nhưng không có artifact đúng loại, có chắc sửa bằng compatibility rule ở graph là đủ không?
+**Question 18.** If a module is selected but lacks the right artifact format, is fixing a graph compatibility rule guaranteed to solve it?
 
-**Đáp án:** Không chắc. Có thể là vấn đề **artifact selection/secondary variants/transform**; cần đọc lỗi và các thuộc tính artifact thực tế.
+**Answer:** Not guaranteed. It could be an **artifact selection / secondary variants / transform** issue; inspect the error message and actual artifact attributes.
 
-## 20. Tài liệu gốc để đối chiếu
+## 20. Reference Documentation
 
-- [Gradle — Variant Selection and Attribute Matching](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): component/variant model, thuật toán compatibility/disambiguation, primary và secondary variants, outgoing/resolvable reports.
-- [Gradle — Variants and Attributes](https://docs.gradle.org/current/userguide/variant_attributes.html): built-in JVM attributes, custom `Attribute<T>`, attributes schema và ví dụ rule.
-- [Gradle — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): declarable/resolvable/consumable roles và các factory mới.
-- [Gradle — Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html): bắt buộc công bố attribute có ý nghĩa khi tạo custom variants, tránh chọn theo tên configuration.
-- [Gradle — How to Share Artifacts Between Projects](https://docs.gradle.org/current/userguide/how_to_share_outputs_between_projects.html): custom outgoing variants và artifact producer–consumer.
-- [Gradle — Artifact Transforms](https://docs.gradle.org/current/userguide/artifact_transforms.html): chọn artifact sau dependency graph và chuyển định dạng theo attributes.
-- [Gradle — Capabilities](https://docs.gradle.org/current/userguide/component_capabilities.html): phân biệt khả năng cung cấp của component với attributes dùng để ghép variant.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`, `implementation`, `apiElements`, `runtimeElements` và sự khác biệt compile/runtime classpath.
+- [Gradle — Variant Selection and Attribute Matching](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): component/variant model, compatibility/disambiguation algorithm, primary and secondary variants, outgoing/resolvable reports.
+- [Gradle — Variants and Attributes](https://docs.gradle.org/current/userguide/variant_attributes.html): built-in JVM attributes, custom `Attribute<T>`, attribute schemas, and rule examples.
+- [Gradle — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): declarable/resolvable/consumable roles and new factory APIs.
+- [Gradle — Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html): mandatory meaningful attributes when creating custom variants, avoiding selection by configuration name.
+- [Gradle — How to Share Artifacts Between Projects](https://docs.gradle.org/current/userguide/how_to_share_outputs_between_projects.html): custom outgoing variants and producer–consumer artifacts.
+- [Gradle — Artifact Transforms](https://docs.gradle.org/current/userguide/artifact_transforms.html): selecting artifacts after dependency graph resolution and converting formats by attributes.
+- [Gradle — Capabilities](https://docs.gradle.org/current/userguide/component_capabilities.html): distinguishing component-provided capabilities from attributes used for variant matching.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`, `implementation`, `apiElements`, `runtimeElements`, and compile/runtime classpath differences.
 
-**Kết luận:** **Producer** công bố variants với **attributes + artifacts + dependencies + capabilities**; **consumer** yêu cầu attributes trên resolvable configuration; **schema** định nghĩa cách so sánh; **compatibility rules** xác định ứng viên chấp nhận được; **disambiguation rules** chọn giữa những ứng viên đó. Đọc được những thông tin này qua `outgoingVariants`, `resolvableConfigurations` và `dependencyInsight` là kỹ năng cốt lõi để sửa lỗi chọn dependency của Gradle mà không ép phiên bản Java, tên configuration hoặc file JAR một cách mù quáng.
+**Conclusion:** The **producer** publishes variants with **attributes + artifacts + dependencies + capabilities**; the **consumer** requests attributes on a resolvable configuration; the **schema** defines how values compare; **compatibility rules** determine acceptable candidates; and **disambiguation rules** choose among them. Reading this information via `outgoingVariants`, `resolvableConfigurations`, and `dependencyInsight` is the core skill for fixing Gradle dependency selection errors without blindly forcing Java versions, configuration names, or JAR files.

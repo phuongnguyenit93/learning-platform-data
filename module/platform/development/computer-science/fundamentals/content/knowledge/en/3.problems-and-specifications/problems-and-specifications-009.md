@@ -1,365 +1,365 @@
-# Xử lý yêu cầu mơ hồ, thiếu thông tin và giả định chưa được xác nhận
+# Handling Ambiguous Requirements, Missing Information, and Unconfirmed Assumptions
 
-Một yêu cầu như **“Người học phải đăng ký lớp nhanh, không bị trùng và chỉ đăng ký khi còn chỗ”** có vẻ đủ rõ để bắt đầu lập trình. Tuy nhiên, nó chưa cho biết thế nào là *nhanh*, một người đăng ký nhiều lần có bị xem là *trùng* hay không, chỗ trống được tính ở thời điểm nào, hay chuyện gì xảy ra khi hai người cùng giành chỗ cuối cùng.
+A requirement like **"Learners must enroll in classes quickly, without duplicates, and only when seats remain"** seems clear enough to start coding. Yet it leaves unstated what *fast* means, whether multiple attempts by one person count as *duplicates*, at what moment remaining seats are evaluated, or what happens when two people compete for the last seat.
 
-Nếu tự điền những khoảng trống bằng suy đoán, người lập trình có thể tạo ra chương trình hoạt động đúng theo cách hiểu của mình nhưng **sai so với nhu cầu thực tế**. Đây là một rủi ro cơ bản của phát triển phần mềm: sai ngay từ phát biểu bài toán, trước cả khi thuật toán được viết.
+Filling those gaps with guesswork lets a programmer build software that works under their personal interpretation yet is **wrong relative to actual needs**. This is a fundamental risk of software development: going wrong right at the problem statement, before a single line of algorithm is written.
 
-Bài học thuộc chương **Bài toán và đặc tả** trong **COMPUTER_SCIENCE_FUNDAMENTALS**. Ta sẽ sử dụng tư duy tính toán, logic, biểu diễn thông tin, thuật toán và cấu trúc dữ liệu để nhận diện điểm chưa rõ, thu thập bằng chứng, quản lý giả định và chuyển yêu cầu thành đặc tả có thể kiểm chứng. Các ví dụ kết nối cách chương trình thực sự vận hành cùng hệ điều hành, mạng và cơ sở dữ liệu.
+This lesson belongs to the **Problems and Specifications** chapter in **COMPUTER_SCIENCE_FUNDAMENTALS**. We will use computational thinking, logic, information representation, algorithms, and data structures to spot ambiguities, gather evidence, manage assumptions, and turn requirements into verifiable specifications. Examples connect how programs genuinely operate alongside operating systems, networks, and databases.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt yêu cầu **mơ hồ**, yêu cầu **thiếu thông tin**, yêu cầu **mâu thuẫn** và **giả định chưa xác nhận**.
-2. Phân rã phát biểu tự nhiên thành những quy tắc, dữ liệu, tình huống và giới hạn cụ thể.
-3. Đặt câu hỏi làm rõ đúng trọng tâm, xác định người có quyền quyết định và lưu lại trạng thái của câu trả lời.
-4. Viết đặc tả chức năng và phi chức năng có điều kiện đầu vào, đầu ra, trường hợp lỗi và tiêu chí chấp nhận.
-5. Phân biệt dữ liệu **chưa biết** với dữ liệu **sai**, sử dụng logic ba trạng thái khi cần.
-6. Thiết kế ví dụ kiểm thử cho trường hợp bình thường, biên, dữ liệu thiếu và truy cập đồng thời.
-7. Giữ tính nhất quán giữa yêu cầu, thuật toán, API, cơ sở dữ liệu và kiểm thử khi yêu cầu thay đổi.
+1. Distinguish **ambiguous**, **incomplete**, and **inconsistent** requirements from **unconfirmed assumptions**.
+2. Decompose natural-language statements into concrete rules, data, scenarios, and limits.
+3. Ask focused clarifying questions, identify authorized decision-makers, and record answer statuses.
+4. Write functional and non-functional specifications with input conditions, outputs, error cases, and acceptance criteria.
+5. Distinguish **unknown** data from **false** data, applying three-valued logic where needed.
+6. Design test examples for normal cases, boundaries, missing data, and concurrent access.
+7. Maintain consistency across requirements, algorithms, APIs, databases, and tests when requirements change.
 
-## 2. Một yêu cầu có thể không rõ theo nhiều cách
+## 2. Ways a Requirement Can Be Unclear
 
-### 2.1. Mơ hồ (ambiguity)
+### 2.1. Ambiguity
 
-**Mơ hồ** nghĩa là cùng một câu có từ hai cách hiểu hợp lý trở lên. Vấn đề chưa chắc thiếu dữ kiện; chính câu chữ có nhiều nghĩa.
+**Ambiguity** means one sentence has two or more reasonable interpretations. Information isn't necessarily missing; the wording itself carries multiple meanings.
 
-Ví dụ:
+Example:
 
-> “Người dùng có thể xem lịch sử giao dịch gần đây.”
+> "Users can view recent transaction history."
 
-“Gần đây” là 7 ngày, 30 ngày hay 10 giao dịch gần nhất? “Xem” là trong ứng dụng hay được tải tệp? “Người dùng” là chủ tài khoản hay nhân viên hỗ trợ cũng có quyền?
+Does "recent" mean 7 days, 30 days, or the last 10 transactions? Does "view" mean inside the app or downloading a file? Does "user" mean the account owner or support staff as well?
 
-Cần **xác định nghĩa được chấp nhận**, thay vì chọn một diễn giải ngẫu nhiên.
+We must **establish the accepted meaning** rather than picking one interpretation at random.
 
-### 2.2. Thiếu thông tin (incompleteness)
+### 2.2. Incompleteness
 
-**Thiếu thông tin** xảy ra khi vấn đề có những phần chưa được cung cấp, dù các câu đã có có thể hoàn toàn dễ hiểu.
+**Incompleteness** occurs when parts of the problem are left unprovided, even if existing sentences are completely clear.
 
-Ví dụ:
+Example:
 
-> “Khi còn chỗ, người học được đăng ký.”
+> "When seats remain, learners can enroll."
 
-Ta chưa biết cách xác định quyền học, thời hạn đăng ký, hệ thống phải làm gì khi mạng gián đoạn, hoặc xử lý số chỗ còn lại trong hai yêu cầu đến đồng thời. Những điều này không nhất thiết là ý nghĩa của từ “còn chỗ”, mà là **các tình huống nghiệp vụ và kỹ thuật bị bỏ trống**.
+We still do not know how eligibility is determined, enrollment deadlines, what the system must do on network interruption, or how remaining seats are handled across two concurrent requests. These are not necessarily the meaning of "seats remain", but **omitted business and technical scenarios**.
 
-### 2.3. Mâu thuẫn (inconsistency)
+### 2.3. Inconsistency
 
-**Mâu thuẫn** là khi hai quy tắc không thể đồng thời thỏa mãn trong cùng điều kiện.
+**Inconsistency** occurs when two rules cannot simultaneously be satisfied under the same conditions.
 
-Ví dụ:
+Example:
 
-- Quy tắc A: “Không cho phép hủy đăng ký sau khi lớp bắt đầu.”
-- Quy tắc B: “Người học có thể hủy đăng ký vào bất cứ lúc nào.”
+- Rule A: "Do not allow cancelling enrollment after the class starts."
+- Rule B: "Learners can cancel enrollment at any time."
 
-Nếu “bất cứ lúc nào” bao gồm sau khi lớp bắt đầu và không có ngoại lệ, hai quy tắc xung đột. Cần xác định phạm vi, mức ưu tiên hoặc sửa quy tắc với người có thẩm quyền.
+If "at any time" includes after the class starts with no exceptions, the two rules conflict. Scope, priority, or revised rules must be settled with an authorized person.
 
-### 2.4. Giả định chưa được xác nhận (unverified assumption)
+### 2.4. Unconfirmed Assumption
 
-**Giả định** là điều ta tạm xem là đúng để tiếp tục phân tích hoặc thiết kế, nhưng chưa có xác nhận tương ứng.
+An **assumption** is something temporarily treated as true to continue analysis or design, yet lacking corresponding confirmation.
 
-Ví dụ:
+Example:
 
-> “Chắc mỗi tài khoản chỉ được giữ một chỗ trong mỗi lớp.”
+> "Presumably each account can hold only one seat per class."
 
-Điều này có thể hợp lý, nhưng chưa chắc phù hợp nghiệp vụ: có thể có đăng ký thay người khác, lớp có nhiều ca hoặc quy tắc giữ chỗ tạm thời.
+That may sound sensible, yet might not fit business rules: booking on behalf of someone else, multi-section classes, or temporary seat holds could exist.
 
-Giả định có thể cần thiết khi chưa tiếp cận được người quyết định. Vấn đề nằm ở việc **ẩn giả định trong mã nguồn như thể đó là yêu cầu đã được phê duyệt**.
+Assumptions can be necessary when decision-makers are unreachable. The danger lies in **hiding assumptions inside source code as though they were approved requirements**.
 
-### 2.5. So sánh nhanh
+### 2.5. Quick Comparison
 
-| Loại vấn đề | Dấu hiệu | Việc cần thực hiện |
+| Issue type | Symptom | Action needed |
 | --- | --- | --- |
-| **Mơ hồ** | Một câu có nhiều cách diễn giải | Nêu rõ các cách hiểu, xin chọn nghĩa |
-| **Thiếu thông tin** | Không có quy tắc cho một trường hợp cần xử lý | Đặt câu hỏi và bổ sung trường hợp còn thiếu |
-| **Mâu thuẫn** | Hai quy tắc cùng áp dụng nhưng yêu cầu kết quả đối nghịch | Xác định nguồn, mức ưu tiên và thống nhất một quy tắc |
-| **Giả định chưa xác nhận** | Nhóm tự suy ra điều chưa được quyết định | Ghi rõ giả định, rủi ro, người xác nhận, hạn xử lý |
-| **Không thể kiểm thử** | Dùng từ cảm tính như “nhanh”, “dễ”, “ổn định” | Định nghĩa phép đo, môi trường, ngưỡng chấp nhận |
+| **Ambiguity** | One sentence has multiple interpretations | List interpretations explicitly, ask for chosen meaning |
+| **Incompleteness** | No rule exists for a case that must be handled | Ask questions and supply missing cases |
+| **Inconsistency** | Two rules apply together yet demand opposing outcomes | Identify sources, priorities, and unify into one rule |
+| **Unconfirmed assumption** | Team infers something not yet decided | Document assumption, risk, approver, and due date |
+| **Untestable** | Uses subjective words like "fast", "easy", "stable" | Define metrics, environment, and pass thresholds |
 
-Một phát biểu có thể mắc **nhiều loại vấn đề cùng lúc**. Ví dụ “đăng ký tức thì cho tất cả mọi người” vừa mơ hồ về “tức thì”, vừa thiếu thông tin về điều kiện đăng ký, vừa có thể mâu thuẫn với sức chứa lớp.
+One statement can suffer from **multiple issues at once**. For instance, "instant enrollment for everyone" is ambiguous about "instant", incomplete on eligibility conditions, and potentially inconsistent with class capacity.
 
-## 3. Nguồn gốc của sự mơ hồ
+## 3. Sources of Ambiguity
 
-Mơ hồ xuất hiện ở cả ngôn ngữ tự nhiên và ranh giới giữa phần mềm với môi trường vận hành.
+Ambiguity arises both in natural language and at boundaries between software and its operating environment.
 
-| Nguồn | Ví dụ chưa rõ | Câu hỏi làm rõ |
+| Source | Unclear example | Clarifying question |
 | --- | --- | --- |
-| **Đối tượng và vai trò** | “Người dùng được xem điểm” | Người học, giảng viên, quản trị viên hay phụ huynh? |
-| **Từ định lượng** | “Hầu hết yêu cầu xử lý nhanh” | Bao nhiêu phần trăm yêu cầu; nhanh là dưới bao nhiêu mili giây? |
-| **Phạm vi** | “Không ai được sửa dữ liệu” | Không ai, kể cả quản trị viên và tiến trình sửa lỗi? |
-| **Thời gian** | “Đóng đăng ký lúc 17:00” | Ngày nào, múi giờ nào, chính xác lúc 17:00 còn được đăng ký không? |
-| **Đơn vị và kiểu dữ liệu** | “Dung lượng dưới 20” | 20 byte, MB, MiB hay 20 bản ghi? |
-| **Quy tắc mặc định** | “Nếu không nhập tuổi thì xem là đủ tuổi” | Thiếu dữ liệu có được coi là thỏa điều kiện hay phải xác minh? |
-| **Ngoại lệ** | “Gửi thông báo khi hoàn tất” | Nếu gửi lỗi, giao dịch vẫn thành công hay bị hoàn tác? |
-| **Trùng lặp** | “Chỉ lưu mỗi bản ghi một lần” | Trùng theo mã, theo nội dung hay theo sự kiện gốc? |
-| **Truy cập đồng thời** | “Nếu còn một chỗ thì được nhận” | Hai yêu cầu đến đồng thời được xử lý thế nào? |
-| **Hiệu năng** | “Hệ thống phục vụ nhiều người” | Bao nhiêu người dùng đồng thời, loại tải gì, trên phần cứng nào? |
-| **Bảo mật và riêng tư** | “Chỉ người có quyền mới đọc được” | Ai cấp quyền, kiểm tra ở đâu, dữ liệu nào cần che? |
-| **Tích hợp** | “Lấy điểm từ hệ thống khác” | Trả lời trễ, dữ liệu lỗi, ngắt mạng hoặc thay đổi API thì sao? |
+| **Actors and roles** | "Users can view grades" | Learners, instructors, admins, or parents? |
+| **Quantifiers** | "Most requests process fast" | What percentage of requests; how many milliseconds is fast? |
+| **Scope** | "No one may edit data" | Literally no one, including admins and repair jobs? |
+| **Time** | "Close enrollment at 17:00" | Which date, which time zone, is enrollment still allowed at exactly 17:00? |
+| **Units and data types** | "Size under 20" | 20 bytes, MB, MiB, or 20 records? |
+| **Default rules** | "If age is omitted, treat as eligible" | Should missing data count as passing or require verification? |
+| **Exceptions** | "Send notification on completion" | If sending fails, does the transaction still succeed or roll back? |
+| **Duplicates** | "Store each record only once" | Duplicate by ID, content, or source event? |
+| **Concurrency** | "If one seat remains, accept" | How are two simultaneous requests handled? |
+| **Performance** | "System serves many users" | How many concurrent users, what workload, on what hardware? |
+| **Security and privacy** | "Only authorized people can read" | Who grants permissions, where checked, which fields masked? |
+| **Integration** | "Fetch grades from another system" | What on slow responses, bad data, network drops, or API changes? |
 
-Ngoài ra, một thuật ngữ có thể có ý nghĩa khác nhau giữa các nhóm: “khóa học” đối với người học là nội dung học, nhưng với cơ sở dữ liệu có thể là bản ghi chương trình, lớp mở theo kỳ hoặc lịch học cụ thể. Cần lập **bảng thuật ngữ** khi cách hiểu không thống nhất.
+Furthermore, a single term can mean different things across teams: "course" to a learner means learning content, whereas in the database it might mean a curriculum record, a term offering, or a scheduled session. Build a **glossary** whenever terminology diverges.
 
-## 4. Tư duy tính toán giúp làm rõ yêu cầu như thế nào?
+## 4. How Computational Thinking Clarifies Requirements
 
-Tư duy tính toán không bắt đầu bằng cú pháp lập trình. Nó bắt đầu từ việc tìm cấu trúc trong một vấn đề chưa rõ.
+Computational thinking does not start with programming syntax. It starts by finding structure inside an unclear problem.
 
-### 4.1. Phân rã vấn đề (decomposition)
+### 4.1. Decomposition
 
-Tách một yêu cầu lớn thành các câu hỏi có thể quyết định độc lập.
+Break a broad requirement into independently decidable questions.
 
-Ví dụ: “Cho phép học viên đăng ký lớp.”
+Example: "Allow students to enroll in a class."
 
-- **Đối tượng:** Ai được đăng ký? Tài khoản chưa xác thực có được dùng?
-- **Dữ liệu đầu vào:** Mã học viên, mã lớp, quyền học, thời điểm.
-- **Điều kiện:** Lớp còn mở, học viên đủ điều kiện, còn chỗ.
-- **Kết quả:** Tạo bản ghi đăng ký và cập nhật chỗ còn lại.
-- **Ngoại lệ:** Không tìm thấy lớp, hết chỗ, đăng ký lại, mất kết nối.
-- **Yêu cầu hệ thống:** Tính nhất quán, giới hạn thời gian phản hồi, khả năng truy vết.
+- **Actors:** Who may enroll? Can unverified accounts be used?
+- **Input data:** Student ID, class ID, eligibility, timestamp.
+- **Conditions:** Class is open, student is eligible, seats remain.
+- **Outputs:** Create enrollment record and update remaining seats.
+- **Exceptions:** Class not found, full, re-enrollment, lost connection.
+- **System requirements:** Consistency, response time limits, traceability.
 
-Đây là phân rã theo **quy tắc và trách nhiệm**, không chỉ chia thành các màn hình giao diện.
+This decomposes by **rules and responsibilities**, not merely by UI screens.
 
-### 4.2. Nhận diện mẫu (pattern recognition)
+### 4.2. Pattern Recognition
 
-Quan sát những câu hỏi lặp lại qua nhiều bài toán:
+Notice questions that recur across many problems:
 
-- Ai được phép thực hiện hành động?
-- Đầu vào hợp lệ là gì?
-- Trạng thái nào được phép chuyển sang trạng thái nào?
-- Tác vụ có thể được gọi hai lần không?
-- Khi có lỗi một phần, dữ liệu giữ trạng thái gì?
-- Điều kiện biên được tính bao gồm hay không bao gồm?
-- Hệ thống chứng minh kết quả đã xảy ra bằng cách nào?
+- Who is authorized to perform the action?
+- What is a valid input?
+- Which state transitions are permitted?
+- Can the operation be called twice?
+- On partial failure, what state does data retain?
+- Are boundary conditions inclusive or exclusive?
+- How does the system prove the outcome occurred?
 
-Những mẫu này giúp dùng lại **danh sách câu hỏi kiểm tra**, không có nghĩa mọi hệ thống sẽ có cùng đáp án.
+These patterns give us reusable **checklists of questions**, without implying every system shares the same answers.
 
-### 4.3. Trừu tượng hóa (abstraction)
+### 4.3. Abstraction
 
-Lựa chọn thông tin có liên quan đến quy tắc đang xét.
+Select information relevant to the rule under consideration.
 
-Ví dụ, để kiểm tra có thể đăng ký hay không, ban đầu ta có thể trừu tượng hóa lớp thành:
+For instance, to decide whether enrollment is possible, we can initially abstract a class as:
 
 \[
-L=(\text{trạng thái mở},\ \text{sức chứa},\ \text{số đã nhận},\ \text{thời hạn}).
+L=(\text{open status},\ \text{capacity},\ \text{enrolled count},\ \text{deadline}).
 \]
 
-Người học được biểu diễn bằng mã định danh và tình trạng đủ điều kiện. Màu nút bấm, avatar hay khẩu hiệu khóa học không cần xuất hiện trong thuật toán xét chỗ.
+A learner is represented by identifier and eligibility status. Button color, avatars, or course slogans do not belong in the seat-allocation algorithm.
 
-Tuy vậy, **trừu tượng hóa không phải bỏ qua thông tin quan trọng**. Nếu việc đủ điều kiện phụ thuộc hình thức học hoặc loại tài khoản, những trường đó phải được bổ sung.
+However, **abstraction does not mean omitting vital information**. If eligibility depends on study track or account tier, those fields must be included.
 
-### 4.4. Thiết kế thuật toán và kiểm chứng
+### 4.4. Algorithm Design and Verification
 
-Khi quy tắc đủ rõ, ta mới xác định cách xử lý: đọc đầu vào, kiểm tra điều kiện, cập nhật trạng thái, trả kết quả và kiểm tra tính đúng.
+Only once rules are clear do we define processing steps: read inputs, check conditions, update state, return outputs, and verify correctness.
 
-Độ phức tạp của một phép so sánh đơn giản có thể là **O(1)**, nhưng thao tác thực trong cơ sở dữ liệu có thể cần truy vấn, khóa, ghi đĩa và truyền mạng. Vì vậy tiêu chí “phản hồi nhanh” vẫn phải **đo trong môi trường cụ thể**.
+The complexity of one simple comparison may be **O(1)**, yet the actual database operation involves queries, locks, disk writes, and network transport. Therefore, "fast response" must still be **measured in the concrete environment**.
 
-## 5. Quy trình từ yêu cầu thô đến đặc tả kiểm chứng được
+## 5. Process from Raw Requirements to Verifiable Specification
 
 ~~~mermaid
 flowchart TD
-    A["Tiếp nhận phát biểu ban đầu"] --> B["Tách thành các yêu cầu nguyên tử"]
-    B --> C["Đánh dấu mơ hồ, thiếu, mâu thuẫn và giả định"]
-    C --> D["Đánh giá ảnh hưởng và đặt câu hỏi"]
-    D --> E{"Đã có quyết định đủ thẩm quyền?"}
-    E -->|Có| F["Ghi quyết định, nguồn và phiên bản"]
-    E -->|Chưa| G["Theo dõi vấn đề mở và giới hạn triển khai"]
+    A["Receive initial statement"] --> B["Split into atomic requirements"]
+    B --> C["Flag ambiguities, gaps, conflicts, and assumptions"]
+    C --> D["Assess impact and formulate questions"]
+    D --> E{"Authorized decision obtained?"}
+    E -->|Yes| F["Record decision, source, and version"]
+    E -->|No| G["Track open issues and limit implementation"]
     G --> D
-    F --> H["Viết đặc tả và tiêu chí chấp nhận"]
-    H --> I["Đánh giá cùng các bên liên quan"]
-    I --> J["Liên kết với thiết kế và kiểm thử"]
-    J --> K["Theo dõi thay đổi trong triển khai"]
+    F --> H["Write specification and acceptance criteria"]
+    H --> I["Review with stakeholders"]
+    I --> J["Link to design and tests"]
+    J --> K["Track changes during implementation"]
 ~~~
 
-Các bước có thể lặp lại; không phải mọi câu hỏi đều được giải quyết theo một thứ tự cứng.
+Steps can iterate; not every question gets resolved in a rigid linear order.
 
-**Bước 1 — Ghi nhận nguyên văn.** Giữ lại câu phát biểu, nguồn, ngày và bối cảnh. Tránh viết lại theo cách hiểu của nhóm rồi đánh mất vấn đề gốc.
+**Step 1 — Record verbatim.** Keep the original wording, source, date, and context. Avoid rewriting it immediately in the team's assumed meaning and losing the original nuance.
 
-**Bước 2 — Phân tách.** Một yêu cầu nên mô tả một hành vi hoặc ràng buộc có thể kiểm chứng, thay vì ghép nhiều ý bằng “và”, “nhanh”, “phù hợp”.
+**Step 2 — Split.** One requirement should describe one verifiable behavior or constraint rather than bundling clauses with "and", "fast", "appropriate."
 
-**Bước 3 — Đánh dấu khoảng trống.** Dùng nhãn “mơ hồ”, “thiếu”, “mâu thuẫn”, “giả định” và nêu tác động nếu chọn sai.
+**Step 3 — Flag gaps.** Label "ambiguous", "incomplete", "inconsistent", "assumption" and note the impact if guessed wrong.
 
-**Bước 4 — Đặt câu hỏi có mục đích.** Ưu tiên những quyết định ảnh hưởng tính đúng đắn, bảo mật, tiền bạc, dữ liệu và giao diện hợp đồng API.
+**Step 4 — Ask purposeful questions.** Prioritize decisions affecting correctness, security, money, data integrity, and API contracts.
 
-**Bước 5 — Xác nhận bằng nguồn phù hợp.** Có thể cần người sở hữu nghiệp vụ, người phụ trách vận hành, đội bảo mật hoặc tài liệu quy định hiện hành. Một người có kiến thức kỹ thuật không mặc nhiên được quyết định chính sách kinh doanh.
+**Step 5 — Confirm via proper source.** This may require the business owner, operations lead, security team, or official policy documents. Technical expertise alone does not authorize deciding business policy.
 
-**Bước 6 — Viết lại thành hành vi kiểm thử được.** Nêu rõ điều kiện, dữ liệu, đầu ra, lỗi, phép đo và các bất biến phải giữ.
+**Step 6 — Rewrite as testable behavior.** Specify conditions, data, outputs, errors, metrics, and invariants to preserve.
 
-**Bước 7 — Rà soát và liên kết.** Mỗi yêu cầu quan trọng nên trỏ tới tiêu chí chấp nhận, ca kiểm thử, quyết định và phần thiết kế chịu trách nhiệm.
+**Step 7 — Review and link.** Every critical requirement should point to acceptance criteria, test cases, decisions, and responsible design components.
 
-**Bước 8 — Quản lý thay đổi.** Nếu người có quyền quyết định sửa cách hiểu, cập nhật đặc tả và kiểm thử liên quan, đánh giá tác động tới dữ liệu đã lưu, API và người dùng hiện tại.
+**Step 8 — Manage changes.** When decision-makers revise interpretations, update related specifications and tests, and assess impact on stored data, APIs, and active users.
 
-## 6. Cách đặt câu hỏi làm rõ hiệu quả
+## 6. How to Ask Effective Clarifying Questions
 
-Một câu hỏi tốt giúp người có thẩm quyền đưa ra **quyết định cụ thể**, không chỉ cung cấp thêm mô tả chung chung.
+A good question enables an authorized person to make a **concrete decision**, rather than giving more vague prose.
 
-Thay vì hỏi “Hệ thống cần nhanh đến mức nào?”, có thể hỏi:
+Instead of asking "How fast does the system need to be?", ask:
 
-> “Ở thao tác xác nhận đăng ký, mục tiêu phản hồi tính từ lúc máy chủ nhận yêu cầu đến khi gửi phản hồi là bao nhiêu mili giây ở phân vị p95, trong điều kiện bao nhiêu yêu cầu mỗi giây?”
+> "For enrollment confirmation, what is the target latency in milliseconds at the 95th percentile (p95), measured from server receipt of the request to sending the response, under how many requests per second?"
 
-Thay vì hỏi “Có cho đăng ký lại không?”, có thể hỏi:
+Instead of asking "Can people re-enroll?", ask:
 
-> “Nếu cùng học viên đã được nhận vào cùng một lớp và gửi yêu cầu lần hai, hệ thống phải trả lại kết quả đăng ký cũ, từ chối, hay tạo một đăng ký mới? Có khác nhau giữa việc bấm lại và một yêu cầu độc lập không?”
+> "If a student already accepted into a class submits a second request, should the system return the previous enrollment result, reject it, or create a new enrollment? Does clicking twice differ from an independent request?"
 
-### 6.1. Cấu trúc câu hỏi đề xuất
+### 6.1. Suggested Question Structure
 
-1. **Bối cảnh:** Nêu tình huống và quy tắc hiện có.
-2. **Điểm chưa rõ:** Chỉ rõ chỗ có nhiều cách hiểu.
-3. **Các lựa chọn:** Đưa ra phương án có hệ quả cụ thể, không mặc định một phương án đã được duyệt.
-4. **Tác động:** Giải thích ảnh hưởng tới người dùng, dữ liệu, bảo mật hoặc chi phí.
-5. **Người quyết định và hạn:** Xác định ai có quyền lựa chọn và khi nào cần câu trả lời.
+1. **Context:** State the situation and existing rules.
+2. **Unclear point:** Pinpoint where multiple interpretations exist.
+3. **Options:** Present alternatives with concrete consequences, without assuming one is pre-approved.
+4. **Impact:** Explain effects on users, data, security, or cost.
+5. **Decision-maker and deadline:** Identify who decides and when the answer is needed.
 
-Ví dụ:
+Example:
 
-> “Khi chỉ còn một chỗ mà có hai yêu cầu đăng ký đồng thời, hệ thống nên xác nhận đúng một yêu cầu và từ chối yêu cầu còn lại, hay cần hàng đợi chờ? Hai lựa chọn dẫn đến mô hình dữ liệu và trải nghiệm khác nhau. Chủ sở hữu nghiệp vụ vui lòng xác nhận trước khi chốt API.”
+> "When only one seat remains and two enrollment requests arrive concurrently, should the system confirm exactly one and reject the other, or place one on a waitlist? The two choices lead to different data models and user experiences. Please confirm with the business owner before finalizing the API."
 
-### 6.2. Phân biệt ba cách tìm câu trả lời
+### 6.2. Distinguishing Three Ways to Find Answers
 
-| Cách | Phù hợp khi | Giới hạn |
+| Method | Suitable when | Limitation |
 | --- | --- | --- |
-| **Hỏi người có quyền quyết định** | Quy tắc nghiệp vụ, chính sách, mức rủi ro chấp nhận | Câu trả lời miệng cần được ghi lại để có thể đối chiếu |
-| **Quan sát quy trình thực tế** | Quy tắc vận hành chưa được mô tả rõ | Quy trình hiện tại có thể là thói quen, không phải mục tiêu mong muốn |
-| **Đo dữ liệu hoặc làm nguyên mẫu** | Hiệu năng, trải nghiệm, quy mô, khả năng kỹ thuật | Số liệu hỗ trợ lựa chọn nhưng không tự quyết định chính sách |
+| **Ask authorized decision-makers** | Business rules, policies, acceptable risk | Verbal answers must be recorded for reference |
+| **Observe real workflows** | Operational rules undocumented | Current workflow may be a habit rather than the target goal |
+| **Measure data or prototype** | Performance, UX, scale, technical feasibility | Data informs choices yet does not decide policy by itself |
 
-Đặc biệt, không nên lấy **hành vi đang có của phần mềm cũ** làm bằng chứng cuối cùng cho yêu cầu mới: hệ thống cũ có thể chứa lỗi hoặc quyết định đã lỗi thời.
+In particular, never treat **existing legacy software behavior** as final proof of new requirements: the old system may contain bugs or outdated decisions.
 
-## 7. Ví dụ xuyên suốt: dịch vụ đăng ký lớp học
+## 7. Running Example: Class Enrollment Service
 
-### 7.1. Yêu cầu ban đầu
+### 7.1. Initial Requirement
 
-> “Người học đăng ký lớp bất cứ lúc nào nếu còn chỗ; đăng ký phải nhanh, không trùng và có thông báo xác nhận.”
+> "Learners enroll in classes anytime if seats remain; enrollment must be fast, have no duplicates, and send a confirmation notice."
 
-Các câu hỏi phát sinh:
+Questions arising:
 
-| Cụm từ | Cách hiểu có thể khác nhau | Điều cần xác nhận |
+| Phrase | Possible interpretations | What must be confirmed |
 | --- | --- | --- |
-| “Người học” | Tất cả tài khoản, chỉ tài khoản đã xác thực, chỉ người đủ điều kiện | Quyền truy cập và điều kiện học |
-| “Bất cứ lúc nào” | 24/7 hoặc trong thời gian mở đăng ký | Mốc bắt đầu, kết thúc và múi giờ |
-| “Còn chỗ” | Chỗ chưa có người giữ, chỗ đã xác nhận, chỗ đã thanh toán | Quy tắc tính sức chứa và trạng thái giữ chỗ |
-| “Nhanh” | Không chờ cảm nhận được, dưới 200 ms, dưới 2 s | Chỉ số, giới hạn, tải và phần cứng đo |
-| “Không trùng” | Một người/lớp; một yêu cầu/mã giao dịch | Khóa duy nhất và cách xử lý gửi lại |
-| “Thông báo xác nhận” | Phản hồi trên màn hình, email, thông báo đẩy | Kênh, thời điểm, xử lý khi gửi thất bại |
+| "Learners" | Any account, verified accounts only, eligible users only | Access rights and study eligibility |
+| "Anytime" | 24/7 or within an open enrollment window | Start, end timestamps, and time zone |
+| "Seats remain" | Unheld seats, confirmed seats, paid seats | Capacity calculation and hold statuses |
+| "Fast" | No noticeable lag, under 200 ms, under 2 s | Metric, threshold, load, and test hardware |
+| "No duplicates" | One per person/class; one per request/transaction ID | Unique key and retry handling |
+| "Confirmation notice" | On-screen response, email, push notification | Channel, timing, handling send failures |
 
-Cần xem mỗi dòng là **một vấn đề cần quyết định**, không phải việc người lập trình được tự chọn phương án yêu thích.
+Treat each row as **a decision to resolve**, not an invitation for developers to pick their favorite behavior.
 
-### 7.2. Đề xuất đặc tả minh họa sau khi có quyết định
+### 7.2. Proposed Illustrative Specification After Decisions
 
-Để học cách viết đặc tả, ta **giả sử** nhóm phụ trách nghiệp vụ đã thống nhất các quy tắc dưới đây. Đây là **tình huống giả lập cho bài học**, không phải chính sách có sẵn của một nền tảng thực.
+To practice specification writing, **assume** business owners agreed on the rules below. This is a **hypothetical lesson scenario**, not an existing policy of a real platform.
 
-- **R-01 — Quyền:** Chỉ tài khoản đã xác thực và đã được đánh giá đủ điều kiện mới được xác nhận đăng ký.
-- **R-02 — Cửa sổ thời gian:** Yêu cầu có thể được xác nhận trong khoảng từ **09:00 ngày mở** (bao gồm) đến **17:00 ngày đóng** (không bao gồm), theo múi giờ **Asia/Ho_Chi_Minh**.
-- **R-03 — Sức chứa:** Số lượt đăng ký đã xác nhận không bao giờ vượt quá sức chứa lớp.
-- **R-04 — Tính duy nhất:** Mỗi cặp **(mã học viên, mã lớp)** có tối đa một đăng ký đang có hiệu lực.
-- **R-05 — Gửi lặp:** Nếu cùng mã yêu cầu được gửi lại với cùng nội dung, trả về kết quả đã lưu; nếu cùng mã nhưng nội dung khác, trả lỗi xung đột.
-- **R-06 — Thiếu thông tin:** Nếu chưa xác định được trạng thái đủ điều kiện, không tạo bản ghi đăng ký thành công; trả trạng thái cần xác minh.
-- **R-07 — Phản hồi:** Kết quả xác nhận trên API là nguồn thông tin về thành công của thao tác; việc gửi email thông báo được xử lý riêng và có thể gửi lại.
-- **R-08 — Hiệu năng:** Trong môi trường đo được chỉ định, với **100 yêu cầu đăng ký/giây** và phân bố dữ liệu thử đã thống nhất, **p95 độ trễ API không vượt 500 ms**.
+- **R-01 — Permissions:** Only authenticated accounts evaluated as eligible can have enrollment confirmed.
+- **R-02 — Time window:** Requests can be confirmed from **09:00 on opening day** (inclusive) to **17:00 on closing day** (exclusive), in **Asia/Ho_Chi_Minh** time zone.
+- **R-03 — Capacity:** Confirmed enrollments never exceed class capacity.
+- **R-04 — Uniqueness:** Each **(student_id, class_id)** pair has at most one active enrollment.
+- **R-05 — Resubmission:** If the same request ID is resent with identical payload, return the stored result; if same ID with different payload, return a conflict error.
+- **R-06 — Missing info:** If eligibility status cannot be determined yet, do not create a confirmed enrollment; return a verification-needed status.
+- **R-07 — Response:** API confirmation output is the source of truth for operation success; email notification is handled separately and may be retried.
+- **R-08 — Performance:** In the designated measurement environment, at **100 enrollment requests/second** and the agreed test data distribution, **API p95 latency does not exceed 500 ms**.
 
-Trong sản phẩm thực, R-08 cần thêm cấu hình máy, phiên bản triển khai, vị trí mạng, thời gian duy trì tải, thời gian khởi động và phạm vi các phản hồi được đo. Các con số trong ví dụ chỉ minh họa **cách cụ thể hóa ngưỡng**, không đại diện cho chuẩn chung.
+In a real product, R-08 also needs machine specs, deployed version, network placement, load sustain duration, warm-up period, and which responses are included. Numbers in the example only illustrate **how to make thresholds concrete**, not universal standards.
 
-### 7.3. Cần giải thích các khái niệm trong đặc tả
+### 7.3. Explaining Terms Inside the Specification
 
-Đặc tả không chỉ thay từ mơ hồ bằng số. Cần nhất quán về ý nghĩa:
+A specification does not merely swap vague words for numbers. Meanings must be consistent:
 
-- **Đã xác thực:** Cơ chế nào chứng minh danh tính, và phiên xác thực còn hiệu lực trong bao lâu?
-- **Đủ điều kiện:** Kết quả của dịch vụ xét điều kiện có thể là **đúng, sai hoặc chưa biết**. Ai chịu trách nhiệm cập nhật kết quả?
-- **Đăng ký đang có hiệu lực:** Bao gồm trạng thái giữ chỗ, đã xác nhận hoặc chờ thanh toán không? Cách tính sức chứa tùy vào quyết định này.
-- **Thời điểm đăng ký:** Dùng thời điểm máy chủ nhận yêu cầu, bắt đầu giao dịch hay lúc ghi thành công? Phải chọn nhất quán khi sát hạn đóng.
-- **Kết quả đã lưu:** Bao gồm lỗi cuối cùng hay chỉ kết quả thành công? Nếu lỗi tạm thời, chính sách gửi lại là gì?
-- **Thông báo:** Email có thể gửi lặp hoặc đến muộn; gửi email thành công có phải điều kiện để đăng ký được xác nhận không?
+- **Authenticated:** Which mechanism proves identity, and how long is an auth session valid?
+- **Eligible:** Output of the eligibility service can be **true, false, or unknown**. Who updates that status?
+- **Active enrollment:** Does it include held, confirmed, or pending-payment statuses? Capacity calculation depends on this.
+- **Enrollment timestamp:** Use server receipt time, transaction start, or commit time? Choose consistently near the closing boundary.
+- **Stored result:** Includes final errors or only successes? For transient errors, what is the retry policy?
+- **Notification:** Email may arrive twice or late; is email delivery required for enrollment confirmation?
 
-Một điểm chưa quyết định phải được giữ trong **danh sách vấn đề mở**. Không thể viện dẫn R-01 đến R-08 làm bằng chứng đầy đủ nếu các thuật ngữ bên trong chúng vẫn còn hai nghĩa khác nhau.
+Any undecided point must remain in an **open issues list**. You cannot cite R-01 through R-08 as complete proof if terms inside them still carry two meanings.
 
-## 8. Viết điều kiện trước, hậu điều kiện và bất biến
+## 8. Writing Preconditions, Postconditions, and Invariants
 
-Đặc tả nên trả lời ba câu hỏi: **Trước khi chạy cần đúng gì? Khi thành công phải đúng gì? Điều gì luôn phải được giữ?**
+A specification should answer three questions: **What must hold before running? What must hold on success? What must always be preserved?**
 
-### 8.1. Tiền điều kiện (precondition)
+### 8.1. Preconditions
 
-Để có thể *xác nhận* đăng ký trong mô hình minh họa:
+To *confirm* enrollment in the illustrative model:
 
-- Yêu cầu có mã học viên và mã lớp hợp lệ.
-- Người gửi được xác thực, có quyền đăng ký cho học viên đó.
-- Lớp tồn tại, đang mở trong thời điểm được xác định.
-- Học viên đủ điều kiện theo quy tắc đã duyệt.
-- Còn chỗ theo số lượng được cập nhật an toàn trong giao dịch.
+- Request carries valid student ID and class ID.
+- Sender is authenticated and authorized to enroll for that student.
+- Class exists and is open at the defined timestamp.
+- Student is eligible per approved rules.
+- Seats remain per safely updated count inside a transaction.
 
-Nếu một tiền điều kiện **không đạt**, hệ thống cần trả kết quả phù hợp; nếu **chưa biết** vì dịch vụ khác mất kết nối, phải nêu chính sách chờ/xác minh hoặc lỗi tạm thời. Hai tình trạng không giống nhau.
+If a precondition **fails**, the system must return an appropriate outcome; if **unknown** because another service disconnected, specify wait/verification or transient-error policies. Those two situations are not identical.
 
-### 8.2. Hậu điều kiện (postcondition)
+### 8.2. Postconditions
 
-Sau khi xác nhận thành công:
+After successful confirmation:
 
-1. Có một bản ghi đăng ký hợp lệ cho học viên và lớp.
-2. Số chỗ đã nhận tăng đúng một nếu đây là một đăng ký mới.
-3. Không có đăng ký có hiệu lực trùng cho cùng cặp học viên/lớp.
-4. Có thể trả hoặc truy xuất mã đăng ký đã xác nhận.
-5. Nếu yêu cầu được phát lại theo chính sách idempotency, **không tạo tác dụng phụ lần thứ hai**.
+1. One valid enrollment record exists for the student and class.
+2. Accepted seat count increases by exactly one if this is a new enrollment.
+3. No duplicate active enrollment exists for the same student/class pair.
+4. Confirmed enrollment ID can be returned or queried.
+5. If the request replays under the idempotency policy, **no second side effect occurs**.
 
-Khi thất bại trước bước xác nhận, dữ liệu không được ở trạng thái “đã trừ chỗ nhưng không có đăng ký” hoặc ngược lại.
+On failure before confirmation, data must never end up in "seat deducted without enrollment" or vice versa.
 
-### 8.3. Bất biến (invariant)
+### 8.3. Invariants
 
-Bất biến là điều kiện phải đúng trong mọi trạng thái hợp lệ được hệ thống công nhận. Ví dụ:
+Invariants are conditions that must hold in every valid state recognized by the system. For example:
 
 \[
 \forall c:\quad 0\le \text{confirmed}(c)\le\text{capacity}(c).
 \]
 
-Với mỗi lớp **c** và học viên **u**:
+For each class **c** and student **u**:
 
 \[
 \text{activeRegistrations}(u,c)\le 1.
 \]
 
-Một bất biến cần được phản ánh ở **thiết kế cập nhật dữ liệu** chứ không chỉ ở thông báo giao diện. Ví dụ, kiểm tra số chỗ còn lại ở trình duyệt không ngăn được hai trình duyệt đồng thời xác nhận chỗ cuối cùng.
+An invariant must be reflected in the **data-update design**, not merely in UI messages. For example, checking remaining seats in a browser cannot stop two browsers from concurrently confirming the last seat.
 
-### 8.4. Logic biên và lượng từ
+### 8.4. Boundary Logic and Quantifiers
 
-Các từ **“mọi”, “chỉ”, “ít nhất”, “không quá”, “trước”, “sau”** mang nghĩa logic chặt chẽ.
+Words like **"all"**, **"only"**, **"at least"**, **"at most"**, **"before"**, and **"after"** carry strict logical meanings.
 
-- “**Chỉ** học viên đủ điều kiện mới được đăng ký” là điều kiện cần: đăng ký thành công **suy ra** đủ điều kiện.
-- “**Mọi** học viên đủ điều kiện đều được đăng ký thành công” là một cam kết mạnh hơn nhiều và có thể mâu thuẫn với sức chứa hữu hạn.
-- “Trong khoảng 09:00–17:00” nên viết rõ **09:00 ≤ t < 17:00** nếu 17:00 là thời điểm đóng.
+- "**Only** eligible students may enroll" is a necessary condition: successful enrollment **implies** eligibility.
+- "**All** eligible students enroll successfully" is a much stronger promise and can contradict finite capacity.
+- "Between 09:00–17:00" should explicitly state **09:00 ≤ t < 17:00** if 17:00 is closing time.
 
-Viết tường minh giúp phát hiện mâu thuẫn trước khi chương trình chạy.
+Writing things explicitly exposes contradictions before code runs.
 
-## 9. Xử lý dữ liệu thiếu: chưa biết không phải là sai
+## 9. Handling Missing Data: Unknown Is Not False
 
-Trong hệ thống thực, nhiều giá trị có ba trạng thái: **đúng**, **sai** và **chưa xác định**. Nếu một dịch vụ xét điều kiện không trả lời, ta **không** có bằng chứng học viên đủ điều kiện, nhưng cũng không có bằng chứng họ không đủ điều kiện.
+In real systems, many values have three states: **true**, **false**, and **unknown**. If an eligibility service does not reply, we have **no** proof the learner is eligible, nor any proof they are ineligible.
 
-### 9.1. Bảng logic ba trạng thái cho điều kiện AND
+### 9.1. Three-Valued Logic Truth Table for AND
 
-Giả sử thao tác được phép nếu **A AND B**:
+Suppose the action is allowed if **A AND B**:
 
-| A | B | Kết quả |
+| A | B | Result |
 | --- | --- | --- |
-| Đúng | Đúng | Đúng |
-| Đúng | Sai | Sai |
-| Đúng | Chưa biết | Chưa biết |
-| Sai | Chưa biết | Sai |
-| Chưa biết | Chưa biết | Chưa biết |
+| True | True | True |
+| True | False | False |
+| True | Unknown | Unknown |
+| False | Unknown | False |
+| Unknown | Unknown | Unknown |
 
-Một điều kiện **sai chắc chắn** đủ để bác bỏ phép AND, dù điều kiện khác chưa biết. Nhưng nếu không có điều kiện nào sai và vẫn còn giá trị chưa biết, ta **chưa thể xác nhận thành công**.
+One **definitely false** condition suffices to reject the AND, even if the other is unknown. Yet if no condition is false while an unknown value remains, we **cannot confirm success yet**.
 
-Đây là logic minh họa cho đánh giá điều kiện, không phải tuyên bố rằng mọi loại dữ liệu thiếu đều phải xử lý như nhau.
+This is illustrative logic for condition evaluation, not a claim that every type of missing data must be handled identically.
 
-### 9.2. Ví dụ thuật toán Python
+### 9.2. Python Algorithm Example
 
-Hàm dưới đây xét **đủ điều kiện sơ bộ**, chưa ghi cơ sở dữ liệu. Giá trị **None** tượng trưng cho thông tin chưa biết. Phần kiểm tra kiểu dữ liệu giúp phát hiện giá trị sai biểu diễn.
+The function below performs **preliminary eligibility evaluation** without writing to a database. `None` represents unknown information. Type checks catch malformed representations.
 
 ~~~python
 def danh_gia_so_bo(du_dieu_kien, dang_mo, so_cho_con):
     for gia_tri in (du_dieu_kien, dang_mo):
         if gia_tri is not None and type(gia_tri) is not bool:
-            raise ValueError("Trang thai phai la True, False hoac None")
+            raise ValueError("Status must be True, False, or None")
 
     if so_cho_con is not None:
         if type(so_cho_con) is not int or so_cho_con < 0:
-            raise ValueError("So cho phai la so nguyen khong am")
+            raise ValueError("Remaining seats must be a non-negative integer")
 
-    # Một điều kiện không đạt là đủ để từ chối.
+    # One failing condition is enough to reject.
     if du_dieu_kien is False or dang_mo is False or so_cho_con == 0:
         return "TU_CHOI"
 
-    # Không có điều kiện sai, nhưng vẫn chưa đủ thông tin.
+    # No failing condition, yet information is still incomplete.
     if (du_dieu_kien is None
             or dang_mo is None
             or so_cho_con is None):
@@ -378,363 +378,362 @@ print(danh_gia_so_bo(None, True, 0))
 # TU_CHOI
 ~~~
 
-Hàm có một số nhánh cố định nên **O(1)** về thời gian và bộ nhớ mỗi lần gọi. Tuy nhiên, kết quả “ĐẠT ĐIỀU KIỆN SƠ BỘ” **không có nghĩa đã được giữ chỗ**: số chỗ đọc được có thể thay đổi trước khi ghi. Việc xác nhận cần thao tác cập nhật **nguyên tử**, phù hợp với cơ chế giao dịch và ràng buộc dữ liệu.
+The function has a fixed number of branches, hence **O(1)** time and memory per call. However, `DAT_DIEU_KIEN_SO_BO` **does not mean a seat is reserved**: the read seat count can change before writing. Confirmation requires an **atomic** update aligned with transaction mechanisms and data constraints.
 
-### 9.3. Phân biệt “không có”, “null”, “rỗng”, “không hợp lệ”
+### 9.3. Distinguishing "Missing", "null", "Empty", and "Invalid"
 
-Trong JSON hoặc cơ sở dữ liệu, bốn trạng thái có thể khác nhau:
+In JSON or databases, four states can differ:
 
-- **Không có trường:** Bên gửi chưa cung cấp giá trị; có thể do phiên bản API.
-- **Giá trị null:** Bên gửi biểu diễn chủ ý một giá trị chưa có hoặc không áp dụng, tùy hợp đồng dữ liệu.
-- **Chuỗi rỗng:** Một giá trị chuỗi tồn tại nhưng không chứa ký tự; chưa chắc hợp lệ.
-- **Giá trị không hợp lệ:** Ví dụ số chỗ còn lại bằng −5 hoặc thời điểm sai định dạng.
+- **Missing field:** Sender provided no value; may reflect API version differences.
+- **Null value:** Sender intentionally represented an absent or inapplicable value, per data contract.
+- **Empty string:** A string value exists with zero characters; not necessarily valid.
+- **Invalid value:** E.g., remaining seats `-5` or malformed timestamp.
 
-Không nên âm thầm chuyển mọi trạng thái thành **0** hoặc **False**. Hợp đồng dữ liệu phải ghi rõ trường bắt buộc, giá trị cho phép, cách xác thực và phản hồi khi không đáp ứng.
+Never silently convert all of these into **0** or **False**. Data contracts must state required fields, allowed values, validation rules, and responses on mismatch.
 
-## 10. Ràng buộc đồng thời: giả định dễ bị bỏ sót
+## 10. Concurrency Constraints: Easily Overlooked Assumptions
 
-Giả sử lớp còn **một chỗ**, hai yêu cầu A và B gần như đồng thời:
+Suppose a class has **one** seat left, and two requests A and B arrive nearly simultaneously:
 
 ~~~text
-Thời điểm       Yêu cầu A               Yêu cầu B
+Time            Request A               Request B
 ------------------------------------------------------
-t1              Đọc: còn 1 chỗ
-t2                                      Đọc: còn 1 chỗ
-t3              Ghi đăng ký A
-t4                                      Ghi đăng ký B
-Kết quả         2 đăng ký cho 1 chỗ nếu cập nhật không an toàn
+t1              Read: 1 seat left
+t2                                      Read: 1 seat left
+t3              Write enrollment A
+t4                                      Write enrollment B
+Result          2 enrollments for 1 seat if update is unsafe
 ~~~
 
-Thuật toán “đọc số chỗ → nếu dương thì ghi” có thể đúng khi chạy một luồng và **sai khi nhiều luồng cùng làm việc**. Hệ điều hành có thể chuyển lịch giữa các tiến trình; nhiều máy chủ có thể nhận yêu cầu cùng lúc; mạng có thể gửi lại yêu cầu sau khi mất phản hồi.
+The "read seats → if positive then write" logic works single-threaded yet **fails multi-threaded**. The OS can preempt processes; multiple servers can receive concurrent requests; networks can resend requests after dropped responses.
 
-### 10.1. Đặc tả phải nói gì?
+### 10.1. What Must the Specification State?
 
-Với quy tắc **không vượt sức chứa**, tiêu chí có thể viết:
+For **never exceed capacity**, a criterion can state:
 
-> “Khi lớp còn đúng một chỗ và có hai yêu cầu đăng ký hợp lệ đến đồng thời, tối đa một đăng ký mới được xác nhận; kết quả cuối cùng không vượt sức chứa.”
+> "When a class has exactly one seat left and two valid enrollment requests arrive concurrently, at most one new enrollment is confirmed; final count does not exceed capacity."
 
-Từ “tối đa” có nghĩa cho phép trường hợp **không có** yêu cầu thành công nếu xảy ra lỗi hệ thống. Nếu nghiệp vụ yêu cầu **chính xác một** yêu cầu phải thành công khi mọi thành phần hoạt động bình thường, cần ghi thêm điều kiện này và thiết kế khả năng sẵn sàng phù hợp.
+"At most" permits **zero** successes if a system error occurs. If business rules require **exactly one** to succeed when all components operate normally, add that condition and design matching availability.
 
-### 10.2. Cơ chế triển khai có thể xem xét
+### 10.2. Implementation Mechanisms to Consider
 
-- **Giao dịch cơ sở dữ liệu:** Cập nhật số chỗ và chèn đăng ký trong một giao dịch, hoàn tác nếu một bước thất bại.
-- **Điều kiện cập nhật nguyên tử:** Chỉ tăng số đã nhận nếu số đó còn nhỏ hơn sức chứa.
-- **Ràng buộc duy nhất:** Ngăn một học viên có hai đăng ký có hiệu lực cho cùng lớp; thiết kế ràng buộc phải khớp mô hình trạng thái.
-- **Idempotency key:** Phân biệt gửi lại **cùng một yêu cầu** với một thao tác mới; lưu và trả lại kết quả theo chính sách đã xác nhận.
-- **Hàng đợi hoặc khóa:** Có thể giúp tuần tự hóa việc xử lý một tài nguyên khi phù hợp yêu cầu tải và khả năng lỗi.
+- **Database transactions:** Update seat count and insert enrollment in one transaction, rolling back if either step fails.
+- **Atomic conditional update:** Increment enrolled count ONLY IF enrolled count is still below capacity.
+- **Unique constraints:** Prevent one learner from holding two active enrollments in the same class; constraint design must match the state model.
+- **Idempotency key:** Distinguish resending **the same request** from a new operation; store and return outcomes per confirmed policy.
+- **Queues or locks:** Can serialize operations on a resource when suited to load and failure tolerance.
 
-Pseudocode mô tả **mục tiêu giao dịch**, không phải một chương trình SQL độc lập đã giải quyết mọi cuộc đua:
+Pseudocode describing the **transaction goal**, not a standalone SQL script solving every race:
 
 ~~~text
 begin transaction
 
-  xác minh quyền và điều kiện từ nguồn tin cậy
+  verify permissions and conditions from trusted sources
 
-  xác định xem idempotency key đã xử lý chưa
-  nếu cùng key + cùng nội dung đã có kết quả:
-      trả lại kết quả đã ghi theo hợp đồng API
-  nếu cùng key + nội dung khác:
-      báo xung đột
+  check whether idempotency key was already processed
+  if same key + same payload already has result:
+      return recorded result per API contract
+  if same key + different payload:
+      report conflict
 
-  tăng số đã nhận CHỈ NẾU số đã nhận < sức chứa
-  nếu không cập nhật được:
-      rollback; trả kết quả theo chính sách hết chỗ
+  increment enrolled count ONLY IF enrolled count < capacity
+  if not updated:
+      rollback; return result per full-class policy
 
-  tạo đăng ký mới, bảo đảm khóa duy nhất phù hợp
-  lưu kết quả gắn với idempotency key
+  create new enrollment, enforcing suitable unique key
+  save result tied to idempotency key
 
 commit transaction
 ~~~
 
-Trong triển khai thật, việc tra cứu và tạo **idempotency key** phải chống được hai giao dịch cùng thấy “key chưa tồn tại”. Khóa duy nhất, mức cô lập giao dịch, cơ chế chờ/xung đột và cả cách xử lý rollback đều phải được xác định theo cơ sở dữ liệu cụ thể. Nếu gửi thông báo qua hệ thống bên ngoài sau commit, cần một cơ chế đáng tin cậy để không **mất thông báo** hoặc **gửi sai nhiều lần**; ví dụ lưu một sự kiện trong cùng giao dịch rồi xử lý gửi về sau.
+In real implementations, checking and inserting the **idempotency key** must prevent two transactions both seeing "key absent." Unique keys, isolation levels, lock/conflict waits, and rollback handling must match the specific database. If sending external notifications post-commit, use a reliable mechanism so notifications are neither **lost** nor **sent erroneously multiple times**—for instance, persisting an outbox event in the same transaction for later delivery.
 
-Phân biệt **yêu cầu nghiệp vụ** (“không vượt sức chứa”) với **phương án kỹ thuật** (“dùng giao dịch và khóa”). Có thể tồn tại nhiều phương án đáp ứng cùng một yêu cầu.
+Distinguish **business requirement** ("never exceed capacity") from **technical approach** ("use transactions and locks"). Multiple designs can satisfy the same requirement.
 
-## 11. Chuyển câu mô tả thành tiêu chí chấp nhận
+## 11. Turning Descriptions into Acceptance Criteria
 
-Tiêu chí chấp nhận (acceptance criteria) xác định **điều quan sát được** để đánh giá yêu cầu đã được đáp ứng hay chưa.
+Acceptance criteria define **observable conditions** to judge whether a requirement is met.
 
-Cấu trúc thường dùng là **Given – When – Then**: điều kiện ban đầu, hành động, kết quả. Nó hữu ích vì buộc ta chỉ rõ tình huống và kỳ vọng.
+A common structure is **Given – When – Then**: initial condition, action, outcome. It is useful because it forces explicit context and expectations.
 
-### 11.1. Ca bình thường
-
-~~~gherkin
-Tình huống: Đăng ký khi còn chỗ
-  Cho một học viên đã xác thực và đủ điều kiện
-  Và lớp đang mở, còn hai chỗ
-  Và học viên chưa có đăng ký hiệu lực cho lớp
-  Khi học viên gửi yêu cầu đăng ký hợp lệ
-  Thì hệ thống xác nhận một đăng ký mới
-  Và tổng đăng ký đã xác nhận tăng đúng một
-  Và trả mã đăng ký có thể tra cứu lại
-~~~
-
-### 11.2. Ca biên và lỗi
+### 11.1. Normal Case
 
 ~~~gherkin
-Tình huống: Đăng ký đúng thời điểm đóng
-  Cho lớp đóng đăng ký lúc 17:00 theo Asia/Ho_Chi_Minh
-  Khi yêu cầu được đánh giá tại thời điểm đúng 17:00
-  Thì hệ thống không xác nhận đăng ký mới
-
-Tình huống: Thiếu kết quả xét điều kiện
-  Cho hệ thống chưa xác định được học viên đủ điều kiện
-  Khi học viên yêu cầu đăng ký
-  Thì hệ thống trả trạng thái cần xác minh
-  Và không tạo đăng ký thành công
-
-Tình huống: Hai yêu cầu cùng tranh chỗ cuối
-  Cho lớp còn đúng một chỗ
-  Khi hai học viên đủ điều kiện gửi yêu cầu đồng thời
-  Thì tối đa một đăng ký mới được xác nhận
-  Và số đăng ký xác nhận không vượt sức chứa
+Scenario: Enroll when seats remain
+  Given an authenticated and eligible learner
+  And the class is open with two seats remaining
+  And the learner has no active enrollment for the class
+  When the learner submits a valid enrollment request
+  Then the system confirms one new enrollment
+  And total confirmed enrollments increases by exactly one
+  And returns a queryable enrollment ID
 ~~~
 
-Các ca trên dựa trên **đặc tả giả lập đã chọn ở Mục 7**. Nếu quy tắc thực tế về thời điểm chốt hoặc hàng chờ khác đi thì tiêu chí phải thay đổi theo quyết định đó.
+### 11.2. Boundary and Failure Cases
 
-### 11.3. Bảng kiểm thử từ yêu cầu
+~~~gherkin
+Scenario: Enroll right at closing time
+  Given class enrollment closes at 17:00 Asia/Ho_Chi_Minh
+  When the request is evaluated at exactly 17:00
+  Then the system does not confirm a new enrollment
 
-| ID | Đầu vào/trạng thái | Kết quả mong đợi | Yêu cầu liên quan |
+Scenario: Missing eligibility evaluation
+  Given the system has not yet determined learner eligibility
+  When the learner requests enrollment
+  Then the system returns verification-needed status
+  And does not create a confirmed enrollment
+
+Scenario: Two requests compete for the last seat
+  Given the class has exactly one seat left
+  When two eligible learners send requests concurrently
+  Then at most one new enrollment is confirmed
+  And confirmed enrollments do not exceed capacity
+~~~
+
+These cases follow the **hypothetical specification chosen in Section 7**. If actual closing-time or waitlist rules differ, criteria must change accordingly.
+
+### 11.3. Requirement-Derived Test Matrix
+
+| ID | Input / state | Expected result | Related requirement |
 | --- | --- | --- | --- |
-| T-01 | Đủ điều kiện, lớp mở, còn 2 chỗ | Xác nhận đúng một đăng ký | R-01, R-03 |
-| T-02 | Chưa đủ điều kiện | Không xác nhận | R-01 |
-| T-03 | Chưa biết đủ điều kiện hay không | Cần xác minh, không ghi thành công | R-06 |
-| T-04 | Thời điểm 16:59:59 giờ Việt Nam | Còn trong cửa sổ nếu điều kiện khác thỏa | R-02 |
-| T-05 | Thời điểm đúng 17:00 | Từ chối theo quy tắc đóng | R-02 |
-| T-06 | Một chỗ, hai yêu cầu đồng thời | Không vượt sức chứa | R-03 |
-| T-07 | Gửi lại cùng mã yêu cầu, cùng nội dung | Không tạo đăng ký thứ hai | R-05 |
-| T-08 | Cùng mã yêu cầu, nội dung khác | Phát hiện xung đột | R-05 |
-| T-09 | Gửi email thất bại sau khi đăng ký đã commit | Đăng ký vẫn truy vấn được theo quy tắc R-07 | R-07 |
-| T-10 | Tải kiểm thử theo cấu hình đã thống nhất | Đo p95 và so với ngưỡng | R-08 |
+| T-01 | Eligible, class open, 2 seats left | Confirm exactly one enrollment | R-01, R-03 |
+| T-02 | Ineligible | Do not confirm | R-01 |
+| T-03 | Eligibility unknown | Needs verification, do not commit success | R-06 |
+| T-04 | Time 16:59:59 Vietnam time | Within window if other conditions hold | R-02 |
+| T-05 | Time exactly 17:00 | Reject per closing rule | R-02 |
+| T-06 | One seat, two concurrent requests | Do not exceed capacity | R-03 |
+| T-07 | Resend same request ID, same payload | Do not create second enrollment | R-05 |
+| T-08 | Same request ID, different payload | Detect conflict | R-05 |
+| T-09 | Email fails after enrollment commits | Enrollment remains queryable per R-07 | R-07 |
+| T-10 | Load test under agreed config | Measure p95 and compare to threshold | R-08 |
 
-Một trường hợp có thể liên quan nhiều yêu cầu, và một yêu cầu có thể cần nhiều trường hợp. Ma trận này giúp nhận ra **yêu cầu chưa có phép thử** hoặc phép thử không có căn cứ.
+One case can cover multiple requirements, and one requirement can need multiple cases. This matrix reveals **untested requirements** or ungrounded tests.
 
-## 12. Đặc tả yêu cầu phi chức năng
+## 12. Specifying Non-Functional Requirements
 
-Một mô tả “hệ thống chạy tốt” không đủ để quyết định kiến trúc hoặc kiểm thử. Yêu cầu phi chức năng mô tả **chất lượng và ràng buộc của hệ thống**, ví dụ hiệu năng, bảo mật, độ tin cậy, khả năng quan sát hoặc khả năng mở rộng.
+Saying "the system runs well" cannot guide architecture or testing. Non-functional requirements describe **system qualities and constraints**, such as performance, security, reliability, observability, or scalability.
 
-| Phát biểu mơ hồ | Ví dụ chuyển thành tiêu chí đo được | Điều kiện phải ghi rõ thêm |
+| Vague statement | Example measurable criterion | Conditions to state explicitly |
 | --- | --- | --- |
-| “Phản hồi nhanh” | p95 phản hồi API ≤ 500 ms | Tải, phân bố yêu cầu, môi trường, phạm vi đo |
-| “Chịu tải tốt” | Duy trì 100 yêu cầu/giây trong 30 phút | Số máy, kích thước dữ liệu, tỷ lệ lỗi cho phép |
-| “Luôn hoạt động” | Mục tiêu sẵn sàng 99,9% trong kỳ tính đã chọn | Thành phần nằm trong phạm vi, thời gian bảo trì, cách đo |
-| “Dữ liệu an toàn” | Người dùng chỉ đọc được đăng ký của mình nếu chưa được cấp quyền bổ sung | Mô hình phân quyền, trường nhạy cảm, kiểm thử truy cập trái phép |
-| “Không mất đăng ký” | Đăng ký đã xác nhận vẫn tồn tại sau sự cố tiến trình theo kịch bản kiểm thử | Độ bền lưu trữ, sao lưu, điểm khôi phục, cách báo thành công |
-| “Dễ tìm lỗi” | Mọi yêu cầu có mã truy vết và log trạng thái không chứa bí mật | Chính sách ghi log, quyền truy cập, thời gian lưu |
+| "Responds fast" | API response p95 ≤ 500 ms | Load, request distribution, environment, measurement scope |
+| "Handles high load" | Sustain 100 requests/second for 30 minutes | Machine count, data size, allowed error rate |
+| "Always available" | 99.9% availability target over chosen period | Included components, maintenance windows, calculation method |
+| "Data secure" | Users read only their own enrollments unless granted extra rights | Permission model, sensitive fields, unauthorized access tests |
+| "No lost enrollments" | Confirmed enrollments survive process crash per test scenario | Storage durability, backups, recovery point, success reporting |
+| "Easy to debug" | Every request has trace ID and status logs without secrets | Logging policy, access permissions, retention period |
 
-Các giá trị trong bảng là **ví dụ cách viết**, không tự động trở thành chuẩn hay yêu cầu được thông qua. Với yêu cầu sẵn sàng 99,9%, cần định nghĩa rõ **mẫu số thời gian và điều kiện được tính là sẵn sàng**; nếu không, các nhóm có thể báo số khác nhau nhưng đều cho là đúng.
+Values in the table are **phrasing examples**, not automatic standards or approved targets. For 99.9% availability, clearly define the **time denominator and what counts as available**; otherwise teams report different numbers while each claiming compliance.
 
-### 12.1. Đo phân vị chính xác theo ngữ cảnh
+### 12.1. Measuring Percentiles in Context
 
-**p95** là giá trị mà khoảng 95% quan sát trong tập đo không vượt qua (tùy quy ước tính phân vị). Nó không đảm bảo **mọi** yêu cầu đều dưới ngưỡng. Đặc tả cũng nên cân nhắc p99, độ trễ tối đa trong trường hợp an toàn, thời gian chờ và tỷ lệ lỗi.
+**p95** is the value not exceeded by roughly 95% of observations in a sample (depending on percentile convention). It does not guarantee **every** request falls below the threshold. Specifications should also consider p99, safe maximum latency, timeouts, and error rates.
 
-Bản thân kết quả đo chịu ảnh hưởng của hệ điều hành, mạng, cơ sở dữ liệu, bộ nhớ đệm, trình điều khiển, thời gian khởi động và độ dài truy vấn. Nếu mục tiêu là trải nghiệm người dùng, đo chỉ thời gian xử lý máy chủ có thể bỏ qua độ trễ mạng và trình duyệt; cần định nghĩa mốc bắt đầu/kết thúc phù hợp.
+Measurements themselves are affected by OS, network, database, caches, drivers, warm-up time, and query length. If user experience is the goal, measuring server-only processing omits network and browser delays; pick matching start/end timestamps.
 
-### 12.2. Yêu cầu hệ thống cần hợp đồng lỗi
+### 12.2. System Requirements Need Failure Contracts
 
-Tình huống mạng mất phản hồi có ít nhất hai khả năng khác nhau:
+A lost network response has at least two distinct possibilities:
 
-1. Máy chủ **chưa thực hiện** đăng ký.
-2. Máy chủ **đã ghi thành công**, nhưng phản hồi không đến được người dùng.
+1. The server **has not executed** the enrollment yet.
+2. The server **already persisted success**, yet the response failed to reach the user.
 
-Nếu giao diện luôn báo “thất bại” rồi tự gửi lại như một đăng ký mới, có nguy cơ tạo tác dụng phụ trùng. Đặc tả nên quy định mã yêu cầu, cách truy vấn trạng thái, cơ chế gửi lại và cách hiển thị **“chưa xác định kết quả”**.
+If the UI always displays "failed" and retries as a brand-new enrollment, duplicate side effects risk occurring. Specifications should define request IDs, status-query endpoints, retry mechanisms, and how to display **"outcome uncertain."**
 
-Đây là lý do làm rõ yêu cầu nghiệp vụ phải đi cùng hiểu biết về **mạng, giao dịch và trạng thái chương trình**.
+This is why clarifying business requirements goes hand in hand with understanding **networks, transactions, and program state**.
 
-## 13. Quản lý giả định chưa được xác nhận
+## 13. Managing Unconfirmed Assumptions
 
-Khi thiếu câu trả lời, có thể tiếp tục một số bước **có thể đảo ngược** như phân tích, thiết kế sơ bộ hoặc tạo nguyên mẫu. Tuy nhiên, phải lưu mọi giả định có tác động trong một bảng theo dõi.
+When answers are missing, reversible steps like analysis, preliminary design, or prototyping can proceed. However, log every impactful assumption in a tracking table.
 
-### 13.1. Mẫu bảng giả định
+### 13.1. Sample Assumption Table
 
-| ID | Giả định tạm thời | Tác động nếu sai | Người cần xác nhận | Trạng thái |
+| ID | Temporary assumption | Impact if wrong | Needed approver | Status |
 | --- | --- | --- | --- | --- |
-| A-01 | Mỗi học viên có tối đa một đăng ký hiệu lực mỗi lớp | Cao: cấu trúc dữ liệu, ràng buộc duy nhất | Chủ sở hữu nghiệp vụ | Chờ xác nhận |
-| A-02 | Giờ đóng được tính theo Asia/Ho_Chi_Minh | Cao: nhận hoặc từ chối sai thời điểm | Chủ sở hữu nghiệp vụ | Chờ xác nhận |
-| A-03 | Không có hàng chờ khi hết chỗ | Trung bình: hành vi API và giao diện | Chủ sở hữu sản phẩm | Chờ xác nhận |
-| A-04 | Email lỗi không làm hủy đăng ký đã xác nhận | Cao: tính nhất quán và trải nghiệm | Nghiệp vụ, vận hành | Chờ xác nhận |
-| A-05 | Tập tải thử cho p95 là 100 yêu cầu/giây | Trung bình: tiêu chí nghiệm thu | Chủ sở hữu hiệu năng | Chờ xác nhận |
+| A-01 | Each learner has at most one active enrollment per class | High: data model, unique constraints | Business owner | Pending |
+| A-02 | Closing time uses Asia/Ho_Chi_Minh | High: wrong acceptance or rejection at cutoff | Business owner | Pending |
+| A-03 | No waitlist when full | Medium: API and UI behavior | Product owner | Pending |
+| A-04 | Email failure does not cancel confirmed enrollment | High: consistency and UX | Business, Operations | Pending |
+| A-05 | Load target for p95 is 100 requests/second | Medium: acceptance criterion | Performance owner | Pending |
 
-Các dòng trên là **ví dụ quản lý quyết định**; chưa được xem là chính sách đã duyệt. Trong dự án thật, cần thêm nguồn, ngày ghi, hạn xác nhận, người phụ trách theo dõi và liên kết tới yêu cầu chịu ảnh hưởng.
+These rows are **decision-management examples**, not approved policies. Real projects also track source, logged date, confirmation deadline, follow-up owner, and affected requirement links.
 
-### 13.2. Độ ưu tiên xác nhận
+### 13.2. Confirmation Priority
 
-Có thể đánh giá theo hai chiều:
+Evaluate along two dimensions:
 
-- **Mức tác động nếu sai:** ảnh hưởng tới tiền, dữ liệu, quyền riêng tư, an toàn, kiến trúc, chi phí sửa đổi.
-- **Mức bất định:** có bằng chứng nào ủng hộ, nguồn đáng tin cậy đến đâu và quyết định đã được ai xác nhận?
+- **Impact if wrong:** effects on money, data, privacy, safety, architecture, rework cost.
+- **Uncertainty:** supporting evidence, source reliability, and who has confirmed so far.
 
-Giả định ảnh hưởng tới **quyền truy cập, dữ liệu cá nhân, thanh toán hoặc tính đúng của giao dịch** thường phải được giải quyết trước khi triển khai hành vi liên quan. Giả định về nhãn giao diện có thể thử bằng nguyên mẫu và điều chỉnh nhanh hơn.
+Assumptions touching **access control, personal data, payments, or transaction correctness** usually must be resolved before implementing the behavior. UI-label assumptions can be prototyped and adjusted faster.
 
-Không có công thức điểm rủi ro nào tự thay thế được việc hiểu bối cảnh. Hãy ghi **lý do** ưu tiên, không chỉ nhãn cao/trung bình/thấp.
+No numeric risk formula replaces contextual judgment. Record the **reason** for priority, not just high/medium/low tags.
 
-### 13.3. Trạng thái của giả định
+### 13.3. Assumption Lifecycle States
 
-Một vòng đời hữu ích:
+A helpful lifecycle:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> OPEN
-    OPEN --> PROPOSED: Có phương án
-    PROPOSED --> CONFIRMED: Được xác nhận
-    PROPOSED --> REJECTED: Bị bác bỏ
-    PROPOSED --> OPEN: Cần thêm bằng chứng
-    CONFIRMED --> REOPENED: Thay đổi bối cảnh
-    REJECTED --> REOPENED: Có yêu cầu mới
+    OPEN --> PROPOSED: Option proposed
+    PROPOSED --> CONFIRMED: Confirmed
+    PROPOSED --> REJECTED: Rejected
+    PROPOSED --> OPEN: Needs more evidence
+    CONFIRMED --> REOPENED: Context changed
+    REJECTED --> REOPENED: New requirement
     REOPENED --> PROPOSED
 ~~~
 
-- **OPEN:** Đã ghi nhận câu hỏi, chưa có quyết định.
-- **PROPOSED:** Có đề xuất và lý do, nhưng chưa xác nhận.
-- **CONFIRMED:** Người có thẩm quyền đã chọn phương án; ghi ngày và phiên bản.
-- **REJECTED:** Đề xuất bị bác bỏ; cần cập nhật đặc tả tương ứng.
-- **REOPENED:** Bằng chứng hoặc nhu cầu thay đổi buộc xem xét lại.
+- **OPEN:** Question logged, no decision yet.
+- **PROPOSED:** Proposal and rationale exist, unconfirmed.
+- **CONFIRMED:** Authorized person picked an option; record date and version.
+- **REJECTED:** Proposal rejected; update corresponding specification.
+- **REOPENED:** Evidence or changing needs force re-evaluation.
 
-Chỉ “đã hỏi trong cuộc họp” không đồng nghĩa với “đã xác nhận”. Nên ghi lại quyết định đủ rõ để người không dự họp vẫn hiểu được.
+Merely "discussed in a meeting" does not equal "confirmed." Record decisions clearly enough that someone absent from the meeting understands them.
 
-## 14. Truy vết từ yêu cầu tới mã nguồn và kiểm thử
+## 14. Tracing from Requirements to Code and Tests
 
-Khi yêu cầu đổi, tác động có thể lan đến API, lược đồ dữ liệu, thuật toán, giao diện và test. **Truy vết (traceability)** là cách giữ liên kết giữa các tầng.
+When requirements change, impacts ripple across APIs, schemas, algorithms, UI, and tests. **Traceability** preserves links across layers.
 
-| Yêu cầu | Quyết định/nguồn | Thành phần chịu trách nhiệm | Kiểm thử |
+| Requirement | Decision / source | Responsible component | Tests |
 | --- | --- | --- | --- |
-| R-02: cửa sổ đăng ký | Quyết định nghiệp vụ về múi giờ và điểm đóng | Kiểm tra thời điểm phía máy chủ | T-04, T-05 |
-| R-03: không vượt sức chứa | Quyết định nghiệp vụ về trạng thái giữ chỗ | Giao dịch và ràng buộc dữ liệu | T-06 |
-| R-05: gửi lặp | Hợp đồng API, chính sách lưu kết quả | Lớp API và nơi lưu idempotency key | T-07, T-08 |
-| R-06: thiếu kết quả xét điều kiện | Quyết định cách xử lý trạng thái chưa biết | Dịch vụ xác minh và hợp đồng phản hồi | T-03 |
-| R-08: độ trễ | Mục tiêu đo đã duyệt | Toàn đường xử lý, công cụ tải | T-10 |
+| R-02: enrollment window | Business decision on timezone and cutoff | Server-side timestamp check | T-04, T-05 |
+| R-03: within capacity | Business decision on hold statuses | Transactions and data constraints | T-06 |
+| R-05: resubmission | API contract, result-retention policy | API layer and idempotency store | T-07, T-08 |
+| R-06: missing eligibility | Decision on handling unknown state | Verification service and response contract | T-03 |
+| R-08: latency | Approved measurement target | End-to-end path, load tools | T-10 |
 
-Nếu yêu cầu thay đổi thành “có hàng chờ khi hết chỗ”, cần xem lại R-03, dữ liệu giữ chỗ, thông điệp API, tính duy nhất, giao diện, kiểm thử và thuật toán xếp thứ tự. Một thay đổi nhỏ trên câu chữ có thể tạo **thay đổi lớn trong cấu trúc dữ liệu**.
+If the requirement changes to "add a waitlist when full", revisit R-03, hold data, API messages, uniqueness, UI, tests, and ordering algorithms. A tiny wording change can trigger **major data-structure changes**.
 
-### 14.1. Phiên bản hóa và nhật ký quyết định
+### 14.1. Versioning and Decision Logs
 
-Một bản ghi quyết định ngắn nên có:
+A concise decision record should cover:
 
-- **ID và mô tả vấn đề:** Điều gì chưa rõ?
-- **Các phương án:** Có những cách xử lý nào?
-- **Phương án được chọn và lý do:** Dựa vào yêu cầu, dữ liệu hay đánh đổi nào?
-- **Người xác nhận, thời điểm, trạng thái:** Ai có quyền và quyết định có hiệu lực khi nào?
-- **Phạm vi tác động:** Những yêu cầu, API, bảng dữ liệu, test nào cần thay đổi?
+- **ID and problem description:** What was unclear?
+- **Options:** What ways exist to handle it?
+- **Chosen option and rationale:** Based on which requirements, data, or trade-offs?
+- **Approver, timestamp, status:** Who holds authority and when does it take effect?
+- **Impact scope:** Which requirements, APIs, tables, and tests must change?
 
-Quản lý phiên bản tránh trường hợp nhóm phát triển làm theo cuộc họp tuần trước, nhóm kiểm thử theo tài liệu tuần này, trong khi người dùng kỳ vọng phương án mới nhất.
+Versioning prevents development from building last week's meeting notes, QA testing this week's doc, and users expecting the newest choice.
 
-## 15. Phân biệt yêu cầu, thiết kế và giả thuyết
+## 15. Distinguishing Requirements, Design, and Hypotheses
 
-Ba câu này có vai trò khác nhau:
+These three statements serve different roles:
 
-1. **Yêu cầu:** “Không có hai đăng ký có hiệu lực cho cùng một học viên và lớp.”
-2. **Thiết kế:** “Dùng chỉ mục duy nhất và giao dịch để thực thi ràng buộc trong cơ sở dữ liệu được chọn.”
-3. **Giả thuyết kỹ thuật:** “Thiết kế này đáp ứng p95 dưới 500 ms ở mức tải đã xác định.”
+1. **Requirement:** "No two active enrollments exist for the same learner and class."
+2. **Design:** "Use a unique index and transaction to enforce the constraint in the chosen database."
+3. **Technical hypothesis:** "This design achieves p95 under 500 ms at the specified load."
 
-Yêu cầu trả lời **cần đạt điều gì**; thiết kế đề xuất **làm bằng cách nào**; giả thuyết đưa ra một điều **cần đo hoặc kiểm chứng**. Có thể phải thay đổi thiết kế nếu đo hiệu năng không đạt, mà không nhất thiết thay đổi yêu cầu nghiệp vụ.
+Requirements answer **what must be achieved**; design proposes **how to do it**; hypotheses state something **to measure or verify**. You may have to change the design if performance benchmarks fail, without necessarily changing business requirements.
 
-### 15.1. Tại sao phân biệt này quan trọng?
+### 15.1. Why Does This Distinction Matter?
 
-Một nhóm có thể vội ghi “phải dùng Redis” vào tài liệu yêu cầu chỉ vì lo tốc độ. Nếu mục tiêu thực sự là p95, cần xác định nhu cầu và phép đo trước; Redis là một lựa chọn kiến trúc cần đánh giá, có thể có thêm chi phí nhất quán, vận hành và bảo mật.
+A team might rush to write "must use Redis" in a requirements doc just out of speed worries. If the real goal is p95 latency, define load and metrics first; Redis is an architectural choice to evaluate alongside consistency, operational, and security costs.
 
-Ngược lại, “không để hai người giành cùng một chỗ” là một yêu cầu đúng đắn quan trọng. Nếu coi đó là chi tiết triển khai tùy ý, chương trình có thể vi phạm bất biến khi tải cao.
+Conversely, "never let two people take the same seat" is a critical correctness requirement. Treating it as an arbitrary implementation detail risks violating invariants under heavy load.
 
-## 16. Những sai lầm phổ biến và cách tránh
+## 16. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| **Tự hiểu “nhanh” là đủ** | Test và người dùng đánh giá bằng các tiêu chuẩn khác nhau | Thỏa thuận chỉ số, ngưỡng, tải, cách đo |
-| **Lấp chỗ trống bằng mặc định ẩn** | Mã chứa chính sách chưa được xác nhận | Ghi giả định và người xác nhận |
-| **Xem trường thiếu như False** | Từ chối sai hoặc cho phép sai | Mô hình hóa giá trị chưa biết, xác thực dữ liệu |
-| **Chỉ thử đường đi thành công** | Không phát hiện lỗi biên, gửi lại, kết nối, đồng thời | Lập ma trận tình huống bình thường, biên và lỗi |
-| **Chỉ kiểm tra ở giao diện** | API hoặc yêu cầu đồng thời vượt qua ràng buộc | Thực thi bất biến ở tầng có khả năng kiểm soát trạng thái |
-| **Ghép nhiều yêu cầu vào một câu** | Không biết phần nào đạt hoặc chưa đạt | Tách thành yêu cầu có ID riêng |
-| **Xem “được họp bàn” là “đã được chốt”** | Các nhóm thực hiện theo những cách hiểu khác nhau | Ghi người xác nhận, trạng thái, ngày và phiên bản |
-| **Viết test để hợp thức hóa mã đã có** | Kiểm thử chỉ chứng minh chương trình làm đúng điều người viết đoán | Dẫn test từ đặc tả được xác nhận |
-| **Nhầm yêu cầu với công nghệ cụ thể** | Giới hạn sớm giải pháp và che mất mục tiêu thật | Tách yêu cầu chất lượng khỏi lựa chọn thiết kế |
-| **Bỏ qua thay đổi nguồn dữ liệu** | Giao diện/API đúng nhưng dữ liệu lưu sai hoặc thiếu | Kiểm tra hợp đồng dữ liệu, lược đồ, quyền và giao dịch |
+| **Assuming "fast" is self-explanatory** | Tests and users judge by different standards | Agree on metrics, thresholds, load, measurement |
+| **Filling gaps with hidden defaults** | Code embeds unapproved policies | Record assumptions and approvers |
+| **Treating missing fields as False** | Wrongful rejections or wrongful approvals | Model unknown state, validate inputs |
+| **Testing only the happy path** | Misses boundary, retry, network, concurrency bugs | Build normal, boundary, and failure matrices |
+| **Validating only in the UI** | API or concurrent requests bypass constraints | Enforce invariants at the state-controlling layer |
+| **Bundling multiple requirements into one sentence** | Unclear which part passed or failed | Split into individually ID'd requirements |
+| **Treating "discussed in meeting" as "finalized"** | Teams build against different interpretations | Record approver, status, date, and version |
+| **Writing tests to validate existing code** | Tests merely confirm what the author guessed | Derive tests from confirmed specifications |
+| **Confusing requirements with specific tech** | Locks out better solutions and hides real goals | Separate quality requirements from design choices |
+| **Ignoring data-source changes** | UI/API look right while stored data corrupts | Check data contracts, schemas, permissions, transactions |
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercises
 
-### Bài 1 — Nhận diện loại vấn đề
+### Exercise 1 — Identifying Issue Types
 
-Phân loại từng phát biểu dưới đây là **mơ hồ**, **thiếu thông tin**, **mâu thuẫn** hoặc **giả định chưa xác nhận**. Có thể có nhiều nhãn.
+Classify each statement as **ambiguous**, **incomplete**, **inconsistent**, or **unconfirmed assumption**. Multiple labels may apply.
 
-1. “Hệ thống phải tìm kiếm tài liệu thật nhanh.”
-2. “Người chưa đăng nhập có thể xem danh sách khóa học”, nhưng một quy tắc khác ghi “mọi màn hình bắt buộc đăng nhập”.
-3. “Khi giao dịch thanh toán thành công, gửi email”, nhưng chưa có hướng dẫn khi dịch vụ email ngừng hoạt động.
-4. Lập trình viên tự quyết định giới hạn tải tệp là 20 MB dù chưa ai phê duyệt.
+1. "The system must search documents really fast."
+2. "Unauthenticated users can browse the course catalog", while another rule states "every screen requires login."
+3. "When payment succeeds, send an email", with no guidance if the email service is down.
+4. A developer unilaterally caps file uploads at 20 MB without anyone's approval.
 
-### Bài 2 — Viết lại yêu cầu phi chức năng
+### Exercise 2 — Rewriting Non-Functional Requirements
 
-Chuyển yêu cầu “API phải ổn định khi có nhiều người dùng” thành **hai tiêu chí đo được**. Ghi rõ điều kiện đo cần bổ sung và những quyết định phải được xác nhận.
+Convert "The API must be stable with many users" into **two measurable criteria**. State added measurement conditions and decisions requiring confirmation.
 
-### Bài 3 — Điều kiện logic
+### Exercise 3 — Logical Conditions
 
-Một lớp cho đăng ký khi:
+A class permits enrollment when:
 
 \[
-\text{đủ điều kiện} \land \text{đang mở} \land (\text{chỗ còn}>0).
+\text{eligible} \land \text{open} \land (\text{seats\_left}>0).
 \]
 
-Hãy xác định trạng thái đánh giá sơ bộ:
+Determine the preliminary evaluation status:
 
-- A: đủ điều kiện **đúng**, đang mở **đúng**, còn **3** chỗ.
-- B: đủ điều kiện **chưa biết**, đang mở **đúng**, còn **3** chỗ.
-- C: đủ điều kiện **chưa biết**, đang mở **sai**, còn **3** chỗ.
-- D: đủ điều kiện **đúng**, đang mở **đúng**, số chỗ **chưa biết**.
+- A: eligible **true**, open **true**, **3** seats left.
+- B: eligible **unknown**, open **true**, **3** seats left.
+- C: eligible **unknown**, open **false**, **3** seats left.
+- D: eligible **true**, open **true**, seats left **unknown**.
 
-Giải thích vì sao kết quả “đạt điều kiện sơ bộ” chưa phải đăng ký thành công.
+Explain why "preliminarily eligible" does not guarantee enrollment success.
 
-### Bài 4 — Tìm ca biên và lỗi
+### Exercise 4 — Finding Boundary and Error Cases
 
-Một chức năng xóa tài khoản được mô tả: “Người dùng có thể xóa tài khoản và toàn bộ dữ liệu sẽ biến mất ngay.” Hãy nêu ít nhất **sáu câu hỏi** cần làm rõ, gồm thời điểm, dữ liệu, quyền, kết nối lỗi và các hệ thống liên quan.
+An account-deletion feature states: "Users can delete their account and all data disappears immediately." List at least **six clarifying questions**, covering timing, data, permissions, connection failures, and related systems.
 
-### Bài 5 — Mâu thuẫn khi đồng thời
+### Exercise 5 — Concurrency Conflict
 
-Một hệ thống đặt vé có **một** ghế cuối cùng. Hai yêu cầu đều thấy ghế còn trống rồi cùng cố xác nhận. Hãy nêu:
+A ticketing system has **one** final seat. Two requests both see it free and try to confirm. State:
 
-- Bất biến cần giữ.
-- Một tiêu chí chấp nhận về truy cập đồng thời.
-- Lý do chỉ kiểm tra ở giao diện không đủ.
-- Hai cơ chế kỹ thuật có thể hỗ trợ bảo vệ bất biến.
+- The invariant to preserve.
+- One acceptance criterion for concurrent access.
+- Why UI-only checking is insufficient.
+- Two technical mechanisms that can help protect the invariant.
 
-### Bài 6 — Theo dõi giả định
+### Exercise 6 — Tracking Assumptions
 
-Một nhóm đề xuất mặc định lưu nhật ký truy cập trong 365 ngày, nhưng người sở hữu chính sách dữ liệu chưa phản hồi. Hãy viết một dòng bảng giả định gồm: **ID, nội dung, tác động, người cần xác nhận, trạng thái và hành động tiếp theo**. Có nên âm thầm triển khai chính sách lưu giữ đó ngay không? Vì sao?
+A team proposes retaining access logs for 365 days by default, yet the data-policy owner hasn't replied. Write one assumption-table row with: **ID, content, impact, approver, status, and next action**. Should they silently ship that retention policy right away? Why?
 
-## 18. Gợi ý lời giải
+## 18. Guided Solutions
 
-**Bài 1:** (1) mơ hồ về “thật nhanh” và thiếu tiêu chí đo. (2) mâu thuẫn nếu cùng áp dụng cho một màn hình và một vai trò; cần xác minh phạm vi ngoại lệ. (3) thiếu thông tin về xử lý lỗi và kết quả giao dịch. (4) giả định chưa xác nhận; cần hỏi thêm đơn vị và cách xử lý tệp vượt ngưỡng.
+**Exercise 1:** (1) ambiguous on "really fast" and missing measurement criteria. (2) inconsistent if applied to the same screen and role; clarify exception scope. (3) incomplete on error handling and transaction outcomes. (4) unconfirmed assumption; also clarify units and oversized-file handling.
 
-**Bài 2:** Ví dụ: dưới tải **100 yêu cầu/giây trong 30 phút**, p95 phản hồi không quá **500 ms**; tỷ lệ lỗi máy chủ dưới **0,5%** trong cùng điều kiện. Cần ghi môi trường, vùng mạng, tập yêu cầu, dữ liệu, phương pháp tạo tải, cách tính lỗi và loại trừ hay không loại trừ thời gian khởi động. Các giá trị chỉ là đề xuất cần duyệt.
+**Exercise 2:** Example: under **100 requests/second for 30 minutes**, p95 latency at most **500 ms**; server error rate below **0.5%** under the same conditions. Specify environment, network zone, request mix, data, load-generation method, error counting, and warm-up exclusion. Numbers are proposals requiring approval.
 
-**Bài 3:** A đạt điều kiện sơ bộ; B cần xác minh; C từ chối do lớp đóng; D cần xác minh. Phép kiểm tra riêng lẻ không giữ chỗ; số chỗ có thể bị yêu cầu khác cập nhật trước khi giao dịch thành công.
+**Exercise 3:** A is preliminarily eligible; B needs verification; C is rejected since class is closed; D needs verification. A standalone check does not reserve a seat; another request can update seat count before the transaction commits.
 
-**Bài 4:** Cần xác nhận ai được xóa, có xác minh lại danh tính không, “ngay” là bao nhiêu thời gian, loại dữ liệu nào thuộc phạm vi, bản sao lưu và nhật ký xử lý thế nào, có nghĩa vụ lưu trữ nào, dữ liệu chia sẻ với bên khác ra sao, có thể khôi phục không, tình huống đang xử lý dở và mất mạng có được thử lại an toàn không, người dùng nhận bằng chứng xóa bằng cách nào. Không thể hứa xóa “toàn bộ” khi chưa biết phạm vi và nghĩa vụ liên quan.
+**Exercise 4:** Must confirm who may delete, whether re-authentication is required, how fast "immediately" is, which data is in scope, how backups and logs are handled, legal retention duties, shared third-party data, recoverability, safe retry on network drop mid-deletion, and how deletion proof is given. You cannot promise deleting "everything" without knowing scope and legal obligations.
 
-**Bài 5:** Bất biến là số vé xác nhận cho mỗi ghế tối đa bằng một. Với hai yêu cầu đồng thời cùng chọn ghế, tối đa một yêu cầu được xác nhận và hệ thống không tạo hai vé cho một ghế. Giao diện chỉ thấy trạng thái tại thời điểm đọc, không bảo vệ được bước ghi. Có thể dùng ràng buộc duy nhất và giao dịch cập nhật có điều kiện/khóa phù hợp.
+**Exercise 5:** Invariant is at most one confirmed ticket per seat. Under two concurrent requests for the seat, at most one confirms and the system never issues two tickets for one seat. UI sees only read-time state and cannot protect writes. Use unique constraints and conditional-update transactions or suitable locking.
 
-**Bài 6:** Ví dụ “A-06 | Lưu log truy cập 365 ngày | Cao: riêng tư, dung lượng, nghĩa vụ lưu giữ | Người chịu trách nhiệm chính sách dữ liệu | Chờ xác nhận | Xin quyết định về phạm vi và thời hạn”. Không nên triển khai giả định này như chính sách thật trước khi được quyết định, vì thời hạn lưu có tác động tới quyền riêng tư, chi phí và nghĩa vụ quản trị.
+**Exercise 6:** Example "A-06 | Retain access logs 365 days | High: privacy, storage, retention duties | Data policy owner | Pending | Request scope and retention decision." Do not silently deploy as policy before confirmation, since retention affects privacy, cost, and governance obligations.
 
-## 19. Danh sách tự kiểm tra trước khi coi yêu cầu là đủ rõ
+## 19. Self-Check List Before Treating Requirements as Clear Enough
 
-Trước khi chuyển sang thiết kế hoặc lập trình phần hành vi liên quan, hãy tự hỏi:
+Before moving to design or coding the related behavior, ask yourself:
 
-- [ ] Đã xác định được **ai** thực hiện thao tác và với **đối tượng** nào?
-- [ ] Đã định nghĩa **đầu vào, đầu ra, kiểu dữ liệu, đơn vị và trường bắt buộc**?
-- [ ] Đã mô tả **quy tắc, điều kiện, phạm vi, ngoại lệ và điểm biên**?
-- [ ] Các từ như “nhanh”, “phù hợp”, “đầy đủ”, “luôn” đã có **tiêu chí đo hoặc định nghĩa kiểm thử**?
-- [ ] Đã xem xét **thiếu dữ liệu, dữ liệu sai, gửi lặp, timeout và yêu cầu đồng thời**?
-- [ ] Các yêu cầu mâu thuẫn đã được giải quyết bởi **người có thẩm quyền**?
-- [ ] Giả định chưa xác nhận đã có **trạng thái, tác động, người phụ trách và hành động tiếp theo**?
-- [ ] Đã xác định các **bất biến** mà hệ thống không được vi phạm?
-- [ ] Mỗi yêu cầu quan trọng có thể liên kết tới **ít nhất một phép kiểm chứng**?
-- [ ] Các giới hạn về **bảo mật, quyền riêng tư, hiệu năng và tính nhất quán** đã được cân nhắc?
-- [ ] Đã ghi lại **nguồn, quyết định, phiên bản và phạm vi áp dụng** của đặc tả?
+- [ ] Is it clear **who** performs the action and on **which object**?
+- [ ] Are **inputs, outputs, types, units, and required fields** defined?
+- [ ] Are **rules, conditions, scope, exceptions, and boundary points** described?
+- [ ] Do words like "fast", "appropriate", "complete", "always" have **measurable criteria or test definitions**?
+- [ ] Have **missing data, bad data, resends, timeouts, and concurrent requests** been examined?
+- [ ] Have conflicting requirements been resolved by **an authorized person**?
+- [ ] Do unconfirmed assumptions have **status, impact, owner, and next action**?
+- [ ] Are **invariants** the system must never violate identified?
+- [ ] Can each critical requirement link to **at least one verification test**?
+- [ ] Have limits on **security, privacy, performance, and consistency** been weighed?
+- [ ] Are **source, decisions, version, and scope** of the specification recorded?
 
-Danh sách này là công cụ hỗ trợ phân tích, **không thay thế** xác nhận nghiệp vụ hay đánh giá chuyên môn đối với các hệ thống có rủi ro cao.
+This checklist is an analytical aid, **not a substitute** for business sign-off or expert review on high-risk systems.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Yêu cầu mơ hồ** có nhiều cách hiểu; **yêu cầu thiếu thông tin** bỏ sót điều cần quyết định; **yêu cầu mâu thuẫn** không thể đồng thời thỏa mãn; **giả định chưa xác nhận** là suy đoán chưa đủ căn cứ để trở thành quy tắc chính thức. Cách xử lý là phân rã bài toán, đặt câu hỏi cụ thể, xác định nguồn quyết định, ghi lại giả định và viết lại thành điều kiện có thể kiểm chứng.
+**Ambiguous requirements** have multiple meanings; **incomplete requirements** omit necessary decisions; **inconsistent requirements** cannot hold simultaneously; **unconfirmed assumptions** are guesses lacking basis to become official policy. The remedy is decomposing the problem, asking concrete questions, identifying decision sources, logging assumptions, and rewriting into verifiable conditions.
 
-Trong khoa học máy tính, sự rõ ràng của đặc tả kết nối trực tiếp với **biểu diễn thông tin** (dữ liệu thiếu khác dữ liệu sai), **logic** (điều kiện và lượng từ), **thuật toán** (thứ tự kiểm tra và cập nhật), **cấu trúc dữ liệu** (khóa duy nhất và trạng thái), **độ phức tạp** (khả năng mở rộng), **hệ điều hành và mạng** (đồng thời, timeout, gửi lặp) và **cơ sở dữ liệu** (giao dịch, bất biến, tính nhất quán).
+In computer science, specification clarity connects directly to **information representation** (missing data differs from wrong data), **logic** (conditions and quantifiers), **algorithms** (check and update order), **data structures** (unique keys and state), **complexity** (scalability), **operating systems and networks** (concurrency, timeouts, retries), and **databases** (transactions, invariants, consistency).
 
-Một chương trình có thể chạy đúng từng dòng mà vẫn giải quyết **sai bài toán**. Đặc tả tốt giúp người xây dựng và người sử dụng đồng ý trước về điều hệ thống phải làm, cách nhận biết nó làm đúng và điều cần xảy ra khi thông tin chưa đủ để đưa ra quyết định.
-
+A program can execute every line properly yet still solve the **wrong problem**. Good specifications align builders and users upfront on what the system must do, how to recognize it is right, and what should happen when information is insufficient to decide.

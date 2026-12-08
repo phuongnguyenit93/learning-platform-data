@@ -1,16 +1,16 @@
-# N+1, kế hoạch nạp dữ liệu và chi phí của aggregate lớn
+# N+1, Fetch Plans, and the Cost of Large Aggregates
 
-Trong Domain-Driven Design (DDD), Aggregate xác định ranh giới nhất quán của một nhóm đối tượng miền. Trong Java Persistence API (JPA) và các ORM như Hibernate, Aggregate thường được ánh xạ thành một object graph gồm Entity và các quan hệ. Tuy nhiên, việc một đối tượng có quan hệ với nhiều đối tượng khác không có nghĩa mọi truy vấn đều cần nạp toàn bộ graph đó.
+In Domain-Driven Design (DDD), an Aggregate defines the consistency boundary of a group of domain objects. In Java Persistence API (JPA) and ORMs like Hibernate, an Aggregate is often mapped as an object graph of Entities and relationships. However, the fact that an object relates to many other objects does not mean every query needs to load that entire graph.
 
-Một truy vấn có thể trông đơn giản trong Java nhưng tạo ra rất nhiều câu SQL. Trường hợp điển hình là lỗi **N+1**: ứng dụng tải một danh sách bằng một truy vấn, sau đó ORM phát thêm một truy vấn cho từng phần tử khi code truy cập quan hệ lazy. Ở chiều ngược lại, nạp quá nhiều quan hệ cùng lúc có thể tạo ra kết quả join rất lớn, lặp dữ liệu và tiêu tốn bộ nhớ.
+A query can look simple in Java yet generate huge amounts of SQL. The classic case is the **N+1** problem: the application loads a list with one query, and then the ORM issues an extra query per element when code accesses a lazy relationship. Conversely, loading too many relationships at once can produce massive join results, duplicate rows, and heavy memory consumption.
 
-Bài học này giải thích cách nhận diện N+1, thiết kế fetch plan theo từng use case, lựa chọn giữa join fetch, EntityGraph, batch fetching và DTO projection, xử lý phân trang khi có collection, đồng thời đánh giá chi phí của Aggregate quá lớn. Mục tiêu là để mô hình miền giữ đúng ranh giới nghiệp vụ, còn truy vấn chỉ nạp lượng dữ liệu cần thiết cho từng thao tác.
+This lesson explains how to identify N+1 queries, design fetch plans per use case, choose among join fetch, `EntityGraph`, batch fetching, and DTO projections, handle pagination with collections, and evaluate the cost of overly large Aggregates. The goal is for the domain model to maintain clear business boundaries while queries load only the data required for each operation.
 
-## 1. Vì sao cần quan tâm đến kế hoạch nạp dữ liệu?
+## 1. Why Care About Fetch Plans?
 
-### 1.1. Object graph không đồng nghĩa với một lần truy vấn
+### 1.1. An object graph does not mean a single query
 
-Giả sử hệ thống bán hàng có Order và Customer. Một Order tham chiếu đến một Customer:
+Suppose a sales system has `Order` and `Customer`. An `Order` references one `Customer`:
 
 ~~~java
 @Entity
@@ -26,7 +26,7 @@ public class Order {
 }
 ~~~
 
-Trong code, truy cập khách hàng có vẻ như chỉ là đọc một thuộc tính:
+In code, accessing the customer looks like simply reading an attribute:
 
 ~~~java
 List<Order> orders = orderRepository.findRecentOrders();
@@ -36,60 +36,60 @@ for (Order order : orders) {
 }
 ~~~
 
-Nhưng ORM có thể thực hiện:
+Yet the ORM may execute:
 
-1. Một truy vấn tải danh sách Order.
-2. Một truy vấn tải Customer cho Order thứ nhất.
-3. Một truy vấn tải Customer cho Order thứ hai.
-4. Tiếp tục cho đến khi mọi Customer cần thiết được nạp.
+1. One query to load the list of Orders.
+2. One query to load the Customer for the first Order.
+3. One query to load the Customer for the second Order.
+4. Continuing until all required Customers are loaded.
 
-Nếu có 100 đơn hàng và mỗi đơn tham chiếu một khách hàng khác nhau, tổng số truy vấn có thể gần 101. Nếu nhiều đơn cùng tham chiếu một Customer và persistence context đang quản lý Customer đó, ORM có thể tái sử dụng instance đã nạp; vì vậy số truy vấn thực tế phụ thuộc dữ liệu và cache cấp một.
+If there are 100 orders and each references a distinct customer, the total queries can approach 101. If multiple orders reference the same `Customer` and the persistence context already manages that `Customer`, the ORM may reuse the loaded instance; thus, the actual query count depends on data distribution and first-level caching.
 
-### 1.2. N+1 là vấn đề về số lần truy cập dữ liệu
+### 1.2. N+1 is a data-access round-trip problem
 
-N+1 mô tả một mẫu truy vấn:
+N+1 describes a query pattern:
 
-- Nạp tập hợp gốc bằng một truy vấn.
-- Với mỗi phần tử trong tập hợp, phát sinh thêm truy vấn để lấy dữ liệu liên quan.
+- Load an initial collection with one query.
+- For each element in the collection, issue an additional query to fetch related data.
 
-Ví dụ:
+Example:
 
 ~~~sql
--- Truy vấn đầu tiên: tải các đơn gần đây
+-- First query: load recent orders
 SELECT id, customer_id, status, created_at
 FROM orders
 ORDER BY created_at DESC;
 
--- Sau đó ORM có thể chạy một truy vấn cho mỗi customer
+-- Afterward the ORM may run one query per customer
 SELECT id, name
 FROM customers
 WHERE id = ?;
 ~~~
 
-Nếu N là số đơn hàng cần xử lý, tổng truy vấn có thể là 1 + N. Khi N tăng, độ trễ mạng, chi phí parse SQL, lập kế hoạch truy vấn và round trip tăng theo.
+If N is the number of orders processed, total queries can reach 1 + N. As N grows, network latency, SQL parsing overhead, query planning, and round trips increase accordingly.
 
-N+1 không nhất thiết chỉ liên quan đến quan hệ to-one. Nó cũng xuất hiện khi tải danh sách cha rồi lần lượt truy cập collection con, hoặc khi code gọi repository bên trong vòng lặp.
+N+1 is not limited to to-one relationships. It also arises when loading a list of parents and sequentially accessing child collections, or when code calls a repository inside a loop.
 
-### 1.3. Một truy vấn ít hơn chưa chắc luôn nhanh hơn
+### 1.3. Fewer queries are not automatically faster
 
-Có thể sửa N+1 bằng cách join tất cả quan hệ trong một câu SQL. Nhưng nếu join nhiều collection, số dòng kết quả có thể tăng theo tích số phần tử của các collection.
+You can eliminate N+1 by joining every relationship into a single SQL statement. However, joining multiple collections can multiply result rows by the product of the collection sizes.
 
-Ví dụ một Order có 10 OrderLine và mỗi OrderLine có 4 Discount. Join cả hai collection có thể tạo khoảng 40 dòng cho một Order trước khi ORM tái dựng object graph. Nếu có nhiều Order, dữ liệu lặp càng lớn.
+For example, an `Order` has 10 `OrderLine` items and each `OrderLine` has 4 `Discount`s. Joining both collections can produce around 40 rows for a single `Order` before the ORM reconstructs the object graph. Across many Orders, duplicate data grows rapidly.
 
-Vì vậy, mục tiêu không phải chỉ giảm số câu SQL. Cần cân bằng:
+Therefore, the goal is not merely minimizing SQL query count. You must balance:
 
-- Số round trip.
-- Số dòng và số cột trả về.
-- Dữ liệu bị lặp do join.
-- Bộ nhớ cần để dựng object graph.
-- Khả năng phân trang.
-- Mức độ nhất quán cần thiết của use case.
+- Number of round trips.
+- Number of rows and columns returned.
+- Row duplication from joins.
+- Memory required to assemble the object graph.
+- Pagination capability.
+- Consistency level required by the use case.
 
-## 2. N+1 hình thành như thế nào?
+## 2. How Does N+1 Form?
 
-### 2.1. Ví dụ với quan hệ to-one
+### 2.1. Example with a to-one relationship
 
-Giả sử Order có quan hệ ManyToOne đến Customer và được cấu hình LAZY.
+Suppose `Order` has a `ManyToOne` relationship to `Customer` configured as `LAZY`.
 
 ~~~java
 @Entity
@@ -135,11 +135,11 @@ public List<OrderSummary> recentOrderSummaries() {
 }
 ~~~
 
-Truy vấn repository tải 100 Order. Khi mapper gọi getCustomer().getName(), Hibernate có thể tải từng Customer riêng. Nếu 100 Order có 100 Customer khác nhau và chưa có trong persistence context, số câu SQL có thể là 101.
+The repository query loads 100 Orders. When the mapper calls `getCustomer().getName()`, Hibernate may load each `Customer` individually. If the 100 Orders have 100 distinct Customers not yet in the persistence context, total SQL statements can be 101.
 
-### 2.2. Ví dụ với collection
+### 2.2. Example with a collection
 
-Order có thể có danh sách dòng hàng:
+`Order` may hold a list of order lines:
 
 ~~~java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -157,80 +157,80 @@ for (Order order : orders) {
 }
 ~~~
 
-Truy vấn đầu tải các Order. Mỗi lần gọi getLines() có thể kích hoạt một truy vấn riêng để tải collection tương ứng. Với N Order, tổng số truy vấn có thể là 1 + N.
+The first query loads the Orders. Each call to `getLines()` can trigger a separate query to load the corresponding collection. For N Orders, total queries can reach 1 + N.
 
-### 2.3. N+1 có thể bị che khuất bởi mapper và serializer
+### 2.3. N+1 can be hidden by mappers and serializers
 
-N+1 không nhất thiết xuất hiện ở dòng code truy vấn. Nó có thể bị kích hoạt sâu hơn trong:
+N+1 does not always appear on the query line itself. It can be triggered deeper down in:
 
-- MapStruct hoặc mapper tự viết.
-- DTO assembler.
-- Template render.
-- JSON serializer.
-- Logging gọi toString() và vô tình duyệt quan hệ.
-- Code tính toán hoặc kiểm tra collection.
+- MapStruct or custom mappers.
+- DTO assemblers.
+- Template rendering.
+- JSON serializers.
+- Logging calling `toString()` and inadvertently traversing relationships.
+- Code computing values or checking collections.
 
-Một endpoint có thể tải Order đúng cách, nhưng serializer truy cập customer.address và order.lines, khiến các truy vấn phát sinh muộn hơn.
+An endpoint may load `Order` properly, yet the serializer accesses `customer.address` and `order.lines`, firing queries much later.
 
-Do đó, hãy quan sát toàn bộ luồng từ lúc vào use case đến khi dữ liệu được chuyển thành response, không chỉ nhìn repository method.
+Therefore, observe the entire flow from use case entry until data becomes a response, not just the repository method.
 
-### 2.4. EAGER không phải cách sửa tổng quát
+### 2.4. EAGER is not a universal fix
 
-Đổi LAZY thành EAGER có thể làm truy vấn quan hệ được kích hoạt sớm hơn, nhưng không bảo đảm ORM sẽ dùng một join duy nhất. Với một số kế hoạch tải, ORM vẫn có thể phát thêm select cho từng association.
+Changing `LAZY` to `EAGER` may trigger relationship queries earlier, yet does not guarantee the ORM will use a single join. Under certain fetch plans, the ORM may still emit extra selects per association.
 
-EAGER cũng có thể làm các use case không cần quan hệ đó phải tải dữ liệu dư thừa. Vì vậy, đừng sửa N+1 bằng cách chuyển mọi quan hệ sang EAGER. Hãy xác định dữ liệu cần cho từng use case và khai báo fetch plan tương ứng.
+`EAGER` can also force use cases that do not need those relationships to load redundant data. Thus, do not fix N+1 by switching every relationship to `EAGER`. Determine the data required for each use case and declare a corresponding fetch plan.
 
-## 3. Fetch plan là gì?
+## 3. What Is a Fetch Plan?
 
-### 3.1. Fetch plan mô tả dữ liệu cần nạp cho một use case
+### 3.1. A fetch plan describes the data to load for a use case
 
-Fetch plan (kế hoạch nạp dữ liệu) xác định những association hoặc thuộc tính nào cần được tải khi thực hiện một thao tác cụ thể.
+A fetch plan defines which associations or attributes must be loaded when executing a specific operation.
 
-Ví dụ:
+Example:
 
-| Use case | Dữ liệu cần |
+| Use Case | Data Needed |
 |---|---|
-| Hiển thị danh sách đơn | Order ID, trạng thái, ngày tạo, tên Customer |
-| Xem chi tiết đơn | Order, Customer, OrderLine |
-| Hủy đơn | Order và các dữ liệu cần để kiểm tra chính sách hủy |
-| Báo cáo doanh thu | Các cột tổng hợp, không cần dựng toàn bộ Entity |
-| Xử lý đơn trong batch | Chỉ các quan hệ cần cho bước xử lý, theo từng lô |
+| Display order list | Order ID, status, creation date, Customer name |
+| View order details | Order, Customer, OrderLine |
+| Cancel order | Order and data needed to verify cancellation policy |
+| Revenue report | Aggregated columns, without building full Entities |
+| Batch-process orders | Only relationships needed for the processing step, in chunks |
 
-Cùng một Aggregate có thể cần các fetch plan khác nhau. Không có một cấu hình tải tối ưu cho mọi use case.
+The same Aggregate may require different fetch plans. There is no single loading configuration optimal for every use case.
 
-### 3.2. Phân biệt mapping fetch và use case fetch
+### 3.2. Distinguishing mapping fetch from use-case fetch
 
-Mapping fetch mô tả mặc định của quan hệ trong ORM. Use case fetch mô tả dữ liệu cần cho một truy vấn cụ thể.
+Mapping fetch describes the default of a relationship in the ORM. Use-case fetch describes the data needed for a specific query.
 
-Trong JPA:
+In JPA:
 
-- **LAZY**: association được tải khi được truy cập, nếu provider có thể trì hoãn việc nạp.
-- **EAGER**: association phải có sẵn khi Entity được nạp theo hợp đồng persistence; provider có thể dùng join hoặc select bổ sung.
+- **LAZY**: the association is loaded when accessed, if the provider can defer loading.
+- **EAGER**: the association must be available when the Entity is loaded per the persistence contract; the provider may use joins or extra selects.
 
-FetchType là metadata của mapping. Nó không phải công cụ đầy đủ để tối ưu mọi truy vấn. Fetch plan cụ thể nên được thể hiện ở repository query, EntityGraph hoặc projection theo nhu cầu use case.
+`FetchType` is mapping metadata. It is not a complete tool for optimizing all queries. Concrete fetch plans should be expressed in repository queries, `EntityGraph`s, or projections tailored to use-case needs.
 
-### 3.3. Nên bắt đầu với LAZY cho association
+### 3.3. Start with LAZY for associations
 
-Với các association có thể làm tăng đáng kể object graph, LAZY thường giúp tránh nạp dữ liệu không cần thiết. JPA quy định mặc định:
+For associations that can substantially grow the object graph, `LAZY` generally helps avoid loading unnecessary data. JPA defines defaults:
 
-- OneToMany và ManyToMany là LAZY.
-- ManyToOne và OneToOne mặc định EAGER nếu không chỉ định.
+- `OneToMany` and `ManyToMany` are `LAZY`.
+- `ManyToOne` and `OneToOne` default to `EAGER` if unspecified.
 
-Do đó, nhiều đội chủ động khai báo LAZY cho ManyToOne và OneToOne để tránh vô tình tải quan hệ trong các truy vấn không cần đến chúng.
+Consequently, many teams explicitly declare `LAZY` on `ManyToOne` and `OneToOne` to prevent accidentally loading relationships in queries that do not need them.
 
-Tuy nhiên, LAZY không tự giải quyết N+1. Nó chỉ trì hoãn việc tải. Nếu code truy cập association trong vòng lặp, N+1 vẫn có thể xảy ra. Cần kết hợp LAZY với fetch plan phù hợp.
+However, `LAZY` does not solve N+1 by itself. It only defers loading. If code accesses associations in a loop, N+1 can still occur. Combine `LAZY` with an appropriate fetch plan.
 
-### 3.4. Fetch plan không thay đổi quyền sở hữu miền
+### 3.4. Fetch plans do not alter domain ownership
 
-Việc truy vấn Order cùng Customer không có nghĩa Order sở hữu vòng đời của Customer. ORM mapping thể hiện quan hệ lưu trữ và cách tải dữ liệu; nó không tự quyết định Aggregate boundary.
+Querying `Order` together with `Customer` does not mean `Order` owns `Customer`'s lifecycle. ORM mapping expresses storage relationships and loading strategies; it does not determine Aggregate boundaries.
 
-DDD xác định ranh giới dựa trên invariant và quyền sở hữu nghiệp vụ. Fetch plan phục vụ truy vấn của use case. Không nên gộp Aggregate chỉ để có thể join dữ liệu trong một câu SQL.
+DDD defines boundaries based on invariants and business ownership. Fetch plans serve use-case queries. Never merge Aggregates just so data can be joined in a single SQL query.
 
-## 4. Dùng JOIN FETCH cho quan hệ cần đọc cùng
+## 4. Using `JOIN FETCH` for Relationships Read Together
 
-### 4.1. Join fetch quan hệ to-one
+### 4.1. Join-fetching to-one relationships
 
-Nếu màn hình danh sách đơn luôn cần tên khách hàng, có thể nạp Order và Customer trong cùng truy vấn:
+If the order list screen always needs the customer name, `Order` and `Customer` can be loaded in the same query:
 
 ~~~java
 public interface OrderRepository
@@ -248,7 +248,7 @@ public interface OrderRepository
 }
 ~~~
 
-Hibernate có thể tạo SQL tương tự:
+Hibernate may generate SQL similar to:
 
 ~~~sql
 SELECT o.id, o.status, o.created_at,
@@ -259,13 +259,13 @@ WHERE o.created_at >= ?
 ORDER BY o.created_at DESC;
 ~~~
 
-Một round trip lấy cả Order và Customer. Cách này phù hợp khi association cần thiết cho kết quả và số lượng dòng không bị nhân lên quá mức.
+One round trip fetches both `Order` and `Customer`. This fits when the association is needed in the result and row counts do not multiply excessively.
 
-Dùng JOIN thay vì LEFT JOIN có nghĩa chỉ lấy Order có Customer phù hợp. Nếu quan hệ có thể null và vẫn muốn giữ Order không có Customer, hãy cân nhắc LEFT JOIN FETCH.
+Using `JOIN` instead of `LEFT JOIN` means only Orders with a matching `Customer` are returned. If the relationship is nullable and you still want Orders without a `Customer`, consider `LEFT JOIN FETCH`.
 
-### 4.2. Join fetch collection
+### 4.2. Join-fetching a collection
 
-Nếu trang chi tiết luôn cần các dòng hàng, có thể fetch collection:
+If a detail page always needs order lines, the collection can be fetched:
 
 ~~~java
 @Query("""
@@ -277,74 +277,74 @@ Nếu trang chi tiết luôn cần các dòng hàng, có thể fetch collection:
 Optional<Order> findDetailById(Long id);
 ~~~
 
-Một Order có nhiều OrderLine nên kết quả SQL có nhiều dòng cho cùng Order. Từ khóa DISTINCT giúp yêu cầu kết quả entity không trùng trong JPQL. Cách Hibernate xử lý distinct và khử trùng lặp có khác biệt theo phiên bản; cần xem SQL thực tế và hành vi provider đang dùng.
+An `Order` has multiple `OrderLine` items, so the SQL result has multiple rows for the same `Order`. The `DISTINCT` keyword requests non-duplicate entity results in JPQL. How Hibernate processes `distinct` and deduplication varies across versions; inspect the actual SQL and behavior of your provider.
 
-Join fetch collection thường phù hợp cho truy vấn chi tiết một Aggregate có kích thước vừa phải. Nó không mặc nhiên phù hợp cho danh sách nhiều Aggregate.
+Join-fetching a collection usually suits querying details of a moderately sized Aggregate. It is not suited by default for lists of many Aggregates.
 
-### 4.3. Tránh join nhiều collection lớn trong một truy vấn
+### 4.3. Avoid joining multiple large collections in one query
 
-Giả sử Order có lines và payments. Join fetch cả hai collection có thể tạo tích số dòng:
+Suppose `Order` has `lines` and `payments`. Join-fetching both collections can create a Cartesian product of rows:
 
-- 5 dòng hàng.
-- 3 khoản thanh toán.
-- Có thể tạo 15 dòng kết quả cho một Order.
+- 5 order lines.
+- 3 payments.
+- May produce 15 result rows for a single `Order`.
 
-Nếu mỗi Order có nhiều collection, dữ liệu bị nhân lên nhanh chóng. Hibernate cũng có thể từ chối fetch đồng thời nhiều bag collection tùy mapping và phiên bản.
+If each `Order` has multiple collections, duplicated data grows rapidly. Hibernate may also reject simultaneously fetching multiple bag collections depending on mapping and version.
 
-Cân nhắc:
+Consider:
 
-- Fetch join quan hệ to-one.
-- Fetch một collection cần thiết.
-- Dùng batch fetching cho collection khác.
-- Chạy truy vấn thứ hai để tải dữ liệu liên quan.
-- Dùng DTO projection nếu chỉ cần dữ liệu hiển thị.
+- Fetch-joining to-one relationships.
+- Fetching one needed collection.
+- Using batch fetching for other collections.
+- Running a second query to load related data.
+- Using a DTO projection if only display data is needed.
 
-Hai truy vấn có kế hoạch rõ ràng thường tốt hơn một truy vấn khổng lồ trả về rất nhiều dòng lặp.
+Two well-planned queries are usually better than one giant query returning huge amounts of duplicated rows.
 
-## 5. Dùng EntityGraph để khai báo dữ liệu cần nạp
+## 5. Using `EntityGraph` to Declare Data to Load
 
-### 5.1. EntityGraph mô tả association cần fetch
+### 5.1. `EntityGraph` declares associations to fetch
 
-JPA EntityGraph cho phép khai báo association cần tải cho một truy vấn mà không phải viết toàn bộ JPQL join fetch.
+JPA `EntityGraph` lets you declare which associations to load for a query without writing full JPQL join fetches.
 
-Với Spring Data JPA:
+With Spring Data JPA:
 
 ~~~java
 @EntityGraph(attributePaths = {"customer"})
 List<Order> findByStatus(OrderStatus status);
 ~~~
 
-Để tải thêm lines:
+To also load `lines`:
 
 ~~~java
 @EntityGraph(attributePaths = {"customer", "lines"})
 Optional<Order> findDetailById(Long id);
 ~~~
 
-EntityGraph hữu ích khi muốn tái sử dụng repository method nhưng thay đổi fetch plan. Provider quyết định cách thực thi cụ thể; hãy kiểm tra SQL để biết nó có join hay phát truy vấn bổ sung.
+`EntityGraph` is useful when reusing repository methods while varying fetch plans. The provider decides the exact execution strategy; check the SQL to see whether it joins or issues extra queries.
 
-### 5.2. Fetch graph và load graph
+### 5.2. Fetch graph and load graph
 
-JPA định nghĩa hai cách sử dụng EntityGraph qua hint:
+JPA defines two ways to apply an `EntityGraph` via hints:
 
-- **fetchgraph**: các thuộc tính được chỉ định là cần fetch; những thuộc tính khác được xử lý theo quy tắc fetch graph, thường được xem như LAZY cho truy vấn đó.
-- **loadgraph**: các thuộc tính được chỉ định là cần fetch; những thuộc tính khác giữ fetch behavior theo mapping.
+- **fetchgraph**: specified attributes are fetched; other attributes follow fetch-graph rules and are typically treated as `LAZY` for that query.
+- **loadgraph**: specified attributes are fetched; other attributes retain their mapping's fetch behavior.
 
-Spring Data hỗ trợ @EntityGraph và có thể chỉ định type nếu cần. Phải hiểu semantics khi mapping có EAGER association, tránh giả định EntityGraph sẽ luôn tạo đúng một câu SQL.
+Spring Data supports `@EntityGraph` and lets you specify the type if needed. Understand these semantics when mappings contain `EAGER` associations, and avoid assuming `EntityGraph` always produces a single SQL query.
 
-### 5.3. EntityGraph không giải quyết mọi vấn đề
+### 5.3. `EntityGraph` does not solve every problem
 
-EntityGraph vẫn có thể dẫn đến join collection lớn, nhân bản dòng hoặc giới hạn phân trang. Nó là cách mô tả fetch plan, không phải cam kết về một dạng SQL hoặc chi phí cụ thể.
+`EntityGraph` can still lead to large collection joins, duplicated rows, or pagination limits. It is a way to describe a fetch plan, not a guarantee of a specific SQL shape or cost.
 
-Dùng EntityGraph khi nó làm rõ dữ liệu use case cần. Nếu cần kiểm soát chính xác câu SQL, projection hoặc JPQL query có thể phù hợp hơn.
+Use `EntityGraph` when it clarifies the data a use case needs. If exact control over the SQL statement is required, projections or explicit JPQL queries may fit better.
 
-## 6. Batch fetching và subselect fetching
+## 6. Batch Fetching and Subselect Fetching
 
-### 6.1. Batch fetching giảm số truy vấn lazy
+### 6.1. Batch fetching reduces lazy queries
 
-Batch fetching cho phép ORM nạp nhiều association hoặc collection trong một truy vấn theo nhóm thay vì một truy vấn cho từng Entity.
+Batch fetching allows the ORM to load multiple associations or collections in grouped queries instead of one query per Entity.
 
-Ví dụ, thay vì:
+For example, instead of:
 
 ~~~sql
 SELECT * FROM customers WHERE id = 1;
@@ -353,18 +353,18 @@ SELECT * FROM customers WHERE id = 3;
 SELECT * FROM customers WHERE id = 4;
 ~~~
 
-Hibernate có thể gom các ID:
+Hibernate can batch the IDs:
 
 ~~~sql
 SELECT * FROM customers
 WHERE id IN (1, 2, 3, 4);
 ~~~
 
-Với batch size là 32, nếu có 100 association cần nạp, số truy vấn có thể giảm từ gần 100 xuống khoảng 4, tùy số ID thực tế, cache và cách ORM nhóm các proxy/collection.
+With a batch size of 32, if 100 associations must be loaded, queries can drop from nearly 100 down to around 4, depending on actual IDs, caching, and how the ORM groups proxies/collections.
 
-### 6.2. Cấu hình @BatchSize
+### 6.2. Configuring `@BatchSize`
 
-Hibernate cung cấp annotation:
+Hibernate provides the annotation:
 
 ~~~java
 @Entity
@@ -374,7 +374,7 @@ public class Customer {
 }
 ~~~
 
-Hoặc đặt trên collection:
+Or placed on a collection:
 
 ~~~java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -382,40 +382,40 @@ Hoặc đặt trên collection:
 private List<OrderLine> lines = new ArrayList<>();
 ~~~
 
-Có thể cấu hình default batch fetch size ở cấp SessionFactory. Batch size là tham số cần đo lường, không có một con số đúng cho mọi hệ thống.
+A default batch fetch size can also be configured at the `SessionFactory` level. Batch size is a parameter to benchmark; there is no single right number for every system.
 
-### 6.3. Batch fetching phù hợp khi cần giữ LAZY
+### 6.3. Batch fetching fits when LAZY must be kept
 
-Batch fetching hữu ích khi:
+Batch fetching is helpful when:
 
-- Danh sách gốc có nhiều Entity.
-- Code có thể cần truy cập association của nhiều phần tử.
-- Không muốn join toàn bộ collection vào một kết quả lớn.
-- Có thể chấp nhận vài truy vấn theo lô thay vì một truy vấn duy nhất.
+- The initial list has many Entities.
+- Code may need to access associations across many elements.
+- Joining full collections into one massive result is undesirable.
+- A few batched queries are acceptable instead of a single query.
 
-Nó đặc biệt hữu ích với association to-one hoặc collection lazy được truy cập trong một luồng xử lý. Tuy vậy, nếu use case chỉ cần một vài cột, DTO projection vẫn có thể tiết kiệm hơn việc tải Entity graph.
+It is especially helpful for to-one associations or lazy collections accessed in a processing flow. Still, if a use case needs only a few columns, a DTO projection may remain cheaper than loading an Entity graph.
 
 ### 6.4. Subselect fetching
 
-Hibernate có thể dùng subselect fetching để tải collection của nhiều Entity cha bằng một truy vấn dựa trên truy vấn cha ban đầu, thay vì một truy vấn cho từng cha.
+Hibernate can use subselect fetching to load collections for multiple parent Entities using a query derived from the original parent query, rather than one query per parent.
 
-Cơ chế này có thể hữu ích khi cùng một tập Entity cha được tải và collection của nhiều phần tử sẽ được truy cập. Nó phụ thuộc provider, mapping và truy vấn gốc; cần xem SQL và đo hiệu năng trong tình huống thật.
+This mechanism can be helpful when a set of parent Entities is loaded and collections on many elements will be accessed. It depends on the provider, mapping, and original query; inspect the SQL and measure performance in realistic scenarios.
 
-## 7. Dùng DTO Projection khi không cần Aggregate đầy đủ
+## 7. Using DTO Projections When a Full Aggregate Is Unneeded
 
-### 7.1. Đọc dữ liệu không nhất thiết phải dựng Entity
+### 7.1. Reading data does not require constructing Entities
 
-Một màn hình danh sách có thể chỉ cần:
+A list screen might only need:
 
-- Mã đơn.
-- Trạng thái.
-- Tên khách.
-- Tổng tiền.
-- Thời điểm tạo.
+- Order ID.
+- Status.
+- Customer name.
+- Total amount.
+- Creation timestamp.
 
-Nếu tải toàn bộ Order, Customer và OrderLine chỉ để hiển thị vài trường, ORM phải dựng object graph không cần thiết.
+Loading full `Order`, `Customer`, and `OrderLine` graphs just to display a few fields forces the ORM to build an unnecessary object graph.
 
-DTO projection cho phép truy vấn đúng các cột cần thiết:
+DTO projections query only the columns required:
 
 ~~~java
 public record OrderSummary(
@@ -449,47 +449,47 @@ List<OrderSummary> findSummariesByStatus(
 );
 ~~~
 
-Đây là một truy vấn chiếu dữ liệu phục vụ đọc. Nó không cần tải toàn bộ Entity graph và không kích hoạt lazy loading từ DTO nếu DTO chỉ chứa scalar/value fields.
+This is a data-projection query for reads. It avoids loading the full Entity graph and will not trigger lazy loading from the DTO as long as the DTO holds only scalar/value fields.
 
-### 7.2. Projection phù hợp với query model
+### 7.2. Projections align with query models
 
-Trong DDD, mô hình ghi và mô hình đọc có thể có nhu cầu khác nhau:
+In DDD, the write model and read model can have different requirements:
 
-- Command cần Aggregate để kiểm tra invariant và thay đổi trạng thái.
-- Query thường chỉ cần dữ liệu đã định dạng cho màn hình hoặc báo cáo.
+- Commands need the Aggregate to check invariants and transition state.
+- Queries usually only need formatted data for screens or reports.
 
-Không phải mọi truy vấn đều cần gọi repository để tải Aggregate rồi chuyển thành DTO. Có thể dùng projection, query service hoặc read model riêng nếu phù hợp.
+Not every query needs to call a repository to load an Aggregate and convert it to a DTO. Dedicated projections, query services, or read models can be used when appropriate.
 
-### 7.3. Không dùng projection để thay thế Aggregate khi cần hành vi
+### 7.3. Do not use projections to replace Aggregates when behavior is needed
 
-Nếu use case cần xác nhận, hủy hoặc thay đổi một đơn, phải tải Aggregate có quyền thực hiện hành vi và bảo vệ invariant. Không nên lấy một DTO rồi cập nhật trực tiếp các bảng để né chi phí ORM.
+If a use case must confirm, cancel, or modify an order, load the Aggregate authorized to perform the behavior and enforce invariants. Never fetch a DTO and directly update tables to bypass ORM overhead.
 
-Projection tối ưu cho đọc. Thay đổi nghiệp vụ vẫn cần đi qua mô hình sở hữu trạng thái.
+Projections optimize reads. Business mutations must still go through the model owning the state.
 
-## 8. Phân trang và fetch collection
+## 8. Pagination and Collection Fetching
 
-### 8.1. Vì sao collection fetch join gây khó cho pagination?
+### 8.1. Why do collection fetch joins complicate pagination?
 
-Pagination thường áp dụng LIMIT/OFFSET trên kết quả SQL. Khi join collection, một Entity cha có thể xuất hiện nhiều dòng.
+Pagination normally applies `LIMIT`/`OFFSET` to SQL results. When joining a collection, a single parent Entity can appear across multiple rows.
 
-Ví dụ một Order có 10 OrderLine sẽ chiếm 10 dòng SQL. Nếu database giới hạn 20 dòng, kết quả có thể chỉ chứa hai Order thay vì 20 Order như người dùng mong đợi.
+For example, an `Order` with 10 `OrderLine` items occupies 10 SQL rows. If the database limits to 20 rows, the result might contain only two Orders instead of the 20 Orders the user expects.
 
-Một số ORM có thể phải tải toàn bộ kết quả rồi phân trang trong bộ nhớ khi kết hợp collection fetch join. Điều đó gây tốn bộ nhớ và có thể tạo cảnh báo hoặc hành vi hiệu năng xấu.
+Some ORMs may load the entire result set and paginate in memory when combining collection fetch joins with pagination. That consumes memory and can produce warnings or poor performance.
 
-### 8.2. Trang danh sách: fetch to-one hoặc dùng projection
+### 8.2. List pages: fetch to-one or use projections
 
-Với trang danh sách, ưu tiên:
+For list pages, prefer:
 
-- DTO projection lấy đúng các cột.
-- Join fetch các quan hệ to-one cần thiết.
-- Batch fetch nếu cần truy cập collection của các Entity trong trang.
-- Không join fetch collection lớn trên truy vấn phân trang.
+- DTO projections selecting only the needed columns.
+- Join-fetching needed to-one relationships.
+- Batch fetching if accessing collections on page elements is required.
+- Avoiding join-fetching large collections on paginated queries.
 
-### 8.3. Hai bước: lấy ID trang trước, rồi nạp chi tiết
+### 8.3. Two-step approach: fetch page IDs first, then load details
 
-Một cách phổ biến:
+A common pattern:
 
-Bước 1: lấy ID của các Order thuộc trang:
+Step 1: fetch the IDs of Orders belonging to the page:
 
 ~~~java
 @Query("""
@@ -504,7 +504,7 @@ Page<Long> findPageOfIds(
 );
 ~~~
 
-Bước 2: nạp các Order cùng collection cần thiết:
+Step 2: load those Orders along with the required collection:
 
 ~~~java
 @Query("""
@@ -518,15 +518,15 @@ List<Order> findWithLinesByIdIn(
 );
 ~~~
 
-Sau đó sắp xếp kết quả theo thứ tự ID của trang, vì IN không bảo đảm giữ thứ tự đầu vào.
+Then reorder results to match the page's ID order, since `IN` does not guarantee preserving input order.
 
-Cách này tạo hai truy vấn có kiểm soát: một truy vấn phân trang ID và một truy vấn nạp dữ liệu cho tập ID đã chọn. Cần xử lý trường hợp trang rỗng và giới hạn kích thước IN phù hợp với database.
+This issues two controlled queries: one to paginate IDs and one to hydrate data for the selected IDs. Handle empty pages and keep `IN` list sizes within database limits.
 
-### 8.4. Keyset pagination cho tập dữ liệu lớn
+### 8.4. Keyset pagination for large datasets
 
-Với dữ liệu lớn và phân trang sâu, OFFSET có thể ngày càng tốn kém. Keyset pagination dùng giá trị của bản ghi cuối trang trước làm điểm bắt đầu cho trang tiếp theo.
+With large datasets and deep pagination, `OFFSET` grows increasingly expensive. Keyset pagination uses values from the last record of the previous page as the starting point for the next page.
 
-Ví dụ sắp xếp theo createdAt và id:
+Example sorting by `createdAt` and `id`:
 
 ~~~sql
 SELECT id, status, created_at
@@ -540,66 +540,66 @@ ORDER BY created_at DESC, id DESC
 FETCH FIRST 50 ROWS ONLY;
 ~~~
 
-Cần có thứ tự ổn định và index phù hợp. Keyset pagination thường phù hợp với danh sách cuộn liên tục hoặc batch đọc tuần tự, nhưng không hỗ trợ nhảy đến một số trang tùy ý theo cách OFFSET làm được.
+A deterministic sort order and matching index are required. Keyset pagination suits infinite scroll or sequential batch reads, though it does not support jumping to arbitrary page numbers like `OFFSET` does.
 
-## 9. Chi phí của Aggregate lớn
+## 9. The Cost of Large Aggregates
 
-### 9.1. Aggregate là ranh giới nhất quán, không phải toàn bộ cây đối tượng liên quan
+### 9.1. An Aggregate is a consistency boundary, not the entire tree of related objects
 
-Một sai lầm thường gặp là xem mọi đối tượng có quan hệ với nhau đều phải nằm trong một Aggregate. Điều này khiến Aggregate ngày càng lớn và ORM có thể phải tải nhiều dữ liệu để thực hiện một hành vi đơn giản.
+A common mistake is treating every related object as needing to live inside a single Aggregate. This causes Aggregates to grow continuously and forces the ORM to load large amounts of data for simple behaviors.
 
-Aggregate nên chứa những thành phần cần được bảo vệ cùng nhau bởi invariant. Những đối tượng chỉ liên quan qua tham chiếu hoặc quy trình có thể thuộc Aggregate khác.
+An Aggregate should contain the parts that must be protected together by invariants. Objects related merely via reference or workflow can belong to separate Aggregates.
 
-Ví dụ Order có thể sở hữu OrderLine vì tổng tiền, trạng thái và các quy tắc chỉnh sửa dòng hàng cần được bảo vệ trong ranh giới đơn. Nhưng Customer, Product Catalog, Payment và Shipment thường có vòng đời và trách nhiệm độc lập; Order có thể lưu ID hoặc snapshot cần thiết thay vì nhúng toàn bộ object graph.
+For instance, `Order` may own `OrderLine` because total amount, status, and line-editing rules must be protected inside the order boundary. However, `Customer`, `Product Catalog`, `Payment`, and `Shipment` typically have independent lifecycles and responsibilities; `Order` can store IDs or needed snapshots instead of embedding the full object graph.
 
-### 9.2. Aggregate lớn làm tăng chi phí tải
+### 9.2. Large Aggregates increase loading costs
 
-Một Aggregate có hàng nghìn child Entity có thể gây:
+An Aggregate with thousands of child Entities can cause:
 
-- Nhiều dòng SQL và nhiều dữ liệu truyền qua mạng.
-- Tăng thời gian hydrate object graph.
-- Tăng áp lực bộ nhớ và garbage collection.
-- Tăng thời gian giữ persistence context.
-- Dễ phát sinh N+1 nếu quan hệ sâu được truy cập.
-- Khó phân trang hoặc xử lý từng phần collection.
+- Many SQL rows and large amounts of data transferred over the network.
+- Increased object graph hydration time.
+- Higher memory pressure and garbage collection overhead.
+- Longer persistence context lifetimes.
+- Greater risk of N+1 if deep relationships are accessed.
+- Difficulty paginating or partially processing collections.
 
-Ngay cả khi chỉ thay đổi một thuộc tính nhỏ, ORM có thể phải tải nhiều dữ liệu nếu mapping hoặc hành vi truy cập yêu cầu toàn bộ collection.
+Even when modifying one small attribute, the ORM may have to load extensive data if the mapping or behavior requires the entire collection.
 
-### 9.3. Aggregate lớn làm tăng chi phí ghi
+### 9.3. Large Aggregates increase write costs
 
-Một Aggregate lớn có thể:
+A large Aggregate can:
 
-- Tăng số bản ghi cần insert/update/delete.
-- Tăng thời gian transaction.
-- Tăng khả năng optimistic lock conflict nếu nhiều thao tác cùng sửa Root.
-- Tăng lock contention ở database.
-- Làm việc retry tốn kém vì phải tải và tính toán lại nhiều dữ liệu.
+- Increase the number of rows to insert/update/delete.
+- Lengthen transaction duration.
+- Increase optimistic lock conflicts if multiple operations update the Root simultaneously.
+- Increase database lock contention.
+- Make retries costly because extensive data must be reloaded and recalculated.
 
-Nếu hai use case thay đổi hai phần độc lập của một Aggregate rất lớn nhưng cùng cập nhật version của Root, chúng có thể xung đột dù không sửa cùng child. Đây là tín hiệu cần xem lại ranh giới consistency hoặc cách cập nhật.
+If two use cases modify two independent parts of a massive Aggregate yet both bump the Root's version, they will conflict even without touching the same child. That signals a need to revisit consistency boundaries or update patterns.
 
-### 9.4. Không tách Aggregate chỉ vì số lượng thuộc tính nhiều
+### 9.4. Do not split an Aggregate just because it has many attributes
 
-Một Aggregate có nhiều field không nhất thiết quá lớn. Điều cần quan tâm là số đối tượng liên quan, invariant, khối lượng dữ liệu phải tải và mức độ tranh chấp cập nhật.
+An Aggregate with many fields is not necessarily too large. What matters is the count of related objects, invariants, volume of data loaded, and update contention.
 
-Ngược lại, một Aggregate có ít field nhưng một collection không giới hạn có thể rất tốn kém. Cần đánh giá kích thước dữ liệu và hành vi theo thời gian, không chỉ nhìn số thuộc tính của class.
+Conversely, an Aggregate with few fields yet an unbounded collection can become very expensive. Evaluate data volume and behavior over time, not simply the number of class fields.
 
-## 10. Khi nào nên tách một Aggregate lớn?
+## 10. When Should a Large Aggregate Be Split?
 
-### 10.1. Kiểm tra invariant trước khi tách
+### 10.1. Check invariants before splitting
 
-Hãy hỏi:
+Ask:
 
-- Những child nào phải được thay đổi cùng Root để giữ invariant?
-- Có hành vi nào cần đọc hoặc cập nhật toàn bộ collection không?
-- Một child có vòng đời độc lập không?
-- Có thể tham chiếu child bằng ID thay vì object không?
-- Nếu cập nhật bất đồng bộ, nghiệp vụ có chấp nhận trạng thái chờ không?
+- Which children must be modified together with the Root to uphold invariants?
+- Does any behavior need to read or update the entire collection?
+- Does a child have an independent lifecycle?
+- Can a child be referenced by ID instead of by object?
+- If updated asynchronously, can the business tolerate a pending state?
 
-Nếu hai nhóm dữ liệu không cần thay đổi nguyên tử cùng nhau và có quyền sở hữu riêng, chúng có thể là hai Aggregate.
+If two groups of data do not require atomic updates together and have separate ownership, they may be two distinct Aggregates.
 
-### 10.2. Chuyển quan hệ object thành tham chiếu ID
+### 10.2. Replace object relationships with ID references
 
-Thay vì Order giữ tham chiếu trực tiếp đến một Customer object lớn, có thể lưu CustomerId:
+Instead of `Order` holding a direct reference to a large `Customer` object, store `CustomerId`:
 
 ~~~java
 public class Order {
@@ -611,43 +611,43 @@ public class Order {
 }
 ~~~
 
-Khi cần hiển thị tên khách, query service lấy thông tin Customer qua projection hoặc truy vấn riêng. Khi xác nhận đơn, Order chỉ dùng dữ liệu snapshot hoặc thông tin cần thiết theo chính sách.
+When needing to display the customer's name, a query service fetches `Customer` info via projection or a separate query. When confirming an order, `Order` uses only snapshot data or required fields per policy.
 
-Tham chiếu ID làm rõ Aggregate boundary và tránh tải cả object graph chỉ vì có quan hệ ở mức khái niệm.
+ID references clarify Aggregate boundaries and avoid loading an entire object graph simply because a conceptual relationship exists.
 
-### 10.3. Dùng snapshot khi lịch sử cần giữ giá trị tại thời điểm giao dịch
+### 10.3. Use snapshots when history must preserve values at transaction time
 
-Một OrderLine có thể cần giữ tên sản phẩm, đơn giá và mô tả tại thời điểm đặt hàng. Nếu chỉ tham chiếu ProductId rồi luôn đọc dữ liệu hiện tại, lịch sử đơn có thể thay đổi khi catalog đổi tên hoặc giá.
+An `OrderLine` may need to retain the product name, unit price, and description at order placement time. If it only references `ProductId` and always reads current catalog data, order history would shift whenever the catalog updates names or prices.
 
-Snapshot là dữ liệu được sao chép có chủ đích để bảo toàn ý nghĩa lịch sử. Nó không phải lý do để nhúng toàn bộ Product Aggregate vào Order.
+A snapshot is data intentionally copied to preserve historical meaning. It is not a reason to embed the entire `Product` Aggregate inside `Order`.
 
-### 10.4. Chấp nhận eventual consistency khi phù hợp
+### 10.4. Accept eventual consistency when appropriate
 
-Sau khi tách Aggregate, các thay đổi có thể không còn nằm trong cùng transaction. Một quy trình có thể dùng Domain Event, Process Manager hoặc Saga để phối hợp.
+After splitting Aggregates, changes may no longer reside in a single transaction. A workflow can use Domain Events, a Process Manager, or a Saga to coordinate.
 
-Ví dụ Order được xác nhận trước, sau đó phát OrderConfirmed để hệ thống Fulfillment tạo công việc. Nếu Fulfillment từ chối, quy trình cần trạng thái xử lý và hành động bù trừ theo chính sách.
+For example, `Order` is confirmed first and emits `OrderConfirmed` so Fulfillment creates a job. If Fulfillment rejects it, the workflow requires handling states and compensating actions per policy.
 
-Không nên tách nếu invariant bắt buộc phải được bảo đảm nguyên tử mà chưa có cách thiết kế phù hợp. Ngược lại, không nên giữ một Aggregate khổng lồ chỉ để mọi thay đổi đều nằm trong một transaction.
+Do not split if an invariant strictly requires atomic enforcement and no suitable design alternative exists. Conversely, do not maintain a giant Aggregate solely to keep every change inside one transaction.
 
-## 11. Chọn chiến lược nạp theo từng loại use case
+## 11. Choosing a Fetch Strategy by Use Case Type
 
-| Nhu cầu | Chiến lược thường phù hợp | Điểm cần chú ý |
+| Need | Usually Suitable Strategy | Things to Watch |
 |---|---|---|
-| Chi tiết một Order với một collection vừa phải | JOIN FETCH hoặc EntityGraph | Theo dõi số dòng sau join |
-| Danh sách Order có Customer | Join fetch to-one hoặc DTO projection | Tránh tải collection không cần |
-| Danh sách Order có nhiều dòng hàng | DTO projection hoặc batch fetch | Không join collection lớn khi phân trang |
-| Xử lý batch nhiều Aggregate | Batch size, chunking, projection | Giới hạn persistence context và transaction |
-| Báo cáo tổng hợp | SQL/JPQL aggregate hoặc projection | Không hydrate toàn bộ Entity |
-| Command thay đổi trạng thái | Tải Aggregate đủ để bảo vệ invariant | Kiểm soát transaction và version |
-| Màn hình cần nhiều nguồn dữ liệu | Query service/read model | Không ép một Aggregate sở hữu tất cả dữ liệu |
+| Details of one Order with a moderate collection | `JOIN FETCH` or `EntityGraph` | Monitor row count after joins |
+| List of Orders with Customer | To-one join fetch or DTO projection | Avoid loading unneeded collections |
+| List of Orders with many order lines | DTO projection or batch fetch | Do not join large collections when paginating |
+| Batch-processing many Aggregates | Batch size, chunking, projections | Bound persistence context and transactions |
+| Aggregate summary reports | SQL/JPQL aggregation or projection | Do not hydrate full Entities |
+| State-changing commands | Load enough Aggregate to enforce invariants | Control transactions and versions |
+| Screens needing multiple data sources | Query service/read model | Do not force one Aggregate to own all data |
 
-Đây là các lựa chọn khởi đầu. Cần đo truy vấn và kiểm tra dữ liệu thật trước khi quyết định cuối cùng.
+These are starting points. Measure queries and inspect real data before making final decisions.
 
-## 12. Phát hiện và chẩn đoán N+1
+## 12. Detecting and Diagnosing N+1
 
-### 12.1. Bật SQL logging trong môi trường phát triển
+### 12.1. Enable SQL logging in development
 
-Với Hibernate, có thể bật SQL log và bind parameter log trong profile phát triển hoặc test. Ví dụ cấu hình Spring Boot:
+With Hibernate, enable SQL and bind parameter logging in development or test profiles. Example Spring Boot configuration:
 
 ~~~properties
 spring.jpa.show-sql=false
@@ -655,131 +655,131 @@ logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Tên logger có thể khác theo phiên bản Hibernate. Bind parameter log có thể chứa dữ liệu nhạy cảm; không bật tùy tiện trong production hoặc chia sẻ log chưa được làm sạch.
+Logger names may vary by Hibernate version. Bind parameter logs can contain sensitive data; never enable them casually in production or share unsanitized logs.
 
-### 12.2. Quan sát số câu SQL theo use case
+### 12.2. Observe SQL statement counts per use case
 
-Khi gọi một endpoint hoặc use case, kiểm tra:
+When invoking an endpoint or use case, check:
 
-- Có bao nhiêu câu select được thực thi?
-- Câu nào lặp lại với ID khác nhau?
-- Có truy vấn phát sinh bên trong vòng lặp không?
-- Có quan hệ nào được tải nhưng response không dùng?
-- Số dòng trả về có lớn bất thường không?
+- How many `SELECT` statements execute?
+- Which statements repeat with different IDs?
+- Are queries firing inside loops?
+- Are relationships loaded that the response never uses?
+- Is the returned row count unusually large?
 
-Một chuỗi truy vấn giống nhau chỉ khác tham số ID là dấu hiệu đáng chú ý của N+1.
+A sequence of identical queries differing only by ID parameter is a clear sign of N+1.
 
-### 12.3. Dùng Hibernate Statistics hoặc công cụ quan sát
+### 12.3. Use Hibernate Statistics or observability tools
 
-Hibernate Statistics có thể cung cấp số entity load, collection fetch, query execution và cache hit. Các công cụ như datasource proxy hoặc APM cũng giúp quan sát query count và thời gian.
+Hibernate Statistics can report entity loads, collection fetches, query executions, and cache hits. Tools such as datasource proxies or APMs also help inspect query counts and durations.
 
-Không chỉ đo số query. Một truy vấn join có thể chạy lâu hơn nhiều truy vấn nhỏ nếu nó tạo quá nhiều dòng hoặc thiếu index.
+Do not measure query count alone. A single join query can run slower than several small queries if it generates huge row counts or lacks indexes.
 
-### 12.4. Kiểm tra execution plan và index
+### 12.4. Inspect execution plans and indexes
 
-Khi đã xác định câu SQL chậm, xem execution plan của database:
+Once slow SQL is identified, check the database execution plan:
 
-- Có dùng index phù hợp không?
-- Join có tạo cardinality lớn không?
-- Điều kiện lọc có chọn lọc tốt không?
-- Có sort hoặc scan tốn kém không?
-- Số dòng ước tính có khác xa số dòng thực tế không?
+- Are appropriate indexes used?
+- Does the join create high cardinality?
+- Are filter predicates selective?
+- Are there expensive sorts or scans?
+- Do estimated row counts diverge wildly from actual row counts?
 
-N+1 là vấn đề ở tầng truy cập dữ liệu, nhưng index và execution plan vẫn quyết định chi phí của từng truy vấn.
+N+1 is a data-access layer problem, yet indexes and execution plans still determine each query's cost.
 
-### 12.5. Cẩn thận khi assert query count trong test
+### 12.5. Be careful when asserting query counts in tests
 
-Integration test có thể kiểm tra query count để phát hiện hồi quy N+1. Tuy nhiên, số query có thể thay đổi do cache, flush, phiên bản ORM hoặc cách setup test.
+Integration tests can assert query counts to catch N+1 regressions. However, query counts can shift due to caching, flushing, ORM version, or test setup.
 
-Nếu assert query count, hãy:
+When asserting query counts:
 
-- Dùng database và cấu hình gần production.
-- Xóa hoặc kiểm soát persistence context trước khi đo.
-- Tắt hoặc kiểm soát cache nếu mục tiêu là đo truy vấn thật.
-- Tách truy vấn setup khỏi truy vấn cần kiểm tra.
-- Kiểm tra xu hướng tăng theo số phần tử, không chỉ một con số cứng thiếu ngữ cảnh.
+- Use a database and configuration close to production.
+- Clear or control the persistence context before measuring.
+- Disable or control caches if measuring real queries.
+- Separate setup queries from the queries under test.
+- Verify scaling behavior as item counts grow, not just a rigid magic number without context.
 
-Một test có thể chạy với N=1 và không phát hiện N+1. Nên dùng nhiều phần tử và xác nhận số query không tăng tuyến tính theo N đối với fetch plan đã chọn.
+A test running with N=1 will not expose N+1. Use multiple items and verify query count does not grow linearly with N for the chosen fetch plan.
 
-## 13. Quy trình tối ưu một use case có N+1
+## 13. Process for Optimizing a Use Case with N+1
 
-Có thể thực hiện theo các bước:
+Follow these steps:
 
-1. Xác định use case và dữ liệu thực sự cần trả về.
-2. Tái hiện với tập dữ liệu đủ lớn để nhìn thấy số query tăng.
-3. Bật SQL logging hoặc query metrics để tìm truy vấn lặp.
-4. Xác định association bị truy cập muộn.
-5. Chọn chiến lược: join fetch, EntityGraph, batch fetching hoặc DTO projection.
-6. Kiểm tra phân trang và số dòng kết quả sau join.
-7. Đo lại query count, thời gian, dữ liệu truyền và bộ nhớ.
-8. Chạy test hành vi để bảo đảm kết quả nghiệp vụ không đổi.
-9. Ghi nhận fetch plan tại repository/use case để tránh phụ thuộc vào truy cập ngầm.
+1. Identify the use case and the data actually needed in the output.
+2. Reproduce with a dataset large enough to make query growth visible.
+3. Enable SQL logging or query metrics to spot repeated queries.
+4. Identify which associations are accessed late.
+5. Choose a strategy: join fetch, `EntityGraph`, batch fetching, or DTO projection.
+6. Check pagination and row counts after joins.
+7. Re-measure query count, latency, data transferred, and memory.
+8. Run behavioral tests to ensure business results remain unchanged.
+9. Document the fetch plan at the repository/use case to avoid relying on accidental access.
 
-Không tối ưu dựa trên suy đoán rằng một câu query luôn nhanh hơn nhiều câu query. Hãy dùng số đo và dữ liệu đại diện.
+Do not optimize based on assuming one query is always faster than multiple queries. Use measurements and representative data.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-### Đổi mọi quan hệ sang EAGER
+### Switching all relationships to EAGER
 
-Điều này có thể làm tải dữ liệu thừa và vẫn không ngăn provider phát nhiều select. Hãy dùng fetch plan theo use case.
+This can load redundant data and still fail to stop the provider from issuing multiple selects. Use fetch plans per use case.
 
-### Join fetch tất cả collection
+### Join-fetching all collections
 
-Join nhiều collection tạo tích số dòng, dữ liệu lặp và có thể gặp giới hạn bag của Hibernate. Hãy chọn collection cần thiết và cân nhắc batch hoặc query riêng.
+Joining multiple collections creates a Cartesian product of rows, duplicate data, and may hit Hibernate bag limitations. Pick needed collections and consider batching or separate queries.
 
-### Dùng collection fetch join với pagination
+### Using collection fetch joins with pagination
 
-Phân trang trên dòng join có thể không tương ứng với số Aggregate mong muốn. Hãy dùng projection, phân trang ID trước rồi fetch dữ liệu ở truy vấn sau, hoặc chiến lược batch.
+Paginating over joined rows may not correspond to the desired number of Aggregates. Use projections, paginate IDs first and fetch details in a follow-up query, or use batch strategies.
 
-### Dùng một repository method cho mọi màn hình
+### Using one repository method for every screen
 
-Một truy vấn tải chi tiết có thể không phù hợp với danh sách. Tách query theo nhu cầu và tên gọi rõ ràng.
+A query loading details may not fit a list view. Separate queries by need and name them clearly.
 
-### Tải Aggregate chỉ để hiển thị vài cột
+### Loading an Aggregate just to display a few columns
 
-DTO projection thường tiết kiệm hơn khi không cần hành vi hoặc invariant của Aggregate.
+DTO projections are usually cheaper when Aggregate behavior or invariants are not needed.
 
-### Tách Aggregate chỉ vì muốn giảm số query
+### Splitting Aggregates solely to reduce query counts
 
-Ranh giới Aggregate phải dựa trên invariant và quyền sở hữu nghiệp vụ. Tối ưu query không được làm mất khả năng bảo vệ quy tắc.
+Aggregate boundaries must rest on invariants and business ownership. Query optimization must not compromise rule protection.
 
-### Giữ Aggregate lớn để tránh eventual consistency
+### Keeping massive Aggregates to avoid eventual consistency
 
-Aggregate quá lớn có thể gây lock contention và tải dữ liệu nặng. Nếu các phần có thể thay đổi độc lập, hãy xem xét tách và điều phối theo chính sách.
+Overly large Aggregates cause lock contention and heavy data loads. If parts can evolve independently, consider splitting and coordinating via policy.
 
-### Truy cập lazy association ngoài transaction
+### Accessing lazy associations outside a transaction
 
-Lazy loading có thể thất bại khi persistence context đã đóng. Không nên dựa vào Open Session in View để che giấu fetch plan thiếu rõ ràng. Hãy tải dữ liệu cần thiết trong use case rồi chuyển thành DTO.
+Lazy loading can fail once the persistence context closes. Do not rely on Open Session in View to mask unclear fetch plans. Load needed data inside the use case and convert to DTOs.
 
-### Chỉ đo số query
+### Measuring only query counts
 
-Một câu query khổng lồ vẫn có thể rất chậm. Theo dõi số dòng, thời gian, execution plan, bộ nhớ và dữ liệu truyền.
+A single massive query can still be very slow. Track row counts, latency, execution plans, memory, and network payload.
 
-## 15. Bài tập thực hành: tối ưu màn hình đơn hàng
+## 15. Practical Exercise: Optimizing an Order Screen
 
-Một hệ thống bán hàng có:
+A sales system has:
 
-- Order tham chiếu Customer.
-- Order có collection OrderLine.
-- Mỗi OrderLine tham chiếu Product.
-- Order có collection Payment.
-- Màn hình danh sách hiển thị mã đơn, tên khách, trạng thái, tổng tiền và số dòng hàng.
-- Màn hình chi tiết hiển thị từng dòng hàng, tên sản phẩm và lịch sử thanh toán.
+- `Order` references `Customer`.
+- `Order` has a collection of `OrderLine`.
+- Each `OrderLine` references `Product`.
+- `Order` has a collection of `Payment`.
+- The list screen displays order ID, customer name, status, total amount, and line count.
+- The detail screen displays each order line, product name, and payment history.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết query hiện tại và quan sát SQL khi tải danh sách 50 đơn.
-2. Xác định quan hệ nào gây N+1.
-3. Đề xuất DTO projection cho màn hình danh sách.
-4. Đề xuất fetch plan cho màn hình chi tiết một Order.
-5. Giải thích vì sao không nên join fetch đồng thời lines và payments cho danh sách.
-6. Thiết kế phân trang ID trước rồi nạp collection nếu cần.
-7. Đo số query, số dòng và thời gian trước/sau.
-8. Đánh giá Order Aggregate có đang chứa những đối tượng cần vòng đời độc lập hay không.
+1. Write the current query and observe SQL when loading a list of 50 orders.
+2. Identify which relationships trigger N+1.
+3. Propose a DTO projection for the list screen.
+4. Propose a fetch plan for a single Order's detail screen.
+5. Explain why `lines` and `payments` should not be simultaneously join-fetched for lists.
+6. Design ID-first pagination followed by loading collections if needed.
+7. Measure query counts, row counts, and latency before/after.
+8. Evaluate whether the `Order` Aggregate currently holds objects that need independent lifecycles.
 
-### 15.1. Gợi ý cho màn hình danh sách
+### 15.1. Hint for the list screen
 
-Một projection có thể gồm:
+A projection might include:
 
 ~~~java
 public record OrderListItem(
@@ -793,7 +793,7 @@ public record OrderListItem(
 }
 ~~~
 
-Truy vấn có thể dùng join to-one và phép đếm:
+The query can use a to-one join and a count:
 
 ~~~java
 @Query(
@@ -821,38 +821,37 @@ Page<OrderListItem> findOrderList(
 );
 ~~~
 
-Tùy database và JPA provider, truy vấn phân trang có thể cần count query riêng hoặc tối ưu lại. Cần kiểm tra SQL thực tế và bảo đảm phép đếm không bị nhân bản nếu truy vấn thêm collection khác.
+Depending on the database and JPA provider, paginated queries may need a dedicated count query or further tuning. Inspect actual SQL and ensure counts are not multiplied if additional collections are joined.
 
-### 15.2. Gợi ý cho màn hình chi tiết
+### 15.2. Hint for the detail screen
 
-Với một Order ID, có thể tải Customer và Lines trong một fetch plan, rồi tải Payments bằng truy vấn thứ hai nếu cần. Cách này tránh tích số dòng giữa hai collection.
+For one `Order` ID, load `Customer` and `Lines` in one fetch plan, then load `Payments` in a second query if needed. This avoids a Cartesian product between the two collections.
 
-Nếu Product chỉ cần tên hiển thị, có thể dùng projection riêng cho các Product ID thuộc OrderLine. Nếu cần snapshot tên sản phẩm tại thời điểm đặt hàng, hãy lưu snapshot trong OrderLine theo chính sách lịch sử thay vì phụ thuộc tên hiện tại của Catalog.
+If `Product` only needs a display name, use a separate projection for the `Product` IDs in `OrderLine`. If product names at order placement time must be preserved, store a snapshot on `OrderLine` per historical policy rather than depending on the current Catalog name.
 
-## 16. Checklist thiết kế fetch plan và Aggregate
+## 16. Fetch Plan and Aggregate Design Checklist
 
-Trước khi hoàn thành một use case persistence, hãy kiểm tra:
+Before finalizing a persistence use case, verify:
 
-- Đã xác định chính xác dữ liệu use case cần.
-- Đã hiểu mapping LAZY/EAGER của các association liên quan.
-- Không có truy vấn N+1 khi xử lý tập dữ liệu đại diện.
-- Fetch join chỉ dùng cho association phù hợp và có cardinality kiểm soát được.
-- Không join nhiều collection lớn một cách thiếu cân nhắc.
-- EntityGraph được xác minh bằng SQL thực tế.
-- Batch fetching có batch size được đo lường.
-- DTO projection được dùng cho query chỉ cần dữ liệu đọc.
-- Pagination không bị sai do collection join.
-- Persistence context không bị giữ quá lâu trong batch.
-- Aggregate boundary dựa trên invariant và quyền sở hữu, không chỉ dựa trên quan hệ ORM.
-- Aggregate không tải collection không giới hạn cho mọi hành vi.
-- Các đối tượng có vòng đời độc lập được tham chiếu bằng ID khi phù hợp.
-- Snapshot được dùng khi cần giữ dữ liệu lịch sử.
-- Query count, row count, latency và execution plan đã được xem xét.
-- Có test tích hợp hoặc kiểm tra hiệu năng phù hợp để phát hiện hồi quy.
+- The exact data required by the use case is identified.
+- `LAZY`/`EAGER` mappings of involved associations are understood.
+- No N+1 queries occur when processing representative datasets.
+- Fetch joins are used only for appropriate associations with bounded cardinality.
+- Multiple large collections are not joined without careful consideration.
+- `EntityGraph` behavior is verified with real SQL.
+- Batch fetching uses a benchmarked batch size.
+- DTO projections are used for read-only queries.
+- Pagination is not distorted by collection joins.
+- Persistence contexts are not held open excessively in batches.
+- Aggregate boundaries rely on invariants and ownership, not solely ORM relationships.
+- Aggregates do not load unbounded collections for every behavior.
+- Objects with independent lifecycles are referenced by ID when appropriate.
+- Snapshots are used when historical data must be preserved.
+- Query counts, row counts, latency, and execution plans have been reviewed.
+- Integration tests or performance checks are in place to catch regressions.
 
-## Kết luận
+## Conclusion
 
-N+1 xuất hiện khi ứng dụng tải một tập hợp rồi vô tình phát sinh truy vấn bổ sung cho từng phần tử khi truy cập association. Fetch plan giúp xác định dữ liệu nào cần được nạp cho từng use case. JOIN FETCH, EntityGraph, batch fetching và DTO projection là những lựa chọn khác nhau, mỗi cách có chi phí và giới hạn riêng.
+N+1 arises when an application loads a collection and inadvertently issues extra queries per element while traversing associations. Fetch plans specify which data needs loading for each use case. `JOIN FETCH`, `EntityGraph`, batch fetching, and DTO projections offer different trade-offs, each with its own costs and limits.
 
-Aggregate trong DDD là ranh giới bảo vệ invariant, không phải lời yêu cầu ORM tải toàn bộ cây đối tượng liên quan. Aggregate quá lớn làm tăng chi phí đọc, ghi, bộ nhớ và cạnh tranh cập nhật. Khi tối ưu, hãy giữ quyền sở hữu và quy tắc nghiệp vụ rõ ràng, chọn chiến lược truy vấn theo nhu cầu thực tế và đo cả số truy vấn lẫn lượng dữ liệu được xử lý.
-
+In DDD, an Aggregate is an invariant-protection boundary, not a directive for the ORM to load an entire tree of related objects. Overly large Aggregates inflate read, write, memory, and update-contention costs. When optimizing, keep ownership and business rules clear, choose query strategies based on real needs, and measure both query counts and processed data volume.

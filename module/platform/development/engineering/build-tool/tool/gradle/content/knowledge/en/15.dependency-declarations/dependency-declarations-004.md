@@ -1,25 +1,25 @@
-# testImplementation, testRuntimeOnly và dependency cho bộ kiểm thử trong Gradle
+# testImplementation, testRuntimeOnly, and Test Suite Dependencies in Gradle
 
-## 1. Bối cảnh: test cần dependency riêng với mã sản phẩm
+## 1. Context: Tests Need Dependencies Separate from Production Code
 
-Dự án Java thường có **mã ứng dụng** trong `src/main/java` và **mã kiểm thử** trong `src/test/java`. Phần main được biên dịch và chạy trong môi trường sản phẩm; phần test cần thêm framework kiểm thử, thư viện assertion, mocking và các công cụ chỉ phục vụ kiểm thử. Chúng không nhất thiết cần xuất hiện trên production runtime classpath.
+Java projects typically contain **application code** in `src/main/java` and **test code** in `src/test/java`. The main code is compiled and executed in the production environment; test code requires additional testing frameworks, assertion libraries, mocking tools, and test-only utilities. These do not belong on the production runtime classpath.
 
-Đặt sai scope có thể tạo ra các vấn đề:
+Misplacing scopes can cause several issues:
 
-- Khai báo JUnit/Mockito/AssertJ ở `implementation` khiến thư viện chỉ dành cho test có mặt trong classpath production không cần thiết.
-- Đặt JUnit API ở `testRuntimeOnly` khiến `compileTestJava` không nhận ra `org.junit.jupiter.api.Test`.
-- Chỉ thêm JUnit annotation API mà thiếu **test engine** hoặc **launcher** dẫn đến lỗi khi thực thi test.
-- Dùng `testImplementation` cho runtime driver/plugin không cần lúc compile làm classpath biên dịch lớn hơn cần thiết.
-- Xem `implementation` thay vì `testRuntimeClasspath` và kết luận nhầm về thư viện thực sự được JVM test sử dụng.
-- Dùng `useJUnitPlatform()` rồi cho rằng Gradle tự tải các thành phần runtime của JUnit.
+- Declaring JUnit/Mockito/AssertJ in `implementation` unnecessarily puts test-only libraries onto the production classpath.
+- Placing the JUnit API in `testRuntimeOnly` prevents `compileTestJava` from recognizing `org.junit.jupiter.api.Test`.
+- Adding only the JUnit annotation API without a **test engine** or **launcher** causes failures when executing tests.
+- Using `testImplementation` for a runtime driver or plugin not needed at compile time enlarges the test compile classpath unnecessarily.
+- Inspecting `implementation` instead of `testRuntimeClasspath` leads to wrong conclusions about which libraries the test JVM actually uses.
+- Calling `useJUnitPlatform()` and assuming Gradle automatically downloads all JUnit runtime components.
 
-**Mục tiêu học tập:** đọc được sự khác nhau giữa `testImplementation`, `testRuntimeOnly` và `testCompileOnly`; hiểu test compile/runtime classpaths; cấu hình một project **JUnit Jupiter/Java 17+ chạy được**; phân loại đúng test API và runtime engine/launcher; biết dùng `dependencies`/`dependencyInsight` để tìm lỗi.
+**Learning objectives:** distinguish `testImplementation`, `testRuntimeOnly`, and `testCompileOnly`; understand test compile and runtime classpaths; configure a **working JUnit Jupiter/Java 17+ project**; separate test APIs from runtime engines/launchers; and use `dependencies`/`dependencyInsight` to troubleshoot errors.
 
-Ví dụ dùng **Gradle Groovy DSL** trong `build.gradle`, không phải Kotlin DSL (`build.gradle.kts`). Dùng Wrapper của project; nếu chạy Gradle 9.x, JVM chạy Gradle phải là Java 17+.
+Examples use **Gradle Groovy DSL** in `build.gradle`, not Kotlin DSL (`build.gradle.kts`). Use the project Wrapper; when running Gradle 9.x, the JVM executing Gradle must be Java 17+.
 
-## 2. Khi compile và khi chạy test, Java cần gì?
+## 2. What Does Java Need When Compiling and Running Tests?
 
-Để Gradle thực thi một test Java, có hai giai đoạn:
+For Gradle to execute a Java test, there are two phases:
 
 ```text
 src/main/java           src/test/java
@@ -31,37 +31,37 @@ src/main/java           src/test/java
      +-----------+------------+
                  |
          Gradle Test task
-          (test JVM riêng)
+          (separate test JVM)
                  |
-       XML và HTML test report
+       XML and HTML test reports
 ```
 
-**Compile test** sử dụng `testCompileClasspath`. Compiler phải thấy:
+**Compiling tests** uses `testCompileClasspath`. The compiler must see:
 
-1. Các lớp của project cần kiểm tra, ví dụ `Calculator` ở `src/main/java`.
-2. Annotation `@Test`, `Assertions.assertEquals`, Mockito API hoặc các lớp do test source **import trực tiếp**.
-3. Các compile dependencies khác của test.
+1. Project classes under test, such as `Calculator` in `src/main/java`.
+2. `@Test` annotations, `Assertions.assertEquals`, the Mockito API, or classes **directly imported** by test sources.
+3. Other test compile dependencies.
 
-**Chạy test** sử dụng `testRuntimeClasspath` và compiled main/test classes. Test JVM cần những thành phần phát hiện và chạy test như JUnit Jupiter Engine, JUnit Platform Launcher, các runtime dependencies của ứng dụng và driver/plugin được load động.
+**Running tests** uses `testRuntimeClasspath` along with compiled main and test classes. The test JVM needs test discovery and execution components such as JUnit Jupiter Engine, JUnit Platform Launcher, the application's runtime dependencies, and dynamically loaded drivers or plugins.
 
-Bởi vậy hai classpath **có phần chung** nhưng không đồng nhất. Việc compiler đã compile được `CalculatorTest` **không** bảo đảm Gradle đã có đủ thư viện để chạy test.
+Therefore, the two classpaths **overlap** but are not identical. The fact that the compiler compiled `CalculatorTest` **does not** guarantee Gradle has all libraries required to execute the tests.
 
-## 3. Các configuration do Java plugin cung cấp
+## 3. Configurations Provided by the Java Plugin
 
-Khi áp dụng `plugins { id 'java' }` hoặc `java-library`, Gradle tạo các configuration theo source set `main` và `test`.
+Applying `plugins { id 'java' }` or `java-library` makes Gradle create configurations for the `main` and `test` source sets.
 
-| Configuration | Vai trò | Thường tham gia classpath nào? |
+| Configuration | Role | Which Classpaths Does It Usually Join? |
 | --- | --- | --- |
-| `implementation` | Dependency được mã sản phẩm dùng khi compile và chạy. | `compileClasspath`, `runtimeClasspath` và các test classpaths thừa hưởng dependency main. |
-| `runtimeOnly` | Dependency của mã sản phẩm chỉ cần runtime. | `runtimeClasspath`, đồng thời có thể được test runtime kế thừa. |
-| **`testImplementation`** | Dependency để **compile và chạy test**. | **`testCompileClasspath`**, **`testRuntimeClasspath`**. |
-| **`testRuntimeOnly`** | Dependency chỉ cần **khi chạy test**, không cần để compile. | **`testRuntimeClasspath`**, không tự thêm vào test compile classpath. |
-| `testCompileOnly` | API chỉ cần để compile test, không cần được thêm vào runtime. | `testCompileClasspath`. |
-| `testAnnotationProcessor` | Annotation processor dành cho source test. | Processor path của `compileTestJava`. |
+| `implementation` | Dependencies used by production code to compile and run. | `compileClasspath`, `runtimeClasspath`, and test classpaths inheriting main dependencies. |
+| `runtimeOnly` | Production dependencies needed only at runtime. | `runtimeClasspath`, and also inherited by test runtime. |
+| **`testImplementation`** | Dependencies to **compile and run tests**. | **`testCompileClasspath`**, **`testRuntimeClasspath`**. |
+| **`testRuntimeOnly`** | Dependencies needed only **when running tests**, not for compiling them. | **`testRuntimeClasspath`**, not automatically added to test compile classpath. |
+| `testCompileOnly` | APIs needed only to compile tests, not automatically added to runtime. | `testCompileClasspath`. |
+| `testAnnotationProcessor` | Annotation processors for test sources. | Processor path of `compileTestJava`. |
 
-`testImplementation` và `testRuntimeOnly` là **declarable configurations** (nơi khai báo). Để xem phiên bản/JAR **được giải quyết thực tế**, dùng `testCompileClasspath` và `testRuntimeClasspath` (resolvable configurations). Không dùng một report chỉ trên `testImplementation` như bằng chứng toàn bộ runtime classpath.
+`testImplementation` and `testRuntimeOnly` are **declarable configurations** (places to declare). To see **actual resolved** versions/JARs, inspect `testCompileClasspath` and `testRuntimeClasspath` (resolvable configurations). Do not treat a report on `testImplementation` alone as proof of the entire runtime classpath.
 
-### 3.1. Đường đi của dependency
+### 3.1. Dependency Flow
 
 ```text
 implementation ───────────┐
@@ -77,58 +77,58 @@ main + test compiled classes + testRuntimeClasspath
                     Test task
 ```
 
-Sơ đồ mô tả ý nghĩa kế thừa, không mô phỏng mọi lớp nội bộ của Gradle. `testImplementation` thường mở rộng `implementation`; `testRuntimeOnly` thường mở rộng `runtimeOnly`. Điều này cho phép test gọi được code của ứng dụng và các dependency cần thiết.
+This diagram illustrates inheritance semantics, not every internal Gradle layer. `testImplementation` typically extends `implementation`; `testRuntimeOnly` typically extends `runtimeOnly`. This lets tests invoke application code and its required dependencies.
 
-**Hướng kế thừa không đảo ngược:** JUnit được khai báo ở `testImplementation` **không tự xuất hiện** trên main `compileClasspath` hay `runtimeClasspath`, và không tự được publish cho người tiêu thụ thư viện. Test scopes giúp giữ production dependency graph gọn.
+**Inheritance does not flow backward:** JUnit declared in `testImplementation` **does not appear** on main `compileClasspath` or `runtimeClasspath`, and is not automatically published to consumers of a library. Test scopes keep the production dependency graph clean.
 
-### 3.2. Chọn scope theo cách code sử dụng
+### 3.2. Choosing Scope by How Code Uses It
 
-Hãy đặt câu hỏi: **Mã Java test có import trực tiếp API nào từ dependency không?**
+Ask: **Does the Java test code directly import any API from the dependency?**
 
-- Có: ưu tiên **`testImplementation`** (hoặc `testCompileOnly` trong trường hợp đặc biệt khi runtime có nguồn khác cung cấp).
-- Không, dependency chỉ được framework/JVM load khi chạy: thường là **`testRuntimeOnly`**.
-- Mã production thật sự cần dependency: dùng `implementation` hoặc `runtimeOnly` theo compile/runtime của production.
-- Thư viện chỉ dùng bởi annotation processor của test: `testAnnotationProcessor`.
-- Chỉ biết tên dependency nhưng chưa hiểu cơ chế: tra tài liệu của framework trước khi chọn.
+- Yes: prefer **`testImplementation`** (or `testCompileOnly` in special cases where runtime is supplied elsewhere).
+- No, the dependency is loaded only by a framework or JVM at runtime: usually **`testRuntimeOnly`**.
+- Production code genuinely needs the dependency: use `implementation` or `runtimeOnly` according to production compile/runtime needs.
+- Library used only by a test annotation processor: `testAnnotationProcessor`.
+- Only know the dependency name without understanding its mechanism: check the framework documentation before choosing.
 
-**Ví dụ đối chiếu:**
+**Comparative example:**
 
 ```groovy
 dependencies {
-    // Đúng khi test import JUnit API:
+    // Correct when tests import the JUnit API:
     testImplementation 'org.junit.jupiter:junit-jupiter-api:5.11.4'
 }
 ```
 
-Phản ví dụ khi **chỉ test source** dùng JUnit:
+Counterexample when **only test sources** use JUnit:
 
 ```groovy
 dependencies {
-    // Không nên đưa test framework vào production mặc định:
+    // Do not place a testing framework in production by default:
     implementation 'org.junit.jupiter:junit-jupiter-api:5.11.4'
 }
 ```
 
-Hai đoạn trên là **lựa chọn thay thế**, không dán cả hai vào một script.
+These two snippets are **alternatives**; do not paste both into a single script.
 
-## 4. JUnit Jupiter cần API, engine và launcher
+## 4. JUnit Jupiter Needs API, Engine, and Launcher
 
-JUnit 5 gồm **JUnit Platform**, **JUnit Jupiter** và một hệ engine mở rộng. Khi sử dụng `useJUnitPlatform()`, bản thân Gradle không tự cấp đầy đủ mọi library của JUnit.
+JUnit 5 consists of the **JUnit Platform**, **JUnit Jupiter**, and an extensible engine ecosystem. Calling `useJUnitPlatform()` does not cause Gradle itself to automatically provide every JUnit library.
 
-| Thành phần | Module tiêu biểu | Scope hợp lý |
+| Component | Typical Module | Appropriate Scope |
 | --- | --- | --- |
-| **Jupiter API** | `org.junit.jupiter:junit-jupiter-api` | `testImplementation`: test import `@Test`, `Assertions`. |
-| **Jupiter Engine** | `org.junit.jupiter:junit-jupiter-engine` | `testRuntimeOnly`: JUnit Platform dùng khi tìm/chạy Jupiter tests. |
-| **Platform Launcher** | `org.junit.platform:junit-platform-launcher` | `testRuntimeOnly`: Gradle dùng để tương tác với JUnit Platform. |
-| **Jupiter aggregate** | `org.junit.jupiter:junit-jupiter` | `testImplementation` khi muốn convenience dependency gồm API/engine. |
-| **Vintage Engine** | `org.junit.vintage:junit-vintage-engine` | `testRuntimeOnly` nếu muốn JUnit Platform chạy JUnit 3/4 tests. |
-| **JUnit BOM** | `org.junit:junit-bom` | Version constraints cho JUnit modules, không phải engine riêng. |
+| **Jupiter API** | `org.junit.jupiter:junit-jupiter-api` | `testImplementation`: tests import `@Test`, `Assertions`. |
+| **Jupiter Engine** | `org.junit.jupiter:junit-jupiter-engine` | `testRuntimeOnly`: used by JUnit Platform to discover/run Jupiter tests. |
+| **Platform Launcher** | `org.junit.platform:junit-platform-launcher` | `testRuntimeOnly`: used by Gradle to interact with JUnit Platform. |
+| **Jupiter aggregate** | `org.junit.jupiter:junit-jupiter` | `testImplementation` when a convenience dependency combining API and engine is desired. |
+| **Vintage Engine** | `org.junit.vintage:junit-vintage-engine` | `testRuntimeOnly` if you want JUnit Platform to run JUnit 3/4 tests. |
+| **JUnit BOM** | `org.junit:junit-bom` | Version constraints for JUnit modules, not a standalone engine. |
 
-**JUnit Platform Launcher và Jupiter Engine khác nhau:** launcher là lớp điều phối chạy test; engine hiểu cách khám phá/thực thi Jupiter tests. Khi chỉ có Jupiter API, test source có thể compile nhưng không có nghĩa JVM đã có engine.
+**JUnit Platform Launcher and Jupiter Engine are distinct:** the launcher coordinates test execution; the engine knows how to discover and execute Jupiter tests. Having only Jupiter API allows test sources to compile, yet does not guarantee the JVM has an engine.
 
-Đặc biệt với **Gradle 9.x**, không nên dựa vào một số thư viện nội bộ mà Gradle phiên bản cũ vô tình đưa vào test runtime classpath. Tài liệu Gradle khuyến nghị khai báo **`junit-platform-launcher` tường minh**.
+Particularly with **Gradle 9.x**, do not rely on internal libraries that older Gradle versions happened to place on the test runtime classpath. Gradle documentation recommends declaring **`junit-platform-launcher` explicitly**.
 
-### 4.1. Cấu hình A: tách API / engine / launcher
+### 4.1. Configuration A: Separating API / Engine / Launcher
 
 ```groovy
 dependencies {
@@ -144,9 +144,9 @@ tasks.named('test', Test) {
 }
 ```
 
-JUnit BOM `5.11.4` căn chỉnh các phiên bản Jupiter `5.11.4` và JUnit Platform `1.11.4`. Nhờ BOM đang tham gia test dependency graph, các module theo sau có thể **không ghi version**; nếu bỏ BOM, phải khai báo các version tương thích bằng cách khác. Bài thực hành sẽ sử dụng cách A.
+JUnit BOM `5.11.4` aligns Jupiter `5.11.4` and JUnit Platform `1.11.4`. Because the BOM participates in the test dependency graph, subsequent modules can **omit versions**; if you remove the BOM, you must declare compatible versions by another means. The hands-on lab uses approach A.
 
-### 4.2. Cấu hình B: một Jupiter aggregate dependency
+### 4.2. Configuration B: A Single Jupiter Aggregate Dependency
 
 ```groovy
 dependencies {
@@ -159,13 +159,13 @@ tasks.named('test', Test) {
 }
 ```
 
-Aggregate `junit-jupiter` có các transitive dependency dành cho Jupiter API/engine. Cách B gọn hơn, nhưng kém trực quan khi đang học sự khác nhau giữa compile API và runtime engine. Chọn **một** trong A hoặc B. Những version ở đây là bản đã phát hành dùng cho bài lab, **không được hiểu là phiên bản mới nhất** của JUnit.
+The `junit-jupiter` aggregate pulls in transitive dependencies for Jupiter API and engine. Approach B is shorter, though less explicit when learning the distinction between compile API and runtime engine. Choose **either** A or B. The versions shown here are released versions used for the lab and **should not be assumed to be the latest** JUnit release.
 
-## 5. Bài lab hoàn chỉnh với Java 17+ và Gradle Groovy DSL
+## 5. Complete Hands-On Lab with Java 17+ and Gradle Groovy DSL
 
-### 5.1. Cấu trúc
+### 5.1. Structure
 
-Trong một thư mục mới, dùng Gradle Wrapper phù hợp. Chuẩn bị:
+In a new directory, use an appropriate Gradle Wrapper. Prepare:
 
 ```text
 test-dependency-lab/
@@ -179,7 +179,7 @@ test-dependency-lab/
     └── test/java/example/CalculatorTest.java
 ```
 
-`gradlew` và `gradle/wrapper` được tạo bằng task `gradle wrapper` khi máy đã có Gradle hoặc từ một project đã khởi tạo sẵn; bài không giả định Wrapper tự xuất hiện. Maven Central cần truy cập lần đầu nếu cache thiếu dependency.
+`gradlew` and `gradle/wrapper` are created via `gradle wrapper` when Gradle is installed or copied from an initialized project; the lesson does not assume the Wrapper appears on its own. Maven Central access is needed on the first run if the cache lacks dependencies.
 
 ### 5.2. settings.gradle
 
@@ -199,11 +199,11 @@ repositories {
 }
 
 dependencies {
-    // Test compile: JUnit annotations, assertions và BOM constraints.
+    // Test compile: JUnit annotations, assertions, and BOM constraints.
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter-api'
 
-    // Test runtime: engine và launcher.
+    // Test runtime: engine and launcher.
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
@@ -217,7 +217,7 @@ tasks.named('test', Test) {
 }
 ```
 
-**Giải thích:** plugin `java` tạo source sets `main`/`test` cùng `compileJava`, `compileTestJava`, `test` và `check`. `testImplementation` đặt JUnit API cho compiler test; `testRuntimeOnly` đặt engine và launcher để Gradle chạy test. `useJUnitPlatform` chọn runner; `testLogging` chỉ bật hiển thị kết quả trong console.
+**Explanation:** the `java` plugin creates `main`/`test` source sets along with `compileJava`, `compileTestJava`, `test`, and `check`. `testImplementation` puts the JUnit API on the test compiler path; `testRuntimeOnly` supplies the engine and launcher for Gradle to run tests. `useJUnitPlatform` selects the runner; `testLogging` simply enables console result output.
 
 ### 5.4. src/main/java/example/Calculator.java
 
@@ -242,7 +242,7 @@ public final class Calculator {
 }
 ```
 
-Production source chỉ sử dụng API Java, **không import JUnit**. Việc thêm JUnit ở test scopes không thay đổi tính đúng đắn của `compileJava`.
+Production source uses only standard Java APIs and **does not import JUnit**. Adding JUnit in test scopes does not affect the correctness of `compileJava`.
 
 ### 5.5. src/test/java/example/CalculatorTest.java
 
@@ -271,9 +271,9 @@ class CalculatorTest {
 }
 ```
 
-Hai methods `@Test` có thể là package-private trong JUnit Jupiter. `Assertions` và `Test` đều thuộc Jupiter API; vì chúng được import trong test source nên phải được cung cấp ở **test compile classpath**.
+The two `@Test` methods may be package-private in JUnit Jupiter. `Assertions` and `Test` belong to the Jupiter API; because they are imported in test source, they must be supplied on the **test compile classpath**.
 
-### 5.6. Chạy thật
+### 5.6. Running for Real
 
 Linux/macOS:
 
@@ -287,7 +287,7 @@ Windows PowerShell:
 .\gradlew.bat clean test --console=plain
 ```
 
-Với các file và dependencies đúng, dự án có **2 tests PASS**. Vì `testLogging` có events `passed`, bạn sẽ thấy đoạn đại ý (thứ tự/dạng header có thể khác theo Gradle):
+With the right files and dependencies, the project reports **2 tests PASS**. Since `testLogging` includes `passed` events, you will see output along these lines (exact header order/format may vary by Gradle version):
 
 ```text
 CalculatorTest > addsTwoNumbers() PASSED
@@ -296,15 +296,15 @@ CalculatorTest > rejectsDivisionByZero() PASSED
 BUILD SUCCESSFUL
 ```
 
-Đây là **trích đoạn minh họa**, không phải toàn bộ stdout. Các dòng khởi động daemon, trạng thái task, thời gian và thứ tự test không cố định; mã Java không tự in thông báo. Cơ sở để xác định kết quả:
+This is an **illustrative excerpt**, not the full stdout. Daemon startup lines, task statuses, timings, and test order are not fixed; the Java code itself does not print messages. Basis for determining the result:
 
-- `Calculator.add(2, 3)` trả `5`.
-- `Calculator.divide(4, 0)` ném `IllegalArgumentException` có message chính xác `denominator must not be zero`.
-- JUnit Jupiter chạy hai phương thức có annotation `@Test`.
+- `Calculator.add(2, 3)` returns `5`.
+- `Calculator.divide(4, 0)` throws `IllegalArgumentException` with the exact message `denominator must not be zero`.
+- JUnit Jupiter executes both methods annotated with `@Test`.
 
-Báo cáo kiểm thử chuẩn thường nằm ở `build/reports/tests/test/index.html` (HTML) và `build/test-results/test/` (XML). Trong CI, đẩy những artifacts này lên hệ thống build khi cần kiểm tra thất bại.
+Standard test reports are typically located in `build/reports/tests/test/index.html` (HTML) and `build/test-results/test/` (XML). In CI, upload these artifacts to your build system when investigating failures.
 
-### 5.7. Chạy một test
+### 5.7. Running a Single Test
 
 ```bash
 ./gradlew test --tests example.CalculatorTest.addsTwoNumbers --console=plain
@@ -316,29 +316,29 @@ PowerShell:
 .\gradlew.bat test --tests example.CalculatorTest.addsTwoNumbers --console=plain
 ```
 
-Cờ `--tests` chỉ lọc test cases, **không** thêm/bớt dependency. Nếu Gradle báo task `UP-TO-DATE`, chỉnh source test hoặc dùng `--rerun-tasks` trong lần chẩn đoán; không nhất thiết thêm cờ này vào CI thường xuyên.
+The `--tests` flag only filters test cases; it **does not** add or remove dependencies. If Gradle reports the task `UP-TO-DATE`, edit the test source or use `--rerun-tasks` during a diagnostic run; avoid adding that flag permanently in routine CI.
 
-## 6. Kiểm chứng dependency graph của test
+## 6. Verifying the Test Dependency Graph
 
-Các dòng `dependencies { ... }` là yêu cầu ban đầu. Để biết module/version thực sự được chọn, dùng reports.
+The lines in `dependencies { ... }` are initial requests. To see which modules and versions are actually selected, use reports.
 
-### 6.1. Test compile classpath
+### 6.1. Test Compile Classpath
 
 ```bash
 ./gradlew -q dependencies --configuration testCompileClasspath
 ```
 
-Tìm `org.junit.jupiter:junit-jupiter-api` và `org.junit:junit-bom` (với constraint tham gia chọn phiên bản). Mã test cần thấy API. Jupiter Engine và Platform Launcher trong lab được khai báo ở `testRuntimeOnly`, nên không có lý do để xuất hiện **chỉ bởi các khai báo đó** trên compile classpath; nếu report thực tế cho thấy chúng qua transitive dependencies thì phải truy nguồn đúng đường.
+Look for `org.junit.jupiter:junit-jupiter-api` and `org.junit:junit-bom` (with constraints participating in version selection). Test code needs to see the API. In the lab, Jupiter Engine and Platform Launcher are declared in `testRuntimeOnly`, so there is no reason for them to appear on the compile classpath **solely from those declarations**; if an actual report shows them via transitive dependencies, trace the exact path.
 
-### 6.2. Test runtime classpath
+### 6.2. Test Runtime Classpath
 
 ```bash
 ./gradlew -q dependencies --configuration testRuntimeClasspath
 ```
 
-Tìm đủ `junit-jupiter-api`, `junit-jupiter-engine` và `junit-platform-launcher`. API còn ở runtime vì test code cần nó khi chạy; engine/launcher được thêm từ runtime-only. Với BOM `5.11.4`, phiên bản launcher được chọn là thuộc JUnit Platform dòng `1.11.4`.
+Verify that `junit-jupiter-api`, `junit-jupiter-engine`, and `junit-platform-launcher` are all present. The API remains at runtime because test code needs it during execution; engine and launcher are added from runtime-only. With BOM `5.11.4`, the selected launcher version belongs to the JUnit Platform `1.11.4` line.
 
-Truy nguyên version hoặc đường đưa module vào graph:
+Trace versions or paths bringing modules into the graph:
 
 ```bash
 ./gradlew -q dependencyInsight \
@@ -350,27 +350,27 @@ Truy nguyên version hoặc đường đưa module vào graph:
   --dependency junit-platform-launcher
 ```
 
-`dependencyInsight` hữu ích khi nhiều module cùng yêu cầu version khác nhau, khi có BOM/constraint hoặc đang điều tra runtime mismatch. Đọc cả requested và selected; ký hiệu `(c)` trong dependency tree là **constraint**, không phải bản JAR được tải riêng bởi chính dòng đó.
+`dependencyInsight` is helpful when multiple modules request different versions, when BOMs/constraints are present, or when investigating runtime mismatches. Read both requested and selected versions; the `(c)` marker in a dependency tree denotes a **constraint**, not a standalone JAR downloaded by that line alone.
 
-### 6.3. So với production runtime
+### 6.3. Comparing Against Production Runtime
 
 ```bash
 ./gradlew -q dependencies --configuration runtimeClasspath
 ```
 
-Trong **lab chưa có production dependencies**, main `runtimeClasspath` không chứa các JUnit libraries chỉ khai báo ở test scopes. Nếu report production của một project lớn vẫn có JUnit, nguyên nhân có thể là một library production khác kéo nó vào; dùng `dependencyInsight` trước khi kết luận scope bị rò rỉ.
+In a **lab without production dependencies**, main `runtimeClasspath` contains none of the JUnit libraries declared in test scopes. If a large project's production report still includes JUnit, another production library may be pulling it in; run `dependencyInsight` before assuming scope leakage.
 
-**Cần nhớ:** `testImplementation` và `testRuntimeOnly` là nơi **khai báo**, còn `testCompileClasspath` và `testRuntimeClasspath` là nơi nên **resolve để chẩn đoán**. Khi lỗi ở project `:app`, dùng `:app:dependencies`, không đọc nhầm report root.
+**Remember:** `testImplementation` and `testRuntimeOnly` are where you **declare**, whereas `testCompileClasspath` and `testRuntimeClasspath` are what you **resolve to diagnose**. When a failure occurs in project `:app`, run `:app:dependencies` rather than reading the root report by mistake.
 
-## 7. Vì sao engine/launcher thường là testRuntimeOnly?
+## 7. Why Are Engine and Launcher Usually testRuntimeOnly?
 
-Đặt câu hỏi **ai gọi các class đó?**
+Ask **who calls those classes?**
 
-- Test source của bạn import `org.junit.jupiter.api.Test`, `Assertions` → compiler cần Jupiter API → `testImplementation`.
-- JUnit Platform phát hiện engine khi JVM chạy test → engine không cần làm API mà test source import → `testRuntimeOnly`.
-- Gradle gọi Platform Launcher để điều khiển việc thực thi → launcher không cần cho compile test source → `testRuntimeOnly`.
+- Your test source imports `org.junit.jupiter.api.Test`, `Assertions` → compiler needs Jupiter API → `testImplementation`.
+- JUnit Platform discovers the engine when the test JVM runs → the engine does not need to be an API imported by test sources → `testRuntimeOnly`.
+- Gradle invokes Platform Launcher to drive execution → the launcher is not needed to compile test sources → `testRuntimeOnly`.
 
-Một biến thể không dùng BOM, với version explicit:
+A variant without BOM, using explicit versions:
 
 ```groovy
 dependencies {
@@ -380,41 +380,41 @@ dependencies {
 }
 ```
 
-Đây là **đoạn thay thế** cho `dependencies` trong lab, không thêm trùng. Nếu bạn đưa engine hoặc launcher vào `testImplementation`, test vẫn có thể chạy do testImplementation góp vào runtime, nhưng classpath compile test chứa runtime infrastructure không cần thiết. Mục tiêu tách scope là diễn tả đúng dependency role, không phải chỉ làm build chạy được bằng mọi giá.
+This is an **alternative** to the `dependencies` block in the lab; do not duplicate both. If you place the engine or launcher into `testImplementation`, tests can still run because `testImplementation` contributes to runtime, but the test compile classpath ends up holding unnecessary runtime infrastructure. Separating scopes accurately expresses dependency roles rather than just making the build pass at any cost.
 
-### 7.1. Một driver chỉ được load động khi test chạy
+### 7.1. A Driver Loaded Dynamically Only During Test Execution
 
-Thư viện driver H2 có thể dùng qua `DriverManager` của Java:
+The H2 driver library can be used via Java's `DriverManager`:
 
 ```groovy
 dependencies {
-    // Ví dụ mở rộng, không cần cho CalculatorTest.
+    // Extended example, not needed for CalculatorTest.
     testRuntimeOnly 'com.h2database:h2:2.3.232'
 }
 ```
 
-Test có thể chỉ import `java.sql.DriverManager`, rồi mở kết nối `jdbc:h2:mem:demo`. Implementation của JDBC driver được đăng ký bằng SPI trên runtime classpath; compiler không cần biết class H2 cụ thể.
+Tests can import only `java.sql.DriverManager` and open a `jdbc:h2:mem:demo` connection. The JDBC driver implementation is registered via SPI on the runtime classpath; the compiler does not need to know the concrete H2 class.
 
-**Nếu test source import trực tiếp `org.h2.Driver`** thì trường hợp đổi: compiler cần dependency đó → dùng `testImplementation`. Không chọn scope chỉ dựa vào nhãn “driver”; chọn theo cách code thực sự tham chiếu nó.
+**If test source directly imports `org.h2.Driver`**, the situation changes: the compiler needs that dependency → use `testImplementation`. Do not pick a scope solely based on a "driver" label; pick it based on how code actually references it.
 
-### 7.2. Mockito, AssertJ và test helpers
+### 7.2. Mockito, AssertJ, and Test Helpers
 
-Nếu test viết:
+If tests write:
 
 ```java
 import static org.mockito.Mockito.mock;
 import static org.assertj.core.api.Assertions.assertThat;
 ```
 
-Mockito/AssertJ cung cấp API mà compiler thấy trong **test source**, nên thường thuộc `testImplementation`. Đoạn này chỉ minh họa việc chọn scope; muốn chạy cần thêm đúng Mockito/AssertJ modules và test body thực tế, không chèn hai imports này vào `CalculatorTest` của lab khi chưa khai báo dependencies.
+Mockito and AssertJ expose APIs seen by the compiler in **test source**, so they normally belong in `testImplementation`. This snippet only illustrates scope selection; running it requires adding the right Mockito/AssertJ modules and real test bodies, so do not paste these two imports into the lab's `CalculatorTest` without declaring the dependencies.
 
-Với frameworks có plugin/engine runtime riêng, hãy dùng đúng tài liệu của framework để tách compile API và runtime implementation.
+For frameworks with separate runtime plugins or engines, consult the framework's documentation to separate compile APIs from runtime implementations.
 
-## 8. Các bộ kiểm thử khác: JUnit 4, Vintage và TestNG
+## 8. Other Test Suites: JUnit 4, Vintage, and TestNG
 
-Những mẫu sau là **các lựa chọn thay thế**, không được ghép tự động với lab JUnit Jupiter.
+The following patterns are **alternatives** and must not be blindly combined with the JUnit Jupiter lab.
 
-### 8.1. JUnit 4 thuần
+### 8.1. Plain JUnit 4
 
 ```groovy
 dependencies {
@@ -426,9 +426,9 @@ tasks.named('test', Test) {
 }
 ```
 
-JUnit 4 dùng `org.junit.Test`, không phải `org.junit.jupiter.api.Test`. Khi chạy JUnit 4 theo cơ chế truyền thống, không cần Jupiter engine hoặc Platform launcher chỉ vì test dùng annotation JUnit 4.
+JUnit 4 uses `org.junit.Test`, not `org.junit.jupiter.api.Test`. When running JUnit 4 through its traditional runner, neither Jupiter engine nor Platform launcher is needed simply because tests use JUnit 4 annotations.
 
-### 8.2. Chạy test JUnit 4 bằng JUnit Platform/Vintage
+### 8.2. Running JUnit 4 Tests on JUnit Platform/Vintage
 
 ```groovy
 dependencies {
@@ -445,7 +445,7 @@ tasks.named('test', Test) {
 }
 ```
 
-`junit-vintage-engine` chỉ cần runtime; nó nhận diện JUnit 3/4 tests. Test source kiểu cũ vẫn cần `junit:junit` để compile imports của JUnit 4.
+`junit-vintage-engine` is needed only at runtime; it discovers JUnit 3/4 tests. Legacy test sources still need `junit:junit` to compile JUnit 4 imports.
 
 ### 8.3. TestNG
 
@@ -459,21 +459,21 @@ tasks.named('test', Test) {
 }
 ```
 
-Với TestNG, dùng `useTestNG()` thay vì mặc định dùng `useJUnitPlatform()`. Tùy framework, các adapters bổ sung có thể cần ở test runtime. Hãy phân biệt **test runner** của Gradle với **dependency modules** của framework.
+With TestNG, use `useTestNG()` instead of defaulting to `useJUnitPlatform()`. Depending on the framework, additional adapters may be needed at test runtime. Distinguish Gradle's **test runner** from the framework's **dependency modules**.
 
-## 9. Nhiều source sets và bộ integration tests
+## 9. Multiple Source Sets and Integration Test Suites
 
-### 9.1. Không mặc định test suite mới dùng classpath của test cũ
+### 9.1. Do Not Assume a New Test Suite Uses the Old Test Classpath
 
-Java plugin tạo source set `test` chuẩn. Một source set khác như `integrationTest` có thể tạo ra các configuration như `integrationTestImplementation`, `integrationTestRuntimeOnly` khi được định nghĩa. JVM Test Suite plugin cũng cho phép mô tả các suite riêng.
+The Java plugin creates the standard `test` source set. Another source set such as `integrationTest` can produce configurations like `integrationTestImplementation` and `integrationTestRuntimeOnly` when defined. The JVM Test Suite plugin also allows defining separate suites.
 
-Với một task `Test` tự tạo, phải cung cấp đúng **testClassesDirs** và **classpath** của suite. Gradle 9 đã bỏ một convention cũ khiến `tasks.register('otherTest', Test)` mặc nhiên dùng classes/classpath của source set `test`; khi nâng Gradle, viết task mới mà quên cấu hình có thể dẫn tới không chạy test như mong đợi.
+For a custom `Test` task, you must supply the suite's proper **testClassesDirs** and **classpath**. Gradle 9 removed a legacy convention that caused `tasks.register('otherTest', Test)` to default to the `test` source set's classes and classpath; when upgrading Gradle, creating a new task without configuring these can result in tests not running as expected.
 
-Bộ integration test có thể cần driver thật, container libraries hoặc endpoint, trong khi unit test dùng mocks. Tách dependencies theo suite để tránh kéo mọi integration tool vào runtime của unit tests.
+An integration test suite may need real drivers, container libraries, or endpoints, whereas unit tests use mocks. Separate dependencies per suite so integration tools are not dragged into the unit test runtime.
 
-### 9.2. Test fixtures chia sẻ cho nhiều module
+### 9.2. Sharing Test Fixtures Across Multiple Modules
 
-Nếu nhóm có thư viện test helpers dùng chung, plugin `java-test-fixtures` tạo source set fixtures và các configuration test-fixture scopes:
+If a team maintains shared test helpers, the `java-test-fixtures` plugin creates a fixtures source set and test-fixture dependency scopes:
 
 ```groovy
 plugins {
@@ -482,7 +482,7 @@ plugins {
 }
 ```
 
-Trong project khác có `:shared` dùng plugin đó, có thể tiêu thụ fixtures:
+In another project, if `:shared` applies that plugin, consumers can use its fixtures:
 
 ```groovy
 dependencies {
@@ -490,11 +490,11 @@ dependencies {
 }
 ```
 
-Đây là **ví dụ multi-project**, không phải build script chạy độc lập trong lab Calculator. Không đưa fixture dependencies vào `implementation` của sản phẩm chỉ vì tests cần helper.
+This is a **multi-project example**, not a standalone build script for the Calculator lab. Do not put fixture dependencies into production `implementation` merely because tests need helpers.
 
-## 10. BOM, version catalog và tính tái lập
+## 10. BOMs, Version Catalogs, and Reproducibility
 
-BOM giúp căn chỉnh version giữa các module trong cùng một hệ sinh thái. Ví dụ:
+A BOM aligns versions across modules within the same ecosystem. For example:
 
 ```groovy
 dependencies {
@@ -505,81 +505,81 @@ dependencies {
 }
 ```
 
-JUnit Jupiter `5.11.4` tương ứng JUnit Platform `1.11.4`, không phải hai library cùng số `5.11.4`. BOM không tự làm runtime có engine/launcher; nó chỉ cung cấp constraints **cho modules đã được yêu cầu**.
+JUnit Jupiter `5.11.4` corresponds to JUnit Platform `1.11.4`, not two libraries sharing the `5.11.4` number. A BOM does not put the engine/launcher onto the runtime on its own; it only provides constraints **for modules that have already been requested**.
 
-Các dự án lớn có thể dùng `gradle/libs.versions.toml` (version catalog) để quản lý tọa độ; điều đó không thay thế việc xác minh selected versions trong resolved graphs. Tránh dùng `+` như `5.+` nếu build cần reproducibility. Nếu dùng dependency locking, kiểm tra lockfiles phù hợp trước/sau khi thay đổi và tránh tự chạy `--write-locks` khi chỉ cần xem báo cáo, vì cờ này có thể thay đổi file.
+Large projects can use `gradle/libs.versions.toml` (version catalogs) to centralize coordinates; that does not replace checking selected versions in resolved graphs. Avoid `+` selectors like `5.+` when builds require reproducibility. If dependency locking is enabled, inspect the appropriate lockfiles before and after changes and avoid running `--write-locks` when you only want to view reports, as that flag modifies files.
 
-Khi dùng CI, pin Gradle Wrapper, dùng JDK phù hợp và kiểm tra các test frameworks sau nâng cấp. Một engine mới với launcher quá cũ có thể phát sinh lỗi runtime dù compiler hoàn toàn chấp nhận API.
+In CI, pin the Gradle Wrapper, use an appropriate JDK, and verify test frameworks after upgrades. A newer engine paired with an outdated launcher can raise runtime errors even though the compiler accepts the API without issue.
 
-## 11. Lỗi thường gặp: chọn đúng classpath trước khi sửa
+## 11. Common Errors: Pick the Right Classpath Before Fixing
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách chẩn đoán/sửa |
+| Symptom | Common Cause | How to Diagnose / Fix |
 | --- | --- | --- |
-| `package org.junit.jupiter.api does not exist` khi compile test | API JUnit không nằm trên test compile classpath. | `testImplementation` Jupiter API, kiểm tra BOM/version và `testCompileClasspath`. |
-| Test compile pass nhưng test runtime fail | Có API nhưng thiếu engine/launcher/driver. | Xem `testRuntimeClasspath`, thông báo lỗi và phiên bản đã chọn. |
-| Không có `TestEngine` thích hợp | Chưa có Jupiter Engine trong test runtime. | Dùng `testRuntimeOnly` cho engine hoặc aggregate Jupiter. |
-| Gradle báo lỗi launcher/Platform khi chạy test | Thiếu hoặc không tương thích Launcher. | Khai báo `junit-platform-launcher` tại `testRuntimeOnly`, dùng BOM/versions đúng. |
-| Test dùng Jupiter annotations nhưng không được phát hiện | Chưa `useJUnitPlatform()`, sai source path hoặc filter. | Kiểm tra Test task, source set, annotations và `--tests`. |
-| Test cần JUnit 4 nhưng runner là Platform | Chưa có Vintage Engine. | Dùng `useJUnit()` cho JUnit 4 thuần hoặc thêm Vintage Engine. |
-| Test import Mockito nhưng khai báo `testRuntimeOnly` | Compiler không có Mockito API. | Đổi sang `testImplementation`. |
-| Main runtime có JUnit không cần thiết | JUnit bị đưa vào `implementation` hoặc kéo bắc cầu. | Đọc `runtimeClasspath` và truy nguồn, sửa scope theo nhu cầu. |
-| Test chạy trong IDE nhưng fail qua Wrapper | IDE có classpath khác hoặc cache cũ. | Dùng `./gradlew clean test` làm chuẩn và xem resolved classpaths. |
-| Unit tests pass nhưng integration tests thiếu library | Suite khác có dependencies riêng. | Cấu hình `integrationTestImplementation`/`integrationTestRuntimeOnly` tương ứng. |
-| Chạy test ở root trong multi-project nhưng lỗi ở subproject | Report sai project. | Chạy `:module:test` và `:module:dependencies`. |
-| Test không chạy lại | Task `UP-TO-DATE` hoặc filter không khớp. | Kiểm tra task outcome; thử `--rerun-tasks` chỉ khi điều tra. |
+| `package org.junit.jupiter.api does not exist` when compiling tests | JUnit API is not on the test compile classpath. | Add Jupiter API to `testImplementation`, check BOM/version and `testCompileClasspath`. |
+| Test compile passes but test runtime fails | API is present, but engine/launcher/driver is missing. | Check `testRuntimeClasspath`, error messages, and selected versions. |
+| No suitable `TestEngine` found | Jupiter Engine missing from test runtime. | Add the engine or Jupiter aggregate to `testRuntimeOnly` / `testImplementation`. |
+| Gradle reports a launcher/Platform error when running tests | Missing or incompatible Launcher. | Declare `junit-platform-launcher` in `testRuntimeOnly`, use aligned BOM/versions. |
+| Tests use Jupiter annotations but are not discovered | Missing `useJUnitPlatform()`, wrong source path, or filter. | Check the Test task, source set, annotations, and `--tests`. |
+| Tests need JUnit 4 while runner is Platform | Missing Vintage Engine. | Use `useJUnit()` for pure JUnit 4 or add Vintage Engine. |
+| Tests import Mockito yet declared `testRuntimeOnly` | Compiler lacks Mockito API. | Change to `testImplementation`. |
+| Main runtime contains unnecessary JUnit | JUnit placed in `implementation` or pulled transitively. | Inspect `runtimeClasspath`, trace the source, and adjust scopes as needed. |
+| Tests pass in IDE but fail via Wrapper | IDE uses a different classpath or stale cache. | Use `./gradlew clean test` as the source of truth and inspect resolved classpaths. |
+| Unit tests pass while integration tests lack libraries | Different suites have separate dependencies. | Configure `integrationTestImplementation`/`integrationTestRuntimeOnly` accordingly. |
+| Running tests at root in multi-project while failure is in subproject | Checking the wrong project's report. | Run `:module:test` and `:module:dependencies`. |
+| Tests do not re-run | Task is `UP-TO-DATE` or filter matches nothing. | Inspect task outcome; use `--rerun-tasks` only while investigating. |
 
-### 11.1. Quy trình tìm lỗi cụ thể
+### 11.1. Concrete Troubleshooting Workflow
 
-1. Xác định lỗi ở `compileTestJava` hay `test`; ghi module/project path.
-2. Với compile error, kiểm tra imports và `testCompileClasspath`.
-3. Với runtime error, kiểm tra `testRuntimeClasspath`, engine/launcher và các driver.
-4. Dùng `dependencyInsight` trên dependency nghi vấn để xem selected version và constraint.
-5. Thay **một** khai báo/scope/version có lý do, rồi chạy lại `./gradlew clean test`.
-6. Đọc production `runtimeClasspath` nếu bạn vừa di chuyển một test dependency khỏi `implementation`, đảm bảo test library không xuất hiện ở môi trường chính ngoài chủ đích.
+1. Determine whether the error happens in `compileTestJava` or `test`; note the module/project path.
+2. For compile errors, inspect imports and `testCompileClasspath`.
+3. For runtime errors, inspect `testRuntimeClasspath`, engines/launchers, and drivers.
+4. Run `dependencyInsight` on the suspect dependency to see the selected version and constraints.
+5. Change **one** justified declaration, scope, or version, then re-run `./gradlew clean test`.
+6. Check production `runtimeClasspath` if you moved a test dependency out of `implementation`, confirming the test library no longer leaks into main runtime unintentionally.
 
-## 12. Bài tập và đáp án tự kiểm tra
+## 12. Exercises and Self-Check Answers
 
-**Bài 1 — Phân loại:** chọn `testImplementation` hay `testRuntimeOnly` cho (a) Jupiter `@Test`, (b) Jupiter Engine, (c) Platform Launcher, (d) AssertJ `assertThat`, (e) H2 JDBC driver dùng qua `DriverManager` mà không import H2. Đáp án tương ứng: (a) implementation test, (b) runtime-only, (c) runtime-only, (d) implementation test, (e) runtime-only.
+**Exercise 1 — Classification:** choose `testImplementation` or `testRuntimeOnly` for (a) Jupiter `@Test`, (b) Jupiter Engine, (c) Platform Launcher, (d) AssertJ `assertThat`, (e) H2 JDBC driver used via `DriverManager` without importing H2. Corresponding answers: (a) testImplementation, (b) testRuntimeOnly, (c) testRuntimeOnly, (d) testImplementation, (e) testRuntimeOnly.
 
-**Bài 2 — Thiếu API:** trong bản sao lab, xóa `testImplementation 'org.junit.jupiter:junit-jupiter-api'` rồi chạy `./gradlew compileTestJava`. Vì sao compiler báo thiếu package Jupiter? Khôi phục file trước khi thử tiếp.
+**Exercise 2 — Missing API:** in a copy of the lab, remove `testImplementation 'org.junit.jupiter:junit-jupiter-api'` and run `./gradlew compileTestJava`. Why does the compiler report a missing Jupiter package? Restore the file before continuing.
 
-**Bài 3 — Thiếu engine:** trong mẫu A, bỏ Jupiter Engine rồi chạy test và quan sát error. Nếu một project khác có engine qua transitive Jupiter aggregate, dùng `dependencyInsight` để xác minh, đừng đoán từ một dòng script. Khôi phục trước khi thử phần sau.
+**Exercise 3 — Missing engine:** in pattern A, remove Jupiter Engine, run tests, and observe the error. If another project receives the engine transitively via the Jupiter aggregate, run `dependencyInsight` to verify rather than guessing from one script line. Restore before proceeding.
 
-**Bài 4 — Launcher:** xóa launcher runtime trong bản sao lab, chạy bằng Gradle 9 và đọc `testRuntimeClasspath`. Vì sao `useJUnitPlatform()` không tự thay thế dependency launcher?
+**Exercise 4 — Launcher:** remove the runtime launcher in a copy of the lab, run with Gradle 9, and inspect `testRuntimeClasspath`. Why does `useJUnitPlatform()` not automatically replace the launcher dependency?
 
-**Bài 5 — Hai classpaths:** so sánh `testCompileClasspath` và `testRuntimeClasspath`, tìm API, Engine, Launcher. Vì sao không nên dùng `testImplementation` làm report resolved duy nhất?
+**Exercise 5 — Two classpaths:** compare `testCompileClasspath` and `testRuntimeClasspath`, locating the API, Engine, and Launcher. Why should `testImplementation` not be used as the sole resolved report?
 
-**Bài 6 — BOM:** từ JUnit BOM `5.11.4`, giải thích vì sao Platform Launcher có version `1.11.4` chứ không phải `5.11.4`, và đâu là nguồn quyết định version cuối.
+**Exercise 6 — BOM:** given JUnit BOM `5.11.4`, explain why Platform Launcher resolves to version `1.11.4` instead of `5.11.4`, and what determines the final version.
 
-**Bài 7 — Giới hạn phạm vi:** chuyển JUnit API sang `implementation` trong bản sao, so sánh main `runtimeClasspath` before/after. Vì sao cấu hình này không phù hợp nếu chỉ `src/test/java` cần API?
+**Exercise 7 — Scope boundaries:** move the JUnit API to `implementation` in a copy, and compare main `runtimeClasspath` before and after. Why is this configuration inappropriate when only `src/test/java` needs the API?
 
-**Bài 8 — Một test:** chạy `./gradlew test --tests example.CalculatorTest.rejectsDivisionByZero`. Test nào được chọn? Tham số `--tests` có đổi dependency không?
+**Exercise 8 — Single test:** run `./gradlew test --tests example.CalculatorTest.rejectsDivisionByZero`. Which test is selected? Does the `--tests` option alter dependencies?
 
-**Bài 9 — Multi-project:** giả sử lỗi xảy ra ở `:service:test`. Cần chạy `:service:dependencies --configuration testRuntimeClasspath` thay vì báo cáo root không? Vì sao?
+**Exercise 9 — Multi-project:** suppose a failure occurs in `:service:test`. Should you run `:service:dependencies --configuration testRuntimeClasspath` instead of the root report? Why?
 
-### Câu hỏi ngắn
+### Short Questions
 
-1. **`testImplementation` có tham gia runtime test không?** Có, không chỉ compile.
-2. **`testRuntimeOnly` có giúp compile annotation `@Test` không?** Không.
-3. **JUnit Platform có chạy Jupiter tests mà không có engine nào không?** Không.
-4. **`useJUnitPlatform()` có tự thêm JUnit libraries không?** Không.
-5. **Nếu test source import Mockito API, scope thích hợp?** `testImplementation`.
-6. **JUnit dependency trong test scopes có tự bị publish sang consumer của library?** Không theo cấu hình test mặc định.
-7. **Nơi xem toàn bộ runtime dependencies của test?** `testRuntimeClasspath`.
-8. **Nơi xem HTML và XML test reports?** `build/reports/tests/test/` và `build/test-results/test/`.
-9. **Có cần nhét JUnit vào `implementation` để chạy test không?** Không.
-10. **Nếu có suite integrationTest riêng, nó có thể cần runtime dependencies riêng không?** Có; cấu hình theo suite.
+1. **Does `testImplementation` participate in test runtime?** Yes, not just compile.
+2. **Does `testRuntimeOnly` help compile `@Test` annotations?** No.
+3. **Can JUnit Platform run Jupiter tests without any engine?** No.
+4. **Does `useJUnitPlatform()` automatically add JUnit libraries?** No.
+5. **If test sources import the Mockito API, what is the appropriate scope?** `testImplementation`.
+6. **Are JUnit dependencies in test scopes automatically published to a library's consumers?** No, under default test configuration.
+7. **Where do you inspect all test runtime dependencies?** `testRuntimeClasspath`.
+8. **Where are HTML and XML test reports located?** `build/reports/tests/test/` and `build/test-results/test/`.
+9. **Do you need to put JUnit into `implementation` to run tests?** No.
+10. **If you have a separate integrationTest suite, might it need separate runtime dependencies?** Yes; configure them per suite.
 
-## 13. Tham khảo
+## 13. References
 
-- **Gradle — Testing in Java & JVM Projects:** Test task, JUnit Platform, Jupiter, Vintage, launcher và classpath: https://docs.gradle.org/current/userguide/java_testing.html
-- **Gradle — The Java Library Plugin:** các configuration `testImplementation`, `testRuntimeOnly` và các resolved classpaths: https://docs.gradle.org/current/userguide/java_library_plugin.html
+- **Gradle — Testing in Java & JVM Projects:** Test task, JUnit Platform, Jupiter, Vintage, launcher, and classpaths: https://docs.gradle.org/current/userguide/java_testing.html
+- **Gradle — The Java Library Plugin:** `testImplementation`, `testRuntimeOnly` configurations and resolved classpaths: https://docs.gradle.org/current/userguide/java_library_plugin.html
 - **Gradle — Creating Dependency Configurations:** declarable/resolvable/consumable, source sets: https://docs.gradle.org/current/userguide/declaring_configurations.html
 - **Gradle — Building Java & JVM Projects:** Java dependency scopes: https://docs.gradle.org/current/userguide/building_java_projects.html
-- **Gradle — Platforms (BOM):** phiên bản được ràng buộc và căn chỉnh: https://docs.gradle.org/current/userguide/platforms.html
+- **Gradle — Platforms (BOM):** constrained and aligned versions: https://docs.gradle.org/current/userguide/platforms.html
 - **Gradle — Viewing Dependencies:** `dependencies`, `dependencyInsight`: https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html
-- **Gradle — Upgrading to Gradle 9:** các thay đổi test classpath và Test task: https://docs.gradle.org/current/userguide/upgrading_major_version_9.html
+- **Gradle — Upgrading to Gradle 9:** test classpath and Test task changes: https://docs.gradle.org/current/userguide/upgrading_major_version_9.html
 - **JUnit 5 User Guide:** https://docs.junit.org/5.11.4/user-guide/
-- **JUnit BOM 5.11.4 trên Maven Central:** https://central.sonatype.com/artifact/org.junit/junit-bom/5.11.4
+- **JUnit BOM 5.11.4 on Maven Central:** https://central.sonatype.com/artifact/org.junit/junit-bom/5.11.4
 
-**Kết luận:** `testImplementation` là nơi khai báo API mà mã test cần ở compile và runtime; `testRuntimeOnly` là nơi khai báo engine, launcher, driver và plugin chỉ dùng khi JVM thực thi test. Chọn scope theo cách thư viện được sử dụng, áp dụng JUnit BOM/versions nhất quán, kiểm tra `testCompileClasspath` và `testRuntimeClasspath` rồi chạy `./gradlew test` để xác thực.
+**Conclusion:** `testImplementation` is where you declare APIs that test code needs at compile time and runtime; `testRuntimeOnly` is where you declare engines, launchers, drivers, and plugins used only when the JVM executes tests. Choose scopes according to how each library is used, apply consistent JUnit BOM/versions, verify `testCompileClasspath` and `testRuntimeClasspath`, and run `./gradlew test` to validate.

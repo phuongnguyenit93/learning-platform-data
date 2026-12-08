@@ -1,58 +1,58 @@
-# Quy ước đặt tên target, property, path ID và macro trong Apache Ant
+# Naming Conventions for Targets, Properties, Path IDs, and Macros in Apache Ant
 
-## 1. Vì sao đặt tên là một phần của bảo trì build?
+## 1. Why Is Naming Part of Build Maintenance?
 
-Với **Apache Ant**, một dự án nhỏ có thể bắt đầu bằng vài target trong một tệp `build.xml`. Khi dự án phát triển, nhiều người cùng sửa quy trình biên dịch, kiểm thử, đóng gói và chạy CI, các tên không nhất quán bắt đầu gây lỗi khó phát hiện:
+With **Apache Ant**, a small project might start with a few targets in a single `build.xml` file. As the project grows and multiple people edit the compilation, testing, packaging, and CI workflows, inconsistent names begin causing hard-to-spot errors:
 
-- Target `make`, `build` và `compileAll` có tên khác nhau nhưng cùng thực hiện biên dịch.
-- Property `dir`, `buildDir` và `output.path` cùng chỉ tới một thư mục.
-- Một `<path>` có `id="cp"` khiến người đọc không biết đó là compile classpath hay runtime classpath.
-- Macro `doStuff` không cho biết thao tác gì, trong khi người gọi nhầm nó với một target có thể chạy trực tiếp bằng `ant`.
-- Một tệp Ant nhập (import) thêm target cùng tên, làm thay đổi đường đi build hoặc tạo xung đột.
+- Targets `make`, `build`, and `compileAll` have different names but all perform compilation.
+- Properties `dir`, `buildDir`, and `output.path` all point to the same directory.
+- A `<path>` with `id="cp"` leaves readers unsure whether it is the compile classpath or the runtime classpath.
+- A macro `doStuff` does not indicate what operation it performs, while callers confuse it with a target that can be run directly with `ant`.
+- An imported Ant file adds a target with the same name, altering the build path or creating conflicts.
 
-Ant không bắt buộc dự án dùng một kiểu chữ đặt tên duy nhất. Tuy nhiên, **một quy ước nhất quán, có ý nghĩa và dễ tìm kiếm** giúp bảo trì an toàn hơn nhiều so với tên ngắn tùy hứng.
+Ant does not enforce a single naming casing style across a project. However, **a consistent, meaningful, and searchable convention** makes maintenance far safer than arbitrary short names.
 
-Trong bài này, ta chọn một quy ước thống nhất để minh họa. Đây là **quy ước khuyến nghị của dự án**, không phải quy tắc cú pháp bắt buộc của Ant:
+In this lesson, we choose a unified convention for illustration. This is a **project-recommended convention**, not a mandatory Ant syntax rule:
 
-| Thành phần | Vai trò | Quy ước đề xuất | Ví dụ |
+| Element | Role | Recommended convention | Example |
 | --- | --- | --- | --- |
-| `target name` | Hành động hoặc mốc của quy trình | Động từ + đối tượng, `kebab-case` | `compile-main`, `run-tests`, `package-jar` |
-| `property name` | Giá trị cấu hình hoặc đường dẫn | Danh từ theo nhóm, `dot.case` | `src.main.dir`, `java.release` |
-| `path id` | Tham chiếu một tập đường dẫn | Loại path + mục đích, `dot.case` | `classpath.compile`, `classpath.runtime` |
-| `macrodef name` | Tác vụ tái sử dụng tại nơi gọi | Động từ + đối tượng, `kebab-case` | `log-step`, `copy-resources` |
-| `macrodef attribute name` | Tham số của macro | Tên ngắn có nghĩa, `kebab-case` | `step`, `destination-dir` |
+| `target name` | Workflow action or milestone | Verb + object, `kebab-case` | `compile-main`, `run-tests`, `package-jar` |
+| `property name` | Configuration value or path | Grouped nouns, `dot.case` | `src.main.dir`, `java.release` |
+| `path id` | Reference to a set of paths | Path kind + purpose, `dot.case` | `classpath.compile`, `classpath.runtime` |
+| `macrodef name` | Reusable task at the call site | Verb + object, `kebab-case` | `log-step`, `copy-resources` |
+| `macrodef attribute name` | Macro parameter | Short meaningful name, `kebab-case` | `step`, `destination-dir` |
 
-Điểm cốt lõi là **đọc tên phải dự đoán được chức năng**, và nhìn tên phải biết đang tham chiếu **target, property, path ID hay macro**.
+The core point is that **reading a name should make its function predictable**, and looking at a name should tell you whether it references a **target, property, path ID, or macro**.
 
-## 2. Hiểu đúng bốn loại tên trước khi tạo quy ước
+## 2. Understanding the Four Name Categories Before Creating Conventions
 
-Bốn loại tên này xuất hiện trong các thành phần XML khác nhau và có cách sử dụng khác nhau.
+These four name categories appear in different XML elements and are used in different ways.
 
-### 2.1. Target: bước được Ant điều phối
+### 2.1. Target: A Step Orchestrated by Ant
 
 ```xml
 <target name="compile-main">
-    <!-- Các task biên dịch -->
+    <!-- Compilation tasks -->
 </target>
 ```
 
-Một target có thể được gọi bằng:
+A target can be invoked using:
 
 ```bash
 ant compile-main
 ```
 
-hoặc trở thành dependency của target khác:
+or become a dependency of another target:
 
 ```xml
 <target name="package-jar" depends="compile-main">
-    <!-- Đóng gói sau khi biên dịch -->
+    <!-- Package after compiling -->
 </target>
 ```
 
-`name` của target vì vậy là **giao diện điều khiển build**. Khi người dùng hoặc CI thường xuyên gọi `ant verify`, tên `verify` là một phần của hợp đồng vận hành mà việc đổi tên có thể làm hỏng script bên ngoài.
+A target's `name` is therefore **the build control interface**. When users or CI regularly run `ant verify`, the name `verify` is part of the operational contract, and renaming it can break external scripts.
 
-### 2.2. Property: giá trị được thay thế trong cấu hình
+### 2.2. Property: A Value Substituted in Configuration
 
 ```xml
 <property name="build.classes.dir" location="build/classes"/>
@@ -60,9 +60,9 @@ hoặc trở thành dependency của target khác:
 <mkdir dir="${build.classes.dir}"/>
 ```
 
-Property dùng cú pháp `${...}` khi tham chiếu. Thông thường, một property đã được đặt không thể bị ghi đè bằng một khai báo `<property>` sau đó; các giá trị `-Dname=value` truyền qua dòng lệnh có thể chiếm quyền ưu tiên. Do vậy **tên property phải thể hiện rõ giá trị mà người dùng được phép cấu hình**, tránh đặt nhiều tên khác nhau cho cùng một mục đích.
+Properties use `${...}` syntax when referenced. Ordinarily, once a property is set it cannot be overwritten by a subsequent `<property>` declaration; `-Dname=value` values passed on the command line can take precedence. Therefore, **a property name should clearly express the value users are allowed to configure**, avoiding multiple different names for the same purpose.
 
-### 2.3. Path ID: tên của một reference chứa đường dẫn
+### 2.3. Path ID: The Name of a Reference Holding Paths
 
 ```xml
 <path id="classpath.compile">
@@ -76,9 +76,9 @@ Property dùng cú pháp `${...}` khi tham chiếu. Thông thường, một prop
 </javac>
 ```
 
-`id` tạo một **reference** trong Ant; `refid` lấy reference đó. Nó không phải property và không được sử dụng như `${classpath.compile}` để lấy danh sách JAR theo cách trên. Tên path nên cho biết đó là compile classpath, runtime classpath hay đường dẫn công cụ.
+`id` creates a **reference** in Ant; `refid` retrieves that reference. It is not a property and is not used like `${classpath.compile}` to obtain the JAR list in the manner above. A path name should indicate whether it is a compile classpath, runtime classpath, or tool path.
 
-### 2.4. Macro: thao tác được tái sử dụng
+### 2.4. Macro: A Reusable Operation
 
 ```xml
 <macrodef name="log-step">
@@ -90,38 +90,38 @@ Property dùng cú pháp `${...}` khi tham chiếu. Thông thường, một prop
 </macrodef>
 ```
 
-Sau khi định nghĩa, dùng:
+After defining it, use:
 
 ```xml
-<log-step step="compile-main" message="Bắt đầu biên dịch"/>
+<log-step step="compile-main" message="Starting compilation"/>
 ```
 
-Tên `log-step` là tên **task được macrodef định nghĩa**, còn `step` và `message` là tham số macro, tham chiếu bằng `@{...}`. Macro **không phải target**: không thể mặc định gọi `ant log-step` chỉ vì đã khai báo `macrodef name="log-step"`. Macro thực thi khi một target hoặc tác vụ khác gọi nó.
+The name `log-step` is the name of the **task defined by macrodef**, while `step` and `message` are macro parameters, referenced via `@{...}`. A macro **is not a target**: you cannot invoke `ant log-step` by default just because `macrodef name="log-step"` was declared. A macro executes when a target or another task calls it.
 
-## 3. Quy ước đặt tên target
+## 3. Target Naming Conventions
 
-### 3.1. Dùng động từ, đối tượng và phạm vi cụ thể
+### 3.1. Use Specific Verbs, Objects, and Scopes
 
-Tên nên mô tả việc target *làm*:
+A name should describe what the target *does*:
 
-| Nên dùng | Hạn chế dùng | Lý do |
+| Recommended | Avoid | Reason |
 | --- | --- | --- |
-| `clean` | `clearStuff` | Thuật ngữ quen thuộc cho việc xóa output build |
-| `compile-main` | `compile1` | Rõ loại source được biên dịch |
-| `compile-tests` | `testCompileThing` | Rõ bước biên dịch mã kiểm thử |
-| `run-tests` | `doTest` | Rõ đây là bước thực thi test |
-| `package-jar` | `jarThing` | Nói rõ loại artifact được tạo |
-| `generate-docs` | `docsStep2` | Không phụ thuộc thứ tự đánh số |
-| `verify` | `all2` | Mốc xác nhận build có thể gọi từ CI |
-| `publish-artifact` | `uploadIt` | Rõ tác động ra hệ thống ngoài |
+| `clean` | `clearStuff` | Familiar term for deleting build outputs |
+| `compile-main` | `compile1` | Clear about which source set is compiled |
+| `compile-tests` | `testCompileThing` | Clear that this step compiles test code |
+| `run-tests` | `doTest` | Clear that this is the test execution step |
+| `package-jar` | `jarThing` | Clearly states the type of artifact created |
+| `generate-docs` | `docsStep2` | Does not depend on sequential numbering |
+| `verify` | `all2` | Build verification milestone callable from CI |
+| `publish-artifact` | `uploadIt` | Clear external system effect |
 
-Tên `clean`, `compile`, `test`, `package`, `verify` có tính quen thuộc trong hệ sinh thái build. Một dự án có thể dùng các tên này cho **mốc công khai** và các tên chi tiết `compile-main`, `compile-tests` cho **bước nội bộ**.
+Names such as `clean`, `compile`, `test`, `package`, and `verify` are familiar in the build ecosystem. A project can use these names for **public milestones** and more detailed names like `compile-main` and `compile-tests` for **internal steps**.
 
-Khi dự án có nhiều phần, thêm đối tượng rõ ràng: `compile-client`, `compile-server` hoặc `package-cli`. Không thêm tiền tố quá dài nếu toàn bộ file Ant đã nằm trong một module xác định và tên không mơ hồ.
+When a project has multiple parts, add a clear object: `compile-client`, `compile-server`, or `package-cli`. Do not add overly long prefixes if the entire Ant file already lives inside a well-defined module and the name is unambiguous.
 
-### 3.2. Chọn một kiểu chữ và giữ nhất quán
+### 3.2. Pick One Casing Style and Stay Consistent
 
-Ví dụ dùng `kebab-case`:
+Example using `kebab-case`:
 
 ```xml
 <target name="prepare-build"/>
@@ -130,7 +130,7 @@ Ví dụ dùng `kebab-case`:
 <target name="verify" depends="package-jar"/>
 ```
 
-Hạn chế cùng một file có kiểu lẫn lộn như:
+Avoid mixing styles in the same file, such as:
 
 ```xml
 <target name="PrepareBuild"/>
@@ -139,33 +139,33 @@ Hạn chế cùng một file có kiểu lẫn lộn như:
 <target name="VERIFY"/>
 ```
 
-Các kiểu trên không nhất thiết sai cú pháp, nhưng gây khó tìm kiếm và dễ viết nhầm trong `depends` hoặc script CI. Tên target có phân biệt chữ hoa/chữ thường; `compile-main` và `Compile-Main` không nên được xem là một.
+The styles above are not necessarily syntax errors, but they make searching harder and cause typos in `depends` or CI scripts. Target names are case-sensitive; `compile-main` and `Compile-Main` should not be treated as the same.
 
-### 3.3. Target công khai và target hỗ trợ
+### 3.3. Public Targets and Helper Targets
 
-Ant có các target mà người dùng/CI gọi trực tiếp, và các target chỉ dùng để cấu tạo chuỗi dependency. Có thể phân biệt bằng tài liệu hoặc tiền tố nếu nhóm đã thống nhất.
+Ant has targets that users/CI invoke directly, and targets used only to construct the dependency chain. These can be distinguished through documentation or prefixes if the team agrees on one.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="shop-build" default="verify">
     <target name="prepare-directories"
-            description="Tạo các thư mục đầu ra cần thiết"/>
+            description="Create the required output directories"/>
 
     <target name="compile-main" depends="prepare-directories"/>
 
     <target name="verify" depends="compile-main"
-            description="Thực hiện luồng xác nhận build chính"/>
+            description="Execute the main build verification flow"/>
 </project>
 ```
 
-`description` giúp một target xuất hiện trong danh sách target có mô tả khi chạy `ant -projecthelp`. Có thể dành `description` cho những target mà nhóm muốn người dùng biết và gọi trực tiếp.
+`description` makes a target appear in the list of described targets when running `ant -projecthelp`. You can reserve `description` for the targets that the team wants users to know about and invoke directly.
 
-Một số dự án đặt tên target hỗ trợ bằng tiền tố như `-prepare-internal`. Trong Ant, tiền tố dấu gạch ngang không phải cơ chế bảo mật, và việc bảo vệ target phụ thuộc vào cách công cụ xử lý tên/điểm vào. **Không nên coi một quy ước tên là kiểm soát truy cập**. Muốn phân biệt public/internal, hãy ghi rõ giao diện được hỗ trợ và cấu trúc dependency.
+Some projects name helper targets with a prefix such as `-prepare-internal`. In Ant, a hyphen prefix is not a security mechanism, and target protection depends on how tools process names/entry points. **Do not treat a naming convention as access control**. To separate public and internal targets, clearly document the supported interface and dependency structure.
 
-### 3.4. Đừng nhét thứ tự vào tên
+### 3.4. Do Not Embed Execution Order in Names
 
-Không nên tạo:
+Avoid creating:
 
 ```xml
 <target name="step1"/>
@@ -173,7 +173,7 @@ Không nên tạo:
 <target name="step3"/>
 ```
 
-chỉ vì hiện tại ba bước diễn ra theo thứ tự đó. Khi thêm bước ở giữa, toàn bộ tên và chỗ gọi có thể phải đổi. Hãy đặt tên theo trách nhiệm và dùng `depends` cho thứ tự:
+just because those three steps currently happen in that order. When a step is inserted in the middle, every name and call site may have to change. Name targets by responsibility and use `depends` for ordering:
 
 ```xml
 <target name="generate-sources"/>
@@ -181,19 +181,19 @@ chỉ vì hiện tại ba bước diễn ra theo thứ tự đó. Khi thêm bư�
 <target name="package-jar" depends="compile-main"/>
 ```
 
-`depends` là quan hệ điều phối của Ant, còn tên target biểu đạt **ý nghĩa ổn định của thao tác**.
+`depends` represents Ant's orchestration relationship, while the target name expresses **the stable meaning of the operation**.
 
-### 3.5. Tránh tên mơ hồ, quá rộng hoặc hứa hẹn vượt quá thực tế
+### 3.5. Avoid Vague, Overly Broad, or Overpromising Names
 
-Target `verify` nên thật sự chạy các bước xác nhận mà dự án cam kết. Nếu `verify` chỉ biên dịch, không chạy test dù nhóm hiểu “verify” là compile + test, tên này gây hiểu lầm. Có thể bắt đầu bằng `compile-main` và chỉ tạo `verify` khi quy trình hoàn chỉnh.
+A `verify` target should actually run the verification steps the project commits to. If `verify` only compiles and skips tests even though the team understands "verify" as compile + test, the name is misleading. Start with `compile-main` and only introduce `verify` once the full flow is in place.
 
-Ngược lại, target `build-everything-deploy-everywhere` vừa dài vừa trộn bước build với side effect triển khai. Tốt hơn nên có `package-jar` và `deploy-staging` tách biệt, với target tổng hợp rõ ràng nếu thực sự cần.
+Conversely, a target named `build-everything-deploy-everywhere` is both long and mixes build steps with deployment side effects. It is better to keep `package-jar` and `deploy-staging` separate, with an explicit aggregate target if truly needed.
 
-## 4. Quy ước đặt tên property
+## 4. Property Naming Conventions
 
-### 4.1. Dùng `dot.case` để nhóm theo ý nghĩa
+### 4.1. Use `dot.case` to Group by Meaning
 
-Ví dụ một bộ property thống nhất:
+Example of a consistent set of properties:
 
 ```xml
 <property name="src.main.dir" location="src/main/java"/>
@@ -212,20 +212,20 @@ Ví dụ một bộ property thống nhất:
 <property name="build.profile" value="local"/>
 ```
 
-Nhóm tên giúp người bảo trì tìm kiếm hiệu quả:
+Grouping names helps maintainers search effectively:
 
-- `src.*`: nguồn đầu vào.
-- `build.*`: file trung gian sinh ra khi build.
-- `dist.*`: output dành cho phân phối.
-- `artifact.*`: tên và phiên bản sản phẩm tạo ra.
-- `java.*` trong ví dụ này chỉ dùng key cụ thể như `java.release` do dự án chủ động khai báo; cần tránh xung đột với **system property** có sẵn.
-- `build.profile`: lựa chọn profile có ý nghĩa với build.
+- `src.*`: input sources.
+- `build.*`: intermediate files generated during the build.
+- `dist.*`: distribution outputs.
+- `artifact.*`: name and version of the produced artifact.
+- `java.*` in this example only uses a specific key like `java.release` deliberately declared by the project; avoid colliding with built-in **system properties**.
+- `build.profile`: profile selection meaningful to the build.
 
-Trong dự án thực tế, hãy kiểm tra các property có sẵn của Ant và JVM trước khi đặt tên. Ví dụ `ant.home`, `ant.file`, `ant.project.name`, `ant.java.version` và `java.home` đã có ý nghĩa đặc biệt. Không đặt lại chúng làm property riêng của dự án.
+In a real project, check Ant and JVM built-in properties before naming. For example, `ant.home`, `ant.file`, `ant.project.name`, `ant.java.version`, and `java.home` already have special meanings. Do not redefine them as project-specific properties.
 
-### 4.2. Đặt tên theo *ý nghĩa*, không theo kiểu dữ liệu thuần túy
+### 4.2. Name by *Meaning*, Not Purely by Data Type
 
-Các tên sau thiếu ngữ cảnh:
+The following names lack context:
 
 ```xml
 <property name="dir" value="build"/>
@@ -235,7 +235,7 @@ Các tên sau thiếu ngữ cảnh:
 <property name="version" value="1.0"/>
 ```
 
-Khi dùng từ nhiều target, người đọc phải tìm ngược từng khai báo. Nên dùng:
+When used across multiple targets, readers have to trace back each declaration. Prefer:
 
 ```xml
 <property name="build.dir" location="build"/>
@@ -244,22 +244,22 @@ Khi dùng từ nhiều target, người đọc phải tìm ngược từng khai 
 <property name="artifact.version" value="1.0"/>
 ```
 
-Nếu một property là đường dẫn thư mục, đuôi `.dir` làm ý nghĩa rõ ràng. Nếu là đường dẫn file, dùng `.file` (ví dụ `report.summary.file`). Nếu là URL, dùng `.url` (ví dụ `repo.publish.url`), và tránh ghi giá trị bí mật của URL vào log.
+If a property is a directory path, the `.dir` suffix makes its meaning clear. If it is a file path, use `.file` (e.g., `report.summary.file`). If it is a URL, use `.url` (e.g., `repo.publish.url`), and avoid logging secret values in URLs.
 
-### 4.3. Phân biệt `location` và `value`
+### 4.3. Distinguish `location` and `value`
 
-Tên tốt chưa đủ; cách khai báo phải phản ánh loại giá trị:
+Good names alone are not enough; the declaration must reflect the value kind:
 
 ```xml
 <property name="src.main.dir" location="src/main/java"/>
 <property name="artifact.name" value="shop-app"/>
 ```
 
-Với `location`, Ant chuẩn hóa đường dẫn dựa trên `basedir`. Với `value`, Ant xử lý chuỗi theo giá trị được truyền. Khi đặt tên `*.dir` và `*.file`, dùng `location` giúp giảm phụ thuộc vào thư mục hiện tại của shell nếu đường dẫn được hiểu tương đối theo project.
+With `location`, Ant resolves the path relative to `basedir`. With `value`, Ant treats the string as passed. When naming `*.dir` and `*.file`, using `location` reduces dependence on the shell's current working directory when paths are interpreted relative to the project.
 
-### 4.4. Property bất biến: không dùng một tên cho nhiều giai đoạn
+### 4.4. Immutable Properties: Do Not Reuse One Name Across Stages
 
-Mẫu không nên dùng:
+Pattern to avoid:
 
 ```xml
 <target name="compile-main">
@@ -271,59 +271,59 @@ Mẫu không nên dùng:
 </target>
 ```
 
-Vì property thường không bị ghi đè sau khi được đặt, `output.dir` có thể vẫn là đường dẫn của target chạy trước. Cách đặt tên riêng:
+Because properties are normally not overwritten once set, `output.dir` may still hold the path from the earlier target. Use separate names instead:
 
 ```xml
 <property name="build.classes.dir" location="build/classes"/>
 <property name="dist.dir" location="dist"/>
 ```
 
-Nếu cần giá trị cục bộ cho một macro/target, Ant có tác vụ `<local>` trên các phiên bản hỗ trợ, hoặc có thể truyền trực tiếp tham số macro để tránh dựa vào property toàn cục thay đổi theo thời gian. Không đặt lại property toàn cục rồi mong nó là biến mutable như trong ngôn ngữ lập trình.
+If a local value is needed for a macro/target, Ant provides the `<local>` task on supported versions, or you can pass macro parameters directly to avoid relying on global properties that change over time. Do not reassign a global property expecting it to behave like a mutable variable in a programming language.
 
-### 4.5. Tên property thể hiện hợp đồng CLI/CI
+### 4.5. Property Names Represent the CLI/CI Contract
 
-Một property được CI truyền qua `-D` trở thành một phần của giao diện build:
+A property passed by CI via `-D` becomes part of the build interface:
 
 ```bash
 ant -Dbuild.profile=ci -Djava.release=17 verify
 ```
 
-Nếu đổi `java.release` thành `jdk.version` mà không cập nhật job CI, Ant có thể dùng giá trị mặc định thay vì giá trị từ CI. Đối với property được dùng bên ngoài, cần quản lý thay đổi tương tự đổi tên tham số dòng lệnh: cập nhật caller, tài liệu và giá trị mặc định.
+If you rename `java.release` to `jdk.version` without updating the CI job, Ant may fall back to the default value instead of using the value from CI. For externally used properties, manage changes like renaming a command-line argument: update callers, documentation, and default values.
 
-Hạn chế tạo hai property đồng nghĩa `jdk.version` và `java.release` lâu dài; người dùng sẽ không rõ cái nào có quyền ưu tiên.
+Avoid keeping two synonymous properties like `jdk.version` and `java.release` long-term; users will be unsure which one takes precedence.
 
-### 4.6. Property điều kiện không phải boolean tự động
+### 4.6. Conditional Properties Are Not Automatic Booleans
 
-Trong cấu hình target truyền thống:
+In traditional target configuration:
 
 ```xml
 <target name="run-tests" unless="skip.tests">
-    <!-- Thực thi kiểm thử -->
+    <!-- Execute tests -->
 </target>
 ```
 
-`unless="skip.tests"` kiểm tra property có **tồn tại** hay không, không tự hiểu giá trị chuỗi `false` như boolean. Lệnh `ant -Dskip.tests=false run-tests` vẫn đặt property `skip.tests`, vì vậy target có thể bị bỏ qua.
+`unless="skip.tests"` checks whether the property **exists**, and does not automatically interpret the string `"false"` as a boolean. Running `ant -Dskip.tests=false run-tests` still sets the `skip.tests` property, so the target may be skipped.
 
-Nếu dùng điều kiện theo sự tồn tại, tên nên diễn đạt “đã được bật/được yêu cầu” và phải tạo property đó chỉ khi điều kiện đúng. Nếu muốn xử lý giá trị true/false, dùng các task điều kiện thích hợp như `<condition>` để chuyển thành một property kết quả với quy tắc rõ ràng. Không nên dùng một tên property mơ hồ như `flag` hoặc `enable`.
+When using existence-based conditions, the name should express "is enabled / is requested" and the property should only be set when the condition holds. If you want to handle true/false values, use appropriate condition tasks such as `<condition>` to convert them into a result property with explicit rules. Avoid vague property names like `flag` or `enable`.
 
-## 5. Quy ước đặt tên path ID
+## 5. Path ID Naming Conventions
 
-### 5.1. `id` biểu thị mục đích của tập đường dẫn
+### 5.1. `id` Expresses the Purpose of the Path Collection
 
-Một dự án có thể có các classpath khác nhau:
+A project may have different classpaths:
 
-| ID đề xuất | Vai trò |
+| Recommended ID | Role |
 | --- | --- |
-| `classpath.compile` | JAR cần để biên dịch source chính |
-| `classpath.test.compile` | JAR cần để biên dịch source kiểm thử |
-| `classpath.runtime` | Classes và JAR cần khi chạy ứng dụng |
-| `classpath.test.runtime` | Classes và JAR cần khi chạy test |
-| `path.codegen.tools` | Đường dẫn các tool tạo source |
-| `path.docs.tools` | Đường dẫn công cụ xây tài liệu |
+| `classpath.compile` | JARs required to compile main sources |
+| `classpath.test.compile` | JARs required to compile test sources |
+| `classpath.runtime` | Classes and JARs needed when running the application |
+| `classpath.test.runtime` | Classes and JARs needed when running tests |
+| `path.codegen.tools` | Paths to source generation tools |
+| `path.docs.tools` | Paths to documentation build tools |
 
-Ant không ép dùng tiền tố `classpath.`. Điểm quan trọng là **tên reference đủ rõ để tránh nhầm giữa classpath phục vụ compile và classpath phục vụ runtime**.
+Ant does not force the `classpath.` prefix. What matters is that **the reference name is clear enough to avoid confusing a compile classpath with a runtime classpath**.
 
-Ví dụ:
+Example:
 
 ```xml
 <path id="classpath.compile">
@@ -337,7 +337,7 @@ Ví dụ:
 </path>
 ```
 
-Sau đó:
+Then:
 
 ```xml
 <javac srcdir="src/main/java"
@@ -352,11 +352,11 @@ Sau đó:
 </java>
 ```
 
-Hai đoạn tác vụ trên minh họa cách dùng reference trong những target phù hợp; bản thân chúng không phải một `build.xml` hoàn chỉnh.
+These two task snippets illustrate how to use references inside appropriate targets; on their own they are not a complete `build.xml`.
 
-### 5.2. Reference và property là hai loại khác nhau
+### 5.2. References and Properties Are Two Different Kinds
 
-Đừng đánh đồng:
+Do not equate:
 
 ```xml
 <path id="classpath.compile">
@@ -365,15 +365,15 @@ Hai đoạn tác vụ trên minh họa cách dùng reference trong những targe
 </path>
 ```
 
-với:
+with:
 
 ```xml
 <property name="classpath.compile" value="lib/example.jar"/>
 ```
 
-Cùng một chuỗi tên nhưng khác loại: `id` là reference Ant quản lý, còn `name` là property. Dù có thể đặt trùng chuỗi, việc đó tạo ra hai thực thể khó hiểu khi bảo trì. Hãy chọn quy ước để tránh trùng lặp có thể gây nhầm: ví dụ giữ `classpath.*` cho ID của `<path>` và dùng `deps.dir`, `tool.jar.file` cho property dữ liệu.
+They share the same string name but are different kinds: `id` is an Ant-managed reference, whereas `name` is a property. Although reusing the same string is allowed, it creates two distinct entities that are confusing during maintenance. Choose a convention that avoids confusing collisions: for example, reserve `classpath.*` for `<path>` IDs and use `deps.dir` or `tool.jar.file` for data properties.
 
-Khi cần in path để chẩn đoán, có thể dùng `pathconvert`:
+When you need to print a path for diagnostics, you can use `pathconvert`:
 
 ```xml
 <pathconvert property="diagnostic.compile-classpath"
@@ -383,25 +383,25 @@ Khi cần in path để chẩn đoán, có thể dùng `pathconvert`:
       message="[environment] classpath: ${diagnostic.compile-classpath}"/>
 ```
 
-Đây là property mới chứa **biểu diễn văn bản** của path, không biến path ID gốc thành property. Chỉ ghi đường dẫn an toàn cho log, tránh vô tình để lộ vị trí chứa secret.
+This is a new property holding the **textual representation** of the path; it does not turn the original path ID into a property. Only log paths that are safe to print, avoiding accidentally exposing locations containing secrets.
 
-### 5.3. Đừng dùng ID chung chung
+### 5.3. Avoid Generic IDs
 
-Các ID như `cp`, `path1`, `allJars` có thể đủ trong ví dụ 10 dòng, nhưng khó hiểu khi có nhiều macro, file import và target. Một `classpath.compile` rõ hơn vì mọi người có thể tra cứu `refid="classpath.compile"` xuyên suốt dự án.
+IDs like `cp`, `path1`, or `allJars` may suffice in a 10-line example, but become hard to understand when there are many macros, imported files, and targets. `classpath.compile` is clearer because anyone can search for `refid="classpath.compile"` across the entire project.
 
-Một lỗi phổ biến khác là đưa tất cả JAR vào một `classpath.all` rồi sử dụng trong mọi giai đoạn. Điều này có thể che giấu thiếu dependency và làm kiểm thử vô tình thành công nhờ thư viện chỉ nên có mặt ở runtime. Nên chia theo **mục đích thực thi**.
+Another common mistake is putting every JAR into a single `classpath.all` and using it in every phase. This can hide missing dependencies and let tests accidentally pass thanks to a library that should only be present at runtime. Split classpaths by **execution purpose**.
 
-### 5.4. Đặt ID nhất quán khi chia build thành nhiều tệp
+### 5.4. Keep IDs Consistent When Splitting a Build Across Files
 
-Reference ID thường được quản lý trong phạm vi project Ant đang thực thi. Khi các đoạn build được kết hợp qua `<import>` hoặc `<include>`, tên trùng có thể gây khó khăn hoặc xung đột tùy cách định nghĩa và tham chiếu. Với các đoạn dùng chung, nên áp dụng prefix theo thành phần, ví dụ `classpath.codegen` hoặc `shared.classpath.codegen` nếu cần tránh trùng.
+Reference IDs are normally managed within the scope of the executing Ant project. When build fragments are combined via `<import>` or `<include>`, duplicate names can cause difficulties or conflicts depending on how they are defined and referenced. For shared fragments, apply a component prefix such as `classpath.codegen` or `shared.classpath.codegen` if needed to avoid collisions.
 
-Đừng mặc định import tự tạo scope riêng như module trong Java. Trước khi đặt ID dùng chung, cần xem các ID đang tồn tại trong project đã kết hợp.
+Do not assume an import creates an isolated scope like a Java package. Before defining a shared ID, check the existing IDs in the combined project.
 
-## 6. Quy ước đặt tên macro
+## 6. Macro Naming Conventions
 
-### 6.1. Macro được gọi như một task có tên rõ ràng
+### 6.1. Macros Are Invoked Like Tasks with Clear Names
 
-`<macrodef>` thích hợp để gom một đoạn thao tác Ant thường được lặp lại. Ví dụ, dự án muốn mọi target ghi log thống nhất:
+`<macrodef>` is well suited for grouping a sequence of frequently repeated Ant operations. For example, suppose a project wants every target to log uniformly:
 
 ```xml
 <macrodef name="log-step">
@@ -415,28 +415,28 @@ Reference ID thường được quản lý trong phạm vi project Ant đang th�
 </macrodef>
 ```
 
-Sau đó trong target:
+Then inside a target:
 
 ```xml
 <target name="prepare-build">
     <log-step step="prepare-build"
-              message="Bắt đầu tạo thư mục"/>
+              message="Starting directory creation"/>
     <mkdir dir="build"/>
 </target>
 ```
 
-Quy ước đặt tên macro:
+Macro naming conventions:
 
-- Bắt đầu bằng động từ phù hợp với tác vụ: `log-`, `copy-`, `compile-`, `validate-`, `write-`.
-- Phần sau chỉ rõ đối tượng hoặc kết quả: `log-step`, `copy-resources`, `validate-input`.
-- Tránh `macro1`, `common`, `helper`, `execute` vì không thể biết nó làm gì.
-- Nếu macro dành riêng cho công cụ hoặc module, có thể dùng tiền tố: `java-compile-sources`, `docs-copy-assets`.
+- Start with a verb matching the task: `log-`, `copy-`, `compile-`, `validate-`, `write-`.
+- The remainder specifies the object or result: `log-step`, `copy-resources`, `validate-input`.
+- Avoid `macro1`, `common`, `helper`, or `execute` because they do not tell what the macro does.
+- If the macro is specific to a tool or module, you can use a prefix: `java-compile-sources`, `docs-copy-assets`.
 
-Tên macro nên giống tên **hành động nhỏ có thể tái sử dụng**, nhưng khác target ở chỗ macro không định nghĩa một bước lịch trình độc lập.
+A macro name should resemble a **small reusable action**, while differing from a target in that a macro does not define an independent scheduled step.
 
-### 6.2. Tham số macro cũng cần quy ước
+### 6.2. Macro Parameters Also Need Conventions
 
-Tham số macro được khai báo bằng `<attribute name="...">` và dùng cú pháp `@{...}` trong nội dung macro:
+Macro parameters are declared with `<attribute name="...">` and referenced using `@{...}` inside the macro body:
 
 ```xml
 <macrodef name="copy-resources">
@@ -451,7 +451,7 @@ Tham số macro được khai báo bằng `<attribute name="...">` và dùng cú
 </macrodef>
 ```
 
-Người gọi:
+Caller:
 
 ```xml
 <copy-resources
@@ -459,14 +459,14 @@ Người gọi:
     destination-dir="build/classes"/>
 ```
 
-Các tên `source-dir` và `destination-dir` mang nghĩa cụ thể. So với `from`/`to`, chúng dài hơn nhưng giúp người mới đọc thấy đang truyền **đường dẫn thư mục**, tránh nhầm với file hoặc pattern.
+The names `source-dir` and `destination-dir` carry specific meaning. Compared to `from`/`to`, they are longer but show newcomers that **directory paths** are being passed, avoiding confusion with files or patterns.
 
-Đừng nhầm:
+Do not confuse:
 
-- `@{source-dir}`: tham số của `macrodef`.
-- `${src.resources.dir}`: property Ant.
+- `@{source-dir}`: parameter of `macrodef`.
+- `${src.resources.dir}`: Ant property.
 
-Hai cơ chế thay thế giá trị khác nhau. Trong lệnh gọi, người dùng có thể truyền property vào macro:
+These are two different value-substitution mechanisms. At the call site, callers can pass a property into the macro:
 
 ```xml
 <copy-resources
@@ -474,13 +474,13 @@ Hai cơ chế thay thế giá trị khác nhau. Trong lệnh gọi, người dù
     destination-dir="${build.classes.dir}"/>
 ```
 
-### 6.3. Tên macro và tên target nên tránh trùng ý nghĩa
+### 6.3. Macro Names and Target Names Should Avoid Overlapping Meanings
 
-Ví dụ sau khó bảo trì:
+The following example is hard to maintain:
 
 ```xml
 <macrodef name="build">
-    <!-- Nhiều tác vụ -->
+    <!-- Multiple tasks -->
 </macrodef>
 
 <target name="build">
@@ -488,11 +488,11 @@ Ví dụ sau khó bảo trì:
 </target>
 ```
 
-Dù tên target và task macro thuộc cơ chế khác nhau, người đọc dễ nhầm `ant build` với `<build/>`. Nên dùng:
+Even though target names and macro tasks belong to different mechanisms, readers easily confuse `ant build` with `<build/>`. Prefer:
 
 ```xml
 <macrodef name="compile-sources">
-    <!-- Thao tác lặp lại theo tham số -->
+    <!-- Parameterized repeated operation -->
 </macrodef>
 
 <target name="compile-main">
@@ -500,32 +500,32 @@ Dù tên target và task macro thuộc cơ chế khác nhau, người đọc d�
 </target>
 ```
 
-Đoạn trên chỉ minh họa cách đặt tên, không phải định nghĩa macro đầy đủ. Target đặt tên cho **một mốc build cụ thể**; macro đặt tên cho **hành động dùng chung** mà target triển khai.
+The snippet above only illustrates naming, not a complete macro definition. Targets name **a specific build milestone**; macros name **a shared action** that targets invoke.
 
-### 6.4. Tránh tạo macro quá tổng quát
+### 6.4. Avoid Overly Generic Macros
 
-Macro có hơn chục thuộc tính như `do-task` hoặc `common-operation` thường khó hiểu hơn một vài tác vụ Ant trực tiếp. Chỉ nên gom thành macro khi:
+A macro with more than a dozen attributes like `do-task` or `common-operation` is often harder to understand than a few direct Ant tasks. Extract into a macro only when:
 
-- Có đoạn thao tác được lặp lại ở nhiều nơi.
-- Có hợp đồng tham số rõ.
-- Tên macro có thể diễn tả hành động và phạm vi.
-- Việc dùng macro khiến người bảo trì dễ hiểu hơn.
+- An operation sequence is repeated in multiple places.
+- There is a clear parameter contract.
+- The macro name can express both the action and its scope.
+- Using the macro makes maintenance easier to understand.
 
-Đặt tên tốt không sửa được macro mang quá nhiều trách nhiệm. Với quy trình có nhiều dependency và điều kiện, target hoặc phần build riêng có thể phù hợp hơn.
+Good naming cannot fix a macro carrying too many responsibilities. For flows with complex dependencies and conditions, targets or separate build fragments may be more appropriate.
 
-## 7. Một bộ quy ước áp dụng xuyên suốt dự án
+## 7. A Unified Convention Applied Across a Project
 
-Giả sử một đội thống nhất:
+Suppose a team agrees on:
 
-1. **Target:** `kebab-case`, động từ trước, mốc giao diện ổn định là `clean`, `verify`; bước cụ thể như `compile-main`, `package-jar`.
-2. **Property:** `dot.case`, nhóm theo chức năng; đường dẫn thư mục kết thúc bằng `.dir`, file bằng `.file`.
-3. **Path ID:** tiền tố `classpath.` hoặc `path.`, tiếp theo là mục đích; tuyệt đối tránh tên `cp` trong file build lớn.
-4. **Macro:** `kebab-case`, tên hành động; attribute là từ có nghĩa như `step`, `source-dir`.
-5. **Không đổi tên tùy tiện:** target/`-D` public phải có kế hoạch cập nhật caller CI, script và tài liệu.
+1. **Target:** `kebab-case`, verb-first, stable interface milestones are `clean` and `verify`; specific steps like `compile-main` and `package-jar`.
+2. **Property:** `dot.case`, grouped by function; directory paths end with `.dir`, files with `.file`.
+3. **Path ID:** prefixed with `classpath.` or `path.`, followed by purpose; strictly avoid `cp` in large build files.
+4. **Macro:** `kebab-case`, action name; attributes are meaningful words like `step`, `source-dir`.
+5. **No arbitrary renaming:** public targets/`-D` properties require a plan to update CI callers, scripts, and documentation.
 
-Đây là một file `build.xml` đầy đủ minh họa bộ quy ước. Dự án cần JDK 17 hoặc JDK mới hơn hỗ trợ tạo bytecode Java 17.
+Here is a complete `build.xml` demonstrating this convention set. The project requires JDK 17 or newer supporting Java 17 bytecode generation.
 
-Cấu trúc:
+Structure:
 
 ```text
 ant-naming-demo/
@@ -536,12 +536,12 @@ ant-naming-demo/
 │           └── com/
 │               └── example/
 │                   └── App.java
-├── lib/                  # JAR phụ thuộc nếu có
-├── build/                # Output trung gian được tạo
-└── dist/                 # Artifact được tạo
+├── lib/                  # Dependency JARs if any
+├── build/                # Generated intermediate output
+└── dist/                 # Generated artifact
 ```
 
-Mã `src/main/java/com/example/App.java`:
+Code in `src/main/java/com/example/App.java`:
 
 ```java
 package com.example;
@@ -553,13 +553,13 @@ public class App {
 }
 ```
 
-Tệp `build.xml`:
+File `build.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="ant-naming-demo" default="verify" basedir=".">
 
-    <!-- Property: danh từ theo nhóm, dot.case. -->
+    <!-- Properties: grouped nouns, dot.case. -->
     <property name="java.release" value="17"/>
     <property name="src.main.dir" location="src/main/java"/>
     <property name="build.dir" location="build"/>
@@ -569,7 +569,7 @@ Tệp `build.xml`:
     <property name="artifact.jar.file"
               location="${dist.dir}/${artifact.name}.jar"/>
 
-    <!-- Path ID: mục đích được nói rõ trong tên. -->
+    <!-- Path IDs: purpose stated clearly in the name. -->
     <path id="classpath.compile">
         <fileset dir="lib"
                  includes="**/*.jar"
@@ -581,7 +581,7 @@ Tệp `build.xml`:
         <path refid="classpath.compile"/>
     </path>
 
-    <!-- Macro: tên động từ, tham số ngắn nhưng rõ. -->
+    <!-- Macro: verb name, short yet clear parameters. -->
     <macrodef name="log-step">
         <attribute name="step"/>
         <attribute name="message"/>
@@ -596,17 +596,17 @@ Tệp `build.xml`:
                    type="dir"
                    property="src.main.exists"/>
         <fail unless="src.main.exists"
-              message="[prepare-build] Thiếu thư mục ${src.main.dir}"/>
+              message="[prepare-build] Missing directory ${src.main.dir}"/>
 
         <log-step step="prepare-build"
-                  message="Tạo thư mục output"/>
+                  message="Creating output directories"/>
         <mkdir dir="${build.classes.dir}"/>
         <mkdir dir="${dist.dir}"/>
     </target>
 
     <target name="compile-main" depends="prepare-build">
         <log-step step="compile-main"
-                  message="Biên dịch source Java"/>
+                  message="Compiling Java sources"/>
         <javac srcdir="${src.main.dir}"
                destdir="${build.classes.dir}"
                release="${java.release}"
@@ -615,31 +615,31 @@ Tệp `build.xml`:
             <classpath refid="classpath.compile"/>
         </javac>
         <log-step step="compile-main"
-                  message="Biên dịch hoàn tất"/>
+                  message="Compilation complete"/>
     </target>
 
     <target name="package-jar" depends="compile-main">
         <log-step step="package-jar"
-                  message="Đóng gói JAR"/>
+                  message="Packaging JAR"/>
         <jar destfile="${artifact.jar.file}"
              basedir="${build.classes.dir}"/>
         <log-step step="package-jar"
-                  message="Đã tạo ${artifact.jar.file}"/>
+                  message="Created ${artifact.jar.file}"/>
     </target>
 
     <target name="verify" depends="package-jar"
-            description="Build và kiểm tra artifact JAR">
+            description="Build and verify the JAR artifact">
         <available file="${artifact.jar.file}"
                    type="file"
                    property="artifact.jar.exists"/>
         <fail unless="artifact.jar.exists"
-              message="[verify] Không tìm thấy JAR đầu ra"/>
+              message="[verify] Output JAR not found"/>
         <log-step step="verify"
-                  message="Artifact JAR đã được tạo"/>
+                  message="JAR artifact has been created"/>
     </target>
 
     <target name="run-app" depends="compile-main"
-            description="Chạy chương trình demo">
+            description="Run the demo program">
         <java classname="com.example.App"
               fork="true"
               failonerror="true">
@@ -648,7 +648,7 @@ Tệp `build.xml`:
     </target>
 
     <target name="clean"
-            description="Xóa thư mục output của build">
+            description="Delete build output directories">
         <delete dir="${build.dir}"/>
         <delete dir="${dist.dir}"/>
     </target>
@@ -656,7 +656,7 @@ Tệp `build.xml`:
 </project>
 ```
 
-Thực thi:
+Execution:
 
 ```bash
 ant -projecthelp
@@ -666,26 +666,26 @@ ant clean
 ant verify
 ```
 
-Những gì tên trong ví dụ cho biết:
+What the names in the example tell you:
 
-| Tên | Loại | Ý nghĩa |
+| Name | Category | Meaning |
 | --- | --- | --- |
-| `verify` | Target | Điểm vào kiểm tra artifact |
-| `prepare-build` | Target | Chuẩn bị trước khi compile |
-| `compile-main` | Target | Biên dịch source chính |
-| `package-jar` | Target | Tạo JAR |
-| `java.release` | Property | Mức tương thích Java yêu cầu |
-| `build.classes.dir` | Property | Thư mục chứa `.class` |
-| `artifact.jar.file` | Property | Đường dẫn JAR đầu ra |
-| `classpath.compile` | Path ID | Thư viện compiler cần đọc |
-| `classpath.runtime` | Path ID | Classpath khi thực thi |
-| `log-step` | Macro | Ghi log theo target |
+| `verify` | Target | Entry point to verify the artifact |
+| `prepare-build` | Target | Preparation before compilation |
+| `compile-main` | Target | Compile main sources |
+| `package-jar` | Target | Create JAR |
+| `java.release` | Property | Required Java compatibility level |
+| `build.classes.dir` | Property | Directory containing `.class` files |
+| `artifact.jar.file` | Property | Output JAR path |
+| `classpath.compile` | Path ID | Libraries needed by the compiler |
+| `classpath.runtime` | Path ID | Classpath at runtime |
+| `log-step` | Macro | Log messages scoped by target |
 
-Điểm chú ý: `verify` trong ví dụ chỉ xác nhận **artifact JAR tồn tại** sau khi build; nó **chưa có bộ test tự động**. Khi thêm test thật, hãy mở rộng dependency của `verify` theo đúng cam kết của dự án, thay vì giả định tên `verify` tự động chạy mọi bước kiểm thử.
+Note: `verify` in this example only confirms that **the JAR artifact exists** after building; it **does not yet include an automated test suite**. When adding real tests, expand `verify`'s dependencies according to the project's actual commitments rather than assuming the name `verify` automatically runs every test step.
 
-## 8. Quy ước khi nhiều tệp Ant được import/include
+## 8. Conventions When Multiple Ant Files Are Imported/Included
 
-Trong dự án lớn, team có thể chia định nghĩa build thành nhiều tệp để bảo trì:
+In large projects, teams may split build definitions across multiple files for maintainability:
 
 ```text
 build.xml
@@ -695,15 +695,15 @@ build/
   macros-common.xml
 ```
 
-Ant có `<import>` và `<include>` để kết hợp logic từ các file. Hai cơ chế này có quy tắc xử lý tên và target khác nhau; vì vậy không nên giả định mỗi file tạo một phạm vi tên cô lập như Java package.
+Ant provides `<import>` and `<include>` to combine logic across files. These two mechanisms follow different rules for names and targets; therefore do not assume each file creates an isolated namespace like a Java package.
 
-Trong Ant, các target được import có thể được tham chiếu bằng tên mang tiền tố project, và quy tắc xử lý trùng tên phụ thuộc cách import/include. Do đó tên riêng của từng module có ý nghĩa:
+In Ant, imported targets can be referenced by project-prefixed names, and duplicate-name handling rules depend on the import/include mechanism. Thus module-specific names remain meaningful:
 
-- `java-compile-main` hoặc `compile-main` khi phạm vi đã rõ.
-- `tests-run-unit` và `tests-run-integration` khi nhiều tập test.
-- `docs-generate-site` cho tác vụ tạo tài liệu.
+- `java-compile-main`, or `compile-main` when scope is already clear.
+- `tests-run-unit` and `tests-run-integration` when there are multiple test suites.
+- `docs-generate-site` for documentation generation tasks.
 
-Ví dụ ở mức quy ước (không phải bộ file import hoàn chỉnh):
+Convention-level example (not a complete set of imported files):
 
 ```text
 build.xml               → verify, clean, package-jar
@@ -712,108 +712,108 @@ build/targets-tests.xml → tests-run-unit
 build/macros-common.xml → log-step, validate-directory
 ```
 
-Đặt tên không giải quyết hết vấn đề import. Khi gom file, cần kiểm tra chính xác tên target/reference đã được khai báo, đường dẫn tương đối và hành vi trùng tên của cơ chế import/include đang sử dụng. Không nên đổi tên ồ ạt mà chưa kiểm tra các chỗ gọi trong `depends` và CI.
+Naming alone does not solve all import issues. When combining files, carefully check the exact declared target/reference names, relative paths, and duplicate-name behavior of the import/include mechanism in use. Do not rename wholesale without checking call sites in `depends` and CI.
 
-### 8.1. Tránh va chạm với custom task và macro khác
+### 8.1. Avoiding Collisions with Custom Tasks and Other Macros
 
-Một macro đặt `name="copy"` sẽ dễ nhầm với task Ant có sẵn `<copy>`. Tương tự, `delete`, `jar` và `javac` là các tên task thông dụng. Hãy chọn tên macro mang ý nghĩa cụ thể như `copy-resources`, `package-extra-files` hoặc `compile-generated-sources`.
+A macro named `name="copy"` is easily confused with Ant's built-in `<copy>` task. Likewise, `delete`, `jar`, and `javac` are common task names. Choose specific macro names such as `copy-resources`, `package-extra-files`, or `compile-generated-sources`.
 
-Khi xây thư viện Antlib dùng chung cho nhiều dự án, namespace XML có thể giúp phân biệt custom task; nhưng quy ước đặt tên dễ hiểu vẫn cần thiết. Các macro không nên chiếm tên task chuẩn nếu mục đích là bọc thêm hành vi riêng.
+When building a shared Antlib library across multiple projects, XML namespaces can help distinguish custom tasks; readable naming conventions are still necessary. Macros should not hijack standard task names when the goal is simply wrapping extra custom behavior.
 
-## 9. Đổi tên trong một dự án đang vận hành
+## 9. Renaming in an Active Project
 
-Một quy ước mới chỉ hữu ích nếu không phá vỡ những lời gọi hiện có. Cần phân biệt **tên hoàn toàn nội bộ** và **giao diện mà caller bên ngoài sử dụng**.
+A new convention is only useful if it does not break existing callers. Distinguish **purely internal names** from **interfaces used by external callers**.
 
-### 9.1. Trước khi đổi tên target
+### 9.1. Before Renaming a Target
 
-Giả sử CI hiện gọi:
+Suppose CI currently invokes:
 
 ```bash
 ant buildAll
 ```
 
-Dự án muốn tên chuẩn là `verify`. Nếu sửa trực tiếp thành `verify`, các pipeline cũ sẽ báo target không tồn tại. Có thể tạm duy trì wrapper:
+The project wants the standard name `verify`. If you change it directly to `verify`, legacy pipelines will fail saying the target does not exist. You can temporarily keep a wrapper:
 
 ```xml
 <target name="verify" depends="package-jar"
-        description="Điểm vào build chuẩn"/>
+        description="Standard build entry point"/>
 
 <target name="buildAll" depends="verify"
-        description="Tương thích tạm thời với script cũ"/>
+        description="Temporary compatibility for legacy scripts"/>
 ```
 
-Wrapper `buildAll` không cần lặp lại logic. Trong giai đoạn chuyển tiếp, cập nhật caller CI/scripts sang `ant verify`; sau khi xác nhận không còn nơi gọi tên cũ, mới cân nhắc xóa wrapper theo quy trình thay đổi của dự án.
+The `buildAll` wrapper does not need to duplicate logic. During the transition period, update CI/script callers to `ant verify`; only after confirming no callers reference the old name should you consider removing the wrapper according to the project's change process.
 
-Tên target là một phần của command API; việc đổi tên cần đi cùng thay đổi ở bên ngoài `build.xml`.
+Target names are part of the command API; renaming them must be coordinated with changes outside `build.xml`.
 
-### 9.2. Đổi property thường cần thận trọng hơn
+### 9.2. Renaming Properties Usually Requires More Caution
 
-Giả sử trước đây có:
+Suppose previously there was:
 
 ```xml
 <property name="outputDir" location="build/classes"/>
 ```
 
-và team muốn dùng `build.classes.dir`. Nếu CI vẫn truyền `-DoutputDir=...`, một khai báo property mới không tự chuyển giá trị đó. Việc giữ đồng thời hai tên và chờ Ant cập nhật một trong hai có thể phát sinh thứ tự ưu tiên khó hiểu vì property bất biến.
+and the team wants to use `build.classes.dir`. If CI still passes `-DoutputDir=...`, a new property declaration will not automatically transfer that value. Keeping both names simultaneously and expecting Ant to update one from the other can introduce confusing precedence due to property immutability.
 
-Đối với property công khai, nên:
+For public properties, you should:
 
-1. Xác định tất cả caller đang truyền `-DoutputDir` hoặc dùng `${outputDir}`.
-2. Quyết định tên chuẩn mới và nguồn giá trị của nó.
-3. Cập nhật các caller và `build.xml` đồng bộ.
-4. Nếu phải có giai đoạn tương thích, mô tả rõ tên nào được ưu tiên và tạo cơ chế chuyển tiếp có kiểm soát.
-5. Loại bỏ alias sau khi không còn người dùng để tránh hai nguồn cấu hình.
+1. Identify every caller passing `-DoutputDir` or reading `${outputDir}`.
+2. Decide the new canonical name and its value source.
+3. Update callers and `build.xml` together.
+4. If a compatibility period is required, clearly document which name takes precedence and create a controlled forwarding mechanism.
+5. Remove the alias once there are no remaining consumers to avoid two configuration sources.
 
-Hạn chế đổi tên chỉ vì sở thích chữ hoa/chữ thường nếu chi phí ảnh hưởng lớn hơn lợi ích bảo trì.
+Avoid renaming purely for casing preference if the blast radius outweighs the maintenance benefit.
 
-### 9.3. Đổi path ID và macro
+### 9.3. Renaming Path IDs and Macros
 
-Đổi `classpath.compile` hoặc `log-step` tác động đến những chỗ tham chiếu `refid` hoặc những lời gọi element macro. Khi sửa, cần tìm đầy đủ nơi dùng trong project; với build đã chia file, kiểm tra cả những file được `import`/`include`.
+Renaming `classpath.compile` or `log-step` affects `refid` references or macro element invocations. When editing, find all usages across the project; for split builds, check all `<import>`/`<include>` files as well.
 
-Macro mới có thể giữ wrapper gọi tới macro cũ trong thời gian chuyển tiếp nếu cấu trúc phù hợp, nhưng không nên tạo một mạng alias khó theo dõi. Nếu thay đổi chỉ nằm trong một file và không có caller bên ngoài, thường có thể đổi đồng bộ trong một lần.
+A new macro can temporarily wrap or delegate during a transition if structurally appropriate, but avoid creating a hard-to-follow web of aliases. If the change is contained within a single file with no external callers, you can usually rename it all at once.
 
-## 10. Phân biệt quy ước tên và cấu trúc thật của build
+## 10. Distinguishing Naming Conventions from Actual Build Structure
 
-Tên chỉ có giá trị khi đúng với hành vi. Một số hiểu lầm cần tránh:
+Names only have value when they match behavior. Common misconceptions to avoid:
 
-**`compile-tests` không có nghĩa tự chạy test.** Nó chỉ nên biên dịch mã kiểm thử; việc thực thi nên có target như `run-tests` hoặc `test`.
+**`compile-tests` does not mean tests run automatically.** It should only compile test code; execution belongs in a target like `run-tests` or `test`.
 
-**`classpath.runtime` không tự tính mọi dependency.** Nó chỉ chứa các đường dẫn được khai báo hoặc bổ sung qua reference. Ant không tự tải transitive dependency chỉ vì đặt tên path là runtime.
+**`classpath.runtime` does not automatically resolve all dependencies.** It only contains paths explicitly declared or added via references. Ant does not automatically download transitive dependencies just because a path is named runtime.
 
-**`java.release` không tự đổi JDK.** Đây là property thông thường do dự án khai báo. Nó chỉ ảnh hưởng compiler khi được gán vào `release`, `source` hoặc thiết lập tương ứng.
+**`java.release` does not automatically switch the JDK.** It is an ordinary project-declared property. It only affects the compiler when passed to `release`, `source`, or equivalent settings.
 
-**`verify` không tự động bảo đảm chất lượng.** Nó chỉ chạy các dependency và tác vụ mà build thực sự khai báo. Nếu pipeline cần test, cần đưa test vào luồng `verify`.
+**`verify` does not automatically guarantee quality.** It only runs the dependencies and tasks actually declared in the build. If the pipeline needs tests, tests must be wired into the `verify` flow.
 
-**`log-step` không tự biết target hiện hành.** Trong macro ví dụ, caller truyền `step` để thông báo có ngữ cảnh. Đừng kỳ vọng Ant tự chèn tên target vào `@{step}` nếu không truyền tham số.
+**`log-step` does not automatically know the current target.** In the example macro, the caller passes `step` to give context to the message. Do not expect Ant to inject the target name into `@{step}` unless a parameter is passed.
 
-**`.dir` trong property name không tạo kiểu dữ liệu directory.** Quy ước đặt tên giúp người đọc hiểu mục đích; chính giá trị và task tiêu thụ quyết định cách xử lý.
+**`.dir` in a property name does not create a directory data type.** Naming conventions help readers understand intent; the actual value and consuming tasks determine how it is processed.
 
-## 11. Mẫu checklist đặt tên cho code review
+## 11. Naming Checklist Template for Code Reviews
 
-Khi thêm target, property, path ID hoặc macro, nhóm có thể dùng bảng sau để rà soát:
+When adding a target, property, path ID, or macro, the team can review using the following table:
 
-| Câu hỏi | Ví dụ đạt | Dấu hiệu cần xem lại |
+| Question | Good example | Sign to revisit |
 | --- | --- | --- |
-| Target mô tả hành động cụ thể chưa? | `package-jar` | `step3` |
-| Target công khai có tên ổn định không? | `verify` | Đổi tên mỗi lần sửa CI |
-| Có đúng một kiểu chữ trong cùng nhóm tên không? | `compile-main`, `compile-tests` | `compileMain`, `compile_tests` |
-| Property có chỉ rõ ý nghĩa và đơn vị/loại giá trị không? | `build.classes.dir` | `path`, `dir1` |
-| Property có tránh tên hệ thống của Ant/JVM không? | `artifact.version` | Đặt lại `ant.home` |
-| ID có chỉ rõ loại classpath/path không? | `classpath.test.runtime` | `cp2` |
-| `refid` có tên trùng chính xác với ID khai báo không? | `refid="classpath.compile"` | `refid="classpath.compiles"` |
-| Macro có tên là thao tác không? | `validate-input` | `helper` |
-| Macro attribute có mô tả đầu vào không? | `source-dir`, `destination-dir` | `x`, `y` |
-| Có vô tình dùng lại tên task chuẩn không? | `copy-resources` | Định nghĩa macro `copy` |
-| Thay đổi tên có ảnh hưởng caller ngoài không? | Đã cập nhật CI/scripts | Target cũ bị xóa nhưng CI còn gọi |
-| Tên có phản ánh hành vi thật không? | `run-tests` thực sự chạy test | `verify` chỉ làm `echo` |
+| Does the target describe a concrete action? | `package-jar` | `step3` |
+| Do public targets have stable names? | `verify` | Renamed every time CI changes |
+| Is a single casing style used within each name category? | `compile-main`, `compile-tests` | `compileMain`, `compile_tests` |
+| Does the property specify its meaning and unit/value kind? | `build.classes.dir` | `path`, `dir1` |
+| Does the property avoid Ant/JVM system names? | `artifact.version` | Redefining `ant.home` |
+| Does the ID specify the kind of classpath/path? | `classpath.test.runtime` | `cp2` |
+| Does `refid` match the declared ID exactly? | `refid="classpath.compile"` | `refid="classpath.compiles"` |
+| Is the macro named as an operation? | `validate-input` | `helper` |
+| Do macro attributes describe their inputs? | `source-dir`, `destination-dir` | `x`, `y` |
+| Does it accidentally reuse a standard task name? | `copy-resources` | Defining a macro named `copy` |
+| Does renaming affect external callers? | CI/scripts updated | Old target deleted while CI still calls it |
+| Does the name reflect actual behavior? | `run-tests` actually runs tests | `verify` only runs `echo` |
 
-Đây là bảng hỗ trợ đánh giá thay đổi, không phải yêu cầu mọi dự án phải dùng đúng tiền tố như ví dụ. Quan trọng nhất là sự nhất quán giữa tên và hành vi đã được nhóm thống nhất.
+This table is a change-review aid, not a requirement that every project use the exact prefixes in the examples. What matters most is consistency between names and behavior agreed upon by the team.
 
-## 12. Bài thực hành bảo trì
+## 12. Maintenance Practice Exercises
 
-### Bài 1: Đặt tên lại một build khó đọc
+### Exercise 1: Rename a Hard-to-Read Build
 
-Giả sử bạn gặp file:
+Suppose you encounter the file:
 
 ```xml
 <project name="old-demo" default="all">
@@ -835,73 +835,73 @@ Giả sử bạn gặp file:
 </project>
 ```
 
-Hãy đề xuất một ánh xạ tên giữ nguyên ý nghĩa:
+Propose a name mapping that preserves meaning:
 
-| Tên cũ | Tên mới gợi ý |
+| Old name | Suggested new name |
 | --- | --- |
 | `one` | `prepare-build` |
 | `two` | `compile-main` |
-| `all` | `package-jar` hoặc wrapper `verify` khi phù hợp |
+| `all` | `package-jar` or a `verify` wrapper where appropriate |
 | `d` | `build.classes.dir` |
 | `n` | `artifact.name` |
 
-Sau đó cập nhật `default`, `depends` và các biểu thức `${...}` cùng lúc. Nếu CI đang gọi `ant all`, cần cập nhật caller hoặc giữ wrapper tương thích trong thời gian chuyển đổi.
+Then update `default`, `depends`, and `${...}` expressions together. If CI currently invokes `ant all`, update callers or keep a compatibility wrapper during the transition.
 
-### Bài 2: Phân biệt path ID và property
+### Exercise 2: Distinguish Path ID and Property
 
-Tạo một path ID tên `classpath.compile` chứa các JAR ở `lib/`, rồi đưa vào `<javac>` bằng `refid`. Dùng `pathconvert` để tạo property riêng `diagnostic.compile-classpath` và in ở mức `verbose`. Quan sát sự khác nhau giữa:
+Create a path ID named `classpath.compile` containing the JARs in `lib/`, then pass it to `<javac>` using `refid`. Use `pathconvert` to create a separate property `diagnostic.compile-classpath` and print it at `verbose` level. Observe the differences between:
 
-- Path ID được truyền cho tác vụ cần đường dẫn.
-- Property chứa chuỗi để in log.
-- Tên property chỉ tới một thư mục cụ thể như `deps.dir`.
+- A path ID passed to a task that expects a path.
+- A property holding a string for logging.
+- A property name pointing to a specific directory such as `deps.dir`.
 
-### Bài 3: Tái sử dụng macro log
+### Exercise 3: Reuse a Logging Macro
 
-Dùng `macrodef name="log-step"` ở mục 7 và thêm target `generate-docs`. Gọi macro hai lần để báo bắt đầu/kết thúc, luôn truyền `step="generate-docs"`. Sau đó thử đổi tên attribute `message` thành `text` trong khai báo macro mà không đổi lời gọi; đọc thông báo lỗi và rút ra vì sao tên tham số macro cũng là một hợp đồng với caller.
+Use `macrodef name="log-step"` from section 7 and add a `generate-docs` target. Call the macro twice to announce start/completion, always passing `step="generate-docs"`. Then try renaming the `message` attribute to `text` in the macro declaration without changing the call site; read the error message and note why macro parameter names are also part of the contract with callers.
 
-### Bài 4: Chuẩn hóa một build lớn
+### Exercise 4: Standardize a Large Build
 
-Với dự án có nhiều file Ant, lập danh sách:
+For a project with multiple Ant files, list out:
 
 ```text
-Target public:
+Public targets:
   clean
   verify
   package-jar
 
-Target hỗ trợ:
+Helper targets:
   prepare-build
   compile-main
   compile-tests
   run-tests
 
-Property:
+Properties:
   src.main.dir
   src.test.dir
   build.classes.dir
   artifact.jar.file
   java.release
 
-Path ID:
+Path IDs:
   classpath.compile
   classpath.test.compile
   classpath.runtime
 
-Macro:
+Macros:
   log-step
   copy-resources
   validate-input
 ```
 
-So sánh tên hiện có với danh sách này, đánh dấu các tên trùng nghĩa hoặc khó hiểu, rồi lập thứ tự đổi tên dựa trên phạm vi ảnh hưởng. Tên nào CI hoặc người dùng đang gọi nên được xem là giao diện công khai, cần xử lý tương thích trước.
+Compare existing names against this list, flag synonymous or unclear names, and plan a renaming order based on impact scope. Names called by CI or users should be treated as public interfaces requiring compatibility handling first.
 
-## 13. Tổng kết
+## 13. Summary
 
-Quy ước đặt tên có tác dụng khi nó giúp người bảo trì hiểu build mà không cần mở từng dòng XML:
+Naming conventions work when they help maintainers understand the build without opening every line of XML:
 
-- **Target** biểu đạt một bước hoặc mốc thực thi: `compile-main`, `package-jar`, `verify`.
-- **Property** biểu đạt một giá trị cấu hình, theo nhóm rõ nghĩa: `build.classes.dir`, `java.release`.
-- **Path ID** biểu đạt tập đường dẫn dùng lại, có mục đích xác định: `classpath.compile`, `classpath.runtime`.
-- **Macro** biểu đạt hành động lặp lại và tham số có nghĩa: `log-step`, `copy-resources`.
+- **Targets** express execution steps or milestones: `compile-main`, `package-jar`, `verify`.
+- **Properties** express configuration values in meaningful groups: `build.classes.dir`, `java.release`.
+- **Path IDs** express reusable path collections with defined purposes: `classpath.compile`, `classpath.runtime`.
+- **Macros** express repeated actions and meaningful parameters: `log-step`, `copy-resources`.
 
-Đặc biệt khi bảo trì dự án đã có CI, hãy xem các tên target và property được gọi từ bên ngoài như một giao diện cần được giữ ổn định. Một bộ tên rõ ràng, nhất quán và gắn đúng hành vi sẽ làm sơ đồ dependency, log và các thay đổi của `build.xml` dễ đọc hơn, giảm rủi ro khi nhiều người cùng sửa hệ thống build.
+Especially when maintaining projects with existing CI, treat externally invoked target and property names as interfaces that must stay stable. A clear, consistent naming scheme aligned with actual behavior makes dependency graphs, logs, and changes to `build.xml` easier to read and lowers risk when multiple contributors modify the build system.

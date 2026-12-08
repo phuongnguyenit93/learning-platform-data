@@ -1,447 +1,447 @@
-# Điều chỉnh mô hình theo kiến trúc thay vì áp tỷ lệ ca cố định
+# Adapting the Model to Architecture Instead of Applying Fixed Case Ratios
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao mô hình phân bổ kiểm thử cần phản ánh kiến trúc, rủi ro và cách hệ thống được sử dụng.
-- Phân biệt các cấp kiểm thử và lựa chọn cấp phù hợp với từng loại thuộc tính hoặc ranh giới kiến trúc.
-- Phân bổ kiểm thử giữa unit, component, contract, integration, end-to-end và kiểm thử phi chức năng theo mục tiêu.
-- Nhận diện kiểm thử trùng lặp, khoảng trống kiểm thử và các điểm phụ thuộc khiến phản hồi chậm hoặc không ổn định.
-- Điều chỉnh danh mục kiểm thử khi kiến trúc, lưu lượng thay đổi, rủi ro hoặc cách triển khai thay đổi.
-- Đánh giá hiệu quả phân bổ bằng độ bao phủ rủi ro, thời gian phản hồi, độ tin cậy và chi phí bảo trì.
+- Explain why a test allocation model needs to reflect architecture, risks, and how the system is used.
+- Distinguish test levels and select the right level for each attribute or architectural boundary.
+- Allocate tests among unit, component, contract, integration, end-to-end, and non-functional testing by objective.
+- Identify duplicate tests, testing gaps, and dependencies that make feedback slow or unstable.
+- Adjust the test portfolio when architecture, traffic, risks, or deployment methods change.
+- Evaluate allocation effectiveness using risk coverage, feedback time, reliability, and maintenance cost.
 
-## 1. Vì sao không nên áp một tỷ lệ ca kiểm thử cố định?
+## 1. Why Not Apply a Fixed Test Case Ratio?
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, phân bổ kiểm thử là quyết định về việc kiểm tra điều gì, ở cấp nào, bằng cách nào và với mức đầu tư bao nhiêu. Một mô hình kiểm thử hữu ích cần giúp nhóm phát hiện lỗi sớm, kiểm tra đúng các ranh giới có rủi ro và cung cấp bằng chứng đủ tin cậy để đưa ra quyết định.
+Within **VALIDATION_TESTING_STRATEGY**, test allocation is the decision of what to test, at which level, by what means, and with how much investment. A useful test model needs to help the team catch defects early, verify high-risk boundaries accurately, and provide sufficiently reliable evidence for decision-making.
 
-Các tỷ lệ như “phần lớn là unit test, ít hơn là integration test, và chỉ một số ít là end-to-end” có thể được dùng như kinh nghiệm tham khảo. Tuy nhiên, nếu biến một tỷ lệ thành chỉ tiêu bắt buộc cho mọi hệ thống, nhóm dễ tối ưu số lượng thay vì tối ưu khả năng phát hiện lỗi. Một ứng dụng xử lý tính toán phức tạp trong một tiến trình có cấu trúc kiểm thử khác với một nền tảng gồm nhiều dịch vụ, hàng đợi, cơ sở dữ liệu và nhà cung cấp bên ngoài.
+Ratios such as "mostly unit tests, fewer integration tests, and only a few end-to-end tests" can serve as a rule of thumb. However, turning a ratio into a mandatory quota for every system easily leads teams to optimize counts rather than defect-detection capability. An application handling complex calculations in a single process has a different testing structure than a platform spanning multiple services, queues, databases, and external providers.
 
-Ví dụ, một hệ thống có nhiều quy tắc tính giá cần nhiều kiểm thử ở mức hàm hoặc thành phần để kiểm tra nhanh các trường hợp biên. Một hệ thống microservices có thể cần đầu tư đáng kể vào contract test và integration test tại các ranh giới giữa dịch vụ. Một ứng dụng di động có nhiều khác biệt theo thiết bị, hệ điều hành và trạng thái mạng có thể cần kiểm thử trên thiết bị thật và kiểm thử hành trình người dùng. Áp cùng một tỷ lệ ca cho cả ba trường hợp không phản ánh được rủi ro của chúng.
+For example, a system with many pricing rules needs numerous function-level or component-level tests to quickly check boundary cases. A microservices system may require substantial investment in contract tests and integration tests at inter-service boundaries. A mobile app with wide variance across devices, operating systems, and network states may need testing on real devices and user journey testing. Applying the same case ratio to all three fails to reflect their respective risks.
 
-Mô hình phân bổ nên được quyết định từ các câu hỏi:
+The allocation model should be driven by these questions:
 
-- Kiến trúc gồm những thành phần, lớp, dịch vụ và ranh giới nào?
-- Lỗi có thể xuất hiện ở đâu: trong logic, giao tiếp, cấu hình, dữ liệu, hạ tầng hay hành trình người dùng?
-- Những thuộc tính nào quan trọng nhất: tính đúng đắn, bảo mật, độ trễ, khả năng sẵn sàng, khả năng phục hồi hay tương thích?
-- Cấp kiểm thử nào phát hiện được loại lỗi đó với chi phí và thời gian phản hồi hợp lý?
-- Có thể kiểm tra cùng một hành vi ở cấp thấp hơn, ổn định hơn và ít tốn kém hơn không?
-- Những phần nào bắt buộc phải được xác minh trong môi trường gần với thực tế?
+- What components, layers, services, and boundaries make up the architecture?
+- Where can defects arise: in logic, communication, configuration, data, infrastructure, or user journeys?
+- Which attributes matter most: correctness, security, latency, availability, recoverability, or compatibility?
+- Which test level catches that class of defect with reasonable cost and feedback time?
+- Can the same behavior be verified at a lower, more stable, and less expensive level?
+- Which parts must be verified in an environment close to real operations?
 
-Tỷ lệ số lượng test có thể là một chỉ báo quan sát sau khi thiết kế danh mục, nhưng không phải mục tiêu thiết kế duy nhất.
+Test count ratios can serve as an observed indicator after designing the portfolio, but never as the sole design target.
 
-## 2. Hiểu kiến trúc trước khi phân bổ kiểm thử
+## 2. Understanding Architecture Before Allocating Tests
 
-Kiến trúc quyết định cách các thành phần phối hợp và những nơi có thể phát sinh lỗi. Trước khi chọn cấp kiểm thử, nhóm cần có bức tranh đủ rõ về cấu trúc hệ thống và luồng dữ liệu.
+Architecture determines how components collaborate and where defects can emerge. Before selecting test levels, the team needs a clear enough picture of system structure and data flows.
 
-### 2.1. Những yếu tố kiến trúc cần xem xét
+### 2.1. Architectural Factors to Consider
 
-| Yếu tố | Câu hỏi cho chiến lược kiểm thử | Hệ quả đối với phân bổ |
+| Factor | Questions for the test strategy | Allocation implications |
 |---|---|---|
-| Ranh giới module | Module có thể kiểm tra độc lập không? Hợp đồng giữa module có rõ không? | Tăng kiểm thử unit/component ở nơi logic được cô lập; thêm contract test tại giao diện. |
-| Ranh giới dịch vụ | Các dịch vụ giao tiếp đồng bộ hay bất đồng bộ? | Cần kiểm tra hợp đồng, timeout, retry, thứ tự sự kiện và trạng thái giữa dịch vụ. |
-| Lưu trữ dữ liệu | Có dùng chung database, nhiều database hay event store? | Kiểm tra schema, transaction, migration, tính nhất quán và quyền truy cập ở ranh giới dữ liệu. |
-| Hạ tầng triển khai | Container, serverless, máy ảo hay thiết bị biên? | Cần kiểm tra cấu hình, khởi động, scaling, quyền, network và khả năng phục hồi phù hợp. |
-| Giao diện người dùng | Web, mobile, desktop hay API client? | Bổ sung kiểm thử giao diện, trình duyệt, thiết bị, khả năng truy cập và hành trình quan trọng. |
-| Phụ thuộc bên ngoài | Có nhà cung cấp hoặc nền tảng dùng chung nào? | Dùng contract test, sandbox hoặc mô phỏng; xác minh một số luồng tích hợp thật. |
-| Cách phát hành | Triển khai đồng bộ, độc lập, canary hay feature flag? | Cần kiểm tra tương thích phiên bản, rollout, rollback và trạng thái giữa các phiên bản. |
-| Mức độ quan trọng | Thành phần nào ảnh hưởng đến tiền, dữ liệu, an toàn hoặc hoạt động cốt lõi? | Tăng chiều sâu kiểm thử và bằng chứng ở các vùng rủi ro cao. |
+| Module boundaries | Can modules be tested independently? Are inter-module contracts clear? | Increase unit/component tests where logic is isolated; add contract tests at interfaces. |
+| Service boundaries | Do services communicate synchronously or asynchronously? | Need to test contracts, timeouts, retries, event ordering, and inter-service state. |
+| Data storage | Shared database, multiple databases, or event store? | Test schemas, transactions, migrations, consistency, and permissions at data boundaries. |
+| Deployment infrastructure | Containers, serverless, virtual machines, or edge devices? | Need to test configuration, startup, scaling, permissions, networking, and appropriate recovery. |
+| User interface | Web, mobile, desktop, or API client? | Add UI, browser, device, accessibility, and critical journey tests. |
+| External dependencies | Any third-party providers or shared platforms? | Use contract tests, sandboxes, or simulation; verify select real integration flows. |
+| Release mechanism | Coordinated deployment, independent deployment, canary, or feature flags? | Need to test version compatibility, rollouts, rollbacks, and cross-version states. |
+| Criticality | Which components impact money, data, safety, or core operations? | Increase test depth and evidence in high-risk areas. |
 
-### 2.2. Lập sơ đồ thành phần và luồng chính
+### 2.2. Diagramming Components and Core Flows
 
-Ví dụ một hệ thống đặt hàng đơn giản có thể gồm giao diện, dịch vụ đơn hàng, dịch vụ thanh toán, kho dữ liệu và hệ thống thông báo:
+For example, a simple ordering system might consist of a UI, order service, payment provider, data store, and notification system:
 
 ```mermaid
 flowchart LR
-    UI[Web hoặc mobile client] --> O[Order service]
+    UI[Web or mobile client] --> O[Order service]
     O --> DB[(Order database)]
     O --> P[Payment provider]
     O --> Q[Message queue]
     Q --> N[Notification service]
 ```
 
-Từ sơ đồ này, nhóm có thể xác định các câu hỏi kiểm thử khác nhau:
+From this diagram, the team can identify distinct testing questions:
 
-- Quy tắc tính tổng tiền và chuyển trạng thái có thể kiểm tra ở cấp unit hoặc component.
-- Cấu trúc request/response giữa Order service và Payment provider cần contract test.
-- Cách Order service ghi dữ liệu và phát thông điệp cần integration test với database và queue phù hợp.
-- Hành trình từ người mua xác nhận đến khi nhận mã đơn hàng cần một số end-to-end test.
-- Hành vi khi payment provider chậm, queue bị đầy hoặc notification service tạm ngừng cần kiểm thử lỗi và khả năng phục hồi.
+- Total calculation rules and state transitions can be tested at unit or component level.
+- Request/response structure between Order service and Payment provider needs contract tests.
+- How Order service writes data and publishes messages needs integration tests with the appropriate database and queue.
+- The journey from buyer confirmation to receiving an order ID needs a few end-to-end tests.
+- Behavior when payment provider is slow, queue is full, or notification service temporarily stops needs fault and resilience testing.
 
-Không cần đưa mọi thành phần vào mọi ca kiểm thử. Mỗi phép kiểm tra nên tập trung vào câu hỏi cụ thể và ranh giới cần xác minh.
+There is no need to include every component in every test case. Each check should focus on a specific question and boundary requiring verification.
 
-## 3. Các cấp kiểm thử và vai trò trong danh mục
+## 3. Test Levels and Their Roles in the Portfolio
 
-Các cấp kiểm thử khác nhau về phạm vi, độ cô lập, tốc độ phản hồi và loại lỗi có thể phát hiện. Tên gọi có thể thay đổi giữa các tổ chức; điều quan trọng là định nghĩa rõ hệ thống nào được đưa vào phép kiểm tra và phụ thuộc nào được thay thế.
+Test levels differ in scope, isolation, feedback speed, and types of detectable defects. Naming may vary across organizations; what matters is clearly defining which system enters the check and which dependencies are replaced.
 
-### 3.1. Unit test
+### 3.1. Unit Tests
 
-Unit test kiểm tra đơn vị logic nhỏ trong điều kiện cô lập, chẳng hạn hàm, lớp hoặc module nhỏ. Phụ thuộc thường được thay bằng stub, mock hoặc fake.
+Unit tests verify small units of logic in isolation, such as functions, classes, or small modules. Dependencies are typically replaced by stubs, mocks, or fakes.
 
-Phù hợp để kiểm tra:
+Suitable for testing:
 
-- Quy tắc nghiệp vụ, phép tính, chuyển đổi dữ liệu và điều kiện biên.
-- Nhánh lỗi, giá trị null, dữ liệu sai định dạng và trường hợp ngoại lệ.
-- Các bất biến hoặc quy tắc phân quyền ở phạm vi logic có thể kiểm tra độc lập.
-- Hành vi retry, timeout hoặc chuyển trạng thái khi các điều kiện được mô phỏng.
+- Business rules, calculations, data transformations, and boundary conditions.
+- Error branches, null values, malformed inputs, and exception cases.
+- Invariants or authorization rules within independently testable logic scopes.
+- Retry, timeout, or state transition behavior when conditions are simulated.
 
-Unit test thường chạy nhanh và dễ chẩn đoán. Tuy nhiên, nó không chứng minh được wiring, cấu hình, giao tiếp mạng, schema thực tế hoặc cách các thành phần phối hợp. Nếu mọi phụ thuộc đều được mô phỏng, nhóm có thể bỏ sót sai lệch giữa mô hình giả và hệ thống thật.
+Unit tests usually run fast and are easy to diagnose. However, they do not prove wiring, configurations, network communication, actual schemas, or how components collaborate. If every dependency is simulated, the team may miss discrepancies between fake models and the real system.
 
-### 3.2. Component test
+### 3.2. Component Tests
 
-Component test kiểm tra một thành phần có ý nghĩa tương đối độc lập, có thể gồm nhiều lớp bên trong nhưng cô lập khỏi phần lớn hệ thống bên ngoài. Ví dụ: kiểm tra toàn bộ Order service với database kiểm thử riêng và payment provider được mô phỏng.
+Component tests verify a relatively self-contained component, possibly spanning multiple internal layers while isolated from most external systems. For example: testing the entire Order service with a dedicated test database and simulated payment provider.
 
-Phù hợp để kiểm tra:
+Suitable for testing:
 
-- Logic xuyên qua nhiều lớp trong cùng một dịch vụ.
-- Cách thành phần đọc, ghi và chuyển đổi dữ liệu.
-- Cấu hình nội bộ, xử lý lỗi và giao tiếp với adapter.
-- Các hành vi quan trọng mà unit test riêng lẻ không thể chứng minh.
+- Logic spanning multiple layers within the same service.
+- How the component reads, writes, and transforms data.
+- Internal configuration, error handling, and adapter communication.
+- Important behaviors that individual unit tests cannot prove.
 
-Component test tạo được độ tin cậy cao hơn unit test đối với cấu hình và tích hợp nội bộ, nhưng vẫn cần xác định rõ phụ thuộc nào được mô phỏng và phần nào chưa được xác minh.
+Component tests offer higher confidence than unit tests regarding configuration and internal integration, yet still require documenting which dependencies are simulated and what remains unverified.
 
-### 3.3. Contract test
+### 3.3. Contract Tests
 
-Contract test kiểm tra hai bên giao tiếp có tuân theo hợp đồng đã thống nhất hay không. Hợp đồng có thể mô tả API đồng bộ, sự kiện, schema thông điệp hoặc giao thức trao đổi dữ liệu.
+Contract tests verify whether two communicating parties adhere to an agreed contract. Contracts can describe synchronous APIs, events, message schemas, or data exchange protocols.
 
-Phù hợp khi:
+Suitable when:
 
-- Các dịch vụ được phát triển và triển khai độc lập.
-- Nhiều consumer dùng chung một provider.
-- Schema hoặc hành vi API có nguy cơ thay đổi theo phiên bản.
-- Cần xác minh tương thích mà không phải khởi động toàn bộ hệ thống.
+- Services are developed and deployed independently.
+- Multiple consumers share a single provider.
+- API schemas or behaviors risk evolving across versions.
+- Compatibility must be verified without booting the entire system.
 
-Contract test giúp phát hiện sớm thay đổi không tương thích, nhưng không thay thế kiểm thử tích hợp về mạng, xác thực, cấu hình, hiệu năng hoặc trạng thái runtime.
+Contract tests help catch incompatible changes early, but do not replace integration testing for networking, authentication, configuration, performance, or runtime state.
 
-### 3.4. Integration test
+### 3.4. Integration Tests
 
-Integration test kiểm tra sự phối hợp giữa hai hoặc nhiều thành phần thật, ví dụ ứng dụng với database, service với queue, hoặc hai dịch vụ qua API.
+Integration tests verify collaboration between two or more real components, such as an application with a database, a service with a queue, or two services over an API.
 
-Phù hợp để kiểm tra:
+Suitable for testing:
 
-- Kết nối, xác thực và cấu hình thực tế.
-- Transaction, migration, serialization và truy vấn dữ liệu.
-- Luồng sự kiện, callback, retry và trạng thái bất đồng bộ.
-- Khả năng tương thích giữa các phiên bản thành phần.
+- Real connectivity, authentication, and configurations.
+- Transactions, migrations, serialization, and data queries.
+- Event flows, callbacks, retries, and asynchronous states.
+- Compatibility across component versions.
 
-Integration test có thể chậm và phụ thuộc môi trường. Cần giới hạn phạm vi vào các ranh giới có rủi ro, đồng thời chuẩn bị dữ liệu riêng và cách dọn dẹp đáng tin cậy.
+Integration tests can be slow and environment-dependent. Limit scope to risky boundaries, while providing isolated data and reliable cleanup.
 
-### 3.5. System và end-to-end test
+### 3.5. System and End-to-End Tests
 
-System test kiểm tra hệ thống tích hợp như một tổng thể theo yêu cầu. End-to-end test đi theo hành trình từ điểm bắt đầu đến kết quả cuối cùng, thường qua nhiều thành phần và giao diện.
+System tests verify the integrated system as a whole against requirements. End-to-end tests follow a journey from starting point to final outcome, typically across multiple components and interfaces.
 
-Phù hợp để kiểm tra:
+Suitable for testing:
 
-- Hành trình nghiệp vụ quan trọng mà người dùng thực sự thực hiện.
-- Tương tác giữa nhiều lớp, dịch vụ và hạ tầng.
-- Cấu hình triển khai và các phụ thuộc cần có trong luồng hoàn chỉnh.
-- Những thuộc tính chỉ thể hiện được khi các thành phần phối hợp.
+- Critical business journeys actually performed by users.
+- Interactions across multiple layers, services, and infrastructure.
+- Deployment configurations and dependencies required in a complete flow.
+- Properties that only manifest when components work together.
 
-Các kiểm thử này có giá trị cao đối với hành vi xuyên suốt nhưng thường tốn thời gian, khó chẩn đoán và nhạy với dữ liệu hoặc môi trường. Vì vậy, nên chọn các hành trình đại diện và rủi ro cao, thay vì nhân bản mọi tổ hợp kiểm thử ở cấp end-to-end.
+These checks hold high value for end-to-end behavior but are typically time-consuming, hard to diagnose, and sensitive to data or environments. Therefore, pick representative and high-risk journeys instead of duplicating every test combination at the end-to-end level.
 
-### 3.6. Kiểm thử phi chức năng và vận hành
+### 3.6. Non-Functional and Operational Testing
 
-Một danh mục đầy đủ còn có thể gồm kiểm thử hiệu năng, tải, bảo mật, khả năng truy cập, tương thích, khả năng phục hồi, backup/restore và kiểm thử vận hành. Những hoạt động này không nhất thiết nằm trên một tầng duy nhất của kim tự tháp kiểm thử. Chúng cần được đặt ở nơi có thể đo đúng thuộc tính cần chứng minh.
+A complete portfolio may also include performance, load, security, accessibility, compatibility, recoverability, backup/restore, and operational tests. These activities do not necessarily sit on a single layer of the test pyramid. They must be placed where the attribute needing proof can be measured accurately.
 
-Ví dụ, kiểm tra quyền ở unit test có thể xác minh quy tắc quyết định; kiểm tra bảo mật tích hợp xác minh cấu hình và giao tiếp; kiểm thử xâm nhập hoặc đánh giá chuyên sâu xem xét rủi ro trên hệ thống triển khai. Một thuộc tính quan trọng có thể cần nhiều phương pháp bổ trợ.
+For example, permission checks in unit tests verify decision rules; integration security tests verify configs and communication; penetration testing or deep assessments examine risks on the deployed system. An important attribute may require multiple complementary methods.
 
-## 4. Phân bổ theo ranh giới và loại rủi ro
+## 4. Allocating by Boundary and Risk Type
 
-Thay vì chọn một tỷ lệ số lượng test cho từng cấp, hãy lập bản đồ yêu cầu và rủi ro đến phép kiểm thử phù hợp. Mỗi phép kiểm tra nên có một mục đích rõ ràng, một ranh giới xác định và bằng chứng mong đợi.
+Instead of picking a test count ratio per level, map requirements and risks to appropriate checks. Each check should have a clear purpose, a defined boundary, and expected evidence.
 
-| Loại rủi ro hoặc câu hỏi | Cấp kiểm thử ưu tiên | Bằng chứng cần tìm |
+| Risk type or question | Priority test level | Evidence to seek |
 |---|---|---|
-| Sai công thức, quy tắc hoặc điều kiện biên | Unit / component | Giá trị đầu vào, kết quả mong đợi, nhánh và trạng thái. |
-| Module hiểu khác nhau về dữ liệu | Component / contract | Schema, kiểu dữ liệu, trường bắt buộc và quy tắc chuyển đổi. |
-| API giữa hai dịch vụ không tương thích | Contract / integration | Kết quả kiểm tra hợp đồng và request/response thực tế. |
-| Transaction hoặc migration sai | Integration | Trạng thái dữ liệu trước/sau, rollback và tính toàn vẹn. |
-| Hành trình nghiệp vụ bị gián đoạn | System / end-to-end | Kết quả cuối, mã giao dịch và trạng thái xuyên suốt. |
-| Lỗi khi phụ thuộc chậm hoặc ngừng hoạt động | Component / integration / resilience | Timeout, retry, circuit breaker, trạng thái cuối và khả năng phục hồi. |
-| Chậm khi tải tăng | Load / stress / soak | Throughput thành công, p95/p99, tỷ lệ lỗi và tài nguyên. |
-| Quyền truy cập sai | Unit / integration / security test | Quyết định truy cập, danh tính, vai trò, log và hành vi khi bị từ chối. |
-| Lỗi chỉ xuất hiện trên thiết bị hoặc trình duyệt cụ thể | UI / compatibility / device test | Phiên bản nền tảng, thao tác, kết quả hiển thị và log thiết bị. |
+| Wrong formula, rule, or boundary condition | Unit / component | Input values, expected outcomes, branches, and states. |
+| Modules interpret data differently | Component / contract | Schemas, data types, required fields, and conversion rules. |
+| Incompatible API between two services | Contract / integration | Contract test results and actual requests/responses. |
+| Faulty transaction or migration | Integration | Before/after data state, rollbacks, and integrity. |
+| Business journey interrupted | System / end-to-end | Final outcomes, transaction IDs, and cross-cutting states. |
+| Failure when dependency slows or stops | Component / integration / resilience | Timeouts, retries, circuit breakers, final state, and recoverability. |
+| Slowdown as load rises | Load / stress / soak | Successful throughput, p95/p99, error rates, and resources. |
+| Wrong access permissions | Unit / integration / security test | Access decisions, identities, roles, logs, and denial behavior. |
+| Defect appearing only on specific device or browser | UI / compatibility / device test | Platform versions, interactions, displayed outputs, and device logs. |
 
-Một yêu cầu có thể được kiểm tra ở nhiều cấp, nhưng mỗi cấp cần bổ sung một loại bằng chứng khác nhau. Ví dụ, unit test kiểm tra hàm tính tổng tiền; component test kiểm tra dữ liệu giá được đọc đúng; end-to-end test xác nhận người mua nhìn thấy tổng tiền phù hợp trong hành trình đặt hàng. Nếu ba kiểm thử chỉ lặp lại cùng một trường hợp với cùng dữ liệu và không kiểm tra thêm ranh giới nào, danh mục đang có sự trùng lặp.
+A single requirement can be tested at multiple levels, but each level must add a different type of evidence. For instance, unit tests verify the order total function; component tests verify pricing data is read accurately; end-to-end tests confirm buyers see the right total during checkout. If three tests simply repeat the exact same case with the same data without testing additional boundaries, the portfolio has duplication.
 
-## 5. Các yếu tố quyết định mức đầu tư cho từng cấp
+## 5. Factors Determining Investment Level at Each Layer
 
-Mức đầu tư nên phản ánh nhiều yếu tố, không chỉ số lượng thành phần hoặc số lượng yêu cầu.
+Investment levels should reflect multiple factors, not merely component counts or requirement counts.
 
-### 5.1. Mức độ phức tạp và tính ổn định của kiến trúc
+### 5.1. Architectural Complexity and Stability
 
-- Hệ thống có logic thuần, ít phụ thuộc thường có thể kiểm tra nhiều ở unit và component.
-- Hệ thống phân tán cần kiểm tra nhiều ranh giới giao tiếp, trạng thái bất đồng bộ và tương thích phiên bản.
-- Hệ thống dùng chung database cần kiểm tra transaction, quyền, migration và tác động chéo giữa các module.
-- Hệ thống dùng nhiều nhà cung cấp cần contract test, sandbox và một số kiểm thử tích hợp thật có kiểm soát.
-- Hệ thống có nhiều cấu hình triển khai cần kiểm tra cấu hình và tương thích theo các tổ hợp có rủi ro cao.
+- Systems with pure logic and few dependencies can typically be tested heavily at unit and component levels.
+- Distributed systems need extensive checking of communication boundaries, asynchronous state, and version compatibility.
+- Systems sharing a database need tests for transactions, permissions, migrations, and cross-module side effects.
+- Systems relying on multiple providers need contract tests, sandboxes, and select controlled real integration tests.
+- Systems with many deployment configurations need configuration and compatibility tests across high-risk combinations.
 
-### 5.2. Tác động và khả năng xảy ra lỗi
+### 5.2. Impact and Likelihood of Failure
 
-Tăng chiều sâu kiểm thử đối với các chức năng có thể gây mất tiền, sai dữ liệu, lộ thông tin, vi phạm quyền hoặc làm gián đoạn hoạt động cốt lõi. Một lỗi giao diện ít ảnh hưởng có thể được kiểm tra bằng một số hành trình đại diện; một lỗi phân quyền hoặc tính tiền cần nhiều trường hợp ở các cấp khác nhau.
+Increase test depth for features that could cause financial loss, data corruption, information leaks, permission violations, or core operational outages. A minor UI flaw may be checked via a few representative journeys; an authorization or billing bug requires thorough cases across levels.
 
-### 5.3. Khả năng phát hiện lỗi ở cấp thấp
+### 5.3. Ability to Catch Defects at Lower Levels
 
-Nếu một lỗi có thể được phát hiện chính xác bằng unit test, việc chỉ dựa vào end-to-end test sẽ khiến phản hồi chậm và khó xác định nguyên nhân. Nếu lỗi phụ thuộc vào cấu hình mạng hoặc hợp đồng giữa hai dịch vụ, unit test đơn lẻ không đủ. Hãy đặt phép kiểm thử ở cấp thấp nhất có thể chứng minh đúng điều cần kiểm tra, rồi bổ sung phép kiểm tra ở ranh giới cao hơn khi có rủi ro thực tế.
+If a defect can be accurately caught by a unit test, relying solely on end-to-end tests slows feedback and obscures root causes. If a defect depends on network configuration or a contract between two services, an isolated unit test is insufficient. Place the check at the lowest level capable of proving what needs testing, then add checks at higher boundaries where real risk exists.
 
-### 5.4. Chi phí thực thi và bảo trì
+### 5.4. Execution and Maintenance Cost
 
-Chi phí bao gồm thời gian chạy, tài nguyên môi trường, công chuẩn bị dữ liệu, công xử lý lỗi không ổn định và công cập nhật khi giao diện hoặc kiến trúc thay đổi. Một kiểm thử có phạm vi lớn nhưng thường xuyên thất bại vì môi trường không ổn định có thể tiêu tốn nhiều nguồn lực mà không tạo ra bằng chứng đáng tin cậy.
+Costs include runtime, environment resources, data preparation effort, flaky failure triage, and updating tests when interfaces or architectures change. A broad-scoped test that frequently fails due to an unstable environment can drain resources without producing reliable evidence.
 
-Không nên loại bỏ kiểm thử chỉ vì nó chậm nếu nó bảo vệ một rủi ro nghiêm trọng. Thay vào đó, hãy tìm cách giảm thời gian, cô lập dữ liệu, chạy theo lịch phù hợp hoặc chọn một tập đại diện đủ tin cậy.
+Do not remove a test simply because it is slow if it protects against a severe risk. Instead, look for ways to shorten execution, isolate data, schedule appropriately, or select a sufficiently reliable representative set.
 
-### 5.5. Tốc độ phản hồi cần thiết
+### 5.5. Required Feedback Speed
 
-Lỗi trong logic cơ bản nên được phát hiện ngay trong vòng phát triển. Lỗi tích hợp cần được phát hiện trước khi nhiều thay đổi tích lũy. Hành trình xuyên suốt có thể chạy ở pipeline sau khi build hoặc trước phát hành. Kiểm thử tải lớn, phục hồi và kiểm thử trên nhiều cấu hình có thể chạy theo lịch hoặc ở môi trường chuyên biệt nếu chi phí cao.
+Basic logic defects should be caught right in the development loop. Integration defects need detection before multiple changes pile up. End-to-end journeys can run in post-build or pre-release pipelines. Large-scale load, recovery, and multi-configuration tests can run on schedule or in dedicated environments if costly.
 
-Phân bổ theo thời điểm giúp nhóm có phản hồi sớm mà vẫn giữ được các phép kiểm tra rộng cần thiết.
+Scheduling by execution window gives the team early feedback while retaining necessary broad checks.
 
-## 6. Điều chỉnh theo từng kiểu kiến trúc
+## 6. Adapting to Different Architectural Styles
 
-Không có một mô hình phân bổ phù hợp cho mọi kiến trúc. Các ví dụ dưới đây minh họa cách thay đổi trọng tâm kiểm thử.
+No single allocation model fits every architecture. The examples below illustrate how test focus shifts.
 
-### 6.1. Ứng dụng nguyên khối (monolith)
+### 6.1. Monolithic Applications
 
-Một ứng dụng nguyên khối thường có nhiều module cùng chạy trong một tiến trình và có thể chia sẻ cơ sở dữ liệu. Nhóm có thể tập trung vào:
+A monolithic application typically runs multiple modules in one process and may share a database. The team can focus on:
 
-- Unit test cho quy tắc nghiệp vụ, thuật toán và điều kiện biên.
-- Component test cho từng module hoặc nhóm chức năng.
-- Integration test cho database, transaction, migration và các adapter bên ngoài.
-- Một số end-to-end test cho hành trình quan trọng và cấu hình triển khai.
+- Unit tests for business rules, algorithms, and boundary conditions.
+- Component tests for individual modules or feature groups.
+- Integration tests for database, transactions, migrations, and external adapters.
+- A few end-to-end tests for critical journeys and deployment configuration.
 
-Rủi ro đáng chú ý là coupling giữa module, thay đổi schema ảnh hưởng nhiều chức năng và tác động phụ trong cùng tiến trình. Cần kiểm tra tương tác giữa các module có chia sẻ trạng thái hoặc dữ liệu, không chỉ từng module độc lập.
+Notable risks include module coupling, schema changes impacting multiple features, and side effects within the same process. Interactions among modules sharing state or data must be tested, not just each module in isolation.
 
 ### 6.2. Microservices
 
-Với microservices, dịch vụ có thể được triển khai độc lập và giao tiếp qua API hoặc message. Nhóm nên đầu tư vào:
+With microservices, services can deploy independently and communicate via APIs or messages. Teams should invest in:
 
-- Unit và component test cho logic bên trong mỗi dịch vụ.
-- Contract test giữa consumer và provider để kiểm tra tương thích.
-- Integration test tại các ranh giới có rủi ro về mạng, xác thực, dữ liệu và thông điệp.
-- Một số end-to-end test cho hành trình xuyên nhiều dịch vụ.
-- Resilience test cho timeout, retry, circuit breaker, queue, sự kiện trùng và thứ tự không bảo đảm.
+- Unit and component tests for logic inside each service.
+- Contract tests between consumers and providers to verify compatibility.
+- Integration tests at boundaries carrying network, authentication, data, and messaging risks.
+- A few end-to-end tests for journeys spanning multiple services.
+- Resilience tests for timeouts, retries, circuit breakers, queues, duplicate events, and unordered delivery.
 
-Không nên tạo quá nhiều end-to-end test bao phủ mọi tổ hợp dịch vụ. Khi có nhiều dịch vụ, số tổ hợp có thể tăng rất nhanh và làm bộ kiểm thử dễ hỏng. Contract test cùng kiểm thử tích hợp có mục tiêu thường cung cấp phản hồi nhanh và định vị lỗi rõ hơn.
+Avoid creating excessive end-to-end tests covering every service combination. As services grow, combinations explode quickly and make the suite brittle. Contract tests alongside targeted integration tests usually yield faster feedback and clearer fault isolation.
 
-### 6.3. Hệ thống hướng sự kiện
+### 6.3. Event-Driven Systems
 
-Hệ thống hướng sự kiện cần quan tâm đến schema sự kiện, khả năng tương thích consumer, thứ tự, trùng lặp, retry và xử lý lại.
+Event-driven systems must pay attention to event schemas, consumer compatibility, ordering, duplicates, retries, and reprocessing.
 
-Phân bổ kiểm thử có thể gồm:
+Test allocation may include:
 
-- Unit test cho logic xử lý sự kiện và chuyển trạng thái.
-- Contract/schema test cho producer và consumer.
-- Integration test với broker hoặc queue để kiểm tra ack, retry, partition và dead-letter queue.
-- Kiểm thử end-to-end cho một số luồng sự kiện quan trọng.
-- Kiểm thử khả năng phục hồi khi consumer dừng, khởi động lại hoặc xử lý lại thông điệp.
+- Unit tests for event handling logic and state transitions.
+- Contract/schema tests for producers and consumers.
+- Integration tests with brokers or queues to verify acks, retries, partitions, and dead-letter queues.
+- End-to-end tests for a few key event flows.
+- Recovery tests when consumers stop, restart, or reprocess messages.
 
-Kết quả cần được xác minh ở trạng thái cuối của nghiệp vụ, không chỉ ở việc producer gửi được thông điệp.
+Outcomes must be verified at the final business state, not just whether the producer successfully sent the message.
 
-### 6.4. Ứng dụng web và di động
+### 6.4. Web and Mobile Applications
 
-Ứng dụng web cần xem xét trình duyệt, kích thước màn hình, trạng thái phiên, khả năng truy cập và tương tác với API. Ứng dụng di động còn có khác biệt về thiết bị, hệ điều hành, quyền, mạng không ổn định, hoạt động nền và vòng đời ứng dụng.
+Web apps need to consider browsers, screen sizes, session states, accessibility, and API interactions. Mobile apps additionally vary across devices, OS versions, permissions, unstable networks, background execution, and app lifecycles.
 
-Có thể phân bổ:
+Allocation can include:
 
-- Unit/component test cho logic giao diện, trạng thái và quy tắc ở phía client.
-- API contract và integration test cho giao tiếp với backend.
-- UI test cho thành phần và hành vi quan trọng.
-- End-to-end test cho hành trình đăng nhập, thanh toán, gửi biểu mẫu hoặc thao tác cốt lõi.
-- Kiểm thử tương thích trên một tập thiết bị và phiên bản nền tảng đại diện theo dữ liệu sử dụng.
+- Unit/component tests for UI logic, state, and client-side rules.
+- API contract and integration tests for backend communication.
+- UI tests for critical components and behaviors.
+- End-to-end tests for login, checkout, form submission, or core actions.
+- Compatibility testing across a representative matrix of devices and platform versions based on usage data.
 
-Không cần chạy mọi ca trên mọi thiết bị. Hãy chọn ma trận thiết bị dựa trên mức sử dụng, rủi ro và khác biệt nền tảng; bổ sung kiểm tra trên thiết bị thật cho các hành vi phụ thuộc phần cứng hoặc hệ điều hành.
+There is no need to run every case on every device. Select the device matrix based on usage, risk, and platform differences; add real-device checks for hardware- or OS-dependent behaviors.
 
-### 6.5. Nền tảng dữ liệu và pipeline xử lý
+### 6.5. Data Platforms and Processing Pipelines
 
-Với hệ thống dữ liệu, rủi ro có thể nằm ở schema, chất lượng dữ liệu, biến đổi, thứ tự xử lý, tính đầy đủ và độ mới của dữ liệu.
+For data systems, risks can lie in schemas, data quality, transformations, processing order, completeness, and data freshness.
 
-Phân bổ phù hợp có thể gồm:
+Suitable allocation may include:
 
-- Unit test cho biểu thức, phép biến đổi và quy tắc làm sạch.
-- Component test cho job hoặc pipeline trong môi trường cô lập.
-- Contract/schema test giữa nguồn dữ liệu và consumer.
-- Integration test cho storage, queue, scheduler và quyền truy cập.
-- Kiểm thử dữ liệu đầu-cuối để đối chiếu số bản ghi, tổng hợp, tính duy nhất và độ mới.
-- Kiểm thử khôi phục hoặc chạy lại để xác minh không mất hay nhân đôi dữ liệu.
+- Unit tests for expressions, transformations, and cleansing rules.
+- Component tests for jobs or pipelines in isolated environments.
+- Contract/schema tests between data sources and consumers.
+- Integration tests for storage, queues, schedulers, and access permissions.
+- End-to-end data checks to reconcile record counts, aggregations, uniqueness, and freshness.
+- Recovery or rerun tests to verify no data loss or duplication.
 
-### 6.6. Hệ thống cũ hoặc khó cô lập
+### 6.6. Legacy or Hard-to-Isolate Systems
 
-Hệ thống cũ có thể thiếu hợp đồng rõ ràng, dữ liệu khó tạo và phụ thuộc vào môi trường không thể tái tạo. Trong trường hợp này, cần lập bộ kiểm thử đặc trưng hành vi (characterization tests) để ghi nhận hành vi hiện tại trước khi thay đổi. Có thể dùng test harness, adapter hoặc môi trường giả lập để cô lập một phần, nhưng phải giữ một số kiểm thử tích hợp đại diện để xác nhận hệ thống vẫn tương tác đúng.
+Legacy systems may lack clear contracts, have hard-to-create data, and depend on irreproducible environments. In this case, build characterization tests to record current behavior before making changes. Test harnesses, adapters, or simulated environments can achieve partial isolation, while retaining a few representative integration tests to confirm the system still interacts properly.
 
-## 7. Xây dựng danh mục kiểm thử từ yêu cầu và rủi ro
+## 7. Building a Test Portfolio from Requirements and Risks
 
-Một cách thực tế để phân bổ là bắt đầu từ hành trình hoặc yêu cầu quan trọng, xác định các ranh giới và loại lỗi có thể xảy ra, sau đó chọn phép kiểm thử ở cấp phù hợp.
+A practical allocation approach starts from critical journeys or requirements, identifies boundaries and potential defect types, and then picks checks at appropriate levels.
 
-Ví dụ với yêu cầu: “Một mã yêu cầu đặt hàng chỉ tạo tối đa một đơn hàng dù client gửi lại nhiều lần.”
+Example with requirement: "An order request ID creates at most one order even if the client retries multiple times."
 
-| Câu hỏi cần chứng minh | Phép kiểm thử | Vì sao chọn cấp này |
+| Question to prove | Check | Why choose this level |
 |---|---|---|
-| Hàm xử lý mã chống lặp có phân biệt mã mới và mã đã dùng không? | Unit test | Bao phủ nhanh các trường hợp logic và biên. |
-| Order service có lưu khóa chống lặp và đơn hàng trong cùng quy trình nhất quán không? | Component test với database kiểm thử | Kiểm tra nhiều lớp nội bộ và trạng thái dữ liệu. |
-| Hợp đồng API có yêu cầu và trả lại kết quả nhất quán khi gửi lặp không? | Contract test | Kiểm tra kỳ vọng giữa client và service. |
-| Database có bảo đảm tính duy nhất khi hai request đến đồng thời không? | Integration test với database thật của môi trường kiểm thử | Kiểm tra ràng buộc và transaction thực tế. |
-| Người mua có nhận cùng mã đơn hàng khi thao tác gửi lại trong hành trình hoàn chỉnh không? | Một end-to-end test đại diện | Xác nhận hành vi người dùng qua các thành phần cần thiết. |
+| Does the deduplication key handler distinguish new keys from used keys? | Unit test | Fast coverage of logic and boundary cases. |
+| Does Order service save the deduplication key and order in one consistent workflow? | Component test with test database | Verifies multiple internal layers and data state. |
+| Does the API contract require and return consistent results on duplicate submissions? | Contract test | Verifies expectations between client and service. |
+| Does the database enforce uniqueness when two requests arrive concurrently? | Integration test with real test-env database | Tests actual constraints and transactions. |
+| Does the buyer receive the same order ID when retrying in a complete journey? | One representative end-to-end test | Confirms user behavior across necessary components. |
 
-Ví dụ này có nhiều phép kiểm thử vì mỗi phép kiểm tra một ranh giới hoặc rủi ro riêng. Nếu một test ở cấp thấp đã chứng minh đầy đủ một quy tắc, không cần lặp lại hàng chục lần ở cấp cao hơn trừ khi có lý do về tích hợp hoặc trải nghiệm người dùng.
+This example uses multiple checks because each checks a distinct boundary or risk. If a lower-level test already sufficiently proves a rule, there is no need to repeat it dozens of times at higher levels unless warranted by integration or user experience concerns.
 
-### 7.1. Tránh kiểm thử trùng lặp
+### 7.1. Avoiding Duplicate Tests
 
-Hai kiểm thử có thể cùng kiểm tra một kết quả nhưng khác nhau về giá trị nếu chúng kiểm tra các đường đi hoặc ranh giới khác nhau. Ngược lại, hai test có thể trùng lặp nếu dùng cùng dữ liệu, cùng điều kiện, cùng logic và không bổ sung bằng chứng.
+Two tests can check the same outcome yet differ in value if they exercise different paths or boundaries. Conversely, two tests may be duplicates if they use the same data, conditions, and logic without adding evidence.
 
-Khi rà soát trùng lặp, hãy hỏi:
+When reviewing for duplication, ask:
 
-- Hai test có phát hiện được các loại lỗi khác nhau không?
-- Chúng chạy ở ranh giới khác nhau hay chỉ lặp lại cùng một đường đi?
-- Một test có thể thay thế test kia mà không làm mất bằng chứng quan trọng không?
-- Có thể chuyển phần kiểm tra logic xuống cấp thấp hơn và giữ một kiểm tra tích hợp đại diện không?
-- Test có đang lặp lại vì thiếu contract test hoặc thiếu khả năng cô lập thành phần không?
+- Do the two tests catch different classes of defects?
+- Do they run at different boundaries or merely repeat the same path?
+- Can one test replace the other without losing key evidence?
+- Can the logic check move to a lower level while keeping one representative integration check?
+- Is the test repeating because contract tests or component isolation capabilities are missing?
 
-### 7.2. Nhận diện khoảng trống kiểm thử
+### 7.2. Identifying Testing Gaps
 
-Khoảng trống thường xuất hiện ở các ranh giới: dữ liệu đi qua API, transaction giữa dịch vụ, cấu hình môi trường, callback bất đồng bộ, quyền truy cập hoặc thay đổi phiên bản. Một sơ đồ kiến trúc có đánh dấu các ranh giới đã được kiểm thử giúp phát hiện những vùng chưa có bằng chứng.
+Gaps frequently appear at boundaries: data crossing APIs, cross-service transactions, environment configs, asynchronous callbacks, access permissions, or version changes. An architecture diagram annotated with tested boundaries helps uncover areas lacking evidence.
 
-Không nên đánh giá độ bao phủ chỉ bằng số dòng code hoặc số lượng test. Cần xem xét yêu cầu quan trọng, rủi ro, kịch bản, ranh giới và điều kiện vận hành.
+Coverage should not be evaluated solely by lines of code or test counts. Key requirements, risks, scenarios, boundaries, and operational conditions must be examined.
 
-## 8. Tổ chức danh mục theo tốc độ phản hồi
+## 8. Organizing the Portfolio by Feedback Speed
 
-Các bộ kiểm thử có thể được tổ chức thành nhiều vòng thực thi để cân bằng tốc độ và độ rộng kiểm tra. Ví dụ:
+Test suites can be organized into multiple execution loops to balance speed and check breadth. Example:
 
 ```mermaid
 flowchart TD
-    A[Thay đổi mã] --> B[Unit và kiểm tra tĩnh]
-    B --> C[Component và contract test]
-    C --> D[Integration test có mục tiêu]
-    D --> E[System và end-to-end đại diện]
-    E --> F[Kiểm thử tải, bảo mật, phục hồi theo lịch hoặc trước phát hành]
-    F --> G[Theo dõi sau triển khai]
+    A[Code change] --> B[Unit and static checks]
+    B --> C[Component and contract tests]
+    C --> D[Targeted integration tests]
+    D --> E[Representative system and end-to-end]
+    E --> F[Load, security, recovery tests on schedule or pre-release]
+    F --> G[Post-deployment monitoring]
 ```
 
-Đây là thứ tự tổ chức thường gặp, không phải quy tắc bắt buộc cho mọi pipeline. Một contract test có thể chạy sớm ngay khi thay đổi schema; một integration test chuyên biệt có thể chạy trong pipeline của dịch vụ; kiểm thử tải lớn có thể chạy ở môi trường riêng trước một mốc phát hành.
+This is a common organizational order, not a mandatory rule for every pipeline. A contract test may run early right when a schema changes; a dedicated integration test may run in a service's pipeline; heavy load testing may run in a separate environment before a release milestone.
 
-### 8.1. Vòng phản hồi nhanh
+### 8.1. Fast Feedback Loop
 
-Vòng này nên gồm các kiểm thử nhanh, ổn định và dễ chẩn đoán như unit test, lint, static analysis và một phần component test. Mục tiêu là phát hiện lỗi logic và lỗi cấu trúc ngay khi thay đổi được tạo ra.
+This loop should include fast, stable, easy-to-diagnose checks such as unit tests, linting, static analysis, and a subset of component tests. The goal is catching logic and structural bugs right when changes are created.
 
-### 8.2. Vòng tích hợp
+### 8.2. Integration Loop
 
-Vòng này kiểm tra contract, database, queue, adapter và các ranh giới có nguy cơ sai lệch. Nên sử dụng dữ liệu cô lập, môi trường ổn định và ghi lại phiên bản phụ thuộc để kết quả có thể tái hiện.
+This loop checks contracts, databases, queues, adapters, and boundaries prone to divergence. Isolated data, stable environments, and recorded dependency versions should be used so results are reproducible.
 
-### 8.3. Vòng hệ thống và phát hành
+### 8.3. System and Release Loop
 
-Vòng này chạy các hành trình end-to-end quan trọng, kiểm thử phi chức năng và các kịch bản phục hồi cần môi trường gần production. Chỉ chọn các kịch bản có giá trị cao để tránh tạo bộ test quá chậm và dễ nhiễu.
+This loop runs critical end-to-end journeys, non-functional tests, and recovery scenarios requiring near-production environments. Select only high-value scenarios to avoid creating an overly slow and noisy suite.
 
-### 8.4. Kiểm thử sau triển khai
+### 8.4. Post-Deployment Testing
 
-Smoke test, synthetic monitoring, metric nghiệp vụ và theo dõi SLO cung cấp bằng chứng về hành vi trong môi trường thật. Chúng bổ sung cho kiểm thử trước phát hành, không thay thế kiểm thử cần thiết trước khi thay đổi được đưa đến người dùng.
+Smoke tests, synthetic monitoring, business metrics, and SLO tracking provide evidence of behavior in the live environment. They supplement pre-release testing and do not replace checks needed before changes reach users.
 
-## 9. Đo hiệu quả của mô hình phân bổ
+## 9. Measuring Allocation Model Effectiveness
 
-Sau khi xây dựng danh mục, nhóm cần đánh giá nó có thực sự phát hiện rủi ro với chi phí hợp lý hay không. Các chỉ số có thể xem xét:
+After building the portfolio, the team needs to evaluate whether it actually detects risks at a reasonable cost. Metrics to consider:
 
-- **Thời gian phản hồi**: từ lúc thay đổi được tạo đến khi có kết quả kiểm thử hữu ích.
-- **Thời gian chẩn đoán**: thời gian xác định được thành phần hoặc ranh giới gây lỗi.
-- **Tỷ lệ lỗi được phát hiện trước phát hành**: phân loại theo cấp kiểm thử và loại rủi ro.
-- **Tỷ lệ test không ổn định**: số lần kết quả thay đổi không do thay đổi sản phẩm hoặc điều kiện kiểm thử.
-- **Chi phí thực thi và bảo trì**: thời gian pipeline, tài nguyên môi trường và công sửa test.
-- **Độ bao phủ rủi ro quan trọng**: tỷ lệ rủi ro hoặc yêu cầu trọng yếu có phép kiểm chứng phù hợp và bằng chứng cập nhật.
-- **Lỗi lọt ra môi trường sử dụng**: phân loại theo nguyên nhân để xác định khoảng trống của danh mục.
+- **Feedback time:** from when a change is created to when useful test results arrive.
+- **Diagnosis time:** time to pinpoint the failing component or boundary.
+- **Pre-release defect detection rate:** categorized by test level and risk type.
+- **Flaky test rate:** count of result changes unrelated to product or test condition changes.
+- **Execution and maintenance cost:** pipeline duration, environment resources, and test fixing effort.
+- **Critical risk coverage:** proportion of critical risks or requirements with suitable verification and up-to-date evidence.
+- **Escaped defects in live usage:** categorized by root cause to pinpoint portfolio gaps.
 
-Không có chỉ số đơn lẻ nào chứng minh mô hình tốt. Tỷ lệ phát hiện lỗi trước phát hành cao có thể phản ánh chất lượng kiểm thử tốt, nhưng cũng có thể do sản phẩm thay đổi nhiều hoặc chất lượng phát triển chưa ổn định. Cần kết hợp nhiều chỉ số và xem xét xu hướng qua các phiên bản.
+No single metric proves a model is good. A high pre-release defect detection rate might reflect strong testing, or frequent product churn and unstable development quality. Combine multiple metrics and inspect trends across releases.
 
-### 9.1. Đọc số liệu theo nguyên nhân
+### 9.1. Interpreting Metrics by Root Cause
 
-Nếu end-to-end test thường xuyên thất bại do dữ liệu dùng chung, vấn đề có thể nằm ở cô lập môi trường chứ không phải kiến trúc ứng dụng. Nếu contract test phát hiện nhiều thay đổi không tương thích, cần xem lại quy trình quản lý phiên bản API. Nếu nhiều lỗi chỉ được phát hiện ở production, hãy phân tích xem thiếu kiểm thử ở ranh giới nào, thiếu dữ liệu đại diện hay mục tiêu chất lượng chưa rõ.
+If end-to-end tests frequently fail due to shared data, the issue may lie in environment isolation rather than application architecture. If contract tests catch many breaking changes, revisit API versioning processes. If many defects are only caught in production, analyze which boundaries lacked checks, lacked representative data, or had unclear quality goals.
 
-Đừng tăng số lượng test một cách máy móc khi nguyên nhân là cấu hình, quan sát hoặc quy trình phát hành. Điều chỉnh đúng điểm yếu sẽ cải thiện độ tin cậy tốt hơn.
+Do not mechanically increase test counts when the root cause is configuration, observability, or release processes. Addressing the true weakness improves reliability more effectively.
 
-## 10. Điều chỉnh mô hình khi kiến trúc thay đổi
+## 10. Adjusting the Model When Architecture Changes
 
-Mô hình phân bổ không nên được giữ nguyên khi hệ thống thay đổi đáng kể. Các sự kiện có thể kích hoạt rà soát gồm:
+The allocation model should not stay static when the system changes significantly. Triggers for review include:
 
-- Tách một module thành dịch vụ độc lập hoặc hợp nhất nhiều dịch vụ.
-- Thay đổi giao thức, schema, cơ sở dữ liệu hoặc cơ chế đồng bộ.
-- Thêm nhà cung cấp bên ngoài hoặc thay đổi phiên bản API.
-- Chuyển từ triển khai cố định sang container, serverless hoặc nền tảng khác.
-- Thay đổi hành trình người dùng, mức tải hoặc yêu cầu dịch vụ.
-- Xuất hiện lỗi production cho thấy một ranh giới chưa được kiểm tra.
-- Bộ kiểm thử trở nên chậm, không ổn định hoặc tốn kém vượt mức chấp nhận.
+- Splitting a module into an independent service or merging multiple services.
+- Changing protocols, schemas, databases, or synchronization mechanisms.
+- Adding an external provider or changing API versions.
+- Moving from fixed deployments to containers, serverless, or another platform.
+- Changing user journeys, traffic levels, or service requirements.
+- Experiencing a production defect showing an untested boundary.
+- The test suite becoming slower, more unstable, or costlier than acceptable limits.
 
-Khi rà soát, nhóm nên cập nhật sơ đồ kiến trúc, danh sách rủi ro, ma trận truy vết và danh mục kiểm thử. Mỗi phép kiểm thử cần được xem xét để xác định còn phù hợp, cần chuyển cấp, cần bổ sung hoặc có thể loại bỏ. Những test phụ thuộc vào hành vi cũ cần được đánh giá trước khi sửa hoặc xóa.
+During review, update architecture diagrams, risk lists, traceability matrices, and the test portfolio. Examine each check to decide whether it remains suitable, should move levels, needs additions, or can be retired. Tests tied to legacy behavior must be assessed before modifying or deleting.
 
-## 11. Ví dụ điều chỉnh mô hình khi tách dịch vụ
+## 11. Example: Adjusting the Model When Splitting Services
 
-Giả sử ban đầu hệ thống đặt hàng là một ứng dụng nguyên khối. Các quy tắc tính tiền, tạo đơn và cập nhật tồn kho được kiểm tra chủ yếu bằng unit test, component test và một số end-to-end test.
+Suppose an ordering system initially runs as a monolithic application. Pricing calculation, order creation, and inventory update rules are mainly verified with unit tests, component tests, and a few end-to-end tests.
 
-Sau đó, nhóm tách thanh toán và tồn kho thành hai dịch vụ độc lập. Kiến trúc mới có thêm API, message queue và callback. Mô hình kiểm thử cần thay đổi:
+Later, the team extracts payment and inventory into two independent services. The new architecture introduces APIs, message queues, and callbacks. The test model must adapt:
 
-| Vùng thay đổi | Rủi ro mới hoặc tăng lên | Điều chỉnh kiểm thử |
+| Changed area | New or increased risk | Test adjustment |
 |---|---|---|
-| Order service gọi Payment service | Sai schema, timeout, retry tạo giao dịch trùng | Contract test, integration test và mô phỏng timeout/retry. |
-| Inventory service nhận sự kiện | Sự kiện lặp hoặc đến sai thứ tự làm sai tồn kho | Schema test, kiểm thử idempotency, thứ tự và xử lý lại thông điệp. |
-| Dịch vụ triển khai độc lập | Phiên bản consumer và provider không tương thích | Kiểm tra tương thích ngược và chiến lược triển khai nhiều phiên bản. |
-| Luồng đặt hàng qua nhiều dịch vụ | Trạng thái cuối không hội tụ hoặc lỗi giữa chừng | Một số end-to-end test và resilience test có mục tiêu. |
-| Quan sát hệ thống phân tán | Khó truy vết nguyên nhân khi giao dịch thất bại | Kiểm tra correlation ID, log, metric và trace xuyên dịch vụ. |
+| Order service calls Payment service | Schema mismatch, timeouts, retries creating duplicate transactions | Contract tests, integration tests, and timeout/retry simulation. |
+| Inventory service consumes events | Duplicate or out-of-order events corrupting inventory counts | Schema tests, idempotency, ordering, and message reprocessing checks. |
+| Independently deployed services | Consumer and provider version incompatibility | Backward compatibility checks and multi-version deployment strategies. |
+| Order flow across multiple services | Final state fails to converge or mid-flow errors | Targeted end-to-end tests and resilience tests. |
+| Distributed system observability | Difficult to trace root causes when transactions fail | Verify correlation IDs, logs, metrics, and cross-service traces. |
 
-Nhóm vẫn giữ unit test cho logic tính tiền và quy tắc nội bộ. Phần tăng thêm tập trung vào các ranh giới mới và rủi ro phát sinh từ việc triển khai độc lập. Không cần chuyển mọi phép kiểm thử cũ thành end-to-end test; cần giữ chúng ở cấp phù hợp và bổ sung bằng chứng cho kiến trúc mới.
+The team retains unit tests for pricing logic and internal rules. Additions focus on the new boundaries and risks introduced by independent deployment. There is no need to turn every old test into an end-to-end test; keep them at appropriate levels and supplement with evidence for the new architecture.
 
-## 12. Mẫu rà soát phân bổ kiểm thử
+## 12. Test Allocation Review Template
 
-Khi lập kế hoạch hoặc rà soát danh mục, có thể dùng bảng sau:
+When planning or reviewing the portfolio, the following table can be used:
 
-| Trường | Nội dung cần ghi |
+| Field | Details to record |
 |---|---|
-| Thành phần hoặc hành trình | Module, dịch vụ, API, luồng dữ liệu hoặc hành trình người dùng. |
-| Ranh giới kiến trúc | Giao diện, database, queue, nhà cung cấp, thiết bị hoặc môi trường. |
-| Yêu cầu và rủi ro | Điều cần chứng minh và hậu quả nếu lỗi. |
-| Cấp kiểm thử | Unit, component, contract, integration, system, end-to-end hoặc phi chức năng. |
-| Lý do chọn cấp | Vì sao cấp này có thể phát hiện lỗi với chi phí phù hợp. |
-| Phụ thuộc và dữ liệu | Hệ thống thật hay mô phỏng, dữ liệu nào, cách cô lập và dọn dẹp. |
-| Bằng chứng mong đợi | Kết quả, log, trace, metric, trạng thái dữ liệu hoặc báo cáo. |
-| Tần suất và vị trí chạy | Mỗi commit, mỗi build, theo lịch, trước phát hành hoặc sau triển khai. |
-| Chủ sở hữu | Nhóm duy trì test, môi trường và xử lý khi thất bại. |
-| Giới hạn | Phần chưa kiểm tra, giả định hoặc điều kiện chưa đại diện. |
+| Component or journey | Module, service, API, data flow, or user journey. |
+| Architectural boundary | Interface, database, queue, provider, device, or environment. |
+| Requirement and risk | What needs proving and consequences if defective. |
+| Test level | Unit, component, contract, integration, system, end-to-end, or non-functional. |
+| Rationale for level | Why this level can detect defects at suitable cost. |
+| Dependencies and data | Real or simulated systems, which data, isolation and cleanup methods. |
+| Expected evidence | Results, logs, traces, metrics, data states, or reports. |
+| Cadence and placement | Per commit, per build, scheduled, pre-release, or post-deployment. |
+| Owner | Team maintaining tests, environments, and handling failures. |
+| Limitations | Untested parts, assumptions, or unrepresentative conditions. |
 
-Một mục trong bảng chỉ được xem là có độ bao phủ khi có phép kiểm thử phù hợp và bằng chứng được cập nhật. Việc ghi tên một cấp kiểm thử vào kế hoạch không chứng minh rằng nó đã được triển khai hoặc chạy thành công.
+An item in the table is only considered covered when an appropriate check exists and evidence is kept current. Merely writing a test level name in a plan does not prove it has been implemented or executed successfully.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Áp tỷ lệ cố định cho mọi hệ thống**: mô hình không phản ánh kiến trúc và rủi ro thực tế. Hãy bắt đầu từ ranh giới và loại lỗi cần phát hiện.
-- **Đồng nhất số lượng test với độ bao phủ**: nhiều ca có thể cùng kiểm tra một đường đi. Hãy đo theo yêu cầu, rủi ro, kịch bản và ranh giới.
-- **Đưa mọi thứ lên end-to-end**: bộ test chậm, khó chẩn đoán và dễ phụ thuộc môi trường. Hãy chuyển logic có thể cô lập xuống cấp thấp hơn và giữ hành trình đại diện.
-- **Chỉ dùng unit test**: test có thể bỏ sót cấu hình, hợp đồng, transaction và giao tiếp thật. Hãy bổ sung kiểm thử ở các ranh giới quan trọng.
-- **Bỏ qua contract test trong kiến trúc dịch vụ**: thay đổi API có thể chỉ bị phát hiện khi chạy toàn bộ hệ thống. Hãy kiểm tra tương thích giữa consumer và provider sớm.
-- **Mô phỏng mọi phụ thuộc**: test double có thể lệch hợp đồng thật. Hãy xác minh hợp đồng và duy trì kiểm thử tích hợp đại diện.
-- **Lặp lại cùng kịch bản ở nhiều cấp mà không có mục đích**: chi phí tăng nhưng bằng chứng không tăng tương ứng. Hãy xác định câu hỏi riêng của từng test.
-- **Không rà soát khi kiến trúc thay đổi**: danh mục cũ không bao phủ ranh giới mới. Hãy cập nhật sơ đồ, rủi ro và ma trận kiểm thử sau thay đổi lớn.
-- **Chỉ tối ưu tốc độ pipeline**: cắt bỏ kiểm thử quan trọng có thể làm tăng lỗi lọt ra ngoài. Hãy cân bằng tốc độ với mức bảo vệ cần thiết.
+- **Applying a fixed ratio to every system**: the model fails to reflect actual architecture and risks. Start from boundaries and defect types to detect.
+- **Equating test count with coverage**: many cases may exercise the same path. Measure against requirements, risks, scenarios, and boundaries.
+- **Pushing everything to end-to-end**: suites become slow, hard to diagnose, and environment-dependent. Move isolatable logic down to lower levels and keep representative journeys.
+- **Relying solely on unit tests**: tests can miss configuration, contracts, transactions, and real communication. Add checks at key boundaries.
+- **Skipping contract tests in service architectures**: API breaking changes may only surface when running the full system. Check consumer-provider compatibility early.
+- **Mocking all dependencies**: test doubles can drift from real contracts. Verify contracts and maintain representative integration checks.
+- **Repeating the same scenario across levels without purpose**: costs rise without commensurate increases in evidence. Define each test's distinct question.
+- **Failing to review when architecture changes**: stale portfolios leave new boundaries uncovered. Update diagrams, risks, and test matrices after major changes.
+- **Optimizing pipeline speed alone**: cutting essential tests can raise escaped defects. Balance speed with necessary protection.
 
-## 14. Quy trình xây dựng và cập nhật mô hình phân bổ
+## 14. Process for Building and Updating the Allocation Model
 
-Nhóm có thể áp dụng quy trình sau:
+Teams can apply the following process:
 
-1. **Thu thập bối cảnh kiến trúc**: xác định thành phần, ranh giới, luồng dữ liệu, phụ thuộc và cách triển khai.
-2. **Xác định hành trình và yêu cầu trọng yếu**: làm rõ kết quả nghiệp vụ và thuộc tính chất lượng cần bảo vệ.
-3. **Phân tích rủi ro theo ranh giới**: xem xét lỗi logic, hợp đồng, dữ liệu, cấu hình, mạng, tải và phục hồi.
-4. **Chọn cấp kiểm thử**: đặt mỗi câu hỏi kiểm thử ở cấp có thể chứng minh tốt nhất với chi phí phù hợp.
-5. **Xác định bằng chứng và phụ thuộc**: ghi rõ dữ liệu, môi trường, test double, nguồn metric và giới hạn.
-6. **Tổ chức các vòng phản hồi**: sắp xếp kiểm thử nhanh, kiểm thử tích hợp, kiểm thử hệ thống và kiểm thử chuyên biệt theo thời điểm phù hợp.
-7. **Rà soát trùng lặp và khoảng trống**: bỏ phần không tạo thêm bằng chứng, bổ sung kiểm tra cho rủi ro chưa được bảo vệ.
-8. **Đo hiệu quả**: theo dõi độ ổn định, thời gian phản hồi, chi phí, khả năng chẩn đoán và lỗi lọt.
-9. **Cập nhật theo thay đổi**: xem lại danh mục khi kiến trúc, lưu lượng, phụ thuộc hoặc mức rủi ro thay đổi.
+1. **Gather architectural context**: identify components, boundaries, data flows, dependencies, and deployment methods.
+2. **Identify critical journeys and requirements**: clarify business outcomes and quality attributes to protect.
+3. **Analyze risks by boundary**: examine logic, contract, data, configuration, network, load, and recovery failures.
+4. **Select test levels**: place each verification question at the level that proves it best at suitable cost.
+5. **Define evidence and dependencies**: document data, environments, test doubles, metric sources, and limitations.
+6. **Organize feedback loops**: arrange fast checks, integration checks, system checks, and specialized checks at suitable times.
+7. **Review overlaps and gaps**: remove parts adding no evidence; add checks for unprotected risks.
+8. **Measure effectiveness**: track stability, feedback time, cost, diagnosability, and escaped defects.
+9. **Update with change**: revisit the portfolio when architecture, traffic, dependencies, or risk levels change.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-Trước khi chốt mô hình phân bổ kiểm thử, hãy tự hỏi:
+Before finalizing the test allocation model, ask yourself:
 
-- Mô hình có dựa trên kiến trúc và ranh giới thực tế của hệ thống không?
-- Các rủi ro quan trọng có phép kiểm thử ở cấp phù hợp không?
-- Logic có thể kiểm tra nhanh ở cấp thấp đã được kiểm tra ở đó chưa?
-- Các hợp đồng, tích hợp, dữ liệu và cấu hình quan trọng đã có bằng chứng riêng chưa?
-- End-to-end test có tập trung vào hành trình có giá trị cao không?
-- Phụ thuộc được mô phỏng có được kiểm tra tương thích với hợp đồng thật không?
-- Có test trùng lặp hoặc khoảng trống tại ranh giới mới không?
-- Thời gian chạy, độ ổn định và chi phí bảo trì có phù hợp với giá trị kiểm thử không?
-- Khi kiến trúc thay đổi, ai chịu trách nhiệm rà soát và cập nhật danh mục?
+- Is the model grounded in the system's actual architecture and boundaries?
+- Do critical risks have checks at appropriate levels?
+- Is logic that can be tested quickly at lower levels placed there?
+- Do critical contracts, integrations, data, and configurations have dedicated evidence?
+- Are end-to-end tests focused on high-value journeys?
+- Are simulated dependencies verified for compatibility against real contracts?
+- Are there duplicate tests or gaps at new boundaries?
+- Do runtime, stability, and maintenance costs align with testing value?
+- When architecture changes, who is responsible for reviewing and updating the portfolio?
 
-## Kết luận
+## Conclusion
 
-Mô hình phân bổ kiểm thử cần phản ánh kiến trúc, rủi ro và cách hệ thống vận hành. Các tỷ lệ ca kiểm thử cố định chỉ có thể là kinh nghiệm tham khảo; chúng không thay thế việc xác định ranh giới, loại lỗi và bằng chứng cần có. Khi đặt mỗi phép kiểm thử ở cấp phù hợp, kết hợp kiểm tra logic với contract, integration, end-to-end và kiểm thử phi chức năng, nhóm có thể phát hiện lỗi sớm mà vẫn bảo vệ được những hành trình và thành phần quan trọng. Danh mục cần được đo lường và điều chỉnh mỗi khi kiến trúc hoặc rủi ro thay đổi.
+A test allocation model needs to reflect architecture, risks, and how the system operates. Fixed test case ratios serve only as rules of thumb; they do not replace identifying boundaries, defect classes, and required evidence. By placing each check at the right level and combining logic checks with contract, integration, end-to-end, and non-functional testing, teams can catch defects early while protecting critical journeys and components. The portfolio should be measured and adjusted whenever architecture or risks evolve.

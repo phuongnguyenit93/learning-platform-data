@@ -1,22 +1,22 @@
-# Thay giá trị khó hiểu bằng tên hoặc mô hình phù hợp
+# Replacing Obscure Values with Meaningful Names or Models
 
-Khi đọc một dòng mã như `if (status == 2 && amount >= 500_000 && attempts < 3)`, lập trình viên thường hiểu phép so sánh nhưng chưa biết **tại sao** các giá trị `2`, `500_000` và `3` lại xuất hiện. Chúng có thể là mã trạng thái, ngưỡng nghiệp vụ và số lần thử tối đa. Nếu phải tìm ở nhiều tệp hoặc hỏi người viết trước mới hiểu ý nghĩa, mã nguồn đang bắt người đọc tự giải mã thông tin mà chương trình lẽ ra có thể diễn đạt.
+When reading a line such as `if (status == 2 && amount >= 500_000 && attempts < 3)`, developers usually understand the comparisons yet do not know **why** the values `2`, `500_000`, and `3` appear. They might be a status code, a business threshold, and a maximum attempt limit. Having to search multiple files or ask the original author to understand their meaning means the source code forces readers to decode information that the program itself could have expressed.
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, khả năng đọc là một yếu tố giúp mã **đáng tin cậy, dễ hiểu và dễ thay đổi**. Đặt tên cho những giá trị có ý nghĩa và chọn mô hình dữ liệu phù hợp giúp người bảo trì biết một giá trị đại diện cho điều gì, dùng ở đâu và được phép mang những trạng thái nào. Đồng thời, người viết tránh nhầm đơn vị, trạng thái hoặc ý nghĩa khi sửa quy tắc.
+In the `CODE_QUALITY_FUNDAMENTALS` module, readability is a factor that helps make code **reliable, easy to understand, and easy to change**. Naming meaningful values and choosing appropriate data models lets maintainers know what a value represents, where it is used, and which states it may take. At the same time, authors avoid mixing up units, statuses, or semantics when modifying rules.
 
-Bài học thuộc chương **Khả năng đọc** này tập trung vào lựa chọn giữa một giá trị thô, hằng có tên, enum, kiểu dữ liệu miền và những cấu trúc biểu đạt ý nghĩa khác. Mục tiêu không phải tạo thêm lớp ở mọi nơi mà là giảm lượng kiến thức ngầm người đọc phải giữ trong đầu.
+This lesson in the **Readability** chapter focuses on choosing among raw literals, named constants, enums, domain data types, and other expressive constructs. The goal is not to add classes everywhere, but to reduce the implicit knowledge readers must hold in their heads.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện *magic number*, *magic string*, cờ boolean và những giá trị đặc biệt khó suy luận từ ngữ cảnh.
-- Thay các giá trị có ý nghĩa ổn định bằng tên mô tả rõ luật hoặc đơn vị.
-- Biết khi nào nên sử dụng `enum`, `record`, value object, `Optional` hoặc trạng thái riêng thay cho dữ liệu nguyên thủy.
-- Phân biệt dữ liệu cấu hình với hằng số và biết lúc nào cần giữ một giá trị đơn giản.
-- Refactor dần mã hiện có mà vẫn giữ nguyên hành vi có thể quan sát.
+- Spot *magic numbers*, *magic strings*, boolean flags, and sentinel values that are hard to infer from context.
+- Replace values carrying stable meaning with names that clearly describe the rule or unit.
+- Know when to use `enum`, `record`, value objects, `Optional`, or distinct states instead of primitives.
+- Distinguish configuration data from constants and know when to keep a literal simple.
+- Incrementally refactor existing code while preserving observable behavior.
 
-## 1. Vấn đề nằm ở ý nghĩa bị giấu, không nằm ở chữ số
+## 1. The Problem Is Hidden Meaning, Not Digits
 
-Xét đoạn Java sau:
+Consider this Java snippet:
 
 ```java
 if (order.getStatus() == 2
@@ -26,23 +26,23 @@ if (order.getStatus() == 2
 }
 ```
 
-Chỉ nhìn đoạn này, người đọc chưa trả lời chắc chắn được:
+Looking at this snippet alone, readers cannot answer with certainty:
 
-1. `2` là trạng thái nào? Có phải đã thanh toán hay đang chờ xác nhận?
-2. `500_000` là đồng, xu, điểm thưởng hay một loại đơn vị khác?
-3. So sánh `>=` có chủ ý bao gồm đúng ngưỡng hay không?
-4. `3` là số lần thử lại, hay tổng số lần thực hiện bao gồm lần đầu?
-5. Những giá trị ấy là chính sách áp dụng cho mọi đơn hay thay đổi theo khu vực và khách hàng?
+1. Which status is `2`? Is it paid or awaiting confirmation?
+2. Is `500_000` in VND, cents, reward points, or another unit?
+3. Does `>=` intentionally include the exact threshold?
+4. Is `3` the number of retries, or total attempts including the initial try?
+5. Do those values apply as a global policy for all orders, or vary by region and customer?
 
-Một chú thích như `// 2 = paid` có thể giải đáp một phần, nhưng vẫn buộc người đọc ghép mã và chú thích; khi một bên thay đổi, bên kia dễ bị bỏ quên. Nếu ý nghĩa có thể được **biểu diễn trực tiếp trong mã**, đó thường là lựa chọn rõ ràng hơn.
+A comment such as `// 2 = paid` only answers part of it and forces readers to mentally pair code and comment; when one changes, the other is easily forgotten. When meaning can be **expressed directly in code**, that is usually the clearer choice.
 
-Tuy vậy, không phải mọi literal đều là giá trị khó hiểu. Những đoạn như `count + 1`, `items.isEmpty()` hoặc `String.join(", ", names)` thường đã có ngữ cảnh đầy đủ. Không cần biến mọi `0`, `1` hay dấu phẩy thành hằng số.
+Still, not every literal is an obscure value. Expressions like `count + 1`, `items.isEmpty()`, or `String.join(", ", names)` already have complete context. There is no need to turn every `0`, `1`, or comma into a constant.
 
-**Câu hỏi hữu ích:** Một người đọc hiểu bài toán nhưng chưa biết đoạn triển khai này có thể suy ra ý nghĩa của giá trị ngay tại điểm sử dụng hay không?
+**A helpful question:** Can a reader who understands the domain yet has not seen this implementation deduce the value's meaning right at its point of use?
 
-## 2. Bước nhỏ nhất: đặt tên cho quy tắc
+## 2. The Smallest Step: Name the Rule
 
-Giả sử giá giao hàng tiêu chuẩn là 25.000 đồng, miễn phí khi giá trị đơn từ 500.000 đồng. Một cách viết khó hiểu:
+Suppose standard shipping costs 25,000 VND and is free for orders from 500,000 VND upward. An obscure implementation:
 
 ```java
 long shippingFee(long subtotal) {
@@ -53,7 +53,7 @@ long shippingFee(long subtotal) {
 }
 ```
 
-Để hiển thị ngay ý nghĩa, ta có thể viết:
+To expose the meaning immediately, we can write:
 
 ```java
 final class ShippingPolicy {
@@ -74,40 +74,40 @@ final class ShippingPolicy {
 }
 ```
 
-Những tên này giải thích được hai thông tin mà bản đầu giấu đi:
+These names explain two facts hidden in the first version:
 
-- **Quy tắc:** `FREE_SHIPPING_THRESHOLD_VND` là ngưỡng miễn phí, không chỉ một con số tình cờ.
-- **Đơn vị:** hậu tố `VND` làm rõ 500.000 là đồng Việt Nam, đồng thời nhắc nơi gọi truyền giá trị cùng đơn vị.
+- **Rule:** `FREE_SHIPPING_THRESHOLD_VND` is the free-shipping threshold, not an arbitrary number.
+- **Unit:** the `VND` suffix clarifies that 500,000 is Vietnamese dong and reminds callers to pass values in the same unit.
 
-So sánh `subtotalVnd >= FREE_SHIPPING_THRESHOLD_VND` diễn tả quy tắc rõ hơn `subtotal >= 500_000`. Người sửa mã sẽ biết cần tìm nơi khai báo ngưỡng khi thay đổi chính sách.
+The comparison `subtotalVnd >= FREE_SHIPPING_THRESHOLD_VND` states the rule more clearly than `subtotal >= 500_000`. Maintainers know where to look for the threshold declaration when the policy changes.
 
-### Tên tốt nói được vai trò và phạm vi
+### Good Names Convey Role and Scope
 
-So sánh các tên:
+Compare these names:
 
-| Tên thiếu nghĩa | Tên rõ hơn | Vì sao |
+| Unclear name | Clearer name | Why |
 | --- | --- | --- |
-| `MAX` | `MAX_LOGIN_ATTEMPTS` | Nêu đối tượng bị giới hạn |
-| `TIMEOUT = 3000` | `PAYMENT_TIMEOUT = Duration.ofSeconds(3)` | Nêu tác vụ và đơn vị |
-| `RATE = 10` | `DISCOUNT_PERCENT = 10` | Phân biệt tỷ lệ phần trăm với số tiền |
-| `STATUS = 2` | `PaymentStatus.PAID` | Diễn đạt trạng thái nghiệp vụ |
-| `TYPE = "E"` | `DeliveryMode.EXPRESS` | Thể hiện loại giao hàng |
-| `value == -1` | `result.isEmpty()` khi -1 chỉ “không tìm thấy” | Diễn đạt việc thiếu kết quả |
+| `MAX` | `MAX_LOGIN_ATTEMPTS` | Identifies what is being limited |
+| `TIMEOUT = 3000` | `PAYMENT_TIMEOUT = Duration.ofSeconds(3)` | States the operation and unit |
+| `RATE = 10` | `DISCOUNT_PERCENT = 10` | Distinguishes percentage from monetary amount |
+| `STATUS = 2` | `PaymentStatus.PAID` | Expresses the business state |
+| `TYPE = "E"` | `DeliveryMode.EXPRESS` | Expresses the delivery mode |
+| `value == -1` | `result.isEmpty()` when `-1` means “not found” | Expresses absence of a result |
 
-Cần chọn tên đúng ngữ nghĩa thực tế. Ví dụ `MAX_RETRIES = 3` thường có nghĩa **ba lần thử lại sau lần đầu**; còn `MAX_ATTEMPTS = 3` thường bao gồm cả lần đầu. Hai cách đặt tên này có thể dẫn đến hành vi khác nhau.
+Choose names matching real semantics. For instance, `MAX_RETRIES = 3` typically means **three retries after the first attempt**; whereas `MAX_ATTEMPTS = 3` typically includes the initial attempt. Those two naming choices can reflect different behaviors.
 
-### Khi nào không nên tạo hằng?
+### When Should You Avoid Creating Constants?
 
-Một số giá trị là phần hiển nhiên của phép toán: `index + 1`, `balance == 0`, `percentage / 100.0`. Nếu đặt tên chỉ để tránh chữ số, mã có thể trở nên khó đọc hơn:
+Some values are self-evident parts of an operation: `index + 1`, `balance == 0`, `percentage / 100.0`. Naming them merely to avoid digits can make code harder to read:
 
 ```java
 private static final int ONE = 1;
 int nextIndex = index + ONE;
 ```
 
-`ONE` không thêm ý nghĩa nào. Hằng có ích khi **tên nói lên khái niệm hoặc quy tắc**, không phải khi nó chỉ lặp lại cách đọc chữ số.
+`ONE` adds zero meaning. Constants help when **the name communicates a concept or rule**, not when it merely spells out the number.
 
-Đồng thời, nếu một ngưỡng thay đổi theo cửa hàng, thời gian hay cấu hình vận hành, đưa nó thành `static final` cố định có thể không đúng mô hình. Hãy dùng tên rõ ràng cho cấu hình hoặc thành phần chính sách:
+Likewise, if a threshold varies by store, schedule, or runtime configuration, hardcoding it as `static final` may misrepresent the model. Use clear names for validated configuration or policy components instead:
 
 ```java
 record ShippingSettings(long freeShippingThresholdVnd,
@@ -120,11 +120,11 @@ record ShippingSettings(long freeShippingThresholdVnd,
 }
 ```
 
-Tên có ý nghĩa vẫn cần thiết, nhưng **nguồn của giá trị** có thể là cấu hình được kiểm tra thay vì hằng biên dịch.
+Meaningful names remain essential, yet the **source of the value** can be validated configuration rather than a compile-time constant.
 
-## 3. Magic string: chuỗi có thể là dữ liệu, cũng có thể là mã hóa trạng thái
+## 3. Magic Strings: A String Might Be Data or an Encoded State
 
-Xét ví dụ:
+Consider this example:
 
 ```java
 if ("P".equals(payment.getStatus())) {
@@ -134,9 +134,9 @@ if ("P".equals(payment.getStatus())) {
 }
 ```
 
-`"P"` và `"D"` là mã ở một giao diện nào đó, nhưng nếu chỉ xem phần sử dụng thì không thể biết chắc ý nghĩa. Gõ sai `"D"` thành `"d"` vẫn biên dịch, và sửa tên trạng thái phải tìm mọi nơi dùng chuỗi tương ứng.
+`"P"` and `"D"` are codes in some interface, yet looking only at usage sites gives no certainty about what they mean. A typo `"d"` instead of `"D"` still compiles, and renaming a status requires hunting down every matching string literal.
 
-Nếu tập trạng thái đã xác định và được ứng dụng quản lý, có thể biểu diễn bằng `enum`:
+If the set of states is finite and managed by the application, it can be modeled as an `enum`:
 
 ```java
 enum PaymentStatus {
@@ -146,7 +146,7 @@ enum PaymentStatus {
 }
 ```
 
-Ở tầng nghiệp vụ:
+In the domain layer:
 
 ```java
 void showMessage(PaymentStatus status) {
@@ -158,11 +158,11 @@ void showMessage(PaymentStatus status) {
 }
 ```
 
-Đoạn mã này dùng cú pháp Java 17. Mỗi giá trị là một **trạng thái có tên**; trình biên dịch kiểm tra việc truyền đúng kiểu. `PaymentStatus.PAID` rõ nghĩa hơn một chuỗi bất kỳ.
+This snippet uses Java 17 syntax. Each value is a **named status**; the compiler checks type correctness. `PaymentStatus.PAID` is far clearer than an arbitrary string.
 
-### Chuyển mã từ hệ thống ngoài tại ranh giới
+### Translate External Codes at the Boundary
 
-Giả sử API bên ngoài thật sự quy định `"P"` là chờ, `"D"` là đã thanh toán và `"F"` là thất bại. Không nên đổi giao thức bên ngoài chỉ để hợp với tên nội bộ. Thay vào đó, dịch mã một lần ở ranh giới:
+Suppose an external API truly specifies `"P"` for pending, `"D"` for paid, and `"F"` for failed. You cannot change the external protocol just to match internal names. Instead, translate codes once at the boundary:
 
 ```java
 enum PaymentStatus {
@@ -187,34 +187,34 @@ enum PaymentStatus {
 }
 ```
 
-Dịch ngay ở lớp adapter giúp phần còn lại của chương trình không phải nhớ các mã `"P"`, `"D"`, `"F"`. Khi API mở rộng thêm một trạng thái, ranh giới chuyển đổi là nơi rõ ràng để đánh giá có cần cập nhật mô hình và xử lý nghiệp vụ hay không.
+Translating right in the adapter layer spares the rest of the program from remembering `"P"`, `"D"`, and `"F"`. When the external API adds a new status, the conversion boundary is the clear place to evaluate whether the model and business logic must be updated.
 
-Ví dụ trên chọn từ chối mã lạ. Trong ứng dụng thật, nếu API có thể bổ sung mã mới mà không báo trước, chính sách có thể là ghi nhận trạng thái `UNKNOWN` và trì hoãn xử lý. **Không nên mặc định ánh xạ mã lạ thành `PAID` hoặc `FAILED` nếu chưa có quy tắc nghiệp vụ tương ứng.**
+The example above rejects unknown codes. In a real application where an API may introduce new codes without prior notice, the policy might be to record an `UNKNOWN` status and defer processing. **Never default unknown codes to `PAID` or `FAILED` without a corresponding business rule.**
 
-### Trường hợp chuỗi thô vẫn hợp lý
+### When Raw Strings Still Make Sense
 
-Một chuỗi tự do như tên khách hàng, ghi chú đơn hàng hoặc nội dung tìm kiếm **không phải** magic string chỉ vì nó là `String`. Không cần tạo `enum` cho dữ liệu vốn không có danh sách giá trị cố định.
+Free-form strings such as a customer name, order note, or search query are **not** magic strings simply because their type is `String`. Do not create an `enum` for data without a fixed set of values.
 
-Các chuỗi theo giao thức chuẩn cũng có thể giữ nguyên ngay tại ranh giới kỹ thuật khi thư viện và bối cảnh đã làm rõ chúng. Mục tiêu là làm sáng tỏ khái niệm nghiệp vụ, không thay thế mọi chuỗi ký tự.
+Standard protocol strings can also remain as-is right at technical boundaries when the library and context already make them clear. The goal is clarifying domain concepts, not eliminating every string literal.
 
-## 4. Giá trị boolean: rõ trong điều kiện, mơ hồ khi truyền đối số
+## 4. Booleans: Clear in Conditions, Ambiguous as Arguments
 
-Đoạn này có vẻ ngắn:
+This line looks concise:
 
 ```java
 orderService.create(order, true, false);
 ```
 
-Không có tên tham số ngay tại điểm gọi, người đọc không biết `true` và `false` nghĩa là gì. Có thể là xác nhận tồn kho, gửi email hoặc bật chế độ thử nghiệm. Đảo vị trí hai giá trị vẫn hợp lệ về mặt kiểu.
+Without parameter names at the call site, readers have no idea what `true` and `false` mean. They could mean reserving inventory, sending email, or enabling dry-run mode. Swapping the two arguments still compiles cleanly.
 
-**Cách đơn giản nhất** là đặt tên phương thức diễn tả trường hợp sử dụng nếu thật sự có hai hành vi khác nhau:
+**The simplest approach** is naming methods after use cases if two distinct behaviors genuinely exist:
 
 ```java
 orderService.createAndNotify(order);
 orderService.createWithoutNotification(order);
 ```
 
-Nếu có nhiều lựa chọn cùng loại và cần truyền qua các tầng, một `enum` có thể rõ hơn:
+If there are multiple options of the same kind passed across layers, an `enum` can be clearer:
 
 ```java
 enum NotificationMode {
@@ -227,19 +227,19 @@ void create(Order order, NotificationMode mode) {
 }
 ```
 
-Điểm gọi khi đó:
+Then at the call site:
 
 ```java
 orderService.create(order, NotificationMode.SEND);
 ```
 
-Đây chỉ là minh họa; không nhất thiết tạo enum khi tham số boolean đã có ý nghĩa rõ tại nơi dùng, ví dụ `if (isArchived)`. Nếu phương thức có hai hay ba cờ boolean độc lập, nên đánh giá lại giao diện thay vì tạo tên hằng `TRUE` và `FALSE`.
+This is purely illustrative; do not create enums when a boolean already reads clearly at its site of use, such as `if (isArchived)`. If a method has two or three independent boolean flags, reconsider the interface rather than defining constants `TRUE` and `FALSE`.
 
-**Lưu ý:** Một cặp cờ có thể biểu diễn tổ hợp không hợp lệ. Ví dụ `isPaid` và `isRefunded` đều `true` gây khó hiểu nếu nghiệp vụ không cho phép. Với trạng thái loại trừ nhau, một enum `PaymentState` thường bảo vệ mô hình tốt hơn hai boolean.
+**Note:** A pair of flags can represent invalid combinations. For example, both `isPaid` and `isRefunded` being `true` causes confusion if the domain forbids it. For mutually exclusive states, a `PaymentState` enum protects the model better than two booleans.
 
-## 5. Giá trị đặc biệt như -1, 0, null: làm rõ “không có”
+## 5. Sentinel Values Like -1, 0, and null: Making “Absence” Explicit
 
-Một giá trị như `-1` thường mang ý nghĩa ngầm “không tìm thấy” hoặc “chưa xử lý”:
+A value like `-1` often carries an implicit meaning of “not found” or “not yet processed”:
 
 ```java
 int customerLevel = findCustomerLevel(customerId);
@@ -249,9 +249,9 @@ if (customerLevel != -1) {
 }
 ```
 
-Bài toán ở đây là phương thức trả về **hai loại thông tin** qua một số nguyên: hoặc cấp độ khách hàng, hoặc không có kết quả. Người đọc phải biết quy ước `-1` của phương thức.
+The issue here is that the method returns **two kinds of information** through one integer: either a customer tier, or no result. Readers must know the method's `-1` convention.
 
-Khi “không có” là trường hợp bình thường, một kiểu biểu đạt tùy chọn giúp lộ rõ điều đó:
+When “absent” is a normal case, an optional type makes that explicit:
 
 ```java
 import java.util.OptionalInt;
@@ -263,34 +263,34 @@ if (customerLevel.isPresent()) {
 }
 ```
 
-`OptionalInt` làm cho trạng thái thiếu kết quả hiện diện ngay ở chữ ký hàm. Trong đoạn ví dụ, `getAsInt()` được gọi sau `isPresent()`, nên không ném ngoại lệ do rỗng.
+`OptionalInt` surfaces the possible absence right in the method signature. In the example, `getAsInt()` is called after `isPresent()`, so it will not throw on empty.
 
-Có thể dùng `Optional<T>` cho đối tượng, hoặc kết quả nghiệp vụ rõ ràng hơn nếu cần phân biệt “không tìm thấy”, “bị từ chối”, “chưa đủ quyền” và “lỗi hệ thống”. Các trường hợp này không nên đồng nhất thành `Optional.empty()` nếu người gọi phải xử lý khác nhau.
+You can use `Optional<T>` for objects, or a richer domain result when callers must distinguish “not found”, “rejected”, “insufficient permission”, and “system error”. Those cases should not all collapse into `Optional.empty()` if callers must react differently.
 
-Không phải mọi `-1` đều cần thay đổi. Chẳng hạn `String.indexOf` của Java dùng `-1` với hợp đồng chuẩn được tài liệu hóa; nếu dùng trực tiếp trong một điều kiện ngắn, người đọc Java thường hiểu ngay. Quyết định nên dựa trên **ngữ cảnh và mức độ kiến thức ngầm**, không phải quy tắc cấm một literal.
+Not every `-1` needs replacing. For example, Java's `String.indexOf` uses `-1` under a standard, documented contract; when used directly in a short condition, Java readers understand it right away. Decide based on **context and implicit knowledge required**, not a blanket ban on a literal.
 
-### Null khác với giá trị rỗng hoặc giá trị mặc định
+### `null` Differs from Empty or Default Values
 
-`null` có thể nghĩa là chưa biết, chưa tải, không áp dụng hoặc dữ liệu lỗi. Đặt `""`, `0` hoặc `false` thay cho `null` mà không xác định ý nghĩa có thể chỉ chuyển sự mơ hồ sang dạng khác.
+`null` might mean unknown, not loaded, not applicable, or corrupt data. Replacing `null` with `""`, `0`, or `false` without defining semantics may simply disguise the ambiguity.
 
-Ví dụ, số tiền giảm bằng `0` có thể là giảm 0 đồng hợp lệ; còn “chưa tính chiết khấu” là một trạng thái khác. Nếu hai trường hợp dẫn đến hai hành vi nghiệp vụ, cần mô hình khác nhau thay vì cùng dùng `0`.
+For instance, a discount of `0` may be a valid zero-dong discount, whereas “discount not yet computed” is a different state. If the two cases trigger different business behaviors, model them differently instead of overloading `0`.
 
-## 6. Khi tên riêng chưa đủ: dùng kiểu biểu đạt miền nghiệp vụ
+## 6. When Variable Names Alone Are Not Enough: Use Domain Types
 
-Đặt tên biến là `orderId`, `userId`, `totalVnd` giúp ích cho người đọc, nhưng nếu tất cả đều là `String` hoặc `long`, trình biên dịch không ngăn được việc truyền nhầm:
+Naming parameters `orderId`, `userId`, and `totalVnd` helps readers, yet when all are `String` or `long`, the compiler cannot stop callers from swapping them:
 
 ```java
 void cancelOrder(String orderId, String userId) {
     // ...
 }
 
-// Vẫn biên dịch, dù truyền nhầm vị trí:
+// Still compiles even when arguments are swapped:
 cancelOrder(userId, orderId);
 ```
 
-Nếu lỗi nhầm lẫn này có rủi ro đáng kể và kiểu dữ liệu xuất hiện rộng trong hệ thống, có thể tạo **value object** (đối tượng giá trị) mang nghĩa rõ ràng.
+If this mix-up carries real risk and the data type appears broadly across the system, creating explicit **value objects** can help.
 
-### Mô hình hóa định danh bằng record
+### Modeling Identifiers with `record`
 
 ```java
 record OrderId(String value) {
@@ -311,25 +311,25 @@ record UserId(String value) {
 
 final class OrderService {
     void cancelOrder(OrderId orderId, UserId userId) {
-        // Kiểm tra quyền và hủy đơn theo nghiệp vụ.
+        // Check authorization and cancel the order per business rules.
     }
 }
 ```
 
-Lúc này, lệnh `cancelOrder(new UserId("u1"), new OrderId("o1"))` sẽ **không biên dịch**, vì thứ tự kiểu sai. `record` trong Java 17 tự sinh các phương thức truy cập, `equals`, `hashCode` và `toString` theo thành phần; phần constructor nhỏ ở trên thêm ràng buộc đầu vào.
+Now `cancelOrder(new UserId("u1"), new OrderId("o1"))` **fails to compile** because the type order is wrong. A Java 17 `record` auto-generates accessors, `equals`, `hashCode`, and `toString` from its components; the compact constructor enforces input invariants.
 
-Việc tạo kiểu riêng giúp:
+Dedicated types help by:
 
-- **Phát hiện nhầm lẫn khi biên dịch:** `OrderId` không phải `UserId`.
-- **Tập trung bất biến:** ID không được rỗng được kiểm tra tại một nơi.
-- **Làm rõ API:** chữ ký nói trực tiếp phương thức cần loại định danh nào.
-- **Tái sử dụng biểu đạt:** những nơi làm việc với cùng ID có thể dùng một hợp đồng thống nhất.
+- **Catching mix-ups at compile time:** `OrderId` is not `UserId`.
+- **Centralizing invariants:** non-blank validation lives in one place.
+- **Clarifying APIs:** signatures state directly which kind of identifier a method expects.
+- **Reusing expression:** every component working with that ID shares a consistent contract.
 
-Đổi lại là thêm kiểu và việc chuyển đổi ở ranh giới JSON, database, URL hoặc framework. Trong mã nhỏ, nơi không có nguy cơ nhầm lẫn, một tham số `String orderId` vẫn có thể đủ rõ.
+The trade-off is extra types and conversion at JSON, database, URL, or framework boundaries. In small, low-risk code, `String orderId` can still be clear enough.
 
-### Mô hình hóa số tiền và đơn vị
+### Modeling Money and Units
 
-Hai số nguyên giống nhau có thể đại diện cho đồng, xu, đô la, điểm thưởng, khối lượng hoặc thời gian. Nếu đơn vị có ảnh hưởng lớn tới tính đúng đắn, chỉ đặt tên biến có thể chưa đủ:
+Two identical integers might represent dong, cents, dollars, reward points, weight, or time. When units strongly affect correctness, variable names alone may not suffice:
 
 ```java
 record MoneyVnd(long amount) {
@@ -345,13 +345,13 @@ record MoneyVnd(long amount) {
 }
 ```
 
-Hàm `add` nhận đúng kiểu `MoneyVnd` và dùng `Math.addExact` để phát hiện tràn số thay vì âm thầm cho ra kết quả sai. Giá trị âm bị từ chối bởi bất biến của loại dữ liệu này. **Đây là mô hình dành cho số tiền không âm**, không nên dùng nguyên xi cho các nghiệp vụ cần biểu diễn hoàn tiền, điều chỉnh âm hoặc đa tiền tệ; khi đó mô hình phải được thiết kế theo đúng nghiệp vụ.
+`add` takes `MoneyVnd` specifically and uses `Math.addExact` to catch overflow instead of producing a silent wraparound bug. Negative values are rejected by this type's invariant. **This model is for non-negative amounts** and should not be used verbatim where refunds, negative adjustments, or multiple currencies are needed; in those cases, design the model to match the domain.
 
-Dù dùng `record`, một mô hình miền tốt vẫn cần giải thích những quy tắc như làm tròn, giá trị tối đa hoặc cách quy đổi. Kiểu mạnh không tự bảo đảm tất cả phép tính tiền đều đúng.
+Even with `record`, a solid domain model must still clarify rules such as rounding, maximum limits, or currency conversion. Strong types alone do not guarantee every monetary calculation is right.
 
-### Dùng kiểu có sẵn khi chúng đã thể hiện ý nghĩa
+### Use Built-in Library Types When They Already Express Meaning
 
-Không cần viết một kiểu `TimeoutMilliseconds` nếu thư viện có sẵn kiểu thích hợp:
+There is no need to write a custom `TimeoutMilliseconds` type when the standard library already provides one:
 
 ```java
 import java.time.Duration;
@@ -360,11 +360,11 @@ private static final Duration PAYMENT_TIMEOUT =
         Duration.ofSeconds(3);
 ```
 
-`Duration` diễn đạt khoảng thời gian và có các phép toán phù hợp. Nó tránh nhầm `3000` mili giây với `3000` giây. Tương tự, khi phù hợp hãy cân nhắc `LocalDate` cho ngày, `Instant` cho mốc thời gian, `URI` cho địa chỉ tài nguyên hay `UUID` cho định danh dạng UUID. Chọn kiểu phải khớp ý nghĩa thực tế: `LocalDate` không mang múi giờ và `Instant` không tự biểu diễn lịch kinh doanh địa phương.
+`Duration` represents a time span and provides matching operations. It prevents confusing `3000` milliseconds with `3000` seconds. Similarly, consider `LocalDate` for dates, `Instant` for timestamps, `URI` for resource addresses, or `UUID` for UUID identifiers where appropriate. Choose types matching true semantics: `LocalDate` carries no time zone, and `Instant` does not encode local business calendars on its own.
 
-## 7. Khi nhiều trạng thái cần hành vi riêng
+## 7. When Multiple States Require Distinct Behavior
 
-Giả sử hệ thống xử lý giao hàng:
+Suppose a system calculates shipping:
 
 ```java
 if (shippingType == 1) {
@@ -376,7 +376,7 @@ if (shippingType == 1) {
 }
 ```
 
-Nhánh `else` đang biến mọi loại không nhận biết thành phí 0, có thể khiến hệ thống bán hàng tính thiếu phí. Thay mã loại bằng enum giúp thể hiện các lựa chọn được hỗ trợ:
+The `else` branch turns every unrecognized type into a 0 fee, which could cause the storefront to undercharge. Replacing numeric codes with an enum expresses the supported options:
 
 ```java
 enum DeliveryMode {
@@ -398,73 +398,73 @@ final class ShippingFeeCalculator {
 }
 ```
 
-`switch` expression không có nhánh `default` trong ví dụ. Vì `DeliveryMode` hiện có hai phần tử, trình biên dịch Java 17 kiểm tra tính đầy đủ của các case. Nếu sau này thêm `SAME_DAY` vào enum, nơi sử dụng `switch` này cần được cập nhật để bao quát giá trị mới.
+The `switch` expression has no `default` branch in this example. Because `DeliveryMode` currently has two constants, the Java 17 compiler checks exhaustiveness across cases. If `SAME_DAY` is added later, this `switch` must be updated to cover the new value.
 
-Không nên thêm `default -> 0` chỉ để “dễ chạy” khi chưa hiểu ý nghĩa trạng thái mới. Trong nghiệp vụ có thể làm phát sinh sai phí.
+Do not add `default -> 0` just “so it compiles” without understanding the new state's semantics. In business logic, that can quietly charge the wrong fee.
 
-Tuy nhiên, **enum giải quyết vấn đề đặt tên và giới hạn tập lựa chọn**, chưa chắc giải quyết vấn đề tách thuật toán. Nếu các cách giao hàng có công thức dài, phụ thuộc riêng và thay đổi độc lập, cân nhắc tách chính sách tính phí ra các thành phần phù hợp. Tránh đưa hàng trăm dòng thuật toán vào enum chỉ vì có thể gắn phương thức cho mỗi phần tử.
+However, **an enum solves naming and constraining the option set**, not necessarily separating complex algorithms. If delivery modes grow long formulas, separate dependencies, and independent change rates, consider separating fee policies into dedicated components. Avoid stuffing hundreds of lines of logic into an enum solely because enum constants can have methods.
 
-## 8. Phân biệt biểu diễn, chính sách và cấu hình
+## 8. Distinguish Representation, Policy, and Configuration
 
-Một giá trị thô thường mang một trong ba vai trò:
+A raw value typically serves one of three roles:
 
-| Vai trò | Ví dụ | Cách biểu đạt nên cân nhắc |
+| Role | Example | Expressive approach to consider |
 | --- | --- | --- |
-| Biểu diễn theo giao thức | API ngoài trả mã `"D"` | Chuyển sang `PaymentStatus.PAID` tại ranh giới |
-| Quy tắc nghiệp vụ cố định trong phiên bản hiện tại | Ngưỡng miễn phí 500.000 VND | Hằng có tên rõ hoặc tham số chính sách |
-| Cấu hình khác nhau theo môi trường/khách hàng | Timeout 3 giây tại môi trường A, 5 giây tại B | Cấu hình có tên, kiểu và kiểm tra hợp lệ |
+| Protocol representation | External API returns `"D"` | Map to `PaymentStatus.PAID` at the boundary |
+| Fixed business rule in current release | Free-shipping threshold 500,000 VND | Clearly named constant or policy parameter |
+| Environment/tenant-specific config | Timeout 3s in env A, 5s in env B | Named, typed, validated configuration |
 
-Một lỗi thiết kế phổ biến là trộn chúng với nhau. Ví dụ, mã `"D"` theo giao thức bên ngoài không nên được lặp trong mọi xử lý nội bộ. Ngược lại, giá trị `PAYMENT_TIMEOUT` dù có tên vẫn có thể cần lấy từ cấu hình theo môi trường.
+A common design mistake is mixing these roles. For example, an external protocol code `"D"` should not leak across internal business logic. Conversely, `PAYMENT_TIMEOUT`, even though named, might still need to come from environment configuration.
 
-Hãy hỏi:
+Ask:
 
-1. Giá trị có **ý nghĩa gì** và đang được đo theo **đơn vị nào**?
-2. Ai sở hữu định nghĩa: ứng dụng, bên ngoài hay người vận hành?
-3. Nó có tập lựa chọn hữu hạn không?
-4. Nó có bất biến hoặc phép toán riêng cần bảo vệ không?
-5. Nếu thay đổi giá trị, bao nhiêu nơi cần sửa và cần kiểm thử lại điều gì?
+1. What **meaning** does the value carry, and in what **unit** is it measured?
+2. Who owns the definition: the application, an external partner, or operators?
+3. Does it have a finite set of options?
+4. Does it have invariants or operations to protect?
+5. If the value changes, how many places need updates and what must be re-tested?
 
-Câu trả lời hướng tới giải pháp nhẹ nhất nhưng đủ diễn đạt ý nghĩa.
+The answers point toward the lightest solution that still expresses the meaning clearly.
 
-## 9. Dấu hiệu nên chọn từng mức biểu đạt
+## 9. Signals for Choosing the Right Level of Expression
 
-Có thể xem các lựa chọn như một dải mức độ:
+Think of the options as a spectrum:
 
 ```text
-Literal có ngữ cảnh rõ
+Literal with clear context
        |
        v
-Biến/hằng có tên giải thích quy tắc và đơn vị
+Named variable/constant explaining rule and unit
        |
        v
-Enum cho tập trạng thái/loại hữu hạn
+Enum for a finite set of states/types
        |
        v
-Value object/record cho khái niệm có bất biến riêng
+Value object/record for concepts with their own invariants
        |
        v
-Mô hình nghiệp vụ gồm nhiều trạng thái, chuyển đổi và hành vi
+Domain model with states, transitions, and behaviors
 ```
 
-Đây **không phải lộ trình bắt buộc**. Nếu `Duration` sẵn có đã giải quyết được vấn đề, không cần tạo thêm record. Nếu trạng thái phụ thuộc hệ thống ngoài và biến động khó dự đoán, ép toàn bộ thành enum cố định cũng có thể làm việc tích hợp khó hơn.
+This is **not a mandatory progression**. If standard `Duration` already solves the problem, do not wrap it in another record. If external statuses change unpredictably, forcing everything into a rigid enum can make integration harder.
 
-Một ma trận đánh giá nhanh:
+A quick assessment matrix:
 
-| Hiện tượng trong mã | Thay đổi thường phù hợp | Khi nào cần cân nhắc thêm |
+| Code smell | Often suitable improvement | When to weigh further |
 | --- | --- | --- |
-| `retryCount < 3`, 3 là giới hạn nghiệp vụ | `MAX_ATTEMPTS` hoặc `MAX_RETRIES` đúng nghĩa | Nếu số lần thay đổi theo môi trường, dùng cấu hình |
-| `status.equals("P")` xuất hiện nhiều nơi | Enum/kiểu trạng thái, mapping tại ranh giới | Nếu đối tác có mã mở rộng, định nghĩa xử lý mã lạ |
-| `send(order, true, false)` | Tên phương thức rõ hoặc enum cho mode | Nếu có nhiều cờ, thiết kế lại API |
-| `amount == -1` nghĩa “chưa tính” | Kiểu tùy chọn hoặc trạng thái riêng | Nếu `-1` là giá trị hợp lệ, không dùng nó làm sentinel |
-| Hai tham số `String` dễ truyền nhầm | Record như `UserId`, `OrderId` | Nếu API nhỏ và rủi ro thấp, tên tham số có thể đủ |
-| `3000` có thể là ms hoặc giây | `Duration.ofSeconds(3)` | Đảm bảo thư viện nhận đúng đơn vị khi gọi |
-| Enum chứa nhiều hành vi riêng rẽ dài | Tách chính sách hoặc thành phần nghiệp vụ | Không trừu tượng hóa khi biến thể vẫn ngắn, ổn định |
+| `retryCount < 3`, where 3 is a rule | `MAX_ATTEMPTS` or `MAX_RETRIES` per exact semantics | Use config if retry limit varies by environment |
+| `status.equals("P")` in many places | Enum/state type mapped at boundary | Define unknown-code handling if partners expand codes |
+| `send(order, true, false)` | Clear method names or mode enum | Redesign API if multiple flags accumulate |
+| `amount == -1` meaning “not computed” | Optional type or explicit state | Do not use `-1` as a sentinel if `-1` is valid data |
+| Two `String` params easily swapped | Records like `UserId`, `OrderId` | Parameter names may suffice for tiny, low-risk APIs |
+| `3000` could be ms or seconds | `Duration.ofSeconds(3)` | Ensure libraries receive the right unit when called |
+| Enum holding long per-case logic | Separate policies or domain components | Do not abstract if variants stay short and stable |
 
-Nguyên tắc là **làm lộ ý nghĩa và ràng buộc trước, thêm cấu trúc khi nó giảm rủi ro hoặc chi phí thay đổi thực tế**.
+The rule of thumb is **surface meaning and constraints first; add structure when it reduces real risk or cost of change**.
 
-## 10. Một lần refactor có kiểm soát
+## 10. A Controlled Refactoring Example
 
-Giả sử mã cũ:
+Suppose legacy code looks like this:
 
 ```java
 boolean canRetry(String status, int count, long lastRequestTime) {
@@ -474,13 +474,13 @@ boolean canRetry(String status, int count, long lastRequestTime) {
 }
 ```
 
-Có ba kiến thức ngầm:
+Three pieces of implicit knowledge are hidden:
 
-- `"T"` là trạng thái có thể thử lại.
-- `3` là số lần thử tối đa (cần xác nhận có bao gồm lần đầu không).
-- `1000` là khoảng chờ theo mili giây.
+- `"T"` means a retryable state.
+- `3` is the maximum attempt count (confirm whether it includes the first attempt).
+- `1000` is the wait interval in milliseconds.
 
-Bước đầu là xác nhận quy tắc nghiệp vụ và bảo vệ kết quả bằng test; sau đó biểu diễn đúng tên và đơn vị:
+First confirm the business rules and protect the outcome with tests; then express names and units accurately:
 
 ```java
 import java.time.Duration;
@@ -514,56 +514,56 @@ final class RetryPolicy {
 }
 ```
 
-Điểm tốt hơn ở phiên bản mới:
+Improvements in the new version:
 
-- `RequestState.RETRYABLE` nói rõ trạng thái nào được phép thử lại.
-- `MAX_ATTEMPTS` diễn đạt số lần thực hiện tính cả lần đầu, **nếu đó là quy tắc đã được xác nhận**.
-- `Duration` và `Instant` thay cặp số mili giây thiếu ý nghĩa.
-- `now` được truyền vào giúp kiểm thử thời gian ổn định, không phụ thuộc thời điểm chạy thực tế.
-- Các đầu vào quan trọng được kiểm tra thay vì mặc nhiên chấp nhận `null` hoặc số lần âm.
+- `RequestState.RETRYABLE` states clearly which state allows retrying.
+- `MAX_ATTEMPTS` expresses attempts including the first one, **assuming that is the confirmed rule**.
+- `Duration` and `Instant` replace raw, unitless millisecond numbers.
+- Passing `now` makes time-based tests deterministic rather than tied to wall-clock execution time.
+- Key inputs are validated instead of silently accepting `null` or negative counts.
 
-Vẫn cần chú ý ranh giới: mã cũ chỉ cho phép thử lại khi đã qua **hơn** 1000 ms (`> 1000`). Nếu vô tình viết điều kiện sau trong phiên bản mới, chương trình sẽ cho phép thử lại ngay tại **đúng** một giây (`>= 1 giây`), làm thay đổi hành vi:
+Watch the boundary carefully: the old code only allowed retry after **more than** 1000 ms (`> 1000`). Accidentally writing the following condition in the new code would allow retrying at **exactly** one second (`>= 1 second`), changing behavior:
 
 ```java
 boolean intervalElapsed = !now.isBefore(lastAttempt.plus(MIN_RETRY_INTERVAL));
 ```
 
-Đó là lý do bản refactor ở trên dùng `elapsed.compareTo(MIN_RETRY_INTERVAL) > 0`. Đồng thời, chuyển từ `System.currentTimeMillis()` sang `Instant` cần xem xét nguồn thời gian, độ chính xác và cách lưu `lastAttempt`. Bài học từ sự khác biệt này là **đặt tên và mô hình tốt chưa đủ: phép so sánh, đơn vị và ranh giới phải được kiểm chứng bằng test**.
+That is why the refactored version uses `elapsed.compareTo(MIN_RETRY_INTERVAL) > 0`. Also, migrating from `System.currentTimeMillis()` to `Instant` requires checking clock sources, precision, and how `lastAttempt` is stored. The lesson from this subtle difference is that **good names and models are not enough: comparisons, units, and boundaries must be verified with tests**.
 
-### Các bước refactor an toàn
+### Safe Refactoring Steps
 
-1. **Ghi lại cách hiểu hiện tại:** `"T"` là gì, `3` đếm thế nào, `1000` có đơn vị nào, tình huống âm hoặc `null` xử lý ra sao.
-2. **Viết test đặc tả:** kiểm tra trạng thái hợp lệ và không hợp lệ, ngưỡng 2/3 lần, thời điểm trước/đúng/sau một giây.
-3. **Tạo tên hoặc mô hình nhỏ nhất:** hằng, enum, `Duration` hay value object theo đúng ý nghĩa.
-4. **Chuyển đổi ở ranh giới:** mã ngoài tiếp tục được đọc vào nhưng quy tắc nội bộ dùng kiểu rõ nghĩa.
-5. **Đổi điểm gọi và loại bỏ biểu diễn cũ:** tránh đồng thời dùng literal và hằng mới khiến quy tắc phân tán.
-6. **Chạy lại test và rà soát hành vi:** nếu cần chủ ý đổi chính sách, đánh dấu đây là thay đổi chức năng riêng.
+1. **Document current understanding:** what `"T"` means, how `3` counts, what unit `1000` uses, and how negative or `null` inputs behave.
+2. **Write characterization tests:** check valid and invalid states, 2 vs. 3 attempts, and before/at/after one second.
+3. **Introduce the smallest name or model:** constant, enum, `Duration`, or value object matching exact semantics.
+4. **Convert at boundaries:** keep reading external codes in, while internal rules use meaningful types.
+5. **Update call sites and retire old representations:** avoid mixing raw literals and new constants simultaneously.
+6. **Re-run tests and review behavior:** if you intend to change policy, mark that as a separate functional change.
 
-Bản refactor thường nên làm từng bước. Chỉ thay literal bằng hằng có tên đã có thể giảm đáng kể chi phí đọc mã, trước khi cân nhắc chuyển giao diện sang enum hoặc record.
+Refactoring should usually proceed incrementally. Replacing raw literals with named constants alone can substantially cut reading effort before considering enums or records at the API boundary.
 
-## 11. Cạm bẫy khi “làm sạch” các giá trị khó hiểu
+## 11. Pitfalls When “Cleaning Up” Obscure Values
 
-**Đặt tên không làm sáng ý nghĩa.** `VALUE_1`, `MAX_VALUE` hoặc `STATUS_A` chỉ che chữ số bằng chữ khác. Tên cần nói điều mà literal không thể tự nói.
+**Choosing names that add no meaning.** `VALUE_1`, `MAX_VALUE`, or `STATUS_A` merely replace digits with different words. Names must state what the literal cannot say on its own.
 
-**Biến mọi literal thành hằng.** `ZERO`, `ONE` hay `EMPTY_STRING` thường khiến mã phải nhảy tới nơi khai báo nhưng không được thêm thông tin. Chỉ đặt tên khi có khái niệm đằng sau.
+**Turning every literal into a constant.** `ZERO`, `ONE`, or `EMPTY_STRING` often force readers to jump to declarations without adding information. Name values only when a concept stands behind them.
 
-**Thay giá trị cấu hình bằng hằng mã nguồn.** `static final` phù hợp với quy tắc cố định tại phiên bản đang chạy, không phù hợp nếu ngưỡng phải điều chỉnh độc lập theo khách hàng hoặc môi trường. Hãy phân biệt nguồn sở hữu của giá trị.
+**Hardcoding configuration in source constants.** `static final` fits fixed rules in the running version, not thresholds tuned independently per customer or environment. Respect who owns the value.
 
-**Dùng enum mà bỏ qua mã không nhận biết.** Khi tích hợp với nguồn ngoài, mọi mã chưa biết cần có chính sách xử lý được xác định. Ép nó thành một trạng thái nghiệp vụ khác có thể làm sai hành vi.
+**Using enums while ignoring unrecognized external codes.** When integrating external feeds, unknown codes need a defined policy. Forcing them into an existing domain state can corrupt behavior.
 
-**Tạo quá nhiều lớp bọc.** Một `OrderId` có ích nếu giảm khả năng truyền nhầm và tập trung validation. Nhưng một chuỗi kiểu `StringValue` → `TextValue` → `OrderIdValue` nhiều tầng có thể khiến người đọc khó theo dõi nếu không có bất biến riêng.
+**Creating excessive wrapper layers.** `OrderId` helps if it prevents parameter mix-ups and centralizes validation. A multi-layer chain like `StringValue` → `TextValue` → `OrderIdValue` without distinct invariants makes code harder to follow.
 
-**Che mất thông tin về đơn vị.** `amount`, `distance` hay `time` là tên còn thiếu. Dùng tên và kiểu phù hợp; khi giao tiếp với thư viện nhận số nguyên, phải chuyển đúng đơn vị.
+**Hiding unit information.** `amount`, `distance`, and `time` are incomplete names. Use proper names and types; when interfacing with integer-based libraries, convert units accurately.
 
-**Thay đổi nghiệp vụ ngoài ý muốn khi refactor.** Sự khác nhau giữa `<` và `<=`, giữa “lần thử lại” và “tổng số lần”, giữa null và giá trị 0 có thể gây lỗi ở ranh giới. Kiểm thử phải bảo vệ những ranh giới này.
+**Accidental semantic drift during refactoring.** Differences between `<` and `<=`, “retries” and “total attempts”, or `null` and `0` cause boundary bugs. Tests must guard these edges.
 
-**Dùng giá trị mặc định để nuốt dữ liệu sai.** Một phương thức `parseStatus` trả `PAID` khi mã không hợp lệ trông có vẻ tiện nhưng tạo nguy cơ nghiêm trọng. Giá trị mặc định cần có cơ sở nghiệp vụ, không phải chỉ để tránh ngoại lệ.
+**Using default values to swallow invalid data.** A `parseStatus` returning `PAID` on an invalid code looks convenient yet introduces severe risk. Defaults must have business justification, not merely hide exceptions.
 
-## 12. Tình huống vận dụng
+## 12. Applied Scenarios
 
-### Tình huống A: chính sách chiết khấu
+### Scenario A: Discount Policy
 
-Hệ thống có câu lệnh:
+A system contains this statement:
 
 ```java
 if (total >= 1_000_000) {
@@ -571,31 +571,31 @@ if (total >= 1_000_000) {
 }
 ```
 
-Hãy xác định: ngưỡng và tỷ lệ do ai quản lý? Đơn vị của `total` và `discount` là gì? Phép chia số nguyên có chủ đích làm tròn xuống không? Bạn có thể đặt `DISCOUNT_THRESHOLD_VND` và `DISCOUNT_PERCENT`, hoặc tạo chính sách chiết khấu khi có nhiều phân khúc khách hàng. Đừng thay đổi phép làm tròn chỉ vì đổi tên.
+Determine: who manages the threshold and rate? What unit do `total` and `discount` use? Is integer division intentionally rounding down? You can define `DISCOUNT_THRESHOLD_VND` and `DISCOUNT_PERCENT`, or introduce a discount policy if multiple customer tiers exist. Never change rounding behavior merely because you renamed variables.
 
-### Tình huống B: quyền người dùng
+### Scenario B: User Permissions
 
-API trả chuỗi quyền `"A"`, `"E"`, `"V"`, còn nội bộ dùng nhiều điều kiện so sánh chuỗi. Cần tìm nơi ánh xạ mã ngoài sang những vai trò có tên và nơi kiểm tra quyền nghiệp vụ. Nếu quyền là tổ hợp nhiều khả năng độc lập, một enum vai trò duy nhất có thể không đủ; có thể cần tập quyền hoặc mô hình phân quyền phù hợp.
+An API returns permission strings `"A"`, `"E"`, and `"V"`, while internal code repeats string comparisons everywhere. Identify where to map external codes into named roles and where to check domain permissions. If permissions are combinations of independent capabilities, a single role enum may fall short; a permission set or richer authorization model may be needed.
 
-### Tình huống C: gửi thông báo
+### Scenario C: Sending Notifications
 
-Một hàm gọi `send(message, true, false, true)`. Hãy phân tích từng cờ quyết định điều gì. Nếu có những tổ hợp không hợp lệ, đề xuất API theo trường hợp sử dụng hoặc một đối tượng tùy chọn có validation; nếu chỉ có hai hành vi ngắn, tên phương thức rõ ràng có thể là đủ.
+A call reads `send(message, true, false, true)`. Analyze what each flag decides. If invalid combinations exist, propose use-case-specific APIs or a validated options object; if only two short behaviors exist, clear method names may suffice.
 
-### Tình huống D: “không có dữ liệu”
+### Scenario D: “No Data”
 
-Hàm `lookupPrice(productId)` trả `-1` nếu chưa có giá, `0` nếu hàng tặng kèm và số dương nếu có giá. Hãy chọn cách biểu diễn để người gọi phân biệt ba trường hợp. `OptionalLong` có thể biểu diễn “không có giá” và vẫn giữ `0` hợp lệ; nếu giá còn ở trạng thái “đang xác minh”, cần kiểu trạng thái rõ hơn.
+`lookupPrice(productId)` returns `-1` if no price is set, `0` for complimentary items, and a positive number when priced. Choose a representation letting callers distinguish all three cases. `OptionalLong` can express “no price” while keeping `0` valid; if a price can also be “under verification”, a richer status type is needed.
 
-Với mỗi tình huống, thử mô phỏng một lần thay đổi yêu cầu: bổ sung một trạng thái, đổi đơn vị, điều chỉnh ngưỡng hoặc thêm kênh gửi. Quan sát lựa chọn tên và kiểu dữ liệu có giúp tìm đúng điểm sửa, giảm tác động và kiểm thử dễ dàng hơn không.
+For each scenario, simulate a requirement change: adding a state, changing a unit, adjusting a threshold, or adding a delivery channel. Observe whether your chosen names and data types make locating edits easier, reduce impact, and simplify testing.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Thay giá trị khó hiểu là chuyển **ý nghĩa đang nằm trong đầu người viết** thành **ý nghĩa có thể nhìn thấy và được kiểm tra trong mã nguồn**:
+Replacing obscure values means turning **meaning inside the author's head** into **meaning visible and enforceable in source code**:
 
-- Dùng literal trực tiếp khi ngữ cảnh đã diễn đạt đầy đủ và không có quy tắc ẩn.
-- Dùng biến hoặc hằng có tên khi giá trị đại diện cho ngưỡng, giới hạn hay luật nghiệp vụ.
-- Dùng enum khi có tập lựa chọn hữu hạn cần phân biệt rõ, kèm chính sách xử lý mã ngoài.
-- Dùng kiểu thư viện như `Duration` hoặc value object khi đơn vị, bất biến hay nguy cơ truyền nhầm đáng để bảo vệ bằng kiểu.
-- Phân biệt giá trị cố định với cấu hình và phân biệt “không có”, “chưa biết”, “không hợp lệ” với các giá trị hợp lệ.
-- Kiểm thử ranh giới, đơn vị và tính tương đương hành vi khi chuyển sang cách biểu đạt mới.
+- Use raw literals directly when context already explains everything and no hidden rule exists.
+- Use named variables or constants when a value represents a threshold, limit, or business rule.
+- Use enums for a finite set of distinct options, paired with an explicit policy for external codes.
+- Use standard library types like `Duration` or value objects when units, invariants, or argument mix-ups merit type protection.
+- Distinguish fixed values from configuration, and separate “absent”, “unknown”, and “invalid” from valid values.
+- Test boundaries, units, and behavioral equivalence whenever adopting a new representation.
 
-Mã dễ đọc giúp người bảo trì hiểu **vì sao giá trị đó có mặt, nó có nghĩa gì và thay đổi nó sẽ ảnh hưởng điều gì**. Một tên đúng hoặc mô hình nhỏ, phù hợp với bối cảnh có thể ngăn lỗi hiệu quả hơn nhiều lớp trừu tượng không mang thêm thông tin.
+Readable code helps maintainers understand **why a value is there, what it means, and what changing it will affect**. One accurate name or small, context-appropriate model prevents bugs more effectively than many layers of uninformative abstraction.

@@ -1,151 +1,151 @@
-# Trường hợp bình thường, biên, lỗi và dữ liệu bất thường
+# Normal, Boundary, Error, and Unusual Data Cases
 
-Một bộ kiểm thử có thể có hàng trăm ca đều thành công mà vẫn bỏ sót lỗi quan trọng nhất: sai đúng tại ngưỡng, chấp nhận dữ liệu không hợp lệ, xử lý nhầm ký tự đặc biệt hoặc để lại trạng thái sai sau một ngoại lệ. Điều đó xảy ra khi ta chỉ kiểm tra **một vài ví dụ quen thuộc**, thay vì chủ động tìm những lớp tình huống khác nhau mà phần mềm phải xử lý.
+A test suite can pass hundreds of cases yet still miss the most important defects: failing right at a threshold, accepting invalid data, mishandling special characters, or leaving corrupted state after an exception. This happens when we only test **a few familiar examples**, instead of actively seeking the different classes of situations software must handle.
 
-Trong chương **Bằng chứng kiểm thử** của module **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là hiểu cách kiểm thử cung cấp **bằng chứng có giới hạn nhưng có thể kiểm chứng** cho chất lượng mã nguồn: mã có đáng tin cậy, dễ hiểu và dễ thay đổi an toàn hay không. Bài này tập trung vào bốn nhóm ca kiểm thử bổ trợ nhau: **bình thường, biên, lỗi và dữ liệu bất thường**.
+In the **Test Evidence** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, the goal is to understand how testing provides **scoped yet verifiable evidence** for code quality: whether code is reliable, understandable, and safe to change. This lesson focuses on four complementary categories of test cases: **normal, boundary, error, and unusual data**.
 
-## 1. Kiểm thử là bằng chứng về điều gì?
+## 1. What are tests evidence of?
 
-Một **ca kiểm thử** (*test case*) không chỉ là một lời gọi hàm. Nó cần nêu đủ:
+A **test case** is more than a function call. It needs to specify:
 
-- **Điều kiện ban đầu:** dữ liệu, trạng thái, phụ thuộc, cấu hình hoặc môi trường trước khi chạy.
-- **Hành động:** phương thức, API hoặc quy trình được thực hiện.
-- **Kết quả mong đợi:** giá trị trả về, ngoại lệ, trạng thái, tác dụng phụ và những điều **không được xảy ra**.
-- **Kết quả thực tế:** quan sát được khi chạy kiểm thử.
-- **Tiêu chí đối chiếu:** quy tắc nào quyết định đạt hay không đạt.
+- **Initial conditions:** data, state, dependencies, configuration, or environment before execution.
+- **Action:** the method, API, or workflow being executed.
+- **Expected outcome:** return value, exception, state, side effects, and what **must not happen**.
+- **Actual outcome:** what is observed when running the test.
+- **Comparison criteria:** the rule determining pass or fail.
 
-Kết quả mong đợi còn được gọi là **test oracle**: nguồn để quyết định phần mềm có hành xử đúng hay không. Oracle nên dựa trên **yêu cầu nghiệp vụ, hợp đồng hoặc quy tắc độc lập**, thay vì đơn thuần sao chép công thức đang có trong phần mã được kiểm thử.
+The expected outcome is also determined via a **test oracle**: the source used to decide whether the software behaves correctly. The oracle should be based on **business requirements, contracts, or independent rules**, rather than merely copying the formula already inside the code under test.
 
-Ví dụ, nếu yêu cầu nói “đơn từ **500.000 VND trở lên** được miễn phí vận chuyển”, oracle cho đơn **500.000 VND** là phí vận chuyển **0 VND**. Nếu kiểm thử chỉ lặp lại biểu thức **subtotal > 500_000** của mã triển khai, cả mã và kiểm thử có thể cùng mắc lỗi ở dấu so sánh.
+For example, if the requirement states “orders of **500,000 VND or more** receive free shipping”, the oracle for a **500,000 VND** order is a shipping fee of **0 VND**. If the test simply repeats the implementation's expression **subtotal > 500_000**, both code and test can share the same comparison operator bug.
 
-### 1.1. Vì sao kiểm thử không phải bằng chứng tuyệt đối?
+### 1.1. Why is testing not absolute proof?
 
-Một ca kiểm thử đạt chứng minh rằng **với những tiền điều kiện và quan sát của ca đó**, hệ thống đáp ứng oracle. Nó không chứng minh mọi đầu vào, mọi lịch chạy đồng thời và mọi sự cố bên ngoài đều đúng.
+A passing test case proves that **under those preconditions and observations**, the system satisfies the oracle. It does not prove that all inputs, all concurrency schedules, and all external failures are handled properly.
 
-Ví dụ, kiểm thử thành công với một bản ghi có thể chưa phát hiện lỗi khi:
+For example, a test passing with one record may still miss defects when:
 
-- Tập dữ liệu có hàng triệu bản ghi.
-- Hai người dùng cùng thay đổi một giá trị.
-- Cơ sở dữ liệu trả lỗi sau khi bước đầu đã ghi.
-- Một chuỗi chứa ký tự Unicode hoặc dấu xuống dòng.
-- Yêu cầu chạy lại sau timeout, dẫn đến tác dụng phụ trùng.
+- The dataset has millions of records.
+- Two users update a value concurrently.
+- The database returns an error after the first step has already written.
+- A string contains Unicode characters or newline characters.
+- A request is retried after a timeout, causing duplicate side effects.
 
-Do đó, giá trị của bộ kiểm thử đến từ **phạm vi rủi ro được chọn**, **oracle đúng**, **khả năng tái lập** và **mức độ quan sát phù hợp**, không chỉ từ số lượng ca hoặc tỷ lệ chạy xanh.
+Therefore, the value of a test suite comes from **the chosen risk scope**, **accurate oracles**, **reproducibility**, and **appropriate observability**, not solely from case count or green pass rate.
 
-## 2. Bốn nhóm ca kiểm thử
+## 2. Four categories of test cases
 
-| Nhóm | Mục tiêu chính | Ví dụ | Câu hỏi khi kiểm thử |
+| Category | Primary goal | Example | Question when testing |
 | --- | --- | --- | --- |
-| **Bình thường** (*normal*) | Chứng minh luồng hợp lệ điển hình hoạt động đúng | Mua 2 cuốn sách với giá xác định | Kết quả có đúng quy tắc phổ biến không? |
-| **Biên** (*boundary*) | Tìm lỗi tại điểm chuyển giữa hai miền giá trị | Số lượng 1, 100; ngưỡng phí 500.000 | Các dấu **<**, **<=**, **>**, **>=** có chính xác không? |
-| **Lỗi** (*error*) | Xác minh cách từ chối hoặc phục hồi khi điều kiện không hợp lệ hay thao tác thất bại | Số lượng 0; truy vấn DB thất bại | Ngoại lệ, trạng thái và tác dụng phụ có đúng hợp đồng không? |
-| **Dữ liệu bất thường** (*unusual/anomalous data*) | Tìm giả định ngầm về dạng, cấu trúc, phân bố dữ liệu | Chuỗi chứa khoảng trắng, Unicode, ký tự điều khiển, tệp lớn hoặc bản ghi trùng | Hệ thống có xử lý nhất quán, an toàn và có chủ đích không? |
+| **Normal** | Prove typical valid flows work properly | Buying 2 books at a defined price | Does the result match common rules? |
+| **Boundary** | Find defects at transition points between value domains | Quantity 1, 100; fee threshold 500,000 | Are **<**, **<=**, **>**, **>=** exact? |
+| **Error** | Verify rejection or recovery when preconditions are invalid or operations fail | Quantity 0; DB query failure | Do exceptions, state, and side effects follow the contract? |
+| **Unusual/anomalous data** | Uncover hidden assumptions about format, structure, or data distribution | Strings with spaces, Unicode, control chars, large files, or duplicate records | Does the system handle them consistently, safely, and intentionally? |
 
-**Các nhóm không phải bốn hộp tách biệt.** Ví dụ, chuỗi rỗng vừa là một ca biên về độ dài, vừa có thể là dữ liệu lỗi. Một giá trị **Long.MAX_VALUE** vừa là giá trị biên của kiểu số, vừa có thể gây lỗi tràn số khi nhân. Hãy phân loại theo **mục đích kiểm tra** thay vì tranh luận một ca chỉ được thuộc một nhóm.
+**The categories are not four isolated boxes.** For example, an empty string is both a length boundary case and potentially an error input. A **Long.MAX_VALUE** value is both a numeric type boundary and a potential multiplication overflow trigger. Classify by **testing intent** rather than arguing a case belongs strictly to one box.
 
-Một điểm quan trọng: **dữ liệu bất thường không đồng nghĩa dữ liệu sai**. Một tên người dùng có dấu tiếng Việt, dấu nháy hoặc độ dài khác thường có thể hoàn toàn hợp lệ. Hệ thống phải tuân theo hợp đồng, không từ chối chỉ vì dữ liệu ít gặp.
+An important point: **unusual data does not mean invalid data**. A username with Vietnamese diacritics, apostrophes, or unusual length may be completely valid. The system must follow the contract, not reject data simply because it is uncommon.
 
-## 3. Thiết kế trường hợp bình thường
+## 3. Designing normal cases
 
-Ca bình thường xác nhận chức năng đáp ứng quy trình chính khi đầu vào và các phụ thuộc hợp lệ.
+Normal cases confirm that a feature satisfies the main workflow when inputs and dependencies are valid.
 
-Ví dụ một hệ thống tính giá dòng hàng:
+Example of a line-item pricing system:
 
 ~~~text
-Đầu vào: mã hàng BOOK-7
-Số lượng: 2
-Đơn giá: 90.000 VND
-Kết quả: 180.000 VND
+Input: SKU BOOK-7
+Quantity: 2
+Unit price: 90,000 VND
+Result: 180,000 VND
 ~~~
 
-Ca này hữu ích vì kết quả dễ hiểu và đại diện cho thao tác người dùng thường thực hiện. Tuy nhiên, nếu chỉ có ca này, các lỗi sau vẫn có thể chưa lộ diện:
+This case is useful because the result is easy to understand and represents common user actions. However, with only this case, the following defects could remain hidden:
 
-- Chương trình chỉ chấp nhận số lượng từ 2 trở lên, bỏ sót số lượng 1 hợp lệ.
-- Chương trình vô tình cho phép số lượng 101 ngoài giới hạn.
-- Mã hàng có dấu cách cuối bị âm thầm chấp nhận.
-- Khi nhân số lớn, kết quả vượt giới hạn kiểu số.
+- The program only accepts quantities of 2 or more, missing valid quantity 1.
+- The program accidentally allows quantity 101 beyond the limit.
+- SKUs with trailing spaces are silently accepted.
+- Multiplying large numbers overflows the numeric type.
 
-Một nhóm ca bình thường tốt nên có **nhiều đại diện mang ý nghĩa**, chẳng hạn sản phẩm miễn phí có giá 0 nếu nghiệp vụ cho phép, đơn hàng với giá lớn thông thường, hoặc trường hợp mã hàng có dấu gạch nối hợp lệ.
+A good set of normal cases should include **meaningful representatives**, such as a free item priced at 0 if business rules allow it, a typical high-value order, or an SKU containing valid hyphens.
 
-Không cần tạo hàng trăm biến thể chỉ khác tên mã hàng mà không đi qua hành vi mới.
+There is no need to create hundreds of variants differing only in SKU name without exercising new behavior.
 
-## 4. Thiết kế trường hợp biên
+## 4. Designing boundary cases
 
-### 4.1. Phân hoạch tương đương
+### 4.1. Equivalence partitioning
 
-**Phân hoạch tương đương** (*equivalence partitioning*) chia miền đầu vào thành các nhóm mà ta kỳ vọng có hành vi xử lý giống nhau theo một quy tắc.
+**Equivalence partitioning** divides the input domain into groups expected to trigger similar handling behavior under a rule.
 
-Giả sử số lượng hợp lệ từ **1 tới 100**, tính cả hai đầu:
+Suppose valid quantities are **1 to 100**, inclusive:
 
-| Lớp dữ liệu | Ví dụ | Kỳ vọng |
+| Data partition | Example | Expectation |
 | --- | --- | --- |
-| Nhỏ hơn miền hợp lệ | -1 hoặc 0 | Từ chối |
-| Thuộc miền hợp lệ | 2 hoặc 50 | Chấp nhận |
-| Lớn hơn miền hợp lệ | 101 hoặc 1.000 | Từ chối |
+| Below valid range | -1 or 0 | Reject |
+| Within valid range | 2 or 50 | Accept |
+| Above valid range | 101 or 1,000 | Reject |
 
-Một ca đại diện trong mỗi lớp có thể cho thấy xử lý tổng quát. Tuy nhiên, lỗi rất hay xảy ra ở **điểm chuyển tiếp**, vì vậy cần thêm kiểm thử giá trị biên.
+One representative case per partition can illustrate general handling. However, bugs very often occur at **transition points**, so boundary value testing is needed.
 
-### 4.2. Phân tích giá trị biên
+### 4.2. Boundary value analysis
 
-Với miền hợp lệ **1..100**, bộ giá trị thường có ích là:
+For the valid range **1..100**, a typically useful value set is:
 
 ~~~text
 0 | 1 | 2 ... 99 | 100 | 101
     ^                 ^
-    Biên dưới         Biên trên
+    Lower bound       Upper bound
 ~~~
 
-| Giá trị | Mục đích |
+| Value | Purpose |
 | ---: | --- |
-| 0 | Ngay dưới biên dưới; phải bị từ chối |
-| 1 | Đúng biên dưới; phải được chấp nhận |
-| 2 | Ngay trên biên dưới; phải được chấp nhận |
-| 99 | Ngay dưới biên trên; phải được chấp nhận |
-| 100 | Đúng biên trên; phải được chấp nhận |
-| 101 | Ngay trên biên trên; phải bị từ chối |
+| 0 | Just below lower bound; must be rejected |
+| 1 | At exact lower bound; must be accepted |
+| 2 | Just above lower bound; must be accepted |
+| 99 | Just below upper bound; must be accepted |
+| 100 | At exact upper bound; must be accepted |
+| 101 | Just above upper bound; must be rejected |
 
-Nếu quy tắc là **từ 500.000 VND trở lên miễn phí**, nên kiểm thử **499.999**, **500.000**, **500.001** với đơn vị VND nguyên. Nếu quy tắc về thời gian là “sau hạn” thay vì “từ lúc hết hạn”, cần kiểm tra thời điểm **trước, đúng bằng và sau** hạn theo độ chính xác của hệ thống.
+If the rule is **500,000 VND or more is free**, test **499,999**, **500,000**, and **500,001** in integer VND. If a time rule says “after deadline” rather than “from expiration time onward”, check timestamps **before, equal to, and after** the deadline at the system's precision.
 
-**Đừng bỏ qua biên của kiểu dữ liệu.** Ví dụ, nếu lưu tổng tiền bằng **long**, phép nhân số lượng với đơn giá có thể tràn số. Giá trị bản thân hợp lệ chưa chắc làm phép tính có kết quả biểu diễn được.
+**Do not overlook data type boundaries.** For example, if totals are stored as **long**, multiplying quantity by unit price can overflow. Individually valid inputs do not guarantee the result is representable.
 
-### 4.3. Biên không chỉ là số
+### 4.3. Boundaries are not only numbers
 
-Các ranh giới khác đáng kiểm tra:
+Other boundaries worth checking:
 
-- **Độ dài chuỗi:** 0, 1, tối đa cho phép, tối đa + 1 ký tự.
-- **Số phần tử:** danh sách rỗng, một phần tử, số lượng đúng giới hạn, vượt giới hạn.
-- **Thời gian:** đúng giờ đóng đăng ký, trước/sau một mili giây, ngày nhuận nếu liên quan.
-- **Quyền truy cập:** đúng thời điểm hết phiên, đúng ranh giới phân quyền.
-- **Trạng thái:** bước ngay trước/sau khi đơn hàng chuyển từ **PENDING** sang **PAID**.
-- **Tải hệ thống:** khi connection pool còn một kết nối hoặc đã dùng hết, nếu hợp đồng liên quan.
+- **String length:** 0, 1, maximum allowed, maximum + 1 characters.
+- **Element count:** empty list, single element, exact limit, over limit.
+- **Time:** exact registration closing time, 1 ms before/after, leap days if relevant.
+- **Access rights:** exact session expiration time, authorization boundaries.
+- **State:** steps right before/after an order transitions from **PENDING** to **PAID**.
+- **System load:** when a connection pool has one connection left or is exhausted, if relevant to the contract.
 
-Không phải tất cả các giá trị trên đều cần một ca kiểm thử cho mọi hàm. Chỉ chọn những biên ảnh hưởng tới **quy tắc của đơn vị được kiểm thử**.
+Not all of these require a test case in every function. Select only the boundaries that affect the **rules of the unit under test**.
 
-## 5. Kiểm thử trường hợp lỗi
+## 5. Testing error cases
 
-Ca lỗi cần xác nhận không chỉ **có lỗi**, mà còn **lỗi được báo đúng chỗ và không để lại kết quả sai**.
+Error cases must verify not only that **an error occurs**, but also that **the error is reported at the right place and leaves no corrupted state**.
 
-Có thể phân biệt:
+They can be grouped as:
 
-| Nhóm lỗi | Ví dụ | Bằng chứng cần thu được |
+| Error category | Example | Evidence to obtain |
 | --- | --- | --- |
-| Đầu vào không hợp lệ | Số lượng âm, mã hàng rỗng | Từ chối với loại lỗi và thông tin phù hợp |
-| Lỗi tính toán | Tràn số nguyên, phép chia không được phép | Không trả kết quả sai hoặc im lặng làm tròn ngoài hợp đồng |
-| Lỗi phụ thuộc | DB không sẵn sàng, dịch vụ mạng timeout | Lỗi được truyền/ánh xạ đúng, không báo thành công sai |
-| Lỗi giữa nhiều bước | Đã ghi một phần dữ liệu rồi bước sau thất bại | Giao dịch rollback hoặc trạng thái trung gian hợp lệ được ghi nhận |
-| Lỗi khi thử lại | Mất phản hồi sau khi bên ngoài đã xử lý | Không tạo tác dụng phụ trùng nếu yêu cầu có idempotency |
-| Lỗi dọn dẹp | Đóng kết nối/tệp thất bại | Tài nguyên được xử lý theo hợp đồng và lỗi gốc không bị che |
+| Invalid input | Negative quantity, empty SKU | Rejected with appropriate error type and details |
+| Arithmetic error | Integer overflow, disallowed division | Does not return a wrong value or silently round outside contract |
+| Dependency failure | DB unavailable, network service timeout | Error propagated/mapped properly; does not falsely report success |
+| Mid-step failure | Partial data written, then next step fails | Transaction rolls back or valid intermediate state is recorded |
+| Retry failure | Lost response after external party processed request | No duplicate side effects if request supports idempotency |
+| Cleanup failure | Closing connection/file fails | Resource handled per contract and original error is not masked |
 
-### 5.1. Kiểm tra ngoại lệ và trạng thái sau ngoại lệ
+### 5.1. Checking exceptions and post-exception state
 
-Giả sử một phương thức chuyển tiền ném **IllegalStateException** khi số dư không đủ. Kiểm thử chỉ có:
+Suppose a transfer method throws **IllegalStateException** on insufficient balance. Testing only:
 
 ~~~java
 assertThrows(IllegalStateException.class,
         () -> ledger.transfer(500_000L));
 ~~~
 
-vẫn chưa đủ nếu mã đã trừ số dư nguồn **trước khi** ném ngoại lệ. Nên bổ sung:
+is insufficient if the code already deducted the source balance **before** throwing the exception. Add:
 
 ~~~java
 long sourceBefore = ledger.sourceBalance();
@@ -158,77 +158,77 @@ assertEquals(sourceBefore, ledger.sourceBalance());
 assertEquals(targetBefore, ledger.targetBalance());
 ~~~
 
-**ledger** là đối tượng minh họa với API đã định nghĩa trong bối cảnh bài toán; hai đoạn trên không phải một lớp Java hoàn chỉnh. Nội dung quan trọng là **kiểm tra bất biến sau lỗi**, chứ không chỉ kiểm tra đường đi ném ngoại lệ.
+**ledger** is an illustrative object with an API defined in context; the two snippets are not a complete Java class. The key point is **checking invariants after failure**, not merely checking the throw path.
 
-### 5.2. Lỗi dự kiến khác lỗi ngoài dự kiến
+### 5.2. Expected errors vs. unexpected errors
 
-Nếu người dùng nhập số lượng 0, đây là **lỗi xác thực** có thể dự đoán. Nếu kết nối DB thất bại khi lưu đơn, đây là **lỗi vận hành**. Hợp đồng API có thể ánh xạ chúng thành các trạng thái phản hồi khác nhau; không nên bắt mọi ngoại lệ và mặc định trả thành công.
+If a user enters quantity 0, that is a predictable **validation error**. If the DB connection fails while saving an order, that is an **operational error**. API contracts may map these to different response statuses; never catch all exceptions and default to returning success.
 
-Kiểm thử cần quyết định:
+Tests need to decide:
 
-- Bên gọi nhận loại lỗi nào?
-- Có thông điệp phù hợp nhưng không tiết lộ dữ liệu nhạy cảm không?
-- Hệ thống đã ghi hoặc gửi gì trước lúc lỗi?
-- Có thể retry không? Retry có cần idempotency key?
-- Tài nguyên và trạng thái có được dọn dẹp nhất quán không?
+- Which error type does the caller receive?
+- Is there an appropriate message without leaking sensitive data?
+- What had the system already written or sent before the failure?
+- Can it be retried? Does retrying require an idempotency key?
+- Are resources and state cleaned up consistently?
 
-## 6. Dữ liệu bất thường và giả định ngầm
+## 6. Unusual data and hidden assumptions
 
-Dữ liệu bất thường có thể vẫn **hợp lệ**, hoặc không hợp lệ tùy quy tắc được công bố. Mục đích kiểm thử là phát hiện giả định không được phát biểu rõ.
+Unusual data may still be **valid**, or invalid depending on the published rule. The goal of testing is to uncover unstated assumptions.
 
-### 6.1. Chuỗi và Unicode
+### 6.1. Strings and Unicode
 
-Ví dụ tên hiển thị người dùng có thể chứa:
+For instance, a user display name might contain:
 
-- Ký tự có dấu: **Đặng**, **Nguyễn**.
-- Khoảng trắng đầu/cuối hoặc nhiều khoảng trắng liên tiếp.
-- Dấu nháy đơn, dấu nháy kép, dấu gạch nối.
-- Emoji hoặc ký tự ngoài vùng Basic Multilingual Plane.
-- Hai chuỗi nhìn giống nhau nhưng có dạng Unicode chuẩn hóa khác nhau.
-- Chuỗi trống, chỉ có khoảng trắng hoặc quá dài.
-- Dấu xuống dòng, tab và ký tự điều khiển.
+- Accented characters: **Đặng**, **Nguyễn**.
+- Leading/trailing spaces or consecutive spaces.
+- Single quotes, double quotes, hyphens.
+- Emoji or characters outside the Basic Multilingual Plane.
+- Two visually identical strings with different Unicode normalization forms.
+- Empty strings, whitespace-only strings, or overly long strings.
+- Newlines, tabs, and control characters.
 
-Chính sách xử lý phụ thuộc **vai trò của trường**. Tên hiển thị có dấu tiếng Việt thường là dữ liệu hợp lệ; còn mã sản phẩm nội bộ có thể bị giới hạn theo một mẫu ASCII cụ thể. Không nên dùng cùng một quy tắc cho hai miền dữ liệu khác nhau.
+Handling policy depends on the **role of the field**. Vietnamese diacritics in a display name are normally valid; an internal product code might be restricted to a specific ASCII pattern. Do not apply the same rule to two different data domains.
 
-Nếu hệ thống cần chuẩn hóa Unicode, hãy xác định dạng chuẩn hóa và kiểm thử tính nhất quán. Đừng tự ý biến một mã định danh thành chữ hoa hoặc xóa khoảng trắng nếu điều đó có thể thay đổi ý nghĩa của mã.
+If the system needs Unicode normalization, specify the normalization form and test consistency. Do not arbitrarily uppercase an identifier or strip spaces if doing so can change the identifier's meaning.
 
-### 6.2. Dữ liệu tập hợp và tệp
+### 6.2. Collection and file data
 
-| Dữ liệu bất thường | Rủi ro | Ví dụ kiểm thử |
+| Unusual data | Risk | Test example |
 | --- | --- | --- |
-| Danh sách rỗng | Giả định luôn có phần tử đầu | Tính tổng của danh sách rỗng theo hợp đồng |
-| Bản ghi trùng | Ghi lặp, đếm trùng | Hai dòng CSV có cùng định danh |
-| Thiếu cột hoặc thừa cột | Dịch lệch ánh xạ | Tệp có tiêu đề khác thứ tự |
-| Dấu xuống dòng khác nhau | Tách dòng sai | CRLF và LF |
-| Dấu BOM đầu tệp | Tên cột đầu tiên không khớp | CSV UTF-8 có BOM |
-| Giá trị cực lớn | Tràn số, hết bộ nhớ | Số lượng ở ranh giới kiểu hoặc tệp rất lớn |
-| Giá trị đến sai thứ tự | Giả định đã sắp xếp | Sự kiện B đến trước sự kiện A |
-| Mã định danh khác chữ hoa/thường | Ghép nhầm khóa | Hai mã chỉ khác chữ hoa |
+| Empty list | Assuming a first element always exists | Summing an empty list per contract |
+| Duplicate records | Duplicate writes, double counting | Two CSV rows with the same identifier |
+| Missing or extra columns | Shifted column mapping | File with headers in a different order |
+| Different line endings | Wrong line splitting | CRLF and LF |
+| Leading BOM | First column name mismatch | UTF-8 CSV with BOM |
+| Extremely large values | Overflow, out-of-memory | Quantities at type bounds or very large files |
+| Out-of-order values | Assuming data is already sorted | Event B arrives before Event A |
+| Case differences in IDs | Mismatched key lookup | Two codes differing only in letter case |
 
-Một số trường hợp nên kiểm thử ở **tầng parser hoặc tích hợp**, không phải nhồi tất cả vào kiểm thử của một hàm tính số học.
+Some of these should be tested at the **parser or integration layer**, rather than cramming everything into tests for a pure arithmetic function.
 
-### 6.3. Dữ liệu thiếu khác dữ liệu giá trị 0
+### 6.3. Missing data vs. zero value
 
-Ví dụ đơn giá **0 VND** có thể hợp lệ cho sản phẩm tặng kèm. Nhưng **không có trường đơn giá** trong yêu cầu chưa chắc tương đương với đơn giá 0.
+For instance, a unit price of **0 VND** may be valid for a promotional gift item. However, **omitting the unit price field** in a request is not necessarily equivalent to a unit price of 0.
 
-Nếu DTO dùng kiểu **long** nguyên thủy, một số cơ chế ánh xạ có thể khiến giá trị thiếu bị thay bằng 0 tùy cấu hình. Khi hợp đồng cần phân biệt “thiếu” với “0”, hãy dùng kiểu đầu vào hoặc quy tắc validation thể hiện được sự khác biệt.
+If a DTO uses primitive **long**, certain mapping mechanisms might substitute 0 for a missing value depending on configuration. When the contract needs to distinguish “missing” from “0”, use input types or validation rules that preserve the distinction.
 
-Tương tự, một chuỗi **null**, chuỗi rỗng và chuỗi toàn dấu cách không nhất thiết có cùng ý nghĩa. Kiểm thử phải phản ánh **hợp đồng của từng trường**, thay vì áp dụng một cách mặc định.
+Similarly, a **null** string, empty string, and whitespace-only string do not necessarily mean the same thing. Tests must reflect **each field's contract**, rather than applying one default assumption.
 
-## 7. Ví dụ Java tự chứa: tính tổng dòng hàng
+## 7. Self-contained Java example: line total calculation
 
-Xét một API thuần tính tổng tiền của một dòng hàng. Hợp đồng ví dụ:
+Consider a pure API calculating the total price of a line item. Example contract:
 
-1. **sku** là mã hàng gồm **1 tới 12 ký tự ASCII**; ký tự đầu là chữ in hoa **A–Z**, các ký tự sau thuộc **A–Z**, **0–9** hoặc dấu gạch nối **-**. Không tự động trim hoặc đổi chữ hoa/thường.
-2. **quantity** nằm trong **1..100**, kể cả hai đầu.
-3. **unitPriceVnd** là số nguyên **không âm**; giá 0 được chấp nhận.
-4. **totalVnd** bằng **quantity × unitPriceVnd**; nếu vượt phạm vi **long**, API ném **ArithmeticException** thay vì trả kết quả tràn số.
-5. Dữ liệu không hợp lệ theo ba điều kiện đầu khiến API ném **IllegalArgumentException**.
-6. Không có I/O hoặc thay đổi trạng thái bên ngoài; cùng đầu vào tạo cùng kết quả hoặc cùng lỗi.
+1. **sku** is a product code of **1 to 12 ASCII characters**; the first character is uppercase **A–Z**, and subsequent characters are **A–Z**, **0–9**, or hyphen **-**. Do not automatically trim or change letter case.
+2. **quantity** is in **1..100**, inclusive.
+3. **unitPriceVnd** is a **non-negative** integer; price 0 is accepted.
+4. **totalVnd** equals **quantity × unitPriceVnd**; if it exceeds the **long** range, the API throws **ArithmeticException** rather than returning an overflowed result.
+5. Invalid data violating the first three conditions causes the API to throw **IllegalArgumentException**.
+6. No I/O or external state mutation; identical inputs produce identical results or errors.
 
-Đây là **hợp đồng minh họa**, không phải quy tắc bắt buộc cho mọi ứng dụng. Mã SKU có dấu hoặc chữ thường hoàn toàn có thể hợp lệ trong một hệ thống khác.
+This is an **illustrative contract**, not a mandatory rule for every application. Accented or lowercase SKUs may be completely valid in another system.
 
-### 7.1. Cách triển khai
+### 7.1. Implementation
 
 ~~~java
 public record LineQuote(
@@ -265,29 +265,29 @@ public final class LinePricing {
 }
 ~~~
 
-Đoạn này dùng **record** có từ Java 16; hai khai báo **public** được trình bày riêng, tương ứng với hai tệp nguồn Java khi đưa vào dự án thật. Điều kiện trong **Pattern** yêu cầu chữ đầu **A–Z** và tối đa 11 ký tự tiếp theo, nên tổng độ dài nằm trong **1..12**. **Math.multiplyExact** bảo đảm phép nhân không âm thầm tràn số.
+This snippet uses **record**, available since Java 16; the two **public** declarations are shown separately, corresponding to two Java source files in a real project. The **Pattern** requires an initial **A–Z** character followed by up to 11 characters, giving a total length of **1..12**. **Math.multiplyExact** ensures multiplication does not silently overflow.
 
-### 7.2. Bảng ca kiểm thử theo hợp đồng
+### 7.2. Test case table from the contract
 
-| Nhóm | sku | quantity | unitPriceVnd | Kỳ vọng |
+| Category | sku | quantity | unitPriceVnd | Expectation |
 | --- | --- | ---: | ---: | --- |
-| Bình thường | BOOK-7 | 2 | 90.000 | totalVnd = 180.000 |
-| Bình thường | A9 | 5 | 20.000 | totalVnd = 100.000 |
-| Biên dưới | A | 1 | 0 | totalVnd = 0 |
-| Biên trên số lượng | A12345678901 | 100 | 9.000 | totalVnd = 900.000 |
-| Biên kiểu số | B | 1 | Long.MAX_VALUE | totalVnd = Long.MAX_VALUE |
-| Lỗi số lượng | BOOK-7 | 0 | 90.000 | IllegalArgumentException |
-| Lỗi số lượng | BOOK-7 | 101 | 90.000 | IllegalArgumentException |
-| Lỗi đơn giá | BOOK-7 | 2 | -1 | IllegalArgumentException |
-| Lỗi tràn số | B | 2 | Long.MAX_VALUE | ArithmeticException |
-| Dữ liệu bất thường | book-7 | 2 | 90.000 | Invalid SKU vì chữ thường |
-| Dữ liệu bất thường | BOOK-7 và dấu cách cuối | 2 | 90.000 | Invalid SKU; không tự trim |
-| Dữ liệu bất thường | SÁCH-1 | 2 | 90.000 | Invalid SKU theo mẫu ASCII của ví dụ |
-| Dữ liệu bất thường | null hoặc chuỗi rỗng | 2 | 90.000 | Invalid SKU |
+| Normal | BOOK-7 | 2 | 90,000 | totalVnd = 180,000 |
+| Normal | A9 | 5 | 20,000 | totalVnd = 100,000 |
+| Lower bound | A | 1 | 0 | totalVnd = 0 |
+| Quantity upper bound | A12345678901 | 100 | 9,000 | totalVnd = 900,000 |
+| Numeric type bound | B | 1 | Long.MAX_VALUE | totalVnd = Long.MAX_VALUE |
+| Quantity error | BOOK-7 | 0 | 90,000 | IllegalArgumentException |
+| Quantity error | BOOK-7 | 101 | 90,000 | IllegalArgumentException |
+| Unit price error | BOOK-7 | 2 | -1 | IllegalArgumentException |
+| Overflow error | B | 2 | Long.MAX_VALUE | ArithmeticException |
+| Unusual data | book-7 | 2 | 90,000 | Invalid SKU due to lowercase |
+| Unusual data | BOOK-7 with trailing space | 2 | 90,000 | Invalid SKU; no auto-trim |
+| Unusual data | SÁCH-1 | 2 | 90,000 | Invalid SKU per example ASCII pattern |
+| Unusual data | null or empty string | 2 | 90,000 | Invalid SKU |
 
-**Oracle được xác định từ hợp đồng trước khi xem mã.** Ví dụ, số lượng 100 là hợp lệ bởi quy tắc “1..100”; số lượng 101 bị từ chối. Nếu mã kiểm tra **quantity >= 100** và từ chối cả 100, ca biên sẽ phát hiện lỗi đó.
+**Oracles are derived from the contract before looking at code.** For example, quantity 100 is valid under the “1..100” rule; quantity 101 is rejected. If the code checks **quantity >= 100** and rejects 100 as well, the boundary case will catch that bug.
 
-### 7.3. Kiểm thử JUnit 5 cho ca hợp lệ
+### 7.3. JUnit 5 tests for valid cases
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -324,9 +324,9 @@ class LinePricingValidTest {
 }
 ~~~
 
-Các con số **expectedTotalVnd** được ghi trực tiếp từ bảng oracle. Không gọi lại **Math.multiplyExact** trong phần expected, nhằm tránh việc kiểm thử vô tình sao chép đúng cùng lỗi tính toán của triển khai nếu công thức sau này trở nên phức tạp hơn.
+The **expectedTotalVnd** values are written directly from the oracle table. Do not call **Math.multiplyExact** inside the expected expression, so that tests do not accidentally copy the exact same calculation bug as the implementation if the formula later becomes more complex.
 
-### 7.4. Kiểm thử JUnit 5 cho ca lỗi và dữ liệu bất thường
+### 7.4. JUnit 5 tests for error and unusual data cases
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -380,199 +380,199 @@ class LinePricingInvalidTest {
 }
 ~~~
 
-Trong các chú thích Java, chuỗi nguồn **"A\nB"** biểu thị mã chứa **ký tự xuống dòng**, không phải hai mã riêng. Trong dự án thật, cần có dependency **JUnit Jupiter Params** cho các annotation chạy tham số.
+In Java string literals, **"A\nB"** represents a code containing a **newline character**, not two separate codes. In a real project, the **JUnit Jupiter Params** dependency is required for parameterized test annotations.
 
-Kiểm thử ở đây xác minh **cả loại ngoại lệ và thông điệp của các lỗi xác thực** vì hợp đồng ví dụ quy định các thông điệp đó. Nếu thông điệp không phải một phần hợp đồng công khai, nên ưu tiên loại lỗi hoặc mã lỗi ổn định, tránh làm kiểm thử giòn vì chỉ đổi câu chữ.
+The tests here verify **both the exception type and the message for validation errors** because the example contract specifies those messages. If messages are not part of a public contract, prefer stable error types or error codes so tests do not become brittle over wording tweaks.
 
-### 7.5. Kiểm thử nào chưa được ví dụ này bao phủ?
+### 7.5. What has not been covered by this example?
 
-Đây là một phép tính thuần, nên chưa cần mô phỏng cơ sở dữ liệu hoặc mạng. Nhưng nếu hàm được gọi từ API đặt hàng, cần thêm kiểm thử ở ranh giới:
+This is a pure calculation, so there is no need to simulate a database or network yet. However, if the function is called from an order API, additional boundary tests are needed:
 
-- JSON thiếu **quantity** có bị ánh xạ thành giá trị không mong muốn không?
-- Hai đơn hàng có cùng mã yêu cầu có bị ghi hoặc tính phí trùng khi retry không?
-- Khi **quote** từ chối dữ liệu, cổng thanh toán có chắc chắn **chưa được gọi** không?
-- Với danh sách nhiều dòng, nếu một dòng sai thì cả đơn bị từ chối hay chỉ dòng đó bị bỏ qua theo hợp đồng?
-- Khi dữ liệu từ tệp có BOM hoặc dấu xuống dòng khác nhau, parser có chuyển đúng thành các trường đầu vào không?
+- Is a JSON payload missing **quantity** mapped to an unintended value?
+- Are two orders with the same request ID persisted or charged twice on retry?
+- When **quote** rejects data, is the payment gateway guaranteed **not to have been called**?
+- For a multi-line list, if one line is invalid, is the whole order rejected or only that line skipped per contract?
+- When data comes from a file with a BOM or different line endings, does the parser map it properly into the input fields?
 
-Những kiểm thử này thuộc API, parser hoặc lớp điều phối, vì chúng phụ thuộc cách hệ thống kết hợp các thành phần chứ không chỉ vào **LinePricing**.
+These checks belong to the API, parser, or orchestration layer, because they depend on how the system combines components rather than on **LinePricing** alone.
 
-## 8. Chọn ca kiểm thử theo rủi ro, không theo số lượng
+## 8. Choosing test cases by risk, not by count
 
-Không phải mọi tổ hợp đều cần một ca độc lập. Nếu đầu vào có 20 trường, thử mọi giá trị của mọi trường có thể tạo không gian tổ hợp khổng lồ. Cần ưu tiên theo:
+Not every combination needs its own test case. If an input has 20 fields, trying every value of every field can create an enormous combinatorial space. Prioritize by:
 
-1. **Mức độ nghiêm trọng:** lỗi có thể làm mất tiền, rò rỉ dữ liệu hoặc sai quyền không?
-2. **Khả năng xuất hiện:** người dùng có thường gặp tình huống đó không?
-3. **Độ phức tạp của quy tắc:** có nhiều nhánh, ngưỡng, trạng thái và phụ thuộc không?
-4. **Lịch sử lỗi:** phần nào từng gây sự cố hoặc sửa đi sửa lại?
-5. **Ranh giới tích hợp:** dữ liệu đi qua những hệ thống có giả định định dạng khác nhau không?
-6. **Khả năng quan sát:** nếu sai, hệ thống có phát hiện nhanh hay lỗi âm thầm tồn tại lâu?
+1. **Severity:** can a bug cause financial loss, data leaks, or broken authorization?
+2. **Likelihood:** do users encounter that scenario often?
+3. **Rule complexity:** are there many branches, thresholds, states, and dependencies?
+4. **Defect history:** which areas have caused incidents or repeated fixes?
+5. **Integration boundaries:** does data cross systems with differing format assumptions?
+6. **Observability:** if wrong, will the system catch it quickly or let it persist silently?
 
-Ví dụ, với một API thanh toán, kiểm thử retry sau timeout có thể quan trọng hơn việc thử 100 mã đơn hàng chỉ khác chữ số cuối. Với bộ parser CSV, dữ liệu có dấu nháy, dấu phẩy và xuống dòng trong trường có thể quan trọng hơn việc thay đổi vài giá trị số thông thường.
+For instance, in a payment API, testing retry after timeout may matter far more than trying 100 order IDs differing only in the last digit. For a CSV parser, data with quotes, commas, and embedded newlines may matter more than varying ordinary numeric values.
 
-### 8.1. Bảng lựa chọn ca kiểm thử theo điều kiện
+### 8.1. Condition-based test case selection table
 
-| Điều kiện có trong hợp đồng | Nên thử ít nhất |
+| Condition present in contract | Try at minimum |
 | --- | --- |
-| Có ngưỡng so sánh | Dưới, bằng, trên ngưỡng |
-| Có miền giá trị hợp lệ | Ngay ngoài và ngay trong hai biên |
-| Có trường bắt buộc | Thiếu, null, rỗng hoặc chỉ khoảng trắng tùy kiểu |
-| Có dữ liệu Unicode | Đại diện hợp lệ và dạng không được phép theo quy tắc |
-| Có phép tính số học | 0 nếu hợp lệ, giá trị lớn, tràn số, làm tròn |
-| Có tập hợp | Rỗng, một phần tử, phần tử trùng, nhiều phần tử |
-| Có trạng thái | Chuyển hợp lệ và chuyển bị cấm |
-| Có I/O hoặc giao dịch | Thành công, lỗi trước và sau bước ghi, phục hồi |
-| Có timeout/retry | Kết quả chưa rõ, thử lại, tác dụng phụ có thể trùng |
-| Có truy cập đồng thời | Hai thao tác cạnh tranh cùng dữ liệu |
+| Comparison threshold | Below, equal to, above threshold |
+| Valid value range | Just outside and just inside both boundaries |
+| Required field | Missing, null, empty, or whitespace-only depending on type |
+| Unicode data | Valid representatives and disallowed forms per rules |
+| Arithmetic calculation | 0 if valid, large values, overflow, rounding |
+| Collections | Empty, single item, duplicate items, multiple items |
+| State machine | Valid transitions and forbidden transitions |
+| I/O or transactions | Success, failure before and after write step, recovery |
+| Timeouts/retries | Uncertain outcome, retry, potential duplicate side effects |
+| Concurrent access | Two operations competing for the same data |
 
-Bảng là **danh sách gợi ý xuất phát từ rủi ro**, không phải lời yêu cầu bắt buộc đưa mọi loại dữ liệu vào mọi bộ kiểm thử.
+This table is a **risk-driven checklist of suggestions**, not a demand to force every data type into every test suite.
 
-## 9. Kết hợp các cấp độ kiểm thử
+## 9. Combining test levels
 
-Một rủi ro có thể cần nhiều cấp độ bằng chứng.
+A single risk may need evidence at multiple levels.
 
-| Cấp độ | Kiểm thử phù hợp | Giới hạn |
+| Level | Suitable tests | Limits |
 | --- | --- | --- |
-| **Unit test** | Hàm tính giá, validation, chuyển trạng thái trong bộ nhớ | Không chứng minh DB/network hoạt động đúng |
-| **Component test** | Parser nhận dữ liệu lạ, repository với DB kiểm thử | Chưa chứng minh toàn bộ quy trình chạy thật |
-| **Integration test** | Ghi DB, rollback, đồng bộ API, hàng đợi | Tốn thời gian và cần quản lý môi trường |
-| **End-to-end test** | Người dùng thực hiện quy trình và quan sát kết quả | Khó tách nguyên nhân, thường chậm hơn |
-| **Load/soak test** | Tải lớn, rò rỉ tài nguyên, độ trễ p95/p99 | Không thay thế kiểm thử đúng sai của từng giá trị |
+| **Unit test** | Pricing functions, validation, in-memory state transitions | Does not prove DB/network works properly |
+| **Component test** | Parser handling unusual data, repository with test DB | Does not yet prove the full end-to-end flow runs in reality |
+| **Integration test** | DB writes, rollbacks, API synchronization, queues | Time-consuming and requires environment management |
+| **End-to-end test** | User performing workflow and observing outcome | Hard to isolate causes, usually slower |
+| **Load/soak test** | High load, resource leaks, p95/p99 latency | Does not substitute for functional correctness checks on individual values |
 
-Ví dụ:
+Examples:
 
-- Unit test phát hiện dấu **>** thay vì **>=** tại ngưỡng.
-- Integration test phát hiện DTO có trường thiếu bị biến thành giá trị mặc định sai.
-- Kiểm thử đồng thời phát hiện hai yêu cầu cùng cập nhật một bản ghi theo dữ liệu cũ.
-- Kiểm thử tải dài phát hiện kết nối chưa được trả về pool sau nhiều đường lỗi.
+- Unit tests catch **>** instead of **>=** at a threshold.
+- Integration tests catch a DTO missing a field being turned into a wrong default value.
+- Concurrency tests catch two requests updating a record from stale data.
+- Long-running load tests catch connections not being returned to the pool after error paths.
 
-Không nên ép một unit test phải chứng minh những đặc tính chỉ quan sát được qua hệ thống tích hợp.
+Do not force a unit test to prove properties observable only across an integrated system.
 
-## 10. Bằng chứng kiểm thử phải đáng tin cậy
+## 10. Test evidence must be trustworthy
 
-### 10.1. Tính tái lập
+### 10.1. Reproducibility
 
-Một kiểm thử tốt nên kiểm soát dữ liệu, thời gian, ngẫu nhiên và phụ thuộc khi có thể.
+A good test should control data, time, randomness, and dependencies where possible.
 
-Ví dụ, kiểm thử “đúng thời điểm hết hạn” không nên trực tiếp dựa vào **LocalDateTime.now()** rồi hy vọng luồng chạy đúng vào giây cần thiết. Có thể truyền **Clock.fixed(...)** hoặc một thời điểm cụ thể vào chính sách.
+For example, testing “at exact expiration time” should not rely directly on **LocalDateTime.now()** and hope the thread executes in the exact second needed. Inject **Clock.fixed(...)** or pass a specific timestamp into the policy.
 
-Với kiểm thử đồng thời, nên dùng **CountDownLatch** hoặc công cụ điều phối phù hợp để tạo tình huống tranh chấp thay vì chỉ ngủ một thời gian tùy ý. Tuy vậy, chạy xanh một lần không chứng minh mọi lịch chạy đồng thời đều an toàn.
+For concurrency tests, use **CountDownLatch** or suitable coordination tools to create contention instead of sleeping an arbitrary duration. Even so, passing once does not prove every concurrent schedule is safe.
 
-### 10.2. Oracle độc lập và đủ mạnh
+### 10.2. Independent and sufficiently strong oracles
 
-Một assertion yếu:
+A weak assertion:
 
 ~~~java
 assertNotNull(LinePricing.quote("BOOK-7", 2, 90_000L));
 ~~~
 
-Kiểm thử này sẽ xanh dù phép tính trả tổng sai. Assertion mạnh hơn kiểm tra **180.000 VND**, các trường kết quả liên quan, và những điều kiện được hợp đồng yêu cầu.
+This test passes even if the calculation returns the wrong total. A stronger assertion checks **180,000 VND**, the relevant result fields, and any conditions required by the contract.
 
-Với luồng có tác dụng phụ, oracle có thể cần kiểm tra **không gửi email**, **không thu tiền** hoặc **không ghi DB** khi đầu vào bị từ chối. Chỉ kiểm tra HTTP 400 mà không xác minh trạng thái sau lỗi có thể bỏ sót hành vi nguy hiểm.
+For flows with side effects, the oracle may need to check **no email sent**, **no charge made**, or **no DB write** when input is rejected. Checking only HTTP 400 without verifying post-error state can miss dangerous behavior.
 
-### 10.3. Đo độ bao phủ nhưng không đồng nhất với chất lượng
+### 10.3. Measuring coverage without equating it to quality
 
-**Code coverage** cho biết phần mã nào đã được thực thi trong kiểm thử theo chỉ số được chọn (dòng, nhánh...). Nó **không cho biết assertion có đúng hay mạnh không**. Một nhánh được chạy nhưng không được kiểm tra kết quả vẫn có thể chứa lỗi.
+**Code coverage** shows which code was executed in tests according to the chosen metric (lines, branches, etc.). It **does not show whether assertions are accurate or strong**. A branch that is executed without verifying its output can still harbor defects.
 
-**Mutation testing** đưa ra những biến đổi có chủ đích, ví dụ đổi **quantity > 100** thành **quantity >= 100**, để xem bộ kiểm thử có phát hiện sai khác không. Nếu ca số lượng đúng **100** tồn tại và oracle đúng, thay đổi này nên khiến kiểm thử thất bại.
+**Mutation testing** introduces intentional modifications, such as changing **quantity > 100** to **quantity >= 100**, to see whether the test suite catches the difference. If the test for exact quantity **100** exists with a valid oracle, this change should cause the test to fail.
 
-Mutation testing hữu ích để đánh giá khả năng phát hiện lỗi của assertion, nhưng cũng có giới hạn: một số mutation tương đương về hành vi, hoặc không phù hợp với rủi ro nghiệp vụ quan tâm. Không nên dùng một tỷ lệ duy nhất làm thước đo đầy đủ cho chất lượng phần mềm.
+Mutation testing is useful for evaluating the defect-detection strength of assertions, though it has limits: some mutations are behaviorally equivalent, or irrelevant to the business risks of interest. Do not use a single percentage as a complete measure of software quality.
 
-### 10.4. Phân biệt kiểm thử ổn định với kiểm thử may rủi
+### 10.4. Distinguishing stable tests from flaky tests
 
-Kiểm thử *flaky* là kiểm thử có thể xanh hoặc đỏ mà không có thay đổi có ý nghĩa trong mã. Một số nguyên nhân:
+A *flaky* test can pass or fail without meaningful code changes. Some causes:
 
-- Phụ thuộc thời gian thực hoặc múi giờ máy chạy.
-- Phụ thuộc thứ tự thực thi của các test.
-- Dùng dữ liệu chung không được dọn sạch.
-- Cạnh tranh giữa các tác vụ bất đồng bộ.
-- Kết nối tới dịch vụ bên ngoài không ổn định.
-- Chờ bằng thời gian ngủ quá ngắn hoặc môi trường chạy quá tải.
+- Dependence on real-time clocks or runner time zones.
+- Dependence on test execution order.
+- Using shared data that is not cleaned up.
+- Races between asynchronous tasks.
+- Unstable connections to external services.
+- Waiting with overly short sleeps or overloaded test environments.
 
-Một kết quả đỏ không ổn định làm giảm giá trị bằng chứng, vì nhóm phát triển khó phân biệt lỗi thật với nhiễu. Cần sửa nguyên nhân và ghi rõ môi trường, thay vì mặc định chạy lại cho đến khi xanh.
+Unstable red results reduce evidence value because teams struggle to distinguish real bugs from noise. Fix the root cause and document the environment instead of defaulting to re-running until green.
 
-## 11. Tài liệu hóa kết quả và khả năng truy vết
+## 11. Documenting results and traceability
 
-Khi một bộ kiểm thử được dùng làm bằng chứng trong review, CI hoặc nghiệm thu, người đọc cần biết:
+When a test suite is used as evidence in reviews, CI, or acceptance, readers need to know:
 
-- **Yêu cầu/hợp đồng** nào được kiểm tra.
-- **Nhóm rủi ro** nào được ca kiểm thử đại diện.
-- **Đầu vào, môi trường và dữ liệu nền** đã dùng.
-- **Kết quả mong đợi** được xác định từ đâu.
-- **Kết quả thực tế** và điều kiện đạt/trượt.
-- **Giới hạn còn lại**: loại lỗi nào chưa được kiểm thử, vì sao chưa thể kết luận toàn diện.
+- Which **requirement/contract** is being verified.
+- Which **risk category** the test case represents.
+- Which **inputs, environment, and baseline data** were used.
+- Where **expected results** were derived from.
+- **Actual results** and pass/fail conditions.
+- **Remaining limits**: which defect types were not tested and why a blanket conclusion cannot be drawn.
 
-Ví dụ mẫu bảng bằng chứng (dữ liệu **minh họa**, không phải kết quả chạy thực tế):
+Sample evidence table template (**illustrative** data, not actual run results):
 
-| Mã ca | Yêu cầu | Đầu vào trọng yếu | Oracle | Kết quả |
+| Case ID | Requirement | Key inputs | Oracle | Result |
 | --- | --- | --- | --- | --- |
-| LN-N01 | Tổng giá dòng | BOOK-7, 2, 90.000 | 180.000 | Chưa chạy |
-| LN-B01 | quantity = 100 hợp lệ | A, 100, 9.000 | 900.000 | Chưa chạy |
-| LN-B02 | quantity = 101 sai | A, 101, 9.000 | Invalid quantity | Chưa chạy |
-| LN-E01 | Không tràn số | B, 2, Long.MAX_VALUE | ArithmeticException | Chưa chạy |
-| LN-U01 | Không tự trim SKU | BOOK-7 kèm khoảng trắng cuối | Invalid SKU | Chưa chạy |
+| LN-N01 | Line total price | BOOK-7, 2, 90,000 | 180,000 | Not run |
+| LN-B01 | quantity = 100 valid | A, 100, 9,000 | 900,000 | Not run |
+| LN-B02 | quantity = 101 invalid | A, 101, 9,000 | Invalid quantity | Not run |
+| LN-E01 | No overflow | B, 2, Long.MAX_VALUE | ArithmeticException | Not run |
+| LN-U01 | No auto-trim on SKU | BOOK-7 with trailing space | Invalid SKU | Not run |
 
-Trong thực tế, cột **Kết quả** phải được điền từ lần chạy kiểm thử có thông tin phiên bản mã, môi trường và log thích hợp. Không được biến bảng thiết kế ca kiểm thử thành tuyên bố “đã đạt” nếu chưa thực sự chạy.
+In practice, the **Result** column must be populated from an actual test run with code version, environment, and proper logs. Do not turn a test design table into a “passed” claim if the tests have not actually run.
 
-### 11.1. Khi yêu cầu thay đổi
+### 11.1. When requirements change
 
-Nếu chính sách đổi thành “quantity từ **1 tới 120**”, cần:
+If the policy changes to “quantity from **1 to 120**”, you must:
 
-1. Cập nhật hợp đồng và các ví dụ người dùng.
-2. Cập nhật ca biên cho **119, 120, 121** (và giữ kiểm tra biên dưới).
-3. Sửa mã triển khai theo hợp đồng mới.
-4. Kiểm tra hồi quy các quy tắc không đổi như giá 0, sku và tràn số.
-5. Chạy lại bộ kiểm thử liên quan để có bằng chứng cho phiên bản mới.
+1. Update the contract and user examples.
+2. Update boundary cases for **119, 120, 121** (and keep lower-bound checks).
+3. Update the implementation per the new contract.
+4. Regression-test unchanged rules such as price 0, SKU, and overflow.
+5. Re-run relevant tests to gather evidence for the new version.
 
-Điểm cốt lõi là **bộ kiểm thử được suy ra từ hợp đồng**, không phải cố định như một bộ dữ liệu bất biến dù nghiệp vụ đã đổi.
+The key point is that **test suites are derived from contracts**, not frozen like an immutable dataset even after business rules change.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common misconceptions
 
-**“Có ca happy path là đã kiểm thử chức năng.”** Nó chỉ xác nhận một vài giá trị điển hình; sai ở ngưỡng, đầu vào thiếu hoặc lỗi giữa bước vẫn có thể tồn tại.
+**“Having a happy-path case means the feature is tested.”** It only confirms a few typical values; bugs at thresholds, missing inputs, or mid-step failures can still exist.
 
-**“Dữ liệu bất thường phải bị từ chối.”** Một tên có dấu tiếng Việt hoặc emoji có thể hợp lệ. Cần đánh giá theo hợp đồng của trường dữ liệu, không theo mức độ quen thuộc.
+**“Unusual data must be rejected.”** A name with Vietnamese accents or emoji can be valid. Evaluate according to the field's contract, not familiarity.
 
-**“Bắt được ngoại lệ là đủ.”** Cần xem dữ liệu và tác dụng phụ sau ngoại lệ. Mã ném lỗi nhưng đã sửa trạng thái trước đó vẫn có thể không đúng.
+**“Catching the exception is enough.”** Check data and side effects after the exception. Code that throws after mutating state beforehand can still be wrong.
 
-**“Mọi giá trị biên đều là 0 và số âm.”** Biên có thể là độ dài, thời điểm, kích thước tập hợp, số kết nối, ngưỡng quyền hoặc trạng thái.
+**“All boundary values are 0 and negative numbers.”** Boundaries can be lengths, timestamps, collection sizes, connection counts, permission thresholds, or states.
 
-**“Coverage cao đồng nghĩa ít lỗi.”** Coverage chỉ phản ánh mã đã được chạy; assertion và oracle có thể yếu hoặc sai.
+**“High coverage means few bugs.”** Coverage only reflects executed code; assertions and oracles may still be weak or wrong.
 
-**“Kiểm thử xanh chứng minh không có lỗi.”** Nó chỉ cung cấp bằng chứng trong điều kiện và phạm vi đã kiểm thử. Rủi ro chưa kiểm tra vẫn tồn tại.
+**“Green tests prove there are no bugs.”** They only provide evidence within the tested conditions and scope. Untested risks still remain.
 
-**“Chỉ cần tăng số lượng test.”** Nhiều test lặp lại một lớp dữ liệu có thể kém giá trị hơn vài test chủ đích bao phủ ranh giới quan trọng.
+**“Just add more tests.”** Many tests repeating one data partition can be worth less than a few targeted tests covering critical boundaries.
 
-**“Một test bất ổn không đáng quan tâm.”** Flaky test có thể che lỗi thật, làm nhóm bỏ qua cảnh báo. Tính tái lập là một phần của chất lượng bằng chứng.
+**“One unstable test doesn't matter.”** Flaky tests can mask real bugs and condition teams to ignore alerts. Reproducibility is part of evidence quality.
 
-## 13. Tình huống thực hành
+## 13. Practice scenario
 
-Một API đăng ký hội thảo nhận:
+A workshop registration API accepts:
 
 ~~~text
-name: tên người tham dự, được phép dùng Unicode
-age: tuổi từ 16 đến 100 (bao gồm cả hai đầu)
-email: bắt buộc, phải có định dạng theo quy tắc ứng dụng
-sessionId: mã phiên phải tồn tại và còn chỗ
+name: attendee name, Unicode allowed
+age: age from 16 to 100 (inclusive)
+email: required, must match application format rules
+sessionId: session ID must exist and have available capacity
 ~~~
 
-Khi đăng ký thành công, hệ thống ghi một bản đăng ký và gửi thông báo xác nhận. Khi đầu vào không hợp lệ, không được ghi đăng ký hoặc gửi thông báo. Khi phiên đã hết chỗ, không được vượt sức chứa dù có nhiều người cùng đăng ký.
+On successful registration, the system writes a registration record and sends a confirmation notification. On invalid input, neither registration nor notification may occur. When the session is full, capacity must not be exceeded even when multiple users register concurrently.
 
-Hãy xây dựng một bảng kiểm thử gồm:
+Build a test table including:
 
-1. **Hai ca bình thường:** người tham dự hợp lệ, dữ liệu và phiên còn chỗ.
-2. **Các ca biên:** tuổi **15, 16, 17, 99, 100, 101**, cùng ranh giới sức chứa của phiên.
-3. **Các ca lỗi:** email thiếu, sessionId không tồn tại, lỗi DB sau khi đã thử ghi.
-4. **Các ca dữ liệu bất thường:** tên có dấu tiếng Việt, dấu nháy, emoji; tên chỉ khoảng trắng; email có khoảng trắng đầu/cuối theo chính sách xử lý đã chọn.
-5. **Ca đồng thời:** hai yêu cầu cùng tranh một chỗ cuối cùng.
-6. **Ca retry:** bên gọi không nhận phản hồi sau khi server đã lưu thành công, rồi thử lại với cùng mã yêu cầu.
+1. **Two normal cases:** valid attendee, valid data, and session with available seats.
+2. **Boundary cases:** ages **15, 16, 17, 99, 100, 101**, plus session capacity boundaries.
+3. **Error cases:** missing email, non-existent sessionId, DB failure after write attempt.
+4. **Unusual data cases:** name with Vietnamese accents, apostrophe, emoji; whitespace-only name; email with leading/trailing spaces per chosen handling policy.
+5. **Concurrency case:** two requests competing for the last seat.
+6. **Retry case:** caller receives no response after the server saves successfully, then retries with the same request ID.
 
-Với mỗi ca, ghi **đầu vào**, **kết quả mong đợi**, **trạng thái sau cùng**, **tác dụng phụ được phép** và **cấp độ kiểm thử** phù hợp. Đừng coi tất cả ca này là unit test của một hàm validation.
+For each case, specify **inputs**, **expected result**, **final state**, **allowed side effects**, and the appropriate **test level**. Do not treat all of these as unit tests for a single validation function.
 
-**Gợi ý đối chiếu:** Giá trị 16 và 100 phải được chấp nhận; 15 và 101 bị từ chối. Tên Unicode không nên mặc định bị từ chối nếu hợp đồng cho phép. Đầu vào không hợp lệ phải dừng trước khi ghi hoặc gửi. Tranh chấp chỗ cuối cùng cần kiểm thử tích hợp với cơ chế cập nhật có điều kiện hoặc khóa phù hợp. Retry sau kết quả chưa rõ cần hợp đồng idempotency để tránh tạo hai bản đăng ký. Lỗi DB cần kiểm tra rollback hoặc trạng thái phục hồi, thay vì chỉ kiểm tra mã lỗi HTTP.
+**Reference guide:** Values 16 and 100 must be accepted; 15 and 101 rejected. Unicode names should not be rejected by default if the contract allows them. Invalid inputs must stop before persisting or sending notifications. Contention for the last seat requires integration testing with conditional updates or proper locking. Retrying after an uncertain outcome needs an idempotency contract to avoid creating two registrations. DB failures require verifying rollback or recovery state rather than only HTTP status codes.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-- Một bộ bằng chứng kiểm thử tốt phải có **ca bình thường, biên, lỗi và dữ liệu bất thường**, được chọn theo **hợp đồng và rủi ro**.
-- **Phân hoạch tương đương** giúp chọn lớp đại diện; **phân tích giá trị biên** giúp phát hiện lỗi ngay tại ngưỡng.
-- Ca lỗi phải kiểm tra **ngoại lệ, trạng thái sau lỗi và tác dụng phụ**, không chỉ việc phương thức đã ném lỗi.
-- Dữ liệu ít gặp **không mặc nhiên sai**; tính hợp lệ phụ thuộc quy tắc của từng trường và từng ranh giới.
-- Kết quả chạy xanh là **bằng chứng có phạm vi**, không phải lời chứng minh tuyệt đối. Oracle đúng, assertion có ý nghĩa, kiểm thử tái lập và khả năng truy vết mới làm bằng chứng đáng tin.
+- A strong test evidence suite includes **normal, boundary, error, and unusual data cases**, chosen by **contract and risk**.
+- **Equivalence partitioning** helps pick representative groups; **boundary value analysis** catches defects right at thresholds.
+- Error cases must check **exceptions, post-error state, and side effects**, not merely that a method threw.
+- Infrequent data is **not invalid by default**; validity depends on each field's and boundary's rules.
+- A green run is **scoped evidence**, not absolute proof. Accurate oracles, meaningful assertions, reproducible tests, and traceability make evidence trustworthy.

@@ -1,66 +1,66 @@
-# `PFADD`, `PFCOUNT` và `PFMERGE` trong Redis HyperLogLog
+# `PFADD`, `PFCOUNT`, and `PFMERGE` in Redis HyperLogLog
 
-## 1. Bài toán: đếm số phần tử khác nhau mà không lưu mọi phần tử
+## 1. The Problem: Counting Distinct Elements Without Storing Every Element
 
-Trong một nền tảng học tập hoặc dịch vụ web, chúng ta thường cần biết **có bao nhiêu người dùng duy nhất** truy cập hôm nay, có bao nhiêu thiết bị khác nhau gửi sự kiện, hoặc có bao nhiêu lượt tìm kiếm mang nội dung khác nhau trong một khoảng thời gian. Đếm **số sự kiện** tương đối dễ: tăng một bộ đếm bằng `INCR`. Nhưng đếm **số giá trị khác nhau** (*distinct count*, hay *cardinality*) khó hơn, vì cùng một người có thể phát sinh hàng trăm sự kiện.
+In a learning platform or web service, we often need to know **how many unique users** visited today, how many distinct devices sent events, or how many distinct search queries occurred over a period of time. Counting **total events** is relatively easy: increment a counter with `INCR`. However, counting **distinct values** (*distinct count*, or *cardinality*) is harder because the same person can generate hundreds of events.
 
-Một cách chính xác là lưu các ID vào Redis Set:
+An exact approach is storing IDs in a Redis Set:
 
 ```redis
 SADD lab:visitors:exact user:42 user:77 user:42
 SCARD lab:visitors:exact
 ```
 
-Set loại bỏ phần tử trùng và `SCARD` trả đúng số lượng phần tử hiện có. Đánh đổi là Redis phải lưu thông tin về **từng member**: khi số ID duy nhất lên tới hàng triệu, bộ nhớ thường tăng theo lượng dữ liệu.
+A Set removes duplicates and `SCARD` returns the exact count of present elements. The trade-off is that Redis must store information about **every member**: when unique IDs reach millions, memory usually grows with the data volume.
 
-**HyperLogLog (HLL)** giải quyết một nhu cầu khác: *ước lượng số phần tử phân biệt bằng bộ nhớ nhỏ, gần như cố định*, chấp nhận một sai số thống kê. Redis cung cấp ba lệnh cốt lõi:
+**HyperLogLog (HLL)** addresses a different need: *estimating distinct counts using small, nearly fixed memory*, while accepting statistical error. Redis provides three core commands:
 
-- **`PFADD`**: đưa một hoặc nhiều giá trị vào bộ ước lượng HLL.
-- **`PFCOUNT`**: lấy số lượng phân biệt **ước lượng** của một HLL hoặc hợp nhiều HLL.
-- **`PFMERGE`**: gộp các bộ ước lượng thành một HLL đích có thể lưu và tiếp tục sử dụng.
+- **`PFADD`**: feeds one or more values into the HLL estimator.
+- **`PFCOUNT`**: retrieves the **estimated** distinct count of one HLL or the union of multiple HLLs.
+- **`PFMERGE`**: merges estimators into a destination HLL that can be persisted and reused.
 
-Ba lệnh này bổ sung cho những kiến thức về String, Set, Bitmap, TTL, Redis Cluster và Java client. HLL rất hữu ích cho **analytics gần đúng**, nhưng không thể thay thế Set nếu nghiệp vụ cần kiểm tra một ID cụ thể có tồn tại hay không.
+These three commands complement knowledge of Strings, Sets, Bitmaps, TTLs, Redis Cluster, and Java clients. HLL is very useful for **approximate analytics**, but cannot replace Set when business logic needs to verify whether a specific ID exists.
 
-**Mục tiêu học tập**
+**Learning Objectives**
 
-1. Phân biệt đếm tổng sự kiện, đếm chính xác giá trị khác nhau và ước lượng cardinality.
-2. Giải thích ý nghĩa tham số, giá trị trả về và tính chất của `PFADD`, `PFCOUNT`, `PFMERGE`.
-3. Hiểu cơ chế phác thảo xác suất (*probabilistic sketch*), sai số và giới hạn bộ nhớ.
-4. Thiết kế phép hợp lượt truy cập theo ngày/nhóm mà không đếm trùng người dùng.
-5. Nhận diện giới hạn: không liệt kê member, không xóa một member, không dùng HLL cho điều kiện bảo mật hoặc tính tiền chính xác.
-6. Áp dụng TTL, namespace, Redis Cluster và Java Lettuce trong tình huống thực tế.
+1. Distinguish total event counting, exact distinct value counting, and cardinality estimation.
+2. Explain the parameters, return values, and properties of `PFADD`, `PFCOUNT`, and `PFMERGE`.
+3. Understand the probabilistic sketch mechanism, error rate, and memory bounds.
+4. Design unions of visits by day/group without double-counting users.
+5. Recognize limitations: cannot list members, cannot delete a single member, and do not use HLL for security checks or exact billing.
+6. Apply TTLs, namespaces, Redis Cluster, and Java Lettuce in real-world scenarios.
 
-## 2. HyperLogLog lưu gì bên trong?
+## 2. What Does HyperLogLog Store Internally?
 
-HLL **không** phải một tập chứa danh sách các phần tử đầu vào. Nó xử lý giá trị đầu vào thành dữ liệu tóm tắt; từ đặc điểm thống kê của các giá trị băm, thuật toán ước lượng có bao nhiêu giá trị khác nhau đã được quan sát.
+HLL is **not** a set containing a list of input elements. It processes input values into summary data; from statistical properties of the hashed values, the algorithm estimates how many distinct values have been observed.
 
-Ở mức khái niệm:
+At a conceptual level:
 
 ```text
-Sự kiện từ ứng dụng
+Application events
   user:42    user:77    user:42    user:91    user:77
      |          |          |          |          |
      v          v          v          v          v
-  băm dữ liệu và cập nhật các thanh ghi (registers)
+  hash data and update registers
                        |
                        v
-               HLL sketch nhỏ gọn
+               Compact HLL sketch
                        |
                        v
                  PFCOUNT ~ 3
 ```
 
-Vì HLL không giữ danh sách ID, bạn không thể hỏi “`user:42` có trong HLL hay chưa?” hoặc lấy lại toàn bộ người dùng đã ghi vào sketch. Hai giá trị khác nhau còn có thể tác động đến cùng phần thông tin tóm tắt; việc ước lượng chỉ dựa vào sketch, không phải danh mục member chính xác.
+Because HLL does not keep an ID list, you cannot ask “Is `user:42` in the HLL yet?” or retrieve all users recorded in the sketch. Two distinct values can even affect the same part of the summary information; estimation relies solely on the sketch, not an exact member directory.
 
-Redis HLL thông dụng có khoảng **16.384 thanh ghi**. Khi dùng biểu diễn dày (*dense*), một HLL chiếm khoảng **12 KiB cho phần thanh ghi**, cộng phần metadata/overhead triển khai; khi mới có ít dữ liệu, biểu diễn thưa (*sparse*) có thể nhỏ hơn. Dung lượng thực tế còn phụ thuộc phiên bản, nội dung và cách cấp phát bộ nhớ của Redis. Đây là mức bộ nhớ rất nhỏ so với việc giữ hàng triệu ID riêng lẻ.
+A standard Redis HLL has roughly **16,384 registers**. When using the *dense* representation, an HLL takes about **12 KiB for the register portion**, plus implementation metadata/overhead; when little data is present, the *sparse* representation can be smaller. Actual memory also depends on Redis version, contents, and memory allocator behavior. This is a very small memory footprint compared to holding millions of individual IDs.
 
-Độ lệch chuẩn tương đối điển hình của ước lượng HLL Redis khoảng **0,81%**. Điều đó **không** có nghĩa kết quả luôn nằm trong khoảng ±0,81% so với số thật. Đây là đặc trưng sai số thống kê của thuật toán, không phải bảo đảm tuyệt đối cho mỗi truy vấn.
+The typical relative standard error of Redis HLL estimation is around **0.81%**. That does **not** mean results always fall within ±0.81% of the true count. It is a statistical error characteristic of the algorithm, not an absolute guarantee for every query.
 
-Ví dụ nếu cardinality thực là 1.000.000, độ lệch chuẩn tương đối 0,81% tương ứng khoảng 8.100 phần tử. Kết quả có thể dao động; không nên trình bày `PFCOUNT` như số đếm chính xác trong báo cáo pháp lý hoặc quyết toán.
+For example, if true cardinality is 1,000,000, a 0.81% relative standard deviation corresponds to about 8,100 elements. Results can fluctuate; `PFCOUNT` should not be presented as an exact count in legal or financial settlement reports.
 
-### HLL có phải kiểu Redis riêng?
+### Is HLL a Separate Redis Type?
 
-Redis lưu HLL dưới một **String có định dạng nội bộ đặc biệt**. Vì vậy:
+Redis stores HLL inside a **String with a special internal format**. Therefore:
 
 ```redis
 PFADD lab:hll:type user:42
@@ -68,17 +68,17 @@ TYPE lab:hll:type
 MEMORY USAGE lab:hll:type
 ```
 
-`TYPE` thường trả `string`, dù key được thao tác qua `PFADD`/`PFCOUNT`. Tuy nhiên, **không phải mọi String đều là một HLL hợp lệ**. Ghi đè key HLL bằng `SET key "text"` có thể phá định dạng; những lệnh HLL tiếp theo có thể báo lỗi dữ liệu HLL không hợp lệ. Cũng không được giải mã `GET` của HLL như chuỗi ID hoặc văn bản.
+`TYPE` normally returns `string`, even though the key is manipulated via `PFADD`/`PFCOUNT`. However, **not every String is a valid HLL**. Overwriting an HLL key with `SET key "text"` can break the format; subsequent HLL commands may return an invalid HLL data error. Nor should you decode `GET` on an HLL as an ID list or text string.
 
-## 3. `PFADD`: ghi nhận giá trị vào bộ ước lượng
+## 3. `PFADD`: Recording Values into the Estimator
 
-### Cú pháp
+### Syntax
 
 ```redis
 PFADD key element [element ...]
 ```
 
-`key` là tên Redis key lưu sketch; `element` là giá trị được đưa vào HLL. Có thể gửi nhiều phần tử trong một lệnh. Khi cần nhận diện một người dùng duy nhất, hãy truyền **cùng một định danh đã chuẩn hóa** ở mọi lần quan sát.
+`key` is the Redis key name storing the sketch; `element` is the value fed into the HLL. Multiple elements can be sent in one command. When identifying a unique user, pass the **same normalized identifier** across every observation.
 
 ```redis
 PFADD lab:hll:day1 user:42 user:77 user:42
@@ -87,18 +87,18 @@ PFADD lab:hll:day1 user:91
 PFCOUNT lab:hll:day1
 ```
 
-Với tập nhỏ như ví dụ, `PFCOUNT` thường trả gần 2 rồi gần 3, và thường là đúng các giá trị đó. **Không được dựa vào ví dụ nhỏ để kết luận `PFCOUNT` luôn chính xác** khi có nhiều phần tử.
+With a small set like this example, `PFCOUNT` typically returns near 2 and then near 3, and often matches those exact numbers. **Do not rely on small examples to conclude that `PFCOUNT` is always exact** when there are many elements.
 
-### Giá trị trả về của `PFADD`: điểm dễ hiểu sai
+### `PFADD` Return Value: An Easy-to-Misunderstand Point
 
-`PFADD` trả:
+`PFADD` returns:
 
-- `1` nếu ít nhất một thanh ghi/cấu trúc nội bộ của HLL đã thay đổi sau lệnh, hoặc sketch mới được tạo;
-- `0` nếu không có thay đổi nội bộ cần thiết.
+- `1` if at least one internal register/structure of the HLL changed after the command, or a new sketch was created;
+- `0` if no internal change was needed.
 
-**Đây không phải Boolean “member mới đã được thêm vào một Set”.** Một element hoàn toàn mới vẫn có thể không làm thay đổi các thanh ghi; khi đó `PFADD` trả `0`. Ngược lại, `PFADD` không trả số phần tử mới khi bạn gửi nhiều element.
+**This is not a Boolean meaning “a new member was added to a Set.”** A completely new element can still leave registers unchanged; in that case `PFADD` returns `0`. Conversely, `PFADD` does not return the count of new elements when you send multiple elements.
 
-Không được viết logic kiểu:
+Do not write logic like:
 
 ```text
 if (PFADD key userId == 1) {
@@ -106,9 +106,9 @@ if (PFADD key userId == 1) {
 }
 ```
 
-Lý do: `1`/`0` phản ánh **thay đổi sketch**, không xác nhận chính xác lần đầu của một user. Nếu nghiệp vụ trao thưởng một lần, tính tiền theo số người duy nhất hoặc ngăn tái sử dụng token, cần dùng Set, trạng thái giao dịch hoặc cơ chế kiểm tra chính xác khác.
+Reason: `1`/`0` reflects a **sketch change**, not an exact confirmation of a user's first visit. If business logic grants a one-time reward, bills by unique user count, or prevents token reuse, use a Set, transactional state, or another exact verification mechanism.
 
-### Thêm lặp lại cùng một giá trị
+### Repeatedly Adding the Same Value
 
 ```redis
 PFADD lab:hll:repeat user:42
@@ -117,40 +117,40 @@ PFADD lab:hll:repeat user:42
 PFCOUNT lab:hll:repeat
 ```
 
-Về khái niệm, cả ba lần đều mô tả **một** giá trị phân biệt; các lần gửi lặp lại không biến sketch thành bộ đếm sự kiện. Tuy nhiên, không sử dụng riêng trạng thái `PFADD` để biết một request có phải lần quan sát đầu hay không.
+Conceptually, all three calls describe **one** distinct value; repeated submissions do not turn the sketch into an event counter. However, do not use the `PFADD` status alone to determine whether a request is the first observation.
 
-### Chi phí thực thi
+### Execution Cost
 
-`PFADD` xử lý một element với chi phí nhỏ theo kích thước sketch; khi cung cấp `M` element, tổng công việc tỷ lệ với `M` và kích thước các giá trị băm. Về thực hành, gửi một nhóm element trong một lệnh có thể giảm số round-trip so với gửi từng lệnh, nhưng không nên tạo payload quá lớn khiến request Redis hoặc bộ nhớ ứng dụng tăng đột biến.
+`PFADD` processes one element with a small cost bounded by sketch size; when providing `M` elements, total work scales with `M` and hash input sizes. In practice, sending a batch of elements in one command can reduce round trips compared to individual commands, though you should avoid excessively large payloads that cause spikes in Redis request size or application memory.
 
-## 4. `PFCOUNT`: ước lượng cardinality của một hoặc nhiều HLL
+## 4. `PFCOUNT`: Estimating Cardinality of One or More HLLs
 
-### Một key
+### Single Key
 
 ```redis
 PFCOUNT key
 ```
 
-`PFCOUNT` trả **số nguyên ước lượng** về lượng giá trị khác nhau đã được đưa vào HLL. Nếu key không tồn tại, kết quả thường là `0`; nếu key tồn tại nhưng không chứa HLL hợp lệ, Redis có thể báo lỗi.
+`PFCOUNT` returns an **estimated integer** for the number of distinct values fed into the HLL. If the key does not exist, the result is typically `0`; if the key exists but does not contain a valid HLL, Redis may raise an error.
 
-Ví dụ:
+Example:
 
 ```redis
 PFADD lab:hll:week user:1 user:2 user:3 user:2
 PFCOUNT lab:hll:week
 ```
 
-Ta kỳ vọng ước lượng gần **3**, không gần 4. Dữ liệu đầu vào trùng lặp giúp minh họa cardinality, không chứng minh không có sai số trong mọi trường hợp.
+We expect an estimate close to **3**, not close to 4. Duplicate input helps illustrate cardinality, not prove zero error in all cases.
 
-Redis có thể lưu/cache kết quả ước lượng để tránh tính toán lại khi sketch chưa thay đổi; việc đếm một key có chi phí nhỏ, nhưng không nên suy ra rằng hàng triệu phép đo trên hàng triệu key khác nhau hoàn toàn miễn phí CPU, mạng hoặc quyền truy cập.
+Redis may cache the estimated result to avoid recomputation when the sketch has not changed; reading a single key is cheap, but one should not assume that millions of queries across millions of distinct keys are completely free of CPU, network, or permission overhead.
 
-### Nhiều key: ước lượng của hợp, không phải tổng
+### Multiple Keys: Union Estimate, Not Sum
 
 ```redis
 PFCOUNT key1 key2 [key3 ...]
 ```
 
-Khi truyền nhiều HLL, Redis ước lượng **lượng giá trị khác nhau trong hợp của các key**, không cộng trực tiếp kết quả `PFCOUNT` riêng rẽ.
+When passing multiple HLLs, Redis estimates the **number of distinct values in the union of the keys**, rather than simply adding individual `PFCOUNT` results.
 
 ```redis
 PFADD lab:hll:monday user:1 user:2 user:3
@@ -160,32 +160,32 @@ PFCOUNT lab:hll:tuesday
 PFCOUNT lab:hll:monday lab:hll:tuesday
 ```
 
-Diễn giải:
+Interpretation:
 
 ```text
-Thứ hai:  {user:1, user:2, user:3}   -> khoảng 3
-Thứ ba:   {user:2, user:3, user:4}   -> khoảng 3
-Hợp:      {user:1, user:2, user:3, user:4} -> khoảng 4
+Monday:   {user:1, user:2, user:3}          -> ~3
+Tuesday:  {user:2, user:3, user:4}          -> ~3
+Union:    {user:1, user:2, user:3, user:4}  -> ~4
 
-Sai: 3 + 3 = 6 người duy nhất trong hai ngày.
-Đúng: sử dụng PFCOUNT trên nhiều HLL để ước lượng hợp ~4.
+Wrong: 3 + 3 = 6 unique users over two days.
+Right: use PFCOUNT across multiple HLLs to estimate the union ~4.
 ```
 
-`PFCOUNT key1 key2` **không tạo một HLL kết quả mới để lưu dài hạn**: Redis tạo phép kết hợp phục vụ câu hỏi đếm tại thời điểm lệnh. Nếu cần lưu sketch của cả giai đoạn để tiếp tục gộp hay đếm sau này, dùng `PFMERGE`.
+`PFCOUNT key1 key2` **does not create a new persisted HLL result**: Redis computes the combination temporarily to answer the count query at call time. If you need to save the sketch for the whole period to merge or count later, use `PFMERGE`.
 
-Chi phí `PFCOUNT` trên nhiều key tăng theo số HLL nguồn và phải đọc/xử lý thông tin của mỗi sketch. Vì vậy, tránh đếm hợp hàng nghìn HLL cho mỗi request hot path nếu có thể duy trì sẵn một sketch tổng hợp và cập nhật theo chu kỳ.
+The cost of multi-key `PFCOUNT` increases with the number of source HLLs and requires reading/processing each sketch. Therefore, avoid computing unions of thousands of HLLs on every hot-path request if you can maintain an aggregated sketch updated periodically.
 
-## 5. `PFMERGE`: gộp các HLL thành một sketch đích
+## 5. `PFMERGE`: Merging HLLs into a Destination Sketch
 
-### Cú pháp và mục đích
+### Syntax and Purpose
 
 ```redis
 PFMERGE destkey sourcekey [sourcekey ...]
 ```
 
-`PFMERGE` kết hợp thông tin HLL từ các nguồn và lưu kết quả vào **key đích**. Lệnh trả `OK` khi thành công, **không trả cardinality**. Muốn biết số phần tử phân biệt được ước lượng, gọi `PFCOUNT destkey` sau đó.
+`PFMERGE` combines HLL information from the sources and stores the result in the **destination key**. The command returns `OK` on success, **not cardinality**. To get the estimated distinct element count, call `PFCOUNT destkey` afterward.
 
-Ví dụ dùng một tên key đích mới trong môi trường thử nghiệm:
+Example using a fresh destination key name in a test environment:
 
 ```redis
 PFADD lab:hll:merge:day1 user:10 user:20 user:30
@@ -194,13 +194,13 @@ PFMERGE lab:hll:merge:both lab:hll:merge:day1 lab:hll:merge:day2
 PFCOUNT lab:hll:merge:both
 ```
 
-Kết quả `PFCOUNT` thường gần **4**, vì `user:20` đã được quan sát ở cả hai ngày và chỉ tính là một giá trị phân biệt trong hợp.
+The `PFCOUNT` result is usually close to **4**, because `user:20` was observed on both days and counts as one distinct value in the union.
 
-### HLL đích tồn tại từ trước
+### Pre-Existing Destination HLL
 
-Điểm vận hành quan trọng: với Redis, **nội dung HLL đích hiện có cũng được tính khi gộp**. Vì thế, chạy `PFMERGE` nhiều lần vào một key đích đã có dữ liệu có thể làm sketch đích tích lũy những quan sát cũ. Không được mặc nhiên xem lệnh này như “thay thế hoàn toàn bằng đúng tập nguồn mới” khi đích đã tồn tại.
+An important operational detail: in Redis, **existing content of the destination HLL is also included when merging**. Thus, running `PFMERGE` repeatedly into a destination key that already holds data can cause the destination sketch to accumulate old observations. Do not assume this command means “completely replace with only the new source set” when the destination already exists.
 
-Ví dụ:
+Example:
 
 ```redis
 PFADD lab:hll:accumulated user:old
@@ -208,25 +208,25 @@ PFMERGE lab:hll:accumulated lab:hll:merge:day1
 PFCOUNT lab:hll:accumulated
 ```
 
-Kết quả có thể phản ánh cả `user:old` và những ID trong `lab:hll:merge:day1`. Nếu mục tiêu là tạo một bản tổng hợp **chỉ cho cửa sổ mới**, hãy sử dụng key đích mới hoặc quy trình thay thế được kiểm soát; đừng xóa key báo cáo đang được ứng dụng khác đọc mà không lên kế hoạch chuyển đổi.
+The result can reflect both `user:old` and the IDs in `lab:hll:merge:day1`. If the goal is to produce an aggregate **only for a new window**, use a new destination key or a controlled replacement procedure; do not delete a reporting key currently read by other applications without a transition plan.
 
-### So sánh `PFCOUNT` nhiều key và `PFMERGE`
+### Comparing Multi-Key `PFCOUNT` and `PFMERGE`
 
-| Nhu cầu | `PFCOUNT a b` | `PFMERGE dest a b` rồi `PFCOUNT dest` |
+| Need | `PFCOUNT a b` | `PFMERGE dest a b` then `PFCOUNT dest` |
 | --- | --- | --- |
-| Muốn một con số ước lượng tức thời | Phù hợp. | Có bước ghi key dư nếu chỉ cần một lần. |
-| Muốn giữ sketch hợp để dùng lần sau | Không tạo sketch đích. | Tạo/cập nhật sketch đích. |
-| Muốn `PFADD` tiếp vào sketch tổng hợp | Không có key kết quả. | Có thể `PFADD dest element` sau merge. |
-| Cần quản lý TTL của kết quả | Không có kết quả lưu riêng. | Key đích có TTL/vòng đời riêng phải quản lý. |
-| Phạm vi nhiều key trong Cluster | Phải thỏa điều kiện cùng hash slot của lệnh đa key. | Các key nguồn/đích phải ở các slot phù hợp. |
+| Want an immediate estimated number | Suitable. | Creates extra key write if only needed once. |
+| Want to keep the union sketch for later | Does not create a destination sketch. | Creates/updates the destination sketch. |
+| Want to `PFADD` further into the aggregate sketch | No result key. | Can `PFADD dest element` after merging. |
+| Need to manage TTL of the result | No separately stored result. | Destination key has its own TTL/lifecycle to manage. |
+| Multi-key scope in Cluster | Must satisfy same-hash-slot rule for multi-key commands. | Source and destination keys must reside in matching slots. |
 
-Không có phương pháp nào trong hai cách biến số ước lượng thành số chính xác. Kết quả vẫn mang sai số thống kê của HLL.
+Neither approach turns an estimate into an exact number. Both results still carry HLL's statistical error.
 
-## 6. Minh họa trọn một luồng analytics theo ngày và tuần
+## 6. Complete Walkthrough of a Daily and Weekly Analytics Flow
 
-**Bài toán:** ứng dụng Java cần đo lượng người dùng duy nhất theo ngày và theo tuần. Một user có thể tạo nhiều sự kiện cùng ngày và xuất hiện trong nhiều ngày.
+**Problem:** A Java application needs to measure daily and weekly unique users. One user can generate many events in a day and appear across multiple days.
 
-Đề xuất tên khóa:
+Suggested key naming:
 
 ```text
 analytics:unique-users:daily:2026-11-27
@@ -235,7 +235,7 @@ analytics:unique-users:daily:2026-11-29
 analytics:unique-users:weekly:2026-w48
 ```
 
-Khi thu nhận sự kiện đã xác thực, ứng dụng xác định ID ổn định rồi ghi vào HLL ngày:
+Upon ingesting validated events, the application determines a stable ID and writes it to the daily HLL:
 
 ```redis
 PFADD analytics:unique-users:daily:2026-11-27 user:42 user:77
@@ -243,7 +243,7 @@ PFADD analytics:unique-users:daily:2026-11-28 user:42 user:91
 PFADD analytics:unique-users:daily:2026-11-29 user:42 user:77 user:99
 ```
 
-Đếm từng ngày:
+Count each day:
 
 ```redis
 PFCOUNT analytics:unique-users:daily:2026-11-27
@@ -251,67 +251,67 @@ PFCOUNT analytics:unique-users:daily:2026-11-28
 PFCOUNT analytics:unique-users:daily:2026-11-29
 ```
 
-Đếm hợp ba ngày trực tiếp:
+Count the union of three days directly:
 
 ```redis
 PFCOUNT analytics:unique-users:daily:2026-11-27 analytics:unique-users:daily:2026-11-28 analytics:unique-users:daily:2026-11-29
 ```
 
-Hoặc tạo sketch tổng hợp (dùng key đích được chuẩn bị phù hợp):
+Or create an aggregated sketch (using an appropriately prepared destination key):
 
 ```redis
 PFMERGE analytics:unique-users:weekly:2026-w48 analytics:unique-users:daily:2026-11-27 analytics:unique-users:daily:2026-11-28 analytics:unique-users:daily:2026-11-29
 PFCOUNT analytics:unique-users:weekly:2026-w48
 ```
 
-Cùng một `user:42` xuất hiện nhiều ngày nhưng chỉ góp **một** giá trị phân biệt vào hợp. Với số lượng nhỏ ở ví dụ, tổng hợp thường gần 4 ID (`42`, `77`, `91`, `99`). Khi dùng production, nên kết hợp chính sách chốt kỳ, dữ liệu đến muộn (*late events*), timezone và cách tạo lại báo cáo. Việc merge lặp lại với key đích cũ có thể làm báo cáo “tuần hiện tại” không loại bỏ được dữ liệu ngoài cửa sổ nếu không thiết kế lại key đích.
+The same `user:42` appears across multiple days yet contributes only **one** distinct value to the union. With the small numbers in this example, the aggregate is typically close to 4 IDs (`42`, `77`, `91`, `99`). In production, combine this with period-closing policies, *late events*, timezone rules, and report regeneration strategies. Repeatedly merging into an old destination key can prevent a “current week” report from shedding out-of-window data if destination keys are not properly designed.
 
-**Một lưu ý nghiệp vụ:** đếm “unique users” cần định nghĩa thế nào là một user. Nếu một người dùng đăng nhập từ nhiều thiết bị và các hệ thống gửi các định danh khác nhau, HLL có thể đếm đó là nhiều giá trị. Sai số do định danh sai hoặc pipeline thiếu sự kiện **khác hẳn** sai số thống kê 0,81% của HLL.
+**A business note:** counting “unique users” requires defining what constitutes one user. If one person logs in from multiple devices and systems send different identifiers, HLL may count them as multiple values. Error caused by misidentified users or missing pipeline events is **fundamentally different** from HLL's 0.81% statistical error.
 
-## 7. Sai số: hiểu thống kê thay vì coi là số thật
+## 7. Error: Think Statistically Instead of Treating It as Exact
 
-### Sai số thường được diễn giải thế nào?
+### How Is the Error Normally Interpreted?
 
-HyperLogLog Redis có sai số tương đối điển hình khoảng 0,81%. Với cardinality thực `N`, có thể dùng mức xấp xỉ `0,0081 × N` để hình dung **độ lệch chuẩn** của ước lượng, không phải khoảng sai số chắc chắn.
+Redis HyperLogLog has a typical relative error of about 0.81%. For a true cardinality `N`, you can use roughly `0.0081 × N` to visualize the **standard deviation** of the estimate, not a guaranteed error interval.
 
-| Cardinality thực giả định | 0,81% của N | Cách hiểu |
+| Hypothetical True Cardinality | 0.81% of N | Interpretation |
 | ---: | ---: | --- |
-| 1.000 | Khoảng 8 | Mức biến động thống kê tham khảo, không phải ±8 chắc chắn. |
-| 100.000 | Khoảng 810 | Không bảo đảm kết quả luôn trong khoảng 99.190–100.810. |
-| 1.000.000 | Khoảng 8.100 | Sai số tuyệt đối có thể đáng kể dù sai số tương đối nhỏ. |
-| 10.000.000 | Khoảng 81.000 | Không phù hợp yêu cầu quyết toán chính xác từng phần tử. |
+| 1,000 | About 8 | Reference statistical fluctuation, not a guaranteed ±8. |
+| 100,000 | About 810 | Does not guarantee results always fall between 99,190–100,810. |
+| 1,000,000 | About 8,100 | Absolute error can be significant even though relative error is small. |
+| 10,000,000 | About 81,000 | Unsuitable for requirements needing per-element settlement accuracy. |
 
-Đối với cardinality nhỏ, kết quả có thể trùng với số chính xác nhờ các hiệu chỉnh của thuật toán; không được hiểu điều đó như một đặc tính bảo đảm cho mọi đầu vào. Việc merge nhiều HLL cũng giữ bản chất ước lượng, không “cộng dồn để tăng độ chính xác” theo một phép tính đơn giản.
+For small cardinalities, the result may match the exact count due to algorithmic corrections; do not interpret that as a guaranteed property for all inputs. Merging multiple HLLs also preserves their approximate nature and does not “accumulate to increase accuracy” through simple arithmetic.
 
-### Không có danh sách member để kiểm chứng hoặc xóa riêng
+### No Member List to Verify or Individually Delete
 
-HLL chỉ có thông tin tổng hợp. Nó **không hỗ trợ**:
+HLL holds only aggregated information. It **does not support**:
 
-- Liệt kê tất cả user đã đóng góp vào sketch.
-- Kiểm tra chính xác user X có nằm trong sketch hay không.
-- Xóa riêng user X rồi có ngay ước lượng đã trừ phần đóng góp của họ.
-- Trả số lượng chính xác người dùng giao nhau giữa hai sketch.
+- Listing all users who contributed to a sketch.
+- Exactly checking whether user X is in the sketch.
+- Deleting user X individually and immediately getting an estimate minus their contribution.
+- Returning the exact count of overlapping users between two sketches.
 
-Có thể ước lượng độ lớn giao theo công thức tập hợp `|A ∩ B| = |A| + |B| - |A ∪ B|`, với ba kết quả đều là số ước lượng từ HLL. Tuy nhiên, sai số có thể **khuếch đại mạnh** khi phần giao nhỏ hoặc các tập gần giống nhau. Đây không phải lệnh đếm giao chính xác và phải được đánh giá thống kê trước khi dùng làm KPI.
+Intersection size can be estimated via the set formula `|A ∩ B| = |A| + |B| - |A ∪ B|`, where all three terms are HLL estimates. However, error can be **severely amplified** when the intersection is small or the sets are nearly identical. This is not an exact intersection count command and must be statistically evaluated before being used as a KPI.
 
-### Khi sai số chưa đủ tốt
+### When Approximate Error Is Not Good Enough
 
-Nếu cần chính xác tuyệt đối về số tài khoản, hóa đơn, quota, số người nhận thưởng hoặc dữ liệu có quy định kiểm toán, nên dùng Set hoặc dữ liệu có khóa duy nhất và kiểm soát giao dịch. Có thể dùng HLL song song cho dashboard nhanh, nhưng phải ghi rõ tên chỉ số là **ước lượng** và có kênh đối soát số thật khi cần.
+If absolute accuracy is required for account counts, invoices, quotas, reward recipients, or auditable data, use a Set or data with unique constraints and transactional control. HLL can be used alongside for fast dashboards, but the metric must be clearly labeled as an **estimate** with an exact reconciliation channel when needed.
 
-## 8. Thiết kế bộ nhớ: so với Set và Bitmap
+## 8. Memory Design: Compared with Set and Bitmap
 
-HLL hấp dẫn vì bộ nhớ gần như không tăng tuyến tính theo lượng ID phân biệt. So sánh ở mức khái niệm:
+HLL is attractive because memory barely grows linearly with the number of distinct IDs. Conceptual comparison:
 
-| Cấu trúc | Lưu được danh sách phần tử? | Cardinality | Bộ nhớ tăng theo |
+| Structure | Stores Element List? | Cardinality | Memory Grows With |
 | --- | --- | --- | --- |
-| Redis Set | Có thể lấy member. | **Chính xác** bằng `SCARD`. | Số lượng và kích thước member, cấu trúc nội bộ. |
-| Bitmap trên String | Cần bảng ánh xạ index ↔ ID để diễn giải. | **Chính xác** số bit bật bằng `BITCOUNT`. | Offset lớn nhất, không phải số bit 1. |
-| HyperLogLog | **Không**. | **Ước lượng** bằng `PFCOUNT`. | Sketch nhỏ, gần cố định, thường tối đa khoảng 12 KiB phần dữ liệu dày. |
-| Bộ đếm String | Không. | Đếm tổng lượt sự kiện nếu tăng đúng. | Kích thước giá trị số, nhưng không loại trùng ID. |
+| Redis Set | Can retrieve members. | **Exact** via `SCARD`. | Number and size of members, internal structure. |
+| Bitmap on String | Needs index ↔ ID mapping table to interpret. | **Exact** count of set bits via `BITCOUNT`. | Largest offset, not the count of 1 bits. |
+| HyperLogLog | **No**. | **Estimated** via `PFCOUNT`. | Small, nearly fixed sketch, typically up to ~12 KiB dense data portion. |
+| String Counter | No. | Counts total event occurrences if incremented properly. | Numeric value size, but does not deduplicate IDs. |
 
-**Ví dụ định cỡ:** 10.000 key HLL ở biểu diễn dày, mỗi key có phần sketch khoảng 12 KiB, đã tương ứng xấp xỉ 120 MiB payload sketch; còn có overhead per-key, metadata và bộ cấp phát. Vì vậy “mỗi HLL chỉ khoảng 12 KiB” không có nghĩa tạo hàng triệu key HLL là miễn phí.
+**Sizing example:** 10,000 HLL keys in dense representation, each with roughly 12 KiB of sketch data, already equal approximately 120 MiB of sketch payload; there is also per-key overhead, metadata, and allocator usage. Therefore, “each HLL is only ~12 KiB” does not mean creating millions of HLL keys is free.
 
-Để quan sát:
+To inspect:
 
 ```redis
 TYPE lab:hll:week
@@ -320,13 +320,13 @@ STRLEN lab:hll:week
 INFO memory
 ```
 
-`STRLEN` trên key HLL cho biết độ dài **byte của biểu diễn String**, không phải số user đã ghi nhận. `MEMORY USAGE` phản ánh bộ nhớ ước tính gắn với key và giá trị; `INFO memory` giúp đánh giá toàn Redis instance. Số liệu cụ thể có thể khác nhau giữa sparse và dense, giữa các phiên bản cũng như cấu hình Redis.
+`STRLEN` on an HLL key reports the **byte length of its String representation**, not the number of recorded users. `MEMORY USAGE` reflects estimated memory attached to the key and value; `INFO memory` helps evaluate the entire Redis instance. Exact numbers can vary between sparse and dense, across Redis versions, and across configurations.
 
-HLL không đặc biệt thích hợp khi chỉ có một vài ID và cần biết chính xác chúng là ai. Trong trường hợp đó, một Set nhỏ có thể vừa đơn giản vừa đáp ứng đủ nghiệp vụ.
+HLL is not especially suitable when there are only a few IDs and you need to know exactly who they are. In that case, a small Set can be both simpler and sufficient for the business logic.
 
-## 9. `PFADD`, `PFCOUNT` và `PFMERGE` với TTL và vòng đời
+## 9. `PFADD`, `PFCOUNT`, and `PFMERGE` with TTL and Lifecycle
 
-HLL là một **Redis key**, nên TTL thông thường được đặt ở **cấp key**, không phải từng giá trị đã đưa vào sketch:
+An HLL is a **Redis key**, so TTL is normally set at the **key level**, not per value inserted into the sketch:
 
 ```redis
 PFADD lab:hll:ttl user:42
@@ -334,30 +334,30 @@ EXPIRE lab:hll:ttl 86400
 TTL lab:hll:ttl
 ```
 
-Sau khi key hết hạn, toàn bộ sketch biến mất. Không tồn tại lệnh đặt TTL riêng cho `user:42` bên trong HLL. Một sự kiện có ID trong sketch không tự hết hạn khi thời gian của chính sự kiện đó trôi qua.
+Once the key expires, the entire sketch disappears. There is no command to set an individual TTL for `user:42` inside an HLL. An event whose ID is in the sketch does not automatically expire when that event's own time window passes.
 
-### Chọn retention phù hợp
+### Choosing Proper Retention
 
-- **Theo ngày:** tạo key riêng mỗi ngày; có thể đặt hạn khi kỳ đã được chốt và bảo đảm giữ đủ thời gian để xử lý dữ liệu đến muộn.
-- **Theo tuần/tháng:** cân nhắc tạo sketch tổng hợp riêng bằng `PFMERGE`, có ngày chốt, tránh tích lũy các ngày nằm ngoài cửa sổ.
-- **Dữ liệu có hạn cố định:** dùng `EXPIREAT`/mốc thời gian tuyệt đối nếu cần hết hạn cả key vào cùng một deadline đã tính đúng múi giờ.
-- **Dữ liệu có yêu cầu lưu giữ hoặc xóa theo người:** HLL không hỗ trợ xóa một phần tử; cần chọn kiến trúc có thể dựng lại sketch từ dữ liệu nguồn đã lọc, hoặc cấu trúc dữ liệu khác đáp ứng quy định.
+- **Daily:** create a separate key per day; expire it after the period is finalized while ensuring enough time is kept to process late-arriving data.
+- **Weekly/monthly:** consider creating a separate aggregated sketch via `PFMERGE`, with a cutoff date, avoiding accumulation of out-of-window days.
+- **Fixed-deadline data:** use `EXPIREAT`/absolute timestamps if the whole key must expire at the exact deadline calculated in the proper timezone.
+- **Data with per-user retention or deletion requirements:** HLL does not support deleting a single element; choose an architecture capable of rebuilding sketches from filtered source data, or another data structure that meets compliance rules.
 
-`PFADD` cập nhật sketch nhưng không nên được hiểu là tự gia hạn TTL cho key đang có. Nếu nghiệp vụ cần sliding TTL, phải thiết kế thao tác TTL rõ ràng. Khi dùng `PFMERGE`, **key kết quả có vòng đời riêng**; không mặc định TTL nguồn được cộng, kế thừa hay áp dụng đúng cho đích. Kiểm tra `TTL destkey` và đặt TTL đích theo chính sách sau khi merge.
+`PFADD` updates the sketch but must not be assumed to automatically renew the TTL of an existing key. If business logic needs a sliding TTL, design explicit TTL operations. When using `PFMERGE`, **the result key has its own lifecycle**; do not assume source TTLs are summed, inherited, or automatically applied to the destination. Check `TTL destkey` and set the destination TTL per policy after merging.
 
-### Khi nào không nên gộp mọi thời điểm vào một HLL?
+### When Should All Time Periods Not Be Merged into One HLL?
 
-Nếu tất cả sự kiện từ năm này qua năm khác được `PFADD` vào một key, HLL chỉ ước lượng lượng ID khác nhau **từ trước tới nay**. Bạn không thể yêu cầu nó “trừ hết những người chỉ xuất hiện tháng trước” để lấy đúng số **30 ngày gần nhất**. Cần thiết kế key theo thời gian và tổng hợp đúng các cửa sổ cần báo cáo. Gộp bằng `PFMERGE` là phép hợp, không hỗ trợ phép trừ để xóa ảnh hưởng của HLL nguồn cũ.
+If all events year after year are `PFADD`ed into one key, HLL only estimates distinct IDs **all-time**. You cannot ask it to “subtract everyone who only appeared last month” to get the exact count for the **last 30 days**. You must design keys by time period and aggregate the exact reporting windows needed. Merging via `PFMERGE` is a union operation and does not support subtraction to remove the effect of an old source HLL.
 
-## 10. Redis Cluster: phép hợp nhiều key phải đúng hash slot
+## 10. Redis Cluster: Multi-Key Unions Must Match Hash Slots
 
-Redis Cluster phân phối khóa theo hash slot. Một HLL là **một key**, nằm trên một primary; nội dung sketch không tự trải sang nhiều primary.
+Redis Cluster distributes keys by hash slot. One HLL is **one key**, living on one primary; sketch contents do not automatically span across multiple primaries.
 
-- `PFADD key element` và `PFCOUNT key` thao tác trên một key, phù hợp với cơ chế định tuyến key của cluster client.
-- `PFCOUNT key1 key2` là lệnh nhiều key; muốn chạy trực tiếp trong Redis Cluster, các key phải thuộc **cùng hash slot**.
-- `PFMERGE dest src1 src2` cũng phải thỏa điều kiện cùng slot giữa key đích và các key nguồn.
+- `PFADD key element` and `PFCOUNT key` operate on a single key, fitting cluster client key routing.
+- `PFCOUNT key1 key2` is a multi-key command; to run directly in Redis Cluster, keys must belong to the **same hash slot**.
+- `PFMERGE dest src1 src2` must likewise satisfy the same-slot condition across the destination key and source keys.
 
-Ví dụ đặt hash tag có chủ đích:
+Example of intentional hash tags:
 
 ```text
 analytics:{tenant42}:day:2026-11-28
@@ -365,13 +365,13 @@ analytics:{tenant42}:day:2026-11-29
 analytics:{tenant42}:week:2026-w48
 ```
 
-Phần `{tenant42}` giống nhau giúp các key vào cùng slot, cho phép gộp trực tiếp theo nghiệp vụ một tenant. Tuy nhiên, **tất cả các key có cùng hash tag sẽ tập trung vào cùng một slot**, nên có thể gây hot slot nếu một tenant rất lớn. Không áp dụng một hash tag toàn hệ thống chỉ để tránh `CROSSSLOT`.
+The identical `{tenant42}` part places the keys in the same slot, enabling direct merging for a single tenant's business logic. However, **all keys with the same hash tag concentrate in the same slot**, which can create a hot slot if one tenant is very large. Do not apply one system-wide hash tag just to avoid `CROSSSLOT`.
 
-Nếu các HLL nguồn bắt buộc nằm ở nhiều slot vì cần phân tán tải, có thể thiết kế tổng hợp ở tầng ứng dụng hoặc một dịch vụ aggregation, với cơ chế vận chuyển sketch phù hợp và kiểm soát độ nhất quán. Không đơn giản cộng các kết quả `PFCOUNT` riêng lẻ rồi gọi đó là “unique users toàn cluster”, bởi người dùng có thể xuất hiện ở nhiều nguồn.
+If source HLLs must reside in multiple slots to distribute load, you can design aggregation at the application layer or an aggregation service, with proper sketch transport and consistency controls. Do not simply sum individual `PFCOUNT` results and call it “cluster-wide unique users,” since users can appear across multiple sources.
 
-## 11. Dùng trong Java với Lettuce
+## 11. Using in Java with Lettuce
 
-Ví dụ dưới đây dùng Lettuce đồng bộ với Redis standalone thử nghiệm; thao tác tương tự về nghĩa dữ liệu khi kết nối Redis Cluster bằng **client phù hợp** và bố trí slot đúng cho lệnh đa key.
+The example below uses synchronous Lettuce against a standalone test Redis; data semantics are similar when connecting to Redis Cluster with an **appropriate client** and proper slot placement for multi-key commands.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -387,7 +387,7 @@ public class HyperLogLogExample {
             String day2 = "lab:hll:java:day2";
             String merged = "lab:hll:java:merged";
 
-            // Mỗi userId ổn định là một giá trị phân biệt.
+            // Each stable userId is a distinct value.
             redis.pfadd(day1, "user:42", "user:77", "user:42");
             redis.pfadd(day2, "user:42", "user:91");
 
@@ -395,7 +395,7 @@ public class HyperLogLogExample {
             Long estimate2 = redis.pfcount(day2);
             Long estimateUnion = redis.pfcount(day1, day2);
 
-            // Dùng key đích mới trong ví dụ để tránh gộp dữ liệu cũ.
+            // Use a new destination key in this example to avoid merging old data.
             redis.pfmerge(merged, day1, day2);
             Long persistedUnionEstimate = redis.pfcount(merged);
 
@@ -410,30 +410,30 @@ public class HyperLogLogExample {
 }
 ```
 
-Ví dụ chỉ minh họa cách gọi `pfadd`, `pfcount`, `pfmerge` qua API Lettuce ở phiên bản có hỗ trợ. `estimateUnion` và `persistedUnionEstimate` thường rất gần nhau khi hai phép tính dùng cùng tập dữ liệu; cả hai vẫn là ước lượng.
+This example only demonstrates calling `pfadd`, `pfcount`, and `pfmerge` through a supported Lettuce API version. `estimateUnion` and `persistedUnionEstimate` are usually very close when both calculations use the same dataset; both remain estimates.
 
-Trong ứng dụng thực tế:
+In real applications:
 
-1. **Chuẩn hóa ID ở điểm thu nhận:** cùng người dùng phải luôn được gửi bằng cùng biểu diễn, ví dụ `user:42`, không lẫn `42`, `USER:42` hay email thay đổi.
-2. **Tách tenant và phạm vi thống kê:** dùng key có prefix ổn định, tránh gộp nhầm ID giữa hai hệ thống khác nghĩa.
-3. **Có chính sách data retention:** tạo key theo ngày, đặt TTL và chỉ merge những nguồn thuộc đúng cửa sổ báo cáo.
-4. **Chọn khi nào tạo hợp:** nếu dashboard hỏi nhiều lần cùng một hợp ổn định, duy trì sketch tổng hợp có kiểm soát; nếu chỉ hỏi thỉnh thoảng, `PFCOUNT` nhiều nguồn có thể đơn giản hơn.
-5. **Theo dõi lỗi và độ trễ:** timeout, reconnect, khả năng ghi lặp lại và tính nhất quán khi sự kiện đến muộn; thao tác HLL không thay thế độ tin cậy của pipeline dữ liệu.
-6. **Dùng cấu hình bảo mật đầy đủ:** TLS, ACL, kết nối đúng endpoint, timeout và giới hạn nguồn dữ liệu; tránh ghi nguyên văn ID nhạy cảm vào log.
+1. **Normalize IDs at ingestion:** the same user must always be sent with the same representation, such as `user:42`, without mixing `42`, `USER:42`, or mutable emails.
+2. **Isolate tenants and metric scopes:** use keys with stable prefixes to avoid accidentally merging IDs from two differently defined systems.
+3. **Establish a data retention policy:** create daily keys, set TTLs, and merge only sources belonging to the intended reporting window.
+4. **Choose when to persist unions:** if dashboards repeatedly query the same stable union, maintain a controlled aggregated sketch; if queried occasionally, multi-source `PFCOUNT` may be simpler.
+5. **Monitor errors and latency:** timeouts, reconnects, duplicate-write tolerance, and consistency with late events; HLL operations do not replace data pipeline reliability.
+6. **Use complete security configurations:** TLS, ACLs, proper endpoint connections, timeouts, and input limits; avoid logging raw sensitive IDs.
 
-## 12. Độ phức tạp và điểm cần đo hiệu năng
+## 12. Complexity and Performance Measurement Points
 
-| Lệnh | Công việc chính | Đặc trưng chi phí |
+| Command | Primary Work | Cost Characteristics |
 | --- | --- | --- |
-| `PFADD key element` | Băm phần tử và cập nhật sketch. | Nhỏ, gần hằng số theo kích thước HLL cho mỗi element; phụ thuộc kích thước input. |
-| `PFADD key e1 ... eM` | Xử lý `M` element. | Tăng theo số element. |
-| `PFCOUNT key` | Ước lượng cardinality của một HLL. | Bộ nhớ sketch có giới hạn nhỏ; Redis có thể tận dụng cached estimate. |
-| `PFCOUNT key1 ... keyN` | Tổng hợp tạm sketch từ `N` nguồn để ước lượng hợp. | Tăng theo số sketch nguồn và lượng dữ liệu nội bộ cần xử lý. |
-| `PFMERGE dest src1 ... srcN` | Gộp sketch và ghi vào key đích. | Tăng theo số nguồn; có thêm chi phí ghi key đích. |
+| `PFADD key element` | Hashes element and updates sketch. | Small, near constant relative to HLL size per element; depends on input size. |
+| `PFADD key e1 ... eM` | Processes `M` elements. | Grows with number of elements. |
+| `PFCOUNT key` | Estimates cardinality of one HLL. | Sketch memory is small and bounded; Redis may leverage cached estimate. |
+| `PFCOUNT key1 ... keyN` | Temporarily aggregates sketches from `N` sources to estimate union. | Grows with number of source sketches and internal data processed. |
+| `PFMERGE dest src1 ... srcN` | Merges sketches and writes to destination key. | Grows with number of sources; adds destination write cost. |
 
-Đừng đồng nhất chi phí xử lý lệnh trên server với độ trễ end-to-end của ứng dụng Java: số lượng round-trip, độ dài danh sách tham số, tải Redis, network và cấu hình client vẫn đáng kể.
+Do not equate server-side command execution cost with end-to-end Java application latency: round trips, argument list lengths, Redis load, network, and client settings remain significant.
 
-Quan sát khi cần:
+Inspect when needed:
 
 ```redis
 INFO commandstats
@@ -442,30 +442,30 @@ MEMORY USAGE lab:hll:week
 TTL lab:hll:week
 ```
 
-`INFO commandstats` tổng hợp số lần và thời gian xử lý lệnh trên server theo phiên bản/cấu hình; không tự phân biệt một câu `PFCOUNT` đơn key với câu nhiều key theo chi tiết nghiệp vụ. Muốn đánh giá thật, đo trên số lượng HLL, tần suất ghi, số nguồn merge và môi trường gần production; quan sát p95/p99 latency cùng bộ nhớ/CPU.
+`INFO commandstats` aggregates call counts and server execution times according to version/configuration; it does not automatically distinguish a single-key `PFCOUNT` from a multi-key call by business detail. For real evaluation, benchmark with production-like HLL counts, write rates, and merge source counts; observe p95/p99 latency alongside memory and CPU.
 
-## 13. Sai lầm thường gặp và cách chẩn đoán
+## 13. Common Mistakes and Diagnosis
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `PFADD` trả `0` nên ứng dụng kết luận user đã tồn tại. | `0` chỉ nói sketch không đổi, không chứng minh trùng member. | Không dùng `PFADD` thay cho kiểm tra membership chính xác. |
-| `PFADD` trả `1` nhưng số `PFCOUNT` không tăng đúng một. | Giá trị trả không phải số user mới; estimate có sai số. | Phân biệt thay đổi register với thay đổi cardinality ước lượng. |
-| Tổng số unique ba ngày nhỏ hơn tổng `PFCOUNT` từng ngày. | Có user xuất hiện ở nhiều ngày. | Dùng `PFCOUNT` đa key hoặc `PFMERGE` để lấy hợp. |
-| Merge lại nhưng key đích giữ user của kỳ cũ. | HLL đích đã tồn tại và nội dung của nó được gộp. | Dùng key đích cho từng kỳ, có kế hoạch tái tạo và TTL. |
-| `TYPE` trả `string` thay vì `hyperloglog`. | HLL là biểu diễn đặc biệt trên Redis String. | Đây là hành vi bình thường; không ghi đè bằng `SET`. |
-| Redis báo dữ liệu HLL không hợp lệ. | Key chứa String thường hoặc nội dung đã bị ghi đè/hỏng. | Xác minh loại key, nguồn ghi, tách namespace cho HLL. |
-| HLL trả kết quả khác số Set chính xác. | Sai số thống kê hoặc khác biệt định danh/pipeline. | So sánh cùng tập dữ liệu đầu vào và định nghĩa unique, đánh giá sai số. |
-| Không thể hỏi user X có tồn tại hay xóa user X. | Sketch không lưu danh sách member. | Dùng Set/DB gốc, hoặc dựng lại HLL đã lọc khi cần. |
-| `PFCOUNT` nhiều key báo `CROSSSLOT`. | Key nguồn ở các hash slot khác nhau trong Cluster. | Thiết kế hash tag hoặc tổng hợp ngoài một lệnh đa key. |
-| Key HLL không tự mất khi sang ngày mới. | Không đặt TTL; mốc thời gian trong tên key không phải TTL. | Đặt retention phù hợp cho key. |
-| Dashboard dùng số HLL làm căn cứ thanh toán chính xác. | HLL là ước lượng, không có cam kết sai số tuyệt đối. | Tách báo cáo analytics gần đúng khỏi số liệu quyết toán. |
-| Có 100.000 HLL nhỏ nên bộ nhớ tổng tăng nhiều. | Mỗi key có sketch và overhead riêng. | Dự toán tổng key count, kích thước và chiến lược gom/retention. |
+| `PFADD` returns `0` so the app concludes the user already exists. | `0` only means the sketch did not change, not proof of duplicate membership. | Do not use `PFADD` in place of exact membership checking. |
+| `PFADD` returns `1` but `PFCOUNT` does not increase by exactly one. | Return value is not new user count; estimate has error. | Distinguish register changes from estimated cardinality changes. |
+| Three-day unique count is less than the sum of daily `PFCOUNT`s. | Some users appeared on multiple days. | Use multi-key `PFCOUNT` or `PFMERGE` to obtain the union. |
+| Re-merging retains users from the previous period in the destination key. | Destination HLL already existed and its contents were merged. | Use per-period destination keys with a rebuild plan and TTL. |
+| `TYPE` returns `string` instead of `hyperloglog`. | HLL is a special representation over Redis String. | This is normal behavior; do not overwrite with `SET`. |
+| Redis reports invalid HLL data. | Key holds a normal String or contents were overwritten/corrupted. | Verify key type, writers, and isolate HLL namespaces. |
+| HLL returns a different result from exact Set count. | Statistical error or identifier/pipeline discrepancy. | Compare identical input sets and uniqueness definitions; evaluate error. |
+| Cannot check if user X exists or remove user X. | Sketch does not store a member list. | Use Set/source DB, or rebuild a filtered HLL when needed. |
+| Multi-key `PFCOUNT` returns `CROSSSLOT`. | Source keys lie in different hash slots in Cluster. | Design hash tags or aggregate outside a single multi-key command. |
+| HLL key does not vanish at midnight. | No TTL set; a date in the key name is not a TTL. | Set appropriate retention on the key. |
+| Dashboard uses HLL counts as exact billing basis. | HLL is an estimate without absolute error guarantees. | Separate approximate analytics reports from settlement figures. |
+| Having 100,000 small HLLs increases total memory significantly. | Each key has its own sketch and overhead. | Forecast total key count, size, and aggregation/retention strategy. |
 
-## 14. Bài thực hành trên Redis thử nghiệm
+## 14. Practice Lab on Test Redis
 
-Chỉ thực hiện với các key `lab:` được kiểm soát; tránh xóa những key đang phục vụ ứng dụng khác. Trước khi thực hành, nhớ rằng kết quả HLL có thể **không đúng tuyệt đối** với số lượng thực.
+Run only against controlled `lab:` keys; avoid deleting keys serving other applications. Before practicing, keep in mind that HLL results may **not be strictly exact** compared to true counts.
 
-### Bài A — Phân biệt `PFADD` và đếm distinct
+### Exercise A — Distinguish `PFADD` from Distinct Counting
 
 ```redis
 PFADD lab:practice:hll:a user:1 user:2 user:1
@@ -475,9 +475,9 @@ PFADD lab:practice:hll:a user:3
 PFCOUNT lab:practice:hll:a
 ```
 
-Trả lời: tại sao không thể coi kết quả `PFADD` là số user mới? Vì sao `PFCOUNT` thường gần 2 rồi gần 3, dù các lệnh `PFADD` nhận tổng số element lớn hơn?
+Answer: why can't the return value of `PFADD` be treated as the count of new users? Why does `PFCOUNT` usually return near 2 and then near 3, even though the `PFADD` commands received more total elements?
 
-### Bài B — So sánh `PFCOUNT` của từng ngày và phép hợp
+### Exercise B — Compare Daily `PFCOUNT` and Union
 
 ```redis
 PFADD lab:practice:hll:day1 u:a u:b u:c
@@ -487,9 +487,9 @@ PFCOUNT lab:practice:hll:day2
 PFCOUNT lab:practice:hll:day1 lab:practice:hll:day2
 ```
 
-Hãy vẽ sơ đồ Venn cho hai tập ID thực tế. Kỳ vọng về số distinct của hợp là bao nhiêu? Giải thích vì sao cộng hai estimate đơn lẻ là sai khi `u:b` và `u:c` xuất hiện ở cả hai ngày.
+Draw a Venn diagram for the two actual ID sets. What is the expected distinct count of the union? Explain why adding the two individual estimates is wrong when `u:b` and `u:c` appear on both days.
 
-### Bài C — Tạo sketch tổng hợp bằng `PFMERGE`
+### Exercise C — Create an Aggregated Sketch with `PFMERGE`
 
 ```redis
 PFMERGE lab:practice:hll:union lab:practice:hll:day1 lab:practice:hll:day2
@@ -498,36 +498,36 @@ TYPE lab:practice:hll:union
 MEMORY USAGE lab:practice:hll:union
 ```
 
-So sánh estimate của `lab:practice:hll:union` với `PFCOUNT` trên hai key nguồn. Sau đó thử thêm một ID mới vào key union, kiểm tra `PFCOUNT` và giải thích vì sao key union có thể tiếp tục được cập nhật.
+Compare the estimate of `lab:practice:hll:union` with `PFCOUNT` across the two source keys. Then try adding a new ID to the union key, check `PFCOUNT`, and explain why the union key can continue to be updated.
 
-### Bài D — Chọn mô hình cho dữ liệu lớn
+### Exercise D — Modeling for Large-Scale Data
 
-Một hệ thống Java có 40 triệu sự kiện truy cập mỗi ngày nhưng chỉ khoảng 2 triệu user duy nhất. Cần dashboard báo số unique theo ngày/tuần, còn hệ thống trao thưởng chỉ cho phép một user nhận thưởng một lần.
+A Java system has 40 million access events per day but only about 2 million unique users. A dashboard needs daily/weekly unique counts, while a reward system allows each user to claim a reward only once.
 
-Đề xuất:
+Propose:
 
-1. Cấu trúc Redis dùng để ước lượng unique cho dashboard.
-2. Cấu trúc hoặc database dùng để quyết định chính xác người đã nhận thưởng.
-3. Key pattern theo ngày, chính sách TTL và cách kết hợp thành báo cáo tuần.
-4. Cách xử lý dữ liệu đến muộn hoặc một user xuất hiện ở nhiều ngày.
-5. Rủi ro khi dùng `PFADD` trả `1` làm bằng chứng “lần đầu”.
-6. Nếu chạy Redis Cluster, cách bố trí slot để merge và đánh đổi tải của một hash tag.
+1. The Redis structure used to estimate uniques for the dashboard.
+2. The structure or database used to accurately decide who has already claimed a reward.
+3. Daily key pattern, TTL policy, and how to combine them into weekly reports.
+4. How to handle late-arriving data or a user appearing across multiple days.
+5. Risks of using `PFADD` returning `1` as proof of “first time.”
+6. If running Redis Cluster, how to place slots for merging and the load trade-off of a single hash tag.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. `PFADD` trả `1` có đồng nghĩa đã phát hiện chính xác một ID mới không?
-2. `PFCOUNT a b` trả tổng hai estimate hay estimate của **hợp**?
-3. `PFMERGE` trả cardinality hay một trạng thái hoàn thành? Muốn lấy cardinality của đích phải gọi lệnh nào?
-4. Vì sao kết quả `PFCOUNT` có thể khác `SCARD` trên cùng tập ID?
-5. HLL có thể cho biết danh sách người dùng đã quan sát hoặc loại một user đơn lẻ không?
-6. Vì sao hai user có thể bị đếm thành hai giá trị dù là cùng người thực, bất kể thuật toán HLL đúng?
-7. Tại sao một sketch HLL có thể có kích thước gần cố định khi số unique tăng rất lớn?
-8. `PFMERGE` vào key đích đã tồn tại có thể gây vấn đề gì cho thống kê cửa sổ 7 ngày?
-9. Nếu cần phép hợp hai key HLL trong Redis Cluster, yêu cầu hash slot là gì?
-10. Vì sao HLL không nên là nguồn duy nhất để thực hiện nghĩa vụ thanh toán, giới hạn quota hoặc quyền truy cập?
+1. Does `PFADD` returning `1` guarantee that a new ID was accurately detected?
+2. Does `PFCOUNT a b` return the sum of two estimates or the estimate of their **union**?
+3. Does `PFMERGE` return cardinality or a completion status? Which command must be called to get the destination's cardinality?
+4. Why can `PFCOUNT` differ from `SCARD` on the same set of IDs?
+5. Can HLL return the list of observed users or remove a single user?
+6. Why might two users be counted as two values even if they are the same real person, regardless of HLL algorithm correctness?
+7. Why can an HLL sketch have nearly fixed size when the number of uniques grows very large?
+8. What problem can `PFMERGE` into a pre-existing destination key cause for 7-day window statistics?
+9. If you need the union of two HLL keys in Redis Cluster, what is the hash slot requirement?
+10. Why should HLL not be the sole source for billing obligations, quota limits, or access control?
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**`PFADD` cập nhật sketch**, không xác nhận chính xác member mới; **`PFCOUNT` trả số lượng phân biệt ước lượng** của một hoặc nhiều sketch; **`PFMERGE` lưu hợp các sketch vào key đích**. HLL dùng bộ nhớ nhỏ và gần cố định, đánh đổi bằng sai số thống kê cùng việc không hỗ trợ liệt kê, kiểm tra thành viên hay xóa riêng một element.
+**`PFADD` updates a sketch**, without confirming exact new members; **`PFCOUNT` returns the estimated distinct count** of one or more sketches; **`PFMERGE` saves the union of sketches into a destination key**. HLL uses small, nearly constant memory in exchange for statistical error and the lack of listing, membership checking, or individual element deletion.
 
-Khi thiết kế Redis cho analytics trong ứng dụng Java, hãy chuẩn hóa định danh, tách key theo giai đoạn/tenant, hiểu rõ TTL cấp key và tình huống đích merge đã có dữ liệu. Với Redis Cluster, lệnh hợp nhiều key cần bố trí cùng hash slot hoặc chọn chiến lược tổng hợp riêng. **Dùng HyperLogLog cho số liệu gần đúng; dùng Set hoặc nguồn dữ liệu có tính duy nhất chính xác khi nghiệp vụ đòi kết quả tuyệt đối.**
+When designing Redis for analytics in Java applications, normalize identifiers, isolate keys by period/tenant, understand key-level TTLs, and account for pre-existing merge destinations. With Redis Cluster, multi-key union commands require co-located hash slots or a separate aggregation strategy. **Use HyperLogLog for approximate metrics; use Set or an exact-uniqueness data store when business requirements demand absolute precision.**

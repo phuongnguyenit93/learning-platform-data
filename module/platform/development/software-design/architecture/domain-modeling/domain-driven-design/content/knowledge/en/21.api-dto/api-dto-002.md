@@ -1,14 +1,14 @@
-# Ánh xạ yêu cầu bên ngoài sang ý định nghiệp vụ
+# Mapping External Requests to Business Intent
 
-Trong Domain-Driven Design (DDD), API là ranh giới giao tiếp giữa hệ thống với client, đối tác hoặc một thành phần bên ngoài. Dữ liệu gửi đến qua HTTP thường được thiết kế theo nhu cầu của giao thức: JSON field, path parameter, query parameter, header và mã trạng thái. Domain Model lại diễn đạt ngôn ngữ nghiệp vụ: xác nhận đơn hàng, đổi địa chỉ giao, giữ chỗ tồn kho hoặc đăng ký thành viên.
+In Domain-Driven Design (DDD), an API is the communication boundary between the system and a client, partner, or external component. Data sent over HTTP is typically designed around protocol needs: JSON fields, path parameters, query parameters, headers, and status codes. The Domain Model, by contrast, expresses the business language: confirming an order, changing a delivery address, reserving inventory, or registering a membership.
 
-**Ánh xạ yêu cầu bên ngoài sang ý định nghiệp vụ** là quá trình chuyển dữ liệu ở ranh giới API thành một Command hoặc Query có ý nghĩa trong Application Layer. Quá trình này cần làm rõ client đang muốn thực hiện hành động gì, dữ liệu nào là đầu vào, dữ liệu nào đến từ danh tính đã xác thực, và quy tắc nào thuộc trách nhiệm của domain.
+**Mapping external requests to business intent** is the process of translating data at the API boundary into a meaningful Command or Query in the Application Layer. This process must clarify what action the client wants to perform, which data is input, which data comes from the authenticated identity, and which rules belong to the domain.
 
-Một API request không nên được chuyển nguyên xi thành Entity hoặc Aggregate. DTO mô tả hợp đồng giao tiếp; Command mô tả ý định mà ứng dụng cần thực hiện; Aggregate bảo vệ quy tắc nghiệp vụ khi ý định đó được thực thi. Giữ rõ các vai trò này giúp API có thể thay đổi mà không làm domain model bị chi phối bởi cấu trúc JSON hoặc framework web.
+An API request should not be converted verbatim into an Entity or Aggregate. A DTO describes the communication contract; a Command describes the intent the application needs to carry out; an Aggregate protects business rules when that intent is executed. Keeping these roles distinct allows the API to change without letting JSON structure or web frameworks dictate the domain model.
 
-## 1. Từ HTTP request đến hành vi nghiệp vụ
+## 1. From HTTP Request to Business Behavior
 
-Một request đi qua nhiều lớp trước khi tạo ra thay đổi trong domain:
+A request passes through several layers before producing a change in the domain:
 
     HTTP request
         |
@@ -39,68 +39,68 @@ Một request đi qua nhiều lớp trước khi tạo ra thay đổi trong doma
         v
     HTTP response
 
-Mỗi bước có một nhiệm vụ:
+Each step has a specific responsibility:
 
-- **HTTP request:** mang dữ liệu theo giao thức và hợp đồng API.
-- **Request DTO:** biểu diễn cấu trúc dữ liệu bên ngoài sau khi deserialize.
-- **Command:** biểu diễn ý định thực hiện một hành động nghiệp vụ.
-- **Application Handler:** điều phối use case và các dependency cần thiết.
-- **Domain Model:** kiểm tra và thực thi quy tắc nghiệp vụ.
-- **Response DTO:** biểu diễn dữ liệu được phép trả ra ngoài theo hợp đồng API.
+- **HTTP request:** carries data according to the protocol and API contract.
+- **Request DTO:** represents the external data structure after deserialization.
+- **Command:** represents the intent to perform a business action.
+- **Application Handler:** orchestrates the use case and required dependencies.
+- **Domain Model:** checks and executes business rules.
+- **Response DTO:** represents the data allowed to be returned externally under the API contract.
 
-Ví dụ, client gửi yêu cầu xác nhận đơn hàng:
+For example, a client sends an order confirmation request:
 
     POST /api/orders/ORD-123/confirmation
 
     {
-      "confirmationNote": "Khách đã xác nhận địa chỉ",
+      "confirmationNote": "Customer confirmed address",
       "expectedVersion": 7
     }
 
-Request DTO có thể mang confirmationNote và expectedVersion. Adapter lấy OrderId từ path, lấy người thực hiện từ security context, rồi tạo command:
+The Request DTO may carry `confirmationNote` and `expectedVersion`. The adapter extracts `OrderId` from the path, gets the actor from the security context, and creates the command:
 
     ConfirmOrderCommand(
         orderId = ORD-123,
         actorId = USER-42,
-        note = "Khách đã xác nhận địa chỉ",
+        note = "Customer confirmed address",
         expectedVersion = 7
     )
 
-Command thể hiện rõ hành động cần thực hiện và dữ liệu cần cho use case. Handler sẽ nạp Order, kiểm tra quyền và version theo chính sách, gọi order.confirm(...), sau đó lưu kết quả.
+The Command clearly expresses the action to perform and the data needed for the use case. The Handler loads the Order, checks permissions and version according to policy, calls `order.confirm(...)`, and saves the result.
 
-Client không được gửi trạng thái mới như CONFIRMED rồi yêu cầu server gán thẳng vào Aggregate. Client gửi ý định; domain quyết định trạng thái có thể chuyển đổi hay không.
+The client must not send a new status like `CONFIRMED` and tell the server to assign it directly to the Aggregate. The client sends an intent; the domain decides whether the state transition is allowed.
 
-## 2. Phân biệt Request DTO, Command và Domain Model
+## 2. Distinguishing Request DTO, Command, and Domain Model
 
-Ba khái niệm này thường có dữ liệu giống nhau một phần, nhưng phục vụ các mục đích khác nhau.
+These concepts often share some data, yet serve different purposes.
 
-| Thành phần | Mục đích | Ví dụ |
+| Component | Purpose | Example |
 |---|---|---|
-| Request DTO | Mô tả payload của API | ConfirmOrderRequest |
-| Command | Diễn đạt ý định của use case | ConfirmOrderCommand |
-| Domain Entity/Aggregate | Giữ state và bảo vệ hành vi nghiệp vụ | Order |
-| Value Object | Biểu diễn giá trị miền có quy tắc | OrderId, Money, DeliveryAddress |
-| Response DTO | Mô tả dữ liệu trả về client | OrderConfirmationResponse |
+| Request DTO | Describe the API payload | ConfirmOrderRequest |
+| Command | Express the intent of the use case | ConfirmOrderCommand |
+| Domain Entity/Aggregate | Hold state and protect business behavior | Order |
+| Value Object | Represent a domain value with rules | OrderId, Money, DeliveryAddress |
+| Response DTO | Describe data returned to the client | OrderConfirmationResponse |
 
-### Request DTO thuộc ranh giới giao tiếp
+### Request DTO Belongs to the Communication Boundary
 
-DTO có thể thay đổi theo phiên bản API hoặc theo client. Ví dụ một API có thể dùng tên field deliveryAddress, trong khi domain model dùng ShippingAddress. Một API khác có thể gửi provinceCode và wardCode; domain lại cần một Address Value Object đã được chuẩn hóa.
+A DTO may vary by API version or by client. For example, one API might use the field name `deliveryAddress`, while the domain model uses `ShippingAddress`. Another API might send `provinceCode` and `wardCode`, whereas the domain needs a normalized `Address` Value Object.
 
-DTO có thể có:
+A DTO may have:
 
-- Field name theo quy ước JSON.
-- Kiểu dữ liệu thuận tiện cho serialization.
-- Annotation validation của framework.
-- Field chỉ dành cho tương thích ngược.
-- Cấu trúc lồng nhau phù hợp với trải nghiệm client.
+- Field names following JSON conventions.
+- Data types convenient for serialization.
+- Framework validation annotations.
+- Fields included solely for backward compatibility.
+- Nested structures tailored to the client experience.
 
-Không nên để những chi tiết này trở thành cấu trúc bắt buộc của domain.
+These details should not become mandatory structures of the domain.
 
-### Command thuộc Application Layer
+### Command Belongs to the Application Layer
 
-Command thể hiện một yêu cầu thực hiện use case. Nó thường bất biến và chỉ chứa dữ liệu cần thiết để handler điều phối hành động.
+A Command expresses a request to execute a use case. It is usually immutable and contains only the data needed for the handler to orchestrate the action.
 
-Ví dụ:
+Example:
 
     public record ChangeDeliveryAddressCommand(
             OrderId orderId,
@@ -109,49 +109,49 @@ Ví dụ:
             long expectedVersion
     ) {}
 
-Command không nhất thiết phải giống Request DTO. Command có thể dùng kiểu miền như OrderId và DeliveryAddress thay vì String và nested JSON object. Nó cũng có thể chứa actor hoặc tenant đã được xác thực từ security context.
+A Command does not have to mirror the Request DTO. A Command can use domain types such as `OrderId` and `DeliveryAddress` instead of `String` and nested JSON objects. It can also carry the authenticated actor or tenant from the security context.
 
-### Domain Model không nhận DTO làm tham số
+### The Domain Model Does Not Accept DTOs as Parameters
 
-Một thiết kế dễ gây phụ thuộc là:
+A design that easily introduces coupling is:
 
     order.updateFrom(requestDto);
 
-Cách này khiến Aggregate biết về API contract và có thể vô tình cho phép client quyết định field nào được cập nhật. Thay vào đó, application mapper chuyển DTO thành command và các kiểu miền; handler gọi hành vi có tên nghiệp vụ:
+This makes the Aggregate aware of the API contract and can accidentally allow the client to decide which fields get updated. Instead, the application mapper converts the DTO into a command and domain types; the handler calls a behavior named in business terms:
 
     order.changeDeliveryAddress(newAddress);
 
-Domain model nhận ý định và dữ liệu đã được chuyển về ngôn ngữ miền.
+The domain model receives intent and data already translated into the domain language.
 
-## 3. Xác định ý định thay vì ánh xạ từng field máy móc
+## 3. Identify Intent Instead of Mechanically Mapping Every Field
 
-Một lỗi phổ biến là xem API mapping như việc sao chép mọi field từ request sang entity:
+A common mistake is treating API mapping as copying every field from the request to the entity:
 
     request.id        -> entity.id
     request.status    -> entity.status
     request.total     -> entity.total
     request.createdAt -> entity.createdAt
 
-Cách này biến API thành công cụ sửa trực tiếp state và có thể cho phép client thay đổi những dữ liệu chỉ server hoặc domain được quyền quyết định.
+This turns the API into a direct state-editing tool and can let clients alter data that only the server or domain is authorized to decide.
 
-Hãy bắt đầu bằng câu hỏi: **Client đang yêu cầu nghiệp vụ nào?**
+Start by asking: **What business operation is the client requesting?**
 
-Ví dụ:
+Examples:
 
-| Request bên ngoài | Ý định nghiệp vụ | Hành vi domain phù hợp |
+| External Request | Business Intent | Appropriate Domain Behavior |
 |---|---|---|
-| POST /orders | Đặt một đơn hàng | Order.place(...) |
-| POST /orders/{id}/confirmation | Xác nhận đơn | order.confirm(...) |
-| POST /orders/{id}/cancellation | Hủy đơn | order.cancel(reason) |
-| PUT /orders/{id}/delivery-address | Đổi địa chỉ giao | order.changeDeliveryAddress(address) |
-| POST /inventory/{id}/reservations | Giữ một số lượng hàng | inventory.reserve(quantity) |
-| POST /memberships | Đăng ký thành viên | Membership.register(...) |
+| POST /orders | Place an order | Order.place(...) |
+| POST /orders/{id}/confirmation | Confirm an order | order.confirm(...) |
+| POST /orders/{id}/cancellation | Cancel an order | order.cancel(reason) |
+| PUT /orders/{id}/delivery-address | Change delivery address | order.changeDeliveryAddress(address) |
+| POST /inventory/{id}/reservations | Reserve a quantity of stock | inventory.reserve(quantity) |
+| POST /memberships | Register a membership | Membership.register(...) |
 
-HTTP method và URL là cách biểu diễn hành động ở giao thức. Command name nên phản ánh use case bằng ngôn ngữ nghiệp vụ. Không phải lúc nào một endpoint cũng tương ứng một method domain, nhưng mapping cần có ý nghĩa rõ ràng.
+The HTTP method and URL are how the action is expressed at the protocol level. The Command name should reflect the use case in business language. Not every endpoint maps one-to-one to a single domain method, but the mapping must have clear meaning.
 
-## 4. Thiết kế Request DTO theo hợp đồng API
+## 4. Designing Request DTOs Around the API Contract
 
-Request DTO nên phản ánh dữ liệu mà client được phép gửi. Ví dụ:
+A Request DTO should reflect the data the client is permitted to send. Example:
 
 ~~~json
 {
@@ -166,15 +166,15 @@ Request DTO nên phản ánh dữ liệu mà client được phép gửi. Ví d�
     }
   ],
   "deliveryAddress": {
-    "line1": "12 Nguyễn Huệ",
+    "line1": "12 Nguyen Hue",
     "wardCode": "W-01",
     "cityCode": "HCM"
   },
-  "customerNote": "Gọi trước khi giao"
+  "customerNote": "Call before delivery"
 }
 ~~~
 
-Một DTO Java có thể là:
+A Java DTO might look like:
 
     public record PlaceOrderRequest(
             @NotEmpty List<@Valid PlaceOrderLineRequest> items,
@@ -193,24 +193,24 @@ Một DTO Java có thể là:
             @NotBlank String cityCode
     ) {}
 
-Các annotation như NotEmpty, Positive và Size giúp kiểm tra hình dạng và ràng buộc đầu vào ở API boundary. Chúng không thay thế quy tắc domain như sản phẩm có được bán hay không, địa chỉ có phục vụ được không hoặc số lượng có vượt giới hạn đặt hàng không.
+Annotations such as `NotEmpty`, `Positive`, and `Size` validate input shape and constraints at the API boundary. They do not replace domain rules such as whether a product is available for sale, whether an address is serviceable, or whether the quantity exceeds an order limit.
 
-DTO nên tránh chứa những field client không được phép quyết định, ví dụ:
+DTOs should avoid including fields the client is not allowed to decide, for example:
 
-- orderStatus
-- approvedBy
-- createdAt
-- totalAmount
-- paymentState
-- internalRiskScore
+- `orderStatus`
+- `approvedBy`
+- `createdAt`
+- `totalAmount`
+- `paymentState`
+- `internalRiskScore`
 
-Những giá trị này được domain hoặc server tính toán, lấy từ identity đã xác thực, hoặc cập nhật qua use case riêng.
+These values are computed by the domain or server, obtained from the authenticated identity, or updated through a separate use case.
 
-## 5. Chuyển kiểu dữ liệu thô thành Value Object
+## 5. Converting Raw Types into Value Objects
 
-API thường nhận dữ liệu ở dạng String, number hoặc nested object. Domain Model nên dùng kiểu miền để biểu diễn giá trị có ý nghĩa và quy tắc riêng.
+APIs typically receive data as `String`, numbers, or nested objects. The Domain Model should use domain types to represent values that have specific meaning and rules.
 
-Ví dụ, productId từ JSON là String nhưng domain có thể dùng ProductId:
+For example, `productId` from JSON is a `String`, but the domain can use `ProductId`:
 
     public record ProductId(String value) {
         public ProductId {
@@ -220,7 +220,7 @@ Ví dụ, productId từ JSON là String nhưng domain có thể dùng ProductId
         }
     }
 
-Quantity từ request là int nhưng domain có thể dùng Value Object:
+`Quantity` from the request is an `int`, but the domain can use a Value Object:
 
     public record Quantity(int value) {
         public Quantity {
@@ -230,7 +230,7 @@ Quantity từ request là int nhưng domain có thể dùng Value Object:
         }
     }
 
-Money có thể gồm amount và currency thay vì dùng một số decimal đơn lẻ:
+`Money` can consist of an amount and a currency instead of using a single bare decimal number:
 
     public record Money(BigDecimal amount, Currency currency) {
         public Money {
@@ -243,26 +243,26 @@ Money có thể gồm amount và currency thay vì dùng một số decimal đơ
         }
     }
 
-Mapper chuyển đổi kiểu dữ liệu:
+The mapper converts data types:
 
     ProductId productId = new ProductId(request.productId());
     Quantity quantity = new Quantity(request.quantity());
 
-Lợi ích:
+Benefits:
 
-- Kiểu dữ liệu thể hiện rõ ngữ nghĩa.
-- Tránh truyền nhầm các ID có cùng representation.
-- Quy tắc cấu trúc được tập trung tại Value Object.
-- Domain method không cần lặp lại kiểm tra cơ bản.
-- API có thể đổi representation mà domain không cần đổi theo.
+- Data types clearly express semantics.
+- Prevents accidentally swapping IDs that share the same underlying representation.
+- Structural rules are centralized in Value Objects.
+- Domain methods do not need to repeat basic checks.
+- The API can change its representation without forcing the domain to change.
 
-Không nên biến mọi String thành một Value Object nếu không có ngữ nghĩa hoặc quy tắc cần bảo vệ. Hãy tạo kiểu miền cho những khái niệm quan trọng hoặc dễ bị dùng nhầm.
+Do not turn every `String` into a Value Object if it has no semantics or rules to protect. Create domain types for concepts that are important or easy to misuse.
 
-## 6. Mapping nested DTO thành cấu trúc domain
+## 6. Mapping Nested DTOs to Domain Structures
 
-Một request có thể chứa danh sách item hoặc object lồng nhau. Mapper cần chuyển từng phần tử thành kiểu miền và tạo command phù hợp.
+A request may contain a list of items or nested objects. The mapper needs to convert each element into domain types and construct the appropriate command.
 
-Ví dụ:
+Example:
 
     public record PlaceOrderLineCommand(
             ProductId productId,
@@ -304,49 +304,49 @@ Ví dụ:
         }
     }
 
-Trong ví dụ, CustomerId được lấy từ danh tính đã xác thực thay vì tin một customerId tùy ý trong body. Điều này ngăn client gửi ID của người khác để tạo đơn dưới danh nghĩa họ.
+In this example, `CustomerId` is taken from the authenticated identity instead of trusting an arbitrary `customerId` in the body. This prevents a client from sending someone else's ID to place an order on their behalf.
 
-Nếu use case cho phép nhân viên đặt đơn thay khách hàng, actor và customer cần được biểu diễn riêng. Application cần xác thực quyền thực hiện hành động đó.
+If the use case allows staff to place an order on behalf of a customer, the actor and customer must be represented separately. Application must verify permission to perform that action.
 
-## 7. Validation ở nhiều lớp có trách nhiệm khác nhau
+## 7. Multi-Layer Validation with Distinct Responsibilities
 
-Validation không phải một bước duy nhất. Cần phân biệt kiểm tra giao thức, cấu trúc dữ liệu, quy tắc giá trị và quy tắc nghiệp vụ.
+Validation is not a single step. Protocol checks, data structure checks, value rules, and business rules must be distinguished.
 
-| Loại kiểm tra | Ví dụ | Vị trí phù hợp |
+| Check Type | Example | Appropriate Location |
 |---|---|---|
-| Transport / parsing | JSON hợp lệ, content type, kiểu field | API adapter/framework |
-| Structural validation | Field bắt buộc, chuỗi không rỗng, độ dài tối đa | Request DTO / boundary |
-| Value Object validation | Quantity dương, email có cấu trúc hợp lệ | Value Object |
-| Use case validation | Actor có quyền chạy use case, tài nguyên tồn tại | Application Layer |
-| Domain rule | Đơn đã giao không thể hủy; sản phẩm đang bán mới được đặt | Aggregate / Domain Service |
+| Transport / parsing | Valid JSON, content type, field types | API adapter/framework |
+| Structural validation | Required field, non-empty string, max length | Request DTO / boundary |
+| Value Object validation | Positive quantity, syntactically valid email | Value Object |
+| Use case validation | Actor authorized to run use case, resource exists | Application Layer |
+| Domain rule | Delivered order cannot be cancelled; only active products can be ordered | Aggregate / Domain Service |
 | Persistence constraint | Unique key, foreign key, version | Infrastructure/database |
 
-### Boundary validation không thay thế domain validation
+### Boundary Validation Does Not Replace Domain Validation
 
-Client có thể bỏ qua validation JavaScript và gửi request trực tiếp. Vì vậy server phải kiểm tra dữ liệu.
+A client can bypass JavaScript validation and send requests directly. Therefore, the server must validate data.
 
-Tuy nhiên, ngay cả khi DTO hợp lệ, domain vẫn có thể từ chối. Ví dụ quantity là số dương nhưng sản phẩm chỉ còn 2 đơn vị, trong khi request muốn 10. Đây là kết quả nghiệp vụ, không phải lỗi cấu trúc JSON.
+However, even when a DTO is valid, the domain may still reject it. For example, quantity is a positive number, yet only 2 units remain in stock while the request asks for 10. This is a business outcome, not a JSON structure error.
 
-### Không đưa mọi lỗi vào HTTP 400
+### Do Not Put Every Error Under HTTP 400
 
-Một request sai định dạng có thể trả 400 Bad Request. Nhưng một hành động không hợp lệ theo trạng thái hiện tại có thể cần mã phản hồi khác tùy hợp đồng API, ví dụ 409 Conflict hoặc 422 Unprocessable Content.
+A malformed request can return `400 Bad Request`. However, an action invalid for the current state may need a different status code depending on the API contract, such as `409 Conflict` or `422 Unprocessable Content`.
 
-Điều quan trọng là giữ rõ loại lỗi bên trong Application/Domain rồi ánh xạ ra HTTP tại adapter.
+What matters is keeping error types clear inside Application/Domain and mapping them to HTTP at the adapter.
 
-## 8. Lấy dữ liệu từ security context, không tin body
+## 8. Taking Data from the Security Context, Not Trusting the Body
 
-Một request có thể cần thông tin về người thực hiện:
+A request may need information about the actor performing the operation:
 
 - Actor ID.
 - Customer ID.
 - Tenant ID.
-- Role hoặc scope.
+- Role or scope.
 - Correlation ID.
-- Locale hoặc timezone theo ngữ cảnh.
+- Contextual locale or timezone.
 
-Không phải mọi giá trị này đều nên đến từ JSON body. Thông tin định danh và quyền thường phải lấy từ security context đã xác thực.
+Not all of these values should come from the JSON body. Identity and permission information must generally come from the authenticated security context.
 
-Ví dụ:
+Example:
 
     @PostMapping("/orders")
     public ResponseEntity<OrderResponse> place(
@@ -365,69 +365,69 @@ Ví dụ:
                 .body(responseMapper.toResponse(result));
     }
 
-Ví dụ minh họa cách lấy actor. Trong hệ thống thật, cần phân biệt người đăng nhập, khách hàng sở hữu dữ liệu và người được ủy quyền thao tác. Chỉ biết actor đã xác thực không có nghĩa actor được phép thực hiện mọi hành động trên mọi Aggregate.
+This example illustrates how to obtain the actor. In a real system, it is necessary to distinguish the logged-in user, the customer who owns the data, and an authorized delegate. Knowing the authenticated actor alone does not mean the actor is allowed to perform every action on every Aggregate.
 
-Application layer cần thực hiện authorization theo resource và use case. Domain có thể bảo vệ một số quy tắc quyền hạn mang ý nghĩa nghiệp vụ, nhưng không nên để DTO tự quyết định quyền.
+The Application layer must enforce authorization per resource and use case. The Domain may protect certain permission rules that carry business meaning, but DTOs should never decide permissions on their own.
 
-## 9. Phân biệt dữ liệu client cung cấp và dữ liệu server quyết định
+## 9. Distinguishing Client-Provided Data from Server-Decided Data
 
-Một API request thường trộn các field mà client được phép chọn với những field server phải tính hoặc xác định.
+An API request often mixes fields the client is allowed to choose with fields the server must calculate or determine.
 
-Ví dụ đặt hàng:
+Order placement example:
 
-| Dữ liệu | Nguồn có thẩm quyền |
+| Data | Authoritative Source |
 |---|---|
-| Product ID và quantity | Client gửi, server kiểm tra |
-| Customer ID | Security context hoặc quyền đại diện đã xác thực |
-| Unit price | Pricing domain/service có thẩm quyền |
+| Product ID and quantity | Sent by client, validated by server |
+| Customer ID | Security context or verified delegation authority |
+| Unit price | Authoritative pricing domain/service |
 | Discount amount | Promotion policy |
-| Order total | Domain/application tính từ dữ liệu đã xác thực |
-| Order status | Hành vi domain quyết định |
-| CreatedAt | Clock do ứng dụng cung cấp |
+| Order total | Calculated by domain/application from verified data |
+| Order status | Decided by domain behavior |
+| CreatedAt | Provided by the application's clock |
 | Aggregate version | Persistence/concurrency mechanism |
 | Actor ID | Security context |
 
-Không nên nhận totalAmount từ client rồi lưu trực tiếp. Client có thể gửi giá tham khảo để hiển thị, nhưng server phải tính lại từ nguồn giá có thẩm quyền.
+Do not accept `totalAmount` from the client and save it directly. The client may send a reference price for display purposes, but the server must recalculate from an authoritative pricing source.
 
-Tương tự, không nên nhận status rồi gán thẳng vào entity. Muốn xác nhận đơn, client gửi command xác nhận; domain kiểm tra điều kiện và tự chuyển trạng thái.
+Similarly, do not accept `status` and assign it straight to the entity. To confirm an order, the client sends a confirm command; the domain checks conditions and transitions the status itself.
 
-## 10. Mapping dữ liệu thời gian, tiền tệ và đơn vị
+## 10. Mapping Time, Currency, and Units
 
-Một số kiểu dữ liệu có ý nghĩa phụ thuộc ngữ cảnh:
+Some data types have context-dependent meaning:
 
-### Thời gian
+### Time
 
-API có thể nhận ISO-8601 timestamp hoặc local date. Cần phân biệt:
+An API may receive an ISO-8601 timestamp or a local date. Distinguish:
 
-- Instant: một thời điểm tuyệt đối trên timeline.
-- LocalDate: ngày lịch không có timezone.
-- LocalDateTime: ngày giờ địa phương chưa gắn timezone.
-- ZonedDateTime: ngày giờ có zone.
-- Duration: khoảng thời gian.
+- `Instant`: an absolute point on the timeline.
+- `LocalDate`: a calendar date without a timezone.
+- `LocalDateTime`: a local date and time without a timezone attached.
+- `ZonedDateTime`: a date and time with a zone.
+- `Duration`: a length of time.
 
-Không nên tự chuyển LocalDate thành Instant nếu chưa xác định timezone nghiệp vụ. Ví dụ ngày hết hạn hợp đồng theo lịch địa phương có thể không tương đương thời điểm UTC lúc 00:00.
+Do not convert `LocalDate` to `Instant` without knowing the business timezone. For example, a contract expiration date on a local calendar may not correspond to `00:00` UTC.
 
-### Tiền tệ
+### Currency
 
-Nếu API nhận amount và currency, mapper nên tạo Money Value Object. Domain cần xác định rounding, scale, currency compatibility và quy tắc cộng trừ.
+If the API receives an amount and currency, the mapper should create a `Money` Value Object. The Domain must define rounding, scale, currency compatibility, and addition/subtraction rules.
 
-Không nên dùng double cho tiền vì sai số biểu diễn nhị phân có thể làm lệch kết quả.
+Do not use `double` for money because binary floating-point representation errors can skew results.
 
-### Đơn vị đo
+### Units of Measurement
 
-Nếu client gửi trọng lượng hoặc kích thước, hãy xác định đơn vị và chuẩn hóa ở boundary hoặc Value Object. Không được coi 5 là cùng ý nghĩa nếu một client gửi kilogram còn client khác gửi gram.
+If the client sends weight or dimensions, explicitly define the unit and normalize at the boundary or in a Value Object. `5` cannot be treated as having the same meaning if one client sends kilograms while another sends grams.
 
-## 11. PUT, PATCH và ý nghĩa của field bị thiếu
+## 11. PUT, PATCH, and the Meaning of Missing Fields
 
-Mapping request update cần phân biệt ba tình huống:
+Mapping update requests requires distinguishing three situations:
 
-1. Field không xuất hiện: client không yêu cầu thay đổi field đó.
-2. Field xuất hiện với null: client muốn xóa giá trị hoặc biểu diễn giá trị không có, tùy hợp đồng.
-3. Field xuất hiện với giá trị: client muốn thay đổi sang giá trị đó.
+1. Field is absent: the client is not requesting a change to that field.
+2. Field is present with `null`: the client wants to clear the value or represent no value, depending on the contract.
+3. Field is present with a value: the client wants to change it to that value.
 
-Nếu DTO dùng một field nullable thông thường, Java có thể không phân biệt field bị bỏ qua với field được gửi null sau deserialize.
+If a DTO uses a standard nullable field, Java may not distinguish an omitted field from a field sent as `null` after deserialization.
 
-Ví dụ PATCH:
+PATCH example:
 
 ~~~json
 {
@@ -435,28 +435,28 @@ Ví dụ PATCH:
 }
 ~~~
 
-Có thể mang ý nghĩa xóa ghi chú, trong khi request không có customerNote nghĩa là giữ nguyên. API cần định nghĩa rõ semantics.
+This may mean clearing the note, whereas a request omitting `customerNote` means leaving it unchanged. The API needs to define these semantics clearly.
 
-Các lựa chọn triển khai:
+Implementation options:
 
-- Dùng JSON Merge Patch hoặc JSON Patch với semantics chuẩn.
-- Dùng wrapper biểu diễn trạng thái absent/present/null.
-- Tạo request riêng cho từng hành động cụ thể.
-- Dùng command như ClearCustomerNote hoặc ChangeDeliveryAddress thay cho một PATCH tổng quát.
+- Use JSON Merge Patch or JSON Patch with standard semantics.
+- Use a wrapper representing `absent` / `present` / `null` states.
+- Create separate requests for specific actions.
+- Use commands like `ClearCustomerNote` or `ChangeDeliveryAddress` instead of a generic PATCH.
 
-Với nghiệp vụ quan trọng, command tường minh thường dễ hiểu và dễ bảo vệ hơn một DTO cho phép cập nhật mọi field.
+For important business operations, explicit commands are usually easier to understand and safer to protect than a DTO that allows updating any field.
 
-## 12. Mapping không nên biến thành mass assignment
+## 12. Mapping Should Not Become Mass Assignment
 
-Mass assignment xảy ra khi hệ thống tự động bind mọi field request vào object persistence/domain mà không kiểm soát field nào được phép thay đổi.
+Mass assignment occurs when the system automatically binds every request field onto a persistence/domain object without controlling which fields may be modified.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
     BeanUtils.copyProperties(request, order);
 
-Nếu request chứa status, approved, total hoặc customerId, các field đó có thể bị ghi đè ngoài ý muốn. Ngay cả khi DTO hiện tại không chứa chúng, việc thêm field mới sau này có thể vô tình mở rộng quyền ghi.
+If the request contains `status`, `approved`, `total`, or `customerId`, those fields may be overwritten unintentionally. Even if the current DTO does not contain them, adding a new field later can accidentally expand write permissions.
 
-Cách an toàn hơn là mapping tường minh:
+A safer approach is explicit mapping:
 
     ChangeCustomerNoteCommand command =
             new ChangeCustomerNoteCommand(
@@ -466,46 +466,46 @@ Cách an toàn hơn là mapping tường minh:
 
     order.changeCustomerNote(command.note());
 
-Chỉ những dữ liệu thuộc ý định của use case mới được đưa vào command. Domain method quyết định field nào có thể thay đổi và trong trạng thái nào.
+Only data belonging to the use case's intent is put into the command. The domain method decides which fields can change and in what state.
 
-## 13. Phiên bản API và chống phụ thuộc ngược
+## 13. API Versioning and Preventing Reverse Coupling
 
-API có thể phát triển theo thời gian. Client cũ có thể gửi field cũ, client mới gửi field mới hoặc một field được đổi tên.
+APIs evolve over time. Older clients may send old fields, while newer clients send new fields or renamed fields.
 
-Không nên để API version quyết định cấu trúc Domain Model. Thay vào đó:
+Do not let API versions dictate the structure of the Domain Model. Instead:
 
     API v1 DTO ----\
                     +--> Application Command --> Domain Model
     API v2 DTO ----/
 
-Hai DTO khác nhau có thể được ánh xạ về cùng một command nếu ý nghĩa nghiệp vụ giống nhau.
+Two different DTOs can map to the same command if their business meaning is identical.
 
-Ví dụ:
+For example:
 
-- API v1 gửi provinceName.
-- API v2 gửi provinceCode.
-- Application mapper của từng phiên bản chuẩn hóa về DeliveryAddress theo mô hình miền hiện tại.
+- API v1 sends `provinceName`.
+- API v2 sends `provinceCode`.
+- Each version's application mapper normalizes it to `DeliveryAddress` according to the current domain model.
 
-Nếu semantics khác nhau, có thể cần command hoặc use case riêng. Không nên ép hai payload có ý nghĩa khác nhau vào một command chỉ để giảm số class.
+If semantics differ, separate commands or use cases may be needed. Do not force two payloads with different meanings into a single command just to reduce the number of classes.
 
-### Tương thích ngược
+### Backward Compatibility
 
-Khi đổi API contract:
+When changing an API contract:
 
-- Giữ field cũ trong giai đoạn deprecation nếu cần.
-- Xác định precedence khi client gửi cả field cũ và mới.
-- Không âm thầm đổi ý nghĩa field.
-- Chuẩn hóa dữ liệu trước khi tạo command.
-- Ghi rõ version và lỗi validation theo hợp đồng.
-- Kiểm thử mapping của từng API version.
+- Keep old fields during a deprecation period if needed.
+- Define precedence when a client sends both old and new fields.
+- Never silently change a field's meaning.
+- Normalize data before creating a command.
+- Document versions and validation errors in the contract.
+- Test the mapping for each API version.
 
-DTO là biên chống thay đổi giữa giao thức bên ngoài và mô hình bên trong. Một API thay đổi không nhất thiết phải làm domain thay đổi.
+A DTO acts as a buffer against change between external protocols and the internal model. An API change does not necessarily require the domain to change.
 
-## 14. Ánh xạ kết quả nghiệp vụ sang HTTP response
+## 14. Mapping Business Results to HTTP Responses
 
-Mapping không chỉ diễn ra theo chiều request vào. Kết quả từ Application Layer cũng cần được chuyển thành response DTO.
+Mapping does not happen only in the inbound request direction. Results from the Application Layer also need to be converted into response DTOs.
 
-Ví dụ:
+Example:
 
     public record PlaceOrderResult(
             OrderId orderId,
@@ -529,90 +529,90 @@ Ví dụ:
         }
     }
 
-Không nên trả trực tiếp Aggregate hoặc ORM entity ra HTTP. Việc đó có thể làm lộ:
+Do not return an Aggregate or ORM entity directly over HTTP. Doing so can expose:
 
-- Field nội bộ chưa được phép công khai.
-- Quan hệ object graph và lazy-loading behavior.
-- Cấu trúc persistence.
-- Domain Event collection.
-- Trạng thái chưa phù hợp với API contract.
-- Dữ liệu nhạy cảm hoặc thông tin thuộc context khác.
+- Internal fields not approved for public release.
+- Object graph relationships and lazy-loading behavior.
+- Persistence structure.
+- Domain Event collections.
+- State that does not match the API contract.
+- Sensitive data or information belonging to another context.
 
-Response DTO nên chỉ chứa dữ liệu cần thiết cho client. Nếu API cần một view tổng hợp từ nhiều Aggregate, query service có thể tạo read model riêng.
+A Response DTO should contain only the data needed by the client. If an API needs an aggregated view from multiple Aggregates, a query service can produce a dedicated read model.
 
-## 15. Ánh xạ lỗi từ domain/application sang HTTP
+## 15. Mapping Domain/Application Errors to HTTP
 
-Domain và Application không nên phụ thuộc vào HTTP status code. Domain có thể trả hoặc ném lỗi có ý nghĩa nghiệp vụ; API adapter ánh xạ các lỗi đó thành response theo hợp đồng.
+Domain and Application should not depend on HTTP status codes. The Domain can return or throw errors with business meaning; the API adapter maps those errors into responses according to the contract.
 
-| Lỗi bên trong | Ví dụ | HTTP có thể dùng |
+| Internal Error | Example | Possible HTTP Status |
 |---|---|---|
-| Request parse/shape error | JSON sai, field bắt buộc thiếu | 400 |
-| Authentication failure | Chưa xác thực | 401 |
-| Authorization failure | Không có quyền thao tác | 403 |
-| Resource not found | Order không tồn tại hoặc không được phép hiển thị | 404 |
-| Business state conflict | Đơn đã giao nên không thể hủy | 409 |
-| Validation/domain input error | Quantity không hợp lệ | 400 hoặc 422 theo API contract |
-| Optimistic concurrency conflict | Version đã thay đổi | 409 |
-| Rate limit | Gửi quá nhiều request | 429 |
-| Unexpected infrastructure failure | Database hoặc dependency lỗi | 5xx |
+| Request parse/shape error | Malformed JSON, missing required field | 400 |
+| Authentication failure | Unauthenticated | 401 |
+| Authorization failure | Not permitted to perform action | 403 |
+| Resource not found | Order does not exist or is not visible | 404 |
+| Business state conflict | Order already delivered, so cannot be cancelled | 409 |
+| Validation/domain input error | Invalid quantity | 400 or 422 per API contract |
+| Optimistic concurrency conflict | Version has changed | 409 |
+| Rate limit | Too many requests sent | 429 |
+| Unexpected infrastructure failure | Database or dependency failure | 5xx |
 
-Bảng này là gợi ý, không phải ánh xạ bắt buộc cho mọi API. Cần giữ hợp đồng nhất quán và tránh tiết lộ thông tin nhạy cảm.
+This table is a suggestion, not a mandatory mapping for every API. Maintain a consistent contract and avoid disclosing sensitive information.
 
-Một response lỗi có thể dùng Problem Details:
+An error response can use Problem Details:
 
 ~~~json
 {
   "type": "https://api.example.com/problems/order-state-conflict",
-  "title": "Không thể hủy đơn hàng",
+  "title": "Cannot cancel order",
   "status": 409,
-  "detail": "Đơn hàng đã được giao.",
+  "detail": "The order has already been delivered.",
   "code": "ORDER_CANNOT_BE_CANCELLED"
 }
 ~~~
 
-Mã lỗi ổn định giúp client xử lý theo chương trình. Message có thể được bản địa hóa và không nên chứa stack trace hoặc chi tiết nội bộ.
+Stable error codes help clients handle errors programmatically. Messages can be localized and should not contain stack traces or internal details.
 
-## 16. Mapping và idempotency
+## 16. Mapping and Idempotency
 
-Một request có thể được gửi lại vì client timeout hoặc không nhận được response. Nếu use case tạo đơn hoặc giữ hàng, request lặp có thể tạo nghiệp vụ trùng.
+A request may be resent due to client timeout or failure to receive a response. If the use case creates an order or reserves stock, duplicate requests can create duplicate business actions.
 
-API có thể nhận Idempotency-Key trong header:
+An API can accept an `Idempotency-Key` in the header:
 
     POST /api/orders
     Idempotency-Key: 8c8a...
 
-Adapter chuyển key vào command hoặc metadata của use case. Application xử lý key theo phạm vi actor/tenant và use case, lưu kết quả để request lặp có thể nhận lại cùng outcome.
+The adapter passes the key into the command or use-case metadata. Application handles the key scoped by actor/tenant and use case, storing the result so duplicate requests receive the same outcome.
 
-Không nên để idempotency key trở thành một field domain của Order nếu nó chỉ phục vụ giao thức/API. Có thể lưu trong application persistence hoặc bảng request deduplication riêng.
+Do not make the idempotency key a domain field of `Order` if it only serves the protocol/API. It can be stored in application persistence or a separate request deduplication table.
 
-Nếu key có ý nghĩa nghiệp vụ lâu dài hoặc là một phần của yêu cầu đối soát, cần xác định rõ ownership và vòng đời của nó.
+If the key carries long-term business meaning or is part of reconciliation requirements, clearly define its ownership and lifecycle.
 
-## 17. Mapping và optimistic concurrency
+## 17. Mapping and Optimistic Concurrency
 
-Client có thể đọc một tài nguyên ở version 7 rồi gửi yêu cầu thay đổi sau khi một người khác đã cập nhật version 8.
+A client may read a resource at version 7 and then send an update request after someone else has already updated it to version 8.
 
-API có thể dùng:
+The API can use:
 
-- Version field trong request.
-- ETag và If-Match header.
-- Một token concurrency do server phát.
+- A version field in the request.
+- `ETag` and `If-Match` headers.
+- A server-issued concurrency token.
 
-Ví dụ:
+Example:
 
     PATCH /api/orders/ORD-123
     If-Match: "7"
 
-Adapter chuyển expected version vào command. Application/repository kiểm tra khi lưu. Nếu version không còn khớp, use case trả conflict thay vì ghi đè thay đổi mới.
+The adapter passes the expected version into the command. Application/repository checks it upon saving. If the version no longer matches, the use case returns a conflict instead of overwriting the newer change.
 
-Sau conflict, không nên dùng lại Aggregate cũ hoặc chỉ thay version. Nếu chính sách cho phép retry tự động, cần nạp lại Aggregate và đánh giá lại ý định nghiệp vụ trên state mới. Với thao tác cần người dùng xác nhận nội dung đã thay đổi, hãy trả conflict để client tải lại và quyết định.
+After a conflict, do not reuse the stale Aggregate or simply swap the version. If policy allows automatic retry, reload the Aggregate and re-evaluate the business intent against the new state. For operations requiring user confirmation of changed content, return a conflict so the client can reload and decide.
 
-## 18. Bảo vệ ranh giới giữa các Bounded Context
+## 18. Protecting Boundaries Between Bounded Contexts
 
-Cùng một khái niệm có thể có representation khác nhau trong các bounded context. Ví dụ Customer trong Sales có thông tin phục vụ bán hàng, Customer trong Billing có thông tin hóa đơn, còn Customer trong Shipping có thông tin người nhận.
+The same concept can have different representations across bounded contexts. For example, `Customer` in Sales holds sales-related info, `Customer` in Billing holds invoicing info, and `Customer` in Shipping holds recipient info.
 
-Không nên dùng một DTO hoặc Entity chung cho tất cả context chỉ vì chúng cùng có customerId.
+Do not use a single shared DTO or Entity across all contexts merely because they share a `customerId`.
 
-API adapter hoặc Anti-Corruption Layer có thể chuyển dữ liệu từ hệ thống bên ngoài sang mô hình của context hiện tại:
+An API adapter or Anti-Corruption Layer can translate data from an external system into the current context's model:
 
     External Partner Payload
               |
@@ -625,17 +625,17 @@ API adapter hoặc Anti-Corruption Layer có thể chuyển dữ liệu từ h�
               v
     Local Domain Model
 
-Ví dụ đối tác vận chuyển gửi trạng thái DELIVERED. Shipping context có thể ánh xạ nó thành ShipmentDelivered sau khi kiểm tra mã vận đơn và tính hợp lệ của chuyển trạng thái. Order context nhận một integration event đã được chuẩn hóa, không cần phụ thuộc payload riêng của đối tác.
+For example, a shipping partner sends the status `DELIVERED`. The Shipping context can map it to `ShipmentDelivered` after verifying the tracking code and state transition validity. The Order context receives a normalized integration event without depending on the partner's proprietary payload.
 
-Mapping là nơi chuyển ngữ giữa các mô hình. Không nên để external enum, field name hoặc status code lan sâu vào domain.
+Mapping is where translation between models occurs. Do not let external enums, field names, or status codes leak deep into the domain.
 
-## 19. Ví dụ end-to-end: đổi địa chỉ giao hàng
+## 19. End-to-End Example: Changing the Delivery Address
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ~~~json
 {
-  "line1": "12 Nguyễn Huệ",
+  "line1": "12 Nguyen Hue",
   "wardCode": "W-01",
   "cityCode": "HCM"
 }
@@ -715,137 +715,137 @@ Domain behavior:
         this.deliveryAddress = Objects.requireNonNull(address);
     }
 
-Mỗi lớp có một trách nhiệm:
+Each layer has a clear responsibility:
 
-- API DTO kiểm tra cấu trúc payload.
-- Mapper tạo Value Object và Command.
-- Security context cung cấp customer/actor đã xác thực.
-- Handler điều phối authorization, concurrency, repository và transaction.
-- Aggregate kiểm tra trạng thái và thay đổi địa chỉ.
-- Response mapper chuyển kết quả về hợp đồng API.
+- API DTO checks payload structure.
+- Mapper creates Value Objects and the Command.
+- Security context provides the authenticated customer/actor.
+- Handler coordinates authorization, concurrency, repository, and transaction.
+- Aggregate validates state and updates the address.
+- Response mapper converts the result back to the API contract.
 
-Ví dụ rút gọn; OrderRepository cần triển khai save có expectedVersion bằng conditional write hoặc ORM optimistic locking. Việc kiểm tra version phải được bảo vệ tại thời điểm ghi trong cùng transaction; chỉ so sánh hai giá trị trong bộ nhớ trước khi lưu không ngăn được request khác cập nhật xen giữa.
+This is a simplified example; `OrderRepository` must implement `save` with `expectedVersion` using a conditional write or ORM optimistic locking. The version check must be enforced at write time within the same transaction; merely comparing two values in memory before saving will not prevent another request from updating in between.
 
-## 20. Kiểm thử mapping
+## 20. Testing Mapping
 
-Mapping là logic ở boundary và cần được kiểm thử riêng. Một số nhóm test hữu ích:
+Mapping is boundary logic and should be tested independently. Several useful test groups:
 
-### DTO validation test
+### DTO Validation Tests
 
-- Field bắt buộc bị thiếu.
-- Chuỗi vượt giới hạn.
-- Số lượng bằng 0 hoặc âm.
-- Nested object không hợp lệ.
-- JSON có kiểu dữ liệu sai.
+- Required field is missing.
+- String exceeds limit.
+- Quantity is zero or negative.
+- Nested object is invalid.
+- JSON has wrong data type.
 
-### Mapper test
+### Mapper Tests
 
-- String ID được chuyển thành đúng kiểu ID.
-- Quantity được chuyển thành Value Object.
-- Field không được client quyết định không xuất hiện trong command.
-- Customer/Actor lấy từ security context, không lấy từ body khi không được phép.
-- Null, absent và empty được xử lý đúng semantics.
-- API v1 và v2 ánh xạ về command đúng.
+- String ID is converted to the right ID type.
+- Quantity is converted to a Value Object.
+- Fields not decided by the client do not appear in the command.
+- Customer/Actor is taken from the security context, not from the body when disallowed.
+- `null`, absent, and empty are handled according to semantics.
+- API v1 and v2 map accurately to the command.
 
-### Application test
+### Application Tests
 
-- Command gọi đúng use case.
-- Không tìm thấy Aggregate trả kết quả phù hợp.
-- Authorization được kiểm tra trước hành động.
-- Domain rule từ chối được chuyển thành application result/error.
-- Concurrency conflict không bị bỏ qua.
-- Request lặp được xử lý theo idempotency policy.
+- Command invokes the right use case.
+- Missing Aggregate returns the appropriate result.
+- Authorization is checked before the action.
+- Domain rule rejection is converted into an application result/error.
+- Concurrency conflicts are not ignored.
+- Duplicate requests are handled according to the idempotency policy.
 
-### API contract test
+### API Contract Tests
 
-- Request/response JSON đúng schema.
-- HTTP status và error code ổn định.
-- Không lộ field nội bộ của Aggregate.
-- Response không phụ thuộc cấu trúc ORM.
-- API version cũ vẫn hoạt động theo thời hạn hỗ trợ.
+- Request/response JSON matches the schema.
+- HTTP status and error codes are stable.
+- Internal Aggregate fields are not leaked.
+- Responses do not depend on ORM structure.
+- Legacy API versions continue to function during their support window.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-### Dùng Request DTO làm Domain Entity
+### Using a Request DTO as a Domain Entity
 
-DTO được thiết kế theo JSON contract, có thể thay đổi vì client. Domain Entity có identity, lifecycle và behavior riêng. Trộn hai vai trò làm domain phụ thuộc API.
+A DTO is designed around a JSON contract and may change for clients. A Domain Entity has its own identity, lifecycle, and behavior. Mixing the two roles couples the domain to the API.
 
-### Bind trực tiếp request vào Aggregate
+### Binding Requests Directly to an Aggregate
 
-Client có thể ghi đè status, total, owner hoặc field nội bộ. Hãy tạo command tường minh và gọi domain behavior.
+Clients can overwrite `status`, `total`, `owner`, or internal fields. Create explicit commands and invoke domain behavior.
 
-### Copy toàn bộ field bằng reflection
+### Copying All Fields via Reflection
 
-Mass assignment có thể mở quyền ghi ngoài ý muốn khi DTO được mở rộng. Mapping tường minh giúp kiểm soát dữ liệu.
+Mass assignment can unintentionally open up write access when DTOs expand. Explicit mapping keeps data under control.
 
-### Đưa business rule vào annotation DTO
+### Putting Business Rules in DTO Annotations
 
-Annotation phù hợp với structural validation. Điều kiện như sản phẩm còn bán, đơn chưa giao hoặc khách đủ hạng phải được kiểm tra trong application/domain.
+Annotations fit structural validation. Conditions like whether a product is still for sale, an order is undelivered, or a customer qualifies for a tier must be checked in application/domain.
 
-### Tin ID hoặc actor từ body
+### Trusting IDs or Actors from the Body
 
-Client có thể giả mạo resource owner hoặc người thực hiện. Lấy danh tính từ security context và kiểm tra quyền trên resource.
+Clients can spoof the resource owner or actor. Retrieve identity from the security context and check resource permissions.
 
-### Nhận giá và tổng tiền từ client
+### Accepting Prices and Totals from the Client
 
-Giá, thuế, chiết khấu và tổng tiền cần được tính hoặc xác minh từ nguồn có thẩm quyền.
+Prices, taxes, discounts, and totals must be calculated or verified from an authoritative source.
 
-### Trả Aggregate trực tiếp ra API
+### Returning Aggregates Directly from the API
 
-Có thể làm lộ dữ liệu nội bộ, object graph và persistence detail. Dùng response DTO hoặc read model.
+This can leak internal data, object graphs, and persistence details. Use response DTOs or read models.
 
-### Dùng một DTO cho mọi API version và mọi context
+### Using One DTO for Every API Version and Context
 
-Hợp đồng giao tiếp và ngôn ngữ miền có thể khác nhau. Dùng adapter/mapper để chuyển về mô hình phù hợp.
+Communication contracts and domain languages may differ. Use adapters/mappers to translate into the appropriate model.
 
-### Không phân biệt absent và null trong PATCH
+### Not Distinguishing Absent and Null in PATCH
 
-Có thể vô tình xóa dữ liệu hoặc bỏ qua yêu cầu cập nhật. Định nghĩa semantics và biểu diễn chúng rõ ràng.
+This can accidentally delete data or ignore update requests. Define semantics and represent them explicitly.
 
-### Ánh xạ lỗi domain trực tiếp thành HTTP trong domain
+### Mapping Domain Errors Directly to HTTP Inside the Domain
 
-Domain không nên phụ thuộc HTTP status. API adapter ánh xạ lỗi theo contract.
+The Domain should not depend on HTTP statuses. The API adapter maps errors according to the contract.
 
-## 22. Quy trình thiết kế mapping
+## 22. Mapping Design Workflow
 
-Khi thêm một endpoint hoặc tích hợp một payload mới, có thể đi theo trình tự:
+When adding an endpoint or integrating a new payload, you can follow this sequence:
 
-1. **Xác định client và contract:** ai gửi request, phiên bản nào, field nào được phép?
-2. **Xác định ý định nghiệp vụ:** request tương ứng command/query nào?
-3. **Xác định nguồn dữ liệu:** field nào từ body, path, header, security context hoặc server?
-4. **Thiết kế DTO:** chỉ biểu diễn dữ liệu cần nhận và ràng buộc transport.
-5. **Thiết kế command/query:** dùng kiểu miền và thể hiện ý định rõ.
-6. **Viết mapper tường minh:** chuyển ID, Value Object, collection và context.
-7. **Phân lớp validation:** parsing, structure, authorization, domain rule và persistence constraint.
-8. **Gọi use case:** handler nạp Aggregate và gọi hành vi domain.
-9. **Ánh xạ kết quả:** chuyển Application Result sang response DTO và HTTP.
-10. **Kiểm thử:** DTO validation, mapper, use case và API contract.
+1. **Identify client and contract:** who sends the request, which version, which fields are allowed?
+2. **Identify business intent:** which command/query does the request correspond to?
+3. **Identify data sources:** which fields come from the body, path, headers, security context, or server?
+4. **Design the DTO:** represent only the data to accept and transport constraints.
+5. **Design the command/query:** use domain types and express intent clearly.
+6. **Write an explicit mapper:** convert IDs, Value Objects, collections, and context.
+7. **Layer validation:** parsing, structure, authorization, domain rules, and persistence constraints.
+8. **Invoke the use case:** handler loads the Aggregate and invokes domain behavior.
+9. **Map the result:** convert the Application Result into a response DTO and HTTP response.
+10. **Test:** DTO validation, mapper, use case, and API contract.
 
-## 23. Checklist ánh xạ API sang nghiệp vụ
+## 23. API-to-Business Mapping Checklist
 
-Trước khi hoàn thiện endpoint, hãy kiểm tra:
+Before finalizing an endpoint, check:
 
-- Request DTO có chỉ chứa field client được phép gửi không?
-- Ý định nghiệp vụ đã được biểu diễn thành Command hoặc Query có tên rõ chưa?
-- DTO có bị dùng trực tiếp làm Entity/Aggregate không?
-- ID thô có được chuyển thành kiểu ID phù hợp không?
-- Value Object có bảo vệ các quy tắc cấu trúc của giá trị không?
-- Actor, tenant và owner có lấy từ nguồn đã xác thực không?
-- Giá, tổng tiền, trạng thái và timestamp có được quyết định bởi nguồn có thẩm quyền không?
-- Structural validation có tách khỏi domain rule không?
-- PATCH có phân biệt absent, null và value không?
-- API version có được tách khỏi Domain Model không?
-- Mapping có tránh mass assignment không?
-- Response có dùng DTO/read model thay vì trả Aggregate không?
-- Lỗi domain/application có được ánh xạ thành HTTP contract ở adapter không?
-- Idempotency và concurrency token có được chuyển đúng vào use case không?
-- External payload có được chuẩn hóa qua adapter/ACL khi cần không?
-- Mapper và API contract đã có test tương ứng chưa?
+- Does the Request DTO contain only fields the client is allowed to send?
+- Is the business intent expressed as a clearly named Command or Query?
+- Is the DTO being used directly as an Entity/Aggregate?
+- Are raw IDs converted into appropriate ID types?
+- Do Value Objects protect structural value rules?
+- Are actor, tenant, and owner taken from an authenticated source?
+- Are prices, totals, statuses, and timestamps decided by an authoritative source?
+- Is structural validation separated from domain rules?
+- Does PATCH distinguish absent, null, and value?
+- Are API versions separated from the Domain Model?
+- Does mapping avoid mass assignment?
+- Does the response use a DTO/read model instead of returning an Aggregate?
+- Are domain/application errors mapped to the HTTP contract in the adapter?
+- Are idempotency and concurrency tokens passed properly into the use case?
+- Are external payloads normalized via an adapter/ACL when needed?
+- Do the mapper and API contract have corresponding tests?
 
-## 24. Kết luận
+## 24. Conclusion
 
-Ánh xạ yêu cầu bên ngoài sang ý định nghiệp vụ là ranh giới quan trọng giữa API và DDD. Request DTO mô tả dữ liệu theo hợp đồng giao tiếp; Command hoặc Query diễn đạt use case; Value Object chuẩn hóa giá trị miền; Application Handler điều phối; Aggregate thực thi quy tắc; Response DTO biểu diễn kết quả được phép công khai.
+Mapping external requests to business intent is a critical boundary between an API and DDD. Request DTOs describe data according to the communication contract; Commands or Queries express the use case; Value Objects normalize domain values; Application Handlers orchestrate; Aggregates enforce rules; and Response DTOs represent the publicly permitted results.
 
-Khi mapping được thực hiện tường minh, client chỉ có thể yêu cầu những hành động được API hỗ trợ, còn domain giữ quyền quyết định trạng thái nào hợp lệ. API có thể đổi tên field, phiên bản hoặc cấu trúc JSON mà không buộc mô hình miền phải đổi theo.
+When mapping is explicit, clients can only request actions supported by the API, while the domain retains authority over which states are valid. The API can rename fields, version endpoints, or adjust JSON structures without forcing the domain model to change along with it.
 
-Thiết kế này giúp hệ thống giữ ranh giới rõ giữa giao thức, ứng dụng và nghiệp vụ, đồng thời làm cho validation, authorization, concurrency, lỗi và kiểm thử dễ kiểm soát hơn.
+This design maintains clear boundaries between protocol, application, and business logic, making validation, authorization, concurrency, error handling, and testing much easier to control.

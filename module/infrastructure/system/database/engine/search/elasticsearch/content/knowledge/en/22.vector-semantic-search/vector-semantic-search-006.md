@@ -1,34 +1,34 @@
-# Sparse Vector, Semantic Text và điều kiện sử dụng theo phiên bản
+# Sparse Vectors, Semantic Text, and Version Prerequisites
 
-## 1. Bài toán tìm kiếm theo ngữ nghĩa
+## 1. The Semantic Search Problem
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, Elasticsearch hỗ trợ lập chỉ mục document, tìm kiếm toàn văn, Query DSL, relevance scoring, aggregation, vector search và tích hợp Java hoặc Spring Data Elasticsearch. Tìm kiếm từ khóa truyền thống thường dựa vào term sau khi phân tích văn bản. Cách này hiệu quả khi người dùng nhớ đúng từ cần tìm, nhưng có thể bỏ lỡ document diễn đạt cùng ý bằng từ khác.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, Elasticsearch supports document indexing, full-text search, Query DSL, relevance scoring, aggregations, vector search, and Java or Spring Data Elasticsearch integration. Traditional keyword search relies on terms produced after text analysis. This works well when users remember the exact words to find, yet can miss documents expressing the same idea with different words.
 
-Ví dụ người dùng hỏi “làm sao giảm tiền điện khi bật điều hòa”, trong khi tài liệu lưu “các biện pháp tiết kiệm năng lượng cho máy lạnh”. Hai câu có ý nghĩa gần nhau nhưng ít từ trùng khớp. Semantic search dùng mô hình học máy để biểu diễn văn bản thành vector, từ đó tìm tài liệu theo mức độ liên quan về ngữ nghĩa.
+For example, a user asks “how to reduce electricity bills when running the air conditioner”, while the document states “energy-saving measures for AC units”. The two sentences are close in meaning yet share few matching words. Semantic search uses machine learning models to represent text as vectors, retrieving documents based on semantic relevance.
 
-Elasticsearch hỗ trợ nhiều cách lưu và truy vấn biểu diễn này. Bài học tập trung vào hai thành phần:
+Elasticsearch supports multiple ways to store and query these representations. This lesson focuses on two components:
 
-- **Sparse vector**: field lưu các feature/token cùng trọng số. Đây là lựa chọn thường gặp với mô hình learned sparse retrieval như ELSER.
-- **Semantic text**: field suy luận ngữ nghĩa ở tầng mapping. Elasticsearch tự gọi inference endpoint, tạo vector và xử lý chunking cho văn bản.
+- **Sparse vector**: a field storing features/tokens alongside weights. This is a common choice for learned sparse retrieval models such as ELSER.
+- **Semantic text**: a mapping-level semantic inference field. Elasticsearch automatically invokes an inference endpoint, generates vectors, and handles text chunking.
 
-Hai khái niệm có liên hệ nhưng không đồng nghĩa. Sparse vector là kiểu field chứa biểu diễn thưa; semantic text là kiểu field mức cao, có thể lưu sparse hoặc dense vector tùy inference endpoint.
+The two concepts are related yet not synonymous. Sparse vector is a field type holding a sparse representation; semantic text is a high-level field type that can store either sparse or dense vectors depending on the inference endpoint.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích sparse representation, token-weight pair và learned sparse retrieval.
-2. Tạo inference endpoint và ingest pipeline để sinh ELSER tokens vào sparse_vector.
-3. Dùng sparse_vector query với query text hoặc vector đã tính sẵn.
-4. Cấu hình semantic_text và hiểu vai trò của inference_id, search_inference_id, chunking.
-5. Truy vấn semantic_text bằng match query và nhận biết truy vấn sparse/dense bên dưới.
-6. Chọn ELSER hoặc multilingual embedding model theo ngôn ngữ dữ liệu.
-7. Kiểm tra giới hạn version, license, index compatibility và thay đổi default inference endpoint.
-8. Đánh giá khi nào nên dùng field thủ công, khi nào nên dùng semantic_text.
+1. Explain sparse representations, token-weight pairs, and learned sparse retrieval.
+2. Create an inference endpoint and ingest pipeline to generate ELSER tokens into sparse_vector.
+3. Use the sparse_vector query with query text or precomputed vectors.
+4. Configure semantic_text and understand the roles of inference_id, search_inference_id, and chunking.
+5. Query semantic_text with match queries and recognize underlying sparse/dense queries.
+6. Choose ELSER or a multilingual embedding model based on data language.
+7. Check version constraints, license, index compatibility, and default inference endpoint changes.
+8. Evaluate when to use manual fields versus semantic_text.
 
-## 2. Sparse vector là gì?
+## 2. What Is a Sparse Vector?
 
-### 2.1. Vector thưa và vector dày
+### 2.1. Sparse Vectors and Dense Vectors
 
-Một vector dày (dense vector) có một số chiều cố định. Ví dụ một embedding có 768 chiều thường lưu một dãy 768 số:
+A dense vector has a fixed number of dimensions. For instance, a 768-dimensional embedding typically stores an array of 768 numbers:
 
 ```json
 {
@@ -36,9 +36,9 @@ Một vector dày (dense vector) có một số chiều cố định. Ví dụ m
 }
 ```
 
-Ví dụ rút gọn chỉ có bốn chiều; model thực tế thường tạo nhiều chiều hơn. Hầu hết chiều có một giá trị khác 0.
+The shortened example has only four dimensions; real models typically produce many more dimensions. Most dimensions hold a non-zero value.
 
-Sparse vector lưu các feature có trọng số khác 0 dưới dạng cặp tên và số:
+A sparse vector stores non-zero weighted features as name-number pairs:
 
 ```json
 {
@@ -51,49 +51,49 @@ Sparse vector lưu các feature có trọng số khác 0 dưới dạng cặp t�
 }
 ```
 
-Thay vì cấp phát một mảng lớn với phần lớn phần tử bằng 0, biểu diễn thưa chỉ ghi những feature có trọng số. Với learned sparse retrieval, feature thường là token do mô hình dự đoán; chúng không nhất thiết trùng với từ nguyên văn trong document.
+Instead of allocating a large array where most elements are 0, sparse representations record only weighted features. With learned sparse retrieval, features are typically tokens predicted by the model; they do not necessarily match verbatim words in the document.
 
-### 2.2. Learned sparse retrieval và ELSER
+### 2.2. Learned Sparse Retrieval and ELSER
 
-ELSER (Elastic Learned Sparse EncodeR) là mô hình retrieval của Elastic. Nó chuyển văn bản thành tập token và trọng số được học từ dữ liệu huấn luyện. Các token này là learned associations phản ánh mức độ liên quan, **không đơn giản là danh sách từ đồng nghĩa**.
+ELSER (Elastic Learned Sparse EncodeR) is Elastic's retrieval model. It transforms text into a set of tokens and weights learned from training data. These tokens are learned associations reflecting relevance, **not simply a list of synonyms**.
 
-Ví dụ một đoạn nói về “car” có thể được mở rộng bằng các feature liên quan đến “vehicle”, “automobile” hoặc ngữ cảnh giao thông, ngay cả khi các từ đó không xuất hiện trực tiếp trong câu gốc.
+For instance, a passage mentioning “car” may be expanded with features related to “vehicle”, “automobile”, or transportation context, even if those words never appear directly in the original sentence.
 
-Khi index và query:
+At index and query time:
 
-1. Inference model biến nội dung document thành token-weight pairs.
-2. Các cặp này được lưu trong field sparse_vector.
-3. Query text được cùng inference model biến thành token-weight pairs.
-4. Elasticsearch so khớp feature giữa query và document, sau đó tính điểm liên quan.
+1. The inference model converts document content into token-weight pairs.
+2. These pairs are stored in a sparse_vector field.
+3. Query text is converted by the same inference model into token-weight pairs.
+4. Elasticsearch matches features between query and document, then computes relevance scores.
 
-Về trực giác, điểm có thể hiểu như tổng tích giữa trọng số feature chung:
+Intuitively, the score can be understood as the sum of products of weights for shared features:
 
 \[
 score(d,q) \approx \sum_{t \in T_d \cap T_q} w_{d,t}\,w_{q,t}
 \]
 
-Trong đó \(T_d\) là tập feature của document, \(T_q\) là tập feature của query, còn \(w\) là trọng số tương ứng. Đây là mô hình giải thích trực quan cho sparse scoring; không nên xem nó là công thức đầy đủ cho mọi chi tiết nội bộ của từng phiên bản.
+Where \(T_d\) is the document's feature set, \(T_q\) is the query's feature set, and \(w\) is the corresponding weight. This is an intuitive explanatory model for sparse scoring; do not treat it as the complete formula for all internal details of every version.
 
-### 2.3. Đặc điểm của sparse_vector field
+### 2.3. Characteristics of the sparse_vector Field
 
-Sparse vector được thiết kế để lưu feature-weight pairs và phục vụ truy vấn sparse chuyên dụng:
+Sparse vector is designed to store feature-weight pairs and serve dedicated sparse queries:
 
-- Dùng với query sparse_vector; có thể gặp text_expansion trong code cũ.
-- Không hỗ trợ analyzer, sort hoặc aggregation như field text/keyword thông thường.
-- Chỉ chấp nhận giá trị dương; giá trị âm bị từ chối.
-- Độ chính xác lưu trữ có giới hạn khoảng 9 significant bits, tương đương sai số tương đối xấp xỉ 0,4%.
-- Với index mới, token pruning có thể được bật mặc định để giảm feature ít ý nghĩa và cải thiện hiệu năng.
-- Theo mặc định hiện hành, vector không được trả trong _source của các API search/get; có thể yêu cầu qua fields hoặc cấu hình lưu vector trong _source.
+- Used with the sparse_vector query; you may encounter text_expansion in older code.
+- Does not support analyzers, sorting, or aggregations like standard text/keyword fields.
+- Accepts only positive values; negative values are rejected.
+- Storage precision is limited to roughly 9 significant bits, corresponding to roughly 0.4% relative error.
+- For new indexes, token pruning may be enabled by default to drop low-significance features and improve performance.
+- Under current defaults, vectors are not returned in `_source` of search/get APIs; they can be requested via `fields` or configured to be stored in `_source`.
 
-Không dùng sparse_vector để thay thế field text nếu ứng dụng vẫn cần highlight, analyzer, match từ khóa hoặc aggregation. Thường nên lưu cả nội dung gốc trong text và biểu diễn học máy trong sparse_vector.
+Do not use sparse_vector to replace text fields if the application still needs highlighting, analyzers, keyword matching, or aggregations. Usually you should store both the original content in text and the ML representation in sparse_vector.
 
-## 3. Tạo sparse_vector thủ công với ELSER
+## 3. Manually Creating sparse_vector with ELSER
 
-Khi dùng sparse_vector trực tiếp, ứng dụng phải quản lý các bước inference và lưu token. Cách phổ biến là tạo inference endpoint, khai báo mapping, rồi dùng ingest pipeline để tạo sparse representation.
+When using sparse_vector directly, the application must manage inference and token storage steps. A common approach is creating an inference endpoint, declaring the mapping, and using an ingest pipeline to generate sparse representations.
 
-### 3.1. Tạo inference endpoint
+### 3.1. Creating an Inference Endpoint
 
-Ví dụ tạo endpoint ELSER trên inference service của Elasticsearch:
+Example creating an ELSER endpoint on Elasticsearch's inference service:
 
 ```http
 PUT _inference/sparse_embedding/elser-v2-endpoint
@@ -107,11 +107,11 @@ PUT _inference/sparse_embedding/elser-v2-endpoint
 }
 ```
 
-elser-v2-endpoint là tên endpoint do ứng dụng đặt. model_id là ID model ELSER v2 được hỗ trợ trong deployment. Nếu model chưa được tải và deploy, Elasticsearch sẽ khởi tạo quá trình này; cần chờ endpoint sẵn sàng trước khi index hoặc query.
+elser-v2-endpoint is the endpoint name chosen by the application. model_id is the ELSER v2 model ID supported in the deployment. If the model is not yet downloaded and deployed, Elasticsearch initiates this process; wait for the endpoint to become ready before indexing or querying.
 
-Trên deployment dùng Elastic Inference Service (EIS), cấu hình endpoint có thể khác. Hãy dùng đúng service và endpoint ID được hỗ trợ bởi loại deployment đang chạy.
+On deployments using Elastic Inference Service (EIS), endpoint configuration may differ. Use the service and endpoint ID supported by your running deployment type.
 
-Có thể kiểm tra inference trực tiếp:
+You can test inference directly:
 
 ```http
 POST _inference/sparse_embedding/elser-v2-endpoint
@@ -120,11 +120,11 @@ POST _inference/sparse_embedding/elser-v2-endpoint
 }
 ```
 
-Response trả về sparse_embedding, trong đó mỗi phần tử có embedding là object token-weight và is_truncated cho biết input có bị cắt hay không. Kiểm tra is_truncated khi nội dung dài; nếu bị truncate, phần cuối văn bản có thể không được mô hình xử lý.
+The response returns sparse_embedding, where each item contains an embedding object of token-weights and is_truncated indicating whether the input was truncated. Check is_truncated for long content; if truncated, the trailing text may not have been processed by the model.
 
-### 3.2. Khai báo mapping
+### 3.2. Declaring the Mapping
 
-Lưu nội dung gốc và token vector ở hai field riêng:
+Store the original content and token vectors in two separate fields:
 
 ```http
 PUT /elser_manual_006
@@ -148,11 +148,11 @@ PUT /elser_manual_006
 }
 ```
 
-content giữ văn bản gốc để hiển thị hoặc tìm kiếm lexical. content_tokens chứa feature do ELSER sinh ra. Không tự tạo token bằng cách tách từ thông thường rồi đưa vào sparse_vector; các trọng số cần đến từ inference model tương thích.
+content holds the original text for display or lexical search. content_tokens contains features generated by ELSER. Do not manually create tokens using standard word splitting and put them into sparse_vector; weights must come from a compatible inference model.
 
-### 3.3. Tạo ingest pipeline
+### 3.3. Creating an Ingest Pipeline
 
-Inference processor có thể gọi model khi document đi qua pipeline:
+An inference processor can call the model as documents pass through the pipeline:
 
 ```http
 PUT _ingest/pipeline/elser-manual-pipeline-006
@@ -174,9 +174,9 @@ PUT _ingest/pipeline/elser-manual-pipeline-006
 }
 ```
 
-model_id trong inference processor nhận inference endpoint ID. input_field chỉ ra văn bản nguồn; output_field là field nhận token-weight pairs. Pipeline giúp ứng dụng không phải gọi inference riêng rồi tự ghép response vào document.
+model_id in the inference processor accepts the inference endpoint ID. input_field specifies the source text; output_field is the field receiving token-weight pairs. Pipelines relieve the application from calling inference separately and merging responses into documents.
 
-### 3.4. Index document qua pipeline
+### 3.4. Indexing Documents Through the Pipeline
 
 ```http
 POST /elser_manual_006/_doc/1?pipeline=elser-manual-pipeline-006&refresh=wait_for
@@ -187,11 +187,11 @@ POST /elser_manual_006/_doc/1?pipeline=elser-manual-pipeline-006&refresh=wait_fo
 }
 ```
 
-Pipeline chạy inference và bổ sung content_tokens trước khi document được index. Ứng dụng nên theo dõi lỗi inference, timeout, input bị truncate và throughput của model deployment.
+The pipeline runs inference and populates content_tokens before the document is indexed. Applications should monitor inference errors, timeouts, truncated inputs, and model deployment throughput.
 
-### 3.5. Query sparse vector
+### 3.5. Querying Sparse Vectors
 
-Dùng cùng inference endpoint để biến query text thành sparse query vector:
+Use the same inference endpoint to convert query text into a sparse query vector:
 
 ```http
 GET /elser_manual_006/_search
@@ -207,9 +207,9 @@ GET /elser_manual_006/_search
 }
 ```
 
-inference_id phải tương thích với model đã tạo token khi index. Không dùng endpoint khác model chỉ vì nó cũng trả sparse vector; không gian feature và trọng số có thể không tương thích.
+inference_id must be compatible with the model that generated tokens at index time. Do not use a different model endpoint simply because it also returns sparse vectors; feature spaces and weights may be incompatible.
 
-Nếu ứng dụng đã tính sẵn query vector bằng chính model đó, có thể truyền query_vector để bỏ qua inference ở query time:
+If the application has already computed the query vector using that exact model, it can pass query_vector to skip query-time inference:
 
 ```json
 {
@@ -226,15 +226,15 @@ Nếu ứng dụng đã tính sẵn query vector bằng chính model đó, có t
 }
 ```
 
-Các trọng số trong ví dụ chỉ minh họa cấu trúc request. Trong ứng dụng thật, không tự đoán feature hoặc trọng số; lấy chúng từ đúng inference model.
+The weights in the example only illustrate request structure. In real applications, never guess features or weights; obtain them from the proper inference model.
 
-## 4. Token pruning cho sparse vector
+## 4. Token Pruning for Sparse Vectors
 
-Sparse representation có thể chứa nhiều token. Một số token rất phổ biến và có trọng số thấp, ít giúp phân biệt document. Token pruning loại bớt feature không đáng kể để giảm chi phí tìm kiếm.
+Sparse representations can contain many tokens. Some tokens are very common and have low weights, contributing little to distinguishing documents. Token pruning drops insignificant features to reduce search cost.
 
-### 4.1. Cấu hình pruning ở field
+### 4.1. Configuring Pruning on the Field
 
-Ví dụ cấu hình index options:
+Example configuring index options:
 
 ```http
 PUT /elser_pruned_006
@@ -256,18 +256,18 @@ PUT /elser_pruned_006
 }
 ```
 
-Hai tham số chính:
+Two primary parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| tokens_freq_ratio_threshold | Token có tần suất vượt quá bội số này so với tần suất trung bình có thể bị xem là outlier. |
-| tokens_weight_threshold | Token có trọng số thấp hơn ngưỡng này có thể bị xem là không đáng kể. |
+| tokens_freq_ratio_threshold | Tokens with frequency exceeding this multiple of average frequency may be treated as outliers. |
+| tokens_weight_threshold | Tokens with weight below this threshold may be treated as insignificant. |
 
-Theo cấu hình mặc định hiện hành, ngưỡng thường dùng là 5 và 0,4. Token chỉ bị loại khi cả điều kiện tần suất cao và trọng số thấp đều cho thấy nó không quan trọng. Các giá trị mặc định được lựa chọn dựa trên thử nghiệm ELSER v2; cần đánh giá lại trên dữ liệu riêng.
+Under current default configurations, common thresholds are 5 and 0.4. A token is only dropped when both high frequency and low weight indicate it is unimportant. Default values were chosen based on ELSER v2 experiments; re-evaluate on your own data.
 
-### 4.2. Query-time pruning
+### 4.2. Query-Time Pruning
 
-Query sparse_vector cũng có thể bật pruning:
+The sparse_vector query can also enable pruning:
 
 ```json
 {
@@ -287,32 +287,32 @@ Query sparse_vector cũng có thể bật pruning:
 }
 ```
 
-Phân biệt pruning trong index_options với pruning trong query:
+Distinguish pruning in index_options from pruning in the query:
 
-- Field-level pruning kiểm soát cấu hình lưu/index sparse vector.
-- Query-level pruning loại token ít ý nghĩa trong query vector để giảm công việc tìm kiếm.
+- Field-level pruning controls sparse vector storage/indexing configuration.
+- Query-level pruning drops low-significance tokens in the query vector to reduce search work.
 
-Pruning query được thực hiện ở cấp shard. Trên index nhiều shard, tập token bị loại có thể khác nhau giữa shard do phân bố document khác nhau. Với truy vấn cần chất lượng cao, Elastic khuyến nghị cân nhắc rescore bằng các token đã bị prune để giảm sai khác này. Không bật pruning chỉ vì muốn query nhanh hơn; hãy so sánh recall và ranking trên bộ query đánh giá.
+Query pruning runs at the shard level. On multi-shard indexes, dropped token sets can differ across shards due to varying document distributions. For queries requiring high quality, Elastic recommends considering rescoring with the pruned tokens to reduce this discrepancy. Do not enable pruning solely for faster queries; compare recall and ranking on an evaluation query set.
 
-## 5. Semantic Text là gì?
+## 5. What Is Semantic Text?
 
-semantic_text là field type mức cao cho semantic search trên văn bản. Nó tự động hóa phần lớn công việc trước đây phải tự lắp ghép:
+semantic_text is a high-level field type for semantic search on text. It automates most of the work previously wired manually:
 
-- Chọn kiểu vector nội bộ (sparse_vector hoặc dense_vector) dựa trên inference endpoint.
-- Sinh vector khi index document.
-- Gọi inference khi xử lý query.
-- Chia văn bản dài thành các chunk khi cần.
-- Kết hợp các chunk để tính độ liên quan của document.
+- Selecting the internal vector type (sparse_vector or dense_vector) based on the inference endpoint.
+- Generating vectors when indexing documents.
+- Calling inference when processing queries.
+- Splitting long text into chunks when needed.
+- Combining chunks to compute document relevance.
 
-Ứng dụng gửi văn bản gốc vào field semantic_text; không phải tự tạo sparse_vector hoặc dense_vector ở tầng client.
+The application sends raw text into the semantic_text field; it does not have to manually create sparse_vector or dense_vector at the client layer.
 
-### 5.1. Semantic Text chỉ nhận văn bản
+### 5.1. Semantic Text Only Accepts Text
 
-semantic_text hỗ trợ text. Nếu cần embedding cho hình ảnh, audio, video hoặc PDF bằng inference endpoint đa phương thức, xem field type semantic cùng model tương thích. Không gửi binary hoặc object GeoJSON vào semantic_text với kỳ vọng nó tự hiểu mọi modality.
+semantic_text supports text. If you need embeddings for images, audio, video, or PDFs using a multimodal inference endpoint, look at the semantic field type with a compatible model. Do not send binaries or GeoJSON objects into semantic_text expecting it to understand all modalities automatically.
 
-### 5.2. Khai báo mapping
+### 5.2. Declaring the Mapping
 
-Ví dụ mapping dùng inference endpoint cụ thể:
+Example mapping using a specific inference endpoint:
 
 ```http
 PUT /semantic_text_006
@@ -337,35 +337,35 @@ PUT /semantic_text_006
 }
 ```
 
-inference_id là endpoint dùng để tạo biểu diễn lúc index. Khi không khai báo search_inference_id, endpoint này cũng được dùng để tạo query representation. Tên endpoint trong ví dụ là placeholder; endpoint phải được tạo trước và có task type phù hợp.
+inference_id is the endpoint used to generate representations at index time. When search_inference_id is omitted, this endpoint is also used to generate query representations. The endpoint name in the example is a placeholder; the endpoint must exist beforehand and have a matching task type.
 
-### 5.3. Inference endpoint và model
+### 5.3. Inference Endpoints and Models
 
-semantic_text có thể dùng endpoint thực hiện:
+semantic_text can use endpoints performing:
 
-- sparse_embedding: tạo sparse vector, ví dụ ELSER.
-- text_embedding: tạo dense vector từ văn bản.
-- embedding: một số endpoint tương thích khác.
+- sparse_embedding: generates sparse vectors, such as ELSER.
+- text_embedding: generates dense vectors from text.
+- embedding: other compatible endpoints.
 
-Field type sẽ chọn representation nội bộ theo endpoint. Với semantic_text, không cần tự khai báo dims hoặc tự dựng vector field như khi dùng dense_vector thủ công.
+The field type selects the internal representation based on the endpoint. With semantic_text, you do not need to manually declare dims or build vector fields as with manual dense_vector.
 
-Với văn bản tiếng Anh, ELSER là một lựa chọn sparse retrieval của Elastic. Với văn bản không phải tiếng Anh, tài liệu Elastic khuyến nghị E5 multilingual; ví dụ endpoint .multilingual-e5-small-elasticsearch dùng task text_embedding và tạo dense vectors. Cần đánh giá model trên ngôn ngữ và domain thực tế, đặc biệt với tiếng Việt, tên riêng, mã sản phẩm và thuật ngữ chuyên ngành.
+For English text, ELSER is Elastic's sparse retrieval option. For non-English text, Elastic documentation recommends multilingual E5; for example, the `.multilingual-e5-small-elasticsearch` endpoint uses the text_embedding task and produces dense vectors. Evaluate models on your actual language and domain, especially with Vietnamese, proper names, product codes, and specialized terminology.
 
-### 5.4. Chunking văn bản dài
+### 5.4. Chunking Long Text
 
-Inference endpoint có giới hạn lượng text mỗi lần xử lý. semantic_text tự chia văn bản dài thành các passage nhỏ (chunk), sinh vector cho từng chunk và lưu vị trí bắt đầu/kết thúc của chunk trong văn bản gốc.
+Inference endpoints have limits on text volume per call. semantic_text automatically splits long text into small passages (chunks), generates vectors for each chunk, and stores chunk start/end positions in the original text.
 
-Khi query, các chunk được tìm kiếm riêng; passage phù hợp nhất góp phần tính điểm cho document. Điều này giúp tài liệu dài không bị nén thành một biểu diễn duy nhất làm mất các đoạn nội dung quan trọng.
+At query time, chunks are searched individually; the best-matching passage contributes to the document's score. This prevents long documents from being compressed into a single representation that loses important passages.
 
-Có thể cấu hình chunking_settings theo strategy của endpoint, ví dụ sentence hoặc word, và điều chỉnh kích thước/overlap khi được hỗ trợ. Thay đổi chunking settings không tự áp dụng cho document đã index; cần reindex để tạo lại chunk theo cấu hình mới.
+You can configure chunking_settings according to the endpoint's strategies, such as sentence or word, and adjust size/overlap where supported. Changing chunking settings does not automatically apply to already indexed documents; reindexing is required to regenerate chunks under the new configuration.
 
-Không nên tắt chunking bằng strategy none nếu văn bản có thể vượt giới hạn token của model. Một số service có thể trả lỗi hoặc cắt input; hãy xác nhận behavior của endpoint cụ thể.
+Do not disable chunking with strategy none if text can exceed the model's token limit. Some services may return errors or truncate inputs; verify the specific endpoint's behavior.
 
-## 6. Truy vấn Semantic Text
+## 6. Querying Semantic Text
 
-### 6.1. Dùng match query
+### 6.1. Using match Query
 
-Với semantic_text, cách truy vấn được khuyến nghị là match query:
+For semantic_text, the recommended query approach is match query:
 
 ```http
 GET /semantic_text_006/_search
@@ -381,16 +381,16 @@ GET /semantic_text_006/_search
 }
 ```
 
-Match query nhận văn bản tự nhiên và sử dụng inference endpoint gắn với field. Elasticsearch tự chọn cách tìm kiếm phù hợp với vector representation:
+The match query accepts natural text and uses the inference endpoint attached to the field. Elasticsearch automatically selects the search method matching the vector representation:
 
-- Nếu endpoint tạo sparse embeddings, semantic search dùng sparse retrieval.
-- Nếu endpoint tạo dense embeddings, match query thực hiện kNN search trên dense vectors.
+- If the endpoint generates sparse embeddings, semantic search uses sparse retrieval.
+- If the endpoint generates dense embeddings, the match query executes kNN search over dense vectors.
 
-Do đó, ứng dụng có thể giữ query DSL đơn giản ngay cả khi thay đổi loại vector bên dưới. Những tùy chọn dành riêng cho lexical search, như analyzer hoặc fuzziness, không có cùng ý nghĩa trên semantic_text vì field này không phải field lexical thông thường.
+As a result, applications can keep query DSL simple even if the underlying vector type changes. Options specific to lexical search, such as analyzer or fuzziness, do not carry the same meaning on semantic_text because this field is not a standard lexical field.
 
-### 6.2. Dùng sparse_vector query trực tiếp trên semantic_text
+### 6.2. Using sparse_vector Query Directly on semantic_text
 
-Khi cần tùy chỉnh sparse retrieval, có thể dùng sparse_vector query trực tiếp trên semantic_text field đang dùng sparse inference model:
+When needing to customize sparse retrieval, you can use a sparse_vector query directly on a semantic_text field backed by a sparse inference model:
 
 ```http
 GET /semantic_text_006/_search
@@ -406,23 +406,23 @@ GET /semantic_text_006/_search
 }
 ```
 
-Ví dụ này chỉ phù hợp khi field content được cấu hình với inference endpoint sparse tương thích. Nếu field dùng dense embedding như E5, hãy dùng match query hoặc kNN theo đúng trường hợp; không gửi sparse_vector query vào dense field.
+This example is only valid when the content field is configured with a compatible sparse inference endpoint. If the field uses dense embeddings such as E5, use match query or kNN as appropriate; do not send sparse_vector queries to a dense field.
 
-Khi target field là semantic_text và inference endpoint đã được cấu hình, Elasticsearch có thể suy ra inference endpoint cho sparse_vector query. Với field sparse_vector thông thường, cần chỉ rõ inference_id hoặc truyền query_vector đã tính trước.
+When the target field is semantic_text and the inference endpoint is already configured, Elasticsearch can infer the inference endpoint for sparse_vector queries. For regular sparse_vector fields, you must specify inference_id or pass a precomputed query_vector.
 
-### 6.3. Không nhầm semantic query cũ với semantic_text
+### 6.3. Do Not Confuse the Legacy semantic Query with semantic_text
 
-Query type có tên semantic từng được dùng để tìm trên semantic/semantic_text field. Tài liệu hiện hành không khuyến nghị semantic query cho dự án mới; dùng match query cho semantic_text. Các triển khai cũ vẫn có thể giữ semantic query trong giai đoạn tương thích, nhưng nên có kế hoạch chuyển đổi theo phiên bản.
+A query type named semantic was previously used to search semantic/semantic_text fields. Current documentation does not recommend the semantic query for new projects; use match query for semantic_text. Legacy deployments may retain semantic queries during compatibility phases, though version-based migration should be planned.
 
-### 6.4. Kết hợp lexical và semantic search
+### 6.4. Combining Lexical and Semantic Search
 
-Semantic retrieval giúp tìm ý nghĩa tương đồng; lexical retrieval vẫn có ưu thế với mã sản phẩm, số hiệu, tên riêng, cụm từ chính xác hoặc thuật ngữ phải khớp. Nhiều hệ thống dùng hybrid search:
+Semantic retrieval helps find similar meaning; lexical retrieval retains advantages for product codes, serial numbers, proper names, exact phrases, or must-match terms. Many systems use hybrid search:
 
-- BM25/Query DSL xử lý exact term và nội dung lexical.
-- Sparse/dense semantic retrieval tìm nội dung gần nghĩa.
-- Retriever fusion như Reciprocal Rank Fusion (RRF) hợp nhất thứ hạng của các nhánh.
+- BM25/Query DSL handles exact terms and lexical content.
+- Sparse/dense semantic retrieval finds semantically close content.
+- Retriever fusion such as Reciprocal Rank Fusion (RRF) merges branch rankings.
 
-Ví dụ minh họa kết hợp lexical và semantic_text bằng bool:
+Illustrative example combining lexical and semantic_text using bool:
 
 ```http
 GET /semantic_text_006/_search
@@ -453,145 +453,145 @@ GET /semantic_text_006/_search
 }
 ```
 
-Boost trong ví dụ là điểm khởi đầu để thử nghiệm, không phải tỷ lệ chuẩn cho mọi dataset. Khi score lexical và semantic có thang đo khác nhau, RRF hoặc retriever fusion có thể ổn định hơn việc cộng trực tiếp score. Hãy đánh giá bằng bộ query và relevance judgments đại diện cho người dùng.
+The boost in the example is an experimental starting point, not a universal ratio for all datasets. When lexical and semantic scores have different scales, RRF or retriever fusion can be more stable than directly adding scores. Evaluate using a representative query set and relevance judgments.
 
-## 7. Chọn model theo ngôn ngữ và dữ liệu
+## 7. Choosing a Model Based on Language and Data
 
-Không phải model semantic nào cũng phù hợp như nhau cho mọi ngôn ngữ:
+Not every semantic model fits every language equally well:
 
-| Model/loại endpoint | Biểu diễn | Hướng sử dụng |
-| --- | --- | --- |
-| ELSER v2 | Sparse vector | Được Elastic khuyến nghị cho văn bản và query tiếng Anh. |
-| Multilingual E5 | Dense vector | Được Elastic khuyến nghị cho văn bản và query không phải tiếng Anh. |
-| Jina hoặc endpoint bên thứ ba | Dense hoặc loại được endpoint hỗ trợ | Kiểm tra danh sách model, modality, license và khả năng tương thích của endpoint. |
-| Custom sparse model | Sparse vector | Chỉ dùng khi model hỗ trợ sparse_embedding và phù hợp ngôn ngữ/domain. |
+| Model/endpoint type | Representation | Usage guidance |
+|---|---|---|
+| ELSER v2 | Sparse vector | Recommended by Elastic for English text and queries. |
+| Multilingual E5 | Dense vector | Recommended by Elastic for non-English text and queries. |
+| Jina or third-party endpoints | Dense or endpoint-supported type | Check model list, modalities, license, and endpoint compatibility. |
+| Custom sparse model | Sparse vector | Use only when model supports sparse_embedding and fits language/domain. |
 
-Với nội dung tiếng Việt, không nên mặc định ELSER là lựa chọn tốt nhất chỉ vì nó tạo sparse vector. ELSER được tối ưu cho tiếng Anh; multilingual E5 là điểm bắt đầu phù hợp hơn cho semantic search không phải tiếng Anh. Cần kiểm thử bằng query tiếng Việt thật, có dấu/không dấu, tên riêng, mã sản phẩm và câu hỏi ngắn/dài.
+For Vietnamese content, do not assume ELSER is the best choice simply because it generates sparse vectors. ELSER is optimized for English; multilingual E5 is a better starting point for non-English semantic search. Test with real Vietnamese queries, with/without diacritics, proper names, product codes, and short/long questions.
 
-Nếu ứng dụng cần cả tiếng Việt lẫn tiếng Anh, có thể dùng một model đa ngôn ngữ đã đánh giá hoặc tách các field/index theo model. Không trộn embeddings từ các model không tương thích trong cùng một không gian vector.
+If the application needs both Vietnamese and English, you can use an evaluated multilingual model or separate fields/indexes by model. Do not mix embeddings from incompatible models in the same vector space.
 
-## 8. Điều kiện sử dụng theo phiên bản Elasticsearch
+## 8. Prerequisites by Elasticsearch Version
 
-Tính năng vector và inference được bổ sung qua nhiều bản phát hành. Cần phân biệt **phiên bản cluster**, **phiên bản tạo index**, **phiên bản field type** và **trạng thái GA/beta**.
+Vector and inference features were introduced across multiple releases. Distinguish **cluster version**, **index creation version**, **field type version**, and **GA/beta status**.
 
-### 8.1. Ma trận phiên bản chính
+### 8.1. Key Version Matrix
 
-| Tính năng | Mốc phiên bản | Điều kiện cần nhớ |
-| --- | --- | --- |
-| Sparse embedding inference API | Có từ 8.11 | Endpoint thực hiện task sparse_embedding. |
-| Inference endpoint dùng service elasticsearch | Có từ 8.13 | Có thể tự tải/deploy ELSER hoặc E5 built-in model qua inference API. |
-| sparse_vector field | Không dùng được trên index được tạo trong dải 8.0–8.10 | Tạo index mới trên phiên bản hỗ trợ (8.11+) rồi reindex nếu index cũ cần field này. |
-| semantic_text | Giới thiệu trong 8.15 dưới dạng beta | Kiểm tra trạng thái beta và hướng dẫn migration nếu index được tạo trong các bản beta. |
-| semantic_text GA | 8.18 | Từ mốc này field type được công bố GA; representation trong _source đã thay đổi so với beta. |
-| semantic_text trên index cũ | Không hỗ trợ index tạo trước 8.11 | Nâng cluster không tự biến index cũ thành index tương thích; tạo index mới và reindex. |
+| Feature | Version milestone | Conditions to remember |
+|---|---|---|
+| Sparse embedding inference API | Available from 8.11 | Endpoint executes sparse_embedding task. |
+| Inference endpoint using service elasticsearch | Available from 8.13 | Can automatically download/deploy ELSER or E5 built-in models via inference API. |
+| sparse_vector field | Unavailable on indexes created in 8.0–8.10 | Create a new index on a supported version (8.11+) and reindex if an old index needs this field. |
+| semantic_text | Introduced in 8.15 as beta | Check beta status and migration guidelines if indexes were created on beta releases. |
+| semantic_text GA | 8.18 | From this milestone the field type is GA; representation in `_source` changed compared to beta. |
+| semantic_text on legacy indexes | Unsupported on indexes created before 8.11 | Cluster upgrades do not automatically make old indexes compatible; create a new index and reindex. |
 
-Nếu cần chạy trên nhiều phiên bản, hãy đọc đúng tài liệu API/mapping của phiên bản mục tiêu. Không sao chép mapping hoặc query từ tài liệu 9.x vào cluster 8.x mà chưa xác nhận tham số và endpoint có tồn tại.
+If running across multiple versions, read the API/mapping documentation for the exact target version. Do not copy mappings or queries from 9.x docs to an 8.x cluster without confirming parameters and endpoints exist.
 
-### 8.2. Thay đổi default inference endpoint
+### 8.2. Default Inference Endpoint Changes
 
-Khi semantic_text không khai báo inference_id, Elasticsearch có thể chọn default endpoint theo loại deployment và phiên bản. Ví dụ trên Elastic Cloud Hosted:
+When semantic_text omits inference_id, Elasticsearch may select a default endpoint based on deployment type and version. For example, on Elastic Cloud Hosted:
 
-| Phiên bản/deployment | Default endpoint được tài liệu hiện hành nêu |
-| --- | --- |
+| Version/deployment | Default endpoint stated in current docs |
+|---|---|
 | 9.0–9.2 | .elser-2-elasticsearch |
 | 9.3 | .elser-2-elastic |
 | 9.4+ | .jina-embeddings-v5-text-small |
 | Serverless | .jina-embeddings-v5-text-small |
 
-Đây là ví dụ cho các loại deployment được tài liệu liệt kê; self-managed, EIS và deployment khác có thể có endpoint mặc định riêng. Không nên suy ra endpoint chỉ từ số version.
+These are examples for deployment types listed in documentation; self-managed, EIS, and other deployments may have their own default endpoints. Do not infer endpoints solely from version numbers.
 
-Nếu hai index được tạo ở các version khác nhau cùng bỏ trống inference_id, chúng có thể dùng model khác nhau. Điều này có thể dẫn đến:
+If two indexes created on different versions both omit inference_id, they may use different models. This can lead to:
 
-- Score và thứ hạng không thể so sánh trực tiếp.
-- Inference phải chạy nhiều lần ở query time cho từng endpoint.
-- Alias, data stream rollover, multi-index search hoặc cross-cluster search trả ranking khó dự đoán.
+- Scores and rankings cannot be compared directly.
+- Inference may have to run multiple times at query time per endpoint.
+- Aliases, data stream rollovers, multi-index searches, or cross-cluster searches return unpredictable rankings.
 
-ELSER và Jina có thể dùng thang score rất khác nhau. Một hệ thống alert dựa trên ngưỡng _score cố định cũng có thể sai sau khi model đổi.
+ELSER and Jina can have very different score scales. An alerting system based on fixed _score thresholds may also break after a model change.
 
-**Thực hành an toàn:** khai báo inference_id rõ ràng cho index mới; giữ model tương thích giữa index-time và search-time; kiểm tra endpoint trước khi upgrade hoặc rollover; lập kế hoạch reindex nếu chuyển model.
+**Safe practice:** declare inference_id explicitly for new indexes; keep models compatible between index time and search time; verify endpoints before upgrades or rollovers; plan reindexing when changing models.
 
-### 8.3. Tương thích giữa index-time và search-time
+### 8.3. Compatibility Between Index Time and Search Time
 
-semantic_text hỗ trợ hai endpoint:
+semantic_text supports two endpoints:
 
-- inference_id: endpoint sinh biểu diễn khi index document.
-- search_inference_id: endpoint sinh biểu diễn của query khi search.
+- inference_id: endpoint generating representations when indexing documents.
+- search_inference_id: endpoint generating query representations when searching.
 
-Nếu không khai báo search_inference_id, inference_id được dùng cho cả hai. Khi dùng hai endpoint riêng, chúng phải tạo vector tương thích: cùng underlying model và không gian biểu diễn phù hợp. Không chọn hai model chỉ vì chúng cùng trả dense vector hoặc cùng task type.
+If search_inference_id is omitted, inference_id is used for both. When using two separate endpoints, they must produce compatible vectors: the same underlying model and aligned representation space. Do not pair two models merely because both return dense vectors or share a task type.
 
-Với inference chạy trên ML node, endpoint riêng cho ingest và search có thể giúp tránh workload indexing chiếm tài nguyên tìm kiếm. Với Elastic Inference Service, tài liệu có thể không yêu cầu tách endpoint theo cách này.
+For inference running on ML nodes, separate endpoints for ingest and search can help prevent indexing workloads from starving search resources. With Elastic Inference Service, documentation may not require splitting endpoints this way.
 
-### 8.4. License, quyền và khả năng triển khai model
+### 8.4. License, Privileges, and Model Deployment Capability
 
-Việc khai báo mapping semantic_text không nhất thiết bị chặn bởi license, nhưng thao tác inference thường yêu cầu license/subscription phù hợp. Nếu deployment không có quyền dùng Inference API hoặc model không thể deploy, index/reindex/search có thể thất bại.
+Declaring a semantic_text mapping is not necessarily blocked by license, yet inference operations typically require an appropriate license/subscription. If the deployment lacks permission for the Inference API or the model cannot deploy, indexing/reindexing/searching may fail.
 
-Trước khi triển khai, xác nhận:
+Before deploying, verify:
 
-- License/subscription hoặc trial cho inference phù hợp.
-- Model có sẵn cho loại deployment và hardware.
-- Inference endpoint đã ở trạng thái sẵn sàng.
-- Người dùng có quyền gọi API và truy cập endpoint.
-- Tài nguyên ML/EIS đủ cho ingest và query throughput.
-- Model có hỗ trợ ngôn ngữ và độ dài input của dữ liệu thực tế.
+- Appropriate license/subscription or trial for inference.
+- Model availability for the deployment type and hardware.
+- Inference endpoint is in ready state.
+- Users have permissions to call APIs and access endpoints.
+- ML/EIS resources are sufficient for ingest and query throughput.
+- Model supports the language and input length of real data.
 
-### 8.5. Các giới hạn của semantic_text
+### 8.5. Limitations of semantic_text
 
-Theo tài liệu hiện hành, cần lưu ý:
+Per current documentation, note:
 
-- Chỉ nhận text; nội dung đa phương thức cần field semantic và endpoint phù hợp.
-- Không hỗ trợ làm phần tử bên trong nested field.
-- Không hỗ trợ dynamic templates.
-- Không hỗ trợ Cross-Cluster Replication (CCR).
-- Tự động chunking có thể tạo hidden nested documents; _cat/indices docs.count có thể cao hơn số root documents đã index. Dùng _count để đếm document cấp cao nhất.
-- Đổi chunking settings không cập nhật các document cũ cho tới khi reindex.
+- Accepts text only; multimodal content requires the semantic field and compatible endpoints.
+- Not supported as elements inside a nested field.
+- Does not support dynamic templates.
+- Does not support Cross-Cluster Replication (CCR).
+- Automatic chunking can create hidden nested documents; `_cat/indices` docs.count may exceed the count of indexed root documents. Use `_count` to count top-level documents.
+- Changing chunking settings does not update old documents until reindexing.
 
-### 8.6. Các giới hạn của sparse_vector
+### 8.6. Limitations of sparse_vector
 
-- Chỉ nhận giá trị dương.
-- Không có analyzer, sort hoặc aggregation thông thường.
-- Vector không được trả trong _source mặc định; có thể yêu cầu fields hoặc bật lưu vector trong _source.
-- Khi rehydrate vector từ internal representation, giá trị có thể giảm độ chính xác; nếu cần giữ nguyên input để audit/round-trip, cân nhắc cấu hình lưu vector trong _source từ lúc tạo index.
-- Partial update bằng doc có thể merge token map thay vì thay thế toàn bộ sparse vector. Muốn thay cả vector, dùng script update hoặc index lại document với payload hoàn chỉnh.
+- Accepts only positive values.
+- No standard analyzers, sorting, or aggregations.
+- Vectors are not returned in `_source` by default; can request via fields or enable storing vectors in `_source`.
+- When rehydrating vectors from internal representation, values may lose precision; if preserving exact input for audit/round-trip is needed, consider configuring vector storage in `_source` at index creation.
+- Partial updates with doc may merge token maps instead of replacing the entire sparse vector. To replace the whole vector, use a script update or reindex the document with a complete payload.
 
-## 9. So sánh Sparse Vector và Semantic Text
+## 9. Comparing Sparse Vector and Semantic Text
 
-| Tiêu chí | sparse_vector trực tiếp | semantic_text |
-| --- | --- | --- |
-| Mức trừu tượng | Thấp; ứng dụng quản lý inference, mapping và pipeline | Cao; Elasticsearch tự tạo vector và chunking |
-| Dữ liệu lưu | Feature/token-weight pairs | Văn bản gốc và embedding nội bộ |
-| Model | Thường dùng learned sparse model như ELSER | Sparse hoặc dense tùy inference endpoint |
-| Indexing | Cần inference processor hoặc ứng dụng tự gọi inference | Ghi văn bản vào field; Elasticsearch gọi inference |
-| Query | sparse_vector query | Thường dùng match query; có thể dùng sparse_vector/kNN trong trường hợp phù hợp |
-| Chunking | Ứng dụng tự thiết kế hoặc pipeline hỗ trợ | Có chunking tự động và cấu hình |
-| Kiểm soát chi tiết | Cao | Đơn giản hơn, có thể tùy chỉnh endpoint và chunking |
-| Ngôn ngữ | Phụ thuộc sparse model | Phụ thuộc endpoint; E5 hỗ trợ đa ngôn ngữ |
-| Dùng khi | Cần kiểm soát token/vector pipeline hoặc tích hợp hệ thống có sẵn | Cần semantic search văn bản với ít cấu hình thủ công |
+| Criterion | Direct sparse_vector | semantic_text |
+|---|---|---|
+| Abstraction level | Low; application manages inference, mapping, and pipeline | High; Elasticsearch generates vectors and handles chunking |
+| Stored data | Feature/token-weight pairs | Original text and internal embeddings |
+| Model | Usually learned sparse model such as ELSER | Sparse or dense depending on inference endpoint |
+| Indexing | Needs inference processor or app calling inference | Write text to field; Elasticsearch calls inference |
+| Query | sparse_vector query | Usually match query; can use sparse_vector/kNN where appropriate |
+| Chunking | Application designs itself or via pipeline | Automatic and configurable chunking |
+| Granular control | High | Simpler, customizable endpoint and chunking |
+| Language | Depends on sparse model | Depends on endpoint; E5 supports multilingual |
+| Use when | Need control over token/vector pipeline or integrating existing systems | Need text semantic search with minimal manual setup |
 
-Chọn sparse_vector trực tiếp khi hệ thống đã có pipeline tạo token-weight, cần kiểm soát rõ đầu ra inference hoặc phải tương thích với một cấu trúc dữ liệu sparse có sẵn. Chọn semantic_text khi mục tiêu là semantic search trên text và muốn Elasticsearch quản lý phần lớn vòng đời embedding.
+Choose direct sparse_vector when the system already has a token-weight pipeline, needs explicit control over inference outputs, or must stay compatible with an existing sparse data structure. Choose semantic_text when the goal is semantic search on text and you want Elasticsearch to manage most of the embedding lifecycle.
 
-## 10. Thực hành REST API: ELSER sparse và multilingual Semantic Text
+## 10. REST API Practice: ELSER Sparse and Multilingual Semantic Text
 
-Bài lab minh họa hai luồng độc lập:
+The lab demonstrates two independent flows:
 
-1. Tạo sparse_vector thủ công bằng ELSER inference endpoint và ingest pipeline.
-2. Tạo semantic_text dùng multilingual E5 để tìm kiếm nội dung tiếng Việt.
+1. Manually creating sparse_vector using an ELSER inference endpoint and ingest pipeline.
+2. Creating semantic_text using multilingual E5 to search Vietnamese content.
 
-Lab dùng tên index riêng có hậu tố 006. Chạy request HEAD trước; chỉ tạo index nếu tên chưa tồn tại. Nếu tên đã được sử dụng, chọn tên khác và thay nhất quán trong mọi request. Các endpoint/model cần license phù hợp, ML node hoặc EIS tương ứng và tài nguyên đủ để deploy.
+The lab uses dedicated index names with suffix 006. Run HEAD requests first; only create indexes if the names do not exist yet. If a name is already taken, pick another name and substitute it consistently across all requests. Endpoints/models require an appropriate license, corresponding ML nodes or EIS, and sufficient resources to deploy.
 
-### Bước 1 — Kiểm tra môi trường
+### Step 1 — Check the Environment
 
-Xác nhận phiên bản cluster và trạng thái node:
+Confirm cluster version and node status:
 
 ```http
 GET /
 GET _nodes
 ```
 
-Kiểm tra cluster có phiên bản hỗ trợ sparse_vector và semantic_text. Với index cũ được tạo trên 8.0–8.10, tạo index mới trên phiên bản tương thích thay vì cố thêm sparse_vector vào index đó. Nếu dùng semantic_text, index phải được tạo từ 8.11 trở lên và field type cần phiên bản cluster 8.15+.
+Verify the cluster version supports sparse_vector and semantic_text. For old indexes created on 8.0–8.10, create a new index on a compatible version rather than trying to add sparse_vector to that index. If using semantic_text, the index must be created on 8.11 or later, and the field type requires cluster version 8.15+.
 
-### Bước 2 — Tạo ELSER inference endpoint
+### Step 2 — Create an ELSER Inference Endpoint
 
-Ví dụ cho deployment dùng inference service Elasticsearch và ML node:
+Example for deployments using the Elasticsearch inference service and ML nodes:
 
 ```http
 PUT _inference/sparse_embedding/lab-elser-006
@@ -605,17 +605,17 @@ PUT _inference/sparse_embedding/lab-elser-006
 }
 ```
 
-Chờ model deployment hoàn tất trước khi tiếp tục. Nếu deployment dùng Elastic Inference Service, dùng endpoint/service được hỗ trợ cho EIS thay vì copy nguyên cấu hình ML node này.
+Wait for model deployment to finish before proceeding. If the deployment uses Elastic Inference Service, use the endpoint/service supported for EIS instead of copying this ML node configuration verbatim.
 
-### Bước 3 — Tạo mapping sparse và ingest pipeline
+### Step 3 — Create Sparse Mapping and Ingest Pipeline
 
-Kiểm tra index chưa tồn tại:
+Verify the index does not exist yet:
 
 ```http
 HEAD /lab_sparse_006
 ```
 
-Nếu index chưa tồn tại, tạo mapping:
+If the index does not exist, create the mapping:
 
 ```http
 PUT /lab_sparse_006
@@ -639,7 +639,7 @@ PUT /lab_sparse_006
 }
 ```
 
-Tạo pipeline:
+Create the pipeline:
 
 ```http
 PUT _ingest/pipeline/lab-elser-pipeline-006
@@ -661,9 +661,9 @@ PUT _ingest/pipeline/lab-elser-pipeline-006
 }
 ```
 
-### Bước 4 — Index ba document tiếng Anh
+### Step 4 — Index Three English Documents
 
-ELSER được Elastic khuyến nghị cho tiếng Anh, vì vậy dữ liệu demo dùng tiếng Anh để kết quả dễ diễn giải:
+ELSER is recommended by Elastic for English, so demo data uses English to make results easy to interpret:
 
 ```http
 POST /lab_sparse_006/_doc/1?pipeline=lab-elser-pipeline-006&refresh=wait_for
@@ -688,11 +688,11 @@ POST /lab_sparse_006/_doc/3?pipeline=lab-elser-pipeline-006&refresh=wait_for
 }
 ```
 
-Pipeline sinh content_tokens trước khi lưu document. Nếu inference timeout hoặc model chưa sẵn sàng, kiểm tra trạng thái endpoint và ingest response.
+The pipeline generates content_tokens before saving the documents. If inference times out or the model is not ready, check endpoint status and the ingest response.
 
-### Bước 5 — Tìm kiếm sparse theo ý nghĩa
+### Step 5 — Search Sparse by Meaning
 
-Query dùng cách diễn đạt khác với nội dung đã index:
+Query using phrasing different from the indexed content:
 
 ```http
 GET /lab_sparse_006/_search
@@ -708,11 +708,11 @@ GET /lab_sparse_006/_search
 }
 ```
 
-Document về bảo dưỡng phanh có thể được xếp hạng cao dù query không chứa chính xác cụm “brake pads”. Kiểm tra _score và nội dung gốc để hiểu vì sao model đánh giá document liên quan.
+The document on brake maintenance should rank high even though the query does not contain the exact phrase “brake pads”. Inspect _score and original content to understand why the model judged the document relevant.
 
-### Bước 6 — Tạo multilingual E5 inference endpoint
+### Step 6 — Create a Multilingual E5 Inference Endpoint
 
-Với dữ liệu tiếng Việt, dùng multilingual E5:
+For Vietnamese data, use multilingual E5:
 
 ```http
 PUT _inference/text_embedding/lab-e5-006
@@ -726,17 +726,17 @@ PUT _inference/text_embedding/lab-e5-006
 }
 ```
 
-Chờ endpoint sẵn sàng. Nếu deployment không hỗ trợ service elasticsearch hoặc không có ML node phù hợp, chọn inference endpoint multilingual khác mà deployment hỗ trợ.
+Wait for the endpoint to be ready. If the deployment does not support service elasticsearch or lacks a suitable ML node, pick another multilingual inference endpoint supported by your deployment.
 
-### Bước 7 — Tạo semantic_text index
+### Step 7 — Create the semantic_text Index
 
-Kiểm tra index chưa tồn tại:
+Verify the index does not exist yet:
 
 ```http
 HEAD /lab_semantic_text_006
 ```
 
-Nếu index chưa tồn tại:
+If the index does not exist:
 
 ```http
 PUT /lab_semantic_text_006
@@ -761,9 +761,9 @@ PUT /lab_semantic_text_006
 }
 ```
 
-Index này dùng endpoint E5 rõ ràng, tránh phụ thuộc default inference endpoint có thể thay đổi theo version/deployment.
+This index uses an explicit E5 endpoint, avoiding reliance on a default inference endpoint that could change across versions/deployments.
 
-### Bước 8 — Index document tiếng Việt
+### Step 8 — Index Vietnamese Documents
 
 ```http
 POST /lab_semantic_text_006/_doc/1?refresh=wait_for
@@ -788,9 +788,9 @@ POST /lab_semantic_text_006/_doc/3?refresh=wait_for
 }
 ```
 
-Elasticsearch gọi inference endpoint và tạo embedding khi index. Nếu nội dung dài, semantic_text có thể chia thành nhiều chunk theo chunking settings.
+Elasticsearch calls the inference endpoint and generates embeddings at index time. If content is long, semantic_text can split it into multiple chunks according to chunking settings.
 
-### Bước 9 — Truy vấn semantic_text bằng match
+### Step 9 — Query semantic_text Using match
 
 ```http
 GET /lab_semantic_text_006/_search
@@ -806,9 +806,9 @@ GET /lab_semantic_text_006/_search
 }
 ```
 
-Query dùng cách diễn đạt khác với document “Tiết kiệm điện khi sử dụng máy lạnh”. Kiểm tra document trả về và thứ hạng để đánh giá semantic retrieval.
+The query uses different wording from the document “Tiết kiệm điện khi sử dụng máy lạnh”. Inspect returned documents and rankings to evaluate semantic retrieval.
 
-### Bước 10 — Kiểm tra mapping và số document
+### Step 10 — Check Mapping and Document Counts
 
 ```http
 GET /lab_sparse_006/_mapping
@@ -817,11 +817,11 @@ GET /lab_sparse_006/_count
 GET /lab_semantic_text_006/_count
 ```
 
-Với semantic_text, _cat/indices docs.count có thể cao hơn số document cấp cao nhất vì các chunk được lưu dưới dạng hidden nested documents. Dùng _count để kiểm tra số root documents.
+With semantic_text, `_cat/indices` docs.count can be higher than the top-level document count because chunks are stored as hidden nested documents. Use `_count` to count root documents.
 
-### Bước 11 — Dọn dữ liệu thực hành
+### Step 11 — Clean Up Lab Resources
 
-Chỉ xóa khi đã xác nhận các index và pipeline đúng là tài nguyên của lab:
+Delete only after confirming the indexes and pipeline are lab resources:
 
 ```http
 DELETE /lab_sparse_006
@@ -829,86 +829,86 @@ DELETE /lab_semantic_text_006
 DELETE _ingest/pipeline/lab-elser-pipeline-006
 ```
 
-Sau khi đã xóa index tham chiếu endpoint và xác nhận không có workload nào dùng chung, có thể xóa endpoint lab:
+After deleting indexes referencing the endpoints and confirming no shared workload uses them, you can delete the lab endpoints:
 
 ```http
 DELETE _inference/sparse_embedding/lab-elser-006
 DELETE _inference/text_embedding/lab-e5-006
 ```
 
-Không xóa endpoint dùng chung của ứng dụng khác, không dùng wildcard và không xóa data directory/Docker volume để dọn bài học.
+Do not delete endpoints shared by other applications, do not use wildcards, and do not delete data directories/Docker volumes to clean up a lesson.
 
-## 11. Những lỗi thường gặp
+## 11. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
-| --- | --- | --- |
-| Mapping sparse_vector bị từ chối trên index cũ | Index được tạo trong dải version 8.0–8.10 | Tạo index mới trên version hỗ trợ rồi reindex document. |
-| Không tạo được semantic_text | Cluster hoặc index chưa đáp ứng điều kiện version | Kiểm tra cluster version, index creation version và trạng thái GA/beta. |
-| Indexing semantic_text thất bại | Inference endpoint chưa sẵn sàng hoặc license không đủ | Kiểm tra endpoint state, quyền và subscription. |
-| Inference trả lỗi model unavailable | Model chưa tải/deploy hoặc thiếu ML resource | Chờ deployment hoàn tất, kiểm tra ML node/EIS và capacity. |
-| Query sparse trả 0 kết quả | Query endpoint khác model đã dùng lúc index | Dùng đúng inference_id hoặc endpoint tương thích. |
-| Kết quả tiếng Việt kém | Dùng model tối ưu cho tiếng Anh | Đánh giá multilingual model như E5 trên query tiếng Việt thực tế. |
-| Semantic score giữa index không so sánh được | Index dùng model hoặc endpoint mặc định khác nhau | Khai báo inference_id rõ ràng, chuẩn hóa model và đánh giá lại ranking. |
-| Query chậm khi indexing đồng thời | Inference endpoint dùng chung tài nguyên cho ingest và search | Cân nhắc search_inference_id riêng hoặc tăng capacity; đo lại latency. |
-| Văn bản dài không tìm thấy đoạn quan trọng | Chunking không phù hợp hoặc input bị truncate | Kiểm tra is_truncated, chunking settings và reindex khi thay đổi. |
-| _source không có sparse vector | Vector bị loại khỏi _source mặc định | Dùng fields để đọc hoặc cấu hình index.mapping.exclude_source_vectors khi tạo index nếu cần giữ nguyên vector. |
-| Sparse vector có giá trị âm | Payload không phù hợp field type | Dùng feature weights dương do inference model sinh ra. |
-| Partial update làm token cũ còn lại | Sparse vector merge object khi dùng doc update | Dùng script để thay toàn bộ vector hoặc index lại document. |
-| _cat/indices báo nhiều document hơn mong đợi | semantic_text tạo hidden nested documents cho chunks | Dùng _count để đếm root documents. |
-| Tạo được field nhưng query không hoạt động | Dùng query type hoặc field representation không tương thích | Dùng sparse_vector cho sparse field; match cho semantic_text; kNN cho dense vector theo use case. |
+| Symptom | Cause | Resolution |
+|---|---|---|
+| sparse_vector mapping rejected on old index | Index was created in version range 8.0–8.10 | Create a new index on a supported version and reindex documents. |
+| Cannot create semantic_text | Cluster or index does not meet version requirements | Check cluster version, index creation version, and GA/beta status. |
+| semantic_text indexing fails | Inference endpoint not ready or insufficient license | Check endpoint state, permissions, and subscription. |
+| Inference returns model unavailable error | Model not downloaded/deployed or insufficient ML resources | Wait for deployment to finish, check ML nodes/EIS and capacity. |
+| Sparse query returns 0 results | Query endpoint uses a different model than index time | Use the right inference_id or a compatible endpoint. |
+| Poor Vietnamese results | Used a model optimized for English | Evaluate a multilingual model such as E5 on real Vietnamese queries. |
+| Semantic scores across indexes cannot be compared | Indexes use different models or default endpoints | Declare inference_id explicitly, standardize models, and re-evaluate ranking. |
+| Queries slow during concurrent indexing | Inference endpoint shares resources for ingest and search | Consider a separate search_inference_id or scale capacity; re-measure latency. |
+| Long text misses important passages | Unsuitable chunking or truncated input | Check is_truncated, chunking settings, and reindex after changes. |
+| `_source` lacks sparse vector | Vectors excluded from `_source` by default | Use `fields` to read or configure `index.mapping.exclude_source_vectors` at index creation if raw vectors must be kept. |
+| Sparse vector has negative values | Payload incompatible with field type | Use positive feature weights produced by an inference model. |
+| Partial update leaves stale tokens behind | Sparse vector merges objects on doc updates | Use a script to replace the entire vector or reindex the document. |
+| `_cat/indices` reports more documents than expected | semantic_text creates hidden nested documents for chunks | Use `_count` to count root documents. |
+| Field created yet query does not work | Incompatible query type or field representation | Use sparse_vector for sparse fields; match for semantic_text; kNN for dense vectors per use case. |
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-### Model và ngôn ngữ
+### Model and Language
 
-1. Model có phù hợp ngôn ngữ và domain của tài liệu không?
-2. ELSER hay multilingual E5 đã được so sánh bằng query thực tế chưa?
-3. Endpoint index-time và search-time có cùng không gian biểu diễn không?
-4. Model có giới hạn input, truncation hoặc chunking nào cần xử lý không?
-5. Model có được hỗ trợ trên deployment và subscription đang dùng không?
+1. Does the model fit the language and domain of the documents?
+2. Have ELSER and multilingual E5 been compared on real queries?
+3. Do index-time and search-time endpoints share the same representation space?
+4. Does the model have input limits, truncation, or chunking needing handling?
+5. Is the model supported on your deployment and subscription?
 
-### Mapping và ingest
+### Mapping and Ingest
 
-1. Index được tạo trên version hỗ trợ field type chưa?
-2. Có cần giữ field text gốc để hiển thị, lexical search hoặc highlight không?
-3. Với sparse_vector, inference pipeline có output đúng field và đúng model không?
-4. Có theo dõi lỗi inference, timeout, retry và is_truncated không?
-5. Chunking có phù hợp độ dài tài liệu và cấu trúc đoạn không?
-6. Có cần lưu vector gốc trong _source để audit hoặc reindex không?
+1. Was the index created on a version supporting the field type?
+2. Is keeping original text fields needed for display, lexical search, or highlighting?
+3. For sparse_vector, does the inference pipeline output to the right field with the right model?
+4. Are inference errors, timeouts, retries, and is_truncated monitored?
+5. Does chunking fit document length and passage structure?
+6. Is storing raw vectors in `_source` needed for auditing or reindexing?
 
-### Search và relevance
+### Search and Relevance
 
-1. Query có dùng đúng loại field và query type không?
-2. Có dùng match query cho semantic_text theo khuyến nghị không?
-3. Có cần kết hợp lexical search với semantic retrieval không?
-4. Có benchmark recall, MRR/NDCG và latency trên query set đại diện không?
-5. Có đánh giá score scale trước khi hợp nhất kết quả từ nhiều model không?
-6. Token pruning có làm giảm recall hay không?
+1. Does the query use the right field type and query type?
+2. Is match query used for semantic_text as recommended?
+3. Does lexical search need to be combined with semantic retrieval?
+4. Are recall, MRR/NDCG, and latency benchmarked on a representative query set?
+5. Were score scales evaluated before merging results from multiple models?
+6. Does token pruning hurt recall?
 
-### Vận hành và nâng cấp
+### Operations and Upgrades
 
-1. inference_id có được khai báo tường minh để tránh default thay đổi không?
-2. Có kiểm tra endpoint/model sau upgrade hoặc rollover không?
-3. Có kế hoạch reindex khi đổi model hoặc chunking không?
-4. Có kiểm tra tương thích CCR, nested field và dynamic templates nếu dùng semantic_text không?
-5. Có capacity cho inference đồng thời với ingest và search không?
+1. Is inference_id explicitly declared to avoid default changes?
+2. Are endpoints/models verified after upgrades or rollovers?
+3. Is there a reindex plan when changing models or chunking?
+4. Are CCR, nested fields, and dynamic templates compatibility checked if using semantic_text?
+5. Is there capacity for concurrent inference during ingest and search?
 
-## 13. Bài tập củng cố
+## 13. Reinforcement Exercises
 
-1. **Sparse representation:** tạo một sparse vector giả lập với năm feature và trọng số. Tính điểm trực quan khi query chỉ chia sẻ ba feature với document.
-2. **ELSER pipeline:** tạo inference endpoint, sparse_vector mapping và inference ingest pipeline. Xác minh field tokens được sinh khi index.
-3. **Model consistency:** index document bằng một endpoint, sau đó thử query bằng endpoint khác. Giải thích vì sao phải giữ model tương thích.
-4. **Token pruning:** chạy query có và không có pruning. So sánh số token, latency và ranking trên cùng query set.
-5. **Semantic text:** tạo field semantic_text dùng endpoint multilingual E5. Index một số đoạn tiếng Việt và query bằng cách diễn đạt khác.
-6. **Chunking:** index tài liệu dài với sentence chunking, sau đó thay đổi chunking settings. Giải thích vì sao cần reindex để áp dụng cấu hình mới.
-7. **Version compatibility:** giả lập kế hoạch nâng cấp index được tạo trên 8.10 lên cluster mới. Xác định index nào cần reindex trước khi thêm sparse_vector hoặc semantic_text.
-8. **Default endpoint:** so sánh mapping không có inference_id với mapping khai báo endpoint tường minh. Đánh giá rủi ro khi alias trỏ tới index được tạo ở nhiều version.
-9. **Hybrid search:** kết hợp lexical match trên title với semantic match trên content. Điều chỉnh boost hoặc thử RRF và ghi lại khác biệt.
-10. **Đánh giá ngôn ngữ:** tạo query tiếng Việt có dấu, không dấu, từ viết tắt và mã sản phẩm. So sánh ELSER và multilingual E5 trên cùng tập judgments.
+1. **Sparse representation:** create a mock sparse vector with five features and weights. Calculate the intuitive score when a query shares only three features with the document.
+2. **ELSER pipeline:** create an inference endpoint, sparse_vector mapping, and inference ingest pipeline. Verify the tokens field is generated upon indexing.
+3. **Model consistency:** index documents using one endpoint, then try querying with a different endpoint. Explain why models must remain compatible.
+4. **Token pruning:** run queries with and without pruning. Compare token counts, latency, and ranking on the same query set.
+5. **Semantic text:** create a semantic_text field using a multilingual E5 endpoint. Index several Vietnamese passages and query with different phrasing.
+6. **Chunking:** index long documents with sentence chunking, then change chunking settings. Explain why reindexing is needed to apply the new configuration.
+7. **Version compatibility:** simulate an upgrade plan for an index created on 8.10 to a newer cluster. Identify which indexes need reindexing before adding sparse_vector or semantic_text.
+8. **Default endpoints:** compare a mapping without inference_id against one explicitly declaring the endpoint. Evaluate the risk when an alias points to indexes created across multiple versions.
+9. **Hybrid search:** combine lexical match on title with semantic match on content. Adjust boosts or test RRF and record the differences.
+10. **Language evaluation:** create Vietnamese queries with diacritics, without diacritics, abbreviations, and product codes. Compare ELSER and multilingual E5 on the same judgments set.
 
-**Tiêu chí hoàn thành:** người học phân biệt được sparse_vector và semantic_text, tự tạo được ELSER sparse pipeline, cấu hình semantic_text với inference endpoint tương thích, chọn query đúng, giải thích được giới hạn version/model/license và xây dựng được kế hoạch đánh giá relevance trước khi triển khai.
+**Completion criteria:** learners distinguish sparse_vector and semantic_text, build an ELSER sparse pipeline independently, configure semantic_text with compatible inference endpoints, choose proper queries, explain version/model/license constraints, and establish a relevance evaluation plan prior to deployment.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
 - [Elastic — Sparse vector field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/sparse-vector)
 - [Elastic — Sparse vector query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-sparse-vector-query)
@@ -922,4 +922,4 @@ Không xóa endpoint dùng chung của ứng dụng khác, không dùng wildcard
 - [Elastic — E5 model](https://www.elastic.co/docs/explore-analyze/machine-learning/nlp/ml-nlp-e5)
 - [Elastic — Elasticsearch 8.18 release notes](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/release-notes-8.18.0.html)
 
-Các giới hạn và default endpoint có thể thay đổi theo version và loại deployment. Hãy xác nhận tài liệu đúng phiên bản cluster, dùng inference_id rõ ràng, kiểm tra license/model availability và benchmark trên dữ liệu thực tế trước khi đưa semantic search vào production.
+Limits and default endpoints may vary by version and deployment type. Always verify documentation matching your cluster version, use explicit inference_ids, check license/model availability, and benchmark on real data before taking semantic search to production.

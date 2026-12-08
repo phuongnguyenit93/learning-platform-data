@@ -1,436 +1,435 @@
-# Xác định sự kiện cần xem xét lại chiến lược
+# Identifying Events That Require a Strategy Review
 
-Chiến lược kiểm thử xác định cách tổ chức kiểm thử để kiểm soát rủi ro chất lượng trong một sản phẩm hoặc hệ thống. Chiến lược thường mô tả mục tiêu, phạm vi, cấp độ kiểm thử, loại kiểm thử, cách tự động hóa, môi trường và dữ liệu, trách nhiệm, tiêu chí hoàn thành và cách đánh giá bằng chứng. Những lựa chọn này được xây dựng dựa trên bối cảnh tại một thời điểm; khi sản phẩm, kiến trúc, rủi ro hoặc cách vận hành thay đổi đáng kể, chiến lược ban đầu có thể không còn phù hợp.
+A test strategy defines how testing is organized to control quality risks in a product or system. A strategy typically describes objectives, scope, test levels, test types, automation approach, environments and data, responsibilities, completion criteria, and how evidence is evaluated. These choices are built on the context at a specific point in time; when the product, architecture, risks, or operations change significantly, the initial strategy may no longer be suitable.
 
-Xem xét lại chiến lược là hoạt động đánh giá có chủ đích để xác định liệu cách kiểm thử hiện tại còn kiểm soát đúng rủi ro và hỗ trợ mục tiêu sản phẩm hay không. Không phải mọi thay đổi nhỏ đều cần viết lại chiến lược. Một thay đổi giao diện cục bộ có thể chỉ cần cập nhật test case; việc chuyển sang kiến trúc dịch vụ mới, thêm loại dữ liệu nhạy cảm hoặc liên tục gặp sự cố production có thể yêu cầu xem xét ở cấp chiến lược.
+Reviewing the strategy is a deliberate evaluation activity to determine whether the current testing approach still controls the right risks and supports product goals. Not every small change requires rewriting the strategy. A local UI change may only require updating a test case; migrating to a new service architecture, adding sensitive data types, or repeatedly experiencing production incidents may require a strategy-level review.
 
-Bài học này giúp nhận diện những sự kiện nên kích hoạt việc xem xét, đánh giá mức độ tác động, quyết định phạm vi rà soát và cập nhật chiến lược dựa trên bằng chứng.
+This lesson helps identify the events that should trigger a review, assess the level of impact, decide the scope of the review, and update the strategy based on evidence.
 
-## 1. Phân biệt xem xét chiến lược với cập nhật kiểm thử thường xuyên
+## 1. Distinguishing a strategy review from routine test updates
 
-Cần xác định đúng cấp độ thay đổi để tránh hai thái cực: bỏ qua thay đổi quan trọng hoặc biến mọi điều chỉnh nhỏ thành một lần lập chiến lược mới.
+It is necessary to determine the right level of change to avoid two extremes: ignoring important changes or turning every minor adjustment into a full strategy overhaul.
 
-- **Cập nhật test case:** thay đổi bước kiểm thử, dữ liệu hoặc expected result cho một yêu cầu cụ thể.
-- **Điều chỉnh test suite:** thêm, sửa, loại bỏ hoặc phân nhóm test trong một phạm vi chức năng.
-- **Điều chỉnh kế hoạch kiểm thử:** thay đổi lịch, nguồn lực, môi trường, phạm vi của một đợt hoặc một release.
-- **Xem xét chiến lược kiểm thử:** đánh giá lại các lựa chọn nền tảng như rủi ro được ưu tiên, cấp độ kiểm thử, mức tự động hóa, cách kiểm tra phi chức năng, mô hình môi trường, dữ liệu, trách nhiệm và tiêu chí ra quyết định.
+- **Test case update:** changing test steps, data, or expected results for a specific requirement.
+- **Test suite adjustment:** adding, modifying, removing, or regrouping tests within a functional scope.
+- **Test plan adjustment:** changing the schedule, resources, environments, or scope of a cycle or release.
+- **Test strategy review:** re-evaluating foundational choices such as prioritized risks, test levels, automation level, non-functional testing approach, environment and data models, responsibilities, and decision criteria.
 
-Ví dụ, đổi nhãn một trường trên giao diện thường chỉ cần cập nhật test case. Nếu sản phẩm chuyển từ xử lý đồng bộ sang event-driven, cách xác minh trạng thái cuối, retry, idempotency, quan sát và kiểm thử tích hợp có thể phải thay đổi ở cấp chiến lược.
+For example, renaming a field label on the UI usually only requires updating a test case. If the product moves from synchronous processing to an event-driven architecture, the way final state, retries, idempotency, observability, and integration testing are verified may have to change at the strategy level.
 
-Một sự kiện có thể dẫn đến nhiều mức xử lý. Nhóm nên bắt đầu bằng đánh giá tác động; chỉ mở review chiến lược đầy đủ khi bằng chứng cho thấy giả định nền tảng đã thay đổi hoặc cách kiểm thử hiện tại không còn kiểm soát rủi ro.
+An event can lead to multiple levels of handling. The team should start with an impact assessment; only open a full strategy review when evidence shows that foundational assumptions have changed or the current testing approach no longer controls risks.
 
-## 2. Các nhóm sự kiện có thể kích hoạt review
+## 2. Categories of events that can trigger a review
 
-Sự kiện kích hoạt (review trigger) là thay đổi, xu hướng hoặc phát hiện có khả năng làm mất hiệu lực một phần quan trọng của chiến lược hiện tại. Có thể nhóm chúng thành các loại sau:
+A review trigger is a change, trend, or finding that has the potential to invalidate an important part of the current strategy. They can be grouped into the following categories:
 
-| Nhóm sự kiện | Ví dụ | Phần chiến lược có thể bị ảnh hưởng |
+| Event Category | Examples | Strategy Areas Potentially Affected |
 |---|---|---|
-| Sản phẩm và nghiệp vụ | Thêm luồng thanh toán, thay đổi mô hình giá, mở thị trường mới | Phạm vi, ưu tiên rủi ro, tiêu chí chấp nhận |
-| Yêu cầu và quy định | Nghĩa vụ pháp lý mới, yêu cầu lưu trữ hoặc kiểm toán | Bảo mật, quyền riêng tư, bằng chứng và phê duyệt |
-| Kiến trúc và công nghệ | Tách monolith, thêm queue, thay database hoặc cloud | Cấp độ kiểm thử, tích hợp, môi trường và dữ liệu |
-| Sự cố và chất lượng | Lỗi nghiêm trọng production, lỗi lặp lại, nhiều defect lọt qua | Mô hình rủi ro, regression, kiểm thử phi chức năng |
-| Hiệu năng và quy mô | Tăng tải, dữ liệu lớn, số tenant hoặc khu vực tăng | Workload, capacity, performance và reliability test |
-| Bảo mật và dữ liệu | Có loại dữ liệu nhạy cảm mới, threat model thay đổi | Security test, phân quyền, masking và test data |
-| Phát hành và vận hành | Chuyển sang canary, release thường xuyên hơn, yêu cầu rollback nhanh | CI/CD gates, smoke test, rollout và monitoring |
-| Công cụ và môi trường | Thay framework, runner, browser, sandbox hoặc nhà cung cấp | Tính ổn định, khả năng tái hiện và phạm vi tự động hóa |
-| Tổ chức và năng lực | Đổi ownership, thuê ngoài, thay mô hình nhóm hoặc kỹ năng | Trách nhiệm, bàn giao, nguồn lực và quy trình |
-| Kết quả đo lường | SLO liên tục không đạt, test flaky tăng, chi phí kiểm thử tăng mạnh | Ngưỡng, mức bao phủ, ưu tiên và cách đo |
+| Product and business | Adding a payment flow, changing pricing model, entering a new market | Scope, risk prioritization, acceptance criteria |
+| Requirements and regulations | New legal obligations, retention or audit requirements | Security, privacy, evidence, and approvals |
+| Architecture and technology | Splitting a monolith, adding a queue, changing database or cloud | Test levels, integration, environments, and data |
+| Incidents and quality | Severe production incident, recurring bugs, high defect escape | Risk model, regression, non-functional testing |
+| Performance and scale | Increased load, large data volume, more tenants or regions | Workload, capacity, performance, and reliability tests |
+| Security and data | New sensitive data types, changed threat model | Security testing, authorization, masking, and test data |
+| Release and operations | Moving to canary, more frequent releases, fast rollback needs | CI/CD gates, smoke tests, rollout, and monitoring |
+| Tools and environments | Changing framework, runner, browser, sandbox, or vendor | Stability, reproducibility, and automation scope |
+| Organization and capability | Ownership change, outsourcing, team model or skill changes | Responsibilities, handoff, resources, and process |
+| Measurement results | Persistent SLO misses, rising flaky tests, sharp test cost increases | Thresholds, coverage, priorities, and metrics |
 
-Một sự kiện đơn lẻ không tự động chứng minh chiến lược sai. Nó là tín hiệu cần được xác minh và đánh giá theo phạm vi, mức rủi ro, độ kéo dài và khả năng ảnh hưởng.
+A single event does not automatically prove the strategy is wrong. It is a signal that needs to be verified and evaluated based on scope, risk level, duration, and potential impact.
 
-## 3. Sự kiện từ thay đổi sản phẩm và yêu cầu nghiệp vụ
+## 3. Events from product and business requirement changes
 
-Chiến lược cần được xem xét khi mục tiêu hoặc cách người dùng sử dụng sản phẩm thay đổi đáng kể.
+The strategy needs to be reviewed when product goals or the way users use the product change significantly.
 
-Các trigger thường gặp:
+Common triggers:
 
-- Sản phẩm bổ sung hành trình nghiệp vụ mới hoặc thay đổi luồng cốt lõi.
-- Thêm vai trò, tenant, nhóm khách hàng hoặc mô hình phân quyền mới.
-- Thay đổi cách tính tiền, thanh toán, hoàn tiền, định giá hoặc đối soát.
-- Mở rộng sang quốc gia, khu vực, ngôn ngữ hoặc đơn vị tiền tệ mới.
-- Chuyển từ giao dịch đơn lẻ sang xử lý hàng loạt hoặc xử lý nền.
-- Thêm kênh sử dụng như mobile, API công khai, thiết bị hoặc đối tác tích hợp.
-- Thay đổi tiêu chí chấp nhận, mục tiêu trải nghiệm hoặc mức độ quan trọng của chức năng.
-- Sản phẩm bắt đầu hỗ trợ nhóm người dùng có nhu cầu tiếp cận hoặc điều kiện sử dụng khác trước.
+- The product adds new business journeys or changes core flows.
+- Adding new roles, tenants, customer segments, or authorization models.
+- Changing billing, payment, refund, pricing, or reconciliation logic.
+- Expanding to new countries, regions, languages, or currencies.
+- Shifting from single transactions to batch processing or background processing.
+- Adding usage channels such as mobile, public APIs, devices, or partner integrations.
+- Changing acceptance criteria, experience targets, or criticality of features.
+- The product begins supporting user groups with different accessibility needs or usage conditions than before.
 
-Những thay đổi này có thể làm xuất hiện rủi ro mới. Ví dụ, thêm multi-tenant không chỉ tạo thêm test case; nó làm tăng tầm quan trọng của kiểm thử phân quyền và cô lập dữ liệu. Mở thị trường mới có thể yêu cầu kiểm tra timezone, locale, thuế, tiền tệ và quy định dữ liệu theo khu vực.
+These changes can introduce new risks. For example, adding multi-tenancy does not just create additional test cases; it increases the importance of authorization and data isolation testing. Entering a new market may require checking timezones, locales, taxes, currencies, and regional data regulations.
 
-Khi review, cần hỏi mục tiêu nghiệp vụ nào mới xuất hiện, luồng nào quan trọng hơn, tiêu chí nào thay đổi và bằng chứng nào đủ để xác nhận trải nghiệm mới.
+During the review, ask what new business goals have emerged, which flows have become more critical, which criteria have changed, and what evidence is sufficient to confirm the new experience.
 
-## 4. Sự kiện từ thay đổi kiến trúc, nền tảng và công nghệ
+## 4. Events from architecture, platform, and technology changes
 
-Thay đổi kiến trúc thường ảnh hưởng đến cách hệ thống thất bại và cách nhóm có thể quan sát hoặc kiểm soát nó.
+Architectural changes often affect how the system fails and how the team can observe or control it.
 
-Các sự kiện nên đánh giá:
+Events that should be evaluated:
 
-- Tách hoặc hợp nhất dịch vụ, chuyển monolith sang microservices hoặc ngược lại.
-- Chuyển database, thay schema lớn, đổi cơ chế replication hoặc consistency.
-- Thêm message broker, event streaming, scheduler hoặc worker bất đồng bộ.
-- Thay API gateway, service mesh, authentication provider hoặc cơ chế routing.
-- Di chuyển cloud, data center, region hoặc nền tảng container.
-- Thay runtime, framework, ngôn ngữ, thư viện nền tảng hoặc công cụ build.
-- Thay đổi giao thức, serialization, event schema hoặc hợp đồng API.
-- Bổ sung cache, search engine, CDN hoặc kho object storage.
-- Thay đổi cách quản lý session, transaction hoặc trạng thái phân tán.
+- Splitting or merging services, migrating from a monolith to microservices or vice versa.
+- Changing databases, major schema changes, changing replication or consistency mechanisms.
+- Adding a message broker, event streaming, scheduler, or asynchronous workers.
+- Changing API gateway, service mesh, authentication provider, or routing mechanisms.
+- Migrating cloud providers, data centers, regions, or container platforms.
+- Changing runtime, framework, programming language, core libraries, or build tools.
+- Changing protocols, serialization, event schemas, or API contracts.
+- Adding cache, search engine, CDN, or object storage.
+- Changing session management, transactions, or distributed state handling.
 
-Sau thay đổi, test đơn vị có thể vẫn hữu ích nhưng cần bổ sung kiểm thử hợp đồng, tích hợp, migration, resilience hoặc compatibility. Nếu một thao tác trước đây đồng bộ nay trở thành bất đồng bộ, tiêu chí kiểm thử phải xác định trạng thái cuối, thời gian hội tụ, retry, thông điệp trùng và dead-letter.
+After a change, unit tests may still be useful, but contract, integration, migration, resilience, or compatibility testing may need to be added. If a previously synchronous operation becomes asynchronous, test criteria must define final state, convergence time, retries, duplicate messages, and dead-letter handling.
 
-Không nên giả định chiến lược cũ còn đúng chỉ vì các test hiện có vẫn chạy. Cần đánh giá xem chúng có còn quan sát đúng ranh giới và rủi ro mới hay không.
+Do not assume the old strategy is still valid just because existing tests still run. Evaluate whether they still observe the new boundaries and risks accurately.
 
-## 5. Sự kiện từ sự cố production và lỗi lọt qua kiểm thử
+## 5. Events from production incidents and escaped defects
 
-Sự cố production là một trong những tín hiệu mạnh nhất cho thấy mô hình rủi ro hoặc phạm vi kiểm thử có thể chưa đầy đủ.
+Production incidents are among the strongest signals that the risk model or test scope may be incomplete.
 
-Các trigger đáng chú ý:
+Notable triggers:
 
-- Sự cố nghiêm trọng hoặc ảnh hưởng nhiều khách hàng.
-- Mất dữ liệu, giao dịch trùng, sai trạng thái hoặc vi phạm phân quyền.
-- Lỗi đã có test nhưng test không phát hiện do dữ liệu hoặc điều kiện không đại diện.
-- Nhiều defect cùng loại lặp lại qua các release.
-- Lỗi xuất hiện ở môi trường production nhưng không tái hiện được ở staging.
-- Rollback, hotfix hoặc incident response diễn ra thường xuyên.
-- Thời gian phát hiện hoặc khôi phục vượt mục tiêu đã thống nhất.
-- Một lỗi được đánh giá thấp vì thiếu bằng chứng hoặc thiếu chủ sở hữu.
+- Severe incidents or incidents affecting many customers.
+- Data loss, duplicate transactions, incorrect state, or authorization violations.
+- A bug that had an existing test, but the test missed it due to unrepresentative data or conditions.
+- Multiple defects of the same type recurring across releases.
+- A bug appearing in production that cannot be reproduced in staging.
+- Frequent rollbacks, hotfixes, or incident responses.
+- Time to detect or recover exceeding agreed targets.
+- A bug being underestimated due to missing evidence or lack of ownership.
 
-Sau incident, không chỉ thêm một test tái hiện lỗi rồi đóng việc. Cần xác định vì sao lỗi lọt qua: thiếu rủi ro trong mô hình, thiếu cấp độ kiểm thử, test data không phù hợp, môi trường khác biệt, assertion yếu, telemetry thiếu hay quality gate không chặn.
+After an incident, do not just add a single reproduction test and close the item. Identify why the bug escaped: missing risk in the model, missing test level, unsuitable test data, environment differences, weak assertions, missing telemetry, or a quality gate that failed to block it.
 
-Nếu nguyên nhân là một test case bị thiếu trong phạm vi đã được xác định đúng, cập nhật suite có thể đủ. Nếu sự cố cho thấy nhiều luồng cùng chia sẻ một rủi ro chưa được kiểm soát, cần review chiến lược và cách ưu tiên kiểm thử.
+If the root cause is a single missing test case within a properly defined scope, updating the suite may suffice. If the incident reveals that multiple flows share an uncontrolled risk, a review of the strategy and test prioritization is needed.
 
-## 6. Sự kiện từ thay đổi rủi ro, bảo mật và dữ liệu
+## 6. Events from risk, security, and data changes
 
-Rủi ro có thể thay đổi ngay cả khi chức năng không thay đổi. Một sản phẩm bắt đầu lưu dữ liệu nhạy cảm hơn, mở endpoint ra internet hoặc nhận yêu cầu kiểm toán mới có thể cần chiến lược kiểm thử khác.
+Risks can change even when functionality does not. A product that begins storing more sensitive data, exposes endpoints to the internet, or receives new audit requirements may need a different test strategy.
 
-Các trigger gồm:
+Triggers include:
 
-- Thêm dữ liệu cá nhân, tài chính, sức khỏe hoặc dữ liệu nhạy cảm khác.
-- Thay đổi mô hình xác thực, phân quyền, tenant isolation hoặc quản lý secret.
-- Mở thêm API, tích hợp đối tác hoặc bề mặt truy cập bên ngoài.
-- Xuất hiện mối đe dọa mới hoặc threat model thay đổi.
-- Có lỗ hổng nghiêm trọng, sự kiện rò rỉ hoặc truy cập trái phép.
-- Thay đổi yêu cầu mã hóa, lưu giữ, xóa hoặc chuyển dữ liệu.
-- Có yêu cầu chứng minh tuân thủ, audit trail hoặc kiểm soát truy cập.
-- Bổ sung cơ chế AI, xử lý tự động hoặc quyết định ảnh hưởng đến người dùng cần kiểm soát mới.
+- Adding personal, financial, health, or other sensitive data.
+- Changing authentication, authorization, tenant isolation, or secret management models.
+- Exposing additional APIs, partner integrations, or external access surfaces.
+- Emerging new threats or changes in the threat model.
+- Critical vulnerabilities, data leaks, or unauthorized access events.
+- Changes in encryption, retention, deletion, or data transfer requirements.
+- Requirements to demonstrate compliance, audit trails, or access controls.
+- Adding AI mechanisms, automated processing, or user-impacting decisions requiring new controls.
 
-Review có thể dẫn đến mở rộng security test, privacy test, kiểm thử quyền theo vai trò, kiểm tra dữ liệu xuyên tenant, kiểm thử xóa/ẩn danh và xác minh audit log. Cần phối hợp với chủ sở hữu bảo mật, dữ liệu và tuân thủ để xác định phạm vi và bằng chứng phù hợp.
+A review may lead to expanding security tests, privacy tests, role-based access tests, cross-tenant data checks, deletion/anonymization tests, and audit log verification. Coordinate with security, data, and compliance owners to determine the appropriate scope and evidence.
 
-Không dùng một kết quả quét tự động làm bằng chứng duy nhất rằng rủi ro bảo mật đã được kiểm soát. Phải xem xét tài sản, khả năng khai thác, cấu hình, quyền và các luồng thực tế.
+Do not use a single automated scan result as the sole evidence that security risks are controlled. Assets, exploitability, configurations, permissions, and actual flows must be examined.
 
-## 7. Sự kiện từ hiệu năng, độ tin cậy và quy mô sử dụng
+## 7. Events from performance, reliability, and usage scale
 
-Khi tải, dữ liệu hoặc mức phụ thuộc tăng, các ngưỡng và workload cũ có thể không còn đại diện.
+When load, data volume, or dependency levels grow, old thresholds and workloads may no longer be representative.
 
-Nên xem xét lại chiến lược khi:
+Review the strategy when:
 
-- Lưu lượng, số người dùng đồng thời hoặc kích thước dữ liệu tăng đáng kể.
-- Có giờ cao điểm, burst hoặc mùa vụ mới.
-- Độ trễ p95/p99 hoặc tỷ lệ lỗi liên tục vượt mục tiêu.
-- Queue lag, retry, timeout hoặc saturation tăng.
-- SLO, availability, RPO hoặc RTO thay đổi.
-- Hệ thống bắt đầu chạy đa vùng hoặc cần failover.
-- Chi phí hạ tầng tăng nhanh hoặc hiệu năng không mở rộng theo dự kiến.
-- Một dịch vụ phụ thuộc trở thành điểm nghẽn hoặc nguồn lỗi thường xuyên.
+- Traffic, concurrent users, or data size increases significantly.
+- New peak hours, traffic bursts, or seasonal patterns emerge.
+- p95/p99 latency or error rates consistently exceed targets.
+- Queue lag, retries, timeouts, or saturation increase.
+- SLO, availability, RPO, or RTO targets change.
+- The system begins running multi-region or requires failover.
+- Infrastructure costs rise rapidly or performance does not scale as expected.
+- A dependent service becomes a bottleneck or a frequent source of errors.
 
-Review cần kiểm tra lại workload, dữ liệu, môi trường, công cụ tạo tải và tiêu chí chấp nhận. Nếu mục tiêu reliability mới yêu cầu phục hồi nhanh hơn, cần đánh giá backup/restore, failover, chaos hoặc fault injection. Nếu hệ thống có nhiều tenant hơn, cần kiểm tra fairness, noisy neighbor và giới hạn tài nguyên theo tenant.
+The review needs to re-examine workloads, data, environments, load generation tools, and acceptance criteria. If new reliability targets require faster recovery, evaluate backup/restore, failover, chaos, or fault injection testing. If the system serves more tenants, test fairness, noisy neighbor effects, and per-tenant resource limits.
 
-## 8. Sự kiện từ CI/CD và cách phát hành
+## 8. Events from CI/CD and release practices
 
-Cách phát hành thay đổi sẽ ảnh hưởng đến điểm kiểm soát và bằng chứng cần thu thập.
+Changes in how software is released affect control points and the evidence that needs to be collected.
 
-Các trigger gồm:
+Triggers include:
 
-- Chuyển từ phát hành theo tháng sang triển khai liên tục.
-- Bắt đầu dùng canary, blue-green, ring hoặc feature flag.
-- Thêm nhiều service hoặc repository vào một release.
-- Thay đổi yêu cầu phê duyệt hoặc quality gate.
-- Cần rollback hoặc roll-forward trong thời gian ngắn hơn.
-- Pipeline thường xuyên chậm, thất bại do hạ tầng hoặc có flaky test tăng.
-- Chuyển từ kiểm thử thủ công sang tự động hóa diện rộng.
-- Thêm môi trường hoặc khu vực triển khai.
+- Moving from monthly releases to continuous deployment.
+- Starting to use canary, blue-green, ring deployments, or feature flags.
+- Including multiple services or repositories in a single release.
+- Changing approval requirements or quality gates.
+- Needing faster rollback or roll-forward within shorter windows.
+- Pipeline frequently slowing down, failing due to infrastructure, or experiencing rising flaky tests.
+- Transitioning from manual testing to broad automation.
+- Adding new deployment environments or regions.
 
-Nếu release được chia nhỏ và thường xuyên hơn, chiến lược có thể cần smoke test tự động, contract test, kiểm tra migration tương thích và telemetry theo phiên bản. Nếu feature flag được dùng rộng rãi, cần kiểm thử cả trạng thái bật/tắt, fallback, quyền thay đổi flag và vòng đời loại bỏ cờ.
+If releases become smaller and more frequent, the strategy may need automated smoke tests, contract tests, compatible migration checks, and version-aware telemetry. If feature flags are used extensively, test both enabled/disabled states, fallbacks, flag modification permissions, and flag removal lifecycles.
 
-Không nên giảm kiểm thử chỉ để đáp ứng tần suất release. Hãy tìm cách đưa phản hồi có giá trị lên sớm, tự động hóa phần ổn định và giữ kiểm tra chuyên sâu ở thời điểm phù hợp.
+Do not cut testing just to meet release frequency. Find ways to bring valuable feedback earlier, automate stable checks, and keep specialized checks at appropriate points.
 
-## 9. Sự kiện từ công cụ, môi trường và phụ thuộc bên ngoài
+## 9. Events from tools, environments, and external dependencies
 
-Một chiến lược có thể dựa vào giả định rằng môi trường và công cụ luôn sẵn sàng. Khi giả định đó không còn đúng, độ tin cậy của bằng chứng bị ảnh hưởng.
+A strategy may rely on the assumption that environments and tools are always available. When that assumption no longer holds, the reliability of evidence is affected.
 
-Ví dụ:
+Examples:
 
-- Chuyển framework tự động hóa hoặc test runner.
-- Thay browser, driver, thiết bị hoặc hệ điều hành hỗ trợ.
-- Thay nhà cung cấp cloud, sandbox, payment gateway hoặc API ngoài.
-- Thay cách cấp phát môi trường hoặc quản lý dữ liệu.
-- Runner không đủ capacity, queue CI kéo dài hoặc cache thường xuyên hỏng.
-- Test phụ thuộc mạng ngoài trở nên flaky.
-- Công cụ quét, giám sát hoặc báo cáo bị thay thế.
-- Thay đổi chính sách truy cập làm nhóm không thể thực hiện kiểm thử như trước.
+- Switching automation frameworks or test runners.
+- Changing supported browsers, drivers, devices, or operating systems.
+- Changing cloud providers, sandboxes, payment gateways, or external APIs.
+- Changing environment provisioning or data management approaches.
+- Insufficient runner capacity, long CI queues, or frequent cache corruption.
+- Tests depending on external networks becoming flaky.
+- Replacing scanning, monitoring, or reporting tools.
+- Access policy changes preventing the team from testing as before.
 
-Review cần đánh giá độ phủ công cụ, khả năng tái hiện, tương thích, thời gian chạy, chi phí và rủi ro vendor lock-in. Có thể cần bổ sung contract test, fake server, sandbox riêng, môi trường tạm hoặc kiểm tra thủ công có mục tiêu trong giai đoạn chuyển đổi.
+The review should evaluate tool coverage, reproducibility, compatibility, execution time, cost, and vendor lock-in risk. It may be necessary to add contract tests, fake servers, dedicated sandboxes, ephemeral environments, or targeted manual checks during the transition period.
 
-## 10. Sự kiện từ tổ chức, trách nhiệm và năng lực nhóm
+## 10. Events from organization, responsibilities, and team capability
 
-Chiến lược không chỉ phụ thuộc công nghệ mà còn phụ thuộc khả năng thực hiện và quyền quyết định.
+A strategy depends not only on technology, but also on execution capability and decision-making authority.
 
-Nên xem xét lại khi:
+Review when:
 
-- Đổi chủ sở hữu sản phẩm, service owner, QA lead hoặc người phê duyệt.
-- Tách hoặc hợp nhất nhóm, chuyển trách nhiệm sang nhóm khác.
-- Thuê ngoài một phần kiểm thử hoặc vận hành.
-- Thay đổi mô hình on-call, hỗ trợ ngoài giờ hoặc lịch phát hành.
-- Mất kỹ năng quan trọng hoặc đưa công nghệ mới vào nhóm.
-- Thay đổi quyền truy cập, quy trình bàn giao hoặc kênh incident.
-- Năng lực nhóm không đủ cho phạm vi và mục tiêu mới.
+- Product owner, service owner, QA lead, or approvers change.
+- Teams split or merge, or responsibilities transfer to another team.
+- Part of testing or operations is outsourced.
+- On-call models, after-hours support, or release schedules change.
+- Key skills are lost or new technologies are introduced to the team.
+- Access permissions, handoff processes, or incident channels change.
+- Team capacity is insufficient for the new scope and objectives.
 
-Review có thể dẫn đến điều chỉnh RACI, quy trình handoff, kế hoạch đào tạo, phân bổ nguồn lực hoặc mức tự động hóa. Không nên giữ một chiến lược yêu cầu kiểm thử chuyên sâu nếu không có người, quyền và công cụ để thực hiện.
+The review may result in adjusting RACI, handoff processes, training plans, resource allocation, or automation levels. Do not keep a strategy that requires specialized testing if there are no people, permissions, or tools to execute it.
 
-## 11. Sự kiện từ số liệu và xu hướng chất lượng
+## 11. Events from quality metrics and trends
 
-Một thay đổi đơn lẻ có thể chưa đủ để kích hoạt review lớn, nhưng xu hướng kéo dài thường cho thấy cách kiểm thử hiện tại đang mất hiệu quả.
+A single change may not be enough to trigger a major review, but sustained trends often indicate that the current testing approach is losing effectiveness.
 
-Các tín hiệu định lượng:
+Quantitative signals:
 
-- Defect escape rate tăng.
-- Tỷ lệ lỗi nghiêm trọng sau release tăng.
-- Test pass rate giảm hoặc flaky rate tăng.
-- Thời gian phản hồi pipeline hoặc thời gian khôi phục tăng.
-- Regression suite tăng thời gian nhưng không phát hiện thêm rủi ro tương xứng.
-- Coverage tăng nhưng defect lọt qua không giảm.
-- Nhiều test bị quarantine hoặc bị bỏ qua.
-- Chi phí môi trường và công cụ tăng nhanh.
-- Tỷ lệ kiểm thử thủ công lặp lại tăng.
-- Các quality gate thường xuyên được override.
+- Increasing defect escape rate.
+- Rising post-release severe bug rate.
+- Declining test pass rate or increasing flaky rate.
+- Increasing pipeline feedback time or recovery time.
+- Regression suite taking longer without finding proportional additional risks.
+- Coverage increasing while escaped defects do not decrease.
+- Many tests being quarantined or skipped.
+- Rapidly rising environment and tooling costs.
+- Increasing proportion of repetitive manual testing.
+- Quality gates being frequently overridden.
 
-Các tín hiệu định tính:
+Qualitative signals:
 
-- Người dùng phản ánh cùng một vấn đề qua nhiều lần phát hành.
-- QA và Development thường bất đồng về điều kiện hoàn tất.
-- Nhóm không tin vào kết quả CI.
-- Test không còn phản ánh luồng người dùng thực tế.
-- Bằng chứng không đủ để quyết định release.
-- Nhóm vận hành liên tục phát hiện khác biệt giữa staging và production.
+- Users reporting the same issue across multiple releases.
+- QA and Development frequently disagreeing on completion criteria.
+- The team not trusting CI results.
+- Tests no longer reflecting real user flows.
+- Evidence being insufficient for release decisions.
+- Operations teams repeatedly discovering discrepancies between staging and production.
 
-Không nên đặt ngưỡng kích hoạt chỉ dựa vào một chỉ số mà không xét quy mô mẫu, thay đổi tải và mức ảnh hưởng. Ví dụ, một lần flaky test tăng do runner bảo trì có thể là sự kiện vận hành tạm thời; xu hướng tăng trong nhiều sprint và nhiều module có thể cho thấy vấn đề kiến trúc test hoặc môi trường.
+Do not set trigger thresholds based on a single metric without considering sample size, load changes, and impact severity. For example, a one-time spike in flaky tests due to runner maintenance may be a temporary operational event; an upward trend across multiple sprints and modules may indicate a test architecture or environment issue.
 
-## 12. Phân biệt trigger cần review chiến lược với thay đổi thường lệ
+## 12. Distinguishing triggers requiring a strategy review from routine changes
 
-Có thể dùng ma trận sàng lọc để quyết định cấp độ phản ứng.
+A triage matrix can be used to decide the level of response.
 
-| Câu hỏi | Nếu câu trả lời là “có” | Hướng xử lý |
+| Question | If the answer is "yes" | Course of Action |
 |---|---|---|
-| Giả định nền tảng về kiến trúc, người dùng hoặc môi trường đã thay đổi? | Phạm vi kiểm thử có thể không còn phù hợp | Đánh giá review chiến lược |
-| Có rủi ro mới hoặc mức nghiêm trọng tăng? | Mô hình ưu tiên và gate có thể thiếu | Review phần rủi ro liên quan |
-| Sự cố cho thấy test hiện tại không phát hiện hoặc không tái hiện được vấn đề? | Cách kiểm thử có thể có khoảng trống hệ thống | Phân tích nguyên nhân và xem xét chiến lược |
-| Nhiều nhóm hoặc nhiều luồng cùng bị ảnh hưởng? | Ranh giới trách nhiệm hoặc phương pháp có thể không đủ | Review liên chức năng |
-| Chỉ một test case hoặc một trường dữ liệu thay đổi? | Phạm vi chiến lược có thể vẫn đúng | Cập nhật test hoặc suite |
-| Thay đổi không làm đổi rủi ro, kiến trúc hay tiêu chí? | Có thể chỉ cần cập nhật tài liệu hoặc kế hoạch | Xử lý theo quy trình thường lệ |
+| Have foundational assumptions about architecture, users, or environments changed? | Test scope may no longer be suitable | Evaluate for a strategy review |
+| Are there new risks or increased severity? | Prioritization model and gates may be missing coverage | Review the relevant risk area |
+| Does an incident show existing tests failed to detect or reproduce the issue? | Testing approach may have systemic gaps | Analyze root cause and review strategy |
+| Are multiple teams or multiple flows affected together? | Responsibility boundaries or methods may be insufficient | Cross-functional review |
+| Did only a single test case or data field change? | Strategy scope may still be valid | Update test or suite |
+| Does the change leave risks, architecture, and criteria unchanged? | May only require updating docs or plans | Handle through routine process |
 
-Sàng lọc không phải phép quyết định tự động. Người sở hữu chiến lược cần xem xét bằng chứng và ghi lý do nếu quyết định không mở review dù có trigger.
+Triage is not an automated decision. The strategy owner needs to examine evidence and document the rationale if deciding not to open a review despite a trigger.
 
-## 13. Đánh giá mức độ tác động của sự kiện
+## 13. Assessing the impact level of an event
 
-Sau khi xác nhận sự kiện, đánh giá ảnh hưởng theo nhiều chiều:
+After confirming an event, assess its impact across multiple dimensions:
 
-1. **Phạm vi:** một test, một module, một service, nhiều sản phẩm hay toàn nền tảng?
-2. **Mức rủi ro:** ảnh hưởng đến dữ liệu, tiền, quyền truy cập, an toàn hoặc nghĩa vụ không?
-3. **Khả năng xảy ra:** sự kiện là một lần đơn lẻ, có xu hướng lặp hay có thể lan rộng?
-4. **Khả năng phát hiện:** kiểm soát hiện tại có nhận ra lỗi trước khi gây tác động không?
-5. **Khả năng phục hồi:** có workaround, rollback, backup hoặc phương án thay thế không?
-6. **Tính khẩn cấp:** có release, deadline hoặc thay đổi bắt buộc sắp diễn ra không?
-7. **Bằng chứng:** dữ liệu hiện có đủ để kết luận hay cần một hoạt động khám phá?
+1. **Scope:** a single test, module, service, multiple products, or the entire platform?
+2. **Risk level:** does it affect data, money, access rights, safety, or compliance obligations?
+3. **Likelihood:** is the event an isolated occurrence, a repeating trend, or likely to spread?
+4. **Detectability:** do current controls catch the failure before it causes impact?
+5. **Recoverability:** is there a workaround, rollback, backup, or alternative plan?
+6. **Urgency:** is there an upcoming release, deadline, or mandatory change?
+7. **Evidence:** is available data sufficient to conclude, or is an exploratory investigation needed?
 
-Có thể dùng ma trận tác động đơn giản:
+A simple impact matrix can be used:
 
-| Mức | Đặc điểm | Phản ứng |
+| Level | Characteristics | Response |
 |---|---|---|
-| Thấp | Tác động cục bộ, rủi ro không đổi, có cách kiểm soát rõ | Cập nhật test hoặc kế hoạch |
-| Trung bình | Một nhóm rủi ro hoặc phương pháp bị ảnh hưởng | Review phần chiến lược liên quan |
-| Cao | Nhiều luồng, phụ thuộc hoặc gate quan trọng bị ảnh hưởng | Mở review chiến lược có các bên liên quan |
-| Khẩn cấp | Có nguy cơ dữ liệu, bảo mật, an toàn hoặc release đang gây tác động lớn | Ứng phó ngay, sau đó review chiến lược đầy đủ |
+| Low | Localized impact, unchanged risk, clear existing controls | Update tests or plan |
+| Medium | One risk group or testing method is affected | Review the relevant strategy section |
+| High | Multiple flows, dependencies, or critical gates are affected | Open a strategy review with stakeholders |
+| Critical | Risk of data, security, safety, or release causing major impact | Respond immediately, then conduct a full strategy review |
 
-Phân mức cần theo chính sách tổ chức. Một sự kiện bảo mật có thể yêu cầu phản ứng tức thời ngay cả khi phạm vi kỹ thuật nhỏ.
+Severity classification should follow organizational policy. A security event may require immediate response even when the technical scope is small.
 
-## 14. Quy trình kích hoạt và thực hiện review
+## 14. Process for triggering and conducting a review
 
-Một quy trình rõ ràng giúp trigger không bị bỏ qua và quyết định có thể truy vết.
+A clear process prevents triggers from being overlooked and makes decisions traceable.
 
-1. **Ghi nhận sự kiện:** tạo bản ghi từ change request, incident, metric, audit hoặc phản hồi người dùng.
-2. **Xác minh:** kiểm tra sự kiện có thật, phạm vi và thời điểm.
-3. **Sàng lọc:** xác định đây là cập nhật test thường lệ, review một phần hay review chiến lược.
-4. **Đánh giá tác động:** liên kết với mục tiêu, rủi ro, kiến trúc, môi trường, nguồn lực và release.
-5. **Chỉ định chủ trì:** giao test strategy owner hoặc người có thẩm quyền điều phối.
-6. **Thu thập bằng chứng:** defect, telemetry, test result, change record, threat model và dữ liệu lịch sử.
-7. **Tham vấn:** mời product, development, QA, platform, operations, security hoặc data owner tùy phạm vi.
-8. **Đưa ra quyết định:** giữ nguyên, điều chỉnh cục bộ, sửa đổi chiến lược hoặc lập chiến lược mới.
-9. **Cập nhật và phê duyệt:** sửa tài liệu, tiêu chí, trách nhiệm, nguồn lực và lịch có liên quan.
-10. **Truyền thông và xác minh:** thông báo thay đổi, cập nhật test suite/gate và kiểm tra hiệu lực.
-11. **Theo dõi:** đánh giá kết quả sau một hoặc nhiều chu kỳ kiểm thử/phát hành.
+1. **Log the event:** create a record from a change request, incident, metric, audit, or user feedback.
+2. **Verify:** confirm the event is real, its scope, and timing.
+3. **Triage:** determine whether this is a routine test update, partial review, or strategy review.
+4. **Assess impact:** link to objectives, risks, architecture, environments, resources, and releases.
+5. **Assign owner:** delegate to the test strategy owner or authorized coordinator.
+6. **Gather evidence:** defects, telemetry, test results, change records, threat models, and historical data.
+7. **Consult:** invite product, development, QA, platform, operations, security, or data owners depending on scope.
+8. **Make a decision:** keep as-is, adjust locally, revise strategy, or establish a new strategy.
+9. **Update and approve:** update relevant documentation, criteria, responsibilities, resources, and schedules.
+10. **Communicate and verify:** announce changes, update test suites/gates, and verify effectiveness.
+11. **Monitor:** evaluate outcomes after one or more testing/release cycles.
 
-Không nên kết thúc review bằng một biên bản họp chung chung. Mỗi quyết định cần có chủ sở hữu, hành động, thời hạn, bằng chứng hoàn thành và rủi ro còn lại.
+Do not end a review with generic meeting minutes. Every decision needs an owner, actions, due date, completion evidence, and residual risks.
 
-## 15. Các kết quả có thể có sau review
+## 15. Possible outcomes after a review
 
-Review không nhất thiết dẫn đến viết lại toàn bộ chiến lược. Có thể chọn một trong các kết quả:
+A review does not necessarily lead to rewriting the entire strategy. One of the following outcomes can be selected:
 
-- **Giữ nguyên:** trigger đã được đánh giá nhưng không làm thay đổi giả định hoặc rủi ro cốt lõi; ghi rõ lý do.
-- **Cập nhật test:** thêm hoặc sửa test case, fixture hay assertion.
-- **Điều chỉnh test suite:** thay đổi nhóm regression, phạm vi tự động hóa hoặc thứ tự chạy.
-- **Điều chỉnh kế hoạch:** bổ sung môi trường, nguồn lực, thời gian hoặc hoạt động khám phá.
-- **Sửa đổi một phần chiến lược:** cập nhật rủi ro, cấp độ kiểm thử, loại kiểm thử, dữ liệu, môi trường, gate hoặc trách nhiệm liên quan.
-- **Tái lập chiến lược:** dùng khi mục tiêu, kiến trúc, rủi ro hoặc mô hình vận hành đã thay đổi sâu rộng.
-- **Tạm dừng hoặc giới hạn phát hành:** khi chưa có bằng chứng đủ để chấp nhận rủi ro.
-- **Chấp nhận ngoại lệ có thời hạn:** chỉ khi đúng thẩm quyền, có lý do, biện pháp giảm thiểu và ngày xem xét lại.
+- **Keep as-is:** the trigger was evaluated but does not alter core assumptions or risks; document the rationale clearly.
+- **Update tests:** add or modify test cases, fixtures, or assertions.
+- **Adjust test suite:** change regression groupings, automation scope, or execution order.
+- **Adjust plan:** add environments, resources, time, or exploratory testing activities.
+- **Revise part of the strategy:** update relevant risks, test levels, test types, data, environments, gates, or responsibilities.
+- **Re-establish the strategy:** used when objectives, architecture, risks, or operating models have changed extensively.
+- **Pause or restrict release:** when there is insufficient evidence to accept the risk.
+- **Approve a time-bound exception:** only with proper authority, rationale, mitigating controls, and a review date.
 
-Mỗi kết quả phải chỉ rõ phần nào thay đổi, phần nào giữ nguyên và lý do. Nếu giữ nguyên, lưu bằng chứng để tránh cùng trigger bị tranh luận lại mà không có thông tin mới.
+Each outcome must specify what changed, what remained unchanged, and why. If kept as-is, retain the evidence to avoid debating the same trigger again without new information.
 
-## 16. Quy định trách nhiệm và quyền quyết định
+## 16. Defining responsibilities and decision authority
 
-Cần xác định ai có thể yêu cầu review, ai đánh giá và ai phê duyệt thay đổi chiến lược.
+It is necessary to define who can request a review, who evaluates it, and who approves strategy changes.
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical Responsibilities |
 |---|---|
-| Test strategy owner / QA lead | Duy trì chiến lược, sàng lọc trigger, điều phối review và đề xuất thay đổi |
-| Product owner / business owner | Xác nhận mục tiêu, tác động người dùng và ưu tiên nghiệp vụ |
-| Development / architect | Đánh giá tác động mã nguồn, kiến trúc, API và phụ thuộc |
-| Platform / DevOps / SRE | Đánh giá môi trường, CI/CD, khả năng quan sát và phục hồi |
-| Security / privacy / compliance | Đánh giá rủi ro bảo mật, dữ liệu và nghĩa vụ |
-| Data owner / DBA | Đánh giá dữ liệu, migration, backup và đối soát |
-| Release manager | Liên kết thay đổi chiến lược với kế hoạch và quyết định phát hành |
-| Risk owner / approver | Chấp nhận rủi ro hoặc phê duyệt ngoại lệ theo thẩm quyền |
+| Test strategy owner / QA lead | Maintain the strategy, triage triggers, coordinate reviews, and propose changes |
+| Product owner / business owner | Confirm objectives, user impact, and business priorities |
+| Development / architect | Assess code, architecture, API, and dependency impact |
+| Platform / DevOps / SRE | Assess environments, CI/CD, observability, and recovery |
+| Security / privacy / compliance | Assess security, data, and compliance risks |
+| Data owner / DBA | Assess data, migrations, backups, and reconciliation |
+| Release manager | Align strategy changes with release plans and release decisions |
+| Risk owner / approver | Accept risk or approve exceptions within authority |
 
-Mọi thành viên có thể nêu trigger, nhưng cần có đầu mối chịu trách nhiệm theo dõi đến khi có quyết định. Người phê duyệt phải có thẩm quyền tương ứng; QA không tự động là người chấp nhận rủi ro nghiệp vụ hoặc pháp lý.
+Any team member can raise a trigger, but a focal point must be responsible for tracking it to a decision. Approvers must hold the corresponding authority; QA is not automatically the party accepting business or legal risk.
 
-## 17. Thiết lập review định kỳ và review theo sự kiện
+## 17. Establishing periodic and event-driven reviews
 
-Có hai cơ chế bổ sung cho nhau:
+There are two complementary mechanisms:
 
-- **Review định kỳ:** thực hiện theo chu kỳ đã thống nhất để kiểm tra chiến lược còn phù hợp, ngay cả khi chưa có trigger rõ ràng.
-- **Review theo sự kiện:** kích hoạt khi có thay đổi hoặc tín hiệu vượt điều kiện đã định.
+- **Periodic review:** conducted on an agreed cadence to check whether the strategy remains suitable, even without an obvious trigger.
+- **Event-driven review:** triggered when a change or signal crosses defined conditions.
 
-Review định kỳ có thể diễn ra theo quý, theo release lớn hoặc theo chu kỳ quản trị của tổ chức; tần suất phụ thuộc tốc độ thay đổi và mức rủi ro. Review theo sự kiện không nên chờ đến kỳ kế tiếp nếu có sự cố nghiêm trọng, thay đổi bảo mật hoặc nghĩa vụ bắt buộc.
+Periodic reviews may occur quarterly, per major release, or along organizational governance cycles; frequency depends on rate of change and risk level. Event-driven reviews should not wait for the next scheduled cycle if there is a severe incident, security change, or mandatory obligation.
 
-Nên duy trì danh mục trigger với:
-- Tên sự kiện và mô tả.
-- Nguồn phát hiện.
-- Điều kiện kích hoạt hoặc ngưỡng.
-- Người nhận thông báo.
-- Mức phản ứng.
-- Chủ sở hữu review.
-- Thời hạn đánh giá.
-- Bằng chứng cần thu thập.
+Maintain a trigger catalog with:
+- Event name and description.
+- Detection source.
+- Trigger condition or threshold.
+- Notification recipients.
+- Response level.
+- Review owner.
+- Assessment SLA / deadline.
+- Evidence to collect.
 
-Khi tổ chức thay đổi tần suất review, cần bảo đảm các trigger khẩn cấp vẫn có đường xử lý tức thời.
+When the organization changes review cadence, ensure urgent triggers still have an immediate escalation path.
 
-## 18. Ghi nhận và truy vết quyết định review
+## 18. Recording and tracing review decisions
 
-Một hồ sơ review nên cho phép người khác hiểu tại sao chiến lược được thay đổi hoặc giữ nguyên.
+A review record should allow others to understand why the strategy was changed or kept as-is.
 
-Các trường nên có:
+Recommended fields:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Review ID | Mã duy nhất |
-| Trigger | Sự kiện, thay đổi hoặc xu hướng khởi tạo review |
-| Nguồn và thời điểm | Incident, change request, metric, audit hoặc phản hồi |
-| Phạm vi ảnh hưởng | Sản phẩm, module, service, môi trường và release |
-| Rủi ro liên quan | Tác động, khả năng xảy ra và mức ưu tiên |
-| Bằng chứng | Test result, log, trace, defect, workload hoặc tài liệu |
-| Người tham gia | Chủ trì, chuyên gia và người phê duyệt |
-| Quyết định | Giữ, cập nhật cục bộ, sửa đổi hoặc tái lập chiến lược |
-| Hành động | Việc cần làm, chủ sở hữu và thời hạn |
-| Ngoại lệ | Rủi ro còn lại, biện pháp giảm thiểu và ngày hết hạn |
-| Ngày hiệu lực | Khi chiến lược hoặc gate mới bắt đầu áp dụng |
-| Kết quả theo dõi | Bằng chứng cho thấy thay đổi có hiệu quả |
+| Review ID | Unique identifier |
+| Trigger | Event, change, or trend initiating the review |
+| Source and timestamp | Incident, change request, metric, audit, or feedback |
+| Affected scope | Product, module, service, environments, and releases |
+| Related risks | Impact, likelihood, and priority level |
+| Evidence | Test results, logs, traces, defects, workloads, or documents |
+| Participants | Lead, domain experts, and approvers |
+| Decision | Keep, local update, revise, or re-establish strategy |
+| Actions | Tasks required, owners, and deadlines |
+| Exceptions | Residual risk, mitigating measures, and expiration date |
+| Effective date | When the new strategy or gate takes effect |
+| Follow-up result | Evidence showing whether the change was effective |
 
-Liên kết hồ sơ với phiên bản chiến lược, test suite, pipeline, change request và incident liên quan. Không chỉ lưu bản cuối; cần giữ lịch sử để có thể hiểu sự thay đổi qua thời gian.
+Link the record to the strategy version, test suites, pipelines, change requests, and related incidents. Do not store only the final version; preserve history so changes over time can be understood.
 
-## 19. Ví dụ: thay đổi kiến trúc và sự cố làm phát sinh review
+## 19. Example: architecture change and incident triggering a review
 
-Một hệ thống đặt hàng chuyển bước xác nhận thanh toán từ lời gọi đồng bộ sang queue để giảm thời gian phản hồi. Sau triển khai, một số đơn hàng ở trạng thái chờ lâu, callback lặp tạo nhiều lần cập nhật và test tích hợp cũ vẫn pass vì chỉ xác minh phản hồi HTTP ban đầu.
+An ordering system moves its payment confirmation step from a synchronous call to a queue to reduce response time. After deployment, some orders remain stuck in pending state for a long time, duplicate callbacks create multiple updates, and old integration tests still pass because they only verify the initial HTTP response.
 
-Nhóm nhận diện ba trigger:
+The team identifies three triggers:
 
-1. Kiến trúc thay đổi từ đồng bộ sang bất đồng bộ.
-2. Sự cố production cho thấy trạng thái nghiệp vụ không được xác minh đến cuối.
-3. Bộ test hiện tại không kiểm tra message lặp, retry và thời gian hội tụ.
+1. Architecture changed from synchronous to asynchronous.
+2. Production incident shows business state is not verified to completion.
+3. The current test suite does not check duplicate messages, retries, and convergence time.
 
-Review xác định chiến lược cần bổ sung:
+The review determines that the strategy needs to add:
 
-- Kiểm thử contract cho schema event.
-- Integration test với queue và consumer.
-- Test idempotency cho callback và message lặp.
-- Kiểm thử timeout, retry, dead-letter và phục hồi worker.
-- Tiêu chí chờ trạng thái cuối có timeout rõ.
-- Telemetry theo correlation ID và trạng thái giao dịch.
-- Đối soát dữ liệu sau khi xử lý lỗi.
-- Điều kiện release dựa trên kết quả nghiệp vụ, không chỉ HTTP response.
+- Contract tests for event schemas.
+- Integration tests with the queue and consumer.
+- Idempotency tests for duplicate callbacks and messages.
+- Tests for timeouts, retries, dead-letter queues, and worker recovery.
+- Final-state waiting criteria with explicit timeouts.
+- Telemetry by correlation ID and transaction state.
+- Data reconciliation after error handling.
+- Release criteria based on business outcomes, not just HTTP responses.
 
-Nhóm cũng cập nhật trách nhiệm giữa Development, QA và Operations, bổ sung runbook và theo dõi sau phát hành. Một test mới được thêm vào suite là cần thiết, nhưng chỉ review chiến lược mới giải quyết được khoảng trống ở cấp kiến trúc, quan sát và tiêu chí release.
+The team also updates responsibilities between Development, QA, and Operations, adds runbooks, and monitors post-release. Adding a new test to the suite is necessary, but only a strategy review resolves the gaps at the architecture, observability, and release-criteria levels.
 
-## 20. Những sai lầm khi xác định trigger và thực hiện review
+## 20. Common mistakes when identifying triggers and conducting reviews
 
-Các cách làm sau thường khiến review kém hiệu quả:
+The following practices often make reviews ineffective:
 
-- **Chỉ review theo lịch:** bỏ qua sự cố hoặc thay đổi rủi ro xảy ra giữa hai kỳ.
-- **Review mọi thay đổi:** tạo quá nhiều thủ tục và làm chậm công việc cục bộ.
-- **Chỉ dựa vào cảm nhận:** không dùng incident, defect, metric hoặc bằng chứng thay đổi.
-- **Chỉ thêm test sau sự cố:** không xem xét nguyên nhân hệ thống khiến lỗi lọt qua.
-- **Không có chủ sở hữu:** trigger được ghi nhận nhưng không ai theo dõi quyết định.
-- **Không kiểm tra hiệu quả:** thay đổi chiến lược được phê duyệt nhưng không xác minh có giảm rủi ro.
-- **Giữ chiến lược vì chi phí đã đầu tư:** tiếp tục dùng phương pháp không còn phù hợp chỉ vì test suite hiện tại lớn.
-- **Thay đổi ngưỡng để làm đẹp báo cáo:** giảm yêu cầu thay vì giải quyết nguyên nhân suy giảm.
-- **Không cập nhật tài liệu và bên liên quan:** các nhóm tiếp tục làm theo phiên bản chiến lược cũ.
+- **Reviewing only on schedule:** missing incidents or risk changes occurring between cycles.
+- **Reviewing every change:** creating excessive bureaucracy and slowing down local work.
+- **Relying only on intuition:** not using incidents, defects, metrics, or change evidence.
+- **Only adding a test after an incident:** failing to examine the systemic cause that allowed the bug to escape.
+- **No owner:** triggers are logged, but no one tracks them through to a decision.
+- **Not checking effectiveness:** strategy changes are approved without verifying whether they reduced risk.
+- **Keeping a strategy due to sunk cost:** continuing an unsuitable approach solely because the existing test suite is large.
+- **Changing thresholds to make reports look good:** lowering requirements instead of addressing the cause of degradation.
+- **Not updating documentation and stakeholders:** teams continue following the outdated strategy version.
 
-Một review tốt có phạm vi vừa đủ, bằng chứng rõ, quyết định có người sở hữu và bước xác minh sau thay đổi.
+A good review has a well-calibrated scope, clear evidence, decisions with assigned owners, and post-change verification.
 
-## 21. Quy trình tổng hợp xác định và xử lý trigger
+## 21. Consolidated workflow for identifying and handling triggers
 
-Có thể áp dụng quy trình sau:
+The following workflow can be applied:
 
-1. **Theo dõi nguồn sự kiện:** change request, incident, defect, metric, audit, roadmap và phản hồi người dùng.
-2. **Đối chiếu danh mục trigger:** xác định sự kiện thuộc nhóm nào và có đạt điều kiện kích hoạt không.
-3. **Xác minh dữ liệu:** loại bỏ cảnh báo sai, trùng lặp hoặc thiếu bối cảnh.
-4. **Đánh giá phạm vi và rủi ro:** xem ảnh hưởng tới mục tiêu, kiến trúc, dữ liệu, bảo mật, vận hành và release.
-5. **Chọn cấp phản ứng:** cập nhật test, điều chỉnh kế hoạch, review một phần hay review toàn chiến lược.
-6. **Chỉ định chủ trì và thời hạn:** xác định người theo dõi đến khi có quyết định.
-7. **Thu thập bằng chứng và tham vấn:** mời đúng nhóm chuyên môn.
-8. **Quyết định và ghi nhận:** giữ nguyên, cập nhật, sửa đổi, tái lập hoặc tạm dừng.
-9. **Triển khai thay đổi:** cập nhật tài liệu, test suite, pipeline, môi trường và trách nhiệm.
-10. **Xác minh hiệu quả:** đo lại tín hiệu, kiểm tra test mới và đánh giá rủi ro còn lại.
-11. **Đóng review:** lưu quyết định, liên kết tài liệu và lịch rà soát tiếp theo.
+1. **Monitor event sources:** change requests, incidents, defects, metrics, audits, roadmaps, and user feedback.
+2. **Check against the trigger catalog:** identify which category the event belongs to and whether trigger conditions are met.
+3. **Verify data:** filter out false alerts, duplicates, or items lacking context.
+4. **Assess scope and risk:** evaluate impact on goals, architecture, data, security, operations, and releases.
+5. **Select response level:** test update, plan adjustment, partial review, or full strategy review.
+6. **Assign owner and deadline:** designate who tracks it to a decision.
+7. **Gather evidence and consult:** involve the right subject-matter groups.
+8. **Decide and record:** keep as-is, update, revise, re-establish, or pause.
+9. **Implement changes:** update documentation, test suites, pipelines, environments, and responsibilities.
+10. **Verify effectiveness:** re-measure signals, check new tests, and assess residual risk.
+11. **Close the review:** archive the decision, link artifacts, and schedule the next review.
 
 ~~~mermaid
 flowchart TD
-    A["Sự kiện, thay đổi hoặc xu hướng"] --> B["Đối chiếu danh mục trigger"]
-    B --> C["Xác minh và đánh giá tác động"]
-    C --> D{"Có ảnh hưởng giả định hoặc rủi ro nền tảng?"}
-    D -->|Không| E["Cập nhật test hoặc kế hoạch thường lệ"]
-    D -->|Có| F["Mở review chiến lược"]
-    F --> G["Thu thập bằng chứng và tham vấn"]
-    G --> H["Quyết định giữ, sửa đổi hoặc tái lập"]
-    H --> I["Cập nhật chiến lược và artefact liên quan"]
-    I --> J["Xác minh hiệu quả và rủi ro còn lại"]
-    J --> K["Lưu quyết định và theo dõi"]
+    A["Event, change, or trend"] --> B["Check trigger catalog"]
+    B --> C["Verify and assess impact"]
+    C --> D{"Affects foundational assumptions or risks?"}
+    D -->|No| E["Routine test or plan update"]
+    D -->|Yes| F["Open strategy review"]
+    F --> G["Gather evidence and consult"]
+    G --> H["Decide to keep, revise, or re-establish"]
+    H --> I["Update strategy and related artifacts"]
+    I --> J["Verify effectiveness and residual risk"]
+    J --> K["Record decision and monitor"]
     E --> K
 ~~~
 
-## 22. Checklist xác định sự kiện cần xem xét lại chiến lược
+## 22. Checklist for identifying events requiring a strategy review
 
-Khi có thay đổi hoặc tín hiệu bất thường, hãy kiểm tra:
+When a change or abnormal signal occurs, check:
 
-- Sự kiện có làm thay đổi mục tiêu, hành trình hoặc mức quan trọng của sản phẩm không?
-- Có kiến trúc, công nghệ, API, database hoặc phụ thuộc mới không?
-- Có rủi ro mới về bảo mật, quyền riêng tư, dữ liệu hoặc tuân thủ không?
-- Có incident nghiêm trọng, lỗi lọt qua hoặc xu hướng defect lặp lại không?
-- Tải, quy mô dữ liệu, SLO, RPO hoặc RTO có thay đổi không?
-- Cách phát hành, CI/CD, canary hoặc feature flag có thay đổi không?
-- Công cụ, môi trường hoặc nhà cung cấp có làm giảm độ tin cậy của bằng chứng không?
-- Vai trò, ownership, kỹ năng hoặc nguồn lực có thay đổi không?
-- Số liệu cho thấy test flaky, thời gian pipeline, chi phí hoặc defect escape đang xấu đi không?
-- Thay đổi chỉ cần cập nhật test case/suite hay đã ảnh hưởng giả định nền tảng?
-- Phạm vi review, người chủ trì, người phê duyệt và thời hạn đã rõ chưa?
-- Quyết định có gắn với bằng chứng, hành động, chủ sở hữu và ngày hiệu lực không?
-- Sau khi cập nhật, có cách xác minh chiến lược mới kiểm soát rủi ro tốt hơn không?
+- Does the event change product goals, journeys, or criticality?
+- Is there a new architecture, technology, API, database, or dependency?
+- Are there new risks in security, privacy, data, or compliance?
+- Is there a severe incident, escaped bug, or recurring defect trend?
+- Have load, data scale, SLOs, RPO, or RTO changed?
+- Have release practices, CI/CD, canary, or feature flags changed?
+- Do tools, environments, or vendors reduce the reliability of evidence?
+- Have roles, ownership, skills, or resources changed?
+- Do metrics show flaky tests, pipeline duration, cost, or defect escape worsening?
+- Does the change only require updating test cases/suites, or has it affected foundational assumptions?
+- Are the review scope, coordinator, approver, and deadline clear?
+- Is the decision tied to evidence, actions, owners, and an effective date?
+- After updating, is there a way to verify that the new strategy controls risks better?
 
-Chiến lược kiểm thử cần được xem xét khi bối cảnh làm thay đổi rủi ro, giả định hoặc khả năng tạo bằng chứng đáng tin cậy. Nhận diện trigger từ sản phẩm, kiến trúc, sự cố, bảo mật, hiệu năng, CI/CD, công cụ và tổ chức giúp nhóm phản ứng đúng lúc. Khi mỗi review có phạm vi rõ, bằng chứng, người quyết định và bước xác minh sau thay đổi, chiến lược có thể phát triển cùng hệ thống mà không tạo thủ tục không cần thiết cho những điều chỉnh thường lệ.
-
+A test strategy needs to be reviewed when context alters risks, assumptions, or the ability to produce reliable evidence. Recognizing triggers from product, architecture, incidents, security, performance, CI/CD, tooling, and organization helps the team respond on time. When every review has a clear scope, evidence, decision-makers, and post-change verification, the strategy can evolve alongside the system without creating unnecessary bureaucracy for routine adjustments.

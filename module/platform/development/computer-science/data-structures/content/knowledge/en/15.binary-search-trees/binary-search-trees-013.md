@@ -1,23 +1,23 @@
-# Kiểm tra BST bằng miền khóa hợp lệ thay vì chỉ so sánh con trực tiếp
+# Validating a BST by Valid Key Intervals Instead of Direct Child Comparisons
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Cây tìm kiếm nhị phân
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Building data structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learning invariants, operations, and time/space complexity to choose the right structure for each problem.  
+> **Chapter:** Binary Search Trees
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phát biểu bất biến BST trên **toàn bộ cây con**, không chỉ quan hệ giữa một nút và hai con trực tiếp.
-2. Giải thích vì sao kiểm tra từng cặp cha-con có thể chấp nhận nhầm một cây sai.
-3. Kiểm tra BST bằng cách truyền **cận dưới và cận trên hợp lệ** từ tổ tiên xuống từng nút.
-4. Cài đặt bộ kiểm tra bằng **đệ quy** và **stack tường minh**, xử lý đúng cây rỗng và cây lệch sâu.
-5. Định nghĩa chính sách khóa trùng, biên bao gồm/không bao gồm và cách comparator ảnh hưởng tới phép kiểm tra.
-6. Phân tích thời gian O(n), bộ nhớ O(h), và chọn phép kiểm tra phù hợp với dữ liệu thực tế.
+1. State the BST invariant across **entire subtrees**, not only the relationship between a node and its two direct children.
+2. Explain why checking individual parent–child pairs can falsely accept an invalid tree.
+3. Validate a BST by passing **valid lower and upper bounds** down from ancestors to each node.
+4. Implement the validator **recursively** and with an **explicit stack**, properly handling empty trees and deep skewed trees.
+5. Define duplicate-key policies, inclusive/exclusive boundaries, and how comparators affect validation.
+6. Analyze O(n) time, O(h) space, and choose an appropriate validation strategy for real data.
 
-## 1. Bài toán: một cây trông có vẻ đúng nhưng thật ra sai
+## 1. The Problem: A Tree That Looks Right Yet Is Actually Wrong
 
-Xét cây:
+Consider the tree:
 
 ~~~text
           10
@@ -27,48 +27,48 @@ Xét cây:
           12
 ~~~
 
-Nếu chỉ so sánh mỗi nút với **hai con trực tiếp**:
+If you only compare each node with its **two direct children**:
 
-- 5 nhỏ hơn 10: đúng.
-- 15 lớn hơn 10: đúng.
-- 12 lớn hơn 5: đúng.
+- 5 is smaller than 10: valid.
+- 15 is greater than 10: valid.
+- 12 is greater than 5: valid.
 
-Mọi cặp cha-con đều có vẻ hợp lệ. Nhưng cây này **không phải BST**: nút 12 nằm trong cây con trái của 10, nên nó phải nhỏ hơn 10. Thực tế 12 lớn hơn 10.
+Every parent–child pair looks valid. Yet this tree is **not a BST**: node 12 sits in the left subtree of 10, so it must be smaller than 10. In fact, 12 is greater than 10.
 
-Một BST không chỉ yêu cầu:
+A BST does not only require:
 
 ~~~text
 left.key < node.key < right.key
 ~~~
 
-cho các con trực tiếp. Quy tắc đúng là:
+for direct children. The true rule is:
 
-> **Mọi khóa trong toàn bộ cây con trái phải nhỏ hơn khóa của nút; mọi khóa trong toàn bộ cây con phải phải lớn hơn khóa của nút.**
+> **Every key in the entire left subtree must be smaller than the node's key; every key in the entire right subtree must be greater than the node's key.**
 
-Vì vậy, khi kiểm tra một nút, ta phải mang theo các ràng buộc mà **tất cả tổ tiên** đã đặt ra.
+Therefore, when checking a node, we must carry along the constraints imposed by **all ancestors**.
 
-## 2. Bất biến BST là ràng buộc toàn cục
+## 2. The BST Invariant Is a Global Constraint
 
-Với BST chứa khóa phân biệt và dùng thứ tự tăng nghiêm ngặt:
+For a BST with distinct keys and strictly increasing order:
 
 ~~~text
                  x
                /   \
               /     \
-       mọi khóa     mọi khóa
-       trong trái   trong phải
-          < x          > x
+       all keys     all keys
+       in left      in right
+         < x          > x
 ~~~
 
-Một cách phát biểu tương đương là: với mỗi nút x:
+An equivalent formulation is: for every node x:
 
-- Mọi nút thuộc cây con trái của x có khóa nhỏ hơn x.
-- Mọi nút thuộc cây con phải của x có khóa lớn hơn x.
-- Hai cây con trái và phải tự chúng cũng là BST.
+- Every node in x's left subtree has key smaller than x.
+- Every node in x's right subtree has key greater than x.
+- Both left and right subtrees are themselves BSTs.
 
-### 2.1. Ràng buộc truyền từ tổ tiên
+### 2.1. Constraints Propagated from Ancestors
 
-Ví dụ:
+Example:
 
 ~~~text
               20
@@ -80,52 +80,52 @@ Ví dụ:
                  18
 ~~~
 
-Khi đi từ root 20 sang trái, mọi nút trong nhánh đó phải **nhỏ hơn 20**. Đi tiếp từ 10 sang phải, nút ở nhánh phải của 10 phải lớn hơn 10, nhưng vẫn phải nhỏ hơn 20.
+When going left from root 20, every node in that branch must be **smaller than 20**. Continuing right from 10, any node in 10's right branch must be greater than 10, yet still smaller than 20.
 
-Vì vậy, miền hợp lệ của nút 15 là:
+Hence, the valid interval for node 15 is:
 
 ~~~text
 10 < key(15) < 20
 ~~~
 
-Khi đi tiếp sang phải từ 15, miền của nút 18 được thu hẹp:
+Going right again from 15 narrows the interval for node 18:
 
 ~~~text
 15 < key(18) < 20
 ~~~
 
-Ràng buộc từ root 20 vẫn còn hiệu lực dù ta đã đi sâu qua nhiều tầng. Mỗi bước xuống cây chỉ **thu hẹp** miền khóa hợp lệ, không xóa ràng buộc của tổ tiên.
+The constraint from root 20 remains active even several levels down. Each step down the tree only **narrows** the valid key interval; it never erases earlier ancestor constraints.
 
-### 2.2. Miền khóa là gì?
+### 2.2. What Is a Key Interval?
 
-Ta mô tả các giới hạn mà một nút phải thỏa bằng hai cận:
+We express the bounds a node must satisfy using two limits:
 
-- **lower bound:** giới hạn dưới; khóa phải lớn hơn cận này (trong BST khóa phân biệt).
-- **upper bound:** giới hạn trên; khóa phải nhỏ hơn cận này.
+- **lower bound:** lower limit; the key must be greater than this bound (in a distinct-key BST).
+- **upper bound:** upper limit; the key must be smaller than this bound.
 
-Miền hợp lệ thường được viết:
+The valid interval is usually written:
 
 ~~~text
 lower < node.key < upper
 ~~~
 
-Ở root, chưa có giới hạn dưới hoặc trên. Nếu root có khóa 20:
+At the root, there is no lower or upper limit yet. If the root has key 20:
 
-- Đi trái: miền trở thành (-∞, 20).
-- Đi phải: miền trở thành (20, +∞).
+- Going left: interval becomes (-∞, 20).
+- Going right: interval becomes (20, +∞).
 
-Nếu nút 10 ở cây con trái của 20 có con phải 15:
+If node 10 in the left subtree of 20 has right child 15:
 
-- Nút 10 nhận miền (-∞, 20).
-- Con phải 15 nhận miền (10, 20), không phải (10, +∞).
+- Node 10 receives interval (-∞, 20).
+- Right child 15 receives interval (10, 20), not (10, +∞).
 
-**Đây chính là thông tin mà phép kiểm tra con trực tiếp làm mất.**
+**This is exactly the information lost by direct-child checks.**
 
-## 3. Phản ví dụ cho kiểm tra cha-con
+## 3. Counterexample for Parent–Child Checking
 
-Hãy so sánh hai thuật toán.
+Let us compare two algorithms.
 
-### 3.1. Kiểm tra sai: chỉ so sánh con trực tiếp
+### 3.1. Wrong Check: Comparing Only Direct Children
 
 ~~~python
 def is_bst_local(node):
@@ -143,15 +143,15 @@ def is_bst_local(node):
     )
 ~~~
 
-Hàm trên kiểm tra:
+This function checks:
 
-- Con trái trực tiếp nhỏ hơn cha.
-- Con phải trực tiếp lớn hơn cha.
-- Lặp lại cùng phép kiểm tra ở các nút con.
+- Direct left child is smaller than parent.
+- Direct right child is greater than parent.
+- Repeats the same check on child nodes.
 
-Nhưng nó **không giữ cận từ tổ tiên**. Nút 12 trong cây sai ở phần 1 chỉ được so với cha 5, nên hàm chấp nhận nó.
+Yet it **does not preserve bounds from ancestors**. Node 12 in the invalid tree from Section 1 is only compared against parent 5, so the function accepts it.
 
-### 3.2. Một ví dụ sai khác ở nhánh phải
+### 3.2. Another Counterexample on the Right Branch
 
 ~~~text
            20
@@ -161,40 +161,40 @@ Nhưng nó **không giữ cận từ tổ tiên**. Nút 12 trong cây sai ở ph
             15
 ~~~
 
-15 nhỏ hơn cha trực tiếp 30, nhưng nó nằm trong cây con phải của 20 nên phải lớn hơn 20. Cây này cũng không phải BST.
+15 is smaller than its direct parent 30, yet it lies in the right subtree of 20 and must therefore be greater than 20. This tree is also not a BST.
 
-### 3.3. Kiểm tra một tầng là chưa đủ
+### 3.3. Checking One Level Is Not Enough
 
-Không thể chỉ kiểm tra:
+You cannot simply check:
 
-- Root lớn hơn con trái và nhỏ hơn con phải.
-- Mỗi nút con lại lớn hơn/nhỏ hơn các con của chính nó.
+- Root is greater than left child and smaller than right child.
+- Each child node is greater/smaller than its own children.
 
-Điều kiện BST áp dụng theo **vị trí của một nút trong toàn bộ đường đi từ root**, không chỉ theo cạnh cuối cùng.
+The BST condition applies to **a node's position along the entire path from the root**, not just the final edge.
 
-## 4. Thuật toán truyền lower bound và upper bound
+## 4. Algorithm Passing Lower and Upper Bounds
 
-Ta bắt đầu tại root với miền chưa bị giới hạn. Mỗi khi đi xuống:
+We start at the root with an unbounded interval. At each step downward:
 
-- Sang trái: giữ lower bound cũ, đặt upper bound bằng khóa nút hiện tại.
-- Sang phải: đặt lower bound bằng khóa nút hiện tại, giữ upper bound cũ.
+- Go left: keep the existing lower bound, set upper bound to the current node's key.
+- Go right: set lower bound to the current node's key, keep the existing upper bound.
 
 ~~~text
 validate(node, lower, upper):
-    nếu node rỗng:
-        hợp lệ
+    if node is empty:
+        valid
 
-    nếu lower tồn tại và node.key <= lower:
-        không hợp lệ
+    if lower exists and node.key <= lower:
+        invalid
 
-    nếu upper tồn tại và node.key >= upper:
-        không hợp lệ
+    if upper exists and node.key >= upper:
+        invalid
 
-    kiểm tra cây trái với (lower, node.key)
-    kiểm tra cây phải với (node.key, upper)
+    validate left subtree with (lower, node.key)
+    validate right subtree with (node.key, upper)
 ~~~
 
-### 4.1. Theo dõi miền trên một cây hợp lệ
+### 4.1. Tracing Intervals on a Valid Tree
 
 ~~~text
                   20
@@ -204,17 +204,17 @@ validate(node, lower, upper):
             5   15  25  40
 ~~~
 
-| Nút | Đường đi | Miền hợp lệ |
+| Node | Path | Valid interval |
 | ---: | --- | --- |
-| 20 | Root | Không có cận dưới, không có cận trên |
-| 10 | 20 → trái | (-∞, 20) |
-| 30 | 20 → phải | (20, +∞) |
-| 5 | 20 → trái → trái | (-∞, 10) |
-| 15 | 20 → trái → phải | (10, 20) |
-| 25 | 20 → phải → trái | (20, 30) |
-| 40 | 20 → phải → phải | (30, +∞) |
+| 20 | Root | No lower bound, no upper bound |
+| 10 | 20 → left | (-∞, 20) |
+| 30 | 20 → right | (20, +∞) |
+| 5 | 20 → left → left | (-∞, 10) |
+| 15 | 20 → left → right | (10, 20) |
+| 25 | 20 → right → left | (20, 30) |
+| 40 | 20 → right → right | (30, +∞) |
 
-### 4.2. Theo dõi miền trên cây sai
+### 4.2. Tracing Intervals on an Invalid Tree
 
 ~~~text
           10
@@ -224,25 +224,25 @@ validate(node, lower, upper):
           12
 ~~~
 
-Khi đi từ 10 sang trái:
+Going left from 10:
 
 ~~~text
 node 5: lower = -∞, upper = 10
 ~~~
 
-Khi đi từ 5 sang phải:
+Going right from 5:
 
 ~~~text
 node 12: lower = 5, upper = 10
 ~~~
 
-12 không nhỏ hơn 10, nên vi phạm upper bound. Thuật toán kết luận cây không phải BST ngay tại nút 12.
+12 is not smaller than 10, violating the upper bound. The algorithm rejects the tree right at node 12.
 
-## 5. Cài đặt kiểm tra BST bằng đệ quy
+## 5. Recursive BST Validator Implementation
 
-Trong Python, ta cần biểu diễn trạng thái “không có cận”. Không nên dùng một giá trị khóa cụ thể như 0 hoặc None làm dấu hiệu không giới hạn, vì những giá trị đó có thể là khóa hợp lệ trong một kiểu dữ liệu khác.
+In Python, we need to represent "no bound." Do not use a concrete key value like `0` or `None` as the unbounded marker, since those values can be valid keys in another data type.
 
-Dùng một sentinel riêng:
+Use a dedicated sentinel:
 
 ~~~python
 UNBOUNDED = object()
@@ -267,47 +267,47 @@ def is_bst_recursive(root):
     return validate(root, UNBOUNDED, UNBOUNDED)
 ~~~
 
-### 5.1. Vì sao dùng phép so sánh nghiêm ngặt?
+### 5.1. Why Use Strict Comparisons?
 
-Trong phiên bản này, bài toán giả định **khóa phân biệt**. Do đó:
+In this version, the problem assumes **distinct keys**. Hence:
 
-- Khóa phải lớn hơn lower bound.
-- Khóa phải nhỏ hơn upper bound.
-- Khóa bằng một cận cũng bị từ chối.
+- Key must be strictly greater than the lower bound.
+- Key must be strictly smaller than the upper bound.
+- Keys equal to either bound are also rejected.
 
-Viết:
+Writing:
 
 ~~~python
 not (lower < node.key)
 ~~~
 
-thay vì chỉ kiểm tra:
+instead of only checking:
 
 ~~~python
 node.key < lower
 ~~~
 
-giúp từ chối cả trường hợp bằng lower bound. Tương tự với upper bound.
+rejects equality with the lower bound as well. The same applies to the upper bound.
 
-### 5.2. Vì sao sentinel tốt hơn None?
+### 5.2. Why Is a Sentinel Better Than `None`?
 
-Nếu dùng:
+If you write:
 
 ~~~python
 def validate(node, lower=None, upper=None):
     ...
 ~~~
 
-thì hàm không phân biệt được:
+the function cannot distinguish:
 
-- Không có giới hạn dưới.
-- Giới hạn dưới thực sự là None.
+- Having no lower bound.
+- Having an actual lower bound equal to `None`.
 
-Với khóa số nguyên thì có thể chưa thấy vấn đề, nhưng với một miền khóa tổng quát, None có thể là giá trị hợp lệ nếu comparator hỗ trợ nó. Sentinel là một đối tượng riêng, không thể bị nhầm với khóa.
+With integer keys this may not show up, yet for a general key domain, `None` could be a valid key if the comparator supports it. A sentinel is a unique object that can never be confused with any key.
 
-### 5.3. Short-circuit giúp dừng ngay khi sai
+### 5.3. Short-Circuiting Stops Early on Failure
 
-Biểu thức:
+The expression:
 
 ~~~python
 return (
@@ -316,19 +316,19 @@ return (
 )
 ~~~
 
-Nếu cây con trái đã sai, Python không cần kiểm tra cây con phải nữa. Với cây hợp lệ, mọi nút đều được thăm. Với cây sai, thuật toán có thể dừng trước khi duyệt hết cây.
+If the left subtree already fails, Python skips checking the right subtree. For a valid tree, every node is visited. For an invalid tree, the algorithm can stop before traversing the whole tree.
 
-## 6. Cài đặt lặp bằng stack
+## 6. Iterative Implementation Using a Stack
 
-Đệ quy tự dùng call stack để giữ các giới hạn. Nếu BST lệch thành một đường dài hàng trăm nghìn nút, độ sâu đệ quy Python có thể vượt giới hạn runtime.
+Recursion implicitly uses the call stack to store bounds. If a BST skews into a path hundreds of thousands of nodes long, Python's recursion depth can hit the runtime limit.
 
-Ta có thể thay call stack bằng stack tường minh. Mỗi phần tử stack giữ:
+We can replace the call stack with an explicit stack. Each stack entry stores:
 
 ~~~text
 (node, lower_bound, upper_bound)
 ~~~
 
-### 6.1. Mã Python
+### 6.1. Python Code
 
 ~~~python
 def is_bst_iterative(root):
@@ -352,11 +352,11 @@ def is_bst_iterative(root):
     return True
 ~~~
 
-### 6.2. Vì sao stack phải lưu cả hai cận?
+### 6.2. Why Must the Stack Store Both Bounds?
 
-Nếu stack chỉ lưu node, khi lấy một nút ở sâu trong cây, thuật toán không còn biết những giới hạn mà tổ tiên đã đặt ra. Đó chính là lỗi của cách kiểm tra từng cặp cha-con.
+If the stack stored only `node`, when popping a deep node the algorithm would no longer know what limits ancestors had imposed. That is the exact flaw of parent–child checking.
 
-Ví dụ khi đẩy con phải của nút 5 nằm trong cây con trái của root 10:
+For example, when pushing the right child of node 5 in the left subtree of root 10:
 
 ~~~text
 node = 12
@@ -364,17 +364,17 @@ lower = 5
 upper = 10
 ~~~
 
-Stack phải lưu cả upper = 10 để phát hiện 12 vượt miền.
+The stack must carry `upper = 10` to detect that 12 exceeds the interval.
 
-### 6.3. Vì sao đẩy phải trước rồi trái?
+### 6.3. Why Push Right First and Then Left?
 
-Stack là LIFO. Đẩy phải trước khiến cây con trái được lấy ra trước. Thứ tự duyệt không ảnh hưởng tính đúng đắn của phép kiểm tra, vì mọi nút đều phải được xét; nhưng cách đẩy này thường giúp ví dụ theo dõi giống thứ tự preorder.
+A stack is LIFO. Pushing right first causes the left subtree to be popped first. Traversal order does not affect correctness since every node must be checked; however, this push order makes trace examples match preorder order.
 
-Có thể đổi thứ tự push nếu muốn kiểm tra cây phải trước. Điều quan trọng là **mỗi nút đi cùng đúng cặp cận của nó**.
+You may swap the push order to inspect the right subtree first. What matters is that **each node travels with its exact pair of bounds**.
 
-## 7. Mô hình nút và kiểm thử phản ví dụ
+## 7. Node Model and Counterexample Testing
 
-Để các ví dụ có thể ghép thành một chương trình nhỏ, dùng lớp nút:
+To let the examples combine into a runnable program, use the node class:
 
 ~~~python
 class Node:
@@ -384,7 +384,7 @@ class Node:
         self.right = right
 ~~~
 
-Tạo một cây hợp lệ:
+Create a valid tree:
 
 ~~~python
 valid = Node(
@@ -397,7 +397,7 @@ assert is_bst_recursive(valid)
 assert is_bst_iterative(valid)
 ~~~
 
-Tạo cây sai mà mọi cặp cha-con trực tiếp đều có vẻ đúng:
+Create an invalid tree where every direct parent–child pair looks right:
 
 ~~~python
 invalid = Node(
@@ -411,9 +411,9 @@ assert is_bst_recursive(invalid) is False
 assert is_bst_iterative(invalid) is False
 ~~~
 
-Ở cây sai, nút 12 thỏa 12 > 5 nhưng vi phạm cận trên 10. Ví dụ này cho thấy **kiểm tra cục bộ có thể trả kết quả dương tính giả**.
+In the invalid tree, node 12 satisfies 12 > 5 yet violates upper bound 10. This demonstrates that **local checks can produce false positives**.
 
-Một phản ví dụ ở nhánh phải:
+A counterexample on the right branch:
 
 ~~~python
 invalid_right = Node(
@@ -425,13 +425,13 @@ invalid_right = Node(
 assert is_bst_recursive(invalid_right) is False
 ~~~
 
-15 nhỏ hơn cha 30 nhưng lại nằm trong cây con phải của 20, nơi mọi khóa phải lớn hơn 20.
+15 is smaller than parent 30 yet lies in the right subtree of 20, where every key must be greater than 20.
 
-## 8. Một cách kiểm tra khác: inorder phải tăng nghiêm ngặt
+## 8. Another Check: Inorder Must Be Strictly Increasing
 
-Nếu BST chứa khóa phân biệt, một tính chất tương đương là: **duyệt inorder phải tạo dãy tăng nghiêm ngặt**.
+If a BST contains distinct keys, an equivalent property is: **inorder traversal must produce a strictly increasing sequence**.
 
-Ta có thể kiểm tra mà không tạo danh sách:
+We can verify this without building a list:
 
 ~~~python
 def is_bst_by_inorder(root):
@@ -456,46 +456,46 @@ def is_bst_by_inorder(root):
     return True
 ~~~
 
-### 8.1. Vì sao cách này đúng?
+### 8.1. Why Is This Approach Valid?
 
-Nếu mọi khóa được xuất theo inorder và mỗi khóa sau **lớn hơn nghiêm ngặt** khóa trước, dãy đã sắp xếp tăng nghiêm ngặt. Với một cây nhị phân, điều đó tương đương bất biến BST trên toàn bộ cây con.
+If every key emitted in inorder is **strictly greater** than the previous key, the sequence is strictly increasing. For a binary tree, that is equivalent to the BST invariant across entire subtrees.
 
-Thuật toán chỉ giữ:
+The algorithm only keeps:
 
-- Stack các tổ tiên đang chờ.
-- Khóa trước đó đã xuất.
-- Con trỏ hiện tại.
+- A stack of pending ancestors.
+- The previously emitted key.
+- The current pointer.
 
-Do đó thời gian O(n), bộ nhớ phụ O(h), không cần lưu toàn bộ kết quả.
+Hence time is O(n) and auxiliary space is O(h), without storing the full output.
 
-### 8.2. So sánh hai cách kiểm tra
+### 8.2. Comparing Both Approaches
 
-| Cách kiểm tra | Trạng thái giữ | Điểm mạnh | Điểm cần chú ý |
+| Check method | State maintained | Strengths | Considerations |
 | --- | --- | --- | --- |
-| **Miền lower/upper** | Nút cùng hai cận | Nêu trực tiếp lý do một nút vi phạm; dễ mở rộng chính sách biên | Phải truyền đúng cận từ mọi tổ tiên |
-| **Inorder tăng nghiêm ngặt** | Stack và khóa trước | Mã lặp gọn; dựa trên thứ tự đầu ra | Cần quy định rõ khóa trùng; lỗi được phát hiện theo thứ tự duyệt |
+| **Lower/upper bounds** | Node plus two bounds | Directly identifies why a node violates; easy to extend boundary policies | Must propagate bounds accurately from all ancestors |
+| **Strictly increasing inorder** | Stack and previous key | Compact iterative code; based on output order | Needs explicit duplicate policy; errors surface in traversal order |
 
-Hai cách đều O(n) thời gian và O(h) bộ nhớ phụ. Chọn cách nào tùy mục đích: kiểm tra bất biến theo đường đi thì lower/upper trực quan; kiểm tra thứ tự toàn cục thì inorder cũng rất tự nhiên.
+Both take O(n) time and O(h) auxiliary space. Pick according to goal: lower/upper is intuitive for checking path invariants; inorder is natural for checking global output order.
 
-**Không nên** tạo list inorder rồi mới gọi sort/so sánh. Điều đó cần thêm O(n) bộ nhớ và có thể che mất việc thuật toán kiểm tra trực tiếp bất biến của cây.
+**Do not** build an inorder list and then sort/compare it. That adds O(n) memory and obscures whether the algorithm checks the tree invariant directly.
 
-## 9. Khóa trùng: phải xác định quy tắc trước khi xác thực
+## 9. Duplicate Keys: Define the Rule Before Validating
 
-Các hàm ở phần 5 và 6 giả định khóa **phân biệt**:
+The functions in Sections 5 and 6 assume **distinct** keys:
 
 ~~~text
-mọi khóa trái < node.key < mọi khóa phải
+all left keys < node.key < all right keys
 ~~~
 
-Nếu cho phép hai nút có cùng khóa, câu hỏi “BST hợp lệ không?” chưa đủ rõ. Cần chọn một chính sách.
+If two nodes are allowed to share the same key, the question "is this a valid BST?" is underspecified. A policy must be chosen.
 
-### 9.1. Chính sách 1: từ chối khóa trùng
+### 9.1. Policy 1: Reject Duplicate Keys
 
-Mỗi khóa chỉ có tối đa một nút. Nếu chèn lại khóa đã tồn tại, cập nhật payload hoặc báo lỗi. Đây là chính sách đơn giản nhất; validator strict ở trên dùng đúng hợp đồng này.
+Each key has at most one node. Inserting an existing key updates payload or raises an error. This is the simplest policy; the strict validators above implement this exact contract.
 
-### 9.2. Chính sách 2: gộp số lần xuất hiện trong một nút
+### 9.2. Policy 2: Aggregate Occurrence Counts in One Node
 
-Mỗi khóa chỉ có một nút, nút lưu thêm count:
+Each key has one node, and the node also stores `count`:
 
 ~~~text
 Node:
@@ -505,16 +505,16 @@ Node:
     right
 ~~~
 
-Thứ tự giữa các nút vẫn nghiêm ngặt. Validator strict vẫn đúng vì bản sao không tạo thêm nút có cùng key. Cách này thường đơn giản khi ứng dụng chỉ cần đếm tần suất.
+Ordering among nodes remains strict. Strict validators stay valid because duplicates do not create additional nodes with the same key. This is often simplest when the application only needs frequency counts.
 
-### 9.3. Chính sách 3: cho khóa bằng nhau đi về một phía
+### 9.3. Policy 3: Route Equal Keys to One Side
 
-Một số BST cho phép:
+Some BSTs allow:
 
-- **Duplicates left:** cây con trái có khóa nhỏ hơn hoặc bằng nút; cây con phải chỉ có khóa lớn hơn.
-- **Duplicates right:** cây con trái chỉ có khóa nhỏ hơn; cây con phải có khóa lớn hơn hoặc bằng nút.
+- **Duplicates left:** left subtree has keys `<= node.key`; right subtree has keys strictly `>`.
+- **Duplicates right:** left subtree has keys strictly `<`; right subtree has keys `>= node.key`.
 
-Miền hợp lệ lúc này có biên **bao gồm** hoặc **không bao gồm**:
+Valid intervals now have **inclusive** or **exclusive** boundaries:
 
 ~~~text
 Duplicates left:
@@ -526,7 +526,7 @@ Duplicates right:
     right: node.key <= key < upper
 ~~~
 
-Để hỗ trợ cả ba chế độ, mỗi cận cần lưu thêm cờ inclusive:
+To support all three modes, each bound must carry an inclusive flag:
 
 ~~~python
 def is_bst_with_duplicates(root, duplicates="reject"):
@@ -575,9 +575,9 @@ def is_bst_with_duplicates(root, duplicates="reject"):
     )
 ~~~
 
-### 9.4. Ví dụ biên inclusive
+### 9.4. Inclusive Boundary Examples
 
-Với chính sách duplicates-right:
+Under the `duplicates-right` policy:
 
 ~~~text
        10
@@ -587,9 +587,9 @@ Với chính sách duplicates-right:
              12
 ~~~
 
-Hai khóa 10 nằm ở nhánh phải theo chính sách đã chọn; cây này được chấp nhận bởi chế độ right. Nếu nút 10 thứ hai nằm trong nhánh trái của root 10, chế độ right phải từ chối.
+Both 10s lie along the right branch per the chosen policy; this tree is accepted in `right` mode. If the second 10 were in the left branch of root 10, `right` mode must reject it.
 
-Với chính sách duplicates-left, điều ngược lại được áp dụng:
+Under `duplicates-left`, the opposite applies:
 
 ~~~text
           10
@@ -599,58 +599,58 @@ Với chính sách duplicates-left, điều ngược lại được áp dụng:
       8
 ~~~
 
-### 9.5. Cẩn thận khi dùng chính sách một phía với cây tự cân bằng
+### 9.5. Caution Using One-Sided Policies with Self-Balancing Trees
 
-Quy tắc “mọi khóa bằng nhau luôn nằm bên phải” có thể bị phá bởi một phép xoay. Ví dụ hai nút 10 nối theo nhánh phải; xoay trái có thể đưa một nút 10 xuống nhánh trái của nút 10 còn lại.
+The rule "equal keys are always on the right" can be broken by a rotation. For instance, two nodes with key 10 linked along a right branch; a left rotation moves one 10 down into the left branch of the other 10.
 
-Vì vậy:
+Therefore:
 
-- Nếu cần cây tự cân bằng và cho phép nhiều bản ghi cùng khóa, thường nên **gộp count/danh sách bản ghi trong một nút**.
-- Hoặc dùng khóa ghép như (business_key, unique_id) để tạo thứ tự phân biệt.
-- Nếu vẫn chọn duplicates-left/right, mọi phép xoay và thao tác cập nhật phải duy trì đúng bất biến tương ứng.
+- If you need a self-balancing tree allowing multiple records per key, usually **aggregate count/record list in one node**.
+- Or use a composite key like `(business_key, unique_id)` for distinct ordering.
+- If you still choose `duplicates-left`/`right`, every rotation and update operation must preserve that specific invariant.
 
-Không chọn quy tắc khóa trùng chỉ trong validator; quy tắc đó phải thống nhất với insert, delete, search và rotation.
+Do not choose a duplicate-key rule only in the validator; it must be consistent with `insert`, `delete`, `search`, and rotations.
 
-## 10. Chứng minh tính đúng đắn của cách truyền cận
+## 10. Proof of Correctness of Bound Passing
 
-Ta có thể chứng minh bằng quy nạp theo cấu trúc cây.
+We can prove this by structural induction on the tree.
 
-**Bước cơ sở:** Cây rỗng là BST. Hàm trả True khi node là None.
+**Base case:** An empty tree is a BST. The function returns `True` when `node` is `None`.
 
-**Bước quy nạp:** Giả sử hàm được gọi cho node x với miền hợp lệ (lower, upper), và mọi tổ tiên của x đã được xử lý đúng:
+**Inductive step:** Assume the function is called on node x with valid interval `(lower, upper)`, and all ancestors of x were processed properly:
 
-1. Hàm kiểm tra x nằm trong miền mà tất cả tổ tiên áp đặt. Nếu không, cây chắc chắn vi phạm bất biến và hàm trả False.
-2. Nếu x hợp lệ, mọi khóa trong cây con trái phải nhỏ hơn x. Vì vậy, lời gọi đệ quy bên trái giữ lower cũ và thay upper bằng x.
-3. Mọi khóa trong cây con phải phải lớn hơn x. Vì vậy, lời gọi bên phải thay lower bằng x và giữ upper cũ.
-4. Nếu cả hai cây con hợp lệ trong miền mới, x cùng hai cây con tạo thành một BST hợp lệ trong miền ban đầu.
+1. The function checks that x lies inside the interval imposed by all ancestors. If not, the tree violates the invariant and the function returns `False`.
+2. If x is valid, every key in its left subtree must be smaller than x. Thus, the left recursive call keeps the old `lower` and replaces `upper` with x.
+3. Every key in its right subtree must be greater than x. Thus, the right recursive call replaces `lower` with x and keeps the old `upper`.
+4. If both subtrees are valid within their new intervals, x together with both subtrees forms a valid BST within the original interval.
 
-Mỗi lời gọi kiểm tra đúng một nút và truyền các giới hạn chặt hơn xuống dưới. Vì thế:
+Each call checks one node and passes tighter bounds downward. Hence:
 
-- Nếu một nút vi phạm bất kỳ giới hạn tổ tiên nào, nó sẽ bị phát hiện tại chính nút đó.
-- Nếu mọi nút đều qua kiểm tra, mọi quan hệ thứ tự với mọi tổ tiên đều được bảo đảm.
+- If a node violates any ancestor bound, it is caught right at that node.
+- If every node passes, ordering against all ancestors is guaranteed.
 
-Đây là lý do lower/upper bounds giải quyết được lỗi mà kiểm tra cha-con trực tiếp bỏ sót.
+This is why lower/upper bounds solve the bug that direct parent–child checks miss.
 
-## 11. Comparator và kiểu khóa
+## 11. Comparators and Key Types
 
-Các ví dụ dùng toán tử so sánh của Python và giả định khóa thuộc một **thứ tự toàn phần nhất quán**:
+The examples use Python comparison operators and assume keys belong to a **consistent total order**:
 
-- Mọi cặp khóa cần so sánh đều so sánh được.
-- Quan hệ nhỏ hơn có tính bắc cầu.
-- Nếu hai khóa được xem là bằng nhau, không thể đồng thời có a < b hoặc b < a.
-- Insert, search và validator sử dụng cùng một quy tắc so sánh.
+- Every pair of keys being compared is comparable.
+- Less-than is transitive.
+- If two keys are treated as equal, neither `a < b` nor `b < a` can hold.
+- Insert, search, and validator use the exact same comparison rule.
 
-### 11.1. Khóa có kiểu không tương thích
+### 11.1. Incompatible Key Types
 
-Trong Python, so sánh số nguyên với chuỗi bằng toán tử nhỏ hơn thường phát sinh TypeError. Một validator không nên âm thầm bỏ qua lỗi này rồi báo cây hợp lệ. API có thể:
+In Python, comparing an integer with a string using `<` raises `TypeError`. A validator should not silently swallow this error and claim the tree is valid. An API can:
 
-- Yêu cầu mọi khóa cùng kiểu hoặc cùng miền so sánh.
-- Nhận một comparator được định nghĩa rõ.
-- Để TypeError truyền ra để người gọi biết dữ liệu không thể so sánh.
+- Require all keys to share the same type or comparison domain.
+- Accept a clearly defined comparator.
+- Let `TypeError` propagate so the caller knows the data is incomparable.
 
-### 11.2. Giá trị NaN
+### 11.2. `NaN` Values
 
-Số thực NaN không tuân theo thứ tự thông thường:
+Floating-point `NaN` does not obey standard ordering:
 
 ~~~python
 nan = float("nan")
@@ -659,11 +659,11 @@ assert not (1 < nan)
 assert not (nan == nan)
 ~~~
 
-Một cây có NaN không thể được diễn giải bằng quy tắc thứ tự số học thông thường. Đặc biệt, nếu NaN nằm ở root, validator dựa trên cận có thể không có phép so sánh nào để phát hiện nó. Hệ thống cần **từ chối NaN** hoặc định nghĩa comparator sắp xếp NaN theo một quy tắc tổng thứ tự rõ ràng.
+A tree containing `NaN` cannot be interpreted under standard numeric ordering rules. In particular, if `NaN` sits at the root, a bound-based validator may have no comparison available to detect it. Systems must **reject `NaN`** or define a comparator that places `NaN` in a clear total order.
 
-### 11.3. Dùng comparator riêng
+### 11.3. Using a Custom Comparator
 
-Nếu khóa là đối tượng tùy chỉnh, có thể định nghĩa comparator:
+If keys are custom objects, you can define a comparator:
 
 ~~~python
 def compare(a, b):
@@ -674,31 +674,31 @@ def compare(a, b):
     return 0
 ~~~
 
-Sau đó thay điều kiện:
+Then replace:
 
 ~~~text
 lower < node.key
 node.key < upper
 ~~~
 
-bằng:
+with:
 
 ~~~text
 compare(lower, node.key) < 0
 compare(node.key, upper) < 0
 ~~~
 
-Trong thực tế, comparator phải xử lý nhất quán trường hợp bằng nhau và mọi kiểu khóa hợp lệ. Không dùng comparator khác nhau giữa lúc xây cây và lúc xác thực.
+In practice, the comparator must consistently handle equality and all valid key types. Never use different comparators between tree construction and validation.
 
-## 12. Cây phải là cây, không phải đồ thị tùy ý
+## 12. The Tree Must Be a Tree, Not an Arbitrary Graph
 
-Các thuật toán trên giả định cấu trúc đầu vào là một **cây nhị phân thực sự**:
+The algorithms above assume the input structure is a **genuine binary tree**:
 
-- Không có chu trình.
-- Mỗi nút con có tối đa một cha.
-- Một đối tượng nút không xuất hiện ở hai vị trí khác nhau trong cấu trúc.
+- Acyclic.
+- Each child has at most one parent.
+- No single node object appears in two different positions in the structure.
 
-Nếu dữ liệu con trỏ bị lỗi, có thể gặp:
+If pointer data is corrupted, you might encounter:
 
 ~~~text
        A
@@ -708,9 +708,9 @@ Nếu dữ liệu con trỏ bị lỗi, có thể gặp:
        D
 ~~~
 
-Nút D được dùng chung bởi B và C. Đây là DAG có nút dùng chung, không phải cây có gốc theo định nghĩa thông thường. Validator chỉ kiểm tra miền khóa có thể chưa đủ để phát hiện lỗi cấu trúc này.
+Node D is shared by both B and C. This is a DAG with a shared node, not a standard rooted tree. A validator that checks only key intervals may not catch this structural bug.
 
-Với dữ liệu không đáng tin cậy, có thể dùng tập danh tính để phát hiện nút đã gặp:
+For untrusted data, use a set of object identities to detect previously seen nodes:
 
 ~~~python
 def has_tree_shape(root):
@@ -736,54 +736,54 @@ def has_tree_shape(root):
     return True
 ~~~
 
-Tập seen cần O(n) bộ nhớ. Có thể kết hợp kiểm tra hình dạng cây với kiểm tra BST:
+The `seen` set requires O(n) space. Tree-shape validation can be combined with BST validation:
 
 ~~~python
 def is_valid_bst_structure(root):
     return has_tree_shape(root) and is_bst_iterative(root)
 ~~~
 
-Nếu cấu trúc đã được tạo và bảo vệ bởi một lớp BST tin cậy, thường không cần lặp lại bước kiểm tra hình dạng cây ở mỗi truy vấn. Bước này hữu ích khi **nhập cây từ file, deserialize hoặc nhận cấu trúc từ nguồn không tin cậy**.
+If the structure is built and protected by a trusted BST class, repeating the tree-shape check on every query is usually unnecessary. This step is valuable when **loading trees from files, deserializing, or receiving structures from untrusted sources**.
 
-## 13. Độ phức tạp và lựa chọn cách kiểm tra
+## 13. Complexity and Choosing a Validation Method
 
-Gọi:
+Let:
 
-- **n:** số nút.
-- **h:** chiều cao cây, tính theo số nút trên đường dài nhất từ root đến lá.
+- **n:** number of nodes.
+- **h:** tree height, measured in nodes on the longest path from root to leaf.
 
-| Phương pháp | Thời gian xấu nhất | Bộ nhớ phụ | Ghi chú |
+| Method | Worst-case time | Auxiliary space | Notes |
 | --- | --- | --- | --- |
-| **Đệ quy lower/upper** | O(n) | O(h) call stack | Mỗi nút được kiểm tra một lần |
-| **Lặp với stack bounds** | O(n) | O(h) stack | Không phụ thuộc giới hạn đệ quy Python |
-| **Inorder tăng nghiêm ngặt** | O(n) | O(h) stack | Cần quy tắc rõ cho khóa trùng |
-| **Kiểm tra cha-con trực tiếp** | O(n) | O(h) nếu đệ quy | Không đủ để xác thực BST |
-| **Kiểm tra hình dạng bằng seen** | O(n) | O(n) | Phát hiện chu trình/nút dùng chung |
+| **Recursive lower/upper** | O(n) | O(h) call stack | Each node checked once |
+| **Iterative with bounds stack** | O(n) | O(h) stack | Independent of Python recursion limit |
+| **Strictly increasing inorder** | O(n) | O(h) stack | Requires clear duplicate-key rule |
+| **Direct parent–child check** | O(n) | O(h) if recursive | Insufficient to validate a BST |
+| **Shape check with `seen`** | O(n) | O(n) | Detects cycles / shared nodes |
 
-### 13.1. Cây cân bằng
+### 13.1. Balanced Trees
 
-Với cây cân bằng, h = O(log n). Call stack hoặc stack DFS của validator thường giữ O(log n) nút.
+For balanced trees, h = O(log n). The validator's call stack or DFS stack typically holds O(log n) nodes.
 
-### 13.2. Cây lệch
+### 13.2. Skewed Trees
 
-Với cây lệch, h = O(n). Validator đệ quy có thể vượt giới hạn đệ quy của Python. Dùng phiên bản iterative để tránh phụ thuộc call stack của ngôn ngữ.
+For skewed trees, h = O(n). A recursive validator can exceed Python's recursion limit. Use the iterative version to avoid depending on the language call stack.
 
-### 13.3. Dừng sớm
+### 13.3. Early Termination
 
-Nếu nút đầu tiên được kiểm tra đã vi phạm cận, validator trả False ngay. Nếu cây hợp lệ, hoặc nút sai nằm gần cuối thứ tự duyệt, cần kiểm tra gần như toàn bộ n nút.
+If the first node inspected violates a bound, the validator returns `False` immediately. If the tree is valid, or the invalid node sits near the end of traversal order, nearly all n nodes must be inspected.
 
-### 13.4. Khi nào cần kiểm tra BST?
+### 13.4. When Should a BST Be Validated?
 
-- **Sau khi deserialize:** dữ liệu cây đến từ file hoặc mạng có thể không thỏa bất biến.
-- **Trong unit test:** xác nhận insert/delete/rotation không làm hỏng thứ tự.
-- **Sau khi chuyển đổi cấu trúc:** một thuật toán biến đổi cây cần bảo đảm kết quả vẫn là BST.
-- **Ở ranh giới API:** dữ liệu được nhận từ thành phần không đáng tin cậy.
+- **After deserialization:** tree data from files or the network might violate the invariant.
+- **In unit tests:** confirm `insert`/`delete`/`rotation` do not corrupt ordering.
+- **After structural transformations:** an algorithm transforming a tree must guarantee the result remains a BST.
+- **At API boundaries:** data received from untrusted components.
 
-Trong đường chạy nóng của ứng dụng, không nên xác thực lại toàn bộ cây O(n) trước mỗi lần search O(h), trừ khi hợp đồng an toàn yêu cầu điều đó. Tốt hơn là duy trì bất biến ở các thao tác cập nhật và kiểm tra ở điểm thích hợp.
+On an application's hot path, avoid re-validating the entire tree in O(n) before every O(h) `search`, unless a safety contract demands it. Better to preserve invariants inside mutating operations and validate at appropriate boundaries.
 
-## 14. Kiểm thử các trường hợp quan trọng
+## 14. Testing Critical Cases
 
-### 14.1. Cây rỗng
+### 14.1. Empty Tree
 
 ~~~python
 assert is_bst_recursive(None) is True
@@ -791,19 +791,18 @@ assert is_bst_iterative(None) is True
 assert is_bst_by_inorder(None) is True
 ~~~
 
-Cây rỗng được xem là BST hợp lệ theo định nghĩa đệ quy: không có nút nào vi phạm bất biến.
+An empty tree is a valid BST by recursive definition: no node violates the invariant.
 
-### 14.2. Một nút
+### 14.2. Single Node
 
 ~~~python
 single = Node(7)
-
 assert is_bst_recursive(single)
 assert is_bst_iterative(single)
 assert is_bst_by_inorder(single)
 ~~~
 
-### 14.3. Khóa âm và khóa bằng 0
+### 14.3. Negative Keys and Zero Keys
 
 ~~~python
 mixed = Node(0, Node(-10), Node(10))
@@ -812,9 +811,9 @@ assert is_bst_recursive(mixed)
 assert is_bst_iterative(mixed)
 ~~~
 
-Không dùng 0 làm sentinel “không có cận”; nó là một khóa hợp lệ.
+Never use `0` as an "unbounded" sentinel; it is a valid key.
 
-### 14.4. Sai ở sâu trong cây con trái/phải
+### 14.4. Violations Deep in Left/Right Subtrees
 
 ~~~python
 bad_left = Node(10, Node(5, right=Node(12)), Node(15))
@@ -826,7 +825,7 @@ assert not is_bst_iterative(bad_left)
 assert not is_bst_iterative(bad_right)
 ~~~
 
-### 14.5. Giá trị trùng theo từng chính sách
+### 14.5. Duplicate Values Under Each Policy
 
 ~~~python
 duplicate_right = Node(10, right=Node(10, right=Node(12)))
@@ -839,9 +838,9 @@ assert not is_bst_with_duplicates(duplicate_right, "reject")
 assert not is_bst_with_duplicates(wrong_side, "right")
 ~~~
 
-### 14.6. So sánh ba validator
+### 14.6. Comparing All Three Validators
 
-Với cây khóa phân biệt và comparator hợp lệ:
+For trees with distinct keys and a valid comparator:
 
 ~~~python
 for tree in (None, valid, invalid, invalid_right, single, mixed):
@@ -849,87 +848,87 @@ for tree in (None, valid, invalid, invalid_right, single, mixed):
     assert is_bst_recursive(tree) == is_bst_by_inorder(tree)
 ~~~
 
-Đây là một dạng kiểm thử đối chiếu: ba cách diễn đạt cùng một bất biến phải đồng ý trên cùng dữ liệu.
+This is differential testing: three expressions of the same invariant must agree on the same inputs.
 
-## 15. Lỗi phổ biến khi kiểm tra BST
+## 15. Common Mistakes When Validating a BST
 
-1. **Chỉ so sánh cha với con trực tiếp:** Bỏ sót ràng buộc do tổ tiên đặt ra.
-2. **Chỉ truyền một cận:** Nhánh trái cần giữ lower cũ; nhánh phải cần giữ upper cũ. Mỗi nút phải nhận cả hai.
-3. **Quên giữ cận tổ tiên:** Đi xuống cây con không có nghĩa là giới hạn cũ hết hiệu lực.
-4. **Đổi nhầm cận khi đi trái/phải:** Đi trái phải cập nhật upper; đi phải phải cập nhật lower.
-5. **Dùng điều kiện inclusive cho BST khóa phân biệt:** Có thể vô tình chấp nhận khóa trùng với tổ tiên.
-6. **Dùng None hoặc 0 làm dấu không giới hạn:** Có thể nhầm với khóa hợp lệ.
-7. **Kiểm tra inorder bằng <= thay vì < trong chế độ khóa phân biệt:** Có thể chấp nhận hai khóa bằng nhau.
-8. **Cho phép duplicate nhưng không chỉ rõ bên được phép:** Validator và insert có thể hiểu khác nhau.
-9. **Dùng quy tắc duplicates-left/right cùng phép xoay mà không xét lại:** Rotation có thể chuyển khóa bằng sang phía bị cấm.
-10. **Giả định mọi kiểu khóa so sánh được:** Hỗn hợp kiểu hoặc NaN có thể phá thứ tự.
-11. **Không xử lý cây lệch sâu:** Đệ quy có thể vượt giới hạn stack của Python.
-12. **Nhầm DAG với cây:** Nút dùng chung hoặc chu trình cần kiểm tra cấu trúc riêng.
-13. **Dùng validator O(n) trước mọi thao tác search:** Có thể làm mất lợi ích O(h) của BST.
-14. **Tin rằng validator chứng minh cây được tạo đúng:** Nó chỉ kiểm tra trạng thái hiện tại theo hợp đồng; không bảo vệ cây khỏi bị sửa sai sau đó.
+1. **Comparing only parent with direct children:** Misses constraints imposed by ancestors.
+2. **Passing only one bound:** Left branches need to keep the old `lower`; right branches need to keep the old `upper`. Each node must receive both.
+3. **Forgetting to keep ancestor bounds:** Descending into a subtree does not expire earlier limits.
+4. **Updating the wrong bound when going left/right:** Going left updates `upper`; going right updates `lower`.
+5. **Using inclusive conditions on a distinct-key BST:** Can accidentally accept keys equal to an ancestor.
+6. **Using `None` or `0` as an unbounded marker:** Can collide with valid keys.
+7. **Checking inorder with `<=` instead of `<` in distinct-key mode:** Can accept two equal keys.
+8. **Allowing duplicates without specifying the allowed side:** Validator and `insert` may disagree.
+9. **Combining `duplicates-left`/`right` with rotations without rethinking:** Rotations can move equal keys to the forbidden side.
+10. **Assuming every key type is comparable:** Mixed types or `NaN` can break ordering.
+11. **Failing to handle deep skewed trees:** Recursion can exceed Python's stack limit.
+12. **Confusing a DAG with a tree:** Shared nodes or cycles need dedicated structural validation.
+13. **Running an O(n) validator before every `search`:** Negates the O(h) benefit of a BST.
+14. **Believing validation proves the tree was built properly:** It only inspects current state per contract; it does not prevent future invalid mutations.
 
-## 16. Quy trình xác thực BST trong ứng dụng
+## 16. BST Validation Workflow in Applications
 
-1. **Chọn hợp đồng khóa:** Phân biệt hay cho trùng? Comparator nào? NaN/None có được phép?
-2. **Xác định cấu trúc đầu vào:** Cây chuẩn hay dữ liệu con trỏ có thể có chu trình/nút dùng chung?
-3. **Chọn validator:** Recursive bounds cho code ngắn; iterative bounds cho cây sâu; inorder nếu muốn xác minh thứ tự xuất.
-4. **Duy trì cận đúng:** Root không có cận; con trái nhận upper = key cha; con phải nhận lower = key cha.
-5. **Kiểm tra trường hợp biên:** Rỗng, một nút, khóa âm/0, sai ở sâu, khóa trùng và khóa không so sánh được.
-6. **Kiểm tra sau thao tác cấu trúc:** Chạy validator trong test sau insert, delete hoặc rotation.
-7. **Đặt validator đúng chỗ:** Xác thực khi nhập hoặc trong test/debug; tránh quét O(n) trước mỗi truy vấn trong production nếu không cần.
+1. **Choose the key contract:** Distinct or duplicates allowed? Which comparator? Are `NaN`/`None` allowed?
+2. **Check input structure:** Standard tree, or pointer data that might contain cycles/shared nodes?
+3. **Choose the validator:** Recursive bounds for concise code; iterative bounds for deep trees; inorder to verify output order.
+4. **Propagate bounds properly:** Root is unbounded; left child gets `upper = parent key`; right child gets `lower = parent key`.
+5. **Test edge cases:** Empty, single node, negative/zero keys, deep violations, duplicates, and incomparable keys.
+6. **Check after structural operations:** Run the validator in tests after `insert`, `delete`, or `rotation`.
+7. **Place validation appropriately:** Validate on ingestion or in tests/debug; avoid O(n) scans before every query in production unless required.
 
-## 17. Bài tập tự luyện
+## 17. Practice Exercises
 
-**Bài 1.** Vì sao cây có root 10, con trái 5 và con phải của 5 là 12 không phải BST dù từng cặp cha-con đều đúng?
+**Exercise 1.** Why is a tree with root 10, left child 5, and right child of 5 equal to 12 not a BST even though every parent–child pair is valid?
 
-**Bài 2.** Với nút 15 trong cây root 20, trái 10, phải của 10 là 15, miền hợp lệ là gì?
+**Exercise 2.** For node 15 in a tree with root 20, left 10, and right child of 10 equal to 15, what is its valid interval?
 
-**Bài 3.** Khi đi từ nút x sang con trái, lower bound và upper bound mới được xác định thế nào?
+**Exercise 3.** When moving from node x to its left child, how are the new lower bound and upper bound determined?
 
-**Bài 4.** Khi đi sang con phải, cận nào được cập nhật?
+**Exercise 4.** When moving to the right child, which bound is updated?
 
-**Bài 5.** Viết lại điều kiện BST cho khóa phân biệt bằng hai bất đẳng thức.
+**Exercise 5.** Rewrite the BST condition for distinct keys using two inequalities.
 
-**Bài 6.** Vì sao không nên dùng None làm sentinel nếu kiểu khóa có thể chứa None?
+**Exercise 6.** Why shouldn't `None` be used as a sentinel if the key type can contain `None`?
 
-**Bài 7.** Validator đệ quy và iterative đều có thời gian xấu nhất bao nhiêu? Bộ nhớ phụ phụ thuộc đại lượng nào?
+**Exercise 7.** What is the worst-case time of both recursive and iterative validators? Which quantity governs auxiliary space?
 
-**Bài 8.** Vì sao inorder tăng nghiêm ngặt là một cách kiểm tra BST hợp lệ?
+**Exercise 8.** Why is strictly increasing inorder a valid way to check a BST?
 
-**Bài 9.** Nếu cho phép duplicates-right, biên dưới của cây con phải là inclusive hay exclusive?
+**Exercise 9.** If `duplicates-right` is allowed, is the lower bound of the right subtree inclusive or exclusive?
 
-**Bài 10.** Vì sao quy tắc duplicates-right có thể xung đột với phép xoay trái trong cây tự cân bằng?
+**Exercise 10.** Why can a `duplicates-right` rule conflict with a left rotation in a self-balancing tree?
 
-**Bài 11.** Cây có một nút root mang NaN có nên được chấp nhận theo thứ tự số học thông thường không?
+**Exercise 11.** Should a tree whose root node holds `NaN` be accepted under standard numeric ordering?
 
-**Bài 12.** Một cấu trúc có nút D được chia sẻ bởi hai cha có phải cây nhị phân chuẩn không?
+**Exercise 12.** Is a structure where node D is shared by two parents a valid binary tree?
 
-**Bài 13.** Nếu cây có một triệu nút và lệch thành một đường, nên dùng validator recursive hay iterative trong Python? Vì sao?
+**Exercise 13.** If a tree has one million nodes skewed into a single path, should you use the recursive or iterative validator in Python? Why?
 
-**Bài 14.** Vì sao không nên chạy validator O(n) trước mỗi lần tìm kiếm O(h) trong một BST đã được bảo vệ bởi API cập nhật?
+**Exercise 14.** Why shouldn't an O(n) validator be run before every O(h) lookup in a BST already protected by update APIs?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Vì 12 thuộc cây con trái của 10 nhưng 12 > 10; kiểm tra cha-con chỉ thấy 12 > 5 nên bỏ sót cận tổ tiên.
-2. **(10, 20)**: lớn hơn 10 nhưng nhỏ hơn 20.
-3. Giữ nguyên lower bound, đặt upper bound mới bằng khóa của x.
-4. Giữ nguyên upper bound, đặt lower bound mới bằng khóa của x.
-5. Mọi khóa trái < key(node) và mọi khóa phải > key(node); tương đương mỗi nút phải nằm trong lower < key < upper được truyền từ tổ tiên.
-6. Vì None có thể là một khóa hợp lệ; sentinel riêng phân biệt “không có cận” với “cận có giá trị None”.
-7. **O(n)** thời gian; bộ nhớ phụ **O(h)** cho call stack hoặc stack tường minh.
-8. Inorder của BST có khóa phân biệt phải xuất mọi khóa theo thứ tự tăng nghiêm ngặt; vi phạm thứ tự chứng tỏ cấu trúc không thỏa BST.
-9. **Inclusive**: khóa con phải được phép bằng khóa nút theo chính sách duplicates-right.
-10. Xoay có thể đưa một khóa bằng từ nhánh phải xuống nhánh trái của khóa bằng khác, phá quy tắc chỉ cho phép bằng ở bên phải.
-11. **Không nên** nếu dùng thứ tự số học thông thường, vì NaN không có quan hệ nhỏ hơn nhất quán; cần từ chối hoặc định nghĩa total order.
-12. Không. Đó là DAG có nút dùng chung; một cây chuẩn yêu cầu mỗi nút không phải root có đúng một cha.
-13. **Iterative**, vì không phụ thuộc giới hạn đệ quy của Python; vẫn O(n) thời gian và O(h) stack phụ.
-14. Vì xác thực toàn cây tốn O(n), có thể làm mỗi truy vấn chậm hơn rất nhiều; duy trì bất biến tại insert/delete/rotation và xác thực ở điểm phù hợp.
+1. Because 12 lies in the left subtree of 10 yet 12 > 10; direct parent–child checks only see 12 > 5 and miss the ancestor bound.
+2. **(10, 20)**: greater than 10 and smaller than 20.
+3. Keep `lower bound` unchanged; set new `upper bound` to x's key.
+4. Keep `upper bound` unchanged; set new `lower bound` to x's key.
+5. Every left key < `key(node)` and every right key > `key(node)`; equivalently, every node must lie within `lower < key < upper` propagated from ancestors.
+6. Because `None` could be a valid key; a dedicated sentinel distinguishes "unbounded" from "a bound equal to None."
+7. **O(n)** time; auxiliary space is **O(h)** for the call stack or explicit stack.
+8. Inorder of a distinct-key BST must emit all keys in strictly increasing order; any order violation proves the structure is not a BST.
+9. **Inclusive**: keys in the right subtree are allowed to equal the node's key under `duplicates-right`.
+10. Rotation can move an equal key from the right branch into the left branch of another equal key, breaking the rule allowing equality only on the right.
+11. **No** under standard numeric ordering, because `NaN` lacks a consistent less-than relation; reject it or define a total order.
+12. No. That is a DAG with a shared node; a standard tree requires every non-root node to have exactly one parent.
+13. **Iterative**, because it does not depend on Python's recursion limit; still O(n) time and O(h) auxiliary stack space.
+14. Because validating the entire tree costs O(n), making every query far slower; maintain the invariant on `insert`/`delete`/`rotation` and validate at appropriate boundaries.
 
 </details>
 
-## Ghi nhớ
+## Summary
 
-BST được xác định bởi **miền khóa hợp lệ của mỗi nút**, hình thành từ tất cả tổ tiên trên đường đi từ root. Kiểm tra riêng từng cặp cha-con là chưa đủ: một nút có thể đúng so với cha nhưng vẫn vượt cận của ông/bà tổ tiên.
+A BST is defined by the **valid key interval of every node**, formed from all ancestors along the path from the root. Checking individual parent–child pairs is insufficient: a node can satisfy its direct parent yet violate a grandparent or earlier ancestor bound.
 
-Validator đúng truyền hai cận: đi trái giữ lower và đặt upper bằng khóa cha; đi phải đặt lower bằng khóa cha và giữ upper. Với khóa phân biệt, phải thỏa **lower < key < upper**. Cách đệ quy và cách dùng stack đều tốn **O(n) thời gian, O(h) bộ nhớ phụ**; inorder tăng nghiêm ngặt là một cách kiểm tra tương đương. Hãy định nghĩa rõ chính sách khóa trùng, comparator và hình dạng cây trước khi xác thực.
+A correct validator passes two bounds: going left keeps `lower` and sets `upper` to the parent's key; going right sets `lower` to the parent's key and keeps `upper`. For distinct keys, **lower < key < upper** must hold. Both recursive and stack-based approaches take **O(n) time and O(h) auxiliary space**; strictly increasing inorder is an equivalent check. Clearly define duplicate-key policy, comparator, and tree shape before validating.

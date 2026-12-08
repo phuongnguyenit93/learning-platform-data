@@ -1,22 +1,22 @@
-# Mixed currency prevention — Ngăn trộn lẫn tiền tệ
+# Mixed currency prevention
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Mixed currency prevention là việc bảo đảm mỗi số tiền luôn được diễn giải cùng đúng loại tiền tệ, đúng đơn vị và đúng ngữ cảnh nghiệp vụ. Một giá trị `10000` đứng riêng không cho biết đó là 100 USD, 10.000 VND hay số điểm thưởng. Bảo vệ logic nghiệp vụ đòi hỏi hệ thống không được tự suy đoán hoặc thay nhãn tiền tệ để tiếp tục xử lý.
+Mixed currency prevention means ensuring every monetary amount is always interpreted alongside its exact currency, unit, and business context. A standalone value of `10000` does not tell you whether it is 100 USD, 10,000 VND, or reward points. Protecting business logic requires that the system never guess or swap currency labels to keep processing.
 
-Bài học thuộc chương **Currency Handling**, tập trung vào các bất biến ngăn sửa currency để trả thiếu tiền, cộng sai số dư, dùng nhầm hạn mức, hoàn tiền sai loại hoặc lạm dụng retry. Phạm vi bao gồm mô hình Money, quyền theo đối tượng, state machine, transaction, idempotency và kiểm thử các tình huống tấn công logic.
+This lesson belongs to the **Currency Handling** chapter and focuses on invariants that prevent altering currency to underpay, miscredit balances, misuse limits, refund in the wrong currency, or abuse retries. Scope covers the Money model, object-level permissions, state machines, transactions, idempotency, and testing logic-attack scenarios.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định nơi phải kiểm tra currency từ request tới sổ cái và callback thanh toán.
-- Thiết kế phép tính chỉ thực hiện trên các khoản tiền tương thích.
-- Ngăn đổi currency giữa tạo đơn, phê duyệt và thực hiện.
-- Phân biệt chuyển tiền cùng loại với quy đổi ngoại tệ có báo giá rõ ràng.
-- Viết điều kiện kiểm chứng rằng một yêu cầu sai currency không để lại hiệu ứng tiền.
+- Identify where currency must be validated from incoming requests to the ledger and payment callbacks.
+- Design arithmetic operations that run only on compatible monetary amounts.
+- Prevent currency changes between order creation, approval, and execution.
+- Distinguish same-currency transfers from explicit, quoted foreign-exchange conversions.
+- Write verification conditions proving that a wrong-currency request leaves no monetary effect.
 
-## 2. Một cuộc tấn công không cần dữ liệu sai định dạng
+## 2. An attack that needs no malformed data
 
-Một đơn hàng có giá **100,00 USD**. Hệ thống lưu:
+An order costs **100.00 USD**. The system stores:
 
 ```text
 order_id = O-017
@@ -24,7 +24,7 @@ amount_minor = 10000
 currency = USD
 ```
 
-Trong quy ước của ví dụ, USD dùng hai chữ số phần lẻ; VND dùng số nguyên đồng. Nếu endpoint chấp nhận cả `amount_minor` và `currency` từ client, kẻ tấn công có thể gửi:
+Under the example's convention, USD uses two fractional digits; VND uses whole-unit dong. If an endpoint accepts both `amount_minor` and `currency` from the client, an attacker can send:
 
 ```json
 {
@@ -34,65 +34,65 @@ Trong quy ước của ví dụ, USD dùng hai chữ số phần lẻ; VND dùng
 }
 ```
 
-Nếu server chỉ kiểm tra `receivedAmount == order.amountMinor`, cả hai đều là `10000`. Đơn hàng 100 USD có thể bị đánh dấu đã trả bằng một khoản 10.000 VND. Hai mã tiền tệ đều hợp lệ về cú pháp; vấn đề nằm ở **sự kết hợp dữ liệu không đúng nghĩa**.
+If the server only checks `receivedAmount == order.amountMinor`, both equal `10000`. The 100 USD order can be marked paid using a 10,000 VND payment. Both currency codes are syntactically valid; the bug lies in **combining data without preserving semantic meaning**.
 
-OWASP nêu việc giữ nguyên số tiền nhưng đổi currency giữa giao dịch như một ví dụ lỗi logic nghiệp vụ. Tài liệu cũng nhấn mạnh việc xác định lại dữ liệu ảnh hưởng đến giá từ phía máy chủ. Xem [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+OWASP cites keeping the numeric amount unchanged while swapping the currency mid-transaction as an example of a business logic flaw. It also emphasizes re-deriving price-affecting data on the server side. See [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-Hàng rào cần có là so khớp đầy đủ số tiền và currency của nghĩa vụ thanh toán với kết quả thanh toán có thẩm quyền. Đổi mã `USD` thành `VND` không phải một phép quy đổi.
+The required safeguard is matching both the full amount and the currency of the payment obligation against the authoritative payment outcome. Swapping `USD` for `VND` is not a currency conversion.
 
-## 3. Định nghĩa bất biến trước khi chọn kiểu dữ liệu
+## 3. Define invariants before choosing data types
 
-Trong bài này, Money được nhận diện bằng:
+In this lesson, Money is identified by:
 
 ```text
 Money = (currency_code, amount_minor)
 
-Giá trị theo đơn vị chính = amount_minor / 10^internal_scale(currency_code)
+Major-unit value = amount_minor / 10^internal_scale(currency_code)
 ```
 
-`internal_scale` là quy ước lưu trữ đã được hệ thống quản lý. Nếu sản phẩm hỗ trợ nhiều mức precision cho cùng một currency, đơn vị hoặc phiên bản precision cũng phải là một phần được kiểm soát của mô hình; không thể để hai giá trị cùng nhãn nhưng khác đơn vị đi vào cùng phép cộng.
+`internal_scale` is the storage convention managed by the system. If a product supports multiple precisions for the same currency, the unit or precision version must also be a controlled part of the model; two values sharing a label yet differing in unit must never enter the same addition.
 
-| Mã | Bất biến | Ý nghĩa bảo mật |
+| Code | Invariant | Security significance |
 | --- | --- | --- |
-| C1 | Mỗi số tiền có currency rõ ràng | Không có khoản tiền “không biết đơn vị” đi vào ghi sổ |
-| C2 | Cộng, trừ và so sánh tiền yêu cầu cùng currency và đơn vị | Không cộng 100 USD với 100 VND |
-| C3 | Tài khoản tiền đơn loại có currency cố định | Không đổi nhãn currency của số dư đang tồn tại |
-| C4 | Chuyển tiền thông thường có cùng currency ở hai đầu | Không ghi nợ USD rồi ghi có VND bằng cùng số nguyên |
-| C5 | Nội dung thực hiện khớp phiên bản đã duyệt | Không đổi currency sau khi người dùng xác nhận |
-| C6 | Chuyển đổi currency đi qua nghiệp vụ FX tường minh | Có báo giá, hướng tỷ giá, phí và quy tắc làm tròn |
-| C7 | Mỗi giao dịch sổ cái cân bằng theo từng currency | Không lấy khoản thiếu USD bù bằng khoản thừa VND |
-| C8 | Retry không thể thay currency của lệnh cũ | Key cũ với nội dung khác phải bị từ chối |
-| C9 | Lệnh sai currency không có hiệu ứng tiền một phần | Không trừ ví rồi mới phát hiện sai loại tiền ở bước ghi có |
+| C1 | Every monetary amount has an explicit currency | No "unitless" amounts enter ledger postings |
+| C2 | Addition, subtraction, and comparison require matching currency and unit | Cannot add 100 USD and 100 VND |
+| C3 | Single-currency money accounts have a fixed currency | Cannot relabel the currency of an existing balance |
+| C4 | Standard transfers use the same currency at both ends | Cannot debit USD and credit VND using the same integer |
+| C5 | Executed contents match the approved version | Cannot change currency after user confirmation |
+| C6 | Currency conversion goes through an explicit FX workflow | Requires quote, rate direction, fees, and rounding rules |
+| C7 | Every ledger transaction balances per currency | Cannot offset a USD shortfall with a VND surplus |
+| C8 | Retries cannot change the currency of a prior command | Reusing a key with different content must be rejected |
+| C9 | Wrong-currency commands have no partial monetary effect | Never debit a wallet and only discover currency mismatch at credit time |
 
-Đúng currency chưa đủ để cấp quyền. Hai ví cùng USD nhưng thuộc hai khách hàng khác nhau vẫn cần kiểm tra chủ thể, tenant và quyền ghi nợ trên ví nguồn, cùng quyền sử dụng người nhận theo chính sách.
+Matching currency alone does not grant permission. Two USD wallets belonging to different customers still require subject, tenant, and debit-authority checks on the source wallet, plus recipient usage rules per policy.
 
-## 4. Phân biệt các khái niệm dễ bị nhập làm một
+## 4. Distinguishing concepts commonly conflated
 
-| Khái niệm | Vai trò | Điều không được suy diễn |
+| Concept | Role | What must not be inferred |
 | --- | --- | --- |
-| Currency hiển thị | Cách người dùng xem giá, có thể kèm giá quy đổi tham khảo | Đổi hiển thị không tự đổi nghĩa vụ thanh toán |
-| Currency của đơn hàng | Loại tiền của giá hoặc nghĩa vụ đã chốt | Không lấy lại từ locale khi execute |
-| Currency thu khách hàng | Loại tiền của khoản charge thực tế | Không mặc định bằng tiền tệ tài khoản ngân hàng nhận |
-| Currency quyết toán | Loại tiền nhà cung cấp chuyển về cho đơn vị kinh doanh | Không dùng trực tiếp để đối chiếu giá đơn nếu đã có FX |
-| Currency tài khoản nội bộ | Đơn vị số dư của một tài khoản tiền | Không suy từ quốc gia hoặc tên chủ tài khoản |
-| Locale | Cách viết dấu phân cách, ký hiệu, ngày tháng | Không phải nguồn xác định currency giao dịch |
+| Display currency | How the user views prices, possibly with indicative conversion | Changing display does not change the payment obligation |
+| Order currency | Currency of the locked price or obligation | Never re-read from locale at execution time |
+| Charge currency | Currency of the actual customer charge | Does not default to the receiving bank account's currency |
+| Settlement currency | Currency the provider settles to the business | Do not compare directly against order price if FX occurred |
+| Internal account currency | Balance unit of a money account | Never infer from country or account holder's name |
+| Locale | Formatting of separators, symbols, and dates | Not a source for determining transaction currency |
 
-Một nền tảng có thể bán bằng USD và nhận quyết toán bằng VND. Điều đó không làm giao dịch sai; hệ thống phải có liên kết giữa khoản thu đúng currency và nghiệp vụ quyết toán/quy đổi tương ứng. Stripe phân biệt currency của phương thức thanh toán, currency charge và currency settlement trong [tài liệu Supported currencies](https://docs.stripe.com/currencies).
+A platform can sell in USD and receive settlement in VND. That does not make the transaction invalid; the system must link the properly currencied charge to the corresponding settlement/conversion record. Stripe distinguishes payment method currency, charge currency, and settlement currency in [Supported currencies](https://docs.stripe.com/currencies).
 
-Ký hiệu như `$` không định danh duy nhất một currency. Dấu `,` hoặc `.` trên giao diện cũng không xác định đơn vị của số tiền. Dữ liệu máy xử lý nên dùng mã chuẩn hóa và biểu diễn số được đặc tả, còn định dạng theo locale chỉ phục vụ nhập/hiển thị có kiểm soát.
+Symbols like `$` do not uniquely identify a currency. Commas `,` or periods `.` in a UI do not determine the unit of an amount. Machine-processed data should use standardized codes and specified numeric representations, while locale formatting serves only controlled input/display.
 
-Với danh mục nhiều loại tiền, biểu diễn tổng dưới dạng từng nhóm:
+For multi-currency portfolios, represent totals grouped by currency:
 
 ```text
 USD: 12500 minor units
 VND: 3000000 minor units
 ```
 
-Không tạo “tổng số dư = 3012500”. Nếu cần hiển thị tổng quy đổi, phải chỉ rõ currency đích, nguồn tỷ giá, thời điểm và tính chất tham khảo; không dùng con số hiển thị này làm số dư có thể chi tiêu.
+Never produce a "total balance = 3012500." If a converted total must be displayed, clearly specify the target currency, rate source, timestamp, and indicative nature; never treat that display figure as a spendable balance.
 
-## 5. Registry tiền tệ và adapter đơn vị
+## 5. Currency registry and unit adapters
 
-Hệ thống cần một danh mục currency được hỗ trợ thay vì chấp nhận mọi chuỗi có ba chữ cái. Registry có thể quản lý:
+The system needs a catalog of supported currencies instead of accepting any three-letter string. The registry can manage:
 
 ```text
 currency_code
@@ -103,26 +103,26 @@ enabled_for_new_payments
 policy_version
 ```
 
-Đây là cấu hình của sản phẩm. Một mã được thư viện nhận biết không đồng nghĩa sản phẩm được phép thanh toán hoặc hoàn tiền bằng mã đó. Ngừng mở thanh toán mới cũng không nên tự làm cho giao dịch lịch sử mất khả năng đọc, đối soát hoặc hoàn tiền theo chính sách.
+This is product configuration. A code recognized by a library does not mean the product is allowed to charge or refund in it. Disabling new payments should not automatically break reading, reconciling, or policy-compliant refunding of historical transactions.
 
-Java cung cấp `Currency.getDefaultFractionDigits()` để tra số chữ số phần lẻ mặc định; giá trị có thể là `-1` với pseudo-currency. Vì vậy, không dùng kết quả này mà thiếu kiểm tra miền hỗ trợ. Xem [Java Currency API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Currency.html).
+Java provides `Currency.getDefaultFractionDigits()` to query default fractional digits; the value can be `-1` for pseudo-currencies. Therefore, do not use its return value without checking supported ranges. See [Java Currency API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Currency.html).
 
-Cần phân biệt đơn vị nội bộ với đơn vị API nhà cung cấp. Ví dụ, Adyen ghi nhận một số currency có quy ước số chữ số khác ISO trong API của họ. Không dùng duy nhất scale lấy từ thư viện Java cho mọi adapter. Xem [Adyen — Currency codes and minor units](https://docs.adyen.com/development-resources/currency-codes).
+Internal units must be distinguished from provider API units. For example, Adyen documents that certain currencies have digit conventions in their API that differ from ISO. Never rely solely on scale values from the Java library across all adapters. See [Adyen — Currency codes and minor units](https://docs.adyen.com/development-resources/currency-codes).
 
-Một adapter nên biết rõ:
+An adapter should explicitly know:
 
 ```text
 (provider, API operation, currency_code, adapter_policy_version)
-    -> đơn vị API, giới hạn và quy tắc biểu diễn
+    -> API unit, limits, and representation rules
 ```
 
-Đổi scale giữa hai hệ thống nhưng giữ nguyên currency là **đổi đơn vị biểu diễn**, không phải FX. Phép chuyển phải chính xác hoặc bị từ chối theo hợp đồng; không tự cắt phần lẻ rồi làm mất giá trị. Phiên bản adapter đã dùng cần đủ để giải thích giao dịch cũ sau khi cấu hình thay đổi.
+Changing scale between two systems while keeping the currency unchanged is **representation-unit conversion**, not FX. The conversion must be exact or rejected per contract; never truncate fractional digits and drop value. The adapter version used must suffice to explain historical transactions after configuration changes.
 
-Trong ví dụ của bài, quy ước nội bộ là USD scale 2 và VND scale 0. Các con số này phù hợp với ví dụ biểu diễn amount của [Stripe Supported currencies](https://docs.stripe.com/currencies), nhưng không phải cấu hình đầy đủ cho mọi API, quốc gia hoặc loại giao dịch.
+In this lesson's examples, the internal convention is USD scale 2 and VND scale 0. These numbers match the amount-representation examples in [Stripe Supported currencies](https://docs.stripe.com/currencies), though they are not a complete configuration for all APIs, countries, or transaction types.
 
-## 6. Đưa quy tắc cùng currency vào kiểu Money
+## 6. Enforcing same-currency rules in the Money type
 
-Ví dụ Java sau cố ý giới hạn sản phẩm minh họa ở USD và VND. Nó không phải danh mục tiền tệ toàn cầu.
+The following Java example intentionally restricts the illustrative product to USD and VND. It is not a global currency catalog.
 
 ```java
 import java.util.Objects;
@@ -170,54 +170,54 @@ record Money(CurrencyUnit currency, long minor) {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Money price = new Money(CurrencyUnit.USD, 10000);
 Money fee = new Money(CurrencyUnit.USD, 200);
-Money total = price.add(fee); // 10200 USD minor units = 102,00 USD
+Money total = price.add(fee); // 10200 USD minor units = 102.00 USD
 
 Money wrongFee = new Money(CurrencyUnit.VND, 200);
 price.add(wrongFee);         // CURRENCY_MISMATCH
 ```
 
-Điểm quan trọng là kiểm tra tại nơi phép toán được thực hiện, thay vì chỉ nhắc lập trình viên tự nhớ. `Math.addExact` và `Math.subtractExact` tránh tràn `long` âm thầm. Miền giá trị còn phải bị giới hạn theo sản phẩm và cột lưu trữ.
+The crucial point is enforcing the check where operations occur, rather than merely reminding developers to be careful. `Math.addExact` and `Math.subtractExact` prevent silent `long` overflow. Value bounds must also be enforced by product rules and storage columns.
 
-Money có thể cho phép giá trị âm để biểu diễn delta sổ cái. Lệnh thanh toán lại phải yêu cầu số tiền dương; phí, chiết khấu và hoàn tiền cần điều kiện riêng. Không đồng nhất kiểm tra cấu trúc Money với toàn bộ quy tắc của lệnh.
+`Money` may permit negative values to represent ledger deltas. Payment commands, however, must require positive amounts; fees, discounts, and refunds need separate conditions. Do not equate structural `Money` checks with all command-level business rules.
 
-Không cung cấp `withCurrency(newCurrency)` giữ nguyên `minor` như một cách quy đổi. Muốn biến USD thành VND phải tạo kết quả từ một nghiệp vụ FX rõ ràng. Giá trị zero cũng phải có currency: `0 USD` không phải điểm khởi đầu chung cho phép cộng mọi loại tiền.
+Do not expose `withCurrency(newCurrency)` keeping `minor` intact as a way to convert. Converting USD to VND must create a result from an explicit FX operation. Zero values must also carry a currency: `0 USD` is not a universal zero that can be added to any currency.
 
-### Nhận số từ API
+### Receiving numbers from APIs
 
-Hợp đồng API có thể dùng chuỗi số nguyên cho `amountMinor` để tránh mất chính xác ở client không biểu diễn được mọi giá trị `long`. Máy chủ vẫn phải kiểm tra cú pháp, độ dài, miền giá trị và currency; truyền dưới dạng chuỗi không tự bảo đảm an toàn.
+An API contract may use integer strings for `amountMinor` to prevent precision loss in clients unable to represent all `long` values. The server must still validate syntax, length, range, and currency; passing as a string does not guarantee safety by itself.
 
-Nếu API dùng số thập phân theo đơn vị chính, đặc tả rõ dấu phân cách và giới hạn precision. Ví dụ `"100.00"` với USD phải trở thành chính xác `10000` theo quy ước nội bộ. Với VND scale 0, `"100.50"` không thể biểu diễn chính xác và phải bị từ chối, trừ khi có bước làm tròn được nghiệp vụ quy định trước. Không dùng `double`, locale của máy chủ hoặc phép ép kiểu cắt phần lẻ để tự quyết định.
+If the API accepts decimal strings in major units, specify the decimal separator and precision limits explicitly. For example, `"100.00"` in USD must become exactly `10000` under internal convention. For VND scale 0, `"100.50"` cannot be represented accurately and must be rejected unless a pre-defined business rounding step applies. Never rely on `double`, the server's locale, or truncating casts to decide.
 
-## 7. Giữ currency nhất quán xuyên suốt đơn hàng
+## 7. Keeping currency consistent across an order
 
-Một luồng thanh toán có thể dùng intent bất biến theo phiên bản:
+A payment flow can use a versioned, immutable intent:
 
 ```mermaid
 flowchart LR
-    A[Client chọn sản phẩm] --> B[Server tính giá và chốt currency]
-    B --> C[Payment intent có ID và version]
-    C --> D[Phê duyệt đúng nội dung]
-    D --> E[Kiểm tra cuối và thực hiện]
-    E --> F[Posting và kết quả cùng transaction]
-    C --> G[Thay đổi nội dung]
-    G --> H[Phiên bản mới và phê duyệt lại]
+    A[Client selects product] --> B[Server prices and locks currency]
+    B --> C[Payment intent with ID and version]
+    C --> D[Approval matches exact content]
+    D --> E[Final checks and execution]
+    E --> F[Postings and result in same transaction]
+    C --> G[Content changes]
+    G --> H[New version and re-approval]
 ```
 
-Mỗi dòng giá, thuế, phí vận chuyển, chiết khấu cố định và tổng thanh toán phải có currency tương thích. Một tỷ lệ phần trăm không có currency, nhưng cơ sở tính và trần chiết khấu bằng tiền vẫn có. Phiếu giảm `5000 VND` không được trừ `5000` khỏi đơn USD.
+Every price line, tax, shipping fee, fixed discount, and payment total must have compatible currencies. A percentage has no currency, yet its calculation base and monetary discount cap still do. A `5000 VND` voucher must not subtract `5000` from a USD order.
 
-Nếu giỏ hàng cho phép sản phẩm niêm yết bằng nhiều loại tiền, chọn một thiết kế tường minh:
+If a cart allows items listed in multiple currencies, choose one explicit design:
 
-1. Tách thành các đơn hoặc nhóm thanh toán cùng currency.
-2. Quy đổi từng khoản qua cơ chế báo giá để chốt toàn bộ nghĩa vụ trong currency thanh toán đã chọn.
+1. Split into separate orders or payment groups per currency.
+2. Convert each item through a quoting mechanism to lock the entire obligation in the chosen payment currency.
 
-Không cộng số nguyên của các dòng rồi gắn currency của dòng đầu tiên cho tổng.
+Never sum the raw integers of lines and attach the first line's currency to the total.
 
-Ví dụ request execute chỉ cần tham chiếu nội dung đã chốt:
+Example execution request referencing only the locked contents:
 
 ```http
 POST /payment-intents/pi-017/execute
@@ -229,29 +229,29 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ tự tải số tiền, currency, ví nguồn và người nhận từ phiên bản intent đã duyệt. Nếu API vẫn nhận lại tiền từ client để phát hiện nội dung cũ, các trường đó chỉ dùng để so khớp; không ghi đè dữ liệu có thẩm quyền.
+The server loads the amount, currency, source wallet, and recipient from the approved intent version. If the API still accepts client-echoed amounts to detect stale views, those fields are used only for matching; never overwrite authoritative data.
 
-Currency hiển thị được đổi sau phê duyệt không làm thay đổi intent. Nếu khách muốn đổi currency thanh toán, phải tạo nội dung giá/báo giá mới, tăng version và thực hiện lại phê duyệt theo chính sách. Grant cũ cần gắn với intent ID, version, amount, currency, nguồn và đích để không bị tái sử dụng.
+Changing the display currency after approval does not alter the intent. If the customer wants to pay in a different currency, create new pricing/quote content, increment the version, and re-run approval per policy. Old grants must bind to intent ID, version, amount, currency, source, and destination so they cannot be reused.
 
-## 8. Tài khoản nhiều loại tiền là nhiều ngăn số dư
+## 8. Multi-currency accounts are separate balance buckets
 
-Một khách hàng có thể có danh mục đa tiền tệ, nhưng mỗi tài khoản tiền trong mô hình này chỉ có một currency:
+A customer may hold a multi-currency portfolio, yet each money account in this model holds only one currency:
 
 ```text
-Portfolio của Lan
+Lan's portfolio
   account A-USD: USD
   account A-VND: VND
 ```
 
-Không lưu một dòng `balance = 10000` rồi cho thay `currency` qua API cập nhật hồ sơ. Muốn hỗ trợ currency mới, tạo tài khoản/ngăn mới; muốn di chuyển giá trị, dùng chuyển tiền cùng loại hoặc FX đúng quy tắc.
+Do not store a single row `balance = 10000` and allow changing `currency` via a profile-update API. To support a new currency, create a new account/bucket; to move value, use a same-currency transfer or a properly governed FX operation.
 
-Cùng currency cũng chưa đủ để trộn mọi tài sản. Tiền có thể rút, tín dụng khuyến mại và điểm thưởng có hạn dùng hoặc quyền chi tiêu khác nhau. Nếu cùng mang nhãn VND nhưng có giới hạn khác nhau, cần thêm loại tài sản/ngăn tiền và chính sách tương thích. Không coi điểm thưởng là tiền chỉ bằng cách đặt `currency = VND`.
+Matching currency alone is not sufficient to commingle all assets. Withdrawable cash, promotional credits, and reward points carry different expirations or spending permissions. If multiple buckets share the VND label with different restrictions, include an asset/bucket type and compatibility policy. Do not treat reward points as cash merely by setting `currency = VND`.
 
-Currency của account phải được bảo vệ khỏi sửa trực tiếp bằng quyền ghi hạn chế hoặc trigger/quy trình tương đương. Không dựa vào việc giao diện không có nút sửa. Cần giữ cả diễn giải lịch sử: thay registry scale rồi áp dụng ngay cho số dư cũ có thể biến đổi giá trị mà không có posting nào.
+An account's currency must be protected from direct edits using restricted write permissions or triggers/equivalent mechanisms. Do not rely on the UI lacking an edit button. Preserve historical interpretation too: altering registry scale and immediately applying it to legacy balances can change economic value with zero postings.
 
-## 9. Ràng buộc currency ở cơ sở dữ liệu
+## 9. Database-level currency constraints
 
-Ví dụ PostgreSQL dưới đây minh họa một transfer **cùng currency** giữa hai tài khoản trong cùng tenant. Schema được rút gọn để tập trung vào sự tương thích; không đại diện cho toàn bộ hệ thống kế toán.
+The PostgreSQL example below illustrates a **same-currency** transfer between two accounts within the same tenant. The schema is simplified to focus on compatibility and does not represent an entire accounting system.
 
 ```sql
 CREATE TABLE currency_definition (
@@ -288,13 +288,13 @@ CREATE TABLE same_currency_transfer (
 );
 ```
 
-Khoảng scale `0..9` là giới hạn minh họa của sản phẩm, không phải định nghĩa đầy đủ của ISO. Registry phải được quản trị; điều kiện ba chữ cái chỉ kiểm tra hình thức.
+The `0..9` scale range is an illustrative product limit, not a full ISO definition. The registry must be governed; the three-letter check only validates format.
 
-Hai khóa ngoại ghép yêu cầu currency của transfer khớp cả tài khoản nguồn và đích, đồng thời giữ đúng tenant. Chỉ khóa ngoại tới `account_id` sẽ không biểu đạt được quy tắc này. Ràng buộc không thay kiểm tra quyền sở hữu hoặc quyền ghi nợ.
+Two composite foreign keys enforce that the transfer's currency matches both source and target accounts while preserving tenant isolation. A foreign key solely to `account_id` cannot express this rule. Constraints do not replace ownership or debit-permission checks.
 
-Khóa ngoại cũng không tự làm currency bất biến trong mọi trường hợp, chẳng hạn tài khoản chưa có bản ghi tham chiếu. Quyền UPDATE theo cột hoặc một cơ chế bất biến riêng vẫn cần thiết. Không cấu hình cascade đổi currency để “sửa đồng bộ” toàn bộ chứng từ lịch sử.
+Foreign keys also do not make currency immutable in every scenario, such as an account with no referencing rows yet. Column-level `UPDATE` privileges or a dedicated immutability mechanism remain necessary. Never configure cascading currency updates to "sync-fix" all historical records.
 
-Ví dụ hàng rào ghi nợ ví trả trước:
+Example prepaid-wallet debit guard:
 
 ```sql
 UPDATE money_account
@@ -308,13 +308,13 @@ WHERE tenant_id = :verified_tenant_id
 RETURNING posted_minor;
 ```
 
-`:intent_currency` lấy từ intent đã xác minh, không lấy trực tiếp từ body để quyết định số dư cần trừ. Phải có đúng một dòng trả về. Cập nhật đích cũng phải khớp currency và có kiểm tra giới hạn số nguyên; lỗi ghi có phải rollback ghi nợ.
+`:intent_currency` comes from the verified intent, never directly from the request body to decide which balance to debit. Exactly one row must be returned. The target update must also match currency and enforce integer bounds; a credit failure must roll back the debit.
 
-Câu SQL trên chỉ minh họa hàng rào trên một account. Nó chưa thực hiện chuyển tiền hoàn chỉnh, chưa kiểm tra phê duyệt và chưa tạo sổ cái. Quy tắc nhiều hàng cần cùng transaction và giao thức kiểm soát đồng thời nhất quán.
+The SQL above illustrates only the single-account guard. It does not execute a full transfer, check approvals, or write ledger entries. Multi-row invariants require a shared transaction and consistent concurrency control.
 
-## 10. Một luồng chuyển tiền cùng currency hoàn chỉnh
+## 10. A complete same-currency transfer flow
 
-Pseudocode sau giả định các tài khoản, intent, grant và sổ cái nằm trong cùng cơ sở dữ liệu giao dịch:
+The pseudocode below assumes accounts, intents, grants, and ledger reside in the same transactional database:
 
 ```text
 executeSameCurrencyTransfer(actor, intentId, authorizationId, key):
@@ -364,19 +364,19 @@ executeSameCurrencyTransfer(actor, intentId, authorizationId, key):
     return committed result
 ```
 
-Mọi bước kiểm tra số dòng ảnh hưởng phải xác nhận kết quả mong đợi. Nếu một điều kiện không đúng, rollback cả transaction. Không giảm số dư nguồn rồi phát hiện target khác currency ở transaction sau.
+Every affected-row check must verify the expected count. If any condition fails, roll back the entire transaction. Never reduce the source balance and only discover in a subsequent transaction that the target has a different currency.
 
-Các đường execute, hủy và sửa nội dung phải phối hợp bằng khóa hoặc version. Nếu một yêu cầu đổi nội dung thắng trước execute, grant của phiên bản cũ không còn hợp lệ. Nếu execute đã commit, không được sửa currency của intent đã posting để làm nó trông như giao dịch khác.
+Execution, cancellation, and modification paths must coordinate via locks or versions. If a content change wins before execution, the old version's grant is no longer valid. Once execution commits, never alter the currency of a posted intent to make it look like another transaction.
 
-Hạn mức cần có đơn vị tương ứng. Hạn mức “10.000” không kèm currency có thể bị áp dụng nhầm cho cả USD và VND. Hạn mức riêng từng currency phải có currency trong khóa bộ đếm. Hạn mức tổng quy đổi cần chính sách tỷ giá, thời điểm và làm tròn riêng; không cộng các khoản tiền gốc khác loại để so với một số nguyên.
+Limits must carry corresponding units. A limit of "10,000" without a currency could be misapplied to both USD and VND. Per-currency limits must include currency in the counter key. Aggregated converted limits require dedicated rate, timestamp, and rounding policies; never sum raw amounts of different currencies to compare against a single integer.
 
-Khi cần khóa nhiều tài khoản, chọn thứ tự khóa ổn định cho tất cả đường ghi. Lỗi deadlock hoặc serialization có thể yêu cầu retry toàn transaction, vẫn dùng cùng định danh nghiệp vụ. Transaction không tự khôi phục được cuộc gọi thanh toán ngoài hệ thống; phần đó cần quy trình kết quả chưa biết và đối soát riêng.
+When locking multiple accounts, pick a stable lock order across all write paths. Deadlock or serialization errors may require retrying the whole transaction using the same business identity. Transactions cannot roll back external payment calls; those require unknown-outcome workflows and separate reconciliation.
 
-## 11. FX là nghiệp vụ riêng, không phải ngoại lệ tùy ý
+## 11. FX is a distinct business operation, not an ad-hoc exception
 
-Chuyển từ USD sang VND có thể hợp lệ nếu đi qua một lệnh FX đã được cho phép. Không thêm cờ client như `allowMixedCurrency: true` để bỏ qua kiểm tra currency của transfer thông thường.
+Converting from USD to VND can be valid when routed through an authorized FX command. Never add a client flag like `allowMixedCurrency: true` to bypass currency checks on standard transfers.
 
-Một báo giá FX có thể lưu:
+An FX quote can store:
 
 ```text
 quote_id, quote_version
@@ -391,21 +391,21 @@ created_at, expires_at
 status: QUOTED | ACCEPTED | CONSUMED | EXPIRED | CANCELLED
 ```
 
-Các trường phí ở đây được quy định bằng currency nguồn. Nếu sản phẩm thu phí bằng currency khác, phải có một Money riêng cho phí đó và một chân hạch toán đúng loại; không để số phí thiếu đơn vị.
+Fee fields here are denominated in the source currency. If a product charges fees in another currency, provide a separate Money value for that fee and a properly currencied accounting leg; never leave fee figures unitless.
 
-Tỷ giá phải có hướng. Với tỷ giá giả định để minh họa:
+Exchange rates must carry direction. With a hypothetical rate for illustration:
 
 ```text
-r = 25.000 VND cho 1 USD
+r = 25,000 VND per 1 USD
 source_minor = 10000 USD minor units
 source_scale = 2
 target_scale = 0
 
 source_major = 10000 / 10^2 = 100 USD
-target_minor = round(100 * 25000 * 10^0) = 2.500.000 VND minor units
+target_minor = round(100 * 25000 * 10^0) = 2,500,000 VND minor units
 ```
 
-Đây không phải tỷ giá thị trường hiện tại. Ví dụ chưa trừ phí; nếu có phí, báo giá phải nêu rõ khoản nào là principal, tổng ghi nợ và thực nhận. Công thức tổng quát khi `r` là đơn vị đích trên một đơn vị chính nguồn:
+This is not a current market rate. The example omits fee deduction; if fees exist, the quote must clearly state which portion is principal, total debit, and net credit. General formula when `r` is target units per one major source unit:
 
 ```text
 target_minor = round(
@@ -414,72 +414,72 @@ target_minor = round(
 )
 ```
 
-Không nhân trực tiếp `source_minor * r` mà bỏ qua hai scale. Dùng số thập phân chính xác hoặc biểu diễn tỷ giá có kiểm soát; không dùng floating point để tự quyết định phần tiền thực nhận.
+Do not multiply `source_minor * r` directly while ignoring both scales. Use exact decimals or a controlled rate representation; never use floating point to determine the credited amount.
 
-Khi thực hiện, máy chủ kiểm tra quote thuộc đúng chủ thể, tenant, tài khoản, hướng currency, số tiền, phiên bản, thời hạn và trạng thái chưa tiêu thụ. Quote hết hạn không được âm thầm thay bằng tỷ giá mới mà vẫn dùng sự chấp thuận cũ. Luồng cần xin báo giá mới hoặc tuân thủ hợp đồng giá đã được sản phẩm quy định rõ.
+At execution, the server verifies the quote belongs to the exact subject, tenant, accounts, currency direction, amounts, version, expiry, and unconsumed state. Expired quotes must not be silently swapped for a new rate while reusing old acceptance. The flow must request a new quote or adhere to pricing terms clearly defined by the product.
 
-### Hạch toán hai loại tiền
+### Two-currency accounting
 
-Bất biến sổ cái vẫn áp dụng **theo từng currency**. Ví dụ signed delta minh họa, chưa có phí:
+The ledger invariant still applies **per currency**. Illustrative signed-delta example, before fees:
 
-| Currency | Ngăn/tài khoản | Delta theo đơn vị chính |
+| Currency | Bucket/account | Delta in major units |
 | --- | --- | --- |
-| USD | Ví nguồn | -100 USD |
-| USD | Tài khoản đối ứng FX USD | +100 USD |
-| VND | Tài khoản đối ứng FX VND | -2.500.000 VND |
-| VND | Ví đích | +2.500.000 VND |
+| USD | Source wallet | -100 USD |
+| USD | FX USD counterparty account | +100 USD |
+| VND | FX VND counterparty account | -2,500,000 VND |
+| VND | Target wallet | +2,500,000 VND |
 
 ```text
 sum(delta_USD) = 0 USD
 sum(delta_VND) = 0 VND
 ```
 
-Đây là mô hình đối ứng logic; tên tài khoản và quy ước debit/credit thực tế phụ thuộc sơ đồ kế toán. Không tính `-100 + 2500000` rồi gọi đó là chênh lệch để bù trừ.
+This is a logical counterparty model; actual account names and debit/credit conventions depend on the chart of accounts. Never calculate `-100 + 2500000` and call that a variance to offset.
 
-Nếu cả hai chân FX ở cùng hệ thống giao dịch, commit chúng cùng nhau. Nếu có một chân tại nhà cung cấp bên ngoài, cần state machine, idempotency, bù trừ/hoàn tác nghiệp vụ và đối soát phù hợp. Không đánh dấu hoàn tất khi mới xong một chân hoặc giả định rollback database sẽ hoàn tác được bên ngoài.
+If both FX legs reside in the same transactional system, commit them together. If one leg sits at an external provider, proper state machines, idempotency, business compensation/reversal, and reconciliation are required. Never mark completed when only one leg finished, or assume database rollback reverses external actions.
 
-## 12. Callback và đối soát phải kiểm tra đúng loại tiền
+## 12. Callbacks and reconciliation must verify currency
 
-Chữ ký hợp lệ chứng minh sự kiện có nguồn phù hợp; nó không chứng minh sự kiện thanh toán đúng nghĩa vụ đang được xử lý. Một callback có thể thuộc giao dịch khác, tài khoản merchant khác hoặc một khoản charge sai currency.
+A valid signature proves an event came from the proper source; it does not prove the event paid the exact obligation under processing. A callback may belong to another transaction, another merchant account, or a wrong-currency charge.
 
-Trước khi hoàn tất đơn hàng, hệ thống cần:
+Before fulfilling an order, the system must:
 
-1. Xác minh nguồn callback theo cơ chế của nhà cung cấp và khử trùng event.
-2. Tra đúng giao dịch bằng provider reference đã được liên kết phía máy chủ.
-3. Kiểm tra merchant/provider account, môi trường và tenant tương ứng.
-4. Kiểm tra trạng thái tiền phù hợp để hoàn tất đơn; trạng thái chỉ được ủy quyền chưa chắc là đã capture/thanh toán.
-5. Chuẩn hóa amount từ đơn vị API bằng đúng adapter và operation.
-6. So sánh amount **và currency của khoản thu** với intent đã chốt.
-7. Commit kết quả, ledger và chuyển trạng thái theo giao thức chống trùng.
+1. Authenticate the callback source per provider mechanism and deduplicate the event.
+2. Look up the exact transaction using the server-bound provider reference.
+3. Verify the corresponding merchant/provider account, environment, and tenant.
+4. Check the monetary status required to fulfill; authorized-only status does not necessarily mean captured/paid.
+5. Normalize the amount from API units using the exact adapter and operation.
+6. Compare the **captured amount and currency** against the locked intent.
+7. Commit the outcome, ledger, and state transition under duplicate-prevention protocol.
 
-Nếu đơn thu 100 USD nhưng nhà cung cấp quyết toán thành VND sau quy đổi, đối chiếu nghĩa vụ khách hàng với khoản thu USD. Khoản settlement VND thuộc bước đối soát quyết toán/FX riêng. Không lấy net settlement sau phí để so trực tiếp với giá gốc rồi kết luận thiếu tiền.
+If an order charges 100 USD yet the provider settles in VND after conversion, reconcile the customer obligation against the USD charge. The VND settlement belongs to a separate settlement/FX reconciliation step. Never take net settlement after fees to compare directly against the gross order price and conclude an underpayment.
 
-Nếu không khớp, giữ bằng chứng và đưa vào trạng thái cần đối soát/xử lý sai lệch; không tự đánh dấu đã trả đủ và không tự quy đổi bằng tỷ giá mới để “cho qua”. Khoản tiền thực tế đã bị thu ở ngoài hệ thống cũng không được phủ nhận chỉ vì nội bộ từ chối fulfillment.
+On mismatch, preserve evidence and route to a discrepancy/reconciliation state; never auto-mark paid and never auto-convert with a fresh rate to "let it pass." Nor should actual funds captured externally be ignored simply because internal fulfillment rejected it.
 
-Với thanh toán từng phần được sản phẩm cho phép, tính tổng các khoản hợp lệ theo currency của nghĩa vụ và kiểm soát tổng còn phải trả trong transaction. Callback 40 USD và 60 VND không cấu thành 100 USD. Nếu thanh toán đa tiền tệ là tính năng chủ đích, từng khoản cần quy đổi/liên kết theo hợp đồng rõ ràng, không dùng phép cộng raw amount.
+For product-supported partial payments, sum valid payments in the obligation's currency and guard remaining balance inside a transaction. Callbacks of 40 USD and 60 VND do not make 100 USD. If multi-currency payment is an intentional feature, each portion must be converted/linked under an explicit contract, never by adding raw amounts.
 
-## 13. Hoàn tiền, voucher và tác vụ nền
+## 13. Refunds, vouchers, and background jobs
 
-### Hoàn tiền
+### Refunds
 
-Refund gắn với giao dịch gốc và currency của nghĩa vụ hoàn trả đã quy định. Nếu thu 100 USD và quyết toán về VND, không tự tạo hoàn `100 VND` chỉ vì tài khoản nhận quyết toán dùng VND.
+Refunds bind to the original transaction and the defined currency of the refund obligation. If 100 USD was captured and settled in VND, do not automatically issue a `100 VND` refund merely because the settlement bank account uses VND.
 
 ```text
 refund.currency = original_charge.currency
 sum(committed_refunds_in_that_currency) <= refundable_amount
 ```
 
-Đây là quy tắc cho refund cùng currency của ví dụ. Nếu muốn khách nhận một currency khác, thiết kế thành nghiệp vụ hoàn trả có FX và phê duyệt tương ứng. Không đổi nhãn số tiền hoàn gốc.
+This is the example's same-currency refund rule. If the customer is meant to receive a different currency, design it as an FX-enabled refund operation with corresponding approvals. Never relabel the original refund amount.
 
-Hai refund đồng thời phải tranh chấp an toàn trên số tiền còn được hoàn. Idempotency của từng request không ngăn hai request khác key cùng vượt phần còn lại; cần hàng rào tổng và posting nghiệp vụ.
+Two concurrent refunds must safely contend for the remaining refundable amount. Per-request idempotency does not stop two requests with different keys from collectively exceeding the remainder; total caps and business postings must guard it.
 
-### Voucher và hạn mức khuyến mại
+### Vouchers and promotional limits
 
-Voucher số tiền cố định cần mang currency. Voucher theo phần trăm cần áp dụng trên cơ sở tiền hợp lệ, với mức trần được biểu diễn bằng Money. Không dùng ngân sách chiến dịch `100000` chung cho các loại tiền mà không có đơn vị hoặc chính sách quy đổi.
+Fixed-amount vouchers must carry a currency. Percentage vouchers must apply to a valid monetary base, with caps represented as Money. Never share a campaign budget of `100000` across multiple currencies without units or conversion policy.
 
-### Hàng đợi, batch và cache
+### Queues, batches, and caches
 
-Event, job hoàn tiền và file đối soát cần truyền hoặc tham chiếu Money đầy đủ. Không gửi chỉ `amount = 10000` rồi để consumer lấy currency từ locale hoặc cấu hình mặc định hiện tại.
+Events, refund jobs, and reconciliation files must transmit or reference complete Money structures. Never emit only `amount = 10000` and leave consumers to take currency from locale or current defaults.
 
 ```json
 {
@@ -492,90 +492,90 @@ Event, job hoàn tiền và file đối soát cần truyền hoặc tham chiếu
 }
 ```
 
-Consumer kiểm tra version và dữ liệu có thẩm quyền trước khi tạo hiệu ứng tiền. Cache báo giá hoặc tổng giỏ hàng phải có đủ khóa nhận diện currency và phiên bản định giá. Cache chỉ theo `product_id` có thể trả giá số nguyên của currency khác.
+Consumers check the version and authoritative data before producing monetary effects. Quote caches or cart totals must include currency identifiers and pricing versions in their cache keys. Caching solely by `product_id` can return an integer price belonging to another currency.
 
-CSV chỉ có cột `amount` không đủ cho dữ liệu đa tiền tệ. Export cần currency và quy ước đơn vị; import phải từ chối dữ liệu mơ hồ, không tự điền currency mặc định. Báo cáo nhóm theo currency, còn tổng quy đổi phải có thông tin tỷ giá và không được viết ngược vào balance.
+A CSV containing only an `amount` column is insufficient for multi-currency data. Exports need currency and unit conventions; imports must reject ambiguous rows rather than filling in a default currency. Group reports by currency, and ensure converted totals include rate metadata and are never written back into balances.
 
-## 14. Idempotency phải phát hiện đổi currency
+## 14. Idempotency must detect currency switches
 
-Một scope idempotency hợp lý có thể là:
+A reasonable idempotency scope is:
 
 ```text
 (verified_tenant_id, authenticated_actor_id, operation, idempotency_key)
 ```
 
-Fingerprint nội dung bao gồm intent, version, nguồn/đích và mọi Money do lệnh cho phép xác định. Với FX, bao gồm quote ID/version và các thông tin ràng buộc tương ứng. Nếu execute chỉ nhận intent ID và authorization ID, máy chủ liên kết kết quả với nội dung bất biến của intent; không dựa vào currency tùy ý do client bổ sung.
+The content fingerprint includes the intent, version, source/destination, and any Money values definable by the command. For FX, include quote ID/version and corresponding binding details. If execution takes only intent ID and authorization ID, the server binds the result to the intent's immutable contents rather than relying on an arbitrary client-supplied currency.
 
-Không thêm currency do client chọn vào scope theo cách làm cho cùng key đổi từ USD sang VND trở thành một lệnh mới hợp lệ. Trong scope ổn định, cùng key nhưng khác nội dung phải trả xung đột và không thực hiện tiếp.
+Do not include client-chosen currency in the scope in a way that lets the same key turn from USD to VND into a valid new command. Within a stable scope, reusing a key with different content must return a conflict and not execute.
 
-| Request đến sau | Hành vi yêu cầu |
+| Subsequent request | Required behavior |
 | --- | --- |
-| Cùng scope/key và cùng nội dung đã commit | Trả kết quả cũ, không tạo posting mới |
-| Cùng scope/key nhưng currency hoặc amount khác | Xung đột, không áp dụng nội dung mới |
-| Khác key nhưng cùng intent đã hoàn tất | Không tạo lần thanh toán thứ hai |
-| Cùng key nhưng chủ thể khác | Không được đọc kết quả của chủ thể ban đầu |
-| Callback lặp với cùng provider event | Không cộng tiền hoặc hoàn tất đơn lần nữa |
+| Same scope/key and same committed content | Return prior result; create no new posting |
+| Same scope/key, different currency or amount | Conflict; do not apply new content |
+| Different key, same completed intent | Do not create a second payment |
+| Same key, different subject | Must not read the original subject's result |
+| Duplicate callback for same provider event | Do not credit or fulfill order again |
 
-Trước khi trả cached response, vẫn xác thực và kiểm tra quyền xem kết quả. Khi lần đầu đã commit nhưng response bị mất, retry phải trả kết quả theo currency gốc; không tính lại bằng currency mặc định hiện tại.
+Before returning a cached response, still authenticate and check read permissions. When the first attempt committed yet its response was lost, retries must return the result in the original currency—never recalculate using current default currency.
 
-Ràng buộc duy nhất theo intent hoặc mã nghiệp vụ giúp ngăn client đổi key để thực hiện lại. Với sản phẩm nhiều lần thu hoặc hoàn từng phần, định danh từng lần phải rõ và tổng số tiền vẫn được bảo vệ riêng. Hết thời gian lưu key không được làm mất hàng rào theo nghiệp vụ.
+Unique constraints per intent or business identifier stop clients from swapping keys to re-execute. For products supporting multiple captures or partial refunds, identify each step clearly and protect totals separately. Expiration of idempotency key retention must not remove business-level guards.
 
-## 15. Đặc tả kiểm thử tấn công logic
+## 15. Logic attack test specification
 
-Các ca sau là hướng dẫn xây dựng kiểm thử khi triển khai, không phải báo cáo kiểm thử đã chạy. Mỗi ca cần quan sát response và cả balance, ledger, trạng thái intent/grant, hạn mức, inbox/outbox liên quan.
+The cases below guide test construction during implementation and are not a report of executed tests. Each case must observe responses as well as balances, ledger entries, intent/grant states, limits, and relevant inbox/outbox records.
 
-| Ca thử | Thao tác | Kết quả cần có |
+| Test case | Action | Required outcome |
 | --- | --- | --- |
-| Cùng currency hợp lệ | Chuyển 10 USD giữa hai ví USD được phép | Đúng số dư; một posting; ledger USD cân bằng |
-| Cùng số, khác currency | Đơn 10000 USD minor, callback 10000 VND minor | Không đánh dấu đơn trả đủ; đưa sai lệch đi đối soát |
-| Hai đầu khác currency | Transfer từ USD sang VND qua endpoint thường | Từ chối; không thay đổi số dư hai đầu |
-| Thiếu currency | Gửi amount không có loại tiền ở API yêu cầu Money | Từ chối; không mặc định theo locale |
-| Currency ngoài danh mục | Mã đúng ba chữ cái nhưng không được sản phẩm hỗ trợ | Không tạo giao dịch mới bằng mã đó |
-| Sửa sau duyệt | Đổi currency của intent phiên bản mới, dùng grant cũ | Grant không hợp lệ cho nội dung mới |
-| Đổi hiển thị | Đổi locale/currency hiển thị trước execute | Currency nghĩa vụ không đổi |
-| Voucher khác currency | Voucher 5000 VND áp vào đơn USD | Không trừ 5000 khỏi amount USD |
-| So sánh Money khác loại | `USD(10000).isAtLeast(VND(10000))` | Lỗi mismatch, không trả true chỉ vì số bằng nhau |
-| Precision sai | VND scale 0 nhận giá trị 100.50 | Từ chối biểu diễn không chính xác |
-| Đơn vị provider khác | Dùng sai scale adapter cho một operation | Phát hiện sai lệch, không hoàn tất thanh toán |
-| Retry đổi currency | Cùng scope/key nhưng khác nội dung tiền | Xung đột; không posting mới |
-| Key mới, intent cũ | Thanh toán lại một intent đã hoàn tất | Không ghi nợ lần hai |
-| Hoàn sai currency | Charge USD, yêu cầu hoàn bằng VND qua refund thường | Từ chối; không tạo khoản hoàn sai loại |
-| Refund đồng thời | Hai request khác key vượt phần còn hoàn | Chỉ lượng hoàn hợp lệ được commit |
-| Sai callback merchant | Sự kiện có chữ ký hợp lệ nhưng sai account liên kết | Không gắn vào đơn đang xét |
-| Cache chéo currency | Hai người xem cùng sản phẩm ở USD và VND | Không tái sử dụng amount của currency kia |
-| FX sai hướng | Đảo source/target hoặc direction của quote | Không dùng quote đó để thực hiện |
-| FX quá hạn | Quote hết hạn trước hàng rào execute | Không âm thầm thực hiện theo giá mới |
-| Lỗi sau ghi nợ | Gây lỗi trước ghi có hoặc ledger | Rollback toàn bộ trong mô hình một database |
-| Khác tenant/quyền | Cùng currency nhưng ví nguồn ngoài quyền actor | Từ chối, không biến động tiền |
+| Valid same currency | Transfer 10 USD between two authorized USD wallets | Correct balances; single posting; balanced USD ledger |
+| Same number, different currency | Order 10000 USD minor, callback 10000 VND minor | Do not mark order paid; route mismatch to reconciliation |
+| Cross-currency ends | Transfer USD to VND via standard endpoint | Rejected; neither balance changes |
+| Missing currency | Send amount without currency on Money-requiring API | Rejected; does not default by locale |
+| Unlisted currency | Valid three-letter code not supported by product | No new transaction created with that code |
+| Edit after approval | Change currency on new intent version, use old grant | Grant invalid for new content |
+| Display switch | Switch display locale/currency before execute | Obligation currency unchanged |
+| Different-currency voucher | Apply 5000 VND voucher to USD order | Does not subtract 5000 from USD amount |
+| Comparing unlike Money | `USD(10000).isAtLeast(VND(10000))` | Mismatch error; does not return true just because integers match |
+| Bad precision | VND scale 0 receives `100.50` | Reject imprecise representation |
+| Different provider units | Wrong adapter scale used for an operation | Mismatch detected; payment not finalized |
+| Retry changing currency | Same scope/key with different money content | Conflict; no new posting |
+| New key, old intent | Pay an already-completed intent again | No second debit |
+| Wrong-currency refund | Capture USD, request VND refund via standard refund | Rejected; no wrong-currency refund created |
+| Concurrent refunds | Two requests with different keys exceed remaining balance | Only valid refundable amount commits |
+| Wrong merchant callback | Event with valid signature but wrong linked account | Not attached to the order under inspection |
+| Cross-currency cache | Two users view same product in USD and VND | Does not reuse amount from the other currency |
+| Reversed FX direction | Swap source/target or direction of quote | Quote not used for execution |
+| Expired FX | Quote expires before execution gate | Does not silently execute at a new price |
+| Failure after debit | Inject failure before credit or ledger write | Full rollback in single-database model |
+| Different tenant/permission | Same currency, unauthorized source wallet | Rejected; no balance change |
 
-Các thuộc tính nên kiểm chứng:
+Properties to verify:
 
 ```text
-add(Money(C1, a), Money(C2, b)) chỉ hợp lệ nếu C1 = C2
-mọi entry có currency khớp account nhận entry
-mỗi ledger transaction có sum(delta) = 0 theo từng currency
-mỗi same-currency transfer có source.currency = target.currency
-lệnh bị từ chối vì mismatch không để lại hiệu ứng tiền một phần
-retry không đổi currency hoặc sinh thêm hiệu ứng của nghiệp vụ đã commit
+add(Money(C1, a), Money(C2, b)) is valid only if C1 = C2
+every entry's currency matches its receiving account
+each ledger transaction has sum(delta) = 0 per currency
+every same-currency transfer has source.currency = target.currency
+commands rejected for mismatch leave no partial monetary effect
+retries never alter currency or add effects to a committed operation
 ```
 
-Kiểm thử đồng thời dùng barrier hoặc điều phối transaction để tái hiện tranh chấp. Kiểm tra ràng buộc ghép bằng thao tác dữ liệu không hợp lệ trên cơ sở dữ liệu kiểm thử, thay vì chỉ mock validation Java. Với adapter, dùng fixture có đơn vị và operation rõ ràng; một ca USD đúng chưa chứng minh các currency khác được xử lý đúng.
+Concurrency tests use barriers or transaction orchestration to reproduce races. Test composite constraints by attempting invalid inserts directly against the test database rather than only mocking Java validation. For adapters, use fixtures with explicit units and operations; passing a USD case does not prove other currencies work right.
 
-## 16. Quan sát và rà soát một thiết kế
+## 16. Observability and reviewing a design
 
-Log có cấu trúc nên chứa actor/workload, tenant, intent ID/version, account ID, amount, currency, adapter/quote version, posting ID và lý do từ chối. Mỗi currency có vai trò cần tên rõ như `charge_currency`, `settlement_currency`; không ghi một trường `currency` rồi đổi nghĩa theo từng service.
+Structured logs should include actor/workload, tenant, intent ID/version, account ID, amount, currency, adapter/quote version, posting ID, and rejection reason. Each currency role needs a distinct name such as `charge_currency` or `settlement_currency`; never log a generic `currency` field whose meaning shifts by service.
 
-Các mã lỗi nội bộ có thể gồm `CURRENCY_MISMATCH`, `UNSUPPORTED_CURRENCY`, `AMOUNT_SCALE_INVALID`, `QUOTE_TERMS_CHANGED`, `PAYMENT_CURRENCY_MISMATCH`. Thông báo ngoài API cần tránh làm lộ dữ liệu ví ngoài quyền. Không log access token, bí mật xác thực callback hoặc toàn bộ dữ liệu thanh toán nhạy cảm.
+Internal error codes can include `CURRENCY_MISMATCH`, `UNSUPPORTED_CURRENCY`, `AMOUNT_SCALE_INVALID`, `QUOTE_TERMS_CHANGED`, and `PAYMENT_CURRENCY_MISMATCH`. External API messages must avoid leaking unauthorized wallet details. Never log access tokens, callback verification secrets, or full sensitive payment details.
 
-Theo dõi tỷ lệ mismatch theo endpoint/provider, số lần đổi currency sau phê duyệt, callback đúng chữ ký nhưng sai nội dung, và báo cáo tổng tiền thiếu nhóm currency. Một đợt mismatch có thể là tấn công hoặc lỗi adapter; cần giữ dữ liệu để phân biệt trước khi tự điều chỉnh tiền.
+Track mismatch rates per endpoint/provider, currency changes after approval, callbacks with valid signatures but mismatched contents, and currency-grouped total reports. A surge of mismatches can indicate an attack or an adapter bug; preserve evidence to tell them apart before making manual money adjustments.
 
-Khi rà soát code, xác định được sáu điểm sau:
+When reviewing code, identify these six points:
 
-1. Currency và đơn vị của mỗi amount được xác định từ nguồn nào.
-2. Nơi phép cộng, trừ, so sánh từ chối các khoản không tương thích.
-3. Cơ chế giữ nội dung đã duyệt bất biến và bảo vệ account currency.
-4. Ranh giới transaction chứa các kiểm tra và toàn bộ hiệu ứng tiền.
-5. Luồng FX, callback, refund và idempotency giữ liên kết với giao dịch gốc ra sao.
-6. Các bằng chứng dữ liệu chứng minh yêu cầu sai currency không được ghi sổ.
+1. From which source are each amount's currency and unit determined?
+2. Where do addition, subtraction, and comparison reject incompatible amounts?
+3. What mechanism keeps approved contents immutable and protects account currency?
+4. Does the transaction boundary enclose all checks and all monetary effects?
+5. How do FX, callback, refund, and idempotency flows retain links to the original transaction?
+6. What data evidence proves wrong-currency requests never reach the ledger?
 
-Ngăn trộn lẫn tiền tệ đòi hỏi giữ đúng ý nghĩa của tiền qua mọi bước xử lý. Khi số tiền, currency, đơn vị và phiên bản nghiệp vụ được ràng buộc từ đầu tới commit, việc đổi một mã tiền tệ trong request không còn đủ để thay đổi giá trị kinh tế của giao dịch.
+Mixed currency prevention requires preserving the exact meaning of money across every processing step. When amount, currency, unit, and business version are bound from creation through commit, swapping a currency code in a request is no longer enough to change the economic value of a transaction.

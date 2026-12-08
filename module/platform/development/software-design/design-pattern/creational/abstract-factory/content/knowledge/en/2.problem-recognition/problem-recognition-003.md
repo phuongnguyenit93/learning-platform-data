@@ -1,29 +1,29 @@
-# Rủi ro khi khởi tạo và kết hợp sản phẩm thuộc các họ khác nhau
+# Risks of Instantiating and Combining Products from Different Families
 
-Khi học **Abstract Factory** trong nhóm **Creational Design Pattern**, một câu hỏi quan trọng không chỉ là *làm thế nào để tạo đối tượng*, mà còn là: **điều gì xảy ra nếu ứng dụng tạo ra nhiều đối tượng đều hợp lệ riêng lẻ nhưng không tương thích khi sử dụng cùng nhau?** Đây là vấn đề cần nhận diện trước khi quyết định có sử dụng Abstract Factory hay không.
+When learning **Abstract Factory** in the **Creational Design Pattern** group, an important question is not only *how to create objects*, but also: **what happens if an application creates multiple objects that are each valid individually, yet incompatible when used together?** This is the issue to recognize before deciding whether to use Abstract Factory.
 
-Trong chương **Nhận diện bài toán**, bài học này tập trung vào rủi ro khi một hệ thống phải tạo **nhiều loại sản phẩm liên quan** và vô tình kết hợp sản phẩm thuộc **những họ khác nhau**. Ta sẽ phân biệt lỗi biên dịch với lỗi hành vi, tìm nguyên nhân dẫn đến trộn họ và xác định dấu hiệu cho thấy Abstract Factory là một lựa chọn phù hợp.
+In the **Problem Recognition** chapter, this lesson focuses on the risks when a system must create **multiple related product types** and accidentally combines products from **different families**. We will distinguish compile-time errors from behavioral bugs, trace the causes of family mixing, and identify signs that Abstract Factory is an appropriate choice.
 
-## 1. Hiểu đúng khái niệm "họ sản phẩm"
+## 1. Understanding the concept of "product family" properly
 
-Một **họ sản phẩm (product family)** là nhóm các đối tượng thuộc **những loại sản phẩm khác nhau** nhưng được thiết kế để phối hợp trong cùng một biến thể, nền tảng, giao thức hoặc ngữ cảnh.
+A **product family** is a group of objects belonging to **different product types** that are designed to work together within the same variant, platform, protocol, or context.
 
-Ví dụ, một ứng dụng có hai giao diện sáng và tối. Mỗi giao diện cung cấp hai loại thành phần:
+For example, an application has light and dark themes. Each theme provides two types of components:
 
-| Loại sản phẩm | Họ `light` | Họ `dark` |
+| Product type | `light` family | `dark` family |
 | --- | --- | --- |
 | `Button` | `LightButton` | `DarkButton` |
 | `Checkbox` | `LightCheckbox` | `DarkCheckbox` |
-| Bộ sản phẩm tương thích | `LightButton` + `LightCheckbox` | `DarkButton` + `DarkCheckbox` |
+| Compatible product set | `LightButton` + `LightCheckbox` | `DarkButton` + `DarkCheckbox` |
 
-`LightButton` và `DarkButton` là **hai biến thể của cùng loại sản phẩm**. Còn `LightButton` và `LightCheckbox` là **hai sản phẩm khác loại nhưng cùng một họ**. Sự phân biệt này quyết định cách nhận diện Abstract Factory.
+`LightButton` and `DarkButton` are **two variants of the same product type**. Meanwhile, `LightButton` and `LightCheckbox` are **two different product types in the same family**. This distinction determines how Abstract Factory is recognized.
 
 ```mermaid
 flowchart TB
-    Button["Loại sản phẩm: Button"]
-    Checkbox["Loại sản phẩm: Checkbox"]
-    Light["Họ light"]
-    Dark["Họ dark"]
+    Button["Product type: Button"]
+    Checkbox["Product type: Checkbox"]
+    Light["light family"]
+    Dark["dark family"]
     LB["LightButton"]
     LC["LightCheckbox"]
     DB["DarkButton"]
@@ -33,24 +33,24 @@ flowchart TB
     Light --> LC
     Dark --> DB
     Dark --> DC
-    Button -. "được hiện thực bởi" .-> LB
-    Button -. "được hiện thực bởi" .-> DB
-    Checkbox -. "được hiện thực bởi" .-> LC
-    Checkbox -. "được hiện thực bởi" .-> DC
+    Button -. "implemented by" .-> LB
+    Button -. "implemented by" .-> DB
+    Checkbox -. "implemented by" .-> LC
+    Checkbox -. "implemented by" .-> DC
 ```
 
-Trong ứng dụng thực, tính tương thích có thể là:
+In real applications, compatibility can be:
 
-- **Trực quan:** cùng theme, kích thước, cách hiển thị trạng thái hoặc quy tắc accessibility.
-- **Giao thức:** cùng phiên bản API, định dạng thông điệp, quy ước xác thực hoặc cơ chế mã hóa.
-- **Dữ liệu:** dùng chung dialect SQL, cấu trúc khóa, schema hoặc quy tắc serialization.
-- **Môi trường hoạt động:** cùng nhà cung cấp dịch vụ, vùng triển khai, tenant hoặc phiên bản tích hợp.
+- **Visual:** same theme, sizing, state rendering, or accessibility rules.
+- **Protocol:** same API version, message format, authentication convention, or encryption scheme.
+- **Data:** shared SQL dialect, key structure, schema, or serialization rules.
+- **Runtime environment:** same service provider, deployment region, tenant, or integration version.
 
-Không phải mọi cặp sản phẩm khác họ đều chắc chắn lỗi. **Rủi ro xuất hiện khi yêu cầu hệ thống đặt ra một bất biến tương thích mà cách khởi tạo hiện tại không bảo đảm.** Vì vậy, trước khi áp dụng pattern, cần xác định cụ thể những tổ hợp nào được phép sử dụng cùng nhau.
+Not every cross-family pair is guaranteed to fail. **Risk arises when system requirements impose a compatibility invariant that the current instantiation mechanism does not enforce.** Therefore, before applying the pattern, explicitly identify which combinations are allowed to be used together.
 
-## 2. Lỗi nguy hiểm: từng đối tượng đúng interface nhưng cả bộ lại sai
+## 2. The dangerous bug: each object matches its interface, yet the whole set is wrong
 
-Giả sử cả bốn lớp giao diện đều triển khai đúng `Button` hoặc `Checkbox`. Về mặt kiểu dữ liệu, Java cho phép đoạn mã:
+Suppose all four UI classes properly implement `Button` or `Checkbox`. In terms of data types, Java allows the following snippet:
 
 ```java
 Button saveButton = new DarkButton();
@@ -59,54 +59,54 @@ Checkbox rememberMe = new LightCheckbox();
 renderForm(saveButton, rememberMe);
 ```
 
-Đây là một **đoạn minh họa độc lập về lỗi thiết kế**; phần sau có chương trình Java hoàn chỉnh để chạy. Mỗi biến có kiểu interface đúng, nhưng màn hình đang trộn nút của theme tối với checkbox của theme sáng. Trình biên dịch Java bình thường không biết yêu cầu *hai sản phẩm phải cùng theme*.
+This is a **standalone illustration of a design flaw**; a complete runnable Java program appears later. Each variable has a valid interface type, yet the screen mixes a dark-theme button with a light-theme checkbox. The regular Java compiler does not know the requirement that *both products must share the same theme*.
 
-Điều đáng chú ý là phần lớn lỗi trộn họ **không phát sinh tại constructor**. Constructor có thể chạy thành công, nhưng bất nhất chỉ xuất hiện sau đó khi ghép giao diện, truyền dữ liệu, kết nối dịch vụ hoặc xử lý một luồng nghiệp vụ.
+Notably, most family-mixing bugs **do not happen inside constructors**. Constructors may succeed, while the inconsistency only surfaces later when composing the UI, passing data, connecting to services, or executing a business flow.
 
-| Lớp rủi ro | Khi trộn họ, điều gì có thể xảy ra? | Dấu hiệu thường thấy |
+| Risk category | When families are mixed, what can happen? | Typical symptom |
 | --- | --- | --- |
-| Không nhất quán hiển thị | Màu sắc, kích thước, hành vi tương tác khác nhau trên cùng màn hình | UI có thành phần sáng và tối lẫn nhau |
-| Không tương thích giao thức | Bộ mã hóa của phiên bản A tạo thông điệp mà bộ giải mã B không hiểu | Request lỗi, deserialize thất bại, thông điệp bị từ chối |
-| Sai lệch dữ liệu | Query builder tạo cú pháp SQL không phù hợp với database driver | Lỗi SQL chỉ xảy ra khi thực thi câu lệnh |
-| Sai ngữ cảnh dịch vụ | Bộ lưu trữ và bộ phát sự kiện trỏ tới hai môi trường/tenant khác nhau | Dữ liệu đã lưu nhưng downstream không thấy sự kiện mong đợi |
-| Khó phát hiện bằng test đơn lẻ | Mỗi class vượt qua unit test riêng nhưng tổ hợp không đúng | Lỗi chỉ xuất hiện khi chạy luồng tích hợp |
-| Khó bảo trì và mở rộng | Mỗi loại sản phẩm có nhánh chọn biến thể riêng | Thêm biến thể mới phải sửa nhiều vị trí, dễ bỏ sót |
+| Visual inconsistency | Colors, dimensions, and interaction behaviors differ on the same screen | UI has light and dark components mixed together |
+| Protocol incompatibility | Encoder of version A produces messages that decoder B cannot understand | Failed requests, deserialization failures, rejected messages |
+| Data mismatch | Query builder generates SQL syntax incompatible with the database driver | SQL errors occur only at statement execution |
+| Service context mismatch | Storage client and event publisher point to different environments/tenants | Data is saved, yet downstream never sees the expected event |
+| Hard to catch with isolated tests | Each class passes its own unit tests, yet the combination is wrong | Bug only appears when running an integration flow |
+| Hard to maintain and extend | Each product type has its own variant-selection branch | Adding a new variant requires editing many places, easy to miss |
 
-Rủi ro trộn họ thường nghiêm trọng hơn lỗi giao diện nếu nó ảnh hưởng tới **định tuyến dữ liệu, môi trường triển khai hoặc tính nhất quán của một giao dịch**. Mức độ ảnh hưởng phụ thuộc yêu cầu cụ thể, không phải do tên pattern quyết định.
+Family-mixing risks are often more severe than UI glitches when they affect **data routing, deployment environments, or transaction consistency**. Severity depends on concrete requirements, not on the pattern's name.
 
-## 3. Vì sao ứng dụng dễ tạo sản phẩm khác họ?
+## 3. Why do applications easily create cross-family products?
 
-Một số nguyên nhân lặp lại trong dự án thực tế:
+Several recurring causes appear in real projects:
 
-### 3.1. Mỗi nơi tự chọn biến thể
+### 3.1. Each place chooses its own variant
 
 ```java
-// Service A chọn nút theo cấu hình hiện tại.
+// Service A picks the button based on current configuration.
 Button button = isDarkMode() ? new DarkButton() : new LightButton();
 
-// Service B có điều kiện riêng, có thể dùng cấu hình cũ.
+// Service B has its own condition and may read a legacy setting.
 Checkbox checkbox = useLegacyTheme() ? new LightCheckbox() : new DarkCheckbox();
 ```
 
-Các biểu thức chỉ mang tính minh họa, không phải chương trình Java độc lập. Khi hai nhánh điều kiện không xuất phát từ cùng một quyết định, tổ hợp cuối cùng có thể sai. Kể cả khi ban đầu chúng sử dụng cùng một biến, những lần sửa sau này có thể làm chúng lệch nhau.
+These expressions are illustrative only, not a standalone Java program. When two conditional branches do not stem from the same decision, the final combination can be wrong. Even if they initially used the same variable, later edits can make them drift apart.
 
-### 3.2. Client khởi tạo trực tiếp class cụ thể
+### 3.2. Clients instantiate concrete classes directly
 
-Nếu lớp `ProfileScreen` tự viết `new LightCheckbox()` nhưng nhận `Button` theo theme do người dùng chọn, nó đang ghép hai nguồn lựa chọn khác nhau. Việc khai báo hai interface không tự ngăn client gọi constructor của các triển khai cụ thể.
+If `ProfileScreen` writes `new LightCheckbox()` itself while receiving a `Button` based on the user-selected theme, it is combining two different selection sources. Declaring two interfaces does not prevent a client from calling concrete implementation constructors.
 
-### 3.3. Thay đổi cấu hình từng phần
+### 3.3. Partial configuration updates
 
-Khi người dùng chuyển từ theme sáng sang tối, ứng dụng có thể tạo lại `Button` nhưng giữ `Checkbox` cũ trong cache. Lúc này cả hai đối tượng đều được tạo hợp lệ **ở hai thời điểm khác nhau**, nhưng không còn tương thích trong cùng một màn hình.
+When a user switches from light to dark theme, the application might recreate the `Button` while keeping a cached `Checkbox`. At that point both objects were validly created **at different times**, yet are no longer compatible on the same screen.
 
-Tương tự, với ứng dụng nhiều tenant, một factory có trạng thái toàn cục bị thay đổi trong lúc hai request đồng thời xử lý có thể khiến sản phẩm của tenant A và tenant B bị kết hợp nhầm. **Phạm vi cấu hình** là một phần của yêu cầu tương thích, không chỉ tên loại class.
+Similarly, in a multi-tenant application, a factory holding mutable global state modified while two concurrent requests execute can cause products for tenant A and tenant B to be mismatched. **Configuration scope** is part of the compatibility requirement, not just class type names.
 
-### 3.4. Kiểm thử từng sản phẩm nhưng không kiểm thử cả bộ
+### 3.4. Testing individual products without testing the whole set
 
-`LightButtonTest` và `DarkCheckboxTest` đều có thể thành công. Điều còn thiếu là phép kiểm tra rằng một luồng hoặc một factory đã chọn **tạo ra đúng tất cả loại sản phẩm của cùng họ**.
+`LightButtonTest` and `DarkCheckboxTest` can both pass. What is missing is verification that a given flow or selected factory **produces all product types of the same family**.
 
-## 4. Ví dụ Java 17: thấy được kết quả trộn họ
+## 4. Java 17 example: observing a family-mixing outcome
 
-Ví dụ sau dùng chuỗi để mô phỏng giao diện, giúp quan sát lỗi mà không cần thư viện UI. Lưu toàn bộ nội dung vào `FamilyMismatchDemo.java`:
+The following example uses strings to simulate a UI, making the bug observable without a UI library. Save the full contents into `FamilyMismatchDemo.java`:
 
 ```java
 public class FamilyMismatchDemo {
@@ -176,12 +176,12 @@ public class FamilyMismatchDemo {
         }
     }
 
-    // Hàm này không kiểm tra hai sản phẩm có cùng họ hay không.
+    // This method does not check whether the two products belong to the same family.
     static String renderUnchecked(Button button, Checkbox checkbox) {
         return button.render() + " | " + checkbox.render();
     }
 
-    // Client đúng hướng: chỉ biết interface factory và product.
+    // Proper client: knows only the factory and product interfaces.
     static final class Screen {
         private final UiFactory factory;
 
@@ -197,11 +197,11 @@ public class FamilyMismatchDemo {
     }
 
     public static void main(String[] args) {
-        // Cách sai: ghép thủ công các sản phẩm thuộc hai họ.
+        // Wrong approach: manually combining products from two families.
         System.out.println("Mixed family:");
         System.out.println(renderUnchecked(new DarkButton(), new LightCheckbox()));
 
-        // Cách đúng: chọn một factory, để factory tạo trọn bộ.
+        // Right approach: pick one factory and let it create the full set.
         UiFactory selectedFactory = new DarkUiFactory();
         System.out.println("Consistent family:");
         System.out.println(new Screen(selectedFactory).render());
@@ -209,14 +209,14 @@ public class FamilyMismatchDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 FamilyMismatchDemo.java
 java FamilyMismatchDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Mixed family:
@@ -225,20 +225,20 @@ Consistent family:
 DARK button: Save | DARK checkbox: Remember
 ```
 
-Hai trường hợp đều **biên dịch thành công** vì `Button` và `Checkbox` là các kiểu hợp lệ. Khác biệt nằm ở cách tạo bộ đối tượng:
+Both cases **compile cleanly** because `Button` and `Checkbox` are valid types. The difference lies in how the object set is created:
 
-1. Trường hợp thứ nhất: mã khởi tạo hai concrete product độc lập, nên có thể kết hợp khác họ.
-2. Trường hợp thứ hai: `Screen` chỉ nhận `UiFactory`; `DarkUiFactory` chịu trách nhiệm tạo cả `DarkButton` và `DarkCheckbox`.
+1. First case: the code instantiates two concrete products independently, making cross-family combinations possible.
+2. Second case: `Screen` accepts only `UiFactory`; `DarkUiFactory` is responsible for creating both `DarkButton` and `DarkCheckbox`.
 
-Trong dự án thật, `LightButton` và `DarkButton` nên được đặt trong các package triển khai phù hợp. Client không cần import các lớp này; chỉ lớp lắp ráp cấu hình mới cần biết concrete factory nào được chọn.
+In a real project, `LightButton` and `DarkButton` should be placed in appropriate implementation packages. Clients do not need to import those classes; only the configuration assembly layer needs to know which concrete factory is chosen.
 
-## 5. Abstract Factory giảm rủi ro bằng cách nào?
+## 5. How does Abstract Factory reduce this risk?
 
-Trong ví dụ trên, `UiFactory` là **Abstract Factory**; `LightUiFactory` và `DarkUiFactory` là hai **Concrete Factory**. Mỗi factory định nghĩa cách tạo các loại sản phẩm của đúng một họ.
+In the example above, `UiFactory` is the **Abstract Factory**; `LightUiFactory` and `DarkUiFactory` are the two **Concrete Factories**. Each factory defines how to create the product types of exactly one family.
 
 ```mermaid
 flowchart TB
-    Root["Composition root<br/>chọn một biến thể"]
+    Root["Composition root<br/>selects one variant"]
     Factory["UiFactory<br/>Abstract Factory"]
     Client["Screen<br/>Client"]
     L["LightUiFactory"]
@@ -246,86 +246,86 @@ flowchart TB
     LP["LightButton + LightCheckbox"]
     DP["DarkButton + DarkCheckbox"]
 
-    Root -->|chọn và inject| Client
-    Client -->|phụ thuộc vào interface| Factory
+    Root -->|selects and injects| Client
+    Client -->|depends on interface| Factory
     L -. "implements" .-> Factory
     D -. "implements" .-> Factory
     L --> LP
     D --> DP
 ```
 
-Quy trình thiết kế thường là:
+The typical design process is:
 
-1. **Định nghĩa các loại sản phẩm cần hoạt động cùng nhau.** Ví dụ `Button`, `Checkbox`.
-2. **Xác định những biến thể/họ hợp lệ.** Ví dụ `light`, `dark`.
-3. **Khai báo một Abstract Factory** có phương thức tạo từng loại sản phẩm cần được thay cùng nhau.
-4. **Tạo một Concrete Factory cho mỗi họ**, bảo đảm mọi phương thức trong factory trả về sản phẩm tương thích với họ đó.
-5. **Chọn factory tại điểm lắp ráp** dựa trên cấu hình, sau đó truyền qua interface vào mã sử dụng.
+1. **Define the product types that must work together.** For example, `Button`, `Checkbox`.
+2. **Identify valid variants/families.** For example, `light`, `dark`.
+3. **Declare an Abstract Factory** with methods to create each product type that needs to be swapped together.
+4. **Create a Concrete Factory for each family**, ensuring every method in the factory returns a product compatible with that family.
+5. **Select the factory at the assembly point** based on configuration, then pass it via the interface into consuming code.
 
-Lợi ích trực tiếp là thay quyết định từ *"nút lấy class nào và checkbox lấy class nào?"* thành **"màn hình này dùng factory của họ nào?"**. Client không còn cần nhiều nhánh điều kiện để phối hợp sản phẩm.
+The immediate benefit is shifting the decision from *"which class for the button and which class for the checkbox?"* to **"which family's factory does this screen use?"**. Clients no longer need multiple conditional branches to coordinate products.
 
-Tuy nhiên, cần phân biệt **giảm rủi ro bằng thiết kế** với **bảo đảm tuyệt đối bởi hệ thống kiểu**. Một lập trình viên vẫn có thể viết sai bên trong `DarkUiFactory`:
+However, distinguish **risk reduction by design** from **absolute guarantee by the type system**. A developer can still write a bug inside `DarkUiFactory`:
 
 ```java
-// Sai logic nhưng Java vẫn chấp nhận kiểu trả về Checkbox.
+// Logical bug, yet Java still accepts the Checkbox return type.
 @Override
 public Checkbox createCheckbox() {
     return new LightCheckbox();
 }
 ```
 
-`LightCheckbox` vẫn triển khai `Checkbox`, nên đoạn mã đó có thể biên dịch nếu class nằm trong phạm vi truy cập. Abstract Factory **gom trách nhiệm bảo đảm tính tương thích** vào một vị trí dễ kiểm soát; nó không tự động chứng minh mọi cặp sản phẩm cùng họ. Để kiểm soát chặt hơn, ta cần quy tắc truy cập, kiểm thử và khi phù hợp có thể dùng thêm mô hình kiểu dữ liệu hoặc ràng buộc cấu hình.
+`LightCheckbox` still implements `Checkbox`, so that code can compile if the class is accessible. Abstract Factory **consolidates the responsibility for ensuring compatibility** into one controllable location; it does not automatically prove every product pair shares a family. For stricter control, access rules, tests, and where appropriate additional type modeling or configuration constraints are needed.
 
-## 6. Nhận diện rủi ro trong hệ thống thực
+## 6. Recognizing risks in real systems
 
-Ví dụ UI dễ thấy bằng mắt, nhưng dấu hiệu tương tự xuất hiện trong các hệ thống khác:
+UI examples are easy to see visually, yet similar symptoms appear in other systems:
 
-| Bối cảnh | Các loại sản phẩm trong một họ | Hậu quả có thể xảy ra khi trộn họ |
+| Context | Product types in a family | Potential consequence of mixing families |
 | --- | --- | --- |
-| Giao diện đa nền tảng | `Button` và `Dialog` theo Windows/macOS | Kết hợp thành phần có hành vi, quy ước phím tắt hoặc hiển thị không nhất quán |
-| Hỗ trợ nhiều hệ quản trị CSDL | `Connection` và `SqlQueryBuilder` theo PostgreSQL/SQL Server | Query builder tạo cú pháp không đúng với engine mà connection đang sử dụng |
-| Tích hợp nhiều phiên bản giao thức | `MessageEncoder` và `MessageDecoder` theo version | Bộ giải mã không đọc được dữ liệu do bộ mã hóa phiên bản khác tạo ra |
-| Triển khai nhiều môi trường cloud | `BlobStorage` và `EventPublisher` theo provider hoặc môi trường | Tệp và sự kiện được gửi tới nơi không thuộc cùng luồng xử lý kỳ vọng |
-| Nhiều tenant hoặc vùng triển khai | Client ghi dữ liệu và client phát lệnh cùng context | Dữ liệu đi lệch tenant/vùng nếu cấu hình bị ghép sai |
+| Cross-platform UI | `Button` and `Dialog` for Windows/macOS | Combines components with inconsistent behavior, shortcut conventions, or rendering |
+| Multi-DBMS support | `Connection` and `SqlQueryBuilder` for PostgreSQL/SQL Server | Query builder generates syntax invalid for the engine the connection uses |
+| Multi-version protocol integration | `MessageEncoder` and `MessageDecoder` per version | Decoder cannot read data produced by an encoder of a different version |
+| Multi-cloud deployment | `BlobStorage` and `EventPublisher` per provider or environment | Files and events are sent to places outside the expected processing flow |
+| Multi-tenant or multi-region | Data writer client and command emitter sharing a context | Data goes to the wrong tenant/region if configurations are mispaired |
 
-Những ví dụ này **chỉ gợi ý bất biến cần kiểm tra**, không mặc định mọi sản phẩm của các provider khác nhau đều bất tương thích. Chẳng hạn một bộ mã hóa có thể cố ý hỗ trợ nhiều phiên bản; một API trung gian có thể tương thích với nhiều backend. Cần xem xét **hợp đồng thực tế** trước khi kết luận phải gom thành một họ duy nhất.
+These examples **only suggest invariants to check**; they do not assume every product from different providers is incompatible by default. For example, an encoder might intentionally support multiple versions, or an intermediary API might be compatible with multiple backends. Examine the **actual contract** before concluding they must be grouped into a single family.
 
-Một cách tự kiểm tra yêu cầu là điền ma trận tổ hợp:
+One way to self-check requirements is to fill out a combination matrix:
 
 | | `LightCheckbox` | `DarkCheckbox` |
 | --- | --- | --- |
-| `LightButton` | Hợp lệ | Không mong muốn nếu màn hình yêu cầu theme thống nhất |
-| `DarkButton` | Không mong muốn nếu màn hình yêu cầu theme thống nhất | Hợp lệ |
+| `LightButton` | Valid | Undesirable if the screen requires a unified theme |
+| `DarkButton` | Undesirable if the screen requires a unified theme | Valid |
 
-Ma trận này chuyển một khái niệm trừu tượng (*"sản phẩm cùng họ"*) thành **quy tắc có thể đánh giá**. Với kết nối CSDL hoặc giao thức, ta có thể tạo ma trận tương tự và xác định tổ hợp nào được hệ thống chính thức hỗ trợ.
+This matrix turns an abstract notion (*"same-family products"*) into an **evaluable rule**. For database connections or protocols, you can build a similar matrix and specify which combinations are officially supported by the system.
 
-## 7. Phân biệt rủi ro trộn họ với lỗi khởi tạo thông thường
+## 7. Distinguishing family-mixing risks from ordinary instantiation issues
 
-Abstract Factory giải quyết một loại vấn đề khá cụ thể. Không nên áp dụng chỉ vì dự án có nhiều class hoặc nhiều constructor.
+Abstract Factory solves a fairly specific kind of problem. Do not apply it simply because a project has many classes or many constructors.
 
-| Dấu hiệu quan sát | Vấn đề có thực sự là kết hợp sản phẩm theo họ? | Gợi ý |
+| Observed sign | Is the problem truly about combining products by family? | Suggestion |
 | --- | --- | --- |
-| Một `ReportExporter` chỉ cần chọn giữa PDF và CSV | Không nhất thiết; có thể chỉ chọn **một loại sản phẩm** | Factory Method, một factory đơn giản hoặc dependency injection có thể đủ |
-| Giao diện phải thay đồng thời `Button`, `Dialog`, `Checkbox` theo nền tảng | Có: một biến thể chi phối nhiều loại sản phẩm | Cân nhắc Abstract Factory |
-| Một service cần một đối tượng phức tạp với nhiều trường tùy chọn | Trọng tâm là **cấu hình một đối tượng**, không phải chọn họ | Builder có thể phù hợp hơn |
-| Mỗi sản phẩm lựa chọn độc lập, mọi tổ hợp đều hợp lệ | Không có bất biến cùng họ | Tránh gom chúng vào một factory quá lớn |
-| Nhiều sản phẩm chia sẻ version/provider và phối hợp trong một workflow | Có thể có; cần xác định ma trận tương thích | Xem Abstract Factory cùng kiểm thử tích hợp |
+| A `ReportExporter` only needs to choose between PDF and CSV | Not necessarily; may only select **one product type** | Factory Method, a simple factory, or dependency injection may suffice |
+| UI must swap `Button`, `Dialog`, and `Checkbox` simultaneously by platform | Yes: one variant governs multiple product types | Consider Abstract Factory |
+| A service needs a complex object with many optional fields | Focus is **configuring one object**, not choosing a family | Builder may be a better fit |
+| Each product is chosen independently, and every combination is valid | No same-family invariant | Avoid bundling them into an oversized factory |
+| Multiple products share a version/provider and coordinate in one workflow | Possibly; define a compatibility matrix | Consider Abstract Factory alongside integration tests |
 
-Ba câu hỏi quan trọng khi nhận diện:
+Three key diagnostic questions:
 
-1. **Có ít nhất hai loại sản phẩm khác nhau** cần được tạo theo một lựa chọn chung không?
-2. **Có tổ hợp sản phẩm bị cấm hoặc không mong muốn** dù từng sản phẩm đều hợp lệ riêng không?
-3. **Việc chọn từng sản phẩm đang bị phân tán** trong nhiều client hoặc thay đổi không đồng bộ không?
+1. **Are there at least two different product types** that must be created according to a shared choice?
+2. **Are there forbidden or undesirable product combinations** even when each product is valid on its own?
+3. **Is per-product selection scattered** across multiple clients or changing out of sync?
 
-Nếu cả ba đều đúng, bài toán khởi tạo theo họ trở nên rõ ràng. Nếu chỉ có một sản phẩm hoặc mọi tổ hợp đều hợp lệ, Abstract Factory có thể tạo ra lớp trừu tượng không cần thiết.
+If all three hold, the family-based creation problem is clear. If there is only one product or every combination is valid, Abstract Factory may introduce unnecessary abstraction.
 
-## 8. Kiểm thử bất biến "cùng họ" như thế nào?
+## 8. How to test the "same-family" invariant
 
-Kiểm thử chỉ từng product class sẽ bỏ sót lỗi ghép. Nên kiểm tra ở **ranh giới factory** và ở **luồng sử dụng sản phẩm cùng nhau**.
+Testing only individual product classes misses pairing bugs. Check at the **factory boundary** and in **flows using the products together**.
 
-### 8.1. Kiểm tra hành vi tổ hợp của mỗi Concrete Factory
+### 8.1. Verify combined behavior of each Concrete Factory
 
-Với ví dụ `FamilyMismatchDemo`, một kiểm tra JUnit 5 có thể khẳng định kết quả của màn hình theo từng họ. Nếu lưu test trong cùng phạm vi truy cập phù hợp với các lớp ví dụ:
+For `FamilyMismatchDemo`, a JUnit 5 test can assert the screen's output per family. When placed in an access scope appropriate for the example classes:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -355,47 +355,47 @@ class FamilyMismatchDemoTest {
 }
 ```
 
-Đây là bài test minh họa cho ví dụ chuỗi, với dependency JUnit Jupiter được cấu hình sẵn. Trong ứng dụng thật, nên kiểm tra **hành vi hoặc khả năng tương tác quan trọng** của bộ sản phẩm; không nên chỉ dựa vào tên class hay chuỗi `LIGHT`/`DARK`.
+This is an illustrative test for the string-based example, assuming JUnit Jupiter is already configured. In real applications, verify **important behavior or interoperability** of the product set; do not rely solely on class names or `LIGHT`/`DARK` strings.
 
-### 8.2. Kiểm tra các tổ hợp bị cấm
+### 8.2. Verify forbidden combinations
 
-Với hệ thống nhiều provider, định nghĩa các *invariant* có thể kiểm thử: driver kết nối và query builder dùng cùng dialect; encoder và decoder giao tiếp được; client lưu trữ và phát sự kiện dùng đúng tenant/môi trường. Test tích hợp có thể chạy lần lượt cho từng biến thể hợp lệ.
+For multi-provider systems, define testable *invariants*: connection driver and query builder use the same dialect; encoder and decoder can communicate; storage client and event publisher target the right tenant/environment. Integration tests can run across each valid variant in turn.
 
-### 8.3. Kiểm tra ranh giới phụ thuộc
+### 8.3. Verify dependency boundaries
 
-Khi quy mô code tăng, có thể đặt các concrete product trong package riêng, chỉ cho client truy cập qua interface và hạn chế import concrete class. Các công cụ như ArchUnit hoặc tách module build có thể giúp phát hiện client vô tình gọi `new ConcreteProduct()`.
+As codebase size grows, concrete products can be placed in separate packages, exposing only interfaces to clients and restricting concrete class imports. Tools like ArchUnit or separate build modules can help detect clients accidentally calling `new ConcreteProduct()`.
 
-Điều này ngăn **nhiều đường khởi tạo tùy tiện**, nhưng vẫn cần test tính tương thích bên trong từng concrete factory. Hạn chế import và kiểm thử hai mục tiêu bổ sung cho nhau.
+This prevents **arbitrary ad-hoc instantiation paths**, yet compatibility inside each concrete factory still needs testing. Import restrictions and testing complement each other.
 
-## 9. Những rủi ro còn tồn tại dù đã dùng Abstract Factory
+## 9. Risks that remain even when using Abstract Factory
 
-Abstract Factory không thay thế việc quản lý cấu hình và vòng đời đối tượng. Cần chú ý:
+Abstract Factory does not replace configuration management and object lifecycle control. Watch out for:
 
-- **Concrete Factory triển khai sai:** một phương thức trả về sản phẩm khác họ do copy/paste. Cần kiểm thử từng factory và review ma trận tương thích.
-- **Factory được chọn theo ngữ cảnh sai:** ứng dụng chọn `AwsFactory` nhưng yêu cầu thuộc tenant chạy GCP. Cần ánh xạ cấu hình tại điểm lắp ráp phù hợp với phạm vi xử lý.
-- **Thay biến thể khi sản phẩm cũ còn tồn tại:** thay `Button` nhưng giữ `Checkbox` trong cache vẫn có thể trộn họ. Khi chuyển theme/provider, cần tái tạo hoặc điều phối thay thế cả bộ liên quan.
-- **Trạng thái dùng chung không an toàn:** một factory singleton lưu biến `currentTenant` và bị nhiều request thay đổi đồng thời có thể làm lẫn dữ liệu. Nên truyền ngữ cảnh bất biến hoặc chọn factory theo request/tenant khi cần.
-- **Giao diện factory phình to:** càng thêm nhiều loại sản phẩm, mọi concrete factory càng phải triển khai thêm phương thức. Chỉ nhóm các loại sản phẩm có yêu cầu thay đổi cùng nhau.
+- **Faulty Concrete Factory implementation:** one method returns a product from another family due to copy/paste. Test each factory and review the compatibility matrix.
+- **Factory selected for the wrong context:** the application selects `AwsFactory` even though the request belongs to a GCP tenant. Map configuration at the assembly point appropriate to the processing scope.
+- **Changing variants while old products still exist:** replacing `Button` while keeping a cached `Checkbox` can still mix families. When switching theme/provider, recreate or coordinate replacing the entire related set.
+- **Unsafe shared state:** a singleton factory storing a `currentTenant` field modified concurrently by multiple requests can mix data. Pass immutable context or select the factory per request/tenant when needed.
+- **Bloated factory interface:** as more product types are added, every concrete factory must implement additional methods. Only group product types whose requirements change together.
 
-Điểm cốt lõi là **một factory duy nhất cho một ngữ cảnh sử dụng**, với trách nhiệm tạo đúng họ, chứ không phải mặc nhiên dùng một thể hiện factory duy nhất cho toàn hệ thống trong mọi trường hợp.
+The core principle is **one single factory for one usage context**, responsible for creating the right family, rather than assuming a single global factory instance for the entire system in all cases.
 
-## 10. Bài tập nhận diện nhanh và checklist
+## 10. Quick recognition exercise and checklist
 
-Xem tình huống sau:
+Consider the following scenario:
 
-> Ứng dụng dùng `DbConnection` và `SqlQueryBuilder`. `ConnectionService` chọn PostgreSQL theo `DB_TYPE`, còn `QueryService` luôn khởi tạo `SqlServerQueryBuilder` do trước đây hệ thống chỉ chạy SQL Server. Hai service cùng chạy ổn trong một số truy vấn đơn giản, nhưng lỗi xuất hiện khi thêm câu lệnh phân trang.
+> An application uses `DbConnection` and `SqlQueryBuilder`. `ConnectionService` chooses PostgreSQL based on `DB_TYPE`, while `QueryService` always instantiates `SqlServerQueryBuilder` because the system previously ran only on SQL Server. Both services work fine on some simple queries, but errors appear when pagination clauses are added.
 
-**Phân tích:** Đây là dấu hiệu trộn họ vì một luồng truy vấn đang sử dụng connection và query builder theo hai dialect khác nhau. Truy vấn đơn giản chạy được không chứng minh hai sản phẩm tương thích trong mọi trường hợp. Nên định nghĩa `DatabaseFactory` tạo cả `DbConnection` và `SqlQueryBuilder`, chọn một concrete factory tại điểm lắp ráp rồi kiểm tra các truy vấn quan trọng theo từng hệ quản trị được hỗ trợ.
+**Analysis:** This is a sign of mixing families because one query flow uses a connection and a query builder from two different dialects. Passing simple queries does not prove two products are compatible in all cases. Define a `DatabaseFactory` that creates both `DbConnection` and `SqlQueryBuilder`, select one concrete factory at the assembly point, and test key queries for each supported database engine.
 
-Khi đánh giá một bài toán, có thể rà soát:
+When evaluating a problem, review this checklist:
 
-- [ ] Đã xác định ít nhất hai **loại sản phẩm** cần phối hợp trong một ngữ cảnh.
-- [ ] Đã liệt kê các **họ sản phẩm** và tổ hợp nào được phép/không được phép.
-- [ ] Đã nhận diện chỗ client trực tiếp `new` concrete product hoặc chứa điều kiện lựa chọn trùng lặp.
-- [ ] Đã cân nhắc rủi ro về tương thích giao thức, hiển thị, dữ liệu, tenant và môi trường.
-- [ ] Có một cách chọn **cùng một họ** cho tất cả loại sản phẩm liên quan.
-- [ ] Có kiểm thử ở cấp **tổ hợp/factory** bên cạnh kiểm thử từng sản phẩm.
-- [ ] Đã xác định rõ scope và vòng đời khi biến thể có thể thay đổi theo request, tenant hoặc thời gian.
-- [ ] Không gom những loại sản phẩm độc lập thành một họ chỉ vì chúng có thể được tạo bằng factory.
+- [ ] Identified at least two **product types** that must coordinate within a context.
+- [ ] Listed the **product families** and which combinations are allowed/forbidden.
+- [ ] Identified where clients directly `new` concrete products or contain duplicated selection conditionals.
+- [ ] Considered compatibility risks across protocol, visual UI, data, tenant, and environment.
+- [ ] Have a way to select **the same family** for all related product types.
+- [ ] Have tests at the **combination/factory** level alongside per-product tests.
+- [ ] Clarified scope and lifecycle when variants can change per request, tenant, or over time.
+- [ ] Avoided bundling independent product types into one family merely because they can be created by a factory.
 
-**Ghi nhớ:** Một tập các đối tượng đều thỏa interface vẫn có thể tạo thành **một tổ hợp sai về nghiệp vụ hoặc kỹ thuật**. Rủi ro đó là tín hiệu quan trọng để cân nhắc Abstract Factory: quyết định chọn biến thể **một lần cho một ngữ cảnh**, giao cho một concrete factory tạo **trọn họ sản phẩm tương thích**, rồi để client làm việc qua hợp đồng chung. Cấu trúc này làm giảm khả năng trộn họ và giúp xác định rõ nơi cần kiểm thử bất biến tương thích.
+**Takeaway:** A set of objects that all satisfy their interfaces can still form **a business-invalid or technically invalid combination**. That risk is a key signal to consider Abstract Factory: make the variant decision **once per context**, delegate creating **the entire compatible product family** to a concrete factory, and let clients work through shared contracts. This structure reduces family-mixing errors and clarifies where compatibility invariants should be tested.

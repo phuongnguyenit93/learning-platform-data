@@ -1,45 +1,45 @@
-# Staging, kiểm chứng và công bố artifact theo cơ chế của kho đích
+# Staging, Verification, and Publishing Artifacts According to the Target Repository's Mechanism
 
-## 1. Vì sao phát hành artifact không chỉ là mvn deploy?
+## 1. Why Is Artifact Release Not Just `mvn deploy`?
 
-Khi phát triển thư viện Java với Maven, `mvn clean package` tạo artifact, `mvn verify` chạy các kiểm chứng được cấu hình, `mvn install` cài artifact vào local Maven repository, còn `mvn deploy` đưa artifact/POM tới remote repository. Nhưng **remote deployment không tự đồng nghĩa với công bố phiên bản đã được kiểm duyệt**.
+When developing a Java library with Maven, `mvn clean package` builds the artifact, `mvn verify` runs configured verifications, `mvn install` installs the artifact into the local Maven repository, and `mvn deploy` sends the artifact/POM to a remote repository. However, **remote deployment does not automatically mean publishing an approved version**.
 
-Một quy trình release có kiểm soát thường có ba chặng:
+A controlled release process typically has three stages:
 
-1. **Stage**: đưa một bộ artifact ứng viên vào vùng tạm hoặc dịch vụ nhận bundle, chưa mở cho toàn bộ consumers.
-2. **Verify**: kiểm tra binary, POM metadata, GAV, dependencies, source/Javadoc, chữ ký, checksums, security rules và khả năng consumer tải/chạy được.
-3. **Publish/Promote/Release**: thực hiện thao tác cuối **theo cơ chế riêng của kho đích** để bản đã duyệt trở nên có thể tiêu thụ.
+1. **Stage**: upload a candidate set of artifacts to a temporary area or bundle intake service, not yet open to all consumers.
+2. **Verify**: verify binaries, POM metadata, GAV, dependencies, source/Javadoc, signatures, checksums, security rules, and consumer download/execution capability.
+3. **Publish/Promote/Release**: execute the final operation **using the target repository's specific mechanism** so the approved version becomes consumable.
 
-Cơ chế khác nhau đáng kể:
+Mechanisms differ significantly:
 
-- **Maven Central Publisher Portal**: upload bundle, server validation, rồi **Publish** thủ công hoặc tự động; `VALIDATED` chưa phải `PUBLISHED`.
-- **Nexus Repository có tính năng Staging**: tổ chức có thể upload tới hosted staging repo, gắn component tags và promote/move sang target repository theo entitlements/API đang có.
-- **JFrog Artifactory**: có **Build Promotion** từ published build-info; thao tác có thể copy/move artifact sang repo khác, hoặc chỉ cập nhật trạng thái.
-- **Remote Maven hosted repo thuần**: `mvn deploy` có thể upload trực tiếp vào release repository mà không có approval stage nào. Nếu URL cho consumer truy cập ngay, về thực tế đó đã là một bước publish.
+- **Maven Central Publisher Portal**: upload bundle, server validation, then manual or automatic **Publish**; `VALIDATED` is not yet `PUBLISHED`.
+- **Nexus Repository with Staging**: organizations can upload to a hosted staging repo, attach component tags, and promote/move to the target repository per available entitlements/APIs.
+- **JFrog Artifactory**: uses **Build Promotion** from published build-info; the operation can copy/move artifacts to another repo, or simply update status.
+- **Plain remote Maven hosted repo**: `mvn deploy` may upload directly into a release repository with no approval stage. If the URL is immediately accessible to consumers, in practice that is already a publish step.
 
-**Không dùng `BUILD SUCCESS` của một lệnh để tuyên bố mọi chặng đều xong.** Thành công của `mvn deploy` với Central plugin có thể chỉ nghĩa là bundle đã được upload và `VALIDATED`, đang đợi người dùng Publish.
+**Do not use `BUILD SUCCESS` from one command to declare all stages done.** A successful `mvn deploy` with the Central plugin might only mean the bundle was uploaded and `VALIDATED`, waiting for a user to click Publish.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tách Maven lifecycle khỏi workflow staging/verification/publication.
-2. Phân biệt release candidate, SNAPSHOT, release GAV và immutable artifact.
-3. Liệt kê các release gates cần vượt qua.
-4. Tạo project Maven Java 17 với JUnit test và main JAR có thể kiểm tra được.
-5. Dùng Maven Deploy Plugin và `distributionManagement` đúng vai trò.
-6. Thực hiện consumer smoke test từ một staging repository thay vì dựa vào local reactor.
-7. Tính và so sánh SHA-256 giữa ứng viên và artifact đã phát hành bằng Java 17.
-8. Hiểu Central Portal states, `autoPublish` và `waitUntil`.
-9. Chọn đúng Nexus Staging hoặc Artifactory Build Promotion, không nhầm API cũ với API mới.
-10. Kiểm soát metadata, GPG signatures, checksums, approvals, provenance và rollback.
-11. Chẩn đoán lỗi validation, 401/403/409, thiếu dependencies và không tìm thấy artifact sau publish.
-12. Thiết kế CI phát hành mà không rebuild một JAR khác sau khi candidate đã được duyệt.
+1. Separate the Maven lifecycle from the staging/verification/publication workflow.
+2. Distinguish release candidate, SNAPSHOT, release GAV, and immutable artifacts.
+3. List the release gates that must be passed.
+4. Create a Maven Java 17 project with JUnit tests and an inspectable main JAR.
+5. Use Maven Deploy Plugin and `distributionManagement` in their proper roles.
+6. Run a consumer smoke test from a staging repository instead of relying on the local reactor.
+7. Compute and compare SHA-256 digests between candidate and published artifacts using Java 17.
+8. Understand Central Portal states, `autoPublish`, and `waitUntil`.
+9. Choose Nexus Staging or Artifactory Build Promotion properly without confusing old and new APIs.
+10. Control metadata, GPG signatures, checksums, approvals, provenance, and rollbacks.
+11. Diagnose validation errors, 401/403/409, missing dependencies, and artifacts not found after publishing.
+12. Design release CI without rebuilding a different JAR after a candidate has been approved.
 
-## 2. Quy trình tổng quát: build once, verify, promote exactly the same bytes
+## 2. General Workflow: Build Once, Verify, Promote Exactly the Same Bytes
 
 ~~~text
-Git commit/tag -> build environment được cố định
+Git commit/tag -> fixed build environment
         |
         v
   mvn clean verify
@@ -52,69 +52,69 @@ Git commit/tag -> build environment được cố định
         +--- SHA-256 / signatures / provenance
         |
         v
-  Upload vào staging / Portal deployment
+  Upload to staging / Portal deployment
         |
         v
   Repository validation + consumer smoke test
         |
-        +--- FAIL -> hủy candidate hoặc sửa -> build lại và QA lại
+        +--- FAIL -> drop candidate or fix -> rebuild and re-QA
         |
         v
   Approval / policy gate
         |
         v
-  Publish hoặc promote bằng tính năng kho đích
+  Publish or promote using target repository feature
         |
         v
-  Kiểm tra PUBLISHED và consumer download
+  Verify PUBLISHED and consumer download
         |
         v
-  Lưu release evidence và thông báo phiên bản
+  Record release evidence and announce version
 ~~~
 
-Nguyên tắc là **không build lại artifact sau khi đã kiểm thử candidate**. Nếu bạn kiểm `stage-lib-1.0.0.jar` ở staging rồi chạy lại build trước khi phát hành, JAR sau có thể khác bytes do generated timestamps, JDK, dependencies, environment hay source thay đổi. Khi kho hỗ trợ server-side promotion, promote/copy/move **đúng bytes** đã qua gate; nếu không hỗ trợ, giữ hash và kiểm lại tất cả bytes sau upload cuối.
+The principle is **do not rebuild the artifact after testing the candidate**. If you test `stage-lib-1.0.0.jar` in staging and then re-run the build before publishing, the later JAR can have different bytes due to generated timestamps, JDK, dependencies, environment, or source changes. When the repository supports server-side promotion, promote/copy/move **the exact bytes** that passed the gates; if unsupported, retain the hash and re-verify all bytes after the final upload.
 
-Một version `1.0.0` được public phải coi là **immutable** theo policy phù hợp. Maven Central nhấn mạnh không thay thế/xóa những component đã công bố. Khi phát hiện lỗi sau public, thông thường phát hành `1.0.1` và thông báo consumers, thay vì ghi đè `1.0.0`.
+A public version `1.0.0` must be treated as **immutable** under appropriate policy. Maven Central emphasizes not replacing or deleting published components. When a bug is discovered after public release, typically release `1.0.1` and notify consumers instead of overwriting `1.0.0`.
 
-### 2.1. Các khái niệm cần phân biệt
+### 2.1. Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Không được suy ra |
+| Concept | Meaning | Must Not Be Inferred |
 | --- | --- | --- |
-| Release candidate | Một bộ files đang được đánh giá | Không bắt buộc version chứa `-RC` |
-| Stage | Khu vực/đối tượng deployment chưa được duyệt công khai | Không có API thống nhất giữa các kho |
-| Validation | Server-side kiểm tra bundle, metadata, policy | Không chứng minh code không có bug |
-| Verification | QA của team, dependency tests, signatures, hashes | Không thay thế published state |
-| Promotion | Dời/copy/đổi stage của artifact được duyệt | Không phải Maven core goal |
-| Publication | Kho đích mở artifact cho consumers | Không bảo đảm search index cập nhật ngay |
-| SNAPSHOT | Version phát triển có thể đổi/được dọn theo retention | Không phù hợp public immutable release |
-| GAV | `groupId:artifactId:version` | Không tự chứng minh nguồn gốc hay bytes |
+| Release candidate | A set of files under evaluation | Version does not have to contain `-RC` |
+| Stage | Deployment area/object not yet publicly approved | No uniform API across repositories |
+| Validation | Server-side checks on bundle, metadata, policy | Does not prove code has no bugs |
+| Verification | Team QA, dependency tests, signatures, hashes | Does not replace published state |
+| Promotion | Moving/copying/transitioning stage of an approved artifact | Not a Maven core goal |
+| Publication | Target repository opens artifact to consumers | Does not guarantee immediate search index updates |
+| SNAPSHOT | Development version that can change/be purged by retention | Unsuitable for public immutable releases |
+| GAV | `groupId:artifactId:version` | Does not by itself prove origin or bytes |
 
-### 2.2. Không coi 1.0.0-RC1 là staging riêng tư
+### 2.2. Do Not Treat `1.0.0-RC1` as Private Staging
 
-Một version `1.0.0-RC1` không kết thúc bằng `-SNAPSHOT`. Maven/repository có thể xử lý nó như một release version. Nếu upload thẳng lên public Maven Central, nó cũng có thể trở thành artifact immutable dù mang chữ RC. **Quyền truy cập và trạng thái của kho** mới xác định ứng viên có private hay chưa.
+A version `1.0.0-RC1` does not end with `-SNAPSHOT`. Maven/repositories may treat it as a release version. If uploaded directly to public Maven Central, it can become an immutable artifact despite the `RC` label. **Repository access controls and state** determine whether a candidate is still private.
 
-### 2.3. SNAPSHOT và release có chính sách khác
+### 2.3. SNAPSHOTs and Releases Have Different Policies
 
-Một `1.0.0-SNAPSHOT` được dùng cho iteration, có snapshot metadata, timestamped instances và retention policy. SNAPSHOT publishing của Central Portal là một cơ chế riêng, không qua cùng release validation workflow. Để staging một release `1.0.0` trước khi công bố, sử dụng cơ chế **validated deployment** hoặc hosted staging repo, không biến snapshot repository thành cổng publish release không kiểm soát.
+A `1.0.0-SNAPSHOT` is meant for iteration, with snapshot metadata, timestamped instances, and retention policies. Central Portal SNAPSHOT publishing is a separate mechanism that does not go through the same release validation workflow. To stage a `1.0.0` release before publishing, use **validated deployment** or a hosted staging repo rather than turning a snapshot repository into an uncontrolled release publishing gate.
 
-## 3. Các release gates bắt buộc suy xét
+## 3. Release Gates That Must Be Considered
 
-| Gate | Kiểm tra | Bằng chứng thường lưu |
+| Gate | Checks | Typical Evidence Stored |
 | --- | --- | --- |
 | G0 — Identity | Commit/tag, GAV, version, builder, JDK/Maven/plugin versions | Git SHA, build ID, effective POM |
 | G1 — Build quality | Compile, unit/integration tests, static checks | Test reports, CI job logs |
-| G2 — Artifact set | Main JAR/POM, classifiers, source/Javadoc nếu đích yêu cầu | Bundle listing, artifact manifest |
+| G2 — Artifact set | Main JAR/POM, classifiers, source/Javadoc if target requires | Bundle listing, artifact manifest |
 | G3 — Integrity | SHA-256, file size, GPG signatures, provenance | Digest records, verification logs |
 | G4 — Metadata | POM GAV, dependencies, scopes, parent/BOM, license/SCM/developers | Released POM, policy validation |
-| G5 — Consumer smoke test | Tải đúng GAV từ staging bằng consumer ngoài reactor/cache riêng | Dependency tree, compile/run logs |
-| G6 — Approval | Quyền, security/license policy, release reviewer | Approval ID, policy decisions |
-| G7 — Publication | Kho báo published/promoted, consumer tải public được | Deployment ID, URLs, post-release check |
+| G5 — Consumer smoke test | Resolve exact GAV from staging via consumer outside reactor/clean cache | Dependency tree, compile/run logs |
+| G6 — Approval | Permissions, security/license policy, release reviewer | Approval ID, policy decisions |
+| G7 — Publication | Repository reports published/promoted, consumer downloads publicly | Deployment ID, URLs, post-release check |
 
-Không phải kho nào cũng tự kiểm tất cả gates. Maven Central thường kiểm bundle signatures, checksums và POM requirements; nó không chạy toàn bộ unit/integration tests hoặc đánh giá mọi vulnerability của ứng dụng của bạn. Tổ chức phải áp dụng những kiểm chứng cần thiết trước khi Publish.
+Not every repository checks all gates automatically. Maven Central typically validates bundle signatures, checksums, and POM requirements; it does not run all your unit/integration tests or evaluate every vulnerability in your application. The organization must enforce required verifications before Publish.
 
-### 3.1. Bộ files cần phát hành
+### 3.1. Set of Files to Release
 
-Ví dụ Maven Central cho một library JAR có thể yêu cầu:
+For example, Maven Central for a library JAR may require:
 
 ~~~text
 stage-lib-1.0.0.jar
@@ -130,17 +130,17 @@ stage-lib-1.0.0.jar.sha1
 ...
 ~~~
 
-Trường `...` chỉ biểu thị còn các checksum của những files khác; **không phải tên file thực**. Central yêu cầu MD5/SHA1 checksum files và chấp nhận SHA256/SHA512; Central Publishing Plugin có thể tạo checksums. Những chữ ký `.asc` cần được ký bằng key hợp lệ do publisher quản lý. Mỗi loại kho nội bộ có thể có rules khác nhau; không áp yêu cầu của Central cho mọi Artifactory/Nexus một cách máy móc.
+The `...` indicates checksums for the remaining files; **it is not a literal filename**. Central requires MD5/SHA1 checksum files and accepts SHA256/SHA512; Central Publishing Plugin can generate checksums. The `.asc` signatures must be signed with a valid key managed by the publisher. Internal repositories may have different rules; do not mechanically apply Central's requirements to every Artifactory/Nexus setup.
 
-### 3.2. Maven POM là hợp đồng consumer
+### 3.2. Maven POM Is the Consumer Contract
 
-File JAR đúng không đủ. Published POM cần có đúng GAV và dependency graph: `scope`, `optional`, `exclusions`, version, BOM/parent references. Nếu POM còn `${revision}` chưa resolved hoặc parent riêng không thể tải, consumer có thể fail ngay cả khi JAR bytecode hợp lệ.
+A valid JAR file is not enough. The published POM must have the right GAV and dependency graph: `scope`, `optional`, `exclusions`, versions, parent/BOM references. If the POM still contains an unresolved `${revision}` or an unreachable private parent, consumers can fail even if JAR bytecode is valid.
 
-Dùng `help:effective-pom` để hiểu build producer nhưng phải đọc **POM đã upload** và test consumer ngoài reactor. Với `flatten-maven-plugin` hoặc Maven 4 consumer POM, đừng chỉ kiểm source `pom.xml`.
+Use `help:effective-pom` to understand the producer build, but inspect **the uploaded POM** and test a consumer outside the reactor. With `flatten-maven-plugin` or Maven 4 consumer POMs, do not inspect only the source `pom.xml`.
 
-## 4. Maven lifecycle và repository destination
+## 4. Maven Lifecycle and Repository Destination
 
-Với project `packaging=jar`:
+For a project with `packaging=jar`:
 
 ~~~bash
 mvn -B -ntp clean package
@@ -149,12 +149,12 @@ mvn -B -ntp clean install
 mvn -B -ntp clean deploy
 ~~~
 
-- `package` tạo JAR sau compile/test theo lifecycle.
-- `verify` đến phase verify, chạy goals được bind; không tự bật security scan nếu chưa cấu hình.
-- `install` ghi artifact + POM vào **local Maven repository**.
-- `deploy` upload artifact + POM tới **remote repository** đã khai, hoặc được plugin publishing khác xử lý.
+- `package` creates the JAR after compile/test per lifecycle.
+- `verify` runs through the verify phase, executing bound goals; does not enable security scans unless configured.
+- `install` writes artifact + POM to the **local Maven repository**.
+- `deploy` uploads artifact + POM to the declared **remote repository**, or is handled by another publishing plugin.
 
-Đích của Maven Deploy Plugin thuần thường được xác định bằng:
+The destination for plain Maven Deploy Plugin is typically defined via:
 
 ~~~xml
 <distributionManagement>
@@ -169,9 +169,9 @@ mvn -B -ntp clean deploy
 </distributionManagement>
 ~~~
 
-**`repo.example.invalid` là địa chỉ cố ý không hoạt động**, chỉ minh họa. Không chạy `mvn deploy` bằng nguyên mẫu khi chưa thay đúng endpoint và được cấp quyền.
+**`repo.example.invalid` is an intentionally non-functional address**, purely illustrative. Do not run `mvn deploy` verbatim without replacing it with a real endpoint and having permissions.
 
-Maven thường chọn `repository` cho version release, `snapshotRepository` cho `-SNAPSHOT` khi được khai. ID được tra cứu trong `settings.xml`:
+Maven generally selects `repository` for release versions and `snapshotRepository` for `-SNAPSHOT` when declared. The ID is looked up in `settings.xml`:
 
 ~~~xml
 <servers>
@@ -183,25 +183,25 @@ Maven thường chọn `repository` cho version release, `snapshotRepository` ch
 </servers>
 ~~~
 
-Fragment này đặt **bên trong settings.xml hợp lệ**. Không commit secrets, không đưa token lên command line, không dùng write credential trong consumer job. Repository `<repositories>` hoặc `pluginRepositories` chỉ dùng cho dependency/plugin download, **không thay thế distributionManagement để upload**.
+This fragment goes **inside a valid `settings.xml`**. Never commit secrets, pass tokens on the command line, or use write credentials in consumer jobs. `<repositories>` or `<pluginRepositories>` are only for downloading dependencies/plugins; **they do not replace `distributionManagement` for uploading**.
 
-### 4.1. Deploy Plugin 3.x alternate destination
+### 4.1. Deploy Plugin 3.x Alternate Destination
 
 ~~~bash
 mvn -B -ntp deploy -DaltDeploymentRepository=candidate-stage::https://repo.example.invalid/repository/libs-staging/
 ~~~
 
-Định dạng Deploy Plugin 3.x là `id::url`; bản 2.x cũ có `id::layout::url`, không trộn. ID thực tế khi override phải khớp `settings.servers.server.id`. Lệnh trên **chỉ minh họa syntax**, tuyệt đối không upload tới `.invalid`.
+Deploy Plugin 3.x format is `id::url`; older 2.x used `id::layout::url`—do not mix them. The actual ID when overriding must match `settings.servers.server.id`. The command above **only illustrates syntax**; never upload to `.invalid`.
 
-### 4.2. deployAtEnd không có atomicity
+### 4.2. `deployAtEnd` Does Not Provide Atomicity
 
-Trong multi-module reactor, `maven-deploy-plugin` có `deployAtEnd` để trì hoãn các deployment đến gần cuối build. Tuy nhiên nó **không bảo đảm all-or-nothing**; một phần artifacts có thể đã lên repo trước khi phần khác fail và Maven không rollback tự động. Với nhiều modules liên kết chặt, dùng cohort/bundle feature của kho hoặc một quy trình kiểm tra partial publication.
+In a multi-module reactor, `maven-deploy-plugin` has `deployAtEnd` to defer deployments until near the end of the build. However, it **does not guarantee all-or-nothing atomicity**; some artifacts may already reach the repository before another fails, and Maven does not roll back automatically. For tightly coupled modules, use repository cohort/bundle features or a partial-publication check workflow.
 
-## 5. Lab Java 17: tạo một release candidate có thể kiểm chứng
+## 5. Java 17 Lab: Building a Verifiable Release Candidate
 
-Lab này tạo JAR có GAV `dev.example.release:stage-lib:1.0.0`, JUnit 5 test và một chương trình so SHA-256. Nó có thể **build local** không cần repository manager và token. Upload/promotion chỉ minh họa và yêu cầu môi trường được cho phép.
+This lab creates a JAR with GAV `dev.example.release:stage-lib:1.0.0`, a JUnit 5 test, and a SHA-256 comparison program. It can **build locally** without a repository manager or tokens. Upload/promotion is illustrative only and requires an authorized environment.
 
-### 5.1. Cấu trúc
+### 5.1. Structure
 
 ~~~text
 stage-release-lab/
@@ -213,9 +213,9 @@ stage-release-lab/
     └── CompareReleaseBytes.java
 ~~~
 
-Yêu cầu Maven 3.9.x, JDK 17+, mirror/repository có thể tải plugins và JUnit. Những sample URL `.invalid` khiến deploy remote **không thể chạy nguyên xi**; đây là cách tránh accidental publication.
+Requires Maven 3.9.x, JDK 17+, and a mirror/repository to download plugins and JUnit. The `.invalid` sample URLs prevent remote deploy from **running verbatim**; this avoids accidental publication.
 
-### 5.2. POM đầy đủ cho lab build local
+### 5.2. Complete POM for Local Lab Build
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -289,9 +289,9 @@ Yêu cầu Maven 3.9.x, JDK 17+, mirror/repository có thể tải plugins và J
 </project>
 ~~~
 
-POM này là **runnable để compile/test/package**, nhưng **chưa đủ điều kiện public lên Maven Central**: namespace `dev.example.release` là mẫu, không có xác nhận chủ sở hữu; project metadata, source/Javadoc, signatures chưa được chuẩn bị. Fragment bổ sung cho Central ở mục 8.
+This POM is **runnable to compile/test/package**, yet **not eligible to publish to Maven Central**: the `dev.example.release` namespace is a sample without verified ownership; project metadata, sources/Javadoc, and signatures are not prepared. Supplementary fragments for Central appear in section 8.
 
-### 5.3. Java class chính
+### 5.3. Main Java Class
 
 `src/main/java/dev/example/release/ReleaseGreeting.java`:
 
@@ -339,9 +339,9 @@ class ReleaseGreetingTest {
 }
 ~~~
 
-### 5.5. Build và kiểm tra
+### 5.5. Build and Verify
 
-Từ thư mục `stage-release-lab`:
+From directory `stage-release-lab`:
 
 ~~~bash
 java -version
@@ -351,20 +351,20 @@ java -cp target/classes dev.example.release.ReleaseGreeting
 jar tf target/stage-lib-1.0.0.jar
 ~~~
 
-Với source và dependencies đúng, test log thường có:
+With valid source and dependencies, test logs typically show:
 
 ~~~text
 Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ~~~
 
-Stdout **của riêng chương trình Java** (không gồm Maven log):
+Stdout **of the Java program alone** (excluding Maven logs):
 
 ~~~text
 Release ready, Maven!
 ~~~
 
-Những entries quan trọng trong JAR:
+Important entries inside the JAR:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -372,13 +372,13 @@ dev/example/release/ReleaseGreeting.class
 META-INF/maven/dev.example.release/stage-lib/pom.xml
 ~~~
 
-Archive có thể thêm directory entries và metadata khác. JUnit tests không được đóng vào main JAR. Không chạy `java -jar target/stage-lib-1.0.0.jar` vì POM chưa khai `Main-Class` trong manifest.
+The archive may include directory entries and other metadata. JUnit tests are not packaged into the main JAR. Do not run `java -jar target/stage-lib-1.0.0.jar` because the POM does not declare `Main-Class` in the manifest.
 
-## 6. Java 17: kiểm tra artifact không bị đổi bytes khi promote
+## 6. Java 17: Verifying Artifacts Do Not Change Bytes on Promotion
 
-Mỗi release candidate nên lưu SHA-256. Sau promotion, tải lại file từ **repo đã công bố** và so với staged file hoặc hash được lưu từ staging.
+Each release candidate should record its SHA-256. After promotion, re-download the file from **the published repo** and compare it with the staged file or the hash saved from staging.
 
-Tạo `tools/CompareReleaseBytes.java`:
+Create `tools/CompareReleaseBytes.java`:
 
 ~~~java
 import java.io.InputStream;
@@ -428,36 +428,36 @@ public final class CompareReleaseBytes {
 }
 ~~~
 
-Biên dịch và smoke test tool bằng cách đối chiếu file với chính nó:
+Compile and smoke-test the tool by comparing the file against itself:
 
 ~~~bash
 javac -d target/check-tools tools/CompareReleaseBytes.java
 java -cp target/check-tools CompareReleaseBytes target/stage-lib-1.0.0.jar target/stage-lib-1.0.0.jar
 ~~~
 
-Dòng cuối của stdout **chắc chắn là**:
+The last line of stdout **is guaranteed to be**:
 
 ~~~text
 MATCHING SHA-256: true
 ~~~
 
-Hai dòng SHA-256 phía trước **khác nhau theo bytes của build thực tế**, không có một hash mẫu cố định nên không bịa stdout đầy đủ. **Lệnh same-file chỉ chứng minh chương trình hoạt động, chưa chứng minh repo promotion thành công.**
+The two preceding SHA-256 lines **vary with actual build bytes**; there is no fixed sample hash, so do not fabricate full stdout. **The same-file command only proves the program works, not that repo promotion succeeded.**
 
-Sau publish, tải JAR từ staging và public/release repo bằng cơ chế được phép, rồi chạy:
+After publishing, download the JAR from the staging and public/release repos via authorized mechanisms, then run:
 
 ~~~bash
 java -cp target/check-tools CompareReleaseBytes path/to/staged/stage-lib-1.0.0.jar path/to/published/stage-lib-1.0.0.jar
 ~~~
 
-Nếu repo **move** không giữ bản staging, hãy lưu hash trước khi promote và so với published hash sau đó. Hash khớp giúp xác nhận cùng bytes, nhưng không tự chứng minh authenticity; signature validation là gate riêng.
+If the repo **moves** without keeping the staging copy, save the hash before promotion and compare against the published hash afterward. Matching hashes confirm identical bytes, though they do not by themselves prove authenticity; signature validation is a separate gate.
 
-## 7. Kiểm chứng candidate qua Maven consumer ngoài reactor
+## 7. Verifying the Candidate Through a Maven Consumer Outside the Reactor
 
-Một producer có `BUILD SUCCESS` vẫn có thể phát hành POM sai `scope`, thiếu transitive dependencies hoặc parent không tải được. Cần dùng **consumer project** chỉ khai library GAV từ staging repository.
+A producer with `BUILD SUCCESS` can still publish a POM with wrong `scope`, missing transitive dependencies, or an unreachable parent. Use a **consumer project** declaring only the library GAV from the staging repository.
 
-### 7.1. Consumer POM đầy đủ
+### 7.1. Complete Consumer POM
 
-Tạo một project riêng `stage-consumer/pom.xml`, **không đặt trong producer reactor**:
+Create a separate project `stage-consumer/pom.xml`, **not placed inside the producer reactor**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -496,7 +496,7 @@ Tạo một project riêng `stage-consumer/pom.xml`, **không đặt trong produ
 </project>
 ~~~
 
-Tạo `stage-consumer/src/main/java/dev/example/consumer/ConsumerMain.java`:
+Create `stage-consumer/src/main/java/dev/example/consumer/ConsumerMain.java`:
 
 ~~~java
 package dev.example.consumer;
@@ -514,9 +514,9 @@ public final class ConsumerMain {
 }
 ~~~
 
-### 7.2. Cấu hình nơi đọc candidate
+### 7.2. Configuring Where to Read the Candidate
 
-Với repo private staging, consumer cần repository URL và quyền **read-only**. Đoạn fragment settings sau chỉ minh họa:
+For a private staging repo, the consumer needs the repository URL and **read-only** access. The following settings fragment is illustrative only:
 
 ~~~xml
 <profiles>
@@ -537,64 +537,64 @@ Với repo private staging, consumer cần repository URL và quyền **read-onl
 </activeProfiles>
 ~~~
 
-Ghép fragment này vào một `settings.xml` có root hợp lệ. Nếu repo có auth, khai thêm `server.id=stage-read` với **read token**. Đường repo `.invalid` phải thay bằng nơi được cấp quyền.
+Place this fragment inside a `settings.xml` with a valid root element. If the repo requires auth, also declare `server.id=stage-read` with a **read token**. Replace `.invalid` with an authorized URL.
 
-Trong thư mục `stage-consumer`:
+In directory `stage-consumer`:
 
 ~~~bash
 mvn -B -ntp -s /secure/path/stage-read-settings.xml -Dmaven.repo.local=./.m2-candidate clean compile
 mvn -B -ntp -s /secure/path/stage-read-settings.xml -Dmaven.repo.local=./.m2-candidate org.codehaus.mojo:exec-maven-plugin:3.6.4:java -Dexec.mainClass=dev.example.consumer.ConsumerMain
 ~~~
 
-`-Dmaven.repo.local=./.m2-candidate` dùng cache riêng để tránh Maven vô tình resolve library được `mvn install` trước đó trên máy producer. Lệnh chỉ chạy được sau **upload candidate** tới repository thật và cấu hình settings hợp lệ.
+`-Dmaven.repo.local=./.m2-candidate` uses an isolated cache so Maven does not accidentally resolve a library installed earlier via `mvn install` on the producer machine. The commands can only run after **uploading the candidate** to a real repository and configuring valid settings.
 
-Stdout của consumer khi đúng:
+Expected consumer stdout when correct:
 
 ~~~text
 CONSUMER: Release ready, Maven!
 ~~~
 
-Kiểm thêm dependency graph:
+Also check the dependency graph:
 
 ~~~bash
 mvn -B -ntp -s /secure/path/stage-read-settings.xml -Dmaven.repo.local=./.m2-candidate org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ~~~
 
-Cần thấy `dev.example.release:stage-lib:jar:1.0.0` trong output. Nếu library thực tế có transitive dependencies, consumer phải resolve được chúng; đây là lý do không chỉ test producer compile.
+You should see `dev.example.release:stage-lib:jar:1.0.0` in the output. If a real library has transitive dependencies, the consumer must resolve them too; this is why testing only producer compilation is insufficient.
 
-### 7.3. Central Portal validated bundle chưa public
+### 7.3. Central Portal Validated Bundle Not Yet Public
 
-Khi dùng Central Portal, có **authenticated test download endpoint** cho validated deployment. Nó có thể được cấu hình như một Maven repository kiểm thử trước Publish, nhưng không đồng nghĩa candidate đã tồn tại trên public Central.
+When using Central Portal, there is an **authenticated test download endpoint** for validated deployments. It can be configured as a test Maven repository before Publish, though it does not mean the candidate is already on public Central.
 
-Ví dụ hình dạng endpoint theo docs:
+Endpoint shape per docs:
 
 ~~~text
 https://central.sonatype.com/api/v1/publisher/deployment/<deploymentId>/download/<relativePath>
 ~~~
 
-Đây là mẫu URL với parameters, không phải endpoint cố định để copy nguyên vào POM. Phải cấu hình auth/token, repository và đường tương đối theo Central Publisher API.
+This is a parameterized URL pattern, not a fixed endpoint to copy verbatim into a POM. Auth/tokens, repository configuration, and relative paths must follow the Central Publisher API.
 
-## 8. Maven Central Publisher Portal: cơ chế công bố hiện đại
+## 8. Maven Central Publisher Portal: Modern Publishing Mechanism
 
-Central Portal hỗ trợ `org.sonatype.central:central-publishing-maven-plugin`. Tính đến tháng 11/2026, plugin **0.12.0** được công bố; docs mô tả `extensions=true` và `publishingServerId` để tích hợp lệnh `mvn deploy` với việc tạo/upload bundle. Nó khác Maven Deploy Plugin PUT thuần.
+Central Portal supports `org.sonatype.central:central-publishing-maven-plugin`. As of November 2026, plugin **0.12.0** is published; docs describe `extensions=true` and `publishingServerId` to integrate `mvn deploy` with bundle creation/upload. It differs from plain Maven Deploy Plugin PUT uploads.
 
 ### 8.1. Preconditions
 
-Để phát hành Maven Central, cần:
+To publish to Maven Central, you need:
 
-- Xác minh quyền sở hữu namespace/GAV; đừng dùng groupId ví dụ.
-- POM chính xác với `name`, `description`, project URL, license, developers, SCM và metadata theo Central requirements.
-- Binary JAR, source JAR, Javadoc JAR cho loại packaging cần.
-- GPG/PGP detached signatures `.asc` và checksum files.
-- Release version chưa public, không có `-SNAPSHOT` trong release publishing.
-- Portal user token và quyền publish trong namespace.
-- Pipeline có kiểm thử, scanner/provenance policy của chính project.
+- Verified ownership of the namespace/GAV; do not use example groupIds.
+- Accurate POM with `name`, `description`, project URL, license, developers, SCM, and metadata per Central requirements.
+- Binary JAR, source JAR, Javadoc JAR for applicable packaging types.
+- GPG/PGP detached signatures `.asc` and checksum files.
+- An unpublished release version, no `-SNAPSHOT` in release publishing.
+- Portal user token and publish permissions for the namespace.
+- Pipeline running the project's own tests, scanners/provenance policies.
 
-Central Publishing Plugin **không tự tạo đầy đủ sources/Javadoc JAR, GPG signatures hay các metadata POM bị thiếu**. Nó có thể tạo checksums của deployment bundle. Vì vậy không lấy `mvn deploy` với plugin cấu hình rồi mặc định đã đạt Central requirements.
+Central Publishing Plugin **does not automatically generate complete sources/Javadoc JARs, GPG signatures, or missing POM metadata**. It can generate checksums for the deployment bundle. Therefore, do not run `mvn deploy` with the plugin configured and assume Central requirements are automatically met.
 
-### 8.2. Plugin cấu hình manual Publish
+### 8.2. Manual Publish Plugin Configuration
 
-Fragment `pom.xml` dành cho một **project thực đã chuẩn bị dependencies và metadata**:
+`pom.xml` fragment for a **real project with dependencies and metadata already prepared**:
 
 ~~~xml
 <plugin>
@@ -610,9 +610,9 @@ Fragment `pom.xml` dành cho một **project thực đã chuẩn bị dependenci
 </plugin>
 ~~~
 
-Đặt trong `project/build/plugins`. `autoPublish=false` giữ bước thủ công. `waitUntil=validated` yêu cầu plugin chờ server validation, **không hứa trạng thái PUBLISHED**.
+Place inside `project/build/plugins`. `autoPublish=false` retains the manual step. `waitUntil=validated` tells the plugin to wait for server validation, **not promising `PUBLISHED` status**.
 
-Settings fragment với Portal token:
+Settings fragment with Portal token:
 
 ~~~xml
 <servers>
@@ -624,11 +624,11 @@ Settings fragment với Portal token:
 </servers>
 ~~~
 
-`publishingServerId` phải khớp settings `server.id`. Không ghi token literal trong POM/Git/log. Đừng chạy POM lab `dev.example.release` lên Central vì không sở hữu namespace và chưa đủ metadata.
+`publishingServerId` must match settings `server.id`. Do not write literal tokens in POM/Git/logs. Do not push the lab POM `dev.example.release` to Central since you do not own the namespace and metadata is incomplete.
 
-### 8.3. Thêm sources, Javadoc và GPG theo yêu cầu
+### 8.3. Adding Sources, Javadoc, and GPG as Required
 
-Một project public release thường thêm các Maven plugins sau, **đây là fragments, không phải project standalone**:
+A public release project typically adds these Maven plugins — **these are fragments, not a standalone project**:
 
 ~~~xml
 <plugin>
@@ -669,24 +669,24 @@ Một project public release thường thêm các Maven plugins sau, **đây là
 </plugin>
 ~~~
 
-Cần GPG private key/passphrase được bảo vệ và đúng release identity; các plugins/phase order phải thực sự tạo/attach đúng files. Chạy build rồi **kiểm tra bundle thật**, không chỉ POM cấu hình. Các fragments trên **không tự làm POM lab đủ điều kiện Maven Central**, vẫn phải bổ sung metadata và xác minh namespace.
+You need a protected GPG private key/passphrase matching the release identity; plugins/phase ordering must actually create/attach all expected files. Run the build and **inspect the actual bundle**, not just the POM config. These fragments **do not by themselves make the lab POM eligible for Maven Central**; metadata and namespace verification are still required.
 
-### 8.4. Những trạng thái Central Portal cần hiểu
+### 8.4. Central Portal States to Understand
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `PENDING` | Bundle upload xong, đang chờ xử lý |
-| `VALIDATING` | Server kiểm tra bundle |
-| `VALIDATED` | Checks đã qua; nếu manual thì chờ người có quyền Publish |
-| `PUBLISHING` | Đang phát hành |
-| `PUBLISHED` | Portal đã công bố component lên Central |
-| `FAILED` | Có lỗi; đọc reasons/errors |
+| `PENDING` | Bundle uploaded, waiting for processing |
+| `VALIDATING` | Server validating the bundle |
+| `VALIDATED` | Checks passed; if manual, waiting for an authorized user to Publish |
+| `PUBLISHING` | Publishing in progress |
+| `PUBLISHED` | Portal has published the component to Central |
+| `FAILED` | Error occurred; inspect reasons/errors |
 
-Với `autoPublish=false`, lệnh `mvn deploy` **có thể in BUILD SUCCESS khi state mới là VALIDATED**, như ví dụ trong tài liệu Central. Khi đó người có quyền phải vào Central Portal → Publishing/Deployments và chọn **Publish**. Nếu bundle lỗi, xử lý validation reason; `FAILED` không đồng nghĩa release public.
+With `autoPublish=false`, `mvn deploy` **can print `BUILD SUCCESS` while the state is only `VALIDATED`**, as shown in Central documentation. At that point an authorized user must open Central Portal → Publishing/Deployments and click **Publish**. If the bundle fails, resolve the validation reason; `FAILED` does not mean a public release.
 
-### 8.5. Automatic publishing có điều kiện
+### 8.5. Conditional Automatic Publishing
 
-Khi tổ chức đã có upstream gates và cho phép tự động:
+When the organization already has upstream gates and permits automation:
 
 ~~~xml
 <configuration>
@@ -696,33 +696,33 @@ Khi tổ chức đã có upstream gates và cho phép tự động:
 </configuration>
 ~~~
 
-`autoPublish=true` để portal phát hành sau khi validation thành công. `waitUntil=published` chờ công bố xong; `waitUntil=validated` chỉ chờ validation. **Không bật autoPublish để bypass một manual approval bắt buộc**.
+`autoPublish=true` lets the portal publish automatically after validation succeeds. `waitUntil=published` waits for publication to finish; `waitUntil=validated` only waits for validation. **Never enable `autoPublish` to bypass a mandatory manual approval.**
 
-### 8.6. Drop và immutability
+### 8.6. Drop and Immutability
 
-Central Publisher API hỗ trợ **Drop** những deployment ở state cho phép như `VALIDATED`/`FAILED` chưa public. Nếu cần hỗ trợ lỗi, giữ deployment ID/logs/files theo hướng dẫn support thay vì Drop ngay. Sau khi `PUBLISHED`, Central public releases được coi là immutable; thông thường không xóa/overwrite như chỉnh một file ở FTP.
+Central Publisher API supports **Drop** for deployments in eligible states like `VALIDATED`/`FAILED` prior to publication. If you need support troubleshooting an error, keep the deployment ID/logs/files per support guidance instead of immediately dropping. Once `PUBLISHED`, Central public releases are treated as immutable; you generally cannot delete/overwrite them like editing a file on FTP.
 
-### 8.7. OSSRH đã sunset
+### 8.7. OSSRH Has Sunset
 
-Dịch vụ **OSSRH legacy đã chấm dứt vào 30/06/2025**. Các hướng dẫn cũ “oss.sonatype.org → Close staging → Release” không còn là quy trình mặc định cho Maven Central.
+The **legacy OSSRH service shut down on June 30, 2025**. Old guides saying "oss.sonatype.org → Close staging → Release" are no longer the default workflow for Maven Central.
 
-Sonatype có **OSSRH Staging API compatibility service**, mô phỏng **một phần** API Nexus Repository 2 cho các plugin legacy như `nexus-staging-maven-plugin`. Đây là lớp tương thích dẫn về Central Portal, không phải OSSRH cũ. Có thể có bước close/manual upload riêng tùy plugin; không dùng endpoints/tokens OSSRH cũ nếu docs yêu cầu Portal user token.
+Sonatype provides an **OSSRH Staging API compatibility service**, emulating **part** of the Nexus Repository 2 API for legacy plugins like `nexus-staging-maven-plugin`. This is a compatibility shim routing to Central Portal, not the old OSSRH. Separate close/manual upload steps may apply depending on plugin; do not use old OSSRH endpoints/tokens when docs require a Portal user token.
 
-### 8.8. SNAPSHOT publishing
+### 8.8. SNAPSHOT Publishing
 
-Central Portal hỗ trợ snapshots qua endpoint/cơ chế riêng; docs có URL:
+Central Portal supports snapshots through a dedicated endpoint/mechanism; docs list the URL:
 
 ~~~text
 https://central.sonatype.com/repository/maven-snapshots/
 ~~~
 
-SNAPSHOT có retention và không qua cùng release validation guarantees. Không dùng nó làm nơi vĩnh viễn chứng minh `1.0.0` đã duyệt.
+SNAPSHOTs have retention policies and do not go through the same release validation guarantees. Never use them as permanent proof that `1.0.0` was approved.
 
-## 9. Nexus Repository: staging theo hosted repositories và tags
+## 9. Nexus Repository: Staging with Hosted Repositories and Tags
 
-Nexus Repository có tính năng **Staging** cho editions/entitlements phù hợp. Sonatype docs mô tả các thành phần **hosted repositories**, **component tags** và **REST endpoints** phục vụ promotion.
+Nexus Repository provides a **Staging** feature for appropriate editions/entitlements. Sonatype docs describe **hosted repositories**, **component tags**, and **REST endpoints** for promotion.
 
-Một mô hình:
+One model:
 
 ~~~text
 libs-staging (hosted)
@@ -745,25 +745,25 @@ libs-release (hosted)
 consumer via release/group URL
 ~~~
 
-Những điểm phải xác minh trước khi triển khai:
+Items to verify before implementing:
 
-1. Edition/entitlement/version Nexus thực có Staging feature không.
-2. Repo staged có bị vô tình đưa vào group public/readable không.
-3. API/role có đủ quyền tag/move/copy/discard không.
-4. Policies target (snapshot/release, redeploy forbidden) phù hợp GAV.
-5. Promotion có bao gồm main artifact, POM, classifiers và metadata cần thiết không.
-6. Hash/bằng chứng release có thể đối chiếu trước và sau.
-7. Có audit logs/approver và rollback strategy không.
+1. Does the actual Nexus edition/entitlement/version include the Staging feature?
+2. Is the staged repo accidentally included in a public/readable group?
+3. Do APIs/roles have permissions to tag/move/copy/discard?
+4. Do target policies (snapshot/release, redeploy forbidden) match the GAV?
+5. Does promotion include the main artifact, POM, classifiers, and required metadata?
+6. Can release hashes/evidence be verified before and after?
+7. Are audit logs/approver records and a rollback strategy in place?
 
-**Không tự giả định mọi Nexus Repository 3 có UI Close/Release giống Nexus Repository Manager 2 hoặc OSSRH cũ.** Những hướng dẫn `nexus-staging-maven-plugin` thường gắn với Nexus 2 API/OSSRH; phải phân biệt với Nexus Staging tính năng mới và Central Portal.
+**Do not assume every Nexus Repository 3 instance has Close/Release UI like Nexus Repository Manager 2 or legacy OSSRH.** Tutorials using `nexus-staging-maven-plugin` usually target the Nexus 2/OSSRH API; distinguish those from newer Nexus Staging features and Central Portal.
 
-Nếu instance Nexus không có Staging entitlement, có thể tự tổ chức **hai hosted repositories** và gate riêng nhưng không được gọi đó là transaction promotion tự động; phải kiểm tra product capabilities thực tế.
+If a Nexus instance lacks the Staging entitlement, you can organize **two separate hosted repositories** and a gate, but do not call that an automatic transactional promotion; verify actual product capabilities.
 
-## 10. JFrog Artifactory: Build Promotion khác Maven deploy
+## 10. JFrog Artifactory: Build Promotion vs. Maven Deploy
 
-Artifactory lưu artifacts và có cơ chế **Build-info** ghi identity build (name + number), artifacts và dependencies liên quan. Sau verify, có thể **promote build** sang target repository.
+Artifactory stores artifacts and has a **Build-info** mechanism recording build identity (name + number), artifacts, and related dependencies. After verification, you can **promote the build** to the target repository.
 
-Ví dụ identity minh họa:
+Illustrative identity example:
 
 ~~~text
 Build name   : stage-lib-release
@@ -772,47 +772,47 @@ Source repo  : libs-staging-local
 Target repo  : libs-release-local
 ~~~
 
-Lệnh JFrog CLI khi build-info thật đã tồn tại, server đã cấu hình và người dùng được phép:
+JFrog CLI commands when real build-info already exists, server is configured, and user is authorized:
 
 ~~~bash
 jf rt build-promote stage-lib-release 246 libs-release-local --dry-run
 jf rt build-promote stage-lib-release 246 libs-release-local --copy
 ~~~
 
-`--dry-run` xem scope trước; `--copy` giữ source artifacts, còn mặc định CLI thường **move**. Không chạy operation thật trên repo không thuộc quyền hoặc khi chưa có approval.
+`--dry-run` previews scope; `--copy` preserves source artifacts, whereas the CLI default typically **moves** them. Never run real operations on unauthorized repos or without approval.
 
-### 10.1. Vì sao phải có build-info?
+### 10.1. Why Is Build-Info Required?
 
-`mvn deploy` có thể upload POM/JAR vào Artifactory, nhưng **không tự bảo đảm published build-info đã tồn tại** theo format mà Build Promotion cần. JFrog CLI/CI integrations hoặc REST workflow phải ghi build-info, đảm bảo artifact membership đúng. Nếu lệnh `jf rt bpr` báo build not found, kiểm tra build name/number và build-info, không tự đổi GAV hay overwrite file.
+`mvn deploy` can upload POM/JAR to Artifactory, yet **does not automatically guarantee published build-info exists** in the format Build Promotion expects. JFrog CLI/CI integrations or REST workflows must record build-info, ensuring exact artifact membership. If `jf rt bpr` reports build not found, inspect build name/number and build-info rather than changing the GAV or overwriting files.
 
-### 10.2. Copy/move không phải lúc nào là toàn bộ release
+### 10.2. Copy/Move Is Not Always the Entire Release
 
-Cần kiểm tra những files build-info liên kết: JAR/POM, source/Javadoc JAR, checksums/classifiers. Promotion chỉ được phép công bố những files chính xác thuộc release candidate. Nếu upload POM ngoài build-info và promotion bỏ sót, consumer có thể thất bại.
+Check all files linked by build-info: JAR/POM, source/Javadoc JARs, checksums/classifiers. Promotion must publish only the exact files belonging to the release candidate. If a POM was uploaded outside build-info and missed by promotion, consumers can fail.
 
-### 10.3. Phân biệt Build Promotion và Release Lifecycle Management
+### 10.3. Distinguishing Build Promotion and Release Lifecycle Management
 
-**Build Promotion** là thao tác build-info → target repository; **Release Lifecycle Management (RLM) / Release Bundle v2** là luồng sản phẩm khác. JFrog đã thông báo deprecation của RLM từ **31/07/2026** và mốc EOL dự kiến **31/01/2028**. Vì vậy quy trình mới cần xem roadmap hiện tại, không dùng RLM API chỉ vì một tutorial cũ. Build Promotion CLI/REST vẫn cần kiểm tra theo docs/edition hiện hành.
+**Build Promotion** moves/copies build-info → target repository; **Release Lifecycle Management (RLM) / Release Bundle v2** is a different product workflow. JFrog announced RLM deprecation starting **July 31, 2026** with expected EOL on **January 31, 2028**. Therefore new workflows should consult the current roadmap rather than using RLM APIs merely because of an old tutorial. Build Promotion CLI/REST should still be checked against current edition docs.
 
-## 11. Bảng chọn cơ chế kho đích
+## 11. Target Repository Mechanism Selection Table
 
-| Kho đích | Stage | Verify | Công bố cuối |
+| Target Repository | Stage | Verify | Final Publication |
 | --- | --- | --- | --- |
-| Maven Central Portal | Upload bundle bằng Central plugin/Publisher API | Portal validation + team gates | Manual Publish hoặc autoPublish |
-| Nexus Staging | Hosted staged repo + component tags | Repo rules/CI/consumer | Promote/move qua Nexus API |
-| Artifactory | Maven uploads + published build-info | Policy/Xray (nếu có) + consumer | `jf rt build-promote` / REST |
-| Hosted Maven repo không staging | Có thể không có stage độc lập | Pre-deploy gates là bắt buộc | `mvn deploy` trực tiếp |
-| Central SNAPSHOT | Upload snapshot riêng | Không có release validation như stable | Snapshot available, có thể cleanup |
+| Maven Central Portal | Upload bundle via Central plugin/Publisher API | Portal validation + team gates | Manual Publish or `autoPublish` |
+| Nexus Staging | Hosted staged repo + component tags | Repo rules/CI/consumer | Promote/move via Nexus API |
+| Artifactory | Maven uploads + published build-info | Policy/Xray (if any) + consumer | `jf rt build-promote` / REST |
+| Hosted Maven repo without staging | May lack an independent stage | Pre-deploy gates are mandatory | Direct `mvn deploy` |
+| Central SNAPSHOT | Dedicated snapshot upload | No release validation like stable | Snapshot available, subject to cleanup |
 
-Một pipeline có thể phối hợp: candidate nội bộ → QA → Central Portal. Nhưng Central Portal vẫn cần GPG/POM/checksum requirements và Publish; **promote ở Artifactory không có nghĩa artifact tự xuất hiện trên Maven Central**.
+A pipeline can combine stages: internal candidate → QA → Central Portal. However, Central Portal still requires GPG/POM/checksums and Publish; **promoting in Artifactory does not automatically make an artifact appear on Maven Central**.
 
-## 12. Thiết kế CI và quyền hạn
+## 12. CI Design and Permissions
 
-Mô hình các jobs:
+Job pipeline model:
 
 ~~~text
 build-candidate
   -> unit/integration/static checks
-  -> attach source/Javadoc/signatures (nếu cần)
+  -> attach source/Javadoc/signatures (if needed)
   -> record build ID + SHA-256 + source commit
   -> stage-upload
   -> server-validation
@@ -825,195 +825,196 @@ build-candidate
   -> release evidence
 ~~~
 
-### 12.1. Tách read/write/publish roles
+### 12.1. Separating Read/Write/Publish Roles
 
-- Build job: quyền **read** dependencies/plugins.
-- Stage job: quyền upload candidate, không cần quyền public release.
-- QA job: quyền đọc staging, không có production write token.
-- Approver/publish job: quyền publish/promote theo protected environment.
-- Consumer verify job: read-only đúng repository public.
+- Build job: **read** access to dependencies/plugins.
+- Stage job: permission to upload candidate, no public release permission.
+- QA job: read access to staging, no production write token.
+- Approver/publish job: publish/promote permission under a protected environment.
+- Consumer verify job: read-only access to the exact public repository.
 
-Không cung cấp release token cho pull request từ fork hoặc branch chưa tin cậy. Dùng CI secrets manager và masked/protected variables. `settings.xml` của Maven chứa server IDs/credentials và phải được cấp ở runtime; không commit password/token vào source POM hoặc logs.
+Never expose release tokens to pull requests from forks or untrusted branches. Use a CI secrets manager and masked/protected variables. Maven `settings.xml` holds server IDs/credentials and must be supplied at runtime; never commit passwords/tokens to source POMs or logs.
 
-### 12.2. Multi-module và partial publish
+### 12.2. Multi-Module and Partial Publish
 
-`maven-deploy-plugin:deployAtEnd=true` giúp trì hoãn các uploads, nhưng không tạo atomic transaction. Một module có thể đã public trước khi module kế tiếp fail. Nếu release nhiều GAV cần đồng bộ, sử dụng bundle/cohort functionality của repo và kiểm tra trạng thái của **toàn bộ** artifact set trước khi mở quyền đọc.
+`maven-deploy-plugin:deployAtEnd=true` defers uploads, but does not create an atomic transaction. One module may become public before the next module fails. When releasing multiple synchronized GAVs, use repository bundle/cohort functionality and verify the status of the **entire** artifact set before opening read access.
 
-### 12.3. Provenance và release evidence
+### 12.3. Provenance and Release Evidence
 
-Lưu:
-- Git commit/tag và release approver.
+Record:
+
+- Git commit/tag and release approver.
 - Build ID, builder image, JDK/Maven/plugin versions.
-- GAV của tất cả modules và attachment list.
-- Hashes trước và sau publish.
-- GPG key fingerprint (không lưu private key).
-- Test/security/license reports và SBOM nếu policy yêu cầu.
+- GAVs of all modules and attachment list.
+- Hashes before and after publishing.
+- GPG key fingerprint (never store the private key).
+- Test/security/license reports and SBOM if required by policy.
 - Deployment ID, server validation state, target repo URL.
-- Independent consumer test logs và thời điểm Published.
-- Quyết định xử lý nếu gate FAIL.
+- Independent consumer test logs and Published timestamp.
+- Remediation decision if a gate FAILs.
 
-**`BUILD SUCCESS` đơn lẻ không thể thay thế những bằng chứng này.**
+**A standalone `BUILD SUCCESS` cannot substitute for this evidence.**
 
-## 13. Xử lý trường hợp thất bại
+## 13. Handling Failures
 
-### 13.1. Candidate bị từ chối trước publish
+### 13.1. Candidate Rejected Before Publish
 
-- Central Portal: xem `FAILED` reasons, hoặc Drop `VALIDATED` candidate không muốn phát hành theo quyền/policy. Khi cần support, giữ bằng chứng thay vì Drop ngay.
-- Nexus: discard candidate/tag theo staging workflow được cấp quyền.
-- Artifactory: loại staged artifacts và/hoặc build-info theo policy; **xóa build-info không tự xóa binaries**.
-- Hosted repo không stage: upload có thể đã visible, phải đánh giá consumers trước khi định xóa.
+- Central Portal: inspect `FAILED` reasons, or Drop a `VALIDATED` candidate you do not want to release per permissions/policy. When support is needed, preserve evidence rather than dropping immediately.
+- Nexus: discard candidate/tag per authorized staging workflow.
+- Artifactory: remove staged artifacts and/or build-info per policy; **deleting build-info does not automatically delete binaries**.
+- Non-staged hosted repo: the upload may already be visible; assess consumers before deciding to delete.
 
-Sửa lỗi rồi build **candidate/version mới** nếu artifact content thay đổi; không chỉnh một artifact đã được duyệt rồi bỏ qua QA.
+Fix the issue and build a **new candidate/version** if artifact content changes; never modify an approved artifact and skip QA.
 
-### 13.2. Đã công bố lên Maven Central nhưng phát hiện bug
+### 13.2. Published to Maven Central But a Bug Is Found
 
-Maven Central duy trì release immutability. Thông thường phát hành version mới (ví dụ `1.0.1`) rồi thông báo, chứ không ghi đè/xóa `1.0.0`. Với sự cố bảo mật nghiêm trọng, tuân theo security/advisory support process.
+Maven Central enforces release immutability. Normally release a new version (e.g., `1.0.1`) and announce it, rather than overwriting/deleting `1.0.0`. For severe security incidents, follow the security/advisory support process.
 
-### 13.3. Promotion partial fail
+### 13.3. Partial Promotion Failure
 
-Nếu một operation hoặc batch nhiều repositories fail giữa chừng, có thể một số files đã tồn tại ở target. Xác minh **từng GAV/file/hash** trước khi retry, tránh duplicate conflict. Không blind retry một deployment mơ hồ khi release repo cấm overwrite.
+If an operation or multi-repository batch fails mid-way, some files may already exist in the target. Verify **each GAV/file/hash** before retrying to avoid duplicate conflicts. Never blindly retry an ambiguous deployment when the release repo forbids overwrites.
 
-## 14. Lỗi phổ biến và cách điều tra
+## 14. Common Errors and Investigation Steps
 
-**1. `mvn deploy` thành công nhưng Central chưa công khai:** Với `autoPublish=false`, state có thể chỉ `VALIDATED`. Vào Central Portal Deployments xác nhận publish. Đừng chỉ dựa vào Maven `BUILD SUCCESS`.
+**1. `mvn deploy` succeeds yet Central is not public:** With `autoPublish=false`, the state may still be `VALIDATED`. Open Central Portal Deployments to confirm Publish. Do not rely solely on Maven `BUILD SUCCESS`.
 
-**2. Portal `FAILED` ở validation:** Kiểm tra namespace permission, POM required fields, sources/Javadoc, GPG .asc, checksums và version đã công bố. Không bật autoPublish để bỏ validation, vì không có cơ chế bypass như vậy.
+**2. Portal `FAILED` at validation:** Check namespace permissions, required POM fields, sources/Javadoc, GPG `.asc`, checksums, and whether the version is already published. Do not enable `autoPublish` expecting to bypass validation, as no such bypass exists.
 
-**3. `1.0.0` đã tồn tại/HTTP 409:** Release immutable hoặc duplicate component. Tạo version mới, không tự bật redeploy trên public repo.
+**3. `1.0.0` already exists / HTTP 409:** Release immutability or duplicate component. Create a new version; do not enable redeploy on public repos.
 
-**4. `401` hoặc `403` khi deploy:** Sai `server.id`, token hết hạn, thiếu quyền hoặc endpoint/policy sai. Xác định chính xác repository ID sau CLI overrides và settings được CI load; không log token.
+**4. `401` or `403` on deploy:** Wrong `server.id`, expired token, missing permission, or wrong endpoint/policy. Identify the exact repository ID after CLI overrides and the settings loaded by CI; never log tokens.
 
-**5. Maven báo missing distributionManagement:** `<repositories>` chỉ dùng download, không chọn deploy target. Khai `distributionManagement` hoặc alternative repository hợp lệ.
+**5. Maven reports missing `distributionManagement`:** `<repositories>` is only for downloading, not selecting a deploy target. Declare `distributionManagement` or a valid alternate repository.
 
-**6. Upload vào group/proxy URL:** Những kho này thường chỉ để đọc. Cần hosted write endpoint hoặc product-specific virtual deploy mechanism.
+**6. Uploading to a group/proxy URL:** These repositories are typically read-only. Use a hosted write endpoint or product-specific virtual deploy mechanism.
 
-**7. Staging bị public trước approval:** Kiểm tra group/virtual repo đang expose staging và anonymous read access, không chỉ tên repository.
+**7. Staging becomes public before approval:** Check group/virtual repos exposing staging and anonymous read access, not just the repository name.
 
-**8. Nexus không có Close/Release:** Có thể dùng Nexus 3 edition không có Staging entitlement, hoặc tutorial đang mô tả Nexus 2/OSSRH cũ.
+**8. Nexus has no Close/Release:** You may be running a Nexus 3 edition without Staging entitlement, or following a tutorial for legacy Nexus 2/OSSRH.
 
-**9. Artifactory Build Promotion không tìm được build:** Kiểm tra build-info published, build name/build number, permission và source repository.
+**9. Artifactory Build Promotion cannot find the build:** Check that build-info was published, build name/number, permissions, and source repository.
 
-**10. JAR public đúng tên nhưng khác staged SHA-256:** Có thể build lại, artifact cache cũ, sai GAV/path hoặc incomplete promotion. Dừng xác nhận release cho đến khi đối chiếu bytes.
+**10. Public JAR has the right name but differs from staged SHA-256:** May indicate a rebuild, stale artifact cache, wrong GAV/path, or incomplete promotion. Halt release confirmation until bytes are reconciled.
 
-**11. Consumer thiếu dependency:** POM public thiếu transitive metadata, parent/BOM unresolved, scope/exclusion sai. Test consumer trên repository/cache độc lập; không dùng local `mvn install` che lỗi.
+**11. Consumer missing dependencies:** Published POM lacks transitive metadata, unresolved parent/BOM, or wrong scope/exclusions. Test the consumer against an independent repository/cache; do not mask errors with local `mvn install`.
 
-**12. SNAPSHOT biến mất:** Snapshot có retention policy, không dùng làm archival proof của stable release.
+**12. SNAPSHOT disappeared:** Snapshots have retention policies; never use them as archival proof of a stable release.
 
-**13. Maven Central đã `PUBLISHED` nhưng search chưa thấy:** Search indexing/mirrors có thể chậm. Kiểm tra download qua repository URL/Maven consumer thay vì chỉ search UI.
+**13. Maven Central shows `PUBLISHED` but search cannot find it:** Search indexing/mirrors may lag. Test downloading directly via repository URL/Maven consumer instead of relying only on search UI.
 
-**14. Signature verify fail:** Kiểm tra public key/fingerprint, file bytes sau upload và ký đúng POM/JAR; đừng bỏ qua signature requirement để làm pipeline xanh.
+**14. Signature verification fails:** Check public key/fingerprint, file bytes after upload, and proper signing of POM/JAR; never skip signature requirements just to make the pipeline green.
 
-**15. Missing sources/Javadoc:** Plugin attach goal chưa chạy, release profile thiếu hoặc bundle collect khác dự kiến. Inspect bundle thực, không chỉ đọc plugin configuration.
+**15. Missing sources/Javadoc:** Attach plugin goal did not run, release profile missing, or bundle collection differed from expectations. Inspect the actual bundle rather than just reading plugin config.
 
-**16. Build lại sau QA làm thay bytes:** Đó là candidate khác, phải kiểm tra lại; dùng server-side promotion khi có thể.
+**16. Rebuilding after QA changes bytes:** That produces a different candidate and must be re-verified; use server-side promotion whenever possible.
 
-**17. CI có quyền deploy ở laptop nhưng không ở runner:** Runner dùng settings/identity khác, protected secrets không được inject, branch không đủ quyền hoặc network proxy khác. Kiểm tra CI runtime chứ không in secret.
+**17. CI can deploy from a laptop but fails on the runner:** Runner uses different settings/identity, protected secrets are not injected, branch lacks permission, or network proxy differs. Inspect CI runtime without printing secrets.
 
-**18. Lỗi mạng/TLS/timeout:** Không tắt certificate validation hoặc retry bừa; xác minh endpoint, CA chain, JDK truststore, proxy, service health và trạng thái upload trước đó.
+**18. Network/TLS/timeout errors:** Never disable certificate validation or retry blindly; verify endpoint, CA chain, JDK truststore, proxy, service health, and prior upload state.
 
-**19. Public release gặp bug nhưng không thể rollback:** Đây là đặc tính immutable release. Remediate bằng version mới/advisory chứ không hứa overwrite/delete thành công.
+**19. Public release has a bug and cannot be rolled back:** This is an inherent property of immutable releases. Remediate with a new version/advisory rather than promising overwrite/deletion will succeed.
 
-## 15. Bài tập có đáp án
+## 15. Exercises with Answers
 
-**A.** `mvn deploy` với Central plugin `autoPublish=false` trả BUILD SUCCESS. Có đủ điều kiện nói đã public chưa?
+**A.** `mvn deploy` with Central plugin `autoPublish=false` returns `BUILD SUCCESS`. Is that sufficient to say it is public?
 
-**Đáp án:** chưa. Kiểm tra deployment state; `VALIDATED` là chờ Publish, `PUBLISHED` mới là công bố.
+**Answer:** No. Check the deployment state; `VALIDATED` awaits Publish, while `PUBLISHED` means published.
 
-**B.** Vì sao không nên build lại file JAR sau khi đã test trên staging?
+**B.** Why should you not rebuild the JAR after testing it in staging?
 
-**Đáp án:** bytes có thể đổi; consumer sẽ nhận artifact chưa qua đúng gates. Promote cùng bytes hoặc kiểm lại candidate mới.
+**Answer:** Bytes can change; consumers would receive an artifact that did not pass the exact gates. Promote the same bytes or re-verify the new candidate.
 
-**C.** `1.0.0-RC1` upload thẳng Central có tự private không?
+**C.** Does uploading `1.0.0-RC1` directly to Central automatically keep it private?
 
-**Đáp án:** không; tên RC không tạo staging state. Kho và thao tác Publish mới quyết định.
+**Answer:** No; the `RC` name does not create a staging state. The repository and Publish operation determine visibility.
 
-**D.** Portal validation có thay thế unit tests không?
+**D.** Does Portal validation replace unit tests?
 
-**Đáp án:** không. Nó kiểm rules/artifact metadata; publisher phải test code.
+**Answer:** No. It checks rules/artifact metadata; the publisher must test the code.
 
-**E.** Nexus Repository instance nào cũng hỗ trợ staging API mới không?
+**E.** Does every Nexus Repository instance support the new staging API?
 
-**Đáp án:** không. Kiểm tra edition/entitlement, version và API được bật.
+**Answer:** No. Verify edition/entitlement, version, and enabled APIs.
 
-**F.** `jf rt build-promote` cần gì ngoài JAR?
+**F.** What does `jf rt build-promote` need besides the JAR?
 
-**Đáp án:** build-info hợp lệ, build identity, target repo và quyền promotion.
+**Answer:** Valid build-info, build identity, target repo, and promotion permissions.
 
-**G.** Ý nghĩa của JFrog `--copy`?
+**G.** What is the effect of JFrog `--copy`?
 
-**Đáp án:** copy artifacts sang target và giữ source, thay vì move như default thường dùng.
+**Answer:** Copies artifacts to the target while keeping the source, instead of moving them as is the common default.
 
-**H.** Vì sao consumer test nên dùng cache Maven riêng?
+**H.** Why should consumer tests use an isolated Maven cache?
 
-**Đáp án:** tránh dùng library đã cài local từ source producer, bảo đảm resolve từ staging repo.
+**Answer:** To avoid picking up a library installed locally from the producer source, ensuring resolution comes from the staging repo.
 
-**I.** `MATCHING SHA-256: true` chứng minh nguồn gốc người phát hành không?
+**I.** Does `MATCHING SHA-256: true` prove the publisher's identity?
 
-**Đáp án:** không. Nó chỉ so bytes/hash; authenticity cần chữ ký và trust policy.
+**Answer:** No. It only compares bytes/hashes; authenticity requires signatures and trust policy.
 
-**J.** `deployAtEnd` có làm multi-module deploy atomic không?
+**J.** Does `deployAtEnd` make multi-module deploy atomic?
 
-**Đáp án:** không. Nó chỉ trì hoãn deployment, không bảo đảm rollback toàn bộ.
+**Answer:** No. It only defers deployment and does not guarantee full rollback.
 
-**K.** Public release có bug thì overwrite `1.0.0`?
+**K.** If a public release has a bug, should you overwrite `1.0.0`?
 
-**Đáp án:** không theo immutable policy; phát hành version mới và thông báo consumers.
+**Answer:** No, per immutability policy; release a new version and notify consumers.
 
-**L.** Central Publishing Plugin tự sinh POM metadata/licenses và GPG signatures đầy đủ không?
+**L.** Does Central Publishing Plugin automatically generate complete POM metadata/licenses and GPG signatures?
 
-**Đáp án:** không. Project phải cung cấp POM metadata, source/Javadoc và GPG ký theo requirements.
+**Answer:** No. The project must supply POM metadata, source/Javadoc, and GPG signatures per requirements.
 
-**M.** Artifactory RLM và Build Promotion có giống nhau không?
+**M.** Are Artifactory RLM and Build Promotion the same thing?
 
-**Đáp án:** không; build-info promotion là một workflow, RLM/Release Bundle là sản phẩm/luồng khác và đã có thông báo deprecation.
+**Answer:** No; build-info promotion is one workflow, while RLM/Release Bundle is a separate product/flow with an announced deprecation.
 
-**N.** `mvn install` thành công chứng minh remote staging đã có artifact?
+**N.** Does a successful `mvn install` prove remote staging has the artifact?
 
-**Đáp án:** không. Install chỉ ghi vào local Maven repository.
+**Answer:** No. Install only writes to the local Maven repository.
 
-**O.** Nếu `PUBLISHED` nhưng chưa search thấy artifact, phải làm gì?
+**O.** If `PUBLISHED` yet the artifact does not appear in search, what should you do?
 
-**Đáp án:** kiểm tra trạng thái Portal, repository download và Maven consumer; có thể có độ trễ indexing.
+**Answer:** Check Portal status, direct repository download, and Maven consumer; indexing may have latency.
 
-## 16. Checklist release
+## 16. Release Checklist
 
-- [ ] GAV và commit/tag được xác định rõ.
-- [ ] Đúng Maven/JDK/plugin versions và dependency resolution.
-- [ ] `mvn clean verify` cùng required scans/tests đã chạy.
-- [ ] Candidate JAR, POM, sources/Javadoc/classifiers đầy đủ theo kho đích.
+- [ ] GAV and commit/tag clearly identified.
+- [ ] Correct Maven/JDK/plugin versions and dependency resolution.
+- [ ] `mvn clean verify` plus required scans/tests executed.
+- [ ] Candidate JAR, POM, sources/Javadoc/classifiers complete per target repository.
 - [ ] POM metadata/parent/BOM/transitive dependency graph usable.
-- [ ] Signatures/checksums và SHA-256 đã được lưu.
-- [ ] Staging không vô tình mở public read trước approval.
-- [ ] Server-side validation đạt, errors đã xử lý.
-- [ ] Consumer độc lập test từ staging và cache riêng.
-- [ ] Security, SBOM, license, provenance gates theo policy.
-- [ ] Người duyệt/CI environment tách quyền từ build và upload.
-- [ ] Central `VALIDATED` được phân biệt với `PUBLISHED`.
-- [ ] Nexus staging entitlement và promotion API đã xác minh.
-- [ ] JFrog build-info và copy/move semantics đã xác minh.
-- [ ] Không coi `deployAtEnd` là atomic transaction.
-- [ ] Không rebuild candidate đã QA để làm release.
-- [ ] Published GAV, POM, JAR và hashes được đối chiếu.
-- [ ] Public consumer resolve/download thực sự thành công.
-- [ ] Ghi release evidence và có kế hoạch version mới nếu phát hiện lỗi.
-- [ ] Không chứa release token/private keys trong source hoặc logs.
+- [ ] Signatures/checksums and SHA-256 recorded.
+- [ ] Staging not accidentally exposed to public read before approval.
+- [ ] Server-side validation passed, errors resolved.
+- [ ] Independent consumer tested from staging with an isolated cache.
+- [ ] Security, SBOM, license, provenance gates meet policy.
+- [ ] Approver/CI environment permissions separated from build and upload.
+- [ ] Central `VALIDATED` distinguished from `PUBLISHED`.
+- [ ] Nexus staging entitlement and promotion API verified.
+- [ ] JFrog build-info and copy/move semantics verified.
+- [ ] `deployAtEnd` not treated as an atomic transaction.
+- [ ] QA-verified candidate not rebuilt for release.
+- [ ] Published GAV, POM, JAR, and hashes reconciled.
+- [ ] Public consumer resolve/download actually verified.
+- [ ] Release evidence recorded and a new-version plan ready if bugs appear.
+- [ ] No release tokens/private keys in source or logs.
 
-## 17. Nguồn tham khảo
+## 17. References
 
-1. [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): package, verify, install, deploy.
-2. [Maven Deploy Plugin — Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html): distributionManagement và upload.
-3. [Maven Deploy Plugin — deploy:deploy](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-mojo.html): deployAtEnd không bảo đảm atomicity, alternate repository.
+1. [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `package`, `verify`, `install`, `deploy`.
+2. [Maven Deploy Plugin — Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html): `distributionManagement` and upload.
+3. [Maven Deploy Plugin — deploy:deploy](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-mojo.html): `deployAtEnd` does not guarantee atomicity, alternate repository.
 4. [Maven Settings](https://maven.apache.org/settings.html): server IDs, credentials, mirrors.
-5. [Maven Central — Publishing with the Maven Plugin](https://central.sonatype.org/publish/publish-portal-maven/): Central plugin 0.12.0, autoPublish, waitUntil.
-6. [Maven Central — Publisher API](https://central.sonatype.org/publish/publish-portal-api/): PENDING/VALIDATING/VALIDATED/PUBLISHING/PUBLISHED/FAILED, manual Publish/Drop và validated test endpoints.
-7. [Maven Central — Requirements](https://central.sonatype.org/publish/requirements/): POM metadata, sources/Javadoc, GPG và checksums.
-8. [Maven Central — Immutability](https://central.sonatype.org/publish/requirements/immutability/): không overwrite public releases.
-9. [Maven Central — SNAPSHOT Publishing](https://central.sonatype.org/publish/publish-portal-snapshots/): riêng snapshot lifecycle.
-10. [Maven Central — OSSRH Staging API Compatibility](https://central.sonatype.org/publish/publish-portal-ossrh-staging-api/): API compatibility và migration.
-11. [Maven Central — OSSRH Sunset](https://central.sonatype.org/news/20250326_ossrh_sunset/): OSSRH EOL 30/06/2025.
+5. [Maven Central — Publishing with the Maven Plugin](https://central.sonatype.org/publish/publish-portal-maven/): Central plugin 0.12.0, `autoPublish`, `waitUntil`.
+6. [Maven Central — Publisher API](https://central.sonatype.org/publish/publish-portal-api/): `PENDING`/`VALIDATING`/`VALIDATED`/`PUBLISHING`/`PUBLISHED`/`FAILED`, manual Publish/Drop, and validated test endpoints.
+7. [Maven Central — Requirements](https://central.sonatype.org/publish/requirements/): POM metadata, sources/Javadoc, GPG, and checksums.
+8. [Maven Central — Immutability](https://central.sonatype.org/publish/requirements/immutability/): do not overwrite public releases.
+9. [Maven Central — SNAPSHOT Publishing](https://central.sonatype.org/publish/publish-portal-snapshots/): dedicated snapshot lifecycle.
+10. [Maven Central — OSSRH Staging API Compatibility](https://central.sonatype.org/publish/publish-portal-ossrh-staging-api/): API compatibility and migration.
+11. [Maven Central — OSSRH Sunset](https://central.sonatype.org/news/20250326_ossrh_sunset/): OSSRH EOL June 30, 2025.
 12. [Nexus Repository — Staging](https://help.sonatype.com/en/staging.html): hosted repositories, component tags, promotion.
-13. [Nexus Repository — Staging Concepts](https://help.sonatype.com/en/staging-concepts.html): thiết kế release stages.
-14. [JFrog — Manage Builds](https://docs.jfrog.com/integrations/docs/manage-builds): build-info và copy/move.
+13. [Nexus Repository — Staging Concepts](https://help.sonatype.com/en/staging-concepts.html): designing release stages.
+14. [JFrog — Manage Builds](https://docs.jfrog.com/integrations/docs/manage-builds): build-info and copy/move.
 15. [JFrog — Build-info Integration](https://docs.jfrog.com/artifactory/docs/build-integration): `jf rt bpr`.
-16. [JFrog — Build Promotion API](https://docs.jfrog.com/integrations/reference/promotebuild): quyền và REST operation.
-17. [JFrog — RLM Deprecation](https://docs.jfrog.com/governance/docs/promote-a-release-bundle-v2-version): lifecycle product notice.
+16. [JFrog — Build Promotion API](https://docs.jfrog.com/integrations/reference/promotebuild): permissions and REST operation.
+17. [JFrog — RLM Deprecation](https://docs.jfrog.com/governance/docs/promote-a-release-bundle-v2-version): product lifecycle notice.

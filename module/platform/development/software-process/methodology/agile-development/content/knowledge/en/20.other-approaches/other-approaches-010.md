@@ -1,989 +1,989 @@
-# Xác định phần nền tảng cần giữ khi điều chỉnh một cách tiếp cận
+# Identifying Foundational Elements to Preserve When Tailoring an Approach
 
-Một nhóm xây nền tảng học lập trình đã quen làm việc theo Scrum với Sprint hai tuần. Khi sản phẩm đi vào vận hành, sự cố sản xuất xuất hiện bất ngờ, một số yêu cầu cần xử lý ngay, người dùng ở nhiều múi giờ và bộ phận bảo mật yêu cầu lưu bằng chứng kiểm soát. Nhóm bắt đầu đề xuất: “Bỏ mọi sự kiện Scrum, dùng một bảng Kanban, mỗi người tự nhận ticket và cuối tháng báo cáo kết quả. Như vậy vẫn Agile vì chúng ta linh hoạt”.
+A team building a coding-education platform is used to two-week Scrum Sprints. Once the product enters production, unpredictable outages hit, urgent fixes demand immediate attention, users span multiple time zones, and security asks for control evidence. The team proposes: "Drop every Scrum event, use one Kanban board, let everyone pull tickets freely, and report results monthly. That stays Agile because we're flexible."
 
-Đề xuất ấy có thể chứa ý tưởng hữu ích, nhưng chưa trả lời được những câu hỏi then chốt: **Ai chịu trách nhiệm ưu tiên? Làm sao biết công việc thực sự hoàn tất? Nhóm nhận phản hồi người dùng khi nào? Công việc khẩn có thể đẩy lùi mọi cải tiến dài hạn không?** Nếu không trả lời, “tùy biến” chỉ đổi tên quy trình trong khi những cơ chế tạo giá trị và học hỏi bị mất.
+That proposal may contain useful ideas, yet leaves critical questions unanswered: **Who owns priorities? How do we know work is genuinely finished? When do we get user feedback? Will urgent fixes push aside all long-term improvements?** Without answers, "tailoring" merely rebrands the process while stripping away value creation and learning mechanisms.
 
-Ở chiều ngược lại, một nhóm khác lại khăng khăng giữ nguyên mọi biểu mẫu, cách họp, công cụ và hệ thống story points dù hoạt động thực tế đã đổi. Họ đang giữ **thói quen** thay vì phân biệt đâu là bản chất của cách tiếp cận và đâu là lựa chọn triển khai.
+At the opposite extreme, another team clings to every form, meeting format, tool, and story-point system even after real operations changed. They preserve **habit** rather than separating a method's essence from implementation choices.
 
-**Điều chỉnh một cách tiếp cận (tailoring/adaptation)** là thiết kế cách làm phù hợp bối cảnh, trong khi chủ động **bảo vệ những nguyên lý, trách nhiệm, cơ chế phản hồi và điều kiện chất lượng làm cho cách tiếp cận đó có ý nghĩa**.
+**Tailoring/adaptation** means designing a context-appropriate way of working while proactively **protecting the principles, accountabilities, feedback loops, and quality conditions that give that approach meaning**.
 
-Bài học thuộc chương **Các cách tiếp cận khác** của module **AGILE_DEVELOPMENT**. Mục tiêu của module là phát triển phần mềm thích ứng nhờ phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục, có thể sử dụng user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc. Vì thế, bài không chọn một phương pháp “tốt nhất cho mọi nơi”, mà cung cấp **cách nhận diện điều cần giữ, điều có thể điều chỉnh và dấu hiệu cần đổi hẳn phương pháp**.
+This lesson belongs to the **Other Approaches** chapter of the **AGILE_DEVELOPMENT** module. The module's aim is adaptive software development via early feedback, incremental product delivery, and continuous improvement—drawing on user stories, backlogs, Scrum, Kanban, XP, and flow measurement. Rather than crowning one "best" method everywhere, this lesson shows **how to tell what must stay, what can flex, and when to switch methods cleanly**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **giá trị, nguyên tắc, framework, phương pháp, thực hành, chính sách và công cụ**.
-2. Xác định phần **cốt lõi do phương pháp đã chọn quy định**, phần **điều kiện an toàn bắt buộc**, và phần **có thể thử thay đổi**.
-3. Nhận diện ranh giới khi áp dụng Scrum, Kanban, XP, Lean hoặc một cách phối hợp nhiều thực hành.
-4. Thiết kế cách làm phù hợp loại sản phẩm, độ bất định, công việc khẩn, phụ thuộc, quy mô và ràng buộc tổ chức.
-5. Bảo vệ **giá trị người dùng, tính minh bạch, quyền quyết định, chất lượng, phản hồi và cải tiến** khi thay đổi nghi thức hoặc công cụ.
-6. Lập một **hồ sơ tailoring** nêu lý do, giả thuyết, rủi ro, số đo và điều kiện xem lại.
-7. Đánh giá một thay đổi quy trình bằng dữ liệu trước/sau, thay vì chỉ dựa vào cảm nhận “ít họp hơn” hoặc “nhiều ticket hơn”.
+1. Distinguish **values, principles, frameworks, methods, practices, policies, and tools**.
+2. Separate **core rules prescribed by a chosen method**, **mandatory safety conditions**, and **elements open to experimental change**.
+3. Recognize boundaries when applying Scrum, Kanban, XP, Lean, or combined practices.
+4. Design ways of working suited to product type, uncertainty, urgent load, dependencies, scale, and organizational constraints.
+5. Protect **user value, transparency, decision authority, quality, feedback, and improvement** while changing ceremonies or tools.
+6. Write a **tailoring record** stating rationale, hypothesis, risks, metrics, and review triggers.
+7. Evaluate a process change with before/after evidence rather than gut feelings like "fewer meetings" or "more tickets."
 
-## 1. Điều chỉnh cách tiếp cận là gì và không phải là gì?
+## 1. What Tailoring Is and Is Not
 
-Một **cách tiếp cận** trong phát triển phần mềm có thể bao gồm cách nhìn về giá trị, cấu trúc trách nhiệm, nhịp ra quyết định, chính sách di chuyển công việc và kỹ thuật tạo ra phần mềm đáng tin cậy.
+A software development **approach** can span value perspectives, accountability structures, decision cadences, work-movement policies, and technical practices creating reliable software.
 
-**Tailoring** là thay đổi những thành phần phù hợp với bối cảnh **có chủ đích và có khả năng kiểm chứng**. Nó không đồng nghĩa với:
+**Tailoring** is modifying context-sensitive parts **purposefully and verifiably**. It never means:
 
-- **Bỏ mọi nguyên tắc vì “chúng ta đặc biệt”** mà không thay bằng cơ chế đáp ứng cùng nhu cầu.
-- **Sao chép nghi thức từ một mô hình khác** mà không hiểu vấn đề cần giải quyết.
-- **Đổi tên công việc cũ** thành Sprint, Kanban hoặc Agile để báo cáo đẹp hơn.
-- **Hạ tiêu chuẩn Done và bảo mật** để có nhiều hạng mục hoàn thành.
-- **Tránh trách nhiệm:** không ai rõ người quyết định, còn mỗi sự cố được đẩy sang người khác.
-- **Tối đa hóa việc tuân thủ quy trình** dù quá trình đó không còn giúp người dùng hoặc nhóm.
+- **Dropping all principles because "we are special"** without replacing the function served.
+- **Copying ceremonies from another model** without understanding the problem being solved.
+- **Renaming old habits** as Sprint, Kanban, or Agile to dress up reports.
+- **Lowering Done and security bars** to inflate completed items.
+- **Dodging accountability:** leaving decision owners vague and passing incidents along.
+- **Maximizing ritual compliance** even when the process stops helping users or the team.
 
-Một thay đổi hợp lý thường có cấu trúc:
+A sound change typically reads:
 
-> “Vì tình trạng **A** đang gây vấn đề **B**, chúng ta sẽ đổi thực hành **C** nhưng giữ cơ chế bảo vệ **D**, thử trong phạm vi **E**, quan sát tín hiệu **F**, rồi quyết định có tiếp tục hay không.”
+> "Because condition **A** causes problem **B**, we will change practice **C** while keeping safeguard **D**, trial within scope **E**, watch signals **F**, and decide whether to continue."
 
-Ví dụ:
+Example:
 
-> “Do pull request thường chờ review ba ngày, nhóm sẽ dùng review theo cặp và giới hạn WIP ở cột Review trong hai tuần; vẫn giữ Definition of Done, kiểm thử phân quyền và review kỹ thuật phù hợp. Chúng ta sẽ xem thời gian chờ, lỗi sau merge và phản hồi của người thực hiện trước khi giữ chính sách mới.”
+> "Because pull requests sit three days awaiting review, the team will trial paired reviews and a Review WIP cap for two weeks—keeping Definition of Done, permission tests, and thorough technical review intact. We will track wait time, post-merge defects, and team feedback before keeping the new policy."
 
-Đây là tailoring có **lý do, ranh giới và bằng chứng**, không chỉ là “thay đổi cho linh hoạt”.
+That is tailoring with **rationale, boundaries, and evidence**, not "changing just to look flexible."
 
-## 2. Đừng trộn giá trị, framework và công cụ thành một thứ
+## 2. Never Conflate Values, Frameworks, and Tools
 
-Các cuộc tranh luận “có còn Agile không?” thường bế tắc vì các bên nói về những cấp độ khác nhau.
+Debates over "is this still Agile?" stall because speakers talk across different levels:
 
-| Cấp độ | Câu hỏi | Ví dụ | Khả năng tùy biến |
+| Level | Question | Examples | Tailoring Flexibility |
 | --- | --- | --- | --- |
-| **Giá trị và tư duy** | Điều gì được coi là quan trọng khi đưa ra quyết định? | Cộng tác, phản hồi sớm, chất lượng và tạo giá trị. | Cần được thể hiện bằng hành động; không chỉ là khẩu hiệu. |
-| **Nguyên tắc vận hành** | Cơ chế nào giúp đạt giá trị? | Giao từng phần nhỏ, kiểm tra thực tế, thích ứng, hạn chế lãng phí. | Cách triển khai linh hoạt, nhưng bỏ cơ chế phải hiểu tác động. |
-| **Framework có định nghĩa** | Thành phần nào tạo nên framework đã chọn? | Scrum có accountabilities, events, artifacts và commitments xác định. | Một số lựa chọn triển khai linh hoạt; không nên tùy tiện bỏ cấu trúc cốt lõi rồi vẫn tuyên bố dùng nguyên framework. |
-| **Phương pháp quản lý luồng** | Công việc đi qua hệ thống, được kiểm soát và cải tiến thế nào? | Kanban với Definition of Workflow, kiểm soát WIP và số đo dòng công việc. | Nhiều chính sách được thiết kế theo bối cảnh. |
-| **Thực hành kỹ thuật** | Làm sao tạo phần mềm tốt và giảm rủi ro thay đổi? | TDD, CI, refactoring, pair programming. | Chọn và áp dụng theo nhu cầu; phải giữ cách kiểm chứng chất lượng tương ứng. |
-| **Chính sách làm việc** | Trong nhóm này, ta ra quyết định cụ thể ra sao? | WIP limit, tiêu chí Ready, kênh xử lý sự cố, thời điểm release. | Có thể thử và đổi theo kết quả. |
-| **Công cụ và biểu mẫu** | Thông tin được ghi ở đâu, ai nhìn thấy? | Bảng giấy, Jira, GitHub Issues, biểu đồ, mẫu user story. | Thay thế tương đối dễ nếu tính minh bạch vẫn được bảo đảm. |
+| **Values & mindset** | What guides decisions when trade-offs arise? | Collaboration, early feedback, quality, value creation. | Must show up in actions, not slogans alone. |
+| **Operating principles** | Which mechanisms enable value? | Small increments, empirical checks, adaptation, limiting waste. | Implementations flex; dropping mechanisms requires impact checks. |
+| **Defined framework** | Which parts constitute the chosen framework? | Scrum defines specific accountabilities, events, artifacts, commitments. | Implementation choices flex; never gut core structure while claiming full compliance. |
+| **Flow management method** | How does work move, stay bounded, and improve? | Kanban with Definition of Workflow, WIP control, flow metrics. | Policies are tailored closely to context. |
+| **Engineering practices** | How do we build quality software and lower change risk? | TDD, CI, refactoring, pair programming. | Pick as needed; preserve equivalent quality verification. |
+| **Working policies** | How does this team decide day-to-day actions? | WIP limits, Ready criteria, incident channel, release timing. | Freely trialed and updated from results. |
+| **Tools & templates** | Where is info stored and shared? | Paper boards, Jira, GitHub Issues, charts, story templates. | Easily swapped as long as transparency holds. |
 
-**Nguyên tắc quan trọng:** không thể kết luận nhóm không Agile chỉ vì không dùng một công cụ. Ngược lại, cài bảng Kanban hoặc đặt tên cuộc họp là “Daily Scrum” **không bảo đảm** tổ chức đã có khả năng thích ứng.
+**Core principle:** you cannot declare a team un-Agile simply for skipping a tool. Conversely, installing a Kanban board or naming a meeting "Daily Scrum" **never guarantees** real adaptability.
 
-### Ví dụ: story points có bắt buộc không?
+### Example: Are Story Points Mandatory?
 
-**Không.** Scrum không bắt buộc dùng story points, dãy Fibonacci hoặc Planning Poker. Nhóm có thể dùng dữ liệu throughput/cycle time, chia nhỏ Product Backlog Items và trao đổi về khả thi để hỗ trợ dự báo.
+**No.** Scrum mandates neither story points, Fibonacci sequences, nor Planning Poker. Teams can use throughput/cycle time data, slice Product Backlog Items smaller, and discuss feasibility to forecast.
 
-Nhưng nếu bỏ story points, nhóm vẫn cần trả lời:
+Yet if dropping story points, the team must still answer:
 
-- Làm sao biết phạm vi có khả năng hoàn tất?
-- Làm sao phát hiện mục quá lớn hoặc quá bất định?
-- Làm sao trình bày forecast, giả định và rủi ro cho người liên quan?
+- How do we judge whether scope fits capacity?
+- How do we spot oversized or overly uncertain items?
+- How do we share forecasts, assumptions, and risks with stakeholders?
 
-**Bỏ một thực hành mà không giữ khả năng ra quyết định cần thiết** là thay đổi thiếu thiết kế.
+**Dropping a practice without preserving needed decision capability** is an under-designed change.
 
-## 3. Ba lớp cần kiểm tra trước khi thay đổi
+## 3. Three Layers to Inspect Before Changing Anything
 
-Khi xem một thực hành, hãy phân loại thành ba lớp khác nhau.
+Before altering a practice, sort it into one of three layers.
 
-### Lớp A — Thành phần xác định cách tiếp cận đã chọn
+### Layer A — Elements Defining the Chosen Approach
 
-Nếu đang tuyên bố áp dụng **Scrum đầy đủ**, những phần cốt lõi do Scrum Guide xác định không thể bị thay theo ý thích mà vẫn gọi kết quả là Scrum như cũ.
+If claiming **full Scrum**, core components defined by the Scrum Guide cannot be modified arbitrarily while still calling the result standard Scrum.
 
-Nếu dùng **Kanban**, phải có cơ chế xác định, trực quan hóa, quản lý và cải thiện luồng công việc. Chỉ có bảng cột mà không quản lý WIP hay quan sát flow metrics sẽ thiếu những năng lực cơ bản của phương pháp.
+If practicing **Kanban**, there must be mechanisms to define, visualize, actively manage, and improve workflow. Having columns alone without WIP management or flow visibility lacks the method's core capabilities.
 
-### Lớp B — Điều kiện an toàn và nghĩa vụ của sản phẩm/tổ chức
+### Layer B — Product / Organizational Safety Conditions and Obligations
 
-Đây không phải “nghi thức Agile” nhưng có thể **không được phép bỏ**:
+These are not "Agile ceremonies," yet may be **non-negotiable**:
 
-- Bảo mật, phân quyền và quyền riêng tư.
-- Tính toàn vẹn dữ liệu và đúng đắn giao dịch.
-- Yêu cầu pháp lý, hợp đồng hoặc kiểm soát có hiệu lực.
-- Điều kiện vận hành, quan sát sự cố và khả năng khôi phục phù hợp.
-- Tiêu chuẩn chất lượng phải đạt trước khi coi sản phẩm sẵn sàng sử dụng.
+- Security, authorization, and privacy.
+- Data integrity and transaction correctness.
+- Legal, contractual, or applicable regulatory controls.
+- Operations, incident visibility, and appropriate recovery readiness.
+- Quality bars required before releasing product capability.
 
-Có thể cải thiện **cách** đáp ứng các điều kiện, chẳng hạn tự động hóa chứng cứ hoặc đưa chuyên gia vào sớm. Không được coi chúng là “lãng phí” rồi xóa khi chưa có cách bảo vệ tương đương hoặc phê chuẩn hợp lệ.
+Teams can streamline **how** obligations are met—automating evidence or involving specialists early. Never dismiss them as "waste" and delete them without equivalent safeguards or valid sign-off.
 
-### Lớp C — Lựa chọn triển khai có thể thử thay đổi
+### Layer C — Implementation Choices Open to Trial Change
 
-Ví dụ:
+Examples:
 
-- Phần mềm quản lý ticket, màu cột bảng.
-- Cách trình bày backlog hoặc dùng user story theo mẫu nào.
-- Thời điểm refinement hoặc hình thức trao đổi, trong giới hạn framework đang dùng.
-- Cách ước lượng hoặc dự báo.
-- WIP limit cụ thể, chính sách kéo việc, cách hiển thị blocked.
-- Công cụ CI, mức tự động hóa, thiết kế pipeline.
-- Nhịp kiểm tra roadmap hoặc báo cáo bên liên quan ngoài sự kiện bắt buộc của framework.
+- Ticket tools and board column colors.
+- Backlog layout or user story wording format.
+- Refinement timing or discussion style, within framework bounds.
+- Estimation and forecasting methods.
+- Specific WIP limits, pull policies, blocked-item visuals.
+- CI tooling, automation depth, pipeline layout.
+- Roadmap review cadences or external stakeholder reporting outside mandatory framework events.
 
-**Đừng đánh đồng “có thể thay đổi” với “nên bỏ”.** Một thực hành đang giúp nhóm ra quyết định tốt có thể đáng giữ cho tới khi có lý do và giải pháp thay thế rõ ràng.
+**Never equate "changeable" with "worth dropping."** A practice driving strong decisions deserves keeping until a clear reason and better replacement exist.
 
-## 4. Phần nền tảng Agile cần được bảo vệ
+## 4. Agile Foundations That Must Stay Protected
 
-Agile là một tập hợp giá trị và nguyên tắc, **không phải một bộ sự kiện bắt buộc dùng chung**. Tuyên ngôn Agile nhấn mạnh bốn hướng ưu tiên:
+Agile is a set of values and principles, **not a shared mandatory event calendar**. The Agile Manifesto prioritizes four directions:
 
-1. **Cá nhân và tương tác** hơn quy trình và công cụ.
-2. **Phần mềm hoạt động** hơn tài liệu đầy đủ quá mức.
-3. **Cộng tác với khách hàng** hơn thương lượng hợp đồng như cơ chế duy nhất.
-4. **Đáp ứng thay đổi** hơn bám theo một kế hoạch bất biến.
+1. **Individuals and interactions** over processes and tools.
+2. **Working software** over comprehensive documentation.
+3. **Customer collaboration** over contract negotiation as the sole mechanism.
+4. **Responding to change** over following a rigid plan.
 
-Điều này **không phủ nhận giá trị của vế bên phải**. Quy trình, tài liệu, hợp đồng và kế hoạch vẫn cần khi phục vụ sản phẩm và nghĩa vụ thực tế.
+This **never invalidates the items on the right**. Processes, docs, contracts, and plans still matter when serving real products and obligations.
 
-### Các cơ chế tối thiểu nên tự kiểm tra
+### Minimum Mechanisms to Audit
 
-| Cơ chế giá trị | Nếu thiếu, điều gì dễ xảy ra? | Một cách biểu hiện thực tế |
+| Value Mechanism | What Goes Wrong If Missing? | Practical Expression |
 | --- | --- | --- |
-| **Định hướng theo người dùng và kết quả** | Nhóm hoàn thành nhiều việc nhưng không tạo giá trị. | Mục tiêu sản phẩm gắn vấn đề người dùng và tín hiệu kiểm chứng. |
-| **Giao phần tăng trưởng nhỏ có thể sử dụng** | Rủi ro tích hợp và phản hồi dồn về cuối. | Lát dọc đáp ứng DoD, có thể demo hoặc phát hành phù hợp. |
-| **Phản hồi thường xuyên** | Tiếp tục đầu tư vào giả thuyết sai. | Xem kết quả sử dụng, kiểm thử, quan sát và trao đổi với bên liên quan. |
-| **Minh bạch công việc và rủi ro** | Báo cáo xanh giả, phụ thuộc không được xử lý. | Backlog/bảng luồng nhìn thấy Done, blocked, mục tiêu và dự báo. |
-| **Trách nhiệm và quyền quyết định rõ** | Ưu tiên xung đột, không ai xử lý trở ngại. | Người quyết định giá trị, người chịu chất lượng và kênh chuyển cấp được xác định. |
-| **Kỹ thuật chất lượng và an toàn** | Mỗi thay đổi mới làm hệ thống kém ổn định. | Kiểm thử, tích hợp và chuẩn Done phù hợp; khắc phục lỗi sớm. |
-| **Cải tiến dựa trên bằng chứng** | Quy trình tích lũy nghi thức, lãng phí không được gỡ. | Thử một thay đổi, đo kết quả, điều chỉnh hoặc hoàn tác. |
-| **Nhịp làm việc bền vững** | Quá tải kéo dài, năng lực giao hàng suy giảm. | WIP phù hợp, có khả năng xử lý sự cố, không mặc định bù trễ bằng làm thêm giờ. |
+| **User & outcome orientation** | Team ships lots of work creating zero value. | Product goals tied to user problems and verifiable signals. |
+| **Small usable Increments** | Integration risks and feedback pile up at the end. | Vertical slices meeting DoD, demoed or released appropriately. |
+| **Frequent feedback** | Continued investment in wrong assumptions. | Live usage checks, testing, telemetry, stakeholder dialogue. |
+| **Transparent work & risks** | Fake green reports; neglected dependencies. | Backlog/flow boards expose Done, blocked, goals, forecasts. |
+| **Clear accountability & decision rights** | Priority clashes; blockers left unowned. | Clear owners for value, quality, and escalation paths. |
+| **Quality & safe engineering** | Every edit destabilizes the system. | Appropriate testing, integration, and Done bars; early bug fixes. |
+| **Evidence-driven improvement** | Ritual clutter and unremoved waste. | Trial one change, measure results, keep or revert. |
+| **Sustainable pace** | Chronic overload degrades delivery capability. | Bounded WIP, incident capacity, never relying on constant overtime. |
 
-Đây là **bộ câu hỏi thiết kế** rút ra từ tinh thần Agile, không phải danh sách “tám nghi thức Agile chính thức”. Khi một cách tiếp cận thay đổi, điều cần kiểm tra là **các chức năng này còn được thực hiện hữu hiệu không**.
+These are **design questions** distilled from Agile values, not an official list of "eight Agile rituals." Whenever an approach shifts, check whether **these functions still operate effectively**.
 
-### Phản hồi nhanh không có nghĩa phải phát hành mọi ngày
+### Fast Feedback Does Not Mean Daily Public Releases
 
-Một sản phẩm nhúng hoặc hệ thống có nghĩa vụ kiểm soát nghiêm có thể không đưa bản mới tới mọi người dùng hằng ngày. Nhóm vẫn có thể rút ngắn vòng phản hồi bằng mô phỏng, thử nghiệm có kiểm soát, tích hợp thường xuyên hoặc trình diễn Increment trong môi trường phù hợp.
+Embedded products or strictly regulated systems may not push daily updates to all users. Teams still shorten feedback loops via simulations, controlled pilots, frequent integration, or Increment demos in suitable environments.
 
-Hãy phân biệt **tần suất phản hồi**, **tần suất deploy** và **tần suất release**. Chúng có thể khác nhau và cần được chọn theo giá trị cùng rủi ro.
+Distinguish **feedback cadence**, **deploy frequency**, and **release frequency**. They can differ and should match value and risk.
 
-## 5. Nếu chọn Scrum, cần giữ những gì để vẫn là Scrum?
+## 5. If Choosing Scrum, What Must Stay for It to Remain Scrum?
 
-**Scrum** là một framework nhẹ giúp con người, nhóm và tổ chức tạo giá trị thông qua giải pháp thích ứng cho những vấn đề phức tạp. Theo **Scrum Guide 2020**, Scrum dựa trên **empiricism (chủ nghĩa kinh nghiệm)** và **Lean thinking**, với ba trụ cột **transparency, inspection, adaptation**.
+**Scrum** is a lightweight framework helping people, teams, and organizations generate value through adaptive solutions for complex problems. Per **Scrum Guide 2020**, Scrum rests on **empiricism** and **Lean thinking**, built on three pillars: **transparency, inspection, adaptation**.
 
-Scrum Guide cũng nêu framework là một **tổng thể không thể tùy ý thay cấu trúc cốt lõi**. Có thể chỉ thực hiện một phần của Scrum, nhưng kết quả đó **không còn là Scrum đầy đủ theo định nghĩa**. Nhóm vẫn có thể làm việc hữu ích; điều quan trọng là gọi đúng cách làm và nhìn rõ điều đã thay đổi.
+The Scrum Guide also states the framework is **purposefully unified—altering core structure breaks intact Scrum**. You may use parts of Scrum, yet the result **is no longer full Scrum as defined**. Teams can still work effectively; simply name the practice honestly and watch what changed.
 
-### 5.1. Những thành phần cốt lõi
+### 5.1. Core Components
 
-| Nhóm | Thành phần | Mục đích cần giữ |
+| Group | Components | Purpose to Preserve |
 | --- | --- | --- |
-| **Accountabilities** | **Product Owner, Scrum Master, Developers** | Rõ trách nhiệm tối đa hóa giá trị, hiệu quả Scrum và tạo Increment đạt chất lượng. |
-| **Events** | **Sprint, Sprint Planning, Daily Scrum, Sprint Review, Sprint Retrospective** | Tạo nhịp kiểm tra và thích ứng có chủ đích. |
-| **Artifacts** | **Product Backlog, Sprint Backlog, Increment** | Minh bạch về công việc, mục tiêu và kết quả. |
-| **Commitments** | **Product Goal, Sprint Goal, Definition of Done** | Tăng tập trung và bảo đảm điều kiện rõ để đánh giá tiến bộ. |
-| **Scrum values** | **Commitment, Focus, Openness, Respect, Courage** | Hỗ trợ hành vi cần thiết cho nhóm tự quản và empiricism. |
+| **Accountabilities** | **Product Owner, Scrum Master, Developers** | Clear ownership for maximizing value, Scrum effectiveness, and quality Increments. |
+| **Events** | **Sprint, Sprint Planning, Daily Scrum, Sprint Review, Sprint Retrospective** | Purposeful inspection and adaptation cadences. |
+| **Artifacts** | **Product Backlog, Sprint Backlog, Increment** | Transparency of work, goals, and results. |
+| **Commitments** | **Product Goal, Sprint Goal, Definition of Done** | Sharper focus and explicit criteria for evaluating progress. |
+| **Scrum values** | **Commitment, Focus, Openness, Respect, Courage** | Behaviors required for self-management and empiricism. |
 
-Các accountabilities không phải ba “phòng ban” tách biệt; Scrum Team cần **liên chức năng và tự quản**. Product Owner là **một người** chịu trách nhiệm về Product Backlog, dù có thể ủy quyền thực hiện một số công việc. Developers chịu trách nhiệm lập kế hoạch Sprint và chất lượng Increment.
+Accountabilities are not three isolated "departments"; Scrum Teams are **cross-functional and self-managing**. The Product Owner is **one person** accountable for the Product Backlog, though tasks may be delegated. Developers own Sprint planning and Increment quality.
 
-### 5.2. Những lựa chọn thường có thể thay đổi trong Scrum
+### 5.2. Choices Commonly Tailorable Inside Scrum
 
-- **Độ dài Sprint**: chọn phù hợp sản phẩm trong giới hạn Scrum (**không quá một tháng**), giữ nhịp ổn định cần thiết.
-- **Cách biểu diễn backlog**: user story, ví dụ, bảng, công cụ điện tử hay giấy nếu thông tin rõ.
-- **Cách ước lượng và dự báo**: story points không bắt buộc; nhóm có thể dùng các kỹ thuật khác.
-- **Định dạng thảo luận** trong sự kiện: câu hỏi, bảng trực quan, cách demo, kỹ thuật ra quyết định; vẫn giữ mục đích và timebox.
-- **Các thực hành kỹ thuật**: TDD, pairing, CI, feature flags, flow metrics.
-- **Chính sách phối hợp ngoài các sự kiện Scrum**: cách xử lý phụ thuộc, hỗ trợ vận hành, truyền thông với nhóm khác.
+- **Sprint length:** pick a duration suited to the product within Scrum bounds (**one month or less**), keeping stable cadence.
+- **Backlog representation:** user stories, examples, boards, digital tools or paper—whatever stays clear.
+- **Estimation & forecasting:** story points are optional; teams choose fitting methods.
+- **Event formats:** question prompts, visual boards, demo styles, decision techniques—preserving each event's purpose and timebox.
+- **Engineering practices:** TDD, pairing, CI, feature flags, flow metrics.
+- **Coordination policies outside Scrum events:** dependency handling, operational support, cross-team communication.
 
-Ví dụ, Daily Scrum là sự kiện **15 phút của Developers** để kiểm tra tiến độ hướng Sprint Goal và điều chỉnh Sprint Backlog. Không có yêu cầu mỗi người phải lần lượt trả lời ba câu “hôm qua/hôm nay/trở ngại”, cũng không bắt buộc đứng. Thay định dạng từ báo cáo cá nhân sang kiểm tra flow có thể **làm Scrum hiệu quả hơn**.
+For example, Daily Scrum is a **15-minute Developers' event** to inspect Sprint Goal progress and adapt the Sprint Backlog. Nothing mandates each person reciting "yesterday/today/blockers" or standing up. Shifting from individual status reports to walking the flow board can **make Scrum work better**.
 
-### 5.3. Những thay đổi không nên gọi là “vẫn Scrum đầy đủ”
+### 5.3. Changes You Must Not Call "Still Full Scrum"
 
-- **Bỏ Sprint Review** vì “đã demo riêng cho khách hàng”, nhưng không còn sự kiện Scrum Team cùng bên liên quan kiểm tra kết quả và thích ứng.
-- **Bỏ Sprint Retrospective** vì “không đủ thời gian để cải tiến”.
-- **Bỏ Daily Scrum** và không có sự kiện cùng mục đích trong Sprint, rồi vẫn gọi nguyên framework.
-- **Để Project Manager tự sắp Product Backlog** trong khi Product Owner chỉ nhập ticket.
-- **Giao task cho từng Developer từ bên ngoài** và loại bỏ quyền tự quản kế hoạch của Developers.
-- **Đổi Definition of Done** thành “đã code xong” chỉ để Sprint có nhiều điểm.
-- **Không có Sprint Goal**, chỉ cam kết danh sách công việc rời rạc.
+- **Dropping Sprint Review** claiming "we demoed separately to clients," leaving no joint Scrum Team + stakeholder event to inspect outcomes and adapt.
+- **Dropping Sprint Retrospective** claiming "no time for improvement."
+- **Dropping Daily Scrum** without a matching daily inspection mechanism, while still claiming full Scrum.
+- **Letting a Project Manager order the Product Backlog** while the Product Owner acts as a ticket clerk.
+- **Assigning tasks to individual Developers from outside**, removing Developer self-management.
+- **Redefining Definition of Done** as "code complete" to inflate Sprint points.
+- **Lacking a Sprint Goal**, committing only to disconnected tasks.
 
-Tổ chức có thể chủ động chọn một cách làm khác phù hợp hơn. Nhưng khi đã bỏ một phần định nghĩa, nên nói **“chúng tôi sử dụng một số thực hành lấy cảm hứng từ Scrum”** hoặc mô tả mô hình lai, thay vì tuyên bố tuân thủ đầy đủ.
+Organizations may deliberately pick another fitting approach. Once core definitions change, say **"we use selected practices inspired by Scrum"** or describe the hybrid model honestly rather than claiming full compliance.
 
-### 5.4. Ví dụ thay đổi hợp lý
+### 5.4. Example of a Sound Adjustment
 
-**Vấn đề:** Developers làm việc ở hai địa điểm nhưng họp Daily Scrum theo kiểu đọc báo cáo kéo dài 30 phút, không gỡ được điểm nghẽn.
+**Problem:** Developers across two sites spend 30 minutes reading status updates in Daily Scrum without clearing bottlenecks.
 
-**Tailoring trong Scrum:** Ghi cập nhật trước trên bảng; trong Daily Scrum 15 phút, Developers tập trung xem việc nào chặn Sprint Goal, chọn hành động phối hợp và điều chỉnh Sprint Backlog. Các trao đổi chuyên sâu tiếp tục sau sự kiện nếu cần. Nhóm vẫn giữ sự kiện và mục đích của nó, chỉ cải thiện **cách thực hiện**.
+**Tailoring inside Scrum:** Post status updates on the shared board beforehand; during the 15-minute Daily Scrum, Developers focus on what threatens the Sprint Goal, pick collaborative actions, and adjust the Sprint Backlog. Deeper technical chats happen afterward as needed. The event and its purpose stay intact; only **facilitation** improved.
 
-**Thay đổi khác về bản chất:** Bỏ hẳn Daily Scrum và chỉ gửi báo cáo mỗi tuần. Tổ chức có thể thử một mô hình làm việc khác, nhưng không nên coi đó là tuân thủ Scrum đầy đủ.
+**Fundamentally different change:** Deleting Daily Scrum for weekly reports. An organization may trial another model, yet must stop claiming full Scrum compliance.
 
-## 6. Nếu chọn Kanban, nền tảng cần giữ là quản lý dòng công việc
+## 6. If Choosing Kanban, the Foundation Is Managing Workflow
 
-**Kanban** có tính thích ứng cao về cấu trúc nhóm, các cuộc họp và nhịp thời gian. Nhưng không phải “chỉ cần một bảng cột” là đủ.
+**Kanban** adapts broadly across team structures, meetings, and cadences. Yet "just putting up a board" is never enough.
 
-Một cách áp dụng Kanban nghiêm túc cần làm rõ **Definition of Workflow** (định nghĩa luồng công việc), **trực quan hóa và chủ động quản lý các mục trong luồng**, **kiểm soát WIP** và **cải tiến luồng bằng phản hồi/số đo**.
+Serious Kanban requires defining **Definition of Workflow**, **visualizing and actively managing workflow items**, **controlling WIP**, and **improving flow using feedback and metrics**.
 
-### 6.1. Các nội dung cần có trong Definition of Workflow
+### 6.1. Elements Needed in a Definition of Workflow
 
-| Nội dung | Câu hỏi thiết kế | Ví dụ cho nhóm hỗ trợ sản phẩm |
+| Element | Design Question | Support Team Example |
 | --- | --- | --- |
-| **Loại work items** | Những yêu cầu nào đi qua hệ thống? | Lỗi production, cải tiến nhỏ, thay đổi quyền truy cập. |
-| **Mốc started/finished** | Khi nào một mục được coi đã bắt đầu và hoàn tất? | Bắt đầu khi kéo vào Develop; xong khi đạt DoD và qua Verify. |
-| **Các trạng thái** | Mục đi qua bước nào, điểm chờ nào cần nhìn thấy? | Ready → Develop → Review → Verify → Done. |
-| **Kiểm soát WIP** | Số mục đang dở được giới hạn hoặc điều phối ra sao? | WIP limit cho Develop/Review và chính sách xử lý blocked. |
-| **Chính sách rõ ràng** | Tiêu chí kéo việc, xử lý gấp, tắc nghẽn, hoàn tất là gì? | Chỉ kéo mục mới khi có chỗ; sự cố mức cao theo chính sách expedite. |
-| **Service Level Expectation (SLE)** | Dựa trên dữ liệu/giả định, kỳ vọng thời gian của loại mục này ra sao? | SLE được xem lại khi có đủ dữ liệu tương thích. |
+| **Work item types** | Which request types traverse the system? | Production bugs, small improvements, access changes. |
+| **Started / finished boundaries** | When is an item considered started vs. complete? | Started when pulled to Develop; finished when DoD and Verify pass. |
+| **States** | Which steps and wait queues must stay visible? | Ready → Develop → Review → Verify → Done. |
+| **WIP control** | How is parallel active work bounded or coordinated? | WIP limits on Develop/Review plus blocked handling rules. |
+| **Explicit policies** | Criteria for pulling, expediting, unblocking, and finishing? | Pull only when capacity exists; high-severity bugs follow expedite policy. |
+| **Service Level Expectation (SLE)** | Based on data/assumptions, what is expected duration per type? | SLE reviewed once sufficient comparable data exists. |
 
-Các giới hạn cụ thể, tên cột, loại việc và SLE **không phải số chuẩn áp cho mọi nhóm**. Nhóm cần tự thiết kế theo nhu cầu và năng lực.
+Exact limits, column names, item types, and SLEs **are never universal standards**. Teams tailor them to real needs and capacity.
 
-### 6.2. Điều có thể tùy biến mạnh
+### 6.2. Highly Tailorable Elements
 
-- Có hay không Sprint/timebox cố định.
-- Các cuộc họp bổ sung và nhịp review flow.
-- Số cột, nhãn, chính sách nhóm loại việc.
-- Cách giới hạn WIP và khi nào dùng ngoại lệ cho sự cố.
-- Độ chi tiết của công việc, miễn là đo và quản lý flow nhất quán.
-- Công cụ hiển thị board, dashboard, cảnh báo công việc già.
+- Fixed Sprints/timeboxes or continuous cadence.
+- Supplemental meetings and flow-review rhythms.
+- Column counts, labels, item-type policies.
+- WIP limit style and incident exception triggers.
+- Work-item granularity, provided flow is measured consistently.
+- Display tools: physical boards, trackers, aging alerts.
 
-### 6.3. Điều không nên bỏ mà vẫn coi là quản lý Kanban hiệu quả
+### 6.3. What Cannot Drop While Still Claiming Effective Kanban
 
-Nếu nhóm có bảng ba cột **To Do – Doing – Done** nhưng:
+If a team runs a three-column **To Do – Doing – Done** board yet:
 
-- Mỗi người mở vô hạn việc.
-- Không ai nhìn work item age hoặc các mục bị chặn.
-- Không có chính sách xác định thế nào là Done.
-- Không biết cycle time/throughput và không xem lại flow.
-- Không có phản hồi để cải tiến cách làm.
+- Everyone opens unlimited parallel work.
+- Nobody watches work item age or blocked items.
+- No policy defines Done.
+- Cycle time/throughput are unknown and flow is never reviewed.
+- No feedback loop improves practices.
 
-Thì bảng đang là **công cụ theo dõi**, chưa tạo được các năng lực cốt lõi của phương pháp Kanban. Nhóm nên cải thiện chính sách và phản hồi trước khi đầu tư thêm phần mềm.
+Then the board is merely a **tracking tool**, lacking Kanban's core management capabilities. Fix policies and feedback before buying fancier software.
 
-### 6.4. Kanban không bắt buộc làm việc không có mục tiêu sản phẩm
+### 6.4. Kanban Never Forbids Product Goals
 
-Một nhóm Kanban vẫn có thể dùng Product Goal, backlog có thứ tự, roadmap và các mốc kiểm tra giá trị. **Không có Sprint không đồng nghĩa không có ưu tiên dài hạn**, và việc xử lý sự cố khẩn không có nghĩa toàn bộ cải tiến sản phẩm luôn bị bỏ lại.
+Kanban teams can still maintain Product Goals, ordered backlogs, roadmaps, and value milestones. **Having no Sprints never means lacking long-term priorities**, nor does incident handling force permanent neglect of product enhancements.
 
-## 7. Nếu chọn XP, cần bảo vệ năng lực tạo phần mềm chất lượng
+## 7. If Choosing XP, Protect the Ability to Build Quality Software
 
-**Extreme Programming (XP)** tập trung vào năng lực kỹ thuật và cộng tác để phát triển phần mềm đáp ứng thay đổi nhanh mà vẫn đáng tin. Những giá trị thường được gắn với XP là **communication, simplicity, feedback, courage, respect**.
+**Extreme Programming (XP)** centers on engineering and collaborative capability to respond quickly to change reliably. Values linked to XP are **communication, simplicity, feedback, courage, and respect**.
 
-Nhóm có thể lựa chọn các thực hành XP để bổ trợ Scrum hoặc Kanban, ví dụ:
+Teams can adopt XP practices to reinforce Scrum or Kanban, such as:
 
 - Test-driven development (TDD).
 - Continuous Integration (CI).
-- Refactoring thường xuyên.
-- Pair Programming.
+- Regular refactoring.
+- Pair programming.
 - Small releases.
 - Simple design.
-- Collective code ownership và coding standards phù hợp.
+- Collective code ownership and shared coding standards.
 - Sustainable pace.
 
-### Phần nền tảng cần bảo vệ
+### Foundational Capabilities to Protect
 
-Không nhất thiết mọi nhóm đều lập trình cặp cho **100%** công việc, nhưng nếu nhóm muốn phản hồi kỹ thuật nhanh và thay đổi an toàn, phải có **một hệ thống kiểm chứng có hiệu lực**.
+Teams need not pair program **100%** of the time, yet fast technical feedback and safe change require **an effective verification safety net**.
 
-| Câu hỏi | Dấu hiệu giữ được nền tảng kỹ thuật |
+| Question | Sign Technical Foundations Hold |
 | --- | --- |
-| Làm sao biết thay đổi mới không làm hỏng chức năng cũ? | Kiểm thử hồi quy phù hợp, có kết quả đáng tin. |
-| Khi nào phát hiện xung đột tích hợp? | Tích hợp thường xuyên, pipeline hoặc quy trình phản hồi kịp thời. |
-| Code có còn dễ thay ở Sprint tiếp theo? | Refactoring có mục đích, thiết kế đủ đơn giản, không sao chép quy tắc tràn lan. |
-| Kiến thức có bị khóa vào một người? | Review, pairing, tài liệu cần thiết và chia sẻ trách nhiệm. |
-| Có thể phát hành phần nhỏ an toàn không? | Lát dọc, DoD, kiểm soát vận hành và khả năng khôi phục phù hợp. |
+| How do we know new edits didn't break old features? | Suitable regression tests producing trustworthy signals. |
+| How soon do integration conflicts surface? | Frequent integration with timely pipeline or check feedback. |
+| Will code stay easy to change next Sprint? | Purposeful refactoring, simple design, avoiding rampant rule duplication. |
+| Is knowledge trapped in one head? | Reviews, pairing, necessary docs, shared accountability. |
+| Can small slices release safely? | Vertical slices, DoD, operational checks, recovery readiness. |
 
-Nếu “tailoring XP” bằng cách **bỏ kiểm thử, không tích hợp cho tới cuối quý và dừng refactoring**, nhóm đã đánh mất nhiều cơ chế cho phép thích ứng an toàn. Khi đó không thể chỉ nói “chúng tôi vẫn nhanh” rồi coi kỹ thuật chất lượng là tùy chọn không có hậu quả.
+If "tailoring XP" means **skipping tests, integrating once a quarter, and halting refactoring**, the team lost the mechanisms making adaptation safe. Saying "we move fast" while treating engineering quality as consequence-free is self-deception.
 
-### Tùy biến nhưng cần mô tả chính xác
+### Tailor While Describing Honestly
 
-Một nhóm có thể nói: “Chúng tôi sử dụng TDD cho logic nghiệp vụ rủi ro cao, CI cho mọi thay đổi và lập trình cặp khi chạm mã ít người hiểu.” Đây là **sử dụng một số thực hành XP**, không nhất thiết khẳng định nhóm thực hiện đầy đủ mọi thực hành của XP.
+A team may state: "We use TDD on high-risk business logic, CI on every change, and pairing when touching unfamiliar code." That is **adopting selected XP practices**, without overclaiming full adoption of every XP practice.
 
-## 8. Lean và các cách tiếp cận khác: giữ mục tiêu, không giữ tên gọi
+## 8. Lean and Other Approaches: Preserve Intent, Not Labels
 
-**Lean thinking** hướng tới tối ưu dòng tạo giá trị, giảm lãng phí, xây chất lượng vào quá trình và học hỏi cải tiến. Khi điều chỉnh một cách làm theo Lean, cần giữ góc nhìn **toàn hệ thống**, thay vì chỉ làm từng cá nhân bận hơn.
+**Lean thinking** optimizes value streams, cuts waste, builds quality in, and learns through improvement. Tailoring under Lean preserves a **whole-system view** instead of merely making individuals busier.
 
-### 8.1. Lean: những cơ chế nên bảo vệ
+### 8.1. Lean Mechanisms Worth Protecting
 
-- Làm rõ **giá trị thực sự** từ góc nhìn khách hàng/người dùng.
-- Xem **dòng giá trị đầu cuối**, gồm hàng chờ, bàn giao, làm lại và việc chưa Done.
-- Giảm kích thước lô công việc, quản lý WIP và cải thiện flow.
-- Phát hiện lỗi sớm, giữ tiêu chuẩn chất lượng.
-- Dùng phản hồi và thực nghiệm để tiếp tục cải tiến.
-- Tôn trọng con người và xây năng lực bền vững.
+- Clarify **real value** from customer/user viewpoints.
+- Inspect the **end-to-end value stream**, including queues, handoffs, rework, and unfinished work.
+- Shrink batch sizes, manage WIP, and improve flow.
+- Catch errors early; protect quality bars.
+- Use feedback and experimentation to keep improving.
+- Respect people and build sustainable capability.
 
-**Chỉ cắt bớt số cuộc họp** chưa thể kết luận là Lean nếu thời gian chờ và lỗi sản phẩm tăng.
+**Simply cutting meetings** does not make a process Lean if queues and product defects rise.
 
-### 8.2. Những tên gọi khác có thể gặp
+### 8.2. Other Method Names You May Encounter
 
-| Cách tiếp cận | Có thể phù hợp khi | Điều cần thận trọng |
+| Approach | When It May Fit | What to Watch Carefully |
 | --- | --- | --- |
-| **Scrumban** | Muốn giữ một số cơ chế Scrum và dùng cách quản lý luồng của Kanban. | Không có một định nghĩa duy nhất cho mọi mô hình mang tên Scrumban; phải công khai thành phần giữ/bỏ và chính sách. |
-| **Crystal** | Muốn điều chỉnh cách cộng tác theo quy mô nhóm và mức độ nghiêm trọng của rủi ro. | Không nên lấy “ít quy trình” làm lý do bỏ giao tiếp, chất lượng hay điều kiện an toàn. |
-| **Feature-Driven Development (FDD)** | Muốn tổ chức công việc theo những tính năng nhỏ có giá trị trong bối cảnh phù hợp. | Cần tránh biến “feature” thành danh sách output không có phản hồi về outcome. |
-| **DSDM / AgilePM** | Cần một cách tiếp cận quản trị dự án Agile với một số cấu trúc và nguyên tắc rõ. | Nếu sử dụng phương pháp có định nghĩa cụ thể, cần xem đúng các thành phần chính thức trước khi tuyên bố tuân thủ. |
-| **Các mô hình mở rộng tổ chức** | Nhiều nhóm cùng sản phẩm hoặc nhiều đơn vị có phụ thuộc lớn. | Tăng lớp phối hợp không tự giải quyết ưu tiên xung đột hay thiếu tích hợp; giữ rõ quyền sản phẩm và chất lượng. |
-| **Cách làm kết hợp Agile – quản trị truyền thống** | Có ngân sách, hợp đồng, quy định và mốc cấp tổ chức phải đáp ứng. | Tránh một hệ thống báo cáo cố định lấn át phản hồi và quyền tự quản của nhóm. |
+| **Scrumban** | Keeping selected Scrum structures while managing flow via Kanban. | No single universal definition exists; state kept/dropped parts and policies explicitly. |
+| **Crystal** | Scaling collaboration by team size and failure criticality. | Never cite "lightweight process" to drop communication, quality, or safety bars. |
+| **Feature-Driven Development (FDD)** | Organizing work around small valuable features grounded in a domain model. | Avoid turning "features" into output lists lacking outcome feedback. |
+| **DSDM / AgilePM** | Needing structured Agile project governance with explicit principles and timeboxes. | When claiming a defined method, verify its official structure before claiming compliance. |
+| **Scaling frameworks** | Multiple teams on one product or complex cross-unit dependencies. | Adding coordination layers never fixes conflicting priorities or weak integration; keep product ownership and quality intact. |
+| **Agile–traditional governance hybrids** | Fixed organizational budgets, contracts, regulations, and milestones. | Prevent rigid status reporting from crushing feedback and team autonomy. |
 
-Bảng chỉ cho thấy **những lựa chọn có thể nghiên cứu**, không xếp hạng hoặc khẳng định chúng có cùng quy tắc. Với từng phương pháp được chọn, cần đối chiếu cấu trúc chính thức của phương pháp đó nếu muốn tuyên bố áp dụng theo đúng định nghĩa.
+This table lists **options worth studying**, neither ranking them nor claiming identical rules. Check official definitions before claiming strict adherence to any method.
 
-### 8.3. Mô hình lai không mặc nhiên xấu
+### 8.3. Hybrid Models Are Not Inherently Bad
 
-Một Scrum Team có thể áp dụng **Kanban để quản lý WIP/flow** và **XP để kiểm thử, tích hợp, refactoring**. Nếu vẫn giữ đầy đủ Scrum, đó có thể là **Scrum được bổ sung các thực hành**.
+A Scrum Team can layer **Kanban for WIP/flow** and **XP for testing, integration, and refactoring**. Provided full Scrum stays intact, that is **Scrum enhanced with complementary practices**.
 
-Ngược lại, nhóm có thể chọn một luồng Kanban không Sprint và tổ chức review sản phẩm theo nhịp riêng. Cách này có thể rất hiệu quả, nhưng không nên gọi là Scrum đầy đủ khi các sự kiện và commitments cốt lõi không còn.
+Conversely, a team may run Sprint-less Kanban flow with periodic product reviews. That can perform wonderfully—just avoid calling it full Scrum when core Scrum events and commitments are gone.
 
-## 9. Cách nhận diện “phần nền tảng” bằng bốn câu hỏi
+## 9. Identifying the "Foundation" Using Four Questions
 
-Trước khi bỏ hoặc thay một thực hành, hãy hỏi:
+Before deleting or replacing any practice, ask:
 
-1. **Nguồn gốc:** thành phần này là yêu cầu chính thức của framework, nghĩa vụ tổ chức, hay chỉ thói quen của nhóm?
-2. **Chức năng:** nó tạo ra minh bạch, chất lượng, phản hồi, quyền quyết định hoặc dòng công việc nào?
-3. **Rủi ro khi bỏ:** điều gì có thể hỏng hoặc không còn được kiểm chứng? Ai chịu ảnh hưởng?
-4. **Cơ chế thay thế và bằng chứng:** nếu bỏ, cách nào vẫn bảo đảm chức năng cần thiết và làm sao biết hiệu quả?
+1. **Origin:** is this a formal framework mandate, an organizational obligation, or just a local team habit?
+2. **Function:** what transparency, quality, feedback, decision authority, or flow control does it create?
+3. **Removal risk:** what might break or go unverified if dropped, and who gets hurt?
+4. **Replacement & evidence:** if removed, how is any still-needed function covered, and how will we verify effectiveness?
 
-### Ví dụ phân loại
+### Classification Examples
 
-| Thực hành được đề xuất thay | Bản chất | Có thể thay như thế nào? | Điều cần giữ/kiểm tra |
+| Proposed Change | Nature | How Can It Change? | What Must Stay / Be Verified |
 | --- | --- | --- | --- |
-| **Dùng Jira thay bảng giấy** | Công cụ. | Đổi công cụ thoải mái nếu nhóm sử dụng được. | Minh bạch backlog, trạng thái và quyết định. |
-| **Dùng story points** | Kỹ thuật ước lượng tùy chọn. | Dùng throughput/cycle time hoặc ước lượng cách khác. | Ra quyết định về phạm vi và forecast có cơ sở. |
-| **Daily Scrum kiểu ba câu hỏi** | Định dạng sự kiện. | Dùng walkthrough bảng, tập trung Sprint Goal. | Daily Scrum vẫn có mục đích kiểm tra/thích ứng, timebox và người tham gia phù hợp. |
-| **Bỏ hẳn Sprint Review trong Scrum** | Bỏ một sự kiện cốt lõi. | Nếu muốn Scrum đầy đủ, không bỏ; cải thiện nội dung Review. Nếu chọn mô hình khác, mô tả trung thực. | Phản hồi stakeholder và kiểm tra tiến độ Product Goal. |
-| **Thay WIP limit 3 bằng 4** | Chính sách luồng. | Thử với dữ liệu và năng lực phù hợp. | WIP vẫn được kiểm soát; cycle time và hàng chờ được quan sát. |
-| **Bỏ mọi kiểm thử hồi quy** | Bỏ cơ chế chất lượng. | Không nên bỏ mà không có lưới an toàn tương đương. | Độ tin cậy, quyền truy cập và khả năng thay đổi an toàn. |
-| **Tự động hóa việc tạo bằng chứng tuân thủ** | Cải tiến cách đáp ứng nghĩa vụ. | Có thể thay thao tác thủ công bằng pipeline kiểm chứng. | Bằng chứng đúng, có thể truy xuất, được chức năng có thẩm quyền chấp nhận. |
-| **Release trước Sprint Review** | Lựa chọn giao hàng. | Có thể khi Increment đạt DoD và điều kiện phát hành phù hợp. | Không dùng Sprint Review như cổng phát hành mặc định; vẫn giữ sự kiện để kiểm tra/thích ứng. |
-| **Bỏ Product Owner, PM tự ưu tiên** | Thay accountability Scrum. | Không phù hợp khi tuyên bố dùng Scrum đầy đủ. | Một nguồn ưu tiên giá trị rõ và trách nhiệm giải trình. |
-| **Đổi giờ hoặc hình thức refinement** | Chính sách phối hợp. | Điều chỉnh theo nhu cầu nhóm và người liên quan. | Product Backlog Items đủ được hiểu để lựa chọn công việc hiệu quả. |
+| **Switch from paper board to Jira** | Tool. | Swap freely if the team uses it well. | Visibility of backlog, status, decisions. |
+| **Use story points** | Optional estimation technique. | Replace with throughput/cycle time or other sizing. | Grounded scope and forecast decisions. |
+| **Three-question Daily Scrum** | Event format. | Switch to walking the board around Sprint Goal. | Daily Scrum preserves inspection/adaptation purpose, 15-min timebox, right participants. |
+| **Delete Sprint Review in Scrum** | Core framework event. | If claiming full Scrum, do not drop—fix its value; if switching models, name honestly. | Stakeholder feedback and Product Goal progress checks. |
+| **Change WIP limit 3 to 4** | Flow policy. | Trial against data and capacity. | WIP remains controlled; watch cycle time and queues. |
+| **Drop all regression tests** | Quality mechanism. | Never drop without an equivalent safety net. | Reliability, access safety, safe changeability. |
+| **Automate compliance evidence** | Improving how obligations are met. | Replace manual paperwork with verified pipeline records. | Accurate, traceable evidence accepted by authorities. |
+| **Release before Sprint Review** | Delivery choice. | Valid once Increment meets DoD and release bars. | Do not treat Sprint Review as a forced release gate; keep event for inspection/adaptation. |
+| **Drop Product Owner; PM orders backlog** | Scrum accountability swap. | Incompatible with claiming full Scrum. | Single clear value priority owner and accountability. |
+| **Shift refinement timing or style** | Collaboration policy. | Adapt to team and stakeholder needs. | Product Backlog Items stay clear enough for smooth selection. |
 
-Một quy tắc hữu ích: **chỉ bỏ bước khi đã xác định rõ chức năng của nó, tác động khi bỏ và cách bù cho chức năng còn cần thiết**.
+A practical rule: **drop a step only after clarifying its function, removal impact, and how remaining needs stay met**.
 
-## 10. Một sơ đồ quyết định trước khi tùy biến
+## 10. Decision Diagram Before Tailoring
 
 ~~~mermaid
 flowchart TD
-    A["Muốn thay hoặc bỏ một thực hành"] --> B["Vấn đề thực tế và kết quả mong muốn là gì?"]
-    B --> C{"Có nghĩa vụ chất lượng, an toàn, hợp đồng không?"}
-    C -->|"Có"| D["Giữ điều kiện; cải tiến cách đáp ứng và làm rõ thẩm quyền"]
-    C -->|"Không"| E{"Là phần cốt lõi của framework đang tuyên bố dùng?"}
-    E -->|"Có"| F{"Vẫn muốn dùng nguyên framework?"}
-    F -->|"Có"| G["Giữ phần cốt lõi; cải thiện cách thực hiện hoặc kỹ thuật bổ trợ"]
-    F -->|"Không"| H["Chọn mô hình khác và gọi đúng tên; thiết kế cơ chế thay thế"]
-    E -->|"Không"| I["Đề xuất lựa chọn triển khai mới"]
-    D --> J["Nêu giả thuyết, rủi ro, phạm vi và số đo"]
+    A["Want to change or drop a practice"] --> B["What is the real problem and desired outcome?"]
+    B --> C{"Involves quality, safety, or contract obligation?"}
+    C -->|"Yes"| D["Preserve requirement; improve how met and clarify authority"]
+    C -->|"No"| E{"Core element of the claimed framework?"}
+    E -->|"Yes"| F{"Still want the full framework?"}
+    F -->|"Yes"| G["Keep core; improve execution or add practices"]
+    F -->|"No"| H["Choose another model, name it honestly, design replacements"]
+    E -->|"No"| I["Propose new implementation choice"]
+    D --> J["State hypothesis, risks, scope, and metrics"]
     G --> J
     H --> J
     I --> J
-    J --> K["Thử thay đổi có giới hạn"]
-    K --> L["Đo chất lượng, giá trị, flow và phản hồi"]
-    L --> M{"Kết quả chấp nhận được?"}
-    M -->|"Có"| N["Chuẩn hóa chính sách; tiếp tục quan sát"]
-    M -->|"Không/Chưa rõ"| O["Điều chỉnh, hoàn tác hoặc thử thêm; ghi điều học được"]
+    J --> K["Run bounded trial"]
+    K --> L["Measure quality, value, flow, and feedback"]
+    L --> M{"Results acceptable?"}
+    M -->|"Yes"| N["Standardize policy; keep monitoring"]
+    M -->|"No / Unclear"| O["Adjust, revert, or extend trial; log lessons"]
     O --> J
 ~~~
 
-Sơ đồ mang tính **khung suy nghĩ**. Trong thực tế một đề xuất có thể vừa là vấn đề framework vừa là vấn đề kiểm soát. Khi đó, cần giải quyết **cả hai**, không coi mũi tên là cổng phê duyệt theo thứ tự bất biến.
+This diagram is a **thinking aid**. In reality, a proposal can involve both framework rules and compliance controls; address **both** rather than treating arrows as rigid sequential gates.
 
-### Chất lượng của một quyết định tailoring
+### Quality of a Tailoring Decision
 
-Một quyết định tốt không chỉ ghi “bỏ họp X”, mà giải thích:
+A good decision does not merely say "drop meeting X"—it states:
 
-- Vấn đề xác định từ đâu?
-- Ai đang chịu tác động?
-- Cơ chế cũ phục vụ mục đích gì?
-- Khả năng nào vẫn phải giữ?
-- Rủi ro lớn nhất là gì?
-- Người nào có quyền quyết định thử?
-- Sau bao lâu hoặc khi xuất hiện tín hiệu nào sẽ đánh giá lại?
+- Where the observed problem came from?
+- Who is impacted?
+- Which purpose the old mechanism served?
+- Which capabilities must remain?
+- What is the biggest risk?
+- Who holds authority to authorize the trial?
+- After how long or upon which signal will we re-evaluate?
 
-## 11. Tình huống 1: Scrum Team phân tán và muốn giảm họp
+## 11. Case 1: Distributed Scrum Team Wants Fewer Meetings
 
-Nhóm có Developers làm việc ở nhiều địa điểm. Daily Scrum buổi sáng bị biến thành họp quản lý kéo dài 40 phút. PO và người quản lý lần lượt hỏi từng người “hôm qua đã làm gì”, khiến mọi người cảm thấy cuộc họp không giúp đưa Sprint Goal tiến lên.
+A Scrum Team with Developers across sites runs a 40-minute morning Daily Scrum turned into status reporting. The PO and manager quiz each person on "what did you do yesterday," leaving everyone feeling the meeting fails to advance the Sprint Goal.
 
-### Đề xuất A — Điều chỉnh cách thực hiện, giữ Scrum
+### Proposal A — Improve Execution, Keep Scrum
 
-- Developers chuẩn bị thông tin trạng thái bằng bảng chung.
-- Daily Scrum giữ **15 phút**, tập trung tiến độ hướng tới Sprint Goal và điều chỉnh Sprint Backlog.
-- Chỉ những người cần phối hợp sâu ở lại trao đổi thêm sau Daily Scrum.
-- Scrum Master hỗ trợ cải thiện cách hiểu mục đích sự kiện.
-- Vấn đề khác múi giờ được giải quyết bằng lịch làm việc phù hợp và sự minh bạch; nhóm không dùng cập nhật bất đồng bộ để thay thế mọi tương tác cần thiết.
+- Developers keep statuses current on a shared board beforehand.
+- Daily Scrum stays **15 minutes**, focusing on Sprint Goal progress and adapting the Sprint Backlog.
+- Only those needing deeper coordination stay after Daily Scrum.
+- Scrum Master coaches understanding of the event's purpose.
+- Time-zone gaps are eased via aligned overlap hours and transparency—without replacing all needed live dialogue with async pings.
 
-**Điều được giữ:** sự kiện Scrum, khả năng kiểm tra/thích ứng hằng ngày, trách nhiệm Developers và mục tiêu chung.
+**Preserved:** Scrum event, daily inspect-and-adapt loop, Developer ownership, shared goal.
 
-### Đề xuất B — Bỏ hẳn Daily Scrum, chuyển sang cập nhật tuần
+### Proposal B — Drop Daily Scrum Entirely for Weekly Updates
 
-Nếu nhóm quyết định cách làm mới hiệu quả hơn, họ có thể thử một mô hình khác. Nhưng khi **không còn Daily Scrum theo định nghĩa**, không nên tuyên bố “vẫn Scrum đầy đủ”. Cần xây cơ chế thay thế để:
+If the team believes another workflow works better, they may test a different model. Yet **once Daily Scrum disappears**, stop claiming "full Scrum." Build replacement mechanisms to:
 
-- Phát hiện trở ngại sớm.
-- Đồng bộ quyết định khi rủi ro xuất hiện.
-- Thích ứng kế hoạch ngắn hạn.
-- Bảo đảm người phụ trách giải quyết phụ thuộc.
-- Không để trao đổi bất đồng bộ kéo dài hàng ngày khi cần quyết định trực tiếp.
+- Surface blockers early.
+- Sync decisions fast when risks emerge.
+- Adapt near-term plans.
+- Keep dependency owners accountable.
+- Avoid multi-day async chains when a quick live decision is needed.
 
-**Câu hỏi quyết định:** lợi ích giảm thời gian họp có bù cho rủi ro phản hồi chậm, WIP tăng hoặc hiểu sai mục tiêu không? Cần đo thay vì mặc định ít họp hơn luôn tốt hơn.
+**Decision question:** do saved meeting hours outweigh risks of slower feedback, higher WIP, or goal drift? Measure rather than assuming fewer meetings always wins.
 
-## 12. Tình huống 2: Nhóm bảo trì bị gián đoạn bởi sự cố
+## 12. Case 2: Maintenance Team Disrupted by Production Incidents
 
-Một nhóm phụ trách API cho nền tảng học có nhiều ticket nhỏ nhưng mỗi tuần xuất hiện sự cố production không dự báo trước. Họ đang dùng Sprint hai tuần, nhưng liên tục đổi công việc giữa Sprint và rất ít Sprint Goal còn có ý nghĩa.
+An API team serving the learning platform handles small tickets alongside unpredictable weekly production outages. They run two-week Sprints, yet constantly change scope mid-Sprint and rarely keep meaningful Sprint Goals.
 
-### 12.1. Chẩn đoán trước khi đổi framework
+### 12.1. Diagnose Before Switching Frameworks
 
-Hãy kiểm tra:
+Inspect:
 
-- Tỷ lệ thời gian dành cho sự cố, cải tiến và yêu cầu mới.
-- Mức khẩn và nghĩa vụ phản hồi của các loại sự cố.
-- Mục đang In Progress bị gián đoạn bao nhiêu lần.
-- Có phụ thuộc nào gây hàng chờ dài?
-- Scrum Team có thể tạo Sprint Goal có ý nghĩa trong bối cảnh hiện tại không?
-- Hệ thống trực ban/sự cố có đầu mối và chính sách xử lý không?
+- Time split across incidents, improvements, and new requests.
+- Urgency and response SLAs by incident severity.
+- How often In-Progress items suffer interruption.
+- Whether dependencies cause long wait queues.
+- Whether the Scrum Team can realistically form coherent Sprint Goals.
+- Whether on-call/incident handling has clear owners and policies.
 
-Nếu vấn đề chỉ là không có chính sách xử lý sự cố, **bỏ Scrum ngay** chưa chắc giải quyết được. Nếu bản chất công việc liên tục thay đổi và mục tiêu Sprint khó ổn định, **Kanban với chính sách rõ** có thể phù hợp hơn.
+If the gap is merely lacking an incident policy, **abandoning Scrum immediately** may not fix it. If work continuously shifts and Sprint Goals rarely hold, **Kanban with explicit policies** may fit far better.
 
-### 12.2. Một mô hình Kanban có thể chọn
+### 12.2. A Candidate Kanban Design
 
 ~~~text
 Intake -> Ready -> In Progress -> Review -> Verify -> Done
                     WIP <= 3     WIP <= 2
 
-Lớp công việc:
-  - Expedite: sự cố nghiêm trọng theo tiêu chí và thẩm quyền rõ.
-  - Standard: lỗi/cải tiến thông thường.
-  - Fixed-date: công việc có mốc bên ngoài thực sự.
-  - Intangible: cải tiến phòng ngừa hoặc giảm nợ kỹ thuật.
+Work classes:
+  - Expedite: severe incidents under explicit criteria and approvers.
+  - Standard: routine bugs/enhancements.
+  - Fixed-date: work with real external deadlines.
+  - Intangible: preventive improvements or tech-debt reduction.
 ~~~
 
-Các lớp công việc và WIP limit là **ví dụ thiết kế**. Nhóm cần làm rõ khi nào được dùng expedite, ai xác nhận mức khẩn và làm sao ngăn mọi yêu cầu tự gắn nhãn “gấp”.
+Work classes and WIP limits are **design illustrations**. Clarify when expedite applies, who confirms severity, and how to prevent every ask from claiming "urgent."
 
-### 12.3. Những phần nền tảng không được mất
+### 12.3. Foundations That Must Never Vanish
 
-- **Ưu tiên:** người chịu trách nhiệm phân xử khi sự cố và cải tiến cạnh tranh năng lực.
-- **Chất lượng:** tiêu chí Done/kiểm thử và bảo mật cho lỗi production.
-- **Minh bạch:** WIP, blocked, tuổi công việc, thông tin sự cố.
-- **Dự báo:** cycle time/throughput theo loại việc với dữ liệu thích hợp.
-- **Phản hồi:** kết quả xử lý sự cố, phản hồi người dùng và mốc đánh giá cải tiến.
-- **Bảo vệ công việc phòng ngừa:** tránh dành 100% năng lực chạy theo sự cố khiến nguyên nhân gốc không được giải quyết.
+- **Priorities:** clear owner arbitrating when incidents compete with improvements.
+- **Quality:** Done/test/security bars applied even to production hotfixes.
+- **Transparency:** WIP, blocked flags, work item age, incident visibility.
+- **Forecasting:** cycle time/throughput by work type with clean data.
+- **Feedback:** incident outcomes, user feedback, improvement review checkpoints.
+- **Protecting preventive work:** avoid spending 100% capacity firefighting while root causes stay untouched.
 
-Một nhóm Kanban vẫn cần giải thích **vì sao các mục đang được làm**, chứ không chỉ tự động kéo ticket gần nhất.
+A Kanban team must still explain **why current items are being worked on**, not blindly pull the nearest ticket.
 
-## 13. Tình huống 3: Sản phẩm có nghĩa vụ tuân thủ
+## 13. Case 3: Product with Compliance Obligations
 
-Một nhóm xây hệ thống liên quan thông tin tài chính hoặc dữ liệu nhạy cảm có điều kiện kiểm soát về phân quyền, lưu vết, kiểm thử và phê duyệt ở phạm vi nhất định. Họ muốn giảm thời gian từ code tới release.
+A team building financial or sensitive-data workflows faces mandatory controls around access permissions, audit trails, testing, and approvals. They want shorter lead time from code to release.
 
-### Điều chỉnh sai
+### Wrong Adjustment
 
-> “Agile ưu tiên phần mềm hoạt động hơn tài liệu, vậy bỏ bằng chứng kiểm thử và phê duyệt bắt buộc để release mỗi ngày.”
+> "Agile values working software over comprehensive documentation, so drop test evidence and mandatory sign-offs to release daily."
 
-Cách hiểu này sai cả về Agile lẫn rủi ro sản phẩm. Ưu tiên giá trị **không đồng nghĩa bỏ luật, quyền riêng tư hoặc nghĩa vụ hợp đồng**.
+This misreads both Agile and product risk. Prioritizing value **never overrides law, privacy, or contractual duties**.
 
-### Một cách làm có thể cải tiến
+### Ways to Improve Safely
 
-| Công việc | Cần giữ | Có thể cải tiến |
+| Work Area | What Must Stay | What Can Improve |
 | --- | --- | --- |
-| **Kiểm tra quyền truy cập** | Không để tài khoản trái quyền thao tác hoặc xem dữ liệu. | Kiểm thử tự động, kiểm tra sớm trong pipeline. |
-| **Bằng chứng thay đổi** | Có khả năng truy xuất ai thay, phạm vi, kết quả kiểm tra theo nghĩa vụ. | Thu thập tự động từ commit, build, test và phê duyệt phù hợp. |
-| **Phê duyệt chuyên môn bắt buộc** | Người có thẩm quyền và tiêu chí rõ. | Đưa chuyên gia vào sớm, giảm chuyển giao lặp hoặc làm rõ thời hạn phản hồi. |
-| **Quản lý dữ liệu và migration** | Tính toàn vẹn, khả năng khôi phục và quyền riêng tư. | Thử trên dữ liệu phù hợp, chuyển đổi theo giai đoạn, quan sát kết quả. |
-| **Release** | Có điều kiện sẵn sàng và cách xử lý sự cố. | Tự động hóa các bước đủ tin cậy, mở giới hạn trước khi mở rộng. |
+| **Access checks** | Prevent unauthorized viewing or editing of data. | Automated tests running early inside CI pipelines. |
+| **Change evidence** | Traceability of who changed what, scope, and test results per duty. | Automated collection across commits, builds, tests, and approvals. |
+| **Mandatory specialist approvals** | Authorized sign-off and clear criteria. | Engage specialists early; cut repeat handoffs; clarify response SLAs. |
+| **Data & migrations** | Integrity, recoverability, privacy. | Test on safe representative data, staged rollouts, close monitoring. |
+| **Release** | Readiness checks and incident response. | Automate reliable steps; limit initial rollout before scaling. |
 
-Nếu tổ chức chọn Scrum, vẫn giữ **DoD và các cấu trúc Scrum**; thêm cơ chế tuân thủ phù hợp. Nếu chọn Kanban, vẫn quản lý luồng và kiểm soát WIP, đồng thời thể hiện rõ các bước kiểm soát cần thiết.
+If using Scrum, keep **DoD and Scrum structure** while weaving in compliance steps. If using Kanban, manage flow and WIP while keeping required control states explicit.
 
-**Không phải mọi bước chờ kiểm soát đều là lãng phí**. Việc cần tìm là phần chờ do chính sách chưa rõ, hồ sơ bị nộp nhiều lần hoặc người có thẩm quyền tham gia quá muộn.
+**Not every control wait is pure waste.** Hunt delays caused by vague rules, duplicate submissions, or engaging authorities too late.
 
-## 14. Ví dụ xuyên suốt: thiết kế cách làm cho một nền tảng học Java
+## 14. End-to-End Example: Designing Practices for a Java Learning Platform
 
-Giả sử đội phát triển có các mục tiêu:
+Suppose a team holds these goals:
 
-- Giúp người mới học Java dễ dàng quay lại bài đang học.
-- Khắc phục lỗi sử dụng và sự cố production trong thời gian phù hợp.
-- Duy trì tốc độ thêm user story mới mà không tăng nợ kỹ thuật.
-- Giữ bảo vệ thông tin người học và quyền truy cập.
+- Help Java beginners resume unfinished lessons effortlessly.
+- Fix usability bugs and production incidents promptly.
+- Keep adding user stories without growing tech debt.
+- Protect learner data and access permissions.
 
-Nhóm có **một Product Owner, một Scrum Master, Developers đa chuyên môn**, làm việc cùng bộ phận vận hành/bảo mật. Công việc gồm phát triển tính năng theo sản phẩm và yêu cầu hỗ trợ không báo trước.
+The team has **one Product Owner, one Scrum Master, and cross-functional Developers**, collaborating with ops/security. Work mixes planned product features with unplanned support asks.
 
-### 14.1. Chọn nền tảng quản trị giá trị
+### 14.1. Choosing the Value-Governance Foundation
 
-Nhóm cân nhắc giữ **Scrum làm framework chính**, áp dụng các kỹ thuật **Kanban** để nhìn WIP và **XP** để giữ chất lượng. Lý do:
+The team considers keeping **Scrum as the primary framework**, layering **Kanban** to manage WIP and **XP** to safeguard quality. Rationale:
 
-- Các mục tiêu cải thiện trải nghiệm vẫn có thể được hình thành thành **Sprint Goal**.
-- Nhóm cần **Sprint Review** để học từ người dùng và **Retrospective** để cải tiến.
-- Hàng chờ review và công việc khẩn cần được trực quan hóa/kiểm soát.
-- Tính năng tiến độ học có rủi ro dữ liệu, cần kiểm thử và tích hợp sớm.
+- Experience improvements still shape coherent **Sprint Goals**.
+- **Sprint Review** gathers learner feedback and **Retrospective** drives improvement.
+- Review queues and urgent asks need explicit visibility/control.
+- Progress-tracking carries data-integrity risks requiring early testing and integration.
 
-Đây là **một lựa chọn minh họa**, không phải kết luận tổ chức nào có cùng điều kiện đều phải chọn Scrum.
+This is **one illustrative choice**, not a claim that every similar organization must choose Scrum.
 
-### 14.2. Bộ cấu trúc được giữ
+### 14.2. Structure Kept Intact
 
-| Lớp | Phần giữ | Vì sao |
+| Layer | Kept Elements | Why |
 | --- | --- | --- |
-| **Scrum** | PO, SM, Developers; năm sự kiện; ba tạo tác và commitments. | Giữ minh bạch, quyền quyết định, mục tiêu, kiểm tra/thích ứng và DoD. |
-| **Giá trị sản phẩm** | Product Goal và thứ tự Product Backlog rõ. | Không để lỗi khẩn hoặc yêu cầu mới che mất định hướng người học. |
-| **Flow management** | Board chung, WIP limit thí điểm, blocked policy, work item age. | Thấy hàng chờ và tập trung hoàn tất. |
-| **Kỹ thuật** | Kiểm thử phân quyền, CI, review và refactoring. | Có thể thêm lát nhỏ mà ít lỗi hồi quy. |
-| **Phát hành** | Quy tắc release có điều kiện, người có thẩm quyền và tín hiệu theo dõi. | Không nhầm Increment Done với phần đã mở cho người dùng. |
-| **Cải tiến** | Review sản phẩm và Retrospective dùng dữ liệu thực tế. | Không lặp lại quy trình kém hiệu quả. |
+| **Scrum** | PO, SM, Developers; five events; three artifacts & commitments. | Preserves transparency, decision rights, goals, inspect/adapt, DoD. |
+| **Product value** | Clear Product Goal and ordered Product Backlog. | Prevents urgent bugs or random asks from erasing learner focus. |
+| **Flow management** | Shared board, trial WIP limits, blocked policy, work item age. | Exposes queues and promotes finishing. |
+| **Engineering** | Permission tests, CI, reviews, refactoring. | Enables small increments with low regressions. |
+| **Release** | Conditional release rules, approvers, telemetry signals. | Separates Done Increments from live user rollout. |
+| **Improvement** | Product reviews and Retrospectives driven by real data. | Stops ineffective habits from persisting. |
 
-### 14.3. Bộ lựa chọn được thay đổi
+### 14.3. Choices Tailored
 
-| Trước | Sau khi thử tùy biến | Lý do |
+| Before | After Tailored Trial | Rationale |
 | --- | --- | --- |
-| Story points cho mọi ticket, kể cả sự cố. | Story có độ bất định cao được thảo luận/chia lát; forecast luồng dùng throughput/cycle time khi dữ liệu phù hợp. | Không tạo ước lượng giả chính xác cho sự cố. |
-| Bảng Scrum chỉ có “To Do, Doing, Done”. | Bổ sung trạng thái Review, Verify và blocked hiển thị; giới hạn WIP nơi có hàng chờ. | Nhìn rõ công việc gần Done và điểm nghẽn. |
-| Daily Scrum thành báo cáo cá nhân cho cấp quản lý. | Developers kiểm tra mục tiêu Sprint và việc bị chặn trong timebox 15 phút. | Giữ mục đích Scrum thay vì báo cáo hình thức. |
-| Chờ cuối Sprint mới tích hợp. | CI và kiểm thử trên các lát nhỏ, tích hợp thường xuyên. | Phát hiện lỗi sớm. |
-| Đợi Sprint Review mới release mọi thay đổi. | Increment đạt DoD có thể được release khi sẵn sàng theo chính sách tổ chức. | Có cơ hội nhận phản hồi sớm, vẫn giữ Sprint Review. |
-| Việc khẩn được nhắn riêng cho từng Developer. | Có chính sách tiếp nhận, mức độ khẩn và trao đổi tác động tới Sprint Goal/PO. | Giảm xung đột và gián đoạn vô hình. |
+| Story points on every ticket, including incidents. | High-uncertainty stories sliced/discussed; flow forecasts use throughput/cycle time where appropriate. | Stops fake-precision estimates on outages. |
+| Scrum board had only "To Do, Doing, Done." | Added Review, Verify, visible blocked flags; WIP caps on bottleneck queues. | Reveals near-Done items and wait points. |
+| Daily Scrum turned into 35-min manager status report. | Developers check Sprint Goal and blockers in 15-min timebox. | Restores Scrum intent over ritual reporting. |
+| Integrated at Sprint end. | CI and small-slice testing with frequent integration. | Surfaces bugs early. |
+| Held all releases until Sprint Review. | DoD-compliant Increments release when ready per org policy. | Captures early feedback while keeping Sprint Review. |
+| Urgent asks DMed to individual Developers. | Intake policy, severity tiers, and Sprint Goal/PO impact syncs. | Cuts hidden interrupts and clashes. |
 
-Các thay đổi ở bảng được chọn để **bổ trợ Scrum**, không loại bỏ các phần cấu thành framework.
+Table changes **complement Scrum** without stripping framework foundations.
 
-### 14.4. User story đầu tiên có thể kiểm chứng
+### 14.4. First Verifiable User Story
 
-> **Là** người học đã xem dở video, **tôi muốn** mở lại tại vị trí đã lưu trên tài khoản của mình, **để** không phải tìm lại đoạn đang học.
+> **As** a learner who paused watching a video, **I want** to reopen at my account's saved timestamp, **so that** I avoid searching manually.
 
-Tiêu chí chấp nhận minh họa:
+Sample acceptance criteria:
 
 ~~~gherkin
-Feature: Tiếp tục video đang học
+Feature: Resume video in progress
 
-Scenario: Khôi phục vị trí đã lưu
-  Given người học đã đăng nhập và có quyền xem "Bài A"
-  And hệ thống đã lưu vị trí 06:15 cho người học trong "Bài A"
-  When người học mở lại "Bài A"
-  Then video có thể tiếp tục ở vị trí đã lưu trong sai số đã thỏa thuận
+Scenario: Restore saved timestamp
+  Given the learner is logged in with permission to view "Lesson A"
+  And the system saved position 06:15 for the learner on "Lesson A"
+  When the learner reopens "Lesson A"
+  Then the video resumes at the saved position within agreed tolerance
 
-Scenario: Không có tiến độ
-  Given người học có quyền xem "Bài A"
-  And chưa lưu tiến độ cho người học và "Bài A"
-  When người học mở "Bài A"
-  Then video bắt đầu từ đầu
-  And giao diện không khẳng định đã khôi phục tiến độ
+Scenario: No saved progress
+  Given the learner has permission to view "Lesson A"
+  And no progress is saved for the learner on "Lesson A"
+  When the learner opens "Lesson A"
+  Then the video starts from the beginning
+  And the UI does not claim progress was restored
 
-Scenario: Truy cập dữ liệu của người khác
-  Given tài khoản không có quyền xem tiến độ của học viên khác
-  When tài khoản đó yêu cầu tiến độ học của học viên khác
-  Then hệ thống từ chối truy cập theo chính sách
-  And không tiết lộ thông tin tiến độ riêng tư
+Scenario: Accessing another user's data
+  Given an account lacks permission to view another learner's progress
+  When that account requests the other learner's progress
+  Then the system denies access per policy
+  And reveals zero private progress information
 ~~~
 
-Lát này cần đáp ứng **DoD**. Không nên trì hoãn phân quyền sang “story chất lượng” về sau chỉ để giao phần nhỏ hơn. Một số tính năng nâng cao như đồng bộ offline có thể được đưa vào backlog sau khi có bằng chứng nhu cầu.
+This slice must satisfy **DoD**. Never postpone authorization checks to a later "quality story" just to ship smaller. Enhancements like offline sync can wait in the backlog until demand is proven.
 
-### 14.5. Thu dữ liệu và điều chỉnh
+### 14.5. Gathering Data and Adjusting
 
-Sau một số Sprint, nhóm xem:
+After several Sprints, inspect:
 
-- Người học có thực sự quay lại video dễ hơn không?
-- Flow có bớt hàng chờ Review/Verify không?
-- Cycle time có ngắn hơn với **cùng tiêu chuẩn Done** không?
-- Tỷ lệ lỗi dữ liệu và quyền truy cập có ổn định không?
-- Việc khẩn ảnh hưởng Sprint Goal với tần suất thế nào?
-- Developers có nêu rủi ro sớm và phối hợp tốt hơn không?
+- Do learners actually resume videos more easily?
+- Did Review/Verify queues shrink?
+- Did cycle time drop under the **same Done standard**?
+- Did data and permission defect rates stay stable?
+- How often did urgent incidents disrupt Sprint Goals?
+- Do Developers raise risks earlier and collaborate better?
 
-Nếu công việc khẩn tiếp tục phá khả năng hình thành Sprint Goal có ý nghĩa, nhóm có thể **xem lại lựa chọn framework**. Giữ Scrum chỉ vì tên gọi không quan trọng bằng việc quản lý giá trị, rủi ro và học hỏi thật.
+If urgent interrupts keep making Sprint Goals meaningless, **revisit framework choice**. Keeping Scrum solely for its name matters far less than managing value, risk, and real learning.
 
-## 15. Sự đánh đổi cần làm minh bạch khi phối hợp nhiều cách tiếp cận
+## 15. Trade-Offs to Keep Transparent When Combining Approaches
 
-Một cách làm lai có thể đạt lợi ích của nhiều phương pháp, nhưng cũng có thể tích lũy **nghi thức trùng lặp**.
+Hybrid practices can capture strengths from multiple methods, yet risk piling up **redundant ceremonies**.
 
-| Xung đột có thể xảy ra | Biểu hiện | Cách giải quyết |
+| Potential Tension | Symptom | Resolution |
 | --- | --- | --- |
-| **Sprint commitment vs yêu cầu khẩn liên tục** | Sprint Goal liên tục gặp rủi ro. | Chính sách tiếp nhận, bảo vệ mục tiêu, trao đổi ưu tiên; nếu bối cảnh không phù hợp, cân nhắc đổi mô hình. |
-| **WIP limit vs mọi người phải luôn bận** | Công việc Review đầy nhưng vẫn yêu cầu mở story mới. | Tối ưu hoàn tất, phối hợp tháo nút thắt thay vì tối đa hóa sử dụng cá nhân. |
-| **Story points vs flow metrics** | Hai hệ thống số liệu cạnh tranh và tạo báo cáo trùng. | Chọn dữ liệu theo quyết định; không bắt buộc đo mọi thứ bằng points. |
-| **Release thường xuyên vs nghĩa vụ tuân thủ** | Nhóm muốn mở ngay nhưng thiếu chứng cứ an toàn. | Tự động hóa kiểm soát sớm, giới hạn rollout, giữ nghĩa vụ cần thiết. |
-| **PO priority vs quản lý dự án** | PM giao yêu cầu theo hợp đồng còn PO có Product Backlog khác. | Làm rõ quyền PO trong Scrum; PM cung cấp nghĩa vụ/mốc, phối hợp quyết định bên ngoài. |
-| **Autonomy vs tiêu chuẩn tổ chức** | Nhóm muốn bỏ kiểm tra phân quyền hoặc vận hành. | Tự quản cách thực hiện trong giới hạn điều kiện chất lượng/an toàn bắt buộc. |
-| **Cải tiến kỹ thuật vs giá trị ngắn hạn** | Refactoring bị hoãn mãi hoặc chiếm toàn Sprint không rõ mục tiêu. | Ưu tiên theo rủi ro và khả năng tạo Increment, nêu công việc đáng kể trong backlog. |
+| **Sprint commitment vs. constant urgent asks** | Sprint Goals repeatedly break. | Clear intake policy, protect goals, negotiate priorities; if unsuited, consider changing model. |
+| **WIP limits vs. keeping everyone busy** | Review is full yet devs still pull new stories. | Optimize finishing, swarm bottlenecks instead of maximizing personal utilization. |
+| **Story points vs. flow metrics** | Two competing metric systems causing duplicate reporting. | Pick metrics serving decisions; avoid mandatory double estimation. |
+| **Frequent release vs. compliance duties** | Team wants immediate rollout without safety evidence. | Automate early checks, stage rollouts, honor mandatory duties. |
+| **PO priority vs. project management** | PM pushes contract asks while PO owns a different Product Backlog. | Protect PO authority in Scrum; PM feeds obligations/milestones into joint prioritization. |
+| **Autonomy vs. organizational standards** | Team wants to skip permission or ops checks. | Self-manage *how* to meet mandatory quality and safety bounds. |
+| **Technical cleanup vs. near-term value** | Refactoring deferred forever or swallowing Sprints aimlessly. | Prioritize by risk and Increment capability; keep significant work visible on backlog. |
 
-**Hybrid không phải là phép cộng tất cả cuộc họp.** Khi có hai cơ chế cùng phục vụ một mục đích, hãy tìm cách dùng chung thông tin hoặc làm rõ giá trị riêng, tránh bắt nhóm nhập cùng trạng thái ở nhiều nơi.
+**Hybrid is not adding every meeting together.** Where two practices serve one purpose, consolidate information or keep distinct value clear—never force teams to update identical statuses in multiple places.
 
-## 16. Quyền quyết định và trách nhiệm không thể để trống
+## 16. Decision Authority and Accountability Cannot Stay Blank
 
-Một quy trình có thể ít nghi thức nhưng vẫn cần biết **ai có quyền ra quyết định** và ai chịu trách nhiệm làm cho quyết định có hiệu lực.
+A streamlined process still requires clarity on **who holds decision rights** and who makes decisions stick.
 
-### Các câu hỏi tối thiểu
+### Minimum Questions
 
-- **Giá trị:** Ai quyết định thứ tự việc dựa trên mục tiêu sản phẩm và rủi ro?
-- **Thực thi:** Ai quyết định cách làm và phân chia công việc?
-- **Chất lượng:** Ai xác nhận tiêu chuẩn Done, và ai thực hiện kiểm tra?
-- **Sự cố:** Khi có lỗi nghiêm trọng, ai phân loại mức khẩn, ai xử lý và ai cần được thông báo?
-- **Phát hành:** Ai có quyền mở/đóng tính năng cho nhóm người dùng, theo điều kiện nào?
-- **Hợp đồng/ngân sách:** Ai có thẩm quyền với các nghĩa vụ ngoài Scrum Team?
-- **Cải tiến:** Ai theo dõi tác động của chính sách mới, và ai có quyền điều chỉnh?
+- **Value:** Who orders work based on product goals and risks?
+- **Execution:** Who decides implementation approach and task breakdown?
+- **Quality:** Who verifies Done standards and executes checks?
+- **Incidents:** When severe bugs hit, who classifies urgency, fixes, and notifies?
+- **Release:** Who decides opening/closing features for users and under what conditions?
+- **Contracts / budget:** Who holds authority for obligations outside the Scrum Team?
+- **Improvement:** Who monitors new-policy effects and decides adjustments?
 
-Trong **Scrum**, các accountabilities được xác định; quyền hợp đồng, ngân sách hoặc phê duyệt bên ngoài cần được tổ chức làm rõ, không tự động chuyển vào Product Owner, Developers hay Scrum Master.
+In **Scrum**, accountabilities are explicit; external contract, budget, or sign-off rights must be clarified by the organization rather than silently dumped onto Product Owner, Developers, or Scrum Master.
 
-Trong **Kanban không Scrum**, tổ chức vẫn phải phân định đầu mối ưu tiên, chất lượng và phát hành. Việc không quy định các vai trò giống Scrum không có nghĩa không cần trách nhiệm giải trình.
+In **non-Scrum Kanban**, the organization still designates owners for priority, quality, and release. Lacking Scrum-style role titles never means zero accountability.
 
-### Decision log ngắn thay cho phân quyền theo cảm tính
+### Short Decision Log Over Gut-Feel Delegation
 
 ~~~text
-VẤN ĐỀ:
-  Vì sao cần quyết định?
+ISSUE:
+  Why is a decision needed?
 
-PHẠM VI:
-  Ảnh hưởng backlog, Sprint, kỹ thuật, chất lượng hay hợp đồng?
+SCOPE:
+  Affects backlog, Sprint, engineering, quality, or contracts?
 
-NGƯỜI QUYẾT ĐỊNH:
-  Theo framework đã chọn và thẩm quyền tổ chức.
+DECISION-MAKER:
+  Per chosen framework and organizational authority.
 
-NHỮNG NGƯỜI CẦN THAM VẤN:
-  Người hiểu giá trị, kỹ thuật, bảo mật, vận hành hoặc nghĩa vụ liên quan.
+PARTIES TO CONSULT:
+  Value, engineering, security, ops, or compliance stakeholders.
 
-LỰA CHỌN VÀ ĐÁNH ĐỔI:
-  Giá trị, nguồn lực, thời gian, rủi ro, chất lượng.
+OPTIONS AND TRADE-OFFS:
+  Value, resources, time, risk, quality.
 
-KẾT LUẬN:
-  Quyết định, giả định, cách thông báo và mốc xem lại.
+CONCLUSION:
+  Decision, assumptions, communication plan, review trigger.
 ~~~
 
-Không cần lập biên bản cho mỗi lần đổi nhãn ticket. Mẫu phù hợp với những quyết định ảnh hưởng tới nhiều người hoặc có rủi ro đáng kể.
+Do not write minutes for changing a ticket label. Use this log for decisions affecting multiple people or carrying notable risk.
 
-## 17. Chọn số đo phục vụ mục tiêu, không biến số đo thành mục tiêu
+## 17. Pick Metrics Serving Goals—Never Turn Metrics into the Goal
 
-Tùy biến phương pháp nên đi kèm số đo phản ánh **vấn đề thực tế**. Không nên chọn chỉ số trước rồi điều chỉnh hành vi chỉ để con số đẹp.
+Tailoring should pair with metrics tracking **real problems**. Never pick a metric first and game behavior just to make charts look pretty.
 
-| Muốn bảo vệ hoặc cải thiện | Số đo/tín hiệu có thể dùng | Sai lầm khi diễn giải |
+| Goal to Protect or Improve | Helpful Metrics / Signals | Misinterpretation Pitfalls |
 | --- | --- | --- |
-| **Giá trị sản phẩm** | Tỷ lệ hoàn tất tác vụ, người dùng quay lại, phản hồi định tính. | Gán mọi biến động cho một tính năng khi chưa xét yếu tố khác. |
-| **Khả năng giao hàng** | Throughput, cycle time, lead time, work item age. | Dùng số ticket để chấm năng suất cá nhân. |
-| **Quản lý WIP** | Số mục đang mở, thời gian blocked, hàng chờ theo trạng thái. | Đặt WIP limit đẹp trên bảng nhưng luôn bỏ qua. |
-| **Chất lượng** | Lỗi sau release, lỗi hồi quy, sự cố dữ liệu, điều kiện DoD. | Hạ DoD để cycle time ngắn hơn. |
-| **Phản hồi** | Thời gian từ Increment Done đến khi có dữ liệu sử dụng phù hợp. | Đếm số buổi demo mà không biết điều gì được học. |
-| **Khả năng dự báo** | Phân bố cycle time, throughput lịch sử, mức thay đổi forecast và giả định. | Xem khoảng dự báo là lời hứa tuyệt đối. |
-| **Cải tiến bền vững** | Nút thắt được xử lý, phản hồi nhóm, số lần gián đoạn và năng lực xử lý sự cố. | Chỉ hỏi “giảm bao nhiêu giờ họp” mà bỏ tác động tới phối hợp. |
+| **Product value** | Task completion rate, user return rate, qualitative feedback. | Attributing all movement to one feature while ignoring confounding shifts. |
+| **Delivery capability** | Throughput, cycle time, lead time, work item age. | Using ticket counts to rate individual productivity. |
+| **WIP management** | Open item counts, blocked duration, per-state queues. | Posting nice WIP numbers on boards while routinely ignoring them. |
+| **Quality** | Post-release defects, regressions, data incidents, DoD pass rate. | Weakening DoD to shorten cycle time. |
+| **Feedback** | Time from Done Increment to reliable live usage data. | Counting demos without knowing what was learned. |
+| **Forecastability** | Cycle time distribution, historical throughput, forecast variance & assumptions. | Treating forecast ranges as ironclad promises. |
+| **Sustainable improvement** | Bottlenecks cleared, team feedback, interrupt frequency, incident resilience. | Measuring only "meeting hours saved" while ignoring coordination impact. |
 
-### 17.1. Ví dụ minh họa trước/sau
+### 17.1. Illustrative Before / After Example
 
-Giả sử nhóm muốn giảm thời gian chờ review. Trong hai khoảng quan sát có phạm vi tương đối giống nhau:
+Suppose a team wants to shrink review wait time across two periods with roughly comparable scope:
 
-| Chỉ số | Trước thay đổi | Sau thay đổi thử |
+| Metric | Before Change | After Trial Change |
 | --- | ---: | ---: |
-| Mục hoàn tất | 20 | 21 |
-| Trung vị thời gian chờ Review | 2,5 ngày làm việc | 1,5 ngày làm việc |
-| Trung vị cycle time đến Done | 7 ngày | 5,5 ngày |
-| Mục bị mở lại vì lỗi review/kiểm thử | 3 | 3 |
-| Lỗi nghiêm trọng sau release | 0 trong mẫu quan sát | 0 trong mẫu quan sát |
+| Completed items | 20 | 21 |
+| Median Review wait time | 2.5 working days | 1.5 working days |
+| Median cycle time to Done | 7 days | 5.5 days |
+| Items reopened from review/test defects | 3 | 3 |
+| Severe post-release defects | 0 in sample | 0 in sample |
 
-**Tất cả số liệu chỉ để minh họa.** Chúng cho thấy dấu hiệu có thể tích cực: thời gian chờ và cycle time giảm trong khi số mục bị mở lại không tăng. Nhưng mẫu nhỏ, không thể kết luận có ý nghĩa thống kê hay chắc chắn do chính sách mới tạo ra.
+**All numbers are purely illustrative.** They hint at a positive signal: wait and cycle times fell while reopenings stayed flat. Yet samples are small, proving neither statistical significance nor definite causation.
 
-Nhóm cần hỏi:
+Ask:
 
-- Hai giai đoạn có loại việc và độ khó tương tự không?
-- DoD, cách đánh dấu trạng thái và cỡ story có thay đổi không?
-- Có thành viên mới hoặc sự cố lớn ảnh hưởng một giai đoạn không?
-- Lỗi production có đủ thời gian xuất hiện và được ghi nhận chưa?
-- Người review có bị quá tải hoặc giảm chất lượng trao đổi không?
+- Did item types and difficulty remain similar across periods?
+- Did DoD, status definitions, and story sizing stay unchanged?
+- Did staffing changes or major incidents skew one period?
+- Has enough time passed for production defects to surface?
+- Did reviewers become overloaded or rush reviews?
 
-**Số đo hỗ trợ đối thoại và điều chỉnh**, không tự đưa ra quyết định.
+**Metrics inform dialogue and adjustment**—never dictate decisions mechanically.
 
-### 17.2. Quy tắc đánh giá thay đổi phương pháp
+### 17.2. Rule for Judging Process Changes
 
-Đừng coi một cải tiến là thành công nếu:
+Never declare an improvement successful if:
 
-- “Giảm họp” nhưng thông tin sai và phụ thuộc tăng.
-- “Tăng throughput” bằng cách chia task hoặc hạ DoD.
-- “Giảm thời gian phát hành” nhưng vi phạm an toàn hoặc sự cố tăng.
-- “Tăng velocity” bằng cách thay đổi thang points.
-- “Giữ deadline” bằng cách giấu rủi ro hoặc làm thêm giờ không bền vững.
+- "Meetings dropped" while misunderstandings and dependencies rose.
+- "Throughput rose" by splitting tasks or lowering DoD.
+- "Release lead time dropped" while safety violations or outages climbed.
+- "Velocity rose" by inflating point scales.
+- "Deadlines held" by hiding risks or burning sustainable overtime.
 
-Hãy đánh giá **giá trị, chất lượng, luồng công việc và mức độ bền vững cùng nhau**.
+Evaluate **value, quality, workflow, and sustainability together**.
 
-## 18. Một quy trình thử nghiệm tailoring từ đầu tới cuối
+## 18. End-to-End Tailoring Experiment Process
 
-Thay đổi cách tiếp cận nên được xử lý như một **giả thuyết cải tiến hệ thống**, không như quyết định niềm tin không thể xem lại.
+Treat approach changes as **system-improvement hypotheses**, never irreversible articles of faith.
 
-### Bước 1 — Mô tả bối cảnh
+### Step 1 — Describe Context
 
-Ghi ngắn: nhóm phục vụ ai, loại việc nào chiếm phần lớn, có phụ thuộc lớn gì, mức rủi ro và yêu cầu chất lượng nào, nguồn lực và khả năng tự quản hiện tại ra sao.
+Briefly capture: who the team serves, dominant work types, key dependencies, risk and quality requirements, current resources and self-management maturity.
 
-### Bước 2 — Xác định vấn đề quan sát được
+### Step 2 — State an Observable Problem
 
-Ví dụ: “Nửa số thay đổi đã viết xong phải chờ review quá ba ngày; nhiều story chưa thể đạt Done trong Sprint.” Vấn đề cụ thể hơn “Scrum không hiệu quả” hoặc “chúng ta cần Kanban”.
+Example: "Half of coded changes wait over three days for review; many stories miss Done inside the Sprint." Far more actionable than "Scrum doesn't work" or "we need Kanban."
 
-### Bước 3 — Phân loại điều định thay
+### Step 3 — Classify the Proposed Change
 
-Đối chiếu với ba lớp:
+Map against the three layers:
 
-- **Cốt lõi của framework/method đã chọn**.
-- **Nghĩa vụ và chuẩn an toàn bắt buộc**.
-- **Chính sách/công cụ/thực hành có thể thay**.
+- **Core of the chosen framework/method**.
+- **Mandatory obligations and safety conditions**.
+- **Tailorable practices, policies, or tools**.
 
-Nếu muốn thay phần cốt lõi của một framework, lựa chọn rõ ràng là **đổi mô hình hoặc công khai dùng một số thực hành**, không âm thầm gọi như cũ.
+If changing core elements of a framework, explicitly **switch models or state selective practice use**, never quietly keep the old label.
 
-### Bước 4 — Viết giả thuyết và dự báo hệ quả
+### Step 4 — Write Hypothesis and Expected Consequences
 
-> “Nếu chúng ta giảm WIP ở Review và yêu cầu PR mô tả tiêu chí kiểm chứng, thời gian chờ Review sẽ giảm; số lỗi sau merge không tăng. Rủi ro là người review chuyên môn bị quá tải hoặc công việc khẩn không có kênh riêng.”
+> "Limiting Review WIP and requiring verification criteria in PRs will cut Review wait times without raising post-merge bugs. Risks: specialist reviewers overload, or urgent fixes lack an express path."
 
-### Bước 5 — Chọn phạm vi và thời điểm đánh giá
+### Step 5 — Select Scope and Evaluation Point
 
-Có thể thử hai tuần, hai Sprint hoặc đủ một số lượng mục đại diện, tùy tốc độ dòng công việc. Đừng ấn định một khoảng ngắn đến mức không đủ dữ liệu rồi tuyên bố thành công.
+Trial for two weeks, two Sprints, or enough representative items depending on flow speed. Never pick a tiny window too short for signal and declare victory anyway.
 
-### Bước 6 — Giữ các guardrails
+### Step 6 — Lock Guardrails
 
-Quy định trước những điều **không được hy sinh**: DoD, bảo mật, quyền truy cập, trách nhiệm, chất lượng và các nghĩa vụ áp dụng.
+Define up front what **must never be sacrificed**: DoD, security, permissions, accountability, quality, and mandatory obligations.
 
-### Bước 7 — Thực hiện, quan sát và xử lý ngoại lệ
+### Step 7 — Run, Observe, and Handle Exceptions
 
-Giữ thông tin công việc và rủi ro minh bạch. Khi có sự cố nghiêm trọng, ưu tiên xử lý theo chính sách đã thống nhất; đừng để thí nghiệm quy trình cản phản ứng an toàn.
+Keep work and risks visible. If severe incidents occur, respond under agreed safety policies; never let a process experiment block safe incident response.
 
-### Bước 8 — Đánh giá, quyết định và cập nhật working agreement
+### Step 8 — Evaluate, Decide, and Update Working Agreements
 
-Chọn một trong các quyết định:
+Choose one decision:
 
-- **Giữ:** có bằng chứng phù hợp và không phá guardrails.
-- **Điều chỉnh:** tín hiệu tốt nhưng còn điểm nghẽn hoặc tác dụng phụ.
-- **Hoàn tác:** rủi ro tăng hoặc cơ chế thiết yếu bị mất.
-- **Thử thêm:** dữ liệu chưa đủ, cần phạm vi hoặc thời gian quan sát khác.
+- **Keep:** supporting evidence without breaking guardrails.
+- **Tune:** positive signals alongside side effects or remaining bottlenecks.
+- **Revert:** higher risk or lost core mechanisms.
+- **Extend:** insufficient data requiring a different scope or window.
 
-Ghi lại **điều đã học**, không chỉ kết quả “được/không được”.
+Record **what was learned**, not just "pass/fail."
 
-## 19. Mẫu hồ sơ tailoring có thể sử dụng ngay
+## 19. Ready-to-Use Tailoring Record Template
 
 ~~~text
-TÊN THAY ĐỔI:
-  Tên ngắn mô tả chính sách hoặc thực hành được điều chỉnh.
+CHANGE NAME:
+  Short name describing adjusted policy or practice.
 
-BỐI CẢNH VÀ VẤN ĐỀ:
-  Người dùng/sản phẩm, loại việc, điểm nghẽn và dữ liệu hiện có.
+CONTEXT AND PROBLEM:
+  Users/product, work types, bottleneck, baseline data.
 
-CÁCH TIẾP CẬN ĐANG DÙNG:
-  Scrum đầy đủ, Kanban, XP practices, Lean hay mô hình kết hợp?
-  Những thành phần chính thức nào đang được giữ?
+CURRENT APPROACH:
+  Full Scrum, Kanban, XP practices, Lean, or hybrid?
+  Which official components remain intact?
 
-PHẦN NỀN TẢNG KHÔNG ĐƯỢC MẤT:
-  Giá trị, phản hồi, trách nhiệm, chất lượng, an toàn, nghĩa vụ.
+NON-NEGOTIABLE FOUNDATIONS:
+  Value, feedback, accountability, quality, safety, obligations.
 
-ĐIỀU MUỐN ĐỔI:
-  Bỏ/thay/giữ thực hành nào; chính sách mới ra sao?
+PROPOSED CHANGE:
+  What is dropped/replaced/kept; what is the new policy?
 
-GIẢ THUYẾT:
-  Vì sao thay đổi này được kỳ vọng cải thiện vấn đề?
+HYPOTHESIS:
+  Why is this change expected to fix the problem?
 
-RỦI RO VÀ ĐÁNH ĐỔI:
-  Điều gì có thể xấu đi, ai bị ảnh hưởng, cơ chế xử lý?
+RISKS AND TRADE-OFFS:
+  What could worsen, who is impacted, mitigation plan?
 
-QUYẾT ĐỊNH VÀ THẨM QUYỀN:
-  Ai đồng ý thử; ai chịu trách nhiệm thực hiện và theo dõi?
+DECISION AND AUTHORITY:
+  Who approves the trial; who executes and monitors?
 
-DỮ LIỆU NỀN:
-  Những số đo có định nghĩa nhất quán trước khi đổi.
+BASELINE DATA:
+  Consistently defined metrics prior to change.
 
-PHẠM VI VÀ THỜI ĐIỂM XEM LẠI:
-  Nhóm/luồng/lát công việc thử; khi nào và với dữ liệu gì?
+TRIAL SCOPE AND REVIEW POINT:
+  Team/flow/slice trialed; when and with what data?
 
-TIÊU CHÍ GIỮ / SỬA / HOÀN TÁC:
-  Chỉ số giá trị, flow, chất lượng và điều kiện không được vi phạm.
+KEEP / TUNE / REVERT CRITERIA:
+  Value, flow, quality metrics and inviolable guardrails.
 
-KẾT QUẢ:
-  Điều đã quan sát, điều chưa biết và quyết định tiếp theo.
+OUTCOME:
+  Observed results, remaining unknowns, next decision.
 ~~~
 
-Một nhóm nhỏ có thể ghi mẫu này trong vài đoạn ngắn. Mục đích là bảo vệ **lý do và chất lượng quyết định**, không phải tạo hồ sơ hành chính cho mọi chỉnh sửa nhỏ.
+Small teams can fill this out in a few short lines. The point is guarding **rationale and decision quality**, not creating paperwork for every minor tweak.
 
-## 20. Workshop thực hành: kiểm tra cách làm hiện tại
+## 20. Practice Workshop: Auditing Your Current Way of Working
 
-Một buổi workshop chung giữa người phụ trách giá trị, Developers, Scrum Master/người hỗ trợ luồng và các bên có ràng buộc liên quan có thể gồm các hoạt động sau. Thời lượng tùy nhóm, không nhất thiết cần một cuộc họp dài.
+A joint workshop with value owners, Developers, Scrum Master / flow coach, and constrained stakeholders can run these five activities—short or long to fit team size.
 
-### Hoạt động 1 — Vẽ luồng giá trị hiện tại
+### Activity 1 — Map the Current Value Stream
 
-Từ nhu cầu → làm rõ → phát triển → review → kiểm thử → Done → release → phản hồi. Đánh dấu:
+Trace demand → clarification → build → review → test → Done → release → feedback. Flag:
 
-- Các điểm chờ dài.
-- Công việc đang dở nhiều.
-- Bàn giao mất ngữ cảnh.
-- Lỗi hoặc việc làm lại phát hiện muộn.
-- Các quyết định chưa rõ người có quyền.
+- Long wait queues.
+- Excessive WIP.
+- Context-losing handoffs.
+- Late-caught defects or rework.
+- Unowned decisions.
 
-### Hoạt động 2 — Gắn nhãn từng thành phần
+### Activity 2 — Tag Each Element
 
-Dùng ký hiệu:
+Use codes:
 
-- **F – Framework core:** phần chính thức của framework đang tuyên bố sử dụng.
-- **S – Safety/obligation:** yêu cầu an toàn, chất lượng, nghĩa vụ.
-- **P – Practice/policy:** thực hành/chính sách có thể thử thay.
-- **T – Tool:** công cụ hoặc biểu mẫu.
+- **F – Framework core:** formal piece of the claimed framework.
+- **S – Safety/obligation:** safety, quality, or compliance requirement.
+- **P – Practice/policy:** practice or policy open to experimentation.
+- **T – Tool:** tool or template.
 
-Ví dụ: Sprint Review là **F** nếu đang dùng Scrum đầy đủ; kiểm thử phân quyền bắt buộc là **S**; WIP limit 3 là **P**; Jira là **T**.
+Example: Sprint Review is **F** under full Scrum; mandatory permission testing is **S**; WIP limit 3 is **P**; Jira is **T**.
 
-### Hoạt động 3 — Chọn một vấn đề, không sửa mọi thứ cùng lúc
+### Activity 3 — Pick One Problem, Not Everything at Once
 
-Ưu tiên theo **tác động tới giá trị/rủi ro** và **khả năng thử trong phạm vi nhỏ**. Đừng biến workshop thành việc chọn tên framework mới vì nó đang thịnh hành.
+Prioritize by **value/risk impact** and **small-trial feasibility**. Avoid turning the workshop into chasing whichever framework name is trendy.
 
-### Hoạt động 4 — Thống nhất điều giữ và điều thử
+### Activity 4 — Agree What Stays and What Trials
 
-Viết một phát biểu:
+Write one statement:
 
-> “Chúng ta giữ **mục tiêu sản phẩm, người quyết định ưu tiên, DoD, phản hồi và quyền xử lý sự cố**. Chúng ta thử **giới hạn WIP và review theo nhóm** để giảm thời gian chờ, xem lại sau hai tuần với dữ liệu phù hợp.”
+> "We preserve **product goals, priority ownership, DoD, feedback loops, and incident response rights**. We trial **WIP limits and group reviews** to cut waiting, reviewing in two weeks with matching data."
 
-### Hoạt động 5 — Thỏa thuận tín hiệu và cách xem lại
+### Activity 5 — Agree on Signals and Review Cadence
 
-Chọn không quá nhiều số đo, có người phụ trách, cách thu và thời điểm kiểm tra. Ghi lại rủi ro quan trọng và điều kiện sẽ dừng thử nghiệm.
+Pick a handful of metrics, assign owners, define collection and review timing, and state critical risks and stop triggers.
 
-## 21. Những sai lầm thường gặp khi điều chỉnh phương pháp
+## 21. Common Mistakes When Tailoring Methods
 
-| Anti-pattern | Vì sao sai hoặc rủi ro | Hướng xử lý |
+| Anti-Pattern | Why It Fails or Risks Harm | Fix |
 | --- | --- | --- |
-| **“Chúng ta Agile nên không cần quy tắc nào.”** | Không rõ ưu tiên, chất lượng, quyết định, phản hồi. | Giữ cơ chế thiết yếu; thay thực hành theo mục đích. |
-| **“Bỏ Scrum Review nhưng vẫn nói tuân thủ Scrum đầy đủ.”** | Loại bỏ một sự kiện của framework và mất cơ chế thích ứng. | Giữ Review đúng mục đích hoặc mô tả mô hình khác trung thực. |
-| **“Có bảng Kanban là đã làm Kanban.”** | Không kiểm soát WIP, đo flow hoặc cải tiến. | Xây Definition of Workflow và chính sách quản lý luồng. |
-| **“TDD không hợp vì cần đi nhanh, bỏ mọi kiểm thử.”** | Rủi ro hồi quy tăng và khả năng thay đổi suy giảm. | Tìm lưới kiểm chứng phù hợp; đầu tư tự động hóa theo rủi ro. |
-| **“Tổ chức mình đặc biệt nên không cần người quyết định backlog.”** | Yêu cầu xung đột, mọi người tối ưu cục bộ. | Đặt trách nhiệm ưu tiên rõ theo mô hình đã chọn. |
-| **“Tailoring nghĩa là gom tất cả ceremony của mọi framework.”** | Trùng lặp, tăng họp và báo cáo không phục vụ quyết định. | Chỉ giữ thực hành có chức năng rõ và không xung đột. |
-| **“Đặt WIP limit nhưng sự cố nào cũng được coi là expedite.”** | WIP mất kiểm soát và công việc dài hạn luôn bị ngắt. | Nêu tiêu chí khẩn, quyền xác nhận và xem lại ngoại lệ. |
-| **“Ít họp hơn luôn có nghĩa nhanh hơn.”** | Có thể làm phản hồi chậm, mất thông tin, tăng làm lại. | Đo giá trị cuộc họp và hiệu ứng lên luồng, không chỉ số phút. |
-| **“Dùng story points để so năng suất của các nhóm.”** | Quy ước điểm khác nhau và không đo giá trị. | Dùng số đo theo mục đích, có bối cảnh và chất lượng. |
-| **“Quy định bên ngoài là lãng phí, cứ bỏ.”** | Vi phạm nghĩa vụ hoặc gây hại. | Cải tiến cách tuân thủ, không xóa điều kiện cần thiết. |
-| **“Một quy trình thành công nơi khác phải dùng y hệt.”** | Bối cảnh khác loại việc, rủi ro, năng lực và phụ thuộc. | Xác định cơ chế cốt lõi, thử với dữ liệu của nhóm mình. |
-| **“Đổi framework mỗi khi Sprint khó khăn.”** | Không giải quyết nguyên nhân gốc và tạo mệt mỏi thay đổi. | Chẩn đoán flow, quyền quyết định, chất lượng và điều kiện trước. |
-| **“Công việc đã release là tự động tạo giá trị.”** | Output không đồng nghĩa outcome. | Thu phản hồi, đo hành vi người dùng và điều chỉnh. |
-| **“Chỉ số tăng là bằng chứng tailoring đúng.”** | Có thể đã đổi cách đo hoặc hạ DoD. | Kiểm tra dữ liệu, phân bố, tác dụng phụ và các guardrails. |
-| **“Không được đổi gì vì phải theo sách.”** | Giữ cả nghi thức/công cụ không còn hữu ích. | Phân biệt framework core với những lựa chọn triển khai có thể cải tiến. |
+| **"We're Agile so we need no rules."** | Blurs priorities, quality, decisions, feedback. | Keep essential mechanisms; swap practices purposefully. |
+| **"Drop Sprint Review yet claim full Scrum."** | Deletes a framework event and weakens adaptation. | Restore purposeful Review or describe alternative model honestly. |
+| **"A Kanban board means doing Kanban."** | Lacks WIP control, flow metrics, and improvement. | Establish Definition of Workflow and flow policies. |
+| **"TDD slows us down, so drop all tests."** | Inflates regressions and kills changeability. | Build a fitting verification net; automate by risk. |
+| **"We're unique, so no backlog owner needed."** | Clashing asks; everyone optimizes locally. | Clarify priority ownership within the chosen model. |
+| **"Tailoring means stacking every ceremony from every method."** | Redundancy, extra meetings, reports serving no decisions. | Keep only practices serving clear, non-conflicting functions. |
+| **"Set WIP limits yet mark every incident expedite."** | WIP explodes; planned work constantly interrupts. | Define strict severity rules, approvers, and exception audits. |
+| **"Fewer meetings always equals faster delivery."** | Can delay feedback, lose context, and inflate rework. | Measure meeting value and flow effects, not just saved minutes. |
+| **"Compare team productivity via story points."** | Scales differ by team and points measure zero value. | Use metrics purposefully with context and quality. |
+| **"External rules are waste—ignore them."** | Breaches obligations or causes harm. | Streamline compliance mechanics instead of deleting safeguards. |
+| **"Copy another team's winning process verbatim."** | Contexts differ in work mix, risk, skill, and dependencies. | Keep core mechanisms and validate locally with your data. |
+| **"Switch frameworks every tough Sprint."** | Misses root causes and creates change fatigue. | Diagnose flow, authority, quality, and environment first. |
+| **"Released features automatically create value."** | Output never guarantees outcome. | Gather feedback, inspect user behavior, adapt. |
+| **"Higher metrics prove tailoring worked."** | Counting rules or DoD may have quietly shifted. | Check raw definitions, distributions, side effects, guardrails. |
+| **"Change nothing because the book says so."** | Keeps rituals and tools long past usefulness. | Separate framework core from improvable implementation choices. |
 
-## 22. Bài tập tình huống: giữ phần nào, thay phần nào?
+## 22. Case Exercise: What to Keep, What to Change?
 
-Bạn tham gia nhóm phát triển hệ thống **đặt lịch học trực tuyến**. Tổ chức muốn “linh hoạt hơn” vì nhiều sự cố phát sinh.
+You join a team building an **online class scheduling system**. Leadership wants to be "more agile" due to frequent incidents.
 
-**Thông tin cho trước:**
+**Given facts:**
 
-- Nhóm đang tuyên bố sử dụng Scrum đầy đủ, Sprint dài hai tuần.
-- Có PO, SM và Developers đa chuyên môn.
-- Product Goal: giảm trường hợp học viên bỏ lỡ buổi học vì thông tin lịch sai hoặc không kịp cập nhật.
-- Có Product Backlog, Sprint Goal và DoD gồm kiểm thử phân quyền, không đặt lịch trùng, kiểm tra dữ liệu thời gian.
-- Daily Scrum hiện thành cuộc họp 35 phút để mọi người báo cáo cho cấp quản lý.
-- Sprint Review chủ yếu là demo chưa có người dùng thử, ít thảo luận kết quả.
-- Bảng có 15 story đang làm, nhưng chỉ hai story Done trong tuần trước.
-- PR thường chờ review hai hoặc ba ngày.
-- Có sự cố lịch học bị hiển thị sai múi giờ.
-- Ban quản lý đề xuất: **bỏ Retrospective, bỏ kiểm thử đồng thời, bỏ Sprint Goal, chuyển toàn bộ sang “Kanban” chỉ bằng đổi tên bảng**, nhưng vẫn báo là Scrum cho khách hàng.
+- Team claims full Scrum with two-week Sprints.
+- Has PO, SM, and cross-functional Developers.
+- Product Goal: cut missed classes caused by inaccurate or late schedule updates.
+- Maintains Product Backlog, Sprint Goal, and DoD covering permission tests, double-booking prevention, and timestamp checks.
+- Daily Scrum has turned into a 35-minute status report to managers.
+- Sprint Review is mostly a demo without trial users and sparse outcome discussion.
+- Board shows 15 stories In Progress, yet only two finished Done last week.
+- PRs regularly wait two to three days for review.
+- An incident displayed class times in wrong time zones.
+- Management proposes: **drop Retrospective, drop concurrency tests, drop Sprint Goal, rename the board "Kanban," yet keep telling clients it is Scrum**.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân loại từng đề xuất thành **thay đổi thực hành**, **đụng thành phần Scrum cốt lõi**, hay **vi phạm điều kiện chất lượng/rủi ro**.
-2. Nêu ít nhất năm cơ chế nền tảng nhóm phải giữ bất kể chọn Scrum hay Kanban.
-3. Đề xuất phương án **A: vẫn dùng Scrum đầy đủ** nhưng cải thiện ba vấn đề lớn nhất.
-4. Đề xuất phương án **B: chuyển hẳn sang Kanban**; cần thêm chính sách và cấu trúc ra quyết định nào để cách làm mới không chỉ là một bảng?
-5. Xác định cách xử lý sự cố **múi giờ** mà không hạ tiêu chuẩn Done hoặc bỏ quyền truy cập.
-6. Đề xuất một lát dọc có giá trị cho người học/giảng viên và hai ví dụ acceptance criteria.
-7. Chọn hai số đo flow, một số đo chất lượng và một tín hiệu giá trị sản phẩm.
-8. Viết một quyết định tailoring ngắn: **vấn đề → thay đổi → điều giữ → rủi ro → cách xem lại**.
-9. Nếu dữ liệu cho thấy cycle time giảm nhưng số lỗi đặt lịch trùng tăng, quyết định tiếp theo nên là gì?
-10. Giải thích vì sao cách làm hiệu quả thực tế **không nhất thiết phải mang tên Scrum** nếu nhóm đã chọn bỏ một số cấu trúc của Scrum.
+1. Classify each proposed move as **practice adjustment**, **core framework breach**, or **quality/risk violation**.
+2. Name at least five foundational mechanisms the team must preserve regardless of Scrum or Kanban.
+3. Propose **Option A: stay full Scrum** while fixing the top three problems.
+4. Propose **Option B: switch cleanly to Kanban**; what policies and decision structures keep it from being merely a board?
+5. Outline handling the **time-zone incident** without lowering Done or dropping permissions.
+6. Propose one valuable vertical slice for learners/instructors plus two acceptance criteria.
+7. Pick two flow metrics, one quality metric, and one product-value signal.
+8. Write a concise tailoring decision: **problem → change → kept guards → risks → review plan**.
+9. If data shows cycle time dropped yet double-booking bugs increased, what should happen next?
+10. Explain why an effective process **need not carry the Scrum name** once core Scrum structures are dropped.
 
-### Gợi ý hướng giải
+### Suggested Solution Approach
 
-**Phân loại:**
+**Classification:**
 
-- **Đổi cách tổ chức Daily Scrum** từ báo cáo cấp quản lý sang kiểm tra Sprint Goal trong timebox 15 phút: thay đổi **cách thực hiện hợp lý**.
-- **Bỏ Sprint Retrospective hoặc Sprint Goal** nhưng vẫn tuyên bố Scrum đầy đủ: bỏ **phần cốt lõi framework**, không mô tả trung thực.
-- **Bỏ kiểm thử xử lý đặt lịch đồng thời** trong khi vẫn có rủi ro trùng lịch: đụng **điều kiện chất lượng cần thiết**, không nên chấp nhận.
-- **Đổi tên bảng thành Kanban** mà không có Definition of Workflow, WIP, chính sách và số đo: không đủ để sử dụng Kanban hiệu quả.
+- **Restyle Daily Scrum** from manager status reports to 15-min Sprint Goal checks: **sound execution adjustment**.
+- **Drop Sprint Retrospective or Sprint Goal** while claiming full Scrum: **core framework breach** and dishonest labeling.
+- **Drop concurrency booking tests** despite real double-booking risk: **unacceptable quality violation**.
+- **Rename board "Kanban"** lacking DoW, WIP, policies, and metrics: **insufficient for real Kanban**.
 
-**Năm cơ chế nên giữ:** giá trị người dùng và ưu tiên rõ; minh bạch WIP/blocked; kiểm tra/thích ứng thường xuyên; chất lượng và quyền truy cập; cơ chế xử lý sự cố; dự báo trung thực; cải tiến bền vững.
+**Five mechanisms to preserve:** clear user value & priority order; transparent WIP/blockers; regular inspection/adaptation; quality & access safeguards; incident handling; honest forecasting; sustainable improvement.
 
-**Phương án A — Scrum đầy đủ:**
+**Option A — Full Scrum:**
 
-1. Giữ Product Goal, Sprint Goal, DoD, accountabilities, events và artifacts.
-2. Developers dùng Daily Scrum 15 phút để kiểm tra tiến độ hướng Sprint Goal; không báo cáo cá nhân cho quản lý.
-3. Áp dụng WIP limit thí điểm, ưu tiên các mục đang Review/Verify.
-4. Cải thiện Sprint Review bằng demo kết quả thực và phản hồi từ học viên/giảng viên.
-5. Trong Retrospective, điều tra vì sao PR chờ lâu và thử chính sách review mới.
+1. Keep Product Goal, Sprint Goal, DoD, accountabilities, events, and artifacts.
+2. Developers use 15-min Daily Scrum to inspect Sprint Goal progress—no manager status recitations.
+3. Trial WIP limits prioritizing Review/Verify items.
+4. Upgrade Sprint Review with live outcome demos and learner/instructor feedback.
+5. Use Retrospective to investigate PR waits and test a new review policy.
 
-**Phương án B — Kanban:**
+**Option B — Kanban:**
 
-1. Công bố thay đổi mô hình, không gọi Scrum đầy đủ khi đã bỏ Sprint/events cốt lõi.
-2. Xác định loại việc, điểm bắt đầu và Done, các trạng thái luồng và WIP control.
-3. Đặt chính sách tiếp nhận và xác nhận công việc khẩn, ưu tiên giá trị và nghĩa vụ.
-4. Theo dõi cycle time, work item age, throughput và blocked time.
-5. Tổ chức nhịp kiểm tra sản phẩm, cải tiến quy trình và phản hồi người dùng phù hợp.
-6. Giữ người chịu trách nhiệm giá trị và các thẩm quyền chất lượng/triển khai rõ.
+1. Announce model change honestly; stop claiming full Scrum without Sprints/events.
+2. Define item types, start/Done boundaries, workflow states, and WIP controls.
+3. Set intake and urgent-work approval policies prioritizing value and obligations.
+4. Track cycle time, work item age, throughput, and blocked duration.
+5. Establish fitting product-review, process-improvement, and user-feedback cadences.
+6. Preserve clear owners for value, quality, and release authority.
 
-**Sự cố múi giờ:** Phân loại mức nghiêm trọng; điều tra lưu trữ, định dạng và quy tắc hiển thị thời gian; bảo vệ dữ liệu; sửa với kiểm thử múi giờ và trường hợp đổi ngày; mở cho người dùng theo điều kiện an toàn, không chờ nghi thức không cần thiết.
+**Time-zone incident:** classify severity; inspect storage, formatting, and display rules; protect data; fix with time-zone and date-boundary tests; deploy safely once verified rather than waiting on pointless rituals.
 
-**Lát dọc minh họa:**
+**Illustrative vertical slice:**
 
-> “Là học viên, tôi muốn thấy giờ bắt đầu buổi học theo múi giờ được hiển thị rõ, để tham gia đúng giờ.”
+> "As a learner, I want session start times displayed with clear time-zone labels so I join on time."
 
 ~~~gherkin
-Feature: Hiển thị lịch học rõ múi giờ
+Feature: Clear time-zone schedule display
 
-Scenario: Hiển thị thời điểm theo múi giờ đã chọn
-  Given học viên có quyền xem một buổi học với thời điểm bắt đầu đã được lưu hợp lệ
-  And học viên chọn một múi giờ được hỗ trợ
-  When học viên mở lịch buổi học
-  Then hệ thống hiển thị thời gian tương ứng với múi giờ đã chọn
-  And nhãn múi giờ được hiển thị rõ
+Scenario: Display time in chosen time zone
+  Given the learner can view a session with a valid saved start timestamp
+  And the learner selects a supported time zone
+  When the learner opens the session schedule
+  Then the system displays the time converted to the chosen time zone
+  And clearly labels the time zone
 
-Scenario: Không có quyền truy cập lịch lớp khác
-  Given học viên không có quyền xem lịch của lớp "B"
-  When học viên yêu cầu xem lịch của lớp "B"
-  Then hệ thống từ chối theo chính sách
-  And không tiết lộ dữ liệu lịch học riêng tư
+Scenario: Unauthorized access to another class schedule
+  Given the learner lacks permission to view class "B" schedule
+  When the learner requests class "B" schedule
+  Then the system denies access per policy
+  And leaks zero private schedule data
 ~~~
 
-**Số đo:** Trung vị cycle time, work item age hoặc blocked time; số sự cố lịch học sai thời gian sau phát hành; tỷ lệ học viên tham gia đúng giờ theo phương pháp đo phù hợp và có bối cảnh.
+**Metrics:** median cycle time, work item age or blocked time; post-release time-mismatch incidents; on-time attendance rate measured reliably in context.
 
-**Quyết định tailoring minh họa:** “Thử giới hạn WIP trong Review và thay đổi cách tiến hành Daily Scrum; giữ Sprint Goal, DoD và các sự kiện Scrum. Theo dõi cycle time, lỗi múi giờ và phản hồi nhóm sau hai Sprint. Nếu lỗi tăng hoặc phản hồi chậm, đánh giá lại chính sách trước khi mở rộng.”
+**Sample tailoring decision:** "Trial Review WIP cap and reshape Daily Scrum; keep Sprint Goal, DoD, and Scrum events. Track cycle time, time-zone bugs, and team feedback over two Sprints. If defects rise or feedback lags, review policy before expanding."
 
-**Đọc kết quả:** Cycle time giảm mà lỗi đặt trùng tăng không phải thành công. Cần dừng hoặc điều chỉnh chính sách gây hại, xem xét kiểm thử/DoD và quan sát toàn luồng trước khi kết luận.
+**Interpreting results:** faster cycle time alongside rising double-booking defects is failure, not success. Pause or revise harmful policies, inspect tests/DoD, and evaluate full-stream effects before concluding.
 
-## 23. Tự kiểm tra kiến thức
+## 23. Knowledge Self-Check
 
-**Câu 1.** Agile có bắt buộc mọi nhóm dùng Scrum, Kanban hay story points không?
+**Q1.** Does Agile mandate Scrum, Kanban, or story points for every team?
 
-**Đáp án:** Không. Agile là hệ giá trị và nguyên tắc. Các framework, phương pháp và kỹ thuật cụ thể là những cách hiện thực hóa; cần chọn theo bối cảnh và giữ cơ chế tạo giá trị, phản hồi, chất lượng, cải tiến.
+**Answer:** No. Agile is values and principles. Specific frameworks, methods, and practices are ways to realize them; choose per context while preserving value, feedback, quality, and improvement.
 
-**Câu 2.** Tổ chức bỏ Sprint Review nhưng vẫn gọi Scrum đầy đủ. Có chính xác không?
+**Q2.** An organization drops Sprint Review yet claims full Scrum. Is that accurate?
 
-**Đáp án:** Không theo Scrum Guide. Sprint Review là một sự kiện của framework; có thể chọn mô hình khác nhưng nên mô tả trung thực. Nếu muốn tiếp tục Scrum, hãy cải thiện mục đích và cách thực hiện Sprint Review thay vì bỏ.
+**Answer:** Not per the Scrum Guide. Sprint Review is a core framework event; another model may be chosen and named honestly. To remain Scrum, improve Sprint Review's execution rather than deleting it.
 
-**Câu 3.** Có thể thay cách Daily Scrum được tổ chức mà không bỏ Scrum không?
+**Q3.** Can a team change how Daily Scrum is run without leaving Scrum?
 
-**Đáp án:** Có. Có thể đổi định dạng theo nhu cầu Developers, nhưng cần giữ mục đích kiểm tra tiến độ tới Sprint Goal và thích ứng kế hoạch, trong timebox và nhịp Scrum phù hợp.
+**Answer:** Yes. Format adapts to Developers' needs as long as it preserves the purpose of inspecting Sprint Goal progress and adapting the plan within its 15-minute daily cadence.
 
-**Câu 4.** Scrum có bắt buộc ước lượng bằng story points không?
+**Q4.** Does Scrum require estimating with story points?
 
-**Đáp án:** Không. Nhóm có thể dùng kỹ thuật khác hỗ trợ dự báo và lập kế hoạch, miễn là ra quyết định minh bạch và có cơ sở.
+**Answer:** No. Teams can use other forecasting and planning techniques as long as decisions stay transparent and grounded.
 
-**Câu 5.** Một bảng có ba cột To Do/Doing/Done nhưng không kiểm soát WIP, không có chính sách hay số đo. Đã đủ để quản lý Kanban hiệu quả chưa?
+**Q5.** A board has To Do/Doing/Done columns without WIP limits, policies, or metrics. Is that effective Kanban?
 
-**Đáp án:** Chưa. Cần xác định luồng công việc, kiểm soát WIP, chính sách rõ, theo dõi flow và cải tiến dựa trên dữ liệu.
+**Answer:** Not yet. It needs workflow definition, WIP control, explicit policies, flow visibility, and data-driven improvement.
 
-**Câu 6.** Khi chọn Kanban thay Scrum, có thể bỏ luôn mục tiêu sản phẩm và người quyết định ưu tiên không?
+**Q6.** When switching from Scrum to Kanban, can product goals and priority owners be dropped too?
 
-**Đáp án:** Không nên. Kanban linh hoạt về cấu trúc vai trò/nhịp thời gian nhưng việc chọn giá trị, xử lý xung đột ưu tiên và phản hồi vẫn cần được giải quyết.
+**Answer:** Never. Kanban flexes roles and cadences, yet value selection, priority conflict resolution, and feedback still need clear owners.
 
-**Câu 7.** Vì sao không thể lấy “Agile coi trọng phần mềm hoạt động” để bỏ kiểm thử bảo mật bắt buộc?
+**Q7.** Why can't "Agile values working software" justify skipping mandatory security testing?
 
-**Đáp án:** Vì ưu tiên giá trị không bỏ quyền riêng tư, an toàn hay nghĩa vụ. Có thể cải tiến cách kiểm chứng và thu bằng chứng, không xóa điều kiện cần thiết để phần mềm sử dụng an toàn.
+**Answer:** Valuing working software never waives privacy, safety, or obligations. Improve how checks and evidence happen—never erase conditions needed for safe usage.
 
-**Câu 8.** Một nhóm dùng Scrum với WIP limit và TDD. Nhóm có bắt buộc đổi tên thành Scrumban không?
+**Q8.** A team runs Scrum with WIP limits and TDD. Must they rename it Scrumban?
 
-**Đáp án:** Không. Scrum có thể được bổ sung các kỹ thuật Kanban và XP mà vẫn là Scrum nếu cấu trúc Scrum được giữ. Tên gọi nên mô tả đúng những gì nhóm thực sự thực hiện.
+**Answer:** No. Scrum can adopt Kanban and XP techniques and stay Scrum as long as Scrum's structure remains intact. Use names describing reality accurately.
 
-**Câu 9.** Khi thay một thực hành, vì sao phải mô tả chức năng nó từng phục vụ?
+**Q9.** Why clarify a practice's function before replacing it?
 
-**Đáp án:** Để tránh vô tình bỏ mất phản hồi, minh bạch, chất lượng hoặc quyền quyết định. Một thực hành có thể được thay bằng cách tốt hơn, nhưng nhu cầu mà nó đáp ứng vẫn có thể tồn tại.
+**Answer:** To avoid accidentally deleting feedback, transparency, quality, or decision rights. Practices can swap for better ones, yet the underlying need often remains.
 
-**Câu 10.** Nếu giảm họp giúp Developers có thêm thời gian code nhưng WIP và lỗi tích hợp tăng, tailoring đã thành công chưa?
+**Q10.** If cutting meetings gives Developers more coding hours while WIP and integration bugs rise, did tailoring succeed?
 
-**Đáp án:** Chưa có cơ sở. Cần đánh giá tác động toàn hệ thống, giữ guardrails và điều chỉnh hoặc hoàn tác nếu kết quả xấu đi.
+**Answer:** Unlikely. Inspect whole-system impact, enforce guardrails, and adjust or revert if outcomes degrade.
 
-**Câu 11.** Một nhóm vừa xử lý incident vừa phát triển tính năng. Cách tiếp cận tốt nhất có luôn là Scrum không?
+**Q11.** A team handles both incidents and feature development. Is Scrum always best?
 
-**Đáp án:** Không có đáp án chung. Cần xem loại việc, độ bất định, khả năng hình thành Sprint Goal, mức gián đoạn, chất lượng và cơ chế ưu tiên; Kanban hoặc mô hình bổ trợ có thể phù hợp hơn.
+**Answer:** No universal answer. Assess work mix, uncertainty, Sprint Goal viability, interrupt rate, quality, and priority policies; Kanban or hybrid blends may fit better.
 
-**Câu 12.** Nếu cần chọn một thực hành để thử thay đổi, làm sao tránh cải tiến theo cảm tính?
+**Q12.** When picking a practice change to trial, how do you avoid gut-feel tinkering?
 
-**Đáp án:** Mô tả vấn đề và dữ liệu nền, phân loại phần cốt lõi/điều kiện bắt buộc/thực hành tùy chọn, nêu giả thuyết, giới hạn thử nghiệm, số đo, rủi ro và mốc xem lại.
+**Answer:** State problem and baseline data, separate core/mandatory/optional layers, write a hypothesis, bound the trial, track metrics and risks, and set a review checkpoint.
 
-## 24. Checklist quyết định điều chỉnh một cách tiếp cận
+## 24. Checklist for Deciding to Tailor an Approach
 
-### Mục tiêu và bối cảnh
+### Goals & Context
 
-- [ ] Chúng ta biết **người dùng hoặc kết quả sản phẩm** nào cần cải thiện.
-- [ ] Vấn đề đang gặp được diễn đạt thành hiện tượng quan sát được, không chỉ là cảm giác ghét một phương pháp.
-- [ ] Đã xét loại công việc, mức biến động, phụ thuộc và năng lực thực tế của nhóm.
-- [ ] Có thông tin về nghĩa vụ, rủi ro và điều kiện tổ chức.
+- [ ] We know which **user or product outcome** needs improvement.
+- [ ] Current problems are stated as observable facts, not mere dislike of a method.
+- [ ] Work types, volatility, dependencies, and real team capacity were assessed.
+- [ ] Obligations, risks, and organizational constraints are clear.
 
-### Phân định phần giữ và phần đổi
+### Separating What Stays from What Changes
 
-- [ ] Đã tách **framework core**, **điều kiện an toàn**, **thực hành/chính sách** và **công cụ**.
-- [ ] Nếu vẫn tuyên bố dùng Scrum đầy đủ, những phần được Scrum định nghĩa vẫn được giữ.
-- [ ] Nếu chọn Kanban, đã xác định luồng, WIP control, chính sách và số đo/nhịp cải tiến.
-- [ ] Các cơ chế phản hồi, chất lượng, ưu tiên và quyền quyết định vẫn rõ.
-- [ ] Không bỏ trách nhiệm hoặc nghĩa vụ chỉ vì đổi tên phương pháp.
-- [ ] Cách làm được mô tả trung thực, không lấy danh xưng làm mục tiêu.
+- [ ] Separated **framework core**, **safety obligations**, **practices/policies**, and **tools**.
+- [ ] If claiming full Scrum, all Scrum-defined components stay intact.
+- [ ] If choosing Kanban, workflow, WIP control, policies, and metrics/improvement loops are defined.
+- [ ] Feedback, quality, prioritization, and decision authority remain clear.
+- [ ] No accountabilities or obligations were dropped merely by renaming the method.
+- [ ] Practices are described honestly without chasing titles as goals.
 
-### Thử nghiệm và đánh giá
+### Experimentation & Evaluation
 
-- [ ] Có giả thuyết rõ về tác động mong đợi.
-- [ ] Có giới hạn phạm vi, thời điểm xem lại và người theo dõi.
-- [ ] Có dữ liệu nền hoặc ít nhất biết giới hạn dữ liệu hiện có.
-- [ ] Chọn số đo về flow, chất lượng, phản hồi và giá trị phù hợp.
-- [ ] Có điều kiện dừng/hoàn tác khi an toàn hoặc chất lượng bị ảnh hưởng.
-- [ ] Kết quả được bàn với những người thực hiện và người chịu trách nhiệm liên quan.
+- [ ] Clear hypothesis of expected impact exists.
+- [ ] Scope, review timing, and monitoring owner are set.
+- [ ] Baseline data—or awareness of current data limits—exists.
+- [ ] Balanced metrics cover flow, quality, feedback, and value.
+- [ ] Stop/revert conditions exist if safety or quality degrades.
+- [ ] Outcomes are reviewed with both doers and accountable stakeholders.
 
-Checklist không phải một biểu mẫu phải ký đủ trước mọi thay đổi nhỏ. Nó là cách nhắc nhóm **giữ mục đích và khả năng học hỏi** trong khi đơn giản hóa quy trình.
+This checklist is not bureaucracy requiring signatures for tiny tweaks. It reminds teams to **protect purpose and learning** while keeping processes simple.
 
-## 25. Những điều cần ghi nhớ
+## 25. Key Takeaways
 
-- **Tailoring không phải bỏ tùy ý.** Hãy hiểu chức năng của mỗi thành phần rồi mới quyết định giữ, cải tiến, thay thế hoặc chọn cách tiếp cận khác.
-- **Phân biệt giá trị, nguyên tắc, framework, phương pháp, thực hành, chính sách và công cụ.** Không nên biến công cụ hay nghi thức tùy chọn thành tiêu chí duy nhất của Agile.
-- **Bảo vệ giá trị người dùng, phản hồi sớm, minh bạch, chất lượng, quyền quyết định và cải tiến liên tục** dù cách tổ chức công việc có thay đổi.
-- **Scrum có cấu trúc được định nghĩa rõ**: ba accountabilities, năm events, ba artifacts cùng commitments. Có thể bổ sung kỹ thuật hoặc đổi cách thực hiện trong ranh giới framework; nếu bỏ phần cốt lõi thì mô tả cách làm khác cho trung thực.
-- **Kanban không chỉ là bảng cột.** Cần định nghĩa và quản lý flow, kiểm soát WIP, chính sách rõ, quan sát và cải tiến dựa trên dữ liệu.
-- **XP cung cấp nền tảng kỹ thuật giúp thích ứng đáng tin** như kiểm thử, CI, refactoring và cộng tác; không nên giữ khẩu hiệu “nhanh” mà loại bỏ lưới an toàn.
-- **Lean nhìn dòng giá trị đầu cuối**, không chỉ đếm số cuộc họp hoặc số task; giảm hàng chờ và làm lại phải đi cùng chất lượng.
-- **Cách làm lai có thể hữu ích** nếu các phần bổ sung không tạo quyết định mâu thuẫn hoặc thủ tục trùng lặp.
-- **Nghĩa vụ bảo mật, dữ liệu, hợp đồng và chất lượng** phải được giữ; có thể cải tiến cách thực hiện chứ không tự ý xóa.
-- **Dùng dữ liệu phục vụ quyết định**, không dùng story points, velocity, throughput hoặc số commit để xếp hạng cá nhân.
-- **Mọi thử nghiệm tailoring nên có giả thuyết, guardrails, số đo, mốc xem lại và quyền hoàn tác.** Điều chưa chắc chắn cần được nói rõ.
-- **Tên phương pháp không quan trọng bằng kết quả và tính trung thực**, nhưng nếu tuyên bố dùng một framework có định nghĩa, cần tôn trọng định nghĩa ấy.
+- **Tailoring is not arbitrary deletion.** Understand every component's function before deciding to keep, tune, replace, or switch approaches.
+- **Distinguish values, principles, frameworks, methods, practices, policies, and tools.** Never turn optional tools or ceremonies into the sole test of Agility.
+- **Protect user value, early feedback, transparency, quality, decision authority, and continuous improvement** even as structures change.
+- **Scrum defines clear structure:** three accountabilities, five events, three artifacts with commitments. Enhance or restyle within boundaries; if dropping core pieces, describe your model honestly.
+- **Kanban is far more than board columns.** Define and manage flow, control WIP, state explicit policies, observe, and improve with data.
+- **XP supplies engineering foundations for reliable adaptation**—testing, CI, refactoring, collaboration; never keep "move fast" slogans while deleting safety nets.
+- **Lean inspects end-to-end value streams**, not meeting counts or closed tasks; cutting queues and rework must preserve quality.
+- **Hybrid blends work well** when added practices avoid conflicting decisions or duplicate paperwork.
+- **Security, data, contractual, and quality obligations stay protected;** improve how they execute rather than deleting them.
+- **Use data to guide decisions**, never using story points, velocity, throughput, or commit counts to rank individuals.
+- **Every tailoring trial needs hypothesis, guardrails, metrics, review trigger, and revert option.** State uncertainties openly.
+- **Names matter less than outcomes and honesty**, yet claiming a defined framework obligates honoring its definition.
 
-Một nhóm trưởng thành không cố giữ mọi thói quen cũ, cũng không bỏ tất cả kỷ luật chỉ để tự nhận “linh hoạt”. Nhóm biết **vì sao một cơ chế tồn tại, giá trị và rủi ro nào nó bảo vệ, điều gì có thể đổi và bằng chứng nào cho thấy cách mới tốt hơn**. Chính khả năng giữ phần nền tảng trong khi điều chỉnh phần thích hợp giúp phát triển phần mềm theo tinh thần Agile: **giao giá trị tăng dần, nhận phản hồi sớm, bảo đảm chất lượng và cải tiến liên tục**.
+A mature team neither clings blindly to old habits nor discards all discipline just to claim "flexibility." It knows **why each mechanism exists, which value and risk it guards, what can flex, and what evidence proves a new way works better**. Preserving foundations while tailoring wisely realizes software development in the Agile spirit: **delivering incremental value, gathering early feedback, safeguarding quality, and improving continuously**.

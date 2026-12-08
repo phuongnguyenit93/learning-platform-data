@@ -1,13 +1,13 @@
-# Phụ thuộc thư viện ngoài và phụ thuộc giữa các mô-đun trong Maven
+# External Library Dependencies and Inter-Module Dependencies in Maven
 
-## 1. Vấn đề thực tế: hai kiểu phụ thuộc, một cơ chế phân giải
+## 1. The Practical Problem: Two Kinds of Dependencies, One Resolution Mechanism
 
-Trong một ứng dụng Java, mã nguồn thường cần sử dụng hai nhóm thư viện:
+In a Java application, source code usually needs two groups of libraries:
 
-1. **Thư viện ngoài (external dependency):** artifact được phát hành bởi Apache, cộng đồng, nhà cung cấp hoặc tổ chức khác, ví dụ `org.apache.commons:commons-lang3`, JUnit, Jackson hay một thư viện JDBC. Maven lấy artifact và thông tin POM của nó từ local/remote repository theo cấu hình.
-2. **Thư viện nội bộ giữa các mô-đun (inter-module dependency):** một module của chính hệ thống cung cấp lớp hoặc API cho module khác. Ví dụ module `app` dùng lớp `Greeter` do module `core` cung cấp.
+1. **External dependencies:** artifacts published by Apache, the community, vendors, or other organizations—for example `org.apache.commons:commons-lang3`, JUnit, Jackson, or a JDBC driver. Maven fetches the artifact and its POM information from local/remote repositories according to configuration.
+2. **Internal inter-module dependencies:** one module in your own system provides classes or APIs to another module. For instance, module `app` uses the `Greeter` class provided by module `core`.
 
-Với Maven, cả hai đều được khai báo trong **`<dependencies>` của module tiêu thụ**. Maven không dùng một loại thẻ đặc biệt chỉ dành cho “thư viện cùng repository”. Mối quan hệ thực sự được xác định bằng **tọa độ artifact**; Reactor giúp build các module liên quan trong cùng một lần chạy, nhưng **không tự thay thế khai báo dependency**.
+In Maven, both are declared in **`<dependencies>` of the consuming module**. Maven does not use a special tag exclusively for "libraries in the same repository." The actual relationship is determined by **artifact coordinates**; the Reactor builds related modules together in one run, but **does not automatically replace dependency declarations**.
 
 ```text
                            Maven repositories
@@ -25,25 +25,25 @@ Với Maven, cả hai đều được khai báo trong **`<dependencies>` của m
        │  - core    │      └───────────────┘
        │  - app     │                 ▲
        └────────────┘                 │ internal dependency
-                                     │
+                                      │
                             ┌──────────────────┐
                             │ app/pom.xml      │
                             │ Main.java, tests │
                             └──────────────────┘
 ```
 
-Điều cần hiểu và chứng minh bằng thực hành:
+What to understand and verify in practice:
 
-- `core` **khai báo trực tiếp** Commons Lang vì mã của `core` gọi API của thư viện đó.
-- `app` **khai báo trực tiếp** dependency vào artifact `core` vì mã của `app` gọi `Greeter`.
-- Commons Lang có thể đi vào **dependency graph của `app` theo đường bắc cầu** từ `core`, tùy scope và các quy tắc phân giải.
-- Root `<modules>` chỉ cho Maven biết những project nào được build cùng lần Reactor; khai báo này không tự đưa class `Greeter` vào classpath của `app`.
+- `core` **directly declares** Commons Lang because `core`'s code calls that library's API.
+- `app` **directly declares** a dependency on the `core` artifact because `app`'s code calls `Greeter`.
+- Commons Lang can enter **`app`'s dependency graph transitively** via `core`, subject to scope and resolution rules.
+- Root `<modules>` only tells Maven which projects are built in the same Reactor run; that declaration does not automatically put the `Greeter` class on `app`'s classpath.
 
-Một POM rõ ràng phải diễn tả các quan hệ ở đúng nơi, để build được trên máy mới chứ không chỉ hoạt động vì IDE đã tự gắn thư viện.
+A clear POM must express relationships in the right place so the build succeeds on a fresh machine rather than working only because the IDE attached libraries automatically.
 
-## 2. Tọa độ artifact và cách Maven tìm thư viện
+## 2. Artifact Coordinates and How Maven Locates Libraries
 
-Một dependency thường có dạng:
+A dependency normally looks like:
 
 ```xml
 <dependency>
@@ -53,37 +53,37 @@ Một dependency thường có dạng:
 </dependency>
 ```
 
-Đây là **đoạn XML đặt bên trong `<dependencies>`**, không phải một `pom.xml` hoàn chỉnh. Các thành phần chính:
+This is an **XML snippet placed inside `<dependencies>`**, not a complete `pom.xml`. Key components:
 
-| Thành phần | Ý nghĩa | Trong ví dụ |
+| Element | Meaning | In the Example |
 | --- | --- | --- |
-| `groupId` | Nhóm hoặc tổ chức phát hành | `org.apache.commons` |
-| `artifactId` | Tên artifact trong nhóm | `commons-lang3` |
-| `version` | Phiên bản yêu cầu | `3.14.0` |
-| `type` | Loại artifact, mặc định là `jar` cho dependency thông thường | Không cần khai báo |
-| `classifier` | Biến thể của cùng artifact nếu có, chẳng hạn `tests` hoặc `sources` | Không dùng |
-| `scope` | Các classpath và phạm vi lan truyền dependency | Mặc định `compile` |
-| `optional` | Giới hạn sự lan truyền dependency tới dự án tiêu thụ thư viện này | Mặc định không optional |
-| `exclusions` | Loại một dependency bắc cầu qua một cạnh cụ thể | Không dùng |
+| `groupId` | Publishing group or organization | `org.apache.commons` |
+| `artifactId` | Artifact name within the group | `commons-lang3` |
+| `version` | Requested version | `3.14.0` |
+| `type` | Artifact type, defaulting to `jar` for regular dependencies | No need to declare |
+| `classifier` | Variant of the same artifact if present, such as `tests` or `sources` | Not used |
+| `scope` | Classpaths and dependency propagation range | Default `compile` |
+| `optional` | Limits dependency propagation to projects consuming this library | Default not optional |
+| `exclusions` | Excludes a transitive dependency across a specific edge | Not used |
 
-Khi Maven cần dependency, nó tra local repository trước và sử dụng remote repositories/mirrors theo chính sách để tải artifact và POM tương ứng. **Thêm dependency vào POM không đồng nghĩa JAR đó được nhúng vào JAR sản phẩm.** Với packaging `jar` thông thường, Maven biên dịch lớp ứng dụng và tạo JAR của module; các thư viện phụ thuộc vẫn là artifact riêng nếu chưa dùng cơ chế đóng gói phù hợp.
+When Maven needs a dependency, it checks the local repository first and uses remote repositories/mirrors per policy to download the artifact and its corresponding POM. **Adding a dependency to a POM does not mean that JAR is embedded into the output JAR.** With standard `jar` packaging, Maven compiles application classes and builds the module's JAR; dependent libraries remain separate artifacts unless an appropriate packaging mechanism is used.
 
-### 2.1. Thư viện ngoài không cần nằm trong mã nguồn
+### 2.1. External Libraries Do Not Belong in Source Control
 
-Với Maven, cách đúng là khai báo Commons Lang bằng tọa độ, chốt phiên bản và để công cụ phân giải. Không cần copy `commons-lang3.jar` thủ công vào `src/main/java` hoặc thư mục `lib` rồi thêm classpath chỉ trong IDE.
+With Maven, the right approach is to declare Commons Lang by coordinates, pin the version, and let the tool resolve it. There is no need to copy `commons-lang3.jar` manually into `src/main/java` or a `lib` folder and add the classpath only in the IDE.
 
-Cách khai báo này giúp:
+This declaration approach ensures:
 
-- Người mới clone repository và agent CI biết cần artifact nào.
-- Maven phân tích được dependency trực tiếp và bắc cầu.
-- Có thể quản lý version tại parent POM hoặc BOM.
-- Công cụ kiểm tra license, lỗ hổng và dependency graph có dữ liệu có cấu trúc.
+- Anyone cloning the repository and any CI agent know which artifacts are needed.
+- Maven can analyze direct and transitive dependencies.
+- Versions can be managed centrally in a parent POM or BOM.
+- License, vulnerability, and dependency-graph inspection tools have structured data.
 
-Tuy nhiên, phân giải thành công còn phụ thuộc repository được phép, mạng, credentials, local cache, metadata và chính sách artifact của tổ chức. Maven **không đảm bảo** mọi tọa độ tùy ý đều tồn tại.
+However, successful resolution also depends on allowed repositories, network, credentials, local cache, metadata, and organizational artifact policies. Maven **does not guarantee** that arbitrary coordinates exist.
 
-### 2.2. Phụ thuộc module cũng là phụ thuộc vào artifact
+### 2.2. Module Dependencies Are Also Artifact Dependencies
 
-Giả sử `core/pom.xml` có:
+Suppose `core/pom.xml` has:
 
 ```xml
 <groupId>edu.demo</groupId>
@@ -91,7 +91,7 @@ Giả sử `core/pom.xml` có:
 <version>1.0.0</version>
 ```
 
-Khi `app` cần lớp từ `core`, `app/pom.xml` có dependency:
+When `app` needs classes from `core`, `app/pom.xml` has the dependency:
 
 ```xml
 <dependency>
@@ -101,29 +101,29 @@ Khi `app` cần lớp từ `core`, `app/pom.xml` có dependency:
 </dependency>
 ```
 
-Ở đây `edu.demo:core:1.0.0` có ý nghĩa như mọi artifact Maven khác. Maven có thể tìm bản phù hợp trong Reactor đang chạy hoặc trong repository đã có artifact, tùy lệnh và ngữ cảnh. Đường dẫn thư mục `../core` **không phải** thành phần của dependency declaration.
+Here `edu.demo:core:1.0.0` has the same meaning as any other Maven artifact. Maven can find the matching build in the running Reactor or in a repository that already holds the artifact, depending on the command and context. A directory path like `../core` is **not** part of a dependency declaration.
 
-Nếu hai module ở chung repository nhưng `app` không khai báo `core` làm dependency, việc root chứa cả hai trong `<modules>` chưa đủ để `app` biên dịch được dòng `import edu.demo.core.Greeter;`.
+If two modules live in the same repository but `app` does not declare `core` as a dependency, having the root list both in `<modules>` is not enough for `app` to compile `import edu.demo.core.Greeter;`.
 
-## 3. Ba quan hệ thường bị nhầm trong dự án nhiều module
+## 3. Three Relationships Frequently Confused in Multi-Module Projects
 
-| Quan hệ | Khai báo | Chức năng |
+| Relationship | Declaration | Function |
 | --- | --- | --- |
-| Kế thừa POM | `<parent>` trong POM con | Nhận cấu hình, properties, dependency/plugin management theo quy tắc Maven |
-| Tổng hợp module | `<modules><module>...` trong POM root | Thu thập các project cho một lần Maven Reactor build |
-| Phụ thuộc artifact | `<dependencies><dependency>...` tại module tiêu thụ | Cho mã của module biết thư viện nào cần cho compile/runtime/test |
+| POM inheritance | `<parent>` in child POM | Receives configuration, properties, and dependency/plugin management per Maven rules |
+| Module aggregation | `<modules><module>...` in root POM | Collects projects for a single Maven Reactor build |
+| Artifact dependency | `<dependencies><dependency>...` in consuming module | Tells module code which libraries are needed for compile/runtime/test |
 
-Có thể sử dụng cả ba trong một dự án, nhưng **chúng không thay thế nhau**. Ví dụ module `app` kế thừa cùng POM cha với `core` không khiến `app` tự import được class của `core`. Việc cha quản lý version của `core` trong `dependencyManagement` cũng **không** khiến `core` tự xuất hiện trên classpath của mọi module con.
+All three can be used in one project, but **they do not substitute for one another**. For example, module `app` inheriting the same parent POM as `core` does not allow `app` to automatically import classes from `core`. Having the parent manage `core`'s version in `dependencyManagement` also **does not** put `core` onto every child module's classpath automatically.
 
-Maven Reactor sắp xếp các project dựa trên quan hệ đã khai báo, trong đó **dependency thực giữa project** là một cơ sở quan trọng. Thứ tự tên module trong `<modules>` không phải chỉ dẫn bắt buộc build `app` trước `core` khi `app` phụ thuộc `core`. Một entry trong `dependencyManagement` **không tự tạo dependency edge** để Reactor dựa vào đó sắp xếp.
+The Maven Reactor orders projects based on declared relationships, among which **actual project-to-project dependencies** are a primary basis. Module name ordering in `<modules>` is not an instruction forcing `app` to build before `core` when `app` depends on `core`. An entry in `dependencyManagement` **does not create a dependency edge** for the Reactor to order by.
 
-## 4. Ví dụ hoàn chỉnh: core dùng Commons Lang, app dùng core
+## 4. Complete Example: `core` Uses Commons Lang, `app` Uses `core`
 
-Ví dụ dưới đây là một dự án Java 17 nhiều module, có test JUnit Jupiter. Nó minh họa **dependency thư viện ngoài**, **dependency nội bộ**, **dependency bắc cầu**, cách Maven Reactor build và cách tạo **runtime classpath** để chạy từ terminal.
+The example below is a multi-module Java 17 project with JUnit Jupiter tests. It illustrates **external library dependencies**, **internal module dependencies**, **transitive dependencies**, how the Maven Reactor builds, and how to assemble a **runtime classpath** to run from the terminal.
 
-Các phiên bản nêu dưới đây là lựa chọn cụ thể để ví dụ có thể kiểm tra, **không phải khẳng định phiên bản mới nhất**. Cần JDK 17 trở lên, Maven 3 tương thích, và quyền tải các dependency/plugin từ repository được cho phép.
+The versions below are specific choices so the example can be verified, **not claims of the latest versions**. JDK 17 or newer, a compatible Maven 3, and permission to download dependencies/plugins from allowed repositories are required.
 
-### 4.1. Cấu trúc tệp
+### 4.1. File Structure
 
 ```text
 dependency-demo/
@@ -137,11 +137,11 @@ dependency-demo/
     └── src/test/java/edu/demo/app/GreeterTest.java
 ```
 
-Root giữ cấu hình chung và liệt kê hai module. `core` là thư viện. `app` chứa chương trình chính và một bài unit test.
+The root holds shared configuration and lists the two modules. `core` is a library. `app` contains the main program and a unit test.
 
-### 4.2. Root pom.xml: parent + aggregator
+### 4.2. Root `pom.xml`: Parent + Aggregator
 
-Tệp `dependency-demo/pom.xml`:
+File `dependency-demo/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -207,17 +207,17 @@ Tệp `dependency-demo/pom.xml`:
 </project>
 ```
 
-Giải thích:
+Explanation:
 
-- `packaging=pom` và `<modules>` khiến root đóng vai trò **aggregator**. Root không tự tạo JAR ứng dụng.
-- Các POM con ở dưới sẽ khai báo `<parent>` để kế thừa groupId/version và thuộc tính Java 17.
-- `dependencyManagement` **quản lý phiên bản** của Commons Lang và JUnit; chưa đặt hai thư viện vào mọi module.
-- `pluginManagement` quản lý phiên bản Compiler/Surefire/JAR Plugin; các binding chuẩn của module packaging `jar` áp dụng goal tương ứng khi build.
-- Cấu hình dùng `maven.compiler.release=17` nhưng Maven vẫn phải chạy cùng JDK hỗ trợ Java 17. Nó không tự tải JDK.
+- `packaging=pom` and `<modules>` make the root act as an **aggregator**. The root does not produce an application JAR itself.
+- The child POMs below declare `<parent>` to inherit `groupId`/`version` and Java 17 properties.
+- `dependencyManagement` **manages versions** of Commons Lang and JUnit; it does not place the two libraries into every module yet.
+- `pluginManagement` manages Compiler/Surefire/JAR Plugin versions; standard bindings of `jar`-packaged modules apply the corresponding goals during the build.
+- Configuration uses `maven.compiler.release=17`, yet Maven still must run on a JDK supporting Java 17. It does not download a JDK automatically.
 
-### 4.3. core/pom.xml: khai báo thư viện ngoài
+### 4.3. `core/pom.xml`: Declaring an External Library
 
-Tệp `dependency-demo/core/pom.xml`:
+File `dependency-demo/core/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -245,9 +245,9 @@ Tệp `dependency-demo/core/pom.xml`:
 </project>
 ```
 
-Module `core` **thực sự sử dụng Commons Lang** vì có một dependency nằm trong `<dependencies>`. Version bị lược bỏ trong POM con vì parent đã quản lý nó. Scope cũng bị lược bỏ, tương đương **`compile`** trong trường hợp mặc định.
+Module `core` **actually uses Commons Lang** because it has a dependency inside `<dependencies>`. The version is omitted in the child POM because the parent already manages it. `scope` is also omitted, corresponding to **`compile`** by default.
 
-Tệp `dependency-demo/core/src/main/java/edu/demo/core/Greeter.java`:
+File `dependency-demo/core/src/main/java/edu/demo/core/Greeter.java`:
 
 ```java
 package edu.demo.core;
@@ -267,11 +267,11 @@ public final class Greeter {
 }
 ```
 
-Lớp này thực sự gọi `StringUtils.isBlank()` và `StringUtils.capitalize()` từ thư viện ngoài. Vì thế `core` cần Commons Lang trên **compile classpath** và trên **runtime classpath** của chương trình nào sử dụng `Greeter`.
+This class directly calls `StringUtils.isBlank()` and `StringUtils.capitalize()` from the external library. Therefore `core` needs Commons Lang on its **compile classpath** and on the **runtime classpath** of any program using `Greeter`.
 
-### 4.4. app/pom.xml: khai báo phụ thuộc giữa module và dependency test
+### 4.4. `app/pom.xml`: Declaring Inter-Module and Test Dependencies
 
-Tệp `dependency-demo/app/pom.xml`:
+File `dependency-demo/app/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -328,14 +328,14 @@ Tệp `dependency-demo/app/pom.xml`:
 </project>
 ```
 
-Giải thích các quan hệ:
+Explanation of relationships:
 
-- `app` kế thừa từ parent, nhưng **dependency vào `core` phải được khai báo riêng**. Version `${project.version}` của module này là `1.0.0`; cách đó phù hợp ví dụ khi các module phát hành cùng version. Nếu module dùng version riêng, phải khai báo đúng version của `core`.
-- `junit-jupiter` chỉ là dependency **test** của `app`; version được quản lý tại parent. Nó không tự lan vào runtime sản phẩm.
-- Goal `maven-dependency-plugin:copy-dependencies` được gắn vào `prepare-package` để tạo thư mục `app/target/lib` chứa những dependency cần khi chạy. `includeScope=runtime` trong goal này bao gồm dependency scope `runtime` và `compile`, **không bao gồm dependency chỉ dùng cho `test`**.
-- Đây là một lựa chọn **chỉ phục vụ việc chạy demo bằng lệnh `java -cp`**. Việc copy các JAR ra `target/lib` không biến `app-1.0.0.jar` thành “fat JAR”. Trong dự án thực tế có thể dùng distribution, Maven Shade Plugin, launcher hoặc container image tùy cách triển khai.
+- `app` inherits from the parent, yet **the dependency on `core` must be declared explicitly**. This module's `${project.version}` is `1.0.0`; that pattern fits examples where modules release at the same version. If modules use separate versions, the exact version of `core` must be declared.
+- `junit-jupiter` is only a **test** dependency of `app`; its version is managed in the parent. It does not propagate into product runtime.
+- The `maven-dependency-plugin:copy-dependencies` goal is bound to `prepare-package` to populate `app/target/lib` with the dependencies needed when running. `includeScope=runtime` in this goal includes `runtime`- and `compile`-scoped dependencies, **excluding dependencies used only for `test`**.
+- This is a choice **solely for running the demo with `java -cp`**. Copying JARs into `target/lib` does not turn `app-1.0.0.jar` into a "fat JAR." In real projects, you may use a distribution, Maven Shade Plugin, launcher, or container image depending on deployment strategy.
 
-Tệp `dependency-demo/app/src/main/java/edu/demo/app/Main.java`:
+File `dependency-demo/app/src/main/java/edu/demo/app/Main.java`:
 
 ```java
 package edu.demo.app;
@@ -352,7 +352,7 @@ public final class Main {
 }
 ```
 
-Tệp `dependency-demo/app/src/test/java/edu/demo/app/GreeterTest.java`:
+File `dependency-demo/app/src/test/java/edu/demo/app/GreeterTest.java`:
 
 ```java
 package edu.demo.app;
@@ -377,24 +377,24 @@ class GreeterTest {
 }
 ```
 
-Hai test gọi API công khai của module `core` qua dependency `app → core`. Chúng gián tiếp sử dụng Commons Lang vì phương thức `Greeter.greeting` dùng nó ở runtime. `app` **không cần khai báo Commons Lang trực tiếp** trong ví dụ bởi mã nguồn `app` không import API Commons Lang.
+The two tests call module `core`'s public API via the `app → core` dependency. They indirectly use Commons Lang because `Greeter.greeting` uses it at runtime. `app` **does not need to declare Commons Lang directly** in the example because `app`'s source code does not import Commons Lang APIs.
 
-### 4.5. Chạy build và chương trình
+### 4.5. Running the Build and Program
 
-Từ thư mục `dependency-demo/`:
+From the `dependency-demo/` directory:
 
 ```bash
 mvn -B clean verify
 ```
 
-Maven Reactor thu thập root, `core`, `app` và xây theo quan hệ dependency. Thông thường `core` được đóng gói trước khi `app` cần artifact đó. Với ví dụ đúng và môi trường có Maven/JDK/repository phù hợp:
+Maven Reactor collects the root, `core`, and `app`, building them in dependency order. Typically `core` is packaged before `app` needs that artifact. With a valid example and a proper Maven/JDK/repository environment:
 
-- Module `core` biên dịch `Greeter.java` và tạo `core/target/core-1.0.0.jar`.
-- Module `app` biên dịch `Main.java`, biên dịch `GreeterTest.java` và Surefire thực thi **2 test thành công**.
-- Trong `prepare-package` của `app`, Dependency Plugin sao chép các thư viện runtime vào `app/target/lib`.
-- Module `app` tạo JAR `app/target/app-1.0.0.jar`.
+- Module `core` compiles `Greeter.java` and produces `core/target/core-1.0.0.jar`.
+- Module `app` compiles `Main.java`, compiles `GreeterTest.java`, and Surefire executes **2 passing tests**.
+- During `app`'s `prepare-package` phase, Dependency Plugin copies runtime libraries into `app/target/lib`.
+- Module `app` creates the JAR `app/target/app-1.0.0.jar`.
 
-Các tệp quan trọng sau build:
+Important files after the build:
 
 ```text
 core/target/core-1.0.0.jar
@@ -406,77 +406,77 @@ app/target/lib/commons-lang3-3.14.0.jar
 app/target/surefire-reports/...
 ```
 
-Sơ đồ chỉ ghi các đầu ra cần quan sát; các plugin có thể tạo thêm file/thư mục khác. Để xác minh thư viện runtime được copy đúng, kiểm tra file trong `app/target/lib`; nếu không có thì xem log của goal `copy-dependencies` và cấu hình scope.
+The diagram lists only the outputs to inspect; plugins may create additional files/directories. To verify runtime libraries were copied properly, check the files in `app/target/lib`; if absent, check the logs of the `copy-dependencies` goal and scope configuration.
 
-**Linux/macOS**, tại thư mục root:
+**Linux/macOS**, at the root directory:
 
 ```bash
 java -cp "app/target/classes:app/target/lib/*" edu.demo.app.Main
 ```
 
-**Windows PowerShell**, tại thư mục root:
+**Windows PowerShell**, at the root directory:
 
 ```powershell
 java -cp "app\target\classes;app\target\lib\*" edu.demo.app.Main
 ```
 
-Stdout **của lệnh Java riêng này** là:
+The stdout **of this standalone Java command** is:
 
 ```text
 Hello, Maven!
 ```
 
-Dấu `:` tách classpath entry trên Unix; Windows dùng dấu `;`. Mẫu `lib/*` là cú pháp Java classpath wildcard để đưa các JAR trực tiếp trong thư mục đó vào classpath; không cần shell tự mở rộng wildcard. `app/target/classes` chứa lớp `Main`, còn `app/target/lib` chứa `core` và thư viện ngoài cần thiết.
+`:` separates classpath entries on Unix; Windows uses `;`. The `lib/*` pattern is Java classpath wildcard syntax to include all JARs directly in that directory on the classpath; the shell does not need to expand the wildcard itself. `app/target/classes` holds `Main`, while `app/target/lib` holds `core` and the required external library.
 
-Không dùng `java -jar app/target/app-1.0.0.jar` cho ví dụ này: chưa khai báo `Main-Class` trong manifest và JAR thường cũng chưa chứa dependency. Nếu muốn tạo executable JAR hoặc fat JAR cần cơ chế đóng gói riêng và kiểm tra runtime classpath thực tế.
+Do not use `java -jar app/target/app-1.0.0.jar` for this example: no `Main-Class` is declared in the manifest and the regular JAR does not contain dependencies. Creating an executable JAR or fat JAR requires a dedicated packaging mechanism and verifying the actual runtime classpath.
 
-### 4.6. Chứng minh tính bắc cầu bằng dependency graph
+### 4.6. Proving Transitivity with the Dependency Graph
 
-Đứng ở root, chạy:
+From the root, run:
 
 ```bash
 mvn -pl :app -am org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-`-pl :app` chọn project có artifactId là `app`; `-am` đưa những project cần thiết trong Reactor vào lần chạy. Goal `tree` có thể in cây dependency của nhiều project được chọn, tùy Reactor; hãy tìm phần ứng với `app`.
+`-pl :app` selects the project whose `artifactId` is `app`; `-am` includes the projects needed within the Reactor for the run. The `tree` goal may print dependency trees for multiple selected projects, depending on the Reactor; look for the section corresponding to `app`.
 
-Đường quan hệ **về ý nghĩa** cần thấy:
+The **conceptual** relationship path to observe:
 
 ```text
 edu.demo:app:jar:1.0.0
 +- edu.demo:core:jar:1.0.0:compile
 |  \- org.apache.commons:commons-lang3:jar:3.14.0:compile
 \- org.junit.jupiter:junit-jupiter:jar:5.10.2:test
-   \- ... các thành phần JUnit cần thiết ...
+   \- ... required JUnit components ...
 ```
 
-Đây là **sơ đồ giản lược, không phải log Maven nguyên văn**; cây thực tế có thêm các dependency bắc cầu của JUnit, các nhánh và định dạng theo Maven Dependency Plugin. Cái cần nhận diện là `app → core → commons-lang3`, và JUnit nằm ở nhánh `test`.
+This is a **simplified diagram, not verbatim Maven output**; the real tree includes JUnit's transitive dependencies, branches, and Maven Dependency Plugin formatting. What to recognize is `app → core → commons-lang3`, with JUnit on the `test` branch.
 
-Có thể lọc để kiểm tra Commons Lang:
+You can filter to check Commons Lang:
 
 ```bash
 mvn -pl :app -am org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree -Dincludes=org.apache.commons:commons-lang3
 ```
 
-Khi lọc, các dòng giữa đường phụ thuộc vẫn có thể xuất hiện để thể hiện cha của artifact khớp. Phạm vi `-am` không cài artifact vĩnh viễn vào local repository; nó dùng module có trong Reactor hiện tại.
+When filtering, intermediate lines along the dependency path may still appear to show the parent of the matching artifact. The `-am` scope does not permanently install artifacts into the local repository; it uses modules present in the current Reactor.
 
-## 5. Direct dependency, transitive dependency và quy tắc khai báo đúng chỗ
+## 5. Direct Dependencies, Transitive Dependencies, and Declaring in the Right Place
 
-### 5.1. Trực tiếp và bắc cầu
+### 5.1. Direct and Transitive
 
-Trong ví dụ:
+In the example:
 
-- Đối với `core`, Commons Lang là **direct dependency**: nó xuất hiện trực tiếp trong `core/pom.xml`.
-- Đối với `app`, `core` là **direct dependency**.
-- Đối với `app`, Commons Lang là **transitive dependency** theo cạnh `app → core → commons-lang3`.
+- For `core`, Commons Lang is a **direct dependency**: it appears directly in `core/pom.xml`.
+- For `app`, `core` is a **direct dependency**.
+- For `app`, Commons Lang is a **transitive dependency** along the edge `app → core → commons-lang3`.
 
-Maven đọc POM của các dependency để tạo **dependency graph**. Maven có thể thu thập nhiều cấp bắc cầu, sau đó áp dụng scope, optional, exclusions, dependency management và conflict mediation để tính classpath cuối cùng.
+Maven reads dependency POMs to build the **dependency graph**. Maven can collect multiple transitive levels, then apply scope, `optional`, exclusions, dependency management, and conflict mediation to compute the final classpath.
 
-**Quy tắc thực tế:** module nào trực tiếp `import` và gọi API của một thư viện thì nên khai báo dependency trực tiếp vào thư viện đó. Đừng cố tình dùng một thư viện ngoài chỉ vì nó tình cờ xuất hiện qua dependency khác. Nếu ngày mai `core` thôi dùng Commons Lang, dependency bắc cầu trong `app` có thể mất; khi đó mã `app` đang trực tiếp `import StringUtils` có thể đột nhiên không biên dịch.
+**Practical rule:** whichever module directly `import`s and calls a library's API should declare a direct dependency on that library. Do not intentionally use an external library merely because it happens to arrive via another dependency. If tomorrow `core` stops using Commons Lang, the transitive dependency in `app` may disappear; at that point `app` code directly importing `StringUtils` can suddenly fail to compile.
 
-### 5.2. Vì sao cùng một JAR có thể xuất hiện ở nhiều đường?
+### 5.2. Why Can the Same JAR Appear Along Multiple Paths?
 
-Hãy tưởng tượng:
+Imagine:
 
 ```text
 app
@@ -484,39 +484,39 @@ app
 └── lib-b:2.0 ──> common-util:2.0
 ```
 
-Trong Maven 3, quy tắc mediation phổ biến là **nearest definition**: version nằm gần module tiêu thụ hơn trong cây được ưu tiên; khi bằng độ sâu, thứ tự khai báo có thể quyết định. **Đây không phải thuật toán luôn chọn bản mới nhất.**
+In Maven 3, the common mediation rule is **nearest definition**: the version closer to the consuming module in the tree takes priority; at equal depth, declaration order may decide. **This is not an algorithm that always selects the latest version.**
 
-Để tránh phụ thuộc vào vị trí ngẫu nhiên trong cây, hãy quản lý/khai báo version có chủ đích trong POM hoặc `dependencyManagement`. Sau mỗi thay đổi, đọc `dependency:tree` và chạy test, bởi một version được chọn về mặt phân giải chưa chắc đã tương thích về mặt API/binary.
+To avoid depending on accidental tree positions, deliberately manage/declare versions in the POM or `dependencyManagement`. After every change, inspect `dependency:tree` and run tests, because a version chosen by resolution is not guaranteed to be API/binary compatible.
 
-### 5.3. Cấu trúc dependency graph không giống đóng gói runtime
+### 5.3. Dependency Graph Structure Is Not Runtime Packaging
 
-`dependency:tree` trả lời “những artifact nào được Maven phân giải trong graph với scope nào?”. Nó không tự chứng minh file JAR cuối cùng chứa toàn bộ lớp và dependency runtime.
+`dependency:tree` answers "which artifacts did Maven resolve in the graph with which scopes?" It does not prove that the final JAR file contains all classes and runtime dependencies.
 
-Có thể có:
+There can be:
 
-- **JAR thường:** chứa lớp/resource của chính module, dependency cần được cấp qua classpath riêng.
-- **WAR:** phân chia thư viện theo quy tắc đóng gói webapp và `provided`.
-- **Executable/fat JAR:** do plugin hoặc framework đóng gói thư viện theo cơ chế riêng.
-- **Container image:** copy artifact và dependency vào image theo Dockerfile/build pipeline.
+- **Regular JAR:** contains the module's own classes/resources; dependencies must be provided via a separate classpath.
+- **WAR:** separates libraries according to webapp packaging rules and `provided`.
+- **Executable/fat JAR:** packaged by a plugin or framework embedding libraries via its own mechanism.
+- **Container image:** copies artifacts and dependencies into an image per Dockerfile/build pipeline.
 
-Trước khi triển khai, hãy xác minh phương thức đóng gói của chính dự án, không suy từ việc `mvn package` trả về `BUILD SUCCESS`.
+Before deploying, verify your project's actual packaging method rather than inferring it from `mvn package` returning `BUILD SUCCESS`.
 
-## 6. Dependency scope: một thư viện xuất hiện ở classpath nào?
+## 6. Dependency Scope: Which Classpath Does a Library Appear On?
 
-Scope ảnh hưởng việc Maven dùng dependency ở **compile**, **runtime**, **test** và cách nó lan truyền. Trong POM Java thông thường:
+Scope governs where Maven uses a dependency across **compile**, **runtime**, and **test**, and how it propagates. In a standard Java POM:
 
-| Scope | Dùng ở đâu? | Ví dụ | Lưu ý khi áp dụng |
+| Scope | Where Used? | Example | Notes When Applying |
 | --- | --- | --- | --- |
-| `compile` (mặc định) | Compile, runtime và test classpath | Commons Lang được `core` import | Có thể lan truyền tới module tiêu thụ |
-| `provided` | Compile và test, nhưng không trên runtime classpath thông thường | Servlet API do container cấp | Không nên tự đóng gói trùng với container |
-| `runtime` | Runtime và test, không ở compile classpath thông thường | JDBC driver khi mã compile theo `java.sql` | Không phù hợp nếu mã chính import trực tiếp lớp thư viện đó |
-| `test` | Biên dịch và thực thi test của module hiện tại | JUnit, Mockito | Không lan truyền thành dependency test của ứng dụng tiêu thụ |
-| `system` | Dùng file local được chỉ định thủ công | Legacy JAR không xuất bản | Nên tránh vì khó tái lập và Maven không tải nó qua repository |
-| `import` | Chỉ dùng với `type=pom` trong `dependencyManagement` | BOM | Không phải scope classpath cho dependency Java thông thường |
+| `compile` (default) | Compile, runtime, and test classpaths | Commons Lang imported by `core` | Can propagate to consuming modules |
+| `provided` | Compile and test, not on normal runtime classpath | Servlet API supplied by container | Should not be packaged redundantly with container |
+| `runtime` | Runtime and test, not on normal compile classpath | JDBC driver when code compiles against `java.sql` | Unsuitable if main code directly imports classes from that library |
+| `test` | Compiling and running tests of the current module | JUnit, Mockito | Does not propagate as a test dependency of consuming applications |
+| `system` | Uses a manually specified local file | Legacy unpublished JAR | Should be avoided because it is hard to reproduce and Maven does not fetch it from repositories |
+| `import` | Used only with `type=pom` inside `dependencyManagement` | BOM | Not a classpath scope for regular Java dependencies |
 
-**Một scope cụ thể có thể biến đổi qua đường bắc cầu**, không phải mọi dependency mang `compile` ở một project con đều nhất thiết giữ nguyên scope khi tới mọi project ở xa. Ví dụ nếu `app` khai báo `core` là `test` dependency, Commons Lang của `core` không trở thành dependency compile cho ứng dụng `app`.
+**A specific scope can transform along a transitive path**; not every dependency carrying `compile` in a child project necessarily keeps the same scope when reaching distant projects. For example, if `app` declares `core` as a `test` dependency, `core`'s Commons Lang does not become a `compile` dependency for the `app` application.
 
-Thử tình huống sai:
+Try a wrong scenario:
 
 ```xml
 <dependency>
@@ -527,15 +527,15 @@ Thử tình huống sai:
 </dependency>
 ```
 
-Nếu đặt đoạn này vào `app/pom.xml` của ví dụ, mã `Main.java` vốn import `Greeter` sẽ không còn dependency đó trong compile classpath sản phẩm và **có thể thất bại ở phase `compile`**. Scope `test` chỉ hợp lý khi `core` thực sự được dùng trong test của `app`, không phải trong mã sản phẩm.
+If you put this snippet into `app/pom.xml` of the example, `Main.java`, which imports `Greeter`, will no longer have that dependency on the production compile classpath and **may fail in the `compile` phase**. `test` scope is only valid when `core` is genuinely used in `app`'s tests, not in production code.
 
-Ngược lại, để `junit-jupiter` ở `scope=test` là đúng vì `GreeterTest.java` dùng nó, còn `Main.java` không cần JUnit khi chạy.
+Conversely, keeping `junit-jupiter` at `scope=test` is right because `GreeterTest.java` uses it, while `Main.java` does not need JUnit when running.
 
-## 7. Quản lý phiên bản: dependencies khác dependencyManagement
+## 7. Version Management: `dependencies` vs. `dependencyManagement`
 
-### 7.1. Một nơi quy định version, từng module tự chọn thư viện cần dùng
+### 7.1. One Place Specifies Versions, Each Module Picks the Libraries It Needs
 
-Trong root của ví dụ:
+In the example root:
 
 ```xml
 <dependencyManagement>
@@ -549,9 +549,9 @@ Trong root của ví dụ:
 </dependencyManagement>
 ```
 
-Đây là **đoạn POM**, có ý nghĩa “nếu các module thừa hưởng khai báo dependency tương ứng mà không chọn version riêng, hãy dùng version đã quản lý”. Nó **không** tự thêm Commons Lang vào mọi module.
+This is a **POM snippet** meaning "if modules inherit the corresponding dependency declaration without picking their own version, use the managed version." It **does not** automatically add Commons Lang to every module.
 
-`core` vì dùng `StringUtils` nên khai báo:
+Because `core` uses `StringUtils`, it declares:
 
 ```xml
 <dependencies>
@@ -562,17 +562,17 @@ Trong root của ví dụ:
 </dependencies>
 ```
 
-`app` không import Commons Lang nên không cần direct declaration cho Commons Lang. Nếu sau này `app` bắt đầu import `StringUtils`, hãy thêm direct dependency vào `app` thay vì phụ thuộc vào sự tồn tại ngẫu nhiên của cạnh bắc cầu.
+`app` does not import Commons Lang, so it does not need a direct declaration for Commons Lang. If `app` later begins importing `StringUtils`, add a direct dependency in `app` rather than relying on the accidental existence of the transitive edge.
 
-### 7.2. Quản lý version giữa các module
+### 7.2. Managing Versions Across Modules
 
-Khi các module phát hành cùng version, phụ thuộc `core` ở `app` có thể dùng `${project.version}` như trong ví dụ. Đây là quy ước thiết kế của repository, **không phải yêu cầu bắt buộc của Maven**.
+When modules release at the same version, `app`'s dependency on `core` can use `${project.version}` as in the example. This is a repository design convention, **not a mandatory Maven requirement**.
 
-Nếu `core` có version `2.4.0` còn `app` có version `1.7.0`, dùng `${project.version}` trong dependency `core` có thể chọn **sai tọa độ**. Khi module có vòng đời version khác nhau, cần quản lý dependency version của `core` rõ ràng (ví dụ property hoặc `dependencyManagement` được kiểm soát). Không dùng đường dẫn thư mục để thay thế version.
+If `core` is at version `2.4.0` while `app` is at version `1.7.0`, using `${project.version}` in the `core` dependency can pick **the wrong coordinates**. When modules have independent version lifecycles, `core`'s dependency version must be managed explicitly (e.g., via a property or controlled `dependencyManagement`). Do not use directory paths to replace versions.
 
-### 7.3. BOM giải quyết bộ version, không tự thêm thư viện
+### 7.3. A BOM Resolves a Set of Versions, Without Adding Libraries Automatically
 
-BOM là một POM mang danh sách quản lý dependency. Một module/parent có thể import BOM trong `dependencyManagement`:
+A BOM is a POM carrying a dependency management list. A module/parent can import a BOM in `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -588,67 +588,67 @@ BOM là một POM mang danh sách quản lý dependency. Một module/parent có
 </dependencyManagement>
 ```
 
-Tọa độ `com.example.platform:platform-bom:1.0.0` là **ví dụ giả định**, không phải artifact cần tải để chạy demo ở phần 4. BOM hữu ích khi quản lý nhiều thư viện tương thích nhau nhưng **không tạo một dependency runtime** hay buộc tất cả module phải dùng toàn bộ thư viện trong BOM.
+The coordinates `com.example.platform:platform-bom:1.0.0` are a **hypothetical example**, not an artifact to download to run the demo in Section 4. A BOM is helpful for managing many mutually compatible libraries, yet **neither creates a runtime dependency** nor forces every module to use all libraries in the BOM.
 
-### 7.4. Plugin dependency không phải application dependency
+### 7.4. Plugin Dependencies Are Not Application Dependencies
 
-`<dependencies>` của project quyết định classpath ứng dụng/test. `<build><plugins>` và `<plugin><dependencies>` có vai trò khác: cấu hình công cụ thực thi build và thư viện phục vụ chính plugin. Không thêm Commons Lang vào dependency của Compiler Plugin rồi kỳ vọng `Main.java` nhìn thấy nó, cũng không dùng project `<dependencies>` để “cài thêm plugin Maven”.
+Project `<dependencies>` govern the application/test classpath. `<build><plugins>` and `<plugin><dependencies>` have a different role: configuring build execution tools and libraries serving the plugin itself. Do not add Commons Lang to the Compiler Plugin's dependencies expecting `Main.java` to see it, nor use project `<dependencies>` to "install additional Maven plugins."
 
-## 8. Reactor: khi nào dependency nội bộ được giải quyết từ source, khi nào cần artifact?
+## 8. Reactor: When Are Internal Dependencies Resolved from Source, and When Are Artifacts Needed?
 
-### 8.1. Build cả Reactor
+### 8.1. Building the Whole Reactor
 
-Từ root có `<modules>`:
+From the root with `<modules>`:
 
 ```bash
 mvn -B clean verify
 ```
 
-Maven thu thập tất cả module, dựng dependency graph giữa các project và xây theo thứ tự có thể đáp ứng yêu cầu. Trong ví dụ, `core` được xây trước `app` vì `app` phụ thuộc `core`. Module `app` có thể dùng artifact của `core` trong **cùng Maven session** mà không cần người dùng chạy `mvn install` trước.
+Maven collects all modules, builds the inter-project dependency graph, and builds in an order that satisfies requirements. In the example, `core` is built before `app` because `app` depends on `core`. Module `app` can consume `core`'s artifact within the **same Maven session** without the user having to run `mvn install` beforehand.
 
-Điều đó khác với thao tác mở riêng terminal ở module `app` mà không cung cấp module `core` cho Reactor: khi đó Maven có thể phải tìm artifact `edu.demo:core:1.0.0` trong local/remote repository.
+This differs from opening a terminal separately inside the `app` module without supplying the `core` module to the Reactor: in that case, Maven may have to look for the `edu.demo:core:1.0.0` artifact in local/remote repositories.
 
-### 8.2. Chỉ build app và những module app cần
+### 8.2. Building Only `app` and the Modules `app` Needs
 
-Từ root:
+From the root:
 
 ```bash
 mvn -B -pl :app -am clean verify
 ```
 
-- `-pl :app` chọn project có artifactId là `app`.
-- `-am` yêu cầu build thêm các project trong Reactor mà `app` cần, ví dụ `core` (và các project liên quan theo quy tắc Reactor).
-- `clean verify` chạy các lifecycle phase trên tập project được chọn.
+- `-pl :app` selects the project with `artifactId` `app`.
+- `-am` instructs Maven to also build the Reactor projects `app` needs, e.g., `core` (and related projects per Reactor rules).
+- `clean verify` runs lifecycle phases on the selected set of projects.
 
-Không nhầm với:
+Do not confuse with:
 
 ```bash
 mvn -B -pl :app verify
 ```
 
-Lệnh không có `-am` **không tự thêm `core`**. Trên máy đã có artifact `core` phù hợp trong cache, nó có thể vẫn chạy được, nhưng trên agent sạch có thể thất bại với lỗi không phân giải được `edu.demo:core:1.0.0`.
+The command without `-am` **does not automatically include `core`**. On a machine that already has a matching `core` artifact in the cache, it may still work, while on a clean agent it can fail with an inability to resolve `edu.demo:core:1.0.0`.
 
-### 8.3. Build riêng module và lệnh install
+### 8.3. Building Individual Modules and the `install` Command
 
-Có thể dùng:
+You can use:
 
 ```bash
 mvn -B -pl :core -am install
 ```
 
-Khi thành công, artifact `core` được cài vào local repository của **môi trường đang chạy lệnh**. Sau đó, nếu POM cha và các dependency cần thiết cũng phân giải được, một build `app` tách riêng có thể tìm `core` qua local repository.
+When successful, the `core` artifact is installed into the local repository of **the environment running the command**. Afterward, provided the parent POM and required dependencies are also resolvable, a separate `app` build can find `core` via the local repository.
 
-Nhưng `mvn install` **không xuất bản artifact lên remote repository** để mọi máy khác truy cập. Khi CI chạy trên agent mới, artifact chỉ tồn tại trong local repository của agent cũ không giúp CI phân giải được. Muốn chia sẻ artifact đã phát hành giữa các build độc lập, tổ chức phải dùng repository/artifact publication được kiểm soát.
+However, `mvn install` **does not publish artifacts to a remote repository** for all other machines to access. When CI runs on a fresh agent, an artifact existing only in an older agent's local repository will not help CI resolve it. To share released artifacts across independent builds, an organization must use controlled repository/artifact publication.
 
-### 8.4. Dependency vòng tròn giữa module
+### 8.4. Circular Dependencies Between Modules
 
-Nếu `core` khai báo dependency `app` và `app` khai báo dependency `core`, Maven Reactor có thể không sắp xếp được vì **circular dependency**. Giải pháp là sửa thiết kế API/module: đưa interface hoặc mã dùng chung vào một module thấp hơn, hoặc thay đổi hướng phụ thuộc. Đảo thứ tự `<module>` trong root không chữa được một chu trình dependency thực.
+If `core` declares a dependency on `app` and `app` declares a dependency on `core`, the Maven Reactor cannot order them because of a **circular dependency**. The solution is to fix the API/module design: extract shared interfaces or code into a lower-level module, or reverse the dependency direction. Reordering `<module>` elements in the root does not cure a true dependency cycle.
 
-## 9. Optional và exclusions: kiểm soát dependency bắc cầu
+## 9. `optional` and `exclusions`: Controlling Transitive Dependencies
 
-### 9.1. Optional dependency
+### 9.1. Optional Dependencies
 
-Một thư viện có thể khai báo một dependency để hỗ trợ một tính năng tùy chọn:
+A library may declare a dependency to support an optional feature:
 
 ```xml
 <dependency>
@@ -659,13 +659,13 @@ Một thư viện có thể khai báo một dependency để hỗ trợ một t�
 </dependency>
 ```
 
-Đây là **minh họa**, không phải artifact chạy được trong demo. Với project khai báo dependency này, thư viện vẫn có thể được sử dụng trong code của project đó. Nhưng khi một project khác phụ thuộc vào project ấy, dependency optional **không tự lan truyền** tới project tiêu thụ.
+This is **illustrative**, not a runnable artifact in the demo. For the project declaring this dependency, the library can still be used in that project's code. However, when another project depends on that project, the optional dependency **does not automatically propagate** to the consuming project.
 
-Nếu một ứng dụng thực sự cần adapter tùy chọn, nó nên khai báo dependency trực tiếp ở POM của nó. Đừng đánh dấu `optional=true` chỉ để che lỗi download; có thể tạo lỗi `ClassNotFoundException` ở runtime khi người tiêu thụ gọi tính năng cần adapter.
+If an application genuinely needs the optional adapter, it should declare the dependency directly in its own POM. Do not mark `optional=true` merely to hide download errors; that can cause `ClassNotFoundException` at runtime when the consumer invokes the feature needing the adapter.
 
 ### 9.2. Exclusions
 
-Giả sử một thư viện bên thứ ba kéo theo một artifact cũ mà dự án không muốn dùng. Có thể loại nó **trên cạnh dependency đang kéo theo artifact**:
+Suppose a third-party library pulls in an old artifact that the project does not want to use. You can exclude it **on the dependency edge pulling that artifact in**:
 
 ```xml
 <dependency>
@@ -681,98 +681,98 @@ Giả sử một thư viện bên thứ ba kéo theo một artifact cũ mà dự
 </dependency>
 ```
 
-Các tọa độ `com.example` trong đoạn này là **placeholder minh họa**, không nằm trong dự án runnable. Exclusion không phải cơ chế gỡ một artifact ra khỏi **mọi** đường dependency trên toàn graph: nếu còn một đường khác kéo artifact đó, nó vẫn có thể xuất hiện.
+The `com.example` coordinates in this snippet are **illustrative placeholders**, not part of the runnable project. An exclusion is not a mechanism to strip an artifact from **every** dependency path across the entire graph: if another path also pulls in that artifact, it can still appear.
 
-Chỉ dùng exclusions khi đã kiểm tra lý do và kết quả `dependency:tree`, rồi chạy test tích hợp. Loại một thư viện đang được code ở runtime sử dụng có thể khiến build biên dịch thành công nhưng ứng dụng lỗi `NoClassDefFoundError`.
+Only use exclusions after inspecting the reason and `dependency:tree` output, then running integration tests. Excluding a library actually used by code at runtime can let the build compile cleanly yet fail the application with `NoClassDefFoundError`.
 
-### 9.3. Kiểm soát version conflict có hệ thống
+### 9.3. Controlling Version Conflicts Systematically
 
-Nếu hai thư viện cần version khác nhau của cùng một artifact, Maven chọn theo quy tắc dependency mediation. Việc thêm `<dependencyManagement>` có thể giúp chốt version, nhưng phải xác minh khả năng tương thích. Một bản thư viện mới không đảm bảo API cũ còn tồn tại hoặc bytecode phù hợp JDK đang chạy.
+If two libraries require different versions of the same artifact, Maven picks according to dependency mediation rules. Adding `<dependencyManagement>` can help pin the version, yet compatibility must be verified. A newer library release does not guarantee old APIs remain or bytecode matches the running JDK.
 
-Ưu tiên các version cụ thể được phê duyệt và dependency graph có thể kiểm chứng; hạn chế version range, snapshot không kiểm soát và các mẹo ép classpath khác biệt giữa IDE/CI.
+Prefer approved specific versions and verifiable dependency graphs; limit version ranges, uncontrolled snapshots, and classpath hacks that differ between IDE and CI.
 
-## 10. Kiểm tra classpath và dependency graph một cách có bằng chứng
+## 10. Evidence-Based Verification of the Classpath and Dependency Graph
 
-### 10.1. Đọc dependency tree
+### 10.1. Reading the Dependency Tree
 
-Ở project nhiều module, dùng phiên bản rõ ràng của Maven Dependency Plugin:
+In a multi-module project, use an explicit version of the Maven Dependency Plugin:
 
 ```bash
 mvn -pl :app -am org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-Lệnh có thể in cây cho các module được build cùng session; tìm đúng phần của `app`. Nếu cần kết quả chỉ cho một module sau khi `core` đã được giải quyết/cài đặt, có thể chọn POM module phù hợp. Đừng coi việc `-pl` chỉ chọn module là bằng chứng các artifact nội bộ khác tự động có trong local repository.
+The command can print trees for modules built in the same session; locate the `app` section. If you need output for only a single module after `core` has already been resolved/installed, you can target that module's POM directly. Do not treat `-pl` selecting a module as proof that other internal artifacts automatically exist in the local repository.
 
-### 10.2. So effective POM và dependencies đã khai báo
+### 10.2. Comparing Effective POM and Declared Dependencies
 
 ```bash
 mvn -pl :app help:effective-pom
 ```
 
-Effective POM giúp kiểm tra parent đã mang `dependencyManagement` và plugin version xuống module hay chưa. Nhưng hãy nhớ: `dependencyManagement` và `dependencies` là hai khu vực khác nhau. Một artifact chỉ nằm trong quản lý version chưa chắc xuất hiện trong dependency graph hoặc classpath.
+The effective POM helps check whether the parent has brought `dependencyManagement` and plugin versions down to the module. Remember, however: `dependencyManagement` and `dependencies` are two different sections. An artifact appearing only in version management is not guaranteed to appear in the dependency graph or classpath.
 
-### 10.3. Kiểm tra classpath runtime và artifact
+### 10.3. Checking Runtime Classpath and Artifacts
 
-Trong ví dụ:
+In the example:
 
 ```bash
 mvn -B clean verify
 jar tf app/target/app-1.0.0.jar
 ```
 
-JAR `app` thông thường dự kiến chứa `edu/demo/app/Main.class`; bản thân nó không tự chứa class `edu/demo/core/Greeter.class` hoặc Commons Lang. Những JAR đó được đặt riêng trong `app/target/lib` do Dependency Plugin.
+The regular `app` JAR is expected to contain `edu/demo/app/Main.class`; by itself it does not bundle `edu/demo/core/Greeter.class` or Commons Lang. Those JARs are placed separately in `app/target/lib` by the Dependency Plugin.
 
-Một lệnh kiểm tra dễ hiểu hơn việc chỉ nhìn log là chạy `java -cp` như ở phần 4.5. Nếu thiếu Commons Lang trên runtime classpath, lớp `Greeter` có thể ném lỗi khi cố tải/call `StringUtils`; vì vậy test và lệnh chạy runtime đều có giá trị, nhưng không thay thế nhau.
+An easier check to understand than reading logs alone is running `java -cp` as in Section 4.5. If Commons Lang is missing from the runtime classpath, `Greeter` can throw an error when trying to load/call `StringUtils`; thus both tests and runtime execution commands have value and do not replace each other.
 
-### 10.4. So dependency graph với báo cáo build
+### 10.4. Comparing the Dependency Graph Against Build Reports
 
-Khi kết quả khác nhau giữa các máy, đối chiếu:
+When results differ across machines, cross-check:
 
-- Tọa độ chính xác của dependency (groupId, artifactId, version, type, classifier).
-- Scope, optional, exclusion và dependencyManagement từ effective POM.
-- Maven/JDK/plugin version và repositories/mirrors.
-- Module nào có mặt trong Reactor và module nào chỉ được lấy từ local/remote repository.
-- Số test thật sự chạy trong Surefire reports, thay vì chỉ nhìn `BUILD SUCCESS`.
-- Nội dung artifact và runtime classpath sau packaging.
+- Exact dependency coordinates (`groupId`, `artifactId`, `version`, `type`, `classifier`).
+- Scope, `optional`, exclusions, and `dependencyManagement` from the effective POM.
+- Maven/JDK/plugin versions and repositories/mirrors.
+- Which modules are present in the Reactor and which are fetched solely from local/remote repositories.
+- How many tests actually ran in Surefire reports, rather than only looking at `BUILD SUCCESS`.
+- Artifact contents and runtime classpath after packaging.
 
-Đặc biệt, `dependency:tree` không nhất thiết chỉ ra xung đột classpath của mọi launcher ngoài Maven (IDE, script deploy, Java application server). Phải kiểm tra **cách ứng dụng thực sự được chạy**.
+In particular, `dependency:tree` does not necessarily reveal classpath conflicts in every launcher outside Maven (IDE, deploy scripts, Java application servers). You must check **how the application is actually launched**.
 
-## 11. Những lỗi thường gặp khi dùng thư viện ngoài và module nội bộ
+## 11. Common Mistakes When Using External Libraries and Internal Modules
 
-| Triệu chứng | Nguồn sai cần xem | Cách kiểm tra và khắc phục |
+| Symptom | Source of Error to Check | How to Check and Fix |
 | --- | --- | --- |
-| `package org.apache.commons.lang3 does not exist` | Thiếu direct dependency ở module dùng `StringUtils`, scope sai hoặc phân giải lỗi | Xem `core/pom.xml`, `dependency:tree` và compile classpath |
-| `package edu.demo.core does not exist` trong `app` | `app` không khai báo dependency `core` hoặc version sai | Khai báo dependency vào `edu.demo:core:...`, dùng Reactor với `-am` |
-| `Could not find artifact edu.demo:core:jar:1.0.0` | Build riêng app không có core trong Reactor/cache/repository | Chạy từ root với `-pl :app -am` hoặc publish/install core đúng quy trình |
-| `Could not find artifact commons-lang3` | GAV sai, repository/mirror/credential/network | Kiểm tra tọa độ, `settings.xml`, local repo và lỗi gốc trong log |
-| `NoClassDefFoundError: ...StringUtils` lúc chạy | Commons Lang thiếu khỏi runtime classpath dù compile thành công | Kiểm tra scope, `target/lib`, lệnh Java, artifact packaging |
-| `NoSuchMethodError` sau nâng thư viện | Version conflict hoặc runtime sử dụng API của version khác | Xem dependency mediation, graph và classpath cuối cùng |
-| Chỉ một module chạy test, module còn lại không | Module selection và Surefire/test discovery khác | Xem `Reactor Build Order`, `-pl`, `-am` và Surefire reports từng module |
-| Dependency đã có ở parent nhưng module không nhìn thấy | Khai báo ở `dependencyManagement`, chưa ở `dependencies` | Module sử dụng cần khai báo dependency thực |
-| Test library xuất hiện ở JAR runtime | Scope khai báo sai hoặc plugin đóng gói quá rộng | Đặt `scope=test`, kiểm tra cách copy/package |
-| `app` build được ở IDE nhưng CI compile fail | IDE tự thêm module/library, Maven graph thiếu dependency | Sửa POM, không chỉ cấu hình classpath của IDE |
-| Reactor báo cyclic references | Hai hay nhiều module phụ thuộc vòng nhau | Chỉnh kiến trúc module và hướng phụ thuộc, không đổi thứ tự modules |
-| Dependency bắc cầu biến mất sau cập nhật | Nhà phát hành thư viện đã đổi POM, scope, optional hoặc exclusions | Module nào dùng API trực tiếp thì khai báo dependency trực tiếp |
-| `dependency:copy-dependencies` tạo thư mục không như ý | Output directory/scope/plugin execution sai hoặc goal chưa chạy | Xem `app/pom.xml`, phase `prepare-package`, phạm vi `includeScope` và logs |
+| `package org.apache.commons.lang3 does not exist` | Missing direct dependency in the module using `StringUtils`, wrong scope, or failed resolution | Inspect `core/pom.xml`, `dependency:tree`, and compile classpath |
+| `package edu.demo.core does not exist` in `app` | `app` does not declare dependency on `core` or wrong version | Declare dependency on `edu.demo:core:...`, use Reactor with `-am` |
+| `Could not find artifact edu.demo:core:jar:1.0.0` | Building `app` alone without `core` in Reactor/cache/repository | Run from root with `-pl :app -am` or publish/install `core` properly |
+| `Could not find artifact commons-lang3` | Wrong GAV, repository/mirror/credential/network | Check coordinates, `settings.xml`, local repo, and underlying error in logs |
+| `NoClassDefFoundError: ...StringUtils` at runtime | Commons Lang missing from runtime classpath despite compile succeeding | Check scope, `target/lib`, Java command, and artifact packaging |
+| `NoSuchMethodError` after upgrading a library | Version conflict or runtime using API of a different version | Check dependency mediation, graph, and final classpath |
+| Only one module runs tests while the other does not | Module selection and Surefire/test discovery differences | Check `Reactor Build Order`, `-pl`, `-am`, and per-module Surefire reports |
+| Dependency exists in parent yet module cannot see it | Declared in `dependencyManagement`, not in `dependencies` | The consuming module must declare the actual dependency |
+| Test library appears in runtime JAR | Wrong scope declared or packaging plugin configured too broadly | Set `scope=test`, check copy/package configuration |
+| `app` builds in IDE but CI compile fails | IDE auto-added module/library while Maven graph lacks dependency | Fix the POM, not just IDE classpath settings |
+| Reactor reports cyclic references | Two or more modules depend on each other in a cycle | Fix module architecture and dependency direction, not `<modules>` order |
+| Transitive dependency disappears after an update | Library publisher changed POM, scope, `optional`, or exclusions | Whichever module uses the API directly should declare a direct dependency |
+| `dependency:copy-dependencies` creates an unexpected directory | Wrong output directory/scope/plugin execution or goal did not run | Inspect `app/pom.xml`, `prepare-package` phase, `includeScope`, and logs |
 
-Một cảnh báo quan trọng: nếu chỉ thấy lỗi “thiếu JAR” rồi copy thủ công một file vào project, bạn có thể che vấn đề về version/scope. Khi đó build phụ thuộc vào trạng thái máy và khó tái lập trên CI.
+An important warning: if you see a "missing JAR" error and manually copy a file into the project, you can mask version/scope issues. The build then depends on machine state and becomes hard to reproduce on CI.
 
-## 12. Checklist hoàn thành khi tích hợp dependency
+## 12. Completion Checklist When Integrating Dependencies
 
-1. **Module nào dùng API nào?** Mỗi module trực tiếp import một thư viện cần dependency trực tiếp tương ứng.
-2. **Tọa độ đã đúng chưa?** Kiểm tra groupId, artifactId, version/type/classifier khi cần, và nguồn artifact.
-3. **Version do ai quản lý?** Parent/BOM có quản lý không; có vô tình chọn version khác trong module?
-4. **Scope có đúng?** `compile` cho thư viện compile/runtime; `test` cho JUnit; `provided`/`runtime` chỉ khi có lý do.
-5. **Dependency nội bộ đã được khai báo thật chưa?** Không thay bằng `modules` hoặc `parent`.
-6. **Reactor có module cần thiết không?** Với build chọn riêng app, dùng `-pl` và `-am` đúng mục đích.
-7. **Có dựa vào dependency bắc cầu để import API trực tiếp không?** Nếu có, khai báo direct dependency để thiết kế vững chắc.
-8. **Có exclusions/optional không?** Kiểm tra ảnh hưởng tới runtime và các tính năng tùy chọn.
-9. **Artifact runtime được chạy bằng cách nào?** Phân biệt JAR thường, thư viện trong `lib`, fat JAR, WAR và image.
-10. **Đã kiểm tra từ môi trường sạch?** Chạy `mvn -B clean verify`, đọc `dependency:tree`, test reports và chạy ứng dụng với classpath thực tế.
+1. **Which module uses which API?** Each module that directly imports a library needs the corresponding direct dependency.
+2. **Are coordinates right?** Verify `groupId`, `artifactId`, `version`/`type`/`classifier` as needed, and artifact source.
+3. **Who manages the version?** Does the parent/BOM manage it; did a module accidentally specify a different version?
+4. **Is the scope right?** `compile` for compile/runtime libraries; `test` for JUnit; `provided`/`runtime` only when justified.
+5. **Are internal dependencies actually declared?** Not substituted by `<modules>` or `<parent>`.
+6. **Does the Reactor include required modules?** For builds selecting only `app`, use `-pl` and `-am` appropriately.
+7. **Are you relying on a transitive dependency for direct API imports?** If so, declare a direct dependency for a robust design.
+8. **Are there `exclusions`/`optional`?** Check impact on runtime and optional features.
+9. **How are runtime artifacts executed?** Distinguish regular JAR, libraries in `lib`, fat JAR, WAR, and image.
+10. **Tested in a clean environment?** Run `mvn -B clean verify`, inspect `dependency:tree`, test reports, and run the app with the real classpath.
 
-**Ghi nhớ:** Maven hiểu thư viện ngoài và module nội bộ qua **cùng cơ chế artifact dependency**. Parent chia sẻ cấu hình, aggregator tập hợp các module để Reactor build, còn dependency declaration nói rõ module nào sử dụng thư viện nào. Scope và dependency graph quyết định classpath; cách đóng gói quyết định những JAR nào thực sự đi cùng ứng dụng khi chạy.
+**Remember:** Maven treats external libraries and internal modules through **the same artifact dependency mechanism**. The parent shares configuration, the aggregator collects modules for Reactor builds, and dependency declarations specify which module uses which library. Scope and the dependency graph determine the classpath; packaging determines which JARs actually accompany the application at runtime.
 
-### Tài liệu chính thức
+### Official References
 
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html)

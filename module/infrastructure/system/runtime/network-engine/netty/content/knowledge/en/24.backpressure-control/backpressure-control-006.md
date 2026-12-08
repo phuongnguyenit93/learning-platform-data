@@ -1,14 +1,14 @@
-# Dừng và tiếp tục đọc bằng autoRead hoặc read theo yêu cầu
+# Pausing and Resuming Reads with autoRead or On-Demand read
 
-Một Netty server có thể đọc dữ liệu từ TCP nhanh hơn tốc độ nghiệp vụ xử lý. Ví dụ client gửi 20.000 request/giây nhưng worker chỉ ghi được 8.000 request/giây vào database. Nếu handler cứ nhận, copy và enqueue mọi request, hàng đợi sẽ tăng cho tới khi hết heap/direct memory, GC chậm hoặc server bị OOM. Netty cung cấp hai cơ chế quan trọng để điều tiết **việc phát sinh các lượt đọc mới từ Channel**: bật/tắt `ChannelConfig.isAutoRead()` và chủ động yêu cầu đọc bằng `Channel.read()` hoặc `ChannelHandlerContext.read()`.
+A Netty server can read data from TCP faster than business logic can process it. For example, clients send 20,000 requests/second while workers can only write 8,000 requests/second to the database. If the handler keeps accepting, copying, and enqueuing every request, queues grow until heap/direct memory runs out, GC stalls, or the server OOMs. Netty provides two primary mechanisms to throttle **issuing new read operations on a Channel**: toggling `ChannelConfig.isAutoRead()`, and explicitly requesting reads via `Channel.read()` or `ChannelHandlerContext.read()`.
 
-Hai cơ chế đều liên quan tới **inbound read demand**, nhưng cách điều phối khác nhau. `autoRead=true` cho Netty tự tiếp tục các lượt đọc. `autoRead=false` cho phép ứng dụng kiểm soát thời điểm gọi `read()`. Chúng là những công cụ để tạo **backpressure**, không phải cơ chế xóa packet đang có trong kernel, không thay quota toàn hệ thống và cũng không thay flow control của TCP/HTTP/2.
+Both mechanisms govern **inbound read demand**, yet coordinate differently. `autoRead=true` lets Netty automatically continue reading cycles. `autoRead=false` lets the application control when `read()` is invoked. They are tools for building **backpressure**, not tools for deleting packets already in the kernel, not substitutes for system-wide quotas, and not replacements for TCP/HTTP/2 flow control.
 
-Bài thuộc chương **Kiểm soát tải** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Module hướng tới xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và các transport TCP/UDP; rèn kỹ năng với ByteBuf, reference counting, backpressure, TLS, `EmbeddedChannel` và tránh chặn EventLoop. Chủ đề trực tiếp ở đây là **dừng và tiếp tục đọc bằng autoRead hoặc read theo yêu cầu**, kèm mô hình tài nguyên, ví dụ Java/Netty 4.x, test và lưu ý khi áp dụng cho TCP, TLS, HTTP/2, WebSocket và UDP.
+This lesson belongs to the **Load Control** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module. The module targets building asynchronous network clients/servers with Netty, understanding EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; practicing `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel`, and avoiding blocking the EventLoop. Here we focus directly on **pausing and resuming reads with `autoRead` or on-demand `read`**, including resource models, Java/Netty 4.x examples, tests, and caveats across TCP, TLS, HTTP/2, WebSocket, and UDP.
 
-## 1. Vì sao phải điều tiết inbound reads?
+## 1. Why Throttle Inbound Reads?
 
-Một TCP connection có hai dòng dữ liệu độc lập về hướng:
+A TCP connection has two directionally independent data streams:
 
 ~~~text
                Inbound direction
@@ -30,7 +30,7 @@ Peer TCP  ---------------------------->  Netty Channel
 Peer TCP  <----------------------------  Netty Channel
 ~~~
 
-Nếu producer phía peer gửi nhanh hơn khả năng backend:
+If the remote peer produces faster than the backend consumes:
 
 ~~~text
 Ingress rate = 12,000 messages/s
@@ -38,25 +38,25 @@ Service rate =  5,000 messages/s
 
 Queue growth ≈ 7,000 messages/s
 
-Một phút:
-  ~420,000 messages tồn đọng
+One minute:
+  ~420,000 backlogged messages
 
-Nếu mỗi message giữ 2 KiB:
-  ~820 MiB payload đang chờ
-  (chưa tính object, queue, TLS, allocator và bản sao)
+If each message holds 2 KiB:
+  ~820 MiB pending payload
+  (excluding objects, queues, TLS, allocator, and copies)
 ~~~
 
-**Ví dụ chỉ để hiểu nguyên lý:** kích thước message thực tế, concurrency, server workload và độ trễ khác nhau. Không có đủ bộ nhớ nào cứu được một hàng đợi **tăng vô hạn** nếu tốc độ đầu vào liên tục cao hơn năng lực xử lý.
+**Example for intuition only:** real message sizes, concurrency, server workloads, and latencies vary. No amount of RAM can save an **unboundedly growing** queue if ingress continuously exceeds processing capacity.
 
-Một quy trình backpressure thực tế phải làm được ba việc:
+A practical backpressure workflow must do three things:
 
-1. **Admission:** chỉ nhận thêm việc khi đủ ngân sách.
-2. **Pause:** ngừng chủ động nhận thêm từ Channel khi tiến gần ngưỡng nguy hiểm.
-3. **Resume:** sau khi việc tồn đọng giảm, kích hoạt lại đọc mà không quên tín hiệu hoặc làm Channel treo vĩnh viễn.
+1. **Admission:** accept new work only when budget allows.
+2. **Pause:** stop proactively pulling more from the Channel when approaching danger thresholds.
+3. **Resume:** once backlog drains, re-enable reading without losing signals or hanging the Channel permanently.
 
-Chỉ gọi `setAutoRead(false)` mà không có điều kiện resume sẽ biến backpressure thành **deadlock vận hành**. Chỉ bật lại ngay khi giảm một byte có thể tạo **flapping**, tức lặp bật/tắt quá thường xuyên.
+Calling `setAutoRead(false)` without a resume path turns backpressure into an **operational deadlock**. Resuming immediately when backlog drops by a single byte causes **flapping**—rapid on/off oscillation.
 
-## 2. Ba tầng cần phân biệt: mạng, Netty và ứng dụng
+## 2. Three Layers to Distinguish: Network, Netty, and Application
 
 ~~~text
 Remote sender
@@ -71,43 +71,43 @@ Netty EventLoop + Channel.read demand
      |
      | fireChannelRead(msg), channelReadComplete()
      v
-Pipeline decoders, handler
+Pipeline decoders, handlers
      |
      | application admission
      v
 Worker queue / business storage
 ~~~
 
-Khi `autoRead=false`:
+When `autoRead=false`:
 
-- Netty có thể **ngừng tự yêu cầu những lượt đọc tiếp theo** từ Channel.
-- Bytes đang nằm trong kernel socket receive buffer **không tự biến mất**.
-- Dữ liệu đã được đọc vào `ByteBuf`, nằm trong decoder cumulation hoặc đang trong pipeline **vẫn tồn tại**.
-- Một read loop đang diễn ra có thể tiếp tục phát một số messages trước khi pause có hiệu lực.
-- Với TCP, nếu ứng dụng không tiêu thụ nữa, receive buffers và TCP receive-window/transport behavior có thể làm peer chậm lại theo thời gian.
-- Với UDP, peer **không** có TCP-style end-to-end flow control; kernel có thể drop datagram.
-- Một downstream executor queue do ứng dụng tạo **không tự dừng** chỉ vì Netty chưa đọc thêm socket.
+- Netty can **stop automatically issuing subsequent read requests** from the Channel.
+- Bytes already sitting in the kernel socket receive buffer **do not vanish**.
+- Data already read into `ByteBuf`, held in decoder cumulation, or traversing the pipeline **still exists**.
+- An in-progress read loop may still emit several messages before the pause takes effect.
+- With TCP, if the application stops draining, receive buffers and TCP receive-window/transport behavior may slow the peer down over time.
+- With UDP, peers have **no** TCP-style end-to-end flow control; the kernel may simply drop datagrams.
+- An application-created downstream executor queue **does not stop** simply because Netty paused socket reads.
 
-**Dừng đọc khác với hủy request.** Nếu request đã được accept và có task xử lý, app vẫn cần hoàn thành, timeout hoặc cancel task đó; inbound read pause chỉ giới hạn việc mới được lấy từ socket.
+**Pausing reads is not cancelling requests.** Once a request has been accepted and scheduled as a task, the app must still complete, time out, or cancel it; pausing inbound reads only curbs new work fetched from the socket.
 
-## 3. autoRead là gì trong Netty?
+## 3. What Is autoRead in Netty?
 
-`ChannelConfig` expose hai API thường dùng:
+`ChannelConfig` exposes two common APIs:
 
 ~~~java
 boolean enabled = channel.config().isAutoRead();
 
-channel.config().setAutoRead(false); // Ngừng automatic reads mới.
-channel.config().setAutoRead(true);  // Khôi phục automatic reads.
+channel.config().setAutoRead(false); // Stop new automatic reads.
+channel.config().setAutoRead(true);  // Restore automatic reads.
 ~~~
 
-Đối với nhiều transport Netty 4.x, `AUTO_READ` mặc định là **true**. Khi bật, Netty chủ động duy trì việc đọc inbound theo readiness và quy tắc của transport. Khi tắt, ứng dụng có thể phát demand thủ công bằng `Channel.read()`/`ctx.read()`.
+For many Netty 4.x transports, `AUTO_READ` defaults to **true**. When enabled, Netty proactively sustains inbound reading according to transport readiness and rules. When disabled, the application can issue demand manually via `Channel.read()`/`ctx.read()`.
 
-Bật lại `autoRead=true` thường kích hoạt/đăng ký lại hoạt động đọc tự động theo implementation của Channel; **không bắt buộc gọi một read thủ công nữa** như một phần của mô hình auto-read. Một số behavior chi tiết phụ thuộc transport và phiên bản Netty, nên kiểm thử ở đúng runtime.
+Re-enabling `autoRead=true` usually triggers/re-registers automatic reading per Channel implementation; **you do not necessarily need an extra manual read** as part of the auto-read model. Specific details depend on transport and Netty version, so test against your actual runtime.
 
-### Cấu hình ngay từ Bootstrap
+### Configuring at Bootstrap
 
-Với server TCP, cấu hình cho **accepted child Channels**:
+For a TCP server, configure **accepted child Channels**:
 
 ~~~java
 ServerBootstrap bootstrap = new ServerBootstrap()
@@ -116,9 +116,9 @@ ServerBootstrap bootstrap = new ServerBootstrap()
         .childOption(ChannelOption.AUTO_READ, false);
 ~~~
 
-`childOption(...)` áp dụng cho child `SocketChannel`. `option(ChannelOption.AUTO_READ, ...)` đặt trên parent listening Channel và **không thay thế** childOption. Nếu tắt đọc ở listening Channel một cách không chủ đích, bạn có thể ảnh hưởng việc accept connections chứ không phải chỉ pause request bytes.
+`childOption(...)` applies to child `SocketChannel`s. `option(ChannelOption.AUTO_READ, ...)` configures the parent listening Channel and **does not substitute** for `childOption`. Accidentally disabling reads on the listening Channel can affect accepting connections rather than merely pausing request bytes.
 
-Với TCP client:
+For a TCP client:
 
 ~~~java
 Bootstrap clientBootstrap = new Bootstrap()
@@ -127,9 +127,9 @@ Bootstrap clientBootstrap = new Bootstrap()
         .option(ChannelOption.AUTO_READ, false);
 ~~~
 
-Cần nhớ `AUTO_READ=false` ngay từ bootstrap có nghĩa **handler phải chủ động gọi read** sau khi Channel active. Không có demand ban đầu, Channel có thể kết nối thành công nhưng không nhận dữ liệu ứng dụng nào.
+Remember that `AUTO_READ=false` from bootstrap means **the handler must actively call `read` once the Channel becomes active**. Without initial demand, the Channel may connect successfully yet receive zero application data.
 
-### Tắt autoRead tại runtime
+### Disabling autoRead at Runtime
 
 ~~~java
 if (tooMuchOutstandingWork) {
@@ -141,22 +141,22 @@ if (workloadIsHealthy) {
 }
 ~~~
 
-Đây là ý tưởng chứ chưa phải admission controller đầy đủ: cần high/low thresholds, một owner quyết định pause/resume, tài nguyên in-flight được đếm chính xác và dọn trạng thái khi Channel đóng.
+This illustrates the concept, not a complete admission controller: you need high/low thresholds, a single owner deciding pause/resume, accurate in-flight accounting, and cleanup when the Channel closes.
 
-## 4. read theo yêu cầu: channel.read() và ctx.read()
+## 4. On-Demand Read: channel.read() and ctx.read()
 
-Khi tự điều phối inbound, ta dùng:
+When coordinating inbound demand manually, use:
 
 ~~~java
-channel.read(); // Bắt đầu outbound read event từ ChannelPipeline tail.
+channel.read(); // Starts an outbound read event from ChannelPipeline tail.
 
-ctx.read();     // Bắt đầu outbound read event từ vị trí ctx,
-                // đi về phía outbound handlers trước ctx.
+ctx.read();     // Starts an outbound read event from ctx's position,
+                // traveling through outbound handlers before ctx.
 ~~~
 
-Dù tên `read()` nghe giống phương thức đọc bytes kiểu blocking, trong Netty nó là **một yêu cầu bất đồng bộ** thúc đẩy Channel thực hiện hoạt động đọc khi thích hợp. Nó **không** trả về `ByteBuf` trực tiếp và không đồng nghĩa gọi `InputStream.read()`.
+Even though `read()` sounds like a blocking byte-read method, in Netty it is **an asynchronous request** asking the Channel to perform a read operation when appropriate. It does **not** return a `ByteBuf` directly and is not equivalent to calling `InputStream.read()`.
 
-Các bytes/messages đến pipeline qua callback `channelRead(...)`, tiếp theo có thể có `channelReadComplete()` ở cuối read cycle.
+Bytes/messages enter the pipeline via `channelRead(...)`, potentially followed by `channelReadComplete()` at the end of the read cycle.
 
 ~~~text
 Application requests read()
@@ -177,22 +177,22 @@ channelReadComplete()
 Handler decides whether to request another read()
 ~~~
 
-### Một read() không đồng nghĩa một message
+### One read() Does Not Equal One Message
 
-Đây là hiểu lầm phổ biến nhất.
+This is the single most common misconception.
 
-- Một lần socket read có thể nhận **nhiều TCP bytes**.
-- Một batch đọc có thể kích hoạt nhiều `channelRead(...)` callbacks.
-- Một `ByteToMessageDecoder` có thể xuất nhiều frame từ cùng dữ liệu cumulation.
-- Một application frame có thể cần nhiều socket reads mới được decode hoàn chỉnh.
-- Tùy `RecvByteBufAllocator`/read loop, số callback có thể thay đổi.
-- `read()` có thể chờ readiness; không bảo đảm callback tới ngay lập tức.
+- One socket read can fetch **many TCP bytes**.
+- One read batch can trigger multiple `channelRead(...)` callbacks.
+- A `ByteToMessageDecoder` can emit multiple frames from the same cumulation buffer.
+- One application frame may require multiple socket reads to finish decoding.
+- Depending on `RecvByteBufAllocator`/read loop settings, callback counts vary.
+- `read()` may wait for socket readiness; there is no guarantee callbacks fire immediately.
 
-Vì thế code “mỗi `read()` chỉ cho phép một request” **không phải sự bảo đảm của Netty**. Nếu business chỉ cho phép một request in-flight, phải có admission/queue guard độc lập; không được xây security policy dựa trên một-read-một-message.
+Therefore, “each `read()` admits only one request” **is not a Netty guarantee**. If business rules allow only one in-flight request, enforce an independent admission/queue guard; never build security or resource policies on one-read-one-message assumptions.
 
-### Khác nhau giữa Channel.read và ctx.read
+### Difference Between Channel.read and ctx.read
 
-Netty `read` là **outbound operation**. Nó đi **ngược** pipeline (từ tail về head) để gặp các `ChannelOutboundHandler` có thể intercept `read(ctx)`.
+In Netty, `read` is an **outbound operation**. It travels **backward** through the pipeline (from tail toward head) through any `ChannelOutboundHandler` intercepting `read(ctx)`.
 
 ~~~text
 Pipeline:
@@ -205,11 +205,11 @@ businessCtx.read()
   business ctx -> outboundReadObserver -> SSL -> head
 ~~~
 
-Nếu ứng dụng có các outbound handlers nằm **sau** context hiện tại mà cần nhìn thấy read event, `ctx.read()` có thể **bỏ qua** chúng. `channel.read()` khởi phát từ tail. Cả hai cuối cùng yêu cầu Channel đọc nếu read event được propagate đúng.
+If the application has outbound handlers placed **after** the current context that need to observe read events, `ctx.read()` will **bypass** them. `channel.read()` starts from tail. Both ultimately ask the Channel to read if the read event propagates properly.
 
-Dùng `ctx.read()` trong handler khi đó là design contract của pipeline. Dùng `channel.read()` để yêu cầu đọc từ bên ngoài handler hoặc khi muốn đi toàn bộ outbound chain; vẫn phải xác định owner của read demand để không gọi trùng.
+Use `ctx.read()` inside a handler when that matches the pipeline's design contract. Use `channel.read()` when requesting a read from outside a handler or when traversing the full outbound chain; still assign a single owner for read demand to avoid duplicate requests.
 
-### ChannelOutboundHandler cũng có thể intercept read
+### ChannelOutboundHandler Can Also Intercept read
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -221,7 +221,7 @@ final class ReadDemandObserver extends ChannelOutboundHandlerAdapter {
     @Override
     public void read(ChannelHandlerContext ctx) throws Exception {
         readRequests++;
-        ctx.read(); // Forward, không nuốt read event.
+        ctx.read(); // Forward; do not swallow the read event.
     }
 
     long readRequests() {
@@ -230,11 +230,11 @@ final class ReadDemandObserver extends ChannelOutboundHandlerAdapter {
 }
 ~~~
 
-Đây là hook quan sát **read requests**, không phải số bytes nhận được. Đừng dùng số lượng `read` calls làm proxy chính xác cho throughput hoặc message count.
+This hook counts **read requests**, not bytes received. Never use `read` call counts as an accurate proxy for throughput or message count.
 
-## 5. channelReadComplete có vai trò gì?
+## 5. What Role Does channelReadComplete Play?
 
-`channelReadComplete()` được phát khi một đợt đọc kết thúc trong Netty. Với manual-read, đây thường là điểm thuận tiện để quyết định yêu cầu lượt tiếp theo:
+`channelReadComplete()` fires when a read cycle finishes in Netty. With manual reads, this is often a convenient place to decide whether to request the next turn:
 
 ~~~java
 @Override
@@ -249,15 +249,15 @@ public void channelReadComplete(
 }
 ~~~
 
-**Không blindly gọi `ctx.read()` trong mọi handler**. Với `AUTO_READ=true`, việc đọc tự động đã được transport điều phối; việc chèn read thủ công có thể tạo những read requests không mong muốn hoặc che mất owner backpressure. Với `AUTO_READ=false`, gọi read trong `channelReadComplete` chỉ khi ngân sách còn và Channel thực sự muốn nhận tiếp.
+**Do not blindly call `ctx.read()` in every handler.** With `AUTO_READ=true`, automatic reading is already coordinated by the transport; injecting manual reads can issue unwanted read requests or mask the backpressure owner. With `AUTO_READ=false`, call `read` in `channelReadComplete` only when budget remains and the Channel actually wants more input.
 
-### Cần xử lý một read còn chờ dữ liệu
+### Handling a Pending Read Awaiting Data
 
-Một lời gọi `ctx.read()` có thể đặt read demand trong lúc socket chưa có bytes. Tạo một cờ `readPending`/`readRequested` trong state machine tránh gửi nhiều demand trùng khi nhiều worker callback hoàn tất. Cờ này là **state của ứng dụng**, không được nhầm với các flag bên trong Netty Channel implementation.
+A `ctx.read()` call can leave read demand pending while the socket has no bytes yet. Maintaining a `readPending`/`readRequested` flag in your state machine avoids sending duplicate demand as multiple worker callbacks finish. This flag is **application state**, not to be confused with internal flags inside Netty's Channel implementation.
 
-### channelActive là lúc cấp initial demand
+### channelActive Is Where Initial Demand Starts
 
-Manual-read handler thường khởi động bằng:
+Manual-read handlers typically start with:
 
 ~~~java
 @Override
@@ -272,26 +272,26 @@ public void channelActive(
 }
 ~~~
 
-Nếu `channelActive` được phát trước khi client gửi data, read có thể chờ đến khi socket ready; đó là hoạt động bình thường. Với TLS, phải thiết kế read gating không ngăn các handshake records cần thiết — xem mục TLS phía dưới.
+If `channelActive` fires before the client sends data, the read waits until the socket becomes readable; that is normal behavior. With TLS, ensure read gating does not block required handshake records—see the TLS section below.
 
-## 6. Hai chiến lược: autoRead có ngưỡng và manual demand
+## 6. Two Strategies: Threshold-Based autoRead vs. Manual Demand
 
-| Tiêu chí | AUTO_READ bật/tắt thích ứng | Manual read theo nhu cầu |
+| Criterion | Adaptive AUTO_READ Toggling | Manual On-Demand Read |
 |---|---|---|
-| Trạng thái ban đầu | Thường `autoRead=true` | `autoRead=false` |
-| Khi bình thường | Netty tự đọc tiếp | Handler gọi `read()` tại các điểm kiểm soát |
-| Khi quá tải | `setAutoRead(false)` | Không phát read demand mới |
-| Khi giảm tải | `setAutoRead(true)` | Phát một `read()` mới nếu cần |
-| Thường dùng | Ingress/backpressure theo pending bytes | Pull-based processing hoặc pipeline cần kiểm soát chủ động |
-| Rủi ro | Quên resume, flapping, nhiều owner ghi config | Quên initial read, mất wakeup, hiểu sai một-read-một-message |
-| Kiểm thử | AutoRead state và thresholds | Số demand, chu kỳ readComplete, wakeup từ worker |
-| Giới hạn chung | Cả hai đều không “đóng băng ngay” bytes đã ở decoder/transport |
+| Initial state | Usually `autoRead=true` | `autoRead=false` |
+| Normal operation | Netty reads automatically | Handler calls `read()` at controlled points |
+| Under overload | `setAutoRead(false)` | Stop issuing new read demand |
+| When load drops | `setAutoRead(true)` | Issue a new `read()` if needed |
+| Typical use | Ingress/backpressure by pending bytes | Pull-based processing or strict demand control |
+| Risks | Forgetting resume, flapping, multiple owners mutating config | Forgetting initial read, lost wakeup, one-read-one-message fallacy |
+| Testing | `AutoRead` state and thresholds | Demand counts, `readComplete` cycles, worker wakeups |
+| Shared limitation | Neither “freezes instantly” bytes already in decoder/transport |
 
-Không trộn hai chiến lược vô tình. Một handler gọi `ctx.read()` liên tục trong khi handler khác đang cố pause bằng `autoRead=false` có thể khiến ứng dụng vẫn phát demand và “backpressure không có tác dụng”. Phải có một admission owner/coordination policy thống nhất.
+Do not mix both strategies accidentally. One handler calling `ctx.read()` repeatedly while another tries to pause via `autoRead=false` keeps issuing demand so “backpressure seems to do nothing.” Establish one unified admission owner/coordination policy.
 
-## 7. Hysteresis: high watermark để pause, low watermark để resume
+## 7. Hysteresis: High Watermark to Pause, Low Watermark to Resume
 
-Ngưỡng bật/tắt nên **khác nhau**:
+Pause and resume thresholds should **differ**:
 
 ~~~text
 Pending work bytes:
@@ -299,19 +299,19 @@ Pending work bytes:
   0        LOW=32 KiB       HIGH=96 KiB       CAP=128 KiB
   |-------------|------------------|------------------|
          RUN              PAUSE               REJECT
-             <----- RESUME khi <= LOW
+             <----- RESUME when <= LOW
 
 autoRead=true:
-   pending tăng đến HIGH -> setAutoRead(false)
+   pending rises to HIGH -> setAutoRead(false)
 
 autoRead=false:
-   pending giảm đến LOW -> setAutoRead(true)
+   pending drops to LOW -> setAutoRead(true)
 
-Nếu incoming vẫn vượt CAP dù autoRead đã tắt:
-   reject/close theo chính sách, không enqueue vô hạn.
+If incoming still exceeds CAP despite autoRead off:
+   reject/close per policy; never enqueue unboundedly.
 ~~~
 
-Dùng cùng một threshold để pause và resume dễ sinh flapping:
+Using the same threshold for pause and resume leads to flapping:
 
 ~~~text
 pending=100 -> pause
@@ -320,41 +320,41 @@ pending=100 -> pause
 ...
 ~~~
 
-Hysteresis tạo khoảng đệm cho phần việc đang chạy; hành vi ổn định hơn. Chọn thresholds dựa trên **số bytes và số tasks**, không chỉ số objects. Mười request 10 MiB tốn nhiều hơn 10 request 1 KiB.
+Hysteresis provides breathing room for in-flight work, producing steadier behavior. Choose thresholds using **bytes and task counts**, not object counts alone. Ten 10 MiB requests cost far more than ten 1 KiB requests.
 
-### Hai nhóm watermark khác nhau
+### Two Different Groups of Watermarks
 
-- **Inbound business watermark:** ngân sách công việc **ứng dụng đã chấp nhận nhưng chưa hoàn tất**, do application quản lý.
-- **Outbound WriteBufferWaterMark:** Netty `Channel.isWritable()` phản ánh pending outbound bytes ở Channel theo cơ chế watermarks.
+- **Inbound business watermarks:** the budget of **work accepted by the application but not yet finished**, managed by the application.
+- **Outbound `WriteBufferWaterMark`:** Netty's `Channel.isWritable()` reflects pending outbound bytes on the Channel via watermarks.
 
-Chúng **không cùng một bộ đếm**. Để giải quyết inbound overload, phải đo inbound pending work. Dùng riêng outbound watermark để dừng inbound chỉ hợp lý nếu workload có quan hệ request→response hoặc relay và chính sách kết nối thật sự cần như vậy.
+These are **not the same counter**. To solve inbound overload, measure inbound pending work. Stopping inbound solely from outbound watermarks makes sense only for request→response or relay workloads where connection policy truly calls for it.
 
-### Cap cứng bảo vệ tail của read loop
+### Hard Cap Protects the Tail of the Read Loop
 
-Ngay cả khi application gọi `setAutoRead(false)` tại HIGH, một read cycle hiện tại có thể tiếp tục đưa thêm frame/messages đã decode. Vì thế phải có **hard cap** hoặc chiến lược overload:
+Even after the application calls `setAutoRead(false)` at HIGH, the current read cycle can still deliver additional decoded frames/messages. Therefore, enforce a **hard cap** or overload strategy:
 
-- Kiểm tra trước khi copy/retain message.
-- Khi vượt cap, trả lỗi theo protocol nếu còn an toàn và hợp lệ.
-- Hoặc đóng Channel/stream và release buffers.
-- Không sử dụng unbounded executor queue.
-- Không tạo task mới rồi hy vọng pause sẽ “thu hồi” tasks cũ.
+- Check before copying/retaining the message.
+- When exceeding the cap, send a protocol error if safe and valid.
+- Or close the Channel/stream and release buffers.
+- Never use an unbounded executor queue.
+- Never spawn new tasks hoping pause will “reclaim” old tasks.
 
-High watermark là tín hiệu sớm, **hard cap là invariant** mà code phải giữ.
+The high watermark is an early warning; the **hard cap is an invariant** your code must preserve.
 
-## 8. Ví dụ thực tế: AdaptiveAutoReadHandler
+## 8. Practical Example: AdaptiveAutoReadHandler
 
-Ta tạo một handler Java 17/Netty 4.x nhận các frame đã qua `LengthFieldBasedFrameDecoder`. Handler:
+Let's write a Java 17/Netty 4.x handler receiving frames from `LengthFieldBasedFrameDecoder`. The handler:
 
-- Bắt đầu với `autoRead=true`.
-- Copy tối đa một frame vào `byte[]` rồi giao cho executor dùng chung.
-- Đếm bytes và số tasks đang chờ.
-- Pause automatic reads khi pending >= HIGH hoặc tasks >= max.
-- Resume khi pending <= LOW và tasks giảm đủ.
-- Nếu vượt CAP hoặc executor từ chối, không enqueue tiếp và đóng connection theo policy demo.
-- Mọi thay đổi Channel state/budget xảy ra trên **Channel EventLoop**.
-- `SimpleChannelInboundHandler<ByteBuf>` auto-release inbound frame sau callback.
+- Starts with `autoRead=true`.
+- Copies at most one frame into a `byte[]` and submits it to a shared executor.
+- Tracks pending bytes and in-flight task counts.
+- Pauses automatic reads when pending >= HIGH or tasks >= max.
+- Resumes when pending <= LOW and tasks drop enough.
+- If CAP is exceeded or the executor rejects, stops enqueuing and closes the connection per demo policy.
+- Performs all Channel state/budget mutations on the **Channel EventLoop**.
+- Relies on `SimpleChannelInboundHandler<ByteBuf>` to auto-release the inbound frame after the callback.
 
-### 8.1. Handler Java
+### 8.1. Java Handler
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -373,8 +373,8 @@ public final class AdaptiveAutoReadHandler
     private final long hardCapBytes;
     private final int maxInFlight;
 
-    // Handler riêng per Channel, không @Sharable.
-    // Chỉ thay đổi các field này trên Channel EventLoop.
+    // Per-Channel handler, never @Sharable.
+    // Mutate these fields only on the Channel EventLoop.
     private long pendingBytes;
     private int inFlight;
     private boolean pausedByThisHandler;
@@ -409,13 +409,13 @@ public final class AdaptiveAutoReadHandler
 
         if (size > hardCapBytes - pendingBytes
                 || inFlight >= maxInFlight) {
-            // Read loop có thể đã phát thêm frame sau pause.
-            // Không copy/retain dữ liệu vượt hard cap.
+            // Read loop may still deliver extra frames after pause.
+            // Never copy/retain data beyond hard cap.
             ctx.close();
             return;
         }
 
-        // Copy dữ liệu trong callback, vì inbound sẽ auto-release.
+        // Copy data inside callback since inbound will auto-release.
         byte[] data = new byte[size];
         frame.getBytes(frame.readerIndex(), data);
 
@@ -434,16 +434,16 @@ public final class AdaptiveAutoReadHandler
                 try {
                     process(data); // Bounded/non-EventLoop work.
                 } finally {
-                    // Không mutate fields/channel state ở worker thread.
+                    // Never mutate fields/channel state from worker thread.
                     ctx.executor().execute(() ->
                             onTaskFinished(ctx, size));
                 }
             });
         } catch (RejectedExecutionException rejected) {
-            // Worker không nhận task; rollback admission.
+            // Worker rejected task; roll back admission.
             pendingBytes -= size;
             inFlight--;
-            // Demo fail closed: không cố recover ở cùng Channel.
+            // Demo fails closed: no recovery attempt on the same Channel.
             ctx.close();
         }
     }
@@ -465,10 +465,10 @@ public final class AdaptiveAutoReadHandler
     }
 
     private static void process(byte[] payload) {
-        // Thực thi business logic ở worker.
+        // Execute business logic on worker.
         // Production: bounded DB/file/CPU, timeout/cancel policy.
-        // Không gọi ctx.write(...) từ thread này nếu chưa
-        // xác định đúng ordering và ownership.
+        // Do not call ctx.write(...) from this thread without
+        // proper ordering and ownership guarantees.
         int observed = payload.length;
         if (observed < 0) {
             throw new AssertionError("unreachable");
@@ -480,34 +480,34 @@ public final class AdaptiveAutoReadHandler
 }
 ~~~
 
-### Phân tích invariants
+### Analyzing the Invariants
 
-1. **Ngưỡng hard cap kiểm tra trước cấp phát** `byte[]`, tránh tạo thêm payload khi vượt quota.
-2. `frame.getBytes(frame.readerIndex(), data)` copy đúng số byte đọc được, không giả định `readerIndex=0`.
-3. Không giữ `ByteBuf` sau callback; `SimpleChannelInboundHandler` tự release.
-4. Pause xảy ra **sau khi đã nhận** frame khiến pending đạt HIGH; frame đó vẫn phải xử lý và tính vào ngân sách.
-5. Worker dùng một bản `byte[]` riêng, không truy cập Channel state.
-6. Completion được chuyển về `ctx.executor()` để thay đổi counters và `autoRead` trên EventLoop.
-7. Resume khi pending <= LOW và số tasks còn dưới max, tạo hysteresis.
-8. Queue của executor **phải bounded** ở bootstrap. Handler không thể tự bảo đảm tổng workload của tất cả Channels nếu executor không có giới hạn.
-9. Trong ví dụ, khi hard cap/executor reject thì đóng Channel để fail closed. Production có thể gửi protocol error/429/503 phù hợp, nhưng phải giải quyết framing và pending request lifecycle.
-10. `pausedByThisHandler` bảo đảm chính handler nhận diện thao tác pause của mình. Nếu một handler khác cũng điều khiển `AUTO_READ`, cần coordinator chung; xem phần nhiều nguyên nhân pause.
-11. Callback `onTaskFinished` có thể chạy sau khi Channel đã inactive; vẫn cập nhật counters nhưng không re-enable trên Channel đã đóng.
-12. Trong quá trình EventLoop shutdown, schedule callback có thể bị từ chối; application cần policy dọn task, connection lease và metrics riêng. Do demo copy payload sang `byte[]`, worker không giữ reference-counted ByteBuf nào cần release trong nhánh đó.
+1. **Hard cap is checked before allocating** `byte[]`, avoiding creating extra payloads over quota.
+2. `frame.getBytes(frame.readerIndex(), data)` copies exact readable bytes without assuming `readerIndex=0`.
+3. Does not retain `ByteBuf` past the callback; `SimpleChannelInboundHandler` auto-releases.
+4. Pause triggers **after admitting** the frame that pushed pending to HIGH; that frame is still processed and counted in budget.
+5. Worker operates on its own `byte[]` copy and never touches Channel state.
+6. Completion dispatches back to `ctx.executor()` to update counters and `autoRead` on the EventLoop.
+7. Resumes when `pending <= LOW` and task count is below max, creating hysteresis.
+8. The executor's queue **must be bounded** at bootstrap. The handler alone cannot bound aggregate workload across all Channels if the executor is unbounded.
+9. In the demo, breaching hard cap or executor rejection closes the Channel to fail closed. Production may send an appropriate protocol error/429/503, while handling framing and pending request lifecycles.
+10. `pausedByThisHandler` ensures this handler recognizes its own pause. If another handler also controls `AUTO_READ`, use a shared coordinator; see the multiple-pause-reasons section.
+11. `onTaskFinished` can run after the Channel becomes inactive; still update counters, but never re-enable reads on a closed Channel.
+12. During EventLoop shutdown, scheduling callbacks can be rejected; the application needs policies for task cleanup, connection leases, and metrics. Because the demo copies into `byte[]`, workers hold no reference-counted `ByteBuf` to release in that branch.
 
-**Lưu ý về exception:** `process(...)` trong bản demo không ném exception. Nếu nghiệp vụ ném lỗi, `finally` vẫn gửi completion, nhưng worker executor có thể log lỗi. Production cần bắt lỗi, quyết định response/close, tránh exception không được quan sát và tránh leak task lease.
+**Exception note:** `process(...)` in the demo throws nothing. If business logic throws, `finally` still sends completion, though the worker executor may log errors. Production must catch errors, decide response/close behavior, avoid swallowed exceptions, and prevent task lease leaks.
 
-### Tại sao không dùng synchronized cho pendingBytes?
+### Why Not Synchronize pendingBytes?
 
-Các field được đọc/cập nhật **chỉ ở EventLoop**: `channelRead0` và `onTaskFinished` sau khi được dispatch về `ctx.executor()`. Không đọc trực tiếp field đó từ thread quản trị hoặc worker. Nếu muốn metrics ngoài EventLoop, publish snapshot bằng atomic/metrics aggregator; không tùy tiện thêm một lock ở đường hot path rồi chặn EventLoop.
+Fields are read and updated **only on the EventLoop**: in `channelRead0` and `onTaskFinished` after dispatching to `ctx.executor()`. Never read those fields directly from admin or worker threads. If you need metrics outside the EventLoop, publish snapshots via atomics/metric aggregators; never slap a lock on the hot path and risk blocking the EventLoop.
 
-### Tại sao không gọi setAutoRead(true) từ worker?
+### Why Not Call setAutoRead(true) from a Worker?
 
-Một worker hoàn tất ở thread khác có thể làm nhiều Channel được cấu hình đọc cùng lúc và tạo race với handler state. Scheduling về EventLoop là cách đồng nhất state; các callbacks vẫn nên chạy nhanh, không block. Không gọi `ctx.read()` cùng lúc trong handler này vì strategy đang là **adaptive autoRead**.
+Workers completing on other threads could mutate Channel read config concurrently, racing with handler state. Scheduling back onto the EventLoop serializes state cleanly; callbacks should stay fast and non-blocking. Do not call `ctx.read()` alongside this handler because its strategy is **adaptive autoRead**.
 
-## 9. Bootstrap dùng AutoRead có hysteresis
+## 9. Bootstrapping Hysteresis AutoRead
 
-Đoạn server sau dùng TCP với **4-byte length prefix**. `LengthFieldBasedFrameDecoder` giải mã frame trước khi đưa payload vào `AdaptiveAutoReadHandler`, nên không có giả định rằng mỗi lần TCP read là một request.
+The server below uses TCP with a **4-byte length prefix**. `LengthFieldBasedFrameDecoder` decodes frames before passing payloads to `AdaptiveAutoReadHandler`, avoiding any assumption that one TCP read equals one request.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -560,14 +560,14 @@ public final class AdaptiveAutoReadServer {
                         }
                     })
                     .bind("127.0.0.1", 9000)
-                    .sync() // Chỉ chờ ở main thread.
+                    .sync() // Wait only on main thread.
                     .channel();
 
             System.out.println("TCP demo on 127.0.0.1:9000");
             listener.closeFuture().sync();
         } finally {
-            // Production: dừng accept, drain tasks và đóng
-            // child channels có deadline trước khi giải phóng.
+            // Production: stop accepting, drain tasks, and close
+            // child channels with deadlines before releasing.
             business.shutdown();
             business.awaitTermination(30, TimeUnit.SECONDS);
             boss.shutdownGracefully().sync();
@@ -577,11 +577,11 @@ public final class AdaptiveAutoReadServer {
 }
 ~~~
 
-**Không dùng `CallerRunsPolicy`** cho worker thực hiện I/O blocking: khi hàng đợi đầy, tác vụ có thể chạy ngay trong `channelRead0` trên EventLoop. `AbortPolicy` từ chối nhanh để handler có cơ hội đóng kết nối hoặc trả lỗi thích hợp.
+**Never use `CallerRunsPolicy`** for workers doing blocking I/O: when the queue fills, tasks run right inside `channelRead0` on the EventLoop. `AbortPolicy` fails fast so the handler can close the connection or return an appropriate error.
 
-`LengthFieldBasedFrameDecoder(4096, 0, 4, 0, 4)` yêu cầu client gửi chiều dài message bằng 4 byte theo format mong đợi, rồi trả payload bỏ phần length prefix. Giới hạn 4096 áp dụng cho frame theo decoder contract, không phải tổng in-flight bytes.
+`LengthFieldBasedFrameDecoder(4096, 0, 4, 0, 4)` expects clients to send a 4-byte message length in the configured format and outputs the payload stripped of the length prefix. The 4096 cap applies per frame under the decoder contract, not to total in-flight bytes.
 
-### Hai lớp ngân sách
+### Two Budget Layers
 
 ~~~text
                     Shared bounded executor
@@ -594,25 +594,25 @@ public final class AdaptiveAutoReadServer {
         hard cap 128 KiB    hard cap 128 KiB    hard cap 128 KiB
 ~~~
 
-Per-Channel cap bảo vệ một connection; global bounded queue bảo vệ tổng workloads. Nếu server cho hàng triệu Channel cùng pause với state và buffer riêng, bộ nhớ vẫn có thể hết. Cần global connection admission, frame-size limit, total in-flight budget, timeout và load shedding.
+Per-Channel caps protect individual connections; global bounded queues protect aggregate workload. If a server allows millions of Channels to pause simultaneously with their own state and buffers, memory can still run out. Enforce global connection admission, frame-size limits, total in-flight budgets, timeouts, and load shedding.
 
-### Decoder cumulation vẫn dùng bộ nhớ khi pause
+### Decoder Cumulation Still Uses Memory While Paused
 
-`ByteToMessageDecoder` có thể đã giữ một phần message trong cumulation. Dữ liệu bị giữ đó **không thuộc pendingBytes** của ví dụ, vì handler chỉ đếm những frame đã hoàn chỉnh và được chấp nhận. Trong production có thể cần hạn mức cho raw TCP/TLS buffers, decoded frame maximum, thời gian upload dở dang và số Channel đang có partial frames.
+`ByteToMessageDecoder` may already hold a partial message in cumulation. Those held bytes are **excluded from `pendingBytes`** in the example, since the handler only counts completed, admitted frames. Production may need limits on raw TCP/TLS buffers, max decoded frame sizes, partial-upload timeouts, and the number of Channels holding partial frames.
 
-Khi đóng Channel, worker tasks đã được nhận có thể vẫn chạy. Những tasks này không được bật AutoRead lại trên Channel inactive; ứng dụng phải có chính sách cancel/drain, trả resource leases và ngắt subscriptions.
+When closing a Channel, already-accepted worker tasks may still be running. Those tasks must not re-enable `AutoRead` on an inactive Channel; the application needs clear cancel/drain policies, resource lease reclamation, and subscription teardown.
 
-## 10. Manual mode: AUTO_READ=false và đọc theo yêu cầu
+## 10. Manual Mode: AUTO_READ=false and On-Demand Reading
 
-Có hệ thống muốn chủ động chỉ đọc sau khi worker đã có đủ năng lực nhận việc. Khi đó:
+Some systems prefer reading proactively only after workers have sufficient capacity. In that mode:
 
 ~~~java
 .childOption(ChannelOption.AUTO_READ, false)
 ~~~
 
-và handler gọi `ctx.read()` khi Channel active, khi `channelReadComplete()` kết thúc và khi worker trả ngân sách.
+and the handler calls `ctx.read()` when the Channel becomes active, when `channelReadComplete()` finishes, and when workers return budget.
 
-**Không gọi `setAutoRead(true)` trong mô hình này.** Việc bật AutoRead sẽ chuyển sang chế độ tự động và không còn demand control như mong muốn.
+**Never call `setAutoRead(true)` in this model.** Enabling AutoRead switches to automatic mode and forfeits the intended demand control.
 
 ### 10.1. Java ManualDemandHandler
 
@@ -631,7 +631,7 @@ public final class ManualDemandHandler
     private final int maxInFlight;
     private final long maxPendingBytes;
 
-    // State per Channel. Chỉ mutate trên EventLoop.
+    // Per-Channel state. Mutate only on EventLoop.
     private int inFlight;
     private long pendingBytes;
     private boolean readRequested;
@@ -680,8 +680,8 @@ public final class ManualDemandHandler
 
         if (inFlight >= maxInFlight
                 || size > maxPendingBytes - pendingBytes) {
-            // Một read cycle có thể phát nhiều frame.
-            // Không chấp nhận thêm vượt hard cap.
+            // One read cycle can emit multiple frames.
+            // Do not admit past the hard cap.
             ctx.close();
             return;
         }
@@ -714,8 +714,8 @@ public final class ManualDemandHandler
         inFlight--;
         pendingBytes -= size;
 
-        // Nếu không có pending read và có budget,
-        // worker completion sẽ đánh thức Channel.
+        // If no read is pending and budget exists,
+        // worker completion wakes the Channel up.
         maybeRequestRead(ctx);
     }
 
@@ -726,7 +726,7 @@ public final class ManualDemandHandler
         readRequested = false;
         ctx.fireChannelReadComplete();
 
-        // Đã kết thúc một đợt đọc; có thể chủ động đọc tiếp.
+        // Read cycle finished; can proactively request next read.
         maybeRequestRead(ctx);
     }
 
@@ -739,8 +739,8 @@ public final class ManualDemandHandler
     }
 
     private static void performWork(byte[] data) {
-        // Business execution ở bounded worker executor.
-        // Thực tế cần timeout/cancel và error reporting.
+        // Business execution on bounded worker executor.
+        // Production needs timeouts/cancellation and error reporting.
         int observed = data.length;
         if (observed < 0) {
             throw new AssertionError("unreachable");
@@ -752,7 +752,7 @@ public final class ManualDemandHandler
 }
 ~~~
 
-### 10.2. State machine và điều kiện đánh thức
+### 10.2. State Machine and Wakeup Conditions
 
 ~~~text
 Channel active, AUTO_READ=false
@@ -784,22 +784,22 @@ readRequested = false
                          maybeRequestRead()
 ~~~
 
-Một **read request có thể nhận 0, 1 hoặc nhiều decoded frames** tùy lúc socket readable, lượng dữ liệu đang có và decoder. Không thiết kế business quota với giả định số callback bằng số lời gọi `read()`.
+One **read request can yield 0, 1, or many decoded frames** depending on socket readiness, buffered data, and decoders. Never build business quotas assuming callback count equals `read()` call count.
 
-### 10.3. Tránh lost wakeup
+### 10.3. Avoiding Lost Wakeups
 
-Nếu chỉ gọi read tiếp trong `channelReadComplete`, có trường hợp lúc callback đó chạy queue đang đầy nên không đọc nữa; sau này worker xử lý xong mà không gọi read, Channel **đứng vĩnh viễn**.
+If you only call `read` in `channelReadComplete`, there will be times when the queue is full during that callback so no read is issued; later when the worker finishes without issuing a read, the Channel **hangs forever**.
 
-Ngược lại, nếu worker hoàn tất trước `channelReadComplete`, state `readRequested=true` ngăn gửi demand mới trùng. Khi readComplete chạy, cờ được xóa và kiểm tra capacity một lần nữa.
+Conversely, if a worker finishes before `channelReadComplete`, `readRequested=true` prevents issuing duplicate demand. When `readComplete` runs, the flag clears and capacity is checked again.
 
-Cần cả hai đường:
+Both paths are needed:
 
-- `channelReadComplete()` sau một read cycle.
-- `onWorkFinished()` sau khi business capacity trở lại.
+- `channelReadComplete()` after a read cycle.
+- `onWorkFinished()` after business capacity frees up.
 
-Và cờ `readRequested` bảo đảm không phát nhiều manual read events cùng lúc theo state của handler. Cờ này không phải internal readPending flag của Netty transport.
+And the `readRequested` flag ensures multiple manual read events are not issued concurrently by handler state. This flag is not the internal `readPending` flag of Netty's transport.
 
-### 10.4. Cấu hình ServerBootstrap
+### 10.4. ServerBootstrap Configuration
 
 ~~~java
 new ServerBootstrap()
@@ -819,34 +819,34 @@ new ServerBootstrap()
         });
 ~~~
 
-Các biến `bossGroup`, `workerGroup` và `sharedBoundedExecutor` cần được khởi tạo và shutdown theo lifecycle; đây là trích đoạn wiring sử dụng các class đã trình bày, không phải một main class độc lập.
+`bossGroup`, `workerGroup`, and `sharedBoundedExecutor` must be initialized and shut down according to lifecycle; this is a wiring snippet referencing the classes above, not a standalone `main` class.
 
-### 10.5. Không nhầm pending worker và pending read
+### 10.5. Do Not Confuse Pending Workers with Pending Reads
 
-`readRequested` đang chờ một read cycle; `inFlight` đếm business tasks đã nhận. Chúng có thể đồng thời dương. Nếu Channel có đủ budget nhưng chưa đọc được bytes, không nhất thiết phải gọi `read()` lặp liên tục vì một read đã pending. Nếu worker xử lý xong và chưa có demand pending, cần phát một read mới.
+`readRequested` awaits a read cycle; `inFlight` counts admitted business tasks. Both can be active simultaneously. If the Channel has budget yet has not received bytes yet, there is no need to repeatedly call `read()` while one read is already pending. Once workers finish and no demand is pending, issue a new read.
 
-Với high PPS production, việc theo dõi pending frames và latency của workers sẽ giúp điều chỉnh maxInFlight; manual read không phải phương pháp để xử lý hàng triệu frames mà không cần thêm queue quota.
+For high-PPS production workloads, monitoring pending frames and worker latency helps tune `maxInFlight`; manual read is not a substitute for queue quotas when handling millions of frames.
 
-## 11. Nhiều lý do pause: cần một owner điều phối
+## 11. Multiple Pause Reasons: Need One Coordinating Owner
 
-Một Channel có thể bị yêu cầu pause vì nhiều lý do cùng lúc:
+A Channel can be paused for several reasons at once:
 
-- Business executor đã đầy.
-- Outbound backpressure từ peer hoặc server relay.
-- Tenant/application quota đang cạn.
-- Hệ thống đang draining/shutdown.
-- Application authentication chưa được xác minh.
+- Business executor is full.
+- Outbound backpressure from peer or proxy relay.
+- Tenant/application quota exhausted.
+- System is draining/shutting down.
+- Application authentication has not been verified yet.
 
-Nếu mỗi handler độc lập viết `setAutoRead(false/true)`, việc một handler resume có thể **gỡ pause của handler khác**.
+If each handler independently calls `setAutoRead(false/true)`, one handler resuming can **override another handler's pause**.
 
 ~~~text
 T0: business overloaded -> AUTO_READ=false
 T1: outbound congested  -> AUTO_READ=false
-T2: business recovered  -> AUTO_READ=true   (SAI)
-T3: outbound vẫn congested, dữ liệu tiếp tục đổ vào
+T2: business recovered  -> AUTO_READ=true   (WRONG)
+T3: outbound still congested; data keeps flooding in
 ~~~
 
-Dùng một read-gate coordinator tổng hợp các pause reasons:
+Use a read-gate coordinator aggregating pause reasons:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -868,13 +868,13 @@ final class AutoReadCoordinator {
         this.ctx = ctx;
     }
 
-    // Chỉ gọi ở Channel EventLoop.
+    // Call only on Channel EventLoop.
     void pause(PauseReason reason) {
         reasons.add(reason);
         apply();
     }
 
-    // Chỉ gọi ở Channel EventLoop.
+    // Call only on Channel EventLoop.
     void resume(PauseReason reason) {
         reasons.remove(reason);
         apply();
@@ -892,9 +892,9 @@ final class AutoReadCoordinator {
 }
 ~~~
 
-Code minh họa giả định **AutoReadCoordinator là owner duy nhất của AUTO_READ** và trạng thái khi không có pause reason là true. Không lắp coordinator vào Channel mà vẫn để các thành phần khác trực tiếp gọi `setAutoRead(true)`. Nếu dùng manual demand, gate owner phải điều phối `read()` thay vì bật AUTO_READ.
+The snippet assumes **`AutoReadCoordinator` is the sole owner of `AUTO_READ`** and the unpaused state corresponds to `true`. Do not attach the coordinator to a Channel while letting other components call `setAutoRead(true)` directly. If using manual demand, the gate owner must coordinate `read()` instead of enabling `AUTO_READ`.
 
-Mọi cập nhật coordinator phải xảy ra trên EventLoop của Channel. Từ worker:
+All coordinator updates must happen on the Channel's EventLoop. From a worker:
 
 ~~~java
 ctx.executor().execute(() -> {
@@ -902,33 +902,33 @@ ctx.executor().execute(() -> {
 });
 ~~~
 
-Nếu Channel đã inactive và EventLoop shutdown, worker completion không nên bật đọc lại; vẫn phải cleanup application-owned tasks hoặc buffer references.
+If the Channel is already inactive and the EventLoop is shutting down, worker completion should not re-enable reads; still clean up application-owned tasks or buffer references.
 
-## 12. Outbound writability khác inbound read demand
+## 12. Outbound Writability Differs from Inbound Read Demand
 
-`WriteBufferWaterMark` và `Channel.isWritable()` phục vụ **outbound**:
+`WriteBufferWaterMark` and `Channel.isWritable()` serve **outbound**:
 
 ~~~java
 channel.config().setWriteBufferWaterMark(
         new WriteBufferWaterMark(32 * 1024, 64 * 1024));
 ~~~
 
-Nếu pending outbound bytes vượt high watermark, Channel có thể trở thành non-writable; khi giảm xuống dưới low watermark, writable trở lại. Đây **không phải** cùng bộ đếm với inbound `pendingBytes` của business queue.
+If pending outbound bytes exceed the high watermark, the Channel can become non-writable; once below the low watermark, it becomes writable again. This is **not** the same counter as inbound `pendingBytes` in the business queue.
 
-| Cơ chế | Chiều/tầng | Điều tiết gì? |
+| Mechanism | Direction/Layer | What Does It Throttle? |
 |---|---|---|
-| `AUTO_READ=false` | Inbound, Channel | Đọc thêm từ socket |
-| `ctx.read()` | Outbound read event | Cấp demand để transport đọc |
-| `WriteBufferWaterMark` | Outbound, Channel | Pending outbound buffer threshold |
-| `Channel.isWritable()` | Outbound, Channel | Tín hiệu producer nên tạm dừng |
-| `ChannelFuture` | Outbound write | Hoàn tất thao tác Netty, không phải ACK app |
-| TCP receive window | TCP transport | Peer được phép gửi vào receiver buffer |
-| HTTP/2 WINDOW_UPDATE | HTTP/2 DATA | Credit per-stream/connection |
-| App queue quota | Application | Bytes/tasks chưa xử lý xong |
+| `AUTO_READ=false` | Inbound, Channel | Reading more from the socket |
+| `ctx.read()` | Outbound read event | Issuing demand for transport to read |
+| `WriteBufferWaterMark` | Outbound, Channel | Pending outbound buffer thresholds |
+| `Channel.isWritable()` | Outbound, Channel | Signal telling producers to pause |
+| `ChannelFuture` | Outbound write | Netty write completion, not app ACK |
+| TCP receive window | TCP transport | Bytes peer is permitted to send into receiver buffer |
+| HTTP/2 WINDOW_UPDATE | HTTP/2 DATA | Per-stream/connection credit |
+| App queue quota | Application | Unfinished bytes/tasks |
 
-### Relay: khi destination non-writable, dừng đọc source
+### Relay: When Destination Is Non-Writable, Stop Reading Source
 
-Trong TCP proxy, inbound của Channel A được chuyển sang outbound của Channel B:
+In a TCP proxy, inbound on Channel A forwards to outbound on Channel B:
 
 ~~~text
 Peer client       Channel A                 Channel B        Peer server
@@ -938,21 +938,21 @@ Peer client       Channel A                 Channel B        Peer server
     |          A.autoRead=false <---- B non-writable             |
 ~~~
 
-**Cần tác động vào Channel nguồn A**, không phải tắt đọc B chỉ vì B đang non-writable ở chiều ghi. Khi B trở lại writable, gỡ pause reason của A.
+**Act on source Channel A**, not by disabling reads on B simply because B's write direction is non-writable. When B returns to writable, clear that pause reason on A.
 
-Một fragment pseudo-code minh họa, không phải relay đầy đủ:
+Illustrative pseudo-code fragment, not a full relay:
 
 ~~~java
-// Trong callback ở EventLoop của destination B:
+// Inside callback on destination B's EventLoop:
 sourceChannel.eventLoop().execute(
     () -> sourceReadGate.pause(PauseReason.OUTBOUND_BACKLOG));
 
-// Khi B trở lại writable:
+// When B becomes writable again:
 sourceChannel.eventLoop().execute(
     () -> sourceReadGate.resume(PauseReason.OUTBOUND_BACKLOG));
 ~~~
 
-`sourceReadGate` là coordinator của A, được tạo theo lifecycle của Channel A. A và B có thể thuộc hai EventLoops khác nhau, nên phải schedule đúng owner. Cần xử lý write failures, half-close, timeout, cancellation, outbound ByteBuf ownership và trường hợp A/B đã đóng trước callback.
+`sourceReadGate` is A's coordinator, tied to Channel A's lifecycle. A and B may reside on different EventLoops, so schedule onto the proper owner. Handle write failures, half-close, timeouts, cancellation, outbound `ByteBuf` ownership, and cases where A or B already closed before the callback runs.
 
 ### channelWritabilityChanged
 
@@ -962,56 +962,56 @@ public void channelWritabilityChanged(
         ChannelHandlerContext ctx) throws Exception {
 
     if (ctx.channel().isWritable()) {
-        // Gợi ý cho producer tạo tiếp một batch nhỏ.
-        // Với TCP relay, resume read gate phía source.
+        // Signal producer to generate the next small batch.
+        // For TCP relay, resume the source's read gate.
     } else {
-        // Tạm dừng producer hoặc pause phía source.
+        // Pause producer or pause the source side.
     }
 
     ctx.fireChannelWritabilityChanged();
 }
 ~~~
 
-`isWritable()==true` không có nghĩa peer đã xử lý xong dữ liệu. Tương tự `ChannelFuture` write success không phải ACK nghiệp vụ. Một relay hai chiều phải điều phối cả hai hướng, tránh vòng chờ giữa hai Channel và không block EventLoop.
+`isWritable()==true` does not mean the peer finished processing data. Likewise, `ChannelFuture` write success is not a business ACK. A bidirectional relay must coordinate both directions, avoid wait cycles between Channels, and never block the EventLoop.
 
-## 13. TLS, HTTP/1.1, HTTP/2, WebSocket và UDP
+## 13. TLS, HTTP/1.1, HTTP/2, WebSocket, and UDP
 
-### TLS handshake có thể cần đọc trước business
+### TLS Handshake May Need Reads Before Business Logic
 
-`SslHandler` đứng trước codec ứng dụng. Nếu tắt AUTO_READ ngay lúc TCP connection active mà không phát manual demand, server có thể **không nhận TLS ClientHello** và handshake bị kẹt. Nên:
+`SslHandler` sits ahead of application codecs. If you disable `AUTO_READ` as soon as the TCP connection activates without issuing manual demand, the server may **never receive the TLS ClientHello** and the handshake stalls. Therefore:
 
-- Cho handshake một ngân sách/timeout riêng.
-- Không dùng business queue overload để chặn handshake/control path không có cơ chế thay thế.
-- Chỉ áp business read gate sau TLS ready hoặc có manual read state machine hỗ trợ đúng handshake.
-- Nhớ rằng TLS có thể đã đọc/giải mã một phần records trước khi ứng dụng tắt AUTO_READ.
+- Give handshakes a separate budget/timeout.
+- Never let business queue overload block the handshake/control path without a recovery mechanism.
+- Apply business read gates only after TLS is ready, or build a manual-read state machine that properly supports handshakes.
+- Remember TLS may already have read/decrypted partial records before the application toggles `AUTO_READ` off.
 
-### HTTP/1.1 keep-alive và body chưa hoàn tất
+### HTTP/1.1 Keep-Alive and Incomplete Bodies
 
-Một Channel có thể có request body dài, chunked encoding hoặc HTTP pipelining. Nếu pause giữa body và business handler đang chờ body hoàn chỉnh để giải phóng tài nguyên, có thể tạo vòng chờ. Khi reject giữa body nhưng muốn giữ keep-alive, server phải drain/discard đúng phần còn lại hoặc đóng; không để decoder nhầm bytes body thành request mới.
+A Channel may carry large request bodies, chunked encoding, or HTTP pipelining. Pausing mid-body while a business handler waits for the complete body to free resources can deadlock. When rejecting mid-body while wanting to preserve keep-alive, the server must properly drain/discard the rest of the body or close; never let the decoder mistake leftover body bytes for a new request.
 
-### HTTP/2 nhiều stream chung parent TCP Channel
+### HTTP/2 Multiple Streams Sharing a Parent TCP Channel
 
 ~~~text
 HTTP/2 parent Channel
   |
-  +-- stream 1: upload lớn, backend chậm
-  +-- stream 3: API nhỏ, cần response nhanh
+  +-- stream 1: large upload, slow backend
+  +-- stream 3: small API call needing fast response
   +-- stream 5: heartbeat/control
 ~~~
 
-Tắt parent `AUTO_READ` ảnh hưởng **tất cả** HTTP/2 streams và frames, kể cả `WINDOW_UPDATE`, `PING` và `HEADERS`. Nếu chỉ một stream chậm, ưu tiên **HTTP/2 per-stream flow control** và application quota. Tắt AutoRead của parent Channel là biện pháp thô và có thể khiến các stream khác bị starvation.
+Disabling parent `AUTO_READ` affects **all** HTTP/2 streams and frames, including `WINDOW_UPDATE`, `PING`, and `HEADERS`. If only one stream is slow, prefer **HTTP/2 per-stream flow control** and application quotas. Disabling `AutoRead` on the parent Channel is blunt and can starve other streams.
 
-### WebSocket control frames và liveness
+### WebSocket Control Frames and Liveness
 
-WebSocket là connection full-duplex lâu dài. Khi pause inbound, Ping/Pong/Close frames cũng không thể được đọc như thường lệ, ảnh hưởng heartbeat và close handshake. Phải có timeout/chính sách slow connection, giới hạn inbound message rate và outbound queue; không giữ một WebSocket Channel paused vô thời hạn mà không quan sát.
+WebSockets are long-lived full-duplex connections. When pausing inbound, Ping/Pong/Close frames cannot be read normally either, affecting heartbeats and close handshakes. Enforce timeouts/slow-connection policies, cap inbound message rates and outbound queues, and never leave a WebSocket Channel paused indefinitely without monitoring.
 
-### UDP không có TCP-style backpressure
+### UDP Has No TCP-Style Backpressure
 
-`DatagramChannel` có thể ngừng application reads khi AUTO_READ=false, nhưng sender vẫn tiếp tục gửi UDP datagrams. Khi receive buffer đầy, kernel có thể drop. Vì vậy cần PPS/byte limits, bounded state, drop policy và upstream protection; không dựa vào AUTO_READ để làm remote UDP client tự giảm tốc.
+`DatagramChannel` can stop application reads when `AUTO_READ=false`, yet senders continue transmitting UDP datagrams. When the receive buffer fills, the kernel drops packets. You therefore need PPS/byte limits, bounded state, drop policies, and upstream protection; never rely on `AUTO_READ` to make remote UDP clients slow down.
 
-## 14. ByteBuf ownership và EventLoop safety
+## 14. ByteBuf Ownership and EventLoop Safety
 
-Với `SimpleChannelInboundHandler<ByteBuf>`, inbound frame mặc định auto-release sau callback:
+With `SimpleChannelInboundHandler<ByteBuf>`, inbound frames auto-release after the callback by default:
 
 ~~~java
 @Override
@@ -1021,38 +1021,38 @@ protected void channelRead0(
     byte[] copy = new byte[frame.readableBytes()];
     frame.getBytes(frame.readerIndex(), copy);
 
-    // Bản copy thuộc worker; inbound ByteBuf vẫn auto-release.
+    // Copy belongs to worker; inbound ByteBuf still auto-releases.
     submitBoundedWork(copy);
 }
 ~~~
 
-Nếu muốn giữ `ByteBuf` đến worker, phải `retain()`/`retainedSlice()` và release ở cả success, exception, timeout, queue rejection hoặc cancellation. Không copy unbounded messages sang `byte[]`. Nếu forward `ByteBuf` qua `ctx.fireChannelRead(msg)`, ownership đã chuyển downstream và handler không được release thêm nếu chưa retain.
+If you want to pass `ByteBuf` to a worker, call `retain()`/`retainedSlice()` and release on every success, exception, timeout, queue rejection, or cancellation path. Never copy unbounded messages to `byte[]`. If forwarding `ByteBuf` via `ctx.fireChannelRead(msg)`, ownership moves downstream and the handler must not release it again unless retained.
 
-**Đọc chậm không chữa được ByteBuf leak.** Ngay cả khi mỗi phút chỉ nhận một frame, một retained buffer không được release vẫn là leak. Sử dụng tests và `ResourceLeakDetector` phù hợp để kiểm tra.
+**Slow reading does not cure `ByteBuf` leaks.** Even if only one frame arrives per minute, an unreleased retained buffer is still a leak. Use tests and `ResourceLeakDetector` appropriately to verify.
 
-### Không dùng Thread.sleep/queue.put trên EventLoop
+### Never Use Thread.sleep or queue.put on the EventLoop
 
-Sai:
+Wrong:
 
 ~~~java
-// Sai trong channelRead: chặn cả EventLoop.
+// WRONG inside channelRead: blocks the entire EventLoop.
 Thread.sleep(100);
 blockingQueue.put(work);
 databaseFuture.get();
 completableFuture.join();
 ~~~
 
-EventLoop có thể phục vụ nhiều Channel. Blocking làm chậm read readiness, write completion, scheduled timers, TLS/HTTP2 control frames và task callbacks dùng để resume. Nên dùng bounded non-blocking submission và overload response.
+An EventLoop can serve many Channels. Blocking delays read readiness, write completions, scheduled timers, TLS/HTTP2 control frames, and task callbacks needed to resume. Use bounded non-blocking submission and overload responses.
 
-### Inbound budget khác outbound/decoder/TLS budgets
+### Inbound Budget Differs from Outbound/Decoder/TLS Budgets
 
-Per-Channel pending bytes trong ví dụ chỉ đo **business payload đã admit**. Nó không đo `ByteToMessageDecoder` cumulation, TLS record buffers, kernel receive queue, pending outbound writes hoặc state của backend. Một service production cần ngân sách **per-channel + global** và metrics của các lớp tương ứng.
+Per-Channel pending bytes in the example only count **admitted business payloads**. They do not count `ByteToMessageDecoder` cumulation, TLS record buffers, kernel receive queues, pending outbound writes, or backend state. A production service needs **per-channel + global** budgets and metrics across all corresponding layers.
 
-## 15. EmbeddedChannel: kiểm thử AutoRead pause/resume
+## 15. EmbeddedChannel: Testing AutoRead Pause/Resume
 
-`EmbeddedChannel` có thể gọi `writeInbound(...)` để đưa thẳng objects vào pipeline. Điều này **bỏ qua kernel socket read scheduling**. Vì vậy một unit test có thể tiếp tục gọi `writeInbound` dù `AUTO_READ=false`; mục đích là kiểm thử gate không vượt quota khi có inbound đã decoded, không phải chứng minh TCP peer đã chậm lại.
+`EmbeddedChannel` lets you call `writeInbound(...)` to inject objects directly into the pipeline. This **bypasses kernel socket read scheduling**. Thus a unit test can keep calling `writeInbound` even when `AUTO_READ=false`; the goal is verifying the gate does not breach quotas on decoded inbound, not proving a TCP peer slowed down.
 
-### 15.1. Fake executor để kiểm soát worker completion
+### 15.1. Fake Executor to Control Worker Completion
 
 ~~~java
 import java.util.ArrayDeque;
@@ -1075,9 +1075,9 @@ final class TestQueueingExecutor implements Executor {
 }
 ~~~
 
-Executor này chỉ dành cho test, không giới hạn queue và không chạy thread riêng; production phải dùng bounded executor thật.
+This executor is for tests only—it has an unbounded queue and no dedicated threads; production must use a real bounded executor.
 
-### 15.2. HIGH pause, LOW resume
+### 15.2. HIGH Pause, LOW Resume
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -1118,7 +1118,7 @@ class AdaptiveAutoReadHandlerTest {
             work.runOne();
             ch.runPendingTasks();
 
-            // Sau task đầu: pending=5 vẫn > low=4.
+            // After first task: pending=5 is still > low=4.
             assertEquals(5L, gate.pendingBytesForTest());
             assertFalse(ch.config().isAutoRead());
 
@@ -1138,9 +1138,9 @@ class AdaptiveAutoReadHandlerTest {
 }
 ~~~
 
-Test chủ đích **không** khẳng định AutoRead sẽ chặn `EmbeddedChannel.writeInbound`. Trong production, AUTO_READ ảnh hưởng transport read scheduling, không phải cổng bơm test message.
+The test intentionally **does not** claim `AutoRead` blocks `EmbeddedChannel.writeInbound`. In production, `AUTO_READ` governs transport read scheduling, not a test-message injection gate.
 
-### 15.3. Hard cap vẫn bảo vệ khi frame vượt ngân sách
+### 15.3. Hard Cap Still Protects When Frames Exceed Budget
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -1165,12 +1165,12 @@ class AutoReadHardCapTest {
 
             assertFalse(ch.config().isAutoRead());
 
-            // Synthetic inbound bất kể AUTO_READ=false:
+            // Synthetic inbound regardless of AUTO_READ=false:
             ch.writeInbound(Unpooled.wrappedBuffer(
                     new byte[] {7, 8, 9}));
 
             assertFalse(ch.isActive());
-            // Chỉ task đầu đã được admit.
+            // Only the first task was admitted.
             assertEquals(1, work.pendingTasks());
         } finally {
             ch.finishAndReleaseAll();
@@ -1179,11 +1179,11 @@ class AutoReadHardCapTest {
 }
 ~~~
 
-Cần test thêm khi executor từ chối, callbacks hoàn thành sau close và handler không resume Channel inactive. `TestQueueingExecutor` giữ `byte[]` tới khi task chạy hoặc bị bỏ cùng executor object; production cần cancel/drain policy rõ.
+Add tests for executor rejection, callbacks completing after close, and verifying the handler never resumes an inactive Channel. `TestQueueingExecutor` holds `byte[]` until tasks run or the executor is garbage-collected; production needs explicit cancel/drain policies.
 
-## 16. Kiểm thử manual read event
+## 16. Testing Manual Read Events
 
-Do `read()` là outbound pipeline event, có thể thêm observer:
+Because `read()` is an outbound pipeline event, you can attach an observer:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -1202,7 +1202,7 @@ final class ReadCounter extends ChannelOutboundHandlerAdapter {
 }
 ~~~
 
-Đặt `ReadCounter` **trước** `ManualDemandHandler` trong pipeline để `ctx.read()` của business handler đi qua observer. Dùng `EmbeddedChannel` kiểm tra state machine, nhưng lưu ý EmbeddedChannel thường đã active khi được tạo, nên test kích hoạt `channelActive` giả lập sau khi đặt AUTO_READ=false để cô lập logic:
+Place `ReadCounter` **before** `ManualDemandHandler` in the pipeline so the business handler's `ctx.read()` passes through the observer. Use `EmbeddedChannel` to test the state machine, noting that `EmbeddedChannel` is typically already active upon construction, so the test fires a synthetic `channelActive` after setting `AUTO_READ=false` to isolate the logic:
 
 ~~~java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -1246,184 +1246,182 @@ class ManualDemandHandlerTest {
 }
 ~~~
 
-Test trên **không** kiểm chứng OS socket scheduling; nó chứng minh logic `read` có thể đi qua outbound observer và task completion tạo thêm demand. Kiểm tra không lost wakeup và không duplicate demand đầy đủ cần test các thứ tự sự kiện khác nhau trên Netty version thực.
+This test **does not** verify OS socket scheduling; it proves `read` flows through the outbound observer and task completion issues new demand. Full verification of no lost wakeups and no duplicate demand requires testing varied event orderings on the target Netty version.
 
-## 17. Integration test bằng socket TCP thật
+## 17. Integration Testing with Real TCP Sockets
 
-Một test loopback sử dụng `NioSocketChannel`/`NioServerSocketChannel`, hoặc transport epoll/kqueue trong môi trường đích, nên bao gồm:
+A loopback test using `NioSocketChannel`/`NioServerSocketChannel`, or epoll/kqueue transport in the target environment, should cover:
 
-1. `AUTO_READ=false`, Channel active nhưng chưa có initial read: không xử lý business bytes.
-2. Gọi `read()` đầu tiên: frame đến handler khi socket có dữ liệu.
-3. Một TCP write mang nhiều length-prefixed messages: có thể phát nhiều decoded frames trong một read cycle.
-4. Worker bị giữ chậm: read demand dừng khi budget đầy.
-5. Worker giải phóng slot: manual read tiếp tục mà không cần packet mới đánh thức một state khác.
-6. Adaptive mode: HIGH dẫn đến `AUTO_READ=false`, LOW dẫn đến `AUTO_READ=true`.
-7. Gửi burst dài hơn hard cap: không enqueue/copy quá giới hạn.
-8. Executor bị reject, Channel bị đóng: không leak retained buffers hoặc stuck callbacks.
-9. Peer disconnect giữa lúc server paused.
-10. TLS handshake với read gate: không deadlock TLS records.
-11. HTTP/2 nhiều streams: parent Channel pause có ảnh hưởng cả control frames không?
-12. TCP kernel receive buffer, peer send throughput và write queue được đo cùng app metrics.
+1. `AUTO_READ=false`, Channel active without initial read: no business bytes processed.
+2. Issuing first `read()`: frame reaches handler once socket has data.
+3. One TCP write carrying multiple length-prefixed messages: emits multiple decoded frames in one read cycle.
+4. Workers held slow: read demand stops once budget fills.
+5. Worker frees slot: manual read resumes without needing an unrelated packet to wake state.
+6. Adaptive mode: HIGH triggers `AUTO_READ=false`, LOW triggers `AUTO_READ=true`.
+7. Burst exceeding hard cap: never enqueues/copies past the limit.
+8. Executor rejects, Channel closes: zero leaked retained buffers or stuck callbacks.
+9. Peer disconnects while server is paused.
+10. TLS handshake with read gate: does not deadlock TLS records.
+11. HTTP/2 multiple streams: does pausing the parent Channel impact control frames?
+12. TCP kernel receive buffer, peer send throughput, and write queues measured alongside app metrics.
 
-Không thử flood trên mạng công cộng hoặc endpoint không được phép. Sử dụng môi trường test có giới hạn, đo p95/p99 latency, RSS/heap/direct, EventLoop lag, queue depths và error rate.
+Never flood public networks or unauthorized endpoints. Use bounded test environments and measure p95/p99 latency, RSS/heap/direct memory, EventLoop lag, queue depths, and error rates.
 
-### Tại sao không thể chỉ nhìn app inbound counter?
+### Why Can't You Rely Only on App Inbound Counters?
 
-Nếu `AUTO_READ=false`, `channelRead` callbacks giảm. Nhưng peer có thể đang gửi và bytes vẫn nằm ở kernel receive buffer hoặc TCP send queue của peer. Để xác định nguyên nhân, phải ghép metrics application và TCP/socket/host, không suy từ một counter ở handler rằng network đã dừng hoàn toàn.
+When `AUTO_READ=false`, `channelRead` callbacks drop. Yet the peer may still be sending and bytes remain in the kernel receive buffer or the peer's TCP send queue. To pinpoint root cause, combine application metrics with TCP/socket/host metrics rather than inferring from a single handler counter that the network actually stopped.
 
-## 18. Quan sát backpressure
+## 18. Observing Backpressure
 
-| Metric gợi ý | Loại | Ý nghĩa |
+| Suggested Metric | Type | Meaning |
 |---|---|---|
-| `netty_active_channels` | Gauge | Số Channel đang hoạt động |
-| `netty_auto_read_paused_channels` | Gauge | Số Channel bị pause |
-| `netty_read_pause_total{reason}` | Counter | Pause theo lý do hữu hạn |
-| `netty_read_resume_total{reason}` | Counter | Resume theo lý do |
-| `netty_read_pause_duration_seconds` | Histogram | Thời gian Channel không đọc |
-| `netty_read_requests_total` | Counter | Số manual read demands |
-| `netty_inbound_payload_bytes_total` | Counter | Bytes được decode ở app |
-| `netty_channel_inflight_tasks` | Gauge | Tasks đang xử lý |
-| `netty_channel_pending_bytes` | Gauge | Payload bytes đã nhận chưa xử lý |
-| `netty_global_pending_bytes` | Gauge | Tổng pending cả process |
-| `netty_worker_queue_depth` | Gauge | Backlog worker |
-| `netty_worker_rejected_total` | Counter | Executor rejects |
-| `netty_channel_overload_close_total` | Counter | Đóng Channel khi cap đầy |
-| `netty_outbound_pending_bytes` | Gauge | Backlog ghi outbound |
-| `netty_eventloop_lag_seconds` | Histogram | EventLoop chậm |
-| `netty_direct_memory_used_bytes` | Gauge | Direct memory liên quan buffers |
+| `netty_active_channels` | Gauge | Active Channel count |
+| `netty_auto_read_paused_channels` | Gauge | Paused Channel count |
+| `netty_read_pause_total{reason}` | Counter | Pauses by bounded reason |
+| `netty_read_resume_total{reason}` | Counter | Resumes by reason |
+| `netty_read_pause_duration_seconds` | Histogram | Duration Channel stayed unread |
+| `netty_read_requests_total` | Counter | Manual read demands |
+| `netty_inbound_payload_bytes_total` | Counter | Bytes decoded at app layer |
+| `netty_channel_inflight_tasks` | Gauge | Active tasks in processing |
+| `netty_channel_pending_bytes` | Gauge | Accepted-but-unfinished payload bytes |
+| `netty_global_pending_bytes` | Gauge | Process-wide total pending bytes |
+| `netty_worker_queue_depth` | Gauge | Worker backlog |
+| `netty_worker_rejected_total` | Counter | Executor rejections |
+| `netty_channel_overload_close_total` | Counter | Channels closed on cap breach |
+| `netty_outbound_pending_bytes` | Gauge | Outbound write backlog |
+| `netty_eventloop_lag_seconds` | Histogram | EventLoop delay |
+| `netty_direct_memory_used_bytes` | Gauge | Buffer-related direct memory |
 
-Không đưa Channel ID, raw IP, request ID vào metric label unbounded. Dùng labels hữu hạn như listener, transport, pause reason; debug một Channel cụ thể bằng log/tracing sampled và có quyền truy cập phù hợp.
+Never put Channel IDs, raw IPs, or request IDs into unbounded metric labels. Use low-cardinality labels like listener, transport, and pause reason; debug specific Channels with sampled, properly access-controlled logging/tracing.
 
-### Nhận diện lỗi
+### Fault Diagnosis
 
-| Hiện tượng | Kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Channel bị pause mãi | Worker completion, low watermark và resume callback |
-| `read()` gọi liên tục nhưng không có data | Socket chưa ready, read event bị intercept/nuốt, peer không gửi |
-| PendingBytes liên tục tăng | Admission/copy quota sai, worker chậm hoặc thiếu completion |
-| AutoRead bật/tắt nhanh | High/low quá sát nhau; cần hysteresis |
-| Full read cycle vẫn đưa thêm frames sau pause | Decoder cumulation, hard cap, read-loop behavior |
-| EventLoop lag khi queue đầy | `CallerRunsPolicy`, `BlockingQueue.put`, blocking I/O |
-| Outbound non-writable nhưng vẫn nhận vô hạn | Chưa nối outbound state với inbound gate |
-| HTTP/2 mọi stream đứng | Parent AUTO_READ pause hoặc connection flow window |
-| UDP datagrams bị mất | Kernel drops/UDP receive buffer, không có TCP backpressure |
-| RSS tăng dù đã pause | Buffers/worker queues/TLS/native contexts hoặc ByteBuf leak |
+| Channel stuck paused forever | Worker completion, low watermark, and resume callback |
+| `read()` called repeatedly with no data | Socket not ready, read event intercepted/swallowed, peer silent |
+| `PendingBytes` keeps growing | Wrong admission/copy quota, slow worker, or missing completion |
+| `AutoRead` toggles rapidly | High/low too close; add hysteresis |
+| Full read cycle still delivers frames after pause | Decoder cumulation, hard cap, read-loop behavior |
+| EventLoop lags when queue fills | `CallerRunsPolicy`, `BlockingQueue.put`, blocking I/O |
+| Outbound non-writable while still receiving infinitely | Outbound state not wired to inbound gate |
+| All HTTP/2 streams stall | Parent `AUTO_READ` pause or connection flow window |
+| UDP datagrams lost | Kernel drops / UDP receive buffer; no TCP backpressure |
+| RSS climbs despite pause | Buffers/worker queues/TLS/native contexts or `ByteBuf` leaks |
 
-Mỗi lần pause cần có nguyên nhân, timestamp và một đường resume/cancel; mỗi accepted task cần hoàn thành hoặc hủy và trả budget **đúng một lần**.
+Every pause must have a reason, timestamp, and resume/cancel path; every accepted task must complete or cancel and return budget **exactly once**.
 
-## 19. Tình huống thực tế: TCP gateway đứng im sau khi chống quá tải
+## 19. Real-World Case Study: TCP Gateway Hangs After Overload Protection
 
-Một gateway Netty nhận sensor frames, xử lý rồi ghi DB. Ban đầu executor dùng queue không giới hạn và heap tăng mạnh khi DB chậm. Sau đó đội vận hành gọi `setAutoRead(false)` khi queue vượt 1.000 items, nhưng sau một sự cố DB một số Channel không tiếp tục nhận dữ liệu dù DB đã hồi phục.
+A Netty gateway receives sensor frames, processes them, and writes to a DB. Initially the executor used an unbounded queue and heap spiked whenever the DB slowed. Ops then called `setAutoRead(false)` when the queue passed 1,000 items, yet after a DB incident some Channels never resumed receiving data even after the DB recovered.
 
-Phân tích:
+Analysis:
 
-1. Pause thực hiện nhưng **worker completion không có resume path**.
-2. Đọc TCP hiện tại vẫn phát thêm frames sau pause.
-3. Có handler khác tiếp tục `ctx.read()`, khiến chính sách pause thiếu nhất quán.
-4. Executor dùng `CallerRunsPolicy` nên khi đầy, JDBC chạy trên EventLoop.
-5. Global queue và per-channel state không được phân biệt; một client làm ảnh hưởng nhiều client.
-6. Không có metric paused duration và không có test lost wakeup.
+1. Pause was implemented, yet **worker completion lacked a resume path**.
+2. Active TCP reads still emitted extra frames after pausing.
+3. Another handler kept calling `ctx.read()`, making pause policy inconsistent.
+4. Executor used `CallerRunsPolicy`, so when full, JDBC ran on the EventLoop.
+5. Global queue and per-channel state were conflated; one client impacted others.
+6. No paused-duration metrics and no lost-wakeup tests existed.
 
-Cách cải tiến:
+Improvements:
 
-- Đặt HIGH, LOW và hard cap bằng **bytes + tasks**.
-- Admission trước khi copy/retain payload.
-- Sử dụng bounded executor với reject policy rõ.
-- Worker completion trả budget trên Channel EventLoop.
-- Với adaptive mode, resume khi pending <= LOW.
-- Với manual mode, yêu cầu read mới khi có slot và chưa có demand pending.
-- Một read gate owner tổng hợp các pause reasons.
-- Có timeout/cancellation và resource cleanup cho Channel inactive.
-- Đo per-Channel lẫn global pending, EventLoop lag và worker rejects.
-- Test bằng EmbeddedChannel cho logic và socket integration cho OS behavior.
+- Set HIGH, LOW, and hard cap in **bytes + tasks**.
+- Enforce admission before copying/retaining payloads.
+- Use a bounded executor with an explicit reject policy.
+- Return budget from worker completion on the Channel EventLoop.
+- In adaptive mode, resume when `pending <= LOW`.
+- In manual mode, issue a new read when slots exist and no demand is pending.
+- Centralize pause reasons under one read-gate owner.
+- Add timeouts/cancellation and resource cleanup for `ChannelInactive`.
+- Measure both per-Channel and global pending, EventLoop lag, and worker rejects.
+- Test logic with `EmbeddedChannel` and OS behavior with socket integration tests.
 
-**Bài học:** “dừng đọc” mới là một nửa backpressure. Nửa còn lại là **đánh thức đúng lúc**, đồng thời giữ invariant tài nguyên ngay cả khi read cycle đang kết thúc.
+**Lesson:** “stopping reads” is only half of backpressure. The other half is **waking up at the right time**, while preserving resource invariants even as an in-flight read cycle wraps up.
 
-## 20. Anti-pattern thường gặp
+## 20. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 |---|---|---|
-| Chỉ gọi `setAutoRead(false)` | Channel đứng mãi | Completion path để resume |
-| High và Low bằng nhau | Flapping | Hysteresis đủ biên độ |
-| Cho rằng một `read()` trả một message | Over-admit frames | Hard cap và admission per frame |
-| Tin pause thu hồi kernel/decoder buffers | Memory accounting sai | Theo dõi in-flight và cumulation |
-| Đặt AUTO_READ trên parent listening Channel | Ảnh hưởng accept | `childOption(AUTO_READ)` |
-| Manual mode quên initial read | Không có inbound progress | `channelActive -> ctx.read` |
-| Chỉ gọi manual read ở readComplete | Mất wakeup khi worker hoàn tất muộn | Completion cũng phải maybeRead |
-| Worker tùy tiện gọi setAutoRead(true) | Race, gỡ pause reason của người khác | Dispatch về EventLoop/coordinator |
-| Nhiều handler cùng sở hữu AUTO_READ | Inconsistent state | Một gate owner |
-| Nuốt outbound `read(ctx)` | Transport không được yêu cầu đọc | Forward `ctx.read()` |
-| Dùng `CallerRunsPolicy` cho JDBC/file | Chặn EventLoop | Bounded executor + AbortPolicy |
-| Dùng `BlockingQueue.put` trên EventLoop | Tắc toàn loop | Nonblocking admission |
-| Chỉ dùng per-Channel task cap | Global JVM vẫn quá tải | Global queue/connection budgets |
-| Dùng outbound isWritable làm quota inbound | Nhầm hướng tín hiệu | Đếm business pending riêng |
-| Dừng parent HTTP/2 vì một stream | Starvation/control stalls | HTTP/2 stream flow control |
-| Dừng UDP và nghĩ peer đã chậm lại | Kernel drop packets | PPS/byte rate limit |
-| Async giữ ByteBuf sau auto-release | Use-after-release | Copy/retain + release |
-| Chỉ chạy EmbeddedChannel tests | Chưa test TCP readiness | Integration test |
-| Không release budgets khi cancel | Leak logic và Channel stuck | Completion/cancellation ownership |
+| Calling only `setAutoRead(false)` | Channel stalls forever | Completion path to resume |
+| High and Low equal | Flapping | Adequate hysteresis band |
+| Assuming one `read()` yields one message | Over-admits frames | Hard cap and per-frame admission |
+| Believing pause reclaims kernel/decoder buffers | Broken memory accounting | Track in-flight and cumulation |
+| Setting `AUTO_READ` on parent listening Channel | Affects accepts | `childOption(AUTO_READ)` |
+| Manual mode forgetting initial read | Zero inbound progress | `channelActive -> ctx.read` |
+| Manual read only in `readComplete` | Lost wakeup when worker finishes late | Completion must also `maybeRead` |
+| Workers arbitrarily calling `setAutoRead(true)` | Races, clears others' pause reasons | Dispatch to EventLoop/coordinator |
+| Multiple handlers owning `AUTO_READ` | Inconsistent state | Single gate owner |
+| Swallowing outbound `read(ctx)` | Transport never asked to read | Forward `ctx.read()` |
+| Using `CallerRunsPolicy` for JDBC/files | Blocks EventLoop | Bounded executor + `AbortPolicy` |
+| Calling `BlockingQueue.put` on EventLoop | Stalls entire loop | Non-blocking admission |
+| Only per-Channel task caps | Global JVM still overloads | Global queue/connection budgets |
+| Using outbound `isWritable` as inbound quota | Wrong signal direction | Count business pending separately |
+| Pausing parent HTTP/2 for one stream | Starvation / control stalls | HTTP/2 stream flow control |
+| Pausing UDP assuming peer slows down | Kernel drops packets | PPS/byte rate limits |
+| Async retaining `ByteBuf` past auto-release | Use-after-release | Copy/retain + release |
+| Running only `EmbeddedChannel` tests | Misses TCP readiness | Integration tests |
+| Not releasing budgets on cancel | Logic leak and stuck Channel | Completion/cancellation ownership |
 
-## 21. Checklist phát hành
+## 21. Release Checklist
 
-- Đã xác định nguồn overload: inbound frames, business worker, outbound hay transport?
-- Đã chọn adaptive AUTO_READ hoặc manual demand nhất quán?
-- Với TCP server, đã dùng đúng `childOption` cho accepted Channels?
-- Manual mode có initial `read()` ở `channelActive`?
-- Có biết một `read()` có thể tạo nhiều frames?
-- Manual mode có xử lý `channelReadComplete` và worker completion để không lost wakeup?
-- Có cờ `readRequested` tránh duplicate demands?
-- Adaptive mode có HIGH/LOW hysteresis và hard cap?
-- Quota có tính cả pending bytes và in-flight task count?
-- Executor có giới hạn và từ chối nhanh thay vì block EventLoop?
-- Có admission trước khi copy/retain ByteBuf?
-- Completion/cancellation trả budget đúng một lần?
-- Có dispatch thay đổi Channel state về EventLoop?
-- Có coordinator khi nhiều nguyên nhân pause?
-- Có xử lý Channel inactive, timeout và shutdown?
-- Có phân biệt outbound watermark với inbound AutoRead?
-- Có xem xét TCP relay pause phía source theo destination writability?
-- TLS handshake vẫn có đủ read demand?
-- HTTP/2 sử dụng stream flow-control thay vì pause parent tùy tiện?
-- WebSocket heartbeat/close không bị kẹt vô hạn?
-- UDP đã có drop/rate limiting riêng?
-- Metrics có paused count/duration, pending bytes, rejects, EventLoop lag?
-- Đã test EmbeddedChannel state và TCP real socket behavior?
-- Có test nhiều messages trong một read cycle, executor reject, disconnect?
-- Có tổng memory/connection budget và overload policy rõ?
+- Identified the overload source: inbound frames, business workers, outbound, or transport?
+- Chosen adaptive `AUTO_READ` or manual demand consistently?
+- For TCP servers, properly used `childOption` for accepted Channels?
+- Does manual mode issue an initial `read()` in `channelActive`?
+- Accounted for the fact that one `read()` can produce multiple frames?
+- Does manual mode handle both `channelReadComplete` and worker completion to avoid lost wakeups?
+- Included a `readRequested` flag to avoid duplicate demands?
+- Does adaptive mode have HIGH/LOW hysteresis and a hard cap?
+- Do quotas account for both pending bytes and in-flight task counts?
+- Is the executor bounded and fast-failing instead of blocking the EventLoop?
+- Is admission checked before copying/retaining `ByteBuf`?
+- Do completion and cancellation return budget exactly once?
+- Are Channel state changes dispatched back to the EventLoop?
+- Is there a coordinator when multiple pause reasons exist?
+- Are `ChannelInactive`, timeouts, and shutdown handled?
+- Are outbound watermarks distinguished from inbound `AutoRead`?
+- Considered pausing the source side in TCP relays based on destination writability?
+- Does the TLS handshake still receive sufficient read demand?
+- Does HTTP/2 use stream flow control instead of arbitrarily pausing the parent?
+- Are WebSocket heartbeats/closes prevented from stalling indefinitely?
+- Does UDP have dedicated drop/rate limiting?
+- Do metrics cover paused count/duration, pending bytes, rejects, and EventLoop lag?
+- Tested both `EmbeddedChannel` state and real TCP socket behavior?
+- Tested multiple messages per read cycle, executor rejection, and disconnects?
+- Defined total memory/connection budgets and clear overload policies?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **AUTO_READ=true làm gì?** Netty tự điều phối các lượt đọc inbound mới.
-2. **AUTO_READ=false có xóa kernel receive buffer?** Không.
-3. **`ctx.read()` có trả `ByteBuf` trực tiếp?** Không, nó phát outbound read event bất đồng bộ.
-4. **`channel.read()` và `ctx.read()` khác điểm gì?** Điểm bắt đầu trong outbound pipeline.
-5. **Một read() có đúng một message?** Không.
-6. **`channelReadComplete` giúp gì?** Cho biết một read cycle kết thúc, thích hợp xem xét demand tiếp.
-7. **Manual mode cần initial read khi nào?** Khi Channel active và đủ budget.
-8. **Vì sao cần wakeup từ worker completion?** Tránh stuck sau readComplete lúc queue đầy.
-9. **Hysteresis giải quyết gì?** Giảm bật/tắt liên tục.
-10. **Vì sao hard cap vẫn cần sau pause?** Read loop/decoder có thể còn delivered frames.
-11. **WriteBufferWaterMark quản lý inbound?** Không, outbound pending/writability.
-12. **isWritable()==true có chứng minh business queue còn chỗ?** Không.
-13. **Tại sao cần global quota cùng per-Channel quota?** Nhiều Channel có thể cộng lại làm JVM quá tải.
-14. **CallerRunsPolicy có thể nguy hiểm thế nào?** Chạy blocking worker trên EventLoop khi queue đầy.
-15. **SimpleChannelInboundHandler<ByteBuf> mặc định auto-release không?** Có.
-16. **Có nên bật lại AutoRead trực tiếp từ worker?** Không; dispatch về Channel EventLoop.
-17. **Tắt đọc lúc TLS handshake có thể gây kẹt?** Có.
-18. **Parent HTTP/2 AUTO_READ=false có chỉ tác động một stream?** Không.
-19. **UDP sender có tự dừng khi server AUTO_READ=false?** Không.
-20. **Read demand đi chiều nào trong pipeline?** Outbound, từ vị trí gọi về head.
-21. **Một outbound handler nuốt read event gây gì?** Không có demand đến transport.
-22. **Write future success có phải ACK từ peer?** Không.
-23. **EmbeddedChannel.writeInbound tuân theo AUTO_READ=false của socket?** Không; nó bơm trực tiếp object vào pipeline.
-24. **Một Channel đã inactive có nên được resume?** Không.
-25. **Có thể thay backpressure bằng Thread.sleep?** Không, nó chặn EventLoop.
-26. **Business request đã được accept có bị hủy khi pause không?** Không; cần completion/cancellation riêng.
-27. **Đâu là khác biệt chính adaptive vs manual?** Adaptive bật/tắt tự động; manual chủ động cấp read demand.
-28. **Mục tiêu của pause reasons là gì?** Tránh một thành phần gỡ pause do thành phần khác yêu cầu.
-29. **Có thể chỉ theo dõi Java heap để biết backlog đầy đủ?** Không, còn direct/native/kernel/decoder state.
-30. **Một giải pháp backpressure hoàn chỉnh cần gì?** Bounded budgets, pause, wakeup/resume, overload handling và đo lường.
+1. **What does `AUTO_READ=true` do?** Netty automatically coordinates new inbound read turns.
+2. **Does `AUTO_READ=false` clear the kernel receive buffer?** No.
+3. **Does `ctx.read()` return a `ByteBuf` directly?** No, it emits an asynchronous outbound read event.
+4. **How do `channel.read()` and `ctx.read()` differ?** Where they start in the outbound pipeline.
+5. **Does one `read()` always return one message?** No.
+6. **What is `channelReadComplete` for?** Signals a read cycle ended; a good place to evaluate further demand.
+7. **When does manual mode need an initial read?** When the Channel becomes active and budget allows.
+8. **Why is a wakeup needed from worker completion?** Avoids hanging after `readComplete` when the queue was full.
+9. **What does hysteresis solve?** Reduces rapid on/off flapping.
+10. **Why is a hard cap still needed after pausing?** Read loops/decoders can still deliver already-buffered frames.
+11. **Does `WriteBufferWaterMark` manage inbound?** No, outbound pending/writability.
+12. **Does `isWritable()==true` prove the business queue has space?** No.
+13. **Why combine global quotas with per-Channel quotas?** Many Channels combined can still overload the JVM.
+14. **How can `CallerRunsPolicy` be dangerous?** Runs blocking worker logic on the EventLoop when the queue is full.
+15. **Does `SimpleChannelInboundHandler<ByteBuf>` auto-release by default?** Yes.
+16. **Should workers re-enable `AutoRead` directly?** No; dispatch back to the Channel EventLoop.
+17. **Can disabling reads during a TLS handshake stall it?** Yes.
+18. **Does parent HTTP/2 `AUTO_READ=false` affect only one stream?** No.
+19. **Does a UDP sender stop automatically when server `AUTO_READ=false`?** No.
+20. **Which direction does read demand travel in the pipeline?** Outbound, from the caller toward head.
+21. **What happens if an outbound handler swallows the `read(ctx)` event?** No demand reaches the transport.
+22. **Is write future success a peer ACK?** No.
+23. **Does `EmbeddedChannel.writeInbound` obey socket `AUTO_READ=false`?** No; it injects objects directly into the pipeline.
+24. **Should an inactive Channel ever be resumed?** No.
+25. **Can `Thread.sleep` substitute for backpressure?** No, it blocks the EventLoop.
+26. **Are already-accepted business requests cancelled on pause?** No; separate completion/cancellation logic is needed.
+27. **What is the core difference between adaptive and manual?** Adaptive toggles automatic reads; manual explicitly issues read demand.
+28. **What is the goal of pause reasons?** Prevents one component from clearing another component's pause.
+29. **Can monitoring Java heap alone reveal the full backlog?** No, direct/native/kernel/decoder state exists too.
+30. **What does a complete backpressure solution require?** Bounded budgets, pausing, wakeup/resume, overload handling, and observability.
 
-**Ghi nhớ:** `AUTO_READ=false` dừng việc Netty tự cấp lượt đọc mới; `ctx.read()` hoặc `channel.read()` chủ động cấp **read demand**, không bảo đảm đúng một message. Để hệ thống ổn định, cần high/low hysteresis, hard cap, bounded executor, một owner điều phối read state, callback completion trả budget và ByteBuf ownership chính xác. Adaptive mode resume bằng `setAutoRead(true)` khi pending giảm; manual mode resume bằng `read()` ở `channelReadComplete` hoặc worker completion. Cả hai phải phối hợp với TCP/TLS/HTTP/2/WebSocket/UDP semantics, EventLoop non-blocking và integration tests với socket thật.
-
-
+**Takeaway:** `AUTO_READ=false` stops Netty from automatically scheduling new reads; `ctx.read()` or `channel.read()` explicitly issues **read demand**, without guaranteeing a one-to-one message ratio. For stability, combine high/low hysteresis, hard caps, bounded executors, a single read-state coordinator, completion callbacks returning budget, and exact `ByteBuf` ownership. Adaptive mode resumes via `setAutoRead(true)` once pending drops; manual mode resumes via `read()` in `channelReadComplete` or worker completion. Both must respect TCP/TLS/HTTP/2/WebSocket/UDP semantics, keep the EventLoop non-blocking, and be verified with real-socket integration tests.

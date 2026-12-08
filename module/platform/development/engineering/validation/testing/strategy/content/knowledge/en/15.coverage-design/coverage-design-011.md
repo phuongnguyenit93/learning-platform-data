@@ -1,646 +1,645 @@
-# Rà soát vùng chưa bao phủ và lý do chấp nhận khoảng trống
+# Reviewing Uncovered Areas and Rationale for Accepting Gaps
 
-Một kế hoạch kiểm thử có thể chứa nhiều kịch bản và vẫn bỏ sót những điều quan trọng. Một hành trình có thể chưa được kiểm tra trên vai trò ít phổ biến; một thay đổi có thể ảnh hưởng đến dữ liệu cũ nhưng bộ hồi quy chỉ dùng dữ liệu mới; một dịch vụ phụ thuộc có thể chưa được thử khi mất kết nối; hoặc một yêu cầu có thể không có bằng chứng cho môi trường mà khách hàng thực sự sử dụng. Vì vậy, thiết kế bao phủ không kết thúc khi nhóm đã viết đủ test case. Nhóm cần thường xuyên rà soát vùng chưa được bao phủ, hiểu nguyên nhân và quyết định rõ khoảng trống nào phải được lấp, khoảng trống nào có thể được chấp nhận trong giới hạn rủi ro.
+A test plan may contain many scenarios and still miss critical things. A journey may remain untested for a less common role; a change may affect legacy data while the regression suite uses only new data; a dependent service may remain untested when disconnected; or a requirement may lack evidence in the environment customers actually use. Therefore, coverage design does not end once the team writes enough test cases. Teams must regularly review uncovered areas, understand root causes, and explicitly decide which gaps must be filled and which can be accepted within risk boundaries.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, rà soát vùng chưa bao phủ là hoạt động đối chiếu mục tiêu, yêu cầu, rủi ro, hành trình và điều kiện kiểm thử với bằng chứng hiện có. Mục tiêu là phát hiện phần thiếu quan trọng trước khi ra quyết định phát hành, đồng thời tránh lãng phí nguồn lực vào các kiểm tra trùng lặp hoặc không tạo thêm giá trị. Mọi khoảng trống được chấp nhận cần có lý do, chủ sở hữu, biện pháp kiểm soát, thời hạn xem xét và người có thẩm quyền quyết định.
+Within **VALIDATION_TESTING_STRATEGY**, reviewing uncovered areas is the activity of comparing objectives, requirements, risks, journeys, and test conditions against available evidence. The aim is to uncover significant omissions before release decisions while avoiding wasted effort on duplicate or zero-value checks. Every accepted gap requires rationale, an owner, compensating controls, a review deadline, and an authorized decision-maker.
 
-## 1. Hiểu bao phủ và khoảng trống bao phủ
+## 1. Understanding Coverage and Coverage Gaps
 
-### Bao phủ là mức độ bằng chứng đáp ứng phạm vi đã xác định
+### Coverage Is the Degree to Which Evidence Satisfies Defined Scope
 
-Bao phủ kiểm thử (test coverage) mô tả phần yêu cầu, rủi ro, chức năng, điều kiện, luồng hoặc cấu trúc đã được kiểm tra bằng một hay nhiều phương pháp. Khái niệm này rộng hơn tỷ lệ dòng mã được thực thi.
+Test coverage describes how thoroughly requirements, risks, features, conditions, flows, or structures have been verified by one or more methods. This concept extends beyond the percentage of executed code lines.
 
-Các góc nhìn bao phủ thường gồm:
+Coverage perspectives typically include:
 
-- **Bao phủ yêu cầu:** yêu cầu và tiêu chí chấp nhận có được liên kết với kiểm thử và kết quả không?
-- **Bao phủ rủi ro:** các rủi ro ưu tiên có kịch bản và bằng chứng kiểm soát phù hợp không?
-- **Bao phủ chức năng:** chức năng, quy tắc nghiệp vụ và trạng thái quan trọng có được kiểm tra không?
-- **Bao phủ hành trình:** người dùng có thể hoàn thành các luồng cốt lõi và nhánh lỗi không?
-- **Bao phủ điều kiện:** các phân vùng dữ liệu, giá trị biên, quyền, trạng thái và kết hợp điều kiện có được xem xét không?
-- **Bao phủ tích hợp:** ranh giới API, database, cache, queue và nhà cung cấp có được xác minh không?
-- **Bao phủ nền tảng:** trình duyệt, thiết bị, hệ điều hành, cấu hình và môi trường được hỗ trợ có được đại diện không?
-- **Bao phủ phi chức năng:** hiệu năng, bảo mật, khả năng tiếp cận, độ tin cậy, chịu lỗi và phục hồi có bằng chứng không?
-- **Bao phủ vận hành:** triển khai, giám sát, rollback, backup, restore và xử lý sự cố có được xác minh không?
+- **Requirement coverage:** are requirements and acceptance criteria linked to tests and results?
+- **Risk coverage:** do prioritized risks have appropriate test scenarios and control evidence?
+- **Feature coverage:** are features, business rules, and critical states tested?
+- **Journey coverage:** can users complete core flows and error branches?
+- **Condition coverage:** are data partitions, boundary values, permissions, states, and condition combinations examined?
+- **Integration coverage:** are API, database, cache, queue, and provider boundaries verified?
+- **Platform coverage:** are supported browsers, devices, OSes, configurations, and environments represented?
+- **Non-functional coverage:** do performance, security, accessibility, reliability, fault tolerance, and recovery have evidence?
+- **Operational coverage:** are deployment, monitoring, rollback, backup, restore, and incident handling verified?
 
-Mỗi góc nhìn trả lời một câu hỏi khác nhau. Một bộ kiểm thử có độ bao phủ dòng mã cao vẫn có thể thiếu kiểm tra quyền, dữ liệu sai, hành trình nhiều dịch vụ hoặc phục hồi sau sự cố. Ngược lại, một hành trình E2E thành công không chứng minh mọi nhánh logic hoặc cấu trúc mã đã được kiểm tra.
+Each perspective answers a different question. A suite with high line coverage may still lack permission checks, bad data handling, cross-service journeys, or incident recovery. Conversely, a passing E2E journey does not prove every logic branch or code structure was tested.
 
-### Khoảng trống bao phủ là phần chưa có bằng chứng đủ tin cậy
+### A Coverage Gap Is an Area Lacking Sufficiently Reliable Evidence
 
-Một khoảng trống bao phủ (coverage gap) tồn tại khi một mục tiêu, điều kiện hoặc rủi ro nằm trong phạm vi cần xác thực nhưng chưa có bằng chứng phù hợp để kết luận. Khoảng trống có thể xuất hiện vì:
+A coverage gap exists when an objective, condition, or risk in validation scope lacks suitable evidence to draw a conclusion. Gaps arise when:
 
-- Chưa có kịch bản kiểm thử.
-- Có kịch bản nhưng chưa được thực thi.
-- Kịch bản đã chạy nhưng không kiểm tra đúng kết quả mong đợi.
-- Môi trường hoặc dữ liệu không đại diện cho điều kiện thực tế.
-- Kết quả không ổn định hoặc không thể truy vết.
-- Một phụ thuộc chưa được kiểm tra hoặc chỉ được mô phỏng.
-- Bằng chứng đã cũ so với phiên bản hiện tại.
-- Phạm vi được kiểm tra nhưng không bao gồm biến thể quan trọng.
+- No test scenario exists.
+- Scenarios exist yet have not been executed.
+- Scenarios ran yet failed to check the right expected outcomes.
+- Environments or data do not represent real-world conditions.
+- Results are unstable or untraceable.
+- A dependency remains untested or is only mocked.
+- Evidence is outdated relative to the current version.
+- Scope was tested yet excluded an important variant.
 
-Không nên xem một mục đã có tên trong test plan là đã được bao phủ. Chỉ tính bằng chứng khi có thể chỉ ra phiên bản, điều kiện, kết quả và liên kết với mục tiêu cần xác minh.
+Do not treat an item listed in a test plan as covered. Count evidence only when you can point to version, conditions, results, and links to the verified objective.
 
-### Phân biệt khoảng trống, lỗi và giới hạn có chủ đích
+### Distinguishing Gaps, Defects, and Intentional Limits
 
-Các trạng thái sau cần được phân biệt:
+The following statuses must be distinguished:
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | How to handle |
 |---|---|---|
-| Chưa được thiết kế | Chưa có phương pháp hoặc kịch bản kiểm tra | Đánh giá rủi ro và bổ sung thiết kế nếu cần |
-| Chưa thực thi | Có kịch bản nhưng chưa chạy trong phiên bản hoặc môi trường liên quan | Lập lịch chạy hoặc ghi rõ lý do chưa chạy |
-| Đã chạy nhưng thiếu oracle | Có thao tác nhưng không xác định được kết quả đúng | Xây dựng tiêu chí và nguồn bằng chứng |
-| Bị chặn | Không thể kiểm tra do thiếu quyền, dữ liệu, môi trường hoặc phụ thuộc | Ghi nguyên nhân, người tháo gỡ và thời hạn |
-| Không đạt | Có bằng chứng cho thấy sản phẩm vi phạm tiêu chí | Tạo lỗi, đánh giá tác động và xử lý |
-| Không áp dụng | Mục không liên quan đến phạm vi hoặc cấu hình đã xác định | Ghi căn cứ loại trừ và người xác nhận |
-| Được chấp nhận có điều kiện | Khoảng trống còn tồn tại nhưng có quyết định chấp nhận rủi ro | Ghi người phê duyệt, kiểm soát bù và ngày hết hạn |
-| Đã bao phủ | Bằng chứng hiện hành đáp ứng tiêu chí đã thống nhất | Lưu liên kết và theo dõi hiệu lực khi có thay đổi |
+| Not designed | No verification method or scenario exists | Assess risk and add design if needed |
+| Not executed | Scenarios exist yet have not run on the relevant version or environment | Schedule execution or document why unrun |
+| Run without oracle | Actions ran without defining what constitutes a right result | Build criteria and evidence sources |
+| Blocked | Cannot test due to missing permissions, data, environment, or dependencies | Record cause, unblocker, and deadline |
+| Failed | Evidence shows the product violates criteria | Log defect, assess impact, and remediate |
+| Not applicable | Item unrelated to defined scope or configuration | Record exclusion rationale and confirmer |
+| Conditionally accepted | Gap remains yet carries a risk-acceptance decision | Record approver, compensating controls, and expiration date |
+| Covered | Current evidence meets agreed criteria | Save links and monitor validity on changes |
 
-Một mục bị chặn không tự động trở thành không áp dụng. Một mục chưa được kiểm tra cũng không thể được đánh dấu đạt chỉ vì chưa ghi nhận lỗi. Việc phân loại rõ giúp báo cáo phản ánh đúng tình trạng.
+A blocked item does not automatically become not applicable. An untested item cannot be marked passed merely because no bug was logged. Clear classification keeps reporting accurate.
 
-## 2. Xác định phạm vi dùng để rà soát
+## 2. Defining Scope for Reviews
 
-### Thiết lập đường cơ sở bao phủ
+### Establishing a Coverage Baseline
 
-Trước khi tìm khoảng trống, nhóm cần xác định phiên bản và phạm vi đang đánh giá:
+Before hunting for gaps, determine the version and scope under evaluation:
 
-- Phiên bản sản phẩm, commit hoặc build.
-- Môi trường và cấu hình.
-- Yêu cầu, hành trình và nhóm người dùng nằm trong phạm vi.
-- Rủi ro và tiêu chí chất lượng cần xác minh.
-- Nền tảng, thiết bị và tích hợp được hỗ trợ.
-- Thay đổi kể từ lần đánh giá trước.
-- Các điều kiện hoặc thành phần được loại trừ có chủ đích.
+- Product version, commit, or build.
+- Environment and configuration.
+- In-scope requirements, journeys, and user groups.
+- Risks and quality criteria requiring verification.
+- Supported platforms, devices, and integrations.
+- Changes since the previous review.
+- Intentionally excluded conditions or components.
 
-Nếu phạm vi không rõ, tỷ lệ bao phủ không có mẫu số đáng tin cậy. Ví dụ, báo cáo “90% yêu cầu đã được kiểm tra” không có ý nghĩa nếu nhóm chưa xác định 10% còn lại là yêu cầu nào, có quan trọng hay không và vì sao bị loại.
+If scope is unclear, coverage percentages lack a credible denominator. For instance, reporting "90% of requirements tested" means little if the team does not know what the remaining 10% are, how critical they are, and why they were omitted.
 
-### Xác định nguồn tham chiếu có thẩm quyền
+### Identifying Authoritative Reference Sources
 
-Việc rà soát cần đối chiếu với các nguồn đã được thống nhất, chẳng hạn:
+Reviews should cross-check against agreed sources, such as:
 
-- Yêu cầu và tiêu chí chấp nhận được phê duyệt.
-- Danh mục rủi ro và quyết định xử lý rủi ro.
-- Bản đồ hành trình và mô hình vai trò.
-- Kiến trúc, sơ đồ phụ thuộc và hợp đồng tích hợp.
-- Ma trận nền tảng hoặc cấu hình được hỗ trợ.
-- Tiêu chí phi chức năng, SLI/SLO và yêu cầu phục hồi.
-- Chính sách bảo mật, quyền riêng tư và nghĩa vụ liên quan.
-- Quyết định thay đổi và ghi nhận sự cố.
+- Approved requirements and acceptance criteria.
+- Risk registers and risk-handling decisions.
+- Journey maps and role models.
+- Architecture, dependency diagrams, and integration contracts.
+- Supported platform or configuration matrices.
+- Non-functional criteria, SLIs/SLOs, and recovery requirements.
+- Security, privacy policies, and relevant obligations.
+- Change decisions and incident records.
 
-Nếu hai nguồn mâu thuẫn, cần xác định nguồn nào có thẩm quyền và ai chịu trách nhiệm giải quyết. Không tự chọn nguồn thuận tiện để làm tỷ lệ bao phủ đẹp hơn.
+If two sources conflict, clarify which holds authority and who resolves it. Never cherry-pick a convenient source to make coverage rates look better.
 
-### Chọn đơn vị đo phù hợp
+### Choosing Appropriate Measurement Units
 
-Tùy góc nhìn, đơn vị bao phủ có thể là yêu cầu, rủi ro, hành trình, quy tắc, trạng thái, điều kiện, API, nền tảng hoặc nhánh mã. Cần ghi rõ đơn vị và cách tính.
+Depending on perspective, coverage units may be requirements, risks, journeys, rules, states, conditions, APIs, platforms, or code branches. Clearly specify units and formulas.
 
-Ví dụ:
+Examples:
 
-- Bao phủ yêu cầu: số yêu cầu có bằng chứng hợp lệ trên tổng số yêu cầu trong phạm vi.
-- Bao phủ rủi ro: số rủi ro ưu tiên có biện pháp và bằng chứng đã xác minh trên tổng số rủi ro ưu tiên.
-- Bao phủ hành trình: số hành trình trọng yếu có kết quả kiểm tra đạt trên tổng số hành trình cần kiểm tra.
-- Bao phủ nền tảng: số cấu hình được hỗ trợ đã xác minh trên tổng số cấu hình trong ma trận.
-- Bao phủ nhánh: số nhánh được thực thi trên tổng số nhánh được công cụ ghi nhận.
+- Requirement coverage: requirements with valid evidence divided by total in-scope requirements.
+- Risk coverage: prioritized risks with verified controls and evidence divided by total prioritized risks.
+- Journey coverage: critical journeys with passing checks divided by total journeys to test.
+- Platform coverage: supported configurations verified divided by total configurations in the matrix.
+- Branch coverage: executed branches divided by total tool-recorded branches.
 
-Các tỷ lệ này không thể cộng hoặc so sánh trực tiếp nếu đơn vị, phạm vi và tiêu chí khác nhau.
+These rates cannot be summed or compared directly if units, scopes, and criteria differ.
 
-## 3. Rà soát bao phủ theo yêu cầu và mục tiêu nghiệp vụ
+## 3. Reviewing Coverage by Requirements and Business Objectives
 
-### Truy vết từ yêu cầu đến bằng chứng
+### Tracing from Requirements to Evidence
 
-Một ma trận truy vết giúp xác định yêu cầu nào có kiểm thử, kết quả và phiên bản liên quan. Ví dụ:
+A traceability matrix identifies which requirements have tests, results, and associated versions. Example:
 
-| ID | Yêu cầu hoặc mục tiêu | Rủi ro | Kịch bản | Kết quả và bằng chứng | Trạng thái |
+| ID | Requirement or objective | Risk | Scenario | Results and evidence | Status |
 |---|---|---|---|---|---|
-| REQ-01 | Người dùng có thể đăng nhập | Tài khoản hợp lệ bị từ chối | TC-LOGIN-01 | Kết quả build hiện tại và log xác thực | Đã bao phủ |
-| REQ-02 | Thành viên chỉ xem dữ liệu tenant mình | Lộ dữ liệu chéo tenant | TC-AUTHZ-07 | Request, response và kiểm tra quyền | Đã bao phủ |
-| REQ-03 | Giao dịch không bị ghi nhận trùng | Retry tạo tác dụng phụ lặp | Chưa có | Chưa có bằng chứng | Khoảng trống |
-| REQ-04 | Báo cáo hoàn tất trong thời hạn | Worker xử lý quá chậm | TC-REPORT-04 | Đã chạy ở tải thấp, chưa có tải cao | Bao phủ một phần |
+| REQ-01 | Users can log in | Valid accounts rejected | TC-LOGIN-01 | Current build result and auth logs | Covered |
+| REQ-02 | Members view only own tenant data | Cross-tenant data exposure | TC-AUTHZ-07 | Requests, responses, and permission checks | Covered |
+| REQ-03 | Transactions are not double-recorded | Retries cause duplicate side effects | None yet | No evidence yet | Gap |
+| REQ-04 | Reports finish within deadline | Workers process too slowly | TC-REPORT-04 | Run at low load, not yet at high load | Partially covered |
 
-Ma trận cần liên kết đến bằng chứng có thể kiểm tra, không chỉ ghi mã test case. Với mục tiêu quan trọng, lưu kết quả chạy, phiên bản, môi trường, dữ liệu, log hoặc trace phù hợp.
+Matrices must link to inspectable evidence, not just test case IDs. For key objectives, retain run outcomes, versions, environments, data, logs, or traces as appropriate.
 
-### Kiểm tra tiêu chí chấp nhận và nhánh ngoại lệ
+### Checking Acceptance Criteria and Exception Branches
 
-Một yêu cầu có thể có nhiều điều kiện. Ví dụ, “quản trị viên mời được thành viên” cần xem xét địa chỉ hợp lệ, địa chỉ đã tồn tại, lời mời hết hạn, người nhận đã là thành viên, quản trị viên mất quyền và dịch vụ email không sẵn sàng.
+One requirement can span many conditions. For example, "admin can invite members" must consider valid addresses, existing addresses, expired invites, recipients who are already members, admin losing permissions, and unavailable email services.
 
-Rà soát cần hỏi:
+Reviews should ask:
 
-- Mỗi tiêu chí chấp nhận đã có cách xác minh chưa?
-- Có điều kiện trước và trạng thái sau rõ ràng không?
-- Nhánh từ chối và ngoại lệ đã được xem xét chưa?
-- Có trường hợp biên hoặc kết hợp điều kiện quan trọng không?
-- Kết quả mong đợi có thể quan sát và phân biệt được không?
-- Tiêu chí có còn phù hợp với phiên bản hiện tại không?
+- Does every acceptance criterion have a verification method?
+- Are preconditions and postconditions clear?
+- Have rejection and exception branches been considered?
+- Are there boundary cases or important condition combinations?
+- Are expected outcomes observable and distinguishable?
+- Do criteria still fit the current version?
 
-Một yêu cầu chỉ có kiểm thử happy path thường chưa được bao phủ đầy đủ nếu nhánh lỗi có thể gây hậu quả đáng kể.
+A requirement tested only along its happy path is usually under-covered if error branches carry significant consequences.
 
-### Kiểm tra mục tiêu nghiệp vụ có được đo
+### Checking Whether Business Objectives Are Measured
 
-Không phải mọi mục tiêu nghiệp vụ đều chuyển thành một test case chức năng. Ví dụ, giảm thời gian hoàn thành công việc có thể cần thử nghiệm với người dùng, đo thời gian tác vụ hoặc phân tích hành vi. Tăng tỷ lệ chuyển đổi có thể cần dữ liệu thực nghiệm hoặc phân tích sản phẩm sau phát hành.
+Not every business goal turns into a functional test case. For instance, reducing task completion time may require user testing, task timing, or behavioral analytics. Increasing conversion rates may need empirical data or post-release product analytics.
 
-Hãy phân biệt bằng chứng kiểm thử kỹ thuật với bằng chứng xác nhận giá trị. Nếu mục tiêu chưa thể xác minh trước phát hành, ghi rõ phương pháp đo sau phát hành, ngưỡng xem xét và người theo dõi.
+Distinguish technical test evidence from value-validation evidence. If a goal cannot be verified pre-release, document post-release measurement methods, review thresholds, and monitors.
 
-## 4. Rà soát bao phủ theo rủi ro
+## 4. Reviewing Coverage by Risk
 
-### Đối chiếu mức rủi ro với độ sâu bằng chứng
+### Matching Risk Level to Evidence Depth
 
-Rủi ro cao cần bằng chứng mạnh hơn và thường cần nhiều góc nhìn. Rà soát nên xem:
+High risks require stronger evidence and often multiple perspectives. Reviews should examine:
 
-- Rủi ro có được mô tả bằng nguyên nhân, sự kiện và hậu quả không?
-- Mức khả năng xảy ra và tác động có căn cứ không?
-- Có biện pháp kiểm soát và chủ sở hữu không?
-- Kịch bản có kiểm tra đúng nguyên nhân hoặc hậu quả không?
-- Bằng chứng có đại diện cho môi trường và dữ liệu liên quan không?
-- Có kiểm tra phục hồi hoặc tác dụng phụ khi cần không?
-- Rủi ro còn lại đã được người có thẩm quyền xem xét chưa?
+- Is the risk described by cause, event, and consequence?
+- Are likelihood and impact justified?
+- Do controls and an owner exist?
+- Do scenarios test the actual cause or consequence?
+- Is evidence representative of relevant environments and data?
+- Are recovery or side effects tested where needed?
+- Has an authorized person reviewed residual risk?
 
-Không nên dùng số lượng test case làm đại diện cho mức bao phủ rủi ro. Một rủi ro nghiêm trọng có thể chỉ cần một số kịch bản được thiết kế tốt nhưng phải kiểm tra đúng điều kiện, oracle và trạng thái cuối.
+Do not use test case counts as a proxy for risk coverage. One severe risk might need only a few well-crafted scenarios, provided they test the right conditions, oracles, and final states.
 
-### Tìm rủi ro không có bằng chứng
+### Finding Unbacked Risks
 
-Tạo danh sách rủi ro ưu tiên rồi nối từng mục với kịch bản và kết quả. Các mục không có liên kết cần được xem xét riêng. Đặc biệt chú ý:
+Build a prioritized risk list and link each item to scenarios and results. Unlinked items require dedicated inspection. Pay particular attention to:
 
-- Rủi ro về quyền truy cập, phân tách tenant và dữ liệu nhạy cảm.
-- Rủi ro mất, sai hoặc nhân đôi giao dịch.
-- Rủi ro từ dịch vụ bên ngoài và thành phần do nhóm khác sở hữu.
-- Rủi ro đồng bộ, retry, sự kiện trùng và trạng thái bất đồng bộ.
-- Rủi ro hiệu năng, tải, cạn tài nguyên và lỗi dây chuyền.
-- Rủi ro backup, restore, failover và phục hồi.
-- Rủi ro triển khai, migration, rollback và cấu hình.
+- Risks around access control, tenant isolation, and sensitive data.
+- Risks of lost, wrong, or duplicated transactions.
+- Risks from external services and components owned by other teams.
+- Risks around synchronization, retries, duplicate events, and async states.
+- Risks around performance, load, resource exhaustion, and cascading failures.
+- Risks around backups, restores, failover, and recovery.
+- Risks around deployment, migrations, rollbacks, and configuration.
 
-Nếu rủi ro không được kiểm tra trực tiếp, hãy xác định liệu có biện pháp kiểm soát khác tạo bằng chứng đủ mạnh hay không. Ví dụ, một kiểm soát quyền có thể được xác minh bằng review thiết kế, kiểm thử API và kiểm tra cấu hình; chỉ một bài kiểm tra giao diện thường không đủ.
+If a risk is not tested directly, check whether other controls provide strong enough evidence. For example, an authorization control may be verified via design review, API tests, and config checks; a UI test alone is rarely sufficient.
 
-### Đánh giá mức độ mới và hiệu lực của bằng chứng
+### Assessing Evidence Freshness and Validity
 
-Bằng chứng cũ có thể không còn áp dụng sau khi thay đổi mã, schema, nhà cung cấp, cấu hình hoặc hành trình. Với mỗi bằng chứng, xem xét:
+Old evidence may stop applying after code, schema, provider, configuration, or journey changes. For each piece of evidence, check:
 
-- Được tạo trên phiên bản nào?
-- Điều kiện và môi trường có tương đương phiên bản hiện tại không?
-- Phần liên quan đã thay đổi kể từ lần chạy chưa?
-- Có lỗi hoặc sự cố mới làm giả định cũ không còn đúng không?
-- Có thể tái sử dụng kết quả hay cần chạy lại?
-- Người sở hữu đã xác nhận tính phù hợp chưa?
+- Which version produced it?
+- Are conditions and environments equivalent to the current version?
+- Have related parts changed since that run?
+- Have new bugs or incidents invalidated old assumptions?
+- Can results be reused, or must tests re-run?
+- Has the owner confirmed fitness?
 
-Không đánh dấu đã bao phủ chỉ vì test case tồn tại trong repository. Cần biết nó đã chạy khi nào và kết quả có còn đại diện không.
+Do not mark an item covered just because a test case exists in the repository. Know when it ran and whether results still represent current behavior.
 
-## 5. Rà soát bao phủ theo hành trình và vai trò
+## 5. Reviewing Coverage by Journey and Role
 
-### Kiểm tra đường đi chính và các nhánh quan trọng
+### Checking Main Paths and Critical Branches
 
-Với từng hành trình, đối chiếu:
+For each journey, cross-check:
 
-- Điểm bắt đầu và điều kiện trước.
-- Các bước nghiệp vụ và chuyển trạng thái.
-- Điểm tích hợp và phụ thuộc.
-- Điều kiện thành công.
-- Nhánh lỗi, timeout, retry và hủy.
-- Tác dụng phụ đồng bộ và bất đồng bộ.
-- Trạng thái cuối và khả năng tiếp tục.
+- Starting points and preconditions.
+- Business steps and state transitions.
+- Integration points and dependencies.
+- Success conditions.
+- Error, timeout, retry, and cancellation branches.
+- Synchronous and asynchronous side effects.
+- Final state and resumability.
 
-Một hành trình có thể được kiểm tra từ đầu đến cuối nhưng vẫn thiếu nhánh thu hồi quyền, mất kết nối hoặc sự kiện đến muộn. Hãy chọn nhánh theo hậu quả và khả năng xảy ra, không cố tạo mọi kết hợp không có giá trị.
+A journey can be tested end-to-end yet still omit permission revocation, lost connections, or late events. Choose branches by consequence and likelihood rather than creating every zero-value combination.
 
-### Rà soát ma trận vai trò và quyền
+### Reviewing Role and Permission Matrices
 
-Một hành trình thường thay đổi theo danh tính, vai trò và tenant. Hãy đối chiếu:
+A journey often behaves differently across identities, roles, and tenants. Cross-check:
 
-- Người chưa đăng nhập.
-- Người dùng thông thường.
-- Quản trị viên.
-- Người phê duyệt hoặc người có quyền đặc biệt.
-- Tài khoản bị khóa, hết hạn hoặc thu hồi quyền.
-- Người dùng thuộc tenant hoặc tổ chức khác.
+- Unauthenticated users.
+- Standard users.
+- Administrators.
+- Approvers or privileged roles.
+- Locked, expired, or revoked accounts.
+- Users from other tenants or organizations.
 
-Kiểm tra cả hành động được phép và bị từ chối. Các khoảng trống về phân tách tenant, quyền quản trị và dữ liệu nhạy cảm cần được ưu tiên vì hậu quả có thể lớn ngay cả khi số người bị ảnh hưởng nhỏ.
+Check both allowed and denied actions. Gaps in tenant isolation, admin privileges, and sensitive data deserve priority because impact can be severe even when few users are affected.
 
-### Kiểm tra tác dụng phụ và trạng thái cuối
+### Checking Side Effects and Final States
 
-Đối với hành trình có tác dụng phụ, hãy xác minh không chỉ trạng thái giao diện mà còn:
+For journeys with side effects, verify not just UI status but also:
 
-- Bản ghi nghiệp vụ có được tạo hoặc cập nhật đúng không?
-- Có sự kiện hoặc thông điệp nào cần phát không?
-- Email, SMS, hóa đơn hoặc giao dịch có được tạo đúng người nhận và số lần không?
-- Có cập nhật cache, search index hoặc hệ thống phụ thuộc không?
-- Audit log có ghi đúng actor, tài nguyên và thời điểm không?
-- Có tác dụng phụ không mong muốn khi giao dịch bị từ chối không?
+- Were business records created or updated accurately?
+- Were required events or messages emitted?
+- Were emails, SMS, invoices, or transactions created for the right recipients and counts?
+- Were caches, search indexes, or dependent systems updated?
+- Did audit logs capture accurate actors, resources, and timestamps?
+- Were unwanted side effects avoided when transactions were rejected?
 
-Một khoảng trống phổ biến là kiểm tra kết quả chính nhưng không kiểm tra tác dụng phụ. Ví dụ, đơn hàng hiển thị đã tạo nhưng tồn kho không được trừ hoặc email xác nhận gửi hai lần.
+A common gap is verifying primary outputs without checking side effects—for example, the UI shows an order created while inventory remained unreserved or two confirmation emails went out.
 
-## 6. Rà soát bao phủ theo dữ liệu, điều kiện và nền tảng
+## 6. Reviewing Coverage by Data, Conditions, and Platforms
 
-### Phân vùng dữ liệu và giá trị biên
+### Data Partitions and Boundary Values
 
-Với mỗi trường hoặc quy tắc quan trọng, kiểm tra xem các phân vùng tương đương và giá trị biên đã được đại diện chưa:
+For each critical field or rule, verify equivalence partitions and boundaries are represented:
 
-- Giá trị hợp lệ thông thường.
-- Giá trị nhỏ nhất và lớn nhất.
-- Giá trị ngay dưới hoặc trên ngưỡng.
-- Trường thiếu, null, rỗng hoặc sai định dạng.
-- Dữ liệu trùng hoặc xung đột.
-- Chuỗi dài, ký tự đặc biệt, Unicode và dữ liệu không tin cậy.
-- Trạng thái cũ hoặc dữ liệu được tạo bởi phiên bản trước.
+- Normal valid values.
+- Minimum and maximum values.
+- Values immediately below or above thresholds.
+- Missing, null, empty, or malformed fields.
+- Duplicate or conflicting data.
+- Long strings, special characters, Unicode, and untrusted inputs.
+- Legacy states or data created by previous versions.
 
-Không cần kiểm tra mọi giá trị có thể. Cần chứng minh nhóm đã chọn trường hợp dựa trên quy tắc và rủi ro, đồng thời không bỏ qua miền dữ liệu có thể làm thay đổi kết quả.
+Testing every possible value is unnecessary. Prove the team chose cases based on rules and risk without omitting data domains that alter outcomes.
 
-### Kiểm tra kết hợp điều kiện
+### Checking Condition Combinations
 
-Nhiều lỗi chỉ xuất hiện khi các điều kiện kết hợp, ví dụ vai trò quản trị + tenant đã bị khóa + phiên cũ; hoặc thanh toán timeout + webhook đến trễ + người dùng gửi lại request.
+Many defects occur only when conditions combine—for instance, admin role + suspended tenant + old session; or payment timeout + late webhook + user retry.
 
-Có thể dùng pairwise hoặc kỹ thuật chọn tổ hợp để giảm số trường hợp, nhưng phải xem xét các điều kiện có tương tác đặc biệt. Pairwise không bảo đảm bao phủ mọi lỗi phụ thuộc ba hoặc nhiều điều kiện. Với rủi ro cao, cần thêm tổ hợp có chủ đích dựa trên kiến trúc và lịch sử sự cố.
+Pairwise or combinatorial techniques can reduce case counts, yet examine conditions with special interactions. Pairwise does not guarantee catching defects requiring three or more conditions. For high risk, add targeted combinations grounded in architecture and incident history.
 
-### Kiểm tra nền tảng và cấu hình được hỗ trợ
+### Checking Supported Platforms and Configurations
 
-Ma trận nền tảng có thể gồm trình duyệt, phiên bản hệ điều hành, thiết bị, độ phân giải, mạng, vùng địa lý hoặc cấu hình triển khai. Rà soát xem:
+Platform matrices may span browsers, OS versions, devices, resolutions, networks, geographies, or deployment configs. Review:
 
-- Mỗi nền tảng được hỗ trợ có bằng chứng tương ứng không?
-- Có nhóm nền tảng nào chỉ được thử trên môi trường mô phỏng không?
-- Phiên bản cũ còn được hỗ trợ có được kiểm tra không?
-- Có khác biệt về cookie, lưu trữ, phông chữ, timezone hoặc quyền thiết bị không?
-- Có thiết bị hoặc mạng hạn chế ảnh hưởng đến hành trình không?
+- Does every supported platform have corresponding evidence?
+- Are any platform groups tested solely on emulators?
+- Are older supported versions tested?
+- Are there differences in cookies, storage, fonts, time zones, or device permissions?
+- Do constrained devices or networks disrupt journeys?
 
-Nếu dùng chiến lược lấy mẫu, ghi rõ cơ sở chọn cấu hình đại diện và những khác biệt chưa được xác minh. Không tuyên bố hỗ trợ một nền tảng chỉ vì ứng dụng đã mở được trên đó.
+When using sampling strategies, document selection rationales and unverified differences. Never claim support for a platform merely because the app opened on it.
 
-## 7. Rà soát bao phủ phi chức năng và vận hành
+## 7. Reviewing Non-Functional and Operational Coverage
 
-### Hiệu năng và khả năng mở rộng
+### Performance and Scalability
 
-Đối chiếu yêu cầu tải với bằng chứng:
+Compare load requirements against evidence:
 
-- Lưu lượng bình thường, cao điểm và đột biến.
-- Độ trễ p50, p95, p99 và tỷ lệ timeout.
-- Số người dùng đồng thời và số giao dịch.
-- Thời gian xử lý queue và tuổi thông điệp.
-- Tài nguyên CPU, bộ nhớ, kết nối và I/O.
-- Hành vi khi một phụ thuộc chậm hoặc giới hạn tần suất.
-- Khả năng mở rộng và thời gian bổ sung năng lực.
+- Normal, peak, and spike traffic.
+- p50, p95, p99 latencies and timeout rates.
+- Concurrent users and transaction rates.
+- Queue processing times and message ages.
+- CPU, memory, connection, and I/O resources.
+- Behavior when a dependency slows down or rate-limits.
+- Scaling capacity and time to provision capacity.
 
-Một bài test tải nhỏ không đủ chứng minh hệ thống đáp ứng mục tiêu tải cao. Nếu tải production chưa thể mô phỏng, ghi rõ phạm vi đã thử và kế hoạch xác minh bổ sung.
+A small load test does not prove the system handles high-load targets. If production load cannot be simulated, state tested scope and plans for supplementary verification.
 
-### Bảo mật và quyền riêng tư
+### Security and Privacy
 
-Rà soát khoảng trống liên quan đến:
+Review gaps related to:
 
-- Xác thực, phân quyền và phân tách tenant.
-- Quản lý secret, token và khóa.
-- Mã hóa dữ liệu khi truyền và khi lưu.
-- Xử lý đầu vào không tin cậy.
-- Lộ dữ liệu trong log, trace, cache hoặc queue.
-- Kiểm soát truy cập vào backup và môi trường thử nghiệm.
-- Vòng đời lưu giữ và xóa dữ liệu.
-- Kiểm tra phụ thuộc và thành phần bên thứ ba.
+- Authentication, authorization, and tenant isolation.
+- Secrets, tokens, and key management.
+- Data encryption in transit and at rest.
+- Untrusted input handling.
+- Data exposure in logs, traces, caches, or queues.
+- Access controls for backups and test environments.
+- Data retention and deletion lifecycles.
+- Dependency and third-party component checks.
 
-Không chấp nhận một khoảng trống nghiêm trọng chỉ vì tỷ lệ bao phủ tổng thể cao. Các yêu cầu bảo mật, quyền riêng tư hoặc nghĩa vụ pháp lý cần được chuyển đến người có chuyên môn và thẩm quyền theo quy trình áp dụng.
+Do not accept a severe gap just because overall coverage is high. Security, privacy, or legal obligations must escalate to qualified specialists and authorities per process.
 
-### Chịu lỗi, phục hồi và độ sẵn sàng
+### Fault Tolerance, Recovery, and Availability
 
-Đối chiếu bằng chứng về:
+Cross-check evidence for:
 
-- Failover của ứng dụng, database hoặc broker.
-- Backup và restore có xác minh dữ liệu.
-- RTO/RPO được đo trong diễn tập.
-- Retry, idempotency, circuit breaker và degraded mode.
-- Khôi phục worker, queue và outbox.
-- Đối soát trạng thái sau gián đoạn.
-- Synthetic monitoring và hành trình có ý nghĩa với người dùng.
-- Cảnh báo, runbook và trách nhiệm trực vận hành.
+- Application, database, or broker failover.
+- Backups and restores with data verification.
+- Measured RTO/RPO during drills.
+- Retries, idempotency, circuit breakers, and degraded modes.
+- Worker, queue, and outbox recovery.
+- State reconciliation after disruptions.
+- Synthetic monitoring and user-meaningful journeys.
+- Alerts, runbooks, and on-call responsibilities.
 
-Một tài liệu mô tả kế hoạch DR chưa phải bằng chứng rằng tổ chức có thể thực hiện được kế hoạch đó. Cần diễn tập hoặc kiểm tra thực tế phù hợp.
+A written DR plan document is not proof the organization can execute it. Drills or suitable practical verification are needed.
 
-### Khả năng tiếp cận, tương thích và khả năng sử dụng
+### Accessibility, Compatibility, and Usability
 
-Với sản phẩm có giao diện, xem xét:
+For products with user interfaces, examine:
 
-- Điều hướng bằng bàn phím và công nghệ hỗ trợ.
-- Nhãn, thông báo lỗi và trạng thái có thể nhận biết.
-- Tương phản, phóng to và bố cục phù hợp.
-- Hành vi trên trình duyệt và thiết bị được hỗ trợ.
-- Ngôn ngữ, định dạng ngày giờ và tiền tệ.
-- Khả năng hoàn thành tác vụ của người dùng mục tiêu.
+- Keyboard navigation and assistive technologies.
+- Perceivable labels, error messages, and states.
+- Contrast, zoom, and layout suitability.
+- Behavior across supported browsers and devices.
+- Language, date/time, and currency formatting.
+- Target users' ability to complete tasks.
 
-Kiểm tra tự động có thể phát hiện một số vấn đề nhưng không thay thế đánh giá thủ công và thử nghiệm với người dùng đại diện khi cần.
+Automated checks catch some issues yet do not replace manual evaluation and testing with representative users where needed.
 
-## 8. Phân loại nguyên nhân của khoảng trống
+## 8. Classifying Root Causes of Gaps
 
-### Khoảng trống do thiết kế
+### Design Gaps
 
-Nhóm chưa nhận diện mục tiêu, rủi ro hoặc điều kiện cần kiểm tra. Ví dụ, test plan chỉ mô tả luồng thành công và bỏ qua trạng thái hủy.
+The team has not identified objectives, risks, or conditions requiring verification. For instance, a test plan describes only happy paths and omits cancellation states.
 
-Cách xử lý: quay lại yêu cầu, hành trình và rủi ro; bổ sung câu hỏi xác thực, tiêu chí và phương pháp kiểm tra.
+How to handle: revisit requirements, journeys, and risks; add validation questions, criteria, and test methods.
 
-### Khoảng trống do thực thi
+### Execution Gaps
 
-Kịch bản đã có nhưng chưa chạy, chạy sai phiên bản hoặc bị bỏ qua do thời gian. Ví dụ, bài kiểm thử tích hợp bị tắt vì môi trường không ổn định.
+Scenarios exist yet did not run, ran on the wrong version, or were skipped due to time constraints. For example, integration tests were disabled due to environment instability.
 
-Cách xử lý: xác định điều kiện chạy lại, sửa môi trường, lập lịch và ghi rõ rủi ro trong thời gian chưa có bằng chứng. Không xem việc test bị skip là pass.
+How to handle: define rerun conditions, fix environments, schedule runs, and note risks while evidence is absent. Never treat skipped tests as passed.
 
-### Khoảng trống do môi trường hoặc phụ thuộc
+### Environment or Dependency Gaps
 
-Nhóm không có sandbox, quyền, dữ liệu hoặc thành phần đại diện. Ví dụ, nhà cung cấp bên ngoài không cung cấp môi trường thử nghiệm cho một luồng đặc biệt.
+The team lacks sandboxes, permissions, data, or representative components. For example, an external provider offers no test environment for a specific flow.
 
-Cách xử lý có thể gồm contract test, simulator, test double, xác nhận của nhà cung cấp, thử nghiệm có kiểm soát hoặc kế hoạch xác minh sau phát hành. Ghi rõ hành vi nào vẫn chưa được kiểm chứng.
+How to handle: options include contract tests, simulators, test doubles, vendor confirmations, controlled experiments, or post-release verification plans. State clearly which behaviors remain unverified.
 
-### Khoảng trống do khả năng quan sát
+### Observability Gaps
 
-Hành trình có thể chạy nhưng không có oracle hoặc tín hiệu đủ để biết trạng thái cuối. Ví dụ, API trả về tiếp nhận nhưng không thể xác định worker đã hoàn tất hay chưa.
+Journeys can run yet lack oracles or signals sufficient to confirm final state. For example, an API returns accepted without a way to tell whether the worker finished.
 
-Cách xử lý: bổ sung trạng thái nghiệp vụ, correlation ID, metric, log, trace hoặc giao diện kiểm tra được phê duyệt.
+How to handle: add business states, correlation IDs, metrics, logs, traces, or approved inspection interfaces.
 
-### Khoảng trống do dữ liệu hoặc tổ hợp điều kiện
+### Data or Combination Gaps
 
-Dữ liệu không đại diện, thiếu dữ liệu biên hoặc không thể tạo trạng thái cần thiết. Ví dụ, không có tài khoản đã hết hạn quyền hoặc dữ liệu đủ lớn để kiểm tra phân trang.
+Data is unrepresentative, lacks boundary values, or cannot establish required states. For instance, lacking accounts with expired permissions or datasets large enough to test pagination.
 
-Cách xử lý: tạo fixture tổng hợp, công cụ seed dữ liệu, dữ liệu đã khử định danh hoặc chiến lược chọn tổ hợp theo rủi ro.
+How to handle: build synthetic fixtures, data-seeding tools, anonymized datasets, or risk-based combination strategies.
 
-### Khoảng trống do thay đổi và lỗi thời
+### Change and Staleness Gaps
 
-Bằng chứng không còn khớp với phiên bản, hợp đồng hoặc cấu hình hiện tại. Ví dụ, API đã thay đổi nhưng contract test chưa được cập nhật.
+Evidence no longer matches current versions, contracts, or configs. For example, an API changed while contract tests remained un-updated.
 
-Cách xử lý: đánh giá tác động thay đổi, cập nhật truy vết, chạy lại kiểm thử liên quan và lưu kết quả mới.
+How to handle: run change impact analysis, update traceability, re-run affected tests, and store fresh results.
 
-### Khoảng trống do nguồn lực hoặc thời gian
+### Resource or Time Gaps
 
-Nhóm chưa thể kiểm tra mọi trường hợp trong cửa sổ phát hành. Đây là lý do cần minh bạch, nhưng tự nó không chứng minh khoảng trống có thể chấp nhận.
+The team could not test all cases within the release window. This calls for transparency, yet does not by itself justify accepting a gap.
 
-Cách xử lý: ưu tiên theo rủi ro, cân nhắc kiểm soát bù, chuyển thời điểm phát hành nếu cần hoặc xin quyết định chấp nhận rủi ro đúng thẩm quyền.
+How to handle: prioritize by risk, consider compensating controls, shift release timing if needed, or obtain risk-acceptance decisions from proper authority.
 
-## 9. Quyết định lấp đầy, loại trừ hay chấp nhận khoảng trống
+## 9. Deciding Whether to Fill, Exclude, or Accept a Gap
 
-### Lấp đầy khoảng trống
+### Filling Gaps
 
-Cần bổ sung kiểm thử hoặc bằng chứng khi:
+Additional testing or evidence is required when:
 
-- Mục tiêu quan trọng chưa có cách xác minh.
-- Rủi ro cao chưa có kiểm soát được kiểm chứng.
-- Một nhánh có thể gây mất dữ liệu, lộ dữ liệu hoặc tác dụng phụ sai.
-- Bằng chứng hiện tại không đại diện cho phiên bản hoặc môi trường.
-- Một sự cố mới cho thấy giả định trước đây không đúng.
-- Tiêu chí bắt buộc chưa được xác nhận.
+- Critical objectives lack verification.
+- High risks lack verified controls.
+- A branch could cause data loss, data exposure, or wrong side effects.
+- Current evidence does not represent the version or environment.
+- A recent incident shows prior assumptions were false.
+- Mandatory criteria remain unverified.
 
-Biện pháp có thể là thêm test case, kiểm thử hợp đồng, thử nghiệm người dùng, phân tích tĩnh, diễn tập phục hồi, kiểm tra bảo mật hoặc bổ sung quan sát.
+Actions include adding test cases, contract tests, user testing, static analysis, recovery drills, security checks, or improved observability.
 
-### Loại trừ có căn cứ
+### Justified Exclusion
 
-Một mục có thể được đánh dấu không áp dụng khi nằm ngoài phạm vi được hỗ trợ hoặc không liên quan đến kiến trúc và hành trình đang đánh giá. Ví dụ, kiểm thử trên một hệ điều hành không được hỗ trợ có thể không nằm trong ma trận phát hành.
+An item can be marked not applicable when it falls outside supported scope or is irrelevant to the architecture and journeys under assessment. For instance, testing on an unsupported OS sits outside the release matrix.
 
-Quyết định loại trừ cần ghi:
+Exclusion decisions must record:
 
-- Mục hoặc điều kiện được loại trừ.
-- Phạm vi và giả định làm căn cứ.
-- Nguồn xác nhận phạm vi hỗ trợ.
-- Tác động nếu giả định thay đổi.
-- Người xác nhận.
+- Excluded item or condition.
+- Scope and supporting assumptions.
+- Source confirming supported scope.
+- Impact if assumptions change.
+- Confirmer.
 
-Không dùng nhãn không áp dụng để che giấu việc thiếu môi trường hoặc chưa có thời gian kiểm thử.
+Never use the "not applicable" label to mask missing environments or lack of testing time.
 
-### Chấp nhận khoảng trống có điều kiện
+### Conditional Gap Acceptance
 
-Có thể cân nhắc chấp nhận khi nhóm đã hiểu rủi ro còn lại, có biện pháp kiểm soát bù phù hợp và người có thẩm quyền đồng ý. Ví dụ, một biến thể trình duyệt ít được sử dụng có thể chưa được kiểm tra trên mọi cấu hình, nhưng đã có bằng chứng trên cấu hình đại diện, có theo dõi sau phát hành và có phương án quay lui.
+Acceptance may be considered when the team understands residual risk, has suitable compensating controls, and an authorized owner agrees. For instance, an infrequently used browser variant may lack testing across every config while having evidence on representative configs, post-release monitoring, and rollback options.
 
-Chấp nhận cần có điều kiện cụ thể. Không nên dùng câu “rủi ro thấp” mà không nêu căn cứ, phạm vi và người chịu trách nhiệm.
+Acceptance requires concrete conditions. Avoid saying "low risk" without stating rationale, scope, and owner.
 
-### Khi không nên chấp nhận
+### When Not to Accept
 
-Một khoảng trống không nên được chấp nhận chỉ vì cần giữ ngày phát hành. Đặc biệt, nếu có nguy cơ nghiêm trọng về an toàn, bảo mật, quyền riêng tư, dữ liệu tài chính hoặc nghĩa vụ bắt buộc, phải chuyển đến người có chuyên môn và thẩm quyền theo chính sách. Worker hoặc người thực hiện kiểm thử không tự quyết định miễn trừ yêu cầu thuộc thẩm quyền khác.
+A gap must not be accepted merely to hold a release date. Specifically, when severe risks exist around safety, security, privacy, financial data, or mandatory obligations, escalate to domain specialists and policy authorities. Workers or test executors do not unilaterally waive requirements under another authority.
 
-Nếu chưa thể đánh giá hậu quả hoặc không có bằng chứng đủ tin cậy, trạng thái đúng là chưa đủ bằng chứng. Cần làm rõ trước khi đưa ra quyết định.
+If consequences cannot be assessed or reliable evidence is missing, the accurate status is insufficient evidence. Clarify before deciding.
 
-## 10. Ghi nhận quyết định chấp nhận khoảng trống
+## 10. Recording Gap-Acceptance Decisions
 
-### Nội dung tối thiểu của một bản ghi
+### Minimum Content of a Record
 
-Một bản ghi chấp nhận khoảng trống nên có:
+A gap-acceptance record should contain:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| ID và mô tả | Khoảng trống cụ thể, mục tiêu và điều kiện chưa được kiểm tra |
-| Phạm vi | Phiên bản, môi trường, người dùng, hành trình và nền tảng liên quan |
-| Lý do | Vì sao chưa có bằng chứng hoặc vì sao chưa thể lấp đầy |
-| Rủi ro còn lại | Nguyên nhân, khả năng xảy ra, tác động và mức bất định |
-| Bằng chứng hiện có | Những gì đã được kiểm tra và giới hạn của kết quả |
-| Kiểm soát bù | Giám sát, giới hạn tính năng, fallback, review thủ công hoặc rollback |
-| Chủ sở hữu | Người chịu trách nhiệm theo dõi và xử lý |
-| Người phê duyệt | Người có thẩm quyền chấp nhận theo chính sách |
-| Thời hạn | Ngày hết hạn hoặc mốc phải đánh giá lại |
-| Điều kiện kích hoạt | Sự kiện khiến phải mở lại quyết định |
-| Kế hoạch đóng | Việc cần làm để lấp đầy khoảng trống |
+| ID and description | Specific gap, objective, and untested condition |
+| Scope | Related version, environment, users, journeys, and platforms |
+| Reason | Why evidence is missing or why it cannot yet be filled |
+| Residual risk | Cause, likelihood, impact, and uncertainty |
+| Existing evidence | What has been tested and limits of results |
+| Compensating controls | Monitoring, feature limits, fallbacks, manual review, or rollback |
+| Owner | Person responsible for tracking and resolving |
+| Approver | Person with acceptance authority per policy |
+| Expiration | Expiration date or milestone requiring re-evaluation |
+| Reopen triggers | Events forcing the decision to be reopened |
+| Closure plan | Actions needed to fill the gap |
 
-Không để một quyết định chấp nhận tồn tại vô thời hạn mà không có ngày rà soát. Nếu điều kiện thay đổi, quyết định cũ cần được đánh giá lại.
+Never let an acceptance decision linger indefinitely without a review date. If conditions shift, re-evaluate the old decision.
 
-### Phân biệt chấp nhận rủi ro với xác nhận đã bao phủ
+### Distinguishing Risk Acceptance from Verified Coverage
 
-Chấp nhận khoảng trống không biến phần chưa kiểm tra thành đã kiểm tra. Báo cáo phải giữ trạng thái rõ ràng, ví dụ “chưa được kiểm tra – được chấp nhận đến ngày … theo quyết định …”. Điều này giúp người đọc hiểu sản phẩm vẫn có rủi ro còn lại.
+Accepting a gap does not turn an untested area into a tested one. Reports must keep statuses clear, such as "untested – accepted until date … per decision …". This helps readers recognize the product still carries residual risk.
 
-Không tính khoảng trống được chấp nhận vào tử số bao phủ như một bài kiểm thử đạt. Có thể báo cáo riêng tỷ lệ mục được kiểm tra và số khoảng trống được chấp nhận.
+Do not count accepted gaps in the coverage numerator as passing tests. Report percentages of tested items and counts of accepted gaps separately.
 
-### Ví dụ bản ghi
+### Sample Record
 
 ~~~yaml
 gap_id: GAP-017
-item: "Kiểm tra hành trình trên phiên bản trình duyệt cũ"
-scope: "Phiên bản phát hành 2.4, cấu hình trình duyệt được nêu trong ma trận hỗ trợ"
+item: "Verify journey on legacy browser version"
+scope: "Release 2.4, browser configurations listed in support matrix"
 status: "ACCEPTED_WITH_CONDITIONS"
-reason: "Môi trường tự động cho phiên bản này chưa sẵn sàng trong cửa sổ phát hành"
-residual_risk: "Một số lỗi hiển thị hoặc thao tác có thể chưa được phát hiện"
+reason: "Automated environment for this version is unavailable in the release window"
+residual_risk: "Some rendering or interaction defects may go undetected"
 existing_evidence:
-  - "Đã kiểm tra trên phiên bản trình duyệt hiện hành"
-  - "Đã rà soát tương thích API và CSS liên quan"
+  - "Tested on current browser version"
+  - "Reviewed API and CSS compatibility"
 compensating_controls:
-  - "Theo dõi lỗi giao diện sau phát hành"
-  - "Có thể tắt tính năng bằng feature flag"
-owner: "Chủ sở hữu trải nghiệm"
-approver: "Người có thẩm quyền phát hành"
-review_by: "Mốc rà soát đã thống nhất"
+  - "Monitor UI errors post-release"
+  - "Feature can be disabled via feature flag"
+owner: "Experience owner"
+approver: "Release authority"
+review_by: "Agreed review milestone"
 reopen_when:
-  - "Tỷ lệ lỗi trên nền tảng này vượt ngưỡng"
-  - "Có thay đổi lớn về giao diện hoặc thư viện"
-closure_plan: "Bổ sung môi trường và chạy lại bộ kiểm thử tương thích"
+  - "Error rate on this platform exceeds threshold"
+  - "Major UI or library changes occur"
+closure_plan: "Provision environment and re-run compatibility suite"
 ~~~
 
-Đây là cấu trúc minh họa. Dùng trường, trạng thái và quy trình phê duyệt thực tế của tổ chức; không sao chép tên vai trò hoặc ngày mẫu như dữ liệu thật.
+This is an illustrative structure. Use your organization's real fields, statuses, and approval workflows; never copy sample role names or dates as actual data.
 
-## 11. Ưu tiên khoảng trống cần xử lý
+## 11. Prioritizing Gaps to Address
 
-### Dùng mức rủi ro và độ bất định
+### Using Risk Level and Uncertainty
 
-Có thể xếp thứ tự xử lý dựa trên:
+Prioritize remediation based on:
 
-- Mức tác động nếu lỗi xảy ra.
-- Khả năng xảy ra hoặc tần suất phơi nhiễm.
-- Khả năng phát hiện trước khi người dùng bị ảnh hưởng.
-- Mức khó phục hồi hoặc chi phí sửa muộn.
-- Số người dùng, tenant hoặc hành trình bị ảnh hưởng.
-- Độ tin cậy của bằng chứng hiện có.
-- Mức độ gần của mốc phát hành hoặc thay đổi liên quan.
+- Impact if a failure occurs.
+- Likelihood of occurrence or exposure frequency.
+- Detectability before users are affected.
+- Difficulty of recovery or cost of late fixes.
+- Number of affected users, tenants, or journeys.
+- Reliability of current evidence.
+- Proximity of release milestones or related changes.
 
-Một khoảng trống có tác động rất cao nhưng ít dữ liệu vẫn cần được ưu tiên xem xét. Không tự giảm ưu tiên chỉ vì khả năng xảy ra chưa được chứng minh.
+A very high-impact gap with scarce data still requires priority review. Never lower priority merely because likelihood remains unproven.
 
-### Ma trận ưu tiên minh họa
+### Illustrative Priority Matrix
 
-| Mức | Đặc điểm | Hành động |
+| Level | Characteristics | Action |
 |---|---|---|
-| Rất cao | Có thể gây hậu quả nghiêm trọng; không có bằng chứng hoặc kiểm soát phù hợp | Bổ sung bằng chứng hoặc xử lý trước quyết định phát hành; chuyển cấp khi cần |
-| Cao | Ảnh hưởng hành trình quan trọng hoặc có bất định lớn | Gán chủ sở hữu, thời hạn và kiểm chứng trước mốc đã định |
-| Trung bình | Có ảnh hưởng giới hạn, có phương án thay thế và kiểm soát quan sát được | Lập kế hoạch xử lý hoặc chấp nhận có điều kiện |
-| Thấp | Hậu quả nhỏ, phạm vi hẹp và dễ phát hiện/phục hồi | Theo dõi, lấy mẫu hoặc xử lý theo chu kỳ |
+| Very high | Can cause severe consequences; lacks evidence or suitable controls | Add evidence or remediate before release decision; escalate when needed |
+| High | Impacts critical journeys or carries high uncertainty | Assign owner, deadline, and verify before defined milestone |
+| Medium | Limited impact, workarounds and observable controls exist | Plan remediation or conditionally accept |
+| Low | Minor consequences, narrow scope, easy detection/recovery | Monitor, sample, or address cyclically |
 
-Các mức cần được hiệu chỉnh theo khẩu vị rủi ro và nghĩa vụ của sản phẩm. Quy tắc vượt mức vẫn cần áp dụng cho các lĩnh vực như an toàn, bảo mật và tuân thủ.
+Levels should be calibrated to product risk appetite and obligations. Override rules still apply to safety, security, and compliance domains.
 
-### Xem xét chi phí và giá trị của bằng chứng bổ sung
+### Considering Cost and Value of Additional Evidence
 
-Không phải mọi khoảng trống đều cần một bài E2E mới. Hãy chọn phương pháp tạo bằng chứng đáng tin cậy với chi phí phù hợp:
+Not every gap demands a new E2E test. Pick reliable evidence-generation methods at sensible cost:
 
-- Rà soát yêu cầu có thể giải quyết mơ hồ trước khi viết test.
-- Contract test có thể xác minh tương thích giữa hai dịch vụ.
-- Unit test có thể bao phủ nhiều giá trị biên với thời gian chạy thấp.
-- Kiểm thử tích hợp có thể xác minh database hoặc broker thật.
-- Kiểm thử E2E có thể xác nhận một hành trình cốt lõi.
-- Thử nghiệm người dùng có thể đánh giá mức dễ hiểu và khả năng hoàn thành.
-- Giám sát sau phát hành có thể bổ sung bằng chứng trong điều kiện sử dụng thực tế.
+- Requirement reviews resolve ambiguity before writing tests.
+- Contract tests verify compatibility between two services.
+- Unit tests cover many boundary values with low runtime.
+- Integration tests verify real databases or brokers.
+- E2E tests confirm core journeys.
+- User testing assesses clarity and task completion.
+- Post-release monitoring supplies evidence under real usage conditions.
 
-Nếu một phương pháp chỉ tạo thêm cùng loại bằng chứng đã có, hãy cân nhắc đầu tư vào góc nhìn còn thiếu.
+If a method only adds more of the same evidence already on hand, consider investing in the missing perspective.
 
-## 12. Theo dõi khoảng trống trong suốt vòng đời
+## 12. Tracking Gaps Throughout the Lifecycle
 
-### Rà soát khi có thay đổi
+### Reviewing Upon Change
 
-Mỗi thay đổi có thể làm mất hiệu lực một phần bao phủ. Khi yêu cầu, mã, schema, quyền, phụ thuộc hoặc cấu hình thay đổi, hãy xác định:
+Every change can invalidate part of existing coverage. When requirements, code, schemas, permissions, dependencies, or configurations change, determine:
 
-- Mục tiêu và rủi ro nào bị ảnh hưởng?
-- Kịch bản nào cần sửa hoặc chạy lại?
-- Bằng chứng cũ nào còn hiệu lực?
-- Có nhánh, nền tảng hoặc tác dụng phụ mới không?
-- Có khoảng trống mới phát sinh không?
-- Quyết định chấp nhận trước đó có còn phù hợp không?
+- Which objectives and risks are affected?
+- Which scenarios need editing or re-running?
+- Which old evidence remains valid?
+- Are there new branches, platforms, or side effects?
+- Did new gaps emerge?
+- Do prior acceptance decisions still hold?
 
-Rà soát tác động thay đổi giúp tránh chạy lại toàn bộ bộ kiểm thử khi không cần, đồng thời không bỏ sót vùng chịu ảnh hưởng.
+Change impact reviews avoid needlessly re-running entire suites while preventing missed affected areas.
 
-### Rà soát sau sự cố
+### Reviewing After Incidents
 
-Sự cố vận hành là nguồn thông tin quan trọng về khoảng trống. Sau sự cố, hãy hỏi:
+Operational incidents provide key insight into gaps. After an incident, ask:
 
-- Vì sao kiểm thử trước phát hành không phát hiện?
-- Kịch bản có thiếu hay chỉ không chạy?
-- Oracle có kiểm tra sai nguồn hoặc sai trạng thái không?
-- Môi trường có khác thực tế ở điểm quan trọng không?
-- Cảnh báo hoặc log có thiếu khiến sự cố kéo dài không?
-- Một giả định về nhà cung cấp hoặc người dùng có sai không?
-- Cần thêm bằng chứng nào và ai duy trì?
+- Why did pre-release testing miss it?
+- Were scenarios missing or simply unrun?
+- Did oracles check the wrong source or state?
+- Did environments differ from production in critical ways?
+- Did missing alerts or logs prolong the incident?
+- Was an assumption about providers or users wrong?
+- What new evidence is needed and who maintains it?
 
-Không phải mọi sự cố đều có thể dự đoán bằng test case. Mục tiêu là cập nhật chiến lược dựa trên bài học có thể áp dụng, không biến mỗi sự cố thành hàng loạt kiểm thử trùng lặp.
+Not every incident is predictable via test cases. The aim is updating strategy from actionable lessons rather than turning every incident into piles of duplicate tests.
 
-### Quản lý tuổi thọ của khoảng trống được chấp nhận
+### Managing Lifespan of Accepted Gaps
 
-Khoảng trống được chấp nhận cần được rà soát theo thời hạn và điều kiện kích hoạt. Một quyết định có thể hết hiệu lực khi:
+Accepted gaps need review against deadlines and triggers. A decision may expire when:
 
-- Hết ngày chấp nhận.
-- Phiên bản mới được phát hành.
-- Phạm vi người dùng hoặc tải thay đổi.
-- Có sự cố hoặc khiếu nại liên quan.
-- Môi trường hoặc công cụ kiểm thử đã sẵn sàng.
-- Biện pháp kiểm soát bù không còn hoạt động.
+- Acceptance date passes.
+- A new version releases.
+- User scope or load changes.
+- Related incidents or complaints arise.
+- Test environments or tools become ready.
+- Compensating controls cease functioning.
 
-Khi hết hạn, cần đóng khoảng trống bằng bằng chứng mới hoặc xin quyết định mới. Không tự động gia hạn chỉ vì chưa có người xử lý.
+Upon expiration, close the gap with fresh evidence or obtain a new decision. Never auto-renew simply because no one addressed it.
 
-## 13. Ví dụ: rà soát khoảng trống trong hành trình thanh toán thuê bao
+## 13. Example: Reviewing Gaps in a Subscription Payment Journey
 
-Giả sử sản phẩm SaaS cho phép quản trị viên chọn gói, thanh toán qua nhà cung cấp, kích hoạt thuê bao và mời thành viên. Nhóm đã có kiểm thử đơn vị cho công thức giá, kiểm thử API cho tạo giao dịch và một bài E2E cho thanh toán thành công.
+Suppose a SaaS product lets admins choose a plan, pay via a provider, activate a subscription, and invite members. The team has unit tests for pricing formulas, API tests for transaction creation, and one E2E test for successful payment.
 
-### Những vùng còn thiếu được phát hiện
+### Missing Areas Uncovered
 
-| Vùng | Bằng chứng hiện có | Khoảng trống |
+| Area | Current evidence | Gap |
 |---|---|---|
-| Giá và thuế | Unit test cho trường hợp chuẩn | Chưa kiểm tra tiền tệ và giá trị biên |
-| Quyền thanh toán | E2E dùng tài khoản quản trị | Chưa kiểm tra thành viên thường bị từ chối |
-| Callback | API test phản hồi thành công | Chưa kiểm tra chữ ký sai và callback lặp |
-| Timeout | Chưa có | Chưa biết kết quả khi nhà cung cấp đã xử lý nhưng phản hồi bị mất |
-| Kích hoạt thuê bao | E2E kiểm tra giao diện | Chưa đối chiếu trạng thái thuê bao và giao dịch ở nguồn có thẩm quyền |
-| Email xác nhận | Log cho biết job đã tạo | Chưa xác minh người nhận và số lần gửi |
-| Phục hồi | Có tài liệu vận hành | Chưa diễn tập xử lý giao dịch không rõ kết quả |
+| Pricing and tax | Unit tests for standard cases | Currency and boundary values untested |
+| Payment permissions | E2E uses admin account | Standard members being denied is untested |
+| Callbacks | API test for success response | Bad signatures and duplicate callbacks untested |
+| Timeouts | None | Unknown behavior if provider processed yet response lost |
+| Subscription activation | E2E checks UI | Subscription and transaction state not reconciled against authoritative source |
+| Confirmation email | Logs show job created | Recipient and send count unverified |
+| Recovery | Operational runbook exists | Handling transactions with uncertain outcomes unpracticed |
 
-### Quyết định xử lý
+### Remediation Decisions
 
-- Bổ sung kiểm thử giá trị biên cho giá, thuế và tiền tệ.
-- Thêm kiểm thử phân quyền ở API và E2E cho vai trò không có quyền thanh toán.
-- Thêm contract/integration test cho chữ ký callback, callback trùng và sự kiện đến muộn.
-- Tạo kịch bản timeout sau khi nhà cung cấp đã xử lý để xác minh idempotency và đối soát.
-- Đối chiếu giao dịch, thuê bao, hóa đơn và audit log sau hành trình.
-- Dùng email sink hoặc sandbox để kiểm tra đúng người nhận và số lần gửi.
-- Diễn tập quy trình xử lý giao dịch có kết quả không xác định.
+- Add boundary tests for prices, taxes, and currencies.
+- Add authorization tests at API and E2E for roles lacking payment permission.
+- Add contract/integration tests for callback signatures, duplicates, and late events.
+- Create timeout scenarios post-provider processing to verify idempotency and reconciliation.
+- Reconcile transactions, subscriptions, invoices, and audit logs after the journey.
+- Use an email sink or sandbox to verify exact recipients and send counts.
+- Drill workflows for handling transactions with indeterminate outcomes.
 
-Nếu một môi trường nhà cung cấp chưa hỗ trợ một loại lỗi cụ thể, nhóm có thể dùng test double để xác minh logic tiêu thụ, đồng thời ghi rõ hành vi thật của nhà cung cấp chưa được kiểm chứng. Khoảng trống đó chỉ được chấp nhận theo quyết định có thẩm quyền, kèm kiểm soát và kế hoạch xác minh bổ sung.
+If a provider environment does not yet support a specific error type, the team can use test doubles to verify consumer logic while documenting that real provider behavior remains unverified. That gap can only be accepted by authorized decision, paired with controls and a supplementary verification plan.
 
-## 14. Báo cáo tình trạng bao phủ
+## 14. Reporting Coverage Status
 
-### Báo cáo theo nhiều góc nhìn
+### Multi-Perspective Reporting
 
-Một báo cáo hữu ích nên tách các nhóm thay vì đưa ra một tỷ lệ duy nhất:
+A helpful report separates groups rather than giving a single percentage:
 
-| Góc nhìn | Tổng mục trong phạm vi | Đã có bằng chứng đạt | Chưa đủ bằng chứng | Không đạt | Chấp nhận có điều kiện |
+| Perspective | Total items in scope | Passing evidence | Insufficient evidence | Failed | Conditionally accepted |
 |---|---:|---:|---:|---:|---:|
-| Yêu cầu | Theo baseline | Theo kết quả | Theo kết quả | Theo kết quả | Theo quyết định |
-| Rủi ro ưu tiên | Theo danh mục | Theo kết quả | Theo kết quả | Theo kết quả | Theo quyết định |
-| Hành trình | Theo bản đồ | Theo kết quả | Theo kết quả | Theo kết quả | Theo quyết định |
-| Nền tảng | Theo ma trận hỗ trợ | Theo kết quả | Theo kết quả | Theo kết quả | Theo quyết định |
-| Phi chức năng | Theo tiêu chí | Theo kết quả | Theo kết quả | Theo kết quả | Theo quyết định |
+| Requirements | Per baseline | Per results | Per results | Per results | Per decisions |
+| Prioritized risks | Per register | Per results | Per results | Per results | Per decisions |
+| Journeys | Per map | Per results | Per results | Per results | Per decisions |
+| Platforms | Per support matrix | Per results | Per results | Per results | Per decisions |
+| Non-functional | Per criteria | Per results | Per results | Per results | Per decisions |
 
-Không điền số liệu nếu chưa có dữ liệu. Báo cáo cần nêu thời điểm, phiên bản, môi trường, cách tính và các giới hạn.
+Do not fill in numbers without data. Reports must state timestamp, version, environment, calculation methods, and limitations.
 
-### Không dùng tỷ lệ tổng để che rủi ro trọng yếu
+### Do Not Use Total Rates to Mask Critical Risks
 
-Một sản phẩm có thể đạt 98% bao phủ nhưng 2% còn lại là kiểm tra phân tách tenant hoặc phục hồi thanh toán. Tỷ lệ tổng cao không làm rủi ro đó trở nên chấp nhận được.
+A product can reach 98% coverage while the remaining 2% covers tenant isolation or payment recovery. A high total rate does not make those risks acceptable.
 
-Hãy làm nổi bật:
+Highlight:
 
-- Khoảng trống có tác động nghiêm trọng.
-- Mục bắt buộc chưa có bằng chứng.
-- Kiểm thử quan trọng bị skip hoặc flaky.
-- Bằng chứng chỉ có ở môi trường mô phỏng.
-- Quyết định chấp nhận sắp hết hạn.
-- Khoảng trống không có chủ sở hữu hoặc kế hoạch đóng.
+- Gaps with severe impact.
+- Mandatory items lacking evidence.
+- Critical skipped or flaky tests.
+- Evidence gathered only in simulated environments.
+- Acceptance decisions nearing expiration.
+- Gaps without owners or closure plans.
 
-### Nêu rõ điều chưa biết
+### Explicitly State What Is Unknown
 
-Báo cáo nên phân biệt dữ liệu đã xác minh với giả định. Ví dụ, “đã kiểm tra failover một instance trong staging” không đồng nghĩa “đã chứng minh phục hồi mất vùng”. Ghi rõ phạm vi thử nghiệm giúp người ra quyết định hiểu mức bảo đảm thực tế.
+Reports should distinguish verified data from assumptions. For instance, "tested single-instance failover in staging" does not equal "proved regional-outage recovery." Clarifying test scope helps decision-makers grasp real assurance levels.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-- **Chỉ nhìn tỷ lệ code coverage:** bỏ qua yêu cầu, rủi ro, hành trình và vận hành.
-- **Tính test case tồn tại là đã bao phủ:** chưa chứng minh test đã chạy hoặc có oracle đúng.
-- **Đánh dấu test bị skip là pass:** che giấu khoảng trống thực tế.
-- **Gộp không áp dụng với chưa kiểm tra:** làm mẫu số và kết luận sai.
-- **Dùng tỷ lệ tổng để che rủi ro cao:** một khoảng trống nghiêm trọng vẫn cần quyết định riêng.
-- **Chấp nhận vì thiếu thời gian:** không có phân tích rủi ro, kiểm soát bù hoặc người phê duyệt.
-- **Không ghi thời hạn chấp nhận:** khoảng trống có thể tồn tại vô hạn.
-- **Không xem lại bằng chứng cũ:** kết quả trên phiên bản cũ bị dùng cho phiên bản mới.
-- **Chỉ kiểm tra happy path:** bỏ sót quyền, timeout, dữ liệu biên và tác dụng phụ.
-- **Không kiểm tra nguồn dữ liệu có thẩm quyền:** giao diện có thể đúng tạm thời trong khi trạng thái nghiệp vụ sai.
-- **Không gắn chủ sở hữu:** khoảng trống được ghi nhận nhưng không được xử lý.
-- **Tạo thêm test trùng lặp:** tăng chi phí nhưng không cải thiện góc nhìn còn thiếu.
-- **Kết luận vượt quá bằng chứng:** mô phỏng hoặc kiểm tra giới hạn bị trình bày như xác minh toàn diện.
+- **Looking only at code coverage percentages:** ignoring requirements, risks, journeys, and operations.
+- **Counting test case existence as covered:** failing to prove tests ran or had right oracles.
+- **Marking skipped tests as passed:** hiding real gaps.
+- **Merging not applicable with untested:** skewing denominators and conclusions.
+- **Using aggregate rates to hide high risks:** critical gaps still require separate decisions.
+- **Accepting due to time pressure:** lacking risk analysis, compensating controls, or approvers.
+- **Omitting acceptance expiration dates:** allowing gaps to persist indefinitely.
+- **Failing to re-check old evidence:** applying results from old versions to new versions.
+- **Testing only happy paths:** missing permissions, timeouts, boundary data, and side effects.
+- **Ignoring authoritative data sources:** UI may look temporarily right while business state is wrong.
+- **Omitting owners:** logging gaps without anyone resolving them.
+- **Adding duplicate tests:** raising costs without improving missing perspectives.
+- **Concluding beyond evidence:** presenting simulations or bounded tests as comprehensive verification.
 
-## 16. Đầu ra cần có trước khi chốt rà soát bao phủ
+## 16. Outputs Required Before Closing a Coverage Review
 
-Một lần rà soát đủ dùng nên tạo ra:
+An adequate review should produce:
 
-1. **Baseline phạm vi:** phiên bản, môi trường, yêu cầu, hành trình, rủi ro và nền tảng được đánh giá.
-2. **Ma trận truy vết:** liên kết mục tiêu với kịch bản, kết quả và bằng chứng.
-3. **Danh sách khoảng trống:** mô tả, loại, nguyên nhân, mức rủi ro và phạm vi ảnh hưởng.
-4. **Phân loại trạng thái:** chưa thiết kế, chưa chạy, bị chặn, không đạt, không áp dụng hoặc đã chấp nhận.
-5. **Đánh giá ưu tiên:** tác động, khả năng, độ bất định và chi phí lấp đầy.
-6. **Kế hoạch xử lý:** kịch bản hoặc bằng chứng cần bổ sung, người phụ trách và thời hạn.
-7. **Bản ghi chấp nhận:** lý do, rủi ro còn lại, kiểm soát bù, người phê duyệt và ngày hết hạn.
-8. **Báo cáo bao phủ:** kết quả theo từng góc nhìn và phương pháp tính.
-9. **Kế hoạch rà soát lại:** mốc phát hành, thay đổi, sự cố và điều kiện kích hoạt.
-10. **Giới hạn kết luận:** phần đã kiểm tra, phần được mô phỏng và điều chưa được chứng minh.
+1. **Scope baseline:** version, environment, requirements, journeys, risks, and platforms evaluated.
+2. **Traceability matrix:** linking objectives to scenarios, results, and evidence.
+3. **Gap list:** description, type, root cause, risk level, and impact scope.
+4. **Status classification:** not designed, not run, blocked, failed, not applicable, or accepted.
+5. **Priority assessment:** impact, likelihood, uncertainty, and remediation cost.
+6. **Remediation plan:** scenarios or evidence to add, owners, and deadlines.
+7. **Acceptance records:** rationale, residual risk, compensating controls, approver, and expiration date.
+8. **Coverage report:** outcomes per perspective and calculation methods.
+9. **Re-review plan:** release milestones, changes, incidents, and trigger conditions.
+10. **Conclusion limits:** what was tested, what was simulated, and what remains unproven.
 
-Trước khi chốt, hãy rà soát:
+Before closing, verify:
 
-- Phạm vi và mẫu số bao phủ có rõ ràng không?
-- Mỗi mục quan trọng có bằng chứng hiện hành và truy vết được không?
-- Rủi ro ưu tiên có được kiểm tra đúng nguyên nhân và hậu quả không?
-- Hành trình, vai trò, dữ liệu, nền tảng và tác dụng phụ có vùng thiếu đáng kể không?
-- Các bài test bị bỏ qua, không ổn định hoặc bị chặn có được phân loại đúng không?
-- Mục không áp dụng có căn cứ và người xác nhận không?
-- Mọi khoảng trống được chấp nhận có chủ sở hữu, kiểm soát bù, thời hạn và người phê duyệt không?
-- Rủi ro nghiêm trọng có được chuyển đến đúng thẩm quyền không?
-- Báo cáo có nêu giới hạn và điều chưa được chứng minh không?
-- Có kế hoạch cập nhật khi thay đổi hoặc có sự cố mới không?
+- Are coverage scope and denominators clear?
+- Does each critical item have current, traceable evidence?
+- Are prioritized risks tested for actual causes and consequences?
+- Do journeys, roles, data, platforms, and side effects have significant gaps?
+- Are skipped, flaky, or blocked tests properly classified?
+- Do not-applicable items have justification and confirmers?
+- Does every accepted gap have an owner, compensating controls, expiration, and approver?
+- Are severe risks escalated to the right authority?
+- Does the report disclose limits and unproven areas?
+- Is there a plan to update upon changes or new incidents?
 
-Rà soát vùng chưa bao phủ giúp nhóm nhìn thấy giới hạn của bằng chứng trước khi đưa ra quyết định. Khoảng trống cần được lấp đầy khi rủi ro đòi hỏi; nếu được chấp nhận, quyết định phải minh bạch, có thời hạn và có người chịu trách nhiệm. Hãy duy trì hoạt động này qua từng thay đổi, lần phát hành và sự cố để chiến lược xác thực luôn phản ánh đúng sản phẩm đang được xây dựng và sử dụng.
-
+Reviewing uncovered areas exposes evidence limits before decisions are made. Gaps must be filled when risk demands it; if accepted, decisions must be transparent, time-bound, and owned. Maintain this discipline across every change, release, and incident so validation strategy continues reflecting the product being built and used.

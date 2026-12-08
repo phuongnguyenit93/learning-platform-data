@@ -1,83 +1,83 @@
-# Bảo vệ bí mật trong mã, cấu hình và thông báo lỗi
+# Protecting Secrets in Code, Configuration, and Error Messages
 
-Một hệ thống có thể dùng HTTPS, xác thực đầy đủ và kiểm tra quyền truy cập cẩn thận nhưng vẫn làm lộ bí mật qua một dòng log:
+A system may use HTTPS, complete authentication, and careful access-control checks yet still leak secrets through a single log line:
 
 ```java
 logger.info("Calling payment provider with token {}", apiToken);
 ```
 
-Hoặc một lần xử lý lỗi:
+Or a single error handler:
 
 ```java
 return ResponseEntity.internalServerError()
         .body(exception.getMessage());
 ```
 
-Nếu thông điệp ngoại lệ chứa chuỗi kết nối cơ sở dữ liệu, token hoặc dữ liệu nhạy cảm, API có thể gửi chúng cho người không được phép xem. Bí mật còn có thể xuất hiện trong file cấu hình được commit, lịch sử Git, log của hệ thống build hoặc bản sao cấu hình dùng trong môi trường kiểm thử.
+If the exception message contains a database connection string, token, or sensitive data, the API can send it to unauthorized recipients. Secrets can also appear in committed configuration files, Git history, build system logs, or copied configs used in test environments.
 
-Trong chương **Bảo mật** của **CODE_QUALITY_FUNDAMENTALS**, bài học này tập trung vào việc bảo vệ bí mật (*secrets*) ở ba bề mặt thường bị bỏ sót: **mã nguồn, cấu hình và thông báo lỗi**. Chủ đề gắn trực tiếp với mục tiêu của học phần: hiểu các thuộc tính làm mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Mã đáng tin cậy không chỉ thực hiện đúng chức năng; nó còn tránh để thông tin có thể cấp quyền truy cập bị lộ qua những đường phụ.
+In the **Security** chapter of **CODE_QUALITY_FUNDAMENTALS**, this lesson focuses on protecting **secrets** across three commonly overlooked surfaces: **source code, configuration, and error messages**. This connects directly to the module's goal: understanding the properties that make source code **reliable, understandable, and maintainable**. Reliable code does more than perform its function correctly; it also avoids leaking access-granting information through side channels.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt bí mật cần bảo vệ với cấu hình công khai và những dữ liệu nhạy cảm khác.
-2. Nhận diện các đường lộ bí mật qua mã nguồn, Git, môi trường chạy, log, exception và response HTTP.
-3. Thiết kế cách cung cấp bí mật khi chạy thay vì nhúng trực tiếp vào mã hoặc file cấu hình theo dõi bằng Git.
-4. Áp dụng nguyên tắc **ít quyền nhất**, phạm vi sử dụng, luân chuyển và thu hồi thông tin xác thực.
-5. Viết mã Java có lỗi công khai an toàn, giữ khả năng chẩn đoán mà không tiết lộ bí mật.
-6. Thiết kế kiểm thử và quy trình xử lý khi một bí mật có nguy cơ đã bị lộ.
+1. Distinguish secrets needing protection from public configuration and other sensitive data.
+2. Identify secret leakage paths via source code, Git, runtime environments, logs, exceptions, and HTTP responses.
+3. Design runtime secret provisioning instead of embedding secrets in code or Git-tracked configuration files.
+4. Apply the principle of **least privilege**, usage scoping, rotation, and revocation of credentials.
+5. Write Java code with safe public errors that preserve diagnosability without exposing secrets.
+6. Design tests and response procedures for when a secret may have been exposed.
 
-## 1. Bí mật là gì và vì sao phải phân loại?
+## 1. What Is a Secret and Why Classify It?
 
-**Bí mật** là dữ liệu mà khi bị người không có quyền biết hoặc sử dụng có thể cho phép họ truy cập tài nguyên, giả mạo danh tính, ký yêu cầu hoặc giải mã thông tin. Ví dụ:
+A **secret** is data that, if known or used by an unauthorized party, can allow them to access resources, impersonate identities, sign requests, or decrypt information. Examples:
 
-| Loại dữ liệu | Ví dụ | Cách xử lý |
+| Data Category | Examples | Handling Approach |
 | --- | --- | --- |
-| **Bí mật xác thực** | Mật khẩu dịch vụ, API key, access token, refresh token. | Không đưa vào mã, log, response; quản lý quyền đọc và thời hạn. |
-| **Khóa mật mã riêng** | Private key dùng ký JWT hoặc kết nối TLS. | Giữ ở hệ thống quản lý khóa/bí mật phù hợp, giới hạn quyền sử dụng và hỗ trợ luân chuyển. |
-| **Thông tin kết nối chứa quyền** | Database URL có username/password, connection string tích hợp. | Tách thông tin xác thực khỏi phần cấu hình không nhạy cảm khi có thể. |
-| **Cấu hình thông thường** | Timeout, số lần retry, tên tính năng, endpoint công khai. | Có thể lưu theo cấu hình được kiểm soát; không mặc nhiên là bí mật. |
-| **Dữ liệu nhạy cảm** | Số giấy tờ, địa chỉ, hồ sơ khách hàng, dữ liệu cá nhân. | Bảo vệ bằng kiểm soát truy cập và nguyên tắc tối thiểu hóa dữ liệu, dù chúng không phải “secret” dùng để xác thực. |
+| **Authentication secrets** | Service passwords, API keys, access tokens, refresh tokens. | Keep out of code, logs, and responses; control read permissions and lifetimes. |
+| **Private cryptographic keys** | Private keys for signing JWTs or TLS connections. | Keep in an appropriate key/secret management system, restrict usage rights, and support rotation. |
+| **Credential-bearing connection info** | Database URLs with username/password, integration connection strings. | Separate credentials from non-sensitive configuration whenever possible. |
+| **Regular configuration** | Timeouts, retry counts, feature names, public endpoints. | Can live in controlled configuration; not secret by default. |
+| **Sensitive data** | Government ID numbers, addresses, customer profiles, personal data. | Protect via access controls and data minimization, even though they are not authentication "secrets." |
 
-Một **secret reference** như `billing-api-token` là **tên để tra cứu bí mật**, không phải bản thân giá trị bí mật. Việc lưu tên tham chiếu trong cấu hình thường an toàn hơn lưu giá trị; tuy nhiên tên tài nguyên hoặc endpoint nội bộ vẫn có thể là thông tin cần hạn chế công bố theo bối cảnh triển khai.
+A **secret reference** like `billing-api-token` is a **name used to look up a secret**, not the secret value itself. Storing reference names in configuration is usually safer than storing values; however, resource names or internal endpoints may still need restricted disclosure depending on deployment context.
 
-Không phải mọi chuỗi mang tên `token` đều là bí mật. Ví dụ mã định danh request công khai và access token thực hiện xác thực có vai trò khác nhau. Phân loại theo **khả năng gây hại khi tiết lộ**, không chỉ theo tên biến.
+Not every string named `token` is a secret. For instance, a public request identifier and an authenticating access token serve different roles. Classify by **harm upon disclosure**, not solely by variable name.
 
-### Một bí mật có vòng đời
+### A Secret Has a Lifecycle
 
 ```mermaid
 flowchart LR
-    A["Tạo / cấp bí mật"] --> B["Lưu trữ có kiểm soát"]
-    B --> C["Cấp cho workload có quyền"]
-    C --> D["Sử dụng cho mục đích được phép"]
-    D --> E["Luân chuyển / hết hạn"]
-    E --> F["Thu hồi và xóa bản cũ"]
+    A["Create / issue secret"] --> B["Controlled storage"]
+    B --> C["Provide to authorized workload"]
+    C --> D["Use for permitted purpose"]
+    D --> E["Rotate / expire"]
+    E --> F["Revoke and delete old copy"]
 ```
 
-Mỗi giai đoạn đều có rủi ro. Chỉ giấu giá trị khỏi repository chưa đủ nếu tiến trình có quyền đọc bí mật lại đưa nó vào log, hoặc token bị cấp quyền quá rộng và không bao giờ hết hạn.
+Every stage carries risk. Hiding values from a repository is not enough if a process permitted to read the secret prints it to logs, or if a token is issued overly broad permissions and never expires.
 
-## 2. Lập bản đồ đường đi của bí mật
+## 2. Mapping the Path of a Secret
 
-Hãy xét một dịch vụ Java gọi API thanh toán bằng access token. Giá trị token đi qua nhiều ranh giới:
+Consider a Java service calling a payment API using an access token. The token value crosses multiple boundaries:
 
 ```text
-Hệ thống cấp bí mật
+Secret issuance system
          |
          v
-Secret manager / môi trường triển khai
+Secret manager / deployment environment
          |
          v
-Tiến trình Java (bộ nhớ)
+Java process (memory)
          |
          v
-HTTP client tạo header Authorization
+HTTP client builds Authorization header
          |
          v
-Provider được tin cậy qua kênh bảo mật
+Trusted provider over secure channel
 ```
 
-Các nhánh không mong muốn có thể là:
+Unwanted side branches can include:
 
 ```text
 source code -------> Git history / code review / fork
@@ -87,44 +87,44 @@ exception --------> server log / API error response
 process memory ----> heap dump / debugger / crash report
 ```
 
-Mỗi nhánh này là một **bề mặt có thể rò rỉ**. Khi review mã, đừng chỉ tìm literal mật khẩu trong file `.java`; hãy hỏi giá trị được truyền vào đâu và những công cụ nào có thể tự động ghi lại nó.
+Each branch is a **potential leakage surface**. When reviewing code, do not only scan `.java` files for password literals; ask where values are passed and which tools might automatically record them.
 
-### Mô hình đe dọa ngắn
+### Brief Threat Model
 
-Đối với mỗi bí mật, cần trả lời:
+For each secret, answer:
 
-1. Bí mật cấp quyền gì và tới hệ thống nào?
-2. Thành phần hoặc người nào thực sự cần được truy cập?
-3. Bí mật được tạo, lấy về, giữ trong bộ nhớ và truyền đi bằng đường nào?
-4. Những log, exception, metric, trace, file build hoặc backup nào có thể chứa giá trị đó?
-5. Nếu bí mật bị lộ, mất bao lâu để thu hồi và phát hành giá trị thay thế?
+1. What permissions does the secret grant, and to which systems?
+2. Which components or people genuinely need access?
+3. How is the secret created, fetched, held in memory, and transmitted?
+4. Which logs, exceptions, metrics, traces, build files, or backups could capture that value?
+5. If the secret leaks, how long does it take to revoke and issue a replacement?
 
-Một token chỉ được phép **đọc giá** nhưng bị lộ thường có tác động khác token có thể **chuyển tiền**. Phạm vi quyền, thời hạn và khả năng thu hồi quan trọng không kém nơi lưu trữ.
+A leaked token that can only **read prices** generally has different impact from one that can **transfer funds**. Scope of privileges, lifetime, and revocation capability matter just as much as storage location.
 
-## 3. Không nhúng bí mật vào mã nguồn
+## 3. Do Not Embed Secrets in Source Code
 
-Một anti-pattern rõ ràng:
+An obvious anti-pattern:
 
 ```java
-// Ví dụ KHÔNG AN TOÀN: chuỗi dưới đây chỉ là dữ liệu giả minh họa.
+// UNSAFE example: string below is purely illustrative dummy data.
 final class PaymentClient {
     private static final String API_TOKEN = "DEMO-DO-NOT-USE";
 }
 ```
 
-Dù giá trị là thật hay bị thay bằng bản demo khi viết bài, cấu trúc trên cho thấy rủi ro: secret thật có thể được copy vào source, commit, build thành bytecode, nhân bản qua fork và tồn tại trong lịch sử Git sau khi dòng code hiện tại bị xóa.
+Whether the value is real or replaced with a demo placeholder in an article, this structure shows the risk: a real secret can be copied into source, committed, compiled into bytecode, replicated via forks, and remain in Git history even after the current line of code is deleted.
 
-Các cách “che” thông dụng không giải quyết gốc vấn đề:
+Common "obfuscation" tricks fail to fix the root issue:
 
-- **Đổi tên biến** `password` thành `p` không bảo vệ giá trị.
-- **Base64** chỉ là mã hóa biểu diễn, không phải mã hóa bảo mật; bất kỳ ai đọc source đều có thể giải mã.
-- **Chia chuỗi thành nhiều đoạn** rồi nối khi chạy vẫn để lại các thành phần trong source.
-- **Đưa vào file `.env` và thêm `.gitignore`** giúp tránh commit về sau nếu tệp chưa được Git theo dõi, nhưng không xóa bản đã commit trước đó; cũng không ngăn sao chép, đọc tệp hoặc lộ qua tiến trình.
-- **Đổi sang repository riêng** chỉ giảm phạm vi truy cập nếu quyền được cấu hình đúng; không giải quyết việc mã dùng secret quá rộng hoặc đưa ra log.
+- **Renaming variables** from `password` to `p` does not protect the value.
+- **Base64** is representational encoding, not encryption; anyone reading the source can decode it.
+- **Splitting strings into pieces** and concatenating at runtime still leaves all components in source.
+- **Putting values in `.env` and adding `.gitignore`** helps prevent future commits if the file is not yet tracked by Git, yet does not erase previously committed copies; nor does it prevent copying, file reads, or process-level leaks.
+- **Switching to a private repository** only narrows access if permissions are properly configured; it does not solve code using over-privileged secrets or logging them.
 
-### Cấu hình nên lưu điều gì?
+### What Should Configuration Store?
 
-Một file cấu hình được theo dõi trong Git có thể chứa tên tham chiếu và thông tin không nhạy cảm:
+A Git-tracked configuration file can hold reference names and non-sensitive settings:
 
 ```yaml
 billing:
@@ -133,36 +133,36 @@ billing:
   secret-reference: billing-api-token
 ```
 
-`api.example.invalid` là host ví dụ, không phải endpoint thật. Cấu hình **không chứa** token. Môi trường triển khai có trách nhiệm ánh xạ `billing-api-token` tới giá trị bí mật được cấp cho đúng workload.
+`api.example.invalid` is an example host, not a real endpoint. The configuration **contains no** token. The deployment environment is responsible for mapping `billing-api-token` to the secret issued to the right workload.
 
-Khi cấu hình được sinh động tại runtime, một nguyên tắc hữu ích là: **artifact ứng dụng có thể được dùng ở nhiều môi trường mà không phải đóng gói một secret riêng vào artifact**. Môi trường chạy sẽ cấp danh tính workload, quyền tra cứu secret và những tham số phù hợp cho môi trường đó.
+When configuration is resolved dynamically at runtime, a useful principle is: **an application artifact can run across multiple environments without bundling environment-specific secrets inside the artifact**. The runtime environment supplies workload identity, secret lookup permissions, and environment-appropriate parameters.
 
-## 4. Đưa bí mật vào ứng dụng ở thời điểm chạy
+## 4. Providing Secrets to the Application at Runtime
 
-Có nhiều cơ chế:
+Several mechanisms exist:
 
-| Cách cấp | Phù hợp khi | Rủi ro / giới hạn |
+| Delivery Method | Suitable When | Risks / Limitations |
 | --- | --- | --- |
-| **Secret manager / key-management service** | Nhiều môi trường, cần audit, phân quyền, luân chuyển. | Cần cấu hình danh tính workload, quyền truy cập và xử lý lỗi khi dịch vụ quản lý không sẵn sàng. |
-| **Biến môi trường** | Môi trường đơn giản, container, tích hợp với nền tảng triển khai. | Có thể bị lộ qua cấu hình môi trường, crash dump, công cụ chẩn đoán hoặc người có quyền đọc môi trường tiến trình. |
-| **File bí mật được mount có kiểm soát** | Nền tảng cấp secret qua volume/file, ứng dụng cần đọc local. | Cần quyền file, vòng đời, cơ chế cập nhật và tránh ghi bản sao ra ổ đĩa khác. |
-| **Danh tính workload / token ngắn hạn** | Hạ tầng hỗ trợ xác thực máy với máy không dùng mật khẩu dài hạn. | Cần quản lý quyền, giới hạn đối tượng nhận và làm mới token đúng cách. |
+| **Secret manager / key-management service** | Multiple environments, auditing, access control, rotation needed. | Requires configuring workload identity, access rights, and failure handling when the service is unavailable. |
+| **Environment variables** | Simple environments, containers, deployment platform integration. | Can leak via environment dumps, crash dumps, diagnostic tools, or users able to inspect process environments. |
+| **Controlled mounted secret files** | Platform delivers secrets via volumes/files, app reads locally. | Requires file permissions, lifecycle handling, refresh mechanisms, and avoiding copying to other disk paths. |
+| **Workload identity / short-lived tokens** | Infrastructure supports machine-to-machine auth without long-lived passwords. | Requires managing permissions, audience restrictions, and proper token renewal. |
 
-Một secret manager có thể giảm việc lưu bí mật lâu dài trong ứng dụng, nhưng **không miễn trừ trách nhiệm bảo vệ bí mật khi đã lấy vào bộ nhớ**. Nếu mã in token ra console thì nguồn cung cấp token an toàn đến đâu cũng không giúp.
+A secret manager reduces long-term secret storage inside the application, yet **does not exempt the code from protecting the secret once loaded into memory**. If code prints the token to the console, no matter how secure the provider is, it will not help.
 
-### Tránh cấu hình mặc định là secret thật
+### Avoid Defaulting to Real Secrets
 
-Đừng viết:
+Do not write:
 
 ```java
-// KHÔNG AN TOÀN: sẽ dùng giá trị dự phòng nếu thiếu cấu hình.
+// UNSAFE: uses a fallback value when configuration is missing.
 String apiToken = System.getenv()
         .getOrDefault("BILLING_API_TOKEN", "DEMO-DO-NOT-USE");
 ```
 
-Ở đây chuỗi dự phòng là giả, nhưng nếu ứng dụng thực tế để một token dùng chung làm giá trị mặc định, môi trường thiếu cấu hình vẫn có thể gọi hệ thống ngoài bằng quyền không mong muốn. **Fail closed**: thiếu secret bắt buộc phải dẫn đến lỗi cấu hình hoặc không khởi động được phần chức năng phụ thuộc vào secret.
+Here the fallback string is fake, yet if a real application leaves a shared token as its default, an unconfigured environment can call external systems with unintended privileges. **Fail closed**: missing a required secret must trigger a configuration error or prevent the dependent feature from starting.
 
-Với một ứng dụng đơn giản, minh họa cách đọc từ môi trường:
+For a simple application, illustrating reading from environment variables:
 
 ```java
 final class EnvSecrets implements SecretProvider {
@@ -181,21 +181,21 @@ final class EnvSecrets implements SecretProvider {
 }
 ```
 
-`SecretProvider` là interface sẽ được định nghĩa ở ví dụ sau. Đoạn này chỉ minh họa **lấy secret lúc chạy**, không nói rằng biến môi trường là cơ chế an toàn nhất cho mọi hệ thống. Trong môi trường production, có thể thay `EnvSecrets` bằng adapter của secret manager mà không sửa chính sách gọi API.
+`SecretProvider` is an interface defined in the next example. This snippet only illustrates **fetching a secret at runtime**, not claiming environment variables are the safest mechanism for every system. In production, `EnvSecrets` can be swapped for a secret manager adapter without changing the API-calling policy.
 
-## 5. Java: tránh để bí mật nằm trong đối tượng dữ liệu dễ bị in ra
+## 5. Java: Avoid Keeping Secrets in Easily Printed Data Objects
 
-Java `record` tự sinh `toString()` chứa các thành phần. Nếu một record giữ trực tiếp API token, việc ghi log đối tượng có thể làm lộ token mà người gọi không nhận ra.
+Java `record`s auto-generate `toString()` containing their components. If a record directly holds an API token, logging the object can leak the token without the caller realizing it.
 
 ```java
-// Không nên lưu secret trực tiếp trong DTO dễ bị log.
+// Do not store secrets directly in DTOs that may be logged.
 record BillingConfig(String endpoint, String apiToken) {}
 
-// Lời gọi như sau có thể in luôn apiToken:
+// A call like this could print apiToken:
 // logger.info("Billing config: {}", config);
 ```
 
-Thay vào đó, lưu **tham chiếu** trong cấu hình nghiệp vụ:
+Instead, store a **reference** in business configuration:
 
 ```java
 import java.net.URI;
@@ -216,9 +216,9 @@ record BillingConfig(URI endpoint, String secretReference) {
 }
 ```
 
-Đây là cải thiện về bề mặt log và trách nhiệm: `BillingConfig` chỉ chứa nơi cần gọi và tên tham chiếu, còn nguồn cấp secret nằm ở thành phần khác. **Không được xem `toString()` của mọi đối tượng cấu hình là an toàn chỉ vì record này không có token**: endpoint, tên tài nguyên và metadata cũng có thể nhạy cảm trong một số môi trường.
+This improves both logging surface and separation of concerns: `BillingConfig` holds only the destination and reference name, while secret provisioning lives in another component. **Do not assume every configuration object's `toString()` is safe just because this record lacks a token**: endpoints, resource names, and metadata can also be sensitive in some environments.
 
-### Interface cung cấp bí mật
+### Secret Provider Interface
 
 ```java
 interface SecretProvider {
@@ -226,17 +226,17 @@ interface SecretProvider {
 }
 ```
 
-Với interface nhỏ này, phía gọi chỉ biết “cần secret theo tên”, không phụ thuộc cách nó được cấp (env, file hoặc secret manager). Việc tách lớp cũng làm rõ **điểm bí mật đi vào bộ nhớ ứng dụng**.
+With this small interface, callers only state "I need a secret by name," decoupled from how it is supplied (env, file, or secret manager). This separation also clarifies **the exact point where secrets enter application memory**.
 
-### Chuỗi `String` và việc xóa khỏi bộ nhớ
+### `String` and Clearing Memory
 
-Trong Java, `String` là immutable và không thể xóa nội dung tại chỗ. Một `char[]` có thể được ghi đè sau sử dụng, nhưng điều đó **không bảo đảm toàn bộ bản sao đã biến mất**: thư viện có thể chuyển nó thành `String`, tạo bản sao trong heap hoặc lưu trong bộ nhớ native. Nhiều Java HTTP API yêu cầu giá trị header dưới dạng `String`.
+In Java, `String` is immutable and cannot be wiped in place. A `char[]` can be overwritten after use, yet that **does not guarantee all copies vanish**: libraries can convert it to a `String`, copy it on the heap, or retain it in native buffers. Many Java HTTP APIs require header values as `String`.
 
-Vì vậy, không nên tuyên bố “dùng `char[]` là đã giải quyết memory secrecy”. Chọn API an toàn, giới hạn thời gian và phạm vi tồn tại của credential, tránh log/dump tùy tiện, bảo vệ quyền debug và ưu tiên token có thời hạn ngắn khi nền tảng hỗ trợ.
+Therefore, avoid claiming "using `char[]` solves memory secrecy." Choose safe APIs, limit credential lifetime and scope, avoid arbitrary logging/dumps, protect debugging privileges, and prefer short-lived tokens when supported by the platform.
 
-## 6. Tách sử dụng bí mật khỏi lỗi công khai
+## 6. Separating Secret Usage from Public Errors
 
-Ví dụ sau tập trung vào cách một Java HTTP client sử dụng token **mà không đưa token vào exception hoặc thông báo API**. Mọi loại dữ liệu trong ví dụ là giả định: endpoint do phía triển khai tin cậy cấu hình; nhà cung cấp chấp nhận token trong header `Authorization`; lời gọi gửi hóa đơn có quyền phù hợp.
+The following example focuses on how a Java HTTP client uses a token **without putting the token into exceptions or API messages**. All types in the example are hypothetical: the endpoint is configured by trusted deployment owners; the provider accepts bearer tokens in the `Authorization` header; the invoice submission call holds appropriate permissions.
 
 ```java
 import java.io.IOException;
@@ -304,53 +304,53 @@ final class BillingFailure extends RuntimeException {
 }
 ```
 
-Các điểm cần lưu ý:
+Key points to note:
 
-- `BillingGateway` **không tự chứa literal token**. Nó lấy secret từ `SecretProvider` tại thời điểm thực hiện.
-- Không gọi `logger.info(request.toString())`, không log header `Authorization`, không log JSON hóa đơn khi JSON chứa dữ liệu nhạy cảm.
-- Khi HTTP thất bại, lỗi được biểu diễn bằng **mã ổn định**, không lấy nguyên body do provider trả hoặc toàn bộ thông điệp `IOException` chuyển cho client.
-- Việc `HttpResponse.BodyHandlers.discarding()` giúp ví dụ không lưu nội dung response không cần thiết, nhưng code production có thể phải parse biên nhận **theo hợp đồng**; không nên bỏ response nếu cần biết kết quả.
-- Khi bị interrupt, luồng được khôi phục cờ ngắt trước khi chuyển thành lỗi nghiệp vụ.
+- `BillingGateway` **contains no literal token**. It retrieves the secret from `SecretProvider` at execution time.
+- It does not call `logger.info(request.toString())`, does not log the `Authorization` header, and does not log invoice JSON if it contains sensitive data.
+- When HTTP fails, errors are represented with **stable codes**, rather than passing raw provider response bodies or full `IOException` messages back to the client.
+- `HttpResponse.BodyHandlers.discarding()` avoids storing unnecessary response content in the example, though production code may need to parse receipts **per contract**; do not discard responses when outcomes must be verified.
+- On interruption, the thread's interrupt flag is restored before throwing the business failure.
 
-**Giới hạn về bảo mật và độ tin cậy:** ví dụ chưa cấu hình danh sách host được phép gọi, giới hạn chuyển hướng, xác thực chứng chỉ tùy theo hạ tầng, timeout kết nối, idempotency cho POST và xử lý phản hồi chi tiết. HTTPS bảo vệ dữ liệu trên đường truyền khi được kiểm chứng đúng, nhưng token vẫn có thể bị gửi đến nơi không đáng tin nếu `endpoint` bị cấu hình sai hoặc bị người không có quyền sửa thành giá trị khác. Production cần kiểm soát nguồn cấu hình, host đích và quyền gọi ra ngoài; một phép kiểm tra scheme `https` **không đủ** để ngăn gửi secret tới server do kẻ tấn công kiểm soát.
+**Security and reliability limitations:** this example does not yet configure an allowed-host list, redirect restrictions, infrastructure-specific certificate validation, connection timeouts, idempotency for POST, or detailed response handling. HTTPS protects data in transit when properly verified, yet tokens can still be sent to an untrusted party if `endpoint` is misconfigured or altered by an unauthorized person. Production requires controlling config sources, target hosts, and outbound permissions; checking only the `https` scheme is **insufficient** to stop sending secrets to an attacker-controlled server.
 
-### Không nhúng bí mật vào URL
+### Do Not Embed Secrets in URLs
 
-Tránh mẫu:
+Avoid patterns like:
 
 ```text
 https://api.example.invalid/charge?apiKey=DEMO-DO-NOT-USE
 ```
 
-Đây là URL giả. Query string dễ xuất hiện trong access log, proxy log, lịch sử request, trace và công cụ giám sát. Nếu provider hỗ trợ, hãy dùng phương thức xác thực được công bố như header `Authorization` và bảo đảm các hệ thống trung gian không log header nhạy cảm. Không tự đổi cơ chế xác thực nếu provider yêu cầu giao thức khác; khi đó phải kiểm tra rõ rủi ro và biện pháp giảm thiểu tương ứng.
+This is a dummy URL. Query strings readily appear in access logs, proxy logs, request histories, traces, and monitoring tools. When supported by the provider, use published authentication methods like the `Authorization` header and ensure intermediaries do not log sensitive headers. Do not arbitrarily alter auth mechanisms if a provider requires another protocol; in that case, explicitly evaluate risks and compensating controls.
 
-## 7. Thông báo lỗi công khai không được tiết lộ thông tin nội bộ
+## 7. Public Error Messages Must Not Leak Internal Details
 
-Một thông báo lỗi phục vụ người dùng cần đủ để họ biết yêu cầu có thành công hay không, nhưng **không cần** biết token, password, query SQL, file path nội bộ hoặc toàn bộ stack trace.
+A user-facing error message should tell callers whether their request succeeded, **without** revealing tokens, passwords, SQL queries, internal file paths, or full stack traces.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
-// KHÔNG AN TOÀN: phản hồi có thể chứa thông điệp từ DB, SDK,
-// proxy hoặc provider do bên ngoài kiểm soát.
+// UNSAFE: response may contain messages from DB, SDK,
+// proxies, or externally controlled providers.
 catch (Exception error) {
     return error.getMessage();
 }
 ```
 
-Một API nên dùng **mã lỗi ổn định và thông điệp đã chọn trước**, chẳng hạn:
+An API should use **stable error codes and preselected messages**, such as:
 
 ```json
 {
   "code": "UPSTREAM_UNAVAILABLE",
-  "message": "Không thể xử lý yêu cầu lúc này.",
+  "message": "Unable to process the request right now.",
   "requestId": "req-8f52"
 }
 ```
 
-`requestId` phải do ứng dụng hoặc hạ tầng tin cậy tạo/kiểm tra định dạng; không được dùng nguyên một chuỗi do người gọi cung cấp để ghi vào log hay trả về như một ID đã được xác minh.
+`requestId` must be generated or format-validated by the application or trusted infrastructure; never take an unverified client-supplied string verbatim into logs or responses as a verified ID.
 
-### Ví dụ Java tách lỗi nội bộ và lỗi trả ra
+### Java Example Separating Internal Errors from Public Output
 
 ```java
 record ApiError(String code, String message, String requestId) {}
@@ -362,116 +362,116 @@ final class PublicErrorMapper {
         if (error instanceof IllegalArgumentException) {
             return new ApiError(
                     "INVALID_REQUEST",
-                    "Dữ liệu yêu cầu không hợp lệ.",
+                    "Invalid request data.",
                     requestId);
         }
 
         if (error instanceof BillingFailure) {
             return new ApiError(
                     "UPSTREAM_UNAVAILABLE",
-                    "Không thể xử lý yêu cầu lúc này.",
+                    "Unable to process the request right now.",
                     requestId);
         }
 
         return new ApiError(
                 "INTERNAL_ERROR",
-                "Đã xảy ra lỗi trong quá trình xử lý.",
+                "An error occurred during processing.",
                 requestId);
     }
 }
 ```
 
-Đây là **ví dụ ánh xạ nội dung lỗi**, không phải một controller hoàn chỉnh. Phần web phải chọn HTTP status và cấu trúc response đúng với hợp đồng, ví dụ `400` cho đầu vào không hợp lệ, `502` hoặc `503` cho sự cố liên hệ upstream theo trường hợp, `500` cho lỗi nội bộ. Phân loại bảo mật, xác thực và phân quyền nên có nhánh riêng: tuyệt đối không mặc định `401`, `403` hoặc dữ liệu “không tồn tại” đều được xử lý như lỗi hạ tầng.
+This is an **error-content mapping example**, not a complete controller. The web layer must pick HTTP statuses and response structures matching the contract, e.g., `400` for invalid input, `502` or `503` for upstream failures as appropriate, and `500` for internal errors. Security, authentication, and authorization failures must have dedicated branches: never lump `401`, `403`, or "not found" into infrastructure errors by default.
 
-**Không trả `error.getMessage()` của một exception bất kỳ ra ngoài.** Thông điệp có thể chứa:
+**Never return `error.getMessage()` of an arbitrary exception externally.** Messages may contain:
 
-- Host, user, chuỗi kết nối DB hoặc đường dẫn file cục bộ.
-- URL có query chứa key hoặc thông tin phiên.
-- Tên bảng, cấu trúc SQL, cấu hình mạng.
-- Các phần của request/response do provider phản hồi hoặc do người dùng nhập.
-- Giá trị bí mật bị gắn vào chuỗi bởi một thành phần khác.
+- Hosts, usernames, DB connection strings, or local file paths.
+- URLs with query strings holding keys or session info.
+- Table names, SQL structures, network configurations.
+- Request/response fragments echoed from providers or users.
+- Secret values interpolated into strings by another component.
 
-Ánh xạ sang mã cố định còn làm API dễ bảo trì: bên gọi xử lý theo `code` thay vì phải phân tích những câu lỗi thay đổi theo thư viện.
+Mapping to fixed codes also keeps APIs maintainable: callers handle `code` instead of parsing error prose that changes across library versions.
 
-### Cân bằng giữa che giấu và chẩn đoán
+### Balancing Concealment and Diagnostics
 
-Không phải vì không trả stack trace cho client mà xóa toàn bộ khả năng tìm lỗi. Hãy tách hai kênh:
+Omitting stack traces from client responses does not mean eliminating debugging capability. Separate two channels:
 
-| Kênh | Nên chứa | Tránh chứa |
+| Channel | Should Contain | Should Avoid |
 | --- | --- | --- |
-| **API response** | Mã lỗi công khai, thông điệp thân thiện, request ID. | Secret, stack trace, câu SQL, thông điệp thô từ SDK. |
-| **Application log** | Request ID, loại thao tác, mã lỗi nội bộ, thời điểm, kết quả. | Token, password, dữ liệu cá nhân không cần thiết, toàn bộ request/header. |
-| **Trace/metric** | Tên operation, thời gian, phân loại lỗi, định danh tương quan đã kiểm soát. | Secret làm tag/attribute, payload nhạy cảm, thông tin có cardinality quá lớn. |
-| **Kho chẩn đoán hạn chế quyền** | Chi tiết kỹ thuật cần thiết để khắc phục, lưu giữ có thời hạn. | Bất kỳ dữ liệu bí mật nào không thật sự cần; cũng phải áp dụng kiểm soát truy cập và rà soát. |
+| **API response** | Public error code, friendly message, request ID. | Secrets, stack traces, SQL queries, raw SDK messages. |
+| **Application logs** | Request ID, operation type, internal error code, timestamp, outcome. | Tokens, passwords, unnecessary personal data, full requests/headers. |
+| **Traces/metrics** | Operation name, duration, error category, controlled correlation IDs. | Secrets as tags/attributes, sensitive payloads, overly high-cardinality data. |
+| **Restricted-access diagnostic store** | Technical details needed for remediation, time-bounded retention. | Any secret data not genuinely needed; must also enforce access control and review. |
 
-Nhiều logger hỗ trợ ghi exception kèm stack trace. Điều đó hữu ích cho xử lý lỗi, nhưng **không thể mặc định stack trace vô hại**: thông điệp của exception, cause và suppressed exception có thể chứa dữ liệu nhạy cảm. Khi dùng log ngoại lệ thô, cần chính sách lọc và giới hạn quyền truy cập phù hợp; đối với một số ranh giới tích hợp, chỉ ghi loại lỗi đã phân loại và ID để đối soát an toàn hơn.
+Many loggers support logging exceptions with stack traces. That helps debugging, yet **stack traces cannot be assumed harmless by default**: exception messages, causes, and suppressed exceptions can carry sensitive data. When logging raw exceptions, enforce appropriate filtering and access controls; at certain integration boundaries, logging only categorized error types and correlation IDs is safer.
 
-## 8. Ghi log theo danh sách cho phép, không chỉ dựa vào che chuỗi
+## 8. Log by Allowlist, Not Just String Redaction
 
-Một phương án nguy hiểm là log toàn bộ đối tượng rồi cố che token bằng thay thế chuỗi:
+A dangerous practice is logging entire objects and trying to mask tokens via string replacement:
 
 ```java
-// Không nên xem đây là cơ chế bảo vệ đủ mạnh:
+// Do not treat this as a strong enough protection:
 String safe = rawMessage.replace(apiToken, "[REDACTED]");
 logger.info(safe);
 ```
 
-Biến thể khác của secret có thể xuất hiện sau khi mã hóa URL, Base64, cắt ngắn, thêm tiền tố hoặc đi qua framework. Nếu `apiToken` rỗng, cách thay thế chuỗi cũng có thể tạo kết quả bất ngờ. **Redaction theo mẫu là tuyến phòng thủ bổ sung**, không phải thay thế cho việc tránh tạo log nhạy cảm ngay từ đầu.
+Variants of a secret can appear after URL encoding, Base64, truncation, prefixing, or framework transformations. If `apiToken` is empty, string replacement can also behave unexpectedly. **Pattern redaction is a supplementary defense**, not a substitute for avoiding logging sensitive data in the first place.
 
-Ưu tiên xây dựng log từ **các trường đã được chọn là an toàn**:
+Prefer building logs from **explicitly chosen safe fields**:
 
 ```java
-// requestId và operation được tạo/kiểm soát bởi ứng dụng.
+// requestId and operation are generated/controlled by the application.
 logger.info(
         "Billing call result: operation={}, outcome={}, requestId={}",
         "submitInvoice", "UPSTREAM_UNAVAILABLE", requestId);
 ```
 
-Không tự động đưa các object `request`, `response`, `config`, `headers` hoặc `exception` vào log chỉ vì muốn có thêm thông tin. Nếu cần ghi thông tin HTTP, dùng một bộ lọc đã xác định **danh sách header được phép** và từ chối ghi `Authorization`, `Cookie`, `Set-Cookie` và các header chứa credential khác.
+Do not automatically pass `request`, `response`, `config`, `headers`, or `exception` objects to logs just for extra context. When HTTP details are required, use a filter defining an **allowlist of permitted headers** and refuse to log `Authorization`, `Cookie`, `Set-Cookie`, and other credential-bearing headers.
 
-### Dữ liệu do người dùng cung cấp còn có rủi ro chèn log
+### User-Supplied Data Also Carries Log Injection Risk
 
-Một chuỗi do người dùng gửi có thể chứa ký tự xuống dòng hoặc nội dung khiến log khó phân tích. Chỉ nên ghi trường thật sự cần, giới hạn độ dài, dùng structured logging và mã hóa/chuẩn hóa phù hợp cho định dạng log. Không đưa trực tiếp thông báo lỗi hoặc ID tùy ý của người dùng vào vị trí điều khiển cấu trúc log.
+A user-sent string can contain newlines or content that makes logs hard to parse. Log only genuinely necessary fields, limit length, use structured logging, and encode/normalize appropriately for the log format. Never place untrusted error messages or arbitrary user IDs directly where they control log structure.
 
-## 9. Kiểm soát quyền, thời hạn và luân chuyển bí mật
+## 9. Access Control, Lifetimes, and Secret Rotation
 
-Không có cách lưu secret nào giúp giảm hậu quả rò rỉ tốt bằng việc **cấp ít quyền và thời gian sử dụng vừa đủ**.
+No secret-storage mechanism limits leak damage as effectively as **granting minimal privileges and adequate lifetimes**.
 
-### Nguyên tắc ít quyền nhất
+### Principle of Least Privilege
 
-Ví dụ một dịch vụ chỉ cần gửi hóa đơn đến provider:
+For example, a service that only needs to submit invoices to a provider:
 
-- Cấp credential chỉ có quyền tương ứng; không dùng token quản trị có toàn quyền.
-- Tách credential của development, test và production.
-- Tách credential cho các workload hoặc miền dữ liệu cần phân quyền khác nhau.
-- Chỉ workload cần gọi provider mới được đọc secret.
-- Không để pipeline build thông thường tự động có quyền đọc secret production nếu công việc không cần.
+- Issue credentials with only the corresponding permission; never use an admin token with blanket privileges.
+- Separate credentials across development, testing, and production.
+- Separate credentials across workloads or data domains needing distinct permissions.
+- Allow only the workload calling the provider to read the secret.
+- Prevent routine build pipelines from automatically accessing production secrets when jobs do not need them.
 
-Hãy xem quyền truy cập secret manager và quyền do **bản thân secret cấp** là hai lớp khác nhau. Chặn việc đọc secret không thay thế cho việc giảm quyền của token khi token đã bị lộ.
+Treat secret-manager access permissions and permissions **granted by the secret itself** as two separate layers. Blocking secret reads does not replace narrowing a token's permissions once that token is leaked.
 
-### Luân chuyển (*rotation*)
+### Rotation
 
-Quy trình minh họa:
+Illustrative procedure:
 
-1. Tạo credential mới với quyền tối thiểu tương đương.
-2. Cấp credential mới cho workload qua kênh bảo mật.
-3. Chuyển workload sang credential mới, xác minh các thao tác cần thiết còn hoạt động.
-4. Thu hồi credential cũ và kiểm tra không còn phụ thuộc.
-5. Ghi nhận kết quả và cách thực hiện để có thể xử lý lần tiếp theo.
+1. Create a new credential with equivalent least privilege.
+2. Deliver the new credential to the workload via a secure channel.
+3. Switch the workload to the new credential and verify required operations still work.
+4. Revoke the old credential and verify no dependencies remain.
+5. Document outcomes and execution steps for next time.
 
-Không phải mọi provider đều hỗ trợ **hai credential cùng hiệu lực**; nếu không, phải có kế hoạch chuyển đổi và thời gian gián đoạn phù hợp. Secret manager cũng có thể cache giá trị: nếu ứng dụng chỉ đọc khi khởi động, rotation sẽ không có hiệu lực cho đến khi reload/restart. Mô hình phải chỉ rõ cơ chế làm mới và trường hợp giá trị cũ hết hạn.
+Not every provider supports **two concurrently valid credentials**; if unsupported, plan switchover windows and acceptable downtime. Secret managers or apps may also cache values: if an app only reads at startup, rotation will not take effect until reload/restart. The model must specify refresh behavior and expiration handling for old values.
 
-### Ràng buộc môi trường chạy
+### Runtime Environment Constraints
 
-Nếu dùng file mount, kiểm soát quyền đọc ở mức hệ điều hành, không vô tình đóng gói file vào artifact hay backup thiếu bảo vệ. Nếu dùng biến môi trường, tránh in toàn bộ môi trường qua lệnh debug hoặc gửi crash report cho bên không đáng tin. Nếu dùng công cụ CI/CD, hạn chế thời gian job tiếp cận secret và **không in biến** dù hệ thống có tính năng mask.
+When using mounted files, restrict OS-level read permissions and avoid accidentally bundling files into artifacts or unprotected backups. When using environment variables, avoid printing the full environment in debug commands or sending crash reports externally. In CI/CD tools, minimize how long jobs can access secrets and **never print secret variables** even when masking features exist.
 
-## 10. Kiểm thử không rò rỉ bí mật
+## 10. Testing Against Secret Leakage
 
-Các test bảo mật có thể kiểm tra hợp đồng **không công bố dữ liệu nhạy cảm** bên cạnh việc kiểm tra chức năng.
+Security tests can verify the **no sensitive data disclosed** contract alongside functional tests.
 
-### 10.1. Kiểm thử lỗi công khai bằng giá trị giả
+### 10.1. Testing Public Errors with Fake Values
 
-Ví dụ JUnit 5 cho `PublicErrorMapper`:
+JUnit 5 example for `PublicErrorMapper`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -508,116 +508,116 @@ class PublicErrorMapperTest {
 }
 ```
 
-Test dùng **credential hoàn toàn giả**, không lấy secret thực từ môi trường. Nó kiểm tra chỉ một kênh: nội dung `ApiError`. Để có bằng chứng tốt hơn, cần test thêm **HTTP serialization**: response JSON thật có đúng field an toàn, status đúng và không lộ stack trace hay exception gốc.
+The test uses a **completely fake credential**, never pulling real secrets from the environment. It checks only one channel: `ApiError` contents. For stronger evidence, also test **HTTP serialization**: real JSON responses have safe fields, proper status codes, and do not leak stack traces or root exceptions.
 
-### 10.2. Kiểm thử log và tracing
+### 10.2. Testing Logs and Tracing
 
-Ở kiểm thử tích hợp, có thể gắn một logger sink/append giả hoặc công cụ capture log, thực hiện các kịch bản lỗi, rồi xác nhận:
+In integration tests, attach a fake logger sink/appender or log-capture utility, trigger error scenarios, and verify:
 
 ```text
-Given token giả "FAKE-TEST-TOKEN-NOT-VALID"
-When  provider trả lỗi hoặc ném exception có chứa token giả
-Then  response công khai không chứa token giả
-And   application log không chứa token giả
-And   trace không chứa token giả
-And   vẫn có requestId và mã lỗi để điều tra
+Given fake token "FAKE-TEST-TOKEN-NOT-VALID"
+When  provider returns an error or throws an exception containing the fake token
+Then  public response does not contain the fake token
+And   application logs do not contain the fake token
+And   traces do not contain the fake token
+And   requestId and error code remain present for investigation
 ```
 
-Không dùng credential production cho test rò rỉ. Token giả được đánh dấu rõ có thể đóng vai trò **canary** trong môi trường test để bắt dữ liệu bị ghi ngoài dự kiến.
+Never use production credentials in leak tests. Clearly marked fake tokens can serve as **canaries** in test environments to catch unexpected data writes.
 
-Một log sạch trong một kịch bản chưa chứng minh mọi đường lỗi đều an toàn. Hãy thử các vị trí thất bại: lỗi cấu hình thiếu secret, HTTP timeout, provider trả `4xx/5xx`, parse response lỗi, exception có cause và dữ liệu đầu vào bất thường.
+A clean log in one scenario does not prove all error paths are safe. Test diverse failure points: missing-secret config errors, HTTP timeouts, provider `4xx/5xx` responses, response parsing errors, exceptions with causes, and malformed inputs.
 
-### 10.3. Kiểm tra repository và pipeline
+### 10.3. Repository and Pipeline Checks
 
-Nên có các lớp kiểm tra:
+Include multiple check layers:
 
-| Cơ chế | Mục đích | Giới hạn |
+| Mechanism | Purpose | Limitations |
 | --- | --- | --- |
-| **Secret scanning trước commit/PR** | Phát hiện token, khóa và mẫu credential có khả năng bị đưa vào source. | Có false positive/false negative; không tìm hết bí mật tự tạo hoặc đã biến đổi. |
-| **Rà soát Git history và artifact** | Tìm dữ liệu đã từng được commit hay đóng gói. | Việc xóa file hiện tại không xóa bản sao và lịch sử nơi khác. |
-| **Kiểm thử response/log/tracing** | Phát hiện đường rò rỉ lúc chạy. | Chỉ bao phủ kịch bản đã kiểm thử. |
-| **Kiểm tra quyền truy cập** | Xác minh workload chỉ được đọc secret cần thiết. | Cần thực hiện lại khi môi trường và role thay đổi. |
-| **Diễn tập rotation và revoke** | Biết có thể thay credential khi sự cố xảy ra. | Phụ thuộc nhà cung cấp và các workload sử dụng secret. |
+| **Pre-commit/PR secret scanning** | Detect tokens, keys, and credential patterns potentially entering source. | Has false positives/negatives; misses custom or transformed secrets. |
+| **Git history and artifact audits** | Find data previously committed or packaged. | Deleting current files does not remove copies and history elsewhere. |
+| **Response/log/tracing tests** | Catch runtime leakage paths. | Covers only tested scenarios. |
+| **Access permission audits** | Verify workloads read only required secrets. | Must be re-run when environments and roles change. |
+| **Rotation and revocation drills** | Ensure credentials can be replaced during incidents. | Depends on providers and secret-consuming workloads. |
 
-Secret scanning nên chạy ở điểm mà thay đổi chưa được phát hành, nhưng không thay cho kiểm soát cấp quyền. Một secret đã bị commit rồi bị công cụ phát hiện cần được **thu hồi/luân chuyển**, không chỉ xóa dòng gây cảnh báo.
+Secret scanning should run before changes are released, yet does not replace access controls. A secret committed and flagged by a tool must be **revoked/rotated**, not just deleted from the offending line.
 
-## 11. Nếu nghi ngờ bí mật đã bị lộ, làm gì?
+## 11. What to Do If a Secret Is Suspected Exposed?
 
-Ví dụ một developer phát hiện access token thật trong repository hoặc trong log của môi trường staging. Cách xử lý phù hợp phụ thuộc mức độ quyền và kênh bị lộ, nhưng thứ tự ưu tiên thường là:
+Suppose a developer discovers a real access token in a repository or staging logs. Appropriate steps depend on privilege level and exposure channel, yet typically follow this priority order:
 
-1. **Giới hạn sự lan truyền:** không chép token vào issue, chat, tài liệu hoặc báo cáo lỗi mới; giới hạn quyền xem những nơi đã bị lộ.
-2. **Thông báo theo quy trình ứng phó sự cố** của tổ chức; xác định chủ sở hữu credential và phạm vi hệ thống bị ảnh hưởng.
-3. **Thu hồi hoặc luân chuyển credential** càng sớm càng phù hợp với mức rủi ro, đồng thời thay giá trị tại các workload cần hoạt động tiếp.
-4. **Rà soát phạm vi và dấu hiệu sử dụng bất thường:** token cấp quyền gì, đã xuất hiện ở repository, artifact, log, cache hay bản sao nào, và có truy cập trái phép không.
-5. **Làm sạch vị trí rò rỉ:** xóa khỏi cấu hình, log/artefact/bản sao theo quy trình giữ bằng chứng và lưu trữ; nếu cần thay đổi Git history, phối hợp người quản trị repo vì việc rewrite có thể ảnh hưởng người dùng khác.
-6. **Sửa nguyên nhân gốc và tạo hàng rào kiểm thử:** tránh hardcode, không log header, lọc exception, bổ sung scan và test phù hợp.
+1. **Contain spread:** never copy the token into new issues, chat, docs, or bug reports; restrict read access to exposed locations.
+2. **Notify per the organization's incident response process**; identify the credential owner and affected system scope.
+3. **Revoke or rotate the credential** as promptly as risk warrants, updating active workloads needing continued operation.
+4. **Review scope and signs of anomalous use:** what permissions did the token hold, which repositories, artifacts, logs, caches, or backups saw it, and was there unauthorized access?
+5. **Clean up leaked locations:** remove from config, logs/artifacts/copies following evidence-retention procedures; if rewriting Git history is needed, coordinate with repository admins since rewrites impact other contributors.
+6. **Fix root causes and add test guardrails:** eliminate hardcoding, stop logging headers, filter exceptions, and add scans and tests.
 
-**Đặc biệt:** xóa commit hiện tại, thêm `.gitignore` hoặc làm sạch log **không khiến token cũ tự mất hiệu lực**. Khi đã có khả năng bị lộ, cần đánh giá và thực hiện **revoke/rotate** theo mức độ khẩn cấp và chính sách sự cố.
+**Crucially:** deleting the latest commit, adding `.gitignore`, or purging logs **does not invalidate an old token**. When exposure is possible, evaluate and execute **revoke/rotate** according to urgency and incident policy.
 
-## 12. Những sai lầm phổ biến
+## 12. Common Mistakes
 
-**“Để token trong file `.env` là an toàn tuyệt đối.”** File không được commit có thể vẫn bị backup, đọc nhầm, đồng bộ hoặc in trong log. Cần quyền file, phân quyền triển khai và vòng đời credential.
+**"Keeping tokens in `.env` files is completely safe."** Uncommitted files can still be backed up, misread, synced, or printed in logs. File permissions, deployment separation, and credential lifecycles are still needed.
 
-**“Mã hóa Base64 giúp không ai đọc được secret.”** Base64 không cung cấp bảo mật; ai có chuỗi đều giải mã được.
+**"Base64 encoding stops anyone from reading the secret."** Base64 provides zero security; anyone with the string can decode it.
 
-**“Secret manager tự giải quyết mọi rò rỉ.”** Ứng dụng lấy secret rồi log toàn bộ header vẫn làm lộ giá trị. Secret manager bảo vệ cấp phát và lưu trữ; mã phải kiểm soát luồng sử dụng.
+**"A secret manager prevents all leaks automatically."** An application that fetches a secret and logs entire headers still exposes it. Secret managers protect issuance and storage; code must control usage flows.
 
-**“Exception chỉ ở server nên có thể ghi nguyên văn.”** Server log có thể bị xuất sang hệ thống giám sát, dashboard hoặc bên hỗ trợ khác. Thông điệp từ thư viện hay provider có thể chứa dữ liệu nhạy cảm.
+**"Exceptions stay on the server, so logging them verbatim is fine."** Server logs may export to monitoring systems, dashboards, or external support teams. Messages from libraries or providers can include sensitive data.
 
-**“Trả lỗi chi tiết sẽ giúp người dùng dễ sửa.”** Người dùng cần mã lỗi và hướng xử lý phù hợp, không cần đường dẫn, mật khẩu, stack trace hoặc cấu trúc nội bộ.
+**"Detailed errors help users fix issues."** Users need error codes and actionable guidance—not file paths, passwords, stack traces, or internal structures.
 
-**“Redaction một chuỗi token là đủ.”** Secret có thể xuất hiện ở các dạng đã chuyển đổi, hoặc trong payload khác. Tạo log theo allowlist và hạn chế ghi dữ liệu ngay từ đầu an toàn hơn.
+**"Redacting one token string is enough."** Secrets can appear in transformed forms or inside other payloads. Building logs from allowlists and minimizing logged data upfront is safer.
 
-**“HTTPS là đủ để gửi token.”** HTTPS cần xác thực endpoint đúng; nếu URL do người không đáng tin kiểm soát, ứng dụng vẫn có thể gửi credential tới sai đích qua một kết nối mã hóa.
+**"HTTPS is enough to send tokens."** HTTPS requires validating the right endpoint; if an untrusted party controls the URL, the app can still send credentials to the wrong destination over an encrypted connection.
 
-**“Token đọc được thì cấp quyền càng rộng càng tiện.”** Quyền rộng làm tăng thiệt hại nếu lộ. Chỉ cấp đúng hành động, tài nguyên và thời hạn cần thiết.
+**"As long as tokens work, broader permissions are convenient."** Broad permissions amplify leak impact. Grant only necessary actions, resources, and lifetimes.
 
-**“Xóa secret khỏi Git là hoàn tất.”** Lịch sử và bản sao có thể còn; credential phải được xem xét thu hồi và điều tra tác động.
+**"Removing the secret from Git finishes the job."** History and copies may persist; the credential must be considered for revocation and impact investigation.
 
-## 13. Quy trình thực hành khi thêm một tích hợp có credential
+## 13. Practical Checklist When Adding a Credentialed Integration
 
-1. **Phân loại bí mật và phạm vi quyền.** Token dùng để làm gì, quyền nào thực sự cần, có thời hạn hay có thể thu hồi không?
-2. **Chọn nguồn cấp bí mật.** Ưu tiên cơ chế quản lý tập trung/danh tính workload phù hợp; tách reference khỏi giá trị.
-3. **Không đưa secret vào mã, cấu hình theo dõi bằng Git, artifact hoặc giá trị mặc định.** Đảm bảo ứng dụng xử lý an toàn khi thiếu secret.
-4. **Giới hạn nơi sử dụng.** Thành phần nào có quyền lấy token, endpoint nào được nhận, giao thức nào cần bảo vệ?
-5. **Thiết kế log và thông báo lỗi.** Tạo response bằng mã lỗi cố định; log allowlist và ID tương quan; không chuyển nguyên thông điệp lỗi hoặc header ra ngoài.
-6. **Kiểm thử với secret giả.** Bao phủ trường hợp thành công, cấu hình sai, timeout, provider lỗi, serialize response và log/trace.
-7. **Thêm kiểm tra vào pipeline.** Secret scanning, quyền truy cập CI, quản lý artifact và chính sách backup.
-8. **Chuẩn bị luân chuyển và ứng phó sự cố.** Biết cách thay/revoke token, refresh cấu hình, điều tra sử dụng bất thường và cập nhật các workload liên quan.
-9. **Review lại định kỳ.** Quyền, thời gian sống và nơi secret xuất hiện có thể đổi theo chức năng, nhà cung cấp và môi trường chạy.
+1. **Classify the secret and permission scope.** What is the token for, what permissions are truly needed, and can it expire or be revoked?
+2. **Choose a secret source.** Prefer centralized management / appropriate workload identity; separate references from values.
+3. **Never place secrets in code, Git-tracked config, artifacts, or default fallbacks.** Ensure the application fails safely when secrets are missing.
+4. **Restrict usage points.** Which component may fetch the token, which endpoints may receive it, and what protocols need protection?
+5. **Design logs and error messages.** Build responses with fixed error codes; log allowlisted fields and correlation IDs; never forward raw exception messages or headers externally.
+6. **Test with fake secrets.** Cover happy paths, misconfiguration, timeouts, provider errors, response serialization, and logs/traces.
+7. **Add pipeline checks.** Secret scanning, CI access controls, artifact management, and backup policies.
+8. **Prepare rotation and incident response.** Know how to swap/revoke tokens, refresh config, investigate anomalous usage, and update dependent workloads.
+9. **Review periodically.** Permissions, lifetimes, and where secrets appear can drift as features, providers, and runtime environments evolve.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Một token thật từng được commit vào Git, sau đó developer xóa dòng mã và thêm `.env` vào `.gitignore`. Bí mật đã an toàn chưa?
+**Question 1.** A real token was committed to Git, then the developer removed the line and added `.env` to `.gitignore`. Is the secret safe now?
 
-*Gợi ý:* Chưa. Lịch sử Git và bản sao có thể vẫn chứa token. Cần đánh giá mức lộ, thu hồi/luân chuyển token và sửa quy trình phát hành.
+*Hint:* No. Git history and copies may still hold the token. Assess exposure, revoke/rotate the token, and fix release workflows.
 
-**Câu 2.** Vì sao không nên trả `exception.getMessage()` cho client ngay cả khi phần lớn lỗi chỉ chứa câu tiếng Anh vô hại?
+**Question 2.** Why should you not return `exception.getMessage()` to clients even when most errors contain harmless English sentences?
 
-*Gợi ý:* Một đường lỗi hiếm có thể chứa URL, SQL, token hoặc dữ liệu nhạy cảm từ SDK/DB/provider. Dùng mã lỗi và thông báo công khai đã kiểm soát.
+*Hint:* Rare failure paths can include URLs, SQL, tokens, or sensitive data from SDKs/DBs/providers. Use controlled error codes and public messages.
 
-**Câu 3.** Đưa token từ source sang biến môi trường đã loại bỏ mọi nguy cơ chưa?
+**Question 3.** Does moving a token from source code to an environment variable eliminate all risks?
 
-*Gợi ý:* Chưa. Biến môi trường vẫn có thể bị đọc bởi tiến trình/người có quyền, in qua debug hoặc nằm trong dump. Cần kiểm soát cấp phát, quyền và nơi sử dụng.
+*Hint:* No. Environment variables can still be read by privileged processes/users, printed in debug output, or captured in dumps. Provisioning, permissions, and usage points must still be controlled.
 
-**Câu 4.** Một gateway gửi header `Authorization` qua HTTPS, nhưng endpoint lấy trực tiếp từ request của người dùng. Vấn đề là gì?
+**Question 4.** A gateway sends an `Authorization` header over HTTPS, but takes the endpoint directly from the user's request. What is the problem?
 
-*Gợi ý:* HTTPS không bảo đảm đó là endpoint đáng tin. Cần giới hạn/kiểm soát host và nguồn cấu hình để tránh gửi credential tới nơi không được phép.
+*Hint:* HTTPS does not guarantee the endpoint is trusted. Restrict/control allowed hosts and config sources to avoid sending credentials to unauthorized destinations.
 
-**Câu 5.** Nếu API trả thông điệp an toàn nhưng log lại chứa access token, bài toán đã được giải quyết chưa?
+**Question 5.** If the API returns safe error messages while logs still record the access token, is the issue solved?
 
-*Gợi ý:* Chưa. Log cũng là một kênh phát tán. Cần kiểm thử và chính sách allowlist/redaction đối với logger, trace và pipeline thu thập.
+*Hint:* No. Logs are also a dissemination channel. Testing and allowlist/redaction policies are required across loggers, traces, and collection pipelines.
 
-**Câu 6.** Secret manager đã hỗ trợ rotation tự động nhưng ứng dụng chỉ đọc secret khi khởi động và cache mãi. Rủi ro gì còn lại?
+**Question 6.** A secret manager supports automatic rotation, yet the application only reads the secret at startup and caches it forever. What risk remains?
 
-*Gợi ý:* Ứng dụng có thể tiếp tục dùng token cũ sau khi hết hạn/thu hồi. Cần cơ chế làm mới hoặc khởi động lại có kiểm soát và thử nghiệm rotation.
+*Hint:* The application may continue using an old token after expiration/revocation. Refresh or controlled restart mechanisms and rotation testing are needed.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Secret phải được bảo vệ trên toàn bộ đường đi**, từ nơi cấp, file cấu hình, bộ nhớ đến HTTP client, log, error response và bản sao vận hành.
-- **Không hardcode, không commit, không để secret trong cấu hình mẫu hoặc fallback.** Lưu reference và cấp giá trị lúc chạy bằng kênh phù hợp.
-- **Tách lỗi công khai khỏi chẩn đoán nội bộ.** API dùng mã lỗi ổn định; log/tracing theo allowlist và giới hạn quyền đọc.
-- **HTTPS cần đi kèm đúng endpoint và quyền truy cập tối thiểu.** Token không nên xuất hiện trong URL, log hay dữ liệu có thể in tự động.
-- **Rotation, revoke và kiểm thử rò rỉ** là một phần của thiết kế, không phải công việc chỉ làm sau khi có sự cố.
+- **Secrets must be protected across their entire path**, from issuance, config files, and memory through HTTP clients, logs, error responses, and operational copies.
+- **No hardcoding, no committing, no secrets in sample configs or fallbacks.** Store references and supply values at runtime via appropriate channels.
+- **Separate public errors from internal diagnostics.** APIs use stable error codes; logging/tracing follows allowlists and read-access restrictions.
+- **HTTPS must be paired with verified endpoints and least privilege.** Tokens should never appear in URLs, logs, or auto-printed data structures.
+- **Rotation, revocation, and leak testing** are part of system design, not after-incident chores.
 
-**Câu hỏi khi review:** “Nếu người khác xem được source code, artifact, log hoặc thông báo lỗi này, họ có lấy được thông tin cho phép truy cập hệ thống hay không? Nếu có, phải thay đổi cách cấp, sử dụng hoặc công bố thông tin đó ở ranh giới nào?”
+**Review question to ask:** "If someone could view this source code, artifact, log, or error message, could they extract information granting access to the system? If yes, at which boundary must we change how that information is provisioned, used, or disclosed?"

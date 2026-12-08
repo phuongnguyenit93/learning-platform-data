@@ -1,341 +1,340 @@
-# Phân biệt giảm thiểu bằng kiểm thử với biện pháp thiết kế, vận hành và phòng ngừa
+# Distinguishing Mitigation Through Testing from Design, Operational, and Preventive Measures
 
-Kiểm thử là một phần quan trọng của quản lý rủi ro chất lượng, nhưng bản thân việc chạy thêm test không làm cho một hệ thống tự động an toàn, bảo mật hay sẵn sàng hơn. Kiểm thử tạo bằng chứng về hành vi của sản phẩm, giúp phát hiện điểm yếu và xác minh biện pháp kiểm soát. Rủi ro chỉ thực sự giảm khi kết quả đó dẫn đến hành động phù hợp, chẳng hạn sửa lỗi, thay đổi thiết kế, bổ sung kiểm soát vận hành hoặc điều chỉnh quyết định phát hành.
+Testing is an essential part of quality risk management, yet running more tests by itself does not automatically make a system safer, more secure, or more resilient. Testing produces evidence about product behavior, helps expose weaknesses, and verifies control measures. Risk genuinely decreases only when those findings lead to appropriate action, such as fixing defects, changing design, adding operational controls, or adjusting release decisions.
 
-Khi một rủi ro được nhận diện, nhóm cần tìm nguyên nhân và hậu quả trước khi chọn cách xử lý. Có rủi ro được giảm tốt nhất bằng cách loại bỏ nguyên nhân trong thiết kế; có rủi ro cần phát hiện sớm bằng kiểm thử; có rủi ro phải được giới hạn bằng cơ chế vận hành và phục hồi. Nhiều tình huống cần phối hợp cả ba. Bài học này giải thích cách phân biệt các biện pháp đó, cách chọn tổ hợp kiểm soát và cách dùng bằng chứng kiểm thử để đánh giá rủi ro còn lại.
+Once a risk is identified, the team must examine causes and consequences before selecting treatments. Some risks are best reduced by eliminating causes in design; some need early detection through testing; others must be bounded by operational and recovery mechanisms. Many situations require combining all three. This lesson explains how to distinguish those measures, select combinations of controls, and use test evidence to evaluate residual risk.
 
-## 1. Hiểu đúng vai trò của kiểm thử trong giảm thiểu rủi ro
+## 1. Understanding Testing's Proper Role in Risk Mitigation
 
-Rủi ro chất lượng thường được xem xét qua hai yếu tố: khả năng xảy ra một sự kiện không mong muốn và mức độ ảnh hưởng nếu sự kiện xảy ra. Một cách ước lượng đơn giản là:
+Quality risks are commonly viewed through two factors: the likelihood of an unwanted event occurring and the impact level if it occurs. A simple estimation is:
 
 \[
 R \approx P \times I
 \]
 
-Trong đó \(P\) biểu thị khả năng xảy ra và \(I\) biểu thị mức độ ảnh hưởng. Đây là cách hỗ trợ xếp hạng và trao đổi, không phải phép đo chính xác trong mọi tình huống. Một rủi ro có tác động rất nghiêm trọng vẫn cần được ưu tiên ngay cả khi khả năng xảy ra thấp.
+Where \(P\) denotes likelihood and \(I\) denotes impact level. This aids ranking and discussion, not exact measurement in every scenario. A risk with critical impact still needs priority even when likelihood is low.
 
-Kiểm thử tác động đến rủi ro thông qua một chuỗi hoạt động:
+Testing affects risk through a sequence of activities:
 
-1. Xác định một tình huống thất bại có thể xảy ra.
-2. Thiết kế phép thử để tạo hoặc quan sát tình huống đó.
-3. Thu thập bằng chứng về hành vi thực tế.
-4. Phân tích nguyên nhân nếu phát hiện sai lệch.
-5. Sửa lỗi hoặc bổ sung biện pháp kiểm soát.
-6. Kiểm thử lại để xác minh thay đổi.
-7. Đánh giá phần rủi ro còn lại và quyết định có chấp nhận hay không.
+1. Identify a plausible failure scenario.
+2. Design checks to trigger or observe that scenario.
+3. Collect evidence of actual behavior.
+4. Analyze root causes if deviations appear.
+5. Fix defects or add control measures.
+6. Re-test to verify the changes.
+7. Assess residual risk and decide whether to accept it.
 
-Chỉ chạy bước 2 và 3 mà không xử lý phát hiện thì rủi ro vẫn còn. Một báo cáo có 100% test pass cũng không chứng minh rằng hệ thống không có lỗi; nó chỉ cho biết các phép thử đã chạy đạt kết quả mong đợi trong phạm vi, dữ liệu và môi trường cụ thể.
+Executing only steps 2 and 3 without acting on findings leaves the risk intact. A report showing 100% test pass also does not prove the system is defect-free; it only shows the executed checks met expectations within a specific scope, dataset, and environment.
 
-Kiểm thử thường đóng vai trò **phát hiện**: tìm lỗi hoặc xác minh một biện pháp kiểm soát có hoạt động không. Khi được tích hợp vào quy trình phát triển và có điều kiện chặn merge hoặc phát hành, kiểm thử còn giúp ngăn một lỗi đã biết đi tiếp đến môi trường người dùng. Tuy vậy, khả năng ngăn chặn đó phụ thuộc vào chất lượng phép thử, phạm vi bao phủ, độ tin cậy của pipeline và việc nhóm thực sự tuân thủ cổng kiểm soát.
+Testing usually plays a **detection** role: finding bugs or verifying whether a control works. When integrated into the development workflow with gates blocking merges or releases, testing also helps prevent known bugs from reaching user environments. Still, that preventive power depends on test quality, coverage scope, pipeline reliability, and genuine team adherence to quality gates.
 
-Cần phân biệt ba kết quả:
+Distinguish three outcomes:
 
-- **Giảm bất định:** có thêm bằng chứng để hiểu khả năng và hậu quả của một rủi ro.
-- **Giảm khả năng lỗi đi vào production:** phát hiện lỗi trước phát hành và yêu cầu sửa trước khi triển khai.
-- **Giảm tác động khi lỗi xảy ra:** nhờ thiết kế, giới hạn quyền, giám sát, cô lập, sao lưu hoặc phục hồi.
+- **Reducing uncertainty:** gaining evidence to understand a risk's likelihood and consequences.
+- **Reducing likelihood of bugs reaching production:** catching bugs pre-release and requiring fixes before deployment.
+- **Reducing impact when failures occur:** via design, permission boundaries, monitoring, isolation, backups, or recovery.
 
-Một hoạt động có thể đóng góp vào nhiều kết quả, nhưng không nên đánh đồng chúng. Ví dụ, kiểm thử phục hồi chứng minh bản sao lưu có thể được khôi phục trong điều kiện đã thử; chính bản sao lưu và quy trình phục hồi mới là biện pháp giúp giảm thiệt hại khi dữ liệu bị mất.
+One activity can contribute to multiple outcomes, yet they should not be conflated. For instance, recovery testing proves a backup can be restored under tested conditions; it is the backup itself and the recovery process that reduce damage when data is lost.
 
-## 2. Phân biệt các nhóm biện pháp kiểm soát
+## 2. Distinguishing Control Measure Categories
 
-Biện pháp xử lý rủi ro có thể được phân loại theo thời điểm và chức năng của nó trong vòng đời hệ thống.
+Risk treatments can be categorized by their timing and function in the system lifecycle.
 
-| Nhóm biện pháp | Mục tiêu | Ví dụ | Vai trò điển hình |
+| Measure category | Goal | Examples | Typical role |
 |---|---|---|---|
-| Phòng ngừa | Loại bỏ nguyên nhân hoặc giảm khả năng tạo ra lỗi | Xác thực đầu vào, nguyên tắc least privilege, rà soát thiết kế, đào tạo thao tác | Ngăn lỗi hoặc hành vi không mong muốn hình thành |
-| Thiết kế để chịu lỗi | Giới hạn phạm vi ảnh hưởng khi một thành phần thất bại | Cô lập tenant, timeout, circuit breaker, idempotency, giới hạn tài nguyên | Ngăn một lỗi lan rộng hoặc tạo hậu quả dây chuyền |
-| Phát hiện bằng kiểm thử | Tìm lỗi trước hoặc sau khi thay đổi được đưa vào sử dụng | Unit test, integration test, security test, kiểm thử tải | Tạo bằng chứng và phát hiện sai lệch |
-| Phát hiện khi vận hành | Nhận biết vấn đề trong môi trường thực tế | Monitoring, alert, audit log, health check, cảnh báo bất thường | Rút ngắn thời gian phát hiện |
-| Ứng phó và phục hồi | Khôi phục dịch vụ hoặc dữ liệu sau sự cố | Rollback, restore, failover, runbook, incident response | Giảm thời gian và mức thiệt hại |
-| Chuyển giao hoặc chia sẻ rủi ro | Phân bổ một phần hậu quả hoặc trách nhiệm theo thỏa thuận | Bảo hiểm, hợp đồng với nhà cung cấp, SLA và điều khoản bồi hoàn | Phân bổ tổn thất; không tự loại bỏ nguyên nhân kỹ thuật |
-| Chấp nhận rủi ro | Ghi nhận rủi ro còn lại trong giới hạn được phê duyệt | Chấp nhận lỗi nhỏ có phương án thay thế và thời hạn xử lý | Cho phép tiếp tục với hiểu biết và trách nhiệm rõ ràng |
+| Preventive | Eliminate causes or reduce the chance of introducing defects | Input validation, least privilege principle, design reviews, operator training | Stop defects or unwanted behaviors from forming |
+| Design for fault tolerance | Limit blast radius when a component fails | Tenant isolation, timeouts, circuit breakers, idempotency, resource limits | Prevent one failure from spreading or cascading |
+| Detection via testing | Find defects before or after changes enter use | Unit tests, integration tests, security tests, load tests | Generate evidence and uncover deviations |
+| Detection in operations | Spot issues in live environments | Monitoring, alerts, audit logs, health checks, anomaly alerts | Shorten detection time |
+| Response and recovery | Restore service or data after an incident | Rollback, restore, failover, runbooks, incident response | Reduce downtime and damage severity |
+| Risk transfer or sharing | Allocate part of consequences or responsibility by agreement | Insurance, vendor contracts, SLAs, and indemnity clauses | Distribute losses; does not eliminate technical root causes |
+| Risk acceptance | Record residual risk within approved limits | Accepting minor bugs with workarounds and remediation deadlines | Allow proceeding with clear awareness and accountability |
 
-Các nhóm trên có thể chồng lấp. Ví dụ, kiểm tra quyền ở API là biện pháp phòng ngừa truy cập trái phép; kiểm thử phân quyền là hoạt động phát hiện để xác minh biện pháp đó; audit log giúp phát hiện và điều tra sự kiện khi vận hành. Điều quan trọng là ghi rõ mục tiêu của từng biện pháp và cách xác nhận nó hoạt động.
+These categories can overlap. For example, API permission checks prevent unauthorized access; authorization testing is a detection activity verifying that control; audit logs aid operational detection and investigation. What matters is stating each measure's goal and how it is verified to work.
 
-## 3. Chọn biện pháp theo nguyên nhân, không theo thói quen
+## 3. Selecting Measures by Root Cause, Not Habit
 
-Một lỗi có thể có nhiều nguyên nhân. Nếu nhóm chỉ thêm test case mà không xử lý nguyên nhân, lỗi tương tự có thể xuất hiện ở đường đi khác hoặc trong cấu hình khác.
+A bug can have multiple causes. If the team only adds test cases without addressing causes, similar bugs may appear along other paths or under different configurations.
 
-Với từng rủi ro, hãy trả lời:
+For each risk, answer:
 
-- Sự kiện không mong muốn là gì?
-- Điều kiện nào có thể kích hoạt nó?
-- Nguyên nhân nằm ở yêu cầu, thiết kế, mã nguồn, dữ liệu, cấu hình, con người hay phụ thuộc bên ngoài?
-- Có thể loại bỏ nguyên nhân ngay từ đầu không?
-- Nếu không thể loại bỏ, có thể giới hạn quyền, phạm vi hoặc mức độ ảnh hưởng không?
-- Cần phép thử nào để xác minh biện pháp kiểm soát?
-- Khi vấn đề vẫn xảy ra, hệ thống phát hiện, ứng phó và phục hồi như thế nào?
+- What is the unwanted event?
+- What conditions could trigger it?
+- Does the cause lie in requirements, design, code, data, configuration, humans, or external dependencies?
+- Can the cause be eliminated upfront?
+- If it cannot be eliminated, can permissions, scope, or impact severity be bounded?
+- What checks are needed to verify the control measure?
+- When the issue still happens, how does the system detect, respond, and recover?
 
-Một ma trận nguyên nhân giúp định hướng lựa chọn:
+A root-cause matrix guides selection:
 
-| Nguyên nhân hoặc điều kiện | Biện pháp thiết kế / phòng ngừa | Kiểm thử xác minh | Biện pháp vận hành |
+| Cause or condition | Design / preventive measure | Verification testing | Operational measure |
 |---|---|---|---|
-| Đầu vào không hợp lệ làm hỏng dữ liệu | Xác thực ở ranh giới, ràng buộc dữ liệu, kiểu dữ liệu rõ ràng | Giá trị biên, dữ liệu sai định dạng, dữ liệu thiếu và fuzz test phù hợp | Theo dõi lỗi xác thực, cảnh báo mẫu dữ liệu bất thường |
-| Người dùng vượt quyền truy cập | Phân quyền phía máy chủ, mặc định từ chối, cô lập tenant | Thử truy cập ngang/dọc, API trực tiếp và quyền đã thu hồi | Rà soát quyền định kỳ, cảnh báo truy cập bất thường |
-| Yêu cầu lặp tạo giao dịch trùng | Idempotency key, ràng buộc duy nhất, thiết kế trạng thái giao dịch | Retry, timeout, gửi đồng thời và callback lặp | Đối soát giao dịch, cảnh báo giao dịch bất thường |
-| Dịch vụ phụ ngừng phản hồi | Timeout, bulkhead, circuit breaker, hàng đợi bền vững | Fault injection, mất kết nối, phản hồi chậm và phục hồi | Monitoring, runbook, chuyển tuyến hoặc tắt tính năng |
-| Xóa nhầm dữ liệu | Phê duyệt thao tác nguy hiểm, soft delete hoặc giới hạn phạm vi | Kiểm thử quyền, xác nhận, xóa hàng loạt và phục hồi | Backup, restore drill, audit log và quy trình sự cố |
-| Triển khai cấu hình sai | Cấu hình có kiểm soát phiên bản, kiểm tra trước triển khai | Kiểm thử cấu hình, smoke test và kiểm tra chính sách | Canary, giám sát sau triển khai, rollback |
+| Invalid input corrupting data | Boundary validation, data constraints, explicit types | Boundary values, malformed data, missing data, and suitable fuzz testing | Track validation errors, alert on anomalous data patterns |
+| Users bypassing access permissions | Server-side authorization, deny by default, tenant isolation | Horizontal/vertical access attempts, direct API calls, and revoked permissions | Periodic permission audits, anomalous access alerts |
+| Repeated requests creating duplicate transactions | Idempotency keys, uniqueness constraints, transaction state design | Retries, timeouts, concurrent sends, and duplicate callbacks | Transaction reconciliation, duplicate transaction alerts |
+| Dependent service stops responding | Timeouts, bulkheads, circuit breakers, durable queues | Fault injection, connection drops, slow responses, and recovery | Monitoring, runbooks, rerouting, or feature toggles |
+| Accidental data deletion | Approval for dangerous actions, soft deletes, or scope limits | Permission, confirmation, bulk delete, and recovery tests | Backups, restore drills, audit logs, and incident procedures |
+| Misconfigured deployment | Version-controlled configs, pre-deploy checks | Configuration tests, smoke tests, and policy checks | Canary releases, post-deploy monitoring, rollback |
 
-Ma trận này là điểm bắt đầu. Mỗi sản phẩm cần điều chỉnh theo kiến trúc, mức rủi ro, nghĩa vụ hợp đồng và năng lực vận hành thực tế.
+This matrix is a starting point. Every product must tailor it to its architecture, risk level, contract obligations, and actual operational capabilities.
 
-## 4. Dùng kiểm thử để tìm và xác minh điểm yếu
+## 4. Using Testing to Uncover and Verify Weaknesses
 
-Kiểm thử hữu ích khi được thiết kế quanh tình huống rủi ro cụ thể. Thay vì hỏi “đã có bao nhiêu test?”, hãy hỏi “rủi ro nào được kiểm tra, bằng chứng nào được tạo và kết quả đó dẫn đến quyết định gì?”.
+Testing is valuable when designed around concrete risk scenarios. Instead of asking "how many tests do we have?", ask "which risk is verified, what evidence is produced, and what decision does that result drive?"
 
-### 4.1. Kiểm thử xác minh yêu cầu và quy tắc
+### 4.1. Testing Requirements and Rules
 
-Rà soát yêu cầu, thiết kế và tiêu chí chấp nhận có thể phát hiện mâu thuẫn trước khi mã nguồn được viết. Unit test và component test giúp kiểm tra quy tắc nghiệp vụ, giá trị biên, trạng thái và các điều kiện lỗi.
+Reviewing requirements, designs, and acceptance criteria can expose contradictions before code is written. Unit and component tests check business rules, boundary values, states, and error conditions.
 
-Ví dụ, nếu hệ thống tính phí theo bậc, kiểm thử cần bao phủ giá trị ngay dưới, đúng tại và ngay trên ranh giới mỗi bậc. Nhưng việc có test cho ranh giới không thay thế yêu cầu rõ ràng về cách tính, làm tròn và xử lý đơn vị tiền tệ.
+For example, if a system computes tiered fees, tests must cover values immediately below, right at, and immediately above each tier boundary. Yet having boundary tests does not replace clear requirements on calculation formulas, rounding, and currency handling.
 
-### 4.2. Kiểm thử tích hợp và hợp đồng
+### 4.2. Integration and Contract Testing
 
-Nhiều rủi ro xuất hiện ở ranh giới giữa dịch vụ: sai schema, thay đổi giao thức, timeout, retry không an toàn hoặc giả định khác nhau về trạng thái. Kiểm thử tích hợp và hợp đồng giúp xác minh cách các thành phần trao đổi dữ liệu.
+Many risks arise at boundaries between services: schema mismatches, protocol changes, timeouts, unsafe retries, or differing state assumptions. Integration and contract tests verify how components exchange data.
 
-Hãy kiểm tra cả trường hợp phụ thuộc phản hồi chậm, trả dữ liệu không hợp lệ, từ chối yêu cầu hoặc gửi thông điệp nhiều lần. Nếu chỉ kiểm thử đường đi thành công, nhóm có thể bỏ sót chính tình huống gây ra sự cố.
+Test cases where dependencies respond slowly, return invalid payloads, reject requests, or send messages multiple times. Testing only happy paths can cause the team to miss the exact scenarios that trigger incidents.
 
-### 4.3. Kiểm thử bảo mật và quyền riêng tư
+### 4.3. Security and Privacy Testing
 
-Kiểm thử bảo mật có thể xác minh phân quyền, xác thực, xử lý phiên, mã hóa, quản lý bí mật và các ranh giới tin cậy. Các phép thử cần bao gồm người dùng không có quyền, tài khoản bị khóa, token hết hạn, truy cập chéo tenant và thao tác đặc quyền.
+Security testing verifies authorization, authentication, session handling, encryption, secret management, and trust boundaries. Checks should include unprivileged users, locked accounts, expired tokens, cross-tenant access, and privileged operations.
 
-Tuy nhiên, kiểm thử xâm nhập hoặc quét lỗ hổng chỉ phản ánh phạm vi và thời điểm đã kiểm tra. Kiến trúc phân quyền, quản lý khóa, cập nhật bản vá và quy trình ứng phó vẫn là các biện pháp cần thiết.
+However, penetration testing or vulnerability scanning reflects only the tested scope and point in time. Authorization architecture, key management, patching, and response processes remain essential measures.
 
-### 4.4. Kiểm thử tải, độ tin cậy và phục hồi
+### 4.4. Load, Reliability, and Recovery Testing
 
-Kiểm thử tải cho biết hệ thống phản ứng thế nào dưới điều kiện tải đã mô phỏng. Kiểm thử chịu lỗi giúp quan sát hành vi khi dịch vụ phụ mất kết nối hoặc phản hồi chậm. Kiểm thử khôi phục xác minh dữ liệu và dịch vụ có thể được phục hồi từ bản sao lưu hoặc cơ chế dự phòng.
+Load testing shows how the system behaves under simulated load conditions. Fault-tolerance testing observes behavior when dependencies disconnect or respond slowly. Recovery testing verifies that data and services can be restored from backups or redundancy mechanisms.
 
-Các phép thử này cần gắn với mục tiêu đo được: tải đồng thời, độ trễ, thông lượng, tỷ lệ lỗi, thời gian phục hồi và mức mất dữ liệu cho phép. Kết quả trong môi trường thử nghiệm chỉ có ý nghĩa khi điều kiện đo và khác biệt với production được ghi rõ.
+These checks must tie to measurable targets: concurrent load, latency, throughput, error rate, recovery time, and allowable data loss. Results in a test environment are meaningful only when test conditions and differences from production are explicitly noted.
 
-## 5. Biện pháp thiết kế và phòng ngừa xử lý rủi ro từ gốc
+## 5. Design and Preventive Measures Addressing Risks at the Root
 
-Thiết kế có thể làm cho một loại lỗi khó xảy ra hơn, ít nghiêm trọng hơn hoặc không thể lan sang phần khác. Đây thường là nơi nhóm nên xem xét trước khi bổ sung thêm nhiều bước kiểm tra thủ công.
+Design can make a class of defects harder to occur, less severe, or unable to spread elsewhere. This is typically where the team should look before adding more manual verification steps.
 
-### 5.1. Loại bỏ hoặc giảm bề mặt rủi ro
+### 5.1. Eliminating or Shrinking the Risk Surface
 
-Một số cách tiếp cận:
+Approaches include:
 
-- Không thu thập trường dữ liệu không cần thiết.
-- Loại bỏ chức năng hoặc luồng không còn mục đích.
-- Giảm số lượng thành phần và phụ thuộc bên ngoài.
-- Giới hạn giao diện công khai và quyền truy cập.
-- Dùng cấu hình mặc định an toàn.
-- Giảm số thao tác thủ công có thể gây lỗi.
+- Do not collect unnecessary data fields.
+- Remove obsolete features or flows.
+- Reduce component counts and external dependencies.
+- Restrict public interfaces and access permissions.
+- Use secure default configurations.
+- Reduce error-prone manual operations.
 
-Ví dụ, nếu sản phẩm không cần lưu số thẻ thanh toán, dùng nhà cung cấp xử lý thanh toán và chỉ lưu mã tham chiếu có thể giảm phạm vi dữ liệu nhạy cảm mà hệ thống phải bảo vệ. Kiểm thử vẫn cần xác minh tích hợp, nhưng giảm dữ liệu được lưu đã loại bỏ một phần nguyên nhân và hậu quả tiềm tàng.
+For instance, if a product does not need to store card numbers, using a payment processor and storing only reference tokens shrinks the sensitive data footprint the system must protect. Testing still verifies the integration, while reducing stored data removes part of the potential causes and consequences.
 
-### 5.2. Áp dụng nguyên tắc an toàn trong thiết kế
+### 5.2. Applying Safe Design Principles
 
-Một số cơ chế thường dùng:
+Common mechanisms:
 
-- **Least privilege:** mỗi người dùng hoặc dịch vụ chỉ có quyền tối thiểu cần thiết.
-- **Deny by default:** từ chối nếu chưa có quy tắc cho phép rõ ràng.
-- **Input validation:** kiểm tra dữ liệu tại ranh giới tin cậy.
-- **Idempotency:** thiết kế thao tác có thể được gửi lại mà không tạo hiệu ứng lặp ngoài ý muốn.
-- **Isolation:** cô lập dữ liệu và tài nguyên giữa tenant hoặc thành phần.
-- **Timeout và giới hạn tài nguyên:** tránh yêu cầu treo hoặc tiêu thụ tài nguyên không giới hạn.
-- **Fail safe:** khi không thể xác minh quyền hoặc trạng thái, chọn hành vi giảm nguy cơ gây hại.
-- **Defense in depth:** dùng nhiều lớp kiểm soát độc lập để một lớp thất bại không làm mất toàn bộ bảo vệ.
+- **Least privilege:** each user or service holds only the minimum permissions required.
+- **Deny by default:** reject unless an explicit allow rule exists.
+- **Input validation:** validate data at trust boundaries.
+- **Idempotency:** design operations so retries do not produce unintended repeated side effects.
+- **Isolation:** isolate data and resources between tenants or components.
+- **Timeouts and resource limits:** prevent hung requests or unbounded resource consumption.
+- **Fail safe:** when permissions or states cannot be verified, choose behavior that minimizes harm.
+- **Defense in depth:** stack multiple independent control layers so one failure does not collapse all protection.
 
-Không nên thêm cơ chế theo danh sách một cách máy móc. Ví dụ, retry chỉ an toàn khi thao tác có tính idempotent hoặc có cách kiểm soát trùng lặp. Retry một yêu cầu thu tiền không có cơ chế chống trùng có thể làm rủi ro tăng lên.
+Do not apply mechanisms off a checklist mechanically. For example, retries are safe only when operations are idempotent or protected against duplicates. Retrying a charge request without duplicate protection can amplify risk.
 
-### 5.3. Thiết kế để giới hạn tác động
+### 5.3. Designing to Bound Impact
 
-Ngay cả khi lỗi không thể loại bỏ hoàn toàn, hệ thống có thể giới hạn phạm vi:
+Even when bugs cannot be eliminated completely, the system can contain blast radius:
 
-- Tách quyền và dữ liệu theo tenant.
-- Dùng giới hạn tốc độ và hạn mức tài nguyên.
-- Cô lập hàng đợi và worker theo loại tác vụ.
-- Dùng transaction hoặc cơ chế bù trừ cho quy trình nhiều bước.
-- Áp dụng circuit breaker để tránh lỗi dây chuyền.
-- Triển khai từng phần để giới hạn số người dùng chịu ảnh hưởng.
-- Tách vùng lỗi và tránh một phụ thuộc đơn lẻ làm sập toàn hệ thống.
+- Partition permissions and data by tenant.
+- Use rate limits and resource quotas.
+- Isolate queues and workers by task type.
+- Use transactions or compensating mechanisms for multi-step workflows.
+- Apply circuit breakers to prevent cascading failures.
+- Roll out incrementally to limit affected users.
+- Segregate failure domains and prevent a single dependency from bringing down the entire system.
 
-Kiểm thử nên xác minh ranh giới này. Ví dụ, tạo tải bất thường trên một tenant để xem tenant khác có bị suy giảm dịch vụ hay không.
+Testing should verify these boundaries. For example, generate abnormal load on one tenant to see whether other tenants suffer service degradation.
 
-## 6. Biện pháp vận hành giúp phát hiện, ứng phó và phục hồi
+## 6. Operational Measures for Detection, Response, and Recovery
 
-Một hệ thống có thể vượt qua kiểm thử trước phát hành nhưng vẫn gặp lỗi do tải thật, cấu hình, nhà cung cấp hoặc hành vi người dùng. Kiểm soát vận hành giúp nhóm nhận biết và xử lý tình huống đó.
+A system can pass pre-release testing yet still encounter failures due to real load, configurations, vendors, or user behavior. Operational controls help the team recognize and handle those situations.
 
-### 6.1. Quan sát hệ thống
+### 6.1. System Observability
 
-Thiết lập log, metrics, traces và cảnh báo cho các luồng quan trọng. Chọn chỉ số phản ánh tác động với người dùng, chẳng hạn tỷ lệ giao dịch thất bại, độ trễ của API, số yêu cầu bị từ chối hoặc độ trễ hàng đợi.
+Establish logs, metrics, traces, and alerts for critical flows. Choose indicators reflecting user impact, such as failed transaction rates, API latency, rejected requests, or queue lag.
 
-Cảnh báo cần có ngưỡng, người nhận và hành động tiếp theo. Một dashboard không có người theo dõi hoặc không dẫn đến quy trình xử lý chưa phải biện pháp vận hành hữu hiệu.
+Alerts need thresholds, recipients, and follow-up actions. A dashboard with nobody watching or no response workflow is not an effective operational measure.
 
-### 6.2. Quy trình ứng phó sự cố
+### 6.2. Incident Response Procedures
 
-Runbook nên xác định cách xác nhận sự cố, phân loại mức độ, cô lập ảnh hưởng, thông báo các bên, thu thập bằng chứng, khôi phục và đánh giá sau sự cố. Người trực cần biết quyền hạn và điều kiện gọi hỗ trợ.
+Runbooks should define how to confirm incidents, classify severity, isolate impact, notify parties, collect evidence, recover, and conduct post-incident reviews. On-call responders must know their authority and escalation conditions.
 
-Tổ chức diễn tập định kỳ để kiểm tra quy trình, liên lạc và quyền truy cập. Việc có một tài liệu runbook không chứng minh rằng nhóm có thể thực hiện nó dưới áp lực.
+Conduct periodic drills to test procedures, communications, and access rights. Having a runbook document does not prove the team can execute it under pressure.
 
-### 6.3. Sao lưu và phục hồi
+### 6.3. Backups and Recovery
 
-Sao lưu chỉ có giá trị khi bản sao có thể khôi phục và phù hợp với yêu cầu về thời gian, dữ liệu và bảo mật. Xác định:
+Backups are valuable only when copies are restorable and satisfy timing, data, and security requirements. Define:
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa có thể chấp nhận được, thường biểu thị bằng khoảng thời gian dữ liệu.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ sau gián đoạn.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss, usually expressed as a time span of data.
+- **RTO (Recovery Time Objective):** target time to restore service after an outage.
 
-Thực hiện restore drill, đo thời gian thực tế, kiểm tra tính đầy đủ và ghi lại lỗi. Kiểm tra cả quyền truy cập bản sao lưu, mã hóa, vị trí lưu và khả năng khôi phục khóa. Bản sao lưu chưa được thử phục hồi là một giả định, chưa phải bằng chứng chắc chắn về khả năng phục hồi.
+Run restore drills, measure actual duration, check completeness, and log failures. Also check backup access permissions, encryption, storage locations, and key recovery capability. An untested backup is an assumption, not reliable evidence of recoverability.
 
-### 6.4. Triển khai an toàn và quay lui
+### 6.4. Safe Deployment and Rollback
 
-Canary, rolling deployment, feature flag và rollback giúp giới hạn ảnh hưởng của thay đổi. Tuy nhiên, rollback không phải lúc nào cũng an toàn, nhất là khi schema dữ liệu đã thay đổi hoặc giao dịch đã được xử lý.
+Canary, rolling deployment, feature flags, and rollbacks help bound the impact of changes. However, rollback is not always safe, especially after data schemas change or transactions have completed.
 
-Cần kiểm thử quy trình triển khai và quay lui, gồm tương thích ngược giữa các phiên bản, migration, dữ liệu phát sinh và cách tắt tính năng. Ghi rõ điều kiện kích hoạt rollback, người có quyền quyết định và cách xác minh hệ thống sau khi quay lui.
+Deployment and rollback procedures must be tested, including backward compatibility across versions, migrations, newly generated data, and feature-toggle shutdowns. Record rollback triggers, decision authorities, and post-rollback verification steps.
 
-## 7. Ghép kiểm thử với các lớp kiểm soát
+## 7. Pairing Testing with Control Layers
 
-Một biện pháp thiết kế hoặc vận hành cần được kiểm thử để chứng minh nó đáp ứng mục tiêu. Đồng thời, kiểm thử có thể phát hiện lỗ hổng khiến nhóm phải bổ sung kiểm soát.
+A design or operational measure must be tested to prove it meets goals. Simultaneously, testing can uncover gaps requiring additional controls.
 
-| Rủi ro | Kiểm soát thiết kế / phòng ngừa | Kiểm thử xác minh | Kiểm soát vận hành / phục hồi |
+| Risk | Design / preventive control | Verification testing | Operational / recovery control |
 |---|---|---|---|
-| Truy cập trái phép dữ liệu tenant khác | Phân quyền phía máy chủ, tenant isolation, deny by default | Kiểm thử truy cập ngang và dọc qua UI/API | Audit log, cảnh báo truy cập bất thường, rà soát quyền |
-| Giao dịch bị ghi nhận hai lần | Idempotency key, ràng buộc duy nhất và mô hình trạng thái giao dịch | Retry, gửi đồng thời, timeout và callback lặp | Đối soát, cảnh báo giao dịch trùng, quy trình hoàn tiền |
-| Dịch vụ phụ ngừng hoạt động | Timeout, circuit breaker, hàng đợi và giới hạn tài nguyên | Fault injection, kiểm thử timeout và phục hồi | Monitoring, runbook, chuyển tuyến hoặc chế độ suy giảm |
-| Mất hoặc hỏng dữ liệu | Ràng buộc dữ liệu, transaction, kiểm soát thao tác nguy hiểm | Kiểm thử lỗi ghi, tính toàn vẹn và khôi phục | Backup, restore drill, đối soát và quy trình ứng phó |
-| Lỗi cấu hình gây lộ bí mật | Secret manager, cấu hình mặc định an toàn, tách môi trường | Quét cấu hình, kiểm thử quyền và kiểm tra artifact | Theo dõi thay đổi cấu hình, xoay vòng bí mật và ứng phó |
-| Nâng cấp làm hỏng tương thích | Hợp đồng API, tương thích ngược và rollout từng phần | Contract test, regression và kiểm thử môi trường đại diện | Canary, giám sát lỗi theo phiên bản, rollback |
+| Unauthorized access to another tenant's data | Server-side authorization, tenant isolation, deny by default | Horizontal and vertical access testing across UI/API | Audit logs, anomalous access alerts, permission reviews |
+| Duplicate transaction recording | Idempotency keys, uniqueness constraints, and transaction state model | Retries, concurrent sends, timeouts, and duplicate callbacks | Reconciliation, duplicate transaction alerts, refund workflows |
+| Dependent service outage | Timeouts, circuit breakers, queues, and resource limits | Fault injection, timeout and recovery testing | Monitoring, runbooks, rerouting, or degraded mode |
+| Data loss or corruption | Data constraints, transactions, dangerous-action controls | Write failure, integrity, and recovery testing | Backups, restore drills, reconciliation, and response workflows |
+| Config error leaking secrets | Secret manager, secure defaults, environment separation | Config scanning, permission checks, and artifact inspection | Config change tracking, secret rotation, and response |
+| Upgrade breaking compatibility | API contracts, backward compatibility, and phased rollouts | Contract tests, regression, and representative environment tests | Canary, per-version error monitoring, rollback |
 
-Không phải mọi rủi ro đều cần đủ mọi cột. Với rủi ro có tác động cao, nên tìm cách kiểm soát theo nhiều lớp và tránh phụ thuộc vào một phép thử hoặc một người duy nhất.
+Not every risk requires every column. For high-impact risks, build layered controls and avoid relying on a single test or a single person.
 
-## 8. Ví dụ: giảm rủi ro giao dịch thanh toán trùng lặp
+## 8. Example: Reducing Duplicate Payment Transaction Risk
 
-Giả sử người dùng bấm nút thanh toán nhưng kết nối mạng bị gián đoạn trước khi giao diện nhận được phản hồi. Người dùng bấm lại; nhà cung cấp thanh toán có thể đã nhận yêu cầu đầu tiên nhưng phản hồi chưa về. Nếu hệ thống tạo một giao dịch mới, khách hàng có thể bị thu tiền hai lần.
+Suppose a user clicks the pay button, but the network connection drops before the UI receives a response. The user clicks again; the payment provider may have received the first request while the response failed to return. If the system creates a new transaction, the customer could be charged twice.
 
-### 8.1. Mô tả rủi ro
+### 8.1. Risk Description
 
-- **Sự kiện:** một đơn hàng tạo ra nhiều giao dịch thu tiền.
-- **Nguyên nhân:** timeout không cho biết yêu cầu đầu tiên đã được xử lý hay chưa; lần retry được xem như giao dịch mới.
-- **Hậu quả:** khách hàng bị thu tiền trùng, cần hoàn tiền, tăng chi phí hỗ trợ và làm giảm niềm tin.
-- **Yếu tố kích hoạt:** mạng chậm, callback đến trễ, người dùng gửi lại hoặc dịch vụ xử lý thông điệp nhiều lần.
+- **Event:** one order generates multiple charge transactions.
+- **Cause:** timeout does not reveal whether the first request was processed; the retry is treated as a new transaction.
+- **Consequence:** customer is double-charged, requiring refunds, raising support costs, and hurting trust.
+- **Triggering factors:** slow network, delayed callbacks, user retries, or services processing messages multiple times.
 
-### 8.2. Biện pháp thiết kế
+### 8.2. Design Measures
 
-Thiết kế một định danh idempotency ổn định cho mỗi ý định thanh toán. Khi nhận yêu cầu lặp với cùng khóa, dịch vụ trả lại kết quả đã biết hoặc trạng thái đang xử lý thay vì tạo một khoản thu mới. Ràng buộc dữ liệu và mô hình trạng thái phải ngăn hai worker cùng tạo giao dịch cho một ý định thanh toán.
+Design a stable idempotency identifier for each payment intent. Upon receiving a duplicate request with the same key, the service returns the known result or processing status rather than creating a new charge. Data constraints and state models must prevent two workers from creating transactions for the same payment intent concurrently.
 
-Thiết kế cũng cần xác định thời hạn lưu khóa, phạm vi duy nhất, cách xử lý khóa hết hạn và cách đối chiếu với nhà cung cấp. Chỉ thêm một header idempotency mà không có lưu trữ và xử lý đồng thời đúng cách là chưa đủ.
+The design must also define key retention periods, uniqueness scope, handling of expired keys, and reconciliation with the provider. Simply adding an idempotency header without proper storage and concurrency handling is insufficient.
 
-### 8.3. Kiểm thử xác minh
+### 8.3. Verification Testing
 
-- Gửi cùng yêu cầu nhiều lần và xác nhận chỉ có một giao dịch thu tiền.
-- Gửi hai yêu cầu đồng thời với cùng khóa và kiểm tra tính nguyên tử.
-- Mô phỏng timeout sau khi nhà cung cấp đã xử lý nhưng trước khi hệ thống nhận phản hồi.
-- Gửi callback trùng hoặc callback đến sai thứ tự.
-- Khởi động lại worker giữa quá trình xử lý và xác minh trạng thái được phục hồi.
-- Dùng khóa khác cho một ý định thanh toán mới và xác nhận giao dịch mới được xử lý đúng.
+- Send the same request multiple times and verify only one charge transaction occurs.
+- Send two concurrent requests with the same key and verify atomicity.
+- Simulate a timeout after the provider has processed the charge but before the system receives the response.
+- Send duplicate or out-of-order callbacks.
+- Restart the worker mid-processing and verify state recovery.
+- Use a different key for a new payment intent and verify the new transaction processes properly.
 
-Kiểm thử phải đối chiếu cả bản ghi nội bộ và mã giao dịch từ nhà cung cấp thử nghiệm. Chỉ kiểm tra giao diện hiển thị một thông báo thành công không đủ để chứng minh không có giao dịch trùng.
+Testing must cross-check both internal records and transaction IDs from the test provider. Checking only that the UI displays a single success message is insufficient to prove no duplicate transaction occurred.
 
-### 8.4. Biện pháp vận hành
+### 8.4. Operational Measures
 
-Theo dõi tỷ lệ yêu cầu retry, giao dịch có trạng thái không xác định và chênh lệch giữa hệ thống nội bộ với nhà cung cấp. Thiết lập cảnh báo cho các giao dịch bất thường, quy trình đối soát và cách xử lý hoàn tiền. Có runbook cho tình huống nhà cung cấp phản hồi chậm hoặc callback bị gián đoạn.
+Monitor retry request rates, transactions in undetermined states, and discrepancies between internal systems and the provider. Configure alerts for anomalous transactions, reconciliation workflows, and refund procedures. Maintain runbooks for scenarios where the provider responds slowly or callbacks are disrupted.
 
-### 8.5. Đánh giá rủi ro còn lại
+### 8.5. Assessing Residual Risk
 
-Sau khi áp dụng các biện pháp, nhóm cần xem xét các tình huống chưa được loại bỏ: nhà cung cấp vi phạm hợp đồng idempotency, khóa bị dùng sai phạm vi, dữ liệu khóa bị mất hoặc quy trình đối soát chậm. Ghi rõ bằng chứng, giới hạn, người chấp nhận rủi ro và biện pháp theo dõi.
+After applying measures, the team must review uneliminated scenarios: provider violating the idempotency contract, key misuse across wrong scopes, lost key data, or delayed reconciliation workflows. Document evidence, limitations, risk acceptors, and monitoring measures.
 
-Ví dụ này cho thấy kiểm thử xác minh tính đúng của thiết kế, còn cơ chế idempotency và đối soát mới trực tiếp xử lý nguyên nhân và hậu quả của giao dịch trùng.
+This example shows testing verifies design correctness, while idempotency and reconciliation mechanisms directly address the causes and consequences of duplicate transactions.
 
-## 9. Đánh giá mức độ mạnh và độc lập của kiểm soát
+## 9. Evaluating Control Strength and Independence
 
-Nhiều kiểm soát cùng tồn tại nhưng có thể phụ thuộc vào một giả định chung. Ví dụ, unit test và integration test đều có thể dùng cùng một mock sai lệch; hai kết quả pass khi đó không tạo ra hai bằng chứng độc lập.
+Multiple controls may coexist yet rely on a shared assumption. For instance, unit tests and integration tests might both rely on the same flawed mock; passing both does not produce two independent pieces of evidence.
 
-Khi đánh giá tổ hợp kiểm soát, hãy xem:
+When evaluating a control combination, examine:
 
-- **Hiệu lực:** kiểm soát có xử lý đúng nguyên nhân hoặc hậu quả đã xác định không?
-- **Phạm vi:** kiểm soát bao phủ tất cả thành phần, tenant, môi trường và đường đi liên quan không?
-- **Độ tin cậy:** kiểm soát có thể bị bỏ qua, cấu hình sai hoặc thất bại âm thầm không?
-- **Tính độc lập:** các lớp có dựa vào cùng một dữ liệu, quyền hoặc dịch vụ có thể cùng hỏng không?
-- **Khả năng quan sát:** nhóm có biết khi kiểm soát thất bại không?
-- **Khả năng phục hồi:** có thể khôi phục sau khi các biện pháp phòng ngừa và phát hiện không ngăn được sự cố không?
-- **Chi phí duy trì:** kiểm soát có thể được vận hành ổn định trong thời gian dài không?
+- **Effectiveness:** does the control address the exact cause or consequence identified?
+- **Scope:** does the control cover all relevant components, tenants, environments, and paths?
+- **Reliability:** can the control be bypassed, misconfigured, or fail silently?
+- **Independence:** do layers rely on the same data, permissions, or service that could fail together?
+- **Observability:** will the team know when the control fails?
+- **Recoverability:** can recovery succeed when preventive and detective measures fail to stop an incident?
+- **Maintenance cost:** can the control be operated reliably over the long term?
 
-Một kiểm soát mạnh trên giấy nhưng không có chủ sở hữu, không được rà soát và không có bằng chứng thực thi có thể trở thành kiểm soát hình thức.
+A control that looks strong on paper yet lacks an owner, reviews, and execution evidence can become a paper-only control.
 
-## 10. Dùng bằng chứng để đánh giá rủi ro còn lại
+## 10. Using Evidence to Evaluate Residual Risk
 
-Sau khi thực hiện các biện pháp, cập nhật danh mục rủi ro với bằng chứng cụ thể. Không nên chỉ đổi trạng thái từ “cao” sang “thấp” vì đã bổ sung một số test case.
+After executing measures, update the risk register with concrete evidence. Do not merely flip status from "high" to "low" because some test cases were added.
 
-Hồ sơ đánh giá nên bao gồm:
+Assessment records should include:
 
-| Nội dung | Câu hỏi |
+| Content | Question |
 |---|---|
-| Rủi ro ban đầu | Sự kiện, nguyên nhân và hậu quả nào được xét? |
-| Biện pháp thiết kế | Nguyên nhân hoặc phạm vi ảnh hưởng nào đã được xử lý? |
-| Biện pháp vận hành | Có phát hiện, ứng phó và phục hồi được không? |
-| Kiểm thử đã chạy | Phạm vi, môi trường, dữ liệu, phiên bản và kết quả là gì? |
-| Phát hiện còn mở | Có lỗi, giới hạn hoặc giả định nào chưa được xác minh? |
-| Rủi ro còn lại | Khả năng và tác động còn lại được đánh giá thế nào? |
-| Chủ sở hữu và quyết định | Ai chấp nhận, giảm thiểu tiếp hoặc hoãn phát hành? |
-| Thời điểm xem lại | Sự kiện nào sẽ kích hoạt đánh giá lại? |
+| Initial risk | Which event, cause, and consequence were examined? |
+| Design measures | Which cause or blast radius was addressed? |
+| Operational measures | Can detection, response, and recovery succeed? |
+| Executed tests | What were the scope, environment, data, version, and outcomes? |
+| Open findings | Are there open defects, limitations, or unverified assumptions? |
+| Residual risk | How are remaining likelihood and impact rated? |
+| Owner and decision | Who accepts, mitigates further, or delays release? |
+| Review timing | What event will trigger reassessment? |
 
-Có thể dùng các mức cao, trung bình, thấp hoặc thang điểm nội bộ, nhưng cần định nghĩa cách xếp hạng. Đừng coi tỷ lệ pass hoặc độ bao phủ mã nguồn là đại diện trực tiếp cho mức giảm rủi ro. Chúng là chỉ số hỗ trợ, cần được đọc cùng mức độ bao phủ tình huống, chất lượng dữ liệu, tính độc lập của kiểm soát và hậu quả nếu lỗi xảy ra.
+High, medium, low labels or internal point scales can be used, provided ranking definitions exist. Do not treat pass rates or code coverage as direct proxies for risk reduction. They are supporting metrics that must be read alongside scenario coverage, data quality, control independence, and failure consequences.
 
-## 11. Những sai lầm thường gặp khi chọn biện pháp giảm thiểu
+## 11. Common Mistakes When Choosing Mitigation Measures
 
-**Chỉ thêm test mà không sửa nguyên nhân.** Một bài kiểm thử phát hiện lỗi nhưng lỗi vẫn được phát hành hoặc lặp lại ở đường đi khác. Cần gắn phát hiện với hành động sửa và kiểm thử hồi quy.
+**Adding tests without fixing causes.** A test catches a defect, yet the defect ships anyway or recurs along another path. Findings must tie to fixes and regression tests.
 
-**Dùng pass rate để kết luận an toàn.** Các test có thể không bao phủ rủi ro nghiêm trọng hoặc có thể dùng dữ liệu mô phỏng không phản ánh thực tế. Hãy báo cáo rõ phạm vi và giới hạn bằng chứng.
+**Using pass rate to conclude safety.** Tests may omit severe risks or use synthetic data that misses real conditions. Report scope and evidence limitations clearly.
 
-**Dùng kiểm thử thay cho kiểm soát phòng ngừa.** Kiểm thử phân quyền không thay thế việc kiểm tra quyền ở phía máy chủ. Kiểm thử backup không thay thế việc tạo và bảo vệ bản sao lưu.
+**Substituting testing for preventive controls.** Authorization tests do not replace server-side permission checks. Backup tests do not replace creating and protecting backups.
 
-**Dùng monitoring thay cho ngăn ngừa.** Cảnh báo sau khi dữ liệu đã bị lộ không thể đảo ngược việc lộ dữ liệu. Cần giới hạn quyền, giảm dữ liệu nhạy cảm và phát hiện bất thường kết hợp.
+**Substituting monitoring for prevention.** Alerting after data is leaked cannot undo the leak. Combine permission boundaries, sensitive data minimization, and anomaly detection.
 
-**Dùng rollback cho mọi sự cố.** Migration phá vỡ tương thích hoặc giao dịch đã hoàn tất có thể khiến rollback gây thêm hỏng dữ liệu. Cần thiết kế và kiểm thử đường quay lui riêng.
+**Using rollback for every incident.** Breaking schema migrations or completed transactions can make rollbacks corrupt data further. Design and test dedicated rollback paths.
 
-**Coi một kiểm soát là đủ.** Một lớp có thể thất bại do cấu hình, quyền hoặc phụ thuộc chung. Với rủi ro cao, cần nhiều lớp có mục tiêu rõ ràng và mức độc lập phù hợp.
+**Assuming one control is enough.** One layer can fail due to config, permissions, or shared dependencies. For high risks, stack layers with clear goals and appropriate independence.
 
-**Không cập nhật rủi ro sau thay đổi.** Một thư viện, nhà cung cấp hoặc cấu hình mới có thể làm giả định cũ không còn đúng. Hãy kích hoạt rà soát khi có thay đổi liên quan.
+**Failing to update risks after changes.** A new library, vendor, or config can invalidate old assumptions. Trigger reviews when relevant changes happen.
 
-## 12. Quy trình lựa chọn và theo dõi biện pháp giảm thiểu
+## 12. Workflow for Selecting and Tracking Mitigation Measures
 
-Có thể áp dụng quy trình sau cho mỗi rủi ro ưu tiên:
+Apply this workflow to each priority risk:
 
-1. **Mô tả sự kiện và hậu quả:** viết rõ điều gì có thể xảy ra, ai hoặc tài sản nào chịu ảnh hưởng.
-2. **Tìm nguyên nhân:** xem xét yêu cầu, thiết kế, mã nguồn, dữ liệu, cấu hình, con người và phụ thuộc.
-3. **Chọn chiến lược xử lý:** tránh, giảm khả năng, giới hạn tác động, phát hiện, phục hồi, chuyển giao hoặc chấp nhận.
-4. **Chỉ định kiểm soát:** mô tả hành vi cụ thể, vị trí áp dụng, chủ sở hữu và cách vận hành.
-5. **Thiết kế kiểm thử:** xác định điều kiện, dữ liệu, môi trường, kết quả mong đợi và bằng chứng.
-6. **Thực thi và xử lý phát hiện:** sửa lỗi, thay đổi kiểm soát hoặc ghi nhận giới hạn.
-7. **Đánh giá rủi ro còn lại:** xem xét bằng chứng và các giả định chưa được xác minh.
-8. **Phê duyệt và theo dõi:** ghi người quyết định, thời hạn, chỉ số vận hành và điều kiện đánh giá lại.
+1. **Describe the event and consequence:** write clearly what can happen and which people or assets are affected.
+2. **Find causes:** inspect requirements, design, code, data, configuration, humans, and dependencies.
+3. **Select treatment strategy:** avoid, reduce likelihood, bound impact, detect, recover, transfer, or accept.
+4. **Specify controls:** describe concrete behavior, placement, owner, and operational execution.
+5. **Design tests:** define conditions, data, environments, expected outcomes, and evidence.
+6. **Execute and handle findings:** fix defects, adjust controls, or record limitations.
+7. **Assess residual risk:** review evidence and unverified assumptions.
+8. **Approve and monitor:** record decision-maker, deadline, operational metrics, and reassessment conditions.
 
-Sơ đồ sau cho thấy mối quan hệ giữa kiểm thử và các lớp kiểm soát:
+The diagram below shows the relationship between testing and control layers:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận diện rủi ro và nguyên nhân"] --> B["Chọn biện pháp thiết kế / phòng ngừa"]
-    B --> C["Chọn kiểm soát vận hành và phục hồi"]
-    B --> D["Thiết kế kiểm thử xác minh"]
+    A["Identify risk and root causes"] --> B["Select design / preventive measures"]
+    B --> C["Select operational and recovery controls"]
+    B --> D["Design verification tests"]
     C --> D
-    D --> E["Chạy kiểm thử và thu thập bằng chứng"]
-    E --> F{"Kiểm soát có hiệu lực?"}
-    F -->|Không| G["Phân tích nguyên nhân và cải thiện kiểm soát"]
+    D --> E["Run tests and collect evidence"]
+    E --> F{"Are controls effective?"}
+    F -->|No| G["Analyze root cause and improve controls"]
     G --> B
-    F -->|Có| H["Đánh giá rủi ro còn lại"]
-    H --> I{"Nằm trong mức chấp nhận?"}
-    I -->|Không| B
-    I -->|Có| J["Ghi nhận quyết định và theo dõi vận hành"]
-    J --> K["Rà soát khi có thay đổi hoặc sự cố"]
+    F -->|Yes| H["Assess residual risk"]
+    H --> I{"Within acceptable level?"}
+    I -->|No| B
+    I -->|Yes| J["Record decision and operational monitoring"]
+    J --> K["Review upon changes or incidents"]
     K --> A
 ~~~
 
-## 13. Checklist rà soát
+## 13. Review Checklist
 
-Trước khi kết luận một rủi ro đã được giảm thiểu, hãy kiểm tra:
+Before concluding a risk is mitigated, check:
 
-- Sự kiện, nguyên nhân và hậu quả được mô tả rõ ràng chưa?
-- Nhóm đã tìm biện pháp loại bỏ hoặc giảm nguyên nhân ngay trong thiết kế chưa?
-- Có cơ chế giới hạn phạm vi ảnh hưởng khi một thành phần thất bại không?
-- Kiểm thử được thiết kế để xác minh đúng biện pháp và tình huống rủi ro chưa?
-- Có kiểm thử đường đi lỗi, dữ liệu bất thường, thao tác lặp và phụ thuộc không sẵn sàng chưa?
-- Biện pháp vận hành có người theo dõi, ngưỡng cảnh báo và runbook chưa?
-- Backup, restore, rollback hoặc failover đã được diễn tập trong điều kiện phù hợp chưa?
-- Các kiểm soát có phụ thuộc vào cùng một giả định hoặc điểm lỗi đơn không?
-- Kết quả kiểm thử có gắn với phiên bản, môi trường và dữ liệu cụ thể không?
-- Phát hiện còn mở và giới hạn bằng chứng đã được ghi lại chưa?
-- Rủi ro còn lại có người chấp nhận, thời hạn và điều kiện xem lại không?
+- Are the event, cause, and consequence clearly described?
+- Has the team looked for ways to remove or reduce causes right in design?
+- Is there a mechanism bounding blast radius if a component fails?
+- Are tests designed to verify the exact controls and risk scenarios?
+- Have error paths, anomalous data, retries, and unavailable dependencies been tested?
+- Do operational measures have monitors, alert thresholds, and runbooks?
+- Have backup, restore, rollback, or failover been drilled under appropriate conditions?
+- Do controls depend on the same assumption or single point of failure?
+- Are test results tied to specific versions, environments, and data?
+- Have open findings and evidence limitations been documented?
+- Does residual risk have an acceptor, deadline, and review conditions?
 
-Một chiến lược giảm thiểu tốt không đo thành công bằng số lượng bài kiểm thử đã thêm. Nó thể hiện được nguyên nhân nào đã được xử lý, kiểm soát nào đang bảo vệ hệ thống, kiểm thử nào xác minh kiểm soát đó và cách nhóm phát hiện, ứng phó khi rủi ro vẫn xảy ra. Khi các lớp này được nối với nhau bằng bằng chứng và trách nhiệm rõ ràng, nhóm có cơ sở vững chắc hơn để quyết định phát hành và duy trì chất lượng trong vận hành.
-
+A good mitigation strategy does not measure success by the count of added tests. It demonstrates which causes were addressed, which controls protect the system, which tests verify those controls, and how the team detects and responds when risks still materialize. When these layers are connected by clear evidence and accountability, the team gains a much stronger foundation for release decisions and ongoing operational quality.

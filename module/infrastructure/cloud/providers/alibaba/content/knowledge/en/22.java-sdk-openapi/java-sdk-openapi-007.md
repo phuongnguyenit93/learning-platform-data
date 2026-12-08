@@ -1,44 +1,44 @@
-# Pagination, rate limit và kiểm soát số lượng API request trên Alibaba Cloud bằng Java
+# Pagination, Rate Limiting, and Controlling API Request Volume on Alibaba Cloud in Java
 
-## 1. Bối cảnh: một thao tác đọc tài nguyên có thể biến thành hàng nghìn request
+## 1. Context: A Single Resource Read Can Turn into Thousands of Requests
 
-Nền tảng học tập triển khai ứng dụng **Spring Boot** trên **ECS**, **ACK** và **SAE** ở Alibaba Cloud. Mỗi vài phút, dịch vụ vận hành thu thập ECS instances của các vùng đã được phê duyệt, đồng bộ thông tin hạ tầng vào RDS và xây dashboard chi phí. Ban đầu tài khoản chỉ có 18 instances nên một lời gọi `DescribeInstances` có vẻ đủ. Khi tăng lên hàng nghìn tài nguyên, ứng dụng gặp ba nhóm lỗi:
+A learning platform deploys **Spring Boot** applications across **ECS**, **ACK**, and **SAE** on Alibaba Cloud. Every few minutes, an operations service collects ECS instances across approved regions, syncs infrastructure metadata into RDS, and builds a cost dashboard. Initially, the account had only 18 instances, so one `DescribeInstances` call seemed enough. As resources scale into the thousands, the application runs into three error groups:
 
-1. **Thiếu dữ liệu do quên phân trang.** API mặc định trả về một phần danh sách; dashboard tưởng rằng chỉ có 10 instances.
-2. **Vượt hạn mức do gọi quá nhiều.** Mỗi Pod ACK lập lịch riêng, cùng tài khoản và region cùng gọi một OpenAPI. Cộng thêm Terraform, CLI và console, phía ECS trả `Throttling`.
-3. **Retry làm tình hình xấu hơn.** Mỗi lần timeout hoặc bị chặn, worker retry tức thì; đồng thời gọi lại trang đầu từ đầu, khiến tổng số requests nhiều lần so với cần thiết.
+1. **Missing data due to forgotten pagination.** The API returns a subset by default; the dashboard mistakenly believes only 10 instances exist.
+2. **Quota exhaustion from over-calling.** Every ACK Pod runs its own schedule, hitting the same OpenAPI in the same account and region. Combined with Terraform, CLI, and console traffic, ECS returns `Throttling`.
+3. **Retries make matters worse.** On every timeout or throttle, workers retry immediately—and restart from page one—multiplying total requests far beyond what is needed.
 
-Bài **“Pagination, rate limit và kiểm soát số lượng API request”** thuộc chương **SDK và OpenAPI cho Java** của module **CLOUD_PROVIDERS_ALIBABA**. Toàn module tìm hiểu xây dựng và vận hành ứng dụng Alibaba Cloud từ RAM/VPC/ECS/OSS/RDS tới container, serverless và tích hợp sự kiện, với mục tiêu an toàn, mở rộng, quan sát được và kiểm soát chi phí. Chủ đề này giải quyết **cách đọc hết dữ liệu mà không gây quá tải hoặc tiêu tốn quota**.
+This lesson, **"Pagination, Rate Limiting, and Controlling API Request Volume"**, belongs to the **Java SDK and OpenAPI** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The broader module covers building and operating Alibaba Cloud apps from RAM/VPC/ECS/OSS/RDS to containers, serverless, and event integration with security, scalability, observability, and cost control. This topic solves **how to read complete datasets without overloading services or burning quotas**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện **cursor pagination** (`NextToken/MaxResults`) và **page-number pagination** (`PageNumber/PageSize`).
-2. Dùng kiểu phân trang đang được tài liệu ECS `DescribeInstances` **khuyến nghị vào năm 2026**.
-3. Viết vòng lặp Java SDK V2.0 có điều kiện dừng rõ ràng, bảo vệ khỏi token lặp, dữ liệu trùng và vòng lặp vô hạn.
-4. Hiểu vì sao `TotalCount` có thể **không hợp lệ** trong chế độ token và vì sao không dùng nó làm điều kiện dừng chung.
-5. Phân biệt API **rate limit/quota**, request concurrency, network timeout và lỗi phân trang.
-6. Tra **Quota Center → API Rate Limits** thay vì đoán một con số QPS cố định cho mọi account/region.
-7. Thiết kế **client-side pacing**, bounded retries, exponential backoff + jitter, shared budget cho nhiều workers/Pods.
-8. Tính **request budget** từ số tài nguyên, page size, region count, refresh interval và retry attempts.
-9. Tối ưu bằng **filter, batch, caching, event-driven inventory**, checkpoint và bounded scanning.
-10. Đo `request_count`, `throttled_count`, `page_count`, latency, cursor failures, cache freshness và cost/egress.
-11. Phân loại `TeaException`/`TeaUnretryableException`, tránh retry lỗi IAM, parameter, endpoint hoặc pagination mode.
-12. Thực hiện ba lab: phân trang token, mô phỏng quota với Java thuần, và thiết kế Spring Boot multi-replica an toàn.
+1. Identify **cursor pagination** (`NextToken/MaxResults`) and **page-number pagination** (`PageNumber/PageSize`).
+2. Use the pagination style **recommended in 2026** by ECS `DescribeInstances` documentation.
+3. Write Java SDK V2.0 loops with clear termination conditions, guarding against repeated tokens, duplicate records, and infinite loops.
+4. Explain why `TotalCount` can be **invalid** in token mode and why it must not serve as a universal stop condition.
+5. Distinguish API **rate limits/quotas**, request concurrency, network timeouts, and pagination bugs.
+6. Look up **Quota Center → API Rate Limits** instead of guessing one fixed QPS across every account/region.
+7. Design **client-side pacing**, bounded retries, exponential backoff + jitter, and shared budgets across multiple workers/Pods.
+8. Calculate a **request budget** from resource counts, page size, region count, refresh intervals, and retry attempts.
+9. Optimize with **filters, batching, caching, event-driven inventory**, checkpoints, and bounded scanning.
+10. Measure `request_count`, `throttled_count`, `page_count`, latency, cursor failures, cache freshness, and cost/egress.
+11. Classify `TeaException`/`TeaUnretryableException`, avoiding retries on IAM, parameter, endpoint, or pagination-mode errors.
+12. Complete three labs: token pagination, pure-Java quota simulation, and safe multi-replica Spring Boot coordination.
 
-### 1.2. Phạm vi và quy ước
+### 1.2. Scope and Conventions
 
-- Sử dụng **Java 17**, **Alibaba Cloud Java SDK V2.0 (Darabonba/Tea)** và ví dụ chính là **ECS OpenAPI 2014-05-26**, method `DescribeInstances`.
-- Mọi resource IDs và account/region names là ví dụ học tập, không phải môi trường được kiểm thử thật.
-- Các limits, APIs và error codes đối chiếu với tài liệu Alibaba Cloud đến **29/11/2026**. Phải kiểm tra **region, product, API version, SDK artifact và Quota Center** trước khi deploy.
-- Đoạn code được chú thích rõ **code minh họa**, **có thể tích hợp**, hoặc **pseudocode**; những ví dụ dùng API Java V2.0 phải dùng đúng model `com.aliyun.ecs20140526.models.*`.
-- Không gửi AccessKey/STS token, không dùng tài khoản root, không chạy lệnh tạo/xóa ECS hoặc quét toàn tài khoản production chỉ để làm lab.
-- **Không lấy quota mặc định của một region làm quota của mọi vùng**; ECS có rate limits tùy API, region, account và chính sách hiện hành.
+- Uses **Java 17**, **Alibaba Cloud Java SDK V2.0 (Darabonba/Tea)**, centered on **ECS OpenAPI 2014-05-26**, method `DescribeInstances`.
+- All resource IDs and account/region names are learning examples, not tested live environments.
+- Limits, APIs, and error codes reflect Alibaba Cloud documentation as of **29/11/2026**. Verify **region, product, API version, SDK artifact, and Quota Center** before deploying.
+- Code snippets are clearly marked as **illustrative code**, **integration-ready**, or **pseudocode**; Java V2.0 examples use the exact `com.aliyun.ecs20140526.models.*` models.
+- Never submit AccessKeys/STS tokens, never use root accounts, and never run commands creating/deleting ECS or scanning entire production accounts just for labs.
+- **Never treat one region's default quota as universal across all regions**; ECS rate limits vary by API, region, account, and active policies.
 
-## 2. Pipeline quản lý request: ba giới hạn khác nhau
+## 2. Request Management Pipeline: Three Different Limits
 
-### 2.1. Sơ đồ từ scheduler tới OpenAPI
+### 2.1. Diagram from Scheduler to OpenAPI
 
 ~~~mermaid
 flowchart LR
@@ -57,45 +57,45 @@ flowchart LR
     OBS -.-> CACHE
 ~~~
 
-| Khái niệm | Đơn vị | Câu hỏi cần trả lời |
+| Concept | Unit | Question to Answer |
 | --- | --- | --- |
-| **Pagination** | Records/page, pages | Một request lấy được bao nhiêu kết quả, khi nào hết dữ liệu? |
-| **API rate limit** | Calls trên một khoảng thời gian | Account/region/API còn quyền gọi bao nhiêu lần? |
-| **Concurrency** | In-flight requests | Cùng lúc có bao nhiêu HTTP calls đang chờ? |
-| **Retry budget** | Attempts / duration | Một lỗi được thử lại bao nhiêu lần trước khi dừng? |
-| **Scan budget** | Max pages, max records, deadline | Một lượt đồng bộ được phép tốn tối đa bao nhiêu tài nguyên? |
-| **Freshness SLA** | Độ trễ dữ liệu | Dashboard có thể dùng bản chụp cũ trong bao lâu? |
-| **Cloud resource quota** | Số ECS/vCPU/disks | Có được tạo thêm tài nguyên không? **Không đồng nghĩa** API request quota. |
+| **Pagination** | Records/page, pages | How many items does one call fetch, and when is data exhausted? |
+| **API rate limit** | Calls per time window | How many calls are allowed for this account/region/API? |
+| **Concurrency** | In-flight requests | How many HTTP calls are waiting concurrently? |
+| **Retry budget** | Attempts / duration | How many times may a failure retry before giving up? |
+| **Scan budget** | Max pages, max records, deadline | Maximum resources one sync run may consume? |
+| **Freshness SLA** | Data staleness | How old can the cached snapshot displayed on the dashboard be? |
+| **Cloud resource quota** | Count of ECS/vCPU/disks | Can more resources be created? **Not synonymous** with API request quota. |
 
-**Giảm concurrency không tự động bảo đảm QPS**: một thread xử lý rất nhanh có thể thực hiện 100 requests/s. Ngược lại, giới hạn 5 QPS không đảm bảo chỉ có một request in-flight nếu mỗi request kéo dài 10 giây.
+**Reducing concurrency does not automatically cap QPS**: one fast thread can issue 100 requests/s. Conversely, capping at 5 QPS does not guarantee only one in-flight request if each call takes 10 seconds.
 
-### 2.2. Bốn lỗi có vẻ giống nhau nhưng hành động khác nhau
+### 2.2. Four Similar-Looking Failures Requiring Different Actions
 
-| Hiện tượng | Tầng lỗi | Hướng xử lý |
+| Symptom | Failure Layer | Remediation |
 | --- | --- | --- |
-| Mỗi lần chỉ nhận 10 items | Pagination/default page size | Đọc token/trang kế tiếp |
-| `Throttling` | ECS API quota | Giảm tốc, backoff, phối hợp nhiều caller |
-| `Throttling.PageNumberLimited` | Cơ chế PageNumber bị hạn chế | Đổi sang `NextToken/MaxResults` |
-| HTTP timeout/TLS/DNS | Network/client deadline | Kiểm tra endpoint, timeout, đường mạng; retry có kiểm soát |
+| Only 10 items returned each time | Pagination/default page size | Read `NextToken`/next page |
+| `Throttling` | ECS API quota | Slow down, backoff, coordinate callers |
+| `Throttling.PageNumberLimited` | `PageNumber` mode restricted | Switch to `NextToken/MaxResults` |
+| HTTP timeout/TLS/DNS | Network/client deadline | Check endpoint, timeouts, network path; controlled retry |
 
-Không chữa `Throttling.PageNumberLimited` bằng tăng `PageNumber` hoặc cấp `AliyunECSFullAccess`. Không sửa timeout bằng tăng page size mà chưa đo response latency.
+Never fix `Throttling.PageNumberLimited` by incrementing `PageNumber` or granting `AliyunECSFullAccess`. Never fix timeouts by raising page size without measuring response latency.
 
-## 3. Pagination API của ECS năm 2026: Token là lựa chọn ưu tiên
+## 3. 2026 ECS Pagination API: Token Mode Is Preferred
 
-### 3.1. Hai kiểu truy vấn
+### 3.1. Two Query Modes
 
-Tài liệu chính thức **DescribeInstances**, cập nhật **10/09/2026**, nêu:
+Official **`DescribeInstances`** docs updated **10/09/2026** state:
 
-| Kiểu | Request fields | Response/tiêu chí tiếp tục | Khuyến nghị |
+| Mode | Request Fields | Continuation Criteria | Recommendation |
 | --- | --- | --- | --- |
-| **Cursor/token** | `MaxResults`, sau đó `NextToken` | Dùng `NextToken` do lần trước trả về | **Ưu tiên** |
-| **Offset/page number** | `PageNumber`, `PageSize` | Dựa vào số trang/TotalCount theo API | **Sắp deprecated** cho `DescribeInstances` |
+| **Cursor/token** | `MaxResults`, then `NextToken` | Pass `NextToken` returned from previous call | **Preferred** |
+| **Offset/page number** | `PageNumber`, `PageSize` | Relies on page index/`TotalCount` per API | **Being deprecated** for `DescribeInstances` |
 
-Trong **một request**, chỉ dùng **một kiểu phân trang**. Với `DescribeInstances`, khi `MaxResults` hoặc `NextToken` được chỉ định, `PageNumber`/`PageSize` không còn tác dụng như bạn dự đoán; theo mô tả API, **`TotalCount` không còn hợp lệ** ở chế độ token. Điều này rất quan trọng khi viết thuật toán dừng.
+Within **a single request**, use **only one pagination style**. In `DescribeInstances`, once `MaxResults` or `NextToken` is specified, `PageNumber`/`PageSize` no longer behave as expected; per API docs, **`TotalCount` becomes invalid** in token mode. This is crucial when writing loop termination logic.
 
-**Các tài liệu FAQ ECS cũ vẫn có `PageNumber/PageSize`**, vì chưa phải mọi operation chuyển sang token. Không suy từ một API ra cả product portfolio.
+**Older ECS FAQs still mention `PageNumber/PageSize`**, because not every operation has migrated to tokens. Never generalize from one API across the entire product portfolio.
 
-### 3.2. Cursor hoạt động thế nào?
+### 3.2. How Cursors Work
 
 ~~~mermaid
 sequenceDiagram
@@ -112,26 +112,26 @@ sequenceDiagram
     C->>C: Complete scan, publish snapshot
 ~~~
 
-- **Lần đầu:** gửi `MaxResults`, **không gửi NextToken**.
-- **Lần tiếp theo:** dùng chính token vừa nhận, không tự tính token.
-- **Khi NextToken vắng/blank:** không còn trang tiếp theo.
-- **Nếu token lặp lại hoặc request vượt maxPages:** dừng **với cảnh báo/exception**, không quay vô hạn.
-- **Nếu trang rỗng nhưng vẫn có NextToken:** không mặc định dừng; một số APIs có thể trả trang rỗng do filter/consistency. Phải dựa vào contract cursor.
-- **Nếu API báo invalid/expired token:** xem retry/rescan policy; không tự sửa token string.
+- **First call:** pass `MaxResults`, **do not pass `NextToken`**.
+- **Subsequent calls:** pass the exact token returned previously; never compute tokens yourself.
+- **When `NextToken` is absent/blank:** no more pages exist.
+- **If a token repeats or requests exceed `maxPages`:** abort **with an alert/exception** instead of looping forever.
+- **If a page is empty yet `NextToken` is present:** do not stop automatically; APIs may return empty filtered pages due to filtering/consistency. Follow the cursor contract.
+- **If the API reports an invalid/expired token:** follow retry/rescan policy; never alter the token string.
 
-### 3.3. Giới hạn page size cho DescribeInstances
+### 3.3. Page Size Limits for `DescribeInstances`
 
-Theo `DescribeInstances` 2026:
+Per 2026 `DescribeInstances`:
 
-- `MaxResults` **tối đa 100**.
-- Nếu không đặt hoặc thấp hơn 10: **default 10** theo tài liệu.
-- Nếu lớn hơn 100: được chuẩn hóa về 100 theo mô tả.
-- `PageSize` của chế độ cũ cũng có trần, nhưng đừng dùng chung với `MaxResults`.
-- Chọn các giá trị rõ ràng: 10, 20, 50, 100 **phụ thuộc latency/response size**, không phải luôn dùng mức tối đa cho mọi loại API.
+- `MaxResults` **maximum 100**.
+- If omitted or below 10: **defaults to 10** per docs.
+- If greater than 100: normalized to 100 per docs.
+- Legacy `PageSize` also has caps, but never mix it with `MaxResults`.
+- Pick explicit values like 10, 20, 50, 100 **based on latency/response size**, not blindly maximizing every API.
 
-**Không kết luận pageSize=500 sẽ nhận 500 instances**. Khi API cap là 100, gửi 500 có thể bị giới hạn về 100 hoặc lỗi tùy service.
+**Do not assume `pageSize=500` returns 500 instances.** When the API cap is 100, sending 500 gets clamped to 100 or errors depending on the service.
 
-### 3.4. Response fields đáng quan tâm
+### 3.4. Key Response Fields
 
 ~~~json
 {
@@ -146,20 +146,20 @@ Theo `DescribeInstances` 2026:
 }
 ~~~
 
-Đây là **rút gọn cấu trúc response** để dễ hiểu, không phải dữ liệu thực và không mô tả đầy đủ metadata của ECS. **Token là chuỗi opaque**; không parse thành offset, không gán ý nghĩa cho byte/format hoặc đưa vào URL công khai.
+This is a **condensed response structure** for clarity, not live data or full ECS metadata. **The token is an opaque string**; never parse it as an offset, assign meaning to its bytes/format, or expose it in public URLs.
 
-### 3.5. Bẫy TotalCount
+### 3.5. The `TotalCount` Trap
 
-Không viết:
+Do not write:
 
 ~~~java
-// SAI trong chế độ token của DescribeInstances:
+// WRONG in token mode for DescribeInstances:
 if (receivedItems >= response.getBody().getTotalCount()) {
     break;
 }
 ~~~
 
-Vì `TotalCount` có thể không hợp lệ khi dùng `NextToken/MaxResults`. Cách đúng:
+Because `TotalCount` can be invalid when using `NextToken/MaxResults`. Right way:
 
 ~~~java
 String token = response.getBody().getNextToken();
@@ -169,43 +169,43 @@ if (token == null || token.isBlank()) {
 }
 ~~~
 
-**`getNextToken()` là accessor của SDK model phiên bản hỗ trợ token**, không phải method của mọi Alibaba Cloud API. Đối với API chỉ hỗ trợ số trang, dùng logic dừng riêng.
+**`getNextToken()` is an accessor on SDK models supporting token pagination**, not a method on every Alibaba Cloud API. For APIs supporting only page numbers, use their respective stop logic.
 
-### 3.6. Token khác token xác thực
+### 3.6. Pagination Tokens Are Not Auth Tokens
 
-| Chuỗi | Nguồn | Tính chất |
+| String | Source | Nature |
 | --- | --- | --- |
 | `NextToken` | API listing response | Opaque pagination cursor |
-| STS security token | RAM/STS credentials provider | Secret dùng ký xác thực OpenAPI |
-| OAuth access token | Identity provider khác | AuthN/AuthZ cho API tương ứng |
-| Application resume token | Job checkpoint store | Metadata nội bộ để khởi động lại |
+| STS security token | RAM/STS credentials provider | Secret used to sign OpenAPI requests |
+| OAuth access token | External identity provider | AuthN/AuthZ for corresponding APIs |
+| Application resume token | Job checkpoint store | Internal metadata for resuming jobs |
 
-Không dùng `NextToken` làm AccessKey hay đưa STS token vào `setNextToken`. Dù cursor không phải credential đăng nhập, nó **có thể tiết lộ trạng thái truy vấn**, nên log dạng hash/redacted và kiểm soát theo least privilege.
+Never pass `NextToken` as an AccessKey or put an STS token into `setNextToken`. Although a cursor is not a login credential, it **can reveal query state**, so log it hashed/redacted and apply least privilege.
 
-## 4. Tính request count trước khi viết vòng lặp
+## 4. Calculate Request Counts Before Writing Loops
 
-### 4.1. Công thức cơ bản
+### 4.1. Basic Formula
 
-Với một API listing, nếu tổng `N` items và mỗi page lấy `P` items:
+For a listing API with `N` total items and `P` items per page:
 
 \[
-\text{Trang lý tưởng} = \left\lceil \frac{N}{P} \right\rceil
+\text{Ideal pages} = \left\lceil \frac{N}{P} \right\rceil
 \]
 
-Giả sử có **2.450 ECS instances**:
+Suppose there are **2,450 ECS instances**:
 
-| MaxResults P | Requests tối thiểu lý tưởng | So với P=10 |
+| `MaxResults` P | Ideal Minimum Requests | Compared to P=10 |
 | ---: | ---: | ---: |
 | 10 | 245 | 1× |
-| 20 | 123 | ~2× ít hơn |
-| 50 | 49 | 5× ít hơn |
-| 100 | 25 | 9,8× ít hơn |
+| 20 | 123 | ~2× fewer |
+| 50 | 49 | 5× fewer |
+| 100 | 25 | 9.8× fewer |
 
-**Đây là ví dụ toán học**, không phải kết quả benchmark ECS. Số requests có thể lớn hơn khi có retries, filter, instance changes hoặc pages không đầy.
+**This is a mathematical example**, not an ECS benchmark. Actual requests can be higher due to retries, filters, instance churn, or partially filled pages.
 
-### 4.2. Tổng API workload nhiều vùng
+### 4.2. Total Multi-Region API Workload
 
-Giả sử ba regions, mỗi vùng có 2.450 items và cùng chọn `MaxResults=100`:
+Suppose three regions each hold 2,450 items and use `MaxResults=100`:
 
 ~~~text
 Per-region full scan = ceil(2450 / 100) = 25 requests
@@ -218,11 +218,11 @@ Every minute         = 8 × 75 = 600 requests/minute
 Every 10 seconds     = 8 × 450 = 3,600 requests/minute
 ~~~
 
-**Lưu ý:** Quota ECS được tính theo **API action + account + region**, nên tổng ba vùng không nhất thiết cạnh tranh cùng bucket; nhưng tám replicas cùng đọc một region sẽ cạnh tranh trực tiếp với nhau và với các callers khác.
+**Note:** ECS quotas are tracked per **API action + account + region**, so three regions do not necessarily share the same bucket; however, eight replicas reading the same region compete directly with one another and with all other callers.
 
-### 4.3. Request amplification do retries
+### 4.3. Request Amplification from Retries
 
-Giả sử 25 pages, mỗi page bình thường 1 request; 5 pages thất bại và mỗi trang phải thử thêm 2 lần:
+Suppose 25 pages normally take 1 request each; 5 pages fail and each retries twice more:
 
 ~~~text
 Base requests             = 25
@@ -231,40 +231,40 @@ Actual attempts           = 35
 Retry amplification factor = 35 / 25 = 1.4
 ~~~
 
-Với nhiều layers (SDK retry + Spring Retry + scheduled-job retry), attempts có thể nhân lên. **Một retry budget phải tính mọi tầng**, tránh 3×3×3 attempts không mong đợi.
+With multiple layers (SDK retry + Spring Retry + scheduled-job retry), attempts multiply. **A retry budget must account for all layers**, preventing unexpected 3×3×3 attempts.
 
-### 4.4. Không để size của một lần scan vô hạn
+### 4.4. Bound Every Scan
 
-Ngoài hạn mức page size, nên có:
+Beyond page size caps, enforce:
 
-- `maxPages` (ví dụ 100 cho lab).
-- `maxItems` (ví dụ 5.000 cho lab).
-- `deadline` (ví dụ 2 phút).
-- `maxAttemptsPerPage` (ví dụ 3).
-- `minIntervalBetweenCalls` (theo quota đã xem).
+- `maxPages` (e.g., 100 for labs).
+- `maxItems` (e.g., 5,000 for labs).
+- `deadline` (e.g., 2 minutes).
+- `maxAttemptsPerPage` (e.g., 3).
+- `minIntervalBetweenCalls` (based on observed quota).
 - `maxConcurrentCalls` per account/region/action.
-- `cacheTTL` và `staleWhileRevalidate` theo business SLA.
-- `scanId`, `startedAt` và `completedAt` để phân biệt snapshot hoàn chỉnh với kết quả giữa chừng.
+- `cacheTTL` and `staleWhileRevalidate` per business SLA.
+- `scanId`, `startedAt`, and `completedAt` to distinguish complete snapshots from partial runs.
 
-**Không publish bản inventory incomplete như snapshot hoàn chỉnh**. Nếu dừng do maxPages/deadline/quota, đánh dấu `PARTIAL` hoặc giữ bản snapshot cuối cùng thành công.
+**Never publish an incomplete inventory as a complete snapshot.** When halted by `maxPages`/deadline/quota, mark `PARTIAL` or retain the last successful snapshot.
 
-## 5. Chuẩn bị Java SDK V2.0 và quyền đọc ECS
+## 5. Preparing Java SDK V2.0 and ECS Read Permissions
 
-### 5.1. Vì sao chọn SDK V2.0?
+### 5.1. Why Choose SDK V2.0?
 
-Alibaba Cloud có nhiều thế hệ Java SDK:
+Alibaba Cloud has multiple Java SDK generations:
 
-| Generation | Artifact/client thường gặp | Pagination API của mã |
+| Generation | Common Artifact/Client | Code Pagination API |
 | --- | --- | --- |
-| **Classic Java SDK V1.0** | `aliyun-java-sdk-core`, `DefaultAcsClient` | Request/response cũ, retry policy core riêng |
-| **Java SDK V2.0 sync** | `com.aliyun:ecs20140526`, `com.aliyun.ecs20140526.Client` | `DescribeInstancesRequest.setMaxResults/setNextToken` |
-| **Java Async SDK** | `com.aliyun:alibabacloud-ecs20140526`, `AsyncClient` | Builder/CompletableFuture và retry config riêng |
+| **Classic Java SDK V1.0** | `aliyun-java-sdk-core`, `DefaultAcsClient` | Legacy request/response, separate core retry policy |
+| **Java SDK V2.0 sync** | `com.aliyun:ecs20140526`, `com.aliyun.ecs20140526.Client` | `DescribeInstancesRequest.setMaxResults`/`setNextToken` |
+| **Java Async SDK** | `com.aliyun:alibabacloud-ecs20140526`, `AsyncClient` | Builder/`CompletableFuture` and separate retry config |
 
-Bài sử dụng **V2.0 synchronous** để dễ kiểm soát thứ tự request và request budget. Không copy `RetryPolicy` từ Classic V1.0 hoặc Async SDK rồi mặc định nó có effect trên Tea `RuntimeOptions` của V2.0.
+This lesson uses **synchronous V2.0** to keep request ordering and request budgets explicit. Never copy `RetryPolicy` from Classic V1.0 or Async SDK assuming it affects V2.0 Tea `RuntimeOptions`.
 
-### 5.2. Maven dependency pin
+### 5.2. Pinned Maven Dependencies
 
-Ví dụ một project Maven với Java 17:
+Example Java 17 Maven project:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -294,11 +294,11 @@ Ví dụ một project Maven với Java 17:
 </project>
 ~~~
 
-**Hai versions trên đã được công bố trong năm 2026**, dùng làm ví dụ pinned build, không khẳng định “latest” ở mọi thời điểm. Kiểm tra artifact availability, CVEs, Java compatibility và dependency tree khi tích hợp Spring Boot BOM. Các Tea dependencies thường được product SDK mang theo, tránh chèn phiên bản không tương thích.
+**Both versions were published in 2026** and serve as pinned build examples, not assertions of "latest" at all times. Check artifact availability, CVEs, Java compatibility, and the dependency tree when integrating a Spring Boot BOM. Tea dependencies are usually pulled transitively by product SDKs; avoid injecting incompatible overrides.
 
-### 5.3. Identity và mạng
+### 5.3. Identity and Networking
 
-Khởi tạo Credentials Client bằng **default credential provider chain**:
+Initialize the Credentials Client with the **default credential provider chain**:
 
 ~~~java
 com.aliyun.credentials.Client credentials =
@@ -315,45 +315,45 @@ com.aliyun.ecs20140526.Client client =
         new com.aliyun.ecs20140526.Client(config);
 ~~~
 
-- Trên **ECS**, ưu tiên instance RAM role với STS credentials tự làm mới.
-- Trên **ACK**, ưu tiên OIDC/RRSA/workload identity khi supported, không dùng node RAM role như quyền mặc định toàn cluster.
-- Trong lab local, dùng RAM principal/temporary credentials theo chính sách tổ chức; **không hardcode AccessKey** vào Java/Git.
-- Cần RAM action **`ecs:DescribeInstances`** theo resource/region restrictions khả dụng và network tới public hoặc VPC endpoint.
-- **Public ECS Singapore**: `ecs.ap-southeast-1.aliyuncs.com`. **VPC**: `ecs-vpc.ap-southeast-1.aliyuncs.com`, nhưng phải kiểm tra private DNS/routing từ runtime.
-- Mã SDK data plane của OSS, Kafka/RocketMQ broker và OpenAPI ECS **không dùng chung endpoint/protocol**.
+- On **ECS**, prefer an instance RAM role with auto-refreshing STS credentials.
+- On **ACK**, prefer OIDC/RRSA/workload identity where supported rather than using the node RAM role as cluster-wide default permissions.
+- In local labs, use a RAM principal/temporary credentials per organizational policy; **never hardcode AccessKeys** into Java/Git.
+- Requires RAM action **`ecs:DescribeInstances`** with applicable resource/region restrictions and network reachability to public or VPC endpoints.
+- **Public ECS Singapore**: `ecs.ap-southeast-1.aliyuncs.com`. **VPC**: `ecs-vpc.ap-southeast-1.aliyuncs.com`, after verifying private DNS/routing from the runtime.
+- Data-plane SDKs for OSS, Kafka/RocketMQ brokers, and ECS OpenAPI **do not share endpoints/protocols**.
 
-### 5.4. Mặc định retry trong Java SDK V2.0
+### 5.4. Default Retries in Java SDK V2.0
 
-Theo tài liệu Java SDK V2.0 **Retry mechanism**:
+Per Java SDK V2.0 **Retry mechanism** docs:
 
-- `RuntimeOptions.autoretry` mặc định **false**.
-- Khi bật retry, `maxAttempts` điều khiển số lần thử tối đa theo version/docs.
-- Cơ chế built-in chủ yếu xử lý **network exceptions**; lỗi business như invalid parameters/RAM deny không tự được “sửa”.
-- **Throttling application-level** cần **xử lý riêng**, không dựa vào việc bật `autoretry=true` là sẽ tự làm đúng cho mọi `TeaException`.
-- `RuntimeOptions` áp dụng theo request, có ưu tiên đối với một số Config fields như timeout.
+- `RuntimeOptions.autoretry` defaults to **false**.
+- When enabled, `maxAttempts` limits maximum attempts per version/docs.
+- Built-in retry primarily handles **network exceptions**; business errors like invalid parameters or RAM denies will not "fix themselves."
+- **Application-level throttling** needs **explicit handling**; do not rely on `autoretry=true` to handle every `TeaException` properly.
+- `RuntimeOptions` applies per request and takes precedence over certain `Config` fields like timeouts.
 
-Trong ví dụ có **retry ứng dụng để phân loại 429/throttling**, hãy chủ ý đặt `runtime.autoretry=false` để **không cộng hai lớp retry ngoài dự đoán**. Nếu muốn dùng SDK retries cho network, cần tính thêm số actual attempts vào quota metrics.
+In examples implementing **application-level retries for 429/throttling**, intentionally set `runtime.autoretry=false` so **two retry layers do not stack unpredictably**. If using SDK retries for network errors, include actual attempts in quota metrics.
 
-## 6. Vòng lặp Java NextToken chuẩn: không mất trang và không vô hạn
+## 6. Standard Java `NextToken` Loop: No Lost Pages, No Infinite Loops
 
-### 6.1. Logic bất biến
+### 6.1. Invariants
 
-Một vòng lặp an toàn nên đảm bảo:
+A safe pagination loop must guarantee:
 
-1. Cùng **region, filter, MaxResults, identity/endpoint** trong suốt một scan.
-2. **Mỗi API request tạo request object mới**, không mutate một request shared giữa threads.
-3. First page **không có `NextToken`**.
-4. Subsequent pages dùng chính token server trả về.
-5. Không dừng chỉ vì trang chưa đủ `MaxResults` hoặc `TotalCount`.
-6. Không lưu list kết quả vô hạn nếu quy mô lớn; stream/commit theo page.
-7. Không lặp lại cùng token nếu không có chính sách deliberate retry.
-8. Có `maxPages`, deadline, maxItems và cancellation.
-9. Chỉ đánh dấu `COMPLETE` khi server trả **no next token**.
-10. Khi gặp lỗi, **giữ token của trang chưa hoàn tất**, không tự tăng page number.
+1. Identical **region, filters, `MaxResults`, identity/endpoint** throughout one scan.
+2. **Each API call constructs a new request object**, never mutating a shared request across threads.
+3. First page **omits `NextToken`**.
+4. Subsequent pages pass the exact token returned by the server.
+5. Never stop merely because a page returned fewer than `MaxResults` or based on `TotalCount`.
+6. Never accumulate unbounded lists in memory at large scale; stream/commit per page.
+7. Never repeat the same token outside a deliberate retry policy.
+8. Enforce `maxPages`, deadline, `maxItems`, and cancellation.
+9. Mark `COMPLETE` only when the server returns **no next token**.
+10. On error, **retain the incomplete page's token**, never advancing artificially.
 
-### 6.2. Java implementation: read-only scan có giới hạn
+### 6.2. Java Implementation: Bounded Read-Only Scan
 
-Đoạn sau là một **class Java hoàn chỉnh để học thuật**. Nó gọi API theo `NextToken`, trích `InstanceId`, chặn token lặp, dùng `maxPages/maxItems/deadline`. Để tích hợp thật, cần có dependencies `ecs20140526`/`credentials-java` ở mục 5 và quyền phù hợp.
+Below is a **complete educational Java class**. It pages via `NextToken`, extracts `InstanceId`, guards against repeated tokens, and enforces `maxPages`/`maxItems`/deadline. Real integration requires the `ecs20140526`/`credentials-java` dependencies from section 5 and appropriate permissions.
 
 ~~~java
 package com.example.learning.alibaba;
@@ -390,7 +390,7 @@ public final class EcsTokenPaginationExample {
         Client ecs = new Client(config);
         List<String> ids = scan(ecs, Duration.ofMinutes(2));
 
-        // Chỉ in số lượng; không dump private/public IP metadata.
+        // Print count only; never dump private/public IP metadata.
         System.out.println("Complete ECS scan. Unique instances=" + ids.size());
     }
 
@@ -469,33 +469,33 @@ public final class EcsTokenPaginationExample {
 }
 ~~~
 
-### 6.3. Phân tích ví dụ
+### 6.3. Code Analysis
 
-- `getInstances().getInstance()` là cấu trúc list lồng trong model response ECS theo **Java V2.0**; không dùng kiểu response của **Classic SDK V1.0**.
-- `getNextToken()` quyết định việc lặp. Trang thiếu/ít items không buộc dừng.
-- `HashSet visitedTokens` phát hiện lỗi token lặp; thêm token request **sau khi server đã trả** chỉ dùng cho vòng lặp hiện tại.
-- `seenIds` chống hiển thị lặp khi dữ liệu biến động/republish page.
-- `maxPages` và deadline chặn vòng lặp không dừng hoặc jobs bị treo.
-- `List.copyOf(ids)` chỉ được trả khi **không còn token**. Nếu gặp lỗi giữa chừng, exception không được ngầm nuốt rồi trả dữ liệu thiếu.
-- `PAGE_SIZE=100` là giới hạn ECS `MaxResults`, không phải giá trị cho mọi API.
-- `RuntimeOptions.autoretry=false` nghĩa là demo không tự retry; production cần caller-level throttle-aware retry + pacing được trình bày tiếp.
+- `getInstances().getInstance()` reflects the nested list structure of the **Java V2.0** ECS response model; do not mix with **Classic SDK V1.0** response styles.
+- `getNextToken()` drives iteration. Partial/short pages do not terminate the loop.
+- `HashSet visitedTokens` catches repeated-token bugs; tracking tokens issued in the current scan prevents infinite loops.
+- `seenIds` prevents duplicate entries when inventory changes or pages overlap.
+- `maxPages` and deadline guard against runaway loops or stalled jobs.
+- `List.copyOf(ids)` is returned only when **no token remains**. Mid-scan errors must not be swallowed to return partial data.
+- `PAGE_SIZE=100` is the ECS `MaxResults` cap, not universal across all APIs.
+- `RuntimeOptions.autoretry=false` means the demo does not auto-retry; production adds caller-level throttle-aware retries + pacing covered next.
 
-### 6.4. Điểm cần cải thiện khi chạy production
+### 6.4. Improvements Needed for Production
 
-Đoạn minh họa ở trên **thu tất cả IDs vào RAM** và chưa rate limit; đó là giới hạn có chủ đích để tách logic cursor. Khi dùng production:
+The example above **collects all IDs in RAM** and lacks rate limiting; that simplification isolates cursor mechanics. For production:
 
-1. Áp dụng **rate limiter/call budget** trước từng API invocation.
-2. Trích mỗi trang, ghi vào staging inventory table với `scanId` thay vì giữ hàng triệu rows trong RAM.
-3. Có `maxAttempts` và retry classifications riêng.
-4. Lưu checkpoints **sau khi đã commit page**; nếu resume từ token cũ, dedup theo instance ID.
-5. Xác minh source/region filters không đổi trong một scan.
-6. Dùng **single coordinator** hoặc global distributed limiter để tránh nhiều Pods tự scan trùng.
-7. Ghi trạng thái `RUNNING/COMPLETE/PARTIAL/FAILED` và timestamp; chỉ publish snapshot khi complete.
-8. Kiểm thử số records lớn, duplicate IDs, empty pages, token loop, timeout và token-invalid.
+1. Apply a **rate limiter/call budget** before each API invocation.
+2. Persist each page to a staging inventory table tagged with `scanId` instead of holding millions of rows in RAM.
+3. Configure `maxAttempts` and dedicated retry classifications.
+4. Save checkpoints **after committing each page**; on resume from a stored token, deduplicate by instance ID.
+5. Verify source/region filters remain unchanged throughout a scan.
+6. Use a **single coordinator** or global distributed limiter so multiple Pods do not scan redundantly.
+7. Record `RUNNING/COMPLETE/PARTIAL/FAILED` status and timestamps; promote snapshots only when complete.
+8. Test high record counts, duplicate IDs, empty pages, token loops, timeouts, and invalid tokens.
 
-### 6.5. Khi NextToken hết hạn hoặc không còn hợp lệ
+### 6.5. When `NextToken` Expires or Becomes Invalid
 
-Không có bảo đảm cursor của mọi Alibaba Cloud API là snapshot token tồn tại mãi mãi. **Đừng mặc định token an toàn để lưu trong RDS và dùng lại sau vài tuần.** Thiết kế:
+There is no guarantee that every Alibaba Cloud API cursor acts as a permanent snapshot token. **Do not assume tokens are safe to store in RDS and resume weeks later.** Design:
 
 ~~~mermaid
 flowchart TD
@@ -511,22 +511,22 @@ flowchart TD
     PAGE0 --> COMMIT
 ~~~
 
-Trước khi tiếp tục checkpoint, kiểm tra **account, region, action, filters, MaxResults và identity scope**. Nếu thay một trong các giá trị này, **không tái sử dụng NextToken** của truy vấn cũ. Nếu API không hỗ trợ resume lâu dài, ưu tiên **restart + idempotent upsert + reconciliation**.
+Before resuming a checkpoint, verify **account, region, action, filters, `MaxResults`, and identity scope**. If any changed, **never reuse the old query's `NextToken`**. When an API does not support long-lived resume, prefer **restart + idempotent upsert + reconciliation**.
 
-## 7. PageNumber/PageSize: legacy API và migration sang token
+## 7. `PageNumber/PageSize`: Legacy APIs and Migrating to Tokens
 
-### 7.1. Khi nào vẫn cần cách đếm trang?
+### 7.1. When Is Page Numbering Still Needed?
 
-Một số Alibaba Cloud APIs chưa hỗ trợ `NextToken` hoặc dự án legacy đang sử dụng `PageNumber/PageSize`. Tài liệu ECS FAQ nêu:
+Some Alibaba Cloud APIs do not yet support `NextToken`, or legacy systems still rely on `PageNumber/PageSize`. ECS FAQ docs note:
 
-- Trang đầu có `PageNumber=1`.
-- `PageSize` thường 10 mặc định và tối đa 100 với nhiều ECS Describe operations.
-- Có thể dùng `TotalCount` với một số responses để xác định số trang, khi **API contract xác nhận hợp lệ**.
-- **Nhưng riêng `DescribeInstances` 2026** khuyến nghị `NextToken/MaxResults` và có lỗi `Throttling.PageNumberLimited` khi dùng cách cũ.
+- First page uses `PageNumber=1`.
+- `PageSize` typically defaults to 10 and caps at 100 for many ECS Describe operations.
+- `TotalCount` may be used on certain responses to compute page counts when **confirmed valid by the API contract**.
+- **Specifically for `DescribeInstances` in 2026**, `NextToken/MaxResults` is recommended, and legacy usage can trigger `Throttling.PageNumberLimited`.
 
-**Không tiếp tục xây batch scan mới bằng PageNumber** cho `DescribeInstances` chỉ vì một blog/ví dụ cũ sử dụng nó.
+**Do not build new batch scans using `PageNumber`** for `DescribeInstances` just because an older blog post used it.
 
-### 7.2. Ví dụ kiểu trang cũ (chỉ để đọc và bảo trì)
+### 7.2. Legacy Style Example (For Reading and Maintenance Only)
 
 ~~~java
 // LEGACY example only; prefer token mode for DescribeInstances 2026.
@@ -546,11 +546,11 @@ var response = ecs.describeInstancesWithOptions(
 var count = response.getBody().getTotalCount();
 ~~~
 
-Đây chỉ là **một lần gọi minh họa** để phân biệt request model. Đừng sao chép thành full scan nếu API đang hạn chế cách này.
+This is **a single-call illustration** to contrast request models. Do not turn it into a full scan if the API restricts this mode.
 
-### 7.3. Nhược điểm của offset/page number
+### 7.3. Drawbacks of Offset/Page-Number Pagination
 
-Giả sử mỗi trang có 3 entries:
+Suppose each page holds 3 entries:
 
 ~~~text
 At T1: [A, B, C | D, E, F | G, H, I]
@@ -565,113 +565,113 @@ At T3: [X, A, C | D, E, F | G, H, I]
 Read page 3 → G,H,I (F was skipped)
 ~~~
 
-Đây là **minh họa dữ liệu biến động**, không phải khẳng định API ECS sort/consistency chính xác như mô hình. Nhưng nó cho thấy vì sao page-number trên tập đang thay đổi có thể **trùng/bỏ sót**, đặc biệt khi sort order không có guarantee ổn định.
+This illustrates **shifting datasets**, not a claim about exact ECS internal sorting/consistency. It shows why page-number queries over changing sets can **duplicate or skip records**, especially without stable sort guarantees.
 
-### 7.4. Token có tự đảm bảo snapshot nhất quán không?
+### 7.4. Does Token Mode Guarantee Snapshot Consistency?
 
-**Không mặc định.** Cursor chỉ là một phương pháp điều hướng. Nếu tài liệu API không cam kết snapshot isolation, thay đổi tài nguyên giữa các pages vẫn có thể dẫn tới record trùng/thiếu, token expiration hoặc totals khác.
+**Not by default.** A cursor is just a traversal method. Unless API docs promise snapshot isolation, resource changes between pages can still produce duplicates/gaps, expired tokens, or shifting totals.
 
-Với nghiệp vụ cần inventory chính xác:
+When business logic needs accurate inventory:
 
-- Dùng unique key `(account,region,instanceId)`.
-- Đánh dấu `scanId` và `observedAt`.
-- Không xóa ngay các instances không thấy trong một scan lỗi/partial.
-- Nếu xóa/cleanup theo inventory, yêu cầu **ít nhất một lượt complete và xác minh lặp lại**.
-- So sánh với event-driven resource change tracking/ActionTrail khi coverage được hỗ trợ.
-- Nếu operation hỗ trợ filter theo update time hoặc stable sorting, sử dụng đúng semantics được docs xác nhận, không tự giả định có.
+- Key records uniquely on `(account, region, instanceId)`.
+- Stamp rows with `scanId` and `observedAt`.
+- Never immediately delete instances missing from an errored/partial scan.
+- Before deleting/cleaning up based on inventory, require **at least one complete scan plus re-verification**.
+- Cross-check with event-driven resource change tracking/ActionTrail where coverage is supported.
+- If an operation documents update-time filters or stable sorting, rely strictly on documented semantics rather than assuming them.
 
-### 7.5. Migration checklist
+### 7.5. Migration Checklist
 
-1. Tìm các đoạn code đang dùng `setPageNumber`/`setPageSize`.
-2. Xem API operation có `NextToken`/`MaxResults` không.
-3. Đảm bảo request không dùng hai mode cùng lúc.
-4. Thay vòng lặp `pageNumber++` bằng `nextToken=response.nextToken`.
-5. Bỏ logic dừng theo `TotalCount` trong token mode.
-6. Thêm maxPages/deadline/dedup/checkpoint tests.
-7. Test lỗi `Throttling.PageNumberLimited`, invalid cursor và empty page.
-8. Giảm số request bằng chọn `MaxResults` hợp lý.
-9. Đo thực tế `requests_per_scan` trước và sau migration.
-10. Rollout canary, không chạy hai full scans song song trong account/region.
+1. Locate code calling `setPageNumber`/`setPageSize`.
+2. Check whether the API operation supports `NextToken`/`MaxResults`.
+3. Ensure no request mixes both modes simultaneously.
+4. Replace `pageNumber++` loops with `nextToken = response.nextToken`.
+5. Remove `TotalCount`-based termination logic in token mode.
+6. Add `maxPages`/deadline/dedup/checkpoint tests.
+7. Test `Throttling.PageNumberLimited`, invalid cursors, and empty pages.
+8. Reduce request counts by picking an appropriate `MaxResults`.
+9. Measure actual `requests_per_scan` before and after migration.
+10. Roll out via canary without running two parallel full scans in the same account/region.
 
-## 8. API rate limit của ECS: account + region + operation
+## 8. ECS API Rate Limits: Account + Region + Operation
 
-### 8.1. Cơ chế hạn mức thực tế
+### 8.1. How Limits Work in Practice
 
-Theo tài liệu **ECS API call throttling** cập nhật **25/06/2026**:
+Per **ECS API call throttling** docs updated **25/06/2026**:
 
-- Mỗi ECS API operation có hạn mức riêng, có thể khác nhau theo **region**.
-- Tổng số calls cùng action/region được tính trong cùng **Alibaba Cloud account**, không phải quota riêng cho mỗi RAM user/Pod.
-- ECS Console, RAM users, SDK/CLI, Terraform/Ansible đều góp vào lượng gọi.
-- Khi action bị throttle tại region A, action khác hoặc cùng action tại region B không nhất thiết bị ảnh hưởng.
-- Tài liệu mô tả cơ chế theo phút: nếu chạm ngưỡng tại phút **T**, operation không thể được gọi lại cho tới phút **T+1** của chu kỳ. Không kỳ vọng retry ngay sau 100 ms sẽ thành công.
+- Each ECS API operation has its own limit, which can differ by **region**.
+- Total calls for an action/region are counted across the **Alibaba Cloud account**, not per individual RAM user or Pod.
+- ECS Console, RAM users, SDK/CLI, and Terraform/Ansible all share the same consumption pool.
+- Throttling an action in region A does not necessarily affect other actions or the same action in region B.
+- Docs describe minute-based windows: if a limit is hit during minute **T**, the operation cannot be called again until minute **T+1**. Do not expect an immediate retry 100 ms later to succeed.
 
-**Đặc biệt:** 10 Pods trên ACK dùng 10 RAM roles khác nhau vẫn có thể cùng ăn hết quota `DescribeInstances` trong một account/region.
+**Crucial note:** 10 ACK Pods using 10 different RAM roles can still exhaust the same `DescribeInstances` quota in an account/region.
 
-### 8.2. Tra giới hạn trên Quota Center
+### 8.2. Looking Up Limits in Quota Center
 
-1. Đăng nhập **Quota Center**.
-2. Chọn **API Rate Limits** → **Elastic Compute Service**.
-3. Chọn **region** cần chạy, ví dụ Singapore.
-4. Tìm **API Name = DescribeInstances**.
-5. Ghi quota và time window (ví dụ dạng `200/60(s)` hoặc `5/1(s)`, **chỉ minh họa cách đọc**).
-6. Xem có thể xin tăng hạn mức không.
-7. Dành khoảng dự phòng cho console, CI/CD và những clients khác.
+1. Sign in to **Quota Center**.
+2. Select **API Rate Limits** → **Elastic Compute Service**.
+3. Choose the target **region**, e.g., Singapore.
+4. Search **API Name = DescribeInstances**.
+5. Record the quota and time window (e.g., formatted like `200/60(s)` or `5/1(s)`, **merely illustrating how to read it**).
+6. Check whether a quota increase can be requested.
+7. Reserve headroom for console, CI/CD, and other callers.
 
-**Không xem `200/60(s)` là quota mặc định chính thức của DescribeInstances.** Hạn mức thực phải lấy tại console/API docs đúng vùng.
+**Never treat `200/60(s)` as the official default quota for `DescribeInstances`.** Read actual limits from the console/API docs for the exact region.
 
-### 8.3. Rate limit và resource quota khác nhau
+### 8.3. Rate Limits Differ from Resource Quotas
 
-| Giới hạn | Điều kiểm soát | Ví dụ hậu quả |
+| Limit | What It Controls | Example Consequence |
 | --- | --- | --- |
-| API rate limit | Số calls trong một cửa sổ | `Throttling`, request rejected |
-| ECS vCPU quota | Tổng tài nguyên vCPU theo scope | Không tạo được instance |
-| Security group quota | Số security groups | Không tạo thêm SG |
-| EBS API rate limit | API block-storage riêng | EBS operation bị throttle |
-| SDK maxAttempts | Client retry cap | Một invocation không retry vượt budget |
-| Scan maxPages | App work budget | Scan partial/incomplete |
+| API rate limit | Calls within a window | `Throttling`, request rejected |
+| ECS vCPU quota | Total vCPUs within scope | Cannot create instances |
+| Security group quota | Number of security groups | Cannot create more SGs |
+| EBS API rate limit | Separate block-storage API | EBS operations throttled |
+| SDK `maxAttempts` | Client retry cap | Single invocation stops retrying beyond budget |
+| Scan `maxPages` | App work budget | Scan marked partial/incomplete |
 
-Tài liệu **Manage ECS quotas** cập nhật **20/08/2026** nói **ECS API rate limits v2014-05-26 hiện không hỗ trợ xin tăng**, trong khi **EBS rate limits v2021-07-30** có quy trình xin tăng khi quota hỗ trợ. Tối ưu request volume là bước đầu tiên.
+**Manage ECS quotas** docs updated **20/08/2026** state that **ECS API rate limits v2014-05-26 currently do not support quota increase requests**, whereas **EBS rate limits v2021-07-30** do have an increase process where supported. Optimizing request volume is the first line of defense.
 
-### 8.4. Có lỗi `Throttling` không phải chỉ thiếu QPS
+### 8.4. `Throttling` Errors Are Not Just About QPS
 
-- `Throttling`: cần giảm tần suất, backoff và xem Quota Center.
-- `Throttling.PageNumberLimited`: cần đổi `PageNumber/PageSize` sang `NextToken/MaxResults`.
-- `UnauthorizedOperation`/`InvalidParameter`: phải sửa quyền/request, không retry mãi.
-- `SSLHandshakeException`/DNS/timeout: điều tra network, endpoint, TLS.
-- `QuotaExceeded` khi tạo ECS: có thể là **resource quota**, không phải quota số OpenAPI calls.
+- `Throttling`: slow down, back off, and check Quota Center.
+- `Throttling.PageNumberLimited`: switch from `PageNumber/PageSize` to `NextToken/MaxResults`.
+- `UnauthorizedOperation`/`InvalidParameter`: fix permissions/requests; never keep retrying.
+- `SSLHandshakeException`/DNS/timeouts: investigate networking, endpoints, TLS.
+- `QuotaExceeded` on ECS creation: likely a **resource quota**, not an OpenAPI call-rate quota.
 
-### 8.5. Hồi phục sau throttling
+### 8.5. Recovering from Throttling
 
-ECS API throttling docs hướng dẫn **không flood** khi đang bị giới hạn; có thể thử lại với tần suất thận trọng như **1 request/giây** để kiểm tra operation đã hoạt động theo thời gian. Đây là hướng dẫn hồi phục, **không phải QPS phổ quát**. Nếu bị chặn theo cửa sổ phút, cần xét thời điểm window reset, thêm jitter và tránh mọi worker đồng loạt thử lại lúc đầu phút.
+ECS API throttling docs advise **not flooding** while throttled; you may probe cautiously, such as **1 request/second**, to test recovery over time. That is recovery guidance, **not a universal QPS quota**. If blocked for a minute window, account for window resets, add jitter, and avoid all workers retrying simultaneously at the top of the minute.
 
-### 8.6. Fixed window, burst và client-side pacing
+### 8.6. Fixed Windows, Bursts, and Client-Side Pacing
 
-Giả sử hạn mức **giả định** là 120 calls/60 giây: gửi 120 requests trong giây đầu tiên dù chưa vượt tổng 60s vẫn có thể gây burst không mong đợi và chạm các throttle rules khác. Nên:
+Suppose a **hypothetical** limit is 120 calls/60 seconds: blasting 120 requests in the first second still stays under the 60s total yet can trigger burst throttles. You should:
 
-- Làm mượt tốc độ calls.
-- Có jitter khi scheduler khởi động.
-- Giới hạn concurrency.
-- Dành 20–40% headroom **theo risk/capacity giả định**, không coi đây là mức AWS/Alibaba cam kết.
-- Nếu dùng exact server headers/quota debug, chỉ khi operation hỗ trợ và đã đối chiếu SDK.
+- Smooth out call rates.
+- Add jitter when schedulers fire.
+- Bound concurrency.
+- Reserve 20–40% headroom as a **hypothetical risk/capacity margin**, not an Alibaba-guaranteed threshold.
+- Use server quota headers/debug only if supported by the operation and verified in the SDK.
 
-## 9. Java client-side rate limiting
+## 9. Java Client-Side Rate Limiting
 
-### 9.1. Chọn thuật toán
+### 9.1. Choosing an Algorithm
 
-| Thuật toán | Điểm mạnh | Dùng khi |
+| Algorithm | Strength | Use When |
 | --- | --- | --- |
-| Fixed-interval pacing | Không burst, dễ hiểu | Scan tuần tự |
-| Token bucket | Cho burst nhỏ có kiểm soát | Tải không đều |
-| Sliding window | Theo dõi số calls trong window | Quota dạng requests/time |
-| Distributed limiter | Chia cùng budget giữa nhiều Pods/apps | Multi-replica production |
-| Semaphore | Giới hạn in-flight requests | Network/connection pool |
-| Retry budget | Giới hạn attempts | Lỗi transient và throttling |
+| Fixed-interval pacing | Zero bursts, simple | Sequential scans |
+| Token bucket | Allows small controlled bursts | Uneven workloads |
+| Sliding window | Tracks calls over a rolling window | Requests/time quotas |
+| Distributed limiter | Shares one budget across Pods/apps | Multi-replica production |
+| Semaphore | Caps in-flight requests | Network/connection pools |
+| Retry budget | Caps retry attempts | Transient errors and throttling |
 
-**Một semaphore giới hạn đồng thời không giới hạn QPS**. Một thread thực hiện 100 calls/s vẫn có thể vượt quota dù concurrency bằng 1.
+**A concurrency-limiting semaphore does not cap QPS.** One thread finishing quickly can still make 100 calls/s at concurrency 1.
 
-### 9.2. RequestPacer bằng Java 17
+### 9.2. Pure Java 17 `RequestPacer`
 
-Đây là **Java thuần**, dùng `System.nanoTime()` để dành một slot cho từng request. Nó chỉ điều tiết trong **một JVM** và không đảm bảo tuân thủ server quota nếu có nhiều Pods.
+This is **pure Java**, using `System.nanoTime()` to reserve a slot per request. It regulates only **a single JVM** and cannot enforce server-wide quotas across multiple Pods.
 
 ~~~java
 package com.example.learning.rate;
@@ -721,32 +721,32 @@ public final class RequestPacer {
 }
 ~~~
 
-**Điểm cần lưu ý:** `synchronized` làm thao tác reserve thread-safe; việc chờ diễn ra **ngoài synchronized**. Một request bị interrupt sau reserve có thể mất slot (an toàn, không làm vượt rate). Không tạo vô hạn threads đang chờ; có maxWait và bounded queue. `nanoTime` là đồng hồ đo duration, không phải timestamp để ghi RDS.
+**Notes:** `synchronized` keeps slot reservation thread-safe while sleeping happens **outside the lock**. A thread interrupted after reserving wastes a slot safely (never exceeding rate). Avoid unbounded waiting threads by enforcing `maxWait` and bounded queues. `nanoTime` measures elapsed duration, not wall-clock timestamps for RDS.
 
-### 9.3. Ghép vào vòng phân trang
+### 9.3. Integrating into the Pagination Loop
 
-Trong `EcsTokenPaginationExample.scan(...)` ở mục 6, thay:
+In `EcsTokenPaginationExample.scan(...)` from section 6, replace:
 
 ~~~java
 DescribeInstancesResponse response =
     ecs.describeInstancesWithOptions(request, runtime);
 ~~~
 
-bằng:
+with:
 
 ~~~java
-// Được tạo một lần cho coordinator của account/region/API.
+// Created once for the account/region/API coordinator.
 RequestPacer limiter = new RequestPacer(2.0, 5_000);
 
-// Trong vòng lặp, trước MỖI actual call:
+// Inside the loop, before EACH actual call:
 limiter.acquire();
 DescribeInstancesResponse response =
     ecs.describeInstancesWithOptions(request, runtime);
 ~~~
 
-**2 QPS là ví dụ lab**, không phải quota thật. Trong production `limiter` phải được chia sẻ giữa các calls cùng account/region/action; không tạo limiter mới trong mỗi vòng lặp hoặc mỗi HTTP request vì sẽ reset budget.
+**2 QPS is a lab example**, not a real quota. In production, `limiter` must be shared across callers targeting the same account/region/action; never instantiate a fresh limiter inside each loop or HTTP request, or you reset the budget.
 
-### 9.4. Giới hạn concurrency bằng Semaphore
+### 9.4. Capping Concurrency with a Semaphore
 
 ~~~java
 import java.util.concurrent.Semaphore;
@@ -763,9 +763,9 @@ try {
 }
 ~~~
 
-Có tối đa ba requests đồng thời, nhưng QPS được quyết định bởi **RequestPacer**. Nếu app dùng một ECS client singleton trong Spring Boot, cả hai guardrails được áp dụng trước lời gọi.
+At most three requests run concurrently, while QPS is governed by **`RequestPacer`**. When using a singleton ECS client in Spring Boot, apply both guardrails before every call.
 
-### 9.5. Retry cũng tiêu thụ quota
+### 9.5. Retries Also Consume Quota
 
 Anti-pattern:
 
@@ -778,37 +778,37 @@ Acquire one limiter permit
 Observed calls = 3; limiter counted = 1.
 ~~~
 
-Đúng là phải **lấy permit trước từng actual API attempt**. Nếu bật SDK `autoretry=true`, SDK có thể thực hiện network retries bên trong một invocation mà application limiter không nhìn thấy. Khi cần quota-aware custom retry, có thể đặt `runtime.autoretry=false` và retry ở **một tầng** có đo attempts rõ ràng.
+The right pattern is to **acquire a permit before every actual API attempt**. If SDK `autoretry=true` is enabled, the SDK can issue internal network retries invisible to the application limiter. When custom quota-aware retry logic is needed, set `runtime.autoretry=false` and retry at **one layer** with explicit attempt accounting.
 
-### 9.6. Giới hạn tốc độ không chữa lỗi logic
+### 9.6. Rate Limiting Does Not Fix Logic Bugs
 
-Một rate limiter có thể làm giảm `Throttling` nhưng **không chữa**:
+A rate limiter reduces `Throttling` **but does not fix**:
 
-- Lặp mãi vì `NextToken` không thay đổi.
-- Dùng PageNumber cho API đã deprecated.
-- Bị 403 do RAM policy.
-- Query nhầm region/endpoint.
-- Scan nhiều account mà không kiểm soát privacy.
-- Đọc tất cả ECS instances khi thực sự chỉ cần một instance ID hoặc một nhóm tags.
+- Infinite loops when `NextToken` stops advancing.
+- Using `PageNumber` on a restricted/deprecated API.
+- 403 errors from RAM policies.
+- Querying the wrong region/endpoint.
+- Multi-account scans lacking privacy controls.
+- Reading all ECS instances when you only need a single instance ID or a tag filter.
 
-## 10. Nhiều Pods cùng gọi API: local limiter không phải global quota
+## 10. Multiple Pods Calling the Same API: Local Limiters Are Not Global Quotas
 
-### 10.1. Mô hình sai khi ACK scale-out
+### 10.1. Wrong Model When ACK Scales Out
 
-Giả sử **chỉ để tính toán**, account có quota 60 requests/phút cho một action ở Singapore. Mỗi Pod giới hạn 1 QPS, nhưng triển khai 8 Pods:
+Suppose **purely for calculation** an account has a quota of 60 requests/minute for an action in Singapore. Each Pod caps itself at 1 QPS, but 8 Pods are deployed:
 
 ~~~text
 One Pod        = 1 QPS  = 60 requests/minute
 Eight Pods     = 8 QPS  = 480 requests/minute
-Account quota  = 60 requests/minute (GIẢ ĐỊNH)
+Account quota  = 60 requests/minute (HYPOTHETICAL)
 Outcome        = Potential Throttling
 ~~~
 
-Khi HPA scale từ 2 lên 8 replicas, tổng số requests tăng dù không đổi cấu hình từng Pod. Còn các callers từ Terraform/console sẽ tiêu thêm budget.
+When HPA scales from 2 to 8 replicas, total requests jump without changing per-Pod configs. Callers from Terraform/console consume further budget.
 
-### 10.2. Ba mô hình kiểm soát
+### 10.2. Three Control Models
 
-**Mô hình A: Một inventory coordinator, các dịch vụ khác đọc cache.**
+**Model A: Single inventory coordinator; other services read cache.**
 
 ~~~mermaid
 flowchart LR
@@ -821,9 +821,9 @@ flowchart LR
     READ --> APPS["Many Spring Boot Pods"]
 ~~~
 
-Ưu điểm: giảm quét trùng, dễ accounting. Cần leader lease, chống hai workers ghi chồng nếu leader chết/restart.
+Pros: eliminates duplicate scans, simplifies accounting. Requires a leader lease preventing two workers from overwriting if a leader stalls/restarts.
 
-**Mô hình B: Distributed limiter per account/region/action.**
+**Model B: Distributed limiter per account/region/action.**
 
 ~~~text
 ACK Pod A ─┐
@@ -834,9 +834,9 @@ SAE App C ─┘         |
                                      +--> ECS OpenAPI
 ~~~
 
-Ưu điểm: nhiều services có thể gọi trực tiếp. Cần quota service **atomic**, failover, TTL, time synchronization và isolation; Redis `GET` rồi `SET` hai bước không đảm bảo đúng khi có race. Với Redis Lua/transaction, phải kiểm chứng vận hành/latency, không coi central limiter tự động miễn lỗi.
+Pros: multiple services can call directly. Requires an **atomic** quota service with failover, TTL, clock sync, and isolation; two-step Redis `GET` then `SET` fails under races. Even with Redis Lua/transactions, validate operational latency rather than assuming a central limiter is infallible.
 
-**Mô hình C: Phân bổ budget tĩnh.**
+**Model C: Static budget allocation.**
 
 ~~~text
 Quota Q measured from Quota Center
@@ -847,58 +847,58 @@ Approved app budget B = Q - R
   Operational probes      30% of B
 ~~~
 
-Phù hợp khi replicas ít và dự đoán được. Không đáng tin khi HPA thay số Pods, hoặc CI/CD đột ngột tạo nhiều calls.
+Works when replicas are few and predictable. Unreliable when HPA scales Pods dynamically or CI/CD bursts unpredictably.
 
-### 10.3. Global quota key
+### 10.3. Global Quota Key
 
 ~~~text
 alibaba:openapi:quota:<account-scope>:<region-id>:<product>:<api-action>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 alibaba:openapi:quota:account-demo:ap-southeast-1:ECS:DescribeInstances
 ~~~
 
-**Không dùng AccessKey secret, STS token hay Pod UID làm quota key**. Principal khác nhau có thể vẫn thuộc **cùng account quota**. Khi một quota thực tế có scope khác, phải điều chỉnh key theo đúng **service documentation** chứ không suy luận.
+**Never use AccessKey Secrets, STS tokens, or Pod UIDs in quota keys.** Different principals can still share **the same account quota**. If a real quota has a different scope, match the key to the **service documentation** rather than guessing.
 
-### 10.4. Leader election và scan fencing
+### 10.4. Leader Election and Scan Fencing
 
-Nếu hai job ACK overlap vì deploy/crash:
+If two ACK jobs overlap due to deploys/crashes:
 
-- Một job scan cùng tài nguyên hai lần → tăng QPS và cost.
-- Lease giúp chỉ một coordinator hoạt động, nhưng lease có thể **hết hạn khi worker cũ chưa dừng**.
-- Nên dùng **fencing token/scanId** để một worker hết quyền không thể promote snapshot cũ.
-- Checkpoint theo `scanId`, `regionId` và `queryFingerprint`.
-- Khi failover, tránh schedule lại full scan ngay lập tức liên tiếp; dùng backoff.
+- Scanning the same resources twice wastes QPS and money.
+- A lease keeps only one coordinator active, yet a lease can **expire while the old worker is still running**.
+- Use a **fencing token/`scanId`** so a deposed worker cannot promote an obsolete snapshot.
+- Checkpoint by `scanId`, `regionId`, and `queryFingerprint`.
+- On failover, apply backoff instead of firing immediate back-to-back full scans.
 
-### 10.5. Resource owner của quota không phải owner của một client
+### 10.5. The Quota Owner Is Not a Single Client Owner
 
-Không đủ nếu mỗi microservice team tự đặt 5 QPS. Tổ chức cần một **API budget registry**:
+Having each microservice team pick 5 QPS independently is not enough. Organizations need an **API budget registry**:
 
-| Dimension | Ví dụ | Owner |
+| Dimension | Example | Owner |
 | --- | --- | --- |
-| Alibaba account | account-demo | Cloud platform |
-| Region | ap-southeast-1 | Regional ops |
-| Product / Action | ECS / DescribeInstances | Infra inventory |
-| Quota window | Giá trị từ Quota Center | Platform |
+| Alibaba account | `account-demo` | Cloud platform |
+| Region | `ap-southeast-1` | Regional ops |
+| Product / Action | ECS / `DescribeInstances` | Infra inventory |
+| Quota window | Value from Quota Center | Platform |
 | Reserved share | Console + Terraform + DR | Platform |
 | Workload budget | Inventory/CI/CD | Service owners |
-| Alert threshold | 70%/90% of allowed share (ví dụ) | SRE |
+| Alert threshold | 70%/90% of allowed share (example) | SRE |
 | Escalation | Throttling across all callers | Incident owner |
 
-Những ngưỡng phần trăm trong bảng **mang tính đề xuất**, không phải mặc định Alibaba Cloud.
+Percentage thresholds above are **illustrative suggestions**, not Alibaba Cloud defaults.
 
-### 10.6. Đọc nhiều vùng
+### 10.6. Reading Multiple Regions
 
-Quota của `DescribeInstances` theo vùng nên có thể đọc **Singapore, Jakarta, Tokyo** song song ở mức hợp lý, mỗi vùng có limiter riêng. Tuy nhiên, nếu data residency/identity restrict một vùng, không “failover” sang vùng khác chỉ để né rate limit; tài nguyên tại Singapore vẫn ở Singapore.
+Since `DescribeInstances` quotas are per-region, **Singapore, Jakarta, and Tokyo** can reasonably be read in parallel, each with its own limiter. However, if data residency or identity restricts a region, never "fail over" to another region to evade rate limits; Singapore resources live in Singapore.
 
-## 11. Retry, backoff, jitter và phân loại lỗi Tea SDK V2.0
+## 11. Retries, Backoff, Jitter, and Error Classification in Tea SDK V2.0
 
-### 11.1. Retry trong SDK khác retry do ứng dụng quản lý
+### 11.1. SDK Retries Differ from Application-Managed Retries
 
-Theo Java SDK V2.0:
+In Java SDK V2.0:
 
 ~~~java
 import com.aliyun.teautil.models.RuntimeOptions;
@@ -909,49 +909,49 @@ runtime.connectTimeout = 3_000;
 runtime.readTimeout = 8_000;
 ~~~
 
-Nếu `autoretry=true` và `maxAttempts=3`, SDK có thể retry **network failures**. Điều đó **không phải bảo đảm** mọi lỗi service `Throttling`, `UnauthorizedOperation` hay `InvalidParameter` sẽ được retry theo cơ chế chính sách “advanced throttling”.
+With `autoretry=true` and `maxAttempts=3`, the SDK may retry **network failures**. That **does not guarantee** service errors like `Throttling`, `UnauthorizedOperation`, or `InvalidParameter` follow an "advanced throttling policy" retry mechanism.
 
-**Cẩn thận khác SDK generation:** tài liệu **Advanced backoff mechanism based on throttling policy** ngày **09/09/2026** nói về `aliyun-java-sdk-core` **Classic Java SDK V1.0**, với `RetryPolicy`, `X-RateLimit-Mode` và headers được một số APIs hỗ trợ. Không import cấu hình đó nguyên xi vào `com.aliyun.ecs20140526.Client` của V2.0.
+**Watch out for SDK generation differences:** the **Advanced backoff mechanism based on throttling policy** doc dated **09/09/2026** covers `aliyun-java-sdk-core` **Classic Java SDK V1.0**, using `RetryPolicy`, `X-RateLimit-Mode`, and headers supported by certain APIs. Never import that verbatim into V2.0's `com.aliyun.ecs20140526.Client`.
 
-### 11.2. Retry taxonomy
+### 11.2. Retry Taxonomy
 
-| Lỗi | Có thể retry? | Điều kiện |
+| Error | Retryable? | Condition |
 | --- | --- | --- |
-| Network reset / timeout | Có với `DescribeInstances` | Bounded retry; endpoint/route đúng |
-| `Throttling` | Có sau backoff | Budget còn, không quá server window |
-| `Throttling.PageNumberLimited` | Không với request cũ | **Đổi sang cursor mode** |
-| `InvalidRegionId` | Không | Sửa region/endpoint |
-| `UnauthorizedOperation` / 403 | Không | Sửa RAM policy/role/identity |
-| `SignatureDoesNotMatch` | Không mù | Kiểm tra credentials/time/host |
-| `InvalidParameter` | Không | Sửa request |
-| TLS verification error | Không | CA/cert/hostname, giữ TLS |
-| Unexpected 5xx | Có thận trọng | Read-only idempotent, tổng deadline |
-| `RunInstances` / tài nguyên có side effects | Chỉ nếu API có idempotency controls | `ClientToken`, reconcile resource state |
+| Network reset / timeout | Yes for `DescribeInstances` | Bounded retry; valid endpoint/route |
+| `Throttling` | Yes after backoff | Budget left, not exceeding server window |
+| `Throttling.PageNumberLimited` | Not with the old request | **Switch to cursor mode** |
+| `InvalidRegionId` | No | Fix region/endpoint |
+| `UnauthorizedOperation` / 403 | No | Fix RAM policy/role/identity |
+| `SignatureDoesNotMatch` | Never blindly | Check credentials/time/host |
+| `InvalidParameter` | No | Fix request |
+| TLS verification error | No | Fix CA/cert/hostname; keep TLS enabled |
+| Unexpected 5xx | Cautiously | Idempotent read-only, overall deadline |
+| `RunInstances` / side-effecting ops | Only if API supports idempotency | `ClientToken`, reconcile resource state |
 
-Đối với một **read-only listing**, retry sau transient failure thường an toàn về side effects. Nhưng mỗi retry vẫn tiêu tốn quota và tăng latency.
+For a **read-only listing**, retrying after a transient error is normally safe regarding side effects. Still, every retry consumes quota and adds latency.
 
-### 11.3. Exponential backoff và full jitter
+### 11.3. Exponential Backoff and Full Jitter
 
-Nếu attempt thứ k gặp lỗi, chọn delay:
+If attempt $k$ fails, pick delay:
 
 \[
 d_k = \operatorname{Uniform}\left(0,\min(d_{\max},d_0 2^{k-1})\right)
 \]
 
-Ví dụ **application policy** `d0=500 ms`, `dmax=15 s`:
+Example **application policy** with $d_0=500\ \text{ms}$, $d_{\max}=15\ \text{s}$:
 
-| Retry thứ | Exponential cap | Full-jitter range |
+| Retry # | Exponential Cap | Full-Jitter Range |
 | ---: | ---: | --- |
 | 1 | 500 ms | 0–500 ms |
-| 2 | 1.000 ms | 0–1.000 ms |
-| 3 | 2.000 ms | 0–2.000 ms |
-| 4 | 4.000 ms | 0–4.000 ms |
-| 5 | 8.000 ms | 0–8.000 ms |
-| 6 | 15.000 ms (capped) | 0–15.000 ms |
+| 2 | 1,000 ms | 0–1,000 ms |
+| 3 | 2,000 ms | 0–2,000 ms |
+| 4 | 4,000 ms | 0–4,000 ms |
+| 5 | 8,000 ms | 0–8,000 ms |
+| 6 | 15,000 ms (capped) | 0–15,000 ms |
 
-**Lưu ý:** đây là công thức app-owned. Khi server cung cấp **Retry-After/quota reset hint** và API/SDK hỗ trợ, có thể cần tuân thủ server timing thay vì delay ngẫu nhiên quá ngắn. Với ECS throttling theo phút, retry sau 100ms có thể gây thêm lỗi; cân nhắc **cooldown** ở scope account+region+action trước khi cho tất cả clients gọi tiếp.
+**Note:** this is an app-owned formula. When the server returns **`Retry-After`/quota reset hints** supported by the API/SDK, honor server timing instead of short random delays. With minute-window ECS throttling, retrying after 100ms only causes more errors; consider an account+region+action **cooldown** before letting callers resume.
 
-### 11.4. Java helper tính delay
+### 11.4. Java Delay Helper
 
 ~~~java
 package com.example.learning.rate;
@@ -974,11 +974,11 @@ public final class RetryBackoff {
 }
 ~~~
 
-Không dùng `Thread.sleep` vô hạn trong web request; nếu scan mất nhiều phút, chuyển sang job/scheduler với deadline, có cancellation và checkpoint. App có thể dùng `TimeUnit.MILLISECONDS.sleep(...)` trong worker đơn giản và propagate `InterruptedException`.
+Never run unbounded `Thread.sleep` inside web request threads; if a scan takes minutes, move it to a job/scheduler with deadlines, cancellation, and checkpoints. Workers can use `TimeUnit.MILLISECONDS.sleep(...)` and propagate `InterruptedException`.
 
-### 11.5. Wrapper chỉ retry network/throttle với budgets
+### 11.5. Wrapper Retrying Only Network/Throttle Within Budgets
 
-Đây là Java 17 helper cho **một lời gọi duy nhất**. Nó yêu cầu `RuntimeOptions.autoretry=false` khi gắn vào SDK request, để application kiểm đếm **mỗi actual attempt**.
+This is a Java 17 helper for **a single call**. It requires `RuntimeOptions.autoretry=false` on the SDK request so the application counts **every actual attempt**.
 
 ~~~java
 package com.example.learning.rate;
@@ -1023,9 +1023,9 @@ public final class OpenApiCallGate {
 }
 ~~~
 
-**Đây là mô hình minh họa**, chưa xử lý toàn bộ SDK exceptions, Retry-After response headers, global cooldown hoặc deadline xuyên layers. Production cần phân loại **exact ECS error code**, có Retry budget/metrics, và **không retry tùy tiện những actions có side effects**. `TeaUnretryableException`/`TeaException` được docs Java V2.0 phân biệt; khi tích hợp, xác minh kế thừa exception từ Tea version pinned và thử compile/integration tests.
+**This is an illustrative model**; it does not handle all SDK exceptions, `Retry-After` response headers, global cooldowns, or cross-layer deadlines. Production code must classify **exact ECS error codes**, track retry budgets/metrics, and **never blindly retry side-effecting actions**. `TeaUnretryableException`/`TeaException` are distinguished in Java V2.0 docs; verify exception inheritance against your pinned Tea version and run compile/integration tests.
 
-### 11.6. Gắn vào NextToken request
+### 11.6. Wiring into `NextToken` Requests
 
 ~~~java
 // Assume ecs, request, runtime and limiter already configured.
@@ -1041,11 +1041,11 @@ DescribeInstancesResponse response = OpenApiCallGate.call(
 // If call fails, retry the SAME request token, not the next one.
 ~~~
 
-Không tạo một `nextToken` mới trong nhánh catch. Nếu attempt thất bại, chưa có response hợp lệ để lấy next cursor.
+Never invent a new `nextToken` in the `catch` block. If an attempt fails, no valid response exists to supply the next cursor.
 
-### 11.7. Deadline tổng quan trọng hơn số attempts
+### 11.7. Overall Deadline Matters More Than Attempt Count
 
-Ví dụ:
+Example:
 
 ~~~text
 HTTP/Scheduled job deadline: 15 seconds
@@ -1057,49 +1057,49 @@ Backoff total: up to several seconds
 Potential total > 15 seconds if not enforced globally.
 ~~~
 
-Do đó cần:
+Therefore:
 
-- Đặt scan deadline riêng.
-- Cắt/cancel job khi vượt deadline.
-- Trước retry, kiểm tra remaining time budget.
-- Tránh client blocking pool exhaustion.
-- Không cho retry mới nếu user request đã hủy hoặc job mất leader lease.
-- Ghi retry count và reason; không log raw signed request.
+- Enforce a scan-wide deadline.
+- Abort/cancel jobs when the deadline expires.
+- Before retrying, check remaining time budget.
+- Avoid client blocking pool exhaustion.
+- Block new retries if the user request cancelled or the job lost its leader lease.
+- Log retry counts and reasons without logging raw signed requests.
 
-### 11.8. “Advanced throttling” không mặc định hoạt động
+### 11.8. "Advanced Throttling" Does Not Work by Default
 
-**Classic Java SDK V1.0** có `aliyun-java-sdk-core >=4.6.0` cung cấp advanced throttling/RetryPolicy và có thể đọc server throttling headers trên các API hỗ trợ. **Java SDK V2.0 Tea** trong bài này dùng `RuntimeOptions`; nếu muốn cùng cơ chế, phải xây ở application layer hoặc dùng một SDK hỗ trợ chính thức, không giả định legacy `RetryPolicy.builder()` có thể truyền vào Tea Config.
+**Classic Java SDK V1.0** (`aliyun-java-sdk-core >=4.6.0`) offers advanced throttling/`RetryPolicy` that can inspect server throttling headers on supported APIs. **Java SDK V2.0 Tea** here uses `RuntimeOptions`; if equivalent behavior is desired, implement it at the application layer or use an officially supporting SDK—never assume legacy `RetryPolicy.builder()` plugs into Tea `Config`.
 
-## 12. Giảm số request trước khi đụng tới rate limiter
+## 12. Reduce Request Volume Before Hitting the Rate Limiter
 
-### 12.1. Chỉ hỏi API điều business cần
+### 12.1. Ask the API Only for What the Business Needs
 
-Nếu cần trạng thái của **một ECS instance** và operation hỗ trợ lọc theo instance ID, không nên quét 2.450 instances rồi tìm bằng Java:
+If you need the state of **one ECS instance** and the operation supports filtering by instance ID, never scan 2,450 instances and filter in Java:
 
 ~~~text
 BAD:   Fetch all 25 pages to find one instance.
 GOOD:  Use supported InstanceIds filter / per-instance API.
 ~~~
 
-`DescribeInstances` hỗ trợ nhiều filters (instance IDs, VPC, status, tags theo docs). Nhưng:
+`DescribeInstances` supports multiple filters (instance IDs, VPC, status, tags per docs). However:
 
-- Kiểm tra định dạng filter (một số parameters nhận JSON array string hoặc nested list).
-- Không tự chọn filter không được API hỗ trợ.
-- Đảm bảo filter thật sự giảm rows/pages.
-- Với multi-tenant, dùng filter scope và business authorization, không đưa tất cả metadata vào app rồi lọc sau.
+- Check filter formatting (some parameters expect JSON array strings or nested lists).
+- Never invent filters unsupported by the API.
+- Verify the filter actually reduces rows/pages.
+- In multi-tenant apps, enforce filter scopes and business authorization rather than loading all metadata and filtering in app memory.
 
-### 12.2. Batch thay nhiều calls đơn lẻ khi hợp lệ
+### 12.2. Batch Instead of Issuing Single Calls Where Valid
 
-Nếu API hỗ trợ `InstanceIds` list, dùng một call lấy nhiều IDs thay vì 100 calls đọc 100 instances. Giới hạn batch-size phải lấy từ docs. Tuy nhiên:
+If an API accepts an `InstanceIds` list, fetch many IDs in one call rather than 100 individual calls. Check docs for batch-size limits. Keep in mind:
 
-- Batch quá lớn có thể chạm request size/parameter count.
-- Một batch failure có thể cần retry các items chưa thành công.
-- Với write APIs, batch không đồng nghĩa atomic.
-- Đừng gom các requests ở nhiều regions vào một call nếu API không hỗ trợ.
+- Overly large batches can hit request-size or parameter-count limits.
+- Partial batch failures may require retrying failed items individually.
+- For write APIs, batching is not atomic.
+- Never combine requests spanning multiple regions into one call unless supported by the API.
 
-### 12.3. Cache inventory
+### 12.3. Cache Inventory
 
-Một dashboard không nhất thiết cần live ECS OpenAPI mỗi lần user mở trang. Thiết kế:
+A dashboard rarely needs a live ECS OpenAPI call on every page load. Design:
 
 ~~~mermaid
 flowchart TD
@@ -1114,29 +1114,29 @@ flowchart TD
     CACHE --> RESULT
 ~~~
 
-**Cache-aside** hoặc **stale-while-revalidate** giảm requests nhưng có độ trễ dữ liệu. Trong UI phải hiển thị `lastSyncedAt`, `scanStatus`, `region` và có cảnh báo nếu snapshot quá cũ. Không trình bày dữ liệu stale như realtime.
+**Cache-aside** or **stale-while-revalidate** cuts requests at the cost of staleness. Display `lastSyncedAt`, `scanStatus`, and `region` in the UI, warning when a snapshot is stale. Never present stale data as live realtime state.
 
-### 12.4. Tránh polling quá dày
+### 12.4. Avoid Aggressive Polling
 
-Nếu một ECS resource đang ở trạng thái Starting/Stopping, ECS docs có gợi ý polling ở khoảng cách có kiểm soát; ví dụ thường **1–2 giây cho status poll** tùy operation. Không suy ra toàn bộ inventory phải poll mỗi giây. Dùng:
+When an ECS resource is `Starting`/`Stopping`, ECS docs suggest polling at controlled intervals—often **1–2 seconds for status checks** depending on operation. Never extrapolate that to full-inventory polling every second. Use:
 
-- Poll một **instance ID cụ thể** thay vì full scan.
-- Backoff sau thao tác tạo/thay đổi; chỉ tăng tần suất khi business đòi.
-- Deadline, max attempts, event subscriptions khi service hỗ trợ.
-- Không đặt `@Scheduled(fixedRate=1000)` trên 20 replicas để full scan mọi region.
+- Targeted polling for a **specific instance ID** rather than full scans.
+- Backoff after create/modify operations; tighten intervals only when business needs demand it.
+- Deadlines, max attempts, and event subscriptions where supported.
+- Never deploy `@Scheduled(fixedRate=1000)` across 20 replicas doing full multi-region scans.
 
-### 12.5. Event-driven change tracking khi phù hợp
+### 12.5. Event-Driven Change Tracking Where Applicable
 
-Có thể dùng **ActionTrail/EventBridge/Cloud Config** hoặc service events được hỗ trợ để biết tài nguyên nào vừa thay đổi, sau đó thực hiện **targeted Describe**. Nhưng:
+Use **ActionTrail/EventBridge/Cloud Config** or supported service events to detect which resources changed, then issue **targeted Describes**. Caveats:
 
-- Event coverage và độ trễ có giới hạn; **không mặc định mọi thay đổi đều có event**.
-- Event delivery có thể duplicate/loss theo contract; cần reconciliation.
-- Periodic full scan tần suất thấp vẫn hữu ích để sửa drift.
-- Security/identity của event source/target khác OpenAPI read permissions.
+- Event coverage and latency have limits; **do not assume every change emits an event**.
+- Delivery may duplicate/drop per contract; reconciliation is still required.
+- Low-frequency periodic full scans remain useful to repair drift.
+- Event source/target permissions differ from OpenAPI read permissions.
 
-### 12.6. Đồng bộ delta
+### 12.6. Delta Sync Pattern
 
-Một phương án:
+An approach:
 
 ~~~text
 Every minute:
@@ -1151,13 +1151,13 @@ On-demand:
   Admin-triggered forced refresh with dedicated budget/approval.
 ~~~
 
-Cadence chỉ là ví dụ; chọn theo quota và SLA của ứng dụng. Không giả định `DescribeInstances` có `UpdatedAfter` filter nếu operation không tài liệu hóa.
+Cadences are illustrative; tune to your quotas and SLAs. Never assume `DescribeInstances` supports an `UpdatedAfter` filter unless explicitly documented.
 
-## 13. Spring Boot coordinator: snapshot thay vì gọi OpenAPI theo mỗi HTTP request
+## 13. Spring Boot Coordinator: Snapshots Instead of Per-Request OpenAPI Calls
 
-### 13.1. Vì sao không scan trong controller?
+### 13.1. Why Not Scan Inside Controllers?
 
-Nếu có **100 lượt mở dashboard** và mỗi lượt quét **25 trang**, REST controller có thể phát **2.500 requests** chỉ để hiển thị cùng một bản inventory. Nên tách một **background job** quét ECS, cập nhật snapshot và để nhiều API servers đọc cache/RDS.
+With **100 dashboard loads** each scanning **25 pages**, a REST controller can trigger **2,500 requests** just to render the same inventory. Offload ECS scanning to a **background job** updating snapshots while API servers read from cache/RDS.
 
 ~~~mermaid
 flowchart LR
@@ -1171,7 +1171,7 @@ flowchart LR
     PROMOTE --> DASH["Spring Boot dashboard reads cached snapshot"]
 ~~~
 
-### 13.2. Application properties
+### 13.2. Application Properties
 
 ~~~yaml
 app:
@@ -1189,9 +1189,9 @@ app:
       max-attempts-per-page: 3
 ~~~
 
-**Không bật scheduler trên tất cả ACK Pods** rồi tin rằng `@Scheduled` tự phối hợp cluster-wide. `@Scheduled` chạy trong mỗi JVM nếu app được deploy nhiều replicas.
+**Never enable the scheduler on all ACK Pods** expecting `@Scheduled` to coordinate cluster-wide. `@Scheduled` runs independently inside every JVM replica.
 
-### 13.3. Spring Boot singleton ECS client
+### 13.3. Spring Boot Singleton ECS Client
 
 ~~~java
 package com.example.learning.alibaba;
@@ -1225,9 +1225,9 @@ public class EcsBeans {
 }
 ~~~
 
-Spring mặc định quản lý bean ở phạm vi singleton **trong một app instance**. Dùng chung ECS client/credentials provider có lợi cho connection pool và STS refresh; không tạo `new Client` ở mỗi trang của pagination.
+Spring manages beans as singletons **within a single app instance**. Sharing the ECS client/credentials provider benefits connection pooling and STS refreshes; never do `new Client` on every page of pagination.
 
-### 13.4. Scheduler skeleton có chặn overlap trong một JVM
+### 13.4. Scheduler Skeleton Guarding Against In-JVM Overlap
 
 ~~~java
 package com.example.learning.alibaba;
@@ -1273,25 +1273,25 @@ public class EcsInventorySchedule {
 }
 ~~~
 
-Đây là **scheduler skeleton**, cần bật `@EnableScheduling` ở Spring Boot configuration của ứng dụng. `AtomicBoolean` chỉ chặn overlap trong JVM này; **không chặn các replica khác**. Phải gắn RequestPacer/gate của mục 9–11 vào hàm scan hoặc API adaptor trước production, và triển khai database checkpoint/metrics/lease.
+This is a **scheduler skeleton** requiring `@EnableScheduling` in your Spring Boot config. `AtomicBoolean` only prevents overlap within this JVM; **it does not stop other replicas**. Attach the `RequestPacer`/gate from sections 9–11 into the scan or API adapter before production, and implement database checkpoints, metrics, and leases.
 
-### 13.5. Các cơ chế điều phối
+### 13.5. Coordination Mechanisms
 
-| Cơ chế | Phạm vi bảo vệ | Lưu ý |
+| Mechanism | Protection Scope | Notes |
 | --- | --- | --- |
-| `AtomicBoolean` trong component | Một JVM | Không an toàn multi-Pod |
-| Kubernetes CronJob `concurrencyPolicy=Forbid` | Các Jobs của cùng CronJob | Không ngăn một CronJob khác |
-| Redis/RDS leader lease | Các workers dùng chung lock | Cần TTL, owner, fencing |
-| Single queue consumer | Một công việc được cấp cho worker | At-least-once và lease recovery |
-| Distributed limiter | Global API call budget | Không thay leader election/snapshot ownership |
+| `AtomicBoolean` in component | Single JVM | Not multi-Pod safe |
+| Kubernetes CronJob `concurrencyPolicy=Forbid` | Jobs of that CronJob | Does not block a different CronJob |
+| Redis/RDS leader lease | Workers sharing the lock | Needs TTL, owner, fencing |
+| Single queue consumer | Work dispatched to one worker | At-least-once and lease recovery |
+| Distributed limiter | Global API call budget | Does not replace leader election/snapshot ownership |
 
-### 13.6. Freshness thay vì cố realtime vô điều kiện
+### 13.6. Freshness Over Unconditional Real-Time
 
-Nếu người dùng chấp nhận inventory cũ tối đa 10 phút, ứng dụng có thể quét mỗi 5 phút với jitter, dùng `lastSyncedAt`. Khi scan fail, UI trả snapshot cuối cùng có cờ `STALE`; không trả partial 300/2.450 items như dữ liệu chính xác.
+If users accept inventory up to 10 minutes stale, scan every 5 minutes with jitter and expose `lastSyncedAt`. When a scan fails, serve the last good snapshot flagged `STALE` instead of returning a partial 300/2,450 list as authoritative.
 
-## 14. Checkpoint và dữ liệu nhất quán qua các trang
+## 14. Checkpoints and Cross-Page Data Consistency
 
-### 14.1. Scan state machine
+### 14.1. Scan State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -1307,7 +1307,7 @@ stateDiagram-v2
     FAILED --> [*]
 ~~~
 
-### 14.2. RDS staging và scan ownership
+### 14.2. RDS Staging and Scan Ownership
 
 ~~~sql
 -- MySQL lab only; run on isolated database.
@@ -1334,9 +1334,9 @@ CREATE TABLE ecs_inventory_item (
 ) ENGINE=InnoDB;
 ~~~
 
-Cột `next_token_enc` chỉ là **tên**; muốn an toàn phải mã hóa/giới hạn quyền khi lưu. Không ghi token/STS keys vào logs; token pagination không có bảo đảm tồn tại lâu dài.
+`next_token_enc` is just a **column name**; actual security requires encrypting and restricting access at rest. Never log tokens/STS keys; pagination cursors are not guaranteed to survive long periods.
 
-### 14.3. Commit page và checkpoint cùng transaction
+### 14.3. Committing Pages and Checkpoints Transactionally
 
 ~~~text
 BEGIN:
@@ -1351,11 +1351,11 @@ If worker crashes after COMMIT:
   resume from committed checkpoint, if cursor is still valid.
 ~~~
 
-Nếu resume token hết hạn, tạo scanId mới từ đầu và reconcile. **Không xuất bản snapshot COMPLETE cho một scan bị ngắt**. Không dùng một trang trống để kết luận hết dữ liệu nếu response vẫn có NextToken.
+If a resume token expires, generate a new `scanId` from page one and reconcile. **Never publish a `COMPLETE` snapshot for an interrupted scan.** Never infer end-of-data from an empty page if `NextToken` is still returned.
 
-### 14.4. Query fingerprint
+### 14.4. Query Fingerprint
 
-Checkpoint hợp lệ nếu các tham số sau không đổi:
+A checkpoint remains valid only while these parameters stay identical:
 
 ~~~text
 product = ECS
@@ -1368,41 +1368,41 @@ filters = canonical stable set
 endpointNetwork = vpc
 ~~~
 
-Tạo fingerprint từ biểu diễn chuẩn có hash (chẳng hạn SHA-256). **Không đưa AccessKey secret vào hash metadata**, và không tái sử dụng NextToken của request khác region/filter.
+Compute a hashed fingerprint (e.g., SHA-256) over a canonical representation. **Never include AccessKey Secrets in hash metadata**, and never reuse a `NextToken` across different regions/filters.
 
-### 14.5. Chống xóa nhầm tài nguyên
+### 14.5. Preventing Accidental Resource Deletion
 
-Một scan lỗi chỉ lấy 900/1.000 items có thể khiến dashboard tưởng 100 instances bị xóa. Không phát sinh cleanup/destructive automation từ scan `PARTIAL`. Với việc thực sự xóa ECS/disks, còn cần revalidation trực tiếp, approval và runbook.
+A failed scan seeing only 900/1,000 items can trick a dashboard into thinking 100 instances vanished. Never trigger cleanup/destructive automation from a `PARTIAL` scan. Actual ECS/disk deletions require direct revalidation, approvals, and runbooks.
 
-## 15. Observability: đo request volume, quota pressure và dữ liệu cũ
+## 15. Observability: Measuring Volume, Quota Pressure, and Staleness
 
-### 15.1. Phân biệt logical work và actual attempts
+### 15.1. Distinguishing Logical Work from Actual Attempts
 
-| Signal | Ý nghĩa | Cần ghi rõ |
+| Signal | Meaning | Clarify |
 | --- | --- | --- |
-| `openapi_requests_total` | Số attempts thực ra gateway | Có tính SDK internal retry không? |
+| `openapi_requests_total` | Actual attempts hitting gateway | Does it include SDK internal retries? |
 | `openapi_throttled_total` | `Throttling` errors | Account/region/action |
-| `openapi_retries_total` | Requests thử lại | Reason và layer của retry |
-| `openapi_pages_fetched_total` | Số pages đã nhận | `scanId` là log attribute, không metric label |
-| `openapi_items_seen_total` | Items từ response | Có thể gồm duplicate IDs |
-| `openapi_unique_items_total` | IDs distinct đã commit | Không đồng nghĩa snapshot exactly consistent |
-| `openapi_cursor_errors_total` | Missing/invalid/repeated token | Response/API metadata |
-| `openapi_request_duration_seconds` | Latency SDK call | p50/p95/p99 |
-| `openapi_limiter_wait_seconds` | Thời gian đợi permit | Load/queuing pressure |
-| `openapi_scan_duration_seconds` | Từ scan start đến end | Theo region/result |
-| `openapi_scan_partial_total` | Scan không hoàn tất | Cause: deadline/maxPages/throttling |
-| `openapi_inventory_age_seconds` | Tuổi snapshot COMPLETE gần nhất | Freshness SLO |
-| `openapi_cached_reads_total` | Dashboard đọc cache | Hiệu quả giảm calls |
+| `openapi_retries_total` | Retried requests | Reason and retry layer |
+| `openapi_pages_fetched_total` | Pages received | `scanId` as log attribute, not metric label |
+| `openapi_items_seen_total` | Items from responses | May include duplicate IDs |
+| `openapi_unique_items_total` | Distinct committed IDs | Does not imply snapshot consistency |
+| `openapi_cursor_errors_total` | Missing/invalid/repeated tokens | Response/API metadata |
+| `openapi_request_duration_seconds` | SDK call latency | p50/p95/p99 |
+| `openapi_limiter_wait_seconds` | Time waiting for permits | Load/queuing pressure |
+| `openapi_scan_duration_seconds` | Scan start to finish | By region/result |
+| `openapi_scan_partial_total` | Incomplete scans | Cause: deadline/maxPages/throttling |
+| `openapi_inventory_age_seconds` | Age of latest `COMPLETE` snapshot | Freshness SLA |
+| `openapi_cached_reads_total` | Dashboard cache hits | Call-reduction effectiveness |
 
-Một `OpenAPI success rate` 100% không nghĩa dashboard đúng nếu chỉ đọc **trang đầu tiên** hoặc quên thêm NextToken.
+A 100% `OpenAPI success rate` does not prove the dashboard is accurate if it only read **page one** or dropped `NextToken`.
 
-### 15.2. Metric labels có cardinality vừa phải
+### 15.2. Keep Metric Labels Moderate Cardinality
 
-**Nên:** `product=ecs`, `action=DescribeInstances`, `region=ap-southeast-1`, `result=throttled`.
+**Do:** `product=ecs`, `action=DescribeInstances`, `region=ap-southeast-1`, `result=throttled`.
 
-**Không nên:** `nextToken`, `AccessKeyId`, `instanceId`, `requestId` là tags của mỗi metric series. Những giá trị này có cardinality cao, làm tăng chi phí observability và có thể lộ thông tin hạ tầng.
+**Do not:** put `nextToken`, `AccessKeyId`, `instanceId`, or `requestId` as metric labels—high cardinality inflates observability bills and leaks infrastructure details.
 
-### 15.3. Structured logging một trang
+### 15.3. Structured Logging for a Single Page
 
 ~~~json
 {
@@ -1424,36 +1424,36 @@ Một `OpenAPI success rate` 100% không nghĩa dashboard đúng nếu chỉ đ�
 }
 ~~~
 
-Log `hasNextToken` là boolean, **không in raw token**. Không log ECS metadata chứa IP/Security Group/Tags nhạy cảm hoặc STS token.
+Log `hasNextToken` as a boolean; **never print raw tokens**. Never log ECS metadata containing sensitive IPs/Security Groups/Tags or STS tokens.
 
-### 15.4. Alert ví dụ theo SLO
+### 15.4. Sample SLO Alerts
 
-| Alert | Giải thích |
+| Alert | Explanation |
 | --- | --- |
-| Bất ngờ có `Throttling` trong scan vốn ổn định | Quota pressure/caller khác tăng |
-| Requests/scan tăng gấp 3 | PageSize giảm, filter bị bỏ, retries |
-| Scan `PARTIAL` hoặc `FAILED` liên tiếp | Snapshot stale, cần incident |
-| Cache age > SLA | Dữ liệu hiện tại không còn đủ mới |
-| Cursor token lặp | Bug/API issue, phải fail-fast |
-| Time to acquire permit > threshold | Workload demand vượt allocated budget |
-| Rate of 403/Unauthorized tăng | RAM role/identity drift |
-| SDK 5xx timeout tăng | Network/service health investigation |
-| Duplicate ID rate tăng | Scan consistency/resource churn |
-| SDK retry amplification > budget | Lỗi transient hoặc SDK internal retries |
+| Unexpected `Throttling` in previously stable scan | Quota pressure or growing external callers |
+| Requests/scan tripled | Page size shrunk, filters dropped, retries |
+| Consecutive `PARTIAL` or `FAILED` scans | Stale snapshot; requires incident |
+| Cache age > SLA | Current data no longer fresh enough |
+| Repeated cursor token | Bug/API issue; must fail fast |
+| Permit wait time > threshold | Workload demand exceeds allocated budget |
+| Spike in 403/Unauthorized | RAM role/identity drift |
+| Spike in SDK 5xx/timeouts | Network/service health investigation |
+| Rising duplicate ID rate | Scan consistency/resource churn |
+| SDK retry amplification > budget | Transient errors or SDK internal retries |
 
-Ngưỡng cụ thể phải được SRE điều chỉnh theo quota, workload và error budget; không dùng số fix cho mọi account.
+SREs must calibrate thresholds to actual quotas, workloads, and error budgets rather than using one fixed number across accounts.
 
-### 15.5. Chọn nguồn quan sát
+### 15.5. Choosing Observability Sources
 
-- **Client application metrics:** đếm pages, instances, limiter permits, business freshness, exceptions.
-- **Quota Center:** đọc API limit được cấp; không thể thay thế application telemetry.
-- **ActionTrail:** audit những control-plane calls được hỗ trợ; event coverage, retention và collection có giới hạn.
-- **OpenAPI usage/log query:** nơi phù hợp để đối chiếu request patterns theo sản phẩm.
-- **SLS/ARMS/CloudMonitor:** logs/traces, alerts và retention theo triển khai.
+- **Client application metrics:** count pages, instances, limiter permits, business freshness, exceptions.
+- **Quota Center:** inspect granted API limits; cannot replace application telemetry.
+- **ActionTrail:** audit supported control-plane calls; coverage, retention, and collection have limits.
+- **OpenAPI usage/log query:** cross-check request patterns per product where available.
+- **SLS/ARMS/CloudMonitor:** logs/traces, alerts, and retention per deployment.
 
-**Không mặc định ActionTrail ghi từng lần retry nội bộ do SDK tạo**, hoặc có thời gian thực/đủ fields cho mọi API action. Muốn đếm attempts chính xác, cần instrument HTTP transport/SDK layer khi có khả năng.
+**Do not assume ActionTrail records every internal SDK retry**, or provides real-time completeness for all API actions. Instrument the HTTP transport/SDK layer directly where possible to count exact attempts.
 
-### 15.6. Bài toán retry amplification
+### 15.6. Retry Amplification Math
 
 ~~~text
 Logical scans per hour         = 20
@@ -1464,11 +1464,11 @@ Actual attempted calls         = 625
 Amplification factor           = 625 / 500 = 1.25
 ~~~
 
-**Số liệu giả định**. Nếu SDK bật internal autoretry nhưng metrics chỉ đếm `describeInstancesWithOptions` calls ở app, 625 actual network requests có thể chỉ hiện 500 logical SDK calls. Ghi rõ layer đếm.
+**Hypothetical figures.** If the SDK runs internal `autoretry` while metrics only count app-level `describeInstancesWithOptions` calls, 625 actual network requests may look like 500 logical SDK calls. Always document which layer is measured.
 
-## 16. Troubleshooting theo tầng, không tăng quyền hoặc retries mù
+## 16. Layered Troubleshooting Without Blindly Raising Privileges or Retries
 
-### 16.1. Decision tree
+### 16.1. Decision Tree
 
 ~~~mermaid
 flowchart TD
@@ -1487,103 +1487,103 @@ flowchart TD
     DATA -->|"Yes"| DONE["Promote COMPLETE snapshot and record metrics"]
 ~~~
 
-### 16.2. Lỗi thường gặp
+### 16.2. Common Failures
 
-| Error/hiện tượng | Nguyên nhân | Cách xử lý |
+| Error/Symptom | Cause | Remediation |
 | --- | --- | --- |
-| Chỉ thấy 10 instances | Mặc định pagination | Dùng MaxResults/NextToken |
-| `Throttling.PageNumberLimited` | Đang dùng PageNumber API deprecated | Migrate sang token |
-| `Throttling` | QPS/window exceeded | Giảm jobs/replicas, global limiter, backoff |
-| `InvalidParameter.MaxResults` hoặc lỗi tương đương | MaxResults ngoài phạm vi API | Theo docs, ≤100 cho DescribeInstances |
-| `InvalidRegionId` | Region sai hoặc product endpoint mismatch | Validate region/endpoint |
-| `UnauthorizedOperation` | Thiếu RAM actions/resource permissions | Least privilege policy review |
-| `InvalidAccessKeyId` | Credential source sai/hết hạn | Default provider chain, role/STS |
+| Only 10 instances seen | Default pagination | Use `MaxResults`/`NextToken` |
+| `Throttling.PageNumberLimited` | Using deprecated `PageNumber` API | Migrate to tokens |
+| `Throttling` | QPS/window exceeded | Reduce jobs/replicas, global limiter, backoff |
+| `InvalidParameter.MaxResults` or equivalent | `MaxResults` out of API range | Per docs, ≤100 for `DescribeInstances` |
+| `InvalidRegionId` | Wrong region or product endpoint mismatch | Validate region/endpoint |
+| `UnauthorizedOperation` | Missing RAM actions/resource permissions | Least-privilege policy review |
+| `InvalidAccessKeyId` | Wrong/expired credential source | Default provider chain, role/STS |
 | `SignatureDoesNotMatch` | Clock, token, endpoint, signature | Credentials, system time, host |
-| `UnknownHostException` | DNS/hostname sai | Endpoint table, DNS/route |
-| TCP/HTTP timeout | VPC route, proxy, SG, congestion | Network checks and deadline |
+| `UnknownHostException` | Bad DNS/hostname | Endpoint table, DNS/route |
+| TCP/HTTP timeout | VPC route, proxy, SG, congestion | Network checks and deadlines |
 | `SSLHandshakeException` | TLS hostname/truststore | Fix CA/hostname; don't disable verify |
-| `TeaUnretryableException` | Network failures exhausted | Retry bounded or fix connectivity |
-| Duplicate instance IDs qua pages | Data mutations/snapshot contract | Dedup, record scan status |
-| Trang trống nhưng còn NextToken | API trả no items trên một page | Tiếp tục theo token, có budget |
-| NextToken lặp lại | Bug/data/API issue | Fail-fast, không loop vô hạn |
-| Invalid/expired cursor | Token không còn hợp lệ | Restart scan, reconcile |
-| Tổng unique IDs khác console | Account/region/filters/timing khác | So query context và eventual consistency |
-| TotalCount trong token mode sai/rỗng | Field không hợp lệ trong mode | Không dùng làm stop condition |
-| Nhiều Pods cùng scan | Scheduler trong mỗi replica | Leader/coordinator/global limiter |
-| Cache stale | Job lỗi/quota chưa hồi phục | Show stale flag, incident |
-| Truy vấn `DescribeInstances` thường xuyên từ healthcheck | Healthcheck tạo API load | Cache/probe thấp tần suất |
-| Tăng CPU vẫn throttled | API quota, không phải CPU | Giảm requests, đừng chỉ scale pods |
+| `TeaUnretryableException` | Network failures exhausted | Bounded retry or fix connectivity |
+| Duplicate instance IDs across pages | Data mutations/snapshot contract | Deduplicate, record scan status |
+| Empty page yet `NextToken` present | API returned zero items on a page | Continue following token within budget |
+| `NextToken` repeats | Bug/data/API issue | Fail fast, never loop infinitely |
+| Invalid/expired cursor | Token no longer valid | Restart scan, reconcile |
+| Unique ID total differs from console | Account/region/filters/timing differ | Compare query context and eventual consistency |
+| `TotalCount` wrong/null in token mode | Invalid field in token mode | Never use as stop condition |
+| Multiple Pods scanning simultaneously | Scheduler active in every replica | Leader/coordinator/global limiter |
+| Stale cache | Failing job/unrecovered quota | Display stale flag, raise incident |
+| Frequent `DescribeInstances` from healthchecks | Healthcheck creating API load | Cache/slow-cadence probe |
+| More CPU still gets throttled | API quota, not CPU | Reduce requests; don't just scale pods |
 
-### 16.3. Khi gặp throttling production
+### 16.3. Handling Production Throttling
 
-1. Xác nhận `TeaException.code` và action/region.
-2. Dừng tăng concurrency/retries của các jobs liên quan.
-3. Kiểm tra ECS Quota Center, quota window và cả callers ngoài ứng dụng.
-4. Throttle shared account/region/action; giãn lịch full scans.
-5. Không dùng fallback sang `PageNumber` nếu lỗi cursor, vì PageNumber có thể bị hạn chế riêng.
-6. Nếu có cached snapshot, trả stale có nhãn thời gian thay vì liên tục quét lại.
-7. Kiểm tra lỗi IAM/endpoint độc lập trước khi restart jobs.
-8. Theo dõi khi quota hồi phục và giảm retry attempt rate.
-9. Resume bằng checkpoint hợp lệ hoặc restart scan mới.
-10. Chỉ publish COMPLETE khi đủ pages, đối chiếu inventory và đóng incident.
+1. Confirm `TeaException.code` and action/region.
+2. Stop increasing concurrency/retries on affected jobs.
+3. Inspect ECS Quota Center, quota window, and external callers.
+4. Throttle the shared account/region/action; space out full scans.
+5. Never fall back to `PageNumber` on cursor errors, since `PageNumber` may be independently throttled.
+6. Serve cached snapshots marked with their timestamp rather than hammering scans.
+7. Check IAM/endpoint errors independently before restarting jobs.
+8. Monitor quota recovery and dial down retry attempt rates.
+9. Resume via a valid checkpoint or start a fresh scan.
+10. Promote `COMPLETE` only once all pages finish; reconcile inventory and close the incident.
 
-### 16.4. Khi token bị invalid
+### 16.4. When a Token Is Invalid
 
-Không đoán rằng token là base64 offset có thể sửa bằng cách tăng 100. Token **opaque**:
+Never guess that a token is a base64 offset you can increment by 100. Tokens are **opaque**:
 
-- Kiểm tra có thay `MaxResults`/filters/account/region/API version không.
-- Kiểm tra SDK version và API docs gần nhất.
-- Đánh dấu scan incomplete.
-- Khởi động scan mới từ trang đầu, dedup upserts.
-- Báo support với requestId/region/action/timestamp và mô tả redacted, không gửi credentials.
+- Check whether `MaxResults`/filters/account/region/API version changed.
+- Check recent SDK versions and API docs.
+- Mark the scan incomplete.
+- Restart a fresh scan from page one with idempotent upserts.
+- Report to support with redacted `requestId`/region/action/timestamp, never sending credentials.
 
-### 16.5. Khi hàng đợi limiter quá dài
+### 16.5. When the Limiter Queue Grows Too Long
 
-Lỗi `RejectedExecutionException` từ RequestPacer là **application admission rejection**, không nhất thiết là Alibaba Cloud `Throttling`. Nếu local limiter từ chối do maxWait:
+`RejectedExecutionException` from `RequestPacer` is **application admission rejection**, not necessarily Alibaba Cloud `Throttling`. When the local limiter rejects on `maxWait`:
 
-- Defer/queue một job scan sang lần sau.
-- Không tạo thêm 100 threads.
-- Không tự chuyển trực tiếp sang SDK bypass limiter.
-- Có thể tăng cache TTL/stagger schedules hoặc thu hẹp scope filters.
-- Chỉ tăng QPS sau khi biết quota/headroom thực.
+- Defer/requeue the scan job to the next window.
+- Never spawn 100 extra threads.
+- Never bypass the limiter to call the SDK directly.
+- Extend cache TTLs, stagger schedules, or narrow filters.
+- Only raise QPS after confirming real quota/headroom.
 
-### 16.6. Vì sao không thay `maxAttempts` bằng số lớn?
+### 16.6. Why Not Set `maxAttempts` to a Huge Number?
 
-Nếu 20 ACK Pods cùng có 100 attempts tối đa, một network/permission issue có thể tạo số requests rất lớn; hạn mức càng bị throttle và credentials có thể bị khóa an toàn. **Retry là phương án phục hồi lỗi tạm thời, không phải giải pháp cho bug và overpolling**.
+If 20 ACK Pods each allow 100 max attempts, a single network/permission flaw unleashes a massive request flood, worsening throttling and risking security credential lockouts. **Retries recover transient glitches—they do not fix bugs or over-polling.**
 
-## 17. Lab A: ECS `DescribeInstances` với NextToken và request budget
+## 17. Lab A: ECS `DescribeInstances` with `NextToken` and Request Budgets
 
-### 17.1. Mục tiêu
+### 17.1. Objective
 
-Từ Java 17 project dùng `ecs20140526` SDK V2.0, đọc ECS instances ở **một region lab** bằng `NextToken/MaxResults`; kiểm tra dừng chính xác khi hết token và chứng minh không nhầm `TotalCount`.
+From a Java 17 project using the `ecs20140526` SDK V2.0, read ECS instances in **one lab region** using `NextToken/MaxResults`; verify clean termination when the token runs out and confirm `TotalCount` is not relied upon.
 
-| Thuộc tính | Giá trị lab |
+| Attribute | Lab Value |
 | --- | --- |
 | Alibaba Cloud product | ECS |
-| API version | 2014-05-26 |
+| API version | `2014-05-26` |
 | Operation | `DescribeInstances` (read-only) |
 | Region | `ap-southeast-1` (Singapore) |
-| Endpoint | `ecs.ap-southeast-1.aliyuncs.com` hoặc VPC endpoint đã xác nhận |
-| Pagination | `MaxResults=10` để dễ quan sát nếu đủ instances |
-| Identity | RAM role/user test chỉ có quyền đọc |
-| SDK | Java SDK V2.0, pinned artifacts mục 5 |
-| Limits | Max pages 5, max duration 60 giây, local ≤1 QPS |
-| Safety | Không tạo ECS, không in credentials/metadata riêng |
-| Success | Cursor đi hết, không lặp token và có complete marker |
+| Endpoint | `ecs.ap-southeast-1.aliyuncs.com` or verified VPC endpoint |
+| Pagination | `MaxResults=10` to observe paging if enough instances exist |
+| Identity | Read-only test RAM role/user |
+| SDK | Java SDK V2.0, pinned artifacts from section 5 |
+| Limits | Max pages 5, max duration 60 seconds, local ≤1 QPS |
+| Safety | No ECS creation, never print credentials/private metadata |
+| Success | Cursor completes cleanly, no repeated tokens, complete marker recorded |
 
-### 17.2. Bước A1 — Prerequisites
+### 17.2. Step A1 — Prerequisites
 
-1. Chọn một **account test** với RAM role/user `ecs:DescribeInstances`.
-2. Dùng default Credentials Client/STS/RAM role; không dùng root AccessKey.
-3. Xác nhận region và endpoint trong OpenAPI Developer Portal.
-4. Chọn public/VPC endpoint đúng **network path của runtime**.
-5. Đọc Quota Center trước để xem API limit thực.
-6. Đặt một deadline và page limit nhỏ, không chạy full scan lặp vô hạn.
-7. Không cần thêm EC2/ECS instances để test logic; nếu có ít hơn 10, chuyển sang fake pager ở lab B.
+1. Pick a **test account** with RAM role/user permission `ecs:DescribeInstances`.
+2. Use the default Credentials Client/STS/RAM role; never use a root AccessKey.
+3. Confirm region and endpoint in OpenAPI Developer Portal.
+4. Select the public/VPC endpoint matching your **runtime network path**.
+5. Check Quota Center first for real API limits.
+6. Set a small deadline and page cap; never run infinite full-scan loops.
+7. Do not spin up extra ECS instances just to test paging; if fewer than 10 exist, test multi-page logic with the fake pager in Lab B.
 
-### 17.3. Bước A2 — Xem code `DescribeInstances`
+### 17.3. Step A2 — Review `DescribeInstances` Code
 
-Dựa trên class `EcsTokenPaginationExample` (mục 6), đổi:
+Using `EcsTokenPaginationExample` (section 6), adjust:
 
 ~~~java
 private static final int PAGE_SIZE = 10;
@@ -1591,11 +1591,11 @@ private static final int MAX_PAGES = 5;
 private static final int MAX_UNIQUE_IDS = 100;
 ~~~
 
-Khi chạy `main()`, code sẽ kết thúc ở response không còn token hoặc fail nếu vượt maxPages/deadline. Trong môi trường test được phép, chèn `RequestPacer(1.0, 5000)` vào mỗi actual call để giới hạn tốc độ.
+Running `main()` finishes when no token remains or fails if `maxPages`/deadline is exceeded. In an authorized test environment, insert `RequestPacer(1.0, 5000)` before each actual call to enforce pacing.
 
-### 17.4. Bước A3 — Kiểm tra request/response theo trang
+### 17.4. Step A3 — Inspect Per-Page Request/Response
 
-Ở từng lần gọi, ghi:
+On each call, record:
 
 ~~~text
 scanId = lab-scan-a1
@@ -1610,33 +1610,33 @@ requestId = <redacted-id>
 latencyMs = <duration>
 ~~~
 
-**Không log chính token**, AK, STS hoặc toàn bộ `DescribeInstancesResponse.body`. `RequestId` không phải token để query trang tiếp theo.
+**Never log raw tokens**, AKs, STS tokens, or the full `DescribeInstancesResponse.body`. `RequestId` is not a cursor token for the next page.
 
-### 17.5. Bước A4 — Những kết quả hợp lệ
+### 17.5. Step A4 — Valid Outcomes
 
-- **0 instances:** API thành công, `Instances.Instance` rỗng và không có token.
-- **Ít hơn 10:** một page và kết thúc.
-- **Nhiều hơn 10:** có nhiều pages nếu API trả NextToken; tiếp tục đến khi token không còn.
-- **Throttling:** có thể do caller khác hoặc quota; không tiếp tục loop tight.
-- **MaxPages reached:** báo `PARTIAL` hoặc exception, không trình bày là đủ instances.
-- **TotalCount không hợp lệ trong token mode:** không dùng để quyết định dừng.
+- **0 instances:** API succeeds, `Instances.Instance` empty, no token.
+- **Fewer than 10:** one page and terminates.
+- **More than 10:** multiple pages while `NextToken` is returned; continues until no token remains.
+- **Throttling:** possibly caused by other callers or quota; do not spin in a tight loop.
+- **`MaxPages` reached:** report `PARTIAL` or exception; never present as complete inventory.
+- **`TotalCount` invalid in token mode:** never use it to stop the loop.
 
-### 17.6. Bước A5 — Negative tests
+### 17.6. Step A5 — Negative Tests
 
-| Test | Điều chỉnh | Kết quả mong đợi |
+| Test | Adjustment | Expected Outcome |
 | --- | --- | --- |
-| A1 | `MaxResults=10` và identity hợp lệ | API success |
-| A2 | Không có ECS trong account | Success + 0 items |
-| A3 | RAM test role thiếu `DescribeInstances` | 403 AuthZ |
-| A4 | Endpoint không resolve | DNS error |
-| A5 | Chạy VPC endpoint ngoài VPC, không có route | Network/DNS error |
-| A6 | Đặt `maxPages=1` với >1 page | Fail incomplete, không publish |
-| A7 | Dùng `PageNumber` trong API bị hạn chế | `Throttling.PageNumberLimited` có thể xảy ra |
-| A8 | Tạo response fake có token lặp | Fail-fast (lab B, không cần cloud) |
-| A9 | Trang rỗng nhưng có token | Vòng lặp tiếp tục theo contract |
-| A10 | Deadline hết | Stop/PARTIAL, không gọi vô hạn |
+| A1 | `MaxResults=10` and valid identity | API succeeds |
+| A2 | Zero ECS instances in account | Success + 0 items |
+| A3 | Test RAM role missing `DescribeInstances` | 403 AuthZ |
+| A4 | Unresolvable endpoint | DNS error |
+| A5 | VPC endpoint from outside VPC, no route | Network/DNS error |
+| A6 | Set `maxPages=1` when >1 page exists | Fail incomplete, do not publish |
+| A7 | Use `PageNumber` on restricted API | `Throttling.PageNumberLimited` may occur |
+| A8 | Fake response repeating a token | Fail fast (Lab B, no cloud needed) |
+| A9 | Empty page with token present | Loop continues per contract |
+| A10 | Deadline exceeded | Stop/`PARTIAL`, no infinite calls |
 
-**Không thay quyền của service production để test A3**. Với A7, không cần cố gây throttling thực; có thể làm desk exercise theo API docs hoặc dùng fake server.
+**Never alter production service permissions for test A3.** For A7, do not try to induce real throttling; treat as a desk check against API docs or test via a fake server.
 
 ### 17.7. Worksheet
 
@@ -1661,23 +1661,23 @@ labA:
     metadataRedacted: "<reviewer-evidence>"
 ~~~
 
-Worksheet chưa có kết quả thật. Chỉ đánh dấu PASS sau khi lưu log đã redacted và xác minh `COMPLETED`.
+This worksheet holds no live results yet. Mark PASS only after saving redacted logs and verifying `COMPLETED`.
 
-## 18. Lab B: giả lập cursor và rate limit hoàn toàn offline
+## 18. Lab B: Fully Offline Cursor and Rate-Limit Simulation
 
-### 18.1. Vì sao nên dùng fake API?
+### 18.1. Why Use a Fake API?
 
-Không nên tạo 500 ECS instances hay cố tình bắn 5.000 requests vào production để thử phân trang/throttling. Một **fake page provider** giúp kiểm thử:
+Never create 500 ECS instances or blast 5,000 requests at production to test pagination/throttling. A **fake page provider** tests:
 
-- Trang cuối token rỗng.
-- Trang rỗng có token.
-- Token bị lặp/cycle.
-- Duplicate resource IDs trên các pages.
-- Rate limiter có pacing.
-- Scan maxPages/deadline behavior.
-- Không cần credentials hoặc mạng Alibaba Cloud.
+- Last page with empty token.
+- Empty page that still carries a token.
+- Repeated/cyclic tokens.
+- Duplicate resource IDs across pages.
+- Paced rate limiting.
+- `maxPages`/deadline cutoffs.
+- Zero cloud credentials or Alibaba Cloud network required.
 
-### 18.2. Java fake cursor scanner không cần dependency cloud
+### 18.2. Pure-Java Fake Cursor Scanner Without Cloud Dependencies
 
 ~~~java
 package com.example.learning.lab;
@@ -1743,24 +1743,24 @@ public final class FakeCursorScan {
 }
 ~~~
 
-**Đây là Java 17 thuần và có thể chạy offline.** Nó chỉ mô phỏng contract, không chứng minh ECS provider thực sự bảo đảm snapshot isolation. `maxPages=5` được dùng như guardrail.
+**This is pure Java 17 and runs offline.** It models the pagination contract; it does not prove ECS guarantees snapshot isolation. `maxPages=5` acts as a guardrail.
 
-### 18.3. Các test cases nên mở rộng
+### 18.3. Test Cases to Expand
 
-| Case | Fake response sequence | Expected |
+| Case | Fake Response Sequence | Expected |
 | --- | --- | --- |
 | B1 | Page A → no token | Complete |
-| B2 | A → empty page + token → C | Không dừng giữa chừng |
-| B3 | A → B(trùng một ID) → complete | Unique IDs |
-| B4 | A → A same NextToken | Cursor error |
+| B2 | A → empty page + token → C | Does not stop prematurely |
+| B3 | A → B (one duplicate ID) → complete | Unique IDs |
+| B4 | A → A same `NextToken` | Cursor error |
 | B5 | A → B → A cycle | Cursor error |
-| B6 | >maxPages | Incomplete exception |
-| B7 | Network error at page B | Retry same cursor B |
-| B8 | Filter changed across pages | Reject using query fingerprint |
+| B6 | `>maxPages` | Incomplete exception |
+| B7 | Network error on page B | Retry same cursor B |
+| B8 | Filters changed across pages | Reject via query fingerprint |
 | B9 | Token expired | Restart a NEW scan |
-| B10 | Result count less than requested size | Chỉ dừng khi no token |
+| B10 | Item count smaller than requested size | Stop only when no token remains |
 
-### 18.4. Đo RequestPacer offline
+### 18.4. Measuring `RequestPacer` Offline
 
 ~~~java
 package com.example.learning.lab;
@@ -1785,11 +1785,11 @@ public class PacerLab {
 }
 ~~~
 
-Với 5 QPS và 10 permits, **lý thuyết** 9 intervals × 200 ms ≈ 1.800 ms; thực tế thread scheduling có jitter. Đây chỉ là đo pacing local, **không hề gọi cloud** và không khẳng định quota Alibaba.
+At 5 QPS and 10 permits, **theoretically** 9 intervals × 200 ms ≈ 1,800 ms; real thread scheduling adds jitter. This measures local pacing only, **making zero cloud calls** and asserting no Alibaba quota.
 
-### 18.5. Offline throttle/error simulation
+### 18.5. Offline Throttle/Error Simulation
 
-Không cần 429 thật:
+No live 429 required:
 
 ~~~text
 Fake API page request:
@@ -1805,9 +1805,9 @@ Assert:
   no partial snapshot published during failure
 ~~~
 
-Có thể implement `PageSource` ném exception có kiểm soát để test wrapper. Không nên cố tạo rate limit thật bằng flood vào account.
+Implement a `PageSource` throwing controlled exceptions to test the wrapper. Never attempt to trigger real rate limits by flooding an account.
 
-### 18.6. Kết quả mẫu B
+### 18.6. Sample Result B
 
 ~~~yaml
 labB:
@@ -1822,13 +1822,13 @@ labB:
   networkCallsToAlibabaCloud: 0
 ~~~
 
-**Bài lab offline không kiểm chứng credentials, API permission hoặc VPC endpoint.** Lab A là phần cần để thử integration đúng nơi.
+**Offline labs do not validate credentials, API permissions, or VPC endpoints.** Lab A is still required for live integration testing.
 
-## 19. Lab C: kiểm soát quota khi ứng dụng mở rộng trên ACK
+## 19. Lab C: Controlling Quota as Applications Scale on ACK
 
-### 19.1. Kịch bản
+### 19.1. Scenario
 
-Nền tảng học có 6 ACK Pods cùng chạy Spring Boot. Mỗi Pod tự quét **Singapore** và **Tokyo** mỗi phút. Mỗi region có **1.800 ECS instances**, `MaxResults=100`. Đây là số liệu **giả định để thực hành**, không phải giới hạn quota Alibaba Cloud.
+The learning platform runs 6 Spring Boot ACK Pods. Each Pod independently scans **Singapore** and **Tokyo** every minute. Each region has **1,800 ECS instances**, `MaxResults=100`. Numbers are **hypothetical for practice**, not Alibaba Cloud quota limits.
 
 ~~~text
 Pages per region                 = ceil(1,800 / 100) = 18
@@ -1838,11 +1838,11 @@ Requests/hour (every minute)     = 216 × 60 = 12,960
 Requests/region/min              = 18 × 6 = 108
 ~~~
 
-Mặc dù tổng là 216 calls/phút, hạn mức ECS được quản lý **theo account + API action + region**, vì vậy mỗi vùng chịu 108 calls/phút từ sáu Pods, chưa tính console/CI/CD.
+Although total volume is 216 calls/minute, ECS quotas apply **per account + API action + region**, so each region receives 108 calls/minute from the six Pods alone, excluding console/CI/CD traffic.
 
-### 19.2. Chuyển sang một coordinator và cache
+### 19.2. Switching to One Coordinator and Caching
 
-Giữ một background coordinator quét hai vùng mỗi **5 phút**, trong khi sáu application Pods chỉ đọc RDS/Redis snapshot:
+Keep one background coordinator scanning both regions every **5 minutes**, while six application Pods read from an RDS/Redis snapshot:
 
 ~~~text
 Calls per complete scan          = 18 × 2 = 36
@@ -1854,9 +1854,9 @@ Reduction                        = (12,960 - 432)/12,960
                                  ≈ 96.67%
 ~~~
 
-**96,67% là hiệu quả gộp** của chỉ một coordinator và giảm cadence từ mỗi phút xuống mỗi 5 phút. Không kết luận token pagination một mình giảm 96,67%.
+**96.67% is the combined reduction** of using a single coordinator and stretching the cadence from 1 minute to 5 minutes. Do not attribute the entire 96.67% reduction to token pagination alone.
 
-### 19.3. Kiến trúc đề xuất
+### 19.3. Proposed Architecture
 
 ~~~mermaid
 flowchart LR
@@ -1872,34 +1872,34 @@ flowchart LR
     ALERT -.-> CHECK
 ~~~
 
-### 19.4. Lab offline về shared limiter
+### 19.4. Offline Lab on Shared Limiters
 
-Dùng `RequestPacer` mục 9 trong một test Java:
+Using `RequestPacer` from section 9 in a Java test:
 
-- Tạo **một pacer** `RequestPacer(5.0,5000)` và cho năm threads dùng chung.
-- Mỗi thread xin bốn permits; tổng 20 permits.
-- Lưu timestamps theo monotonic clock, kiểm tra tốc độ trung bình và không burst.
-- Tạo năm pacers riêng, so sánh tổng số permits: năm local limiters không tạo ra một global budget.
-- Không gọi ECS thật, không cố `Throttling` trên cloud để test.
+- Create **one pacer** `RequestPacer(5.0, 5000)` shared across five threads.
+- Each thread requests four permits; 20 permits total.
+- Record monotonic timestamps; verify average rate and zero bursts.
+- Create five separate pacers and compare total permits: five local limiters do not enforce a global budget.
+- Make zero real ECS calls and never induce cloud `Throttling` to test.
 
-**Một JVM test chưa chứng minh distributed limiter đúng khi chạy nhiều ACK Pods**. Muốn kiểm chứng distributed, dùng môi trường thử riêng với shared quota service/Redis atomic logic và kiểm tra race, TTL, failover, clock skew.
+**A single-JVM test does not prove a distributed limiter works across multiple ACK Pods.** Verify distributed limiting in a dedicated test environment with a shared quota service/atomic Redis script, testing races, TTL, failover, and clock skew.
 
-### 19.5. Negative tests có kiểm soát
+### 19.5. Controlled Negative Tests
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| Hai schedulers cùng xin quyền quét | Chỉ một coordinator hoặc disjoint scope |
-| Redis limiter mất kết nối | Defer/fail-closed, không bypass vô hạn |
-| Một Pod bị restart | Không làm 6 Pods cùng restart scan |
-| Throttling tại Singapore | Singapore cooldown, Tokyo theo quota riêng |
-| Retry của page 3 | Dùng lại đúng token page 3 |
-| Token đã hết hạn | New scanId và restart |
-| Worker chết giữa page/checkpoint | Upsert idempotent, không mất page |
-| Scan deadline exceeded | PARTIAL/FAILED, không promote |
-| Quota bị dùng bởi Terraform | Global throttle/budget alert |
-| Dashboard 1.000 requests/phút | Vẫn đọc cache, không tạo 1.000 ECS scans |
+| Two schedulers request scan lock concurrently | Only one coordinator runs, or scopes are disjoint |
+| Redis limiter loses connection | Defer/fail closed; never bypass indefinitely |
+| One Pod restarts | Does not cause all 6 Pods to restart scans |
+| Throttling in Singapore | Singapore cools down; Tokyo follows its own quota |
+| Retry of page 3 | Reuses page 3's exact token |
+| Token expired | New `scanId` and restart |
+| Worker crashes mid-page/checkpoint | Idempotent upsert, zero lost pages |
+| Scan deadline exceeded | `PARTIAL`/`FAILED`, never promoted |
+| Quota consumed by Terraform | Global throttle/budget alert |
+| Dashboard gets 1,000 requests/minute | Still reads cache, zero 1,000 ECS scans |
 
-### 19.6. Lab C report
+### 19.6. Lab C Report
 
 ~~~yaml
 # Worksheet only, not cloud configuration.
@@ -1925,159 +1925,159 @@ labC:
   owner: "<required>"
 ~~~
 
-Chỉ điền `pass` dựa trên kết quả thử nghiệm/lab thật, không coi worksheet tự động xác nhận quota an toàn.
+Fill in `pass` only from actual lab/test evidence; never treat a worksheet as automatic proof of quota safety.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-**“ECS trả 10 instances nghĩa là account có đúng 10.”** Không. API có pagination/default limit.
+**"ECS returned 10 instances, so the account has exactly 10."** No. The API uses pagination/default limits.
 
-**“`DescribeInstances` 2026 nên dùng PageNumber vì dễ tăng trang.”** Không. Tài liệu mới khuyến nghị `NextToken/MaxResults` và PageNumber sắp deprecated.
+**"2026 `DescribeInstances` should use `PageNumber` because incrementing pages is simple."** No. Current docs recommend `NextToken/MaxResults`, and `PageNumber` is being deprecated.
 
-**“Mọi Alibaba API dùng token.”** Không. Mỗi operation có contract riêng.
+**"Every Alibaba API uses tokens."** No. Each operation defines its own contract.
 
-**“Có thể trộn `PageNumber` và `NextToken`.”** Không nên; token fields có precedence riêng.
+**"You can combine `PageNumber` and `NextToken`."** Do not; token fields take precedence differently.
 
-**“`TotalCount` luôn hợp lệ khi dùng NextToken.”** Không với `DescribeInstances` token mode theo docs.
+**"`TotalCount` is always valid with `NextToken`."** Not in `DescribeInstances` token mode per docs.
 
-**“Một trang rỗng luôn nghĩa là hết dữ liệu.”** Không khi vẫn còn token.
+**"An empty page always means no data remains."** Not while a token is still returned.
 
-**“MaxResults=1000 sẽ trả 1000 ECS instances.”** Không. `DescribeInstances` giới hạn tối đa 100.
+**"`MaxResults=1000` returns 1,000 ECS instances."** No. `DescribeInstances` caps at 100.
 
-**“NextToken là offset nên có thể tự cộng 100.”** Không. Token opaque.
+**"`NextToken` is an offset you can increment by 100."** No. Tokens are opaque.
 
-**“Cursor đảm bảo snapshot isolation tuyệt đối.”** Không mặc định.
+**"Cursors guarantee strict snapshot isolation."** Not by default.
 
-**“Token có thể dùng lại sau một tháng.”** Không được giả định; token có thể hết hạn.
+**"A token can be reused a month later."** Never assume that; tokens can expire.
 
-**“Data trùng giữa hai pages nghĩa là có hai ECS instances.”** Không. Dedup theo instanceId và resource scope.
+**"Duplicate data across two pages means two ECS instances exist."** No. Deduplicate by `instanceId` and resource scope.
 
-**“Một scan dở có thể dùng để xác định ECS đã bị xóa.”** Không, rất nguy hiểm.
+**"An incomplete scan can determine which ECS instances were deleted."** No, that is dangerous.
 
-**“Quota API là quota riêng cho mỗi RAM user.”** Không với ECS theo account/region/action.
+**"API quotas are isolated per RAM user."** Not for ECS quotas scoped by account/region/action.
 
-**“ECS Console/Terraform không ảnh hưởng quota Java SDK.”** Sai, cùng quota domain.
+**"ECS Console/Terraform traffic doesn't affect Java SDK quotas."** False; they share the quota domain.
 
-**“Tăng số ACK Pods sẽ làm OpenAPI quota cao hơn.”** Không.
+**"Scaling up ACK Pods increases the OpenAPI quota."** No.
 
-**“`Semaphore(1)` tương đương 1 QPS.”** Không. Concurrency khác throughput.
+**"`Semaphore(1)` equals 1 QPS."** No. Concurrency differs from throughput.
 
-**“`maxIdleConns` là API rate limit.”** Không, đó là connection pool.
+**"`maxIdleConns` is an API rate limit."** No, that is a connection pool setting.
 
-**“Một RequestPacer mới mỗi HTTP request sẽ giữ quota.”** Không, mỗi instance reset budget.
+**"Instantiating a new `RequestPacer` per HTTP request enforces the quota."** No, each instance resets the budget.
 
-**“Local limiter trong một Pod là global limiter cho cluster.”** Không. Cần coordinator/distributed budget.
+**"A local limiter in one Pod acts as a cluster-wide global limiter."** No. You need a coordinator or distributed budget.
 
-**“`Throttling.PageNumberLimited` sẽ hết nếu retry thật nhiều.”** Cần đổi mode pagination.
+**"`Throttling.PageNumberLimited` will resolve if I retry enough times."** Switch pagination modes instead.
 
-**“SDK V2.0 mặc định retry mọi error.”** Không. `autoretry` mặc định false.
+**"SDK V2.0 retries all errors by default."** No. `autoretry` defaults to false.
 
-**“Advanced RetryPolicy của Classic V1.0 áp dụng trực tiếp cho Tea V2.0.”** Không, hai generation khác nhau.
+**"Classic V1.0 advanced `RetryPolicy` applies directly to V2.0 Tea."** No, they are different SDK generations.
 
-**“Application gate chỉ cần tính 1 invocation dù SDK tự retry 3 lần.”** Không nếu đo actual requests.
+**"An application gate only needs to count 1 invocation even when the SDK auto-retries 3 times."** No, measure actual network requests.
 
-**“Một timeout chứng minh API không xử lý request.”** Không; outcome có thể ambiguous, nhất là write APIs.
+**"A timeout proves the API never processed the request."** No; outcomes can be ambiguous, especially for write APIs.
 
-**“Thấy 403 phải tăng retry.”** Không. Kiểm tra RAM/identity.
+**"Seeing 403 means increase retries."** No. Inspect RAM/identity.
 
-**“Retry không cần deadline, chỉ maxAttempts.”** Không đủ; budget thời gian cũng quan trọng.
+**"Retries only need `maxAttempts`, not a deadline."** Insufficient; total time budgets matter too.
 
-**“`NextToken` mới có thể tạo khi request trang trước fail.”** Không; phải dùng token từ response hợp lệ.
+**"A new `NextToken` can be generated when the prior page failed."** No; use tokens only from valid responses.
 
-**“Checkpoint nên advance trước khi ghi page để tiết kiệm thời gian.”** Có thể mất dữ liệu khi crash.
+**"Checkpoints should advance before persisting the page to save time."** Crashes can lose data.
 
-**“Có cache nên dữ liệu luôn realtime.”** Không. Phải hiển thị `lastSyncedAt` và `stale`.
+**"Caching guarantees data is always real-time."** No. Display `lastSyncedAt` and `stale` indicators.
 
-**“Quét hết là có thể tự động delete tất cả resources không thấy.”** Không khi consistency/scope chưa được xác minh.
+**"Finishing a scan lets you auto-delete all unseen resources."** Not unless consistency and scope are verified.
 
-**“Các trang khác nhau luôn cho dữ liệu nhất quán trong một thời điểm.”** Không nếu API không cam kết snapshot.
+**"Different pages always reflect a single consistent point in time."** Not unless the API guarantees snapshots.
 
-**“Dashboard nên gọi DescribeInstances mỗi lần mở.”** Thường không; cache và background scan giảm load.
+**"Dashboards should call `DescribeInstances` on every page load."** Usually no; caching and background scans reduce load.
 
-**“Để test limiter phải flood 10.000 requests vào tài khoản.”** Không; dùng fake API/offline tests.
+**"To test a limiter, flood 10,000 requests at the account."** No; use fake APIs/offline tests.
 
-**“Quên log requestCount không sao vì API read miễn phí.”** Vẫn có quota, egress, SLO và vận hành.
+**"Forgetting to log `requestCount` is fine because read APIs are free."** Quotas, egress, SLOs, and operations still apply.
 
-**“Có RequestId nghĩa là đã đếm đủ SDK internal retries.”** Không hẳn; cần instrumentation đúng layer.
+**"Having a `RequestId` means all SDK internal retries were counted."** Not necessarily; instrument at the right layer.
 
-**“Khi Singapore throttled, gọi endpoint Tokyo để lấy dữ liệu Singapore.”** Không. Endpoint/region resource scope phải đúng.
+**"When Singapore is throttled, call Tokyo's endpoint to read Singapore data."** No. Endpoint and region resource scopes must match.
 
-## 21. Checklist production: Go/No-Go trước khi bật inventory scan
+## 21. Production Checklist: Go/No-Go Before Enabling Inventory Scans
 
-### 21.1. API contract và pagination
+### 21.1. API Contract and Pagination
 
-- [ ] Đã xác nhận product, API version, region và exact operation.
-- [ ] `DescribeInstances` dùng `MaxResults/NextToken`, không vô tình dùng `PageNumber`.
-- [ ] Không trộn `MaxResults/NextToken` với `PageNumber/PageSize` trong cùng request.
-- [ ] `MaxResults` nằm trong giới hạn của API (tối đa 100 cho `DescribeInstances`).
-- [ ] Lần đầu không truyền NextToken; lần sau dùng đúng token nhận được.
-- [ ] Có điều kiện dừng khi response token null/blank.
-- [ ] Không dùng `TotalCount` làm stop condition của token mode.
-- [ ] Có phát hiện repeated/cyclic token.
-- [ ] Có giới hạn maxPages/maxItems/deadline, không loop vô hạn.
-- [ ] Có xử lý empty page with NextToken, duplicate IDs và cursor expiration.
-- [ ] Filters/account/region/MaxResults ổn định trong một scan.
-- [ ] Với API không hỗ trợ token, có code riêng theo contract page number.
-- [ ] Có integration test với ít/nhiều/không có ECS instances.
-- [ ] Không promote snapshot `PARTIAL` hoặc `FAILED`.
+- [ ] Verified exact product, API version, region, and operation.
+- [ ] `DescribeInstances` uses `MaxResults/NextToken`, never accidentally `PageNumber`.
+- [ ] Never mixes `MaxResults/NextToken` with `PageNumber/PageSize` in one request.
+- [ ] `MaxResults` stays within API bounds (max 100 for `DescribeInstances`).
+- [ ] First call omits `NextToken`; subsequent calls pass the exact received token.
+- [ ] Loop terminates when response token is null/blank.
+- [ ] `TotalCount` is never used as the token-mode stop condition.
+- [ ] Repeated/cyclic tokens are detected.
+- [ ] `maxPages`/`maxItems`/deadlines prevent infinite loops.
+- [ ] Handles empty pages with `NextToken`, duplicate IDs, and cursor expiration.
+- [ ] Filters/account/region/`MaxResults` stay constant across a single scan.
+- [ ] APIs lacking token support use separate page-number code per contract.
+- [ ] Integration tests cover few, many, and zero ECS instances.
+- [ ] Never promotes `PARTIAL` or `FAILED` snapshots.
 
-### 21.2. Rate limit, retry và concurrency
+### 21.2. Rate Limiting, Retries, and Concurrency
 
-- [ ] Đã xem quota **Quota Center → API Rate Limits** đúng account/region/action.
-- [ ] Phân biệt API rate limit với ECS vCPU/SG/EBS resource quotas.
-- [ ] Có reserved budget cho ECS console, Terraform và các callers khác.
-- [ ] Có per-account+region+action pacing và concurrency cap riêng.
-- [ ] Nhiều ACK Pods/SAE instances dùng coordinator hoặc distributed limiter.
-- [ ] Limiter không bị tạo lại trong mỗi HTTP request.
-- [ ] Có bounded queue, max wait và backpressure.
-- [ ] Retry chỉ áp cho lỗi transient/throttle được phân loại đúng.
-- [ ] `Throttling.PageNumberLimited` xử lý bằng pagination migration, không retry vô điều kiện.
-- [ ] SDK `autoretry` và application retry không chồng nhau ngoài budget.
-- [ ] Mỗi actual attempt được đo và lấy limiter permit.
-- [ ] Retry có maxAttempts, full jitter/backoff và total deadline.
-- [ ] Có cooldown/recovery policy khi ECS throttle theo cửa sổ phút.
-- [ ] IAM 403/invalid parameter/TLS errors fail-fast và alert.
-- [ ] Không retry write API `RunInstances` một cách mù, có idempotency token nếu API hỗ trợ.
+- [ ] Checked **Quota Center → API Rate Limits** for the exact account/region/action.
+- [ ] Distinguished API rate limits from ECS vCPU/SG/EBS resource quotas.
+- [ ] Reserved budget for ECS console, Terraform, and other callers.
+- [ ] Dedicated per-account+region+action pacing and concurrency caps.
+- [ ] Multiple ACK Pods/SAE instances share a coordinator or distributed limiter.
+- [ ] Limiters are never re-instantiated inside HTTP requests.
+- [ ] Bounded queues, max wait, and backpressure configured.
+- [ ] Retries apply only to properly classified transient/throttle errors.
+- [ ] `Throttling.PageNumberLimited` resolved via pagination migration, not blind retries.
+- [ ] SDK `autoretry` and app retries do not stack beyond budget.
+- [ ] Every actual attempt is metered and acquires a limiter permit.
+- [ ] Retries enforce `maxAttempts`, full-jitter backoff, and total deadlines.
+- [ ] Cooldown/recovery policy exists for minute-window ECS throttling.
+- [ ] IAM 403/invalid parameter/TLS errors fail fast and alert.
+- [ ] Write APIs like `RunInstances` never retry blindly; use idempotency tokens where supported.
 
-### 21.3. Snapshot, caching và correctness
+### 21.3. Snapshots, Caching, and Correctness
 
-- [ ] Full scan do một coordinator sở hữu mỗi scope, có leader lease/fencing.
-- [ ] Có `scanId` và `status=RUNNING/COMPLETE/PARTIAL/FAILED`.
-- [ ] Items của mỗi page và cursor checkpoint commit atomically.
-- [ ] Dùng dedup key từ `account/region/instanceId`.
-- [ ] Cursor checkpoint bị hủy/restart khi query context đổi hoặc token invalid.
-- [ ] Staging snapshot được promote **chỉ khi COMPLETE**.
-- [ ] Dashboard thể hiện `lastSyncedAt` và stale state.
-- [ ] Có quy tắc reconciliation/expiry trước khi đánh dấu resource đã biến mất.
-- [ ] Có cache TTL và per-region freshness SLA.
-- [ ] Không xóa/cleanup ECS resources chỉ vì một lần scan thiếu.
-- [ ] Có fallback snapshot cuối cùng khi API quota/network lỗi.
-- [ ] Test concurrent scans/worker crash/leader failover.
-- [ ] Không biến healthcheck thành full inventory scan.
+- [ ] Full scans have one coordinator per scope with leader lease/fencing.
+- [ ] Tracks `scanId` and `status=RUNNING/COMPLETE/PARTIAL/FAILED`.
+- [ ] Page items and cursor checkpoints commit atomically.
+- [ ] Deduplication key built from `account/region/instanceId`.
+- [ ] Cursor checkpoints reset/restart when query context changes or tokens expire.
+- [ ] Staging snapshots promote **only when `COMPLETE`**.
+- [ ] Dashboards display `lastSyncedAt` and stale status.
+- [ ] Reconciliation/expiry rules exist before marking resources deleted.
+- [ ] Cache TTL and per-region freshness SLAs defined.
+- [ ] Never deletes/cleans up ECS resources due to a single incomplete scan.
+- [ ] Fallback to the last complete snapshot on API quota/network outages.
+- [ ] Tested concurrent scans, worker crashes, and leader failovers.
+- [ ] Health checks never perform full inventory scans.
 
-### 21.4. Security và operations
+### 21.4. Security and Operations
 
-- [ ] Credentials dùng RAM role/OIDC/STS hoặc nguồn được phê duyệt; không root AK.
-- [ ] RAM quyền `ecs:DescribeInstances` và resource conditions được review.
-- [ ] Endpoint public/VPC được xác minh theo region, giữ HTTPS/TLS certificate validation.
-- [ ] Không cho user HTTP chọn arbitrary OpenAPI endpoint.
-- [ ] Không log AccessKey/STS token, full ECS response hay raw NextToken.
-- [ ] Metrics labels giới hạn cardinality, không chứa instanceId/token.
-- [ ] Có RequestId/region/action/error code trong sanitized logs.
-- [ ] Có alert `Throttling`, cursor errors, stale snapshots, partial scans.
-- [ ] SDK/Tea dependency versions được pin và kiểm tra CVEs.
-- [ ] Quota/read traffic/network/SLS chi phí đã được dự toán.
-- [ ] Chạy offline unit tests trước live read-only integration tests.
-- [ ] Không flood cloud account thật để tạo Throttling test.
-- [ ] Có owner, change ticket, rollback và Go/No-Go evidence.
+- [ ] Credentials use RAM roles/OIDC/STS or approved sources; zero root AKs.
+- [ ] RAM `ecs:DescribeInstances` permissions and resource conditions reviewed.
+- [ ] Public/VPC endpoints verified per region, preserving HTTPS/TLS validation.
+- [ ] HTTP users cannot supply arbitrary OpenAPI endpoints.
+- [ ] Zero logging of AccessKeys/STS tokens, full ECS responses, or raw `NextToken`s.
+- [ ] Metric labels have bounded cardinality, excluding `instanceId`/tokens.
+- [ ] Sanitized logs capture `RequestId`/region/action/error code.
+- [ ] Alerts configured for `Throttling`, cursor errors, stale snapshots, and partial scans.
+- [ ] SDK/Tea dependency versions pinned and scanned for CVEs.
+- [ ] Quotas, read traffic, network, and SLS costs estimated.
+- [ ] Offline unit tests pass before running live read-only integration tests.
+- [ ] Never flood live cloud accounts to test throttling.
+- [ ] Assigned owner, change ticket, rollback plan, and Go/No-Go evidence.
 
-### 21.5. Phiếu Go/No-Go
+### 21.5. Go/No-Go Sheet
 
 ~~~yaml
-# Review worksheet, KHÔNG phải Alibaba Cloud SDK configuration.
+# Review worksheet, NOT an Alibaba Cloud SDK configuration.
 goNoGo:
   module: CLOUD_PROVIDERS_ALIBABA
-  chapter: "SDK và OpenAPI cho Java"
-  lesson: "Pagination, rate limit và kiểm soát số lượng API request"
+  chapter: "Java SDK and OpenAPI"
+  lesson: "Pagination, rate limiting, and controlling API request volume"
   product: "ECS"
   apiVersion: "2014-05-26"
   action: "DescribeInstances"
@@ -2108,92 +2108,92 @@ goNoGo:
     goNoGoDecision: "<pending>"
 ~~~
 
-Không điền PASS chỉ vì đã viết code hoặc hoàn thành bài học. Cần bằng chứng chạy test có timestamp, đúng identity/region và người review.
+Never mark PASS simply because code was written or a lesson was completed. Require timestamped test evidence with verified identity, region, and reviewer.
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-Assessment Questions
 
-1. Vì sao một `DescribeInstances` không chắc trả mọi ECS instances?
-2. `PageNumber/PageSize` khác `NextToken/MaxResults` như thế nào?
-3. Tài liệu `DescribeInstances` cập nhật 10/09/2026 khuyến nghị cách phân trang nào?
-4. Vì sao không trộn cả hai kiểu pagination trong một request?
-5. `MaxResults` tối đa bao nhiêu với `DescribeInstances`?
-6. Lần đầu gọi API token mode cần truyền NextToken không?
-7. Cách xác định trang cuối trong token mode?
-8. Vì sao một trang rỗng vẫn có thể cần gọi trang tiếp?
-9. Vì sao không dùng `TotalCount` làm stop condition với `NextToken` của `DescribeInstances`?
-10. Token pagination có giống STS token không?
-11. Vì sao không tự decode token để tính page offset?
-12. Điều gì xảy ra nếu API trả cùng token hai lần?
-13. Làm sao giới hạn một scan không chạy vô hạn?
-14. Một scan dừng vì deadline có được đánh dấu COMPLETE không?
-15. Nếu cursor hết hạn sau restart, nên làm gì?
-16. Vì sao idempotent upsert và `scanId` quan trọng?
-17. Nếu ECS resources thay đổi giữa hai pages, có thể xuất hiện điều gì?
-18. Vì sao dedup theo `instanceId` vẫn chưa bảo đảm snapshot isolation?
-19. ECS API rate limit thường tính theo dimensions nào?
-20. Console, Terraform và Java SDK có thể cạnh tranh cùng quota không?
-21. Vì sao một account có nhiều RAM roles không có nghĩa có nhiều API quotas?
-22. API rate limit khác ECS vCPU quota ở đâu?
-23. Lấy quota thật ở đâu, và có nên hardcode một QPS mặc định cho mọi region không?
-24. `Throttling` và `Throttling.PageNumberLimited` khác nhau ở phương án xử lý thế nào?
-25. Vì sao SDK `autoretry=true` có thể làm application limiter đếm thiếu actual attempts?
-26. `RuntimeOptions.autoretry` mặc định có bật trong Java V2.0 không?
-27. Advanced throttling `RetryPolicy` của Classic Java V1.0 có được dùng thẳng cho V2.0 Tea không?
-28. Semaphore(3) và 3 QPS khác nhau như thế nào?
-29. Khi 8 ACK Pods mỗi Pod chạy 1 QPS, tổng demand có thể là bao nhiêu?
-30. Khi nào cần một distributed limiter hoặc single inventory coordinator?
-31. `RequestPacer` dùng `System.nanoTime()` để làm gì?
-32. Tại sao retry cũng phải lấy rate-limiter permit?
-33. Tại sao exponential backoff cần jitter khi hàng nghìn clients cùng fail?
-34. `TeaException` và `TeaUnretryableException` giúp phân biệt lỗi gì?
-35. Với `UnauthorizedOperation`, có nên tăng số retries không?
-36. Vì sao `DescribeInstances` read-only có thể retry khác `RunInstances`?
-37. Tại sao cần transactional checkpoint của page và next token?
-38. Tại sao scan PARTIAL không nên phục vụ như snapshot đầy đủ?
-39. Cache giảm OpenAPI requests nhưng gây đánh đổi gì?
-40. Khi nào nên dùng targeted API filter thay vì full scan?
-41. Vì sao ActionTrail không thay application metrics đếm page/retries?
-42. Những metric nào phát hiện pagination regression?
-43. Vì sao không nên đưa NextToken vào metric label?
-44. Một case Go/No-Go cần những bằng chứng nào?
-45. Tại sao không nên cố flood vào account thật để kiểm thử throttling?
+1. Why might a single `DescribeInstances` call not return all ECS instances?
+2. How does `PageNumber/PageSize` differ from `NextToken/MaxResults`?
+3. Which pagination mode does `DescribeInstances` documentation updated 10/09/2026 recommend?
+4. Why shouldn't both pagination styles be mixed in one request?
+5. What is the maximum `MaxResults` for `DescribeInstances`?
+6. Should `NextToken` be passed on the first token-mode API call?
+7. How do you detect the last page in token mode?
+8. Why might an empty page still require fetching the next page?
+9. Why shouldn't `TotalCount` be used as a stop condition with `DescribeInstances` `NextToken`?
+10. Is a pagination token the same as an STS token?
+11. Why shouldn't you decode tokens yourself to calculate page offsets?
+12. What should happen if an API returns the same token twice?
+13. How do you prevent a scan from looping indefinitely?
+14. Can a scan stopped by a deadline be marked `COMPLETE`?
+15. What should you do if a cursor expires across a restart?
+16. Why are idempotent upserts and `scanId` important?
+17. If ECS resources change between pages, what anomalies can occur?
+18. Why doesn't deduplicating by `instanceId` guarantee snapshot isolation?
+19. Across which dimensions are ECS API rate limits typically tracked?
+20. Do the Console, Terraform, and Java SDK compete for the same quota?
+21. Why doesn't having multiple RAM roles in an account multiply API quotas?
+22. How does an API rate limit differ from an ECS vCPU quota?
+23. Where do you find actual quotas, and should you hardcode one default QPS for all regions?
+24. How do `Throttling` and `Throttling.PageNumberLimited` differ in remediation?
+25. Why can SDK `autoretry=true` cause an application limiter to undercount actual attempts?
+26. Is `RuntimeOptions.autoretry` enabled by default in Java V2.0?
+27. Can Classic Java V1.0's advanced throttling `RetryPolicy` be used directly with V2.0 Tea?
+28. How do `Semaphore(3)` and 3 QPS differ?
+29. With 8 ACK Pods each running at 1 QPS, what can total demand reach?
+30. When is a distributed limiter or single inventory coordinator required?
+31. What does `RequestPacer` use `System.nanoTime()` for?
+32. Why must retries also acquire a rate-limiter permit?
+33. Why does exponential backoff need jitter when thousands of clients fail together?
+34. What error distinction do `TeaException` and `TeaUnretryableException` provide?
+35. Should you increase retries on `UnauthorizedOperation`?
+36. Why do read-only `DescribeInstances` retries differ from `RunInstances`?
+37. Why commit page items and the next token checkpoint in one transaction?
+38. Why shouldn't a `PARTIAL` scan be served as a complete snapshot?
+39. Caching cuts OpenAPI requests, but what trade-off does it introduce?
+40. When should you use targeted API filters instead of full scans?
+41. Why doesn't ActionTrail replace application metrics for pages and retries?
+42. Which metrics catch pagination regressions?
+43. Why shouldn't `NextToken` be used as a metric label?
+44. What evidence does a Go/No-Go review require?
+45. Why shouldn't you flood a real account to test throttling?
 
-**Gợi ý trả lời:** (1) API mặc định phân trang; (2) số trang/offset so với opaque cursor; (3) NextToken/MaxResults; (4) semantics xung đột, token mode có precedence; (5) 100; (6) không; (7) không còn token; (8) contract có thể trả token tiếp; (9) invalid trong mode; (10) không; (11) opaque; (12) fail-fast; (13) maxPages/maxItems/deadline; (14) không; (15) restart scan + reconcile; (16) chống page loss/duplicates; (17) trùng/thiếu/stale; (18) cursor không cam kết snapshot; (19) account/region/action; (20) có; (21) cùng account quota; (22) calls vs cloud resources; (23) Quota Center; không; (24) backoff vs migrate pagination; (25) internal retries; (26) không; (27) không; (28) concurrency vs rate; (29) 8 QPS; (30) multi-replica shared account; (31) monotonic duration; (32) mỗi attempt là API call; (33) tránh retry herd; (34) service business vs network exhausted; (35) không; (36) write side effects/idempotency; (37) crash consistency; (38) missing resources; (39) stale data; (40) khi chỉ cần subset; (41) không đủ granularity/coverage; (42) calls per scan/pages/cursor errors; (43) secrets/context/cardinality; (44) real tests/quota/security/metrics/snapshot/owner; (45) gây ảnh hưởng account và quota của callers khác.
+**Answer hints:** (1) API paginates by default; (2) page number/offset vs. opaque cursor; (3) `NextToken/MaxResults`; (4) conflicting semantics, token mode takes precedence; (5) 100; (6) no; (7) no token remains; (8) contract may still return another token; (9) invalid in token mode; (10) no; (11) opaque; (12) fail fast; (13) `maxPages`/`maxItems`/deadline; (14) no; (15) restart scan + reconcile; (16) prevent lost pages/duplicates; (17) duplicates/gaps/staleness; (18) cursors do not promise snapshots; (19) account/region/action; (20) yes; (21) shared account quota; (22) API calls vs. cloud resources; (23) Quota Center; no; (24) backoff vs. pagination migration; (25) internal retries; (26) no; (27) no; (28) concurrency vs. rate; (29) 8 QPS; (30) multi-replica shared account; (31) monotonic duration; (32) every attempt is an API call; (33) avoid retry herds; (34) service business vs. exhausted network; (35) no; (36) write side effects/idempotency; (37) crash consistency; (38) missing resources; (39) stale data; (40) when only a subset is needed; (41) insufficient granularity/coverage; (42) calls per scan/pages/cursor errors; (43) secrets/context/cardinality; (44) live tests/quota/security/metrics/snapshots/owner; (45) disrupts account and other callers' quotas.
 
-## 23. Tài liệu chính thức và nguồn tham khảo
+## 23. Official Documentation and References
 
-Nội dung được đối chiếu theo tài liệu public trước **29/11/2026**. Luôn kiểm tra lại version/region/API operation và giá trị quota trên **tài khoản thực**, vì product API contracts, rate limits và SDK có thể thay đổi.
+Content cross-referenced against public documentation prior to **29/11/2026**. Always re-verify versions/regions/API operations and quotas on your **live account**, as product API contracts, rate limits, and SDKs can change.
 
-### 23.1. ECS API pagination và quota
+### 23.1. ECS API Pagination and Quotas
 
-- [ECS DescribeInstances — API 2014-05-26](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstances) — `NextToken/MaxResults`, PageNumber deprecated, MaxResults tối đa 100, `Throttling.PageNumberLimited`, `TotalCount` token mode; cập nhật 10/09/2026.
-- [ECS API call throttling](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-throttling) — quota theo account/region/action, console/Terraform/SDK aggregate, minute T/T+1, recovery guidance; cập nhật 25/06/2026.
-- [ECS Quota management](https://www.alibabacloud.com/help/en/ecs/user-guide/quota-management) — xem API Rate Limits trong Quota Center, phân biệt ECS vs EBS API quotas; cập nhật 20/08/2026.
-- [ECS FAQ](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-faq) — PageNumber/PageSize và pagination defaults của legacy APIs.
-- [ECS Limits and Quotas](https://www.alibabacloud.com/help/en/ecs/user-guide/limitations) — resource limits, API limits và điều kiện tăng quotas; cập nhật 04/09/2026.
-- [OpenAPI throttling and quota management](https://www.alibabacloud.com/help/en/openapi/throttling-and-quota-management) — quota format, traffic shaping, Quota Center; cập nhật 02/06/2026.
+- [ECS DescribeInstances — API 2014-05-26](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstances) — `NextToken/MaxResults`, `PageNumber` deprecated, `MaxResults` max 100, `Throttling.PageNumberLimited`, `TotalCount` in token mode; updated 10/09/2026.
+- [ECS API call throttling](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-throttling) — per account/region/action quotas, console/Terraform/SDK aggregate, minute T/T+1 windows, recovery guidance; updated 25/06/2026.
+- [ECS Quota management](https://www.alibabacloud.com/help/en/ecs/user-guide/quota-management) — checking API Rate Limits in Quota Center, distinguishing ECS vs. EBS API quotas; updated 20/08/2026.
+- [ECS FAQ](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-faq) — `PageNumber/PageSize` and legacy API pagination defaults.
+- [ECS Limits and Quotas](https://www.alibabacloud.com/help/en/ecs/user-guide/limitations) — resource limits, API limits, and quota increase eligibility; updated 04/09/2026.
+- [OpenAPI throttling and quota management](https://www.alibabacloud.com/help/en/openapi/throttling-and-quota-management) — quota format, traffic shaping, Quota Center; updated 02/06/2026.
 
-### 23.2. Java SDK V2.0 và lỗi SDK
+### 23.2. Java SDK V2.0 and SDK Errors
 
-- [ECS Java SDK V2.0 call examples](https://www.alibabacloud.com/help/en/ecs/developer-reference/use-sdk-for-java) — Tea Client, generated DescribeInstancesRequest/Response, RuntimeOptions; cập nhật 10/04/2026.
+- [ECS Java SDK V2.0 call examples](https://www.alibabacloud.com/help/en/ecs/developer-reference/use-sdk-for-java) — Tea Client, generated `DescribeInstancesRequest`/Response, `RuntimeOptions`; updated 10/04/2026.
 - [Java SDK V2.0 common dependencies](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-sdk/) — Config/RuntimeOptions/timeout/retry/proxy.
-- [Java SDK V2.0 retry mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries) — `autoretry=false` mặc định, maxAttempts, network errors.
-- [Java SDK V2.0 exception handling](https://www.alibabacloud.com/help/en/sdk/developer-reference/exception-handling) — `TeaException`, `TeaUnretryableException`, RequestId; cập nhật 04/06/2026.
-- [Integrate Java SDK V2.0](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-integrated-sdk) — typed request/response and SDK lifecycle.
-- [Java SDK FAQ](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq) — throttling, 403, endpoint, invalid region, network errors; cập nhật 2026.
-- [Classic Java V1.0 advanced backoff](https://www.alibabacloud.com/help/en/sdk/developer-reference/advanced-backoff-mechanism-based-on-the-throttling-policy) — `aliyun-java-sdk-core`, `RetryPolicy`, support varies; cập nhật 09/09/2026. **Không tự áp vào V2.0**.
+- [Java SDK V2.0 retry mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries) — `autoretry=false` default, `maxAttempts`, network errors.
+- [Java SDK V2.0 exception handling](https://www.alibabacloud.com/help/en/sdk/developer-reference/exception-handling) — `TeaException`, `TeaUnretryableException`, `RequestId`; updated 04/06/2026.
+- [Integrate Java SDK V2.0](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-integrated-sdk) — typed requests/responses and SDK lifecycle.
+- [Java SDK FAQ](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq) — throttling, 403, endpoints, invalid regions, network errors; updated 2026.
+- [Classic Java V1.0 advanced backoff](https://www.alibabacloud.com/help/en/sdk/developer-reference/advanced-backoff-mechanism-based-on-the-throttling-policy) — `aliyun-java-sdk-core`, `RetryPolicy`, varying support; updated 09/09/2026. **Do not apply blindly to V2.0**.
 - [Classic Java V1.0 retry mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries-1) — generation differences.
-- [Java Async SDK retry policy](https://www.alibabacloud.com/help/en/sdk/developer-reference/configure-retry-policy) — `AsyncClient` retry config khác Tea sync SDK; cập nhật 04/06/2026.
+- [Java Async SDK retry policy](https://www.alibabacloud.com/help/en/sdk/developer-reference/configure-retry-policy) — `AsyncClient` retry config distinct from Tea sync SDK; updated 04/06/2026.
 
-### 23.3. Generated SDK API model và artifacts
+### 23.3. Generated SDK API Models and Artifacts
 
-- [ECS 8.10.0 Java Tea DescribeInstancesRequest Javadoc](https://aliyunsdk-pages.alicdn.com/apidocs/Ecs/2014-05-26/java-tea/8.10.0/com/aliyun/ecs20140526/models/DescribeInstancesRequest.html) — các setters `setNextToken`, `setMaxResults`, `setPageNumber`, `setPageSize`.
-- [ECS Java Tea model package](https://aliyunsdk-pages.alicdn.com/apidocs/Ecs/2014-05-26/java-tea/8.10.0/com/aliyun/ecs20140526/models/package-summary.html) — nested DescribeInstancesResponseBody models.
-- [Maven artifact ecs20140526](https://central.sonatype.com/artifact/com.aliyun/ecs20140526) — chọn/pin product SDK release.
+- [ECS 8.10.0 Java Tea DescribeInstancesRequest Javadoc](https://aliyunsdk-pages.alicdn.com/apidocs/Ecs/2014-05-26/java-tea/8.10.0/com/aliyun/ecs20140526/models/DescribeInstancesRequest.html) — setters `setNextToken`, `setMaxResults`, `setPageNumber`, `setPageSize`.
+- [ECS Java Tea model package](https://aliyunsdk-pages.alicdn.com/apidocs/Ecs/2014-05-26/java-tea/8.10.0/com/aliyun/ecs20140526/models/package-summary.html) — nested `DescribeInstancesResponseBody` models.
+- [Maven artifact ecs20140526](https://central.sonatype.com/artifact/com.aliyun/ecs20140526) — selecting/pinning product SDK releases.
 - [Maven artifact credentials-java](https://central.sonatype.com/artifact/com.aliyun/credentials-java) — default credential provider library.
 
-### 23.4. Lời khuyên khi dùng API khác ECS
+### 23.4. Advice for APIs Beyond ECS
 
-Với RDS/VPC/OSS/EventBridge, **không copy nguyên `MaxResults=100` hay `NextToken`** nếu API không hỗ trợ. Lấy contract từ đúng operation. Với API tạo/xóa tài nguyên, **không dùng retry như read-only listing**; phải kiểm tra idempotency token/client token và reconciliation.
+For RDS/VPC/OSS/EventBridge, **never blindly copy `MaxResults=100` or `NextToken`** if the API does not support them. Consult the exact operation's contract. For resource create/delete APIs, **do not retry like read-only listings**; verify idempotency tokens/client tokens and reconciliation.
 
-**Kết luận:** Kiểm soát số lượng Alibaba Cloud OpenAPI requests cần kết hợp **pagination đúng contract**, **global quota awareness**, **bounded retry/backoff**, **client-side pacing**, **coordinator hoặc distributed limiter**, **caching**, và **observability**. Với ECS `DescribeInstances` năm 2026, ưu tiên **`NextToken/MaxResults`**, không dùng `TotalCount` trong token mode, bảo vệ khỏi token lặp/scan dở và chỉ publish snapshot khi **COMPLETE**. Theo dõi quota theo **account + region + API action**, nhớ rằng các ứng dụng Java, console và Terraform cùng đóng góp lượng gọi; tách riêng lỗi throttling, IAM, network, endpoint và lỗi pagination. Bằng cách đó nền tảng học tập có thể quản lý hạ tầng Alibaba Cloud hiệu quả, an toàn và không tiêu tốn request budget ngoài kiểm soát.
+**Conclusion:** Controlling Alibaba Cloud OpenAPI request volume requires combining **contract-accurate pagination**, **global quota awareness**, **bounded retry/backoff**, **client-side pacing**, **a coordinator or distributed limiter**, **caching**, and **observability**. For 2026 ECS `DescribeInstances`, prefer **`NextToken/MaxResults`**, avoid `TotalCount` in token mode, guard against repeated tokens and incomplete scans, and publish snapshots only when **`COMPLETE`**. Track quotas by **account + region + API action**, remembering that Java apps, the console, and Terraform all share the same budget; isolate throttling, IAM, network, endpoint, and pagination errors. In doing so, the learning platform can manage Alibaba Cloud infrastructure efficiently, safely, and without runaway request consumption.

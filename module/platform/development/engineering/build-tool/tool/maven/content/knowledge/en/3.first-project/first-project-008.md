@@ -1,43 +1,43 @@
-# Đưa dự án Maven đầu tiên lên Git cùng cấu hình và Maven Wrapper
+# Pushing Your First Maven Project to Git with Configuration and Maven Wrapper
 
-## 1. Mục tiêu và bức tranh tổng thể
+## 1. Objective and Big Picture
 
-Một dự án Java chạy được trên máy người tạo chưa chắc chạy được trên máy người nhận: người đó có thể chưa cài Maven, đang dùng Maven khác phiên bản, thiếu JDK, thiếu tệp cấu hình hoặc chỉ nhận được mã nguồn mà không biết lệnh build. Đưa dự án Maven lên Git đúng cách có nghĩa là **lưu được toàn bộ đầu vào cần thiết để một người khác lấy mã về và build lại**, đồng thời tránh đưa tệp sinh ra, dữ liệu cá nhân hoặc bí mật vào lịch sử Git.
+A Java project that runs on its author's machine will not necessarily run on a recipient's machine: that person may not have Maven installed, may have a different Maven version, may lack a JDK, may miss configuration files, or may receive source code without knowing the build command. Putting a Maven project into Git properly means **storing every input needed for someone else to fetch the code and rebuild it**, while keeping generated outputs, personal data, and secrets out of Git history.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định những tệp Maven **cần được Git theo dõi** và những tệp **cần bỏ qua**.
-2. Thêm **Apache Maven Wrapper** vào dự án, cố định một phiên bản Maven cụ thể và chạy build bằng `mvnw`/`mvnw.cmd`.
-3. Tạo `.gitignore`, `.gitattributes` và `README.md` để dự án dùng được trên Windows, Linux, macOS.
-4. Thực hiện `git init`, xem thay đổi, đưa đúng tệp vào staging, commit, kết nối remote và push.
-5. Clone dự án sang môi trường mới, kiểm tra phiên bản Maven/JDK, build và chạy chương trình để chứng minh repository đủ đầu vào.
-6. Nhận diện lỗi phổ biến: commit thiếu Wrapper, Git bỏ qua nhầm Wrapper, thiếu quyền thực thi, đẩy `target/` hoặc lộ tệp nhạy cảm.
+1. Identify which Maven files **should be tracked by Git** and which **should be ignored**.
+2. Add the **Apache Maven Wrapper** to the project, pin a specific Maven version, and run builds with `mvnw`/`mvnw.cmd`.
+3. Create `.gitignore`, `.gitattributes`, and `README.md` so the project works across Windows, Linux, and macOS.
+4. Run `git init`, inspect changes, stage the right files, commit, connect a remote, and push.
+5. Clone the project into a fresh environment, verify Maven/JDK versions, build, and run the program to prove the repository contains all required inputs.
+6. Recognize common mistakes: forgetting to commit the Wrapper, accidentally ignoring the Wrapper in Git, missing execute permissions, pushing `target/`, or leaking sensitive files.
 
-**Mô hình cần nhớ:**
+**Mental model to remember:**
 
 ~~~text
-Dự án trên máy A
+Project on Machine A
   ├── pom.xml, src/, README.md, .gitignore
   ├── mvnw, mvnw.cmd, .mvn/wrapper/...
   └── Git commit ──> remote repository
                          │
                          ▼
-                     Máy B / CI
+                     Machine B / CI
                          │
                       git clone
                          │
                      ./mvnw verify
                          │
-          Maven đúng phiên bản được tải/chạy
+          Exact Maven version downloaded/run
                          │
-               biên dịch, kiểm thử, đóng gói
+              compile, test, package
 ~~~
 
-**Phân chia trách nhiệm:** Git lưu phiên bản của các tệp; `pom.xml` mô tả cách Maven build; Maven Wrapper cung cấp cách chọn/tải phiên bản Maven của dự án; **JDK vẫn phải được chuẩn bị riêng**, phù hợp yêu cầu của Maven, plugin và mã nguồn. Wrapper **không** tự đóng gói JDK vào Git.
+**Separation of responsibilities:** Git versions the files; `pom.xml` describes how Maven builds; the Maven Wrapper provides a way to select and download the project's Maven version; **the JDK must still be provisioned separately**, matching the requirements of Maven, plugins, and source code. The Wrapper **does not** bundle a JDK into Git.
 
-## 2. Phân loại tệp trước khi commit
+## 2. Classifying Files Before Committing
 
-Giả sử dự án đơn mô-đun tên `hello-maven` có cấu trúc sau khi tạo Wrapper:
+Suppose a single-module project named `hello-maven` has the following structure after generating the Wrapper:
 
 ~~~text
 hello-maven/
@@ -58,35 +58,35 @@ hello-maven/
                     └── App.java
 ~~~
 
-Ở chế độ Wrapper `only-script` được dùng trong bài, **không có yêu cầu phải có** `.mvn/wrapper/maven-wrapper.jar`. Một số chế độ Wrapper khác tạo thêm tệp như `maven-wrapper.jar` hoặc `MavenWrapperDownloader.java`; khi đã chọn chế độ đó, cần kiểm tra và theo dõi **đủ tệp bootstrap tương ứng**, thay vì xóa theo quy tắc “mọi tệp JAR đều là rác”.
+In the `only-script` Wrapper mode used in this lesson, `.mvn/wrapper/maven-wrapper.jar` **is not required**. Other Wrapper modes generate additional files such as `maven-wrapper.jar` or `MavenWrapperDownloader.java`; when choosing such a mode, inspect and track **all corresponding bootstrap files**, rather than deleting them blindly under a "no JAR files allowed" rule.
 
-| Thành phần | Có nên commit? | Lý do |
+| Item | Should it be committed? | Reason |
 | --- | --- | --- |
-| `pom.xml` | **Có** | Mô tả tọa độ dự án, plugin, dependency, Java release và cách build. |
-| `src/main/`, `src/test/` | **Có** | Mã nguồn, tài nguyên và bài kiểm thử do nhóm duy trì. |
-| `README.md` | **Có** | Hướng dẫn chạy và yêu cầu môi trường để người khác tự khởi động dự án. |
-| `mvnw`, `mvnw.cmd` | **Có** | Script khởi động Maven Wrapper cho Unix và Windows. |
-| `.mvn/wrapper/maven-wrapper.properties` | **Có** | Chứa `distributionUrl`, xác định bản Maven cần dùng. |
-| Tệp Wrapper khác do chế độ đã chọn sinh ra | **Có, nếu cần để bootstrap** | Ví dụ `maven-wrapper.jar` ở chế độ `bin` hoặc mã downloader ở chế độ `source`. |
-| `.mvn/maven.config`, `.mvn/jvm.config` | **Khi thực sự dùng** | Cấu hình chung của dự án; phải xem xét ảnh hưởng với mọi thành viên/CI. |
-| `.gitignore`, `.gitattributes` | **Có** | Quy tắc bỏ qua tệp và chuẩn hóa phần liên quan đến Git. |
-| `target/`, `*.class`, báo cáo sinh khi build | **Không** | Có thể tạo lại từ mã nguồn và cấu hình; dễ gây xung đột và làm repository phình to. |
-| `.idea/`, `*.iml`, `.classpath`, `.settings/` | **Thường không** | Phần lớn là cấu hình riêng của máy/công cụ; chỉ chia sẻ tệp IDE được nhóm chủ động chuẩn hóa. |
-| `.env`, token, private key, mật khẩu, `settings.xml` cá nhân | **Không** | Có nguy cơ lộ bí mật hoặc thông tin máy cá nhân. |
+| `pom.xml` | **Yes** | Describes project coordinates, plugins, dependencies, Java release, and build configuration. |
+| `src/main/`, `src/test/` | **Yes** | Source code, resources, and tests maintained by the team. |
+| `README.md` | **Yes** | Instructions for running and environment requirements so others can start independently. |
+| `mvnw`, `mvnw.cmd` | **Yes** | Maven Wrapper launcher scripts for Unix and Windows. |
+| `.mvn/wrapper/maven-wrapper.properties` | **Yes** | Contains `distributionUrl`, specifying the Maven version to use. |
+| Other Wrapper files generated by chosen mode | **Yes, if needed to bootstrap** | For example, `maven-wrapper.jar` in `bin` mode or downloader source in `source` mode. |
+| `.mvn/maven.config`, `.mvn/jvm.config` | **When actually used** | Project-wide shared options; assess impact on every teammate and CI. |
+| `.gitignore`, `.gitattributes` | **Yes** | Ignore rules and Git normalization rules. |
+| `target/`, `*.class`, build reports | **No** | Reproducible from source and config; cause merge conflicts and bloat repositories. |
+| `.idea/`, `*.iml`, `.classpath`, `.settings/` | **Usually no** | Mostly local machine/tool settings; only share IDE configs intentionally standardized by the team. |
+| `.env`, tokens, private keys, passwords, personal `settings.xml` | **No** | Risk exposing secrets or personal machine details. |
 
-**Đừng nhầm `.mvn/` với `.m2/`:**
+**Do not confuse `.mvn/` with `.m2/`:**
 
-- `.mvn/` là thư mục **cấu hình ở gốc dự án**, chứa Wrapper và những cấu hình dùng chung; những tệp cần thiết phải được commit.
-- `~/.m2/repository/` là **cache Maven cá nhân**; không đưa vào Git.
-- `~/.m2/settings.xml` thường là cấu hình người dùng/mirror/credentials; không sao chép lên Git. Nếu công ty cần hướng dẫn cấu hình mirror, mô tả cách thiết lập trong README và phân phối bí mật qua cơ chế an toàn.
+- `.mvn/` is the **project-root configuration directory**, holding the Wrapper and shared project settings; necessary files inside it must be committed.
+- `~/.m2/repository/` is your **personal Maven cache**; never commit it to Git.
+- `~/.m2/settings.xml` usually holds user settings, mirrors, and credentials; never copy it into Git. If a company needs mirror setup instructions, document how to configure it in the README and distribute secrets through a secure mechanism.
 
-Git **không đưa nội dung thư mục `.git/` lên remote như tệp dự án**; `.git/` chứa lịch sử và cấu trúc quản lý local repository.
+Git **does not push the `.git/` directory to the remote as project files**; `.git/` stores local repository history and management internals.
 
-## 3. Chuẩn bị dự án Java tối thiểu, biên dịch được
+## 3. Preparing a Minimal, Compilable Java Project
 
-Ví dụ sử dụng **JDK 17+**, **Maven 3.9.11** (một phiên bản cụ thể dùng cho bài tập, không hàm ý là bản mới nhất) và một lớp Java. Giả định Git và một bản Maven toàn cục đã được cài **một lần** để chạy plugin tạo Wrapper. Sau khi tạo xong Wrapper, người clone không cần cài Maven toàn cục.
+The example uses **JDK 17+**, **Maven 3.9.11** (a specific version chosen for the exercise, not implying it is the newest release), and one Java class. It assumes Git and a global Maven installation are available **once** to run the Wrapper generation plugin. Once the Wrapper is generated, anyone cloning the repo does not need a global Maven installation.
 
-Trong thư mục `hello-maven`, tạo `pom.xml`:
+In the `hello-maven` directory, create `pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -116,7 +116,7 @@ Trong thư mục `hello-maven`, tạo `pom.xml`:
 </project>
 ~~~
 
-Tạo `src/main/java/dev/example/App.java`:
+Create `src/main/java/dev/example/App.java`:
 
 ~~~java
 package dev.example;
@@ -131,80 +131,80 @@ public final class App {
 }
 ~~~
 
-`App` là chương trình Java 17 chạy độc lập; ví dụ không cần thư viện thứ ba và không cần Spring Boot. Cấu hình `maven.compiler.release=17` tạo mã hướng tới Java 17 khi dùng compiler hỗ trợ `--release 17`; **nó không tự cài JDK 17**. Phiên bản `maven-compiler-plugin` được khai báo tường minh để dễ tái lập build.
+`App` is a standalone Java 17 program; the example needs neither third-party libraries nor Spring Boot. `maven.compiler.release=17` generates code targeting Java 17 when run with a compiler supporting `--release 17`; **it does not install JDK 17 automatically**. The `maven-compiler-plugin` version is declared explicitly to improve build reproducibility.
 
-Sau khi Maven Wrapper được tạo ở mục tiếp theo, lệnh kiểm chứng sẽ là:
+Once the Maven Wrapper is generated in the next section, the verification commands will be:
 
 ~~~bash
 ./mvnw -B -ntp clean verify
 java -cp target/classes dev.example.App
 ~~~
 
-Nếu build thành công và chạy bằng JVM hỗ trợ Java 17, **stdout của lệnh `java` cuối** là:
+If the build succeeds and runs on a JVM supporting Java 17, the **stdout of the final `java` command** is:
 
 ~~~text
 Hello from Maven + Git!
 ~~~
 
-`clean verify` có thể tải plugin/dependency trong lần đầu, nên log Maven, thời lượng và số lượng tệp trong `target/` khác nhau theo môi trường. Với ví dụ này, lệnh Java đọc class trực tiếp từ `target/classes`, không dựa vào `Main-Class` manifest của JAR.
+`clean verify` may download plugins/dependencies on the first run, so Maven logs, duration, and files inside `target/` vary by environment. In this example, the Java command reads classes directly from `target/classes` rather than relying on a `Main-Class` JAR manifest entry.
 
-## 4. Tạo và cố định Maven Wrapper đúng cách
+## 4. Generating and Pinning the Maven Wrapper Properly
 
-### 4.1. Maven Wrapper giải quyết việc gì?
+### 4.1. What Problem Does the Maven Wrapper Solve?
 
-Nếu chỉ đưa `pom.xml` lên Git, người clone có thể gọi `mvn` toàn cục với phiên bản Maven bất kỳ mà máy họ đang có. Điều này dễ tạo khác biệt do Maven core và các plugin thay đổi theo thời gian.
+If you only push `pom.xml` to Git, someone cloning the repo might invoke their global `mvn` with whatever Maven version happens to be installed on their machine. That easily introduces discrepancies as Maven core and default plugins evolve over time.
 
-**Apache Maven Wrapper** cung cấp script `mvnw` (Unix) và `mvnw.cmd` (Windows) ở gốc repository. Script đọc `.mvn/wrapper/maven-wrapper.properties` để xác định bản phân phối Maven, tải về cache Wrapper khi chưa có rồi chạy Maven tương ứng.
+**Apache Maven Wrapper** provides `mvnw` (Unix) and `mvnw.cmd` (Windows) scripts at the repository root. The script reads `.mvn/wrapper/maven-wrapper.properties` to determine the Maven distribution, downloads it into the Wrapper cache if missing, and runs that Maven version.
 
-Đây là hai lệnh khác nhau:
+These are two distinct commands:
 
-- `mvn verify`: dùng **Maven toàn cục** được shell tìm thấy.
-- `./mvnw verify` hoặc `.\mvnw.cmd verify`: dùng **Maven do dự án khai báo trong Wrapper**.
+- `mvn verify`: uses the **global Maven** found by your shell.
+- `./mvnw verify` or `.\mvnw.cmd verify`: uses the **project-declared Maven via the Wrapper**.
 
-Maven Wrapper **không thay thế JDK**. `JAVA_HOME`, Java trong `PATH`, yêu cầu Java tối thiểu của Maven và Java đích trong `pom.xml` vẫn cần kiểm tra.
+The Maven Wrapper **does not replace the JDK**. `JAVA_HOME`, `java` on `PATH`, Maven's minimum Java requirement, and the target Java version in `pom.xml` still need to be checked.
 
-### 4.2. Sinh Wrapper bằng plugin chính thức
+### 4.2. Generating the Wrapper with the Official Plugin
 
-Từ thư mục gốc chứa `pom.xml`, sử dụng bản Maven toàn cục để chạy plugin **một lần**:
+From the root directory containing `pom.xml`, use global Maven to run the plugin **once**:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper -Dmaven=3.9.11 -Dtype=only-script
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper`: gọi rõ plugin, version và goal để tránh phụ thuộc vào cách Maven phân giải prefix plugin.
-- `-Dmaven=3.9.11`: chọn **bản Maven mà thành viên nhóm sẽ dùng**; đây là phiên bản ví dụ đã phát hành.
-- `-Dtype=only-script`: sử dụng script Wrapper, không cần đưa `maven-wrapper.jar` hay downloader Java vào repository.
+- `org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper`: explicitly specifies the plugin, version, and goal to avoid relying on plugin prefix resolution.
+- `-Dmaven=3.9.11`: selects the **Maven version the team will use**; this is a released example version.
+- `-Dtype=only-script`: uses script-based Wrapper bootstrap without committing `maven-wrapper.jar` or a Java downloader into the repository.
 
-Trên Unix, `only-script` dựa vào công cụ tải như `curl` hoặc `wget`; trên Windows, script dùng PowerShell để tải Maven. Máy chạy lần đầu cần quyền truy cập đến URL tải Maven, trừ khi bản phân phối đã nằm trong cache. Nếu mạng nội bộ chặn tải, phải chuẩn bị mirror phù hợp theo chính sách dự án; **không xóa Wrapper rồi quay về Maven toàn cục** như một cách sửa lâu dài.
+On Unix, `only-script` relies on a download tool such as `curl` or `wget`; on Windows, the script uses PowerShell to download Maven. On the first run, the machine needs access to the Maven download URL unless the distribution is already cached. If an internal network blocks downloads, configure an appropriate mirror per project policy; **do not delete the Wrapper and revert to global Maven** as a long-term fix.
 
-Các chế độ Wrapper có thể gặp:
+Wrapper modes you may encounter:
 
-| `type` | Tệp bootstrap đặc trưng | Đánh đổi |
+| `type` | Characteristic bootstrap files | Trade-offs |
 | --- | --- | --- |
-| `only-script` | `mvnw`, `mvnw.cmd`, cấu hình `.mvn/wrapper/` | Gọn, không commit JAR; phụ thuộc công cụ tải và mạng ở lần đầu. |
-| `script` | Script và các tài nguyên bootstrap mà plugin sinh ra | Cách bootstrap khác `only-script`; phải giữ đúng tệp cần thiết. |
-| `bin` | Có `maven-wrapper.jar` | Có một JAR Wrapper cần được theo dõi trong Git. |
-| `source` | Có `MavenWrapperDownloader.java` | Dùng mã Java bootstrap thay cho việc commit JAR Downloader. |
+| `only-script` | `mvnw`, `mvnw.cmd`, `.mvn/wrapper/` config | Clean, no JAR committed; relies on a download tool and network on first run. |
+| `script` | Scripts and bootstrap resources generated by the plugin | Bootstrap mechanism differs from `only-script`; keep all generated files needed. |
+| `bin` | Includes `maven-wrapper.jar` | Adds a Wrapper JAR that must be tracked in Git. |
+| `source` | Includes `MavenWrapperDownloader.java` | Uses Java source bootstrap instead of committing a downloader JAR. |
 
-**Nguyên tắc:** chạy goal của Maven Wrapper Plugin, rồi **xem chính xác các tệp được sinh ra** bằng `git status`; danh sách trên là mô tả chế độ, không phải yêu cầu tự tạo thủ công mọi tệp.
+**Rule:** run the Maven Wrapper Plugin goal, then **inspect the exact files generated** using `git status`; the table above describes modes, not an instruction to hand-create every file.
 
-### 4.3. Kiểm tra tệp cấu hình Wrapper
+### 4.3. Checking the Wrapper Configuration File
 
-Tệp `.mvn/wrapper/maven-wrapper.properties` được plugin sinh ra phải chứa `distributionUrl` trỏ đến đúng phiên bản Maven. Ví dụ giá trị cho Maven 3.9.11:
+The `.mvn/wrapper/maven-wrapper.properties` file generated by the plugin must contain `distributionUrl` pointing to the intended Maven version. Example value for Maven 3.9.11:
 
 ~~~properties
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.11/apache-maven-3.9.11-bin.zip
 ~~~
 
-Ngoài `distributionUrl`, file do plugin tạo có thể có các thuộc tính khác liên quan đến cấu hình tải và xác thực checksum. **Giữ cấu hình thật do plugin tạo**, không xóa các khóa hợp lệ chỉ để file giống ví dụ rút gọn. Khi thay đổi `distributionUrl` để nâng Maven, hãy xem xét yêu cầu JDK, tính tương thích plugin và checksum trước khi commit.
+Besides `distributionUrl`, the plugin-generated file may include other properties related to download configuration and checksum verification. **Preserve the actual plugin-generated configuration**, and do not delete valid keys just to match a shortened example. When updating `distributionUrl` to upgrade Maven, review JDK requirements, plugin compatibility, and checksums before committing.
 
-Nếu cần tăng tính toàn vẹn nguồn tải, Maven Wrapper hỗ trợ `distributionSha256Sum` để xác minh SHA-256 bản phân phối; các chế độ sử dụng Wrapper JAR còn có `wrapperSha256Sum`. Hash phải lấy từ **nguồn phát hành đáng tin cậy** và khớp chính xác dữ liệu tải xuống. Không điền một chuỗi hash phỏng đoán.
+To strengthen download integrity, the Maven Wrapper supports `distributionSha256Sum` to verify the SHA-256 checksum of the Maven distribution; modes using a Wrapper JAR also support `wrapperSha256Sum`. Checksums must come from a **trusted official release source** and match the downloaded archive exactly. Never guess or fabricate a hash string.
 
-### 4.4. Chạy Wrapper trên từng hệ điều hành
+### 4.4. Running the Wrapper on Each Operating System
 
-Linux/macOS (ở gốc dự án):
+Linux/macOS (at project root):
 
 ~~~bash
 chmod +x mvnw
@@ -212,7 +212,7 @@ chmod +x mvnw
 ./mvnw -B -ntp clean verify
 ~~~
 
-Windows PowerShell (ở gốc dự án):
+Windows PowerShell (at project root):
 
 ~~~powershell
 .\mvnw.cmd -version
@@ -226,13 +226,13 @@ mvnw.cmd -version
 mvnw.cmd -B -ntp clean verify
 ~~~
 
-`-B` giúp build chạy ở chế độ batch; `-ntp` giảm log tiến trình tải. Kết quả `-version` cần hiển thị **Apache Maven 3.9.11** cùng bản Java/JDK đang dùng. `mvnw` là tên script tại thư mục hiện tại, vì vậy trên Unix phải có `./` để shell chạy tệp đó.
+`-B` runs the build in batch mode; `-ntp` suppresses download progress bars. The `-version` output should display **Apache Maven 3.9.11** along with the active Java/JDK version. `mvnw` is a script in the current directory, so on Unix `./` is required for the shell to execute it.
 
-Trên Windows, `mvnw.cmd` hoạt động mà không cần bit execute Unix. Trên Linux/macOS, quyền thực thi của `mvnw` là một phần quan trọng cần được Git lưu ở chế độ tệp `100755`.
+On Windows, `mvnw.cmd` runs without a Unix execute bit. On Linux/macOS, the execute permission on `mvnw` is critical and should be stored by Git under file mode `100755`.
 
-## 5. Dùng `.gitignore` để loại tệp sinh ra và tệp riêng tư
+## 5. Using `.gitignore` to Exclude Generated Files and Private Files
 
-Tạo `.gitignore` ở **gốc repository**, trước lần `git add` đầu tiên:
+Create `.gitignore` at the **repository root**, before the first `git add`:
 
 ~~~gitignore
 # Maven output (including modules if this becomes multi-module)
@@ -256,16 +256,16 @@ Tạo `.gitignore` ở **gốc repository**, trước lần `git add` đầu ti�
 !.env.example
 ~~~
 
-Giải thích:
+Explanation:
 
-- `**/target/` bỏ qua thư mục output Maven ở gốc và trong các module con. **Không** bỏ qua `src/` hay `pom.xml`.
-- Các quy tắc IDE giúp giảm xung đột giữa máy người dùng; nếu nhóm quyết định chia sẻ một cấu hình IDE cụ thể, hãy chỉnh quy tắc một cách có chủ đích.
-- `.env` và `.env.*` giữ bí mật local ngoài Git; `!.env.example` cho phép commit một **mẫu không chứa bí mật** khi dự án thực sự cần mẫu đó.
-- `.gitignore` chỉ áp dụng cho tệp **chưa được Git theo dõi**. Nếu `target/` hoặc `.env` đã được commit trước đó, thêm quy tắc ignore không tự xóa chúng khỏi lịch sử.
+- `**/target/` ignores Maven output directories at the root and in submodules. **Do not** ignore `src/` or `pom.xml`.
+- IDE rules reduce conflicts across developer machines; if the team decides to share a specific IDE configuration, adjust the rules intentionally.
+- `.env` and `.env.*` keep local secrets out of Git; `!.env.example` allows committing a **secret-free template** when the project actually needs one.
+- `.gitignore` applies only to **untracked** files. If `target/` or `.env` was already committed earlier, adding ignore rules will not automatically remove it from history.
 
-**Không viết một quy tắc chung như `.mvn/` hoặc `*.jar` nếu chưa đánh giá tác động.** Quy tắc `.mvn/` có thể che luôn tệp Wrapper bắt buộc. Quy tắc `*.jar` có thể vô tình che `.mvn/wrapper/maven-wrapper.jar` ở chế độ `bin`.
+**Do not write broad rules like `.mvn/` or `*.jar` without assessing their impact.** Ignoring `.mvn/` can hide required Wrapper files. Ignoring `*.jar` can accidentally hide `.mvn/wrapper/maven-wrapper.jar` in `bin` mode.
 
-Kiểm tra quy tắc và lý do tệp bị bỏ qua:
+Verify rules and check why a file is ignored:
 
 ~~~bash
 git check-ignore -v target/classes/dev/example/App.class
@@ -273,13 +273,13 @@ git check-ignore -v .mvn/wrapper/maven-wrapper.properties
 git status --short --untracked-files=all
 ~~~
 
-Nếu `git check-ignore` in ra một quy tắc cho `target/classes/...` thì hành vi bỏ qua output là đúng. Đối với `maven-wrapper.properties`, **bình thường không có quy tắc ignore nào khớp**; `git check-ignore` có thể thoát với mã `1` khi không tìm thấy quy tắc, đây không phải lỗi cấu hình.
+If `git check-ignore` prints a matching rule for `target/classes/...`, output ignoring is working properly. For `maven-wrapper.properties`, **normally no ignore rule matches**; `git check-ignore` may exit with code `1` when no rule matches, which is not a configuration error.
 
-Nếu một tệp không được Git nhận diện vì đã commit trước đó hoặc được ignore bởi quy tắc toàn cục, so sánh `git ls-files`, `git status` và `git check-ignore -v` để phân biệt **đã tracked** với **đang ignored**.
+If a file is not behaving as expected because it was previously committed or matched by a global ignore rule, compare `git ls-files`, `git status`, and `git check-ignore -v` to distinguish **already tracked** from **currently ignored**.
 
-## 6. Giữ kết thúc dòng và quyền thực thi ổn định
+## 6. Keeping Line Endings and Execute Permissions Stable
 
-Unix shell script `mvnw` cần dòng kết thúc LF. Khi repository có người dùng Windows và Unix, hãy tạo thêm `.gitattributes` ở gốc:
+The Unix shell script `mvnw` requires LF line endings. When a repository has both Windows and Unix users, also create `.gitattributes` at the root:
 
 ~~~gitattributes
 * text=auto
@@ -287,38 +287,38 @@ Unix shell script `mvnw` cần dòng kết thúc LF. Khi repository có người
 /mvnw.cmd text eol=crlf
 ~~~
 
-`text=auto` cho phép Git xử lý văn bản thông thường; hai quy tắc cụ thể giữ LF cho script Unix và CRLF cho script Windows. Tệp nhị phân được Git nhận diện là nhị phân và không đổi xuống dòng. Nếu repository đã tồn tại, việc thêm quy tắc này có thể làm Git xem xét lại kết thúc dòng ở một số file; kiểm tra diff trước khi commit thay đổi hàng loạt.
+`text=auto` lets Git handle standard text files; the two explicit rules enforce LF for the Unix script and CRLF for the Windows script. Binary files are detected as binary by Git and do not get line endings altered. If the repository already exists, adding these rules may cause Git to re-evaluate line endings on existing files; inspect diffs before committing bulk changes.
 
-Sau khi `git add mvnw`, kiểm tra Git ghi quyền file:
+After `git add mvnw`, verify that Git recorded the file permission:
 
 ~~~bash
 git ls-files --stage mvnw
 ~~~
 
-Ở cột mode, mong đợi `100755`. Nếu đang dùng Git trên Windows và quyền thực thi chưa được ghi đúng, có thể đặt trực tiếp trong Git index:
+In the mode column, expect `100755`. If you are using Git on Windows and the execute bit was not recorded properly, set it directly in the Git index:
 
 ~~~bash
 git update-index --chmod=+x mvnw
 git ls-files --stage mvnw
 ~~~
 
-Đặt bit execute ở Git index vẫn cần file trên Unix có quyền chạy phù hợp sau checkout. Đối với dự án mới, `.gitattributes` và quyền thực thi nên có **ngay trong commit đầu tiên** để người clone trên Linux không phải tự sửa bằng `chmod`.
+Setting the execute bit in the Git index ensures the file receives execute permissions upon checkout on Unix. For a new project, `.gitattributes` and the execute permission should be included **right in the initial commit** so Linux cloners do not have to fix it manually with `chmod`.
 
-## 7. Viết README đủ để người khác tự build
+## 7. Writing a README Sufficient for Others to Build Independently
 
-Tệp `README.md` nên trả lời năm câu hỏi: dự án làm gì, cần JDK nào, dùng lệnh nào, chạy chương trình ra sao và kiểm thử ở đâu. Ví dụ nội dung phù hợp với dự án `hello-maven`:
+`README.md` should answer five questions: what the project does, which JDK it needs, which commands to run, how to run the program, and where tests live. Suitable example content for `hello-maven`:
 
 ~~~markdown
 # Hello Maven
 
-Dự án Java 17 tối thiểu dùng Maven Wrapper để biên dịch và kiểm chứng build.
+Minimal Java 17 project using the Maven Wrapper to compile and verify builds.
 
-## Yêu cầu
+## Prerequisites
 - Git.
-- JDK 17 trở lên, có lệnh `java` và `javac`.
-- Internet ở lần chạy Wrapper đầu (hoặc cache/mirror Maven đã chuẩn bị).
+- JDK 17 or newer, with `java` and `javac` available.
+- Internet access on the first Wrapper run (or preconfigured Maven cache/mirror).
 
-## Kiểm tra và build
+## Check and Build
 Linux/macOS:
 
     ./mvnw -version
@@ -329,23 +329,23 @@ Windows PowerShell:
     .\mvnw.cmd -version
     .\mvnw.cmd -B -ntp clean verify
 
-## Chạy chương trình
+## Run the Program
 
     java -cp target/classes dev.example.App
 
-Kết quả mong đợi:
+Expected output:
 
     Hello from Maven + Git!
 
-Phiên bản Maven dùng theo .mvn/wrapper/maven-wrapper.properties.
-Không cần cài Maven toàn cục sau khi Wrapper đã được tạo.
+Maven version is controlled by .mvn/wrapper/maven-wrapper.properties.
+No global Maven installation is required once the Wrapper is generated.
 ~~~
 
-README không nên ghi mật khẩu, token, đường dẫn absolute phụ thuộc máy hay hướng dẫn chép `settings.xml` cá nhân lên repository. Khi dự án lớn hơn, bổ sung cách chạy test, cấu hình biến môi trường công khai, yêu cầu database/infra và quy trình đóng góp.
+A README should never contain passwords, tokens, machine-specific absolute paths, or instructions to copy a personal `settings.xml` into the repository. As the project grows, add instructions for running tests, public environment variables, database/infra prerequisites, and contribution workflows.
 
-## 8. Khởi tạo Git và tạo commit đầu tiên
+## 8. Initializing Git and Making the First Commit
 
-Từ thư mục `hello-maven` **đã có** `pom.xml`, `src/`, Wrapper, `README.md`, `.gitignore` và `.gitattributes`:
+From the `hello-maven` directory **already containing** `pom.xml`, `src/`, Wrapper files, `README.md`, `.gitignore`, and `.gitattributes`:
 
 ~~~bash
 git --version
@@ -353,24 +353,24 @@ git init -b main
 git status --short --untracked-files=all
 ~~~
 
-`git init -b main` tạo repository và chọn nhánh ban đầu `main` (được hỗ trợ ở các bản Git hiện đại). `git init` **không** tự đẩy dự án lên GitHub/GitLab và cũng không tự tạo remote.
+`git init -b main` initializes the repository with `main` as the initial branch (supported in modern Git versions). `git init` **does not** push the project to GitHub/GitLab and does not create a remote automatically.
 
-Nếu đây là lần đầu sử dụng Git trên máy, cần cấu hình tên và email tác giả commit theo danh tính công việc của bạn bằng `git config user.name` và `git config user.email`, sau đó kiểm tra bằng `git config --get user.name` và `git config --get user.email`. Không dùng tài khoản người khác hoặc thông tin giả chỉ để vượt qua thông báo Git.
+If this is your first time using Git on the machine, configure your commit author name and email matching your work identity via `git config user.name` and `git config user.email`, then verify with `git config --get user.name` and `git config --get user.email`. Do not use someone else's account or fake details just to bypass Git prompts.
 
-### 8.1. Xem thay đổi trước khi đưa vào staging
+### 8.1. Reviewing Changes Before Staging
 
 ~~~bash
 git status --short --untracked-files=all
 ~~~
 
-Ký hiệu thường gặp:
+Common status indicators:
 
-- `??`: tệp chưa được Git theo dõi.
-- `A` ở cột staging: tệp mới đã được đưa vào staging.
-- `M`: tệp có thay đổi; vị trí ký hiệu phụ thuộc trạng thái staging và working tree.
-- Không thấy `target/`: bình thường nếu tệp đã được `.gitignore` bỏ qua.
+- `??`: untracked file.
+- `A` in the staging column: new file added to staging.
+- `M`: modified file; column position reflects staged vs. working tree state.
+- `target/` absent: expected if ignored by `.gitignore`.
 
-Đưa **đúng các đầu vào cần thiết** vào staging:
+Stage **only the necessary inputs**:
 
 ~~~bash
 git add .gitignore .gitattributes README.md pom.xml src mvnw mvnw.cmd .mvn/wrapper
@@ -380,11 +380,11 @@ git diff --cached --stat
 git diff --cached --name-only
 ~~~
 
-Với `type=only-script`, `git add .mvn/wrapper` sẽ đưa `maven-wrapper.properties` và các tệp Wrapper thực sự được plugin tạo vào staging. `git diff --cached --check` giúp phát hiện một số vấn đề khoảng trắng; `--name-only` và `--stat` giúp rà soát toàn bộ tệp sắp commit.
+With `type=only-script`, `git add .mvn/wrapper` stages `maven-wrapper.properties` and any Wrapper files actually generated by the plugin. `git diff --cached --check` catches certain whitespace issues; `--name-only` and `--stat` help review everything about to be committed.
 
-**Đọc lại danh sách đã staged:** phải thấy `pom.xml`, class Java, hai script Wrapper, `.mvn/wrapper/maven-wrapper.properties`, `.gitignore` và `README.md`; không được thấy `target/` hay bí mật. Cần xem nội dung cụ thể có thể dùng `git diff --cached` trước khi ghi lịch sử.
+**Review the staged list:** you must see `pom.xml`, the Java class, both Wrapper scripts, `.mvn/wrapper/maven-wrapper.properties`, `.gitignore`, and `README.md`; you must not see `target/` or secrets. To inspect exact diffs, use `git diff --cached` before recording history.
 
-Đặt tên commit mô tả rõ kết quả:
+Write a commit message clearly describing the result:
 
 ~~~bash
 git commit -m "chore: initialize Maven project with wrapper"
@@ -392,35 +392,35 @@ git log -1 --oneline
 git status --short
 ~~~
 
-`git status --short` thường không in gì ngay sau commit nếu working tree sạch và `target/` đã bị bỏ qua. Lịch sử commit chỉ chứa snapshot **đã staged**, không tự gồm tệp bạn quên `git add`.
+`git status --short` normally prints nothing right after committing if the working tree is clean and `target/` is ignored. A commit snapshot only includes **staged** changes, never files you forgot to `git add`.
 
-### 8.2. Giữ những thay đổi bí mật ngoài lịch sử
+### 8.2. Keeping Secrets Out of History
 
-Trước khi commit, rà `git diff --cached` và đường dẫn trong `git diff --cached --name-only`. Nếu vô tình stage tệp nhạy cảm **nhưng chưa commit**, sử dụng `git restore --staged` với đúng đường dẫn để đưa khỏi staging, rồi cập nhật `.gitignore`. Nếu đã commit hoặc push bí mật, cần **thu hồi/thay thế credential ngay** và xử lý lịch sử theo quy trình bảo mật; xóa file ở commit tiếp theo không bảo đảm bí mật không còn trong lịch sử cũ.
+Before committing, inspect `git diff --cached` and paths in `git diff --cached --name-only`. If you accidentally staged a sensitive file **but have not committed yet**, run `git restore --staged` on that path to unstage it, then update `.gitignore`. If a secret was already committed or pushed, you must **revoke/rotate the credential immediately** and clean history per security procedures; merely deleting the file in a later commit does not remove the secret from past history.
 
-Không dùng `git add -f` để ép thêm tệp đã ignore trừ khi hiểu chính xác lý do. Với các tệp có chứa secret, đừng kiểm tra nguồn bằng cách in thẳng giá trị bí mật ra log CI.
+Never use `git add -f` to force-add ignored files unless you understand the exact reason. For files containing secrets, never debug by printing secret values directly to CI logs.
 
-## 9. Kết nối repository từ xa và push
+## 9. Connecting a Remote Repository and Pushing
 
-**Git local repository** và **remote repository** là hai thứ khác nhau. Sau `git init` và commit, mã nguồn chỉ nằm trên máy của bạn cho đến khi có remote và `git push` thành công.
+**Local Git repositories** and **remote repositories** are separate. After `git init` and `git commit`, your code exists only on your local machine until a remote is configured and `git push` succeeds.
 
-Quy trình thường dùng:
+Standard workflow:
 
-1. Tạo **repository trống** trên dịch vụ nhóm sử dụng (GitHub, GitLab hoặc Git server nội bộ). Nếu đã có commit khởi tạo trên remote (ví dụ README tự sinh), kiểm tra và hợp nhất lịch sử có chủ đích trước khi push.
-2. Copy **địa chỉ Git remote thật** từ giao diện dịch vụ. Thiết lập bằng `git remote add origin` kèm địa chỉ đó, sử dụng HTTPS hoặc SSH theo cấu hình đã được cấp.
-3. Kiểm tra `git remote -v`, `git branch --show-current`; xác nhận remote đúng repository và nhánh hiện tại là `main`.
-4. Chạy `git push -u origin main` để đẩy commit đầu tiên và thiết lập nhánh upstream khi remote cho phép.
-5. Kiểm tra trên giao diện remote rằng các tệp `pom.xml`, `src/`, `mvnw`, `mvnw.cmd`, `.mvn/wrapper/` xuất hiện trong commit mới. Nếu push bị từ chối do quyền hoặc chính sách nhánh, dùng quy trình quyền truy cập/PR của nhóm.
+1. Create an **empty repository** on your team's hosting service (GitHub, GitLab, or an internal Git server). If an initial commit already exists on the remote (such as an auto-generated README), inspect and intentionally integrate histories before pushing.
+2. Copy the **real Git remote URL** from the service UI. Configure it with `git remote add origin` and that URL, using HTTPS or SSH according to your access setup.
+3. Run `git remote -v` and `git branch --show-current`; confirm the remote points to the right repository and the current branch is `main`.
+4. Run `git push -u origin main` to push the initial commit and set the upstream tracking branch if allowed by remote policies.
+5. Verify in the remote UI that `pom.xml`, `src/`, `mvnw`, `mvnw.cmd`, and `.mvn/wrapper/` appear in the new commit. If the push is rejected due to permissions or branch protection rules, follow your team's access/PR workflow.
 
-`git push` cần cơ chế xác thực do dịch vụ hỗ trợ; không ghi password hoặc access token trực tiếp trong đường dẫn remote, command history hay `README.md`. Nếu đã có một remote tên `origin`, hãy xem `git remote -v` và điều chỉnh theo quyết định của nhóm thay vì tùy tiện ghi đè.
+`git push` requires an authentication mechanism supported by the service; never embed passwords or access tokens inside remote URLs, command history, or `README.md`. If an `origin` remote already exists, inspect `git remote -v` and update intentionally per team decisions rather than blindly overwriting it.
 
-Không dùng `git push --force` để xử lý lỗi push đầu tiên. Lệnh đó có thể thay lịch sử nhánh remote ngoài dự kiến.
+Never use `git push --force` to resolve an initial push error. That can unexpectedly rewrite remote branch history.
 
-## 10. Kiểm thử quan trọng nhất: clone ở nơi khác rồi build bằng Wrapper
+## 10. The Most Important Test: Cloning Elsewhere and Building with the Wrapper
 
-**Commit thành công chưa chứng minh dự án có thể tái tạo.** Điều cần kiểm chứng là một bản clone sạch với JDK phù hợp có thể chạy Wrapper và build dù máy không có Maven toàn cục.
+**A successful commit does not prove the project is reproducible.** What you must verify is that a clean clone on a machine with an appropriate JDK can run the Wrapper and build even without global Maven installed.
 
-Từ một thư mục khác dự án gốc, clone bằng URL remote của repository vừa tạo. Khi đã vào bản clone, chạy:
+From a directory outside the original project, clone using the remote repository URL you created. Inside the fresh clone, run:
 
 Linux/macOS:
 
@@ -440,117 +440,117 @@ git status --short
 java -cp target/classes dev.example.App
 ~~~
 
-**Bộ bằng chứng PASS:**
+**Passing evidence checklist:**
 
-| Kiểm tra | Dấu hiệu đạt |
+| Check | Passing Sign |
 | --- | --- |
-| `git status --short` ngay sau clone | Không có thay đổi bất ngờ trong working tree. |
-| Wrapper `-version` | Hiển thị Maven **3.9.11** và Java phù hợp (ví dụ JDK 17 hoặc 21). |
-| `clean verify` | Build kết thúc thành công, không thiếu `pom.xml`, source hoặc plugin. |
-| Chạy `dev.example.App` | In đúng `Hello from Maven + Git!`. |
-| `git status --short` sau build | `target/` không xuất hiện như tệp mới cần commit. |
-| `git ls-files .mvn/wrapper` | Có tệp `maven-wrapper.properties` và các tài nguyên Wrapper cần thiết của chế độ đã chọn. |
+| `git status --short` right after cloning | No unexpected modifications in the working tree. |
+| Wrapper `-version` | Displays Maven **3.9.11** and an appropriate Java version (e.g., JDK 17 or 21). |
+| `clean verify` | Build completes cleanly without missing `pom.xml`, sources, or plugins. |
+| Running `dev.example.App` | Prints exact `Hello from Maven + Git!`. |
+| `git status --short` after build | `target/` does not show up as untracked files needing commit. |
+| `git ls-files .mvn/wrapper` | Contains `maven-wrapper.properties` and any Wrapper assets required by the chosen mode. |
 
-Nếu build chỉ thành công ở máy gốc, kiểm tra xem có phụ thuộc không được khai báo, tệp cấu hình chưa commit, `settings.xml` cá nhân, cache Maven hoặc plugin dùng sai phiên bản không. Với bài ví dụ chỉ dùng Java SE, phạm vi phân tích nhỏ nên dễ tìm lỗi hơn.
+If the build succeeds only on the original machine, check for undeclared dependencies, uncommitted config files, personal `settings.xml` reliance, local Maven cache differences, or unpinned plugin versions. With this Java SE-only example, the scope is small enough to pinpoint gaps quickly.
 
-**Nhớ rằng:** JDK vẫn phải được cài trên máy clone; Wrapper có thể cần tải Maven và plugin ở lần đầu. Build offline thành công chỉ khi mọi bản phân phối/artifact cần thiết đã có sẵn trong cache/mirror.
+**Remember:** a JDK must still be installed on the clone machine; the Wrapper may need to download Maven and plugins on the first run. Offline builds only succeed when all required distributions/artifacts are already available in a local cache or mirror.
 
-## 11. Vẫn có thể xảy ra khác biệt môi trường dù đã có Wrapper
+## 11. Environment Differences Can Still Happen Even with the Wrapper
 
-Wrapper giúp cố định **Maven core**. Để nhóm tái tạo build đáng tin cậy hơn, kiểm soát thêm:
+The Wrapper pins **Maven core**. To make builds even more reproducible for a team, control these factors too:
 
-1. **JDK:** ghi rõ bản Java và `JAVA_HOME` cho máy thành viên/CI; có thể dùng cơ chế quản lý JDK của nhóm. `mvnw` không quyết định JDK thay IDE/CI.
-2. **Plugin và dependency:** khai báo phiên bản plugin cần thiết trong `pom.xml` (hoặc `pluginManagement` của parent); tránh version range hoặc snapshot thay đổi ngoài kiểm soát khi mục tiêu là build ổn định.
-3. **Cấu hình local:** các tệp thực sự dùng chung trong `.mvn/` được commit; bí mật, token, đường dẫn máy cá nhân nằm trong biến môi trường, secret store hoặc user `settings.xml` ở ngoài Git.
-4. **Repository/mirror:** nếu công ty dùng Nexus/Artifactory, tài liệu hóa cách người dùng cấu hình mirror. Không hardcode thông tin đăng nhập trong `distributionUrl` hay `pom.xml`.
-5. **Tính toàn vẹn tải xuống:** xem xét cấu hình checksum SHA-256 của Maven Wrapper, duyệt URL phân phối, cập nhật Wrapper và plugin từ nguồn chính thức.
-6. **Hệ điều hành:** giữ script Unix/Windows và kết thúc dòng phù hợp; thử clone/build trên môi trường mục tiêu thật.
-7. **CI:** pipeline nên checkout mã, cài JDK rồi chạy **`./mvnw`**, không âm thầm dùng `mvn` toàn cục; đồng thời bảo đảm quyền thực thi và quyền truy cập kho artifact.
-8. **Test:** `verify` chỉ chạy được những kiểm thử đã được dự án khai báo và plugin cấu hình. Build xanh không tự chứng minh mọi hành vi nghiệp vụ đều đúng.
+1. **JDK:** specify the Java version and `JAVA_HOME` for developer machines and CI; consider using a team JDK management tool. `mvnw` does not choose the JDK for IDEs or CI.
+2. **Plugins and dependencies:** declare required plugin versions in `pom.xml` (or in a parent's `pluginManagement`); avoid uncontrolled version ranges or snapshots when reproducible builds are the goal.
+3. **Local configuration:** genuinely shared files in `.mvn/` are committed; secrets, tokens, and personal machine paths stay in environment variables, secret stores, or user `settings.xml` outside Git.
+4. **Repositories/mirrors:** if your company uses Nexus or Artifactory, document how developers configure mirrors. Never hardcode credentials in `distributionUrl` or `pom.xml`.
+5. **Download integrity:** consider configuring Maven Wrapper SHA-256 checksums, auditing distribution URLs, and updating Wrapper/plugins from official sources.
+6. **Operating systems:** keep both Unix and Windows scripts with proper line endings; test cloning and building on real target environments.
+7. **CI:** pipelines should check out the code, set up the JDK, and run **`./mvnw`**, rather than silently invoking global `mvn`; ensure execute permissions and artifact repository access.
+8. **Tests:** `verify` only runs tests declared by the project and configured via plugins. A green build alone does not prove every business requirement is correct.
 
-Ví dụ, `pom.xml` có dependency mới chỉ cần Maven 3.9.11 nhưng plugin chạy test yêu cầu JDK 21; máy clone có JDK 17 vẫn thất bại dù Wrapper chọn đúng Maven. Cần xem đồng thời **Maven/JDK/plugin/JDK đích**.
+For example, `pom.xml` might add a dependency whose Maven build only needs Maven 3.9.11, yet a test plugin requires JDK 21; a clone machine on JDK 17 will still fail even though the Wrapper picks the right Maven version. Always consider **Maven + JDK + plugins + target Java version** together.
 
-## 12. Lỗi thường gặp khi đưa dự án Maven lên Git
+## 12. Common Mistakes When Putting a Maven Project into Git
 
-### Lỗi 1: Bản clone báo thiếu `mvnw` hoặc `mvnw.cmd`
+### Error 1: Fresh clone reports missing `mvnw` or `mvnw.cmd`
 
-**Nguyên nhân:** chưa sinh Wrapper, chưa `git add` hoặc đã ignore nhầm script.
+**Cause:** Wrapper was never generated, never `git add`ed, or accidentally ignored.
 
-**Cách xử lý:** kiểm tra `git ls-files mvnw mvnw.cmd .mvn/wrapper` ở repository gốc; sinh Wrapper bằng plugin chính thức nếu thiếu; stage, commit và push đầy đủ. Không chép script Wrapper tùy tiện từ dự án không rõ nguồn gốc.
+**Fix:** check `git ls-files mvnw mvnw.cmd .mvn/wrapper` in the original repository; generate the Wrapper using the official plugin if missing; stage, commit, and push completely. Never copy Wrapper scripts randomly from an untrusted project.
 
-### Lỗi 2: `./mvnw: Permission denied` trên Linux/macOS
+### Error 2: `./mvnw: Permission denied` on Linux/macOS
 
-**Nguyên nhân:** `mvnw` không có bit executable.
+**Cause:** `mvnw` lacks the executable bit.
 
-**Cách xử lý:** trên máy phát triển dùng `chmod +x mvnw`, kiểm tra mode Git bằng `git ls-files --stage mvnw`, nếu cần `git update-index --chmod=+x mvnw` rồi commit. Trong tình huống tạm thời có thể chạy `sh ./mvnw -version` khi script hợp lệ; tuy nhiên repository nên lưu quyền chạy chuẩn.
+**Fix:** on a dev machine run `chmod +x mvnw`, verify Git mode with `git ls-files --stage mvnw`, run `git update-index --chmod=+x mvnw` if needed, and commit. Temporarily you can run `sh ./mvnw -version` if the script is valid; however, the repository should store the proper execute permission.
 
-### Lỗi 3: `/bin/sh` báo lỗi ký tự `\r` hoặc `bad interpreter`
+### Error 3: `/bin/sh` complains about `\r` or `bad interpreter`
 
-**Nguyên nhân:** tệp `mvnw` của Unix bị chuyển sang dòng kết thúc CRLF.
+**Cause:** the Unix `mvnw` script was converted to CRLF line endings.
 
-**Cách xử lý:** dùng `.gitattributes` để giữ `/mvnw text eol=lf`, xác nhận file checkout có LF rồi commit sửa đúng tệp. Không sửa mã Java để khắc phục lỗi của shell script.
+**Fix:** use `.gitattributes` to enforce `/mvnw text eol=lf`, verify the checked-out file uses LF, and commit the corrected file. Do not edit Java code to fix a shell script line-ending error.
 
-### Lỗi 4: Wrapper tải Maven thất bại
+### Error 4: Wrapper fails to download Maven
 
-**Nguyên nhân:** sai `distributionUrl`, mạng/SSL/proxy chặn tải, máy thiếu công cụ tải cho chế độ Wrapper đang dùng hoặc repository mirror cần cấu hình.
+**Cause:** invalid `distributionUrl`, network/SSL/proxy blocking downloads, missing download tool for the active Wrapper mode, or a required repository mirror not configured.
 
-**Cách xử lý:** đọc `.mvn/wrapper/maven-wrapper.properties`; kiểm tra URL, DNS/TLS, proxy và chính sách mạng; cấu hình mirror theo hướng dẫn chính thức. Không đổi sang một URL ngẫu nhiên và không bỏ qua xác thực checksum.
+**Fix:** inspect `.mvn/wrapper/maven-wrapper.properties`; verify URL, DNS/TLS, proxy, and network policies; configure mirrors following official guidance. Do not switch to an arbitrary URL or disable checksum verification.
 
-### Lỗi 5: Maven khởi động được nhưng báo `invalid target release`
+### Error 5: Maven launches, then reports `invalid target release`
 
-**Nguyên nhân:** JDK biên dịch cũ hơn `maven.compiler.release`, hoặc JDK Maven/IDE khác bản người dùng tưởng.
+**Cause:** the compiling JDK is older than `maven.compiler.release`, or Maven/IDE uses a different JDK than expected.
 
-**Cách xử lý:** chạy `java -version`, `javac -version`, `./mvnw -version`; xác nhận compiler thực tế và Java đích. Với `release=17`, cần compiler hỗ trợ Java 17.
+**Fix:** run `java -version`, `javac -version`, and `./mvnw -version`; verify the actual compiler and target Java version. With `release=17`, you need a compiler supporting Java 17.
 
-### Lỗi 6: `target/` hoặc `.env` vẫn xuất hiện trên remote dù có `.gitignore`
+### Error 6: `target/` or `.env` still appears on the remote despite `.gitignore`
 
-**Nguyên nhân:** Git đã theo dõi các tệp này **trước khi** áp dụng ignore.
+**Cause:** Git was already tracking those files **before** ignore rules were added.
 
-**Cách xử lý:** xác nhận bằng `git ls-files`; bỏ tracking bằng `git rm --cached` với đúng tệp/đường dẫn, kiểm tra staging rồi commit. Nếu nội dung nhạy cảm từng được push, phải xử lý cả vòng đời bí mật và lịch sử Git, không chỉ xóa tệp ở hiện tại.
+**Fix:** confirm with `git ls-files`; untrack using `git rm --cached` on the exact files/paths, inspect staging, and commit. If sensitive data was ever pushed, handle credential rotation and Git history cleanup, not merely deleting the file at HEAD.
 
-### Lỗi 7: `pom.xml` có nhưng project clone không build được
+### Error 7: `pom.xml` exists, but the cloned project fails to build
 
-**Nguyên nhân thường gặp:** `src/` hoặc tài nguyên dùng bởi build chưa commit; plugin dùng tệp nằm ngoài repo; Java khác phiên bản; dependency tải từ repository không còn truy cập được.
+**Common causes:** `src/` or build resources were not committed; plugins reference files outside the repo; Java version mismatch; dependencies come from an unreachable repository.
 
-**Cách xử lý:** kiểm tra các đường dẫn do `pom.xml` tham chiếu, `git ls-files`, `./mvnw -version`, log build và cách cài JDK. Không nên commit cả `target/` để “sửa” việc thiếu đầu vào; hãy bổ sung đúng mã nguồn/cấu hình đã bị bỏ sót.
+**Fix:** check paths referenced in `pom.xml`, `git ls-files`, `./mvnw -version`, build logs, and JDK installation. Never commit `target/` to "fix" missing inputs; commit the missing source or configuration files instead.
 
-### Lỗi 8: Push bị từ chối hoặc remote không đúng
+### Error 8: Push rejected or wrong remote
 
-**Nguyên nhân:** remote sai, chưa có quyền, token/SSH chưa thiết lập hoặc nhánh remote đã có lịch sử khác.
+**Cause:** wrong remote URL, missing permissions, unconfigured token/SSH, or the remote branch already has divergent history.
 
-**Cách xử lý:** xem `git remote -v`, `git branch -vv` và thông báo server; xác nhận quyền và quy trình nhánh. Không dùng force push như bước khắc phục mặc định.
+**Fix:** check `git remote -v`, `git branch -vv`, and server messages; verify access rights and branch workflow. Never use force push as a default workaround.
 
-## 13. Thực hành tự đánh giá
+## 13. Self-Assessment Practice
 
-**Bài tập A — tạo commit tối thiểu:** tạo `hello-maven` đúng như mục 3, sinh Wrapper `only-script` cho Maven 3.9.11, thêm `README.md`, `.gitignore` và `.gitattributes`, sau đó commit. Trả lời: Git đã theo dõi những tệp nào? Tệp nào được bỏ qua? Mode của `mvnw` trong Git là gì?
+**Exercise A — create a minimal commit:** create `hello-maven` as in section 3, generate the `only-script` Wrapper for Maven 3.9.11, add `README.md`, `.gitignore`, and `.gitattributes`, and commit. Answer: which files did Git track? Which files were ignored? What is the Git mode of `mvnw`?
 
-**Bài tập B — thử nghiệm `.gitignore`:** chạy build, quan sát `target/` xuất hiện trên ổ đĩa nhưng không nằm trong `git status`. Dùng `git check-ignore -v` để tìm quy tắc đã bỏ qua `target/classes/dev/example/App.class`. Giải thích vì sao `pom.xml` không bị bỏ qua.
+**Exercise B — test `.gitignore`:** run a build, verify `target/` appears on disk without showing up in `git status`. Use `git check-ignore -v` to find which rule ignores `target/classes/dev/example/App.class`. Explain why `pom.xml` is not ignored.
 
-**Bài tập C — kiểm tra Wrapper:** so sánh kết quả `mvn -version` toàn cục (nếu cài) với `./mvnw -version` (hoặc `.\mvnw.cmd -version`). Kết luận: nhóm đã cố định phiên bản **Maven** hay cả **JDK**? Chỉ ra tệp lưu phiên bản Maven.
+**Exercise C — inspect the Wrapper:** compare global `mvn -version` (if installed) with `./mvnw -version` (or `.\mvnw.cmd -version`). Conclude: has the team pinned **Maven**, or also the **JDK**? Point to the file storing the Maven version.
 
-**Bài tập D — clone/build:** push lên remote do bạn quản lý, clone sang thư mục khác (hoặc máy CI có JDK 17), chạy Wrapper `clean verify` và chương trình. Xác nhận in đúng `Hello from Maven + Git!` và không phát sinh file tracked ngoài dự kiến.
+**Exercise D — clone and build:** push to a remote you control, clone into a separate directory (or a CI runner with JDK 17), run Wrapper `clean verify` and the program. Confirm it prints exact `Hello from Maven + Git!` and creates no unexpected tracked files.
 
-**Câu hỏi kiểm tra:** Nếu bạn chỉ commit `pom.xml` và `src/` rồi bảo người khác chạy `mvn verify`, đã đủ tái lập bản Maven của nhóm chưa? **Chưa**: Maven toàn cục ở mỗi máy có thể khác nhau; cần commit Wrapper và hướng dẫn dùng Wrapper. Nếu bạn commit `mvnw` nhưng quên `.mvn/wrapper/maven-wrapper.properties` thì sao? **Không có cấu hình phân phối Maven cần thiết**; bản clone không thể dùng Wrapper theo đúng dự án.
+**Check question:** If you only commit `pom.xml` and `src/` and tell teammates to run `mvn verify`, is that enough to reproduce the team's Maven version? **No**: global Maven installations can differ per machine; you need to commit the Wrapper and document using it. What if you commit `mvnw` but forget `.mvn/wrapper/maven-wrapper.properties`? **The required Maven distribution config is missing**; a clone cannot run the Wrapper configured for the project.
 
-## 14. Checklist trước khi bàn giao repository
+## 14. Checklist Before Handing Off the Repository
 
-- [ ] `pom.xml` mô tả dự án, khai báo Java release và phiên bản plugin quan trọng.
-- [ ] Mã nguồn, tài nguyên và kiểm thử cần thiết đã được Git theo dõi.
-- [ ] `mvnw`, `mvnw.cmd` và **toàn bộ tài nguyên Wrapper cần thiết** ở `.mvn/wrapper/` đã được commit.
-- [ ] `distributionUrl` trỏ đúng bản Maven đã chọn, được kiểm tra bằng Wrapper `-version`.
-- [ ] `mvnw` có quyền thực thi trên Unix; `.gitattributes` bảo toàn dòng kết thúc phù hợp.
-- [ ] `.gitignore` loại `target/` và tệp riêng tư, không ẩn nhầm Wrapper.
-- [ ] Không có bí mật, cache Maven, output build hoặc cấu hình máy cá nhân trong commit.
-- [ ] `README.md` ghi rõ JDK, cách build bằng Wrapper, cách chạy ứng dụng.
-- [ ] Đã rà soát `git diff --cached` trước commit và kiểm tra nội dung trên remote sau push.
-- [ ] Đã **clone sạch và build bằng Wrapper**, chạy chương trình thành công.
-- [ ] Nếu có CI, CI cũng sử dụng JDK phù hợp và Maven Wrapper của repository.
+- [ ] `pom.xml` describes the project, declares Java release, and pins important plugin versions.
+- [ ] All required sources, resources, and tests are tracked by Git.
+- [ ] `mvnw`, `mvnw.cmd`, and **all required Wrapper assets** in `.mvn/wrapper/` are committed.
+- [ ] `distributionUrl` points to the chosen Maven version, verified via Wrapper `-version`.
+- [ ] `mvnw` has execute permissions on Unix; `.gitattributes` preserves proper line endings.
+- [ ] `.gitignore` excludes `target/` and private files without accidentally hiding Wrapper files.
+- [ ] No secrets, Maven cache, build outputs, or personal machine configs are in the commit.
+- [ ] `README.md` clearly states JDK requirements, Wrapper build commands, and how to run the application.
+- [ ] Reviewed `git diff --cached` before committing and verified contents on the remote after pushing.
+- [ ] Performed a **clean clone and Wrapper build**, and ran the program successfully.
+- [ ] If CI is configured, CI also uses an appropriate JDK and the repository's Maven Wrapper.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-1. [Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/) — cơ chế Wrapper, dạng phân phối và xác minh checksum.
-2. [Maven Wrapper Plugin — Usage](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/usage.html) — lệnh `wrapper:wrapper`, `-Dmaven` và `-Dtype=only-script`.
-3. [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — ý nghĩa `pom.xml`.
-4. [Git Book — Recording Changes to the Repository](https://git-scm.com/book/en/v2/Git-Basics-Recording-Changes-to-the-Repository) — staged/tracked, `git add` và commit.
-5. [Git — gitignore](https://git-scm.com/docs/gitignore) — quy tắc ignore và giới hạn đối với tệp đã tracked.
-6. [Git — git-check-ignore](https://git-scm.com/docs/git-check-ignore) — kiểm tra vì sao Git bỏ qua một đường dẫn.
+1. [Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/) — Wrapper mechanism, distribution types, and checksum verification.
+2. [Maven Wrapper Plugin — Usage](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/usage.html) — `wrapper:wrapper`, `-Dmaven`, and `-Dtype=only-script`.
+3. [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — meaning of `pom.xml`.
+4. [Git Book — Recording Changes to the Repository](https://git-scm.com/book/en/v2/Git-Basics-Recording-Changes-to-the-Repository) — staged/tracked files, `git add`, and commits.
+5. [Git — gitignore](https://git-scm.com/docs/gitignore) — ignore rules and limitations on already-tracked files.
+6. [Git — git-check-ignore](https://git-scm.com/docs/git-check-ignore) — diagnosing why Git ignores a given path.

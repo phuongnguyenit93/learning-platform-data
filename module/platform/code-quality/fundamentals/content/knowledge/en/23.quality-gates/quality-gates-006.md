@@ -1,190 +1,190 @@
-# Ngăn lỗi mới trong khi quản lý tồn đọng bằng baseline
+# Preventing New Bugs While Managing Backlog with Baselines
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Cổng chất lượng** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu cách áp dụng một cổng chất lượng thực tế cho repository đã có mã cũ và nhiều vấn đề tồn đọng. Mục tiêu là **ngăn thay đổi mới làm chất lượng giảm thêm**, đồng thời giữ cho các vấn đề cũ hiển thị và có kế hoạch xử lý.
+In the **Quality Gates** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we learn how to apply a practical quality gate to a repository that already contains legacy code and a large backlog of existing issues. The goal is **to prevent new changes from degrading quality further**, while keeping existing issues visible with a plan to resolve them.
 
-Module hướng đến việc **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Một repository lâu năm có thể đang chứa cảnh báo static analysis, test thiếu, độ phức tạp cao hoặc phụ thuộc chưa hợp lý. Nếu yêu cầu mọi vấn đề phải về 0 trước khi CI được bật, nhóm có thể không triển khai được. Nếu bỏ qua toàn bộ cảnh báo vì “mã cũ vốn đã như vậy”, lỗi mới sẽ tiếp tục tích lũy.
+The module aims to **understand the attributes that determine whether source code is reliable, understandable, and changeable**. A long-lived repository may contain static analysis warnings, missing tests, high complexity, or suboptimal dependencies. Requiring all issues to reach zero before enabling CI may prevent the team from ever adopting it. Ignoring all warnings because "legacy code has always been like this" allows new bugs to keep accumulating.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **baseline** là gì và nó khác với việc tắt rule hoặc bỏ qua cảnh báo như thế nào.
-- Phân biệt **tổng số vấn đề đang tồn tại** với **vấn đề mới hoặc bị làm xấu đi trong thay đổi hiện tại**.
-- Thiết kế cách nhận diện issue bằng fingerprint ổn định, tránh phụ thuộc đơn thuần vào số dòng hoặc tổng số cảnh báo.
-- Đặt cổng cho code mới, kiểm soát ngoại lệ và thu hẹp baseline theo thời gian.
-- Đọc một ví dụ Java về lỗi tràn số mới được phát hiện trong khi repository còn cảnh báo cũ.
-- Đưa kiểm tra vào CI với điều kiện quét đầy đủ, đúng commit và đúng phạm vi.
-- Đánh giá rủi ro false positive, false negative và cách xử lý khi công cụ hoặc baseline gặp lỗi.
+- Explain what a **baseline** is and how it differs from disabling rules or ignoring warnings.
+- Distinguish **total existing issues** from **new or worsened issues in the current change**.
+- Design issue identification using stable fingerprints, avoiding naive reliance on line numbers or total warning counts.
+- Gate new code, control exceptions, and shrink the baseline over time.
+- Walk through a Java example where a new integer-overflow bug is caught while legacy warnings remain in the repository.
+- Integrate checks into CI with complete scanning, the exact commit, and the right scope.
+- Evaluate false-positive and false-negative risks and handle tool or baseline failures.
 
-## 2. Bài toán: repository đã có nợ chất lượng
+## 2. The Problem: A Repository with Existing Quality Debt
 
-Giả sử một ứng dụng Java đã phát triển nhiều năm. Lần quét đầu tiên ghi nhận:
+Suppose a Java application has been developed over several years. The initial scan records:
 
-- 45 cảnh báo về độ tin cậy, trong đó có một số lỗi tiềm ẩn cần điều tra.
-- 70 cảnh báo về khả năng bảo trì như phương thức quá phức tạp hoặc trùng logic.
-- 5 phụ thuộc kiến trúc chưa phù hợp.
-- Một số package chưa có kiểm thử đủ tốt.
+- 45 reliability warnings, including several potential bugs requiring investigation.
+- 70 maintainability warnings such as overly complex methods or duplicated logic.
+- 5 improper architectural dependencies.
+- Several packages lacking sufficient test coverage.
 
-Đây là **số liệu giả định để minh họa**, không phải chuẩn đánh giá cho mọi dự án.
+These are **hypothetical numbers for illustration**, not an evaluation benchmark for every project.
 
-Nếu nhóm đặt điều kiện “CI chỉ xanh khi toàn repository không còn bất kỳ cảnh báo nào”, mọi PR đều bị chặn bởi các vấn đề có thể đã tồn tại nhiều năm, nằm ngoài phạm vi thay đổi và cần kế hoạch xử lý riêng.
+If the team sets the condition "CI is green only when the entire repository has zero warnings," every PR is blocked by problems that may have existed for years, lie outside the change's scope, and require their own remediation plan.
 
-Nếu nhóm tắt static analysis hoặc đánh dấu toàn bộ cảnh báo là không quan trọng, những lỗi mới do PR tạo ra cũng có thể lọt qua.
+If the team turns off static analysis or marks all warnings as unimportant, new bugs introduced by PRs can slip through as well.
 
-Một cách tiếp cận cân bằng là:
+A balanced approach is:
 
-1. **Ghi nhận hiện trạng đã được xem xét** tại một mốc tham chiếu.
-2. Tiếp tục hiển thị và quản lý các vấn đề đã tồn tại.
-3. So sánh mỗi thay đổi với mốc đó để phát hiện **vấn đề mới hoặc vấn đề bị làm xấu đi**.
-4. Chỉ chấp nhận PR khi không tạo thêm vi phạm thuộc phạm vi cổng và các kiểm tra bắt buộc khác đều hoàn tất.
-5. Khi sửa được vấn đề cũ, cập nhật baseline để khoản nợ giảm dần.
+1. **Record the reviewed current state** at a reference milestone.
+2. Continue displaying and managing existing issues.
+3. Compare each change against that milestone to detect **new or worsened issues**.
+4. Accept a PR only when it introduces no new violations within the gate scope and all other required checks pass.
+5. As old issues are fixed, update the baseline so the debt gradually shrinks.
 
-Đó là ý nghĩa của việc **ngăn lỗi mới trong khi quản lý tồn đọng bằng baseline**. Baseline giúp quản lý điểm xuất phát; nó không biến các vấn đề cũ thành đúng hoặc an toàn.
+That is the meaning of **preventing new bugs while managing backlog with baselines**. A baseline helps manage the starting point; it does not turn existing issues into correct or safe code.
 
-## 3. Baseline là gì?
+## 3. What Is a Baseline?
 
-**Baseline chất lượng** là bản ghi về các vấn đề đã tồn tại và được chấp nhận là nợ cần quản lý tại một thời điểm hoặc phiên bản tham chiếu. Hệ thống dùng nó để phân biệt:
+A **quality baseline** is a record of existing issues accepted as managed debt at a specific reference point in time or version. The system uses it to distinguish:
 
-- **Issue cũ:** vấn đề đã có trong baseline và chưa được sửa.
-- **Issue mới:** vấn đề chưa có trong baseline nhưng xuất hiện trong code đang kiểm tra.
-- **Issue bị làm xấu đi:** một vấn đề cũ thay đổi theo cách tăng mức độ nghiêm trọng hoặc mở rộng tác động theo chính sách đã xác định.
-- **Issue đã được sửa:** vấn đề trong baseline không còn được công cụ phát hiện hoặc đã được xác nhận xử lý.
-- **Issue tái xuất hiện:** vấn đề từng được sửa và loại khỏi baseline, sau đó xuất hiện lại.
+- **Existing (legacy) issue:** an issue already present in the baseline and not yet fixed.
+- **New issue:** an issue not in the baseline that appears in the code under check.
+- **Worsened issue:** an existing issue that changes in a way that increases its severity or widens its impact according to defined policy.
+- **Fixed issue:** an issue in the baseline that is no longer detected by the tool or has been confirmed resolved.
+- **Reintroduced issue:** an issue previously fixed and removed from the baseline that later reappears.
 
-Baseline có thể được biểu diễn bằng danh sách issue, một snapshot của báo cáo, mốc commit hoặc cơ chế so sánh “new code” của công cụ. Cách triển khai phụ thuộc công cụ, nhưng **ý nghĩa quản trị phải rõ**: vấn đề cũ vẫn được nhìn thấy, còn thay đổi mới phải chịu cổng phù hợp.
+A baseline can be represented as an issue list, a report snapshot, a commit milestone, or a tool's "new code" comparison mechanism. Implementation depends on the tool, but the **governance semantics must be clear**: old issues remain visible, while new changes must pass the appropriate gate.
 
-### Baseline không phải là gì?
+### What Is a Baseline Not?
 
-| Cách làm | Có phải baseline tốt không? | Lý do |
+| Practice | Is It a Good Baseline? | Reason |
 | --- | --- | --- |
-| Lưu danh sách issue đã được phân loại ở một commit tham chiếu | **Có thể** | Có thể đối chiếu từng vấn đề và theo dõi việc sửa. |
-| Tắt rule đang báo nhiều lỗi | **Không** | Mất khả năng phát hiện cả lỗi mới cùng loại. |
-| Bỏ qua toàn bộ thư mục mã cũ mà không có phạm vi/lý do | **Không** | Lỗi mới trong chính thư mục đó có thể không được phát hiện. |
-| Ghi một con số “hiện có 120 cảnh báo” rồi chỉ chặn khi vượt 120 | **Chưa đủ** | Một issue mới có thể xuất hiện đồng thời một issue cũ biến mất; tổng vẫn không đổi. |
-| Đánh dấu mọi cảnh báo là false positive | **Không** | Phân loại không dựa trên điều tra và làm sai lệch thông tin. |
-| Chụp snapshot, review từng nhóm và gắn chủ sở hữu cho nợ cũ | **Có thể** | Tạo điểm xuất phát có trách nhiệm và có thể thu hẹp. |
+| Saving a triaged list of issues at a reference commit | **Possibly** | Enables matching individual issues and tracking fixes. |
+| Disabling a rule that reports many errors | **No** | Loses the ability to detect new bugs of the same kind. |
+| Excluding an entire legacy directory without scope/rationale | **No** | New bugs inside that very directory may go undetected. |
+| Recording a number "currently 120 warnings" and blocking only above 120 | **Insufficient** | One new issue can appear while one old issue disappears; the total remains unchanged. |
+| Marking all warnings as false positives | **No** | Classification is not based on investigation and distorts information. |
+| Taking a snapshot, reviewing by category, and assigning owners to legacy debt | **Possibly** | Establishes an accountable starting point that can shrink. |
 
-**Baseline không phải giấy phép bỏ qua lỗi.** Nó là cách ghi nhận khoản nợ có kiểm soát trong khi vẫn giữ tiêu chuẩn cho phần thay đổi mới.
+**A baseline is not a license to ignore bugs.** It is a way to record debt under control while maintaining standards for new changes.
 
-## 4. So sánh vấn đề mới thay vì chỉ so tổng số lượng
+## 4. Comparing New Issues Instead of Only Total Counts
 
-Giả sử baseline có 120 issue. Một PR:
+Suppose the baseline has 120 issues. A PR:
 
-- Sửa được 1 issue cũ.
-- Tạo ra 2 issue mới.
+- Fixes 1 old issue.
+- Introduces 2 new issues.
 
-Tổng số sau thay đổi là **121**.
+The total after the change is **121**.
 
-Nếu chỉ đặt gate “tổng issue không vượt 120”, PR bị chặn — điều này có thể hợp lý vì số lượng ròng tăng. Nhưng cách đếm đó không cho biết **hai vấn đề mới nào được tạo ra**, issue cũ nào đã được sửa và mức độ nghiêm trọng của từng vấn đề.
+If the gate only checks "total issues must not exceed 120," the PR is blocked—which may be reasonable because the net count increased. However, that count does not reveal **which two new issues were created**, which old issue was fixed, or the severity of each.
 
-Một trường hợp nguy hiểm hơn:
+A more dangerous case:
 
-- PR sửa 5 issue cũ.
-- PR tạo 5 issue mới, trong đó có một lỗi bảo mật nghiêm trọng.
-- Tổng vẫn là 120.
+- A PR fixes 5 old issues.
+- The PR introduces 5 new issues, including a critical security bug.
+- The total remains 120.
 
-Gate chỉ dựa trên tổng số có thể cho qua, dù thay đổi đã đưa vào một rủi ro mới rất lớn.
+A gate based solely on total count may let it pass, even though the change introduced a severe new risk.
 
-| Cách so sánh | Có thể trả lời | Điểm yếu |
+| Comparison Method | What It Can Answer | Weakness |
 | --- | --- | --- |
-| **Tổng số issue** | Khoản nợ hiện tại tăng hay giảm bao nhiêu? | Không chỉ ra danh tính, mức độ và nguồn gốc của issue mới. |
-| **Số issue theo severity** | Nhóm cảnh báo nghiêm trọng có tăng không? | Vẫn có thể che việc một issue mới thay thế một issue cũ cùng severity. |
-| **Diff issue theo fingerprint** | Issue nào mới, cũ, đã sửa hoặc thay đổi? | Cần fingerprint ổn định và phạm vi quét nhất quán. |
-| **New-code analysis** | Thay đổi trong khoảng “code mới” có vi phạm không? | Phụ thuộc mốc tham chiếu và cách công cụ xác định code mới. |
-| **Kiểm tra trên dòng thay đổi** | Vấn đề nào gắn với phần diff hiện tại? | Có thể bỏ sót lỗi do thay đổi ở cấu hình, dependency hoặc luồng liên quan ngoài dòng diff. |
+| **Total issue count** | How much did current debt grow or shrink? | Does not identify identity, severity, or origin of new issues. |
+| **Issue count by severity** | Did critical warnings increase? | Can still hide a new issue replacing an old issue of the same severity. |
+| **Issue diff by fingerprint** | Which issues are new, old, fixed, or changed? | Requires stable fingerprints and consistent scan scope. |
+| **New-code analysis** | Do changes within the "new code" period/diff have violations? | Depends on the reference milestone and how the tool defines new code. |
+| **Checks on changed lines** | Which issues map directly to the current diff? | Can miss bugs caused by changes in configuration, dependencies, or related flows outside the diff lines. |
 
-**Nên dùng danh tính và mức độ issue để quyết định gate; dùng tổng số để theo dõi xu hướng nợ.** Hai loại số liệu trả lời hai câu hỏi khác nhau.
+**Use issue identity and severity to decide the gate; use totals to track debt trends.** The two metrics answer two different questions.
 
-## 5. Fingerprint: nhận diện một vấn đề qua nhiều lần quét
+## 5. Fingerprints: Identifying an Issue Across Multiple Scans
 
-Để biết một issue đã có trong baseline hay mới xuất hiện, công cụ cần một cách nhận diện. **Fingerprint** là dấu hiệu định danh issue qua các lần phân tích.
+To know whether an issue was already in the baseline or newly introduced, the tool needs a way to identify it. A **fingerprint** is an identifier for an issue across analysis runs.
 
-Một fingerprint có thể dựa trên tổ hợp:
+A fingerprint may be based on a combination of:
 
-- ID rule hoặc loại vấn đề.
-- Artifact/package/class/method liên quan.
-- Một phần ngữ cảnh mã hoặc vị trí logic.
-- Vị trí nguồn đã chuẩn hóa theo khả năng của công cụ.
-- Thông tin bổ sung cần thiết để phân biệt nhiều lần vi phạm cùng rule trong một lớp.
+- Rule ID or issue type.
+- Related artifact/package/class/method.
+- A slice of code context or logical location.
+- Normalized source position as supported by the tool.
+- Additional information needed to distinguish multiple violations of the same rule in one class.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Rule: java:Sxxxx
 Component: checkout-core
 Symbol: CheckoutCalculator#calculateTotal
-Context: phép nhân giá và số lượng không kiểm tra tràn số
-Fingerprint: <giá trị do công cụ phân tích tạo>
+Context: multiplication of price and quantity without overflow check
+Fingerprint: <value generated by the analysis tool>
 ```
 
-Đây là **mô tả khái niệm**, không phải định dạng fingerprint của một công cụ cụ thể.
+This is a **conceptual description**, not the fingerprint format of a specific tool.
 
-### Vì sao không nên chỉ dùng số dòng?
+### Why Shouldn't You Rely Solely on Line Numbers?
 
-Giả sử một issue nằm ở dòng 80. Khi thêm comment hoặc import ở đầu file, issue chuyển xuống dòng 84 dù logic không đổi. Nếu baseline định danh chỉ bằng số dòng, nó có thể bị xem là issue mới.
+Suppose an issue is on line 80. When a comment or import is added at the top of the file, the issue shifts to line 84 even though the logic has not changed. If the baseline identifies issues solely by line number, it may be treated as a new issue.
 
-Ngược lại, một issue khác được thêm ở đúng dòng 80 sau khi dòng cũ đã được sửa có thể bị nhận nhầm là issue cũ nếu định danh quá thô.
+Conversely, a different issue added at line 80 after the old line was fixed could be mistaken for the old issue if the identifier is too coarse.
 
-Fingerprint tốt nên **ổn định khi code được di chuyển hoặc format**, nhưng vẫn phân biệt được những vi phạm khác nhau. Khả năng này tùy công cụ và loại rule; không phải công cụ nào cũng có fingerprint hoàn hảo.
+A good fingerprint should be **stable when code is moved or formatted**, while still distinguishing different violations. This capability varies by tool and rule type; no tool has perfect fingerprints in all situations.
 
-### Cần xem lại khi fingerprint thay đổi
+### Review Required When Fingerprints Change
 
-Một issue có thể xuất hiện như mới sau khi:
+An issue may appear as new after:
 
-- Đổi tên package, class hoặc method.
-- Tách/gộp file và di chuyển logic.
-- Nâng phiên bản analyzer làm thay đổi cách tạo fingerprint.
-- Đổi rule hoặc profile khiến cách phân loại khác.
+- Renaming a package, class, or method.
+- Splitting/merging files and moving logic.
+- Upgrading the analyzer version, changing how fingerprints are computed.
+- Changing rules or profiles, altering classification.
 
-Không nên tự động kết luận mọi issue có fingerprint mới là lỗi mới; cũng không nên tự động coi chúng là issue cũ. Hãy xem **ngữ cảnh, lịch sử diff và rule liên quan** trước khi cập nhật baseline.
+Do not automatically assume every issue with a new fingerprint is a new bug; nor should you automatically assume it is an old issue. Inspect the **context, diff history, and relevant rule** before updating the baseline.
 
-Nếu công cụ không hỗ trợ fingerprint ổn định, có thể kết hợp **new-code comparison**, vùng dòng thay đổi và review thủ công. Cần ghi rõ giới hạn để không tuyên bố gate mạnh hơn khả năng thực tế.
+If the tool does not support stable fingerprints, combine **new-code comparison**, changed-line scopes, and manual review. Document the limitations so the gate is not claimed to be stronger than it actually is.
 
-## 6. Baseline và “new code” không hoàn toàn giống nhau
+## 6. Baselines and "New Code" Are Not Identical
 
-Hai cách triển khai phổ biến:
+Two common implementation approaches:
 
-### 6.1. So sánh snapshot baseline
+### 6.1. Baseline Snapshot Comparison
 
-Một lần quét tạo danh sách issue ở commit tham chiếu. Mỗi PR được quét lại, rồi so sánh danh tính issue:
+A scan generates an issue list at a reference commit. Each PR is scanned again, and issue identities are compared:
 
-- Có trong cả hai: issue cũ còn tồn tại.
-- Chỉ có ở kết quả mới: issue mới hoặc issue cũ chưa được nhận diện ổn định.
-- Chỉ có trong baseline: issue đã sửa, không còn được phát hiện hoặc nằm ngoài phạm vi quét mới.
+- Present in both: existing issue still remaining.
+- Present only in new results: new issue or an existing issue not stably matched.
+- Present only in baseline: fixed issue, no longer detected, or outside the new scan scope.
 
-Ưu điểm là có thể theo dõi **từng issue cụ thể**. Nhược điểm là cần duy trì snapshot, xử lý thay đổi fingerprint, thay đổi cấu hình rule và nâng phiên bản analyzer.
+The advantage is tracking **individual specific issues**. The drawback is maintaining the snapshot and handling fingerprint changes, rule config changes, and analyzer upgrades.
 
-### 6.2. Phân tích “new code”
+### 6.2. "New Code" Analysis
 
-Một số nền tảng chất lượng cho phép xác định code mới theo:
+Some quality platforms allow defining new code by:
 
-- Thay đổi kể từ một ngày hoặc một phiên bản phát hành.
-- Khác biệt với nhánh chính hoặc một nhánh tham chiếu.
-- Commit/merge base của pull request.
+- Changes since a specific date or release version.
+- Differences against the main branch or a reference branch.
+- The pull request's commit/merge base.
 
-Gate chỉ áp dụng một số điều kiện trên phạm vi code mới. Cách này giảm nhu cầu quản lý file baseline thủ công, nhưng cần cấu hình đúng **reference branch, merge base hoặc khoảng thời gian**.
+The gate applies certain conditions only to the new-code scope. This reduces manual baseline file management, but requires properly configuring the **reference branch, merge base, or time window**.
 
-Ví dụ nếu nhánh tham chiếu bị cấu hình sai, toàn bộ repository có thể bị coi là “code mới” hoặc ngược lại, diff hiện tại bị bỏ qua. Một gate xanh trong tình huống đó không có ý nghĩa.
+For example, if the reference branch is misconfigured, the entire repository might be treated as "new code," or conversely, the current diff might be skipped. A green gate in that situation is meaningless.
 
-### Chọn cách nào?
+### Which Approach to Choose?
 
-| Điều kiện dự án | Cách có thể phù hợp |
+| Project Condition | Suitable Approach |
 | --- | --- |
-| Công cụ cung cấp new-code analysis đáng tin cậy và nhánh chính được quản lý ổn định | Dùng mốc code mới theo cấu hình công cụ, kiểm tra kỹ reference branch |
-| Muốn theo dõi từng vấn đề cũ, phân công owner và thời hạn | Snapshot baseline có danh tính issue |
-| Repository nhỏ, rule ít và dễ xác định vùng cũ | Baseline có kiểm soát hoặc danh sách ngoại lệ có fingerprint |
-| Có nhiều generated/vendor code | Phân vùng phạm vi rõ, ghi lý do loại trừ và kiểm tra phần mã sản phẩm vẫn được quét |
+| Tool provides reliable new-code analysis and main branch is steadily managed | Use tool-configured new-code baseline, carefully verifying the reference branch |
+| Want to track specific old issues, assign owners and deadlines | Snapshot baseline with issue identities |
+| Small repository, few rules, and easy to isolate legacy areas | Controlled baseline or fingerprint-based exception list |
+| Substantial generated/vendor code | Clearly partition scope, document exclusion reasons, and verify product code is still scanned |
 
-Có thể kết hợp nhiều cách. Ví dụ dùng new-code gate cho static analysis, đồng thời giữ danh sách issue bảo mật tồn đọng có owner và kế hoạch xử lý.
+Approaches can be combined. For example, use a new-code gate for static analysis while maintaining a tracked backlog of existing security issues with owners and remediation plans.
 
-## 7. Ví dụ Java: lỗi mới trong repository có cảnh báo cũ
+## 7. Java Example: A New Bug in a Repository with Legacy Warnings
 
-Giả sử repository có một lớp cũ `LegacyInvoiceFormatter` đang chứa một số cảnh báo về độ phức tạp và cách đặt tên. Các cảnh báo này đã được ghi nhận trong baseline và có ticket xử lý riêng.
+Suppose the repository has a legacy class `LegacyInvoiceFormatter` containing several complexity and naming warnings. These warnings are recorded in the baseline with dedicated remediation tickets.
 
-Một PR mới thêm hàm tính tổng dòng hàng:
+A new PR adds a line-item total calculation function:
 
 ```java
-// LinePricing.java — phiên bản có lỗi mới.
+// LinePricing.java — version with a new bug.
 public final class LinePricing {
     private LinePricing() {}
 
@@ -193,20 +193,20 @@ public final class LinePricing {
             throw new IllegalArgumentException(
                     "quantity must be positive");
         }
-        // Lỗi: phép nhân long có thể tràn mà không báo lỗi.
+        // Bug: long multiplication can overflow silently.
         return unitPriceVnd * quantity;
     }
 }
 ```
 
-Mã đã kiểm tra số lượng nhưng chưa kiểm tra giá âm, đồng thời phép nhân có thể tràn. Nếu giá là `Long.MAX_VALUE` và số lượng bằng 2, kết quả có thể thành số âm hoặc một giá trị không còn đúng.
+The code validates quantity but fails to validate negative price, and multiplication can overflow. If the price is `Long.MAX_VALUE` and quantity is 2, the result can become negative or an incorrect value.
 
-Giả sử baseline chỉ có các issue ở `LegacyInvoiceFormatter`. Vấn đề trong `LinePricing` không có fingerprint trong baseline nên phải được coi là **issue mới** nếu analyzer có rule tương ứng và phạm vi quét bao gồm lớp này.
+Suppose the baseline only contains issues in `LegacyInvoiceFormatter`. The issue in `LinePricing` has no fingerprint in the baseline and must therefore be treated as a **new issue** if the analyzer has a corresponding rule and the scan scope includes this class.
 
-Phiên bản sửa:
+Fixed version:
 
 ```java
-// LinePricing.java — phiên bản đã xử lý hợp đồng đầu vào và tràn số.
+// LinePricing.java — version handling input contract and overflow.
 public final class LinePricing {
     private LinePricing() {}
 
@@ -224,14 +224,14 @@ public final class LinePricing {
 }
 ```
 
-Hợp đồng ví dụ:
+Example contract:
 
-- Giá VND không âm.
-- Số lượng nguyên dương.
-- Kết quả là giá nhân số lượng.
-- Nếu tích không biểu diễn được bằng `long`, báo `ArithmeticException`.
+- Price in VND is non-negative.
+- Quantity is a positive integer.
+- Result is price multiplied by quantity.
+- If the product cannot be represented as a `long`, throw `ArithmeticException`.
 
-### Kiểm thử JUnit 5
+### JUnit 5 Tests
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -270,60 +270,60 @@ class LinePricingTest {
 }
 ```
 
-Các test bảo vệ hợp đồng của hàm; static analysis có thể phát hiện một số dạng phép nhân không kiểm tra, tùy rule và cấu hình. **Không nên giả định mọi analyzer đều có rule tự động nhận diện đúng lỗi nghiệp vụ này.** Nếu không có rule phù hợp, review và kiểm thử vẫn phải bảo vệ điều kiện tràn.
+The tests protect the function's contract; static analysis may detect certain forms of unchecked multiplication depending on rules and configuration. **Do not assume every analyzer has a rule that automatically detects this specific business bug.** Where no suitable rule exists, reviews and tests must still guard the overflow condition.
 
-### Baseline tác động thế nào trong ví dụ?
+### How Does the Baseline Apply in This Example?
 
-| Thành phần | Trước PR | Sau PR đã sửa | Ý nghĩa với gate |
+| Component | Before PR | After Fixed PR | Meaning for the Gate |
 | --- | --- | --- | --- |
-| `LegacyInvoiceFormatter` | 4 issue cũ trong baseline | 4 issue cũ vẫn còn | Theo dõi nợ, không quy cho PR mới |
-| `LinePricing` | Chưa tồn tại | Không có issue mới theo rule đang bật | Không thêm nợ mới trong phạm vi đã quét |
-| Unit test tính tiền | Chưa có | Có test thường, đầu vào sai, tràn số | Bằng chứng hành vi cho API mới |
-| Scanner | Chưa có kết quả PR | Hoàn tất trên commit hiện tại | Điều kiện bắt buộc để gate có ý nghĩa |
+| `LegacyInvoiceFormatter` | 4 old issues in baseline | 4 old issues remain | Tracked as debt, not blamed on the new PR |
+| `LinePricing` | Did not exist | No new issues under enabled rules | No new debt added within scanned scope |
+| Pricing unit tests | Did not exist | Normal, invalid-input, overflow tests | Behavioral evidence for the new API |
+| Scanner | No PR result yet | Completed on current commit | Mandatory condition for the gate to be meaningful |
 
-Nếu phiên bản có lỗi của `LinePricing` được đưa vào PR, gate phải phát hiện issue mới tương ứng và chặn theo policy. Sau khi sửa, issue mới biến mất. **Bốn issue cũ vẫn được hiển thị và phải có kế hoạch xử lý**, không bị xóa khỏi báo cáo chỉ để làm dashboard xanh.
+If the buggy version of `LinePricing` is submitted in the PR, the gate must detect the corresponding new issue and block per policy. After fixing, the new issue disappears. **The four old issues remain visible and must have a remediation plan**, rather than being stripped from the report just to make the dashboard green.
 
-## 8. Thiết kế một quality gate có ý nghĩa
+## 8. Designing a Meaningful Quality Gate
 
-Quality gate là tập điều kiện quyết định một thay đổi **được phép tiếp tục qua một giai đoạn hay không**. Với repository có baseline, nên tách ít nhất hai lớp:
+A quality gate is a set of conditions deciding whether a change **is permitted to advance past a stage**. For a repository with a baseline, separate at least two layers:
 
-### 8.1. Điều kiện cho phần mới hoặc phần bị thay đổi
+### 8.1. Conditions for New or Changed Parts
 
-Ví dụ một chính sách có thể là:
+An example policy could be:
 
-- Không có issue bảo mật mức nghiêm trọng cao mới.
-- Không có bug mới được xác nhận ở mức blocker/critical theo rule profile.
-- Không tạo mới phụ thuộc vòng giữa những module đã được quy định là độc lập.
-- Các test bắt buộc của phần thay đổi phải chạy thành công.
-- Những rule có độ tin cậy cao phải không có vi phạm mới.
-- Nếu một issue cũ bị tăng severity hoặc tác động, phải review như một vấn đề mới/thay đổi.
+- No new high-severity security issues.
+- No new confirmed blocker/critical bugs per the rule profile.
+- No new cyclic dependencies between modules designated as independent.
+- Required tests for the changed parts must pass.
+- High-confidence rules must have no new violations.
+- If an existing issue increases in severity or impact, it must be reviewed as a new/changed issue.
 
-### 8.2. Điều kiện về toàn bộ lần chạy
+### 8.2. Conditions for the Entire Run
 
-- Scanner phải hoàn tất, không bị timeout hoặc lỗi cấu hình.
-- Báo cáo phải gắn với **đúng commit/merge request** đang xét.
-- Phạm vi quét phải bao gồm các source set, module và file cần thiết.
-- Baseline/reference branch phải được tải và so sánh thành công.
-- Các rule bắt buộc không bị vô hiệu hóa ngoài chính sách.
-- Artifact hoặc report phải đủ mới; không dùng kết quả từ commit trước.
+- The scanner must complete without timeouts or configuration errors.
+- The report must correspond to the **exact commit/merge request** under evaluation.
+- Scan scope must include all required source sets, modules, and files.
+- The baseline/reference branch must be loaded and compared successfully.
+- Mandatory rules must not be disabled outside of policy.
+- Artifacts or reports must be fresh; do not use results from an earlier commit.
 
-Nếu scanner không chạy được hoặc baseline không tải được, kết quả phải là **inconclusive/failure theo chính sách**, không tự chuyển thành PASS. “Không có issue được báo” khác với “đã quét và không tìm thấy issue”.
+If the scanner fails to run or the baseline fails to load, the outcome must be **inconclusive/failure per policy**, never defaulting to PASS. "No issues reported" is different from "scanned and found no issues."
 
-### 8.3. Theo dõi nợ cũ riêng
+### 8.3. Tracking Legacy Debt Separately
 
-Dashboard tổng thể vẫn nên hiển thị:
+The overall dashboard should still display:
 
-- Tổng issue theo loại và mức độ.
-- Tuổi của issue hoặc thời gian tồn tại.
-- Chủ sở hữu và ticket xử lý.
-- Issue được sửa trong kỳ.
-- Xu hướng baseline tăng/giảm qua các mốc.
+- Total issues by type and severity.
+- Issue age or duration in the backlog.
+- Owners and remediation tickets.
+- Issues fixed in the period.
+- Baseline trend rising/falling across milestones.
 
-Gate PR và dashboard nợ cũ phục vụ **hai mục tiêu khác nhau**: một cái bảo vệ chất lượng thay đổi mới; cái kia giúp nhóm giảm khoản nợ đã tồn tại.
+The PR gate and the legacy debt dashboard serve **two different goals**: one protects the quality of new changes; the other helps the team pay down existing debt.
 
-## 9. Một cấu hình gate minh họa
+## 9. An Illustrative Gate Configuration
 
-Ví dụ sau mô tả **ý tưởng cấu hình**, không phải schema thật của SonarQube, Gradle, GitHub Actions hay một nền tảng CI cụ thể:
+The following example illustrates the **configuration concept**, not the actual schema of SonarQube, Gradle, GitHub Actions, or a specific CI platform:
 
 ```yaml
 qualityGate:
@@ -361,267 +361,267 @@ qualityGate:
     trend: non-increasing
 ```
 
-Các giá trị 0 trong ví dụ là **chính sách minh họa cho số issue mới được phép**, không phải ngưỡng phù hợp cho mọi tổ chức. Một số rule có false positive cao hoặc cần phân loại thủ công có thể dùng quy trình exception. Quy tắc bảo mật và lỗi dữ liệu có thể cần cổng nghiêm ngặt hơn quy tắc style.
+The `0` values in the example are **illustrative policies for allowed new issues**, not thresholds suitable for every organization. Rules with high false-positive rates or requiring manual triage can use an exception process. Security and data-corruption rules may need stricter gates than style rules.
 
-Phần `exclude` cũng cần cẩn trọng: generated code và dependency vendor có thể được loại khỏi một số phép phân tích, nhưng phải xác định chính xác đường dẫn và cách xác minh generator/source gốc. Không nên loại cả thư mục ứng dụng chỉ vì một số file sinh tự động nằm trong đó.
+The `exclude` section also requires caution: generated code and vendored dependencies may be excluded from certain analyses, but exact paths and generator/original-source verification must be defined. Do not exclude an entire application directory just because a few generated files reside in it.
 
-### Mô hình pipeline
+### Pipeline Model
 
 ```mermaid
 flowchart TD
-    A["Pull request"] --> B["Build và chạy test bắt buộc"]
+    A["Pull request"] --> B["Build and run required tests"]
     B --> C["Static analysis / architecture scan"]
-    C --> D{"Scanner và scope hợp lệ?"}
-    D -->|Không| X["FAIL hoặc INCONCLUSIVE"]
-    D -->|Có| E["So sánh issue với baseline"]
-    E --> F{"Có issue mới vi phạm gate?"}
-    F -->|Có| G["FAIL: hiển thị issue mới"]
-    F -->|Không| H["PASS: không tăng vi phạm trong phạm vi gate"]
-    H --> I["Báo cáo nợ cũ và owner"]
+    C --> D{"Scanner and scope valid?"}
+    D -->|No| X["FAIL or INCONCLUSIVE"]
+    D -->|Yes| E["Compare issues against baseline"]
+    E --> F{"Any new issue violating gate?"}
+    F -->|Yes| G["FAIL: display new issues"]
+    F -->|No| H["PASS: no increase in violations within gate scope"]
+    H --> I["Report legacy debt and owners"]
 ```
 
-Điều kiện cuối không có nghĩa “repository không còn lỗi”. Nó chỉ có nghĩa **các điều kiện được định nghĩa đã đạt trên đúng lần quét và phạm vi đã cấu hình**.
+The final condition does not mean "the repository has no bugs left." It only means **the defined conditions were met on the exact scan and configured scope**.
 
-## 10. Quy trình tạo baseline ban đầu
+## 10. Process for Creating the Initial Baseline
 
-Không nên tạo baseline bằng cách lấy toàn bộ cảnh báo hiện tại rồi tự động đánh dấu chúng là hợp lệ. Hãy thực hiện có review:
+Do not create a baseline by grabbing all current warnings and automatically marking them valid. Perform it with review:
 
-1. **Chọn mốc tham chiếu:** thường là commit ổn định trên nhánh chính đã được build và phân tích đầy đủ.
-2. **Cố định công cụ và rule profile:** ghi phiên bản scanner, cấu hình, source scope và các exclusion.
-3. **Chạy phân tích toàn diện:** bảo đảm scanner hoàn tất và không thiếu module/source set.
-4. **Phân loại vấn đề:** bug, vulnerability, maintainability, architecture; đánh giá severity, confidence và khả năng khai thác/tác động.
-5. **Xử lý vấn đề nghiêm trọng trước:** không đưa lỗi có rủi ro cao vào baseline chỉ vì chúng nằm trong code cũ.
-6. **Xác nhận false positive:** chỉ đóng hoặc suppress khi có bằng chứng, lý do và phạm vi cụ thể.
-7. **Ghi fingerprint và metadata:** commit tham chiếu, rule, component, mức độ, người phụ trách, ticket và ngày review.
-8. **Review baseline:** ít nhất người phụ trách chất lượng và owner kỹ thuật đồng ý với phần nợ được chấp nhận.
-9. **Bật gate cho thay đổi mới:** kiểm tra thử một PR có issue mới và một PR chỉ sửa issue cũ.
-10. **Theo dõi dashboard:** baseline là điểm bắt đầu của kế hoạch giảm nợ, không phải đích đến.
+1. **Choose a reference milestone:** usually a stable commit on the main branch that has been fully built and analyzed.
+2. **Pin tools and rule profiles:** record scanner version, configuration, source scope, and exclusions.
+3. **Run a comprehensive analysis:** ensure the scanner completes without missing modules/source sets.
+4. **Classify issues:** bug, vulnerability, maintainability, architecture; evaluate severity, confidence, and exploitability/impact.
+5. **Fix critical issues first:** do not put high-risk bugs into the baseline merely because they live in old code.
+6. **Confirm false positives:** only close or suppress with evidence, rationale, and specific scope.
+7. **Record fingerprints and metadata:** reference commit, rule, component, severity, owner, ticket, and review date.
+8. **Review the baseline:** at least the quality lead and technical owner agree on the accepted debt.
+9. **Enable the gate for new changes:** test with a PR containing a new issue and a PR that only fixes an old issue.
+10. **Monitor the dashboard:** the baseline is the starting point of a debt-reduction plan, not the destination.
 
-Nếu lần quét đầu tiên có 500 cảnh báo, không có nghĩa phải chấp nhận cả 500. Những vấn đề có thể gây mất dữ liệu, truy cập trái phép hoặc lỗi nghiêm trọng cần được xử lý hoặc có quyết định rủi ro rõ ràng trước khi khóa baseline.
+If the first scan reports 500 warnings, that does not mean all 500 must be accepted. Issues that can cause data loss, unauthorized access, or severe failures need remediation or an explicit risk decision before locking the baseline.
 
-### Tạo baseline có thể tái lập
+### Creating a Reproducible Baseline
 
-Để một người khác hiểu kết quả, baseline nên ghi:
+For someone else to understand the results, a baseline should record:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 | --- | --- |
-| Commit SHA hoặc release tham chiếu | Biết chính xác code nào là điểm xuất phát |
-| Phiên bản scanner và rule profile | Giải thích khác biệt khi nâng công cụ |
-| Phạm vi source và exclusion | Tránh so sánh hai tập mã khác nhau |
-| Fingerprint/ID issue | Nhận diện từng vấn đề qua lần quét |
-| Severity, confidence, loại issue | Ưu tiên xử lý và đặt gate phù hợp |
-| Owner/ticket | Biết ai theo dõi và kế hoạch xử lý |
-| Ngày tạo và ngày review lại | Ngăn baseline tồn tại vô thời hạn |
+| Commit SHA or reference release | Know the exact code serving as the starting point |
+| Scanner version and rule profile | Explain differences when upgrading tools |
+| Source scope and exclusions | Avoid comparing two different sets of code |
+| Issue fingerprint/ID | Identify each issue across scans |
+| Severity, confidence, issue type | Prioritize remediation and set appropriate gates |
+| Owner/ticket | Know who tracks it and the remediation plan |
+| Creation date and review date | Prevent the baseline from existing indefinitely |
 
-Không lưu thông tin bí mật, dữ liệu khách hàng hoặc nội dung nhạy cảm trong baseline. Báo cáo scanner có thể chứa đường dẫn nội bộ hoặc đoạn code; cần áp dụng chính sách truy cập phù hợp.
+Do not store secrets, customer data, or sensitive content in the baseline. Scanner reports may contain internal paths or code snippets; apply appropriate access policies.
 
-## 11. Quản lý ngoại lệ mà không biến baseline thành nơi bỏ qua mọi thứ
+## 11. Managing Exceptions Without Turning the Baseline into a Dump
 
-Có trường hợp issue đã được điều tra nhưng không thể sửa ngay:
+Sometimes an investigated issue cannot be fixed immediately:
 
-- Một API cũ cần giữ tương thích trong thời gian migration.
-- Một rule báo sai do giới hạn analyzer và có bằng chứng xác nhận.
-- Một đoạn generated code không thể sửa trực tiếp; cần sửa generator.
-- Một thay đổi kiến trúc phải chờ dependency bên ngoài hoặc kế hoạch phát hành.
+- A legacy API must remain compatible during a migration period.
+- A rule triggers a false positive due to analyzer limitations, with confirmed evidence.
+- A piece of generated code cannot be edited directly; the generator must be fixed.
+- An architectural change must wait for an external dependency or release plan.
 
-Một ngoại lệ nên có:
+An exception should have:
 
-1. **Issue cụ thể** hoặc rule/path rất hẹp.
-2. **Lý do kỹ thuật** và bằng chứng điều tra.
-3. **Người chịu trách nhiệm** hoặc team owner.
-4. **Ticket/biện pháp giảm thiểu** nếu có rủi ro.
-5. **Ngày hết hạn hoặc ngày review lại**.
-6. **Phạm vi áp dụng** và cách xác minh ngoại lệ không che issue mới.
+1. **Specific issue** or very narrow rule/path.
+2. **Technical rationale** and investigation evidence.
+3. **Responsible owner** or owning team.
+4. **Ticket/mitigation measures** if risk exists.
+5. **Expiration date or review date**.
+6. **Scope of applicability** and how to verify the exception does not mask new issues.
 
-Không nên suppress toàn bộ rule vì một vài false positive. Cũng không nên dùng wildcard rộng kiểu `src/main/java/**` để bỏ qua mọi cảnh báo ở source sản phẩm.
+Do not suppress an entire rule because of a few false positives. Also do not use broad wildcards like `src/main/java/**` to silence all warnings in production source.
 
-### Ví dụ ngoại lệ có thời hạn
+### Example Time-Bound Exception
 
 ```yaml
 exception:
   issueFingerprint: "tool-generated-fingerprint"
-  reason: "False positive đã được xác nhận bằng kiểm tra luồng dữ liệu"
+  reason: "False positive confirmed via data-flow inspection"
   owner: "team-catalog"
   trackingTicket: "QUALITY-142"
   reviewBy: "2026-12-15"
-  scope: "một issue tại một method"
+  scope: "single issue in a single method"
 ```
 
-Đây là **mẫu minh họa**, không phải cú pháp cấu hình cho công cụ cụ thể. Khi tới ngày review, nhóm cần xác nhận rule còn báo sai không, phiên bản analyzer có thay đổi không và issue có thể xử lý theo cách khác không.
+This is an **illustrative template**, not configuration syntax for a specific tool. When the review date arrives, the team must verify whether the rule still triggers falsely, whether the analyzer version changed, and whether the issue can now be resolved differently.
 
-## 12. Thu hẹp baseline theo thời gian
+## 12. Shrinking the Baseline Over Time
 
-Baseline chỉ có giá trị nếu **có thể giảm**. Nếu mỗi PR đều thêm issue mới vào baseline để CI xanh, baseline sẽ tăng mãi và cổng chất lượng trở thành hình thức.
+A baseline is only valuable if it **can shrink**. If every PR appends new issues to the baseline just to turn CI green, the baseline will grow forever and the quality gate becomes purely ceremonial.
 
-Một quy trình thu hẹp:
+A shrinking process:
 
-1. Khi PR sửa một issue cũ, xác nhận issue thực sự biến mất trong lần quét mới.
-2. Loại issue đó khỏi baseline theo quy trình review; không chỉ xóa dòng metadata trước khi quét.
-3. Cập nhật ticket và owner để ghi nhận phần nợ đã xử lý.
-4. Định kỳ chọn một nhóm issue theo rủi ro, tuổi hoặc khu vực hay thay đổi để giảm.
-5. Khi nâng scanner/rule profile, phân tích chênh lệch và cập nhật baseline **một cách có chủ đích**.
-6. Theo dõi số issue mới, số issue đã sửa và tuổi nợ; không chỉ nhìn tổng số cuối kỳ.
+1. When a PR fixes an old issue, confirm the issue actually disappears in the new scan.
+2. Remove that issue from the baseline via a review process; do not simply delete metadata lines before scanning.
+3. Update the ticket and owner to record the resolved debt.
+4. Periodically select a group of issues by risk, age, or high-churn area to pay down.
+5. When upgrading the scanner/rule profile, analyze the delta and update the baseline **deliberately**.
+6. Track new issues, fixed issues, and debt age; do not look only at the end-of-period total.
 
-Ví dụ một báo cáo theo quý:
+Example quarterly report:
 
-| Chỉ số | Đầu kỳ | Phát sinh mới | Đã xử lý | Cuối kỳ |
+| Metric | Start of Period | Newly Introduced | Resolved | End of Period |
 | --- | ---: | ---: | ---: | ---: |
-| Issue nghiêm trọng | 8 | 1 | 3 | 6 |
-| Issue bảo trì mức cao | 42 | 4 | 10 | 36 |
-| Vi phạm kiến trúc | 6 | 0 | 2 | 4 |
+| Critical issues | 8 | 1 | 3 | 6 |
+| High maintainability issues | 42 | 4 | 10 | 36 |
+| Architecture violations | 6 | 0 | 2 | 4 |
 
-Các con số trên chỉ minh họa cách đọc. Với issue được phân loại lại, mở lại hoặc thay đổi fingerprint, báo cáo cần quy tắc thống kê rõ để tránh cộng trừ sai.
+These numbers only illustrate how to read the report. For reclassified, reopened, or fingerprint-changed issues, the report needs clear accounting rules to avoid miscounting.
 
-### Ratchet: chỉ tiến về phía tốt hơn
+### Ratchet: Moving Only Toward Better Quality
 
-**Ratchet** là nguyên tắc không cho chất lượng của phần mới đi lùi qua ngưỡng đã thống nhất. Ví dụ:
+A **ratchet** is the principle of preventing the quality of new or covered code from slipping backward past an agreed threshold. For example:
 
-- Không thêm issue nghiêm trọng mới.
-- Không tạo chu kỳ phụ thuộc mới giữa các module đã được bảo vệ.
-- Không giảm coverage của code mới dưới ngưỡng nhóm đã xác nhận có ý nghĩa.
-- Không tăng nợ mới thuộc các rule có độ tin cậy cao.
+- Do not introduce new critical issues.
+- Do not introduce new cyclic dependencies between protected modules.
+- Do not let new-code coverage drop below a threshold the team confirmed is meaningful.
+- Do not increase new debt under high-confidence rules.
 
-Ratchet không bắt buộc mọi số đo phải giảm trong mỗi PR. Một PR có thể tăng độ phức tạp cục bộ vì bổ sung một thuật toán nghiệp vụ hợp lệ; cần đánh giá bằng bối cảnh và bằng chứng, không máy móc từ chối chỉ vì một con số tăng.
+A ratchet does not force every metric to decrease in every PR. A PR may increase local complexity when adding a valid business algorithm; evaluate with context and evidence rather than mechanically rejecting just because one number increased.
 
-## 13. Các lỗi cấu hình khiến gate xanh giả hoặc đỏ giả
+## 13. Configuration Mistakes Causing False Greens or False Reds
 
-### 13.1. Scanner không quét đủ nhưng pipeline vẫn PASS
+### 13.1. Scanner Does Not Scan Enough Yet Pipeline Passes
 
-Ví dụ một module không được đưa vào task phân tích hoặc source set bị loại khỏi cấu hình. Không có issue được báo ở module đó không có nghĩa module sạch.
+For example, a module is omitted from the analysis task or a source set is excluded in configuration. Reporting zero issues in that module does not mean the module is clean.
 
-**Cách giảm rủi ro:** kiểm tra số file/module đã phân tích, trạng thái hoàn tất, log scanner và cấu hình scope; scanner lỗi hoặc báo cáo thiếu phải thành failure/inconclusive.
+**How to mitigate:** check the count of analyzed files/modules, completion status, scanner logs, and scope configuration; scanner errors or incomplete reports must result in failure/inconclusive.
 
-### 13.2. Baseline được tạo lại ở mọi PR
+### 13.2. Baseline Regenerated on Every PR
 
-Nếu pipeline chụp snapshot từ chính commit đang xét rồi so sánh commit đó với nó, không có issue nào được xem là mới.
+If the pipeline captures a snapshot from the very commit under evaluation and compares that commit against itself, no issue will ever be flagged as new.
 
-**Cách giảm rủi ro:** baseline phải đến từ mốc tham chiếu đã được phê duyệt, không tự động refresh để làm PR hiện tại xanh.
+**How to mitigate:** the baseline must come from an approved reference milestone, never auto-refreshed to make the current PR green.
 
-### 13.3. Nhánh tham chiếu sai
+### 13.3. Wrong Reference Branch
 
-New-code analysis có thể dùng sai merge base hoặc reference branch. Khi nhánh tham chiếu thay đổi, phạm vi code mới cũng có thể thay đổi.
+New-code analysis may use the wrong merge base or reference branch. When the reference branch shifts, the scope of new code shifts too.
 
-**Cách giảm rủi ro:** kiểm tra cấu hình trên PR mẫu, hiển thị mốc commit được so sánh và xác nhận nhánh chính được cập nhật đúng.
+**How to mitigate:** test configuration on sample PRs, display the exact commit being compared against, and ensure the main branch is properly updated.
 
-### 13.4. Fingerprint không ổn định
+### 13.4. Unstable Fingerprints
 
-Chỉ di chuyển một phương thức đã làm issue bị nhận là mới; hoặc fingerprint quá rộng khiến hai issue khác nhau bị gộp.
+Simply moving a method causes an existing issue to be flagged as new; or an overly broad fingerprint merges two distinct issues together.
 
-**Cách giảm rủi ro:** dùng định danh theo ngữ nghĩa của công cụ nếu có; kiểm tra chênh lệch sau refactor và nâng analyzer; không tự động chấp nhận mọi thay đổi fingerprint.
+**How to mitigate:** use the tool's semantic identifiers where available; inspect deltas after refactors and analyzer upgrades; do not blindly accept every fingerprint shift.
 
-### 13.5. Rule profile bị nới lỏng
+### 13.5. Relaxed Rule Profile
 
-Một PR sửa cấu hình để tắt rule hoặc giảm severity có thể khiến gate xanh mà chất lượng thực tế không cải thiện.
+A PR modifies config to disable a rule or lower severity, making the gate green while actual quality does not improve.
 
-**Cách giảm rủi ro:** bảo vệ file cấu hình chất lượng bằng review phù hợp; mọi thay đổi rule phải có lý do, phạm vi và đánh giá tác động.
+**How to mitigate:** protect quality configuration files with proper review; every rule change must state rationale, scope, and impact assessment.
 
-### 13.6. Exclusion quá rộng
+### 13.6. Overly Broad Exclusions
 
-Loại cả thư mục vì có một số generated files sẽ làm code sản phẩm trong thư mục đó không còn được kiểm tra.
+Excluding an entire directory because it contains some generated files leaves product code inside that directory unchecked.
 
-**Cách giảm rủi ro:** giới hạn exclusion theo đường dẫn chính xác hoặc source set; kiểm tra danh sách file được quét sau khi đổi cấu hình.
+**How to mitigate:** restrict exclusions to exact paths or source sets; inspect the list of scanned files after changing configuration.
 
-### 13.7. Chỉ gate theo số lượng
+### 13.7. Gating Solely on Counts
 
-Một issue nghiêm trọng mới có thể bị che bởi nhiều issue cũ được sửa, khiến tổng số không tăng.
+A critical new issue can be masked by several fixed old issues so the total count does not rise.
 
-**Cách giảm rủi ro:** so sánh từng issue hoặc dùng phân tích new-code; tách severity và loại vấn đề.
+**How to mitigate:** compare individual issues or use new-code analysis; separate by severity and issue category.
 
-### 13.8. Chấp nhận suppression không có chủ sở hữu
+### 13.8. Accepting Ownerless Suppressions
 
-Suppression tồn tại vĩnh viễn, không ai nhớ vì sao nó được thêm và issue mới có thể được gắn vào cùng phạm vi.
+Suppressions live forever, no one remembers why they were added, and new issues can slip under the same scope.
 
-**Cách giảm rủi ro:** fingerprint cụ thể, owner, lý do, ticket và hạn review; kiểm tra phạm vi suppression trong review.
+**How to mitigate:** specific fingerprint, owner, rationale, ticket, and review deadline; inspect suppression scope during code review.
 
-## 14. Phân biệt quality gate với các kiểm tra khác
+## 14. Distinguishing Quality Gates from Other Checks
 
-Quality gate không thay thế mọi hoạt động đảm bảo chất lượng. Nó **kết hợp kết quả từ nhiều bước** theo điều kiện quyết định.
+A quality gate does not replace other quality assurance activities. It **combines results from multiple steps** under decision criteria.
 
-| Cơ chế | Mục đích | Quan hệ với baseline |
+| Mechanism | Purpose | Relationship to Baseline |
 | --- | --- | --- |
-| **Formatter** | Thống nhất cách trình bày | Thường có thể áp dụng toàn bộ code khi format tự động; diff vẫn cần review nếu thay đổi lớn |
-| **Compiler/build** | Kiểm tra cú pháp, kiểu và đóng gói | Lỗi build mới phải chặn; baseline cảnh báo cũ không làm build sai trở nên hợp lệ |
-| **Unit/integration test** | Kiểm tra hành vi và tương tác | Không nên coi test lỗi hiện tại là nợ được phép bỏ qua nếu chúng là test bắt buộc của PR |
-| **Static analysis** | Tìm mẫu lỗi và rủi ro mã | Baseline có thể phân biệt issue cũ/mới theo fingerprint |
-| **Architecture test** | Bảo vệ chiều phụ thuộc và ranh giới | Có thể đặt điều kiện không tạo vi phạm mới |
-| **Dependency/security scan** | Phát hiện thư viện lỗi thời, lỗ hổng và license risk | Cần policy theo mức độ và khả năng khai thác; không tự động chấp nhận vulnerability nghiêm trọng vì cũ |
-| **Quality gate** | Tổng hợp điều kiện PASS/FAIL cho một giai đoạn | Kết hợp baseline, code mới, test và trạng thái scanner |
-| **Review con người** | Đánh giá ý định, hợp đồng và bối cảnh | Phân loại false positive, quyết định ngoại lệ và đánh giá rủi ro còn lại |
+| **Formatter** | Standardize code presentation | Can often be applied across the codebase automatically; large diffs still need review |
+| **Compiler/build** | Verify syntax, types, and packaging | New build errors must block; a baseline of old warnings does not make broken builds valid |
+| **Unit/integration tests** | Verify behavior and interactions | Existing failing tests should not be treated as ignorable debt if they are required PR tests |
+| **Static analysis** | Find bug patterns and code risks | Baselines can separate old vs. new issues by fingerprint |
+| **Architecture tests** | Protect dependency direction and boundaries | Can enforce that no new violations are introduced |
+| **Dependency/security scan** | Detect outdated libraries, vulnerabilities, and license risks | Requires policy by severity and exploitability; never auto-accept critical vulnerabilities just because they are old |
+| **Quality gate** | Aggregate PASS/FAIL conditions for a stage | Combines baseline, new code, tests, and scanner health |
+| **Human review** | Evaluate intent, contracts, and context | Triage false positives, decide exceptions, and assess remaining risks |
 
-Đặc biệt với **lỗ hổng bảo mật nghiêm trọng**, việc nó đã tồn tại trong baseline không làm giảm tác động. Baseline giúp ghi nhận lịch sử; tổ chức vẫn cần chính sách xử lý khẩn cấp và quyết định rủi ro rõ ràng. Không nên dùng “legacy” như lý do tự động cho phép triển khai thêm rủi ro nghiêm trọng.
+Especially for **critical security vulnerabilities**, having existed before the baseline does not reduce their impact. A baseline records history; the organization still needs urgent remediation policies and explicit risk decisions. Do not use "legacy" as an automatic reason to keep deploying critical risks.
 
-## 15. Quy trình xử lý một PR khi có issue mới
+## 15. Handling a PR When New Issues Appear
 
-Khi gate báo lỗi, tác giả và reviewer có thể thực hiện:
+When the gate reports errors, the author and reviewer can follow these steps:
 
-1. **Xác nhận báo cáo thuộc đúng commit.** Kiểm tra revision, nhánh tham chiếu, thời điểm quét và trạng thái scanner.
-2. **Mở issue cụ thể.** Đọc rule, vị trí, ngữ cảnh và đường dữ liệu; không chỉ nhìn số lượng.
-3. **Xác minh issue có thật.** Dựng tình huống, kiểm tra hợp đồng, test hoặc điều tra false positive.
-4. **Phân loại mức độ.** Bug, security, reliability, maintainability hay architecture; đánh giá tác động và confidence.
-5. **Chọn hành động.** Sửa, thiết kế lại, bổ sung test hoặc đề xuất ngoại lệ hẹp có owner và thời hạn nếu có cơ sở.
-6. **Quét lại đúng revision.** Xác nhận issue đã biến mất và không tạo vấn đề mới khác.
-7. **Cập nhật baseline nếu cần.** Chỉ sau khi có quyết định review; không thêm issue mới vào baseline để vượt gate.
-8. **Ghi lại bằng chứng.** Liên kết PR, ticket, kết quả test và lý do chấp nhận rủi ro.
+1. **Verify the report belongs to the exact commit.** Check revision, reference branch, scan timestamp, and scanner status.
+2. **Open the specific issue.** Read the rule, location, context, and data flow; do not look solely at counts.
+3. **Verify the issue is real.** Construct the scenario, check the contract, test, or investigate false positives.
+4. **Classify severity.** Bug, security, reliability, maintainability, or architecture; evaluate impact and confidence.
+5. **Choose an action.** Fix, redesign, add tests, or propose a narrow exception with an owner and expiration if justified.
+6. **Re-scan the exact revision.** Confirm the issue disappeared and no other new issue was introduced.
+7. **Update the baseline if needed.** Only after a review decision; never add a new issue to the baseline just to bypass the gate.
+8. **Record evidence.** Link the PR, ticket, test results, and rationale for risk acceptance.
 
-Nếu một issue bị báo lại do thay đổi fingerprint sau refactor, reviewer cần xác minh đó là **cùng vấn đề được di chuyển** hay một vấn đề mới. Không nên ép tác giả tắt rule để tránh xử lý một khác biệt nhận diện.
+If an issue is re-reported because its fingerprint changed after a refactor, the reviewer should verify whether it is **the same issue moved** or a brand-new violation. Do not force the author to disable the rule just to avoid handling an identification mismatch.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài tập 1 — tổng số không đổi
+### Exercise 1 — Unchanged Total Count
 
-Baseline có 80 issue. PR sửa 4 issue cũ và tạo 4 issue mới, trong đó có một issue bảo mật mức cao. Tổng vẫn là 80.
+The baseline has 80 issues. A PR fixes 4 old issues and introduces 4 new issues, including one high-severity security issue. The total remains 80.
 
-**Câu hỏi:** Gate chỉ kiểm tra tổng số có thể cho qua không? Nên kiểm tra theo cách nào?
+**Question:** Can a gate checking only total count let it pass? How should it check instead?
 
-**Gợi ý:** Có thể cho qua nếu điều kiện chỉ là tổng không tăng. Cần so sánh issue theo fingerprint và severity hoặc dùng new-code analysis; issue bảo mật mới phải được đánh giá theo policy riêng.
+**Hint:** It could pass if the condition is only that total count does not increase. Compare issues by fingerprint and severity or use new-code analysis; new security issues must be evaluated under their own policy.
 
-### Bài tập 2 — baseline mới tạo từ PR
+### Exercise 2 — Baseline Created from the PR
 
-Pipeline của nhóm chạy scanner trên commit PR, lưu kết quả thành baseline mới rồi so sánh chính kết quả đó. Gate luôn xanh.
+The team's pipeline runs the scanner on the PR commit, saves the result as the new baseline, and then compares that same result against itself. The gate is always green.
 
-**Câu hỏi:** Sai ở đâu? Mốc so sánh nên lấy từ đâu?
+**Question:** What is wrong? Where should the comparison reference come from?
 
-**Gợi ý:** Baseline không độc lập với thay đổi đang kiểm tra. Cần dùng snapshot đã được phê duyệt từ nhánh chính/release tham chiếu hoặc cấu hình new-code period có ý nghĩa.
+**Hint:** The baseline is not independent of the change being checked. Use an approved snapshot from the main branch/reference release or configure a meaningful new-code period.
 
-### Bài tập 3 — issue biến mất sau khi đổi tên
+### Exercise 3 — Issue Disappears After Renaming
 
-Một class được chuyển package và đổi tên. Issue cũ biến mất khỏi danh sách; một issue cùng rule xuất hiện ở vị trí mới.
+A class is moved to another package and renamed. The old issue vanishes from the list; an issue for the same rule appears at the new location.
 
-**Câu hỏi:** Có nên tự động coi issue cũ đã sửa và issue mới là nợ mới không?
+**Question:** Should the old issue automatically be considered fixed and the new one considered new debt?
 
-**Gợi ý:** Chưa đủ cơ sở. Kiểm tra fingerprint, ngữ cảnh logic và diff. Có thể chỉ là cùng issue được di chuyển; cũng có thể vi phạm mới. Cần phân loại có review.
+**Hint:** Insufficient basis. Inspect the fingerprint, logical context, and diff. It may simply be the same issue moved, or it could be a new violation. Triaging with review is required.
 
-### Bài tập 4 — scanner không hoàn tất
+### Exercise 4 — Incomplete Scanner Run
 
-Static analysis timeout ở module cuối cùng nhưng pipeline vẫn nhận báo cáo một phần và đánh dấu PASS vì không có issue mới được báo.
+Static analysis times out on the last module, yet the pipeline accepts the partial report and marks PASS because no new issues were reported.
 
-**Câu hỏi:** Kết quả có đáng tin không? Gate nên xử lý thế nào?
+**Question:** Is the result trustworthy? How should the gate handle it?
 
-**Gợi ý:** Không. Không có báo cáo đầy đủ nên trạng thái phải là failure/inconclusive theo policy. Cần chạy lại hoặc xử lý scanner; không diễn giải dữ liệu thiếu thành “không có lỗi”.
+**Hint:** No. Without a complete report, the status must be failure/inconclusive per policy. Re-run or fix the scanner; never interpret missing data as "no bugs."
 
-### Bài tập 5 — legacy vulnerability
+### Exercise 5 — Legacy Vulnerability
 
-Một dependency cũ có lỗ hổng nghiêm trọng đã tồn tại trước baseline. PR chỉ sửa tên biến và không thay dependency.
+An old dependency has a critical vulnerability that predates the baseline. A PR only renames a variable and does not touch dependencies.
 
-**Câu hỏi:** Có nên tự động cho qua vì issue đã cũ không?
+**Question:** Should it automatically pass because the issue is old?
 
-**Gợi ý:** Không thể kết luận chỉ dựa trên baseline. Cần áp dụng chính sách bảo mật, khả năng khai thác, mức phơi nhiễm và biện pháp giảm thiểu; baseline không phải miễn trừ rủi ro.
+**Hint:** You cannot conclude that based solely on the baseline. Apply security policy, exploitability, exposure, and mitigation controls; a baseline is not a risk exemption.
 
-## 17. Checklist trước khi bật gate
+## 17. Pre-Activation Gate Checklist
 
-- **Mốc tham chiếu rõ ràng:** commit/branch/release nào được dùng làm baseline?
-- **Scanner đáng tin cậy:** công cụ, phiên bản, rule profile và phạm vi quét đã được cố định chưa?
-- **Báo cáo đầy đủ:** CI có phát hiện timeout, lỗi import, thiếu module hoặc report stale không?
-- **So sánh đúng issue:** có fingerprint hoặc new-code mechanism đủ tin cậy không?
-- **Gate theo rủi ro:** rule nào bắt buộc không có issue mới; rule nào cần review thủ công?
-- **Baseline được review:** issue nghiêm trọng đã được phân loại, có owner và kế hoạch chưa?
-- **Ngoại lệ có giới hạn:** mỗi suppression có lý do, phạm vi, người phụ trách và ngày review không?
-- **Không refresh tự động:** PR không thể tự đưa issue mới vào baseline để làm gate xanh?
-- **Có test cấu hình gate:** PR có issue mới bị chặn; PR sửa issue cũ được ghi nhận; scanner lỗi không báo PASS?
-- **Có kế hoạch giảm nợ:** dashboard theo dõi issue cũ, issue đã sửa và tuổi tồn đọng?
+- **Clear reference milestone:** which commit/branch/release serves as the baseline?
+- **Reliable scanner:** are the tool, version, rule profile, and scan scope pinned?
+- **Complete reporting:** does CI detect timeouts, import errors, missing modules, or stale reports?
+- **Accurate issue comparison:** is there a reliable fingerprint or new-code mechanism?
+- **Risk-based gating:** which rules must have zero new issues; which require manual review?
+- **Reviewed baseline:** have critical issues been triaged, with owners and plans?
+- **Bounded exceptions:** does every suppression have a rationale, scope, owner, and review date?
+- **No automatic refresh:** can a PR add new issues to the baseline on its own to make the gate green?
+- **Tested gate configuration:** is a PR with a new issue blocked; is a PR fixing an old issue recognized; does a failing scanner avoid reporting PASS?
+- **Debt-reduction plan:** does a dashboard track existing issues, fixed issues, and backlog age?
 
-Một đợt triển khai thận trọng có thể chạy gate ở chế độ **report-only** trong thời gian ngắn để kiểm tra cấu hình, nhưng phải có thời điểm chuyển sang enforce và người chịu trách nhiệm. Nếu report-only kéo dài vô thời hạn, nhóm sẽ quen với cảnh báo mà không có hành động.
+A cautious rollout may run the gate in **report-only** mode briefly to verify configuration, but there must be a scheduled transition to enforcement and a designated owner. If report-only lasts indefinitely, the team becomes desensitized to warnings without taking action.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Baseline giúp ngăn lỗi mới mà không bắt repository phải giải quyết toàn bộ nợ cũ trong một lần.** Hãy ghi nhận hiện trạng tại mốc được review, nhận diện issue bằng fingerprint hoặc cơ chế new-code đáng tin cậy, đặt gate theo mức độ rủi ro và giữ scanner chạy đầy đủ trên đúng commit. Vấn đề cũ vẫn phải hiển thị, có owner và kế hoạch; vấn đề mới không được tự động nhập vào baseline để làm CI xanh. Khi mỗi PR không làm tăng vi phạm mới và baseline được thu hẹp có chủ đích, chất lượng có thể **cải thiện liên tục mà không làm gián đoạn việc phát triển**.
+**Baselines prevent new bugs without forcing a repository to resolve all legacy debt at once.** Record the current state at a reviewed milestone, identify issues via reliable fingerprints or new-code mechanisms, gate by risk level, and keep the scanner running completely on the exact commit. Old issues must remain visible with owners and plans; new issues must never be auto-merged into the baseline just to make CI green. When each PR adds no new violations and the baseline shrinks deliberately, quality can **improve continuously without halting development**.

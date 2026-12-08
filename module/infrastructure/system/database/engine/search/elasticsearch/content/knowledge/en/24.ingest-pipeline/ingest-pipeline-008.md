@@ -1,29 +1,29 @@
-# Simulate API và kiểm thử pipeline bằng dữ liệu mẫu
+# Simulate API and Testing Pipelines with Sample Data
 
-## 1. Vì sao cần mô phỏng ingest pipeline?
+## 1. Why simulate ingest pipelines?
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, Elasticsearch hỗ trợ lập chỉ mục document, tìm kiếm toàn văn, Query DSL, relevance scoring, aggregation, vector search và tích hợp Java hoặc Spring Data Elasticsearch. Ingest pipeline là một phần của luồng tiếp nhận dữ liệu: nó biến đổi document trước khi document được ghi vào index.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, Elasticsearch supports document indexing, full-text search, Query DSL, relevance scoring, aggregations, vector search, and Java or Spring Data Elasticsearch integration. Ingest pipelines are part of the ingestion flow: they transform documents before documents are written to an index.
 
-Một pipeline có thể gồm nhiều processor như `set`, `rename`, `remove`, `convert`, `date`, `grok`, `script`, `geoip`, `enrich` hoặc `inference`. Các processor chạy theo thứ tự khai báo. Chỉ cần một processor xử lý sai field hoặc định dạng đầu vào, document có thể bị từ chối, bị thiếu dữ liệu hoặc được index với cấu trúc không mong muốn.
+A pipeline can contain multiple processors such as `set`, `rename`, `remove`, `convert`, `date`, `grok`, `script`, `geoip`, `enrich`, or `inference`. Processors execute in their declared order. Even a single processor targeting the wrong field or expecting the wrong input format can cause documents to be rejected, lose data, or be indexed with unintended structures.
 
-Nếu thử trực tiếp bằng cách ghi document vào index production, việc phát hiện lỗi có thể quá muộn. **Simulate API** cho phép chạy pipeline với dữ liệu mẫu và xem document sau khi biến đổi mà không index document mô phỏng vào Elasticsearch. Khi bật chế độ verbose, response còn cho biết kết quả sau từng processor.
+If you test directly by writing documents to a production index, discovering errors may be too late. The **Simulate API** lets you run a pipeline against sample data and inspect the transformed documents without indexing simulated documents into Elasticsearch. When verbose mode is enabled, the response also reports the output after each individual processor.
 
-Bài học này tập trung vào thiết kế bộ dữ liệu thử, mô phỏng pipeline trước khi triển khai, đọc kết quả từng bước, kiểm thử lỗi và xác nhận hành vi của pipeline gắn với index.
+This lesson focuses on designing test datasets, simulating pipelines prior to deployment, reading step-by-step results, testing error paths, and validating the behavior of pipelines attached to indices.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt simulate một pipeline đã lưu và simulate định nghĩa pipeline inline.
-2. Gửi nhiều document mẫu trong một request.
-3. Dùng `verbose=true` để kiểm tra đầu ra sau từng processor.
-4. Kiểm tra trường hợp thành công, thiếu field, sai định dạng và lỗi processor.
-5. Kiểm thử `ignore_failure`, processor-level `on_failure` và pipeline-level `on_failure`.
-6. Phân biệt `/_ingest/pipeline/{id}/_simulate` với API mô phỏng ingest ở cấp index.
-7. Thiết kế bộ test có expected output và kiểm thử hồi quy.
-8. Biết những gì simulate API xác nhận và những gì vẫn cần kiểm thử bằng index thử nghiệm.
+1. Distinguish simulating a stored pipeline from simulating an inline pipeline definition.
+2. Submit multiple sample documents in a single request.
+3. Use `verbose=true` to inspect the output after each processor.
+4. Test success cases, missing fields, invalid formats, and processor errors.
+5. Test `ignore_failure`, processor-level `on_failure`, and pipeline-level `on_failure`.
+6. Distinguish `/_ingest/pipeline/{id}/_simulate` from the index-level ingest simulation API.
+7. Design test suites with expected outputs and regression tests.
+8. Know what the simulate API confirms and what still requires testing against a test index.
 
-## 2. Simulate API hoạt động như thế nào?
+## 2. How does the Simulate API work?
 
-### 2.1. Mô phỏng pipeline đã lưu
+### 2.1. Simulating a stored pipeline
 
 Endpoint:
 
@@ -31,7 +31,7 @@ Endpoint:
 POST /_ingest/pipeline/{pipeline_id}/_simulate
 ```
 
-Ví dụ:
+Example:
 
 ```http
 POST /_ingest/pipeline/orders-normalize-v1/_simulate
@@ -49,13 +49,13 @@ POST /_ingest/pipeline/orders-normalize-v1/_simulate
 }
 ```
 
-Elasticsearch tải định nghĩa pipeline có ID `orders-normalize-v1`, chạy pipeline đó trên từng document trong mảng `docs` và trả kết quả mô phỏng.
+Elasticsearch loads the pipeline definition with ID `orders-normalize-v1`, executes it on each document in the `docs` array, and returns the simulated results.
 
-`_index` và `_id` là metadata tùy chọn trong mỗi phần tử document. `_source` là nội dung đầu vào bắt buộc. ID phải duy nhất trong cùng index khi được cung cấp.
+`_index` and `_id` are optional metadata in each document item. `_source` is the required input body. IDs must be unique within the same index when provided.
 
-### 2.2. Mô phỏng định nghĩa pipeline inline
+### 2.2. Simulating an inline pipeline definition
 
-Không cần lưu pipeline trước. Có thể gửi định nghĩa pipeline ngay trong request:
+There is no need to save the pipeline beforehand. You can send the pipeline definition directly inside the request:
 
 ```http
 POST /_ingest/pipeline/_simulate
@@ -88,32 +88,32 @@ POST /_ingest/pipeline/_simulate
 }
 ```
 
-Inline simulation phù hợp khi đang thiết kế hoặc sửa processor. Có thể thay đổi định nghĩa pipeline và chạy lại nhanh mà không tạo hay cập nhật pipeline dùng chung trong cluster.
+Inline simulation fits well when designing or modifying processors. You can adjust the pipeline definition and rerun quickly without creating or overwriting shared pipelines in the cluster.
 
-Nếu request vừa có pipeline ID trên URL vừa có định nghĩa `pipeline` trong body, API sử dụng pipeline được chỉ định trên URL. Để tránh nhầm lẫn, chọn một cách khai báo trong mỗi request.
+If a request specifies both a pipeline ID in the URL and an inline `pipeline` definition in the body, the API uses the pipeline specified in the URL. To avoid confusion, choose one way per request.
 
-### 2.3. Simulate không index document
+### 2.3. Simulate does not index documents
 
-`_simulate` chạy các processor trên document mẫu và trả document đã biến đổi. Nó không ghi các document mẫu thành dữ liệu index. Vì vậy:
+`_simulate` executes processors on sample documents and returns the transformed documents. It does not persist sample documents as indexed data. Therefore:
 
-- Có thể thử nhiều biến thể input mà không tạo document rác trong index.
-- Có thể quan sát field được thêm, đổi tên, chuyển kiểu hoặc xóa.
-- Có thể kiểm tra nhánh `on_failure` và lỗi của processor.
-- Có thể chạy lại cùng bộ input sau khi chỉnh pipeline.
+- You can test many input variations without creating junk documents in an index.
+- You can observe fields being added, renamed, type-converted, or removed.
+- You can verify `on_failure` branches and processor errors.
+- You can re-run the same input set after editing the pipeline.
 
-Simulate không phải bằng chứng rằng toàn bộ quá trình indexing production chắc chắn thành công. Mapping validation, ingest node capacity, quyền truy cập tài nguyên phụ thuộc deployment và các hành vi gắn với index cần được kiểm tra bổ sung bằng API phù hợp hoặc index thử nghiệm.
+Simulate does not prove that the entire production indexing path will succeed. Mapping validation, ingest node capacity, deployment-dependent resource permissions, and index-bound behaviors must still be checked with appropriate APIs or a test index.
 
-### 2.4. Quyền gọi API
+### 2.4. API permissions
 
-Tài liệu API hiện hành yêu cầu cluster privilege `read_pipeline` cho Simulate a pipeline API. Người dùng cần quyền phù hợp để đọc pipeline đã lưu; việc tạo/cập nhật pipeline cần quyền quản trị pipeline tương ứng.
+Current API documentation requires the `read_pipeline` cluster privilege for the Simulate a pipeline API. Users need appropriate permissions to read stored pipelines; creating or updating pipelines requires corresponding pipeline management privileges.
 
-Không cấp quyền quản trị pipeline cho tài khoản chỉ cần gửi document hoặc chạy tìm kiếm. Nên tách quyền phát triển pipeline, vận hành pipeline và quyền ingest dữ liệu.
+Do not grant pipeline management privileges to accounts that only need to ingest documents or run searches. Separate pipeline development, pipeline operations, and data ingestion privileges.
 
-## 3. Verbose mode: xem kết quả sau từng processor
+## 3. Verbose mode: inspecting results after each processor
 
-### 3.1. Bật verbose
+### 3.1. Enabling verbose mode
 
-Thêm query parameter `verbose=true`:
+Add the `verbose=true` query parameter:
 
 ```http
 POST /_ingest/pipeline/orders-normalize-v1/_simulate?verbose=true
@@ -129,15 +129,15 @@ POST /_ingest/pipeline/orders-normalize-v1/_simulate?verbose=true
 }
 ```
 
-Mặc định `verbose` là `false`. Khi bật `true`, response bổ sung `processor_results` cho mỗi document, bao gồm trạng thái và document sau từng processor. Điều này giúp xác định processor nào đã tạo ra giá trị sai hoặc bắt đầu gây lỗi.
+By default, `verbose` is `false`. When set to `true`, the response includes `processor_results` for each document, detailing the status and document after every processor. This helps identify which processor produced an incorrect value or triggered an error.
 
-Verbose làm response lớn hơn vì có thể chứa nhiều bản sao trung gian của document. Chỉ bật khi debug hoặc xây dựng test fixture; với batch lớn, hãy chia nhỏ để dễ đọc và tránh payload không cần thiết.
+Verbose mode enlarges the response because it can hold multiple intermediate copies of the document. Enable it only when debugging or building test fixtures; for large batches, split requests into smaller chunks for readability and to avoid oversized payloads.
 
-### 3.2. Cấu trúc response
+### 3.2. Response structure
 
-Response thông thường có mảng `docs`. Mỗi phần tử mô tả một document được mô phỏng. Khi verbose bật, có thêm `processor_results`.
+A normal response contains a `docs` array, where each element describes one simulated document. With verbose enabled, `processor_results` is also included.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```json
 {
@@ -169,23 +169,23 @@ Ví dụ rút gọn:
 }
 ```
 
-Đây là response minh họa đã lược bỏ metadata phụ. Cấu trúc chi tiết và nội dung `doc` có thể khác theo phiên bản, processor và trạng thái xử lý.
+This is an illustrative response with auxiliary metadata omitted. Detailed structure and `doc` content may differ by version, processor, and processing state.
 
-Các status thường gặp trong processor results:
+Common statuses in `processor_results`:
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `success` | Processor chạy thành công. |
-| `error` | Processor gặp lỗi không được xử lý/khôi phục. |
-| `error_ignored` | Lỗi được bỏ qua theo cấu hình xử lý lỗi. |
-| `skipped` | Processor không chạy, ví dụ do điều kiện `if` không thỏa hoặc nhánh trước đó. |
-| `dropped` | Document bị loại khỏi luồng bởi processor `drop`. |
+| `success` | Processor executed successfully. |
+| `error` | Processor encountered an unhandled/unrecovered error. |
+| `error_ignored` | Error was ignored per error-handling configuration. |
+| `skipped` | Processor did not run, e.g. because an `if` condition failed or due to a preceding branch. |
+| `dropped` | Document was discarded from the flow by a `drop` processor. |
 
-Ngoài `processor_type`, kết quả có thể có `tag` nếu processor được gắn tag. Tag hữu ích khi một pipeline có nhiều processor cùng loại.
+In addition to `processor_type`, results can include `tag` if the processor was tagged. Tags are helpful when a pipeline contains multiple processors of the same type.
 
-### 3.3. Dùng tag để xác định processor
+### 3.3. Using tags to identify processors
 
-Khi pipeline có nhiều `set`, `rename` hoặc `script`, hãy gắn tag có ý nghĩa:
+When a pipeline has multiple `set`, `rename`, or `script` processors, assign meaningful tags:
 
 ```json
 {
@@ -208,73 +208,73 @@ Khi pipeline có nhiều `set`, `rename` hoặc `script`, hãy gắn tag có ý 
 }
 ```
 
-Tag không thay đổi dữ liệu đầu ra; nó giúp nhận diện processor trong log, response verbose và thông báo lỗi.
+Tags do not change output data; they help identify processors in logs, verbose responses, and error messages.
 
-### 3.4. Đọc kết quả theo thứ tự pipeline
+### 3.4. Reading results in pipeline order
 
-Khi verbose bật, kiểm tra tuần tự:
+With verbose enabled, check sequentially:
 
-1. Document đầu vào có đúng cấu trúc không?
-2. Processor đầu tiên có tạo field hoặc sửa giá trị đúng không?
-3. Processor kế tiếp có nhận đúng output của bước trước không?
-4. Field bị rename/remove có còn được processor sau tham chiếu không?
-5. Khi một processor lỗi, các processor sau có bị bỏ qua hay pipeline chuyển sang `on_failure`?
-6. Document cuối cùng có đúng contract mà index/application mong đợi không?
+1. Does the input document have the right structure?
+2. Did the first processor create fields or modify values properly?
+3. Did the next processor receive the expected output from the prior step?
+4. Are renamed or removed fields still referenced by later processors?
+5. When a processor fails, are subsequent processors skipped or does the pipeline transition to `on_failure`?
+6. Does the final document conform to the contract expected by the index and application?
 
-Không chỉ nhìn `_source` cuối cùng. Hai processor có thể tạo cùng kết quả cuối nhưng một bước trung gian vẫn có thể sai hoặc làm tăng chi phí xử lý.
+Do not look solely at the final `_source`. Two processors might produce the same final output while an intermediate step still behaves wrongly or adds unnecessary cost.
 
-## 4. Thiết kế bộ dữ liệu mẫu có chủ đích
+## 4. Designing purposeful sample datasets
 
-### 4.1. Một document mẫu chưa đủ
+### 4.1. One sample document is not enough
 
-Pipeline nhận dữ liệu từ nhiều producer thường gặp các biến thể:
+Pipelines receiving data from multiple producers often encounter variations:
 
-- Field có mặt và đúng kiểu.
-- Field là chuỗi nhưng đích cần số hoặc ngày.
-- Field tùy chọn bị thiếu hoặc có giá trị `null`.
-- Field có chuỗi rỗng hoặc khoảng trắng.
-- Timestamp dùng định dạng khác nhau.
-- Object lồng nhau không tồn tại.
-- Dữ liệu sai định dạng hoặc ngoài miền hợp lệ.
-- Document đã qua một pipeline trước đó và có thể được xử lý lặp lại.
+- Fields present with expected types.
+- Fields sent as strings while the target requires numbers or dates.
+- Optional fields missing or set to `null`.
+- Fields containing empty strings or whitespace.
+- Timestamps using different formats.
+- Missing nested objects.
+- Malformed or out-of-range data.
+- Documents that passed through a prior pipeline and may be processed repeatedly.
 
-Nếu chỉ mô phỏng một document lý tưởng, test sẽ không phát hiện được lỗi ở các trường hợp biên.
+If you only simulate a single ideal document, tests will miss edge-case bugs.
 
-### 4.2. Ma trận test đề xuất
+### 4.2. Recommended test matrix
 
-| Case | Dữ liệu đầu vào | Kỳ vọng |
+| Case | Input data | Expectation |
 | --- | --- | --- |
-| Happy path | Đủ field, đúng định dạng | Tất cả processor chạy thành công, output đúng schema. |
-| Optional field missing | Thiếu email hoặc ghi chú | Pipeline vẫn chạy nếu field được khai báo tùy chọn. |
-| Empty value | Chuỗi rỗng hoặc chỉ có khoảng trắng | Chuẩn hóa hoặc từ chối theo quy tắc nghiệp vụ. |
-| Type conversion | Số được gửi dưới dạng chuỗi | Chuyển kiểu thành công hoặc ghi nhận lỗi rõ ràng. |
-| Invalid date | Ngày sai định dạng | Kích hoạt xử lý lỗi đã thiết kế. |
-| Missing required field | Thiếu order ID hoặc amount | Dừng, cách ly hoặc gắn trạng thái lỗi theo yêu cầu. |
-| Unexpected nested shape | `customer` là chuỗi thay vì object | Không để processor truy cập nested field sai cấu trúc. |
-| Repeated input | Document được gửi lại | Kiểm tra pipeline có tạo field trùng hoặc biến đổi không idempotent. |
-| Large input | Mảng/chuỗi lớn | Kiểm tra giới hạn payload, processor và thời gian xử lý. |
+| Happy path | All fields present, valid formats | All processors succeed, output matches schema. |
+| Optional field missing | Missing email or notes | Pipeline still runs if the field is declared optional. |
+| Empty value | Empty string or whitespace only | Normalized or rejected per business rules. |
+| Type conversion | Numbers sent as strings | Type conversion succeeds or records a clear error. |
+| Invalid date | Malformed date string | Triggers the designed error handling. |
+| Missing required field | Missing order ID or amount | Halts, quarantines, or marks error status as required. |
+| Unexpected nested shape | `customer` is a string instead of an object | Prevent processors from accessing nested fields on wrong structure. |
+| Repeated input | Document resubmitted | Check whether pipeline duplicates fields or makes non-idempotent edits. |
+| Large input | Large arrays/strings | Check payload, processor limits, and processing time. |
 
-Mỗi case nên có ID, input JSON, expected output hoặc expected failure, và lý do nghiệp vụ. Bộ test này có thể được lưu cùng source code ứng dụng hoặc hệ thống CI.
+Each case should have an ID, input JSON, expected output or expected failure, and business rationale. This test suite can live alongside application source code or inside a CI pipeline.
 
-## 5. Thực hành: mô phỏng pipeline chuẩn hóa đơn hàng
+## 5. Hands-on: simulating an order normalization pipeline
 
-### 5.1. Xác định contract đầu vào và đầu ra
+### 5.1. Defining input and output contracts
 
-Giả sử hệ thống nhận order từ partner API. Input có thể chứa:
+Suppose the system receives orders from a partner API. Inputs may include:
 
-| Field đầu vào | Quy tắc |
+| Input field | Rule |
 | --- | --- |
-| `order_id` | Bắt buộc, giữ nguyên. |
-| `customer.email` | Tùy chọn; chuyển thành `customer_email` chữ thường. |
-| `amount` | Bắt buộc; chuyển thành số `double`. |
-| `created_at` | Bắt buộc; parse theo ISO 8601 và đưa vào `@timestamp`. |
-| `raw_payload` | Chỉ phục vụ debug lúc nhận dữ liệu; xóa sau khi xử lý thành công. |
+| `order_id` | Required, kept as-is. |
+| `customer.email` | Optional; moved to lowercase `customer_email`. |
+| `amount` | Required; converted to `double`. |
+| `created_at` | Required; parsed as ISO 8601 into `@timestamp`. |
+| `raw_payload` | Used only for reception debugging; removed after successful processing. |
 
-Pipeline cũng đánh dấu nguồn ingest và loại event. Nếu processor lỗi, pipeline-level `on_failure` sẽ ghi lại processor gây lỗi và thông báo lỗi để có thể điều tra.
+The pipeline also marks the ingest source and event type. If a processor fails, pipeline-level `on_failure` records the failing processor and error message for investigation.
 
-### 5.2. Tạo pipeline inline để thử trước
+### 5.2. Creating an inline pipeline to test first
 
-Gửi định nghĩa pipeline cùng bộ dữ liệu mẫu trong một request:
+Send the pipeline definition along with sample data in one request:
 
 ```http
 POST /_ingest/pipeline/_simulate?verbose=true
@@ -406,18 +406,18 @@ POST /_ingest/pipeline/_simulate?verbose=true
 }
 ```
 
-Request chứa bốn document:
+The request contains four documents:
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| `order-001` | Đầy đủ, email viết hoa, amount là chuỗi số | Email chuyển chữ thường; amount thành số; timestamp được parse; `raw_payload` bị xóa. |
-| `order-002` | Thiếu email tùy chọn, amount là số | Pipeline vẫn thành công; không phát sinh email giả. |
-| `order-003` | Amount không thể chuyển sang double | Processor convert lỗi; pipeline-level `on_failure` ghi thông tin lỗi. |
-| `order-004` | Timestamp sai định dạng | Date processor lỗi; pipeline-level `on_failure` ghi thông tin lỗi. |
+| `order-001` | Complete, uppercase email, numeric string amount | Email lowercased; amount numeric; timestamp parsed; `raw_payload` deleted. |
+| `order-002` | Optional email missing, numeric amount | Pipeline succeeds; no fake email generated. |
+| `order-003` | Amount cannot convert to double | `convert` processor fails; pipeline-level `on_failure` records error details. |
+| `order-004` | Malformed timestamp | `date` processor fails; pipeline-level `on_failure` records error details. |
 
-### 5.3. Đọc output dự kiến
+### 5.3. Reading expected outputs
 
-Với `order-001`, document cuối cần có các thay đổi:
+For `order-001`, the final document should reflect these changes:
 
 ```json
 {
@@ -435,26 +435,26 @@ Với `order-001`, document cuối cần có các thay đổi:
 }
 ```
 
-Định dạng hiển thị timestamp cụ thể có thể khác theo processor và phiên bản. Điều cần kiểm tra là giá trị thời gian được parse đúng thời điểm và timezone, không phải so khớp một chuỗi output tùy ý.
+Specific timestamp formatting can vary across processors and versions. What matters is verifying that the timestamp parsed to the exact instant and timezone, rather than matching an arbitrary string format.
 
-Với `order-002`, pipeline không tạo `customer_email` vì field nguồn không tồn tại và `rename`/`lowercase` đã được cấu hình `ignore_missing: true`. `amount` vẫn phải có kiểu số.
+For `order-002`, the pipeline does not create `customer_email` because the source field does not exist and `rename`/`lowercase` have `ignore_missing: true`. `amount` must remain numeric.
 
-Với `order-003` hoặc `order-004`, processor lỗi khiến các processor tiếp theo trong nhánh chính không tiếp tục. Pipeline-level `on_failure` được chạy để thêm `ingest.pipeline_error` và `ingest.failed_processor`. Document không nên được xem là hợp lệ chỉ vì API trả response mô phỏng; ứng dụng cần quyết định cách cách ly hoặc xử lý lại.
+For `order-003` or `order-004`, a failing processor prevents subsequent processors in the main branch from continuing. Pipeline-level `on_failure` runs to add `ingest.pipeline_error` and `ingest.failed_processor`. A document should not be assumed valid merely because the API returned a simulated response; the application must decide how to quarantine or reprocess it.
 
-### 5.4. Tìm lỗi bằng processor_results
+### 5.4. Pinpointing errors with processor_results
 
-Vì request đã bật `verbose=true`, kiểm tra `processor_results` riêng cho từng document:
+Because the request enabled `verbose=true`, inspect `processor_results` individually per document:
 
-- `order-001`: các processor chính phải có status thành công.
-- `order-002`: processor `rename` và `lowercase` có thể được đánh dấu bỏ qua vì field không tồn tại; các processor còn lại phải chạy.
-- `order-003`: xem tag `normalize-amount` và error của `convert`.
-- `order-004`: xem tag `parse-order-time` và error của `date`.
+- `order-001`: main processors must have success status.
+- `order-002`: `rename` and `lowercase` may be marked skipped because the field does not exist; remaining processors must run.
+- `order-003`: inspect tag `normalize-amount` and the error on `convert`.
+- `order-004`: inspect tag `parse-order-time` and the error on `date`.
 
-Đừng dựa vào thứ tự document trong response nếu ứng dụng đã thay đổi bộ input. Dùng `_id` để đối chiếu kết quả với test case.
+Do not rely on document array ordering in the response if the application alters the input set. Match results to test cases using `_id`.
 
-### 5.5. Lưu pipeline sau khi kết quả đạt yêu cầu
+### 5.5. Storing the pipeline once output meets requirements
 
-Sau khi inline simulation đạt expected output, lưu cùng định nghĩa bằng API create/update pipeline:
+After inline simulation achieves expected outputs, save the same definition using the create/update pipeline API:
 
 ```http
 PUT /_ingest/pipeline/orders-normalize-v1
@@ -537,7 +537,7 @@ PUT /_ingest/pipeline/orders-normalize-v1
 }
 ```
 
-Sau khi lưu, đọc lại định nghĩa và mô phỏng pipeline theo ID:
+Once saved, retrieve the definition and simulate the pipeline by ID:
 
 ```http
 GET /_ingest/pipeline/orders-normalize-v1
@@ -561,25 +561,25 @@ POST /_ingest/pipeline/orders-normalize-v1/_simulate?verbose=true
 }
 ```
 
-Đây là bước xác nhận pipeline đã lưu có cùng hành vi với định nghĩa inline. Khi pipeline đã được lưu, những thay đổi source phải được review và kiểm thử lại trước khi client tiếp tục gửi dữ liệu.
+This confirms the stored pipeline behaves identically to the inline definition. Once stored, any subsequent source changes must be reviewed and retested before clients continue sending data.
 
-## 6. Kiểm thử lỗi: ignore_failure và on_failure
+## 6. Testing errors: ignore_failure and on_failure
 
-### 6.1. Phân biệt ba cách xử lý lỗi
+### 6.1. Distinguishing three error-handling approaches
 
-Processor có thể thất bại do field không tồn tại, sai kiểu, dữ liệu không parse được, dependency bên ngoài lỗi hoặc điều kiện nghiệp vụ không được đáp ứng. Elasticsearch cung cấp nhiều cách điều khiển:
+Processors can fail due to missing fields, wrong types, unparseable data, external dependency failures, or unmet business conditions. Elasticsearch offers several control options:
 
-| Cơ chế | Hành vi | Khi phù hợp |
+| Mechanism | Behavior | When suitable |
 | --- | --- | --- |
-| `ignore_failure: true` | Bỏ qua lỗi của processor và tiếp tục pipeline; không tự ghi lại nguyên nhân cho document. | Lỗi có thể chấp nhận và field thật sự tùy chọn. |
-| Processor-level `on_failure` | Chạy danh sách processor xử lý lỗi ngay tại processor đó; nếu xử lý thành công, pipeline có thể tiếp tục với processor kế tiếp trong luồng chính. | Cần fallback hoặc gắn cờ lỗi cho riêng một bước. |
-| Pipeline-level `on_failure` | Chạy khi processor trong pipeline lỗi và không được xử lý ở cấp processor; pipeline chính dừng tại lỗi, chuyển sang nhánh xử lý chung. | Cần chuẩn hóa việc ghi lỗi, cách ly hoặc đánh dấu document thất bại. |
+| `ignore_failure: true` | Ignores processor errors and continues the pipeline; does not automatically record the cause on the document. | Errors are acceptable and the field is truly optional. |
+| Processor-level `on_failure` | Runs an error-handling processor list right at that processor; if handling succeeds, the pipeline can continue with the next processor in the main flow. | Need a fallback or per-step error flag. |
+| Pipeline-level `on_failure` | Runs when a processor fails without local handling; main pipeline stops at the error and transfers to a shared handler branch. | Need standardized error recording, quarantine, or marking the document failed. |
 
-Không dùng `ignore_failure` cho field bắt buộc như order ID, amount hoặc timestamp nếu việc bỏ qua sẽ tạo document sai nghiệp vụ. Một document được index không có nghĩa là dữ liệu của nó hợp lệ.
+Do not use `ignore_failure` for required fields such as order ID, amount, or timestamp if skipping creates business-invalid documents. An indexed document does not imply valid data.
 
 ### 6.2. Processor-level on_failure
 
-Ví dụ date processor ghi cờ lỗi riêng và xóa field nguồn không hợp lệ:
+Example `date` processor recording its own error flag and removing the invalid source field:
 
 ```json
 {
@@ -614,13 +614,13 @@ Ví dụ date processor ghi cờ lỗi riêng và xóa field nguồn không hợ
 }
 ```
 
-Khi date processor không parse được event_time, các processor trong on_failure được chạy. Nếu nhánh này thành công, processor tiếp theo của pipeline chính tiếp tục. Nếu nhánh on_failure cũng lỗi, lỗi đó có thể lan ra ngoài và pipeline-level handler hoặc caller phải xử lý.
+When the `date` processor fails to parse `event_time`, the processors in `on_failure` run. If that branch succeeds, the next processor of the main pipeline continues. If the `on_failure` branch also errors, that error can propagate outward to the pipeline-level handler or caller.
 
-Hãy mô phỏng cả ba trường hợp: ngày hợp lệ, ngày không hợp lệ và thiếu field. Nếu thiếu field được phép, thêm ignore_missing: true vào processor date; nếu thiếu field là lỗi nghiệp vụ, giữ strict behavior và kiểm thử nhánh lỗi.
+Simulate all three cases: valid date, invalid date, and missing field. If missing fields are allowed, add `ignore_missing: true` to the `date` processor; if missing fields are a business error, preserve strict behavior and test the error branch.
 
 ### 6.3. Pipeline-level on_failure
 
-Pipeline-level on_failure nằm cùng cấp với processors trong định nghĩa pipeline. Ví dụ:
+Pipeline-level `on_failure` sits at the same level as `processors` in the pipeline definition. Example:
 
 ```json
 {
@@ -666,11 +666,11 @@ Pipeline-level on_failure nằm cùng cấp với processors trong định nghĩ
 }
 ```
 
-Metadata _ingest.on_failure_processor_type, _ingest.on_failure_processor_tag, _ingest.on_failure_message và _ingest.on_failure_pipeline có thể được dùng trong nhánh lỗi để ghi nhận nguồn gốc. Chỉ lưu các thông tin cần thiết; không đưa secret hoặc dữ liệu nhạy cảm vào error message nếu không có chính sách bảo vệ phù hợp.
+Metadata `_ingest.on_failure_processor_type`, `_ingest.on_failure_processor_tag`, `_ingest.on_failure_message`, and `_ingest.on_failure_pipeline` can be used inside the error branch to record origin details. Store only necessary details; do not expose secrets or sensitive data in error messages without proper safeguards.
 
-### 6.4. Dùng if để bỏ qua processor theo điều kiện
+### 6.4. Using if to skip processors conditionally
 
-Processor có thể có điều kiện if bằng Painless:
+Processors can use a Painless `if` condition:
 
 ```json
 {
@@ -682,32 +682,32 @@ Processor có thể có điều kiện if bằng Painless:
 }
 ```
 
-Khi điều kiện không thỏa, processor được bỏ qua. Dùng verbose để phân biệt processor bị skip với processor chạy thành công nhưng không làm thay đổi document.
+When the condition is false, the processor is skipped. Use verbose mode to distinguish a skipped processor from a processor that ran successfully without altering the document.
 
-Điều kiện phải an toàn với field có thể thiếu hoặc sai kiểu. Không truy cập ctx.customer.email trước khi xác nhận customer tồn tại và là object/map.
+Conditions must be safe against missing or mistyped fields. Never access `ctx.customer.email` before verifying `customer` exists and is an object/map.
 
-## 7. Simulate pipeline và simulate ingest ở cấp index
+## 7. Pipeline simulation vs. index-level ingest simulation
 
-### 7.1. Hai API giải quyết hai phạm vi khác nhau
+### 7.1. Two APIs solving two different scopes
 
-Elasticsearch có hai API dễ nhầm:
+Elasticsearch has two APIs that are easy to confuse:
 
-| API | Mục tiêu | Phạm vi |
+| API | Purpose | Scope |
 | --- | --- | --- |
-| `POST /_ingest/pipeline/{id}/_simulate` | Chạy một pipeline cụ thể với document mẫu | Pipeline ID hoặc pipeline inline; verbose có thể xem kết quả từng processor. |
-| `POST /_ingest/{index}/_simulate` | Mô phỏng ingest vào một index | Chạy default/final pipeline gắn với index, xét reroute và các pipeline tiếp theo theo luồng mô phỏng; không ghi document. |
+| `POST /_ingest/pipeline/{id}/_simulate` | Run one specific pipeline on sample documents | Pipeline ID or inline pipeline; verbose mode inspects per-processor output. |
+| `POST /_ingest/{index}/_simulate` | Simulate ingestion into an index | Runs default/final pipelines bound to the index, follows reroutes and subsequent pipelines along the simulated flow; does not write documents. |
 
-API thứ hai hữu ích khi cần kiểm tra cấu hình index template, default pipeline hoặc final pipeline và hành vi reroute. Nó không phải endpoint thay thế cho pipeline _simulate trong mọi phiên bản.
+The second API is useful for checking index templates, default or final pipelines, and reroute behavior. It is not a drop-in replacement for pipeline `_simulate` across all versions.
 
-API này có query parameter `pipeline` để chỉ định pipeline thay cho default pipeline của index trong lần mô phỏng. Nếu cần kiểm tra đúng cấu hình mặc định của index, không truyền tham số override này.
+This API accepts a `pipeline` query parameter to specify a pipeline instead of the index's default pipeline for that simulation. When testing the index's default configuration, omit this override parameter.
 
-### 7.2. Điều kiện phiên bản của simulate ingest API
+### 7.2. Version status of the simulate ingest API
 
-API mô phỏng ingest ở cấp index được giới thiệu trong Elasticsearch 8.12. Tài liệu theo phiên bản 8 mô tả tính năng này ở trạng thái technical preview; tài liệu hiện hành có thể vẫn đánh dấu experimental tùy phiên bản. Hãy kiểm tra trạng thái hỗ trợ trong tài liệu đúng với cluster đang chạy trước khi phụ thuộc vào API này trong quy trình production.
+The index-level ingest simulation API was introduced in Elasticsearch 8.12. Version 8 documentation describes this feature as technical preview; current documentation may still mark it experimental depending on the version. Check the support status in your exact cluster version's documentation before depending on this API in production workflows.
 
-### 7.3. Ví dụ mô phỏng default và final pipeline của index
+### 7.3. Example simulating an index's default and final pipelines
 
-Giả sử index orders-simulate-test đã có default/final pipeline trong index settings hoặc được chọn từ template. Có thể gửi:
+Suppose `orders-simulate-test` already has default/final pipelines configured in index settings or applied via a template. You can send:
 
 ```http
 POST /_ingest/orders-simulate-test/_simulate
@@ -733,35 +733,35 @@ POST /_ingest/orders-simulate-test/_simulate
 }
 ```
 
-Response trả document sau các pipeline được chạy, danh sách executed_pipelines và thông tin lỗi nếu có. Với reroute processor, API mô phỏng có thể đi theo index đích và các pipeline liên quan như luồng ingest thật, nhưng vẫn không index document.
+The response returns documents after executed pipelines, an `executed_pipelines` list, and any error details. With a `reroute` processor, the simulation API can follow into the destination index and its attached pipelines just like real ingestion, without indexing documents.
 
-### 7.4. Mapping validation và giới hạn của mô phỏng
+### 7.4. Mapping validation and simulation limitations
 
-Simulate ingest cấp index có thể phản ánh thêm mapping và một số lỗi xảy ra ở giai đoạn indexing, tùy phiên bản và API options. Dù vậy, cần phân biệt:
+Index-level ingest simulation can additionally reflect mappings and certain indexing-stage errors, depending on version and API options. Even so, distinguish:
 
-- Pipeline simulation kiểm tra logic processor và document transformation.
-- Index-level simulation giúp kiểm tra đường ingest gắn với index, pipeline và mapping theo khả năng API của version.
-- Index thử nghiệm xác nhận hành vi thực tế khi document được ghi, refresh, search và aggregation.
+- Pipeline simulation tests processor logic and document transformations.
+- Index-level simulation helps test the ingest path bound to an index, pipelines, and mappings within the version's API capabilities.
+- A test index verifies real behavior when documents are written, refreshed, searched, and aggregated.
 
-Với thay đổi ảnh hưởng mapping, data stream, routing, alias hoặc template, nên có bước integration test trên index dùng riêng. Không dùng một lần _simulate để thay thế mọi kiểm thử end-to-end.
+For changes affecting mappings, data streams, routing, aliases, or templates, include integration tests on a dedicated test index. Never use a single `_simulate` call to replace full end-to-end testing.
 
-## 8. Đối chiếu pipeline với mapping trên index thử nghiệm
+## 8. Cross-checking pipelines against mappings on a test index
 
-### 8.1. Vì sao cần kiểm tra cả mapping?
+### 8.1. Why verify mappings too?
 
-Pipeline simulation kiểm tra việc processor biến đổi document. Nhưng một document sau biến đổi vẫn có thể bị từ chối khi index vì:
+Pipeline simulation tests how processors transform documents. Yet a transformed document can still be rejected during indexing because:
 
-- Giá trị không phù hợp mapping của field.
-- Field mới không được phép do `dynamic: strict`.
-- Kiểu dữ liệu xung đột với mapping đã tồn tại.
-- Timestamp hoặc số vẫn ở dạng chuỗi sai định dạng.
-- Kích thước field vượt giới hạn hoặc có lỗi ở bước indexing.
+- Values are incompatible with the field's mapping.
+- New fields are disallowed by `dynamic: strict`.
+- Data types conflict with existing mappings.
+- Timestamps or numbers remain malformed strings.
+- Field sizes exceed limits or indexing-step errors occur.
 
-Vì vậy, khi pipeline đã đạt kết quả mong đợi, hãy kiểm tra tiếp trên index thử nghiệm có mapping tương tự production.
+Therefore, once a pipeline yields expected simulation results, verify it further on a test index with production-like mappings.
 
-### 8.2. Tạo final pipeline để đánh dấu bước cuối
+### 8.2. Creating a final pipeline to mark the last step
 
-Ví dụ final pipeline thêm cờ sau khi default pipeline chuẩn hóa document:
+Example final pipeline setting a flag after the default pipeline normalizes the document:
 
 ```http
 PUT /_ingest/pipeline/orders-final-audit-v1
@@ -779,7 +779,7 @@ PUT /_ingest/pipeline/orders-final-audit-v1
 }
 ```
 
-### 8.3. Tạo index thử nghiệm với default và final pipeline
+### 8.3. Creating a test index with default and final pipelines
 
 ```http
 PUT /orders-lab-sim-008
@@ -841,11 +841,11 @@ PUT /orders-lab-sim-008
 }
 ```
 
-Index này dùng mapping nghiêm ngặt để phát hiện field ngoài schema. Các object lồng nhau customer, event và ingest được khai báo rõ. Trong môi trường học tập, tạo index chỉ khi tên chưa tồn tại; nếu đã tồn tại, chọn tên khác.
+This index uses strict mapping to catch out-of-schema fields. Nested objects `customer`, `event`, and `ingest` are declared explicitly. In a learning environment, create the index only if the name does not already exist; if it does, pick another name.
 
-### 8.4. Mô phỏng đường ingest của index
+### 8.4. Simulating the index's ingest path
 
-API index-level simulation chạy pipeline mặc định và pipeline cuối của index:
+The index-level simulation API runs the index's default and final pipelines:
 
 ```http
 POST /_ingest/orders-lab-sim-008/_simulate
@@ -866,19 +866,19 @@ POST /_ingest/orders-lab-sim-008/_simulate
 }
 ```
 
-Kiểm tra response:
+Inspect the response:
 
-- `executed_pipelines` phải liệt kê default pipeline và final pipeline theo thứ tự đã chạy.
-- `customer_email` phải ở dạng chữ thường.
-- `amount` phải là số.
-- `@timestamp` phải được tạo.
-- `ingest.final_processed` phải là `true`.
+- `executed_pipelines` must list the default pipeline and final pipeline in execution order.
+- `customer_email` must be lowercase.
+- `amount` must be numeric.
+- `@timestamp` must be generated.
+- `ingest.final_processed` must be `true`.
 
-Nếu API index-level simulation chưa được hỗ trợ hoặc chưa ổn định trên version đang dùng, dùng pipeline `_simulate` để test processor và index thử nghiệm để kiểm tra mapping/default/final pipeline.
+If the index-level simulation API is unsupported or unstable on your version, use pipeline `_simulate` to test processors and a test index to validate mappings and default/final pipelines.
 
-### 8.5. Index document thật vào index lab
+### 8.5. Indexing a real document into the lab index
 
-Sau khi mô phỏng đạt yêu cầu, ghi một document thành công vào index lab:
+After simulation meets requirements, write a valid document into the lab index:
 
 ```http
 PUT /orders-lab-sim-008/_doc/order-201?refresh=wait_for
@@ -892,17 +892,17 @@ PUT /orders-lab-sim-008/_doc/order-201?refresh=wait_for
 }
 ```
 
-Do index có `index.default_pipeline` và `index.final_pipeline`, không cần chỉ định query parameter pipeline trong request. Đọc document đã index:
+Because the index configures `index.default_pipeline` and `index.final_pipeline`, there is no need to specify the `pipeline` query parameter in the request. Read the indexed document:
 
 ```http
 GET /orders-lab-sim-008/_doc/order-201
 ```
 
-So sánh `_source` thực tế với kết quả simulate. Đây là bước xác nhận end-to-end rằng pipeline và mapping phối hợp đúng.
+Compare the actual `_source` against the simulated result. This serves as end-to-end verification that the pipelines and mappings work together properly.
 
-### 8.6. Kiểm tra mapping rejection sau pipeline
+### 8.6. Verifying post-pipeline mapping rejection
 
-Thử một document có amount sai định dạng:
+Try a document with an invalid `amount` format:
 
 ```http
 PUT /orders-lab-sim-008/_doc/order-invalid?refresh=wait_for
@@ -913,160 +913,160 @@ PUT /orders-lab-sim-008/_doc/order-invalid?refresh=wait_for
 }
 ```
 
-Default pipeline ghi thông tin lỗi ở pipeline-level `on_failure`, nhưng giá trị amount gốc vẫn không phải số. Với mapping `double`, indexing có thể bị từ chối. Đây là ví dụ cho thấy pipeline-level error handling không tự biến dữ liệu không hợp lệ thành dữ liệu hợp lệ.
+The default pipeline records error details in pipeline-level `on_failure`, yet the original `amount` value remains non-numeric. With a `double` mapping, indexing can be rejected. This demonstrates that pipeline-level error handling does not magically turn invalid data into valid data.
 
-Trong hệ thống thật, cần quyết định rõ một trong các hướng: từ chối request, ghi sang dead-letter index/queue, hoặc giữ document lỗi ở vùng quarantine với schema phù hợp. Không nên để document sai âm thầm đi vào index phục vụ truy vấn nghiệp vụ.
+In a real system, explicitly decide on one approach: reject the request, write to a dead-letter index/queue, or keep failed documents in a quarantine area with an appropriate schema. Never let invalid data quietly enter indices serving business queries.
 
-## 9. Biến simulate thành regression test
+## 9. Turning simulate into regression tests
 
-### 9.1. Quản lý fixture và expected output
+### 9.1. Managing fixtures and expected outputs
 
-Lưu bộ document mẫu thành fixture có version cùng pipeline. Mỗi fixture nên có:
+Store sample document sets as fixtures versioned alongside the pipeline. Each fixture should contain:
 
-- ID test case và mô tả tình huống.
+- Test case ID and scenario description.
 - Input `_source`.
-- Expected output hoặc expected error.
-- Processor/tag được kỳ vọng chạy hoặc bị skip.
-- Điều kiện version/deployment nếu pipeline dùng processor phụ thuộc môi trường.
+- Expected output or expected error.
+- Processors/tags expected to run or be skipped.
+- Version/deployment conditions if the pipeline relies on environment-dependent processors.
 
-Khi sửa pipeline, chạy lại toàn bộ fixture thay vì chỉ chạy case vừa gây lỗi. Một thay đổi nhỏ như rename field có thể ảnh hưởng nhiều processor phía sau.
+When editing a pipeline, rerun the entire fixture suite rather than only the case that just failed. A small change such as renaming a field can break multiple downstream processors.
 
-### 9.2. Kiểm tra theo nhiều tầng
+### 9.2. Multi-layer verification
 
-| Tầng kiểm tra | API/cách làm | Điều cần xác nhận |
+| Verification tier | API / method | What to confirm |
 | --- | --- | --- |
-| Processor | Inline `/_simulate?verbose=true` | Field thay đổi đúng sau từng bước. |
-| Pipeline đã lưu | `/{id}/_simulate?verbose=true` | Pipeline trong cluster giống bản đã kiểm thử. |
-| Index ingest path | `/_ingest/{index}/_simulate` khi version hỗ trợ | Default/final pipeline, reroute và mapping behavior. |
-| End-to-end | Index thử nghiệm + GET/Search | Document thực tế được ghi đúng mapping và có thể truy vấn. |
-| Regression | Chạy fixture sau mỗi thay đổi | Không làm hỏng case đã hoạt động. |
+| Processor | Inline `/_simulate?verbose=true` | Fields transform properly after each step. |
+| Stored pipeline | `/{id}/_simulate?verbose=true` | Pipeline in the cluster matches the tested version. |
+| Index ingest path | `/_ingest/{index}/_simulate` when supported by version | Default/final pipelines, reroutes, and mapping behavior. |
+| End-to-end | Test index + GET/Search | Actual documents conform to mappings and are queryable. |
+| Regression | Run fixtures after every change | Previously passing cases do not regress. |
 
-### 9.3. So sánh output có kiểm soát
+### 9.3. Controlled output comparison
 
-Khi so sánh expected output:
+When comparing expected outputs:
 
-- So sánh field nghiệp vụ và kiểu dữ liệu.
-- Chuẩn hóa timestamp về cùng timezone/precision nếu processor tạo format khác nhau.
-- Bỏ qua metadata sinh tự động không thuộc contract.
-- Kiểm tra field đã bị xóa thật sự, không chỉ có giá trị rỗng.
-- Với negative case, xác nhận đúng processor/tag gây lỗi và đúng nhánh `on_failure`.
-- Không chỉ kiểm tra HTTP status; đọc nội dung từng document trong response.
+- Compare business fields and data types.
+- Normalize timestamps to the same timezone/precision if processors emit different formatting.
+- Ignore auto-generated metadata outside the contract.
+- Verify fields were truly removed, not merely set to empty values.
+- For negative cases, verify the exact failing processor/tag and the expected `on_failure` branch.
+- Never check HTTP status alone; inspect every document in the response body.
 
-### 9.4. Test tính idempotent
+### 9.4. Testing idempotence
 
-Nếu hệ thống có thể gửi lại cùng event, hãy kiểm tra pipeline có thể chạy lặp mà không làm dữ liệu biến dạng:
+If the system might resubmit the same event, verify that the pipeline can run repeatedly without distorting data:
 
-- `set` có ghi đè field do upstream cung cấp hay không.
-- `rename` có xử lý khi field nguồn đã bị rename ở lần trước không.
-- `append` có thêm phần tử trùng khi chạy lại không.
-- `split` hoặc `foreach` có tạo cấu trúc lồng nhau không mong muốn không.
-- `date` có parse lại được giá trị đã chuẩn hóa không.
-- `remove` có an toàn khi field đã bị xóa không.
+- Does `set` overwrite fields provided upstream?
+- Does `rename` handle cases where the source field was already renamed in an earlier pass?
+- Does `append` add duplicate elements on rerun?
+- Do `split` or `foreach` create unintended nested structures?
+- Can `date` re-parse an already-normalized value?
+- Is `remove` safe when the field has already been deleted?
 
-Idempotence phụ thuộc processor và thiết kế logic. Không giả định mọi pipeline đều an toàn khi chạy lại cùng document.
+Idempotence depends on processors and logic design. Do not assume every pipeline is safe when rerun on the same document.
 
-### 9.5. Dùng nhiều document trong một request
+### 9.5. Submitting multiple documents in one request
 
-Simulate API nhận mảng `docs`, nên có thể gom các fixture để giảm số request. Tuy nhiên:
+The Simulate API accepts a `docs` array, allowing you to batch fixtures to reduce request overhead. However:
 
-- Giữ số lượng document và kích thước payload ở mức dễ đọc, dễ debug.
-- Dùng `_id` khác nhau để đối chiếu kết quả.
-- Tách bộ test theo nhóm chức năng khi một pipeline có quá nhiều processor.
-- Với processor phụ thuộc external service hoặc inference, kiểm soát số request và chi phí model.
-- Khi một fixture lỗi, dùng verbose hoặc chạy riêng fixture đó để khoanh vùng.
+- Keep document counts and payload sizes readable and easy to debug.
+- Assign distinct `_id` values to match results back to cases.
+- Group test suites by functional area when a pipeline has many processors.
+- For processors relying on external services or inference, control request volume and model costs.
+- When a fixture fails, enable verbose mode or run that fixture in isolation to narrow down the issue.
 
-Không dùng một batch cực lớn như load test hiệu năng. Simulate chủ yếu phục vụ kiểm thử logic; benchmark throughput cần workload và môi trường riêng.
+Do not use huge batches as performance load tests. Simulate is primarily for logic testing; throughput benchmarking requires realistic workloads and dedicated environments.
 
-## 12. Troubleshooting khi simulate
+## 12. Troubleshooting simulate
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| API báo pipeline không tồn tại | Sai ID hoặc pipeline chưa được lưu | Dùng GET pipeline để kiểm tra ID; hoặc gửi định nghĩa inline trong body. |
-| Inline simulation báo thiếu pipeline | Thiếu trường `pipeline` hoặc `docs` | Kiểm tra body có định nghĩa pipeline và mảng docs. |
-| Response không có processor_results | Chưa bật verbose | Thêm query parameter `verbose=true`. |
-| Processor bị skipped | Điều kiện if không thỏa hoặc field tùy chọn không tồn tại | Kiểm tra input và điều kiện; phân biệt skip với success. |
-| Processor bị error | Sai kiểu, thiếu field bắt buộc hoặc format không hợp lệ | Dùng tag và verbose để tìm đúng bước; sửa fixture hoặc processor. |
-| Pipeline dừng trước processor cuối | Processor lỗi và không có handler phù hợp | Kiểm tra processor-level/pipeline-level on_failure và vị trí lỗi. |
-| Output thiếu field sau rename | Field nguồn không tồn tại hoặc tên đích sai | Xác minh cấu trúc nested và target_field; kiểm tra ignore_missing. |
-| Output có field lỗi nhưng không index được | Pipeline đã ghi lỗi nhưng mapping vẫn không chấp nhận giá trị gốc | Tách quarantine hoặc sửa dữ liệu; error handler không tự đổi kiểu dữ liệu sai. |
-| Index-level simulate báo API không hỗ trợ | Cluster version cũ hoặc endpoint còn experimental | Kiểm tra version và trạng thái hỗ trợ; dùng pipeline simulate cùng index thử nghiệm. |
-| Simulate chậm | Batch lớn, script nặng, enrich/inference hoặc dependency chậm | Giảm batch, tách test theo nhóm và đo processor tốn thời gian. |
-| Output khác với index thực tế | Mapping, default/final pipeline, template hoặc reroute chưa được kiểm tra cùng đường đi | Dùng index-level simulate nếu hỗ trợ và integration test trên index lab. |
-| Chạy lại pipeline làm dữ liệu đổi thêm | Processor không idempotent như append, split hoặc script cộng dồn | Thiết kế điều kiện chạy, reset field hoặc logic chống lặp. |
+| API reports pipeline does not exist | Wrong ID or pipeline not saved yet | Use GET pipeline to check the ID, or pass the definition inline in the body. |
+| Inline simulation reports missing pipeline | Missing `pipeline` or `docs` field | Ensure request body includes the pipeline definition and `docs` array. |
+| Response lacks `processor_results` | Verbose mode not enabled | Add the `verbose=true` query parameter. |
+| Processor marked `skipped` | `if` condition failed or optional field missing | Inspect input and conditions; distinguish skip from success. |
+| Processor marked `error` | Wrong type, missing required field, or invalid format | Use tags and verbose mode to find the exact step; fix fixture or processor. |
+| Pipeline stops before final processor | Processor failed without an appropriate handler | Inspect processor-level/pipeline-level `on_failure` and the failure point. |
+| Output missing field after `rename` | Source field absent or wrong target name | Verify nested structure and `target_field`; check `ignore_missing`. |
+| Output has error field yet fails indexing | Pipeline recorded error but mapping rejects original value | Route to quarantine or fix data; error handlers do not fix mistyped fields. |
+| Index-level simulate reports unsupported API | Older cluster version or experimental endpoint | Check version and support status; use pipeline simulate plus a test index. |
+| Simulate is slow | Large batch, heavy script, enrich/inference, or slow dependencies | Reduce batch size, split test groups, and profile slow processors. |
+| Output differs from real indexing | Mapping, default/final pipeline, template, or reroute was not tested end-to-end | Use index-level simulate if supported and integration test on a lab index. |
+| Rerunning pipeline alters data further | Non-idempotent processors like `append`, `split`, or accumulating scripts | Add guard conditions, reset fields, or write idempotent logic. |
 
-### 12.1. Kiểm tra dependency của processor
+### 12.1. Checking processor dependencies
 
-Simulate không ghi document vào index, nhưng các processor vẫn được thực thi. Một số processor có thể đọc dữ liệu enrich, gọi inference endpoint, sử dụng model hoặc tiêu thụ tài nguyên ingest node. Vì vậy:
+Simulate does not write documents to an index, yet processors still execute. Some processors read enrich data, call inference endpoints, invoke models, or consume ingest node resources. Therefore:
 
-- Dùng endpoint/model và dữ liệu test phù hợp với môi trường thử nghiệm.
-- Không gửi hàng loạt fixture lớn vào model inference chỉ để kiểm tra logic đơn giản.
-- Đảm bảo enrich policy và dữ liệu tham chiếu đã được tạo/cập nhật nếu processor cần chúng.
-- Kiểm tra plugin processor có mặt trên các node cần thiết.
-- Không xem simulate là thao tác hoàn toàn miễn phí chỉ vì nó không lưu document.
+- Use endpoints, models, and test data suited to your test environment.
+- Do not send massive fixture batches to inference models just to verify simple logic.
+- Ensure enrich policies and reference data have been created/refreshed if processors need them.
+- Verify processor plugins exist on all necessary nodes.
+- Never treat simulate as completely cost-free merely because it does not store documents.
 
-### 12.2. Dùng error_trace khi cần thêm chi tiết
+### 12.2. Using error_trace for extra detail
 
-Khi cần stack trace cho lỗi, một số API hỗ trợ query parameter `error_trace=true`. Chỉ bật khi điều tra vì response có thể dài và chứa thông tin nội bộ. Không đưa stack trace đầy đủ vào log hoặc error message trả cho người dùng cuối nếu không cần thiết.
+When stack traces are needed for errors, some APIs support the `error_trace=true` query parameter. Enable it only during investigation because responses can be long and expose internal details. Do not log full stack traces or return them in error messages to end users unnecessarily.
 
-## 13. Checklist trước khi release pipeline
+## 13. Pre-release pipeline checklist
 
-### Thiết kế và input contract
+### Design and input contract
 
-1. Đã định nghĩa field bắt buộc, tùy chọn và kiểu dữ liệu chưa?
-2. Đã có fixture cho happy path, missing field, null, empty string và malformed input chưa?
-3. Đã kiểm tra nested object có thể thiếu hoặc sai kiểu chưa?
-4. Đã kiểm tra timezone, date format và numeric conversion chưa?
-5. Có giới hạn kích thước document, array và chuỗi đầu vào không?
+1. Are required fields, optional fields, and data types defined?
+2. Are fixtures present for happy paths, missing fields, `null`, empty strings, and malformed inputs?
+3. Are missing or mistyped nested objects tested?
+4. Are timezones, date formats, and numeric conversions verified?
+5. Are limits set on document sizes, arrays, and input strings?
 
-### Processor và lỗi
+### Processors and errors
 
-1. Processor có chạy đúng thứ tự và đúng field path không?
-2. Processor có tag dễ nhận diện khi debug không?
-3. `ignore_failure` có chỉ dùng cho lỗi thật sự có thể bỏ qua không?
-4. Processor-level `on_failure` có fallback đúng và cho pipeline tiếp tục như mong muốn không?
-5. Pipeline-level `on_failure` có ghi đủ loại lỗi và processor gây lỗi không?
-6. Document lỗi có bị cách ly hoặc từ chối theo đúng nghiệp vụ không?
-7. Processor nào có thể drop, reroute hoặc gọi pipeline khác đã được kiểm tra chưa?
+1. Do processors execute in the proper order and target the right field paths?
+2. Do processors have tags easy to identify when debugging?
+3. Is `ignore_failure` restricted strictly to genuinely ignorable errors?
+4. Does processor-level `on_failure` provide valid fallbacks and allow the pipeline to continue as expected?
+5. Does pipeline-level `on_failure` record sufficient error types and failing processors?
+6. Are failed documents quarantined or rejected per business rules?
+7. Have processors that can `drop`, `reroute`, or call other pipelines been verified?
 
-### Simulate và mapping
+### Simulate and mappings
 
-1. Đã thử inline pipeline trước khi lưu chưa?
-2. Đã bật verbose và kiểm tra processor_results chưa?
-3. Đã chạy lại cùng fixture với pipeline đã lưu chưa?
-4. Đã kiểm tra default/final pipeline và reroute khi cần chưa?
-5. Mapping của index đích có chấp nhận toàn bộ output không?
-6. Đã có integration test trên index dùng riêng chưa?
+1. Was the inline pipeline tested before storing?
+2. Was verbose mode enabled and `processor_results` inspected?
+3. Were the same fixtures re-run against the stored pipeline?
+4. Were default/final pipelines and reroutes tested where needed?
+5. Does the target index mapping accept the entire output?
+6. Has an integration test been run on a dedicated index?
 
-### Vận hành và regression
+### Operations and regression
 
-1. Fixture và expected output có được version cùng pipeline không?
-2. Có regression test sau mỗi thay đổi không?
-3. Đã kiểm tra idempotence khi retry hoặc replay event chưa?
-4. Đã đo chi phí processor nặng như enrich, inference và script chưa?
-5. Có theo dõi lỗi ingest, throughput và thời gian xử lý sau release không?
-6. Có kế hoạch rollback pipeline hoặc quay lại phiên bản trước không?
+1. Are fixtures and expected outputs versioned alongside pipelines?
+2. Are regression tests run after every change?
+3. Has idempotence been checked for retries or event replays?
+4. Have costs of heavy processors like `enrich`, `inference`, and `script` been measured?
+5. Are ingest errors, throughput, and processing times monitored post-release?
+6. Is there a plan to roll back pipelines or revert to an earlier version?
 
-## 14. Bài tập củng cố
+## 14. Reinforcement exercises
 
-1. **Inline simulation:** tạo pipeline gồm set, rename và convert; mô phỏng ba document trong cùng một request.
-2. **Verbose:** bật verbose, gắn tag cho từng processor và xác định output sau mỗi bước.
-3. **Optional field:** thử document thiếu email và document có email null; so sánh ignore_missing với điều kiện if.
-4. **Type error:** gửi amount không phải số. Quan sát processor_results và viết expected failure.
-5. **Date parsing:** thử timestamp ISO8601, timestamp có offset và chuỗi sai định dạng. Kiểm tra thời điểm UTC sau parse.
-6. **Processor-level on_failure:** tạo date processor ghi cờ lỗi và cho processor sau tiếp tục. Xác nhận status trong verbose response.
-7. **Pipeline-level on_failure:** tạo pipeline có convert bắt buộc và handler ghi failed_processor/error_message. Giải thích vì sao processor sau không chạy.
-8. **Stored pipeline:** lưu pipeline sau inline simulation, rồi gọi simulate bằng pipeline ID. So sánh output.
-9. **Index simulation:** nếu version hỗ trợ, tạo index có default/final pipeline và kiểm tra executed_pipelines.
-10. **Mapping validation:** mô phỏng document sau pipeline rồi index vào mapping strict. Xác định lỗi nào thuộc pipeline và lỗi nào thuộc mapping.
-11. **Idempotence:** chạy cùng fixture hai lần với append, rename và remove. Đánh giá processor nào cần bảo vệ chống chạy lặp.
-12. **Regression:** xây dựng bộ fixture 5–10 document và quy trình chạy lại sau mỗi lần cập nhật pipeline.
+1. **Inline simulation:** build a pipeline with `set`, `rename`, and `convert`; simulate three documents in a single request.
+2. **Verbose:** enable verbose mode, tag each processor, and inspect the output after every step.
+3. **Optional field:** test a document missing `email` and a document with `email: null`; compare `ignore_missing` with `if` conditions.
+4. **Type error:** send a non-numeric `amount`. Inspect `processor_results` and write an expected failure test.
+5. **Date parsing:** test ISO8601 timestamps, timestamps with offsets, and malformed strings. Verify the UTC instant after parsing.
+6. **Processor-level on_failure:** build a `date` processor that sets an error flag and allows subsequent processors to continue. Confirm status in the verbose response.
+7. **Pipeline-level on_failure:** build a pipeline with a required `convert` and a handler recording `failed_processor`/`error_message`. Explain why subsequent processors do not run.
+8. **Stored pipeline:** save the pipeline after inline simulation, then run simulate by pipeline ID. Compare outputs.
+9. **Index simulation:** if supported by your version, create an index with default/final pipelines and inspect `executed_pipelines`.
+10. **Mapping validation:** simulate a document through a pipeline and then index it under `strict` mapping. Identify which errors belong to the pipeline and which belong to the mapping.
+11. **Idempotence:** run the same fixture twice with `append`, `rename`, and `remove`. Evaluate which processors need protection against repeated execution.
+12. **Regression:** build a 5–10 document fixture suite and a workflow to re-run it after every pipeline update.
 
-**Tiêu chí hoàn thành:** người học có thể mô phỏng pipeline inline và pipeline đã lưu, đọc verbose processor_results, kiểm thử nhiều input và nhánh lỗi, phân biệt pipeline simulation với index-level simulation, đồng thời xác nhận output bằng mapping và index thử nghiệm.
+**Completion criteria:** learners can simulate inline and stored pipelines, interpret verbose `processor_results`, test diverse inputs and failure branches, distinguish pipeline simulation from index-level simulation, and validate outputs against mappings and test indices.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official references
 
 - [Elastic — Simulate a pipeline API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-ingest-simulate)
-- [Elastic — Simulate data ingestion API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-simulate-ingest)
+- [Elastic — Simulate data ingestion API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-simulate-ingest)
 - [Elastic — Ingest pipelines](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/ingest-pipelines)
 - [Elastic — Error handling in ingest pipelines](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/error-handling)
 - [Elastic — Create or update a pipeline API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-ingest-put-pipeline)
@@ -1074,4 +1074,4 @@ Khi cần stack trace cho lỗi, một số API hỗ trợ query parameter `erro
 - [Elastic — Reroute processor](https://www.elastic.co/docs/reference/ingest-processor/reroute-processor)
 - [Elastic — Troubleshoot ingest pipelines](https://www.elastic.co/docs/troubleshoot/elasticsearch/troubleshoot-ingest-pipelines)
 
-Simulate API đã ổn định từ các phiên bản Elasticsearch cũ; index-level simulate ingest có điều kiện phiên bản và trạng thái hỗ trợ riêng. Hãy kiểm tra tài liệu đúng version, dùng fixture có expected output, kiểm tra mapping của index đích và chạy integration test trước khi release pipeline.
+The Simulate API has been stable since earlier Elasticsearch versions; index-level simulate ingest has version-specific conditions and support status. Always consult documentation for your exact version, maintain fixtures with expected outputs, validate target index mappings, and run integration tests before releasing pipelines.

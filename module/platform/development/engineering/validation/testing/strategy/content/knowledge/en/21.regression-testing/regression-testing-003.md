@@ -1,271 +1,271 @@
-# Xây bộ smoke, hồi quy cốt lõi và hồi quy mở rộng
+# Building Smoke, Core Regression, and Extended Regression Suites
 
-Trong chiến lược kiểm thử `VALIDATION_TESTING_STRATEGY`, kiểm thử hồi quy (regression testing) giúp xác nhận rằng một thay đổi mới không làm hỏng hành vi đã hoạt động trước đó. Khi sản phẩm phát triển, số lượng chức năng, luồng nghiệp vụ, tích hợp và cấu hình tăng lên. Chạy toàn bộ kiểm thử sau mọi thay đổi có thể tốn nhiều thời gian và tài nguyên; chỉ chạy một vài test gần với phần code vừa sửa lại có thể bỏ sót tác động lan truyền. Vì vậy, nhóm cần tổ chức bộ kiểm thử thành các lớp có mục tiêu và phạm vi khác nhau: **smoke**, **hồi quy cốt lõi** và **hồi quy mở rộng**.
+Within the `VALIDATION_TESTING_STRATEGY` testing strategy, regression testing confirms that a new change does not break previously working behavior. As a product grows, the number of features, business flows, integrations, and configurations increases. Running all tests after every change can consume excessive time and resources; running only a few tests close to edited code can miss cascading impacts. Therefore, teams need to organize test suites into layers with distinct objectives and scopes: **smoke**, **core regression**, and **extended regression**.
 
-Ba lớp này tạo thành một chiến lược phản hồi theo mức độ ưu tiên. Smoke kiểm tra nhanh xem bản build hoặc môi trường có đủ điều kiện để tiếp tục kiểm thử hay không. Hồi quy cốt lõi kiểm tra các hành trình và quy tắc có rủi ro hoặc giá trị nghiệp vụ cao. Hồi quy mở rộng bao phủ rộng hơn các chức năng, biến thể, tích hợp và thuộc tính chất lượng để tăng độ tin cậy trước những mốc phát hành quan trọng. Việc phân lớp giúp nhóm chọn đúng tập test theo thay đổi, rủi ro và thời gian phản hồi cần thiết.
+These three layers form a priority-based feedback strategy. Smoke quickly checks whether a build or environment is healthy enough to continue testing. Core regression verifies high-risk or high-business-value journeys and rules. Extended regression covers broader features, variants, integrations, and quality attributes to increase confidence before key release milestones. Tiering helps teams select the right test set based on the change, risk, and required feedback time.
 
-## 1. Kiểm thử hồi quy và lý do cần phân tầng
+## 1. Regression Testing and the Rationale for Tiering
 
-Kiểm thử hồi quy là hoạt động chạy lại các kiểm tra đã có sau khi phần mềm thay đổi để phát hiện hành vi cũ bị ảnh hưởng ngoài dự kiến. Thay đổi có thể là sửa lỗi, bổ sung tính năng, tái cấu trúc, nâng cấp thư viện, thay đổi cấu hình, schema dữ liệu, hạ tầng hoặc dịch vụ phụ thuộc.
+Regression testing is the activity of re-running existing checks after software changes to detect unintended impacts on existing behavior. Changes can include bug fixes, new features, refactoring, library upgrades, configuration changes, data schemas, infrastructure, or dependent services.
 
-Hồi quy cần thiết vì phần mềm có nhiều quan hệ phụ thuộc. Một thay đổi trong tính giá có thể ảnh hưởng giỏ hàng, thanh toán, hóa đơn và báo cáo. Một thay đổi trong xác thực có thể ảnh hưởng đăng nhập, API, quyền quản trị và tác vụ nền. Lỗi có thể xuất hiện ở thành phần không nằm trong phạm vi code vừa sửa.
+Regression is necessary because software has many dependencies. A change in pricing can affect the cart, payment, invoices, and reports. A change in authentication can affect login, APIs, admin permissions, and background jobs. Defects can appear in components outside the scope of recently edited code.
 
-Nếu chỉ chạy một bộ test rất nhỏ, nhóm có thể bỏ sót lỗi lan truyền. Nếu luôn chạy toàn bộ bộ test lớn, thời gian phản hồi tăng, pipeline chậm và nhóm có thể trì hoãn việc nhận biết lỗi. Phân tầng giúp cân bằng:
+Running only a tiny test set risks missing propagating defects. Always running the entire large suite increases feedback time, slows pipelines, and delays defect detection. Tiering balances:
 
-- **Tốc độ phản hồi:** phát hiện lỗi nghiêm trọng sớm sau build hoặc deploy.
-- **Mức độ bao phủ:** kiểm tra hành vi quan trọng trước, sau đó mở rộng đến các biến thể và rủi ro ít thường xuyên hơn.
-- **Chi phí thực thi:** dành tài nguyên dài hơn cho các mốc cần bằng chứng sâu.
-- **Khả năng chẩn đoán:** mỗi lớp có mục tiêu rõ, giúp hiểu loại rủi ro nào đã được kiểm tra.
-- **Quản trị phát hành:** có thể đặt cổng chất lượng khác nhau cho commit, pull request, nightly build, release candidate và production rollout.
+- **Feedback speed:** detect critical errors early after build or deploy.
+- **Coverage depth:** check critical behaviors first, then expand to variants and less frequent risks.
+- **Execution cost:** reserve longer resource runs for milestones requiring deep evidence.
+- **Diagnostic clarity:** each layer has a clear goal, showing which risks have been checked.
+- **Release governance:** different quality gates can be set for commits, pull requests, nightly builds, release candidates, and production rollouts.
 
-Phân tầng không phải là chia test theo số lượng hoặc theo tên thư mục. Mỗi test cần được xếp vào lớp dựa trên mục đích, mức độ quan trọng, thời gian chạy, độ ổn định và điều kiện cần thiết.
+Tiering is not splitting tests by count or folder name. Each test must be assigned to a layer based on its purpose, criticality, execution time, stability, and required conditions.
 
-## 2. Phân biệt smoke, hồi quy cốt lõi và hồi quy mở rộng
+## 2. Distinguishing Smoke, Core Regression, and Extended Regression
 
-### Smoke test — xác nhận bản build đủ điều kiện
+### Smoke Tests — Confirming Build Readiness
 
-Smoke test là tập kiểm tra nhỏ, chạy nhanh để xác nhận những chức năng hoặc thành phần thiết yếu không bị hỏng nghiêm trọng. Mục tiêu là phát hiện sớm các lỗi khiến việc kiểm thử sâu hơn không có ý nghĩa, ví dụ ứng dụng không khởi động, không đăng nhập được, API trọng yếu không phản hồi hoặc kết nối dữ liệu chính bị lỗi.
+Smoke tests are a small, fast set of checks confirming that essential features or components are not severely broken. The goal is early detection of blockers that render deeper testing pointless—for instance, the app fails to start, login fails, a critical API stops responding, or the primary database connection fails.
 
-Smoke thường chạy sau build, sau deploy lên môi trường test/staging hoặc sau khi thay đổi hạ tầng quan trọng. Kết quả smoke trả lời câu hỏi: “Bản này có đủ khỏe để tiếp tục kiểm thử không?”
+Smoke typically runs after a build, after deploying to test/staging environments, or after major infrastructure changes. Smoke results answer: "Is this build healthy enough to continue testing?"
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Phạm vi nhỏ, tập trung vào luồng khởi động và chức năng sống còn.
-- Thời gian chạy ngắn và kết quả dễ diễn giải.
-- Ưu tiên tính ổn định, ít phụ thuộc và khả năng phát hiện lỗi chặn.
-- Có thể chạy tự động trong CI/CD và sau deploy.
-- Khi smoke thất bại nghiêm trọng, dừng các suite dài hơn để tiết kiệm tài nguyên và tránh báo lỗi dây chuyền.
+- Small scope, focused on startup flows and vital functions.
+- Short execution time and easy-to-interpret results.
+- Prioritizes stability, minimal dependencies, and ability to catch blockers.
+- Automatable in CI/CD and post-deployment.
+- When smoke fails critically, stop longer suites to save resources and avoid cascading failure reports.
 
-Smoke không chứng minh toàn bộ chức năng đúng. Một luồng đăng nhập thành công không chứng minh phân quyền mọi vai trò, xử lý dữ liệu biên hoặc tích hợp thanh toán đều hoạt động.
+Smoke does not prove all functionality works. A passing login flow does not prove role-based permissions, boundary data handling, or payment integration work.
 
-### Hồi quy cốt lõi (core regression)
+### Core Regression
 
-Hồi quy cốt lõi là tập kiểm tra các hành vi, luồng nghiệp vụ và hợp đồng có giá trị cao hoặc hậu quả lớn nếu bị hỏng. Nó thường bao gồm các đường đi chính của người dùng, quy tắc nghiệp vụ quan trọng, quyền truy cập, tính toàn vẹn dữ liệu và những tích hợp thiết yếu.
+Core regression checks high-value behaviors, business flows, and contracts whose failure carries severe consequences. It typically includes primary user paths, critical business rules, access permissions, data integrity, and essential integrations.
 
-Core regression trả lời câu hỏi: “Các năng lực quan trọng nhất của sản phẩm còn hoạt động đúng sau thay đổi không?”
+Core regression answers: "Do the product's most critical capabilities still work properly after the change?"
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Bao phủ hành trình nghiệp vụ chính từ đầu đến cuối ở mức cần thiết.
-- Ưu tiên chức năng có tần suất sử dụng cao hoặc tác động lớn.
-- Bao gồm các test hồi quy cho lỗi nghiêm trọng đã từng xảy ra.
-- Có thể chạy trên mỗi pull request hoặc mỗi build tích hợp, tùy thời gian.
-- Có thể lâu hơn smoke nhưng vẫn phải đủ nhanh để cung cấp phản hồi trong chu kỳ phát triển.
+- Covers primary end-to-end business journeys to the necessary extent.
+- Prioritizes high-frequency or high-impact features.
+- Includes regression tests for severe historical defects.
+- Can run on every pull request or integration build, depending on duration.
+- May take longer than smoke but must remain fast enough for development-cycle feedback.
 
-Core regression không nhất thiết chỉ có end-to-end test. Một test đơn vị, component, API, contract hoặc integration có thể thuộc core nếu nó bảo vệ rủi ro cốt lõi và cho phản hồi đáng tin cậy. Thường nên đặt kiểm tra ở mức thấp nhất có thể nhưng vẫn xác nhận đúng ranh giới và hành vi cần bảo vệ.
+Core regression does not have to consist solely of end-to-end tests. A unit, component, API, contract, or integration test can belong to core if it protects a core risk and provides reliable feedback. Checks should generally sit at the lowest layer capable of accurately verifying the boundary and behavior being protected.
 
-### Hồi quy mở rộng (extended regression)
+### Extended Regression
 
-Hồi quy mở rộng là tập kiểm tra có phạm vi rộng hơn, bao gồm biến thể, trường hợp biên, vai trò ít phổ biến, cấu hình, trình duyệt/thiết bị, tích hợp bổ sung và những rủi ro không cần kiểm tra trong mọi lần build.
+Extended regression is a broader suite covering variants, edge cases, less common roles, configurations, browsers/devices, supplementary integrations, and risks not needing verification on every build.
 
-Extended regression trả lời câu hỏi: “Ngoài các hành vi cốt lõi, những phần nào khác có thể bị ảnh hưởng và có cần thêm bằng chứng trước phát hành không?”
+Extended regression answers: "Beyond core behaviors, what else might be affected and requires additional evidence before release?"
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Bao phủ rộng chức năng, tổ hợp dữ liệu, trạng thái và cấu hình.
-- Có thể gồm kiểm thử giao diện trên nhiều browser, kiểm thử tương thích, migration, báo cáo, xử lý ngoại lệ và tích hợp ít dùng.
-- Có thể chạy theo lịch nightly, trước release candidate, trước mốc bàn giao hoặc khi thay đổi có phạm vi ảnh hưởng lớn.
-- Có thể cần môi trường chuyên biệt, dữ liệu lớn hoặc dịch vụ sandbox.
-- Thời gian thực thi dài hơn; cần quản lý song song, dữ liệu và độ ổn định.
+- Broad coverage of features, data combinations, states, and configurations.
+- May include cross-browser UI testing, compatibility testing, migrations, reporting, exception handling, and rarely used integrations.
+- May run nightly, before release candidates, before handoff milestones, or when changes have a large impact scope.
+- May require specialized environments, large datasets, or sandbox services.
+- Longer execution time; requires managing parallelism, data, and stability.
 
-Hồi quy mở rộng không phải “mọi test còn lại” được gom tùy tiện. Tập này vẫn cần có mục tiêu, chủ sở hữu, tiêu chí chọn và bằng chứng cho thấy nó bao phủ các rủi ro đã xác định.
+Extended regression is not an arbitrary dumping ground for "all remaining tests". This set still requires goals, owners, selection criteria, and evidence showing it covers identified risks.
 
-### Bảng so sánh tổng hợp
+### Summary Comparison Table
 
-| Khía cạnh | Smoke | Core regression | Extended regression |
+| Dimension | Smoke | Core regression | Extended regression |
 |---|---|---|---|
-| Câu hỏi chính | Bản build/môi trường có đủ điều kiện để tiếp tục? | Các hành vi quan trọng nhất còn đúng? | Các biến thể và rủi ro rộng hơn có còn được kiểm soát? |
-| Phạm vi | Rất nhỏ, luồng sống còn | Luồng và quy tắc có giá trị/rủi ro cao | Rộng, nhiều biến thể và tích hợp |
-| Thời gian | Rất ngắn | Ngắn đến trung bình | Trung bình đến dài |
-| Thời điểm | Sau build/deploy, trước suite khác | PR/build tích hợp, trước deploy hoặc theo nhịp chính | Nightly, release candidate, thay đổi lớn |
-| Kết quả thất bại | Thường chặn kiểm thử tiếp theo hoặc rollout | Chặn merge/release theo mức độ | Tạo quyết định điều tra, sửa lỗi hoặc đánh giá rủi ro trước mốc phát hành |
-| Ví dụ | App khởi động, health, đăng nhập cơ bản, API trọng yếu | Tạo đơn, tính tiền, thanh toán, phân quyền quan trọng | Browser matrix, dữ liệu biên, báo cáo, migration, tích hợp ít dùng |
+| Primary question | Is the build/environment healthy enough to continue? | Do the most critical behaviors still work? | Are broader variants and risks still controlled? |
+| Scope | Very small, vital flows | High-value/high-risk flows and rules | Broad, multiple variants and integrations |
+| Duration | Very short | Short to medium | Medium to long |
+| Timing | After build/deploy, before other suites | PR/integration build, pre-deploy, or main cadence | Nightly, release candidate, major changes |
+| On failure | Usually blocks further testing or rollout | Blocks merge/release depending on severity | Triggers investigation, bug fixes, or risk assessment before release milestones |
+| Examples | App startup, health, basic login, critical APIs | Order creation, pricing, payment, key permissions | Browser matrix, boundary data, reports, migrations, infrequent integrations |
 
-Các thời lượng và thời điểm trong bảng là định hướng, không phải chuẩn cứng. Một sản phẩm có thể có smoke vài phút, core regression vài chục phút và extended regression vài giờ; sản phẩm khác có thể có quy mô khác. Hãy đo thời gian thực tế và thiết kế theo nhu cầu.
+Durations and timings in the table are guidelines, not rigid standards. One product might have a few-minute smoke suite, a tens-of-minutes core regression, and a multi-hour extended regression; another product may scale differently. Measure actual durations and design to fit needs.
 
-## 3. Nguyên tắc phân loại test vào từng lớp
+## 3. Principles for Classifying Tests into Layers
 
-Một test có thể có giá trị ở nhiều giai đoạn. Để tránh trùng lặp hoặc bỏ sót, nhóm nên thống nhất tiêu chí phân loại.
+A test can be valuable at multiple stages. To avoid duplication or gaps, teams should agree on classification criteria.
 
-### Mức độ quan trọng của hành vi
+### Behavior Criticality
 
-Ưu tiên smoke hoặc core cho hành vi mà nếu hỏng sẽ làm hệ thống không thể sử dụng, gây mất dữ liệu, sai giao dịch, vi phạm quyền hoặc ảnh hưởng lớn đến khách hàng. Các biến thể ít thường xuyên hơn có thể thuộc extended, trừ khi hậu quả của chúng đủ nghiêm trọng để cần kiểm tra sớm.
+Prioritize smoke or core for behaviors whose failure renders the system unusable, causes data loss, corrupts transactions, violates permissions, or severely impacts customers. Less frequent variants can belong to extended unless their consequences are severe enough to require early checks.
 
-### Khả năng phát hiện lỗi chặn
+### Ability to Catch Blockers
 
-Smoke nên phát hiện lỗi nghiêm trọng với ít bước và ít phụ thuộc. Một test dài, cần nhiều dịch vụ bên ngoài và dữ liệu phức tạp thường không phù hợp làm smoke, dù nó kiểm tra chức năng quan trọng. Có thể tách một kiểm tra đơn giản cho smoke và giữ kịch bản đầy đủ ở core.
+Smoke should detect severe errors with few steps and few dependencies. A long test requiring many external services and complex data is usually unsuitable for smoke, even if it tests a critical feature. You can extract a simple check for smoke and keep the full scenario in core.
 
-### Thời gian và độ ổn định
+### Execution Time and Stability
 
-Test chạy nhanh, đáng tin và dễ chẩn đoán phù hợp với các cổng phản hồi thường xuyên. Test chậm, cần môi trường đặc biệt hoặc dễ biến động có thể được chạy ở extended, sau khi đã đầu tư làm cho nó ổn định. Không nên đẩy một test quan trọng xuống extended chỉ vì nó đang flaky; cần xử lý độ không ổn định hoặc thiết kế phép kiểm tra phù hợp hơn.
+Fast, reliable, easily diagnosable tests fit frequent feedback gates. Slow tests requiring special environments or prone to variability can run in extended after investing in stabilizing them. Do not demote an important test to extended merely because it is flaky; fix the instability or design a better check.
 
-### Mức độ thay đổi và quan hệ phụ thuộc
+### Change Scope and Dependencies
 
-Test gần với code vừa thay đổi nên được chạy sớm, nhưng không chỉ giới hạn ở đó. Phân tích tác động cần xác định các module, API, dữ liệu và luồng phụ thuộc có thể bị ảnh hưởng. Một thay đổi ở thư viện xác thực có thể yêu cầu core regression cho đăng nhập và phân quyền, cùng extended regression cho các tích hợp SSO hoặc browser ít dùng.
+Tests close to modified code should run early, but do not stop there. Impact analysis must identify modules, APIs, data, and dependent flows that may be affected. A change in an authentication library may require core regression for login and permissions, plus extended regression for SSO integrations or less common browsers.
 
-### Lịch sử lỗi và rủi ro
+### Defect History and Risk
 
-Test tái hiện lỗi nghiêm trọng từng xảy ra nên được đưa vào suite phù hợp để ngăn tái diễn. Nếu lỗi dễ phát hiện, thời gian ngắn và tác động cao, ưu tiên core. Nếu cần dữ liệu hoặc môi trường chuyên biệt, có thể ở extended nhưng phải có lịch và cổng kiểm tra rõ ràng.
+Tests reproducing severe past defects should be placed in the appropriate suite to prevent recurrence. If a defect is easy to detect, fast to run, and high impact, prioritize core. If it requires specialized data or environments, place it in extended while ensuring a clear schedule and verification gate.
 
-## 4. Xây dựng bộ smoke test
+## 4. Building the Smoke Test Suite
 
-Smoke test cần nhỏ, có khả năng xác nhận ứng dụng và các luồng thiết yếu hoạt động ở mức cơ bản.
+Smoke tests need to be small and capable of confirming that the application and essential flows work at a basic level.
 
-### Chọn các kiểm tra thiết yếu
+### Selecting Essential Checks
 
-Tùy hệ thống, smoke có thể gồm:
+Depending on the system, smoke may include:
 
-- Artifact đúng phiên bản và ứng dụng khởi động thành công.
-- Health/readiness của thành phần bắt buộc ở trạng thái sẵn sàng.
-- Ứng dụng kết nối được database hoặc phụ thuộc thiết yếu.
-- Người dùng kiểm tra có thể đăng nhập và truy cập chức năng chính.
-- API trọng yếu trả phản hồi hợp lệ với dữ liệu kiểm tra.
-- Một luồng nghiệp vụ ngắn hoàn tất mà không tạo tác dụng phụ nguy hiểm.
-- Giao diện hoặc endpoint chính có thể truy cập sau deploy.
+- Artifact matches the expected version and the application starts successfully.
+- Health/readiness of mandatory components is ready.
+- Application connects to the database or essential dependencies.
+- A test user can log in and access main features.
+- Critical APIs return valid responses with test data.
+- A short business flow completes without creating dangerous side effects.
+- Primary UI or endpoints are accessible post-deploy.
 
-Không cần đưa mọi chức năng vào smoke. Chọn một số kiểm tra có khả năng phát hiện lỗi chặn cao và đại diện cho khả năng sử dụng cơ bản của bản build.
+Do not put every feature into smoke. Select checks with high blocker-detection capability that represent basic usability of the build.
 
-### Giữ smoke ngắn và đáng tin
+### Keeping Smoke Short and Reliable
 
-Để smoke có giá trị:
+For smoke to be valuable:
 
-- Dùng dữ liệu ổn định, dễ chuẩn bị và dọn dẹp.
-- Tránh phụ thuộc vào dịch vụ bên ngoài không cần thiết; nếu cần, kiểm tra kết nối tối thiểu hoặc dùng sandbox ổn định.
-- Hạn chế thao tác tạo dữ liệu lớn hoặc quy trình nhiều bước.
-- Không dùng sleep cố định nếu có thể chờ readiness hoặc điều kiện rõ ràng.
-- Đảm bảo lỗi có thông báo và log đủ để xác định nguyên nhân.
-- Có timeout tổng thể và timeout từng bước để suite không treo.
+- Use stable data that is easy to prepare and clean up.
+- Avoid unnecessary external service dependencies; if needed, perform minimal connectivity checks or use a stable sandbox.
+- Limit large data generation or multi-step workflows.
+- Avoid fixed sleeps if you can wait on readiness or explicit conditions.
+- Ensure failures emit clear messages and logs to pinpoint causes.
+- Enforce overall and per-step timeouts so the suite does not hang.
 
-Smoke test quá đơn giản có thể pass trong khi chức năng nghiệp vụ vẫn lỗi; smoke quá rộng lại chậm và dễ thất bại vì phụ thuộc. Cần cân bằng bằng cách xác định rõ điều kiện “đủ khỏe” cho bản build.
+An overly simplistic smoke test can pass while business features fail; an overly broad smoke suite becomes slow and brittle due to dependencies. Balance by clearly defining "healthy enough" criteria for the build.
 
-### Smoke sau build và smoke sau deploy
+### Post-Build Smoke vs. Post-Deploy Smoke
 
-Smoke sau build có thể kiểm tra artifact, cấu hình cơ bản, test khởi động và các thành phần đóng gói. Smoke sau deploy kiểm tra ứng dụng trong môi trường đã triển khai, gồm readiness, kết nối phụ thuộc và luồng đại diện.
+Post-build smoke can check artifacts, basic configuration, startup tests, and packaged components. Post-deploy smoke checks the application in a deployed environment, including readiness, dependency connectivity, and representative flows.
 
-Hai lần smoke có thể khác nhau vì mục tiêu khác nhau. Smoke sau build không chứng minh cấu hình staging đúng; smoke sau deploy không thay thế việc kiểm tra nguồn gốc artifact và build pipeline.
+The two smoke runs can differ because their goals differ. Post-build smoke does not prove staging config is valid; post-deploy smoke does not replace verifying artifact provenance and the build pipeline.
 
-### Ví dụ smoke cho ứng dụng đặt hàng
+### Smoke Example for an Ordering Application
 
-1. Xác nhận version endpoint trả đúng release identifier.
-2. Health/readiness của Order Service và Payment Adapter đạt.
-3. Tài khoản kiểm tra đăng nhập được.
-4. API danh sách sản phẩm trả ít nhất một kết quả hợp lệ.
-5. Tạo một đơn thử ở trạng thái phù hợp và xác nhận mã đơn được sinh.
+1. Verify the version endpoint returns the expected release identifier.
+2. Health/readiness of Order Service and Payment Adapter passes.
+3. A test account can log in.
+4. The product listing API returns at least one valid result.
+5. Create a test order in an appropriate state and verify an order ID is generated.
 
-Nếu smoke thất bại ở readiness, không nên chạy hàng trăm test giao diện phía sau vì phần lớn sẽ thất bại do cùng một nguyên nhân môi trường. Nếu tạo đơn thử có tác dụng phụ, cần dùng sandbox hoặc dữ liệu có thể nhận diện và dọn dẹp.
+If smoke fails at readiness, do not run hundreds of downstream UI tests, since most will fail from the same environmental cause. If creating a test order has side effects, use a sandbox or identifiable, cleanable data.
 
-## 5. Xây dựng bộ hồi quy cốt lõi
+## 5. Building the Core Regression Suite
 
-Core regression bảo vệ các hành vi có giá trị cao nhất. Nhóm cần chọn theo rủi ro, hành trình người dùng và các hợp đồng quan trọng.
+Core regression protects the highest-value behaviors. Teams should select based on risk, user journeys, and critical contracts.
 
-### Bao phủ hành trình nghiệp vụ chính
+### Covering Primary Business Journeys
 
-Xác định các hành trình mà người dùng hoặc hệ thống phải hoàn thành để sản phẩm tạo ra giá trị. Ví dụ:
+Identify journeys that users or systems must complete for the product to deliver value. Examples:
 
-- Đăng nhập, xác thực và truy cập đúng chức năng theo vai trò.
-- Tạo, xem, cập nhật và hoàn tất một giao dịch quan trọng.
-- Tính toán giá trị, phí, thuế hoặc hạn mức chính xác.
-- Thanh toán, hoàn tiền hoặc ghi nhận trạng thái giao dịch.
-- Lưu và truy xuất dữ liệu quan trọng mà không mất hoặc nhân đôi.
-- Đồng bộ thông tin với hệ thống thiết yếu.
+- Login, authentication, and role-appropriate feature access.
+- Creating, viewing, updating, and completing a critical transaction.
+- Accurate calculation of values, fees, taxes, or limits.
+- Payment, refund, or recording transaction state.
+- Saving and retrieving critical data without loss or duplication.
+- Synchronizing information with essential systems.
 
-Một hành trình có thể được chia thành nhiều test ở các mức khác nhau. Không nhất thiết mọi quy tắc đều phải kiểm tra qua UI end-to-end; unit/API/integration test thường cho phản hồi nhanh và chẩn đoán tốt hơn.
+A journey can be split across multiple tests at different levels. Not every rule must be tested via end-to-end UI; unit/API/integration tests often give faster feedback and better diagnostics.
 
-### Bao phủ quy tắc và ràng buộc cốt lõi
+### Covering Core Rules and Constraints
 
-Chọn các quy tắc có hậu quả lớn nếu sai, như:
+Select rules with major consequences if wrong, such as:
 
-- Tính tổng tiền, giảm giá, thuế và đơn vị tiền tệ.
-- Kiểm soát quyền và quyền sở hữu dữ liệu.
-- Không xử lý trùng giao dịch hoặc message.
-- Trạng thái chỉ chuyển theo quy tắc hợp lệ.
-- Dữ liệu được lưu nhất quán sau thao tác quan trọng.
-- Hạn mức, ngưỡng và điều kiện chấp nhận không bị phá vỡ.
+- Calculating totals, discounts, taxes, and currencies.
+- Controlling permissions and data ownership.
+- Preventing duplicate processing of transactions or messages.
+- Ensuring state transitions follow only valid rules.
+- Persisting data consistently after critical operations.
+- Enforcing limits, thresholds, and acceptance conditions.
 
-Những quy tắc này thường có thể được kiểm tra ở unit hoặc component level, rồi bổ sung một số luồng tích hợp để xác nhận ranh giới.
+These rules can often be tested at unit or component level, supplemented by a few integration flows to verify boundaries.
 
-### Đưa lỗi nghiêm trọng đã sửa vào core
+### Adding Fixed Severe Defects to Core
 
-Khi một lỗi production hoặc lỗi phát hành được sửa, cần đánh giá cách ngăn tái diễn. Nếu lỗi có thể tái hiện bằng test nhanh, ổn định, hãy đưa test vào core hoặc tầng thấp phù hợp để chạy thường xuyên. Nếu lỗi phụ thuộc môi trường hoặc tình huống hiếm, đưa vào extended nhưng bảo đảm có lịch chạy và chủ sở hữu.
+When a production or release defect is fixed, evaluate how to prevent recurrence. If reproducible via a fast, stable test, place it in core or the appropriate lower layer to run frequently. If dependent on special environments or rare scenarios, place it in extended while guaranteeing a schedule and owner.
 
-Không nên thêm một test trùng lặp chỉ vì lỗi đã xảy ra. Hãy xác định test nào đang thiếu, mức nào phát hiện lỗi sớm nhất và liệu một test hiện có có thể được mở rộng để bảo vệ cùng quy tắc hay không.
+Do not add duplicate tests just because a defect occurred. Identify which test was missing, which layer catches the defect earliest, and whether an existing test can be expanded to protect the same rule.
 
-### Giữ core đủ nhỏ để phản hồi thường xuyên
+### Keeping Core Small Enough for Frequent Feedback
 
-Core có thể phát triển theo thời gian. Cần review định kỳ để loại bỏ test trùng lặp, chuyển test xuống mức nhanh hơn, tách test chậm hoặc cải thiện dữ liệu. Không nên để core trở thành một bộ hồi quy mở rộng thu nhỏ mà mất khả năng phản hồi nhanh.
+Core can grow over time. Review periodically to remove duplicates, push tests down to faster layers, split slow tests, or improve data. Do not let core turn into a mini extended regression suite and lose its fast feedback capability.
 
-## 6. Xây dựng bộ hồi quy mở rộng
+## 6. Building the Extended Regression Suite
 
-Extended regression tăng độ rộng và chiều sâu của bằng chứng trước những mốc quan trọng hoặc khi thay đổi có phạm vi ảnh hưởng lớn.
+Extended regression increases evidence breadth and depth before key milestones or when changes have a large impact scope.
 
-### Bao phủ biến thể và trường hợp biên
+### Covering Variants and Edge Cases
 
-Ví dụ:
+Examples:
 
-- Giá trị tối thiểu/tối đa, dữ liệu rỗng, dữ liệu rất lớn hoặc định dạng bất thường.
-- Nhiều trạng thái nghiệp vụ, chuyển trạng thái không hợp lệ và thao tác lặp.
-- Người dùng thuộc vai trò ít phổ biến hoặc cấu hình đặc biệt.
-- Ngôn ngữ, locale, timezone, tiền tệ và định dạng khác nhau.
-- Tương thích browser, hệ điều hành, thiết bị và độ phân giải.
-- Tải cao, cạnh tranh tài nguyên, timeout, retry và phục hồi.
-- Migration, nâng cấp và tương thích giữa phiên bản cũ/mới.
+- Min/max values, empty data, very large data, or unusual formats.
+- Multiple business states, invalid state transitions, and repeated operations.
+- Users with uncommon roles or special configurations.
+- Different languages, locales, time zones, currencies, and formats.
+- Browser, OS, device, and resolution compatibility.
+- High load, resource contention, timeouts, retries, and recovery.
+- Migrations, upgrades, and compatibility between old/new versions.
 
-### Bao phủ chức năng và tích hợp ít thường xuyên
+### Covering Infrequent Features and Integrations
 
-Các chức năng báo cáo, xuất dữ liệu, cấu hình quản trị, tác vụ theo lịch, tích hợp đối tác hoặc quy trình xử lý ngoại lệ có thể không chạy trong mọi lần build nhưng vẫn cần được kiểm tra định kỳ hoặc trước phát hành.
+Reporting, data exports, admin configurations, scheduled jobs, partner integrations, or exception-handling workflows may not run on every build yet still need periodic or pre-release testing.
 
-### Bao phủ thuộc tính phi chức năng
+### Covering Non-Functional Attributes
 
-Extended có thể chứa kiểm tra hiệu năng, bảo mật, khả năng phục hồi, tương thích, accessibility hoặc khả năng vận hành. Những test này có thể cần môi trường riêng, dữ liệu lớn hoặc chuyên gia. Nếu rủi ro cao, không nên mặc định chúng chỉ chạy trong extended; một số kiểm tra bảo mật hoặc hiệu năng quan trọng có thể cần cổng riêng trước phát hành.
+Extended may contain performance, security, resilience, compatibility, accessibility, or operability checks. These tests may require dedicated environments, large datasets, or specialists. If risk is high, do not default them solely to extended; critical security or performance checks may need dedicated pre-release gates.
 
-### Chọn lịch chạy phù hợp
+### Choosing an Appropriate Schedule
 
-- Nightly: chạy các test ổn định, cần thời gian dài hơn hoặc nhiều dữ liệu.
-- Theo lịch tuần: kiểm tra ma trận browser/OS, tích hợp đối tác hoặc các kịch bản ít thay đổi.
-- Release candidate: chạy bộ mở rộng đại diện trước khi phát hành.
-- Khi thay đổi lớn: kích hoạt suite liên quan theo phân tích tác động.
-- Trước migration hoặc nâng cấp: chạy bộ kiểm tra tương thích và khôi phục chuyên biệt.
+- Nightly: run stable tests requiring longer durations or larger datasets.
+- Weekly schedule: check browser/OS matrices, partner integrations, or rarely changing scenarios.
+- Release candidate: run a representative extended suite prior to release.
+- On major changes: trigger relevant suites based on impact analysis.
+- Before migrations or upgrades: run specialized compatibility and recovery checks.
 
-Lịch chạy cần được xác định theo rủi ro và thời hạn phản hồi. Một test quan trọng nhưng chỉ chạy mỗi tháng có thể không đủ nếu sản phẩm phát hành hàng ngày.
+Schedules must be determined by risk and feedback deadlines. An important test that only runs monthly may be insufficient if the product releases daily.
 
-## 7. Ánh xạ test vào các lớp và tránh trùng lặp
+## 7. Mapping Tests to Layers and Avoiding Duplication
 
-Phân lớp smoke/core/extended không thay thế việc phân loại theo test level hoặc test type. Một test đơn vị có thể thuộc core; một test UI có thể là smoke; một test hiệu năng có thể là extended hoặc cổng bắt buộc trước release.
+Smoke/core/extended tiering does not replace classification by test level or test type. A unit test can belong to core; a UI test can be smoke; a performance test can be extended or a mandatory pre-release gate.
 
-### Phân loại theo mục tiêu và cách chạy
+### Classifying by Goal and Execution Profile
 
-Khi quyết định test thuộc lớp nào, xem xét:
+When deciding which layer a test belongs to, consider:
 
-1. **Rủi ro được bảo vệ:** test phát hiện hậu quả nào và mức độ nghiêm trọng ra sao?
-2. **Giá trị phát hiện sớm:** test có thể phát hiện lỗi ngay sau thay đổi không?
-3. **Thời gian và độ ổn định:** test chạy bao lâu, có flaky hay phụ thuộc bên ngoài không?
-4. **Phạm vi ảnh hưởng:** test xác nhận thành phần, API, tích hợp hay hành trình xuyên hệ thống?
-5. **Tần suất cần thiết:** rủi ro có cần kiểm tra mỗi commit, mỗi ngày hay trước release?
-6. **Khả năng chẩn đoán:** khi fail, nhóm có nhanh chóng xác định nguyên nhân không?
+1. **Protected risk:** what consequence does the test detect, and how severe is it?
+2. **Early detection value:** can the test catch defects right after a change?
+3. **Duration and stability:** how long does it run, is it flaky, or does it have external dependencies?
+4. **Impact scope:** does the test verify a component, API, integration, or cross-system journey?
+5. **Required frequency:** does the risk need checking on every commit, daily, or before release?
+6. **Diagnosability:** on failure, can the team quickly pinpoint the cause?
 
-### Tránh kiểm tra cùng một quy tắc ở quá nhiều tầng
+### Avoiding Testing the Same Rule at Too Many Layers
 
-Một quy tắc tính giảm giá có thể được kiểm tra chi tiết bằng unit test, được xác nhận qua API test và xuất hiện trong một số end-to-end test đại diện. Không cần nhân bản hàng chục luồng UI chỉ để kiểm tra mọi tổ hợp công thức. Hãy đặt kiểm tra chi tiết ở tầng thấp, giữ số lượng luồng đầu cuối vừa đủ để xác nhận các phần phối hợp.
+A discount calculation rule can be tested in detail by unit tests, verified via API tests, and appear in a few representative end-to-end tests. There is no need to duplicate dozens of UI flows just to test every formula combination. Place detailed checks at lower layers and keep enough end-to-end flows to verify how parts collaborate.
 
-### Duy trì liên kết yêu cầu — rủi ro — test
+### Maintaining Requirement — Risk — Test Links
 
-Mỗi test nên có thể truy về yêu cầu, rủi ro, lỗi lịch sử hoặc mục tiêu chất lượng mà nó bảo vệ. Metadata có thể gồm:
+Every test should trace back to a requirement, risk, historical defect, or quality goal it protects. Metadata may include:
 
-- Test ID và mô tả hành vi.
-- Requirement/risk ID hoặc nhóm tính năng.
-- Test level và test type.
-- Suite membership: smoke, core, extended hoặc nhiều lớp nếu có lý do.
-- Thời gian chạy, môi trường và dữ liệu cần thiết.
-- Chủ sở hữu và tần suất thực thi.
-- Điều kiện skip, quarantine hoặc giới hạn đã biết.
+- Test ID and behavior description.
+- Requirement/risk ID or feature group.
+- Test level and test type.
+- Suite membership: smoke, core, extended, or multiple layers with justification.
+- Execution duration, environment, and required data.
+- Owner and execution frequency.
+- Skip conditions, quarantine status, or known limitations.
 
-Việc gắn một test vào nhiều suite cần có lý do rõ. Ví dụ, một test API quan trọng có thể chạy trong core mỗi pull request và được chạy lại trong extended với nhiều bộ dữ liệu hoặc phiên bản phụ thuộc.
+Assigning a test to multiple suites requires clear rationale. For example, a critical API test might run in core on every pull request and re-run in extended across multiple datasets or dependency versions.
 
-## 8. Điều phối các suite trong CI/CD
+## 8. Orchestrating Suites in CI/CD
 
-Phân tầng chỉ có giá trị khi được tích hợp vào quy trình phát triển và phát hành.
+Tiering is only valuable when integrated into development and release workflows.
 
-### Một luồng pipeline tham khảo
+### Reference Pipeline Flow
 
 ```text
 Commit / Pull Request
@@ -292,270 +292,270 @@ Commit / Pull Request
  Production rollout + post-deployment smoke
 ```
 
-Đây là một luồng mẫu. Unit test có thể chạy song song với build checks; một số core API test có thể chạy trước smoke; extended có thể chạy nightly hoặc song song trên nhiều worker. Điều quan trọng là các cổng chặn và điều kiện tiếp tục được xác định rõ.
+This is a sample flow. Unit tests can run in parallel with build checks; some core API tests can run before smoke; extended can run nightly or in parallel across workers. What matters is that blocking gates and continuation criteria are clearly defined.
 
-### Pull request và commit
+### Pull Requests and Commits
 
-Chạy các kiểm tra nhanh để người phát triển nhận phản hồi trước khi merge. Tùy dự án, có thể gồm static checks, unit tests, smoke ở mức component và một phần core regression. Nếu thời gian core quá dài, phân tích rủi ro và chạy các test liên quan thay đổi trước, nhưng vẫn cần một cổng hồi quy cốt lõi định kỳ.
+Run fast checks so developers get feedback before merging. Depending on the project, this may include static checks, unit tests, component-level smoke, and part of core regression. If core duration is too long, analyze risk and run change-related tests first, while retaining a periodic core regression gate.
 
-### Build tích hợp và môi trường staging
+### Integration Builds and Staging Environments
 
-Sau khi merge, chạy smoke để xác nhận artifact và môi trường. Khi smoke đạt, chạy core regression với dữ liệu và phụ thuộc phù hợp. Trước release candidate, chạy extended theo phạm vi thay đổi và lịch phát hành.
+After merging, run smoke to confirm the artifact and environment. Once smoke passes, run core regression with appropriate data and dependencies. Before release candidates, run extended according to change scope and release schedule.
 
-### Nightly và lịch định kỳ
+### Nightly and Periodic Schedules
 
-Nightly phù hợp cho các suite dài hơn, ma trận cấu hình và test cần dữ liệu lớn. Cần theo dõi kết quả, phân loại lỗi môi trường và đảm bảo có người xem báo cáo vào ngày làm việc tiếp theo. Một nightly suite thất bại liên tục mà không ai xử lý sẽ mất giá trị như một tín hiệu chất lượng.
+Nightly runs suit longer suites, configuration matrices, and tests requiring large datasets. Monitor results, triage environmental errors, and ensure someone reviews reports the next workday. A nightly suite that fails continuously with no one addressing it loses value as a quality signal.
 
-### Sau triển khai production
+### Post-Production Deployment
 
-Chạy post-deployment smoke an toàn để xác nhận version, health, readiness và một số luồng đại diện. Tiếp tục theo dõi metric và cảnh báo. Không chạy toàn bộ hồi quy mở rộng trên production nếu test có thể tạo giao dịch, thay đổi dữ liệu hoặc gây tải ngoài dự kiến.
+Run safe post-deployment smoke checks to confirm version, health, readiness, and representative flows. Continue monitoring metrics and alerts. Do not run full extended regression on production if tests could create transactions, mutate data, or cause unexpected load.
 
-## 9. Cổng chất lượng và quyết định khi test thất bại
+## 9. Quality Gates and Decisions on Test Failure
 
-Mỗi lớp cần có quy tắc xử lý kết quả rõ ràng.
+Each layer needs clear rules for handling results.
 
-### Smoke thất bại
+### Smoke Failure
 
-Smoke thường là cổng chặn. Nếu ứng dụng không khởi động, database không sẵn sàng hoặc luồng thiết yếu không hoạt động, dừng suite phía sau và xử lý nguyên nhân. Không nên bỏ qua smoke chỉ để pipeline có màu xanh.
+Smoke is typically a blocking gate. If the app fails to start, the database is unavailable, or vital flows fail, stop downstream suites and resolve the cause. Do not bypass smoke just to make the pipeline green.
 
-### Core regression thất bại
+### Core Regression Failure
 
-Core fail cần được đánh giá ngay vì có thể ảnh hưởng hành vi quan trọng. Xác định đây là defect, test lỗi, môi trường lỗi hay dữ liệu không hợp lệ. Nếu là lỗi sản phẩm, chặn merge/release theo chính sách. Nếu test flaky, cần có quy trình điều tra và không tự động bỏ qua mãi mãi.
+Core failures must be evaluated immediately because they may affect critical behavior. Determine whether it is a defect, broken test, environmental error, or invalid data. If it is a product defect, block merge/release per policy. If the test is flaky, follow an investigation process rather than ignoring it indefinitely.
 
-### Extended regression thất bại
+### Extended Regression Failure
 
-Extended fail cần được phân loại theo mức độ và phạm vi. Một lỗi bảo mật hoặc mất dữ liệu có thể là điều kiện chặn dù test nằm trong extended. Một lỗi giao diện ít ảnh hưởng ở browser ngoài phạm vi hỗ trợ có thể được xử lý theo chính sách khác. Vị trí trong suite không tự quyết định mức nghiêm trọng.
+Extended failures must be triaged by severity and scope. A security flaw or data loss can be a blocking condition even if the test resides in extended. A minor UI glitch on an out-of-support browser may be handled per different policy. Suite membership alone does not dictate severity.
 
-### Quản lý test flaky và quarantine
+### Managing Flaky Tests and Quarantine
 
-Test flaky cho kết quả không ổn định khi không có thay đổi sản phẩm tương ứng. Nguyên nhân có thể là timing, dữ liệu dùng chung, phụ thuộc mạng, thứ tự test, môi trường hoặc assertion không phù hợp.
+Flaky tests produce inconsistent results without corresponding product changes. Causes may include timing, shared data, network dependencies, test ordering, environment, or improper assertions.
 
-Khi cần quarantine một test:
+When a test must be quarantined:
 
-- Ghi rõ test ID, lý do, người phụ trách và ngày xem xét lại.
-- Đánh giá rủi ro mà test đó đang bảo vệ.
-- Có test thay thế hoặc biện pháp kiểm tra tạm thời nếu rủi ro cao.
-- Không loại test khỏi mọi suite mà không có quyết định.
-- Theo dõi đến khi sửa và đưa lại vào suite.
+- Record test ID, reason, assignee, and review date.
+- Assess the risk that the test protects.
+- Provide substitute tests or temporary checks if risk is high.
+- Do not remove the test from all suites without a decision.
+- Track until fixed and restored to the suite.
 
-Quarantine không nên trở thành nơi lưu các test khó chịu vô thời hạn. Tỷ lệ test bị quarantine là một tín hiệu sức khỏe của bộ kiểm thử.
+Quarantine should not become an indefinite dumping ground for troublesome tests. Quarantine rate is a health indicator of the test suite.
 
-## 10. Dữ liệu, môi trường và tính độc lập giữa các suite
+## 10. Data, Environments, and Suite Independence
 
-Smoke, core và extended có thể chạy trên cùng một môi trường hoặc môi trường riêng. Dù lựa chọn nào, cần bảo đảm suite không gây nhiễu cho nhau.
+Smoke, core, and extended may run in the same environment or separate environments. Regardless of choice, ensure suites do not interfere with one another.
 
-### Dữ liệu có thể tái lập
+### Reproducible Data
 
-- Tạo dữ liệu theo fixture hoặc API chuẩn bị có version.
-- Dùng định danh duy nhất để tránh xung đột khi chạy song song.
-- Xác định trạng thái đầu vào và kết quả cần dọn dẹp.
-- Không phụ thuộc vào dữ liệu do một test khác tạo nếu không có quan hệ được quản lý.
-- Dùng dữ liệu tổng hợp hoặc đã được xử lý phù hợp; tránh dữ liệu nhạy cảm không cần thiết.
+- Generate data via versioned fixtures or setup APIs.
+- Use unique identifiers to avoid collisions during parallel runs.
+- Define input states and cleanup targets.
+- Avoid depending on data created by another test unless managed explicitly.
+- Use synthetic or properly sanitized data; avoid unnecessary sensitive data.
 
-### Cô lập môi trường
+### Environment Isolation
 
-Test chạy song song có thể cạnh tranh database, tài khoản, hàng đợi hoặc file. Có thể dùng namespace, tenant, schema hoặc container riêng. Với test cần trạng thái toàn cục, đánh dấu và tuần tự hóa nếu không thể cô lập an toàn.
+Parallel tests can contend for databases, accounts, queues, or files. Use dedicated namespaces, tenants, schemas, or containers. For tests requiring global state, tag and serialize them if safe isolation is impossible.
 
-### Kiểm soát phụ thuộc bên ngoài
+### Controlling External Dependencies
 
-Smoke và core nên giảm phụ thuộc vào dịch vụ không ổn định nếu mục tiêu không phải kiểm tra chính dịch vụ đó. Dùng fake hoặc simulator cho test logic; dùng contract/integration test định kỳ để xác nhận giao tiếp thật. Extended có thể chứa thêm kiểm tra sandbox hoặc môi trường tích hợp đối tác.
+Smoke and core should minimize dependence on unstable services unless testing those services directly. Use fakes or simulators for logic tests; use periodic contract/integration tests to verify real communication. Extended can include additional sandbox or partner integration checks.
 
-### Tương thích môi trường
+### Environment Compatibility
 
-Ghi nhận phiên bản ứng dụng, runtime, database, browser, service và cấu hình. Nếu extended chạy trên ma trận phiên bản, cần biết test nào chạy ở tổ hợp nào và tổ hợp nào chưa được bao phủ.
+Record application, runtime, database, browser, service, and configuration versions. If extended runs across a version matrix, know which tests ran on which combinations and which combinations remain uncovered.
 
-## 11. Chọn test theo phạm vi thay đổi
+## 11. Selecting Tests by Change Scope
 
-Không phải thay đổi nào cũng cần cùng một tập test. Phân tích tác động giúp bổ sung các test liên quan mà không làm mất lớp bảo vệ cơ bản.
+Not every change needs the exact same set of tests. Impact analysis helps add relevant checks without losing basic protection layers.
 
-### Thay đổi ở giao diện
+### UI Changes
 
-Chạy smoke giao diện cho trang và luồng thiết yếu; core regression cho hành trình người dùng chính; extended cho browser, độ phân giải, accessibility và các trạng thái ít phổ biến có liên quan.
+Run UI smoke for essential pages and flows; core regression for primary user journeys; extended for relevant browsers, resolutions, accessibility, and less common states.
 
-### Thay đổi ở logic tính toán
+### Calculation Logic Changes
 
-Chạy unit tests cho giá trị biên và quy tắc; core cho API hoặc luồng sử dụng kết quả; extended cho dữ liệu lớn, tiền tệ, làm tròn, locale và tích hợp báo cáo nếu có ảnh hưởng.
+Run unit tests for boundary values and rules; core for APIs or flows consuming the results; extended for large datasets, currencies, rounding, locales, and affected reporting integrations.
 
-### Thay đổi ở xác thực/phân quyền
+### Authentication/Authorization Changes
 
-Smoke xác nhận đăng nhập cơ bản; core kiểm tra vai trò quan trọng và truy cập dữ liệu; extended kiểm tra token hết hạn, SSO, phiên đồng thời, quyền ít phổ biến và các tổ hợp endpoint.
+Smoke confirms basic login; core checks key roles and data access; extended checks expired tokens, SSO, concurrent sessions, uncommon permissions, and endpoint combinations.
 
-### Thay đổi schema hoặc database
+### Schema or Database Changes
 
-Chạy migration test, core cho đọc/ghi và luồng nghiệp vụ trọng yếu; extended cho dữ liệu lớn, tương thích phiên bản cũ/mới, rollback/restore và đối soát.
+Run migration tests, core for critical reads/writes and business flows; extended for large data, old/new version compatibility, rollback/restore, and reconciliation.
 
-### Nâng cấp thư viện hoặc runtime
+### Library or Runtime Upgrades
 
-Chạy smoke để xác nhận khởi động, core cho luồng chính, extended cho compatibility matrix, security scan và các chức năng phụ thuộc vào hành vi thư viện.
+Run smoke to confirm startup, core for main flows, extended for compatibility matrices, security scans, and features depending on library behavior.
 
-### Sửa lỗi production
+### Production Bug Fixes
 
-Tạo test tái hiện lỗi ở tầng phù hợp. Nếu lỗi nghiêm trọng và test nhanh, đưa vào core. Nếu cần môi trường chuyên biệt, đưa vào extended với lịch chạy rõ ràng. Chạy thêm các test lân cận để kiểm tra tác động của thay đổi sửa lỗi.
+Create a test reproducing the defect at the appropriate layer. If the defect is severe and the test is fast, put it in core. If it requires a specialized environment, put it in extended with a clear schedule. Run adjacent tests to check side effects of the fix.
 
-## 12. Ví dụ xuyên suốt: phân tầng hồi quy cho thương mại điện tử
+## 12. End-to-End Example: Tiering Regression for E-Commerce
 
-Giả sử một nền tảng bán hàng có các luồng đăng nhập, tìm kiếm, giỏ hàng, đặt hàng, thanh toán, kho, vận chuyển và thông báo. Nhóm chuẩn bị phát hành thay đổi về mã giảm giá và tích hợp thanh toán.
+Suppose a commerce platform has login, search, cart, ordering, payment, inventory, shipping, and notification flows. The team is preparing to release changes to discount codes and payment integration.
 
-### Bộ smoke
+### Smoke Suite
 
-| Test | Mục tiêu |
+| Test | Objective |
 |---|---|
-| Version/health check | Xác nhận đúng build và service sẵn sàng |
-| Login cơ bản | Xác nhận người dùng kiểm tra có thể đăng nhập |
-| Product API | Xác nhận danh sách sản phẩm truy cập được |
-| Cart API | Xác nhận có thể tạo giỏ hàng thử |
-| Checkout cơ bản | Xác nhận một luồng đơn giản tạo được đơn thử trong sandbox |
+| Version/health check | Confirm correct build and service readiness |
+| Basic login | Confirm test user can log in |
+| Product API | Confirm product listing is accessible |
+| Cart API | Confirm a test cart can be created |
+| Basic checkout | Confirm a simple flow creates a test order in sandbox |
 
-### Bộ core regression
+### Core Regression Suite
 
-| Test | Rủi ro được bảo vệ |
+| Test | Protected risk |
 |---|---|
-| Tính tổng tiền với mã giảm giá hợp lệ | Sai giá trị thanh toán hoặc hóa đơn |
-| Mã giảm giá hết hạn/không đủ điều kiện | Áp dụng ưu đãi sai |
-| Tạo đơn và giữ tồn kho | Đơn không nhất quán với tồn kho |
-| Thanh toán thành công/thất bại | Sai trạng thái giao dịch |
-| Retry sau timeout với cùng idempotency key | Tạo giao dịch hoặc đơn trùng |
-| Phân quyền xem và sửa đơn | Lộ hoặc sửa dữ liệu trái phép |
-| Ghi nhận đơn và phát event | Mất hoặc phát trùng sự kiện quan trọng |
+| Calculate total with valid discount code | Incorrect payment or invoice value |
+| Expired/ineligible discount code | Improper discount application |
+| Create order and reserve inventory | Order inconsistent with inventory |
+| Payment success/failure | Wrong transaction status |
+| Retry after timeout with same idempotency key | Duplicate transactions or orders |
+| Permissions to view and edit orders | Unauthorized data exposure or modification |
+| Record order and emit events | Loss or duplication of critical events |
 
-### Bộ extended regression
+### Extended Regression Suite
 
-| Nhóm | Ví dụ kiểm tra |
+| Group | Example checks |
 |---|---|
-| Giá trị biên | Mã giảm giá đúng ngưỡng, thấp hơn ngưỡng, đơn giá bằng 0, số lượng tối đa |
-| Trạng thái | Hủy đơn trong khi thanh toán đang chờ, webhook đến trễ hoặc sai thứ tự |
-| Tương thích | Browser, thiết bị và phiên bản ứng dụng di động được hỗ trợ |
-| Tích hợp | WMS, vận chuyển, thông báo và đối soát thanh toán |
-| Dữ liệu | Migration, báo cáo doanh thu, dữ liệu lịch sử lớn |
-| Phi chức năng | Tải cao ở checkout, timeout phụ thuộc và kiểm tra bảo mật phù hợp |
+| Boundary values | Discount code right at threshold, below threshold, zero unit price, max quantity |
+| States | Canceling order while payment is pending, delayed or out-of-order webhooks |
+| Compatibility | Supported browsers, devices, and mobile app versions |
+| Integration | WMS, shipping, notifications, and payment reconciliation |
+| Data | Migrations, revenue reports, large historical datasets |
+| Non-functional | High load at checkout, dependency timeouts, and appropriate security checks |
 
-### Lựa chọn theo thay đổi cụ thể
+### Selection by Specific Change
 
-Vì thay đổi liên quan mã giảm giá và thanh toán, nhóm chạy smoke sau build/deploy, core regression cho tính giá, checkout, thanh toán, retry và trạng thái đơn. Extended bổ sung tổ hợp mã giảm giá, locale/tiền tệ, webhook sai thứ tự, đối soát và các browser được hỗ trợ. Nếu thay đổi không chạm đến báo cáo hoặc vận chuyển, nhóm vẫn cân nhắc chạy extended định kỳ trước release nhưng có thể không cần đưa mọi test đó vào cổng PR.
+Since the change involves discount codes and payments, the team runs smoke post-build/deploy, and core regression for pricing, checkout, payments, retries, and order states. Extended adds discount code combinations, locales/currencies, out-of-order webhooks, reconciliation, and supported browsers. If the change does not touch reporting or shipping, the team still considers running extended periodically before release but may omit all those tests from the PR gate.
 
-## 13. Đo lường sức khỏe của các suite
+## 13. Measuring Suite Health
 
-Không chỉ đo số test pass. Cần biết suite có nhanh, ổn định, có khả năng phát hiện lỗi và tạo thông tin hữu ích hay không.
+Do not measure only passing test counts. You need to know whether suites are fast, stable, capable of catching defects, and producing useful information.
 
-### Chỉ số về tốc độ
+### Speed Metrics
 
-- Thời gian trung vị và phân vị cao của smoke, core và extended.
-- Thời gian chờ trong pipeline và thời gian thực thi thực tế.
-- Tỷ lệ test chạy song song và mức sử dụng tài nguyên.
-- Thời gian từ commit đến phản hồi đầu tiên có ý nghĩa.
+- Median and high-percentile durations of smoke, core, and extended.
+- Pipeline queue wait time and actual execution time.
+- Parallelization ratio and resource utilization.
+- Time from commit to first meaningful feedback.
 
-### Chỉ số về độ ổn định
+### Stability Metrics
 
-- Tỷ lệ flaky và số lần retry do test không ổn định.
-- Tỷ lệ test bị quarantine và tuổi của test trong quarantine.
-- Tỷ lệ lỗi môi trường hoặc phụ thuộc bên ngoài.
-- Tỷ lệ test cần can thiệp thủ công hoặc dữ liệu sửa tay.
+- Flaky rate and retry counts due to unstable tests.
+- Quarantined test rate and age of tests in quarantine.
+- Environmental or external dependency failure rate.
+- Rate of tests requiring manual intervention or manual data fixes.
 
-### Chỉ số về giá trị phát hiện
+### Detection Value Metrics
 
-- Số lỗi được phát hiện theo suite và mức độ nghiêm trọng.
-- Tỷ lệ lỗi production có test hồi quy ngăn tái diễn.
-- Thời gian phát hiện lỗi sau thay đổi.
-- Tỷ lệ lỗi được phát hiện trước khi merge, trước release candidate hoặc sau production.
-- Các khu vực rủi ro quan trọng chưa có test hoặc chỉ có test ở tầng muộn.
+- Number of defects detected by suite and severity.
+- Proportion of production defects with regression tests preventing recurrence.
+- Time to detect defects after a change.
+- Ratio of defects caught pre-merge, pre-release candidate, or post-production.
+- Critical risk areas lacking tests or tested only at late layers.
 
-Không nên đánh giá hiệu quả suite chỉ bằng số lỗi nó phát hiện. Một suite có ít defect có thể là dấu hiệu sản phẩm ổn định, hoặc test yếu và không tìm được lỗi. Cần xem lịch sử lỗi, thay đổi, mức rủi ro, chất lượng test và kết quả production cùng nhau.
+Do not judge suite effectiveness solely by how many defects it catches. A suite catching few defects may signal a stable product—or weak tests failing to find bugs. Examine defect history, changes, risk levels, test quality, and production outcomes together.
 
-### Review suite định kỳ
+### Periodic Suite Review
 
-Mỗi chu kỳ phát hành hoặc theo lịch, nhóm nên xem:
+Each release cycle or on schedule, the team should review:
 
-- Test nào không còn phù hợp vì chức năng đã bị loại bỏ?
-- Test nào trùng lặp và có thể hợp nhất?
-- Test nào quá chậm so với giá trị phát hiện?
-- Test nào thường flaky và cần sửa nguyên nhân?
-- Rủi ro mới nào chưa được đưa vào suite?
-- Test nào cần chuyển giữa smoke, core và extended?
-- Có suite nào không có người chịu trách nhiệm hoặc không ai xem kết quả?
+- Which tests are obsolete because features were removed?
+- Which tests are duplicated and can be consolidated?
+- Which tests are too slow relative to their detection value?
+- Which tests are frequently flaky and need root-cause fixes?
+- Which new risks have not yet been added to the suites?
+- Which tests need moving between smoke, core, and extended?
+- Are any suites lacking an owner or anyone reviewing results?
 
-Phân tầng cần được cập nhật theo sản phẩm. Một test từng thuộc extended có thể trở thành core khi chức năng trở nên thiết yếu hoặc có lỗi nghiêm trọng; một test có thể được chuyển xuống tầng thấp hơn khi logic được tách ra và có cách kiểm tra nhanh hơn.
+Tiering must evolve with the product. A test once in extended may become core when a feature becomes essential or suffers severe bugs; a test can move to a lower layer when logic is decoupled and a faster check becomes possible.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-**Coi smoke là bộ hồi quy rút gọn tùy ý.** Smoke cần xác nhận điều kiện thiết yếu để tiếp tục, không phải chọn ngẫu nhiên vài test. Xác định tiêu chí “đủ khỏe” và giữ phạm vi ngắn.
+**Treating smoke as an arbitrary mini regression suite.** Smoke must confirm essential conditions to proceed, not randomly sample a few tests. Define "healthy enough" criteria and keep scope short.
 
-**Đưa mọi test quan trọng vào smoke.** Nếu smoke quá dài và phụ thuộc nhiều dịch vụ, nó mất khả năng phản hồi nhanh. Tách kiểm tra tối thiểu vào smoke, phần hành vi sâu vào core.
+**Putting every important test into smoke.** If smoke becomes too long and depends on many services, it loses fast feedback capability. Isolate minimal checks in smoke and deeper behaviors in core.
 
-**Chỉ chạy core sau khi phát hành.** Core cần cung cấp phản hồi trước các quyết định merge hoặc release quan trọng. Chọn lịch phù hợp với tốc độ thay đổi và rủi ro.
+**Running core only after release.** Core must provide feedback before critical merge or release decisions. Choose schedules suited to change velocity and risk.
 
-**Để extended trở thành nơi chứa test không được quản lý.** Mỗi test cần có mục tiêu, chủ sở hữu, lịch chạy và tiêu chí kết quả. Extended fail vẫn có thể là lỗi nghiêm trọng cần chặn phát hành.
+**Letting extended become a graveyard of unmanaged tests.** Every test needs a goal, owner, schedule, and result criteria. Extended failures can still be severe defects that must block release.
 
-**Phân lớp theo test level một cách máy móc.** Không phải unit luôn là core hay UI luôn là extended. Xếp theo rủi ro, giá trị phản hồi và phạm vi cần xác nhận.
+**Tiering mechanically by test level.** Unit is not always core, nor is UI always extended. Classify by risk, feedback value, and required confirmation scope.
 
-**Chỉ chạy test gần với code thay đổi.** Tác động có thể lan qua API, dữ liệu và luồng khác. Phân tích phụ thuộc và duy trì một lớp core ổn định.
+**Running only tests near edited code.** Impacts can propagate across APIs, data, and other flows. Analyze dependencies and maintain a stable core layer.
 
-**Nhân bản cùng một kịch bản ở nhiều suite.** Trùng lặp làm tăng chi phí và tạo nhiều kết quả khó hiểu. Đặt test ở tầng phù hợp, chỉ chạy lại ở suite khác khi có mục tiêu hoặc điều kiện khác.
+**Duplicating the exact same scenario across multiple suites.** Duplication raises cost and creates confusing results. Place tests at the right layer; re-run in another suite only when goals or conditions differ.
 
-**Bỏ qua test flaky.** Retry đến khi pass hoặc quarantine vô thời hạn làm giảm niềm tin vào pipeline. Ghi nhận nguyên nhân, người phụ trách và hạn xử lý; đánh giá rủi ro test bị bỏ.
+**Ignoring flaky tests.** Retrying until pass or quarantining indefinitely erodes pipeline trust. Document causes, assignees, and due dates; assess the risk of skipped tests.
 
-**Không kiểm soát dữ liệu giữa các suite.** Smoke tạo dữ liệu khiến core thất bại hoặc test song song sửa cùng bản ghi. Dùng fixture, namespace và dọn dẹp độc lập.
+**Not isolating data across suites.** Smoke creating data that breaks core, or parallel tests mutating the same record. Use independent fixtures, namespaces, and cleanup.
 
-**Chỉ dùng pass rate làm thước đo.** Pass rate cao có thể do test không đủ nhạy. Kết hợp tốc độ, độ ổn định, lịch sử lỗi, rủi ro và lỗi production.
+**Using pass rate as the sole metric.** High pass rates can result from insensitive tests. Combine speed, stability, defect history, risk, and production defects.
 
-## 15. Checklist xây dựng và duy trì các bộ hồi quy
+## 15. Checklist for Building and Maintaining Regression Suites
 
-### Thiết kế phân tầng
+### Tiering Design
 
-- [ ] Đã xác định mục tiêu riêng của smoke, core và extended.
-- [ ] Mỗi test được xếp lớp theo rủi ro, giá trị phát hiện, thời gian và độ ổn định.
-- [ ] Các luồng nghiệp vụ và quy tắc quan trọng có test bảo vệ.
-- [ ] Lỗi nghiêm trọng đã sửa được đánh giá để bổ sung hồi quy.
-- [ ] Test được liên kết với yêu cầu, rủi ro hoặc lịch sử lỗi.
-- [ ] Các test trùng lặp và giới hạn bao phủ được nhận diện.
+- [ ] Distinct goals defined for smoke, core, and extended.
+- [ ] Each test is tiered by risk, detection value, duration, and stability.
+- [ ] Critical business flows and rules have protective tests.
+- [ ] Fixed severe defects are evaluated for regression additions.
+- [ ] Tests are linked to requirements, risks, or defect history.
+- [ ] Duplicate tests and coverage gaps are identified.
 
 ### Smoke
 
-- [ ] Xác nhận đúng artifact/build và ứng dụng sẵn sàng.
-- [ ] Bao phủ một số chức năng sống còn và luồng đại diện.
-- [ ] Chạy nhanh, ổn định, có timeout và thông báo lỗi rõ.
-- [ ] Dữ liệu an toàn, dễ tạo và dọn dẹp.
-- [ ] Có quy tắc dừng suite sau lỗi chặn.
+- [ ] Confirms correct artifact/build and application readiness.
+- [ ] Covers selected vital features and representative flows.
+- [ ] Runs fast and reliably, with timeouts and clear error messages.
+- [ ] Safe data, easy to create and clean up.
+- [ ] Rules in place to halt suites after blocking errors.
 
-### Core regression
+### Core Regression
 
-- [ ] Bao phủ hành trình và quy tắc có giá trị/rủi ro cao.
-- [ ] Có kiểm tra quyền, tính toàn vẹn dữ liệu và tích hợp thiết yếu.
-- [ ] Test đặt ở mức phù hợp để phản hồi nhanh và dễ chẩn đoán.
-- [ ] Được chạy ở các cổng phát triển/phát hành đã xác định.
-- [ ] Có chủ sở hữu và tiêu chí xử lý khi thất bại.
+- [ ] Covers high-value/high-risk journeys and rules.
+- [ ] Includes checks for permissions, data integrity, and essential integrations.
+- [ ] Tests sit at appropriate layers for fast feedback and easy diagnostics.
+- [ ] Executed at defined development/release gates.
+- [ ] Has owners and failure-handling criteria.
 
-### Extended regression
+### Extended Regression
 
-- [ ] Bao phủ biến thể, giá trị biên, trạng thái và cấu hình bổ sung.
-- [ ] Có test tương thích, tích hợp, migration và phi chức năng theo rủi ro.
-- [ ] Có lịch nightly/release candidate hoặc trigger theo thay đổi.
-- [ ] Môi trường và dữ liệu đủ ổn định để kết quả có ý nghĩa.
-- [ ] Lỗi nghiêm trọng được đánh giá như cổng chặn dù test nằm trong extended.
+- [ ] Covers additional variants, boundary values, states, and configurations.
+- [ ] Includes compatibility, integration, migration, and non-functional tests by risk.
+- [ ] Has a nightly/release candidate schedule or change-based triggers.
+- [ ] Environments and data are stable enough for meaningful results.
+- [ ] Severe errors are evaluated as blockers even if tests sit in extended.
 
-### Vận hành và cải tiến
+### Operations and Improvement
 
-- [ ] Pipeline thể hiện rõ thứ tự, điều kiện và kết quả từng suite.
-- [ ] Test flaky/quarantine có người phụ trách và hạn xem xét.
-- [ ] Thời gian chạy, độ ổn định và giá trị phát hiện được theo dõi.
-- [ ] Suite được review định kỳ và cập nhật theo rủi ro mới.
-- [ ] Báo cáo ghi rõ suite đã chạy, suite bị bỏ qua và lý do.
+- [ ] Pipeline clearly shows suite order, conditions, and individual results.
+- [ ] Flaky/quarantined tests have assignees and review deadlines.
+- [ ] Execution duration, stability, and detection value are tracked.
+- [ ] Suites are reviewed periodically and updated for new risks.
+- [ ] Reports clearly document executed suites, skipped suites, and reasons.
 
-## 16. Tự kiểm tra mức độ hiểu
+## 16. Self-Check Scenarios
 
-**Tình huống 1:** Sau deploy, ứng dụng không khởi động vì thiếu biến cấu hình. Nhóm nên phát hiện qua smoke hoặc health/readiness check và dừng các suite phía sau. Chạy hồi quy mở rộng lúc này không giúp ích vì môi trường chưa đủ điều kiện.
+**Scenario 1:** After deploy, the app fails to start due to a missing config variable. The team should catch this via smoke or health/readiness checks and halt downstream suites. Running extended regression now does not help because the environment is not ready.
 
-**Tình huống 2:** Thay đổi công thức giảm giá có thể ảnh hưởng giá thanh toán. Unit test cho các ngưỡng và core regression cho checkout nên chạy sớm. Extended có thể bổ sung nhiều loại tiền tệ, locale và các tổ hợp chương trình khuyến mãi.
+**Scenario 2:** Changing a discount formula can affect payment amounts. Unit tests for thresholds and core regression for checkout should run early. Extended can add multiple currencies, locales, and promotion combinations.
 
-**Tình huống 3:** Một lỗi production từng tạo giao dịch trùng sau timeout. Test tái hiện retry với idempotency key nên được đưa vào core nếu chạy nhanh và ổn định; các biến thể webhook trễ, sai thứ tự hoặc lỗi broker có thể thuộc extended hoặc một cổng chuyên biệt tùy rủi ro.
+**Scenario 3:** A production defect once created duplicate transactions after timeouts. A test reproducing retries with idempotency keys should go into core if fast and stable; delayed, out-of-order webhook or broker error variants can belong to extended or a specialized gate depending on risk.
 
-**Tình huống 4:** Một test hiệu năng kéo dài 40 phút nằm trong extended và phát hiện độ trễ tăng mạnh. Dù nằm trong extended, lỗi này có thể chặn release nếu vi phạm SLO hoặc gây tác động lớn. Suite membership không quyết định mức độ nghiêm trọng.
+**Scenario 4:** A 40-minute performance test in extended detects a sharp latency spike. Despite sitting in extended, this defect may block release if it violates SLOs or causes major impact. Suite membership does not determine severity.
 
-**Tình huống 5:** Core regression ngày càng mất 90 phút vì có nhiều test UI trùng nhau. Nhóm nên xem lại tầng kiểm thử, chuyển quy tắc chi tiết xuống unit/API, giữ các luồng UI đại diện và đo lại thời gian. Không nên loại bỏ kiểm tra rủi ro mà không có bằng chứng thay thế.
+**Scenario 5:** Core regression increasingly takes 90 minutes due to duplicate UI tests. The team should review test layers, push detailed rules down to unit/API, keep representative UI flows, and re-measure duration. Do not remove risk checks without substitute evidence.
 
-**Tình huống 6:** Nightly extended thường fail do một sandbox đối tác không ổn định. Cần phân loại lỗi môi trường với lỗi sản phẩm, ghi nhận độ tin cậy của phụ thuộc và có test contract/simulator để phản hồi thường xuyên; vẫn duy trì kiểm tra tích hợp thật theo lịch và rủi ro.
+**Scenario 6:** Nightly extended frequently fails due to an unstable partner sandbox. Separate environment errors from product defects, track dependency reliability, and maintain contract/simulator tests for frequent feedback; retain real integration checks per schedule and risk.
 
-Khi xây dựng các suite, hãy tự hỏi: **điều gì cần biết ngay sau build, hành vi nào tuyệt đối không được hỏng và những biến thể nào cần bằng chứng rộng hơn trước phát hành?** Câu trả lời giúp phân bổ test vào smoke, core và extended với mục tiêu rõ ràng.
+When building suites, ask: **what must be known right after build, what behavior must never break, and which variants need broader evidence before release?** The answers help allocate tests to smoke, core, and extended with clear purpose.
 
-## Kết luận
+## Conclusion
 
-Smoke, hồi quy cốt lõi và hồi quy mở rộng là ba lớp bổ sung nhau trong chiến lược hồi quy. Smoke xác nhận bản build và môi trường đủ điều kiện để tiếp tục; core bảo vệ các hành vi và rủi ro quan trọng bằng phản hồi thường xuyên; extended mở rộng độ bao phủ cho biến thể, tích hợp, cấu hình và thuộc tính chất lượng trước những mốc cần bằng chứng sâu. Khi phân loại theo rủi ro, duy trì dữ liệu và môi trường ổn định, tích hợp suite vào CI/CD, quản lý test flaky và review định kỳ, nhóm có thể phát hiện hồi quy sớm mà vẫn kiểm soát thời gian và chi phí kiểm thử.
+Smoke, core regression, and extended regression are three complementary layers in a regression strategy. Smoke confirms the build and environment are healthy enough to proceed; core protects critical behaviors and risks with frequent feedback; extended broadens coverage for variants, integrations, configurations, and quality attributes ahead of milestones requiring deep evidence. By classifying by risk, maintaining stable data and environments, integrating suites into CI/CD, managing flaky tests, and reviewing periodically, teams can catch regressions early while controlling testing time and cost.

@@ -1,47 +1,47 @@
-# Bảo vệ HTTP parser và tính thống nhất khi qua proxy
+# Protecting HTTP Parsers and Maintaining Proxy Consistency
 
-> **Chương:** Bảo vệ giao thức  
-> **Học phần:** RUNTIME_NETWORK_ENGINE_NETTY  
-> **Bối cảnh:** Xây dựng client/server bất đồng bộ bằng Netty, hiểu EventLoop, Channel, pipeline handler và codec; áp dụng giới hạn tài nguyên, quản lý ByteBuf và backpressure để xử lý HTTP an toàn khi hệ thống có reverse proxy, load balancer hoặc API gateway.
+> **Chapter:** Protocol Protection  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY`  
+> **Context:** Building asynchronous clients/servers with Netty, understanding EventLoop, Channel, pipeline handlers, and codecs; applying resource limits, ByteBuf management, and backpressure to handle HTTP safely behind reverse proxies, load balancers, or API gateways.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao reverse proxy và Netty origin **phải hiểu cùng một ranh giới HTTP request**.
-2. Nhận biết các nhóm lỗi dẫn đến HTTP request smuggling, định tuyến sai, sai lệch cache hoặc vượt qua kiểm soát truy cập.
-3. Đặt chính sách rõ ràng cho **Content-Length**, **Transfer-Encoding**, **Host**, request-target, forwarding headers và các header hop-by-hop.
-4. Thiết kế pipeline Netty phù hợp với giao thức thực sự nhận được, chặn bản tin sai ngay từ tầng decode và giới hạn tài nguyên.
-5. Kiểm thử ở mức **byte qua proxy tới backend**, kể cả đường chuyển đổi HTTP/2 → HTTP/1.1, để phát hiện bất đồng parser.
+1. Explain why reverse proxies and Netty origins **must agree on the exact same HTTP request boundaries**.
+2. Recognize bug classes leading to HTTP request smuggling, misrouting, cache poisoning, or access-control bypass.
+3. Establish clear policies for **Content-Length**, **Transfer-Encoding**, **Host**, request-targets, forwarding headers, and hop-by-hop headers.
+4. Design Netty pipelines matching the protocol actually received, rejecting malformed messages at decode time and bounding resources.
+5. Test at the **byte level through the proxy to the backend**, including HTTP/2 → HTTP/1.1 conversions, to uncover parser differentials.
 
-## 1. Vì sao HTTP parser là ranh giới bảo mật?
+## 1. Why Is an HTTP Parser a Security Boundary?
 
-Một triển khai thường có nhiều thành phần độc lập cùng diễn giải HTTP:
+A typical deployment has multiple independent components interpreting HTTP:
 
 ~~~mermaid
 flowchart LR
-    U[Client không tin cậy] --> E[CDN / WAF / Reverse proxy]
+    U[Untrusted client] --> E[CDN / WAF / Reverse proxy]
     E --> G[Gateway / Load balancer]
     G --> N[Netty HTTP origin]
-    N --> A[Handler nghiệp vụ / CSDL]
+    N --> A[Business handler / DB]
 ~~~
 
-Mỗi hop có thể đọc dòng request, phân tích header, xác định độ dài body, chọn route và quyết định có tái sử dụng kết nối hay không. Khi **hai hop không đồng thuận**, proxy có thể cho rằng một chuỗi byte thuộc body của request A, trong khi origin cho rằng đó là đầu request B. Đây là nền tảng của **HTTP request smuggling** và nhiều lỗi liên quan.
+Each hop may parse request lines, inspect headers, compute body lengths, pick routes, and decide whether to reuse connections. When **two hops disagree**, the proxy may treat a byte sequence as part of request A's body while the origin treats it as the start of request B. This is the foundation of **HTTP request smuggling** and related bugs.
 
-Ví dụ ứng dụng:
+Application example:
 
-- Proxy kiểm tra quyền truy cập và gửi request hợp lệ tới Netty.
-- Proxy và Netty hiểu **khác nhau** về vị trí kết thúc request do các trường framing mâu thuẫn.
-- Một phần byte mà proxy coi là body lại được Netty hiểu là request tiếp theo; request đó có thể đi qua đường kiểm soát khác với mong đợi.
-- Kết quả có thể là trộn request, sai lệch response trên kết nối tái sử dụng, cache poisoning, truy cập route không được bảo vệ hoặc gắn sai người dùng với request.
+- Proxy checks access control and forwards valid requests to Netty.
+- Proxy and Netty interpret **differently** where a request ends due to conflicting framing fields.
+- Bytes the proxy considered body are interpreted by Netty as the next request; that request can take a different control path than intended.
+- Consequences can include request mixing, mismatched responses on reused connections, cache poisoning, reaching unprotected routes, or binding requests to the wrong user.
 
-Vì vậy, an toàn HTTP không chỉ là chống ký tự bất thường trong từng header. Hệ thống cần **đồng nhất cách tạo ranh giới request, diễn giải authority/path, xác định danh tính client và chuyển tiếp metadata** từ proxy tới origin.
+Therefore, HTTP security is not just blocking odd characters inside single headers. The system needs **consistent request framing, authority/path interpretation, client identity determination, and proxy-to-origin metadata forwarding**.
 
-**Nguyên tắc vận hành:** Edge phải áp dụng chính sách parse nghiêm ngặt; mỗi hop phải tạo thông điệp hợp lệ và nhất quán khi forward; origin phải tiếp tục xác thực tại ranh giới của mình. Một handler Netty chạy sau parser không thể sửa mọi sai lệch đã xảy ra trước đó.
+**Operational principle:** The edge must enforce strict parsing; each hop must emit valid, consistent messages when forwarding; the origin must continue validating at its own boundary. A Netty handler running after the parser cannot fix every discrepancy that already occurred upstream.
 
-## 2. HTTP/1.1 xác định ranh giới bản tin như thế nào?
+## 2. How Does HTTP/1.1 Determine Message Boundaries?
 
-Một request HTTP/1.1 trên TCP gồm dòng bắt đầu, các dòng header, dòng trống và body nếu có. TCP chỉ cung cấp **luồng byte**, không cung cấp sẵn ranh giới request.
+An HTTP/1.1 request on TCP consists of a start line, header lines, an empty line, and an optional body. TCP provides only a **byte stream**, not inherent request boundaries.
 
 ~~~http
 POST /orders HTTP/1.1
@@ -52,38 +52,38 @@ Content-Length: 17
 {"cartId":"c-42"}
 ~~~
 
-Các dòng trên được phân tách bằng **CRLF** trên wire; ví dụ hiển thị chúng bằng xuống dòng thông thường để dễ đọc. **Content-Length: 17** chỉ đúng khi body thực sự dài 17 byte theo encoding truyền tải (không phải 17 ký tự Unicode). Trong triển khai, cần dựa vào framing chuẩn thay vì đoán body từ lần đọc socket, dòng trắng trong dữ liệu hoặc thời điểm TCP FIN.
+These lines are separated by **CRLF** on the wire; the example shows normal newlines for readability. **Content-Length: 17** is accurate only when the body is truly 17 bytes in wire encoding (not 17 Unicode characters). Implementations must rely on standard framing rather than guessing body boundaries from socket reads, blank lines in data, or TCP FIN timing.
 
-Theo HTTP/1.1, hai cơ chế quan trọng nhất để xác định body là:
+Under HTTP/1.1, the two primary body-framing mechanisms are:
 
-- **Content-Length:** độ dài body theo byte khi không có Transfer-Encoding có quyền ưu tiên.
-- **Transfer-Encoding:** mô tả transfer coding áp dụng với body; với framing HTTP/1.1 hợp lệ, mã hóa cuối **chunked** xác định điểm kết thúc body bằng cấu trúc chunk và chunk kết thúc.
+- **Content-Length:** byte length of the body when no Transfer-Encoding takes precedence.
+- **Transfer-Encoding:** describes transfer codings applied to the body; in valid HTTP/1.1 framing, a final **chunked** coding marks body end using chunk framing and a terminating chunk.
 
-Với request không có Transfer-Encoding và không có Content-Length, theo framing HTTP/1.1 thông thường độ dài body là **0**. Việc backend tự đọc thêm byte cho đến lúc socket đóng có thể phá vỡ ranh giới request tiếp theo khi dùng keep-alive.
+For requests with neither Transfer-Encoding nor Content-Length, standard HTTP/1.1 framing defines body length as **0**. Letting a backend read bytes until socket close breaks request boundaries over keep-alive connections.
 
-| Tình huống trên wire | Rủi ro | Chính sách khuyến nghị |
+| Condition on Wire | Risk | Recommended Policy |
 | --- | --- | --- |
-| Một Content-Length hợp lệ, phù hợp body | Framing dự đoán được | Cho phép trong hạn mức |
-| Content-Length không phải số thập phân hợp lệ, âm hoặc tràn số | Độ dài bị hiểu khác nhau | Từ chối, đóng kết nối |
-| Nhiều Content-Length, nhất là khác giá trị | Frontend/backend có thể chọn khác nhau | Từ chối tại edge; không tự chọn một giá trị |
-| Content-Length xuất hiện cùng Transfer-Encoding | Hai nguồn xác định body, dễ lệch parser | Từ chối request mơ hồ trước khi forward |
-| Transfer-Encoding lạ/không được hỗ trợ | Framing thiếu điểm kết thúc tin cậy | Từ chối, đóng kết nối |
-| CRLF, header folding hoặc khoảng trắng cú pháp bất thường | Mỗi parser có thể chấp nhận khác nhau | Dùng parsing nghiêm ngặt, tránh sửa tùy tiện |
-| Chunked hợp lệ | Cần parse chunk và trailer đúng | Chỉ cho phép khi toàn bộ chuỗi hỗ trợ đồng nhất |
+| Single valid Content-Length matching body | Predictable framing | Permit within limits |
+| Non-decimal, negative, or overflowing Content-Length | Length interpreted differently | Reject, close connection |
+| Multiple Content-Lengths, especially differing values | Frontend/backend may pick different ones | Reject at edge; never pick one arbitrarily |
+| Content-Length alongside Transfer-Encoding | Two body-length sources, easy parser drift | Reject ambiguous requests before forwarding |
+| Unknown/unsupported Transfer-Encoding | Framing lacks a reliable end | Reject, close connection |
+| Abnormal CRLF, header folding, or syntactic whitespace | Parsers may accept differently | Use strict parsing, avoid arbitrary fixes |
+| Valid chunked | Requires exact chunk and trailer parsing | Allow only when entire chain supports it uniformly |
 
-**Lưu ý về tiêu chuẩn:** HTTP/1.1 quy định Transfer-Encoding có quyền ưu tiên so với Content-Length trong việc xác định framing; sự xuất hiện đồng thời là dấu hiệu đáng ngờ và không được chuyển nguyên trạng một cách mù quáng. Một số trường hợp Content-Length trùng nhau có thể được xử lý theo quy tắc chặt của tiêu chuẩn, nhưng chính sách phòng thủ đơn giản là **từ chối nhiều giá trị** ngay tại biên tiếp nhận. Chính sách này có thể khắt khe hơn khả năng chấp nhận của RFC và cần được kiểm tra với client hợp lệ.
+**Standard note:** HTTP/1.1 specifies Transfer-Encoding takes precedence over Content-Length for framing; having both simultaneously is suspicious and must never be blindly forwarded as-is. Certain duplicate identical Content-Length cases may have strict rules in standards, yet a simple defensive policy is **rejecting multiple values** right at the ingestion boundary. That policy may be stricter than RFC tolerance and should be verified against legitimate clients.
 
-## 3. Request smuggling: nơi hai parser bất đồng
+## 3. Request Smuggling: Where Two Parsers Disagree
 
-### 3.1. Nhóm CL.TE, TE.CL và TE.TE
+### 3.1. CL.TE, TE.CL, and TE.TE Classes
 
-Tên nhóm thể hiện **proxy** và **backend** dựa trên quy tắc nào để kết thúc request:
+The names indicate which rule the **proxy** and **backend** rely on to end a request:
 
-- **CL.TE:** hop trước dùng Content-Length, hop sau dùng Transfer-Encoding.
-- **TE.CL:** hop trước dùng Transfer-Encoding, hop sau dùng Content-Length.
-- **TE.TE:** hai hop đều có xử lý Transfer-Encoding nhưng diễn giải khác nhau do cú pháp, token, duplicate header hoặc cách chuẩn hóa.
+- **CL.TE:** front hop uses Content-Length, back hop uses Transfer-Encoding.
+- **TE.CL:** front hop uses Transfer-Encoding, back hop uses Content-Length.
+- **TE.TE:** both hops support Transfer-Encoding yet interpret it differently due to syntax, tokens, duplicate headers, or normalization.
 
-Ví dụ đầu vào mâu thuẫn, chỉ dùng để minh họa trạng thái cần loại bỏ:
+Conflicting input example, shown only to illustrate a state that must be eliminated:
 
 ~~~http
 POST /checkout HTTP/1.1
@@ -94,103 +94,103 @@ Transfer-Encoding: chunked
 ...
 ~~~
 
-Nếu hai parser chọn quy tắc không thống nhất, byte của cùng một TCP stream có thể bị chia thành các request khác nhau. Đặc biệt nguy hiểm khi proxy dùng một kết nối keep-alive đến origin để phục vụ nhiều người dùng: dữ liệu của một người có thể ảnh hưởng cách backend hiểu yêu cầu của người tiếp theo.
+If two parsers apply inconsistent rules, bytes in a single TCP stream can be split into different requests. This is especially dangerous when a proxy pools keep-alive connections to the origin across multiple users: one user's bytes can alter how the backend parses the next user's request.
 
-**Cách phòng thủ:**
+**Defenses:**
 
-1. Từ chối request có framing sai/mâu thuẫn trước khi đưa vào connection pool upstream.
-2. Không forward nguyên văn các header framing đầu vào sau khi proxy đã giải mã body.
-3. Proxy phải **tạo lại Content-Length** theo số byte thực sự chuyển tiếp, hoặc dùng một framing hợp lệ và được backend hỗ trợ.
-4. Không cho bất kỳ hop nào “đoán cách sửa” một request mơ hồ theo quy tắc riêng.
-5. Khi phát hiện lỗi parse hoặc framing, gửi phản hồi lỗi phù hợp và **đóng kết nối** để không tiếp tục diễn giải phần byte còn lại.
+1. Reject requests with invalid/conflicting framing before placing them on upstream connection pools.
+2. Never forward raw inbound framing headers verbatim after the proxy has decoded the body.
+3. The proxy must **re-emit Content-Length** matching the exact forwarded byte count, or use valid framing supported by the backend.
+4. Never let any hop "guess how to fix" an ambiguous request with ad-hoc rules.
+5. When detecting parse or framing errors, send an appropriate error response and **close the connection** rather than continuing to interpret remaining bytes.
 
-Một firewall kiểm tra keyword hoặc một regex ở tầng ứng dụng **không đủ** để ngăn request smuggling: parser đã có thể chia request sai trước khi regex chạy.
+An application-layer keyword firewall or regex **cannot** prevent request smuggling: the parser may have already split requests differently before the regex runs.
 
-### 3.2. Vấn đề không giới hạn ở Content-Length
+### 3.2. Problems Are Not Limited to Content-Length
 
-Các sai lệch khác cũng gây nguy hiểm:
+Other discrepancies are also dangerous:
 
-- Chấp nhận **LF đơn lẻ** thay CRLF ở một hop nhưng hop khác chỉ chấp nhận CRLF.
-- Cho phép whitespace trước dấu hai chấm trong tên header, ví dụ tên và dấu phân cách bị tách bằng khoảng trắng.
-- Tiếp nhận header **obs-fold** (dòng tiếp theo bắt đầu bằng khoảng trắng) rồi gộp khác với backend.
-- Gộp hay tách danh sách header không nhất quán; ví dụ một hop hiểu một chuỗi có dấu phẩy là hai giá trị Content-Length, hop khác coi là giá trị số duy nhất.
-- Kiểm tra độ dài body theo ký tự Unicode thay vì **byte**, hoặc thay đổi mã hóa khi forward mà giữ nguyên Content-Length cũ.
-- Chấp nhận đầu vào không hợp lệ rồi tiếp tục tái sử dụng kết nối và phân tích những byte chưa được tiêu thụ.
+- Accepting **bare LF** instead of CRLF at one hop while another requires CRLF.
+- Allowing whitespace before the colon in header names, separating name and delimiter with spaces.
+- Accepting **obs-fold** headers (continuation lines starting with whitespace) and unfolding differently than the backend.
+- Joining or splitting header lists inconsistently; e.g., one hop treats a comma-separated string as two Content-Length values while another treats it as a single invalid number.
+- Measuring body length in Unicode characters instead of **bytes**, or re-encoding on forward while keeping the old Content-Length.
+- Accepting invalid input and continuing to reuse the connection to parse unconsumed bytes.
 
-Đừng tự viết parser dựa trên chuỗi split theo CRLF để hỗ trợ HTTP/1.1. Sử dụng codec được duy trì, cấu hình parsing nghiêm ngặt và xác định chính xác hành vi của các proxy nằm trước nó.
+Never hand-roll an HTTP/1.1 parser by splitting strings on CRLF. Use maintained codecs, configure strict parsing, and verify the exact behavior of proxies in front of it.
 
-## 4. Tính thống nhất về Host, authority và request-target
+## 4. Consistency of Host, Authority, and Request-Target
 
-Framing đúng chưa đủ. Các thành phần có thể hiểu **đích của request** khác nhau.
+Correct framing is not enough. Components can still interpret the **target of a request** differently.
 
-HTTP/1.1 có các dạng request-target như:
+HTTP/1.1 defines request-target forms including:
 
-- **origin-form:** /v1/orders?sort=recent, thường dùng với origin.
-- **absolute-form:** https://api.example.test/v1/orders, thường thấy khi client nói chuyện với forward proxy.
-- **authority-form:** host:port, dùng cho CONNECT.
-- **asterisk-form:** *, dùng cho OPTIONS nhắm tới toàn server.
+- **origin-form:** /v1/orders?sort=recent, typical for origin servers.
+- **absolute-form:** https://api.example.test/v1/orders, typical when talking to forward proxies.
+- **authority-form:** host:port, used for CONNECT.
+- **asterisk-form:** *, used for server-wide OPTIONS.
 
-**Host** trong HTTP/1.1 và **:authority** trong HTTP/2 xác định authority cần được liên kết với route, virtual host, TLS/SNI và kiểm tra quyền. Nếu proxy định tuyến theo một authority nhưng Netty hoặc app kiểm tra một authority khác, có thể xảy ra host confusion, chuyển hướng sai, tạo URL đặt lại mật khẩu sai domain hoặc lách chính sách theo host.
+**Host** in HTTP/1.1 and **:authority** in HTTP/2 determine the authority tied to routing, virtual hosts, TLS/SNI, and permission checks. If the proxy routes using one authority while Netty or the app checks another, host confusion, open redirects, poisoned password-reset URLs, or host-based policy bypasses can occur.
 
-Thiết lập hợp đồng ở ranh giới:
+Define a boundary contract:
 
-1. Xác định trước danh sách host/domain/port được phục vụ; từ chối authority trống, không hợp lệ hoặc không được phép.
-2. Với HTTP/1.1, yêu cầu một Host hợp lệ theo chính sách origin; kiểm tra trường này cùng request-target. Không âm thầm chọn một trong nhiều Host.
-3. Nếu reverse proxy chấp nhận absolute-form ở phía client, phải xác minh authority trong target phù hợp chính sách và chuyển sang origin-form hợp lệ khi đưa cho Netty origin.
-4. Khi có TLS giữa client và proxy, kiểm soát sự phù hợp giữa SNI, host được chọn và chứng chỉ/quy tắc định tuyến; Netty có thể ở sau một kết nối TLS riêng hoặc kết nối nội bộ đã được bảo vệ.
-5. Đảm bảo cache key, authorization policy, routing và application URL generation đều sử dụng **cùng cách biểu diễn authority chuẩn hóa**.
+1. Predefine allowed hosts/domains/ports; reject empty, invalid, or unauthorized authorities.
+2. For HTTP/1.1, require a single valid Host per origin policy; validate it alongside request-target. Never silently pick one of multiple Hosts.
+3. If a reverse proxy accepts absolute-form from clients, validate the authority in the target against policy and rewrite to valid origin-form for the Netty origin.
+4. When TLS runs between client and proxy, enforce alignment between SNI, chosen host, and certificate/routing rules; Netty may sit behind a separate TLS hop or secured internal link.
+5. Ensure cache keys, authorization policies, routing, and app URL generation all use the **same canonical authority representation**.
 
-Không lấy Host chưa xác thực để tạo link tuyệt đối trong email hoặc redirect. Nếu app cần tên miền công khai, nên lấy từ cấu hình/allowlist hoặc metadata đã được proxy tin cậy kiểm soát.
+Never use an unvalidated Host header to build absolute links in emails or redirects. If the app needs a public domain name, pull it from config/allowlists or trusted-proxy-controlled metadata.
 
-## 5. Chuẩn hóa URI/path: thống nhất trước khi cấp quyền và định tuyến
+## 5. URI/Path Normalization: Unify Before Authorization and Routing
 
-Hãy xét một rule của proxy: chặn đường dẫn **/admin**, trong khi router phía Netty dùng một thư viện decode khác. Các biến thể như **%2F**, **%2e**, **%252e**, nhiều dấu gạch chéo, dấu chấm trong đường dẫn, UTF-8 không hợp lệ hoặc dấu phân cách được escape có thể bị hiểu thành các route khác nhau tùy thứ tự decode và normalization.
+Suppose a proxy rule blocks **/admin**, while the Netty-side router uses a different decoding library. Variants like **%2F**, **%2e**, **%252e**, multiple slashes, dot segments, invalid UTF-8, or escaped delimiters can resolve to different routes depending on decode and normalization order.
 
-Các câu hỏi phải được giải quyết thành quy tắc chung:
+Questions to settle as shared rules:
 
-| Thành phần | Cần thống nhất điều gì? |
+| Component | What Must Be Aligned? |
 | --- | --- |
-| Percent-encoding | Decode bao nhiêu lần, ở tầng nào, xử lý escape không hợp lệ ra sao? |
-| Slash và encoded slash | **%2F** có được biến thành dấu / trước khi match route hay bị từ chối? |
-| Dot segment | **.**, **..**, **%2e** có được normalize trước authorization không? |
-| Dấu / lặp và dấu \ | Có giữ nguyên, gộp hay từ chối? Backslash có được diễn giải là separator không? |
-| Query string | Dấu + có là space trong context form, duplicate parameters xử lý thế nào? |
-| UTF-8 | Có từ chối byte sequence không hợp lệ và Unicode normalization không thống nhất không? |
-| HTTP method | Method có được chuẩn hóa bằng cùng quy tắc không? Case của method là có ý nghĩa |
-| Dấu ? và # | Đâu là ranh giới path/query? Fragment không thuộc request-target gửi lên HTTP server |
+| Percent-encoding | How many decode passes, at which layer, how are invalid escapes handled? |
+| Slashes and encoded slashes | Is **%2F** decoded to / before route matching or rejected? |
+| Dot segments | Are **.**, **..**, **%2e** normalized before authorization? |
+| Repeated `/` and `\` | Preserved, collapsed, or rejected? Is backslash treated as a separator? |
+| Query strings | Is `+` a space in form contexts, how are duplicate parameters handled? |
+| UTF-8 | Are invalid byte sequences and inconsistent Unicode normalizations rejected? |
+| HTTP methods | Are methods normalized identically? Method case is significant |
+| `?` and `#` | Where is the path/query boundary? Fragments do not belong in HTTP server request-targets |
 
-**Quy trình an toàn:** định nghĩa một biểu diễn path thống nhất để route, xác thực và cấp quyền; thực hiện **cùng chuỗi bước** ở nơi đưa ra quyết định bảo mật và nơi xử lý request. Nếu proxy và origin không thể chia sẻ chính sách, hãy loại bỏ các dạng mơ hồ ở biên thay vì cố gắng “sửa” chúng theo hai cách khác nhau.
+**Safe workflow:** define one canonical path representation for routing, authentication, and authorization; run the **exact same sequence of steps** where security decisions are made and where requests execute. If proxy and origin cannot share normalization logic, reject ambiguous forms at the edge instead of trying to "fix" them in two different ways.
 
-Đối với chữ ký HMAC, cần đặc biệt cẩn thận: chữ ký tính trên **byte gốc**, trên canonical URI hay trên request sau proxy rewrite? Client, proxy và origin phải thống nhất một phép canonicalization duy nhất; không ký theo một biểu diễn rồi cấp quyền theo một biểu diễn khác. Có thể lưu raw request-target và normalized route riêng cho chẩn đoán, nhưng tuyệt đối không dùng log để thay thế kiểm tra tại thời điểm request.
+For HMAC signatures, be extra careful: is the signature computed over **raw bytes**, canonical URI, or post-rewrite request? Client, proxy, and origin must agree on a single canonicalization; never sign one representation and authorize on another. Raw request-targets and normalized routes can be logged separately for diagnostics, yet never use logs in place of request-time checks.
 
-## 6. Forwarded headers và ranh giới tin cậy giữa proxy – Netty
+## 6. Forwarded Headers and the Proxy–Netty Trust Boundary
 
-Những header như **X-Forwarded-For**, **X-Forwarded-Host**, **X-Forwarded-Proto** và chuẩn **Forwarded** thường mô tả thông tin của client trước proxy. Chúng là **input không đáng tin cậy nếu client có thể tự gửi tới origin hoặc proxy không làm sạch chúng**.
+Headers like **X-Forwarded-For**, **X-Forwarded-Host**, **X-Forwarded-Proto**, and standard **Forwarded** describe pre-proxy client metadata. They are **untrusted input if clients can reach the origin directly or if proxies fail to sanitize them**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Client ngoài Internet
-  └─ gửi X-Forwarded-For: 127.0.0.1
+Internet client
+  └─ sends X-Forwarded-For: 127.0.0.1
        └─ Reverse proxy
-            └─ Netty kiểm tra IP như localhost => sai nếu tin trực tiếp
+            └─ Netty checks IP as localhost => bypass if trusted blindly
 ~~~
 
-Biện pháp:
+Mitigations:
 
-1. Chỉ chấp nhận kết nối trực tiếp đến origin từ **proxy được ủy quyền** (firewall/ACL, mạng riêng và xác thực kênh khi cần). Không dựa vào một header làm bằng chứng rằng request đã đi qua proxy.
-2. Ở edge, **xóa hoặc tái tạo** các forwarded headers theo hợp đồng. Khi có nhiều proxy, xác định rõ thứ tự và danh sách hop đáng tin.
-3. Ở origin, chỉ xử lý thông tin forwarded khi peer trực tiếp là proxy tin cậy; không lấy IP đầu tiên trong danh sách làm client thực nếu không có thuật toán nhận diện chuỗi hop hợp lệ.
-4. Định nghĩa một nguồn chính thức cho scheme, host, client IP và request ID sau khi xác thực/chuẩn hóa; tránh nhiều middleware cùng sửa metadata.
-5. Không sử dụng forwarded headers thô làm căn cứ duy nhất cho authentication, authorization, rate limit, callback URL hoặc chính sách HTTPS redirect.
+1. Accept direct connections to the origin only from **authorized proxies** (firewalls/ACLs, private networks, channel authentication as needed). Never rely on a header as proof that a request came through a proxy.
+2. At the edge, **strip or overwrite** forwarded headers per contract. With multiple proxies, specify ordering and trusted hop lists explicitly.
+3. At the origin, process forwarded metadata only when the immediate peer is a trusted proxy; never blindly take the first IP in the list without a valid hop-walking algorithm.
+4. Define a single authoritative source for scheme, host, client IP, and request ID after validation/normalization; avoid multiple middlewares overwriting metadata.
+5. Never use raw forwarded headers as the sole basis for authentication, authorization, rate limits, callback URLs, or HTTPS redirect policies.
 
-Với kết nối HTTP nội bộ, **remoteAddress()** của Netty thường chỉ là IP proxy. Không được mặc nhiên coi đó là địa chỉ của end user. Với TLS offload tại edge, origin có thể nhận HTTP nội bộ; chỉ có thông tin scheme được proxy tin cậy xác nhận mới giúp app biết client ban đầu dùng HTTPS.
+Over internal HTTP links, Netty's **remoteAddress()** is typically just the proxy's IP. Never assume it is the end user's address. With edge TLS offload, the origin may speak internal HTTP; only scheme metadata verified by a trusted proxy tells the app whether the client originally used HTTPS.
 
-## 7. Hop-by-hop headers phải được tái tạo khi forward
+## 7. Hop-by-Hop Headers Must Be Rebuilt When Forwarding
 
-Một số header chỉ có ý nghĩa trên **một kết nối HTTP**, không phải metadata end-to-end. Ví dụ gồm **Connection**, **Keep-Alive**, **Proxy-Connection** (header không chuẩn nhưng vẫn gặp), **Transfer-Encoding**, **TE**, **Trailer**, **Upgrade** cùng các header được liệt kê bằng token trong Connection.
+Some headers apply only to **one HTTP connection**, not end-to-end metadata. Examples include **Connection**, **Keep-Alive**, **Proxy-Connection** (non-standard yet seen in the wild), **Transfer-Encoding**, **TE**, **Trailer**, **Upgrade**, plus any header names listed as tokens in Connection.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v1/profile HTTP/1.1
@@ -199,38 +199,38 @@ Connection: keep-alive, X-Internal-Role
 X-Internal-Role: admin
 ~~~
 
-Nếu proxy chỉ xóa tên **Connection** mà giữ nguyên các header được liệt kê trong đó, metadata ngoài ý muốn có thể lọt qua ranh giới tin cậy. Một proxy đúng phải hiểu và loại bỏ các field được khai báo là hop-by-hop **theo Connection** và chỉ thêm lại những field thật sự cần cho kết nối kế tiếp.
+If a proxy strips only the **Connection** header while leaving the headers listed inside it, unintended metadata can cross the trust boundary. A compliant proxy must parse and strip fields declared hop-by-hop **via Connection** and re-emit only fields actually needed for the next connection.
 
-Đặc biệt:
+Specifically:
 
-- Đừng forward nguyên trạng **Transfer-Encoding** hoặc **Connection** từ request của client đến backend sau khi biến đổi body.
-- Khi giải mã chunked, reframe body chuẩn bằng Content-Length mới hoặc framing hợp lệ khác đã được thống nhất.
-- Nếu có **Upgrade**, WebSocket hoặc CONNECT, đây là **chế độ giao thức khác** với những trạng thái và ranh giới riêng. Chỉ cho phép trên route được cấu hình và có handshake hợp lệ; từ chối upgrade ngẫu nhiên.
-- Trailer phải được hỗ trợ một cách có chủ ý. Không đưa dữ liệu từ trailer vào metadata bảo mật mà proxy/app không cùng quy tắc xử lý.
+- Never forward **Transfer-Encoding** or **Connection** verbatim from client requests to backends after transforming the body.
+- After decoding chunked, reframe the body cleanly using a fresh Content-Length or another agreed valid framing.
+- For **Upgrade**, WebSocket, or CONNECT, this enters a **different protocol mode** with separate states and boundaries. Permit only on configured routes with valid handshakes; reject unexpected upgrades.
+- Trailers must be supported intentionally. Never place trailer data into security metadata unless proxy and app share identical handling rules.
 
-Sử dụng thư viện HTTP/proxy có hỗ trợ đúng semantics thay vì viết một vòng lặp copy mọi header giữa hai socket.
+Use HTTP/proxy libraries that implement proper semantics rather than writing a loop copying every header between sockets.
 
-## 8. Thiết kế pipeline HTTP/1.1 ở Netty
+## 8. Designing an HTTP/1.1 Pipeline in Netty
 
-Netty vận hành theo **EventLoop → Channel → ChannelPipeline → Handler**. Với HTTP/1.1, pipeline tối thiểu có thể gồm:
+Netty operates via **EventLoop → Channel → ChannelPipeline → Handler**. For HTTP/1.1, a minimal pipeline can include:
 
 ~~~mermaid
 flowchart LR
-    T[TLS nếu terminate tại Netty] --> C[HttpServerCodec]
+    T[TLS if terminated at Netty] --> C[HttpServerCodec]
     C --> V[FramingPolicyHandler]
     V --> A[HttpObjectAggregator]
     A --> R[Auth / route / business handler]
 ~~~
 
-Ý nghĩa:
+Roles:
 
-- **SslHandler** nếu Netty là nơi chấm dứt TLS; nếu reverse proxy offload TLS, phải bảo vệ chặng nội bộ bằng thiết kế mạng phù hợp.
-- **HttpServerCodec** giải mã byte thành các đối tượng HttpRequest/HttpContent và mã hóa response.
-- **FramingPolicyHandler** áp đặt chính sách bổ sung ngay sau decode, trước khi gom body.
-- **HttpObjectAggregator** gom một request thành FullHttpRequest với giới hạn kích thước. Dùng khi API có body nhỏ/giới hạn rõ ràng; request lớn nên streaming có kiểm soát.
-- Handler ứng dụng xác thực, chọn route và xử lý nghiệp vụ trên request **đã được chấp nhận theo chính sách giao thức**.
+- **SslHandler** if Netty terminates TLS; if a reverse proxy offloads TLS, protect the internal leg with suitable network design.
+- **HttpServerCodec** decodes bytes into HttpRequest/HttpContent objects and encodes responses.
+- **FramingPolicyHandler** enforces extra policy right after decoding, before aggregating bodies.
+- **HttpObjectAggregator** merges a request into FullHttpRequest within a size cap. Use when APIs have small/bounded bodies; large requests should stream under quotas.
+- Application handlers authenticate, route, and run business logic on requests **accepted under protocol policy**.
 
-Ví dụ cấu hình minh họa bằng Netty 4.x:
+Illustrative Netty 4.x configuration:
 
 ~~~java
 import io.netty.channel.ChannelInitializer;
@@ -244,11 +244,11 @@ final class HttpOriginInitializer extends ChannelInitializer<SocketChannel> {
     protected void initChannel(SocketChannel ch) {
         ChannelPipeline p = ch.pipeline();
 
-        // Thêm SslHandler ở đầu pipeline nếu Netty terminate TLS.
+        // Add SslHandler at head of pipeline if Netty terminates TLS.
         p.addLast("http1-codec", new HttpServerCodec(
-                4096,  // maxInitialLineLength, byte
-                8192,  // maxHeaderSize, byte
-                8192   // maxChunkSize, byte
+                4096,  // maxInitialLineLength, bytes
+                8192,  // maxHeaderSize, bytes
+                8192   // maxChunkSize, bytes
         ));
         p.addLast("framing-policy", new StrictFramingHandler());
         p.addLast("aggregate", new HttpObjectAggregator(1_048_576));
@@ -257,11 +257,11 @@ final class HttpOriginInitializer extends ChannelInitializer<SocketChannel> {
 }
 ~~~
 
-**Các con số chỉ là cấu hình minh họa**; phải điều chỉnh theo nhu cầu thực tế, hạn mức ở gateway và bộ kiểm thử thực tế. HttpObjectAggregator chỉ giới hạn **nội dung request được gom**, không thay thế hạn mức kết nối đồng thời, số header, header decoding timeout hay tốc độ gửi body.
+**Numbers are illustrative settings only**; tune to real requirements, gateway caps, and actual tests. HttpObjectAggregator bounds only the **aggregated request content**; it does not replace concurrent connection caps, header counts, header-decode timeouts, or body send-rate limits.
 
-### 8.1. Ví dụ chính sách HTTP/1.1 cho origin chỉ hỗ trợ Content-Length
+### 8.1. Example HTTP/1.1 Policy for a Content-Length-Only Origin
 
-Ứng dụng giả định đứng sau reverse proxy đáng tin, **chỉ nhận HTTP/1.1 với tối đa một Content-Length**; edge có trách nhiệm giải mã chunked từ client (nếu chấp nhận) rồi dựng request mới hợp lệ. Origin cố ý **không hỗ trợ Transfer-Encoding ở đầu vào** để giảm số kiểu framing cần đồng bộ.
+Suppose the application sits behind a trusted reverse proxy and **accepts only HTTP/1.1 with at most one Content-Length**; the edge decodes chunked client requests (if allowed) and constructs clean new requests. The origin intentionally **disallows Transfer-Encoding on input** to minimize framing modes that must stay synchronized.
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -311,12 +311,12 @@ final class StrictFramingHandler extends ChannelInboundHandlerAdapter {
         List<String> hosts = h.getAll(HttpHeaderNames.HOST);
         if (hosts.size() != 1 || hosts.get(0).isBlank()) return false;
 
-        // Chính sách của origin này chỉ chấp nhận framing Content-Length.
+        // This origin's policy accepts only Content-Length framing.
         if (h.contains(HttpHeaderNames.TRANSFER_ENCODING)) return false;
 
         List<String> lengths = h.getAll(HttpHeaderNames.CONTENT_LENGTH);
         if (lengths.size() > 1) return false;
-        if (lengths.isEmpty()) return true; // request không có body
+        if (lengths.isEmpty()) return true; // request has no body
 
         String raw = lengths.get(0);
         if (!raw.matches("0|[1-9][0-9]*")) return false;
@@ -329,98 +329,98 @@ final class StrictFramingHandler extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Đoạn mã chỉ là **minh họa lớp chính sách sau khi codec parse**, không phải một HTTP parser thay thế hoặc bản triển khai production đầy đủ. Cần bổ sung **Host/authority allowlist**, route validation, cấu hình chặn các cú pháp wire mơ hồ trong parser ở proxy, xử lý timeout và backpressure. Ví dụ yêu cầu Java hỗ trợ kiểu cú pháp hiện đại như pattern matching cho instanceof và phương thức String.isBlank.
+This code only **illustrates a post-codec policy layer**, not a replacement HTTP parser or full production implementation. Add a **Host/authority allowlist**, route validation, proxy-parser blocks on ambiguous wire syntax, timeouts, and backpressure. The snippet requires modern Java syntax such as pattern matching for instanceof and String.isBlank.
 
-Một số parser có thể gộp, từ chối hoặc chuẩn hóa header **trước khi handler nhìn thấy nó**. Vì vậy, việc gọi getAll(Content-Length) trong handler không chứng minh rằng wire ban đầu không có header trùng. Nếu chính sách yêu cầu từ chối trường hợp đó, **edge và decoder phải thực sự áp dụng chính sách trước khi mất thông tin wire**. Với phiên bản Netty đang sử dụng, cần kiểm tra tùy chọn validation và xử lý duplicate Content-Length của decoder/codec, rồi kiểm thử bằng byte thực tế.
+Some parsers may merge, reject, or normalize headers **before the handler sees them**. Therefore, calling getAll(Content-Length) in a handler does not prove the wire lacked duplicate headers. If policy demands rejecting duplicates, **edge and decoder must enforce it before wire info is lost**. Check the exact validation and duplicate-Content-Length options of your Netty version, and verify with raw wire bytes.
 
-**Quan trọng:** chính sách trong ví dụ cho phép chỉ một Content-Length, không đảm bảo handler tự phát hiện body thiếu byte; cơ chế decode và timeout phải chịu trách nhiệm phát hiện incomplete body. Các request có body nhưng không có Content-Length sẽ bị decoder hiểu là body 0 theo HTTP/1.1, vì vậy việc kiểm soát request smuggling vẫn đòi hỏi đồng nhất parser ở mọi hop.
+**Important:** the example's single-Content-Length policy does not by itself detect truncated bodies inside the handler; decoder and timeout layers must catch incomplete bodies. Requests with bodies lacking Content-Length are treated as 0-length bodies under HTTP/1.1, so preventing request smuggling still requires uniform parsing across all hops.
 
-### 8.2. Decode lỗi và quản lý ByteBuf
+### 8.2. Decode Failures and ByteBuf Management
 
-Đối tượng Netty có thể mang **decoderResult()** báo lỗi parse. Đừng giả định cứ nhận được HttpRequest là đầu vào hợp lệ. Nếu parse hỏng:
+Netty objects can carry **decoderResult()** indicating parse errors. Never assume receiving an HttpRequest means input is valid. If parsing fails:
 
-1. Ghi metric/log giới hạn thông tin nhạy cảm; tránh echo lại raw dữ liệu không đáng tin.
-2. Trả 400 hoặc lỗi phù hợp khi còn có thể trả response đúng framing.
-3. **Đóng Channel** để tránh tiếp tục parse phần luồng byte đã mất đồng bộ.
-4. Giải phóng đúng những object đã nhận nhưng không chuyển tiếp, đặc biệt **HttpContent/ByteBuf**. Handler dùng SimpleChannelInboundHandler có cơ chế auto-release; ChannelInboundHandlerAdapter cần quản lý ownership rõ ràng khi drop message.
+1. Record metrics/logs limiting sensitive details; avoid echoing untrusted raw data.
+2. Return 400 or an appropriate error when a properly framed response can still be sent.
+3. **Close the Channel** to avoid continuing to parse a desynchronized byte stream.
+4. Properly release received objects that are not forwarded, especially **HttpContent/ByteBuf**. Handlers extending SimpleChannelInboundHandler auto-release; ChannelInboundHandlerAdapter needs explicit ownership handling when dropping messages.
 
-Không chuyển xử lý HTTP bằng JDBC hay thao tác I/O chặn vào EventLoop. Khi app xử lý bất đồng bộ, hãy copy dữ liệu cần giữ hoặc retain/release ByteBuf một cách chính xác. Không lưu ByteBuf trong queue vô hạn hoặc tái sử dụng buffer đã release.
+Never run JDBC or blocking I/O on the EventLoop during HTTP handling. When offloading async work, copy needed data or retain/release ByteBufs accurately. Never place ByteBufs in unbounded queues or reuse released buffers.
 
-## 9. HTTP/2, chuyển đổi protocol và lỗi downgrade
+## 9. HTTP/2, Protocol Translation, and Downgrade Bugs
 
-HTTP/2 dùng **frame có độ dài được chỉ rõ ở tầng protocol**, không dùng cú pháp chunked HTTP/1.1 trên wire. Một HTTP/2 frontend có thể chuyển request sang HTTP/1.1 backend:
+HTTP/2 uses **explicit length-prefixed frames at the protocol layer**, without HTTP/1.1 chunked syntax on the wire. An HTTP/2 frontend may translate requests to an HTTP/1.1 backend:
 
 ~~~mermaid
 flowchart LR
-    C[Client HTTP/2] --> P[Proxy parse HEADERS + DATA]
-    P --> D[Chuyển đổi thành HTTP/1.1]
+    C[HTTP/2 Client] --> P[Proxy parses HEADERS + DATA]
+    P --> D[Translates to HTTP/1.1]
     D --> O[Netty HttpServerCodec]
 ~~~
 
-Rủi ro xuất hiện nếu proxy mang các field từ HTTP/2 sang HTTP/1.1 mà không tái dựng ranh giới body thống nhất:
+Risks arise if the proxy carries fields from HTTP/2 to HTTP/1.1 without rebuilding consistent body boundaries:
 
-- **H2.CL:** Content-Length khai báo trong HTTP/2 không khớp tổng DATA bytes, nhưng proxy vẫn forward độ dài sai cho H1.
-- **H2.TE:** một field Transfer-Encoding không hợp lệ lọt qua gateway, khiến backend H1 chọn cơ chế framing khác.
-- **Pseudo-header** như **:method**, **:scheme**, **:authority**, **:path** bị thiếu, trùng hoặc dịch sai thành Host/request-target.
-- Header không hợp lệ hoặc không được phép của HTTP/2 bị chuyển thành header H1 với ý nghĩa khác.
+- **H2.CL:** Content-Length declared in HTTP/2 does not match total DATA bytes, yet the proxy forwards the wrong length to H1.
+- **H2.TE:** an invalid Transfer-Encoding field slips through the gateway, causing the H1 backend to pick a different framing mode.
+- **Pseudo-headers** like **:method**, **:scheme**, **:authority**, **:path** missing, duplicated, or mistranslated into Host/request-target.
+- Disallowed or invalid HTTP/2 headers translated into H1 headers with altered meaning.
 
-HTTP/2 không cho phép tùy tiện dùng **Connection** và các connection-specific fields. Trường **TE** trong request HTTP/2, nếu dùng, chỉ có giá trị **trailers** theo quy tắc protocol; đây **không phải** sự cho phép forward nguyên trạng Transfer-Encoding của H1.
+HTTP/2 forbids arbitrary **Connection** and connection-specific fields. In HTTP/2 requests, **TE**, if present, may only have the value **trailers** per protocol rules; it is **not** permission to forward H1 Transfer-Encoding verbatim.
 
-Quy tắc chuyển đổi an toàn:
+Safe translation rules:
 
-1. Validate HTTP/2 frame, pseudo-header, trường cấm và quan hệ giữa Content-Length (nếu có) với số byte body thực nhận.
-2. Chọn một authority/method/path thống nhất; không ghép nối bản sao header tùy ý.
-3. Khi dựng HTTP/1.1, tạo lại framing từ **body đã được xác định rõ ranh giới**; không chuyển nguyên các field framing không hợp lệ.
-4. Từ chối những request không thể chuyển đổi không nhập nhằng.
-5. Kiểm thử cả **h2c** và TLS/ALPN nếu hệ thống có hỗ trợ; không đưa HTTP/2 frame vào HttpServerCodec cho HTTP/1.1.
+1. Validate HTTP/2 frames, pseudo-headers, forbidden fields, and consistency between Content-Length (if present) and actual body bytes received.
+2. Select one unified authority/method/path; never concatenate duplicate header copies arbitrarily.
+3. When constructing HTTP/1.1, rebuild framing from the **explicitly bounded body**; never pass through invalid framing fields.
+4. Reject requests that cannot be translated unambiguously.
+5. Test both **h2c** and TLS/ALPN if supported; never feed HTTP/2 frames into an HTTP/1.1 HttpServerCodec.
 
-Trong Netty, HTTP/2 cần pipeline chuyên dụng (ví dụ nhóm **Http2FrameCodec / Http2MultiplexHandler**), giới hạn stream, flow control và timeout tương ứng. Không giả định cấu hình HttpServerCodec và HttpObjectAggregator ở ví dụ H1 đã bảo vệ được toàn bộ đường H2.
+In Netty, HTTP/2 requires dedicated pipelines (such as **Http2FrameCodec / Http2MultiplexHandler**), stream caps, flow control, and corresponding timeouts. Never assume the H1 HttpServerCodec and HttpObjectAggregator config protects H2 paths.
 
-## 10. Giới hạn tài nguyên cũng là bảo vệ parser
+## 10. Resource Limits Also Protect the Parser
 
-Parser có thể xử lý request hợp lệ về cú pháp nhưng vẫn làm cạn bộ nhớ/CPU:
+A parser can process syntactically valid requests yet still exhaust memory/CPU:
 
-| Tài nguyên | Kiểm soát |
+| Resource | Control |
 | --- | --- |
-| Dòng request và header | Giới hạn chiều dài initial line, kích thước header, số field, tên/value hợp lệ |
-| Body | Giới hạn số byte sau khi decode; chọn aggregator hoặc streaming có quota |
-| Chunked | Giới hạn tổng body, số chunk/trailer, timeout giữa các phần |
-| Kết nối mở lâu | Idle timeout, header-read timeout, body-read timeout, giới hạn tốc độ tối thiểu khi cần |
-| HTTP/2 | Giới hạn concurrent streams, header list size, flow-control window, frame size |
-| Decompression | Giới hạn kích thước sau giải nén và tỷ lệ expansion; phát hiện zip bomb |
-| Ứng dụng | Giới hạn pending task, DB pool, số request đồng thời, rate limit theo principal đã xác thực |
-| Response output | Theo dõi Channel.isWritable(), write-buffer watermarks và backpressure |
+| Request line and headers | Cap initial line length, header size, field count, valid names/values |
+| Body | Cap decoded bytes; choose aggregator or bounded streaming |
+| Chunked | Cap total body, chunk/trailer counts, inter-part timeouts |
+| Long-lived connections | Idle timeout, header-read timeout, body-read timeout, minimum rate when needed |
+| HTTP/2 | Cap concurrent streams, header list size, flow-control windows, frame sizes |
+| Decompression | Cap decompressed size and expansion ratio; detect zip bombs |
+| Application | Cap pending tasks, DB pools, concurrent requests, rate limits per verified principal |
+| Response output | Monitor Channel.isWritable(), write-buffer watermarks, and backpressure |
 
-**Slowloris** tận dụng việc gửi header/body cực chậm để giữ connection. Chỉ giới hạn kích thước không giải quyết được; cần deadline cho từng giai đoạn nhận dữ liệu. **IdleStateHandler** hữu ích để phát hiện nhàn rỗi, nhưng phải định nghĩa rõ nó có đủ cho mục tiêu “hoàn thành header trong X giây” hay không; một client cố ý gửi rất ít byte đều đặn có thể né timeout idle đơn giản. Đối với body lớn, ưu tiên streaming với hạn mức và cơ chế ngừng đọc/khôi phục đọc khi downstream không theo kịp.
+**Slowloris** abuses ultra-slow header/body transmission to hold connections open. Size limits alone cannot stop it; enforce per-phase data-reception deadlines. **IdleStateHandler** detects inactivity, yet you must verify whether it satisfies "complete headers within X seconds"; a client trickling tiny bytes steadily can evade simple idle timeouts. For large bodies, prefer bounded streaming with read-pause/resume when downstream falls behind.
 
-Cũng cần phân biệt **Content-Length** trước giải nén với kích thước dữ liệu sau giải nén. Nếu proxy giải nén rồi forward, phải tái tạo đúng body framing và áp dụng hạn mức **sau biến đổi**.
+Also distinguish **Content-Length** before decompression from post-decompression size. If a proxy decompresses before forwarding, rebuild accurate body framing and enforce limits **after transformation**.
 
-## 11. Bảng hợp đồng nhất quán giữa các hop
+## 11. Cross-Hop Consistency Contract Table
 
-Trước khi triển khai, các nhóm phụ trách gateway, proxy và Netty origin cần thống nhất bằng cấu hình có thể kiểm thử:
+Before deployment, gateway, proxy, and Netty origin teams should align via testable configuration:
 
-| Thuộc tính | Edge/proxy | Netty origin |
+| Property | Edge/Proxy | Netty Origin |
 | --- | --- | --- |
-| Phiên bản giao thức | H1/H2 được phép, điều kiện downgrade | Biết chính xác H1 hay H2 được nhận |
-| Framing request | Từ chối CL/TE mâu thuẫn, decode và tái dựng body | Parse nghiêm ngặt, kiểm tra decoderResult, giới hạn body |
-| Header không hợp lệ | Không tự “sửa” đầu vào mơ hồ rồi forward | Từ chối parser error, đóng Channel |
-| Host và authority | Validate allowlist, đồng nhất Host/:authority/target | Kiểm tra route/authority dự kiến |
-| URI/path | Canonicalization được định nghĩa thống nhất | Authorization và router dùng cùng chuẩn |
-| Forwarded metadata | Xóa metadata client giả mạo; thiết lập từ kết nối đã biết | Chỉ tin khi peer là proxy ủy quyền |
-| Hop-by-hop fields | Strip theo Connection và tạo field kết nối mới | Không dùng field chưa kiểm soát |
-| Timeout/limits | Hạn chế ở biên và connection pool upstream | Hạn chế per-Channel, body, pending, EventLoop |
-| Lỗi parse | 4xx và không gửi byte mơ hồ vào pool | Trả lỗi có kiểm soát và đóng kết nối lỗi |
-| Observability | Correlation ID, loại reject, protocol/version | Metric parser/rejected, timeout, close reason |
+| Protocol version | Allowed H1/H2, downgrade rules | Knows exact H1 vs. H2 received |
+| Request framing | Reject conflicting CL/TE, decode and rebuild body | Strict parse, check decoderResult, cap body |
+| Invalid headers | Never "fix" ambiguous input and forward | Reject parser errors, close Channel |
+| Host and authority | Validate allowlist, align Host/:authority/target | Check expected route/authority |
+| URI/path | Single defined canonicalization | Authorization and router use same standard |
+| Forwarded metadata | Strip spoofed client metadata; set from known link | Trust only when peer is authorized proxy |
+| Hop-by-hop fields | Strip per Connection and generate fresh link fields | Ignore uncontrolled fields |
+| Timeouts/limits | Edge caps and upstream connection pool bounds | Per-Channel, body, pending, EventLoop bounds |
+| Parse errors | 4xx and never return bad bytes to pool | Controlled error and close broken connection |
+| Observability | Correlation ID, reject category, protocol/version | Parser/reject metrics, timeouts, close reasons |
 
-**Thiết kế ưu tiên:** reverse proxy forward các request **đã được xác nhận ranh giới**, với framing mới và metadata tin cậy được xây dựng rõ ràng. Khi một request sai không thể được hiểu duy nhất, từ chối nó thay vì cố tương thích.
+**Preferred design:** reverse proxies forward requests with **verified boundaries**, freshly constructed framing, and explicit trusted metadata. Whenever a malformed request cannot be interpreted uniquely, reject it rather than trying to be compatible.
 
-## 12. Kiểm thử qua proxy thật và EmbeddedChannel
+## 12. Testing Through a Real Proxy and EmbeddedChannel
 
-Kiểm tra một handler Netty bằng **EmbeddedChannel** là hữu ích, nhưng **không đủ** để kết luận proxy và origin đồng nhất. Cần ít nhất hai lớp kiểm thử:
+Testing a Netty handler with **EmbeddedChannel** is helpful, yet **insufficient** to prove proxy and origin agree. Use at least two test tiers:
 
-### 12.1. Test parser và pipeline Netty
+### 12.1. Netty Parser and Pipeline Tests
 
-Dùng EmbeddedChannel với HttpServerCodec và guard, đưa vào **ByteBuf chứa byte HTTP/1.1** để xác minh decoderResult, thông báo lỗi, hành vi đóng Channel và giải phóng buffer. Ví dụ skeleton:
+Use EmbeddedChannel with HttpServerCodec and guards, feeding **ByteBufs containing raw HTTP/1.1 bytes** to verify decoderResult, error responses, Channel closure, and buffer release. Skeleton example:
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -428,13 +428,13 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.HttpServerCodec;
 import io.netty.util.CharsetUtil;
 
-// Trong test có assertion framework phù hợp:
+// Inside a test with an appropriate assertion framework:
 EmbeddedChannel channel = new EmbeddedChannel(
         new HttpServerCodec(4096, 8192, 8192),
         new StrictFramingHandler()
 );
 
-// Input hợp lệ nhưng vi phạm chính sách origin: có Transfer-Encoding.
+// Valid syntax yet violates origin policy: contains Transfer-Encoding.
 String raw = "POST /orders HTTP/1.1\r\n"
         + "Host: api.example.test\r\n"
         + "Transfer-Encoding: chunked\r\n"
@@ -443,69 +443,69 @@ channel.writeInbound(Unpooled.copiedBuffer(raw, CharsetUtil.US_ASCII));
 channel.runPendingTasks();
 channel.runScheduledPendingTasks();
 
-// Kỳ vọng guard không forward request tới application;
-// pipeline tạo 400 và đóng kết nối. Đọc outbound và giải phóng buffer.
+// Expect guard not to forward request to application;
+// pipeline emits 400 and closes connection. Read outbound and release buffers.
 channel.finishAndReleaseAll();
 ~~~
 
-Sự kiện write outbound và close trong EmbeddedChannel có thể cần chạy pending/scheduled tasks; khi viết assertion thật, phải đọc response **trước** khi gọi finishAndReleaseAll và xác nhận trạng thái Channel tại checkpoint thích hợp. Ví dụ này là khung để bổ sung test, không khẳng định bản thân đã chạy hay đã pass.
+Outbound writes and closes in EmbeddedChannel may require running pending/scheduled tasks; when writing real assertions, read responses **before** calling finishAndReleaseAll and assert Channel state at appropriate checkpoints. This example is a skeleton to build tests upon, not a claim that it has been run or passed.
 
-Một guard sau codec **không được dùng làm bằng chứng duy nhất** rằng Netty đã từ chối toàn bộ cách viết header mơ hồ trên wire; phải kiểm tra codec bằng raw bytes và kết quả end-to-end.
+A post-codec guard **must not be used as sole proof** that Netty rejected all ambiguous wire header forms; test the codec with raw bytes and end-to-end results.
 
-### 12.2. Ma trận integration test: client → proxy → Netty
+### 12.2. Integration Test Matrix: Client → Proxy → Netty
 
-Mỗi case cần quan sát cả **status/connection close**, số request backend thực sự nhận, route được thực thi và ID/correlation giữa các hop. Dùng backend kiểm thử vô hại ghi counter thay cho thao tác nghiệp vụ thật.
+Every case should observe **status/connection close**, exact request count reaching the backend, executed route, and hop-to-hop correlation IDs. Use a harmless test backend recording counters instead of real business mutations.
 
-| Case | Input / tình huống | Kết quả mong đợi |
+| Case | Input / Scenario | Expected Outcome |
 | --- | --- | --- |
-| 1 | H1 request hợp lệ, Content-Length khớp body | Đến đúng route, đúng một request |
-| 2 | Hai Content-Length khác nhau | Bị loại ở biên, không đến handler |
-| 3 | Hai Content-Length giống nhau | Bị loại theo strict policy đã chọn |
-| 4 | Content-Length kết hợp Transfer-Encoding | Bị từ chối, không giữ upstream connection lỗi |
-| 5 | Transfer-Encoding sai hoặc không được hỗ trợ | Bị từ chối, kết nối đóng an toàn |
-| 6 | Whitespace trước dấu : hoặc header folding bị cấm | Bị parser/proxy từ chối nhất quán |
-| 7 | Host trùng, authority không khớp absolute-form | Bị từ chối hoặc normalize theo hợp đồng duy nhất, không định tuyến sai |
-| 8 | Path có %2F, %2e, %252e, dấu / lặp | Proxy và origin chọn cùng route/policy hoặc cùng từ chối |
-| 9 | Client tự gửi X-Forwarded-For/X-Forwarded-Proto | Metadata giả mạo không ảnh hưởng quyết định bảo mật |
-| 10 | Connection liệt kê một header tùy chỉnh | Header hop-by-hop không lọt tới logic tin cậy |
-| 11 | H2 có Content-Length khác số DATA bytes; downgrade sang H1 | Bị từ chối trước khi tạo request H1 |
-| 12 | HTTP/2 có field cấm, pseudo-header bất thường | Parser hoặc gateway từ chối |
-| 13 | Chunked hợp lệ ở edge, origin chỉ nhận CL | Proxy tái tạo Content-Length khớp body; origin chỉ xử lý một request |
-| 14 | Gửi header rất chậm hoặc body quá hạn mức | Timeout/413 hoặc lỗi thích hợp, không ngốn tài nguyên vô hạn |
-| 15 | Một request hỏng ngay trước request hợp lệ trên cùng TCP connection | Không tái sử dụng connection bị mất đồng bộ để xử lý phần đuôi |
+| 1 | Valid H1 request, Content-Length matches body | Reaches right route, exactly one request |
+| 2 | Two differing Content-Lengths | Rejected at edge, never reaches handler |
+| 3 | Two identical Content-Lengths | Rejected per chosen strict policy |
+| 4 | Content-Length combined with Transfer-Encoding | Rejected, broken upstream connection not kept |
+| 5 | Invalid or unsupported Transfer-Encoding | Rejected, connection closed safely |
+| 6 | Whitespace before `:` or forbidden header folding | Consistently rejected by parser/proxy |
+| 7 | Duplicate Host, authority mismatch with absolute-form | Rejected or normalized by single contract, no misrouting |
+| 8 | Path with %2F, %2e, %252e, repeated `/` | Proxy and origin pick same route/policy or both reject |
+| 9 | Client injects X-Forwarded-For/X-Forwarded-Proto | Spoofed metadata never affects security decisions |
+| 10 | Connection lists a custom header | Hop-by-hop header never leaks into trusted logic |
+| 11 | H2 Content-Length differs from DATA bytes; downgrade to H1 | Rejected before creating H1 request |
+| 12 | HTTP/2 with forbidden fields, abnormal pseudo-headers | Rejected by parser or gateway |
+| 13 | Valid chunked at edge, origin accepts CL only | Proxy rebuilds matching Content-Length; origin handles one request |
+| 14 | Trickled headers or oversized body | Timeout/413 or suitable error, no unbounded resource burn |
+| 15 | Malformed request right before valid request on same TCP link | Desynchronized connection never reused for trailing bytes |
 
-Đối với ca có kỳ vọng đóng kết nối, cần kiểm tra **không còn byte thừa** được tái diễn giải thành request tiếp theo ở backend. Khi chạy nhiều proxy hoặc nhiều phiên bản thư viện, tạo một bộ test chạy định kỳ trên **cùng phiên bản và cấu hình production**; nâng cấp proxy, Netty hoặc HTTP/2 gateway đều có thể thay đổi hành vi parsing.
+For cases expecting connection close, verify **no leftover bytes** are reinterpreted as the next request at the backend. When running multiple proxies or library versions, run a test suite periodically against **exact production versions and configs**; upgrading a proxy, Netty, or HTTP/2 gateway can alter parsing behavior.
 
-Đối với hệ thống cho phép chunked, thêm test chunk extensions, trailer, chunk size và các trường hợp truncated body. Đối với WebSocket hoặc CONNECT, kiểm thử riêng đường upgrade/tunnel để chắc chắn một protocol không bị diễn giải theo quy tắc protocol khác.
+If chunked is permitted, add tests for chunk extensions, trailers, chunk sizes, and truncated bodies. For WebSocket or CONNECT, test upgrade/tunnel paths separately to ensure one protocol cannot be interpreted under another's rules.
 
-### 12.3. Quan sát và ứng cứu
+### 12.3. Observability and Incident Response
 
-Nên đo và gắn cảnh báo cho:
+Measure and alert on:
 
-- Số request bị từ chối theo nhóm: **invalid framing, invalid header, invalid URI, authority mismatch, body limit**.
-- Tỷ lệ 400/413/431/408 theo proxy và origin (mã trả thực tế tùy điều kiện).
-- Sự cố connection close khi decode, số request mỗi upstream connection và độ lệch giữa proxy request count với origin request count.
-- Tăng bất thường về request-target lạ, header trùng, downgrade failure hoặc số stream HTTP/2.
-- Độ trễ EventLoop, pending tasks, direct memory/ByteBuf allocation và backpressure.
+- Rejected request counts by category: **invalid framing, invalid header, invalid URI, authority mismatch, body limit**.
+- 400/413/431/408 rates across proxy and origin (actual codes depend on conditions).
+- Decode-time connection closes, requests per upstream connection, and divergence between proxy request count and origin request count.
+- Spikes in unusual request-targets, duplicate headers, downgrade failures, or HTTP/2 stream counts.
+- EventLoop lag, pending tasks, direct memory/ByteBuf allocations, and backpressure.
 
-Log nên chứa request ID, route đã chuẩn hóa, peer proxy, loại lỗi và phiên bản protocol; **giới hạn/truncate và mã hóa an toàn** các phần trích từ request không đáng tin. Không log Authorization, cookie, token hay raw body nhạy cảm. Tránh để log ingestion tự trở thành nạn nhân của request có kích thước quá lớn.
+Logs should record request ID, normalized route, proxy peer, error category, and protocol version; **bound/truncate and safely encode** excerpts from untrusted requests. Never log Authorization, cookies, tokens, or sensitive raw bodies. Avoid letting log ingestion itself become a victim of oversized requests.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-**Bối cảnh:** Một API Netty cung cấp **POST /v1/payments** sau reverse proxy. Proxy nhận HTTP/2 từ Internet và chuyển về HTTP/1.1. App cấp quyền dựa trên route và địa chỉ client; một số request có body lớn và dùng chunked ở phía HTTP/1.1 client.
+**Context:** A Netty API exposes **POST /v1/payments** behind a reverse proxy. The proxy accepts HTTP/2 from the Internet and translates to HTTP/1.1. The app authorizes based on route and client address; some requests carry large bodies and use chunked on HTTP/1.1 clients.
 
-**Yêu cầu thiết kế:**
+**Design requirements:**
 
-1. Viết bảng hợp đồng cho **Host/:authority**, URI, Content-Length, Transfer-Encoding, Forwarded và Connection. Nêu rõ hop nào được parse, tái tạo, cho phép hoặc từ chối mỗi field.
-2. Vẽ pipeline Netty cho H1 origin, chỉ ra vị trí kiểm tra decoderResult, giới hạn header/body, authentication và xử lý business.
-3. Nêu cách proxy chuyển HTTP/2 DATA sang H1 body mà không dùng lại Content-Length sai và cách xử lý request bị mâu thuẫn framing.
-4. Lập test cho hai Content-Length, CL+TE, Host mismatch, spoofed X-Forwarded-For và path có encoded slash; mỗi test chỉ ra status, kết nối và counter phía backend.
-5. Thiết kế timeout và backpressure cho client gửi body chậm để EventLoop không bị nghẽn hoặc giữ bộ nhớ vô hạn.
+1. Write a contract table for **Host/:authority**, URI, Content-Length, Transfer-Encoding, Forwarded, and Connection. Specify which hop parses, rebuilds, permits, or rejects each field.
+2. Draw the Netty pipeline for the H1 origin, marking where decoderResult checks, header/body limits, authentication, and business processing sit.
+3. Explain how the proxy translates HTTP/2 DATA to H1 bodies without reusing stale Content-Length and how conflicting-framing requests are handled.
+4. Design tests for dual Content-Length, CL+TE, Host mismatch, spoofed X-Forwarded-For, and paths with encoded slashes; specify expected status, connection state, and backend counter for each.
+5. Design timeouts and backpressure for slow-body clients so the EventLoop never stalls or holds unbounded memory.
 
-**Tiêu chí hoàn thành:** Không có request nào được origin xử lý theo ranh giới, route hay identity khác với kết quả mà proxy đã dùng để kiểm soát bảo mật. Request mơ hồ bị loại bỏ trước khi vào business handler, kết nối sai framing được đóng an toàn, và các giới hạn tài nguyên được kiểm chứng bằng test.
+**Completion criteria:** No request is processed by the origin with different boundaries, route, or identity than what the proxy used for security checks. Ambiguous requests are dropped before reaching business handlers, misframed connections close safely, and resource limits are verified by tests.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-Bảo vệ HTTP parser là bài toán **đồng nhất thông điệp qua mọi hop**. Cần parse HTTP nghiêm ngặt, từ chối framing mâu thuẫn, xác minh authority/path cùng một chính sách, tái tạo hop-by-hop/forwarded headers có kiểm soát và thiết kế riêng đường HTTP/2 downgrade. Trong Netty, codec, handler và EventLoop phải được đặt đúng vị trí để chặn lỗi sớm, giới hạn bộ nhớ và không chặn xử lý mạng.
+Protecting HTTP parsers is a problem of **message consistency across every hop**. Enforce strict HTTP parsing, reject conflicting framing, validate authority/paths under one policy, rebuild hop-by-hop/forwarded headers cleanly, and design HTTP/2 downgrade paths deliberately. Inside Netty, place codecs, handlers, and EventLoop work properly to catch errors early, bound memory, and never block network I/O.
 
-**Tài liệu tiêu chuẩn để tra cứu khi triển khai:** RFC 9110 (HTTP Semantics), RFC 9112 (HTTP/1.1), RFC 9113 (HTTP/2), cùng tài liệu API chính thức của đúng phiên bản Netty/proxy đang dùng.
+**Standards to consult during implementation:** RFC 9110 (HTTP Semantics), RFC 9112 (HTTP/1.1), RFC 9113 (HTTP/2), plus official API documentation for the exact Netty/proxy versions in use.

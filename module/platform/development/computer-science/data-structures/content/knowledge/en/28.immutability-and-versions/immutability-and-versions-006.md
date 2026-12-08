@@ -1,33 +1,33 @@
-# Sao chép đường đi trong cây khi cập nhật một khóa
+# Path Copying in Trees When Updating a Key
 
-Một cây tìm kiếm có thể được cập nhật theo cách thông thường: đi từ gốc tới khóa cần thay đổi rồi sửa các con trỏ trên đường đi. Cách đó nhanh và tiết kiệm cấp phát, nhưng mọi biến đang giữ cùng root sẽ nhìn thấy trạng thái mới. Nếu cần giữ snapshot cũ để undo, truy vấn lịch sử hoặc cho nhiều tác vụ đọc những phiên bản khác nhau, ta cần một cách cập nhật khác.
+A search tree can be updated in the traditional way: walking from the root to the key to be changed and mutating pointers along the path. That approach is fast and frugal with allocations, yet every variable holding the same root will see the new state. If we need to preserve an old snapshot for undo, historical queries, or allowing multiple tasks to read different versions, we need a different way to update.
 
-**Path copying (sao chép đường đi)** là kỹ thuật tạo phiên bản cây mới bằng cách chỉ tạo lại các node trên đường từ root tới vị trí cập nhật. Những subtree không nằm trên đường đi được chia sẻ nguyên vẹn với phiên bản cũ. Vì node được chia sẻ phải bất biến, việc một phiên bản mới tham chiếu lại subtree cũ không làm thay đổi lịch sử.
+**Path copying** is a technique for creating a new version of a tree by recreating only the nodes along the path from the root to the update position. Subtrees not on the path are shared intact with the old version. Because shared nodes must be immutable, having a new version reference an old subtree does not alter history.
 
-Với cây có chiều cao h, một thao tác cập nhật thường tạo O(h) node mới. Nếu cây được cân bằng, h=O(log n), nên một cập nhật chỉ cần tạo O(log n) node thay vì sao chép toàn bộ O(n) node. Với BST không cân bằng, h có thể là O(n); path copying vẫn đúng nhưng không tự làm cây cân bằng.
+For a tree of height h, an update operation typically creates O(h) new nodes. If the tree is balanced, `h=O(log n)`, so an update only needs to create O(log n) nodes instead of copying all O(n) nodes. For an unbalanced BST, h can be O(n); path copying remains correct, though it does not automatically balance the tree.
 
-Bài thuộc chương **Bất biến và phiên bản** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **sao chép đường đi trong cây khi cập nhật một khóa**, bao gồm insert, delete, successor, structural sharing, quản lý root của các phiên bản và đánh đổi về chi phí.
+This lesson belongs to the **Immutability and Versions** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds a foundation in data structures through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while teaching invariants, operations, and time/memory complexity to select suitable structures. This lesson focuses on **path copying in trees when updating a key**, covering insert, delete, successor, structural sharing, version root management, and cost trade-offs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao cập nhật cây tại chỗ làm mất trạng thái của phiên bản cũ.
-2. Mô tả path copying và xác định node nào cần tạo lại.
-3. Phân biệt node mới trên đường cập nhật với subtree được chia sẻ.
-4. Duy trì BST invariant khi tạo root mới.
-5. Cài đặt insert bất biến, kể cả trường hợp khóa đã tồn tại.
-6. Cài đặt delete bất biến cho node không có con, một con hoặc hai con.
-7. Dùng successor và delete-min để xóa node có hai con.
-8. Theo dõi metadata như subtree size trong các node mới.
-9. Phân tích số node cấp phát theo chiều cao h.
-10. Giải thích vì sao cây cân bằng giúp path copying có chi phí O(log n).
-11. Nhận diện path copying trong AVL/red-black tree và vai trò của rotation.
-12. Quản lý nhiều root, snapshot, nhánh lịch sử và vòng đời phiên bản.
+1. Explain why updating a tree in place loses the state of old versions.
+2. Describe path copying and determine which nodes need to be recreated.
+3. Distinguish new nodes on the update path from shared subtrees.
+4. Maintain the BST invariant when creating a new root.
+5. Implement immutable insert, including the case where the key already exists.
+6. Implement immutable delete for nodes with zero, one, or two children.
+7. Use successor and delete-min to remove a node with two children.
+8. Track metadata such as subtree size in new nodes.
+9. Analyze the number of allocated nodes in terms of height h.
+10. Explain why balanced trees give path copying an O(log n) cost.
+11. Recognize path copying in AVL/red-black trees and the role of rotations.
+12. Manage multiple roots, snapshots, history branches, and version lifetimes.
 
-## 2. Bài toán: cập nhật nhưng vẫn giữ phiên bản cũ
+## 2. The Problem: Updating While Preserving the Old Version
 
-Giả sử cây tìm kiếm ban đầu chứa các khóa 1, 3, 6, 8, 10, 12, 14:
+Suppose an initial search tree contains keys 1, 3, 6, 8, 10, 12, 14:
 
 ```text
              8
@@ -37,12 +37,12 @@ Giả sử cây tìm kiếm ban đầu chứa các khóa 1, 3, 6, 8, 10, 12, 14:
         1   6 10  14
 ```
 
-Nếu chương trình sửa trực tiếp cây để thêm khóa 4, root cũ cũng dẫn tới trạng thái đã có 4. Một snapshot trước cập nhật không còn tồn tại.
+If the program modifies the tree directly to add key 4, the old root also leads to the state containing 4. A pre-update snapshot no longer exists.
 
-Path copying tạo root mới. Các node trên đường đi tới vị trí của khóa 4 được tạo lại; subtree không bị ảnh hưởng được dùng chung:
+Path copying creates a new root. Nodes on the path to key 4's position are recreated; unaffected subtrees are shared:
 
 ```text
-Phiên bản V0:                 Phiên bản V1:
+Version V0:                  Version V1:
              8                            8'
            /   \                        /    \
           3     12                     3'     12
@@ -51,98 +51,98 @@ Phiên bản V0:                 Phiên bản V1:
                                           /
                                          4
 
-Node 8 và 3 được tạo mới.
-Node 6 được tạo mới để trỏ tới node 4.
-Node 1 và toàn bộ cây con gốc 12 được chia sẻ.
-V0 vẫn là cây ban đầu.
+Nodes 8 and 3 are newly created.
+Node 6 is newly created to point to node 4.
+Node 1 and the entire subtree rooted at 12 are shared.
+V0 remains the original tree.
 ```
 
-Dấu nháy đơn trong hình biểu thị node mới, không phải khóa khác. Các node không có dấu nháy là những node cũ được dùng chung giữa hai phiên bản.
+The primes in the diagram denote new node instances, not different keys. Unprimed nodes are the old nodes shared between both versions.
 
-## 3. Root là định danh của một phiên bản
+## 3. The Root Is the Identifier of a Version
 
-Với cấu trúc persistent, trạng thái cây được xác định bởi root. Một biến giữ root của phiên bản V0; sau cập nhật, hàm trả về root V1:
+With a persistent structure, tree state is determined by the root. One variable holds the root of version V0; after an update, the function returns root V1:
 
 ```python
 v0 = root
 v1 = insert(v0, 4)
 
-# v0 vẫn trỏ tới cây trước cập nhật.
-# v1 trỏ tới cây mới.
+# v0 still points to the pre-update tree.
+# v1 points to the new tree.
 ```
 
-Không cần sao chép root cũ hoặc sửa nó. Root mới là một node khác, còn các con của nó có thể là node mới hoặc node cũ được chia sẻ. Nếu cập nhật không làm thay đổi tập khóa, hàm có thể trả lại chính root ban đầu.
+There is no need to copy or mutate the old root. The new root is a different node, while its children can be new nodes or shared old nodes. If an update does not change the key set, the function can return the original root itself.
 
-## 4. Path copying hoạt động như thế nào?
+## 4. How Does Path Copying Work?
 
-Với thao tác tìm kiếm đi qua đường:
+For a search operation traversing the path:
 
 \[
 root\rightarrow v_1\rightarrow v_2\rightarrow\cdots\rightarrow v_h,
 \]
 
-ta thực hiện:
+we perform:
 
-1. Đọc các node cũ theo quy tắc tìm kiếm.
-2. Tại vị trí thay đổi, tạo node mới biểu diễn kết quả.
-3. Khi quay lui, tạo node cha mới với một con trỏ tới nhánh mới.
-4. Gắn con còn lại bằng subtree cũ vì nhánh đó không thay đổi.
-5. Trả root mới; không sửa bất kỳ node cũ nào.
+1. Read old nodes according to search rules.
+2. At the change location, create a new node representing the result.
+3. While unwinding, create a new parent node with one pointer to the new branch.
+4. Attach the other child using the old subtree because that branch did not change.
+5. Return the new root; never modify any old node.
 
 ```text
-              root cũ
+              old root
                  |
               node A
                  |
               node B
                  |
-          vị trí cập nhật
+          update location
 
-Quay lui:
-node mới B' -> node mới A' -> root mới
+Unwinding:
+new node B' -> new node A' -> new root
 
-Nhánh không đổi ở mỗi mức vẫn trỏ tới subtree cũ.
+Unchanged branches at each level still point to old subtrees.
 ```
 
-Kỹ thuật này còn được gọi là **copy-on-path**. Nó là một cách thực hiện persistent update bằng structural sharing.
+This technique is also called **copy-on-path**. It is a way to implement persistent updates using structural sharing.
 
-## 5. Điều kiện tiên quyết: node phải bất biến
+## 5. Prerequisite: Nodes Must Be Immutable
 
-Giả sử hai phiên bản cùng tham chiếu một subtree T. Nếu node trong T có thể bị sửa, cập nhật phiên bản V1 có thể làm thay đổi cả V0. Khi đó việc chia sẻ không còn an toàn.
+Suppose two versions both reference a subtree T. If nodes in T can be mutated, updating version V1 can also alter V0. Sharing is then no longer safe.
 
-Một node bất biến thường có:
+An immutable node typically has:
 
-- Khóa hoặc giá trị được cố định.
-- Con trái và con phải được cố định sau khi tạo.
-- Metadata như height hoặc subtree size được tính lúc tạo.
-- Không có API công khai cho phép sửa các field sau đó.
+- A key or value fixed at creation.
+- Left and right children fixed after creation.
+- Metadata such as height or subtree size computed at creation.
+- No public API allowing fields to be mutated afterward.
 
-Node mới được tạo với đầy đủ field ngay từ đầu. Nếu cần thay đổi một child hoặc metadata, ta tạo node cha mới thay vì gán lại field của node cũ.
+A new node is created with all fields upfront. If a child or metadata needs to change, we create a new parent node instead of reassigning fields on the old node.
 
-## 6. BST invariant cần được giữ nguyên
+## 6. The BST Invariant Must Be Preserved
 
-Với các khóa phân biệt và thứ tự tăng thông thường:
+For distinct keys and standard ascending order:
 
-- Mọi khóa trong cây con trái của node x nhỏ hơn x.
-- Mọi khóa trong cây con phải của node x lớn hơn x.
-- Cả hai cây con cũng phải thỏa BST invariant.
+- Every key in the left subtree of node x is smaller than x.
+- Every key in the right subtree of node x is larger than x.
+- Both subtrees must also satisfy the BST invariant.
 
-Path copying không thay đổi quy tắc thứ tự. Nó chỉ thay đổi cách xây trạng thái mới. Sau mỗi insert hoặc delete, root mới phải đại diện cho một BST hợp lệ; root cũ vẫn đại diện cho BST trước đó.
+Path copying does not alter ordering rules. It only changes how the new state is built. After each insert or delete, the new root must represent a valid BST; the old root still represents the previous BST.
 
-Nếu ứng dụng cho phép khóa trùng, phải xác định quy ước trước: bỏ qua khóa trùng, đếm multiplicity tại node hoặc đặt khóa trùng về một phía. Ví dụ trong bài dùng **set semantics**: mỗi khóa chỉ xuất hiện một lần.
+If an application allows duplicate keys, a convention must be established upfront: ignore duplicates, count multiplicity at the node, or place duplicates consistently on one side. The examples in this lesson use **set semantics**: each key appears at most once.
 
-## 7. Insert bất biến: tạo node khi quay lui
+## 7. Immutable Insert: Creating Nodes While Unwinding
 
-Để chèn khóa x:
+To insert key x:
 
-1. Nếu gặp cây rỗng, tạo node lá mới.
-2. Nếu x bằng khóa node hiện tại, không có thay đổi; trả lại node cũ.
-3. Nếu x nhỏ hơn, đệ quy chèn vào cây con trái.
-4. Nếu cây con trái không đổi, trả node cũ.
-5. Nếu cây con trái đổi, tạo node mới với con trái mới và con phải cũ.
-6. Trường hợp x lớn hơn làm tương tự ở cây con phải.
+1. If encountering an empty tree, create a new leaf node.
+2. If x equals the current node's key, there is no change; return the old node.
+3. If x is smaller, recursively insert into the left subtree.
+4. If the left subtree did not change, return the old node.
+5. If the left subtree changed, create a new node with the new left child and old right child.
+6. Handle the case where x is larger symmetrically on the right subtree.
 
-Mã giả:
+Pseudocode:
 
 ```text
 INSERT(node, x):
@@ -164,11 +164,11 @@ INSERT(node, x):
     return NEW_NODE(node.key, node.left, new_right)
 ```
 
-Mỗi lần quay lui qua một node trên đường tìm kiếm, ta tạo node thay thế. Nhánh không được đi tới vẫn dùng tham chiếu cũ.
+Each time we unwind through a node on the search path, we create a replacement node. The unvisited branch retains the old reference.
 
-## 8. Ví dụ insert theo từng phiên bản
+## 8. Version-by-Version Insert Example
 
-Bắt đầu với V0:
+Start with V0:
 
 ```text
 V0:
@@ -177,7 +177,7 @@ V0:
      3  12
 ```
 
-Chèn 5 tạo V1:
+Inserting 5 creates V1:
 
 ```text
 V1:
@@ -187,52 +187,52 @@ V1:
        \
         5
 
-V0 vẫn:
+V0 is still:
        8
       / \
      3  12
 ```
 
-Node 12 được chia sẻ. Root 8 và node 3 phải được tạo lại vì liên kết con trái của chúng trong phiên bản mới dẫn tới đường mới.
+Node 12 is shared. Root 8 and node 3 must be recreated because their left-side linkage in the new version leads to the new path.
 
-Nếu chèn lại khóa 5 vào V1, tập khóa không đổi. Một implementation set có thể trả lại cùng root V1, không tạo thêm node.
+If key 5 is inserted again into V1, the key set does not change. A set implementation can return the same root V1 without creating any additional nodes.
 
-## 9. Delete bất biến: ba trường hợp
+## 9. Immutable Delete: Three Cases
 
-Xóa khóa x vẫn tìm node theo BST. Khi tới node cần xóa, có ba trường hợp:
+Deleting key x still locates the node by BST search. Upon reaching the node to delete, there are three cases:
 
-**Không có con:** thay node bằng cây rỗng.
+**Zero children:** replace the node with an empty tree.
 
-**Có đúng một con:** thay node bằng chính subtree con đó. Không cần sao chép subtree con vì nó không thay đổi.
+**Exactly one child:** replace the node with that child subtree directly. There is no need to copy the child subtree because it does not change.
 
-**Có hai con:** chọn successor (khóa nhỏ nhất trong cây con phải) hoặc predecessor (khóa lớn nhất trong cây con trái). Ví dụ dùng successor:
+**Two children:** choose the successor (the smallest key in the right subtree) or predecessor (the largest key in the left subtree). The example uses successor:
 
-1. Lấy khóa successor.
-2. Xóa successor khỏi cây con phải.
-3. Tạo node mới chứa khóa successor, con trái cũ và cây con phải mới.
+1. Get the successor key.
+2. Delete the successor from the right subtree.
+3. Create a new node containing the successor key, the old left child, and the new right subtree.
 
-Các node trên đường từ root tới node bị xóa được tạo lại khi quay lui. Đường từ node cần xóa tới successor cũng có thể cần tạo lại.
+Nodes on the path from the root to the deleted node are recreated during unwinding. The path from the deleted node to the successor may also need to be recreated.
 
-## 10. Vì sao successor phù hợp?
+## 10. Why Does the Successor Work?
 
-Successor là khóa nhỏ nhất lớn hơn khóa hiện tại. Với node x có hai con:
+The successor is the smallest key larger than the current key. For a node x with two children:
 
-- Mọi khóa ở cây con trái nhỏ hơn x.
-- Mọi khóa ở cây con phải lớn hơn x.
-- Successor là khóa nhỏ nhất trong cây con phải.
+- Every key in the left subtree is smaller than x.
+- Every key in the right subtree is larger than x.
+- The successor is the smallest key in the right subtree.
 
-Thay x bằng successor không vi phạm thứ tự BST: mọi khóa bên trái vẫn nhỏ hơn successor, còn mọi khóa còn lại trong cây con phải lớn hơn successor.
+Replacing x with the successor does not violate BST ordering: every key on the left remains smaller than the successor, and every remaining key in the right subtree is larger than the successor.
 
-Successor không có con trái. Nó có thể không có con phải hoặc có một con phải; vì vậy xóa successor đơn giản thành thay nó bằng cây con phải của chính nó.
+The successor has no left child. It may have zero right children or one right child; therefore, deleting the successor reduces simply to replacing it with its own right subtree.
 
-## 11. Xóa successor bằng delete-min
+## 11. Deleting the Successor with `delete-min`
 
-Hàm delete-min tìm node trái nhất trong cây:
+The `delete-min` function finds the leftmost node in a tree:
 
-- Nếu node hiện tại không có con trái, trả về cây con phải của nó.
-- Nếu còn con trái, đệ quy xóa min ở cây con trái rồi tạo node mới cho đường quay lui.
+- If the current node has no left child, return its right subtree.
+- If it has a left child, recursively delete the min in the left subtree and create a new node along the unwinding path.
 
-Mã giả:
+Pseudocode:
 
 ```text
 DELETE_MIN(node):
@@ -243,44 +243,44 @@ DELETE_MIN(node):
     return NEW_NODE(node.key, new_left, node.right)
 ```
 
-Đây cũng là path copying. Các node trên đường tới min được tạo lại; các cây con phải dọc đường được chia sẻ.
+This is also path copying. Nodes on the path to the min are recreated; right subtrees along the path are shared.
 
-## 12. Cập nhật giá trị tại một khóa
+## 12. Updating a Value at a Key
 
-Với map lưu cặp khóa-giá trị, thay giá trị của khóa x có cùng mẫu:
+For a map storing key-value pairs, replacing the value of key x follows the same pattern:
 
-1. Tìm x theo BST.
-2. Tạo node mới tại vị trí x với value mới và giữ hai subtree cũ.
-3. Tạo lại từng node cha trên đường quay lui.
-4. Chia sẻ mọi subtree ngoài đường đi.
+1. Locate x by BST search.
+2. Create a new node at x's position with the new value while keeping both old subtrees.
+3. Recreate each parent node on the unwinding path.
+4. Share all subtrees off the path.
 
-Nếu khóa không tồn tại, API có thể trả lỗi, trả root cũ hoặc thực hiện insert tùy hợp đồng. Không nên âm thầm trộn semantics update và insert nếu ứng dụng cần phân biệt.
+If the key does not exist, the API may return an error, return the old root, or perform an insert depending on the contract. Do not silently mix update and insert semantics if the application needs to distinguish them.
 
-Với set chỉ lưu khóa, cập nhật một khóa thường được biểu diễn bằng delete cũ rồi insert khóa mới. Cách này tạo tối đa hai đường cập nhật và có thể tạo nhiều node hơn một thao tác chuyên biệt.
+For a set storing only keys, updating a key is usually expressed as deleting the old key and inserting the new key. This creates up to two update paths and can create more nodes than a dedicated operation.
 
-## 13. Metadata phải được tạo lại cùng node
+## 13. Metadata Must Be Recomputed Together with the Node
 
-Node cây thường lưu thêm metadata:
+Tree nodes often store extra metadata:
 
-- size: số node trong subtree.
-- height: chiều cao subtree.
-- sum: tổng giá trị subtree.
-- min hoặc max: cực trị trong subtree.
-- hash: hash nội dung subtree.
+- `size`: number of nodes in the subtree.
+- `height`: subtree height.
+- `sum`: sum of subtree values.
+- `min` or `max`: extrema in the subtree.
+- `hash`: content hash of the subtree.
 
-Khi tạo node mới, phải tính metadata từ giá trị node và metadata của hai con mới:
+When creating a new node, metadata must be computed from the node's value and the metadata of its two new children:
 
 \[
 size(v)=1+size(v.left)+size(v.right).
 \]
 
-Nếu dùng node cũ cho subtree không đổi, metadata của subtree đó vẫn hợp lệ và được chia sẻ cùng node. Không được sửa metadata trên node cũ sau khi tạo phiên bản mới.
+When reusing an old node for an unchanged subtree, that subtree's metadata remains valid and is shared along with the node. Never mutate metadata on an old node after creating a new version.
 
-Ví dụ, nếu một node cha mới trỏ tới con trái mới và con phải cũ, size phải tính từ cả hai child này, không sao chép mù metadata của node cha cũ.
+For example, if a new parent node points to a new left child and an old right child, `size` must be computed from both of these children, not copied blindly from the old parent node's metadata.
 
-## 14. Cài đặt Python: persistent BST
+## 14. Python Implementation: Persistent BST
 
-Ví dụ sau cài một persistent BST theo set semantics. Node dùng dataclass frozen; field size được tính lúc tạo. Các thao tác insert và delete trả root mới và chia sẻ subtree không đổi.
+The following example implements a persistent BST with set semantics. Nodes use a frozen dataclass; the `size` field is computed at creation. Insert and delete operations return a new root and share unchanged subtrees.
 
 ```python
 from dataclasses import dataclass
@@ -438,11 +438,11 @@ def validate(root: Optional[Node], low=None, high=None) -> int:
     return actual
 ```
 
-Hàm validate kiểm tra thứ tự BST và metadata size. Nó là tiện ích minh họa để kiểm tra bất biến khi phát triển; bài này không chạy vòng kiểm thử hoặc Content QA chuyên môn theo phạm vi STEP 4.
+The `validate` function checks BST ordering and `size` metadata. It is an illustrative utility to check invariants during development; this lesson does not run a test suite or specialized Content QA under STEP 4 scope.
 
-## 15. Tạo và giữ nhiều phiên bản
+## 15. Creating and Retaining Multiple Versions
 
-Mỗi root là một snapshot độc lập:
+Each root is an independent snapshot:
 
 ```python
 v0 = None
@@ -466,66 +466,66 @@ print(list(inorder(v3)))
 # [1, 3, 4, 5, 6, 8, 10, 12, 14]
 ```
 
-V1 và V2 cùng được tạo từ V0, nên chúng là hai nhánh lịch sử độc lập. V3 tiếp tục phát triển từ V1. Không có thao tác nào sửa root hoặc node thuộc các phiên bản trước.
+V1 and V2 are both created from V0, so they are two independent history branches. V3 continues evolving from V1. No operation mutates roots or nodes belonging to previous versions.
 
-## 16. Nhìn thấy structural sharing bằng identity
+## 16. Observing Structural Sharing via Identity
 
-Với ví dụ insert khóa 4 vào cây ban đầu, cây con phải gốc 12 không đổi. Ta có thể kiểm tra hai root cùng trỏ tới node đó:
+In the example of inserting key 4 into the initial tree, the right subtree rooted at 12 does not change. We can verify that both roots point to that node:
 
 ```python
 assert v1.right is v0.right
 assert v1.left is not v0.left
 ```
 
-Identity là bằng chứng trực quan trong ví dụ này, không phải API mà chương trình nghiệp vụ nên phụ thuộc. Hợp đồng quan trọng là các node được chia sẻ không bị sửa và cả hai root vẫn biểu diễn đúng nội dung.
+Identity is visual proof in this example, not an API that business code should depend on. The important contract is that shared nodes are never mutated and both roots continue to represent the right contents.
 
-## 17. Xóa node có hai con: theo dõi đường sao chép
+## 17. Deleting a Node with Two Children: Tracing the Copied Path
 
-Xét xóa khóa 3 khỏi cây ban đầu:
+Consider deleting key 3 from the initial tree:
 
 ```text
-Trước:
+Before:
              8
            /   \
           3     12
          / \   /  \
         1   6 10  14
 
-Successor của 3 là 6.
+The successor of 3 is 6.
 
-Sau:
+After:
              8'
            /    \
           6'    12
          /      / \
         1      10 14
 
-Node 8 và node thay thế 3 bằng 6 được tạo mới.
-Node 1 và subtree gốc 12 được chia sẻ.
-Node 6 cũ bị loại khỏi đường mới.
+Node 8 and the node replacing 3 with 6 are newly created.
+Node 1 and the subtree rooted at 12 are shared.
+Old node 6 is removed from the new path.
 ```
 
-Trong trường hợp tổng quát, nếu successor nằm sâu hơn một mức trong cây con phải, delete_min tạo lại các node trên đường đi tới successor. Các nhánh không liên quan trên đường đó tiếp tục được chia sẻ.
+In the general case, if the successor lies deeper than one level in the right subtree, `delete_min` recreates nodes along the path to the successor. Unrelated branches along that path continue to be shared.
 
-## 18. Chi phí số node mới
+## 18. New Node Cost
 
-Gọi h là số node trên đường tìm kiếm từ root tới vị trí thao tác.
+Let h be the number of nodes on the search path from the root to the operation site.
 
-| Trường hợp | Node mới xấp xỉ | Ghi chú |
+| Case | Approximate new nodes | Notes |
 |---|---:|---|
-| Insert vào cây rỗng | 1 | Tạo root mới |
-| Insert khóa mới | O(h) | Node lá mới và node cha trên đường quay lui |
-| Insert khóa đã tồn tại | 0 | Trả lại root cũ |
-| Delete khóa không tồn tại | 0 | Có thể trả lại root cũ nếu phát hiện không đổi |
-| Delete node lá | O(h) | Bỏ lá, tạo lại các node tổ tiên |
-| Delete node có một con | O(h) | Thay bằng child, tạo lại tổ tiên |
-| Delete node có hai con | O(h) | Tạo lại đường tìm node và đường tới successor |
+| Insert into empty tree | 1 | Creates a new root |
+| Insert new key | O(h) | New leaf node and parent nodes on unwinding path |
+| Insert existing key | 0 | Returns the old root |
+| Delete non-existent key | 0 | Can return old root if unchanged is detected |
+| Delete leaf node | O(h) | Drops leaf, recreates ancestor nodes |
+| Delete node with one child | O(h) | Replaces with child, recreates ancestors |
+| Delete node with two children | O(h) | Recreates path to node and path to successor |
 
-Các cận trên tính số node được cấp phát cho một cập nhật; không tính các object phụ trợ như stack đệ quy hoặc iterator. Nếu cấu trúc có metadata và balancing, số node mới vẫn thường tỷ lệ với số node trên đường cập nhật, cộng một số node cố định cho mỗi phép xoay.
+The bounds count nodes allocated for one update; they do not count auxiliary objects such as recursion stacks or iterators. If the structure has metadata and balancing, the number of new nodes is still typically proportional to the number of nodes on the update path, plus a fixed number of nodes per rotation.
 
-## 19. Chi phí theo chiều cao cây
+## 19. Cost in Terms of Tree Height
 
-Với BST bất kỳ:
+For any BST:
 
 \[
 T_{search}=O(h),\qquad
@@ -533,35 +533,35 @@ T_{update}=O(h),\qquad
 N_{new}=O(h).
 \]
 
-Trong trường hợp xấu nhất, BST chèn khóa tăng dần có thể thành danh sách:
+In the worst case, a BST inserting keys in ascending order can become a linked list:
 
 \[
 h=O(n).
 \]
 
-Khi đó path copying vẫn phải tạo O(n) node mới cho một cập nhật ở cuối cây. Path copying không phải thuật toán cân bằng.
+In that case, path copying still has to create O(n) new nodes for an update at the bottom of the tree. Path copying is not a balancing algorithm.
 
-Với AVL hoặc red-black tree, chiều cao được giữ O(log n), nên search và update thường O(log n), đồng thời số node mới do path copying cũng O(log n).
+With an AVL or red-black tree, height is kept at O(log n), so search and update are typically O(log n), and the number of new nodes created by path copying is also O(log n).
 
-## 20. Cây cân bằng: path copying đi cùng rotation
+## 20. Balanced Trees: Path Copying Alongside Rotations
 
-Trong AVL tree, sau insert hoặc delete, một node có thể mất cân bằng. Rotation thay đổi một số liên kết cục bộ. Với node bất biến, rotation cũng phải tạo node mới:
+In an AVL tree, after insert or delete, a node may become unbalanced. Rotations change a few local links. With immutable nodes, rotations must also create new nodes:
 
 ```text
-Trước rotate-right:
+Before rotate-right:
           y                 x
          / \               / \
         x   C     --->     A   y
        / \                   / \
       A   B                 B   C
 
-Sau rotation:
-  node y' mới dùng B và C
-  node x' mới dùng A và y'
-  subtree A, B, C được chia sẻ nếu không đổi.
+After rotation:
+  new node y' uses B and C
+  new node x' uses A and y'
+  subtrees A, B, C are shared if unchanged.
 ```
 
-Mã giả tạo node mới:
+Pseudocode creating new nodes:
 
 ```python
 def rotate_right(y):
@@ -582,60 +582,60 @@ def rotate_left(x):
     return make_node(y.key, new_x, y.right)
 ```
 
-Đoạn mã giả định make_node tính metadata phù hợp. Với AVL thực tế, node còn lưu height và make_node phải tính lại height; sau đó thuật toán cân bằng kiểm tra balance factor và có thể thực hiện double rotation. Không được xoay bằng cách gán child trên node cũ vì thao tác đó sửa node cũ và phá phiên bản trước.
+The code assumes `make_node` computes appropriate metadata. In an actual AVL tree, nodes also store `height` and `make_node` must recompute `height`; the balancing algorithm then checks balance factors and may perform double rotations. Never rotate by assigning children on old nodes, as that mutates old nodes and corrupts previous versions.
 
-## 21. Path copying trong red-black tree
+## 21. Path Copying in Red-Black Trees
 
-Red-black tree duy trì cân bằng bằng màu node, recoloring và rotation. Phiên bản persistent cần tạo node mới khi:
+Red-black trees maintain balance using node colors, recoloring, and rotations. A persistent version needs to create new nodes when:
 
-- Đổi màu node trên đường cập nhật.
-- Thay đổi liên kết do rotation.
-- Thay root sau khi tái cân bằng.
+- Changing a node's color on the update path.
+- Changing links due to rotations.
+- Replacing the root after rebalancing.
 
-Các subtree không đổi vẫn có thể chia sẻ. Một số thuật toán persistent red-black tree tổ chức thao tác theo cách khác BST thông thường để giảm số node phải tạo; chi tiết phụ thuộc biến thể.
+Unchanged subtrees can still be shared. Some persistent red-black tree algorithms organize operations differently from standard BSTs to reduce the number of created nodes; details depend on the variant.
 
-Điểm cốt lõi không đổi: mọi node có thể quan sát từ root cũ phải giữ nguyên; mọi thay đổi phải được biểu diễn trong các node mới của root mới.
+The core invariant does not change: every node observable from the old root must remain intact; every change must be represented in the new nodes of the new root.
 
-## 22. Path copying và copy toàn cây
+## 22. Path Copying vs. Full Tree Copying
 
-| Tiêu chí | Sao chép toàn cây | Path copying |
+| Criterion | Full tree copy | Path copying |
 |---|---|---|
-| Số node mới cho một update | O(n) | O(h) |
-| Node không đổi | Bị sao chép lại | Được chia sẻ |
-| Phiên bản cũ | Giữ nguyên | Giữ nguyên |
-| Độ phức tạp triển khai | Đơn giản hơn | Cần cẩn thận khi dựng node quay lui |
-| Bộ nhớ nhiều phiên bản | Tăng nhanh theo số snapshot | Tận dụng phần cấu trúc chung |
+| New nodes for one update | O(n) | O(h) |
+| Unchanged nodes | Copied again | Shared |
+| Old version | Preserved | Preserved |
+| Implementation complexity | Simpler | Must carefully construct nodes while unwinding |
+| Multi-version memory | Grows quickly with snapshot count | Leverages shared structure |
 
-Copy toàn cây có thể phù hợp với cây nhỏ, snapshot ít hoặc khi cần cô lập toàn bộ object graph. Path copying phù hợp khi cập nhật cục bộ và nhiều phiên bản cùng tồn tại.
+Full tree copying may fit small trees, few snapshots, or when isolating the entire object graph is needed. Path copying fits local updates and multiple coexisting versions.
 
-## 23. Path copying và cập nhật tại chỗ
+## 23. Path Copying vs. In-Place Updates
 
-| Tiêu chí | Mutable BST | Persistent BST |
+| Criterion | Mutable BST | Persistent BST |
 |---|---|---|
-| Cập nhật | Sửa node và liên kết hiện tại | Trả root mới |
-| Snapshot cũ | Không còn nếu không copy trước | Vẫn truy cập được |
-| Cấp phát | Thường ít node mới | O(h) node cho update thay đổi |
-| Chia sẻ đọc | Cần đồng bộ nếu có ghi đồng thời | Node bất biến thuận lợi cho đọc chung |
-| Undo/branching | Cần log hoặc bản sao riêng | Giữ root cũ làm phiên bản |
+| Update | Modifies current nodes and links | Returns a new root |
+| Old snapshot | Lost unless copied beforehand | Still accessible |
+| Allocation | Typically fewer new nodes | O(h) nodes for a mutating update |
+| Shared reads | Needs synchronization if concurrent writes occur | Immutable nodes convenient for shared reading |
+| Undo/branching | Needs logs or separate copies | Retains old root as a version |
 
-Mutable tree thường phù hợp khi chỉ cần trạng thái hiện tại và tối ưu cấp phát. Persistent tree hữu ích khi lịch sử và snapshot là yêu cầu chính.
+Mutable trees typically fit when only the current state is needed and allocation optimization is critical. Persistent trees are useful when history and snapshots are primary requirements.
 
-## 24. Quản lý vòng đời phiên bản
+## 24. Version Lifecycle Management
 
-Structural sharing tiết kiệm bộ nhớ nhưng không có nghĩa phiên bản cũ miễn phí. Nếu chương trình giữ mọi root, mọi node còn truy cập được từ bất kỳ root nào vẫn phải tồn tại.
+Structural sharing saves memory, yet old versions are not free. If the program keeps every root, every node still reachable from any root must remain alive.
 
-Một số chiến lược:
+Some strategies:
 
-- Chỉ giữ root hiện tại và một số snapshot gần nhất.
-- Giữ checkpoint định kỳ, bỏ các root trung gian không còn cần.
-- Gắn thời hạn hoặc chính sách retention cho lịch sử.
-- Dùng garbage collector hoặc reference counting để thu hồi node không còn được root nào tham chiếu.
+- Retain only the current root and a few recent snapshots.
+- Retain periodic checkpoints and drop intermediate roots no longer needed.
+- Attach expiration or retention policies to history.
+- Use a garbage collector or reference counting to reclaim nodes no longer referenced by any root.
 
-Khi root của một phiên bản bị bỏ, các node chỉ được phiên bản đó sử dụng có thể được thu hồi. Node được nhiều phiên bản chia sẻ chỉ được thu hồi khi không còn root hay node sống nào tham chiếu tới chúng.
+When a version's root is dropped, nodes used exclusively by that version can be reclaimed. Nodes shared by multiple versions are only reclaimed when no live root or node references them anymore.
 
-## 25. Nhiều phiên bản tạo thành DAG
+## 25. Multiple Versions Form a DAG
 
-Một phiên bản riêng lẻ có hình dạng cây. Nhưng khi gom các node của nhiều phiên bản persistent vào một đồ thị, các node dùng chung có nhiều đường đi tham chiếu từ các root khác nhau. Hợp của chúng là một **DAG** (directed acyclic graph), không còn là một cây độc lập duy nhất.
+An individual version has a tree shape. However, when combining nodes of multiple persistent versions into one graph, shared nodes have multiple reference paths from different roots. Their union is a **DAG** (directed acyclic graph), no longer a single standalone tree.
 
 ```text
        root V0          root V1
@@ -647,126 +647,126 @@ Một phiên bản riêng lẻ có hình dạng cây. Nhưng khi gom các node c
                         B   C
 ```
 
-Đồ thị vẫn không có chu trình nếu mỗi node chỉ trỏ tới các subtree được tạo trước đó và không có liên kết ngược. Việc chia sẻ tạo nhiều cha tham chiếu tới cùng một node, nhưng không làm thay đổi quan hệ thứ tự trong từng phiên bản.
+The graph remains acyclic if each node only points to previously created subtrees and has no backward links. Sharing creates multiple parents referencing the same node, without altering ordering relationships within each version.
 
-## 26. Snapshot và truy vấn đồng thời
+## 26. Snapshots and Concurrent Queries
 
-Một lợi ích lớn của path copying là reader có thể giữ root cũ trong khi writer xây root mới. Reader không cần thấy trạng thái nửa cập nhật vì node cũ không bị sửa.
+A major benefit of path copying is that readers can hold old roots while writers build new roots. Readers never see half-updated states because old nodes are not modified.
 
-Một mô hình công bố phiên bản:
+A version publication model:
 
-1. Writer đọc root hiện tại.
-2. Writer tạo root mới hoàn toàn từ node bất biến.
-3. Sau khi xây xong, writer công bố root mới qua cơ chế đồng bộ phù hợp.
-4. Reader đang giữ root cũ tiếp tục đọc snapshot cũ.
-5. Reader mới nhận root mới sẽ đọc snapshot mới.
+1. The writer reads the current root.
+2. The writer builds a completely new root from immutable nodes.
+3. Once built, the writer publishes the new root through an appropriate synchronization mechanism.
+4. Readers holding an old root continue reading the old snapshot.
+5. New readers receiving the new root read the new snapshot.
 
-Bất biến loại bỏ nhu cầu khóa chỉ để ngăn sửa node được chia sẻ, nhưng không tự giải quyết mọi vấn đề đồng thời. Việc công bố root, cập nhật biến tham chiếu và thu hồi bộ nhớ phải tuân theo memory model của ngôn ngữ/runtime.
+Immutability removes the need for locks solely to prevent mutating shared nodes, yet does not automatically solve all concurrency issues. Root publication, updating reference variables, and memory reclamation must follow the language/runtime memory model.
 
-## 27. Những giới hạn của path copying
+## 27. Limitations of Path Copying
 
-- Nếu cây không cân bằng, đường cập nhật dài O(n).
-- Một update có thể cấp phát O(h) node và tạo áp lực cho allocator/garbage collector.
-- Giữ nhiều root làm sống lâu các subtree được chia sẻ.
-- Metadata phải được tính lại chính xác trên mọi node mới.
-- Các thao tác thay đổi nhiều vùng xa nhau có thể tạo nhiều đường mới và tăng chi phí.
-- Cấu trúc có node mutable bên trong (ví dụ value là list) vẫn có thể làm phiên bản cũ thay đổi ngoài ý muốn.
-- Cây có parent pointer hoặc liên kết ngược cần thiết kế lại vì node cha mới không thể sửa parent của subtree cũ đang được chia sẻ.
+- If the tree is unbalanced, the update path is O(n) long.
+- An update can allocate O(h) nodes and put pressure on the allocator/garbage collector.
+- Retaining many roots keeps shared subtrees alive for a long time.
+- Metadata must be recomputed accurately on every new node.
+- Operations changing many distant regions can create many new paths and increase costs.
+- Structures with mutable inner objects (e.g., a value that is a list) can still cause old versions to change unexpectedly.
+- Trees with parent pointers or backward links require redesign because a new parent node cannot mutate the parent pointer of an old shared subtree.
 
-Path copying hoạt động tự nhiên nhất với cấu trúc hướng từ root xuống các node con và không có liên kết ngược mutable.
+Path copying works most naturally with structures oriented from root down to child nodes without mutable back-links.
 
-## 28. Những lỗi thường gặp
+## 28. Common Mistakes
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Proper approach |
 |---|---|---|
-| Sửa child của node cũ | Phiên bản trước thay đổi | Tạo node cha mới |
-| Sao chép toàn bộ cây mỗi lần | Tốn O(n) node dù chỉ đổi một khóa | Chỉ copy đường root-to-update |
-| Copy đường đi nhưng dùng node con mutable | Phiên bản mới có thể làm hỏng phiên bản cũ | Node được chia sẻ phải bất biến |
-| Quên tạo lại một tổ tiên | Root mới không trỏ tới thay đổi sâu bên dưới | Quay lui và dựng lại toàn bộ đường đi |
-| Không cập nhật subtree size/height | Rank, select hoặc balancing cho kết quả sai | Tính metadata từ các con mới |
-| Xóa node hai con bằng cách nối tùy ý | Vi phạm BST ordering | Dùng successor/predecessor và xóa node thay thế |
-| Copy cả subtree không đổi | Mất lợi ích structural sharing | Tái sử dụng root subtree cũ |
-| Duplicate insert vẫn tạo node | Tốn bộ nhớ và tạo version không cần thiết | Trả node cũ nếu set semantics không đổi |
-| Coi BST thường là cây cân bằng | Đánh giá thấp O(n) worst-case | Dùng AVL/red-black hoặc nêu rõ giả định |
-| Rotation sửa liên kết cũ | Hỏng snapshot | Rotation tạo node mới |
-| Giữ mọi root mãi mãi | Bộ nhớ tăng theo lịch sử | Quản lý retention và vòng đời snapshot |
-| Cho rằng persistent tự an toàn thread | Root publication hoặc reclamation vẫn có race | Dùng đồng bộ đúng theo runtime |
+| Mutating child of an old node | Previous version changes | Create a new parent node |
+| Copying the entire tree every time | Costs O(n) nodes even for one key change | Copy only the root-to-update path |
+| Copying the path while using mutable child nodes | New version can corrupt old version | Shared nodes must be immutable |
+| Forgetting to recreate an ancestor | New root does not point to deep changes | Unwind and rebuild the entire path |
+| Failing to update subtree size/height | Rank, select, or balancing gives wrong results | Compute metadata from new children |
+| Deleting a two-child node by arbitrary re-linking | Violates BST ordering | Use successor/predecessor and delete replacement node |
+| Copying an unchanged subtree | Loses structural sharing benefits | Reuse the old subtree root |
+| Creating nodes on duplicate insert | Wastes memory and creates redundant versions | Return old node if set semantics unchanged |
+| Treating a plain BST as balanced | Underestimates O(n) worst-case | Use AVL/red-black or state assumptions explicitly |
+| Rotations mutating old links | Corrupts snapshots | Rotations create new nodes |
+| Keeping all roots forever | Memory grows with history | Manage retention and snapshot lifecycles |
+| Assuming persistent is automatically thread-safe | Root publication or reclamation can still race | Use proper runtime synchronization |
 
-## 29. Bài tập vận dụng
+## 29. Practice Exercises
 
-**Bài 1 — Nhận diện đường copy.** Khi insert khóa 4 vào cây có root 8, con trái 3 và con phải của 3 là 6, node nào phải được tạo lại?
+**Exercise 1 — Identifying the copy path.** When inserting key 4 into a tree with root 8, left child 3, and 3's right child 6, which nodes must be recreated?
 
-**Gợi ý:** Node lá mới 4 và các node 6, 3, 8 trên đường tìm kiếm; subtree ngoài đường được chia sẻ.
+**Hint:** The new leaf node 4 and nodes 6, 3, 8 on the search path; subtrees off the path are shared.
 
-**Bài 2 — Structural sharing.** Vì sao cây con phải gốc 12 có thể dùng chung giữa V0 và V1 sau khi insert 4?
+**Exercise 2 — Structural sharing.** Why can the right subtree rooted at 12 be shared between V0 and V1 after inserting 4?
 
-**Gợi ý:** Thao tác chỉ đi qua nhánh trái và không thay đổi nội dung cây con phải.
+**Hint:** The operation only traverses the left branch and does not change the right subtree's contents.
 
-**Bài 3 — Duplicate.** Nếu insert khóa đã tồn tại trong set persistent BST, kết quả nên thế nào?
+**Exercise 3 — Duplicate.** If inserting an already-existing key into a set persistent BST, what should the result be?
 
-**Gợi ý:** Trả lại root cũ, không cấp phát node mới.
+**Hint:** Return the old root without allocating new nodes.
 
-**Bài 4 — Delete leaf.** Khi xóa một lá, node nào bị bỏ và node nào cần tạo lại?
+**Exercise 4 — Delete leaf.** When deleting a leaf, which node is dropped and which nodes need to be recreated?
 
-**Gợi ý:** Lá bị loại khỏi root mới; mọi tổ tiên trên đường tìm kiếm được tạo lại.
+**Hint:** The leaf is omitted from the new root; all ancestors on the search path are recreated.
 
-**Bài 5 — Delete one child.** Vì sao có thể thay node bị xóa bằng trực tiếp subtree con?
+**Exercise 5 — Delete one child.** Why can a deleted node be replaced directly by its child subtree?
 
-**Gợi ý:** Subtree con đã là BST hợp lệ và không cần sửa nội dung.
+**Hint:** The child subtree is already a valid BST and needs no content changes.
 
-**Bài 6 — Delete two children.** Successor của node x được xác định như thế nào?
+**Exercise 6 — Delete two children.** How is the successor of node x determined?
 
-**Gợi ý:** Khóa nhỏ nhất trong cây con phải của x.
+**Hint:** The smallest key in the right subtree of x.
 
-**Bài 7 — Metadata.** Công thức cập nhật subtree size của node mới là gì?
+**Exercise 7 — Metadata.** What is the formula to update the subtree size of a new node?
 
-**Gợi ý:** 1 + size(left) + size(right).
+**Hint:** `1 + size(left) + size(right)`.
 
-**Bài 8 — Complexity.** Một BST có chiều cao h cần tạo bao nhiêu node mới cho insert thay đổi tập khóa?
+**Exercise 8 — Complexity.** A BST of height h needs how many new nodes in big-O for an insert that changes the key set?
 
-**Gợi ý:** O(h), gồm lá mới và các node trên đường quay lui.
+**Hint:** O(h), consisting of the new leaf and nodes on the unwinding path.
 
-**Bài 9 — Balance.** Vì sao path copying không tự bảo đảm O(log n)?
+**Exercise 9 — Balance.** Why does path copying not automatically guarantee O(log n)?
 
-**Gợi ý:** Nó không thay đổi hình dạng cây nếu không có thuật toán cân bằng.
+**Hint:** It does not alter the tree's shape without a balancing algorithm.
 
-**Bài 10 — Rotation.** Vì sao AVL rotation trong cây persistent phải tạo node mới?
+**Exercise 10 — Rotation.** Why must an AVL rotation in a persistent tree create new nodes?
 
-**Gợi ý:** Không được sửa các liên kết của node đang thuộc phiên bản cũ.
+**Hint:** Links on nodes belonging to old versions must not be mutated.
 
-**Bài 11 — Version lifetime.** Khi bỏ một root, node được chia sẻ với root khác có thể bị thu hồi ngay không?
+**Exercise 11 — Version lifetime.** When dropping a root, can a node shared with another root be reclaimed immediately?
 
-**Gợi ý:** Không; node còn reachable từ root khác vẫn phải sống.
+**Hint:** No; nodes still reachable from another root must remain alive.
 
-**Bài 12 — Parent pointer.** Vì sao parent pointer mutable gây khó khăn cho structural sharing?
+**Exercise 12 — Parent pointer.** Why do mutable parent pointers make structural sharing difficult?
 
-**Gợi ý:** Một subtree dùng chung không thể có một parent duy nhất cho nhiều phiên bản; cập nhật parent sẽ sửa node cũ.
+**Hint:** A shared subtree cannot have a single parent across multiple versions; updating a parent pointer would mutate the old node.
 
-## 30. Checklist triển khai path copying
+## 30. Path Copying Implementation Checklist
 
-Trước khi đưa persistent tree vào sử dụng, hãy kiểm tra:
+Before putting a persistent tree into use, verify:
 
-1. **Node immutability:** field key, child và metadata có được cố định sau tạo?
-2. **Tree invariant:** thứ tự BST có đúng trong mọi root?
-3. **Update path:** mọi tổ tiên bị ảnh hưởng có được tạo lại?
-4. **Untouched subtree:** nhánh không đổi có được chia sẻ?
-5. **Duplicate policy:** khóa trùng được bỏ qua hay lưu multiplicity?
-6. **Delete cases:** leaf, one-child và two-child đã xử lý?
-7. **Successor:** delete-min có tạo lại đường tới successor?
-8. **Metadata:** size, height, sum hoặc hash có được tính lại?
-9. **No-op:** thao tác không đổi có trả lại root cũ?
-10. **Balancing:** cây có bảo đảm h=O(log n) hay không?
-11. **Rotations:** rotation có tạo node mới thay vì sửa node cũ?
-12. **Sharing:** subtree được dùng chung có chứa object mutable?
-13. **Version roots:** root nào còn được giữ làm snapshot?
-14. **Memory lifecycle:** node không còn reachable được thu hồi khi nào?
-15. **Concurrency:** công bố root mới có an toàn?
-16. **Testing invariant:** có cách kiểm tra ordering và metadata của từng root?
+1. **Node immutability:** are `key`, child, and metadata fields fixed after creation?
+2. **Tree invariant:** is BST ordering valid under every root?
+3. **Update path:** are all affected ancestors recreated?
+4. **Untouched subtree:** are unchanged branches shared?
+5. **Duplicate policy:** are duplicate keys ignored or stored with multiplicity?
+6. **Delete cases:** are leaf, one-child, and two-child cases handled?
+7. **Successor:** does `delete-min` recreate the path to the successor?
+8. **Metadata:** are `size`, `height`, `sum`, or `hash` recomputed?
+9. **No-op:** do no-change operations return the old root?
+10. **Balancing:** is the tree guaranteed `h=O(log n)` or not?
+11. **Rotations:** do rotations create new nodes instead of mutating old nodes?
+12. **Sharing:** do shared subtrees contain mutable objects?
+13. **Version roots:** which roots are retained as snapshots?
+14. **Memory lifecycle:** when are unreachable nodes reclaimed?
+15. **Concurrency:** is publishing a new root safe?
+16. **Testing invariant:** is there a way to verify ordering and metadata for each root?
 
-## 31. Tổng kết
+## 31. Summary
 
-**Path copying tạo phiên bản cây mới bằng cách sao chép đúng đường từ root tới vị trí cập nhật và chia sẻ các subtree không đổi.** Với insert, node mới được tạo tại vị trí trống rồi các node tổ tiên được dựng lại khi quay lui. Với delete, node lá bị loại, node một con được thay bằng child, còn node hai con có thể dùng successor và delete-min để giữ BST ordering.
+**Path copying creates a new tree version by copying exactly the path from the root to the update position and sharing unchanged subtrees.** For insert, a new node is created at an empty spot and ancestor nodes are rebuilt while unwinding. For delete, a leaf is dropped, a one-child node is replaced by its child, and a two-child node can use its successor and `delete-min` to preserve BST ordering.
 
-Nếu cây có chiều cao h, một cập nhật thay đổi trạng thái thường tạo O(h) node mới. Với BST cân bằng, h=O(log n); với BST lệch, h có thể là O(n). Path copying không thay thế thuật toán cân bằng. AVL và red-black tree cũng có thể dùng path copying, nhưng rotation và recoloring phải được biểu diễn bằng node mới.
+If the tree has height h, a state-changing update typically creates O(h) new nodes. For a balanced BST, `h=O(log n)`; for a skewed BST, h can be O(n). Path copying does not replace balancing algorithms. AVL and red-black trees can also use path copying, provided rotations and recoloring are expressed with new nodes.
 
-Các phiên bản được định danh bằng root. Root cũ và root mới cùng tồn tại, chia sẻ các node bất biến; hợp của nhiều phiên bản tạo thành DAG. Cách làm này hỗ trợ snapshot, undo/redo, nhánh lịch sử và đọc đồng thời, đổi lại cần quản lý cấp phát, metadata, vòng đời root và bộ nhớ được chia sẻ. **Muốn path copying an toàn, mọi node được chia sẻ phải giữ nguyên trong suốt vòng đời của tất cả phiên bản tham chiếu tới nó.**
+Versions are identified by roots. Old roots and new roots coexist, sharing immutable nodes; the union of multiple versions forms a DAG. This approach supports snapshots, undo/redo, history branches, and concurrent reads, in exchange for managing allocations, metadata, root lifetimes, and shared memory. **For path copying to be safe, every shared node must remain unchanged throughout the lifetime of all versions referencing it.**

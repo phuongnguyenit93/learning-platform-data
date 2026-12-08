@@ -1,30 +1,30 @@
-# Policy recheck — đánh giá lại chính sách trước quyết định nghiệp vụ
+# Policy recheck — re-evaluating policy before business decisions
 
-Một người dùng được phép thao tác lúc mở màn hình chưa chắc còn được phép khi bấm lưu. Một đề nghị được phép phê duyệt lúc đưa vào hàng đợi chưa chắc còn thỏa chính sách lúc worker thực thi. Trong khoảng đó, quyền có thể bị thu hồi, hạn mức thay đổi, nội dung tăng giá trị hoặc một quy tắc mới bắt đầu có hiệu lực.
+A user allowed to act when opening a screen may no longer be allowed when clicking save. A request eligible for approval when enqueued may no longer satisfy policy when a worker executes. In the meantime, permissions may be revoked, limits may change, content value may increase, or a new rule may take effect.
 
-**Policy recheck** là đánh giá lại chính sách và các căn cứ liên quan tại một ranh giới thực thi đã được xác định. Nó không chỉ là gọi lại cùng hàm với dữ liệu cũ, cũng không chỉ là tải số phiên bản chính sách mới rồi giữ nguyên kết quả `allowed=true` từ lần trước.
+**Policy recheck** is re-evaluating policies and relevant facts at a defined execution boundary. It is not merely calling the same function again with old data, nor simply loading a new policy version number while keeping the prior `allowed=true` result.
 
-Trong chương **TOCTOU Defense**, bài học này trình bày cách dùng policy recheck để bảo vệ quyền theo đối tượng, state machine và business invariants. Trọng tâm là gắn kết quả đánh giá mới với đúng hành động, nội dung và điểm ghi, kể cả khi có transaction, retry hoặc worker chạy nền.
+In the **TOCTOU Defense** chapter, this lesson presents how to use policy recheck to protect object-level permissions, state machines, and business invariants. The focus is binding the fresh evaluation result to the exact action, content, and write point, even across transactions, retries, or background workers.
 
-## 1. Một quyết định từng đúng có thể không còn đủ căn cứ
+## 1. A once-valid decision may no longer have sufficient basis
 
-Giả sử Mai được phê duyệt đề nghị mua hàng tối đa 100 triệu đồng. Mai mở đề nghị PR-101 trị giá 80 triệu; giao diện hiện nút Phê duyệt.
+Suppose Mai is allowed to approve purchase requests up to 100 million VND. Mai opens request PR-101 worth 80 million; the UI displays the Approve button.
 
-Sau đó có thể xảy ra hai thay đổi độc lập:
+Afterward, two independent changes can occur:
 
 ```text
-Trường hợp A:
-  Nội dung PR-101 không đổi.
-  Chính sách hạ hạn mức phê duyệt của Mai xuống 50 triệu.
+Case A:
+  PR-101 content stays unchanged.
+  Policy lowers Mai's approval limit to 50 million.
 
-Trường hợp B:
-  Chính sách vẫn giữ hạn mức 100 triệu.
-  Nội dung đề nghị được sửa thành 150 triệu và có revision mới.
+Case B:
+  Policy keeps the 100 million limit.
+  Request content is edited to 150 million with a new revision.
 ```
 
-Trong cả hai trường hợp, kết quả cho phép trước đó không đủ để phê duyệt nội dung hiện tại. Chỉ kiểm tra version của đề nghị phát hiện được một phần trường hợp B, nhưng không tự phát hiện thay đổi chính sách ở A. Chỉ kiểm tra version của chính sách cũng không phát hiện nội dung đề nghị đã đổi ở B.
+In both cases, the earlier allow result is insufficient to approve the current content. Checking only the request version partially detects Case B, but fails to detect the policy change in A. Checking only the policy version also fails to detect that the request content changed in B.
 
-Một quyết định đánh giá lại phải dùng đúng cả quy tắc lẫn dữ liệu áp dụng quy tắc:
+A re-evaluated decision must use both the exact rules and the data to which those rules apply:
 
 ```text
 Decision = Evaluate(
@@ -38,58 +38,58 @@ Decision = Evaluate(
 )
 ```
 
-Nếu thiếu một đầu vào quan trọng, kết quả có thể mang nhãn “mới” nhưng vẫn dựa trên căn cứ cũ hoặc sai ngữ cảnh.
+If any critical input is missing, the result may carry a “fresh” label yet still rest on stale facts or wrong context.
 
-## 2. Recheck gồm những gì?
+## 2. What does a recheck include?
 
-Policy trong bài học là tập quy tắc quyết định ai được thực hiện hành động nào trên đối tượng và trong điều kiện nào. Các kiểm tra trạng thái, tính hợp lệ nghiệp vụ và ràng buộc dữ liệu vẫn cần được xác định rõ, dù được cài đặt chung hay riêng với bộ máy policy.
+Policy in this lesson is the rule set determining who may perform which action on an object and under what conditions. State checks, business validity, and data constraints still need explicit specification, whether implemented inside or alongside the policy engine.
 
-| Nhóm căn cứ | Ví dụ | Khi nào quyết định cũ có thể mất hiệu lực? |
+| Fact category | Examples | When can an old decision become invalid? |
 |---|---|---|
-| Danh tính và quyền hiện hành | Tài khoản, membership, vai trò, phạm vi bộ phận | Tài khoản bị khóa, quyền bị thu hồi hoặc phạm vi đổi |
-| Chính sách có hiệu lực | Hạn mức, phân tách nhiệm vụ, số cấp phê duyệt | Có bản công bố mới hoặc đến thời điểm áp dụng quy tắc khác |
-| Đối tượng hiện tại | Tenant, chủ sở hữu, số tiền, trạng thái, revision | Đối tượng bị chuyển bộ phận, sửa nội dung, hủy hoặc xử lý bởi người khác |
-| Thay đổi dự kiến | Trường muốn sửa, phạm vi đích, trạng thái đích | Payload khác preview hoặc tạo kết quả ngoài quyền |
-| Đối tượng liên quan | Nhà cung cấp, chứng từ, reservation, ngân sách | Quan hệ hoặc quyền sử dụng không còn hợp lệ |
-| Ngữ cảnh quyết định | Thời hạn, mục đích, điều kiện xác thực bổ sung | Hết hạn hoặc điều kiện yêu cầu không còn được đáp ứng |
+| Identity and current permissions | Account, membership, roles, department scope | Account locked, permission revoked, or scope changed |
+| Effective policy | Limits, separation of duties, approval tiers | New version published or effective timestamp reached |
+| Current object | Tenant, owner, amount, status, revision | Object moved across departments, edited, canceled, or handled by someone else |
+| Proposed change | Fields to edit, target scope, target state | Payload differs from preview or yields unauthorized outcome |
+| Related objects | Vendor, supporting documents, reservation, budget | Relationship or usage right is no longer valid |
+| Decision context | Deadlines, purpose, step-up auth conditions | Expired or required conditions no longer met |
 
-Đánh giá lại không có nghĩa phải tải lại mọi bảng trong hệ thống. Phải xác định tập dependency thực sự ảnh hưởng tới quyết định, rồi có cách đọc, xác minh và bảo vệ tập đó theo hợp đồng.
+Re-evaluation does not mean reloading every table in the system. Identify the exact dependency set that truly affects the decision, then read, verify, and protect that set per contract.
 
-### Chính sách không đổi vẫn cần căn cứ mới
+### An unchanged policy still needs fresh facts
 
-Ví dụ, quy tắc “không tự phê duyệt đề nghị do mình tạo” có thể không thay đổi trong nhiều tháng. Nhưng nếu người yêu cầu hoặc quan hệ ủy quyền của đối tượng thay đổi, kết quả vẫn cần tính lại.
+For example, the rule “cannot self-approve requests you created” may stay unchanged for months. Yet if the requester or delegation relationships on the object change, the result still needs recomputing.
 
-Ngược lại, dữ liệu đối tượng không đổi không có nghĩa kết quả cũ còn đúng: một chính sách mới có thể yêu cầu thêm cấp phê duyệt hoặc cấm một loại giao dịch.
+Conversely, unchanged object data does not mean the old result remains valid: a new policy may require an extra approval tier or forbid a transaction type.
 
-## 3. Chọn ranh giới phải đánh giá lại
+## 3. Choosing boundaries that require re-evaluation
 
-Một bước kiểm tra sớm hữu ích cho trải nghiệm và phát hiện lỗi nhanh. Nó không tự cấp quyền cho mọi bước sau đó.
+An early check is useful for UX and fast failure detection. It does not automatically authorize every subsequent step.
 
-| Ranh giới | Việc cần làm ở phía thực thi |
+| Boundary | What must happen on the execution side |
 |---|---|
-| Mở màn hình → gửi lệnh ghi | Kiểm tra quyền và điều kiện của lệnh, không tin trạng thái nút trên giao diện |
-| Preview → áp dụng import | Đánh giá từng đối tượng và candidate thực tế tại đơn vị commit |
-| Enqueue → worker thực hiện | Dùng actor, tenant đã ràng buộc và đánh giá điều kiện cần hiện hành |
-| Lần thử lỗi → retry | Đọc và tính lại các căn cứ cần thiết; không giữ cờ cho phép cũ |
-| Giữ chỗ → tiêu thụ reservation | Kiểm tra đúng reservation, chủ thể, thế hệ, thời hạn và điều kiện sử dụng |
-| Xem nội dung → phê duyệt | Gắn quyết định với đúng revision đã xem và quy tắc áp dụng |
-| Commit ý định → tạo tác dụng bên ngoài | Xác định tác dụng được bảo lưu từ quyết định cũ hay cần kiểm tra mới |
+| Open screen → submit write command | Check command permissions and conditions; do not trust UI button state |
+| Preview → apply import | Evaluate each object and actual candidate at commit unit |
+| Enqueue → worker execution | Use bound actor and tenant, and evaluate current required conditions |
+| Failed attempt → retry | Re-read and recompute needed facts; do not keep old allow flags |
+| Hold slot → consume reservation | Verify exact reservation, subject, generation, expiration, and usage conditions |
+| View content → approve | Bind decision to exact reviewed revision and applicable rules |
+| Commit intent → emit external effect | Determine whether effect is retained from prior decision or needs fresh check |
 
-Ranh giới cần thiết phụ thuộc ý nghĩa lệnh. Không cần thêm một lời gọi recheck ở mọi dòng mã. Mục tiêu là không dùng kết quả ngoài phạm vi hiệu lực mà hệ thống đã bảo đảm.
+Required boundaries depend on command semantics. There is no need to add a recheck call on every line of code. The goal is never using a result outside the validity scope guaranteed by the system.
 
-### Chọn rõ chính sách hiện hành hay snapshot được bảo lưu
+### Explicitly choose current policy vs. retained snapshot
 
-Mặc định của ví dụ phê duyệt trong bài là dùng chính sách đang có hiệu lực tại điểm quyết định. Nếu sản phẩm chủ ý bảo lưu một phiên bản, như quy tắc của báo giá đã được chấp nhận, phải có hợp đồng cụ thể về phạm vi, thời hạn và trường hợp mất hiệu lực.
+The default in this lesson's approval example is using the policy effective at decision time. If the product intentionally retains a version—such as rules of an accepted quote—there must be a concrete contract on scope, expiration, and invalidation cases.
 
-Bảo lưu giá hoặc quy tắc báo giá không tự bảo lưu mọi quyền của người dùng. Một lệnh có thể được dùng giá đã chốt nhưng vẫn phải kiểm tra tài khoản còn hoạt động, quyền trên đối tượng và trạng thái hiện hành.
+Retaining prices or quote rules does not automatically retain all user permissions. A command may be allowed to use locked pricing while still checking that the account is active, holds object permission, and sees valid current state.
 
-Không dùng kết quả cache như một snapshot được bảo lưu nếu nghiệp vụ chưa hề cấp quyền bảo lưu đó.
+Never treat a cache entry as a retained snapshot when the business never granted such retention.
 
-## 4. Recheck phải đúng hành động, đối tượng và candidate
+## 4. Recheck must match exact action, object, and candidate
 
-Một quyết định cho phép đọc PR-101 không cho phép phê duyệt PR-101. Một quyết định cho phép sửa PR-101 không cho phép sửa PR-202. Những khác biệt này phải được giữ qua các lớp UI, API và worker.
+A decision allowing read on PR-101 does not allow approving PR-101. A decision allowing edit on PR-101 does not allow editing PR-202. These distinctions must be preserved across UI, API, and worker layers.
 
-Một kết quả có thể được mô tả cùng căn cứ:
+A decision can be described alongside its basis:
 
 ```text
 PolicyDecision
@@ -107,75 +107,75 @@ PolicyDecision
   required_conditions
 ```
 
-Đây là mô hình dữ liệu minh họa, không phải cam kết rằng ghi đủ các trường sẽ tự bảo vệ quyết định. Những phiên bản và điều kiện đó phải được kiểm tra hoặc bảo vệ tại điểm sử dụng.
+This is an illustrative data model, not a promise that recording all fields protects the decision automatically. Those versions and conditions must be verified or protected at the point of use.
 
-### Kiểm tra cả trước và sau thay đổi
+### Check both pre-change and post-change states
 
-Giả sử người dùng chỉ có quyền sửa đề nghị ở bộ phận A. Payload sửa `department_id` thành B. Nếu recheck chỉ kiểm tra quyền trên bản ghi trước thay đổi, người dùng có thể chuyển dữ liệu sang phạm vi không được phép. Nếu chỉ kiểm tra candidate ở B, họ có thể chiếm một bản ghi từ phạm vi nguồn vốn không có quyền.
+Suppose a user only has permission to edit requests in department A. The payload modifies `department_id` to B. If recheck checks permission only on the pre-change record, the user could move data into an unauthorized scope. If it checks only the candidate in B, they could hijack a record from a source scope they lacked permission over.
 
-Vì vậy, policy có thể cần đồng thời:
+Therefore, policy may simultaneously require:
 
-- Quyền trên đối tượng và phạm vi nguồn hiện tại.
-- Quyền thay đổi các trường được yêu cầu.
-- Quyền sử dụng phạm vi đích và các tham chiếu mới.
-- Quyền thực hiện hành động và chuyển trạng thái dự kiến.
+- Permission on the current object and source scope.
+- Permission to modify the requested fields.
+- Permission to use the target scope and new references.
+- Permission to perform the action and intended state transition.
 
-Candidate phải được máy chủ tạo từ schema và danh sách trường cho phép. Không dùng một entity đã bị payload ghi đè làm căn cứ duy nhất để phân quyền.
+The candidate must be built server-side from schema and allowed-field lists. Never use an entity already overwritten by payload as the sole basis for authorization.
 
-### Kết quả cho phép có thể đi kèm điều kiện
+### Allow outcomes may carry conditions
 
-Một policy có thể yêu cầu xác thực bổ sung, người duyệt thứ hai hoặc một bước kiểm soát khác. Không rút gọn kết quả thành `allowed=true` rồi bỏ phần điều kiện.
+A policy may require step-up authentication, a second approver, or another control step. Never flatten the result to `allowed=true` and drop the conditions.
 
-Nếu đang yêu cầu phê duyệt cuối mà thiếu cấp duyệt bắt buộc, không được chuyển `APPROVED`. Hệ thống phải giữ hoặc chuyển sang trạng thái chờ phù hợp theo state machine và thông báo hành động tiếp theo trong phạm vi người dùng được biết.
+If final approval is requested while a mandatory approval tier is missing, do not transition to `APPROVED`. The system must remain in or transition to an appropriate pending state per state machine and inform the user of next actions within what they are allowed to know.
 
-## 5. Recheck một mình vẫn có khoảng TOCTOU
+## 5. Recheck alone still has a TOCTOU window
 
-Xét luồng sau:
+Consider the following flow:
 
 ```text
-T1: Tải policy mới và kiểm tra Mai được phép phê duyệt.
-T2: Quản trị viên thu hồi quyền hoặc công bố policy chặt hơn, rồi commit.
-T3: Request của Mai ghi APPROVED bằng ID, không bảo vệ căn cứ quyền.
+T1: Load fresh policy and verify Mai is allowed to approve.
+T2: Administrator revokes permission or publishes stricter policy, then commits.
+T3: Mai's request writes APPROVED by ID, without protecting permission bases.
 ```
 
-T1 là một recheck thực sự, nhưng không bảo vệ được T1–T3. Cần đặt recheck trong một giao thức giữ hoặc xác minh hiệu lực tới điểm quyết định.
+T1 is a genuine recheck, yet does not protect T1–T3. Place the recheck inside a protocol that holds or verifies validity up to the decision point.
 
 ```mermaid
 flowchart TD
-    A[Nhận lệnh từ danh tính đã xác thực] --> B[Chuẩn bị và kiểm tra schema]
-    B --> C[Mở giao dịch và lấy bảo vệ cần thiết]
-    C --> D[Đọc quyền, đối tượng và policy có hiệu lực]
-    D --> E[Tạo candidate và đánh giá lại]
-    E --> F{Cho phép và đủ điều kiện?}
-    F -->|Không| G[Không thực hiện chuyển trạng thái]
-    F -->|Có| H[Ghi có điều kiện và lưu bằng chứng]
-    H --> I[Commit dữ liệu, audit thành công và outbox]
+    A[Receive command from authenticated identity] --> B[Prepare and validate schema]
+    B --> C[Open transaction and acquire needed protection]
+    C --> D[Read effective permissions, object, and policy]
+    D --> E[Build candidate and re-evaluate]
+    E --> F{Allowed and conditions met?}
+    F -->|No| G[Do not execute state transition]
+    F -->|Yes| H[Conditional write and save evidence]
+    H --> I[Commit data, success audit, and outbox]
 ```
 
-### Giao thức bảo vệ phải bao phủ đúng dependency
+### Protection protocol must cover exact dependencies
 
-Một phương án là dùng guard, tức bản ghi hoặc cơ chế điều phối mà giao dịch quyết định và giao dịch thay đổi policy/quyền đều phải tham gia:
+One option is using a guard—a record or coordination mechanism in which both the decision transaction and policy/permission-changing transactions must participate:
 
-1. Luồng thực hiện hành động lấy khóa bảo vệ phù hợp trước khi đọc các căn cứ cần bảo vệ.
-2. Luồng đổi policy, membership hoặc phạm vi quyền lấy khóa xung đột trên cùng phạm vi.
-3. Cả hai giữ bảo vệ đến khi transaction kết thúc.
-4. Mọi đường cập nhật liên quan, kể cả công cụ quản trị và worker, phải tuân theo giao thức.
+1. The action-executing flow acquires appropriate protection locks before reading protected facts.
+2. Flows changing policy, membership, or permission scope acquire conflicting locks on the same scope.
+3. Both hold protection until the transaction finishes.
+4. Every relevant update path, including admin tools and workers, must follow the protocol.
 
-Guard ở cấp tenant có thể đơn giản nhưng gây tranh chấp lớn. Hệ thống có thể dùng phạm vi nhỏ hơn nếu chứng minh bao phủ đủ mọi dependency và có thứ tự khóa nhất quán. Hành vi khóa cụ thể phải được xác minh theo cơ sở dữ liệu đang dùng.
+A tenant-level guard may be simple but cause high contention. Systems may use narrower scopes if proven to cover all dependencies and maintain consistent lock ordering. Specific locking behavior must be verified against the database in use.
 
-Phiên bản đối tượng và điều kiện trạng thái vẫn cần bảo vệ dữ liệu nghiệp vụ. Guard quyền không thay thế kiểm soát việc một người khác sửa số tiền hoặc hủy đề nghị.
+Object versioning and state conditions are still required to protect business data. A permission guard does not replace controls preventing someone else from editing the amount or canceling the request.
 
-### Chỉ so sánh policy version trước commit chưa đủ
+### Simply comparing policy version before commit is not enough
 
-Nếu ứng dụng đọc `policyRevision`, thấy không đổi rồi thực hiện một câu UPDATE độc lập, policy vẫn có thể đổi sau phép so sánh. Cần cơ chế xác minh nguyên tử hoặc giao thức xung đột tương ứng, không chỉ hai phép đọc đặt gần nhau.
+If the application reads `policyRevision`, sees it unchanged, and runs an independent UPDATE statement, policy can still change after the comparison. An atomic verification mechanism or corresponding conflict protocol is needed, not just two reads placed close together.
 
-Tương tự, thêm một subquery đọc revision vào câu ghi không tự chứng minh giao dịch đổi policy sẽ bị điều phối theo cách mong muốn. Phải hiểu bảo đảm thật của engine và toàn bộ giao thức đọc–ghi.
+Similarly, adding a subquery reading revision inside the write statement does not prove policy-updating transactions are coordinated as desired. Understand the engine's actual guarantees and the full read–write protocol.
 
-## 6. Policy revision, policy epoch và thời điểm hiệu lực
+## 6. Policy revision, policy epoch, and effective time
 
-Policy revision thường nhận diện một bản quy tắc. Một policy epoch có thể dùng để đánh dấu rằng tập căn cứ quyền trong phạm vi đã thay đổi. Hai khái niệm này không mặc nhiên bao phủ mọi đầu vào quyết định.
+Policy revision typically identifies a rule version. A policy epoch can mark that the set of permission facts in a scope has changed. Neither concept inherently covers every decision input.
 
-Ví dụ:
+For example:
 
 ```text
 policy_revision = 18
@@ -183,37 +183,37 @@ authority_epoch = 42
 object_version = 7
 ```
 
-Nếu membership đổi mà `authority_epoch` không tăng, cache dựa trên epoch có thể vẫn trả kết quả sai. Nếu object đổi mà chỉ kiểm tra epoch quyền, vấn đề tương tự vẫn tồn tại.
+If membership changes without incrementing `authority_epoch`, an epoch-based cache can still return wrong results. If the object changes while only the permission epoch is checked, the same problem remains.
 
-Muốn dùng revision hoặc epoch để tái sử dụng kết quả, phải xác định:
+To use revisions or epochs for result reuse, specify:
 
-- Những thay đổi nào bắt buộc làm token thay đổi.
-- Các token có được đọc và xác minh theo một giao thức nhất quán không.
-- Candidate, action và ngữ cảnh có được gắn đúng vào khóa quyết định không.
-- Điều kiện theo thời gian có thể mất hiệu lực dù không có bản ghi nào được cập nhật không.
+- Which changes must force the token to change.
+- Whether tokens are read and verified under a consistent protocol.
+- Whether candidate, action, and context are properly bound to the decision key.
+- Whether time-based conditions can expire without any record being updated.
 
-### Bản mới nhất chưa chắc là bản đang có hiệu lực
+### Latest version is not necessarily the effective version
 
-Một policy có thể đã được công bố để áp dụng từ ngày mai; một bản nháp chưa được phê duyệt không được dùng như quy tắc hiện hành. Việc chọn policy phải dựa trên trạng thái công bố, phạm vi tenant và thời điểm hiệu lực đúng hợp đồng.
+A policy may be published to take effect tomorrow; an unapproved draft must never be used as current rules. Policy selection must rely on publication status, tenant scope, and effective timestamp per contract.
 
-Khóa các hàng policy ngăn thay đổi dữ liệu cạnh tranh theo giao thức, nhưng thời gian vẫn tiếp tục trôi. Quy tắc được đặt lịch có thể bắt đầu hiệu lực mà không cần một transaction mới sửa hàng ngay lúc đó.
+Locking policy rows prevents concurrent data mutations under the protocol, yet time keeps moving. Scheduled rules can become effective without a new transaction updating rows at that instant.
 
-Do đó, chọn mốc `decisionTime` thích hợp sau những lần chờ cần thiết, rồi chọn policy có hiệu lực tại mốc đó. Nếu policy quy định hiệu lực ở một mốc khác như lúc tạo tác dụng bên ngoài, thiết kế phải bảo vệ mốc đó riêng. Không gắn nhãn “đúng lúc commit” cho một timestamp lấy từ rất sớm.
+Therefore, choose an appropriate `decisionTime` after required waits, then select the policy effective at that instant. If policy mandates validity at another milestone such as external effect time, design protection for that milestone separately. Never label an early timestamp “valid at commit”.
 
-### Thứ tự với thu hồi quyền cần được công bố rõ
+### Ordering with permission revocation must be stated clearly
 
-Với giao thức khóa, có thể chấp nhận hai thứ tự:
+With a locking protocol, two orderings are acceptable:
 
-- Thu hồi hoặc cập nhật policy commit trước: lệnh sau đọc căn cứ mới và có thể bị từ chối.
-- Lệnh nghiệp vụ giành bảo vệ trước: cập nhật quyền/policy phải chờ; lệnh có thể hoàn tất theo căn cứ được bảo vệ rồi thay đổi mới có hiệu lực với lệnh sau.
+- Revocation or policy update commits first: the subsequent command reads new facts and may be rejected.
+- Business command acquires protection first: permission/policy update must wait; the command may finish under protected facts and the new change takes effect for subsequent commands.
 
-Điều đó không có nghĩa một yêu cầu thu hồi vừa được gửi sẽ hủy tức thì mọi hành động đang chạy. Nếu cần khả năng chặn tác dụng chưa hoàn tất, phải có cơ chế ở giai đoạn thích hợp và định nghĩa thứ tự với hành động đó.
+That does not mean submitting a revocation immediately aborts every in-flight action. If blocking incomplete effects is required, a mechanism at the appropriate stage and an ordering contract with that action are needed.
 
-## 7. Ví dụ Java: đánh giá lại trước phê duyệt cuối
+## 7. Java example: re-evaluating before final approval
 
-Đoạn sau là mã minh họa kiến trúc, không phải chương trình độc lập. Các abstraction về transaction, guard, repository và policy thuộc ứng dụng; không mô tả API của framework cụ thể.
+The following snippet illustrates architecture, not a standalone program. Abstractions for transaction, guard, repository, and policy belong to the application; they do not describe a specific framework's API.
 
-Ví dụ dùng guard ở cấp tenant để dễ thấy giao thức. Nó giả định mọi thay đổi căn cứ quyền mà ví dụ sử dụng trong tenant đều tham gia guard. Hệ thống có trạng thái tài khoản toàn cục hoặc nguồn quyền bên ngoài phải mở rộng giao thức cho những dependency đó; khóa tenant đơn thuần không tự bảo vệ nguồn độc lập.
+The example uses a tenant-level guard to make the protocol easy to see. It assumes all changes to permission facts used by the example within the tenant participate in the guard. Systems with global account states or external permission sources must extend the protocol to those dependencies; a tenant lock alone does not protect independent sources.
 
 ```java
 ApprovalResult finalApprove(AuthenticatedContext requestContext,
@@ -260,181 +260,181 @@ ApprovalResult finalApprove(AuthenticatedContext requestContext,
 }
 ```
 
-### Hợp đồng bắt buộc của ví dụ
+### Mandatory contract of the example
 
-- Danh tính và tenant trong `requestContext` đã được xác thực và xác minh tại đầu vào. Quyền thực hiện cụ thể vẫn được tải lại trong giao thức quyết định.
-- Giao dịch thay đổi policy hoặc căn cứ quyền phải lấy khóa xung đột với `lockTenantDecision`; không có đường quản trị ghi trực tiếp bỏ qua guard.
-- `loadCurrentInScope` không chỉ đọc vai trò cũ từ token rồi đổi tên thành quyền hiện hành.
-- `loadUnderDecisionProtocol` đọc và bảo vệ các tham chiếu cần thiết, hoặc dùng phiên bản bất biến đã được ràng buộc. Một read tùy ý ngoài giao thức không đủ.
-- Candidate được lập từ dữ liệu có thẩm quyền và hành động được hỗ trợ, không chứa trạng thái đích do khách tùy ý ép vào.
-- Policy được chọn theo mốc hiệu lực đã định nghĩa. Mọi điều kiện kèm kết quả cho phép phải được thực thi.
-- `applyApprovalIfUnchanged` kiểm tra tenant, đối tượng, phiên bản, revision và trạng thái nguồn; số hàng khác 1 không được coi là thành công.
-- Những thay đổi dòng chi tiết hoặc chứng từ phải cập nhật revision hoặc tham gia cơ chế bảo vệ nội dung tương ứng. Khóa hàng cha không tự bao phủ mọi đường ghi con.
-- Thay đổi trạng thái, approval record, audit thành công và outbox cùng commit hoặc rollback. Không phát thông báo thành công trước commit.
+- Identity and tenant in `requestContext` are authenticated and verified at entry. Specific execution permissions are still reloaded inside the decision protocol.
+- Transactions changing policies or permission facts must acquire a conflicting lock with `lockTenantDecision`; no admin path may write directly bypassing the guard.
+- `loadCurrentInScope` does not merely read old roles from a token and relabel them as current permissions.
+- `loadUnderDecisionProtocol` reads and protects required references, or uses bound immutable versions. An arbitrary read outside the protocol is insufficient.
+- Candidate is built from authoritative data and supported actions, without arbitrary client-forced target states.
+- Policy is selected by the defined effective milestone. Every condition attached to an allow outcome must be enforced.
+- `applyApprovalIfUnchanged` checks tenant, object, version, revision, and source state; a row count other than 1 must not be treated as success.
+- Changes to line items or supporting documents must update the revision or participate in corresponding content-protection mechanisms. Locking the parent row does not automatically cover every child write path.
+- State change, approval record, success audit, and outbox commit or roll back together. Never emit success notifications before commit.
 
-Mốc `decisionTime` trong ví dụ là mốc đánh giá được bảo vệ, không phải thời điểm một dịch vụ ngoài xử lý sự kiện. Nếu transaction rollback, không có phê duyệt thành công chỉ vì `engine.evaluate()` đã từng trả cho phép.
+`decisionTime` in the example is the protected evaluation point, not when an external service processes the event. If the transaction rolls back, there is no successful approval simply because `engine.evaluate()` returned allow.
 
-## 8. Khi kết quả recheck khác lần trước
+## 8. When the recheck result differs from before
 
-Hệ thống cần xử lý sự khác biệt theo ý nghĩa nghiệp vụ, thay vì cố làm cho request thành công bằng mọi giá.
+The system must handle differences according to business semantics rather than forcing requests to succeed at all costs.
 
-| Kết quả mới | Cách xử lý phù hợp |
+| New outcome | Appropriate handling |
 |---|---|
-| Không còn quyền | Không áp dụng hành động; trả lỗi trong phạm vi thông tin được phép tiết lộ |
-| Nội dung không còn đúng revision đã xem | Báo xung đột và yêu cầu xem/xác nhận nội dung mới |
-| Cần thêm cấp duyệt hoặc xác thực bổ sung | Đi qua bước bắt buộc; không chuyển thẳng sang trạng thái cuối |
-| Trạng thái nguồn đã đổi | Xử lý theo state machine hoặc trả xung đột |
-| Hết thời hạn hoặc thiếu tài nguyên | Không dùng kết quả preview để vượt điều kiện hiện hành |
-| Không lấy được căn cứ policy tin cậy | Chặn hành động nhạy cảm, retry có kiểm soát hoặc chuyển chờ xác minh |
+| No longer authorized | Do not apply action; return error within scope of permitted disclosure |
+| Content no longer matches reviewed revision | Report conflict and require viewing/confirming new content |
+| Additional approval tier or step-up auth needed | Go through mandatory step; do not jump straight to final state |
+| Source state changed | Handle per state machine or return conflict |
+| Expired or insufficient resources | Do not use preview result to bypass current conditions |
+| Cannot retrieve trusted policy facts | Block sensitive action, controlled retry, or transition to pending verification |
 
-Không lấy được policy là chưa đủ căn cứ cho phép, nhưng cũng không đồng nghĩa người dùng chắc chắn bị cấm vĩnh viễn. Nên phân biệt lỗi không xác định hoặc hạ tầng với một quyết định từ chối thực sự, tránh lưu nhầm thành kết luận nghiệp vụ cuối.
+Inability to retrieve policy means insufficient basis to allow, yet does not necessarily mean the user is permanently forbidden. Distinguish indeterminate or infrastructure errors from true business denials to avoid misrecording them as final business rejections.
 
-### Không hợp thức hóa nội dung mới bằng xác nhận cũ
+### Do not legitimize new content with old confirmation
 
-Nếu đề nghị tăng từ 80 lên 150 triệu, một policy mới có thể vẫn cho Mai duyệt 150 triệu. Điều đó không chứng minh Mai đã xem và đồng ý nội dung 150 triệu. Recheck quyền và kiểm tra revision người dùng đã xác nhận giải quyết hai yêu cầu khác nhau.
+If the request rises from 80 to 150 million, a new policy might still let Mai approve 150 million. That does not prove Mai reviewed and agreed to the 150 million content. Permission recheck and checking the user-confirmed revision solve two distinct requirements.
 
-Tương tự, việc policy nới lỏng không tự biến một lệnh đã thất bại thành lệnh mới được thực hiện. Cách retry và trạng thái receipt phải tuân theo hợp đồng endpoint.
+Similarly, policy relaxation does not turn a failed command into a newly executed command. Retry semantics and receipt states must follow the endpoint contract.
 
-### Không tự đảo ngược quyết định đã commit
+### Do not silently undo committed decisions
 
-Policy mới thường áp dụng cho các quyết định theo phạm vi hiệu lực của nó. Nếu cần xem xét lại những phê duyệt đã hoàn tất, phải có quy trình riêng với quyền, trạng thái và lịch sử rõ ràng. Recheck ở request mới không phải thao tác âm thầm sửa quá khứ.
+New policies typically apply to decisions within their effective scope. If completed approvals need re-examination, a separate workflow with explicit permissions, states, and history is required. Rechecking on a new request is not an operation to silently rewrite the past.
 
-## 9. Worker, retry và idempotency
+## 9. Workers, retries, and idempotency
 
-Một job chạy nền nên lưu actor, tenant, hành động, đối tượng và payload hoặc revision đã được máy chủ ràng buộc. Worker phải biết nó đang thay mặt ai và thực hiện ý định nào.
+A background job should store server-bound actor, tenant, action, object, and payload or revision. The worker must know on whose behalf it acts and which intent it executes.
 
-### Khi job bắt đầu thực hiện
+### When the job begins execution
 
-- Đọc trạng thái job và đối tượng có thẩm quyền.
-- Đánh giá quyền và policy cần hiện hành tại đơn vị commit.
-- Kiểm tra nội dung hoặc revision mà người dùng đã xác nhận.
-- Không dùng quyền quản trị của worker để bỏ qua quyền nghiệp vụ của người yêu cầu.
-- Nếu cần xác thực bổ sung mà job không đáp ứng, chuyển về quy trình phù hợp; không tự coi quyền dịch vụ là sự thay thế.
+- Read authoritative job and object state.
+- Evaluate current required permissions and policy at the commit unit.
+- Verify the content or revision the user confirmed.
+- Never use the worker's administrative privileges to bypass the requester's business permissions.
+- If step-up authentication is required that the job cannot satisfy, route to an appropriate workflow; never treat service privileges as a substitute.
 
-Một kết quả `authorized=true` lưu lúc enqueue không tự sống qua nhiều giờ. Nếu job thực sự được phép dùng một quyết định đã được bảo lưu, phải lưu căn cứ và phạm vi bảo lưu thay vì một boolean không có ngữ cảnh.
+An `authorized=true` result saved at enqueue time does not live indefinitely across hours. If a job is genuinely authorized to use a retained decision, store the basis and retention scope rather than a contextless boolean.
 
-### Khi retry một lần chưa commit
+### When retrying an uncommitted attempt
 
-Rollback lần thử lỗi rồi mở lại đơn vị giao dịch theo cơ chế đang dùng. Đọc và đánh giá lại những căn cứ có thể đổi. Không mang candidate đã gắn `allowed=true` từ transaction trước sang rồi chỉ chạy lại UPDATE.
+Roll back the failed attempt and reopen the transaction unit under the mechanism in use. Re-read and re-evaluate mutable facts. Never carry over a candidate tagged `allowed=true` from a prior transaction and just rerun the UPDATE.
 
-Retry không được tự thay `reviewedContentRevision` bằng bản mới nhất hoặc bỏ điều kiện policy chỉ để tránh xung đột. Ý định người dùng và điều kiện cần xác nhận vẫn phải được giữ.
+Retries must not silently replace `reviewedContentRevision` with the latest version or drop policy conditions just to avoid conflicts. User intent and confirmation requirements must still be upheld.
 
-### Khi lệnh đã commit nhưng response bị mất
+### When the command committed but the response was lost
 
-Đây là đọc kết quả cũ theo idempotency, không phải yêu cầu thực hiện lại hành động. Có thể trả receipt đã commit sau khi kiểm tra quyền xem kết quả hiện hành, mà không cố phê duyệt lần nữa trên trạng thái mới.
+This is an idempotent read of an old outcome, not a request to re-execute the action. Return the committed receipt after verifying current view permission, without trying to approve again on the new state.
 
-Cùng khóa nhưng khác payload phải được phát hiện. Receipt không được dùng để đọc dữ liệu của actor hoặc tenant khác. Nếu endpoint lưu kết quả từ chối như một kết quả cuối của khóa, cách gửi lại sau khi policy đổi phải được định nghĩa rõ, thay vì tùy tiện thay ý nghĩa của cùng khóa.
+Same key with different payload must be detected. Receipts must never expose data belonging to another actor or tenant. If an endpoint persists denials as final outcomes for a key, behavior on resend after policy changes must be defined clearly instead of arbitrarily changing the key's meaning.
 
-## 10. Cache, policy engine bên ngoài và bằng chứng quyết định
+## 10. Caching, external policy engines, and decision evidence
 
-### Cache quy tắc khác cache kết quả cho phép
+### Caching rules differs from caching allow outcomes
 
-Một bản policy bất biến đã biên dịch có thể được cache theo tenant và revision. Tuy nhiên, vẫn cần chọn đúng revision đang được phép áp dụng và dùng facts phù hợp ở điểm quyết định.
+A compiled immutable policy version can be cached by tenant and revision. Still, you must select the exact currently applicable revision and apply matching facts at the decision point.
 
-Cache kết quả `canApprove(user, request)` khó hơn vì kết quả có thể phụ thuộc action, candidate, nội dung, quyền, policy, tham chiếu và thời gian. Khóa cache thiếu một dependency có thể trả quyết định của ngữ cảnh khác.
+Caching `canApprove(user, request)` results is harder because outcomes may depend on action, candidate, content, permissions, policy, references, and time. Cache keys missing any dependency can return decisions from another context.
 
-TTL ngắn hoặc sự kiện invalidation giúp giảm độ cũ, nhưng không tự tạo bảo đảm thu hồi quyền nguyên tử. Nếu cơ chế dùng epoch, mọi thay đổi liên quan phải cập nhật epoch đúng giao thức; nếu dùng giới hạn độ trễ, phải công bố đó là giới hạn độ trễ được chấp nhận.
+Short TTLs or invalidation events reduce staleness, but do not create atomic revocation guarantees. If using epochs, every relevant change must update the epoch under protocol; if using bounded delay, disclose it as an accepted latency bound.
 
-### Đánh giá theo tập nhưng quyết định theo từng đối tượng
+### Batch evaluation vs. per-object decisions
 
-Import có thể tải policy và facts theo batch, rồi đánh giá từng candidate. Một đối tượng được phép không cấp quyền cho những dòng khác. Kết quả của toàn tệp ở preview không thay thế recheck tại từng đơn vị commit khi policy hoặc dữ liệu có thể đổi.
+An import may load policies and facts in batch, then evaluate each candidate. One allowed object does not grant permission to other rows. File-wide preview results do not replace rechecks at each commit unit when policies or data may change.
 
-Chuẩn bị schema và parse trước transaction giúp giảm thời gian giữ khóa. Không giảm thời gian giữ khóa bằng cách chuyển quyết định quyền ra ngoài giao thức rồi dùng kết quả đó như thể nó vẫn được bảo vệ.
+Preparing schemas and parsing before the transaction helps shorten lock hold times. Never shorten lock hold times by moving authorization decisions outside the protocol and using those results as if still protected.
 
-### Nếu bộ máy quyết định ở dịch vụ khác
+### When the decision engine is another service
 
-Một dịch vụ quyết định policy có thể trả revision, kết quả và điều kiện kèm theo. Lời gọi vừa trả về không tự chứng minh policy của dịch vụ đó không đổi trước khi ứng dụng ghi.
+A policy decision service may return a revision, outcome, and attached conditions. A just-returned call does not prove the service's policy did not change before the application writes.
 
-Nếu dịch vụ ngoài không tham gia giao thức bảo vệ chung, ứng dụng cần một hợp đồng khác đáp ứng yêu cầu: chẳng hạn quyết định được ràng buộc và bảo lưu trong phạm vi xác định, snapshot được chấp nhận hoặc cơ chế xác minh tại nơi tạo tác dụng. Không tự tuyên bố thu hồi tức thì chỉ vì đã gọi dịch vụ đó hai lần.
+If the external service does not join a shared protection protocol, the application needs another contract meeting requirements: such as a decision bound and retained within a defined scope, an accepted snapshot, or verification at the effect-producing site. Never claim instant revocation merely because you called that service twice.
 
-Bằng chứng có chữ ký cần gắn subject, tenant, action, object, nội dung hoặc fingerprint, policy và khoảng hiệu lực tương ứng. Chữ ký bảo vệ tính toàn vẹn; nó không tự xử lý thu hồi hoặc việc dữ liệu đối tượng đã đổi.
+Signed evidence must bind subject, tenant, action, object, content or fingerprint, policy, and validity window. Signatures protect integrity; they do not handle revocation or object data mutations on their own.
 
-Khi dịch vụ quyết định không sẵn sàng, không âm thầm dùng một quyết định cho phép cũ vô thời hạn. Chọn cơ chế từ chối thực thi, chờ hoặc retry theo yêu cầu nghiệp vụ và mức bảo đảm đã định nghĩa.
+When the decision service is unavailable, never fall back silently to a stale allow decision indefinitely. Choose to deny execution, wait, or retry per business requirements and defined assurance levels.
 
-## 11. Audit phải nối được quyết định với căn cứ
+## 11. Audits must connect decisions to their bases
 
-Audit hữu ích cần giúp trả lời: ai thực hiện, trên nội dung nào, theo quy tắc nào và vì sao kết quả được chấp nhận hoặc từ chối.
+Useful audits help answer: who acted, on which content, under which rules, and why the outcome was allowed or denied.
 
-Có thể ghi:
+Fields to record may include:
 
-- Subject, tenant, hành động và thông tin ủy quyền cần thiết.
-- Đối tượng, phiên bản, revision đã xem và fingerprint candidate.
-- Policy revision, các revision quyền liên quan và mốc đánh giá.
-- Kết quả cùng mã lý do, điều kiện bổ sung hoặc lỗi không xác định.
-- Request/job ID, khóa đối chiếu idempotency và định danh quyết định.
-- Kết quả transaction hoặc liên kết tới bản ghi nghiệp vụ đã commit.
+- Subject, tenant, action, and relevant delegation info.
+- Object, version, reviewed revision, and candidate fingerprint.
+- Policy revision, relevant authority revisions, and evaluation timestamp.
+- Outcome with reason codes, extra conditions, or indeterminate errors.
+- Request/job ID, idempotency correlation key, and decision identifier.
+- Transaction outcome or link to the committed business record.
 
-Không gắn nhãn “đã phê duyệt” cho một lần policy trả cho phép nhưng transaction chưa commit. Bản audit thành công có thể nằm cùng transaction dữ liệu; dấu vết từ chối hoặc rollback cần đường ghi phù hợp để không biến mất theo transaction thất bại.
+Never label a decision “approved” simply because policy returned allow when the transaction has not committed. Success audits can reside in the data transaction; denial or rollback trails need an appropriate write path so they do not vanish with failed transactions.
 
-Không ghi token, bí mật, toàn bộ chứng từ hoặc dữ liệu cá nhân không cần thiết. Mã lý do nội bộ không nhất thiết được trả nguyên văn cho người ngoài quyền xem đối tượng.
+Never log tokens, secrets, full supporting documents, or unnecessary personal data. Internal reason codes need not be returned verbatim to callers lacking view rights on the object.
 
-Theo dõi tỷ lệ recheck đổi từ cho phép sang từ chối, policy không sẵn sàng, revision xung đột và số job bị chặn giúp phát hiện cả lỗi thiết kế lẫn hành vi cố tình tạo khoảng đua.
+Monitoring the rate of rechecks flipping from allow to deny, policy unavailability, revision conflicts, and blocked jobs helps uncover both design flaws and intentional race attempts.
 
-## 12. Kiểm thử policy recheck bằng thứ tự có điều khiển
+## 12. Testing policy recheck via controlled ordering
 
-Kiểm thử phải xác nhận thay đổi dữ liệu, audit thành công và tác dụng phụ, thay vì chỉ chứng minh một hàm policy đã được gọi hai lần. Dùng transaction hoặc kết nối độc lập cùng điểm đồng bộ rõ ràng.
+Tests must verify data changes, success audits, and side effects rather than merely proving a policy function was called twice. Use independent transactions or connections with explicit synchronization points.
 
-### Policy thay đổi trước điểm quyết định
+### Policy changes before decision point
 
 ```text
-1. Preview PR-101 trị giá 80 triệu theo hạn mức 100 triệu: được phép.
-2. Cho giao dịch B công bố policy có hiệu lực hạ hạn mức xuống 50 triệu.
-3. B commit theo cùng giao thức guard.
-4. Cho A tiếp tục vào điểm quyết định phê duyệt.
+1. Preview PR-101 worth 80 million under 100 million limit: allowed.
+2. Have transaction B publish an effective policy lowering the limit to 50 million.
+3. B commits under the same guard protocol.
+4. Let A proceed into the approval decision point.
 
-Kỳ vọng:
-  A dùng policy có hiệu lực mới và không phê duyệt cuối.
-  Không có trạng thái APPROVED hoặc sự kiện thành công từ lệnh bị chặn.
+Expected:
+  A uses the new effective policy and does not perform final approval.
+  No APPROVED state or success events from the blocked command.
 ```
 
-### Lệnh giành bảo vệ trước thay đổi policy
+### Command acquires protection before policy change
 
 ```text
-1. A lấy guard và đọc các căn cứ đang có hiệu lực.
-2. B bắt đầu đổi policy nhưng phải chờ ở điểm xung đột.
-3. A hoàn tất giao dịch theo hợp đồng hiện tại.
-4. B tiếp tục và commit policy mới.
-5. Lệnh mới sau đó phải dùng policy mới.
+1. A acquires guard and reads currently effective facts.
+2. B begins changing policy but must wait at the conflict point.
+3. A completes transaction under current contract.
+4. B resumes and commits new policy.
+5. Subsequent new commands must use the new policy.
 ```
 
-Kịch bản này kiểm tra thứ tự hiệu lực đã chọn. Không đặt barrier yêu cầu cả A và B cùng giữ một khóa độc quyền rồi mới đi tiếp; đó là lịch không thể xảy ra.
+This scenario tests the chosen effective ordering. Do not place a barrier requiring both A and B to hold an exclusive lock simultaneously before proceeding; that schedule is impossible.
 
-### Ma trận tình huống bổ sung
+### Additional scenario matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 |---|---|
-| Quyền đổi nhưng object version giữ nguyên | Recheck vẫn phát hiện đúng căn cứ quyền mới |
-| Object hoặc candidate đổi nhưng policy revision giữ nguyên | Không tái sử dụng quyết định cho dữ liệu khác |
-| Đề nghị chuyển bộ phận hoặc thay tham chiếu | Kiểm tra đủ phạm vi nguồn, đích và đối tượng liên quan |
-| Policy mới yêu cầu thêm cấp duyệt | Không bỏ điều kiện để chuyển trạng thái cuối |
-| Bản policy tương lai đã công bố nhưng chưa có hiệu lực | Không dùng nhầm bản chỉ vì revision lớn hơn |
-| Thời điểm hiệu lực thay đổi khi chờ khóa | Chọn đúng policy theo mốc quyết định đã định nghĩa |
-| Job chạy sau khi actor bị thu hồi quyền | Không dùng quyền worker để vượt policy |
-| Policy engine không sẵn sàng | Không dùng allow cũ vô hạn hoặc ghi thành từ chối nghiệp vụ sai nghĩa |
-| Kết quả cho phép có chữ ký nhưng sai action, object hoặc payload | Không áp dụng cho lệnh hiện tại |
-| Xung đột dẫn đến retry | Đọc và đánh giá lại; không thay ngầm revision người dùng đã xem |
-| Response mất sau commit | Trả receipt đúng quyền, không thực hiện lại hành động |
-| Công cụ quản trị thay quyền hoặc policy | Cùng tham gia giao thức, không tạo đường ghi bỏ qua bảo vệ |
+| Permission changes while object version stays unchanged | Recheck still detects fresh permission facts accurately |
+| Object or candidate changes while policy revision stays unchanged | Does not reuse decision for different data |
+| Request moves department or changes references | Checks full source scope, target scope, and related objects |
+| New policy requires additional approval tier | Does not drop conditions to reach final state |
+| Future policy published but not yet effective | Does not mistakenly use version merely because revision is higher |
+| Effective time crosses boundary while waiting for lock | Selects exact policy for defined decision milestone |
+| Job runs after actor loses permission | Does not use worker privilege to bypass policy |
+| Policy engine unavailable | Does not reuse stale allow indefinitely or misrecord as business denial |
+| Signed allow result for wrong action, object, or payload | Not applied to current command |
+| Conflict triggers retry | Re-reads and re-evaluates; does not silently swap user-reviewed revision |
+| Response lost after commit | Returns receipt per permission, does not re-execute action |
+| Admin tool modifies permissions or policy | Joins the same protocol, creates no unguarded write path |
 
-Các thuộc tính hữu ích để mở rộng kiểm thử:
+Useful properties for expanding tests:
 
-- Mỗi hành động đã commit có căn cứ quyết định gắn với đúng subject, tenant, action và nội dung.
-- Một quyết định cũ không được áp dụng cho candidate hoặc đối tượng khác.
-- Điều kiện bổ sung của policy được thực hiện hoặc hành động cuối không được chấp nhận.
-- Mọi đường thay đổi dependency quan trọng đều xung đột hoặc được phát hiện theo giao thức đã chọn.
-- Replay kết quả cũ không tạo một tác dụng nghiệp vụ mới.
+- Every committed action has a decision basis bound to exact subject, tenant, action, and content.
+- An old decision cannot be applied to another candidate or object.
+- Additional policy conditions are enforced or the final action is not accepted.
+- Every path altering critical dependencies conflicts or is detected under the chosen protocol.
+- Replaying old outcomes creates no new business effect.
 
-## 13. Checklist thiết kế
+## 13. Design checklist
 
-- Policy và facts nào thật sự ảnh hưởng tới lệnh này?
-- Điều kiện cần hiện hành tại ranh giới nào, và điều gì được bảo lưu có chủ ý?
-- Recheck có dùng đúng actor, tenant, action, object và candidate thực tế không?
-- Policy được chọn là bản có hiệu lực hay chỉ là bản mới nhất trong nơi lưu cấu hình?
-- Kết quả cho phép có điều kiện đi kèm, và điều kiện đó được thực thi ở đâu?
-- Cơ chế nào bảo vệ các căn cứ giữa recheck và ghi?
-- Những cập nhật quyền toàn cục, quan hệ đối tượng và policy bên ngoài có nằm trong phạm vi bảo đảm không?
-- Worker và retry có đánh giá lại mà vẫn giữ đúng ý định người dùng không?
-- Lỗi hạ tầng policy có được phân biệt với từ chối nghiệp vụ không?
-- Audit và kiểm thử có nối được kết quả với phiên bản căn cứ và transaction thực sự đã commit không?
+- Which policies and facts genuinely affect this command?
+- At which boundary must conditions be current, and what is intentionally retained?
+- Does recheck use the exact actor, tenant, action, object, and actual candidate?
+- Is the selected policy the effective version or merely the latest in config storage?
+- Does an allow outcome carry conditions, and where are those conditions enforced?
+- Which mechanism protects facts between recheck and write?
+- Are global permission updates, object relationships, and external policies covered within the guarantee scope?
+- Do workers and retries re-evaluate while still preserving user intent?
+- Are policy infrastructure failures distinguished from business denials?
+- Do audits and tests connect results to basis versions and actually committed transactions?
 
-Policy recheck có giá trị khi nó tạo ra một quyết định mới trên đúng căn cứ, rồi quyết định đó được giữ hiệu lực hoặc xác minh đến điểm thực hiện. Việc gọi lại hàm kiểm tra chỉ là một bước; bảo vệ mối liên hệ giữa policy, dữ liệu và hành động mới duy trì được quy tắc nghiệp vụ trước TOCTOU.
+Policy recheck is valuable when it yields a fresh decision on the exact bases, and that decision is kept valid or verified up to execution. Calling a check function again is only one step; protecting the link between policy, data, and action is what upholds business rules against TOCTOU.

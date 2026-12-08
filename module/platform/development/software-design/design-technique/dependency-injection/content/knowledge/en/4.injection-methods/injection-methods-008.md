@@ -1,53 +1,53 @@
-# Phối hợp nhiều cách truyền phụ thuộc trong cùng một lớp
+# Combining Multiple Injection Methods in the Same Class
 
-> **Chương:** Các cách truyền phụ thuộc  
-> **Chủ đề:** Chọn và kết hợp constructor injection, setter injection và method injection một cách có chủ đích trong Java thuần.
+> **Chapter:** Injection Methods  
+> **Topic:** Intentionally choosing and combining constructor injection, setter injection, and method injection in plain Java.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một lớp đôi khi cần **nhiều cách nhận dependency** thay vì dùng duy nhất một cách.
-2. Phân loại dependency theo tính **bắt buộc**, **tùy chọn**, **ổn định** và **thay đổi theo lời gọi** để chọn điểm truyền phù hợp.
-3. Viết một lớp Java kết hợp constructor injection, setter injection và method injection mà vẫn bảo đảm trạng thái hợp lệ.
-4. Xác định trách nhiệm lắp ghép tại **composition root**, đồng thời nhận biết tác động của scope và vòng đời.
-5. Kiểm thử từng đường truyền bằng **Java thuần**, trước khi cân nhắc dùng DI container.
+1. Explain why a class sometimes needs **multiple ways to receive dependencies** instead of relying on a single one.
+2. Classify dependencies by **requiredness**, **optionality**, **stability**, and **per-call variation** to choose the right injection point.
+3. Write a Java class combining constructor injection, setter injection, and method injection while maintaining valid state.
+4. Identify wiring responsibilities at the **composition root**, while recognizing scope and lifecycle implications.
+5. Test each injection path using **plain Java** before considering a DI container.
 
-## 2. Vì sao cần phối hợp nhiều cách truyền?
+## 2. Why combine multiple injection methods?
 
-**Dependency Injection (DI, tiêm phụ thuộc)** tách việc *sử dụng* các cộng tác viên khỏi việc *tạo và lắp ghép* chúng. Trong một đối tượng, các dependency không nhất thiết có cùng vai trò hoặc vòng đời.
+**Dependency Injection (DI)** separates *using* collaborators from *creating and wiring* them. Within a single object, dependencies do not necessarily share the same role or lifecycle.
 
-Xét một dịch vụ gửi thông báo:
+Consider a notification-sending service:
 
-- Dịch vụ **bắt buộc** có một kênh gửi để thực hiện công việc. Kênh này thường được chọn khi tạo dịch vụ và dùng lâu dài.
-- Dịch vụ **có thể** ghi log kiểm toán. Ứng dụng nhỏ có thể tắt chức năng này; môi trường khác có thể cấu hình bộ ghi phù hợp khi khởi tạo.
-- Mỗi lần gửi có thể cần **cách định dạng nội dung riêng**, tùy người nhận hoặc tình huống; việc định dạng được quyết định tại lần gọi.
+- The service **must** have a delivery channel to perform its work. This channel is typically chosen when creating the service and used long-term.
+- The service **may** write audit logs. Small applications might turn this feature off; other environments might configure an appropriate recorder during initialization.
+- Each send operation may need a **different content formatting style**, depending on the recipient or situation; formatting is decided at call time.
 
-Nếu ép cả ba vào constructor, caller phải cung cấp ngay cả thành phần tùy chọn và phải cố định formatter cho toàn bộ vòng đời đối tượng. Nếu chuyển cả ba sang setter, đối tượng có thể được tạo ra mà chưa có kênh gửi bắt buộc. Nếu yêu cầu truyền kênh gửi trong *mọi* lời gọi, API sẽ lặp lại một cấu hình vốn ổn định.
+If all three are forced into the constructor, callers must supply even the optional component and fix a single formatter for the object's entire lifetime. If all three are moved to setters, the object could be created without its required delivery channel. If callers are required to pass the delivery channel on *every* call, the API repeats an otherwise stable configuration.
 
-Phối hợp các cách truyền giải quyết sự khác nhau đó, với điều kiện mỗi lựa chọn phản ánh một nhu cầu thiết kế thật.
+Combining injection methods resolves these differences, provided each choice reflects a real design requirement.
 
-| Đặc điểm của dependency | Cách truyền nên cân nhắc | Lý do |
+| Dependency characteristic | Injection method to consider | Reason |
 | --- | --- | --- |
-| Bắt buộc, ổn định suốt đời đối tượng | **Constructor injection** | Đối tượng hợp lệ ngay khi tạo; biểu diễn rõ hợp đồng bắt buộc. |
-| Tùy chọn, có mặc định an toàn; cấu hình trước khi sử dụng | **Setter injection** | Caller có thể ghi đè mặc định khi thực sự cần. |
-| Chỉ cần cho một thao tác hoặc thay đổi theo từng lần gọi | **Method injection** | Mỗi lời gọi chọn dependency thích hợp mà không đổi trạng thái chung. |
-| Bắt buộc nhưng chỉ được cung cấp qua setter | **Cân nhắc thiết kế lại** | Tạo ra khoảng thời gian đối tượng chưa sẵn sàng hoạt động. |
-| Được framework gán trực tiếp vào trường (field injection) | **Hạn chế trong thiết kế mới** | Khó nhận biết dependency và tự khởi tạo khi kiểm thử không dùng framework. |
+| Required, stable throughout the object's lifetime | **Constructor injection** | Object is valid right at creation; clearly expresses the mandatory contract. |
+| Optional, with a safe default; configured before use | **Setter injection** | Callers can override the default when genuinely needed. |
+| Needed only for one operation or varies per call | **Method injection** | Each call selects the appropriate dependency without changing shared state. |
+| Required yet supplied only via setter | **Consider redesigning** | Creates a window of time where the object is not ready to operate. |
+| Assigned directly to a field by a framework (field injection) | **Limit in new designs** | Harder to recognize dependencies and instantiate manually in framework-free tests. |
 
-> **Nguyên tắc:** Một lớp có thể kết hợp nhiều hình thức tiêm phụ thuộc, nhưng **một dependency cụ thể nên có một cách cung cấp rõ ràng**. Đừng vừa cho phép truyền cùng một đối tượng qua constructor, vừa thay đổi nó bằng setter mà không có yêu cầu nghiệp vụ cụ thể.
+> **Principle:** A class can combine multiple dependency injection styles, but **any specific dependency should have one clear provision path**. Do not both allow passing the same object through the constructor and changing it via a setter without a concrete business requirement.
 
-## 3. Ví dụ hoàn chỉnh: ba cách truyền trong một dịch vụ
+## 3. Complete example: three injection methods in one service
 
-Ví dụ dưới đây hoàn toàn chạy bằng JDK, không cần Spring, Guice hay thư viện bổ sung.
+The example below runs entirely on the JDK, without Spring, Guice, or extra libraries.
 
-Ta định nghĩa ba hợp đồng:
+We define three contracts:
 
-- `DeliveryChannel`: gửi nội dung đến đích; **bắt buộc và ổn định**, truyền qua constructor.
-- `AuditRecorder`: lưu dấu vết gửi; **tùy chọn**, mặc định không làm gì, có thể gắn bằng setter.
-- `MessageFormatter`: định dạng nội dung; **có thể thay đổi theo từng thông báo**, truyền qua phương thức `send`.
+- `DeliveryChannel`: delivers content to a destination; **required and stable**, passed via constructor.
+- `AuditRecorder`: stores a delivery trace; **optional**, defaults to doing nothing, can be attached via setter.
+- `MessageFormatter`: formats content; **can vary per notification**, passed via the `send` method.
 
-Tạo file `Main.java`:
+Create `Main.java`:
 
 ```java
 import java.util.Objects;
@@ -64,7 +64,7 @@ interface MessageFormatter {
     String format(String message);
 }
 
-// Mặc định an toàn khi ứng dụng không cần ghi kiểm toán.
+// Safe default when the application does not need audit logging.
 final class NoOpAuditRecorder implements AuditRecorder {
     static final NoOpAuditRecorder INSTANCE = new NoOpAuditRecorder();
 
@@ -72,7 +72,7 @@ final class NoOpAuditRecorder implements AuditRecorder {
 
     @Override
     public void record(String recipient, String message) {
-        // Cố ý không làm gì.
+        // Intentionally does nothing.
     }
 }
 
@@ -80,18 +80,18 @@ final class NotificationService {
     private final DeliveryChannel channel;
     private AuditRecorder auditRecorder = NoOpAuditRecorder.INSTANCE;
 
-    // 1. Constructor injection: phụ thuộc bắt buộc.
+    // 1. Constructor injection: required dependency.
     NotificationService(DeliveryChannel channel) {
         this.channel = Objects.requireNonNull(channel, "channel");
     }
 
-    // 2. Setter injection: phụ thuộc tùy chọn, có mặc định.
+    // 2. Setter injection: optional dependency, with default.
     void setAuditRecorder(AuditRecorder auditRecorder) {
         this.auditRecorder = Objects.requireNonNull(
                 auditRecorder, "auditRecorder");
     }
 
-    // 3. Method injection: phụ thuộc chỉ dùng trong lần gửi này.
+    // 3. Method injection: dependency used only for this send operation.
     void send(String recipient, String content, MessageFormatter formatter) {
         Objects.requireNonNull(recipient, "recipient");
         Objects.requireNonNull(content, "content");
@@ -135,12 +135,12 @@ final class PrefixFormatter implements MessageFormatter {
 
 public class Main {
     public static void main(String[] args) {
-        // Composition root: tạo và cấu hình các đối tượng.
+        // Composition root: create and configure objects.
         DeliveryChannel channel = new ConsoleChannel();
         NotificationService service = new NotificationService(channel);
         service.setAuditRecorder(new ConsoleAuditRecorder());
 
-        // Caller cung cấp formatter cho từng thao tác.
+        // Caller provides a formatter for each operation.
         service.send(
                 "an@example.test",
                 "Đơn hàng đã xác nhận",
@@ -153,14 +153,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 SEND an@example.test: [VI] Đơn hàng đã xác nhận
@@ -169,9 +169,9 @@ SEND binh@example.test: [EN] Payment completed
 AUDIT binh@example.test: [EN] Payment completed
 ```
 
-Đây là ví dụ mô phỏng: `ConsoleChannel` in thông báo ra màn hình, không gửi email thật. `ConsoleAuditRecorder` cũng chỉ in ra console.
+This is a simulated example: `ConsoleChannel` prints notifications to the screen rather than sending real emails. `ConsoleAuditRecorder` likewise prints only to the console.
 
-### 3.1. Đọc ví dụ theo thời điểm truyền phụ thuộc
+### 3.1. Reading the example by dependency provision timing
 
 ```mermaid
 flowchart TD
@@ -179,51 +179,51 @@ flowchart TD
     Channel["ConsoleChannel"]
     Audit["ConsoleAuditRecorder"]
     Service["NotificationService"]
-    Caller["Lời gọi send(...)"]
+    Caller["send(...) call"]
     Formatter["PrefixFormatter"]
 
-    Root -->|"tạo"| Channel
-    Root -->|"tạo và truyền qua constructor"| Service
+    Root -->|"creates"| Channel
+    Root -->|"creates and passes via constructor"| Service
     Channel -->|"constructor injection"| Service
-    Root -->|"cấu hình setter"| Audit
+    Root -->|"configures setter"| Audit
     Audit -->|"setter injection"| Service
-    Caller -->|"gọi send(..., formatter)"| Service
-    Formatter -->|"method injection, mỗi lần gọi"| Service
+    Caller -->|"calls send(..., formatter)"| Service
+    Formatter -->|"method injection, per call"| Service
 ```
 
-**Constructor:** `NotificationService` không có trạng thái thiếu `DeliveryChannel` sau khi khởi tạo thành công; trường `final` ngăn thay tham chiếu kênh gửi bằng cách gán lại.
+**Constructor:** `NotificationService` has no state missing `DeliveryChannel` after successful construction; the `final` field prevents changing the delivery channel reference via reassignment.
 
-**Setter:** nếu không gọi `setAuditRecorder`, dịch vụ vẫn chạy với `NoOpAuditRecorder`. Bộ ghi là tùy chọn thật sự. Ở ví dụ, setter được gọi **trước khi bắt đầu gửi**, tại bước cấu hình ứng dụng.
+**Setter:** if `setAuditRecorder` is not called, the service still runs with `NoOpAuditRecorder`. The recorder is genuinely optional. In the example, the setter is called **before sending begins**, during the application configuration step.
 
-**Method:** hai lần gọi `send` sử dụng hai `PrefixFormatter` khác nhau. Formatter không bị giữ trong một trường của `NotificationService`, nên không vô tình trở thành trạng thái dùng chung giữa các lần gọi.
+**Method:** two calls to `send` use two different `PrefixFormatter` instances. The formatter is not stored in a field of `NotificationService`, so it does not accidentally become shared state across calls.
 
-## 4. Cách chọn ranh giới giữa ba kiểu truyền
+## 4. Choosing boundaries between the three injection styles
 
-### 4.1. Dependency bắt buộc: constructor
+### 4.1. Required dependency: constructor
 
-Khi thiếu một cộng tác viên khiến dịch vụ **không thể hoạt động đúng**, hãy thể hiện yêu cầu đó trong constructor. Kiểm tra `null` ngay tại nơi tạo đối tượng:
+When missing a collaborator makes it **impossible for the service to function properly**, express that requirement in the constructor. Check for `null` right at object creation:
 
 ```java
 NotificationService service = new NotificationService(channel);
-// new NotificationService(null) ném NullPointerException ngay.
+// new NotificationService(null) throws NullPointerException immediately.
 ```
 
-Lợi ích là lỗi cấu hình xuất hiện sớm, không đợi đến lời gọi nghiệp vụ đầu tiên. Người đọc chữ ký constructor cũng biết dịch vụ cần gì.
+The benefit is that configuration errors surface early rather than waiting for the first business call. Anyone reading the constructor signature also sees what the service needs.
 
-### 4.2. Dependency tùy chọn: setter với mặc định có chủ ý
+### 4.2. Optional dependency: setter with an intentional default
 
-Setter phù hợp khi tính năng bổ sung có thể **không được cấu hình**, nhưng đối tượng vẫn mang hành vi rõ ràng. Trong ví dụ, bộ ghi mặc định `NoOpAuditRecorder` giúp dịch vụ hợp lệ mà không phụ thuộc `null`:
+Setters fit when an additional feature may **remain unconfigured**, yet the object still carries well-defined behavior. In the example, the default `NoOpAuditRecorder` keeps the service valid without depending on `null`:
 
 ```java
 NotificationService service = new NotificationService(channel);
 service.send("a@example.test", "Hello", new PrefixFormatter(""));
-// Vẫn gửi được, không có dòng AUDIT.
+// Still sends, without an AUDIT line.
 ```
 
-Nếu nghiệp vụ bắt buộc phải ghi dấu vết cho **mọi** lần gửi, `AuditRecorder` không còn tùy chọn. Khi đó hãy chuyển nó sang constructor:
+If business rules require recording an audit trail for **every** send, `AuditRecorder` is no longer optional. In that case, move it to the constructor:
 
 ```java
-// Minh họa thiết kế thay thế khi audit là yêu cầu bắt buộc.
+// Illustrating an alternative design when auditing is a mandatory requirement.
 final class AuditedNotificationService {
     private final DeliveryChannel channel;
     private final AuditRecorder audit;
@@ -235,42 +235,42 @@ final class AuditedNotificationService {
 }
 ```
 
-Không nên tạo một đối tượng thiếu dependency bắt buộc rồi buộc caller phải nhớ gọi setter trước mọi thao tác. Cách đó làm xuất hiện **temporal coupling**: việc đúng hay sai phụ thuộc vào thứ tự gọi phương thức.
+Avoid creating an object missing required dependencies and forcing callers to remember to call setters before any operation. That introduces **temporal coupling**: correctness depends on the order in which methods are called.
 
-### 4.3. Dependency gắn với thao tác: method
+### 4.3. Operation-bound dependency: method
 
-Method injection phù hợp khi lựa chọn implementation phụ thuộc vào **ngữ cảnh của đúng lần gọi**. Ví dụ một thông báo được định dạng bằng tiếng Việt, thông báo kế tiếp bằng tiếng Anh; caller chọn formatter tương ứng.
+Method injection fits when implementation choice depends on **the context of that specific call**. For example, one notification is formatted in Vietnamese and the next in English; the caller picks the corresponding formatter.
 
-Không có quy tắc rằng mọi tham số phương thức đều là dependency injection. Chuỗi `recipient` và `content` là **dữ liệu đầu vào**; `MessageFormatter` là **cộng tác viên thực hiện hành vi**. Phân biệt này giúp API thể hiện đúng ý nghĩa.
+There is no rule that every method parameter is dependency injection. The strings `recipient` and `content` are **input data**; `MessageFormatter` is a **collaborator performing behavior**. Making this distinction helps the API express its true intent.
 
-Nếu mọi lần gửi đều sử dụng cùng một `MessageFormatter`, việc truyền lặp lại ở mỗi lời gọi có thể không cần thiết. Khi đó có thể chuyển formatter sang constructor. Đừng dùng method injection chỉ vì muốn giảm số tham số constructor.
+If every send uses the exact same `MessageFormatter`, passing it repeatedly on each call may be unnecessary. In that case, you can move the formatter to the constructor. Do not use method injection simply to reduce constructor parameter count.
 
-## 5. Composition root chịu trách nhiệm đến đâu?
+## 5. How far does the composition root's responsibility extend?
 
-Với Java thuần, **composition root** thường là `main` hoặc mã khởi động ứng dụng. Nó tạo adapter cụ thể, truyền chúng qua constructor, gọi setter để hoàn thiện cấu hình tùy chọn, rồi mới đưa service vào hoạt động.
+In plain Java, the **composition root** is usually `main` or application startup code. It creates concrete adapters, passes them through constructors, calls setters to complete optional configuration, and only then puts services into operation.
 
-Trình tự hợp lý với `NotificationService`:
+A sound sequence for `NotificationService`:
 
-1. Chọn implementation `DeliveryChannel` theo môi trường, tạo kênh gửi.
-2. Tạo `NotificationService(channel)`, bảo đảm dependency bắt buộc đã có.
-3. Nếu muốn audit, tạo và truyền `AuditRecorder` qua setter **trước khi service được chia sẻ hoặc phục vụ request**.
-4. Khi xử lý từng thao tác, caller truyền `MessageFormatter` thích hợp.
-5. Khi ứng dụng kết thúc, bên sở hữu tài nguyên giải phóng các adapter cần đóng.
+1. Select the `DeliveryChannel` implementation for the environment and create the delivery channel.
+2. Create `NotificationService(channel)`, ensuring required dependencies are present.
+3. If auditing is desired, create and pass `AuditRecorder` via the setter **before the service is shared or serves requests**.
+4. When handling each operation, the caller passes the appropriate `MessageFormatter`.
+5. When the application shuts down, the resource owner disposes of any adapters requiring closing.
 
-**Inversion of Control (IoC)** thể hiện ở đây qua việc `NotificationService` không tự quyết định tạo kênh gửi hoặc bộ ghi. **Dependency Inversion Principle (DIP)** được hỗ trợ nhờ `NotificationService` phụ thuộc vào các interface `DeliveryChannel`, `AuditRecorder`, `MessageFormatter` thay vì ràng buộc trực tiếp vào các lớp console. DI là kỹ thuật cung cấp dependency; IoC và DIP là các khái niệm có liên quan nhưng không đồng nghĩa.
+**Inversion of Control (IoC)** appears here in that `NotificationService` does not decide on creating the delivery channel or recorder itself. The **Dependency Inversion Principle (DIP)** is supported because `NotificationService` depends on the interfaces `DeliveryChannel`, `AuditRecorder`, and `MessageFormatter` rather than binding directly to console classes. DI is a technique for supplying dependencies; IoC and DIP are related concepts, not synonyms.
 
-Khi dùng DI container về sau, container có thể tự tạo và nối các dependency ổn định. Các lựa chọn mang tính **mỗi lời gọi**, như `MessageFormatter` trong `send`, vẫn cần được diễn tả rõ qua API hoặc một cơ chế phù hợp; container không tự biết cách chọn ngữ cảnh cho từng request.
+When using a DI container later, the container can automatically create and wire stable dependencies. Choices that are **per-call**, such as `MessageFormatter` in `send`, still need to be expressed clearly via the API or an appropriate mechanism; the container does not automatically know how to pick context for each individual request.
 
-## 6. Kiểm thử sự phối hợp bằng Java thuần
+## 6. Testing the combination in plain Java
 
-Việc trộn nhiều kiểu truyền cần được kiểm thử theo đúng hợp đồng của mỗi kiểu:
+Mixing multiple injection styles must be tested against each style's contract:
 
-- Constructor từ chối dependency bắt buộc không hợp lệ.
-- Bỏ qua setter vẫn dùng được nhờ mặc định an toàn.
-- Gọi setter thay đổi bộ ghi theo cấu hình mong muốn.
-- Formatter truyền qua method tác động lên **đúng lần gửi**.
+- The constructor rejects invalid required dependencies.
+- Skipping the setter still works thanks to a safe default.
+- Calling the setter changes the recorder as configured.
+- The formatter passed via the method affects **that specific send**.
 
-Giữ `Main.java` ở mục 3 và tạo thêm `NotificationServiceTest.java` cùng thư mục:
+Keep `Main.java` from section 3 and create `NotificationServiceTest.java` in the same directory:
 
 ```java
 final class RecordingChannel implements DeliveryChannel {
@@ -302,30 +302,30 @@ public class NotificationServiceTest {
         RecordingChannel channel = new RecordingChannel();
         NotificationService service = new NotificationService(channel);
 
-        // Không gọi setter: audit là tùy chọn và service vẫn gửi.
+        // Setter not called: audit is optional and the service still sends.
         service.send("a@example.test", "Ready", new PrefixFormatter("A: "));
-        check(channel.sendCount == 1, "Phải gửi đúng một lần");
-        check("A: Ready".equals(channel.lastMessage), "Formatter lần 1");
+        check(channel.sendCount == 1, "Must send exactly once");
+        check("A: Ready".equals(channel.lastMessage), "Formatter call 1");
 
-        // Có audit và đổi formatter theo lần gọi.
+        // With audit enabled and formatter changed per call.
         RecordingAudit audit = new RecordingAudit();
         service.setAuditRecorder(audit);
         service.send("b@example.test", "Done", new PrefixFormatter("B: "));
 
-        check(channel.sendCount == 2, "Phải có hai lần gửi");
-        check("b@example.test".equals(channel.lastRecipient), "Người nhận");
-        check("B: Done".equals(channel.lastMessage), "Formatter lần 2");
-        check(audit.recordCount == 1, "Audit chỉ bật sau setter");
-        check("B: Done".equals(audit.lastMessage), "Nội dung audit");
+        check(channel.sendCount == 2, "Must have two sends");
+        check("b@example.test".equals(channel.lastRecipient), "Recipient");
+        check("B: Done".equals(channel.lastMessage), "Formatter call 2");
+        check(audit.recordCount == 1, "Audit only enabled after setter");
+        check("B: Done".equals(audit.lastMessage), "Audit content");
 
-        // Constructor từ chối một phụ thuộc bắt buộc bị thiếu.
+        // Constructor rejects a missing required dependency.
         boolean rejectedNull = false;
         try {
             new NotificationService(null);
         } catch (NullPointerException expected) {
             rejectedNull = true;
         }
-        check(rejectedNull, "Constructor phải từ chối null");
+        check(rejectedNull, "Constructor must reject null");
 
         System.out.println("PASS");
     }
@@ -343,30 +343,30 @@ javac -encoding UTF-8 Main.java NotificationServiceTest.java
 java NotificationServiceTest
 ```
 
-Kết quả mong đợi: `PASS`. Bài kiểm thử dùng fake tự viết, không chạm mạng hoặc database. Nó kiểm tra khả năng **thay thế dependency** và phối hợp giữa các hình thức injection; nó chưa chứng minh khả năng gửi thực tế của một email/SMS adapter.
+Expected output: `PASS`. The test uses handwritten fakes without touching networks or databases. It verifies **dependency substitutability** and the coordination across injection styles; it does not yet prove the actual sending capability of an email/SMS adapter.
 
-## 7. Scope, vòng đời và an toàn luồng khi phối hợp
+## 7. Scope, lifecycle, and thread safety when combining methods
 
-Trong ví dụ, `NotificationService` có thể được tái sử dụng nhiều lần; `DeliveryChannel` được giữ trong trường `final`, `AuditRecorder` được giữ trong trường có thể thay đổi, còn `MessageFormatter` chỉ tồn tại trong phạm vi lời gọi `send`.
+In the example, `NotificationService` can be reused multiple times; `DeliveryChannel` is kept in a `final` field, `AuditRecorder` is kept in a mutable field, and `MessageFormatter` exists only within the scope of a `send` call.
 
-| Thành phần | Ai cung cấp? | Thời gian giữ tham chiếu trong service | Điều cần kiểm soát |
+| Component | Who supplies it? | How long the reference is held in the service | What to control |
 | --- | --- | --- | --- |
-| `DeliveryChannel` | Composition root qua constructor | Trong suốt vòng đời của `NotificationService` | Có được thiết kế để dùng chung không? Ai đóng tài nguyên? |
-| `AuditRecorder` | Composition root qua setter (nếu cần) | Đến khi bị cấu hình lại hoặc service kết thúc | Tránh cấu hình lại trong lúc có các lời gọi đồng thời. |
-| `MessageFormatter` | Caller qua `send` | Chỉ trong quá trình xử lý lần gửi đó | Không lưu vào field dùng chung nếu formatter chỉ hợp lệ cho một request. |
+| `DeliveryChannel` | Composition root via constructor | Throughout the lifetime of `NotificationService` | Is it designed to be shared? Who closes resources? |
+| `AuditRecorder` | Composition root via setter (if needed) | Until reconfigured or the service ends | Avoid reconfiguring while concurrent calls are active. |
+| `MessageFormatter` | Caller via `send` | Only while processing that send operation | Do not store in a shared field if the formatter is valid only for one request. |
 
-**Cảnh báo về concurrency:** setter trong ví dụ dùng cho **giai đoạn cấu hình một luồng**, trước khi dịch vụ được chia sẻ. Nếu một thread gọi `setAuditRecorder` trong lúc thread khác gọi `send`, mã hiện tại không bảo đảm sự đồng bộ hoặc khả năng quan sát bản cập nhật. Nếu thật sự phải đổi recorder khi đang chạy, cần thiết kế riêng để đồng bộ hóa truy cập (ví dụ một `AtomicReference`), đồng thời xem xét tính nhất quán của mỗi thao tác.
+**Concurrency warning:** the setter in the example is intended for a **single-threaded configuration phase**, before the service is shared. If one thread calls `setAuditRecorder` while another calls `send`, the current code does not guarantee synchronization or visibility of the update. If changing the recorder at runtime is genuinely necessary, design synchronized access explicitly (such as an `AtomicReference`), while also considering per-operation consistency.
 
-**Cảnh báo về scope:** không nên đưa trực tiếp một dependency chỉ hợp lệ trong request vào field của một service dùng chung toàn ứng dụng. Nếu formatter, transaction context hoặc dữ liệu người dùng chỉ đúng cho một request, truyền qua phương thức có thể giúp tránh lưu nhầm trạng thái request vào một đối tượng sống lâu. Tuy nhiên, method injection tự nó không thay thế việc quản lý tài nguyên và scope chính xác.
+**Scope warning:** do not place a dependency valid only for a single request directly into a field of an application-wide shared service. If a formatter, transaction context, or user data is only valid for one request, passing via method helps avoid accidentally storing request state in a long-lived object. However, method injection by itself does not replace proper resource and scope management.
 
-**Cảnh báo về sở hữu tài nguyên:** nếu `DeliveryChannel` trong thực tế dùng kết nối hoặc executor, nơi tạo và quản lý vòng đời cần xác định khi nào đóng chúng. Tiêm phụ thuộc không tự gọi `close()`; container cũng cần cấu hình vòng đời phù hợp để dọn dẹp đúng.
+**Resource ownership warning:** if `DeliveryChannel` in practice uses connections or executors, the party creating and managing the lifecycle must specify when to close them. Dependency injection does not call `close()` automatically; a container also needs proper lifecycle configuration to clean up properly.
 
-## 8. Những cách phối hợp dễ gây lỗi
+## 8. Error-prone combinations
 
-### 8.1. Bắt buộc qua setter nhưng không có mặc định
+### 8.1. Required via setter without a default
 
 ```java
-// Phản ví dụ: thiếu cấu hình vẫn tạo được đối tượng.
+// Anti-example: object can be created even when configuration is missing.
 final class FragileSender {
     private DeliveryChannel channel;
 
@@ -375,25 +375,25 @@ final class FragileSender {
     }
 
     void send(String to, String text) {
-        channel.deliver(to, text); // NPE nếu quên setChannel(...)
+        channel.deliver(to, text); // NPE if setChannel(...) was forgotten
     }
 }
 ```
 
-Với `channel` bắt buộc, dùng constructor injection để loại bỏ trạng thái chưa sẵn sàng.
+With a required `channel`, use constructor injection to eliminate the unready state.
 
-### 8.2. Truyền cùng một dependency qua nhiều cửa mà không có quy tắc
+### 8.2. Passing the same dependency through multiple doors without rules
 
-Giả sử constructor nhận `AuditRecorder`, nhưng setter cũng có thể thay nó; một phương thức khác lại nhận `AuditRecorder` riêng. Người dùng API sẽ không biết recorder nào có ưu tiên và khi nào được dùng. Hãy chọn **một nguồn duy nhất** cho từng trách nhiệm hoặc ghi rõ quy tắc override khi thật sự cần.
+Suppose the constructor takes `AuditRecorder`, yet a setter can also replace it; another method also accepts a separate `AuditRecorder`. API users will not know which recorder takes precedence and when each is used. Choose **a single source** for each responsibility or document explicit override rules when truly needed.
 
-### 8.3. Đổi setter giữa các request đồng thời
+### 8.3. Calling setters between concurrent requests
 
-Một service singleton đang phục vụ nhiều request không nên dùng setter để nạp `userContext`, `currentTenant` hoặc `requestId` cho từng request. Request sau có thể ghi đè trạng thái của request trước. Truyền ngữ cảnh theo lời gọi hoặc thiết kế một đối tượng có scope phù hợp.
+A singleton service serving multiple requests must not use setters to load `userContext`, `currentTenant`, or `requestId` per request. A later request can overwrite the previous request's state. Pass context per call or design an appropriately scoped object.
 
-### 8.4. Dùng method injection cho mọi thứ
+### 8.4. Using method injection for everything
 
 ```java
-// API này bắt caller lặp lại một phụ thuộc ổn định ở mọi lời gọi.
+// This API forces callers to repeat a stable dependency on every call.
 void send(
         String recipient,
         String content,
@@ -403,38 +403,38 @@ void send(
 }
 ```
 
-Nếu kênh gửi không đổi giữa các lần gọi, giữ `DeliveryChannel` ở constructor sẽ giảm lỗi bỏ sót và giúp service có trách nhiệm rõ ràng. Ngược lại, nếu lựa chọn kênh thực sự khác nhau theo từng yêu cầu, method injection có thể hợp lý; hãy đưa ra quyết định từ hành vi thực tế.
+If the delivery channel does not change between calls, keeping `DeliveryChannel` in the constructor reduces omission errors and keeps the service's responsibilities clear. Conversely, if channel selection genuinely differs per request, method injection may make sense; base the decision on actual behavior.
 
-### 8.5. Giấu dependency bằng field injection hoặc service locator
+### 8.5. Hiding dependencies with field injection or a service locator
 
-Một field được framework gán ngầm có thể làm constructor trông như không cần dependency, trong khi test Java thuần không biết phải cung cấp gì. Tương tự, gọi registry toàn cục từ bên trong nghiệp vụ làm nguồn phụ thuộc khó theo dõi. Đối với mã mới, nên ưu tiên API thể hiện rõ cách truyền qua constructor, setter hoặc method.
+A field implicitly assigned by a framework can make the constructor appear to need no dependencies, while plain Java tests do not know what to supply. Similarly, querying a global registry from inside business logic makes dependency sources hard to trace. For new code, prefer APIs that explicitly show injection via constructor, setter, or method.
 
-### 8.6. Constructor ngày càng dài
+### 8.6. An ever-growing constructor
 
-Một constructor có quá nhiều dependency không liên quan có thể báo hiệu lớp đang gánh quá nhiều trách nhiệm. **Không nên chuyển bừa sang setter** chỉ để rút ngắn chữ ký. Xem lại ranh giới nghiệp vụ, nhóm hành vi liên quan và phân chia service trước.
+A constructor with too many unrelated dependencies may indicate that the class holds too many responsibilities. **Do not blindly move them to setters** just to shorten the signature. Review business boundaries, group related behaviors, and split services first.
 
-## 9. Quy trình ra quyết định khi thiết kế một lớp
+## 9. Decision process when designing a class
 
-Với **mỗi** dependency, lần lượt hỏi:
+For **each** dependency, ask in order:
 
-1. **Thiếu nó, đối tượng còn hoạt động hợp lệ không?** Nếu không, ưu tiên constructor.
-2. **Nó có thay đổi theo từng thao tác không?** Nếu có và việc lựa chọn thuộc ngữ cảnh lời gọi, xem xét method injection.
-3. **Nó có thật sự tùy chọn và có mặc định an toàn không?** Nếu có, setter có thể phù hợp khi cấu hình trước lúc sử dụng.
-4. **Đối tượng có được dùng đồng thời hoặc sống lâu hơn request không?** Nếu có, tránh mutable field chứa trạng thái request; rà soát an toàn luồng và scope.
-5. **Ai tạo và ai dọn dẹp tài nguyên?** Xác định trách nhiệm rõ tại composition root hoặc nơi quản lý lifecycle.
+1. **Without it, does the object still operate validly?** If no, prefer constructor injection.
+2. **Does it vary per operation?** If yes and the choice belongs to the call context, consider method injection.
+3. **Is it genuinely optional with a safe default?** If yes, a setter may fit when configured prior to use.
+4. **Will the object be used concurrently or outlive a request?** If yes, avoid mutable fields holding request state; review thread safety and scope.
+5. **Who creates and who cleans up resources?** Define clear responsibilities at the composition root or lifecycle manager.
 
-Ví dụ, một `ReportService` luôn cần `ReportRepository` và `Renderer` thì cả hai có thể vào constructor; nếu từng lời gọi cần lựa chọn `ExportPolicy` khác nhau, policy có thể đi qua method. Nếu tracing là chức năng tùy chọn, có mặc định `NoOpTraceSink`, setter có thể dùng trong bước khởi tạo. Phối hợp này nên giữ cho hợp đồng đối tượng **dễ đoán** và **kiểm thử độc lập**.
+For example, a `ReportService` that always needs `ReportRepository` and `Renderer` can put both in the constructor; if each call needs a different `ExportPolicy` choice, the policy can pass through a method. If tracing is an optional feature with a `NoOpTraceSink` default, a setter can be used during initialization. This combination should keep the object's contract **predictable** and **independently testable**.
 
-## 10. Tự luyện tập
+## 10. Self-practice
 
-**Bài 1 — Chọn cách truyền:** `PaymentService` cần `PaymentGateway` cho mọi giao dịch; một số môi trường bật `FraudAuditSink`; mỗi lần thanh toán nhận `ExchangeRateProvider` riêng theo thời điểm định giá. Hãy chỉ ra cách truyền thích hợp cho từng dependency, giải thích vì sao và nêu một rủi ro về vòng đời.
+**Exercise 1 — Choosing injection methods:** `PaymentService` needs `PaymentGateway` for every transaction; some environments enable `FraudAuditSink`; each payment receives a distinct `ExchangeRateProvider` according to pricing time. Identify the appropriate injection method for each dependency, explain why, and state one lifecycle risk.
 
-**Bài 2 — Sửa lỗi thiết kế:** Một singleton `EmailService` gọi `setCurrentUser(...)` trước mỗi lần gửi trong ứng dụng đa luồng. Chỉ ra lỗi có thể xảy ra và đề xuất thay đổi chữ ký phương thức để tránh trạng thái dùng chung.
+**Exercise 2 — Fixing a design flaw:** A singleton `EmailService` calls `setCurrentUser(...)` before every send in a multi-threaded application. Identify the potential bug and propose a method-signature change to avoid shared state.
 
-**Bài 3 — Mở rộng ví dụ:** Viết `UppercaseFormatter` hiện thực `MessageFormatter`, truyền nó cho **một** lời gọi `send` rồi kiểm tra rằng các lời gọi khác vẫn dùng formatter được truyền riêng. Không sửa `NotificationService`.
+**Exercise 3 — Extending the example:** Write `UppercaseFormatter` implementing `MessageFormatter`, pass it to **one** `send` call, and verify that other calls still use their individually passed formatters. Do not modify `NotificationService`.
 
-**Đáp án gợi ý:** (1) Gateway bắt buộc nên qua constructor; audit tùy chọn với mặc định an toàn có thể qua setter; provider thay theo giao dịch có thể qua method. Không giữ provider request-scoped trong singleton. (2) Trạng thái `currentUser` có thể bị request khác ghi đè; truyền người dùng/ngữ cảnh vào `send(...)` theo lần gọi. (3) Thêm một implementation của interface `MessageFormatter` và truyền qua tham số `send`, không thay đổi wiring của constructor hoặc setter.
+**Suggested answers:** (1) Required gateway should go through constructor; optional audit with a safe default can go through setter; per-transaction provider can go through method. Do not keep a request-scoped provider inside a singleton. (2) `currentUser` state can be overwritten by another request; pass the user/context into `send(...)` per call. (3) Add an implementation of the `MessageFormatter` interface and pass it via the `send` parameter without changing constructor or setter wiring.
 
-## 11. Tổng kết
+## 11. Summary
 
-Phối hợp các cách truyền phụ thuộc trong cùng một lớp là một quyết định về **hợp đồng, thời điểm cung cấp và vòng đời**. Constructor injection bảo đảm những gì bắt buộc; setter injection phù hợp với thành phần tùy chọn có mặc định rõ ràng; method injection cho phép chọn cộng tác viên theo từng thao tác. Khi đặt việc tạo và cấu hình ở composition root, bảo vệ trạng thái hợp lệ và kiểm soát concurrency, bạn có thể áp dụng thiết kế này hoàn toàn bằng Java thuần trước khi mở rộng sang DI container.
+Combining injection methods within the same class is a decision about **contract, provision timing, and lifecycle**. Constructor injection guarantees what is required; setter injection fits optional components with clear defaults; method injection allows choosing collaborators per operation. By placing creation and configuration at the composition root, protecting valid state, and controlling concurrency, you can apply this design entirely in plain Java before scaling up to a DI container.

@@ -1,168 +1,168 @@
-# Từ cấp nguồn đến firmware: POST, BIOS và UEFI
+# From Power-On to Firmware: POST, BIOS, and UEFI
 
-Khi nhấn nút nguồn, máy tính chưa thể chạy ngay hệ điều hành. Trước tiên, bộ nguồn và bo mạch chủ phải đưa phần cứng về trạng thái ổn định; CPU bắt đầu thực thi mã khởi tạo; firmware kiểm tra và cấu hình những thiết bị thiết yếu; cuối cùng firmware tìm chương trình khởi động để chuyển quyền điều khiển cho bộ nạp khởi động của hệ điều hành.
+When the power button is pressed, a computer cannot immediately run the operating system. First, the power supply and motherboard must bring the hardware to a stable state; the CPU begins executing initialization code; the firmware checks and configures essential devices; and finally the firmware locates a boot program to transfer control to the operating system's bootloader.
 
-Chuỗi công việc này thường được gọi chung là **quá trình khởi động (boot process)**. Trên máy tính cá nhân, firmware thường thuộc một trong hai thế hệ giao diện: BIOS kiểu cũ hoặc UEFI hiện đại. POST là nhóm kiểm tra phần cứng trong giai đoạn khởi tạo, có thể diễn ra qua nhiều bước của firmware. Hiểu rõ các phần này giúp giải thích vì sao máy có thể bật đèn nhưng không POST, POST thành công nhưng không tìm thấy hệ điều hành, hoặc hiển thị thông báo lỗi trước khi hệ điều hành xuất hiện.
+This sequence of operations is commonly referred to collectively as the **boot process**. On personal computers, firmware typically belongs to one of two interface generations: legacy BIOS or modern UEFI. POST is the set of hardware checks during the initialization phase, which may take place across multiple firmware steps. Understanding these parts helps explain why a machine may turn on its lights without completing POST, pass POST but fail to find an operating system, or display error messages before the operating system appears.
 
-## 1. Firmware nằm ở đâu và làm nhiệm vụ gì?
+## 1. Where does firmware reside and what does it do?
 
-**Firmware** là phần mềm cấp thấp được lưu trong bộ nhớ không mất dữ liệu, thường là chip flash trên bo mạch chủ hoặc trong thiết bị. Khi bật máy, firmware là một trong những đoạn mã đầu tiên mà CPU thực thi. Nó cung cấp các bước khởi tạo phần cứng và một môi trường để chọn, nạp chương trình khởi động.
+**Firmware** is low-level software stored in non-volatile memory, typically a flash chip on the motherboard or inside a device. When the machine is powered on, firmware is among the very first code that the CPU executes. It provides hardware initialization steps and an environment to select and load a boot program.
 
-Trên máy tính cá nhân hiện đại, firmware hệ thống thường được lưu trong chip SPI flash. Người dùng có thể cập nhật firmware bằng công cụ do nhà sản xuất cung cấp. Firmware có thể chứa mã cho nhiều thành phần nền tảng như CPU, chipset, bộ điều khiển bộ nhớ và các giao diện thiết bị. Cách tổ chức cụ thể phụ thuộc nhà sản xuất bo mạch chủ và nền tảng phần cứng.
+On modern personal computers, system firmware is usually stored in an SPI flash chip. Users can update firmware using tools provided by the manufacturer. Firmware may contain code for multiple platform components such as the CPU, chipset, memory controller, and device interfaces. The specific organization depends on the motherboard manufacturer and hardware platform.
 
-Firmware không phải hệ điều hành. Ở thời điểm firmware bắt đầu chạy, kernel và các dịch vụ hệ điều hành chưa được nạp. Firmware thực hiện những công việc cần thiết để máy có thể tìm và bàn giao cho chương trình khởi động tiếp theo.
+Firmware is not the operating system. At the time firmware begins running, the kernel and operating system services have not yet been loaded. Firmware performs the tasks required so the machine can locate and hand off control to the next boot program.
 
-## 2. Từ nút nguồn đến lệnh đầu tiên của CPU
+## 2. From the power button to the CPU's first instruction
 
-Trên một máy tính để bàn dùng bộ nguồn ATX, chuỗi khởi đầu có thể được mô tả như sau:
+On a desktop computer using an ATX power supply, the startup sequence can be described as follows:
 
-1. **Nhận yêu cầu bật nguồn:** khi người dùng nhấn nút nguồn, mạch điều khiển trên bo mạch chủ nhận tín hiệu và yêu cầu bộ nguồn bật các đường điện chính. Nút nguồn thường không cấp điện trực tiếp cho CPU.
-2. **Ổn định các đường điện:** bộ nguồn đưa các mức điện áp cần thiết lên bo mạch chủ. Mạch nguồn trên bo mạch tiếp tục tạo ra các mức điện áp phù hợp cho CPU, RAM và những thành phần khác.
-3. **Báo nguồn đã ổn định:** khi các đường điện đạt điều kiện hoạt động, bộ nguồn có thể phát tín hiệu `PWR_OK` (Power Good). Mạch điều khiển nền tảng phối hợp tín hiệu nguồn, xung nhịp và tín hiệu reset để cho phép CPU bắt đầu hoạt động.
-4. **CPU rời trạng thái reset:** CPU bắt đầu lấy lệnh tại địa chỉ khởi động được kiến trúc quy định. Với PC dùng kiến trúc x86, CPU bắt đầu tại reset vector ở vùng địa chỉ vật lý gần đỉnh không gian địa chỉ 32-bit; firmware được ánh xạ để mã khởi đầu có thể thực thi từ vị trí này.
-5. **Chạy mã firmware ban đầu:** CPU thực thi đoạn mã khởi tạo nền tảng. Firmware thiết lập những điều kiện tối thiểu để có thể tiếp tục cấu hình CPU, chipset, bộ nhớ và các thiết bị.
+1. **Receiving the power-on request:** when the user presses the power button, control circuitry on the motherboard receives the signal and requests the power supply to turn on the main power rails. The power button typically does not supply power directly to the CPU.
+2. **Stabilizing the power rails:** the power supply delivers the required voltage levels to the motherboard. Power delivery circuitry on the board then generates the appropriate voltage levels for the CPU, RAM, and other components.
+3. **Signaling power stability:** once the power rails reach operating conditions, the power supply may assert the `PWR_OK` (Power Good) signal. Platform control circuitry coordinates power signals, clock signals, and reset signals to allow the CPU to begin operating.
+4. **The CPU leaves reset:** the CPU begins fetching instructions at the startup address defined by the architecture. On x86-based PCs, the CPU starts at the reset vector in the physical address region near the top of the 32-bit address space; firmware is mapped so that initial code can execute from this location.
+5. **Running initial firmware code:** the CPU executes the platform initialization code. Firmware establishes the minimum conditions needed to continue configuring the CPU, chipset, memory, and devices.
 
-Đây là mô hình khái quát. Máy tính xách tay, máy chủ, hệ thống nhúng và các kiến trúc CPU khác có thể dùng bộ điều khiển nguồn, trình tự reset và địa chỉ khởi đầu khác nhau. Ví dụ về reset vector x86 không áp dụng cho mọi loại máy tính.
+This is a general model. Laptops, servers, embedded systems, and other CPU architectures may use different power controllers, reset sequences, and startup addresses. The x86 reset vector example does not apply to all types of computers.
 
 ```mermaid
 flowchart TD
-    A[Nhấn nút nguồn] --> B[Bo mạch chủ yêu cầu bộ nguồn bật]
-    B --> C[Các đường điện ổn định]
-    C --> D[Tín hiệu nguồn tốt và điều kiện reset được đáp ứng]
-    D --> E[CPU rời reset và lấy lệnh tại reset vector]
-    E --> F[Thực thi mã firmware]
-    F --> G[Khởi tạo nền tảng và kiểm tra phần cứng]
-    G --> H[Chọn thiết bị khởi động]
-    H --> I[Nạp bootloader hoặc ứng dụng khởi động]
-    I --> J[Chuyển quyền điều khiển cho hệ điều hành]
+    A[Press power button] --> B[Motherboard requests power supply to turn on]
+    B --> C[Power rails stabilize]
+    C --> D[Power-good signal and reset conditions met]
+    D --> E[CPU leaves reset and fetches instruction at reset vector]
+    E --> F[Execute firmware code]
+    F --> G[Platform initialization and hardware checks]
+    G --> H[Select boot device]
+    H --> I[Load bootloader or boot application]
+    I --> J[Transfer control to the operating system]
 ```
 
-## 3. POST: kiểm tra phần cứng khi khởi động
+## 3. POST: hardware checks at startup
 
-**POST (Power-On Self-Test)** là nhóm kiểm tra mà firmware thực hiện khi khởi động để xác định các thành phần thiết yếu có hoạt động đủ tốt để tiếp tục hay không. POST không phải một bài kiểm tra duy nhất với danh sách cố định cho mọi máy. Các phép kiểm tra và thời điểm thực hiện phụ thuộc nền tảng, nhà sản xuất và cấu hình firmware; một số bước khởi tạo và kiểm tra có thể xen kẽ nhau.
+**POST (Power-On Self-Test)** is the set of checks that firmware performs at startup to determine whether essential components are working well enough to proceed. POST is not a single test with a fixed checklist for every machine. The specific tests and when they run depend on the platform, manufacturer, and firmware configuration; some initialization and testing steps may be interleaved.
 
-Những thành phần thường được kiểm tra hoặc khởi tạo gồm:
+Components commonly checked or initialized include:
 
-- **CPU và nền tảng:** kiểm tra điều kiện khởi tạo bộ xử lý, chipset và những chức năng nền tảng cần thiết.
-- **Bộ nhớ RAM:** phát hiện mô-đun nhớ, đọc thông tin cấu hình từ SPD, thiết lập tham số và thực hiện memory training. Firmware có thể chạy một số phép kiểm tra bộ nhớ, nhưng POST thông thường không đồng nghĩa với việc đã kiểm tra toàn bộ RAM theo mọi mẫu lỗi.
-- **Đồ họa và thiết bị hiển thị:** khởi tạo bộ điều hợp đồ họa hoặc thiết bị hiển thị để firmware có thể đưa thông báo ra màn hình.
-- **Thiết bị và bộ điều khiển:** nhận diện các bộ điều khiển lưu trữ, bàn phím, cổng kết nối và những thiết bị cần thiết cho bước khởi động.
-- **Cấu hình nền tảng:** áp dụng các thiết lập firmware, cấu hình xung nhịp và bật những chức năng phần cứng theo chính sách của hệ thống.
+- **CPU and platform:** checking initialization conditions for the processor, chipset, and required platform functions.
+- **RAM memory:** detecting memory modules, reading configuration information from SPD, setting parameters, and performing memory training. Firmware may run several memory tests, though a standard POST does not mean all of RAM has been tested against every fault pattern.
+- **Graphics and display devices:** initializing the graphics adapter or display device so firmware can output messages to the screen.
+- **Devices and controllers:** detecting storage controllers, keyboards, connection ports, and devices needed for the boot process.
+- **Platform configuration:** applying firmware settings, configuring clocks, and enabling hardware features according to system policy.
 
-Nếu một thành phần quan trọng không thể khởi tạo, firmware có thể dừng quá trình, hiển thị mã lỗi hoặc phát tín hiệu chẩn đoán. Nếu các bước cần thiết thành công, firmware tiếp tục đến giai đoạn tìm thiết bị khởi động.
+If a critical component fails to initialize, firmware may halt the process, display an error code, or emit diagnostic signals. If the required steps succeed, firmware proceeds to the stage of locating a boot device.
 
-### Tín hiệu POST và cách đọc lỗi
+### POST signals and how to read errors
 
-Tùy bo mạch chủ, thông tin chẩn đoán có thể xuất hiện dưới dạng:
+Depending on the motherboard, diagnostic information may appear in the form of:
 
-- **Thông báo trên màn hình:** chẳng hạn lỗi bộ nhớ, CPU hoặc không tìm thấy thiết bị khởi động.
-- **Đèn chẩn đoán:** một số bo mạch có các đèn CPU, DRAM, VGA và BOOT. Đèn dừng sáng ở một vị trí có thể gợi ý bước đang gặp lỗi.
-- **Mã POST:** một số bo mạch hoặc máy chủ hiển thị mã hex để chỉ bước kiểm tra hoặc khởi tạo.
-- **Mã âm thanh (beep code):** loa hệ thống phát một chuỗi tiếng bíp theo quy ước của nhà sản xuất firmware hoặc máy tính.
+- **On-screen messages:** such as memory, CPU, or boot-device-not-found errors.
+- **Diagnostic LEDs:** some boards have CPU, DRAM, VGA, and BOOT LEDs. An LED remaining lit at one position can suggest which step encountered an error.
+- **POST codes:** some motherboards or servers display hex codes to indicate the testing or initialization step.
+- **Beep codes:** the system speaker emits a sequence of beeps according to the conventions of the firmware or computer manufacturer.
 
-Không có một bảng mã beep hoặc mã POST dùng chung cho mọi hãng. Cần tra tài liệu của đúng mẫu máy hoặc bo mạch chủ. Việc máy không phát tiếng bíp cũng không đủ để kết luận POST đã thành công, vì nhiều máy không có loa hệ thống hoặc dùng phương thức chẩn đoán khác.
+There is no single beep-code or POST-code table shared across all vendors. You must consult the documentation for the exact computer model or motherboard. The absence of beeps is also not enough to conclude that POST succeeded, because many machines lack a system speaker or use other diagnostic methods.
 
-## 4. BIOS kiểu cũ khởi động máy như thế nào?
+## 4. How does legacy BIOS boot a machine?
 
-**BIOS (Basic Input/Output System)** là firmware theo mô hình PC truyền thống. BIOS cung cấp các dịch vụ cơ bản để khởi tạo phần cứng và hỗ trợ chương trình khởi động. Trong đường khởi động kiểu legacy phổ biến, BIOS thực hiện POST, chọn thiết bị theo thứ tự khởi động, đọc vùng khởi động ban đầu từ thiết bị và chuyển quyền điều khiển cho mã khởi động đó.
+**BIOS (Basic Input/Output System)** is firmware following the traditional PC model. BIOS provides basic services to initialize hardware and support boot programs. In the common legacy boot path, BIOS performs POST, selects a device according to the boot order, reads the initial boot area from the device, and transfers control to that boot code.
 
-Với ổ đĩa dùng sơ đồ phân vùng MBR (Master Boot Record), đường đi thường gặp là:
+For a drive using the MBR (Master Boot Record) partitioning scheme, the typical path is:
 
-1. BIOS chọn ổ đĩa theo thứ tự khởi động đã cấu hình.
-2. BIOS đọc sector khởi động đầu tiên của ổ đĩa, thường là MBR, vào vùng nhớ được quy ước (thường tại địa chỉ vật lý `0x7C00` trên PC tương thích IBM PC).
-3. BIOS chuyển quyền điều khiển cho mã khởi động trong sector đó.
-4. Mã MBR tìm phân vùng phù hợp hoặc nạp bước tiếp theo của bootloader.
-5. Bootloader tiếp tục nạp kernel và các thành phần cần thiết của hệ điều hành.
+1. BIOS selects a drive according to the configured boot order.
+2. BIOS reads the first boot sector of the drive, typically the MBR, into a standard memory region (usually at physical address `0x7C00` on IBM PC-compatible PCs).
+3. BIOS transfers control to the boot code in that sector.
+4. The MBR code locates the appropriate partition or loads the next stage of the bootloader.
+5. The bootloader proceeds to load the kernel and required operating system components.
 
-MBR truyền thống có không gian nhỏ cho mã khởi động và bảng phân vùng. Vì vậy, bootloader thường cần nhiều giai đoạn: mã trong MBR nạp phần mã lớn hơn ở vị trí khác, rồi phần đó mới tìm và nạp kernel. Cách triển khai cụ thể tùy hệ điều hành và bootloader.
+Traditional MBR has a small amount of space for boot code and the partition table. Therefore, the bootloader typically requires multiple stages: code in the MBR loads larger code located elsewhere, and that code then finds and loads the kernel. The specific implementation depends on the operating system and bootloader.
 
-BIOS legacy thường cung cấp dịch vụ thông qua các ngắt phần mềm, ví dụ dịch vụ truy cập đĩa `INT 13h`. Bootloader có thể sử dụng các dịch vụ này ở giai đoạn đầu, trước khi tự thiết lập các cơ chế truy cập thiết bị của mình. BIOS truyền thống hoạt động trong môi trường khởi động 16-bit của PC; đây là một khác biệt lớn so với mô hình ứng dụng EFI của UEFI.
+Legacy BIOS typically provides services via software interrupts, for example the disk access service `INT 13h`. The bootloader can use these services in its early stage before setting up its own device access mechanisms. Traditional BIOS operates in the 16-bit PC boot environment; this is a major difference compared to UEFI's EFI application model.
 
-## 5. UEFI: firmware hiện đại và Boot Manager
+## 5. UEFI: modern firmware and Boot Manager
 
-**UEFI (Unified Extensible Firmware Interface)** là đặc tả giao diện giữa firmware nền tảng và phần mềm khởi động. Trên máy tính hiện đại, người dùng thường gọi firmware là “BIOS” theo thói quen, nhưng phần lớn hệ thống mới thực tế dùng firmware UEFI. UEFI không chỉ là một giao diện cài đặt có đồ họa; nó định nghĩa cách firmware cung cấp dịch vụ, quản lý thiết bị và nạp chương trình EFI.
+**UEFI (Unified Extensible Firmware Interface)** is an interface specification between platform firmware and boot software. On modern computers, users often still call the firmware "BIOS" out of habit, but most new systems actually use UEFI firmware. UEFI is not merely a graphical setup screen; it defines how firmware provides services, manages devices, and loads EFI programs.
 
-Một cách mô tả kiến trúc firmware UEFI/PI thường chia quá trình thành các pha sau. Tên pha giúp hiểu luồng công việc; chi tiết triển khai và mức độ hiện diện của từng pha tùy nền tảng.
+One common way to describe UEFI/PI firmware architecture divides the process into the following phases. Phase names help explain the workflow; implementation details and the extent to which each phase is present depend on the platform.
 
-| Pha | Vai trò chính |
+| Phase | Primary Role |
 | --- | --- |
-| SEC (Security) | Điểm vào rất sớm sau reset; thiết lập môi trường tối thiểu và chuyển sang pha khởi tạo trước khi DRAM sẵn sàng. |
-| PEI (Pre-EFI Initialization) | Khởi tạo phần cứng thiết yếu, đặc biệt là bộ nhớ, để tạo môi trường chạy ổn định hơn. |
-| DXE (Driver Execution Environment) | Nạp các driver và dịch vụ UEFI, phát hiện và cấu hình nhiều thiết bị nền tảng. |
-| BDS (Boot Device Selection) | Áp dụng chính sách khởi động, chọn mục khởi động và chuyển sang chương trình khởi động được chọn. |
-| TSL (Transient System Load) | Giai đoạn chương trình khởi động hoặc bộ nạp hệ điều hành sử dụng các dịch vụ boot của UEFI. |
-| RT (Runtime) | Các dịch vụ UEFI được giữ lại để hệ điều hành có thể gọi sau khi rời môi trường boot, nếu nền tảng và hệ điều hành hỗ trợ. |
+| SEC (Security) | Very early entry point after reset; sets up a minimal environment and hands off to the initialization phase before DRAM is ready. |
+| PEI (Pre-EFI Initialization) | Initializes essential hardware, especially memory, to create a more stable execution environment. |
+| DXE (Driver Execution Environment) | Loads UEFI drivers and services, discovering and configuring many platform devices. |
+| BDS (Boot Device Selection) | Applies boot policy, selects a boot entry, and transitions to the chosen boot program. |
+| TSL (Transient System Load) | Stage where a boot program or OS loader uses UEFI boot services. |
+| RT (Runtime) | UEFI services retained so the OS can invoke them after exiting the boot environment, if supported by the platform and OS. |
 
-Trong quá trình khởi động UEFI, **Boot Manager** đọc các biến khởi động được lưu trong bộ nhớ biến không mất dữ liệu của firmware. Các biến thường gặp gồm:
+During UEFI boot, the **Boot Manager** reads boot variables stored in the firmware's non-volatile variable storage. Common variables include:
 
-- `BootOrder`: thứ tự ưu tiên của các mục khởi động.
-- `Boot####`: mô tả một mục khởi động, thường chứa đường dẫn thiết bị và đường dẫn tới ứng dụng EFI.
-- `BootNext`: yêu cầu thử một mục khởi động cụ thể trong lần khởi động kế tiếp.
+- `BootOrder`: the priority order of boot entries.
+- `Boot####`: describes a boot entry, typically containing a device path and a path to an EFI application.
+- `BootNext`: requests trying a specific boot entry on the next boot.
 
-Firmware có thể tìm ứng dụng khởi động trên **EFI System Partition (ESP)** của ổ đĩa. ESP thường được định dạng FAT và chứa các tệp thực thi EFI, ví dụ bootloader của hệ điều hành. Firmware nạp ứng dụng EFI phù hợp với kiến trúc nền tảng rồi chuyển quyền điều khiển cho ứng dụng đó. UEFI cũng có thể hỗ trợ khởi động từ mạng hoặc các thiết bị khác nếu firmware có driver và cấu hình tương ứng.
+Firmware can locate the boot application on the drive's **EFI System Partition (ESP)**. The ESP is typically formatted as FAT and contains EFI executables, such as the operating system's bootloader. Firmware loads an EFI application matching the platform architecture and transfers control to it. UEFI can also support booting from the network or other devices if the firmware has the corresponding drivers and configuration.
 
-Khi bootloader đã nạp kernel và chuẩn bị môi trường hệ điều hành, nó gọi dịch vụ `ExitBootServices` để kết thúc giai đoạn sử dụng các boot service của UEFI và bàn giao quyền quản lý phần lớn tài nguyên nền tảng cho hệ điều hành. Một số runtime service của UEFI có thể tiếp tục được sử dụng sau đó, chẳng hạn dịch vụ thời gian hoặc biến firmware, tùy hệ điều hành và nền tảng.
+Once the bootloader has loaded the kernel and prepared the operating system environment, it calls the `ExitBootServices` service to end the phase of using UEFI boot services and hand over management of most platform resources to the operating system. Some UEFI runtime services may continue to be used afterward, such as time services or firmware variables, depending on the operating system and platform.
 
-## 6. So sánh BIOS legacy và UEFI
+## 6. Comparing legacy BIOS and UEFI
 
-| Khía cạnh | BIOS legacy | UEFI |
+| Aspect | Legacy BIOS | UEFI |
 | --- | --- | --- |
-| Mô hình khởi động | Firmware chọn thiết bị và chuyển quyền điều khiển cho mã khởi động trong sector | Firmware Boot Manager chọn và nạp ứng dụng EFI |
-| Giao diện phần mềm | Các dịch vụ BIOS truyền thống, thường qua ngắt như `INT 13h` | Giao thức, driver và dịch vụ được định nghĩa bởi UEFI |
-| Môi trường ban đầu trên PC | Mô hình PC legacy 16-bit | Môi trường thực thi EFI theo kiến trúc firmware, thường là 32-bit hoặc 64-bit trên PC hiện đại |
-| Phân vùng thường gặp | MBR | GPT cùng EFI System Partition |
-| Mục khởi động | Thường phụ thuộc thứ tự thiết bị | Có các mục khởi động lưu trong biến firmware như `BootOrder` và `Boot####` |
-| Khả năng mở rộng | Hạn chế theo mô hình BIOS truyền thống | Có driver và ứng dụng EFI, hỗ trợ nhiều kiểu thiết bị khởi động |
-| Bảo vệ khởi động | Không có Secure Boot chuẩn của UEFI | Có thể hỗ trợ Secure Boot để xác minh chữ ký thành phần khởi động theo chính sách tin cậy |
+| Boot model | Firmware selects a device and transfers control to boot code in a sector | Firmware Boot Manager selects and loads an EFI application |
+| Software interface | Traditional BIOS services, often via interrupts such as `INT 13h` | Protocols, drivers, and services defined by UEFI |
+| Initial environment on PC | 16-bit legacy PC model | EFI execution environment matching firmware architecture, typically 32-bit or 64-bit on modern PCs |
+| Common partitioning | MBR | GPT with an EFI System Partition |
+| Boot entries | Typically relies on device order | Has boot entries stored in firmware variables such as `BootOrder` and `Boot####` |
+| Extensibility | Limited to the traditional BIOS model | Supports EFI drivers and applications, handling many types of boot devices |
+| Boot protection | No standard UEFI Secure Boot | Can support Secure Boot to verify boot component signatures against a trust policy |
 
-MBR thường đi cùng BIOS legacy và GPT thường đi cùng UEFI, nhưng đây là cách kết hợp phổ biến chứ không nên xem là quy tắc tuyệt đối cho mọi firmware và hệ điều hành. Một số firmware UEFI có Compatibility Support Module (CSM) để chạy đường khởi động legacy. CSM giúp tương thích với phần mềm cũ nhưng có thể làm mất khả năng sử dụng một số tính năng UEFI như Secure Boot trong cấu hình đó.
+MBR commonly goes with legacy BIOS and GPT commonly goes with UEFI, though this is a prevalent pairing rather than an absolute rule for every firmware and operating system. Some UEFI firmware includes a Compatibility Support Module (CSM) to run the legacy boot path. CSM helps compatibility with older software, but it may prevent using certain UEFI features such as Secure Boot in that configuration.
 
-### Secure Boot bảo vệ điều gì?
+### What does Secure Boot protect?
 
-**Secure Boot** là cơ chế của UEFI dùng chính sách khóa và chữ ký để kiểm tra ứng dụng EFI trước khi cho phép chúng chạy. Firmware có thể tin cậy bootloader được ký bởi một khóa được chấp nhận, đồng thời từ chối thành phần có chữ ký bị thu hồi hoặc không đáp ứng chính sách.
+**Secure Boot** is a UEFI mechanism that uses key and signature policies to verify EFI applications before allowing them to run. Firmware can trust bootloaders signed by an accepted key while rejecting components whose signatures are revoked or do not satisfy policy.
 
-Secure Boot giúp giảm nguy cơ mã độc thay thế bootloader trước khi hệ điều hành khởi động. Tuy nhiên, nó không mã hóa dữ liệu trên ổ đĩa, không thay thế cập nhật firmware và không tự bảo vệ mọi thành phần trong hệ thống. Secure Boot cũng khác **Measured Boot**: Secure Boot thực thi chính sách cho phép hoặc từ chối, còn Measured Boot ghi lại phép đo các thành phần khởi động để một thành phần tin cậy khác, chẳng hạn TPM, có thể kiểm tra trạng thái sau đó.
+Secure Boot helps reduce the risk of malware replacing the bootloader before the operating system starts. However, it does not encrypt data on the drive, does not replace firmware updates, and does not by itself protect every component in the system. Secure Boot also differs from **Measured Boot**: Secure Boot enforces an allow-or-deny policy, whereas Measured Boot records measurements of boot components so another trusted component, such as a TPM, can verify system state later.
 
-## 7. Thiết lập firmware, NVRAM và pin CMOS
+## 7. Firmware settings, NVRAM, and the CMOS battery
 
-Người dùng có thể mở màn hình cấu hình firmware để thay đổi thứ tự khởi động, bật/tắt Secure Boot, cấu hình thiết bị, bật ảo hóa phần cứng hoặc điều chỉnh một số tham số hiệu năng. Trên máy UEFI, màn hình này thường vẫn được nhà sản xuất gọi là “BIOS Setup”.
+Users can open the firmware configuration screen to change boot order, enable/disable Secure Boot, configure devices, enable hardware virtualization, or adjust certain performance parameters. On UEFI machines, this screen is still frequently called "BIOS Setup" by manufacturers.
 
-Các thiết lập có thể được lưu trong biến firmware ở bộ nhớ không mất dữ liệu (NVRAM hoặc vùng lưu trữ tương đương). Trên PC truyền thống, một phần thiết lập BIOS thường gắn với CMOS RAM và được duy trì bằng pin RTC/CMOS. Ở hệ thống hiện đại, pin thường có vai trò duy trì đồng hồ thời gian thực; nhiều thiết lập UEFI được lưu trong flash hoặc vùng lưu trữ không mất dữ liệu riêng. Vì vậy, tháo pin không nhất thiết xóa mọi thiết lập trên mọi bo mạch chủ.
+Settings can be stored in firmware variables in non-volatile memory (NVRAM or an equivalent storage area). On traditional PCs, part of the BIOS settings was typically tied to CMOS RAM and maintained by an RTC/CMOS battery. On modern systems, the battery mainly maintains the real-time clock; many UEFI settings are stored in flash or dedicated non-volatile storage. Therefore, removing the battery does not necessarily erase all settings on every motherboard.
 
-Nếu ngày giờ liên tục bị đặt lại hoặc firmware báo mất cấu hình sau khi rút điện, pin RTC yếu có thể là một nguyên nhân. Nếu thay đổi thứ tự boot không được giữ lại, cần xem xét cả pin, cơ chế lưu biến firmware và chính sách quản lý của thiết bị.
+If the date and time continually reset or firmware reports lost configuration after unplugging power, a weak RTC battery may be one cause. If boot order changes are not retained, you need to examine the battery, the firmware variable storage mechanism, and the device's management policies.
 
-## 8. Đọc triệu chứng để xác định giai đoạn gặp lỗi
+## 8. Reading symptoms to identify the failing stage
 
-Vị trí máy dừng lại thường giúp khoanh vùng vấn đề. Bảng dưới đây chỉ đưa ra hướng kiểm tra ban đầu; một triệu chứng có thể do nhiều nguyên nhân.
+Where the machine stops often helps narrow down the problem. The table below only provides initial troubleshooting directions; a single symptom can have multiple causes.
 
-| Triệu chứng | Giai đoạn có thể liên quan | Hướng kiểm tra |
+| Symptom | Possibly related stage | Troubleshooting direction |
 | --- | --- | --- |
-| Không có đèn, quạt hoặc dấu hiệu cấp nguồn | Nguồn điện và mạch điều khiển nguồn | Kiểm tra ổ cắm, dây nguồn, công tắc PSU, đầu cấp nguồn bo mạch chủ và nguồn CPU. |
-| Quạt quay nhưng đèn DRAM hoặc CPU báo lỗi | Khởi tạo nền tảng hoặc POST | Kiểm tra lắp đặt RAM/CPU, đầu cấp nguồn, cấu hình tương thích và mã chẩn đoán theo tài liệu bo mạch. |
-| POST hoàn tất nhưng báo không tìm thấy thiết bị khởi động | Boot Manager hoặc thiết bị lưu trữ | Kiểm tra ổ đĩa có được nhận diện, thứ tự boot, mục UEFI boot, ESP và bootloader. |
-| Có menu firmware nhưng hệ điều hành không chạy | Giai đoạn nạp bootloader hoặc kernel | Kiểm tra mục boot, tệp bootloader, cấu hình Secure Boot và tình trạng hệ điều hành. |
-| Ngày giờ hoặc một số thiết lập bị mất sau khi ngắt điện | RTC hoặc vùng lưu cấu hình firmware | Kiểm tra pin RTC và cơ chế lưu thiết lập của đúng mẫu máy. |
+| No lights, fans, or signs of power | Power supply and power control circuitry | Check wall outlet, power cord, PSU switch, motherboard power connectors, and CPU power. |
+| Fans spin but DRAM or CPU LED indicates error | Platform initialization or POST | Check RAM/CPU seating, power connectors, compatibility configuration, and diagnostic codes in the board manual. |
+| POST completes but reports no boot device found | Boot Manager or storage device | Check whether the drive is detected, boot order, UEFI boot entries, ESP, and bootloader. |
+| Firmware menu works but OS fails to run | Bootloader or kernel loading stage | Check boot entry, bootloader files, Secure Boot settings, and OS health. |
+| Date/time or some settings lost after power disconnect | RTC or firmware configuration storage | Check the RTC battery and the settings storage mechanism for that exact model. |
 
-Khi xử lý lỗi POST, nên bắt đầu bằng cấu hình tối thiểu và thay đổi từng yếu tố một: ngắt nguồn trước khi tháo lắp linh kiện, kiểm tra các đầu cắm, thử cấu hình RAM theo hướng dẫn của bo mạch và ghi lại mã đèn hoặc mã POST. Không nên suy diễn từ một mã lỗi chung trên Internet vì cùng một mã có thể mang ý nghĩa khác nhau giữa các nhà sản xuất.
+When troubleshooting POST failures, start with a minimal configuration and change one factor at a time: disconnect power before removing or installing components, check all connectors, test RAM configurations according to the motherboard manual, and record LED or POST codes. Do not extrapolate from generic error codes on the Internet because the same code can have different meanings across manufacturers.
 
-## 9. Một lượt khởi động hoàn chỉnh diễn ra ra sao?
+## 9. How does a complete boot proceed?
 
-Hãy hình dung một máy tính UEFI có ổ SSD chứa hệ điều hành:
+Imagine a UEFI computer with an SSD containing an operating system:
 
-1. Người dùng nhấn nút nguồn. Bo mạch chủ yêu cầu bộ nguồn cấp điện; các đường điện ổn định và CPU được nhả reset.
-2. CPU bắt đầu thực thi firmware từ reset vector. Firmware khởi tạo CPU, bộ điều khiển bộ nhớ và RAM; sau đó tiếp tục cấu hình các thiết bị nền tảng.
-3. Các bước POST và khởi tạo thiết bị hoàn tất đủ để firmware tiếp tục. Firmware phát hiện bộ điều khiển lưu trữ và ổ SSD.
-4. UEFI Boot Manager đọc `BootOrder`, chọn mục khởi động của hệ điều hành và tìm tệp bootloader tương ứng trên ESP.
-5. Firmware nạp ứng dụng EFI. Bootloader đọc cấu hình khởi động, nạp kernel cùng các thành phần cần thiết rồi gọi `ExitBootServices` khi sẵn sàng bàn giao.
-6. Kernel tiếp quản CPU, bộ nhớ và thiết bị theo kiến trúc hệ điều hành; các dịch vụ và tiến trình hệ thống bắt đầu hoạt động.
+1. The user presses the power button. The motherboard requests the power supply to deliver power; power rails stabilize and the CPU is released from reset.
+2. The CPU begins executing firmware from the reset vector. Firmware initializes the CPU, memory controller, and RAM, then continues configuring platform devices.
+3. POST steps and device initialization complete sufficiently for firmware to continue. Firmware detects the storage controller and the SSD.
+4. The UEFI Boot Manager reads `BootOrder`, selects the operating system's boot entry, and locates the corresponding bootloader file on the ESP.
+5. Firmware loads the EFI application. The bootloader reads its boot configuration, loads the kernel along with required components, and calls `ExitBootServices` when ready to hand off control.
+6. The kernel takes over the CPU, memory, and devices according to the operating system architecture; system services and processes begin running.
 
-Điều quan trọng là các giai đoạn có trách nhiệm khác nhau. POST trả lời câu hỏi phần cứng có khởi tạo đủ để tiếp tục hay không; Boot Manager trả lời câu hỏi sẽ chạy chương trình khởi động nào; bootloader và kernel chịu trách nhiệm đưa hệ điều hành vào hoạt động.
+Importantly, the stages have distinct responsibilities. POST answers whether hardware initialized well enough to proceed; the Boot Manager answers which boot program will be run; the bootloader and kernel are responsible for bringing the operating system into operation.
 
-## 10. Những điểm cần nhớ
+## 10. Key takeaways
 
-- Firmware là phần mềm cấp thấp được lưu trong bộ nhớ không mất dữ liệu và chạy trước hệ điều hành.
-- Trình tự cấp nguồn, ổn định điện áp, reset và khởi chạy CPU phụ thuộc nền tảng; ví dụ reset vector x86 chỉ áp dụng cho hệ thống x86.
-- POST là nhóm kiểm tra và khởi tạo phần cứng trong quá trình firmware khởi động. Nội dung và mã chẩn đoán thay đổi theo nhà sản xuất.
-- BIOS legacy thường chuyển quyền điều khiển cho mã khởi động trong sector của thiết bị; UEFI Boot Manager nạp ứng dụng EFI từ thiết bị hoặc nguồn khởi động được hỗ trợ.
-- UEFI thường kết hợp GPT và EFI System Partition, đồng thời có thể cung cấp Secure Boot để xác minh thành phần khởi động theo chính sách tin cậy.
-- Firmware chỉ chuẩn bị nền tảng và nạp chương trình khởi động. Bootloader tiếp tục nạp kernel, sau đó hệ điều hành mới tiếp quản hệ thống.
+- Firmware is low-level software stored in non-volatile memory that runs before the operating system.
+- The sequence of power-on, voltage stabilization, reset, and CPU startup is platform-dependent; for example, the x86 reset vector applies only to x86 systems.
+- POST is the set of hardware checks and initializations during firmware startup. Its contents and diagnostic codes vary by manufacturer.
+- Legacy BIOS typically transfers control to boot code in a device sector; UEFI Boot Manager loads an EFI application from a supported device or boot source.
+- UEFI commonly pairs with GPT and an EFI System Partition, and can also provide Secure Boot to verify boot components against a trust policy.
+- Firmware only prepares the platform and loads a boot program. The bootloader then loads the kernel, after which the operating system takes over the system.

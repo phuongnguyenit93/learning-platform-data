@@ -1,19 +1,19 @@
-# Lắp ghép thư viện dùng lại thông qua API cấu hình tường minh
+# Assembling Reusable Libraries Through an Explicit Configuration API
 
-Một **thư viện dùng lại** (*reusable library*) thường được nhiều ứng dụng, môi trường và bài kiểm thử sử dụng. Thư viện có thể triển khai thuật toán hoặc điều phối một quy trình, nhưng không thể mặc nhiên biết ứng dụng sử dụng cơ sở dữ liệu nào, gửi dữ liệu đi đâu, lấy thời gian từ đồng hồ nào hoặc quản lý tài nguyên trong bao lâu.
+A **reusable library** is often used by many applications, environments, and tests. A library may implement algorithms or coordinate a workflow, yet it cannot assume which database an application uses, where data is sent, which clock supplies time, or how long resources are managed.
 
-Nếu thư viện tự đọc biến môi trường, tự tạo HTTP client và tự kết nối hệ thống ngoài, mã dùng thư viện khó thay đổi cấu hình, khó kiểm thử và có thể gặp xung đột khi hai ứng dụng muốn cấu hình khác nhau. **Dependency Injection (DI)** cung cấp một hướng giải quyết: thư viện công khai các phụ thuộc cần thiết qua **API cấu hình tường minh**, còn ứng dụng quyết định triển khai cụ thể và lắp ghép ở **composition root**.
+If a library reads environment variables itself, creates HTTP clients itself, and connects to external systems on its own, calling code struggles to change configuration, struggles to test, and may hit conflicts when two applications want different settings. **Dependency Injection (DI)** offers a solution: the library exposes its required dependencies through an **explicit configuration API**, while the application chooses concrete implementations and wires them at its **composition root**.
 
-Bài học thuộc chương **Điểm lắp ghép** của module **Dependency Injection**. Ta sẽ thiết kế API của một thư viện Java thuần, phân chia quyền quyết định giữa ứng dụng và thư viện, thực hành constructor injection, kiểm thử không cần DI container, rồi xét các yêu cầu về scope, vòng đời và khả năng tương thích của API.
+This lesson belongs to the **Composition Root** chapter of the **Dependency Injection** module. We will design the API of a plain Java library, divide decision-making between application and library, practice constructor injection, test without a DI container, and examine scope, lifecycle, and API compatibility requirements.
 
-## 1. Vấn đề: thư viện tự quyết định hạ tầng của ứng dụng
+## 1. The Problem: A Library Deciding the Application's Infrastructure
 
-Giả sử một thư viện tạo báo cáo tên `ReportKit`. Nhiều ứng dụng muốn sử dụng cùng quy tắc xuất báo cáo, nhưng mỗi ứng dụng có thể lưu báo cáo ở nơi khác nhau và muốn định dạng đầu ra khác nhau.
+Suppose a reporting library is named `ReportKit`. Many applications want to reuse the same report-exporting workflow, yet each application may load reports from a different store and want a different output format.
 
-Cách làm gắn chặt thư viện với môi trường:
+An approach that tightly couples the library to an environment:
 
 ```java
-// Minh họa cách thiết kế gây khó dùng lại. Các adapter chỉ là giả định.
+// Illustrates a design that hinders reuse. Adapters here are hypothetical.
 public final class ReportKit {
     private final ReportStore store = new JdbcReportStore(
             System.getenv("REPORT_DB_URL"));
@@ -25,63 +25,63 @@ public final class ReportKit {
 }
 ```
 
-Ở đây thư viện quyết định địa chỉ lấy cấu hình, loại nguồn dữ liệu và định dạng báo cáo. Những vấn đề xuất hiện ngay khi có yêu cầu mới:
+Here the library decides where configuration comes from, the type of data source, and the report format. Problems appear immediately when new requirements arrive:
 
-- Một ứng dụng cần báo cáo dạng văn bản, ứng dụng khác cần HTML: phải sửa hoặc rẽ nhánh trong thư viện.
-- Unit test muốn dùng báo cáo giả trong bộ nhớ: thư viện lại cố mở kết nối database khi được tạo.
-- Một tiến trình cần hai instance `ReportKit` với cấu hình khác nhau: việc phụ thuộc trực tiếp vào biến môi trường dùng chung gây khó kiểm soát.
-- Khi thư viện tạo tài nguyên như connection pool hoặc HTTP client, ai chịu trách nhiệm đóng chúng trở nên mơ hồ.
+- One application needs plain-text reports and another needs HTML: you have to edit or branch inside the library.
+- Unit tests want fake in-memory reports: the library attempts to open a database connection upon construction.
+- One process needs two `ReportKit` instances with different configurations: direct reliance on shared environment variables becomes hard to control.
+- When the library creates resources like a connection pool or HTTP client, who is responsible for closing them becomes ambiguous.
 
-Việc ẩn lệnh `new JdbcReportStore(...)` vào một factory tĩnh bên trong thư viện không tự giải quyết vấn đề nếu factory vẫn tự chọn cấu hình theo môi trường. Vấn đề nằm ở **quyền quyết định phụ thuộc cụ thể** và **vị trí lắp ghép**, chứ không chỉ ở cú pháp `new`.
+Hiding `new JdbcReportStore(...)` inside a static factory inside the library does not solve the problem if that factory still picks configuration from the environment itself. The problem lies in **who decides concrete dependencies** and **where wiring happens**, not merely the `new` syntax.
 
-## 2. Ranh giới composition root giữa ứng dụng và thư viện
+## 2. The Composition Root Boundary Between Application and Library
 
-**Composition root** là nơi tạo và nối các đối tượng của một ứng dụng. Với ứng dụng Java thuần, đó thường là `main()` hoặc mã bootstrap. Nó biết môi trường chạy và có quyền quyết định những triển khai hạ tầng nào cần được sử dụng.
+The **composition root** is where an application's objects are created and connected. In plain Java applications, that is usually `main()` or bootstrap code. It knows the runtime environment and has authority to decide which infrastructure implementations should be used.
 
-Một thư viện vẫn có thể có **factory nội bộ** để lắp ghép các thành phần của chính nó, nhưng thư viện nên nhận những **quyết định thuộc ứng dụng** từ bên ngoài. Như vậy có hai cấp trách nhiệm:
+A library can still have an **internal factory** to assemble its own internal components, while receiving **application-level decisions** from the outside. That creates two tiers of responsibility:
 
-| Thành phần | Nên quyết định điều gì? | Ví dụ |
+| Component | What should it decide? | Example |
 | --- | --- | --- |
-| Composition root của ứng dụng | Cấu hình môi trường, adapter kết nối hệ thống ngoài, số lượng instance, scope và vòng đời | Dùng `DatabaseReportStore`, renderer HTML và `Clock.systemUTC()` |
-| API công khai của thư viện | Những hợp đồng thư viện cần và cách caller cung cấp chúng | `ReportKit.create(ReportKitConfig)` |
-| Factory nội bộ của thư viện | Cách ghép các lớp nội bộ, thứ tự khởi tạo và kiểm tra cấu hình | Tạo `ReportLoader`, `ReportPublisher`, `ReportService` |
-| Dịch vụ nội bộ của thư viện | Cách thực hiện quy trình báo cáo trên các hợp đồng đã nhận | Tải báo cáo, định dạng và ghi sự kiện |
+| Application composition root | Environment config, adapters connecting external systems, instance count, scopes, and lifecycles | Use `DatabaseReportStore`, HTML renderer, and `Clock.systemUTC()` |
+| Public library API | Which contracts the library needs and how callers supply them | `ReportKit.create(ReportKitConfig)` |
+| Internal library factory | How internal classes connect, initialization order, and config validation | Create `ReportLoader`, `ReportPublisher`, `ReportService` |
+| Internal library services | How to execute the reporting workflow on the received contracts | Load report, format, and record audit event |
 
 ```mermaid
 flowchart TD
-    Root["Composition root ứng dụng"]
+    Root["Application composition root"]
     Store["ReportStore adapter"]
     Renderer["ReportRenderer adapter"]
     Audit["AuditSink adapter"]
     Clock["Clock"]
     Config["ReportKitConfig"]
     Facade["ReportKit factory/facade"]
-    Internal["Các thành phần nội bộ thư viện"]
-    Root -->|"chọn và tạo"| Store
-    Root -->|"chọn và tạo"| Renderer
-    Root -->|"chọn và tạo"| Audit
-    Root -->|"chọn và tạo"| Clock
+    Internal["Internal library components"]
+    Root -->|"chooses and creates"| Store
+    Root -->|"chooses and creates"| Renderer
+    Root -->|"chooses and creates"| Audit
+    Root -->|"chooses and creates"| Clock
     Store --> Config
     Renderer --> Config
     Audit --> Config
     Clock --> Config
-    Root -->|"cung cấp"| Config
-    Config -->|"đưa vào create"| Facade
-    Facade -->|"lắp ghép"| Internal
+    Root -->|"provides"| Config
+    Config -->|"passed to create"| Facade
+    Facade -->|"assembles"| Internal
 ```
 
-Trong sơ đồ, `ReportKit.create(...)` là **điểm vào cấu hình** do thư viện cung cấp. Nó không phải một composition root độc lập với ứng dụng theo nghĩa quyết định luôn hạ tầng bên ngoài. Ứng dụng vẫn giữ quyền chọn những adapter và chính sách vận hành; thư viện chỉ đóng gói cách tạo các đối tượng nội bộ mà caller không cần biết.
+In the diagram, `ReportKit.create(...)` is the **configuration entry point** provided by the library. It is not an application-independent composition root in the sense of deciding external infrastructure itself. The application retains authority over selecting adapters and operational policies; the library merely encapsulates creating internal objects that callers do not need to know about.
 
-## 3. Thiết kế API cấu hình tường minh
+## 3. Designing an Explicit Configuration API
 
-Ta xây dựng thư viện báo cáo với ba **port** (hợp đồng cho cộng tác viên bên ngoài) và một giá trị thời gian:
+We build the reporting library with three **ports** (contracts for external collaborators) and a time source:
 
-1. `ReportStore`: tải dữ liệu báo cáo từ nguồn do ứng dụng lựa chọn.
-2. `ReportRenderer`: chuyển báo cáo thành chuỗi kết quả theo định dạng được cấu hình.
-3. `AuditSink`: ghi nhận sự kiện xuất báo cáo. Trong ví dụ này, hợp đồng yêu cầu caller phải cung cấp một implementation rõ ràng; không tự bỏ qua audit.
-4. `Clock`: tạo thời điểm sự kiện, có thể là đồng hồ thật hoặc đồng hồ cố định khi test.
+1. `ReportStore`: loads report data from an application-chosen source.
+2. `ReportRenderer`: converts a report into formatted string output as configured.
+3. `AuditSink`: records report-export events. In this example, the contract requires callers to supply an explicit implementation; it does not silently skip auditing.
+4. `Clock`: provides event timestamps, which can be a real clock or a fixed clock in tests.
 
-Các thành phần trên được nhóm vào `ReportKitConfig`. Cấu hình chứa **đúng những thứ thư viện cần**, không chứa địa chỉ database hay thông tin triển khai không liên quan tới hợp đồng của thư viện:
+These components are grouped into `ReportKitConfig`. The configuration contains **only what the library needs**, without database URLs or implementation details unrelated to the library's contracts:
 
 ```java
 record ReportKitConfig(
@@ -99,19 +99,19 @@ record ReportKitConfig(
 }
 ```
 
-Đoạn mã minh họa cấu trúc của một kiểu cấu hình; ví dụ độc lập đầy đủ sẽ có ở phần tiếp theo. `requireNonNull` giúp **phát hiện lỗi wiring ngay khi tạo cấu hình**. Một API cấu hình tốt nên trả lời được:
+This snippet illustrates the structure of a configuration type; a complete standalone example follows in the next section. `requireNonNull` helps **catch wiring mistakes right when constructing the configuration**. A good configuration API should answer:
 
-- Những dependency nào bắt buộc để thư viện hoạt động?
-- Ai cung cấp instance? Có được phép chia sẻ instance với thành phần khác không?
-- Thư viện chỉ sử dụng hay có quyền đóng tài nguyên do caller đưa vào?
-- Những lỗi nào được báo ngay khi khởi tạo, những lỗi nào chỉ xuất hiện lúc thực hiện thao tác?
-- Có thể tạo nhiều `ReportKit` với cấu hình độc lập trong một tiến trình không?
+- Which dependencies are required for the library to operate?
+- Who supplies instances? May instances be shared with other components?
+- Does the library only use caller-provided resources, or does it have authority to close them?
+- Which errors are reported immediately at initialization versus only when executing operations?
+- Can multiple `ReportKit` instances with independent configurations be created in one process?
 
-**Tường minh không có nghĩa API phải phơi bày mọi lớp nội bộ.** Caller chỉ cần thấy `ReportKit`, `ReportKitConfig`, những port có thể cấu hình và kiểu dữ liệu trao đổi. Các lớp nội bộ có thể thay đổi mà không buộc caller sửa cách sử dụng thư viện.
+**Being explicit does not mean the API must expose every internal class.** Callers only need to see `ReportKit`, `ReportKitConfig`, configurable port interfaces, and data exchange types. Internal classes can evolve without forcing callers to change how they use the library.
 
-## 4. Ví dụ Java 17 hoàn chỉnh: ứng dụng cấu hình, thư viện lắp ghép nội bộ
+## 4. Complete Java 17 Example: Application Configures, Library Wires Internally
 
-Ví dụ dưới đây là **một tệp `Main.java` chạy độc lập**. Để tiện biên dịch một tệp, các loại trừ `Main` được khai báo ở mức package-private. Khi tách thành thư viện thực tế, những kiểu được người dùng thư viện sử dụng (`ReportKit`, `ReportKitConfig`, các interface port và kiểu dữ liệu công khai) sẽ nằm trong các tệp thích hợp với mức truy cập `public`; các lớp nội bộ vẫn có thể ẩn trong package/module.
+The example below is **a standalone runnable `Main.java` file**. For convenient single-file compilation, types other than `Main` are declared package-private. When extracted into a real library, types used by library consumers (`ReportKit`, `ReportKitConfig`, port interfaces, and public data types) reside in appropriate files with `public` visibility; internal classes can remain hidden within internal packages/modules.
 
 ```java
 import java.time.Clock;
@@ -154,7 +154,7 @@ interface AuditSink {
     void record(String event);
 }
 
-// Cấu hình công khai về ý tưởng: bên ngoài cung cấp mọi port bắt buộc.
+// Conceptually public configuration: external caller provides all required ports.
 record ReportKitConfig(
         ReportStore store,
         ReportRenderer renderer,
@@ -169,7 +169,7 @@ record ReportKitConfig(
     }
 }
 
-// Facade: API thao tác nhỏ, không tiết lộ object graph nội bộ.
+// Facade: small operational API without exposing internal object graph.
 final class ReportKit {
     private final ReportService service;
 
@@ -180,7 +180,7 @@ final class ReportKit {
     static ReportKit create(ReportKitConfig config) {
         Objects.requireNonNull(config, "config");
 
-        // Factory thư viện chỉ tạo và nối các thành phần nội bộ.
+        // Library factory creates and wires internal components only.
         ReportLoader loader = new ReportLoader(config.store());
         ReportPublisher publisher = new ReportPublisher(
                 config.renderer(), config.audit(), config.clock());
@@ -192,7 +192,7 @@ final class ReportKit {
     }
 }
 
-// Các lớp nội bộ không cần xuất hiện trong API công khai.
+// Internal classes that do not need to appear in the public API.
 final class ReportLoader {
     private final ReportStore store;
 
@@ -243,9 +243,9 @@ final class ReportService {
 
 public class Main {
     public static void main(String[] args) {
-        // Composition root của ứng dụng: chọn adapter và cấu hình rõ ràng.
+        // Application composition root: explicitly select adapters and config.
         List<String> events = new ArrayList<>();
-        ReportStore store = id -> new Report(id, "Doanh thu", "Tháng 6");
+        ReportStore store = id -> new Report(id, "Revenue", "June");
         ReportRenderer textRenderer = report ->
                 report.title() + ": " + report.body();
         AuditSink audit = events::add;
@@ -257,32 +257,32 @@ public class Main {
         ReportKit kit = ReportKit.create(config);
 
         String result = kit.export(new ExportRequest("R-01", "lan"));
-        check(result.equals("Doanh thu: Tháng 6"), "Sai nội dung xuất");
+        check(result.equals("Revenue: June"), "Incorrect exported content");
         check(events.equals(List.of(
                 "export:R-01:by:lan:at:2026-06-01T00:00:00Z")),
-                "Sai sự kiện audit");
+                "Incorrect audit event");
 
-        // Một instance khác của cùng thư viện, cấu hình định dạng khác.
+        // Another instance of the same library with different format configuration.
         ReportRenderer htmlRenderer = report ->
                 "<h1>" + report.title() + "</h1>";
         ReportKit htmlKit = ReportKit.create(new ReportKitConfig(
                 store, htmlRenderer, event -> { }, fixedClock));
         check(htmlKit.export(new ExportRequest("R-02", "minh"))
-                        .equals("<h1>Doanh thu</h1>"),
-                "Cấu hình của kit thứ hai phải độc lập");
+                        .equals("<h1>Revenue</h1>"),
+                "Second kit configuration must be independent");
         check(events.size() == 1,
-                "Kit thứ hai không được thay đổi adapter audit của kit đầu");
+                "Second kit must not affect first kit's audit adapter");
 
-        // Thiếu port bắt buộc được phát hiện ngay khi tạo cấu hình.
+        // Missing required port is caught immediately when creating configuration.
         boolean rejected = false;
         try {
             new ReportKitConfig(null, textRenderer, audit, fixedClock);
         } catch (NullPointerException expected) {
             rejected = true;
         }
-        check(rejected, "Phải từ chối cấu hình thiếu ReportStore");
+        check(rejected, "Must reject configuration missing ReportStore");
 
-        // Lỗi load không được khiến thư viện ghi nhận thành công giả.
+        // Load error must not cause the library to record a false success.
         List<String> failureEvents = new ArrayList<>();
         ReportStore failingStore = id -> {
             throw new IllegalStateException("Store unavailable");
@@ -295,9 +295,9 @@ public class Main {
         } catch (IllegalStateException expected) {
             failed = true;
         }
-        check(failed, "Phải truyền lỗi từ store ra ngoài");
+        check(failed, "Must propagate store failure outward");
         check(failureEvents.isEmpty(),
-                "Không được ghi audit khi chưa tải được báo cáo");
+                "Must not record audit when report loading failed");
 
         System.out.println("PASS");
     }
@@ -310,44 +310,44 @@ public class Main {
 }
 ```
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-Ví dụ làm rõ bốn tính chất của API cấu hình tường minh:
+The example demonstrates four properties of an explicit configuration API:
 
-1. **Thư viện không tự chọn adapter ngoài.** `ReportStore`, `ReportRenderer`, `AuditSink` và `Clock` đều do ứng dụng cung cấp.
-2. **Thư viện giữ chi tiết lắp ghép nội bộ.** Caller không cần biết `ReportLoader`, `ReportPublisher` hay `ReportService` tồn tại.
-3. **Có thể tạo nhiều instance cấu hình độc lập.** `kit` và `htmlKit` cùng kiểu thư viện nhưng dùng renderer và audit khác nhau mà không thay đổi thiết lập toàn cục. Trong ví dụ chúng cố ý chia sẻ `store` và `fixedClock`; tính độc lập ở đây là **cấu hình và object graph của mỗi kit**, không nhất thiết mọi dependency đều là instance riêng.
-4. **Kiểm thử dễ kiểm soát.** Đồng hồ được cố định, dữ liệu giả được cung cấp qua lambda, lỗi tải được tái hiện chính xác mà không cần mạng hoặc database.
+1. **The library does not pick external adapters itself.** `ReportStore`, `ReportRenderer`, `AuditSink`, and `Clock` are all supplied by the application.
+2. **The library keeps internal wiring encapsulated.** Callers do not need to know `ReportLoader`, `ReportPublisher`, or `ReportService` exist.
+3. **Multiple independently configured instances can be created.** `kit` and `htmlKit` are the same library type yet use different renderers and audits without mutating global settings. In the example they intentionally share `store` and `fixedClock`; independence here means **each kit's configuration and object graph**, not necessarily that every dependency must be a distinct instance.
+4. **Tests are easy to control.** The clock is fixed, fake data is supplied via lambdas, and load errors are reproduced accurately without a network or database.
 
-### Audit trong ví dụ là một hợp đồng có hệ quả nghiệp vụ
+### Audit in the Example Is a Contract with Business Consequences
 
-Đoạn ví dụ ghi sự kiện **sau** khi renderer thành công. Nếu `AuditSink.record(...)` ném ngoại lệ, `export` sẽ ném lỗi dù dữ liệu đã được tải và định dạng; nó **không** tạo được một giao dịch nguyên tử giữa xuất báo cáo và audit. Việc này chỉ minh họa ranh giới DI, không phải một giải pháp kiểm toán bền vững cho production. Nếu hệ thống yêu cầu audit bắt buộc, cần thiết kế chính sách đảm bảo ghi nhận, retry hoặc lưu sự kiện thích hợp. `event -> { }` ở `htmlKit` chỉ dùng để minh họa một adapter của bài học; **không** nên dùng No-Op audit trong hệ thống cần dấu vết bắt buộc.
+The snippet records the event **after** the renderer succeeds. If `AuditSink.record(...)` throws an exception, `export` throws even though data was already loaded and formatted; it does **not** create an atomic transaction between report export and auditing. This only illustrates DI boundaries, not a durable production auditing solution. If a system requires mandatory auditing, you must design guaranteed delivery policies, retries, or appropriate event persistence. `event -> { }` in `htmlKit` is solely to demonstrate a lesson adapter; do **not** use a No-Op audit in systems requiring mandatory audit trails.
 
-## 5. API cấu hình nên bộc lộ gì và nên ẩn gì?
+## 5. What Should a Configuration API Expose vs. Hide?
 
-Một thư viện dễ dùng lại nên công khai **ranh giới hợp đồng**, không buộc ứng dụng phụ thuộc vào các lớp nội bộ dễ thay đổi.
+A reusable library should expose **contract boundaries** rather than forcing applications to depend on volatile internal classes.
 
-| Nên công khai | Nên giữ nội bộ khi có thể |
+| Should expose publicly | Should keep internal when possible |
 | --- | --- |
-| `ReportKit.create(ReportKitConfig)` hoặc một factory tương đương | Thuật toán nối `ReportLoader` với `ReportPublisher` |
-| Port cần caller cung cấp: `ReportStore`, `ReportRenderer`, `AuditSink` | Các lớp triển khai chi tiết không cần caller lựa chọn |
-| Kiểu dữ liệu giao tiếp như `ExportRequest` và `Report` | Dữ liệu tạm và các helper chỉ phục vụ thuật toán |
-| Quy ước ownership, lỗi, thread safety, scope | Cách tổ chức package nội bộ và tên các helper |
+| `ReportKit.create(ReportKitConfig)` or an equivalent factory | How `ReportLoader` wires to `ReportPublisher` |
+| Ports callers must supply: `ReportStore`, `ReportRenderer`, `AuditSink` | Detailed internal implementations callers do not need to select |
+| Communication data types such as `ExportRequest` and `Report` | Temporary data and helpers serving only internal algorithms |
+| Ownership, error, thread-safety, and scope conventions | Internal package organization and helper names |
 
-Trong thư viện thực, mỗi kiểu public cần được thiết kế phù hợp module/package và được tài liệu hóa. Đừng biến toàn bộ constructor của các lớp nội bộ thành public chỉ để caller tự lắp ghép mọi chi tiết. Ngược lại, cũng đừng giấu những lựa chọn mà người dùng thư viện **thực sự cần điều khiển** trong biến toàn cục hoặc file cấu hình chỉ thư viện hiểu.
+In a real library, each public type should fit its module/package design and be documented. Do not make every internal class constructor public just so callers can wire all internal details manually. Conversely, do not hide choices that library users **genuinely need to control** inside global variables or library-only config files.
 
-Một cách tổ chức có thể là:
+One possible layout:
 
 ```text
 com.example.reportkit.api
@@ -365,27 +365,27 @@ com.example.reportkit.internal
   ReportService.java
 
 com.example.app
-  Main.java                // Composition root của ứng dụng
-  JdbcReportStore.java     // Adapter do ứng dụng chọn
+  Main.java                // Application composition root
+  JdbcReportStore.java     // Adapter chosen by the application
 ```
 
-Đây là **sơ đồ kiến trúc**, không phải yêu cầu phải sinh thêm tệp trong bài thực hành. Mục tiêu là để API có thể ổn định khi implementation nội bộ được thay đổi.
+This is an **architectural diagram**, not a requirement to create extra files in the practice exercise. The goal is for the API to stay stable as internal implementations evolve.
 
-## 6. Cấu hình tường minh: constructor, factory hay builder?
+## 6. Explicit Configuration: Constructor, Factory, or Builder?
 
-Không có một hình thức duy nhất phù hợp mọi thư viện. Điều quan trọng hơn cú pháp là **caller thấy rõ những quyết định cần cung cấp** và có cách kiểm tra hợp lệ trước khi sử dụng.
+No single form fits every library. What matters more than syntax is that **callers clearly see which decisions they must provide** and have validation before use.
 
-| Phương án | Thích hợp khi | Điểm cần cân nhắc |
+| Option | Suitable when | Considerations |
 | --- | --- | --- |
-| `new ReportKit(store, renderer, audit, clock)` | Ít dependency, không cần ẩn logic lắp ghép | Phơi bày constructor và tăng số tham số khi mở rộng |
-| `ReportKit.create(new ReportKitConfig(...))` | Có object graph nội bộ, muốn một điểm cấu hình rõ ràng | Cần định nghĩa và duy trì kiểu `Config` |
-| `ReportKit.builder().store(...).renderer(...).build()` | Nhiều tùy chọn có tên và giá trị mặc định hợp lệ | `build()` phải kiểm tra đủ phần bắt buộc; builder không tự sửa thiết kế thiếu hợp đồng |
-| `ReportKit.create(factoryOrProvider)` | Adapter cần tạo theo yêu cầu hoặc theo scope | Phải ghi rõ số lần factory được gọi và quyền sở hữu instance tạo ra |
+| `new ReportKit(store, renderer, audit, clock)` | Few dependencies, no need to hide internal assembly logic | Exposes constructor and grows parameter count as it expands |
+| `ReportKit.create(new ReportKitConfig(...))` | Has an internal object graph, wants a clear single config point | Requires defining and maintaining a `Config` type |
+| `ReportKit.builder().store(...).renderer(...).build()` | Many named options and valid defaults | `build()` must verify all required parts; a builder does not fix a missing contract |
+| `ReportKit.create(factoryOrProvider)` | Adapters must be created on demand or per scope | Must document how often the factory is called and ownership of created instances |
 
-Ví dụ, builder có thể giúp lời gọi dễ đọc:
+For example, a builder can make call sites readable:
 
 ```java
-// Sơ đồ API minh họa; builder này không được định nghĩa trong Main.java.
+// Illustrative API sketch; this builder is not defined in Main.java.
 ReportKit kit = ReportKit.builder()
         .store(reportStore)
         .renderer(htmlRenderer)
@@ -394,14 +394,14 @@ ReportKit kit = ReportKit.builder()
         .build();
 ```
 
-Builder phải từ chối việc thiếu `store`, `renderer` hoặc những port được tuyên bố bắt buộc. Nếu cung cấp mặc định, hãy **đặt tên và tài liệu hóa hành vi**: chẳng hạn `Clock.systemUTC()` chỉ phù hợp khi việc sử dụng thời gian hệ thống là chủ đích. Mặc định quan trọng không nên thay đổi ngầm khi thư viện nâng phiên bản.
+A builder must reject missing `store`, `renderer`, or any declared required port. When supplying defaults, **name and document the behavior**: for instance, `Clock.systemUTC()` is only appropriate when using system time is intentional. Important defaults should not silently change across library version upgrades.
 
-### Tách cấu hình của ứng dụng khỏi cấu hình của thư viện
+### Separate Application Configuration from Library Configuration
 
-Các giá trị như URL database, mật khẩu, tên topic hay đường dẫn file thường là **chi tiết của adapter thuộc ứng dụng**:
+Values like database URLs, passwords, topic names, or file paths are usually **details of application-owned adapters**:
 
 ```java
-// Minh họa ranh giới; các adapter giả định đã được cung cấp.
+// Illustrates the boundary; hypothetical adapters are assumed provided.
 ReportStore store = new JdbcReportStore(databaseDataSource);
 AuditSink audit = new QueueAuditSink(messagePublisher);
 
@@ -409,127 +409,127 @@ ReportKit kit = ReportKit.create(new ReportKitConfig(
         store, renderer, audit, Clock.systemUTC()));
 ```
 
-Thư viện nhận những hợp đồng nó cần, không đọc trực tiếp `REPORT_DB_URL` hoặc yêu cầu mọi ứng dụng có cùng cấu trúc cấu hình. Khi cần một adapter tiện dụng do chính thư viện phân phối, hãy để caller **tự chọn sử dụng** adapter đó qua API; không biến nó thành sự lựa chọn bắt buộc bị giấu đi.
+The library receives the contracts it needs, rather than reading `REPORT_DB_URL` directly or requiring every application to use the same configuration format. When providing a convenient built-in adapter shipped by the library itself, let callers **explicitly choose to use it** via the API rather than making it a hidden mandatory default.
 
-## 7. Kiểm thử cấu hình và khả năng dùng lại
+## 7. Testing Configuration and Reusability
 
-Với API tường minh, có thể kiểm tra ba lớp trách nhiệm khác nhau:
+With an explicit API, three distinct layers of responsibility can be tested:
 
-**Thứ nhất: kiểm thử nghiệp vụ của thư viện.** Cung cấp fake `ReportStore`, renderer và audit recorder. Xác minh thư viện gọi đúng collaborator, xử lý đúng dữ liệu và truyền ngoại lệ phù hợp. Ví dụ đầy đủ ở mục 4 đã thực hiện kiểu kiểm thử này mà không cần framework.
+**First: testing the library's business behavior.** Supply fake `ReportStore`, renderer, and audit recorder implementations. Verify the library calls the right collaborators, processes data properly, and propagates appropriate exceptions. The complete example in Section 4 demonstrates this style of testing without any framework.
 
-**Thứ hai: kiểm thử cấu hình.** Bỏ một port bắt buộc, truyền `null`, hoặc chọn một bộ cấu hình không hợp lệ. Cần thấy lỗi sớm ở `ReportKitConfig` hoặc `ReportKit.create(...)`, thay vì để chương trình chạy rồi mới lỗi khi có request.
+**Second: testing configuration validation.** Omit a required port, pass `null`, or supply an invalid configuration combination. Failures should appear early in `ReportKitConfig` or `ReportKit.create(...)`, rather than surfacing only at request time.
 
-**Thứ ba: kiểm thử composition root của ứng dụng.** Tạo thư viện bằng adapter thật và kiểm tra kết nối, định dạng, vòng đời, quản lý lỗi. Unit test dùng fake không thay thế được integration test với database, hàng đợi hoặc dịch vụ ngoài.
+**Third: testing the application's composition root.** Construct the library with real adapters and verify connectivity, formatting, lifecycles, and error management. Unit tests using fakes do not replace integration tests against real databases, queues, or external services.
 
-Một kiểm thử quan trọng cho thư viện dùng lại là **tính cô lập giữa hai cấu hình**: tạo hai `ReportKit` khác nhau trong cùng tiến trình, dùng store/renderer/audit độc lập, kiểm tra rằng thay đổi hành vi ở kit này không làm kit kia đổi theo. Nếu một singleton tĩnh hoặc mutable global registry nằm bên trong thư viện, loại test này thường phát hiện việc rò rỉ cấu hình.
+A vital test for reusable libraries is **isolation between two configurations**: create two distinct `ReportKit` instances in the same process with independent store/renderer/audit implementations, and verify that changing behavior in one kit does not affect the other. If a static singleton or mutable global registry lurks inside the library, this test will usually expose configuration leakage.
 
-## 8. Scope, identity và vòng đời tài nguyên
+## 8. Scope, Identity, and Resource Lifecycle
 
-**API cấu hình tường minh không tự quyết định scope của mọi dependency.** Một `ReportStore` có thể là adapter stateless dùng chung; một transaction hoặc request context có thể chỉ hợp lệ trong một thao tác. Việc caller cấp instance cho library không bảo đảm instance ấy an toàn khi nhiều request dùng đồng thời.
+**An explicit configuration API does not automatically determine the scope of every dependency.** A `ReportStore` may be a shared stateless adapter; a transaction or request context may be valid for only a single operation. The caller supplying an instance to the library does not guarantee that instance is safe for concurrent multi-request use.
 
-| Câu hỏi | Ví dụ cần làm rõ |
+| Question | Example to clarify |
 | --- | --- |
-| Một `ReportKit` được dùng cho toàn ứng dụng hay tạo mỗi request? | Có thể tái sử dụng nếu các dependency được tiêm hỗ trợ truy cập đồng thời |
-| `ReportStore` có trạng thái theo transaction không? | Nếu có, không nên vô tình chia sẻ cùng một instance theo mọi request |
-| Ai tạo/đóng connection pool hoặc client? | Thường composition root hoặc lifecycle manager sở hữu, library chỉ mượn để sử dụng |
-| Thư viện có tự tạo thread hoặc buffer nội bộ không? | Nếu có tài nguyên cần dọn, API phải mô tả cách đóng library |
-| Có cho phép dùng một adapter vào hai `ReportKit` không? | Có thể, nếu hợp đồng adapter cho phép chia sẻ và caller quản lý vòng đời phù hợp |
+| Is one `ReportKit` used application-wide or created per request? | Reusable if injected dependencies support concurrent access |
+| Does `ReportStore` hold per-transaction state? | If so, do not accidentally share the same instance across all requests |
+| Who creates/closes connection pools or clients? | Typically owned by the composition root or lifecycle manager; the library borrows them for use |
+| Does the library spawn internal threads or buffers? | If cleanup is needed, the API must document how to close the library |
+| Can two `ReportKit` instances share one adapter? | Yes, if the adapter's contract allows sharing and the caller manages its lifecycle properly |
 
-Khi ứng dụng tạo một `AutoCloseable` để tiêm vào thư viện, quy tắc thường an toàn và dễ dự đoán là **bên tạo giữ quyền sở hữu**; thư viện không tự đóng đối tượng do caller cấp nếu hợp đồng không nói rõ việc chuyển quyền sở hữu. Ví dụ cấu trúc, với `SharedClient` và các adapter giả định:
+When an application creates an `AutoCloseable` to inject into a library, the safe and predictable convention is **creator retains ownership**; the library does not close caller-supplied objects unless the contract explicitly transfers ownership. Structural example with hypothetical `SharedClient` and adapters:
 
 ```java
-// Sơ đồ lifecycle; các kiểu sau chỉ nhằm minh họa.
-try (SharedClient client = new SharedClient(/* cấu hình */)) {
+// Lifecycle sketch; the types below are purely illustrative.
+try (SharedClient client = new SharedClient(/* config */)) {
     ReportStore store = new RemoteReportStore(client);
     ReportKit kit = ReportKit.create(new ReportKitConfig(
             store, renderer, auditSink, Clock.systemUTC()));
 
-    // Chỉ dùng kit trong khi client vẫn đang mở.
+    // Use kit only while client remains open.
     kit.export(new ExportRequest("R-01", "lan"));
 }
-// Composition root đóng client sau khi các consumer đã dùng xong.
+// Composition root closes client after consumers finish using it.
 ```
 
-Nếu thư viện **tự sở hữu** tài nguyên nội bộ, có thể thiết kế facade thực hiện `AutoCloseable` và quy định rõ việc `close()` giải phóng những gì. Không đóng resource do ứng dụng vẫn đang dùng ở nơi khác, trừ khi API đã nêu rõ việc chuyển giao ownership.
+If the library **owns** internal resources itself, the facade can implement `AutoCloseable` and document exactly what `close()` releases. Never close a resource that the application is still using elsewhere unless the API explicitly defines ownership transfer.
 
-Một khác biệt quan trọng: **chia sẻ cùng một instance** không phải lúc nào cũng là mục tiêu. Nếu hai `ReportKit` có cấu hình tách biệt, mỗi kit có thể cần store khác nhau. Nếu cần chia sẻ một connection pool, composition root có thể tạo pool một lần rồi tiêm các adapter sử dụng pool đó. Lựa chọn identity và scope là của kiến trúc ứng dụng.
+An important distinction: **sharing the same instance** is not always the goal. If two `ReportKit` instances have separate configurations, each kit may need a different store. If they need to share a connection pool, the composition root can create the pool once and inject adapters that use that pool. Decisions about identity and scope belong to application architecture.
 
-## 9. Các thiết kế cần tránh
+## 9. Designs to Avoid
 
-### 9.1. Đọc môi trường trong thư viện và coi đó là API cấu hình
+### 9.1. Reading Environment Variables Inside the Library as a Config API
 
 ```java
-// Thư viện tự đọc System.getenv hoặc file cấu hình cố định:
+// Library reads System.getenv or a fixed config file itself:
 String databaseUrl = System.getenv("REPORT_DB_URL");
 ```
 
-Đây là một phụ thuộc ngầm vào môi trường. Caller khó tạo nhiều cấu hình trong cùng tiến trình và khó kiểm thử độc lập. Thay vào đó, nơi khởi động đọc cấu hình, tạo adapter rồi truyền qua API công khai.
+This creates an implicit dependency on the environment. Callers struggle to create multiple configurations in one process and struggle to test in isolation. Instead, startup code reads configuration, builds adapters, and passes them through the public API.
 
-### 9.2. Dùng mutable global registry
+### 9.2. Using a Mutable Global Registry
 
 ```java
-// Minh họa chống mẫu: cấu hình tiến trình bị dùng chung ngoài ý muốn.
+// Anti-pattern illustration: process-wide config unintentionally shared.
 GlobalServices.set(ReportStore.class, storeForTenantA);
 ReportKit kitA = ReportKit.create();
 GlobalServices.set(ReportStore.class, storeForTenantB);
 ReportKit kitB = ReportKit.create();
 ```
 
-Nếu library tra cứu registry ở thời điểm gọi thay vì chốt dependency tại lúc khởi tạo, `kitA` có thể dùng nhầm store của tenant B. Constructor injection vào object graph giúp xác định rõ mối quan hệ một kit với các dependency đã cấp.
+If the library queries the registry at call time rather than binding dependencies at initialization, `kitA` may accidentally use tenant B's store. Constructor injection into an object graph binds each kit explicitly to its supplied dependencies.
 
-### 9.3. Đưa toàn bộ cấu hình vận hành vào một “túi tham số” lớn
+### 9.3. Stuffing All Operational Config into One Giant "Parameter Bag"
 
-Một `Map<String, Object>` chứa đủ loại URL, timeout, repository, renderer và token khiến sai kiểu và thiếu dependency thường chỉ phát hiện khi chạy. Nên dùng **kiểu cấu hình có tên trường và kiểm tra hợp lệ**. Với nhiều cấu hình liên quan, có thể nhóm chúng thành kiểu con có ý nghĩa.
+A `Map<String, Object>` packed with URLs, timeouts, repositories, renderers, and tokens causes type mismatches and missing dependencies to surface only at runtime. Use **configuration types with named fields and validation**. When there are many related settings, group them into meaningful sub-types.
 
-### 9.4. Tạo mặc định phá vỡ hợp đồng
+### 9.4. Creating Defaults That Break Contracts
 
-Nếu ghi audit là bắt buộc, library không nên âm thầm thay `null` bằng `AuditSink` không làm gì. Một mặc định chỉ hợp lệ khi “không thực hiện tác vụ đó” được nghiệp vụ cho phép. Nếu mặc định phụ thuộc deployment, composition root nên quyết định.
+If audit logging is mandatory, the library must not silently substitute `null` with a no-op `AuditSink`. A default is only valid when "not performing that action" is allowed by business rules. If a default varies by deployment, the composition root should decide it.
 
-### 9.5. Bắt caller lắp ghép toàn bộ lớp nội bộ
+### 9.5. Forcing Callers to Wire Every Internal Class
 
-Khi API yêu cầu ứng dụng biết `ReportLoader`, `ReportPublisher`, `ReportService` cùng thứ tự nối chúng, mỗi thay đổi nội bộ của thư viện có thể phá vỡ ứng dụng. Factory của thư viện nên đóng gói những quyết định nội bộ ổn định đối với caller.
+When an API forces applications to know `ReportLoader`, `ReportPublisher`, `ReportService`, and their exact wiring order, any internal refactoring in the library can break calling applications. The library's factory should encapsulate internal decisions that are stable details relative to callers.
 
-### 9.6. Không quy định khả năng dùng đồng thời hoặc đóng tài nguyên
+### 9.6. Failing to Specify Concurrency or Resource Closing Rules
 
-Một `ReportKit` dùng chung nhiều request có thể chứa adapter không thread-safe. Nếu facade hoặc adapter có trạng thái, tài liệu API phải nêu rõ phạm vi sử dụng an toàn. Với tài nguyên cần đóng, nêu rõ caller hay library sở hữu và thời điểm đóng.
+A `ReportKit` shared across requests might contain a non-thread-safe adapter. If the facade or adapters hold state, API documentation must clearly state safe usage boundaries. For closeable resources, document whether the caller or the library owns them and when they close.
 
-## 10. Tương thích API khi thư viện phát triển
+## 10. API Compatibility as a Library Evolves
 
-Khi một thư viện đã có người dùng, thay đổi API cấu hình cần được cân nhắc như thay đổi hợp đồng:
+Once a library has users, configuration API changes must be treated as contract changes:
 
-- **Thêm dependency bắt buộc** vào constructor của `record ReportKitConfig` làm các chỗ gọi constructor cũ cần cập nhật, và có thể gây vấn đề tương thích nhị phân. Hãy cân nhắc overload/adapter cấu hình có version hoặc builder nếu API cần tiến hóa thường xuyên.
-- **Thêm tùy chọn có default hợp lệ** có thể ít gây gián đoạn hơn, nhưng phải ghi rõ ý nghĩa default và kiểm tra việc đổi hành vi có ảnh hưởng người dùng hiện tại không.
-- **Đổi cách thư viện sở hữu resource** có thể ảnh hưởng đến caller đang chia sẻ adapter hoặc đóng nó tại application root.
-- **Thay đổi các port public** có thể buộc các adapter do ứng dụng viết phải sửa; thiết kế hợp đồng nhỏ, phù hợp chức năng thực sự cần, sẽ giảm ảnh hưởng.
+- **Adding a required dependency** to `record ReportKitConfig`'s constructor forces existing call sites to update and can cause binary compatibility issues. Consider overloaded/versioned config adapters or builders if the API evolves frequently.
+- **Adding an option with a valid default** can be less disruptive, provided the default's meaning is documented and behavioral changes are checked against existing users.
+- **Changing how the library owns resources** can affect callers sharing adapters or closing them at the application root.
+- **Modifying public ports** may force application-written adapters to change; keeping contracts small and focused on genuine needs limits impact.
 
-Không phải cứ nhiều dependency là cần builder; khi API nhỏ và ổn định, `record`/constructor có kiểm tra tham số thường rất dễ hiểu. Builder hữu ích khi thư viện thực sự có nhiều lựa chọn cấu hình cần tên rõ ràng hoặc có kế hoạch tiến hóa API đáng kể.
+Having multiple dependencies does not automatically demand a builder; when an API is small and stable, a `record`/constructor with argument checks is very clear. Builders shine when a library truly has many named configuration options or plans significant API evolution.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Gỡ phụ thuộc ngầm.** Một thư viện `CsvImportKit` hiện tự đọc `System.getenv("CSV_INPUT_DIR")` và tự tạo `FileReader`. Hãy thiết kế một `InputSource` port và `ImportKitConfig` để ứng dụng chọn nguồn file, bộ nhớ hoặc network. Phân biệt việc library xử lý CSV với việc ứng dụng chọn nơi lấy dữ liệu.
+**Exercise 1 — Remove hidden dependencies.** A library `CsvImportKit` currently reads `System.getenv("CSV_INPUT_DIR")` and creates `FileReader` itself. Design an `InputSource` port and `ImportKitConfig` so applications can choose file, memory, or network sources. Distinguish how the library processes CSV from how the application chooses where data comes from.
 
-**Bài 2 — Hai cấu hình độc lập.** Từ ví dụ `ReportKit`, tạo một kit dùng `ReportStore` chỉ trả báo cáo A và renderer văn bản; một kit khác trả báo cáo B và renderer HTML. Kiểm tra cả hai hoạt động trong cùng tiến trình và không chia sẻ mutable global state.
+**Exercise 2 — Two independent configurations.** Starting from the `ReportKit` example, create one kit with a `ReportStore` returning report A and a text renderer, and a second kit returning report B with an HTML renderer. Verify both run in the same process without sharing mutable global state.
 
-**Bài 3 — Quy tắc ownership.** Giả sử `ReportStore` dùng connection pool do ứng dụng tạo và `ReportKit` có thể dùng chung pool với một service khác. Ai nên đóng pool? Khi nào đóng? Nếu library muốn sở hữu pool, API cần đổi hợp đồng thế nào?
+**Exercise 3 — Ownership rules.** Suppose `ReportStore` uses an application-created connection pool and `ReportKit` shares that pool with another service. Who should close the pool? When? If the library wants to own the pool instead, how must the API contract change?
 
-**Bài 4 — Nâng cấp API.** Thư viện muốn thêm `Clock` để timestamp xác định được trong test. So sánh việc tự gọi `Instant.now()` với việc nhận `Clock` trong config. Nếu `ReportKitConfig` đã được phát hành công khai, đề xuất cách thêm trường mà giảm gián đoạn cho caller.
+**Exercise 4 — Upgrading an API.** The library wants to add a `Clock` so timestamps are deterministic in tests. Compare calling `Instant.now()` directly against accepting `Clock` in config. If `ReportKitConfig` is already publicly released, propose a way to add the field while minimizing breakage for existing callers.
 
-## 12. Tự kiểm tra hiểu bài
+## 12. Self-Check
 
-**Câu 1.** Thư viện có được tạo các lớp nội bộ bằng `new` không? **Có.** Nó có thể lắp ghép những implementation nội bộ mà caller không cần lựa chọn; các quyết định hạ tầng thuộc ứng dụng nên được truyền từ bên ngoài.
+**Question 1.** Can a library instantiate internal classes with `new`? **Yes.** It can assemble internal implementations that callers do not need to choose; application-level infrastructure decisions should be passed in from the outside.
 
-**Câu 2.** Chỉ cần thay `new JdbcReportStore(...)` bằng `GlobalRegistry.get(ReportStore.class)` có phải API cấu hình tường minh không? **Không.** Phụ thuộc vẫn bị che giấu và thư viện còn chủ động tra cứu một registry chung.
+**Question 2.** Does merely replacing `new JdbcReportStore(...)` with `GlobalRegistry.get(ReportStore.class)` yield an explicit configuration API? **No.** Dependencies remain hidden and the library still actively looks up a shared registry.
 
-**Câu 3.** Vì sao truyền `Clock` vào thư viện giúp test? **Vì** test có thể tiêm `Clock.fixed(...)` để kết quả không phụ thuộc thời gian hệ thống.
+**Question 3.** Why does passing `Clock` into a library help testing? **Because** tests can inject `Clock.fixed(...)` so results do not depend on system time.
 
-**Câu 4.** Hai `ReportKit` cùng dùng một `ReportStore` có vi phạm nguyên tắc không? **Không nhất thiết.** Ứng dụng có thể chủ động chia sẻ store nếu hợp đồng và thread safety của store cho phép; quyền quyết định thuộc composition root.
+**Question 4.** Does two `ReportKit` instances sharing a single `ReportStore` violate the principle? **Not necessarily.** An application may intentionally share a store if the store's contract and thread safety allow it; the composition root holds that decision.
 
-**Câu 5.** DI container có bắt buộc để hỗ trợ API `ReportKit.create(config)` không? **Không.** Constructor và factory bằng Java thuần đủ để tách việc dùng dependency khỏi việc lắp ghép. Container có thể hỗ trợ tự động hóa khi ứng dụng lớn hơn.
+**Question 5.** Is a DI container required to support a `ReportKit.create(config)` API? **No.** Plain Java constructors and factories are enough to separate dependency usage from assembly. A container can help automate wiring as the application grows.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Composition root của ứng dụng** quyết định adapter và cấu hình theo môi trường; **factory của thư viện** được phép lắp ghép các lớp nội bộ của thư viện.
-- **API cấu hình tường minh** công khai các port và dependency bắt buộc, kiểm tra lỗi wiring sớm và cho phép tạo nhiều instance thư viện với cấu hình độc lập.
-- **Đóng gói object graph nội bộ** giúp ứng dụng sử dụng thư viện qua facade ổn định mà không phụ thuộc vào mọi lớp triển khai.
-- **Scope, thread safety và quyền sở hữu tài nguyên** phải được quy định trong hợp đồng; việc tiêm cùng instance không tự làm nó an toàn hoặc quyết định ai được đóng nó.
-- Có thể thực hiện toàn bộ mô hình này bằng **Java thuần với constructor injection và factory**, trước khi mở rộng sang DI container.
+- **The application's composition root** chooses environment adapters and config; **the library's factory** is allowed to wire the library's internal classes.
+- **An explicit configuration API** publishes required ports and dependencies, catches wiring mistakes early, and lets multiple library instances run with independent configurations.
+- **Encapsulating the internal object graph** allows applications to use the library through a stable facade without coupling to every internal implementation class.
+- **Scope, thread safety, and resource ownership** must be defined in contracts; injecting the same instance does not make it thread-safe or specify who closes it.
+- This entire pattern can be implemented in **plain Java with constructor injection and factories** before scaling up to a DI container.

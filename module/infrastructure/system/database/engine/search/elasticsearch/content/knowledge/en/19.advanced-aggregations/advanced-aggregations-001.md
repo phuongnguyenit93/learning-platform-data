@@ -1,38 +1,38 @@
-# Composite aggregation và phân trang tập bucket bằng after_key
+# Composite Aggregation and Bucket Set Pagination with after_key
 
-## 1. Vì sao cần phân trang tập bucket?
+## 1. Why is bucket set pagination needed?
 
-Trong module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, Elasticsearch được dùng để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document. Aggregation giúp gom document thành bucket rồi tính các chỉ số như số đơn hàng, tổng doanh thu hoặc giá trung bình.
+In the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, Elasticsearch is used for indexing, full-text search, and document analytics. Aggregations group documents into buckets and compute metrics such as order counts, total revenue, or average prices.
 
-Một báo cáo bán hàng có thể cần liệt kê tất cả tổ hợp danh mục và tháng. Nếu index có hàng trăm nghìn hoặc hàng triệu tổ hợp, một request aggregation lớn có thể tạo response nặng, tốn tài nguyên và khó xử lý theo batch.
+A sales report may need to list every combination of category and month. If an index has hundreds of thousands or millions of combinations, a single large aggregation request can produce a heavy response, consume excessive resources, and be hard to process in batches.
 
-`terms` aggregation phù hợp để lấy một số bucket hàng đầu, nhưng không phải công cụ phân trang tuần tự toàn bộ tập bucket. Elasticsearch cung cấp **composite aggregation** để tạo bucket từ một hoặc nhiều nguồn giá trị và lấy chúng theo từng trang.
+`terms` aggregation is well suited for retrieving the top buckets, not for sequentially paginating through an entire bucket set. Elasticsearch provides **composite aggregation** to build buckets from one or more value sources and retrieve them page by page.
 
-Composite aggregation trả về `after_key` làm cursor. Request tiếp theo gửi cursor đó trong thuộc tính `after` để lấy các bucket tiếp theo.
+Composite aggregation returns `after_key` as a cursor. The next request passes that cursor in the `after` property to fetch the subsequent buckets.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích bucket aggregation và composite bucket.
-2. Phân biệt composite với terms, cardinality và các loại aggregation khác.
-3. Kết hợp nhiều nguồn như keyword, histogram và date_histogram.
-4. Chọn thứ tự nguồn và chiều sắp xếp của composite key.
-5. Đọc `after_key` và gửi đúng giá trị vào `after`.
-6. Phân trang tập bucket mà không tải tất cả bucket trong một response.
-7. Dùng missing bucket, sub-aggregation và filter phù hợp.
-8. Kết hợp PIT nếu cần giữ tập dữ liệu nhất quán giữa nhiều request.
-9. Tối ưu bằng doc values, page size và index sorting.
-10. Tích hợp composite aggregation trong Java hoặc Spring Data Elasticsearch.
+1. Explain bucket aggregations and composite buckets.
+2. Distinguish `composite` from `terms`, `cardinality`, and other aggregation types.
+3. Combine multiple sources such as `keyword`, `histogram`, and `date_histogram`.
+4. Choose source order and sort direction for composite keys.
+5. Read `after_key` and pass the exact value into `after`.
+6. Paginate through bucket sets without loading all buckets in a single response.
+7. Use `missing_bucket`, sub-aggregations, and filters appropriately.
+8. Combine PIT when a consistent dataset view must be preserved across multiple requests.
+9. Optimize using doc values, page size, and index sorting.
+10. Integrate composite aggregations in Java or Spring Data Elasticsearch.
 
-## 2. Bucket aggregation và composite bucket
+## 2. Bucket aggregations and composite buckets
 
-Aggregation có thể được chia thành hai nhóm khái quát:
+Aggregations can be broadly divided into two categories:
 
-- **Metric aggregation:** tính một giá trị trên tập document, ví dụ sum, avg, min, max và cardinality.
-- **Bucket aggregation:** chia document thành các nhóm theo tiêu chí, ví dụ terms, date histogram, range hoặc composite.
+- **Metric aggregation:** computes a value over a set of documents, such as `sum`, `avg`, `min`, `max`, and `cardinality`.
+- **Bucket aggregation:** partitions documents into groups according to criteria, such as `terms`, `date_histogram`, `range`, or `composite`.
 
-Ví dụ terms aggregation theo category:
+Example `terms` aggregation by category:
 
 ```http
 POST /orders/_search
@@ -49,11 +49,11 @@ POST /orders/_search
 }
 ```
 
-Mỗi bucket có key và doc_count. Có thể thêm metric aggregation bên trong bucket để tính doanh thu hoặc giá trung bình.
+Each bucket has a `key` and `doc_count`. Metric aggregations can be nested inside buckets to compute revenue or average prices.
 
-### 2.1. Một bucket có thể được tạo từ nhiều nguồn
+### 2.1. A bucket can be formed from multiple sources
 
-Composite aggregation tạo bucket key bằng cách kết hợp giá trị của nhiều nguồn. Ví dụ:
+Composite aggregation constructs bucket keys by combining values from multiple sources. For example:
 
 ```json
 {
@@ -63,52 +63,52 @@ Composite aggregation tạo bucket key bằng cách kết hợp giá trị của
 }
 ```
 
-Bucket đại diện cho tổ hợp category, month và sales_channel đó. Các document có cùng tổ hợp sẽ thuộc cùng bucket.
+The bucket represents that combination of `category`, `month`, and `sales_channel`. Documents sharing that combination fall into the same bucket.
 
-### 2.2. Composite key có thứ tự
+### 2.2. Composite keys are ordered
 
-Thứ tự các source trong mảng `sources` có ý nghĩa. Composite aggregation sắp xếp bucket theo thứ tự source, lần lượt từ source đầu tiên đến source cuối cùng; mỗi source có thể chọn chiều asc hoặc desc.
+The order of entries in the `sources` array matters. Composite aggregation orders buckets by source order, from the first source to the last source; each source can choose `asc` or `desc` direction.
 
-Nếu sources là category rồi month, thứ tự bucket được xác định theo category trước, sau đó tới month trong cùng category. Điều này quan trọng vì `after_key` là cursor trong thứ tự composite key.
+If `sources` lists `category` then `month`, bucket ordering is determined by `category` first, then by `month` within each category. This matters because `after_key` acts as a cursor within that composite key order.
 
-## 3. Composite giải quyết bài toán nào?
+## 3. What problems does composite solve?
 
-Composite aggregation phù hợp khi cần duyệt tuần tự nhiều bucket, đặc biệt với các tổ hợp có cardinality cao.
+Composite aggregation fits when you need to iterate sequentially over many buckets, especially for high-cardinality combinations.
 
-Ví dụ:
+Examples:
 
-- Xuất báo cáo từng khách hàng và tháng.
-- Duyệt mọi cặp danh mục và thương hiệu.
-- Tính số đơn theo tenant, ngày và trạng thái.
-- Xử lý từng nhóm thiết bị và phiên bản ứng dụng.
-- Đồng bộ danh sách các khóa duy nhất sang hệ thống khác.
+- Exporting reports per customer and month.
+- Scanning all pairs of category and brand.
+- Counting orders by tenant, day, and status.
+- Processing groups by device and app version.
+- Syncing lists of unique keys to another system.
 
-Mỗi request trả về một số bucket được giới hạn bởi `composite.size`. Request kế tiếp dùng `after` để bắt đầu sau cursor trước đó.
+Each request returns a number of buckets bounded by `composite.size`. The next request uses `after` to resume after the previous cursor.
 
-### 3.1. Composite không chỉ là terms aggregation có size lớn
+### 3.1. Composite is not just a terms aggregation with a huge size
 
-Terms aggregation thường lấy top bucket theo document count hoặc thứ tự được cấu hình. Composite aggregation duyệt bucket theo composite key và hỗ trợ cursor pagination.
+`terms` aggregation typically returns top buckets by document count or configured ordering. Composite aggregation traverses buckets by composite key and supports cursor pagination.
 
-Nếu tăng `terms.size` lên rất lớn để lấy mọi bucket, response có thể nặng và việc phân phối candidate bucket giữa shard trở nên tốn kém. Composite được thiết kế để lấy tập bucket theo nhiều trang.
+Raising `terms.size` very high to fetch every bucket can bloat responses and make distributing candidate buckets across shards expensive. Composite is built to retrieve bucket sets across multiple pages.
 
-### 3.2. Composite không phân trang document hits
+### 3.2. Composite does not paginate document hits
 
-`after_key` phân trang **bucket của aggregation**, không phải document trong `hits.hits`.
+`after_key` paginates **aggregation buckets**, not documents in `hits.hits`.
 
-Search After dùng sort values của hit cuối trang. Composite dùng object `after_key` của bucket. Hai cursor có cấu trúc và mục đích khác nhau.
+Search After uses the sort values of the last hit on a page. Composite uses the bucket's `after_key` object. The two cursors have different structures and purposes.
 
-## 4. So sánh terms, cardinality và composite
+## 4. Comparing terms, cardinality, and composite
 
-| Nhu cầu | Aggregation phù hợp | Ý nghĩa |
+| Need | Suitable aggregation | Meaning |
 | --- | --- | --- |
-| Lấy 10 danh mục có nhiều document nhất | `terms` | Top buckets theo count |
-| Đếm gần đúng số category duy nhất | `cardinality` | Một metric ước lượng số giá trị khác nhau |
-| Duyệt tất cả tổ hợp category và month | `composite` | Bucket nhiều chiều và cursor pagination |
-| Tính tổng doanh thu trên toàn bộ document | `sum` | Một metric |
-| Tính doanh thu trong từng category | `terms` + `sum` | Bucket theo category, metric trong bucket |
-| Duyệt các giá trị nhóm theo key ổn định | `composite` | Không tải toàn bộ bucket cùng lúc |
+| Get top 10 categories with the most documents | `terms` | Top buckets by count |
+| Estimate unique category count | `cardinality` | A metric estimating distinct values |
+| Iterate all combinations of `category` and `month` | `composite` | Multi-dimensional buckets and cursor pagination |
+| Compute total revenue across all documents | `sum` | A single metric |
+| Compute revenue within each category | `terms` + `sum` | Buckets by category, metric per bucket |
+| Scan grouped values in stable key order | `composite` | Avoids loading all buckets at once |
 
-### 4.1. Terms aggregation thường trả top buckets
+### 4.1. Terms aggregation usually returns top buckets
 
 ```http
 POST /orders/_search
@@ -128,30 +128,30 @@ POST /orders/_search
 }
 ```
 
-Request này ưu tiên 20 category có document count cao. Nó không có cursor chuẩn để tiếp tục lấy trang tiếp theo theo key của toàn bộ category.
+This request prioritizes the 20 categories with the highest document counts. It has no standard cursor to continue fetching the next page by key across all categories.
 
-### 4.2. Cardinality là ước lượng, không phải danh sách bucket
+### 4.2. Cardinality is an estimate, not a bucket list
 
-`cardinality` trả một con số ước lượng về số giá trị khác nhau. Nó không trả danh sách key để ứng dụng xử lý từng nhóm.
+`cardinality` returns an estimated count of distinct values. It does not return a list of keys for the application to process group by group.
 
-### 4.3. Composite không phải top-N theo metric
+### 4.3. Composite is not top-N by metric
 
-Composite sắp xếp bucket theo composite key. Nó không tự sắp xếp toàn bộ bucket theo `sum(revenue)` hoặc `doc_count` để trả top N toàn cục.
+Composite orders buckets by composite key. It does not sort all buckets globally by `sum(revenue)` or `doc_count` to return a global top N.
 
-Nếu cần top bucket theo metric, cân nhắc terms aggregation với metric ordering khi số bucket và chi phí phù hợp. Nếu cần duyệt mọi key theo thứ tự xác định, dùng composite.
+If you need top buckets by metric, consider `terms` aggregation with metric ordering when bucket counts and costs are manageable. If you need to traverse all keys in deterministic order, use `composite`.
 
-## 5. Các loại nguồn composite thường dùng
+## 5. Common composite source types
 
-Composite aggregation có thể kết hợp nhiều loại value source:
+Composite aggregation can combine multiple value source types:
 
-| Source | Dữ liệu | Ví dụ sử dụng |
+| Source | Data | Usage example |
 | --- | --- | --- |
-| `terms` | Keyword hoặc giá trị field phù hợp | Category, tenant, brand |
-| `histogram` | Numeric | Nhóm giá theo khoảng đều |
-| `date_histogram` | Date | Nhóm theo ngày, tuần, tháng |
-| `geotile_grid` | Geo point | Nhóm vị trí theo tile bản đồ |
+| `terms` | `keyword` or suitable field values | Category, tenant, brand |
+| `histogram` | Numeric | Group prices into fixed intervals |
+| `date_histogram` | Date | Group by day, week, month |
+| `geotile_grid` | Geo point | Group locations into map tiles |
 
-Mỗi source có tên riêng trong mảng `sources`. Tên đó trở thành key tương ứng trong object bucket và `after_key`.
+Each source has its own name in the `sources` array. That name becomes the corresponding key inside bucket objects and `after_key`.
 
 ### 5.1. Terms source
 
@@ -166,7 +166,7 @@ Mỗi source có tên riêng trong mảng `sources`. Tên đó trở thành key 
 }
 ```
 
-Dùng để nhóm theo giá trị keyword hoặc kiểu field phù hợp.
+Used for grouping by `keyword` or other aggregatable field values.
 
 ### 5.2. Histogram source
 
@@ -182,7 +182,7 @@ Dùng để nhóm theo giá trị keyword hoặc kiểu field phù hợp.
 }
 ```
 
-Với interval 500.000, giá được gom vào các khoảng số theo histogram. Key là giá trị bucket đã làm tròn theo interval.
+With an interval of 500,000, prices are grouped into numeric intervals. The key is the bucket value rounded to the interval.
 
 ### 5.3. Date histogram source
 
@@ -199,18 +199,18 @@ Với interval 500.000, giá được gom vào các khoảng số theo histogram
 }
 ```
 
-Dùng để nhóm ngày theo tháng lịch. Có thể cấu hình timezone, offset và format khi nghiệp vụ cần.
+Used to group dates by calendar month. Timezone, offset, and format can be configured when business logic requires.
 
-### 5.4. Calendar interval và fixed interval
+### 5.4. Calendar interval and fixed interval
 
-- `calendar_interval` tuân theo đơn vị lịch như day, week, month hoặc year.
-- `fixed_interval` dùng khoảng thời gian cố định như 24h hoặc 30d.
+- `calendar_interval` follows calendar units such as day, week, month, or year.
+- `fixed_interval` uses fixed durations such as `24h` or `30d`.
 
-Một tháng lịch không có độ dài cố định bằng 30 ngày. Báo cáo theo tháng thường phù hợp với calendar interval; phân tích theo khoảng thời gian cố định có thể phù hợp với fixed interval.
+A calendar month does not have a fixed length of 30 days. Monthly reports usually match `calendar_interval`; fixed-duration analysis may match `fixed_interval`.
 
 ### 5.5. Geotile grid source
 
-Nếu dữ liệu có field geo_point, composite source có thể kết hợp bucket địa lý với các chiều khác:
+If the data has a `geo_point` field, a composite source can combine geographic tiles with other dimensions:
 
 ```json
 {
@@ -223,13 +223,13 @@ Nếu dữ liệu có field geo_point, composite source có thể kết hợp bu
 }
 ```
 
-Nguồn này hữu ích cho phân tích vị trí theo tile. Precision cao tạo nhiều bucket hơn, vì vậy cần chọn theo độ chi tiết bản đồ.
+This source is useful for tile-based spatial analytics. Higher precision creates more buckets, so choose it according to map granularity.
 
-## 6. Chuẩn bị index lab
+## 6. Preparing the lab index
 
-Ta xây dựng báo cáo đơn hàng theo category và tháng. Mỗi document là một dòng dữ liệu đơn hàng.
+We will build an order report by category and month. Each document is an order record.
 
-Tạo index `orders-composite-lab`:
+Create the `orders-composite-lab` index:
 
 ```http
 PUT /orders-composite-lab
@@ -265,17 +265,17 @@ PUT /orders-composite-lab
 }
 ```
 
-Các field category, tenant, channel và status dùng keyword để giữ nguyên giá trị phân nhóm. Date dùng kiểu date, amount và quantity dùng kiểu số để tính metric.
+`category`, `tenant_id`, `sales_channel`, and `status` use `keyword` to keep grouping values intact. `order_date` uses `date`, while `amount` and `quantity` use numeric types for metrics.
 
-### 6.1. Vì sao dùng keyword cho field nhóm?
+### 6.1. Why use keyword for grouping fields?
 
-Field text được analyzer tách thành token. Nếu muốn nhóm theo nguyên giá trị như `audio`, `home-appliance` hoặc `online-store`, keyword thường là lựa chọn phù hợp.
+`text` fields are split into tokens by an analyzer. When grouping by intact values such as `audio`, `home-appliance`, or `online-store`, `keyword` is usually the right choice.
 
-Keyword và numeric có doc values mặc định trong cấu hình thông thường, hỗ trợ aggregation hiệu quả. Hãy kiểm tra mapping nếu field được tùy chỉnh.
+`keyword` and numeric fields have doc values enabled by default in standard configurations, supporting efficient aggregations. Check the mapping if fields are customized.
 
-### 6.2. Index dữ liệu mẫu
+### 6.2. Index sample data
 
-Dùng Bulk API với NDJSON:
+Use the Bulk API with NDJSON:
 
 ```http
 POST /orders-composite-lab/_bulk?refresh=wait_for
@@ -297,20 +297,20 @@ POST /orders-composite-lab/_bulk?refresh=wait_for
 {"order_id":"O-008","tenant_id":"tenant-a","category":"home","sales_channel":"online","status":"paid","order_date":"2026-03-25T16:45:00Z","amount":2800000,"quantity":1}
 ```
 
-Bulk API yêu cầu mỗi action và source là một dòng NDJSON. Kiểm tra response có item lỗi hay không trước khi phân tích.
+The Bulk API requires each action and source to be on its own NDJSON line. Check the response for failed items before running analytics.
 
-Xác minh:
+Verify:
 
 ```http
 GET /orders-composite-lab/_count
 GET /orders-composite-lab/_mapping
 ```
 
-Nếu chỉ có tám document mẫu và mọi thao tác ghi thành công, count dự kiến là 8.
+If only the eight sample documents exist and all writes succeeded, the expected count is 8.
 
-## 7. Composite aggregation cơ bản theo category
+## 7. Basic composite aggregation by category
 
-Bắt đầu với một chiều phân nhóm:
+Start with a single grouping dimension:
 
 ```http
 POST /orders-composite-lab/_search
@@ -341,17 +341,17 @@ POST /orders-composite-lab/_search
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `size: 0` ở cấp Search API không trả document hits.
-- `composite.size: 2` yêu cầu tối đa hai bucket trong trang.
-- `sources` khai báo cách tạo bucket.
-- `category` là tên source và cũng là tên key trong bucket.
-- Query chỉ lấy đơn hàng có status paid.
+- `size: 0` at the Search API level omits document hits.
+- `composite.size: 2` requests at most two buckets on this page.
+- `sources` declares how buckets are formed.
+- `category` is both the source name and the key name in each bucket.
+- The query selects only orders with `status: "paid"`.
 
-### 7.1. Đọc response
+### 7.1. Reading the response
 
-Response có thể chứa:
+The response may contain:
 
 ```json
 {
@@ -386,13 +386,13 @@ Response có thể chứa:
 }
 ```
 
-Đây là response minh họa theo dữ liệu lab. Query đã loại đơn pending nên chỉ các đơn paid được tính.
+This is an illustrative response based on the lab data. The query excluded the `pending` order so only `paid` orders are counted.
 
-`hits.total` là số document match query, còn `buckets` là trang bucket do composite aggregation trả về.
+`hits.total` is the number of documents matching the query, while `buckets` is the page of buckets returned by the composite aggregation.
 
-### 7.2. Lấy trang bucket tiếp theo
+### 7.2. Fetching the next page of buckets
 
-Trong request tiếp theo, dùng object `after_key` nhận được ở response trước trong thuộc tính `after`:
+In the next request, pass the `after_key` object from the previous response inside `after`:
 
 ```http
 POST /orders-composite-lab/_search
@@ -426,18 +426,18 @@ POST /orders-composite-lab/_search
 }
 ```
 
-Trong thực tế, hãy copy nguyên object `after_key` từ response. Không tự dựng cursor từ key cuối cùng trong mảng buckets.
+In practice, copy the exact `after_key` object from the response. Do not construct the cursor manually from the last key in `buckets`.
 
-### 7.3. Phân biệt after và after_key
+### 7.3. Distinguishing after and after_key
 
-- Request gửi `after` để nói bắt đầu sau composite key nào.
-- Response trả `after_key` để client dùng cho request kế tiếp.
+- The request sends `after` to indicate which composite key to start after.
+- The response returns `after_key` for the client to use in the next request.
 
-Tên hai thuộc tính khác nhau. Không gửi `after_key` ở vị trí của thuộc tính request.
+The two property names differ. Never send `after_key` in place of the request property.
 
-## 8. Composite aggregation nhiều chiều
+## 8. Multi-dimensional composite aggregation
 
-Báo cáo thực tế thường cần nhiều chiều. Ví dụ gom theo category và tháng:
+Real reports often need multiple dimensions. For example, grouping by `category` and month:
 
 ```http
 POST /orders-composite-lab/_search
@@ -478,7 +478,7 @@ POST /orders-composite-lab/_search
 }
 ```
 
-Mỗi bucket có key gồm hai thành phần:
+Each bucket key has two components:
 
 ```json
 {
@@ -490,11 +490,11 @@ Mỗi bucket có key gồm hai thành phần:
 }
 ```
 
-Các bucket được sắp xếp theo category trước, sau đó theo month. Nếu category có nhiều tháng, các bucket tháng của category đó nằm cạnh nhau theo thứ tự đã chọn.
+Buckets are ordered by `category` first, then by `month`. If a category spans multiple months, that category's monthly buckets appear adjacently in the configured order.
 
-### 8.1. Thêm source thứ ba
+### 8.1. Adding a third source
 
-Có thể thêm sales channel:
+You can add `sales_channel`:
 
 ```json
 {
@@ -507,48 +507,48 @@ Có thể thêm sales channel:
 }
 ```
 
-Composite key lúc này gồm category, month và sales_channel. Mỗi tổ hợp riêng tạo một bucket.
+The composite key now comprises `category`, `month`, and `sales_channel`. Each unique combination creates a bucket.
 
-### 8.2. Thứ tự source làm thay đổi thứ tự bucket
+### 8.2. Source order changes bucket order
 
-Hai cấu hình sau không tạo cùng thứ tự:
+These two configurations do not produce the same ordering:
 
-- category → month.
-- month → category.
+- `category` → `month`.
+- `month` → `category`.
 
-Nếu ứng dụng xử lý theo từng tháng trước, có thể đặt month làm source đầu tiên. Nếu muốn duyệt category rồi đến các tháng của category, đặt category trước.
+If the application processes month by month first, place `month` as the first source. If you want to scan a category followed by all months for that category, place `category` first.
 
-Không thay đổi thứ tự sources sau khi đã phát hành cursor cho client.
+Do not change source order after issuing a cursor to a client.
 
-## 9. after_key là cursor, không phải số trang
+## 9. after_key is a cursor, not a page number
 
-Composite aggregation không dùng page number. Nó dùng cursor dựa trên composite key.
+Composite aggregation does not use page numbers. It uses a cursor based on the composite key.
 
-- Trang 1 trả bucket đến một key nhất định.
-- Response trả `after_key`.
-- Trang 2 gửi `after` bằng object đó.
-- Trang 2 tiếp tục sau key trước theo thứ tự composite.
-- Quá trình lặp cho đến khi hết bucket.
+- Page 1 returns buckets up to a certain key.
+- The response returns `after_key`.
+- Page 2 sends `after` set to that object.
+- Page 2 continues after the previous key in composite order.
+- The process repeats until no buckets remain.
 
-### 9.1. Không tự lấy key cuối cùng làm after
+### 9.1. Do not grab the last bucket key manually as after
 
-`after_key` thường giống key của bucket cuối nhưng không được bảo đảm luôn như vậy. Vì vậy, luôn dùng chính object `after_key` do server trả về.
+`after_key` often matches the last bucket's key, though that is not always guaranteed. Always use the exact `after_key` object returned by the server.
 
-Không làm như sau:
+Do not do this:
 
 ```text
 after = buckets[buckets.length - 1].key
 ```
 
-Hãy làm:
+Do this instead:
 
 ```text
 after = response.aggregations.category_month.after_key
 ```
 
-### 9.2. Giữ nguyên toàn bộ cursor object
+### 9.2. Preserve the entire cursor object
 
-Với composite nhiều chiều, cursor cần đủ key của mọi source:
+With multi-dimensional composites, the cursor needs keys for every source:
 
 ```json
 {
@@ -558,25 +558,25 @@ Với composite nhiều chiều, cursor cần đủ key của mọi source:
 }
 ```
 
-Không bỏ một thuộc tính, đổi kiểu dữ liệu hoặc format ngày. Copy nguyên giá trị JSON do Elasticsearch trả về.
+Do not drop a property, change data types, or alter date formatting. Copy the exact JSON value returned by Elasticsearch.
 
-### 9.3. Cursor chỉ có ý nghĩa với cùng cấu hình aggregation
+### 9.3. A cursor is valid only with the same aggregation configuration
 
-Giữa các trang, giữ nguyên:
+Across pages, keep identical:
 
-- Query và filter.
-- Danh sách source.
-- Tên source và thứ tự source.
-- Field và kiểu source.
-- Order asc/desc.
-- Interval, timezone, offset và format.
-- Các thiết lập ảnh hưởng tập bucket.
+- Query and filters.
+- Source list.
+- Source names and source order.
+- Fields and source types.
+- `asc`/`desc` ordering.
+- Intervals, time zones, offsets, and formats.
+- Any settings affecting the bucket set.
 
-Nếu thay cấu hình, cursor cũ không còn đại diện cho cùng một thứ tự.
+Changing the configuration invalidates the ordering represented by the old cursor.
 
-## 10. Quy trình lặp qua tất cả bucket
+## 10. Loop pattern to iterate all buckets
 
-Một vòng lặp phía ứng dụng có thể làm như sau:
+An application-side loop can look like:
 
 ```text
 after = null
@@ -602,31 +602,31 @@ while true:
     after = response.aggregations.groups.after_key
 ```
 
-Đây là pseudocode, không phải cú pháp của một ngôn ngữ cụ thể.
+This is pseudocode, not syntax for a specific language.
 
-### 10.1. Không dựa vào page number
+### 10.1. Do not rely on page numbers
 
-Cursor pagination là tuần tự. Muốn đến trang thứ 20, ứng dụng cần đi qua cursor của các trang trước hoặc lưu cursor đã biết từ một phiên chạy trước còn hợp lệ.
+Cursor pagination is sequential. To reach page 20, the application must walk the cursors of preceding pages or resume from a valid cursor saved from an earlier run.
 
-Không thể tính after key bằng cách cộng số bucket vào page number.
+You cannot calculate an `after` key by adding a bucket count to a page number.
 
-### 10.2. Xử lý trang cuối
+### 10.2. Handling the last page
 
-Dừng khi trang trả về mảng buckets rỗng hoặc response không còn `after_key`. Nếu trang cuối vẫn có after key, request kế tiếp có thể trả mảng rỗng; điều này không phải lỗi.
+Stop when a page returns an empty `buckets` array or the response no longer includes `after_key`. If the final populated page still returns an `after_key`, the subsequent request may return an empty array; this is not an error.
 
-Không suy luận chỉ từ việc số bucket nhỏ hơn page size nếu ứng dụng cần tuân thủ chính xác hợp đồng cursor của phiên bản Elasticsearch đang dùng.
+Do not infer termination solely from `buckets.length < pageSize` if the application must follow the exact cursor contract of your Elasticsearch version.
 
-### 10.3. Lưu checkpoint cho batch job
+### 10.3. Saving checkpoints for batch jobs
 
-Nếu đang xuất báo cáo hoặc đồng bộ dữ liệu, lưu after key sau khi xử lý thành công một trang. Khi tiến trình bị dừng, có thể tiếp tục từ checkpoint nếu index view và cấu hình vẫn tương thích.
+When exporting reports or syncing data, persist `after_key` after successfully processing each page. If the job stops, it can resume from the checkpoint provided the index view and configuration remain compatible.
 
-Nếu yêu cầu snapshot consistency, lưu cả thông tin PIT và thời hạn; PIT đã hết hạn thì không thể giả định cursor cũ vẫn tiếp tục trên cùng snapshot.
+If snapshot consistency is required, also store the PIT information and its expiration; once a PIT expires, you cannot assume the old cursor continues over the same snapshot.
 
-## 11. Kết hợp metric sub-aggregations
+## 11. Combining metric sub-aggregations
 
-Composite aggregation có thể chứa metric aggregation bên trong mỗi bucket.
+Composite aggregations can contain metric aggregations inside each bucket.
 
-Ví dụ tính doanh thu, số lượng đơn và giá trị trung bình theo category và tháng:
+Example calculating revenue, order count, and average order value by category and month:
 
 ```http
 POST /orders-composite-lab/_search
@@ -689,23 +689,23 @@ POST /orders-composite-lab/_search
 }
 ```
 
-Mỗi bucket trả:
+Each bucket returns:
 
-- `doc_count`: số document trong bucket.
-- `revenue.value`: tổng amount.
-- `order_count.value`: số giá trị order_id được đếm.
-- `average_order_value.value`: amount trung bình.
-- `total_quantity.value`: tổng quantity.
+- `doc_count`: number of documents in the bucket.
+- `revenue.value`: sum of `amount`.
+- `order_count.value`: count of `order_id` values.
+- `average_order_value.value`: mean `amount`.
+- `total_quantity.value`: sum of `quantity`.
 
-### 11.1. Metric trong bucket không thay đổi cursor
+### 11.1. Metrics inside buckets do not alter the cursor
 
-Sub-aggregation chỉ tính thêm chỉ số cho từng bucket. Cursor vẫn dựa trên composite key từ các sources, không dựa vào revenue hay average.
+Sub-aggregations only calculate additional metrics for each bucket. The cursor still relies on the composite key from `sources`, not on revenue or averages.
 
-Vì vậy, composite pagination duyệt theo key chứ không tự sắp xếp toàn bộ bucket theo metric bên trong.
+Hence, composite pagination iterates by key rather than sorting all buckets by an internal metric.
 
-### 11.2. top_hits trong composite bucket
+### 11.2. top_hits inside a composite bucket
 
-Có thể thêm `top_hits` nếu cần lấy một vài document đại diện trong từng bucket:
+You can add `top_hits` to retrieve a few representative documents per bucket:
 
 ```json
 {
@@ -729,21 +729,21 @@ Có thể thêm `top_hits` nếu cần lấy một vài document đại diện t
 }
 ```
 
-Dùng giới hạn nhỏ. Nếu mỗi bucket lấy nhiều document, response có thể tăng nhanh khi page size lớn.
+Use a small limit. Fetching many documents per bucket causes responses to grow rapidly when page size is large.
 
-### 11.3. Pipeline aggregation cần cân nhắc riêng
+### 11.3. Pipeline aggregations require special care
 
-Composite aggregation được thiết kế để trả từng trang bucket. Các phép tính pipeline cần nhìn nhiều bucket hoặc toàn bộ tập bucket có thể không phù hợp với việc xử lý từng trang độc lập.
+Composite aggregation is designed to return buckets page by page. Pipeline calculations that need to inspect multiple buckets or the entire bucket set may not work properly across independent pages.
 
-Nếu cần xếp hạng tất cả bucket theo metric toàn cục, hãy cân nhắc terms aggregation theo metric khi tập bucket có giới hạn, hoặc đưa dữ liệu tổng hợp sang index báo cáo rồi truy vấn index đó.
+If you need to rank all buckets by a global metric, consider `terms` aggregation with metric ordering when bucket counts are bounded, or write aggregated output to a reporting index and query that index.
 
-Không giả định một pipeline chạy trên một trang composite đã nhìn thấy mọi bucket của toàn bộ tập dữ liệu.
+Never assume a pipeline running on one page of a `composite` response has visibility into every bucket across the full dataset.
 
-## 12. Filter query và phạm vi bucket
+## 12. Query filters and bucket scope
 
-Query ở cấp Search API xác định document nào được đưa vào aggregation.
+The Search API top-level query determines which documents enter aggregations.
 
-Ví dụ chỉ lấy đơn paid trong quý đầu năm 2026:
+Example selecting only `paid` orders in the first quarter of 2026:
 
 ```http
 POST /orders-composite-lab/_search
@@ -787,25 +787,25 @@ POST /orders-composite-lab/_search
 }
 ```
 
-Các bucket chỉ chứa document thỏa cả status và date range.
+Buckets contain only documents satisfying both `status` and `order_date` range.
 
-### 12.1. Filter aggregation và query filter
+### 12.1. Filter aggregation vs. query filter
 
-- Query filter giới hạn toàn bộ tập document mà search và aggregation nhìn thấy.
-- Filter aggregation tạo một phạm vi con riêng bên trong aggregation tree.
-- Composite aggregation tạo bucket trên phạm vi document mà nó nhận.
+- Query filters restrict the entire document set seen by both search and aggregations.
+- `filter` aggregations create a dedicated sub-scope inside the aggregation tree.
+- `composite` aggregations create buckets over the document scope they receive.
 
-Chọn vị trí filter theo phạm vi mong muốn. Nếu tất cả metric và bucket đều chỉ cần đơn paid, đặt filter ở query level thường rõ ràng.
+Place filters according to the desired scope. If all metrics and buckets need only `paid` orders, placing the filter at the query level is usually clearest.
 
-### 12.2. Tenant filter là điều kiện dữ liệu bắt buộc
+### 12.2. Tenant filters are mandatory data conditions
 
-Nếu báo cáo thuộc một tenant, tenant filter phải được tạo ở backend từ identity đã xác thực. Không để client tự chọn tenant ID tùy ý nếu có thể đọc dữ liệu tenant khác.
+If a report belongs to one tenant, the tenant filter must be built on the backend from an authenticated identity. Never let clients pass arbitrary tenant IDs if doing so could expose another tenant's data.
 
-Composite aggregation chỉ phân nhóm dữ liệu; nó không phải cơ chế authorization.
+Composite aggregation only groups data; it is not an authorization mechanism.
 
-## 13. Missing bucket và giá trị null
+## 13. Missing buckets and null values
 
-Mặc định, document thiếu giá trị ở một source thường không tạo bucket cho source đó. Nếu muốn đưa document thiếu field vào một nhóm riêng với key null, có thể bật `missing_bucket`.
+By default, documents missing a value for a source do not enter a bucket for that source. To place documents missing a field into a separate group with key `null`, enable `missing_bucket`:
 
 ```http
 POST /orders-composite-lab/_search
@@ -832,29 +832,29 @@ POST /orders-composite-lab/_search
 }
 ```
 
-Khi có document thiếu sales_channel, composite aggregation có thể tạo bucket với key null cho source đó.
+When documents lack `sales_channel`, composite aggregation can emit a bucket with key `null` for that source.
 
-### 13.1. Missing không giống chuỗi rỗng
+### 13.1. Missing is not the same as an empty string
 
-- Field không tồn tại hoặc không có indexed value: missing.
-- Field có giá trị chuỗi rỗng: giá trị keyword rỗng.
-- Field có chuỗi `unknown`: một giá trị bình thường.
+- Field absent or has no indexed value: missing.
+- Field holds an empty string: an empty `keyword` value.
+- Field holds `"unknown"`: a normal value.
 
-Không đồng nhất các trường hợp này nếu báo cáo cần phân biệt dữ liệu chưa được cung cấp với dữ liệu được gán nhãn rõ ràng.
+Do not conflate these cases if reporting needs to distinguish unprovided data from explicitly labeled values.
 
-### 13.2. Missing bucket trong cursor
+### 13.2. Missing buckets inside cursors
 
-Nếu composite key có source null, after key có thể chứa giá trị null cho source đó. Hãy giữ nguyên object cursor do Elasticsearch trả về; không xóa key null.
+If a composite key contains a `null` source, `after_key` may include a `null` value for that source. Preserve the exact cursor object returned by Elasticsearch; do not strip `null` keys.
 
-### 13.3. Chuẩn hóa missing lúc ingest
+### 13.3. Normalizing missing values at ingest
 
-Nếu nghiệp vụ cần một nhãn như `not_set`, có thể chuẩn hóa ở ứng dụng hoặc ingest pipeline. Chỉ làm vậy khi nhãn này không thể bị nhầm với giá trị hợp lệ do người dùng nhập.
+If the business requires a label such as `not_set`, you can normalize it in the application or an ingest pipeline. Only do this when that label cannot collide with valid user-supplied values.
 
-## 14. Multi-valued field và số lượng tổ hợp
+## 14. Multi-valued fields and combination counts
 
-Composite source thường được dùng với field đơn trị như category hoặc tenant. Nếu source field có nhiều giá trị trong một document, document có thể đóng góp vào nhiều bucket key.
+Composite sources are usually used with single-valued fields like `category` or `tenant_id`. If a source field holds multiple values in one document, that document can contribute to multiple bucket keys.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -863,25 +863,25 @@ Ví dụ:
 }
 ```
 
-Khi dùng hai field trên làm composite sources, một document có thể tạo ra các tổ hợp giá trị tương ứng. Số tổ hợp có thể tăng theo tích số lượng giá trị của các source.
+When using both fields as composite sources, one document can generate the corresponding value combinations. The number of combinations grows with the product of the value counts across sources.
 
-### 14.1. Cẩn thận với combinatorial expansion
+### 14.1. Beware of combinatorial expansion
 
-Nếu một document có 5 category và 4 channel, nó có thể đóng góp vào nhiều tổ hợp. Điều này làm tập bucket lớn hơn dự kiến và doc_count có thể phản ánh document trong nhiều bucket theo semantics multi-value.
+If a single document has 5 categories and 4 channels, it can contribute to many combinations. This expands the bucket set more than expected, and `doc_count` reflects documents appearing in multiple buckets per multi-value semantics.
 
-Trước khi tạo composite trên multi-valued fields:
+Before creating composites over multi-valued fields:
 
-- Xác minh field thực sự cần multi-value.
-- Định nghĩa rõ document có thể thuộc nhiều nhóm hay không.
-- Kiểm tra số lượng giá trị trung bình và cực đại.
-- Đánh giá số tổ hợp có thể phát sinh.
-- Cân nhắc tạo document quan hệ riêng nếu cần semantics khác.
+- Confirm the field truly needs to be multi-valued.
+- Clarify whether a document should belong to multiple groups.
+- Check average and maximum value counts per document.
+- Estimate how many combinations can arise.
+- Consider separate relational documents if different semantics are needed.
 
-## 15. Date histogram: timezone, offset và calendar
+## 15. Date histogram: time zones, offsets, and calendars
 
-Báo cáo tháng thường phải theo múi giờ nghiệp vụ. Một timestamp UTC có thể rơi vào ngày hoặc tháng khác khi nhìn theo timezone địa phương.
+Monthly reports usually follow a business time zone. A UTC timestamp can fall into a different day or month when viewed in local time.
 
-Ví dụ date_histogram theo múi giờ Việt Nam:
+Example `date_histogram` in Vietnam time:
 
 ```json
 {
@@ -897,21 +897,21 @@ Ví dụ date_histogram theo múi giờ Việt Nam:
 }
 ```
 
-### 15.1. Chọn timezone nhất quán
+### 15.1. Choose a consistent time zone
 
-Nếu báo cáo theo giờ Việt Nam, hãy đặt timezone rõ ràng thay vì phụ thuộc timezone mặc định của client. Dùng cùng cấu hình timezone trong mọi trang composite.
+If reporting uses Vietnam time, specify the time zone explicitly rather than relying on client defaults. Use the same time zone setting across all composite pages.
 
-### 15.2. Offset cho kỳ báo cáo đặc biệt
+### 15.2. Offsets for custom reporting periods
 
-Một số doanh nghiệp có kỳ kế toán không bắt đầu vào ngày đầu tháng. Date histogram hỗ trợ offset để dịch ranh giới bucket. Hãy xác định rõ kỳ báo cáo và kiểm tra kết quả tại các thời điểm sát ranh giới.
+Some businesses use accounting periods that do not start on the first of the month. `date_histogram` supports `offset` to shift bucket boundaries. Clarify reporting periods and test boundary timestamps carefully.
 
-### 15.3. Đổi timezone giữa các trang làm cursor mất ý nghĩa
+### 15.3. Changing time zones between pages invalidates the cursor
 
-Timezone và offset ảnh hưởng key bucket. Không thay đổi chúng khi đang tiếp tục cùng một after key.
+Time zones and offsets affect bucket keys. Never alter them while continuing with the same `after_key`.
 
-## 16. Phân trang với after_key: ví dụ nhiều chiều
+## 16. Paginating with after_key: multi-dimensional example
 
-Request trang đầu:
+First page request:
 
 ```http
 POST /orders-composite-lab/_search
@@ -978,7 +978,7 @@ POST /orders-composite-lab/_search
 }
 ```
 
-Response có thể trả về một trang hai bucket và `after_key`:
+The response may return a page of two buckets and `after_key`:
 
 ```json
 {
@@ -1021,7 +1021,7 @@ Response có thể trả về một trang hai bucket và `after_key`:
 }
 ```
 
-Dùng nguyên object after_key trong request trang kế tiếp:
+Pass the exact `after_key` object in the next page request:
 
 ```http
 POST /orders-composite-lab/_search
@@ -1092,25 +1092,25 @@ POST /orders-composite-lab/_search
 }
 ```
 
-Hai request giữ nguyên query, source và sub-aggregation; chỉ bổ sung `after` cho request sau. Trong ứng dụng, lấy object cursor từ response thực tế thay vì chép cứng ví dụ.
+Both requests keep the exact same query, sources, and sub-aggregations; only `after` is added to the second request. In real applications, read the cursor object from the actual response rather than hard-coding examples.
 
-## 17. Kết hợp Point In Time khi cần snapshot consistency
+## 17. Combining Point In Time when snapshot consistency is required
 
-Nếu index tiếp tục nhận document mới hoặc update trong lúc job phân trang, tập bucket có thể thay đổi giữa các request. Một bucket mới có thể xuất hiện trước cursor hoặc metric trong bucket đã xử lý có thể thay đổi.
+If the index continues receiving new documents or updates while a pagination job runs, the bucket set can shift between requests. New buckets might appear ahead of the cursor, or metrics in already-processed buckets might change.
 
-PIT giữ view ổn định của index trong thời gian xử lý. Composite aggregation có thể được gửi trong Search API request dùng PIT để các trang bucket nhìn cùng một snapshot.
+PIT maintains a consistent view of the index during processing. Composite aggregations can be sent inside Search API requests using PIT so all bucket pages inspect the same snapshot.
 
-### 17.1. Mở PIT
+### 17.1. Open a PIT
 
 ```http
 POST /orders-composite-lab/_pit?keep_alive=2m
 ```
 
-Lưu PIT ID trong response.
+Save the PIT ID from the response.
 
-### 17.2. Gửi composite aggregation qua PIT
+### 17.2. Send composite aggregation via PIT
 
-Khi dùng PIT, gửi request đến `/_search` và không chỉ định index trong path:
+When using PIT, send requests to `/_search` without specifying an index in the URL path:
 
 ```http
 POST /_search
@@ -1145,18 +1145,18 @@ POST /_search
 }
 ```
 
-### 17.3. Kết hợp PIT ID mới nhất và after_key
+### 17.3. Combining latest PIT ID and after_key
 
-Mỗi trang tiếp theo cần:
+Each subsequent page requires:
 
-- PIT ID mới nhất nếu response trả PIT ID mới.
-- after key mới nhất từ aggregation response.
-- Cùng query và composite sources.
-- keep_alive được gia hạn phù hợp.
+- The latest PIT ID if the response returns a new PIT ID.
+- The latest `after_key` from the aggregation response.
+- The same query and composite sources.
+- An appropriately renewed `keep_alive`.
 
-PIT giữ snapshot của document; after_key giữ vị trí trong thứ tự bucket. Hai giá trị có vai trò khác nhau và cần được lưu cùng nhau trong checkpoint.
+PIT preserves the document snapshot; `after_key` tracks position in the bucket order. Both values play distinct roles and should be saved together in checkpoints.
 
-### 17.4. Đóng PIT sau khi hoàn tất
+### 17.4. Close PIT when finished
 
 ```http
 DELETE /_pit
@@ -1165,56 +1165,56 @@ DELETE /_pit
 }
 ```
 
-Đóng PIT khi job hoàn tất hoặc bị hủy. Không giữ PIT lâu hơn cần thiết vì các segment cũ có thể phải tiếp tục tồn tại trong thời gian PIT còn mở.
+Close the PIT when the job completes or is canceled. Do not hold a PIT open longer than necessary because old segments may have to be retained while the PIT remains active.
 
-### 17.5. PIT hết hạn
+### 17.5. Expired PIT
 
-Nếu PIT hết hạn, không thể đảm bảo tiếp tục cùng snapshot chỉ bằng after_key cũ. Mở PIT mới có nghĩa là bắt đầu trên view mới; nếu cần kết quả chính xác cho một lần export, hãy khởi động lại job hoặc dùng checkpoint/dữ liệu staging được thiết kế riêng.
+If a PIT expires, you cannot guarantee continuing over the same snapshot using only the old `after_key`. Opening a new PIT starts on a new index view; if an export requires an exact point-in-time result, restart the job or use dedicated staging snapshots/data.
 
-## 18. Tính nhất quán khi không dùng PIT
+## 18. Consistency without PIT
 
-Nếu dữ liệu không thay đổi trong lúc phân trang, hoặc báo cáo chấp nhận số liệu gần realtime, có thể dùng composite aggregation mà không cần PIT.
+If data does not change during pagination, or the report tolerates near-real-time figures, composite aggregation can be used without PIT.
 
-Tuy nhiên, khi index thay đổi:
+However, when the index changes:
 
-- Document mới có thể tạo bucket mới.
-- Update có thể chuyển document từ bucket này sang bucket khác.
-- Delete có thể làm doc_count và metric giảm.
-- Giá trị metric của bucket đã xử lý có thể thay đổi.
-- Cursor có thể bỏ qua key mới được chèn trước vị trí hiện tại.
+- New documents can create new buckets.
+- Updates can move documents from one bucket to another.
+- Deletes can lower `doc_count` and metrics.
+- Metric values in already-processed buckets can change.
+- The cursor can miss newly inserted keys ahead of the current position.
 
-Composite cursor không tự tạo snapshot. Hãy quyết định rõ yêu cầu consistency của báo cáo.
+A composite cursor does not create a snapshot on its own. Explicitly decide the consistency requirement of the report.
 
-### 18.1. Chọn chiến lược theo use case
+### 18.1. Choosing a strategy by use case
 
-| Use case | Cách tiếp cận |
+| Use case | Approach |
 | --- | --- |
-| Dashboard gần realtime, chấp nhận số liệu thay đổi | Composite không PIT có thể đủ |
-| Export cần snapshot nhất quán | Composite + PIT |
-| Job rất dài vượt tuổi thọ PIT | Tạo snapshot/index báo cáo hoặc chia batch theo thời gian |
-| Tổng hợp định kỳ, dữ liệu đã đóng sổ | Chạy trên index dữ liệu bất biến hoặc PIT |
-| Đồng bộ tăng dần | Dùng watermark/version nghiệp vụ và checkpoint riêng |
+| Near-real-time dashboard tolerating shifting figures | Composite without PIT may suffice |
+| Export needing a consistent snapshot | Composite + PIT |
+| Very long job outliving PIT lifetime | Create a snapshot/reporting index or partition batches by time |
+| Periodic aggregation over closed books | Run over an immutable index or PIT |
+| Incremental sync | Use business watermarks/versions and dedicated checkpoints |
 
-PIT có keep_alive hữu hạn và giữ tài nguyên. Với job kéo dài hàng giờ, không nên mặc định giữ một PIT lâu như vậy mà chưa đánh giá tác động cluster.
+PIT has a finite `keep_alive` and consumes resources. For jobs lasting hours, never keep a PIT open that long by default without assessing cluster impact.
 
-## 19. Hiệu năng và page size
+## 19. Performance and page size
 
-Composite aggregation được thiết kế để duyệt bucket theo trang, nhưng mỗi trang vẫn tiêu thụ CPU, memory và network.
+Composite aggregation is designed to scan buckets page by page, yet each page still consumes CPU, memory, and network bandwidth.
 
-### 19.1. Chọn composite size
+### 19.1. Choosing composite size
 
-`composite.size` là số bucket tối đa trong một response, không phải số document và không phải top-level hit size.
+`composite.size` is the maximum number of buckets in a single response, not the number of documents and not top-level search `size`.
 
-- Page size nhỏ: response nhẹ hơn, nhiều request hơn.
-- Page size lớn: ít round trip hơn, response lớn hơn và có thể tăng áp lực bộ nhớ.
-- Có sub-aggregations: mỗi bucket mang thêm metric, làm response lớn hơn.
-- Có top hits: payload và công việc fetch có thể tăng đáng kể.
+- Small page size: lighter responses, more requests.
+- Large page size: fewer round trips, larger responses and higher memory pressure.
+- With sub-aggregations: each bucket carries extra metrics, enlarging the response.
+- With `top_hits`: payload and fetch work can grow significantly.
 
-Hãy benchmark page size theo kích thước bucket và sub-aggregation thực tế.
+Benchmark page sizes with realistic bucket widths and sub-aggregations.
 
-### 19.2. Dùng track_total_hits false nếu không cần đếm hits
+### 19.2. Set track_total_hits false when hit counts are unneeded
 
-Với aggregation-only request, thường đặt:
+For aggregation-only requests, commonly set:
 
 ```json
 {
@@ -1223,19 +1223,19 @@ Với aggregation-only request, thường đặt:
 }
 ```
 
-Nếu không cần tổng số document match, tắt đếm chính xác có thể giảm công việc. Composite bucket pagination không cần total hits để tiếp tục.
+If total matching document counts are unneeded, disabling exact hit counting saves work. Composite bucket pagination does not require total hits to advance.
 
-### 19.3. Ưu tiên field có doc values
+### 19.3. Prefer fields with doc values
 
-Các source fields thường nên là keyword, numeric hoặc date có doc values. Tránh dùng script source nếu có thể biểu diễn cùng giá trị bằng field đã index.
+Source fields should typically be `keyword`, numeric, or `date` fields with doc values. Avoid script sources when the same value can be represented by an indexed field.
 
-Nếu phải dùng runtime field hoặc script, đo chi phí trên dữ liệu đại diện và kiểm soát độ phức tạp.
+If runtime fields or scripts are unavoidable, measure cost on representative data and bound complexity.
 
-### 19.4. Index sorting có thể tối ưu composite
+### 19.4. Index sorting can optimize composite
 
-Nếu index sort được cấu hình theo cùng thứ tự field và chiều sort với các composite sources, Elasticsearch có thể tận dụng thứ tự index để giảm công việc duyệt bucket trong một số trường hợp.
+If index sorting is configured in the same field order and sort direction as the composite sources, Elasticsearch can leverage index order to reduce bucket-scanning work in certain scenarios.
 
-Ví dụ tạo index được sort theo category và tenant:
+Example creating an index sorted by `category` and `tenant_id`:
 
 ```http
 PUT /events-composite-sorted
@@ -1268,7 +1268,7 @@ PUT /events-composite-sorted
 }
 ```
 
-Composite sources tương ứng:
+Matching composite sources:
 
 ```json
 {
@@ -1293,32 +1293,32 @@ Composite sources tương ứng:
 }
 ```
 
-Để tối ưu có hiệu lực, thứ tự và chiều sort phải tương thích với index sort. Khả năng tận dụng còn phụ thuộc phiên bản và cấu trúc aggregation.
+For the optimization to apply, source order and sort direction must be compatible with the index sort. Applicability also depends on version and aggregation structure.
 
-### 19.5. Đánh đổi của index sorting
+### 19.5. Trade-offs of index sorting
 
-Index sorting phải được cấu hình khi tạo index; không thể tùy ý bật cho index đã có dữ liệu như một thay đổi runtime đơn giản.
+Index sorting must be configured when creating the index; it cannot simply be toggled on at runtime for an existing populated index.
 
-Nó có thể tăng chi phí ingest và merge vì document cần được sắp xếp khi tạo segment. Chỉ dùng khi workload query/aggregation đủ thường xuyên để bù chi phí ghi.
+It can increase ingest and merge costs because documents must be sorted when writing segments. Use it only when query/aggregation workloads are frequent enough to justify write overhead.
 
-### 19.6. Tránh sub-aggregation quá nặng
+### 19.6. Avoid overly heavy sub-aggregations
 
-Metric đơn giản như sum, avg, min, max và value_count thường dễ dự đoán hơn. Sub-aggregation phức tạp hoặc top_hits lớn có thể khiến từng trang bucket nặng.
+Simple metrics such as `sum`, `avg`, `min`, `max`, and `value_count` are more predictable. Complex sub-aggregations or large `top_hits` can make each bucket page heavy.
 
-Tối ưu bằng cách:
+Optimize by:
 
-- Chỉ tính metric cần thiết.
-- Giới hạn top_hits size.
-- Dùng query filter để thu hẹp document.
-- Giữ page size vừa đủ.
-- Đo latency và response bytes.
-- Tránh script không cần thiết.
+- Computing only needed metrics.
+- Bounding `top_hits` size.
+- Using query filters to narrow documents.
+- Keeping page size moderate.
+- Measuring latency and response bytes.
+- Avoiding unnecessary scripts.
 
-## 20. Composite không phải top-N theo metric
+## 20. Composite is not top-N by metric
 
-Composite aggregation sắp xếp bucket theo composite key. Nó không tự sắp xếp toàn bộ bucket theo tổng doanh thu để trả top N toàn cục.
+Composite aggregation sorts buckets by composite key. It does not sort all buckets globally by total revenue to return a global top N.
 
-Nếu muốn 10 category có doanh thu cao nhất, có thể dùng terms aggregation với metric ordering khi số bucket và chi phí phù hợp:
+If you want the top 10 categories by revenue, use `terms` aggregation with metric ordering when bucket counts and costs permit:
 
 ```http
 POST /orders-composite-lab/_search
@@ -1345,61 +1345,61 @@ POST /orders-composite-lab/_search
 }
 ```
 
-Với dữ liệu phân tán, ordering terms theo sub-aggregation có thể có chi phí và giới hạn chính xác riêng. Cần benchmark và kiểm tra distributed bucket selection.
+On distributed data, ordering `terms` by a sub-aggregation carries specific cost and accuracy trade-offs. Benchmark and check distributed bucket selection.
 
-Nếu cần tất cả category rồi sắp xếp toàn cục theo metric, một hướng khác là chạy composite để tạo bảng tổng hợp ở hệ thống ứng dụng hoặc index báo cáo, sau đó sort trên dữ liệu tổng hợp đó.
+If you need all categories sorted globally by a metric, another approach is running `composite` to build a summary table in the application or a reporting index, then sorting over that aggregated summary.
 
-### 20.1. Chọn công cụ theo thứ tự mong muốn
+### 20.1. Choosing the right tool for the desired ordering
 
-- Muốn top bucket theo count: terms order by _count.
-- Muốn top bucket theo metric: terms metric ordering khi phù hợp.
-- Muốn duyệt mọi key theo thứ tự xác định: composite.
-- Muốn đếm gần đúng key duy nhất: cardinality.
-- Muốn xử lý bucket theo batch: composite after_key.
+- Want top buckets by count: `terms` ordered by `_count`.
+- Want top buckets by metric: `terms` metric ordering when suitable.
+- Want to scan all keys in deterministic order: `composite`.
+- Want an approximate count of unique keys: `cardinality`.
+- Want to process buckets in batches: `composite` `after_key`.
 
-## 21. Xử lý lỗi và checkpoint
+## 21. Error handling and checkpoints
 
-Một batch job nên chỉ cập nhật checkpoint sau khi trang đã được xử lý thành công.
+A batch job should advance its checkpoint only after a page has been processed successfully.
 
-### 21.1. Không cập nhật after_key khi request thất bại
+### 21.1. Do not update after_key when a request fails
 
-Nếu request timeout, shard failure hoặc response bị lỗi, không advance cursor. Giữ after key cuối cùng đã xử lý thành công để retry.
+If a request times out, encounters shard failures, or errors out, do not advance the cursor. Retain the last successfully processed `after_key` for retry.
 
 ### 21.2. Partial results
 
-Nếu báo cáo cần đầy đủ, có thể đặt `allow_partial_search_results=false` cho Search API request. Khi shard không phục vụ được, request sẽ trả lỗi thay vì âm thầm xử lý một tập bucket thiếu.
+If a report requires completeness, set `allow_partial_search_results=false` on the Search API request. When a shard is unavailable, the request fails loudly instead of silently processing an incomplete bucket set.
 
-Ngay cả khi cho phép partial results, hãy kiểm tra `_shards.failed` và `timed_out` trước khi ghi checkpoint.
+Even when partial results are permitted, check `_shards.failed` and `timed_out` before committing a checkpoint.
 
-### 21.3. Xử lý lỗi khi ghi kết quả downstream
+### 21.3. Handling downstream write failures
 
-Nếu trang bucket đã đọc thành công nhưng ghi vào database hoặc file thất bại, retry có thể xử lý lại cùng trang. Vì vậy, downstream nên idempotent, ví dụ upsert theo composite key thay vì append không kiểm soát.
+If a bucket page was read successfully but writing to a database or file fails, a retry may re-process the same page. Downstream writes should therefore be idempotent—such as upserting by composite key rather than blindly appending.
 
-Một khóa tổng hợp có thể tạo từ category + month + tenant. Dùng khóa đó để tránh ghi trùng khi retry.
+A composite key can be built from `category + month + tenant`. Use that key to prevent duplicate writes on retries.
 
-### 21.4. Lưu checkpoint
+### 21.4. Persisting checkpoints
 
-Một checkpoint có thể gồm:
+A checkpoint can include:
 
-- Index hoặc alias.
+- Index or alias name.
 - Query/filter version.
 - Composite source definition/version.
-- after_key mới nhất đã xử lý.
-- PIT ID và thời hạn nếu có PIT.
-- Thời điểm bắt đầu job.
-- Số trang và trạng thái xử lý.
-- Phiên bản schema dữ liệu tổng hợp.
+- Latest processed `after_key`.
+- PIT ID and expiration if using PIT.
+- Job start timestamp.
+- Page number and processing status.
+- Aggregated data schema version.
 
-Không lưu after_key đơn lẻ nếu không lưu cấu hình aggregation tương ứng.
+Never store `after_key` alone without storing the corresponding aggregation configuration.
 
-## 22. Tích hợp Java và Spring Data Elasticsearch
+## 22. Java and Spring Data Elasticsearch integration
 
-Elasticsearch Java API Client có thể tạo composite aggregation bằng builder. Kiểu class và tên method thay đổi theo phiên bản thư viện, vì vậy ví dụ dưới đây mô tả cấu trúc.
+The Elasticsearch Java API Client can construct composite aggregations via builders. Class names and methods vary by library version, so the example below illustrates structure.
 
-Mã giả:
+Pseudocode:
 
 ```java
-// Pseudocode: builder cụ thể phụ thuộc phiên bản Java API Client.
+// Pseudocode: exact builders depend on the Java API Client version.
 Map<String, JsonData> after = null;
 
 while (true) {
@@ -1438,201 +1438,201 @@ while (true) {
 }
 ```
 
-Đây là pseudocode, không phải đoạn mã bảo đảm biên dịch nguyên trạng. Tên type và API đọc bucket/after key phụ thuộc phiên bản client.
+This is pseudocode, not code guaranteed to compile verbatim. Type names and APIs for reading buckets/`after_key` depend on client version.
 
-### 22.1. Lưu after_key theo kiểu JSON
+### 22.1. Storing after_key with JSON types intact
 
-Composite key có thể chứa:
+A composite key can contain:
 
-- String.
-- Number.
-- Date value được biểu diễn theo format hoặc epoch.
-- Null khi dùng missing bucket.
+- Strings.
+- Numbers.
+- Date values represented as formatted strings or epoch millis.
+- `null` when using `missing_bucket`.
 
-Không ép tất cả giá trị thành string. Hãy giữ kiểu JSON và serialize/deserialize theo schema source.
+Do not coerce every value to a string. Preserve JSON types and serialize/deserialize according to the source schema.
 
 ### 22.2. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp abstraction như NativeQuery và ElasticsearchOperations để xây Search API request. Composite aggregation và after key có thể cần native aggregation builder hoặc API client trực tiếp tùy phiên bản.
+Spring Data Elasticsearch provides abstractions such as `NativeQuery` and `ElasticsearchOperations` to construct Search API requests. Composite aggregations and `after_key` handling may require native aggregation builders or the direct API client depending on version.
 
-Khi tích hợp:
+When integrating:
 
-- Kiểm tra phiên bản Spring Data và Elasticsearch Java API Client.
-- Xác định cách lấy aggregation response và after key.
-- Không dựa vào tên method của phiên bản khác.
-- Lưu cursor có kiểu dữ liệu chính xác.
-- Giữ query/sources ổn định giữa các trang.
-- Đặt tenant filter ở backend.
-- Dùng idempotent processing cho batch output.
+- Check your Spring Data and Elasticsearch Java API Client versions.
+- Verify how aggregation responses and `after_key` are extracted.
+- Do not rely on method names from other versions.
+- Persist cursors with accurate data types.
+- Keep queries and sources fixed across pages.
+- Enforce tenant filters on the backend.
+- Use idempotent processing for batch outputs.
 
-Nếu abstraction không cung cấp đầy đủ after key, có thể gọi Java API Client trực tiếp cho luồng composite pagination và giữ các phần mapping/entity ở Spring Data.
+If the abstraction does not cleanly expose `after_key`, call the Java API Client directly for the composite pagination flow while keeping entity/mapping concerns in Spring Data.
 
-## 23. Bài lab tổng hợp
+## 23. Comprehensive lab
 
-Lab dùng index `orders-composite-lab` đã tạo ở mục 6.
+This lab uses the `orders-composite-lab` index created in Section 6.
 
-### Bài A — Gom category và month
+### Task A — Group by category and month
 
-Chạy composite với hai source category và month, page size 2. Ghi lại bucket key và doc_count.
+Run a composite aggregation with `category` and `month` sources, page size 2. Record bucket keys and `doc_count`.
 
-### Bài B — Tiếp tục bằng after_key
+### Task B — Continue with after_key
 
-Lấy `after_key` từ response đầu và gửi trong `after` của request tiếp theo. Xác minh không có bucket trùng giữa các trang.
+Take `after_key` from the first response and pass it in `after` of the next request. Verify there are no duplicate buckets across pages.
 
-### Bài C — Thay đổi thứ tự source
+### Task C — Change source order
 
-Thử month trước category. So sánh thứ tự bucket. Giải thích vì sao after key cũ không dùng được với thứ tự source mới.
+Try `month` before `category`. Compare bucket ordering. Explain why an old `after_key` cannot be reused with the new source order.
 
-### Bài D — Thêm metric
+### Task D — Add metrics
 
-Thêm sum amount, avg amount và sum quantity trong từng bucket. Xác minh metric được tính theo document thuộc bucket.
+Add `sum` of `amount`, `avg` of `amount`, and `sum` of `quantity` inside each bucket. Verify metrics are calculated over documents belonging to each bucket.
 
-### Bài E — Thêm sales_channel
+### Task E — Add sales_channel
 
-Thêm source thứ ba. Đếm số tổ hợp và kiểm tra page size có phù hợp không.
+Add a third source. Count the resulting combinations and check whether the page size remains suitable.
 
-### Bài F — Missing bucket
+### Task F — Missing bucket
 
-Tạo một document thiếu sales_channel trong index lab mới hoặc cập nhật dữ liệu mẫu phù hợp. Bật missing_bucket và xác minh bucket null.
+Create a document missing `sales_channel` in a new lab index or update sample data appropriately. Enable `missing_bucket` and verify the `null` bucket.
 
-### Bài G — So sánh terms và composite
+### Task G — Compare terms and composite
 
-Chạy terms aggregation top categories theo count và composite aggregation duyệt category theo key. Ghi lại khác biệt mục tiêu và response.
+Run a `terms` aggregation for top categories by count and a `composite` aggregation scanning categories by key. Document differences in intent and response.
 
-### Bài H — Kết hợp PIT
+### Task H — Combine with PIT
 
-Mở PIT, chạy composite trang đầu, lấy after_key, tiếp tục trang sau bằng PIT ID mới nhất. Trong lúc đó index thêm một document mới. Xác minh document mới không xuất hiện trong snapshot PIT cũ nhưng có thể xuất hiện khi mở PIT mới.
+Open a PIT, run the first composite page, read `after_key`, and fetch the next page using the latest PIT ID. Meanwhile, index a new document. Verify the new document does not appear in the old PIT snapshot, though it appears when opening a new PIT.
 
-### Bài I — Kiểm tra checkpoint
+### Task I — Test checkpointing
 
-Giả lập downstream xử lý lỗi sau một trang. Retry cùng after key đã xác nhận và bảo đảm kết quả ghi không bị nhân đôi.
+Simulate a downstream write failure after one page. Retry with the last confirmed `after_key` and ensure written records are not duplicated.
 
-### Bài J — Ghi kết quả
+### Task J — Record results
 
-| Trang | Bucket count | after_key | Số document đã xử lý | Trạng thái |
+| Page | Bucket count | `after_key` | Documents processed | Status |
 | --- | ---: | --- | ---: | --- |
 | 1 | … | … | … | … |
 | 2 | … | … | … | … |
 | 3 | … | … | … | … |
 
-Ghi response thực tế từ cluster. Không tự đoán after key hoặc doc_count.
+Record actual responses from your cluster. Do not guess `after_key` or `doc_count`.
 
-## 24. Những lỗi thường gặp
+## 24. Common mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Dùng after_key trong request | Nhầm tên thuộc tính response/request | Gửi bằng after |
-| Tự lấy key cuối bucket làm cursor | after_key không được bảo đảm luôn giống key cuối | Dùng nguyên after_key server trả |
-| Thay source giữa các trang | Cursor không còn cùng thứ tự | Giữ nguyên source definitions |
-| Nghĩ composite size là số document | Nhầm bucket page size với hits size | Hiểu composite.size là số bucket |
-| Dùng terms để lấy mọi bucket | Terms hướng tới top buckets và bị giới hạn | Dùng composite khi cần duyệt tuần tự |
-| Dùng composite để tìm top bucket theo revenue | Composite sắp theo key | Cân nhắc terms metric ordering hoặc index báo cáo |
-| Bỏ qua giá trị null trong cursor | Missing bucket có thể tạo key null | Giữ nguyên toàn bộ after_key |
-| Ép date key thành kiểu khác | Cursor không còn khớp giá trị server | Sao chép nguyên kiểu JSON |
-| Dùng multi-valued fields không kiểm tra | Số tổ hợp bucket tăng mạnh | Chuẩn hóa dữ liệu hoặc đánh giá cardinality |
-| Không dùng PIT khi cần snapshot | Bucket có thể thay đổi giữa trang | Kết hợp PIT hoặc chạy trên dữ liệu bất biến |
-| Cập nhật checkpoint khi partial result | Job bỏ qua bucket chưa được trả | Chỉ commit checkpoint sau trang hoàn chỉnh |
-| Retry downstream gây ghi trùng | Xử lý batch không idempotent | Upsert theo composite key |
-| Page size quá lớn | Response nặng và tăng áp lực tài nguyên | Benchmark và điều chỉnh page size |
-| Sub-aggregation quá nặng | Mỗi bucket tốn thêm CPU/memory | Chỉ tính metric cần thiết |
-| Bỏ qua index sort | Không tận dụng được tối ưu có thể có | Căn chỉnh index sort và source order khi phù hợp |
+| Passing `after_key` in the request | Confusing response vs. request property names | Send using `after` |
+| Using last bucket's key as cursor | `after_key` is not guaranteed to equal last key | Use the exact `after_key` returned by the server |
+| Changing sources between pages | Cursor no longer matches ordering | Keep source definitions identical |
+| Thinking `composite.size` is document count | Confusing bucket page size with hits size | Remember `composite.size` is bucket count |
+| Using `terms` to fetch all buckets | `terms` targets top buckets and has limits | Use `composite` for sequential scans |
+| Using `composite` for top buckets by revenue | Composite sorts by key | Consider `terms` metric ordering or a reporting index |
+| Stripping `null` values from cursor | `missing_bucket` can produce `null` keys | Keep the entire `after_key` intact |
+| Coercing date keys to another type | Cursor no longer matches server representation | Copy JSON types verbatim |
+| Using multi-valued fields unchecked | Combination counts grow sharply | Normalize data or evaluate cardinality |
+| Omitting PIT when snapshot is needed | Buckets can shift between pages | Combine with PIT or run on immutable data |
+| Advancing checkpoint on partial results | Job skips unreturned buckets | Commit checkpoints only after complete pages |
+| Downstream retries cause duplicates | Batch processing is not idempotent | Upsert by composite key |
+| Page size too large | Heavy responses and resource pressure | Benchmark and tune page size |
+| Overly heavy sub-aggregations | Each bucket adds CPU/memory cost | Compute only required metrics |
+| Ignoring index sort | Misses potential optimization | Align index sort and source order when appropriate |
 
-## 25. Checklist triển khai production
+## 25. Production deployment checklist
 
-- [ ] Xác định rõ các chiều dữ liệu cần tạo bucket.
-- [ ] Chọn field có mapping phù hợp và doc values.
-- [ ] Đặt tên source ổn định, dễ hiểu.
-- [ ] Chọn thứ tự source và asc/desc có chủ đích.
-- [ ] Đặt composite size phù hợp với payload.
-- [ ] Gửi after bằng nguyên after_key response.
-- [ ] Không tự suy cursor từ bucket cuối.
-- [ ] Giữ query, filter, source và interval ổn định giữa các trang.
-- [ ] Xử lý missing bucket và multi-valued fields.
-- [ ] Dùng PIT khi cần snapshot consistency.
-- [ ] Lưu PIT ID và after key trong checkpoint nếu cần.
-- [ ] Chỉ advance checkpoint sau trang thành công.
-- [ ] Làm downstream idempotent.
-- [ ] Đóng PIT khi hoàn tất.
-- [ ] Đo latency, CPU, heap và response size.
-- [ ] Cân nhắc index sorting nếu workload phù hợp.
-- [ ] Dùng terms nếu cần top buckets theo count/metric, composite nếu cần duyệt bucket theo key.
-- [ ] Đặt authorization và tenant filter ở backend.
+- [ ] Clearly identified the data dimensions for bucketing.
+- [ ] Selected fields with suitable mappings and doc values.
+- [ ] Named sources stably and clearly.
+- [ ] Chose source order and `asc`/`desc` intentionally.
+- [ ] Set `composite.size` appropriate for payload size.
+- [ ] Pass `after` using the exact response `after_key`.
+- [ ] Never infer cursors from the last bucket.
+- [ ] Keep query, filters, sources, and intervals constant across pages.
+- [ ] Handle `missing_bucket` and multi-valued fields.
+- [ ] Use PIT when snapshot consistency is required.
+- [ ] Save PIT ID and `after_key` in checkpoints if needed.
+- [ ] Advance checkpoints only after successful pages.
+- [ ] Make downstream writes idempotent.
+- [ ] Close PIT when finished.
+- [ ] Measure latency, CPU, heap, and response size.
+- [ ] Consider index sorting when workloads warrant it.
+- [ ] Use `terms` for top buckets by count/metric and `composite` for key-ordered bucket scans.
+- [ ] Enforce authorization and tenant filters on the backend.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-check questions
 
-1. Composite aggregation giải quyết vấn đề gì so với terms aggregation?
-2. Composite bucket key được tạo từ nhiều source như thế nào?
-3. Composite size khác top-level Search API size ra sao?
-4. Request dùng thuộc tính after hay after_key?
-5. Vì sao phải dùng after_key server trả về thay vì tự lấy key cuối?
-6. Thứ tự source ảnh hưởng thứ tự bucket như thế nào?
-7. Terms source khác histogram source ra sao?
-8. Calendar interval khác fixed interval ở điểm nào?
-9. missing_bucket có tác dụng gì?
-10. Một document có multi-valued fields có thể tạo nhiều tổ hợp bucket không?
-11. Sub-aggregation có thay đổi after key không?
-12. Vì sao composite không tự sắp xếp bucket theo tổng doanh thu?
-13. Khi nào nên dùng terms aggregation thay composite?
-14. Khi nào cardinality phù hợp hơn composite?
-15. PIT giúp gì khi phân trang bucket?
-16. Điều gì xảy ra nếu PIT hết hạn giữa batch job?
-17. Vì sao phải giữ nguyên query và source definitions giữa các trang?
-18. Index sorting có thể giúp composite aggregation như thế nào?
-19. Vì sao cần checkpoint và idempotent processing?
-20. Những metric nào cần đo khi chọn composite page size?
+1. What problem does composite aggregation solve compared to `terms` aggregation?
+2. How is a composite bucket key constructed from multiple sources?
+3. How does `composite.size` differ from top-level Search API `size`?
+4. Does the request use `after` or `after_key`?
+5. Why should you use the server-returned `after_key` instead of grabbing the last key yourself?
+6. How does source order affect bucket order?
+7. How does a `terms` source differ from a `histogram` source?
+8. How does `calendar_interval` differ from `fixed_interval`?
+9. What does `missing_bucket` do?
+10. Can a document with multi-valued fields generate multiple bucket combinations?
+11. Do sub-aggregations change `after_key`?
+12. Why doesn't composite automatically sort buckets by total revenue?
+13. When should `terms` aggregation be used instead of `composite`?
+14. When is `cardinality` more suitable than `composite`?
+15. How does PIT help when paginating buckets?
+16. What happens if a PIT expires mid-batch job?
+17. Why must query and source definitions stay constant across pages?
+18. How can index sorting help composite aggregation?
+19. Why are checkpoints and idempotent processing needed?
+20. Which metrics should be measured when choosing a composite page size?
 
-**Ghi nhớ:** Composite aggregation tạo bucket từ một hoặc nhiều source và duyệt chúng theo từng trang bằng cursor. Response trả `after_key`; request tiếp theo gửi object đó trong `after`. Luôn dùng đúng after_key do Elasticsearch trả, giữ nguyên query và source definitions, đồng thời kết hợp PIT nếu cần snapshot consistency. Composite phù hợp để duyệt nhiều bucket theo key; terms phù hợp hơn cho top buckets theo count hoặc metric. Hãy giới hạn page size, kiểm soát sub-aggregations và lưu checkpoint sau mỗi trang được xử lý thành công.
-# Composite aggregation và phân trang tập bucket bằng after_key
+**Takeaway:** Composite aggregation builds buckets from one or more sources and iterates through them page by page via a cursor. Responses return `after_key`; subsequent requests pass that object in `after`. Always use the exact `after_key` returned by Elasticsearch, keep query and source definitions constant, and combine with PIT when snapshot consistency is required. Composite fits scanning many buckets by key; `terms` fits top buckets by count or metric. Bound page size, control sub-aggregations, and persist checkpoints after each successfully processed page.
+# Composite Aggregation and Bucket Set Pagination with after_key
 
-## 1. Vì sao cần composite aggregation?
+## 1. Why is composite aggregation needed?
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, Elasticsearch hỗ trợ lập chỉ mục document, tìm kiếm toàn văn, Query DSL, relevance scoring, aggregation, vector search và tích hợp Java hoặc Spring Data Elasticsearch. Các aggregation như `terms` rất hữu ích để lấy những nhóm phổ biến nhất. Nhưng một báo cáo có thể cần duyệt **toàn bộ tổ hợp bucket** của nhiều chiều dữ liệu, ví dụ:
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, Elasticsearch supports document indexing, full-text search, Query DSL, relevance scoring, aggregations, vector search, and Java or Spring Data Elasticsearch integration. Aggregations such as `terms` are very useful for retrieving the most popular groups. However, a report may need to traverse **all bucket combinations** across multiple dimensions, such as:
 
-- Doanh thu theo từng khu vực và danh mục.
-- Số đơn theo từng ngày và cửa hàng.
-- Số sự kiện theo tháng, loại sự kiện và ứng dụng.
-- Số thiết bị theo khu vực địa lý và loại thiết bị.
+- Revenue by region and category.
+- Order counts by day and store.
+- Event counts by month, event type, and application.
+- Device counts by geographic region and device type.
 
-Nếu có hàng nghìn hoặc hàng triệu tổ hợp, yêu cầu tất cả bucket trong một response có thể tạo áp lực lớn lên heap, mạng và coordinating node. `composite` aggregation giải quyết bài toán này bằng cách tạo bucket từ nhiều value source và cho phép lấy chúng theo từng trang.
+If there are thousands or millions of combinations, requesting every bucket in a single response can place heavy pressure on heap, network, and coordinating nodes. The `composite` aggregation solves this by creating buckets from multiple value sources and letting you retrieve them page by page.
 
-Khác với `terms` thường trả về một nhóm top bucket theo document count, composite được thiết kế để **phân trang qua tập bucket theo khóa tổng hợp**. Cursor phân trang được trả về trong trường `after_key`.
+Unlike `terms`, which typically returns a set of top buckets by document count, `composite` is designed to **paginate through a bucket set by composite key**. The pagination cursor is returned in the `after_key` field.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích composite bucket và value source.
-2. Kết hợp nhiều nguồn như `terms`, `histogram`, `date_histogram` và `geotile_grid`.
-3. Hiểu thứ tự nguồn và cách composite key được sắp xếp.
-4. Phân trang bằng `after` và `after_key` mà không bỏ sót hoặc lặp bucket do tự tạo cursor sai.
-5. Dùng `missing_bucket` và `missing_order` cho document thiếu giá trị.
-6. Kết hợp metric sub-aggregation với từng composite bucket.
-7. Phân biệt composite với `terms`, `multi_terms` và phân trang document bằng `search_after`.
-8. Đánh giá chi phí, index sorting và những giới hạn của composite aggregation.
+1. Explain composite buckets and value sources.
+2. Combine multiple sources such as `terms`, `histogram`, `date_histogram`, and `geotile_grid`.
+3. Understand source ordering and how composite keys are sorted.
+4. Paginate with `after` and `after_key` without skipping or duplicating buckets due to incorrect manual cursor construction.
+5. Use `missing_bucket` and `missing_order` for documents with missing values.
+6. Combine metric sub-aggregations with each composite bucket.
+7. Distinguish `composite` from `terms`, `multi_terms`, and document pagination via `search_after`.
+8. Evaluate costs, index sorting, and limitations of composite aggregations.
 
-## 2. Composite bucket là gì?
+## 2. What is a composite bucket?
 
-Composite aggregation tạo bucket từ **tổ hợp giá trị của nhiều nguồn**. Mỗi nguồn có một tên duy nhất và một kiểu value source. Một composite bucket có một key object chứa một giá trị cho mỗi nguồn.
+Composite aggregation creates buckets from **combinations of values across multiple sources**. Each source has a unique name and a value source type. A composite bucket has a `key` object containing one value for each source.
 
-Ví dụ dữ liệu bán hàng có hai chiều:
+Example sales data with two dimensions:
 
-- `region`: khu vực bán hàng.
-- `category`: danh mục sản phẩm.
+- `region`: sales region.
+- `category`: product category.
 
-Composite aggregation có thể tạo các tổ hợp:
+Composite aggregation can produce combinations:
 
-| region | category | Ý nghĩa |
+| region | category | Meaning |
 | --- | --- | --- |
-| east | books | Đơn sách ở miền east |
-| north | books | Đơn sách ở miền north |
-| north | electronics | Đơn điện tử ở miền north |
-| south | electronics | Đơn điện tử ở miền south |
+| east | books | Book orders in the east region |
+| north | books | Book orders in the north region |
+| north | electronics | Electronics orders in the north region |
+| south | electronics | Electronics orders in the south region |
 
-Một bucket đại diện cho **một tổ hợp khóa**, không phải một field riêng lẻ. Nếu có 3 region và 5 category thực sự xuất hiện cùng nhau, số bucket là số tổ hợp có document, không nhất thiết bằng phép nhân 3 × 5 vì một số tổ hợp có thể không xuất hiện.
+One bucket represents **one key combination**, not an individual field. If 3 regions and 5 categories actually co-occur, the number of buckets is the number of combinations that have documents—not necessarily 3 × 5, because some combinations may have no documents.
 
-Composite key được xây dựng từ các giá trị được trích xuất cho từng document. Nếu một document có nhiều giá trị trong một hoặc nhiều source field, nó có thể đóng góp vào nhiều tổ hợp bucket. Điều này có thể làm số bucket tăng nhanh.
+Composite keys are built from values extracted for each document. If a document has multiple values in one or more source fields, it can contribute to multiple bucket combinations. This can cause bucket counts to grow quickly.
 
-## 3. Cấu trúc request và value sources
+## 3. Request structure and value sources
 
-Composite aggregation được khai báo trong phần `aggs`:
+Composite aggregation is declared inside `aggs`:
 
 ```http
 GET /sales/_search
@@ -1666,32 +1666,32 @@ GET /sales/_search
 }
 ```
 
-Các thành phần:
+Components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `sales_by_region_category` | Tên aggregation do ứng dụng đặt. |
-| `composite` | Kiểu bucket aggregation tạo composite key. |
-| `size` | Số composite bucket tối đa trả về trong một trang; mặc định là 10. |
-| `sources` | Danh sách value source tạo thành composite key. |
-| `region`, `category` | Tên duy nhất của từng source; chúng trở thành tên thuộc tính trong key và after_key. |
-| `terms` | Kiểu value source lấy giá trị từ field. |
-| `order` | Hướng sắp xếp của source, `asc` hoặc `desc`. |
+| `sales_by_region_category` | Application-defined aggregation name. |
+| `composite` | Bucket aggregation type that builds composite keys. |
+| `size` | Maximum number of composite buckets returned per page; defaults to 10. |
+| `sources` | List of value sources forming the composite key. |
+| `region`, `category` | Unique names for each source; they become property names inside `key` and `after_key`. |
+| `terms` | Value source type extracting values from a field. |
+| `order` | Sort direction for the source, `asc` or `desc`. |
 
-Tên source phải duy nhất. Thứ tự phần tử trong mảng `sources` được giữ trong composite key và quyết định thứ tự so sánh các bucket.
+Source names must be unique. Element order in the `sources` array is preserved in composite keys and determines how buckets are compared.
 
-### 3.1. Các loại value source được hỗ trợ
+### 3.1. Supported value source types
 
-Composite hỗ trợ các loại value source sau:
+Composite supports the following value source types:
 
-| Value source | Dùng khi | Ví dụ |
+| Value source | Use when | Example |
 | --- | --- | --- |
-| `terms` | Nhóm theo giá trị rời rạc | region, category, status, product |
-| `histogram` | Nhóm theo khoảng số đều nhau | amount theo interval 100.000 |
-| `date_histogram` | Nhóm theo khoảng thời gian | ngày, tuần, tháng |
-| `geotile_grid` | Nhóm vị trí địa lý thành tile | vị trí thiết bị theo zoom level |
+| `terms` | Grouping by discrete values | region, category, status, product |
+| `histogram` | Grouping by uniform numeric intervals | `amount` in intervals of 100,000 |
+| `date_histogram` | Grouping by time intervals | day, week, month |
+| `geotile_grid` | Grouping geographic locations into tiles | device location at a zoom level |
 
-Có thể trộn các loại source trong cùng một composite aggregation. Ví dụ nhóm theo tháng rồi theo cửa hàng:
+You can mix source types in the same composite aggregation. For example, grouping by month then by store:
 
 ```http
 GET /sales/_search
@@ -1726,11 +1726,11 @@ GET /sales/_search
 }
 ```
 
-Mỗi bucket có key gồm tháng và cửa hàng. Source đầu tiên là tháng nên tháng được so sánh trước; nếu hai bucket cùng tháng thì source cửa hàng được dùng để phân định thứ tự tiếp theo.
+Each bucket key contains month and store. The first source is `month`, so months are compared first; if two buckets share the same month, the `store` source breaks ties.
 
 ### 3.2. Terms source
 
-`terms` source trích giá trị field tương tự terms aggregation:
+The `terms` source extracts field values similarly to a `terms` aggregation:
 
 ```json
 {
@@ -1743,13 +1743,13 @@ Mỗi bucket có key gồm tháng và cửa hàng. Source đầu tiên là thán
 }
 ```
 
-Nó không hỗ trợ toàn bộ tham số của `terms` aggregation độc lập. Không giả định có thể đặt `size`, `shard_size` hoặc sắp xếp bucket theo `_count` như một terms aggregation thông thường. Mục tiêu của composite là duyệt bucket theo khóa, không phải chọn top terms theo count.
+It does not support all parameters of a standalone `terms` aggregation. Do not assume you can set `size`, `shard_size`, or sort buckets by `_count` as in a regular `terms` aggregation. The goal of `composite` is scanning buckets by key, not picking top terms by count.
 
-Field thường cần kiểu có thể aggregate như `keyword` hoặc numeric. Với text field, hãy dùng multi-field keyword nếu phù hợp thay vì bật fielddata chỉ để tạo bucket.
+Fields generally need an aggregatable type such as `keyword` or numeric. For `text` fields, use a `keyword` multi-field where appropriate instead of enabling `fielddata` just to build buckets.
 
 ### 3.3. Histogram source
 
-Dùng `histogram` source để đưa giá trị số vào composite key theo interval:
+Use a `histogram` source to include numeric intervals in composite keys:
 
 ```json
 {
@@ -1763,11 +1763,11 @@ Dùng `histogram` source để đưa giá trị số vào composite key theo int
 }
 ```
 
-Giá trị key là điểm bắt đầu bucket histogram. Ví dụ interval 500.000 có thể tạo các key 0, 500.000, 1.000.000 tùy dữ liệu. Có thể kết hợp amount band với category để phân tích doanh thu theo nhóm giá và danh mục.
+The key value is the start of the histogram bucket. For example, an interval of 500,000 can emit keys 0, 500,000, 1,000,000 depending on data. You can combine `amount_band` with `category` to analyze revenue by price bracket and category.
 
 ### 3.4. Date histogram source
 
-Dùng `date_histogram` source khi một chiều của composite key là thời gian:
+Use a `date_histogram` source when one dimension of the composite key is time:
 
 ```json
 {
@@ -1783,11 +1783,11 @@ Dùng `date_histogram` source khi một chiều của composite key là thời g
 }
 ```
 
-Có thể dùng `calendar_interval` hoặc `fixed_interval` theo ý nghĩa của báo cáo. `calendar_interval: month` đi theo ranh giới tháng theo lịch; `fixed_interval: 30d` là khoảng thời gian cố định, không tương đương tháng lịch. Múi giờ và format ảnh hưởng cách tạo/hiển thị key, vì vậy cần giữ ổn định khi phân trang.
+Choose `calendar_interval` or `fixed_interval` based on report semantics. `calendar_interval: month` follows calendar month boundaries; `fixed_interval: 30d` is a fixed span, not equivalent to a calendar month. Time zone and format affect how keys are generated and displayed, so keep them constant while paginating.
 
 ### 3.5. Geotile grid source
 
-Với dữ liệu có geo point, có thể tạo composite bucket theo tile địa lý:
+For `geo_point` data, you can build composite buckets by geographic tile:
 
 ```json
 {
@@ -1801,13 +1801,13 @@ Với dữ liệu có geo point, có thể tạo composite bucket theo tile đ�
 }
 ```
 
-`precision` xác định mức chi tiết của lưới tile. Giá trị càng cao thì tile càng nhỏ và số bucket tiềm năng càng lớn. Nếu chỉ phân tích một khu vực, có thể giới hạn tile bằng bounds phù hợp để giảm phạm vi.
+`precision` sets the tile grid resolution. Higher values produce smaller tiles and more potential buckets. If analyzing only one region, constrain tiles with suitable bounds to narrow scope.
 
-## 4. Thứ tự composite key
+## 4. Composite key ordering
 
-Composite bucket được sắp xếp theo thứ tự tự nhiên của các source. Mặc định mỗi source sắp xếp tăng dần. Khi có nhiều source, Elasticsearch so sánh giá trị source thứ nhất trước; nếu bằng nhau mới so sánh source tiếp theo.
+Composite buckets are sorted in the natural order of their sources. By default, each source sorts ascending. With multiple sources, Elasticsearch compares the first source first; if equal, it compares the next source.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -1833,20 +1833,20 @@ Ví dụ:
 }
 ```
 
-Thứ tự được hiểu là:
+The ordering means:
 
-1. So sánh region tăng dần.
-2. Nếu cùng region, so sánh created_day giảm dần.
+1. Compare `region` ascending.
+2. Within the same `region`, compare `created_day` descending.
 
-Đây là thứ tự theo **composite key**, không phải thứ tự theo `doc_count` hay metric con. Không thể dùng composite để lấy top 10 tổ hợp có doanh thu cao nhất bằng cách đặt `order` theo metric như terms aggregation. Nếu cần top bucket theo metric và số lượng bucket nhỏ, cân nhắc `terms` hoặc `multi_terms`; nếu cần duyệt toàn bộ tổ hợp theo khóa, dùng composite.
+This ordering is by **composite key**, not by `doc_count` or child metrics. You cannot use `composite` to fetch the top 10 highest-revenue combinations by ordering on a metric like `terms` does. When top buckets by metric are needed and bucket count is small, consider `terms` or `multi_terms`; when scanning all combinations by key, use `composite`.
 
-Thứ tự source có ý nghĩa đối với cả kết quả và cursor. Khi tiếp tục phân trang, giữ nguyên tên và thứ tự các source, field và kiểu value source, hướng `order`, cùng các tham số ảnh hưởng key như interval, timezone, format, offset và missing behavior.
+Source order matters for both results and cursors. While continuing pagination, preserve source names and order, field names and source types, `order` directions, and key-affecting options such as interval, time zone, format, offset, and missing behavior.
 
-## 5. Phân trang bucket bằng after_key
+## 5. Paginating buckets with after_key
 
-Đây là chức năng quan trọng nhất của composite aggregation. Thay vì yêu cầu tất cả bucket trong một response, ta yêu cầu một trang với `size` nhỏ, sau đó lấy cursor do Elasticsearch trả về.
+This is the core capability of composite aggregation. Rather than requesting all buckets in one response, you request a small `size` page and use the cursor returned by Elasticsearch.
 
-### 5.1. Trang đầu tiên
+### 5.1. First page
 
 ```http
 GET /sales/_search
@@ -1880,7 +1880,7 @@ GET /sales/_search
 }
 ```
 
-Với `size: 2`, response có tối đa hai composite bucket. Một response minh họa:
+With `size: 2`, the response contains at most two composite buckets. An illustrative response:
 
 ```json
 {
@@ -1911,11 +1911,11 @@ Với `size: 2`, response có tối đa hai composite bucket. Một response min
 }
 ```
 
-`after_key` là cursor để yêu cầu trang kế tiếp. Nó là object với tên source và giá trị tương ứng, không phải một số trang hay offset.
+`after_key` is the cursor to request the next page. It is an object mapping source names to their values, not a page number or offset.
 
-### 5.2. Gửi after_key cho trang kế tiếp
+### 5.2. Passing after_key for the next page
 
-Lấy nguyên object `after_key` từ response trang trước và gắn vào tham số `after` của composite:
+Take the exact `after_key` object from the previous page's response and place it in `composite.after`:
 
 ```http
 GET /sales/_search
@@ -1953,27 +1953,27 @@ GET /sales/_search
 }
 ```
 
-Giá trị trong ví dụ là cursor minh họa từ response ở phần trước. Trong ứng dụng thực tế, phải chép chính xác object `after_key` mà Elasticsearch vừa trả về.
+The value in this example is an illustrative cursor from the previous response. In real applications, copy the exact `after_key` object that Elasticsearch just returned.
 
-Trang tiếp theo chỉ chứa các bucket có composite key đứng sau cursor theo thứ tự đã khai báo. Không tự cộng thêm 1 vào key, không dùng offset và không tự dựng object `after` từ giá trị cuối trang.
+The next page returns only buckets whose composite key follows the cursor in the declared order. Do not increment keys manually, do not use offsets, and do not construct `after` from the last item on the page.
 
-### 5.3. Không tự suy ra after_key từ bucket cuối
+### 5.3. Do not derive after_key from the last bucket
 
-`after_key` thường trùng key của bucket cuối cùng trong response, nhưng **không có bảo đảm luôn như vậy**. Vì thế:
+`after_key` often matches the key of the final bucket in the response, but **it is not guaranteed to always match**. Therefore:
 
-- Luôn dùng trường `after_key` trong response.
-- Không lấy `buckets[buckets.length - 1].key` làm cursor.
-- Không tự đổi kiểu giá trị date hoặc number.
-- Không đổi tên source hoặc thứ tự source giữa các trang.
-- Không tạo cursor bằng cách tự tăng giá trị key.
+- Always use the `after_key` field from the response.
+- Do not use `buckets[buckets.length - 1].key` as the cursor.
+- Do not change date or number value types yourself.
+- Do not rename or reorder sources between pages.
+- Do not synthesize cursors by incrementing key values.
 
-Đây là quy tắc giúp tránh bỏ sót hoặc lặp bucket khi phân trang.
+Following this rule prevents missing or duplicating buckets while paginating.
 
-### 5.4. Khi nào dừng?
+### 5.4. When to stop?
 
-Tiếp tục request khi response có các bucket và có cursor `after_key` để đi tiếp. Dừng khi trang trả về không còn bucket. Ở trang cuối, số bucket có thể ít hơn `size`.
+Continue requesting as long as the response returns buckets and an `after_key` cursor to advance. Stop when a page returns no buckets. On the last populated page, the bucket count may be less than `size`.
 
-Một vòng lặp ứng dụng có thể mô tả như sau:
+An application loop can be written as:
 
 ```text
 after = null
@@ -1985,11 +1985,11 @@ do:
 while response.buckets is not empty
 ```
 
-Đây là pseudocode mô tả luồng; ứng dụng cần kiểm tra response thực tế và xử lý lỗi mạng, retry hoặc checkpoint phù hợp.
+This pseudocode illustrates the flow; applications must inspect actual responses and handle network errors, retries, or checkpoints appropriately.
 
-### 5.5. Cursor là object nhiều chiều
+### 5.5. Cursors are multi-dimensional objects
 
-Với ba source `month`, `region` và `category`, cursor có đủ ba giá trị:
+With three sources `month`, `region`, and `category`, the cursor holds all three values:
 
 ```json
 {
@@ -1999,11 +1999,11 @@ Với ba source `month`, `region` và `category`, cursor có đủ ba giá trị
 }
 ```
 
-Giá trị ngày có thể được trả về dưới dạng epoch millis hoặc chuỗi tùy format/value source. Không chuyển đổi hoặc làm tròn cursor. Hãy lưu và gửi lại đúng JSON object được trả về.
+Date values may be returned as epoch milliseconds or strings depending on format and value source. Do not convert or round cursors. Store and resend the exact JSON object returned.
 
-## 6. Missing bucket
+## 6. Missing buckets
 
-Mặc định, document không có giá trị cho một source sẽ bị bỏ qua khỏi composite buckets. Nếu muốn bao gồm document thiếu field, đặt `missing_bucket: true` bên trong value source:
+By default, documents without a value for a source are omitted from composite buckets. To include documents missing the field, set `missing_bucket: true` inside the value source:
 
 ```http
 GET /sales/_search
@@ -2037,19 +2037,19 @@ GET /sales/_search
 }
 ```
 
-`missing_bucket: true` tạo key `null` cho document không có giá trị source tương ứng. Có thể điều khiển vị trí bucket null bằng `missing_order`:
+`missing_bucket: true` creates a `null` key for documents lacking the corresponding source value. You can control the position of the null bucket with `missing_order`:
 
-| missing_order | Vị trí bucket null |
+| missing_order | Null bucket position |
 | --- | --- |
-| `first` | Đầu tiên |
-| `last` | Cuối cùng |
-| `default` hoặc không khai báo | Theo thứ tự của source |
+| `first` | First |
+| `last` | Last |
+| `default` or omitted | Follows source sort order |
 
-Nếu source `order` là `asc`, mặc định bucket null nằm đầu; nếu `desc`, bucket null nằm cuối. Nếu không cần phân tích document thiếu giá trị, để mặc định `missing_bucket: false` nhằm tránh tạo thêm tổ hợp null.
+If the source `order` is `asc`, the null bucket defaults to first; if `desc`, it defaults to last. If you do not need to analyze documents with missing values, leave `missing_bucket: false` to avoid generating extra `null` combinations.
 
-## 7. Sub-aggregation bên trong composite
+## 7. Sub-aggregations inside composite
 
-Composite aggregation có thể chứa sub-aggregation để tính metric hoặc tạo bucket con cho từng composite bucket. Ví dụ tính tổng và trung bình doanh thu theo region/category:
+Composite aggregations can contain sub-aggregations to compute metrics or create child buckets per composite bucket. Example computing total and average revenue by region/category:
 
 ```http
 GET /sales/_search
@@ -2093,59 +2093,59 @@ GET /sales/_search
 }
 ```
 
-Mỗi bucket trong trang có thêm `total_amount.value` và `average_amount.value`. Metric được tính trên document thuộc đúng composite bucket đó.
+Each bucket on the page includes `total_amount.value` and `average_amount.value`. Metrics are computed over the documents belonging to that composite bucket.
 
-Sub-aggregation có thể giúp ứng dụng nhận số liệu cùng bucket trong một lượt search. Tuy nhiên, nếu một logic cần so sánh hoặc tích lũy trên **toàn bộ danh sách bucket**, cần chú ý rằng mỗi trang chỉ là một phần của tập bucket.
+Sub-aggregations let the application receive metrics alongside buckets in one search pass. However, if logic needs to compare or accumulate across the **entire bucket list**, remember each page is only a slice of the full bucket set.
 
-### 7.1. Pipeline aggregation hiện không tương thích
+### 7.1. Pipeline aggregations are currently incompatible
 
-Composite aggregation hiện **không tương thích với pipeline aggregations**. Pipeline aggregation thường xử lý danh sách bucket sau khi bucket cha đã được tạo. Nhưng composite chia bucket thành nhiều trang; một nhóm logic có thể bị tách qua các trang, khiến pipeline chỉ nhìn thấy phần kết quả hiện có trong một trang và tính toán sai.
+Composite aggregation is currently **incompatible with pipeline aggregations**. Pipeline aggregations typically process the list of buckets after the parent buckets have been generated. Because `composite` splits buckets across pages, a logical series can be split across pages, causing pipelines to see only the buckets on a single page and produce wrong calculations.
 
-Ví dụ không nên đặt `derivative`, `moving_fn`, `cumulative_sum` hoặc pipeline khác bên trong composite để kỳ vọng chúng tính xuyên toàn bộ các trang.
+For instance, do not place `derivative`, `moving_fn`, `cumulative_sum`, or other pipelines inside `composite` expecting them to compute across all pages.
 
-Nếu cần tính toán trên toàn bộ bucket:
+If you need calculations across all buckets:
 
-- Thu thập từng trang về ứng dụng và tính toán sau khi hoàn tất.
-- Ghi kết quả bucket vào một nơi phù hợp rồi chạy phân tích tiếp.
-- Thiết kế một histogram/date_histogram aggregation riêng nếu cần pipeline trên chuỗi bucket đầy đủ và số bucket nằm trong giới hạn phù hợp.
+- Collect each page in the application and compute after finishing.
+- Persist bucket results to an appropriate store and run further analysis.
+- Design a separate `histogram`/`date_histogram` aggregation if a pipeline across a complete bucket series is needed and the bucket count stays within limits.
 
-## 8. Composite so với terms, multi_terms và search_after
+## 8. Composite vs. terms, multi_terms, and search_after
 
-| Cơ chế | Đơn vị được phân trang/lấy | Mục đích |
+| Mechanism | Unit paginated/retrieved | Purpose |
 | --- | --- | --- |
-| `terms` | Một tập bucket top-N | Lấy các giá trị phổ biến nhất theo count hoặc metric hỗ trợ. |
-| `multi_terms` | Bucket từ nhiều field | Lấy top tổ hợp theo thứ tự metric/count; phù hợp khi chỉ cần một số tổ hợp đứng đầu. |
-| `composite` | Tập composite bucket theo key | Duyệt toàn bộ tổ hợp bucket qua nhiều trang. |
-| `search_after` | Document hits | Phân trang danh sách document theo sort; không phân trang bucket aggregation. |
-| Scroll/PIT | Document hits hoặc snapshot tìm kiếm | Duyệt document, không thay thế cursor của composite bucket. |
+| `terms` | Top-N bucket set | Retrieve the most common values by count or supported metric. |
+| `multi_terms` | Buckets from multiple fields | Retrieve top combinations ordered by metric/count; suitable when only top combinations are needed. |
+| `composite` | Key-ordered composite bucket set | Traverse all bucket combinations across multiple pages. |
+| `search_after` | Document hits | Paginate document lists by sort values; does not paginate aggregation buckets. |
+| Scroll/PIT | Document hits or search snapshot | Iterate documents; does not replace composite bucket cursors. |
 
-Chọn theo mục tiêu:
+Choose by goal:
 
-- Cần top 10 brand theo số sản phẩm: dùng `terms`.
-- Cần top 20 cặp region/category có nhiều đơn nhất: cân nhắc `multi_terms`.
-- Cần xuất toàn bộ tổ hợp region/category sang báo cáo: dùng `composite` và `after_key`.
-- Cần xuất từng document: dùng `search_after` hoặc cơ chế duyệt document phù hợp.
+- Need top 10 brands by product count: use `terms`.
+- Need top 20 region/category pairs by order count: consider `multi_terms`.
+- Need to export all region/category combinations to a report: use `composite` and `after_key`.
+- Need to export individual documents: use `search_after` or an appropriate document-scanning mechanism.
 
-Composite không sắp xếp bucket theo metric con hoặc document count. Thứ tự composite được xác định bởi các source trong key.
+Composite does not order buckets by child metrics or document counts. Composite order is strictly governed by the sources in the key.
 
-## 9. Hiệu năng và index sorting
+## 9. Performance and index sorting
 
-Elastic cảnh báo composite aggregation là thao tác tốn chi phí. Hãy load test với dữ liệu, cardinality, số source và kích thước trang gần production trước khi triển khai.
+Elastic cautions that composite aggregation is an expensive operation. Load-test with production-like data, cardinality, source counts, and page sizes before deploying.
 
-### 9.1. Chọn page size
+### 9.1. Choosing page size
 
-`size` quyết định số composite bucket trả về trong mỗi response; mặc định là 10. Nếu cần duyệt toàn bộ bucket, thường nên dùng trang vừa phải, chẳng hạn 100 hoặc 1.000 bucket, rồi đo:
+`size` sets how many composite buckets are returned per response; default is 10. When scanning all buckets, a moderate page size such as 100 or 1,000 buckets is often used, while measuring:
 
-- Thời gian search và tổng thời gian duyệt tất cả trang.
-- Kích thước response và bộ nhớ phía ứng dụng.
-- CPU, heap và tải coordinating node.
-- Độ ổn định khi có nhiều request phân trang đồng thời.
+- Search duration and total time to scan all pages.
+- Response size and application memory.
+- CPU, heap, and coordinating node load.
+- Stability under concurrent pagination requests.
 
-Không chọn page size cực lớn chỉ để giảm số request. Trang lớn có thể làm response nặng và tăng áp lực bộ nhớ. Trang quá nhỏ lại làm tăng số lần round trip.
+Do not pick an enormous page size solely to cut request count. Huge pages bloat responses and raise memory pressure. Overly small pages increase round-trip overhead.
 
-### 9.2. Giảm chi phí đếm total hits
+### 9.2. Reducing total-hit counting cost
 
-Nếu không cần tổng số document match, đặt `track_total_hits: false`:
+If total matching document count is not needed, set `track_total_hits: false`:
 
 ```http
 GET /sales/_search
@@ -2171,13 +2171,13 @@ GET /sales/_search
 }
 ```
 
-Tổng số hit là thông tin riêng với số composite bucket. Nếu cần tổng số document match, có thể lấy ở lần request đầu và cân nhắc không tính lại ở các trang sau.
+Total hit count is separate from composite bucket count. If you need total matching documents, you can request it on the first call and skip recalculating it on subsequent pages.
 
-### 9.3. Index sorting có thể hỗ trợ early termination
+### 9.3. Index sorting can enable early termination
 
-Composite có thể tận dụng index sorting khi thứ tự field và chiều sort của index khớp với một phần đầu của danh sách composite sources. Khi khớp, Elasticsearch có thể dừng đọc sớm hơn trong một số trường hợp.
+Composite can take advantage of index sorting when the index's sort fields and directions match a leading prefix of the composite `sources` list. When aligned, Elasticsearch can terminate scanning earlier in certain cases.
 
-Ví dụ tạo index có sort theo region tăng dần rồi timestamp giảm dần:
+Example creating an index sorted by `region` ascending then timestamp descending:
 
 ```http
 PUT /sales_sorted
@@ -2207,7 +2207,7 @@ PUT /sales_sorted
 }
 ```
 
-Composite sources tương ứng:
+Matching composite sources:
 
 ```json
 {
@@ -2233,27 +2233,27 @@ Composite sources tương ứng:
 }
 ```
 
-Trong ví dụ, source region và created_day theo đúng prefix và hướng sort của index. Để tối ưu:
+In this example, `region` and `created_day` match the prefix and direction of the index sort. To optimize:
 
-- Giữ thứ tự source khớp index sort prefix.
-- Giữ hướng `asc`/`desc` tương ứng.
-- Nếu use case cho phép, đặt field có cardinality cao trước.
-- Đặt field multi-valued ở cuối vì chúng không hỗ trợ cùng cách early termination.
-- Cân nhắc `track_total_hits: false` nếu không cần tổng số hits.
+- Align source order with the index sort prefix.
+- Match `asc`/`desc` directions.
+- If the use case allows, place higher-cardinality fields earlier.
+- Place multi-valued fields last because they do not support the same early termination.
+- Consider `track_total_hits: false` when total hits are unneeded.
 
-Index sorting có thể làm chậm indexing vì document phải được sắp xếp trong lúc ghi/refresh/merge. Nó được quyết định khi tạo index và không phải công tắc có thể bật tùy ý sau khi index đã chứa dữ liệu. Chỉ sử dụng sau khi benchmark cả tốc độ ghi và tốc độ đọc trên workload thật.
+Index sorting can slow indexing because documents must be sorted during writes, refreshes, and merges. It is set at index creation and is not a switch you can toggle freely once data is indexed. Adopt it only after benchmarking both write and read throughput on real workloads.
 
-## 10. Thực hành REST API: phân trang doanh thu theo khu vực và danh mục
+## 10. REST API practice: paginating revenue by region and category
 
-Bài lab dùng index riêng `lab_composite_agg_001`. Chạy riêng request `HEAD` ở bước 1 trước. Chỉ chạy `PUT` nếu index chưa tồn tại; nếu tên đã được sử dụng bởi người khác, chọn tên khác và thay nhất quán trong mọi request. Các thao tác tạo/xóa chỉ dành cho môi trường học tập.
+This lab uses a dedicated index `lab_composite_agg_001`. Run the `HEAD` request in Step 1 first. Only run `PUT` if the index does not exist; if that name is already taken by someone else, choose another name and use it consistently in all requests. Create/delete operations are for learning environments only.
 
-### Bước 1 — Kiểm tra và tạo index
+### Step 1 — Check and create the index
 
 ```http
 HEAD /lab_composite_agg_001
 ```
 
-Nếu index chưa tồn tại:
+If the index does not exist:
 
 ```http
 PUT /lab_composite_agg_001
@@ -2288,9 +2288,9 @@ PUT /lab_composite_agg_001
 }
 ```
 
-Lab dùng một primary shard và không có replica để chạy trên môi trường một node. Production cần thiết kế shard/replica theo tải và yêu cầu sẵn sàng.
+The lab uses one primary shard and zero replicas to run on a single-node environment. Production requires shard/replica planning based on load and availability requirements.
 
-### Bước 2 — Index tám đơn hàng
+### Step 2 — Index eight orders
 
 ```http
 PUT /lab_composite_agg_001/_doc/o-001?refresh=wait_for
@@ -2374,11 +2374,11 @@ PUT /lab_composite_agg_001/_doc/o-008?refresh=wait_for
 }
 ```
 
-Các ID cố định giúp chạy lại request ghi mà không tạo document trùng. `refresh=wait_for` giúp dữ liệu sẵn sàng cho bước search của lab; không nên ép refresh sau từng document trong ingest workload production.
+Fixed IDs let you rerun write requests without creating duplicate documents. `refresh=wait_for` makes data immediately available for the lab's search steps; never force refreshes after every single document in production ingest workloads.
 
-### Bước 3 — Yêu cầu trang đầu tiên
+### Step 3 — Request the first page
 
-Dùng hai source theo thứ tự region rồi category, page size bằng 2:
+Use two sources ordered by `region` then `category`, page size 2:
 
 ```http
 GET /lab_composite_agg_001/_search
@@ -2424,20 +2424,20 @@ GET /lab_composite_agg_001/_search
 }
 ```
 
-Thứ tự key tăng dần theo region, sau đó category. Với dữ liệu lab, các tổ hợp có document là:
+Keys sort ascending by `region`, then `category`. With the lab data, combinations that contain documents are:
 
-1. east / books
-2. north / books
-3. north / electronics
-4. north / home
-5. south / books
-6. south / electronics
+1. `east` / `books`
+2. `north` / `books`
+3. `north` / `electronics`
+4. `north` / `home`
+5. `south` / `books`
+6. `south` / `electronics`
 
-Trang đầu trả tối đa hai bucket đầu. Ghi lại toàn bộ object `aggregations.sales_by_region_category.after_key` trong response.
+The first page returns up to the first two buckets. Record the entire `aggregations.sales_by_region_category.after_key` object from the response.
 
-### Bước 4 — Yêu cầu trang tiếp theo
+### Step 4 — Request the next page
 
-Sao chép nguyên giá trị `after_key` vừa nhận vào `after`. Ví dụ nếu response trả:
+Copy the exact `after_key` value received into `after`. For example, if the response returned:
 
 ```json
 {
@@ -2446,7 +2446,7 @@ Sao chép nguyên giá trị `after_key` vừa nhận vào `after`. Ví dụ n�
 }
 ```
 
-thì request trang tiếp theo là:
+then the next page request is:
 
 ```http
 GET /lab_composite_agg_001/_search
@@ -2496,40 +2496,40 @@ GET /lab_composite_agg_001/_search
 }
 ```
 
-Giá trị `after` trong ví dụ chỉ là minh họa; hãy dùng đúng `after_key` từ response thực tế. Trang tiếp theo dự kiến chứa north/electronics và north/home.
+The `after` value in the example is illustrative; use the exact `after_key` from your actual response. The next page is expected to contain `north`/`electronics` and `north`/`home`.
 
-### Bước 5 — Tiếp tục tới hết bucket
+### Step 5 — Continue until all buckets are read
 
-Lặp lại quy trình:
+Repeat the process:
 
-1. Đọc `after_key` của trang hiện tại.
-2. Gửi lại cùng search request và cùng composite sources.
-3. Đặt object đó vào `after`.
-4. Xử lý các bucket vừa nhận.
-5. Dừng khi response không còn bucket.
+1. Read `after_key` from the current page.
+2. Send the exact same search request and composite sources.
+3. Place that object in `after`.
+4. Process the returned buckets.
+5. Stop when the response has no remaining buckets.
 
-Với dữ liệu lab, các trang dự kiến:
+With the lab data, expected pages are:
 
-| Trang | Bucket |
+| Page | Buckets |
 | ---: | --- |
-| 1 | east/books; north/books |
-| 2 | north/electronics; north/home |
-| 3 | south/books; south/electronics |
+| 1 | `east/books`; `north/books` |
+| 2 | `north/electronics`; `north/home` |
+| 3 | `south/books`; `south/electronics` |
 
-Các số liệu tổng hợp kỳ vọng:
+Expected aggregated figures:
 
 | region | category | doc_count | total_amount |
 | --- | --- | ---: | ---: |
-| east | books | 1 | 300.000 |
-| north | books | 1 | 250.000 |
-| north | electronics | 2 | 2.000.000 |
-| north | home | 1 | 600.000 |
-| south | books | 1 | 150.000 |
-| south | electronics | 2 | 1.900.000 |
+| east | books | 1 | 300,000 |
+| north | books | 1 | 250,000 |
+| north | electronics | 2 | 2,000,000 |
+| north | home | 1 | 600,000 |
+| south | books | 1 | 150,000 |
+| south | electronics | 2 | 1,900,000 |
 
-### Bước 6 — Thêm missing bucket
+### Step 6 — Add missing buckets
 
-Nếu document không có region hoặc category, mặc định nó không xuất hiện trong tổ hợp bucket yêu cầu cả hai source. Có thể thử:
+If a document lacks `region` or `category`, by default it does not appear in composite combinations requiring both sources. You can try:
 
 ```json
 {
@@ -2555,79 +2555,79 @@ Nếu document không có region hoặc category, mặc định nó không xuấ
 }
 ```
 
-Để quan sát kết quả, có thể index thêm một document lab thiếu category hoặc region, sau đó chạy lại aggregation từ trang đầu. Khi thử nghiệm, giữ nguyên mapping và không thay đổi dữ liệu ứng dụng thật.
+To observe the result, index an extra lab document missing `category` or `region`, then rerun the aggregation from the first page. During testing, leave mappings unchanged and do not modify real application data.
 
-### Bước 7 — Kiểm tra và dọn lab
+### Step 7 — Verify and clean up the lab
 
-Kiểm tra số lượng và mapping:
+Verify document count and mapping:
 
 ```http
 GET /lab_composite_agg_001/_count
 GET /lab_composite_agg_001/_mapping
 ```
 
-Chỉ xóa khi đã xác nhận index chứa đúng dữ liệu thực hành của mình và không còn cần đối chiếu:
+Only delete after confirming the index contains only your practice data and is no longer needed for verification:
 
 ```http
 DELETE /lab_composite_agg_001
 ```
 
-Lệnh này xóa toàn bộ index, đơn hàng và mapping. Không dùng wildcard, không xóa index ứng dụng hoặc data directory/Docker volume để dọn bài học.
+This command deletes the entire index, orders, and mapping. Never use wildcards, and never delete application indices or data directories / Docker volumes to clean up a lesson.
 
-## 11. Những lỗi thường gặp
+## 11. Common mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Chỉ nhận được một trang | Chưa dùng `after` hoặc chưa đọc `after_key` | Lặp request với cursor trả về. |
-| Bucket bị lặp hoặc bỏ sót | Tự dựng cursor từ bucket cuối hoặc thay source order | Dùng nguyên `after_key`; giữ nguyên định nghĩa composite. |
-| Request trang tiếp theo báo lỗi | Tên source hoặc kiểu dữ liệu trong `after` không khớp | Sao chép object cursor đúng nguyên dạng. |
-| Một số document không xuất hiện | Source thiếu giá trị và `missing_bucket` đang false | Bật `missing_bucket` nếu cần bucket null. |
-| Không sắp xếp theo doanh thu được | Composite sort theo key, không theo metric con | Dùng terms/multi_terms cho top metric hoặc xử lý metric sau khi duyệt bucket. |
-| Pipeline aggregation báo không hỗ trợ | Composite hiện không tương thích pipeline aggregation | Tính sau khi thu thập bucket hoặc chọn aggregation khác. |
-| Số bucket tăng ngoài dự kiến | Nhiều source, cardinality cao hoặc field multi-valued | Giảm chiều, lọc dữ liệu, đánh giá số tổ hợp và page size. |
-| Query chậm hoặc response lớn | Page size quá lớn hoặc composite tốn tài nguyên | Benchmark và chọn page size vừa phải. |
-| Kết quả trang sau khác với trang trước | Dữ liệu thay đổi trong lúc đang duyệt | Giữ ổn định tập dữ liệu hoặc dùng chiến lược snapshot phù hợp với yêu cầu nhất quán. |
-| Index sorting không cải thiện | Source order hoặc sort direction không khớp prefix index sort | Kiểm tra mapping/index settings và benchmark; index sort cũng có chi phí ghi. |
+| Only receives one page | Forgot to pass `after` or read `after_key` | Loop requests with the returned cursor. |
+| Buckets duplicated or skipped | Built cursor from last bucket or changed source order | Use exact `after_key`; keep composite definitions unchanged. |
+| Next page request throws error | Source names or data types in `after` do not match | Copy the cursor object verbatim. |
+| Some documents do not appear | Source lacks values and `missing_bucket` is false | Enable `missing_bucket` if `null` buckets are desired. |
+| Cannot sort by revenue | Composite sorts by key, not child metrics | Use `terms`/`multi_terms` for top metrics or post-process metrics after scanning buckets. |
+| Pipeline aggregation reports unsupported | Composite is currently incompatible with pipeline aggregations | Compute after collecting buckets or choose another aggregation. |
+| Bucket count grows unexpectedly | Many sources, high cardinality, or multi-valued fields | Reduce dimensions, filter data, assess combinations and page size. |
+| Slow query or huge response | Page size too large or composite is resource-heavy | Benchmark and choose a moderate page size. |
+| Subsequent pages differ from earlier pages | Data changed during traversal | Stabilize dataset or use a snapshot strategy suited to consistency needs. |
+| Index sorting gives no speedup | Source order or sort direction mismatches index sort prefix | Check mappings/index settings and benchmark; index sorting also carries write overhead. |
 
-## 12. Checklist thiết kế pagination
+## 12. Pagination design checklist
 
-Trước khi đưa composite aggregation vào ứng dụng, kiểm tra:
+Before shipping composite aggregations into an application, verify:
 
-1. Có thật sự cần duyệt toàn bộ bucket không, hay chỉ cần top-N bucket từ `terms`?
-2. Các source có tên duy nhất và field aggregatable phù hợp không?
-3. Source order có phản ánh thứ tự phân trang mong muốn không?
-4. `size` có đủ nhỏ để response ổn định và đủ lớn để giảm round trip không?
-5. Ứng dụng có lưu nguyên object `after_key` từ response không?
-6. Mọi trang có giữ nguyên query, filter, sources, order, timezone và các tùy chọn tạo key không?
-7. Có xử lý trang cuối, response rỗng, timeout và retry không?
-8. Có cần bucket null và đã chọn `missing_order` rõ ràng chưa?
-9. Có sub-aggregation nào cần tính trên từng bucket không?
-10. Có vô tình dùng pipeline aggregation không tương thích không?
-11. Có cần tổng số document match; nếu không, đã cân nhắc `track_total_hits: false` chưa?
-12. Đã benchmark heap, CPU, latency, kích thước response và số trang trên dữ liệu gần production chưa?
+1. Do you really need to scan all buckets, or only top-N buckets from `terms`?
+2. Do sources have unique names and suitable aggregatable fields?
+3. Does source order reflect the desired pagination order?
+4. Is `size` small enough for stable responses yet large enough to minimize round trips?
+5. Does the application preserve the exact `after_key` object from responses?
+6. Do all pages keep the exact same query, filters, sources, order, time zone, and key-shaping options?
+7. Are final pages, empty responses, timeouts, and retries handled?
+8. Are `null` buckets needed and is `missing_order` explicitly chosen?
+9. Are any sub-aggregations needed inside each bucket?
+10. Have incompatible pipeline aggregations been avoided?
+11. Is total matching document count needed; if not, have you considered `track_total_hits: false`?
+12. Have heap, CPU, latency, response size, and page count been benchmarked on production-like data?
 
-Nếu dữ liệu thay đổi trong khi người dùng đang phân trang, tập bucket có thể thay đổi theo thời gian. Với báo cáo cần snapshot nhất quán, hãy thiết kế chiến lược đọc snapshot/PIT phù hợp với phiên bản Elasticsearch và thời gian sống của báo cáo; không giả định `after_key` tự đóng băng dữ liệu.
+If data changes while users paginate, the bucket set can shift over time. For reports requiring a consistent snapshot, design an appropriate snapshot/PIT reading strategy compatible with your Elasticsearch version and report lifetime; never assume `after_key` freezes data by itself.
 
-## 13. Bài tập củng cố
+## 13. Reinforcement exercises
 
-1. **Hai chiều:** tạo composite theo `region` và `category`, page size 2. Ghi lại bucket của từng trang và giải thích thứ tự key.
-2. **Ba chiều:** thêm `date_histogram` theo tháng làm source đầu tiên. Dự đoán cấu trúc object `after_key` và thử phân trang.
-3. **Đổi hướng sort:** đặt region desc và category asc. Giải thích vì sao thứ tự bucket thay đổi và cursor cũ không còn phù hợp.
-4. **Missing bucket:** tạo document thiếu category; so sánh khi `missing_bucket` false và true, rồi thử `missing_order` first/last.
-5. **Sub-aggregation:** thêm sum và avg cho từng bucket. Đối chiếu với tổng số liệu được tính thủ công từ document mẫu.
-6. **Terms hay composite:** với yêu cầu top 5 category theo count, chọn aggregation nào? Với yêu cầu xuất mọi cặp region/category, chọn aggregation nào?
-7. **Pipeline:** thử thêm derivative vào composite và ghi nhận giới hạn. Đề xuất cách tính trên toàn bộ bucket sau khi phân trang.
-8. **Index sort:** thiết kế index sort khớp prefix composite sources; đo thời gian index và search trước/sau.
-9. **Multi-valued source:** index document có nhiều tag và category; giải thích vì sao một document có thể xuất hiện trong nhiều composite bucket.
-10. **Ứng dụng:** thiết kế vòng lặp phân trang có checkpoint cursor, retry và điều kiện dừng; giải thích cách tránh dùng lại cursor cũ sau khi thay đổi source definition.
+1. **Two dimensions:** build a composite by `region` and `category` with page size 2. Record buckets per page and explain the key ordering.
+2. **Three dimensions:** add a monthly `date_histogram` as the first source. Predict the `after_key` structure and test pagination.
+3. **Flip sort direction:** set `region` `desc` and `category` `asc`. Explain why bucket order changes and why old cursors are no longer valid.
+4. **Missing buckets:** index a document missing `category`; compare `missing_bucket` false vs. true, then test `missing_order` `first`/`last`.
+5. **Sub-aggregations:** add `sum` and `avg` per bucket. Reconcile against totals computed manually from sample documents.
+6. **Terms vs. composite:** for top 5 categories by count, which aggregation do you choose? For exporting every region/category pair, which aggregation do you choose?
+7. **Pipelines:** try adding `derivative` inside `composite` and observe the limitation. Propose how to compute across all buckets after pagination.
+8. **Index sort:** design an index sort matching a composite source prefix; measure indexing and search times before and after.
+9. **Multi-valued sources:** index documents with multiple tags and categories; explain why one document can appear in multiple composite buckets.
+10. **Application:** design a pagination loop with cursor checkpoints, retries, and stop conditions; explain how to prevent reusing old cursors after changing source definitions.
 
-**Tiêu chí hoàn thành:** người học tạo được composite key từ nhiều value source, phân trang hết bucket bằng `after_key` thực tế của response, giải thích đúng thứ tự nguồn, xử lý missing values, kết hợp metric sub-aggregation và nhận biết các giới hạn pipeline/performance.
+**Completion criteria:** learners can build composite keys from multiple value sources, paginate through all buckets using actual `after_key` values from responses, explain source ordering accurately, handle missing values, combine metric sub-aggregations, and recognize pipeline and performance limitations.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official references
 
 - [Elastic — Composite aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-composite-aggregation)
 - [Elastic — Aggregations](https://www.elastic.co/docs/explore-analyze/query-filter/aggregations)
 - [Elastic — Index sorting](https://www.elastic.co/docs/reference/elasticsearch/index-settings/sorting)
 - [Elastic — Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search)
 
-Composite aggregation có chi phí đáng kể và hành vi phân trang phụ thuộc định nghĩa source. Hãy đối chiếu tài liệu theo **phiên bản Elasticsearch đang chạy**, giữ nguyên cursor do server trả về và load test trước khi sử dụng cho báo cáo lớn trong production.
+Composite aggregation carries significant cost and pagination behavior depends on source definitions. Cross-check documentation for your **running Elasticsearch version**, preserve server-returned cursors intact, and load-test before using it for large production reports.

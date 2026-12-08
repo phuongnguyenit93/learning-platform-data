@@ -1,21 +1,21 @@
-# Phân biệt đối tượng miền, DTO, dữ liệu biểu mẫu và ViewModel
+# Distinguishing Domain Objects, DTOs, Form Data, and ViewModels
 
-Trong ứng dụng web theo kiến trúc **MODEL_VIEW_CONTROLLER (MVC)**, dữ liệu đi qua nhiều ranh giới: từ trình duyệt vào Controller, từ Controller đến tầng nghiệp vụ, từ Model đến tầng trình bày và từ máy chủ trở lại trình duyệt. Các cấu trúc dữ liệu ở những ranh giới này có thể trông giống nhau, nhưng chúng phục vụ những mục đích khác nhau.
+In a web application following the **MODEL_VIEW_CONTROLLER (MVC)** architecture, data crosses multiple boundaries: from the browser into the Controller, from the Controller to the business layer, from the Model to the presentation layer, and from the server back to the browser. The data structures at these boundaries may look similar, but they serve different purposes.
 
-Một đơn hàng có thể được biểu diễn bằng đối tượng miền `Order`, được gửi qua API dưới dạng `OrderResponse`, được người dùng nhập qua `CreateOrderForm` và được hiển thị trên trang chi tiết bằng `OrderDetailViewModel`. Cả bốn cấu trúc có thể chứa mã đơn hàng hoặc tổng tiền, nhưng chúng không có cùng trách nhiệm, vòng đời hay quyền thay đổi.
+An order might be represented by the `Order` domain object, sent over an API as `OrderResponse`, entered by the user via `CreateOrderForm`, and displayed on a detail page using `OrderDetailViewModel`. All four structures may contain the order code or total amount, yet they do not share the same responsibilities, lifecycle, or mutability permissions.
 
-Bài học này phân biệt bốn khái niệm:
+This lesson distinguishes four concepts:
 
-- **Đối tượng miền (Domain Object):** mô hình hóa khái niệm, dữ liệu và quy tắc của miền nghiệp vụ.
-- **DTO (Data Transfer Object):** mang dữ liệu qua một ranh giới giao tiếp.
-- **Dữ liệu biểu mẫu (Form Data):** biểu diễn dữ liệu người dùng nhập hoặc gửi từ giao diện biểu mẫu.
-- **ViewModel:** cung cấp dữ liệu đã chuẩn bị cho một View cụ thể.
+- **Domain Object:** models the concepts, data, and rules of the business domain.
+- **DTO (Data Transfer Object):** carries data across a communication boundary.
+- **Form Data:** represents data entered or submitted by the user from a form UI.
+- **ViewModel:** provides prepared data for a specific View.
 
-Phân biệt đúng giúp tránh để giao diện quyết định trạng thái nghiệp vụ, tránh lộ trường nội bộ, giảm phụ thuộc giữa các tầng và làm rõ nơi cần kiểm tra dữ liệu.
+Distinguishing them properly prevents the UI from dictating business state, avoids exposing internal fields, reduces coupling between layers, and clarifies where data validation belongs.
 
-## 1. Vì sao không dùng một lớp cho mọi mục đích?
+## 1. Why Not Use One Class for Everything?
 
-Giả sử ứng dụng quản lý đơn hàng có một lớp `Order` với các trường:
+Suppose an order management application has an `Order` class with these fields:
 
 ```java
 class Order {
@@ -30,25 +30,25 @@ class Order {
 }
 ```
 
-Nếu lớp này vừa đại diện cho dữ liệu lưu trữ, vừa nhận request, vừa được serialize thành JSON, vừa được đưa trực tiếp vào template, nó sẽ phải phục vụ nhiều yêu cầu không liên quan:
+If this class simultaneously represents persisted data, receives requests, gets serialized to JSON, and is passed directly into templates, it must serve many unrelated requirements:
 
-- Tầng nghiệp vụ cần bảo vệ quy tắc chuyển trạng thái và tính tổng tiền.
-- API cần định dạng dữ liệu theo hợp đồng công khai và phiên bản API.
-- Form cần giữ giá trị người dùng nhập, kể cả khi dữ liệu chưa hợp lệ.
-- View cần nhãn trạng thái đã dịch, kiểu huy hiệu, thông báo và tab đang chọn.
-- Cơ sở dữ liệu có thể cần khóa kỹ thuật, version hoặc quan hệ phục vụ persistence.
+- The business layer needs to protect state transition rules and total calculation.
+- The API needs to format data according to the public contract and API version.
+- The form needs to retain user-entered values, even when the data is not yet valid.
+- The View needs translated status labels, badge styles, notices, and the selected tab.
+- The database may need technical keys, versions, or relationships for persistence.
 
-Khi gộp tất cả vào một lớp, một thay đổi giao diện có thể buộc sửa Model nghiệp vụ; một trường nội bộ có thể vô tình bị gửi ra API; dữ liệu chưa hợp lệ có thể đi vào entity; hoặc người dùng có thể gửi thêm thuộc tính không được phép thay đổi.
+When everything is combined into one class, a UI change may force edits to the business Model; an internal field may accidentally be sent over the API; invalid data may enter the entity; or a user may submit extra attributes they are not allowed to modify.
 
-Một nguyên tắc hữu ích là **mỗi cấu trúc dữ liệu nên có một hợp đồng rõ ràng với người sử dụng nó**. Hợp đồng đó xác định dữ liệu nào tồn tại, ai được tạo hoặc thay đổi, dữ liệu có ý nghĩa trong phạm vi nào và được dùng trong bao lâu.
+A useful principle is that **each data structure should have a clear contract with its consumers**. That contract defines what data exists, who may create or modify it, within what scope the data has meaning, and how long it is used.
 
-## 2. Đối tượng miền (Domain Object)
+## 2. Domain Object
 
-Đối tượng miền mô hình hóa một khái niệm trong lĩnh vực mà ứng dụng giải quyết. Nó không chỉ là một túi dữ liệu. Tùy thiết kế, Domain Object có thể là entity, value object, aggregate root hoặc một đối tượng miền khác có hành vi.
+A domain object models a concept in the problem domain that the application solves. It is not merely a bag of data. Depending on the design, a Domain Object can be an entity, a value object, an aggregate root, or another domain object with behavior.
 
 ### Entity
 
-Entity có định danh ổn định trong phạm vi miền. Ví dụ, đơn hàng `ORD-42` vẫn là cùng một đơn hàng dù địa chỉ giao hàng hoặc trạng thái thay đổi.
+An entity has a stable identity within the domain scope. For example, order `ORD-42` remains the same order even if the shipping address or status changes.
 
 ```java
 public final class Order {
@@ -57,15 +57,15 @@ public final class Order {
     private final List<OrderLine> lines;
     private OrderStatus status;
 
-    // Constructor/factory và các hành vi miền được định nghĩa tại đây.
+    // Constructors/factories and domain behaviors are defined here.
 }
 ```
 
-Định danh giúp phân biệt hai đơn hàng có cùng khách hàng và cùng tổng tiền. Một entity có thể thay đổi theo thời gian nhưng vẫn giữ identity.
+Identity distinguishes two orders that have the same customer and the same total. An entity can change over time while retaining its identity.
 
 ### Value Object
 
-Value object mô tả một giá trị theo thuộc tính của nó, thường không có identity độc lập và nên bất biến khi phù hợp. Ví dụ: `Money`, `EmailAddress`, `Address` hoặc `DateRange`.
+A value object describes a value by its attributes, typically has no independent identity, and should be immutable when appropriate. Examples: `Money`, `EmailAddress`, `Address`, or `DateRange`.
 
 ```java
 public record Money(BigDecimal amount, Currency currency) {
@@ -80,11 +80,11 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Hai giá trị tiền có cùng số tiền và đơn vị tiền tệ có thể được xem là bằng nhau theo giá trị. Không nên dùng số thực nhị phân như `double` để biểu diễn tiền trong các phép tính tài chính thông thường.
+Two monetary values with the same amount and currency can be considered equal by value. Binary floating-point numbers such as `double` should not be used to represent money in standard financial calculations.
 
-### Hành vi và bất biến miền
+### Domain Behavior and Invariants
 
-Domain Object bảo vệ những quy tắc cần đúng để đối tượng luôn hợp lệ. Ví dụ, đơn hàng không được xác nhận khi chưa có dòng hàng; đơn đã thanh toán không thể quay về trạng thái bản nháp bằng một setter tùy ý.
+A Domain Object protects the rules that must hold true so the object always remains valid. For example, an order cannot be confirmed when it has no line items; a paid order cannot revert to draft status through an arbitrary setter.
 
 ```java
 public final class Order {
@@ -114,19 +114,19 @@ public final class Order {
 }
 ```
 
-Đoạn mã rút gọn minh họa cách hành vi miền kiểm soát thay đổi. Trong ứng dụng thực tế, cần bổ sung constructor/factory, getter an toàn, quy tắc tiền tệ, transaction và cơ chế persistence phù hợp.
+This abridged snippet illustrates how domain behavior controls changes. In a real application, you must add appropriate constructors/factories, safe getters, currency rules, transactions, and persistence mechanisms.
 
-Domain Object thường được tạo hoặc khôi phục bởi tầng nghiệp vụ/persistence, sau đó được application service điều phối. Nó không nên phụ thuộc vào HTTP request, tên trường HTML, session trình duyệt hoặc cách một template hiển thị nhãn.
+A Domain Object is typically created or reconstituted by the business/persistence layer, then orchestrated by an application service. It should not depend on HTTP requests, HTML field names, browser sessions, or how a template displays labels.
 
 ## 3. DTO (Data Transfer Object)
 
-DTO là cấu trúc dữ liệu dùng để chuyển thông tin qua một ranh giới. Ranh giới có thể là giữa client và server, giữa hai service, giữa tầng ứng dụng và một adapter, hoặc giữa một tiến trình và một tiến trình khác.
+A DTO is a data structure used to transfer information across a boundary. The boundary can be between client and server, between two services, between the application layer and an adapter, or between one process and another.
 
-DTO thường chứa dữ liệu và ít hoặc không chứa hành vi nghiệp vụ. Nó có thể là Java `record`, class bất biến hoặc một cấu trúc serialization khác. DTO không nhất thiết phải là một lớp cho mọi request; mục tiêu là làm hợp đồng truyền dữ liệu rõ ràng.
+A DTO typically holds data with little or no business behavior. It can be a Java `record`, an immutable class, or another serialization structure. A DTO does not have to be a single class for every request; the goal is to make the data transfer contract explicit.
 
 ### Request DTO
 
-Request DTO mô tả dữ liệu client được phép gửi cho một endpoint hoặc use case.
+A Request DTO describes the data a client is allowed to send for an endpoint or use case.
 
 ```java
 public record CreateOrderRequest(
@@ -140,11 +140,11 @@ public record CreateOrderLineRequest(
 ) {}
 ```
 
-Request này chỉ nhận địa chỉ giao hàng và các dòng hàng. Nó không nhận `status`, `total`, `customerId`, `createdAt` hoặc trường audit nếu người dùng không có quyền quyết định chúng. Server xác định khách hàng từ danh tính đã xác thực, lấy giá từ nguồn có thẩm quyền và để miền tính tổng tiền.
+This request only accepts the shipping address and line items. It does not accept `status`, `total`, `customerId`, `createdAt`, or audit fields if the user does not have permission to decide them. The server determines the customer from the authenticated identity, retrieves prices from an authoritative source, and lets the domain calculate the total.
 
 ### Response DTO
 
-Response DTO mô tả dữ liệu server công khai cho client:
+A Response DTO describes the data the server exposes to the client:
 
 ```java
 public record OrderResponse(
@@ -155,37 +155,37 @@ public record OrderResponse(
 ) {}
 ```
 
-Response DTO có thể khác với entity về tên trường, cấu trúc lồng nhau, định dạng ngày giờ hoặc cách biểu diễn enum. Nó không nên vô tình để lộ thông tin nội bộ như ghi chú vận hành, khóa persistence hoặc dữ liệu cá nhân không thuộc hợp đồng.
+A Response DTO may differ from the entity in field names, nested structure, date-time formatting, or enum representation. It must not accidentally expose internal information such as operational notes, persistence keys, or personal data outside the contract.
 
-### DTO theo mục đích giao tiếp
+### Purpose-Specific DTOs
 
-Không nhất thiết phải có một `OrderDto` duy nhất cho mọi luồng. Các endpoint có thể cần các hợp đồng khác nhau:
+There is no need for a single `OrderDto` for every flow. Endpoints may require different contracts:
 
-| DTO | Mục đích | Dữ liệu ví dụ |
+| DTO | Purpose | Example Data |
 |---|---|---|
-| `CreateOrderRequest` | Gửi yêu cầu tạo đơn | Địa chỉ giao, sản phẩm và số lượng |
-| `UpdateShippingRequest` | Thay đổi địa chỉ giao | Địa chỉ mới, version nếu cần |
-| `OrderSummaryResponse` | Hiển thị danh sách qua API | Mã đơn, trạng thái, tổng tiền |
-| `OrderDetailResponse` | Đọc chi tiết qua API | Dòng hàng, địa chỉ, trạng thái, tổng tiền |
-| `CancelOrderRequest` | Yêu cầu hủy | Lý do hủy nếu hợp đồng cần |
+| `CreateOrderRequest` | Submit order creation request | Shipping address, products, and quantities |
+| `UpdateShippingRequest` | Change shipping address | New address, version if needed |
+| `OrderSummaryResponse` | Display list via API | Order number, status, total |
+| `OrderDetailResponse` | Read details via API | Line items, address, status, total |
+| `CancelOrderRequest` | Request cancellation | Cancellation reason if required by contract |
 
-DTO nhỏ theo hành động giúp giảm trường không cần thiết và làm rõ quyền thay đổi. Tuy nhiên, không nên chia DTO quá vụn nếu các hợp đồng thực sự giống nhau và không có lý do độc lập để tiến hóa.
+Small, action-specific DTOs reduce unnecessary fields and clarify modification permissions. However, do not over-fragment DTOs when contracts are genuinely identical and have no independent reason to evolve.
 
-## 4. Dữ liệu biểu mẫu (Form Data)
+## 4. Form Data
 
-Form Data là dữ liệu được thu thập từ một biểu mẫu giao diện. Trong ứng dụng HTML, dữ liệu thường được gửi bằng form fields như `input`, `select`, `textarea` hoặc được chuyển thành JSON bởi JavaScript.
+Form Data is data collected from a UI form. In an HTML application, data is typically submitted via form fields such as `input`, `select`, `textarea`, or converted into JSON by JavaScript.
 
-Form Data có một số đặc điểm riêng:
+Form Data has several distinct characteristics:
 
-- Có thể chứa chuỗi rỗng, giá trị thiếu, giá trị không chuyển đổi được hoặc định dạng mà người dùng đang nhập dở.
-- Có thể cần giữ lại sau khi validation thất bại để người dùng sửa tiếp.
-- Có thể bao gồm trường chỉ phục vụ trải nghiệm, như xác nhận checkbox hoặc token CSRF, không phải thuộc tính của entity.
-- Không phải mọi trường người dùng gửi đều được phép ghi vào Domain Object.
-- Kiểu dữ liệu nhận từ HTTP thường là chuỗi hoặc dạng biểu diễn giao thức, cần binding và chuyển đổi trước khi áp dụng quy tắc miền.
+- It may contain empty strings, missing values, unconvertible values, or formats the user is partway through typing.
+- It may need to be retained after validation fails so the user can continue editing.
+- It may include fields purely for user experience, such as a confirmation checkbox or CSRF token, which are not properties of the entity.
+- Not every field sent by the user is allowed to be written to the Domain Object.
+- Data types received over HTTP are typically strings or protocol representations, requiring binding and conversion before applying domain rules.
 
-### Form object / form backing object
+### Form Object / Form Backing Object
 
-Trong một số framework MVC, dữ liệu biểu mẫu được bind vào một object trung gian thường gọi là form object hoặc form backing bean. Object này có thể đồng thời là một request DTO nếu mục đích và vòng đời phù hợp.
+In some MVC frameworks, form data is bound into an intermediate object often called a form object or form backing bean. This object can also serve as a request DTO if the purpose and lifecycle align.
 
 ```java
 public class CreateOrderForm {
@@ -196,7 +196,7 @@ public class CreateOrderForm {
     @NotEmpty
     private List<@Valid OrderLineForm> lines = new ArrayList<>();
 
-    // Getter/setter phục vụ data binding của framework.
+    // Getters/setters for framework data binding.
 }
 
 public class OrderLineForm {
@@ -207,17 +207,17 @@ public class OrderLineForm {
     @Min(1)
     private Integer quantity;
 
-    // Getter/setter phục vụ data binding.
+    // Getters/setters for data binding.
 }
 ```
 
-Ở đây, `Integer` cho phép biểu diễn trường chưa được nhập (`null`) trước khi validation. Nếu dùng `int`, giá trị mặc định `0` có thể làm khó phân biệt trường bị bỏ trống với người dùng thực sự nhập số 0.
+Here, `Integer` allows representing an unentered field (`null`) before validation. Using `int` would give a default value of `0`, making it hard to distinguish a blank field from the user actually entering the number 0.
 
-Form object có thể dùng setter để framework binding dữ liệu. Điều đó không có nghĩa Domain Object cũng nên có setter công khai cho mọi trường. Form object là vùng đệm tiếp nhận dữ liệu không đáng tin cậy; Domain Object là mô hình cần bảo vệ bất biến.
+A form object may use setters so the framework can bind data. That does not mean the Domain Object should also have public setters for every field. The form object is a buffer receiving untrusted data; the Domain Object is a model that must protect invariants.
 
-### Form Data không đồng nghĩa với `FormData` của JavaScript
+### Form Data Is Not Synonymous with JavaScript's `FormData`
 
-Trong JavaScript, `FormData` là API trình duyệt dùng để đóng gói dữ liệu từ form, thường cho `fetch` hoặc multipart upload:
+In JavaScript, `FormData` is a browser API used to package data from a form, typically for `fetch` or multipart uploads:
 
 ```javascript
 const form = document.querySelector("#create-order-form");
@@ -229,21 +229,21 @@ await fetch("/orders", {
 });
 ```
 
-API `FormData` là cơ chế truyền dữ liệu của trình duyệt. Khái niệm Form Data trong thiết kế MVC rộng hơn: nó chỉ dữ liệu người dùng nhập và cấu trúc trung gian nhận dữ liệu đó, bất kể framework dùng Java bean, DTO, multipart hay JSON.
+The `FormData` API is a browser data transport mechanism. The Form Data concept in MVC design is broader: it refers to user-entered data and the intermediate structure receiving that data, regardless of whether the framework uses Java beans, DTOs, multipart, or JSON.
 
 ## 5. ViewModel
 
-ViewModel là cấu trúc dữ liệu được chuẩn bị để một View cụ thể trình bày. Nó tập trung vào nhu cầu hiển thị và tương tác của màn hình, không nhất thiết trùng với Domain Object hoặc API DTO.
+A ViewModel is a data structure prepared for a specific View to render. It focuses on the display and interaction needs of the screen, and does not necessarily match the Domain Object or API DTO.
 
-Ví dụ, trang chi tiết đơn hàng cần:
+For example, an order detail page needs:
 
-- Mã đơn và tên khách hàng để hiển thị.
-- Nhãn trạng thái đã dịch theo ngôn ngữ hiện tại.
-- Kiểu badge để tô màu trạng thái.
-- Tổng tiền đã định dạng theo locale.
-- Danh sách dòng hàng với tên sản phẩm.
-- Một cờ gợi ý có nên hiển thị nút hủy hay không.
-- Tab đang chọn hoặc thông báo một lần sau redirect.
+- Order number and customer name for display.
+- Status label translated into the current language.
+- Badge style to color-code the status.
+- Total amount formatted according to the locale.
+- List of line items with product names.
+- A flag hinting whether to display the cancel button.
+- Selected tab or a one-time notice after a redirect.
 
 ```java
 public record OrderLineViewModel(
@@ -269,97 +269,97 @@ public record OrderDetailViewModel(
 }
 ```
 
-Các trường `statusLabel`, `statusBadgeClass`, `totalText`, `activeTab` và `notice` phục vụ trình bày. Chúng không phải thuộc tính cần lưu trong entity `Order`. `showCancelAction` là gợi ý giao diện dựa trên quyền và trạng thái được tính ở server; endpoint hủy vẫn phải kiểm tra quyền và trạng thái mới nhất khi nhận request.
+The fields `statusLabel`, `statusBadgeClass`, `totalText`, `activeTab`, and `notice` serve presentation. They are not attributes to persist in the `Order` entity. `showCancelAction` is a UI hint based on server-computed permissions and state; the cancel endpoint must still check permissions and the latest state when receiving a request.
 
-ViewModel thường được tạo cho một trang, một component hoặc một use case trình bày. Nó có thể tổng hợp dữ liệu từ nhiều Domain Object hoặc nhiều query. Vì vậy, ViewModel không nhất thiết có quan hệ một-một với entity.
+A ViewModel is typically created for a page, a component, or a presentation use case. It may aggregate data from multiple Domain Objects or multiple queries. Therefore, a ViewModel does not necessarily have a one-to-one relationship with an entity.
 
-## 6. Bảng so sánh bốn loại dữ liệu
+## 6. Comparison Table of the Four Data Types
 
-| Tiêu chí | Domain Object | DTO | Form Data | ViewModel |
+| Criterion | Domain Object | DTO | Form Data | ViewModel |
 |---|---|---|---|---|
-| Mục tiêu | Mô hình hóa miền và bảo vệ quy tắc | Chuyển dữ liệu qua ranh giới | Tiếp nhận dữ liệu người dùng nhập | Cung cấp dữ liệu cho một View |
-| Nội dung | Trạng thái, identity, hành vi, bất biến | Các trường của hợp đồng truyền | Giá trị nhập, có thể chưa hợp lệ | Dữ liệu đã định dạng/tổng hợp cho UI |
-| Quy tắc | Có thể chứa quy tắc miền | Thường không chứa nghiệp vụ | Validation đầu vào và binding | Quy tắc trình bày/điều kiện hiển thị |
-| Nguồn tạo | Factory, repository, domain service | Mapper, serializer, adapter | Browser và data binding | Controller, mapper hoặc query service |
-| Người sử dụng | Tầng nghiệp vụ | Client/service/adapter nhận dữ liệu | Controller và validation | View/template/component |
-| Vòng đời | Theo vòng đời đối tượng nghiệp vụ | Theo request/message hoặc hợp đồng | Theo lần nhập/gửi form | Theo lần render hoặc ngữ cảnh View |
-| Có thể chứa dữ liệu chưa hợp lệ? | Không nên sau khi được tạo hợp lệ | Có thể nếu là raw transport DTO, nhưng nên phân biệt rõ | Có | Thông thường không; nên chuẩn bị để View dùng an toàn |
-| Có phải nguồn sự thật? | Có thể là mô hình có thẩm quyền trong xử lý nghiệp vụ | Không, chỉ là bản truyền dữ liệu | Không | Không, chỉ là bản trình bày |
+| Goal | Model the domain and protect rules | Transfer data across a boundary | Receive user-entered data | Provide data for a View |
+| Contents | State, identity, behavior, invariants | Transfer contract fields | Input values, possibly invalid | Formatted/aggregated data for UI |
+| Rules | May contain domain rules | Usually contains no business logic | Input validation and binding | Presentation/display condition rules |
+| Creation source | Factory, repository, domain service | Mapper, serializer, adapter | Browser and data binding | Controller, mapper, or query service |
+| Consumers | Business layer | Receiving client/service/adapter | Controller and validation | View/template/component |
+| Lifecycle | Follows business object lifecycle | Follows request/message or contract | Follows form input/submission | Follows render or View context |
+| Can contain invalid data? | Should not after valid creation | Possible if raw transport DTO, but should be clearly distinguished | Yes | Usually no; should be prepared for safe View use |
+| Is source of truth? | Can be the authoritative model in business processing | No, only a data transfer representation | No | No, only a presentation representation |
 
-Ranh giới này là hướng dẫn về trách nhiệm, không phải luật bắt buộc mỗi khái niệm phải là một class riêng. Một DTO có thể được dùng làm form object nếu nó thực sự đại diện cho cùng hợp đồng đầu vào. Một ViewModel có thể được serialize thành response API trong thiết kế phù hợp, nhưng khi hợp đồng API và nhu cầu View tiến hóa độc lập thì nên tách chúng.
+These boundaries are guidelines for responsibilities, not a mandatory rule that every concept must be a separate class. A DTO can be used as a form object if it genuinely represents the same input contract. A ViewModel can be serialized into an API response in an appropriate design, but when API contracts and View needs evolve independently, they should be separated.
 
-## 7. Luồng dữ liệu trong một ứng dụng MVC
+## 7. Data Flow in an MVC Application
 
-Một luồng tạo đơn hàng có thể đi qua các bước:
+An order creation flow can go through the following steps:
 
 ```mermaid
 flowchart TD
-    A[Người dùng nhập biểu mẫu] --> B[Form Data trong trình duyệt]
+    A[User enters form] --> B[Form Data in browser]
     B --> C[HTTP Request]
-    C --> D[Controller bind vào Form Object / Request DTO]
-    D --> E[Validation đầu vào]
-    E -->|Có lỗi| F[ViewModel của form + lỗi]
-    F --> G[View render lại biểu mẫu]
-    E -->|Hợp lệ| H[Application Service]
+    C --> D[Controller binds into Form Object / Request DTO]
+    D --> E[Input validation]
+    E -->|Has errors| F[Form ViewModel + errors]
+    F --> G[View re-renders form]
+    E -->|Valid| H[Application Service]
     H --> I[Domain Object / Factory]
-    I --> J[Kiểm tra bất biến và quy tắc miền]
-    J --> K[Repository lưu dữ liệu]
-    K --> L[Query / Mapper tạo ViewModel]
-    L --> M[View render kết quả]
+    I --> J[Check invariants and domain rules]
+    J --> K[Repository persists data]
+    K --> L[Query / Mapper builds ViewModel]
+    L --> M[View renders result]
 ```
 
-Ở mỗi bước, dữ liệu được chuyển qua một hợp đồng phù hợp:
+At each step, data is transferred through an appropriate contract:
 
-1. Browser thu thập Form Data; đây là dữ liệu người dùng kiểm soát.
-2. Controller bind dữ liệu vào Form Object hoặc Request DTO.
-3. Validation kiểm tra kiểu, định dạng, trường bắt buộc và giới hạn đầu vào.
-4. Application service kiểm tra danh tính, quyền và điều phối use case.
-5. Domain Object được tạo hoặc tải từ repository, rồi áp dụng hành vi miền.
-6. Repository lưu thay đổi trong transaction phù hợp.
-7. Mapper/query service tạo ViewModel để View hiển thị kết quả.
+1. The browser collects Form Data; this is user-controlled data.
+2. The Controller binds the data into a Form Object or Request DTO.
+3. Validation checks types, formats, required fields, and input limits.
+4. The Application Service verifies identity, permissions, and orchestrates the use case.
+5. The Domain Object is created or loaded from the repository, then domain behavior is applied.
+6. The Repository persists changes within an appropriate transaction.
+7. A Mapper/query service builds the ViewModel for the View to display the result.
 
-Không phải ứng dụng nào cũng cần tất cả các lớp này cho một form đơn giản. Tuy nhiên, khi dữ liệu và quy tắc phức tạp hơn, việc tách ranh giới giúp hệ thống dễ thay đổi và kiểm thử.
+Not every application needs all of these classes for a simple form. However, as data and rules grow more complex, separating boundaries makes the system easier to change and test.
 
-## 8. Ví dụ xuyên suốt: tạo đơn hàng
+## 8. End-to-End Example: Creating an Order
 
-### Bước 1: Nhận dữ liệu biểu mẫu
+### Step 1: Receive Form Data
 
-Người dùng nhập địa chỉ giao hàng và danh sách sản phẩm. Form không được gửi giá tiền cuối cùng như một sự thật đáng tin cậy, vì trình duyệt có thể bị sửa.
+The user enters the shipping address and list of products. The form must not submit the final price as a trusted truth, because the browser can be tampered with.
 
 ```html
 <form action="/orders" method="post" id="create-order-form">
-  <label for="shipping-address">Địa chỉ giao hàng</label>
+  <label for="shipping-address">Shipping address</label>
   <textarea id="shipping-address" name="shippingAddress" required></textarea>
 
-  <label for="product-id">Sản phẩm</label>
+  <label for="product-id">Product</label>
   <input id="product-id" name="lines[0].productId" required>
 
-  <label for="quantity">Số lượng</label>
+  <label for="quantity">Quantity</label>
   <input id="quantity" name="lines[0].quantity" type="number" min="1" required>
 
-  <button type="submit">Tạo đơn hàng</button>
+  <button type="submit">Create order</button>
 </form>
 ```
 
-Framework có thể bind các trường này vào `CreateOrderForm`. Form object giữ giá trị đầu vào để hiển thị lại nếu validation thất bại.
+The framework can bind these fields into `CreateOrderForm`. The form object retains the input values for re-display if validation fails.
 
-### Bước 2: Kiểm tra và chuyển đổi
+### Step 2: Validate and Convert
 
-Controller kiểm tra validation đầu vào rồi chuyển các giá trị đã hợp lệ sang command/request cho application service. Kiểm tra định dạng không thay thế quy tắc miền: ví dụ số lượng phải là số dương ở DTO, và miền vẫn phải xác nhận sản phẩm còn được bán, còn hàng hoặc được phép đặt.
+The Controller runs input validation and converts valid values into a command/request for the application service. Format validation does not replace domain rules: for example, quantity must be positive on the DTO, and the domain must still verify that the product is still for sale, in stock, or permitted to order.
 
-### Bước 3: Tạo Domain Object
+### Step 3: Create the Domain Object
 
-Application service xác định `customerId` từ người dùng đã xác thực, lấy thông tin sản phẩm và giá hiện tại từ nguồn có thẩm quyền, sau đó tạo đơn hàng bằng factory hoặc phương thức miền. Model tính tổng tiền từ dữ liệu đã xác nhận và đặt trạng thái ban đầu hợp lệ.
+The application service determines `customerId` from the authenticated user, fetches product details and current prices from an authoritative source, and then creates the order using a factory or domain method. The Model calculates the total from verified data and sets a valid initial status.
 
-### Bước 4: Tạo ViewModel
+### Step 4: Build the ViewModel
 
-Sau khi lưu thành công, ứng dụng có thể redirect đến trang chi tiết. Query service tải dữ liệu và mapper tạo `OrderDetailViewModel`, gồm nhãn trạng thái, tổng tiền đã định dạng, tên sản phẩm và các hành động có thể hiển thị.
+After saving successfully, the application can redirect to the detail page. A query service loads the data and a mapper creates `OrderDetailViewModel`, including status label, formatted total, product names, and displayable actions.
 
-## 9. Mapper: chuyển đổi có chủ đích giữa các hợp đồng
+## 9. Mapper: Intentional Conversion Between Contracts
 
-Mapper là thành phần chuyển dữ liệu từ cấu trúc này sang cấu trúc khác. Nó giúp tránh để View hoặc Controller tự truy cập và chuyển đổi tùy tiện các trường của entity.
+A Mapper is a component that converts data from one structure to another. It prevents the View or Controller from arbitrarily accessing and transforming entity fields directly.
 
-Ví dụ ánh xạ từ Domain Object sang response DTO:
+Example mapping from Domain Object to response DTO:
 
 ```java
 public final class OrderResponseMapper {
@@ -374,7 +374,7 @@ public final class OrderResponseMapper {
 }
 ```
 
-Ví dụ ánh xạ sang ViewModel có định dạng theo locale:
+Example mapping to a locale-formatted ViewModel:
 
 ```java
 public final class OrderDetailViewModelMapper {
@@ -391,10 +391,10 @@ public final class OrderDetailViewModelMapper {
                 order.getTotal().amount());
 
         String statusLabel = switch (order.getStatus()) {
-            case DRAFT -> "Bản nháp";
-            case CONFIRMED -> "Đã xác nhận";
-            case PAID -> "Đã thanh toán";
-            case CANCELLED -> "Đã hủy";
+            case DRAFT -> "Draft";
+            case CONFIRMED -> "Confirmed";
+            case PAID -> "Paid";
+            case CANCELLED -> "Cancelled";
         };
 
         boolean showCancelAction = mayCancel
@@ -423,31 +423,31 @@ public final class OrderDetailViewModelMapper {
 }
 ```
 
-Ví dụ dùng Java 17 trở lên (`record`, `switch` expression và `Stream.toList`). Tên kiểu miền được rút gọn để tập trung vào mapping. Trong ứng dụng thực tế, nên đưa dịch thuật nhãn vào message bundle, xử lý đơn vị tiền tệ rõ ràng và không giả định `mayCancel` thay thế kiểm tra quyền ở endpoint.
+The example uses Java 17+ (`record`, `switch` expression, and `Stream.toList`). Domain type names are simplified to focus on mapping. In a real application, label translations should be placed in a message bundle, currency units handled explicitly, and `mayCancel` should never be assumed to replace endpoint permission checks.
 
-Mapper không nên âm thầm tạo ra quy tắc nghiệp vụ. Nếu cần xác định đơn có thể hủy hay không, application service/policy hoặc Model chịu trách nhiệm quyết định; mapper chỉ chuyển kết quả đã được xác định thành dữ liệu hiển thị.
+A Mapper should not silently invent business rules. If it is necessary to determine whether an order can be cancelled, the application service/policy or Model is responsible for deciding; the mapper only transforms the already-determined result into display data.
 
-## 10. Validation ở đâu?
+## 10. Where Does Validation Belong?
 
-Validation thường được chia thành nhiều lớp vì mỗi lớp kiểm tra một loại điều kiện khác nhau.
+Validation is usually divided into layers because each layer checks a different kind of condition.
 
-| Loại kiểm tra | Ví dụ | Nơi thường thực hiện |
+| Check Type | Example | Typically Performed In |
 |---|---|---|
-| Binding/conversion | Chuỗi `abc` có chuyển thành số nguyên được không? | Web binding/conversion layer |
-| Validation đầu vào | Tiêu đề không rỗng, độ dài không quá giới hạn | Form object hoặc Request DTO |
-| Quy tắc nghiệp vụ | Không thể xác nhận đơn hàng rỗng | Domain Object/domain service |
-| Quyền truy cập | Người dùng có được sửa đơn hàng này không? | Application service/authorization policy |
-| Ràng buộc lưu trữ | Mã đơn phải duy nhất | Database constraint và xử lý persistence |
+| Binding/conversion | Can string `abc` be converted to an integer? | Web binding/conversion layer |
+| Input validation | Title is not blank, length does not exceed limit | Form object or Request DTO |
+| Business rules | Cannot confirm an empty order | Domain Object/domain service |
+| Access control | Is the user allowed to modify this order? | Application service/authorization policy |
+| Storage constraints | Order number must be unique | Database constraint and persistence handling |
 
-Không nên đặt tất cả validation trong View. Kiểm tra phía trình duyệt giúp phản hồi nhanh nhưng có thể bị bỏ qua. Không nên đặt mọi quy tắc nghiệp vụ vào annotation của Form Object vì cùng một quy tắc có thể được gọi từ API, batch job hoặc message consumer.
+Do not place all validation in the View. Client-side checks provide fast feedback but can be bypassed. Do not place all business rules in Form Object annotations because the same rule may be invoked from an API, batch job, or message consumer.
 
-Một quy tắc có thể được kiểm tra ở nhiều lớp với mục đích khác nhau. Ví dụ, Form Object kiểm tra số lượng là số dương để phản hồi gần trường nhập; Domain Object vẫn bảo vệ điều kiện đó để không có caller nào khác tạo ra dòng hàng không hợp lệ.
+A rule can be checked in multiple layers for different purposes. For example, the Form Object checks that quantity is positive to provide feedback near the input field; the Domain Object still enforces that condition so no other caller can create an invalid order line.
 
-## 11. Binding dữ liệu và rủi ro mass assignment
+## 11. Data Binding and Mass Assignment Risks
 
-**Mass assignment** hoặc over-posting xảy ra khi ứng dụng tự động bind nhiều trường từ request vào một đối tượng có nhiều thuộc tính hơn những gì người dùng được phép thay đổi.
+**Mass assignment** or over-posting occurs when an application automatically binds many fields from a request into an object that has more properties than the user is allowed to modify.
 
-Ví dụ entity có:
+Suppose an entity has:
 
 ```java
 class Account {
@@ -459,9 +459,9 @@ class Account {
 }
 ```
 
-Nếu Controller bind trực tiếp request vào `Account`, người dùng có thể tự gửi thêm `administrator=true` hoặc `status=ACTIVE` dù form không hiển thị các trường đó. Việc ẩn trường trong HTML không ngăn request được tạo thủ công.
+If the Controller binds the request directly into `Account`, a user can send `administrator=true` or `status=ACTIVE` even if the form does not display those fields. Hiding fields in HTML does not prevent manually crafted requests.
 
-Hãy dùng DTO/Form Object chỉ có trường được phép nhận:
+Use a DTO/Form Object that only contains the allowed input fields:
 
 ```java
 public record UpdateProfileRequest(
@@ -470,45 +470,45 @@ public record UpdateProfileRequest(
 ) {}
 ```
 
-Sau đó application service tải Account hiện tại, kiểm tra quyền và gọi phương thức cập nhật có chủ đích. `administrator`, `status` và `createdAt` được quản lý bởi use case riêng hoặc hệ thống, không nhận từ form cập nhật hồ sơ.
+Then the application service loads the current Account, checks permissions, and calls an intentional update method. `administrator`, `status`, and `createdAt` are managed by separate use cases or the system, not accepted from the profile update form.
 
-## 12. Không serialize Domain Object trực tiếp thành JSON
+## 12. Do Not Serialize Domain Objects Directly to JSON
 
-Trả entity trực tiếp từ controller API có vẻ tiện lợi nhưng tạo phụ thuộc không mong muốn:
+Returning entities directly from an API controller looks convenient but creates unwanted coupling:
 
-- Thay đổi cấu trúc miền có thể vô tình thay đổi hợp đồng API.
-- Quan hệ hai chiều có thể tạo vòng lặp serialize hoặc tải dữ liệu ngoài ý muốn.
-- Trường nội bộ có thể bị lộ.
-- Lazy loading có thể phát sinh truy vấn khi serializer truy cập thuộc tính.
-- Tên enum, kiểu ngày giờ hoặc cấu trúc collection có thể không phù hợp với client.
-- Client bị phụ thuộc vào cấu trúc persistence thay vì hợp đồng được thiết kế.
+- Domain structure changes can accidentally alter the API contract.
+- Bidirectional relationships can cause serialization loops or unintended data loading.
+- Internal fields can be exposed.
+- Lazy loading can trigger queries when the serializer accesses properties.
+- Enum names, date-time types, or collection structures may not suit clients.
+- Clients become coupled to the persistence structure rather than a designed contract.
 
-Response DTO giúp kiểm soát rõ trường công khai, định dạng và phiên bản. Khi API cần tiến hóa, có thể thay đổi DTO và mapper mà không buộc Domain Object phải thay đổi theo cùng nhịp.
+A Response DTO provides explicit control over public fields, formatting, and versioning. When the API needs to evolve, the DTO and mapper can change without forcing the Domain Object to change at the same pace.
 
-## 13. DTO, Form Object và ViewModel có thể trùng nhau không?
+## 13. Can DTO, Form Object, and ViewModel Overlap?
 
-Các khái niệm này mô tả **vai trò**, không nhất thiết là bốn loại class kỹ thuật hoàn toàn khác nhau.
+These concepts describe **roles**, not necessarily four completely distinct technical classes.
 
-### Khi có thể dùng chung
+### When They Can Be Shared
 
-- Một `CreateProfileRequest` có thể đồng thời là Form Object nếu form HTML và endpoint nhận đúng cùng các trường, cùng quy tắc binding và cùng vòng đời.
-- Một DTO response đơn giản có thể được dùng làm ViewModel nếu View chỉ cần đúng hợp đồng đó và nhu cầu trình bày không làm hợp đồng API bị chi phối.
-- Một ViewModel có thể là record bất biến hoặc DTO nội bộ nếu nó chỉ truyền dữ liệu đến template.
+- A `CreateProfileRequest` can also act as a Form Object if the HTML form and endpoint accept the exact same fields, binding rules, and lifecycle.
+- A simple response DTO can be used as a ViewModel if the View needs that exact contract and presentation needs do not dictate the API contract.
+- A ViewModel can be an immutable record or internal DTO if it only passes data to a template.
 
-### Khi nên tách
+### When They Should Be Separated
 
-- Form cần giữ chuỗi chưa chuyển đổi được để hiển thị lỗi, trong khi command DTO chỉ nên chứa kiểu dữ liệu đã được chuyển đổi.
-- API công khai cần ổn định qua nhiều phiên bản, còn View thay đổi thường xuyên theo thiết kế giao diện.
-- View cần nhãn đã dịch, định dạng tiền tệ, tab đang chọn hoặc thông báo; API DTO không nên chứa trạng thái riêng của một trang.
-- Nhiều View khác nhau cần các trường và cách trình bày khác nhau từ cùng một Domain Object.
-- Request cập nhật chỉ được phép thay đổi một tập trường, còn response cần hiển thị nhiều trường hơn.
-- Dữ liệu đầu vào và đầu ra có quy tắc bảo mật hoặc quyền truy cập khác nhau.
+- The form needs to retain unconvertible strings to display errors, whereas a command DTO should only contain converted data types.
+- A public API needs to remain stable across versions, while the View changes frequently with UI design.
+- The View needs translated labels, currency formatting, active tab, or notices; an API DTO should not hold page-specific UI state.
+- Different Views need different fields and presentations from the same Domain Object.
+- An update request is only allowed to modify a subset of fields, while the response needs to display more fields.
+- Input and output data have different security or access control rules.
 
-Không nên tách lớp chỉ vì muốn có một lớp cho mỗi tên gọi. Hãy tách khi mục đích, vòng đời, quyền thay đổi hoặc nhịp tiến hóa thực sự khác nhau.
+Do not split classes just to have one class per name. Split them when the purpose, lifecycle, mutability permissions, or pace of evolution genuinely differ.
 
-## 14. Tổ chức package và phụ thuộc
+## 14. Package Organization and Dependencies
 
-Một cách tổ chức minh họa trong ứng dụng Java MVC:
+An illustrative organization in a Java MVC application:
 
 ```text
 com.example.orders
@@ -538,87 +538,87 @@ com.example.orders
         └── JpaOrderRepository.java
 ```
 
-Đây chỉ là một cách tổ chức, không phải cấu trúc thư mục bắt buộc của MVC. Dự án nhỏ có thể dùng ít package hơn; dự án lớn có thể tổ chức theo feature/module thay vì chia toàn bộ theo technical layer.
+This is just one way to organize code, not a mandatory directory structure for MVC. Smaller projects may use fewer packages; larger projects may organize by feature/module instead of splitting everything purely by technical layer.
 
-Điều cần giữ là hướng phụ thuộc hợp lý:
+What must be preserved is a clean dependency direction:
 
-- Domain không phụ thuộc vào Servlet API, template engine hoặc form HTML.
-- Application service điều phối use case và làm việc với abstraction cần thiết.
-- Web adapter biết request DTO, Form Object và ViewModel.
-- Infrastructure triển khai repository hoặc tích hợp kỹ thuật.
-- Mapper chuyển đổi tại ranh giới, không khiến Domain Object phải biết cách serialize hoặc trình bày.
+- Domain does not depend on the Servlet API, template engine, or HTML forms.
+- Application service orchestrates use cases and works with required abstractions.
+- Web adapter knows about request DTOs, Form Objects, and ViewModels.
+- Infrastructure implements repositories or technical integrations.
+- Mappers convert at boundaries without requiring the Domain Object to know how to serialize or present itself.
 
-## 15. Kiểm thử từng loại cấu trúc
+## 15. Testing Each Type of Structure
 
-Tách hợp đồng dữ liệu giúp kiểm thử theo trách nhiệm.
+Separating data contracts enables testing by responsibility.
 
-| Đối tượng kiểm thử | Điều cần xác minh | Ví dụ |
+| Test Target | What to Verify | Example |
 |---|---|---|
-| Domain Object | Bất biến và hành vi miền | Đơn rỗng không thể xác nhận |
-| Request DTO/Form Object | Binding và validation đầu vào | Tiêu đề rỗng bị từ chối, lỗi gắn đúng trường |
-| Mapper | Ánh xạ dữ liệu và định dạng | `PAID` thành nhãn “Đã thanh toán” |
-| ViewModel | Dữ liệu đủ và đúng cho View | Danh sách dòng hàng không null, thông báo đúng |
-| Controller | Request được chuyển thành use case và response đúng | POST hợp lệ gọi service, lỗi render lại form |
-| API contract | JSON đúng cấu trúc và không lộ trường nội bộ | Response không chứa `createdByInternal` |
-| Security | Request không thể thay đổi trường ngoài quyền | Gửi thêm `administrator=true` không nâng quyền |
+| Domain Object | Invariants and domain behavior | Empty order cannot be confirmed |
+| Request DTO/Form Object | Binding and input validation | Blank title is rejected, error attached to right field |
+| Mapper | Data mapping and formatting | `PAID` becomes label "Paid" |
+| ViewModel | Complete and accurate data for View | Line items list is non-null, notice is accurate |
+| Controller | Request translates into right use case and response | Valid POST calls service, errors re-render form |
+| API contract | JSON has right structure and hides internal fields | Response does not contain `createdByInternal` |
+| Security | Request cannot modify unauthorized fields | Sending extra `administrator=true` does not elevate privileges |
 
-Ví dụ kiểm thử mass assignment nên gửi thêm một trường không thuộc DTO và xác minh trường đó không thay đổi. Không nên chỉ kiểm tra HTML form không chứa trường đó, vì request có thể được tạo thủ công.
+For example, mass assignment tests should send an extra field outside the DTO and verify that the field remains unchanged. Do not only test that the HTML form omits the field, because requests can be crafted manually.
 
-## 16. Các lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-### Dùng entity làm Form Object
+### Using an Entity as a Form Object
 
-Form có thể bind trực tiếp vào nhiều thuộc tính nội bộ, tạo nguy cơ over-posting và làm dữ liệu chưa hợp lệ đi vào Domain Object. Hãy nhận dữ liệu qua Form Object/Request DTO rồi chuyển đổi có kiểm soát.
+Forms can bind directly to many internal properties, creating over-posting risks and letting invalid data enter the Domain Object. Receive data through a Form Object/Request DTO and convert it in a controlled manner.
 
-### Dùng DTO làm nơi chứa quy tắc nghiệp vụ
+### Using a DTO to Hold Business Rules
 
-DTO nên mô tả hợp đồng truyền dữ liệu. Nếu DTO tự quyết định một đơn hàng có thể hủy hoặc tính tổng tiền có thẩm quyền, logic sẽ bị gắn với một ranh giới giao tiếp và có thể bị bỏ qua ở caller khác. Đưa quy tắc vào Domain Object/domain service phù hợp.
+A DTO should describe a data transfer contract. If a DTO decides on its own whether an order can be cancelled or calculates authoritative totals, logic gets tied to one communication boundary and can be bypassed by other callers. Put rules in the appropriate Domain Object/domain service.
 
-### Đưa trạng thái giao diện vào Domain Object
+### Putting UI State in a Domain Object
 
-Các trường như `activeTab`, `expanded`, `successMessage` hoặc `sortDirection` thường chỉ thuộc ngữ cảnh View. Đưa chúng vào entity làm miền phụ thuộc vào màn hình và có thể tạo dữ liệu lưu trữ vô nghĩa.
+Fields like `activeTab`, `expanded`, `successMessage`, or `sortDirection` typically belong only to the View context. Putting them into an entity couples the domain to the screen and can create meaningless persisted data.
 
-### Trả Domain Object trực tiếp từ API
+### Returning a Domain Object Directly from an API
 
-Điều này gắn hợp đồng bên ngoài với cấu trúc miền/persistence và có thể lộ trường nội bộ. Dùng response DTO khi cần kiểm soát rõ hợp đồng công khai.
+This couples the external contract to the domain/persistence structure and can expose internal fields. Use a response DTO when explicit control over the public contract is needed.
 
-### Tạo quá nhiều lớp trùng lặp
+### Creating Too Many Duplicate Classes
 
-Nếu `OrderRequest`, `OrderForm`, `OrderInputDto` đều có cùng trường và cùng vòng đời nhưng chỉ chuyển đổi qua lại mà không tạo giá trị, kiến trúc sẽ nặng nề. Hãy dùng chung khi vai trò thực sự trùng nhau và tách khi có khác biệt rõ ràng.
+If `OrderRequest`, `OrderForm`, and `OrderInputDto` all have the exact same fields and lifecycle and only map back and forth without adding value, the architecture becomes bloated. Share them when roles truly overlap and split them when clear differences exist.
 
-### Đặt mọi mapping trong Controller
+### Putting All Mapping Inside the Controller
 
-Controller dài với nhiều phép chuyển đổi, định dạng và logic quyền sẽ khó đọc, khó kiểm thử. Chuyển mapping phức tạp sang mapper/query service; Controller tập trung vào điều phối request và response.
+Long Controllers with lots of transformations, formatting, and permission logic become hard to read and test. Move complex mapping to mappers/query services; keep the Controller focused on orchestrating requests and responses.
 
-### Dùng ViewModel làm nguồn dữ liệu ghi
+### Using a ViewModel as a Write Data Source
 
-ViewModel có thể chứa nhãn, giá trị đã định dạng hoặc cờ hiển thị. Không nên nhận lại toàn bộ ViewModel từ trình duyệt rồi ghi trực tiếp vào entity. Hãy tạo request/command riêng cho hành động ghi.
+A ViewModel can contain labels, formatted values, or display flags. Do not accept an entire ViewModel back from the browser and write it directly to an entity. Create a dedicated request/command for write actions.
 
-## 17. Quy trình chọn loại đối tượng phù hợp
+## 17. Process for Choosing the Right Object Type
 
-Khi cần tạo một cấu trúc dữ liệu mới, hãy hỏi:
+When creating a new data structure, ask:
 
-1. **Nó đại diện cho khái niệm nghiệp vụ có identity hoặc bất biến không?** Nếu có, xem xét Domain Object.
-2. **Nó chỉ mang dữ liệu qua một ranh giới giao tiếp không?** Nếu có, xem xét DTO.
-3. **Nó chứa dữ liệu người dùng nhập, có thể còn thiếu hoặc sai định dạng không?** Nếu có, xem xét Form Object/Form Data.
-4. **Nó được tạo để một trang hoặc component hiển thị không?** Nếu có, xem xét ViewModel.
-5. **Ai được phép thay đổi các trường?** Xác định rõ trường do người dùng gửi, trường do hệ thống gán và trường do miền tính toán.
-6. **Vòng đời và nhịp tiến hóa có khác nhau không?** Nếu hợp đồng API cần ổn định trong khi giao diện thay đổi, hãy tách.
-7. **Có thể tái tạo dữ liệu từ nguồn có thẩm quyền không?** Tránh lưu trùng nhãn, tổng tiền hoặc dữ liệu dẫn xuất nếu không có lý do nghiệp vụ.
-8. **Kiểm tra nào thuộc lớp nào?** Phân biệt binding, validation đầu vào, quy tắc miền, authorization và constraint lưu trữ.
+1. **Does it represent a business concept with identity or invariants?** If yes, consider a Domain Object.
+2. **Does it only carry data across a communication boundary?** If yes, consider a DTO.
+3. **Does it hold user-entered data that may be missing or malformed?** If yes, consider a Form Object/Form Data.
+4. **Is it created for a page or component to display?** If yes, consider a ViewModel.
+5. **Who is allowed to modify the fields?** Clearly identify user-submitted fields, system-assigned fields, and domain-computed fields.
+6. **Do lifecycles and paces of evolution differ?** If the API contract must remain stable while the UI changes, separate them.
+7. **Can data be regenerated from an authoritative source?** Avoid storing duplicate labels, totals, or derived data unless there is a business reason.
+8. **Which check belongs to which layer?** Distinguish binding, input validation, domain rules, authorization, and storage constraints.
 
-Một ví dụ quyết định nhanh:
+A quick decision example:
 
-| Nhu cầu | Cấu trúc phù hợp thường gặp |
+| Need | Common Suitable Structure |
 |---|---|
-| Bảo vệ trạng thái đơn hàng và chuyển trạng thái hợp lệ | `Order` Domain Object |
-| Nhận dữ liệu tạo đơn từ API | `CreateOrderRequest` |
-| Giữ giá trị nhập và lỗi của biểu mẫu HTML | `CreateOrderForm` |
-| Hiển thị chi tiết đơn với nhãn và tổng tiền định dạng | `OrderDetailViewModel` |
-| Trả JSON chi tiết đơn cho ứng dụng di động | `OrderDetailResponse` |
+| Protect order state and valid transitions | `Order` Domain Object |
+| Receive order creation data from API | `CreateOrderRequest` |
+| Hold input values and errors for an HTML form | `CreateOrderForm` |
+| Display order details with labels and formatted total | `OrderDetailViewModel` |
+| Return order detail JSON for a mobile app | `OrderDetailResponse` |
 
-## Kết luận
+## Conclusion
 
-Domain Object mô hình hóa sự thật và quy tắc của miền nghiệp vụ. DTO mang dữ liệu qua một ranh giới giao tiếp. Form Data và Form Object đại diện cho dữ liệu người dùng nhập, có thể chưa hợp lệ và cần được kiểm tra. ViewModel chuẩn bị dữ liệu cho một ngữ cảnh trình bày cụ thể.
+A Domain Object models the truth and rules of the business domain. A DTO carries data across a communication boundary. Form Data and Form Objects represent user-entered data, which may be invalid and requires validation. A ViewModel prepares data for a specific presentation context.
 
-Các cấu trúc này có thể dùng chung một số trường hoặc thậm chí cùng một kiểu class khi mục đích trùng nhau. Điều quyết định là trách nhiệm, quyền thay đổi, vòng đời và nhịp tiến hóa của hợp đồng. Trong MVC, giữ rõ các ranh giới đó giúp Controller điều phối đơn giản, Model bảo vệ quy tắc, View nhận đúng dữ liệu cần hiển thị và API không bị ràng buộc vào cấu trúc nội bộ của ứng dụng.
+These structures may share some fields or even the same class type when purposes overlap. What decides is responsibility, mutability permissions, lifecycle, and the contract's pace of evolution. In MVC, keeping those boundaries clear keeps the Controller's orchestration simple, lets the Model protect rules, gives the View exactly the data it needs to display, and prevents the API from being tied to the application's internal structure.

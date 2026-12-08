@@ -1,79 +1,79 @@
-# Một Model phục vụ nhiều View
+# One Model Serving Multiple Views
 
-Trong kiến trúc Model–View–Controller (MVC), một Model có thể cung cấp trạng thái và hành vi nghiệp vụ cho nhiều View. Cùng một sản phẩm, đơn hàng hoặc hồ sơ khách hàng có thể được trình bày thành danh sách, trang chi tiết, màn hình quản trị, giao diện di động hay tài liệu in. Mỗi View phục vụ một mục đích khác nhau, nhưng chúng vẫn phản ánh cùng một nguồn dữ liệu và cùng các quy tắc nghiệp vụ.
+In the Model–View–Controller (MVC) architecture, a single Model can provide state and business behavior to multiple Views. The same product, order, or customer profile can be presented as a list, a detail page, an admin screen, a mobile interface, or a printable document. Each View serves a different purpose, yet they still reflect the same data source and the same business rules.
 
-Quan hệ này giúp ứng dụng giữ dữ liệu nhất quán, tránh lặp lại nghiệp vụ trong từng màn hình và cho phép thay đổi cách trình bày mà ít ảnh hưởng đến phần lõi. Để đạt được điều đó, cần phân biệt rõ Model nghiệp vụ, dữ liệu dành cho View và đối tượng Model mà một framework web cung cấp cho template.
+This relationship helps the application keep data consistent, avoid duplicating business logic per screen, and allow presentation changes with minimal impact on the core. To achieve this, it is necessary to clearly distinguish the business Model, data tailored for a View, and the Model object provided by a web framework to templates.
 
-## 1. Vì sao một Model cần phục vụ nhiều View?
+## 1. Why Does One Model Need to Serve Multiple Views?
 
-Một ứng dụng thường có nhiều cách nhìn về cùng một đối tượng. Ví dụ, hệ thống quản lý sản phẩm có thể cần:
+An application often has multiple views of the same object. For example, a product management system may need:
 
-- Trang danh sách hiển thị tên, giá và trạng thái còn hàng để người mua so sánh nhanh.
-- Trang chi tiết hiển thị mô tả, thông tin vận chuyển và các lựa chọn mua hàng.
-- Trang quản trị hiển thị thêm mã nội bộ, trạng thái xuất bản và thông tin kiểm kê.
-- Trang in hoặc báo cáo trình bày dữ liệu theo bố cục phù hợp với giấy hoặc tài liệu lưu trữ.
+- A list page displaying name, price, and stock availability for quick buyer comparison.
+- A detail page displaying description, shipping info, and purchase options.
+- An admin page additionally showing internal codes, publication status, and inventory audit details.
+- A print or report page presenting data in a layout suitable for paper or archival documents.
 
-Nếu mỗi màn hình tự duy trì một bản sao dữ liệu và tự cài đặt quy tắc cập nhật, các bản sao có thể lệch nhau. Chẳng hạn, trang chi tiết đã hiển thị giá mới nhưng trang danh sách vẫn dùng giá cũ; hoặc một View cho phép đặt hàng trong khi View khác cho rằng sản phẩm đã hết hàng.
+If each screen maintained its own copy of data and implemented its own update rules, those copies could drift out of sync. For instance, the detail page might show the new price while the list page still uses the old price; or one View allows ordering while another View considers the product out of stock.
 
-Trong MVC, các View nên cùng dựa trên một mô hình nghiệp vụ nhất quán. Khi giá sản phẩm thay đổi, quy tắc về giá được xử lý ở lớp nghiệp vụ. Các View đọc trạng thái mới và trình bày theo cách riêng của chúng. Nhờ vậy, việc có nhiều cách hiển thị không tạo ra nhiều nguồn chân lý cho cùng một nghiệp vụ.
+In MVC, Views should rely together on a consistent business model. When a product's price changes, pricing rules are handled in the business layer. Views read the new state and present it in their own ways. Thus, having multiple displays does not create multiple sources of truth for the same business logic.
 
-## 2. Hiểu đúng khái niệm “một Model”
+## 2. Understanding the Concept of "One Model" Correctly
 
-“Một Model” không có nghĩa là toàn ứng dụng chỉ có một class Java, một object dùng chung cho mọi request hoặc một singleton chứa toàn bộ dữ liệu. Trong MVC, Model là phần biểu diễn trạng thái, dữ liệu và quy tắc nghiệp vụ mà ứng dụng cần quản lý. Tùy quy mô, phần này có thể gồm nhiều thành phần:
+"One Model" does not mean the entire application has only a single Java class, one shared object for every request, or a singleton holding all data. In MVC, the Model is the part representing state, data, and business rules that the application must manage. Depending on scale, this part may comprise several components:
 
-- Entity hoặc domain object biểu diễn các khái niệm nghiệp vụ như Product, Order và Customer.
-- Domain service chứa quy tắc nghiệp vụ không thuộc riêng một entity.
-- Application service điều phối một use case, chẳng hạn tìm sản phẩm hoặc tạo đơn hàng.
-- Repository cung cấp cách truy vấn và lưu trạng thái.
+- Entities or domain objects representing business concepts such as Product, Order, and Customer.
+- Domain services containing business rules that do not belong exclusively to a single entity.
+- Application services coordinating a use case, such as finding products or creating an order.
+- Repositories providing ways to query and persist state.
 
-Các thành phần này phối hợp tạo thành phần Model của ứng dụng. Nhiều View có thể sử dụng cùng Model thông qua Controller và các dịch vụ ứng dụng.
+These components collaborate to form the application's Model part. Multiple Views can use the same Model through Controllers and application services.
 
-Điều cần chia sẻ là định nghĩa và trạng thái nghiệp vụ có thẩm quyền. Dữ liệu đưa ra từng View có thể khác nhau. Một trang danh sách chỉ cần tên và giá; trang chi tiết cần thêm mô tả; trang quản trị có thể cần trạng thái xuất bản. Vì vậy, cùng một Model không bắt buộc mọi View phải nhận cùng một cấu trúc dữ liệu.
+What needs to be shared is the authoritative business definition and state. Data sent to each View can differ. A list page only needs name and price; a detail page also needs description; an admin page may need publication status. Therefore, sharing the same Model does not force every View to receive the exact same data structure.
 
-### Phân biệt ba khái niệm thường bị nhầm
+### Distinguishing Three Commonly Confused Concepts
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Model nghiệp vụ | Giữ trạng thái và quy tắc của miền nghiệp vụ | Product, Order, ProductService |
-| ViewModel hoặc DTO | Đóng gói dữ liệu phù hợp với một màn hình hoặc hợp đồng phản hồi | ProductListItemView, ProductDetailView |
-| Model của Spring MVC | Đối tượng chứa các thuộc tính mà Controller chuyển cho template trong một request | org.springframework.ui.Model |
+| Business Model | Holds state and rules of the business domain | Product, Order, ProductService |
+| ViewModel or DTO | Packages data suited to a screen or response contract | ProductListItemView, ProductDetailView |
+| Spring MVC Model | Container of attributes that the Controller passes to a template during a request | org.springframework.ui.Model |
 
-Đặc biệt, org.springframework.ui.Model của Spring MVC là một vùng chứa dữ liệu phục vụ quá trình render View. Nó không phải toàn bộ Model nghiệp vụ của kiến trúc MVC. Đặt tên biến như uiModel hoặc viewModel trong Controller giúp tránh nhầm lẫn này.
+In particular, Spring MVC's `org.springframework.ui.Model` is a data container serving the View rendering process. It is not the entire business Model of the MVC architecture. Naming variables `uiModel` or `viewModel` in Controllers helps avoid this confusion.
 
-## 3. Quan hệ giữa Model, Controller và nhiều View
+## 3. Relationship Between Model, Controller, and Multiple Views
 
-Controller tiếp nhận request, gọi use case phù hợp, chuẩn bị dữ liệu cho cách trình bày được yêu cầu rồi chọn View. Các View đọc dữ liệu đã được chuẩn bị và hiển thị nó. Controller không nên tự chứa các quy tắc nghiệp vụ cốt lõi; View cũng không nên tự quyết định nghiệp vụ.
+The Controller receives the request, invokes the appropriate use case, prepares data for the requested presentation, and selects a View. Views read the prepared data and display it. The Controller should not contain core business rules itself; Views should not decide business logic themselves either.
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> C[Controller]
+    U[User] --> C[Controller]
     C --> A[Application Service]
-    A --> M[Model nghiệp vụ]
-    M <--> R[(Repository và cơ sở dữ liệu)]
+    A --> M[Business Model]
+    M <--> R[(Repository and database)]
     A --> C
-    C --> P1[Projection cho danh sách]
-    C --> P2[Projection cho chi tiết]
-    C --> P3[Projection cho quản trị]
-    P1 --> V1[View danh sách]
-    P2 --> V2[View chi tiết]
-    P3 --> V3[View quản trị]
+    C --> P1[Projection for list]
+    C --> P2[Projection for detail]
+    C --> P3[Projection for admin]
+    P1 --> V1[List View]
+    P2 --> V2[Detail View]
+    P3 --> V3[Admin View]
 ~~~
 
-Sơ đồ thể hiện ba điểm:
+The diagram illustrates three points:
 
-1. Nhiều View có thể cùng sử dụng một phần Model nghiệp vụ.
-2. Controller hoặc lớp trình bày chuyển dữ liệu nghiệp vụ thành cấu trúc phù hợp với từng View.
-3. Mỗi View chỉ chịu trách nhiệm trình bày dữ liệu mà nó nhận được.
+1. Multiple Views can share the same business Model part.
+2. The Controller or presentation layer transforms business data into structures tailored for each View.
+3. Each View is only responsible for presenting the data it receives.
 
-Một Controller có thể chọn nhiều View cho các route khác nhau. Ngược lại, nhiều Controller cũng có thể sử dụng chung một application service hoặc Model. Cách tổ chức cụ thể phụ thuộc vào ranh giới use case và quy mô ứng dụng; điều quan trọng là các Controller không sao chép quy tắc nghiệp vụ.
+One Controller can choose multiple Views for different routes. Conversely, multiple Controllers can share a single application service or Model. The exact organization depends on use case boundaries and application scale; what matters is that Controllers do not duplicate business rules.
 
-## 4. Ví dụ: Model sản phẩm phục vụ View danh sách và View chi tiết
+## 4. Example: Product Model Serving List View and Detail View
 
-Giả sử ứng dụng bán hàng có Model sản phẩm với thông tin định danh, tên, mô tả, giá và khả năng cung cấp. Trang danh sách và trang chi tiết đều cần thông tin của sản phẩm, nhưng nhu cầu trình bày khác nhau.
+Suppose an e-commerce application has a product Model with ID, name, description, price, and availability. Both the list page and detail page need product information, but their presentation needs differ.
 
-### 4.1. Model nghiệp vụ dùng chung
+### 4.1. Shared Business Model
 
-Ví dụ rút gọn dưới đây dùng Java record để tập trung vào mối quan hệ giữa các lớp:
+The simplified example below uses a Java record to focus on relationships between classes:
 
 ~~~java
 import java.math.BigDecimal;
@@ -88,7 +88,7 @@ public record Product(
 }
 ~~~
 
-Application service cung cấp dữ liệu sản phẩm cho các use case. Việc truy vấn, kiểm tra sản phẩm có được phép hiển thị hay không và các quy tắc nghiệp vụ liên quan thuộc trách nhiệm của tầng ứng dụng hoặc miền nghiệp vụ.
+The application service supplies product data for use cases. Querying, checking whether a product is permitted for display, and related business rules are the responsibility of the application or domain layer.
 
 ~~~java
 import java.util.List;
@@ -100,11 +100,11 @@ public interface ProductService {
 }
 ~~~
 
-Trong ứng dụng thực tế, service có thể gọi repository, kiểm tra quyền truy cập, áp dụng bộ lọc và xử lý trường hợp không tìm thấy sản phẩm. Controller không cần biết cách truy vấn cơ sở dữ liệu.
+In a real application, the service may call repositories, check access permissions, apply filters, and handle product-not-found cases. The Controller does not need to know how the database is queried.
 
-### 4.2. Tạo cấu trúc dữ liệu riêng cho từng View
+### 4.2. Creating Separate Data Structures for Each View
 
-View danh sách chỉ cần một số trường ngắn gọn:
+The list View only needs a concise set of fields:
 
 ~~~java
 import java.math.BigDecimal;
@@ -124,7 +124,7 @@ public record ProductListItemView(
 }
 ~~~
 
-View chi tiết cần thêm mô tả và trạng thái có thể mua:
+The detail View also needs the description and purchasable status:
 
 ~~~java
 import java.math.BigDecimal;
@@ -148,11 +148,11 @@ public record ProductDetailView(
 }
 ~~~
 
-Hai kiểu dữ liệu này là projection dành cho trình bày. Chúng được tạo từ cùng Product nhưng có cấu trúc khác nhau. Nhờ đó, View danh sách không phải nhận những trường nó không sử dụng; View chi tiết có thể nhận thêm thông tin cần thiết.
+These two data types are projections for presentation. They are built from the same `Product` but have different structures. As a result, the list View does not receive fields it does not use; the detail View can receive the extra information it requires.
 
-### 4.3. Controller chọn View và chuyển dữ liệu
+### 4.3. Controller Selects View and Passes Data
 
-Với Spring MVC, Controller có thể trả về hai template khác nhau:
+With Spring MVC, a Controller can return two different templates:
 
 ~~~java
 import org.springframework.stereotype.Controller;
@@ -197,121 +197,121 @@ public class ProductController {
 }
 ~~~
 
-Khi người dùng truy cập /products, Controller lấy danh sách Product, chuyển từng phần tử thành ProductListItemView và chọn template products/list. Khi truy cập /products/42, Controller lấy cùng loại Model nghiệp vụ, chuyển thành ProductDetailView và chọn template products/detail.
+When a user visits `/products`, the Controller retrieves the list of `Product`s, maps each item to `ProductListItemView`, and selects the `products/list` template. When visiting `/products/42`, the Controller fetches the same business Model type, maps it to `ProductDetailView`, and selects the `products/detail` template.
 
-Luồng xử lý có thể tóm tắt như sau:
+The processing flow can be summarized as follows:
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant C as ProductController
     participant S as ProductService
     participant M as Product Model
     participant V as View
     User->>C: GET /products
     C->>S: findPublishedProducts()
-    S->>M: Truy vấn sản phẩm
-    M-->>S: Danh sách Product
-    S-->>C: Danh sách Product
-    C->>C: Chuyển thành ProductListItemView
-    C->>V: Chọn products/list
-    V-->>User: HTML danh sách
+    S->>M: Query products
+    M-->>S: List of Products
+    S-->>C: List of Products
+    C->>C: Convert to ProductListItemView
+    C->>V: Select products/list
+    V-->>User: List HTML
     User->>C: GET /products/42
     C->>S: getPublishedProduct(42)
-    S->>M: Tìm Product có id = 42
+    S->>M: Find Product with id = 42
     M-->>S: Product
     S-->>C: Product
-    C->>C: Chuyển thành ProductDetailView
-    C->>V: Chọn products/detail
-    V-->>User: HTML chi tiết
+    C->>C: Convert to ProductDetailView
+    C->>V: Select products/detail
+    V-->>User: Detail HTML
 ~~~
 
-Hai request có thể tạo ra hai cấu trúc trình bày khác nhau, nhưng đều dựa trên cùng Model nghiệp vụ và các quy tắc truy xuất sản phẩm.
+Two requests can produce two different presentation structures, yet both rely on the same business Model and product retrieval rules.
 
-## 5. Nguyên tắc thiết kế khi dùng một Model cho nhiều View
+## 5. Design Principles When Using One Model for Multiple Views
 
-### 5.1. Giữ quy tắc nghiệp vụ ở Model hoặc tầng nghiệp vụ
+### 5.1. Keep Business Rules in the Model or Business Layer
 
-Quy tắc như giá bán hợp lệ, điều kiện sản phẩm được xuất bản, giới hạn số lượng đặt mua hoặc trạng thái hợp lệ của đơn hàng phải được thực thi ở tầng nghiệp vụ. Nếu mỗi View tự kiểm tra các điều kiện này, các màn hình có thể đưa ra kết quả khác nhau.
+Rules such as valid sale prices, product publication criteria, order quantity limits, or valid order statuses must be enforced in the business layer. If each View checks these conditions independently, different screens may yield conflicting results.
 
-View có thể ẩn hoặc hiện nút dựa trên trạng thái đã nhận để cải thiện trải nghiệm. Tuy nhiên, thao tác thực tế vẫn phải được Controller và tầng nghiệp vụ kiểm tra lại. Không được xem việc ẩn một nút trên giao diện là cơ chế bảo vệ dữ liệu.
+A View can show or hide buttons based on the received status to improve user experience. However, the actual operation must still be verified again by the Controller and business layer. Never treat hiding a button in the UI as a data protection mechanism.
 
-### 5.2. Tạo hợp đồng dữ liệu phù hợp với từng View
+### 5.2. Create Data Contracts Tailored to Each View
 
-Không phải View nào cũng cần toàn bộ thuộc tính của Model. Hãy xác định trường dữ liệu tối thiểu cần thiết cho mỗi màn hình và tạo DTO hoặc ViewModel tương ứng khi cấu trúc trình bày khác với Model nghiệp vụ.
+Not every View needs every attribute of the Model. Identify the minimum fields needed for each screen and create corresponding DTOs or ViewModels when the presentation structure differs from the business Model.
 
-Việc này giúp giảm phụ thuộc giữa giao diện và miền nghiệp vụ. Khi thêm một trường nội bộ vào Product, hợp đồng của trang danh sách không tự động thay đổi. Khi bố cục trang chi tiết thay đổi, Model nghiệp vụ cũng không cần chứa các thuộc tính chỉ phục vụ bố cục.
+This reduces coupling between the UI and the business domain. When adding an internal field to `Product`, the list page's contract does not automatically change. When the detail page layout changes, the business Model does not need to hold layout-only attributes either.
 
-### 5.3. Để Controller điều phối, không biến Controller thành nơi chứa nghiệp vụ
+### 5.3. Let the Controller Coordinate; Do Not Turn It Into Business Logic
 
-Controller nên thực hiện các việc ở ranh giới HTTP: đọc path variable, query parameter hoặc form input; gọi service; xử lý kết quả ở mức giao thức; chuẩn bị thuộc tính cho View và chọn phản hồi.
+The Controller should handle tasks at the HTTP boundary: reading path variables, query parameters, or form inputs; calling services; handling protocol-level outcomes; preparing attributes for the View; and selecting responses.
 
-Các thao tác tạo, cập nhật hoặc xóa dữ liệu cần đi qua use case hoặc service tương ứng. View chỉ gửi yêu cầu của người dùng và hiển thị kết quả. Không để mỗi View tự sửa một bản sao Model hoặc tự truy cập repository.
+Operations that create, update, or delete data must go through the corresponding use case or service. The View only submits user requests and displays results. Never let each View mutate a local copy of the Model or access repositories directly.
 
-### 5.4. Kiểm soát dữ liệu theo quyền của người dùng
+### 5.4. Control Data Based on User Permissions
 
-Cùng một Model có thể phục vụ khách hàng và nhân viên quản trị, nhưng hai nhóm không nhất thiết có quyền xem cùng dữ liệu. Service phải kiểm tra quyền và phạm vi dữ liệu trước khi trả kết quả. Projection cho View cần loại bỏ trường nhạy cảm hoặc trường nội bộ mà người dùng hiện tại không được phép xem.
+The same Model may serve both customers and administrators, yet the two groups do not necessarily have permission to see the same data. The service must check permissions and data scope before returning results. Projections for a View must omit sensitive or internal fields that the current user is not permitted to see.
 
-Ví dụ, trang khách hàng có thể hiển thị tên, giá và trạng thái còn hàng; trang quản trị có thể hiển thị thêm mã kho. Không nên trả toàn bộ entity ra ngoài rồi trông chờ template tự ẩn các trường nhạy cảm.
+For example, a customer page might display name, price, and stock status; an admin page might additionally show warehouse codes. Do not return the entire entity and rely on the template to hide sensitive fields.
 
-### 5.5. Tối ưu truy vấn theo nhu cầu hiển thị
+### 5.5. Optimize Queries According to Display Needs
 
-Chia sẻ Model không có nghĩa là mọi View phải tải tất cả dữ liệu. Trang danh sách nên phân trang và chỉ truy vấn các trường cần thiết. Trang chi tiết có thể tải thêm thông tin liên quan khi người dùng mở trang. Với danh sách lớn, projection ở tầng truy vấn có thể giảm lượng dữ liệu đọc và tránh lỗi truy vấn lặp như N+1.
+Sharing a Model does not mean every View must load all data. A list page should paginate and query only needed fields. A detail page can load additional related information when the user opens the page. For large lists, query-layer projections can reduce data fetched and avoid repeated-query issues like N+1.
 
-Nếu dùng cache, cần tính đến người dùng, quyền truy cập, bộ lọc và loại dữ liệu trình bày để tránh trả nhầm dữ liệu giữa các ngữ cảnh.
+If caching is used, account for user identity, permissions, filters, and presentation data type to prevent serving wrong data across contexts.
 
-## 6. Khi dữ liệu thay đổi: các View cùng phản ánh một trạng thái
+## 6. When Data Changes: Views Reflect One Consistent State
 
-Giả sử giá sản phẩm thay đổi từ 100.000 đồng thành 120.000 đồng. Luồng cập nhật nên đi qua Controller và use case cập nhật sản phẩm. Service kiểm tra quyền, xác thực dữ liệu và áp dụng quy tắc nghiệp vụ trước khi lưu.
+Suppose a product price changes from 100,000 VND to 120,000 VND. The update flow should go through the Controller and product-update use case. The service checks permissions, validates data, and applies business rules before saving.
 
-Sau khi thay đổi được lưu thành công, request tiếp theo đến trang danh sách hoặc trang chi tiết sẽ đọc trạng thái mới từ cùng nguồn dữ liệu. Mỗi View định dạng giá theo bố cục riêng, nhưng không tự duy trì một giá trị nghiệp vụ độc lập.
+After the change is saved successfully, subsequent requests to either the list page or detail page read the new state from the same data source. Each View formats the price according to its own layout, rather than maintaining an independent business value.
 
-Với ứng dụng có cache, tìm kiếm chỉ mục hoặc bản đọc được đồng bộ bất đồng bộ, các View có thể tạm thời quan sát trạng thái ở những thời điểm khác nhau. Khi đó, kiến trúc cần xác định rõ chính sách nhất quán, thời gian làm mới cache và cách xử lý dữ liệu cũ. Đây là vấn đề đồng bộ dữ liệu của hệ thống, không phải lý do để mỗi View sở hữu một quy tắc nghiệp vụ riêng.
+In applications with caches, search indexes, or asynchronously synced read replicas, Views may temporarily observe state at different points in time. In such cases, the architecture must clearly define consistency policies, cache refresh intervals, and stale-data handling. This is a system data-synchronization concern, not a reason for each View to own its own business rules.
 
-## 7. Những cách làm dễ gây lỗi
+## 7. Error-Prone Practices
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | Remedy |
 |---|---|---|
-| Sao chép quy tắc nghiệp vụ vào từng View | Các màn hình có thể xử lý cùng tình huống khác nhau | Đưa quy tắc về Model hoặc service nghiệp vụ |
-| Để View truy cập repository trực tiếp | Giao diện phụ thuộc lưu trữ, khó kiểm soát giao dịch và quyền | Cho View nhận dữ liệu qua Controller và service |
-| Trả toàn bộ entity cho mọi View | Rò rỉ trường nội bộ, hợp đồng giao diện phụ thuộc cấu trúc miền | Dùng DTO hoặc projection theo nhu cầu |
-| Tạo một Model khổng lồ chứa thuộc tính riêng của mọi màn hình | Model khó hiểu, khó bảo trì và bị chi phối bởi giao diện | Giữ Model tập trung vào miền nghiệp vụ; tách dữ liệu trình bày |
-| Tạo bản sao dữ liệu độc lập cho từng View | Dữ liệu dễ lệch nhau sau khi cập nhật | Dùng chung nguồn dữ liệu có thẩm quyền |
-| Chỉ kiểm tra quyền bằng cách ẩn thành phần giao diện | Người dùng vẫn có thể gọi endpoint trực tiếp | Kiểm tra quyền ở Controller, service hoặc tầng bảo mật |
-| Tải mọi quan hệ và trường dữ liệu cho mọi màn hình | Tốn bộ nhớ, tăng thời gian phản hồi và có thể gây N+1 | Phân trang, projection và truy vấn theo use case |
+| Duplicating business rules in each View | Different screens may handle the same scenario differently | Move rules to the Model or business service |
+| Letting View access repositories directly | UI depends on storage; hard to control transactions and permissions | Have View receive data via Controller and service |
+| Returning full entities to every View | Leaks internal fields; UI contract couples to domain structure | Use DTOs or projections tailored to needs |
+| Creating a giant Model containing screen-specific fields for all screens | Model is hard to understand, hard to maintain, and driven by UI | Keep Model focused on business domain; separate presentation data |
+| Creating independent data copies per View | Data easily drifts out of sync after updates | Share an authoritative data source |
+| Checking permissions only by hiding UI elements | Users can still call endpoints directly | Enforce permissions in Controller, service, or security layer |
+| Loading all relationships and fields for every screen | Wastes memory, increases latency, and can cause N+1 queries | Use pagination, projections, and use-case-specific queries |
 
-Một lưu ý khác: không nên ép mọi màn hình vào một DTO duy nhất chỉ vì chúng cùng dùng một Model. DTO quá rộng thường có nhiều trường null hoặc nhiều cờ điều khiển cách hiển thị. Khi các View có nhu cầu khác nhau rõ rệt, những projection riêng thường dễ hiểu và an toàn hơn.
+Another note: do not force every screen into a single DTO just because they share one Model. Overly broad DTOs often end up with many null fields or display-control flags. When Views have distinctly different needs, separate projections are usually clearer and safer.
 
-## 8. Kiểm thử quan hệ giữa một Model và nhiều View
+## 8. Testing the Relationship Between One Model and Multiple Views
 
-Có thể kiểm tra thiết kế này ở nhiều mức:
+This design can be verified at multiple levels:
 
-1. **Kiểm thử Model và nghiệp vụ:** xác nhận quy tắc như giá, trạng thái xuất bản và khả năng mua hoạt động đúng mà không phụ thuộc View.
-2. **Kiểm thử application service:** xác nhận service trả đúng dữ liệu, áp dụng bộ lọc và quyền truy cập theo use case.
-3. **Kiểm thử Controller:** dùng MockMvc hoặc công cụ tương đương để xác nhận route danh sách chọn đúng View, route chi tiết chọn đúng View và thuộc tính được chuyển đúng cấu trúc.
-4. **Kiểm thử tích hợp:** cập nhật một sản phẩm rồi đọc qua cả trang danh sách và trang chi tiết để xác nhận hai View phản ánh cùng trạng thái nghiệp vụ.
-5. **Kiểm thử bảo mật:** xác nhận người dùng không có quyền không thể lấy trường quản trị chỉ bằng cách gọi trực tiếp endpoint.
+1. **Testing Model and business logic:** confirm rules like pricing, publication status, and purchasability work accurately without depending on Views.
+2. **Testing application service:** confirm the service returns the right data, applies filters, and enforces access permissions per use case.
+3. **Testing Controller:** use MockMvc or an equivalent tool to confirm the list route picks the right View, the detail route picks the right View, and attributes are passed with the expected structure.
+4. **Integration testing:** update a product and then read through both the list page and detail page to confirm both Views reflect the same business state.
+5. **Security testing:** confirm unauthorized users cannot retrieve admin fields simply by calling endpoints directly.
 
-Một tình huống kiểm thử hữu ích là thay đổi giá của một sản phẩm, sau đó gọi cả endpoint danh sách và chi tiết. Kết quả mong đợi là hai phản hồi thể hiện cùng giá mới, dù một phản hồi có thể chứa ít trường hơn phản hồi còn lại.
+A useful test scenario is changing a product's price, then calling both the list and detail endpoints. The expected result is that both responses reflect the same new price, even though one response may contain fewer fields than the other.
 
-## 9. Khi nào cần thêm Model đọc hoặc projection riêng?
+## 9. When to Add Dedicated Read Models or Projections?
 
-Với hệ thống nhỏ, Controller có thể chuyển trực tiếp entity sang DTO. Khi hệ thống lớn hơn, một số màn hình có thể cần dữ liệu tổng hợp từ nhiều entity hoặc truy vấn được tối ưu riêng. Khi đó có thể tạo query service, read model hoặc projection chuyên biệt.
+For small systems, the Controller can map entities to DTOs directly. As the system grows, some screens may require aggregated data from multiple entities or specially optimized queries. At that point, dedicated query services, read models, or projections can be introduced.
 
-Ví dụ, màn hình tổng quan quản trị có thể cần tổng doanh thu, số đơn theo trạng thái và số sản phẩm sắp hết hàng. Đây là dữ liệu đọc tổng hợp, không nhất thiết phải tạo thành một entity nghiệp vụ mới. Một read model có thể được thiết kế riêng để phục vụ truy vấn đó, trong khi các quy tắc ghi vẫn được thực thi bởi Model và use case nghiệp vụ.
+For example, an admin overview screen might need total revenue, order counts by status, and low-stock product counts. This is aggregated read data and does not necessarily have to become a new business entity. A read model can be designed specifically to serve that query, while write rules remain enforced by the business Model and use cases.
 
-Điều cần giữ là ranh giới rõ ràng: read model phục vụ cách đọc; Model nghiệp vụ và các use case vẫn chịu trách nhiệm bảo vệ tính hợp lệ của thay đổi. Nếu dữ liệu đọc được cập nhật bất đồng bộ, cần mô tả rõ độ trễ và mức nhất quán mà View có thể quan sát.
+What must be preserved is a clear boundary: read models serve reading needs; the business Model and use cases remain responsible for protecting the validity of changes. If read data is updated asynchronously, clearly document the latency and consistency guarantees that Views may observe.
 
-## 10. Checklist thiết kế
+## 10. Design Checklist
 
-Trước khi hoàn thành một tính năng có nhiều View, hãy kiểm tra:
+Before completing a feature with multiple Views, check:
 
-- Các View có đang phản ánh cùng một khái niệm và nguồn dữ liệu nghiệp vụ không?
-- Quy tắc nghiệp vụ có được thực thi tập trung ở Model hoặc tầng service phù hợp không?
-- Mỗi View có nhận đúng những trường cần thiết qua một hợp đồng dữ liệu rõ ràng không?
-- Controller có điều phối request và chọn View mà không chứa nghiệp vụ cốt lõi không?
-- Quyền truy cập có được kiểm tra ở phía máy chủ trước khi trả dữ liệu hoặc thay đổi trạng thái không?
-- Truy vấn có phân trang và tránh tải dữ liệu không cần thiết không?
-- Kiểm thử có xác nhận nhiều View phản ánh nhất quán sau một thay đổi không?
+- Do the Views reflect the same business concept and data source?
+- Are business rules enforced centrally in the Model or appropriate service layer?
+- Does each View receive only the fields it needs through a clear data contract?
+- Does the Controller coordinate requests and choose Views without holding core business logic?
+- Are access permissions verified on the server side before returning data or mutating state?
+- Are queries paginated and avoiding unnecessary data loading?
+- Do tests verify that multiple Views reflect changes consistently after an update?
 
-Khi các câu trả lời đều rõ ràng, ứng dụng có thể mở rộng thêm View mà không phải nhân bản Model hoặc quy tắc nghiệp vụ. Đây là lợi ích cốt lõi của quan hệ một Model phục vụ nhiều View trong MVC: mỗi cách trình bày được tự do đáp ứng nhu cầu người dùng, trong khi trạng thái và hành vi nghiệp vụ vẫn nhất quán.
+When all these answers are clear, the application can expand with new Views without duplicating Models or business rules. That is the core benefit of the one-Model-serving-multiple-Views relationship in MVC: each presentation is free to serve user needs while business state and behavior remain consistent.

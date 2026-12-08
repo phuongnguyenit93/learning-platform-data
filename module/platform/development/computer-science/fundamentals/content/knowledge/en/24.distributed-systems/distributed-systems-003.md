@@ -1,60 +1,60 @@
-# Độ trễ, đồng hồ khác nhau và thiếu góc nhìn toàn cục tức thời
+# Latency, Divergent Clocks, and the Lack of an Instantaneous Global View
 
-Một người dùng đặt hàng qua ứng dụng. Máy chủ A nhận yêu cầu, ghi đơn hàng vào cơ sở dữ liệu rồi gửi thông điệp cho máy chủ B để trừ tồn kho. Trong vài mili giây hoặc vài giây, giao diện, database và dịch vụ kho có thể hiển thị **những trạng thái khác nhau**. Nếu đồng hồ A chạy nhanh hơn đồng hồ B, log của B thậm chí có thể ghi thời gian **sớm hơn** log của A dù B chỉ hành động sau khi nhận thông điệp từ A. Một timeout ở phía người dùng cũng không chứng minh đơn hàng chưa được tạo: phản hồi có thể đã bị thất lạc sau khi ghi thành công.
+A user places an order through an application. Server A receives the request, writes the order to the database, and then sends a message to Server B to deduct inventory. For a few milliseconds or a few seconds, the UI, the database, and the inventory service may display **different states**. If A's clock runs faster than B's clock, B's log may even record a timestamp **earlier** than A's log, even though B only acted after receiving the message from A. A client-side timeout does not prove the order was not created either: the response may have been lost after a successful write.
 
-Đây không nhất thiết là lỗi “máy tính chạy sai”. Đó là những hệ quả của ba sự thật căn bản:
+This is not necessarily a bug where "the computer is running wrong." These are consequences of three fundamental facts:
 
-1. **Truyền thông có độ trễ:** thông tin cần thời gian để đi từ một nút đến nút khác và có thể chờ trong hàng đợi.
-2. **Mỗi nút có đồng hồ và trạng thái riêng:** đồng hồ có sai lệch, điều chỉnh và mức độ không chắc chắn khác nhau; process chỉ thấy những gì nó đã quan sát.
-3. **Không tồn tại góc nhìn toàn cục tức thời được cung cấp miễn phí:** một nút không tự biết đồng thời tất cả trạng thái và sự kiện ở các nút khác.
+1. **Communication has latency:** information takes time to travel from one node to another and may wait in queues.
+2. **Each node has its own clock and local state:** clocks have different offsets, adjustments, and uncertainty bounds; a process sees only what it has observed.
+3. **There is no free instantaneous global view:** a node does not automatically know all states and events at other nodes simultaneously.
 
-Trong chương **Hệ thống phân tán**, chúng ta sẽ kết nối tư duy logic, đồ thị, thuật toán, cấu trúc dữ liệu, hệ điều hành, mạng và cơ sở dữ liệu để hiểu cách thiết kế chương trình **không nhầm dấu thời gian với quan hệ nhân quả**, không nhầm timeout với thất bại và không giả định rằng mọi bản sao đều luôn thấy cùng một trạng thái.
+In the **Distributed Systems** chapter, we connect logic, graphs, algorithms, data structures, operating systems, networking, and databases to understand how to design programs that **do not confuse timestamps with causality**, do not confuse timeouts with failures, and do not assume all replicas always see the same state.
 
-**Mục tiêu học tập:** sau bài này, bạn có thể phân biệt độ trễ truyền tin, đồng hồ vật lý và logic; phân tích clock offset/drift; dùng quan hệ *happens-before*, Lamport clock và vector clock để suy luận thứ tự; hiểu snapshot nhất quán; và áp dụng các nguyên tắc đó cho timeout, deadline, lease, log, replication, transaction và API thực tế.
+**Learning objectives:** after this lesson, you can distinguish transmission latency, physical clocks, and logical clocks; analyze clock offset/drift; use the *happens-before* relation, Lamport clocks, and vector clocks to reason about ordering; understand consistent snapshots; and apply these principles to timeouts, deadlines, leases, logs, replication, transactions, and real-world APIs.
 
-## 1. Hệ thống phân tán: nhiều process, nhiều bộ nhớ, nhiều góc nhìn
+## 1. Distributed Systems: Multiple Processes, Multiple Memories, Multiple Views
 
-Một **hệ thống phân tán** gồm các thành phần tính toán giao tiếp qua các cơ chế truyền thông và phối hợp để cung cấp chức năng chung. Các thành phần có thể nằm trên nhiều máy vật lý, VM, container hay process; điều quan trọng là **chúng không có một trạng thái bộ nhớ chia sẻ tức thời với bảo đảm tùy ý** và thường phải trao đổi thông điệp qua những ranh giới.
+A **distributed system** consists of computational components that communicate over communication mechanisms and coordinate to provide shared functionality. Components may reside across multiple physical machines, VMs, containers, or processes; what matters is that **they do not have a shared instantaneous memory state with arbitrary guarantees** and typically must exchange messages across boundaries.
 
-### Một ví dụ ba dịch vụ
+### A Three-Service Example
 
 ```mermaid
 flowchart LR
-    U["Ứng dụng người dùng"] --> A["A: Order API"]
+    U["User Application"] --> A["A: Order API"]
     A --> D[("Database")]
     A --> B["B: Inventory service"]
     B --> C["C: Notification service"]
     C --> U
 ```
 
-Tại thời điểm A vừa ghi đơn vào DB:
+At the moment A has just written the order to the DB:
 
-- A có thể biết kết quả của lệnh ghi.
-- B **chưa chắc** đã nhận thông điệp trừ kho.
-- C **chưa chắc** đã biết có đơn hàng mới.
-- Người dùng có thể đang nhìn giao diện cũ vì HTTP response chưa tới.
+- A may know the result of the write command.
+- B **may not yet** have received the inventory deduction message.
+- C **may not yet** know there is a new order.
+- The user may still see an old UI because the HTTP response has not arrived.
 
-Tập trạng thái mà mỗi nút quan sát được phụ thuộc **thông tin đã đến, đã được xử lý và cơ chế nhất quán** của từng thành phần.
+The set of states each node observes depends on **what information has arrived, what has been processed, and the consistency mechanisms** of each component.
 
-### “Nút” và “trạng thái” có nhiều mức
+### "Node" and "State" Have Multiple Levels
 
-Một nút có thể có:
+A node can have:
 
-- Trạng thái RAM riêng của process.
-- Bản ghi đã commit trong database.
-- Hàng đợi message đã nhận nhưng chưa xử lý.
-- Cache của người dùng hoặc reverse proxy.
-- Log được ghi vào buffer nhưng chưa đồng bộ xuống lưu trữ.
+- Private RAM state of the process.
+- Committed records in a database.
+- A queue of messages received but not yet processed.
+- User cache or reverse proxy cache.
+- Logs written to a buffer but not yet synced to durable storage.
 
-Do đó câu “A biết sự kiện X” phải được làm rõ: **process A đã nhận message, đã parse, đã lưu, đã commit hay đã phát sinh hiệu ứng nghiệp vụ?**
+Therefore, the statement "A knows event X" must be clarified: **has process A received the message, parsed it, stored it, committed it, or produced a business side effect?**
 
-### Không có bộ quan sát vạn năng
+### There Is No Omniscient Observer
 
-Một dashboard tập trung cũng phải nhận metric/log qua mạng. Khi nó hiển thị “tất cả node đang khỏe”, thực chất nó có **các quan sát theo thời điểm khác nhau**, có thể đã trễ. Dashboard không vượt qua giới hạn truyền tin chỉ vì dữ liệu được trình bày chung trong một màn hình.
+Even a centralized dashboard must receive metrics/logs over the network. When it displays "all nodes are healthy," it actually has **observations from different points in time**, which may already be delayed. A dashboard does not bypass communication limits merely because data is displayed together on a single screen.
 
-## 2. Độ trễ: thông điệp không đến ngay khi được gửi
+## 2. Latency: Messages Do Not Arrive the Instant They Are Sent
 
-Một yêu cầu từ A sang B phải đi qua runtime, kernel, NIC, liên kết, router/switch, tầng vận chuyển, hàng đợi ứng dụng và lịch xử lý của B. Có thể dùng mô hình khái niệm:
+A request from A to B must pass through the runtime, kernel, NIC, physical links, routers/switches, transport layer, application queues, and B's processing schedule. A conceptual model can be used:
 
 \[
 T_{\mathrm{end\ to\ end}}
@@ -62,9 +62,9 @@ T_{\mathrm{end\ to\ end}}
 +T_{\mathrm{dependencies}}+T_{\mathrm{return}}.
 \]
 
-Đây là cách **phân rã latency của một giao dịch**, không phải tất cả bước luôn chạy tuần tự hoặc không chồng lấp; kết quả thực có thể chứa parallelism, retries, queueing và nhiều tầng buffer.
+This is a way to **decompose the latency of an interaction**, not to imply all steps always run sequentially or without overlap; actual execution may involve parallelism, retries, queueing, and multiple buffering layers.
 
-### Bốn thành phần độ trễ trên một chặng mạng
+### Four Components of Latency on a Single Network Hop
 
 \[
 d_{\mathrm{hop}}
@@ -72,172 +72,172 @@ d_{\mathrm{hop}}
 +d_{\mathrm{transmission}}+d_{\mathrm{propagation}}.
 \]
 
-- **Processing:** kiểm tra header, định tuyến hoặc áp chính sách.
-- **Queueing:** chờ những packet khác khi tài nguyên bận.
-- **Transmission:** thời gian đưa `L` bit lên link tốc độ `R`, xấp xỉ `L/R`.
-- **Propagation:** tín hiệu lan trên khoảng cách `d` với tốc độ `v`, xấp xỉ `d/v`.
+- **Processing:** inspecting headers, routing, or applying policies.
+- **Queueing:** waiting behind other packets when resources are busy.
+- **Transmission:** time to push `L` bits onto a link of rate `R`, approximately `L/R`.
+- **Propagation:** signal traveling across distance `d` at speed `v`, approximately `d/v`.
 
-Ngoài độ trễ mạng, một service có thể chậm vì GC pause, thiếu CPU, thread bị block, connection pool cạn hoặc database lock.
+Beyond network latency, a service can be slow due to GC pauses, CPU starvation, blocked threads, exhausted connection pools, or database locks.
 
-### Ví dụ định lượng
+### Quantitative Example
 
-Giả sử một lời gọi có:
+Suppose a call has:
 
-| Thành phần | Thời gian giả định |
+| Component | Assumed Time |
 | --- | ---: |
-| Chuẩn bị request phía A | 2 ms |
-| Mạng A→B | 12 ms |
-| Xếp hàng ở B | 8 ms |
-| B xử lý và đọc DB | 30 ms |
-| Mạng B→A | 15 ms |
+| Client A request preparation | 2 ms |
+| Network A→B | 12 ms |
+| Queueing at B | 8 ms |
+| B processing and DB read | 30 ms |
+| Network B→A | 15 ms |
 
-Trong mô hình tuần tự:
+In a sequential model:
 
 \[
 T=2+12+8+30+15=\boxed{67\ \mathrm{ms}}.
 \]
 
-Không nên suy rằng độ trễ mạng luôn là yếu tố lớn nhất: **38 ms ở B** trong ví dụ đã vượt 27 ms mạng hai chiều.
+One should not assume network latency is always the largest factor: **38 ms at B** in this example already exceeds the 27 ms of two-way network transit.
 
-## 3. RTT không cho biết chính xác độ trễ một chiều
+## 3. RTT Does Not Tell You the Exact One-Way Latency
 
-**Round-trip time (RTT)** là thời gian từ lúc A gửi một probe/yêu cầu tới lúc A nhận phản hồi thích hợp. Nó không bằng “độ trễ A→B” nếu không có thêm giả định.
+**Round-trip time (RTT)** is the time from when A sends a probe/request until A receives the corresponding response. It does not equal "A→B latency" without additional assumptions.
 
-Trong mô hình:
+In the model:
 
 \[
 \mathrm{RTT}=d_{A\to B}+t_{\mathrm{B\ processing}}+d_{B\to A}.
 \]
 
-Đường đi và đường về có thể **không đối xứng**; B còn cần thời gian xử lý trước khi gửi phản hồi.
+The forward path and return path can be **asymmetric**; B also needs processing time before sending the response.
 
-### Ví dụ
+### Example
 
-Đo RTT = 80 ms không có nghĩa A→B = 40 ms. Có thể:
+Measuring RTT = 80 ms does not mean A→B = 40 ms. It could be:
 
 - A→B = 10 ms.
-- B xử lý = 5 ms.
+- B processing = 5 ms.
 - B→A = 65 ms.
 
-Hoặc những phân bố khác với tổng bằng 80 ms.
+Or other distributions summing to 80 ms.
 
-### Đo one-way delay cần đồng bộ đồng hồ
+### Measuring One-Way Delay Requires Clock Synchronization
 
-Nếu A ghi timestamp khi gửi và B ghi timestamp khi nhận, muốn lấy hiệu hai giá trị làm **thời gian truyền một chiều**, phải biết hai đồng hồ có chung thang thời gian và sai lệch nằm trong giới hạn phù hợp. Nếu không, kết quả có thể **âm** dù gói tin đã đến sau khi gửi.
+If A records a timestamp when sending and B records a timestamp when receiving, to subtract the two values as **one-way transmission time**, you must know that both clocks share a common time scale and that their offset lies within appropriate bounds. Otherwise, the result can even be **negative** even though the packet arrived after it was sent.
 
-Vì thế, **đo RTT bằng cùng đồng hồ ở A** thường dễ hơn đo one-way delay giữa A và B; dù RTT vẫn có nhiễu về xử lý, network queue và endpoint.
+For this reason, **measuring RTT using the same clock at A** is usually easier than measuring one-way delay between A and B; even though RTT still includes noise from processing, network queues, and endpoints.
 
-### Phân bố quan trọng hơn một giá trị
+### Distribution Matters More Than a Single Value
 
-Một lời gọi có RTT trung bình 20 ms nhưng thỉnh thoảng vọt lên 2.000 ms. Với timeout 200 ms, những lần vọt đó có thể gây retry và bão hòa dịch vụ. Cần đo **p50, p95, p99, tỷ lệ timeout và phân bố theo tải**, không chỉ con số trung bình.
+A call may have an average RTT of 20 ms yet occasionally spike to 2,000 ms. With a 200 ms timeout, those spikes can trigger retries and overload the service. One must measure **p50, p95, p99, timeout rate, and distribution under load**, not just the average.
 
-## 4. Timeline cục bộ: từng node nhìn thấy những sự kiện nào?
+## 4. Local Timelines: Which Events Does Each Node See?
 
-Hãy xét A gửi yêu cầu, B nhận rồi trả lời:
+Consider A sending a request, B receiving it, and B replying:
 
 ```mermaid
 sequenceDiagram
     participant A as Node A
     participant B as Node B
-    Note over A,B: Mỗi node có đồng hồ và hàng đợi riêng
+    Note over A,B: Each node has its own clock and queue
     A->>B: M1: request
-    Note right of B: B nhận M1 và xử lý
+    Note right of B: B receives and processes M1
     B-->>A: M2: response
-    Note left of A: A nhận M2
+    Note left of A: A receives M2
 ```
 
-Từ giao thức này, ta chắc chắn một số quan hệ **nhân quả**:
+From this protocol, we are certain of several **causal** relationships:
 
-1. A gửi M1 **trước** B nhận M1.
-2. B nhận M1 **trước** B gửi M2 nếu response được tạo để trả lời M1.
-3. B gửi M2 **trước** A nhận M2.
+1. A sends M1 **before** B receives M1.
+2. B receives M1 **before** B sends M2 if the response is produced in reply to M1.
+3. B sends M2 **before** A receives M2.
 
-Ta biết những quan hệ này **dù đồng hồ A và B hiển thị khác nhau**.
+We know these relationships **even if A's and B's clocks display different values**.
 
-### Sự kiện độc lập
+### Independent Events
 
-Giả sử C ghi một file không liên quan trong lúc A gửi M1. Nếu không có bất cứ đường thông điệp/quan hệ điều khiển nào liên kết C với chuỗi A–B, ta chưa có cơ sở nói hành động C **xảy ra trước theo nghĩa nhân quả** hay sau hành động A. Hai sự kiện có thể được xem là **concurrent** theo mô hình quan hệ nhân quả.
+Suppose C writes an unrelated file while A sends M1. If there is no message path or control dependency linking C to the A–B chain, we have no basis to say C's action **happened causally before** or after A's action. The two events can be regarded as **concurrent** under the causal model.
 
-**Concurrent trong lý thuyết sự kiện không nhất thiết nghĩa là hai CPU thực hiện cùng đúng một nanosecond.** Nó nghĩa là từ thông tin nhân quả hiện có, không có quan hệ `a\to b` hoặc `b\to a` được xác lập.
+**"Concurrent" in event theory does not necessarily mean two CPUs execute at the exact same nanosecond.** It means that given the available causal information, neither `a\to b` nor `b\to a` is established.
 
-## 5. Đồng hồ vật lý và đồng hồ cục bộ của máy
+## 5. Physical Clocks and a Machine's Local Clocks
 
-Mỗi máy thường có những nguồn thời gian và cơ chế cung cấp thời gian khác nhau:
+Each machine typically has different time sources and mechanisms for providing time:
 
-- **Wall-clock (thời gian lịch):** biểu diễn thời điểm như ngày/giờ UTC, phục vụ log, lịch biểu, chứng chỉ, timestamp dữ liệu.
-- **Monotonic clock:** thang thời gian phục vụ đo khoảng thời gian và deadline, được thiết kế để không bị lùi do chỉnh giờ lịch thông thường theo hợp đồng OS/runtime.
-- **CPU/performance counters:** đếm chu kỳ hoặc cung cấp đo thời gian với những giả định/hạn chế riêng.
+- **Wall-clock (calendar time):** represents points in time such as UTC date/time, used for logs, schedules, certificates, and data timestamps.
+- **Monotonic clock:** a time scale used for measuring durations and deadlines, designed not to jump backward due to ordinary calendar clock adjustments per OS/runtime contract.
+- **CPU/performance counters:** count cycles or provide time measurements with their own assumptions and limitations.
 
-### Wall-clock có thể nhảy
+### Wall-Clocks Can Jump
 
-Wall-clock có thể được điều chỉnh vì NTP, cài đặt lại đồng hồ, VM migration, lỗi nguồn thời gian hoặc thao tác quản trị. Nếu đồng hồ bị chỉnh lùi:
+Wall-clocks can be adjusted due to NTP, manual clock resets, VM migrations, time-source glitches, or administrative actions. If a clock is stepped backward:
 
 ```text
-Trước điều chỉnh:  12:00:10
-Sau điều chỉnh:    12:00:02
+Before adjustment:  12:00:10
+After adjustment:   12:00:02
 ```
 
-thì hiệu hai lần đọc wall-clock có thể âm, dù chương trình vẫn chạy tiến tới. Do đó **wall-clock không phải lựa chọn tốt mặc định để đo timeout/elapsed time**.
+then the difference between two wall-clock reads can be negative, even though the program kept moving forward. Therefore, **wall-clocks are not a good default choice for measuring timeouts or elapsed time**.
 
-### Monotonic clock không phải lịch UTC
+### Monotonic Clocks Are Not UTC Calendar Time
 
-Monotonic time có thể cho phép tính `t_end - t_start` đáng tin hơn trước việc chỉnh giờ lịch. Nhưng một giá trị `monotonic() = 123456.7` của máy A **không có ý nghĩa so sánh trực tiếp** với giá trị trên máy B; epoch/thang đồng hồ cục bộ không được thống nhất giữa host.
+Monotonic time makes calculating `t_end - t_start` more reliable against calendar clock adjustments. However, a value like `monotonic() = 123456.7` on machine A **has no meaning when compared directly** to a value on machine B; local clock epochs and scales are not unified across hosts.
 
-Ngoài ra, tùy API/OS, thời gian monotonic có thể có quy tắc khác nhau về **thời gian máy suspend**, điều chỉnh tốc độ và độ phân giải; cần đọc hợp đồng API cụ thể nếu các trường hợp ấy quan trọng.
+In addition, depending on the API/OS, monotonic time may have different rules regarding **machine suspend time**, rate adjustments, and resolution; one must read the specific API contract if those cases matter.
 
-### Python: đo thời lượng bằng monotonic
+### Python: Measuring Duration with Monotonic Time
 
 ```python
 import time
 
 start = time.monotonic()
-# ... thực hiện một thao tác ...
+# ... perform an operation ...
 elapsed_seconds = time.monotonic() - start
 print(f"Elapsed: {elapsed_seconds:.3f}s")
 ```
 
-`time.time()` cung cấp wall-clock time theo Unix epoch ở nhiều môi trường; dùng nó để **ghi thời điểm sự kiện**, không mặc định dùng để đo duration chính xác trước thay đổi đồng hồ. Khi cần timestamp timezone-aware, nên dùng một định dạng và nguồn UTC rõ ràng ở tầng ứng dụng.
+`time.time()` provides wall-clock time relative to the Unix epoch in many environments; use it to **record when an event occurred**, not by default for measuring accurate durations across clock changes. When timezone-aware timestamps are needed, use an explicit UTC format and source at the application layer.
 
-## 6. Clock offset, skew, drift và độ không chắc chắn
+## 6. Clock Offset, Skew, Drift, and Uncertainty
 
-Hai đồng hồ vật lý có thể được mô hình hóa gần đúng:
+Two physical clocks can be modeled approximately as:
 
 \[
 C_A(t)=t+\theta_A(t),\qquad
 C_B(t)=t+\theta_B(t),
 \]
 
-trong đó `t` là thời gian tham chiếu lý tưởng và `\theta_i(t)` là **offset** (sai lệch đồng hồ) của node `i`.
+where `t` is the ideal reference time and `\theta_i(t)` is the **offset** (clock error) of node `i`.
 
-### Offset: sai khác tại một thời điểm
+### Offset: Difference at a Point in Time
 
-Giả sử tại thời điểm tham chiếu `t=100.000` s:
+Suppose at reference time `t=100.000` s:
 
-- A hiển thị `100.008` s.
-- B hiển thị `99.995` s.
+- A displays `100.008` s.
+- B displays `99.995` s.
 
-Offset so với tham chiếu lần lượt:
+Their offsets relative to the reference are respectively:
 
 \[
 \theta_A=+8\ \mathrm{ms},\qquad
 \theta_B=-5\ \mathrm{ms}.
 \]
 
-Do đó A đang **nhanh hơn B 13 ms**. Không có nghĩa một message A→B phải mất 13 ms.
+Hence A is **13 ms ahead of B**. This does not mean a message A→B must take 13 ms.
 
-### Skew: thuật ngữ có thể mơ hồ
+### Skew: Terminology Can Be Ambiguous
 
-Trong nhiều tài liệu, **clock skew** được dùng để nói sự khác biệt giữa hai clock ở một thời điểm; nơi khác dùng `skew` gần nghĩa chênh lệch tốc độ. Vì vậy nên viết rõ **offset (ms)** và **drift/rate error (ppm)** khi đo, tránh tranh luận chỉ từ tên gọi.
+In many texts, **clock skew** refers to the difference between two clocks at a point in time; elsewhere `skew` is used near the sense of rate difference. Therefore, it is clearer to explicitly write **offset (ms)** and **drift/rate error (ppm)** when measuring, avoiding arguments over naming alone.
 
-### Drift: tốc độ không bằng nhau
+### Drift: Unequal Clock Rates
 
-Một đồng hồ có thể chạy nhanh/chậm một phần nhỏ theo thời gian. Sai số tốc độ thường mô tả bằng **parts per million (ppm)**:
+A clock can run slightly fast or slow over time. Rate error is commonly expressed in **parts per million (ppm)**:
 
 \[
-1\ \mathrm{ppm}=10^{-6}\ \text{tỷ lệ tương đối}.
+1\ \mathrm{ppm}=10^{-6}\ \text{relative rate}.
 \]
 
-Nếu đồng hồ chạy nhanh `20\ \mathrm{ppm}` so với tham chiếu ổn định, sau một giờ độ lệch do tốc độ xấp xỉ:
+If a clock runs `20\ \mathrm{ppm}` fast relative to a stable reference, after one hour the drift accumulated due to rate error is approximately:
 
 \[
 3600\times20\times10^{-6}
@@ -245,67 +245,67 @@ Nếu đồng hồ chạy nhanh `20\ \mathrm{ppm}` so với tham chiếu ổn đ
 =72\ \mathrm{ms}.
 \]
 
-Đây là **ước lượng** với rate error không đổi, bỏ qua điều chỉnh đồng hồ. Khi không đồng bộ thường xuyên, offset có thể tiếp tục tăng.
+This is an **estimate** assuming constant rate error and ignoring clock adjustments. Without frequent synchronization, the offset can continue to grow.
 
-### Độ chính xác, độ phân giải và độ không chắc chắn
+### Accuracy, Resolution, and Uncertainty
 
-- **Resolution:** bước nhỏ nhất API/clock có thể thể hiện.
-- **Precision/repeatability:** mức phân tán khi đo.
-- **Accuracy:** mức gần với thời gian tham chiếu thật.
-- **Uncertainty bound:** khoảng sai lệch được bảo đảm hoặc ước lượng theo mô hình.
+- **Resolution:** the smallest step an API/clock can represent.
+- **Precision/repeatability:** spread/variance across repeated measurements.
+- **Accuracy:** how close the reading is to true reference time.
+- **Uncertainty bound:** guaranteed or modeled interval of possible error.
 
-Một API hiển thị nanosecond **không có nghĩa** thời gian đó chính xác đến một nanosecond so với UTC ở máy khác.
+An API displaying nanoseconds **does not mean** that time is accurate to one nanosecond relative to UTC on another machine.
 
-## 7. Đồng bộ giờ qua mạng: NTP, PTP và những giới hạn
+## 7. Network Time Synchronization: NTP, PTP, and Their Limits
 
-Các máy có thể điều chỉnh đồng hồ bằng **Network Time Protocol (NTP)**, **Precision Time Protocol (PTP)** hoặc cơ chế đồng bộ khác. Mục tiêu là giảm sai lệch với nguồn thời gian tham chiếu, chứ không làm toàn bộ hệ thống có cùng một “bây giờ” tuyệt đối và quan sát trạng thái tức thời.
+Machines can adjust their clocks using **Network Time Protocol (NTP)**, **Precision Time Protocol (PTP)**, or other synchronization mechanisms. The goal is to reduce error relative to a reference time source, not to give the entire system an absolute shared "now" or instantaneous state observation.
 
-### NTP ước lượng offset và delay
+### How NTP Estimates Offset and Delay
 
-Một mô hình trao đổi thời gian dùng bốn dấu thời gian:
+A time-exchange model uses four timestamps:
 
-- `t_1`: client A gửi yêu cầu theo clock A.
-- `t_2`: server B nhận yêu cầu theo clock B.
-- `t_3`: server B gửi phản hồi theo clock B.
-- `t_4`: client A nhận phản hồi theo clock A.
+- `t_1`: client A sends request according to clock A.
+- `t_2`: server B receives request according to clock B.
+- `t_3`: server B sends response according to clock B.
+- `t_4`: client A receives response according to clock A.
 
 ```mermaid
 sequenceDiagram
     participant A as Clock A
     participant B as Clock B
-    Note left of A: t1: gửi
+    Note left of A: t1: send
     A->>B: NTP request
-    Note right of B: t2: nhận
-    Note right of B: t3: gửi
+    Note right of B: t2: receive
+    Note right of B: t3: send
     B-->>A: NTP response
-    Note left of A: t4: nhận
+    Note left of A: t4: receive
 ```
 
-Trong mô hình chuẩn đơn giản, ước lượng **offset của B so với A**:
+In the simple standard model, the estimated **offset of B relative to A** is:
 
 \[
 \widehat{\theta}_{B-A}
 =\frac{(t_2-t_1)+(t_3-t_4)}{2}.
 \]
 
-Và ước lượng **network round-trip delay** không tính thời gian B xử lý:
+And the estimated **network round-trip delay** excluding B's processing time is:
 
 \[
 \widehat{\delta}
 =(t_4-t_1)-(t_3-t_2).
 \]
 
-Hai công thức giả định tốc độ đồng hồ gần như ổn định trong lần trao đổi và ước lượng offset theo **độ trễ hai chiều gần đối xứng**. Nếu chiều A→B và B→A lệch nhau, offset ước lượng có thể bị bias.
+Both formulas assume nearly stable clock rates during the exchange and estimate offset assuming **nearly symmetric two-way delay**. If A→B and B→A delays differ, the estimated offset can be biased.
 
-### Ví dụ bốn timestamp
+### Four-Timestamp Example
 
-Cho (cùng đơn vị ms trên hai clock như mô hình trao đổi):
+Given (in the same ms unit on both clocks as in the exchange model):
 
 \[
 t_1=1000,\quad t_2=1020,\quad t_3=1025,\quad t_4=1045.
 \]
 
-Khi đó:
+Then:
 
 \[
 \widehat{\theta}_{B-A}
@@ -317,125 +317,125 @@ Khi đó:
 =(1045-1000)-(1025-1020)=40\ \mathrm{ms}.
 \]
 
-Đây chỉ là **một phép đo**, không chứng minh đồng hồ đồng bộ hoàn hảo. Tải mạng, việc timestamp ở tầng nào và nhiều mẫu đo theo thời gian vẫn quan trọng.
+This is only **a single measurement**; it does not prove the clocks are perfectly synchronized. Network load, the layer where timestamping occurs, and multiple samples over time still matter.
 
-### Sai số do bất đối xứng
+### Error Due to Asymmetry
 
-Giả sử delay A→B là 10 ms còn B→A là 30 ms. Nếu thuật toán giả định hai chiều bằng nhau, sai lệch ước lượng offset do bất đối xứng có độ lớn **10 ms** trong mô hình lý tưởng đó:
+Suppose A→B delay is 10 ms while B→A is 30 ms. If the algorithm assumes both directions are equal, the offset estimation error due to asymmetry has magnitude **10 ms** in that ideal model:
 
 \[
 \left|\frac{10-30}{2}\right|=10\ \mathrm{ms}.
 \]
 
-Do vậy RTT nhỏ **không đủ** để suy ra timestamp liên máy chính xác tới dưới 1 ms.
+Thus, a small RTT is **not enough** to infer cross-machine timestamp accuracy below 1 ms.
 
-### NTP khác PTP ở mức trừu tượng
+### How PTP Differs from NTP at an Abstraction Level
 
-PTP thường được dùng trong môi trường cần đồng bộ chính xác hơn, với thiết kế và khả năng dùng **hardware timestamping**/thiết bị mạng hỗ trợ theo cấu hình. PTP không tự bảo đảm mọi hệ đạt microsecond hoặc nanosecond; kết quả tùy phần cứng, topology, độ bất đối xứng, nguồn thời gian và cấu hình.
+PTP is typically used in environments needing higher synchronization precision, with designs and capabilities supporting **hardware timestamping** and compatible network equipment per configuration. PTP does not automatically guarantee every system achieves microsecond or nanosecond accuracy; results depend on hardware, topology, asymmetry, time sources, and configuration.
 
-### Leap second, timezone và clock smear
+### Leap Seconds, Timezones, and Clock Smear
 
-- **UTC** là hệ quy chiếu thời gian dùng rộng rãi.
-- **Timezone** là quy tắc hiển thị giờ địa phương; không nên lưu timestamp chỉ dạng `2026-11-29 09:00` mà thiếu timezone nếu trao đổi xuyên khu vực.
-- **Leap second** và những chính sách xử lý như clock smear có thể làm cách biểu diễn/thang thời gian giữa hệ thống khác nhau.
-- **Unix timestamp** không phải mô hình vật lý đầy đủ của mọi hiện tượng lịch/UTC; cần quy ước chính xác khi làm hệ thống nhạy thời gian.
+- **UTC** is a widely used time reference system.
+- **Timezone** is a local time display rule; do not store timestamps simply as `2026-11-29 09:00` without a timezone if exchanging data across regions.
+- **Leap seconds** and handling policies like clock smearing can cause time representations/scales to differ across systems.
+- **Unix timestamps** are not a complete physical model of all calendar/UTC phenomena; precise conventions are needed when building time-sensitive systems.
 
-Với log ứng dụng phổ thông, định dạng timestamp **UTC với offset rõ ràng**, cùng thông tin đồng bộ clock và request ID, thường hữu ích hơn chỉ hiển thị giờ địa phương không có offset.
+For general application logs, a **UTC timestamp format with explicit offset**, along with clock-sync context and request ID, is usually much more useful than displaying local time without an offset.
 
-## 8. Vì sao timestamp vật lý không tự xác định thứ tự nhân quả?
+## 8. Why Physical Timestamps Do Not Determine Causal Order
 
-Giả sử A gửi message cho B. Khi gửi, A ghi:
+Suppose A sends a message to B. When sending, A logs:
 
 ```text
 A: send event at 12:00:00.120
 ```
 
-Khi nhận, đồng hồ B đang chạy chậm hơn A 200 ms nên B ghi:
+When receiving, B's clock is running 200 ms behind A, so B logs:
 
 ```text
 B: receive event at 11:59:59.950
 ```
 
-Nếu sắp log theo timestamp thô, sự kiện B nhận có thể đứng **trước** sự kiện A gửi. Điều đó không chứng minh B nhận dữ liệu trước khi A gửi; nó chứng minh rằng **hai clock không tạo ra một thứ tự thời gian vật lý đáng tin với sai số đang có**.
+If you sort logs by raw timestamp, B's receive event appears **before** A's send event. That does not prove B received data before A sent it; it proves that **the two clocks do not produce a reliable physical time ordering given their current error**.
 
-### Hai loại thứ tự khác nhau
+### Two Different Kinds of Order
 
-1. **Physical/real-time order:** sự kiện nào xảy ra trước theo thời gian thật; muốn suy luận bằng timestamp phải có clock bounds đủ mạnh.
-2. **Causal order:** sự kiện nào có thể ảnh hưởng sự kiện kia thông qua thứ tự thực thi và truyền thông.
+1. **Physical/real-time order:** which event occurred earlier in real time; inferring this from timestamps requires sufficiently strong clock bounds.
+2. **Causal order:** which event can influence the other through execution order and communication.
 
-Sự kiện nhận một message luôn đến **sau sự kiện gửi** theo quan hệ nhân quả thông thường, dù giá trị wall-clock ở bên nhận nhỏ hơn.
+Receiving a message always comes **after sending that message** in ordinary causality, even if the receiver's wall-clock reading is smaller.
 
-### Không thể sửa bằng cách thêm vài mili giây vào log
+### You Cannot Fix This by Adding a Few Milliseconds to Logs
 
-Nếu lấy timestamp B rồi cộng 200 ms theo một offset đo tại đầu ngày, đồng hồ có thể đã drift hoặc NTP đã điều chỉnh. Số cộng cố định không giải quyết:
+If you take B's timestamp and add 200 ms using an offset measured earlier in the day, the clock may have drifted or NTP may have adjusted it. A fixed additive offset does not solve:
 
-- Clock rate thay đổi.
-- Delay bất đối xứng.
-- Timestamp được tạo ở các tầng khác nhau.
-- Nhiều vùng thời gian và hệ biểu diễn.
-- Thứ tự của những sự kiện **không có quan hệ nhân quả**.
+- Changing clock rates.
+- Asymmetric delays.
+- Timestamps generated at different layers.
+- Multiple timezones and representations.
+- Ordering of events that have **no causal relationship**.
 
-Giải pháp cần dựa vào **đúng loại câu hỏi**: muốn đo duration thì dùng monotonic; muốn kiểm tra causality thì dùng metadata logic; muốn lập thứ tự giao dịch cần một cơ chế điều phối/commit phù hợp.
+The solution must match the **right kind of question**: use monotonic clocks to measure durations; use logical metadata to check causality; use an appropriate coordination/commit mechanism to establish transaction order.
 
-## 9. Quan hệ happens-before của Lamport
+## 9. Lamport's Happens-Before Relation
 
-Trong mô hình message-passing, Leslie Lamport đưa ra quan hệ **happens-before**, ký hiệu:
+In a message-passing model, Leslie Lamport introduced the **happens-before** relation, denoted:
 
 \[
 a\to b.
 \]
 
-Quan hệ này được xây dựng từ ba quy tắc:
+This relation is built from three rules:
 
-1. **Thứ tự cục bộ:** nếu hai sự kiện `a` rồi `b` được thực hiện theo thứ tự trong cùng một process, thì `a\to b`.
-2. **Gửi và nhận:** nếu `a` là việc gửi message và `b` là việc nhận message tương ứng, thì `a\to b`.
-3. **Bắc cầu:** nếu `a\to b` và `b\to c` thì `a\to c`.
+1. **Local order:** if events `a` then `b` are executed sequentially within the same process, then `a\to b`.
+2. **Send and receive:** if `a` is the sending of a message and `b` is the corresponding receipt of that message, then `a\to b`.
+3. **Transitivity:** if `a\to b` and `b\to c`, then `a\to c`.
 
-Nếu `a\not\to b` và `b\not\to a`, hai sự kiện là **concurrent trong quan hệ nhân quả**:
+If `a\not\to b` and `b\not\to a`, the two events are **causally concurrent**:
 
 \[
 a\parallel b.
 \]
 
-### Sơ đồ minh họa
+### Illustrative Diagram
 
 ```mermaid
 sequenceDiagram
     participant P as Process P
     participant Q as Process Q
     participant R as Process R
-    Note left of P: a: chuẩn bị
+    Note left of P: a: prepare
     P->>Q: m1
-    Note right of Q: b: nhận m1
+    Note right of Q: b: receive m1
     Q->>R: m2
-    Note right of R: c: nhận m2
+    Note right of R: c: receive m2
 ```
 
-Theo quan hệ này, `a\to b` và `b\to c` nên `a\to c`, dù P và R chưa từng giao tiếp trực tiếp.
+By this relation, `a\to b` and `b\to c`, so `a\to c`, even though P and R never communicated directly.
 
-### Concurrency không phải lỗi
+### Concurrency Is Not a Bug
 
-Hai người cập nhật hai hồ sơ hoàn toàn khác nhau mà không có phụ thuộc thì các sự kiện có thể concurrent. Không cần áp một thứ tự toàn cục cho chúng chỉ để đảm bảo đúng nghiệp vụ.
+Two users updating completely separate profiles with no dependency can have concurrent events. There is no need to impose a global order on them just to preserve business correctness.
 
-Ngược lại, hai người sửa **cùng một số dư** là trường hợp cần cơ chế xác định kết quả và ràng buộc; chỉ biết “hai thao tác concurrent” **chưa** nói được phép cộng của chúng được áp dụng đúng.
+Conversely, two users modifying **the same balance** requires a mechanism to determine outcomes and enforce constraints; merely knowing "the two operations are concurrent" does **not** ensure their additions are applied safely.
 
-### Happens-before không phải timestamp
+### Happens-Before Is Not a Timestamp
 
-Quan hệ `a\to b` là **định nghĩa dựa trên cấu trúc sự kiện/truyền thông**, không phải phép so số mili giây trong log. Nó là một **partial order**, vì có thể có hai sự kiện không thể so sánh theo nhân quả.
+The relation `a\to b` is a **definition based on event/communication structure**, not a comparison of millisecond numbers in logs. It is a **partial order**, because there can exist pairs of events that cannot be causally compared.
 
-## 10. Logical clock: sắp thứ tự mà không cần đồng hồ UTC
+## 10. Logical Clocks: Ordering Without UTC Clocks
 
-Một **logical clock** gán nhãn logic cho sự kiện nhằm phản ánh một số quan hệ thứ tự. Không phải đồng hồ để biết “hôm nay là ngày nào”.
+A **logical clock** assigns logical labels to events to reflect certain ordering properties. It is not a clock for telling "what date today is."
 
-### Lamport scalar clock
+### Lamport Scalar Clock
 
-Mỗi process `P_i` giữ số nguyên `L_i`, ban đầu 0. Một biến thể quy tắc thông dụng:
+Each process `P_i` maintains an integer `L_i`, initially 0. A common variant of the rules:
 
-1. **Trước mỗi sự kiện cục bộ** hoặc gửi message, tăng `L_i:=L_i+1`.
-2. Khi gửi message, đính kèm giá trị `L_i`.
-3. Khi nhận message mang timestamp `t`, đặt `L_i:=\max(L_i,t)+1` để timestamp sự kiện nhận.
+1. **Before each local event** or message send, increment `L_i:=L_i+1`.
+2. When sending a message, attach the value `L_i`.
+3. When receiving a message carrying timestamp `t`, set `L_i:=\max(L_i,t)+1` to timestamp the receive event.
 
-### Ví dụ ba sự kiện
+### Three-Event Example
 
 ```text
 P1: L=0
@@ -448,46 +448,46 @@ P2: L=0
   event y: L=4
 ```
 
-Ta có:
+We have:
 
 \[
 \text{send}(m)\to\text{receive}(m),\qquad
 L(\text{send}(m))=2<3=L(\text{receive}(m)).
 \]
 
-### Tính chất quan trọng và giới hạn
+### Key Property and Limitation
 
-Nếu:
+If:
 
 \[
 a\to b,
 \]
 
-thì:
+then:
 
 \[
 L(a)<L(b).
 \]
 
-**Chiều ngược lại không đúng**: `L(a)<L(b)` không chứng minh `a\to b`. Hai sự kiện độc lập có thể nhận các số logic khác nhau chỉ vì process đã xử lý những sự kiện cục bộ khác.
+**The converse is not true**: `L(a)<L(b)` does not prove `a\to b`. Two independent events can receive different logical numbers simply because their processes executed other local events.
 
-Lamport clock giúp áp một **thứ tự tương thích với causality**, nhưng không tự phát hiện concurrency bằng cách so hai số.
+Lamport clocks impose an **order consistent with causality**, but cannot by themselves detect concurrency just by comparing two numbers.
 
-### Total order bằng tie-breaker
+### Total Order via Tie-Breaker
 
-Có thể sắp các sự kiện theo cặp:
+Events can be ordered by the pair:
 
 \[
 (L(e),\mathrm{processId}(e))
 \]
 
-với một thứ tự cố định trên process ID, tạo ra một thứ tự toàn phần cho các nhãn sự kiện trong điều kiện định danh duy nhất và quy tắc thích hợp.
+using a fixed total order on process IDs, yielding a total order on event labels provided identifiers are unique and the rules are followed properly.
 
-Nhưng **một phép sort toàn phần trên log không tự biến hai thao tác độc lập thành thao tác đã được đồng bộ**, và không tự bảo đảm linearizability hay transaction correctness.
+However, **a total sort on logs does not turn two independent operations into synchronized operations**, nor does it automatically guarantee linearizability or transaction correctness.
 
-## 11. Cài đặt minh họa Lamport clock
+## 11. Illustrative Implementation of a Lamport Clock
 
-Ví dụ Python dưới đây làm rõ ba thao tác `tick`, `send` và `receive`. Đây là logic trong bộ nhớ, không có socket thật và không xử lý crash/persist/replay.
+The Python example below illustrates the three operations `tick`, `send`, and `receive`. This is in-memory logic only, without real sockets and without crash/persistence/replay handling.
 
 ```python
 class LamportClock:
@@ -503,7 +503,7 @@ class LamportClock:
 
     def receive(self, remote_timestamp: int) -> int:
         if type(remote_timestamp) is not int or remote_timestamp < 0:
-            raise ValueError("Logical timestamp không hợp lệ")
+            raise ValueError("Invalid logical timestamp")
         self.value = max(self.value, remote_timestamp) + 1
         return self.value
 
@@ -518,78 +518,78 @@ assert b.tick() == 1
 assert b.receive(stamp) == 3
 ```
 
-### Một lưu ý về tính bền vững
+### A Note on Persistence
 
-Nếu process restart và đặt logical clock lại 0 trong khi những message cũ vẫn có thể đến, việc gán nhãn sự kiện trong nhiều “thế hệ process” cần **epoch/incarnation ID, lưu bền counter hoặc quy tắc riêng** theo protocol. Không thể áp vô điều kiện tính chất thứ tự giữa nhiều restart chỉ bằng số đếm RAM.
+If a process restarts and resets its logical clock to 0 while old messages can still arrive, labeling events across multiple "process generations" requires **an epoch/incarnation ID, durable counter persistence, or dedicated protocol rules**. You cannot unconditionally preserve ordering properties across restarts using only an in-RAM counter.
 
-### Một lưu ý về bảo mật
+### A Note on Security
 
-Timestamp logic nhận từ mạng có thể do peer không tin cậy gửi. Nếu attacker gửi số cực lớn để buộc clock tăng bất thường, cấu trúc dữ liệu và logic có thể gặp vấn đề về giới hạn/rate. Giao thức phải xác thực message và kiểm soát miền/định danh khi thiết kế sản xuất.
+Logical timestamps received over a network may come from untrusted peers. If an attacker sends an arbitrarily huge number to force a clock to jump abnormally, data structures and logic may suffer range/rate issues. Protocols must authenticate messages and validate domains/identities in production designs.
 
-## 12. Vector clocks: biết được quan hệ nhân quả và concurrency
+## 12. Vector Clocks: Knowing Both Causality and Concurrency
 
-Lamport clock scalar chỉ bảo đảm `a\to b\implies L(a)<L(b)`. Để phân biệt hai sự kiện **có quan hệ nhân quả hay concurrent**, một công cụ kinh điển là **vector clock** trong mô hình process/message-passing xác định.
+Scalar Lamport clocks only guarantee `a\to b\implies L(a)<L(b)`. To distinguish whether two events are **causally related or concurrent**, a classic tool is the **vector clock** in a well-defined process/message-passing model.
 
-Với `n` process, mỗi process `P_i` giữ vector gồm `n` số nguyên:
+With `n` processes, each process `P_i` maintains a vector of `n` integers:
 
 \[
 V_i=[v_1,v_2,\ldots,v_n].
 \]
 
-Các thành phần theo dõi kiến thức về số bước logic đã biết ở những process tương ứng.
+Each component tracks known logical step progress at the corresponding process.
 
-### Quy tắc cơ bản
+### Basic Rules
 
-Trong một biến thể chuẩn:
+In a standard variant:
 
-1. Khi `P_i` có sự kiện cục bộ/gửi, tăng `V_i[i]`.
-2. Khi gửi message, gửi kèm bản sao vector hiện hành.
-3. Khi `P_j` nhận vector `V_m`, lấy **max theo từng thành phần** với vector của nó rồi tăng `V_j[j]` cho sự kiện nhận.
+1. When `P_i` has a local/send event, increment `V_i[i]`.
+2. When sending a message, attach a copy of the current vector.
+3. When `P_j` receives vector `V_m`, take the **component-wise maximum** with its own vector, then increment `V_j[j]` for the receive event.
 
-### Phép so sánh
+### Comparison
 
-`V(a)\le V(b)` nghĩa là **mọi thành phần** của `V(a)` không lớn hơn thành phần tương ứng của `V(b)`. Ta định nghĩa:
+`V(a)\le V(b)` means **every component** of `V(a)` is less than or equal to the corresponding component of `V(b)`. We define:
 
 \[
 V(a)<V(b)
 \iff \bigl(V(a)\le V(b)\bigr)\land \bigl(V(a)\ne V(b)\bigr).
 \]
 
-Trong mô hình vector clock chuẩn với định danh process cố định và cập nhật sự kiện đúng:
+In the standard vector clock model with fixed process identities and proper event updates:
 
 \[
 a\to b \iff V(a)<V(b).
 \]
 
-Nếu hai vector **không so sánh được** theo phép ≤ từng thành phần, hai sự kiện concurrent theo mô hình ấy.
+If two vectors are **incomparable** under component-wise `<=`, the two events are concurrent under that model.
 
-### Ví dụ hai process
+### Two-Process Example
 
 ```text
-P1 khởi tạo [0,0]       P2 khởi tạo [0,0]
+P1 initializes [0,0]    P2 initializes [0,0]
 
 P1 event a: [1,0]       P2 event b: [0,1]
 
-Hai vector không so sánh được:
-[1,0] ≰ [0,1] và [0,1] ≰ [1,0]
-=> a và b concurrent.
+The two vectors are incomparable:
+[1,0] ≰ [0,1] and [0,1] ≰ [1,0]
+=> a and b are concurrent.
 
-P1 gửi m ở [2,0] -------> P2 nhận:
+P1 sends m at [2,0] ----> P2 receives:
                             max([0,1],[2,0]) = [2,1]
-                            tăng thành phần P2 => [2,2].
+                            increment P2 component => [2,2].
 ```
 
-`V(a)=[1,0]<[2,2]`, phản ánh `a\to\text{receive}(m)`. Còn sự kiện `b` tại P2 xảy ra trước khi nhận M nhưng có thể concurrent với `a` ở P1.
+`V(a)=[1,0]<[2,2]`, reflecting `a\to\text{receive}(m)`. Meanwhile event `b` at P2 occurred before receiving `m`, yet is concurrent with `a` at P1.
 
-### Chi phí của vector clock
+### Cost of Vector Clocks
 
-Vector có thể cần **`O(n)` metadata** cho mỗi timestamp/message nếu có `n` process độc lập. Với hàng trăm nghìn node động, quản lý membership, restart và vector size không hề đơn giản. Vì vậy hệ thống thực có thể dùng **dotted version vectors, version vectors theo replica, hybrid clocks hoặc cơ chế khác** theo nhu cầu.
+Vectors may require **`O(n)` metadata** per timestamp/message if there are `n` independent processes. With hundreds of thousands of dynamic nodes, managing membership, restarts, and vector size is nontrivial. Therefore, real systems often use **dotted version vectors, replica-scoped version vectors, hybrid clocks, or other mechanisms** depending on requirements.
 
-Đừng áp vector clock cho mọi log chỉ vì nó biểu diễn causality tốt hơn: phải cân nhắc **metadata, topology, identity/epoch và semantics**.
+Do not force vector clocks onto every log just because they express causality better: one must weigh **metadata overhead, topology, identity/epoch handling, and semantics**.
 
-## 13. Ví dụ Python: so sánh vector clock
+## 13. Python Example: Comparing Vector Clocks
 
-Đoạn mã sau minh họa cách so hai vector và kết luận một trong ba trường hợp **before**, **after** hoặc **concurrent**. Với hai vector bằng nhau, đó là hai nhãn có cùng giá trị vector; **không được tự suy rằng hai sự kiện độc lập thực tế là cùng một sự kiện**.
+The code below illustrates how to compare two vectors and return **before**, **after**, **equal**, or **concurrent**. For equal vectors, they are two labels with identical vector values; **do not automatically infer that two distinct real events are the same event**.
 
 ```python
 from collections.abc import Sequence
@@ -597,9 +597,9 @@ from collections.abc import Sequence
 
 def compare_vectors(a: Sequence[int], b: Sequence[int]) -> str:
     if len(a) != len(b):
-        raise ValueError("Hai vector phải cùng số chiều")
+        raise ValueError("Both vectors must have the same dimension")
     if any(type(x) is not int or x < 0 for x in [*a, *b]):
-        raise ValueError("Thành phần vector phải là số nguyên không âm")
+        raise ValueError("Vector components must be non-negative integers")
 
     a_le_b = all(x <= y for x, y in zip(a, b))
     b_le_a = all(y <= x for x, y in zip(a, b))
@@ -618,175 +618,175 @@ assert compare_vectors([3, 2], [2, 2]) == "after"
 assert compare_vectors([2, 2], [2, 2]) == "equal"
 ```
 
-Để áp dụng đúng cho mạng thực, phải biết **thành phần thứ `i` ứng với replica/process nào**, và xử lý membership/epoch/restart. Nếu hai hệ thống đánh số thành phần khác nhau mà vẫn so vector, kết luận không còn đáng tin.
+To apply this correctly over a real network, you must know **which component `i` corresponds to which replica/process**, and handle membership/epoch/restarts. If two systems index components differently and still compare vectors, the conclusions are no longer trustworthy.
 
-### Hai thao tác ghi concurrent
+### Two Concurrent Writes
 
-Giả sử replica A và B cùng giữ tài liệu ban đầu. A sửa trường `title`, B sửa trường `description` khi chưa nhận sửa đổi của nhau:
+Suppose replicas A and B hold the same initial document. A edits the `title` field and B edits the `description` field before receiving each other's updates:
 
 ```text
 Replica A: version [2,1], edit title
 Replica B: version [1,2], edit description
 ```
 
-Hai vector không so sánh được, nên hai phiên bản **concurrent**. Cách gộp có thể là:
+The two vectors are incomparable, so the two versions are **concurrent**. Merge strategies can include:
 
-- **Merge theo field** nếu nghiệp vụ cho phép và thao tác không xung đột.
-- **Giữ sibling versions** và yêu cầu người dùng/ứng dụng giải quyết.
-- **CRDT hoặc cấu trúc hội tụ** với quy tắc cụ thể.
-- **Chọn một phiên bản** theo chính sách, chấp nhận mất một số cập nhật nếu đó là hợp đồng.
+- **Field-level merge** if business rules allow and operations do not conflict.
+- **Keeping sibling versions** and letting the user/application resolve them.
+- **CRDTs or convergent structures** with explicit rules.
+- **Selecting one version** per policy, accepting loss of some updates if that is the contract.
 
-Vector clock giúp **phát hiện quan hệ**, không tự biết nội dung hai bản có thể hợp nhất mà không làm sai nghiệp vụ.
+Vector clocks help **detect relationships**, not automatically know whether two payloads can be merged without breaking business semantics.
 
-## 14. Hybrid Logical Clock (HLC) và timestamp có giới hạn
+## 14. Hybrid Logical Clocks (HLC) and Bounded-Uncertainty Timestamps
 
-Hệ thống đôi khi muốn timestamp:
+Systems sometimes want timestamps that:
 
-1. Tương đối gần thời gian vật lý để tiện quan sát.
-2. Phản ánh thứ tự nhân quả khi các sự kiện gửi/nhận message liên kết nhau.
+1. Stay reasonably close to physical time for observability.
+2. Reflect causal order when send/receive message events link them.
 
-**Hybrid Logical Clock (HLC)** là một họ cơ chế kết hợp thành phần thời gian vật lý với bộ đếm logic, ví dụ nhãn dạng:
+**Hybrid Logical Clocks (HLC)** are a family of mechanisms combining a physical time component with a logical counter, for example labels of the form:
 
 \[
 \mathrm{HLC}=(\mathrm{physicalPart},\mathrm{logicalPart}).
 \]
 
-Các quy tắc cập nhật đảm bảo thành phần logic phân biệt sự kiện khi clock vật lý không tiến đủ hoặc khi nhận timestamp từ peer. Chi tiết phải theo **một thuật toán HLC cụ thể**.
+Update rules ensure the logical component distinguishes events when the physical clock does not advance enough or when receiving timestamps from peers. Exact details depend on the **specific HLC algorithm**.
 
-### Ví dụ trực giác
+### Intuition Example
 
 ```text
 A: wall-clock millis = 1000
 A: event 1 => HLC (1000, 0)
 A: event 2 => HLC (1000, 1)
 
-A gửi m mang (1000, 1)
+A sends m carrying (1000, 1)
 B: wall-clock millis = 997
-B nhận m => HLC có physicalPart ít nhất 1000
-                  và logicalPart tăng phù hợp
+B receives m => HLC gets physicalPart at least 1000
+                and increments logicalPart appropriately
 ```
 
-Nhờ thành phần logic, B có thể gán nhãn sau nhãn message đã nhận dù wall-clock B đang lùi.
+Thanks to the logical part, B can assign a label ordered after the received message's label even though B's wall-clock lags behind.
 
-### HLC không đồng nghĩa đồng hồ tuyệt đối
+### HLC Does Not Mean an Absolute Clock
 
-HLC không tự cung cấp **số mili giây đúng tuyệt đối**, không tự đảm bảo mọi node có time uncertainty nhỏ, không tự tạo global snapshot và không tự đảm bảo linearizable transaction.
+HLC does not automatically provide **exact true milliseconds**, guarantee small time uncertainty across all nodes, create a global snapshot, or guarantee linearizable transactions.
 
-Nếu clock peer bị lệch rất xa về tương lai, HLC có thể bị kéo theo timestamp lớn; protocol thường cần **chính sách giới hạn clock skew, xử lý peer không tin cậy, membership và persistence**.
+If a peer's clock is skewed far into the future, HLC can be dragged forward toward large timestamps; protocols usually need **clock-skew bounding policies, handling of untrusted peers, membership, and persistence**.
 
-### Đồng hồ có khoảng bất định
+### Clocks with Uncertainty Intervals
 
-Một số kiến trúc mô hình hóa thời gian thật tại máy bằng khoảng:
+Some architectures model true time at a machine as an interval:
 
 \[
 T_{\mathrm{true}}\in[\mathrm{earliest},\mathrm{latest}].
 \]
 
-Với hai sự kiện `a` và `b`, nếu:
+For two events `a` and `b`, if:
 
 \[
 \mathrm{latest}(a)<\mathrm{earliest}(b),
 \]
 
-ta có thể suy ra `a` xảy ra trước `b` **theo những bảo đảm uncertainty được giả định đúng**. Nếu hai khoảng chồng lấn, chỉ timestamp vật lý chưa đủ phân biệt thứ tự thật.
+we can infer `a` happened before `b` **under the assumed uncertainty guarantees**. If the two intervals overlap, physical timestamps alone are insufficient to determine true order.
 
-**Khoảng bất định** là một bảo đảm phải được tạo/duy trì bằng hạ tầng và thuật toán; không thể tùy tiện đặt `±1 ms` cho mọi server.
+**Uncertainty bounds** are a guarantee that must be produced and maintained by infrastructure and algorithms; you cannot arbitrarily declare `±1 ms` for every server.
 
-## 15. Không có “global now”: vì sao không thể chụp tức thời mọi node bằng một lệnh?
+## 15. No "Global Now": Why You Cannot Snapshot All Nodes Instantaneously with One Command
 
-Trong một process đơn, ta có thể đọc nhiều biến liên tiếp khi giữ khóa thích hợp. Trong hệ phân tán, gửi “hãy trả trạng thái của bạn ngay bây giờ” tới nhiều node vẫn cần **thời gian truyền**, và chúng không nhận/lấy snapshot cùng một thời điểm vật lý.
+Inside a single process, you can read multiple variables sequentially while holding an appropriate lock. In a distributed system, sending "return your state right now" to multiple nodes still incurs **transmission latency**, and they do not receive or capture their snapshots at the exact same physical instant.
 
-### Một ví dụ tiền chuyển giữa hai tài khoản
+### A Money Transfer Example Between Two Accounts
 
-Giả sử A giữ 100 đơn vị, B giữ 0. A chuyển 30 sang B:
+Suppose A holds 100 units and B holds 0. A transfers 30 to B:
 
-1. A trừ 30, còn 70.
-2. Message “cộng 30” đi trên mạng.
-3. B nhận và cộng 30, thành 30.
+1. A deducts 30, leaving 70.
+2. The message "add 30" travels over the network.
+3. B receives it and adds 30, becoming 30.
 
-Tại một thời điểm trung gian, hai balance **đang hiển thị** là 70 và 0. Nếu chỉ cộng số dư, được 70, nhưng 30 còn lại có thể nằm **trong thông điệp đang truyền**, không mất đi.
+At an intermediate moment, the two **visible** balances are 70 and 0. If you simply sum the balances, you get 70, even though the remaining 30 is **in flight inside a message**, not lost.
 
-### Vì sao quét từng node gây sai?
+### Why Polling Node by Node Produces Wrong Results
 
-Một bộ giám sát đọc:
+A monitor reads:
 
-- A trước khi trừ: 100.
-- B sau khi cộng: 30.
+- A before deduction: 100.
+- B after addition: 30.
 
-Kết quả 130 là **một tổ hợp trạng thái từ hai thời điểm khác nhau**; không đại diện cho tổng tài sản của một global state hợp lệ nếu giao thức chuyển tiền bảo toàn tổng 100.
+The result 130 is **a combination of states from two different points in time**; it does not represent total assets in any valid global state if the transfer protocol conserves the sum of 100.
 
-Mặt khác, đọc A sau trừ và B trước cộng cho tổng 70, vì không đếm **in-flight message**.
+Conversely, reading A after deduction and B before addition gives 70, because it ignores the **in-flight message**.
 
-### “Thiếu góc nhìn tức thời” không phải “không thể biết gì”
+### "No Instantaneous View" Does Not Mean "Nothing Can Be Known"
 
-Ta vẫn có thể:
+We can still:
 
-- Dùng transaction/consensus cho những thao tác cần đồng bộ nghiêm ngặt.
-- Tính **consistent snapshot** theo giao thức.
-- Ghi event log với causal/trace metadata.
-- Chấp nhận kết quả stale có đánh dấu độ mới cho các bài toán không cần tuyệt đối.
+- Use transactions/consensus for operations requiring strict synchronization.
+- Compute a **consistent snapshot** according to a protocol.
+- Record event logs with causal/trace metadata.
+- Accept stale results labeled with freshness for problems that do not require absolute currency.
 
-Điều không có miễn phí là **tập trạng thái đồng thời, mới nhất và nhất quán của mọi nơi** trong khi mạng còn độ trễ và thành phần liên tục thay đổi.
+What we do not get for free is **a simultaneous, up-to-date, consistent snapshot across everywhere** while the network has latency and components continuously change.
 
-## 16. Consistent cut: ảnh chụp toàn cục hợp lệ về nhân quả
+## 16. Consistent Cuts: Causally Valid Global Snapshots
 
-Mô hình **cut** chọn một điểm trong lịch sử sự kiện cục bộ của từng process. Một **consistent cut** phải đóng theo quan hệ nhân quả:
+A **cut** selects one point in the local event history of each process. A **consistent cut** must be closed under causality:
 
 \[
 b\in C\land a\to b\quad\Longrightarrow\quad a\in C.
 \]
 
-Nghĩa là nếu snapshot chứa sự kiện `b`, thì **mọi sự kiện nhân quả dẫn tới `b` cũng phải được chứa**.
+That is, if the snapshot contains event `b`, then **every event that causally precedes `b` must also be contained**.
 
-### Ví dụ không nhất quán
+### Inconsistent Example
 
 ```text
 Process A:  send(m)  --------->
 Process B:                    receive(m)
 
-Cut chọn A trước send(m), nhưng B sau receive(m).
+The cut places A before send(m), but B after receive(m).
 ```
 
-Snapshot ấy chứa **receive mà không chứa send**, nên **không phải consistent cut**.
+That snapshot includes **receive without send**, so it is **not a consistent cut**.
 
-### Ví dụ snapshot có message đang truyền
+### Snapshot Example with an In-Transit Message
 
 ```text
 Process A:  send(m)  ---- |snapshot A| ----->
 Process B:               |snapshot B| ---- receive(m)
 ```
 
-Nếu cut chứa send nhưng chưa chứa receive, đó **có thể là consistent cut**. Khi chụp global state theo mô hình message-passing, message `m` đang nằm trong **trạng thái kênh (in transit)** và cần được tính nếu bất biến hệ thống phụ thuộc nó.
+If the cut contains send but not yet receive, that **can be a consistent cut**. When capturing global state in a message-passing model, message `m` is in **channel state (in transit)** and must be accounted for if system invariants depend on it.
 
-### Consistent không nhất thiết nghĩa cùng một giây UTC
+### Consistent Does Not Necessarily Mean Same UTC Second
 
-Snapshot hợp lệ về nhân quả không bắt buộc mọi local snapshot có timestamp vật lý y hệt nhau. Tính nhất quán của cut là một **thuộc tính của thứ tự sự kiện và message**, không phải phép so hai giá trị đồng hồ.
+A causally valid snapshot does not require all local snapshots to have identical physical timestamps. Cut consistency is a **property of event and message order**, not a comparison of two clock readings.
 
-## 17. Thuật toán Chandy–Lamport: snapshot khi hệ thống vẫn chạy
+## 17. The Chandy–Lamport Algorithm: Snapshotting While the System Keeps Running
 
-**Chandy–Lamport distributed snapshot algorithm** là ví dụ kinh điển về cách thu một global state nhất quán **không cần dừng tất cả process** trong mô hình message-passing có các giả định phù hợp, điển hình là:
+The **Chandy–Lamport distributed snapshot algorithm** is a classic example of capturing a consistent global state **without halting all processes** in a message-passing model with appropriate assumptions, typically:
 
-- Các process/communication channels thuộc tập xác định trong lần snapshot.
-- Channel **FIFO** và message được truyền đáng tin trong mô hình.
-- Process có thể ghi nhận local state và xử lý marker theo thuật toán.
-- Hoạt động ứng dụng tiếp tục trong lúc thu snapshot.
+- Processes and communication channels form a defined set during the snapshot.
+- Channels are **FIFO** and messages are delivered reliably in the model.
+- Processes can record local state and handle markers per the algorithm.
+- Application activity continues while capturing the snapshot.
 
-### Ý tưởng marker
+### Marker Idea
 
-Một process bắt đầu snapshot:
+A process initiating a snapshot:
 
-1. Ghi lại **local state** của mình.
-2. Gửi **marker** trên các kênh đi ra trước các message ứng dụng gửi sau bước ghi local state.
-3. Bắt đầu ghi message đến trên từng kênh liên quan cho đến khi nhận marker của kênh đó.
+1. Records its **local state**.
+2. Sends a **marker** on outgoing channels before any application messages sent after recording local state.
+3. Begins recording incoming messages on each relevant channel until receiving that channel's marker.
 
-Khi một process **nhận marker đầu tiên**:
+When a process **receives its first marker**:
 
-- Nó ghi local state của mình.
-- Ghi nhận trạng thái kênh nhận marker đầu tiên là **rỗng** trong thuật toán FIFO chuẩn.
-- Chuyển marker sang các kênh đi ra.
-- Với những kênh vào chưa nhận marker, tiếp tục lưu các message đến cho tới khi marker của từng kênh xuất hiện.
+- It records its local state.
+- Records the state of the channel on which the first marker arrived as **empty** in the standard FIFO algorithm.
+- Forwards markers on its outgoing channels.
+- For incoming channels that have not yet received a marker, continues recording arriving messages until each channel's marker arrives.
 
-### Kết quả gồm hai phần
+### Result Has Two Parts
 
 \[
 \mathrm{GlobalSnapshot}
@@ -794,121 +794,121 @@ Khi một process **nhận marker đầu tiên**:
 \cup\{\mathrm{ChannelState}_{i\to j}\}.
 \]
 
-Không chỉ gồm RAM của các node; còn gồm **message đang bay** trên những kênh liên quan, vì chúng góp vào trạng thái hệ thống.
+It does not consist solely of nodes' RAM; it also includes **in-flight messages** on the relevant channels, because they contribute to the system state.
 
-### Vì sao FIFO quan trọng?
+### Why Is FIFO Important?
 
-Marker ngăn cách message “trước snapshot” và “sau snapshot” trên kênh FIFO. Nếu message đi không theo thứ tự hoặc có thể mất, thuật toán nguyên bản không thể áp dụng nguyên xi; cần **biến thể/giao thức bổ sung**.
+Markers separate "pre-snapshot" messages from "post-snapshot" messages on a FIFO channel. If messages arrive out of order or can be lost, the original algorithm cannot be applied verbatim; **variants or additional protocols** are required.
 
-### Snapshot không tự là backup transaction
+### A Snapshot Is Not Automatically a Transactional Backup
 
-Thu được một consistent cut là kết quả về trạng thái theo mô hình và thuật toán. Để biến thành backup phục hồi được còn cần:
+Obtaining a consistent cut is a result about state under the model and algorithm. Turning it into a recoverable backup also requires:
 
-- Serialization và ghi bền local/channel states.
-- Khả năng tái tạo trạng thái process/database/thiết bị.
-- Đồng nhất phiên bản code/schema.
-- Quy tắc khôi phục in-flight messages mà không làm trùng hiệu ứng.
+- Serialization and durable persistence of local/channel states.
+- Ability to reconstruct process/database/device states.
+- Alignment of code/schema versions.
+- Rules to replay/recover in-flight messages without duplicating effects.
 
-Đây là lý do nhiều database và stream processor có **checkpoint protocol chuyên dụng** thay vì chỉ sao chép file tại thời điểm tùy ý.
+This is why many databases and stream processors use **dedicated checkpoint protocols** rather than simply copying files at arbitrary moments.
 
-## 18. Quan sát trạng thái qua mạng luôn có độ cũ
+## 18. Observing State Over a Network Always Has Staleness
 
-Giả sử dashboard hỏi năm service xem CPU load và số request:
+Suppose a dashboard queries five services for CPU load and request count:
 
 ```text
-Dashboard request vào lúc 10:00:00.000
-A trả dữ liệu đo lúc 09:59:59.980
-B trả dữ liệu đo lúc 09:59:59.300
-C timeout
-D trả dữ liệu đo lúc 10:00:00.010
-E trả dữ liệu cached từ 09:59:57.000
+Dashboard requests at 10:00:00.000
+A returns data measured at 09:59:59.980
+B returns data measured at 09:59:59.300
+C times out
+D returns data measured at 10:00:00.010
+E returns cached data from 09:59:57.000
 ```
 
-Một bảng tổng hợp xuất hiện lúc `10:00:00.500` có thể chứa **quan sát lệch nhau hàng giây**, và thiếu dữ liệu từ C.
+A summary table rendered at `10:00:00.500` can contain **observations differing by seconds**, plus missing data from C.
 
-### Dấu thời gian có nhiều nghĩa
+### Timestamps Have Multiple Meanings
 
-| Tên | Nghĩa | Ví dụ |
+| Name | Meaning | Example |
 | --- | --- | --- |
-| **Event time** | Thời điểm sự kiện xảy ra ở nguồn theo định nghĩa | Cảm biến đo nhiệt độ |
-| **Processing time** | Khi hệ thống xử lý bản ghi | Worker tính tổng |
-| **Ingestion/receive time** | Khi hạ tầng nhận record | Gateway nhận message |
-| **Commit time** | Khi giao dịch đạt điểm commit theo hệ thống | DB ghi nhận transaction |
-| **Display time** | Khi dashboard dựng kết quả | UI render |
+| **Event time** | When the event occurred at the source by definition | Sensor measures temperature |
+| **Processing time** | When the system processes the record | Worker computes a sum |
+| **Ingestion/receive time** | When infrastructure receives the record | Gateway receives message |
+| **Commit time** | When the transaction reaches commit according to the system | DB records transaction |
+| **Display time** | When the dashboard builds/renders the view | UI render |
 
-Đừng dùng tất cả dưới một tên `timestamp` mà không có mô tả. Chênh lệch giữa event và ingestion time có thể phản ánh **mạng chậm, cache, thiết bị offline hoặc đồng hồ nguồn sai**.
+Do not lump all of these under one undocumented `timestamp` name. Differences between event time and ingestion time can reflect **slow networks, caches, offline devices, or wrong source clocks**.
 
-### Dữ liệu giám sát có thể sai cả về độ mới lẫn thứ tự
+### Monitoring Data Can Be Wrong in Both Freshness and Order
 
-Khi timestamp nguồn bị lệch hoặc nhận message trễ, một biểu đồ sắp theo event time có thể cho thấy “sự kiện của tương lai”. Khi sắp theo ingestion time, ta có thể mất quan hệ thời gian thật giữa các sự kiện nguồn. Trong hệ thống phân tích sự kiện, cần **watermark, late-event policy, retention và giả định clock** theo nghiệp vụ.
+When source timestamps are skewed or messages arrive late, a chart sorted by event time may show "future events." When sorted by ingestion time, true temporal relationships among source events may be lost. In event-analytics systems, you need **watermarks, late-event policies, retention, and clock assumptions** aligned with business needs.
 
-### Không nhận phản hồi không chứng minh node đã chết
+### Not Receiving a Response Does Not Prove a Node Is Dead
 
-Một node im lặng có thể vì:
+A silent node could mean:
 
-- Node thật sự crash hoặc mất điện.
-- Mạng bị partition, packet mất, firewall chặn.
-- Queue/server quá tải khiến phản hồi rất trễ.
-- Runtime pause, thiếu CPU hoặc thread đang chờ lock.
-- Request/response còn đang đi hoặc bị giữ ở proxy.
+- The node actually crashed or lost power.
+- The network is partitioned, packets are dropped, or a firewall is blocking traffic.
+- Queues/server overload are delaying the response severely.
+- Runtime pause, CPU starvation, or threads waiting on locks.
+- The request/response is still in flight or held in a proxy.
 
-Một timeout chỉ là **không có quan sát hoàn tất trước deadline**, không tự xác định nguyên nhân duy nhất.
+A timeout only means **no completion was observed before the deadline**; it does not identify a single root cause.
 
-## 19. Timeout và failure detector: nghi ngờ khác biết chắc
+## 19. Timeouts and Failure Detectors: Suspicion vs. Certainty
 
-Trong một hệ thống mà delay có thể kéo dài tùy ý, **không có phản hồi** trong một khoảng hữu hạn có thể do node lỗi hoặc chỉ vì message/scheduling quá chậm. Một observer không thể phân biệt hai trường hợp chỉ từ sự im lặng.
+In a system where delays can grow arbitrarily long, **no response** within a finite interval may be due to a failed node or simply slow messages/scheduling. An observer cannot distinguish the two from silence alone.
 
-### Failure detector
+### Failure Detector
 
-Một **failure detector** dùng heartbeat, timeout hoặc tín hiệu khác để **nghi ngờ** node không còn hoạt động. Một ví dụ:
+A **failure detector** uses heartbeats, timeouts, or other signals to **suspect** a node is no longer operating. Example:
 
 ```text
-Node B gửi heartbeat mỗi 1 giây.
-Node A chưa nhận heartbeat mới trong 5 giây.
-Node A đánh dấu B = SUSPECTED.
+Node B sends a heartbeat every 1 second.
+Node A has not received a new heartbeat for 5 seconds.
+Node A marks B = SUSPECTED.
 ```
 
-Điều này không chứng minh B đã crash. B có thể đang bị network partition hoặc có GC pause kéo dài.
+This does not prove B crashed. B might be experiencing a network partition or a long GC pause.
 
-### Chọn timeout là đánh đổi
+### Choosing a Timeout Is a Trade-Off
 
-- Timeout **quá ngắn**: phát hiện sớm nhưng tạo nhiều false positive khi mạng chậm.
-- Timeout **quá dài**: ít false positive hơn nhưng khôi phục chậm khi node thực sự chết.
-- Timeout thích nghi: dùng lịch sử RTT/heartbeat và mô hình tải để cân bằng, nhưng vẫn không xóa được tính không chắc chắn.
+- Timeout **too short**: detects quickly but causes many false positives when the network is slow.
+- Timeout **too long**: fewer false positives but slower recovery when a node truly dies.
+- Adaptive timeouts: use RTT/heartbeat history and load models to balance, yet still cannot eliminate uncertainty.
 
-Một số thuật toán phân tán có bảo đảm liveness dưới giả định **partial synchrony** hoặc **eventual timeliness**: sau một giai đoạn nào đó, delay và xử lý ổn định đủ để tiến triển. Phải ghi rõ giả định, không tuyên bố “chỉ cần timeout là biết chắc lỗi”.
+Some distributed algorithms provide liveness guarantees under **partial synchrony** or **eventual timeliness** assumptions: after some point, delays and processing stabilize enough to make progress. One must state those assumptions explicitly rather than claiming "a timeout alone gives certainty of failure."
 
-### Liên hệ với consensus
+### Connection to Consensus
 
-Consensus protocols có thể dùng leader election và timeout để tiến triển trong những giả định cụ thể. Timeout **không phải bằng chứng** leader cũ đã dừng; vì vậy cần cơ chế như **term/epoch, quorum, log validation và fencing** để tránh hai leader cùng tạo hiệu ứng trái phép.
+Consensus protocols may use leader election and timeouts to make progress under specific assumptions. A timeout is **not proof** the old leader has stopped; hence mechanisms like **terms/epochs, quorums, log validation, and fencing** are needed to prevent two leaders from causing conflicting side effects.
 
-## 20. Latency, tail latency và hiệu ứng khuếch đại
+## 20. Latency, Tail Latency, and Amplification Effects
 
-Trong một hệ phân tán, request có thể cần **nhiều dịch vụ phụ thuộc**. Latency toàn request phụ thuộc cách những công việc chạy nối tiếp hay song song.
+In a distributed system, a request may require **multiple downstream dependencies**. Overall request latency depends on whether tasks execute sequentially or in parallel.
 
-### Chuỗi tuần tự
+### Sequential Chain
 
 ```text
 API -> Auth -> Inventory -> Payment -> DB -> response
 ```
 
-Nếu mỗi chặng sau bắt đầu khi chặng trước hoàn tất, latency xấp xỉ tổng thời gian chặng:
+If each stage begins after the previous finishes, latency is approximately the sum of stage times:
 
 \[
 T_{\mathrm{serial}}=\sum_{i=1}^{n}T_i.
 \]
 
-Thêm một chặng mạng không chỉ thêm serialization/propagation mà có thể thêm **queue, TLS/connection setup, retry và server compute**.
+Adding a network hop adds not just serialization/propagation, but potentially **queueing, TLS/connection setup, retries, and server compute**.
 
-### Fan-out song song
+### Parallel Fan-Out
 
-Một request cần kết quả từ 20 shard chạy đồng thời; thời gian hoàn tất gần đúng **shard chậm nhất**:
+A request needs results from 20 shards running concurrently; completion time is roughly governed by the **slowest shard**:
 
 \[
 T_{\mathrm{fanout}}\approx\max(T_1,\dots,T_{20})+T_{\mathrm{merge}}.
 \]
 
-Nếu 20 shard độc lập và mỗi shard có xác suất **1% chậm hơn ngưỡng `t`**, xác suất ít nhất một shard chậm theo mô hình độc lập là:
+If the 20 shards are independent and each has a **1% probability of being slower than threshold `t`**, the probability that at least one shard is slow under independence is:
 
 \[
 1-(1-0.01)^{20}
@@ -916,25 +916,25 @@ Nếu 20 shard độc lập và mỗi shard có xác suất **1% chậm hơn ng�
 \approx18.2\%.
 \]
 
-Trong thực tế độ trễ shard thường **có tương quan** do dùng chung network/storage và tải, nên kết quả này chỉ là ví dụ về tail amplification dưới giả định độc lập, không phải xác suất thực tế.
+In practice, shard latencies are often **correlated** due to shared network/storage and load, so this calculation is merely an illustration of tail amplification under independence, not an exact production probability.
 
-### Percentile không cộng tuyến tính
+### Percentiles Do Not Add Linearly
 
-Không thể nói “p99 của A là 100 ms, p99 của B là 200 ms, vậy p99 tổng luôn 300 ms”. Percentile của tổng phụ thuộc **phân phối chung và tương quan**. Có thể cộng tổng thời gian từng request thật, rồi tính percentile trên kết quả đo end-to-end.
+You cannot say "A's p99 is 100 ms and B's p99 is 200 ms, so total p99 is always 300 ms." The percentile of a sum depends on the **joint distribution and correlation**. You can sum the durations of each individual real request and compute percentiles on the measured end-to-end totals.
 
-### Head-of-line blocking
+### Head-of-Line Blocking
 
-Một request chậm có thể giữ lock, connection, queue hoặc thread và làm request phía sau phải chờ. Vì vậy bottleneck có thể **lan truyền độ trễ** sang những tác vụ không trực tiếp gây ra nó.
+One slow request can hold locks, connections, queues, or threads and stall subsequent requests. Thus a bottleneck can **propagate latency** to tasks that did not directly cause it.
 
-## 21. Deadline khác timeout ở từng chặng
+## 21. Deadlines Differ from Per-Hop Timeouts
 
-Giả sử người dùng yêu cầu phản hồi trong tối đa **500 ms**, còn API phải gọi ba dịch vụ tuần tự.
+Suppose a user requires a response within at most **500 ms**, and the API must call three services sequentially.
 
-Nếu mỗi dịch vụ tự đặt timeout 500 ms, toàn request có thể kéo dài **hơn 1,5 giây** chỉ vì chờ từng chặng; chưa kể network và xử lý khác. Đây là lỗi **không chia sẻ ngân sách thời gian**.
+If each service independently sets a 500 ms timeout, the whole request could drag on for **over 1.5 seconds** just waiting on each hop, plus network and other processing. This is the failure of **not sharing a time budget**.
 
-### Deadline tuyệt đối theo monotonic clock cục bộ
+### Absolute Deadlines via Local Monotonic Clocks
 
-Trong **cùng một process**, có thể tạo một deadline:
+Within **the same process**, you can create a deadline:
 
 ```python
 import time
@@ -945,41 +945,41 @@ def time_remaining(deadline: float) -> float:
 
 
 deadline = time.monotonic() + 0.5
-# ... xử lý một bước ...
+# ... execute a step ...
 remaining = time_remaining(deadline)
 ```
 
-Trong môi trường thực tế, còn phải kiểm tra APIs nào nhận **timeout duration**, cách cancellation hoạt động và chi phí cleanup.
+In production environments, you must also check which APIs accept a **timeout duration**, how cancellation behaves, and the cost of cleanup.
 
-### Không gửi raw monotonic timestamp giữa các máy
+### Do Not Send Raw Monotonic Timestamps Across Machines
 
-Giá trị `deadline = 81743.2` trên máy A **không thể** được so trực tiếp với `time.monotonic()` trên máy B: hai clock không có chung epoch/counter.
+The value `deadline = 81743.2` on machine A **cannot** be directly compared against `time.monotonic()` on machine B: the two clocks do not share an epoch/counter.
 
-Các cách xử lý thường gặp:
+Common approaches:
 
-- Gửi **remaining time budget** theo một protocol với quy tắc trừ thời gian đã tiêu tốn.
-- Gửi **deadline theo UTC có uncertainty/skew assumptions** đủ rõ, kết hợp monotonic ở mỗi node để đo thời gian đã qua.
-- Dùng RPC framework có cơ chế propagate deadline được xác định và kiểm thử.
+- Send the **remaining time budget** according to a protocol with rules for subtracting elapsed time.
+- Send a **UTC deadline with explicit uncertainty/skew assumptions**, combined with local monotonic clocks on each node to measure elapsed time.
+- Use an RPC framework with well-defined, tested deadline propagation.
 
-Gửi thời lượng cũng bị “ăn mòn” trong thời gian message đi trên mạng; phía B cần quy định cách tính budget **tại lúc gửi, lúc nhận hay dựa trên timestamp được đồng bộ**.
+Sending a duration is also "eroded" while the message travels over the network; side B must define whether the budget starts **at send time, receive time, or from a synchronized timestamp**.
 
-### Timeout không tự hủy side effect
+### Timeouts Do Not Automatically Cancel Side Effects
 
-Nếu client timeout khi server đang xử lý, cancellation có thể **đến sau lúc server commit**, bị mất hoặc không được server hỗ trợ. Vì vậy code retry cần giả định kết quả trước có thể đã thành công.
+If a client times out while the server is processing, cancellation may **arrive after the server commits**, be lost, or not be supported by the server. Therefore retry logic must assume the prior attempt may have succeeded.
 
-## 22. Retry: không nên làm nghẽn hệ thống đang chậm
+## 22. Retries: Do Not Overload an Already Slow System
 
-Retry có ích khi lỗi tạm thời, nhưng nếu mọi client retry ngay khi service chậm, lượng request có thể tăng, làm hàng đợi dài hơn và gây **retry storm**.
+Retries help with transient errors, but if all clients retry immediately when a service slows down, request volume surges, queues grow longer, and a **retry storm** occurs.
 
-### Exponential backoff
+### Exponential Backoff
 
-Một lịch chờ tăng theo cấp số nhân có thể dùng:
+An exponentially increasing wait schedule can use:
 
 \[
 \Delta_k=\min(\Delta_{\max},\Delta_0 2^k).
 \]
 
-Ví dụ với `\Delta_0=100 ms`, mức trần `\Delta_{\max}=1.6 s`:
+For example, with `\Delta_0=100 ms` and cap `\Delta_{\max}=1.6 s`:
 
 ```text
 Attempt 0 failed -> wait 100 ms
@@ -991,267 +991,267 @@ Attempt 4 failed -> wait 1600 ms
 
 ### Jitter
 
-Nếu hàng nghìn client dùng lịch giống nhau, chúng có thể dồn retry vào những mốc trùng nhau. **Jitter** phân tán thời điểm retry, ví dụ lựa chọn ngẫu nhiên trong một khoảng phù hợp theo chính sách đã thiết kế.
+If thousands of clients use the exact same schedule, they can synchronize retries onto the same timestamps. **Jitter** spreads out retry timing, such as randomizing within an appropriate interval according to the chosen policy.
 
-### Retry cần đủ bốn giới hạn
+### Retries Need Four Bounds
 
-1. **Deadline tổng:** đừng retry mãi khi người dùng không còn chờ.
-2. **Số lần hoặc budget retry:** tránh tăng tải vô hạn.
-3. **Phân loại lỗi:** lỗi validation/authorization thường không cải thiện nhờ retry y hệt.
-4. **Idempotency:** thao tác có side effect phải chịu được việc request trước đã thành công.
+1. **Overall deadline:** do not keep retrying after the user is no longer waiting.
+2. **Retry count or retry budget:** prevent unbounded load amplification.
+3. **Error classification:** validation or authorization errors generally will not improve with an identical retry.
+4. **Idempotency:** operations with side effects must tolerate the possibility that the earlier request already succeeded.
 
-### Exactly-once không đến miễn phí từ mạng
+### Exactly-Once Does Not Come Free from the Network
 
-Một số cơ chế message delivery cung cấp **at-most-once**, **at-least-once** hoặc những bảo đảm transaction/dedup theo **phạm vi định nghĩa**. Không có nghĩa mọi side effect bên ngoài hệ thống (email, chuyển tiền, gọi API khác) đều tự “exactly once” chỉ vì broker báo chế độ ấy.
+Some message delivery systems provide **at-most-once**, **at-least-once**, or transactional/dedup guarantees within a **defined scope**. That does not mean external side effects (emails, money transfers, third-party API calls) automatically become "exactly once" just because a broker advertises that mode.
 
-Muốn nghiệp vụ không nhân đôi, thiết kế **idempotency key, bảng kết quả bền vững, unique constraint và transaction** theo đúng boundary.
+To prevent duplicated business effects, design **idempotency keys, durable result tables, unique constraints, and transactions** at the proper boundaries.
 
-## 23. Đồng hồ và thời hạn: TTL, session, token và certificate
+## 23. Clocks and Expirations: TTLs, Sessions, Tokens, and Certificates
 
-Ứng dụng dùng thời gian vào nhiều chính sách:
+Applications use time for many policies:
 
-- Cache entry hết hạn sau một TTL.
-- Session/token có `expires_at`.
-- TLS certificate có `notBefore`/`notAfter`.
-- Một công việc có deadline.
-- Một bản ghi có thời gian lưu giữ.
+- Cache entries expire after a TTL.
+- Sessions/tokens have `expires_at`.
+- TLS certificates have `notBefore`/`notAfter`.
+- Jobs have deadlines.
+- Records have retention periods.
 
-Nhưng có ít nhất hai cách mô hình hóa:
+There are at least two ways to model expiration:
 
-### Elapsed-duration expiration
+### Elapsed-Duration Expiration
 
-“Sau 30 giây kể từ khi tạo ở **cùng process**” nên dựa trên **monotonic elapsed time** nếu chỉ cần đếm thời lượng cục bộ, tránh wall-clock jump.
+"30 seconds after creation in the **same process**" should rely on **monotonic elapsed time** when counting purely local duration, avoiding wall-clock jumps.
 
-### Absolute-time expiration
+### Absolute-Time Expiration
 
-“Token không hợp lệ sau `2026-12-01T00:00:00Z`” cần **wall-clock UTC** và chính sách cho phép sai số, đồng bộ thời gian và xử lý sự kiện máy tính chỉnh đồng hồ.
+"Token invalid after `2026-12-01T00:00:00Z`" requires **UTC wall-clocks** along with policies for tolerance bounds, clock sync, and handling clock adjustments.
 
-### Khi token được kiểm tra ở máy khác
+### When Tokens Are Verified on Another Machine
 
-Nếu issuer nhanh hơn verifier 3 phút, token có `iat/nbf/exp` có thể bị xem là “chưa hợp lệ” hoặc hết hạn khác mong đợi. Một số hệ thống cho phép **clock leeway/skew tolerance** hợp lý, nhưng tăng leeway cũng có thể mở rộng cửa sổ chấp nhận token.
+If the issuer is 3 minutes ahead of the verifier, a token's `iat/nbf/exp` may be treated as "not yet valid" or expired differently than expected. Some systems allow a reasonable **clock leeway/skew tolerance**, though increasing leeway also widens the acceptance window for tokens.
 
-Không được dùng leeway để bỏ qua vấn đề đồng bộ giờ nghiêm trọng hoặc chấp nhận vô hạn token cũ.
+Leeway must never be used to ignore serious clock-sync issues or accept old tokens indefinitely.
 
-### TTL không tự đồng nghĩa fresh data
+### TTL Does Not Automatically Mean Fresh Data
 
-Một cache entry có TTL 60 s và vừa được lấy từ một **replica vốn đã chậm 30 s** thì tuổi dữ liệu ở nguồn có thể lớn hơn 60 s tính từ sự kiện gốc, dù cache entry vừa được tạo. Cần phân biệt **TTL tính từ lúc cache**, **event time**, **replica lag** và hợp đồng độ mới end-to-end.
+A cache entry with a 60 s TTL just fetched from a **replica already 30 s behind** means the data's age from the source event can exceed 60 s even right when the cache entry is created. One must distinguish **cache-relative TTL**, **event time**, **replica lag**, and the end-to-end freshness contract.
 
-## 24. Lease và fencing: hết thời hạn không đủ ngăn chủ cũ ghi
+## 24. Leases and Fencing: Expiration Alone Does Not Stop an Old Owner from Writing
 
-Một **lease** là quyền sử dụng/điều khiển tài nguyên trong một khoảng thời gian theo các điều kiện giao thức. Nhiều thiết kế leader election hoặc distributed lock dùng lease để giới hạn thời gian một actor được phép làm việc.
+A **lease** grants time-bounded rights to use/control a resource under protocol rules. Many leader-election or distributed-lock designs use leases to limit how long an actor may operate.
 
-### Rủi ro pause dài
+### Long Pause Risk
 
-Giả sử:
+Suppose:
 
-1. Worker A có lease sở hữu tài nguyên.
-2. A bị pause lâu (GC, thiếu CPU, VM suspension).
-3. Lease của A hết hạn ở hệ thống điều phối.
-4. Worker B được cấp lease mới.
-5. A tỉnh lại và tiếp tục gửi lệnh ghi bằng **thông tin cũ**.
+1. Worker A holds a lease to own a resource.
+2. A experiences a long pause (GC, CPU starvation, VM suspension).
+3. A's lease expires at the coordinator.
+4. Worker B is granted a new lease.
+5. A wakes up and keeps sending writes using **stale credentials/beliefs**.
 
-Nếu nơi lưu trữ vẫn nhận lệnh A mà không kiểm tra gì, A và B có thể cùng sửa dữ liệu, dù hệ thống quản lý lock tin rằng chỉ B còn lease.
+If storage still accepts A's commands without checking anything, A and B can both modify data even though the lock manager believes only B holds the lease.
 
-### Fencing token
+### Fencing Tokens
 
-Một cách giảm rủi ro là cấp **fencing token tăng đơn điệu** theo lần chủ sở hữu mới, và **resource server phải kiểm tra** không chấp nhận lệnh từ epoch/token đã cũ.
+One mitigation is issuing a **monotonically increasing fencing token** per ownership grant, and **the resource server must validate** and reject commands from stale epochs/tokens.
 
 ```text
 Lease A -> token 41
-Lease hết hạn
+Lease expires
 Lease B -> token 42
 
-Storage ghi nhớ fencing token cao nhất đã chấp nhận.
-Request ghi với token 41 đến sau token 42 => bị từ chối.
+Storage remembers the highest accepted fencing token.
+Write request with token 41 arriving after token 42 => rejected.
 ```
 
-Quan trọng: fencing phải được **enforce ở tài nguyên nhận lệnh**, không chỉ được in ra log của worker. Một số tác động ngoài như gửi email có thể không có server hỗ trợ fencing; cần cơ chế nghiệp vụ khác.
+Crucially, fencing must be **enforced at the resource receiving the commands**, not merely logged by the worker. External side effects like sending emails may have no server supporting fencing and require different business mechanisms.
 
-### Clock assumptions
+### Clock Assumptions
 
-Lease cần quy tắc thời gian/đồng bộ tương ứng: bên cấp lease và bên dùng lease có thể dùng clock khác nhau, process bị pause, network delay và renewal message bị mất. Không nên định nghĩa “A tự thấy lease chưa hết trên wall-clock của mình nên chắc chắn vẫn là leader” nếu không có bảo đảm clock và protocol tương ứng.
+Leases need matching timing/sync rules: the lease issuer and lease holder may have different clocks, paused processes, network delays, and lost renewal messages. One should not define "A sees its local wall-clock hasn't passed expiry, so A is definitely still leader" without corresponding clock and protocol guarantees.
 
-## 25. Consistency: mỗi thao tác được quan sát lúc nào?
+## 25. Consistency: When Is Each Operation Observed?
 
-Khi nhiều replica giữ bản sao của cùng dữ liệu, từ “nhất quán” phải gắn với một **mô hình quan sát cụ thể**.
+When multiple replicas hold copies of the same data, the word "consistent" must be tied to a **specific observation model**.
 
-### Strong consistency và linearizability
+### Strong Consistency and Linearizability
 
-**Linearizability** đòi các thao tác có thể được giải thích như xảy ra nguyên tử ở một điểm giữa **lúc gọi và lúc trả kết quả**, đồng thời bảo toàn thứ tự thời gian thật của những thao tác **không chồng lấp**.
+**Linearizability** requires that operations can be explained as occurring atomically at a single point between **invocation and response**, while preserving the real-time order of **non-overlapping** operations.
 
-Nếu ghi `x=1` hoàn tất trước khi một client bắt đầu đọc `x`, trong một mô hình object linearizable (và không có ghi xen vào thay giá trị), lần đọc phải trả `1`. Đây là điều kiện mạnh hơn chỉ “mọi replica cuối cùng sẽ cập nhật”.
+If writing `x=1` finishes before a client begins reading `x`, in a linearizable object model (with no intervening write changing the value), the read must return `1`. This is stronger than merely "all replicas will eventually update."
 
-Linearizability **không tự đồng nghĩa** mọi transaction nhiều khóa có serializability; hai khái niệm cần được xem trong mô hình object và giao dịch tương ứng.
+Linearizability **does not automatically mean** multi-key transactions have serializability; those two concepts must be evaluated within their respective single-object and transactional models.
 
-### Sequential consistency
+### Sequential Consistency
 
-**Sequential consistency** yêu cầu tồn tại một total order của các thao tác bảo toàn thứ tự chương trình của từng participant, nhưng **không nhất thiết bảo toàn thứ tự wall-clock của thao tác ở các participant khác nhau**.
+**Sequential consistency** requires the existence of a total order of operations preserving each participant's program order, though **it does not necessarily preserve wall-clock real-time order across different participants**.
 
-### Eventual consistency
+### Eventual Consistency
 
-**Eventual consistency** thường nói rằng nếu không có cập nhật mới và điều kiện giao tiếp/phục hồi cần thiết xảy ra, các bản sao cuối cùng có thể hội tụ theo mô hình hệ thống. Nó không định nghĩa một giới hạn thời gian hội tụ cố định hoặc đảm bảo lần đọc ngay sau ghi sẽ thấy mới nhất.
+**Eventual consistency** generally states that if no new updates occur and required communication/recovery conditions hold, replicas can eventually converge under the system model. It does not define a fixed convergence time bound or guarantee that a read immediately after a write sees the newest value.
 
-### Session guarantees
+### Session Guarantees
 
-Những cam kết như:
+Guarantees such as:
 
-- **Read-your-writes:** cùng phiên nhìn thấy những ghi của chính mình.
-- **Monotonic reads:** sau khi đã thấy một phiên bản mới, không bị quay về phiên bản cũ theo điều kiện giao thức.
-- **Monotonic writes:** ghi của một principal được áp theo thứ tự mong muốn.
+- **Read-your-writes:** within the same session, a client sees its own writes.
+- **Monotonic reads:** once a newer version has been seen, subsequent reads do not revert to an older version under protocol conditions.
+- **Monotonic writes:** writes from a principal are applied in the expected order.
 
-có thể làm trải nghiệm dễ dự đoán hơn mà không buộc mọi read trên toàn hệ thống có linearizability đầy đủ.
+can make application behavior predictable without forcing full system-wide linearizability on every read.
 
-### Timestamp không thay protocol consistency
+### Timestamps Do Not Replace Consistency Protocols
 
-Cho mỗi write một wall-clock timestamp rồi chọn “giá trị mới nhất” **không tự bảo đảm** linearizability, đặc biệt khi đồng hồ lệch, message delay và concurrent writes. Cần cơ chế đồng bộ, quorum/consensus/transaction hoặc thiết kế dữ liệu hội tụ theo yêu cầu thực tế.
+Attaching a wall-clock timestamp to each write and picking the "newest value" **does not guarantee** linearizability, especially with clock skew, message delays, and concurrent writes. You need synchronization mechanisms, quorums/consensus/transactions, or convergent data designs suited to real requirements.
 
-## 26. Replication, stale read và cập nhật đồng thời
+## 26. Replication, Stale Reads, and Concurrent Updates
 
-**Replication** tạo nhiều bản sao dữ liệu để tăng khả năng sẵn sàng, phân phối tải đọc hoặc phục hồi. Nhưng khi có nhiều nơi lưu trữ, cùng một key có thể tạm thời mang những phiên bản khác nhau.
+**Replication** creates multiple copies of data to increase availability, distribute read load, or support recovery. But when multiple storage locations exist, the same key can temporarily hold different versions.
 
-### Ví dụ primary và replica
+### Primary and Replica Example
 
 ```mermaid
 flowchart TD
     C["Client"] --> P[("Primary: x=2")]
-    P -- "Replication message đang truyền" --> R[("Replica: x=1")]
+    P -- "Replication message in transit" --> R[("Replica: x=1")]
     C -. "Read replica" .-> R
 ```
 
-Giả sử client ghi `x=2` vào primary và được xác nhận, sau đó đọc từ replica vẫn thấy `x=1` vì replication chưa áp dụng xong. Kết quả là một **stale read** so với primary.
+Suppose a client writes `x=2` to the primary and gets confirmation, then immediately reads from a replica and still sees `x=1` because replication has not finished applying. The result is a **stale read** relative to the primary.
 
-Lỗi này không nhất thiết là DB hỏng. Nó có thể là hành vi **được phép** dưới một consistency model có replica lag.
+This is not necessarily a broken DB. It may be **expected behavior** under a consistency model permitting replica lag.
 
-### Read-your-writes
+### Read-Your-Writes
 
-Để người dùng thấy chính cập nhật vừa thực hiện, hệ thống có thể:
+To ensure users see updates they just made, a system can:
 
-- Đọc từ nơi đã ghi hoặc từ replica đã xác nhận tới version cần.
-- Sử dụng session token/version barrier phù hợp.
-- Đợi replica bắt kịp tới log index/timestamp được chứng thực.
-- Dùng mức consistency mạnh hơn cho endpoint cần thiết.
+- Read from where the write occurred or from a replica confirmed to have reached the required version.
+- Use an appropriate session token/version barrier.
+- Wait for the replica to catch up to an attested log index/timestamp.
+- Use a stronger consistency level on critical endpoints.
 
-Nhưng mỗi cách có thể tăng latency hoặc giảm availability trong điều kiện mạng xấu. Cần ghi rõ **hợp đồng độ mới** theo hành vi ứng dụng.
+Each option may increase latency or reduce availability during poor network conditions. The **freshness contract** must be explicitly specified according to application behavior.
 
-### Last-write-wins (LWW) có thể làm mất cập nhật
+### Last-Write-Wins (LWW) Can Lose Updates
 
-Giả sử:
+Suppose:
 
 ```text
 Replica A: write "title=A" at physical timestamp 10:00:10.500
 Replica B: write "title=B" at physical timestamp 10:00:10.200
 ```
 
-Nếu clock A nhanh 2 giây, thuật toán chọn timestamp lớn có thể giữ **write xảy ra sớm hơn trong thực tế** và bỏ write B xảy ra sau. LWW là **quy tắc chọn chiến thắng**, không phải bằng chứng rằng giá trị thắng là thao tác người dùng thực hiện cuối cùng theo real-time.
+If A's clock is 2 seconds fast, an algorithm choosing the larger timestamp may keep **the write that actually happened earlier in real time** and discard B's later write. LWW is a **tie-breaking winner rule**, not proof that the winning value was the last user action in real time.
 
-### Causal consistency
+### Causal Consistency
 
-Một mô hình **causal consistency** đảm bảo các thao tác có quan hệ nhân quả được quan sát theo thứ tự phù hợp, nhưng các thao tác concurrent có thể được quan sát theo thứ tự khác nhau tùy giao thức.
+A **causal consistency** model guarantees that causally related operations are observed in a compatible order, whereas concurrent operations may be observed in different orders depending on the protocol.
 
-Nó mạnh hơn một mô hình eventual thuần không ràng buộc causality, nhưng không tự bắt buộc mọi thao tác concurrent phải có cùng real-time total order.
+It is stronger than a pure eventual model without causal constraints, but does not force all concurrent operations into a single real-time total order.
 
-### CRDT chỉ giải quyết bài toán được định nghĩa
+### CRDTs Only Solve the Problem They Are Defined For
 
-**Conflict-free Replicated Data Type (CRDT)** dùng những phép toán/trạng thái có tính chất hội tụ để có thể merge mà không mất sự hội tụ theo giả định mô hình. Counter tăng hoặc một số set/map có những CRDT cụ thể.
+A **Conflict-free Replicated Data Type (CRDT)** uses updates/states with algebraic convergence properties so replicas can merge without losing convergence under model assumptions. Increment-only counters or certain sets/maps have specific CRDT constructions.
 
-Nhưng “hai replica cuối cùng hội tụ” không đủ bảo đảm nghiệp vụ như **không bán âm hàng tồn kho** hoặc **không vượt hạn mức tín dụng**; những bất biến xuyên replica có thể đòi phối hợp/escrow/transaction hoặc giao thức khác.
+However, "two replicas eventually converge" is not enough to enforce business invariants like **non-negative inventory** or **not exceeding a credit limit**; cross-replica invariants may require coordination, escrow, transactions, or another protocol.
 
-## 27. Quorum, leader và sự đánh đổi khi phân vùng mạng
+## 27. Quorums, Leaders, and Trade-Offs During Network Partitions
 
-Một hệ lưu trữ replica có thể yêu cầu **nhiều node xác nhận** trước khi trả kết quả. Ví dụ một cụm có `N=5` replica, một dạng quorum majority là `3` node.
+A replicated store may require **multiple nodes to acknowledge** before returning a result. For instance, in a cluster of `N=5` replicas, a majority quorum is `3` nodes.
 
-Nếu mọi quorum đọc/ghi đều là tập majority của **cùng membership** thì hai quorum bất kỳ giao nhau ít nhất một node:
+If every read/write quorum is a majority of **the same membership**, any two quorums intersect in at least one node:
 
 \[
 |Q_1\cap Q_2|\ge |Q_1|+|Q_2|-N.
 \]
 
-Với `N=5` và `|Q_1|=|Q_2|=3`:
+With `N=5` and `|Q_1|=|Q_2|=3`:
 
 \[
 |Q_1\cap Q_2|\ge 3+3-5=1.
 \]
 
-### Giao nhau không đủ cho mọi bảo đảm
+### Intersection Alone Is Not Enough for Every Guarantee
 
-Quorum intersection là một điều kiện quan trọng, nhưng **không tự chứng minh dữ liệu linearizable**. Còn cần:
+Quorum intersection is an important condition, yet **it does not by itself prove data is linearizable**. You also need:
 
-- Chọn đúng phiên bản/log entry và quy tắc cập nhật.
-- Phát hiện/giới hạn leader cũ, epoch và fencing.
-- Xử lý concurrent operations, log ordering, membership changes.
-- Điều kiện commit/read protocol rõ ràng.
+- Proper selection of versions/log entries and update rules.
+- Detection/bounding of stale leaders, epochs, and fencing.
+- Handling of concurrent operations, log ordering, and membership changes.
+- Clear commit and read protocol rules.
 
-### Network partition
+### Network Partitions
 
-Nếu mạng tách cụm thành hai phía không liên lạc được, mỗi phía có thể chỉ nhìn thấy một phần node. Để tránh hai leader cùng commit những ghi mâu thuẫn, một hệ thống dựa trên majority thường cho phép phía có quorum tiến hành một số thao tác và **từ chối/chờ ở phía không đủ quorum**.
+If the network splits the cluster into two unreachable sides, each side may see only a subset of nodes. To avoid two leaders committing conflicting writes, a majority-based system typically lets the side with a quorum proceed with certain operations while **rejecting or blocking on the side lacking a quorum**.
 
-Hệ khác có thể cho cả hai phía nhận ghi rồi merge sau, chấp nhận consistency model và chính sách giải quyết xung đột khác.
+Other systems may let both sides accept writes and merge afterward, adopting a different consistency model and conflict-resolution policy.
 
-### CAP không nên biến thành khẩu hiệu “chọn hai trong ba”
+### Do Not Turn CAP into a "Pick Two of Three" Slogan
 
-Trong mô hình phân vùng mạng liên quan, có đánh đổi giữa **một mức consistency cụ thể** và **khả năng trả lời mọi yêu cầu** khi partition tồn tại. Nhưng “CP/AP” là cách gắn nhãn có giới hạn; ứng dụng còn cần xét latency, durability, failure model, replica lag, SLA và từng loại operation.
+Under relevant network partition models, there is a trade-off between a **specific consistency guarantee** and **ability to serve every request** while a partition exists. However, "CP/AP" is a coarse label; applications must also evaluate latency, durability, failure models, replica lag, SLAs, and per-operation requirements.
 
-Một hệ thống có thể cung cấp **read yếu khi partition** nhưng giới hạn một số write mạnh, nên một nhãn duy nhất thường không mô tả hết hành vi.
+A system may allow **weak reads during a partition** while restricting certain strong writes, so a single label rarely describes full behavior.
 
-## 28. Thứ tự trong event log và message broker
+## 28. Ordering in Event Logs and Message Brokers
 
-Các ứng dụng dùng queue hoặc event log như:
+Applications use queues or event logs such as:
 
 ```text
 OrderCreated -> InventoryReserved -> PaymentCaptured
 ```
 
-Để xử lý đúng, cần phân biệt nhiều dạng thứ tự:
+To process correctly, distinguish several kinds of ordering:
 
-1. **Order within producer:** ứng dụng phát sự kiện theo thứ tự nào?
-2. **Order within partition:** broker đảm bảo thứ tự gì trong một partition/log?
-3. **Order across partitions:** có total order xuyên các partition không?
-4. **Order of processing:** consumer nào nhận và xử lý trước?
-5. **Order of committed effects:** DB/external systems áp side effect theo thứ tự nào?
+1. **Order within producer:** in what order does the app emit events?
+2. **Order within partition:** what order does the broker guarantee inside a partition/log?
+3. **Order across partitions:** is there a total order across partitions?
+4. **Order of processing:** which consumer receives and processes first?
+5. **Order of committed effects:** in what order do DB/external systems apply side effects?
 
-Một broker đảm bảo ordering trong từng partition **không tự đảm bảo** mọi consumer chạy một tác vụ đồng thời sẽ commit side effect cùng đúng thứ tự, hoặc mọi topic có một total order duy nhất.
+A broker guaranteeing per-partition ordering **does not automatically guarantee** that consumers running tasks concurrently will commit side effects in that exact order, or that all topics share one total order.
 
-### Ví dụ out-of-order delivery
+### Out-of-Order Delivery Example
 
 ```text
-Producer phát:
+Producer emits:
   (account-7, version=5, balance=100)
   (account-7, version=6, balance=90)
 
-Consumer quan sát:
-  version=6 đến trước version=5
+Consumer observes:
+  version=6 arrives before version=5
 ```
 
-Nếu consumer áp version 5 sau cùng mà không kiểm tra version, trạng thái có thể **quay lui** từ 90 về 100. Với event dạng **state snapshot**, có thể bỏ record phiên bản cũ nếu protocol version monotonic phù hợp.
+If the consumer applies version 5 last without checking versions, state can **regress** from 90 back to 100. For **state-snapshot** events, older versions can be ignored if a monotonic versioning protocol is enforced.
 
-Với event dạng **delta** như “trừ 10”, bỏ hoặc lặp một event có thể gây sai kết quả; cần **deduplication, ordering hoặc cơ chế gộp** theo semantics.
+For **delta** events such as "subtract 10," dropping or duplicating an event corrupts the result; you need **deduplication, ordering, or semantics-aware aggregation**.
 
-### Event time, ingestion time và xử lý cửa sổ
+### Event Time, Ingestion Time, and Windowing
 
-Một stream processor có thể nhóm sự kiện theo 5 phút **event time**, nhưng message có thể đến sau khi cửa sổ đã “đóng” theo processing time. **Watermark** ước lượng/khẳng định tiến độ event time theo mô hình và cho phép định nghĩa late-event handling.
+A stream processor may aggregate events into 5-minute **event-time** windows, yet messages can arrive after a window appears "closed" in processing time. A **watermark** estimates/asserts event-time progress in the model and enables defining late-event handling.
 
-Watermark **không biến đồng hồ cảm biến sai thành đúng**, cũng không tự bảo đảm không bao giờ xuất hiện sự kiện trễ hơn nữa trong mọi nguồn. Cần chính sách về mức trễ cho phép và cách cập nhật kết quả đã phát hành.
+Watermarks **do not turn a wrong sensor clock into a right one**, nor do they guarantee even later events can never appear from any source. You need explicit policies for allowed lateness and how published results are updated.
 
-## 29. Timestamp trong database và thứ tự commit
+## 29. Database Timestamps and Commit Order
 
-Một cột `created_at` do ứng dụng gán thường không phải **bằng chứng tuyệt đối về thứ tự commit** giữa các transaction.
+An application-assigned `created_at` column is usually not **absolute proof of commit order** across transactions.
 
-Giả sử transaction T1 được bắt đầu trước, ghi timestamp 10:00:01 nhưng chờ lock. T2 bắt đầu sau, commit trước với timestamp 10:00:02. Sau đó T1 mới commit. Sort theo `created_at` có thể cho thứ tự bắt đầu, **không phải thứ tự commit**.
+Suppose transaction T1 starts earlier, records timestamp 10:00:01, and blocks on a lock. T2 starts later and commits first with timestamp 10:00:02. Afterward T1 commits. Sorting by `created_at` yields start order, **not commit order**.
 
-### Những loại thứ tự thường gặp
+### Common Ordering Metadata
 
-| Thông tin | Ý nghĩa có thể có | Không tự chứng minh |
+| Metadata | Possible Meaning | What It Does Not Automatically Prove |
 | --- | --- | --- |
-| `created_at` ứng dụng | Khi ứng dụng tạo đối tượng theo clock của nó | Real-time/commit order xuyên node |
-| `updated_at` ứng dụng | Khi code đặt giá trị này | Giao dịch ghi bền hoặc update cuối theo causality |
-| Transaction ID | Nhãn do DB cấp theo quy tắc riêng | Total commit order nếu DB không cam kết |
-| WAL/LSN/log offset | Vị trí trong log của hệ thống cụ thể | Thứ tự thời gian thật ngoài phạm vi log |
-| Commit sequence/version | Thứ tự commit theo hợp đồng DB | Mọi service ngoài DB đã xử lý |
-| Logical/version clock | Thứ tự quan hệ được theo dõi | UTC accuracy hoặc thứ tự mọi thao tác concurrent |
+| App `created_at` | When the app constructed the object on its clock | Cross-node real-time or commit order |
+| App `updated_at` | When code set this field | Durable transaction or last causal update |
+| Transaction ID | Label issued by DB under specific rules | Total commit order unless DB commits to it |
+| WAL/LSN/log offset | Position inside a specific system's log | True physical time order outside that log's scope |
+| Commit sequence/version | Commit order per DB contract | That external services have processed it |
+| Logical/version clock | Tracked causal/version ordering | UTC accuracy or ordering of concurrent ops |
 
-### Optimistic concurrency với version
+### Optimistic Concurrency with Versions
 
-Giả sử mỗi record có `version` nguyên không âm. Client đọc `version=7` rồi muốn cập nhật:
+Suppose each record has a non-negative integer `version`. A client reads `version=7` and wants to update:
 
 ```sql
 UPDATE accounts
@@ -1261,44 +1261,44 @@ WHERE account_id = :account_id
   AND version = :expected_version;
 ```
 
-Nếu `:expected_version=7` mà một giao dịch khác đã cập nhật record lên version 8, lệnh sẽ **không khớp record** trong mô hình phù hợp; ứng dụng phải kiểm tra **affected rows** và quyết định retry/merge/từ chối.
+If `:expected_version=7` while another transaction already updated the record to version 8, the statement will **match zero rows** under the right isolation model; the app must inspect **affected rows** and decide to retry, merge, or reject.
 
-Version check giải quyết **lost update trên record đang được bảo vệ**, không tự xử lý mọi bất biến nhiều record nếu transaction isolation không phù hợp.
+Version checks prevent **lost updates on the protected record**, but do not automatically preserve multi-record invariants if transaction isolation is insufficient.
 
-### Thứ tự đúng theo nghiệp vụ có thể khác thời gian ghi
+### Business Ordering Can Differ from Write Time
 
-Đơn hàng có thể được **tạo** lúc T1, **thanh toán** T2, **hoàn tiền** T3, nhưng các event có thể được **gửi lại/đến chậm**. Hệ thống cần state machine hợp lệ và ID/version của transition, không cho sự kiện `OrderCreated` đến muộn “quay ngược” một đơn đã được hoàn tiền.
+An order may be **created** at T1, **paid** at T2, and **refunded** at T3, yet events may be **re-sent or delayed**. Systems need a valid state machine and transition IDs/versions so a late `OrderCreated` event cannot "roll back" an already refunded order.
 
-## 30. Distributed tracing: nối các sự kiện qua ranh giới
+## 30. Distributed Tracing: Connecting Events Across Boundaries
 
-Để hiểu một request qua A→B→C, timestamp riêng rẽ có thể gây nhầm khi đồng hồ lệch. **Distributed tracing** dùng các **trace ID, span ID và quan hệ parent/child/link** để gắn những hoạt động thuộc cùng yêu cầu.
+To trace a request through A→B→C, standalone timestamps can mislead when clocks diverge. **Distributed tracing** uses **trace IDs, span IDs, and parent/child/link relationships** to correlate activities belonging to the same request.
 
 ```text
-trace_id=7f... (giá trị minh họa)
-  span API:         receive request -> send response
-    span inventory: request -> response
-    span database:  query -> result
+trace_id=7f... (illustrative value)
+  span API:          receive request -> send response
+    span inventory:  request -> response
+    span database:   query -> result
   span notification: enqueue event
 ```
 
-### Span mô tả sự kiện và phụ thuộc
+### Spans Describe Events and Dependencies
 
-Trong một process, span có thể đo duration bằng nguồn thời gian monotonic. Qua nhiều máy, trace backend có thể sắp xếp theo **metadata quan hệ và timestamp**, nhưng sơ đồ timeline có thể bị ảnh hưởng bởi clock skew.
+Within a single process, a span can measure duration using a monotonic time source. Across multiple machines, a trace backend can order by **relationship metadata and timestamps**, though timeline diagrams can still be skewed by clock offsets.
 
-Đừng dựa duy nhất vào việc “span B bắt đầu trước span A theo UTC” để kết luận B chạy trước A theo causality nếu A thực sự đã gọi B.
+Never rely solely on "span B started before span A in UTC" to conclude B ran before A causally if A actually invoked B.
 
-### Correlation ID và business ID
+### Correlation IDs and Business IDs
 
-- **Trace ID:** nối các hoạt động của một request hoặc cây công việc.
-- **Message ID/idempotency key:** giúp nhận diện một giao dịch/command và xử lý trùng.
-- **Business entity ID:** chỉ đơn hàng, người dùng hoặc đối tượng nghiệp vụ.
-- **Version/epoch:** mô tả thứ tự thay đổi trong phạm vi đã định.
+- **Trace ID:** links activities of a single request or task tree.
+- **Message ID/idempotency key:** identifies a specific command/transaction and handles duplicates.
+- **Business entity ID:** identifies the order, user, or domain object.
+- **Version/epoch:** captures change ordering within a defined scope.
 
-Chúng có thể cùng xuất hiện nhưng **không thay thế nhau**. Trace ID không tự chống hai lần trừ tiền; idempotency key không tự cho biết đường đi của request qua mọi service.
+These can coexist, yet **they do not replace one another**. A trace ID does not prevent double-charging; an idempotency key does not trace a request's path across every service.
 
-### Log tốt nên có gì?
+### What Should Good Logs Contain?
 
-Một bản ghi điều tra có thể gồm:
+An investigative log entry might look like:
 
 ```json
 {
@@ -1313,17 +1313,17 @@ Một bản ghi điều tra có thể gồm:
 }
 ```
 
-Timestamp cần ghi rõ timezone, nguồn clock và ý nghĩa. Log không được vô tình chứa token, mật khẩu hoặc dữ liệu nhạy cảm ngoài nhu cầu điều tra.
+Timestamps should clearly document timezone, clock source, and semantics. Logs must not accidentally contain tokens, passwords, or sensitive data beyond diagnostic needs.
 
-### Một timeline đo thời gian âm là tín hiệu chẩn đoán
+### Negative Duration in a Timeline Is a Diagnostic Signal
 
-Nếu trace hiển thị child span bắt đầu trước parent span ở máy khác, có thể do **clock skew hoặc cách instrument**. Không tự sửa bằng cách đảo thứ tự nghiệp vụ; dùng span relationships, local monotonic durations, server timing và kiểm tra đồng bộ NTP/PTP.
+If a trace shows a child span starting before its parent span on another machine, it may indicate **clock skew or instrumentation mistakes**. Do not fix it by inverting business order; inspect span relationships, local monotonic durations, server timing, and NTP/PTP synchronization.
 
-## 31. Những ranh giới không thể suy ra từ một HTTP response
+## 31. Boundaries That Cannot Be Inferred from an HTTP Response
 
-Một response `200 OK` chỉ phản ánh một bước của **hợp đồng ứng dụng**. Nếu hệ thống sử dụng asynchronous messaging, worker sau đó vẫn có thể thất bại.
+A `200 OK` response reflects only one step of the **application contract**. If the system uses asynchronous messaging, a downstream worker can still fail later.
 
-### Sự khác biệt giữa accepted và completed
+### Difference Between Accepted and Completed
 
 ```text
 HTTP 202 Accepted
@@ -1333,33 +1333,33 @@ HTTP 202 Accepted
 }
 ```
 
-`202 Accepted` thường được dùng khi server đã chấp nhận request để xử lý bất đồng bộ. Nó **không tự xác nhận công việc đã hoàn tất**.
+`202 Accepted` is commonly used when the server accepts a request for asynchronous processing. It **does not confirm the job has completed**.
 
-Với một API, cần định nghĩa:
+For an API, define clearly:
 
-- **Accepted:** đã kiểm tra và ghi nhận yêu cầu ở đâu, có bền chưa?
-- **Queued:** message đã nằm trong queue nào, có bảo đảm delivery gì?
-- **Processing:** worker nào đang xử lý, có lease/epoch?
-- **Succeeded:** side effect nào đã commit và được kiểm chứng?
-- **Failed/Unknown:** retry/đối soát theo quy tắc nào?
+- **Accepted:** where was the request validated and recorded, and is it durable yet?
+- **Queued:** which queue holds the message, and what delivery guarantees apply?
+- **Processing:** which worker is handling it, and is there a lease/epoch?
+- **Succeeded:** which side effects are committed and verified?
+- **Failed/Unknown:** what retry or reconciliation rules apply?
 
-### Không nhầm sự vắng mặt với kết quả phủ định
+### Do Not Confuse Absence with a Negative Result
 
-“Không thấy record trong replica” không luôn đồng nghĩa record chưa tồn tại ở primary; “không thấy worker phản hồi” không đồng nghĩa worker chưa chạy; “không có log” không đồng nghĩa sự kiện không xảy ra.
+"Not seeing the record in a replica" does not always mean it does not exist on the primary; "not seeing a worker reply" does not mean the worker never ran; "missing log" does not mean the event never happened.
 
-Từng kết luận phải dựa trên **nguồn quan sát và mức bảo đảm**:
+Every conclusion must be grounded in the **observation source and guarantee level**:
 
-- Đọc từ primary hay replica?
-- Log đã flush chưa?
-- Event nào được coi là commit?
-- Query snapshot có mức isolation nào?
-- Có khoảng thời gian delay được đảm bảo hay chỉ kỳ vọng?
+- Reading from primary or replica?
+- Has the log been flushed?
+- Which event counts as committed?
+- What snapshot isolation level does the query have?
+- Is there a guaranteed delay bound or only an expectation?
 
-Đây là cách tránh lỗi thiết kế khi hệ thống **thiếu góc nhìn toàn cục tức thời**.
+This is how you avoid design bugs when systems **lack an instantaneous global view**.
 
-## 32. Case study 1: tạo đơn hàng, mất response và retry
+## 32. Case Study 1: Order Creation, Lost Response, and Retries
 
-Hãy xét một dịch vụ bán hàng có endpoint:
+Consider an e-commerce service exposing:
 
 ```text
 POST /orders
@@ -1367,9 +1367,9 @@ Idempotency-Key: client42-order-XYZ
 Body: {"sku":"BOOK","quantity":1}
 ```
 
-Client mong mỗi hành động đặt hàng hợp lệ chỉ tạo **một đơn**, nhưng request/response đi qua mạng có thể bị delay/loss.
+The client expects each valid order action to create **one order**, yet requests/responses crossing the network can be delayed or lost.
 
-### Timeline gây kết quả không chắc chắn
+### Timeline Creating Uncertain Outcomes
 
 ```mermaid
 sequenceDiagram
@@ -1379,37 +1379,37 @@ sequenceDiagram
     C->>A: POST /orders, key=K
     A->>D: Transaction: create order(K)
     D-->>A: COMMIT success
-    Note over A,C: Response bị mất/timeout
+    Note over A,C: Response lost/timed out
     C->>A: Retry POST /orders, key=K
     A->>D: Lookup existing result by K
     D-->>A: Same order ID/result
-    A-->>C: Order đã tạo
+    A-->>C: Order already created
 ```
 
-Khi client timeout, ba khả năng đều có thể:
+When a client times out, all three outcomes are possible:
 
-1. Request ban đầu chưa đến API.
-2. API nhận nhưng chưa commit hoặc thất bại.
-3. API commit rồi nhưng response không về.
+1. The original request never reached the API.
+2. The API received it but has not committed yet or failed.
+3. The API committed, but the response never returned.
 
-Chỉ quan sát timeout **không phân biệt được ba trường hợp**.
+Observing only a timeout **cannot distinguish these three cases**.
 
-### Tại sao retry ngay có thể tạo hai đơn?
+### Why Immediate Retries Can Create Duplicate Orders
 
-Nếu server không nhận dạng hai request là cùng **ý định nghiệp vụ**, lần retry có thể chạy lại thao tác `INSERT` và trừ tồn kho lần hai. Độ trễ mạng biến một lỗi quan sát thành **rủi ro side effect trùng**.
+If the server does not recognize two requests as the same **business intent**, a retry may execute another `INSERT` and deduct inventory twice. Network latency turns an observability failure into a **duplicate side-effect risk**.
 
-### Thiết kế idempotency ở tầng giao dịch
+### Designing Idempotency at the Transaction Layer
 
-Một phương án phổ biến:
+A common approach:
 
-- Client tạo một **idempotency key ổn định cho một ý định đặt hàng**.
-- Server gắn key với danh tính và phạm vi thao tác phù hợp; không dùng chung toàn hệ cho mọi khách.
-- Trong transaction, ghi key cùng kết quả/đơn hàng và thực thi unique constraint.
-- Khi key đã tồn tại, trả lại kết quả đã lưu hoặc trạng thái phù hợp thay vì tạo đơn khác.
-- Kiểm tra nếu cùng key nhưng payload khác thì **từ chối xung đột** theo hợp đồng.
-- Đặt retention/idempotency window đủ dài và định nghĩa hành vi sau khi hết hạn.
+- The client generates a **stable idempotency key for one order intent**.
+- The server scopes the key to identity and operation; do not share a global key namespace across all customers without scoping.
+- Inside the transaction, record the key alongside the result/order and enforce a unique constraint.
+- When the key already exists, return the stored result or current status rather than creating a new order.
+- If the same key arrives with a different payload, **reject as a conflict** per contract.
+- Set a sufficiently long retention/idempotency window and define behavior after expiration.
 
-Ví dụ mô hình dữ liệu:
+Illustrative data model:
 
 ```sql
 CREATE TABLE order_requests (
@@ -1422,56 +1422,56 @@ CREATE TABLE order_requests (
 );
 ```
 
-Đây chỉ là **schema minh họa**. Trong thực tế, cần transaction/isolation, xử lý cạnh tranh giữa hai request dùng cùng key, bảo vệ dữ liệu và định nghĩa trạng thái `IN_PROGRESS`/`SUCCEEDED`/`FAILED`, không chỉ “SELECT trước INSERT” thiếu đồng bộ.
+This is an **illustrative schema only**. In practice, you need proper transactions/isolation, concurrency handling when two requests arrive with the same key simultaneously, data protection, and explicit `IN_PROGRESS`/`SUCCEEDED`/`FAILED` state handling—not an unsynchronized "SELECT then INSERT."
 
-### Sự kiện downstream
+### Downstream Events
 
-Nếu API commit đơn hàng rồi publish event sang queue nhưng thất bại trước publish, hệ thống có thể có đơn mà không trừ kho. Một kỹ thuật thường được cân nhắc là **transactional outbox**, trong đó thông tin event được ghi cùng transaction local với đơn, sau đó một publisher phát event; consumer cần dedup/semantics thích hợp vì event có thể phát lại.
+If the API commits an order and then tries to publish an event to a queue, failing before publish can leave an order without inventory deduction. A technique often considered is the **transactional outbox**, writing the event record in the same local transaction as the order so a publisher can emit it afterward; consumers still need deduplication/appropriate semantics because events may be redelivered.
 
-**Kết luận case:** timestamp và timeout không cho biết giao dịch đã xảy ra. Cần một **nguồn kết quả bền vững**, nhận dạng yêu cầu lặp và protocol rõ về các bước commit.
+**Case takeaway:** timestamps and timeouts do not tell you whether a transaction occurred. You need a **durable source of outcomes**, duplicate-request recognition, and clear commit protocols.
 
-## 33. Case study 2: giữ chỗ cuối cùng khi hai vùng mạng bị phân chia
+## 33. Case Study 2: Holding the Last Seat Across Partitioned Network Regions
 
-Một hệ thống đặt vé chỉ còn **một chỗ**. Hai khu vực A và B mỗi nơi có bản sao tồn kho, cùng nhận request mua.
+A ticketing system has **one seat** left. Two regions A and B each hold an inventory copy and both receive purchase requests.
 
-### Vấn đề phân tán
+### The Distributed Problem
 
 ```mermaid
 flowchart LR
-    UA["Client ở vùng A"] --> A["Region A: stock=1"]
-    UB["Client ở vùng B"] --> B["Region B: stock=1"]
+    UA["Client in Region A"] --> A["Region A: stock=1"]
+    UB["Client in Region B"] --> B["Region B: stock=1"]
     A -. "Network partition / replication delay" .- B
 ```
 
-Nếu cả A và B tự quyết định “tôi đang thấy stock=1 nên bán được”, hai bên có thể cùng bán chiếc vé duy nhất. Chọn timestamp nào lớn hơn sau khi đồng bộ **không lấy lại được vé đã hứa cho khách**.
+If both A and B independently decide "I see stock=1 so I can sell it," both can sell the single seat. Picking the larger timestamp after synchronization **cannot undo a ticket already promised to a customer**.
 
-### Ba hướng thiết kế
+### Three Design Directions
 
-**1. Phối hợp để giữ bất biến mạnh.** Một nguồn quyết định tồn kho hoặc cơ chế transaction/consensus/quorum phù hợp xác nhận việc trừ hàng. Khi vùng không đủ điều kiện phối hợp, request có thể **chờ hoặc thất bại**, đánh đổi availability/latency để bảo vệ invariant.
+**1. Coordinate to protect strong invariants.** A single authoritative inventory owner or an appropriate transaction/consensus/quorum mechanism confirms the deduction. When a region cannot meet coordination requirements, requests may **wait or fail**, trading availability/latency to preserve the invariant.
 
-**2. Phân chia quyền bán trước.** Phân bổ trước quota/escrow, ví dụ chỗ cuối được cấp quyền bán cho A và B không còn quota; hệ thống có thể bán cục bộ khi mạng gián đoạn trong giới hạn quota mà không bán quá tổng.
+**2. Pre-allocate selling quota (escrow).** Partition quota upfront—for instance, allocating selling authority for that last seat to A while B holds zero quota; regions can sell locally during disconnects within their quota without overselling total supply.
 
-**3. Chấp nhận overbooking và bù trừ.** Trong một số ngành có thể cho đặt vượt hạn mức rồi xử lý hủy/hoàn tiền. Đó là **quyết định nghiệp vụ có chi phí**, không phải hệ thống cuối cùng hội tụ sẽ tự làm tất cả khách hài lòng.
+**3. Allow intentional overbooking and compensate.** In some industries, accepting bookings over capacity and handling cancellations/refunds afterward is acceptable. That is a **cost-bearing business decision**, not an eventually consistent system magically keeping every customer happy.
 
-### Lease không đủ nếu không fencing
+### Leases Are Insufficient Without Fencing
 
-Nếu chỉ có một “leader” được giữ quyền bán, cần xét trường hợp leader cũ bị pause rồi sống lại. Với stateful backend, một **epoch/fencing token** và cơ chế kiểm tra ở nơi commit giúp chặn lệnh cũ.
+If a single "leader" holds selling rights, consider what happens if an old leader pauses and wakes back up. With stateful backends, an **epoch/fencing token** checked at commit time blocks stale commands.
 
-### Câu hỏi thiết kế bắt buộc
+### Mandatory Design Questions
 
-- “Bán thành công” có nghĩa **reserve**, **payment authorized** hay **ticket issued**?
-- Tồn kho có cần không bao giờ âm, hay được phép overbooking?
-- Một request còn chờ khi partition kéo dài bao lâu?
-- Có cơ chế hoàn tiền nếu payment đã thành công nhưng reserve thất bại?
-- Giao diện người dùng đọc từ replica có thể thấy **available** rồi thao tác thực tế bị từ chối không?
+- Does "sold successfully" mean **reserved**, **payment authorized**, or **ticket issued**?
+- Must stock never go negative, or is overbooking allowed?
+- How long may a request wait during a partition?
+- Is there a refund flow if payment succeeded while reservation failed?
+- Can UI reads from a replica show **available** and then reject the actual booking?
 
-**Kết luận case:** Không có góc nhìn toàn cục tức thời là vấn đề về **thông tin và chính sách quyết định**; hệ thống cần chọn rõ bất biến nào phải bảo vệ và đánh đổi điều gì để bảo vệ nó.
+**Case takeaway:** lacking an instantaneous global view is a problem of **information and decision policy**; systems must explicitly choose which invariants must hold and what trade-offs pay for them.
 
-## 34. Case study 3: cảm biến IoT, clock lệch và sự kiện đến muộn
+## 34. Case Study 3: IoT Sensors, Skewed Clocks, and Late Events
 
-Hệ thống có ba cảm biến nhiệt độ ở những vị trí khác nhau. Mỗi thiết bị tự ghi timestamp, rồi gửi qua gateway khi có mạng.
+A system has three temperature sensors at different locations. Each device records its own timestamp and sends readings through a gateway when connected.
 
-### Dữ liệu đầu vào
+### Input Data
 
 ```json
 [
@@ -1481,322 +1481,322 @@ Hệ thống có ba cảm biến nhiệt độ ở những vị trí khác nhau.
 ]
 ```
 
-Các timestamp ví dụ giả định theo UTC, nhưng nhìn vào bản ghi `S-B`, thời gian đo lại **sau thời gian server nhận**. Những khả năng gồm:
+These sample timestamps assume UTC, yet looking at `S-B`, the measurement time is **after the server receive time**. Possibilities include:
 
-- Clock cảm biến B chạy nhanh.
-- Gateway/server có clock sai.
-- Timestamp được tạo sai nguồn hoặc định dạng.
-- Record bị giả mạo hoặc mapping schema sai.
+- Sensor B's clock is running fast.
+- The gateway/server clock is wrong.
+- The timestamp came from the wrong source or format.
+- The record was spoofed or schema-mapped incorrectly.
 
-Không nên tự động sắp thời gian và kết luận B đã “gửi dữ liệu từ tương lai” theo nghĩa vật lý.
+Do not blindly sort by timestamp and conclude B "sent data from the future" physically.
 
-### Tách ba trục thời gian
+### Separate Three Time Axes
 
-1. **Measured/event time:** do cảm biến định nghĩa.
-2. **Gateway/ingestion time:** khi một hệ thống nhận message.
-3. **Processing/commit time:** khi pipeline xử lý và lưu kết quả.
+1. **Measured/event time:** defined by the sensor.
+2. **Gateway/ingestion time:** when a system receives the message.
+3. **Processing/commit time:** when the pipeline processes and stores the result.
 
-Để phân tích nhiệt độ tại thời điểm đo, event time có ý nghĩa; để giám sát độ trễ hệ thống, so ingestion/processing time có ích; nhưng cần chính sách **hiệu chỉnh clock** và quality flag.
+To analyze temperatures at measurement time, event time is meaningful; to monitor system latency, comparing ingestion/processing times helps; however, you still need **clock calibration/correction policies** and quality flags.
 
-### Sequence và boot epoch
+### Sequence Numbers and Boot Epochs
 
-Một bản ghi có thể có:
+A record might include:
 
 ```json
 {"sensor":"S-A","boot_id":"boot-47","sequence":1031,"measured_at":"2026-11-29T10:00:00Z","temp_c":25.0}
 ```
 
-`sequence` tăng theo message trong một `boot_id`; với reboot, nó có thể reset. Cặp `(sensor_id,boot_id,sequence)` có thể giúp dedup khi gateway retry theo giao thức định danh đã xác thực. Nhưng nếu ID có thể bị tái sử dụng hoặc collision, cần thêm quy tắc.
+`sequence` increases per message within a `boot_id`; on reboot it may reset. The tuple `(sensor_id, boot_id, sequence)` can help deduplicate gateway retries under an authenticated identity protocol. If IDs can be reused or collide, additional rules are needed.
 
-### Late events và tính toán cửa sổ
+### Late Events and Window Computation
 
-Một stream tính trung bình nhiệt độ theo cửa sổ 5 phút:
+A stream computes 5-minute average temperatures:
 
-- Dữ liệu đúng event time nhưng đến sau 10 phút có được cập nhật kết quả cũ không?
-- Có xuất **preliminary result** rồi **correction** sau đó?
-- Khi một sensor offline 1 giờ, dữ liệu gửi bù có làm dashboard “đảo ngược” thời gian không?
-- Có cần giới hạn event time future skew để chống dữ liệu lỗi?
+- Should data whose event time is valid but arrives 10 minutes late update prior results?
+- Should the system emit a **preliminary result** followed by a **correction**?
+- When a sensor is offline for an hour, will backfilled data cause the dashboard to "rewind" time?
+- Do we need a future-skew threshold on event time to reject corrupted readings?
 
-Các câu hỏi này là **hợp đồng dữ liệu và vận hành**, không thể chỉ giải bằng cách gọi `time.time()` trên server.
+These are **data and operational contracts**, not problems solved simply by calling `time.time()` on the server.
 
-### Trường hợp điều khiển thiết bị thật
+### Real-Time Physical Actuation
 
-Nếu dữ liệu được dùng để bật/tắt thiết bị, cần chú ý **độ mới và deadline** hơn nhiều so với một bảng tổng hợp thống kê. Một lệnh “mở van” đến muộn không thể được xử lý như một phép đo nhiệt độ lịch sử đến muộn.
+If data controls turning physical equipment on or off, **freshness and deadlines** matter far more than in a statistical summary table. A delayed "open valve" command cannot be processed the same way as a late historical temperature reading.
 
-**Kết luận case:** phải phân biệt **thời gian sự kiện, thời gian quan sát, độ tin cậy của clock và quan hệ nhân quả**, rồi định nghĩa cách hệ thống hành động khi dữ liệu chậm hoặc không chắc chắn.
+**Case takeaway:** distinguish **event time, observation time, clock trustworthiness, and causality**, then specify how the system behaves when data is late or uncertain.
 
-## 35. Những ngộ nhận phổ biến cần tránh
+## 35. Common Misconceptions to Avoid
 
-### “Đồng hồ hai server được NTP đồng bộ thì luôn bằng nhau”
+### "Two servers synced with NTP always have identical clocks"
 
-Không. NTP giúp **ước lượng và điều chỉnh offset**, không xóa network delay, bất đối xứng, sai số nguồn và clock drift. Phải kiểm tra **uncertainty và độ lệch quan sát** nếu ứng dụng nhạy thời gian.
+No. NTP **estimates and adjusts offset**; it does not eliminate network delay, asymmetry, reference errors, or clock drift. Check **uncertainty and observed offset** if the application is time-sensitive.
 
-### “Timestamp có nanosecond nghĩa là chính xác tới nanosecond”
+### "Nanosecond timestamps mean nanosecond accuracy"
 
-Không. Độ phân giải API khác độ chính xác so với thời gian tham chiếu UTC, đặc biệt khi so giữa các host.
+No. API resolution differs from accuracy relative to UTC, especially when comparing across hosts.
 
-### “Giờ hiển thị trên hai máy khác nhau vì timezone nên đồng hồ vật lý chắc chắn sai”
+### "Clocks showing different hours due to timezones mean physical clocks are wrong"
 
-Không. Timezone có thể là **cách hiển thị cùng một thời điểm**. Khi so log phải chuẩn hóa timezone/offset và cả nguồn đồng hồ; khác múi giờ không tự là clock skew.
+No. Timezones can simply be **different displays of the same instant**. When comparing logs, normalize timezones/offsets as well as clock sources; different timezones are not automatically clock skew.
 
-### “Wall-clock luôn tăng”
+### "Wall-clocks always move forward"
 
-Không. OS có thể điều chỉnh tiến/lùi hoặc điều chỉnh tốc độ clock. Dùng monotonic clock để đo duration cục bộ theo hợp đồng API.
+No. The OS can step clocks forward/backward or adjust clock rate. Use monotonic clocks for local duration measurement per API contract.
 
-### “Monotonic timestamp của máy A có thể so với B”
+### "Machine A's monotonic timestamp can be compared with B's"
 
-Không mặc định. Hai clock monotonic có **epoch và quy tắc riêng**, không nên truyền số tuyệt đối rồi trừ như cùng một hệ tọa độ.
+Not by default. Two monotonic clocks have **separate epochs and rules**; do not transmit raw values and subtract them as if they share a coordinate system.
 
-### “RTT 40 ms chứng minh one-way delay 20 ms”
+### "An RTT of 40 ms proves one-way delay is 20 ms"
 
-Không. Hai chiều có thể khác nhau và peer có processing delay.
+No. Forward and return paths can differ, and the peer incurs processing time.
 
-### “Message nhận tại B có timestamp nhỏ hơn lúc gửi ở A nghĩa là truyền ngược thời gian”
+### "A message received at B with a smaller timestamp than sent at A traveled backward in time"
 
-Không. Thường do clock offset/skew hoặc instrumentation. Quan hệ gửi→nhận theo causality vẫn đúng.
+No. Usually caused by clock offset/skew or instrumentation differences. The causal send→receive relationship remains intact.
 
-### “Timestamp vật lý lớn hơn chứng minh sự kiện xảy ra sau theo nhân quả”
+### "A larger physical timestamp proves an event happened causally later"
 
-Không khi đồng hồ khác nhau hoặc chưa có bounds thích hợp. Và dù clock hoàn hảo, **xảy ra sau theo thời gian** không đồng nghĩa sự kiện bị ảnh hưởng nhân quả bởi sự kiện trước.
+Not when clocks differ or lack proper bounds. Even with perfect clocks, **occurring later in time** does not imply the second event was causally influenced by the first.
 
-### “Hai sự kiện concurrent nghĩa là diễn ra đúng cùng một microsecond”
+### "Two concurrent events happen during the exact same microsecond"
 
-Không. Concurrent theo happens-before nghĩa là **không có quan hệ nhân quả** theo mô hình; chúng có thể xảy ra ở hai thời điểm thật khác nhau.
+No. Concurrent under happens-before means **no causal relationship** in the model; they can occur at completely different real times.
 
-### “Lamport clock là thời gian UTC do server cấp”
+### "Lamport clocks are server-issued UTC time"
 
-Không. Nó là **bộ đếm logic** phản ánh thứ tự một phần sự kiện.
+No. They are **logical counters** reflecting a partial ordering of events.
 
-### “Lamport timestamp nhỏ hơn luôn chứng minh happens-before”
+### "A smaller Lamport timestamp always proves happens-before"
 
-Không. Chỉ có chiều `a→b` ⇒ `L(a)<L(b)`. Ngược lại không đúng.
+No. Only the implication `a→b` ⇒ `L(a)<L(b)` holds. The reverse does not hold.
 
-### “Vector clock có thứ tự toàn phần”
+### "Vector clocks define a total order"
 
-Không. Hai vector có thể **không so sánh được**, qua đó biểu diễn concurrency theo mô hình.
+No. Two vectors can be **incomparable**, thereby representing concurrency in the model.
 
-### “Vector clock tự sửa xung đột nội dung”
+### "Vector clocks automatically fix content conflicts"
 
-Không. Vector xác định quan hệ version; merge và xử lý bất biến cần quy tắc nghiệp vụ/CRDT/transaction.
+No. Vectors determine version relationships; merging and preserving invariants require business rules, CRDTs, or transactions.
 
-### “HLC cung cấp UTC chính xác tuyệt đối”
+### "HLC provides exact absolute UTC"
 
-Không. Nó kết hợp thành phần vật lý và logic, có thể mang theo sai lệch clock và còn cần assumptions/protocol.
+No. It combines physical and logical components, can inherit clock skew, and still requires assumptions/protocols.
 
-### “Một lệnh lấy trạng thái tất cả node sẽ chụp đúng một thời điểm”
+### "One command querying all nodes captures an exact single instant"
 
-Không. Mỗi request/response có độ trễ; node có thể tiếp tục đổi trạng thái trước, trong và sau lần lấy mẫu.
+No. Every request/response takes time; nodes can keep changing state before, during, and after sampling.
 
-### “Cộng số dư local của mọi node luôn bằng tổng thực”
+### "Summing local balances across all nodes always equals the true total"
 
-Không nếu bỏ qua **in-flight messages** hoặc các local state không tạo thành consistent cut.
+Not if **in-flight messages** are ignored or the local states do not form a consistent cut.
 
-### “Snapshot hợp lệ thì mọi local timestamp bằng nhau”
+### "A valid snapshot requires all local timestamps to be equal"
 
-Không. Consistent cut được định nghĩa bằng **đóng theo nhân quả**, không cần cùng một UTC timestamp.
+No. A consistent cut is defined by **causal closure**, not identical UTC timestamps.
 
-### “Chandy–Lamport hoạt động nguyên xi khi kênh mất gói và không FIFO”
+### "Chandy–Lamport works unchanged with packet loss and non-FIFO channels"
 
-Không. Thuật toán nguyên bản dựa trên giả định message channels đáng tin, FIFO và xử lý marker đúng; mô hình khác cần biến thể.
+No. The original algorithm assumes reliable FIFO channels and proper marker handling; other channel models require variants.
 
-### “Dashboard trung tâm thấy tất cả node theo thời gian thật”
+### "A central dashboard sees all nodes in real time"
 
-Không. Dashboard nhận **các quan sát ở những thời điểm khác nhau** và có thể còn dùng cache.
+No. A dashboard receives **observations from different times** and may also read caches.
 
-### “Không thấy heartbeat chắc chắn node đã chết”
+### "Missing heartbeats prove a node is definitely dead"
 
-Không. Node có thể chậm, bị partition, pause hoặc message bị mất; failure detector dùng **sự nghi ngờ** dưới giả định.
+No. A node can be slow, partitioned, paused, or have dropped packets; failure detectors use **suspicion** under assumptions.
 
-### “Timeout đã hủy giao dịch phía server”
+### "A client timeout cancels the transaction on the server"
 
-Không. Timeout phía client chỉ cho biết client chưa nhận kết quả đúng hạn; server có thể đã commit.
+No. A client timeout only means the client did not receive a response on time; the server may have already committed.
 
-### “Retry luôn chỉ tăng độ tin cậy và không có tác dụng phụ”
+### "Retries only increase reliability and have no downsides"
 
-Không. Retry không giới hạn có thể gây **retry storm** và lặp side effect nếu thiếu idempotency.
+No. Unbounded retries can trigger **retry storms** and duplicate side effects without idempotency.
 
-### “Tổng timeout của một request bằng timeout của từng dependency”
+### "Total request timeout equals each dependency's timeout"
 
-Không. Khi gọi tuần tự nhiều dependency, tổng thời gian có thể vượt xa timeout của từng chặng. Cần **deadline budget end-to-end**.
+No. Calling dependencies sequentially can add up far beyond a single hop's timeout. You need an **end-to-end deadline budget**.
 
-### “Gửi raw monotonic deadline sang node khác là chuẩn”
+### "Sending raw monotonic deadlines to another node is standard practice"
 
-Không. Monotonic clock giữa hai host thường không có chung epoch; cần truyền duration/budget hoặc deadline có quy ước thời gian và uncertainty phù hợp.
+No. Monotonic clocks on different hosts usually do not share an epoch; propagate remaining duration/budget or deadlines with explicit time conventions and uncertainty bounds.
 
-### “Lease hết hạn thì worker cũ chắc chắn đã dừng”
+### "Once a lease expires, the old worker has definitely stopped"
 
-Không. Worker có thể bị pause rồi tỉnh lại. Cần fencing/epoch được **resource server enforce** khi thao tác có nguy cơ xung đột.
+No. A worker may pause and wake back up. You need fencing/epochs **enforced by the resource server** when conflicting operations are possible.
 
-### “Last-write-wins theo wall-clock luôn chọn write thực sự mới nhất”
+### "Wall-clock Last-Write-Wins always picks the truly newest write"
 
-Không. Clock skew có thể làm write cũ có timestamp lớn hơn write mới về real-time.
+No. Clock skew can give a real-time older write a higher timestamp than a newer write.
 
-### “Eventual consistency nghĩa là mọi replica cập nhật ngay trong vài mili giây”
+### "Eventual consistency means all replicas update within a few milliseconds"
 
-Không. Eventual convergence không tự quy định thời gian hội tụ cố định.
+No. Eventual convergence does not specify a fixed convergence deadline.
 
-### “Có quorum giao nhau thì chắc chắn hệ thống linearizable”
+### "Intersecting quorums guarantee linearizability"
 
-Không. Quorum intersection cần **protocol đọc/ghi, version, epoch, commit** tương ứng; nó không đủ một mình.
+No. Quorum intersection requires proper **read/write protocols, versions, epochs, and commit rules**; it is not sufficient alone.
 
-### “Có CRDT thì mọi bất biến nghiệp vụ không cần phối hợp”
+### "With CRDTs, business invariants need no coordination"
 
-Không. Hội tụ dữ liệu không tự đảm bảo invariant như “tồn kho không âm” hoặc “mỗi vé chỉ bán một lần”.
+No. State convergence does not enforce invariants such as "non-negative inventory" or "each ticket sold at most once."
 
-### “Timestamp DB là thứ tự commit duy nhất toàn hệ thống”
+### "Database timestamps give a system-wide total commit order"
 
-Không. Phải biết timestamp do **app, database hay transaction manager** đặt và ý nghĩa của nó. Không suy từ tên field.
+No. Know whether a timestamp was set by **app code, the database, or a transaction manager**, and what its semantics are. Do not guess from field names.
 
-### “Message broker đảm bảo thứ tự trong partition thì consumer không thể áp sai thứ tự”
+### "If the message broker preserves per-partition order, consumers cannot apply out of order"
 
-Không. Processing parallelism, retry, commit side effect và nhiều partition có thể tạo thứ tự khác nhau nếu ứng dụng không ràng buộc.
+No. Parallel processing, retries, external side-effect commits, and multiple partitions can reorder effects unless the application constrains them.
 
-### “Trace ID và idempotency key là cùng một thứ”
+### "Trace ID and idempotency key are the same thing"
 
-Không. Trace ID giúp nối hành trình request; idempotency key giúp nhận dạng **một ý định nghiệp vụ** qua retry.
+No. Trace ID links a request's execution journey; an idempotency key identifies **one business intent** across retries.
 
-### “HTTP 202 nghĩa là job đã hoàn tất”
+### "HTTP 202 means the job is finished"
 
-Không. Đó thường là accepted-for-processing. Cần endpoint/trạng thái kết quả phù hợp.
+No. It typically means accepted for asynchronous processing. Provide a proper status/result endpoint.
 
-### “CAP nghĩa là mọi hệ thống phải chọn cố định đúng hai chữ trong C/A/P”
+### "CAP means every system must permanently pick two of C/A/P"
 
-Không. Đánh đổi phụ thuộc **partition, consistency definition, loại operation và availability**. Một nhãn giản lược không thay thiết kế protocol.
+No. Trade-offs depend on **partitions, consistency definitions, operation types, and availability models**. A simplified label cannot replace protocol design.
 
-### “Giảm latency mạng là đủ loại bỏ mọi sai khác giữa các node”
+### "Lowering network latency eliminates all discrepancies between nodes"
 
-Không. Cho dù network rất nhanh, process scheduling, clock offset, replication, cache, commit timing và lỗi từng phần vẫn khiến quan sát khác nhau.
+No. Even on a very fast network, process scheduling, clock offsets, replication, caching, commit timing, and partial failures still cause divergent observations.
 
-## 36. Bài tập thực hành
+## 36. Practice Exercises
 
-Làm bài trước khi xem đáp án. Mỗi câu cần phân biệt **quan sát** với **sự thật được protocol bảo đảm**. Với bài toán tính toán, ghi đơn vị và giả định; với bài thiết kế, nêu rõ sự kiện nào có thể đã xảy ra trước khi timeout/partition.
+Work through the exercises before checking the answers. For each question, distinguish **what is observed** from **what the protocol guarantees**. For calculations, include units and assumptions; for design questions, state which events may already have happened before a timeout or partition.
 
-**Bài 1 — Hệ phân tán.** Một ứng dụng có API, database, worker và message queue nằm ở bốn process khác nhau. Vì sao trạng thái ở bốn thành phần không mặc định đồng bộ tức thời?
+**Exercise 1 — Distributed system.** An application has an API, a database, a worker, and a message queue in four separate processes. Why is state across the four components not instantaneously synchronized by default?
 
-**Bài 2 — Độ trễ end-to-end.** Một request qua các chặng tuần tự gồm client 3 ms, network đi 15 ms, server queue 8 ms, DB 42 ms, network về 12 ms. Theo mô hình cộng, tổng bao nhiêu ms?
+**Exercise 2 — End-to-end latency.** A request traverses sequential stages: client 3 ms, outbound network 15 ms, server queue 8 ms, DB 42 ms, return network 12 ms. Under the additive model, what is the total in ms?
 
-**Bài 3 — RTT.** Một probe có RTT 100 ms. Có thể khẳng định one-way delay là 50 ms không? Nêu hai nguồn bất định.
+**Exercise 3 — RTT.** A probe measures RTT = 100 ms. Can you conclude the one-way delay is 50 ms? Name two sources of uncertainty.
 
-**Bài 4 — Clock offset.** Tại cùng một thời điểm tham chiếu, A đang nhanh 8 ms, B chậm 7 ms. A nhanh hơn B bao nhiêu?
+**Exercise 4 — Clock offset.** At the same reference instant, A is 8 ms fast and B is 7 ms slow. How much ahead of B is A?
 
-**Bài 5 — Clock drift.** Đồng hồ chạy nhanh ổn định 25 ppm. Nếu không đồng bộ trong 2 giờ, sai lệch tăng khoảng bao nhiêu ms do rate error?
+**Exercise 5 — Clock drift.** A clock steadily runs 25 ppm fast. Without synchronization for 2 hours, roughly how many ms of offset accumulates due to rate error?
 
-**Bài 6 — Resolution.** API hiển thị timestamp ở độ phân giải nanosecond. Có chứng minh độ chính xác đồng bộ giữa máy A/B là 1 ns không? Vì sao?
+**Exercise 6 — Resolution.** An API reports timestamps at nanosecond resolution. Does that prove synchronization accuracy between hosts A and B is 1 ns? Why?
 
-**Bài 7 — NTP offset.** Dùng `t_1=1000`, `t_2=1018`, `t_3=1022`, `t_4=1040` (ms). Tính ước lượng offset B−A và network RTT không kể processing server theo công thức NTP đơn giản.
+**Exercise 7 — NTP offset.** Given `t_1=1000`, `t_2=1018`, `t_3=1022`, `t_4=1040` (ms). Compute the estimated offset B−A and network RTT excluding server processing using the simple NTP formulas.
 
-**Bài 8 — NTP bất đối xứng.** Forward delay 12 ms, reverse delay 32 ms. Trong mô hình offset NTP giả sử đối xứng, sai số độ lớn vì bất đối xứng bao nhiêu?
+**Exercise 8 — NTP asymmetry.** Forward delay is 12 ms, reverse delay is 32 ms. In the symmetric-delay NTP offset model, what is the magnitude of error due to asymmetry?
 
-**Bài 9 — Monotonic.** Cần đo thời gian một request trong cùng process. Nên dùng wall-clock hay monotonic? Có nên gửi nguyên số `time.monotonic()` sang server khác để so?
+**Exercise 9 — Monotonic clocks.** You need to measure the duration of a request inside a single process. Should you use wall-clock or monotonic time? Should you send raw `time.monotonic()` numbers to another server to compare?
 
-**Bài 10 — Timestamp ngược.** A ghi log gửi `12:00:00.200`, B ghi log nhận `12:00:00.100`. Có phải message đi ngược thời gian? Kết luận chắc chắn nào vẫn đúng?
+**Exercise 10 — Reversed timestamps.** A logs send at `12:00:00.200`, B logs receive at `12:00:00.100`. Did the message travel backward in time? What certain conclusion still holds?
 
-**Bài 11 — Happens-before.** A gửi message m cho B, B xử lý rồi gửi n cho C, C nhận n. Nêu quan hệ nhân quả giữa việc gửi m và nhận n.
+**Exercise 11 — Happens-before.** A sends message m to B, B processes it and sends n to C, and C receives n. State the causal relationship between sending m and receiving n.
 
-**Bài 12 — Concurrency.** Hai process không trao đổi message và mỗi process có một local event. Từ mô hình happens-before, có thể nói một event ảnh hưởng event kia không?
+**Exercise 12 — Concurrency.** Two processes exchange no messages and each has one local event. Under the happens-before model, can we say either event influenced the other?
 
-**Bài 13 — Lamport clock.** P có `L=5` và nhận message timestamp `9`. Timestamp sự kiện nhận theo quy tắc phổ biến là bao nhiêu?
+**Exercise 13 — Lamport clock.** P has `L=5` and receives a message with timestamp `9`. What is the receive event's timestamp under the common rule?
 
-**Bài 14 — Lamport clock.** Hai sự kiện `a` và `b` có `L(a)=3` và `L(b)=7`. Có thể kết luận `a→b` không? Vì sao?
+**Exercise 14 — Lamport clock.** Two events `a` and `b` have `L(a)=3` and `L(b)=7`. Can we conclude `a→b`? Why?
 
-**Bài 15 — Lamport total order.** Hai sự kiện khác process có cùng Lamport timestamp 10. Làm sao định một thứ tự toàn phần ổn định? Thứ tự ấy có tự chứng minh causal dependency không?
+**Exercise 15 — Lamport total order.** Two events on different processes share Lamport timestamp 10. How do you define a deterministic total order? Does that order prove causal dependency?
 
-**Bài 16 — Vector comparison.** So sánh `[2,1,0]` và `[2,2,0]`. Quan hệ nào được phản ánh theo phép so từng thành phần?
+**Exercise 16 — Vector comparison.** Compare `[2,1,0]` and `[2,2,0]`. What relation is reflected by component-wise comparison?
 
-**Bài 17 — Concurrent vectors.** So sánh `[3,1]` với `[2,2]`. Vì sao chúng không được xếp theo causal before chỉ bằng một phép so số tổng?
+**Exercise 17 — Concurrent vectors.** Compare `[3,1]` with `[2,2]`. Why cannot they be ordered causally by comparing component sums?
 
-**Bài 18 — Vector receive.** P2 có vector `[0,3]`, nhận message mang vector `[4,1]`. Theo quy tắc merge=max rồi tăng thành phần P2, vector mới là bao nhiêu?
+**Exercise 18 — Vector receive.** P2 holds vector `[0,3]` and receives a message carrying vector `[4,1]`. Using component-wise max then incrementing P2's entry, what is the new vector?
 
-**Bài 19 — Metadata cost.** Vector clock cho 1.000 process dùng mỗi thành phần unsigned 64-bit (8 byte), bỏ qua mọi overhead. Một timestamp vector nguyên vẹn dài bao nhiêu byte?
+**Exercise 19 — Metadata cost.** A vector clock for 1,000 processes uses an unsigned 64-bit integer (8 bytes) per entry, ignoring all overhead. How many bytes long is one complete vector timestamp?
 
-**Bài 20 — HLC.** A tạo hai sự kiện trong cùng millisecond vật lý và B nhận message của A trong khi wall-clock của B chậm. Vì sao chỉ một số milli UTC không đủ tạo nhãn causal phù hợp? HLC làm gì?
+**Exercise 20 — HLC.** A generates two events within the same physical millisecond, and B receives A's message while B's wall-clock lags behind. Why is a single UTC millisecond insufficient for causal labeling? What does HLC do?
 
-**Bài 21 — Consistent cut.** Một cut chứa sự kiện B nhận message nhưng không chứa A gửi message đó. Cut có nhất quán về nhân quả không?
+**Exercise 21 — Consistent cut.** A cut includes B receiving a message without including A sending that message. Is the cut causally consistent?
 
-**Bài 22 — In-flight message.** A đã trừ 30 từ 100 và gửi message chuyển tiền cho B; B chưa cộng. Tại cut nhất quán sau gửi trước nhận, cần tính 30 đang ở đâu để giữ bất biến tổng tiền?
+**Exercise 22 — In-flight money.** A has deducted 30 from 100 and sent a transfer message to B; B has not credited it yet. At a consistent cut after send and before receive, where must the 30 be counted to preserve the total-balance invariant?
 
-**Bài 23 — Chandy–Lamport.** Thuật toán snapshot chuẩn vì sao quan tâm kênh FIFO và marker? Snapshot có yêu cầu mọi node chụp cùng UTC millisecond không?
+**Exercise 23 — Chandy–Lamport.** Why does the standard snapshot algorithm care about FIFO channels and markers? Does the snapshot require every node to sample at the exact same UTC millisecond?
 
-**Bài 24 — Dashboard.** Một UI tập hợp trạng thái từ bốn service, nhưng mỗi service trả số đo ở thời điểm khác nhau và một service timeout. UI có thể khẳng định đó là trạng thái toàn cục tức thời không?
+**Exercise 24 — Dashboard.** A UI collects health state from four services, but each returns measurements from different timestamps and one times out. Can the UI claim it shows an instantaneous global state?
 
-**Bài 25 — Failure detector.** Node A không nhận heartbeat từ B trong 10 giây. Có thể khẳng định B đã crash không? Nêu ba giả thuyết khác.
+**Exercise 25 — Failure detector.** Node A receives no heartbeat from B for 10 seconds. Can it conclude B definitely crashed? State three alternative hypotheses.
 
-**Bài 26 — Tail amplification.** 10 shard được gọi song song, mỗi shard độc lập có 2% xác suất trễ vượt `t`. Xác suất ít nhất một shard chậm là bao nhiêu?
+**Exercise 26 — Tail amplification.** 10 shards are queried in parallel; each independently has a 2% chance of exceeding latency threshold `t`. What is the probability at least one shard is slow?
 
-**Bài 27 — Timeout budget.** Request cần gọi ba service tuần tự, mỗi service timeout 400 ms, trong khi user deadline 500 ms. Rủi ro thiết kế là gì?
+**Exercise 27 — Timeout budget.** A request calls three services sequentially, each with a 400 ms timeout, while the user deadline is 500 ms. What is the design risk?
 
-**Bài 28 — Retry.** Một service đang quá tải. Vì sao 10.000 client retry đồng thời ngay sau timeout có thể làm tình hình tệ hơn? Nêu các giới hạn cần có.
+**Exercise 28 — Retries.** A service is overloaded. Why can 10,000 clients retrying simultaneously right after timeouts make things worse? List the required bounds.
 
-**Bài 29 — Idempotency.** Một lệnh đặt hàng đã được DB commit nhưng response mất. Client retry với idempotency key giống ban đầu. Server cần làm gì để tránh tạo hai đơn?
+**Exercise 29 — Idempotency.** An order command committed to the DB, then the response was lost. The client retries with the original idempotency key. What must the server do to avoid creating two orders?
 
-**Bài 30 — TTL.** Token tuyệt đối hết hạn tại `2026-12-01T00:00:00Z` và verifier có clock nhanh 3 phút. Điều gì có thể xảy ra? Có nên mở vô hạn skew tolerance không?
+**Exercise 30 — TTL.** An absolute token expires at `2026-12-01T00:00:00Z` and a verifier's clock runs 3 minutes fast. What can happen? Should you configure unbounded skew tolerance?
 
-**Bài 31 — Lease.** Worker A có lease nhưng pause; lease hết và B được cấp quyền; A thức dậy và ghi. Vì sao fencing token cần được kiểm tra ở nơi ghi?
+**Exercise 31 — Lease.** Worker A holds a lease and pauses; the lease expires and B gets ownership; A wakes up and writes. Why must fencing tokens be checked at the storage target?
 
-**Bài 32 — Stale read.** Client ghi x=2 ở primary rồi đọc x=1 ở replica chưa đồng bộ. Hợp đồng read-your-writes có được đáp ứng không? Một cách xử lý?
+**Exercise 32 — Stale read.** A client writes `x=2` to the primary and immediately reads `x=1` from an unsynchronized replica. Is read-your-writes satisfied? Give one mitigation.
 
-**Bài 33 — LWW.** A có clock nhanh 2 giây và viết trước B theo thời gian thật; timestamp A lớn hơn B. LWW chọn A. Có thể nói A là write mới nhất về real-time không?
+**Exercise 33 — LWW.** A's clock is 2 seconds fast and A writes earlier than B in real time; A's timestamp is larger than B's. LWW chooses A. Can you say A is the newest write in real time?
 
-**Bài 34 — Quorum.** Với 7 replica, hai quorum có kích thước 4. Chúng giao nhau ít nhất bao nhiêu node? Giao nhau tự đủ cho linearizability chưa?
+**Exercise 34 — Quorum.** With 7 replicas, two quorums each have size 4. At least how many nodes do they share? Is intersection alone enough for linearizability?
 
-**Bài 35 — Event log.** Consumer nhận bản ghi version 8 trước version 7 của cùng object. Nếu cả hai là snapshot state, nguy cơ gì khi áp bản version 7 cuối?
+**Exercise 35 — Event log.** A consumer receives version 8 before version 7 of the same object. If both are state snapshots, what is the risk of applying version 7 last?
 
-**Bài 36 — Event time.** Sensor gửi dữ liệu có `measured_at` chậm 15 phút so với `received_at`. Muốn tính trung bình nhiệt độ theo thời gian đo thì dùng thời gian nào? Cần chính sách gì?
+**Exercise 36 — Event time.** A sensor emits records with `measured_at` 15 minutes earlier than `received_at`. To compute average temperature by measurement time, which timestamp do you use? What policies are needed?
 
-**Bài 37 — Database.** Transaction T1 đặt timestamp trước T2 nhưng commit sau T2. Có thể sort `created_at` để khẳng định commit order không?
+**Exercise 37 — Database.** Transaction T1 records a timestamp before T2, yet commits after T2. Can you sort by `created_at` to determine commit order?
 
-**Bài 38 — Trace.** Trace A→B hiển thị span B “bắt đầu” trước span A theo wall-clock. Có thể suy ra B tự làm trước khi A gọi không? Cần dữ liệu nào?
+**Exercise 38 — Trace.** A trace for A→B shows span B "starting" before span A by wall-clock. Can you infer B acted on its own before A called it? What data is needed?
 
-**Bài 39 — 202 Accepted.** API trả HTTP `202` với `job_id`. Có thể kết luận công việc đã hoàn thành không? Client nên được hỗ trợ cơ chế nào?
+**Exercise 39 — 202 Accepted.** An API returns HTTP `202` with a `job_id`. Can you conclude the job is finished? What mechanisms should the API support for the client?
 
-**Bài 40 — Bài toán tổng hợp.** Hai vùng A/B cùng thấy một vé cuối còn trống. Mạng bị partition, mỗi vùng tự bán một vé và hứa thành công. Vì sao đồng bộ và chọn timestamp lớn nhất sau đó không giải quyết được toàn bộ nghiệp vụ? Đề xuất ít nhất hai chiến lược hệ thống.
+**Exercise 40 — Synthesis problem.** Two regions A/B both see one last ticket available. A network partition occurs, and both regions sell a ticket and promise success. Why does syncing afterward and picking the largest timestamp fail to resolve the whole business problem? Propose at least two system strategies.
 
-## 37. Đáp án và giải thích
+## 37. Answers and Explanations
 
-### Bài 1 — Trạng thái phân tán
+### Exercise 1 — Distributed State
 
-Mỗi process có **RAM, lịch xử lý, dữ liệu đã nhận và các cơ chế commit/cache** riêng. Message qua queue/network có thể chậm, mất, bị retry hoặc chưa được xử lý. Do đó trạng thái các nơi có thể khác nhau trong lúc hệ thống phối hợp, tùy consistency model.
+Each process has its own **RAM, execution schedule, received messages, and commit/cache mechanisms**. Messages across queues/networks can be delayed, lost, retried, or still waiting to be processed. Therefore states across components can diverge while the system coordinates, depending on its consistency model.
 
-### Bài 2 — Tổng độ trễ
+### Exercise 2 — Total Latency
 
 \[
 3+15+8+42+12=\boxed{80\ \mathrm{ms}}.
 \]
 
-Đây là mô hình tuần tự, chưa tính retry hoặc những công việc chồng lấp.
+This assumes a sequential model without retries or overlapping work.
 
-### Bài 3 — RTT không phải một chiều
+### Exercise 3 — RTT Is Not One-Way
 
-**Không.** RTT 100 ms gồm chiều đi, xử lý bên nhận và chiều về. Đường có thể **bất đối xứng**, queueing thay đổi và server có processing delay. Muốn đo one-way qua hai máy cần giả định/giới hạn đồng bộ clock đủ chặt.
+**No.** A 100 ms RTT combines outbound transit, server processing, and return transit. Paths may be **asymmetric**, queueing fluctuates, and servers take processing time. Measuring one-way delay across machines requires tight clock synchronization assumptions/bounds.
 
-### Bài 4 — Offset hai máy
+### Exercise 4 — Two-Machine Offset
 
-A nhanh `+8 ms` so với tham chiếu, B chậm `-7 ms`, vậy:
+A is `+8 ms` fast relative to reference and B is `-7 ms` slow, so:
 
 \[
 \theta_A-\theta_B=8-(-7)=\boxed{15\ \mathrm{ms}}.
 \]
 
-A hiển thị thời gian sớm hơn B **15 ms** tại cùng thời điểm tham chiếu.
+A displays a time **15 ms** ahead of B at the same reference instant.
 
-### Bài 5 — Drift
+### Exercise 5 — Drift
 
-Hai giờ = `7200 s`. Với rate error `25 ppm` không đổi:
+Two hours = `7200 s`. At a constant `25 ppm` rate error:
 
 \[
 7200\times25\times10^{-6}
 =0.18\ \mathrm{s}=\boxed{180\ \mathrm{ms}}.
 \]
 
-Chưa tính offset ban đầu hoặc điều chỉnh clock trong giai đoạn ấy.
+This excludes any initial offset or clock adjustments during that period.
 
-### Bài 6 — Resolution và accuracy
+### Exercise 6 — Resolution vs. Accuracy
 
-**Không.** Một API có thể trả số nanosecond nhưng phần cứng, OS, đồng bộ NTP/PTP và đường truyền có sai số lớn hơn nhiều. **Độ phân giải hiển thị không phải bảo đảm độ chính xác liên host**.
+**No.** An API can output nanoseconds, yet hardware, OS scheduling, NTP/PTP sync, and network paths introduce much larger errors. **Display resolution does not guarantee cross-host accuracy**.
 
-### Bài 7 — NTP
+### Exercise 7 — NTP
 
-Với `t_1=1000`, `t_2=1018`, `t_3=1022`, `t_4=1040`:
+With `t_1=1000`, `t_2=1018`, `t_3=1022`, `t_4=1040`:
 
 \[
 \widehat{\theta}_{B-A}
@@ -1810,384 +1810,384 @@ Với `t_1=1000`, `t_2=1018`, `t_3=1022`, `t_4=1040`:
 =40-4=\boxed{36\ \mathrm{ms}}.
 \]
 
-Đây là ước lượng một lần trao đổi với giả định đồng hồ chạy gần ổn định/độ trễ gần đối xứng.
+This is a single-exchange estimate assuming nearly stable clock rates and symmetric delays.
 
-### Bài 8 — Sai số bất đối xứng
+### Exercise 8 — Asymmetry Error
 
 \[
 \left|\frac{12-32}{2}\right|
 =\boxed{10\ \mathrm{ms}}.
 \]
 
-Độ lệch này phát sinh nếu coi hai chiều bằng nhau khi chúng khác nhau 20 ms theo mô hình lý tưởng.
+This offset error arises when treating both directions as equal when they differ by 20 ms in the idealized model.
 
-### Bài 9 — Chọn clock
+### Exercise 9 — Choosing a Clock
 
-Dùng **monotonic clock** để đo duration trong cùng process theo hợp đồng nền tảng. Không so thẳng một giá trị monotonic ở A với giá trị ở B, vì epoch/thang có thể khác. Với deadline xuyên host, cần **time budget/protocol** hoặc absolute time có assumptions rõ.
+Use a **monotonic clock** to measure duration within the same process per platform contract. Do not directly compare a monotonic reading from A against one from B, because epochs/scales may differ. For cross-host deadlines, use a **time budget/protocol** or absolute timestamps with explicit assumptions.
 
-### Bài 10 — Log ngược thời gian
+### Exercise 10 — Reversed Logs
 
-**Không** có bằng chứng message truyền ngược thời gian. Clock B có thể chậm hơn A, timestamp được lấy ở những tầng khác nhau hoặc clock vừa điều chỉnh. Với message đã nhận đúng giao thức, **gửi message xảy ra trước nhận message theo quan hệ nhân quả**.
+There is **no** evidence the message traveled backward in time. B's clock may lag behind A's, timestamps may have been captured at different layers, or a clock may have stepped. For a properly delivered protocol message, **sending causally precedes receiving**.
 
-### Bài 11 — Quan hệ bắc cầu
+### Exercise 11 — Transitivity
 
-`send_A(m) → receive_B(m)`; sau đó B xử lý/gửi n, rồi C nhận. Theo thứ tự local, message và bắc cầu:
+`send_A(m) → receive_B(m)`; B processes and sends n, then C receives n. By local order, message transfer, and transitivity:
 
 \[
 \boxed{\mathrm{send}_A(m)\to\mathrm{receive}_C(n)}.
 \]
 
-Không cần A giao tiếp trực tiếp C để có quan hệ nhân quả.
+A does not need to communicate directly with C for a causal relationship to exist.
 
-### Bài 12 — Hai sự kiện độc lập
+### Exercise 12 — Two Independent Events
 
-Nếu không có quan hệ thứ tự cục bộ chung hoặc chuỗi message liên kết, hai sự kiện **concurrent theo happens-before**. Không suy rằng một sự kiện có thể ảnh hưởng trực tiếp sự kiện kia chỉ từ wall-clock; cũng không suy rằng chúng phải chạy đúng cùng thời điểm vật lý.
+Without a shared local sequential order or a connecting message chain, the two events are **concurrent under happens-before**. Do not infer from wall-clocks that one influenced the other, nor infer that they ran at the exact same physical instant.
 
-### Bài 13 — Lamport receive
+### Exercise 13 — Lamport Receive
 
 \[
 L_{\mathrm{new}}=\max(5,9)+1=\boxed{10}.
 \]
 
-Phép tăng biểu diễn sự kiện nhận sau message mang timestamp 9.
+The increment represents the receive event following the message carrying timestamp 9.
 
-### Bài 14 — Lamport không suy chiều ngược
+### Exercise 14 — Lamport Does Not Imply the Converse
 
-**Không.** `L(a)=3<L(b)=7` là điều kiện tương thích với `a→b`, nhưng hai sự kiện có thể concurrent và được gán số logic khác nhau. Tính chất chỉ bảo đảm `a→b\implies L(a)<L(b)`.
+**No.** `L(a)=3<L(b)=7` is compatible with `a→b`, yet two events could be concurrent and simply assigned different logical counts. The property only guarantees `a→b\implies L(a)<L(b)`.
 
-### Bài 15 — Tie-breaker
+### Exercise 15 — Tie-Breaker
 
-Có thể sắp theo cặp `(Lamport timestamp, process ID)` với thứ tự ID cố định, bổ sung định danh sự kiện nếu cần uniqueness. Kết quả là một total order **được lựa chọn**, không chứng minh mỗi cặp sự kiện có causal dependency.
+Order by `(Lamport timestamp, process ID)` with a fixed ID ordering, adding event identity if uniqueness is required. The result is a **chosen** total order, not proof that every pair has a causal dependency.
 
-### Bài 16 — Vector before
+### Exercise 16 — Vector Before
 
-`[2,1,0]≤[2,2,0]` ở mọi thành phần và có một thành phần tăng, nên:
+`[2,1,0]≤[2,2,0]` component-wise and strictly larger in one coordinate, so:
 
 \[
 \boxed{[2,1,0]<[2,2,0]}.
 \]
 
-Theo mô hình vector clock chuẩn, nhãn trước phản ánh sự kiện **happens-before** sự kiện mang nhãn sau.
+In the standard vector clock model, the earlier label reflects an event that **happens-before** the event with the later label.
 
-### Bài 17 — Vector concurrent
+### Exercise 17 — Concurrent Vectors
 
-`[3,1]` lớn hơn theo chiều đầu nhưng nhỏ hơn theo chiều thứ hai so với `[2,2]`; không vector nào ≤ vector kia theo từng thành phần. Vì vậy **concurrent** trong mô hình vector clock chuẩn. Tổng các thành phần hoặc thứ tự từ điển **không phải phép kiểm tra causal order**.
+`[3,1]` is larger than `[2,2]` in the first dimension and smaller in the second; neither vector is component-wise `≤` the other. Thus they are **concurrent** in the standard vector clock model. Component sums or lexicographical order **are not tests for causal order**.
 
-### Bài 18 — Merge rồi tăng
+### Exercise 18 — Merge Then Increment
 
-P2 trước nhận: `[0,3]`. Message mang `[4,1]`:
+P2 before receive: `[0,3]`. Message carries `[4,1]`:
 
 \[
 \max([0,3],[4,1])=[4,3].
 \]
 
-Tăng thành phần thứ hai (P2):
+Increment the second component (P2):
 
 \[
 \boxed{[4,4]}.
 \]
 
-### Bài 19 — Chi phí vector
+### Exercise 19 — Vector Cost
 
-`1000×8=8000 byte`, khoảng **8.000 byte thập phân**, trước overhead của serialization, process ID, network headers, metadata và cơ chế xử lý membership. Đây là minh họa lý do vector size có thể đáng kể trong hệ lớn.
+`1000×8=8000 bytes`, roughly **8,000 decimal bytes**, before serialization overhead, process IDs, network headers, metadata, and membership mechanisms. This illustrates why vector size can grow significantly in large systems.
 
-### Bài 20 — HLC
+### Exercise 20 — HLC
 
-Hai sự kiện trong cùng millisecond có thể cùng physical timestamp; peer chậm có thể ghi thời gian nhỏ hơn khi nhận. HLC kết hợp **physical component + logical counter** và quy tắc cập nhật khi nhận message để tạo nhãn tiến theo causality trong mô hình phù hợp, không biến clock vật lý thành đồng hồ tuyệt đối.
+Two events within the same millisecond can share a physical timestamp; a lagging peer can read an earlier local time when receiving. HLC combines a **physical component + logical counter** and message-receive update rules to advance labels causally under the right model without making physical clocks absolute.
 
-### Bài 21 — Cut không nhất quán
+### Exercise 21 — Inconsistent Cut
 
-**Không.** Nếu cut chứa `receive(m)` mà bỏ `send(m)`, nó vi phạm điều kiện **đóng theo nhân quả**:
+**No.** If a cut contains `receive(m)` while omitting `send(m)`, it violates **causal closure**:
 
 \[
 b\in C\land a\to b\Rightarrow a\in C.
 \]
 
-### Bài 22 — Tiền đang truyền
+### Exercise 22 — In-Flight Money
 
-A còn 70, B còn 0, còn **30 đơn vị trong message đang truyền**. Snapshot cần tính trạng thái kênh ấy để tổng vẫn là 100 trong mô hình chuyển tiền bảo toàn giá trị. Nếu bỏ qua in-flight message, phép cộng local state cho kết quả sai.
+A has 70, B has 0, and **30 units are inside the in-flight message**. The snapshot must include that channel state so the total remains 100 under the value-conserving transfer model. Ignoring in-flight messages makes summing local states produce the wrong total.
 
-### Bài 23 — Marker/FIFO
+### Exercise 23 — Markers and FIFO
 
-Marker phân ranh các message trước/sau local snapshot trên kênh **FIFO**, nhờ đó process biết message nào phải được ghi như channel state. Thuật toán chuẩn không yêu cầu snapshot từng node có cùng UTC millisecond; cần **consistent cut và giả định truyền tin phù hợp**.
+Markers separate pre-snapshot and post-snapshot messages on **FIFO** channels so processes know which messages belong in channel state. The standard algorithm does not require nodes to capture at the exact same UTC millisecond; it requires a **consistent cut and appropriate communication assumptions**.
 
-### Bài 24 — Dashboard stale
+### Exercise 24 — Stale Dashboard
 
-**Không.** Kết quả là tập các quan sát có **độ tuổi khác nhau**, thậm chí thiếu C do timeout. Dashboard nên hiển thị timestamp/độ mới/trạng thái thu thập và phân biệt `UNKNOWN` với `UNHEALTHY`, thay vì khẳng định snapshot toàn hệ đồng thời.
+**No.** The result is a collection of observations of **different ages**, even missing C due to timeout. Dashboards should expose timestamps/freshness/collection status and distinguish `UNKNOWN` from `UNHEALTHY`, rather than claiming an instantaneous global snapshot.
 
-### Bài 25 — Failure suspicion
+### Exercise 25 — Failure Suspicion
 
-Không. Ba giả thuyết thay thế:
+No. Three alternative hypotheses:
 
-1. Network partition/drop khiến heartbeat không đến.
-2. B còn sống nhưng quá tải hoặc GC pause.
-3. Heartbeat/response bị queue, proxy hoặc scheduler làm trễ.
+1. A network partition or packet drop prevented heartbeats from arriving.
+2. B is alive but overloaded or stuck in a GC pause.
+3. Heartbeats/responses were delayed by queues, proxies, or OS scheduling.
 
-Failure detector chỉ **nghi ngờ** theo timeout, trừ khi có bảo đảm khác từ failure model/protocol.
+Failure detectors only **suspect** based on timeouts unless additional failure-model/protocol guarantees hold.
 
-### Bài 26 — Xác suất ít nhất một shard chậm
+### Exercise 26 — Probability At Least One Shard Is Slow
 
-Với 10 shard độc lập và xác suất chậm mỗi shard `p=0.02`:
+With 10 independent shards and slow probability `p=0.02` each:
 
 \[
-P(\text{ít nhất một chậm})
+P(\text{at least one slow})
 =1-(1-p)^{10}
 =1-0.98^{10}
 \approx\boxed{18.29\%}.
 \]
 
-Kết quả phụ thuộc giả định **độc lập**; thực tế shared dependencies có thể khiến latency tương quan.
+This depends on **independence**; shared dependencies in practice can correlate latencies.
 
-### Bài 27 — Timeout budget
+### Exercise 27 — Timeout Budget
 
-Ba dependency tuần tự có thể khiến request chờ tới khoảng **1.200 ms** chỉ trong timeout các chặng, vượt user deadline 500 ms. Cần propagate **deadline/budget còn lại**, giới hạn queue/wait, cancellation theo khả năng và xử lý kết quả có thể đã commit.
+Three sequential dependencies could leave a request waiting roughly **1,200 ms** on hop timeouts alone, violating the 500 ms user deadline. Propagate the **remaining deadline/budget**, bound queueing/waiting, support cancellation where feasible, and account for operations that may still commit.
 
-### Bài 28 — Retry storm
+### Exercise 28 — Retry Storm
 
-Nếu 10.000 client phát lại cùng lúc, service đang nghẽn nhận thêm hàng loạt request, queue tăng, timeout tiếp và lặp vòng. Cần:
+If 10,000 clients retry simultaneously, an already congested service gets flooded again, queues expand, timeouts repeat, and the cycle worsens. You need:
 
-- Exponential backoff **có jitter**.
-- Tổng deadline và retry budget.
-- Phân loại lỗi nào đáng retry.
-- Circuit breaker/load shedding/backpressure khi phù hợp.
-- Idempotency cho tác vụ có side effect.
+- Exponential backoff **with jitter**.
+- Overall deadlines and retry budgets.
+- Classification of which errors are retryable.
+- Circuit breaking, load shedding, and backpressure where appropriate.
+- Idempotency for operations with side effects.
 
-### Bài 29 — Idempotency
+### Exercise 29 — Idempotency
 
-Server cần gắn key với **một ý định nghiệp vụ** và danh tính/scope, ghi kết quả trong transaction với unique constraint hoặc cơ chế tương đương. Khi retry cùng key, **tra kết quả đã lưu/trạng thái hiện có**, không tự tạo đơn mới. Khi key bị dùng lại với payload khác, xử lý xung đột theo contract.
+The server must bind the key to **a business intent** and identity/scope, recording outcomes in a transaction with a unique constraint or equivalent mechanism. On retry with the same key, **look up the stored result/current state** rather than creating another order. If reused with a different payload, reject as a conflict per contract.
 
-### Bài 30 — Clock lệch và token
+### Exercise 30 — Skewed Clock and Tokens
 
-Verifier nhanh 3 phút có thể cho rằng `exp` đã qua trước thời điểm thật theo issuer, từ chối token sớm. Có thể cấu hình **skew leeway nhỏ, có kiểm soát** dựa trên hạ tầng đồng bộ và yêu cầu bảo mật; leeway vô hạn làm kéo dài cửa sổ token bị lạm dụng và phá hợp đồng hết hạn.
+A verifier 3 minutes fast may treat `exp` as already passed before true issuer time, rejecting valid tokens early. You can configure a **small, bounded skew leeway** informed by time-sync infrastructure and security needs; unbounded leeway widens the abuse window and breaks expiration contracts.
 
-### Bài 31 — Fencing
+### Exercise 31 — Fencing
 
-A có thể vẫn giữ thông tin lease cũ khi tỉnh lại. **Nơi ghi dữ liệu** phải so fencing token/epoch với giá trị đã chấp nhận để từ chối lệnh của A sau khi B có token mới. Kiểm tra chỉ ở coordinator không ngăn một request cũ đang bay tới storage.
+A can wake up holding stale lease beliefs. **The data store** must compare the fencing token/epoch against the highest accepted value and reject A's command once B holds a newer token. Checking only at the coordinator cannot stop an in-flight request reaching storage.
 
-### Bài 32 — Read-your-writes
+### Exercise 32 — Read-Your-Writes
 
-**Không** trong quan sát đã mô tả: client ghi `x=2` hoàn tất nhưng đọc ngay thấy `x=1`. Một cơ chế có thể bảo đảm read-your-writes là **đọc từ primary** hoặc chờ/đọc replica đã đạt **version/log index** mà ghi của client cần.
+**No** in the observed scenario: the client finished writing `x=2` yet immediately read `x=1`. One way to guarantee read-your-writes is **reading from the primary** or waiting for/routing to a replica that has reached the required **version/log index** for that write.
 
-### Bài 33 — LWW và đồng hồ
+### Exercise 33 — LWW and Clocks
 
-Không. A viết trước về real-time nhưng clock nhanh nên timestamp A lớn; LWW chọn A theo **quy tắc timestamp**, không phải theo thứ tự thao tác thật. Nếu nghiệp vụ cần thứ tự mạnh, phải có protocol commit/version/consensus phù hợp.
+No. A wrote earlier in real time, yet because its clock ran fast, A received a higher timestamp; LWW picks A according to its **timestamp rule**, not true operation order. If the business requires strong ordering, use a proper commit/version/consensus protocol.
 
-### Bài 34 — Quorum intersection
+### Exercise 34 — Quorum Intersection
 
-Với 7 replica, hai quorum kích thước 4:
+With 7 replicas and two quorums of size 4:
 
 \[
 |Q_1\cap Q_2|\ge 4+4-7=\boxed{1}.
 \]
 
-**Giao nhau không đủ** để đảm bảo linearizability; còn phải đảm bảo phiên bản/log đúng, fencing leader, read/write protocol, membership và commit semantics.
+**Intersection alone is insufficient** to guarantee linearizability; you also need proper version/log selection, leader fencing, read/write protocols, membership handling, and commit semantics.
 
-### Bài 35 — Consumer áp version cũ
+### Exercise 35 — Consumer Applying Stale Version
 
-Nếu áp state snapshot version 8 rồi version 7, state có thể **quay về phiên bản cũ**. Một cách là ghi nhận version cao nhất theo entity và chỉ chấp nhận snapshot mới hơn bằng phép kiểm tra nguyên tử thích hợp. Nếu event là delta thay vì snapshot, cần thiết kế ordering/dedup khác.
+Applying state snapshot version 8 and then version 7 can **regress state to an older version**. One solution is tracking the highest applied version per entity and accepting snapshots only if newer via an atomic check. If events are deltas rather than snapshots, different ordering/dedup designs are required.
 
-### Bài 36 — Event time của sensor
+### Exercise 36 — Sensor Event Time
 
-Muốn thống kê theo thời điểm **đo**, dùng `measured_at` sau khi áp chính sách kiểm tra/correct clock hợp lý. Cần watermark/late-event policy, ngưỡng future/past skew, xử lý cập nhật cửa sổ đã công bố và phân biệt độ lệch clock với network delay.
+To aggregate by **measurement time**, use `measured_at` after applying sound clock-validation/correction policies. You need watermarks/late-event policies, future/past skew thresholds, rules for updating published windows, and separation between clock skew and network delay.
 
-### Bài 37 — Created_at và commit
+### Exercise 37 — Created_at vs. Commit
 
-**Không.** T1 có timestamp sớm hơn nhưng commit sau T2. Nếu cần commit order phải dựa vào **cơ chế/metadata do DB bảo đảm** theo contract, không chỉ timestamp ứng dụng gán khi bắt đầu hoặc tạo object.
+**No.** T1 got an earlier timestamp yet committed after T2. If commit order is required, rely on **mechanisms/metadata guaranteed by the DB** under its contract, not application-assigned creation timestamps.
 
-### Bài 38 — Tracing có clock lệch
+### Exercise 38 — Tracing with Clock Skew
 
-Không thể suy rằng B tự chạy trước A. Parent/child span hoặc RPC message ID cho biết **quan hệ gọi/nhận**, còn timestamp hai host có thể bị skew. Cần span relationships, local monotonic duration, đồng bộ clock, log ở các boundary và dữ liệu mạng tương ứng.
+You cannot conclude B ran spontaneously before A called it. Parent/child spans or RPC message IDs establish **invocation/receipt relationships**, while host clocks may be skewed. Rely on span relationships, local monotonic durations, clock sync, boundary logs, and network telemetry.
 
-### Bài 39 — HTTP 202
+### Exercise 39 — HTTP 202
 
-`202 Accepted` **không tự đảm bảo job completed**. API nên cung cấp `job_id`, endpoint hoặc kênh cập nhật trạng thái `PENDING/RUNNING/SUCCEEDED/FAILED`, quy tắc retry, idempotency và cách truy xuất kết quả bền khi hoàn tất.
+`202 Accepted` **does not guarantee job completion**. The API should return `job_id`, expose a status endpoint or notification channel (`PENDING/RUNNING/SUCCEEDED/FAILED`), define retry rules, ensure idempotency, and provide durable result retrieval upon completion.
 
-### Bài 40 — Vé cuối và network partition
+### Exercise 40 — Last Ticket and Network Partition
 
-Hai vùng đã **hứa bán thành công cùng một tài nguyên duy nhất**. Chọn timestamp lớn nhất sau khi nối mạng có thể quyết định một record thắng, nhưng **không tự hủy lời hứa/side effect** với người còn lại.
+Both regions **promised the same unique resource**. Picking the higher timestamp after reconnection decides which record wins in storage, yet **does not automatically cancel the promise or external side effects** made to the other customer.
 
-Hai hoặc nhiều hướng:
+Two or more strategies:
 
-1. **Quorum/consensus/transaction hoặc leader hợp lệ** để một quyết định commit được bảo vệ; phía mất quorum không thể hứa thành công, đánh đổi availability/latency.
-2. **Phân bổ quota/escrow trước** để mỗi vùng chỉ được bán trong quyền đã cấp; với một vé cuối, chỉ một nơi giữ quyền bán.
-3. **Cho overbooking có chủ đích**, có quy trình bù trừ/hoàn tiền, nếu nghiệp vụ cho phép, và thông báo rõ hợp đồng.
+1. **Quorums, consensus, transactions, or a valid leader** protecting commit decisions; the side without quorum cannot promise success, trading availability/latency.
+2. **Pre-allocated quota/escrow** so each region sells only within assigned quota; with one ticket left, only one region holds selling rights.
+3. **Intentional overbooking** with compensation/refund workflows, if permitted by business rules and clearly disclosed in the contract.
 
-Thiết kế phải định nghĩa “đặt chỗ” khác “đã xuất vé”, trạng thái thanh toán, retry/idempotency và trách nhiệm bù trừ.
+The design must separate "reservation" from "ticket issued," track payment states, handle retries/idempotency, and define compensation ownership.
 
-**Tổng kết bài tập:** Những kết quả sai thường bắt đầu từ việc **dùng timestamp làm bằng chứng nhân quả**, **dùng timeout làm bằng chứng thất bại**, hoặc **dùng trạng thái cục bộ làm sự thật toàn hệ**. Muốn hệ thống đúng, hãy nối từng nhận định với bảo đảm cụ thể của clock, message protocol, transaction và mô hình consistency.
+**Exercise summary:** Incorrect conclusions usually stem from **treating timestamps as causal proof**, **treating timeouts as failure proof**, or **treating local state as global truth**. For sound systems, tie every claim to specific guarantees of clocks, messaging protocols, transactions, and consistency models.
 
-## 38. Checklist: thiết kế hệ thống khi không có góc nhìn toàn cục tức thời
+## 38. Checklist: Designing Systems Without an Instantaneous Global View
 
-Một thiết kế hệ phân tán đáng tin cần trả lời những câu hỏi sau **trước khi triển khai**, nhất là khi có cập nhật dữ liệu, deadline, retry hoặc nhiều replica.
+A reliable distributed design should answer these questions **before implementation**, especially wherever data mutations, deadlines, retries, or multiple replicas exist.
 
-### A. Mô hình hệ thống và nguồn quan sát
+### A. System Model and Observation Sources
 
-1. **Có những process/node nào?** Ranh giới memory, network, database và dịch vụ ngoài ở đâu?
-2. **Ai sở hữu trạng thái authoritative?** Có primary, leader hoặc nguồn kết quả cuối cùng không?
-3. **Bản sao nào có thể stale?** Replica, cache, dashboard và log cập nhật trễ thế nào?
-4. **Giao tiếp bằng message hay shared storage?** Mỗi kênh bảo đảm delivery/order gì?
-5. **Trạng thái “thấy ở đây” có nghĩa gì?** Đã nhận, xử lý, commit, replicate hay publish?
-6. **Có phân biệt observation time và event/commit time không?** Dữ liệu quan sát được có tuổi bao nhiêu?
-7. **Có xác định failure model không?** Crash, partition, message loss/reordering, pause, clock skew và Byzantine behavior có nằm trong phạm vi yêu cầu?
+1. **What processes/nodes exist?** Where are memory, network, database, and external service boundaries?
+2. **Who owns authoritative state?** Is there a primary, leader, or final source of truth?
+3. **Which copies can be stale?** How do replicas, caches, dashboards, and logs lag behind?
+4. **Communication via messages or shared storage?** What delivery/ordering guarantees does each channel provide?
+5. **What does "seen here" mean?** Received, processed, committed, replicated, or published?
+6. **Are observation time and event/commit time separated?** How old is observed data?
+7. **Is the failure model specified?** Are crashes, partitions, message loss/reordering, pauses, clock skew, and Byzantine behavior in scope?
 
-### B. Độ trễ và hiệu năng
+### B. Latency and Performance
 
-8. **Latency end-to-end gồm những chặng nào?** Network, queue, CPU, lock, DB, TLS hay dependency khác?
-9. **Đang đo RTT hay one-way delay?** Đo across host có đủ clock uncertainty không?
-10. **Dữ liệu latency có percentile không?** p50, p95, p99, timeout và spike theo tải?
-11. **Có fan-out hoặc chuỗi tuần tự không?** Tail latency có bị khuếch đại bởi shard chậm nhất?
-12. **Deadline được chia sẻ thế nào?** Mọi dependency có biết budget còn lại không?
-13. **Có backpressure/load shedding không?** Service quá tải sẽ từ chối, xếp hàng hoặc phát lại thế nào?
-14. **Retry có backoff+jitter và giới hạn không?** Tránh retry storm vào thời điểm sự cố.
+8. **Which stages make up end-to-end latency?** Network, queues, CPU, locks, DB, TLS, or downstream dependencies?
+9. **Are you measuring RTT or one-way delay?** Does cross-host measurement have sufficient clock-uncertainty bounds?
+10. **Do latency metrics track percentiles?** p50, p95, p99, timeouts, and spikes under load?
+11. **Are there fan-outs or sequential chains?** Is tail latency amplified by the slowest shard?
+12. **How are deadlines propagated?** Do dependencies know the remaining budget?
+13. **Are backpressure and load shedding present?** How does an overloaded service reject, queue, or defer work?
+14. **Do retries use backoff+jitter and bounds?** Prevent retry storms during incidents.
 
-### C. Đồng hồ và dấu thời gian
+### C. Clocks and Timestamps
 
-15. **Nguồn wall-clock là gì?** NTP, PTP, hypervisor, thiết bị hay đồng hồ của ứng dụng?
-16. **Clock offset/drift được giám sát không?** Có ngưỡng chấp nhận sai lệch và cảnh báo?
-17. **Độ chính xác được bảo đảm là bao nhiêu?** Đừng nhầm độ phân giải với accuracy.
-18. **Dùng monotonic cho elapsed time chưa?** Có xử lý suspend và restart theo contract?
-19. **Có gửi raw monotonic timestamp giữa host không?** Nếu có, cần sửa giao thức.
-20. **Timestamp có timezone/epoch/unit không?** UTC, milliseconds vs seconds, leap-second policy và serialization đã rõ?
-21. **Token/lease/TTL dựa trên clock nào?** Clock skew leeway có được giới hạn theo risk?
+15. **What is the wall-clock source?** NTP, PTP, hypervisor, device clock, or application clock?
+16. **Are clock offset and drift monitored?** Are skew thresholds and alerts defined?
+17. **What accuracy is guaranteed?** Never confuse resolution with accuracy.
+18. **Is monotonic time used for elapsed durations?** Are suspend and restart handled per contract?
+19. **Are raw monotonic timestamps sent between hosts?** If so, fix the protocol.
+20. **Do timestamps specify timezone/epoch/unit?** Are UTC, ms vs. s, leap-second policy, and serialization clear?
+21. **Which clock drives tokens/leases/TTLs?** Is clock-skew leeway bounded by risk?
 
-### D. Nhân quả và thứ tự
+### D. Causality and Ordering
 
-22. **Cần thứ tự nào?** Local program order, causal order, per-key order, total log order hay commit order?
-23. **Có quan hệ send→receive nào chắc chắn?** Đã gắn message IDs và correlation metadata?
-24. **Có dùng Lamport clock đúng chiều suy luận không?** `a→b` ⇒ `L(a)<L(b)`, không suy ngược.
-25. **Có cần phát hiện concurrent writes không?** Vector/version clock, version check hay CRDT?
-26. **Định danh process/epoch có rõ không?** Clock/state được xử lý thế nào khi restart hoặc membership thay đổi?
-27. **Timestamp vật lý có đang quyết định winner không?** Có chấp nhận rủi ro LWW clock skew?
-28. **Một total order chỉ để sort log hay để commit trạng thái?** Hai mục tiêu khác nhau.
+22. **Which order is required?** Local program order, causal order, per-key order, total log order, or commit order?
+23. **Are send→receive links identifiable?** Are message IDs and correlation metadata attached?
+24. **Are Lamport clocks used in the valid implication direction?** `a→b` ⇒ `L(a)<L(b)`, never the reverse.
+25. **Do you need to detect concurrent writes?** Vector/version clocks, version checks, or CRDTs?
+26. **Are process identities and epochs explicit?** How is clock/version state handled across restarts or membership changes?
+27. **Do physical timestamps decide winners?** Is wall-clock LWW risk acceptable?
+28. **Is a total order just for sorting logs or for committing state?** Those are different goals.
 
-### E. Nhất quán và snapshot
+### E. Consistency and Snapshots
 
-29. **Mô hình consistency nào được yêu cầu?** Linearizable, sequential, causal, eventual, session guarantees?
-30. **Có bất biến nhiều replica không?** Tồn kho không âm, số dư bảo toàn hoặc mỗi vé chỉ bán một lần?
-31. **Khi partition có được tiếp tục ghi không?** Quyết định về availability/consistency theo từng operation?
-32. **Quorum có protocol cụ thể không?** Intersection không tự bảo đảm đúng.
-33. **Replica lag được giới hạn/quan sát không?** User có được read-your-writes?
-34. **Snapshot có consistent cut không?** Có message đang bay phải ghi nhận?
-35. **Kênh truyền có FIFO/reliability khi dùng snapshot algorithm không?** Nếu không, dùng biến thể thích hợp.
-36. **Có cơ chế merge conflict không?** Dữ liệu có thể dùng CRDT hay cần phối hợp?
+29. **Which consistency model is required?** Linearizable, sequential, causal, eventual, or session guarantees?
+30. **Are there multi-replica invariants?** Non-negative stock, conserved balances, or single-sale tickets?
+31. **Are writes allowed during a partition?** Decide per operation on availability vs. consistency.
+32. **Do quorums have an explicit protocol?** Intersection alone does not ensure correctness.
+33. **Is replica lag bounded and observed?** Do users get read-your-writes?
+34. **Do snapshots form a consistent cut?** Are in-flight messages captured?
+35. **Are channels FIFO and reliable for the snapshot algorithm?** If not, use a suitable variant.
+36. **Is conflict merging defined?** Does the data suit CRDTs or require coordination?
 
-### F. Thất bại, lease và side effect
+### F. Failures, Leases, and Side Effects
 
-37. **Timeout có được xử lý là UNKNOWN không?** Không tự xem request trước thất bại.
-38. **Idempotency key gắn với phạm vi nào?** User, action, payload và lifetime đã rõ?
-39. **Điểm commit được định nghĩa rõ chưa?** Accepted, queued, processed, durable và completed có phân biệt?
-40. **Message delivery guarantee có giới hạn gì?** Broker “exactly once” có bao phủ side effect ngoài không?
-41. **Có lưu bền kết quả để đối soát không?** Retry lookup được trạng thái cũ sau restart?
-42. **Lease có fencing/epoch được tài nguyên kiểm tra không?** Worker cũ bị pause rồi tỉnh có bị từ chối?
-43. **External side effect có bù trừ không?** Email, thanh toán, kho, vận chuyển không luôn rollback như một DB transaction.
-44. **Có đường phục hồi sau network partition không?** Conflict, retry, backfill và trạng thái trung gian được xử lý thế nào?
+37. **Are timeouts treated as UNKNOWN?** Never assume an earlier request failed.
+38. **What is the scope of an idempotency key?** User, action, payload, and lifetime clearly defined?
+39. **Is the commit point explicit?** Distinguished between accepted, queued, processed, durable, and completed?
+40. **What are the limits of message delivery guarantees?** Does broker "exactly once" cover external side effects?
+41. **Are outcomes durably stored for reconciliation?** Can retries look up prior state after restarts?
+42. **Do leases use resource-enforced fencing/epochs?** Will a paused old worker be rejected on wakeup?
+43. **Are external side effects compensable?** Emails, payments, inventory, and shipping do not always roll back like DB transactions.
+44. **Is recovery after network partitions designed?** How are conflicts, retries, backfills, and intermediate states handled?
 
-### G. Quan sát và kiểm thử
+### G. Observability and Testing
 
-45. **Trace/span/message IDs đủ để nối chuỗi nhân quả chưa?** Tránh dùng timestamp làm bằng chứng duy nhất.
-46. **Có phân biệt clock skew với network delay không?** Log được chuẩn hóa UTC và theo dõi uncertainty?
-47. **Dashboard có đánh dấu dữ liệu stale/unknown không?** Không “xanh” một node từ bản ghi quá cũ.
-48. **Đã thử injected latency, packet loss và reordering chưa?** Hợp đồng còn đúng khi message chậm?
-49. **Đã thử GC pause, worker restart và clock step chưa?** Đặc biệt với lease/deadline.
-50. **Đã thử hai writer đồng thời và partition chưa?** Có overbooking, lost update hoặc double charge?
-51. **Đã thử database commit thành công nhưng response mất chưa?** Retry có tạo lại side effect?
-52. **Đã đo phục hồi, không chỉ thời gian bình thường chưa?** Tail latency, backlog drain, replica catch-up và replay?
+45. **Do trace/span/message IDs link causal chains?** Avoid relying on timestamps as sole evidence.
+46. **Is clock skew separated from network delay?** Are logs normalized to UTC with tracked uncertainty?
+47. **Do dashboards flag stale/unknown data?** Never mark a node "green" from stale readings.
+48. **Have injected latency, packet loss, and reordering been tested?** Do contracts hold when messages arrive late?
+49. **Have GC pauses, worker restarts, and clock steps been tested?** Especially for leases and deadlines.
+50. **Have concurrent writers and partitions been tested?** Any overbooking, lost updates, or double charges?
+51. **Has DB commit success followed by response loss been tested?** Does retrying duplicate side effects?
+52. **Have recovery paths been measured, not just steady state?** Tail latency, backlog drain, replica catch-up, and replay?
 
-### Bảng chẩn đoán nhanh
+### Quick Diagnostic Table
 
-| Dấu hiệu | Kết luận vội cần tránh | Hướng kiểm tra |
+| Symptom | Hasty Conclusion to Avoid | What to Check |
 | --- | --- | --- |
-| Log B có thời gian trước log A dù B nhận message từ A | “B làm trước A” | Kiểm tra clock skew, trace linkage, send/receive causality |
-| Request timeout | “Server chắc chắn chưa xử lý” | Tra idempotency key/trạng thái commit và log tương quan |
-| Replica trả bản cũ | “Database mất dữ liệu” | Kiểm tra replication lag, consistency level, source của read |
-| Một shard chậm làm API chậm | “Mọi shard đều chậm” | Phân tích fan-out, max latency và p99 từng dependency |
-| Heartbeat thất lạc | “Node đã chết” | Kiểm tra network partition, pause, scheduler, failure detector |
-| Hai leader cùng ghi | “Lease đã ngăn được rồi” | Kiểm tra term/epoch/fencing ở resource server |
-| Dashboard hiển thị trạng thái mâu thuẫn | “Một node chắc có dữ liệu giả” | Kiểm tra observation times, snapshot consistency và in-flight messages |
-| Event v8 đến trước v7 | “Broker làm hỏng dữ liệu” | Phân biệt per-partition order, parallel processing, version checks |
-| Token bị từ chối trước dự kiến | “User thao tác sai” | Kiểm tra UTC, drift, NTP, leeway và TTL semantics |
-| Hệ thống cho hai bên bán vé cuối khi partition | “Sắp timestamp là đủ” | Xác định invariant, quorum/escrow hoặc quy trình bù trừ |
+| Log B shows earlier timestamp than log A even though B received from A | "B ran before A" | Clock skew, trace links, send/receive causality |
+| Request timeout | "Server definitely never processed it" | Idempotency key, commit state, correlated logs |
+| Replica returns old version | "Database lost data" | Replication lag, consistency level, read source |
+| One slow shard slows the API | "All shards are slow" | Fan-out behavior, max latency, per-dependency p99 |
+| Missed heartbeats | "Node is dead" | Network partition, GC pause, scheduling, failure detector |
+| Two leaders write concurrently | "Leases already prevented that" | Term/epoch/fencing enforcement at resource server |
+| Dashboard shows conflicting states | "A node has corrupt data" | Observation times, snapshot consistency, in-flight messages |
+| Event v8 arrives before v7 | "Broker corrupted data" | Per-partition order vs. parallel processing vs. version checks |
+| Token rejected earlier than expected | "User acted wrongly" | UTC, drift, NTP, leeway, and TTL semantics |
+| Two regions sell last ticket during partition | "Sorting timestamps fixes it" | Invariants, quorum/escrow, or compensation workflow |
 
-### Một nguyên tắc kiểm tra câu nói về hệ thống
+### A Rule for Testing Claims About a System
 
-Mỗi khi tài liệu hoặc code nói:
+Whenever documentation or code says:
 
-> “Tại thời điểm đó, mọi node đều biết X.”
+> "At that moment, all nodes know X."
 
-hãy chuyển thành một mệnh đề có thể kiểm chứng hơn:
+rewrite it into a verifiable statement:
 
-> “Những node thuộc tập N đã xác nhận nhận/commit phiên bản V thông qua protocol P trước deadline D, dưới giả định lỗi F.”
+> "Nodes in set N have acknowledged receiving/committing version V via protocol P before deadline D, under failure assumptions F."
 
-Cách diễn đạt sau phơi bày các điều kiện mà giải pháp phụ thuộc. Nếu không thể chỉ ra `N, V, P, D` và failure assumptions, nhiều khả năng câu đầu chỉ là **một giả định chưa được kiểm chứng**.
+The second phrasing exposes the conditions the solution relies on. If you cannot specify `N, V, P, D`, and failure assumptions, the first claim is likely **an unverified assumption**.
 
-## 39. Từ vựng cốt lõi và tổng kết
+## 39. Core Vocabulary and Summary
 
-### Bảng thuật ngữ
+### Glossary
 
-| Khái niệm | Ý nghĩa ngắn |
+| Concept | Brief Meaning |
 | --- | --- |
-| **Distributed system** | Nhiều process/node phối hợp qua giao tiếp và trạng thái phân tán |
-| **End-to-end latency** | Thời gian từ lúc bắt đầu đến kết thúc một thao tác theo điểm đo |
-| **RTT / one-way delay** | Thời gian khứ hồi / độ trễ truyền một chiều |
-| **Tail latency** | Các trường hợp chậm nằm ở phần đuôi phân phối, như p99 |
-| **Clock offset** | Sai lệch hiển thị giữa clock với tham chiếu ở một thời điểm |
-| **Clock drift** | Sai lệch tốc độ clock tích lũy theo thời gian |
-| **Wall-clock** | Nguồn thời gian lịch dùng cho UTC/timestamp |
-| **Monotonic clock** | Nguồn thời gian thích hợp cho elapsed time cục bộ theo contract |
-| **NTP / PTP** | Giao thức/hệ đồng bộ thời gian qua mạng với giả định cụ thể |
-| **Time uncertainty** | Khoảng sai số được mô hình hóa/ước lượng khi gán thời gian |
-| **Happens-before** | Quan hệ nhân quả qua thứ tự cục bộ, send/receive và tính bắc cầu |
-| **Concurrent events** | Hai sự kiện không có quan hệ happens-before theo hai chiều |
-| **Lamport clock** | Bộ đếm logic có thứ tự tương thích với causality |
-| **Vector clock** | Vector metadata giúp so quan hệ nhân quả/concurrency trong mô hình |
-| **Hybrid logical clock** | Nhãn kết hợp thành phần vật lý và logic |
-| **Consistent cut** | Tập sự kiện snapshot đóng theo quan hệ nhân quả |
-| **In-flight message** | Message đã gửi nhưng chưa nhận tại cut xét |
-| **Chandy–Lamport snapshot** | Thuật toán snapshot phân tán dùng marker với giả định kênh phù hợp |
-| **Failure detector** | Cơ chế nghi ngờ lỗi dựa trên quan sát/timeout theo mô hình |
-| **Deadline / timeout** | Mốc hoàn tất mong muốn / giới hạn chờ một thao tác |
-| **Exponential backoff / jitter** | Tăng khoảng chờ retry / phân tán thời điểm retry |
-| **Idempotency key** | Định danh giúp xử lý lại cùng một ý định mà không lặp hiệu ứng ngoài ý muốn |
-| **Lease / fencing token** | Quyền có thời hạn / thế hệ token để chặn actor cũ |
-| **Replication lag / stale read** | Độ trễ cập nhật bản sao / đọc thấy phiên bản cũ |
-| **Linearizability** | Mô hình object có thứ tự phù hợp với real-time của thao tác không chồng lấp |
-| **Eventual / causal consistency** | Hội tụ dần / bảo toàn quan hệ nhân quả theo mô hình |
-| **Quorum** | Tập đủ node cần tham gia/đồng thuận theo protocol |
-| **CRDT** | Cấu trúc dữ liệu replica có cơ chế merge hội tụ theo định nghĩa |
-| **Event time / processing time** | Lúc sự kiện xảy ra ở nguồn / lúc hệ xử lý |
-| **Distributed trace / span** | Metadata nối đường đi của các công việc qua nhiều service |
+| **Distributed system** | Multiple processes/nodes coordinating via communication and distributed state |
+| **End-to-end latency** | Time from start to finish of an operation at defined measurement points |
+| **RTT / one-way delay** | Round-trip time / single-direction transmission latency |
+| **Tail latency** | Slow cases in the high percentiles of the distribution, such as p99 |
+| **Clock offset** | Displayed difference between a clock and reference time at a point in time |
+| **Clock drift** | Rate discrepancy causing clock error to accumulate over time |
+| **Wall-clock** | Calendar time source used for UTC/timestamps |
+| **Monotonic clock** | Time source suitable for local elapsed-time measurement per contract |
+| **NTP / PTP** | Network time synchronization protocols with specific assumptions |
+| **Time uncertainty** | Modeled/estimated error bound when assigning timestamps |
+| **Happens-before** | Causal relation built from local order, send/receive, and transitivity |
+| **Concurrent events** | Two events with no happens-before relation in either direction |
+| **Lamport clock** | Logical counter providing an ordering compatible with causality |
+| **Vector clock** | Vector metadata enabling comparison of causality vs. concurrency in a model |
+| **Hybrid logical clock** | Label combining a physical time component and a logical counter |
+| **Consistent cut** | Snapshot event set closed under causal dependency |
+| **In-flight message** | Message sent before the cut but not yet received at the cut |
+| **Chandy–Lamport snapshot** | Distributed snapshot algorithm using markers under appropriate channel assumptions |
+| **Failure detector** | Mechanism for suspecting failures from observations/timeouts under a model |
+| **Deadline / timeout** | Desired completion time / wait limit for an operation |
+| **Exponential backoff / jitter** | Increasing retry intervals / spreading retry timing randomly |
+| **Idempotency key** | Identifier enabling safe retries of one intent without duplicate unwanted effects |
+| **Lease / fencing token** | Time-bounded ownership / generational token blocking stale actors |
+| **Replication lag / stale read** | Delay in propagating updates to replicas / reading an older version |
+| **Linearizability** | Single-object model respecting real-time order of non-overlapping operations |
+| **Eventual / causal consistency** | Gradual convergence / preservation of causal order under the model |
+| **Quorum** | Sufficient subset of nodes required to participate/agree per protocol |
+| **CRDT** | Replicated data structure with convergent merge rules by definition |
+| **Event time / processing time** | When an event occurred at the source / when the system processes it |
+| **Distributed trace / span** | Metadata linking work across multiple services |
 
-### Sơ đồ tư duy tổng kết
+### Summary Mind Map
 
 ```mermaid
 flowchart TD
-    A["Nhiều node có trạng thái riêng"] --> B["Network delay / loss / partition"]
+    A["Multiple nodes with local state"] --> B["Network delay / loss / partition"]
     A --> C["Clock offset / drift / uncertainty"]
-    B --> D["Mỗi node chỉ biết điều đã quan sát"]
+    B --> D["Each node knows only what it observed"]
     C --> D
     D --> E["Causality: happens-before, logical clocks"]
     D --> F["Consistency: replication, quorum, transactions"]
-    D --> G["Timeout, retry, idempotency, lease"]
-    E --> H["Snapshot / trace / ordering"]
-    F --> I["Bảo vệ bất biến nghiệp vụ"]
+    D --> G["Timeouts, retries, idempotency, leases"]
+    E --> H["Snapshots / tracing / ordering"]
+    F --> I["Protect business invariants"]
     G --> I
-    H --> J["Quan sát và gỡ lỗi có giới hạn"]
-    I --> K["Hệ thống đúng theo hợp đồng"]
+    H --> J["Bounded observability and debugging"]
+    I --> K["System correct by contract"]
     J --> K
 ```
 
-### Năm kết luận cần ghi nhớ
+### Five Takeaways to Remember
 
-1. **Độ trễ không chỉ làm ứng dụng chậm:** nó khiến các node ở cùng một “lúc” theo giao diện có thể **biết những điều khác nhau**.
-2. **Hai đồng hồ không nhất thiết đồng thuận:** wall-clock phục vụ thời điểm lịch, monotonic phục vụ duration cục bộ, còn quan hệ nhân quả cần **thông điệp và nhãn logic**.
-3. **Happens-before là partial order:** Lamport clock bảo toàn một chiều nhân quả; vector clock có thể giúp nhận biết concurrency; không cơ chế nào tự giải quyết mọi xung đột nghiệp vụ.
-4. **Không có snapshot toàn cục tức thời miễn phí:** các thuật toán consistent cut phải tính cả trạng thái cục bộ **và** message đang truyền, trong mô hình giao tiếp thích hợp.
-5. **Timeout, retry, lease và replica phải có hợp đồng rõ:** không nhận phản hồi không chứng minh thất bại; đồng bộ lại không tự xóa double charge/overbooking; tính đúng cần **version, idempotency, transaction, fencing và các cơ chế nhất quán phù hợp**.
+1. **Latency does not merely slow apps down:** it causes different nodes at the same UI "moment" to **know different things**.
+2. **Two clocks need not agree:** wall-clocks serve calendar time, monotonic clocks serve local durations, while causality requires **messages and logical labels**.
+3. **Happens-before is a partial order:** Lamport clocks preserve one direction of causality; vector clocks detect concurrency; neither automatically resolves business conflicts.
+4. **There are no free instantaneous global snapshots:** consistent-cut algorithms must account for local state **and** in-flight messages under proper communication assumptions.
+5. **Timeouts, retries, leases, and replicas need explicit contracts:** missing responses do not prove failure; resyncing does not undo double charges or overbooking; correctness demands **versions, idempotency, transactions, fencing, and suitable consistency mechanisms**.
 
-### Kết luận cuối bài
+### Closing Thought
 
-Hệ thống phân tán không vận hành trên một đồng hồ chung hoàn hảo, một mạng tức thời hay một bản trạng thái mà mọi nút đều nhìn thấy đồng thời. Mỗi nút chỉ có **quan sát cục bộ**, cùng thông tin được truyền qua những kênh có độ trễ, lỗi và thứ tự riêng. Đó là lý do việc đo thời gian, sắp xếp log và đưa ra quyết định về dữ liệu phải dựa trên **đúng loại bảo đảm**.
+Distributed systems do not run on a single perfect clock, an instantaneous network, or one state snapshot visible everywhere at once. Every node holds only **local observations**, combined with information transmitted across channels that have latency, failures, and distinct ordering. That is why measuring time, sorting logs, and deciding on state updates must rely on **the right kind of guarantee**.
 
-Khi thiết kế, hãy hỏi: **mình biết điều gì chắc chắn, biết nhờ cơ chế nào, và còn điều gì chưa quan sát được?** Dùng monotonic để đo thời lượng tại một process; dùng causality/logical clocks để suy luận thứ tự; dùng consistency protocol và transaction để giữ bất biến; dùng deadline, retry có kiểm soát và idempotency để đối mặt với sự chậm/mất phản hồi; dùng trace và snapshot để chẩn đoán trong giới hạn của chúng.
+When designing, ask: **what do I know for certain, via which mechanism, and what remains unobserved?** Use monotonic clocks for single-process durations; use causality and logical clocks to reason about order; use consistency protocols and transactions to uphold invariants; use deadlines, bounded retries, and idempotency to handle slow or lost responses; and use traces and snapshots to diagnose within their true limits.
 
-Đó là nền tảng để chuyển từ một chương trình chạy đúng trên một máy sang một hệ thống gồm nhiều máy vẫn có thể **giải thích, kiểm chứng và phục hồi khi thông tin đến chậm, đồng hồ khác nhau và trạng thái toàn cục không được nhìn thấy ngay lập tức**.
+That is the foundation for moving from a single-machine program to a multi-machine system that remains **explainable, verifiable, and recoverable even when messages arrive late, clocks differ, and global state is never visible instantaneously**.

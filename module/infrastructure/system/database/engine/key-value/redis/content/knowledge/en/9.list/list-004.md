@@ -1,42 +1,42 @@
-# LINSERT, LREM và LTRIM
+# LINSERT, LREM, and LTRIM
 
-## 1. Vì sao cần chèn, xóa theo giá trị và cắt một Redis List?
+## 1. Why Insert, Remove by Value, and Trim a Redis List?
 
-Redis hỗ trợ **List** như một dãy phần tử có thứ tự. Một phần tử có thể xuất hiện nhiều lần; đây là điểm khác với Set, nơi các phần tử là duy nhất. Redis List phù hợp cho lịch sử hoạt động gần đây, danh sách công việc đơn giản, các bước của một quy trình, hoặc dữ liệu được thêm và lấy từ hai đầu.
+Redis supports **List** as an ordered sequence of elements. An element may appear multiple times; this differs from a Set, where elements are unique. Redis Lists are well suited for recent activity history, simple task lists, workflow steps, or data pushed and popped at either end.
 
-Trong chương *List* của module Redis, ba thao tác sau giải quyết ba nhu cầu khác nhau:
+In the *List* chapter of the Redis module, the following three operations solve three distinct needs:
 
-| Lệnh | Mục tiêu | Cách xác định vị trí |
+| Command | Goal | How position is determined |
 |---|---|---|
-| `LINSERT` | Chèn một phần tử vào giữa List | Trước hoặc sau **giá trị mốc** (*pivot*) |
-| `LREM` | Loại bỏ một số phần tử khớp giá trị | Theo **giá trị** và hướng quét |
-| `LTRIM` | Giữ lại một đoạn của List; loại bỏ các phần tử ngoài đoạn | Theo **chỉ số đầu và cuối** |
+| `LINSERT` | Insert an element into the middle of a List | Before or after a **pivot value** (*pivot*) |
+| `LREM` | Remove a number of elements matching a value | By **value** and scan direction |
+| `LTRIM` | Keep a slice of the List; discard elements outside the slice | By **start and stop indices** |
 
-Ví dụ một dịch vụ bán hàng giữ các trạng thái hiển thị:
+For example, an e-commerce service storing display statuses:
 
 ~~~text
 order:42:steps = [created, paid, packed, shipped]
 ~~~
 
-- Muốn thêm `verified` sau `paid`, có thể dùng `LINSERT`.
-- Muốn bỏ các phần tử `packed` khỏi danh sách, dùng `LREM`.
-- Muốn danh sách chỉ giữ 100 hoạt động mới nhất, dùng `LTRIM` kết hợp với lệnh thêm phần tử.
+- To add `verified` after `paid`, you can use `LINSERT`.
+- To remove `packed` elements from the list, use `LREM`.
+- To keep only the 100 latest activities in the list, use `LTRIM` combined with a push command.
 
-Cần hiểu rõ **thứ tự từ đầu (*head*) đến cuối (*tail*)**, trường hợp giá trị trùng lặp, tác động lên TTL và các lệnh có thể chạy đồng thời. Redis xử lý từng lệnh như một thao tác nguyên tử trên một server, nhưng một chuỗi nhiều lệnh của Java client không mặc nhiên nguyên tử.
+You need to understand **ordering from head (*head*) to tail (*tail*)**, duplicate values, effects on TTL, and concurrent commands. Redis executes each command as an atomic operation on a single server, but a sequence of multiple commands from a Java client is not atomic by default.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Dùng `LINSERT BEFORE/AFTER` và giải thích đúng mã kết quả `0` và `-1`.
-2. Dùng `LREM` với `count > 0`, `count < 0` và `count = 0`; biết phần tử trùng nào sẽ bị xóa.
-3. Dùng `LTRIM` với chỉ số dương/âm và hiểu rằng `stop` là chỉ số **bao gồm**.
-4. Thiết kế List có giới hạn chiều dài, tránh List phát triển không kiểm soát.
-5. Chọn giải pháp phù hợp khi cần queue an toàn, xử lý đa client hoặc Redis Cluster.
+1. Use `LINSERT BEFORE/AFTER` and correctly interpret return codes `0` and `-1`.
+2. Use `LREM` with `count > 0`, `count < 0`, and `count = 0`; know which duplicate elements are removed.
+3. Use `LTRIM` with positive/negative indices and understand that `stop` is an **inclusive** index.
+4. Design length-bounded Lists to prevent unbounded List growth.
+5. Choose the right solution when a safe queue, multi-client handling, or Redis Cluster is required.
 
-## 2. Mô hình List và các lệnh nền tảng
+## 2. List Model and Foundational Commands
 
-Một List được hình dung như sau:
+A List is visualized as follows:
 
 ~~~text
 Head                                                Tail
@@ -45,11 +45,11 @@ Head                                                Tail
  +---------+---------+---------+---------+---------+
  |    A    |    B    |    C    |    D    |    E    |
  +---------+---------+---------+---------+---------+
-     0         1         2         3         4       (index dương)
-    -5        -4        -3        -2        -1       (index âm)
+     0         1         2         3         4       (positive index)
+    -5        -4        -3        -2        -1       (negative index)
 ~~~
 
-Các lệnh cơ sở:
+Foundational commands:
 
 ~~~redis
 RPUSH lab:list:base A B C
@@ -69,26 +69,26 @@ LLEN lab:list:base
 # (integer) 4
 ~~~
 
-- `LPUSH` thêm vào **đầu** List; nếu thêm nhiều giá trị trong một lệnh, thứ tự cuối cùng cần được kiểm tra vì từng phần tử được đẩy vào đầu.
-- `RPUSH` thêm vào **cuối** List.
-- `LRANGE key start stop` trả các phần tử trong một đoạn theo thứ tự từ head đến tail, trong đó `stop` được tính **bao gồm**.
-- `LLEN` trả số phần tử hiện có.
-- List có thể chứa các giá trị trùng lặp; `LREM` và `LINSERT` xử lý trường hợp này theo quy tắc cụ thể.
+- `LPUSH` inserts at the **head** of the List; when adding multiple values in one command, verify the final order because each element is pushed to the head sequentially.
+- `RPUSH` appends at the **tail** of the List.
+- `LRANGE key start stop` returns elements in a slice from head to tail, where `stop` is **inclusive**.
+- `LLEN` returns the current element count.
+- A List may contain duplicate values; `LREM` and `LINSERT` handle duplicates according to specific rules.
 
-Redis List lưu các giá trị dạng chuỗi byte (*binary-safe*). Nếu cùng một List chứa JSON serialized, lệnh so sánh giá trị không tự hiểu field JSON; nó so sánh nội dung phần tử theo giá trị Redis nhận được.
+Redis Lists store values as byte strings (*binary-safe*). If a List stores serialized JSON, value-matching commands do not parse JSON fields; they compare element bytes exactly as Redis received them.
 
-## 3. LINSERT: chèn trước hoặc sau một giá trị mốc
+## 3. LINSERT: Inserting Before or After a Pivot Value
 
-### Cú pháp
+### Syntax
 
 ~~~text
 LINSERT key BEFORE pivot element
 LINSERT key AFTER pivot element
 ~~~
 
-`pivot` là **giá trị** của một phần tử đã tồn tại trong List, không phải chỉ số. Redis đi qua List để tìm vị trí khớp với pivot rồi chèn `element` ngay trước hoặc ngay sau vị trí đó.
+`pivot` is the **value** of an existing element in the List, not an index. Redis traverses the List to find the position matching `pivot`, then inserts `element` immediately before or after that position.
 
-Ví dụ:
+Example:
 
 ~~~redis
 RPUSH lab:insert:steps created paid packed shipped
@@ -103,7 +103,7 @@ LRANGE lab:insert:steps 0 -1
 # 5) "shipped"
 ~~~
 
-Chèn một phần tử trước giá trị mốc:
+Inserting an element before a pivot value:
 
 ~~~redis
 LINSERT lab:insert:steps BEFORE shipped labeled
@@ -118,18 +118,18 @@ LRANGE lab:insert:steps 0 -1
 # 6) "shipped"
 ~~~
 
-Không cần thao tác ở Java theo kiểu lấy toàn bộ List bằng `LRANGE`, sửa danh sách rồi ghi lại. Redis tự xử lý việc chèn trong một lệnh; tuy nhiên, tìm vị trí pivot ở giữa List vẫn có chi phí.
+There is no need in Java to fetch the entire List with `LRANGE`, modify it locally, and write it back. Redis performs the insertion in a single command; however, locating a pivot in the middle of a List still has traversal cost.
 
-### Giá trị trả về của LINSERT
+### Return Values of LINSERT
 
-| Tình huống | Kết quả | Ý nghĩa |
+| Scenario | Result | Meaning |
 |---|---:|---|
-| Chèn thành công | Chiều dài mới của List | Ví dụ List 4 phần tử thành 5 thì trả `5` |
-| Khóa **không tồn tại** | `0` | Redis xem như List rỗng và không tạo khóa |
-| Khóa tồn tại dạng List nhưng **không tìm thấy pivot** | `-1` | List giữ nguyên |
-| Khóa tồn tại nhưng **không phải List** | `WRONGTYPE` | Lệnh lỗi; không thực hiện chèn |
+| Insertion succeeded | New List length | For example, a 4-element List becomes 5 and returns `5` |
+| Key **does not exist** | `0` | Redis treats it as an empty List and does not create the key |
+| Key exists as a List, **pivot not found** | `-1` | List remains unchanged |
+| Key exists, **not a List** | `WRONGTYPE` | Error; no insertion performed |
 
-Hai trường hợp `0` và `-1` rất dễ bị đảo lẫn. Hãy kiểm tra chúng độc lập:
+The two cases `0` and `-1` are easily mixed up. Test them independently:
 
 ~~~redis
 LINSERT lab:insert:missing BEFORE a x
@@ -139,11 +139,11 @@ LINSERT lab:insert:steps BEFORE unknown x
 # (integer) -1
 ~~~
 
-Khi viết Java, không nên chỉ kiểm tra `result >= 0` để kết luận chèn thành công, vì `0` chỉ có nghĩa khóa không tồn tại. Với List đã có ít nhất một phần tử, kết quả chèn thành công là một chiều dài **dương**.
+When writing Java code, do not simply check `result >= 0` to conclude insertion succeeded, because `0` means the key does not exist. For a List with at least one element, a successful insertion returns a **positive** length.
 
-## 4. LINSERT khi pivot trùng lặp
+## 4. LINSERT When Pivot Is Duplicated
 
-List cho phép nhiều phần tử có cùng giá trị. `LINSERT` tìm **lần xuất hiện đầu tiên của pivot khi quét từ head** và chèn tương đối với lần xuất hiện đó.
+Lists allow multiple elements with the same value. `LINSERT` finds **the first occurrence of pivot when scanning from head** and inserts relative to that occurrence.
 
 ~~~redis
 RPUSH lab:insert:duplicate a b a c
@@ -157,49 +157,49 @@ LRANGE lab:insert:duplicate 0 -1
 # a, X, b, a, c
 ~~~
 
-Nếu mục tiêu là chèn sau **lần xuất hiện cuối cùng** của `a`, `LINSERT` không có tham số để chọn lần cuối; nó không thể trực tiếp phân biệt hai phần tử có cùng giá trị.
+If the goal is to insert after the **last occurrence** of `a`, `LINSERT` has no parameter to pick the last one; it cannot directly distinguish two elements that share the same value.
 
-### Thiết kế khi cần chèn vào một vị trí nghiệp vụ xác định
+### Designing when you need to insert at a specific business position
 
-Giả sử List các bước quy trình có nhiều phần tử cùng tên `review`. Muốn chèn sau bước với ID riêng, hãy lưu mỗi phần tử dưới dạng **mã định danh duy nhất**:
+Suppose a List of workflow steps contains multiple elements named `review`. To insert after a step with a specific identity, store each element as a **unique identifier**:
 
 ~~~text
 workflow:42 = [step:001, step:002, step:003, step:004]
 ~~~
 
-Sau đó ứng dụng có thể:
+Then the application can run:
 
 ~~~redis
 LINSERT workflow:42 AFTER step:002 step:002a
 ~~~
 
-Chi tiết từng bước có thể nằm trong Hash hoặc database có thẩm quyền. Cách này giúp pivot không mơ hồ; vẫn phải xác định hành vi khi một ID đã bị xóa hoặc client khác sửa List trước thời điểm chèn.
+Step details can live in a Hash or an authoritative database. This makes the pivot unambiguous; you must still define behavior if an ID was deleted or another client modified the List before insertion.
 
-### LINSERT khác LSET và LPUSH/RPUSH
+### LINSERT vs. LSET and LPUSH/RPUSH
 
-- `LINSERT`: chèn **thêm** một phần tử dựa trên pivot; các phần tử khác dịch vị trí.
-- `LSET key index value`: **thay thế** phần tử tại một chỉ số; không làm tăng chiều dài List.
-- `LPUSH`/`RPUSH`: thêm vào **hai đầu**, thường hiệu quả hơn so với tìm pivot trong List dài.
+- `LINSERT`: **inserts** a new element based on a pivot; other elements shift position.
+- `LSET key index value`: **replaces** the element at an index; does not increase List length.
+- `LPUSH`/`RPUSH`: add at **both ends**, usually much more efficient than searching for a pivot in a long List.
 
-Nếu nghiệp vụ chỉ thêm vào đầu hoặc cuối, ưu tiên `LPUSH` hoặc `RPUSH` thay vì cố dùng `LINSERT`.
+If the business logic only appends or prepends, prefer `LPUSH` or `RPUSH` instead of forcing `LINSERT`.
 
-## 5. LREM: xóa phần tử theo giá trị và số lần xuất hiện
+## 5. LREM: Removing Elements by Value and Occurrence Count
 
-### Cú pháp
+### Syntax
 
 ~~~text
 LREM key count element
 ~~~
 
-`LREM` tìm các phần tử có giá trị bằng `element` và xóa theo hướng do `count` quy định:
+`LREM` finds elements equal to `element` and removes them in the direction specified by `count`:
 
-| `count` | Hướng xét | Ý nghĩa |
+| `count` | Scan direction | Meaning |
 |---:|---|---|
-| `> 0` | Từ **head tới tail** | Xóa tối đa `count` phần tử khớp đầu tiên |
-| `< 0` | Từ **tail tới head** | Xóa tối đa `abs(count)` phần tử khớp đầu tiên khi quét từ cuối |
-| `= 0` | Tất cả | Xóa **mọi** phần tử bằng `element` |
+| `> 0` | From **head to tail** | Remove up to the first `count` matching elements |
+| `< 0` | From **tail to head** | Remove up to the first `abs(count)` matching elements scanning from the tail |
+| `= 0` | All | Remove **every** element equal to `element` |
 
-Ví dụ khởi tạo:
+Initialization example:
 
 ~~~redis
 RPUSH lab:rem:demo a b a c a b
@@ -207,7 +207,7 @@ LRANGE lab:rem:demo 0 -1
 # a, b, a, c, a, b
 ~~~
 
-Xóa **hai** phần tử `a` đầu tiên từ head:
+Remove the **first two** `a` elements from head:
 
 ~~~redis
 LREM lab:rem:demo 2 a
@@ -217,7 +217,7 @@ LRANGE lab:rem:demo 0 -1
 # b, c, a, b
 ~~~
 
-Xóa **một** phần tử `b` gần tail nhất:
+Remove **one** `b` closest to the tail:
 
 ~~~redis
 LREM lab:rem:demo -1 b
@@ -227,7 +227,7 @@ LRANGE lab:rem:demo 0 -1
 # b, c, a
 ~~~
 
-Xóa tất cả `a` còn lại:
+Remove all remaining `a` elements:
 
 ~~~redis
 LREM lab:rem:demo 0 a
@@ -237,9 +237,9 @@ LRANGE lab:rem:demo 0 -1
 # b, c
 ~~~
 
-`LREM` **giữ nguyên thứ tự tương đối của các phần tử không bị xóa**. Nó không trả phần tử đã xóa mà trả **số phần tử thực sự xóa được**.
+`LREM` **preserves the relative order of elements not removed**. It does not return the removed elements; it returns the **number of elements actually removed**.
 
-### Khi không có phần tử khớp hoặc khóa không tồn tại
+### When no elements match or the key does not exist
 
 ~~~redis
 LREM lab:rem:demo 10 unknown
@@ -249,43 +249,43 @@ LREM lab:rem:missing 1 a
 # (integer) 0
 ~~~
 
-Kết quả `0` có thể là khóa thiếu hoặc không có phần tử khớp. Muốn chẩn đoán, có thể kiểm tra `TYPE`, `EXISTS` hoặc `LRANGE` với phạm vi nhỏ, nhưng không coi các lần kiểm tra độc lập là một giao dịch.
+A result of `0` may mean the key is missing or no element matched. To diagnose, you can inspect `TYPE`, `EXISTS`, or `LRANGE` with a small range, though separate checks do not form a transaction.
 
-## 6. LREM không xóa theo index và không hiểu cấu trúc JSON
+## 6. LREM Does Not Delete by Index and Does Not Understand JSON Structure
 
-Giả sử List chứa:
+Suppose a List contains:
 
 ~~~redis
 RPUSH lab:rem:json '{"id":42,"status":"waiting"}' '{"id":42,"status":"done"}'
 ~~~
 
-Lệnh:
+The command:
 
 ~~~redis
 LREM lab:rem:json 1 '{"id":42,"status":"waiting"}'
 # (integer) 1
 ~~~
 
-chỉ khớp khi **toàn bộ chuỗi phần tử bằng nhau**. Nếu Java serializer đổi thứ tự field hoặc thay đổi khoảng trắng trong JSON, chuỗi có thể khác dù đối tượng nghiệp vụ mang cùng ID.
+matches only when the **entire element string matches**. If a Java serializer changes field ordering or whitespace in JSON, the string may differ even though the business object has the same ID.
 
-Không thể yêu cầu `LREM` “xóa tất cả phần tử có `id=42`” bằng cú pháp List chuẩn. Muốn xóa theo định danh, có thể chọn:
+You cannot instruct `LREM` to "delete all elements where `id=42`" using standard List syntax. To delete by identifier, choose:
 
-1. List lưu **ID duy nhất**, còn dữ liệu chi tiết đặt trong Hash hoặc database khác.
-2. Cấu trúc khác như Set nếu chỉ cần tập ID không trùng lặp.
-3. Sorted Set nếu cần xác định vị trí hoặc thứ tự bằng score.
-4. Stream nếu dữ liệu là sự kiện cần ID, retention và cơ chế consumer group.
+1. Store **unique IDs** in the List, with detailed data in a Hash or another database.
+2. Another structure such as a Set if you only need an unordered collection of unique IDs.
+3. A Sorted Set if positions or ordering need to be determined by score.
+4. A Stream if the data represents events needing IDs, retention, and consumer group semantics.
 
-Việc quét toàn List, parse JSON rồi `LREM` theo giá trị là chiến lược dễ sai với phần tử trùng lặp hoặc dữ liệu được thay đổi giữa lúc đọc và xóa.
+Scanning the whole List, parsing JSON, and calling `LREM` by value is error-prone when duplicates exist or data changes between read and delete.
 
-## 7. LTRIM: chỉ giữ phần nằm trong khoảng chỉ số
+## 7. LTRIM: Keeping Only Elements Within an Index Range
 
-### Cú pháp
+### Syntax
 
 ~~~text
 LTRIM key start stop
 ~~~
 
-`LTRIM` **giữ lại** các phần tử từ `start` đến `stop`, loại bỏ các phần tử nằm **ngoài** đoạn này. Chỉ số bắt đầu từ `0` ở head; `stop` được tính **bao gồm**.
+`LTRIM` **retains** elements from `start` through `stop`, discarding elements **outside** that range. Indices start at `0` at head; `stop` is **inclusive**.
 
 ~~~redis
 RPUSH lab:trim:demo one two three four five six
@@ -299,17 +299,17 @@ LRANGE lab:trim:demo 0 -1
 # 4) "five"
 ~~~
 
-`LTRIM key 1 4` giữ **bốn phần tử** tại các chỉ số 1, 2, 3, 4. Đây là lỗi off-by-one thường gặp khi quen với các API dùng khoảng nửa mở `[start, end)`.
+`LTRIM key 1 4` keeps **four elements** at indices 1, 2, 3, 4. This is a common off-by-one mistake for developers used to half-open `[start, end)` APIs.
 
-### Chỉ số âm tính từ cuối List
+### Negative indices count from the tail of the List
 
 ~~~text
-Ví dụ List:   [A, B, C, D, E]
-Index dương:   0  1  2  3  4
-Index âm:     -5 -4 -3 -2 -1
+Example List:  [A, B, C, D, E]
+Positive idx:   0  1  2  3  4
+Negative idx:  -5 -4 -3 -2 -1
 ~~~
 
-Ví dụ giữ 2 phần tử cuối:
+Example keeping the last 2 elements:
 
 ~~~redis
 RPUSH lab:trim:last A B C D E
@@ -320,7 +320,7 @@ LRANGE lab:trim:last 0 -1
 # D, E
 ~~~
 
-Ví dụ giữ 3 phần tử đầu:
+Example keeping the first 3 elements:
 
 ~~~redis
 RPUSH lab:trim:first A B C D E
@@ -331,11 +331,11 @@ LRANGE lab:trim:first 0 -1
 # A, B, C
 ~~~
 
-`LTRIM key 0 -1` giữ lại toàn bộ List. `LTRIM key 0 99` giữ nhiều nhất 100 phần tử đầu nếu List có đủ phần tử.
+`LTRIM key 0 -1` retains the entire List. `LTRIM key 0 99` retains at most the first 100 elements if the List has enough elements.
 
-## 8. LTRIM khi chỉ số vượt phạm vi và khi List trở nên rỗng
+## 8. LTRIM Out-of-Bounds Indices and When the List Becomes Empty
 
-Redis chấp nhận nhiều chỉ số vượt ngoài List và điều chỉnh theo phạm vi hợp lệ. Ví dụ List chỉ có 3 phần tử:
+Redis accepts many out-of-bounds indices and clamps them to the valid range. For example, a List with only 3 elements:
 
 ~~~redis
 RPUSH lab:trim:bounds a b c
@@ -346,7 +346,7 @@ LRANGE lab:trim:bounds 0 -1
 # a, b, c
 ~~~
 
-Khi đoạn giữ lại **không có phần tử** (ví dụ `start` lớn hơn cuối List, hoặc khoảng `start > stop`), kết quả là List rỗng và **khóa bị xóa khỏi Redis**:
+When the retained slice **has no elements** (for example, `start` is past the end of the List, or `start > stop`), the result is an empty List and **the key is deleted from Redis**:
 
 ~~~redis
 RPUSH lab:trim:empty a b c
@@ -360,79 +360,79 @@ TYPE lab:trim:empty
 # none
 ~~~
 
-Không được coi `LTRIM ...` là lệnh chỉ đọc: nó có thể loại bỏ gần như toàn bộ dữ liệu, thậm chí xóa hẳn khóa. Giá trị trả về là `OK`, **không cho biết số phần tử đã bị loại bỏ**.
+Never treat `LTRIM ...` as a read-only command: it can remove nearly all data or even delete the key completely. Its return value is `OK`, **without indicating how many elements were removed**.
 
-Tương tự, khi `LREM` xóa phần tử cuối cùng, Redis sẽ loại bỏ khóa List rỗng thay vì giữ một List trống có thể truy cập độc lập.
+Similarly, when `LREM` deletes the last remaining element, Redis deletes the empty List key rather than keeping an independently accessible empty List.
 
-### Lệnh với khóa không tồn tại
+### Commands on a non-existent key
 
-- `LTRIM missing 0 5` trả `OK` và không tạo List mới.
-- `LREM missing 0 x` trả `0`.
-- `LINSERT missing BEFORE x y` trả `0`.
+- `LTRIM missing 0 5` returns `OK` and does not create a new List.
+- `LREM missing 0 x` returns `0`.
+- `LINSERT missing BEFORE x y` returns `0`.
 
-Ba kết quả có ý nghĩa khác nhau; code gọi lệnh cần đọc đúng kiểu kết quả.
+The three results have different meanings; calling code must interpret each result type correctly.
 
-## 9. LINSERT, LREM và LTRIM trong một bảng đối chiếu
+## 9. LINSERT, LREM, and LTRIM Side-by-Side Comparison
 
-| Đặc điểm | LINSERT | LREM | LTRIM |
+| Characteristic | LINSERT | LREM | LTRIM |
 |---|---|---|---|
-| Thao tác | Chèn mới theo pivot | Xóa theo giá trị | Giữ đoạn theo chỉ số |
-| Có thể tăng số phần tử? | Có | Không | Không |
-| Có thể xóa toàn bộ khóa? | Không | Có, nếu xóa hết phần tử | Có, nếu đoạn giữ rỗng |
-| Xử lý phần tử trùng | Pivot khớp đầu tiên từ head | Xóa theo count và hướng | Không so sánh giá trị |
-| Giá trị trả về | Chiều dài mới, `0` hoặc `-1` | Số phần tử đã xóa | `OK` |
-| Khóa không tồn tại | `0` | `0` | `OK` |
+| Operation | Insert relative to pivot | Remove by value | Keep slice by index |
+| Can increase element count? | Yes | No | No |
+| Can delete the entire key? | No | Yes, if all elements removed | Yes, if kept slice is empty |
+| Duplicate handling | First matching pivot from head | Removes by count and direction | Does not compare values |
+| Return value | New length, `0`, or `-1` | Number of removed elements | `OK` |
+| Non-existent key | `0` | `0` | `OK` |
 | Wrong type | `WRONGTYPE` | `WRONGTYPE` | `WRONGTYPE` |
-| Tính đúng đắn | Một lệnh nguyên tử | Một lệnh nguyên tử | Một lệnh nguyên tử |
+| Atomicity | Single atomic command | Single atomic command | Single atomic command |
 
-Chọn theo câu hỏi nghiệp vụ: “chèn sát bước X” dùng `LINSERT`; “xóa giá trị X” dùng `LREM`; “chỉ giữ N hoạt động gần nhất” dùng `LTRIM`.
+Choose by business question: "insert next to step X" uses `LINSERT`; "remove value X" uses `LREM`; "keep only the N most recent activities" uses `LTRIM`.
 
-## 10. Chi phí thời gian: chèn ở giữa và tìm/xóa theo giá trị có thể tốn kém
+## 10. Time Cost: Mid-List Insertions and Value Searches Can Be Expensive
 
-Redis List tối ưu cho thao tác ở **hai đầu**. Các thao tác cần tìm phần tử giữa List thường phải duyệt:
+Redis Lists are optimized for operations at **both ends**. Operations that search for elements in the middle of a List generally must traverse:
 
-| Lệnh | Độ phức tạp tham khảo | Nguyên nhân |
+| Command | Reference complexity | Reason |
 |---|---|---|
-| `LPUSH` / `RPUSH` | O(1) cho mỗi phần tử thêm | Thêm tại đầu hoặc cuối |
-| `LINSERT` | O(N) với N là số phần tử cần duyệt đến pivot | Phải tìm giá trị pivot |
-| `LREM` | O(N + M), N là chiều dài List và M là số phần tử bị xóa | Quét và loại bỏ phần tử khớp |
-| `LTRIM` | O(N) với N là **số phần tử bị loại bỏ** | Cắt bỏ các phần ngoài đoạn giữ |
-| `LLEN` | O(1) | Lấy độ dài |
-| `LRANGE` | O(S + N), S là khoảng cách đến điểm đầu và N là số phần tử trả về | Tìm điểm đầu, sao chép các phần tử trả về |
+| `LPUSH` / `RPUSH` | O(1) per added element | Adds at head or tail |
+| `LINSERT` | O(N) where N is elements traversed to pivot | Must search for pivot value |
+| `LREM` | O(N + M), N is List length and M is removed elements | Scans and removes matching elements |
+| `LTRIM` | O(N) where N is **number of removed elements** | Discards elements outside the kept range |
+| `LLEN` | O(1) | Retrieves length |
+| `LRANGE` | O(S + N), S is distance to start and N is returned elements | Finds start, copies returned elements |
 
-Điều này dẫn đến một vài hệ quả thực tế:
+This leads to several practical consequences:
 
-- `LINSERT` với pivot gần cuối List rất lớn có thể phải quét nhiều phần tử, gây tăng độ trễ.
-- `LREM key 0 value` trên List lớn có thể phải kiểm tra toàn bộ List và xóa rất nhiều phần tử.
-- `LTRIM key 0 99` thường rẻ khi luôn giữ List xấp xỉ 100 phần tử, vì mỗi lần thêm mới chỉ phải bỏ một phần tử cũ. Nhưng gọi cùng lệnh trên List hàng triệu phần tử lần đầu có thể là thao tác nặng.
-- `LRANGE key 0 -1` trả toàn bộ nội dung; khi List lớn, còn tốn băng thông và RAM của client Java.
+- `LINSERT` with a pivot near the tail of a very large List may scan many elements, increasing latency.
+- `LREM key 0 value` on a large List may inspect the entire List and delete many elements.
+- `LTRIM key 0 99` is usually cheap when keeping the List around 100 elements continuously, because each insertion only drops one old element. However, running it the first time on a List with millions of elements can be heavy.
+- `LRANGE key 0 -1` returns the entire content; when the List is large, it also consumes network bandwidth and Java client RAM.
 
-**Độ phức tạp đo thao tác trên server không bao gồm toàn bộ thời gian truyền dữ liệu về client.** Nên đo cả độ trễ Redis, kích thước trả về, tải shard, CPU và GC ở phía Java.
+**Server-side complexity does not include the full time to transfer data to the client.** Measure Redis latency, response payload size, shard load, CPU, and Java GC.
 
-### Big List là một dạng big key
+### A Big List is a form of big key
 
-Một List chứa một triệu phần tử dù chỉ nằm dưới một key vẫn có thể gây chi phí lớn cho việc quét, ghi snapshot, sao chép sang replica và phục hồi. Việc một số lệnh ở hai đầu có chi phí thấp không có nghĩa mọi thao tác trên List lớn đều rẻ.
+A List holding one million elements under a single key can still incur high costs during scanning, snapshots, replication, and recovery. Having cheap operations at both ends does not make every operation on a huge List cheap.
 
-Chính sách TTL chỉ kiểm soát thời gian sống **toàn khóa**, không tự giới hạn số phần tử đang tồn tại. Khi List là lịch sử có cửa sổ, hãy thiết kế thêm giới hạn chiều dài hoặc quy trình retention.
+TTL policies only govern **whole-key** lifetime, not the count of existing elements. When a List serves as a windowed history, also design a length cap or retention process.
 
-## 11. Bài toán phổ biến: giữ 100 hoạt động gần nhất
+## 11. Common Use Case: Keeping the 100 Most Recent Activities
 
-Giả sử dịch vụ ghi hoạt động mới vào đầu List:
+Suppose a service logs new activity at the head of the List:
 
 ~~~redis
 LPUSH recent:events:user:42 "view-product:42"
 LTRIM recent:events:user:42 0 99
 ~~~
 
-Kết quả mong muốn: List giữ **nhiều nhất 100 phần tử mới nhất**, trong đó head là hoạt động mới nhất. Để đọc 20 hoạt động gần nhất:
+Desired result: the List keeps **at most the 100 newest elements**, with head being the latest activity. To read the 20 most recent activities:
 
 ~~~redis
 LRANGE recent:events:user:42 0 19
 ~~~
 
-### Vì sao hai lệnh riêng không tạo ranh giới nguyên tử?
+### Why two separate commands do not form an atomic boundary
 
-Nếu ứng dụng gửi `LPUSH` thành công rồi mất kết nối trước `LTRIM`, List có thể vượt 100 phần tử tạm thời hoặc kéo dài đến khi lần ghi khác đến. Nếu có nhiều producer, các lệnh của họ cũng có thể xen nhau:
+If the application succeeds with `LPUSH` and then loses its connection before `LTRIM`, the List can exceed 100 elements temporarily or until the next write arrives. With multiple producers, their commands can also interleave:
 
 ~~~text
 Producer A: LPUSH event-A
@@ -441,7 +441,7 @@ Producer A: LTRIM 0 99
 Producer B: LTRIM 0 99
 ~~~
 
-Để đảm bảo **thao tác thêm và cắt đoạn diễn ra như một nhóm không bị lệnh khác xen ngang khi thực thi**, có thể dùng transaction Redis:
+To ensure **inserting and trimming execute as a group without other clients interleaving**, you can use a Redis transaction:
 
 ~~~redis
 MULTI
@@ -450,9 +450,9 @@ LTRIM recent:events:user:42 0 99
 EXEC
 ~~~
 
-Trong transaction, Redis xếp hàng các lệnh sau `MULTI`, rồi thực thi khi `EXEC`; client khác không chen vào giữa những lệnh trong nhóm đó. Nếu disconnect trước `EXEC`, nhóm đang xếp hàng trên kết nối chưa được commit. **Redis transaction không có rollback tự động cho lỗi runtime của từng lệnh**; vẫn phải kiểm tra phản hồi của `EXEC`.
+In a transaction, Redis queues commands after `MULTI`, then executes them on `EXEC`; other clients cannot interleave commands inside that group. On disconnect before `EXEC`, the queued group on that connection is not committed. **Redis transactions do not automatically roll back on per-command runtime errors**; you must still inspect the `EXEC` reply.
 
-Có thể dùng Lua script để diễn đạt cả thao tác:
+You can also use a Lua script to express the entire operation:
 
 ~~~redis
 EVAL "
@@ -462,22 +462,22 @@ return redis.call('LLEN', KEYS[1])
 " 1 recent:events:user:42 "open-cart" 100
 ~~~
 
-Script minh họa **một Redis server**, với tham số giới hạn đã được xác thực là số nguyên dương. Script Redis cũng không tự rollback các thay đổi đã xảy ra trước một lỗi runtime; cần kiểm tra đầu vào và kiểu khóa trước những thao tác có thể thất bại.
+This script illustrates **a single Redis server**, with the limit parameter validated as a positive integer. Redis scripts also do not automatically roll back writes executed prior to a runtime error; validate inputs and key types before operations that can fail.
 
-### Thêm cuối và giữ 100 phần tử mới nhất
+### Appending at the tail and keeping the 100 newest elements
 
-Nếu ứng dụng thêm phần tử mới bằng `RPUSH` ở tail, 100 phần tử mới nhất nằm ở **cuối**:
+If the application appends new elements with `RPUSH` at the tail, the 100 newest elements sit at the **end**:
 
 ~~~redis
 RPUSH recent:events:user:42 "event-new"
 LTRIM recent:events:user:42 -100 -1
 ~~~
 
-Không được dùng `LTRIM 0 99` trong trường hợp này nếu mục tiêu là giữ 100 sự kiện mới nhất, vì nó sẽ giữ phần **cũ nhất** khi phần tử mới nằm ở tail.
+Do not use `LTRIM 0 99` in this case if the goal is keeping the 100 newest events, because it would keep the **oldest** elements when new ones are at the tail.
 
-## 12. LINSERT với dữ liệu phiên bản hóa và đồng thời
+## 12. LINSERT with Versioned Data and Concurrency
 
-Một lệnh `LINSERT` tự nó là nguyên tử: Redis tìm pivot và chèn trước/sau ngay trong cùng lệnh. Nhưng nếu nghiệp vụ có bước kiểm tra bên ngoài:
+A single `LINSERT` command is atomic on its own: Redis finds the pivot and inserts before/after within the same command. However, if business logic performs an external check first:
 
 ~~~text
 Client A: LRANGE workflow:42 0 -1
@@ -485,75 +485,75 @@ Client B: LREM workflow:42 1 "step:002"
 Client A: LINSERT workflow:42 AFTER "step:002" "step:002a"
 ~~~
 
-Lúc A gửi `LINSERT`, pivot đã bị B xóa; Redis trả `-1`. Đây là phản hồi đúng của Redis, không phải lỗi tính nguyên tử của `LINSERT`.
+By the time A sends `LINSERT`, B has already deleted the pivot; Redis returns `-1`. This is the expected Redis response, not a failure of `LINSERT` atomicity.
 
-Vì vậy, với dữ liệu quy trình quan trọng:
+Therefore, for critical workflow data:
 
-- Kiểm tra kết quả của `LINSERT`, phân biệt `0` (không có List) với `-1` (không có pivot).
-- Nếu pivot bị xóa, quyết định dựa trên nghiệp vụ: dừng, thử lại sau khi đọc mới, hoặc chuyển sang một phiên bản workflow khác.
-- Nếu yêu cầu “chỉ chèn khi phiên bản workflow bằng V”, cần kiểm tra phiên bản và thao tác chèn trong cùng một đơn vị nguyên tử, chẳng hạn Lua/Redis Function hoặc `WATCH` + `MULTI/EXEC` phù hợp.
-- Không tự thêm pivot thiếu vào List bằng `RPUSH` chỉ để ép thao tác thành công; điều đó có thể thay đổi ý nghĩa và thứ tự workflow.
+- Check the `LINSERT` result, distinguishing `0` (no List) from `-1` (no pivot).
+- If the pivot was removed, decide based on business rules: stop, retry after re-reading, or switch to another workflow version.
+- If the rule is "only insert when workflow version equals V", verify the version and perform the insertion in the same atomic unit, such as Lua/Redis Function or appropriate `WATCH` + `MULTI/EXEC`.
+- Do not automatically append a missing pivot via `RPUSH` just to force the operation to succeed; doing so can alter workflow meaning and order.
 
-### Khi cần sửa theo chỉ số
+### When you need to update by index
 
-Nếu ứng dụng thực sự biết chỉ số và chỉ muốn **thay thế** phần tử ở chỉ số đó, `LSET` có thể phù hợp hơn. Nếu muốn **chèn** tại chỉ số cụ thể thay vì pivot, cần suy nghĩ lại mô hình dữ liệu; việc đọc chỉ số rồi chèn theo giá trị không an toàn nếu có các phần tử trùng hoặc List đang thay đổi đồng thời.
+If the application genuinely knows the index and only wants to **replace** the element at that index, `LSET` may be a better fit. If you want to **insert** at a specific index rather than a pivot, reconsider the data model; reading an index and then inserting by value is unsafe when duplicates exist or the List changes concurrently.
 
-## 13. LREM và cạm bẫy với worker queue
+## 13. LREM and Pitfalls in Worker Queues
 
-Một cách đơn giản để biểu diễn queue là:
+A simple way to represent a queue is:
 
 ~~~redis
 LPUSH queue:email task-1001 task-1002
 BRPOP queue:email 5
 ~~~
 
-`BRPOP` lấy và loại bỏ phần tử khỏi List. Nếu worker lấy task xong rồi crash trước khi hoàn thành, task có thể bị mất ở cấp ứng dụng.
+`BRPOP` retrieves and removes an element from the List. If a worker pops a task and crashes before finishing, the task can be lost at the application level.
 
-Một số thiết kế queue tự triển khai dùng hai List:
+Some custom queue designs use two Lists:
 
 ~~~text
-queue:pending     -> các task đang chờ
-queue:processing  -> các task đã nhận nhưng chưa ack
+queue:pending     -> waiting tasks
+queue:processing  -> claimed but unacknowledged tasks
 ~~~
 
-Worker có thể dùng `LMOVE` hoặc `BLMOVE` (tùy cách chờ) để **chuyển phần tử từ pending sang processing trong một lệnh nguyên tử**. Khi hoàn thành, gọi `LREM queue:processing 1 task-id` như một thao tác xác nhận.
+Workers can use `LMOVE` or `BLMOVE` (depending on blocking needs) to **move an element from pending to processing in one atomic command**. Upon completion, they call `LREM queue:processing 1 task-id` as an acknowledgement step.
 
-Tuy nhiên:
+However:
 
-1. `LREM` chỉ biết **giá trị phần tử**, không biết task đã thực hiện thành công hay chưa.
-2. Nếu hai task có **giá trị giống hệt**, `LREM 1 value` có thể xóa một phần tử có cùng giá trị nhưng không đúng bản task dự kiến. Mỗi task nên có **ID duy nhất**.
-3. Nếu worker crash sau khi xử lý tác vụ nhưng trước `LREM`, task còn trong processing và có thể được nhận lại. Cần idempotency để tránh tác động hai lần.
-4. Cần cơ chế phát hiện task treo, retry, thời gian chờ, số lần thử và xử lý lỗi không phục hồi.
-5. **Không dùng `LTRIM` trên queue:pending để giảm độ dài một cách tùy tiện**: nó có thể loại bỏ các công việc chưa được xử lý.
+1. `LREM` only knows the **element value**, not whether the task actually succeeded.
+2. If two tasks have **identical values**, `LREM 1 value` can remove an element with the same value that is not the intended task instance. Every task should have a **unique ID**.
+3. If a worker crashes after completing the task side effect but before `LREM`, the task remains in processing and may be picked up again. Idempotency is needed to prevent duplicate effects.
+4. Mechanisms are required to detect stuck tasks, handle retries, timeouts, attempt counts, and unrecoverable failures.
+5. **Do not arbitrarily run `LTRIM` on `queue:pending` to shorten it**: it can delete unprocessed jobs.
 
-Nếu bài toán cần consumer group, pending entries, ack và retention rõ ràng, cân nhắc **Redis Streams** với `XADD`, `XREADGROUP`, `XACK` và cơ chế claim/retry. Lists hữu ích cho queue đơn giản nhưng các bảo đảm giao nhận vẫn cần được thiết kế.
+If the problem needs clear consumer groups, pending entries, acks, and retention, consider **Redis Streams** with `XADD`, `XREADGROUP`, `XACK`, and claim/retry mechanisms. Lists work well for simple queues, but delivery guarantees must still be explicitly designed.
 
-## 14. LREM có thể là thao tác nghiệp vụ không đảo ngược
+## 14. LREM Can Be an Irreversible Business Operation
 
-Ví dụ ứng dụng quản lý các tag được người dùng sắp xếp:
+Suppose an application manages user-ordered tags:
 
 ~~~redis
 RPUSH ui:tags:user:42 java redis java kotlin
 LREM ui:tags:user:42 0 java
 ~~~
 
-Toàn bộ phần tử `java` sẽ bị xóa. Nếu dự kiến chỉ bỏ **một tag** trong một vị trí, lựa chọn `count=0` là quá rộng.
+Every `java` element will be deleted. If you only intended to remove **one tag** at one position, choosing `count=0` is too broad.
 
-Trước khi dùng `LREM` trên List có dữ liệu quan trọng, xác định:
+Before running `LREM` on a List holding important data, clarify:
 
-- Có cho phép các phần tử trùng nhau không?
-- Muốn xóa **đầu tiên**, **cuối cùng**, hay **tất cả** phần tử khớp?
-- Giá trị phần tử là ID duy nhất hay một văn bản có thể lặp?
-- Có cần lưu lịch sử thay đổi để khôi phục hay audit?
-- Nếu client khác thêm cùng giá trị cùng lúc, thao tác sẽ tác động lên bản nào?
+- Are duplicate elements allowed?
+- Should it remove the **first**, **last**, or **all** matching elements?
+- Is the element value a unique ID or repeatable text?
+- Do you need change history for recovery or auditing?
+- If another client adds the same value concurrently, which occurrence will the operation affect?
 
-`LREM` xóa theo **giá trị chính xác** và Redis xử lý thứ tự của lệnh trên server; nó không có kiến thức về user, quyền sửa một dòng, mã phiên bản hay lịch sử đối tượng ngoài dữ liệu phần tử được truyền vào.
+`LREM` deletes by **exact value** and Redis applies commands in server arrival order; it has no knowledge of users, row-level permissions, version tokens, or object history beyond the element value passed in.
 
-## 15. Tác động lên TTL và vòng đời khóa
+## 15. Impact on TTL and Key Lifecycle
 
-Với List đang tồn tại và đã có TTL, các thao tác sửa **tại chỗ** như `LINSERT`, `LREM` hoặc `LTRIM` (khi List vẫn còn phần tử) thường **giữ nguyên TTL đã có**, không tự gia hạn.
+For an existing List that already has a TTL, **in-place** edits like `LINSERT`, `LREM`, or `LTRIM` (when the List still has elements) normally **preserve the existing TTL**, without renewing it.
 
-Ví dụ:
+Example:
 
 ~~~redis
 RPUSH lab:list:ttl A B C
@@ -564,10 +564,10 @@ LREM lab:list:ttl 1 A
 LTRIM lab:list:ttl 0 1
 
 TTL lab:list:ttl
-# Một số giây còn lại nếu khóa chưa hết hạn
+# Remaining seconds if the key has not expired yet
 ~~~
 
-Ngược lại, nếu `LREM` xóa hết phần tử hoặc `LTRIM` cắt thành đoạn rỗng, khóa bị xóa và expiry cũng không còn:
+Conversely, if `LREM` removes all elements or `LTRIM` trims to an empty slice, the key is deleted and its expiry is gone as well:
 
 ~~~redis
 RPUSH lab:list:ttl:empty only
@@ -580,7 +580,7 @@ TTL lab:list:ttl:empty
 # (integer) -2
 ~~~
 
-Khi ứng dụng thêm phần tử vào cùng tên khóa **sau khi khóa cũ đã biến mất**, Redis có thể tạo một List mới **không có TTL**:
+When the application inserts elements into the same key name **after the old key has disappeared**, Redis creates a new List **with no TTL**:
 
 ~~~redis
 RPUSH lab:list:ttl:empty new-value
@@ -588,30 +588,30 @@ TTL lab:list:ttl:empty
 # (integer) -1
 ~~~
 
-Vì vậy, nếu nghiệp vụ yêu cầu “mọi List phiên đều phải hết hạn”, cần đặt TTL khi tạo mới hoặc trong một thao tác tạo/cập nhật nguyên tử phù hợp. Không được suy rằng tên khóa đã từng có TTL thì lần tái tạo sau cũng tự nhận lại TTL đó.
+Therefore, if business rules require "every session List must expire", set TTL upon creation or inside an appropriate atomic create/update operation. Never assume that because a key name previously had a TTL, recreating it will inherit that TTL.
 
-### TTL khác giới hạn số phần tử
+### TTL differs from element-count limits
 
-`EXPIRE key 3600` xóa **cả List** khi hết hạn, không giảm List về 100 phần tử. `LTRIM 0 99` giữ chiều dài không quá 100, nhưng không tự xóa khóa sau một giờ. Với cache lịch sử, hai chính sách này thường phải được thiết kế độc lập.
+`EXPIRE key 3600` deletes the **entire List** upon expiration; it does not shrink the List to 100 elements. `LTRIM 0 99` caps length at 100, but does not delete the key after one hour. For history caches, these two policies usually need to be designed independently.
 
-## 16. Redis Cluster, replication và persistence
+## 16. Redis Cluster, Replication, and Persistence
 
-Ba lệnh `LINSERT`, `LREM` và `LTRIM` chỉ thao tác **một khóa List**, do đó client Redis Cluster có thể định tuyến chúng tới node sở hữu hash slot của khóa đó. Nếu script/transaction có thêm khóa khác, phải xét giới hạn multi-key và cùng slot.
+The three commands `LINSERT`, `LREM`, and `LTRIM` each operate on **one List key**, so Redis Cluster clients can route them to the node owning that key's hash slot. If a script/transaction touches additional keys, multi-key and same-slot constraints apply.
 
-Các vấn đề cần nhớ:
+Important points to keep in mind:
 
-- Một lệnh đã thực hiện trên primary không đồng nghĩa replica đã nhận thay đổi ngay lập tức. Replication thông thường của Redis là bất đồng bộ.
-- `LREM` hoặc `LTRIM` xóa phần tử trên primary là thay đổi dữ liệu nghiệp vụ; backup/AOF/RDB cần được đánh giá theo yêu cầu khôi phục.
-- Khi failover, ghi mới chưa được sao chép có thể bị mất. `OK` của `LTRIM` không phải bằng chứng mọi replica đã lưu trạng thái mới.
-- Nếu List chứa nhiều phần tử hoặc payload lớn, lưu bền, đồng bộ, khôi phục và truyền dữ liệu có thể tốn tài nguyên đáng kể.
+- A command executed on the primary does not mean replicas receive the change immediately. Standard Redis replication is asynchronous.
+- `LREM` or `LTRIM` removing elements on the primary is a business data mutation; backup/AOF/RDB settings should be evaluated against recovery requirements.
+- During failover, recent writes not yet replicated can be lost. An `OK` from `LTRIM` is not proof that every replica has persisted the new state.
+- If a List contains many elements or large payloads, persistence, synchronization, recovery, and data transfer can consume significant resources.
 
-Prefix đặt tên khóa (như `queue:pending`, `recent:events:user:42`) giúp quản lý mục đích; prefix không tự giới hạn RAM, tạo bảo mật hay phân phối một List lớn ra nhiều shard. Một List là một key thuộc một hash slot cụ thể.
+Key prefixes (like `queue:pending`, `recent:events:user:42`) help organize purpose; prefixes do not automatically cap RAM, enforce security, or distribute a large List across multiple shards. One List is one key belonging to a single hash slot.
 
-## 17. Thực hành Java với Lettuce
+## 17. Java Practice with Lettuce
 
-Ứng dụng Java nên dùng thao tác List trực tiếp trên Redis thay vì tải toàn bộ List để chỉnh sửa ở JVM. Với Lettuce, các lệnh `LINSERT`, `LREM` và `LTRIM` có thể được gọi thông qua `RedisCommands`.
+Java applications should manipulate Lists directly on Redis instead of downloading the whole List to edit in the JVM. With Lettuce, `LINSERT`, `LREM`, and `LTRIM` are invoked via `RedisCommands`.
 
-Ví dụ cho Redis standalone cục bộ:
+Example for local standalone Redis:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -625,18 +625,18 @@ public class RedisListEditDemo {
             RedisCommands<String, String> redis = connection.sync();
             String key = "lab:java:list:steps";
 
-            redis.del(key); // Chỉ dọn khóa lab do ví dụ sở hữu.
+            redis.del(key); // Clean up only the lab key owned by this example.
             redis.rpush(key, "created", "paid", "packed", "shipped");
 
-            // Tham số true nghĩa là chèn BEFORE pivot.
+            // Parameter true means insert BEFORE pivot.
             Long insertedLength = redis.linsert(key, true, "packed", "verified");
             System.out.println("Length after LINSERT: " + insertedLength);
 
-            // Xóa tối đa 1 phần tử khớp, quét từ head.
+            // Remove at most 1 matching element, scanning from head.
             Long removedCount = redis.lrem(key, 1, "packed");
             System.out.println("Removed: " + removedCount);
 
-            // Giữ tối đa 3 phần tử đầu.
+            // Keep at most the first 3 elements.
             String result = redis.ltrim(key, 0, 2);
             System.out.println("LTRIM: " + result);
             System.out.println("Final list: " + redis.lrange(key, 0, -1));
@@ -647,31 +647,31 @@ public class RedisListEditDemo {
 }
 ~~~
 
-Trong ví dụ, `linsert(key, true, pivot, value)` là cách ký hiệu của Lettuce cho chèn **BEFORE**; đối số `false` tương ứng **AFTER**. Cần dùng phiên bản Lettuce có các phương thức tương ứng và cấu hình connection đúng Redis server đang chạy.
+In this example, `linsert(key, true, pivot, value)` is Lettuce's convention for inserting **BEFORE**; passing `false` corresponds to **AFTER**. Use a Lettuce version supporting these methods and configure the connection for the running Redis server.
 
-Với môi trường thật:
+In real environments:
 
-- Lấy endpoint, username/password và TLS từ cấu hình hoặc secret manager.
-- Tránh `redis.del(key)` cho dữ liệu nghiệp vụ; lệnh dọn trong ví dụ chỉ phù hợp với khóa lab đã biết trước.
-- Không giữ các phản hồi `LRANGE 0 -1` lớn trong heap khi List rất dài.
-- Gắn metric độ trễ và số phần tử để nhận diện List tăng bất thường.
-- Khi cần cập nhật nhiều bước trong một giao dịch, sử dụng API transaction/script của thư viện, xử lý cả trường hợp lỗi và reconnect.
+- Load endpoints, username/password, and TLS settings from configuration or a secret manager.
+- Avoid `redis.del(key)` on business data; cleanup in the example is only appropriate for a known lab key.
+- Do not retain large `LRANGE 0 -1` responses on the heap when Lists are very long.
+- Track latency and element-count metrics to detect abnormally growing Lists.
+- When multiple steps must update together in a transaction, use the library's transaction/script APIs and handle errors and reconnects.
 
-### Phân biệt kiểu trả về của ba thao tác
+### Distinguishing return types of the three operations
 
-Trong Java:
+In Java:
 
 ~~~text
-LINSERT -> Long: chiều dài mới hoặc 0/-1
-LREM    -> Long: số phần tử xóa được
-LTRIM   -> String: "OK" nếu lệnh hoàn tất bình thường
+LINSERT -> Long: new length or 0/-1
+LREM    -> Long: number of elements removed
+LTRIM   -> String: "OK" if command completed normally
 ~~~
 
-Không xử lý `LTRIM` như lệnh trả số phần tử đã cắt, và không nhầm `LINSERT 0` với thao tác chèn thành công.
+Do not treat `LTRIM` as returning the number of trimmed elements, and do not confuse `LINSERT 0` with a successful insertion.
 
-## 18. Kiểm tra và chẩn đoán List trên môi trường thực tế
+## 18. Inspecting and Diagnosing Lists in Real Environments
 
-Các lệnh quan sát nên bắt đầu từ phạm vi nhỏ:
+Inspection commands should start with small scopes:
 
 ~~~redis
 TYPE recent:events:user:42
@@ -681,37 +681,37 @@ TTL recent:events:user:42
 MEMORY USAGE recent:events:user:42
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `TYPE` kiểm tra kiểu `list` hay `none`; nếu không phải List, `LINSERT`/`LREM`/`LTRIM` sẽ có lỗi `WRONGTYPE`.
-- `LLEN` quan sát tốc độ tăng số phần tử.
-- `LRANGE 0 19` trả tối đa 20 phần tử đầu để kiểm tra thứ tự mà không tải toàn bộ key.
-- `TTL` phát hiện List có/không có expiry; kết quả `-1` nghĩa là khóa còn tồn tại nhưng không có TTL, `-2` là khóa thiếu.
-- `MEMORY USAGE` cho góc nhìn RAM ước tính theo cấu trúc và overhead, khác với chỉ đếm phần tử.
+- `TYPE` checks whether it is `list` or `none`; if not a List, `LINSERT`/`LREM`/`LTRIM` will return `WRONGTYPE`.
+- `LLEN` monitors element-count growth rate.
+- `LRANGE 0 19` returns up to the first 20 elements to verify order without fetching the whole key.
+- `TTL` checks whether the List has an expiry; `-1` means the key exists with no TTL, `-2` means the key is missing.
+- `MEMORY USAGE` gives estimated RAM including structure and overhead, unlike just counting elements.
 
-Nếu có độ trễ cao, kết hợp `SLOWLOG GET`, metrics ở Java client, kích thước List, kích thước phần tử và thông số của Redis node. Một `LREM` quét qua List lớn hoặc `LINSERT` với pivot cuối List có thể khiến CPU và độ trễ tăng.
+If latency spikes, combine `SLOWLOG GET`, Java client metrics, List size, element sizes, and Redis node stats. An `LREM` scanning a large List or `LINSERT` with a pivot near the tail can drive up CPU and latency.
 
-### Các triệu chứng phổ biến
+### Common Symptoms
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| `LINSERT` trả `0` | Key không tồn tại | `EXISTS`/`TYPE`, tên khóa, logical DB, TTL |
-| `LINSERT` trả `-1` | Pivot không được tìm thấy | Giá trị chính xác, duplicate, thay đổi concurrent |
-| `LREM` trả `0` | Không có phần tử khớp hoặc key thiếu | Giá trị byte, serialization, `LLEN` |
-| `LTRIM` trả `OK` nhưng List mất | Đoạn giữ rỗng nên key bị xóa | `start/stop`, `LLEN`, quy tắc index âm |
-| List bị cắt sai đầu | Nhầm LPUSH với RPUSH và vùng mới/cũ | `LRANGE 0 ...`, chiều thêm |
-| List quá dài | Chỉ push, không có trim hoặc trim bị bỏ qua | `LLEN`, lịch sử lỗi và transaction |
-| Có lỗi `WRONGTYPE` | Cùng tên key bị lưu kiểu khác | `TYPE`, quy tắc namespace và migration |
-| TTL “biến mất” | Key đã bị xóa rồi tái tạo | `EXISTS`/`TTL`, luồng tạo mới và policy expiry |
-| Queue mất job | `LTRIM` hoặc pop đã xóa phần tử chưa xử lý | Xem thiết kế ack/retry, chuyển sang queue phù hợp |
+| `LINSERT` returns `0` | Key does not exist | `EXISTS`/`TYPE`, key name, logical DB, TTL |
+| `LINSERT` returns `-1` | Pivot not found | Exact value, duplicates, concurrent modifications |
+| `LREM` returns `0` | No matching element or missing key | Byte value, serialization, `LLEN` |
+| `LTRIM` returns `OK` but List disappears | Kept slice was empty so key was deleted | `start/stop`, `LLEN`, negative index rules |
+| List trimmed from the wrong end | Confused LPUSH with RPUSH and new/old ends | `LRANGE 0 ...`, insertion direction |
+| List grows too long | Push only, missing trim, or skipped trim | `LLEN`, error logs, and transactions |
+| `WRONGTYPE` error | Same key name holds another type | `TYPE`, namespace conventions, and migrations |
+| TTL "disappeared" | Key was deleted and recreated | `EXISTS`/`TTL`, recreation flows, and expiry policy |
+| Queue lost jobs | `LTRIM` or pop removed unprocessed items | Review ack/retry design, consider appropriate queue |
 
-Không dùng `KEYS *` hoặc `LRANGE key 0 -1` trên keyspace/List lớn để chẩn đoán thường xuyên. Với nhu cầu khám phá keyspace, dùng `SCAN` có giới hạn; lưu ý kết quả quét không tạo snapshot nhất quán khi dữ liệu thay đổi.
+Do not use `KEYS *` or `LRANGE key 0 -1` on large keyspaces/Lists for routine diagnostics. For keyspace discovery, use bounded `SCAN`; note that scan results do not form a consistent snapshot while data changes.
 
-## 19. Bài tập thực hành tự kiểm tra
+## 19. Self-Check Practice Exercises
 
-Các bài sau dành cho `redis-cli` trên Redis thử nghiệm. Mỗi bài dùng khóa `lab:` riêng để không ảnh hưởng dữ liệu khác.
+These exercises are for `redis-cli` on a test Redis instance. Each uses separate `lab:` keys so other data is untouched.
 
-### Bài A — LINSERT và phân biệt mã kết quả
+### Exercise A — LINSERT and distinguishing return codes
 
 ~~~redis
 RPUSH lab:quiz:insert one three
@@ -721,9 +721,9 @@ LINSERT lab:quiz:insert AFTER absent four
 LINSERT lab:quiz:missing BEFORE one zero
 ~~~
 
-**Kỳ vọng:** lần chèn đầu trả `3` và List thành `one, two, three`; lần chèn với pivot không có trả `-1`; lần chèn vào khóa chưa tồn tại trả `0`.
+**Expected:** the first insert returns `3` and the List becomes `one, two, three`; inserting with a missing pivot returns `-1`; inserting into a non-existent key returns `0`.
 
-### Bài B — Pivot xuất hiện hai lần
+### Exercise B — Pivot appears twice
 
 ~~~redis
 RPUSH lab:quiz:pivot A B A C
@@ -731,9 +731,9 @@ LINSERT lab:quiz:pivot BEFORE A X
 LRANGE lab:quiz:pivot 0 -1
 ~~~
 
-**Kỳ vọng:** `X, A, B, A, C`, vì Redis chọn pivot `A` đầu tiên tính từ head.
+**Expected:** `X, A, B, A, C`, because Redis selects the first pivot `A` counting from head.
 
-### Bài C — LREM theo ba hướng
+### Exercise C — LREM in three directions
 
 ~~~redis
 RPUSH lab:quiz:rem x y x z x
@@ -745,13 +745,13 @@ LREM lab:quiz:rem 0 x
 LRANGE lab:quiz:rem 0 -1
 ~~~
 
-**Kỳ vọng theo từng bước:**
+**Expected step by step:**
 
-1. `LREM -1 x` xóa `x` cuối cùng, còn `x, y, x, z`.
-2. `LREM 1 x` xóa `x` đầu tiên, còn `y, x, z`.
-3. `LREM 0 x` xóa mọi `x` còn lại, còn `y, z`.
+1. `LREM -1 x` removes the last `x`, leaving `x, y, x, z`.
+2. `LREM 1 x` removes the first `x`, leaving `y, x, z`.
+3. `LREM 0 x` removes all remaining `x`, leaving `y, z`.
 
-### Bài D — LTRIM với chỉ số âm
+### Exercise D — LTRIM with negative indices
 
 ~~~redis
 RPUSH lab:quiz:trim a b c d e
@@ -759,9 +759,9 @@ LTRIM lab:quiz:trim -3 -1
 LRANGE lab:quiz:trim 0 -1
 ~~~
 
-**Kỳ vọng:** `c, d, e`. Nếu đổi thành `LTRIM lab:quiz:trim 0 0`, List chỉ giữ `c` ở head.
+**Expected:** `c, d, e`. If changed to `LTRIM lab:quiz:trim 0 0`, the List keeps only `c` at head.
 
-### Bài E — Khi nào khóa biến mất?
+### Exercise E — When does the key disappear?
 
 ~~~redis
 RPUSH lab:quiz:empty only
@@ -770,9 +770,9 @@ EXISTS lab:quiz:empty
 TTL lab:quiz:empty
 ~~~
 
-**Kỳ vọng:** `EXISTS` trả `0`, `TTL` trả `-2`. Làm tương tự bằng `LTRIM` với khoảng không hợp lệ để thấy Redis cũng xóa List rỗng.
+**Expected:** `EXISTS` returns `0`, `TTL` returns `-2`. Repeat similarly with `LTRIM` using an empty range to confirm Redis deletes an empty List.
 
-### Bài F — Duy trì 3 phần tử gần nhất
+### Exercise F — Maintaining the 3 most recent elements
 
 ~~~redis
 LPUSH lab:quiz:recent event-1
@@ -786,61 +786,61 @@ LTRIM lab:quiz:recent 0 2
 LRANGE lab:quiz:recent 0 -1
 ~~~
 
-**Kỳ vọng:** `event-4, event-3, event-2`. Hãy giải thích vì sao khi dùng `RPUSH` thay `LPUSH`, khoảng trim đúng phải là `-3 -1` để giữ các phần tử mới nhất.
+**Expected:** `event-4, event-3, event-2`. Explain why, when using `RPUSH` instead of `LPUSH`, the correct trim range must be `-3 -1` to retain the newest elements.
 
-### Bài G — Thiết kế queue có retry
+### Exercise G — Designing a queue with retries
 
-Giả sử worker nhận task từ List và phải gọi dịch vụ thanh toán có thể lỗi. Hỏi:
+Suppose a worker pulls tasks from a List and must call a payment service that can fail. Questions:
 
-1. Vì sao `BRPOP` rồi thực thi công việc có nguy cơ mất task?
-2. Vì sao `LREM processing 1 taskId` chỉ phù hợp nếu taskId là định danh đáng tin cậy?
-3. Nếu worker hoàn thành rồi chết trước khi ack, điều gì có thể xảy ra khi retry?
-4. Khi nào nên thay giao thức List tùy biến bằng Redis Streams?
+1. Why does `BRPOP` followed by task execution risk losing a task?
+2. Why is `LREM processing 1 taskId` suitable only if `taskId` is a trustworthy unique identifier?
+3. If a worker finishes processing and crashes before acking, what can happen on retry?
+4. When should a custom List protocol be replaced by Redis Streams?
 
-**Gợi ý:** cần nghĩ đến thao tác chuyển pending → processing, xác nhận xử lý, khôi phục task treo, khả năng xử lý lặp và idempotency. Redis Streams hỗ trợ consumer group/pending/ack nhưng vẫn cần chính sách retry và xử lý nghiệp vụ trùng lặp.
+**Hint:** think about atomic pending → processing transfer, completion acks, stuck-task recovery, duplicate processing, and idempotency. Redis Streams supports consumer groups/pending/ack, though retry policies and duplicate business handling are still required.
 
-## 20. Những nhầm lẫn cần tránh
+## 20. Misconceptions to Avoid
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “LINSERT nhận index.” | LINSERT dùng **giá trị pivot**, không dùng chỉ số. |
-| “LINSERT -1 là khóa thiếu.” | `-1` là **không tìm thấy pivot**; khóa thiếu trả `0`. |
-| “LINSERT chọn pivot cuối cùng nếu dùng AFTER.” | BEFORE/AFTER chỉ chọn phía chèn; pivot được tìm từ head. |
-| “LREM count=0 không xóa gì.” | `count=0` xóa **tất cả** phần tử có giá trị khớp. |
-| “LREM -2 nghĩa là xóa hai phần tử ở index -2.” | Số âm biểu diễn **số lần khớp cần xóa từ tail**. |
-| “LREM so sánh theo ID trong JSON.” | LREM so sánh **toàn bộ giá trị phần tử**, không parse JSON. |
-| “LTRIM giữ phần ngoài đoạn start..stop.” | LTRIM giữ **phần trong đoạn**, xóa phần ngoài. |
-| “LTRIM 0 99 giữ 99 phần tử.” | Vì `stop` bao gồm, nó giữ tối đa **100 phần tử**. |
-| “LTRIM 0 -1 xóa List.” | Nó giữ **toàn bộ List** nếu key đang tồn tại. |
-| “LTRIM OK chắc chắn vẫn còn khóa.” | Đoạn giữ rỗng có thể xóa khóa và vẫn trả `OK`. |
-| “LTRIM tự đặt TTL cho List.” | TTL và giới hạn chiều dài là hai chính sách khác nhau. |
-| “List luôn nhanh vì Redis ở RAM.” | Quét pivot, xóa theo giá trị và phản hồi lớn vẫn có thể tốn chi phí O(N). |
-| “List queue với LREM ack bảo đảm exactly-once.” | Cần retry, idempotency và xử lý crash; có thể cân nhắc Streams. |
+| "LINSERT takes an index." | LINSERT uses a **pivot value**, not an index. |
+| "LINSERT -1 means missing key." | `-1` means **pivot not found**; a missing key returns `0`. |
+| "LINSERT picks the last pivot if using AFTER." | BEFORE/AFTER only chooses the insertion side; the pivot is searched from head. |
+| "LREM count=0 deletes nothing." | `count=0` deletes **all** elements with matching value. |
+| "LREM -2 means delete two elements at index -2." | A negative count specifies **how many matches to delete from the tail**. |
+| "LREM compares by ID inside JSON." | LREM compares **the full element value**, without parsing JSON. |
+| "LTRIM keeps elements outside start..stop." | LTRIM keeps **the slice inside the range**, deleting what is outside. |
+| "LTRIM 0 99 keeps 99 elements." | Because `stop` is inclusive, it keeps at most **100 elements**. |
+| "LTRIM 0 -1 deletes the List." | It keeps **the entire List** if the key exists. |
+| "LTRIM OK guarantees the key still exists." | An empty kept slice deletes the key and still returns `OK`. |
+| "LTRIM automatically sets a TTL on the List." | TTL and length limits are two separate policies. |
+| "Lists are always fast because Redis is in RAM." | Pivot scans, value-based removals, and huge responses can still incur O(N) cost. |
+| "A List queue with LREM ack guarantees exactly-once." | Retries, idempotency, and crash handling are needed; consider Streams. |
 
-## 21. Checklist chọn lệnh và kiểm soát dữ liệu
+## 21. Checklist for Choosing Commands and Controlling Data
 
-- [ ] Mục tiêu là chèn theo **pivot**, xóa theo **giá trị**, hay cắt theo **chỉ số**?
-- [ ] Các phần tử có thể trùng nhau không? Nếu có, `LINSERT` phải gắn với pivot nào?
-- [ ] Với `LREM`, `count` cần dương, âm hay bằng 0? Điều gì xảy ra nếu số phần tử khớp ít hơn dự kiến?
-- [ ] Với `LTRIM`, đã tính đúng `stop` bao gồm và chỉ số âm chưa?
-- [ ] Đã xử lý kết quả `LINSERT 0/-1`, `LREM 0`, `LTRIM OK` đúng nghĩa chưa?
-- [ ] Nếu List rỗng sau thao tác, ứng dụng có chấp nhận khóa bị xóa không?
-- [ ] Khi khóa được tái tạo, TTL có được thiết lập lại theo nghiệp vụ không?
-- [ ] List có giới hạn phần tử hoặc retention rõ ràng chưa?
-- [ ] Có nguy cơ `LINSERT`/`LREM` quét List quá dài hoặc `LRANGE` trả payload lớn không?
-- [ ] Nếu nhiều instance Java cùng thao tác, bước nào cần giao dịch/script?
-- [ ] Nếu List đại diện queue, đã thiết kế ack, retry, task ID và idempotency chưa?
-- [ ] Redis Cluster, replication và persistence có ảnh hưởng đến yêu cầu nhất quán/khôi phục không?
+- [ ] Is the goal inserting by **pivot**, deleting by **value**, or trimming by **index**?
+- [ ] Can elements duplicate? If so, which pivot should `LINSERT` target?
+- [ ] For `LREM`, should `count` be positive, negative, or 0? What happens if fewer matches exist than expected?
+- [ ] For `LTRIM`, have inclusive `stop` and negative indices been calculated accurately?
+- [ ] Are `LINSERT 0/-1`, `LREM 0`, and `LTRIM OK` return values handled accurately?
+- [ ] If the List becomes empty after an operation, is the application fine with the key being deleted?
+- [ ] When a key is recreated, is the TTL re-applied according to business requirements?
+- [ ] Does the List have an element cap or clear retention policy?
+- [ ] Is there any risk of `LINSERT`/`LREM` scanning overly long Lists or `LRANGE` returning huge payloads?
+- [ ] If multiple Java instances operate concurrently, which steps require transactions/scripts?
+- [ ] If the List represents a queue, have ack, retry, task IDs, and idempotency been designed?
+- [ ] Do Redis Cluster, replication, and persistence affect consistency/recovery requirements?
 
-## 22. Tổng kết
+## 22. Summary
 
-`LINSERT`, `LREM` và `LTRIM` là ba lệnh chỉnh sửa Redis List theo ba tiêu chí khác nhau: **giá trị mốc**, **giá trị cần xóa** và **khoảng chỉ số cần giữ**. Chúng cho phép tránh việc tải toàn bộ List sang ứng dụng Java để chỉnh sửa rồi ghi lại, nhưng người thiết kế phải hiểu thứ tự, phần tử trùng lặp, giá trị trả về, giới hạn hiệu năng và tác động lên vòng đời khóa.
+`LINSERT`, `LREM`, and `LTRIM` are three commands that modify a Redis List according to three criteria: **pivot value**, **value to delete**, and **index range to retain**. They avoid pulling the whole List into a Java application to edit and write back, yet designers must understand ordering, duplicate elements, return values, performance limits, and key-lifecycle impacts.
 
-Đối với lịch sử gần đây, `LPUSH + LTRIM 0 N-1` hoặc `RPUSH + LTRIM -N -1` là mẫu thiết kế hữu ích, nhất là khi gộp thao tác thành transaction/script phù hợp. Với queue quan trọng cần xác nhận xử lý và retry, hãy cân nhắc Redis Streams hoặc cơ chế queue hoàn chỉnh. Khi List tăng lớn, phải đo `LLEN`, memory, latency, và thiết kế giới hạn tăng trưởng phù hợp với mục tiêu cache, lưu trữ trạng thái và vận hành Redis.
+For recent history, `LPUSH + LTRIM 0 N-1` or `RPUSH + LTRIM -N -1` is a useful pattern, especially when wrapped in an appropriate transaction or script. For critical queues requiring processing acknowledgements and retries, consider Redis Streams or a full-featured queue mechanism. When a List grows large, measure `LLEN`, memory, and latency, and bound growth appropriately for caching, state storage, and Redis operations.
 
-## Tài liệu tra cứu
+## Reference Documentation
 
-- [Redis LINSERT](https://redis.io/docs/latest/commands/linsert/) — cú pháp, mã trả về và độ phức tạp.
-- [Redis LREM](https://redis.io/docs/latest/commands/lrem/) — ý nghĩa `count` và số phần tử bị xóa.
-- [Redis LTRIM](https://redis.io/docs/latest/commands/ltrim/) — chỉ số, khoảng giữ và mẫu List giới hạn chiều dài.
-- [Redis Lists](https://redis.io/docs/latest/develop/data-types/lists/) — giới thiệu cấu trúc dữ liệu và các thao tác ở hai đầu.
+- [Redis LINSERT](https://redis.io/docs/latest/commands/linsert/) — syntax, return codes, and complexity.
+- [Redis LREM](https://redis.io/docs/latest/commands/lrem/) — meaning of `count` and removed element count.
+- [Redis LTRIM](https://redis.io/docs/latest/commands/ltrim/) — indices, kept slice, and capped List pattern.
+- [Redis Lists](https://redis.io/docs/latest/develop/data-types/lists/) — introduction to the data structure and double-ended operations.

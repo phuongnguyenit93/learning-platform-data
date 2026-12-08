@@ -1,208 +1,208 @@
-# Hệ thống phân tán là gì và khác gì với một tiến trình đa luồng
+# What Is a Distributed System and How Does It Differ from a Multithreaded Process
 
-Một **hệ thống phân tán (distributed system)** gồm nhiều máy tính hoặc nút xử lý độc lập phối hợp với nhau qua mạng để cung cấp một dịch vụ hay hoàn thành một công việc chung. Mỗi nút có bộ xử lý, bộ nhớ và trạng thái thực thi riêng. Các nút trao đổi thông tin bằng thông điệp, chẳng hạn yêu cầu HTTP, lời gọi thủ tục từ xa (RPC) hoặc bản tin qua hàng đợi.
+A **distributed system** consists of multiple independent computers or processing nodes collaborating over a network to provide a service or accomplish a shared task. Each node has its own processor, memory, and execution state. Nodes exchange information via messages, such as HTTP requests, Remote Procedure Calls (RPC), or messages through a queue.
 
-Một **tiến trình đa luồng (multithreaded process)** cũng có nhiều dòng thực thi cùng làm việc, nhưng các luồng thuộc cùng một tiến trình và chia sẻ không gian địa chỉ của tiến trình. Chúng có thể trao đổi dữ liệu bằng cách đọc và ghi trực tiếp bộ nhớ chung, với điều kiện phải đồng bộ khi truy cập xung đột.
+A **multithreaded process** also has multiple threads of execution working concurrently, but the threads belong to the same process and share the process's address space. They can exchange data by reading and writing shared memory directly, provided conflicting accesses are properly synchronized.
 
-Khác biệt cốt lõi nằm ở ranh giới phối hợp: các luồng trong một tiến trình thường dựa vào bộ nhớ chung và cơ chế đồng bộ của hệ điều hành; các nút trong hệ thống phân tán dựa vào mạng và giao thức thông điệp. Sự khác biệt này làm thay đổi cách thiết kế, cách xử lý lỗi, hiệu năng và độ tin cậy của chương trình.
+The core difference lies in the coordination boundary: threads within a single process typically rely on shared memory and operating system synchronization primitives; nodes in a distributed system rely on the network and message protocols. This difference changes how programs are designed, how failures are handled, performance, and reliability.
 
-## 1. Nhận diện một hệ thống phân tán
+## 1. Recognizing a Distributed System
 
-Một hệ thống được xem là phân tán khi nhiều thành phần thực thi độc lập phối hợp để người dùng hoặc ứng dụng nhìn thấy một dịch vụ thống nhất. Các thành phần có thể nằm trên nhiều máy vật lý, máy ảo hoặc container; điều quan trọng là chúng có ranh giới thực thi và giao tiếp với nhau qua một cơ chế truyền thông điệp.
+A system is considered distributed when multiple independent execution components collaborate so that a user or application sees a unified service. The components may reside on multiple physical machines, virtual machines, or containers; what matters is that they have separate execution boundaries and communicate with one another through a message-passing mechanism.
 
-Ví dụ, một cửa hàng trực tuyến có thể gồm:
+For example, an online store might include:
 
-- Dịch vụ giao diện nhận yêu cầu từ trình duyệt.
-- Dịch vụ danh mục cung cấp thông tin sản phẩm.
-- Dịch vụ đơn hàng ghi nhận đơn mua.
-- Dịch vụ thanh toán trao đổi với cổng thanh toán.
-- Cơ sở dữ liệu và hàng đợi thông điệp lưu trữ hoặc chuyển giao công việc.
+- A frontend service receiving requests from the browser.
+- A catalog service providing product information.
+- An order service recording purchase orders.
+- A payment service communicating with a payment gateway.
+- A database and a message queue storing or handing off work.
 
-Các dịch vụ này có thể chạy trên các máy khác nhau và được triển khai, khởi động hoặc mở rộng độc lập. Khi người dùng đặt hàng, chúng phối hợp qua mạng để hoàn tất một quy trình chung.
+These services can run on different machines and be deployed, started, or scaled independently. When a user places an order, they coordinate over the network to complete a shared workflow.
 
 ```mermaid
 flowchart LR
-    U[Trình duyệt] -->|HTTP| G[Cổng API]
-    G -->|Yêu cầu| O[Dịch vụ đơn hàng]
-    O -->|Kiểm tra sản phẩm| C[Dịch vụ danh mục]
-    O -->|Yêu cầu thanh toán| P[Dịch vụ thanh toán]
-    O -->|Ghi đơn| D[(Cơ sở dữ liệu đơn hàng)]
-    O -->|Phát sự kiện| Q[Hàng đợi thông điệp]
-    Q --> N[Dịch vụ thông báo]
+    U[Browser] -->|HTTP| G[API Gateway]
+    G -->|Request| O[Order Service]
+    O -->|Check product| C[Catalog Service]
+    O -->|Request payment| P[Payment Service]
+    O -->|Write order| D[(Order Database)]
+    O -->|Publish event| Q[Message Queue]
+    Q --> N[Notification Service]
 ```
 
-Hình này mô tả các thành phần logic. Trong triển khai thực tế, một thành phần có thể có nhiều bản sao, nhiều thành phần có thể nằm chung một máy, và đường đi của thông điệp có thể qua bộ cân bằng tải hoặc các lớp trung gian.
+This diagram illustrates the logical components. In a real deployment, a component may have multiple replicas, multiple components may reside on the same machine, and the message path may pass through load balancers or intermediary layers.
 
-Hệ thống phân tán không nhất thiết phải trải rộng qua nhiều quốc gia. Một cụm máy chủ trong cùng trung tâm dữ liệu cũng là hệ thống phân tán nếu các nút độc lập phối hợp qua mạng. Ngược lại, một máy tính có nhiều lõi CPU hoặc một tiến trình có nhiều luồng chưa tự động trở thành hệ thống phân tán.
+A distributed system does not necessarily span multiple countries. A server cluster inside the same data center is also a distributed system if independent nodes coordinate over a network. Conversely, a computer with multiple CPU cores or a process with multiple threads does not automatically become a distributed system.
 
-## 2. Tiến trình đa luồng hoạt động như thế nào?
+## 2. How Does a Multithreaded Process Work?
 
-Một tiến trình là môi trường thực thi do hệ điều hành quản lý. Nó có không gian địa chỉ ảo và các tài nguyên như mã chương trình, dữ liệu, heap và tệp đang mở. Các luồng bên trong tiến trình có trạng thái CPU và ngăn xếp riêng, nhưng cùng truy cập những vùng nhớ chung của tiến trình.
+A process is an execution environment managed by the operating system. It has a virtual address space and resources such as program code, data, heap, and open files. Threads inside a process have their own CPU state and stack, but share access to the common memory regions of the process.
 
-Ví dụ, một ứng dụng có hai luồng xử lý hai phần công việc. Cả hai có thể cùng đọc một cấu trúc dữ liệu trong heap, cập nhật bộ đếm dùng chung hoặc đưa công việc vào một hàng đợi trong bộ nhớ. Việc trao đổi này nhanh vì không cần gửi dữ liệu qua mạng hay chuyển dữ liệu sang một tiến trình độc lập.
+For example, an application has two threads handling two parts of a job. Both can read a data structure in the heap, update a shared counter, or enqueue work into an in-memory queue. This exchange is fast because there is no need to send data over the network or transfer data to an independent process.
 
-Tuy nhiên, bộ nhớ chung cũng tạo ra tranh chấp. Nếu hai luồng cùng cập nhật một biến mà không có đồng bộ phù hợp, chương trình có thể gặp data race hoặc lỗi thứ tự thực thi. Mutex, semaphore, biến nguyên tử và condition variable là các công cụ thường dùng để phối hợp.
+However, shared memory also introduces contention. If two threads update the same variable without proper synchronization, the program can suffer from a data race or execution-order bugs. Mutexes, semaphores, atomic variables, and condition variables are commonly used tools for coordination.
 
 ```mermaid
 flowchart TB
-    P[Tiến trình ứng dụng<br/>Một không gian địa chỉ]
-    P --> M[Mã và dữ liệu dùng chung]
-    P --> H[Heap dùng chung]
-    P --> T1[Luồng A<br/>Thanh ghi và stack riêng]
-    P --> T2[Luồng B<br/>Thanh ghi và stack riêng]
-    T1 -->|Đọc / ghi| H
-    T2 -->|Đọc / ghi| H
-    T1 -.-> L[Mutex hoặc atomic]
+    P[Application Process<br/>Single address space]
+    P --> M[Shared code and data]
+    P --> H[Shared heap]
+    P --> T1[Thread A<br/>Private registers and stack]
+    P --> T2[Thread B<br/>Private registers and stack]
+    T1 -->|Read / write| H
+    T2 -->|Read / write| H
+    T1 -.-> L[Mutex or atomic]
     T2 -.-> L
 ```
 
-Hệ điều hành lập lịch các luồng lên CPU. Trên một lõi, các luồng có thể luân phiên chạy; trên nhiều lõi, chúng có thể thực thi song song. Dù chạy trên một hay nhiều lõi, các luồng vẫn thuộc cùng tiến trình và có thể truy cập bộ nhớ chung theo quyền của tiến trình.
+The operating system schedules threads onto CPUs. On a single core, threads can interleave execution; on multiple cores, they can execute in parallel. Whether running on one or multiple cores, the threads still belong to the same process and can access shared memory according to the process's permissions.
 
-## 3. Các nút trong hệ thống phân tán giao tiếp bằng thông điệp
+## 3. Nodes in a Distributed System Communicate via Messages
 
-Trong hệ thống phân tán, mỗi nút có không gian địa chỉ riêng. Một nút không thể lấy con trỏ trong bộ nhớ của nút khác rồi truy cập trực tiếp như hai luồng trong cùng tiến trình. Muốn trao đổi dữ liệu, các nút phải gửi thông điệp qua một phương tiện giao tiếp như Ethernet, Wi-Fi hoặc mạng nội bộ của trung tâm dữ liệu.
+In a distributed system, each node has its own address space. One node cannot take a pointer into another node's memory and access it directly like two threads in the same process. To exchange data, nodes must send messages over a communication medium such as Ethernet, Wi-Fi, or a data center's internal network.
 
-Một thông điệp thường đi qua các bước:
+A message typically goes through these steps:
 
-1. **Tạo yêu cầu:** ứng dụng đóng gói dữ liệu cần gửi, ví dụ mã khách hàng và mã sản phẩm.
-2. **Tuần tự hóa (serialization):** dữ liệu được chuyển thành dạng có thể truyền, chẳng hạn JSON, Protocol Buffers hoặc định dạng nhị phân riêng.
-3. **Truyền qua mạng:** socket, HTTP, RPC hoặc hệ thống hàng đợi chuyển dữ liệu tới nút đích.
-4. **Giải mã và xử lý:** nút nhận kiểm tra, giải mã thông điệp rồi thực hiện công việc.
-5. **Trả kết quả hoặc phát sự kiện:** nút đích gửi phản hồi hoặc phát một thông điệp mới để thành phần khác tiếp tục xử lý.
+1. **Create the request:** the application packages the data to send, such as customer ID and product ID.
+2. **Serialization:** the data is converted into a transmittable format, such as JSON, Protocol Buffers, or a custom binary format.
+3. **Transmit over the network:** sockets, HTTP, RPC, or a queueing system transfer the data to the destination node.
+4. **Decode and process:** the receiving node validates, decodes the message, and then executes the work.
+5. **Return a result or emit an event:** the destination node sends a response or emits a new message for another component to continue processing.
 
-Hai kiểu giao tiếp thường gặp là:
+Two common communication patterns are:
 
-- **Yêu cầu – phản hồi (request–response):** bên gọi gửi yêu cầu và chờ kết quả. HTTP và nhiều kiểu RPC hoạt động theo mô hình này.
-- **Giao tiếp bất đồng bộ:** bên gửi đưa thông điệp vào hàng đợi hoặc luồng sự kiện rồi tiếp tục công việc; bên nhận xử lý khi sẵn sàng. Cách này giảm phụ thuộc thời gian trực tiếp giữa hai thành phần, nhưng cần quản lý việc giao nhận, thứ tự và xử lý lặp.
+- **Request–response:** the caller sends a request and waits for a result. HTTP and many RPC styles operate under this model.
+- **Asynchronous communication:** the sender places a message into a queue or event stream and continues its work; the receiver processes it when ready. This reduces direct temporal coupling between two components, but requires managing delivery, ordering, and duplicate handling.
 
 ```mermaid
 sequenceDiagram
-    participant A as Dịch vụ A
-    participant N as Mạng
-    participant B as Dịch vụ B
-    A->>N: Gửi yêu cầu đã tuần tự hóa
-    N->>B: Chuyển thông điệp
-    B->>B: Giải mã và xử lý
-    B-->>N: Gửi phản hồi
-    N-->>A: Chuyển phản hồi
+    participant A as Service A
+    participant N as Network
+    participant B as Service B
+    A->>N: Send serialized request
+    N->>B: Deliver message
+    B->>B: Decode and process
+    B-->>N: Send response
+    N-->>A: Deliver response
 ```
 
-Thông điệp phải có định dạng và ý nghĩa mà hai bên cùng hiểu. Vì các dịch vụ có thể được phát triển hoặc triển khai độc lập, giao thức cần quy định trường dữ liệu, kiểu dữ liệu, phiên bản, cách báo lỗi và giới hạn tương thích.
+A message must have a format and meaning understood by both sides. Because services may be developed or deployed independently, the protocol must specify data fields, data types, versioning, error reporting, and compatibility limits.
 
-## 4. So sánh hệ thống phân tán và tiến trình đa luồng
+## 4. Comparing a Distributed System and a Multithreaded Process
 
-| Khía cạnh | Tiến trình đa luồng | Hệ thống phân tán |
+| Aspect | Multithreaded Process | Distributed System |
 | --- | --- | --- |
-| Thành phần | Nhiều luồng trong cùng tiến trình | Nhiều nút hoặc tiến trình độc lập phối hợp |
-| Bộ nhớ | Chia sẻ không gian địa chỉ của tiến trình | Mỗi nút có bộ nhớ và không gian địa chỉ riêng |
-| Giao tiếp | Đọc/ghi bộ nhớ chung, hàng đợi nội bộ, primitive đồng bộ | Gửi thông điệp qua mạng, RPC, HTTP hoặc hàng đợi |
-| Đồng bộ | Mutex, semaphore, atomic, condition variable | Giao thức, khóa phân tán, quorum, điều phối thông điệp hoặc giao dịch phân tán |
-| Độ trễ | Thường thấp hơn vì không cần truyền qua mạng | Thường cao và biến động hơn do mạng và xử lý ở nút khác |
-| Lỗi | Lỗi luồng hoặc tiến trình; lỗi bộ nhớ có thể ảnh hưởng toàn tiến trình | Một nút hoặc đường mạng có thể lỗi trong khi các nút khác vẫn chạy |
-| Mở rộng | Thường mở rộng trong giới hạn máy, CPU và bộ nhớ | Có thể thêm máy hoặc bản sao dịch vụ để tăng năng lực |
-| Quản lý dữ liệu | Có thể dùng cấu trúc dữ liệu chung | Cần xác định nơi lưu, sao chép, đồng bộ và quy tắc nhất quán |
-| Vận hành | Chủ yếu trong phạm vi một máy và hệ điều hành | Cần giám sát mạng, nhiều nút, triển khai, cấu hình và phục hồi lỗi |
+| Components | Multiple threads within the same process | Multiple independent nodes or processes collaborating |
+| Memory | Shares the process's address space | Each node has its own memory and address space |
+| Communication | Shared-memory reads/writes, internal queues, synchronization primitives | Sending messages over the network, RPC, HTTP, or queues |
+| Synchronization | Mutex, semaphore, atomic, condition variable | Protocols, distributed locks, quorums, message orchestration, or distributed transactions |
+| Latency | Usually lower because network transmission is unnecessary | Usually higher and more variable due to the network and processing on another node |
+| Failures | Thread or process failure; memory errors can affect the entire process | A single node or network link can fail while other nodes keep running |
+| Scaling | Usually scales within the limits of a single machine, CPU, and memory | Can add machines or service replicas to increase capacity |
+| Data management | Can use shared data structures | Must define storage location, replication, synchronization, and consistency rules |
+| Operations | Primarily within the scope of a single machine and OS | Requires network monitoring, multi-node management, deployment, configuration, and failure recovery |
 
-Ranh giới không phải lúc nào cũng trùng với ranh giới phần cứng. Nhiều tiến trình độc lập trên cùng một máy có thể giao tiếp qua socket; nhiều container có thể chạy trên cùng máy chủ nhưng vẫn giao tiếp bằng mạng ảo. Ngược lại, một tiến trình đa luồng có thể tận dụng nhiều lõi CPU mà vẫn là chương trình chạy trong một môi trường tiến trình.
+Logical boundaries do not always match hardware boundaries. Multiple independent processes on the same machine can communicate via sockets; multiple containers can run on the same host yet still communicate over a virtual network. Conversely, a multithreaded process can utilize multiple CPU cores while remaining a program running inside a single process environment.
 
-## 5. Vì sao mạng làm thay đổi cách xử lý lỗi?
+## 5. Why Does the Network Change Failure Handling?
 
-Trong một tiến trình đa luồng, nếu một luồng cần dữ liệu từ luồng khác, nó thường đọc vùng nhớ chung hoặc chờ một điều kiện đồng bộ. Khi hai luồng cùng nằm trong một máy, hệ điều hành có thể quản lý việc lập lịch và đồng bộ trong cùng môi trường.
+In a multithreaded process, if one thread needs data from another thread, it typically reads a shared memory region or waits on a synchronization condition. When two threads are on the same machine, the operating system can manage scheduling and synchronization within the same environment.
 
-Trong hệ thống phân tán, khi một nút gửi yêu cầu nhưng không nhận được phản hồi, bên gửi khó biết chính xác điều gì đã xảy ra. Có thể nút nhận đã tắt; mạng bị gián đoạn; thông điệp bị mất; nút nhận đã xử lý xong nhưng phản hồi bị mất; hoặc nút nhận vẫn đang xử lý chậm.
+In a distributed system, when a node sends a request and receives no response, the sender cannot easily know for certain what happened. The receiving node might have shut down; the network might be interrupted; the message might have been lost; the receiving node might have finished processing but the response was lost; or the receiving node might still be processing slowly.
 
-Đây là **lỗi từng phần (partial failure)**: một phần hệ thống có thể ngừng hoạt động trong khi phần còn lại vẫn hoạt động. Hệ thống phân tán phải thiết kế để nhận diện và xử lý trạng thái không chắc chắn này.
+This is **partial failure**: part of the system can stop working while the rest keeps operating. A distributed system must be designed to detect and handle this uncertainty.
 
-Một số nguyên tắc quan trọng:
+Several key principles:
 
-- **Timeout:** không chờ phản hồi vô hạn. Mỗi thao tác mạng cần giới hạn thời gian phù hợp với mục tiêu dịch vụ.
-- **Retry có kiểm soát:** có thể thử lại khi lỗi tạm thời, thường dùng backoff và giới hạn số lần thử để tránh tạo thêm tải khi hệ thống đang quá tải.
-- **Idempotency:** thiết kế thao tác sao cho gửi lại cùng một yêu cầu không làm phát sinh tác dụng phụ lặp ngoài dự kiến. Ví dụ, yêu cầu tạo đơn có khóa idempotency để nhận diện lần gửi lại.
-- **Circuit breaker:** tạm ngừng gọi một dịch vụ liên tục thất bại để tránh làm cạn tài nguyên và cho dịch vụ đó thời gian phục hồi.
-- **Giám sát và ghi vết:** dùng log, metric và distributed tracing để lần theo yêu cầu đi qua nhiều dịch vụ.
+- **Timeouts:** do not wait indefinitely for a response. Every network operation needs a time limit aligned with the service objective.
+- **Controlled retries:** retries may be used for transient failures, typically with backoff and a maximum retry count to avoid adding load when the system is overloaded.
+- **Idempotency:** design operations so that resending the same request does not cause unintended repeated side effects. For example, an order-creation request includes an idempotency key to identify retries.
+- **Circuit breakers:** temporarily stop calling a service that fails repeatedly to prevent resource exhaustion and give that service time to recover.
+- **Monitoring and tracing:** use logs, metrics, and distributed tracing to follow requests across multiple services.
 
-Retry không tự bảo đảm một thao tác chỉ được thực hiện một lần. Nếu bên nhận đã hoàn tất công việc nhưng phản hồi bị mất, lần gửi lại có thể chạy công việc lần nữa. Muốn tránh tạo đơn hàng hoặc trừ tiền hai lần, ứng dụng cần định danh yêu cầu và lưu trạng thái xử lý một cách nhất quán.
+Retries do not automatically guarantee that an operation executes only once. If the receiver completed the work but the response was lost, a retry may run the work again. To avoid creating an order or charging twice, the application must identify requests and persist processing state consistently.
 
-## 6. Độ trễ, băng thông và giới hạn giao tiếp
+## 6. Latency, Bandwidth, and Communication Limits
 
-Giao tiếp qua mạng có chi phí khác với truy cập bộ nhớ trong cùng tiến trình. Một lần gọi dịch vụ có thể gồm thời gian mã hóa dữ liệu, truyền qua nhiều thiết bị mạng, xếp hàng ở nút nhận, xử lý nghiệp vụ và truyền phản hồi. Vì vậy, tổng thời gian phản hồi không chỉ là thời gian CPU thực hiện hàm.
+Network communication has a different cost profile than in-process memory access. A single service call may include data encoding time, traversal through multiple network devices, queueing at the receiving node, business processing, and response transmission. Therefore, total response time is not just the CPU time spent executing a function.
 
-Hai khái niệm cần phân biệt:
+Two concepts to distinguish:
 
-- **Độ trễ (latency):** thời gian từ khi gửi yêu cầu đến khi nhận được phản hồi hoặc hoàn tất một thao tác.
-- **Băng thông (bandwidth):** lượng dữ liệu có thể truyền trong một đơn vị thời gian.
+- **Latency:** the time from sending a request until receiving a response or completing an operation.
+- **Bandwidth:** the amount of data that can be transmitted per unit of time.
 
-Một liên kết có băng thông cao vẫn có thể có độ trễ lớn. Ngược lại, một thông điệp nhỏ có thể được truyền nhanh nhưng hệ thống vẫn bị chậm nếu phải gọi tuần tự quá nhiều dịch vụ.
+A high-bandwidth link can still have high latency. Conversely, a small message can be transmitted quickly yet the system remains slow if it must make too many sequential service calls.
 
-Ví dụ, trang chi tiết sản phẩm có thể gọi dịch vụ danh mục, giá và tồn kho. Nếu ba yêu cầu độc lập được gửi tuần tự, thời gian chờ có thể gần bằng tổng thời gian của ba lời gọi. Nếu gửi song song và kết hợp kết quả, thời gian chờ có thể gần với lời gọi chậm nhất, nhưng cần cân nhắc tải tăng và cách xử lý khi chỉ một dịch vụ thất bại.
+For example, a product detail page might call the catalog, pricing, and inventory services. If three independent requests are sent sequentially, the waiting time can be close to the sum of all three calls. If sent in parallel and the results combined, the waiting time can be close to the slowest call, though increased load and handling when only one service fails must be considered.
 
-Các kỹ thuật thường dùng để kiểm soát chi phí gồm giảm số lần gọi mạng, gom nhóm yêu cầu, cache dữ liệu phù hợp, xử lý bất đồng bộ, giới hạn kích thước thông điệp và đặt các dịch vụ trao đổi thường xuyên gần nhau về mặt mạng.
+Common techniques to control communication costs include reducing the number of network calls, batching requests, caching appropriate data, processing asynchronously, limiting message sizes, and placing frequently communicating services close to each other on the network.
 
-## 7. Nhất quán dữ liệu và sao chép
+## 7. Data Consistency and Replication
 
-Để tăng khả năng phục vụ hoặc chịu lỗi, hệ thống phân tán thường giữ nhiều bản sao dữ liệu trên các nút khác nhau. Ví dụ, một cơ sở dữ liệu có thể có nút chính nhận ghi và các nút bản sao phục vụ đọc. Khi dữ liệu thay đổi ở nút chính, thay đổi cần được truyền tới các bản sao.
+To increase availability or fault tolerance, distributed systems often keep multiple copies of data across different nodes. For example, a database may have a primary node accepting writes and replica nodes serving reads. When data changes on the primary node, those changes must be propagated to the replicas.
 
-Việc sao chép đặt ra câu hỏi: khi một nút vừa ghi dữ liệu, các nút khác sẽ nhìn thấy thay đổi vào thời điểm nào?
+Replication raises the question: when a node just wrote data, when will other nodes see the change?
 
-- **Nhất quán mạnh (strong consistency):** hệ thống đặt ra quy tắc để thao tác đọc quan sát được kết quả ghi theo thứ tự được bảo đảm, trong phạm vi mô hình nhất quán đã chọn.
-- **Nhất quán cuối cùng (eventual consistency):** nếu không có cập nhật mới và việc truyền dữ liệu tiếp tục thành công, các bản sao cuối cùng sẽ hội tụ về cùng giá trị. Trong khoảng thời gian hội tụ, một lần đọc có thể nhận dữ liệu cũ.
+- **Strong consistency:** the system enforces rules so that read operations observe write results in a guaranteed order within the chosen consistency model.
+- **Eventual consistency:** if no new updates occur and data propagation continues to succeed, replicas will eventually converge to the same value. During the convergence window, a read may receive stale data.
 
-Nhất quán cuối cùng không có nghĩa là dữ liệu được phép sai vĩnh viễn. Hệ thống vẫn cần quy tắc giải quyết xung đột, phát hiện cập nhật bị mất và phục hồi bản sao. Ngược lại, nhất quán mạnh thường cần phối hợp nhiều hơn giữa các nút, có thể làm tăng độ trễ hoặc giảm khả năng phục vụ khi mạng bị phân vùng.
+Eventual consistency does not mean data is allowed to be permanently wrong. The system still needs conflict-resolution rules, lost-update detection, and replica recovery. Conversely, strong consistency generally requires more coordination among nodes, which can increase latency or reduce availability during a network partition.
 
-Một hệ thống cần chọn mô hình nhất quán theo yêu cầu nghiệp vụ. Bảng xếp hạng hoặc số lượt xem có thể chấp nhận cập nhật chậm trong thời gian ngắn; số dư tài khoản hay trạng thái thanh toán thường cần quy tắc chặt chẽ hơn để tránh kết quả không hợp lệ.
+A system must choose its consistency model according to business requirements. Leaderboards or view counts may tolerate brief update delays; account balances or payment states usually require stricter rules to avoid invalid outcomes.
 
-## 8. Phối hợp khi không có đồng hồ và bộ nhớ chung
+## 8. Coordinating Without Shared Clocks or Shared Memory
 
-Các máy trong hệ thống phân tán có đồng hồ riêng. Đồng hồ có thể lệch nhau và tốc độ chạy có thể thay đổi. Vì vậy, dấu thời gian từ hai máy không luôn đủ để xác định chính xác sự kiện nào xảy ra trước. Đồng bộ thời gian qua NTP hoặc các cơ chế khác giúp giảm sai lệch, nhưng không tạo ra một đồng hồ toàn cục hoàn hảo.
+Machines in a distributed system have their own clocks. Clocks can drift apart and their rates can vary. Therefore, timestamps from two machines are not always sufficient to determine accurately which event happened first. Time synchronization via NTP or other mechanisms reduces skew, but does not create a perfect global clock.
 
-Khi cần xác định thứ tự logic, hệ thống có thể dùng số thứ tự tăng dần, phiên bản dữ liệu, log có thứ tự hoặc đồng hồ logic. Trong các hệ thống cần đồng thuận về một giá trị, các thuật toán consensus như Raft hoặc Paxos cho phép một nhóm nút đi đến quyết định chung theo những giả định về lỗi và mạng cụ thể.
+When logical ordering is needed, systems can use monotonically increasing sequence numbers, data versions, ordered logs, or logical clocks. In systems requiring agreement on a value, consensus algorithms such as Raft or Paxos allow a group of nodes to reach a shared decision under specific fault and network assumptions.
 
-Các thuật toán đồng thuận có chi phí truyền thông điệp và cần đủ nút hoạt động để đạt quorum. Chúng không làm cho mạng hết lỗi; chúng cung cấp quy tắc để các nút tiếp tục đưa ra quyết định an toàn trong điều kiện lỗi được mô hình hóa.
+Consensus algorithms incur message-passing overhead and require enough active nodes to form a quorum. They do not eliminate network failures; they provide rules so nodes can continue making safe decisions under modeled failure conditions.
 
-## 9. Khả năng mở rộng và độ tin cậy
+## 9. Scalability and Reliability
 
-Hệ thống phân tán thường được xây dựng để tăng năng lực xử lý hoặc duy trì dịch vụ khi một thành phần gặp lỗi.
+Distributed systems are often built to increase processing capacity or keep a service available when a component fails.
 
-- **Mở rộng theo chiều dọc (scale up):** tăng CPU, RAM hoặc năng lực lưu trữ của một máy.
-- **Mở rộng theo chiều ngang (scale out):** thêm máy hoặc bản sao dịch vụ để chia tải.
-- **Cân bằng tải (load balancing):** phân phối yêu cầu tới nhiều bản sao đang hoạt động.
-- **Dự phòng và chuyển đổi dự phòng (redundancy/failover):** giữ thành phần thay thế để tiếp tục phục vụ khi thành phần chính gặp lỗi.
-- **Phân vùng dữ liệu (sharding):** chia dữ liệu thành các phần và đặt trên nhiều nút để tăng năng lực lưu trữ hoặc xử lý.
+- **Vertical scaling (scale up):** increasing CPU, RAM, or storage capacity on a single machine.
+- **Horizontal scaling (scale out):** adding machines or service replicas to share the load.
+- **Load balancing:** distributing requests across multiple active replicas.
+- **Redundancy and failover:** keeping standby components to continue serving when the primary component fails.
+- **Data partitioning (sharding):** splitting data into parts placed on multiple nodes to increase storage or processing capacity.
 
-Những kỹ thuật này tạo ra chi phí phối hợp. Ví dụ, thêm bản sao đọc có thể tăng thông lượng đọc, nhưng cần đồng bộ dữ liệu. Thêm máy chủ ứng dụng có thể tăng khả năng xử lý yêu cầu, nhưng dịch vụ phía sau như cơ sở dữ liệu có thể trở thành nút thắt. Một hệ thống chỉ có nhiều máy chưa chắc có độ tin cậy cao nếu tất cả phụ thuộc vào một cơ sở dữ liệu hoặc một đường mạng duy nhất.
+These techniques introduce coordination overhead. For instance, adding read replicas can increase read throughput, but requires data synchronization. Adding application servers can increase request handling capacity, yet downstream services such as the database may become a bottleneck. Simply having multiple machines does not guarantee high reliability if all of them depend on a single database or a single network path.
 
-## 10. Container và máy ảo trong hệ thống phân tán
+## 10. Containers and Virtual Machines in Distributed Systems
 
-Máy ảo và container giúp đóng gói, triển khai và cô lập các thành phần của hệ thống. Một dịch vụ có thể chạy trong container, được điều phối trên nhiều máy chủ và giao tiếp với dịch vụ khác qua mạng. Máy ảo cung cấp môi trường hệ điều hành khách riêng; container thường chia sẻ kernel của hệ điều hành máy chủ nhưng có namespace và cgroup để cô lập, giới hạn tài nguyên.
+Virtual machines and containers help package, deploy, and isolate system components. A service can run inside a container, be orchestrated across multiple hosts, and communicate with other services over the network. A virtual machine provides its own guest operating system environment; a container typically shares the host operating system's kernel while using namespaces and cgroups for isolation and resource limits.
 
-Việc đặt hai container trên cùng một máy không biến chúng thành hai máy vật lý độc lập. Tuy vậy, nếu chúng được thiết kế như hai dịch vụ riêng và giao tiếp qua giao thức mạng, chúng vẫn có ranh giới giao tiếp tương tự một hệ thống nhiều dịch vụ. Khi đánh giá độ tin cậy, cần phân biệt lỗi container, lỗi tiến trình, lỗi máy chủ và lỗi vùng mạng: nhiều container trên cùng máy vẫn có thể cùng ngừng hoạt động khi máy chủ gặp sự cố.
+Placing two containers on the same machine does not turn them into two independent physical machines. Nevertheless, if they are designed as two separate services communicating over network protocols, they still have communication boundaries similar to a multi-service system. When evaluating reliability, one must distinguish container failures, process failures, host failures, and network zone failures: multiple containers on the same machine can still fail together if the host goes down.
 
-Các nền tảng điều phối như Kubernetes hỗ trợ triển khai nhiều bản sao, khám phá dịch vụ, cân bằng tải nội bộ và khởi động lại workload. Chúng hỗ trợ vận hành hệ thống phân tán nhưng không tự giải quyết mọi vấn đề về nhất quán dữ liệu, giao dịch nghiệp vụ hoặc xử lý thông điệp lặp.
+Orchestration platforms such as Kubernetes support deploying multiple replicas, service discovery, internal load balancing, and restarting workloads. They aid in operating distributed systems, but do not automatically solve every problem regarding data consistency, business transactions, or duplicate message handling.
 
-## 11. Khi nào dùng đa luồng, khi nào cần phân tán?
+## 11. When to Use Multithreading, When to Distribute?
 
-Tiến trình đa luồng phù hợp khi các công việc cần chia sẻ dữ liệu thường xuyên, chạy trong một ứng dụng và có thể khai thác CPU hoặc I/O của một máy. Nó thường đơn giản và ít tốn chi phí giao tiếp hơn, nhưng cần quản lý tranh chấp bộ nhớ và giới hạn tài nguyên của máy đó.
+A multithreaded process is suitable when tasks need to share data frequently, run within a single application, and can exploit the CPU or I/O of a single machine. It is usually simpler and has lower communication overhead, though it requires managing memory contention and the resource limits of that machine.
 
-Kiến trúc phân tán phù hợp khi cần triển khai nhiều dịch vụ độc lập, mở rộng vượt giới hạn một máy, phục vụ người dùng ở nhiều khu vực hoặc tăng khả năng chịu lỗi bằng nhiều nút. Đổi lại, thiết kế phải tính đến độ trễ mạng, lỗi từng phần, sao chép dữ liệu, bảo mật giao tiếp và vận hành nhiều thành phần.
+A distributed architecture is suitable when there is a need to deploy independent services, scale beyond a single machine's limits, serve users across multiple regions, or increase fault tolerance using multiple nodes. In return, the design must account for network latency, partial failures, data replication, secure communication, and operating multiple components.
 
-Hai cách tiếp cận có thể cùng xuất hiện. Một dịch vụ phân tán có thể chạy trên nhiều máy; trên mỗi máy, mỗi tiến trình lại dùng nhiều luồng để tận dụng các lõi CPU. Khi đó, ứng dụng vừa phải đồng bộ bộ nhớ trong từng tiến trình, vừa phải thiết kế giao thức và xử lý lỗi giữa các nút.
+Both approaches can coexist. A distributed service may run across multiple machines; on each machine, each process uses multiple threads to utilize CPU cores. In that case, the application must both synchronize memory within each process and design protocols and failure handling across nodes.
 
-## 12. Tình huống minh họa: xử lý đơn hàng
+## 12. Illustrative Scenario: Order Processing
 
-Giả sử một ứng dụng nhận yêu cầu đặt hàng. Bên trong dịch vụ đơn hàng, một nhóm luồng có thể xử lý nhiều yêu cầu đồng thời. Các luồng dùng chung pool kết nối và cache trong tiến trình; những cấu trúc này cần đồng bộ phù hợp.
+Suppose an application receives a purchase order request. Inside the order service, a thread pool may handle multiple requests concurrently. The threads share connection pools and an in-process cache; these structures require appropriate synchronization.
 
-Khi cần kiểm tra tồn kho và thanh toán, dịch vụ đơn hàng gửi yêu cầu qua mạng tới dịch vụ tồn kho và dịch vụ thanh toán. Các dịch vụ này có thể nằm trên máy khác, có cơ sở dữ liệu riêng và được triển khai độc lập. Nếu yêu cầu thanh toán hết thời gian chờ, dịch vụ đơn hàng không thể chỉ dựa vào timeout để kết luận giao dịch đã thất bại: bên thanh toán có thể đã trừ tiền nhưng phản hồi bị mất. Một mã giao dịch duy nhất, thao tác idempotent và quy trình đối soát giúp xử lý tình huống đó an toàn hơn.
+When inventory checks and payment processing are needed, the order service sends requests over the network to the inventory service and the payment service. These services may reside on different machines, have their own databases, and be deployed independently. If the payment request times out, the order service cannot conclude solely from the timeout that the transaction failed: the payment side may have already charged the account while the response was lost. A unique transaction ID, idempotent operations, and a reconciliation process help handle that situation more safely.
 
-Ví dụ này cho thấy hai lớp phối hợp cùng tồn tại:
+This example shows two coordination layers existing side by side:
 
-1. **Bên trong một tiến trình:** các luồng chia sẻ bộ nhớ và đồng bộ bằng primitive của hệ điều hành hoặc ngôn ngữ.
-2. **Giữa các dịch vụ:** các tiến trình trao đổi thông điệp qua mạng, quản lý timeout, retry, trạng thái giao dịch và lỗi từng phần.
+1. **Inside a process:** threads share memory and synchronize using OS or language primitives.
+2. **Between services:** processes exchange messages over the network, managing timeouts, retries, transaction states, and partial failures.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Hệ thống phân tán gồm nhiều nút hoặc tiến trình độc lập phối hợp qua mạng để cung cấp một dịch vụ chung.
-- Các luồng trong cùng tiến trình chia sẻ không gian địa chỉ; các nút phân tán có bộ nhớ riêng và trao đổi qua thông điệp.
-- Mạng tạo ra độ trễ, mất thông điệp và lỗi từng phần; timeout và retry cần đi cùng thiết kế idempotency và giám sát.
-- Sao chép dữ liệu giúp tăng năng lực hoặc khả năng chịu lỗi, nhưng đặt ra bài toán nhất quán và giải quyết xung đột.
-- Hệ thống phân tán có thể dùng container, máy ảo và nhiều luồng bên trong từng dịch vụ; các kỹ thuật này giải quyết những lớp vấn đề khác nhau.
-- Chọn đa luồng hay phân tán dựa trên yêu cầu chia sẻ dữ liệu, mở rộng, độ tin cậy và chi phí vận hành.
+- A distributed system consists of multiple independent nodes or processes collaborating over a network to provide a shared service.
+- Threads within the same process share an address space; distributed nodes have separate memory and communicate via messages.
+- The network introduces latency, message loss, and partial failures; timeouts and retries must be paired with idempotency design and monitoring.
+- Data replication increases capacity or fault tolerance, but introduces consistency and conflict-resolution challenges.
+- Distributed systems can use containers, virtual machines, and multiple threads inside each service; these techniques solve different layers of problems.
+- Choosing multithreading or distribution depends on data-sharing requirements, scalability, reliability, and operational cost.

@@ -1,163 +1,163 @@
-# Kiểm thử tải và so sánh cấu hình có kiểm soát
+# Controlled Load Testing and Configuration Comparison
 
-Một phép thử tải chỉ hữu ích khi trả lời được một câu hỏi cụ thể. Với Netty, câu hỏi có thể là: tăng số luồng `EventLoop` có giúp đạt mục tiêu độ trễ ở cùng tải hay không; bật `TCP_NODELAY` có cải thiện phản hồi nhỏ trong điều kiện mạng đang xét hay không; hoặc thay ngưỡng ghi có giảm lượng dữ liệu chờ gửi mà vẫn giữ thông lượng yêu cầu hay không.
+A load test is only useful when it answers a specific question. With Netty, that question might be: does increasing the number of `EventLoop` threads help meet the latency target at the same load; does enabling `TCP_NODELAY` improve small-response latency under the network conditions being tested; or does changing write thresholds reduce queued outbound bytes while maintaining required throughput?
 
-Chạy hai lần với hai cấu hình rồi so sánh số request mỗi giây chưa đủ. JIT, GC, số kết nối, hành vi máy phát tải, độ trễ mạng và cách đếm lỗi đều có thể làm kết quả thay đổi. Bài thực hành này xây dựng quy trình đo có thể lặp lại cho client/server Netty bất đồng bộ, từ xác định workload đến kết luận dựa trên dữ liệu.
+Simply running two configurations twice and comparing requests per second is not enough. JIT compilation, GC, connection count, load generator behavior, network latency, and error accounting can all skew results. This practice builds a repeatable measurement workflow for asynchronous Netty clients/servers, from defining the workload to drawing data-backed conclusions.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài này, người học cần có thể:
+After this lesson, you should be able to:
 
-- Định nghĩa tải vào và điều kiện thành công trước khi chạy.
-- Giữ ổn định workload khi thay một cấu hình Netty.
-- Đo thông lượng, phân phối độ trễ, lỗi và tài nguyên cùng lúc.
-- Phát hiện trường hợp máy phát tải, hàng đợi hoặc cách đo làm kết quả sai lệch.
-- Giải thích kết quả trong phạm vi đã kiểm thử và lưu đủ thông tin để chạy lại.
+- Define incoming load and success criteria before running tests.
+- Keep the workload constant while varying a single Netty configuration parameter.
+- Measure throughput, latency distribution, errors, and resource consumption together.
+- Detect when the load generator, queues, or measurement methodology distort results.
+- Interpret results within the tested scope and record enough metadata to reproduce runs.
 
-Phép thử chính dùng TCP với thông điệp có tiền tố độ dài và server phản hồi nguyên payload. Đây là workload nhỏ để quan sát transport, `Channel`, pipeline, codec, `ByteBuf` và event loop. Nó không đại diện đầy đủ cho HTTP, truy vấn cơ sở dữ liệu, xử lý nghiệp vụ hoặc UDP.
+The main experiment uses TCP with length-prefixed messages where the server echoes the exact payload back. This is a minimal workload for observing transport, `Channel`, pipeline, codec, `ByteBuf`, and event loops. It does not fully represent HTTP, database queries, business processing, or UDP.
 
-Với ứng dụng thực tế, hãy thay phần xử lý echo bằng đường đi cần đánh giá và giữ phương pháp đo. Không dùng kết quả echo để suy ra trực tiếp khả năng phục vụ của một API có mã hóa JSON, TLS và gọi dịch vụ bên ngoài.
+For real applications, replace the echo logic with the target execution path while keeping the measurement methodology. Never extrapolate echo results directly to predict capacity for an API involving JSON serialization, TLS, and external service calls.
 
-> Mục tiêu là tìm cấu hình đáp ứng yêu cầu trong điều kiện đã mô tả. Một cấu hình không tự động tốt hơn trên mọi máy, mọi payload và mọi kiểu kết nối.
+> The goal is finding a configuration that satisfies requirements under stated conditions. One setting is not automatically superior across all hardware, payloads, and connection patterns.
 
-## 2. Viết giả thuyết trước khi thay cấu hình
+## 2. Formulating a Hypothesis Before Changing Settings
 
-Giả thuyết tốt nêu rõ biến thay đổi, tải áp dụng và tiêu chí đánh giá.
+A good hypothesis specifies the independent variable, applied load, and evaluation criteria.
 
-Ví dụ:
+Example:
 
-> Với 128 kết nối TCP giữ lâu, payload ứng dụng 256 byte và tải dự kiến 20.000 request/giây, tăng worker event loop từ 4 lên 8 giúp giảm p99 từ lúc định gửi đến khi nhận đủ phản hồi, trong khi tỷ lệ hoàn tất đúng hạn vẫn đạt ít nhất 99,9% và bộ nhớ trực tiếp không vượt ngân sách đã đặt.
+> With 128 persistent TCP connections, 256-byte application payloads, and a target load of 20,000 requests/second, increasing worker event loops from 4 to 8 lowers p99 latency from scheduled send time to full response receipt, while on-time completion stays at least 99.9% and direct memory stays within budget.
 
-Các con số này là mục tiêu của ví dụ, cần thay bằng yêu cầu hệ thống. Trước khi chạy, cần chốt:
+These numbers are illustrative goals; replace them with your system requirements. Before running, lock down:
 
-| Thành phần | Cần xác định |
+| Element | What to Define |
 |---|---|
-| Biến độc lập | Chẳng hạn số worker event loop: 4 hoặc 8 |
-| Biến giữ nguyên | JDK, Netty, máy, payload, số kết nối, TLS, codec, allocator, chính sách flush |
-| Tải đưa vào | Tốc độ dự kiến, mô hình phát tải, phân phối kích thước và giới hạn đang xử lý |
-| Thành công | Phản hồi đúng nội dung, đủ frame, trước deadline |
-| Chỉ số chính | Chẳng hạn p99 độ trễ tính từ thời điểm định gửi |
-| Ràng buộc | Tỷ lệ thành công, CPU, bộ nhớ, số kết nối và giới hạn hàng đợi |
-| Quy tắc dừng | Vượt giới hạn tài nguyên, quá nhiều timeout hoặc máy phát tải bị bão hòa |
+| Independent variable | For instance, worker event loop count: 4 or 8 |
+| Controlled variables | JDK, Netty, hardware, payload, connection count, TLS, codec, allocator, flush policy |
+| Applied load | Target rate, arrival model, size distribution, and concurrency cap |
+| Success criterion | Accurate response content, complete frame, before deadline |
+| Primary metric | E.g., p99 latency measured from scheduled send time |
+| Constraints | Success rate, CPU, memory, connection count, and queue limits |
+| Stop rules | Resource limit exceeded, excessive timeouts, or load generator saturation |
 
-Không đổi tiêu chí chiến thắng sau khi nhìn thấy số liệu. Nếu phát hiện chỉ số mới đáng quan tâm, ghi đó là giả thuyết cho lượt thử tiếp theo.
+Never change the winning criteria after looking at the numbers. If a new interesting metric appears, record it as a hypothesis for the next experiment round.
 
-## 3. Xác định ranh giới hệ thống được đo
+## 3. Defining Measured System Boundaries
 
-Một request đi qua nhiều nơi trước khi ứng dụng nhận phản hồi:
+A request passes through several stages before the application receives a response:
 
 ```mermaid
 flowchart LR
-    S[Lịch phát tải] --> Q[Hàng đợi phía client]
-    Q --> C[Client Netty]
-    C --> N[Socket và mạng]
-    N --> D[Codec phía server]
-    D --> H[Handler nghiệp vụ]
-    H --> O[Hàng đợi ghi và flush]
-    O --> R[Client nhận đủ frame]
-    R --> M[Kiểm tra và ghi số liệu]
+    S[Send schedule] --> Q[Client-side queue]
+    Q --> C[Netty client]
+    C --> N[Socket and network]
+    N --> D[Server-side codec]
+    D --> H[Business handler]
+    H --> O[Write queue and flush]
+    O --> R[Client receives complete frame]
+    R --> M[Validate and record metrics]
 ```
 
-Đo ở từng ranh giới trả lời các câu hỏi khác nhau:
+Measuring at different boundaries answers different questions:
 
-- Thời gian chạy handler chủ yếu phản ánh phần xử lý bên trong handler.
-- Thời gian từ lúc client đưa request vào pipeline đến lúc nhận đủ phản hồi bao gồm nhiều chi phí transport hơn.
-- Thời gian từ thời điểm request được lên lịch gửi còn tính cả thời gian request phải chờ ở máy phát tải.
+- Handler runtime primarily reflects execution inside the handler itself.
+- Time from submitting a request to the client pipeline until full response receipt includes more transport overhead.
+- Time from when the request was scheduled to be sent also captures queuing delay inside the load generator.
 
-Với phép thử end-to-end, chỉ số chính nên xuất phát từ client và có định nghĩa nhất quán. Handler chạy nhanh không chứng minh độ trễ người dùng thấp nếu phần lớn thời gian nằm trong hàng đợi ghi.
+For end-to-end tests, the primary metric should originate from the client with a consistent definition. A fast handler does not prove low user-facing latency if most time is spent sitting in write queues.
 
-Chạy client và server trên cùng máy phù hợp cho vòng học và kiểm tra chức năng nhanh. Tuy nhiên, CPU, cache, băng thông bộ nhớ và scheduler bị dùng chung; loopback cũng không đại diện cho mạng giữa hai máy.
+Running client and server on the same machine works well for learning loops and quick functional checks. However, CPU, cache, memory bandwidth, and OS scheduler are shared; loopback does not represent a physical network between two hosts.
 
-Khi cần kết luận về khả năng phục vụ qua mạng, dùng máy phát tải riêng và ghi topology. Không so sánh A chạy loopback với B chạy qua mạng rồi quy chênh lệch cho Netty.
+When drawing conclusions about networked serving capacity, use separate load-generator hosts and document the topology. Never compare A over loopback against B over a network and attribute the difference to Netty.
 
-Nếu chạy trong container, ghi CPU quota, giới hạn bộ nhớ và CPU throttling. Số CPU nhìn thấy hoặc số luồng cấu hình không bảo đảm process có đủ ngân sách CPU thực tế.
+If running in containers, record CPU quotas, memory limits, and CPU throttling. Visible CPU counts or configured thread counts do not guarantee the process receives full physical CPU budget.
 
-## 4. Thiết kế workload có thể lặp lại
+## 4. Designing a Repeatable Workload
 
-### 4.1. Đơn vị thông điệp
+### 4.1. Message Unit
 
-TCP là luồng byte, không bảo toàn ranh giới một lần `write`. Cần dùng cùng framing ở cả hai phía và chỉ đánh dấu hoàn tất khi decoder nhận được phản hồi đầy đủ.
+TCP is a byte stream and does not preserve individual `write` boundaries. Use identical framing on both sides and mark completion only after the decoder receives a full response.
 
-Trong bài này, mỗi frame gồm:
+In this lesson, each frame consists of:
 
 ```text
-[length: 4 byte, big-endian][payload: length byte]
+[length: 4 bytes, big-endian][payload: length bytes]
 ```
 
-Bốn byte độ dài không thuộc kích thước payload ứng dụng. Khi báo thông lượng byte, phải nói rõ đang tính payload, frame hay lưu lượng mạng. Lưu lượng trên NIC còn gồm overhead của TCP/IP và các lớp khác.
+The four length bytes are not part of the application payload size. When reporting byte throughput, clarify whether you count payload bytes, frame bytes, or wire network traffic. NIC traffic also includes TCP/IP and lower-layer overhead.
 
-Trong payload nên có `requestId`, số thứ tự và phần dữ liệu xác định trước. Khi một kết nối cho phép nhiều request đang chờ, client phải ghép đúng phản hồi với request tương ứng. Không coi mỗi lần nhận một `ByteBuf` là một phản hồi hoàn chỉnh.
+Include a `requestId`, sequence number, and deterministic payload inside the payload. When a connection allows multiple in-flight requests, the client must pair each response with its matching request. Never treat each received `ByteBuf` as one complete response.
 
-### 4.2. Các chiều cần cố định
+### 4.2. Dimensions to Hold Constant
 
-| Chiều workload | Ví dụ phải ghi lại |
+| Workload Dimension | Example to Record |
 |---|---|
-| Payload | 256 byte cố định; hoặc phân phối với tỷ lệ cụ thể |
-| Kết nối | 128 kết nối giữ lâu, thiết lập trước pha đo |
-| Độ song song | Tối đa 16 request đang chờ trên mỗi kết nối |
-| Tốc độ | Lịch dự kiến 20.000 request/giây cho toàn bộ client |
-| Thứ tự | Cách phân phối request giữa kết nối và ghép phản hồi |
-| Dữ liệu | Nội dung cố định hoặc seed và thuật toán sinh dữ liệu |
-| Timeout | Deadline và mốc bắt đầu tính deadline |
-| Reconnect | Có hay không; giới hạn và thời gian chờ giữa các lần |
-| Flush | Mỗi request, theo lô hay theo lịch xác định |
-| TLS | Có hay không, tham số và cách thiết lập phiên |
+| Payload | Fixed 256 bytes; or a specific size distribution with ratios |
+| Connections | 128 persistent connections established before the measurement phase |
+| Concurrency | Maximum 16 in-flight requests per connection |
+| Rate | Scheduled target 20,000 requests/second across all clients |
+| Ordering | How requests distribute across connections and how responses pair |
+| Data | Fixed content or seed and data-generation algorithm |
+| Timeout | Deadline and clock start point for the deadline |
+| Reconnect | Enabled or not; limits and wait time between attempts |
+| Flush | Per request, batched, or on a fixed schedule |
+| TLS | Enabled or not, parameters, and session setup policy |
 
-Không tăng số kết nối giữa A và B để bù cho cấu hình đang chậm. Đó là workload mới và phải được báo cáo riêng.
+Never increase connection counts between A and B to compensate for a slower configuration. That constitutes a new workload and must be reported separately.
 
-### 4.3. Tách các loại phép thử
+### 4.3. Separating Test Categories
 
-1. **Kết nối giữ lâu:** đo trạng thái ổn định sau khi kết nối đã thiết lập.
-2. **Tạo kết nối:** đo tốc độ thiết lập, lỗi kết nối, chi phí accept và handshake nếu có.
-3. **Khách chậm hoặc quá tải:** đo cách server kiểm soát hàng đợi, phản ứng khi client đọc chậm và thời gian phục hồi.
+1. **Persistent connections:** measure steady state after connections are established.
+2. **Connection churn:** measure setup rate, connect errors, accept cost, and handshakes if applicable.
+3. **Slow clients or overload:** measure how the server bounds queues, reacts to slow readers, and recovers.
 
-Gộp các kịch bản vào cùng một số request/giây làm khó xác định nguyên nhân thay đổi. Benchmark TLS có và không có handshake trong pha đo là hai phép đo khác nhau.
+Mixing scenarios into a single requests/second figure obscures root causes. TLS benchmarks with and without handshakes inside the measurement window are two distinct experiments.
 
-## 5. Open-loop, closed-loop và tải thực sự đưa vào
+## 5. Open-Loop, Closed-Loop, and Actual Applied Load
 
-### Closed-loop
+### Closed-Loop
 
-Client closed-loop thường gửi request mới sau khi request trước hoàn tất, hoặc duy trì số request đang chờ cố định. Khi server chậm, tốc độ gửi tự giảm.
+A closed-loop client sends a new request after the previous one completes, or maintains a fixed number of in-flight requests. When the server slows down, the send rate automatically drops.
 
-Mô hình này hữu ích để khảo sát mức song song hoặc năng suất với số request đang xử lý cố định. Tuy nhiên, nó không duy trì tốc độ đến độc lập với tốc độ phục vụ.
+This model is useful for probing concurrency or capacity at fixed in-flight counts. However, it does not hold arrival rate independent of service speed.
 
-Trong trạng thái ổn định, định luật Little liên hệ số request trung bình trong hệ thống, thông lượng hoàn tất và thời gian lưu trung bình:
+In steady state, Little's Law relates average requests in the system, completion throughput, and average residence time:
 
 ```text
 L = λ × W
 ```
 
-Nếu trung bình có 100 request đang xử lý và thời gian lưu trung bình là 10 ms, thông lượng tương ứng xấp xỉ 10.000 request/giây. Đây là quan hệ trung bình trong trạng thái ổn định, không phải công thức suy ra p99 hay dự đoán lúc hàng đợi tăng liên tục.
+If an average of 100 requests are in flight with a 10 ms average residence time, throughput is approximately 10,000 requests/second. This is a steady-state average relationship, not a formula for deriving p99 or predicting behavior while queues grow continuously.
 
-### Open-loop
+### Open-Loop
 
-Client open-loop lên lịch request theo tốc độ đến đã chọn, độc lập hơn với thời điểm request trước hoàn tất. Nó phù hợp khi câu hỏi là hệ thống phản ứng ra sao trước lượng công việc đến cho trước.
+An open-loop client schedules requests at a chosen arrival rate, largely independent of when previous requests finish. It fits when asking how the system reacts to a given offered arrival load.
 
-Cần phân biệt:
+Distinguish between:
 
-- Số request dự kiến theo lịch.
-- Số request thực sự được chấp nhận để gửi.
-- Số request hoàn tất đúng và trước deadline.
-- Số request bị bỏ tại client, bị từ chối hoặc hết hạn.
+- Scheduled requests per the arrival schedule.
+- Requests actually admitted for sending.
+- Requests completed accurately before the deadline.
+- Requests dropped at the client, rejected, or expired.
 
-Khi chạm giới hạn request đang chờ, client cần chính sách rõ ràng: từ chối phát thêm và đếm, hoặc xếp vào hàng đợi có giới hạn với thời gian chờ được đo. Không âm thầm bỏ request rồi chỉ báo những request đã gửi thành công.
+When hitting the in-flight request limit, the client needs an explicit policy: reject sending further requests and count them, or put them in a bounded queue while measuring wait time. Never silently drop requests and report metrics only over successfully sent ones.
 
-### Coordinated omission
+### Coordinated Omission
 
-Sai lệch này xuất hiện khi cơ chế phát tải bỏ qua những lần gửi đáng lẽ xảy ra trong lúc hệ thống chậm. Chẳng hạn, client gửi một request rồi chờ; server treo 500 ms; client chỉ ghi một request chậm và không mô phỏng các request đáng lẽ đến trong 500 ms đó.
+This bias occurs when the load generator skips sends that should have happened while the system stalled. For example, a client sends one request and waits; the server stalls for 500 ms; the client logs a single slow request without modeling the requests that should have arrived during those 500 ms.
 
-Để giảm sai lệch:
+To reduce this bias:
 
-- Chọn mô hình phát tải phù hợp với hành vi đến cần mô phỏng.
-- Ghi thời điểm định gửi và thực gửi.
-- Đo từ thời điểm định gửi nếu đang đánh giá tác động của việc không theo kịp lịch.
-- Báo số request không được phát, không che chúng khỏi mẫu số thành công.
+- Choose a load model matching the arrival behavior you intend to simulate.
+- Record both scheduled send time and actual submit time.
+- Measure from scheduled send time when evaluating the impact of falling behind schedule.
+- Report un-sent/dropped requests rather than hiding them from the denominator.
 
-Một số công cụ hiệu chỉnh histogram cho kiểu lấy mẫu nhất định. Cách này cần giả định cụ thể; nó không thay thế việc công bố lịch phát tải, backlog và các request bị mất khỏi phép đo.
+Some tools apply histogram correction for certain sampling patterns. Those adjustments rely on specific assumptions; they do not replace reporting send schedules, backlogs, and omitted requests.
 
-## 6. Server Netty tối giản làm nền cho phép thử
+## 6. Minimal Netty Server as a Test Baseline
 
-Ví dụ giả định dự án đã có dependency Netty 4.1 tương thích với JDK. Mục đích là cố định đường đi xử lý TCP: giải mã frame, echo payload rồi đóng gói lại. Hai system property minh họa cấu hình worker và `TCP_NODELAY`.
+The example assumes the project already has a Netty 4.1 dependency compatible with the JDK. The goal is holding the TCP processing path fixed: decode frame, echo payload, and re-frame. Two system properties illustrate configuring workers and `TCP_NODELAY`.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -245,258 +245,258 @@ public final class ControlledEchoServer {
 }
 ```
 
-Các lệnh `.sync()` nằm ở luồng `main`, không trong callback event loop. Không đưa thao tác chờ đồng bộ, ngủ, ghi file chậm hoặc gọi dịch vụ chặn vào `channelRead0`.
+The `.sync()` calls sit on the `main` thread, not inside event loop callbacks. Never put synchronous waits, sleep, slow file writes, or blocking service calls inside `channelRead0`.
 
-`SimpleChannelInboundHandler<ByteBuf>` tự giải phóng thông điệp sau callback. `retainedDuplicate()` giữ thêm một tham chiếu cho đường ghi bất đồng bộ; outbound pipeline xử lý vòng đời tham chiếu được gửi đi. Nếu chỉ ghi `payload` rồi để callback tự release, quyền sở hữu buffer có thể sai khi thao tác ghi chưa hoàn tất. Không thêm `release()` cho buffer đã chuyển quyền sở hữu cho pipeline.
+`SimpleChannelInboundHandler<ByteBuf>` automatically releases the message after the callback. `retainedDuplicate()` keeps an extra reference for the asynchronous write path; the outbound pipeline manages the lifecycle of the dispatched reference. Writing `payload` directly and letting the callback auto-release can corrupt buffer ownership before the write completes. Do not add an extra `release()` for a buffer whose ownership was handed over to the pipeline.
 
-Thành công của write future mô tả kết quả thao tác ghi tại phía Netty tương ứng. Nó không chứng minh ứng dụng đầu kia đã đọc, kiểm tra hoặc xử lý phản hồi. Điểm kết thúc phép đo vẫn phải ở client sau khi nhận đủ và xác minh frame.
+Write future success describes the write outcome on the local Netty side. It does not prove the remote application read, validated, or processed the response. Measurement completion still belongs on the client after receiving and validating the complete frame.
 
-Ví dụ dùng chính sách flush cố định. Không suy ra rằng `writeAndFlush` cho từng request luôn tối ưu. Nếu khảo sát batching, hãy tạo biến thử riêng và mô tả lúc nào flush xảy ra.
+The example uses a fixed flush policy. Never assume `writeAndFlush` per request is always optimal. If evaluating batching, make it a dedicated test variable and document when flushes occur.
 
-Server này chưa triển khai đầy đủ chính sách chống khách đọc chậm. Watermark là tín hiệu, không tự giới hạn toàn bộ bộ nhớ chờ ghi. Trước kịch bản slow-reader hoặc vượt năng lực, cần bổ sung backpressure và các giới hạn tương ứng ở ứng dụng.
+This server does not yet implement full protection against slow-reading clients. Watermarks are signals, not hard bounds on all queued outbound memory. Before running slow-reader or overload scenarios, add application-level backpressure and corresponding limits.
 
-## 7. Các cấu hình có thể khảo sát
+## 7. Configurations Worth Investigating
 
-### Số worker event loop
+### Worker Event Loop Count
 
-Một `EventLoop` có thể phục vụ nhiều `Channel`. Tăng worker không đồng nghĩa mỗi kết nối được xử lý đồng thời trên nhiều event loop, và không làm một handler chặn trở nên an toàn.
+One `EventLoop` can serve multiple `Channel`s. Adding workers does not mean a single connection runs concurrently across multiple event loops, nor does it make a blocking handler safe.
 
-Nhiều luồng hơn có thể tận dụng CPU khi còn dư năng lực, nhưng cũng có thể tăng tranh chấp, chuyển ngữ cảnh và áp lực tài nguyên. Hãy chọn tập giá trị có căn cứ từ CPU/quota thực tế rồi đo; không mặc định gấp đôi luồng sẽ tăng gấp đôi thông lượng.
+More threads can leverage spare CPU capacity, yet can also increase contention, context switching, and resource pressure. Pick candidate values grounded in real CPU/quotas and measure; never assume doubling threads doubles throughput.
 
-Giữ số kết nối ổn định để việc phân phối channel giữa event loop không trở thành thay đổi ngoài ý muốn. Nếu chỉ có một kết nối, tăng worker thường không làm phần xử lý của channel đó tự chạy trên nhiều luồng.
+Keep connection counts constant so channel distribution across event loops does not become an unintended variable. With only a single connection, adding workers generally does not make that channel's processing span multiple threads.
 
 ### `TCP_NODELAY`
 
-Tùy chọn này liên quan đến hành vi gom các lần gửi nhỏ của TCP. Tác động phụ thuộc kích thước ghi, mẫu request/response, thời điểm flush, RTT và TCP stack.
+This option governs TCP's coalescing of small writes. Its impact depends on write size, request/response patterns, flush timing, RTT, and the TCP stack.
 
-So sánh ở cùng payload và chính sách flush. Ghi cả độ trễ lẫn lưu lượng hoặc số packet nếu cần phân tích chi phí mạng. Không suy từ echo qua loopback rằng cấu hình có cùng tác động qua mạng thực.
+Compare under identical payloads and flush policies. Record both latency and byte/packet counts when analyzing network cost. Never infer from loopback echo that the setting produces the same effect across a real network.
 
-### Allocator và `ByteBuf`
+### Allocator and `ByteBuf`
 
-So sánh allocator cần giữ payload, codec và số kết nối ổn định. Cùng đo allocation rate, GC, bộ nhớ trực tiếp và RSS, thay vì chỉ heap.
+Comparing allocators requires holding payload, codec, and connection count constant. Measure allocation rate, GC, direct memory, and RSS together rather than heap alone.
 
-Pool có thể giữ vùng nhớ để tái sử dụng; bộ nhớ chưa trả ngay về hệ điều hành không đủ để kết luận rò rỉ. Ngược lại, heap ổn định không chứng minh direct memory không tăng. Cần theo dõi xu hướng và đối chiếu với trạng thái kết nối, mức tải và cơ chế quản lý buffer.
+Pools retain memory for reuse; memory not immediately returned to the OS does not prove a leak. Conversely, flat heap does not prove direct memory is not climbing. Track trends and correlate with connection state, load level, and buffer management.
 
-Cấu hình phát hiện rò rỉ, mức log và công cụ profiling phải giống nhau giữa A và B. Kiểm tra leak với cấu hình chẩn đoán mạnh có ích, nhưng overhead của nó cần được tách khỏi phép đo hiệu năng đại diện.
+Leak detection settings, log levels, and profiling tools must match between A and B. Aggressive leak checks are great for diagnostics, but their overhead must stay separate from representative performance runs.
 
-### Watermark và backpressure
+### Watermarks and Backpressure
 
-`WRITE_BUFFER_WATER_MARK` tác động đến trạng thái writable của channel khi lượng ghi chờ vượt hoặc xuống qua các ngưỡng tương ứng. Đây không phải giới hạn cứng ngăn mọi lệnh ghi tiếp theo.
+`WRITE_BUFFER_WATER_MARK` toggles a channel's writable state as pending writes cross thresholds. It is not a hard cap rejecting further writes.
 
-Ứng dụng cần quan sát `channelWritabilityChanged`, giới hạn hàng đợi và quyết định trì hoãn, giảm tốc hoặc từ chối công việc. Đổi watermark mà producer vẫn ghi vô hạn có thể chỉ làm tín hiệu xuất hiện sớm hơn, không giải quyết tích lũy bộ nhớ.
+Applications must observe `channelWritabilityChanged`, bound queues, and decide to defer, throttle, or reject work. Changing watermarks while producers keep writing unbounded merely fires the signal earlier without solving memory accumulation.
 
-`AUTO_READ` điều khiển việc đọc tự động phía inbound. Nó không trực tiếp giới hạn bộ đệm outbound. Trong một số mô hình phản hồi có thể tạm dừng đọc khi phía ghi bị nghẽn, nhưng cần thiết kế việc bật lại, giới hạn thông điệp đang xử lý và kiểm tra nguy cơ làm giao thức không tiến triển.
+`AUTO_READ` controls automatic inbound reading. It does not directly limit outbound buffers. In some backpressure designs, inbound reads can be paused when outbound writes back up, provided you handle re-enabling, cap in-flight messages, and guard against protocol deadlocks.
 
-### TLS và transport
+### TLS and Transport
 
-Nếu kiểm thử TLS, giữ nguyên provider, phiên bản giao thức, cipher, chứng chỉ và chính sách tái sử dụng phiên. Đánh giá riêng chi phí handshake và chi phí truyền dữ liệu trên kết nối đã thiết lập.
+When testing TLS, hold provider, protocol version, cipher, certificates, and session reuse policy constant. Evaluate handshake cost separately from established-connection transfer cost.
 
-Nếu chuyển NIO sang transport native, đó là biến thử riêng với điều kiện hệ điều hành, thư viện và cấu hình tương thích. Không đổi đồng thời transport, TLS provider và worker rồi gán toàn bộ khác biệt cho một lựa chọn.
+Switching from NIO to a native transport is its own test variable requiring compatible OS, libraries, and settings. Never change transport, TLS provider, and workers simultaneously and attribute the entire difference to a single knob.
 
-## 8. Thiết kế đo độ trễ và bộ đếm phía client
+## 8. Designing Client-Side Latency Measurement and Counters
 
-Không dùng thời gian đồng hồ lịch để trừ hai mốc trong cùng JVM. Dùng nguồn thời gian đơn điệu như `System.nanoTime()` để đo khoảng thời gian. Không trừ `nanoTime()` giữa hai JVM hoặc hai máy; chúng không có cùng mốc tham chiếu.
+Do not subtract wall-clock timestamps inside a JVM. Use a monotonic clock such as `System.nanoTime()` to measure intervals. Never subtract `nanoTime()` values across two JVMs or two machines; they do not share a reference epoch.
 
-Mô hình dữ liệu request có thể gồm:
+A request tracking record can include:
 
 ```text
 requestId
-scheduledAtNanos     // thời điểm dự kiến phát theo lịch phía client
-submittedAtNanos     // thời điểm client thực sự đưa request vào đường gửi
+scheduledAtNanos     // client-side scheduled send time
+submittedAtNanos     // time client actually submitted request to send path
 deadlineNanos
-completedAtNanos     // sau khi nhận đủ và kiểm tra đúng phản hồi
+completedAtNanos     // after receiving complete response and validating it
 state                // pending, success, timeout, rejected, failed
 ```
 
-Tách được:
+This separates:
 
 ```text
-đợi trước khi gửi = submittedAtNanos - scheduledAtNanos
-độ trễ từ lúc gửi = completedAtNanos - submittedAtNanos
-độ trễ theo lịch  = completedAtNanos - scheduledAtNanos
+pre-send wait        = submittedAtNanos - scheduledAtNanos
+send-to-complete     = completedAtNanos - submittedAtNanos
+scheduled latency    = completedAtNanos - scheduledAtNanos
 ```
 
-Chọn mốc chính và giữ nó qua mọi cấu hình. Nếu deadline tính từ lúc định gửi, request chờ quá lâu ở client có thể hết hạn trước lúc thực gửi; phải ghi đúng loại thất bại này.
+Pick the primary metric and keep it consistent across configurations. If deadlines start from scheduled send time, requests delayed too long on the client can expire before actually being sent; classify that failure type accurately.
 
-### Tránh đếm hai lần
+### Avoiding Double Counting
 
-Timeout và phản hồi có thể đến sát nhau. Mỗi request chỉ được chuyển sang một trạng thái kết thúc. Nếu mọi cập nhật diễn ra trên event loop của channel, giữ quy tắc đó nhất quán; nếu cập nhật từ nhiều luồng, cần cơ chế đồng bộ phù hợp.
+Timeouts and responses can arrive very close together. Each request may transition into only one terminal state. If all updates happen on the channel's event loop, keep that rule consistent; if updating from multiple threads, use proper synchronization.
 
-Phản hồi đến sau timeout cần được đếm là phản hồi muộn và giải phóng buffer đúng cách. Không cộng lại vào số request thành công, cũng không để request treo trong bản đồ theo dõi vô hạn.
+Responses arriving after timeout must be counted as late responses and have their buffers properly released. Never add them back into successes, and never leave requests dangling in tracking maps indefinitely.
 
-Khi kết thúc pha phát tải, chờ một khoảng drain có giới hạn để phân loại các request còn chờ theo deadline. Báo riêng thời gian phát tải và thời gian drain; không tự kéo dài mẫu số thông lượng đến khi số liệu trông đẹp hơn.
+At the end of the load phase, wait a bounded drain window to classify remaining in-flight requests against their deadlines. Report the load phase duration and drain duration separately; never stretch the throughput denominator just to make numbers look cleaner.
 
-Có thể báo cả số thành công của nhóm request được phát trong pha đo, sau khi drain, và chuỗi thông lượng hoàn tất trong từng khoảng thời gian. Hai cách này có ranh giới khác nhau; đặt tên rõ, không trộn số hoàn tất của request warm-up vào nhóm request của pha đo.
+You can report both success counts for requests emitted during the measurement window (after drain) and time-bucketed completion throughput. These two metrics have different boundaries; name them clearly and never mix warm-up completions into the measurement window.
 
-### Histogram và percentile
+### Histograms and Percentiles
 
-Báo ít nhất p50, p95, p99 và số mẫu; dùng p99.9 khi đủ số lượng mẫu để phần đuôi có ý nghĩa. Giá trị tối đa có thể giúp điều tra nhưng không ổn định để dùng đơn độc làm tiêu chí.
+Report at least p50, p95, p99, and sample count; add p99.9 when sample counts are large enough for the tail to be meaningful. Maximum values aid investigation but are too unstable to serve as standalone criteria.
 
-Không lấy trung bình p99 của nhiều client rồi gọi là p99 toàn hệ thống. Nếu muốn phân phối chung, hợp nhất histogram tương thích hoặc tổng hợp mẫu theo phương pháp đúng. Histogram cần cùng đơn vị, độ chính xác và miền giá trị đủ rộng; không cắt mẫu vượt miền mà không báo.
+Never average p99 values across multiple clients and call that the system-wide p99. To obtain a combined distribution, merge compatible histograms or aggregate samples properly. Histograms must share the same units, precision, and value range; never silently clip out-of-range samples.
 
-Histogram chỉ chứa request thành công sẽ không phản ánh trực tiếp các request timeout. Khi báo percentile dạng này, ghi rõ tập mẫu và đặt tỷ lệ timeout cạnh nó. p99 thấp đi trong khi nhiều request chậm bị timeout có thể là kết quả của việc loại phần đuôi khỏi tập mẫu.
+A histogram covering only successful requests hides timed-out requests. When reporting such percentiles, state the sample population explicitly and pair it with the timeout rate. Lower p99 alongside rising timeouts can simply reflect dropping slow tail samples from the success set.
 
-## 9. Bộ chỉ số tối thiểu
+## 9. Minimum Metric Suite
 
-| Nhóm | Chỉ số và lý do |
+| Group | Metrics and Rationale |
 |---|---|
-| Tải | Tốc độ dự kiến, tốc độ thực phát, request bị bỏ hoặc từ chối ở client |
-| Kết quả | Thành công đúng hạn, timeout, phản hồi sai, lỗi kết nối, phản hồi muộn |
-| Thông lượng | Request đúng hạn/giây, payload byte/giây và thời gian đo |
-| Độ trễ | Histogram, p50/p95/p99, số mẫu, định nghĩa điểm đầu và cuối |
-| CPU | CPU client/server, quota, throttling, độ bận theo luồng nếu có |
-| Bộ nhớ | Heap, direct buffer/allocator theo công cụ đang dùng, RSS, GC và allocation |
-| Event loop | Độ trễ chạy tác vụ, tác vụ chờ khi có cách quan sát thích hợp |
-| Kênh ghi | Số lần và thời gian không writable, dữ liệu chờ ghi theo cách đo đã chọn |
-| Mạng | Băng thông, packet, retransmission, lỗi socket hoặc NIC |
-| Kết nối | Kết nối đang mở, tạo mới, đóng bất thường và reconnect |
+| Load | Target rate, actual emitted rate, requests dropped or rejected at client |
+| Outcomes | On-time successes, timeouts, invalid responses, connection errors, late responses |
+| Throughput | On-time requests/second, payload bytes/second, and measurement duration |
+| Latency | Histogram, p50/p95/p99, sample count, explicit start and end definitions |
+| CPU | Client/server CPU, quota, throttling, per-thread utilization if available |
+| Memory | Heap, direct buffer/allocator per active tool, RSS, GC, and allocations |
+| Event loop | Task execution lag, pending tasks when observable |
+| Write path | Unwritable transitions and duration, pending outbound bytes per measurement setup |
+| Network | Bandwidth, packets, retransmissions, socket or NIC errors |
+| Connections | Open connections, new connects, abnormal closes, and reconnects |
 
-Tên và khả năng truy cập metric phụ thuộc công cụ, phiên bản và transport. Đừng ghi một số là “pending outbound bytes toàn hệ thống” nếu thực tế chỉ quan sát bộ đếm của một channel.
+Metric names and availability depend on tooling, version, and transport. Never label a metric "system-wide pending outbound bytes" if it actually reads only a single channel's counter.
 
-### Đo độ trễ event loop
+### Measuring Event Loop Lag
 
-Có thể lên lịch tác vụ nhẹ theo chu kỳ và đo chênh lệch giữa thời điểm dự kiến với thời điểm thực thi. Chỉ số giúp nhận biết event loop bị chậm phục vụ, nhưng cũng chịu ảnh hưởng GC, scheduler và quá tải CPU.
+You can schedule a lightweight periodic task and measure the delta between its scheduled time and actual execution time. This metric highlights event loop stalls, though it is also influenced by GC, OS scheduling, and CPU saturation.
 
-Tác vụ đo cần ngắn và không ghi log đồng bộ. Giữ cùng chu kỳ quan sát giữa các lượt. Không tạo lượng lớn timer cho từng request chỉ để đo event loop nếu điều đó làm thay đổi đáng kể workload.
+Measurement tasks must be short and avoid synchronous logging. Keep the same observation interval across runs. Avoid scheduling heavy per-request timers just to measure the event loop if doing so noticeably alters the workload.
 
-### Kiểm tra máy phát tải
+### Checking the Load Generator
 
-Nếu client đạt hết ngân sách CPU, không theo kịp lịch phát hoặc nghẽn mạng trước server, kết quả có thể đang mô tả giới hạn client. Cần xử lý giới hạn này trước khi kết luận server không phục vụ được tải mục tiêu.
+If the client hits its CPU limit, falls behind its send schedule, or saturates its network before the server does, results may simply describe client bottlenecks. Resolve client bottlenecks before concluding the server cannot handle the target load.
 
-Không tăng máy phát tải chỉ cho cấu hình đang muốn thắng. Thay đổi năng lực client cần áp dụng cho toàn bộ nhóm cấu hình so sánh trong vòng thử mới.
+Never scale up the load generator solely for the configuration you want to win. Any change to client capacity must apply to all compared configurations in a fresh test round.
 
-## 10. Quy trình chạy từng lượt
+## 10. Step-by-Step Run Procedure
 
-### Bước 1: Chốt cấu hình và phiên bản
+### Step 1: Lock Down Configuration and Versions
 
-Lưu phiên bản ứng dụng hoặc mã commit, JDK, Netty, OS/kernel, transport, flags JVM, heap/direct memory limit, CPU/quota và mạng. Lưu cấu hình đã áp dụng, không chỉ giá trị dự kiến truyền vào.
+Record application version or commit hash, JDK, Netty, OS/kernel, transport, JVM flags, heap/direct memory limits, CPU/quotas, and network setup. Record effective applied values, not just intended parameters.
 
-Với socket option quan trọng, đọc giá trị hiệu lực khi API hỗ trợ. Với worker, ghi giá trị dùng để tạo group. Giữ cấu hình log, metric exporter và sampling giống nhau giữa các lượt.
+For key socket options, read back effective values when APIs allow. For workers, record the exact values passed to group constructors. Keep logging config, metric exporters, and sampling identical across runs.
 
-### Bước 2: Kiểm tra chức năng với tải nhỏ
+### Step 2: Functional Smoke Test at Low Load
 
-Xác minh framing, payload, request ID, timeout, xử lý ngắt kết nối và vòng đời buffer trước khi tăng tải. `EmbeddedChannel` hữu ích để kiểm tra codec và handler mà không cần socket thật.
+Verify framing, payloads, request IDs, timeouts, disconnect handling, and buffer lifecycles before ramping up load. `EmbeddedChannel` is useful for testing codecs and handlers without real sockets.
 
-Tuy nhiên, `EmbeddedChannel` không đo chi phí TCP, kernel, NIC hay phân phối công việc của event loop thực. Kiểm thử chức năng của nó không thay thế benchmark end-to-end.
+However, `EmbeddedChannel` does not measure TCP, kernel, NIC overhead, or real event loop work distribution. Functional tests do not substitute for end-to-end benchmarks.
 
-### Bước 3: Khởi động và warm-up
+### Step 3: Startup and Warm-Up
 
-Khởi động server/client theo cùng quy tắc. Tạo đủ kết nối, gửi workload warm-up và loại dữ liệu warm-up khỏi báo cáo pha đo.
+Start server and client following the same procedure. Establish connections, send warm-up traffic, and exclude warm-up data from measurement phase reports.
 
-Warm-up giúp JIT, class loading, pool và cấu trúc ban đầu đạt trạng thái đại diện hơn. Không chọn thời gian chỉ theo cảm giác; quan sát xem thông lượng, độ trễ và tài nguyên đã tương đối ổn định chưa. Nếu thời gian ổn định khác nhau giữa cấu hình, ghi rõ quy tắc bắt đầu pha đo.
+Warm-up brings JIT, class loading, pools, and initial data structures to a representative state. Do not pick durations by gut feel; verify that throughput, latency, and resource usage have stabilized. If stabilization times differ across configs, document the rule for starting the measurement phase.
 
-### Bước 4: Đo ở mức tải đã định
+### Step 4: Measure at Target Load
 
-Có thể dùng 30 giây warm-up và 120 giây đo làm điểm khởi đầu cho bài thực hành. Đây không phải bảo đảm thống kê; workload thực có thể cần dài hơn để quan sát GC, sự kiện định kỳ hoặc đuôi độ trễ.
+Starting with 30 seconds warm-up and 120 seconds measurement is a practical baseline for this exercise. That is not a statistical guarantee; real workloads may need longer windows to capture GC, periodic events, or tail latency.
 
-Đánh dấu rõ lúc bắt đầu/kết thúc trên metric client và server. Thu thập các khoảng thời gian con để thấy xu hướng, thay vì chỉ một số tổng hợp che mất giai đoạn suy giảm.
+Mark clear start/end boundaries on both client and server metrics. Collect sub-intervals to reveal time trends rather than a single aggregate number that hides degradation phases.
 
-### Bước 5: Drain, phân loại và kiểm tra tính hợp lệ
+### Step 5: Drain, Classify, and Validate
 
-Ngừng phát theo lịch, xử lý request còn chờ theo quy tắc đã chốt và đối soát bộ đếm. Mô hình kế toán đơn giản ở cuối lượt:
+Stop scheduled emissions, resolve remaining pending requests per agreed rules, and reconcile counters. Simple accounting model at the end of a run:
 
 ```text
-request dự kiến
-    = request được nhận vào phép thử + request không được nhận ở client
+scheduled requests
+    = admitted requests + client-rejected/dropped requests
 
-request được nhận vào phép thử
-    = thành công + timeout + thất bại khác + request chưa được phân loại
+admitted requests
+    = successes + timeouts + other failures + unclassified requests
 ```
 
-Các nhóm kết thúc phải loại trừ nhau. Sau drain và phân loại cuối cùng, nhóm chưa phân loại nên bằng 0; nếu khác 0, giải thích rõ lý do. Phản hồi muộn là bộ đếm bổ sung gắn với request đã timeout, không phải nhóm kết thúc mới để cộng thêm vào tổng request.
+Terminal buckets must be mutually exclusive. After drain and final classification, unclassified requests should equal 0; if non-zero, explain why. Late responses are an extra counter tied to timed-out requests, not a new terminal bucket added onto total requests.
 
-Nếu client không theo kịp lịch, cấu hình sai hoặc metric thiếu, đánh dấu lượt không hợp lệ theo tiêu chí có trước. Không xóa âm thầm lượt đó; giữ kết quả và lý do loại để người khác đánh giá.
+If the client fell behind schedule, config was wrong, or metrics went missing, mark the run invalid according to pre-defined criteria. Never silently delete an invalid run; retain the data and rejection reason for review.
 
-### Bước 6: Khởi động lại và lặp có kiểm soát
+### Step 6: Restart and Repeat Under Control
 
-Lặp bằng các lần chạy process độc lập để thấy biến thiên giữa lượt. Bắt đầu với ít nhất vài lần cho mỗi cấu hình; tăng số lần nếu chênh lệch gần độ dao động hoặc cần độ tin cậy cao hơn.
+Repeat using independent process runs to observe run-to-run variance. Start with at least a few runs per configuration; increase run counts if differences are close to noise or higher confidence is needed.
 
-Thay thứ tự chạy theo lịch xác định hoặc ngẫu nhiên có seed. Nếu luôn chạy A lúc máy mát và B sau khi máy nóng, thứ tự có thể thành biến gây nhiễu. Khi nghi hiệu ứng tồn lưu như pool, kết nối hay trạng thái hệ điều hành, dùng cùng quy tắc reset và thời gian ổn định cho mọi lượt.
+Alternate run order deterministically or randomize with a seed. Always running A cold and B hot turns run order into a confounding variable. If suspecting residual effects such as pools, connections, or OS state, apply identical reset rules and stabilization times to every run.
 
-## 11. Ma trận thử: thay một yếu tố mỗi vòng
+## 11. Test Matrix: Varying One Factor Per Round
 
-Vòng khảo sát worker có thể tổ chức như sau:
+A worker investigation round can be structured as follows:
 
-| Cấu hình | Worker | Kết nối | Payload | Flush | TLS |
+| Config | Workers | Connections | Payload | Flush | TLS |
 |---|---:|---:|---:|---|---|
-| A | 4 | 128 | 256 byte | Mỗi request | Tắt |
-| B | 8 | 128 | 256 byte | Mỗi request | Tắt |
+| A | 4 | 128 | 256 bytes | Per request | Off |
+| B | 8 | 128 | 256 bytes | Per request | Off |
 
-Mỗi cấu hình cùng chạy ở các mức tải dự kiến, ví dụ 5.000, 10.000, 15.000 và 20.000 request/giây. Cần chọn các mức sau thăm dò để bao phủ vùng nhẹ tải, gần giới hạn và điều kiện muốn đánh giá.
+Run each configuration across the same offered load levels, e.g., 5,000, 10,000, 15,000, and 20,000 requests/second. Pick levels after initial exploration to span light load, near-saturation, and target operating conditions.
 
-So sánh A và B tại **cùng tải đưa vào** trước khi so sánh thông lượng tối đa. Cấu hình có thông lượng đỉnh cao hơn vẫn có thể vượt ngưỡng p99 ở tải vận hành.
+Compare A and B at the **same offered load** before comparing peak throughput. A configuration with higher peak throughput can still violate p99 targets at operating load.
 
-Không chỉ lấy một điểm “max throughput”. Nên vẽ đường tải vào theo p99, tỷ lệ thành công và tài nguyên để thấy điểm bắt đầu tích lũy hàng đợi.
+Never capture just a single "max throughput" point. Plot offered load against p99, success rate, and resource usage to locate where queues begin accumulating.
 
-Sau khi chọn worker phù hợp, mở vòng riêng cho `TCP_NODELAY` hoặc batching. Nếu nghi tương tác giữa hai yếu tố, dùng ma trận đủ các tổ hợp liên quan. Khi đó kết luận dựa trên tổ hợp đã đo, không quy mọi hiệu ứng về một yếu tố đơn lẻ.
+After selecting an appropriate worker count, open separate rounds for `TCP_NODELAY` or batching. If suspecting interaction between two factors, run a full matrix of relevant combinations. Conclusions then apply to the measured combination rather than attributing all effects to a single setting.
 
-### Dấu hiệu gần hoặc vượt giới hạn
+### Signs of Approaching or Exceeding Capacity
 
-- Thông lượng hoàn tất tăng chậm hơn tải dự kiến.
-- Độ trễ, số request chờ hoặc thời gian không writable tăng theo thời gian.
-- Timeout bắt đầu xuất hiện và drain kéo dài.
-- CPU/quota, mạng hoặc tài nguyên khác gần giới hạn.
-- Tài nguyên không quay về trạng thái ổn định sau khi hạ tải.
+- Completed throughput grows slower than offered load.
+- Latency, pending request counts, or unwritable durations climb over time.
+- Timeouts begin appearing and drain phases stretch out.
+- CPU/quotas, network, or other resources approach saturation.
+- Resources fail to return to steady state after load drops.
 
-CPU thấp không bảo đảm còn nhiều năng lực: một event loop, một khóa, NIC hoặc phụ thuộc bên ngoài có thể là nút thắt. CPU cao cũng không tự chứng minh đã tìm được nút thắt chính; cần đối chiếu các dấu hiệu.
+Low CPU does not guarantee ample headroom: a single event loop, lock, NIC, or external dependency can be the bottleneck. Nor does high CPU prove you found the primary bottleneck; correlate all signals.
 
-## 12. Đọc kết quả mà không chọn lọc số đẹp
+## 12. Reading Results Without Cherry-Picking
 
-Bảng sau là **dữ liệu giả lập để luyện cách đọc**, không phải kết quả đã đo và không phải khuyến nghị số worker cho Netty. Tất cả lượt có mục tiêu 20.000 request/giây; p99 tính từ thời điểm định gửi trên phản hồi thành công.
+The table below contains **synthetic data for practicing analysis**, not measured benchmarks and not a recommended Netty worker count. All runs target 20,000 requests/second; p99 is measured from scheduled send time across successful responses.
 
-| Lượt | Cấu hình | p99 | Hoàn tất đúng hạn trên request dự kiến | CPU server trung bình |
+| Run | Config | p99 | On-Time Completion vs Scheduled | Avg Server CPU |
 |---|---|---:|---:|---:|
-| 1 | A, 4 worker | 8,8 ms | 99,98% | 64% |
-| 2 | B, 8 worker | 6,4 ms | 99,98% | 79% |
-| 3 | B, 8 worker | 6,7 ms | 99,97% | 80% |
-| 4 | A, 4 worker | 9,0 ms | 99,98% | 65% |
-| 5 | A, 4 worker | 8,6 ms | 99,97% | 64% |
-| 6 | B, 8 worker | 6,5 ms | 99,98% | 79% |
+| 1 | A, 4 workers | 8.8 ms | 99.98% | 64% |
+| 2 | B, 8 workers | 6.4 ms | 99.98% | 79% |
+| 3 | B, 8 workers | 6.7 ms | 99.97% | 80% |
+| 4 | A, 4 workers | 9.0 ms | 99.98% | 65% |
+| 5 | A, 4 workers | 8.6 ms | 99.97% | 64% |
+| 6 | B, 8 workers | 6.5 ms | 99.98% | 79% |
 
-Chỉ với các cột này, có thể nói B có p99 thấp hơn trong các lượt giả lập và dùng CPU cao hơn. Chưa thể xác nhận B đáp ứng toàn bộ tiêu chí vì thiếu bộ nhớ, kết quả kiểm tra client, lỗi chi tiết và các mức tải khác.
+From these columns alone, we can say B achieved lower p99 in the synthetic runs at higher CPU cost. We cannot yet confirm B satisfies all criteria because memory usage, client validation checks, error breakdowns, and other load tiers are missing.
 
-Cần ghi cách chuẩn hóa CPU. “80% của toàn máy 8 CPU” khác “80% của một CPU”. Nếu không thống nhất cách tính, bảng CPU không thể so sánh đáng tin cậy.
+Document CPU normalization. "80% of an 8-CPU host" differs from "80% of a single CPU." Without a consistent calculation method, CPU tables cannot be reliably compared.
 
-Một kết luận tốt có dạng:
+A solid conclusion reads like:
 
-> Trong môi trường E, tại workload W và mức tải R, cấu hình B đạt điều kiện độ trễ và tỷ lệ hoàn tất đã đặt, với chi phí CPU cao hơn A. Các lượt lặp cho thấy hướng chênh lệch nhất quán. Kết luận chưa bao gồm tải tạo kết nối, TLS và payload lớn.
+> In environment E, under workload W and load level R, configuration B met the target latency and completion rate criteria at higher CPU cost than A. Repeated runs show a consistent directional difference. Conclusions do not yet cover connection setup load, TLS, or large payloads.
 
-Nếu chênh lệch cấu hình gần hoặc nhỏ hơn biến thiên giữa các lượt, kết luận phù hợp là chưa đủ bằng chứng để phân biệt. Không chọn lượt nhanh nhất của B rồi so với lượt chậm nhất của A.
+If the gap between configs is close to or smaller than run-to-run variance, the proper conclusion is insufficient evidence to distinguish them. Never compare B's fastest run against A's slowest run.
 
-Nếu dùng khoảng tin cậy hoặc kiểm định thống kê, cần chọn phương pháp phù hợp với dữ liệu tương quan theo thời gian. Hàng triệu request trong một process không tự động tương đương hàng triệu quan sát độc lập về khác biệt giữa hai cấu hình.
+When computing confidence intervals or statistical tests, select methods suited for time-correlated data. Millions of requests inside one process do not automatically equal millions of independent observations of the difference between two configs.
 
-## 13. Lỗi thiết kế thường gặp
+## 13. Common Experimental Mistakes
 
-| Cách làm | Vì sao gây hiểu sai | Cách sửa |
+| Practice | Why It Misleads | Fix |
 |---|---|---|
-| Chỉ báo request/giây | Có thể tăng thông lượng bằng cách chấp nhận đuôi độ trễ hoặc nhiều lỗi | Đặt cạnh histogram, tỷ lệ hoàn tất và tải dự kiến |
-| Ghi log từng request | I/O và format log làm thay đổi đường xử lý | Dùng bộ đếm, histogram và sampling ổn định |
-| Thay worker, allocator và payload cùng lúc | Không biết yếu tố tạo khác biệt | Tách vòng thử hoặc thiết kế đủ tổ hợp |
-| Đếm mỗi `channelRead` là request | TCP có thể chia/gộp dữ liệu | Đếm frame hoàn chỉnh sau decoder |
-| Lấy write future làm điểm hoàn tất | Chưa chứng minh ứng dụng đích nhận và xử lý | Đo sau khi client kiểm tra phản hồi |
-| Chỉ nhìn heap | Direct buffer hoặc native memory có thể tăng | Thu thập direct memory, RSS và allocator metric phù hợp |
-| Bỏ timeout khỏi mọi báo cáo | Histogram đẹp lên khi request chậm bị loại | Báo timeout và công bố tập mẫu percentile |
-| Đặt watermark rồi ghi vô hạn | Watermark chỉ phát tín hiệu | Thực thi giới hạn và phản ứng backpressure |
-| Chạy client cùng máy mà không theo dõi client | Tranh chấp tài nguyên làm sai nguyên nhân | Theo dõi cả hai phía, tách máy khi cần |
-| Chỉ chạy một lần sau khởi động | Dễ lẫn warm-up và biến thiên môi trường | Warm-up và lặp process độc lập |
-| Tăng hàng đợi để giảm từ chối | Đổi lỗi sớm thành chờ lâu, có thể tăng bộ nhớ | Giữ giới hạn, đo thời gian chờ và deadline |
-| Profiling nặng ở một cấu hình duy nhất | Overhead quan sát trở thành biến thay đổi | Tách lượt chẩn đoán hoặc áp dụng giống nhau |
+| Reporting only requests/second | Throughput can look high by tolerating huge tail latency or errors | Pair with histograms, completion rate, and offered load |
+| Logging every request | Log I/O and formatting distort the hot path | Use counters, histograms, and steady sampling |
+| Changing workers, allocator, and payload together | Cannot isolate what caused the difference | Split rounds or design a proper factorial matrix |
+| Counting each `channelRead` as a request | TCP can split or merge data | Count complete decoded frames |
+| Treating write future as completion | Does not prove remote peer received or processed it | Measure after client validates the response |
+| Watching heap only | Direct buffers or native memory may grow | Collect direct memory, RSS, and allocator metrics |
+| Excluding timeouts from all reports | Histograms look artificially clean when slow calls drop out | Report timeouts and state percentile population |
+| Setting watermarks then writing unbounded | Watermarks only emit a signal | Enforce limits and react to backpressure |
+| Co-locating client without monitoring client | Resource contention misattributes root cause | Monitor both sides; separate hosts when needed |
+| Running only once after startup | Mixes warm-up effects with environment noise | Warm up and repeat independent processes |
+| Enlarging queues to reduce rejections | Converts fail-fast errors into long waits and higher memory | Keep bounds; measure queue wait time and deadlines |
+| Heavy profiling on only one config | Observer overhead becomes a confounding variable | Separate diagnostic runs or apply identically |
 
-Microbenchmark như JMH có thể hữu ích cho một codec hoặc thuật toán nhỏ trong JVM. Nó không tự thay thế phép thử client/server qua socket thật. Cần phân biệt câu hỏi “mỗi lần encode tốn bao nhiêu” với “hệ thống giữ được p99 nào dưới tốc độ đến xác định”.
+Microbenchmarks such as JMH help evaluate a single codec or small JVM algorithm. They do not replace real socket client/server tests. Distinguish "how much does one encode cost" from "what p99 can the system sustain under a given arrival rate."
 
-## 14. Điều chỉnh cho UDP
+## 14. Adapting for UDP
 
-Nếu chuyển sang UDP, cần thiết kế lại đơn vị công việc và điều kiện thành công. Datagram không tạo bảo đảm giao nhận, thứ tự hoặc chống trùng lặp cho ứng dụng.
+When switching to UDP, redesign the unit of work and success criteria. Datagrams do not provide delivery, ordering, or deduplication guarantees to the application.
 
-Gắn sequence/request ID, đo số datagram phát, nhận, trùng lặp, sai thứ tự và mất. Nếu có phản hồi, ghi timeout và cách ghép request/response. Không coi số lần `send` thành công tại máy gửi là số thông điệp server xử lý thành công.
+Attach sequence/request IDs and track sent, received, duplicate, out-of-order, and lost datagrams. When responses exist, record timeouts and request/response pairing. Never treat successful local `send` calls as requests successfully processed by the server.
 
-Giữ kích thước datagram và đặc điểm đường mạng ổn định. Kích thước liên quan MTU và phân mảnh có thể làm kết quả thay đổi lớn; không trộn với thay đổi worker. Metric TCP như retransmission của TCP không áp dụng trực tiếp cho UDP.
+Keep datagram sizes and network path properties constant. Sizes interact with MTU and fragmentation, strongly skewing results; never mix those changes with worker changes. TCP metrics like TCP retransmissions do not apply directly to UDP.
 
-Với TCP và UDP, kiểm thử mạng có độ trễ, giới hạn băng thông hoặc mất gói được kiểm soát cần thành kịch bản riêng. Lưu cấu hình mô phỏng mạng cùng kết quả và áp dụng giống nhau cho A/B.
+For both TCP and UDP, testing under controlled latency, bandwidth caps, or packet loss should be separate scenarios. Save network emulation settings alongside results and apply them identically to A and B.
 
-## 15. Hồ sơ kết quả và bài tập hoàn thành
+## 15. Result Archive and Completion Criteria
 
-Hồ sơ kết quả nên đủ rõ để người khác chạy lại:
+An archive should be clear enough for another engineer to reproduce:
 
 ```text
 experiment-id
@@ -513,15 +513,15 @@ experiment-id
   observations-and-decision
 ```
 
-Đây là cấu trúc logic của hồ sơ, không bắt buộc tên file hay công cụ lưu. Giữ dữ liệu thô, bộ đếm và histogram bên cạnh diễn giải; chỉ ảnh dashboard thường không đủ để kiểm tra lại cách tổng hợp.
+This is a logical archive layout, not mandatory filenames or storage tools. Keep raw counters and histograms alongside interpretations; dashboard screenshots alone are rarely enough to audit aggregation methods.
 
-Bài thực hành hoàn thành khi có:
+This practice is complete when you have:
 
-1. Giả thuyết về đúng một cấu hình Netty và tiêu chí thành công định trước.
-2. Workload mô tả giao thức, framing, payload, số kết nối, tốc độ, concurrency và deadline.
-3. Hai cấu hình A/B cùng môi trường với giá trị hiệu lực được ghi lại.
-4. Các lượt lặp có warm-up, pha đo, drain và thứ tự chạy được kiểm soát.
-5. Báo cáo tải dự kiến, tải thực phát, tỷ lệ hoàn tất, histogram độ trễ và tài nguyên cả client/server.
-6. Kết luận nêu lợi ích, chi phí, độ dao động và phạm vi chưa được đo.
+1. A hypothesis targeting a single Netty setting with predefined success criteria.
+2. A workload specifying protocol, framing, payload, connection count, rate, concurrency, and deadline.
+3. Two configurations A/B in the same environment with effective settings recorded.
+4. Repeated runs with warm-up, measurement phase, drain, and controlled run order.
+5. A report covering scheduled load, actual sent load, completion rate, latency histograms, and both client/server resources.
+6. A conclusion stating gains, costs, variance, and unmeasured scope.
 
-Để mở rộng, thử client đọc chậm với hàng đợi có giới hạn, rồi quan sát writable, bộ nhớ và thời gian phục hồi. Cấu hình nhanh ở tải thuận lợi nhưng tích lũy bộ nhớ không kiểm soát khi nghẽn chưa đáp ứng yêu cầu vận hành ổn định.
+To extend this, test a slow-reading client with bounded queues, then observe writability, memory, and recovery time. A configuration that is fast under favorable load but accumulates unbounded memory under congestion does not satisfy stable operational requirements.

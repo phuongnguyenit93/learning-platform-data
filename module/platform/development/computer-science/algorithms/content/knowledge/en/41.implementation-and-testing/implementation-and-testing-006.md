@@ -1,26 +1,26 @@
-# Độ sâu đệ quy, ngăn xếp và cách chuyển sang lặp
+# Recursion Depth, Stacks, and Iterative Conversion
 
-Trong nhiều bài toán thuật toán, đệ quy (*recursion*) đem lại mô tả tự nhiên: “giải bài toán con”, “duyệt các đỉnh kề”, “chia đoạn rồi ghép kết quả”. Nhưng mỗi lần gọi hàm đệ quy lại cần giữ **trạng thái của lời gọi đang dở**: tham số, biến cục bộ, vị trí tiếp tục sau lời gọi con và thông tin điều khiển. Các trạng thái ấy thường nằm trong **call stack** (ngăn xếp lời gọi) của thread.
+In many algorithms, recursion offers a natural description: "solve the subproblem," "traverse adjacent vertices," "split the range and merge results." Yet every recursive call must retain **in-progress call state**: parameters, local variables, the continuation point after child calls, and control metadata. That state typically resides on the thread's **call stack**.
 
-Khi đường đi đệ quy quá sâu, chương trình Java có thể ném `StackOverflowError`. Độ sâu an toàn không có một con số chung cho mọi JVM và mọi hàm: nó còn phụ thuộc kích thước stack của thread, tùy chọn runtime, kích thước frame, tối ưu hóa của JIT, native calls và môi trường chạy.
+When recursion paths grow too deep, a Java program can throw `StackOverflowError`. Safe depth has no single universal constant across all JVMs and functions: it depends on thread stack size, runtime flags, frame size, JIT optimizations, native calls, and the execution environment.
 
-Một cách xử lý bền vững là **chuyển đệ quy sang lặp** (*recursion-to-iteration transformation*) bằng cách tự quản lý trạng thái trên ngăn xếp tường minh (*explicit stack*). Tuy nhiên, chuyển đổi chính xác **không phải** lúc nào cũng chỉ là thay lời gọi bằng `while`: ta phải giữ thứ tự thực thi trước/sau lời gọi con, biến cục bộ và điều kiện kết thúc.
+A reliable remedy is **recursion-to-iteration transformation** by managing state manually on an **explicit stack**. However, a faithful conversion is **not** always just swapping the call for a `while` loop: we must preserve execution order before/after child calls, local variables, and termination conditions.
 
-Bài học thuộc nhóm **Cài đặt và kiểm thử** và tập trung vào:
+This lesson belongs to **Implementation and Testing** and focuses on:
 
-1. Phân biệt số lời gọi, **độ sâu đệ quy cực đại**, kích thước call stack và tổng độ phức tạp.
-2. Hiểu `StackOverflowError`, rủi ro của đệ quy sâu, và vì sao Java **không bảo đảm** tối ưu hóa lời gọi đuôi.
-3. Chuyển **đệ quy đuôi** sang vòng lặp lưu một trạng thái.
-4. Chuyển **DFS đệ quy** sang `ArrayDeque<Frame>` với đỉnh và **chỉ số cạnh đang xét**, giữ **đúng cả preorder và postorder**.
-5. Xử lý graph có cạnh trùng, self-loop, chu trình và đỉnh không tới được.
-6. Chứng minh tính tương đương bằng bất biến mô phỏng call stack; phân tích O(n+m), O(depth), chi phí RAM và khả năng hết heap.
-7. Cung cấp một chương trình **Java 17+ độc lập** với stdout xác định, kiểm trên toàn bộ 512 đồ thị có hướng nhỏ, 400 đồ thị có hướng ngẫu nhiên và một đường dài **50.000 đỉnh chỉ duyệt bằng bản lặp**.
+1. Distinguishing call count, **maximum recursion depth**, call stack size, and overall time complexity.
+2. Understanding `StackOverflowError`, deep-recursion hazards, and why Java **does not guarantee** tail-call optimization.
+3. Converting **tail recursion** into a loop holding a single state.
+4. Converting **recursive DFS** into `ArrayDeque<Frame>` with vertex and **current neighbor index**, preserving **both preorder and postorder identically**.
+5. Handling graphs with parallel edges, self-loops, cycles, and unreachable vertices.
+6. Proving equivalence via a call-stack simulation invariant; analyzing O(n+m), O(depth), RAM costs, and heap exhaustion risks.
+7. Providing a **standalone Java 17+ program** with deterministic stdout, tested across all 512 small directed graphs, 400 random directed graphs, and a **50,000-vertex path traversed only iteratively**.
 
-Trọng tâm không phải “loại bỏ đệ quy bằng mọi giá”, mà là **chọn hình thức cài đặt đúng với giới hạn dữ liệu, thứ tự duyệt và yêu cầu an toàn**.
+The goal is not "eliminate recursion at all costs," but **choosing the implementation form matched to data bounds, traversal order, and safety constraints**.
 
-## 1. Đệ quy thực sự lưu lại điều gì?
+## 1. What Does Recursion Actually Save?
 
-Xét hàm cộng các số nguyên từ 1 đến n:
+Consider summing integers from 1 to n:
 
 ~~~java
 static long sumRecursive(int n) {
@@ -31,7 +31,7 @@ static long sumRecursive(int n) {
 }
 ~~~
 
-Nếu n=4, chuỗi lời gọi là:
+For n=4, the call chain is:
 
 ~~~text
 sumRecursive(4)
@@ -41,88 +41,88 @@ sumRecursive(4)
                 sumRecursive(0)
 ~~~
 
-Đến lời gọi n=0, hàm trả 0; các lời gọi trước đó lần lượt **quay lui** (*unwind*) để cộng 1, 2, 3, 4.
+At n=0, the function returns 0; prior calls **unwind** in turn to add 1, 2, 3, 4.
 
-Khi `sumRecursive(4)` đang đợi `sumRecursive(3)`, runtime phải ghi nhớ rằng kết quả trả về của lời gọi con sẽ được **cộng với 4**. Nếu có nhiều biến cục bộ hoặc vòng lặp, nó còn cần trạng thái tương ứng.
+While `sumRecursive(4)` waits on `sumRecursive(3)`, the runtime must remember that the child's return value will be **added to 4**. When local variables or loops are present, it must retain their corresponding state too.
 
-Một **stack frame** (khung ngăn xếp) của lời gọi thường gắn với:
+A call's **stack frame** typically holds:
 
-- Các tham số của hàm.
-- Các biến cục bộ và giá trị trung gian cần giữ.
-- Thông tin điều khiển để tiếp tục thực thi sau lời gọi con.
-- Các chi tiết runtime/JIT khác tùy JVM.
+- Function parameters.
+- Local variables and intermediate values to preserve.
+- Control information to resume execution after child calls return.
+- Other runtime/JIT-specific details depending on the JVM.
 
-Đây là mô hình khái niệm, không phải khẳng định một layout byte-by-byte cố định cho mọi JVM.
+This is a conceptual model, not a claim of a fixed byte-by-byte layout across every JVM.
 
-### Độ sâu không phải tổng số lần gọi
+### Depth Is Not Total Call Count
 
-Với một cây nhị phân đầy đủ có nhiều triệu nút, DFS đệ quy có thể gọi hàm **hàng triệu lần**, nhưng nếu chiều cao cây chỉ khoảng 20 thì số frame đang hoạt động đồng thời trên một đường đi chỉ khoảng 21.
+On a full binary tree with millions of nodes, recursive DFS makes **millions of calls**, yet if tree height is around 20, at most ~21 frames are simultaneously active along any path.
 
-Ngược lại, một danh sách liên kết hay đồ thị hình đường có n đỉnh có thể tạo **một nhánh đệ quy dài n**, dù mỗi lời gọi chỉ thực hiện O(1) công việc.
+Conversely, a linked list or path graph of n vertices creates **a single recursive chain of length n**, even though each call does only O(1) work.
 
-Do đó:
-
-\[
-\boxed{\text{Tổng lời gọi}\ne\text{độ sâu lời gọi cực đại}.}
-\]
-
-Số lời gọi ảnh hưởng đến **tổng thời gian**; số frame đồng thời ảnh hưởng đến **bộ nhớ call stack** và nguy cơ tràn ngăn xếp.
-
-## 2. Định nghĩa độ sâu đệ quy
-
-**Độ sâu đệ quy tại một thời điểm** là số lời gọi của chuỗi đệ quy đang hoạt động trên thread đó. Có thể quy ước lời gọi gốc có độ sâu 1; lời gọi con trực tiếp có độ sâu 2.
-
-Gọi \(D\) là độ sâu cực đại. Nếu mỗi frame sử dụng xấp xỉ c byte, bộ nhớ call stack bổ sung theo mô hình đơn giản là:
+Therefore:
 
 \[
-\boxed{O(D)\text{ frame},\quad O(Dc)\text{ byte}.}
+\boxed{\text{Total calls}\ne\text{maximum call depth}.}
 \]
 
-Trong thực tế c **không phải hằng số phổ quát** giữa các phương thức và môi trường; stack còn có giới hạn và overhead khác.
+Call count governs **total time**; simultaneous active frames govern **call stack memory** and stack-overflow risk.
 
-Ví dụ:
+## 2. Defining Recursion Depth
 
-| Thuật toán/hình dạng dữ liệu | Độ sâu thường gặp | Lưu ý |
+**Recursion depth at a moment in time** is the number of active calls in the recursive chain on that thread. By convention, the root call has depth 1; a direct child call has depth 2.
+
+Let \(D\) be the maximum depth. If each frame takes roughly c bytes, a simple model of extra call-stack memory is:
+
+\[
+\boxed{O(D)\text{ frames},\quad O(Dc)\text{ bytes}.}
+\]
+
+In practice c **is not a universal constant** across methods and environments; stacks also have fixed limits and additional overhead.
+
+Examples:
+
+| Algorithm / Data Shape | Typical Depth | Notes |
 |---|---:|---|
-| Binary search đệ quy | O(log n) | Mỗi lần giảm nửa miền |
-| Merge sort đệ quy | O(log n) | Nhiều lời gọi tổng cộng, ít frame đồng thời |
-| DFS trên cây cân bằng | O(height)≈O(log n) | Nếu cân bằng thực sự |
-| DFS trên cây suy biến | O(n) | Mỗi nút chỉ có một con |
-| DFS trên đồ thị hình đường | O(n) | Một đường dài liên tiếp |
-| Quicksort chọn pivot kém | O(n) trường hợp xấu | Phân hoạch lệch liên tục |
-| Fibonacci đệ quy ngây thơ | O(n) | Tổng lời gọi lại có thể tăng theo cấp số mũ |
-| Backtracking | O(độ dài nhánh lựa chọn) | Không phải số nghiệm hoặc số nhánh |
+| Recursive binary search | O(log n) | Halves domain each step |
+| Recursive merge sort | O(log n) | Many total calls, few concurrent frames |
+| DFS on balanced tree | O(height)≈O(log n) | When genuinely balanced |
+| DFS on degenerate tree | O(n) | Each node has one child |
+| DFS on path graph | O(n) | One long chain |
+| Quicksort with poor pivots | O(n) worst case | Repeatedly skewed partitions |
+| Naive recursive Fibonacci | O(n) | Total call count grows exponentially |
+| Backtracking | O(choice-branch length) | Not solution count or total branches |
 
-### Độ sâu của đồ thị không nhất thiết bằng đường đi ngắn nhất
+### Graph Depth Need Not Equal Shortest-Path Distance
 
-Với DFS, độ sâu có thể gần bằng số đỉnh reachable R, kể cả khi khoảng cách ngắn nhất từ nguồn tới một đỉnh khá nhỏ. DFS đi theo thứ tự cạnh, không theo tầng khoảng cách như BFS.
+In DFS, depth can approach the number of reachable vertices R even when shortest-path distances from the source are small. DFS follows adjacency edge order, not distance layers like BFS.
 
-Trong một đồ thị có chu trình, nếu không có `visited`, đệ quy có thể đi lại vô hạn. Độ sâu khi đó không còn bị chặn bởi số đỉnh theo nghĩa thuật toán đã dự định.
+In a cyclic graph without `visited`, recursion can loop indefinitely; depth is then unbounded by vertex count as intended.
 
-## 3. StackOverflowError trong Java
+## 3. `StackOverflowError` in Java
 
-Khi không còn đủ không gian stack cho một lời gọi mới, Java có thể ném:
+When insufficient stack space remains for a new call, Java can throw:
 
 ~~~text
 java.lang.StackOverflowError
 ~~~
 
-Đây là một `Error`, không phải một `Exception` thông thường. Trong hệ thống vận hành, nó thường phản ánh lỗi vòng gọi vô hạn hoặc độ sâu đầu vào vượt khả năng của thiết kế.
+This is an `Error`, not a routine `Exception`. In production systems, it usually signals unbounded recursion or input depth exceeding the design's capacity.
 
-Các nguồn gốc phổ biến:
+Common causes:
 
-- Không có điều kiện dừng (*base case*).
-- Điều kiện dừng có nhưng tham số không tiến gần nó.
-- Hai hoặc nhiều hàm gọi vòng tròn (*mutual recursion*) mà không tiến triển.
-- Dữ liệu tạo đường rất sâu: linked list, cây suy biến, DFS hình đường.
-- Quicksort phân hoạch lệch và vẫn đệ quy trên phần lớn.
-- Lời gọi đệ quy nằm trong đường xử lý một dữ liệu độc hại hoặc bất thường.
+- Missing **base case**.
+- Base case exists, yet arguments do not make progress toward it.
+- Two or more functions in **mutual recursion** without progress.
+- Deep linear structures: linked lists, skewed trees, path DFS.
+- Quicksort with skewed partitions still recursing on the larger side.
+- Recursive calls exposed to malicious or pathological input depth.
 
-### Không có “ngưỡng an toàn 10.000 lần” chung
+### No Universal "10,000-Call Safe Threshold"
 
-Một method chỉ có vài biến cục bộ có thể chịu độ sâu khác method có nhiều trạng thái. Tùy chọn JVM như `-Xss` có thể ảnh hưởng kích thước stack thread trên nhiều runtime, nhưng không nên coi việc tăng `-Xss` là sửa lỗi thuật toán và cũng không có ngưỡng stack chung cho mọi hệ.
+A method with few locals tolerates a different depth from one carrying heavy state. JVM flags like `-Xss` adjust thread stack size in many runtimes, yet increasing `-Xss` is no substitute for fixing the algorithm, and no universal safe depth applies across all systems.
 
-Nguy hiểm nhất là viết:
+Worst of all is writing:
 
 ~~~java
 try {
@@ -132,15 +132,15 @@ try {
 }
 ~~~
 
-Một phép duyệt bị ngắt giữa chừng có thể đã sửa **một phần** trạng thái; bắt lỗi không biến nó thành kết quả đúng hoặc giúp các frame chưa hoàn tất tự tiếp tục.
+An aborted traversal leaves **partially mutated** state; catching the error neither repairs the result nor lets unfinished frames resume.
 
-**Cách thực tế:** nếu độ sâu tiềm ẩn lớn và không có bảo đảm về stack, ưu tiên thuật toán lặp thích hợp; nếu cần cấu hình stack thì vẫn phải đo và đặt giới hạn tài nguyên.
+**Practical rule:** when potential depth is large without stack guarantees, prefer an appropriate iterative algorithm; if tuning stack size, measure and enforce resource limits explicitly.
 
-## 4. Đệ quy đuôi và cách chuyển đơn giản nhất
+## 4. Tail Recursion and the Simplest Conversion
 
-Một lời gọi là **tail call** khi kết quả của lời gọi con được trả trực tiếp mà không phải làm thêm thao tác nào sau đó.
+A call is a **tail call** when the child call's result is returned directly without further work afterward.
 
-Ví dụ với accumulator:
+Example using an accumulator:
 
 ~~~java
 static long sumTail(int n, long acc) {
@@ -151,9 +151,9 @@ static long sumTail(int n, long acc) {
 }
 ~~~
 
-Lời gọi đệ quy ở đây là hành động cuối; sau khi lời gọi con trả kết quả, lời gọi hiện tại không còn việc nào khác.
+Here the recursive call is the final action; once the child returns, the caller has nothing left to compute.
 
-Có thể chuyển trực tiếp thành:
+This converts directly into:
 
 ~~~java
 static long sumIterative(int n) {
@@ -170,66 +170,66 @@ static long sumIterative(int n) {
 }
 ~~~
 
-Bất biến vòng lặp:
+Loop invariant:
 
 \[
 acc+\sum_{i=1}^{remaining}i
 =\sum_{i=1}^{n}i.
 \]
 
-Ban đầu acc=0 và remaining=n. Mỗi bước chuyển `remaining` sang `remaining-1`, đồng thời cộng số vừa bỏ vào acc. Kết thúc remaining=0, `acc` là tổng cần tìm.
+Initially acc=0 and remaining=n. Each step shifts `remaining` to `remaining-1` while adding the dropped term to `acc`. At remaining=0, `acc` holds the exact sum.
 
-### Java có tự tối ưu hóa tail recursion không?
+### Does Java Automatically Optimize Tail Recursion?
 
-**Không được dựa vào một bảo đảm tối ưu hóa tail calls của ngôn ngữ Java.** Tùy JVM/JIT có thể có các tối ưu khác nhau, nhưng một method Java đệ quy đuôi vẫn có thể tiêu hao call stack theo độ sâu.
+**You cannot rely on any Java language guarantee of tail-call optimization.** Different JVMs/JITs vary, yet a tail-recursive Java method can still consume call-stack frames proportional to depth.
 
-Nếu mục tiêu là tránh stack sâu một cách đáng tin cậy, **chuyển thành `while`** như trên thay vì chỉ đổi cú pháp thành tail-recursive.
+When the goal is reliably avoiding deep call stacks, **rewrite as a `while` loop** as shown above rather than merely refactoring into tail-recursive syntax.
 
-### Đệ quy không đuôi khác gì?
+### How Does Non-Tail Recursion Differ?
 
 ~~~java
 return n + sumRecursive(n - 1);
 ~~~
 
-Sau khi `sumRecursive(n-1)` trả về vẫn còn phép **cộng n** chờ thực hiện, nên đó **không phải** tail call. Để chuyển sang loop, ta đổi bài toán thành duy trì accumulator, hoặc mô phỏng những phép cộng đang chờ trong một ngăn xếp tường minh.
+After `sumRecursive(n-1)` returns, **adding `n`** remains pending, so it is **not** a tail call. To convert to a loop, either reformulate using an accumulator or simulate pending additions on an explicit stack.
 
-## 5. Tư duy chung: mô phỏng call stack bằng một stack tường minh
+## 5. General Mindset: Simulating the Call Stack with an Explicit Stack
 
-Đối với đệ quy không đơn giản là tail call, hãy xác định một **frame logic** bao gồm:
+For non-tail recursion, define a **logical frame** containing:
 
-1. **Đầu vào của lời gọi:** đỉnh/đoạn/trạng thái đang giải.
-2. **Con trỏ tiến trình:** đã xử lý lời gọi con nào, đang chờ lời gọi con nào?
-3. **Biến cục bộ cần giữ** sau khi lời gọi con hoàn tất.
-4. **Trạng thái trả về hoặc dữ liệu tích lũy** để ghép kết quả.
-5. **Dấu mốc trước/sau:** thao tác xảy ra khi mới vào hàm, giữa các lời gọi con, hoặc trước khi trả về.
+1. **Call input:** vertex/range/state being solved.
+2. **Progress pointer:** which child calls are done and which comes next?
+3. **Local variables to retain** after child calls finish.
+4. **Return state or accumulated data** for combining results.
+5. **Before/after hooks:** work performed on entry, between child calls, or before returning.
 
-Sau đó thay đổi một trong ba trạng thái:
+Then transition among three actions:
 
 ~~~text
 ENTER(frame):
-    thực hiện hành động trước lời gọi con
-    đặt con trỏ tiến trình
+    run pre-child actions
+    initialize progress pointer
 
 SUSPEND(frame):
-    giữ frame hiện tại trên stack
-    push frame của lời gọi con
+    keep current frame on stack
+    push child call's frame
 
 RETURN(frame):
-    thực hiện hành động sau lời gọi con
-    pop frame và quay lại frame cha
+    run post-child actions
+    pop frame and resume parent frame
 ~~~
 
-Các frame trong `ArrayDeque<Frame>` thực hiện đúng vai trò của các lời gọi đang hoạt động, nhưng chúng là **đối tượng trên heap** do chương trình quản lý, không tiêu tốn một frame call stack Java cho mỗi đỉnh.
+Frames in `ArrayDeque<Frame>` act exactly like active call frames, except they live as **heap objects** managed by the program instead of consuming a Java call-stack frame per vertex.
 
-### Nguyên tắc chuyển đổi
+### Conversion Principle
 
-**Đừng chỉ lưu tên lời gọi — phải lưu cả “đang làm dở đến đâu”.** Với vòng `for` trong DFS, đó là chỉ số hàng xóm tiếp theo. Với một thuật toán chia để trị, frame có thể cần pha “chưa gọi con trái / đã có kết quả con trái / đã gọi con phải / đang ghép”.
+**Do not store just the call argument — store "how far along the call is."** For a DFS `for`-loop, that is the next neighbor index. For divide-and-conquer, a frame may need phases like "left pending / left returned / right pending / merging."
 
-Không có một hàm `push/pop` duy nhất phù hợp mọi thuật toán mà không phân tích trạng thái.
+No single `push/pop` template fits every algorithm without analyzing its state transitions.
 
-## 6. DFS đệ quy trên đồ thị
+## 6. Recursive DFS on a Graph
 
-Đồ thị có danh sách kề `graph[u]`. Một DFS cơ bản là:
+A graph with adjacency lists `graph[u]`. Basic DFS:
 
 ~~~java
 static void dfsRecursive(int u, int[][] graph, boolean[] seen,
@@ -248,14 +248,14 @@ static void dfsRecursive(int u, int[][] graph, boolean[] seen,
 }
 ~~~
 
-Có hai thời điểm quan trọng:
+Two key moments:
 
-- **Preorder:** ghi u **ngay khi bước vào** hàm.
-- **Postorder:** ghi u **khi đã xử lý xong mọi cạnh đi ra và mọi lời gọi con**.
+- **Preorder:** record `u` **immediately upon entering** the call.
+- **Postorder:** record `u` **after finishing all outgoing edges and child calls**.
 
-Dùng `visited` từ lúc **vào** đỉnh ngăn DFS quay vòng trên self-loop/chu trình.
+Marking `visited` upon **entering** a vertex prevents DFS from cycling on self-loops and cycles.
 
-### Ví dụ đồ thị có hướng
+### Directed Graph Example
 
 ~~~text
 0 -> [1,2,1]
@@ -268,28 +268,28 @@ Dùng `visited` từ lúc **vào** đỉnh ngăn DFS quay vòng trên self-loop/
 7 -> [7]
 ~~~
 
-Nguồn 0 không thể đi tới đỉnh 7.
+Source 0 cannot reach vertex 7.
 
-Theo **thứ tự adjacency được liệt kê**, DFS đệ quy cho:
+Following **the listed adjacency order**, recursive DFS produces:
 
 ~~~text
 Preorder:  [0, 1, 3, 5, 6, 4, 2]
 Postorder: [6, 5, 3, 4, 1, 2, 0]
 ~~~
 
-Đường gọi sâu nhất xuất hiện khi đi:
+The deepest call chain occurs along:
 
 ~~~text
 0 -> 1 -> 3 -> 5 -> 6
 ~~~
 
-nên **số frame đồng thời cực đại bằng 5** nếu tính lời gọi gốc độ sâu 1.
+so **maximum concurrent frames equal 5** when the root call has depth 1.
 
-Đỉnh 7 không xuất hiện trong kết quả vì nó unreachable từ 0. Self-loop ở 2, 4 và 7 không khiến chương trình lặp vô hạn; cạnh 0→1 được liệt kê hai lần nhưng chỉ có một lần khám phá 1.
+Vertex 7 does not appear because it is unreachable from 0. Self-loops at 2, 4, and 7 do not cause infinite loops; edge 0→1 is listed twice yet explores 1 only once.
 
-## 7. Vì sao một stack chứa mỗi đỉnh thường chưa đủ để tái tạo DFS đệ quy?
+## 7. Why a Vertex-Only Stack Usually Fails to Replicate Recursive DFS
 
-Một ý tưởng phổ biến:
+A common approach:
 
 ~~~text
 stack.push(source)
@@ -302,11 +302,11 @@ while stack not empty:
         stack.push(neighbor)
 ~~~
 
-Cách này có thể duyệt được **tập đỉnh reachable** và, với điều kiện phù hợp, tạo một thứ tự tiền tự hữu dụng. Nhưng nó **không tự lưu thời điểm quay lui sau từng lời gọi con**, nên không tái tạo trực tiếp **postorder của DFS đệ quy**.
+This finds the **reachable vertex set** and, under suitable conditions, produces a useful preorder. However, it **does not record the backtrack moment after each child call**, so it cannot directly reproduce **recursive DFS postorder**.
 
-Nếu lại **đánh dấu visited ngay khi push tất cả hàng xóm**, preorder cũng có thể lệch so với DFS đệ quy.
+And if you **mark `visited` eagerly when pushing all neighbors**, even preorder diverges from recursive DFS.
 
-Ví dụ:
+Example:
 
 ~~~text
 0 -> [1,2]
@@ -315,47 +315,47 @@ Ví dụ:
 3 -> []
 ~~~
 
-DFS đệ quy:
+Recursive DFS:
 
 ~~~text
 Preorder = [0,1,2,3]
 ~~~
 
-Nhưng một cài đặt stack đơn giản đánh dấu cả 1 và 2 ngay khi push từ 0 sẽ bỏ qua cạnh 1→2 (vì 2 đã được đánh dấu), rồi có thể xử lý đỉnh 3 trước 2:
+Yet a simple stack implementation marking both 1 and 2 when pushing from 0 skips edge 1→2 (since 2 is already marked), and can process vertex 3 before 2:
 
 ~~~text
 Preorder = [0,1,3,2]
 ~~~
 
-Tập đỉnh visited vẫn đúng, nhưng **thứ tự và cây DFS** không khớp.
+The visited set matches, yet **the order and DFS tree** do not.
 
-Do đó, nếu bài toán chỉ cần reachability, stack đỉnh có thể đủ. Nếu cần tái lập **semantics của DFS đệ quy**, đặc biệt postorder, hãy lưu thêm **con trỏ cạnh đang xét** trong từng frame.
+Hence, if a problem needs only reachability, a vertex stack may suffice. To reproduce **recursive DFS semantics**, especially postorder, store **the active edge cursor** inside each frame.
 
-## 8. Frame cho DFS: đỉnh và chỉ số hàng xóm
+## 8. DFS Frame: Vertex and Neighbor Index
 
-Đối với DFS đệ quy ở mục trước, mỗi lời gọi đang hoạt động tương ứng:
+For the recursive DFS above, each active call corresponds to:
 
 ~~~text
 Frame {
-    vertex: đỉnh hiện tại
-    nextNeighborIndex: cạnh kề kế tiếp chưa xét
+    vertex: current vertex
+    nextNeighborIndex: next uninspected outgoing edge
 }
 ~~~
 
-Khi **mới vào** một đỉnh u:
+Upon **entering** a vertex u:
 
 1. `seen[u] = true`.
-2. Ghi u vào preorder.
+2. Append `u` to preorder.
 3. Push `Frame(u,0)`.
 
-Khi đọc frame đỉnh trên cùng của stack:
+When inspecting the top frame of the stack:
 
-- Nếu `nextNeighborIndex` vẫn nhỏ hơn số hàng xóm của u, lấy hàng xóm v tại chỉ số đó và **tăng chỉ số ngay**.
-- Nếu v chưa seen, đánh dấu, ghi preorder và push frame mới của v. Frame u vẫn ở dưới stack, **đúng vị trí chờ sau lời gọi con**.
-- Nếu v đã seen, bỏ qua cạnh và tiếp tục xử lý frame u.
-- Nếu u không còn hàng xóm để xét, ghi u vào **postorder** rồi pop frame.
+- If `nextNeighborIndex` is still less than u's neighbor count, read neighbor v at that index and **increment the index immediately**.
+- If v is not yet `seen`, mark it, append to preorder, and push a new frame for v. Frame u stays underneath on the stack, **waiting right after that child call**.
+- If v is already `seen`, skip the edge and continue processing frame u.
+- When u has no remaining neighbors, append u to **postorder** and pop the frame.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 seen[source] = true
@@ -371,7 +371,7 @@ while stack not empty:
         continue
 
     v = adjacency[f.vertex][f.next]
-    f.next++                 // ghi lại vị trí tiếp tục
+    f.next++                 // save resume point
 
     if not seen[v]:
         seen[v] = true
@@ -379,35 +379,35 @@ while stack not empty:
         stack.push(Frame(v, next=0))
 ~~~
 
-Đây là mô phỏng **một-một trạng thái lời gọi** chứ không chỉ mô phỏng danh sách “đỉnh cần thăm”.
+This simulates **call states one-to-one** rather than merely maintaining a "vertices to visit" list.
 
-### Tại sao next++ phải làm trước khi push con?
+### Why Must `next++` Happen Before Pushing the Child?
 
-Frame cha sẽ bị tạm ngừng trong khi con được xử lý. Khi quay lại, nó phải bắt đầu tại **hàng xóm kế tiếp**. Nếu quên tăng chỉ số trước khi push, cha có thể xét lại cùng cạnh vô hạn hoặc lặp công việc.
+The parent frame suspends while the child executes. Upon resuming, it must continue at **the next neighbor**. Forgetting to increment before pushing causes the parent to re-examine the same edge endlessly or duplicate work.
 
-### Tại sao đánh dấu visited ngay khi push frame mới?
+### Why Mark `visited` When Pushing the New Frame?
 
-Đó là thời điểm tương đương **vào lời gọi dfsRecursive(v)**. Khi một cạnh khác dẫn tới v trong lúc frame của v chưa hoàn tất, ta đã biết v đang được xử lý và phải **bỏ qua**, giống bản đệ quy.
+That corresponds to **entering `dfsRecursive(v)`**. When another edge leads to v before v's frame finishes, we already know v is active and must **skip** it, matching the recursive version.
 
-### Tại sao postorder được thêm lúc pop?
+### Why Record Postorder Upon Pop?
 
-Trong bản đệ quy, `postorder.add(u)` nằm **sau vòng for tất cả hàng xóm**. Ở bản lặp, điều kiện `nextNeighborIndex==degree(u)` chính là thời điểm lời gọi đệ quy sẽ quay về caller.
+In the recursive version, `postorder.add(u)` sits **after the `for`-loop over all neighbors**. In the iterative version, `nextNeighborIndex==degree(u)` is the exact point where the recursive call returns to its caller.
 
-## 9. Chứng minh DFS lặp với frame tương đương DFS đệ quy
+## 9. Proving Frame-Based Iterative DFS Equals Recursive DFS
 
-Xét bản DFS đệ quy chạy theo thứ tự từng phần tử của adjacency array. Giả sử đồ thị bất biến trong lúc duyệt và cả hai bản dùng chung quy ước **đánh dấu visited khi vào đỉnh**.
+Consider recursive DFS iterating adjacency arrays in order. Assume the graph is immutable during traversal and both versions share the convention of **marking visited on entry**.
 
-Ta xây bất biến mô phỏng:
+Define the simulation invariant:
 
-> Các frame trong explicit stack, từ đáy đến đỉnh, tương ứng đúng với chuỗi lời gọi DFS đang hoạt động. Với mỗi frame, `nextNeighborIndex` là vị trí mà vòng lặp hàng xóm của lời gọi tương ứng sẽ tiếp tục khi frame trên cùng hoàn tất.
+> Frames in the explicit stack, from bottom to top, correspond one-to-one with the active DFS call chain. For every frame, `nextNeighborIndex` is the exact neighbor-loop position where the corresponding call will resume once the frame above it finishes.
 
-**Cơ sở:** sau khởi tạo, explicit stack chỉ có `Frame(source,0)`, giống lời gọi dfs(source) vừa vào hàm. Cả hai đặt `seen[source]=true` và ghi cùng preorder.
+**Base case:** after initialization, the explicit stack contains only `Frame(source,0)`, matching `dfs(source)` right after entry. Both set `seen[source]=true` and record identical preorder.
 
-**Bước xử lý một cạnh:** cả hai xét cùng `graph[u][nextNeighborIndex]`, rồi chuyển con trỏ sang hàng xóm kế. Nếu v đã visited, cùng bỏ qua. Nếu v chưa visited, cùng đánh dấu v, ghi preorder và bắt đầu DFS(v). Bản đệ quy tạo call frame, bản lặp push explicit Frame(v,0).
+**Processing one edge:** both inspect the same `graph[u][nextNeighborIndex]` and advance the cursor to the next neighbor. If v is already visited, both skip it. If v is unvisited, both mark v, record preorder, and enter DFS(v). Recursive DFS pushes a call frame; iterative DFS pushes explicit `Frame(v,0)`.
 
-**Bước kết thúc lời gọi:** khi con trỏ đã tới cuối adjacency[u], bản đệ quy thực hiện `postorder.add(u)` rồi return, bản lặp thực hiện `postorder.add(u)` rồi pop. Cả hai quay lại cùng caller/vị trí tiếp tục.
+**Call completion:** when the cursor reaches the end of `adjacency[u]`, recursive DFS runs `postorder.add(u)` and returns, while iterative DFS runs `postorder.add(u)` and pops. Both resume at the exact same caller and continuation index.
 
-Theo quy nạp trên từng bước xử lý frame, ta có:
+By induction over frame steps:
 
 \[
 \boxed{pre_{\text{iterative}}=pre_{\text{recursive}}}
@@ -417,81 +417,81 @@ Theo quy nạp trên từng bước xử lý frame, ta có:
 \boxed{post_{\text{iterative}}=post_{\text{recursive}}}
 \]
 
-và số frame đồng thời cực đại ở explicit stack bằng độ sâu lời gọi DFS đệ quy theo quy ước cùng nguồn độ sâu 1.
+and the peak frame count in the explicit stack equals recursive DFS call depth under root depth 1.
 
-Điều này **khác** khẳng định mọi DFS dùng stack đều có cùng thứ tự. Chỉ cấu trúc frame và quy tắc thực thi **mô phỏng chính xác vòng for** mới cho bảo đảm đó.
+This does **not** claim every stack-based DFS yields the same order. Only frame structure and execution rules **faithfully simulating the `for`-loop** provide that guarantee.
 
-## 10. Thời gian và bộ nhớ: call stack sang heap
+## 10. Time and Memory: From Call Stack to Heap
 
-Với n đỉnh, m cạnh trong danh sách kề, và R đỉnh reachable từ nguồn:
+With n vertices, m edges in adjacency lists, and R vertices reachable from source:
 
-- Mỗi đỉnh reachable được vào đúng một lần.
-- Mỗi cạnh đi ra khỏi đỉnh reachable được xét đúng một lần.
-- Mỗi frame chỉ được push và pop một lần.
+- Each reachable vertex is entered once.
+- Each outgoing edge from a reachable vertex is inspected once.
+- Each frame is pushed and popped once.
 
-Do vậy, **riêng phần DFS** có thời gian:
+Thus **DFS itself** runs in time:
 
 \[
 \boxed{O(R+E_R)\subseteq O(n+m),}
 \]
 
-trong đó \(E_R\) là số cạnh đi ra khỏi tập reachable.
+where \(E_R\) is the number of outgoing edges from reachable vertices.
 
-Bản Java còn **kiểm tính hợp lệ của toàn bộ graph** trước mỗi lượt duyệt, tốn O(n+m). Tổng thời gian vẫn O(n+m).
+The Java implementation also **validates the entire graph** before each traversal, taking O(n+m). Total time remains O(n+m).
 
-### Bộ nhớ đệ quy
+### Recursive Memory
 
 - `seen[]`: O(n).
-- Preorder/postorder: O(R) phần tử mỗi danh sách.
-- **Call stack DFS:** O(D) frame, với D≤R.
+- Preorder/postorder: O(R) entries each.
+- **DFS call stack:** O(D) frames, with D≤R.
 
-Tổng bộ nhớ phụ theo bậc là O(n+R+D)=O(n), không kể graph, nhưng phần O(D) này nằm trong **stack thread hữu hạn**.
+Total auxiliary space is O(n+R+D)=O(n) excluding the graph, yet the O(D) portion lives on **a bounded thread stack**.
 
-### Bộ nhớ lặp tường minh
+### Explicit Iterative Memory
 
 - `seen[]`: O(n).
 - Preorder/postorder: O(R).
-- `ArrayDeque<Frame>`: tối đa D frame, **trên heap**.
-- Call stack Java của vòng lặp: O(1) độ sâu đối với thuật toán DFS lặp.
+- `ArrayDeque<Frame>`: at most D frames, **on the heap**.
+- Java call stack depth for the iterative loop: O(1) with respect to DFS depth.
 
-Tổng cũng O(n), nhưng cấu trúc sử dụng **vùng nhớ khác** và không đòi một lời gọi Java lồng nhau cho mỗi cạnh trên đường sâu.
+Total is still O(n), yet the stack uses **a different memory region** and avoids a nested Java method call per edge along deep paths.
 
-### Có thể hết bộ nhớ heap không?
+### Can Heap Memory Still Run Out?
 
-**Có.** Explicit stack không loại bỏ chi phí lưu trạng thái; nó chỉ đưa trạng thái từ call stack của thread sang heap do ứng dụng quản lý. Với dữ liệu đủ lớn, `ArrayDeque`, các Frame object, visited, output và graph vẫn có thể gây `OutOfMemoryError`.
+**Yes.** An explicit stack does not eliminate state storage; it moves state from the thread call stack to the application-managed heap. On sufficiently huge inputs, `ArrayDeque`, `Frame` objects, `visited`, outputs, and the graph itself can still trigger `OutOfMemoryError`.
 
-Vậy “iterative DFS không stack overflow” cần hiểu là **không tạo call stack sâu theo số đỉnh**, chứ không phải “không bao giờ hết RAM”.
+Thus "iterative DFS avoids stack overflow" means **avoiding call-stack growth proportional to vertex count**, not "never running out of RAM."
 
-## 11. Ví dụ đường dài 50.000 đỉnh
+## 11. 50,000-Vertex Path Example
 
-Xét đồ thị có 50.000 đỉnh:
+Consider a graph with 50,000 vertices:
 
 ~~~text
 0 -> 1 -> 2 -> 3 -> ... -> 49999
 ~~~
 
-Có n=50.000 và m=49.999 cạnh. Đi từ nguồn 0, DFS có một đường sâu dài 50.000 đỉnh.
+Here n=50,000 and m=49,999 edges. Starting from source 0, DFS follows a single path 50,000 vertices deep.
 
-Nếu dùng DFS đệ quy, số lời gọi đồng thời cực đại có thể bằng 50.000; tùy stack thread, chương trình **có thể** gặp StackOverflowError. Không nên viết bài test gây tràn stack cố ý rồi coi đó là tính năng bình thường.
+With recursive DFS, peak concurrent calls reach 50,000; depending on thread stack size, the program **can** hit `StackOverflowError`. Tests should not intentionally trigger stack crashes and treat them as normal features.
 
-Bản Java minh họa:
+The Java demo:
 
-- Tạo graph dạng `int[][]` cho 50.000 đỉnh.
-- **Chỉ chạy bản iterative** trên graph này.
-- Xác nhận preorder chứa đủ 50.000 đỉnh.
-- Xác nhận phần tử cuối preorder là 49.999.
-- Xác nhận số frame cực đại của explicit stack là 50.000.
-- Không gọi bản recursive trên graph sâu ấy.
+- Builds an `int[][]` graph of 50,000 vertices.
+- **Runs only the iterative version** on this graph.
+- Verifies preorder contains all 50,000 vertices.
+- Verifies the last preorder element is 49,999.
+- Verifies peak explicit stack frames equal 50,000.
+- Never invokes the recursive version on this deep graph.
 
-Đây là một minh chứng rõ ràng rằng **độ sâu logic của thuật toán** vẫn 50.000, nhưng call stack Java không phải giữ 50.000 lời gọi DFS đồng thời.
+This clearly demonstrates that **the logical depth of the algorithm** remains 50,000 while Java's call stack does not hold 50,000 nested DFS calls.
 
-## 12. Từ DFS sang những thuật toán đệ quy khác
+## 12. Beyond DFS: Converting Other Recursive Algorithms
 
-Không phải mọi bài đệ quy đều là DFS. Nhưng cách phân tích frame áp dụng rộng rãi.
+Not every recursive algorithm is DFS, yet frame analysis applies broadly.
 
-### A. Duyệt cây nhị phân
+### A. Binary Tree Traversal
 
-Một hàm:
+A function:
 
 ~~~text
 visit(node):
@@ -501,26 +501,26 @@ visit(node):
     postorder(node)
 ~~~
 
-có thể chuyển thành frame:
+can become a frame:
 
 ~~~text
 (node, phase)
-phase=0: vừa vào, xử lý preorder, chuẩn bị left
-phase=1: left xong, chuẩn bị right
-phase=2: right xong, xử lý postorder rồi pop
+phase=0: just entered, run preorder, prepare left
+phase=1: left done, prepare right
+phase=2: right done, run postorder and pop
 ~~~
 
-`phase` đóng vai trò **program counter** của frame. Nếu chỉ muốn inorder, cần đặt thao tác ghi node **giữa hai pha left và right**.
+`phase` serves as the frame's **program counter**. For inorder traversal, record `node` **between the left and right phases**.
 
-### B. Chia để trị và ghép kết quả
+### B. Divide-and-Conquer and Merging
 
-Với merge sort, frame có thể chứa:
+In merge sort, a frame could store:
 
 ~~~text
 (l, mid, r, phase)
 ~~~
 
-để mô tả đang chuẩn bị nửa trái, nửa phải, hay ghép. Tuy vậy, thay đệ quy bằng một merge sort **bottom-up** thường đơn giản hơn:
+tracking whether left half, right half, or merge is next. However, replacing recursion with **bottom-up** merge sort is usually simpler:
 
 ~~~text
 width = 1
@@ -529,11 +529,11 @@ while width < n:
     width *= 2
 ~~~
 
-Cách bottom-up thay đổi **thứ tự giải các bài toán con**, nhưng vẫn đúng nếu giữ bất biến các run đang được sắp xếp và hợp nhất hợp lệ.
+Bottom-up changes **the evaluation order of subproblems**, yet remains correct by preserving sorted-run invariants and valid merges.
 
-### C. Quay lui (*backtracking*)
+### C. Backtracking
 
-Trong quay lui:
+In backtracking:
 
 ~~~text
 choose candidate
@@ -541,55 +541,55 @@ recurse
 undo candidate
 ~~~
 
-bản iterative phải ghi nhớ **phần việc undo** hoặc state khôi phục trong frame. Chỉ push các lựa chọn mà không hoàn tác có thể làm các nhánh ảnh hưởng lẫn nhau.
+the iterative version must record **undo actions** or restoration state inside frames. Pushing choices without undoing leaks state across branches.
 
-### D. Quy hoạch động có ghi nhớ
+### D. Memoized Dynamic Programming
 
-Một hàm memoized recursion có thể được chuyển sang **bottom-up DP** nếu có thứ tự tính thỏa quan hệ phụ thuộc; không nhất thiết cần explicit stack. Nhưng phải xác nhận mọi trạng thái cần thiết đã được tính trước khi sử dụng.
+Memoized recursion can convert to **bottom-up DP** whenever a dependency-respecting evaluation order exists; no explicit stack is needed, provided all prerequisite states are computed before use.
 
-### E. Thuật toán với giá trị trả về từ nhiều con
+### E. Combining Return Values from Multiple Children
 
-Nếu lời gọi cha cần kết hợp hai kết quả `leftResult` và `rightResult`, frame phải lưu **kết quả tạm** hoặc có chỗ để nhận giá trị trả về của lời gọi con. DFS chỉ xuất preorder/postorder nên không phải quản lý kiểu kết quả này.
+When a parent combines `leftResult` and `rightResult`, frames must store **intermediate child results** or slots receiving return values. DFS only emits preorder/postorder streams and thus avoids return-value plumbing.
 
-**Kết luận:** có thể chuyển bằng **mô phỏng call stack**, **viết lại bottom-up**, hoặc **tối ưu đệ quy đuôi thành vòng lặp**. Chọn cách đơn giản nhất giữ đúng bất biến và yêu cầu output.
+**Takeaway:** convert via **call-stack simulation**, **bottom-up rewriting**, or **tail-recursion loop conversion**. Choose the simplest approach preserving invariants and output requirements.
 
-## 13. Khi nào đệ quy vẫn là lựa chọn tốt?
+## 13. When Is Recursion Still a Good Choice?
 
-Không phải thuật toán nào cũng cần đổi thành iterative.
+Not every algorithm needs iterative conversion.
 
-Đệ quy thường phù hợp khi:
+Recursion is often suitable when:
 
-- Độ sâu được bảo đảm O(log n), ví dụ binary search, merge sort, chia để trị cân bằng.
-- Dữ liệu có chiều cao cây nhỏ hoặc giới hạn sâu đáng tin.
-- Lời giải đệ quy ngắn, rõ ràng và dễ chứng minh.
-- Chi phí call stack phù hợp môi trường chạy thực tế.
-- Bài toán thực sự gắn với thứ tự vào/ra mà đệ quy tự nhiên biểu đạt.
+- Depth is guaranteed O(log n), such as binary search, merge sort, or balanced divide-and-conquer.
+- Tree height is known to be small or reliably bounded.
+- The recursive solution is concise, clear, and easy to prove.
+- Call-stack overhead fits the runtime environment.
+- The problem inherently matches entry/exit call order.
 
-Iterative đáng cân nhắc khi:
+Iteration is worth considering when:
 
-- Độ sâu có thể O(n) và n rất lớn.
-- Input có thể cố tình tạo chuỗi dài (malformed/deeply nested).
-- Cần kiểm soát vùng nhớ và lỗi tài nguyên rõ ràng.
-- Muốn dừng/tiếp tục, checkpoint hoặc bước thực thi từng phần.
-- Có thể dùng topological order/bottom-up DP đơn giản.
-- Cần tránh phụ thuộc vào kích thước stack mặc định của JVM/thread.
+- Depth can reach O(n) and n is very large.
+- Untrusted input can deliberately construct deep chains (malformed/deeply nested).
+- Explicit memory bounds and resource-limit handling are required.
+- Pause/resume, checkpointing, or step-by-step execution is needed.
+- Simple topological order or bottom-up DP applies.
+- Avoiding dependence on default JVM/thread stack sizes is necessary.
 
-**Không nên đổi đệ quy sang lặp chỉ vì cảm giác “vòng lặp luôn nhanh hơn”.** Việc chuyển có thể tăng độ phức tạp mã, overhead Frame object hoặc nguy cơ lỗi thứ tự. Hãy đo và kiểm chứng theo trường hợp sử dụng.
+**Do not rewrite recursion into iteration just assuming "loops are always faster."** Conversion can increase code complexity, `Frame` allocation overhead, or ordering-bug risk. Measure and verify for your use case.
 
-## 14. Java 17+: chương trình đầy đủ so sánh DFS đệ quy và DFS lặp
+## 14. Java 17+: Complete Program Comparing Recursive and Iterative DFS
 
-Lưu nguyên chương trình thành **RecursionDepthAndIterativeDfsDemo.java**. Nó bao gồm:
+Save the entire program as **RecursionDepthAndIterativeDfsDemo.java**. It contains:
 
-- `sumRecursive` và `sumIterative` để minh họa bài toán đơn giản; chỉ gọi đệ quy với n nhỏ.
-- `recursiveDfs` thực hiện DFS đệ quy, ghi preorder, postorder và độ sâu cực đại; **chỉ chạy trên graph nhỏ**.
-- `iterativeDfs` dùng `ArrayDeque<Frame>`, `Frame(vertex,nextNeighborIndex)`, ghi **hai thứ tự giống hệt DFS đệ quy**.
-- `validateGraph` kiểm n≥1, nguồn trong phạm vi, không có adjacency null/neighbor sai.
-- `verifySameAndReachability` so kết quả recursive/iterative và kiểm tập visited bằng **BFS queue độc lập**.
-- `exhaustiveTinyGraphs` xét 512 đồ thị có hướng trên ba đỉnh, với cả ba nguồn.
-- `randomGraphs` xét 400 đồ thị có hướng ngẫu nhiên từ seed 540, cho phép cạnh trùng, self-loop, chu trình và đỉnh unreachable.
-- `longPathTest` tạo đường 50.000 đỉnh và **chỉ chạy iterative DFS**.
+- `sumRecursive` and `sumIterative` illustrating simple sums; recursion is called only for small n.
+- `recursiveDfs` running recursive DFS and tracking preorder, postorder, and maximum depth; **executed only on small graphs**.
+- `iterativeDfs` using `ArrayDeque<Frame>`, `Frame(vertex,nextNeighborIndex)`, recording **identical preorder and postorder to recursive DFS**.
+- `validateGraph` verifying n≥1, valid source, non-null rows, and valid neighbors.
+- `verifySameAndReachability` comparing recursive/iterative outputs and checking the visited set with an **independent BFS queue**.
+- `exhaustiveTinyGraphs` testing all 512 directed graphs on 3 vertices across all 3 sources.
+- `randomGraphs` testing 400 random directed multigraphs from seed 540, allowing parallel edges, self-loops, cycles, and unreachable vertices.
+- `longPathTest` constructing a 50,000-vertex path and **running only iterative DFS**.
 
-Mã dùng **Java 17+ standard library**, không phụ thuộc thư viện ngoài.
+Code uses the **Java 17+ standard library** with no external dependencies.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -1000,14 +1000,14 @@ public class RecursionDepthAndIterativeDfsDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac -encoding UTF-8 RecursionDepthAndIterativeDfsDemo.java
 java RecursionDepthAndIterativeDfsDemo
 ~~~
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ~~~text
 Sample preorder recursive: [0, 1, 3, 5, 6, 4, 2]
@@ -1028,353 +1028,353 @@ Exhaustive directed graphs: PASS (512 graphs x 3 sources)
 Random directed multigraphs: PASS (400 cases)
 ~~~
 
-### Tại sao stdout có thể xác định?
+### Why Is Stdout Deterministic?
 
-Chương trình DFS này **đơn luồng** và lần lượt xét adjacency theo đúng thứ tự trong từng mảng. Mô phỏng bằng Frame bảo toàn cả preorder/postorder nên hai danh sách in ra hoàn toàn giống nhau.
+This DFS program is **single-threaded** and processes adjacency entries in exact array order. Frame simulation preserves both preorder and postorder, making both output lists identical.
 
-Khác với các thuật toán DFS **song song**, chương trình không có race quyết định cạnh được xử lý trước. Chỉ khi caller **thay đổi thứ tự các hàng xóm** hoặc thay đổi graph, thứ tự có thể đổi — nhưng vẫn đúng theo input mới.
+Unlike **parallel** DFS algorithms, there is no race determining which edge gets traversed first. Only when the caller **reorders neighbors** or modifies the graph can order change — still validly reflecting the new input.
 
-### Có nên chạy recursiveDfs trên đường 50.000 đỉnh?
+### Should `recursiveDfs` Be Run on the 50,000-Vertex Path?
 
-Không. Mục tiêu bài test là **bản iterative** xử lý đường sâu mà không cần call stack Java tăng theo n. Việc bắt buộc thử phiên bản recursive để “so xem nó crash hay không” có thể làm test phụ thuộc máy và gây lỗi không kiểm soát.
+No. The purpose of that test is verifying that **the iterative version** handles deep paths without growing the Java call stack linearly with n. Forcing the recursive version just to "see whether it crashes" makes tests environment-dependent and risks uncontrolled failure.
 
-## 15. Kiểm thử exhaustive trên đồ thị có hướng nhỏ
+## 15. Exhaustive Testing on Small Directed Graphs
 
-Với n=3 có 9 cặp đỉnh có thứ tự \((u,v)\), kể cả self-loop:
+For n=3 there are 9 ordered vertex pairs \((u,v)\), including self-loops:
 
 \[
 3\cdot3=9.
 \]
 
-Mỗi cạnh có thể có hoặc không, nên số đồ thị **đơn** có hướng là:
+Each edge may be present or absent, so the number of **simple** directed graphs is:
 
 \[
 \boxed{2^9=512}.
 \]
 
-Mỗi đồ thị được thử với **ba nguồn** 0, 1, 2:
+Each graph is tested from **all three sources** 0, 1, 2:
 
 \[
-\boxed{512\cdot3=1536\text{ lượt so sánh}.}
+\boxed{512\cdot3=1536\text{ comparisons}.}
 \]
 
-Tại từng lượt:
+At each run:
 
-1. Chạy recursive DFS trên graph nhỏ.
-2. Chạy iterative DFS với explicit Frame.
-3. So **chính xác preorder**, **chính xác postorder**, **maximumDepth**.
-4. Chạy BFS queue độc lập để xác nhận mỗi danh sách DFS chứa **đúng tập đỉnh reachable**.
-5. Xác minh không đỉnh nào bị lặp trong preorder/postorder.
+1. Run recursive DFS on the small graph.
+2. Run iterative DFS with explicit `Frame`s.
+3. Compare **exact preorder**, **exact postorder**, and **`maximumDepth`**.
+4. Run an independent BFS queue to confirm each DFS list contains **the exact reachable vertex set**.
+5. Verify no vertex appears twice in preorder or postorder.
 
-Số cạnh tối đa của graph n=3 chỉ là 9; đệ quy trên đồ thị này không gây vấn đề độ sâu thông thường. Các self-loop, cạnh quay lại và graph không liên thông đều được bao phủ.
+An n=3 graph has at most 9 edges; recursion on it presents no normal depth issues. Self-loops, back edges, and disconnected graphs are all covered.
 
-### Test ngẫu nhiên và cạnh trùng
+### Random Tests and Parallel Edges
 
-Exhaustive với mỗi cặp cạnh chỉ có/không **không có cạnh trùng**. Vì thế bộ `randomGraphs` sinh 400 graph có thể chứa:
+Exhaustive simple-graph testing with binary edge presence **lacks parallel edges**. Therefore `randomGraphs` generates 400 graphs that can include:
 
-- Một cạnh \((u,v)\) nhiều lần.
-- Self-loop.
-- Chu trình nhiều đỉnh.
-- Nguồn nằm giữa một thành phần liên thông.
-- Đỉnh không tới được từ nguồn.
+- Multiple occurrences of an edge \((u,v)\).
+- Self-loops.
+- Multi-vertex cycles.
+- Sources inside connected components.
+- Vertices unreachable from source.
 
-Nguồn được chọn ngẫu nhiên; graph có n từ 1 đến 28 đỉnh. Mỗi graph được kiểm giống quy trình exhaustive.
+Sources are chosen randomly across graphs of 1 to 28 vertices, each checked with the same verification routine.
 
-### Một oracle độc lập không đồng nghĩa kết quả thứ tự giống BFS
+### An Independent Oracle Does Not Imply BFS Order Equals DFS Order
 
-BFS được dùng để kiểm **tập reachable**, không được đòi nó có cùng **preorder/postorder** với DFS. Thứ tự BFS và DFS nói chung khác nhau.
+BFS verifies **the reachable set**, not **preorder/postorder** equality with DFS. BFS and DFS traversal orders differ in general.
 
-Nếu test ép:
+If a test mistakenly asserts:
 
 ~~~text
 DFS preorder == BFS visit order
 ~~~
 
-thì một chương trình DFS đúng cũng có thể bị đánh giá sai. Ta chỉ đối chiếu **tập đỉnh** với BFS, còn đối chiếu **thứ tự** giữa recursive DFS và iterative DFS cùng quy tắc.
+a completely correct DFS will fail. Compare **vertex sets** against BFS, and compare **orders** between recursive and iterative DFS following the same rules.
 
-## 16. Kiểm thử độ sâu mà không cố làm tràn stack
+## 16. Testing Depth Without Trying to Overflow the Stack
 
-Một bài test tốt cho rủi ro đệ quy sâu nên:
+A solid test for deep-recursion safety should:
 
-- Dùng input dài tạo độ sâu logic cao.
-- Chạy **bản iterative** trên input ấy.
-- Xác nhận số đỉnh xử lý, kết quả và độ sâu frame đúng.
-- Không cố kích hoạt `StackOverflowError` như một yêu cầu chức năng.
-- Đo RAM/GC/thời gian riêng nếu mục tiêu là đánh giá hiệu năng.
+- Construct a long input producing high logical depth.
+- Run **the iterative version** on it.
+- Verify processed vertex count, results, and maximum frame depth.
+- Avoid trying to trigger `StackOverflowError` as a functional requirement.
+- Measure RAM/GC/timing separately if evaluating performance.
 
-Đường dài 50.000 đỉnh là ví dụ có một đường đi duy nhất nên:
+A 50,000-vertex path has a single chain, so:
 
 \[
 R=50000,\quad m=49999,\quad D=50000.
 \]
 
-`iterativeDfs` push một frame mới khi đi tới đỉnh tiếp theo. Ngay trước khi xử lý lá cuối, stack có đủ 50.000 frame. Sau đó từng frame hoàn tất, được pop cho đến khi stack rỗng. `maximumDepth` là 50.000, nhưng **không có 50.000 frame lời gọi Java**.
+`iterativeDfs` pushes a new frame as it steps forward. Just before finishing the last vertex, the stack holds all 50,000 frames; afterward each frame finishes and pops until empty. `maximumDepth` is 50,000, yet **there are never 50,000 nested Java call frames**.
 
-### Giới hạn heap vẫn tồn tại
+### Heap Limits Still Exist
 
-Nếu n tăng từ 50.000 lên hàng trăm triệu, ngay bản iterative có thể thất bại do:
+If n grows from 50,000 to hundreds of millions, even the iterative version can run out of memory due to:
 
-- Mảng graph quá lớn.
-- Mỗi Frame là một object.
-- Boxing `Integer` trong các danh sách.
-- Lưu cả preorder và postorder.
-- Cần mảng seen n phần tử.
+- Huge graph arrays.
+- Per-`Frame` object overhead.
+- `Integer` boxing in lists.
+- Storing both preorder and postorder lists.
+- An n-element `seen` array.
 
-Có thể tối ưu bằng **mảng primitive** chứa `vertex` và `nextIndex`, hoặc thiết kế streaming output khi phù hợp. Nhưng việc giảm overhead không làm thay đổi bản chất O(n) bộ nhớ trong trường hợp phải giữ toàn bộ danh sách duyệt.
+Overhead can be lowered using **primitive arrays** for `vertex` and `nextIndex`, or streaming outputs where applicable. Yet lowering constant factors does not alter the O(n) memory bound whenever full traversal lists are retained.
 
-## 17. Cách chuyển sang lặp mà không đổi ý nghĩa chương trình
+## 17. Converting to Iteration Without Changing Program Semantics
 
-Một checklist thực hành:
+A practical checklist:
 
-1. **Xác định base case** và điều kiện chấm dứt; nếu bản recursive sai thì bản iterative mô phỏng nó cũng có thể sai.
-2. **Xác định vị trí tác vụ xảy ra:** trước lời gọi con, giữa hai lời gọi con, sau tất cả lời gọi con.
-3. **Xác định trạng thái mỗi frame:** tham số, biến cục bộ, con trỏ vòng lặp, trạng thái trả về.
-4. **Chọn cách lưu trạng thái:** biến vòng lặp đơn, stack `Frame`, queue, hoặc bảng DP bottom-up.
-5. **Xác định thời điểm đánh dấu visited:** khi mới vào đỉnh, không phải tùy tiện lúc lấy ra khỏi stack.
-6. **Đặt chính xác thời điểm push/pop:** tương ứng với call/return.
-7. **Chứng minh tương đương** bằng một bất biến mô phỏng hoặc bất biến khác của phiên bản viết lại.
-8. **Kiểm dữ liệu có chu trình và duplicate**, vì các trường hợp này bộc lộ sai lầm về visited.
-9. **Kiểm ranh giới:** n=0/n=1 khi hợp đồng cho phép, đường dài, cây cân bằng, đồ thị nhiều nhánh.
-10. **So bằng oracle độc lập** cho tính chất bên ngoài, tránh hai phiên bản cùng chia sẻ một lỗi.
-11. **Phân tích lại bộ nhớ:** call stack biến thành heap không phải biến mất.
-12. **Đo hiệu năng theo workload** và JVM cụ thể, tránh mặc định phiên bản iterative luôn nhanh hơn.
+1. **Identify base cases** and termination conditions; if the recursive version is buggy, faithfully simulating it reproduces the bug.
+2. **Locate action points:** before child calls, between child calls, or after all child calls.
+3. **Identify per-frame state:** parameters, locals, loop cursor, return state.
+4. **Choose state storage:** simple loop variables, `Frame` stack, queue, or bottom-up DP table.
+5. **Determine when `visited` is marked:** on vertex entry, not arbitrarily on stack pop.
+6. **Align push/pop timing** with call/return semantics.
+7. **Prove equivalence** via a simulation invariant or a new invariant of the rewritten algorithm.
+8. **Test cycles and parallel edges**, which expose `visited`-timing mistakes.
+9. **Test boundaries:** n=0/n=1 when valid, long paths, balanced trees, high-branching graphs.
+10. **Check external properties with an independent oracle** so both versions do not share a bug.
+11. **Re-analyze memory:** call-stack space moved to heap, not vanished.
+12. **Benchmark on realistic workloads** and JVMs rather than assuming iteration is always faster.
 
-### Cảnh giác với thứ tự hàng xóm
+### Watch Neighbor Order
 
-Trong DFS, chỉ đổi thứ tự adjacency cũng có thể đổi thứ tự preorder/postorder, dù tập visited vẫn đúng.
+In DFS, merely changing adjacency order alters preorder/postorder while preserving the reachable set.
 
-Nếu một bài toán phụ thuộc thứ tự duyệt (ví dụ tạo thứ tự DFS cụ thể), quy ước của input phải rõ ràng. Nếu không phụ thuộc, đừng ép một thứ tự duy nhất vào bài kiểm thử.
+If a problem requires a specific traversal order, input conventions must be explicit. Otherwise, do not over-constrain tests to one unique ordering.
 
-## 18. Các kỹ thuật giảm độ sâu mà không cần explicit stack
+## 18. Techniques for Bounding Depth Without an Explicit Stack
 
-Đôi khi có cách chỉnh thuật toán để hạn chế độ sâu ngay trong bản đệ quy.
+Sometimes an algorithm can be adjusted to bound call depth while staying recursive.
 
-### A. Quicksort: đệ quy phía nhỏ hơn, lặp phía lớn hơn
+### A. Quicksort: Recurse on the Smaller Side, Loop on the Larger Side
 
-Với quicksort, sau phân hoạch thành hai đoạn, một kỹ thuật là:
+After partitioning into two segments:
 
-- Đệ quy trên **đoạn nhỏ hơn**.
-- Tiếp tục bằng vòng lặp với **đoạn lớn hơn**.
+- Recurse on the **smaller segment**.
+- Continue iteratively via a loop on the **larger segment**.
 
-Vì đoạn được gọi đệ quy có kích thước tối đa khoảng **một nửa** đoạn hiện tại (khi hai đoạn không rỗng và chọn nhánh nhỏ), độ sâu call stack có thể giới hạn O(log n) cho mẫu tổ chức này, ngay cả khi phân hoạch lệch.
+Because the recursive call covers at most roughly **half** the current segment (when both sides are nonempty and the smaller side is chosen), call-stack depth is bounded by O(log n) under this organization, even for skewed splits.
 
-Điều này **không tự sửa trường hợp thời gian O(n²)** do chọn pivot kém; nó chỉ xử lý rủi ro **stack sâu**.
+This **does not fix O(n²) worst-case time** from poor pivots; it only eliminates **deep-stack** risk.
 
-### B. Duyệt cây bằng Morris traversal
+### B. Tree Traversal via Morris Traversal
 
-Trong một số cây nhị phân có thể thay đổi liên kết tạm thời, **Morris traversal** thực hiện inorder với O(1) bộ nhớ phụ bằng threading tạm các liên kết.
+For binary trees that allow temporary link mutation, **Morris traversal** runs inorder in O(1) auxiliary space via temporary threading.
 
-Nhưng nó có giả định và rủi ro riêng: phải **khôi phục** liên kết đúng, không thích hợp khi cấu trúc bất biến/được dùng chung đồng thời, và không thay thế mọi kiểu DFS trên đồ thị.
+It carries its own assumptions and hazards: links must be **restored** cleanly, it fails for immutable or concurrently shared trees, and it does not generalize to arbitrary graph DFS.
 
-### C. DP theo thứ tự phụ thuộc
+### C. Dependency-Ordered DP
 
-Với một DAG (đồ thị có hướng không chu trình), một phép tính đệ quy có memoization có thể được chuyển thành tính **theo thứ tự topo** hoặc topo ngược tùy chiều phụ thuộc. Lúc ấy không cần mô phỏng toàn bộ call stack DFS cho mỗi trạng thái.
+On a DAG (directed acyclic graph), memoized recursion can be rewritten to evaluate in **topological order** (or reverse topological order depending on dependency direction), avoiding simulating DFS frames per state.
 
-### D. Trampoline
+### D. Trampolines
 
-Một kỹ thuật khác là biểu diễn “bước gọi tiếp” thành một đối tượng/hàm không gọi đệ quy ngay, rồi dùng vòng lặp liên tục thực thi bước ấy (*trampoline*). Điều này linh hoạt cho một số mô hình hàm, nhưng trong Java có thể tạo nhiều đối tượng/lambda và chi phí lớn.
+Another technique represents "the next call step" as a thunk/object returned to a loop that executes steps sequentially (*trampoline*). While flexible in some functional styles, in Java it can allocate many lambdas/objects with high overhead.
 
-**Bài học thực tế:** chọn kỹ thuật chuyển đổi **theo bất biến** và yêu cầu trả kết quả, không chỉ theo từ khóa “đệ quy”.
+**Practical lesson:** pick conversion techniques **according to invariants** and output needs, not merely the keyword "recursion."
 
-## 19. Các kiểu lỗi thường gặp
+## 19. Common Failure Modes
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Bug | Why It Fails | Fix |
 |---|---|---|
-| Quên điều kiện dừng | Lời gọi không chấm dứt | Chứng minh biến đo tiến triển |
-| Đệ quy sâu trên đường dài | Call stack O(n) | Explicit stack hoặc cấu trúc lặp |
-| Chỉ push đỉnh mà cần postorder | Mất thời điểm quay lui | Frame có nextIndex/phase |
-| Đánh dấu visited quá sớm khi push mọi hàng xóm | DFS order có thể khác | Mark khi **vào frame** mô phỏng lời gọi |
-| Quên tăng nextIndex | Xét lại cạnh mãi | Tăng trước khi push con |
-| Chỉ ghi preorder | Không biết thời điểm hoàn tất | Ghi postorder lúc pop |
-| Đẩy tất cả hàng xóm trước khi xử lý con đầu | Thay đổi semantics DFS | Giữ vòng for đang dở trong frame |
-| Dùng `StackOverflowError` làm nhánh chương trình | Trạng thái dở dang | Phòng tránh độ sâu |
-| Giả định Java TCO bắt buộc | Phụ thuộc JVM | Chuyển tail recursion sang while |
-| Tưởng explicit stack không tốn RAM | Heap vẫn có giới hạn | Phân tích O(D) + overhead |
-| Quên visited trên graph có chu trình | Có thể vòng mãi | Mark khi khám phá |
-| Dùng `HashSet` rồi giả định thứ tự cố định | Thứ tự duyệt có thể đổi | Dùng adjacency order có hợp đồng rõ |
-| So DFS order với BFS order | Hai chiến lược khác nhau | So tập reachable, hoặc so hai DFS đồng quy tắc |
-| Đệ quy trong đường thử “stress” không kiểm soát | Test phụ thuộc stack máy | Chỉ chạy bản iterative trên đường sâu |
-| Coi mọi DFS stack là tương đương recursive DFS | Sai preorder/postorder | Mô phỏng đúng frame |
-| Quên kiểm đầu vào | ArrayIndexOutOfBounds/NullPointer | Validate trước khi duyệt |
+| Missing base case | Calls never terminate | Prove a progress measure |
+| Deep recursion on long path | O(n) call stack | Explicit stack or iterative structure |
+| Pushing only vertices when postorder is needed | Loses backtrack point | Frame with `nextIndex`/`phase` |
+| Marking `visited` too early when pushing all neighbors | Alters DFS order | Mark upon **entering frame** to match call entry |
+| Forgetting to increment `nextIndex` | Re-inspects same edge forever | Increment before pushing child |
+| Recording only preorder | Cannot tell when a vertex finishes | Record postorder upon pop |
+| Pushing all neighbors before handling first child | Changes DFS semantics | Resume suspended `for`-loop inside frame |
+| Using `StackOverflowError` for control flow | Leaves half-mutated state | Prevent excessive depth upfront |
+| Assuming mandatory Java TCO | JVM-dependent | Rewrite tail recursion as `while` |
+| Assuming explicit stack uses zero RAM | Heap is still bounded | Account for O(D) + object overhead |
+| Omitting `visited` on cyclic graphs | Infinite looping | Mark on discovery |
+| Using `HashSet` and expecting fixed order | Iteration order can shift | Use adjacency lists with clear ordering |
+| Comparing DFS order with BFS order | Different traversal strategies | Compare reachable sets, or two rule-matched DFS runs |
+| Uncontrolled recursive stress tests | Machine-dependent stack failure | Run only iterative version on deep paths |
+| Assuming any stack DFS matches recursive DFS | Breaks preorder/postorder | Simulate call frames faithfully |
+| Skipping input validation | `ArrayIndexOutOfBounds`/`NullPointer` | Validate before traversing |
 
-### Một số lỗi tinh vi khác
+### Additional Subtle Pitfalls
 
-1. **Đếm tổng số lời gọi là độ sâu cực đại**, làm đánh giá bộ nhớ sai.
-2. **Bỏ qua frame của lời gọi cơ sở**, dẫn đến quy ước đếm lệch một.
-3. **Thử nâng -Xss để chữa vòng đệ quy vô hạn**, chỉ trì hoãn lỗi.
-4. **Cho rằng catch StackOverflowError sẽ luôn phục hồi an toàn**, không có bảo đảm trạng thái/đủ stack.
-5. **Dùng recursion sâu trong hàm equals/toString của cấu trúc lồng nhau**, lỗi có thể xảy ra ngoài thuật toán chính.
-6. **Dùng n quá lớn với `int` ở bộ đếm hoặc chỉ số**, gây tràn khi tăng ở ranh giới.
-7. **Chuyển recursion thành while nhưng làm mất tham số accumulator**, kết quả sai.
-8. **Không giữ return value của lời gọi con khi cha còn cần kết quả**, biến đổi không tương đương.
-9. **Pop frame cha trước khi xử lý xong các con**, postorder sai.
-10. **Push con mà không đánh dấu visited**, dễ tạo nhiều frame cho cùng đỉnh.
-11. **Mark visited từ khi push tất cả hàng xóm vào một stack đơn giản**, thay đổi cây DFS.
-12. **Đọc adjacency[u] khi u không hợp lệ**, tạo lỗi trước khi kiểm input.
-13. **Cho phép graph bị sửa trong lúc duyệt**, invalidates nextNeighborIndex/adjacency order.
-14. **Không xử lý self-loop và cạnh trùng**, đếm sai số đỉnh.
-15. **Gọi DFS từ source nhưng đòi thăm cả các thành phần không tới được**, sai hợp đồng một nguồn.
-16. **Nhầm DFS postorder với BFS order hay reverse preorder**, hai thứ tự không tương đương.
-17. **Cho rằng bản iterative có O(1) bộ nhớ vì không gọi đệ quy**, quên explicit stack.
-18. **Quên tính List<Integer> boxing và Frame object**, RAM thực tế cao hơn mảng primitive.
-19. **Dùng recursive DFS làm oracle duy nhất trên input sâu gây tràn**, test thất bại vì oracle.
-20. **Đo performance trên một graph cực nhỏ rồi kết luận tuyệt đối**, noise JVM/JIT chiếm ưu thế.
-21. **Dùng đệ quy không đuôi nhưng coi là tail call**, chưa có chiến lược giữ phép toán sau lời gọi con.
-22. **Chỉ bảo toàn tập visited mà khẳng định postorder đã được bảo toàn**, không đúng.
-23. **Không kiểm lỗi input rỗng/nguồn âm**, chương trình chết khó hiểu.
-24. **Không kiểm output pre/post có đúng một lần mỗi đỉnh**, có thể không phát hiện duplicate work.
-25. **Dùng ArrayDeque mà cố push null làm sentinel**, `ArrayDeque` không chấp nhận phần tử null.
-26. **Dùng `int[]` làm frame mutable rồi vô tình dùng chung giữa nhiều vị trí**, các trạng thái chồng lấn.
-27. **Thay đổi `nextNeighborIndex` của sai frame sau khi pop**, làm mất vị trí tiếp tục.
-28. **Bỏ qua biến cục bộ dùng sau lời gọi con trong các bài backtracking**, khôi phục nhánh sai.
-29. **Đặt side effect ở thời điểm push/pop khác bản gốc**, output khác dù visited đúng.
-30. **Coi StackOverflowError và OutOfMemoryError là một lỗi**, chúng liên quan đến vùng nhớ/ràng buộc khác nhau.
-31. **Dùng ngăn xếp tường minh không giới hạn và để input không đáng tin cậy kiểm soát độ sâu**, vẫn có nguy cơ cạn tài nguyên.
-32. **Không phân biệt n đỉnh và m cạnh**, suy luận O(n) cho việc quét mọi adjacency dù m≫n.
-33. **Không tính chi phí kiểm tra toàn bộ graph**, có thể là O(n+m).
-34. **Không phân biệt traversal một nguồn với full graph traversal**, đặc biệt graph không liên thông.
-35. **Đổi cấu trúc recursive sang bottom-up mà không chứng minh thứ tự phụ thuộc**, đọc trạng thái chưa tính.
+1. **Mistaking total call count for maximum depth**, misestimating stack memory.
+2. **Ignoring the base call's frame**, causing off-by-one depth counts.
+3. **Raising `-Xss` to fix infinite recursion**, only delaying the crash.
+4. **Assuming catching `StackOverflowError` recovers safely**, ignoring broken state and minimal remaining stack.
+5. **Deep recursion inside `equals`/`toString` of nested structures**, crashing outside the main algorithm.
+6. **Using `int` counters/indices when n is huge**, overflowing at boundaries.
+7. **Converting recursion to `while` while dropping the accumulator parameter**, producing wrong answers.
+8. **Discarding child return values when the parent combines them**, breaking equivalence.
+9. **Popping a parent frame before finishing all children**, corrupting postorder.
+10. **Pushing children without marking `visited`**, stacking duplicate frames for one vertex.
+11. **Marking `visited` while pushing all neighbors on a plain stack**, changing the DFS tree.
+12. **Reading `adjacency[u]` for an invalid `u`** before validating input.
+13. **Allowing graph mutation during traversal**, invalidating `nextNeighborIndex`/adjacency order.
+14. **Mishandling self-loops and parallel edges**, miscounting vertices.
+15. **Calling single-source DFS and expecting unreachable components to be visited**, violating single-source contracts.
+16. **Confusing DFS postorder with BFS order or reverse preorder**, which are distinct orders.
+17. **Claiming iterative DFS uses O(1) space because it has no recursion**, forgetting the explicit stack.
+18. **Ignoring `List<Integer>` boxing and `Frame` object overhead**, underestimating real RAM over primitive arrays.
+19. **Using recursive DFS as the sole oracle on deep inputs**, crashing the oracle itself.
+20. **Benchmarking on one tiny graph and drawing absolute conclusions**, where JVM/JIT noise dominates.
+21. **Treating non-tail recursion as a tail call**, dropping pending post-call operations.
+22. **Checking only the `visited` set and claiming postorder is preserved**, which is false.
+23. **Skipping checks for empty graphs or negative sources**, causing cryptic failures.
+24. **Failing to assert each vertex appears once in pre/postorder**, missing duplicate work.
+25. **Pushing `null` into `ArrayDeque` as a sentinel**, since `ArrayDeque` forbids `null`.
+26. **Using a shared mutable `int[]` as a frame across stack slots**, causing states to overwrite each other.
+27. **Updating `nextNeighborIndex` on the wrong frame after popping**, losing continuation indices.
+28. **Dropping local variables needed after child calls in backtracking**, restoring branches wrongly.
+29. **Placing side effects at different push/pop points than the original**, changing outputs despite identical `visited`.
+30. **Conflating `StackOverflowError` and `OutOfMemoryError`**, which involve different memory regions and constraints.
+31. **Using an unbounded explicit stack on untrusted inputs**, still risking resource exhaustion.
+32. **Conflating n vertices and m edges**, wrongly claiming O(n) when scanning all edges for m≫n.
+33. **Ignoring full-graph validation cost**, which can be O(n+m).
+34. **Confusing single-source traversal with full-graph traversal**, especially on disconnected graphs.
+35. **Rewriting recursive DP to bottom-up without verifying dependency order**, reading uncomputed states.
 
-## 20. Câu hỏi và bài tập tự luyện
+## 20. Self-Check Questions and Practice Exercises
 
-**Bài 1.** Độ sâu đệ quy là gì?
+**Exercise 1.** What is recursion depth?
 
-*Đáp án:* Số lời gọi đang hoạt động đồng thời trên một chuỗi gọi, tính theo quy ước lời gọi gốc có độ sâu 1.
+*Answer:* The number of simultaneously active calls in a call chain, with the root call at depth 1 by convention.
 
-**Bài 2.** Có một triệu lời gọi DFS có nhất thiết một triệu frame đồng thời không?
+**Exercise 2.** Does making one million DFS calls imply one million simultaneous stack frames?
 
-*Đáp án:* Không; phụ thuộc vào độ sâu đường đi đang hoạt động, không phải tổng số đỉnh đã duyệt.
+*Answer:* No; active frames depend on current path depth, not total visited vertices.
 
-**Bài 3.** Vì sao DFS trên đường dài có thể nguy hiểm với recursion?
+**Exercise 3.** Why can DFS on a long path be dangerous with recursion?
 
-*Đáp án:* Độ sâu có thể O(n), tiêu thụ nhiều frame call stack và có thể gây StackOverflowError.
+*Answer:* Depth can reach O(n), consuming many call-stack frames and risking `StackOverflowError`.
 
-**Bài 4.** `StackOverflowError` là `Exception` thông thường trong Java không?
+**Exercise 4.** Is `StackOverflowError` a regular `Exception` in Java?
 
-*Đáp án:* Không; nó là một `Error`.
+*Answer:* No; it is an `Error`.
 
-**Bài 5.** Java có bảo đảm tail-call optimization không?
+**Exercise 5.** Does Java guarantee tail-call optimization?
 
-*Đáp án:* Không có bảo đảm để dựa vào khi thiết kế tránh stack sâu.
+*Answer:* No guarantee exists to rely on for preventing deep stacks.
 
-**Bài 6.** Tail recursion thường chuyển thành cấu trúc gì?
+**Exercise 6.** What structure does tail recursion normally convert into?
 
-*Đáp án:* Vòng lặp cập nhật trạng thái hoặc accumulator, không có nested method call.
+*Answer:* A loop updating state or an accumulator without nested method calls.
 
-**Bài 7.** Với n=10, tổng từ 1 đến n bằng bao nhiêu?
+**Exercise 7.** For n=10, what is the sum from 1 to n?
 
-*Đáp án:* 55.
+*Answer:* 55.
 
-**Bài 8.** Với n=100.000, tổng từ 1 đến n bằng bao nhiêu?
+**Exercise 8.** For n=100,000, what is the sum from 1 to n?
 
-*Đáp án:* 5.000.050.000, cần `long` vì lớn hơn `int`.
+*Answer:* 5,000,050,000, requiring `long` since it exceeds `int`.
 
-**Bài 9.** Khác biệt giữa call stack và explicit stack?
+**Exercise 9.** Difference between the call stack and an explicit stack?
 
-*Đáp án:* Call stack do runtime giữ frame lời gọi; explicit stack do chương trình quản lý (thường trên heap).
+*Answer:* The runtime manages call-stack frames; the program manages the explicit stack (typically on the heap).
 
-**Bài 10.** Explicit stack có O(1) bộ nhớ không?
+**Exercise 10.** Does an explicit stack use O(1) memory?
 
-*Đáp án:* Không; nếu sâu D, cần O(D) frame ngoài các cấu trúc khác.
+*Answer:* No; for depth D, it requires O(D) frames beyond other structures.
 
-**Bài 11.** Vì sao DFS iterative cần lưu `nextNeighborIndex` khi muốn giữ postorder?
+**Exercise 11.** Why must iterative DFS store `nextNeighborIndex` to preserve postorder?
 
-*Đáp án:* Nó lưu vị trí vòng for của lời gọi đang tạm dừng để quay lại đúng chỗ sau khi con hoàn tất.
+*Answer:* It records the suspended `for`-loop position so execution resumes at the right spot after a child finishes.
 
-**Bài 12.** Preorder được ghi khi nào?
+**Exercise 12.** When is preorder recorded?
 
-*Đáp án:* Khi **bắt đầu** thăm đỉnh, tương đương vào lời gọi đệ quy.
+*Answer:* Upon **entering** a vertex, corresponding to entering the recursive call.
 
-**Bài 13.** Postorder được ghi khi nào?
+**Exercise 13.** When is postorder recorded?
 
-*Đáp án:* Khi **mọi hàng xóm đã xét xong** và frame sắp pop.
+*Answer:* Once **all neighbors are processed** and the frame is about to pop.
 
-**Bài 14.** Vì sao tăng nextIndex trước khi push frame con?
+**Exercise 14.** Why increment `nextIndex` before pushing a child frame?
 
-*Đáp án:* Để frame cha tiếp tục ở hàng xóm kế tiếp sau khi con trả về.
+*Answer:* So the parent frame resumes at the next neighbor after the child returns.
 
-**Bài 15.** Trong ví dụ nguồn 0, preorder là gì?
+**Exercise 15.** In the source-0 example, what is preorder?
 
-*Đáp án:* \([0,1,3,5,6,4,2]\).
+*Answer:* \([0,1,3,5,6,4,2]\).
 
-**Bài 16.** Postorder của ví dụ nguồn 0 là gì?
+**Exercise 16.** What is postorder in the source-0 example?
 
-*Đáp án:* \([6,5,3,4,1,2,0]\).
+*Answer:* \([6,5,3,4,1,2,0]\).
 
-**Bài 17.** Độ sâu cực đại của ví dụ là bao nhiêu frame?
+**Exercise 17.** What is the maximum depth in the example in frames?
 
-*Đáp án:* 5.
+*Answer:* 5.
 
-**Bài 18.** Đỉnh 7 trong ví dụ có xuất hiện không?
+**Exercise 18.** Does vertex 7 appear in the example output?
 
-*Đáp án:* Không, vì không reachable từ nguồn 0.
+*Answer:* No, because it is unreachable from source 0.
 
-**Bài 19.** Self-loop u→u có gây gọi lại dfs(u) khi visited đã đánh dấu từ lúc vào không?
+**Exercise 19.** Does self-loop u→u cause a recursive `dfs(u)` call when `visited` is marked on entry?
 
-*Đáp án:* Không, điều kiện `!seen[u]` sẽ không thỏa.
+*Answer:* No, `!seen[u]` evaluates to false.
 
-**Bài 20.** Cạnh trùng u→v có làm v xuất hiện hai lần trong preorder không?
+**Exercise 20.** Can a duplicate edge u→v make v appear twice in preorder?
 
-*Đáp án:* Không, nếu visited được đánh dấu khi lần đầu vào v.
+*Answer:* No, when `visited` is marked upon first entering v.
 
-**Bài 21.** DFS iterative dùng frame có cùng preorder/postorder recursive không?
+**Exercise 21.** Does frame-based iterative DFS match recursive DFS in both preorder and postorder?
 
-*Đáp án:* Có trong thiết kế đã chứng minh khi graph bất biến và thứ tự adjacency giữ nguyên.
+*Answer:* Yes, under the proved design when the graph is immutable and adjacency order is preserved.
 
-**Bài 22.** Một stack chỉ lưu đỉnh có đủ bảo toàn postorder không?
+**Exercise 22.** Can a vertex-only stack preserve postorder by default?
 
-*Đáp án:* Không mặc định; cần pha quay lui hoặc con trỏ cạnh để tái hiện đúng thời điểm sau khi xử lý mọi con.
+*Answer:* Not by default; a backtracking phase or edge cursor is needed to capture the post-children moment accurately.
 
-**Bài 23.** Độ phức tạp DFS trên danh sách kề là gì?
+**Exercise 23.** Time complexity of DFS on adjacency lists?
 
-*Đáp án:* O(n+m) thời gian, với mỗi đỉnh/cạnh reachable xử lý tối đa một lần và nếu validate cả graph thì O(n+m).
+*Answer:* O(n+m) time, processing each reachable vertex/edge at most once, and O(n+m) if validating the entire graph.
 
-**Bài 24.** Mức nhớ phần stack DFS đệ quy là bao nhiêu?
+**Exercise 24.** Stack memory of recursive DFS?
 
-*Đáp án:* O(D) frame call stack, D là độ sâu DFS cực đại.
+*Answer:* O(D) call-stack frames, where D is maximum DFS depth.
 
-**Bài 25.** Mức nhớ phần stack DFS iterative là bao nhiêu?
+**Exercise 25.** Stack memory of iterative DFS?
 
-*Đáp án:* O(D) frame explicit stack trên heap.
+*Answer:* O(D) explicit-stack frames on the heap.
 
-**Bài 26.** Đường gồm 50.000 đỉnh có độ sâu logic tối đa bao nhiêu?
+**Exercise 26.** What is the maximum logical depth of a 50,000-vertex path?
 
-*Đáp án:* 50.000 frame theo quy ước gốc độ sâu 1.
+*Answer:* 50,000 frames under depth 1 at the root.
 
-**Bài 27.** Có nên cố gây StackOverflowError trong test tự động trên mọi JVM không?
+**Exercise 27.** Should automated tests deliberately trigger `StackOverflowError` across JVMs?
 
-*Đáp án:* Không; kết quả phụ thuộc runtime và có thể gây trạng thái dở dang.
+*Answer:* No; behavior is runtime-dependent and leaves partially mutated state.
 
-**Bài 28.** Vì sao dùng BFS làm oracle kiểm DFS?
+**Exercise 28.** Why use BFS as an oracle for DFS?
 
-*Đáp án:* BFS là cách độc lập để xác nhận **tập đỉnh reachable**, không ép thứ tự duyệt giống nhau.
+*Answer:* BFS independently verifies **the reachable vertex set** without enforcing identical visit order.
 
-**Bài 29.** Với n=3 có hướng và cho phép self-loop, có bao nhiêu graph đơn có hướng?
+**Exercise 29.** For n=3 directed graphs allowing self-loops, how many simple directed graphs exist?
 
-*Đáp án:* \(2^9=512\).
+*Answer:* \(2^9=512\).
 
-**Bài 30.** Thử cả ba nguồn trên 512 graph tạo bao nhiêu lượt?
+**Exercise 30.** Testing all 3 sources across 512 graphs yields how many runs?
 
-*Đáp án:* 1536.
+*Answer:* 1,536.
 
-**Bài 31.** Vì sao test thêm cạnh trùng ngẫu nhiên khi đã exhaustive 512 graph?
+**Exercise 31.** Why also test random parallel edges after exhausting all 512 simple graphs?
 
-*Đáp án:* Vì không gian 512 graph có/không mỗi cạnh **không biểu diễn multiplicity**.
+*Answer:* Because the 512 binary-edge graphs **do not represent edge multiplicity**.
 
-**Bài 32.** Khi nào nên dùng bottom-up DP thay vì explicit frames?
+**Exercise 32.** When is bottom-up DP preferable to explicit frames?
 
-*Đáp án:* Khi có thứ tự trạng thái thỏa phụ thuộc và dễ tính trực tiếp không cần mô phỏng call stack.
+*Answer:* When states have an ordering respecting dependencies and can be computed directly without simulating call frames.
 
-**Bài 33.** Vì sao không nên dùng `-Xss` thay cho phân tích thuật toán?
+**Exercise 33.** Why shouldn't `-Xss` replace algorithm analysis?
 
-*Đáp án:* Nó chỉ ảnh hưởng ngân sách stack trong môi trường cụ thể, không giải quyết độ sâu không bị chặn hay thiếu base case.
+*Answer:* It only adjusts the stack budget in a specific environment without fixing unbounded depth or missing base cases.
 
-**Bài 34.** Nếu đệ quy giải hai bài toán con rồi ghép kết quả, frame iterative cần gì thêm?
+**Exercise 34.** If recursion solves two subproblems and combines their results, what else does an iterative frame need?
 
-*Đáp án:* Pha xử lý và vùng giữ các giá trị trả về trung gian trước lúc ghép.
+*Answer:* Phase tracking and fields holding intermediate child return values before combining.
 
-**Bài 35.** Chuyển recursion sang iteration có luôn giữ nguyên hiệu năng không?
+**Exercise 35.** Does converting recursion to iteration always yield identical performance?
 
-*Đáp án:* Không; overhead call/frame allocation, locality và tối ưu JVM khác nhau, cần benchmark cụ thể.
+*Answer:* No; call vs. frame allocation overhead, locality, and JVM optimizations differ, requiring benchmarks.
 
-**Tổng kết:** Độ sâu đệ quy là **số frame lời gọi đang đồng thời hoạt động**, khác với tổng số lời gọi. Đệ quy rất phù hợp khi độ sâu nhỏ và cấu trúc bài toán tự nhiên, nhưng với DFS trên đường sâu D=O(n), Java có thể gặp **StackOverflowError** và không thể dựa vào tối ưu hóa tail call. Chuyển tail recursion thành vòng lặp cập nhật accumulator là trường hợp đơn giản; với DFS cần **mô phỏng đầy đủ frame gồm đỉnh và chỉ số hàng xóm kế tiếp**. Ghi preorder lúc vào frame, postorder lúc pop, đánh dấu visited khi vào, tăng nextIndex trước khi đi con và duy trì bất biến giữa explicit stack và call stack là cách bảo toàn chính xác hành vi đệ quy. Mã Java 17 kiểm trên 512 đồ thị có hướng nhỏ x 3 nguồn, 400 graph ngẫu nhiên và đường dài 50.000 đỉnh được xử lý **chỉ bằng bản lặp**. Explicit stack tránh call stack Java tăng theo D nhưng **không loại bỏ O(D) bộ nhớ**; an toàn và hiệu quả cần được đánh giá theo giới hạn dữ liệu, cấu trúc output và môi trường thực thi.
+**Summary:** Recursion depth is **the number of simultaneously active call frames**, distinct from total call count. Recursion fits naturally when depth is small, yet for DFS on deep paths D=O(n), Java risks **`StackOverflowError`** and offers no guaranteed tail-call optimization. Converting tail recursion into an accumulator-updating loop is the simple case; DFS requires **full frame simulation holding the vertex and next-neighbor index**. Recording preorder on frame entry, postorder on pop, marking `visited` on entry, advancing `nextIndex` before pushing children, and maintaining the explicit-to-call-stack invariant preserves recursive semantics exactly. The Java 17 program checks 512 small directed graphs × 3 sources, 400 random graphs, and a 50,000-vertex path traversed **only iteratively**. An explicit stack prevents Java's call stack from growing with D while **not eliminating O(D) memory**; both safety and efficiency must be evaluated against data limits, output structure, and the runtime environment.

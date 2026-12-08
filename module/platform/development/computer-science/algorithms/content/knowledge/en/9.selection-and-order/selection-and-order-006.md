@@ -1,101 +1,101 @@
-# Chọn top-k bằng heap kích thước giới hạn
+# Selecting Top-k Using a Bounded-Size Heap
 
-> **Chủ đề:** Computer Science Algorithms → Chọn và thứ tự.  
-> **Mục tiêu:** Dùng heap chỉ chứa tối đa `k` phần tử để chọn `k` giá trị lớn nhất hoặc nhỏ nhất từ một dãy hay luồng dữ liệu; chứng minh đúng bằng bất biến; phân tích `O(n log(k+1))` thời gian, `O(k)` bộ nhớ; xử lý giá trị trùng, điểm bằng nhau, biên `k=0`, truy vấn phần tử thứ k và lựa chọn giữa heap, sắp xếp toàn bộ, quickselect.
+> **Topic:** Computer Science Algorithms → Selection and Order.  
+> **Goal:** Use a heap holding at most `k` elements to select the `k` largest or smallest values from a sequence or data stream; prove correctness via invariants; analyze `O(n log(k+1))` time and `O(k)` space; handle duplicate values, tied scores, the `k=0` boundary, querying the k-th element, and choosing among a heap, full sort, and quickselect.
 
-## 1. Bài toán top-k là gì?
+## 1. What Is the Top-k Problem?
 
-Cho dãy `n` phần tử và một số nguyên `k`, ta cần chọn **đúng k phần tử tốt nhất** theo một thứ tự đã định:
+Given a sequence of `n` elements and an integer `k`, we need to select **the exact k best elements** under a defined order:
 
-- **Top-k lớn nhất:** chọn `k` giá trị lớn nhất; ví dụ top 3 của `[5,1,9,4,7,2,8]` là `[9,8,7]` nếu xuất theo chiều giảm.
-- **Top-k nhỏ nhất:** chọn `k` giá trị nhỏ nhất; với cùng dãy là `[1,2,4]` theo chiều tăng.
-- **Top-k bản ghi:** chọn theo trường như điểm số hoặc thời gian, có thể thêm quy tắc phụ để xử lý các điểm bằng nhau.
-- **Phần tử lớn thứ k (*k-th largest*):** chỉ cần biết ngưỡng xếp hạng ở vị trí `k` theo thứ tự giảm, không nhất thiết xuất đầy đủ `k` phần tử.
+- **Top-k largest:** select the `k` largest values; for example, the top 3 of `[5,1,9,4,7,2,8]` are `[9,8,7]` when output in descending order.
+- **Top-k smallest:** select the `k` smallest values; on the same sequence, `[1,2,4]` in ascending order.
+- **Top-k records:** select by fields such as score or timestamp, possibly adding a secondary rule to break ties.
+- **k-th largest element:** only need to know the rank threshold at position `k` in descending order, without necessarily outputting all `k` elements.
 
-Trong bài học này, **giá trị trùng được tính theo số lần xuất hiện**, trừ khi đề yêu cầu “k giá trị *phân biệt*”. Ví dụ với `[9,9,7,4]`, top 2 thông thường là `[9,9]` và phần tử lớn thứ 2 là `9`; còn nếu yêu cầu **phân biệt**, hai giá trị lớn nhất là `[9,7]`. Hai bài có đặc tả khác nhau.
+In this lesson, **duplicate values are counted by occurrence**, unless the problem asks for "`k` *distinct* values." For example, with `[9,9,7,4]`, the standard top 2 is `[9,9]` and the 2nd largest element is `9`; whereas if **distinct** is required, the two largest values are `[9,7]`. These two problems have different specifications.
 
-Với đầu vào là mảng tĩnh, các ví dụ Java dưới đây chọn hợp đồng **`0 <= k <= n`**. Nếu `k=0`, kết quả rỗng; nếu `k=n`, chọn toàn bộ phần tử; nếu `k>n` hoặc `k<0`, báo lỗi đầu vào. Với luồng dữ liệu chưa biết số phần tử cuối cùng, một bộ theo dõi top-k có thể giữ *tối đa k* phần tử cho tới khi đã nhận đủ dữ liệu; kết quả tạm thời có ít hơn k phần tử là hợp lệ.
+For static array inputs, the Java examples below adopt the contract **`0 <= k <= n`**. If `k=0`, the result is empty; if `k=n`, select all elements; if `k>n` or `k<0`, report an input error. For a data stream whose final element count is unknown, a top-k tracker can hold *at most k* elements until enough data arrives; an interim result with fewer than k elements is valid.
 
-### 1.1. Chọn top-k khác sắp xếp toàn bộ
+### 1.1. Selecting Top-k vs. Full Sorting
 
-Nếu chỉ cần vài phần tử tốt nhất, **không nhất thiết phải biết thứ tự giữa mọi phần tử còn lại**. Có ba dạng kết quả khác nhau:
+If only a few best elements are needed, **knowing the order among all remaining elements is unnecessary**. There are three distinct output forms:
 
-1. **Tập/multiset top-k, không cần sắp:** chỉ cần chọn đúng những phần tử tốt nhất, thứ tự xuất tùy ý.
-2. **Danh sách top-k đã sắp:** sau khi chọn phải sắp riêng `k` phần tử đó.
-3. **Ngưỡng k-th:** chỉ cần một phần tử ở thứ hạng `k`, tức phần tử “tệ nhất” trong nhóm k tốt nhất.
+1. **Top-k set/multiset, order not needed:** only select the best elements in any output order.
+2. **Sorted top-k list:** after selecting, sort those `k` elements separately.
+3. **k-th threshold:** only need the single element at rank `k`, i.e., the "worst" element among the best k.
 
-Heap giới hạn kích thước phù hợp cả ba, nhưng chi phí **xuất danh sách đã sắp** và chi phí **chọn** phải được tính tách bạch. Một `PriorityQueue` của Java không tự cung cấp thứ tự từ tốt nhất đến kém nhất khi lặp bằng `for-each`.
+A bounded-size heap suits all three, but the cost of **outputting a sorted list** and the cost of **selection** must be accounted for separately. A Java `PriorityQueue` does not automatically yield elements from best to worst when iterated with `for-each`.
 
-## 2. Tại sao phải dùng heap theo hướng “ngược” với mục tiêu?
+## 2. Why Use a Heap Oriented "Opposite" to the Target?
 
-Heap là cây nhị phân gần hoàn chỉnh thường được cài bằng mảng:
+A heap is a nearly complete binary tree commonly implemented using an array:
 
-- **Min-heap:** phần tử nhỏ nhất nằm ở gốc, có thể xem bằng `peek()`.
-- **Max-heap:** phần tử lớn nhất nằm ở gốc.
+- **Min-heap:** the smallest element sits at the root and can be inspected via `peek()`.
+- **Max-heap:** the largest element sits at the root.
 
-Trong Java 17, `java.util.PriorityQueue` mặc định là **min-heap** theo thứ tự tự nhiên. Đưa một `Comparator.reverseOrder()` vào constructor để có hành vi **max-heap** với số nguyên.
+In Java 17, `java.util.PriorityQueue` defaults to a **min-heap** under natural ordering. Pass `Comparator.reverseOrder()` to the constructor to get **max-heap** behavior for integers.
 
-Quy tắc của **heap kích thước tối đa k**:
+Rule for a **heap of maximum size k**:
 
-- Để giữ **k phần tử lớn nhất**, dùng **min-heap**. Gốc là phần tử **nhỏ nhất trong nhóm đang giữ** — tức phần tử dễ bị loại nhất.
-- Để giữ **k phần tử nhỏ nhất**, dùng **max-heap**. Gốc là phần tử **lớn nhất trong nhóm đang giữ** — cũng là phần tử dễ bị loại nhất.
+- To keep the **k largest elements**, use a **min-heap**. The root is the **smallest element currently kept** — the easiest one to evict.
+- To keep the **k smallest elements**, use a **max-heap**. The root is the **largest element currently kept** — also the easiest one to evict.
 
-Đây là điểm dễ nhầm: ta không đặt phần tử tốt nhất ở gốc mà đặt **phần tử kém nhất trong nhóm đã chọn** ở gốc. Nhờ vậy, khi có phần tử mới, chỉ cần so sánh với gốc để quyết định nó có xứng đáng thay thế hay không.
+This is a common point of confusion: we do not place the best element at the root, but rather the **worst element among the selected group** at the root. That way, when a new element arrives, comparing against the root alone determines whether it deserves to replace it.
 
-### 2.1. Top-k lớn nhất: quy trình min-heap
+### 2.1. Top-k Largest: Min-Heap Procedure
 
-Với mỗi giá trị `x` lần lượt đến:
+For each arriving value `x`:
 
-1. Nếu `k=0`, không giữ phần tử nào.
-2. Nếu heap đang có ít hơn `k` phần tử, thêm `x` vào heap.
-3. Nếu heap đã có đúng `k` phần tử, lấy `threshold = heap.peek()` (giá trị **nhỏ nhất** đang giữ):
-   - `x > threshold`: bỏ phần tử nhỏ nhất bằng `poll()` và thêm `x` bằng `offer()`.
-   - `x <= threshold`: bỏ qua `x` vì nó không cải thiện nhóm `k` giá trị lớn nhất.
+1. If `k=0`, keep no elements.
+2. If the heap currently has fewer than `k` elements, add `x` to the heap.
+3. If the heap already has `k` elements, read `threshold = heap.peek()` (the **smallest** value currently kept):
+   - `x > threshold`: remove the smallest element via `poll()` and add `x` via `offer()`.
+   - `x <= threshold`: skip `x` because it cannot improve the group of `k` largest values.
 
-Khi các giá trị bằng nhau, việc bỏ qua phần tử mới bằng ngưỡng **không làm sai multiset giá trị top-k**: cả hai lựa chọn chứa cùng một giá trị. Tuy nhiên, nếu các phần tử là **bản ghi khác nhau có cùng khóa**, cần một quy tắc hòa rõ ràng để quyết định bản ghi nào được chọn; phần 6 sẽ xử lý.
+When values are equal, skipping a new element equal to the threshold **does not corrupt the top-k value multiset**: both choices contain the same value. However, if elements are **distinct records sharing the same key**, a clear tie-breaking rule is needed to decide which record is kept; Section 6 addresses this.
 
 **Pseudocode:**
 
 ```text
 topKLargest(values, k):
-    H = min-heap rỗng
+    H = empty min-heap
     for each x in values:
         if k == 0:
             continue
         if size(H) < k:
             offer(H, x)
         else if x > peek(H):
-            poll(H)       // Bỏ giá trị nhỏ nhất đang giữ
+            poll(H)       // Evict the smallest value currently kept
             offer(H, x)
-    return H             // H chứa đúng top-k nhưng chưa có thứ tự xuất
+    return H             // H contains the exact top-k, not yet in output order
 ```
 
-Nếu cần kết quả giảm dần, lấy các phần tử của heap rồi sắp riêng chúng; **không** giả định `for-each` trên `PriorityQueue` cho kết quả đã sắp.
+If a descending result is needed, extract the heap's elements and sort them separately; **do not** assume `for-each` over `PriorityQueue` gives sorted output.
 
-### 2.2. Theo dõi từng bước
+### 2.2. Step-by-Step Trace
 
-Với `values = [5,1,9,4,7,2,8]`, `k=3`:
+With `values = [5,1,9,4,7,2,8]`, `k=3`:
 
-| Giá trị mới | Quyết định | Ba giá trị đang giữ (viết theo thứ tự tăng để dễ nhìn) | `peek()` |
+| New value | Decision | Three kept values (written ascending for clarity) | `peek()` |
 |---|---|---|---:|
-| `5` | Heap chưa đầy → thêm | `[5]` | 5 |
-| `1` | Heap chưa đầy → thêm | `[1,5]` | 1 |
-| `9` | Heap chưa đầy → thêm | `[1,5,9]` | 1 |
-| `4` | `4>1` → thay 1 bằng 4 | `[4,5,9]` | 4 |
-| `7` | `7>4` → thay 4 bằng 7 | `[5,7,9]` | 5 |
-| `2` | `2<=5` → bỏ qua | `[5,7,9]` | 5 |
-| `8` | `8>5` → thay 5 bằng 8 | `[7,8,9]` | 7 |
+| `5` | Heap not full → add | `[5]` | 5 |
+| `1` | Heap not full → add | `[1,5]` | 1 |
+| `9` | Heap not full → add | `[1,5,9]` | 1 |
+| `4` | `4>1` → replace 1 with 4 | `[4,5,9]` | 4 |
+| `7` | `7>4` → replace 4 with 7 | `[5,7,9]` | 5 |
+| `2` | `2<=5` → skip | `[5,7,9]` | 5 |
+| `8` | `8>5` → replace 5 with 8 | `[7,8,9]` | 7 |
 
-Cuối cùng, nhóm đúng là `{7,8,9}`. Nếu yêu cầu xuất giảm dần, trả `[9,8,7]`. Các hàng trong bảng **chỉ biểu diễn các phần tử đã giữ theo thứ tự tăng để minh họa**, không phải thứ tự lưu nội bộ trong mảng heap.
+Finally, the exact group is `{7,8,9}`. If descending output is required, return `[9,8,7]`. The rows in the table **merely display kept elements in ascending order for readability**, not the internal storage order in the heap array.
 
-Quan sát hai tính chất:
+Observe two properties:
 
-- Heap **không vượt quá `k` phần tử**, bất kể luồng dài tới đâu.
-- Một khi heap đã đầy, **ngưỡng `peek()` không giảm** theo thời gian khi tìm top-k lớn nhất: chỉ thay gốc khi tìm được giá trị lớn hơn. Đây là cơ sở để bỏ qua những giá trị nhỏ hơn ngưỡng.
+- The heap **never exceeds `k` elements**, regardless of how long the stream is.
+- Once the heap is full, **the `peek()` threshold is non-decreasing** over time when finding top-k largest: the root is replaced only when a larger value is found. This justifies skipping values below or equal to the threshold.
 
-## 3. Java 17: top-k lớn nhất, có số âm và giá trị trùng
+## 3. Java 17: Top-k Largest with Negative Numbers and Duplicates
 
-Lưu thành **TopKLargestDemo.java**:
+Save as **TopKLargestDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -115,7 +115,7 @@ public class TopKLargestDemo {
             return List.of();
         }
 
-        // Min-heap: phần tử nhỏ nhất trong nhóm top-k ở gốc.
+        // Min-heap: smallest element in the top-k group is at the root.
         PriorityQueue<Integer> heap = new PriorityQueue<>();
 
         for (int value : values) {
@@ -127,7 +127,7 @@ public class TopKLargestDemo {
             }
         }
 
-        // Duyệt PriorityQueue KHÔNG bảo đảm đã sắp xếp.
+        // Iterating PriorityQueue is NOT guaranteed to be sorted.
         List<Integer> result = new ArrayList<>(heap);
         result.sort(Comparator.reverseOrder());
         return result;
@@ -144,7 +144,7 @@ public class TopKLargestDemo {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp:
+Compile and run from the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 TopKLargestDemo.java
@@ -159,26 +159,26 @@ Top 3: [3, -1, -1]
 Top 0: []
 ```
 
-**Các đặc tính cần hiểu:**
+**Properties to understand:**
 
-- `[9,9]` và `[-1,-1]` đều giữ nguyên **số lần xuất hiện** của những giá trị được chọn.
-- Mảng nguồn **không bị thay đổi**.
-- Với `k=0`, hàm trả rỗng ngay và không tạo heap hay đọc giá trị từng phần tử.
-- Trong quá trình chọn, heap chỉ chứa tối đa `k` số nguyên; việc sắp kết quả cuối tạo một danh sách có kích thước `k` và tốn thêm thời gian.
-- `Objects.requireNonNull` từ chối mảng `null`. Giá trị `k>n` bị từ chối rõ ràng thay vì trả ít hơn k phần tử một cách âm thầm.
-- Java tự đóng gói `int` thành `Integer` trong `PriorityQueue<Integer>`; các cấp phát và chi phí bộ nhớ thực tế của đối tượng là một phần quan trọng khi xử lý luồng rất lớn.
+- `[9,9]` and `[-1,-1]` both preserve the **multiplicities** of selected values.
+- The source array is **not modified**.
+- For `k=0`, the method returns empty immediately without allocating a heap or reading elements.
+- During selection, the heap holds at most `k` integers; sorting the final result creates a list of size `k` and takes extra time.
+- `Objects.requireNonNull` rejects `null` arrays. A value `k>n` is explicitly rejected instead of silently returning fewer than k elements.
+- Java boxes `int` into `Integer` in `PriorityQueue<Integer>`; object allocation and memory overhead matter in practice when processing very large streams.
 
-### 3.1. Tại sao `peek()` là phần tử lớn thứ k?
+### 3.1. Why Is `peek()` the k-th Largest Element?
 
-Khi đã xử lý ít nhất `k` phần tử, heap chứa đúng **k phần tử lớn nhất trong prefix đã thấy**, tính cả các lần xuất hiện. Trong nhóm đó, phần tử nhỏ nhất chính là **giá trị lớn thứ k** của prefix.
+Once at least `k` elements have been processed, the heap holds the exact **k largest elements in the prefix seen so far**, counting occurrences. Within that group, the smallest element is the **k-th largest value** of the prefix.
 
-Ví dụ top 4 từ `[4,1,9,2,8,9,3,6]` là `[9,9,8,6]`; gốc min-heap là `6`, tức giá trị lớn thứ tư.
+For example, the top 4 from `[4,1,9,2,8,9,3,6]` is `[9,9,8,6]`; the min-heap root is `6`, which is the fourth largest value.
 
-Nếu **chỉ cần giá trị lớn thứ k**, có thể trả `heap.peek()` sau khi xử lý toàn bộ mảng mà không cần sắp danh sách kết quả; điều đó loại bỏ bước `O(k log k)` cho output. Cần `1 <= k <= n`. Khi `k=0`, khái niệm “phần tử thứ 0” không có nghĩa.
+If **only the k-th largest value is needed**, you can return `heap.peek()` after processing the entire array without sorting the result list; that eliminates the `O(k log k)` output sort. This requires `1 <= k <= n`. When `k=0`, the "0-th element" has no meaning.
 
-### 3.2. Mã độc lập để tìm k-th largest
+### 3.2. Standalone Code for Finding k-th Largest
 
-Lưu thành **KthLargestDemo.java**:
+Save as **KthLargestDemo.java**:
 
 ```java
 import java.util.PriorityQueue;
@@ -211,7 +211,7 @@ public class KthLargestDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 KthLargestDemo.java
@@ -226,49 +226,49 @@ Stdout:
 6th largest: 1
 ```
 
-**Lưu ý:** đây là **giá trị lớn thứ k có tính trùng**. Với `[9,9,5]`, phần tử lớn thứ 2 là `9`, không phải `5`. Nếu bài yêu cầu phần tử **phân biệt** lớn thứ k, phải thay đặc tả và cách xử lý giá trị trùng.
+**Note:** this is the **k-th largest value counting duplicates**. With `[9,9,5]`, the 2nd largest element is `9`, not `5`. If the problem asks for the k-th largest **distinct** element, change the specification and duplicate handling.
 
-## 4. Chứng minh tính đúng bằng bất biến
+## 4. Proving Correctness via Invariant
 
-Cần chứng minh không chỉ rằng heap có kích thước `k`, mà còn rằng **những phần tử ở lại đúng là k giá trị lớn nhất**.
+We must prove not only that the heap has size `k`, but also that **the remaining elements are indeed the k largest values**.
 
-Gọi `S_t` là **đa tập** gồm `t` phần tử đầu tiên của đầu vào và `H_t` là đa tập phần tử heap sau khi đọc `t` phần tử. Mệnh đề:
+Let `S_t` be the **multiset** of the first `t` input elements and `H_t` be the multiset of heap elements after reading `t` elements. Statement:
 
-> Sau `t` phần tử, `H_t` chứa đúng `min(t,k)` giá trị lớn nhất của `S_t`, có tính số lần xuất hiện; nếu có hòa tại ranh giới thì các bản sao cùng giá trị được xem là tương đương về khóa.
+> After `t` elements, `H_t` contains the exact `min(t,k)` largest values of `S_t`, counting multiplicities; if ties occur at the boundary, copies with the same value are treated as equivalent in key.
 
-### 4.1. Cơ sở
+### 4.1. Base Case
 
-Với `t=0`, cả `S_0` và heap đều rỗng, mệnh đề đúng. Nếu `k=0`, heap luôn rỗng, cũng đúng với định nghĩa top-0.
+For `t=0`, both `S_0` and the heap are empty, so the statement holds. If `k=0`, the heap is always empty, matching the top-0 definition.
 
-### 4.2. Khi heap chưa đầy
+### 4.2. While the Heap Is Not Full
 
-Nếu `t<k`, heap chứa toàn bộ `t` giá trị đã đọc. Giá trị mới `x` được thêm vào, nên heap chứa toàn bộ `t+1` phần tử đầu tiên; đó chính là `min(t+1,k)=t+1` giá trị lớn nhất có thể giữ.
+If `t<k`, the heap holds all `t` values read so far. The new value `x` is added, so the heap holds all `t+1` initial elements; that is `min(t+1,k)=t+1` largest values that can be kept.
 
-### 4.3. Khi heap đã đầy
+### 4.3. When the Heap Is Full
 
-Giả sử heap chứa đúng top-k của `S_t`, và `r=peek(H_t)` là giá trị nhỏ nhất trong nhóm.
+Assume the heap holds the exact top-k of `S_t`, and `r=peek(H_t)` is the smallest value in the group.
 
-- Nếu **`x<=r`**, trong `S_t ∪ {x}` đã có ít nhất `k` phần tử lớn hơn hoặc bằng `r`, nên `x` không thể làm **giá trị** top-k tốt hơn. Giữ nguyên heap vẫn cho đúng multiset k giá trị lớn nhất. Nếu `x=r`, có thể đổi **danh tính** bản sao ranh giới nhưng multiset giá trị không đổi.
-- Nếu **`x>r`**, phần tử mới `x` tốt hơn phần tử kém nhất hiện đang giữ. Thay **một** bản sao của `r` bằng `x` tạo đúng top-k của `S_t ∪ {x}`: tất cả phần tử khác trong heap vốn không kém `r`, còn những phần tử bị loại trước đây không lớn hơn ngưỡng cũ. Do đó không có phần tử bị loại nào phải được đưa lại.
+- If **`x<=r`**, `S_t ∪ {x}` already has at least `k` elements greater than or equal to `r`, so `x` cannot improve the top-k **values**. Keeping the heap unchanged still yields the right multiset of k largest values. If `x=r`, the **identity** of the boundary copy could differ, yet the value multiset does not change.
+- If **`x>r`**, the new element `x` is better than the worst element currently kept. Replacing **one** copy of `r` with `x` produces the exact top-k of `S_t ∪ {x}`: all other elements in the heap were already no worse than `r`, while previously evicted elements were no larger than the old threshold. Thus no previously evicted element ever needs to be brought back.
 
-Mệnh đề được bảo toàn ở mọi bước. Sau `n` phần tử, heap chứa đúng top-k của toàn bộ đầu vào. **Bước sắp cuối chỉ thay thứ tự**, không làm mất hay thêm phần tử.
+The statement is preserved at every step. After `n` elements, the heap contains the exact top-k of the whole input. **The final sorting step only changes order**, neither adding nor losing elements.
 
-### 4.4. Tính dừng
+### 4.4. Termination
 
-Vòng `for` đọc mỗi phần tử đúng một lần. Mỗi `offer`, `poll`, `peek` trên một heap hữu hạn đều kết thúc. Bộ nhớ heap không vượt quá `k`; quá trình chèn/sàng xuống chỉ đi qua chiều cao `O(log(k+1))`. Vì thế thuật toán kết thúc với mọi mảng hợp lệ hữu hạn.
+The `for` loop reads each element exactly once. Every `offer`, `poll`, and `peek` on a finite heap terminates. Heap memory never exceeds `k`; sifting up/down traverses height `O(log(k+1))`. Hence the algorithm terminates for every finite valid array.
 
-**Bài học về bất biến:** cấu trúc min-heap chỉ bảo đảm gốc là phần tử nhỏ nhất **trong heap**, không tự bảo đảm heap là top-k của **tất cả đầu vào**. Để chứng minh lựa chọn đúng, phải thêm bất biến về k phần tử lớn nhất đã thấy và giải thích hai trường hợp `x<=r` / `x>r`.
+**Lesson on invariants:** the min-heap structure itself only guarantees the root is the smallest element **inside the heap**, not that the heap is the top-k of **all input**. To prove selection is correct, you must add the invariant on the k largest seen elements and explain both `x<=r` and `x>r` cases.
 
-## 5. Top-k nhỏ nhất: đảo hướng của heap
+## 5. Top-k Smallest: Reversing the Heap Direction
 
-Khi cần giữ **k giá trị nhỏ nhất**, phần tử dễ loại nhất trong nhóm là **lớn nhất**. Dùng **max-heap kích thước k**:
+When keeping the **k smallest values**, the easiest element to evict from the group is the **largest**. Use a **size-k max-heap**:
 
-- Nếu heap chưa đầy, thêm phần tử mới.
-- Nếu đã đầy và `x < heap.peek()`, bỏ giá trị **lớn nhất** trong nhóm rồi thêm `x`.
-- Nếu `x >= heap.peek()`, bỏ qua.
-- Muốn trả danh sách tăng dần, sắp riêng `k` phần tử giữ lại.
+- If the heap is not full, add the new element.
+- If full and `x < heap.peek()`, evict the **largest** value in the group and add `x`.
+- If `x >= heap.peek()`, skip.
+- To return an ascending list, sort the `k` kept elements separately.
 
-Lưu thành **TopKSmallestDemo.java**:
+Save as **TopKSmallestDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -285,7 +285,7 @@ public class TopKSmallestDemo {
             throw new IllegalArgumentException("Expected 0 <= k <= n");
         }
 
-        // Max-heap: gốc là phần tử LỚN NHẤT đang giữ.
+        // Max-heap: root is the LARGEST element currently kept.
         PriorityQueue<Integer> heap =
                 new PriorityQueue<>(Comparator.reverseOrder());
 
@@ -313,7 +313,7 @@ public class TopKSmallestDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 TopKSmallestDemo.java
@@ -328,32 +328,32 @@ Smallest 1: [-3]
 Smallest 0: []
 ```
 
-Điều kiện `k > 0` ở nhánh so sánh tránh gọi `peek()` trên heap rỗng khi `k=0`. Đây là một cách viết khác với cách **trả sớm** ở ví dụ top-k lớn nhất.
+The `k > 0` check in the comparison branch avoids calling `peek()` on an empty heap when `k=0`. This is an alternative style to the **early return** in the top-k largest example.
 
-Nếu chỉ cần **phần tử nhỏ thứ k**, khi heap đã chứa k phần tử thì `heap.peek()` là giá trị lớn nhất **trong k giá trị nhỏ nhất**, tức phần tử nhỏ thứ k. Quy nạp chứng minh tương tự top-k lớn nhất, chỉ đảo hướng bất đẳng thức và kiểu heap.
+If only the **k-th smallest element** is needed, once the heap has k elements `heap.peek()` is the largest value **among the k smallest values**, i.e., the k-th smallest element. The inductive proof mirrors top-k largest, simply reversing the inequalities and the heap type.
 
-## 6. Top-k bản ghi khi điểm số bằng nhau
+## 6. Top-k Records When Scores Tie
 
-Với `int[]`, các giá trị bằng nhau không có danh tính riêng. Với dữ liệu thực tế — người chơi, giao dịch, kết quả tìm kiếm, sự kiện — **hai bản ghi có cùng điểm không nhất thiết hoán đổi tùy ý được**.
+With `int[]`, equal values have no separate identity. With real-world data — players, transactions, search results, events — **two records with the same score are not necessarily freely interchangeable**.
 
-Giả sử bài toán yêu cầu:
+Suppose the problem requires:
 
-1. **Điểm cao hơn tốt hơn**.
-2. Nếu điểm bằng nhau, **bản ghi đến sớm hơn tốt hơn**.
-3. Xuất kết quả theo điểm giảm, rồi thời điểm đến tăng.
+1. **Higher score is better**.
+2. On tied scores, **earlier arrival is better**.
+3. Output sorted by score descending, then arrival time ascending.
 
-Ta cần một quan hệ thứ tự **tổng quát, nhất quán** để xác định bản ghi nào là “tệ nhất” ở gốc heap.
+We need a **total, consistent ordering** to identify which record is "worst" at the heap root.
 
-Đặt `arrival` là chỉ số tăng dần theo lúc nhận, không trùng nhau. Trong **min-heap của k bản ghi tốt nhất**, comparator **tệ hơn đứng trước**:
+Let `arrival` be a strictly increasing, unique arrival index. In a **min-heap of the k best records**, the comparator puts **worse first**:
 
-- `score` nhỏ hơn đứng trước;
-- khi `score` bằng nhau, `arrival` **lớn hơn** (đến muộn hơn) đứng trước.
+- Smaller `score` comes first;
+- When `score` is equal, **larger** `arrival` (arrived later) comes first.
 
-Khi có bản ghi mới, chỉ thay gốc nếu comparator cho biết bản ghi mới **tốt hơn** gốc. Nếu tương đương hoàn toàn theo quy tắc thứ tự, có thể giữ bản ghi cũ để không cập nhật vô ích.
+When a new record arrives, replace the root only if the comparator indicates the new record is **better** than the root. If completely equivalent under the ordering rule, keep the old record to avoid pointless updates.
 
-### 6.1. Java 17: lựa chọn xác định ở ranh giới hòa
+### 6.1. Java 17: Deterministic Choice at the Tie Boundary
 
-Lưu thành **TopKRecordsDemo.java**:
+Save as **TopKRecordsDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -379,7 +379,7 @@ public class TopKRecordsDemo {
             return List.of();
         }
 
-        // Tệ nhất ở đầu: điểm thấp; nếu hòa, người đến muộn.
+        // Worst first: lower score; on tie, later arrival.
         Comparator<Item> worstFirst = (a, b) -> {
             int cmp = Integer.compare(a.score(), b.score());
             if (cmp != 0) {
@@ -400,7 +400,7 @@ public class TopKRecordsDemo {
         }
 
         List<Item> result = new ArrayList<>(heap);
-        result.sort(worstFirst.reversed()); // Điểm giảm; đến sớm trước.
+        result.sort(worstFirst.reversed()); // Score desc; earlier arrival first.
         return result;
     }
 
@@ -424,7 +424,7 @@ public class TopKRecordsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 TopKRecordsDemo.java
@@ -438,33 +438,33 @@ Top 3: [B:95, D:95, A:90]
 Top 2 ties: [A:10, B:10]
 ```
 
-**Vì sao A được giữ thay vì C ở top 3 đầu?** Hai bản ghi cùng điểm `90`, nhưng A đến lúc `0`, sớm hơn C đến lúc `2`. Theo quy tắc hòa, A tốt hơn C. Ở ví dụ thứ hai, top 2 đều có điểm `10`, chọn hai bản ghi đến sớm A và B.
+**Why is A kept instead of C in the first top 3?** Both records have score `90`, but A arrived at `0`, earlier than C at `2`. Under the tie rule, A is better than C. In the second example, the top 2 all have score `10`, so the two earliest arrivals A and B are chosen.
 
-**Điều kiện cần của mã:** `arrival` phải phản ánh chính xác thứ tự đến và **duy nhất** cho mỗi bản ghi; danh sách không chứa `null`. Nếu người dùng có thể thay `arrival` hoặc dùng timestamp trùng, hãy thêm khóa phụ cuối cùng (ID duy nhất) để tạo thứ tự xác định. Comparator dùng `Integer.compare`, không dùng `a.score()-b.score()` vì phép trừ có thể tràn khi gặp `Integer.MIN_VALUE` hoặc `Integer.MAX_VALUE`.
+**Preconditions of the code:** `arrival` must accurately reflect arrival order and be **unique** per record; the list must not contain `null`. If users can alter `arrival` or timestamps can collide, add a final tie-breaker key (unique ID) to form a deterministic order. The comparator uses `Integer.compare`, not `a.score()-b.score()`, because subtraction can overflow at `Integer.MIN_VALUE` or `Integer.MAX_VALUE`.
 
-**Điểm tinh tế:** “ổn định” khi **sắp xếp toàn bộ** nghĩa là không đảo thứ tự phần tử bằng khóa. Khi **chọn top-k**, trước tiên phải định nghĩa rõ **ai được chọn khi hòa đúng ở ranh giới k**; chỉ yêu cầu sắp output ổn định không quyết định bản ghi bị loại. Quy tắc đến sớm trước làm việc chọn trở nên xác định.
+**Subtle point:** "stable" in **full sorting** means not inverting equal-key elements. In **top-k selection**, you must first clearly define **who gets picked when tied right at the k boundary**; merely requiring a stable output sort does not determine which record was evicted. The earlier-arrival-first rule makes selection deterministic.
 
-### 6.2. Khi đề yêu cầu “lấy tất cả ai bằng ngưỡng”
+### 6.2. When the Problem Asks to "Take Everyone Tied at the Threshold"
 
-Không phải bài toán nào cũng yêu cầu **đúng k bản ghi**. Nếu yêu cầu “tất cả bản ghi có điểm **ít nhất bằng** điểm ở hạng k”, số kết quả có thể **lớn hơn k** khi nhiều người cùng điểm với ngưỡng.
+Not every problem requires **exactly k records**. If asked for "all records with score **at least equal to** the k-th rank score," the result count can **exceed k** when multiple entries tie at the threshold.
 
-Một heap chỉ chứa k bản ghi là đủ để **tìm ngưỡng điểm**, nhưng nếu muốn trả **tất cả** những bản ghi hòa ngưỡng, phải có cách lưu lại/phát lại dữ liệu nguồn hoặc giữ thêm các bản ghi bằng ngưỡng. Với luồng chỉ đọc một lần, nhu cầu xuất toàn bộ các bản ghi hòa có thể buộc dùng thêm bộ nhớ vượt `O(k)`, hoặc cần một lần đọc thứ hai. Không được khẳng định thuật toán giới hạn đúng k phần tử đã giải luôn bài “gồm toàn bộ hòa ngưỡng”.
+A heap holding only k records suffices to **find the score threshold**, but returning **all** threshold-tied records requires a way to retain/replay source data or keep extra equal-threshold records. On a single-pass stream, needing to output all tied records can force memory usage beyond `O(k)`, or require a second pass. Never claim a fixed-k-element algorithm solves the "include all threshold ties" variant by itself.
 
-## 7. Streaming top-k: không cần giữ toàn bộ luồng
+## 7. Streaming Top-k: No Need to Retain the Entire Stream
 
-Với log sự kiện, giao dịch, cảm biến hoặc điểm số đến dần, ta thường không biết trước `n` và không muốn lưu tất cả. Một min-heap kích thước k có thể cập nhật **ngay khi nhận mỗi giá trị**.
+For event logs, transactions, sensors, or scores arriving over time, `n` is often unknown beforehand and storing everything is undesirable. A size-k min-heap can update **as soon as each value arrives**.
 
-Điều kiện vận hành:
+Operating characteristics:
 
-- Bộ nhớ giữ heap là `O(k)` dù đã đọc hàng triệu phần tử.
-- Mỗi giá trị mới chỉ cần xử lý bằng phép `peek`, `poll`, `offer`, không cần sắp xếp lại toàn bộ lịch sử.
-- Tại thời điểm đã đọc `t` phần tử, bộ theo dõi giữ `min(t,k)` giá trị lớn nhất đã thấy.
-- Sau khi đọc chưa đủ k, `peek()` chỉ là giá trị nhỏ nhất **đã thấy**, chưa thể gọi đó là “phần tử lớn thứ k” của luồng.
-- Mỗi lần muốn hiển thị **danh sách đã sắp**, tạo snapshot và sắp riêng k phần tử. Nếu làm sau **mọi lần offer**, chi phí xuất kết quả lặp lại có thể rất lớn; chỉ lấy snapshot khi cần.
+- Heap memory stays `O(k)` even after reading millions of elements.
+- Each new value only needs `peek`, `poll`, `offer`, without re-sorting the entire history.
+- After reading `t` elements, the tracker holds the `min(t,k)` largest values seen so far.
+- Before reading at least k items, `peek()` is merely the smallest value **seen so far**, and cannot yet be called the "k-th largest element" of the stream.
+- Whenever a **sorted list** must be displayed, create a snapshot and sort the k elements separately. Doing this after **every offer** can make output cost huge; take snapshots only when needed.
 
-### 7.1. Java 17: bộ theo dõi cập nhật dần
+### 7.1. Java 17: Incrementally Updated Tracker
 
-Lưu thành **TopKStreamingDemo.java**:
+Save as **TopKStreamingDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -524,7 +524,7 @@ public class TopKStreamingDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 TopKStreamingDemo.java
@@ -539,250 +539,250 @@ After 6: [9, 7, 5]
 Limit 0: []
 ```
 
-**Ý nghĩa:** trước khi xử lý `4,9,-2`, top 3 là `[7,5,1]`. Số `4` thay `1`, số `9` thay `4`, còn `-2` bị bỏ qua. Kết quả cuối cùng giữ đúng `[9,7,5]` dù không lưu toàn bộ sáu số.
+**Meaning:** before processing `4,9,-2`, the top 3 was `[7,5,1]`. `4` replaced `1`, `9` replaced `4`, and `-2` was skipped. The final result accurately keeps `[9,7,5]` without storing all six numbers.
 
-**Giới hạn:** bộ theo dõi này xử lý **luồng chỉ thêm**, không hỗ trợ xóa bất kỳ phần tử lịch sử nào hay cửa sổ trượt (*sliding window*) một cách tự động. Khi một giá trị lớn hết hạn khỏi cửa sổ, giá trị từng bị bỏ qua trước đây có thể cần trở lại; một heap top-k thông thường không còn giữ nó. Bài top-k trong cửa sổ trượt cần thiết kế khác (chẳng hạn multiset/cấu trúc cây và quản lý phần tử hết hạn).
+**Limitation:** this tracker handles **append-only streams**; it does not automatically support deleting historical elements or **sliding windows**. When a large value expires from a window, a previously skipped value may need to re-enter; a standard top-k heap no longer retains it. Top-k over a sliding window requires a different design (e.g., multisets/tree structures and expiration tracking).
 
-**Lưu ý đồng thời:** `PriorityQueue` không được thiết kế để nhiều luồng sửa đồng thời mà không có đồng bộ hóa. Nếu ứng dụng nhiều luồng cùng gọi `offer` hoặc `snapshotDescending`, phải bảo vệ trạng thái bằng lock hoặc xử lý các sự kiện trên một luồng sở hữu dữ liệu; không tự suy ra thread-safety từ việc dùng class Java chuẩn.
+**Concurrency note:** `PriorityQueue` is not designed for concurrent modification across threads without synchronization. If multiple threads call `offer` or `snapshotDescending`, guard the state with a lock or process events on a single owning thread; do not assume thread safety from using a standard Java class.
 
-## 8. Phân tích độ phức tạp và chi phí thực tế
+## 8. Complexity Analysis and Practical Cost
 
-Ký hiệu `n` là tổng phần tử đầu vào, `k` là giới hạn heap (`0<=k<=n` với mảng tĩnh).
+Let `n` be total input elements and `k` be the heap bound (`0<=k<=n` for static arrays).
 
-### 8.1. Chi phí duy trì heap
+### 8.1. Cost of Maintaining the Heap
 
-Heap chứa **không quá k** phần tử:
+The heap holds **at most k** elements:
 
-- `peek()` lấy gốc trong `O(1)`.
-- `offer()`/`poll()` có chặn xấu nhất `O(log(k+1))` cho kích thước heap không vượt k.
-- Mỗi phần tử mới được xem xét một lần; trong trường hợp cần thay thế, có tối đa một `poll` và một `offer`.
+- `peek()` reads the root in `O(1)`.
+- `offer()`/`poll()` have worst-case bound `O(log(k+1))` for heap size not exceeding k.
+- Each new element is examined once; when replacement is needed, there is at most one `poll` and one `offer`.
 
-Vì vậy chi phí duy trì top-k là **`O(n log(k+1))`** cho `k>=1`, với `k=1` trở thành `O(n)` vì log 2 là hằng số. Riêng trường hợp `k=0` được cài đặt trả ngay: thời gian `O(1)` sau khi kiểm tra tham số. Nếu có bước duyệt đầu vào để kiểm tra điều kiện khác, chi phí kiểm tra đó phải tính thêm.
+Thus maintaining top-k costs **`O(n log(k+1))`** for `k>=1`, which for `k=1` becomes `O(n)` since log 2 is constant. The `k=0` case returns immediately: `O(1)` time after parameter validation. If extra input validation passes exist, add their cost.
 
-Bộ nhớ làm việc là **`O(k)`** cho heap, không tính mảng nguồn. Với `PriorityQueue<Integer>`, ngoài `k` tham chiếu còn có thể có các đối tượng `Integer` do boxing; Big-O vẫn `O(k)` nhưng hệ số bộ nhớ/cấp phát đáng xem xét.
+Working memory is **`O(k)`** for the heap, excluding the source array. With `PriorityQueue<Integer>`, besides `k` references there are boxed `Integer` objects; Big-O remains `O(k)`, though memory/allocation constants are worth considering.
 
-### 8.2. Nếu cần danh sách top-k có thứ tự
+### 8.2. If an Ordered Top-k List Is Needed
 
-Tạo một bản sao heap rồi sắp `k` phần tử mất **`O(k log(k+1))` thời gian** và **`O(k)` bộ nhớ đầu ra**. Tổng:
+Copying the heap and sorting `k` elements takes **`O(k log(k+1))` time** and **`O(k)` output space**. Total:
 
 `O(n log(k+1) + k log(k+1))`.
 
-Với `k<=n`, chặn này thường viết gọn `O(n log(k+1))`; nhưng tách hai thành phần giúp hiểu chi phí khi liên tục xuất snapshot. Nếu **chỉ cần giá trị lớn thứ k**, không cần sắp đầu ra, cứ lấy `peek()` sau lượt cuối trong `O(1)`.
+When `k<=n`, this bound is commonly simplified to `O(n log(k+1))`; keeping the two terms separate clarifies cost when snapshots are taken repeatedly. If **only the k-th largest value** is needed, skip the output sort and read `peek()` after the final pass in `O(1)`.
 
-### 8.3. Những trường hợp biên
+### 8.3. Edge Cases
 
-| Trường hợp | Hành vi | Chi phí |
+| Case | Behavior | Cost |
 |---|---|---|
-| `k=0` | Trả rỗng/không giữ gì | `O(1)` nếu trả sớm |
-| `k=1` | Chỉ giữ max hoặc min đã thấy | `O(n)` thời gian, `O(1)` bộ nhớ |
-| `1<k<<n` | Heap nhỏ, nhiều phần tử bị bỏ qua | Chọn tốt cho dữ liệu rất lớn |
-| `k=n` | Giữ tất cả phần tử | Heap `O(n)` bộ nhớ; duy trì `O(n log n)` theo cách chèn từng phần tử |
-| `k>n` | API mảng ví dụ báo lỗi | Đề khác có thể quy định “lấy tối đa k” |
-| Nhiều khóa bằng nhau | Phải nêu rõ tính trùng và quy tắc hòa | Có thể chọn bản sao khác dù cùng giá trị |
+| `k=0` | Return empty / keep nothing | `O(1)` if early return |
+| `k=1` | Keep only max or min seen | `O(n)` time, `O(1)` space |
+| `1<k<<n` | Small heap, many elements skipped | Good choice for huge data |
+| `k=n` | Keep all elements | `O(n)` heap space; `O(n log n)` via element-by-element insertion |
+| `k>n` | Example array API errors | Other specs may define "up to k" |
+| Many equal keys | Must clarify duplicate counting and tie rules | Different copy of equal value may be kept |
 
-`PriorityQueue` có thể tự mở rộng vùng lưu trữ khi `offer`, nhưng số phần tử còn giữ được kiểm soát bởi k. Nếu một luồng tiếp tục chạy vô hạn, tổng thời gian tích lũy vẫn tăng theo số sự kiện, chỉ **bộ nhớ trạng thái** được giới hạn.
+`PriorityQueue` grows its backing array as items are `offer`ed, yet the retained count is bounded by k. If a stream runs indefinitely, cumulative time grows with events, while only **state memory** stays bounded.
 
-### 8.4. Nếu k rất nhỏ hoặc rất lớn
+### 8.4. When k Is Very Small or Very Large
 
-- `k=1`: chỉ cần một biến `best`, không nhất thiết tạo heap; mỗi phần tử so sánh với `best`.
-- `k` nhỏ hơn `n` nhiều bậc: heap giới hạn kích thước tránh sắp toàn bộ và có lợi cho streaming.
-- `k≈n`: bộ nhớ gần `O(n)`, thời gian `O(n log n)`; sắp xếp toàn bộ có thể đơn giản hơn hoặc có hằng số tốt hơn.
-- `k` rất lớn mà RAM không đủ: heap không tạo ra phép màu; `O(k)` vẫn có thể không phù hợp. Có thể dùng các thuật toán chọn trên dữ liệu ngoài RAM hoặc kỹ thuật nhiều lượt tùy điều kiện.
+- `k=1`: a single `best` variable suffices without creating a heap; compare each element against `best`.
+- `k` orders of magnitude smaller than `n`: a bounded heap avoids a full sort and benefits streaming.
+- `k≈n`: space nears `O(n)` and time `O(n log n)`; full sorting can be simpler or have better constants.
+- `k` too large for RAM: a heap works no magic; `O(k)` may still exceed RAM. Out-of-core selection or multi-pass techniques may be needed depending on constraints.
 
-## 9. So sánh heap top-k với sort và quickselect
+## 9. Comparing Top-k Heap with Sort and Quickselect
 
-| Phương pháp | Muốn lấy top-k | Thời gian điển hình | Bộ nhớ/phù hợp |
+| Method | How top-k is obtained | Typical time | Memory / suitability |
 |---|---|---|---|
-| **Sắp xếp toàn bộ** | Sắp cả `n`, lấy `k` đầu | `O(n log n)` với sort so sánh phù hợp | Dễ làm, có sẵn kết quả đã sắp |
-| **Heap giới hạn k** | Chỉ giữ k tốt nhất trong lúc duyệt | `O(n log(k+1))`, thêm sort k nếu cần | **`O(k)`**, hỗ trợ dữ liệu đến dần |
-| **Quickselect/partition** | Tìm ranh giới hạng k, tách nhóm | Kỳ vọng `O(n)` với pivot ngẫu nhiên/phân phối thích hợp; bản đơn giản có thể xấu nhất `O(n²)` | Thường làm trên mảng tại chỗ; không online theo cách heap |
-| **Xây heap trên toàn bộ n** | Trích k phần tử lớn nhất từ max-heap | Heapify `O(n)` + k lần lấy `O(k log n)` | Cần giữ/được phép sửa n phần tử |
-| **Đếm/phân phối khóa** | Trực tiếp đếm miền giá trị hạn chế | Phụ thuộc kích thước miền `K` | Có lợi khi miền khóa nhỏ và đã biết |
+| **Full sort** | Sort all `n`, take first/last `k` | `O(n log n)` with suitable comparison sort | Simple, sorted result already available |
+| **Bounded-k heap** | Keep k best while scanning | `O(n log(k+1))`, plus sort k if needed | **`O(k)`**, supports streaming |
+| **Quickselect / partition** | Find rank-k boundary, split groups | Expected `O(n)` with random pivot/suitable distribution; simple versions can be `O(n²)` worst-case | Typically in-place on array; not online like heap |
+| **Heapify all n** | Extract k largest from max-heap | Heapify `O(n)` + k extractions `O(k log n)` | Requires holding/mutating n elements |
+| **Counting / key distribution** | Count directly over small key domain | Depends on domain size `K` | Good when key domain is small and known |
 
-**Phân biệt thao tác:** quickselect thường chỉ bảo đảm **phân hoạch** sao cho nhóm top-k đã nằm phía phù hợp, **chưa nhất thiết có thứ tự bên trong nhóm**. Nếu cần xuất top-k theo thứ tự, còn phải sắp `k` phần tử được chọn, tốn thêm `O(k log k)` trong mô hình so sánh.
+**Distinguish operations:** quickselect usually only guarantees **partitioning** so the top-k group sits on the right side, **not yet ordered inside the group**. If ordered top-k output is required, sorting the `k` selected elements adds `O(k log k)` in the comparison model.
 
-Nếu chỉ muốn ngưỡng k-th và toàn bộ mảng đã nằm trong bộ nhớ, quickselect có thể hiệu quả hơn heap khi có điều kiện và chấp nhận mô hình chi phí của nó. Nếu luồng dữ liệu quá lớn để giữ hết, heap giới hạn k có ưu điểm cấu trúc rõ rệt: **xử lý một lần, O(k) bộ nhớ làm việc**.
+If only the k-th threshold is needed and the whole array is already in memory, quickselect can beat a heap when its assumptions and cost model are acceptable. If a data stream is too large to hold, a bounded-k heap has a clear structural advantage: **single-pass processing, O(k) working space**.
 
-**Không nhầm với k-way merge:** trộn `k` dãy đã sắp xếp cũng dùng heap kích thước k, nhưng mỗi phần tử heap là **đầu của một nguồn**, dùng để chọn phần tử nhỏ nhất tiếp theo **trên nhiều nguồn**; bài này dùng heap để **giữ k ứng viên tốt nhất** trong số các phần tử đã thấy. Cùng cấu trúc dữ liệu, bất biến và ý nghĩa của k khác nhau.
+**Do not confuse with k-way merge:** merging `k` sorted sequences also uses a size-k heap, where each heap entry is the **head of one source**, used to pick the next smallest across **multiple sources**; this lesson uses a heap to **retain the k best candidates** among elements seen so far. Same data structure, different invariants and meaning of k.
 
-## 10. Các biến thể và quy tắc đầu vào
+## 10. Variants and Input Rules
 
-### 10.1. “Top k phần tử” khác “top k giá trị phân biệt”
+### 10.1. "Top k Elements" vs. "Top k Distinct Values"
 
-Ví dụ dãy `[10,10,8,7]`:
+Example `[10,10,8,7]`:
 
 ```text
-Top 2 theo lần xuất hiện: [10,10]
-Top 2 phân biệt:           [10,8]
-Giá trị lớn thứ 2:         10
-Giá trị phân biệt lớn thứ 2: 8
+Top 2 by occurrence:   [10,10]
+Top 2 distinct:        [10,8]
+2nd largest value:     10
+2nd largest distinct:  8
 ```
 
-Muốn top-k **phân biệt**, phải tránh lưu hai bản sao cùng giá trị. Có thể kết hợp heap với tập chứa các giá trị đang được chọn; nếu muốn thống kê dữ liệu toàn phần hay biết tần suất, còn cần cấu trúc theo dõi riêng. Phải chứng minh lại bất biến theo **tập giá trị phân biệt**, không bê nguyên chứng minh về đa tập khi số lần xuất hiện không còn được tính.
+For **distinct** top-k, avoid storing two copies of the same value. You can pair a heap with a set of currently selected values; if full-data statistics or frequencies are needed, another tracking structure is required. Re-prove the invariant over the **set of distinct values**, rather than copying a multiset proof when multiplicities are no longer counted.
 
-Một `HashSet` ghi nhận **mọi giá trị từng gặp** có thể chiếm `O(u)` bộ nhớ với `u` là số giá trị phân biệt đầu vào, không còn là `O(k)` chỉ vì heap giới hạn k. Nếu dùng set chỉ đồng bộ với các giá trị **đang giữ** trong heap, phải cập nhật set chính xác khi `poll()` hoặc `offer()` và kiểm tra phần tử trùng trước khi thêm.
+A `HashSet` recording **every distinct value ever seen** can use `O(u)` space for `u` distinct input values, no longer `O(k)` just because the heap is bounded by k. If keeping a set synced only with values **currently in the heap**, update the set accurately on `poll()` and `offer()` and check duplicates before inserting.
 
-### 10.2. Top-k theo điểm tổng hợp
+### 10.2. Top-k by Composite Score
 
-Nếu “tốt hơn” được định nghĩa bằng nhiều trường như `(score DESC, timestamp ASC, id ASC)`, hãy viết **một comparator nhất quán** theo thứ tự ưu tiên đó. Heap cần comparator ngược, đưa ứng viên **kém nhất** lên gốc; khi xuất kết quả, đảo lại thứ tự.
+If "better" is defined across multiple fields such as `(score DESC, timestamp ASC, id ASC)`, write **one consistent comparator** matching that priority order. The heap needs the reverse comparator, putting the **worst** candidate at the root; when outputting, reverse the order.
 
-Nếu điểm là số thực, cần chỉ rõ cách xử lý `NaN`, `Infinity`, số âm 0 và dương 0; dùng comparator chuẩn như `Double.compare` với chính sách nghiệp vụ rõ ràng thay vì phép trừ dấu phẩy động rồi ép về `int`.
+For floating-point scores, specify handling of `NaN`, `Infinity`, negative zero, and positive zero; use a standard comparator like `Double.compare` with clear business policy instead of subtracting floats and casting to `int`.
 
-### 10.3. Top-k theo độ đo khoảng cách
+### 10.3. Top-k by Distance Metric
 
-Các bài “k điểm gần gốc tọa độ nhất” thường dùng **max-heap** giữ k khoảng cách nhỏ nhất, nhưng cần cẩn thận khi tính `x*x + y*y`: với `int`, bình phương có thể tràn. Nếu miền tọa độ phù hợp, ép sang `long` trước khi nhân (`(long)x*x`); nếu dữ liệu lớn đến mức vượt `long`, dùng so sánh/kiểu số thích hợp khác. Thường không cần tính căn bậc hai vì so sánh bình phương khoảng cách bảo toàn thứ tự các khoảng cách không âm.
+"k closest points to the origin" problems typically use a **max-heap** holding the k smallest distances, but be careful computing `x*x + y*y`: in `int`, squaring can overflow. If coordinates fit, cast to `long` before multiplying (`(long)x*x`); if values exceed `long`, use appropriate numeric types/comparisons. Square roots are usually unnecessary because comparing squared distances preserves non-negative distance order.
 
-### 10.4. Top-k theo tần suất
+### 10.4. Top-k by Frequency
 
-Muốn “k giá trị xuất hiện thường xuyên nhất”, cần **đếm tần suất trước** bằng `Map<Value,Integer>` rồi chọn k cặp `(value,count)` có count cao nhất bằng min-heap. Bộ nhớ toàn thuật toán có thể là `O(u+k)` với `u` giá trị phân biệt, không phải `O(k)` nếu map đếm phải giữ hết u tần suất. Bài toán heavy hitters trên luồng rất lớn có thuật toán xấp xỉ và giới hạn khác; không được gọi kết quả xấp xỉ là top-k chính xác nếu không có bảo đảm.
+For "k most frequent values," **count frequencies first** using `Map<Value,Integer>` and then select the k `(value,count)` pairs with highest counts using a min-heap. Total algorithm space can be `O(u+k)` for `u` distinct values, not `O(k)` if the counting map stores all `u` frequencies. Heavy hitters on massive streams use different approximate algorithms and bounds; do not label approximate output exact top-k without guarantees.
 
-### 10.5. Top-k theo thời gian/cửa sổ trượt
+### 10.5. Top-k over Time / Sliding Window
 
-Nếu bài toán nói “top-k trong **10 phút gần nhất**” hoặc “top-k của **w phần tử mới nhất**”, trạng thái phải biết phần tử nào hết hạn. Heap giới hạn k chỉ giữ những phần tử tốt nhất **từ đầu luồng** nên không đủ nếu phần tử lớn nhất hết hạn và phần tử từng bị bỏ qua trở nên quan trọng. Cần bổ sung cấu trúc cho tất cả phần tử đang còn trong cửa sổ, cơ chế xóa/lazy deletion, hoặc cấu trúc cân bằng quản lý hai nhóm. Khi ấy bộ nhớ có thể phụ thuộc `w`, không chỉ k.
+If a problem says "top-k in the **last 10 minutes**" or "top-k of the **latest w elements**," state must track expirations. A bounded-k heap keeping only the best elements **from the start of the stream** is insufficient if the largest element expires and a previously discarded element becomes relevant. You need a structure tracking all active window elements, deletion/lazy deletion, or balanced structures managing two groups. Space can then depend on `w`, not just k.
 
-## 11. Các lỗi thường gặp khi cài bằng `PriorityQueue`
+## 11. Common Mistakes When Using `PriorityQueue`
 
-### Lỗi 1: Dùng max-heap để giữ top-k lớn nhất
+### Mistake 1: Using a max-heap to keep top-k largest
 
-Một max-heap giữ k phần tử có gốc **lớn nhất**. Nếu loại gốc khi quá k, ta đang loại phần tử tốt nhất, khiến tập kết quả sai. **Top-k lớn nhất cần min-heap** để loại phần tử **nhỏ nhất** trong nhóm.
+A max-heap of k elements keeps the **largest** at the root. Evicting the root when exceeding k removes the best element, producing the wrong set. **Top-k largest needs a min-heap** to evict the **smallest** in the group.
 
-### Lỗi 2: Không giới hạn kích thước
+### Mistake 2: Not bounding the size
 
-Nếu chỉ `offer` tất cả n phần tử rồi `poll` k phần tử, heap có kích thước `O(n)` và không còn lợi thế bộ nhớ `O(k)`. Có thể đúng kết quả trong vài biến thể, nhưng **không** đáp ứng yêu cầu heap kích thước giới hạn.
+If you `offer` all n elements and then `poll` k elements, the heap grows to `O(n)` and loses the `O(k)` space advantage. This may yield the right answer in some variants, yet **fails** the bounded-heap requirement.
 
-### Lỗi 3: Tưởng `PriorityQueue` được sắp hoàn toàn
+### Mistake 3: Assuming `PriorityQueue` is completely sorted
 
-Heap chỉ bảo đảm phần tử ưu tiên nhất ở `peek()`/`poll()`. Iterator, `toArray()` và `new ArrayList<>(heap)` **không có thứ tự sắp xếp bảo đảm**. Muốn list giảm/tăng, gọi `sort` trên bản sao hoặc liên tục `poll` theo thứ tự thích hợp.
+A heap only guarantees the highest-priority element at `peek()`/`poll()`. Iterators, `toArray()`, and `new ArrayList<>(heap)` have **no guaranteed sorted order**. For a descending/ascending list, sort a copy or `poll` repeatedly in the appropriate order.
 
-### Lỗi 4: Thiếu chính sách xử lý hòa ngưỡng
+### Mistake 4: Missing a tie-breaking policy at the threshold
 
-Với giá trị số giống nhau, chọn bất kỳ bản sao nào cho cùng multiset giá trị. Với bản ghi, chọn sai danh tính ở biên k làm kết quả khác nhau qua lần chạy. Dùng khóa phụ như `arrival` hoặc ID duy nhất để có comparator xác định.
+With plain numbers, keeping any copy yields the same value multiset. With records, picking different identities at the k boundary makes results vary across runs. Use secondary keys like `arrival` or unique ID for a deterministic comparator.
 
-### Lỗi 5: Không kiểm tra `k=0`
+### Mistake 5: Not checking `k=0`
 
-Nếu heap rỗng, `peek()` trả `null` và phép unboxing so sánh với `int` có thể ném `NullPointerException`. Hãy trả rỗng sớm hoặc kiểm tra `k>0` trước khi đọc gốc.
+If the heap is empty, `peek()` returns `null`, and unboxing to compare with `int` throws `NullPointerException`. Return empty early or guard with `k>0` before reading the root.
 
-### Lỗi 6: Không định nghĩa `k>n` hoặc `k<0`
+### Mistake 6: Not defining `k>n` or `k<0`
 
-API có thể từ chối, lấy tối đa số phần tử hiện có, hoặc chờ đến khi luồng đủ k; mỗi cách hợp lệ cho một bài toán khác nhau. Nhưng phải **đặt hợp đồng rõ ràng**, không tự chọn rồi quên báo.
+An API may throw, take at most available elements, or wait until the stream reaches k; each can be valid for different problems. Make the **contract explicit** rather than guessing silently.
 
-### Lỗi 7: So sánh bằng phép trừ
+### Mistake 7: Comparing via subtraction
 
-Không viết `return a.score()-b.score()` để so sánh mọi số nguyên `int`, vì có thể tràn và vi phạm tính bắc cầu. Dùng `Integer.compare`, `Comparator.comparingInt` hoặc `Comparator.reverseOrder()`.
+Do not write `return a.score()-b.score()` to compare arbitrary `int` values, as overflow can break transitivity. Use `Integer.compare`, `Comparator.comparingInt`, or `Comparator.reverseOrder()`.
 
-### Lỗi 8: Nhầm thứ tự xuất với thứ tự ưu tiên nội bộ
+### Mistake 8: Confusing output order with internal priority order
 
-Min-heap top-k lớn nhất có gốc là **phần tử lớn thứ k**, không phải lớn thứ nhất. Nếu muốn in top-k giảm dần, sắp bản sao trước; nếu cứ `poll` min-heap sẽ nhận giá trị từ nhỏ đến lớn trong nhóm được chọn.
+A top-k largest min-heap has the **k-th largest** element at its root, not the 1st largest. To print top-k descending, sort a copy first; repeatedly `poll`ing a min-heap yields elements from smallest to largest within the selected group.
 
-### Lỗi 9: Phân tích nhầm bộ nhớ vì đã sắp output
+### Mistake 9: Misstating space because of output sorting
 
-Trạng thái heap giữ `O(k)` phần tử, nhưng `snapshot` thêm mảng/lists `O(k)` và phép sắp `O(k log k)`. Nếu lưu toàn bộ các snapshot theo thời gian, tổng bộ nhớ có thể tăng vượt xa `O(k)`.
+Heap state holds `O(k)` elements, while `snapshot` allocates an `O(k)` list and sorts in `O(k log k)`. Saving all snapshots over time can grow total memory well past `O(k)`.
 
-### Lỗi 10: Coi heap giới hạn là cấu trúc xóa tùy ý
+### Mistake 10: Treating a bounded heap as an arbitrary-deletion structure
 
-`PriorityQueue.remove(Object)` không phải phép xóa một phần tử bất kỳ với cùng độ phức tạp như `poll()`; trong Java việc tìm phần tử cần xóa có thể tốn tuyến tính theo kích thước heap. Với cửa sổ trượt hoặc phần tử thay đổi điểm, cần cấu trúc/index hoặc lazy deletion phù hợp.
+`PriorityQueue.remove(Object)` does not remove an arbitrary element in the same complexity as `poll()`; in Java finding the element to remove can take linear time in heap size. For sliding windows or mutable scores, use proper indexing or lazy deletion.
 
-### Lỗi 11: Dùng comparator thay đổi theo thời gian
+### Mistake 11: Using a comparator whose keys mutate over time
 
-Heap phụ thuộc một thứ tự nhất quán. Nếu đối tượng bên trong heap bị sửa trường `score` sau khi chèn, quan hệ heap có thể không còn đúng vì `PriorityQueue` không tự tái sắp. Cần xóa/cập nhật/chèn lại đúng cách, hoặc lưu bản ghi/khóa bất biến.
+A heap relies on consistent ordering. If an object's `score` mutates after insertion, the heap invariant can break because `PriorityQueue` does not re-heapify automatically. Remove, update, and re-insert properly, or store immutable records/keys.
 
-### Lỗi 12: Không phân biệt bài toán chính xác với xấp xỉ
+### Mistake 12: Confusing exact and approximate problems
 
-“Top-k” thông thường nghĩa là chính xác theo toàn bộ đầu vào. Nếu dùng thuật toán phác họa/ước lượng trên luồng (như heavy hitters), phải công bố sai số và điều kiện bảo đảm. Không được lấy kết quả xấp xỉ rồi gắn nhãn chính xác mà không chứng minh.
+"Top-k" ordinarily means exact over the entire input. If using streaming sketches/estimates (such as heavy hitters), state error bounds and guarantees explicitly. Do not label approximate results as exact without proof.
 
-## 12. Kiểm thử có chủ đích
+## 12. Purposeful Testing
 
-| Dãy | k | Top-k lớn nhất đã sắp | Mục đích |
+| Sequence | k | Sorted top-k largest | Purpose |
 |---|---:|---|---|
-| `[7,2,9,4,9,1,6]` | 3 | `[9,9,7]` | Giữ trùng; ngưỡng lớn thứ k là 7 |
-| `[5]` | 1 | `[5]` | Một phần tử |
-| `[5]` | 0 | `[]` | Không được gọi `peek()` trên heap rỗng |
-| `[-9,-1,-5]` | 2 | `[-1,-5]` | Toàn số âm |
-| `[3,3,3,3]` | 2 | `[3,3]` | Toàn bằng nhau |
-| `[1,2,3,4]` | 4 | `[4,3,2,1]` | `k=n`, không mất phần tử |
-| `[]` | 0 | `[]` | Đầu vào rỗng |
-| `[1,2]` | 3 | Báo lỗi theo API tĩnh | `k>n` không hợp lệ |
+| `[7,2,9,4,9,1,6]` | 3 | `[9,9,7]` | Keep duplicates; k-th largest threshold is 7 |
+| `[5]` | 1 | `[5]` | Single element |
+| `[5]` | 0 | `[]` | Must not call `peek()` on empty heap |
+| `[-9,-1,-5]` | 2 | `[-1,-5]` | All negative numbers |
+| `[3,3,3,3]` | 2 | `[3,3]` | All equal |
+| `[1,2,3,4]` | 4 | `[4,3,2,1]` | `k=n`, no dropped elements |
+| `[]` | 0 | `[]` | Empty input |
+| `[1,2]` | 3 | Error per static API | Invalid `k>n` |
 
-Với **top-k nhỏ nhất**, có thể đối chiếu cách làm với phép sắp tăng toàn bộ đầu vào rồi lấy `k` giá trị đầu. Với **top-k lớn nhất**, so sánh với phép sắp giảm toàn bộ rồi lấy k phần tử đầu. Đây là một **oracle kiểm thử** tốt cho đầu vào nhỏ và dữ liệu ngẫu nhiên, dù không phải cách chọn tối ưu cho bài toán lớn.
+For **top-k smallest**, cross-check against sorting the whole input ascending and taking the first `k` values. For **top-k largest**, compare against sorting descending and taking the first k elements. This is a solid **test oracle** for small and random inputs, even though not optimal for large inputs.
 
-Cần kiểm tra thêm:
+Also check:
 
-- Dữ liệu có nhiều giá trị bằng ngưỡng.
-- Kích thước `k=1`, `k=n`, `k=0` và dữ liệu trống.
-- Các giá trị `Integer.MIN_VALUE` và `Integer.MAX_VALUE` nếu comparator dùng số nguyên.
-- Các bản ghi hòa điểm nhưng khác thứ tự đến, kiểm tra đúng **danh tính được giữ**.
-- Đảm bảo heap chưa bao giờ có hơn k phần tử.
-- Đối chiếu kết quả **đa tập**: tần suất của mỗi giá trị trong top-k phải đúng với việc sắp và lấy k phần tử.
+- Data with many values equal to the threshold.
+- Sizes `k=1`, `k=n`, `k=0`, and empty input.
+- `Integer.MIN_VALUE` and `Integer.MAX_VALUE` when comparators use integers.
+- Records tied on score with different arrival orders, verifying the right **identities are retained**.
+- Ensuring the heap never holds more than k elements.
+- Comparing **multiset** results: frequencies of each value in top-k must match sorting and taking k elements.
 
-## 13. Bài tập luyện tập có đáp án
+## 13. Practice Exercises with Answers
 
-### Bài 1 — Theo dõi min-heap
+### Exercise 1 — Tracing a Min-Heap
 
-Cho `a=[10,3,8,12,1,9,6]`, `k=3`. Sau mỗi phần tử, viết nhóm top-3 đang giữ và ngưỡng.
+Given `a=[10,3,8,12,1,9,6]`, `k=3`. After each element, write the top-3 group kept and the threshold.
 
-**Đáp án minh họa (nhóm được viết tăng dần):**
+**Sample answer (group written ascending):**
 
 ```text
-10  -> [10]       ngưỡng 10
-3   -> [3,10]     ngưỡng 3
-8   -> [3,8,10]   ngưỡng 3
-12  -> [8,10,12]  ngưỡng 8
-1   -> [8,10,12]  ngưỡng 8
-9   -> [9,10,12]  ngưỡng 9
-6   -> [9,10,12]  ngưỡng 9
+10  -> [10]       threshold 10
+3   -> [3,10]     threshold 3
+8   -> [3,8,10]   threshold 3
+12  -> [8,10,12]  threshold 8
+1   -> [8,10,12]  threshold 8
+9   -> [9,10,12]  threshold 9
+6   -> [9,10,12]  threshold 9
 ```
 
-Top-3 cuối cùng nếu xuất giảm dần là `[12,10,9]`.
+Final top-3 in descending order is `[12,10,9]`.
 
-### Bài 2 — Chọn đúng loại heap
+### Exercise 2 — Choosing the Right Heap Type
 
-Muốn giữ 5 **giá trị nhỏ nhất** của một luồng dài hàng triệu số, heap nào đặt phần tử cần loại nhanh nhất tại gốc?
+To retain the 5 **smallest values** of a stream millions of numbers long, which heap puts the fastest-to-evict element at the root?
 
-**Đáp án:** **max-heap** kích thước 5. Gốc là giá trị **lớn nhất trong 5 giá trị nhỏ nhất đang giữ**; chỉ thay nếu giá trị mới nhỏ hơn gốc.
+**Answer:** a size-5 **max-heap**. The root is the **largest among the 5 smallest kept values**; replace only if a new value is smaller than the root.
 
-### Bài 3 — Giá trị thứ k và trùng
+### Exercise 3 — k-th Value and Duplicates
 
-Dãy `[8,8,8,5,3]`, `k=3`. Giá trị lớn thứ 3 là bao nhiêu? Ba giá trị phân biệt lớn nhất là gì?
+Sequence `[8,8,8,5,3]`, `k=3`. What is the 3rd largest value? What are the 3 largest distinct values?
 
-**Đáp án:** lớn thứ 3 theo lần xuất hiện là `8`; ba giá trị **phân biệt** lớn nhất là `[8,5,3]`. Hai yêu cầu không thể dùng chung một đặc tả không đổi.
+**Answer:** 3rd largest by occurrence is `8`; the 3 largest **distinct** values are `[8,5,3]`. The two requirements cannot share an unchanged specification.
 
-### Bài 4 — Quy tắc hòa bản ghi
+### Exercise 4 — Record Tie-Breaking Rule
 
-Ba bản ghi có cùng điểm `90`: `(A,arrival=1)`, `(B,arrival=2)`, `(C,arrival=3)`. Nếu `k=2` và khi hòa ưu tiên đến sớm, chọn ai?
+Three records share score `90`: `(A,arrival=1)`, `(B,arrival=2)`, `(C,arrival=3)`. If `k=2` and ties favor earlier arrivals, who is selected?
 
-**Đáp án:** A và B. Comparator của heap đưa **B hoặc C, tùy nhóm đã giữ** lên gốc theo `arrival` lớn hơn; khi C đến, C kém hơn B nên không thay được. Sau khi sắp kết quả, thứ tự A rồi B.
+**Answer:** A and B. The heap comparator puts **B or C (depending on the kept pair)** at the root by larger `arrival`; when C arrives, C is worse than B so it cannot replace it. After sorting output, order is A then B.
 
-### Bài 5 — Phân tích tài nguyên
+### Exercise 5 — Resource Analysis
 
-Cho `n=10^7`, `k=20`, chỉ cần 20 giá trị lớn nhất trên một luồng.
+Given `n=10^7`, `k=20`, needing only the 20 largest values on a stream.
 
-**Đáp án:** min-heap giữ tối đa 20 giá trị, xử lý `O(n log(21))` theo mô hình heap và bộ nhớ trạng thái `O(20)`, thay vì giữ cả `10^7` giá trị trong RAM chỉ để sắp. Nếu phải xuất top-20 giảm dần, sắp thêm 20 giá trị, chi phí rất nhỏ so với đọc toàn luồng.
+**Answer:** a min-heap holding at most 20 values processes in `O(n log(21))` heap operations and `O(20)` state space, instead of holding all `10^7` values in RAM just to sort. If descending top-20 output is required, sorting 20 values is negligible compared to reading the stream.
 
-### Bài 6 — Cửa sổ trượt
+### Exercise 6 — Sliding Window
 
-Cho top-2 của các giá trị trong **ba phần tử mới nhất**. Vì sao heap top-k chỉ thêm như các ví dụ trên là chưa đủ?
+Find the top-2 values among the **latest three elements**. Why is an append-only top-k heap as shown above insufficient?
 
-**Đáp án:** khi giá trị lớn bị loại khỏi cửa sổ, các giá trị đã bỏ qua trong quá khứ nhưng **vẫn còn nằm trong cửa sổ** có thể phải vào top-2. Heap chỉ lưu hai giá trị tốt nhất toàn lịch sử, không giữ đầy đủ ứng viên của cửa sổ để khôi phục.
+**Answer:** when a large value expires from the window, previously skipped values **still inside the window** may need to enter the top-2. The heap only saves the two best values of all history, not enough window candidates to recover.
 
-### Bài 7 — So sánh quickselect và heap
+### Exercise 7 — Comparing Quickselect and Heap
 
-Có mảng lớn đã nằm hoàn toàn trong RAM, cần ngưỡng phần tử lớn thứ k **một lần**, không cần lưu danh sách top-k để truy vấn liên tục. Vì sao quickselect đáng cân nhắc?
+A large array already fits entirely in RAM, and we need the k-th largest threshold **once**, without keeping a top-k list for ongoing queries. Why is quickselect worth considering?
 
-**Đáp án:** quickselect có thời gian kỳ vọng `O(n)` khi pivot chọn phù hợp và có thể phân hoạch ngay trong mảng; heap top-k tốn `O(n log(k+1))` và giữ `O(k)` phần tử. Đổi lại quickselect không trực tiếp là thuật toán **streaming**, có thể sửa mảng và bản triển khai đơn giản có trường hợp xấu `O(n²)`.
+**Answer:** quickselect has expected `O(n)` time with proper pivot selection and can partition in-place in the array; top-k heap takes `O(n log(k+1))` and holds `O(k)` elements. In return, quickselect is not directly a **streaming** algorithm, may mutate the array, and a naive implementation has an `O(n²)` worst case.
 
-## 14. Checklist triển khai theo đề bài
+## 14. Implementation Checklist
 
-Trước khi viết code top-k, hãy xác định:
+Before writing top-k code, determine:
 
-1. **“Tốt nhất” nghĩa là gì?** Lớn nhất, nhỏ nhất, điểm nhiều trường hay khoảng cách?
-2. **Trùng lặp có được tính không?** K giá trị theo lần xuất hiện hay k giá trị phân biệt?
-3. **Hòa ở ranh giới k xử lý ra sao?** Chọn bất kỳ bản ghi, ưu tiên đến sớm, ID nhỏ hơn, hay trả tất cả các bản ghi bằng ngưỡng?
-4. **Kết quả cần thứ tự không?** Chỉ cần k-th hay cần danh sách đã sắp? Một heap không tự cho thứ tự lặp.
-5. **Dữ liệu nằm ở đâu?** Mảng tĩnh, luồng chỉ đọc một lần, hay cửa sổ trượt có xóa phần tử?
-6. **K có hợp lệ không?** Xử lý `k=0`, `k=1`, `k=n`, `k>n`, `n=0` theo hợp đồng.
-7. **Chọn heap nào?** Top-k lớn nhất → min-heap; top-k nhỏ nhất → max-heap.
-8. **Comparator có an toàn không?** Không dùng phép trừ số nguyên dễ tràn; phải có thứ tự nhất quán, khóa trong heap không bị sửa ngầm.
-9. **Giới hạn bộ nhớ và thời gian?** Chọn heap `O(k)` để tránh giữ toàn bộ luồng; thêm chi phí sắp output nếu có.
-10. **Đã chứng minh bất biến chưa?** Sau mỗi prefix, heap chứa đúng `min(k,t)` phần tử tốt nhất đã thấy; gốc là phần tử kém nhất trong nhóm; chỉ thay khi ứng viên mới tốt hơn.
+1. **What does "best" mean?** Largest, smallest, multi-field score, or distance?
+2. **Are duplicates counted?** k values by occurrence or k distinct values?
+3. **How are ties at the k boundary handled?** Any record, earlier arrival, smaller ID, or all records at the threshold?
+4. **Does the output need to be ordered?** Only k-th or a sorted list? A heap does not yield sorted iteration by itself.
+5. **Where does the data live?** Static array, single-pass stream, or sliding window with deletions?
+6. **Is k valid?** Handle `k=0`, `k=1`, `k=n`, `k>n`, `n=0` per contract.
+7. **Which heap?** Top-k largest → min-heap; top-k smallest → max-heap.
+8. **Is the comparator safe?** Avoid overflowing integer subtraction; enforce consistent ordering, with keys inside the heap never silently mutated.
+9. **Memory and time bounds?** Use an `O(k)` heap to avoid storing the full stream; add output sorting cost if applicable.
+10. **Is the invariant proven?** After each prefix, the heap holds the exact `min(k,t)` best elements seen so far; the root is the worst in the group; replace only when a new candidate is better.
 
-**Ghi nhớ:** một **heap kích thước giới hạn** không sắp xếp mọi phần tử. Nó giữ **chính xác k ứng viên tốt nhất đã thấy**, đưa **ứng viên kém nhất trong nhóm** lên gốc để loại bỏ nhanh khi gặp phần tử tốt hơn. Cách này đặc biệt hữu ích với **k nhỏ, n lớn hoặc dữ liệu đến dần**. Muốn áp dụng đúng phải xác định rõ **thứ tự, giá trị trùng, cách hòa ở ranh giới k** và phân biệt công việc **chọn** với công việc **sắp kết quả**.
+**Takeaway:** a **bounded-size heap** does not sort every element. It retains **the exact k best candidates seen so far**, placing the **worst candidate in the group** at the root for fast eviction whenever a better element arrives. This is especially effective when **k is small, n is large, or data arrives incrementally**. Applying it properly requires specifying **order, duplicates, tie-breaking at the k boundary**, and separating **selection** work from **output sorting** work.

@@ -1,517 +1,517 @@
-# Thử nghiệm thay đổi ở phạm vi nhỏ với tiêu chí đánh giá
+# Piloting Changes at Small Scale with Evaluation Criteria
 
-Thay đổi phần mềm luôn có mức độ bất định. Một tính năng mới, cách tính toán được điều chỉnh, phiên bản thư viện, cấu hình hạ tầng hoặc quy trình vận hành có thể hoạt động tốt trong môi trường kiểm thử nhưng tạo ra tác động khác khi gặp dữ liệu và hành vi người dùng thực tế. Triển khai thay đổi cho toàn bộ người dùng cùng lúc làm tăng phạm vi ảnh hưởng nếu giả định ban đầu sai.
+Software changes always carry uncertainty. A new feature, adjusted calculation logic, library version, infrastructure configuration, or operational process may work well in test environments yet produce different effects when encountering real user data and behavior. Rolling out a change to all users at once increases the blast radius if initial assumptions are wrong.
 
-Thử nghiệm thay đổi ở phạm vi nhỏ giúp nhóm thu thập bằng chứng trong điều kiện thực tế với mức phơi lộ được giới hạn. Nhóm chọn một nhóm người dùng, một khu vực, một phần lưu lượng hoặc một tập dữ liệu; xác định trước điều cần kiểm chứng; đo kết quả và tín hiệu an toàn; sau đó quyết định tiếp tục, điều chỉnh, mở rộng hay rollback.
+Piloting changes at small scale helps teams gather real-world evidence with limited exposure. The team selects a user group, region, traffic slice, or dataset; defines upfront what needs verification; measures outcomes and safety signals; and then decides to continue, adjust, expand, or roll back.
 
-Đây không phải cách bỏ qua kiểm thử trước phát hành. Thử nghiệm giới hạn là một lớp kiểm soát bổ sung sau khi các điều kiện tối thiểu đã đạt. Nó cần mục tiêu, phạm vi, quyền quyết định, giám sát và phương án dừng rõ ràng.
+This is not a way to skip pre-release testing. Limited piloting is an additional control layer after minimum criteria are met. It requires clear objectives, scope, decision authority, monitoring, and a stop plan.
 
-## 1. Khi nào nên thử nghiệm thay đổi ở phạm vi nhỏ?
+## 1. When should changes be piloted at small scale?
 
-Thử nghiệm giới hạn phù hợp khi thay đổi có thể được bật hoặc triển khai theo phần, và nhóm cần xác minh giả thuyết trong điều kiện sử dụng thật trước khi mở rộng.
+Limited piloting is appropriate when a change can be toggled or deployed incrementally, and the team needs to verify hypotheses under real usage conditions before expanding.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- Ra mắt một tính năng mới cho một nhóm người dùng đại diện.
-- Thay đổi giao diện hoặc luồng thao tác có thể ảnh hưởng tỷ lệ hoàn thành.
-- Thay đổi thuật toán xếp hạng, tìm kiếm, đề xuất hoặc phân bổ.
-- Điều chỉnh cách tính phí, giới hạn, ưu đãi hoặc quy tắc nghiệp vụ.
-- Nâng cấp dịch vụ, database, thư viện hoặc phiên bản API.
-- Thay đổi cấu hình hiệu năng, cache, queue, autoscaling hoặc retry.
-- Chuyển đổi dữ liệu hoặc chuyển lưu lượng sang một kiến trúc mới.
-- Thay đổi quy trình vận hành có thể ảnh hưởng thời gian xử lý hoặc tỷ lệ lỗi.
+- Launching a new feature to a representative user group.
+- UI or workflow changes that may affect completion rates.
+- Changes to ranking, search, recommendation, or allocation algorithms.
+- Adjusting pricing, limits, promotions, or business rules.
+- Upgrading a service, database, library, or API version.
+- Changing performance, cache, queue, autoscaling, or retry configurations.
+- Migrating data or shifting traffic to a new architecture.
+- Operational process changes that may impact handling time or error rates.
 
-Không phải thay đổi nào cũng cần pilot. Một sửa lỗi nhỏ, có phạm vi cô lập và đã được kiểm tra đầy đủ có thể đi theo quy trình phát hành thông thường. Ngược lại, thay đổi có tác động lớn, khó đảo ngược, liên quan dữ liệu nhạy cảm hoặc nghĩa vụ bắt buộc có thể cần đánh giá chuyên môn và phê duyệt riêng trước khi thử nghiệm.
+Not every change needs a pilot. A small, isolated bug fix that is thoroughly tested can follow the normal release process. Conversely, changes with high impact, low reversibility, sensitive data, or mandatory obligations may require expert assessment and separate approvals before piloting.
 
-### 1.1. Những điều kiện cần có
+### 1.1. Prerequisites
 
-Trước khi thử nghiệm, cần xác định:
+Before piloting, confirm:
 
-- Có thể giới hạn ai hoặc phần nào chịu tác động.
-- Có cách bật/tắt, định tuyến hoặc rollback đã được kiểm tra.
-- Có chỉ số đủ tin cậy để quan sát cả kết quả mong muốn và tác dụng phụ.
-- Có nhóm chịu trách nhiệm theo dõi trong suốt thời gian thử nghiệm.
-- Có tiêu chí tiếp tục, dừng và mở rộng được thống nhất trước.
-- Dữ liệu và người tham gia được xử lý theo chính sách bảo mật, quyền riêng tư và thông báo áp dụng.
+- Impact can be bounded to specific users or components.
+- Tested toggle, routing, or rollback mechanisms exist.
+- Reliable metrics exist to observe both intended results and side effects.
+- A team is responsible for monitoring throughout the pilot.
+- Continue, stop, and expansion criteria are agreed upon beforehand.
+- Data and participants are handled per applicable security, privacy, and notification policies.
 
-Nếu không thể cô lập tác động, không thể quan sát kết quả hoặc không có phương án xử lý khi thất bại, thử nghiệm ở phạm vi nhỏ có thể tạo cảm giác an toàn giả. Khi đó cần giảm phạm vi hơn nữa, bổ sung kiểm soát hoặc chọn phương án khác.
+If impact cannot be isolated, results cannot be observed, or there is no failure handling plan, small-scale piloting can create false security. Narrow the scope further, add controls, or choose another approach.
 
-## 2. Phân biệt pilot, canary, phased rollout và A/B test
+## 2. Distinguishing pilot, canary, phased rollout, and A/B test
 
-Các thuật ngữ thường được dùng gần nhau nhưng mục đích có khác biệt:
+These terms are often used closely together, yet their purposes differ:
 
-| Hình thức | Mục tiêu chính | Cách giới hạn | Câu hỏi điển hình |
+| Approach | Primary Objective | Limiting Mechanism | Typical Question |
 | --- | --- | --- | --- |
-| Pilot (thử nghiệm thí điểm) | Đánh giá tính phù hợp và khả năng vận hành trong bối cảnh thực | Một nhóm, đơn vị, khu vực hoặc quy trình được chọn | Nhóm người dùng này có thể sử dụng giải pháp và quy trình mới không? |
-| Canary release | Phát hiện vấn đề kỹ thuật khi đưa phiên bản mới vào lưu lượng thực | Một phần nhỏ lưu lượng hoặc instance nhận phiên bản mới | Phiên bản mới có lỗi, latency hoặc tài nguyên bất thường không? |
-| Phased rollout | Mở rộng dần sau mỗi lần đánh giá | Tăng dần nhóm người dùng, khu vực hoặc tỷ lệ lưu lượng | Có đủ bằng chứng để mở rộng phạm vi tiếp theo không? |
-| A/B test | So sánh tác động của hai hoặc nhiều biến thể lên một kết quả | Chia người tham gia thành các nhóm theo quy tắc xác định | Biến thể nào tạo kết quả tốt hơn theo tiêu chí đã định? |
-| Shadow traffic | Kiểm tra hệ thống mới bằng bản sao lưu lượng mà không dùng kết quả để phục vụ người dùng | Gửi bản sao yêu cầu tới hệ thống mới, chặn tác động ghi | Hệ thống mới xử lý dữ liệu thực ra sao khi chưa điều khiển kết quả người dùng? |
+| Pilot | Evaluate suitability and operability in a real-world context | A selected group, unit, region, or process | Can this user group operate the new solution and workflow? |
+| Canary release | Detect technical issues when exposing a new version to live traffic | A small share of traffic or instances receiving the new version | Does the new version show errors, latency, or abnormal resource usage? |
+| Phased rollout | Expand gradually after each evaluation | Incrementally increasing user groups, regions, or traffic share | Is there enough evidence to expand to the next scope? |
+| A/B test | Compare impact of two or more variants on an outcome | Splitting participants into groups by defined rules | Which variant yields better results against defined criteria? |
+| Shadow traffic | Test the new system using copied traffic without serving responses to users | Mirroring requests to the new system while blocking write side effects | How does the new system handle real data before affecting user outcomes? |
 
-Những hình thức này có thể kết hợp. Ví dụ, một pilot có thể được triển khai bằng feature flag và mở rộng theo từng đợt. A/B test có thể nằm trong một đợt rollout giới hạn. Tuy nhiên, nhóm cần nêu rõ mục tiêu của từng hoạt động để không nhầm việc kiểm tra độ ổn định kỹ thuật với việc đo tác động sản phẩm.
+These approaches can be combined. For instance, a pilot can be deployed via feature flags and expanded in phases. An A/B test can run inside a limited rollout. However, teams must state the objective of each activity clearly so technical stability checks are not confused with product impact measurement.
 
-## 3. Bắt đầu bằng giả thuyết có thể kiểm chứng
+## 3. Starting with a testable hypothesis
 
-Không nên bắt đầu bằng câu “hãy bật tính năng cho 5% người dùng rồi xem thế nào”. Trước tiên hãy nêu điều nhóm tin là đúng và bằng chứng nào có thể xác nhận hoặc bác bỏ niềm tin đó.
+Do not start with "let's turn the feature on for 5% of users and see what happens." First state what the team believes is true and what evidence can confirm or refute that belief.
 
-Một giả thuyết thử nghiệm nên có:
+A pilot hypothesis should include:
 
-1. **Thay đổi:** điều gì sẽ khác so với trạng thái hiện tại?
-2. **Đối tượng:** ai hoặc phần nào sẽ tiếp xúc với thay đổi?
-3. **Kết quả kỳ vọng:** hành vi hoặc chỉ số nào cần cải thiện?
-4. **Cơ chế:** vì sao thay đổi được kỳ vọng tạo ra kết quả?
-5. **Chỉ số đánh giá:** đo bằng dữ liệu nào và trong cửa sổ nào?
-6. **Chỉ số bảo vệ:** điều gì không được suy giảm vượt giới hạn?
-7. **Điều kiện bác bỏ:** dấu hiệu nào cho thấy giả thuyết không đúng hoặc rủi ro quá cao?
+1. **Change:** what will differ from the current state?
+2. **Target group:** who or what will be exposed to the change?
+3. **Expected outcome:** which behavior or metric should improve?
+4. **Mechanism:** why is the change expected to produce that result?
+5. **Evaluation metrics:** measured with what data and over what window?
+6. **Guardrail metrics:** what must not degrade beyond limits?
+7. **Refutation conditions:** what signals indicate the hypothesis is wrong or risk is too high?
 
-Ví dụ:
+Example:
 
-> Với nhóm khách hàng sử dụng ứng dụng thường xuyên, luồng thanh toán mới được kỳ vọng giảm thời gian hoàn tất giao dịch mà không làm tăng tỷ lệ thanh toán thất bại, giao dịch trùng hoặc yêu cầu hỗ trợ. Nhóm sẽ đo thời gian hoàn tất, tỷ lệ thành công, tỷ lệ lỗi và số giao dịch trùng trong thời gian thử nghiệm đã xác định. Nếu một chỉ số bảo vệ vượt ngưỡng dừng, rollout sẽ được tạm dừng và điều tra.
+> For frequent app users, the new checkout flow is expected to reduce transaction completion time without increasing payment failure rates, duplicate transactions, or support requests. The team will measure completion time, success rate, error rate, and duplicate transactions over a defined trial window. If any guardrail metric breaches its stop threshold, the rollout will be paused and investigated.
 
-Giả thuyết cần mô tả một quan hệ có thể quan sát. “Người dùng sẽ thích tính năng mới” quá chủ quan nếu không xác định cách thu thập phản hồi hoặc hành vi nào thể hiện sự phù hợp.
+A hypothesis must describe an observable relationship. "Users will like the new feature" is too subjective unless feedback collection or behavioral indicators are defined.
 
-## 4. Xác định mục tiêu và tiêu chí đánh giá trước khi bắt đầu
+## 4. Defining objectives and evaluation criteria upfront
 
-Tiêu chí đánh giá phải được thống nhất trước khi nhìn thấy kết quả. Nếu chỉ chọn chỉ số sau khi thử nghiệm, nhóm có thể vô tình chọn dữ liệu thuận lợi và bỏ qua dấu hiệu bất lợi.
+Evaluation criteria must be agreed upon before seeing results. Picking metrics after running the pilot risks inadvertently selecting favorable data while overlooking adverse signals.
 
-Nên chia tiêu chí thành bốn nhóm:
+Divide criteria into four groups:
 
-- **Tiêu chí thành công:** kết quả mà thay đổi cần đạt.
-- **Chỉ số bảo vệ (guardrails):** thuộc tính không được suy giảm quá mức.
-- **Điều kiện dừng:** ngưỡng hoặc sự kiện buộc tạm dừng, tắt hoặc rollback.
-- **Điều kiện mở rộng:** bằng chứng tối thiểu để tăng phạm vi.
+- **Success criteria:** outcomes the change must achieve.
+- **Guardrails:** attributes that must not degrade excessively.
+- **Stop conditions:** thresholds or events requiring immediate pause, toggle-off, or rollback.
+- **Expansion criteria:** minimum evidence required to broaden scope.
 
-Ví dụ với luồng thanh toán mới:
+Example for a new payment flow:
 
-| Nhóm tiêu chí | Ví dụ | Ý nghĩa |
+| Criteria Group | Example | Meaning |
 | --- | --- | --- |
-| Thành công | Thời gian hoàn tất thanh toán p95 giảm so với baseline | Đo mục tiêu cải thiện trải nghiệm |
-| Bảo vệ | Tỷ lệ thanh toán thất bại không tăng vượt giới hạn đã duyệt | Ngăn cải thiện tốc độ bằng cách làm giảm thành công |
-| Bảo vệ | Không có giao dịch logic bị ghi nhận trùng | Bảo vệ tính đúng đắn tài chính |
-| Dừng | Có dấu hiệu mất dữ liệu, charge trùng được xác nhận hoặc lỗi nghiêm trọng | Dừng để giới hạn tác động và điều tra |
-| Mở rộng | Chỉ số thành công đạt, guardrails ổn định và không còn blocker nghiêm trọng | Cung cấp căn cứ tăng tỷ lệ người dùng |
+| Success | p95 payment completion time decreases vs. baseline | Measures the experience improvement goal |
+| Guardrail | Payment failure rate does not increase past approved limit | Prevents trading success rate for speed |
+| Guardrail | Zero duplicate logical transactions recorded | Protects financial correctness |
+| Stop | Signs of data loss, confirmed double charge, or severe errors | Halts to contain impact and investigate |
+| Expand | Success metrics met, guardrails stable, and no severe blockers remain | Provides justification to raise user percentage |
 
-### 4.1. Viết tiêu chí định lượng
+### 4.1. Writing quantitative criteria
 
-Một tiêu chí định lượng cần nêu:
+A quantitative criterion needs to state:
 
-- Tên và định nghĩa chỉ số.
-- Công thức hoặc cách tính.
-- Nguồn dữ liệu và cách loại bỏ dữ liệu không hợp lệ.
-- Nhóm người dùng, khu vực hoặc loại giao dịch được tính.
-- Baseline và khoảng thời gian so sánh.
-- Ngưỡng mục tiêu, ngưỡng cảnh báo và ngưỡng dừng.
-- Cách xử lý mẫu nhỏ hoặc dữ liệu thiếu.
+- Metric name and definition.
+- Formula or calculation logic.
+- Data source and invalid-data exclusion rules.
+- Included user groups, regions, or transaction types.
+- Baseline and comparison timeframe.
+- Target threshold, warning threshold, and stop threshold.
+- Handling of small samples or missing data.
 
-Ví dụ “tỷ lệ lỗi dưới 1%” chưa đủ nếu chưa định nghĩa lỗi nào, mẫu số là yêu cầu hay phiên người dùng, và lỗi từ nhà cung cấp có được tính không. Định nghĩa phải ổn định giữa baseline và nhóm thử nghiệm.
+Saying "error rate below 1%" is incomplete without defining what counts as an error, whether the denominator is requests or user sessions, and whether upstream provider errors are included. Definitions must remain consistent between baseline and pilot groups.
 
-### 4.2. Viết tiêu chí định tính
+### 4.2. Writing qualitative criteria
 
-Một số thay đổi cần đánh giá qua phản hồi người dùng, quan sát tác vụ hoặc phỏng vấn. Khi đó cần quy định:
+Some changes require evaluation via user feedback, task observation, or interviews. Specify:
 
-- Nhóm người tham gia và cách tuyển chọn.
-- Kịch bản hoặc nhiệm vụ được thực hiện.
-- Câu hỏi và rubric đánh giá.
-- Cách ghi nhận ý kiến trái chiều.
-- Người tổng hợp và cách kết luận.
+- Participant group and recruitment method.
+- Scenarios or tasks performed.
+- Questions and evaluation rubric.
+- How dissenting opinions are captured.
+- Who synthesizes findings and how conclusions are drawn.
 
-Không nên kết luận “người dùng hài lòng” chỉ từ một vài nhận xét tích cực tự nguyện. Hãy ghi rõ số lượng, đặc điểm người tham gia và giới hạn của mẫu.
+Do not conclude "users are satisfied" from a few unsolicited positive comments. Record sample size, participant characteristics, and sample limitations.
 
-## 5. Thiết lập baseline để so sánh
+## 5. Establishing a baseline for comparison
 
-Baseline là trạng thái tham chiếu trước thay đổi. Không có baseline, nhóm khó biết chỉ số sau thử nghiệm tốt hơn hay xấu hơn bình thường.
+A baseline is the reference state before the change. Without a baseline, it is hard to tell whether post-pilot metrics are better or worse than normal.
 
-Baseline có thể gồm:
+A baseline can include:
 
-- Tỷ lệ thành công và thất bại.
-- Latency p50, p95, p99.
-- Thông lượng và mức sử dụng tài nguyên.
-- Tỷ lệ retry, timeout và lỗi phụ thuộc.
-- Tỷ lệ hoàn thành tác vụ và bước người dùng bỏ dở.
-- Số ticket hỗ trợ hoặc khiếu nại liên quan.
-- Tỷ lệ giao dịch trùng, sai trạng thái hoặc cần đối soát.
+- Success and failure rates.
+- p50, p95, p99 latency.
+- Throughput and resource utilization.
+- Retry, timeout, and dependency error rates.
+- Task completion rate and drop-off steps.
+- Related support tickets or complaints.
+- Duplicate, invalid-state, or reconciliation-needed transaction rates.
 
-### 5.1. Chọn cửa sổ baseline
+### 5.1. Selecting the baseline window
 
-Khoảng thời gian cần đủ đại diện cho chu kỳ sử dụng. Nếu sản phẩm có giờ cao điểm, cuối tuần, ngày trả lương hoặc mùa khuyến mãi, baseline nên phản ánh các biến động đó hoặc ghi rõ phần chưa được đại diện.
+The timeframe must represent normal usage cycles. If the product has peak hours, weekends, paydays, or promotional seasons, the baseline should reflect those variations or document what is unrepresented.
 
-Không so sánh trực tiếp ngày thường với ngày cao điểm rồi quy toàn bộ chênh lệch cho thay đổi. Có thể cần phân tầng theo thời gian, khu vực, loại người dùng hoặc loại giao dịch.
+Do not compare a weekday directly to a peak day and attribute the difference solely to the change. Stratify by time, region, user type, or transaction type when needed.
 
-### 5.2. Giữ điều kiện so sánh tương đương
+### 5.2. Keeping comparison conditions equivalent
 
-Khi có thể, so sánh các nhóm hoặc giai đoạn có điều kiện tương đồng:
+When possible, compare groups or periods under similar conditions:
 
-- Cùng loại người dùng hoặc phân khúc.
-- Cùng khu vực, múi giờ và loại thiết bị.
-- Cùng định nghĩa chỉ số và nguồn dữ liệu.
-- Cùng thời điểm trong chu kỳ hoặc có điều chỉnh mùa vụ.
-- Cùng điều kiện phụ thuộc và tải nền.
+- Same user type or segment.
+- Same region, timezone, and device type.
+- Same metric definitions and data sources.
+- Same point in the cycle or adjusted for seasonality.
+- Same dependency conditions and background load.
 
-Nếu đồng thời có thay đổi khác, ví dụ nâng cấp database trong cùng ngày, cần ghi nhận yếu tố gây nhiễu. Nếu không thể tách tác động, kết luận nên được diễn đạt thận trọng.
+If another change happens concurrently, such as a database upgrade on the same day, record the confounding factor. If effects cannot be separated, state conclusions cautiously.
 
-## 6. Chọn phạm vi nhỏ và nhóm thử nghiệm
+## 6. Choosing a small scope and pilot group
 
-Phạm vi thử nghiệm phải đủ nhỏ để giới hạn tác động nhưng đủ đại diện để thu thập bằng chứng có ích.
+Pilot scope must be small enough to limit impact yet representative enough to gather useful evidence.
 
-Có thể giới hạn theo:
+Limit by:
 
-- Tỷ lệ lưu lượng: 1%, 5%, 10% hoặc mức được phê duyệt.
-- Nhóm người dùng: nhân viên nội bộ, khách hàng đăng ký tham gia hoặc một phân khúc cụ thể.
-- Khu vực: một vùng địa lý hoặc một cụm triển khai.
-- Thiết bị/nền tảng: một nhóm phiên bản được hỗ trợ.
-- Tính năng: bật một chức năng hoặc một phần luồng.
-- Dữ liệu: một tập bản ghi hoặc tenant cô lập.
-- Instance: một số node hoặc worker nhận phiên bản mới.
+- Traffic percentage: 1%, 5%, 10%, or approved level.
+- User group: internal staff, opt-in customers, or a specific segment.
+- Region: one geography or one deployment cluster.
+- Device/platform: a subset of supported versions.
+- Feature: enabling one capability or partial flow.
+- Data: a subset of records or an isolated tenant.
+- Instance: specific nodes or workers receiving the new version.
 
-Không có tỷ lệ phần trăm đúng cho mọi tình huống. Một thay đổi có rủi ro cao có thể cần bắt đầu với nhân viên nội bộ hoặc shadow traffic. Một thay đổi có tác động thấp có thể bắt đầu với tỷ lệ lớn hơn nếu có khả năng rollback và giám sát tốt.
+There is no universal right percentage. A high-risk change might start with internal employees or shadow traffic. A low-impact change might start larger if rollback and monitoring are strong.
 
-### 6.1. Chọn nhóm đại diện
+### 6.1. Choosing a representative group
 
-Nhóm thử nghiệm nên phản ánh các đặc điểm liên quan tới giả thuyết:
+The pilot group should reflect traits relevant to the hypothesis:
 
-- Mức độ sử dụng và hành vi thường gặp.
-- Loại tài khoản, vai trò hoặc quyền.
-- Thiết bị, trình duyệt và phiên bản ứng dụng.
-- Khu vực, ngôn ngữ và múi giờ.
-- Quy mô giao dịch hoặc dữ liệu.
-- Các trường hợp có rủi ro cao hoặc phụ thuộc đặc biệt.
+- Usage intensity and common behaviors.
+- Account types, roles, or permissions.
+- Devices, browsers, and app versions.
+- Regions, languages, and timezones.
+- Transaction or data sizes.
+- High-risk cases or special dependencies.
 
-Nhóm quá đồng nhất có thể bỏ sót vấn đề ở phân khúc khác. Ngược lại, nhóm quá đa dạng làm khó xác định nguyên nhân nếu kết quả khác biệt. Có thể bắt đầu với nhóm có kiểm soát rồi mở rộng có chủ đích.
+An overly homogeneous group may miss issues in other segments. An overly diverse group makes root causes hard to isolate if outcomes diverge. Start with a controlled group and expand deliberately.
 
-### 6.2. Phân nhóm và tránh lựa chọn thiên lệch
+### 6.2. Grouping and avoiding selection bias
 
-Nếu mục tiêu là so sánh biến thể, việc phân nhóm cần có quy tắc rõ. Với A/B test, phân bổ ngẫu nhiên có thể giúp giảm sai lệch lựa chọn khi phù hợp. Với pilot không ngẫu nhiên, cần mô tả cách chọn nhóm và các khác biệt có thể ảnh hưởng kết quả.
+If the goal is comparing variants, grouping rules must be explicit. For A/B tests, random assignment reduces selection bias when appropriate. For non-random pilots, document selection criteria and differences that might skew results.
 
-Không nên chỉ chọn người dùng tích cực, nhân viên có kinh nghiệm hoặc khu vực có hạ tầng tốt rồi suy rộng kết quả cho toàn bộ người dùng. Hãy nêu mẫu đại diện cho ai và ai chưa được bao phủ.
+Do not pick only power users, experienced staff, or well-connected regions and generalize results to all users. State whom the sample represents and who remains uncovered.
 
-### 6.3. Bảo đảm khả năng cô lập
+### 6.3. Ensuring isolation
 
-Phạm vi nhỏ chỉ có ý nghĩa nếu nhóm biết ai đang dùng phiên bản nào và có thể tắt hoặc thu hồi thay đổi:
+Small scope is meaningful only if the team knows who receives which version and can disable or revert the change:
 
-- Dùng feature flag hoặc quy tắc định tuyến có kiểm soát.
-- Gắn phiên bản với tenant, cohort hoặc request.
-- Tách dữ liệu thử nghiệm khi cần.
-- Bảo đảm nhóm đối chứng không vô tình nhận thay đổi.
-- Ghi log phiên bản hoặc biến thể đã phục vụ từng yêu cầu.
-- Có cơ chế tắt flag và xác minh trạng thái sau khi tắt.
+- Use controlled feature flags or routing rules.
+- Bind versions to tenants, cohorts, or requests.
+- Separate trial data when needed.
+- Ensure control groups do not inadvertently receive the change.
+- Log the version or variant serving each request.
+- Have a mechanism to turn off the flag and verify state afterward.
 
-Không để cơ chế phân nhóm làm lộ dữ liệu giữa tenant hoặc làm sai phân quyền. Việc cô lập cần được kiểm tra như một yêu cầu chất lượng.
+Do not let grouping logic leak data across tenants or break authorization. Test isolation as a quality requirement.
 
-## 7. Chọn hình thức triển khai giới hạn
+## 7. Selecting a limited deployment mechanism
 
-### 7.1. Feature flag
+### 7.1. Feature flags
 
-Feature flag cho phép bật/tắt hành vi theo điều kiện hoặc nhóm người dùng mà không cần triển khai lại toàn bộ ứng dụng trong mọi trường hợp.
+Feature flags toggle behavior by condition or user group without redeploying the entire application in every case.
 
-Cần xác định:
+Determine:
 
-- Ai được phép thay đổi flag?
-- Điều kiện nhắm mục tiêu là gì?
-- Giá trị mặc định khi flag không đọc được?
-- Có log ai thay đổi và khi nào không?
-- Tắt flag có thực sự đưa hệ thống về hành vi an toàn không?
-- Flag có thời hạn hoặc owner để tránh tồn tại vĩnh viễn không?
+- Who is allowed to modify the flag?
+- What are the targeting conditions?
+- What is the default value if the flag cannot be read?
+- Is there an audit log of who changed it and when?
+- Does turning off the flag genuinely restore safe behavior?
+- Does the flag have an expiration date or owner to avoid living forever?
 
-Feature flag có thể tạo thêm nhánh hành vi. Cần kiểm thử cả flag bật, flag tắt, cấu hình thiếu, cache cũ và trường hợp nhiều instance nhận cấu hình không đồng thời.
+Feature flags add behavioral branches. Test flag on, flag off, missing configuration, stale cache, and scenarios where instances receive config updates asynchronously.
 
 ### 7.2. Canary release
 
-Canary đưa phiên bản mới tới một phần nhỏ lưu lượng hoặc instance. Nhóm so sánh lỗi, latency, tài nguyên và kết quả nghiệp vụ với phiên bản ổn định.
+Canary routes a small slice of traffic or instances to the new version. The team compares errors, latency, resources, and business outcomes against the stable version.
 
-Canary phù hợp để phát hiện lỗi vận hành hoặc tương thích sớm, nhưng cần bảo đảm lưu lượng canary đủ đại diện. Một vài request thành công không chứng minh phiên bản an toàn dưới tải hoặc tình huống hiếm.
+Canaries work well for catching operational or compatibility issues early, provided canary traffic is representative. A few successful requests do not prove safety under load or rare conditions.
 
 ### 7.3. Phased rollout
 
-Phased rollout tăng phạm vi qua các bước đã định. Mỗi bước chỉ được mở rộng khi các tiêu chí của bước trước đạt và không có điều kiện dừng.
+Phased rollout increases scope in defined steps. Each step expands only when prior criteria are met and no stop conditions trigger.
 
-Ví dụ:
+Example:
 
 ```text
-Nội bộ / sandbox người dùng
+Internal / user sandbox
         |
         v
-Canary 1% lưu lượng
+Canary 1% traffic
         |
         v
-Nhóm giới hạn 5%
+Limited group 5%
         |
         v
-Mở rộng 20%
+Expand 20%
         |
         v
-Mở rộng 50%
+Expand 50%
         |
         v
-Phát hành toàn bộ
+Full release
 ```
 
-Các tỷ lệ trên chỉ minh họa. Mỗi bước cần có người theo dõi, thời gian quan sát, ngưỡng và quyền cho phép chuyển bước.
+Percentages above are illustrative. Each step needs a monitor, observation window, thresholds, and authorization to advance.
 
 ### 7.4. Shadow traffic
 
-Shadow traffic gửi bản sao yêu cầu tới phiên bản mới để quan sát kết quả xử lý, trong khi phản hồi phiên bản hiện tại vẫn được dùng cho người dùng.
+Shadow traffic mirrors requests to the new version to observe processing results while still serving the current version's response to users.
 
-Phải ngăn hệ thống shadow tạo tác động thật như ghi giao dịch, gửi email, cập nhật tồn kho hoặc gọi dịch vụ tính phí. Có thể dùng chế độ chỉ đọc, dữ liệu cô lập hoặc mock các thao tác ghi. So sánh kết quả cần loại bỏ các trường không ổn định như timestamp hoặc ID được tạo mới.
+Prevent shadow systems from creating real side effects like writing transactions, sending emails, updating inventory, or calling paid external services. Use read-only modes, isolated data, or mocked write operations. Result comparisons must ignore unstable fields like timestamps or newly generated IDs.
 
-## 8. Thiết kế kế hoạch đo lường
+## 8. Designing a measurement plan
 
-Mỗi chỉ số cần được gắn với giả thuyết và quyết định. Một bảng kế hoạch đo lường có thể gồm:
+Every metric should map to a hypothesis and a decision. A measurement plan table can include:
 
-| Chỉ số | Loại | Nguồn | Phân nhóm | Cửa sổ | Mục tiêu/ngưỡng | Người theo dõi |
+| Metric | Type | Source | Segmentation | Window | Target / Threshold | Monitor |
 | --- | --- | --- | --- | --- | --- | --- |
-| Thời gian hoàn tất thanh toán p95 | Thành công | Trace/metric | Cohort mới và baseline | Theo giờ và toàn kỳ | Cải thiện theo mục tiêu đã duyệt | Product analytics |
-| Tỷ lệ thanh toán thất bại | Guardrail | Payment events | Cohort, provider, khu vực | Cửa sổ liên tục | Không vượt ngưỡng dừng | Payments on-call |
-| Giao dịch logic trùng | Guardrail | Ledger/reconciliation | Theo idempotency key | Liên tục | Không có giao dịch trùng được xác nhận | Service owner |
-| Tỷ lệ hỗ trợ liên quan thanh toán | Guardrail | Support tickets | Cohort và loại vấn đề | Hằng ngày | Không tăng bất thường | Support lead |
+| p95 payment completion time | Success | Trace/metric | New cohort and baseline | Hourly and full period | Improves per approved target | Product analytics |
+| Payment failure rate | Guardrail | Payment events | Cohort, provider, region | Rolling window | Does not exceed stop threshold | Payments on-call |
+| Duplicate logical transactions | Guardrail | Ledger/reconciliation | By idempotency key | Continuous | Zero confirmed duplicates | Service owner |
+| Payment-related support rate | Guardrail | Support tickets | Cohort and issue type | Daily | No abnormal increase | Support lead |
 
-### 8.1. Định nghĩa nguồn dữ liệu
+### 8.1. Defining data sources
 
-Xác định cách tạo chỉ số từ nguồn dữ liệu:
+Specify how metrics are derived from data sources:
 
-- Sự kiện nào bắt đầu và kết thúc phép đo?
-- Có loại trừ traffic nội bộ, bot hoặc retry không?
-- Một người dùng có thể xuất hiện ở nhiều cohort không?
-- Dữ liệu đến muộn hoặc được sửa lại được xử lý thế nào?
-- Múi giờ và cửa sổ tổng hợp được xác định ra sao?
-- Ai chịu trách nhiệm xác minh tính đúng của dashboard?
+- Which events start and end measurement?
+- Are internal traffic, bots, or retries excluded?
+- Can one user appear in multiple cohorts?
+- How are late-arriving or corrected data handled?
+- How are timezones and aggregation windows defined?
+- Who verifies dashboard accuracy?
 
-Metric sai hoặc thiếu dữ liệu có thể khiến quyết định rollout sai. Trước khi thử nghiệm, hãy kiểm tra đường đi của telemetry và xác nhận số liệu có thể đối chiếu với nguồn nghiệp vụ.
+Faulty metrics or missing data can lead to wrong rollout decisions. Verify telemetry pipelines before the pilot and confirm numbers reconcile against business records.
 
-### 8.2. Cỡ mẫu và thời gian quan sát
+### 8.2. Sample size and observation window
 
-Thời gian thử nghiệm phải đủ để quan sát những hành vi liên quan. Một luồng có ít giao dịch vào cuối tuần có thể cần cửa sổ dài hơn. Một thay đổi có tác động theo chu kỳ hóa đơn hoặc tác vụ batch cần quan sát qua ít nhất một chu kỳ thích hợp.
+The pilot duration must be long enough to observe relevant behaviors. A flow with low weekend volume may need a longer window. A change affecting billing cycles or batch jobs needs observation across at least one relevant cycle.
 
-Với thử nghiệm A/B, cỡ mẫu cần dựa trên tỷ lệ nền, mức tác động tối thiểu cần phát hiện, biến động và phương pháp phân tích. Không nên kết luận từ vài sự kiện hoặc dừng ngay khi thấy một kết quả thuận lợi. Nếu nhóm không có chuyên môn thống kê, cần nhờ người có năng lực thiết kế phép đo và diễn giải kết quả.
+For A/B tests, sample size depends on baseline rates, minimum detectable effect, variance, and statistical methodology. Do not conclude from a handful of events or stop immediately upon seeing a favorable result. If the team lacks statistical expertise, involve someone qualified to design measurements and interpret results.
 
-Với canary vận hành, không chỉ đếm số request. Cần quan sát đủ các loại request, trạng thái, lỗi phụ thuộc và điều kiện tải có liên quan.
+For operational canaries, do not count requests alone. Observe a sufficient mix of request types, states, dependency errors, and relevant load conditions.
 
-## 9. Đặt ngưỡng thành công, cảnh báo và dừng
+## 9. Setting success, warning, and stop thresholds
 
-Ngưỡng phải được xác định trước khi bắt đầu và gắn với hành động cụ thể.
+Thresholds must be defined before starting and tied to specific actions.
 
-- **Ngưỡng thành công:** kết quả cần đạt để xem giả thuyết được hỗ trợ.
-- **Ngưỡng cảnh báo:** tín hiệu cần điều tra hoặc tăng giám sát nhưng chưa nhất thiết phải dừng.
-- **Ngưỡng dừng:** điều kiện bắt buộc dừng thử nghiệm, tắt flag hoặc rollback.
-- **Điều kiện mở rộng:** yêu cầu để chuyển sang cohort hoặc tỷ lệ tiếp theo.
+- **Success threshold:** outcome needed to consider the hypothesis supported.
+- **Warning threshold:** signal requiring investigation or closer monitoring, though not necessarily stopping.
+- **Stop threshold:** mandatory trigger to halt the pilot, toggle off the flag, or roll back.
+- **Expansion criteria:** requirements to advance to the next cohort or percentage.
 
-Ví dụ:
+Example:
 
-| Tín hiệu | Cảnh báo | Dừng |
+| Signal | Warning | Stop |
 | --- | --- | --- |
-| Tỷ lệ lỗi thanh toán | Tăng so với baseline trong hai cửa sổ đo liên tiếp | Vượt ngưỡng nghiêm trọng đã được release owner phê duyệt |
-| Giao dịch trùng | Có dấu hiệu cần xác minh | Một giao dịch trùng được xác nhận hoặc dữ liệu tài chính sai |
-| Latency p95 | Tăng ngoài biến động bình thường | Vượt SLO hoặc làm gián đoạn hành trình trọng yếu |
-| Hỗ trợ người dùng | Tăng câu hỏi về trạng thái mới | Có dấu hiệu người dùng bị tính phí sai hoặc không thể hoàn tất tác vụ |
+| Payment error rate | Increases vs. baseline over two consecutive windows | Exceeds critical threshold approved by release owner |
+| Duplicate transactions | Signs requiring verification | One confirmed duplicate or corrupt financial record |
+| p95 Latency | Rises outside normal variance | Breaches SLO or disrupts critical journeys |
+| User support | Spike in questions about new states | Signs users are mischarged or blocked from completing tasks |
 
-Ngưỡng cụ thể phải dựa trên baseline, SLO, mức độ tác động và khả năng ứng phó. Bảng trên chỉ minh họa logic; không dùng các điều kiện chung thay cho ngưỡng đã được tổ chức phê duyệt.
+Specific thresholds must be grounded in baselines, SLOs, impact levels, and response capability. The table above only illustrates logic; do not substitute generic conditions for organization-approved thresholds.
 
-### 9.1. Điều kiện dừng ngay
+### 9.1. Immediate stop conditions
 
-Một số sự kiện không nên chờ hết cửa sổ đo:
+Certain events must not wait for the measurement window to end:
 
-- Mất hoặc hỏng dữ liệu.
-- Truy cập trái phép hoặc rò rỉ dữ liệu.
-- Giao dịch tài chính sai hoặc trùng đã xác nhận.
-- Ảnh hưởng tới an toàn, nghĩa vụ pháp lý hoặc chính sách bắt buộc.
-- Dịch vụ trọng yếu vượt ngưỡng sự cố đã định.
-- Cơ chế rollback hoặc cô lập không hoạt động.
+- Data loss or corruption.
+- Unauthorized access or data leakage.
+- Confirmed erroneous or duplicate financial transactions.
+- Impact on safety, legal obligations, or mandatory policies.
+- Critical service breaching defined incident thresholds.
+- Rollback or isolation mechanisms failing to work.
 
-Quyền kích hoạt dừng phải được chỉ định trước. Người trực vận hành cần biết ai có quyền tắt flag, ai điều phối incident và ai phê duyệt mở lại.
+Stop authority must be assigned upfront. On-call responders must know who can disable flags, who coordinates incidents, and who approves re-enabling.
 
-### 9.2. Điều kiện mở rộng
+### 9.2. Expansion criteria
 
-Chỉ mở rộng khi:
+Expand only when:
 
-- Đủ lượng dữ liệu và thời gian quan sát theo kế hoạch.
-- Chỉ số thành công đạt mục tiêu hoặc có kết luận được phê duyệt.
-- Guardrails không vi phạm.
-- Không còn blocker nghiêm trọng chưa được xử lý.
-- Các giả định trọng yếu vẫn đúng.
-- Nhóm vận hành có đủ năng lực theo dõi phạm vi lớn hơn.
-- Quyết định được ghi nhận bởi người có thẩm quyền.
+- Planned data volume and observation duration are met.
+- Success metrics hit targets or receive approved conclusions.
+- Guardrails are unviolated.
+- No unresolved severe blockers remain.
+- Key assumptions still hold.
+- Operations has capacity to monitor a wider scope.
+- Decision is logged by an authorized role.
 
-Không nên mở rộng chỉ vì không có cảnh báo. “Không thấy vấn đề” có thể do thiếu dữ liệu, telemetry hỏng hoặc nhóm thử nghiệm quá nhỏ.
+Do not expand solely due to lack of alerts. "No issues seen" can result from insufficient traffic, broken telemetry, or an overly small cohort.
 
-## 10. Kiểm tra an toàn trước khi bắt đầu
+## 10. Pre-start safety checks
 
-Thử nghiệm nhỏ vẫn có thể gây tác động lớn nếu thay đổi liên quan dữ liệu hoặc giao dịch. Trước khi bật:
+A small pilot can still cause major damage if the change touches data or transactions. Before enabling:
 
-- Xác nhận bản build, cấu hình và feature flag đúng phiên bản.
-- Xác minh cohort và quy tắc định tuyến.
-- Kiểm tra quyền bật/tắt và audit log.
-- Diễn tập rollback hoặc khôi phục trong môi trường phù hợp.
-- Kiểm tra backup, tính toàn vẹn dữ liệu và khả năng đối soát.
-- Xác nhận dashboard, alert và liên hệ on-call.
-- Kiểm tra hành vi khi telemetry không có dữ liệu hoặc mất kết nối.
-- Chuẩn bị thông báo và hỗ trợ người dùng nếu cần.
-- Xác định ai có quyền dừng và ai được phép mở rộng.
+- Confirm build, configuration, and feature flag match target versions.
+- Verify cohorts and routing rules.
+- Check toggle permissions and audit logging.
+- Rehearse rollback or recovery in an appropriate environment.
+- Check backups, data integrity, and reconciliation capability.
+- Confirm dashboards, alerts, and on-call contacts.
+- Check behavior when telemetry has no data or loses connection.
+- Prepare user communications and support readiness if needed.
+- Clarify who holds stop authority and who authorizes expansion.
 
-Với thay đổi schema hoặc migration dữ liệu, rollback có thể không đơn giản là tắt feature flag. Có thể cần migration tương thích ngược, backup/restore hoặc forward fix. Kế hoạch phải mô tả cách xử lý dữ liệu đã được ghi bởi phiên bản mới.
+For schema changes or data migrations, rollback may not be as simple as flipping a feature flag. Backward-compatible migrations, backup/restore, or forward fixes may be needed. The plan must describe how data written by the new version is handled.
 
-## 11. Thực hiện thử nghiệm và theo dõi
+## 11. Running the pilot and monitoring
 
-Trong thời gian thử nghiệm:
+During the pilot:
 
-1. Ghi lại thời điểm bắt đầu, build, flag, cohort và phạm vi.
-2. Xác minh đúng nhóm nhận thay đổi và nhóm đối chứng không bị nhiễm.
-3. Theo dõi dashboard và alert theo nhịp đã thống nhất.
-4. Kiểm tra cả chỉ số thành công lẫn guardrails.
-5. Ghi sự kiện bất thường, thay đổi môi trường và hoạt động can thiệp.
-6. Không thay đổi ngưỡng hoặc định nghĩa chỉ số giữa chừng nếu chưa có quy trình điều chỉnh.
-7. Tổ chức checkpoint để đánh giá bằng chứng và quyết định bước tiếp theo.
-8. Lưu kết quả, giả định, ngoại lệ và quyết định vào hồ sơ thử nghiệm.
+1. Record start time, build, flag, cohort, and scope.
+2. Verify the right cohort receives the change and the control group remains uncontaminated.
+3. Monitor dashboards and alerts at the agreed cadence.
+4. Check both success metrics and guardrails.
+5. Log anomalies, environment changes, and manual interventions.
+6. Do not alter thresholds or metric definitions mid-flight without an adjustment process.
+7. Hold checkpoints to evaluate evidence and decide next steps.
+8. Save results, assumptions, exceptions, and decisions in the pilot record.
 
-### Phân biệt sự cố với dao động thông thường
+### Distinguishing incidents from normal fluctuations
 
-Metric có thể dao động theo tải, thời gian, khu vực hoặc nguồn dữ liệu. Khi có cảnh báo:
+Metrics fluctuate by load, time, region, or data source. When alerted:
 
-- Kiểm tra liệu cùng biến động có xuất hiện ở baseline hoặc nhóm đối chứng không.
-- Xem số lượng mẫu và độ tin cậy của dữ liệu.
-- Kiểm tra thay đổi khác xảy ra cùng thời điểm.
-- Phân tích theo cohort, phiên bản, khu vực và loại giao dịch.
-- Đối chiếu metric kỹ thuật với kết quả nghiệp vụ.
+- Check whether the same shift appears in the baseline or control group.
+- Check sample size and data reliability.
+- Check concurrent changes occurring at the same time.
+- Segment by cohort, version, region, and transaction type.
+- Cross-check technical metrics against business outcomes.
 
-Không được trì hoãn hành động bảo vệ chỉ để thu thập thêm dữ liệu khi đã xuất hiện điều kiện dừng nghiêm trọng.
+Never delay protective action just to gather more data once a severe stop condition occurs.
 
-## 12. Ra quyết định sau mỗi checkpoint
+## 12. Decision-making at each checkpoint
 
-Mỗi checkpoint nên kết thúc bằng một trong các quyết định:
+Each checkpoint should conclude with one of these decisions:
 
-| Quyết định | Khi nào | Hành động |
+| Decision | When | Action |
 | --- | --- | --- |
-| Continue | Chưa đủ dữ liệu nhưng mọi guardrail ổn định và thời gian thử nghiệm còn trong kế hoạch | Tiếp tục theo dõi tới checkpoint tiếp theo |
-| Expand | Đạt tiêu chí, đủ bằng chứng và có phê duyệt | Tăng phạm vi theo bước đã định |
-| Hold | Có tín hiệu bất thường hoặc thiếu dữ liệu cần điều tra | Giữ nguyên phạm vi, không mở rộng |
-| Adjust | Giả thuyết hoặc cách triển khai cần thay đổi | Sửa cấu hình/kế hoạch, đánh giá lại tác động và ghi phiên bản |
-| Rollback/Stop | Vi phạm ngưỡng dừng hoặc rủi ro không còn kiểm soát | Tắt thay đổi, phục hồi và kích hoạt quy trình sự cố nếu cần |
+| Continue | Insufficient data yet, but all guardrails stable and within planned window | Continue monitoring until next checkpoint |
+| Expand | Criteria met, sufficient evidence, and approved | Increase scope per planned steps |
+| Hold | Abnormal signal or missing data requiring investigation | Keep current scope; do not expand |
+| Adjust | Hypothesis or rollout approach needs modification | Update config/plan, re-assess impact, and version record |
+| Rollback/Stop | Stop threshold breached or risk uncontrolled | Disable change, recover, and trigger incident process if needed |
 
-Quyết định phải có người chịu trách nhiệm và căn cứ. Không nên mở rộng bằng quyết định ngầm vì “đã hết giờ thử nghiệm”.
+Decisions need an accountable owner and rationale. Never expand by default simply because "the trial timer expired."
 
-### Sơ đồ quyết định
+### Decision flow
 
 ```mermaid
 flowchart TD
-    A[Bắt đầu thử nghiệm giới hạn] --> B[Thu thập chỉ số và phản hồi]
-    B --> C{Có điều kiện dừng?}
-    C -->|Có| D[Dừng / tắt flag / rollback]
-    C -->|Không| E{Đủ dữ liệu theo kế hoạch?}
-    E -->|Chưa| F{Có tín hiệu cần điều tra?}
-    F -->|Có| G[Hold và điều tra]
-    F -->|Không| B
-    E -->|Rồi| H{Tiêu chí thành công và guardrails đạt?}
-    H -->|Không| I[Adjust hoặc kết thúc thử nghiệm]
-    H -->|Có| J{Được phê duyệt mở rộng?}
-    J -->|Không| K[Hold / Defer]
-    J -->|Có| L[Mở rộng một bước và đánh giá lại]
+    A[Start limited pilot] --> B[Collect metrics and feedback]
+    B --> C{Stop condition triggered?}
+    C -->|Yes| D[Stop / disable flag / rollback]
+    C -->|No| E{Planned data sufficient?}
+    E -->|Not yet| F{Signal needing investigation?}
+    F -->|Yes| G[Hold and investigate]
+    F -->|No| B
+    E -->|Yes| H{Success criteria and guardrails met?}
+    H -->|No| I[Adjust or end pilot]
+    H -->|Yes| J{Approved to expand?}
+    J -->|No| K[Hold / Defer]
+    J -->|Yes| L[Expand one step and re-evaluate]
     L --> B
 ```
 
-## 13. Rollback và kế hoạch ứng phó
+## 13. Rollback and contingency planning
 
-Rollback là một phần của thiết kế thử nghiệm, không phải quyết định được nghĩ ra khi sự cố xảy ra.
+Rollback is part of pilot design, not something improvised during an incident.
 
-Kế hoạch cần nêu:
+The plan should specify:
 
-- Điều kiện kích hoạt rollback.
-- Người có quyền quyết định và người thực hiện.
-- Cách tắt feature flag, định tuyến lại hoặc khôi phục phiên bản.
-- Cách xử lý dữ liệu đã được tạo hoặc cập nhật.
-- Tác động tới giao dịch đang chạy hoặc công việc bất đồng bộ.
-- Cách xác minh hệ thống trở về trạng thái ổn định.
-- Cách thông báo cho người dùng và nhóm liên quan.
-- Cách giữ bằng chứng phục vụ điều tra.
+- Rollback trigger conditions.
+- Decision-makers and executors.
+- Steps to disable flags, reroute traffic, or restore versions.
+- Handling of data created or updated during the pilot.
+- Impact on in-flight transactions or async jobs.
+- How to verify system return to stable state.
+- How to notify users and stakeholders.
+- How to preserve evidence for investigation.
 
-### Kiểm tra rollback
+### Verifying rollback
 
-Trước thử nghiệm, cần xác minh:
+Before the pilot, verify:
 
-- Flag thực sự vô hiệu hóa hành vi mới ở mọi instance liên quan.
-- Cache hoặc cấu hình phân tán được cập nhật trong thời gian chấp nhận được.
-- Phiên bản cũ tương thích với dữ liệu đã được phiên bản mới ghi.
-- Job đang chạy, message queue và retry không tạo tác động lặp.
-- Có cách đối soát hoặc sửa dữ liệu nếu đã có giao dịch sai.
-- Dashboard cho thấy trạng thái sau rollback.
+- The flag actually disables new behavior across all relevant instances.
+- Distributed caches or configs refresh within an acceptable timeframe.
+- The old version is compatible with data written by the new version.
+- In-flight jobs, queues, and retries do not cause duplicate side effects.
+- Ways exist to reconcile or repair data if bad transactions occurred.
+- Dashboards reflect post-rollback status.
 
-Không phải lúc nào rollback cũng an toàn. Nếu schema đã thay đổi không tương thích, có thể cần forward fix hoặc phục hồi có kiểm soát. Tài liệu thử nghiệm phải nêu phương án thực tế và giới hạn.
+Rollback is not always safe. If an incompatible schema change occurred, a forward fix or controlled recovery may be required. Pilot docs must state realistic options and limits.
 
-## 14. Xử lý kết quả không rõ hoặc dữ liệu không đủ
+## 14. Handling inconclusive results or insufficient data
 
-Thử nghiệm có thể kết thúc mà không đủ căn cứ để kết luận. Các nguyên nhân:
+A pilot can end without sufficient grounds to conclude. Causes include:
 
-- Số người dùng hoặc giao dịch quá ít.
-- Thời gian quan sát chưa bao phủ chu kỳ quan trọng.
-- Telemetry thiếu, sai hoặc mất một phần.
-- Có thay đổi khác làm nhiễu kết quả.
-- Cohort không đại diện hoặc phân bổ sai.
-- Một chỉ số thành công cải thiện nhưng guardrail biến động chưa giải thích.
+- Too few users or transactions.
+- Observation window missed key cycles.
+- Missing, inaccurate, or partial telemetry.
+- Concurrent changes confounding results.
+- Unrepresentative cohort or faulty assignment.
+- One success metric improved while a guardrail shifted unexplainedly.
 
-Trong trường hợp này, kết luận nên là inconclusive hoặc cần thêm dữ liệu. Các lựa chọn gồm:
+In such cases, conclude inconclusive or needs more data. Options include:
 
-- Kéo dài thử nghiệm trong cùng phạm vi nếu vẫn an toàn và được phê duyệt.
-- Điều chỉnh thiết kế đo lường và ghi rõ thay đổi.
-- Thu hẹp giả thuyết hoặc chọn cohort phù hợp hơn.
-- Bổ sung kiểm thử trong môi trường kiểm soát.
-- Dừng thử nghiệm nếu chi phí hoặc rủi ro vượt lợi ích.
+- Extend the pilot at the same scope if safe and approved.
+- Refine measurement design and document changes.
+- Narrow the hypothesis or choose a better cohort.
+- Add controlled environment testing.
+- Stop the pilot if cost or risk outweighs benefits.
 
-Không nên chọn cách diễn giải có lợi nhất chỉ vì nhóm cần quyết định nhanh. Thiếu bằng chứng là một kết quả cần được ghi nhận và có thể là lý do trì hoãn mở rộng.
+Do not pick the most favorable interpretation just because the team wants a quick decision. Lack of evidence is a valid outcome to record and may justify delaying expansion.
 
-## 15. Những yếu tố gây sai lệch khi đánh giá
+## 15. Confounding factors during evaluation
 
-### 15.1. Thay đổi khác diễn ra cùng lúc
+### 15.1. Concurrent changes
 
-Nếu một phiên bản mới, chiến dịch marketing và nâng cấp hạ tầng diễn ra đồng thời, khó tách tác động của từng thay đổi. Hãy ghi các thay đổi liên quan, chọn cửa sổ so sánh phù hợp hoặc trì hoãn một thay đổi nếu cần phép đo rõ hơn.
+If a new release, marketing campaign, and infrastructure upgrade happen simultaneously, isolating each effect is hard. Log related changes, pick cleaner comparison windows, or delay one change if clearer measurement is required.
 
-### 15.2. Nhóm thử nghiệm không đại diện
+### 15.2. Unrepresentative pilot groups
 
-Người dùng nội bộ có thể hiểu sản phẩm tốt hơn khách hàng mới. Một khu vực có mạng tốt không đại diện vùng có độ trễ cao. Hãy giới hạn kết luận theo nhóm đã tham gia và lập kế hoạch mở rộng kiểm tra.
+Internal users understand the product better than new customers. A region with fast networks does not represent high-latency regions. Bound conclusions to participating groups and plan broader validation.
 
-### 15.3. Chỉ số bị chọn sau khi thấy kết quả
+### 15.3. Post-hoc metric selection
 
-Chọn metric có vẻ tốt sau khi xem dashboard làm tăng nguy cơ diễn giải thiên lệch. Ghi trước metric chính, guardrails, cửa sổ và quy tắc phân tích. Nếu phải thêm metric mới, ghi lý do và phân biệt phân tích xác nhận với phân tích khám phá.
+Picking favorable metrics after viewing dashboards increases confirmation bias. Record primary metrics, guardrails, windows, and analysis rules upfront. If adding a new metric later, document why and separate confirmatory analysis from exploratory analysis.
 
-### 15.4. Dừng sớm vì kết quả thuận lợi
+### 15.4. Peeking and stopping early on favorable results
 
-Với thử nghiệm so sánh, kiểm tra liên tục và dừng ngay khi thấy chênh lệch có thể làm tăng khả năng kết luận sai nếu phương pháp phân tích không tính đến việc xem dữ liệu nhiều lần. Cần thiết kế thời gian, cỡ mẫu và cách đọc kết quả phù hợp; nhờ chuyên gia thống kê khi quyết định có ý nghĩa lớn.
+In comparative experiments, checking continuously and stopping the moment a gap appears increases false-positive conclusions if the statistical method does not account for repeated looks. Design proper duration, sample size, and readout rules; consult a statistician for high-stakes decisions.
 
-### 15.5. Mẫu nhỏ và sự kiện hiếm
+### 15.5. Small samples and rare events
 
-Không thấy lỗi trong một nhóm nhỏ không chứng minh lỗi hiếm không thể xảy ra. Với rủi ro nghiêm trọng, cần kết hợp thử nghiệm giới hạn với kiểm thử có chủ đích, phân tích thiết kế, fault injection, kiểm soát vận hành và bằng chứng khác.
+Observing zero failures in a small group does not prove rare failures cannot happen. For severe risks, combine limited piloting with targeted testing, design analysis, fault injection, operational controls, and other evidence.
 
-## 16. Bảo vệ người dùng, dữ liệu và tính công bằng
+## 16. Protecting users, data, and fairness
 
-Thử nghiệm trên người dùng thật cần tuân theo chính sách sản phẩm và tổ chức:
+Piloting on real users must follow product and organizational policies:
 
-- Không đưa người dùng vào thử nghiệm nếu chưa có căn cứ hoặc thông báo cần thiết.
-- Không dùng dữ liệu nhạy cảm vượt mục đích đã được phê duyệt.
-- Bảo đảm cohort không vô tình loại trừ hoặc gây tác động bất công cho nhóm cần được bảo vệ.
-- Có cách hỗ trợ và phản hồi cho người tham gia.
-- Giới hạn thời gian, quyền truy cập và việc chia sẻ dữ liệu thử nghiệm.
-- Đánh giá tác động của thay đổi đối với khả năng tiếp cận và nhóm người dùng dễ bị ảnh hưởng.
+- Do not enroll users without proper basis or required notices.
+- Do not use sensitive data beyond approved purposes.
+- Ensure cohorts do not inadvertently exclude or unfairly impact protected groups.
+- Provide support and feedback channels for participants.
+- Limit retention, access rights, and sharing of pilot data.
+- Assess impacts on accessibility and vulnerable user groups.
 
-Với thay đổi liên quan giá, tín dụng, bảo hiểm, sức khỏe, quyền truy cập hoặc quyết định ảnh hưởng đáng kể tới cá nhân, cần có đánh giá chuyên môn và phê duyệt theo chính sách trước khi thử nghiệm. Không nên dùng thử nghiệm giới hạn để né nghĩa vụ bảo vệ người dùng.
+For changes affecting pricing, credit, insurance, health, access rights, or significant individual decisions, obtain expert review and policy approval before piloting. Never use small-scale pilots to bypass user protection obligations.
 
-## 17. Vai trò và trách nhiệm
+## 17. Roles and responsibilities
 
-Thử nghiệm nhỏ cần phân định ai thiết kế, ai theo dõi, ai dừng và ai cho phép mở rộng.
+Limited pilots must clarify who designs, monitors, stops, and authorizes expansion.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| Change owner | Mô tả thay đổi, giả thuyết, phạm vi và kế hoạch |
-| Product owner | Xác nhận mục tiêu người dùng, tiêu chí thành công và tác động nghiệp vụ |
-| QA/Test lead | Xác định bằng chứng, test trước thử nghiệm, guardrails và kiểm tra kết quả |
-| Engineering/Service owner | Bảo đảm khả năng triển khai, cô lập, quan sát và rollback |
-| Data/Analytics owner | Xác minh metric, baseline, cohort và chất lượng dữ liệu |
-| Operations/SRE | Theo dõi sức khỏe dịch vụ, on-call, incident và khôi phục |
-| Security/Privacy | Đánh giá kiểm soát bắt buộc khi thay đổi có liên quan |
-| Release authority | Phê duyệt bắt đầu, mở rộng hoặc kết thúc theo thẩm quyền |
+| Change owner | Describe change, hypothesis, scope, and plan |
+| Product owner | Confirm user goals, success criteria, and business impact |
+| QA/Test lead | Define evidence, pre-pilot tests, guardrails, and result verification |
+| Engineering/Service owner | Ensure deployability, isolation, observability, and rollback |
+| Data/Analytics owner | Verify metrics, baseline, cohort, and data quality |
+| Operations/SRE | Monitor service health, on-call, incidents, and recovery |
+| Security/Privacy | Assess mandatory controls when relevant |
+| Release authority | Approve start, expansion, or termination per authority |
 
-Một người có thể giữ nhiều vai trò, nhưng quyền dừng khẩn cấp và quyền mở rộng cần rõ ràng. Người theo dõi metric không nhất thiết có quyền chấp nhận rủi ro hoặc cho phép mở rộng.
+One person can hold multiple roles, but emergency stop authority and expansion authority must remain clear. Metric monitors do not automatically hold authority to accept risk or approve expansion.
 
-## 18. Hồ sơ thử nghiệm và mẫu kế hoạch
+## 18. Pilot record and plan template
 
-Mỗi thử nghiệm nên có một hồ sơ duy nhất để liên kết giả thuyết, cấu hình, kết quả và quyết định.
+Each pilot should have a single record linking hypotheses, configurations, results, and decisions.
 
-Mẫu tham khảo:
+Reference template:
 
 ```text
 EXPERIMENT ID:
@@ -540,119 +540,119 @@ LIMITATIONS / OPEN RISKS:
 FOLLOW-UP ACTIONS (OWNER / DUE DATE):
 ```
 
-Không để các trường quan trọng chỉ tồn tại trong chat. Hồ sơ cần liên kết tới ticket thay đổi, test report, dashboard, incident và quyết định release có liên quan.
+Do not leave key fields buried in chat threads. Link the record to change tickets, test reports, dashboards, incidents, and release decisions.
 
-## 19. Ví dụ hoàn chỉnh: thử nghiệm luồng thanh toán mới
+## 19. Complete example: piloting a new payment flow
 
-Giả sử nhóm thay đổi cách gọi payment provider để giảm thời gian hoàn tất thanh toán. Thay đổi có thể ảnh hưởng giao dịch, trạng thái đơn, đối soát và trải nghiệm người dùng.
+Suppose a team alters how it calls a payment provider to shorten payment completion time. The change can affect transactions, order statuses, reconciliation, and user experience.
 
-### Mục tiêu và giả thuyết
+### Objectives and hypothesis
 
-- **Thay đổi:** phiên bản mới gọi provider qua một luồng xử lý tối ưu hơn.
-- **Giả thuyết:** thời gian hoàn tất p95 giảm mà tỷ lệ thành công và tính đúng đắn tài chính không suy giảm.
-- **Nhóm đầu tiên:** một cohort khách hàng có lưu lượng đủ để đo, được chọn theo quy tắc rõ và không chỉ gồm người dùng nội bộ.
-- **Baseline:** cùng chỉ số theo phân khúc và thời gian tương đương trước thay đổi.
+- **Change:** new version calls the provider via a streamlined processing flow.
+- **Hypothesis:** p95 completion time drops without degrading success rate or financial accuracy.
+- **Initial group:** a customer cohort with sufficient measurable volume, chosen by explicit rules and not limited to internal staff.
+- **Baseline:** the same metrics by segment over an equivalent prior timeframe.
 
-### Kiểm tra trước khi bật
+### Pre-enablement checks
 
-- Unit test cho quy tắc trạng thái và xử lý timeout.
-- Integration test cho provider response, retry, callback trùng và idempotency.
-- Contract test cho schema và mã lỗi.
-- E2E cho hành trình thanh toán và xác nhận đơn.
-- Kiểm tra dashboard, alert, feature flag và rollback.
+- Unit tests for state rules and timeout handling.
+- Integration tests for provider responses, retries, duplicate callbacks, and idempotency.
+- Contract tests for schemas and error codes.
+- E2E tests for checkout and order confirmation journeys.
+- Verification of dashboards, alerts, feature flags, and rollback.
 
-### Tiêu chí
+### Criteria
 
-| Loại | Tiêu chí |
+| Type | Criteria |
 | --- | --- |
-| Thành công | p95 hoàn tất giảm theo mục tiêu đã phê duyệt |
-| Bảo vệ | Tỷ lệ thành công không thấp hơn giới hạn đã định |
-| Bảo vệ | Không có charge trùng hoặc sai số đối soát được xác nhận |
-| Cảnh báo | Timeout hoặc retry tăng bất thường so với baseline |
-| Dừng | Có giao dịch trùng, mất trạng thái tài chính hoặc vi phạm ngưỡng lỗi nghiêm trọng |
-| Mở rộng | Đủ dữ liệu, metric thành công đạt, guardrails ổn định và có phê duyệt |
+| Success | p95 completion time decreases per approved target |
+| Guardrail | Success rate does not fall below defined limit |
+| Guardrail | Zero confirmed double charges or reconciliation discrepancies |
+| Warning | Timeouts or retries rise abnormally vs. baseline |
+| Stop | Duplicate transactions, lost financial state, or critical error threshold breached |
+| Expand | Sufficient data, success metrics met, guardrails stable, and approved |
 
-### Theo dõi và quyết định
+### Monitoring and decisions
 
-Trong từng checkpoint, nhóm so sánh cohort mới với baseline, phân tích theo provider, khu vực và loại giao dịch. Nếu latency giảm nhưng timeout tăng ở một provider, nhóm giữ nguyên phạm vi và điều tra thay vì mở rộng. Nếu phát hiện charge trùng, nhóm dừng ngay, tắt flag theo kế hoạch, đối soát dữ liệu và kích hoạt incident process.
+At each checkpoint, the team compares the new cohort to baseline, segmented by provider, region, and transaction type. If latency drops yet timeouts spike for one provider, the team holds scope and investigates instead of expanding. If a double charge is detected, the team stops immediately, disables the flag per plan, reconciles data, and initiates the incident process.
 
-Nếu toàn bộ tiêu chí đạt trong cửa sổ đã định, release authority có thể phê duyệt tăng cohort theo bước. Sau mỗi bước, nhóm tiếp tục đánh giá vì lưu lượng lớn hơn có thể bộc lộ giới hạn chưa thấy ở mẫu nhỏ.
+If all criteria pass within the defined window, the release authority may approve stepping up the cohort. After each step, the team keeps evaluating because larger traffic can uncover limits unseen at small scale.
 
-### Kết thúc thử nghiệm
+### Closing the pilot
 
-Hồ sơ cuối cần nêu giả thuyết được hỗ trợ hay bác bỏ, chỉ số và giới hạn dữ liệu, sự cố/near miss, quyết định mở rộng hoặc rollback, các rủi ro còn lại và hành động tiếp theo. Nếu thay đổi được mở rộng toàn bộ, vẫn cần theo dõi sau rollout theo kế hoạch.
+The final record states whether the hypothesis was supported or refuted, metrics and data limits, incidents/near misses, expansion or rollback decisions, residual risks, and follow-up actions. If expanded globally, post-rollout monitoring continues per plan.
 
-## 20. Những sai lầm thường gặp
+## 20. Common mistakes
 
-- **Không có giả thuyết:** bật thay đổi rồi tìm chỉ số phù hợp sau đó.
-- **Chọn cohort thuận lợi:** kết quả tốt nhưng không đại diện người dùng mục tiêu.
-- **Chỉ đo chỉ số thành công:** bỏ qua lỗi, dữ liệu sai hoặc tác động phụ.
-- **Không có baseline:** không biết kết quả thay đổi so với trạng thái nào.
-- **Mở rộng theo lịch:** hết một ngày là tăng tỷ lệ dù chưa đủ dữ liệu.
-- **Coi không có cảnh báo là an toàn:** telemetry có thể thiếu hoặc nhóm thử quá nhỏ.
-- **Không kiểm tra rollback:** phát hiện lỗi nhưng không thể tắt thay đổi an toàn.
-- **Dùng pilot thay cho kiểm thử bắt buộc:** đưa rủi ro chưa kiểm soát tới người dùng.
-- **Thay metric giữa thử nghiệm mà không ghi nhận:** làm kết quả khó diễn giải.
-- **Không phân biệt canary và A/B test:** kết luận về trải nghiệm từ dữ liệu chỉ đủ đánh giá sức khỏe kỹ thuật.
-- **Không đánh giá lại khi mở rộng:** giả định ở 1% có thể không đúng ở 50% hoặc toàn bộ lưu lượng.
-- **Không lưu quyết định:** nhóm sau không biết vì sao đã mở rộng hoặc rollback.
+- **No hypothesis:** turning on changes first and hunting for favorable metrics afterward.
+- **Picking convenient cohorts:** good results that do not represent target users.
+- **Measuring only success metrics:** ignoring errors, corrupted data, or side effects.
+- **No baseline:** not knowing what baseline results changed against.
+- **Expanding on a schedule:** raising percentages after one day without sufficient data.
+- **Treating silence as safety:** telemetry may be broken or the trial group too small.
+- **Not testing rollback:** spotting errors yet failing to disable the change safely.
+- **Using pilots instead of mandatory testing:** exposing users to uncontrolled risks.
+- **Changing metrics mid-pilot unrecorded:** making results hard to interpret.
+- **Confusing canary and A/B tests:** drawing UX conclusions from data sufficient only for technical health.
+- **Not re-evaluating upon expansion:** assumptions at 1% may fail at 50% or 100% traffic.
+- **Not saving decisions:** future teams do not know why expansion or rollback occurred.
 
-## 21. Checklist trước, trong và sau thử nghiệm
+## 21. Pre-, during-, and post-pilot checklist
 
-**Trước khi bắt đầu**
+**Before starting**
 
-- [ ] Thay đổi, mục tiêu và giả thuyết được mô tả rõ.
-- [ ] Phạm vi, cohort, nhóm đối chứng và quy tắc định tuyến được xác định.
-- [ ] Baseline và định nghĩa metric được kiểm tra.
-- [ ] Tiêu chí thành công, guardrails, cảnh báo, dừng và mở rộng được ghi trước.
-- [ ] Các kiểm thử bắt buộc trước rollout đã đạt.
-- [ ] Feature flag, quyền thay đổi và audit log đã được xác minh.
-- [ ] Dashboard, alert, on-call và người có quyền dừng đã sẵn sàng.
-- [ ] Rollback hoặc phương án phục hồi dữ liệu đã được kiểm tra.
-- [ ] Privacy, security và yêu cầu thông báo đã được xem xét khi cần.
+- [ ] Change, objective, and hypothesis are clearly described.
+- [ ] Scope, cohort, control group, and routing rules are defined.
+- [ ] Baseline and metric definitions are verified.
+- [ ] Success, guardrail, warning, stop, and expansion criteria are documented upfront.
+- [ ] Mandatory pre-rollout tests have passed.
+- [ ] Feature flag, change permissions, and audit logs are verified.
+- [ ] Dashboards, alerts, on-call, and stop-authority holders are ready.
+- [ ] Rollback or data recovery plans are tested.
+- [ ] Privacy, security, and notification needs are reviewed when applicable.
 
-**Trong thử nghiệm**
+**During the pilot**
 
-- [ ] Xác minh đúng cohort nhận thay đổi và nhóm đối chứng không bị nhiễm.
-- [ ] Theo dõi metric thành công và guardrails theo lịch.
-- [ ] Giữ log, trace, cấu hình và phiên bản của từng checkpoint.
-- [ ] Ghi nhận sự kiện bất thường, thay đổi khác và dữ liệu thiếu.
-- [ ] Không mở rộng khi chưa đủ dữ liệu hoặc còn blocker.
-- [ ] Kích hoạt dừng khi điều kiện đã định xảy ra.
+- [ ] Verify the intended cohort receives the change and control remains uncontaminated.
+- [ ] Monitor success metrics and guardrails on schedule.
+- [ ] Preserve logs, traces, configs, and versions for each checkpoint.
+- [ ] Record anomalies, concurrent changes, and missing data.
+- [ ] Do not expand without sufficient data or while blockers exist.
+- [ ] Trigger stop immediately when defined stop conditions occur.
 
-**Sau thử nghiệm**
+**After the pilot**
 
-- [ ] Kết luận dựa trên tiêu chí đã xác định và nêu giới hạn.
-- [ ] Quyết định continue, adjust, expand, hold hoặc rollback được ghi nhận.
-- [ ] Các sự cố và near miss được liên kết với incident/defect.
-- [ ] Hành động tiếp theo có owner, deadline và bằng chứng hoàn tất.
-- [ ] Phạm vi mở rộng được đánh giá lại theo lưu lượng và nhóm người dùng mới.
-- [ ] Kế hoạch theo dõi sau rollout được duy trì.
+- [ ] Conclusions are based on predefined criteria with limitations stated.
+- [ ] Continue, adjust, expand, hold, or rollback decisions are documented.
+- [ ] Incidents and near misses are linked to incident/defect records.
+- [ ] Follow-up actions have owners, deadlines, and completion evidence.
+- [ ] Expanded scope is re-evaluated against new traffic and user segments.
+- [ ] Post-rollout monitoring plan is maintained.
 
-## 22. Những điểm cần ghi nhớ
+## 22. Key takeaways
 
-- Thử nghiệm thay đổi ở phạm vi nhỏ giúp thu thập bằng chứng thực tế trong khi giới hạn tác động.
-- Cần phân biệt pilot, canary, phased rollout, A/B test và shadow traffic theo mục tiêu.
-- Bắt đầu bằng giả thuyết có thể kiểm chứng và tiêu chí được xác định trước.
-- Đo cả kết quả mong muốn, guardrails và tín hiệu chẩn đoán.
-- Baseline phải có định nghĩa, cửa sổ và điều kiện so sánh phù hợp.
-- Cohort cần được chọn có chủ đích, cô lập được và có giới hạn suy rộng rõ.
-- Feature flag hoặc canary không thay thế kiểm thử bắt buộc trước rollout.
-- Điều kiện dừng, quyền dừng và rollback phải được chuẩn bị trước khi bật thay đổi.
-- Chỉ mở rộng khi đủ dữ liệu, guardrails ổn định và có phê duyệt đúng thẩm quyền.
-- Kết quả inconclusive cần được ghi nhận; không biến thiếu bằng chứng thành kết luận thành công.
-- Bảo vệ người dùng, dữ liệu và nhóm dễ bị ảnh hưởng trong suốt thử nghiệm.
-- Lưu hồ sơ và theo dõi sau rollout để quyết định có thể truy nguyên và kiểm chứng.
+- Piloting changes at small scale gathers real-world evidence while bounding blast radius.
+- Distinguish pilots, canary releases, phased rollouts, A/B tests, and shadow traffic by purpose.
+- Start with a testable hypothesis and predefined criteria.
+- Measure intended outcomes, guardrails, and diagnostic signals together.
+- Baselines require aligned definitions, windows, and comparable conditions.
+- Cohorts must be deliberately chosen, isolatable, and clear on generalization limits.
+- Feature flags or canaries do not replace mandatory pre-rollout testing.
+- Stop conditions, stop authority, and rollback must be prepared before enabling changes.
+- Expand only when data is sufficient, guardrails are stable, and proper approval is granted.
+- Record inconclusive outcomes; never turn missing evidence into a success conclusion.
+- Protect users, data, and vulnerable groups throughout the pilot.
+- Archive records and maintain post-rollout monitoring for traceable, verifiable decisions.
 
-## Câu hỏi tự kiểm tra
+## Self-check questions
 
-1. Vì sao thử nghiệm ở phạm vi nhỏ là lớp kiểm soát bổ sung chứ không thay thế kiểm thử trước phát hành?
-2. Phân biệt pilot, canary release, phased rollout, A/B test và shadow traffic.
-3. Một giả thuyết thử nghiệm tốt cần có những thành phần nào?
-4. Phân biệt tiêu chí thành công, guardrail, ngưỡng cảnh báo, điều kiện dừng và điều kiện mở rộng.
-5. Baseline cần được chọn và kiểm tra như thế nào để tránh so sánh sai?
-6. Làm thế nào chọn cohort đủ đại diện nhưng vẫn giới hạn được tác động?
-7. Nếu metric thành công cải thiện nhưng tỷ lệ lỗi tăng, nhóm cần quyết định ra sao?
-8. Những gì cần kiểm tra trước khi dùng feature flag hoặc canary?
-9. Vì sao rollback phải bao gồm cả dữ liệu và giao dịch đang xử lý?
-10. Hãy lập kế hoạch thử nghiệm nhỏ cho một thay đổi sản phẩm, gồm giả thuyết, cohort, baseline, metric, guardrails, điều kiện dừng, quyền quyết định và kế hoạch mở rộng.
+1. Why is small-scale piloting an additional control layer rather than a replacement for pre-release testing?
+2. Distinguish pilot, canary release, phased rollout, A/B test, and shadow traffic.
+3. What components does a good pilot hypothesis require?
+4. Distinguish success criteria, guardrails, warning thresholds, stop conditions, and expansion criteria.
+5. How must a baseline be chosen and verified to avoid flawed comparisons?
+6. How do you choose a cohort that is representative enough while still bounding impact?
+7. If a success metric improves while error rates rise, how should the team decide?
+8. What checks are needed before using a feature flag or canary?
+9. Why must rollback plans cover data and in-flight transactions?
+10. Draft a small-scale pilot plan for a product change, including hypothesis, cohort, baseline, metrics, guardrails, stop conditions, decision authority, and expansion plan.

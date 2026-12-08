@@ -1,37 +1,37 @@
-# Cấu hình điều kiện, tính năng tùy chọn và tính rõ ràng của đồ thị
+# Conditional Configuration, Optional Features, and Graph Clarity
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **conditional composition**: tạo và lắp ghép những implementation khác nhau dựa trên cấu hình, nhưng vẫn giữ dependency của consumer minh bạch.
-- Phân biệt **tính năng tùy chọn** với **phụ thuộc tùy chọn**; lựa chọn giữa no-op implementation, `Optional`, factory hoặc policy khi có nhu cầu thực tế.
-- Kiểm tra cấu hình **ngay ở composition root**, tránh tạo một đồ thị thiếu dependency hoặc chứa một đối tượng chưa sẵn sàng.
-- Vẽ hai **đồ thị instance thực tế** tương ứng với hai nhánh cấu hình, thay vì chỉ nhìn vào các điều kiện `if` trong mã.
-- Phân biệt lựa chọn tại **thời điểm khởi động** với quyết định dựa trên dữ liệu **mỗi request** hoặc cờ được thay đổi trong lúc chạy.
-- Thực hành constructor injection, composition root, quản lý scope/vòng đời và kiểm thử từng nhánh bằng Java thuần trước khi sử dụng DI container.
+- Explain **conditional composition**: creating and wiring different implementations based on configuration while keeping consumer dependencies transparent.
+- Distinguish **optional features** from **optional dependencies**; choose among a no-op implementation, `Optional`, a factory, or a policy based on actual needs.
+- Validate configuration **right at the composition root**, avoiding creating a graph missing dependencies or holding an unready object.
+- Draw the two **actual instance graphs** corresponding to two configuration branches, rather than looking only at `if` statements in code.
+- Distinguish **startup-time** selection from decisions based on **per-request** data or flags changed at runtime.
+- Practice constructor injection, composition roots, scope/lifecycle management, and testing each branch in plain Java before using a DI container.
 
-Bài thuộc chương **Cấu hình lắp ghép** trong mô-đun **Dependency Injection (DI)** và **Inversion of Control (IoC)**. Tư tưởng xuyên suốt của DI là tách **việc sử dụng phụ thuộc** khỏi **việc tạo và lắp ghép**. Khi có tùy chọn bật/tắt một thành phần, việc tách này cần được giữ nhất quán: **consumer dùng hợp đồng, còn composition root quyết định implementation nào tồn tại trong đồ thị lúc khởi động**.
+This lesson belongs to the **Composition Configuration** chapter in the **Dependency Injection (DI)** and **Inversion of Control (IoC)** module. The overarching idea of DI is separating **using dependencies** from **creating and wiring them**. When a component can be toggled on or off, this separation should remain consistent: **the consumer uses the contract, while the composition root decides which implementation exists in the graph at startup**.
 
-## 1. Cấu hình điều kiện làm thay đổi điều gì?
+## 1. What Does Conditional Configuration Change?
 
-Giả sử ứng dụng có chức năng checkout đơn hàng. Hai khả năng là **bắt buộc**:
+Suppose an application has an order checkout feature. Two capabilities are **mandatory**:
 
-1. `PaymentGateway`: thực hiện thanh toán.
-2. `OrderRepository`: lưu trạng thái đơn đã thanh toán.
+1. `PaymentGateway`: processes payment.
+2. `OrderRepository`: stores the paid order state.
 
-Hệ thống còn có một tính năng **tùy chọn**: gửi biên nhận sau khi thanh toán thành công. Ở môi trường thử nghiệm, có thể bật chế độ in biên nhận ra console; ở một cấu hình khác, tính năng này bị tắt hoàn toàn.
+The system also has an **optional** feature: sending a receipt after successful payment. In a test environment, printing receipts to the console may be enabled; in another configuration, this feature is turned off completely.
 
-Đặt tên cấu hình `ReceiptMode`:
+Name the configuration `ReceiptMode`:
 
-| Chế độ cấu hình | Kết quả lắp ghép | Hành vi quan sát được |
+| Configuration Mode | Wiring Result | Observed Behavior |
 | --- | --- | --- |
-| `CONSOLE` | Tiêm `ConsoleReceiptNotifier` vào checkout | Thanh toán xong, chương trình in biên nhận giả lập. |
-| `DISABLED` | Tiêm `NoOpReceiptNotifier` vào checkout | Thanh toán và cập nhật trạng thái như thường lệ; bỏ qua bước gửi biên nhận. |
+| `CONSOLE` | Inject `ConsoleReceiptNotifier` into checkout | After payment, the program prints a simulated receipt. |
+| `DISABLED` | Inject `NoOpReceiptNotifier` into checkout | Pays and updates state as usual; skips sending a receipt. |
 
-Điểm quan trọng là **`CheckoutService` không cần chứa `if (config.receiptMode == ...)`**, cũng không biết lớp `ConsoleReceiptNotifier` hay `NoOpReceiptNotifier` được khởi tạo thế nào.
+The key point is that **`CheckoutService` does not need `if (config.receiptMode == ...)`**, nor does it know how `ConsoleReceiptNotifier` or `NoOpReceiptNotifier` is instantiated.
 
-Trong cả hai cấu hình, constructor của `CheckoutService` vẫn có cùng hợp đồng:
+In both configurations, `CheckoutService`'s constructor keeps the same contract:
 
 ```java
 CheckoutService(OrderRepository orders,
@@ -39,21 +39,21 @@ CheckoutService(OrderRepository orders,
                 ReceiptNotifier receipts)
 ```
 
-`ReceiptNotifier` vẫn là **dependency bắt buộc của object theo thiết kế này**; *hành vi gửi biên nhận* mới là tính năng có thể bật/tắt. Khi tắt, một implementation hợp lệ thực hiện **không có tác dụng phụ**. Cách diễn đạt này khác với việc tiêm `null` hoặc khởi tạo service khi thiếu một tham số constructor.
+`ReceiptNotifier` remains a **mandatory object dependency under this design**; *the receipt-sending behavior* is what can be enabled/disabled. When disabled, a valid implementation performs **no side effects**. Expressing it this way differs from injecting `null` or instantiating a service while missing a constructor parameter.
 
-### Phân biệt ba tầng quyết định
+### Distinguishing Three Decision Layers
 
-| Tầng | Trách nhiệm | Ví dụ |
+| Layer | Responsibility | Example |
 | --- | --- | --- |
-| **Cấu hình khởi động** | Mô tả môi trường muốn bật tính năng nào | `--receipt=console` hoặc `--receipt=off`. |
-| **Composition root** | Kiểm tra cấu hình, tạo đúng implementation, nối object graph | Chọn `ConsoleReceiptNotifier` hay `NoOpReceiptNotifier`. |
-| **Consumer nghiệp vụ** | Gọi hợp đồng đã tiêm và xử lý luồng nghiệp vụ | `receipts.notifyPaid(order)`. |
+| **Startup configuration** | Describes which features the environment wants enabled | `--receipt=console` or `--receipt=off`. |
+| **Composition root** | Validates configuration, creates the right implementation, wires the object graph | Chooses `ConsoleReceiptNotifier` or `NoOpReceiptNotifier`. |
+| **Business consumer** | Calls the injected contract and executes the business flow | `receipts.notifyPaid(order)`. |
 
-Việc lắp ghép phụ thuộc có điều kiện không phải là lời mời đưa mọi cờ cấu hình vào từng service. Nếu nghiệp vụ không cần biết *vì sao* một implementation được chọn, nó cũng không cần biết cờ dùng để chọn.
+Conditional dependency wiring is not an invitation to push every configuration flag into every service. If business logic does not need to know *why* an implementation was chosen, it does not need to know the flag used to choose it.
 
-## 2. Hai đồ thị đối tượng phải được đọc rõ ràng
+## 2. Both Object Graphs Must Be Easy to Read
 
-Quy ước cạnh `A → B`: **A sử dụng B**. Trong cấu hình bật biên nhận:
+Edge convention `A → B`: **A uses B**. In the configuration with receipts enabled:
 
 ```mermaid
 flowchart LR
@@ -62,7 +62,7 @@ flowchart LR
     C -->|receipts| R["receipts : ConsoleReceiptNotifier"]
 ```
 
-Khi cấu hình tắt biên nhận:
+When configuration disables receipts:
 
 ```mermaid
 flowchart LR
@@ -71,30 +71,30 @@ flowchart LR
     C -->|receipts| N["receipts : NoOpReceiptNotifier"]
 ```
 
-Hai đồ thị có **cùng cấu trúc cạnh** và cùng kiểu phụ thuộc ở constructor. Chúng khác ở **đỉnh implementation** tương ứng với `ReceiptNotifier`. Trong ví dụ này, `CheckoutService` không phải thực hiện tra cứu dependency, không cần tự gọi `new` và không phải xử lý `null`.
+Both graphs have the **same edge structure** and the same constructor dependency types. They differ at the **implementation node** corresponding to `ReceiptNotifier`. In this example, `CheckoutService` does not perform dependency lookups, does not call `new`, and does not handle `null`.
 
-Composition root có thể được hình dung là vùng tạo và lắp ghép ở bên ngoài đồ thị sử dụng:
+The composition root can be pictured as the creation and wiring zone outside the usage graph:
 
 ```mermaid
 flowchart TB
     CFG["AppConfig: ReceiptMode"] --> ROOT["ApplicationComposition.compose(...)"]
-    ROOT -->|luôn tạo/cấp| ORD["OrderRepository"]
-    ROOT -->|luôn tạo/cấp| PAY["PaymentGateway"]
+    ROOT -->|always creates/supplies| ORD["OrderRepository"]
+    ROOT -->|always creates/supplies| PAY["PaymentGateway"]
     ROOT -->|CONSOLE| REAL["ConsoleReceiptNotifier"]
     ROOT -->|DISABLED| NOOP["NoOpReceiptNotifier"]
     ORD --> USE["CheckoutService"]
     PAY --> USE
-    REAL -.->|một nhánh được chọn| USE
-    NOOP -.->|một nhánh được chọn| USE
+    REAL -.->|one branch selected| USE
+    NOOP -.->|one branch selected| USE
 ```
 
-Hình tổng hợp trên cho thấy **các nhánh lắp ghép có thể xảy ra**, không có nghĩa cả `ConsoleReceiptNotifier` và `NoOpReceiptNotifier` đều được tiêm vào service cùng lúc. Khi chạy, chỉ **một** implementation được chọn trong ví dụ này.
+The combined diagram shows the **possible wiring branches**; it does not mean both `ConsoleReceiptNotifier` and `NoOpReceiptNotifier` are injected into the service at the same time. At runtime, only **one** implementation is chosen in this example.
 
-## 3. Ví dụ Java thuần: cấu hình được chọn ở composition root
+## 3. Plain Java Example: Configuration Selected at the Composition Root
 
-Chương trình dưới đây chỉ mô phỏng thanh toán, lưu trạng thái trong bộ nhớ và xuất biên nhận ra console. Nó **không thu tiền hoặc gửi email thật**. Ứng dụng yêu cầu một tham số dòng lệnh rõ ràng, tránh âm thầm bật/tắt tính năng do thiếu cấu hình.
+The program below only simulates payment, stores state in memory, and prints receipts to the console. It **does not charge real money or send real emails**. The application requires an explicit command-line argument to avoid silently toggling features due to missing configuration.
 
-Lưu toàn bộ mã sau vào tệp **`Main.java`** (JDK 8 trở lên):
+Save the entire code below into **`Main.java`** (JDK 8 or higher):
 
 ```java
 import java.util.HashMap;
@@ -106,7 +106,7 @@ enum ReceiptMode {
     CONSOLE, DISABLED
 }
 
-// Cấu hình bất biến cho một lần khởi động ứng dụng.
+// Immutable configuration for one application startup.
 final class AppConfig {
     final ReceiptMode receiptMode;
 
@@ -118,7 +118,7 @@ final class AppConfig {
         Objects.requireNonNull(args, "args");
         if (args.length != 1) {
             throw new IllegalArgumentException(
-                    "Cần một tham số: --receipt=console hoặc --receipt=off");
+                    "Requires one argument: --receipt=console or --receipt=off");
         }
         if ("--receipt=console".equals(args[0])) {
             return new AppConfig(ReceiptMode.CONSOLE);
@@ -127,11 +127,11 @@ final class AppConfig {
             return new AppConfig(ReceiptMode.DISABLED);
         }
         throw new IllegalArgumentException(
-                "Chế độ không được hỗ trợ: " + args[0]);
+                "Unsupported mode: " + args[0]);
     }
 }
 
-// Dữ liệu của một đơn; không phải dependency của container.
+// Data for one order; not a container dependency.
 final class Order {
     final String id;
     final String email;
@@ -142,13 +142,13 @@ final class Order {
         this.email = Objects.requireNonNull(email, "email");
         if (id.trim().isEmpty() || email.trim().isEmpty()
                 || amountVnd <= 0) {
-            throw new IllegalArgumentException("Thông tin đơn không hợp lệ");
+            throw new IllegalArgumentException("Invalid order details");
         }
         this.amountVnd = amountVnd;
     }
 }
 
-// Các hợp đồng mà checkout cần.
+// Contracts required by checkout.
 interface PaymentGateway {
     boolean charge(Order order);
 }
@@ -161,17 +161,17 @@ interface ReceiptNotifier {
     void notifyPaid(Order order);
 }
 
-// Provider giả lập, không thực hiện thanh toán thật.
+// Simulated provider; does not perform real payment.
 final class DemoPaymentGateway implements PaymentGateway {
     @Override
     public boolean charge(Order order) {
-        System.out.println("[DEMO] Thanh toán " + order.amountVnd
-                + " VND cho " + order.id);
+        System.out.println("[DEMO] Charged " + order.amountVnd
+                + " VND for " + order.id);
         return true;
     }
 }
 
-// Provider giả lập, không truy cập cơ sở dữ liệu.
+// Simulated provider; does not access a database.
 final class InMemoryOrderRepository implements OrderRepository {
     private final Map<String, Boolean> paid = new HashMap<>();
 
@@ -186,25 +186,25 @@ final class InMemoryOrderRepository implements OrderRepository {
     }
 }
 
-// Implementation khi chức năng biên nhận được bật.
+// Implementation when the receipt feature is enabled.
 final class ConsoleReceiptNotifier implements ReceiptNotifier {
     @Override
     public void notifyPaid(Order order) {
-        System.out.println("[DEMO] Biên nhận gửi tới " + order.email
-                + " cho " + order.id);
+        System.out.println("[DEMO] Receipt sent to " + order.email
+                + " for " + order.id);
     }
 }
 
-// Implementation có hợp đồng hợp lệ nhưng cố ý không có tác dụng phụ.
+// Implementation with valid contract but intentionally no side effects.
 final class NoOpReceiptNotifier implements ReceiptNotifier {
     @Override
     public void notifyPaid(Order order) {
         Objects.requireNonNull(order, "order");
-        // Tính năng đã tắt: không thực hiện gửi.
+        // Feature disabled: do not send.
     }
 }
 
-// Consumer chỉ dùng hợp đồng; không giữ AppConfig/Container.
+// Consumer uses only contracts; does not hold AppConfig/Container.
 final class CheckoutService {
     private final OrderRepository orders;
     private final PaymentGateway payments;
@@ -228,7 +228,7 @@ final class CheckoutService {
     }
 }
 
-// Composition root: điều kiện nằm ở đây, không nằm trong CheckoutService.
+// Composition root: conditionals live here, not inside CheckoutService.
 final class ApplicationComposition {
     private ApplicationComposition() {}
 
@@ -244,7 +244,7 @@ final class ApplicationComposition {
         ReceiptNotifier notifier;
         switch (config.receiptMode) {
             case CONSOLE:
-                // Chỉ tạo implementation bật tính năng khi nhánh này được chọn.
+                // Create the enabled implementation only when this branch is selected.
                 notifier = Objects.requireNonNull(
                         Objects.requireNonNull(enabledNotifierProvider,
                                 "enabledNotifierProvider").get(),
@@ -255,7 +255,7 @@ final class ApplicationComposition {
                 break;
             default:
                 throw new IllegalArgumentException(
-                        "Chưa hỗ trợ mode: " + config.receiptMode);
+                        "Unsupported mode: " + config.receiptMode);
         }
 
         return new CheckoutService(orders, payments, notifier);
@@ -264,7 +264,7 @@ final class ApplicationComposition {
 
 public class Main {
     public static void main(String[] args) {
-        // Sai/thừa/thiếu tham số sẽ bị từ chối ngay khi khởi động.
+        // Invalid/extra/missing arguments are rejected right at startup.
         AppConfig config = AppConfig.fromArgs(args);
 
         InMemoryOrderRepository orders = new InMemoryOrderRepository();
@@ -280,7 +280,7 @@ public class Main {
 }
 ```
 
-### Chạy cả hai cấu hình
+### Run Both Configurations
 
 ```bash
 javac -encoding UTF-8 Main.java
@@ -288,60 +288,60 @@ java Main --receipt=console
 java Main --receipt=off
 ```
 
-Với **`--receipt=console`**, kết quả dự kiến:
+With **`--receipt=console`**, expected output:
 
 ```text
-[DEMO] Thanh toán 120000 VND cho DH-401
+[DEMO] Charged 120000 VND for DH-401
 [DEMO] PAID DH-401
-[DEMO] Biên nhận gửi tới khach@example.com cho DH-401
+[DEMO] Receipt sent to khach@example.com for DH-401
 Checkout paid: true
 Repository paid: true
 ```
 
-Với **`--receipt=off`**, kết quả dự kiến:
+With **`--receipt=off`**, expected output:
 
 ```text
-[DEMO] Thanh toán 120000 VND cho DH-401
+[DEMO] Charged 120000 VND for DH-401
 [DEMO] PAID DH-401
 Checkout paid: true
 Repository paid: true
 ```
 
-Hai kết quả chỉ khác **tác dụng của bước biên nhận**. Mã nghiệp vụ `CheckoutService.checkout(...)` không đổi. Khi truyền tham số sai, chẳng hạn `--receipt=maybe`, `AppConfig.fromArgs` báo `IllegalArgumentException` thay vì âm thầm chọn một nhánh.
+The two outputs differ only in **the effect of the receipt step**. The business code `CheckoutService.checkout(...)` does not change. When an invalid argument is passed, such as `--receipt=maybe`, `AppConfig.fromArgs` throws `IllegalArgumentException` instead of silently picking a branch.
 
-### Điểm đáng chú ý trong mã
+### Notable Points in the Code
 
-| Vị trí | Quyết định | Ý nghĩa với DI |
+| Location | Decision | Significance for DI |
 | --- | --- | --- |
-| `AppConfig.fromArgs` | Chấp nhận đúng các mode đã hỗ trợ | Phát hiện cấu hình sai trước khi chạy nghiệp vụ. |
-| `ApplicationComposition.compose` | Chọn implementation của `ReceiptNotifier` | **Conditional wiring** nằm ở ranh giới lắp ghép. |
-| `ConsoleReceiptNotifier::new` | Cung cấp khả năng tạo implementation bật tính năng | Không phải tạo trước tài nguyên của nhánh bị tắt. |
-| `new NoOpReceiptNotifier()` | Cung cấp hành vi vô tác dụng có chủ đích | Constructor của service vẫn nhận dependency không-null. |
-| `new CheckoutService(...)` | Nhận đúng ba dependency bắt buộc | Consumer hợp lệ ngay khi khởi tạo. |
-| `checkout.checkout(sample)` | Sử dụng hợp đồng của các dependency đã chọn | Service không biết cấu hình và API container. |
+| `AppConfig.fromArgs` | Accepts only supported modes | Detects invalid configuration before running business logic. |
+| `ApplicationComposition.compose` | Selects the `ReceiptNotifier` implementation | **Conditional wiring** resides at the assembly boundary. |
+| `ConsoleReceiptNotifier::new` | Provides the ability to construct the enabled implementation | Avoids prematurely creating resources for disabled branches. |
+| `new NoOpReceiptNotifier()` | Provides intentional no-op behavior | Service constructor still receives a non-null dependency. |
+| `new CheckoutService(...)` | Accepts exactly three mandatory dependencies | Consumer is valid immediately upon instantiation. |
+| `checkout.checkout(sample)` | Uses contracts of the selected dependencies | Service knows neither configuration nor container APIs. |
 
-`Supplier<? extends ReceiptNotifier>` chỉ là **factory có kiểu hẹp** để cung cấp `ReceiptNotifier` khi cần. Nó không phải API giải quyết mọi service như `container.resolve(Class<T>)`. Trong mã demo, supplier tạo `ConsoleReceiptNotifier` không có tài nguyên bên ngoài. Với implementation thực, factory có thể nhận các client/connection đã được cấu hình tại bootstrap và cần hợp đồng ownership rõ ràng.
+`Supplier<? extends ReceiptNotifier>` is merely a **narrowly typed factory** to supply `ReceiptNotifier` when needed. It is not a general service-resolution API like `container.resolve(Class<T>)`. In the demo code, the supplier creates `ConsoleReceiptNotifier` with no external resources. With a real implementation, the factory might receive clients/connections already configured at bootstrap and requires a clear ownership contract.
 
-## 4. No-op hay `Optional`: chọn theo ý nghĩa hợp đồng
+## 4. No-Op vs. `Optional`: Choosing by Contract Meaning
 
-Không phải mọi chức năng tùy chọn đều nên dùng no-op, và không phải mọi dependency có thể thiếu đều nên biểu diễn bằng `null`.
+Not every optional capability should use a no-op, and not every potentially absent dependency should be represented with `null`.
 
-### 4.1. Khi no-op là lựa chọn hợp lý
+### 4.1. When No-Op Is a Reasonable Choice
 
-No-op thích hợp nếu:
+A no-op is appropriate when:
 
-- Thành phần cung cấp **tác dụng phụ bổ trợ**, chẳng hạn xuất thông tin demo, đo một metrics tùy chọn hoặc phát thông báo có thể được tắt theo yêu cầu.
-- Consumer **không cần giá trị trả về** từ hành động đó để quyết định kết quả chính.
-- Việc bỏ qua hành động được **cho phép rõ ràng** bởi hợp đồng nghiệp vụ và người sử dụng hệ thống.
-- API có thể diễn đạt hành vi không làm gì mà vẫn giữ các điều kiện đầu vào cần thiết.
+- The component provides **auxiliary side effects**, such as demo output, optional metrics recording, or notifications that can be turned off on demand.
+- The consumer **does not need a return value** from that action to decide the primary outcome.
+- Skipping the action is **explicitly allowed** by the business contract and system users.
+- The API can express doing nothing while still upholding required input preconditions.
 
-Ví dụ `ReceiptNotifier.notifyPaid(order)` trả `void`. `NoOpReceiptNotifier` vẫn giữ chữ ký và có thể thay thế trong **đúng cấu hình đã cho phép tắt**.
+For example, `ReceiptNotifier.notifyPaid(order)` returns `void`. `NoOpReceiptNotifier` preserves the signature and is substitutable in **the exact configuration that allows disabling it**.
 
-Tuy nhiên, **không dùng no-op để che lỗi** trong các chức năng bắt buộc: thanh toán, xác thực quyền truy cập, ghi log kiểm toán bắt buộc hoặc đảm bảo dữ liệu. Một `NoOpPaymentGateway` âm thầm bỏ qua thanh toán rồi trả thành công sẽ **vi phạm ngữ nghĩa nghiệp vụ**. Nếu chức năng bắt buộc không thể khởi tạo, ứng dụng nên từ chối khởi động hoặc từ chối nghiệp vụ theo hợp đồng.
+However, **do not use a no-op to hide failures** in mandatory capabilities: payments, access authorization, mandatory audit logging, or data durability. A `NoOpPaymentGateway` that silently skips charging and returns success **violates business semantics**. If a mandatory capability cannot be initialized, the application should refuse to start or reject the operation per contract.
 
-### 4.2. Khi `Optional<Dependency>` rõ nghĩa hơn
+### 4.2. When `Optional<Dependency>` Is Clearer
 
-Có những trường hợp consumer **cần biết tính năng có hay không** để quyết định luồng xử lý, ví dụ chỉ hiển thị nút “xuất PDF” nếu thực sự có bộ xuất PDF. Khi đó một dependency tùy chọn được biểu diễn bằng một API rõ ràng có thể hợp lý:
+There are cases where the consumer **needs to know whether a feature exists** to decide its processing flow—for example, displaying an "Export PDF" button only if a PDF exporter is actually available. In such cases, representing an optional dependency via an explicit API can make sense:
 
 ```java
 import java.util.Objects;
@@ -364,63 +364,63 @@ final class DocumentFacade {
 }
 ```
 
-Đây là một ví dụ **độc lập** với `Main.java` ở trên. `Optional` diễn đạt sự **vắng mặt có ý nghĩa**; `DocumentFacade` cần quan sát điều đó để hiển thị năng lực. Không nên gói **mọi dependency bắt buộc** trong `Optional` chỉ để tránh lỗi lắp ghép ở khởi động. Cũng không nên dùng `Optional` để thay `ReceiptNotifier` nếu việc chỉ thêm `ifPresent` ở mọi nơi làm nhiễu luồng nghiệp vụ mà không mang ý nghĩa thực.
+This is an **independent** example from `Main.java` above. `Optional` expresses **meaningful absence**; `DocumentFacade` needs to observe it to advertise capability. You should not wrap **every mandatory dependency** in `Optional` just to avoid startup wiring errors. Nor should you use `Optional` to replace `ReceiptNotifier` if sprinkling `ifPresent` everywhere merely clutters business logic without real meaning.
 
-### 4.3. So sánh cách biểu diễn
+### 4.3. Comparing Representations
 
-| Phương án | Khi phù hợp | Mặt trái cần lưu ý |
+| Approach | When Suitable | Trade-offs to Note |
 | --- | --- | --- |
-| **No-op implementation** | Hành vi có thể bỏ qua một cách hợp lệ; consumer không cần biết feature bật hay tắt | Có thể che sai cấu hình hoặc một nghĩa vụ nghiệp vụ nếu dùng không đúng. |
-| **`Optional<T>`** | Sự có/vắng mặt là một thông tin mà consumer thực sự cần quan sát | Nhiều nhánh rẽ có thể lan khắp mã nghiệp vụ. |
-| **Factory/provider có kiểu** | Cần tạo tài nguyên khác nhau theo lần gọi/scope; chỉ cấp khi feature hoạt động | Phải quy định khi nào tạo mới, ai sở hữu và đóng instance. |
-| **Không cho ứng dụng khởi động** | Dependency bắt buộc bị thiếu hoặc cấu hình tự mâu thuẫn | Là hành vi đúng với lỗi cấu hình; không nên che bằng giá trị mặc định tùy tiện. |
+| **No-op implementation** | Behavior can validly be skipped; consumer does not need to know whether feature is on or off | Can mask misconfiguration or a business obligation if misused. |
+| **`Optional<T>`** | Presence/absence is information the consumer genuinely needs to observe | Branching can spread throughout business code. |
+| **Typed factory/provider** | Needs to create distinct resources per call/scope; supplied only when feature is active | Must define when new instances are created, who owns them, and who closes them. |
+| **Refuse application startup** | Mandatory dependency is missing or configuration is self-contradictory | Correct behavior for configuration errors; should not be masked with arbitrary defaults. |
 
-**Quy tắc:** chọn cách biểu diễn dựa trên *hợp đồng nghiệp vụ*, không chỉ để giảm số dòng `if` hoặc làm DI container hết báo thiếu bean.
+**Rule:** choose the representation based on the *business contract*, not merely to reduce `if` statements or stop a DI container from complaining about missing beans.
 
-## 5. Kiểm tra cấu hình từ sớm: một đồ thị hợp lệ phải tạo được
+## 5. Validate Configuration Early: A Valid Graph Must Be Constructible
 
-Conditional composition tạo ra **nhiều đồ thị có thể xảy ra**. Nếu không kiểm tra từng nhánh, ứng dụng có thể chạy ổn ở mode này nhưng thất bại ở mode khác.
+Conditional composition produces **multiple possible graphs**. Without testing each branch, the application may work fine in one mode and fail in another.
 
-Ví dụ, nếu mode `CONSOLE` yêu cầu một transport mà `DISABLED` không cần, composition root phải bảo đảm:
+For example, if `CONSOLE` mode requires a transport that `DISABLED` does not, the composition root must ensure:
 
-1. Mode được nhận diện, không có giá trị lạ.
-2. Những dependency **bắt buộc của nhánh đã chọn** có đầy đủ và hợp lệ.
-3. Factory của nhánh được chọn không trả `null`.
-4. Những cấu hình **mâu thuẫn** được từ chối sớm.
-5. Các tài nguyên chỉ dùng ở nhánh khác không bị khởi tạo vô ích nếu có chi phí hoặc tác dụng phụ.
+1. Mode is recognized, with no unknown values.
+2. Dependencies **required by the chosen branch** are complete and valid.
+3. The chosen branch's factory does not return `null`.
+4. **Conflicting** configurations are rejected early.
+5. Resources used only in another branch are not unnecessarily initialized if they carry cost or side effects.
 
-`ApplicationComposition.compose(...)` kiểm tra `AppConfig`, `OrderRepository`, `PaymentGateway` và kết quả của supplier khi `CONSOLE` được chọn. Khi mode `DISABLED`, nó không gọi supplier: đây là sự khác biệt giữa **cấp một tham chiếu có thể tạo sau** và **lập tức tạo implementation không cần thiết**.
+`ApplicationComposition.compose(...)` validates `AppConfig`, `OrderRepository`, `PaymentGateway`, and the supplier's result when `CONSOLE` is selected. In `DISABLED` mode, it does not call the supplier: this is the difference between **passing a reference that can create on demand** and **eagerly creating an unneeded implementation**.
 
-Nếu sản phẩm có thêm `ReceiptMode.EXTERNAL_API`, cần quy định những dữ liệu đi kèm như `endpoint`, `credential`, timeout, và cách quản lý client. Không nên biến giá trị không hợp lệ thành `DISABLED` rồi bỏ qua gửi biên nhận: lỗi cấu hình sẽ bị che giấu. Ngược lại, khi chính sách cho phép tắt, `DISABLED` là một mode hợp lệ được chọn **có chủ đích**, không phải “lỗi nhưng cứ chạy”.
+If the product adds `ReceiptMode.EXTERNAL_API`, you must specify accompanying data such as `endpoint`, `credential`, timeout, and client management. Never turn an invalid value into `DISABLED` and skip sending receipts: configuration errors would be hidden. Conversely, when policy permits disabling, `DISABLED` is a valid **intentional** mode, not "an error where we keep running anyway."
 
-### Cấu hình dạng tổ hợp cần kiểm tra
+### Combinatorial Configurations Requiring Validation
 
-Giả sử ứng dụng có `receiptMode` và `auditMode` độc lập, mỗi cái có hai giá trị. Số tổ hợp lý thuyết là **bốn**; khi thêm `exportMode` hai giá trị nữa, số tổ hợp tăng thành **tám**. Không phải mọi tổ hợp đều hợp lệ theo nghiệp vụ.
+Suppose an application has independent `receiptMode` and `auditMode`, each with two values. The theoretical number of combinations is **four**; adding a two-valued `exportMode` raises combinations to **eight**. Not every combination is business-valid.
 
-| Receipt | Audit | Có thể cho phép? | Lý do |
+| Receipt | Audit | Allowed? | Reason |
 | --- | --- | --- | --- |
-| Bật | Bật | Có, nếu đáp ứng các điều kiện khác | Hai tính năng cùng hoạt động. |
-| Tắt | Bật | Có, nếu biên nhận tùy chọn | Vẫn giữ audit bắt buộc. |
-| Bật | Tắt | **Không** nếu audit là nghĩa vụ bắt buộc | Phải báo sai cấu hình, không tạo `NoOpAudit`. |
-| Tắt | Tắt | **Không** nếu audit là nghĩa vụ bắt buộc | Vắng tính năng tùy chọn không cho phép tắt nghĩa vụ bắt buộc. |
+| On | On | Yes, if other conditions are met | Both features operate together. |
+| Off | On | Yes, if receipts are optional | Preserves mandatory audit. |
+| On | Off | **No** if audit is mandatory | Must report misconfiguration; do not construct `NoOpAudit`. |
+| Off | Off | **No** if audit is mandatory | Absence of an optional feature does not allow disabling a mandatory obligation. |
 
-Bảng trên chỉ minh họa quy tắc giả định: trong sản phẩm thực tế phải xác nhận chính sách nào là bắt buộc. Giá trị của việc kiểm tra tổ hợp là chuyển lỗi từ **một nhánh runtime hiếm gặp** về **thời điểm kiểm tra cấu hình/lắp ghép**, nơi có thể chẩn đoán rõ.
+The table above illustrates hypothetical rules; in a real product, confirm which policies are mandatory. The value of validating combinations is moving failures from **a rare runtime branch** to **configuration/wiring check time**, where they can be cleanly diagnosed.
 
-## 6. Cấu hình khi khởi động khác cờ đổi theo từng request
+## 6. Startup Configuration Differs from Per-Request Changing Flags
 
-Chương trình `Main.java` chọn `ReceiptMode` **một lần**. Nếu `AppConfig` hoặc cờ ở một nguồn bên ngoài thay đổi sau khi `CheckoutService` đã được tạo, đối tượng `CheckoutService` **không tự đổi dependency**: field `receipts` vẫn trỏ đến implementation ban đầu.
+The `Main.java` program selects `ReceiptMode` **once**. If `AppConfig` or a flag in an external source changes after `CheckoutService` has been created, the `CheckoutService` object **does not automatically swap its dependency**: the `receipts` field still points to the initial implementation.
 
-Điều này đúng ngay cả khi:
+This holds true even if:
 
-- Cấu hình được đọc từ môi trường thay vì tham số dòng lệnh.
-- `AppConfig` được thay bằng một object mới ở nơi khác.
-- Có ai đó sửa một biến cờ `receiptEnabled` sau khi đồ thị đã được tạo.
+- Configuration is read from the environment instead of command-line arguments.
+- `AppConfig` is replaced with a new object elsewhere.
+- Someone modifies a `receiptEnabled` flag variable after the graph was created.
 
-Muốn thay implementation, phải **tạo và lắp ghép lại consumer/đồ thị** tại ranh giới thích hợp, hoặc thiết kế một cơ chế định tuyến runtime có hợp đồng cụ thể. Chỉ thay giá trị cờ không biến `NoOpReceiptNotifier` thành `ConsoleReceiptNotifier`.
+To swap implementations, you must **recreate and rewire the consumer/graph** at an appropriate boundary, or design a runtime routing mechanism with a concrete contract. Changing a flag value alone does not transform `NoOpReceiptNotifier` into `ConsoleReceiptNotifier`.
 
-### Khi cờ thực sự phải được đánh giá theo request
+### When a Flag Truly Must Be Evaluated Per Request
 
-Ví dụ, sản phẩm cho phép người dùng chọn có nhận biên nhận hay không. Đó có thể là **quyết định của từng đơn**, không chỉ là môi trường chạy. Một thiết kế khác có thể đưa chính sách này vào một interface nghiệp vụ:
+For example, the product lets users choose whether to receive a receipt. That can be a **per-order decision**, not just a runtime environment setting. An alternative design puts this policy into a business interface:
 
 ```java
 interface ReceiptPolicy {
@@ -445,52 +445,52 @@ final class PolicyBasedReceiptNotifier implements ReceiptNotifier {
 }
 ```
 
-Đây là **đoạn mở rộng độc lập**, không thay thế class trong `Main.java`. Composition root tạo và tiêm `ReceiptPolicy` cùng `delegate`; phần điều kiện theo order được tách vào một **policy có tên và hợp đồng rõ**. `CheckoutService` vẫn chỉ gọi `ReceiptNotifier`. Với một cờ tính năng đọc từ hệ thống từ xa, policy cần quy định rõ thời điểm đọc, cache, tính nhất quán, lỗi khi không đọc được và cách kiểm thử.
+This is an **independent extension snippet** and does not replace classes in `Main.java`. The composition root creates and injects `ReceiptPolicy` along with `delegate`; the per-order condition is separated into a **named policy with a clear contract**. `CheckoutService` still calls only `ReceiptNotifier`. With a feature flag fetched from a remote system, the policy must define fetch timing, caching, consistency, failure behavior when unreachable, and how to test it.
 
-**Không nên lẫn lộn:** một *feature flag thay đổi mỗi request* không thể luôn được giải quyết bằng **đăng ký bean có điều kiện chỉ chạy ở startup**. Ngược lại, nếu feature cố định theo môi trường, không cần đưa logic điều kiện vào từng yêu cầu.
+**Do not confuse them:** a *per-request changing feature flag* cannot always be solved by **conditional bean registration that runs only at startup**. Conversely, if a feature is fixed per environment, there is no need to put conditional logic into every request.
 
-## 7. Đồ thị rõ ràng giúp kiểm tra scope và vòng đời
+## 7. Graph Clarity Helps Verify Scope and Lifecycle
 
-Conditional wiring không chỉ quyết định **loại implementation** mà còn có thể quyết định **instance nào được tạo, chia sẻ và đóng**.
+Conditional wiring decides not only **implementation types** but can also determine **which instances are created, shared, and closed**.
 
-| Thành phần | Phạm vi trong ví dụ | Vấn đề cần kiểm tra khi dùng thật |
+| Component | Scope in Example | Questions to Check for Production Use |
 | --- | --- | --- |
-| `CheckoutService` | Một instance dùng cho lời gọi demo | Có giữ dữ liệu `currentOrder` trong field không? Nếu tái sử dụng đồng thời, các collaborator có an toàn luồng không? |
-| `PaymentGateway` | Một instance trong `Main` | Client thanh toán có thể chia sẻ không, ai quản lý pool và timeout? |
-| `OrderRepository` | Một instance trong bộ nhớ | Repository thực có tạo session riêng từng thao tác không? |
-| `ReceiptNotifier` | Một instance do compose chọn | Nhánh bật có giữ tài nguyên nào? Nhánh tắt có thực sự không phát tác dụng phụ không? |
-| `Order` | Một đối tượng dữ liệu của lần checkout | Không giữ order của request trước trong service dùng chung. |
+| `CheckoutService` | One instance used for the demo call | Does it store `currentOrder` in a field? If reused concurrently, are collaborators thread-safe? |
+| `PaymentGateway` | One instance in `Main` | Can the payment client be shared, and who manages its pool and timeouts? |
+| `OrderRepository` | One in-memory instance | Does a real repository create a separate session per operation? |
+| `ReceiptNotifier` | One instance chosen by compose | Does the enabled branch hold any resources? Does the disabled branch truly emit no side effects? |
+| `Order` | Data object for a single checkout call | Do not retain the previous request's order in a shared service. |
 
-Trong ví dụ, `ConsoleReceiptNotifier` không cần đóng. Nếu nhánh `CONSOLE` được thay bằng một notifier dùng SMTP client hoặc message-queue client, cần xác định:
+In the example, `ConsoleReceiptNotifier` does not need closing. If the `CONSOLE` branch is replaced with a notifier using an SMTP client or message-queue client, you must specify:
 
-- Composition root tạo và **sở hữu** client dùng chung thì thường phải quản lý lúc khởi động và đóng khi ứng dụng dừng.
-- Service nghiệp vụ không được tự `close()` một client dùng chung chỉ vì nó đang giữ reference tới notifier.
-- Nếu mỗi request mở một session riêng, tiêm một **factory hẹp** và đóng session theo hợp đồng; đừng đưa DI container xuống `CheckoutService`.
-- Nếu tắt tính năng, tránh khởi tạo tài nguyên mạng không cần thiết, nhưng vẫn có thể cần kiểm tra cấu hình liên quan khi tiêu chuẩn vận hành đòi hỏi.
+- If the composition root creates and **owns** a shared client, it normally must manage startup and close it when the application stops.
+- A business service must not call `close()` on a shared client just because it holds a reference to the notifier.
+- If each request opens its own session, inject a **narrow factory** and close the session per contract; do not push the DI container down into `CheckoutService`.
+- If a feature is disabled, avoid initializing unnecessary network resources, though related configuration validation may still be needed when operational standards require it.
 
-Trong DI container, các scope như singleton, request, prototype/transient có thể giúp tự động hóa phần này. Tuy nhiên, **constructor injection không tự biến một dependency thành singleton**, và việc mode được chọn một lần không tự bảo đảm implementation an toàn khi gọi đồng thời. Scope, thread safety và quyền sở hữu tài nguyên vẫn phải được quy định riêng.
+In DI containers, scopes such as singleton, request, and prototype/transient help automate this. However, **constructor injection does not automatically make a dependency a singleton**, and selecting a mode once does not guarantee the implementation is safe under concurrent calls. Scope, thread safety, and resource ownership must still be specified separately.
 
-### Vấn đề nhiều feature và tính đọc hiểu của đồ thị
+### Multiple Features and Graph Readability
 
-Nếu composition root tích lũy hàng chục nhánh `if` lồng nhau, đồ thị có thể khó hiểu dù từng service vẫn được tiêm đúng. Để giữ khả năng kiểm tra:
+If a composition root accumulates dozens of nested `if` branches, the graph can become hard to understand even if each service is properly injected. To maintain inspectability:
 
-1. **Nhóm cấu hình theo khả năng**: `ReceiptMode`, `StorageMode`, `AuditMode` thay vì các chuỗi khó kiểm soát.
-2. **Tách hàm lắp ghép có tên rõ**: `createReceiptNotifier(config)`, `createPaymentGateway(config)` có thể là các hàm nội bộ của composition root.
-3. **Giữ dependency bắt buộc hiện rõ** trong constructor của consumer.
-4. **Kiểm tra ma trận cấu hình hợp lệ** và tạo thử mỗi đồ thị quan trọng khi kiểm thử.
-5. **Tránh registry toàn năng** kiểu `Map<String, Object>` hoặc service locator chỉ để giấu độ phức tạp.
+1. **Group configuration by capability**: `ReceiptMode`, `StorageMode`, `AuditMode` instead of unwieldy strings.
+2. **Extract clearly named wiring functions**: `createReceiptNotifier(config)` and `createPaymentGateway(config)` can be internal helpers of the composition root.
+3. **Keep mandatory dependencies visible** in consumer constructors.
+4. **Test the matrix of valid configurations** and instantiate each critical graph in tests.
+5. **Avoid catch-all registries** like `Map<String, Object>` or service locators just to hide complexity.
 
-Mục đích không phải làm cho composition root chỉ còn một dòng code, mà là để người đọc trả lời được: *cấu hình nào tạo ra đồ thị nào, mỗi nhánh có dependency gì, và ai chịu trách nhiệm tài nguyên của nó?*
+The goal is not to shrink the composition root down to one line of code, but to let readers answer: *which configuration yields which graph, what dependencies does each branch have, and who is responsible for its resources?*
 
-## 8. Kiểm thử từng nhánh bằng Java thuần
+## 8. Testing Each Branch in Plain Java
 
-Ta sẽ kiểm tra ba điều:
+We will verify three things:
 
-1. Nhánh **tắt** không gọi factory tạo notifier thật và không gửi biên nhận.
-2. Nhánh **bật** gọi factory đúng một lần khi lắp ghép; các lời gọi checkout sau đó sử dụng **cùng notifier đã được tiêm**, không tạo lại mỗi lần.
-3. Khi thanh toán **bị từ chối**, không cập nhật repository và không gửi biên nhận, bất kể nhánh cấu hình.
+1. The **disabled** branch does not call the factory to create the real notifier and sends no receipt.
+2. The **enabled** branch calls the factory exactly once during assembly; subsequent checkout calls use the **same injected notifier**, without recreating it each time.
+3. When payment is **declined**, neither repository update nor receipt sending occurs, regardless of configuration branch.
 
-Lưu đoạn mã sau vào **`CompositionCheck.java`** bên cạnh `Main.java`:
+Save the following code into **`CompositionCheck.java`** next to `Main.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -537,7 +537,7 @@ public class CompositionCheck {
             return enabled;
         };
 
-        // DISABLED: provider của nhánh bật không được gọi.
+        // DISABLED: enabled branch's provider must not be called.
         FakePayments disabledPayments = new FakePayments();
         FakeOrders disabledOrders = new FakeOrders();
         CheckoutService disabled = ApplicationComposition.compose(
@@ -546,10 +546,10 @@ public class CompositionCheck {
 
         if (!disabled.checkout(order) || created.get() != 0
                 || disabledOrders.marks != 1 || enabled.calls != 0) {
-            throw new AssertionError("Nhánh DISABLED lắp ghép sai");
+            throw new AssertionError("DISABLED branch wired incorrectly");
         }
 
-        // CONSOLE: provider được gọi khi tạo đồ thị, không phải từng checkout.
+        // CONSOLE: provider is called during graph creation, not per checkout.
         FakePayments activePayments = new FakePayments();
         FakeOrders activeOrders = new FakeOrders();
         CheckoutService active = ApplicationComposition.compose(
@@ -561,82 +561,82 @@ public class CompositionCheck {
                 || enabled.calls != 2 || activeOrders.marks != 2
                 || !"DH-TEST".equals(enabled.lastOrderId)
                 || created.get() != 1) {
-            throw new AssertionError("Nhánh CONSOLE hoặc scope không đúng");
+            throw new AssertionError("CONSOLE branch or scope is wrong");
         }
 
-        // Một thanh toán từ chối không được cập nhật/gửi.
+        // Declined payment must neither update nor send receipt.
         activePayments.approved = false;
         if (active.checkout(order)
                 || activeOrders.marks != 2 || enabled.calls != 2) {
-            throw new AssertionError("Đã phát tác dụng phụ khi bị từ chối");
+            throw new AssertionError("Emitted side effects when declined");
         }
 
-        // Cấu hình lạ bị từ chối ngay.
+        // Unknown configuration is rejected immediately.
         try {
             AppConfig.fromArgs(new String[] { "--receipt=unknown" });
-            throw new AssertionError("Phải từ chối mode không hợp lệ");
+            throw new AssertionError("Must reject invalid mode");
         } catch (IllegalArgumentException expected) {
-            // Cấu hình sai đã được chặn.
+            // Invalid configuration was blocked.
         }
 
-        System.out.println("PASS: hai đồ thị hợp lệ, config và scope rõ ràng");
+        System.out.println("PASS: both graphs valid, config and scope clear");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java CompositionCheck.java
 java CompositionCheck
 ```
 
-Bài kiểm tra cố tình gọi checkout **hai lần trên cùng một đơn giả** để xác nhận factory chỉ được gọi lúc lắp ghép; đây **không phải** mô hình thanh toán lặp lại an toàn. Hệ thống thật cần quy tắc trạng thái đơn, idempotency và chống thu tiền hai lần, bất kể tính năng biên nhận bật hay tắt.
+The test intentionally calls checkout **twice on the same dummy order** to confirm the factory is invoked only at composition time; this is **not** a safe repeated-payment model. Real systems require order state rules, idempotency, and duplicate-charge prevention regardless of whether receipts are enabled or disabled.
 
-Bài kiểm tra không dùng DI container, không mở kết nối và không gửi email thật. Nó không chứng minh một client production hoạt động chính xác; nó chứng minh **các quyết định lắp ghép theo cấu hình** và **các tác dụng lên consumer** có thể được kiểm tra riêng, với kết quả lặp lại ổn định.
+The test uses no DI container, opens no connections, and sends no real emails. It does not prove a production client works properly; it proves that **configuration-driven wiring decisions** and **consumer effects** can be tested independently with stable, repeatable results.
 
-Trong kiểm thử production, còn nên kiểm tra việc tạo các adapter thật, tài nguyên bắt buộc, định tuyến cấu hình, quyền đóng và đường lỗi khởi động. Nếu có nhiều tổ hợp cấu hình, ưu tiên một ma trận thử nghiệm bao phủ các nhánh và ràng buộc quan trọng thay vì chỉ chạy cấu hình mặc định.
+In production testing, you should also verify creating real adapters, required resources, configuration routing, close ownership, and startup error paths. When many configuration combinations exist, prioritize a test matrix covering critical branches and constraints rather than running only the default configuration.
 
-## 9. Những nhầm lẫn hay gặp
+## 9. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Tính năng tùy chọn thì dependency luôn có thể là `null`.” | Có thể dùng no-op, `Optional` hoặc factory theo ý nghĩa hợp đồng; không nhất thiết phải truyền `null`. |
-| “No-op là cách sửa mọi lỗi thiếu bean.” | No-op chỉ hợp lệ khi **hành vi có thể bỏ qua một cách có chủ đích**; dependency bắt buộc thiếu phải là lỗi cấu hình. |
-| “Service phải đọc `AppConfig` để biết branch nào đang bật.” | Nếu chỉ khác implementation, composition root chọn trước rồi inject hợp đồng thống nhất. |
-| “`if` trong DI container tự xử lý dữ liệu biến đổi theo request.” | Điều kiện được đánh giá lúc lắp ghép khác với policy được đánh giá lúc xử lý một request. |
-| “Đổi flag sau startup thì field đã inject tự thay đổi.” | Field giữ tham chiếu cũ; cần lắp ghép lại hoặc một cơ chế runtime có hợp đồng rõ ràng. |
-| “Bật feature không cần kiểm thử nhánh tắt.” | Mỗi branch tạo một đồ thị khác; nhánh hiếm cũng có thể thiếu dependency hoặc rò tài nguyên. |
-| “Đã tiêm notifier thì notifier luôn phải gửi thành công.” | Hợp đồng phải quy định rõ mốc thành công/lỗi; không được đồng nhất việc gọi method với giao thành công ngoài hệ thống. |
-| “Một supplier đồng nghĩa luôn tạo instance mới mỗi request.” | Trong ví dụ supplier được gọi **một lần khi compose** ở nhánh bật; scope tùy thời điểm gọi và hợp đồng. |
+| "For an optional feature, the dependency can always be `null`." | You can use a no-op, `Optional`, or factory per contract meaning; passing `null` is unnecessary. |
+| "No-op fixes any missing bean error." | No-op is valid only when **behavior may be intentionally skipped**; a missing mandatory dependency must be a configuration error. |
+| "The service should read `AppConfig` to know which branch is enabled." | If only the implementation differs, the composition root chooses up front and injects a unified contract. |
+| "`if` in a DI container handles per-request changing data automatically." | Conditions evaluated at wiring time differ from policies evaluated when handling a request. |
+| "Changing a flag after startup updates injected fields automatically." | Fields retain old references; you must rewire or use a runtime mechanism with an explicit contract. |
+| "If a feature is enabled, you don't need to test the disabled branch." | Each branch creates a different graph; a rare branch can still miss dependencies or leak resources. |
+| "Once a notifier is injected, it will always send successfully." | The contract must define success/failure boundaries; do not equate calling a method with external delivery success. |
+| "A supplier guarantees creating a new instance on every request." | In the example, the supplier is called **once during compose** on the enabled branch; scope depends on call timing and contract. |
 
-## 10. Quy trình thiết kế và bài tập vận dụng
+## 10. Design Workflow and Practice Exercise
 
-Khi thêm một tính năng tùy chọn vào đồ thị DI, hãy làm tuần tự:
+When adding an optional feature to a DI graph, proceed sequentially:
 
-1. **Xác định nghĩa vụ nghiệp vụ:** chức năng có thực sự được phép tắt không? Nếu là bảo mật, thanh toán hoặc audit bắt buộc, không tạo nhánh no-op để che lỗi.
-2. **Đặt tên cấu hình có kiểu:** tránh các chuỗi mơ hồ và mặc định im lặng; quy định rõ mode hỗ trợ.
-3. **Chọn thời điểm quyết định:** startup, request, tenant hoặc thao tác? Đừng dùng một quyết định startup cho dữ liệu chỉ xuất hiện lúc xử lý.
-4. **Định nghĩa hợp đồng mà consumer cần:** liệu consumer cần biết feature có mặt hay chỉ cần gọi một hành vi chung?
-5. **Quyết định cách biểu diễn vắng mặt:** no-op, `Optional`, factory hoặc lỗi cấu hình, theo nghĩa nghiệp vụ.
-6. **Tạo các nhánh trong composition root:** không đưa container hoặc bean-name xuống service nghiệp vụ.
-7. **Vẽ đồ thị instance cho từng nhánh:** kiểm tra dependency nào thực sự được tạo và tham chiếu nào được giữ.
-8. **Xác nhận scope và quyền đóng:** không khởi tạo resource của nhánh tắt vô cớ, không đóng nhầm resource dùng chung.
-9. **Kiểm thử cả bật, tắt và cấu hình sai:** dùng fake để kiểm tra số lần tạo, gọi và thứ tự tác dụng phụ.
-10. **Ghi rõ hợp đồng vận hành:** khi một tính năng không khả dụng, hệ thống dừng, trả lỗi hay hoạt động suy giảm có kiểm soát?
+1. **Identify business obligations:** is the feature genuinely allowed to be turned off? If it is security, payment, or mandatory auditing, do not create a no-op branch to mask errors.
+2. **Name typed configuration:** avoid ambiguous strings and silent defaults; explicitly declare supported modes.
+3. **Pick decision timing:** startup, request, tenant, or operation? Do not use a startup decision for data that appears only at processing time.
+4. **Define the contract the consumer needs:** does the consumer need to know whether the feature is present, or simply invoke a common behavior?
+5. **Decide how absence is represented:** no-op, `Optional`, factory, or configuration error, according to business meaning.
+6. **Construct branches in the composition root:** do not push the container or bean names into business services.
+7. **Draw the instance graph for each branch:** inspect which dependencies are actually created and which references are held.
+8. **Verify scope and close ownership:** do not needlessly initialize disabled-branch resources, and do not mistakenly close shared resources.
+9. **Test enabled, disabled, and invalid configurations:** use fakes to verify creation count, invocation count, and order of side effects.
+10. **Document the operational contract:** when a feature is unavailable, does the system halt, return an error, or degrade gracefully?
 
-### Bài tập: tính năng xuất CSV tùy chọn
+### Exercise: Optional CSV Export Feature
 
-Một ứng dụng quản lý báo cáo luôn phải lưu báo cáo vào kho dữ liệu. Tùy theo cấu hình, ứng dụng có thể cung cấp thêm chức năng **xuất CSV**. Một số tenant có quyền xuất CSV, số khác không có.
+A report management application must always save reports to a data store. Depending on configuration, the application may also provide a **CSV export** feature. Some tenants have permission to export CSV, while others do not.
 
-Hãy phân tích:
+Analyze:
 
-1. Nếu khả năng xuất CSV cố định theo **môi trường triển khai**, nên quyết định dùng adapter nào tại đâu?
-2. Nếu quyền xuất thay đổi theo **tenant/request**, tại sao chỉ chọn bean ở startup là chưa đủ?
-3. Nếu UI cần biết “có nút xuất CSV không”, no-op hay một API kiểm tra khả năng sẽ phù hợp hơn?
-4. Nếu CSV exporter cần mở stream cho mỗi lần xuất, nên dùng scope/factory và trách nhiệm đóng ra sao?
-5. Những trường hợp bật, tắt, không có quyền và cấu hình sai cần được kiểm thử thế nào?
+1. If CSV export capability is fixed per **deployment environment**, where should the adapter choice be made?
+2. If export permission varies per **tenant/request**, why is choosing a bean at startup alone insufficient?
+3. If the UI needs to know "whether to show the CSV export button," is a no-op or a capability-check API more suitable?
+4. If the CSV exporter must open a stream for each export, how should scope/factory and closing responsibility be handled?
+5. How should enabled, disabled, unauthorized, and misconfigured cases be tested?
 
-**Gợi ý đáp án:** (1) Composition root chọn adapter theo cấu hình triển khai. (2) Quyền của tenant là dữ liệu nghiệp vụ/runtime, cần policy hoặc kiểm tra quyền tại từng yêu cầu. (3) UI cần **biết năng lực có/không**, nên có capability API/kiểm tra quyền rõ, tránh no-op im lặng. (4) Tiêm factory hẹp cấp session/stream; người sở hữu phiên phải đóng theo hợp đồng, tránh giữ stream của request trong singleton. (5) Tách kiểm thử policy quyền xuất khỏi kiểm thử ánh xạ cấu hình, bổ sung đường lỗi thiếu dependency hoặc mode không hợp lệ.
+**Suggested answers:** (1) The composition root selects the adapter based on deployment configuration. (2) Tenant permission is runtime/business data, requiring a policy or permission check per request. (3) The UI needs **to know presence/absence of the capability**, so an explicit capability/permission API is preferable over a silent no-op. (4) Inject a narrow factory providing a session/stream; the session owner must close it per contract, avoiding storing a request stream inside a singleton. (5) Separate export-permission policy tests from configuration-mapping tests, and add error paths for missing dependencies or invalid modes.
 
-Điểm cốt lõi của **cấu hình lắp ghép có điều kiện** là làm cho các khác biệt **hiển thị ở đúng ranh giới**: composition root chọn đối tượng, consumer sử dụng hợp đồng, còn điều kiện nghiệp vụ động được biểu diễn bằng policy riêng khi cần. Khi chuyển sang DI container, cơ chế đăng ký có điều kiện và quản lý scope có thể thay mã `new`, nhưng **đồ thị của từng cấu hình vẫn cần rõ ràng, hợp lệ và kiểm thử được**.
+The essence of **conditional composition configuration** is making differences **visible at the right boundary**: the composition root selects objects, the consumer uses contracts, and dynamic business conditions are modeled via dedicated policies when needed. When moving to a DI container, conditional registrations and scope management can replace `new` statements, yet **the graph of each configuration must remain clear, valid, and testable**.

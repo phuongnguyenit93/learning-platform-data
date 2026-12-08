@@ -1,16 +1,16 @@
-# Quản lý phụ thuộc bằng giao diện và tiêm phụ thuộc
+# Managing Dependencies with Interfaces and Dependency Injection
 
-## 1. Vì sao ứng dụng MVC cần quản lý phụ thuộc?
+## 1. Why Does an MVC Application Need Dependency Management?
 
-Trong ứng dụng Model–View–Controller, các thành phần không hoạt động độc lập. Controller cần gọi nghiệp vụ; Service cần truy cập dữ liệu; Repository cần một cơ chế lưu trữ; một số chức năng còn cần gửi email, đọc tệp hoặc gọi dịch vụ bên ngoài. Mỗi quan hệ sử dụng một thành phần khác được gọi là **phụ thuộc (dependency)**.
+In a Model–View–Controller application, components do not operate in isolation. The Controller needs to invoke business logic; the Service needs to access data; the Repository needs a storage mechanism; some features also need to send emails, read files, or call external services. Each relationship where one component uses another is called a **dependency**.
 
-Nếu mỗi lớp tự tạo các đối tượng mà nó cần bằng `new`, mã nguồn dễ bị gắn chặt với một cách triển khai cụ thể. Ví dụ, `BookService` tự tạo `JpaBookRepository` thì khó chuyển sang kho dữ liệu khác hoặc kiểm thử nghiệp vụ mà không khởi tạo cơ sở dữ liệu.
+If each class creates the objects it needs using `new`, the source code easily becomes tightly coupled to a specific implementation. For example, if `BookService` instantiates `JpaBookRepository` directly, it becomes difficult to switch to another data store or test business logic without initializing a database.
 
-Quản lý phụ thuộc bằng **giao diện (interface)** và **tiêm phụ thuộc (Dependency Injection — DI)** giúp tách việc sử dụng một khả năng khỏi việc tạo ra khả năng đó. Thành phần nghiệp vụ làm việc với hợp đồng ổn định; thành phần cấu hình hoặc container cung cấp implementation phù hợp.
+Managing dependencies with **interfaces** and **Dependency Injection (DI)** separates using a capability from creating that capability. Business components work against stable contracts; configuration components or a container provide the appropriate implementations.
 
-## 2. Nhận diện phụ thuộc và chiều phụ thuộc
+## 2. Identifying Dependencies and Dependency Direction
 
-Xét một chức năng hiển thị chi tiết sách:
+Consider a feature that displays book details:
 
 ~~~mermaid
 flowchart TD
@@ -22,15 +22,15 @@ flowchart TD
     R --> DB[(Database)]
 ~~~
 
-Controller cần Service để xử lý use case. Service cần khả năng đọc và lưu sách. Service không nhất thiết phải biết dữ liệu nằm trong PostgreSQL, tệp hay một dịch vụ từ xa; nó chỉ cần một hợp đồng như `BookRepository`.
+The Controller needs the Service to handle the use case. The Service needs the ability to read and save books. The Service does not necessarily need to know whether data resides in PostgreSQL, a file, or a remote service; it only needs a contract such as `BookRepository`.
 
-Chiều phụ thuộc cần được thiết kế có chủ đích. Lớp trình bày gọi lớp ứng dụng; lớp ứng dụng dựa vào hợp đồng cần thiết cho use case; lớp hạ tầng triển khai hợp đồng đó. Khi lớp nghiệp vụ phụ thuộc trực tiếp vào framework hoặc thư viện persistence, thay đổi ở hạ tầng có thể lan vào phần lõi.
+Dependency direction must be designed intentionally. The presentation layer calls the application layer; the application layer relies on contracts needed for the use case; the infrastructure layer implements those contracts. When business classes depend directly on a framework or persistence library, changes in infrastructure can ripple into the core.
 
-## 3. Giao diện giúp tách hợp đồng khỏi cách triển khai
+## 3. Interfaces Separate Contracts from Implementations
 
-Interface trong Java định nghĩa những hành vi mà một thành phần cung cấp. Lớp khác có thể lập trình dựa trên interface thay vì phụ thuộc vào một class cụ thể.
+An interface in Java defines the behaviors a component provides. Other classes can program against the interface instead of depending on a concrete class.
 
-Ví dụ, hợp đồng kho sách có thể được khai báo như sau:
+For example, a book repository contract can be declared as follows:
 
 ~~~java
 import java.util.List;
@@ -43,11 +43,11 @@ public interface BookRepository {
 }
 ~~~
 
-`BookRepository` mô tả những gì use case cần từ nơi lưu trữ. Nó không nói dữ liệu được lưu bằng JPA, JDBC, file hay API. `JpaBookRepository`, `JdbcBookRepository` hoặc `InMemoryBookRepository` có thể cung cấp các implementation khác nhau miễn là tuân thủ cùng hợp đồng.
+`BookRepository` describes what the use case needs from storage. It does not state whether data is stored using JPA, JDBC, files, or an API. `JpaBookRepository`, `JdbcBookRepository`, or `InMemoryBookRepository` can provide different implementations as long as they adhere to the same contract.
 
-Interface có giá trị khi nó biểu diễn một ranh giới có ý nghĩa: một khả năng có thể có nhiều implementation, một phụ thuộc cần thay thế trong kiểm thử, hoặc một ranh giới giữa các lớp kiến trúc. Không cần tạo interface cho mọi class một cách máy móc. Nếu một lớp đơn giản, ổn định và không có nhu cầu thay thế hoặc tách ranh giới, inject trực tiếp class cụ thể vẫn có thể hợp lý.
+An interface is valuable when it represents a meaningful boundary: a capability that may have multiple implementations, a dependency that needs to be swapped in tests, or a boundary between architectural layers. There is no need to create an interface for every class mechanically. If a class is simple, stable, and has no need for substitution or boundary separation, injecting the concrete class directly can still be reasonable.
 
-### Ví dụ implementation
+### Example Implementation
 
 ~~~java
 import java.util.List;
@@ -83,34 +83,34 @@ public class JpaBookRepository implements BookRepository {
 }
 ~~~
 
-Ví dụ giả định `SpringDataBookJpaRepository`, `BookEntityMapper`, `Book` và `BookId` đã được định nghĩa. Mapper chuyển đổi giữa mô hình persistence và mô hình miền. Nhờ đó, Service có thể làm việc với `Book` mà không cần biết chi tiết của entity JPA.
+The example assumes `SpringDataBookJpaRepository`, `BookEntityMapper`, `Book`, and `BookId` are already defined. The mapper converts between the persistence model and the domain model. As a result, the Service can work with `Book` without needing to know details of the JPA entity.
 
-## 4. Dependency Inversion Principle, IoC và DI
+## 4. Dependency Inversion Principle, IoC, and DI
 
-Ba khái niệm này có liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Câu hỏi được giải quyết |
+| Concept | Meaning | Question Addressed |
 |---|---|---|
-| Dependency Inversion Principle (DIP) | Nguyên tắc thiết kế: chính sách cấp cao không phụ thuộc trực tiếp vào chi tiết cấp thấp; cả hai phụ thuộc vào abstraction phù hợp | Phụ thuộc nên hướng về đâu? |
-| Inversion of Control (IoC) | Cách tổ chức trong đó một phần quyền điều khiển, như tạo đối tượng hoặc gọi callback, được chuyển cho framework/container | Ai điều khiển việc tạo và kết nối thành phần? |
-| Dependency Injection (DI) | Một kỹ thuật IoC: dependency được cung cấp từ bên ngoài thay vì đối tượng tự tạo | Làm thế nào để cung cấp dependency? |
+| Dependency Inversion Principle (DIP) | Design principle: high-level policies do not depend directly on low-level details; both depend on appropriate abstractions | Where should dependencies point? |
+| Inversion of Control (IoC) | Organization approach where part of control flow, such as object creation or invoking callbacks, is handed over to a framework/container | Who controls creating and wiring components? |
+| Dependency Injection (DI) | An IoC technique: dependencies are supplied from outside instead of being created by the object itself | How are dependencies provided? |
 
-DIP là nguyên tắc kiến trúc; IoC là cách chuyển quyền điều khiển; DI là một kỹ thuật thực hiện IoC. Có thể dùng DI mà chưa tuân thủ DIP, chẳng hạn inject trực tiếp một class hạ tầng vào Service. Ngược lại, có thể áp dụng DIP bằng cách tự wiring các implementation trong một composition root mà không dùng framework DI.
+DIP is an architectural principle; IoC is a way of transferring control; DI is a technique for implementing IoC. It is possible to use DI without following DIP—for instance, injecting a concrete infrastructure class directly into a Service. Conversely, DIP can be applied by manually wiring implementations in a composition root without using a DI framework.
 
-### DIP trong ví dụ quản lý sách
+### DIP in the Book Management Example
 
-Thiết kế gắn chặt:
+Tightly coupled design:
 
 ~~~java
 public class BookService {
     private final JpaBookRepository repository =
-            new JpaBookRepository(/* cấu hình database */);
+            new JpaBookRepository(/* database configuration */);
 }
 ~~~
 
-`BookService` vừa chứa quy tắc ứng dụng vừa quyết định cách tạo repository. Nếu đổi sang implementation khác, phải sửa Service. Khi kiểm thử, cũng khó thay repository thật bằng một phiên bản giả.
+`BookService` both contains application rules and decides how to create the repository. Switching to another implementation requires modifying the Service. When testing, it is also difficult to replace the real repository with a fake version.
 
-Thiết kế dựa trên abstraction:
+Abstraction-based design:
 
 ~~~java
 public class BookService {
@@ -122,13 +122,13 @@ public class BookService {
 }
 ~~~
 
-Service chỉ biết hợp đồng `BookRepository`. Một thành phần bên ngoài chọn implementation và cung cấp nó. Đây là cách thể hiện DIP ở ranh giới truy cập dữ liệu.
+The Service only knows the `BookRepository` contract. An external component chooses the implementation and supplies it. This is how DIP is expressed at the data access boundary.
 
-## 5. Tiêm phụ thuộc qua constructor
+## 5. Constructor Dependency Injection
 
-**Constructor injection** là cách cung cấp dependency thông qua hàm tạo. Đây thường là lựa chọn mặc định tốt trong Java và Spring vì các dependency bắt buộc được thể hiện rõ, có thể lưu trong field `final`, và đối tượng không thể được tạo ở trạng thái thiếu dependency.
+**Constructor injection** supplies dependencies through the constructor. This is usually the best default choice in Java and Spring because required dependencies are made explicit, can be stored in `final` fields, and the object cannot be constructed in a state missing its dependencies.
 
-### Ví dụ Service
+### Service Example
 
 ~~~java
 import java.util.Objects;
@@ -148,15 +148,15 @@ public class BookService {
     }
 
     public Book create(Book book) {
-        // Model/Service kiểm tra quy tắc nghiệp vụ phù hợp.
+        // Model/Service enforces appropriate business rules.
         return books.save(book);
     }
 }
 ~~~
 
-Constructor cho thấy `BookService` không thể hoạt động nếu thiếu `BookRepository`. Spring có thể tự tiêm dependency khi tìm thấy một bean phù hợp. Với một constructor duy nhất, Spring không yêu cầu thêm `@Autowired` trên constructor.
+The constructor shows that `BookService` cannot function without `BookRepository`. Spring can automatically inject the dependency when it finds a matching bean. With a single constructor, Spring does not require adding `@Autowired` on the constructor.
 
-### Controller cũng nhận dependency qua constructor
+### Controllers Also Receive Dependencies via Constructor
 
 ~~~java
 import org.springframework.stereotype.Controller;
@@ -185,22 +185,22 @@ public class BookController {
 }
 ~~~
 
-Controller không tự tạo Service hoặc Mapper. Spring cung cấp các bean khi khởi tạo Controller. Trong ứng dụng thực tế, cách parse ID từ URL sang `BookId` cần có converter hoặc nhận `UUID`/`String` rồi chuyển đổi rõ ràng; ví dụ trên tập trung minh họa wiring phụ thuộc.
+The Controller does not instantiate the Service or Mapper itself. Spring supplies the beans when instantiating the Controller. In a real application, parsing an ID from a URL into `BookId` requires a converter or accepting a `UUID`/`String` and converting explicitly; the example above focuses on demonstrating dependency wiring.
 
-### Vì sao thường tránh field injection?
+### Why Field Injection Is Usually Avoided
 
-Spring hỗ trợ field injection:
+Spring supports field injection:
 
 ~~~java
 @Autowired
 private BookRepository books;
 ~~~
 
-Nhưng cách này có một số nhược điểm: dependency bị ẩn khỏi constructor, field không thể là `final`, đối tượng khó được khởi tạo trực tiếp trong unit test và cần cơ chế reflection để gán dependency. Setter injection phù hợp hơn với dependency thật sự tùy chọn hoặc có thể thay đổi sau khi tạo đối tượng; dependency bắt buộc nên đi qua constructor.
+However, this approach has several drawbacks: dependencies are hidden from the constructor, fields cannot be `final`, objects are harder to instantiate directly in unit tests, and reflection is needed to assign dependencies. Setter injection is better suited for genuinely optional dependencies or ones that can change after object creation; required dependencies should go through the constructor.
 
-## 6. Ai tạo và kết nối các đối tượng?
+## 6. Who Creates and Wires the Objects?
 
-Trong ứng dụng không dùng DI container, có thể tạo các đối tượng tại một điểm lắp ráp (composition root):
+In an application without a DI container, objects can be created at an assembly point (composition root):
 
 ~~~java
 BookRepository repository = new InMemoryBookRepository();
@@ -209,11 +209,11 @@ BookViewMapper mapper = new BookViewMapper();
 BookController controller = new BookController(service, mapper);
 ~~~
 
-Composition root là nơi biết các implementation cụ thể và kết nối chúng thành object graph. Các lớp nghiệp vụ không cần tự tìm hoặc tạo những dependency của mình.
+The composition root is the place that knows the concrete implementations and wires them into an object graph. Business classes do not need to look up or create their own dependencies.
 
-Với Spring, IoC container đảm nhận việc tạo bean, giải quyết dependency và quản lý vòng đời theo cấu hình. Các lớp có thể được phát hiện bằng component scanning (`@Component`, `@Service`, `@Repository`, `@Controller`) hoặc được khai báo tường minh bằng `@Bean` trong một lớp `@Configuration`.
+With Spring, the IoC container handles creating beans, resolving dependencies, and managing lifecycles according to configuration. Classes can be discovered via component scanning (`@Component`, `@Service`, `@Repository`, `@Controller`) or declared explicitly with `@Bean` inside a `@Configuration` class.
 
-### Khai báo bean bằng cấu hình
+### Declaring Beans via Configuration
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -229,13 +229,13 @@ public class BookConfiguration {
 }
 ~~~
 
-Đây là một cách cấu hình thay thế cho việc đánh dấu `JpaBookRepository` bằng `@Repository` để component scanning tự đăng ký. Không nên đăng ký cả hai cách cho cùng một implementation nếu chúng tạo ra hai bean không mong muốn.
+This is an alternative configuration approach to annotating `JpaBookRepository` with `@Repository` for automatic registration via component scanning. Avoid registering both ways for the same implementation if they create two unwanted beans.
 
-Spring sẽ tìm một bean có kiểu tương thích với `BookRepository` để cung cấp cho `BookService`. Nếu có nhiều implementation, ứng dụng phải chỉ rõ lựa chọn.
+Spring looks for a bean whose type is compatible with `BookRepository` to supply to `BookService`. If multiple implementations exist, the application must specify which one to choose.
 
-### Khi có nhiều implementation
+### When Multiple Implementations Exist
 
-Có thể dùng `@Primary` để chỉ định bean mặc định hoặc `@Qualifier` để chọn bean theo tên/qualifier:
+`@Primary` can designate a default bean, or `@Qualifier` can select a bean by name/qualifier:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -252,21 +252,21 @@ public class BookService {
 }
 ~~~
 
-Qualifier cần khớp với bean đã được đăng ký. Ví dụ trên giả định component scanning tạo bean tên `jpaBookRepository` từ lớp `JpaBookRepository`; nếu dùng phương thức `@Bean` ở ví dụ trước, tên mặc định là `bookRepository` và qualifier cần được điều chỉnh tương ứng. Không nên dùng tên bean như một cách thay thế cho thiết kế hợp đồng; hãy chọn implementation dựa trên cấu hình môi trường hoặc vai trò nghiệp vụ có ý nghĩa.
+The qualifier must match a registered bean. The example above assumes component scanning creates a bean named `jpaBookRepository` from the `JpaBookRepository` class; if using the `@Bean` method from the earlier example, the default name is `bookRepository` and the qualifier must be adjusted accordingly. Do not use bean names as a substitute for contract design; select implementations based on environment configuration or meaningful business roles.
 
-## 7. DI trong các lớp của kiến trúc MVC
+## 7. DI Across Layers of the MVC Architecture
 
-Mỗi tầng nên nhận đúng những dependency cần cho trách nhiệm của nó:
+Each layer should receive only the dependencies needed for its responsibility:
 
-| Thành phần | Dependency thường gặp | Trách nhiệm |
+| Component | Common Dependencies | Responsibility |
 |---|---|---|
-| Controller | Application Service, View Mapper | Nhận request, chuyển input, gọi use case, chọn response/View |
-| Application Service | Repository interface, gateway, clock hoặc policy | Điều phối use case và giao dịch nghiệp vụ |
-| Domain Model | Value Object, domain service hoặc abstraction miền cần thiết | Bảo vệ trạng thái và quy tắc miền |
-| Repository implementation | JPA repository, EntityManager, JDBC client | Chuyển hợp đồng lưu trữ thành thao tác hạ tầng |
-| View | View Model và template engine | Trình bày dữ liệu |
+| Controller | Application Service, View Mapper | Receive requests, convert input, call use cases, choose response/View |
+| Application Service | Repository interfaces, gateways, clock, or policies | Orchestrate use cases and business transactions |
+| Domain Model | Value Objects, domain services, or required domain abstractions | Protect domain state and rules |
+| Repository implementation | JPA repository, EntityManager, JDBC client | Translate storage contracts into infrastructure operations |
+| View | View Model and template engine | Present data |
 
-View template thường không cần được Controller tiêm như một object. Framework chọn và render template dựa trên tên View logic. Cũng không nên để Controller trực tiếp nhận `DataSource`, `EntityManager` hoặc client HTTP nếu thao tác đó thuộc trách nhiệm của Service/Repository.
+View templates normally do not need to be injected as objects into Controllers. The framework resolves and renders templates based on logical View names. Likewise, do not let a Controller directly receive `DataSource`, `EntityManager`, or an HTTP client when those operations belong to Service/Repository responsibilities.
 
 ~~~mermaid
 flowchart TB
@@ -289,13 +289,13 @@ flowchart TB
     A --> D
 ~~~
 
-Trong cách nhìn ports and adapters, `BookRepository` là port mà ứng dụng cần; `JpaBookRepository` là adapter ở hạ tầng thực hiện port đó. Đây là một cách tổ chức giúp thể hiện DIP rõ hơn, nhưng không bắt buộc mọi dự án MVC phải dùng đầy đủ thuật ngữ hoặc cấu trúc Hexagonal Architecture.
+In a ports-and-adapters view, `BookRepository` is a port needed by the application; `JpaBookRepository` is an infrastructure adapter implementing that port. This is an organizational style that expresses DIP more clearly, though not every MVC project is required to adopt full Hexagonal Architecture terminology or structure.
 
-## 8. Kiểm thử nhờ dependency có thể thay thế
+## 8. Testing Made Possible by Swappable Dependencies
 
-DI làm cho dependency có thể được thay bằng implementation khác trong kiểm thử. Với `BookService`, có thể dùng repository giả trong bộ nhớ để kiểm tra quy tắc mà không cần khởi động Spring hoặc cơ sở dữ liệu.
+DI makes dependencies replaceable with other implementations during testing. For `BookService`, an in-memory fake repository can be used to test rules without starting Spring or a database.
 
-### Ví dụ Fake Repository
+### Fake Repository Example
 
 ~~~java
 import java.util.HashMap;
@@ -324,9 +324,9 @@ public class InMemoryBookRepository implements BookRepository {
 }
 ~~~
 
-Đây là fake đơn giản, giả định `Book` có `id()` và `BookId` có cách so sánh/hash phù hợp. Nó mô phỏng hợp đồng lưu trữ trong bộ nhớ, không thay thế kiểm thử tích hợp cho truy vấn, transaction hoặc ràng buộc của cơ sở dữ liệu thật.
+This is a simple fake, assuming `Book` has `id()` and `BookId` has appropriate equality/hashing. It simulates the storage contract in memory and does not replace integration tests for real database queries, transactions, or constraints.
 
-### Unit test Service
+### Service Unit Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -348,15 +348,15 @@ class BookServiceTest {
 }
 ~~~
 
-`TestData.validBook()` là factory của bộ test, trả về một `Book` hợp lệ theo constructor/factory của miền. Ý chính là test tạo Service trực tiếp với một implementation của interface. Không cần khởi động ApplicationContext cho unit test thuần.
+`TestData.validBook()` is a test suite factory returning a valid `Book` according to the domain constructor/factory. The main point is that the test constructs the Service directly with an interface implementation. Pure unit tests do not need to boot `ApplicationContext`.
 
-Mock cũng là một lựa chọn khi muốn xác minh tương tác cụ thể, ví dụ Service gọi `save` đúng một lần. Fake hữu ích khi cần hành vi lưu trữ có thể sử dụng trong nhiều ca kiểm thử. Hãy chọn test double phù hợp; không nên mock mọi dependency nếu một fake đơn giản đã đủ.
+Mocks are also an option when verifying specific interactions, such as confirming the Service calls `save` exactly once. Fakes are useful when realistic storage behavior is needed across multiple test cases. Choose the appropriate test double; do not mock every dependency when a simple fake suffices.
 
-## 9. Vòng đời bean và an toàn luồng
+## 9. Bean Lifecycle and Thread Safety
 
-DI container thường quản lý vòng đời của dependency. Trong Spring, scope mặc định của bean là `singleton`: một instance được chia sẻ trong ApplicationContext. Vì vậy, Service và Repository singleton thường nên giữ dependency bất biến và tránh lưu trạng thái riêng của một request trong field mutable.
+DI containers typically manage dependency lifecycles. In Spring, the default bean scope is `singleton`: one instance is shared across the `ApplicationContext`. Therefore, singleton Services and Repositories should normally hold immutable dependencies and avoid storing per-request state in mutable fields.
 
-Ví dụ, không nên làm như sau:
+For example, avoid doing the following:
 
 ~~~java
 @Service
@@ -366,59 +366,59 @@ public class BookService {
 }
 ~~~
 
-Nhiều request đồng thời có thể ghi đè các field này và làm dữ liệu của người dùng này ảnh hưởng người dùng khác. Dữ liệu request nên được truyền qua tham số phương thức hoặc lưu trong context có scope phù hợp.
+Concurrent requests can overwrite these fields and cause one user's data to affect another user. Request-specific data should be passed via method parameters or stored in an appropriately scoped context.
 
-Spring còn có các scope như `prototype`, `request` và `session`. Khi bean scope ngắn hơn được inject vào singleton, cần xem xét proxy hoặc provider để lấy instance đúng vòng đời; không giữ một đối tượng request/session trong singleton theo cách làm nó tồn tại quá lâu.
+Spring also has scopes such as `prototype`, `request`, and `session`. When a shorter-lived bean is injected into a singleton, proxies or providers must be considered to obtain an instance with the right lifecycle; do not retain a request/session object inside a singleton in a way that keeps it alive too long.
 
-DI không tự làm cho một bean thread-safe. Nếu bean giữ trạng thái dùng chung, vẫn cần thiết kế đồng bộ, bất biến hoặc cô lập trạng thái phù hợp.
+DI does not automatically make a bean thread-safe. If a bean holds shared state, proper synchronization, immutability, or state isolation must still be designed.
 
-## 10. Những vấn đề thường gặp khi wiring dependency
+## 10. Common Issues When Wiring Dependencies
 
-### Không tìm thấy bean
+### Bean Not Found
 
-Nếu Spring không tìm thấy implementation phù hợp cho một constructor parameter, ApplicationContext không thể khởi động. Kiểm tra component scanning, package chứa implementation, điều kiện profile và cấu hình `@Bean`. Không giải quyết bằng cách tự gọi `new` bên trong Service vì điều đó quay lại coupling ban đầu.
+If Spring cannot find a matching implementation for a constructor parameter, the `ApplicationContext` cannot start. Check component scanning, packages containing implementations, profile conditions, and `@Bean` configurations. Do not resolve it by calling `new` directly inside the Service, as that reverts to the original tight coupling.
 
-### Có nhiều bean cùng kiểu
+### Multiple Beans of the Same Type
 
-Nếu có nhiều `BookRepository` bean mà không có lựa chọn rõ ràng, Spring có thể báo lỗi không xác định được bean. Dùng `@Primary`, `@Qualifier` hoặc cấu hình có điều kiện theo môi trường với ý nghĩa rõ ràng.
+If multiple `BookRepository` beans exist without a clear choice, Spring may report an error unable to disambiguate the bean. Use `@Primary`, `@Qualifier`, or conditional environment-based configuration with clear intent.
 
-### Circular dependency
+### Circular Dependency
 
-Nếu `BookService` cần `LoanService` và `LoanService` lại cần `BookService`, object graph có chu trình. Đây thường là dấu hiệu trách nhiệm hoặc ranh giới use case chưa hợp lý. Hãy xem có thể tách một service điều phối, đưa quy tắc chung vào domain service hoặc phát sự kiện miền ở ranh giới phù hợp hay không. Dùng `@Lazy` chỉ để che chu trình thường khiến thiết kế khó hiểu hơn.
+If `BookService` needs `LoanService` and `LoanService` in turn needs `BookService`, the object graph contains a cycle. This is usually a sign that responsibilities or use case boundaries are poorly aligned. Consider whether an orchestrating service can be extracted, shared rules moved to a domain service, or domain events emitted at an appropriate boundary. Using `@Lazy` solely to mask a cycle usually makes the design harder to understand.
 
 ### Service Locator
 
-Service Locator là cách một lớp tự hỏi container hoặc registry để lấy dependency khi cần, ví dụ inject `ApplicationContext` rồi gọi `getBean(BookRepository.class)`. Cách này che giấu dependency thật khỏi constructor và khiến lớp phụ thuộc vào container. Constructor injection thường rõ ràng và dễ kiểm thử hơn.
+Service Locator is a pattern where a class queries a container or registry to obtain dependencies on demand—for example, injecting `ApplicationContext` and calling `getBean(BookRepository.class)`. This hides true dependencies from the constructor and couples the class to the container. Constructor injection is generally clearer and easier to test.
 
-### Tạo interface không có mục đích
+### Creating Interfaces Without Purpose
 
-Không phải mọi class đều cần interface và một implementation duy nhất chỉ để tuân theo hình thức. Tạo abstraction khi nó đặt tên cho một hợp đồng có ý nghĩa, bảo vệ chiều phụ thuộc hoặc cho phép thay thế thực sự. Interface quá rộng hoặc chứa chi tiết của framework vẫn có thể tạo coupling.
+Not every class needs an interface and a single implementation purely out of formality. Create abstractions when they name a meaningful contract, protect dependency direction, or enable real substitution. Overly broad interfaces or ones containing framework details still create coupling.
 
-## 11. Kiểm thử wiring và cấu hình
+## 11. Testing Wiring and Configuration
 
-Ngoài unit test cho Service, cần kiểm tra wiring khi ứng dụng có cấu hình DI:
+In addition to Service unit tests, wiring should be verified when an application has DI configuration:
 
-- **Unit test:** khởi tạo lớp bằng constructor với fake/mock, kiểm tra logic mà không cần container.
-- **Context test:** khởi động một ApplicationContext nhỏ để xác minh bean được đăng ký và dependency được giải quyết.
-- **Integration test:** kiểm tra implementation thật với cơ sở dữ liệu hoặc hệ thống phụ thuộc, bao gồm mapping, transaction và cấu hình môi trường.
-- **MVC test:** kiểm tra Controller nhận đúng Service, chuyển dữ liệu thành View Model và trả status/View mong đợi.
+- **Unit test:** instantiate classes via constructors with fakes/mocks, testing logic without a container.
+- **Context test:** boot a minimal `ApplicationContext` to verify beans are registered and dependencies resolve.
+- **Integration test:** test real implementations against a database or dependent system, including mappings, transactions, and environment configuration.
+- **MVC test:** verify that Controllers receive the right Services, convert data into View Models, and return expected statuses/Views.
 
-Không nên dùng `@SpringBootTest` cho mọi unit test vì việc khởi động toàn bộ context làm test chậm và có thể che khuất ranh giới giữa logic đơn vị với cấu hình tích hợp. Dùng test nhẹ cho logic và test context ở nơi wiring thực sự cần được xác minh.
+Avoid using `@SpringBootTest` for every unit test because booting the full context slows down tests and can blur boundaries between unit logic and integration configuration. Use lightweight tests for logic and context tests where wiring genuinely needs verification.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-- **Tự tạo dependency bên trong Service/Controller:** làm lớp bị gắn với implementation cụ thể và khó thay thế khi kiểm thử.
-- **Nhầm DI với DIP:** inject một class cụ thể vẫn là DI, nhưng chưa chắc đã đảo chiều phụ thuộc.
-- **Dùng field injection cho mọi dependency:** làm dependency bị ẩn và đối tượng khó được khởi tạo độc lập.
-- **Tạo interface cho mọi class:** tăng số lượng kiểu mà không tạo ranh giới kiến trúc có ý nghĩa.
-- **Để Controller truy cập trực tiếp hạ tầng:** khiến tầng trình bày biết quá nhiều về persistence hoặc dịch vụ ngoài.
-- **Dùng Service Locator:** che giấu dependency và làm lớp phụ thuộc container.
-- **Bỏ qua circular dependency:** chu trình thường cho thấy trách nhiệm hoặc ranh giới cần xem lại.
-- **Lưu trạng thái request trong singleton bean:** có thể gây race condition và rò rỉ dữ liệu giữa người dùng.
-- **Cho rằng DI bảo đảm thread safety:** vòng đời bean và tính an toàn luồng là hai vấn đề cần thiết kế riêng.
+- **Creating dependencies inside Services/Controllers:** couples the class to a concrete implementation and makes replacement during testing difficult.
+- **Confusing DI with DIP:** injecting a concrete class is still DI, yet does not necessarily invert dependencies.
+- **Using field injection for all dependencies:** hides dependencies and makes objects hard to instantiate independently.
+- **Creating interfaces for every class:** increases type count without establishing meaningful architectural boundaries.
+- **Letting Controllers access infrastructure directly:** causes the presentation layer to know too much about persistence or external services.
+- **Using Service Locator:** hides dependencies and couples classes to the container.
+- **Ignoring circular dependencies:** cycles usually indicate responsibilities or boundaries need review.
+- **Storing request state in singleton beans:** can cause race conditions and data leaks between users.
+- **Assuming DI guarantees thread safety:** bean lifecycle and thread safety are two separate concerns requiring explicit design.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Giao diện xác định hợp đồng mà một thành phần cần; DI cung cấp implementation từ bên ngoài; IoC container có thể tự động tạo và kết nối các đối tượng. Khi kết hợp với DIP, cách tổ chức này giúp Controller và Service phụ thuộc vào những abstraction phù hợp, còn chi tiết hạ tầng triển khai các hợp đồng đó.
+Interfaces define the contracts a component needs; DI supplies implementations from outside; an IoC container can automatically instantiate and wire objects together. Combined with DIP, this organization keeps Controllers and Services dependent on appropriate abstractions while infrastructure details implement those contracts.
 
-Khi thiết kế MVC, hãy liệt kê dependency thực sự của từng lớp, xác định ranh giới nào cần interface, cung cấp dependency bắt buộc qua constructor và đặt việc wiring tại composition root hoặc DI container. Kiểm thử bằng fake/mock giúp xác minh logic độc lập; context và integration test xác minh cấu hình cùng implementation thật. Mục tiêu là làm cho quan hệ giữa các thành phần rõ ràng, có thể thay thế và dễ kiểm soát.
+When designing MVC, list each class's actual dependencies, identify which boundaries require interfaces, supply required dependencies via constructors, and place wiring in the composition root or DI container. Testing with fakes/mocks verifies logic independently; context and integration tests verify configuration and real implementations. The goal is to make relationships between components explicit, swappable, and easy to control.

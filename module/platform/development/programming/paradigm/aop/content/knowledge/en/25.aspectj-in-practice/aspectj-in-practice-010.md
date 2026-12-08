@@ -1,19 +1,19 @@
-# Cấu hình phạm vi dệt và đọc thông báo của bộ dệt trong AspectJ
+# Configuring Weaving Scope and Reading Weaver Messages in AspectJ
 
-## 1. Tổng quan
+## 1. Overview
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP), viết một `aspect` và một `pointcut` chưa bảo đảm advice có hiệu lực ở những phương thức mong muốn. AspectJ còn cần thực hiện **weaving (dệt)**: kết nối advice với các join point mà bộ máy hỗ trợ. Việc dệt có thể xảy ra khi biên dịch nguồn, xử lý bytecode đã biên dịch, hoặc khi JVM nạp class.
+In Aspect-Oriented Programming (AOP), writing an `aspect` and a `pointcut` does not guarantee advice takes effect on the intended methods. AspectJ must also perform **weaving**: connecting advice to the join points supported by the engine. Weaving can occur when compiling source, processing compiled bytecode, or when the JVM loads classes.
 
-Đối với một lỗi như “advice không chạy”, cần phân biệt ít nhất ba điều:
+For a symptom like "advice did not run," distinguish at least three things:
 
-- **Class đủ điều kiện dệt hay chưa?** Source, file `.class`, JAR hoặc class loader có nằm trong vùng mà weaver xem xét không?
-- **Aspect và pointcut có khớp không?** Aspect có được đăng ký và pointcut chọn được join point phù hợp không?
-- **Đường thực thi có chạy qua join point không?** Code đã được dệt có thể không chạy vào nhánh đó, hoặc điều kiện runtime của pointcut không đúng.
+- **Was the class eligible for weaving?** Were the source, `.class` file, JAR, or class loader inside the region inspected by the weaver?
+- **Did the aspect and pointcut match?** Was the aspect registered and did the pointcut select matching join points?
+- **Did runtime execution pass through the join point?** Woven code may not take that branch, or dynamic pointcut conditions may evaluate false.
 
-Thông báo của bộ dệt giúp trả lời hai câu đầu; kiểm thử hành vi mới trả lời được câu thứ ba. Bài học đi sâu vào cấu hình và chẩn đoán **AspectJ nói riêng, AOP tổng quát nói chung**, không phụ thuộc framework ứng dụng.
+Weaver messages help answer the first two questions; behavioral testing answers the third. This lesson dives into configuring and diagnosing **AspectJ specifically and AOP generally**, independent of application frameworks.
 
 ~~~text
-Java / AspectJ source hoặc binary classes
+Java / AspectJ source or binary classes
                    |
                    v
            Weaver input scope
@@ -37,26 +37,26 @@ Java / AspectJ source hoặc binary classes
            Advice is executed
 ~~~
 
-**Nguyên tắc trung tâm:** “có class trên classpath” khác “class được weave”; “đã weave” khác “advice đã thực thi”; “advice thực thi” khác “mọi đường gọi cần bảo vệ đều được kiểm soát”.
+**Central principle:** "a class is on the classpath" differs from "the class is woven"; "woven" differs from "advice executed"; "advice executed" differs from "every call path needing protection is controlled."
 
-## 2. Các khái niệm quan trọng
+## 2. Key Concepts
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| **Aspect** | Đơn vị đóng gói pointcut, advice và logic xuyên suốt |
-| **Join point** | Điểm có thể được chọn để can thiệp, chẳng hạn method call hoặc execution |
-| **Pointcut** | Quy tắc chọn những join point cụ thể |
-| **Advice** | Logic trước, sau hoặc quanh join point |
-| **Weaver** | Công cụ gắn advice vào chương trình |
-| **CTW** | Compile-time weaving: dệt trong quá trình biên dịch source |
-| **Binary weaving** | Dệt file `.class` hoặc JAR đã biên dịch |
-| **LTW** | Load-time weaving: dệt khi class được nạp/định nghĩa |
-| **Weaving scope** | Tập class/type mà bộ dệt có thể xử lý |
-| **Aspect selection** | Tập aspects có hiệu lực đối với bộ dệt |
-| **Weave info** | Thông báo về việc dệt xảy ra tại class/join point |
-| **Lint** | Chẩn đoán các tình huống có thể sai trong crosscutting |
+| **Aspect** | Unit encapsulating pointcuts, advice, and cross-cutting logic |
+| **Join point** | A selectable point for intervention, such as method call or execution |
+| **Pointcut** | Rule selecting specific join points |
+| **Advice** | Logic before, after, or around join points |
+| **Weaver** | Tool attaching advice into the program |
+| **CTW** | Compile-time weaving: weaving during source compilation |
+| **Binary weaving** | Weaving already-compiled `.class` files or JARs |
+| **LTW** | Load-time weaving: weaving as classes are loaded/defined |
+| **Weaving scope** | Set of classes/types the weaver is allowed to process |
+| **Aspect selection** | Set of aspects active for the weaver |
+| **Weave info** | Diagnostic messages reporting weaving at classes/join points |
+| **Lint** | Diagnostics for potentially wrong cross-cutting configurations |
 
-Ví dụ pointcut/advice:
+Pointcut/advice example:
 
 ~~~aspectj
 before(): execution(void example.WorkService.run()) {
@@ -64,46 +64,46 @@ before(): execution(void example.WorkService.run()) {
 }
 ~~~
 
-Đây là đoạn cú pháp AspectJ minh họa, **không phải file `.aj` độc lập**. Nó nói advice cần đặt ở execution của `WorkService.run()` nếu join point đó được weaver hỗ trợ và class được đưa vào đúng phạm vi. Đoạn code tự nó không chỉ định binary input, class loader hoặc thời điểm dệt.
+This is an illustrative AspectJ syntax snippet, **not a standalone `.aj` file**. It states that advice should be placed at execution of `WorkService.run()` if that join point is supported by the weaver and the class is placed in the right scope. The code itself does not specify binary inputs, class loaders, or weaving time.
 
-## 3. Compile-time weaving (CTW)
+## 3. Compile-Time Weaving (CTW)
 
-Trong CTW, compiler `ajc` nhận source Java và AspectJ, biên dịch và gắn advice vào bytecode đầu ra.
+In CTW, the `ajc` compiler takes Java and AspectJ sources, compiles, and inserts advice into the output bytecode.
 
 ~~~text
-.java + .aj --> ajc --> .class đã được weave --> JVM
+.java + .aj --> ajc --> woven .class --> JVM
 ~~~
 
-Một ví dụ lệnh:
+Example command:
 
 ~~~bash
 ajc -d build/ctw -showWeaveInfo -Xlint:warning \
     example/Main.java example/WorkService.java example/TraceAspect.aj
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `-d build/ctw`: nơi tạo output riêng.
-- Các file `.java` đưa vào build là source cần compile/weave.
-- `.aj` chứa aspect cần compile.
-- `-showWeaveInfo` hiển thị những join point được bộ dệt tác động.
-- `-Xlint:warning` báo tình huống nghi ngờ.
+- `-d build/ctw`: separate output location.
+- Passed `.java` files are sources to compile/weave.
+- `.aj` contains the aspect to compile.
+- `-showWeaveInfo` displays join points affected by the weaver.
+- `-Xlint:warning` reports suspicious conditions.
 
-**Lưu ý:** `ajc` cần được cung cấp các source cần thiết; không tự tìm toàn bộ source trong dự án chỉ vì class tồn tại trong một cây thư mục khác. Nếu class nghiệp vụ chỉ được nhận diện như dependency, body của class đó không mặc nhiên được weave.
+**Note:** `ajc` must be given the required sources; it does not automatically discover all sources in a project simply because classes exist in another directory tree. If a business class is visible only as a dependency, its body is not woven by default.
 
-CTW phù hợp khi muốn xác định phạm vi ở **thời điểm build**, lưu log compiler trong CI và kiểm soát artifact đã dệt. Nhược điểm là phải cấu hình đúng pipeline build, đặc biệt với source chia nhiều module và JAR bên thứ ba.
+CTW fits when scope should be decided at **build time**, compiler logs archived in CI, and woven artifacts controlled. Downsides include needing to configure the build pipeline properly, especially with multi-module sources and third-party JARs.
 
-## 4. Binary/post-compile weaving: ba đường dẫn rất dễ nhầm
+## 4. Binary/Post-Compile Weaving: Three Easily Confused Paths
 
-Một lớp đã được biên dịch vẫn có thể trở thành input của bộ dệt. Khi dùng `ajc`, ba nhóm đường dẫn có mục tiêu khác nhau.
+Already-compiled classes can still serve as weaver input. When using `ajc`, three path groups have distinct roles.
 
-| Option | Chức năng chính | Không được hiểu là |
+| Option | Primary Function | Must Not Be Mistaken For |
 | --- | --- | --- |
-| `-inpath <path>` | Đường dẫn file `.class`/JAR đưa vào làm **bytecode input cho weaving** | Dependency thông thường chỉ để resolve type |
-| `-aspectpath <path>` | Đường dẫn **binary aspects** đã biên dịch được áp lên input | Danh sách class nghiệp vụ cần weave |
-| `-classpath <path>` | Đường dẫn thư viện/class để **resolve dependency và kiểu** | Yêu cầu dệt tất cả class trên classpath |
-| `-d <dir>` | Output đã biên dịch/dệt | Nguồn đầu vào nên bị ghi đè |
-| `-showWeaveInfo` | Log weaving | Log method đã thực sự chạy trong request |
+| `-inpath <path>` | Path to `.class`/JAR files fed as **bytecode input for weaving** | Regular dependency only for type resolution |
+| `-aspectpath <path>` | Path to compiled **binary aspects** applied to input | List of business classes to weave |
+| `-classpath <path>` | Path to libraries/classes for **resolving dependencies and types** | Instruction to weave every class on the classpath |
+| `-d <dir>` | Compiled/woven output | Input source to be overwritten |
+| `-showWeaveInfo` | Weaving log | Log proving methods actually ran in requests |
 
 ~~~text
 compiled app .class/JAR -----> -inpath ------+
@@ -113,7 +113,7 @@ compiled binary aspect -----> -aspectpath ---+--> ajc --> woven artifact
 other dependencies ----------> -classpath ---+
 ~~~
 
-Ví dụ lệnh minh họa:
+Illustrative command:
 
 ~~~bash
 ajc -inpath build/original \
@@ -123,11 +123,11 @@ ajc -inpath build/original \
     -showWeaveInfo -Xlint:warning
 ~~~
 
-Phải điều chỉnh đường dẫn theo artifact thực. Tạo output riêng và không vô tình đưa output trở lại `-inpath` ở build sau: dệt trùng có thể gây hành vi lặp, khó xác định phiên bản được JVM nạp.
+Adjust paths to match real artifacts. Create a separate output and never accidentally feed the output back into `-inpath` in a subsequent build: double-weaving can cause duplicate behavior and make it hard to tell which version the JVM loaded.
 
-Khi dùng aspect binary, đảm bảo version compiler/runtime tương thích và mang theo các dependency cần thiết của aspect khi chạy.
+When using binary aspects, ensure compatible compiler/runtime versions and include any runtime dependencies needed by the aspect.
 
-### 4.1. `call` và `execution` làm thay đổi class cần weave
+### 4.1. `call` vs. `execution` Changes Which Class Needs Weaving
 
 ~~~text
 Caller.method()
@@ -137,13 +137,13 @@ Caller.method()
                                 +-- EXECUTION join point
 ~~~
 
-Pointcut `call(* Target.method(..))` chọn vị trí **bên caller**; `execution(* Target.method(..))` chọn execution **bên callee**. Nếu chỉ bytecode của Caller được weave, advice dạng `call` có thể được chèn ở caller site mà không cần dệt thân Target. Với advice execution, body của Target phải thuộc phạm vi dệt theo kỹ thuật thực tế.
+Pointcut `call(* Target.method(..))` selects the site **on the caller side**; `execution(* Target.method(..))` selects execution **on the callee side**. If only Caller's bytecode is woven, `call` advice can be inserted at the caller site without weaving Target's body. For `execution` advice, Target's body must lie within the weaving scope per the technique used.
 
-Vì vậy không đủ để hỏi “class Target có trên classpath không”; cần xác định **join point nằm trong bytecode class nào**.
+Therefore, asking "is class Target on the classpath?" is insufficient; you must identify **which class's bytecode contains the join point**.
 
-## 5. Load-time weaving (LTW)
+## 5. Load-Time Weaving (LTW)
 
-LTW gắn advice khi JVM tải/định nghĩa class. AspectJ có thể dùng `aspectjweaver.jar` làm Java agent và một hoặc nhiều file `META-INF/aop.xml` nhìn thấy trên đường tìm class của loader tương ứng.
+LTW attaches advice when the JVM loads/defines classes. AspectJ can use `aspectjweaver.jar` as a Java agent and one or more `META-INF/aop.xml` files visible on the corresponding loader's class search path.
 
 ~~~text
 java -javaagent:aspectjweaver.jar
@@ -161,7 +161,7 @@ java -javaagent:aspectjweaver.jar
       Matched join points woven
 ~~~
 
-Ví dụ cấu hình trong file `META-INF/aop.xml`:
+Configuration example in `META-INF/aop.xml`:
 
 ~~~xml
 <aspectj>
@@ -175,17 +175,17 @@ Ví dụ cấu hình trong file `META-INF/aop.xml`:
 </aspectj>
 ~~~
 
-Đọc từng phần:
+Reading each part:
 
-1. `<aspect name="..."/>` đăng ký một aspect có tên đầy đủ; **không** phải lệnh tự tìm mọi aspect trên classpath.
-2. `<weaver>` thiết lập tùy chọn chẩn đoán và phạm vi các **type/class được phép weave**.
-3. `<include within="lab.app..*"/>` chỉ cho class trong `lab.app` và package con được xét.
-4. `<exclude within="lab.internal..*"/>` loại vùng class nội bộ. Với include đã hẹp như ví dụ, exclude này có tính minh họa/phòng thủ.
-5. `-verbose` cho log lifecycle; `-showWeaveInfo` cho thông tin dệt; `-debug` của LTW giúp xem class được xét, bỏ qua hoặc loại trừ.
+1. `<aspect name="..."/>` registers a fully qualified aspect; it is **not** a command to auto-discover every aspect on the classpath.
+2. `<weaver>` sets diagnostic options and the scope of **types/classes eligible for weaving**.
+3. `<include within="lab.app..*"/>` allows only classes in `lab.app` and its subpackages to be considered.
+4. `<exclude within="lab.internal..*"/>` excludes internal classes. With an already-narrow include as in the example, this exclude is illustrative/defensive.
+5. `-verbose` prints lifecycle logs; `-showWeaveInfo` prints weaving info; LTW `-debug` shows classes considered, skipped, or excluded.
 
-**Tệp này phục vụ LTW.** Đặt nó ở build folder không tự làm compiler CTW `ajc` thay đổi phạm vi source cần biên dịch. LTW còn phụ thuộc việc Java agent được kích hoạt đúng lúc và class loader thực sự nhìn thấy XML/aspect.
+**This file serves LTW.** Placing it in a build folder does not automatically change the source scope compiled by CTW `ajc`. LTW also depends on the Java agent activating on time and the class loader actually seeing the XML/aspects.
 
-### 5.1. Hai vị trí `include/exclude` khác nhau
+### 5.1. Two Different Places for `include/exclude`
 
 ~~~xml
 <aspectj>
@@ -200,44 +200,44 @@ Ví dụ cấu hình trong file `META-INF/aop.xml`:
 </aspectj>
 ~~~
 
-| Nơi đặt | Đối tượng lọc |
+| Placement | Filtered Target |
 | --- | --- |
-| `<aspects><include/exclude>` | **Aspect được khai báo**, quyết định aspect nào được sử dụng |
-| `<weaver><include/exclude>` | **Class/type đích**, quyết định lớp nào đủ điều kiện weaving |
-| Pointcut trong mã aspect | **Join point**, quyết định vị trí advice được áp |
+| `<aspects><include/exclude>` | **Declared aspects**, deciding which aspects are used |
+| `<weaver><include/exclude>` | **Target classes/types**, deciding which classes are eligible for weaving |
+| Pointcut in aspect code | **Join points**, deciding where advice applies |
 
-Một class đủ điều kiện theo `<weaver>` vẫn có thể không nhận advice nếu không có pointcut nào match. Một aspect được khai báo nhưng bị filter `<aspects>` loại cũng không tham gia weaving.
+A class eligible under `<weaver>` still may receive no advice if no pointcut matches. A declared aspect filtered out by `<aspects>` also does not participate in weaving.
 
-Khi có nhiều `META-INF/aop.xml` trên đường tìm class, weaver có thể tổng hợp nội dung theo quy tắc của AspectJ. Vì thế hãy đọc log `using configuration` để biết **các file XML thật sự đang được loader dùng**, không chỉ xem một file trong source tree.
+When multiple `META-INF/aop.xml` files exist on the class search path, the weaver can merge their contents per AspectJ rules. Therefore read `using configuration` logs to know **which XML files the loader is actually using**, not just one file in the source tree.
 
-### 5.2. Class loader và thời điểm
+### 5.2. Class Loaders and Timing
 
-LTW diễn ra ở ranh giới class loading; một class đã được JVM nạp trước thời điểm weaver hoạt động **không mặc nhiên** bị biến đổi trở lại. Một ứng dụng có nhiều loader có thể dùng nhiều cấu hình khác nhau. Prefix class loader trong log là dấu vết quan trọng để tìm tại sao module A được weave còn module B không.
+LTW happens at the class-loading boundary; a class already loaded by the JVM before the weaver is active is **not automatically** re-transformed retroactively. An application with multiple loaders can use multiple different configurations. The class-loader prefix in logs is a key clue for why module A was woven while module B was not.
 
-## 6. Tùy chọn để đọc thông báo của bộ dệt
+## 6. Options for Reading Weaver Messages
 
-| Tùy chọn | Dùng khi | Cách hiểu đúng |
+| Option | When to Use | Right Way to Interpret |
 | --- | --- | --- |
-| `-verbose` | Cần thông tin compilation/lifecycle | Cho biết bước xử lý hoặc aspect/config được đăng ký, không nhất thiết join point đã nhận advice |
-| `-showWeaveInfo` | Cần xem weaving thực tế | Log vị trí/lớp được tác động, không chứng minh method đã chạy |
-| `-debug` (LTW) | Class bị bỏ qua hoặc exclude không rõ | Cho log chi tiết các class được weaver xét; không phải `javac -g` |
-| `-Xlint` / `-Xlint:warning` | Kiểm tra dấu hiệu cấu hình sai | Cảnh báo khả nghi, cần phân tích theo loại |
-| `-Xlint:error` | Chính sách CI nghiêm ngặt | Có thể nâng một số lint lên mức lỗi |
-| `-Xlintfile <file>` | Cần tùy chỉnh nhóm lint | Properties cấu hình mức từng loại |
-| `-log <file>` | Muốn lưu compiler messages | Thu bằng chứng build có thể đối chiếu |
-| `ajc -version` | Chẩn đoán môi trường | Xác định compiler thực đang chạy |
-| `ajc -help` | Xác nhận tùy chọn | Kiểm tra flag phù hợp với bản AspectJ |
+| `-verbose` | Need compilation/lifecycle info | Shows processing steps or aspect/config registration; does not guarantee join points received advice |
+| `-showWeaveInfo` | Need to inspect actual weaving | Logs affected locations/classes; does not prove the method ran |
+| `-debug` (LTW) | Classes skipped or excluded unclearly | Logs details of classes inspected by weaver; not `javac -g` |
+| `-Xlint` / `-Xlint:warning` | Check signs of misconfiguration | Suspicious warnings; analyze by category |
+| `-Xlint:error` | Strict CI policy | Promotes certain lint categories to errors |
+| `-Xlintfile <file>` | Customize lint groups | Properties configuring severity per kind |
+| `-log <file>` | Save compiler messages | Collects auditable build evidence |
+| `ajc -version` | Environment diagnosis | Identifies actual compiler running |
+| `ajc -help` | Verify options | Checks flags supported by the AspectJ release |
 
-Đối với LTW, hai system property hữu ích:
+For LTW, two useful system properties:
 
 ~~~text
 -Daj.weaving.verbose=true
 -Dorg.aspectj.weaver.showWeaveInfo=true
 ~~~
 
-Chúng là **JVM options**, cần đặt lên command `java` thực tế; không tự chạy riêng trong terminal.
+These are **JVM options**, placed on the actual `java` command; they do not run standalone in a terminal.
 
-Một số dòng thông báo **minh họa cấu trúc, không phải output exact của bất kỳ phiên bản nào**:
+Sample messages **illustrating structure, not exact output of any particular version**:
 
 ~~~text
 [AppClassLoader@...] info AspectJ Weaver Version ...
@@ -247,39 +247,39 @@ Một số dòng thông báo **minh họa cấu trúc, không phải output exac
 [AppClassLoader@...] debug ... SkipService ... excluded/ignored ...
 ~~~
 
-Đọc theo thứ tự:
+Read in order:
 
-- **Loader**: có đúng class loader của module đang chạy?
-- **Configuration**: có đúng `aop.xml` dự kiến?
-- **Register aspect**: aspect mong đợi có được nhận diện?
-- **Weave information**: advice có được gắn ở method đích?
-- **Debug**: class bị exclude, không thể weave hay chỉ chưa đến lúc load?
-- **Warning/error**: lỗi pointcut, bytecode, dependency, scope hoặc version?
+- **Loader**: is it the expected module's class loader?
+- **Configuration**: is it the expected `aop.xml`?
+- **Register aspect**: was the expected aspect recognized?
+- **Weave information**: was advice attached to the target method?
+- **Debug**: was the class excluded, unweaveable, or simply not loaded yet?
+- **Warning/error**: pointcut, bytecode, dependency, scope, or version errors?
 
-Đừng viết kiểm thử phụ thuộc nguyên văn số dòng/compiler log minh họa; định dạng log, source line và thứ tự có thể đổi theo phiên bản.
+Never write tests asserting verbatim line counts or exact compiler log formatting from illustrations; log format, source lines, and order can change across versions.
 
-## 7. `Xlint` và thông báo không match
+## 7. `Xlint` and Unmatched Messages
 
-Một cảnh báo tiêu biểu là `adviceDidNotMatch`, gợi ý advice chưa tìm được join point phù hợp trong tập class/compiler biết đến. Nguyên nhân có thể là:
+A typical warning is `adviceDidNotMatch`, indicating advice found no matching join points among the classes known to the compiler/weaver. Causes may be:
 
-- Sai chữ ký: tên method, package, kiểu return, overload, annotation hoặc `call`/`execution`.
-- Source/bytecode đích không thuộc input weaving.
-- Aspect được viết cho module khác chưa xuất hiện trong lần compile.
-- Với LTW, class liên quan có thể chỉ được load sau này.
+- Signature mismatch: method name, package, return type, overload, annotation, or `call`/`execution`.
+- Target source/bytecode absent from weaving input.
+- Aspect written for another module not yet present in this compilation.
+- Under LTW, relevant classes may only load later.
 
-**Khác biệt quan trọng:** CTW có tập input được xác định tại build nên có thể cảnh báo một advice không match. LTW không biết trước toàn bộ class sẽ load về sau; xử lý `adviceDidNotMatch` có thể khác, ví dụ không nâng thành warning như khi compile-time. Không có warning **không đồng nghĩa** lời gọi đã được bảo vệ.
+**Important difference:** CTW has a fixed input set at build time so it can warn when advice fails to match. LTW does not know all classes loaded later in advance; `adviceDidNotMatch` handling may differ, e.g., not promoted to a warning the same way as at compile time. Absence of warnings **does not mean** calls are protected.
 
-Tránh tắt mọi cảnh báo bằng `-Xlint:ignore` chỉ vì build ra output. Hãy xác định cảnh báo thuộc loại gì và nó có thể chỉ ra vùng dệt bị mất hay không. Khi cần CI nghiêm ngặt, cấu hình quy tắc có chủ đích thay vì biến mọi message thành lỗi mà không phân loại.
+Avoid silencing all warnings with `-Xlint:ignore` just to get a clean build output. Identify what category each warning belongs to and whether it signals missing weave coverage. When strict CI is desired, configure specific rules intentionally instead of turning every message into an uncategorized error.
 
-## 8. Ví dụ Java 17 và AspectJ: so sánh CTW với LTW
+## 8. Java 17 and AspectJ Example: Comparing CTW and LTW
 
-Bộ ví dụ độc lập gồm **ba file Java** và **một file aspect**. Ta sẽ chạy cùng một chương trình nhưng thay đổi phạm vi dệt:
+A self-contained example suite with **three Java files** and **one aspect file**. We will run the same program while changing weaving scope:
 
-- CTW: đưa cả hai service vào source input, nên hai execution có advice.
-- LTW: filter chỉ cho `lab.app..*`, nên chỉ `WorkService` có advice.
-- Không weaving: chỉ có thông báo từ thân hai method.
+- CTW: pass both services as source inputs, so both executions get advice.
+- LTW: filter to allow only `lab.app..*`, so only `WorkService` gets advice.
+- No weaving: only messages from the two method bodies appear.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 lab/
@@ -351,11 +351,11 @@ public aspect TraceAspect {
 }
 ~~~
 
-Cần `ajc` để biên dịch `.aj`, không dùng `javac TraceAspect.aj`. `thisJoinPointStaticPart` lấy metadata tĩnh, dùng để xác định method được advice.
+Requires `ajc` to compile `.aj`; do not use `javac TraceAspect.aj`. `thisJoinPointStaticPart` retrieves static metadata to identify the advised method.
 
-### 8.5. Compile-time weaving: kết quả có hai advice
+### 8.5. Compile-Time Weaving: Result Has Both Advice
 
-Đặt `ASPECTJ_HOME` tới bản phân phối có JAR tương thích, dùng `ajc` phù hợp với JDK 17+.
+Point `ASPECTJ_HOME` to a distribution with compatible JARs, using an `ajc` suitable for JDK 17+.
 
 ~~~bash
 mkdir -p build/ctw
@@ -370,7 +370,7 @@ ajc -d build/ctw \
 java -cp "build/ctw:$ASPECTJ_HOME/lib/aspectjrt.jar" lab.app.Main
 ~~~
 
-**Stdout chương trình** (không tính log `ajc`):
+**Program stdout** (excluding `ajc` logs):
 
 ~~~text
 [advice] WorkService.run
@@ -379,11 +379,11 @@ java -cp "build/ctw:$ASPECTJ_HOME/lib/aspectjrt.jar" lab.app.Main
 [target] skip
 ~~~
 
-Giải thích: cả `lab.app.WorkService` và `lab.internal.SkipService` nằm trong input `ajc`. Pointcut chọn cả hai execution `run()`, do đó advice in trước body của mỗi method. `-showWeaveInfo` sẽ giúp kiểm tra hai vị trí được dệt; không dự đoán format exact của thông báo compiler.
+Explanation: both `lab.app.WorkService` and `lab.internal.SkipService` are in `ajc` inputs. The pointcut selects both `run()` executions, so advice prints before each method body. `-showWeaveInfo` lets you verify both woven locations; do not predict exact compiler log formatting.
 
-### 8.6. Load-time weaving: chỉ WorkService có advice
+### 8.6. Load-Time Weaving: Only `WorkService` Has Advice
 
-**Bước 1:** Compile Java thường, tạo **class chưa weave**:
+**Step 1:** Compile plain Java, creating **unwoven classes**:
 
 ~~~bash
 mkdir -p build/ltw-classes build/ltw-aspects build/ltw-config/META-INF
@@ -394,7 +394,7 @@ javac -d build/ltw-classes \
     lab/internal/SkipService.java
 ~~~
 
-**Bước 2:** Compile aspect riêng thành binary (dùng class Java chỉ để resolve type):
+**Step 2:** Compile the aspect separately into a binary (using Java classes only for type resolution):
 
 ~~~bash
 ajc -d build/ltw-aspects \
@@ -402,7 +402,7 @@ ajc -d build/ltw-aspects \
     lab/aspects/TraceAspect.aj
 ~~~
 
-**Bước 3:** Lưu nội dung sau đúng vào `build/ltw-config/META-INF/aop.xml`:
+**Step 3:** Save the following content into `build/ltw-config/META-INF/aop.xml`:
 
 ~~~xml
 <aspectj>
@@ -416,7 +416,7 @@ ajc -d build/ltw-aspects \
 </aspectj>
 ~~~
 
-**Bước 4:** Chạy bằng agent và classpath chỉ trỏ tới class Java gốc, aspect binary và config:
+**Step 4:** Run with the agent and a classpath pointing only to the original Java classes, binary aspect, and config:
 
 ~~~bash
 java -javaagent:"$ASPECTJ_HOME/lib/aspectjweaver.jar" \
@@ -424,7 +424,7 @@ java -javaagent:"$ASPECTJ_HOME/lib/aspectjweaver.jar" \
     lab.app.Main
 ~~~
 
-Bỏ qua các dòng diagnostics của LTW, **stdout chương trình** có thứ tự:
+Ignoring LTW diagnostic lines, **program stdout** has the order:
 
 ~~~text
 [advice] WorkService.run
@@ -432,11 +432,11 @@ Bỏ qua các dòng diagnostics của LTW, **stdout chương trình** có thứ 
 [target] skip
 ~~~
 
-Tại sao? `lab.app.WorkService` thuộc include nên có execution `run()` được weave. `lab.internal.SkipService` ở ngoài include và được exclude rõ ràng, do đó method vẫn chạy nhưng advice không xuất hiện.
+Why? `lab.app.WorkService` matches `<include>` so its `run()` execution is woven. `lab.internal.SkipService` is outside `<include>` and explicitly `<exclude>`d, so the method still runs while advice does not appear.
 
-Nếu thấy bốn dòng như CTW, có thể đã chạy nhầm class vốn được weave từ `build/ctw`, có config khác mở rộng scope hoặc class loader khác. Nếu không có advice nào, kiểm tra `-javaagent`, classpath, `META-INF/aop.xml`, tên aspect và logs.
+If you see four lines like CTW, you may have accidentally run already-woven classes from `build/ctw`, another config widened scope, or another class loader intervened. If no advice runs at all, check `-javaagent`, classpath, `META-INF/aop.xml`, aspect name, and logs.
 
-**Đối chứng không weaving:**
+**Unwoven control run:**
 
 ~~~bash
 java -cp build/ltw-classes lab.app.Main
@@ -449,105 +449,105 @@ Stdout:
 [target] skip
 ~~~
 
-Với **Windows**, dùng dấu `;` làm phân tách classpath thay vì dấu `:` và trỏ `-javaagent` tới đúng file `aspectjweaver.jar`; trong PowerShell có thể đặt toàn bộ lệnh `java` trên một dòng để tránh lỗi nối dòng.
+On **Windows**, use `;` as classpath separator instead of `:` and point `-javaagent` to the exact `aspectjweaver.jar` file; in PowerShell, put the entire `java` command on one line to avoid line-continuation issues.
 
-### 8.7. Vì sao tách các output?
+### 8.7. Why Separate Outputs?
 
-Output CTW đã chứa advice; output LTW ban đầu không chứa advice. Nếu vô tình đặt `build/ctw` lên classpath ở kịch bản LTW, thí nghiệm không còn chứng minh agent weave class nguyên bản. Một build đáng tin cần lưu rõ **input**, **output**, **version ajc**, **runtime JAR**, **config XML** và **classpath**.
+CTW output already contains advice; initial LTW output does not contain advice. If `build/ctw` accidentally lands on the classpath in the LTW scenario, the experiment no longer proves the agent wove the original classes. A reliable build explicitly tracks **input**, **output**, **`ajc` version**, **runtime JAR**, **XML config**, and **classpath**.
 
-## 9. Đọc log trong thực tế: bảng chẩn đoán
+## 9. Reading Logs in Practice: Diagnostic Table
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Possibilities to Check |
 | --- | --- |
-| Không có bất kỳ log LTW | Agent chưa bật, options chưa bật, config không thấy được |
-| Có `using configuration` nhưng không thấy aspect đăng ký | Tên aspect sai, không có binary, filter `<aspects>` loại |
-| Có `register aspect` nhưng không có weaveinfo lớp mong đợi | Class chưa load, exclude, pointcut sai hoặc thiếu bytecode input |
-| Thấy class `ignored/excluded` trong debug | Kiểm tra type pattern, class loader và restriction |
-| Có weaveinfo nhưng advice không in | Nhánh method không chạy, runtime condition false, lớp chạy bị khác |
-| `adviceDidNotMatch` khi CTW | Input build thiếu class hoặc pointcut không khớp |
-| Thông báo LTW khác CTW | Lượng class biết trước khác nhau; xem thời điểm load |
-| Chỉ một overload có advice | Kiểm tra signature/return/args của pointcut |
-| Advice chạy hai lần | Tìm double weave, nhiều aspect, call/execution cùng match |
-| Không đọc thấy XML từ packaged JAR | Kiểm tra `META-INF/aop.xml` có nằm đúng trên class loader path |
-| JVM chạy nhưng policy quan trọng bị bỏ qua | Test positive/negative và entry path, không chỉ nhìn log |
+| No LTW logs at all | Agent not enabled, options not enabled, config not visible |
+| Sees `using configuration` yet no registered aspect | Wrong aspect name, missing binary, filtered out by `<aspects>` |
+| Sees `register aspect` yet no `weaveinfo` for expected class | Class not loaded yet, excluded, wrong pointcut, or missing bytecode input |
+| Sees class `ignored/excluded` in debug | Inspect type pattern, class loader, and restrictions |
+| Sees `weaveinfo` yet advice prints nothing | Method branch didn't run, runtime condition false, different class version ran |
+| `adviceDidNotMatch` during CTW | Build input missing class or pointcut mismatch |
+| LTW messages differ from CTW | Set of classes known upfront differs; check load timing |
+| Only one overload has advice | Check signature/return/args in pointcut |
+| Advice runs twice | Look for double weaving, multiple aspects, both `call`/`execution` matching |
+| XML not read from packaged JAR | Verify `META-INF/aop.xml` sits properly on class loader path |
+| JVM runs yet critical policy skipped | Positive/negative tests and entry paths, not just reading logs |
 
-Đừng chỉ grep `register aspect` rồi báo PASS: đăng ký aspect **không chứng minh** đã weave join point cần thiết. Tương tự, thông báo woven class **không chứng minh** runtime đã thực thi nhánh đó.
+Never simply grep for `register aspect` and declare PASS: registering an aspect **does not prove** the necessary join points were woven. Likewise, a woven-class message **does not prove** runtime executed that branch.
 
-## 10. Lọc phạm vi an toàn và hiệu năng
+## 10. Safe Scope Filtering and Performance
 
-**Phạm vi quá rộng** có thể dệt cả các class không liên quan, tăng thời gian build/class load, tăng kích thước bytecode và overhead runtime. Aspect logging nếu vô tình match chính hạ tầng logging có thể tạo vòng lặp đệ quy. **Phạm vi quá hẹp** có thể bỏ sót những method cần audit, transaction hoặc kiểm soát quyền.
+**Overly broad scope** can weave unrelated classes, slow down build/class loading, inflate bytecode size, and add runtime overhead. A logging aspect accidentally matching logging infrastructure itself can cause infinite recursion. **Overly narrow scope** can miss methods needing auditing, transactions, or access control.
 
-Một cách thiết kế hợp lý:
+A sound design approach:
 
-1. Xác định danh sách operation cần tác động.
-2. Chọn đúng `call` hay `execution`.
-3. Giới hạn lớp có thể weave bằng input, `-inpath` hoặc LTW include/exclude.
-4. Viết pointcut đủ cụ thể; đừng dùng một pattern khớp cả ứng dụng chỉ vì muốn warning biến mất.
-5. Bật diagnostics trong build/test; đo overhead bằng workload thực.
-6. Kiểm tra **positive** (method phải có advice) và **negative** (method không được có advice).
-7. Khi dùng cflow, args hoặc điều kiện động, kiểm tra thêm trạng thái runtime.
+1. Identify the list of operations needing intervention.
+2. Pick `call` or `execution` appropriately.
+3. Restrict weaveable classes via build inputs, `-inpath`, or LTW include/exclude.
+4. Write specific pointcuts; never use a pattern matching the entire application just to make warnings disappear.
+5. Enable diagnostics in build/test; measure overhead with realistic workloads.
+6. Test **positive** (methods must get advice) and **negative** (methods must not get advice).
+7. When using `cflow`, `args`, or dynamic conditions, additionally test runtime state.
 
-Cũng cần biết: một security aspect ở vài join point **không tự bảo vệ mọi đường trực tiếp tới resource**; transaction advice không tự cung cấp transaction manager/rollback cho external side effect. Bằng chứng weaving là một phần của QA kiến trúc, không thay thế kiểm thử an toàn nghiệp vụ.
+Also note: a security aspect at a few join points **does not by itself protect every direct path to a resource**; transaction advice does not by itself supply a transaction manager/rollback for external side effects. Weaving evidence is part of architectural QA, not a substitute for business safety testing.
 
-## 11. Lớp đã được weave có thể chưa chạy advice
+## 11. A Woven Class Might Still Not Execute Advice
 
-Có nhiều nguyên nhân:
+There are several reasons:
 
-- Method chưa được gọi trong test case đó.
-- Around advice khác short-circuit và không gọi `proceed()`.
-- Pointcut có `if()`, `args()` hoặc `cflow()` chỉ đúng trong một số ngữ cảnh runtime.
-- Execution xảy ra ở class/loader khác với artifact vừa kiểm tra.
-- Công việc thực tế chạy trên worker bất đồng bộ, method ban đầu chỉ trả `CompletionStage`/future.
-- Log của advice bị tắt hoặc gửi sang sink khác.
+- The method was not called in that test case.
+- Another `around` advice short-circuited without calling `proceed()`.
+- Pointcuts with `if()`, `args()`, or `cflow()` hold only under certain runtime contexts.
+- Execution happened on a different class/loader than the inspected artifact.
+- Actual work ran on an asynchronous worker; the initial method merely returned a `CompletionStage`/future.
+- Advice logging was disabled or directed to a different sink.
 
-Một chương trình trả handle bất đồng bộ không đồng nghĩa công việc đã hoàn tất. `-showWeaveInfo` không cho biết completion outcome. Nếu muốn đo hết một asynchronous operation, cần hook vào tín hiệu hoàn tất phù hợp, không chỉ vào method return.
+Returning an asynchronous handle does not mean work finished. `-showWeaveInfo` does not report completion outcomes. Measuring an entire asynchronous operation requires hooking into proper completion signals, not merely method return.
 
-## 12. Checklist khi cấu hình cho hệ thống thật
+## 12. Checklist When Configuring Production Systems
 
-- [ ] Đã xác định **CTW, binary weaving hay LTW**?
-- [ ] Lớp đích thật sự có trong source input/`-inpath` hoặc class loader phù hợp?
-- [ ] `-aspectpath` chứa binary aspect, không bị nhầm với target classes?
-- [ ] `-classpath` cung cấp đúng dependency?
-- [ ] Output woven được tách khỏi input và có build sạch?
-- [ ] Với LTW, `-javaagent` được bật và `aop.xml` nằm đúng `META-INF`?
-- [ ] Aspect được khai báo đầy đủ và có log đăng ký?
-- [ ] `<aspects>` filter đúng tập aspect, `<weaver>` filter đúng tập class?
-- [ ] `include/exclude` dùng đúng type pattern cho package con?
-- [ ] Đã đối chiếu `call`/`execution` với vị trí bytecode có thể weave?
-- [ ] `-showWeaveInfo` cho thấy join point quan trọng nhận advice?
-- [ ] `-debug` LTW cho biết lý do class bị ignore/exclude?
-- [ ] Warning `Xlint` được phân loại thay vì bỏ qua?
-- [ ] Runtime test chứng minh behavior đúng, gồm cả case không match?
-- [ ] Không có output class cũ hoặc dependency JAR sai version được nạp?
-- [ ] Có kiểm chứng riêng cho async, security, transaction và exception khi liên quan?
+- [ ] Decided between **CTW, binary weaving, or LTW**?
+- [ ] Target classes genuinely present in source input/`-inpath` or eligible class loader?
+- [ ] `-aspectpath` contains binary aspects, not confused with target classes?
+- [ ] `-classpath` provides required dependencies?
+- [ ] Woven output separated from input with clean builds?
+- [ ] For LTW, `-javaagent` enabled and `aop.xml` placed properly under `META-INF`?
+- [ ] Aspects explicitly declared and registration logged?
+- [ ] `<aspects>` filters the right aspects, and `<weaver>` filters the right classes?
+- [ ] `include`/`exclude` use proper subpackage type patterns?
+- [ ] Aligned `call`/`execution` with bytecode locations that can be woven?
+- [ ] `-showWeaveInfo` confirms critical join points received advice?
+- [ ] LTW `-debug` explains why any classes were ignored/excluded?
+- [ ] `Xlint` warnings triaged rather than ignored?
+- [ ] Runtime tests prove right behavior, including non-matching cases?
+- [ ] No stale class outputs or mismatched dependency JAR versions loaded?
+- [ ] Separate verification for async, security, transactions, and exceptions where relevant?
 
-## 13. Các lỗi thiết kế phổ biến
+## 13. Common Configuration Mistakes
 
-| Sai lầm | Cách sửa |
+| Mistake | Fix |
 | --- | --- |
-| Có class trên classpath tức đã weave | Xác nhận source input hoặc `-inpath`/LTW class eligibility |
-| Chỉ có aspect binary là đủ | Cần aspect được nhận diện, pointcut match và target class trong scope |
-| Nhầm filter trong `<aspects>` với `<weaver>` | Phân biệt lọc aspect và lọc class |
-| Chỉ xem `-verbose` | Dùng weaveinfo/debug và runtime test phù hợp |
-| Tưởng `-debug` LTW là debug symbol | Phân biệt `-debug` với `-g` |
-| Dùng `aop.xml` để giới hạn CTW mà không cấu hình compiler | CTW cần source/input build và pointcut |
-| Đổi XML trên đĩa rồi mong class đã load tự đổi | Khởi động JVM mới để kiểm chứng phạm vi LTW |
-| Bật agent nhưng thiếu XML/aspect | Kiểm tra classpath, loader và registered aspects |
-| Tắt tất cả lint warning | Phân loại nguyên nhân, giữ cảnh báo có ích |
-| Dệt cả class logging để chữa missing match | Giới hạn pointcut/scope để tránh đệ quy |
-| Chạy test LTW với output CTW | Tách class nguyên bản và class woven |
-| Dùng weaveinfo thay kiểm thử hành vi | Kiểm chứng lời gọi thực tế và hợp đồng nghiệp vụ |
+| Assuming class on classpath means woven | Confirm source inputs or `-inpath`/LTW class eligibility |
+| Assuming binary aspect alone suffices | Need recognized aspect, matching pointcut, and in-scope target class |
+| Confusing filters in `<aspects>` vs. `<weaver>` | Distinguish filtering aspects from filtering classes |
+| Looking only at `-verbose` | Use `weaveinfo`/`debug` and proper runtime tests |
+| Thinking LTW `-debug` means debug symbols | Distinguish `-debug` from `-g` |
+| Using `aop.xml` to restrict CTW without configuring compiler | CTW requires build source/inputs and pointcuts |
+| Editing XML on disk and expecting loaded classes to update | Restart a new JVM to verify LTW scope |
+| Enabling agent without XML/aspects | Check classpath, loader, and registered aspects |
+| Disabling all lint warnings | Categorize root causes and keep useful warnings |
+| Weaving logging classes to fix missing matches | Narrow pointcuts/scope to avoid recursion |
+| Running LTW tests against CTW outputs | Keep original and woven classes separate |
+| Using `weaveinfo` in place of behavioral tests | Verify actual calls and business contracts |
 
-## 14. Kết luận
+## 14. Conclusion
 
-Cấu hình AspectJ đúng là sự phối hợp giữa **input weaving**, **aspect availability**, **class/type filters**, **pointcut matching** và **runtime invocation**. Các thông báo `-verbose`, `-showWeaveInfo`, `-debug` và `Xlint` giúp chẩn đoán từng lớp, nhưng không thay thế kiểm thử hành vi. Cách làm đáng tin là quan sát cả **method phải nhận advice** và **method phải nằm ngoài scope**, sau đó kiểm tra trên đúng artifact, JVM và class loader mà hệ thống sẽ triển khai.
+Proper AspectJ configuration coordinates **weaving inputs**, **aspect availability**, **class/type filters**, **pointcut matching**, and **runtime invocation**. Messages from `-verbose`, `-showWeaveInfo`, `-debug`, and `Xlint` help diagnose each layer, yet do not replace behavioral testing. The reliable practice is inspecting both **methods that must receive advice** and **methods that must stay out of scope**, then verifying on the exact artifacts, JVM, and class loaders the system will deploy.
 
-Nhớ ba phân biệt: **classpath khác input để weave; đăng ký aspect khác join point được advise; weave info khác advice đã thực thi**.
+Remember three distinctions: **classpath differs from weaving input; registering an aspect differs from advising a join point; weave info differs from advice actually executing**.
 
-## 15. Nguồn tra cứu chính thức
+## 15. Official References
 
 - [AspectJ Development Environment Guide — ajc](https://eclipse.dev/aspectj/doc/latest/devguide/ajc.html)
 - [AspectJ Development Environment Guide — Load-Time Weaving](https://eclipse.dev/aspectj/doc/latest/devguide/ltw.html)
 - [AspectJ Problem Diagnosis Guide — Messages](https://eclipse.dev/aspectj/doc/latest/pdguide/messages.html)
 
-Dùng `ajc -version` và `ajc -help` trên môi trường của mình để kiểm tra cờ thực tế, vì cách ghi thông báo và mức hỗ trợ có thể thay đổi giữa những phiên bản AspectJ.
+Run `ajc -version` and `ajc -help` in your own environment to verify actual flags, as message formatting and support levels can change between AspectJ releases.

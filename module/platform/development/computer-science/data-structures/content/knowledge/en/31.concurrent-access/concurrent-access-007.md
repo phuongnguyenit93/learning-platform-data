@@ -1,18 +1,18 @@
-# Ảnh chụp bất biến và sao chép khi ghi
+# Immutable Snapshots and Copy-on-Write
 
-Khi nhiều luồng hoặc tiến trình cùng đọc một cấu trúc dữ liệu, việc giữ một trạng thái ổn định trong suốt thời gian đọc giúp giảm tranh chấp và tránh kết quả nửa cũ nửa mới. **Ảnh chụp bất biến (immutable snapshot)** là một phiên bản trạng thái được giữ nguyên sau khi công bố. Người đọc có thể tiếp tục sử dụng ảnh chụp đó trong khi người ghi chuẩn bị phiên bản mới.
+When multiple threads or processes read a data structure concurrently, keeping a stable state throughout the read duration reduces contention and avoids half-old, half-new results. An **immutable snapshot** is a version of state kept unchanged after publication. Readers can continue using that snapshot while writers prepare a new version.
 
-**Sao chép khi ghi (copy-on-write, COW)** là kỹ thuật trì hoãn việc sao chép cho tới khi có thao tác ghi. Nhiều phiên bản ban đầu cùng tham chiếu dữ liệu chung. Khi một bên muốn sửa một vùng đang được chia sẻ, nó tạo bản sao của vùng đó rồi sửa bản sao; các bên còn lại vẫn nhìn thấy dữ liệu cũ.
+**Copy-on-write (COW)** is a technique that defers copying until a write operation occurs. Multiple versions initially reference shared data. When one party wants to modify a shared region, it makes a copy of that region and edits the copy; all other parties continue seeing the old data.
 
-Hai ý tưởng thường được kết hợp: snapshot giữ một gốc hoặc tập trang bất biến, còn COW chỉ sao chép phần thực sự bị thay đổi. Nhờ đó, người đọc có thể truy vấn nhất quán mà không cần khóa dài trên toàn bộ cấu trúc, trong khi người ghi chỉ trả chi phí cho phần dữ liệu đã ghi. Tuy nhiên, COW không tự bảo đảm giao dịch nguyên tử, không loại bỏ chi phí bộ nhớ và cũng không giải quyết mọi xung đột giữa nhiều người ghi.
+The two ideas are often combined: a snapshot holds an immutable root or set of pages, while COW copies only the parts actually changed. As a result, readers can query consistently without holding long locks over the entire structure, while writers pay the cost only for the data written. However, COW does not by itself guarantee atomic transactions, eliminate memory overhead, or resolve all conflicts among multiple writers.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp. Snapshot và COW áp dụng những nguyên tắc đó vào môi trường truy cập đồng thời, nơi thời điểm công bố phiên bản và vòng đời dữ liệu quan trọng như bản thân thao tác đọc/ghi.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds a foundation in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training how to reason about invariants and evaluate time and space complexity to select suitable structures. Snapshots and COW apply those principles to concurrent access environments, where version publication timing and data lifecycles matter as much as the read/write operations themselves.
 
-## 1. Ảnh chụp bất biến là gì?
+## 1. What Is an Immutable Snapshot?
 
-Ảnh chụp là trạng thái của một cấu trúc dữ liệu tại một thời điểm logic. Nếu ảnh chụp được giữ bất biến, mọi truy vấn bắt đầu trên phiên bản đó sẽ tiếp tục thấy cùng một nội dung, kể cả khi một luồng khác tạo phiên bản mới.
+A snapshot is the state of a data structure at a logical point in time. If the snapshot is kept immutable, every query started on that version continues to see the exact same contents, even if another thread creates a new version.
 
-Ví dụ, một bản đồ cấu hình ban đầu là:
+For example, an initial configuration map is:
 
 ~~~text
 S0 = {
@@ -22,7 +22,7 @@ S0 = {
 }
 ~~~
 
-Người đọc A lấy ảnh chụp S0. Trong lúc A đang đọc, người ghi tạo S1:
+Reader A grabs snapshot S0. While A is reading, a writer creates S1:
 
 ~~~text
 S1 = {
@@ -32,34 +32,34 @@ S1 = {
 }
 ~~~
 
-A tiếp tục thấy host = "api-a" và timeout = 10. Người đọc B bắt đầu sau khi S1 được công bố sẽ thấy host = "api-b" và timeout = 20. Không người đọc nào thấy trạng thái trung gian chỉ đổi host mà chưa đổi timeout.
+A continues seeing `host = "api-a"` and `timeout = 10`. Reader B, starting after S1 is published, sees `host = "api-b"` and `timeout = 20`. No reader ever sees an intermediate state where `host` changed without `timeout` changing.
 
-### 1.1. Bất biến của snapshot
+### 1.1. Snapshot Invariants
 
-Một snapshot đúng cần giữ các điều kiện:
+A correct snapshot must satisfy these conditions:
 
-1. Sau khi công bố, dữ liệu mà snapshot tham chiếu không bị sửa tại chỗ.
-2. Gốc hoặc mã phiên bản xác định đầy đủ trạng thái có thể đọc.
-3. Mọi nút, trang hoặc block được chia sẻ phải còn sống trong suốt thời gian snapshot được sử dụng.
-4. Một phiên bản mới chỉ được công bố sau khi dữ liệu và metadata liên quan đã sẵn sàng.
-5. Người đọc không được trộn tham chiếu của hai phiên bản nếu ứng dụng yêu cầu một snapshot nhất quán.
+1. After publication, data referenced by the snapshot is not modified in place.
+2. The root or version identifier completely determines the readable state.
+3. Every shared node, page, or block remains alive for as long as the snapshot is in use.
+4. A new version is published only after its data and related metadata are ready.
+5. Readers must not mix references from two versions if the application requires a consistent snapshot.
 
-Chỉ giữ một con trỏ gốc là đủ khi toàn bộ dữ liệu có thể đi tới từ gốc đều bất biến và các tham chiếu đó được quản lý vòng đời an toàn. Nếu một nút bất biến trỏ tới đối tượng mutable bị sửa từ nơi khác, snapshot có thể thay đổi gián tiếp.
+Holding a single root pointer is sufficient when all data reachable from the root is immutable and those references have safely managed lifecycles. If an immutable node points to a mutable object modified elsewhere, the snapshot can change indirectly.
 
-### 1.2. Snapshot không nhất thiết là bản sao đầy đủ
+### 1.2. A Snapshot Is Not Necessarily a Full Copy
 
-Một snapshot có thể là bản sao đầy đủ của mọi byte, nhưng thường không cần như vậy. Nếu S0 và S1 chỉ khác một phần nhỏ, hai phiên bản có thể dùng chung các vùng không đổi. Một gốc phiên bản mới trỏ tới những nút mới và những nút cũ được chia sẻ là đủ để biểu diễn trạng thái mới.
+A snapshot can be a full byte-for-byte copy, though this is often unnecessary. If S0 and S1 differ in only a small part, the two versions can share the unchanged regions. A new version root pointing to the new nodes and the shared old nodes is enough to represent the new state.
 
-Do đó, cần phân biệt:
+Therefore, distinguish between:
 
-- **Snapshot logic:** trạng thái mà người đọc nhìn thấy tại một thời điểm.
-- **Bản sao vật lý:** số byte hoặc block thực sự được nhân đôi để tạo snapshot.
+- **Logical snapshot:** the state observed by readers at a given point in time.
+- **Physical copy:** the bytes or blocks actually duplicated to create the snapshot.
 
-Một snapshot logic mới có thể chỉ cần tạo thêm một gốc và một vài nút; nó không bắt buộc phải sao chép toàn bộ dữ liệu.
+A new logical snapshot may only need to allocate a new root and a few nodes; it does not have to copy all data.
 
-## 2. Copy-on-write hoạt động như thế nào?
+## 2. How Does Copy-on-Write Work?
 
-Giả sử hai phiên bản cùng tham chiếu một vùng dữ liệu A:
+Suppose two versions share references to a data region A:
 
 ~~~text
 Snapshot S0 ----+
@@ -71,7 +71,7 @@ Snapshot S0 ----+
 Snapshot S1 ----+
 ~~~
 
-Khi S1 muốn sửa A, hệ thống tạo A' rồi cập nhật tham chiếu của S1:
+When S1 wants to modify A, the system creates A' and updates S1's reference:
 
 ~~~text
 Snapshot S0 ------> [A]
@@ -79,22 +79,22 @@ Snapshot S0 ------> [A]
 Snapshot S1 ------> [A']
 ~~~
 
-S0 tiếp tục dùng A cũ. S1 dùng A' mới. Việc sao chép chỉ xảy ra khi có ghi vào vùng được chia sẻ.
+S0 continues using the old A. S1 uses the new A'. Copying happens only when writing to a shared region.
 
-### 2.1. Quy tắc COW
+### 2.1. COW Rules
 
-Một thao tác ghi theo COW thường có các bước:
+A COW write operation typically involves these steps:
 
-1. Xác định vùng sắp sửa đổi.
-2. Kiểm tra vùng đó có đang được chia sẻ hay không.
-3. Nếu vùng có nhiều chủ sở hữu, sao chép vùng sang nơi mới.
-4. Cập nhật tham chiếu của phiên bản ghi để trỏ tới bản sao.
-5. Thực hiện thay đổi trên bản sao.
-6. Công bố trạng thái mới sau khi các bất biến đã được khôi phục.
+1. Identify the region about to be modified.
+2. Check whether that region is currently shared.
+3. If the region has multiple owners, copy the region to a new location.
+4. Update the writing version's reference to point to the copy.
+5. Perform the modification on the copy.
+6. Publish the new state after invariants are restored.
 
-Nếu vùng chỉ có một chủ sở hữu và không có người đọc nào đang giữ tham chiếu, một triển khai có thể sửa trực tiếp. Nhưng việc kết luận vùng không còn được chia sẻ phải đồng bộ với thao tác lấy snapshot và quản lý tham chiếu; chỉ đọc một bộ đếm tham chiếu mà không có giao thức đồng bộ là chưa đủ.
+If the region has a single owner and no readers hold references to it, an implementation may modify it in place. Yet concluding that a region is no longer shared must be synchronized with snapshot acquisition and reference management; merely reading a reference count without a synchronization protocol is not enough.
 
-### 2.2. Ví dụ giả mã với bộ đệm dùng chung
+### 2.2. Pseudocode Example with a Shared Buffer
 
 ~~~text
 set(vector, index, value):
@@ -106,45 +106,45 @@ set(vector, index, value):
     vector.buffer[index] = value
 ~~~
 
-Đây là ví dụ khái niệm cho một bộ đệm có thể được chia sẻ. Nếu bộ đệm có n phần tử, lần ghi đầu tiên khi đang chia sẻ có thể sao chép O(n) phần tử. Các lần ghi sau trên bản sao riêng có thể không cần sao chép thêm.
+This is a conceptual example for a potentially shared buffer. If the buffer has `n` elements, the first write while shared may copy `O(n)` elements. Subsequent writes on the private copy may need no further copying.
 
-Để hỗ trợ snapshot bất biến, sau khi phiên bản mới được công bố, không được tiếp tục sửa bộ đệm mà người đọc cũ đang dùng. Một thiết kế thường an toàn hơn là xem dữ liệu đã công bố là bất biến; người ghi luôn tạo vùng mới hoặc bản sao cần thiết trước khi sửa.
+To support immutable snapshots, once a new version is published, the buffer used by old readers must never be modified. A safer design usually treats published data as immutable; writers always allocate a new region or necessary copy before modifying.
 
-## 3. COW có thể sao chép ở nhiều mức
+## 3. COW Can Copy at Multiple Granularities
 
-Chi phí COW phụ thuộc **đơn vị sao chép**. Đơn vị càng lớn, metadata càng đơn giản nhưng một lần ghi nhỏ có thể tạo ra nhiều byte mới.
+COW cost depends on the **copy unit**. Larger units simplify metadata, yet a small write can produce many new bytes.
 
-| Mức sao chép | Đơn vị thường gặp | Ví dụ | Hệ quả |
+| Copy level | Common unit | Example | Consequence |
 |---|---|---|---|
-| Trường hoặc đối tượng | Một object hoặc node | Bản đồ persistent, cây dùng path copying | Sao chép đúng vùng logic bị đổi nếu cấu trúc hỗ trợ |
-| Nhánh cấu trúc | Đường từ gốc tới nút | Persistent tree, vector trie | Tạo O(chiều cao) nút mới |
-| Trang bộ nhớ | Một page của hệ điều hành | fork() và private mapping | Ghi một byte có thể làm sao chép cả trang |
-| Block lưu trữ | Một block hoặc extent | Snapshot của filesystem hoặc volume | Ghi một vùng nhỏ có thể cấp phát block mới |
-| Toàn bộ bộ đệm | Cả mảng hoặc buffer | Mảng dùng chung có refcount | Lần ghi đầu có thể sao chép O(n) |
+| Field or object | One object or node | Persistent map, path-copying tree | Copies only the modified logical unit if the structure supports it |
+| Structural branch | Path from root to node | Persistent tree, vector trie | Creates `O(height)` new nodes |
+| Memory page | One OS page | `fork()` and private mappings | Writing one byte can copy an entire page |
+| Storage block | One block or extent | Filesystem or volume snapshot | Writing a small region can allocate a new block |
+| Entire buffer | Whole array or buffer | Shared refcounted array | First write can copy `O(n)` |
 
-Không có một kích thước trang hay block chung cho mọi nền tảng. Trang bộ nhớ thường có kích thước do hệ điều hành và kiến trúc quy định; block lưu trữ phụ thuộc filesystem, thiết bị và định dạng.
+There is no universal page or block size across all platforms. Memory page sizes are dictated by the operating system and architecture; storage blocks depend on the filesystem, device, and format.
 
-### 3.1. COW ở mức node trong cấu trúc dữ liệu
+### 3.1. Node-Level COW in Data Structures
 
-Với cây tìm kiếm, cập nhật một khóa chỉ ảnh hưởng đường đi từ gốc tới nút đích. Cấu trúc persistent có thể sao chép các nút trên đường đó và chia sẻ các cây con còn lại. Nếu cây cân bằng có n nút, số nút mới thường là O(log n) cho một cập nhật, chưa kể các nút tái cân bằng.
+In a search tree, updating a key affects only the path from the root to the target node. A persistent structure can copy nodes along that path and share the remaining subtrees. If a balanced tree has `n` nodes, the number of new nodes is typically `O(log n)` per update, excluding rebalancing nodes.
 
-Đây là cách chia sẻ theo cấu trúc. Nó khác với sao chép toàn bộ một object lớn khi có bất kỳ thay đổi nào.
+This is structural sharing. It differs from copying an entire large object on every single change.
 
-### 3.2. COW ở mức trang bộ nhớ
+### 3.2. Page-Level COW in Memory
 
-Khi một tiến trình tạo tiến trình con bằng cơ chế như fork() trên hệ thống POSIX, hệ điều hành có thể ban đầu cho hai tiến trình dùng chung các trang vật lý. Các trang ghi được đánh dấu để thao tác ghi gây page fault. Khi một tiến trình ghi vào trang đang chia sẻ, hệ điều hành cấp một trang riêng, sao chép nội dung và cho tiến trình đó ghi trên bản sao.
+When a process spawns a child process via mechanisms like `fork()` on POSIX systems, the operating system can initially let both processes share physical pages. Writable pages are marked so that writes trigger a page fault. When either process writes to a shared page, the OS allocates a private page, copies the contents, and lets that process write to the copy.
 
-Điểm quan trọng: tiến trình có thể chỉ thay một byte nhưng hệ điều hành thường phải sao chép cả trang. COW giảm chi phí sao chép ngay tại thời điểm tạo tiến trình, nhưng lần ghi đầu vào mỗi trang có thể phát sinh fault và copy.
+Key point: a process may modify just one byte, yet the OS usually must copy the entire page. COW cuts upfront copying cost at process creation time, though the first write to each page incurs a fault and copy.
 
-### 3.3. COW trong ánh xạ tệp
+### 3.3. COW in File Mappings
 
-Với private file mapping trên các API kiểu POSIX, thao tác ghi thường tạo bản sao riêng của trang cho tiến trình và không ghi thay đổi đó vào tệp gốc. Shared mapping có ngữ nghĩa khác: thay đổi được chia sẻ qua các mapping phù hợp và có thể được ghi ngược về tệp theo chính sách hệ thống.
+With private file mappings on POSIX-style APIs, writes typically create a private copy of the page for the process and do not write changes back to the underlying file. Shared mappings have different semantics: changes are shared across appropriate mappings and may be flushed back to the file per system policy.
 
-Không được xem private mapping và shared mapping là hai cách ghi tương đương. Cần chọn đúng chế độ theo mục tiêu: bản sao riêng để sửa tạm hay cập nhật dữ liệu tệp dùng chung.
+Private mappings and shared mappings must not be treated as equivalent write modes. Choose the right mode for the goal: private copies for temporary edits or updating shared file data.
 
-## 4. Tạo và công bố snapshot nhất quán
+## 4. Creating and Publishing Consistent Snapshots
 
-Một mẫu phổ biến là giữ một tham chiếu current_root tới phiên bản hiện tại. Người đọc lấy gốc một lần ở đầu tác vụ; người ghi dựng gốc mới rồi công bố bằng thao tác nguyên tử hoặc dưới khóa ngắn.
+A common pattern keeps a `current_root` reference pointing to the current version. Readers grab the root once at the start of a task; writers build a new root and publish it using an atomic operation or under a short lock.
 
 ~~~text
 reader():
@@ -160,63 +160,63 @@ writer(operation):
     release_snapshot(old_root)
 ~~~
 
-Pseudocode này mô tả thứ tự logic. Hàm acquire/release và publish phải được cài đặt bằng cơ chế đồng bộ và quản lý vòng đời phù hợp với ngôn ngữ, runtime và số người ghi.
+This pseudocode describes the logical sequence. `acquire`/`release` and `publish` must be implemented using synchronization and lifecycle management suited to the language, runtime, and number of writers.
 
-### 4.1. Vì sao phải công bố sau cùng?
+### 4.1. Why Must Publication Happen Last?
 
-Giả sử người ghi thay đổi ba trường liên quan. Nếu cập nhật trực tiếp trạng thái đang được đọc, một người đọc có thể thấy trường thứ nhất đã mới nhưng hai trường còn lại vẫn cũ. Nếu người ghi tạo phiên bản mới riêng, cập nhật đủ ba trường, kiểm tra bất biến rồi mới công bố gốc mới, người đọc sẽ thấy toàn bộ phiên bản cũ hoặc toàn bộ phiên bản mới.
+Suppose a writer updates three related fields. Updating state currently being read in place lets a reader see the first field updated while the other two remain stale. If the writer builds a separate new version, updates all three fields, verifies invariants, and only then publishes the new root, readers see either the complete old version or the complete new version.
 
-Điều kiện cần:
+Necessary conditions:
 
-- Dữ liệu của phiên bản mới được dựng xong trước khi gốc mới trở nên nhìn thấy.
-- Việc công bố gốc có cơ chế đồng bộ bộ nhớ phù hợp để người đọc nhìn thấy các ghi trước đó.
-- Người đọc giữ snapshot đủ lâu; dữ liệu cũ không bị thu hồi trong khi còn được truy cập.
+- The new version's data is completely constructed before the new root becomes visible.
+- Root publication uses appropriate memory synchronization so readers see prior writes.
+- Readers retain snapshots long enough; old data is not reclaimed while still accessed.
 
-Trong mô hình bộ nhớ có acquire/release, người ghi có thể công bố con trỏ gốc bằng store-release và người đọc lấy bằng load-acquire. Đây là mô tả phổ biến, nhưng API thực tế có thể là atomic shared pointer, khóa đọc/ghi hoặc primitive riêng của ngôn ngữ.
+In memory models with acquire/release semantics, a writer can publish the root pointer with store-release and readers acquire it with load-acquire. This is a common description, though actual APIs may be atomic shared pointers, read/write locks, or language-specific primitives.
 
-### 4.2. Snapshot nhất quán và nhiều trường dữ liệu
+### 4.2. Consistent Snapshots and Multi-Field Data
 
-Nếu người đọc gọi acquire_current_root() riêng cho từng trường, nó có thể lấy host từ S0 rồi timeout từ S1. Hãy lấy gốc đúng một lần và thực hiện tất cả truy vấn trên cùng gốc đó.
+If a reader calls `acquire_current_root()` separately for each field, it could read `host` from S0 and `timeout` from S1. Acquire the root exactly once and execute all queries against that same root.
 
-Một snapshot nhất quán ở mức cấu trúc cũng cần các thành phần liên quan được cập nhật cùng phiên bản. Nếu cấu trúc tham chiếu tới một bảng mutable bên ngoài, bảng đó có thể thay đổi trong khi snapshot đang được đọc. Khi cần tính nhất quán sâu, phải đưa dữ liệu phụ vào cùng phiên bản hoặc quản lý nó bằng version riêng có quy tắc đồng bộ.
+A structurally consistent snapshot also requires related components to be updated in the same version. If the structure references an external mutable table, that table can change while the snapshot is being read. When deep consistency is needed, bring auxiliary data into the same version or manage it with its own version and synchronization rules.
 
-## 5. Nhiều người đọc và một người ghi
+## 5. Multiple Readers and Single Writer
 
-Mô hình một người ghi, nhiều người đọc thường phù hợp với snapshot bất biến:
+The single-writer, multiple-reader model generally fits immutable snapshots well:
 
-- Người đọc lấy gốc hiện tại và duyệt mà không khóa từng nút.
-- Người ghi tạo các nút hoặc trang mới ở vùng riêng.
-- Sau khi hoàn thành, người ghi công bố gốc mới.
-- Người đọc đang dùng gốc cũ tiếp tục hoàn tất; người đọc mới dùng gốc mới.
+- Readers acquire the current root and traverse without locking individual nodes.
+- The writer allocates new nodes or pages in a private area.
+- Upon completion, the writer publishes the new root.
+- Readers using the old root finish normally; new readers use the new root.
 
-Ví dụ, dịch vụ cấu hình có hàng nghìn truy vấn đọc mỗi giây nhưng chỉ thay đổi cấu hình vài lần mỗi phút. Giữ snapshot bất biến giúp đường đọc đơn giản và tránh khóa trên từng lần tra cứu.
+For example, a configuration service handling thousands of read queries per second changes configuration only a few times per minute. Keeping immutable snapshots keeps the read path simple and avoids locking on every lookup.
 
-### 5.1. Chi phí đồng bộ vẫn còn
+### 5.1. Synchronization Costs Still Exist
 
-Không khóa từng nút không có nghĩa hệ thống không cần đồng bộ. Vẫn cần:
+Not locking individual nodes does not mean the system needs zero synchronization. It still needs:
 
-- Đồng bộ lúc công bố gốc mới.
-- Quản lý quyền sở hữu và vòng đời snapshot.
-- Bảo vệ bộ đếm tham chiếu nếu dùng reference counting.
-- Xử lý khi nhiều người ghi cùng lúc.
-- Thu hồi an toàn các nút không còn được sử dụng.
+- Synchronization when publishing a new root.
+- Snapshot ownership and lifecycle management.
+- Reference counter protection if reference counting is used.
+- Handling multiple concurrent writers.
+- Safe reclamation of unused nodes.
 
-Với workload đọc nhiều, chi phí đồng bộ ngắn lúc publish thường nhỏ hơn việc khóa toàn bộ cấu trúc cho mỗi truy vấn. Nhưng cần đo trên workload thực tế.
+For read-heavy workloads, short synchronization overhead at publication is usually smaller than locking the whole structure per query. Still, measure on the actual workload.
 
-## 6. Nhiều người ghi: lost update và cách xử lý
+## 6. Multiple Writers: Lost Updates and How to Handle Them
 
-Nếu hai người ghi cùng bắt đầu từ S0:
+If two writers both start from S0:
 
 ~~~text
-Writer A: S0 -> thêm key A -> SA
-Writer B: S0 -> thêm key B -> SB
+Writer A: S0 -> add key A -> SA
+Writer B: S0 -> add key B -> SB
 ~~~
 
-Nếu B công bố SB sau A bằng cách ghi đè con trỏ hiện tại, thay đổi của A có thể biến mất. Đây là **lost update**: hai phiên bản đều được tạo hợp lệ từ cùng trạng thái cũ, nhưng việc công bố không kết hợp chúng.
+If B publishes SB after A by overwriting the current pointer, A's change can vanish. This is a **lost update**: both versions were validly built from the same old state, yet publication failed to combine them.
 
-### 6.1. Tuần tự hóa người ghi bằng mutex
+### 6.1. Serializing Writers with a Mutex
 
-Cách đơn giản là khóa phần cập nhật và publish:
+The simplest approach is locking the update-and-publish path:
 
 ~~~text
 writer(operation):
@@ -227,11 +227,11 @@ writer(operation):
     unlock(writer_mutex)
 ~~~
 
-Người đọc vẫn có thể dùng snapshot bất biến; chỉ các người ghi phải xếp hàng. Cách này dễ reasoning và phù hợp khi số lần ghi thấp.
+Readers can still use immutable snapshots; only writers queue up. This approach is easy to reason about and suits low write rates.
 
-### 6.2. Compare-and-swap và thử lại
+### 6.2. Compare-and-Swap and Retry
 
-Một thiết kế khác là dựng phiên bản từ gốc đã đọc rồi dùng compare-and-swap (CAS) để thay gốc nếu nó vẫn là gốc cũ:
+Another design builds a version from the observed root and uses compare-and-swap (CAS) to swap the root if it is still the old root:
 
 ~~~text
 repeat:
@@ -240,93 +240,93 @@ repeat:
 until compare_exchange(current_root, old_root, new_root)
 ~~~
 
-Nếu CAS thất bại, người khác đã công bố phiên bản mới. Người ghi phải dựng lại thay đổi trên gốc mới hoặc chuyển sang cơ chế merge. Cách này tránh khóa dài nhưng có thể lặp lại công việc khi tranh chấp cao.
+If CAS fails, someone else published a new version. The writer must rebuild the change on the new root or switch to a merge mechanism. This avoids long locks, though it can repeat work under high contention.
 
-Không nên đặt tác dụng phụ không thể lặp lại bên trong persistent_apply, vì CAS thất bại có thể khiến hàm chạy lại. Hãy tách việc dựng dữ liệu thuần khỏi gửi thông điệp, ghi log bên ngoài hoặc thao tác thanh toán.
+Do not place non-idempotent side effects inside `persistent_apply`, because CAS failure may re-run the function. Separate pure data construction from sending messages, external logging, or payment operations.
 
-### 6.3. CAS không tự giải quyết xung đột ngữ nghĩa
+### 6.3. CAS Does Not Resolve Semantic Conflicts Automatically
 
-CAS chỉ bảo đảm con trỏ gốc được thay nếu giá trị cũ còn đúng. Nó không quyết định cách kết hợp hai thay đổi. Nếu hai người ghi sửa cùng một khóa, ứng dụng cần từ chối một cập nhật, tuần tự hóa, kiểm tra version hoặc thực hiện merge theo quy tắc nghiệp vụ.
+CAS only guarantees the root pointer is replaced if the old value still holds. It does not decide how to combine two changes. If two writers edit the same key, the application must reject one update, serialize, check versions, or perform a merge according to business rules.
 
-## 7. Snapshot và MVCC
+## 7. Snapshots and MVCC
 
-**Multi-Version Concurrency Control (MVCC)** giữ nhiều phiên bản dữ liệu để giao dịch đọc có thể sử dụng một snapshot nhất quán trong khi giao dịch khác tạo phiên bản mới.
+**Multi-Version Concurrency Control (MVCC)** retains multiple data versions so read transactions can use a consistent snapshot while other transactions create new versions.
 
-Một cách mô hình hóa đơn giản:
+A simple conceptual model:
 
-- Mỗi giao dịch đọc có một timestamp hoặc version bắt đầu.
-- Mỗi bản ghi có thông tin phiên bản tạo ra và có thể có phiên bản kết thúc.
-- Truy vấn chọn phiên bản phù hợp với snapshot của giao dịch.
-- Giao dịch ghi tạo phiên bản mới và công bố khi commit.
+- Each read transaction has a start timestamp or version.
+- Each record carries a creation version and possibly an expiration version.
+- Queries pick the record version matching the transaction's snapshot.
+- Write transactions create new versions and publish them upon commit.
 
-Snapshot bất biến là một nền tảng hữu ích cho MVCC, nhưng MVCC có thể quản lý phiên bản theo từng bản ghi hoặc trang thay vì sao chép toàn bộ một cây. COW là một trong những cách có thể dùng để tránh sao chép dữ liệu chưa bị thay đổi.
+Immutable snapshots provide a helpful foundation for MVCC, though MVCC often versions individual records or pages rather than copying an entire tree. COW is one technique used to avoid copying unmodified data.
 
-### 7.1. Snapshot isolation
+### 7.1. Snapshot Isolation
 
-Trong snapshot isolation, một giao dịch đọc thường thấy dữ liệu như tại thời điểm bắt đầu. Điều này tránh việc một truy vấn nhìn thấy một phần thay đổi đã commit và một phần thay đổi chưa commit.
+Under snapshot isolation, a read transaction typically sees data as of its start time. This prevents a query from seeing partial committed changes alongside uncommitted ones.
 
-Tuy nhiên, snapshot isolation không đồng nghĩa với serializability. Hai giao dịch có thể đọc cùng một snapshot rồi ghi vào các bản ghi khác nhau, khiến một bất biến toàn cục bị vi phạm (write skew). Ví dụ, hai bác sĩ cùng đọc rằng có hai người đang trực, rồi mỗi người tự rút tên mình khỏi lịch trực; hai lần ghi ở hai bản ghi khác nhau có thể cùng commit và để lại không ai trực.
+However, snapshot isolation is not synonymous with serializability. Two transactions can read the same snapshot and write to different records, violating a global invariant (write skew). For example, two doctors both read that two doctors are on call, and each removes themselves from the on-call schedule; two writes on different records can both commit and leave nobody on call.
 
-Nếu cần bảo vệ bất biến liên bản ghi, phải dùng khóa, kiểm tra xung đột rộng hơn, constraint ở tầng lưu trữ hoặc mức cô lập mạnh hơn. Việc giữ snapshot chỉ giải quyết tính nhất quán của góc nhìn đọc, không tự giải quyết mọi phụ thuộc nghiệp vụ.
+To protect cross-record invariants, use locks, broader conflict detection, storage-layer constraints, or a stronger isolation level. Holding a snapshot solves only read-view consistency, not all business dependencies.
 
-### 7.2. Thu hồi phiên bản cũ trong MVCC
+### 7.2. Reclaiming Old Versions in MVCC
 
-Một phiên bản cũ chỉ có thể bị thu hồi khi không còn giao dịch nào cần đọc nó. Hệ thống thường theo dõi giao dịch đang hoạt động hoặc snapshot lâu đời nhất. Giao dịch đọc kéo dài có thể giữ nhiều phiên bản cũ sống lâu, làm tăng dung lượng lưu trữ và chi phí vacuum/cleanup.
+An old version can be reclaimed only when no active transaction needs to read it. Systems usually track active transactions or the oldest live snapshot. Long-running read transactions can keep many old versions alive, increasing storage usage and vacuum/cleanup overhead.
 
-## 8. Chi phí bộ nhớ và ghi
+## 8. Memory and Write Costs
 
-COW tiết kiệm khi chỉ một phần nhỏ dữ liệu thay đổi. Nó có thể tốn kém nếu phần lớn dữ liệu bị ghi hoặc đơn vị sao chép quá lớn.
+COW saves resources when only a small fraction of data changes. It can be expensive if most data is written or the copy unit is too large.
 
-Gọi:
+Let:
 
-- N là tổng kích thước dữ liệu.
-- G là kích thước đơn vị COW.
-- k là số đơn vị khác nhau bị ghi kể từ snapshot.
+- `N` be the total data size.
+- `G` be the COW unit size.
+- `k` be the number of distinct units written since the snapshot.
 
-Trong mô hình đơn giản, lượng dữ liệu mới do COW có thể gần:
+In a simple model, newly copied data from COW is approximately:
 
 ~~~text
 copied_bytes ≈ min(N, k × G)
 ~~~
 
-Đây là ước lượng bỏ qua metadata, căn chỉnh, bản sao trùng giữa nhiều phiên bản và việc một đơn vị có thể được sao chép nhiều lần theo vòng đời. Nó cho thấy một ghi nhỏ vẫn có thể tạo chi phí lớn nếu G lớn.
+This estimate ignores metadata, alignment, duplicate copies across multiple versions, and units copied repeatedly over a lifecycle. It shows that even a small write can incur a large cost if `G` is large.
 
-### 8.1. So sánh với sao chép toàn bộ
+### 8.1. Comparison with Full Copying
 
-| Chiến lược | Chi phí lúc tạo snapshot | Chi phí khi ghi | Bộ nhớ khi ít dữ liệu thay đổi |
+| Strategy | Snapshot creation cost | Write cost | Memory when few changes occur |
 |---|---:|---:|---:|
-| Sao chép đầy đủ | O(N) | Sửa bản sao riêng | Cao ngay từ đầu |
-| COW theo block/trang | Thường thấp lúc đầu | Sao chép block/trang bị ghi | Thường thấp |
-| Path copying trên cây | Tạo gốc và metadata nhỏ | Sao chép đường bị thay đổi | Tỷ lệ với số nút trên đường |
-| Cập nhật mutable có khóa | Thấp | Sửa tại chỗ và đồng bộ | Thấp, nhưng đọc có thể phải chờ |
+| Full copy | `O(N)` | Modify private copy | High upfront |
+| Block/page COW | Typically low initially | Copy written block/page | Typically low |
+| Path copying on trees | Allocate small root and metadata | Copy modified path | Proportional to nodes on path |
+| Locked mutable updates | Low | Modify in place and sync | Low, though readers may wait |
 
-Nếu gần như mọi trang đều bị ghi sau snapshot, COW có thể cuối cùng sao chép gần toàn bộ dữ liệu và còn trả thêm chi phí fault, metadata hoặc cấp phát. Khi đó, tạo bản sao đầy đủ một lần có thể dễ dự đoán hơn.
+If nearly every page is written after a snapshot, COW may end up copying nearly all data while also paying fault, metadata, or allocation overhead. In that case, making a full copy upfront can be more predictable.
 
-### 8.2. Write amplification
+### 8.2. Write Amplification
 
-Write amplification là lượng dữ liệu thực sự được sao chép hoặc ghi lớn hơn lượng byte ứng dụng yêu cầu thay đổi. Ví dụ, ứng dụng sửa 8 byte nhưng COW theo trang 4 KiB có thể phải sao chép ít nhất một trang 4 KiB. Nếu filesystem COW theo block lớn hơn, lượng ghi vật lý có thể tiếp tục tăng.
+Write amplification occurs when the amount of data actually copied or written exceeds the bytes requested by the application. For example, modifying 8 bytes with 4 KiB page-level COW copies at least a 4 KiB page. If a COW filesystem uses larger blocks, physical writes increase further.
 
-Các nguồn khuếch đại khác:
+Other sources of amplification:
 
-- Một cập nhật cây tạo bản sao cho mọi nút trên đường từ gốc.
-- Metadata tham chiếu và chỉ mục phải được cập nhật.
-- Ghi lại block đã nén có thể yêu cầu giải nén và nén lại cả block.
-- Nhiều snapshot cùng tồn tại khiến một vùng bị sao chép riêng cho các nhánh khác nhau.
+- A tree update creates copies for every node along the path from the root.
+- Reference metadata and indices must be updated.
+- Rewriting a compressed block may require decompressing and recompressing the whole block.
+- Multiple coexisting snapshots cause the same region to be copied separately for different branches.
 
-### 8.3. Độ trễ lần ghi đầu
+### 8.3. First-Write Latency
 
-Lần ghi đầu tiên vào vùng chia sẻ có thể chậm do cấp phát, copy, page fault hoặc cập nhật metadata. Các lần ghi sau trên vùng riêng có thể nhanh hơn. Benchmark chỉ đo trung bình có thể che mất độ trễ đuôi; nên đo p50, p95 và p99, đồng thời tách first-write khỏi steady-state.
+The first write to a shared region can be slow due to allocation, copying, page faults, or metadata updates. Subsequent writes to a private region can be faster. Benchmarks measuring only averages can hide tail latency; measure p50, p95, and p99, and separate first-write from steady-state behavior.
 
-## 9. COW ở mức trang: ví dụ với fork
+## 9. Page-Level COW: Example with fork
 
-Giả sử tiến trình cha có ba trang:
+Suppose a parent process has three pages:
 
 ~~~text
 Parent:
 P0  P1  P2
 ~~~
 
-Sau khi fork, hệ điều hành có thể cho tiến trình cha và con cùng tham chiếu các trang vật lý, đánh dấu các trang có thể ghi theo cơ chế COW:
+After `fork`, the operating system can let parent and child reference the same physical pages, marking writable pages for COW:
 
 ~~~text
 Parent ----+----> P0
@@ -338,7 +338,7 @@ Child -----+----> P0
            +----> P2
 ~~~
 
-Nếu child ghi vào P1, hệ điều hành tạo P1':
+If the child writes to P1, the OS creates P1':
 
 ~~~text
 Parent ---------> P0, P1, P2
@@ -346,17 +346,17 @@ Parent ---------> P0, P1, P2
 Child ----------> P0, P1', P2
 ~~~
 
-P0 và P2 tiếp tục được chia sẻ. Parent vẫn thấy P1 cũ; child thấy P1'. Nếu parent ghi vào P2 sau đó, P2 cũng có thể được tách thành hai trang.
+P0 and P2 remain shared. The parent still sees the old P1; the child sees P1'. If the parent later writes to P2, P2 can likewise split into two pages.
 
-### 9.1. COW không phải snapshot giao dịch của toàn bộ ứng dụng
+### 9.1. COW Is Not a Full Application Transactional Snapshot
 
-Fork tạo một góc nhìn bộ nhớ theo quy tắc của hệ điều hành tại thời điểm fork, nhưng không tự bảo đảm mọi cấu trúc nghiệp vụ ở trạng thái giao dịch nhất quán. Nếu các luồng khác đang cập nhật nhiều trường liên quan trong lúc fork, ảnh chụp bộ nhớ có thể phản ánh một trạng thái trung gian ở mức ứng dụng.
+`fork` creates a memory view according to OS rules at the time of the fork, but does not automatically ensure every business structure is in a transactionally consistent state. If other threads are updating multiple related fields during `fork`, the memory snapshot can reflect an application-level intermediate state.
 
-Nếu cần snapshot nhất quán, ứng dụng phải dừng hoặc đồng bộ các luồng ghi, dùng khóa phù hợp hoặc tạo snapshot từ một gốc phiên bản bất biến đã được công bố. COW của hệ điều hành giải quyết việc chia sẻ trang và sao chép khi ghi; nó không thay thế giao thức đồng bộ ứng dụng.
+If a consistent snapshot is needed, the application must pause or synchronize writers, use appropriate locks, or create the snapshot from a published immutable version root. OS-level COW handles page sharing and copy-on-write; it does not replace application synchronization protocols.
 
-## 10. COW trong cấu trúc dữ liệu: ví dụ cây persistent
+## 10. COW in Data Structures: Example with a Persistent Tree
 
-Giả sử cây cân bằng có gốc R và cần thay khóa 42. Đường tìm kiếm đi qua R, A, C rồi tới nút đích. Một phiên bản mới có thể tạo R', A', C' và nút thay đổi; các cây con không nằm trên đường đi vẫn dùng chung.
+Suppose a balanced tree has root R and needs to replace key 42. The search path passes through R, A, C, and reaches the target node. A new version can create R', A', C', and the modified node; subtrees not on the path remain shared.
 
 ~~~text
 S0: R
@@ -367,24 +367,24 @@ S0: R
     |
   target
 
-S1: R'       // nút mới
+S1: R'       // new node
     |
-    A'       // nút mới
+    A'       // new node
     |
-    C'       // nút mới
+    C'       // new node
     |
-  target'    // nút mới
+  target'    // new node
 
-Các cây con không đổi được S0 và S1 dùng chung.
+Unchanged subtrees are shared by S0 and S1.
 ~~~
 
-Nếu chiều cao cây là h, một cập nhật path copying tạo O(h) nút mới. Với cây cân bằng, h = O(log n). Snapshot mới chỉ cần lưu gốc R'; snapshot cũ giữ R.
+If tree height is `h`, a path-copying update creates `O(h)` new nodes. In a balanced tree, `h = O(log n)`. The new snapshot only stores root R'; the old snapshot keeps R.
 
-Khác biệt với COW theo trang là đơn vị sao chép được chọn theo cấu trúc logic. Cây có thể sao chép một số nút nhỏ dù chúng nằm trên cùng trang vật lý; COW trang có thể sao chép cả trang dù chỉ một nút nhỏ bị thay đổi.
+The difference from page-level COW is that the copy unit is chosen by logical structure. A tree may copy several small nodes even if they sit on the same physical page; page COW may copy an entire page even if only one small node changed.
 
-## 11. Giá trị lồng bên trong và aliasing
+## 11. Nested Mutable Values and Aliasing
 
-Một lỗi thường gặp là chỉ làm bất biến lớp ngoài. Ví dụ:
+A common bug is making only the outer layer immutable. For example:
 
 ~~~text
 S0 = ImmutableMap({
@@ -394,112 +394,112 @@ S0 = ImmutableMap({
 S1 = S0
 ~~~
 
-S0 và S1 cùng trỏ tới một đối tượng user mutable. Nếu một nơi sửa user.name, cả hai snapshot đều quan sát tên mới. Bản đồ ngoài không đổi, nhưng nội dung mà người đọc nhìn thấy đã thay đổi.
+S0 and S1 both point to the same mutable `user` object. If code elsewhere mutates `user.name`, both snapshots observe the new name. The outer map did not change, yet the contents readers see have changed.
 
-Các cách xử lý:
+Remedies:
 
-- Dùng giá trị bất biến sâu cho các đối tượng lồng.
-- Sao chép đối tượng lồng khi tạo phiên bản mới.
-- Quản lý đối tượng lồng bằng version riêng và tham chiếu tới đúng version.
-- Chỉ cho phép thay đổi qua API tạo phiên bản mới, không để lộ tham chiếu mutable.
+- Use deeply immutable values for nested objects.
+- Copy nested objects when creating a new version.
+- Manage nested objects with their own versions and reference the right version.
+- Allow modifications only through APIs that produce a new version, without exposing mutable references.
 
-Không phải lúc nào cũng cần sao chép sâu toàn bộ đồ thị đối tượng. Nếu một đối tượng lồng thực sự bất biến, nó có thể được chia sẻ an toàn. Nếu mutable nhưng không thuộc snapshot logic, có thể tách nó ra khỏi trạng thái snapshot và xác định rõ tính nhất quán riêng.
+Deep copying the entire object graph is not always needed. If a nested object is truly immutable, it can be shared safely. If it is mutable yet outside the logical snapshot, separate it from snapshot state and define its own consistency rules.
 
-## 12. Vòng đời snapshot và thu hồi bộ nhớ
+## 12. Snapshot Lifecycle and Memory Reclamation
 
-Snapshot cũ có thể còn được người đọc sử dụng sau khi phiên bản mới đã được công bố. Vì vậy, không thể giải phóng nút cũ ngay lúc publish.
+Old snapshots may still be in use by readers after a new version is published. Therefore, old nodes cannot be freed immediately upon publication.
 
-Các kỹ thuật quản lý phổ biến:
+Common management techniques:
 
-- **Reference counting:** mỗi phiên bản hoặc nút theo dõi số tham chiếu; khi bộ đếm về 0, dữ liệu có thể được thu hồi. Phải xử lý an toàn khi nhiều luồng tăng/giảm bộ đếm đồng thời.
-- **Garbage collection:** bộ thu gom lần theo các gốc còn sống và thu hồi nút không thể truy cập.
-- **Epoch-based reclamation:** người đọc đăng ký epoch; nút chỉ được thu hồi khi mọi người đọc có thể đang giữ nó đã rời epoch cũ.
-- **Hazard pointers:** người đọc công bố các con trỏ đang sử dụng để người ghi biết nút nào chưa thể thu hồi.
-- **RCU (Read-Copy-Update):** người ghi tạo bản sao và công bố con trỏ mới; việc thu hồi dữ liệu cũ chờ qua một grace period để bảo đảm người đọc cũ đã hoàn tất.
+- **Reference counting:** each version or node tracks reference count; when the count hits 0, data can be reclaimed. Concurrent increments/decrements across multiple threads must be handled safely.
+- **Garbage collection:** a collector traces live roots and reclaims unreachable nodes.
+- **Epoch-based reclamation:** readers register an epoch; nodes are reclaimed only after all readers that could hold them have exited the old epoch.
+- **Hazard pointers:** readers publish pointers currently in use so writers know which nodes cannot yet be reclaimed.
+- **RCU (Read-Copy-Update):** writers create copies and publish new pointers; reclamation of old data waits for a grace period ensuring old readers have finished.
 
-### 12.1. Rủi ro khi tăng reference count sau khi đọc con trỏ
+### 12.1. Risk of Incrementing a Reference Count After Reading a Pointer
 
-Một mẫu không an toàn là:
+An unsafe pattern:
 
-1. Người đọc tải con trỏ tới snapshot S0.
-2. Người ghi công bố S1 và giảm tham chiếu S0 về 0, giải phóng S0.
-3. Người đọc mới tăng reference count trên con trỏ cũ đã bị giải phóng.
+1. A reader loads a pointer to snapshot S0.
+2. A writer publishes S1 and decrements S0's reference count to 0, freeing S0.
+3. The new reader increments the reference count on the already-freed old pointer.
 
-Chỉ dùng atomic reference count không tự loại bỏ race này. Việc lấy tham chiếu phải được bảo vệ bằng khóa, atomic shared ownership có quy tắc an toàn, hazard pointer, epoch hoặc cơ chế tương đương.
+Merely using an atomic reference count does not eliminate this race. Acquiring the reference must be protected by a lock, safe atomic shared-ownership rules, hazard pointers, epochs, or an equivalent mechanism.
 
-### 12.2. Snapshot lâu đời giữ lại nhiều dữ liệu
+### 12.2. Long-Lived Snapshots Retain Large Amounts of Data
 
-Một truy vấn đọc kéo dài có thể giữ snapshot cũ trong khi hệ thống tiếp tục ghi nhiều phiên bản mới. Các nút hoặc trang chỉ được phiên bản cũ sử dụng chưa thể thu hồi. Nếu có nhiều snapshot lâu đời, bộ nhớ tăng dù ứng dụng chỉ đọc.
+A long-running read query can pin an old snapshot while the system keeps writing many new versions. Nodes or pages used only by the old version cannot be reclaimed. With many long-lived snapshots, memory grows even though the application is only reading.
 
-Hệ thống cần theo dõi tuổi snapshot, số phiên bản còn sống, lượng dữ liệu được giữ lại và chính sách giới hạn giao dịch đọc quá lâu.
+Systems must monitor snapshot age, live version counts, retained data volume, and policies limiting overly long read transactions.
 
-## 13. Snapshot, COW và khóa: so sánh
+## 13. Snapshot, COW, and Locks: Comparison
 
-| Tiêu chí | Snapshot bất biến + COW | Khóa đọc/ghi | Sao chép toàn bộ |
+| Criterion | Immutable snapshot + COW | Read/write lock | Full copy |
 |---|---|---|---|
-| Đường đọc | Có thể không khóa từng nút sau khi lấy snapshot | Có thể phải lấy read lock | Đọc bản sao riêng |
-| Đường ghi | Tạo bản sao vùng thay đổi rồi publish | Sửa tại chỗ dưới write lock | Sửa bản sao riêng |
-| Độ trễ đọc | Thường ổn định nếu snapshot đã lấy | Có thể chờ người ghi | Ổn định |
-| Bộ nhớ | Tăng theo vùng bị sao chép và snapshot còn sống | Thường thấp | Cao, tỷ lệ với kích thước mỗi bản |
-| Tranh chấp ghi | Cần tuần tự hóa, CAS hoặc merge | Người ghi xếp hàng theo khóa | Có thể tạo bản riêng rồi giải quyết commit |
-| Độ phức tạp triển khai | Cao hơn do ownership và reclamation | Thường dễ hiểu hơn | Đơn giản nhưng tốn bộ nhớ |
-| Phù hợp | Đọc nhiều, ghi ít hoặc thay đổi cục bộ | Ghi nhiều, cấu trúc mutable và critical section ngắn | Dữ liệu nhỏ hoặc snapshot ít |
+| Read path | Can be lock-free per node once snapshot is acquired | Must acquire read lock | Reads private copy |
+| Write path | Copy modified region then publish | Modify in place under write lock | Modify private copy |
+| Read latency | Usually stable once snapshot is acquired | May wait for writers | Stable |
+| Memory | Grows with copied regions and live snapshots | Usually low | High, proportional to each copy's size |
+| Write contention | Needs serialization, CAS, or merge | Writers queue on lock | Can build private copy then resolve at commit |
+| Implementation complexity | Higher due to ownership and reclamation | Usually easier to understand | Simple but memory-heavy |
+| Best suited for | Read-heavy, write-rare, or localized updates | Write-heavy, mutable structures, short critical sections | Small data or few snapshots |
 
-Không có lựa chọn tối ưu cho mọi workload. Khóa đọc/ghi có thể tốt hơn khi cấu trúc nhỏ và cập nhật thường xuyên. Snapshot + COW có lợi khi đọc nhiều, người đọc cần trạng thái ổn định và phần dữ liệu thay đổi nhỏ. Sao chép toàn bộ có thể phù hợp khi dữ liệu nhỏ, đơn giản và số snapshot ít.
+No option is optimal for every workload. Read/write locks can outperform when structures are small and updates are frequent. Snapshot + COW shines when reads dominate, readers need a stable state, and changed regions are small. Full copying can fit small, simple data with few snapshots.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-### Sửa dữ liệu đang được snapshot tham chiếu
+### Modifying Data Referenced by a Snapshot
 
-Nếu một người ghi sửa nút hoặc trang dùng chung trước khi tách bản sao, người đọc có thể thấy dữ liệu thay đổi giữa chừng. Hãy kiểm tra quyền sở hữu và tách vùng trước khi ghi.
+If a writer modifies a shared node or page before splitting off a copy, readers can see data change mid-read. Check ownership and detach regions before writing.
 
-### Công bố gốc trước khi hoàn tất cập nhật
+### Publishing the Root Before Updates Complete
 
-Người đọc có thể thấy cấu trúc chưa hoàn chỉnh hoặc metadata không khớp. Hãy dựng phiên bản mới ở vùng riêng, kiểm tra bất biến rồi mới publish.
+Readers can observe incomplete structures or mismatched metadata. Build the new version privately, verify invariants, and only then publish.
 
-### Nghĩ rằng COW miễn phí lúc tạo snapshot
+### Assuming COW Is Free at Snapshot Creation
 
-Snapshot có thể rẻ lúc đầu, nhưng chi phí được chuyển sang lần ghi đầu tiên trên mỗi vùng chia sẻ. Nếu nhiều trang bị ghi, chi phí copy và page fault có thể lớn.
+Snapshots can be cheap initially, but the cost shifts to the first write on each shared region. If many pages are written, copy and page-fault costs can be substantial.
 
-### Chọn đơn vị COW quá lớn
+### Choosing Too Large a COW Unit
 
-Sửa một trường nhỏ nhưng phải sao chép cả mảng hoặc block lớn gây write amplification. Hãy chọn granularity phù hợp với mẫu cập nhật và truy vấn.
+Editing one small field while copying an entire large array or block causes write amplification. Pick granularity matching update and query patterns.
 
-### Dùng reference count mà không đồng bộ việc lấy tham chiếu
+### Using Reference Counts Without Synchronizing Acquisition
 
-Người đọc có thể tăng bộ đếm sau khi nút đã được thu hồi. Phải bảo vệ thao tác lấy tham chiếu và reclamation bằng một giao thức hoàn chỉnh.
+Readers can increment counters after a node has already been reclaimed. Protect reference acquisition and reclamation with a complete protocol.
 
-### Cho rằng CAS giải quyết mọi xung đột
+### Assuming CAS Resolves All Conflicts
 
-CAS chỉ kiểm soát việc thay gốc. Nó không hợp nhất hai cập nhật cùng dựa trên phiên bản cũ và không bảo vệ bất biến nghiệp vụ nhiều bản ghi.
+CAS controls only swapping the root. It does not merge two updates based on the same old version and does not protect multi-record business invariants.
 
-### Nhầm snapshot isolation với serializability
+### Confusing Snapshot Isolation with Serializability
 
-Một giao dịch có thể đọc snapshot nhất quán nhưng vẫn tham gia write skew. Nếu bất biến trải qua nhiều bản ghi, cần constraint hoặc cơ chế kiểm soát xung đột mạnh hơn.
+A transaction can read a consistent snapshot and still participate in write skew. If invariants span multiple records, stronger constraints or conflict controls are required.
 
-### Quên dữ liệu mutable lồng bên trong
+### Forgetting Nested Mutable Data
 
-Nút hoặc container bất biến vẫn có thể trỏ tới đối tượng mutable. Phải xác định độ sâu của snapshot và quản lý aliasing.
+An immutable node or container can still point to mutable objects. Define snapshot depth and manage aliasing.
 
-### Thu hồi dữ liệu cũ quá sớm hoặc quá muộn
+### Reclaiming Old Data Too Early or Too Late
 
-Thu hồi sớm gây use-after-free; thu hồi muộn gây giữ bộ nhớ không cần thiết. Chọn reference counting, GC, epoch, hazard pointer hoặc RCU theo mô hình truy cập.
+Early reclamation causes use-after-free; late reclamation causes unnecessary memory retention. Choose reference counting, GC, epochs, hazard pointers, or RCU based on the access model.
 
-## 15. Quy trình thiết kế snapshot và COW
+## 15. Snapshot and COW Design Process
 
-1. **Xác định trạng thái cần snapshot:** những trường, nút, trang hoặc block nào thuộc cùng một phiên bản logic?
-2. **Chọn granularity:** object, node, page, block hay toàn buffer; cân bằng metadata và write amplification.
-3. **Định nghĩa bất biến:** dữ liệu nào bất biến sau publish, dữ liệu lồng nào được phép mutable?
-4. **Chọn cách tạo phiên bản:** sao chép đầy đủ, path copying, COW theo refcount hoặc COW do hệ điều hành.
-5. **Thiết kế lấy snapshot:** người đọc lấy gốc một lần và giữ ownership trong suốt truy vấn.
-6. **Thiết kế publish:** tạo xong phiên bản mới rồi công bố bằng khóa hoặc atomic operation phù hợp.
-7. **Xử lý nhiều người ghi:** mutex, CAS/retry, version check hoặc merge theo ngữ nghĩa.
-8. **Quản lý vòng đời:** bảo vệ snapshot đang đọc và thu hồi nút/trang sau khi không còn người dùng.
-9. **Đo chi phí:** số byte copy, số page fault, thời gian first-write, số snapshot sống, độ trễ đọc và ghi.
-10. **Kiểm tra tính nhất quán:** xác minh người đọc chỉ thấy phiên bản hoàn chỉnh và mọi bất biến vẫn đúng sau publish.
+1. **Identify state to snapshot:** which fields, nodes, pages, or blocks belong to the same logical version?
+2. **Choose granularity:** object, node, page, block, or whole buffer; balance metadata against write amplification.
+3. **Define invariants:** which data is immutable after publication, and which nested data is permitted to be mutable?
+4. **Choose versioning method:** full copy, path copying, refcount COW, or OS-level COW.
+5. **Design snapshot acquisition:** readers grab the root once and retain ownership throughout the query.
+6. **Design publication:** finish building the new version and publish using a suitable lock or atomic operation.
+7. **Handle multiple writers:** mutex, CAS/retry, version checks, or semantic merges.
+8. **Manage lifecycles:** protect active snapshots and reclaim nodes/pages once no readers remain.
+9. **Measure costs:** bytes copied, page faults, first-write time, live snapshot count, read and write latencies.
+10. **Verify consistency:** confirm readers see only complete versions and all invariants hold after publication.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-Ảnh chụp bất biến giữ một trạng thái ổn định để người đọc tiếp tục truy vấn trong khi người ghi tạo phiên bản mới. Copy-on-write trì hoãn sao chép tới lần ghi đầu vào một vùng đang được chia sẻ. COW có thể hoạt động ở mức object, node, nhánh cây, trang bộ nhớ, block lưu trữ hoặc toàn bộ buffer; granularity quyết định chi phí và write amplification.
+Immutable snapshots hold a stable state so readers can continue querying while writers construct new versions. Copy-on-write defers copying until the first write to a shared region. COW can operate at the object, node, tree branch, memory page, storage block, or whole-buffer level; granularity dictates cost and write amplification.
 
-Để triển khai an toàn, hãy tạo xong phiên bản mới trước khi publish, bảo đảm người đọc lấy một gốc nhất quán, xử lý nhiều người ghi bằng khóa hoặc CAS có retry, và chỉ thu hồi dữ liệu cũ khi không còn người đọc. Snapshot isolation không tự bảo đảm serializability; COW cũng không tự giải quyết xung đột nghiệp vụ. Lựa chọn phù hợp phụ thuộc tỷ lệ đọc/ghi, kích thước vùng thay đổi, số snapshot đồng thời và chi phí bộ nhớ mà ứng dụng có thể chấp nhận.
+To implement safely, finish constructing the new version before publishing, ensure readers acquire one consistent root, handle multiple writers with locks or retryable CAS, and reclaim old data only when no readers remain. Snapshot isolation does not automatically guarantee serializability; neither does COW automatically resolve business conflicts. The right choice depends on the read/write ratio, modified region size, concurrent snapshot count, and acceptable memory budget.

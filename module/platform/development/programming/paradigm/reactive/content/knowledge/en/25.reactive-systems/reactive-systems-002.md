@@ -1,39 +1,39 @@
-# Phân biệt áp dụng thư viện phản ứng với thiết kế cả hệ thống
+# Distinguishing Reactive Library Usage from Whole-System Design
 
-Một ứng dụng dùng `Mono`, `Flux`, `Publisher` hoặc một framework non-blocking chưa chắc đã là một **hệ thống phản ứng (reactive system)**. Những thư viện này giúp lập trình viên biểu diễn luồng dữ liệu bất đồng bộ, phối hợp tác vụ và điều tiết demand trong phạm vi một tiến trình. Thiết kế cả hệ thống phản ứng là một bài toán rộng hơn: các thành phần phải trao đổi thông điệp qua ranh giới rõ ràng, cô lập lỗi, kiểm soát tải, mở rộng theo nhu cầu và tiếp tục đáp ứng khi một phần hạ tầng gặp sự cố.
+An application using `Mono`, `Flux`, `Publisher`, or a non-blocking framework is not necessarily a **reactive system**. These libraries help developers express asynchronous data streams, coordinate tasks, and regulate demand within a single process. Designing a complete reactive system is a broader problem: components must exchange messages across clear boundaries, isolate faults, control load, scale on demand, and remain responsive when part of the infrastructure fails.
 
-Khác biệt này rất quan trọng trong hệ sinh thái Java. Ta có thể viết một REST controller bằng Spring WebFlux nhưng vẫn gọi database blocking, giữ một hàng đợi không giới hạn và phụ thuộc vào một dịch vụ duy nhất. Mã nguồn có vẻ reactive, nhưng hệ thống vẫn có thể bị nghẽn hoặc ngừng đáp ứng khi tải tăng hay một dependency chậm. Ngược lại, một hệ thống có kiến trúc message-driven, giới hạn tài nguyên và cô lập lỗi có thể mang đặc tính reactive dù một số thành phần bên trong dùng API đồng bộ.
+This distinction matters greatly in the Java ecosystem. You can write a REST controller with Spring WebFlux while still calling a blocking database, maintaining an unbounded queue, and relying on a single service. The source code looks reactive, yet the system can still bottleneck or stop responding when load increases or a dependency slows down. Conversely, a system with a message-driven architecture, resource bounds, and fault isolation can exhibit reactive characteristics even if some internal components use synchronous APIs.
 
-Chủ đề này thuộc chương **Hệ thống phản ứng** của REACTIVE_PROGRAMMING. Module học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; đồng thời thực hành Mono, Flux, kết hợp operator, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Bài học này phân biệt phạm vi của thư viện lập trình với các quyết định kiến trúc cần có để toàn hệ thống phản hồi tốt trước tải, lỗi và thay đổi môi trường.
+This topic belongs to the **Reactive Systems** chapter of `REACTIVE_PROGRAMMING`. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and the backpressure mechanism of Reactive Streams; it also covers hands-on practice with `Mono`, `Flux`, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. This lesson distinguishes the scope of a programming library from the architectural decisions needed for the whole system to respond well to load, failures, and environmental changes.
 
-## Hai phạm vi khác nhau: lập trình phản ứng và hệ thống phản ứng
+## Two Different Scopes: Reactive Programming and Reactive Systems
 
-**Reactive programming** là cách biểu diễn và kết hợp các giá trị hoặc luồng sự kiện thay đổi theo thời gian. Trong Java, Reactor, RxJava và Reactive Streams cung cấp API để mô tả Publisher, Subscriber, operator, demand, scheduler và xử lý lỗi. Phạm vi thường là một module, một service hoặc một tiến trình.
+**Reactive programming** is a way of expressing and composing values or event streams that change over time. In Java, Reactor, RxJava, and Reactive Streams provide APIs to describe Publishers, Subscribers, operators, demand, schedulers, and error handling. Its scope is typically a module, a service, or a single process.
 
-**Reactive systems** là cách thiết kế một hệ thống gồm nhiều thành phần để hệ thống vẫn đáp ứng trong điều kiện bình thường, khi tải biến động và khi một số thành phần thất bại. Tư duy này được diễn đạt qua bốn đặc tính liên quan với nhau:
+**Reactive systems** is an approach to designing a multi-component system so that it remains responsive under normal conditions, fluctuating load, and partial component failures. This mindset is expressed through four interrelated characteristics:
 
-- **Responsive – phản hồi:** hệ thống trả lời trong thời gian hợp lý và có thể dự đoán; khi không thể hoàn thành yêu cầu, nó vẫn trả lỗi hoặc trạng thái có ý nghĩa thay vì treo vô hạn.
-- **Resilient – có khả năng chống chịu:** lỗi được cô lập và xử lý; một thành phần hỏng không nhất thiết kéo theo toàn hệ thống ngừng hoạt động.
-- **Elastic – co giãn:** tài nguyên và năng lực xử lý có thể điều chỉnh theo tải, tránh vừa thiếu năng lực khi tải cao vừa lãng phí khi tải thấp.
-- **Message-driven – hướng thông điệp:** các thành phần giao tiếp qua thông điệp bất đồng bộ, với ranh giới và giao thức rõ ràng, nhờ đó giảm phụ thuộc thời gian và vị trí giữa các thành phần.
+- **Responsive:** the system responds in a reasonable, predictable timeframe; when it cannot fulfill a request, it still returns a meaningful error or status rather than hanging indefinitely.
+- **Resilient:** failures are isolated and handled; one failing component does not necessarily bring down the entire system.
+- **Elastic:** resources and processing capacity can be adjusted according to load, avoiding both under-provisioning at peak load and waste at low load.
+- **Message-driven:** components communicate via asynchronous messages with clear boundaries and protocols, thereby reducing temporal and location coupling between components.
 
-Bốn đặc tính hỗ trợ lẫn nhau. Giao tiếp qua message giúp tách các thành phần; sự tách biệt tạo điều kiện cô lập lỗi và mở rộng độc lập; khả năng cô lập và co giãn giúp duy trì thời gian phản hồi khi môi trường thay đổi.
+The four characteristics reinforce one another. Message-based communication decouples components; that separation enables fault isolation and independent scaling; isolation and elasticity help maintain response times as the environment changes.
 
-| Khía cạnh | Dùng thư viện reactive | Thiết kế reactive system |
+| Aspect | Using a Reactive Library | Designing a Reactive System |
 |---|---|---|
-| Phạm vi | Pipeline, API hoặc một tiến trình | Nhiều thành phần, dịch vụ và hạ tầng vận hành |
-| Mối quan tâm chính | Publisher, operator, scheduler, demand, cancellation | Giao tiếp, ranh giới lỗi, tải, phân phối, nhất quán và vận hành |
-| Bất đồng bộ | Không chặn thread trong luồng xử lý phù hợp | Thành phần giao tiếp qua message và không phụ thuộc đồng thời vào thời gian sống của nhau |
-| Backpressure | Điều tiết demand giữa Publisher và Subscriber tương thích | Kiểm soát tải từ đầu vào tới tài nguyên thực, kể cả broker, queue và dịch vụ ngoài |
-| Lỗi | `onError`, retry, fallback trong pipeline | Timeout, circuit breaker, bulkhead, retry policy, failover, dead-letter và phục hồi vận hành |
-| Mở rộng | Scheduler, concurrency trong một tiến trình | Scale instance, partition, consumer group, quota và capacity planning |
-| Kết quả | Mã bất đồng bộ dễ kết hợp hơn | Toàn hệ thống giữ khả năng phản hồi, chống chịu và co giãn |
+| Scope | A pipeline, API, or single process | Multiple components, services, and operational infrastructure |
+| Primary concerns | Publishers, operators, schedulers, demand, cancellation | Communication, fault boundaries, load, distribution, consistency, and operations |
+| Asynchrony | Non-blocking threads in the appropriate processing flow | Components communicate via messages and do not depend simultaneously on each other's lifetimes |
+| Backpressure | Regulating demand between compatible Publishers and Subscribers | Controlling load from ingress to physical resources, including brokers, queues, and external services |
+| Failures | `onError`, retry, fallback inside a pipeline | Timeouts, circuit breakers, bulkheads, retry policies, failover, dead-lettering, and operational recovery |
+| Scaling | Schedulers, concurrency within a single process | Scaling instances, partitions, consumer groups, quotas, and capacity planning |
+| Outcome | More composable asynchronous code | The entire system stays responsive, resilient, and elastic |
 
-Không nên đồng nhất hai phạm vi này. Thư viện reactive là công cụ hữu ích để xây dựng thành phần; nó không tự đưa ra các quyết định kiến trúc và vận hành thay cho nhóm phát triển.
+These two scopes should not be conflated. A reactive library is a useful tool for building components; it does not automatically make architectural and operational decisions for the development team.
 
-## Một WebFlux controller chưa đủ để tạo thành reactive system
+## A WebFlux Controller Alone Does Not Make a Reactive System
 
-Ví dụ sau sử dụng kiểu trả về reactive:
+The following example uses a reactive return type:
 
 ```java
 @GetMapping("/orders/{id}")
@@ -43,18 +43,18 @@ Mono<OrderView> getOrder(@PathVariable String id) {
 }
 ```
 
-Đây là cách biểu diễn API bằng `Mono`. Nếu repository dùng driver non-blocking, request có thể được xử lý mà không chiếm một thread chờ I/O trong suốt thời gian truy vấn. Tuy nhiên, đoạn code không cho biết:
+This expresses an API with `Mono`. If the repository uses a non-blocking driver, the request can be handled without holding a thread waiting on I/O for the duration of the query. However, the code snippet does not tell us:
 
-- Database có đủ connection và capacity khi số request tăng không?
-- Request có timeout khi database không phản hồi không?
-- Hệ thống có giới hạn số truy vấn đang chạy và số request đang chờ không?
-- Nếu database mất kết nối, API trả lỗi nhanh hay giữ request tới khi hết tài nguyên?
-- Khi nhiều instance chạy đồng thời, dữ liệu và tải được phân phối ra sao?
-- Người vận hành có thể nhận biết queue tăng, latency tăng và lỗi theo dependency không?
+- Does the database have enough connections and capacity when request volume rises?
+- Does the request time out if the database stops responding?
+- Does the system cap active queries and queued requests?
+- If the database loses connectivity, does the API fail fast or hold requests until resources are exhausted?
+- When multiple instances run concurrently, how are data and load distributed?
+- Can operators observe growing queues, rising latency, and per-dependency errors?
 
-Những câu hỏi đó thuộc thiết kế hệ thống. Việc đổi kiểu trả về từ `OrderView` sang `Mono<OrderView>` không tự giải quyết chúng.
+Those questions belong to system design. Changing the return type from `OrderView` to `Mono<OrderView>` does not solve them automatically.
 
-Một ví dụ khác cho thấy mã reactive vẫn có thể chặn thread:
+Another example shows that reactive code can still block threads:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -65,7 +65,7 @@ Mono<Report> getReport(@PathVariable String id) {
 }
 ```
 
-`loadBlocking` được gọi ngay khi phương thức controller chạy, trước khi `Mono.just` được tạo. Nếu lời gọi chậm, thread xử lý request bị chặn. Có thể cô lập lời gọi blocking bằng `fromCallable` và `subscribeOn(boundedElastic())`:
+`loadBlocking` is invoked immediately when the controller method runs, before `Mono.just` is created. If the call is slow, the request-handling thread is blocked. You can isolate a blocking call using `fromCallable` and `subscribeOn(boundedElastic())`:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -78,13 +78,13 @@ Mono<Report> getReport(@PathVariable String id) {
 }
 ```
 
-Đây là cải thiện ở phạm vi thực thi trong một tiến trình. Nó vẫn cần timeout, giới hạn concurrency, pool có giới hạn và chính sách khi dịch vụ báo cáo không khả dụng. Nếu tất cả request cùng dồn vào một dependency chậm, scheduler chỉ thay đổi nơi các tác vụ chờ; nó không tạo thêm năng lực xử lý cho dependency đó.
+This is an execution-scope improvement within a single process. It still requires timeouts, concurrency caps, bounded pools, and a policy when the reporting service is unavailable. If all requests pile onto one slow dependency, the scheduler only changes where tasks wait; it does not add processing capacity to that dependency.
 
-## Message-driven là ranh giới giao tiếp, không chỉ là dùng `Flux`
+## Message-Driven Is a Communication Boundary, Not Just Using `Flux`
 
-Một reactive system thường tách các thành phần bằng giao tiếp qua message bất đồng bộ. Thành phần gửi không cần giữ thread chờ thành phần nhận xử lý xong; nó gửi message theo một hợp đồng và nhận acknowledgement, event hoặc kết quả qua một cơ chế được xác định.
+A reactive system typically decouples components using asynchronous message communication. The sender does not hold a thread waiting for the receiver to finish processing; it sends a message under a contract and receives acknowledgements, events, or results through a defined mechanism.
 
-Ví dụ quy trình đặt hàng:
+Example order processing workflow:
 
 ```mermaid
 flowchart LR
@@ -98,53 +98,53 @@ flowchart LR
     O --> N[Notification Service]
 ```
 
-Order API có thể xác nhận đã tiếp nhận yêu cầu sau khi lưu trạng thái và message cần phát. Inventory và Payment xử lý độc lập, phát kết quả theo hợp đồng event. Coordinator cập nhật tiến trình đơn hàng và Notification gửi thông tin tới người dùng.
+The Order API can acknowledge receipt after persisting state and the outgoing message. Inventory and Payment process independently, emitting results according to event contracts. The Coordinator updates order progress and Notification sends updates to the user.
 
-Kiến trúc này có thể tăng khả năng chịu tải và cô lập lỗi, nhưng chỉ khi các ranh giới được thiết kế đúng. Cần xác định message schema, version, partition key, acknowledgement, retry, thời hạn xử lý, idempotency và nơi lưu trạng thái. Chỉ đưa Kafka, RabbitMQ hoặc một broker khác vào sơ đồ không tự tạo ra hệ thống phản ứng.
+This architecture can improve load tolerance and fault isolation, but only when boundaries are properly designed. You must define message schemas, versioning, partition keys, acknowledgements, retries, processing deadlines, idempotency, and where state is stored. Simply putting Kafka, RabbitMQ, or another broker into a diagram does not create a reactive system.
 
-### Tách command và event
+### Separating Commands and Events
 
-Command diễn đạt yêu cầu thực hiện một hành động, chẳng hạn `PlaceOrder`. Event diễn đạt điều đã xảy ra, chẳng hạn `OrderPlaced` hoặc `PaymentAuthorized`. Command thường có một bên chịu trách nhiệm xử lý; event có thể được nhiều consumer quan tâm.
+A command expresses a request to perform an action, such as `PlaceOrder`. An event expresses something that has happened, such as `OrderPlaced` or `PaymentAuthorized`. A command usually has one party responsible for handling it; an event can be consumed by many interested consumers.
 
-Hợp đồng nên mô tả rõ:
+The contract should clearly specify:
 
-- ID duy nhất của message và ID tương quan của quy trình.
-- Loại message, version schema và thời điểm phát.
-- Khóa phân vùng hoặc aggregate ID nếu cần giữ thứ tự theo thực thể.
-- Quy tắc retry, acknowledgement, hết hạn và dead-letter.
-- Cách consumer xử lý message trùng và message đến muộn.
+- Unique message ID and workflow correlation ID.
+- Message type, schema version, and timestamp of emission.
+- Partition key or aggregate ID if per-entity ordering must be preserved.
+- Retry, acknowledgement, expiration, and dead-letter rules.
+- How consumers handle duplicate and late-arriving messages.
 
-Message bất đồng bộ không bảo đảm thứ tự toàn cục. Nếu các thay đổi của một đơn hàng cần đúng thứ tự, hãy dùng khóa phân vùng phù hợp và kiểm tra version/sequence ở consumer. Không dựa vào thứ tự giữa các partition hoặc giữa các broker consumer group khác nhau.
+Asynchronous messaging does not guarantee global ordering. If changes to an order must follow a strict order, use an appropriate partition key and check version/sequence at the consumer. Do not rely on ordering across partitions or across different broker consumer groups.
 
-## Backpressure trong thư viện và kiểm soát tải toàn hệ thống
+## In-Library Backpressure and System-Wide Load Control
 
-Reactive Streams định nghĩa demand: Subscriber yêu cầu số phần tử bằng `request(n)`, Publisher tương thích không được phát nhiều `onNext` hơn demand đã nhận. Reactor dùng hợp đồng này để phối hợp các operator trong pipeline.
+Reactive Streams defines demand: a Subscriber requests a number of elements via `request(n)`, and a compliant Publisher must not emit more `onNext` signals than the demand received. Reactor uses this contract to coordinate operators within a pipeline.
 
-Nhưng demand trong một pipeline không tự truyền xuyên qua mọi ranh giới hệ thống. Một browser, HTTP client, broker, database driver hoặc API bên ngoài có thể có cơ chế flow control khác hoặc không hỗ trợ demand của Reactive Streams. Khi dữ liệu đi qua network, broker và nhiều service, cần kiểm soát tải tại từng ranh giới.
+However, demand within a pipeline does not automatically propagate across all system boundaries. A browser, HTTP client, broker, database driver, or external API may have a different flow-control mechanism or not support Reactive Streams demand at all. When data crosses networks, brokers, and multiple services, load must be controlled at each boundary.
 
-Các cơ chế thường phối hợp với nhau:
+Mechanisms commonly combined together:
 
-| Cơ chế | Vai trò | Ví dụ |
+| Mechanism | Role | Example |
 |---|---|---|
-| Backpressure nội bộ | Giới hạn phần tử được yêu cầu giữa Publisher và Subscriber tương thích | `limitRate`, `BaseSubscriber`, operator có prefetch |
-| Admission control | Từ chối hoặc trì hoãn yêu cầu mới khi hệ thống đã gần ngưỡng | Giới hạn request đồng thời theo tenant hoặc endpoint |
-| Bounded queue | Giới hạn lượng message chờ và quy định hành vi khi đầy | Queue tối đa 5.000 message, sau đó pause, reject hoặc dead-letter |
-| Concurrency limit | Giới hạn số tác vụ đang gọi dependency | `flatMap(mapper, 32)` hoặc giới hạn connection pool |
-| Rate limit | Giới hạn tốc độ request trong một khoảng thời gian | 100 request/giây cho mỗi client |
-| Load shedding | Bỏ hoặc từ chối công việc không thể xử lý kịp để giữ năng lực cho phần còn lại | Trả `429` hoặc `503` sớm khi quá tải |
-| Consumer lag monitoring | Theo dõi khoảng cách giữa message được tạo và message được xử lý | Broker lag, oldest message age |
+| Internal backpressure | Caps elements requested between compatible Publisher and Subscriber | `limitRate`, `BaseSubscriber`, operators with prefetch |
+| Admission control | Rejects or delays new requests when the system nears threshold | Limiting concurrent requests per tenant or endpoint |
+| Bounded queue | Caps queued messages and defines full-queue behavior | Max 5,000 messages in queue, then pause, reject, or dead-letter |
+| Concurrency limit | Caps in-flight tasks calling a dependency | `flatMap(mapper, 32)` or connection pool limits |
+| Rate limit | Caps request rate over a time window | 100 requests/second per client |
+| Load shedding | Drops or rejects work that cannot be processed in time to preserve capacity for the rest | Returning `429` or `503` early when overloaded |
+| Consumer lag monitoring | Tracks the gap between produced and processed messages | Broker lag, oldest message age |
 
-Một queue không giới hạn có thể biến tải tăng đột biến thành độ trễ tăng dần và cuối cùng là hết bộ nhớ. Queue hữu hạn buộc hệ thống có chính sách rõ ràng khi không thể nhận thêm công việc. Tùy nghiệp vụ, có thể tạm dừng consumer, trả lỗi retryable, từ chối yêu cầu, ghi vào storage bền vững hoặc bỏ dữ liệu cũ nếu chỉ trạng thái mới nhất có ý nghĩa.
+An unbounded queue can turn a bursty load spike into rising latency and eventual out-of-memory failure. A finite queue forces the system to define an explicit policy when it can no longer accept work. Depending on business rules, you can pause consumers, return a retryable error, reject requests, write to durable storage, or drop older data if only the latest state matters.
 
-Không phải dữ liệu nào cũng được phép drop. Sự kiện telemetry có thể chấp nhận lấy mẫu; giao dịch thanh toán thì không. Chính sách overflow phải dựa trên semantics của dữ liệu, không chỉ dựa trên cấu hình kỹ thuật.
+Not all data may be dropped. Telemetry events may allow sampling; payment transactions do not. Overflow policies must be grounded in data semantics, not merely technical configuration.
 
-## Resilience: lỗi phải được giới hạn trong phạm vi có thể kiểm soát
+## Resilience: Failures Must Be Contained Within Controllable Bounds
 
-Một hệ thống phản ứng không giả định mọi dependency luôn hoạt động. Nó thiết kế để lỗi xảy ra mà không lan truyền vô hạn.
+A reactive system does not assume every dependency is always available. It is designed so failures occur without propagating indefinitely.
 
 ### Timeout
 
-Mọi lời gọi qua network cần deadline hoặc timeout phù hợp. Nếu service A chờ service B vô hạn, thread, connection và request context có thể bị giữ lại. Timeout giúp giới hạn thời gian chờ và cho phép A trả kết quả có ý nghĩa hoặc chuyển sang phương án khác.
+Every network call needs an appropriate deadline or timeout. If service A waits indefinitely on service B, threads, connections, and request contexts can remain held. Timeouts bound waiting time and allow A to return a meaningful result or switch to an alternative.
 
 ```java
 import java.time.Duration;
@@ -154,19 +154,19 @@ Mono<Customer> customer = customerClient.fetch(customerId)
     .timeout(Duration.ofSeconds(2));
 ```
 
-Timeout ở Reactor giới hạn thời gian chờ tín hiệu theo subscription. Cần phối hợp với timeout ở HTTP client, gateway và service đích. Nếu chỉ timeout ở lớp ngoài nhưng request bên dưới vẫn tiếp tục chạy không thể hủy, tài nguyên vẫn có thể bị tiêu thụ.
+Reactor's timeout bounds waiting for signals per subscription. It must be coordinated with timeouts at the HTTP client, gateway, and target service. If only the outer layer times out while underlying requests keep running uncanceled, resources can still be consumed.
 
-### Circuit breaker
+### Circuit Breaker
 
-Circuit breaker theo dõi kết quả gọi dependency và tạm ngừng gọi khi tỷ lệ lỗi hoặc timeout vượt ngưỡng. Khi circuit mở, hệ thống trả fallback hoặc lỗi nhanh thay vì tiếp tục gửi request tới dependency đang gặp sự cố. Sau một khoảng thời gian, circuit cho phép một số request thử để xác định dependency đã phục hồi chưa.
+A circuit breaker monitors dependency call outcomes and pauses calls when the error rate or timeout rate exceeds a threshold. When the circuit is open, the system returns a fallback or fails fast instead of continuing to send requests to a struggling dependency. After a wait period, the circuit allows a limited number of probe requests to determine whether the dependency has recovered.
 
-Circuit breaker không sửa lỗi dependency và không thay thế timeout. Nó giúp ngăn một dependency lỗi làm tiêu hao toàn bộ tài nguyên của caller. Fallback phải trung thực: dữ liệu cache cũ cần được đánh dấu stale, còn thao tác ghi không nên báo thành công nếu thực tế chưa được lưu.
+A circuit breaker does not fix a failing dependency and does not replace timeouts. It prevents a failing dependency from exhausting all of the caller's resources. Fallbacks must be honest: stale cached data should be marked stale, and write operations must not report success if they have not actually been persisted.
 
-### Bulkhead và giới hạn concurrency
+### Bulkhead and Concurrency Limits
 
-Bulkhead chia tài nguyên thành các vùng độc lập. Ví dụ, lời gọi tới dịch vụ tìm kiếm có thể dùng một pool và concurrency limit riêng với lời gọi thanh toán. Khi search bị chậm, nó không chiếm hết connection hoặc worker dành cho payment.
+A bulkhead partitions resources into isolated compartments. For example, calls to a search service can use a separate pool and concurrency limit from payment calls. When search slows down, it does not consume all connections or workers reserved for payment.
 
-Giới hạn concurrency trong `flatMap` có ích ở cấp pipeline:
+Limiting concurrency in `flatMap` is useful at the pipeline level:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -175,49 +175,49 @@ Flux<Result> results = requests
     .flatMap(this::callRemoteService, 16);
 ```
 
-Con số `16` giới hạn số inner Publisher được subscribe đồng thời trong đoạn pipeline này. Nó không thay thế bulkhead toàn hệ thống nếu nhiều request hoặc nhiều instance cùng gọi service. Cần giới hạn ở tầng client pool, service, gateway và broker consumer tương ứng.
+The number `16` limits the number of concurrently subscribed inner Publishers in this pipeline segment. It does not replace a system-wide bulkhead if multiple requests or multiple instances call the service concurrently. Limits must be enforced at the corresponding client pool, service, gateway, and broker consumer tiers.
 
-### Retry có kiểm soát
+### Controlled Retry
 
-Retry chỉ phù hợp khi lỗi có khả năng tạm thời và thao tác có thể lặp an toàn. Retry không giới hạn có thể làm dependency đang quá tải càng quá tải hơn. Nên dùng số lần thử hữu hạn, backoff, jitter, deadline tổng và phân loại lỗi retryable/non-retryable.
+Retries are only appropriate when failures are likely transient and the operation can be safely repeated. Unbounded retries can overload an already stressed dependency even further. Use finite attempts, backoff, jitter, an overall deadline, and retryable/non-retryable error classification.
 
-Với command có side effect, dùng idempotency key hoặc deduplication để một message gửi lại không tạo giao dịch trùng. Không retry lỗi validation hoặc lỗi quyền truy cập như thể đó là lỗi mạng tạm thời.
+For commands with side effects, use an idempotency key or deduplication so a redelivered message does not create duplicate transactions. Do not retry validation errors or permission errors as if they were transient network failures.
 
-## Elasticity: co giãn dựa trên tín hiệu tải
+## Elasticity: Scaling Based on Load Signals
 
-`Schedulers.parallel()` và `boundedElastic()` là scheduler trong một JVM. Chúng không tự tăng số instance của service, mở rộng partition broker hoặc tăng capacity database. Elasticity của cả hệ thống cần phối hợp nhiều lớp:
+`Schedulers.parallel()` and `boundedElastic()` are schedulers inside a single JVM. They do not add service instances, expand broker partitions, or increase database capacity. System-wide elasticity requires coordinating multiple layers:
 
-- Đo throughput, latency, queue depth và consumer lag.
-- Xác định ngưỡng scale dựa trên tín hiệu phản ánh tải thực, không chỉ CPU.
-- Tăng hoặc giảm số instance/consumer theo năng lực xử lý và giới hạn dependency.
-- Chia partition hoặc workload để nhiều consumer có thể xử lý độc lập.
-- Giữ giới hạn kết nối, thread và memory để scale-out không gây quá tải cho database hoặc dịch vụ phía sau.
-- Xử lý thời gian khởi động, warm-up, rebalance và scale-in an toàn.
+- Measure throughput, latency, queue depth, and consumer lag.
+- Define scaling thresholds based on signals reflecting actual load, not CPU alone.
+- Scale instances/consumers up or down based on processing capacity and dependency limits.
+- Partition work or topics so multiple consumers can process independently.
+- Maintain connection, thread, and memory bounds so scale-out does not overload downstream databases or services.
+- Handle startup time, warm-up, rebalancing, and safe scale-in.
 
-Ví dụ, tăng số consumer có thể giảm lag của broker, nhưng nếu tất cả consumer cùng gọi một database có connection pool nhỏ, database sẽ trở thành nút nghẽn. Co giãn phải xét toàn bộ đường đi của request và giới hạn capacity của dependency yếu nhất.
+For example, adding consumers can reduce broker lag, but if all consumers hit a single database with a small connection pool, the database becomes the bottleneck. Elasticity must consider the entire request path and the capacity limit of the weakest dependency.
 
-Elasticity cũng không chỉ có nghĩa scale-out. Khi tải giảm, hệ thống nên thu hẹp tài nguyên để giảm chi phí mà vẫn giữ đủ năng lực cho đỉnh tải dự kiến và thời gian khởi động lại.
+Elasticity also does not mean scale-out only. When load decreases, the system should scale in resources to reduce cost while retaining enough capacity for expected peaks and restart times.
 
-## Consistency và failure handling trong quy trình bất đồng bộ
+## Consistency and Failure Handling in Asynchronous Workflows
 
-Message-driven architecture thường không giữ một transaction ACID duy nhất xuyên qua nhiều service. Một đơn hàng có thể được lưu ở Order Service, tồn kho được giữ ở Inventory Service và thanh toán được xử lý ở Payment Service. Các thay đổi diễn ra theo thời gian, vì vậy trạng thái trung gian là một phần của quy trình.
+A message-driven architecture typically does not hold a single ACID transaction across multiple services. An order may be saved in Order Service, inventory reserved in Inventory Service, and payment processed in Payment Service. Changes happen over time, so intermediate states are an inherent part of the workflow.
 
-Một cách thiết kế là Saga: quy trình gồm các bước cục bộ, mỗi bước có hành động bù trừ nếu bước sau thất bại. Ví dụ, nếu đã giữ tồn kho nhưng thanh toán thất bại, hệ thống phát command giải phóng tồn kho. Hành động bù trừ không phải rollback database xuyên service; nó là một nghiệp vụ riêng có thể thất bại và cần retry/quan sát.
+One design pattern is the Saga: a workflow composed of local steps, where each step has a compensating action if a subsequent step fails. For instance, if inventory is reserved but payment fails, the system emits a command to release inventory. A compensating action is not a cross-service database rollback; it is a separate business operation that can itself fail and requires retries and observability.
 
-Để tránh ghi database thành công nhưng message không được phát, có thể dùng Transactional Outbox: ghi trạng thái nghiệp vụ và outbox record trong cùng transaction database, sau đó một publisher đọc outbox và gửi message tới broker. Consumer vẫn cần idempotency vì message có thể được phát lại nếu publisher không biết chắc broker đã nhận trước khi connection đứt.
+To avoid committing to the database without publishing the message, use a Transactional Outbox: write business state and an outbox record in the same database transaction, then have a publisher read the outbox and send the message to the broker. Consumers still need idempotency because a message can be republished if the publisher is unsure whether the broker received it before a connection drop.
 
-Các khái niệm cần phân biệt:
+Key concepts to distinguish:
 
-- **At-least-once:** message có thể được giao nhiều lần; consumer phải xử lý trùng an toàn.
-- **At-most-once:** message không được giao lặp nhưng có thể bị mất nếu lỗi xảy ra ở thời điểm không thuận lợi.
-- **Exactly-once:** cần hiểu chính xác phạm vi bảo đảm của nền tảng; không suy ra rằng toàn bộ side effect bên ngoài broker/database được thực hiện đúng một lần chỉ vì broker có tính năng exactly-once.
-- **Eventual consistency:** các bản sao hoặc service có thể tạm thời khác nhau, rồi hội tụ khi message được xử lý thành công.
+- **At-least-once:** a message may be delivered multiple times; consumers must handle duplicates safely.
+- **At-most-once:** a message is not redelivered, but may be lost if a failure occurs at an inopportune time.
+- **Exactly-once:** understand the exact guarantee boundary of the platform; do not infer that every side effect outside the broker/database executes strictly once merely because the broker offers an exactly-once feature.
+- **Eventual consistency:** replicas or services may temporarily diverge, then converge once messages are processed successfully.
 
-API và UI nên thể hiện trạng thái bất đồng bộ một cách trung thực, chẳng hạn `ACCEPTED`, `PROCESSING`, `COMPLETED` hoặc `FAILED`, thay vì trả `COMPLETED` ngay khi mới nhận command.
+APIs and UIs should represent asynchronous states honestly—such as `ACCEPTED`, `PROCESSING`, `COMPLETED`, or `FAILED`—rather than returning `COMPLETED` immediately upon receiving a command.
 
-## Ví dụ thiết kế một luồng xử lý đơn hàng
+## Example Design of an Order Processing Flow
 
-Một API có thể nhận command, xác thực dữ liệu và lưu trạng thái ban đầu. Phần xử lý tiếp theo diễn ra qua message:
+An API can receive a command, validate input, and save the initial state. Subsequent processing happens via messages:
 
 ```mermaid
 sequenceDiagram
@@ -228,85 +228,85 @@ sequenceDiagram
     participant Worker as Order Worker
     participant Payment
     Client->>API: POST /orders
-    API->>DB: Lưu PENDING + Outbox event
+    API->>DB: Save PENDING + Outbox event
     DB-->>API: Commit
     API-->>Client: 202 Accepted + orderId
     DB->>Broker: Publish OrderPlaced
     Broker->>Worker: Deliver event
     Worker->>Payment: Authorize payment
     Payment-->>Worker: Authorized / Failed
-    Worker->>DB: Cập nhật trạng thái
+    Worker->>DB: Update status
     Worker-->>Broker: Acknowledge
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-1. API trả `202 Accepted` vì command đã được tiếp nhận, không khẳng định toàn bộ quy trình đã hoàn tất.
-2. Outbox giúp trạng thái `PENDING` và sự kiện cần phát được commit cùng nhau.
-3. Worker xử lý message theo ID và có thể nhận lại message sau lỗi; thao tác cập nhật phải idempotent.
-4. Payment có timeout, circuit breaker và giới hạn concurrency.
-5. Nếu thanh toán thất bại, quy trình cập nhật `FAILED` hoặc phát bước bù trừ tương ứng.
-6. Client có thể đọc trạng thái qua REST polling hoặc nhận cập nhật qua SSE/WebSocket; kênh cập nhật cần có cursor/reconnect nếu không được phép bỏ lỡ trạng thái.
+1. The API returns `202 Accepted` because the command has been accepted, without claiming the entire workflow has finished.
+2. The outbox ensures the `PENDING` state and the event to be published are committed together.
+3. The worker processes messages by ID and may receive the same message again after failures; update operations must be idempotent.
+4. Payment has timeouts, a circuit breaker, and a concurrency limit.
+5. If payment fails, the workflow updates status to `FAILED` or triggers the corresponding compensating step.
+6. The client can read status via REST polling or receive updates via SSE/WebSocket; an update channel needs cursors/reconnect support if state updates must not be missed.
 
-Ở đây, Reactor có thể được dùng trong API, worker và adapter broker để xử lý từng luồng bất đồng bộ. Nhưng đặc tính phản ứng của toàn hệ thống đến từ hợp đồng message, persistence, timeout, retry, idempotency, giới hạn tải và khả năng quan sát kết hợp với nhau.
+Here, Reactor can be used in the API, worker, and broker adapter to handle individual asynchronous streams. Yet the reactive qualities of the overall system come from combining message contracts, persistence, timeouts, retries, idempotency, load limits, and observability.
 
-## Quan sát toàn hệ thống, không chỉ quan sát pipeline
+## Observing the Whole System, Not Just Pipelines
 
-Log trong một `map` hoặc `doOnError` giúp hiểu một pipeline, nhưng vận hành reactive system cần quan sát luồng công việc xuyên qua nhiều thành phần.
+Logs inside a `map` or `doOnError` help understand a single pipeline, but operating a reactive system requires observing workflows across multiple components.
 
-Các tín hiệu quan trọng gồm:
+Important signals include:
 
-| Nhóm | Chỉ số hoặc dữ liệu nên theo dõi | Câu hỏi cần trả lời |
+| Group | Metrics or Data to Track | Question to Answer |
 |---|---|---|
-| Responsiveness | p50/p95/p99 latency, timeout rate, request rejection | Người dùng đang chờ bao lâu? |
-| Resilience | Tỷ lệ lỗi theo dependency, circuit state, retry count, failover | Thành phần nào đang lỗi và phạm vi ảnh hưởng tới đâu? |
-| Elasticity | Throughput, CPU, memory, connection pool, instance/consumer count | Hệ thống có đủ năng lực và scale đúng hướng không? |
-| Message flow | Queue depth, oldest message age, consumer lag, redelivery, DLQ | Message đang bị nghẽn ở đâu? |
-| Data consistency | Event version, duplicate count, outbox age, saga state | Quy trình nào chưa hội tụ hoặc đang mắc kẹt? |
-| User outcome | Tỷ lệ đơn hoàn tất, thời gian xử lý end-to-end, trạng thái thất bại | Người dùng có đạt được kết quả cuối cùng không? |
+| Responsiveness | p50/p95/p99 latency, timeout rate, request rejections | How long are users waiting? |
+| Resilience | Per-dependency error rate, circuit state, retry count, failover | Which component is failing and how far does the impact spread? |
+| Elasticity | Throughput, CPU, memory, connection pools, instance/consumer count | Does the system have enough capacity and is it scaling in the right direction? |
+| Message flow | Queue depth, oldest message age, consumer lag, redelivery, DLQ | Where are messages getting backed up? |
+| Data consistency | Event version, duplicate count, outbox age, saga state | Which workflows have not converged or are stuck? |
+| User outcome | Order completion rate, end-to-end processing time, failure states | Are users achieving the final outcome? |
 
-Correlation ID hoặc trace ID cần được truyền qua HTTP request, message header và log để nối các bước của một quy trình. Tránh dùng ID có cardinality cao làm metric label; dùng trace/log có kiểm soát để truy vấn chi tiết.
+A correlation ID or trace ID should be propagated across HTTP requests, message headers, and logs to link workflow steps. Avoid using high-cardinality IDs as metric labels; use controlled tracing/logging to query details.
 
-Một hệ thống có throughput cao nhưng p99 latency tăng, DLQ tăng và nhiều quy trình không hoàn tất vẫn chưa thể xem là phản ứng tốt. Đo lường cần gắn với kết quả người dùng và trạng thái nghiệp vụ, không chỉ số lượng message được xử lý.
+A system with high throughput but rising p99 latency, growing DLQs, and many incomplete workflows still cannot be considered truly responsive. Measurement must tie back to user outcomes and business state, not just raw message counts processed.
 
-## Các ngộ nhận thường gặp
+## Common Misconceptions
 
-**Dùng WebFlux đồng nghĩa hệ thống đã reactive.** WebFlux giúp xử lý request bất đồng bộ và non-blocking khi toàn bộ stack hỗ trợ. Nó không tự thiết kế giao tiếp, resilience, elasticity hoặc consistency giữa các service.
+**Using WebFlux means the system is already reactive.** WebFlux helps handle requests asynchronously and non-blockingly when the entire stack supports it. It does not automatically design communication, resilience, elasticity, or consistency across services.
 
-**Dùng `Flux` đồng nghĩa message-driven architecture.** `Flux` là abstraction Publisher trong tiến trình. Giao tiếp message qua broker hoặc network cần protocol, durability, acknowledgement và quản lý lỗi riêng.
+**Using `Flux` means a message-driven architecture.** `Flux` is an in-process Publisher abstraction. Messaging across a broker or network requires dedicated protocols, durability, acknowledgements, and failure management.
 
-**Backpressure của Reactive Streams giải quyết mọi quá tải.** Demand chỉ điều tiết các Publisher/Subscriber tương thích trong phạm vi giao thức. Queue của broker, database, browser và API bên ngoài cần cơ chế kiểm soát tải tương ứng.
+**Reactive Streams backpressure solves all overload.** Demand only regulates compatible Publishers and Subscribers within the protocol's scope. Broker queues, databases, browsers, and external APIs require their own load control mechanisms.
 
-**Thêm broker là có khả năng chống chịu.** Broker cần persistence, replication, quota, retry policy, monitoring và quy trình vận hành. Một broker đơn lẻ không được cấu hình HA có thể trở thành điểm lỗi trung tâm.
+**Adding a broker provides resilience.** A broker requires persistence, replication, quotas, retry policies, monitoring, and operational procedures. A single broker without HA configuration can become a central point of failure.
 
-**Retry càng nhiều thì càng đáng tin cậy.** Retry không giới hạn có thể khuếch đại sự cố. Dùng timeout, backoff, jitter, deadline và idempotency.
+**More retries mean higher reliability.** Unbounded retries can amplify incidents. Use timeouts, backoff, jitter, deadlines, and idempotency.
 
-**Scale consumer luôn làm hệ thống nhanh hơn.** Dependency phía sau có thể bị quá tải. Scale cần dựa trên capacity của toàn bộ đường đi.
+**Scaling consumers always makes the system faster.** Downstream dependencies can become overloaded. Scaling must account for the capacity of the entire path.
 
-**Eventual consistency là dữ liệu sai.** Nó là mô hình nhất quán có độ trễ; API cần thể hiện trạng thái trung gian và quy trình phải có cách xử lý lỗi để hội tụ.
+**Eventual consistency means wrong data.** It is a consistency model with latency; APIs should expose intermediate states and workflows must handle failures in order to converge.
 
-**Exactly-once của broker bảo đảm side effect chỉ xảy ra một lần.** Phạm vi bảo đảm thường giới hạn ở broker hoặc transaction được tích hợp. Database, email, payment và API bên ngoài vẫn cần idempotency và đối soát.
+**Broker exactly-once guarantees side effects happen once.** The guarantee scope is usually limited to the broker or integrated transactions. Databases, emails, payments, and external APIs still require idempotency and reconciliation.
 
-## Lộ trình chuyển từ một ứng dụng dùng thư viện reactive sang hệ thống phản ứng
+## Roadmap from a Reactive-Library App to a Reactive System
 
-Không nhất thiết phải chuyển toàn bộ ứng dụng thành microservices hoặc đưa broker vào mọi luồng. Có thể tiến từng bước theo vấn đề thực tế:
+You do not need to rewrite the entire application into microservices or put a broker in every flow. You can iterate step by step based on real problems:
 
-1. **Đo hiện trạng:** xác định endpoint chậm, dependency gây lỗi, queue tăng, thread bị block và quy trình nghiệp vụ hay mắc kẹt.
-2. **Làm rõ ranh giới:** phân biệt xử lý đồng bộ cần phản hồi ngay với công việc có thể hoàn tất bất đồng bộ; định nghĩa command/event và trạng thái nghiệp vụ.
-3. **Loại bỏ blocking không cần thiết:** dùng driver non-blocking khi phù hợp; cô lập API blocking bằng scheduler và giới hạn concurrency khi chưa thể thay thế.
-4. **Đặt giới hạn tải:** timeout, connection pool, bounded queue, rate limit, admission control và load shedding.
-5. **Cô lập lỗi:** circuit breaker, bulkhead, retry có backoff, fallback trung thực và dead-letter path.
-6. **Bảo đảm message an toàn:** idempotency, outbox/inbox, version, ordering key và chính sách replay.
-7. **Kiểm thử sự cố:** mô phỏng dependency chậm, broker ngắt, consumer restart, message trùng, queue đầy và tải tăng đột biến.
-8. **Quan sát và co giãn:** nối trace xuyên service, theo dõi lag/latency và scale theo capacity thực.
+1. **Measure current state:** identify slow endpoints, failing dependencies, growing queues, blocked threads, and stuck business workflows.
+2. **Clarify boundaries:** distinguish synchronous processing requiring immediate responses from work that can complete asynchronously; define commands/events and business states.
+3. **Eliminate unnecessary blocking:** use non-blocking drivers where suitable; isolate blocking APIs with schedulers and concurrency caps when they cannot yet be replaced.
+4. **Enforce load bounds:** timeouts, connection pools, bounded queues, rate limits, admission control, and load shedding.
+5. **Isolate faults:** circuit breakers, bulkheads, backoff retries, honest fallbacks, and dead-letter paths.
+6. **Ensure message safety:** idempotency, outbox/inbox, versioning, ordering keys, and replay policies.
+7. **Test failures:** simulate slow dependencies, broker disconnects, consumer restarts, duplicate messages, full queues, and load spikes.
+8. **Observe and scale:** link traces across services, monitor lag/latency, and scale according to actual capacity.
 
-Chỉ tách service khi ranh giới nghiệp vụ, ownership dữ liệu hoặc nhu cầu scale độc lập đủ rõ. Một modular monolith có message nội bộ, giới hạn tài nguyên và khả năng chống chịu tốt vẫn có thể đáp ứng nhiều mục tiêu mà không phải trả chi phí vận hành phân tán quá sớm.
+Split services only when business boundaries, data ownership, or independent scaling needs are sufficiently clear. A modular monolith with internal messaging, resource bounds, and strong resilience can still meet many goals without paying distributed-operations overhead prematurely.
 
-## Kiểm thử ở hai cấp độ
+## Testing at Two Levels
 
-Kiểm thử thư viện reactive và kiểm thử hệ thống phản ứng trả lời hai nhóm câu hỏi khác nhau.
+Reactive library testing and reactive system testing answer two different sets of questions.
 
-**Ở cấp pipeline**, dùng `StepVerifier` để xác nhận thứ tự tín hiệu, demand, cancellation, lỗi và retry:
+**At the pipeline level**, use `StepVerifier` to verify signal ordering, demand, cancellation, errors, and retries:
 
 ```java
 import reactor.test.StepVerifier;
@@ -316,31 +316,31 @@ StepVerifier.create(orderService.findOrder("order-42"))
     .verifyComplete();
 ```
 
-Test này xác nhận contract của Publisher trong một thành phần. Nó không chứng minh broker có thể replay hoặc hệ thống chịu được dependency outage.
+This test verifies a Publisher's contract within a single component. It does not prove a broker can replay or that the system survives a dependency outage.
 
-**Ở cấp hệ thống**, kiểm thử tích hợp và fault injection cần xác nhận:
+**At the system level**, integration and fault-injection tests should verify:
 
-- Khi Payment chậm quá deadline, Order API/worker không giữ tài nguyên vô hạn.
-- Khi broker tạm mất kết nối, outbox vẫn giữ message chưa phát và publisher tiếp tục sau phục hồi.
-- Khi consumer nhận cùng event nhiều lần, trạng thái nghiệp vụ không bị áp dụng trùng.
-- Khi queue đạt giới hạn, hệ thống từ chối, pause hoặc chuyển hướng theo chính sách đã công bố.
-- Khi một instance dừng đột ngột, message chưa acknowledgement được giao lại và consumer mới tiếp tục.
-- Khi tải tăng, latency và queue vẫn nằm trong SLO hoặc hệ thống load-shed có kiểm soát.
-- Khi một nhánh nghiệp vụ thất bại, Saga thực hiện bước bù trừ hoặc chuyển quy trình sang trạng thái cần can thiệp.
+- When Payment is slower than the deadline, the Order API/worker does not hold resources indefinitely.
+- When the broker temporarily loses connectivity, the outbox retains unpublished messages and the publisher resumes after recovery.
+- When a consumer receives the same event multiple times, business state is not applied twice.
+- When a queue reaches its limit, the system rejects, pauses, or diverts according to the published policy.
+- When an instance stops abruptly, unacknowledged messages are redelivered and another consumer continues.
+- When load increases, latency and queues stay within SLOs or the system sheds load in a controlled manner.
+- When a business branch fails, the Saga executes compensating steps or transitions the workflow to a state requiring intervention.
 
-Kiểm thử tải và sự cố nên đo latency, throughput, error rate, queue depth và kết quả nghiệp vụ. Một test chỉ xác nhận HTTP trả `200` không chứng minh toàn bộ quy trình bất đồng bộ đã hoàn tất đúng.
+Load and chaos tests should measure latency, throughput, error rates, queue depth, and business outcomes. A test that only checks an HTTP `200` response does not prove the entire asynchronous workflow completed correctly.
 
-## Tự kiểm tra
+## Self-Check
 
-1. `Mono` và `Flux` giải quyết vấn đề nào trong phạm vi một tiến trình? Chúng không tự giải quyết những vấn đề kiến trúc nào?
-2. Bốn đặc tính responsive, resilient, elastic và message-driven bổ trợ nhau như thế nào?
-3. Vì sao một controller trả `Mono<T>` vẫn có thể chặn thread hoặc làm hệ thống mất khả năng đáp ứng?
-4. Backpressure của Reactive Streams có thể truyền qua broker, database và browser không? Cần thêm những cơ chế kiểm soát tải nào?
-5. Command khác event ở mục đích và cách tiêu thụ ra sao?
-6. Vì sao message-driven architecture cần idempotency, version và chính sách ordering?
-7. Timeout, circuit breaker, bulkhead và retry có vai trò khác nhau thế nào?
-8. Vì sao tăng consumer có thể làm database quá tải thay vì cải thiện throughput?
-9. Transactional Outbox giải quyết khoảng trống nào giữa commit database và publish message?
-10. Một test `StepVerifier` chứng minh được điều gì và không chứng minh được điều gì về toàn hệ thống?
+1. What problems do `Mono` and `Flux` solve within a single process? Which architectural problems do they not solve on their own?
+2. How do the four characteristics—responsive, resilient, elastic, and message-driven—reinforce each other?
+3. Why can a controller returning `Mono<T>` still block threads or cause the system to lose responsiveness?
+4. Can Reactive Streams backpressure propagate through brokers, databases, and browsers? What additional load-control mechanisms are needed?
+5. How do commands differ from events in purpose and consumption model?
+6. Why does a message-driven architecture require idempotency, versioning, and ordering policies?
+7. How do timeouts, circuit breakers, bulkheads, and retries differ in role?
+8. Why can scaling up consumers overload the database instead of improving throughput?
+9. What gap between a database commit and message publishing does the Transactional Outbox solve?
+10. What does a `StepVerifier` test prove and what does it not prove about the overall system?
 
-Khi phân biệt rõ thư viện reactive với thiết kế reactive system, bạn có thể dùng Reactor đúng phạm vi ở từng service, đồng thời thiết kế message boundary, kiểm soát tải, cô lập lỗi, quản lý nhất quán và quan sát toàn bộ quy trình để hệ thống duy trì khả năng phản hồi khi tải và môi trường thay đổi.
+When you clearly distinguish reactive libraries from reactive system design, you can use Reactor within its proper scope in each service while designing message boundaries, load control, fault isolation, consistency management, and end-to-end observability so the system remains responsive as load and the environment change.

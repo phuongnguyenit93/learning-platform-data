@@ -1,114 +1,114 @@
-# `Mono` và `Flux`: biểu diễn không–một và không–nhiều phần tử
+# `Mono` and `Flux`: Representing Zero-to-One and Zero-to-Many Elements
 
-Project Reactor cung cấp hai kiểu Publisher thường gặp nhất là `Mono<T>` và `Flux<T>`. Cả hai đều biểu diễn một nguồn dữ liệu reactive, nhưng khác nhau ở số phần tử mà nguồn có thể phát: `Mono<T>` phát tối đa một phần tử, còn `Flux<T>` có thể phát từ không đến nhiều phần tử. Chọn đúng kiểu giúp chữ ký phương thức thể hiện rõ cardinality của dữ liệu, làm cho cách kết hợp pipeline dễ hiểu và giúp người đọc nhận ra trường hợp rỗng, nhiều kết quả hoặc lỗi.
+Project Reactor provides two most commonly used Publisher types: `Mono<T>` and `Flux<T>`. Both represent a reactive data source, but differ in the number of elements the source can emit: `Mono<T>` emits at most one element, whereas `Flux<T>` can emit from zero to many elements. Choosing the right type makes method signatures clearly express data cardinality, makes pipeline composition easier to understand, and helps readers recognize empty, multi-result, or error cases.
 
-`Mono` và `Flux` thuộc Project Reactor, một thư viện reactive trong hệ sinh thái Java. Chúng triển khai hợp đồng Reactive Streams thông qua `Publisher`, nên dữ liệu được truyền bằng tín hiệu `onNext`, `onError`, `onComplete` và được điều tiết bằng demand. Module REACTIVE_PROGRAMMING học các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure, sau đó thực hành kết hợp operator, scheduler, xử lý lỗi và kiểm thử pipeline trong Java. Bài học này tập trung vào cách biểu diễn nguồn không–một và không–nhiều phần tử trong Reactor.
+`Mono` and `Flux` belong to Project Reactor, a reactive library in the Java ecosystem. They implement the Reactive Streams contract through `Publisher`, so data is transmitted using `onNext`, `onError`, and `onComplete` signals and regulated by demand. The REACTIVE_PROGRAMMING module covers asynchronous event streams, the Publisher–Subscriber contract, and backpressure, and then practices composing operators, schedulers, error handling, and pipeline testing in Java. This lesson focuses on how to represent zero-to-one and zero-to-many element sources in Reactor.
 
-## Cardinality là gì?
+## What Is Cardinality?
 
-Cardinality mô tả số lượng phần tử mà một nguồn có thể phát. Với các kiểu Reactor:
+Cardinality describes the number of elements that a source can emit. For Reactor types:
 
-| Kiểu | Cardinality | Cách hiểu |
+| Type | Cardinality | Interpretation |
 |---|---:|---|
-| `Mono<T>` | 0 hoặc 1 | Có thể phát một giá trị rồi hoàn tất, hoàn tất rỗng, hoặc kết thúc bằng lỗi |
-| `Flux<T>` | 0 đến N | Có thể phát không phần tử, một phần tử hoặc nhiều phần tử, rồi hoàn tất hoặc lỗi |
+| `Mono<T>` | 0 or 1 | Can emit one value and then complete, complete empty, or terminate with an error |
+| `Flux<T>` | 0 to N | Can emit zero, one, or many elements, and then complete or error |
 
-Hai kiểu đều có thể phát lỗi. Lỗi là terminal signal, không phải một phần tử có kiểu `T`. Một `Mono<T>` không phát hai giá trị; một `Flux<T>` không có giới hạn cardinality cố định trong kiểu Java.
+Both types can emit errors. An error is a terminal signal, not an element of type `T`. A `Mono<T>` does not emit two values; a `Flux<T>` has no fixed cardinality bound in the Java type.
 
 ```text
 Mono<T>
-  0 phần tử:  | onComplete
-  1 phần tử:  | onNext(T) | onComplete
-  lỗi:        | onError
+  0 elements:  | onComplete
+  1 element:   | onNext(T) | onComplete
+  error:       | onError
 
 Flux<T>
-  0 phần tử:  | onComplete
-  1 phần tử:  | onNext(T) | onComplete
-  nhiều:      | onNext(T1) | onNext(T2) | ... | onComplete
-  lỗi:        | onNext(T1) | ... | onError
+  0 elements:  | onComplete
+  1 element:   | onNext(T) | onComplete
+  many:        | onNext(T1) | onNext(T2) | ... | onComplete
+  error:       | onNext(T1) | ... | onError
 ```
 
-`Mono` và `Flux` không mô tả một giá trị đồng bộ đã có sẵn; chúng mô tả một Publisher có thể phát tín hiệu trong tương lai khi được subscribe và có demand. Nguồn có thể chạy đồng bộ hoặc bất đồng bộ. Cardinality không quyết định thread thực thi, thời điểm phát hay việc dữ liệu có được tính toán ngay hay không.
+`Mono` and `Flux` do not describe a synchronous value that is already available; they describe a Publisher that can emit signals in the future when subscribed to and given demand. A source can execute synchronously or asynchronously. Cardinality does not determine the execution thread, the emission timing, or whether data is computed immediately.
 
-## `Mono<T>`: không hoặc một phần tử
+## `Mono<T>`: Zero or One Element
 
-`Mono<T>` phù hợp với thao tác trả về tối đa một kết quả: tìm một khách hàng theo ID, tải cấu hình, xác thực một token, lấy kết quả của một phép tính hoặc thực hiện một thao tác chỉ cần báo hoàn tất.
+`Mono<T>` is suitable for operations that return at most one result: finding a customer by ID, loading configuration, validating a token, obtaining the result of a computation, or performing an operation that only needs to signal completion.
 
-### Tạo Mono có giá trị
+### Creating a Mono with a Value
 
-`Mono.just(value)` phát đúng một giá trị rồi hoàn tất:
+`Mono.just(value)` emits exactly one value and then completes:
 
 ```java
 import reactor.core.publisher.Mono;
 
-Mono<String> greeting = Mono.just("Xin chào Reactor");
+Mono<String> greeting = Mono.just("Hello Reactor");
 ```
 
-Giá trị truyền vào `just` phải khác `null`. Java đánh giá đối số trước khi gọi `Mono.just`, nên nếu biểu thức tạo giá trị có side effect thì biểu thức đó chạy ngay khi pipeline được lắp ráp:
+The value passed into `just` must be non-`null`. Java evaluates the argument before calling `Mono.just`, so if the expression producing the value has side effects, that expression runs immediately when the pipeline is assembled:
 
 ```java
 Mono<Profile> profile = Mono.just(repository.loadProfile("user-42"));
 ```
 
-`repository.loadProfile` được gọi ngay tại dòng khai báo. Nếu cần trì hoãn lời gọi đồng bộ, có thể dùng `Mono.fromCallable`; nếu cần tạo Publisher riêng theo từng subscription, dùng `Mono.defer`. Hai API này sẽ được tìm hiểu sâu ở bài về thời điểm tạo giá trị.
+`repository.loadProfile` is invoked immediately on the declaration line. If you need to defer a synchronous call, you can use `Mono.fromCallable`; if you need to create a separate Publisher per subscription, use `Mono.defer`. These two APIs are covered in depth in the lesson on value creation timing.
 
-### Mono rỗng
+### Empty Mono
 
-`Mono.empty()` hoàn tất mà không phát `onNext`:
+`Mono.empty()` completes without emitting `onNext`:
 
 ```java
 Mono<Profile> profile = repository.findById("missing-id");
 ```
 
-Một phương thức tìm kiếm có thể trả `Mono.empty()` khi không có bản ghi. Đây là kết quả hợp lệ, không phải lỗi. Downstream có thể xử lý bằng `switchIfEmpty`:
+A lookup method can return `Mono.empty()` when no record exists. This is a valid result, not an error. Downstream can handle it using `switchIfEmpty`:
 
 ```java
 Mono<Profile> profile = repository.findById(id)
     .switchIfEmpty(Mono.error(new ProfileNotFoundException(id)));
 ```
 
-`switchIfEmpty` chỉ chạy Publisher dự phòng khi nguồn hoàn tất mà không phát phần tử. Nếu nguồn phát lỗi, lỗi vẫn truyền xuống theo đường xử lý lỗi.
+`switchIfEmpty` only runs the fallback Publisher when the source completes without emitting an element. If the source emits an error, the error still propagates downstream along the error path.
 
-### Mono lỗi
+### Error Mono
 
-`Mono.error(error)` tạo Publisher kết thúc bằng `onError`:
+`Mono.error(error)` creates a Publisher that terminates with `onError`:
 
 ```java
 Mono<Profile> profile = Mono.error(
-    new IllegalArgumentException("profile id không hợp lệ")
+    new IllegalArgumentException("invalid profile id")
 );
 ```
 
-Lỗi không được xem là một giá trị `Profile`. Có thể chuyển đổi hoặc phục hồi lỗi bằng các operator như `onErrorMap`, `onErrorResume` và `retry` tùy chính sách ứng dụng.
+An error is not considered a `Profile` value. Errors can be transformed or recovered from using operators such as `onErrorMap`, `onErrorResume`, and `retry` depending on application policy.
 
-### `Mono<Void>` cho thao tác chỉ cần hoàn tất
+### `Mono<Void>` for Completion-Only Operations
 
-Một thao tác như lưu bản ghi, gửi thông báo hoặc xóa dữ liệu đôi khi không cần trả về đối tượng nghiệp vụ. Khi đó, `Mono<Void>` biểu diễn một Publisher chỉ quan tâm đến terminal signal:
+An operation such as saving a record, sending a notification, or deleting data sometimes does not need to return a business object. In that case, `Mono<Void>` represents a Publisher that only cares about the terminal signal:
 
 ```java
 Mono<Void> saveAudit = auditRepository.save(entry).then();
 ```
 
-`Mono<Void>` thường hoàn tất mà không phát `onNext`. Nó vẫn có thể kết thúc bằng lỗi. Không nên gọi `block()` chỉ để đợi hoàn tất trong một pipeline reactive đang chạy; hãy kết hợp bằng `then`, `thenReturn` hoặc các operator phù hợp để giữ luồng bất đồng bộ.
+`Mono<Void>` typically completes without emitting `onNext`. It can still terminate with an error. You should not call `block()` just to wait for completion inside a running reactive pipeline; compose with `then`, `thenReturn`, or appropriate operators to keep the flow asynchronous.
 
-### Biểu diễn giá trị có thể null
+### Representing Nullable Values
 
-Reactive Streams không cho phép `null` làm phần tử `onNext`. Nếu API cũ có thể trả `null`, dùng `Mono.justOrEmpty` để chuyển `null` thành Mono rỗng:
+Reactive Streams does not allow `null` as an `onNext` element. If a legacy API can return `null`, use `Mono.justOrEmpty` to convert `null` into an empty Mono:
 
 ```java
 Profile found = legacyRepository.findOrNull(id);
 Mono<Profile> profile = Mono.justOrEmpty(found);
 ```
 
-`Mono.justOrEmpty(Optional<T>)` cũng có thể chuyển `Optional.empty()` thành Mono rỗng và `Optional.of(value)` thành Mono có một phần tử. Cách này giúp biểu diễn sự vắng mặt mà không đưa `null` vào pipeline.
+`Mono.justOrEmpty(Optional<T>)` can also convert `Optional.empty()` into an empty Mono and `Optional.of(value)` into a single-element Mono. This approach represents absence without introducing `null` into the pipeline.
 
-## `Flux<T>`: không hoặc nhiều phần tử
+## `Flux<T>`: Zero or Many Elements
 
-`Flux<T>` phù hợp với danh sách kết quả, luồng sự kiện, dữ liệu đọc theo trang hoặc các giá trị được phát theo thời gian. Một Flux có thể hoàn tất ngay mà không có phần tử, phát một phần tử hoặc phát vô hạn cho đến khi bị hủy.
+`Flux<T>` is suitable for result lists, event streams, paginated data reads, or values emitted over time. A Flux can complete immediately with no elements, emit one element, or emit indefinitely until canceled.
 
-### Tạo Flux từ các giá trị có sẵn
+### Creating a Flux from Existing Values
 
-`Flux.just` phát các đối số theo thứ tự:
+`Flux.just` emits arguments in order:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -118,7 +118,7 @@ Flux<String> statuses = Flux.just(
 );
 ```
 
-`Flux.fromIterable` chuyển một `Iterable` thành Flux:
+`Flux.fromIterable` converts an `Iterable` into a Flux:
 
 ```java
 import java.util.List;
@@ -127,19 +127,19 @@ List<Order> orders = loadOrdersFromMemory();
 Flux<Order> orderStream = Flux.fromIterable(orders);
 ```
 
-Nguồn trên duyệt danh sách đã có trong bộ nhớ. Nó không tự biến việc tải danh sách thành I/O bất đồng bộ và cũng không làm cho một collection lớn trở nên streaming nếu collection đã được tải toàn bộ trước đó.
+The source above iterates over a list already in memory. It does not automatically turn loading the list into asynchronous I/O, nor does it make a large collection streaming if the collection has already been loaded in full beforehand.
 
-`Flux.range(start, count)` phát một dãy số nguyên liên tiếp, hữu ích cho ví dụ, phân trang hoặc tạo chỉ số:
+`Flux.range(start, count)` emits a sequence of consecutive integers, useful for examples, pagination, or index generation:
 
 ```java
 Flux<Integer> pages = Flux.range(0, 5);
 ```
 
-Kết quả là `0, 1, 2, 3, 4`. `count` là số phần tử cần phát, không phải giá trị kết thúc.
+The result is `0, 1, 2, 3, 4`. `count` is the number of elements to emit, not the ending value.
 
-### Flux rỗng, lỗi và không phát tín hiệu
+### Empty, Error, and Non-Emitting Flux
 
-Các nguồn sau có ngữ nghĩa khác nhau:
+The following sources have different semantics:
 
 ```java
 Flux<String> empty = Flux.empty();
@@ -147,15 +147,15 @@ Flux<String> failed = Flux.error(new IllegalStateException("source failed"));
 Flux<String> never = Flux.never();
 ```
 
-- `Flux.empty()` phát `onComplete` ngay mà không có phần tử.
-- `Flux.error(error)` phát `onError` và kết thúc.
-- `Flux.never()` không phát `onNext`, `onComplete` hoặc `onError`; subscription tồn tại cho tới khi bị hủy.
+- `Flux.empty()` emits `onComplete` immediately with no elements.
+- `Flux.error(error)` emits `onError` and terminates.
+- `Flux.never()` emits no `onNext`, `onComplete`, or `onError`; the subscription remains active until canceled.
 
-`never()` hữu ích trong một số phép kết hợp hoặc kiểm thử, nhưng thường không phải nguồn dữ liệu nghiệp vụ thông thường. Khi một pipeline dường như chờ mãi, hãy kiểm tra xem nguồn có thể không bao giờ phát terminal signal hay không.
+`never()` is useful in certain compositions or tests, but is generally not a normal business data source. When a pipeline appears to wait forever, check whether the source might never emit a terminal signal.
 
-### Flux từ sự kiện hoặc nguồn bất đồng bộ
+### Flux from Events or Asynchronous Sources
 
-Một Flux có thể đại diện cho sự kiện được phát theo thời gian, ví dụ tick định kỳ:
+A Flux can represent events emitted over time, such as periodic ticks:
 
 ```java
 import java.time.Duration;
@@ -163,68 +163,68 @@ import java.time.Duration;
 Flux<Long> ticks = Flux.interval(Duration.ofSeconds(1));
 ```
 
-`interval` phát số tăng dần theo chu kỳ và tiếp tục cho đến khi bị hủy. Nguồn bất đồng bộ cần được tiêu thụ theo vòng đời phù hợp; không nên dùng `blockLast()` trên event loop hoặc thread phục vụ request để chờ một Flux vô hạn.
+`interval` emits incrementing numbers periodically and continues until canceled. Asynchronous sources must be consumed according to an appropriate lifecycle; do not use `blockLast()` on an event loop or request-serving thread to wait for an infinite Flux.
 
-## So sánh `Mono` và `Flux` qua tình huống nghiệp vụ
+## Comparing `Mono` and `Flux` Across Business Scenarios
 
-| Nhu cầu | Kiểu thường phù hợp | Ví dụ chữ ký |
+| Need | Typical Suitable Type | Example Signature |
 |---|---|---|
-| Tìm một khách hàng theo ID | `Mono<Customer>` | `Mono<Customer> findById(String id)` |
-| Tìm danh sách đơn hàng | `Flux<Order>` | `Flux<Order> findByCustomer(String customerId)` |
-| Tính một tổng tiền | `Mono<BigDecimal>` | `Mono<BigDecimal> calculateTotal(String orderId)` |
-| Theo dõi sự kiện trạng thái | `Flux<OrderEvent>` | `Flux<OrderEvent> events(String orderId)` |
-| Thực hiện thao tác không trả dữ liệu | `Mono<Void>` | `Mono<Void> deleteById(String id)` |
-| Đọc một cấu hình có thể không tồn tại | `Mono<Config>` | `Mono<Config> findConfig(String key)` |
+| Find one customer by ID | `Mono<Customer>` | `Mono<Customer> findById(String id)` |
+| Find a list of orders | `Flux<Order>` | `Flux<Order> findByCustomer(String customerId)` |
+| Calculate a total amount | `Mono<BigDecimal>` | `Mono<BigDecimal> calculateTotal(String orderId)` |
+| Observe status events | `Flux<OrderEvent>` | `Flux<OrderEvent> events(String orderId)` |
+| Perform an operation returning no data | `Mono<Void>` | `Mono<Void> deleteById(String id)` |
+| Read a configuration that may not exist | `Mono<Config>` | `Mono<Config> findConfig(String key)` |
 
-Không nên chọn `Mono` chỉ vì hiện tại bạn nghĩ nguồn thường trả một phần tử nếu hợp đồng có thể trả nhiều kết quả. Ngược lại, không cần dùng `Flux` cho một giá trị đơn lẻ nếu `Mono` diễn tả chính xác hơn cardinality. Kiểu trả về là một phần của hợp đồng API và giúp caller biết cách xử lý kết quả rỗng hoặc nhiều phần tử.
+Do not choose `Mono` just because you currently think the source usually returns one element if the contract allows multiple results. Conversely, do not use `Flux` for a single value if `Mono` expresses the cardinality more accurately. The return type is part of the API contract and helps callers know how to handle empty or multi-element results.
 
-## Kết hợp `Mono` và `Flux`
+## Combining `Mono` and `Flux`
 
-Hai kiểu có thể kết hợp với nhau vì đều là Publisher. Toán tử được chọn sẽ quyết định cardinality của kết quả.
+Both types can be composed together because both are Publishers. The chosen operator determines the cardinality of the result.
 
-### Chuyển Mono thành Flux
+### Converting Mono to Flux
 
-`mono.flux()` chuyển một Mono thành Flux có tối đa một phần tử:
+`mono.flux()` converts a Mono into a Flux with at most one element:
 
 ```java
 Mono<Customer> customer = customerRepository.findById(id);
 Flux<Customer> customerStream = customer.flux();
 ```
 
-Đây là phép chuyển kiểu cardinality: nếu Mono phát một khách hàng, Flux phát khách hàng đó; nếu Mono rỗng, Flux cũng rỗng. Không có thêm phần tử được tạo ra.
+This is a cardinality conversion: if the Mono emits a customer, the Flux emits that customer; if the Mono is empty, the Flux is also empty. No extra elements are created.
 
-### Lấy phần tử đầu tiên của Flux thành Mono
+### Taking the First Element of a Flux as a Mono
 
-`flux.next()` tạo Mono phát phần tử đầu tiên của Flux rồi hủy subscription upstream:
+`flux.next()` creates a Mono that emits the first element of the Flux and then cancels the upstream subscription:
 
 ```java
 Mono<Order> firstOrder = orderRepository.findByCustomer(customerId)
     .next();
 ```
 
-Nếu Flux rỗng, Mono kết quả cũng rỗng. Nếu Flux có nhiều phần tử, chỉ phần tử đầu tiên được giữ. Hãy dùng khi yêu cầu nghiệp vụ thực sự là lấy một phần tử đầu tiên; không dùng để che giấu việc API đáng lẽ phải trả danh sách.
+If the Flux is empty, the resulting Mono is also empty. If the Flux has multiple elements, only the first element is kept. Use this when the business requirement is genuinely to take the first element; do not use it to hide the fact that an API should return a list.
 
-### Đảm bảo Flux có đúng một phần tử
+### Ensuring a Flux Has Exactly One Element
 
-`single()` biến Flux thành Mono nhưng yêu cầu nguồn có chính xác một phần tử. Nếu nguồn rỗng hoặc có nhiều hơn một phần tử, Mono kết quả phát lỗi:
+`single()` converts a Flux into a Mono but requires the source to have exactly one element. If the source is empty or has more than one element, the resulting Mono emits an error:
 
 ```java
 Mono<Order> exactlyOne = orderRepository.findByExternalId(externalId)
     .single();
 ```
 
-Nếu nguồn có thể rỗng nhưng không được có hơn một phần tử, `singleOrEmpty()` cho phép 0 hoặc 1 phần tử và vẫn báo lỗi nếu có nhiều hơn một:
+If the source can be empty but must not have more than one element, `singleOrEmpty()` allows 0 or 1 element and still reports an error if there is more than one:
 
 ```java
 Mono<Order> zeroOrOne = orderRepository.findByExternalId(externalId)
     .singleOrEmpty();
 ```
 
-Khác biệt này quan trọng khi kiểm tra tính duy nhất. `next()` âm thầm lấy phần tử đầu tiên; `singleOrEmpty()` xác nhận nguồn không phát quá một phần tử.
+This difference is important when checking uniqueness. `next()` silently takes the first element; `singleOrEmpty()` verifies that the source does not emit more than one element.
 
-### Gom nhiều phần tử của Flux thành một Mono
+### Collecting Multiple Flux Elements into One Mono
 
-`collectList()` thu thập các phần tử của Flux thành một `List` rồi phát list khi nguồn hoàn tất:
+`collectList()` gathers the elements of a Flux into a `List` and emits the list when the source completes:
 
 ```java
 import java.util.List;
@@ -233,38 +233,38 @@ Mono<List<Order>> allOrders = orderRepository.findByCustomer(customerId)
     .collectList();
 ```
 
-Kiểu kết quả là `Mono<List<Order>>`: Mono phát đúng một list, kể cả khi list rỗng. Điều này khác với Flux rỗng, vốn không phát phần tử nào. `collectList()` cần giữ các phần tử cho tới khi nguồn hoàn tất, vì vậy không phù hợp với nguồn vô hạn hoặc nguồn có kích thước không được kiểm soát.
+The result type is `Mono<List<Order>>`: the Mono emits exactly one list, even when the list is empty. This differs from an empty Flux, which emits no elements at all. `collectList()` must retain elements until the source completes, so it is unsuitable for infinite sources or sources of unbounded size.
 
-### Từ một Mono mở rộng thành nhiều phần tử
+### Expanding from One Mono to Many Elements
 
-`flatMapMany` cho phép lấy một giá trị từ Mono rồi chuyển nó thành Flux:
+`flatMapMany` lets you take a value from a Mono and turn it into a Flux:
 
 ```java
 Flux<Order> orders = customerRepository.findById(customerId)
     .flatMapMany(customer -> orderRepository.findByCustomer(customer.id()));
 ```
 
-Nếu Mono khách hàng rỗng, mapper không được gọi và Flux kết quả hoàn tất rỗng. Nếu có khách hàng, Publisher của các đơn hàng được subscribe và phát 0 đến nhiều đơn hàng.
+If the customer Mono is empty, the mapper is not called and the resulting Flux completes empty. If a customer is present, the orders Publisher is subscribed to and emits 0 to many orders.
 
-## Chọn operator theo cardinality mong muốn
+## Choosing Operators by Desired Cardinality
 
-Các operator có thể giữ nguyên, giảm hoặc mở rộng cardinality:
+Operators can preserve, reduce, or expand cardinality:
 
-| Operator | Đầu vào | Cardinality đầu ra thường gặp | Ý nghĩa |
+| Operator | Input | Typical Output Cardinality | Meaning |
 |---|---|---|---|
-| `map` | `Mono<T>` hoặc `Flux<T>` | Giữ nguyên số phần tử | Biến đổi mỗi phần tử thành một giá trị |
-| `filter` | `Mono<T>` hoặc `Flux<T>` | Có thể giảm | Loại bỏ phần tử không thỏa điều kiện |
-| `flatMap` | Publisher của `T` | Phụ thuộc Publisher con | Mỗi phần tử có thể tạo Publisher 0..N phần tử |
-| `next` | `Flux<T>` | `Mono<T>` 0..1 | Lấy phần tử đầu tiên |
-| `singleOrEmpty` | `Flux<T>` | `Mono<T>` 0..1 | Xác nhận không có hơn một phần tử |
-| `collectList` | `Flux<T>` | `Mono<List<T>>` | Gom toàn bộ phần tử trước khi phát một list |
-| `then` | `Mono<T>` hoặc `Flux<T>` | `Mono<Void>` | Bỏ giá trị, chỉ quan tâm hoàn tất hoặc lỗi |
+| `map` | `Mono<T>` or `Flux<T>` | Preserves element count | Transforms each element into a value |
+| `filter` | `Mono<T>` or `Flux<T>` | May reduce | Drops elements that do not match the predicate |
+| `flatMap` | Publisher of `T` | Depends on inner Publisher | Each element can produce a Publisher of 0..N elements |
+| `next` | `Flux<T>` | `Mono<T>` 0..1 | Takes the first element |
+| `singleOrEmpty` | `Flux<T>` | `Mono<T>` 0..1 | Asserts there is no more than one element |
+| `collectList` | `Flux<T>` | `Mono<List<T>>` | Collects all elements before emitting a single list |
+| `then` | `Mono<T>` or `Flux<T>` | `Mono<Void>` | Discards values, cares only about completion or error |
 
-Ví dụ, `map` không biến Flux thành Mono chỉ vì mapper trả về một object. Nếu nguồn có 100 phần tử, `map` có thể phát 100 phần tử đã biến đổi. Muốn lấy một kết quả tổng hợp, dùng `reduce` hoặc `collectList`; muốn lấy phần tử đầu tiên, dùng `next`; muốn xác nhận đúng một phần tử, dùng `single` hoặc `singleOrEmpty`.
+For example, `map` does not turn a Flux into a Mono just because the mapper returns an object. If the source has 100 elements, `map` can emit 100 transformed elements. To get a single aggregated result, use `reduce` or `collectList`; to get the first element, use `next`; to verify exactly one element, use `single` or `singleOrEmpty`.
 
-## Backpressure và demand trong Mono, Flux
+## Backpressure and Demand in Mono and Flux
 
-Vì cả `Mono` và `Flux` đều tuân thủ Reactive Streams, Subscriber kiểm soát lượng dữ liệu được phép phát thông qua `request(n)`. `Mono` chỉ có tối đa một phần tử, nên demand tối đa một phần tử là đủ để nhận giá trị; `Flux` có thể có nhiều phần tử và tiếp tục phát theo nhu cầu.
+Because both `Mono` and `Flux` conform to Reactive Streams, a Subscriber controls how much data is allowed to be emitted via `request(n)`. `Mono` has at most one element, so demanding at most one element is enough to receive the value; `Flux` can have many elements and continues emitting according to demand.
 
 ```java
 import org.reactivestreams.Subscription;
@@ -285,29 +285,29 @@ Flux.range(1, 5).subscribe(new BaseSubscriber<Integer>() {
 });
 ```
 
-Subscriber bắt đầu bằng cách yêu cầu hai phần tử, sau đó yêu cầu thêm một phần tử sau mỗi lần xử lý. Đây là cách thể hiện demand tường minh. Các overload `subscribe` tiện dụng thường yêu cầu không giới hạn, vì vậy nếu cần điều tiết lượng dữ liệu, hãy dùng Subscriber có điều khiển hoặc thiết kế operator backpressure phù hợp.
+The Subscriber starts by requesting two elements, then requests one more element after each item is processed. This is how explicit demand is expressed. Convenience `subscribe` overloads usually request unbounded demand, so if you need to regulate data volume, use a controlled Subscriber or design appropriate backpressure operators.
 
-Backpressure điều khiển số phần tử được phát, không tự quyết định tốc độ theo giây. Nếu nguồn là push-only và không thể dừng theo demand, adapter cần buffer hoặc overflow policy có giới hạn. Khi chuyển `Flux` thành `Mono` bằng `next()`, Reactor hủy upstream sau phần tử đầu tiên để không tiếp tục tiêu thụ phần còn lại.
+Backpressure controls the number of elements emitted, not automatically the rate per second. If a source is push-only and cannot stop based on demand, the adapter needs a bounded buffer or overflow policy. When converting a `Flux` to a `Mono` with `next()`, Reactor cancels upstream after the first element so it does not keep consuming the rest.
 
-## Subscribe và vòng đời Publisher
+## Subscribing and the Publisher Lifecycle
 
-Khai báo `Mono` hoặc `Flux` thường chỉ tạo pipeline; nguồn bắt đầu thực thi theo semantics của Publisher khi có subscription. Nếu không có Subscriber, nhiều nguồn lazy sẽ không thực hiện công việc. Khi subscribe, Subscriber nhận `onSubscribe`, yêu cầu demand rồi nhận dữ liệu hoặc terminal signal.
+Declaring a `Mono` or `Flux` usually only builds the pipeline; the source begins executing according to the Publisher's semantics when subscribed to. Without a Subscriber, many lazy sources perform no work. Upon subscribing, the Subscriber receives `onSubscribe`, requests demand, and then receives data or terminal signals.
 
 ```java
 Flux<Integer> pipeline = Flux.range(1, 3)
     .map(value -> value * 10);
 
-// Pipeline đã được lắp ráp; chưa có subscriber ở thời điểm này.
+// The pipeline has been assembled; there is no subscriber at this point.
 pipeline.subscribe(System.out::println);
 ```
 
-Mỗi lần subscribe vào một nguồn lạnh thường tạo một lần thực thi độc lập. Một nguồn nóng có thể phát dữ liệu theo vòng đời riêng, nên Subscriber đến muộn có thể bỏ lỡ phần tử đã phát. Cardinality của `Mono`/`Flux` không tự cho biết nguồn là hot hay cold.
+Each subscription to a cold source typically creates an independent execution. A hot source can emit data on its own lifecycle, so a late Subscriber may miss previously emitted elements. The cardinality of `Mono`/`Flux` does not by itself indicate whether a source is hot or cold.
 
-Trong ứng dụng reactive, ưu tiên kết hợp Publisher bằng operator thay vì gọi `block()`. Các phương thức `block`, `blockFirst` và `blockLast` có thể hữu ích trong test hoặc ở ranh giới imperative được kiểm soát, nhưng gọi chúng trên event loop hoặc trong pipeline có thể chặn thread và làm mất lợi ích của mô hình non-blocking.
+In reactive applications, prefer composing Publishers with operators instead of calling `block()`. The methods `block`, `blockFirst`, and `blockLast` can be useful in tests or at controlled imperative boundaries, but calling them on an event loop or inside a pipeline can block threads and defeat the benefits of the non-blocking model.
 
-## Kiểm thử cardinality bằng `StepVerifier`
+## Testing Cardinality with `StepVerifier`
 
-`StepVerifier` cho phép xác nhận số phần tử và terminal signal. Test cho Mono có thể kiểm tra một giá trị, hoàn tất rỗng hoặc lỗi:
+`StepVerifier` lets you verify element counts and terminal signals. Tests for Mono can check a single value, empty completion, or error:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -330,7 +330,7 @@ class MonoCardinalityTest {
 }
 ```
 
-Test cho Flux xác nhận nhiều phần tử theo thứ tự:
+Tests for Flux verify multiple elements in order:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -347,35 +347,35 @@ class FluxCardinalityTest {
 }
 ```
 
-Nên có test cho các trường hợp biên: Flux rỗng, Mono lỗi, `next()` hủy sau phần tử đầu, `singleOrEmpty()` báo lỗi khi có hai phần tử và `collectList()` phát list rỗng thay vì hoàn tất rỗng. Những test này giúp xác nhận API đang diễn tả đúng cardinality mà nghiệp vụ mong muốn.
+Include tests for edge cases: an empty Flux, an error Mono, `next()` canceling after the first element, `singleOrEmpty()` failing when two elements are present, and `collectList()` emitting an empty list rather than completing empty. These tests confirm that the API expresses the exact cardinality intended by the business domain.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-**Cho rằng Mono luôn có một giá trị.** Mono có thể phát 0 hoặc 1 phần tử; `Mono.empty()` là trường hợp hợp lệ.
+**Assuming Mono always has a value.** Mono can emit 0 or 1 element; `Mono.empty()` is a valid case.
 
-**Cho rằng Flux luôn có nhiều phần tử.** Flux cũng có thể rỗng hoặc chỉ phát một phần tử. Nó chỉ cho phép cardinality 0..N.
+**Assuming Flux always has many elements.** Flux can also be empty or emit only one element. It simply allows 0..N cardinality.
 
-**Cho rằng Mono và Flux quyết định đồng bộ hay bất đồng bộ.** Hai kiểu mô tả cardinality. Nguồn có thể phát đồng bộ trên thread gọi subscribe hoặc bất đồng bộ trên scheduler khác.
+**Assuming Mono and Flux dictate synchronous vs. asynchronous execution.** The two types describe cardinality. A source can emit synchronously on the subscribing thread or asynchronously on another scheduler.
 
-**Dùng `next()` khi cần xác nhận tính duy nhất.** `next()` lấy phần tử đầu tiên và hủy phần còn lại. Dùng `singleOrEmpty()` nếu cần phát hiện trường hợp có hơn một kết quả.
+**Using `next()` when uniqueness must be verified.** `next()` takes the first element and cancels the rest. Use `singleOrEmpty()` if you need to detect when more than one result exists.
 
-**Dùng `collectList()` cho nguồn vô hạn.** List sẽ tiếp tục giữ phần tử và có thể làm bộ nhớ tăng không giới hạn. Hãy dùng batch/window hoặc xử lý từng phần tử.
+**Using `collectList()` for an infinite source.** The list will keep accumulating elements and can cause unbounded memory growth. Use batching/windowing or element-by-element processing instead.
 
-**Truyền `null` vào `Mono.just`.** Reactive Streams không cho phép `null` trong `onNext`. Dùng `justOrEmpty` hoặc biểu diễn trường hợp thiếu bằng kiểu dữ liệu rõ ràng.
+**Passing `null` into `Mono.just`.** Reactive Streams does not allow `null` in `onNext`. Use `justOrEmpty` or represent absence with an explicit data type.
 
-**Gọi `block()` bên trong pipeline.** Blocking có thể chiếm thread xử lý và gây deadlock hoặc giảm throughput. Hãy kết hợp Publisher bằng operator và chỉ block tại ranh giới imperative được kiểm soát.
+**Calling `block()` inside a pipeline.** Blocking can occupy processing threads and cause deadlocks or reduced throughput. Compose Publishers with operators and only block at controlled imperative boundaries.
 
-**Cho rằng không subscribe thì mọi nguồn đều không chạy.** Nhiều nguồn Reactor là lazy, nhưng biểu thức Java truyền vào `just` hoặc lời gọi tạo Publisher có thể đã được đánh giá ở assembly time. Phân biệt việc tạo Publisher với việc thực thi nguồn.
+**Assuming no source runs without subscribing.** Many Reactor sources are lazy, but Java expressions passed to `just` or Publisher-creating calls may already be evaluated at assembly time. Distinguish creating a Publisher from executing the source.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Cardinality của `Mono<T>` và `Flux<T>` khác nhau như thế nào?
-2. Vì sao `Mono.empty()` là một kết quả hợp lệ dù không phát `onNext`?
-3. `Flux.empty()`, `Flux.error(...)` và `Flux.never()` có những terminal signal khác nhau nào?
-4. Khi nào dùng `Flux.next()` và khi nào dùng `singleOrEmpty()`?
-5. Vì sao `collectList()` tạo `Mono<List<T>>` và có thể nguy hiểm với nguồn vô hạn?
-6. `Mono<Void>` biểu diễn điều gì và vì sao nó vẫn có thể kết thúc bằng lỗi?
-7. Cardinality có quyết định nguồn hot/cold hoặc thread thực thi không?
-8. Backpressure được thể hiện như thế nào khi Subscriber tiêu thụ một Flux nhiều phần tử?
+1. How do the cardinalities of `Mono<T>` and `Flux<T>` differ?
+2. Why is `Mono.empty()` a valid result even though it emits no `onNext`?
+3. What different terminal signals do `Flux.empty()`, `Flux.error(...)`, and `Flux.never()` have?
+4. When should you use `Flux.next()` and when should you use `singleOrEmpty()`?
+5. Why does `collectList()` produce `Mono<List<T>>` and why can it be dangerous with an infinite source?
+6. What does `Mono<Void>` represent, and why can it still terminate with an error?
+7. Does cardinality determine whether a source is hot/cold or which thread it runs on?
+8. How is backpressure expressed when a Subscriber consumes a multi-element Flux?
 
-Khi chọn `Mono` cho nguồn không–một và `Flux` cho nguồn không–nhiều, chữ ký API sẽ diễn tả rõ số kết quả có thể xuất hiện. Kết hợp cardinality đúng với operator như `next`, `singleOrEmpty`, `collectList` và `flatMapMany` giúp pipeline Reactor dễ đọc, dễ kiểm thử và giữ đúng hợp đồng dữ liệu.
+By choosing `Mono` for zero-to-one sources and `Flux` for zero-to-many sources, API signatures clearly express how many results can appear. Pairing the right cardinality with operators such as `next`, `singleOrEmpty`, `collectList`, and `flatMapMany` keeps Reactor pipelines readable, testable, and faithful to their data contracts.

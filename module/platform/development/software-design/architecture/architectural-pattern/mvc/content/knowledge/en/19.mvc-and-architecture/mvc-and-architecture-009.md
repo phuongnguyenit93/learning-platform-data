@@ -1,77 +1,77 @@
-# Giới hạn của MVC trước các quyết định tích hợp và triển khai
+# Limits of MVC Regarding Integration and Deployment Decisions
 
-Model–View–Controller (MVC) giúp tổ chức cách ứng dụng web tiếp nhận request, xử lý trạng thái và trình bày kết quả. Pattern này làm rõ vai trò của Controller, Model và View, nhưng không trả lời toàn bộ câu hỏi kiến trúc của một hệ thống: ứng dụng sẽ gọi dịch vụ ngoài như thế nào, dữ liệu được đồng bộ ra sao, triển khai thành một hay nhiều đơn vị, mở rộng tải ở đâu, xử lý sự cố mạng thế nào và ai sở hữu dữ liệu.
+Model–View–Controller (MVC) helps organize how a web application receives requests, processes state, and presents results. This pattern clarifies the roles of Controller, Model, and View, yet it does not answer every architectural question of a system: how the application calls external services, how data is synchronized, whether it deploys as one or many units, where load scales, how network failures are handled, and who owns the data.
 
-Với ứng dụng web, MVC là một phần của bức tranh lớn hơn. Một Controller có thể gọi application service, service có thể truy cập database hoặc gọi API khác, còn View có thể được render ở server hay nhận dữ liệu từ một frontend riêng. Các quyết định đó cần những nguyên tắc kiến trúc và cơ chế vận hành bổ sung.
+For web applications, MVC is one piece of a larger picture. A Controller can call an application service, the service can access a database or invoke another API, and the View can be server-rendered or receive data from a separate frontend. Those decisions require additional architectural principles and operational mechanisms.
 
-Bài học này xác định rõ phạm vi MVC, phân tích những vấn đề MVC không tự giải quyết và trình bày cách kết hợp MVC với hợp đồng tích hợp, giao tiếp đồng bộ/bất đồng bộ, quản lý transaction, bảo mật, khả năng chịu lỗi, triển khai và quan sát hệ thống. Mục tiêu là biết khi nào MVC đủ cho tầng web và khi nào cần thêm một quyết định kiến trúc khác.
+This lesson defines the scope of MVC, analyzes the issues MVC does not solve on its own, and presents how to combine MVC with integration contracts, synchronous/asynchronous communication, transaction management, security, fault tolerance, deployment, and observability. The goal is to know when MVC is sufficient for the web layer and when another architectural decision is required.
 
-## 1. MVC giải quyết vấn đề gì?
+## 1. What problem does MVC solve?
 
-MVC là pattern tổ chức tương tác trong ứng dụng. Ba vai trò cốt lõi thường được hiểu như sau:
+MVC is a pattern for organizing interaction inside an application. Its three core roles are typically understood as:
 
-- **Model:** biểu diễn trạng thái và hành vi mà ứng dụng cần xử lý. Tùy cách triển khai, Model có thể gồm domain object, application data hoặc view model.
-- **View:** trình bày dữ liệu cho người dùng, thường là HTML, template hoặc một dạng representation.
-- **Controller:** tiếp nhận input, chuyển đổi request thành lời gọi ứng dụng và chọn response phù hợp.
+- **Model:** represents the state and behavior the application needs to process. Depending on the implementation, the Model can include domain objects, application data, or view models.
+- **View:** presents data to the user, typically as HTML, a template, or another representation.
+- **Controller:** receives input, translates requests into application calls, and selects the appropriate response.
 
-Trong ứng dụng Spring MVC, một request thường đi qua DispatcherServlet, được ánh xạ đến Controller, rồi Controller gọi dịch vụ ứng dụng. Kết quả được đưa vào model để render View hoặc được chuyển thành response body cho API.
+In a Spring MVC application, a request typically passes through `DispatcherServlet`, gets routed to a Controller, and the Controller calls an application service. The result is placed into the model to render a View or serialized into a response body for an API.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Router as MVC Dispatcher
     participant C as Controller
     participant A as Application Service
     participant V as View / Response
 
     User->>Router: HTTP request
-    Router->>C: Route và bind input
-    C->>A: Gọi use case
-    A-->>C: Kết quả
-    C->>V: Chuẩn bị model / response
+    Router->>C: Route and bind input
+    C->>A: Invoke use case
+    A-->>C: Result
+    C->>V: Prepare model / response
     V-->>User: HTTP response
 ~~~
 
-MVC giúp tránh để mã tiếp nhận HTTP, quy tắc nghiệp vụ và trình bày dồn vào một chỗ. Tuy nhiên, sơ đồ này chỉ mô tả một luồng trong ứng dụng. Nó chưa cho biết Application Service lưu dữ liệu ở đâu, gọi dịch vụ nào, transaction kéo dài bao lâu, hay ứng dụng được triển khai trên hạ tầng nào.
+MVC prevents HTTP intake, business rules, and presentation code from piling into one spot. However, this diagram only describes a single flow inside the application. It does not specify where the Application Service stores data, which services it calls, how long transactions last, or what infrastructure the application runs on.
 
-## 2. MVC không phải kiến trúc tổng thể của hệ thống
+## 2. MVC is not the overall system architecture
 
-MVC là pattern ở ranh giới tương tác và trình bày. Nó không tự quyết định:
+MVC is a pattern at the interaction and presentation boundary. It does not by itself decide:
 
-- Ứng dụng là monolith, modular monolith hay microservices.
-- Các lớp bên trong có dùng layered architecture, hexagonal architecture hay clean architecture.
-- Database nào được sử dụng và mô-đun nào sở hữu dữ liệu.
-- Các hệ thống tích hợp giao tiếp qua HTTP, message broker, file hay giao thức khác.
-- Quy trình nhiều bước dùng transaction, Saga hay eventual consistency.
-- Ứng dụng chạy trên một máy, nhiều instance hay nhiều vùng triển khai.
-- Hệ thống xử lý timeout, retry, circuit breaker và sự cố dependency thế nào.
-- Cách quản lý secret, cấu hình, observability và release.
+- Whether the application is a monolith, modular monolith, or microservices.
+- Whether inner layers use layered architecture, hexagonal architecture, or clean architecture.
+- Which database is used and which module owns which data.
+- Whether integrated systems communicate via HTTP, message brokers, files, or another protocol.
+- Whether multi-step workflows use transactions, Sagas, or eventual consistency.
+- Whether the application runs on one machine, multiple instances, or multiple deployment regions.
+- How the system handles timeouts, retries, circuit breakers, and dependency outages.
+- How secrets, configuration, observability, and releases are managed.
 
-Một hệ thống có thể dùng MVC trong monolith, trong từng service của microservices hoặc trong một backend-for-frontend. Vì vậy, câu hỏi “có dùng MVC không?” không thay thế cho câu hỏi “hệ thống được tổ chức và vận hành như thế nào?”.
+A system can use MVC in a monolith, inside each service of a microservices setup, or inside a backend-for-frontend. Therefore, the question "should we use MVC?" does not replace "how is the system organized and operated?".
 
-| Câu hỏi | MVC có giải quyết trực tiếp? | Quyết định/cơ chế bổ sung |
+| Question | Does MVC solve it directly? | Additional decision / mechanism |
 |---|---|---|
-| Route request đến Controller nào? | Có | Routing và dispatcher của framework |
-| Controller chuyển input thành lời gọi ứng dụng thế nào? | Có | Binding, DTO và application service |
-| Dữ liệu được trình bày ra sao? | Có | View, template hoặc response serializer |
-| Database nào được dùng? | Không | Persistence architecture |
-| Dịch vụ khác được gọi ra sao? | Không | Integration architecture |
-| Transaction xuyên nhiều hệ thống thế nào? | Không | Transaction design, Saga, outbox |
-| Ứng dụng triển khai thành bao nhiêu đơn vị? | Không | Deployment architecture |
-| Làm sao chịu lỗi khi dependency ngừng hoạt động? | Không | Resilience patterns |
-| Làm sao theo dõi request xuyên hệ thống? | Không | Logging, metrics và distributed tracing |
+| Which Controller receives a routed request? | Yes | Framework routing and dispatcher |
+| How does the Controller convert input into an application call? | Yes | Binding, DTOs, and application services |
+| How is data presented? | Yes | Views, templates, or response serializers |
+| Which database is used? | No | Persistence architecture |
+| How are other services called? | No | Integration architecture |
+| How do transactions work across multiple systems? | No | Transaction design, Saga, outbox |
+| How many deployment units is the app split into? | No | Deployment architecture |
+| How does it stay resilient when dependencies go down? | No | Resilience patterns |
+| How are requests traced across the system? | No | Logging, metrics, and distributed tracing |
 
-## 3. Tách luồng web khỏi quyết định tích hợp
+## 3. Decoupling web flows from integration decisions
 
-Controller nên biết giao thức HTTP và use case mà nó phục vụ. Nó không nên tự quản lý mọi chi tiết của dịch vụ bên ngoài, chẳng hạn URL, header xác thực, retry, chuyển đổi lỗi và parsing response.
+Controllers should know the HTTP protocol and the use cases they serve. They should not directly manage every detail of external services, such as URLs, auth headers, retries, error translation, and response parsing.
 
-Ví dụ Controller gọi trực tiếp một HTTP client:
+Example of a Controller calling an HTTP client directly:
 
 ~~~java
 @PostMapping("/orders")
 public String createOrder(@ModelAttribute OrderForm form) {
-    // Controller tự gọi dịch vụ thanh toán, tự xử lý HTTP,
-    // tự phân tích response và tự quyết định retry.
+    // Controller directly calls payment service, handles HTTP itself,
+    // parses responses, and decides retries itself.
     paymentHttpClient.postForEntity(
             "https://payments.internal/charge",
             form,
@@ -81,9 +81,9 @@ public String createOrder(@ModelAttribute OrderForm form) {
 }
 ~~~
 
-Đoạn code trên trộn trách nhiệm web với giao tiếp tích hợp. Khi endpoint thanh toán đổi, timeout xảy ra hoặc cần thay nhà cung cấp, Controller phải thay đổi theo.
+The snippet above mixes web responsibilities with integration communication. Whenever the payment endpoint changes, timeouts occur, or the provider must be swapped, the Controller must change as well.
 
-Có thể đặt một port hoặc application service ở giữa:
+You can place a port or application service in between:
 
 ~~~java
 @PostMapping("/orders")
@@ -97,12 +97,12 @@ public String createOrder(
     }
 
     OrderId orderId = createOrderUseCase.execute(form.toCommand());
-    redirect.addFlashAttribute("notice", "Đơn hàng đã được tạo.");
+    redirect.addFlashAttribute("notice", "Order created.");
     return "redirect:/orders/" + orderId.value();
 }
 ~~~
 
-Application use case điều phối nghiệp vụ. Một adapter tích hợp chịu trách nhiệm gọi payment provider:
+The application use case orchestrates business logic. An integration adapter handles calling the payment provider:
 
 ~~~java
 public interface PaymentGateway {
@@ -121,29 +121,29 @@ public class HttpPaymentGateway implements PaymentGateway {
 
     @Override
     public PaymentResult authorize(PaymentCommand command) {
-        // Chuyển command nội bộ thành request của nhà cung cấp,
-        // gọi HTTP với timeout đã cấu hình và ánh xạ response/lỗi.
+        // Convert internal command into provider request,
+        // execute HTTP call with configured timeout, and map response/errors.
         return client.authorize(command);
     }
 }
 ~~~
 
-Ví dụ rút gọn cho thấy Controller chỉ biết use case. Chi tiết HTTP, xác thực với nhà cung cấp, mapping mã lỗi và telemetry thuộc adapter tích hợp. Đây là một cách kết hợp MVC với nguyên tắc ports and adapters; không bắt buộc mọi dự án phải dùng interface cho mọi lời gọi.
+This condensed example shows the Controller knows only the use case. HTTP details, provider authentication, error code mapping, and telemetry belong to the integration adapter. This is one way to combine MVC with ports and adapters; not every project needs an interface for every call.
 
-## 4. Hợp đồng tích hợp không tự xuất hiện từ Model hoặc DTO của MVC
+## 4. Integration contracts do not emerge automatically from MVC Models or DTOs
 
-DTO của một form hoặc View Model được thiết kế cho nhu cầu của màn hình. Nó không mặc nhiên là hợp đồng phù hợp cho API công khai hoặc dịch vụ khác.
+A form DTO or View Model is designed for screen needs. It is not automatically a suitable contract for a public API or another service.
 
-Ví dụ, form tạo đơn có thể chứa:
+For instance, an order creation form may contain:
 
-- Mã sản phẩm người dùng chọn.
-- Số lượng.
-- Địa chỉ giao hàng đã nhập.
-- Ghi chú hiển thị trên đơn.
+- The product code the user selected.
+- Quantity.
+- Entered shipping address.
+- Notes displayed on the order.
 
-Nhưng payment provider cần một hợp đồng khác, gồm mã giao dịch, số tiền theo đơn vị nhỏ nhất, loại tiền, idempotency key và URL callback theo giao thức của nhà cung cấp.
+However, a payment provider requires a different contract containing a merchant reference, amount in minor units, currency, idempotency key, and callback URL per the provider's protocol.
 
-Không nên gửi nguyên OrderForm hoặc entity Order sang hệ thống ngoài. Hãy định nghĩa request/response riêng cho tích hợp:
+Do not send a raw `OrderForm` or `Order` entity to an external system. Define separate request/response types for integration:
 
 ~~~java
 public record PaymentAuthorizationRequest(
@@ -159,70 +159,70 @@ public record PaymentAuthorizationResponse(
 ) {}
 ~~~
 
-Hợp đồng tích hợp cần làm rõ:
+An integration contract must clarify:
 
-- Trường bắt buộc, kiểu dữ liệu, giới hạn và đơn vị đo.
-- Phiên bản và quy tắc tương thích.
-- Xác thực và quyền gọi.
-- Timeout, lỗi, retry và idempotency.
-- Quy tắc bảo mật và dữ liệu không được truyền.
-- Ý nghĩa trạng thái và cách xử lý response không xác định.
+- Required fields, data types, limits, and units of measurement.
+- Versioning and compatibility rules.
+- Authentication and authorization to call.
+- Timeouts, errors, retries, and idempotency.
+- Security rules and prohibited data.
+- Status meanings and how to handle indeterminate responses.
 
-## 5. Phiên bản API và tương thích giữa các hệ thống
+## 5. API versioning and cross-system compatibility
 
-MVC framework có thể ánh xạ route và serialize response, nhưng không tự quản lý vòng đời hợp đồng với client hoặc hệ thống tích hợp.
+An MVC framework can map routes and serialize responses, but it does not manage contract lifecycles with clients or integrated systems on its own.
 
-Khi API được sử dụng bởi một frontend độc lập, ứng dụng di động hoặc đối tác, cần cân nhắc:
+When an API is consumed by a standalone frontend, mobile app, or partner, consider:
 
-- Thêm trường mới có tương thích với client cũ không?
-- Đổi tên hoặc xóa trường ảnh hưởng consumer nào?
-- Enum mới có làm client cũ lỗi khi parse không?
-- Có cần version trong URL, header hoặc media type không?
-- Bao lâu trước khi ngừng hỗ trợ phiên bản cũ?
-- Có contract test để xác minh producer và consumer không?
+- Is adding a new field compatible with old clients?
+- Which consumers are impacted by renaming or removing a field?
+- Will a new enum value break older clients during parsing?
+- Should versioning live in the URL, header, or media type?
+- How long before deprecating and sunsetting old versions?
+- Are contract tests in place to verify producer and consumer?
 
-Ưu tiên thay đổi tương thích ngược khi có thể, chẳng hạn thêm trường optional. Với thay đổi phá vỡ hợp đồng, cần kế hoạch versioning, thời gian chuyển đổi và thông báo cho consumer.
+Prefer backward-compatible changes whenever possible, such as adding optional fields. For breaking changes, plan versioning, migration windows, and consumer notifications.
 
-Không dùng entity persistence làm API contract. Entity có thể thay đổi vì tối ưu database, trong khi API cần ổn định theo nhu cầu client.
+Do not use persistence entities as API contracts. Entities can change for database optimization, whereas APIs must remain stable for client needs.
 
-## 6. Giao tiếp đồng bộ và bất đồng bộ
+## 6. Synchronous and asynchronous communication
 
-MVC thường xử lý một HTTP request/response. Nhưng một use case có thể cần gọi dịch vụ khác ngay hoặc gửi công việc để xử lý sau.
+MVC usually processes a single HTTP request/response. However, a use case may need to call another service immediately or submit work to be processed later.
 
-### 6.1. Giao tiếp đồng bộ
+### 6.1. Synchronous communication
 
-Trong giao tiếp đồng bộ, bên gọi chờ kết quả từ bên được gọi. HTTP/REST và gRPC thường được dùng theo cách này.
+In synchronous communication, the caller waits for a result from the callee. HTTP/REST and gRPC are commonly used this way.
 
-Phù hợp khi:
+Suitable when:
 
-- Cần kết quả ngay để quyết định response.
-- Thao tác ngắn và có giới hạn thời gian rõ.
-- Dependency có mức sẵn sàng phù hợp.
-- Người dùng cần biết kết quả trước khi tiếp tục.
+- An immediate result is needed to decide the response.
+- The operation is short and has clear time bounds.
+- Dependencies have appropriate availability.
+- The user needs to know the outcome before proceeding.
 
-Hạn chế:
+Limitations:
 
-- Độ trễ cộng dồn qua nhiều lần gọi.
-- Dependency chậm có thể giữ request thread hoặc tài nguyên.
-- Dependency lỗi có thể làm use case thất bại.
-- Chuỗi gọi dài làm tăng coupling về thời gian hoạt động.
+- Latency accumulates across multiple calls.
+- Slow dependencies can tie up request threads or resources.
+- Dependency failures can cause the use case to fail.
+- Long call chains increase temporal availability coupling.
 
-### 6.2. Giao tiếp bất đồng bộ
+### 6.2. Asynchronous communication
 
-Trong giao tiếp bất đồng bộ, ứng dụng gửi message hoặc event và xử lý kết quả sau. HTTP request có thể trả 202 Accepted cùng mã công việc.
+In asynchronous communication, the application sends a message or event and processes the outcome later. The HTTP request can return `202 Accepted` along with a job ID.
 
-Phù hợp khi:
+Suitable when:
 
-- Tác vụ mất nhiều thời gian.
-- Không cần kết quả ngay trên cùng request.
-- Cần hấp thụ tải đột biến qua queue.
-- Muốn tách thời gian hoạt động của bên gửi và bên xử lý.
+- Tasks take a long time.
+- Immediate results are not needed on the same request.
+- Queue buffering is needed to absorb traffic spikes.
+- You want to decouple sender and processor availability.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant C as MVC Controller
     participant A as Application Service
     participant Q as Message Broker
@@ -239,28 +239,28 @@ sequenceDiagram
     W->>Q: Publish ReportReady
 ~~~
 
-Khi trả 202, giao diện cần biết cách xem trạng thái công việc hoặc nhận thông báo hoàn tất. Không nên trả 202 nếu message chưa được chấp nhận bền vững theo cam kết của hệ thống.
+When returning `202`, the UI needs a way to check job status or receive completion notifications. Do not return `202` if the message has not yet been durably accepted according to system guarantees.
 
-## 7. MVC không giải quyết consistency giữa nhiều hệ thống
+## 7. MVC does not solve consistency across multiple systems
 
-Một thao tác đặt hàng có thể liên quan đến Ordering, Inventory và Payment. Mỗi hệ thống có thể có database hoặc transaction riêng. Transaction database cục bộ không tự bảo đảm tất cả bước thành công hoặc cùng rollback.
+An ordering operation may involve Ordering, Inventory, and Payment. Each system can have its own database or transaction. A local database transaction does not automatically guarantee all steps succeed or roll back together.
 
-Ví dụ:
+For example:
 
-1. Tạo đơn hàng.
-2. Giữ tồn kho.
-3. Yêu cầu thanh toán.
-4. Xác nhận đơn.
+1. Create order.
+2. Reserve inventory.
+3. Request payment.
+4. Confirm order.
 
-Nếu thanh toán thành công nhưng ứng dụng lỗi trước khi cập nhật đơn, trạng thái giữa các hệ thống có thể không đồng nhất. Đây là vấn đề consistency và điều phối nghiệp vụ, không phải vấn đề của Controller.
+If payment succeeds but the application fails before updating the order, state across systems can become inconsistent. This is a consistency and workflow coordination problem, not a Controller problem.
 
-Các hướng xử lý:
+Approaches:
 
-- **Saga:** chia quy trình thành các bước có hành động bù trừ khi thất bại.
-- **Transactional outbox:** lưu thay đổi dữ liệu và sự kiện cần publish trong cùng transaction cục bộ, sau đó một publisher gửi sự kiện.
-- **Idempotency:** bảo đảm xử lý lặp không tạo tác dụng phụ trùng.
-- **Reconciliation:** đối soát trạng thái giữa các hệ thống khi có kết quả không xác định.
-- **State machine:** mô hình hóa trạng thái và chuyển trạng thái hợp lệ của quy trình.
+- **Saga:** split the workflow into steps with compensating actions on failure.
+- **Transactional outbox:** store data changes and events to publish in the same local transaction, then have a publisher dispatch the events.
+- **Idempotency:** ensure duplicate processing does not create duplicate side effects.
+- **Reconciliation:** reconcile states across systems when indeterminate outcomes occur.
+- **State machine:** model valid workflow states and transitions.
 
 ~~~mermaid
 flowchart TD
@@ -277,60 +277,60 @@ flowchart TD
     I --> H
 ~~~
 
-Controller chỉ khởi tạo use case và trả trạng thái phù hợp. Application layer hoặc process manager chịu trách nhiệm điều phối, lưu trạng thái và xử lý bù trừ.
+The Controller only initiates the use case and returns an appropriate status. The application layer or process manager coordinates steps, persists state, and handles compensation.
 
-## 8. Quyền sở hữu dữ liệu và ranh giới persistence
+## 8. Data ownership and persistence boundaries
 
-MVC không xác định database schema hay quyền ghi dữ liệu. Nếu nhiều phần ứng dụng cùng sửa một bảng hoặc cùng chia sẻ entity, thay đổi ở một phần có thể gây ảnh hưởng ngoài dự kiến.
+MVC does not determine database schemas or data write permissions. If multiple parts of an application modify the same table or share entities, a change in one part can cause unintended side effects elsewhere.
 
-Một số nguyên tắc:
+Principles:
 
-- Xác định mô-đun hoặc dịch vụ sở hữu từng nhóm dữ liệu.
-- Chỉ chủ sở hữu chịu trách nhiệm cập nhật trạng thái của dữ liệu đó.
-- Cung cấp query API hoặc read model cho bên cần đọc.
-- Không truyền entity ORM qua ranh giới tích hợp.
-- Dùng DTO hoặc event schema có hợp đồng rõ.
-- Với báo cáo liên miền, thiết kế projection/read model thay vì để mọi phần tùy ý truy cập bảng nội bộ.
+- Identify the module or service owning each data group.
+- Only the owner updates the state of that data.
+- Provide query APIs or read models for consumers needing read access.
+- Do not pass ORM entities across integration boundaries.
+- Use DTOs or event schemas with explicit contracts.
+- For cross-domain reporting, design projections/read models rather than letting every part query internal tables freely.
 
-Một modular monolith có thể dùng chung database vật lý nhưng vẫn giữ quyền sở hữu bảng theo mô-đun. Trong microservices, mỗi service thường sở hữu dữ liệu và giao tiếp qua API/event thay vì truy vấn trực tiếp database của service khác.
+A modular monolith can share a physical database while enforcing table ownership by module. In microservices, each service typically owns its data and communicates via APIs/events instead of directly querying another service's database.
 
-## 9. Quyết định triển khai nằm ngoài MVC
+## 9. Deployment decisions lie outside MVC
 
-MVC không yêu cầu ứng dụng phải triển khai theo một topology cụ thể. Một hệ thống MVC có thể chạy:
+MVC does not require an application to deploy under a specific topology. An MVC system can run:
 
-- Trong một tiến trình monolith.
-- Trong một modular monolith với nhiều module nghiệp vụ.
-- Trong nhiều instance giống nhau phía sau load balancer.
-- Trong một microservice là một phần của hệ thống phân tán.
-- Với frontend tách riêng và backend MVC cung cấp API.
+- Inside a monolithic process.
+- Inside a modular monolith with multiple business modules.
+- Across multiple identical instances behind a load balancer.
+- Inside a microservice as part of a distributed system.
+- With a separate frontend and an MVC backend providing APIs.
 
-Việc chọn topology phụ thuộc vào quy mô, yêu cầu triển khai độc lập, cách chia đội ngũ, mức độ cô lập, khả năng vận hành và chi phí.
+Choosing a topology depends on scale, independent deployment needs, team structure, isolation levels, operational capability, and cost.
 
-| Kiểu triển khai | Đặc điểm | Trade-off chính |
+| Deployment style | Characteristics | Key trade-offs |
 |---|---|---|
-| Monolith | Một đơn vị build/deploy | Đơn giản vận hành ban đầu, nhưng các phần có thể coupling |
-| Modular monolith | Một đơn vị deploy, module boundary rõ | Giữ triển khai đơn giản và kiểm soát code tốt hơn; module boundary cần được thực thi |
-| Microservices | Nhiều đơn vị deploy độc lập | Scale/release độc lập; tăng độ phức tạp mạng, consistency và vận hành |
-| Frontend riêng + MVC API | UI và backend triển khai độc lập | Linh hoạt client; cần quản lý API, CORS, auth và versioning |
+| Monolith | Single build/deploy unit | Simple initial operations, but parts can become coupled |
+| Modular monolith | Single deploy unit, clear module boundaries | Keeps deployment simple with better code control; boundaries must be enforced |
+| Microservices | Multiple independent deploy units | Independent scaling/releases; increases network, consistency, and operational complexity |
+| Separate frontend + MVC API | UI and backend deploy independently | Client flexibility; requires managing APIs, CORS, auth, and versioning |
 
-Không nên tách microservice chỉ vì MVC Controller đã trở nên lớn. Trước tiên cần xác định vấn đề nằm ở trách nhiệm Controller, ranh giới nghiệp vụ hay nhu cầu triển khai độc lập.
+Do not split into microservices simply because an MVC Controller grew large. First identify whether the issue lies in Controller responsibilities, business boundaries, or genuine independent deployment needs.
 
-## 10. Mở rộng tải và trạng thái phiên
+## 10. Scaling load and session state
 
-Một ứng dụng MVC chạy nhiều instance phía sau load balancer cần xem xét trạng thái giữa các request.
+An MVC application running multiple instances behind a load balancer must account for state across requests.
 
-Nếu session chỉ được lưu trong bộ nhớ của một instance:
+If sessions are stored only in one instance's memory:
 
-- Request đầu có thể vào instance A và tạo session.
-- Request tiếp theo vào instance B không tìm thấy session.
-- Người dùng có thể bị đăng xuất hoặc mất trạng thái.
+- The first request may hit instance A and create a session.
+- The next request hitting instance B will not find the session.
+- Users can be logged out or lose state.
 
-Các lựa chọn:
+Options:
 
-- Dùng session store dùng chung như Redis.
-- Dùng sticky session khi phù hợp, nhưng hiểu giới hạn khi instance lỗi hoặc scale.
-- Thiết kế ứng dụng stateless và lưu trạng thái cần thiết ở database/cache.
-- Dùng token có thiết kế phù hợp cho API, kèm cơ chế thu hồi và thời hạn.
+- Use a shared session store such as Redis.
+- Use sticky sessions where appropriate, while understanding limitations when instances fail or scale.
+- Design the application to be stateless and store required state in databases/caches.
+- Use properly designed tokens for APIs, along with revocation and expiration mechanisms.
 
 ~~~mermaid
 flowchart LR
@@ -343,131 +343,131 @@ flowchart LR
     B --> DB
 ~~~
 
-MVC không tự làm ứng dụng stateless. Cần xác định dữ liệu nào nằm trong request, session, cache hoặc database và cách các instance chia sẻ dữ liệu đó.
+MVC does not automatically make an application stateless. You must decide what data belongs in requests, sessions, caches, or databases and how instances share it.
 
-## 11. Khả năng chịu lỗi khi gọi dependency
+## 11. Resilience when calling dependencies
 
-Khi MVC application gọi API bên ngoài, mạng có thể chậm, mất kết nối hoặc trả lỗi. Không nên để một request chờ vô hạn.
+When an MVC application calls external APIs, networks can be slow, disconnect, or return errors. Never let a request wait indefinitely.
 
-Các cơ chế thường cần:
+Commonly needed mechanisms:
 
-- **Timeout:** giới hạn thời gian chờ kết nối và phản hồi.
-- **Retry:** thử lại lỗi tạm thời theo chính sách có giới hạn.
-- **Circuit breaker:** tạm ngừng gọi dependency đang lỗi liên tục để tránh làm hệ thống quá tải.
-- **Bulkhead:** giới hạn tài nguyên dành cho từng nhóm dependency.
-- **Fallback:** cung cấp hành vi thay thế an toàn khi phù hợp.
-- **Rate limiting:** giới hạn tốc độ request để bảo vệ dịch vụ.
+- **Timeouts:** bound connection and response wait times.
+- **Retries:** retry transient errors under a bounded policy.
+- **Circuit breaker:** temporarily stop calling a failing dependency to avoid overloading systems.
+- **Bulkhead:** isolate resource pools per dependency group.
+- **Fallback:** provide a safe alternative behavior when appropriate.
+- **Rate limiting:** cap request rates to protect services.
 
-Retry phải được dùng cẩn thận. Nếu request tạo thanh toán đã đến nhà cung cấp nhưng response bị mất, gửi lại không có idempotency có thể tạo giao dịch trùng. Retry chỉ phù hợp với thao tác có thể lặp an toàn hoặc có cơ chế idempotency.
+Retries must be used carefully. If a payment creation request reached the provider but the response was lost, retrying without idempotency can create duplicate transactions. Retries are only safe for idempotent operations or operations with idempotency mechanisms.
 
-Fallback cũng không nên bịa ra kết quả thành công. Nếu không thể xác nhận thanh toán, giao diện nên hiển thị trạng thái chưa xác định và hướng dẫn kiểm tra lại, thay vì thông báo thất bại chắc chắn.
+Fallbacks should not fabricate success outcomes either. If a payment cannot be confirmed, the UI should show an indeterminate status and guide the user to check again rather than claiming definite failure.
 
-Ví dụ cấu hình timeout cho HTTP client cần được đặt ở adapter tích hợp. Giá trị cụ thể phụ thuộc SLA, mạng, dependency và trải nghiệm người dùng; không có một con số phù hợp cho mọi API.
+HTTP client timeouts must be configured in the integration adapter. Exact values depend on SLAs, networks, dependencies, and UX; no single number fits every API.
 
-## 12. Bảo mật và ranh giới tin cậy
+## 12. Security and trust boundaries
 
-MVC framework có thể hỗ trợ authentication, authorization, CSRF và binding an toàn, nhưng không tự xác định chính sách bảo mật đầy đủ của hệ thống.
+MVC frameworks can assist with authentication, authorization, CSRF, and safe binding, yet they do not automatically define the full security policy of the system.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Request đến từ browser, mobile app, đối tác hay service nội bộ?
-- Identity được xác minh ở gateway hay ứng dụng?
-- Quyền được kiểm tra ở endpoint và trên từng đối tượng ra sao?
-- Secret của dịch vụ ngoài được lưu và xoay vòng ở đâu?
-- Dữ liệu nào được phép đi qua ranh giới tổ chức?
-- Callback/webhook được xác minh chữ ký và chống replay thế nào?
-- CORS cho phép origin nào và header nào?
-- Log/trace có loại bỏ token và dữ liệu cá nhân không?
+- Do requests arrive from browsers, mobile apps, partners, or internal services?
+- Is identity verified at a gateway or inside the application?
+- How are permissions checked at endpoints and on individual objects?
+- Where are external service secrets stored and rotated?
+- What data is allowed to cross organizational boundaries?
+- How are callbacks/webhooks verified for signatures and replay protection?
+- Which origins and headers does CORS permit?
+- Do logs/traces scrub tokens and personal data?
 
-Một request được xác thực ở Controller vẫn cần kiểm tra quyền trên tài nguyên cụ thể trong application/domain layer. Không tin user ID, tenant ID hoặc role do client tự gửi. Không truyền credential của người dùng sang dịch vụ ngoài nếu hợp đồng không yêu cầu.
+A request authenticated at the Controller still requires resource-level authorization checks in the application/domain layer. Do not trust user IDs, tenant IDs, or roles sent by the client. Do not forward user credentials to external services unless required by the contract.
 
-Với webhook, cần xác minh chữ ký hoặc cơ chế xác thực do nhà cung cấp quy định, kiểm tra timestamp/nonce nếu có và xử lý sự kiện lặp một cách idempotent. Chỉ dựa vào URL khó đoán không phải cơ chế xác thực đầy đủ.
+For webhooks, verify signatures or provider-specified authentication mechanisms, check timestamps/nonces if applicable, and handle duplicate events idempotently. Relying solely on hard-to-guess URLs is not sufficient authentication.
 
-## 13. Quan sát hệ thống xuyên qua ranh giới tích hợp
+## 13. Observability across integration boundaries
 
-Log trong Controller có thể cho biết request đã vào ứng dụng, nhưng không đủ để giải thích thời gian chờ ở payment provider hoặc worker. Cần phối hợp:
+Logs inside a Controller can show that a request entered the application, but they are not enough to explain delays at a payment provider or worker. Combine:
 
-- **Logs:** sự kiện có ngữ cảnh và mã tương quan.
-- **Metrics:** tỷ lệ lỗi, latency, throughput, queue depth và số lần retry.
-- **Distributed traces:** đường đi của request qua các service và dependency.
+- **Logs:** contextualized events with correlation IDs.
+- **Metrics:** error rates, latency, throughput, queue depth, and retry counts.
+- **Distributed traces:** request paths across services and dependencies.
 
-Một request nên có trace context được truyền qua HTTP client và message broker nếu các thành phần hỗ trợ. Correlation ID nghiệp vụ có thể liên kết các trace riêng của một quy trình dài.
+Requests should propagate trace context across HTTP clients and message brokers when supported. Business correlation IDs can link separate traces of a long-running workflow.
 
-Không dùng trace ID hoặc user ID làm label metric có cardinality cao. Không đưa token, password, session ID hoặc PII không cần thiết vào log, span attribute hay baggage.
+Do not use trace IDs or user IDs as high-cardinality metric labels. Do not place tokens, passwords, session IDs, or unnecessary PII into logs, span attributes, or baggage.
 
-MVC có thể tạo request log ở ranh giới web, nhưng instrumentation cho database, HTTP client, queue và worker cần được cấu hình riêng. Observability là một năng lực xuyên suốt, không phải chức năng chỉ thuộc Controller.
+MVC can emit request logs at the web boundary, while instrumentation for databases, HTTP clients, queues, and workers must be configured separately. Observability is a cross-cutting capability, not solely a Controller feature.
 
-## 14. Cấu hình và secret theo môi trường
+## 14. Environment-specific configuration and secrets
 
-URL của payment provider, database credentials, API key, timeout và feature flag không nên được hard-code trong Controller hoặc domain model.
+Payment provider URLs, database credentials, API keys, timeouts, and feature flags should not be hard-coded in Controllers or domain models.
 
-Hãy tách:
+Separate:
 
-- Cấu hình ứng dụng không bí mật như timeout, base URL và feature setting.
-- Secret như API key, private key, password và certificate.
-- Cấu hình theo môi trường phát triển, kiểm thử, staging và production.
+- Non-secret application configuration such as timeouts, base URLs, and feature settings.
+- Secrets such as API keys, private keys, passwords, and certificates.
+- Configurations per development, testing, staging, and production environments.
 
-Một số nguyên tắc:
+Principles:
 
-- Dùng environment/configuration provider hoặc secret manager phù hợp.
-- Không commit secret vào source control.
-- Có quy trình rotate và revoke credential.
-- Không ghi secret vào log hoặc error response.
-- Kiểm tra cấu hình bắt buộc khi ứng dụng khởi động.
-- Tránh để giá trị mặc định yếu được dùng trong production.
+- Use appropriate environment/configuration providers or secret managers.
+- Never commit secrets to source control.
+- Have processes to rotate and revoke credentials.
+- Never write secrets to logs or error responses.
+- Validate required configuration at application startup.
+- Avoid letting weak default values be used in production.
 
-Controller không nên biết cách lấy secret. Adapter tích hợp nhận dependency đã được cấu hình từ composition root hoặc framework.
+Controllers should not know how secrets are fetched. Integration adapters receive configured dependencies from the composition root or framework.
 
-## 15. Triển khai và thay đổi schema an toàn
+## 15. Safe deployments and schema changes
 
-MVC không quyết định quy trình release. Khi ứng dụng có nhiều instance hoặc nhiều service, deploy có thể diễn ra trong lúc request vẫn đang được xử lý.
+MVC does not govern release procedures. When an application has multiple instances or multiple services, deployments can occur while requests are actively in flight.
 
-Database migration cần tương thích với phiên bản ứng dụng cũ và mới trong khoảng thời gian chuyển tiếp. Một chiến lược thường dùng là expand-and-contract:
+Database migrations must stay compatible with both old and new application versions during rollout windows. A common strategy is expand-and-contract:
 
-1. Thêm cột hoặc cấu trúc mới mà code cũ vẫn hoạt động.
-2. Deploy code có thể đọc/ghi cấu trúc mới và cũ theo giai đoạn.
-3. Backfill dữ liệu nếu cần.
-4. Chuyển toàn bộ luồng sang cấu trúc mới.
-5. Chỉ xóa cấu trúc cũ khi mọi instance/consumer đã ngừng sử dụng.
+1. Add new columns or structures while old code continues working.
+2. Deploy code capable of reading/writing new and old structures in phases.
+3. Backfill data if needed.
+4. Switch all flows to the new structure.
+5. Remove old structures only after all instances/consumers have stopped using them.
 
-Với API/event contract, cũng cần thay đổi theo hướng tương thích trước khi xóa trường hoặc đổi ý nghĩa. Không nên deploy đồng thời nhiều thành phần với giả định tất cả cập nhật cùng một thời điểm.
+Similarly, API/event contracts must evolve compatibly before deleting fields or changing meanings. Do not deploy multiple components simultaneously assuming everything updates at the exact same instant.
 
-## 16. Backend-for-Frontend và MVC
+## 16. Backend-for-Frontend and MVC
 
-Khi giao diện web, mobile và đối tác có nhu cầu khác nhau, một backend MVC có thể cung cấp API chung hoặc dùng Backend-for-Frontend (BFF) để phục vụ từng loại client.
+When web, mobile, and partner interfaces have differing requirements, an MVC backend can expose a common API or use a Backend-for-Frontend (BFF) tailored to each client type.
 
-BFF là lớp backend tối ưu response và điều phối dữ liệu cho một loại giao diện. Nó có thể dùng MVC Controller để tiếp nhận HTTP, nhưng BFF không phải một phần bắt buộc của MVC.
+A BFF is a backend layer that optimizes responses and coordinates data for one interface type. It can use MVC Controllers to receive HTTP, though a BFF is not a mandatory part of MVC.
 
-Có thể cần BFF khi:
+A BFF may be warranted when:
 
-- Web và mobile cần payload khác nhau.
-- Giao diện cần tổng hợp dữ liệu từ nhiều service.
-- Muốn giữ token/service credential ở server.
-- Cần giảm số lần gọi từ client.
-- Có chính sách caching hoặc rate limiting riêng cho từng client.
+- Web and mobile need different payloads.
+- The UI needs to aggregate data from multiple services.
+- You want to keep tokens/service credentials on the server.
+- You need to reduce round-trips from clients.
+- Different clients require separate caching or rate-limiting policies.
 
-Không nên tạo BFF nếu nó chỉ chuyển tiếp request mà không có nhu cầu composition, bảo mật hoặc tối ưu client rõ ràng. Một tầng trung gian không cần thiết làm tăng latency và số thành phần cần vận hành.
+Do not create a BFF if it merely proxies requests without clear composition, security, or client-optimization benefits. An unnecessary middle tier increases latency and operational components.
 
-## 17. Chọn cơ chế bổ sung theo vấn đề thực tế
+## 17. Choosing complementary mechanisms for real problems
 
-| Vấn đề | Cơ chế nên xem xét | Vai trò của MVC |
+| Problem | Mechanism to consider | Role of MVC |
 |---|---|---|
-| Controller chứa logic nghiệp vụ | Application service/domain model | Tiếp nhận và điều phối request |
-| Gọi API ngoài khó thay thế | Port và adapter tích hợp | Gọi use case |
-| API thay đổi gây lỗi client | Versioning và contract tests | Expose hợp đồng HTTP |
-| Quy trình nhiều hệ thống không đồng bộ | Saga, outbox, idempotency | Khởi tạo use case và trả trạng thái |
-| Request chậm do dependency | Timeout, circuit breaker, async | Trả phản hồi phù hợp |
-| Nhiều instance mất session | Shared session store hoặc stateless design | Xử lý request theo trạng thái được cung cấp |
-| Module truy cập dữ liệu của nhau | Data ownership và module API | Dùng application contract |
-| Khó điều tra lỗi xuyên service | Correlation ID, logs, metrics, traces | Gắn ngữ cảnh tại HTTP boundary |
-| Release gây lỗi schema/API | Expand-and-contract, compatibility policy | Duy trì route/response tương thích |
-| Nhiều client cần payload khác nhau | BFF hoặc API composition | Làm adapter HTTP cho client |
+| Controller contains business logic | Application service / domain model | Receives and coordinates requests |
+| External API calls are hard to swap | Integration ports and adapters | Invokes use cases |
+| API changes break clients | Versioning and contract tests | Exposes HTTP contracts |
+| Async multi-system workflows | Saga, outbox, idempotency | Starts use cases and returns status |
+| Slow requests due to dependencies | Timeouts, circuit breakers, async | Returns appropriate responses |
+| Multi-instance session loss | Shared session store or stateless design | Processes requests per provided state |
+| Modules access each other's data | Data ownership and module APIs | Uses application contracts |
+| Hard to debug cross-service errors | Correlation IDs, logs, metrics, traces | Attaches context at the HTTP boundary |
+| Releases break schemas/APIs | Expand-and-contract, compatibility policies | Maintains compatible routes/responses |
+| Different clients need different payloads | BFF or API composition | Acts as client HTTP adapter |
 
-Không nên áp dụng tất cả pattern chỉ vì chúng tồn tại. Chọn cơ chế dựa trên failure mode, yêu cầu nghiệp vụ và chi phí vận hành cụ thể.
+Do not apply every pattern just because it exists. Choose mechanisms based on concrete failure modes, business requirements, and operational costs.
 
-## 18. Ví dụ kết hợp MVC với kiến trúc tích hợp
+## 18. Example combining MVC with integration architecture
 
-Một ứng dụng đặt hàng có thể được tổ chức như sau:
+An ordering application can be organized as follows:
 
 ~~~mermaid
 flowchart TB
@@ -494,94 +494,94 @@ flowchart TB
     PAYAPI -. telemetry .-> OBS
 ~~~
 
-Trong thiết kế này:
+In this design:
 
-- MVC web adapter xử lý HTTP, binding, validation và response.
-- Application use case điều phối quy trình đặt hàng.
-- Domain bảo vệ trạng thái và quy tắc của đơn.
-- Các port mô tả nhu cầu tích hợp của ứng dụng.
-- Adapter chuyển hợp đồng nội bộ thành giao thức của dịch vụ ngoài.
-- Repository lưu trạng thái thuộc quyền sở hữu của Ordering.
-- Outbox/message broker hỗ trợ công việc cần xử lý bất đồng bộ.
-- Observability kết nối log, metric và trace xuyên các ranh giới.
+- The MVC web adapter handles HTTP, binding, validation, and responses.
+- The Application use case orchestrates the ordering workflow.
+- The Domain protects order state and rules.
+- Ports describe the application's integration needs.
+- Adapters translate internal contracts into external service protocols.
+- The Repository persists state owned by Ordering.
+- Outbox/message broker supports asynchronous work.
+- Observability links logs, metrics, and traces across boundaries.
 
-Sơ đồ là một ví dụ kiến trúc, không phải cấu hình bắt buộc. Một ứng dụng nhỏ có thể chưa cần gateway, broker hoặc nhiều service riêng. Chỉ thêm thành phần khi nhu cầu thực tế biện minh cho chi phí của nó.
+The diagram is an architectural example, not a mandatory setup. A small application may not yet need a gateway, broker, or separate services. Add components only when actual requirements justify their cost.
 
-## 19. Quy trình đưa ra quyết định ngoài phạm vi MVC
+## 19. Workflow for making decisions outside MVC's scope
 
-Khi một yêu cầu mới xuất hiện, có thể đi theo trình tự:
+When a new requirement arrives, follow this sequence:
 
-1. **Xác định hành vi web:** người dùng gửi request nào và cần response gì?
-2. **Xác định use case:** quy tắc nghiệp vụ nào phải được bảo vệ?
-3. **Xác định dependency:** dữ liệu hoặc hành động nào thuộc hệ thống khác?
-4. **Chọn kiểu giao tiếp:** cần kết quả ngay hay có thể xử lý bất đồng bộ?
-5. **Xác định consistency:** có transaction cục bộ hay quy trình nhiều bước cần bù trừ?
-6. **Xác định quyền sở hữu dữ liệu:** ai được ghi và ai chỉ được đọc?
-7. **Xác định failure mode:** timeout, retry, duplicate, partial failure và fallback.
-8. **Xác định trust boundary:** identity, secret, dữ liệu và quyền gọi được kiểm tra ở đâu?
-9. **Xác định topology:** một đơn vị triển khai hay cần scale/release độc lập?
-10. **Xác định vận hành:** metrics, logs, traces, alert và quy trình khôi phục.
-11. **Kiểm thử hợp đồng và luồng:** xác minh cả thành công, lỗi và kết quả không xác định.
+1. **Define web behavior:** which request does the user send and what response is expected?
+2. **Define the use case:** which business rules must be protected?
+3. **Identify dependencies:** which data or actions belong to other systems?
+4. **Choose communication style:** is an immediate result needed or can it be processed asynchronously?
+5. **Define consistency:** is there a local transaction or a multi-step workflow needing compensation?
+6. **Define data ownership:** who writes and who only reads?
+7. **Identify failure modes:** timeouts, retries, duplicates, partial failures, and fallbacks.
+8. **Define trust boundaries:** where are identity, secrets, data, and call permissions verified?
+9. **Choose topology:** single deployment unit or independent scaling/release?
+10. **Define operations:** metrics, logs, traces, alerts, and recovery procedures.
+11. **Test contracts and flows:** verify success, error, and indeterminate outcomes.
 
-Quy trình này giữ MVC ở đúng vị trí: nó tổ chức giao tiếp HTTP, còn các quyết định về tích hợp và triển khai được đưa ra theo yêu cầu hệ thống.
+This workflow keeps MVC in its proper place: it organizes HTTP communication, while integration and deployment decisions are made based on system requirements.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common design mistakes
 
-### Xem MVC như kiến trúc đầy đủ
+### Treating MVC as a complete architecture
 
-Có Controller, Model và View không có nghĩa hệ thống đã có ranh giới dữ liệu, transaction, tích hợp và vận hành phù hợp. Cần xác định những phần MVC không bao phủ.
+Having Controllers, Models, and Views does not mean the system has proper data boundaries, transactions, integrations, or operations. Identify what MVC does not cover.
 
-### Để Controller gọi trực tiếp mọi dịch vụ ngoài
+### Letting Controllers call every external service directly
 
-Controller trở nên phụ thuộc vào URL, authentication, retry và response format của từng nhà cung cấp. Hãy đặt adapter tích hợp ở tầng phù hợp.
+Controllers become coupled to URLs, authentication, retries, and response formats of each provider. Place integration adapters at the appropriate layer.
 
-### Dùng View DTO làm hợp đồng API cho mọi nơi
+### Using View DTOs as universal API contracts
 
-View Model phục vụ màn hình; API contract phục vụ consumer. Hai loại có thể giống nhau trong trường hợp đơn giản nhưng không nên mặc định đồng nhất.
+View Models serve screens; API contracts serve consumers. The two may look alike in simple cases, yet should not be assumed identical by default.
 
-### Giữ transaction mở trong khi gọi dịch vụ ngoài
+### Holding transactions open while calling external services
 
-Lời gọi mạng chậm có thể giữ connection và lock lâu. Cần cân nhắc transaction boundary, outbox hoặc Saga.
+Slow network calls can hold database connections and locks for too long. Consider transaction boundaries, outbox, or Sagas.
 
-### Retry mọi lỗi
+### Retrying every error
 
-Retry thao tác không idempotent có thể tạo dữ liệu hoặc giao dịch trùng. Phân loại lỗi và đặt giới hạn retry rõ.
+Retrying non-idempotent operations can create duplicate data or transactions. Classify errors and set explicit retry limits.
 
-### Dùng message broker khi chưa cần bất đồng bộ
+### Using a message broker when async is unnecessary
 
-Broker thêm vận hành, retry, ordering và xử lý duplicate. Nếu use case cần kết quả ngay và lời gọi đơn giản, giao tiếp đồng bộ có thể phù hợp hơn.
+Brokers add operational, retry, ordering, and deduplication overhead. If a use case needs an immediate result and calls are simple, synchronous communication may fit better.
 
-### Cho rằng scale ngang chỉ cần tăng instance
+### Assuming horizontal scaling only requires adding instances
 
-Session cục bộ, cache cục bộ, file tạm và tác vụ nền trong bộ nhớ có thể làm nhiều instance hoạt động không nhất quán. Cần thiết kế trạng thái và tài nguyên dùng chung.
+Local sessions, local caches, temporary files, and in-memory background jobs can cause instances to behave inconsistently. Design shared state and resources properly.
 
-### Dùng trace ID làm mã xác thực
+### Using trace IDs as authentication tokens
 
-Trace context phục vụ quan sát, không cấp quyền. Authentication và authorization vẫn phải được kiểm tra độc lập.
+Trace context is for observability, not granting access. Authentication and authorization must still be checked independently.
 
-### Tách microservice chỉ vì ứng dụng lớn
+### Splitting microservices just because the app is large
 
-Số lượng lớp hoặc Controller không phải tiêu chí duy nhất. Cần có lý do về ownership, scale, release, bảo mật hoặc vận hành trước khi tách.
+Class or Controller count is not the sole criterion. Establish reasons around ownership, scaling, releases, security, or operations before splitting.
 
-## 21. Checklist review giới hạn MVC và quyết định kiến trúc
+## 21. Checklist for reviewing MVC limits and architectural decisions
 
-- [ ] MVC chỉ chịu trách nhiệm tiếp nhận request, điều phối và trình bày.
-- [ ] Quy tắc nghiệp vụ nằm ở domain/application layer phù hợp.
-- [ ] Controller không chứa chi tiết giao tiếp với từng nhà cung cấp.
-- [ ] Hợp đồng tích hợp tách khỏi form DTO, View Model và entity ORM.
-- [ ] API/event có versioning và quy tắc tương thích rõ.
-- [ ] Giao tiếp đồng bộ/bất đồng bộ được chọn theo nhu cầu use case.
-- [ ] Transaction và consistency nhiều hệ thống có thiết kế rõ.
-- [ ] Retry có giới hạn và chỉ áp dụng an toàn với idempotency phù hợp.
-- [ ] Dữ liệu có chủ sở hữu; mô-đun khác đi qua hợp đồng công khai.
-- [ ] Deployment topology dựa trên yêu cầu vận hành cụ thể.
-- [ ] Session và trạng thái được thiết kế cho số instance dự kiến.
-- [ ] Timeout, circuit breaker, bulkhead và fallback được cân nhắc theo dependency.
-- [ ] Authentication, authorization và secret có ranh giới tin cậy rõ.
-- [ ] Logs, metrics và traces có thể liên kết xuyên dịch vụ.
-- [ ] Schema migration và API release tương thích với các phiên bản đang chạy.
-- [ ] Có test cho contract, failure mode, duplicate và partial failure.
+- [ ] MVC handles only request intake, coordination, and presentation.
+- [ ] Business rules live in the appropriate domain/application layer.
+- [ ] Controllers do not contain provider-specific communication details.
+- [ ] Integration contracts are separated from form DTOs, View Models, and ORM entities.
+- [ ] APIs/events have clear versioning and compatibility rules.
+- [ ] Synchronous/asynchronous communication is chosen per use case needs.
+- [ ] Multi-system transactions and consistency have explicit designs.
+- [ ] Retries are bounded and applied safely with appropriate idempotency.
+- [ ] Data has owners; other modules go through public contracts.
+- [ ] Deployment topology is based on concrete operational requirements.
+- [ ] Sessions and state are designed for the expected instance count.
+- [ ] Timeouts, circuit breakers, bulkheads, and fallbacks are considered per dependency.
+- [ ] Authentication, authorization, and secrets have clear trust boundaries.
+- [ ] Logs, metrics, and traces correlate across services.
+- [ ] Schema migrations and API releases stay compatible with running versions.
+- [ ] Tests cover contracts, failure modes, duplicates, and partial failures.
 
-## Kết luận
+## Conclusion
 
-MVC tổ chức luồng tương tác web giữa request, nghiệp vụ và trình bày, nhưng không quyết định kiến trúc tích hợp hoặc triển khai của toàn hệ thống. Những vấn đề như hợp đồng API, giao tiếp đồng bộ/bất đồng bộ, consistency nhiều database, quyền sở hữu dữ liệu, scaling, resilience, security boundary và observability cần được giải quyết bằng các quyết định kiến trúc bổ sung. Hãy giữ Controller tập trung vào HTTP và use case, đặt tích hợp trong adapter có hợp đồng rõ, thiết kế transaction và failure mode theo nghiệp vụ, rồi chọn topology theo nhu cầu vận hành thực tế. Khi hiểu giới hạn của MVC, nhóm có thể dùng pattern đúng phạm vi và tránh kỳ vọng nó tự giải quyết những vấn đề nằm ngoài tầng trình bày.
+MVC organizes web interaction flows across requests, business logic, and presentation, but it does not decide the integration or deployment architecture of an entire system. Concerns such as API contracts, synchronous/asynchronous communication, multi-database consistency, data ownership, scaling, resilience, security boundaries, and observability must be addressed through complementary architectural decisions. Keep Controllers focused on HTTP and use cases, place integrations in adapters with clear contracts, design transactions and failure modes around business requirements, and pick topologies matching actual operational needs. Understanding MVC's limits lets teams apply the pattern within its proper scope and avoid expecting it to solve problems outside the presentation layer.

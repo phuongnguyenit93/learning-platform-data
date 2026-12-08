@@ -1,95 +1,95 @@
-# Đối chiếu lời giải tối ưu với vét cạn trên dữ liệu nhỏ
+# Checking Optimal Solutions Against Brute Force on Small Data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong nhóm **Cài đặt và kiểm thử**, việc một thuật toán có độ phức tạp tốt như O(n), O(n log n) hay O(log n) **không tự chứng minh chương trình trả lời đúng**. Một cài đặt tối ưu có thể mắc lỗi lệch chỉ số, bỏ sót trường hợp biên, xử lý dấu bằng sai, dùng quy tắc tham lam không hợp lệ hoặc hỏng khi dữ liệu có phần tử trùng.
+In **Implementation and Testing**, having a good asymptotic complexity like O(n), O(n log n), or O(log n) **does not prove a program returns the right answer**. An optimized implementation can still suffer from off-by-one bugs, missed edge cases, wrong equality signs, invalid greedy rules, or broken handling of duplicates.
 
-Một cách kiểm thử rất hiệu quả là **đối chiếu lời giải tối ưu với lời giải vét cạn đúng nhưng chậm trên dữ liệu nhỏ**. Ý tưởng:
+A highly effective verification technique is **checking an optimized solution against a slow but provably right brute-force solution on small inputs**. Workflow:
 
-1. Viết một lời giải đơn giản, ưu tiên **dễ chứng minh đúng** hơn tốc độ.
-2. Viết lời giải tối ưu độc lập về cách tiếp cận.
-3. Sinh nhiều input đủ nhỏ để lời giải vét cạn chạy được.
-4. Chạy cả hai, **so sánh theo cùng đặc tả**.
-5. Nếu khác nhau, lưu seed, input và kết quả; thu nhỏ phản ví dụ.
-6. Phân tích nguyên nhân, sửa lỗi, rồi thêm ca đó vào bộ regression.
+1. Write a simple solution prioritizing **easy correctness proofs** over speed.
+2. Write the optimized solution using an independent approach.
+3. Generate many inputs small enough for the brute-force solution to run.
+4. Run both and **compare against the exact same specification**.
+5. On mismatch, save the seed, input, and outputs; shrink the counterexample.
+6. Diagnose the cause, fix the bug, and add that case to regression tests.
 
-Phương pháp còn gọi là **differential testing** khi đối chiếu các triển khai độc lập; nếu một triển khai là bộ kiểm tra chân lý cho input nhỏ thì ta thường gọi nó là **oracle vét cạn** (*brute-force oracle*).
+This method is also called **differential testing** when comparing independent implementations; when one implementation serves as the ground-truth checker on small inputs, it is commonly called a **brute-force oracle**.
 
-Kết thúc bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-- Xác định rõ bài toán, miền dữ liệu và điều kiện kết quả hợp lệ.
-- Xây dựng oracle độc lập bằng liệt kê tất cả phương án nhỏ.
-- Phân biệt **tối ưu giá trị**, **tối ưu lời giải** và **quy tắc phá hòa**.
-- Tạo bộ test liệt kê đầy đủ và bộ test giả ngẫu nhiên tái lập bằng seed.
-- Phát hiện lỗi bằng đối chiếu Kadane O(n) với tìm đoạn con lớn nhất O(n²).
-- Kiểm chứng greedy chọn số khoảng không giao nhau nhiều nhất bằng xét mọi tập con O(2^n n²).
-- Hiểu vì sao một vài nghìn ca random đúng chưa đủ chứng minh thuật toán.
-- Thu nhỏ phản ví dụ, dùng invariant, metamorphic testing, kiểm thử biên và regression.
-- Thiết kế chương trình **Java 17+ độc lập**, với lệnh biên dịch/chạy, stdout và lỗi được giải thích.
-
----
-
-## 1. Vì sao cần oracle khi đã có thuật toán tối ưu?
-
-Giả sử bạn giải bài:
-
-> Cho một mảng số nguyên không rỗng. Tìm tổng lớn nhất của một đoạn con liên tiếp không rỗng.
-
-Thuật toán **Kadane** có thể làm O(n) thời gian. Nhưng chương trình chạy nhanh không có nghĩa nó đúng.
-
-Các lỗi thường gặp:
-
-- Khởi tạo kết quả bằng 0 khiến trường hợp **toàn số âm** sai.
-- Cho phép đoạn rỗng dù đề chỉ cho đoạn không rỗng.
-- So sánh `>` thay vì `>=` làm thay đổi quy tắc chọn khi nhiều lời giải cùng tổng.
-- Dùng `int` cho tổng có thể vượt phạm vi int.
-- Cập nhật chỉ số bắt đầu đoạn sau khi đã tính ứng viên, gây lệch 1.
-- Tối ưu đúng giá trị tổng nhưng sai chỉ số đoạn mà đề yêu cầu.
-
-Đối với n nhỏ, ta có thể **duyệt mọi đoạn [l,r]** rồi lấy tổng lớn nhất. Dù chậm hơn, cách này dễ lập luận:
-
-> Mọi đoạn con liên tiếp không rỗng được xác định duy nhất bằng cặp l,r với 0≤l≤r<n. Nếu liệt kê tất cả cặp và chọn tốt nhất, không thể bỏ sót nghiệm.
-
-Đó chính là một oracle.
-
-### 1.1. "Chậm nhưng đúng" không có nghĩa "mã nào chậm cũng đúng"
-
-Một oracle đáng tin phải có:
-
-1. Đặc tả đầu vào và đầu ra rõ ràng.
-2. Không bỏ sót phương án hợp lệ.
-3. Không chấp nhận phương án không hợp lệ.
-4. Tính điểm của từng phương án chính xác.
-5. Quy tắc so sánh kết quả đúng với đặc tả.
-6. Ít tối ưu vi mô hoặc thủ thuật dễ sai.
-7. Không sao chép cùng lỗi từ lời giải tối ưu.
-
-Nhiều lỗi kiểm thử bắt nguồn từ việc **oracle cũng sai** hoặc hai triển khai dùng chung một hàm xử lý chỉ số có lỗi.
-
-### 1.2. Tính đúng và hiệu năng là hai câu hỏi riêng
-
-Với input n=8, vét cạn có thể chạy tức thời; với n=100000, nó có thể không phù hợp. Không nên cố vét cạn input lớn trong production.
-
-- **Oracle** được dùng trên dữ liệu nhỏ, ưu tiên minh bạch và độc lập.
-- **Thuật toán tối ưu** được dùng trên dữ liệu lớn, ưu tiên hiệu quả mà vẫn phải đúng.
-- **Benchmark** được dùng để đánh giá thời gian/bộ nhớ, không dùng để thay thế kiểm thử tính đúng.
+- Clearly define the problem, input domain, and valid output criteria.
+- Build an independent oracle by enumerating all small candidate solutions.
+- Distinguish **optimal value**, **optimal witness**, and **tie-breaking rules**.
+- Build both exhaustive small-input suites and seed-reproducible pseudo-random suites.
+- Catch bugs by checking O(n) Kadane against O(n²) maximum subarray search.
+- Verify greedy maximum non-overlapping interval selection against subset enumeration in O(2^n n²).
+- Understand why thousands of passing random cases do not prove universal correctness.
+- Shrink counterexamples and apply invariants, metamorphic testing, boundary checks, and regressions.
+- Structure a **standalone Java 17+ program** with compile/run commands, stdout, and explained edge cases.
 
 ---
 
-## 2. Thiết kế phép đối chiếu trước khi viết code
+## 1. Why Do We Need an Oracle When We Already Have an Optimal Algorithm?
 
-Một quy trình có thể mô tả bằng:
+Suppose you are solving:
+
+> Given a nonempty integer array, find the maximum sum of a nonempty contiguous subarray.
+
+**Kadane's algorithm** solves this in O(n) time. Yet running fast does not guarantee running right.
+
+Common bugs:
+
+- Initializing result to 0, breaking **all-negative** inputs.
+- Allowing empty subarrays when the problem requires nonempty ones.
+- Comparing `>` instead of `>=`, altering tie-breaking when multiple solutions share the best sum.
+- Using `int` for sums that can overflow `int`.
+- Updating the start index after computing the candidate, shifting bounds by 1.
+- Optimizing the sum accurately while outputting the wrong subarray indices.
+
+For small n, we can **enumerate every subarray [l,r]** and pick the maximum. Though slower, its logic is transparent:
+
+> Every nonempty contiguous subarray corresponds uniquely to a pair l,r with 0≤l≤r<n. Enumerating all pairs and keeping the best cannot miss the optimum.
+
+That is an oracle.
+
+### 1.1. "Slow but Right" Does Not Mean "Any Slow Code Is Right"
+
+A trustworthy oracle must have:
+
+1. Clear input and output specifications.
+2. No missed valid candidates.
+3. No accepted invalid candidates.
+4. Exact scoring of every candidate.
+5. Comparison rules matching the specification.
+6. Minimal micro-optimizations or error-prone tricks.
+7. No copied bugs from the optimized solution.
+
+Many testing failures stem from **bugs inside the oracle itself** or both implementations sharing a buggy index helper.
+
+### 1.2. Correctness and Performance Are Separate Questions
+
+At n=8, brute force runs instantaneously; at n=100,000, it is impractical. Never run exponential or quadratic oracles on huge production inputs.
+
+- **The oracle** serves small inputs, prioritizing transparency and independence.
+- **The optimized algorithm** serves large inputs, prioritizing efficiency while staying correct.
+- **Benchmarks** measure time and memory separately rather than substituting for correctness testing.
+
+---
+
+## 2. Designing the Comparison Before Writing Code
+
+The workflow looks like:
 
 ```text
                +----------------------+
-               | Input nhỏ được sinh  |
+               | Generated small input|
                +-----------+----------+
                            |
                 +----------+----------+
                 |                     |
                 v                     v
        +----------------+   +--------------------+
-       | Oracle vét cạn |   | Lời giải tối ưu    |
+       | Brute oracle   |   | Optimized solution |
        +-------+--------+   +----------+---------+
                |                       |
                v                       v
@@ -99,64 +99,64 @@ Một quy trình có thể mô tả bằng:
                |                       |
                +-----------+-----------+
                            |
-                    So sánh đúng
-                   đặc tả/tie-break
+                    Compare per
+                   spec / tie-break
                            |
                 +----------+-----------+
                 |                      |
-             Khớp                   Khác
+              Match                 Mismatch
                 |                      |
-            Ca PASS          In seed, input, outputs
+            Case PASS        Print seed, input, outputs
                                        |
-                                Thu nhỏ phản ví dụ
+                                Shrink counterexample
                                        |
-                                 Sửa và regression
+                                 Fix & regression
 ```
 
-### 2.1. Đầu vào
+### 2.1. Inputs
 
-Hãy xác định:
+Specify upfront:
 
-- n có thể bằng 0 không?
-- Chỉ số 0-based hay 1-based?
-- Khoảng [l,r] đóng hai đầu hay [l,r) nửa mở?
-- Phần tử có thể âm, 0, trùng nhau không?
-- Có ràng buộc không tràn số không?
-- Có yêu cầu tìm **giá trị tối ưu** hay **cấu hình phương án**?
-- Khi có nhiều nghiệm tối ưu, phải chọn nghiệm nào?
+- Can n equal 0?
+- 0-based or 1-based indexing?
+- Closed [l,r] or half-open [l,r) intervals?
+- Can elements be negative, 0, or duplicated?
+- Are there overflow constraints?
+- Does the problem ask for **the optimal value** or **an optimal configuration**?
+- When multiple optima exist, which must be chosen?
 
-Nếu hai thuật toán nhận **hai đặc tả khác nhau**, kết quả khác không nhất thiết là bug.
+If two algorithms target **two different specifications**, differing outputs are not necessarily a bug.
 
-### 2.2. Đầu ra
+### 2.2. Outputs
 
-Có ba mức đối chiếu:
+Three comparison levels:
 
-| Mức | Ví dụ | Điều cần so sánh |
+| Level | Example | What to Compare |
 | --- | --- | --- |
-| Boolean | Có tồn tại tập con thỏa điều kiện? | true/false |
-| Giá trị tối ưu | Tổng lớn nhất / số khoảng tối đa | Giá trị số |
-| Một nghiệm cụ thể | Vị trí đoạn, danh sách khoảng | Giá trị + tính hợp lệ + quy tắc phá hòa |
+| Boolean | Does a qualifying subset exist? | true/false |
+| Optimal value | Maximum sum / maximum interval count | Numeric value |
+| Specific witness | Subarray bounds, list of intervals | Value + feasibility + tie-break rule |
 
-Hai cách chọn tập khoảng có thể khác danh sách nhưng **cùng số lượng tối ưu**. Nếu đề không yêu cầu thứ tự tie-break, so trực tiếp danh sách là sai cách kiểm thử.
+Two interval selections may pick different items yet achieve the **exact same optimal count**. Unless the problem specifies a deterministic tie-break rule, comparing raw lists directly is a broken test.
 
-Ngược lại, nếu đề yêu cầu đoạn con tối ưu có vị trí trái nhỏ nhất rồi phải nhỏ nhất, chỉ so tổng là **không đủ**.
+Conversely, if the problem requires the optimal subarray with smallest left index then smallest right index, comparing only the sum is **insufficient**.
 
-### 2.3. So sánh output theo ngữ nghĩa
+### 2.3. Comparing Outputs Semantically
 
-- Với **tập hợp**, nên so tính thành viên sau chuẩn hóa, không so thứ tự in nếu thứ tự không quan trọng.
-- Với **đồ thị**, nếu yêu cầu một đường đi bất kỳ có độ dài ngắn nhất, xác minh cạnh hợp lệ, điểm đầu/cuối và độ dài; hai đường ngắn nhất có thể khác nhau.
-- Với **số thực**, nên dùng sai số tuyệt đối/tương đối hợp lý thay vì bằng bit tuyệt đối, trừ khi đề yêu cầu tái lập bit.
-- Với **bài tối ưu**, phải xác minh **nghiệm hợp lệ** và **giá trị mục tiêu đạt tối ưu**.
+- For **sets**, normalize and compare membership rather than print order when order is irrelevant.
+- For **graphs**, when any shortest path is allowed, verify valid edges, start/end vertices, and length; two shortest paths can differ.
+- For **floating-point** numbers, apply justified absolute/relative tolerances rather than bit equality unless bitwise reproducibility is specified.
+- For **optimization problems**, verify both **feasibility of the witness** and **optimality of its objective score**.
 
 ---
 
-## 3. Ví dụ chính 1: đoạn con liên tiếp có tổng lớn nhất
+## 3. Main Example 1: Maximum Contiguous Subarray Sum
 
-### 3.1. Đặc tả đầy đủ
+### 3.1. Full Specification
 
-Input: mảng `a[0..n-1]` số nguyên có dấu, `n≥1`.
+Input: signed integer array `a[0..n-1]`, `n≥1`.
 
-Tìm đoạn **không rỗng**, liên tiếp, ký hiệu [l,r] đóng hai đầu, sao cho:
+Find a **nonempty**, contiguous subarray, written closed `[l,r]`, maximizing:
 
 \[
 \boxed{
@@ -164,38 +164,36 @@ sum(l,r)=\sum_{i=l}^{r}a[i]
 }
 \]
 
-lớn nhất.
+To make the result unique under ties, require:
 
-Để một kết quả là duy nhất khi nhiều đoạn cùng tổng, quy định:
+1. Prefer **larger sum**.
+2. On equal sum, prefer **smaller l**.
+3. On equal l as well, prefer **smaller r**.
 
-1. Ưu tiên **tổng lớn hơn**.
-2. Nếu tổng bằng nhau, ưu tiên **l nhỏ hơn**.
-3. Nếu l cũng bằng nhau, ưu tiên **r nhỏ hơn**.
-
-Đây là thứ tự từ điển theo bộ:
+This is lexicographical ordering on:
 
 \[
 (-sum,l,r).
 \]
 
-**Không** ưu tiên đoạn ngắn nhất, và **không** cho đoạn rỗng.
+**Do not** prefer shorter lengths, and **do not** allow empty subarrays.
 
-### 3.2. Ví dụ
+### 3.2. Example
 
 ```text
 Index:  0  1   2  3   4  5  6   7  8
 a:     -2  1  -3  4  -1  2  1  -5  4
 ```
 
-Đoạn [3,6]:
+Subarray [3,6]:
 
 \[
 4+(-1)+2+1=\boxed6.
 \]
 
-Đó là tổng lớn nhất theo đặc tả.
+That is the maximum sum under the spec.
 
-Kết quả:
+Result:
 
 ```text
 sum=6
@@ -203,12 +201,12 @@ left=3
 right=6
 ```
 
-### 3.3. Vét cạn O(n²) với tổng cộng dồn
+### 3.3. O(n²) Brute Force with Running Sums
 
-Liệt kê mọi đầu trái l; với mỗi l, mở rộng đầu phải r:
+Enumerate every left endpoint l; for each l, extend right endpoint r:
 
 ```text
-best = chưa có
+best = none
 
 for l = 0..n-1:
     running = 0
@@ -216,88 +214,88 @@ for l = 0..n-1:
     for r = l..n-1:
         running += a[r]
 
-        if (running,l,r) tốt hơn best:
+        if (running,l,r) beats best:
             best = (running,l,r)
 
 return best
 ```
 
-Điểm độc lập quan trọng: oracle **không dựa vào minimum prefix hay Kadane**. Nó thử từng đoạn trực tiếp và cập nhật tổng khi r tăng.
+Key independence: the oracle **relies on neither minimum prefix nor Kadane**. It evaluates every subarray directly, updating the running sum as r advances.
 
-### 3.4. Vì sao liệt kê là đúng?
+### 3.4. Why Is Enumeration Correct?
 
-Mỗi đoạn hợp lệ ứng với đúng một cặp (l,r) thỏa:
+Each valid subarray corresponds to one pair (l,r) satisfying:
 
 \[
 0\le l\le r<n.
 \]
 
-Số cặp là:
+The number of pairs is:
 
 \[
 1+2+\cdots+n=\boxed{\frac{n(n+1)}2}.
 \]
 
-Hai vòng l/r xét tất cả cặp, mỗi đoạn chỉ một lần. Với mỗi cặp, `running` bằng tổng từ a[l] tới a[r] theo bất biến vòng trong. Nếu chỉ thay `best` bằng ứng viên tốt hơn theo đúng thứ tự ưu tiên, cuối cùng `best` là tối ưu và có tie-break đúng.
+The nested `l`/`r` loops visit every pair once. Inside the inner loop, `running` equals the sum from `a[l]` to `a[r]` by loop invariant. Updating `best` strictly per tie-break order yields the exact optimum and tie-breaker at the end.
 
-### 3.5. Độ phức tạp
+### 3.5. Complexity
 
-- Có O(n²) cặp l/r.
-- Mỗi lần tăng r chỉ cộng một phần tử.
-- Thời gian: **O(n²)**.
-- Bộ nhớ phụ: O(1) ngoài kết quả.
+- O(n²) pairs (l,r).
+- Extending r adds one element.
+- Time: **O(n²)**.
+- Auxiliary memory: O(1) beyond output.
 
-Nếu với mỗi cặp lại quét từ l tới r để tính tổng từ đầu, chi phí có thể thành O(n³). Điều đó vẫn là vét cạn hợp lệ trên n rất nhỏ, nhưng bản O(n²) vừa dễ đọc vừa ít overhead hơn.
+Rescanning from l to r inside each pair would take O(n³). That would still be valid brute force at tiny n, while O(n²) is both cleaner and faster.
 
-**Vét cạn không nhất thiết phải là thuật toán chậm nhất có thể; nó phải rõ ràng và đúng.**
+**Brute force does not need to be the slowest imaginable algorithm; it must be transparent and clearly right.**
 
 ---
 
-## 4. Lời giải tối ưu bằng tổng tiền tố nhỏ nhất
+## 4. Optimized Solution via Minimum Prefix Sum
 
-Có thể tìm đoạn con tổng lớn nhất O(n) thời gian bằng cách duy trì **prefix sum nhỏ nhất đã thấy**.
+Maximum subarray sum can be found in O(n) time by maintaining **the minimum prefix sum seen so far**.
 
-Định nghĩa:
+Define:
 
 \[
 P[0]=0,\qquad P[i+1]=P[i]+a[i].
 \]
 
-Tổng đoạn [l,r]:
+Sum of [l,r]:
 
 \[
 \boxed{sum(l,r)=P[r+1]-P[l].}
 \]
 
-Với một r cố định, muốn tổng lớn nhất thì phải chọn:
+For fixed r, maximizing the sum requires choosing:
 
 \[
 \boxed{P[l]=\min_{0\le l\le r}P[l].}
 \]
 
-Vậy khi quét từ trái sang phải:
+Scanning left to right:
 
-- `prefix`: P[r+1] của đoạn đã đọc.
-- `minPrefix`: giá trị nhỏ nhất trong `P[0..r]`.
-- `minIndex`: chỉ số sớm nhất đạt `minPrefix`.
-- Ứng viên hiện tại:
+- `prefix`: P[r+1] of the read prefix.
+- `minPrefix`: smallest value among `P[0..r]`.
+- `minIndex`: earliest index attaining `minPrefix`.
+- Current candidate:
   \[
   (prefix-minPrefix,\ minIndex,\ r).
   \]
-- Cập nhật kết quả nếu ứng viên tốt hơn.
-- Sau đó mới xét liệu prefix mới trở thành minPrefix cho vòng tương lai.
+- Update `best` if the candidate is better.
+- Only afterward consider whether the new prefix becomes `minPrefix` for future steps.
 
-### 4.1. Vì sao phải cập nhật minPrefix **sau** khi xét ứng viên?
+### 4.1. Why Update `minPrefix` **After** Evaluating the Candidate?
 
-Đoạn yêu cầu **không rỗng**: nếu điểm trái là l và phải là r thì:
+The subarray must be **nonempty**: if left is l and right is r, then:
 
 \[
 l\le r.
 \]
 
-Giá trị `P[r+1]` không được dùng để trừ chính nó tạo đoạn [r+1,r] rỗng. Vì vậy tại bước xử lý r, `minPrefix` chỉ được lấy từ `P[0..r]`, rồi mới đưa `P[r+1]` vào tập giá trị tiền tố cho vòng sau.
+`P[r+1]` must never subtract itself to form an empty `[r+1,r]` subarray. Thus at step r, `minPrefix` comes strictly from `P[0..r]`, and only afterward does `P[r+1]` enter the candidate prefix pool for subsequent steps.
 
-Thứ tự:
+Order:
 
 ```text
 prefix += a[r]
@@ -309,161 +307,161 @@ if prefix < minPrefix:
     minIndex = r + 1
 ```
 
-là đúng.
+is exact.
 
-### 4.2. Vì sao không cập nhật minIndex khi prefix bằng minPrefix?
+### 4.2. Why Not Update `minIndex` When `prefix == minPrefix`?
 
-Theo tie-break, ưu tiên l nhỏ nhất. Nếu có hai chỉ số tiền tố khác nhau có **cùng giá trị tối thiểu**, cả hai cho cùng tổng; chỉ số nhỏ hơn tạo đoạn có l nhỏ hơn. Vì thế:
+By the tie-break rule, smaller `l` wins. If two distinct prefix indices share the **same minimum value**, both produce the same sum, while the smaller index gives a smaller `l`. Therefore:
 
 ```java
 if (prefix < minPrefix) { ... }
 ```
 
-và **không** dùng `<=`.
+and **never** `<=`.
 
-Nếu thay bằng `<=`, khi tổng bằng nhau thuật toán có thể chọn đoạn trái lớn hơn, trái quy ước tie-break.
+Changing `<` to `<=` picks a larger left index on ties, violating the tie-break contract.
 
-### 4.3. Bất biến của vòng quét
+### 4.3. Scan Loop Invariant
 
-Ngay trước khi xét phần tử r:
+Right before processing element r:
 
 1. `prefix=P[r]`.
 2. `minPrefix=min(P[0],...,P[r])`.
-3. `minIndex` là chỉ số nhỏ nhất đạt `minPrefix`.
-4. `best` là đoạn tốt nhất trong mọi đoạn có đầu phải ≤r−1.
+3. `minIndex` is the smallest index achieving `minPrefix`.
+4. `best` is the optimal subarray among all subarrays ending at ≤r−1.
 
-Sau khi cộng a[r], ứng viên tối ưu trong các đoạn có đầu phải r được tính từ `minPrefix`. So với `best` rồi cập nhật minPrefix cho r+1 bảo toàn bất biến.
+After adding `a[r]`, the best subarray ending at r is formed using `minPrefix`. Comparing against `best` and then updating `minPrefix` for r+1 preserves the invariant.
 
-Do đó khi r=n−1 kết thúc, `best` là đoạn tốt nhất toàn mảng theo đặc tả.
+Hence when r=n−1 finishes, `best` is the optimal subarray across the entire array per spec.
 
-### 4.4. Độ phức tạp
+### 4.4. Complexity
 
-- Một vòng for qua n phần tử.
-- Mỗi lần làm O(1) phép cộng, trừ và so sánh.
-- Thời gian **O(n)**, bộ nhớ phụ **O(1)**.
+- One `for` loop across n elements.
+- O(1) additions, subtractions, and comparisons per step.
+- Time **O(n)**, auxiliary memory **O(1)**.
 
-Cách này là một biểu diễn bằng prefix min của tinh thần Kadane: giữ thông tin tối thiểu để quyết định đoạn tốt nhất mà không thử lại mọi đoạn.
+This prefix-min formulation captures Kadane's idea while tracking exact boundaries with minimal state.
 
-### 4.5. Các trường hợp biên
+### 4.5. Boundary Cases
 
-**Toàn số âm:**
+**All negative:**
 
 ```text
 a = [-4,-1,-7]
 best = -1, range=[1,1]
 ```
 
-Nếu khởi tạo best=0 và cho phép rỗng ngầm, kết quả sai.
+Initializing `best=0` and implicitly allowing empty subarrays fails here.
 
-**Tất cả bằng 0:**
+**All zeros:**
 
 ```text
 a = [0,0,0]
 best = 0, range=[0,0]
 ```
 
-Các đoạn khác cũng có tổng 0, nhưng tie-break chọn l=0 và sau đó r nhỏ nhất, tức r=0.
+Other subarrays also sum to 0, yet tie-breaking selects l=0 and then smallest r, i.e., r=0.
 
-**Có nhiều đoạn cùng tổng tốt nhất:**
+**Multiple subarrays sharing best sum:**
 
 ```text
 a = [2,-2,2]
 best = 2, range=[0,0]
 ```
 
-Đoạn [0,2] và [2,2] cũng tổng 2, nhưng quy tắc ưu tiên [0,0].
+Subarrays [0,2] and [2,2] also sum to 2, yet tie-breaking prefers [0,0].
 
-**Một phần tử:**
+**Single element:**
 
 ```text
 a = [-7]
 best = -7, range=[0,0]
 ```
 
-**Mảng rỗng:** theo đặc tả bài này là input không hợp lệ, nên từ chối rõ ràng thay vì trả đoạn rỗng hoặc dùng chỉ số âm giả.
+**Empty array:** invalid under this problem's specification, so reject explicitly instead of returning an empty subarray or fake negative indices.
 
 ---
 
-## 5. So sánh hai thuật toán: điều gì thực sự độc lập?
+## 5. Comparing Two Algorithms: What Is Truly Independent?
 
-Với đoạn con tổng lớn nhất:
+For maximum subarray:
 
-| Yếu tố | Oracle | Lời giải tối ưu |
+| Factor | Oracle | Optimized Solution |
 | --- | --- | --- |
-| Cách duyệt | Tất cả cặp (l,r) | Quét r một lần |
-| Cách tính | Cộng trực tiếp từ l khi mở r | Tổng tiền tố và tiền tố nhỏ nhất |
-| Số phương án xét | n(n+1)/2 | Một ứng viên tối ưu cho mỗi r |
-| Thời gian | O(n²) | O(n) |
-| Bộ nhớ phụ | O(1) | O(1) |
-| Khả năng tìm bug | Làm chuẩn expected | Là đối tượng được kiểm tra |
+| Search strategy | All pairs (l,r) | Single right-endpoint scan |
+| Computation | Direct sum from l extending r | Prefix sum minus minimum prefix |
+| Candidates evaluated | n(n+1)/2 | One optimal candidate per r |
+| Time | O(n²) | O(n) |
+| Auxiliary space | O(1) | O(1) |
+| Role | Expected ground truth | Subject under test |
 
-Hai thuật toán cùng áp dụng **một đặc tả tie-break**, nhưng không sao chép quy tắc tìm đoạn tối ưu. Trong mã Java cuối bài, oracle sử dụng điều kiện so sánh tách riêng để tránh phụ thuộc quá mức vào helper cập nhật kết quả của lời giải nhanh.
+Both algorithms enforce **the exact same tie-break specification**, without copying each other's search mechanics. In the Java code at the end, the oracle writes its comparison logic directly to avoid sharing the fast solution's helper method.
 
-### 5.1. Phần chung nào vẫn phải được kiểm tra?
+### 5.1. What Shared Risks Still Need Checking?
 
-Cả hai có thể dùng kiểu `long` và cùng giả định không tràn số. Nếu dữ liệu vượt miền long, cả hai có thể thất bại hoặc tràn theo cùng kiểu. Vì thế:
+Both use `long` and assume no overflow. If inputs exceed `long`, both can fail or wrap identically. Thus:
 
-- Đặt hợp đồng phạm vi số học rõ.
-- Dùng `Math.addExact`/`Math.subtractExact` để phát hiện overflow nếu cần.
-- Có thêm oracle toán học như `BigInteger` cho trường hợp biên số rất lớn, nếu đề yêu cầu.
-- Không chỉ dựa vào sự trùng nhau giữa hai đáp án để chứng minh không overflow.
+- Define clear numeric-range contracts.
+- Use `Math.addExact`/`Math.subtractExact` to catch overflow where needed.
+- Add a `BigInteger` mathematical oracle for huge boundary values if required.
+- Never treat agreement between two `long` solutions as proof against overflow.
 
-### 5.2. Tách lỗi logic khỏi lỗi in kết quả
+### 5.2. Separating Logic Bugs from Output Printing
 
-Nếu oracle trả tổng 6 và fast cũng tổng 6 nhưng chỉ số khác, có ít nhất hai khả năng:
+If the oracle returns sum 6 and fast returns sum 6 with different indices, two main explanations exist:
 
-- Đề chỉ yêu cầu tổng: hai kết quả có thể đều đúng.
-- Đề yêu cầu tie-break như đã nêu: phải xem một trong hai hoặc cả hai đang sai quy tắc chọn.
+- The spec asks only for the sum: both answers are valid.
+- The spec mandates the tie-break rule above: one or both implementations have a tie-break bug.
 
-Vì vậy test nên so **đúng loại output mà đặc tả yêu cầu**.
+Therefore tests should compare **the exact output semantics specified**.
 
 ---
 
-## 6. Kiểm thử vét cạn toàn bộ miền nhỏ
+## 6. Exhaustive Testing Over a Small Domain
 
-Thay vì chỉ sinh ngẫu nhiên, ta có thể **liệt kê tất cả mảng nhỏ**.
+Beyond random generation, we can **enumerate every small array**.
 
-Chọn:
+Pick:
 
 \[
 n\in\{1,2,3,4,5,6\},
 \]
 
-và mỗi phần tử thuộc:
+with each element from:
 
 \[
 a[i]\in\{-2,-1,0,1,2\}.
 \]
 
-Với n cố định, số mảng là:
+For fixed n, array count is:
 
 \[
 5^n.
 \]
 
-Tổng số mảng cho n từ 1 đến 6:
+Total arrays for n=1..6:
 
 \[
 5+25+125+625+3125+15625=\boxed{19530}.
 \]
 
-Mỗi mảng được tạo từ một số `code` trong `[0,5^n)` bằng cách đọc các chữ số cơ số 5 rồi trừ 2. Ta có ánh xạ một–một giữa mã số và mảng.
+Each array decodes from an integer `code` in `[0,5^n)` by reading base-5 digits and subtracting 2, giving a bijection between codes and arrays.
 
-### 6.1. Lợi ích của full enumeration
+### 6.1. Value of Full Enumeration
 
-Mọi tổ hợp trong **miền nhỏ đã chọn** đều được kiểm tra. Bao gồm:
+Every combination in **the chosen small domain** is checked, including:
 
-- Toàn âm.
-- Toàn 0.
-- Nhiều đoạn cùng tổng.
-- Nhiều phần tử trùng.
-- Đoạn tối ưu ở đầu, giữa hoặc cuối.
-- Các dao động dương/âm.
-- Đoạn dài và đoạn một phần tử.
+- All negative.
+- All zeros.
+- Multiple subarrays tying for best sum.
+- Heavy duplicates.
+- Optimal subarrays at the start, middle, or end.
+- Alternating signs.
+- Long subarrays and singletons.
 
-Nếu toàn bộ 19.530 ca khớp, ta có bằng chứng mạnh **trong miền đó**. Không có nghĩa chứng minh cho n bất kỳ hay giá trị lên tới Long.MAX_VALUE.
+Passing all 19,530 cases gives strong evidence **within that domain**, without proving arbitrary n or values near `Long.MAX_VALUE`.
 
-### 6.2. Cách viết test
+### 6.2. Test Structure
 
 ```text
 for n = 1..6:
@@ -476,48 +474,48 @@ for n = 1..6:
         assert actual == expected
 ```
 
-Điểm cần có khi mismatch:
+On mismatch, log:
 
-- Giá trị n.
-- Mảng cụ thể.
+- Value of n.
+- Exact array.
 - Expected.
 - Actual.
-- Quy tắc tie-break đang được dùng.
+- Active tie-break rule.
 
 ---
 
-## 7. Kiểm thử ngẫu nhiên có thể tái lập
+## 7. Reproducible Random Testing
 
-Liệt kê đầy đủ chỉ thực tế khi n và miền giá trị nhỏ. Để bao phủ những tổ hợp khác, sinh input giả ngẫu nhiên bằng **seed cố định**.
+Full enumeration is practical only for tiny n and value domains. To cover broader combinations, generate pseudo-random inputs with a **fixed seed**.
 
-Ví dụ:
+Example:
 
 ```java
 SplittableRandom random =
         new SplittableRandom(20261110L);
 ```
 
-Từng vòng:
+Each iteration:
 
-1. Chọn n từ 1 đến 12.
-2. Sinh n phần tử trong [−20,20].
-3. Chạy oracle O(n²).
-4. Chạy thuật toán O(n).
-5. So tổng và hai chỉ số.
-6. Nếu mismatch, in seed, vòng lặp, mảng, expected và actual; dừng.
+1. Pick n from 1 to 12.
+2. Draw n elements in `[−20,20]`.
+3. Run O(n²) oracle.
+4. Run O(n) algorithm.
+5. Compare sum and both indices.
+6. On mismatch, print seed, iteration, array, expected, and actual; halt.
 
-Chương trình cuối bài chạy **10.000 ca ngẫu nhiên** cho max-subarray và **2.500 ca ngẫu nhiên** cho bài lịch khoảng.
+The final program runs **10,000 random cases** for max-subarray and **2,500 random cases** for interval scheduling.
 
-### 7.1. Vì sao phải lưu seed và input?
+### 7.1. Why Save Both Seed and Input?
 
-Một báo cáo lỗi chỉ ghi "sai tại test 237" không đủ nếu:
+A bug report saying only "failed at test 237" fails when:
 
-- Generator thay đổi.
-- Random state trước đó khác.
-- Dữ liệu được sinh bằng thời gian hiện tại.
-- Không biết điều kiện biên của input.
+- The generator changes.
+- Earlier RNG draws shifted.
+- Data was seeded from wall-clock time.
+- Input boundary conditions were unrecorded.
 
-Báo cáo nên có:
+Log:
 
 ```text
 seed=20261110
@@ -527,56 +525,56 @@ expected=...
 actual=...
 ```
 
-Nhờ đó người sửa lỗi chạy lại cùng ca chính xác.
+This lets anyone replay the exact failing input.
 
-### 7.2. Seed cố định không loại bỏ nhu cầu lưu input
+### 7.2. Fixed Seeds Do Not Replace Saving Concrete Inputs
 
-Mã generator cũng có thể thay đổi. Khi một lỗi quan trọng xuất hiện, lưu **input gốc dạng độc lập** bên cạnh seed là cách tốt hơn chỉ lưu seed.
+Generator code itself evolves. When a real bug appears, saving the **standalone failing input** alongside the seed is safer than keeping the seed alone.
 
-### 7.3. Seed cố định và nhiều seed
+### 7.3. Fixed Seed vs. Multiple Seeds
 
-Trong CI, seed cố định giúp regression ổn định. Khi khám phá lỗi, có thể chạy thêm nhiều seed khác nhau rồi lưu lại seed của ca thất bại.
+In CI, a fixed seed keeps regression suites deterministic. For deeper bug hunting, run rotating seeds and archive any failing seed.
 
-Một chiến lược thực tế:
+Practical workflow:
 
-- Chạy bộ seed cố định nhanh trong mỗi commit.
-- Chạy một số seed mới ở jobs kiểm tra sâu.
-- Khi tìm lỗi, lưu input thu nhỏ vào bộ regression cố định.
+- Fast fixed-seed suite on every commit.
+- Multi-seed exploration in deeper scheduled jobs.
+- Archive minimized failing inputs into permanent regression tests.
 
 ---
 
-## 8. Ví dụ chính 2: chọn nhiều khoảng không giao nhau nhất
+## 8. Main Example 2: Maximum Non-Overlapping Intervals
 
-Cho n khoảng thời gian **nửa mở**:
+Given n **half-open** intervals:
 
 \[
 [start_i,end_i),
 \]
 
-với:
+with:
 
 \[
 \boxed{start_i<end_i}.
 \]
 
-Hai khoảng [s1,e1) và [s2,e2) không giao nhau nếu:
+Two intervals `[s1,e1)` and `[s2,e2)` are disjoint iff:
 
 \[
-\boxed{e_1\le s_2\quad\text{hoặc}\quad e_2\le s_1}.
+\boxed{e_1\le s_2\quad\text{or}\quad e_2\le s_1}.
 \]
 
-**Quan trọng:** Nếu một khoảng kết thúc tại t và khoảng kế tiếp bắt đầu tại t, chúng **tương thích** trong mô hình nửa mở. Với [l,r] đóng hai đầu, điều kiện sẽ khác.
+**Important:** if one interval ends at t and the next starts at t, they are **compatible** in the half-open model. Under closed `[l,r]` intervals, that condition differs.
 
-Mục tiêu: chọn **số lượng khoảng tối đa** sao cho mọi cặp được chọn không giao nhau.
+Goal: select the **maximum number of intervals** such that every chosen pair is disjoint.
 
-### 8.1. Lời giải greedy tối ưu
+### 8.1. Optimal Greedy Solution
 
-Sắp khoảng theo:
+Sort intervals by:
 
-1. `end` tăng dần.
-2. Nếu `end` bằng nhau, `start` tăng dần để kết quả có thứ tự xác định.
+1. Ascending `end`.
+2. On equal `end`, ascending `start` for deterministic output order.
 
-Duyệt:
+Scan:
 
 ```text
 lastEnd = -infinity
@@ -590,60 +588,60 @@ for interval in sortedByEnd:
 return chosen
 ```
 
-Độ phức tạp O(n log n) do sắp xếp; phần duyệt O(n).
+Complexity: O(n log n) for sorting; O(n) for the scan.
 
-### 8.2. Chứng minh trao đổi (*exchange argument*)
+### 8.2. Exchange Argument Proof
 
-Gọi g là khoảng có thời điểm kết thúc sớm nhất. Xét một lời giải tối ưu O bất kỳ, trong đó khoảng đầu tiên theo thời gian kết thúc là o.
+Let g be an interval with the earliest end time. Take any optimal solution O whose earliest-ending interval is o.
 
-Vì:
+Since:
 
 \[
 end(g)\le end(o),
 \]
 
-ta có thể thay o bằng g mà vẫn để mọi khoảng sau o bắt đầu không trước `end(o)`, nên cũng không trước `end(g)`. Số lượng khoảng không đổi.
+we can swap g for o while every remaining interval in O still starts no earlier than `end(o)`, hence no earlier than `end(g)`. Total count stays unchanged.
 
-Vì thế tồn tại một lời giải tối ưu bắt đầu bằng g. Sau khi chọn g, bài toán còn lại là chọn nhiều khoảng nhất trong những khoảng bắt đầu không trước `end(g)`. Áp dụng lập luận tương tự cho phần còn lại, greedy đúng theo quy nạp.
+Thus an optimal solution starting with g exists. After picking g, the subproblem reduces to choosing maximally among intervals starting at or after `end(g)`. By induction, greedy is optimal.
 
-**Điều kiện quan trọng:** đây là bài **tối đa số lượng** khoảng không giao nhau. Nếu mỗi khoảng có trọng số khác nhau và mục tiêu là **tổng trọng số**, greedy kết thúc sớm nhất không còn luôn đúng; bài đó thường dùng quy hoạch động weighted interval scheduling.
+**Crucial condition:** this maximizes **interval count**. When intervals carry varying weights and the goal is **maximum total weight**, earliest-finish greedy fails; weighted interval scheduling typically uses dynamic programming.
 
-### 8.3. Vét cạn độc lập bằng mọi tập con
+### 8.3. Independent Subset Brute Force
 
-Với n nhỏ, mỗi tập con được biểu diễn bằng bitmask:
+For small n, represent each subset as a bitmask:
 
 \[
 mask\in[0,2^n).
 \]
 
-Với mỗi mask:
+For each mask:
 
-1. Đếm số bit 1 = số khoảng được chọn.
-2. Nếu số lượng không thể vượt best hiện tại, có thể bỏ qua.
-3. Kiểm tra **từng cặp** khoảng có bit 1:
+1. Count 1-bits = number of selected intervals.
+2. If count cannot exceed current `best`, skip.
+3. Check **every pair** of selected intervals:
    \[
    end_i\le start_j
    \quad\lor\quad
    end_j\le start_i.
    \]
-4. Nếu mọi cặp không giao nhau, mask hợp lệ.
-5. Cập nhật số lượng lớn nhất.
+4. If all pairs are disjoint, the mask is feasible.
+5. Update maximum count.
 
-Oracle **không sắp theo thời điểm kết thúc** và không dựa vào lập luận tham lam, nên độc lập rõ ràng với greedy.
+The oracle **neither sorts by end time nor uses greedy arguments**, keeping it clearly independent of greedy.
 
-### 8.4. Chi phí
+### 8.4. Cost
 
-- Có `2^n` tập con.
-- Một tập con có thể cần kiểm tra O(n²) cặp.
-- Thời gian oracle: 
+- `2^n` subsets.
+- Checking a subset can inspect O(n²) pairs.
+- Oracle time:
   \[
   \boxed{O(2^n n^2)}.
   \]
-- Bộ nhớ phụ: O(1) nếu kiểm tra trực tiếp mask, không lưu mọi tập con.
+- Auxiliary memory: O(1) when testing masks in-place without materializing subsets.
 
-Mã ví dụ giới hạn n≤20 để tránh số tập con và số bit vượt phạm vi thiết kế của `1<<n`. Khi n=20, số mask đã là 1.048.576; thử toàn bộ có thể chậm đáng kể. Với random test n≤10, tối đa 1.024 mask mỗi test.
+The example caps n≤20 so subset count and bit shifts stay within `1<<n`. Even at n=20, masks total 1,048,576 and run slowly; random tests use n≤10 (at most 1,024 masks per test).
 
-### 8.5. Ví dụ lịch khoảng
+### 8.5. Interval Scheduling Example
 
 ```text
 [1,4)
@@ -654,23 +652,23 @@ Mã ví dụ giới hạn n≤20 để tránh số tập con và số bit vượ
 [5,9)
 ```
 
-Greedy theo end có thể chọn:
+Greedy by earliest end can choose:
 
 ```text
 [1,4), [5,7), [8,9)
 ```
 
-Số lượng:
+Count:
 
 \[
 \boxed3.
 \]
 
-Vét cạn mọi tập con cũng trả tối ưu 3.
+Subset brute force also yields optimum 3.
 
-### 8.6. Vì sao "ưu tiên bắt đầu sớm nhất" có thể sai?
+### 8.6. Why Can "Earliest Start" Fail?
 
-Xét:
+Consider:
 
 ```text
 [0,10)
@@ -679,52 +677,52 @@ Xét:
 [3,4)
 ```
 
-Nếu chọn khoảng bắt đầu sớm nhất [0,10), ta chỉ chọn được **1** khoảng.
+Choosing earliest start `[0,10)` allows only **1** interval.
 
-Greedy kết thúc sớm nhất chọn:
+Earliest-finish greedy chooses:
 
 ```text
 [1,2), [2,3), [3,4)
 ```
 
-được **3** khoảng, cũng là tối ưu theo oracle.
+achieving **3** intervals, matching the oracle optimum.
 
-Phản ví dụ n=4 ngắn gọn giúp phát hiện một chiến lược tham lam sai **ngay cả trước khi viết code**.
+A tiny n=4 counterexample exposes a flawed greedy rule **before writing a line of production code**.
 
-### 8.7. So sánh số lượng hay danh sách?
+### 8.7. Compare Count or List?
 
-Một input có thể có nhiều tập khoảng khác nhau cùng số lượng tối đa. Nếu đề chỉ yêu cầu **số lượng**, thì:
+An input can admit multiple valid schedules of the same maximum size. If the specification asks only for **count**, then:
 
 ```text
 greedyCount == bruteBestCount
 ```
 
-là phép so sánh đúng.
+is the exact check.
 
-Nếu đề yêu cầu xuất chính danh sách các khoảng:
+If the specification asks for the schedule list itself:
 
-- Kiểm tra từng khoảng được chọn có trong input.
-- Không chọn một phần tử nhiều lần ngoài số lần nó xuất hiện.
-- Kiểm tra mọi cặp không giao nhau.
-- Kiểm tra kích thước bằng tối ưu oracle.
-- Chỉ so danh sách bằng nhau nếu đề quy định rõ tie-break cho danh sách.
+- Verify every selected interval exists in the input.
+- Verify no element is picked more times than it appears.
+- Verify all selected pairs are disjoint.
+- Verify count equals the oracle optimum.
+- Require exact list equality only if the spec defines a unique list tie-break.
 
-Không được báo lỗi chỉ vì hai nghiệm tối ưu hợp lệ khác thứ tự hoặc khác phần tử.
+Never reject a valid optimal witness merely because it differs in order or selection from another optimal schedule.
 
 ---
 
-## 9. Đối chiếu giá trị tối ưu không thay thế kiểm tra nghiệm
+## 9. Checking Optimal Value Does Not Replace Checking the Witness
 
-Giả sử một thuật toán trả:
+Suppose an algorithm returns:
 
 ```text
 value=3
 chosen=[I0,I1,I2]
 ```
 
-Oracle trả optimum=3. Điều đó **chưa đủ** nếu `chosen` chứa hai khoảng chồng lấn. Một thuật toán có thể in số lượng đúng nhưng danh sách sai.
+The oracle returns optimum=3. That is **not enough** if `chosen` contains two overlapping intervals. An algorithm can print the right count alongside an invalid schedule.
 
-Kiểm tra thêm:
+Check both:
 
 \[
 \operatorname{feasible}(chosen)=true,
@@ -734,288 +732,288 @@ Kiểm tra thêm:
 |chosen|=\operatorname{optimum}.
 \]
 
-Cùng ý tưởng áp dụng:
+The same principle applies widely:
 
-- Tìm đường đi ngắn nhất: đường đi phải dùng cạnh hợp lệ và trọng số đúng.
-- Tối ưu ba lô: tổng khối lượng không quá giới hạn, giá trị đạt optimum.
-- Ghép cặp: không dùng cùng đỉnh ở hai cặp, số cặp tối đa.
-- Cây khung: phải là cây, nối tất cả đỉnh và tổng trọng số tối thiểu.
-- Tô màu: mọi cặp đỉnh kề nhau khác màu, số màu theo đặc tả.
+- Shortest path: path must use real edges with matching total weight.
+- 0/1 knapsack: total weight within capacity, total value equals optimum.
+- Matching: no shared vertices across edges, cardinality equals maximum.
+- Spanning tree: must be acyclic, span all vertices, and achieve minimum weight.
+- Graph coloring: adjacent vertices have distinct colors, color count meets spec.
 
-**Expected score bằng actual score chưa chứng minh actual witness hợp lệ.**
+**Matching the optimal score does not prove the returned witness is feasible.**
 
 ---
 
-## 10. Phân biệt tính đúng của greedy, DP và cấu trúc dữ liệu
+## 10. Verifying Greedy, DP, and Data Structures
 
-Vét cạn là một oracle **theo đặc tả**, nên có thể kiểm tra nhiều họ thuật toán khác nhau.
+Brute force is a **specification-based** oracle, applicable across many algorithm families.
 
 ### 10.1. Greedy
 
-Ví dụ interval scheduling, coin change ở hệ mệnh giá không chuẩn, lịch tối ưu có điều kiện.
+Examples: interval scheduling, non-canonical coin change, constrained scheduling.
 
-Oracle duyệt các phương án và đo mục tiêu. Rất phù hợp để tìm **phản ví dụ làm greedy thất bại**.
+The oracle explores candidates and scores the objective, making it ideal for finding **counterexamples that break greedy hypotheses**.
 
-**Lưu ý:** greedy không đúng cho mọi bài; trước khi "tối ưu", cần chứng minh lựa chọn tham lam.
+**Note:** greedy does not work for all problems; prove the greedy-choice property before optimizing.
 
-### 10.2. Quy hoạch động
+### 10.2. Dynamic Programming
 
-Ví dụ subset sum, knapsack 0/1, LCS, TSP trên ít đỉnh.
+Examples: subset sum, 0/1 knapsack, LCS, small TSP.
 
-Oracle:
+Oracles:
 
-- Liệt kê mọi tập con cho subset sum/knapsack.
-- Liệt kê hoán vị cho TSP với n nhỏ.
-- Liệt kê các subsequence cho LCS.
+- Enumerate subsets for subset sum/knapsack.
+- Enumerate permutations for small TSP.
+- Enumerate subsequences for LCS.
 
-DP phải cho cùng giá trị tối ưu.
+DP must match the optimal value.
 
-Nếu DP dùng trạng thái bị thiếu chiều hoặc chuyển sai thứ tự, vét cạn nhỏ thường phát hiện.
+If a DP table omits a state dimension or updates in the wrong direction, small brute-force tests catch it quickly.
 
-### 10.3. Cấu trúc dữ liệu
+### 10.3. Data Structures
 
-Ví dụ Fenwick, segment tree lazy, heap, union-find:
+Examples: Fenwick trees, lazy segment trees, heaps, Union-Find:
 
-- Oracle thường là **mảng hoặc danh sách trực tiếp**.
-- Sinh ngẫu nhiên nhiều thao tác update/query.
-- Với mỗi query, so đáp án ngay tại thời điểm tương ứng.
-- Đối chiếu bất biến sau từng thao tác.
+- The oracle is typically a **direct array or list**.
+- Generate random sequences of updates and queries.
+- At each query, verify answers match at that exact moment.
+- Check structural invariants after updates.
 
-Cần tránh việc cả oracle và thuật toán chính cùng dùng một hàm cập nhật phức tạp, vì sẽ làm giảm độc lập.
+Avoid sharing complex index-update helpers between the oracle and data structure to preserve independence.
 
-### 10.4. Thuật toán đồ thị
+### 10.4. Graph Algorithms
 
-Với n nhỏ:
+For small n:
 
-- BFS shortest path so với liệt kê đường đơn hợp lệ hoặc Bellman–Ford trong điều kiện trọng số phù hợp.
-- MST Kruskal/Prim so với liệt kê tập cạnh có đúng n−1 cạnh rồi kiểm tra nối liên thông và không chu trình.
-- Matching bipartite so với thử mọi cách ghép có ràng buộc đỉnh.
-- Max flow trên đồ thị nhỏ so với liệt kê lát cắt s–t và kiểm tra định lý max-flow/min-cut.
+- BFS shortest paths vs. simple-path enumeration or Bellman–Ford under valid weights.
+- Kruskal/Prim MST vs. enumerating (n−1)-edge subsets that are connected and acyclic.
+- Bipartite matching vs. testing all vertex-disjoint edge subsets.
+- Small max-flow vs. enumerating s–t cuts and verifying max-flow/min-cut.
 
-Đặc tả, loại trọng số, hướng cạnh, đa cạnh và disconnected cases phải thống nhất. Không phải oracle nào cũng có chi phí rẻ, nên giữ n nhỏ thực sự.
+Keep edge weights, directionality, multi-edges, and disconnected cases consistent. Exponential oracles are expensive, so keep n genuinely small.
 
 ---
 
-## 11. Test generator: sinh nhỏ nhưng đủ đa dạng
+## 11. Test Generators: Small Yet Diverse
 
-Một generator tốt không chỉ sinh "đều ngẫu nhiên" rồi hy vọng lỗi xuất hiện.
+A good generator does not simply sample "uniform random" and hope bugs appear.
 
-### 11.1. Phân phối kích thước
+### 11.1. Size Distribution
 
-Chọn n từ tập:
+Draw n from:
 
 ```text
 0, 1, 2, 3, ... 12
 ```
 
-hoặc chia tần suất:
+or allocate frequencies:
 
-- Nhiều test n=0,1,2 để chạm trường hợp biên.
-- Nhiều test n=3..10 để tạo tương tác.
-- Một số test n=11..15 nếu oracle vẫn chạy nhanh.
+- Many n=0,1,2 cases to hit boundary logic.
+- Many n=3..10 cases to create structural interactions.
+- Some n=11..15 cases if the oracle remains fast.
 
-Đối với bài max-subarray đề yêu cầu n≥1, input n=0 phải kiểm thử **từ chối**, không coi là một ca cần trả nghiệm.
+For nonempty max-subarray (`n≥1`), test n=0 explicitly for **rejection**, not as a solution-returning case.
 
-### 11.2. Phân phối giá trị
+### 11.2. Value Distribution
 
-Đừng chỉ sinh số dương. Dùng:
+Do not generate only positive integers. Include:
 
-- Số âm.
+- Negative numbers.
 - 0.
-- Nhiều giá trị bằng nhau.
-- Dãy tăng/giảm.
-- Dãy toàn cùng dấu.
-- Dãy xen kẽ dấu.
-- Những giá trị cực đại của miền hợp lệ.
-- Nhiều đoạn tối ưu cùng điểm.
+- Heavy duplicates.
+- Ascending/descending runs.
+- All-same-sign arrays.
+- Alternating signs.
+- Domain boundary extremes.
+- Multiple tying optimal subarrays.
 
-Với bài tổng đoạn, các mảng như `[-1]`, `[0,0,0]`, `[2,-2,2]` thường phát hiện lỗi nhanh hơn mảng dài ngẫu nhiên.
+For subarray sums, tiny inputs like `[-1]`, `[0,0,0]`, `[2,-2,2]` catch bugs faster than long random arrays.
 
-### 11.3. Cấu trúc đặc thù
+### 11.3. Structural Patterns
 
-Với interval scheduling:
+For interval scheduling:
 
-- Hai khoảng cùng end.
-- Hai khoảng cùng start.
-- Khoảng chạm nhau ở biên: `endA=startB`.
-- Khoảng lồng nhau.
-- Nhiều khoảng giống hệt.
-- Khoảng có start âm.
-- Tập khoảng rỗng.
-- Một khoảng duy nhất.
-- Dãy khoảng rời nhau hoàn toàn.
-- Một khoảng dài phủ nhiều khoảng ngắn.
+- Intervals sharing `end`.
+- Intervals sharing `start`.
+- Boundary-touching intervals: `endA=startB`.
+- Nested intervals.
+- Identical intervals.
+- Negative `start` times.
+- Empty interval set.
+- Single interval.
+- Completely disjoint intervals.
+- One long interval covering many short intervals.
 
-### 11.4. Sinh input hợp lệ trước
+### 11.4. Generating Valid Inputs Upfront
 
-Nếu đề yêu cầu `start<end`, generator nên sinh:
+If the spec requires `start<end`, generate:
 
 ```java
 int start = random.nextInt(-5, 15);
 int end = start + random.nextInt(1, 8);
 ```
 
-Bằng cách này chắc chắn có `end>start` và không cần sửa dữ liệu sau sinh. Nếu muốn test input không hợp lệ, hãy xây bộ test riêng để xác nhận chương trình từ chối đúng.
+This guarantees `end>start` without post-hoc repairs. Keep invalid-input rejection in dedicated negative tests.
 
 ---
 
-## 12. Shrinking: thu nhỏ phản ví dụ
+## 12. Shrinking: Minimizing Counterexamples
 
-Khi có mismatch trên input dài 100 phần tử, việc đọc cả mảng khó giúp hiểu lỗi. **Shrinking** cố tìm một input nhỏ hơn **vẫn gây mismatch**.
+When a 100-element input mismatches, reading the whole array obscures the bug. **Shrinking** searches for a smaller input that **still reproduces the mismatch**.
 
-Ví dụ:
+Example:
 
 ```text
-Input lỗi:
+Failing input:
 [4,-2,0,0,-3,5,-1,7,-8,2,...]
 ```
 
-Ta có thể:
+Steps:
 
-1. Xóa nửa đầu rồi kiểm tra mismatch còn không.
-2. Nếu còn, giữ phần nhỏ; nếu mất, thử xóa nửa sau.
-3. Tiếp tục xóa từng đoạn hoặc từng phần tử.
-4. Thử giảm trị tuyệt đối của từng giá trị về 0, ±1.
-5. Lặp cho đến khi không thể giảm theo chiến lược đã chọn.
+1. Drop the first half and check if the mismatch persists.
+2. If so, keep the smaller half; otherwise try dropping the second half.
+3. Continue deleting smaller slices or single elements.
+4. Shrink value magnitudes toward 0, ±1.
+5. Repeat until no allowed reduction preserves the failure.
 
-### 12.1. Delta debugging
+### 12.1. Delta Debugging
 
-Một cách tổng quát là **ddmin**: chia input thành các phần, thử xóa từng phần hoặc chỉ giữ từng phần, tăng mức chia khi cần.
+A general method is **ddmin**: partition input into chunks, try deleting each chunk or keeping only one chunk, increasing granularity as needed.
 
-Mục tiêu là tìm **phản ví dụ tối giản theo các phép biến đổi đã thử**, không nhất thiết là phản ví dụ nhỏ nhất toàn cục.
+The goal is a **minimal counterexample under the tried reductions**, not necessarily the globally smallest possible input.
 
-### 12.2. Shrink phải giữ input hợp lệ
+### 12.2. Shrinking Must Preserve Input Validity
 
-Nếu giảm thời gian một khoảng làm `start>=end`, input đã vi phạm đặc tả và mismatch không còn có ý nghĩa cho bài gốc. Hãy ràng buộc shrinker:
+If shrinking an interval creates `start>=end`, the input violates the specification and any mismatch loses meaning for the original problem. Constrain the shrinker:
 
-- Không tạo khoảng rỗng khi đề cấm.
-- Không phá thứ tự/số lượng đỉnh cần thiết.
-- Không tạo chỉ số ngoài phạm vi.
-- Không làm thay đổi định nghĩa của query.
-- Không cắt mất phần bắt buộc của một cấu trúc đầu vào.
+- Do not create empty ranges when forbidden.
+- Do not break required ordering or vertex counts.
+- Do not produce out-of-range indices.
+- Do not alter query definitions.
+- Do not strip mandatory input components.
 
-### 12.3. Cần bảo toàn đúng tiêu chí thất bại
+### 12.3. Preserve the Exact Failure Criterion
 
-Nếu bug là khác **chỉ số tie-break**, shrinker phải tiếp tục so cả (sum,left,right), không chỉ so sum. Nếu chỉ giữ giá trị mục tiêu, phản ví dụ có thể "biến mất" dù bug vẫn còn.
+If the bug is wrong **tie-break indices**, the shrinker must keep comparing `(sum,left,right)` rather than `sum` alone. Comparing only the objective score can let the tie-break bug vanish during shrinking.
 
-### 12.4. Khi tìm được ca nhỏ
+### 12.4. Once a Minimal Case Is Found
 
-Chuyển thành regression test có expected rõ ràng. Ví dụ:
+Convert it into a regression test with clear expected outputs. Example:
 
 ```text
 a=[0,0]
 expected: sum=0,left=0,right=0
 ```
 
-Nếu thuật toán chọn [1,1], lỗi không ở tổng mà ở tie-break.
+If the algorithm picks [1,1], the bug clearly lies in tie-breaking rather than the sum.
 
 ---
 
-## 13. Metamorphic testing khi không đủ oracle
+## 13. Metamorphic Testing When Oracles Are Unavailable
 
-Một **metamorphic relation** là quan hệ giữa input ban đầu và input được biến đổi mà output phải tuân theo, dù không biết đáp án chính xác của mọi input lớn.
+A **metamorphic relation** connects an original input and a transformed input via required output relationships, useful when exact answers on large inputs are unavailable.
 
-### 13.1. Max-subarray: nhân hệ số dương
+### 13.1. Max-Subarray: Positive Scaling
 
-Nếu mọi phần tử nhân một hằng `c>0`, không xảy ra overflow, mọi tổng đoạn nhân c và thứ tự so sánh tổng không thay đổi. Do đó:
+Multiplying every element by a constant `c>0` without overflow scales all subarray sums by `c` while preserving sum ordering. Thus:
 
-- Đoạn tối ưu theo quy tắc tie-break vẫn có cùng chỉ số.
-- Giá trị tối ưu nhân c.
+- The optimal subarray under tie-breaking keeps the exact same indices.
+- The optimal sum scales by `c`.
 
-Ví dụ:
+Example:
 
 ```text
 a=[-2,3,-1,2]
 b=3*a=[-6,9,-3,6]
 ```
 
-Nếu đáp án a là (sum=4,[1,3]), đáp án b phải là (sum=12,[1,3]).
+If `a` answers `(sum=4,[1,3])`, `b` must answer `(sum=12,[1,3])`.
 
-**Không suy rộng cho c=0 hoặc c âm.** Khi c=0, mọi đoạn có tổng bằng nhau và tie-break có thể chọn đoạn khác; khi c<0, bài tối đa đổi thứ tự so sánh.
+**Never generalize to c=0 or negative c.** At c=0, every subarray sums to 0 and tie-breaking shifts; at c<0, maximization inverts.
 
-### 13.2. Scheduling: tịnh tiến thời gian
+### 13.2. Scheduling: Time Translation
 
-Nếu cộng cùng một k vào mọi start/end mà không overflow int, hai khoảng giao/không giao theo cùng quan hệ. Vì vậy số lượng khoảng tối ưu **không đổi**.
+Adding the same constant k to every `start` and `end` without `int` overflow preserves every overlap/disjoint relationship. Hence the optimal interval count **stays unchanged**.
 
-### 13.3. Scheduling: hoán vị input
+### 13.3. Scheduling: Input Permutation
 
-Nếu chỉ yêu cầu số lượng tối đa, **đảo thứ tự danh sách input** không đổi optimum. Tuy nhiên danh sách nghiệm cụ thể có thể khác khi có nhiều nghiệm tối ưu và tie-break phụ thuộc thứ tự gốc.
+When only maximum count is required, **reversing or shuffling the input list** preserves the optimum. However, specific returned witnesses can change if multiple optima exist and tie-breaking depends on input order.
 
-### 13.4. Scheduling: thêm một khoảng
+### 13.4. Scheduling: Adding an Interval
 
-Thêm một khoảng mới không thể làm **giảm** số lượng tối ưu: mọi nghiệm cũ vẫn là phương án chọn hợp lệ trong tập mới.
+Adding a new interval cannot **decrease** the maximum count: every previously valid schedule remains valid in the larger set.
 
-Nếu optimum giảm sau khi thêm khoảng, gần như chắc chắn có lỗi (hoặc đã âm thầm đổi đặc tả/miền dữ liệu).
+If the optimum drops after adding an interval, a bug exists (or the specification/domain changed silently).
 
-### 13.5. Giới hạn metamorphic testing
+### 13.5. Limits of Metamorphic Testing
 
-Một thuật toán sai vẫn có thể bảo toàn nhiều quan hệ biến hình. Vì vậy metamorphic tests là **lớp bổ sung**, không thay oracle và chứng minh thuật toán.
-
----
-
-## 14. Những lỗi oracle phổ biến
-
-### 14.1. Cùng mã xử lý logic trong cả hai lời giải
-
-Nếu cả fast và brute đều gọi một helper `calcScore` có bug, chúng có thể cùng trả kết quả sai và vẫn "PASS".
-
-Giảm dùng chung những phần chứa logic cốt lõi:
-
-- Oracle tính score trực tiếp.
-- Fast dùng cấu trúc tối ưu độc lập.
-- Có expected thủ công cho một số ca.
-- Có kiểm tra thuộc tính bổ sung.
-
-### 14.2. Vét cạn không vét hết
-
-Ví dụ duyệt `r<n-1` sẽ bỏ mọi đoạn kết thúc tại n−1. Hoặc duyệt subset mask từ 1 có thể bỏ tập rỗng, gây sai khi bài cho tập rỗng là nghiệm hợp lệ.
-
-Trong bài scheduling, tập rỗng cần hợp lệ với score0.
-
-### 14.3. Sai ranh giới nửa mở
-
-Hai khoảng `[1,2)` và `[2,3)` **không chồng nhau**. Nếu oracle dùng điều kiện `end<start` thay vì `end<=start` thì cả oracle hoặc fast có thể sai.
-
-### 14.4. Sai phép phá hòa
-
-Nếu đề yêu cầu l nhỏ nhất rồi r nhỏ nhất, mà oracle ưu tiên đoạn ngắn nhất, mismatch có thể do **hai đặc tả khác nhau**.
-
-### 14.5. Tràn số
-
-Nếu cả fast và brute dùng `int` cho tổng n phần tử, chúng có thể cùng overflow và cho giá trị sai.
-
-Mã Java trong bài dùng `long` với `Math.addExact`/`Math.subtractExact` để phát hiện overflow ở các phép tính cần thiết; oracle cũng có giới hạn kiểu số. Với input lớn vượt long, có thể dùng `BigInteger` cho phép đối chiếu độc lập.
-
-### 14.6. Test chỉ sinh dữ liệu dễ
-
-Sinh duy nhất giá trị dương sẽ bỏ sót lỗi max-subarray toàn âm. Sinh interval không có trường hợp chạm biên sẽ bỏ sót lỗi `<`/`<=`.
-
-### 14.7. Test dừng quá sớm
-
-Thấy 100 ca PASS rồi suy ra chứng minh đúng là sai. Một bộ test cần nhiều lớp và có báo cáo phạm vi.
+A buggy algorithm can still satisfy many metamorphic relations. Metamorphic tests are a **complementary layer**, not a substitute for oracles and proofs.
 
 ---
 
-## 15. Java 17+: hai bài toán, hai oracle, test tái lập
+## 14. Common Oracle Pitfalls
 
-Tệp độc lập: **`BruteForceDifferentialDemo.java`**.
+### 14.1. Shared Buggy Logic Across Both Solutions
 
-Chương trình cung cấp:
+If both fast and brute call a buggy `calcScore` helper, both return the same wrong answer and "PASS."
 
-- `Best`: kết quả đoạn con (sum,left,right), đoạn không rỗng, tie-break rõ.
-- `fastMaxSubarray`: prefix-min O(n), chọn l sớm nhất khi cùng min.
-- `bruteMaxSubarray`: hai vòng l/r O(n²), không dựa vào prefix-min.
-- `Interval`: khoảng thời gian nửa mở, tự kiểm tra `start<end`.
-- `greedySchedule`: sort theo thời điểm kết thúc O(n log n).
-- `bruteIntervalCount`: liệt kê mọi tập con, kiểm tra mọi cặp khoảng; giới hạn n≤20.
-- `exhaustiveMaxTests`: kiểm tra tất cả **19.530 mảng** n=1..6 và giá trị −2..2.
-- `randomMaxTests`: **10.000 mảng** được sinh bằng `SplittableRandom` có seed cố định.
-- `randomIntervalTests`: **2.500 bộ khoảng** với n=0..10, bao gồm phần tử trùng/âm/chạm biên.
-- Trường hợp all-negative, tie-break, khoảng rỗng và từ chối input ngoài miền.
+Minimize shared core logic:
 
-**Đây là chương trình kiểm thử tính đúng**, không phải benchmark thời gian chạy tối ưu/vét cạn. Trên input lớn, không được chạy oracle brute scheduling có số tập con tăng theo cấp số nhân.
+- Let the oracle score directly.
+- Keep the fast solution's structures independent.
+- Include handwritten expected results for anchor cases.
+- Add independent property checks.
 
-### 15.1. Mã nguồn đầy đủ
+### 14.2. Incomplete Brute Force
+
+Looping `r<n-1` drops subarrays ending at `n−1`. Starting subset masks at `1` omits the empty set when empty schedules are valid.
+
+In interval scheduling, the empty set must be valid with score 0.
+
+### 14.3. Wrong Half-Open Boundary
+
+Intervals `[1,2)` and `[2,3)` are **disjoint**. If an oracle checks `end<start` instead of `end<=start`, the oracle itself is buggy.
+
+### 14.4. Mismatched Tie-Breaking
+
+If the spec asks for smallest `l` then smallest `r`, while the oracle prefers shortest length, mismatches reflect **two conflicting specs**.
+
+### 14.5. Integer Overflow
+
+If both fast and brute sum n terms in `int`, both can overflow identically and still agree.
+
+The Java code uses `long` with `Math.addExact`/`Math.subtractExact` to catch overflow; oracles share numeric limits too. For inputs exceeding `long`, use `BigInteger` for exact checks.
+
+### 14.6. Generating Only Easy Data
+
+Generating only positives misses all-negative max-subarray bugs. Generating only non-touching intervals misses `<` vs. `<=` bugs.
+
+### 14.7. Stopping Too Early
+
+Seeing 100 cases pass is not a proof. Build layered tests and report coverage scope honestly.
+
+---
+
+## 15. Java 17+: Two Problems, Two Oracles, Reproducible Tests
+
+Standalone file: **`BruteForceDifferentialDemo.java`**.
+
+The program provides:
+
+- `Best`: subarray result `(sum,left,right)`, nonempty, explicit tie-breaking.
+- `fastMaxSubarray`: O(n) prefix-min, keeping earliest `l` on minimum prefix ties.
+- `bruteMaxSubarray`: O(n²) nested `l`/`r` loops, independent of prefix-min.
+- `Interval`: half-open interval enforcing `start<end`.
+- `greedySchedule`: O(n log n) sort by finish time.
+- `bruteIntervalCount`: enumerates all subsets and checks all pairs; capped at n≤20.
+- `exhaustiveMaxTests`: checks all **19,530 arrays** of n=1..6 over −2..2.
+- `randomMaxTests`: **10,000 arrays** generated with fixed-seed `SplittableRandom`.
+- `randomIntervalTests`: **2,500 interval sets** with n=0..10, including duplicates, negatives, and touching boundaries.
+- Checks for all-negative, tie-breaks, empty intervals, and out-of-domain input rejection.
+
+**This is a correctness test harness**, not a performance benchmark comparing fast vs. brute runtime. Never run the exponential scheduling oracle on large inputs.
+
+### 15.1. Full Source Code
 
 ```java
 import java.util.ArrayList;
@@ -1418,16 +1416,16 @@ public final class BruteForceDifferentialDemo {
 }
 ```
 
-### 15.2. Cách biên dịch và chạy
+### 15.2. Compile and Run
 
-Với **JDK 17+**:
+With **JDK 17+**:
 
 ```bash
 javac BruteForceDifferentialDemo.java
 java BruteForceDifferentialDemo
 ```
 
-**Stdout kỳ vọng:**
+**Expected stdout:**
 
 ```text
 Max sample fast: sum=6 range=[3,6]
@@ -1444,61 +1442,61 @@ Empty max rejected: true
 Large oracle input rejected: true
 ```
 
-**Phạm vi cam kết:** stdout trên là các giá trị tất định khi chương trình chạy xong bình thường; nếu kiểm thử phát hiện mismatch, `AssertionError` sẽ làm chương trình dừng và in phản ví dụ thay vì in "PASS".
+**Scope note:** the stdout above is deterministic on normal completion; if any check detects a mismatch, `AssertionError` halts execution and prints the counterexample instead of `"PASS"`.
 
-### 15.3. Vì sao mã Java độc lập?
+### 15.3. Why Is the Java Code Standalone?
 
-Lớp public, các record, import và main nằm cùng một file. Không cần thư viện ngoài Java 17. Hai oracle nhận dữ liệu trực tiếp, không cần mạng, file input hoặc cấu hình hệ điều hành.
+The public class, records, imports, and `main` reside in one file, requiring nothing outside Java 17. Both oracles take in-memory data directly with no network, input files, or OS configuration.
 
-Các phép cộng và trừ liên quan tổng được kiểm tra bằng `Math.addExact` và `Math.subtractExact`. Điều kiện thí nghiệm dùng số nhỏ để không tràn long.
+Additions and subtractions involving sums are guarded with `Math.addExact` and `Math.subtractExact`. Experiments use small values so `long` never overflows.
 
-### 15.4. Oracle max không dùng chung thuật toán fast
+### 15.4. Max Oracle Shares No Fast-Solution Logic
 
-`bruteMaxSubarray` liệt kê cặp l/r và tính running sum. Nó không hỏi `minPrefix` và không gọi `fastMaxSubarray`.
+`bruteMaxSubarray` enumerates pairs `l/r` and accumulates `running` sums without consulting `minPrefix` or calling `fastMaxSubarray`.
 
-Phép so sánh tie-break được viết trực tiếp trong oracle, không gọi helper `better` mà fast sử dụng. Điều này giúp giảm rủi ro hai hàm cùng phụ thuộc vào một lỗi so sánh.
+Tie-break comparisons are written inline inside the oracle rather than calling `fast`'s `better` helper, lowering the risk of both sharing a comparison bug.
 
-### 15.5. Oracle interval kiểm tra từng cặp
+### 15.5. Interval Oracle Checks Every Pair
 
-`bruteIntervalCount` không sort intervals theo end. Nó chọn các phần tử theo mask rồi kiểm tra từng cặp được chọn xem có rời nhau không.
+`bruteIntervalCount` does not sort intervals by finish time. It selects subsets via bitmask and checks pairwise disjointness across every chosen pair.
 
-Do đó nếu comparator `greedySchedule` bị sửa sai (ví dụ theo start), oracle vẫn là một tiêu chuẩn độc lập.
+Hence even if `greedySchedule`'s comparator were broken (e.g., sorted by start time), the oracle remains an independent standard.
 
-### 15.6. Vì sao có giới hạn n≤20?
+### 15.6. Why the n≤20 Limit?
 
-Số subset là `2^n`. Với n=20:
+Subset count is `2^n`. At n=20:
 
 \[
 2^{20}=1\,048\,576.
 \]
 
-Với n=30:
+At n=30:
 
 \[
-2^{30}\approx1.07\ \text{tỷ}.
+2^{30}\approx1.07\ \text{billion}.
 \]
 
-Không phù hợp cho test lặp nhanh. Hơn nữa mã dùng int mask; dịch `1<<n` ở n lớn có vấn đề giới hạn bit. Giới hạn n≤20 là **chính sách an toàn của oracle**, không phải giới hạn của thuật toán greedy tối ưu.
+Far too slow for repeated tests. Moreover, `int` bitmasks face bit-width limits for `1<<n` at large n. The n≤20 limit is **the oracle's safety guard**, not a restriction on the optimal greedy algorithm.
 
-### 15.7. Vì sao test scheduling so count?
+### 15.7. Why Compare Count in Scheduling Tests?
 
-Đề mục 8 yêu cầu tối đa **số lượng**. Có thể có nhiều lịch tối ưu nên count là phần phải khớp. Mã còn kiểm tra rằng các khoảng greedy đã chọn **không chồng lấn**.
+Section 8 maximizes **count**. Multiple optimal schedules can exist, so counts must agree, and the harness also verifies the greedy selection is **pairwise non-overlapping**.
 
-Nếu đề thực tế còn yêu cầu định dạng/lựa chọn danh sách cụ thể, hãy bổ sung kiểm tra witness/tie-break theo đúng đề ấy.
+If a real problem specifies selecting a unique witness list, add witness/tie-break assertions matching that spec.
 
-### 15.8. Vì sao mã không benchmark?
+### 15.8. Why Doesn't This Code Benchmark?
 
-Các vòng 19.530 + 10.000 + 2.500 test có mục tiêu là tìm **mismatch**, không đo latency. Máy khác nhau có thời gian chạy khác, nhưng kết quả PASS/FAIL của các bộ kiểm thử hợp lệ vẫn phải phản ánh logic, không được kết luận tốc độ từ một lần chạy.
+The 19,530 + 10,000 + 2,500 runs target **mismatches**, not latency. Execution times vary across machines, whereas PASS/FAIL reflects logical correctness and must never be conflated with speed from a single run.
 
 ---
 
-## 16. Những phép kiểm thử cần có ngoài random
+## 16. Tests Needed Beyond Random Generation
 
-### 16.1. Test mẫu do người tính tay
+### 16.1. Hand-Calculated Sample Cases
 
-Với max-subarray:
+For max-subarray:
 
-| Input | Kết quả theo đặc tả |
+| Input | Result per Spec |
 | --- | --- |
 | `[-7]` | sum=−7,[0,0] |
 | `[0,0,0]` | sum=0,[0,0] |
@@ -1507,53 +1505,53 @@ Với max-subarray:
 | `[1,2,3]` | sum=6,[0,2] |
 | `[-2,1,-3,4,-1,2,1,-5,4]` | sum=6,[3,6] |
 
-Các ca này có ý nghĩa riêng và không phụ thuộc vào generator.
+These anchor cases do not depend on any generator.
 
-### 16.2. Biên interval
+### 16.2. Interval Boundaries
 
 | Input | Optimum |
 | --- | ---: |
-| Không có khoảng | 0 |
-| Một khoảng [1,2) | 1 |
+| No intervals | 0 |
+| One interval [1,2) | 1 |
 | [1,2),[2,3) | 2 |
 | [1,3),[2,4) | 1 |
 | [1,2),[1,2) | 1 |
 | [0,10),[1,2),[2,3),[3,4) | 3 |
 
-### 16.3. Kiểm tra giới hạn số
+### 16.3. Numeric Limit Checks
 
-Với long, nên có chính sách:
+For `long`, adopt an explicit policy:
 
-- Nếu đề bảo đảm tổng luôn trong long, dùng long.
-- Nếu có thể vượt long, dùng `BigInteger` trong cài đặt cần chính xác.
-- Nếu đầu vào trái giới hạn, ném exception rõ.
+- If sums are guaranteed within `long`, use `long`.
+- If sums can exceed `long`, use `BigInteger` where exactness is required.
+- If inputs exceed bounds, throw a clear exception.
 
-Đừng lấy việc fast/brute cùng tràn int thành bằng chứng đúng.
+Never treat both fast and brute overflowing `int` identically as evidence of correctness.
 
-### 16.4. Tính độc lập của dữ liệu
+### 16.4. Input Independence
 
-Oracle và fast nên nhận **bản sao input** nếu một trong hai có thể sửa dữ liệu tại chỗ:
+Pass **copies of inputs** to fast and oracle if either can mutate data in-place:
 
 ```java
 Result fast = fastSolve(input.clone());
 Result brute = bruteSolve(input.clone());
 ```
 
-Nếu chạy fast làm thay đổi mảng rồi brute dùng chính mảng đã đổi, phép so sánh không còn trên cùng input ban đầu.
+If fast mutates the array and brute runs on the mutated array, both are no longer solving the same input.
 
-Trong mã minh họa, hai hàm max-subarray chỉ đọc `long[]`; greedy clone mảng interval trước khi sort, nên không sửa thứ tự input.
+In the sample code, both max-subarray methods only read `long[]`; greedy clones the interval array before sorting, leaving input untouched.
 
-### 16.5. Kiểm tra determinism
+### 16.5. Determinism Checks
 
-Hai lần chạy cùng input/seed cần cho cùng kết quả nếu thuật toán được thiết kế deterministic. Với thuật toán có nhiều nghiệm tối ưu được chấp nhận, phải xác định có cần cùng witness hay chỉ cùng score.
+Two runs on identical input and seed must yield identical outputs for deterministic algorithms. When multiple optimal witnesses are valid, specify whether identical witnesses or merely identical scores are required.
 
 ---
 
-## 17. Công thức độ phức tạp và ngân sách test
+## 17. Complexity Formulas and Test Budgets
 
-### 17.1. Bài đoạn con tổng lớn nhất
+### 17.1. Maximum Subarray Sum
 
-Với n:
+For size n:
 
 \[
 T_{\text{brute}}(n)=\Theta(n^2),
@@ -1563,25 +1561,25 @@ T_{\text{brute}}(n)=\Theta(n^2),
 T_{\text{fast}}(n)=\Theta(n).
 \]
 
-Cho n=12, chỉ có:
+At n=12, only:
 
 \[
 12\cdot13/2=78
 \]
 
-đoạn con, rất nhỏ cho một test.
+subarrays exist — tiny for one test.
 
-Cho n=100000, số đoạn:
+At n=100,000, subarray count is:
 
 \[
 100000\cdot100001/2=5\,000\,050\,000,
 \]
 
-quá nhiều nếu mỗi test đều xét hết.
+far too many for repeated oracle checks.
 
-### 17.2. Bài chọn khoảng
+### 17.2. Interval Scheduling
 
-Với n khoảng:
+For n intervals:
 
 \[
 T_{\text{brute}}(n)=O(2^n n^2),
@@ -1591,28 +1589,28 @@ T_{\text{brute}}(n)=O(2^n n^2),
 T_{\text{greedy}}(n)=O(n\log n).
 \]
 
-Với n=10, `2^{10}=1024` subset, có thể kiểm tra nhiều lần.
+At n=10, `2^{10}=1024` subsets, cheap to test many times.
 
-Với n=20, `2^{20}=1048576` subset, đã khá lớn. Với n=30, sẽ rất đắt.
+At n=20, `2^{20}=1048576` subsets, already heavy. At n=30, prohibitive.
 
-### 17.3. Chọn ngân sách test
+### 17.3. Budgeting Tests
 
-Một bộ test thực tế có thể chia:
+A practical suite splits into:
 
-- **Unit cases thủ công:** rất ít nhưng mạnh về lỗi biên.
-- **Exhaustive tiny:** đủ để chứng minh trên một miền hữu hạn nhỏ.
-- **Random differential:** nhiều ca đa dạng hơn.
-- **Metamorphic:** kiểm tra thêm quan hệ mà không cần oracle.
-- **Regression:** luôn giữ phản ví dụ đã tìm thấy.
-- **Performance:** riêng biệt, dùng input lớn nhưng không bắt brute chạy.
+- **Handwritten unit cases:** few in number, sharp on boundaries.
+- **Tiny exhaustive:** proves behavior over a finite small domain.
+- **Seeded random differential:** broadens diversity.
+- **Metamorphic:** checks extra invariants where oracles are unavailable.
+- **Regression:** permanently retains discovered counterexamples.
+- **Performance:** separate runs on large inputs without running brute force.
 
-Không nhất thiết phải sinh hàng triệu input nếu mỗi oracle dùng O(2^n) với n lớn; quan trọng là **phân phối test và tổng ngân sách phù hợp**.
+You do not need millions of O(2^n) oracle runs; what matters is **input distribution and an appropriate total budget**.
 
 ---
 
-## 18. Phân tích một mismatch đúng cách
+## 18. Analyzing a Mismatch Properly
 
-Giả sử log:
+Suppose logs show:
 
 ```text
 seed=20261110
@@ -1622,72 +1620,72 @@ expected=sum=0 left=0 right=0
 actual=sum=0 left=2 right=2
 ```
 
-Cần làm:
+Steps:
 
-1. Kiểm tra đặc tả tie-break: l nhỏ nhất rồi r nhỏ nhất.
-2. Kiểm tra oracle có bao phủ mọi đoạn và tie-break đúng.
-3. Kiểm tra fast giữ chỉ số sớm nhất khi minPrefix bằng nhau chưa.
-4. Xem có dùng `<=` thay cho `<` khi cập nhật minPrefix không.
-5. Thu nhỏ input, có thể `[0,0]` đã đủ gây lỗi.
-6. Viết regression với expected cho `[0,0]`.
-7. Sửa thuật toán, chạy lại toàn bộ test.
+1. Check the tie-break spec: smallest l, then smallest r.
+2. Check whether the oracle covers every subarray with exact tie-breaking.
+3. Check whether fast preserves the earliest index on `minPrefix` ties.
+4. Check for `<=` used instead of `<` when updating `minPrefix`.
+5. Shrink the input; `[0,0]` likely suffices to trigger the bug.
+6. Add a regression test with expected output for `[0,0]`.
+7. Fix the implementation and rerun the entire suite.
 
-Không nên chỉ đổi expected theo actual để "xanh" CI mà không xác định logic.
+Never alter expected values to match actual outputs just to turn CI green without verifying logic.
 
-### 18.1. Phân loại lỗi
+### 18.1. Bug Classification
 
-| Triệu chứng | Nghi vấn |
+| Symptom | Suspect |
 | --- | --- |
-| Fast sai tổng, brute đúng | Sai trạng thái, chuyển, chỉ số, overflow |
-| Tổng bằng nhưng index khác | Tie-break hoặc hai nghiệm đều hợp lệ |
-| Witness không hợp lệ | Kiểm tra ràng buộc trong thuật toán |
-| Mismatch chỉ ở n=0/1 | Khởi tạo, đoạn rỗng, biên |
-| Mismatch ở giá trị lớn | Overflow hoặc so sánh |
-| Mismatch sau khi sort | Comparator, sửa input gốc |
-| Mismatch chỉ khi trùng | Quy tắc strict/non-strict, tie-break |
-| Random pass nhưng hand case fail | Generator chưa bao phủ cấu trúc quan trọng |
+| Fast gives wrong sum, brute is right | Wrong state, transitions, indices, or overflow |
+| Sums match, indices differ | Tie-breaking bug or two valid optima |
+| Infeasible witness | Missing constraint checks in algorithm |
+| Mismatch only at n=0/1 | Initialization, empty subarrays, boundaries |
+| Mismatch at large values | Overflow or comparison bug |
+| Mismatch after sorting | Comparator or mutated original input |
+| Mismatch only on duplicates | Strict vs. non-strict comparison, tie-breaking |
+| Random passes, hand cases fail | Generator misses key structural shapes |
 
-### 18.2. Cần sửa oracle khi nào?
+### 18.2. When Should the Oracle Be Fixed?
 
-Nếu phân tích toán học cho thấy oracle thiếu phương án hoặc tính score sai, oracle phải được sửa. Hãy giữ một vài đáp án tính tay để kiểm tra cả oracle.
+If mathematical analysis reveals the oracle skipped candidates or mis-scored them, fix the oracle. Keep a few hand-computed expected cases to audit the oracle itself.
 
-Đừng mặc định **fast luôn sai** khi có mismatch: đôi khi oracle mới là nguyên nhân.
+Never assume **fast is always wrong** on mismatch: sometimes the oracle has the bug.
 
-### 18.3. Mismatch do khác định nghĩa
+### 18.3. Mismatches from Differing Definitions
 
-Ví dụ bài chọn khoảng dùng [start,end) còn một cài đặt dùng [start,end] sẽ khác ở hai khoảng chạm biên. Lúc ấy cần thống nhất đề trước khi sửa code.
-
----
-
-## 19. Khi nào không nên dùng oracle brute?
-
-### 19.1. Input lớn
-
-Nếu brute có O(n!) hay O(2^n), không dùng nó cho n lớn. Chia test thành vùng n nhỏ có oracle và vùng n lớn có invariant/metamorphic/benchmark.
-
-### 19.2. Kết quả không xác định duy nhất
-
-Nếu đề cho phép nhiều nghiệm, chỉ so output như chuỗi có thể tạo lỗi giả (*false positive*). Kiểm tra tính hợp lệ và mục tiêu tối ưu thay vì đòi witness giống tuyệt đối.
-
-### 19.3. Input khó biểu diễn
-
-Một số vấn đề có dữ liệu đầu vào rất lớn hoặc dữ liệu bên ngoài; không thể đơn giản vét cạn toàn bộ. Hãy xây mô hình nhỏ, trừu tượng hóa điều kiện cốt lõi và oracle theo mô hình ấy.
-
-### 19.4. Bài có xác suất
-
-Với thuật toán ngẫu nhiên, không phải mọi lần chạy đều có cùng witness. Có thể kiểm tra phân phối, xác suất lỗi hoặc quy định seed, tùy đặc tả. Không ép so bit từng run nếu output hợp lệ có nhiều lựa chọn.
-
-### 19.5. Bài có thời gian thực/concurrency
-
-Một oracle tuần tự có thể kiểm tra **giá trị cuối** nhưng không chứng minh hệ thống không có race, deadlock hoặc vi phạm linearizability. Cần thêm test lập lịch, phân tích happens-before hoặc model checking phù hợp.
+For example, interval scheduling using `[start,end)` vs. an implementation using `[start,end]` will diverge on boundary-touching intervals. Align on the specification before modifying code.
 
 ---
 
-## 20. Các phương pháp bổ trợ
+## 19. When Not to Use Brute-Force Oracles
 
-### 20.1. Assertions và invariant
+### 19.1. Large Inputs
 
-Ví dụ:
+With O(n!) or O(2^n) brute force, never run it on large n. Split tests into small-n oracle coverage and large-n invariant/metamorphic/benchmark coverage.
+
+### 19.2. Non-Unique Outputs
+
+When multiple answers are allowed, comparing serialized strings causes false positives. Validate feasibility and optimality instead of demanding identical witnesses.
+
+### 19.3. Hard-to-Represent Inputs
+
+Some problems involve huge external datasets or rich real-world state that cannot be brute-forced directly. Build small abstracted models capturing the core constraints and apply oracles there.
+
+### 19.4. Randomized Algorithms
+
+Randomized algorithms do not return identical witnesses across runs. Test output distributions, failure probabilities, or fixed seeds per specification rather than asserting bitwise identity where multiple choices are valid.
+
+### 19.5. Real-Time / Concurrency Problems
+
+A sequential oracle can check **final values** without proving absence of data races, deadlocks, or linearizability violations. Add schedule testing, happens-before analysis, or bounded model checking as appropriate.
+
+---
+
+## 20. Complementary Techniques
+
+### 20.1. Assertions and Invariants
+
+Example:
 
 ```java
 assert left >= 0;
@@ -1695,294 +1693,294 @@ assert right < n;
 assert left <= right;
 ```
 
-Assertions có thể bị tắt tùy cấu hình JVM, nên với điều kiện input cần được kiểm tra trong production, dùng exception rõ ràng thay vì dựa hoàn toàn vào `assert`.
+Assertions can be disabled via JVM configuration, so enforce production input contracts with explicit exceptions rather than relying solely on `assert`.
 
-### 20.2. Property-based testing
+### 20.2. Property-Based Testing
 
-Sinh input có cấu trúc và kiểm tra nhiều tính chất:
+Generate structured inputs and verify universal properties:
 
-- Kết quả là nghiệm hợp lệ.
-- Giá trị không tệ hơn một phương án cơ sở.
-- Kết quả không đổi dưới phép biến đổi bảo toàn bài toán.
-- Cấu trúc dữ liệu giữ invariant sau mỗi thao tác.
+- Output is a feasible solution.
+- Objective score is no worse than a baseline solution.
+- Output transforms predictably under problem-preserving transformations.
+- Data structures preserve invariants after every operation.
 
-Thư viện property-based testing có thể tự shrink; tuy nhiên người học vẫn cần hiểu vì sao quan hệ được kiểm tra là đúng.
+Property-based libraries can shrink automatically; still, developers must understand why each checked property is sound.
 
-### 20.3. Model checking nhỏ
+### 20.3. Small Model Checking
 
-Với các hệ hữu hạn ít trạng thái, có thể duyệt các trạng thái và chuyển tiếp, hoặc các lịch xen kẽ hợp lệ. Khác với vét cạn phương án của bài toán tối ưu, model checking thường tập trung vào **tính an toàn và trạng thái** của một hệ thống.
+For finite systems with small state spaces, explore all reachable states, transitions, or valid interleavings. Unlike optimization brute force, model checking focuses on **safety and state invariants** of a system.
 
-### 20.4. Sanitizers và các công cụ bổ trợ
+### 20.4. Sanitizers and Static Analyzers
 
-Với ngôn ngữ phù hợp, static analyzer và sanitizer giúp phát hiện lỗi bộ nhớ/undefined behavior. Với Java, lỗi out-of-bounds thường ném exception thay vì âm thầm ghi qua bộ nhớ, nhưng vẫn có thể có race condition, lỗi logic và resource leak.
+In appropriate languages, static analyzers and sanitizers catch memory errors and undefined behavior. In Java, out-of-bounds accesses throw exceptions rather than silently corrupting memory, yet race conditions, logic bugs, and resource leaks still occur.
 
-Các công cụ đó **bổ sung**, không thay chứng minh tính đúng hay oracle.
-
----
-
-## 21. Danh sách lỗi thường gặp
-
-1. **Viết fast trước rồi dùng chính fast làm expected.**
-2. **Sao chép cùng logic giữa fast và oracle**, khiến lỗi chung không bị phát hiện.
-3. **Không định nghĩa output khi nhiều nghiệm tối ưu**, so witness sai.
-4. **Chỉ so score nhưng quên kiểm tra witness hợp lệ.**
-5. **Dùng số lớn làm brute quá chậm**, không giới hạn n.
-6. **Không tính 2^n/n! trước khi đặt số test.**
-7. **Vét cạn thiếu mask0**, sai với bài cho nghiệm rỗng.
-8. **Vét cạn thiếu l=r**, bỏ đoạn một phần tử.
-9. **Vét cạn thiếu r=n−1**, bỏ đoạn kết thúc cuối.
-10. **Cho phép đoạn rỗng ở max-subarray**, sai nếu đề yêu cầu không rỗng.
-11. **Khởi tạo best=0 cho mảng toàn âm.**
-12. **Dùng minPrefix cập nhật trước khi xét ứng viên**, tạo đoạn rỗng.
-13. **Dùng <= thay < khi chọn minPrefix**, phá tie-break sớm nhất.
-14. **So sánh int trong tổng lớn**, bị overflow.
-15. **Tin rằng hai chương trình cùng overflow thì kết quả đúng.**
-16. **Dùng Comparator trả a.end-b.end**, có thể overflow int; nên dùng comparingInt/Integer.compare.
-17. **Nhầm [start,end) với [start,end]**, xử lý khoảng chạm biên sai.
-18. **Dùng greedy earliest start cho interval scheduling**, có phản ví dụ.
-19. **Dùng greedy earliest finish cho weighted intervals**, có thể sai.
-20. **Sort input tại chỗ rồi cho oracle nhận input đã đổi**, giảm tính độc lập.
-21. **Random chỉ sinh toàn số dương**, không test toàn âm.
-22. **Random không sinh số trùng**, bỏ bug tie-break.
-23. **Random không sinh n=0,1**, bỏ lỗi khởi tạo/biên.
-24. **Không dùng seed cố định**, khó tái hiện lỗi.
-25. **Chỉ lưu seed không lưu input**, generator thay đổi làm mất phản ví dụ.
-26. **Đang có mismatch nhưng vẫn in PASS**, báo cáo giả.
-27. **Thu nhỏ phản ví dụ làm input không hợp lệ**, dẫn đến kết luận sai.
-28. **Shrinker chỉ so score, mất lỗi tie-break.**
-29. **Mặc định fast sai khi mismatch**, dù oracle có thể sai.
-30. **Sửa expected theo actual mà không giải thích**, che lỗi.
-31. **Chỉ so kết quả ở cuối nhiều thao tác cập nhật**, bỏ lỗi tạm thời ở giữa.
-32. **Với graph path, chỉ so khoảng cách mà không xác minh đường đi.**
-33. **Với matching, chỉ so số cặp mà không kiểm tra đỉnh trùng.**
-34. **Với MST, chỉ so trọng số mà không kiểm tra tính chất cây.**
-35. **Với floating point, so bằng bit bất chấp sai số do thứ tự cộng.**
-36. **Dùng metamorphic relation sai**, như nhân c âm rồi mong nguyên nghiệm max-subarray.
-37. **Tin rằng metamorphic PASS thay được oracle và chứng minh.**
-38. **Chỉ test P=1 với thuật toán song song rồi kết luận không có race.**
-39. **Đo tốc độ của brute rồi cho đó là kiểm thử tính đúng.**
-40. **Không giữ regression sau khi sửa bug**, lỗi tái diễn.
-41. **Thiếu kiểm tra null/empty và giới hạn n**, lỗi khó hiểu.
-42. **Sinh dữ liệu ngoài ràng buộc rồi chê thuật toán sai**, sai phạm vi test.
-43. **Không phân biệt số ca test với số phương án được oracle xét**, đánh giá chi phí sai.
-44. **Tuyên bố test hữu hạn chứng minh đúng cho mọi input**, vượt giới hạn bằng chứng.
-45. **Không ghi rõ phiên bản đặc tả và quy tắc tie-break**, test lâu dài mất nhất quán.
+These tools **complement** rather than replace correctness proofs and oracles.
 
 ---
 
-## 22. Bài tập tự kiểm tra
+## 21. Common Mistakes Checklist
 
-### Bài 1
-Vì sao một thuật toán O(n) vẫn cần kiểm thử với oracle O(n²)?
+1. **Writing fast first and using fast itself as expected truth.**
+2. **Copying core logic between fast and oracle**, hiding shared bugs.
+3. **Leaving multi-optimum output rules undefined**, enforcing wrong witness comparisons.
+4. **Checking only objective score while forgetting witness feasibility.**
+5. **Picking large n for brute force**, stalling tests.
+6. **Forgetting `2^n` / `n!` growth before setting test counts.**
+7. **Omitting `mask=0` in subset enumeration**, failing when the empty set is valid.
+8. **Omitting `l=r` in subarray enumeration**, skipping single-element subarrays.
+9. **Omitting `r=n−1`**, skipping subarrays ending at the last element.
+10. **Allowing empty subarrays in nonempty max-subarray problems.**
+11. **Initializing `best=0` on all-negative arrays.**
+12. **Updating `minPrefix` before scoring candidates**, creating empty subarrays.
+13. **Using `<=` instead of `<` for `minPrefix`**, breaking earliest-left tie-breaking.
+14. **Comparing `int` sums on large totals**, overflowing.
+15. **Assuming identical `int` overflows mean two programs are right.**
+16. **Writing `Comparator` returning `a.end-b.end`**, risking `int` overflow; use `comparingInt`/`Integer.compare`.
+17. **Confusing `[start,end)` with `[start,end]`**, mishandling touching boundaries.
+18. **Using earliest-start greedy for interval scheduling**, which has simple counterexamples.
+19. **Using earliest-finish greedy for weighted intervals**, which is suboptimal.
+20. **Sorting input in-place and passing the modified array to the oracle**, breaking independence.
+21. **Generating only positive random values**, missing all-negative cases.
+22. **Generating no duplicates**, missing tie-break bugs.
+23. **Skipping n=0, 1 in generators**, missing boundary/init bugs.
+24. **Not using fixed seeds**, making bugs hard to replay.
+25. **Saving only seeds without concrete failing inputs**, losing reproducers when generators evolve.
+26. **Printing PASS despite mismatches**, producing false passes.
+27. **Shrinking counterexamples into invalid inputs**, drawing wrong conclusions.
+28. **Shrinking using score only**, hiding tie-break bugs.
+29. **Assuming fast is always wrong on mismatch**, when the oracle may be buggy.
+30. **Adjusting expected outputs to match actual outputs without proof**, masking bugs.
+31. **Comparing data-structure state only at the end of a long operation batch**, missing mid-run bugs.
+32. **Comparing only shortest-path distance without validating path edges.**
+33. **Comparing only matching cardinality without checking vertex disjointness.**
+34. **Comparing only MST total weight without verifying tree properties.**
+35. **Comparing floating-point bitwise equality across different summation orders.**
+36. **Applying invalid metamorphic relations**, such as negative scaling expecting unchanged max-subarray indices.
+37. **Assuming passing metamorphic tests replaces oracles and proofs.**
+38. **Testing parallel code only at `P=1` and concluding race-freedom.**
+39. **Timing brute force and treating it as correctness testing.**
+40. **Omitting regression tests after bug fixes**, letting bugs return.
+41. **Omitting null/empty and n-bound checks**, causing confusing errors.
+42. **Generating out-of-contract inputs and blaming the algorithm.**
+43. **Confusing test-case count with candidate count inspected by the oracle**, misjudging cost.
+44. **Claiming finite tests prove universal correctness**, overstating evidence.
+45. **Omitting specification versions and tie-break rules**, causing test suites to drift over time.
 
-### Bài 2
-Định nghĩa brute-force oracle.
+---
 
-### Bài 3
-Điều gì khiến hai cài đặt có thể cùng sai dù kết quả khớp?
+## 22. Self-Check Exercises
 
-### Bài 4
-Phân biệt giá trị tối ưu và nghiệm đạt tối ưu.
+### Exercise 1
+Why does an O(n) algorithm still need checking against an O(n²) oracle?
 
-### Bài 5
-Với max-subarray, tại sao phải định nghĩa rõ có cho đoạn rỗng hay không?
+### Exercise 2
+Define a brute-force oracle.
 
-### Bài 6
-Theo đặc tả bài này, nếu hai đoạn có cùng tổng, chọn đoạn nào?
+### Exercise 3
+What can cause two implementations to agree even when both are wrong?
 
-### Bài 7
-Với a=[-4,-1,-7], đáp án là gì?
+### Exercise 4
+Distinguish optimal value from an optimal feasible witness.
 
-### Bài 8
-Với a=[0,0,0], đáp án là gì?
+### Exercise 5
+For max-subarray, why must we state explicitly whether empty subarrays are permitted?
 
-### Bài 9
-Với a=[2,-2,2], quy tắc tie-break chọn đoạn nào?
+### Exercise 6
+Under this lesson's specification, if two subarrays share the same sum, which wins?
 
-### Bài 10
-Với n phần tử, có bao nhiêu đoạn [l,r] không rỗng?
+### Exercise 7
+For `a=[-4,-1,-7]`, what is the answer?
 
-### Bài 11
-Tại sao vòng l/r với running sum có O(n²), không phải O(n³)?
+### Exercise 8
+For `a=[0,0,0]`, what is the answer?
 
-### Bài 12
-Viết công thức tổng đoạn từ prefix.
+### Exercise 9
+For `a=[2,-2,2]`, which subarray does tie-breaking select?
 
-### Bài 13
-Với một r cố định, tìm tổng đoạn lớn nhất bằng min prefix thế nào?
+### Exercise 10
+For n elements, how many nonempty `[l,r]` subarrays exist?
 
-### Bài 14
-Tại sao cập nhật minPrefix sau khi xét candidate?
+### Exercise 11
+Why is the `l`/`r` loop with running sum O(n²) rather than O(n³)?
 
-### Bài 15
-Tại sao dùng dấu < chứ không dùng <= khi cập nhật minPrefix?
+### Exercise 12
+Write the subarray sum formula using prefix sums.
 
-### Bài 16
-Độ phức tạp của fast max-subarray và brute max-subarray?
+### Exercise 13
+For fixed r, how do you find the maximum subarray sum using minimum prefix?
 
-### Bài 17
-Với n=1..6 và 5 giá trị mỗi phần tử, tổng số mảng là bao nhiêu?
+### Exercise 14
+Why update `minPrefix` after evaluating the candidate?
 
-### Bài 18
-Tại sao exhaustive tiny không phải chứng minh cho mọi n?
+### Exercise 15
+Why use `<` rather than `<=` when updating `minPrefix`?
 
-### Bài 19
-Seed có lợi gì trong differential fuzzing?
+### Exercise 16
+Complexity of fast max-subarray and brute max-subarray?
 
-### Bài 20
-Tại sao phải lưu input khi thấy mismatch?
+### Exercise 17
+For n=1..6 and 5 values per element, how many total arrays exist?
 
-### Bài 21
-Cho hai khoảng [1,2) và [2,3). Chúng có tương thích không?
+### Exercise 18
+Why isn't tiny exhaustive testing a proof for all n?
 
-### Bài 22
-Greedy chọn khoảng không giao nhau nhiều nhất nên sort theo yếu tố gì?
+### Exercise 19
+What is the benefit of a seed in differential fuzzing?
 
-### Bài 23
-Cho phản ví dụ greedy "bắt đầu sớm nhất" sai.
+### Exercise 20
+Why save the concrete input when a mismatch occurs?
 
-### Bài 24
-Oracle interval scheduling liệt kê những gì?
+### Exercise 21
+Given `[1,2)` and `[2,3)`, are they compatible?
 
-### Bài 25
-Vì sao oracle interval kiểm tra từng cặp là độc lập với greedy sort theo end?
+### Exercise 22
+How should greedy sort intervals to maximize non-overlapping count?
 
-### Bài 26
-Với n=10, oracle có tối đa bao nhiêu mask?
+### Exercise 23
+Give a counterexample breaking "earliest start" greedy.
 
-### Bài 27
-Với n=20, có bao nhiêu subset?
+### Exercise 24
+What does the interval-scheduling oracle enumerate?
 
-### Bài 28
-Nếu đề chỉ yêu cầu số khoảng tối đa, có nên so nguyên danh sách greedy với danh sách oracle không?
+### Exercise 25
+Why is the pairwise-checking interval oracle independent of earliest-finish greedy?
 
-### Bài 29
-Nếu phải trả danh sách, cần kiểm tra thêm gì ngoài kích thước?
+### Exercise 26
+At n=10, how many masks does the oracle check at most?
 
-### Bài 30
-Greedy earliest-finish có tự đúng cho weighted interval scheduling không?
+### Exercise 27
+At n=20, how many subsets exist?
 
-### Bài 31
-Shrinking có mục đích gì?
+### Exercise 28
+If the spec asks only for maximum count, should you compare greedy's list directly to the oracle's list?
 
-### Bài 32
-Khi shrink một khoảng, cần giữ điều kiện hợp lệ nào?
+### Exercise 29
+When returning a schedule list, what must be checked beyond cardinality?
 
-### Bài 33
-Nêu metamorphic relation đúng cho max-subarray khi nhân c>0.
+### Exercise 30
+Is earliest-finish greedy optimal for weighted interval scheduling?
 
-### Bài 34
-Nêu metamorphic relation cho interval scheduling khi tịnh tiến thời gian.
+### Exercise 31
+What is the goal of shrinking?
 
-### Bài 35
-Thêm một khoảng vào tập có thể làm optimum giảm không?
+### Exercise 32
+When shrinking an interval, what validity constraint must hold?
 
-### Bài 36
-Vì sao metamorphic PASS không chứng minh thuật toán đúng?
+### Exercise 33
+State a valid metamorphic relation for max-subarray under scaling by `c>0`.
 
-### Bài 37
-Nếu hai lời giải cùng tràn int, đối chiếu có thể báo PASS giả không?
+### Exercise 34
+State a metamorphic relation for interval scheduling under time translation.
 
-### Bài 38
-Vì sao cần test toàn âm, tất cả 0 và các giá trị trùng?
+### Exercise 35
+Can adding an interval decrease the maximum count?
 
-### Bài 39
-Với thuật toán đồ thị trả đường đi, vì sao so độ dài chưa đủ?
+### Exercise 36
+Why doesn't passing metamorphic tests prove an algorithm is right?
 
-### Bài 40
-Phân biệt oracle test và performance benchmark.
+### Exercise 37
+If two solutions share an `int` overflow bug, can differential testing falsely report PASS?
 
-### Bài 41
-Nếu hiện mismatch, ba thông tin nào tối thiểu nên in?
+### Exercise 38
+Why test all-negative, all-zero, and duplicate values?
 
-### Bài 42
-Khi nào nên thêm ca vào regression suite?
+### Exercise 39
+For graph shortest-path algorithms, why isn't comparing distance alone enough?
 
-### Bài 43
-Tại sao một oracle có thể cần n≤20 dù greedy chạy được n lớn?
+### Exercise 40
+Contrast oracle testing with performance benchmarking.
 
-### Bài 44
-Bài toán cho phép nhiều nghiệm tối ưu nhưng không có tie-break. Hãy thiết kế phép so sánh phù hợp.
+### Exercise 41
+On mismatch, what three minimum pieces of information should be printed?
 
-### Bài 45
-Sau 10.000 test random đều đúng, có được kết luận thuật toán đúng với mọi input không?
+### Exercise 42
+When should a failing case be added to the regression suite?
 
-### Đáp án gợi ý
+### Exercise 43
+Why might an oracle require n≤20 even when greedy runs on huge n?
 
-1. Độ phức tạp là chi phí, không chứng minh cài đặt không mắc lỗi logic/biên/tie-break.
-2. Cài đặt đơn giản liệt kê đầy đủ phương án trong miền nhỏ, dùng làm expected.
-3. Cùng dùng helper hoặc giả định sai; cùng lỗi tràn số; cùng đặc tả sai.
-4. Giá trị tối ưu là score; nghiệm phải thỏa ràng buộc và đạt score ấy.
-5. Toàn âm sẽ khác: nếu cho rỗng có thể nhận 0, nếu không phải chọn phần tử lớn nhất.
-6. Ưu tiên tổng lớn, tiếp đó l nhỏ nhất, rồi r nhỏ nhất.
-7. Sum−1, đoạn [1,1].
-8. Sum0, đoạn [0,0].
-9. Sum2, đoạn [0,0].
+### Exercise 44
+A problem permits multiple optima without a tie-breaker. Design an appropriate comparison.
+
+### Exercise 45
+After 10,000 passing random tests, can we conclude the algorithm works on every input?
+
+### Suggested Answers
+
+1. Complexity measures cost, not absence of logic, boundary, or tie-break bugs.
+2. A simple implementation enumerating all small-domain candidates as expected ground truth.
+3. Sharing buggy helpers or assumptions, shared numeric overflow, or shared misinterpretation of the spec.
+4. Optimal value is the objective score; a witness must satisfy all constraints and achieve that score.
+5. All-negative inputs differ: allowing empty gives 0, while nonempty requires selecting the largest element.
+6. Larger sum first, then smallest `l`, then smallest `r`.
+7. Sum −1, subarray `[1,1]`.
+8. Sum 0, subarray `[0,0]`.
+9. Sum 2, subarray `[0,0]`.
 10. `n(n+1)/2`.
-11. Mỗi r mở rộng chỉ thêm a[r] một lần, không quét lại đoạn.
+11. Extending `r` adds `a[r]` once without rescanning `[l,r]`.
 12. `P[r+1]-P[l]`.
 13. `P[r+1]-min(P[0..r])`.
-14. Để minPrefix không bao gồm P[r+1], tránh ứng viên đoạn rỗng.
-15. Giữ chỉ số l sớm nhất khi nhiều prefix bằng nhau.
-16. O(n) và O(n²), cùng bộ nhớ phụ O(1).
-17. 19.530.
-18. Chỉ bao phủ tập n/giá trị nhỏ đã chọn.
-19. Tái hiện thứ tự sinh ca để debug/regression.
-20. Generator có thể đổi; input cụ thể là phản ví dụ trực tiếp.
-21. Có, hai khoảng nửa mở chỉ chạm tại biên.
-22. Thời điểm kết thúc tăng dần.
-23. [0,10),[1,2),[2,3),[3,4): earliest start được1, tối ưu3.
-24. Mọi tập con qua bitmask và kiểm tra từng cặp tương thích.
-25. Vì không dùng comparator/quy tắc greedy để quyết định tính hợp lệ.
+14. To keep `P[r+1]` out of `minPrefix`, preventing empty subarray candidates.
+15. Preserves the earliest `l` when multiple prefix sums tie.
+16. O(n) and O(n²), both with O(1) auxiliary memory.
+17. 19,530.
+18. Covers only the chosen small n and value domain.
+19. Replays the exact generated sequence for debugging and regression.
+20. Generators may change; the concrete input is a self-contained counterexample.
+21. Yes, half-open intervals touching at an endpoint do not overlap.
+22. Ascending finish time.
+23. `[0,10),[1,2),[2,3),[3,4)`: earliest start gets 1, optimum is 3.
+24. All bitmask subsets, verifying pairwise compatibility.
+25. It does not rely on greedy's comparator or selection rule to test feasibility.
 26. `2^{10}=1024`.
 27. `2^{20}=1048576`.
-28. Không; so số lượng và tính hợp lệ vì có thể nhiều lịch tối ưu.
-29. Các khoảng thuộc input, không lặp sai, đôi một không chồng lấn, số lượng tối ưu.
-30. Không; phải xét tổng trọng số, thường dùng DP.
-31. Tìm phản ví dụ ngắn và dễ hiểu hơn mà vẫn còn mismatch.
-32. `start<end` và mọi ràng buộc input khác.
-33. Nhân c dương giữ đoạn tối ưu và nhân tổng với c nếu không overflow.
-34. Cộng một hằng k vào mọi start/end giữ optimum.
-35. Không, vì mọi nghiệm cũ vẫn hợp lệ trong tập mới.
-36. Thuật toán sai vẫn có thể giữ một số quan hệ biến hình.
-37. Có, cả hai có thể cùng sai do cùng kiểu dữ liệu.
-38. Chúng chạm các nhánh khởi tạo, strict comparison và tie-break.
-39. Đường đi có thể không dùng cạnh hợp lệ hoặc không tới đúng đích.
-40. Oracle kiểm tra đáp án; benchmark đo thời gian/tài nguyên.
-41. Input, expected, actual; nên kèm seed/trial.
-42. Ngay sau khi tìm và xác minh nguyên nhân, nhất là với input đã shrink.
-43. Số phương án oracle tăng theo `2^n`; greedy chỉ O(n log n).
-44. Kiểm tra witness hợp lệ và score=optimum, không bắt hai witness giống nhau.
-45. Không; cần chứng minh tính đúng và kiểm thử thêm trường hợp ngoài phân phối đã sinh.
+28. No; check count and pairwise feasibility since multiple optimal schedules can exist.
+29. Selected intervals belong to input without invalid duplicates, are pairwise disjoint, and match optimal count.
+30. No; weighted totals typically require DP.
+31. Finding a shorter, clearer counterexample that still triggers the mismatch.
+32. `start<end` and all other input constraints.
+33. Positive `c` preserves optimal indices and scales sum by `c` when overflow-free.
+34. Adding constant `k` to all starts/ends preserves the optimum count.
+35. No, because all prior valid schedules remain valid in the expanded set.
+36. Buggy algorithms can still preserve certain transformations.
+37. Yes, both can overflow identically due to sharing the same numeric type.
+38. They exercise initialization, strict comparisons, and tie-breaking branches.
+39. A reported path might use invalid edges or fail to reach the target.
+40. Oracles verify answer correctness; benchmarks measure time and resource usage.
+41. Input, expected, actual (ideally plus seed and trial).
+42. Immediately after isolating and diagnosing the root cause, especially with the shrunk input.
+43. Oracle candidate count grows as `2^n`, while greedy is O(n log n).
+44. Validate witness feasibility and `score=optimum` without enforcing identical witnesses.
+45. No; proofs and targeted boundary tests outside the random distribution are still needed.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-**Đối chiếu lời giải tối ưu với vét cạn** là một kỹ thuật phát hiện lỗi rất hiệu quả khi có thể tạo input nhỏ.
+**Checking optimized solutions against brute force** is a powerful bug-finding technique whenever small inputs can be generated.
 
-Công thức:
+Formula:
 
 \[
 \boxed{
-\text{Input nhỏ}
+\text{Small input}
 \to
-(\text{oracle độc lập},\ \text{thuật toán tối ưu})
+(\text{independent oracle},\ \text{optimized algorithm})
 \to
-\text{so sánh theo đặc tả}
+\text{compare per spec}
 }
 \]
 
-Với **đoạn con tổng lớn nhất**:
+For **maximum subarray sum**:
 
-- Oracle liệt kê tất cả [l,r]: O(n²).
-- Lời giải prefix min/Kadane: O(n).
-- Phải so cả tổng và chỉ số theo tie-break nếu đề yêu cầu.
+- Oracle enumerates all `[l,r]`: O(n²).
+- Prefix-min / Kadane solution: O(n).
+- Compare both sum and indices per tie-breaking when required.
 
-Với **chọn khoảng không giao nhau nhiều nhất**:
+For **maximum non-overlapping intervals**:
 
-- Oracle liệt kê tập con và kiểm tra mọi cặp: O(2^n n²).
-- Greedy kết thúc sớm nhất: O(n log n).
-- Phải so optimum và tính hợp lệ của lịch; có thể có nhiều nghiệm tối ưu.
+- Oracle enumerates subsets and checks all pairs: O(2^n n²).
+- Earliest-finish greedy: O(n log n).
+- Compare optimal count and schedule feasibility; multiple optima may exist.
 
-Sử dụng **expected thủ công + exhaustive tiny + random có seed + shrinking + metamorphic + regression**. Không sử dụng một bộ test hữu hạn làm chứng minh phổ quát, không lấy tốc độ làm bằng chứng tính đúng và không để fast/oracle chia sẻ cùng một lỗi cốt lõi.
+Combine **handwritten cases + tiny exhaustive + seeded random + shrinking + metamorphic + regression**. Never use finite tests as a universal proof, never equate speed with correctness, and never let fast and oracle share the same core logic bug.

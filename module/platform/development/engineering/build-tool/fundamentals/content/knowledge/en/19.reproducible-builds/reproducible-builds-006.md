@@ -1,75 +1,75 @@
-# Locale, múi giờ, encoding và dữ liệu ngẫu nhiên trong build
+# Locale, Timezone, Encoding, and Random Data in Builds
 
-Một build Java có thể chạy thành công trên máy developer và CI nhưng tạo ra artifact khác nhau dù cùng commit. Nguyên nhân không nhất thiết nằm ở source code hoặc dependency. Các giá trị mặc định của hệ điều hành và JVM như locale, múi giờ, charset, thứ tự file, thời điểm hiện tại và dữ liệu ngẫu nhiên cũng có thể ảnh hưởng đến mã nguồn được sinh, resource được đóng gói, nội dung tài liệu, test và byte của archive cuối cùng.
+A Java build can succeed on both a developer's machine and CI yet produce different artifacts even from the same commit. The cause does not necessarily lie in source code or dependencies. OS and JVM defaults such as locale, timezone, charset, file ordering, current time, and random data can also affect generated source code, packaged resources, documentation content, tests, and the bytes of the final archive.
 
-Muốn build có thể tái tạo, cần kiểm soát những giá trị này như các đầu vào build thực sự. Không nên để kết quả phụ thuộc ngầm vào ngôn ngữ của máy, timezone của agent, encoding mặc định, thứ tự duyệt thư mục hoặc seed ngẫu nhiên không được ghi nhận.
+To make a build reproducible, treat these values as true build inputs. Do not let results implicitly depend on a machine's language, an agent's timezone, default encoding, directory traversal order, or an unrecorded random seed.
 
-Bài này giải thích từng nguồn biến thiên, phân biệt môi trường chạy build với môi trường chạy ứng dụng, cách cố định cấu hình trong Java/Maven/Gradle và cách kiểm tra để xác định vì sao hai lần build tạo kết quả khác nhau.
+This lesson explains each source of variation, distinguishes the build environment from the application runtime environment, shows how to pin configurations in Java/Maven/Gradle, and explains how to verify why two builds yield different results.
 
-## 1. Tái lập build và các nguồn biến thiên của môi trường
+## 1. Build Reproducibility and Environmental Sources of Variation
 
-Một build có tính tái lập khi cùng source, dependency, cấu hình và các đầu vào được kiểm soát có thể tạo ra đầu ra tương đương. Với reproducible artifact theo nghĩa chặt, archive có thể giống nhau ở mức byte. Để đạt điều đó, build cần tránh hoặc kiểm soát những đầu vào ngầm.
+A build is repeatable when the same source, dependencies, configuration, and controlled inputs can produce equivalent outputs. For reproducible artifacts in the strict sense, archives can be byte-for-byte identical. To achieve this, the build must avoid or control implicit inputs.
 
-Các nguồn biến thiên thường gặp:
+Common sources of variation:
 
-| Nguồn | Ví dụ | Tác động có thể xảy ra |
+| Source | Example | Possible Impact |
 |---|---|---|
-| Locale | en_US, vi_VN, tr_TR | Định dạng số/ngày, chữ hoa-thường, sắp xếp, thông báo |
-| Timezone | UTC, Asia/Ho_Chi_Minh, America/Los_Angeles | Ngày giờ được sinh, timestamp trong file, test qua nửa đêm |
-| Charset | UTF-8, Windows-1252, Shift_JIS | Đọc/ghi source và resource khác nhau, ký tự bị lỗi |
-| Line ending | LF, CRLF | Nội dung file hoặc archive khác byte |
-| Random seed | Seed ngẫu nhiên theo thời gian | File sinh, test data, tên ID và thứ tự dữ liệu khác nhau |
-| Đồng hồ hệ thống | Thời điểm build hiện tại | Version metadata, banner, manifest hoặc file được sinh khác nhau |
-| Thứ tự file | Thứ tự duyệt thư mục phụ thuộc filesystem | Archive, index hoặc resource tổng hợp khác nhau |
-| Phiên bản runtime | JDK/CLDR/tzdb khác nhau | Charset, timezone rules, locale data hoặc compiler output khác |
-| Môi trường CI | Biến môi trường, user home, OS | Đường dẫn, cấu hình mặc định và dependency resolution khác |
+| Locale | `en_US`, `vi_VN`, `tr_TR` | Number/date formatting, case conversion, sorting, messages |
+| Timezone | `UTC`, `Asia/Ho_Chi_Minh`, `America/Los_Angeles` | Generated dates/times, file timestamps, tests crossing midnight |
+| Charset | UTF-8, Windows-1252, Shift_JIS | Reading/writing source and resources differently, corrupted characters |
+| Line ending | LF, CRLF | File content or archive differs at the byte level |
+| Random seed | Time-based random seed | Generated files, test data, ID names, and data order differ |
+| System clock | Current build time | Version metadata, banners, manifests, or generated files differ |
+| File order | Filesystem-dependent directory traversal order | Archives, indexes, or aggregated resources differ |
+| Runtime version | Different JDK/CLDR/tzdb | Charset, timezone rules, locale data, or compiler output differ |
+| CI environment | Environment variables, user home, OS | Paths, default configs, and dependency resolution differ |
 
-Không phải mọi khác biệt đều là lỗi. Một ứng dụng cần hiển thị ngày theo timezone người dùng thì kết quả theo timezone là hành vi mong muốn. Nhưng build phát hành thư viện thường cần một quy ước ổn định, ví dụ luôn sinh metadata theo UTC và UTF-8.
+Not every difference is a bug. An application meant to display dates in the user's timezone exhibits expected behavior when results follow the timezone. However, library release builds typically need a consistent convention, such as always generating metadata in UTC and UTF-8.
 
-## 2. Phân biệt môi trường build với môi trường chạy ứng dụng
+## 2. Distinguishing the Build Environment from the Application Runtime Environment
 
-Một quy trình Java có thể có nhiều tiến trình JVM khác nhau:
+A Java workflow can involve several distinct JVM processes:
 
-1. JVM chạy Gradle hoặc Maven.
-2. JVM/compiler được dùng để biên dịch source.
-3. JVM fork để chạy unit test hoặc integration test.
-4. JVM chạy ứng dụng sau khi deploy.
+1. The JVM running Gradle or Maven.
+2. The JVM/compiler used to compile source.
+3. The forked JVM running unit tests or integration tests.
+4. The JVM running the application after deployment.
 
-Các tiến trình này có thể dùng JDK khác nhau, nhận system property khác nhau và chạy trong môi trường khác nhau. Đặt timezone hoặc encoding cho Maven process không tự động bảo đảm test forked JVM hay ứng dụng production dùng cùng giá trị.
+These processes can use different JDKs, receive different system properties, and run in different environments. Setting timezone or encoding on the Maven process does not automatically guarantee the forked test JVM or production application uses the same values.
 
 ~~~text
 CI agent
   |
-  +-- JVM của Gradle/Maven
-  |      Locale, timezone, charset của build tool
+  +-- Gradle/Maven JVM
+  |      Build tool locale, timezone, charset
   |
   +-- javac / compiler toolchain
-  |      Đọc source và tạo bytecode
+  |      Reads source and produces bytecode
   |
-  +-- JVM test fork
-  |      Chạy test với system properties riêng
+  +-- Test fork JVM
+  |      Runs tests with its own system properties
   |
-  +-- JVM ứng dụng khi deploy
-         Cấu hình runtime do môi trường triển khai cấp
+  +-- Deployed application JVM
+         Runtime config supplied by deployment environment
 ~~~
 
-Khi một file được sinh trong build sai ngày hoặc sai ký tự, cần xác định tiến trình nào tạo file đó. Khi test lỗi do timezone, phải kiểm tra JVM chạy test chứ không chỉ JVM chạy build tool. Khi ứng dụng production hiển thị ngày sai, cấu hình JVM runtime hoặc dữ liệu đầu vào của ứng dụng mới là nơi cần xem.
+When a file generated during the build has the wrong date or corrupted characters, identify which process created that file. When tests fail due to timezone, inspect the JVM running tests rather than only the JVM running the build tool. When production displays the wrong date, the runtime JVM configuration or application input data is what needs inspection.
 
-## 3. Locale: ngôn ngữ, quy tắc định dạng và so sánh
+## 3. Locale: Language, Formatting Rules, and Comparison
 
-Locale mô tả quy ước ngôn ngữ và vùng văn hóa mà chương trình dùng khi định dạng hoặc xử lý dữ liệu. Java biểu diễn locale bằng lớp **java.util.Locale**.
+A locale describes the language and cultural region conventions a program uses when formatting or processing data. Java represents locales with the **java.util.Locale** class.
 
-Locale có thể ảnh hưởng đến:
+Locale can affect:
 
-- Định dạng ngày, tháng, giờ và số.
-- Dấu thập phân và dấu phân nhóm hàng nghìn.
-- Ký hiệu tiền tệ.
-- Quy tắc viết hoa/viết thường của một số ngôn ngữ.
-- So sánh và sắp xếp chuỗi theo quy tắc ngôn ngữ.
-- Nội dung message từ ResourceBundle.
-- Nội dung tài liệu hoặc file cấu hình do build task sinh ra.
+- Date, month, time, and number formatting.
+- Decimal separators and thousands grouping separators.
+- Currency symbols.
+- Uppercase/lowercase conversion rules in certain languages.
+- String comparison and collation order according to language rules.
+- Message content from `ResourceBundle`.
+- Documentation or config files generated by build tasks.
 
-Ví dụ, cùng một số có thể được hiển thị với dấu phân cách khác nhau:
+For example, the same number can be rendered with different separators:
 
 ~~~java
 import java.text.NumberFormat;
@@ -93,47 +93,47 @@ public class NumberExample {
 }
 ~~~
 
-Các locale có thể tạo ra chuỗi khác nhau cho cùng giá trị số. Nếu build sinh file JSON, CSV, SQL seed hoặc tài liệu từ dữ liệu số mà dùng locale mặc định của máy, artifact có thể khác nhau.
+Different locales can produce different strings for the same numeric value. If a build generates JSON, CSV, SQL seeds, or documentation from numeric data using the machine's default locale, the artifact can differ.
 
-### 3.1. Không dùng locale mặc định cho dữ liệu máy đọc
+### 3.1. Do Not Use the Default Locale for Machine-Readable Data
 
-Nếu chuỗi là dữ liệu dành cho giao tiếp giữa các hệ thống, hãy chọn định dạng rõ ràng thay vì dựa vào default locale.
+If a string is data meant for machine-to-machine communication, choose an explicit format rather than relying on the default locale.
 
-Ví dụ, định dạng số theo locale mặc định có thể tạo dấu thập phân khác nhau trên các máy. Nếu định dạng cần ổn định theo quy ước giao thức, dùng locale cụ thể:
+For example, formatting numbers with the default locale can produce different decimal marks across machines. If the format must stay stable per protocol conventions, use an explicit locale:
 
 ~~~java
 String text = NumberFormat.getNumberInstance(Locale.ROOT)
     .format(1234.5);
 ~~~
 
-Với định dạng cần tuân theo chuẩn API hoặc file format, tốt hơn nữa là dùng serializer có quy tắc xác định. Ví dụ JSON number phải dùng dấu chấm theo cú pháp JSON chứ không phụ thuộc locale hiển thị.
+For formats that must follow API or file standards, better yet is to use a serializer with deterministic rules. For example, JSON numbers must use a period per JSON syntax rather than depending on display locale.
 
-Locale mặc định phù hợp với giao diện người dùng khi sản phẩm chủ động muốn theo ngôn ngữ/vùng của người dùng. Nó không phù hợp làm quy tắc ngầm cho file build, tên artifact, khóa cấu hình, ID hoặc dữ liệu giao tiếp.
+The default locale suits user interfaces when a product intentionally follows the user's language/region. It is unsuitable as an implicit rule for build files, artifact names, config keys, IDs, or interchange data.
 
-### 3.2. Viết hoa và viết thường: dùng Locale.ROOT cho identifier
+### 3.2. Case Conversion: Use `Locale.ROOT` for Identifiers
 
-Một lỗi kinh điển xuất hiện với locale tiếng Thổ Nhĩ Kỳ. Chuyển chữ i thành chữ hoa có thể cho kết quả khác với quy tắc tiếng Anh. Nếu dùng String.toUpperCase() hoặc toLowerCase() không truyền locale, Java dùng default locale của JVM.
+A classic bug appears with the Turkish locale. Converting the letter `i` to uppercase can yield a different result than English rules. Calling `String.toUpperCase()` or `toLowerCase()` without passing a locale uses the JVM's default locale.
 
-Không nên dùng cách chuyển chữ thường theo locale mặc định nếu chuỗi là identifier kỹ thuật, tên biến cấu hình, token hoặc khóa không phụ thuộc ngôn ngữ. Hãy dùng:
+Do not use default-locale case conversion when strings are technical identifiers, configuration variable names, tokens, or language-independent keys. Use:
 
 ~~~java
 String key = input.toLowerCase(Locale.ROOT);
 String normalized = input.toUpperCase(Locale.ROOT);
 ~~~
 
-Locale.ROOT biểu thị locale trung lập, phù hợp với thao tác chuẩn hóa chuỗi không dành cho ngôn ngữ cụ thể. Nếu mục tiêu là hiển thị văn bản tự nhiên cho người dùng, hãy truyền locale người dùng một cách tường minh.
+`Locale.ROOT` represents a neutral locale suitable for language-independent string normalization. If the goal is displaying natural text to users, pass the user's locale explicitly.
 
-### 3.3. Sắp xếp chuỗi và dữ liệu
+### 3.3. Sorting Strings and Data
 
-Thứ tự từ điển phụ thuộc locale nếu dùng Collator. Cùng một danh sách tên có thể được sắp xếp khác nhau theo tiếng Việt, tiếng Anh hoặc locale khác. Điều này có thể làm file index, resource tổng hợp hoặc generated source khác nhau.
+Lexicographical order depends on locale when using `Collator`. The same list of names can sort differently in Vietnamese, English, or other locales. This can make index files, aggregated resources, or generated sources differ.
 
-Nếu build cần thứ tự kỹ thuật ổn định, hãy định nghĩa comparator rõ ràng. Ví dụ sắp xếp theo chuỗi Unicode/code point hoặc một khóa đã chuẩn hóa bằng quy tắc cố định. Không nên dùng locale mặc định để quyết định thứ tự entry trong artifact.
+If the build needs stable technical ordering, define an explicit comparator—for instance, sorting by Unicode/code-point strings or a key normalized with fixed rules. Do not let the default locale decide entry ordering in an artifact.
 
-Nếu yêu cầu là thứ tự ngôn ngữ để hiển thị người dùng, locale phải là một đầu vào được khai báo rõ và cần được ghi nhận cùng output.
+If language-specific ordering is required for user display, the locale must be an explicitly declared input recorded alongside the output.
 
-### 3.4. ResourceBundle và message theo locale
+### 3.4. `ResourceBundle` and Locale-Specific Messages
 
-ResourceBundle có thể chọn file resource khác nhau theo locale:
+`ResourceBundle` can select different resource files depending on locale:
 
 ~~~text
 messages.properties
@@ -142,9 +142,9 @@ messages_vi.properties
 messages_fr.properties
 ~~~
 
-Khi code gọi ResourceBundle.getBundle("messages"), Java có thể chọn bundle phù hợp với default locale. Nếu một build task chạy code để sinh tài liệu hoặc fixture, output có thể thay đổi theo locale của agent.
+When code calls `ResourceBundle.getBundle("messages")`, Java can choose the bundle matching the default locale. If a build task runs code to generate documentation or fixtures, output can vary with the agent's locale.
 
-Nếu cần một locale cụ thể, hãy truyền rõ:
+If a specific locale is needed, pass it explicitly:
 
 ~~~java
 ResourceBundle bundle = ResourceBundle.getBundle(
@@ -153,25 +153,25 @@ ResourceBundle bundle = ResourceBundle.getBundle(
 );
 ~~~
 
-Nếu muốn kiểm tra fallback behavior, hãy viết test riêng cho từng locale thay vì phụ thuộc vào locale mặc định của máy chạy test.
+If you want to test fallback behavior, write separate tests for each locale rather than relying on the test machine's default locale.
 
-## 4. Timezone: thời gian tuyệt đối và thời gian địa phương
+## 4. Timezone: Absolute Time vs. Local Time
 
-Timezone xác định cách ánh xạ một thời điểm tuyệt đối sang giờ địa phương. Java có API trong java.time, bao gồm:
+Timezone defines how an absolute instant maps to local time. Java provides APIs in `java.time`, including:
 
-- Instant: một thời điểm trên timeline, không gắn timezone hiển thị.
-- LocalDate: ngày lịch không chứa giờ hoặc timezone.
-- LocalTime: giờ trong ngày không chứa ngày/timezone.
-- LocalDateTime: ngày và giờ địa phương, không xác định một thời điểm tuyệt đối nếu chưa có zone/offset.
-- ZoneId: múi giờ như UTC hoặc Asia/Ho_Chi_Minh.
-- ZonedDateTime: ngày giờ kết hợp timezone.
-- OffsetDateTime: ngày giờ kết hợp UTC offset cụ thể.
+- `Instant`: a point on the timeline without a display timezone.
+- `LocalDate`: a calendar date without time or timezone.
+- `LocalTime`: a time of day without date/timezone.
+- `LocalDateTime`: a local date and time, which does not identify an absolute instant without a zone/offset.
+- `ZoneId`: a timezone such as `UTC` or `Asia/Ho_Chi_Minh`.
+- `ZonedDateTime`: date and time combined with a timezone.
+- `OffsetDateTime`: date and time combined with a specific UTC offset.
 
-Timezone mặc định của JVM thường được truy vấn bằng ZoneId.systemDefault(). Nó phụ thuộc môi trường hệ điều hành/JVM và có thể khác giữa developer, container và CI agent.
+The JVM's default timezone is commonly queried via `ZoneId.systemDefault()`. It depends on the OS/JVM environment and can differ across developers, containers, and CI agents.
 
-### 4.1. Dùng UTC cho timestamp kỹ thuật
+### 4.1. Use UTC for Technical Timestamps
 
-Nếu cần ghi thời điểm build vào metadata, log hoặc file machine-readable, thường nên dùng Instant và biểu diễn theo UTC:
+If build time must be recorded in metadata, logs, or machine-readable files, it is usually best to use `Instant` and represent it in UTC:
 
 ~~~java
 import java.time.Instant;
@@ -179,53 +179,53 @@ import java.time.Instant;
 String generatedAt = Instant.now().toString();
 ~~~
 
-Kết quả có dạng ISO-8601 UTC, ví dụ 2026-11-13T08:00:00Z. Nó tránh việc cùng một thời điểm được ghi dưới dạng giờ địa phương khác nhau trên các máy.
+The result uses ISO-8601 UTC format, such as `2026-11-13T08:00:00Z`. It prevents the same instant from being written as different local times across machines.
 
-Tuy nhiên, dùng UTC không tự làm build tái lập nếu vẫn gọi Instant.now() trong mỗi lần build. Giá trị vẫn thay đổi theo thời điểm chạy. Nếu timestamp không cần thiết cho artifact, tốt nhất bỏ nó khỏi output. Nếu cần timestamp release, lấy từ một đầu vào release được kiểm soát và dùng cùng giá trị cho mọi artifact của release đó.
+However, using UTC does not by itself make a build reproducible if `Instant.now()` is still called on every build. The value still changes with execution time. If a timestamp is unnecessary for the artifact, omit it from output. If a release timestamp is needed, take it from a controlled release input and use the same value for every artifact of that release.
 
-### 4.2. Tránh dùng LocalDateTime.now() cho metadata cần tái lập
+### 4.2. Avoid `LocalDateTime.now()` for Metadata Needing Reproducibility
 
-LocalDateTime.now() dựa vào đồng hồ và timezone mặc định của máy. Cùng một thời điểm có thể tạo giá trị khác ở hai timezone. Nếu cần chuyển một Instant sang giờ địa phương, chỉ rõ ZoneId:
+`LocalDateTime.now()` relies on the machine's clock and default timezone. The same instant can produce different values in two timezones. If converting an `Instant` to local time, specify the `ZoneId`:
 
 ~~~java
 ZonedDateTime vietnamTime = Instant.now()
     .atZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 ~~~
 
-Đối với build artifact, hãy quyết định rõ output cần UTC hay một timezone cụ thể. Đừng để ZoneId.systemDefault() tự quyết định.
+For build artifacts, explicitly decide whether output needs UTC or a specific timezone. Do not let `ZoneId.systemDefault()` decide implicitly.
 
-### 4.3. Daylight Saving Time và dữ liệu timezone
+### 4.3. Daylight Saving Time and Timezone Data
 
-Một số timezone có quy tắc Daylight Saving Time (DST), khiến offset thay đổi theo ngày. Một local date-time có thể bị mơ hồ hoặc không tồn tại tại thời điểm chuyển đổi DST. Các quy tắc timezone cũng được cập nhật theo thay đổi pháp lý và dữ liệu tzdb đi kèm JDK.
+Some timezones have Daylight Saving Time (DST) rules that shift offsets on certain dates. A local date-time can be ambiguous or non-existent at a DST transition. Timezone rules also update with legal changes and the `tzdb` data bundled with the JDK.
 
-Nếu test hoặc build logic tính lịch theo timezone, kết quả có thể thay đổi khi JDK/tzdb được nâng cấp. Hãy:
+If tests or build logic compute schedules using timezones, results can change when the JDK/`tzdb` is upgraded. You should:
 
-- Dùng ZoneId cụ thể thay vì timezone mặc định.
-- Dùng Instant cho timestamp tuyệt đối.
-- Dùng ZonedDateTime khi quy tắc lịch địa phương thực sự cần thiết.
-- Pin JDK trong CI khi cần output nhất quán qua nhiều lần build.
-- Tạo test cho ngày chuyển DST và các mốc biên nếu logic có xử lý lịch.
+- Use an explicit `ZoneId` instead of the default timezone.
+- Use `Instant` for absolute timestamps.
+- Use `ZonedDateTime` when local calendar rules are genuinely needed.
+- Pin the JDK in CI when consistent output across builds is required.
+- Write tests for DST transition days and boundary cases if logic handles schedules.
 
-## 5. Encoding: cách chuyển byte thành ký tự
+## 5. Encoding: Converting Bytes to Characters
 
-Encoding xác định cách biểu diễn ký tự thành byte và ngược lại. Nếu cùng một file được đọc bằng charset khác nhau, nội dung chuỗi có thể bị sai hoặc không giải mã được.
+Encoding defines how characters are represented as bytes and vice versa. If the same file is read using different charsets, string contents can be corrupted or fail to decode.
 
-Các nguồn encoding trong build Java gồm:
+Encoding points in a Java build include:
 
-- Encoding của source file khi compiler đọc .java.
-- Encoding của resource khi build tool copy/filter.
-- Encoding của file được sinh bởi plugin hoặc task.
-- Encoding khi ứng dụng đọc/ghi file.
-- Encoding của console/terminal khi in log.
-- Encoding của archive entry hoặc manifest theo quy tắc định dạng tương ứng.
+- Source file encoding when the compiler reads `.java` files.
+- Resource encoding when the build tool copies/filters files.
+- Encoding of files generated by plugins or tasks.
+- Encoding when the application reads/writes files.
+- Console/terminal encoding when printing logs.
+- Archive entry or manifest encoding per the corresponding format rules.
 
-Đừng gộp các nguồn này thành một khái niệm duy nhất. Ví dụ đặt encoding cho compiler không tự động cấu hình mọi API đọc file của ứng dụng hoặc encoding của console.
+Do not conflate these into a single concept. For instance, setting the compiler encoding does not automatically configure every application file-reading API or console encoding.
 
-### 5.1. Ưu tiên UTF-8 một cách tường minh
+### 5.1. Prefer UTF-8 Explicitly
 
-Với source code và resource text, UTF-8 thường là lựa chọn phù hợp để chia sẻ giữa các hệ điều hành và IDE.
+For source code and text resources, UTF-8 is usually the right choice to share across operating systems and IDEs.
 
-Maven có thể khai báo:
+Maven can declare:
 
 ~~~xml
 <properties>
@@ -242,17 +242,17 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Khi dùng javac trực tiếp:
+When invoking `javac` directly:
 
 ~~~bash
 javac -encoding UTF-8 -d out src/main/java/com/example/Main.java
 ~~~
 
-Khai báo này làm rõ encoding compiler dùng để đọc source. Nó không tự chuyển các file source đang lưu bằng encoding khác sang UTF-8; cần bảo đảm nội dung file thực sự được lưu bằng encoding đã khai báo.
+This declaration specifies the encoding the compiler uses to read source. It does not automatically convert source files saved in another encoding to UTF-8; verify that file contents are actually saved in the declared encoding.
 
-### 5.2. Đọc và ghi file với charset rõ ràng
+### 5.2. Read and Write Files with an Explicit Charset
 
-Không nên dựa vào default charset cho dữ liệu cần tái lập. Hãy chỉ định charset:
+Do not rely on the default charset for data needing reproducibility. Specify the charset:
 
 ~~~java
 String text = Files.readString(path, StandardCharsets.UTF_8);
@@ -264,52 +264,52 @@ Files.writeString(
 );
 ~~~
 
-Với stream:
+With streams:
 
 ~~~java
 try (BufferedReader reader = Files.newBufferedReader(
         path, StandardCharsets.UTF_8)) {
-    // đọc nội dung
+    // read content
 }
 ~~~
 
-Tương tự, khi dùng InputStreamReader hoặc OutputStreamWriter, truyền StandardCharsets.UTF_8 thay vì constructor không có charset.
+Similarly, when using `InputStreamReader` or `OutputStreamWriter`, pass `StandardCharsets.UTF_8` instead of constructors without a charset.
 
-### 5.3. Charset mặc định của Java qua các phiên bản
+### 5.3. Java's Default Charset Across Versions
 
-Từ JDK 18, UTF-8 là default charset chuẩn của Java theo JEP 400 trong hầu hết môi trường thông thường. Trên JDK cũ hơn, default charset có thể phụ thuộc hệ điều hành và locale/code page. Dù JDK hiện đại mặc định UTF-8, vẫn nên chỉ định charset trong code và build configuration vì:
+Since JDK 18, UTF-8 is Java's standard default charset under JEP 400 in most typical environments. On older JDKs, the default charset can depend on the OS and locale/code page. Even though modern JDKs default to UTF-8, still specify the charset in code and build configuration because:
 
-- Dự án có thể build trên JDK cũ.
-- Một số API hoặc plugin có quy tắc encoding riêng.
-- Console encoding có thể khác file encoding.
-- File nguồn/resource có thể không thực sự là UTF-8.
-- Explicit encoding giúp người đọc biết hợp đồng dữ liệu.
+- Projects may build on older JDKs.
+- Certain APIs or plugins have their own encoding rules.
+- Console encoding can differ from file encoding.
+- Source/resource files may not actually be UTF-8.
+- Explicit encoding communicates the data contract to readers.
 
-Không nên dùng việc đổi file.encoding như cách sửa dữ liệu đã được lưu sai encoding. Hãy xác định byte nguồn và charset đúng trước.
+Do not treat changing `file.encoding` as a fix for data saved in the wrong encoding. Identify the source bytes and correct charset first.
 
-### 5.4. Encoding của console khác encoding file
+### 5.4. Console Encoding Differs from File Encoding
 
-Khi log có tiếng Việt bị lỗi trên terminal, có thể file được đọc đúng nhưng console/terminal dùng code page khác. Trên Windows, PowerShell, Command Prompt, CI agent và JVM có thể có thiết lập console riêng.
+When Vietnamese text in logs renders incorrectly in a terminal, the file may be read properly while the console/terminal uses a different code page. On Windows, PowerShell, Command Prompt, CI agents, and the JVM can each have separate console settings.
 
-Để chẩn đoán:
+To diagnose:
 
-1. Kiểm tra file output bằng editor hỗ trợ hiển thị encoding.
-2. Ghi một chuỗi Unicode vào file UTF-8 rồi đọc lại bằng UTF-8.
-3. So sánh nội dung file với nội dung console.
-4. Kiểm tra terminal code page và cấu hình console của CI.
+1. Inspect output files in an editor that displays encoding.
+2. Write a Unicode string to a UTF-8 file and read it back as UTF-8.
+3. Compare file content with console output.
+4. Check the terminal code page and CI console configuration.
 
-Đừng thay đổi encoding của artifact chỉ để log console hiển thị đúng. File format và giao diện console là hai lớp khác nhau.
+Do not change an artifact's encoding merely to make console logs display properly. File format and console UI are two separate layers.
 
-## 6. Line ending và chuẩn hóa file text
+## 6. Line Endings and Text File Normalization
 
-Ngoài charset, kiểu xuống dòng cũng có thể làm nội dung file khác nhau:
+Besides charset, line ending styles can also make file contents differ:
 
-- LF (\n) phổ biến trên Linux/macOS.
-- CRLF (\r\n) phổ biến trên Windows.
+- LF (`\n`) is standard on Linux/macOS.
+- CRLF (`\r\n`) is standard on Windows.
 
-Nếu một task đọc file rồi ghi lại, hoặc archive chứa source/resource text, line ending khác nhau có thể làm checksum khác nhau dù nội dung nhìn bằng mắt gần như giống nhau.
+If a task reads and rewrites a file, or an archive contains text sources/resources, differing line endings can alter checksums even when contents look nearly identical visually.
 
-Git có thể chuẩn hóa line ending bằng .gitattributes, ví dụ:
+Git can normalize line endings with `.gitattributes`, for example:
 
 ~~~text
 * text=auto
@@ -320,35 +320,35 @@ Git có thể chuẩn hóa line ending bằng .gitattributes, ví dụ:
 *.bat text eol=crlf
 ~~~
 
-Quy tắc cụ thể tùy repository. Sau khi thay đổi .gitattributes, nhóm cần chuẩn hóa file hiện có theo chính sách đã chọn và thống nhất cách checkout trên các máy.
+Exact rules depend on the repository. After updating `.gitattributes`, the team should normalize existing files per the chosen policy and standardize checkout settings across machines.
 
-Khi sinh file text, hãy quy định cả charset và line ending. Đừng dùng System.lineSeparator() nếu output cần byte-for-byte giống nhau giữa Windows và Linux; có thể ghi LF cố định theo format.
+When generating text files, define both charset and line endings. Do not use `System.lineSeparator()` if output must be byte-for-byte identical between Windows and Linux; write fixed LF as appropriate for the format.
 
-## 7. Dữ liệu ngẫu nhiên: seed quyết định kết quả
+## 7. Random Data: Seeds Determine Results
 
-Randomness thường được dùng trong build/test để sinh dữ liệu mẫu, ID, thứ tự, khóa, tên file hoặc fixture. Nếu mỗi lần chạy dùng seed khác nhau, output cũng thay đổi.
+Randomness is often used in builds/tests to generate sample data, IDs, ordering, keys, filenames, or fixtures. If each run uses a different seed, output changes too.
 
-Ví dụ:
+Example:
 
 ~~~java
 Random random = new Random();
 int value = random.nextInt(1000);
 ~~~
 
-Constructor không truyền seed tạo chuỗi số phụ thuộc seed được khởi tạo tự động. Hai lần chạy có thể tạo value khác nhau.
+The no-argument constructor generates a sequence depending on an automatically initialized seed. Two runs can produce different values.
 
-Nếu dữ liệu cần tái lập, hãy dùng seed tường minh:
+If data must be reproducible, use an explicit seed:
 
 ~~~java
 Random random = new Random(123456789L);
 int value = random.nextInt(1000);
 ~~~
 
-Với cùng thuật toán Random và cùng chuỗi lời gọi, seed cố định giúp tái tạo chuỗi kết quả. Điều này hữu ích cho fixture, test property-based hoặc dữ liệu demo được sinh trong build.
+Given the same `Random` algorithm and call sequence, a fixed seed reproduces the sequence of results. This is useful for fixtures, property-based tests, or demo data generated during a build.
 
-### 7.1. Seed phải là đầu vào được ghi nhận
+### 7.1. Seeds Must Be Recorded Inputs
 
-Một seed cố định trong code làm output ổn định nhưng kém linh hoạt. Có thể nhận seed từ property hoặc biến môi trường, đồng thời ghi lại seed dùng cho lần build:
+Hardcoding a seed in code keeps output stable but reduces flexibility. You can accept the seed from a property or environment variable while logging the seed used for the build:
 
 ~~~java
 long seed = Long.parseLong(
@@ -357,19 +357,19 @@ long seed = Long.parseLong(
 Random random = new Random(seed);
 ~~~
 
-Khi test thất bại, log seed giúp tái hiện trường hợp đó. Với build task, seed phải được khai báo là input của task. Nếu task đọc seed từ environment mà Gradle/Maven không biết đó là input, build cache có thể trả lại output cũ dù seed đã thay đổi.
+When a test fails, logging the seed lets you replay that case. For build tasks, the seed must be declared as a task input. If a task reads the seed from the environment without Gradle/Maven knowing it is an input, the build cache may return stale output even when the seed changed.
 
-Một quy tắc hữu ích:
+A useful rule:
 
-- Seed cố định cho build phát hành cần output tái lập.
-- Seed được ghi nhận cho test fuzz/property-based để tái tạo lỗi.
-- Seed thay đổi có chủ đích cho stress test, nhưng lưu seed vào log/artifact test report.
+- Fixed seed for release builds needing reproducible output.
+- Recorded seed for fuzz/property-based tests to reproduce failures.
+- Intentionally varying seed for stress tests, while saving the seed in logs/test report artifacts.
 
-### 7.2. Chọn random generator phù hợp
+### 7.2. Choosing an Appropriate Random Generator
 
-java.util.Random là lựa chọn đơn giản và có thuật toán xác định theo seed. SplittableRandom hữu ích cho một số tác vụ sinh dữ liệu và parallel computation có phân tách luồng random. Các API mới hơn trong java.util.random cung cấp abstraction RandomGenerator.
+`java.util.Random` is simple and deterministic given a seed. `SplittableRandom` is useful for certain data generation and parallel computation tasks requiring split random streams. Newer APIs in `java.util.random` provide the `RandomGenerator` abstraction.
 
-Ví dụ:
+Example:
 
 ~~~java
 RandomGenerator generator = RandomGeneratorFactory
@@ -377,54 +377,54 @@ RandomGenerator generator = RandomGeneratorFactory
     .create(123456789L);
 ~~~
 
-Khi cần tái lập lâu dài, hãy pin thuật toán/generator cụ thể và JDK version liên quan. Không chỉ ghi seed mà bỏ qua loại generator, vì các thuật toán khác nhau có thể tạo chuỗi khác nhau từ cùng seed.
+When long-term reproducibility is needed, pin the specific algorithm/generator and relevant JDK version. Do not record only the seed while omitting the generator type, because different algorithms can produce different sequences from the same seed.
 
-### 7.3. Không cố định seed cho mục đích bảo mật
+### 7.3. Do Not Fix Seeds for Security Purposes
 
-Seed cố định chỉ phù hợp với dữ liệu test, fixture hoặc output cần tái lập. Không dùng seed cố định cho password, token, session ID, nonce, key hoặc dữ liệu bảo mật.
+Fixed seeds are only appropriate for test data, fixtures, or outputs needing reproducibility. Never use a fixed seed for passwords, tokens, session IDs, nonces, keys, or security data.
 
-Với mục đích bảo mật, dùng SecureRandom và để hệ thống cung cấp entropy phù hợp. Không hy sinh tính an toàn chỉ để làm output giống nhau giữa các lần chạy.
+For security purposes, use `SecureRandom` and let the system provide proper entropy. Never sacrifice security merely to make output identical across runs.
 
-## 8. Randomness trong test và property-based testing
+## 8. Randomness in Tests and Property-Based Testing
 
-Test có thể dùng dữ liệu ngẫu nhiên để mở rộng phạm vi đầu vào. Tuy nhiên, test không lưu seed hoặc không ghi dữ liệu gây lỗi sẽ khó tái hiện.
+Tests can use random data to broaden input coverage. However, tests that do not save the seed or log failing inputs are hard to reproduce.
 
-Một pattern tốt là truyền seed vào generator và in seed khi test thất bại:
+A good pattern is passing a seed to the generator and printing the seed on test failure:
 
 ~~~java
 long seed = Long.getLong("test.seed", 20261113L);
 Random random = new Random(seed);
 
-// Tạo fixture từ random và chạy assertion.
+// Generate fixtures from random and run assertions.
 System.out.println("Test seed: " + seed);
 ~~~
 
-Với property-based testing, framework thường có cơ chế lưu seed hoặc shrink failing input. Hãy giữ lại thông tin replay mà framework cung cấp thay vì tự tạo random không kiểm soát.
+With property-based testing, frameworks typically provide mechanisms to save seeds or shrink failing inputs. Preserve the replay information provided by the framework rather than rolling uncontrolled randomness.
 
-Tránh dùng random trong test nếu test chỉ cần một fixture đơn giản. Dữ liệu cố định thường dễ đọc, dễ debug và ít gây flakiness hơn. Khi cần random, hãy làm cho seed và dữ liệu đầu vào có thể tái tạo.
+Avoid randomness in tests if a simple fixed fixture suffices. Fixed data is usually easier to read, easier to debug, and less prone to flakiness. When randomness is needed, make the seed and generated inputs reproducible.
 
-## 9. Thời gian hiện tại cũng là một nguồn không xác định
+## 9. Current Time Is Also a Source of Nondeterminism
 
-Ngay cả khi timezone là UTC, gọi đồng hồ hiện tại vẫn tạo output khác theo thời điểm:
+Even when the timezone is UTC, querying the current clock produces different output over time:
 
 ~~~java
 String buildDate = Instant.now().toString();
 ~~~
 
-Các ví dụ thường gặp:
+Common examples:
 
-- Generated source chứa ngày tạo file.
-- Resource properties chứa build.timestamp.
-- Manifest hoặc banner ghi thời điểm build.
-- Test giả định ngày hôm nay.
-- Archive entry lưu modification time.
-- Version metadata có build number dựa trên clock.
+- Generated source containing the file creation date.
+- Resource properties containing `build.timestamp`.
+- Manifests or banners recording build time.
+- Tests assuming today's date.
+- Archive entries storing modification times.
+- Version metadata with clock-based build numbers.
 
-Nếu timestamp không cần thiết, hãy loại bỏ nó khỏi artifact. Nếu cần, truyền giá trị từ pipeline như một input có kiểm soát và dùng cùng giá trị cho mọi bước release.
+If a timestamp is unnecessary, remove it from the artifact. If needed, pass the value from the pipeline as a controlled input and use the same value across every release step.
 
-### 9.1. Tiêm Clock thay vì gọi đồng hồ toàn cục trong logic test
+### 9.1. Inject `Clock` Instead of Calling the Global Clock in Testable Logic
 
-Java cung cấp Clock để tách nguồn thời gian khỏi logic:
+Java provides `Clock` to decouple the time source from logic:
 
 ~~~java
 public final class ExpirationPolicy {
@@ -440,7 +440,7 @@ public final class ExpirationPolicy {
 }
 ~~~
 
-Trong production có thể truyền Clock.systemUTC(). Trong test, dùng clock cố định:
+In production you can pass `Clock.systemUTC()`. In tests, use a fixed clock:
 
 ~~~java
 Clock fixedClock = Clock.fixed(
@@ -449,26 +449,26 @@ Clock fixedClock = Clock.fixed(
 );
 ~~~
 
-Test không còn phụ thuộc thời điểm chạy hoặc timezone của máy. Đây là cách thiết kế ứng dụng/test; nó cũng hữu ích cho code generator hoặc task build cần tính toán ngày giờ.
+Tests no longer depend on execution time or machine timezone. This is an application/test design pattern; it is also helpful for code generators or build tasks that perform date/time calculations.
 
-### 9.2. SOURCE_DATE_EPOCH và timestamp của build
+### 9.2. `SOURCE_DATE_EPOCH` and Build Timestamps
 
-Một số hệ sinh thái build/release dùng biến môi trường SOURCE_DATE_EPOCH như quy ước biểu diễn thời điểm nguồn cố định để tạo archive tái lập. Không phải mọi plugin Maven, Gradle hoặc Java tool đều tự đọc biến này.
+Some build/release ecosystems use the `SOURCE_DATE_EPOCH` environment variable as a convention representing a fixed source timestamp to produce reproducible archives. Not every Maven, Gradle, or Java tool plugin reads this variable automatically.
 
-Nếu dự án chọn dùng quy ước đó, pipeline cần:
+If a project adopts that convention, the pipeline must:
 
-1. Chọn một timestamp ổn định, ví dụ thời điểm commit hoặc thời điểm release.
-2. Cấp cùng giá trị cho mọi job tạo artifact.
-3. Cấu hình plugin/task đọc giá trị này.
-4. Không để một bước khác ghi timestamp hiện tại vào archive sau đó.
+1. Choose a stable timestamp, such as commit time or release time.
+2. Supply the exact same value to every job creating artifacts.
+3. Configure plugins/tasks to read this value.
+4. Ensure no subsequent step overwrites the archive with the current timestamp.
 
-Không nên giả định chỉ đặt SOURCE_DATE_EPOCH là toàn bộ build đã reproducible. Cần kiểm tra plugin thực sự hỗ trợ và xác nhận output.
+Do not assume that setting `SOURCE_DATE_EPOCH` alone makes the entire build reproducible. Verify that plugins genuinely support it and inspect outputs.
 
-## 10. Thứ tự duyệt file và dữ liệu collection
+## 10. File Traversal Order and Collection Data
 
-Một task có thể quét thư mục để sinh index, resource bundle, source registry hoặc archive. Thứ tự trả về từ filesystem không nên được xem là ổn định giữa các OS hoặc filesystem.
+A task may scan a directory to generate an index, resource bundle, source registry, or archive. The order returned by the filesystem should not be assumed stable across OSes or filesystems.
 
-Không nên phụ thuộc trực tiếp vào thứ tự duyệt:
+Do not rely directly on traversal order:
 
 ~~~java
 try (Stream<Path> paths = Files.list(inputDir)) {
@@ -476,7 +476,7 @@ try (Stream<Path> paths = Files.list(inputDir)) {
 }
 ~~~
 
-Nếu output cần ổn định, hãy sắp xếp rõ ràng:
+If output must be stable, sort explicitly:
 
 ~~~java
 try (Stream<Path> paths = Files.list(inputDir)) {
@@ -486,41 +486,41 @@ try (Stream<Path> paths = Files.list(inputDir)) {
 }
 ~~~
 
-Tương tự, không nên phụ thuộc vào iteration order của collection không cam kết thứ tự. Nếu thứ tự output quan trọng:
+Similarly, do not rely on iteration order of collections that do not guarantee ordering. When output order matters:
 
-- Dùng List đã sắp xếp.
-- Dùng TreeMap/TreeSet với comparator xác định.
-- Sắp xếp key trước khi serialize.
-- Chuẩn hóa đường dẫn thành slash / nếu ghi vào archive/metadata.
-- Không dùng absolute path của máy developer trong output.
+- Use a sorted `List`.
+- Use `TreeMap`/`TreeSet` with a deterministic comparator.
+- Sort keys before serializing.
+- Normalize path separators to `/` when writing to archives/metadata.
+- Do not write a developer machine's absolute paths into output.
 
-### 10.1. Parallel processing và kết quả không xác định
+### 10.1. Parallel Processing and Non-Deterministic Results
 
-Parallel task hoặc stream có thể hoàn tất theo thứ tự khác nhau giữa các lần chạy. Nếu mỗi worker ghi nối vào cùng một file hoặc cập nhật collection dùng chung, output có thể thay đổi hoặc gặp race condition.
+Parallel tasks or streams can complete in different orders across runs. If workers append to the same file or mutate a shared collection, output can vary or suffer race conditions.
 
-Hãy để mỗi worker tạo output riêng, sau đó hợp nhất theo một thứ tự xác định. Nếu dùng parallel stream, không dựa vào side effect có thứ tự trong forEach; cân nhắc forEachOrdered khi thứ tự thực sự cần thiết hoặc gom kết quả rồi sort trước khi ghi.
+Let each worker produce its own output, then merge in a deterministic order. When using parallel streams, do not rely on ordered side effects in `forEach`; consider `forEachOrdered` when order is truly required or collect results and sort before writing.
 
-## 11. Chuẩn hóa đường dẫn và tên file
+## 11. Normalizing Paths and Filenames
 
-Windows thường không phân biệt chữ hoa/chữ thường trong tên file theo cách mặc định của Linux; filesystem cũng có thể khác về Unicode normalization. Nếu build tạo tên file từ input, cần tránh tạo hai tên chỉ khác hoa/thường hoặc dạng Unicode mà một filesystem không phân biệt được.
+Windows is typically case-insensitive for filenames by default unlike Linux; filesystems can also differ in Unicode normalization. If a build generates filenames from inputs, avoid creating two names that differ only in casing or Unicode form where a filesystem cannot distinguish them.
 
-Thực hành tốt:
+Good practices:
 
-- Dùng quy tắc tên file ổn định, chẳng hạn chữ thường và ký tự ASCII cho generated identifier khi phù hợp.
-- Không đưa absolute path vào nội dung generated file hoặc manifest nếu không cần.
-- Chuẩn hóa separator thành slash / khi tạo entry archive.
-- Sắp xếp đường dẫn theo comparator xác định.
-- Kiểm tra case sensitivity và tên file trên cả Windows/Linux nếu hỗ trợ hai môi trường.
+- Use stable filename conventions, such as lowercase ASCII for generated identifiers where appropriate.
+- Omit absolute paths from generated file contents or manifests if unnecessary.
+- Normalize separators to `/` when creating archive entries.
+- Sort paths using a deterministic comparator.
+- Test case sensitivity and filenames on both Windows and Linux if both are supported.
 
-Ví dụ, đường dẫn source src/main/resources/com/example/config.json nên được biểu diễn trong archive bằng slash /, bất kể hệ điều hành build.
+For example, the source path `src/main/resources/com/example/config.json` should be represented in the archive with `/` slashes, regardless of the build OS.
 
-## 12. Maven: cố định locale, timezone và encoding
+## 12. Maven: Pinning Locale, Timezone, and Encoding
 
-Maven chạy trong một JVM. Các JVM system properties có thể được cấp qua MAVEN_OPTS, file .mvn/jvm.config hoặc cách khởi chạy CI. Cần phân biệt các thuộc tính dành cho Maven process với thuộc tính dành cho Surefire/Failsafe forked JVM.
+Maven runs inside a JVM. JVM system properties can be passed via `MAVEN_OPTS`, `.mvn/jvm.config`, or CI launch commands. Distinguish properties intended for the Maven process from properties intended for Surefire/Failsafe forked JVMs.
 
-### 12.1. Cấu hình JVM của Maven
+### 12.1. Configuring Maven's JVM
 
-File .mvn/jvm.config có thể chứa các JVM options áp dụng khi Maven Wrapper/launcher khởi chạy Maven:
+The `.mvn/jvm.config` file can hold JVM options applied when the Maven Wrapper/launcher starts Maven:
 
 ~~~text
 -Duser.language=en
@@ -529,11 +529,11 @@ File .mvn/jvm.config có thể chứa các JVM options áp dụng khi Maven Wrap
 -Dfile.encoding=UTF-8
 ~~~
 
-Hoặc cấp qua MAVEN_OPTS trong CI. Các thuộc tính trên ảnh hưởng default locale, timezone và một số API charset trong JVM Maven theo phiên bản/runtime. Đừng coi đây là cấu hình tự động cho mọi JVM con mà plugin fork ra.
+Or supply them via `MAVEN_OPTS` in CI. These properties affect default locale, timezone, and certain charset APIs in Maven's JVM depending on version/runtime. Do not treat this as automatically configuring every child JVM forked by plugins.
 
-### 12.2. Encoding source và resource trong POM
+### 12.2. Source and Resource Encoding in the POM
 
-Khai báo:
+Declare:
 
 ~~~xml
 <properties>
@@ -542,9 +542,9 @@ Khai báo:
 </properties>
 ~~~
 
-project.build.sourceEncoding là property phổ biến được nhiều Maven plugin dùng cho source/resource. project.reporting.outputEncoding thường được dùng cho output báo cáo. Vẫn cần kiểm tra plugin cụ thể và cấu hình encoding riêng nếu plugin không đọc các property này.
+`project.build.sourceEncoding` is a standard property used by many Maven plugins for source/resources. `project.reporting.outputEncoding` is typically used for report output. Still check individual plugins and configure encoding separately if a plugin does not honor these properties.
 
-Maven Compiler Plugin có thể cấu hình:
+The Maven Compiler Plugin can be configured as:
 
 ~~~xml
 <plugin>
@@ -558,9 +558,9 @@ Maven Compiler Plugin có thể cấu hình:
 </plugin>
 ~~~
 
-### 12.3. Cấu hình test JVM
+### 12.3. Configuring the Test JVM
 
-Nếu test được fork bởi Maven Surefire/Failsafe, hãy đặt system properties cho đúng plugin. Ví dụ với Surefire:
+If tests are forked by Maven Surefire/Failsafe, set system properties on the corresponding plugin. Example with Surefire:
 
 ~~~xml
 <plugin>
@@ -578,11 +578,11 @@ Nếu test được fork bởi Maven Surefire/Failsafe, hãy đặt system prope
 </plugin>
 ~~~
 
-Nếu test chạy trong cùng JVM Maven thay vì fork, thuộc tính Maven process có thể được dùng. Cần kiểm tra fork configuration và log của plugin. Failsafe dùng cho integration test có cấu hình tương ứng riêng.
+If tests run in the same JVM as Maven rather than forking, the Maven process's properties may apply. Check the fork configuration and plugin logs. Failsafe, used for integration tests, has its own corresponding configuration.
 
-### 12.4. Timestamp archive Maven
+### 12.4. Maven Archive Timestamps
 
-Nhiều Maven archive plugin dựa trên Maven Archiver hỗ trợ property project.build.outputTimestamp để đặt timestamp ổn định cho entry archive. Ví dụ:
+Many Maven archive plugins based on Maven Archiver support the `project.build.outputTimestamp` property to set stable timestamps for archive entries. Example:
 
 ~~~xml
 <properties>
@@ -590,19 +590,19 @@ Nhiều Maven archive plugin dựa trên Maven Archiver hỗ trợ property proj
 </properties>
 ~~~
 
-Hỗ trợ và hành vi phụ thuộc plugin/version tạo archive. Hãy kiểm tra tài liệu plugin đang dùng và xác nhận cả JAR, WAR, source/Javadoc archive hoặc assembly đều sử dụng timestamp được kiểm soát. Một property không được plugin tiêu thụ sẽ không thay đổi output.
+Support and behavior depend on the plugin/version creating the archive. Check the documentation of the plugins in use and confirm that JARs, WARs, source/Javadoc archives, or assemblies all use controlled timestamps. A property that is not consumed by a plugin will not change its output.
 
-## 13. Gradle: cố định locale, timezone và encoding
+## 13. Gradle: Pinning Locale, Timezone, and Encoding
 
-Gradle có nhiều nơi để cấu hình JVM chạy build và JVM chạy test. File gradle.properties có thể cung cấp JVM arguments cho Gradle daemon:
+Gradle has multiple places to configure the build JVM and test JVM. `gradle.properties` can pass JVM arguments to the Gradle daemon:
 
 ~~~properties
 org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8 -Duser.timezone=UTC -Duser.language=en -Duser.country=US
 ~~~
 
-Các thuộc tính này áp dụng cho JVM daemon của Gradle. Nếu một task fork JVM riêng, cần cấu hình task đó.
+These properties apply to the Gradle daemon JVM. If a task forks its own JVM, configure that task as well.
 
-### 13.1. Encoding cho compiler
+### 13.1. Compiler Encoding
 
 Kotlin DSL:
 
@@ -622,9 +622,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Đặt encoding rõ ràng để compiler đọc source nhất quán. Nếu project có Kotlin, Scala hoặc generator plugin, cấu hình encoding cho từng compiler/task tương ứng.
+Set encoding explicitly so the compiler reads source consistently. If the project includes Kotlin, Scala, or generator plugins, configure encoding for each corresponding compiler/task.
 
-### 13.2. Cấu hình test JVM
+### 13.2. Configuring the Test JVM
 
 Kotlin DSL:
 
@@ -648,11 +648,11 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Điều này đặt system property cho test process theo cách Gradle cấu hình. Nếu test chạy qua plugin hoặc container task khác, hãy cấu hình đúng task fork đó.
+This sets system properties for the test process as configured by Gradle. If tests run via another plugin or container task, configure that specific forked task.
 
-### 13.3. Reproducible JAR với Gradle
+### 13.3. Reproducible JARs with Gradle
 
-Gradle archive tasks có thể được cấu hình để không giữ timestamp gốc của file và sắp xếp entry theo thứ tự tái lập:
+Gradle archive tasks can be configured not to preserve original file timestamps and to sort entries in reproducible order:
 
 ~~~kotlin
 tasks.withType<AbstractArchiveTask>().configureEach {
@@ -661,13 +661,13 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ~~~
 
-Hai tùy chọn này giúp archive không phụ thuộc timestamp sửa file và thứ tự filesystem theo cách mặc định. Chúng không bảo đảm toàn bộ nội dung artifact giống nhau nếu generated file vẫn chứa thời gian hiện tại, random seed, absolute path hoặc dữ liệu môi trường khác.
+These two options prevent archives from depending on file modification timestamps and default filesystem ordering. They do not guarantee identical artifact content if generated files still contain the current time, random seeds, absolute paths, or other environment data.
 
-## 14. Cố định môi trường trong CI
+## 14. Pinning the Environment in CI
 
-CI nên khai báo rõ các đầu vào môi trường cần thiết thay vì dựa vào default của runner.
+CI should declare required environmental inputs explicitly rather than relying on runner defaults.
 
-Ví dụ shell trên Linux:
+Linux shell example:
 
 ~~~bash
 export LANG=en_US.UTF-8
@@ -677,7 +677,7 @@ export TZ=UTC
 ./mvnw -B clean verify
 ~~~
 
-Hoặc với Gradle:
+Or with Gradle:
 
 ~~~bash
 export LANG=en_US.UTF-8
@@ -687,25 +687,25 @@ export TZ=UTC
 ./gradlew --no-daemon clean build
 ~~~
 
-Các biến LANG/LC_ALL là thiết lập locale của môi trường Unix-like; TZ là thiết lập timezone thường được nhiều chương trình nhận biết. Java cũng có system properties riêng như user.timezone, user.language và user.country. Cần kiểm tra môi trường runner thực tế, vì container image có thể thiếu locale được yêu cầu hoặc có cách cấu hình khác.
+`LANG`/`LC_ALL` are locale settings in Unix-like environments; `TZ` is the timezone setting recognized by many programs. Java also has its own system properties such as `user.timezone`, `user.language`, and `user.country`. Inspect the actual runner environment, as a container image may lack the requested locale or configure it differently.
 
-Trên Windows, có thể đặt JVM system properties qua cấu hình Gradle/Maven hoặc biến môi trường của job. Không nên giả định biến LANG hoạt động giống Unix trên mọi phiên bản Windows.
+On Windows, set JVM system properties via Gradle/Maven configuration or job environment variables. Do not assume `LANG` behaves identically to Unix on every Windows setup.
 
-### 14.1. Ghi nhận môi trường build
+### 14.1. Recording the Build Environment
 
-Khi cần tái hiện khác biệt giữa hai job, lưu lại:
+When you need to reproduce differences between two jobs, save:
 
-- JDK vendor và version.
+- JDK vendor and version.
 - Gradle/Maven wrapper version.
-- OS và architecture.
-- Locale mặc định.
-- Timezone mặc định.
+- OS and architecture.
+- Default locale.
+- Default timezone.
 - Default charset.
-- Các biến môi trường có ảnh hưởng đến build (không ghi secret).
-- Seed ngẫu nhiên.
-- Commit hash và dependency lock/metadata.
+- Environment variables affecting the build (without secrets).
+- Random seeds.
+- Commit hash and dependency lock/metadata.
 
-Có thể in một số giá trị từ Java:
+You can print some of these values from Java:
 
 ~~~java
 System.out.println("locale=" + Locale.getDefault());
@@ -714,13 +714,13 @@ System.out.println("charset=" + Charset.defaultCharset());
 System.out.println("java.version=" + System.getProperty("java.version"));
 ~~~
 
-Nếu in trong test, giá trị phản ánh test JVM. Nếu in trong task/plugin, nó phản ánh JVM thực thi đoạn code đó. Đặt cùng đoạn diagnostic ở sai tiến trình có thể dẫn đến kết luận nhầm.
+If printed in a test, values reflect the test JVM. If printed in a task/plugin, they reflect the JVM executing that code. Placing diagnostics in the wrong process can lead to false conclusions.
 
-## 15. Dữ liệu ngẫu nhiên trong build task và build cache
+## 15. Random Data in Build Tasks and the Build Cache
 
-Một Gradle task hoặc Maven plugin có thể sinh dữ liệu từ random generator. Nếu seed thay đổi mà task không khai báo nó là input, cache có thể trả output cũ hoặc build không nhận biết output cần tạo lại.
+A Gradle task or Maven plugin can generate data using a random generator. If the seed changes without the task declaring it as an input, the cache may return stale output or the build may not recognize that output needs regeneration.
 
-Với Gradle task custom, mọi giá trị ảnh hưởng output cần được khai báo bằng input property. Ví dụ khái niệm:
+For custom Gradle tasks, every value affecting output must be declared via input properties. Conceptual example:
 
 ~~~kotlin
 abstract class GenerateFixtures : DefaultTask() {
@@ -734,28 +734,28 @@ abstract class GenerateFixtures : DefaultTask() {
     fun generate() {
         val random = Random(seed.get())
         val output = outputDirectory.get().asFile
-        // Tạo file fixture theo seed và ghi output ổn định.
+        // Generate fixture files from seed and write stable output.
     }
 }
 ~~~
 
-Đoạn code minh họa cách mô hình hóa seed như input và thư mục sinh ra như output. Task thực tế cần tạo nội dung xác định, quản lý file cũ và tránh ghi ngoài output directory.
+This snippet illustrates modeling the seed as an input and the generated directory as an output. A real task must generate deterministic content, manage stale files, and avoid writing outside the output directory.
 
-Nếu seed lấy từ environment, map nó vào task input property. Không đọc biến môi trường tùy tiện bên trong action mà không khai báo, vì build cache và up-to-date checking cần biết giá trị nào làm thay đổi output.
+If the seed comes from the environment, map it into a task input property. Do not read arbitrary environment variables inside the action without declaring them, because the build cache and up-to-date checking must know which values alter the output.
 
-Với Maven plugin, cần bảo đảm parameter được khai báo trong Mojo và được đưa vào trạng thái/input của goal theo cách phù hợp. Không có cơ chế cache task giống Gradle trong mọi Maven build, nhưng việc khai báo parameter rõ ràng vẫn giúp build minh bạch và tái lập.
+For Maven plugins, ensure parameters are declared on the Mojo and incorporated into the goal's state/inputs appropriately. Maven builds do not all share Gradle's task caching model, yet explicit parameter declarations keep builds transparent and repeatable.
 
-## 16. Dữ liệu được sinh theo thứ tự ổn định
+## 16. Generating Data in a Stable Order
 
-Ngay cả khi seed đã cố định, output vẫn có thể khác nếu thứ tự input thay đổi. Ví dụ một generator:
+Even when the seed is fixed, output can still differ if input ordering changes. For example, a generator:
 
-1. Duyệt danh sách file không sắp xếp.
-2. Gán số thứ tự hoặc ID tăng dần cho từng file.
-3. Ghi kết quả vào JSON.
+1. Traverses an unsorted list of files.
+2. Assigns sequential numbers or incrementing IDs to each file.
+3. Writes the result to JSON.
 
-Nếu filesystem trả file theo thứ tự khác, cùng seed có thể gán dữ liệu cho file khác nhau. Vì vậy, cần ổn định cả input order lẫn random seed.
+If the filesystem returns files in a different order, the same seed assigns data to different files. Therefore, stabilize both input order and random seed.
 
-Một pattern tốt:
+A good pattern:
 
 ~~~java
 List<Path> inputs;
@@ -772,54 +772,54 @@ try (Stream<Path> stream = Files.walk(sourceDirectory)) {
 
 Random random = new Random(seed);
 for (Path input : inputs) {
-    // Sinh output theo thứ tự đã chuẩn hóa.
+    // Generate output in normalized order.
 }
 ~~~
 
-Nếu generator chạy song song, cần xác định cách chia random stream và cách hợp nhất output. Dùng chung một Random từ nhiều thread có thể làm kết quả phụ thuộc lịch chạy. Có thể chia seed theo input một cách xác định, ví dụ hash của seed gốc và đường dẫn chuẩn hóa, rồi mỗi input có generator riêng.
+If the generator runs in parallel, define how random streams are split and how output is merged. Sharing a single `Random` across threads can make results depend on thread scheduling. You can deterministically derive a per-input seed—for example, hashing the root seed and normalized path—so each input gets its own generator.
 
-## 17. Kiểm tra reproducibility bằng hai lần build sạch
+## 17. Checking Reproducibility with Two Clean Builds
 
-Một cách thực tế để tìm nguồn biến thiên là build hai lần từ cùng commit trong môi trường được kiểm soát, sau đó so sánh artifact.
+A practical way to spot sources of variation is to build twice from the same commit in controlled environments, then compare artifacts.
 
-Quy trình cơ bản:
+Basic workflow:
 
-1. Checkout cùng commit vào hai workspace sạch.
-2. Dùng cùng JDK, build tool wrapper, dependency và cấu hình.
-3. Cố định locale, timezone, charset và seed.
-4. Build artifact ở cả hai workspace.
-5. Tính checksum và so sánh.
-6. Nếu khác, liệt kê nội dung archive và so sánh từng entry.
+1. Check out the same commit into two clean workspaces.
+2. Use the same JDK, build tool wrapper, dependencies, and configuration.
+3. Pin locale, timezone, charset, and seed.
+4. Build the artifact in both workspaces.
+5. Compute checksums and compare.
+6. If they differ, list archive contents and compare each entry.
 
-Ví dụ:
+Example:
 
 ~~~bash
 sha256sum build-a/libs/app.jar
 sha256sum build-b/libs/app.jar
 ~~~
 
-Nếu checksum khác, so sánh nội dung:
+If checksums differ, inspect contents:
 
 ~~~bash
 jar --list --file build-a/libs/app.jar
 jar --list --file build-b/libs/app.jar
 ~~~
 
-Giải nén hai archive vào hai thư mục rồi so sánh file. Nếu chỉ khác META-INF/MANIFEST.MF, kiểm tra build metadata/timestamp. Nếu khác resource, kiểm tra filtering, encoding, locale hoặc generator. Nếu entry giống nhưng archive hash khác, kiểm tra ZIP timestamps, entry order và compression metadata.
+Extract both archives into separate directories and compare files. If only `META-INF/MANIFEST.MF` differs, inspect build metadata/timestamps. If resources differ, check filtering, encoding, locale, or generators. If entries match while archive hashes differ, inspect ZIP timestamps, entry order, and compression metadata.
 
-### 17.1. Không nhầm cache với reproducibility
+### 17.1. Do Not Confuse Cache with Reproducibility
 
-Build nhanh do cache không đồng nghĩa build tái lập. Cache có thể che việc một task đọc đầu vào ngầm hoặc giữ output cũ. Hãy thử build sạch hoặc tắt cache khi điều tra:
+A fast build due to caching does not mean the build is reproducible. Caching can mask a task reading implicit inputs or preserve stale outputs. Run a clean build or disable caching when investigating:
 
 ~~~bash
 ./gradlew clean build --no-build-cache
 ~~~
 
-Với Maven, dùng clean build và workspace/local repository phù hợp để loại trừ output cũ; không cần xóa toàn bộ local repository nếu chưa có lý do. Mục tiêu là xác định output có thể được tạo lại từ các đầu vào đã biết hay không.
+With Maven, use a clean build and an appropriate workspace/local repository to rule out stale outputs; there is no need to delete the entire local repository without reason. The goal is determining whether output can be recreated from known inputs.
 
-## 18. Ví dụ kiểm tra môi trường Java
+## 18. Example for Checking the Java Environment
 
-Một chương trình diagnostic nhỏ có thể in các default quan trọng:
+A small diagnostic program can print key defaults:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -841,52 +841,52 @@ public class BuildEnvironment {
 }
 ~~~
 
-Chạy cùng chương trình trên developer machine và CI để so sánh. Nếu build có fork test JVM, đặt chương trình diagnostic trong test hoặc task tương ứng để quan sát đúng tiến trình.
+Run the same program on a developer machine and on CI to compare. If the build forks a test JVM, place the diagnostic in a test or corresponding task to observe the exact process.
 
-## 19. Những lỗi thường gặp
+## 19. Common Issues
 
-| Dấu hiệu | Nguồn biến thiên có thể | Hướng xử lý |
+| Symptom | Possible Source of Variation | Resolution |
 |---|---|---|
-| Generated JSON dùng dấu phẩy thập phân trên một máy | NumberFormat dùng default locale | Dùng serializer hoặc locale được chỉ định |
-| Tên property bị đổi chữ khác nhau | toLowerCase() dùng default locale | Dùng Locale.ROOT cho identifier |
-| Test ngày giờ chỉ lỗi ở CI | Timezone/JDK/tzdb khác | Cố định timezone hoặc dùng Clock/ZoneId tường minh |
-| File tiếng Việt bị lỗi ký tự | Source/resource được đọc sai charset | Chuẩn hóa UTF-8 và khai báo encoding rõ |
-| Checksum JAR khác nhưng class giống nhau | ZIP timestamp hoặc entry order | Cấu hình reproducible archive |
-| Test ngẫu nhiên thất bại không tái hiện được | Seed không được lưu | Ghi seed/failing input và hỗ trợ replay |
-| Build output khác dù seed giống | Input order hoặc parallel scheduling khác | Sort input và hợp nhất output xác định |
-| CI dùng cache cho output cũ | Task không khai báo seed/environment là input | Khai báo task inputs đầy đủ |
-| Source archive khác giữa Windows và Linux | Line ending hoặc filesystem ordering | Chuẩn hóa line ending và đường dẫn |
-| Javadoc/report khác ngôn ngữ | Locale mặc định khác | Chọn locale cho process tạo tài liệu |
-| Artifact có timestamp khác | Build dùng đồng hồ hiện tại | Bỏ timestamp hoặc dùng timestamp release cố định |
-| Một JDK tạo output khác JDK khác | JDK/CLDR/tzdb/tool version khác | Pin JDK và ghi nhận môi trường |
+| Generated JSON uses decimal comma on one machine | `NumberFormat` using default locale | Use a serializer or explicit locale |
+| Property names change case differently | `toLowerCase()` using default locale | Use `Locale.ROOT` for identifiers |
+| Date/time tests fail only on CI | Different timezone/JDK/tzdb | Pin timezone or use explicit `Clock`/`ZoneId` |
+| Vietnamese text files have garbled characters | Source/resources read with wrong charset | Standardize on UTF-8 and declare encoding explicitly |
+| JAR checksum differs while classes match | ZIP timestamps or entry order | Configure reproducible archives |
+| Random test failures cannot be reproduced | Seed not saved | Log seed/failing input and support replay |
+| Build output differs despite identical seed | Different input order or parallel scheduling | Sort inputs and merge outputs deterministically |
+| CI uses cache for stale output | Task failed to declare seed/environment as inputs | Declare complete task inputs |
+| Source archive differs between Windows and Linux | Line endings or filesystem ordering | Normalize line endings and paths |
+| Javadoc/reports use different language | Different default locale | Select locale for the documentation process |
+| Artifacts have different timestamps | Build uses current clock | Omit timestamps or use fixed release timestamp |
+| One JDK produces different output than another | Different JDK/CLDR/tzdb/tool version | Pin JDK and record environment |
 
-## 20. Quy tắc thực hành cho build có thể tái lập
+## 20. Practical Rules for Reproducible Builds
 
-- Dùng UTF-8 tường minh cho source, resource và file text.
-- Cố định locale cho các task sinh dữ liệu; dùng Locale.ROOT cho identifier và format kỹ thuật.
-- Dùng UTC cho timestamp kỹ thuật; không dùng timezone hệ thống một cách ngầm định.
-- Tiêm Clock vào logic cần kiểm thử theo thời gian.
-- Bỏ timestamp hiện tại khỏi artifact nếu không cần; nếu cần thì truyền timestamp release ổn định.
-- Dùng seed tường minh cho dữ liệu random phục vụ test/generator và ghi seed để replay.
-- Không dùng seed cố định cho cryptographic randomness.
-- Khai báo seed, environment và các giá trị ảnh hưởng output là task inputs.
-- Sort danh sách file, key và resource trước khi sinh output.
-- Chuẩn hóa đường dẫn, line ending và tên file giữa các hệ điều hành.
-- Cố định JDK, Maven/Gradle wrapper và version plugin/dependency.
-- Bật reproducible archive settings phù hợp với build tool.
-- So sánh artifact từ hai workspace sạch để tìm nguồn biến thiên còn sót.
+- Use UTF-8 explicitly for source, resources, and text files.
+- Pin locale for data-generating tasks; use `Locale.ROOT` for identifiers and technical formats.
+- Use UTC for technical timestamps; do not rely implicitly on the system timezone.
+- Inject `Clock` into time-dependent logic for testing.
+- Omit current timestamps from artifacts unless needed; if needed, pass a stable release timestamp.
+- Use explicit seeds for random data in tests/generators and log seeds for replay.
+- Never use fixed seeds for cryptographic randomness.
+- Declare seeds, environment values, and output-affecting parameters as task inputs.
+- Sort file lists, keys, and resources before generating output.
+- Normalize paths, line endings, and filenames across operating systems.
+- Pin the JDK, Maven/Gradle wrapper, and plugin/dependency versions.
+- Enable reproducible archive settings supported by the build tool.
+- Compare artifacts from two clean workspaces to catch remaining sources of variation.
 
-## 21. Những điều cần ghi nhớ
+## 21. Key Takeaways
 
-- Locale, timezone, charset, line ending, random seed, clock và file ordering đều có thể ảnh hưởng output build.
-- JVM chạy build, JVM chạy test và JVM chạy ứng dụng có thể có cấu hình khác nhau; phải cố định đúng tiến trình tạo output.
-- Dùng locale rõ ràng cho dữ liệu; Locale.ROOT phù hợp với chuẩn hóa identifier không phụ thuộc ngôn ngữ.
-- Dùng Instant/UTC cho timestamp kỹ thuật và Clock.fixed trong test cần thời gian xác định.
-- Chỉ định UTF-8 trong compiler, resource processing và API đọc/ghi file; không dựa vào default charset.
-- Chuẩn hóa line ending và thứ tự file để tránh khác biệt giữa filesystem/OS.
-- Seed cố định giúp tái tạo dữ liệu random nhưng phải đi cùng generator algorithm và input order xác định.
-- Không dùng random có seed cố định cho mục đích bảo mật.
-- Maven/Gradle cần cấu hình riêng cho build JVM, test JVM, compiler và archive task.
-- Checksum giống nhau qua hai lần build là bằng chứng hữu ích; nếu khác, hãy so sánh từng entry để tìm nguồn biến thiên.
+- Locale, timezone, charset, line endings, random seeds, the clock, and file ordering can all affect build output.
+- The build JVM, test JVM, and application JVM can have different configurations; pin the exact process generating the output.
+- Use explicit locales for data; `Locale.ROOT` is suited for language-independent identifier normalization.
+- Use `Instant`/UTC for technical timestamps and `Clock.fixed` in tests requiring deterministic time.
+- Specify UTF-8 in the compiler, resource processing, and file I/O APIs; do not rely on the default charset.
+- Normalize line endings and file order to avoid differences across filesystems/OSes.
+- Fixed seeds help reproduce random data, but must be paired with a deterministic generator algorithm and input order.
+- Never use fixed-seed randomness for security purposes.
+- Maven and Gradle require separate configuration for the build JVM, test JVM, compiler, and archive tasks.
+- Identical checksums across two builds provide useful evidence; if they differ, compare individual entries to find the source of variation.
 
-Khi muốn hai máy tạo cùng artifact, hãy coi môi trường là một phần của build input. Ghi nhận JDK và build tool, cố định locale/timezone/encoding, kiểm soát clock và random seed, sắp xếp dữ liệu đầu vào, rồi bật cấu hình archive tái lập. Khi một trong các giá trị đó thay đổi có chủ đích, hãy biểu diễn nó thành input rõ ràng để kết quả có thể được giải thích và tái tạo.
+When you want two machines to produce the exact same artifact, treat the environment as part of the build inputs. Record the JDK and build tool, pin locale/timezone/encoding, control clocks and random seeds, sort input data, and enable reproducible archive configuration. Whenever any of these values changes intentionally, represent it as an explicit input so results can be explained and reproduced.

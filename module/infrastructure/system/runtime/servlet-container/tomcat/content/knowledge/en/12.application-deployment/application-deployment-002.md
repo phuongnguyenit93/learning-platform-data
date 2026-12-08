@@ -1,22 +1,22 @@
-# Triển khai WAR, thư mục và Context descriptor
+# Deploying WARs, Directories, and Context Descriptors
 
-Tomcat có thể triển khai một web application từ **file WAR**, **thư mục ứng dụng đã giải nén** hoặc **Context descriptor**. Ba cách này liên quan chặt chẽ với nhau nhưng đại diện cho những nguồn thông tin khác nhau: WAR và thư mục chứa nội dung ứng dụng; Context descriptor mô tả cấu hình triển khai và có thể chỉ đến vị trí ứng dụng.
+Tomcat can deploy a web application from a **WAR file**, an **unpacked application directory**, or a **Context descriptor**. These three methods are closely related but represent different sources of information: the WAR and directory hold the application content; the Context descriptor describes deployment configuration and can point to the application's location.
 
-Để triển khai đúng, cần phân biệt ba khái niệm:
+To deploy accurately, you must distinguish three concepts:
 
-- **appBase** là thư mục mà một Host dùng để tìm các ứng dụng web được triển khai tự động.
-- **docBase** là đường dẫn đến nội dung ứng dụng, thường là thư mục đã giải nén hoặc file WAR.
-- **Context path** là phần đường dẫn URL đứng sau hostname và cổng, dùng để chọn ứng dụng, ví dụ **/orders**.
+- **appBase** is the directory a Host uses to discover automatically deployed web applications.
+- **docBase** is the path to the application's content, usually an unpacked directory or a WAR file.
+- **Context path** is the URL path segment after the hostname and port used to select the application, such as **/orders**.
 
-Tomcat kết hợp các thành phần này trong quá trình deploy. Hiểu đúng quy tắc đặt tên, vị trí descriptor và các thuộc tính của Host giúp triển khai có thể lặp lại, nâng cấp và rollback an toàn.
+Tomcat combines these components during deployment. Understanding the naming rules, descriptor locations, and Host attributes makes deployments repeatable, upgradeable, and safe to roll back.
 
-## 1. Các khái niệm nền tảng
+## 1. Foundational concepts
 
-### 1.1. Web application và Context
+### 1.1. Web application and Context
 
-Một web application là đơn vị triển khai theo mô hình Servlet. Trong Tomcat, mỗi ứng dụng được quản lý bởi một **Context**. Context chứa cấu hình, classloader, tài nguyên, servlet, Filter, Listener và trạng thái vòng đời của ứng dụng.
+A web application is the deployment unit in the Servlet model. In Tomcat, each application is managed by a **Context**. A Context holds the configuration, classloader, resources, servlets, Filters, Listeners, and lifecycle state of the application.
 
-Ví dụ:
+Example:
 
 ~~~text
 https://shop.example.com/orders/api/orders
@@ -24,15 +24,15 @@ https://shop.example.com/orders/api/orders
                          Context path
 ~~~
 
-Với URL trên, Context path là **/orders**. Phần còn lại **/api/orders** được dùng để ánh xạ đến Servlet trong ứng dụng.
+With the URL above, the Context path is **/orders**. The remainder, **/api/orders**, is used to map to a Servlet within the application.
 
-Context path không phải đường dẫn vật lý trên ổ đĩa. Một ứng dụng có Context path **/orders** có thể nằm trong file WAR, thư mục dưới appBase hoặc một thư mục bên ngoài appBase được tham chiếu bằng docBase.
+The Context path is not a physical path on disk. An application with Context path **/orders** can reside in a WAR file, a directory under `appBase`, or a directory outside `appBase` referenced via `docBase`.
 
 ### 1.2. appBase
 
-**appBase** là thuộc tính của Host, chỉ định thư mục chứa các ứng dụng web mà Host quản lý. Giá trị mặc định thường là **webapps**.
+**appBase** is a Host attribute that specifies the directory containing the web applications managed by the Host. The default value is usually **webapps**.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Engine name="Catalina" defaultHost="localhost">
@@ -44,41 +44,41 @@ Ví dụ:
 </Engine>
 ~~~
 
-Nếu appBase là đường dẫn tương đối, Tomcat diễn giải theo cấu hình của instance, thông thường dựa trên CATALINA_BASE. Có thể dùng đường dẫn tuyệt đối nếu muốn đặt ứng dụng ở một vị trí cụ thể.
+If `appBase` is a relative path, Tomcat resolves it according to the instance configuration, typically based on `CATALINA_BASE`. You can use an absolute path if you want to place applications in a specific location.
 
-Bên trong appBase, Tomcat có thể phát hiện:
+Inside `appBase`, Tomcat can detect:
 
-- File WAR, ví dụ **orders.war**.
-- Thư mục ứng dụng đã giải nén, ví dụ **orders/**.
-- Các tên đặc biệt như **ROOT.war** hoặc thư mục **ROOT/** cho ứng dụng gốc.
+- WAR files, such as **orders.war**.
+- Unpacked application directories, such as **orders/**.
+- Special names such as **ROOT.war** or the **ROOT/** directory for the root application.
 
-appBase thuộc Host. Nếu Tomcat có nhiều Host, mỗi Host có thể có appBase riêng.
+`appBase` belongs to a Host. If Tomcat has multiple Hosts, each Host can have its own `appBase`.
 
 ### 1.3. docBase
 
-**docBase** là đường dẫn tới nội dung web application mà Context sử dụng. Đường dẫn có thể trỏ đến:
+**docBase** is the path to the web application content used by a Context. The path can point to:
 
-- Một file WAR.
-- Một thư mục ứng dụng đã giải nén.
+- A WAR file.
+- An unpacked application directory.
 
-docBase có thể là đường dẫn tuyệt đối hoặc đường dẫn tương đối theo quy tắc của Host/appBase. Khi ứng dụng được đặt trực tiếp trong appBase và Tomcat tự nhận diện từ tên WAR hoặc thư mục, thông thường không cần khai báo docBase; Tomcat suy ra từ artifact được phát hiện.
+`docBase` can be an absolute path or a relative path following Host/`appBase` rules. When an application is placed directly in `appBase` and Tomcat automatically detects it from the WAR or directory name, declaring `docBase` is usually unnecessary; Tomcat infers it from the discovered artifact.
 
-Ví dụ Context descriptor bên ngoài appBase có thể chỉ đến WAR nằm ở một thư mục triển khai riêng:
+For example, a Context descriptor outside `appBase` can point to a WAR located in a separate deployment directory:
 
 ~~~xml
 <Context docBase="/srv/tomcat-apps/orders/orders.war" />
 ~~~
 
-Trong trường hợp này, docBase xác định nơi lưu nội dung ứng dụng; tên file descriptor sẽ quyết định Context path.
+In this case, `docBase` specifies where the application content is stored; the descriptor filename determines the Context path.
 
 ### 1.4. Context descriptor
 
-Context descriptor là file XML cấu hình một Context cụ thể. Hai vị trí thường gặp:
+A Context descriptor is an XML file that configures a specific Context. Two common locations:
 
-- **META-INF/context.xml** bên trong WAR hoặc thư mục ứng dụng.
-- **$CATALINA_BASE/conf/[engine]/[host]/[context].xml** bên ngoài ứng dụng.
+- **META-INF/context.xml** inside the WAR or application directory.
+- **$CATALINA_BASE/conf/[engine]/[host]/[context].xml** outside the application.
 
-Ví dụ với Engine tên Catalina và Host tên localhost:
+For example, with Engine named `Catalina` and Host named `localhost`:
 
 ~~~text
 $CATALINA_BASE/
@@ -88,13 +88,13 @@ $CATALINA_BASE/
             └── orders.xml
 ~~~
 
-Descriptor này cấu hình Context của ứng dụng Orders. Nó có thể chứa thuộc tính Context, Resource, Environment, Valve hoặc các cấu hình được Tomcat hỗ trợ trong phạm vi Context.
+This descriptor configures the Context of the Orders application. It can contain Context attributes, `Resource`, `Environment`, `Valve`, or other configurations supported by Tomcat at the Context scope.
 
-Context descriptor khác với **WEB-INF/web.xml**. WEB-INF/web.xml là Servlet deployment descriptor, khai báo Servlet, Filter, Listener, mapping và metadata của ứng dụng. Context descriptor là cấu hình riêng của Tomcat cho Context.
+A Context descriptor is different from **WEB-INF/web.xml**. `WEB-INF/web.xml` is the Servlet deployment descriptor, declaring Servlets, Filters, Listeners, mappings, and application metadata. A Context descriptor is Tomcat-specific configuration for the Context.
 
-## 2. Cấu trúc của một WAR
+## 2. Structure of a WAR
 
-WAR (Web Application Archive) là file ZIP theo cấu trúc triển khai web application. Một WAR điển hình có dạng:
+A WAR (Web Application Archive) is a ZIP file following the web application deployment layout. A typical WAR looks like:
 
 ~~~text
 orders.war
@@ -113,43 +113,43 @@ orders.war
     └── context.xml
 ~~~
 
-Ý nghĩa các thành phần:
+Role of each component:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Tài nguyên ở root WAR | HTML, CSS, JavaScript, ảnh và tài nguyên có thể truy cập theo URL |
-| WEB-INF/web.xml | Servlet deployment descriptor của ứng dụng |
-| WEB-INF/classes | Class và resource của ứng dụng |
-| WEB-INF/lib | Các thư viện JAR riêng của ứng dụng |
-| META-INF/context.xml | Context descriptor tùy chọn dành cho Tomcat |
+| Resources at WAR root | HTML, CSS, JavaScript, images, and resources accessible by URL |
+| `WEB-INF/web.xml` | Servlet deployment descriptor of the application |
+| `WEB-INF/classes` | Application classes and resources |
+| `WEB-INF/lib` | Application-specific JAR libraries |
+| `META-INF/context.xml` | Optional Context descriptor for Tomcat |
 
-Nội dung bên trong **WEB-INF** không được truy cập trực tiếp qua HTTP. Container sử dụng các class, thư viện và metadata ở đây trong quá trình triển khai.
+Contents inside **WEB-INF** cannot be accessed directly over HTTP. The container uses the classes, libraries, and metadata there during deployment.
 
-Một WAR hợp lệ cần có cấu trúc phù hợp với ứng dụng và Servlet API mục tiêu. Nếu WAR chứa class dùng namespace javax.servlet nhưng được triển khai trên Tomcat chỉ hỗ trợ jakarta.servlet, ứng dụng có thể gặp lỗi class loading hoặc không khởi động.
+A valid WAR must have a structure compatible with the application and target Servlet API. If a WAR contains classes using the `javax.servlet` namespace but is deployed on a Tomcat version that only supports `jakarta.servlet`, the application may encounter class loading errors or fail to start.
 
-### 2.1. Kiểm tra nội dung WAR
+### 2.1. Inspecting WAR contents
 
-Có thể xem danh sách file trong WAR bằng công cụ JDK:
+You can list files in a WAR using the JDK tool:
 
 ~~~bash
 jar tf orders.war
 ~~~
 
-Có thể kiểm tra một số thành phần quan trọng:
+You can check several key items:
 
-- Có WEB-INF/classes hoặc WEB-INF/lib nếu ứng dụng cần chúng.
-- Có WEB-INF/web.xml nếu ứng dụng sử dụng descriptor.
-- Có META-INF/context.xml nếu ứng dụng đóng gói Context descriptor.
-- Tên package và vị trí class đúng với cấu trúc Java.
-- Không đóng gói nhầm file cấu hình môi trường, mật khẩu hoặc khóa riêng.
+- Presence of `WEB-INF/classes` or `WEB-INF/lib` if the application requires them.
+- Presence of `WEB-INF/web.xml` if the application uses a descriptor.
+- Presence of `META-INF/context.xml` if the application packages a Context descriptor.
+- Package names and class locations match the Java structure.
+- No accidental inclusion of environment configuration files, passwords, or private keys.
 
-Không nên đưa file log, thư mục build tạm hoặc thư viện container đã được Tomcat cung cấp vào WAR nếu ứng dụng không có lý do rõ ràng.
+Do not include log files, temporary build directories, or container libraries already provided by Tomcat inside the WAR unless the application has a clear reason.
 
-## 3. Triển khai WAR trong appBase
+## 3. Deploying a WAR in appBase
 
-Đây là cách phổ biến nhất. Đặt WAR vào appBase của Host, Tomcat sẽ suy ra Context path từ tên file.
+This is the most common approach. Place the WAR in the Host's `appBase`, and Tomcat derives the Context path from the filename.
 
-Ví dụ appBase là **$CATALINA_BASE/webapps**:
+For example, `appBase` is **$CATALINA_BASE/webapps**:
 
 ~~~text
 $CATALINA_BASE/webapps/
@@ -158,21 +158,21 @@ $CATALINA_BASE/webapps/
 └── ROOT.war
 ~~~
 
-Mapping thường gặp:
+Common mappings:
 
-| Artifact trong appBase | Context path |
+| Artifact in appBase | Context path |
 |---|---|
-| orders.war | /orders |
-| admin.war | /admin |
-| ROOT.war | Context gốc, URL không có context prefix |
+| `orders.war` | `/orders` |
+| `admin.war` | `/admin` |
+| `ROOT.war` | Root context, URL without context prefix |
 
-Tên file đóng vai trò quan trọng. Nếu đổi tên WAR, Context path có thể thay đổi theo.
+The filename plays a critical role. If you rename the WAR, the Context path may change accordingly.
 
-### 3.1. Triển khai ứng dụng gốc
+### 3.1. Deploying the root application
 
-Ứng dụng có Context path rỗng được gọi là **ROOT application**. Tomcat nhận diện tên đặc biệt **ROOT.war** hoặc thư mục **ROOT** trong appBase.
+An application with an empty Context path is called the **ROOT application**. Tomcat recognizes the special name **ROOT.war** or the **ROOT** directory in `appBase`.
 
-Ví dụ:
+Example:
 
 ~~~text
 webapps/
@@ -180,19 +180,19 @@ webapps/
 └── orders.war
 ~~~
 
-Request đến:
+A request to:
 
 ~~~text
 https://example.com/
 ~~~
 
-sẽ được định tuyến đến ứng dụng ROOT nếu Host đó triển khai ROOT application.
+will be routed to the ROOT application if that Host deploys a ROOT application.
 
-Nếu đặt file tên **root.war** viết thường, Context path sẽ không tự động trở thành root theo quy tắc tên đặc biệt. Hãy dùng đúng tên **ROOT**.
+If you name the file lowercase **root.war**, the Context path will not automatically become the root under special naming rules. Use the exact name **ROOT**.
 
-### 3.2. Triển khai từ thư mục đã giải nén
+### 3.2. Deploying from an unpacked directory
 
-Thay vì WAR, có thể đặt thư mục ứng dụng trực tiếp trong appBase:
+Instead of a WAR, you can place an application directory directly in `appBase`:
 
 ~~~text
 $CATALINA_BASE/webapps/
@@ -206,13 +206,13 @@ $CATALINA_BASE/webapps/
         └── context.xml
 ~~~
 
-Tomcat nhận diện thư mục **orders** và triển khai với Context path **/orders**.
+Tomcat detects the **orders** directory and deploys it with Context path **/orders**.
 
-Cách này thuận tiện cho phát triển hoặc khi hệ thống triển khai tạo ra một thư mục ứng dụng hoàn chỉnh. Tuy nhiên, trong production cần kiểm soát quyền ghi và tính nhất quán của file. Không nên sửa trực tiếp class hoặc resource trong thư mục đang chạy mà không có quy trình deploy rõ ràng.
+This method is convenient for development or when a deployment system produces a complete application directory. However, in production, write permissions and file consistency must be controlled. Do not edit classes or resources directly in a running directory without a clear deployment process.
 
-### 3.3. WAR và thư mục được giải nén cùng tồn tại
+### 3.3. Coexistence of WAR and unpacked directory
 
-Khi **unpackWARs** bật, Tomcat có thể giải nén WAR trong appBase thành thư mục cùng tên. Ví dụ:
+When **unpackWARs** is enabled, Tomcat can unpack the WAR in `appBase` into a directory of the same name. For example:
 
 ~~~text
 webapps/
@@ -220,13 +220,13 @@ webapps/
 └── orders/
 ~~~
 
-Đây có thể là trạng thái bình thường: WAR là artifact triển khai, thư mục là bản được giải nén để Tomcat sử dụng. Không nên xem hai mục này mặc nhiên là hai ứng dụng độc lập.
+This can be a normal state: the WAR is the deployment artifact, and the directory is the unpacked copy used by Tomcat. Do not assume these two entries are two independent applications.
 
-Hãy tránh chỉnh sửa thủ công thư mục đã giải nén trong khi WAR vẫn là nguồn triển khai chính. Khi redeploy, Tomcat có thể giải nén lại và ghi đè thay đổi. Hãy cập nhật WAR hoặc dùng một quy trình triển khai thư mục có kiểm soát.
+Avoid manually editing the unpacked directory while the WAR remains the primary deployment source. On redeploy, Tomcat may unpack again and overwrite your changes. Update the WAR or use a controlled directory deployment workflow.
 
-## 4. Các thuộc tính Host điều khiển triển khai
+## 4. Host attributes controlling deployment
 
-Ba thuộc tính thường gặp là **deployOnStartup**, **autoDeploy** và **unpackWARs**.
+Three common attributes are **deployOnStartup**, **autoDeploy**, and **unpackWARs**.
 
 ~~~xml
 <Host
@@ -237,61 +237,61 @@ Ba thuộc tính thường gặp là **deployOnStartup**, **autoDeploy** và **u
     unpackWARs="true" />
 ~~~
 
-| Thuộc tính | Ý nghĩa | Thời điểm |
+| Attribute | Meaning | Timing |
 |---|---|---|
-| deployOnStartup | Cho phép Host tìm và triển khai ứng dụng khi Tomcat khởi động | Startup |
-| autoDeploy | Cho phép Host theo dõi và triển khai thay đổi trong appBase khi Tomcat đang chạy | Runtime |
-| unpackWARs | Cho phép giải nén WAR thành thư mục ứng dụng | Khi deploy WAR |
+| `deployOnStartup` | Allows the Host to discover and deploy applications when Tomcat starts | Startup |
+| `autoDeploy` | Allows the Host to monitor and deploy changes in `appBase` while Tomcat is running | Runtime |
+| `unpackWARs` | Allows unpacking WARs into application directories | During WAR deployment |
 
-Các giá trị mặc định thường là true trong cấu hình Host chuẩn, nhưng cần kiểm tra tài liệu và cấu hình hiệu lực của phiên bản đang chạy.
+Default values are typically `true` in a standard Host configuration, though you should check the documentation and effective configuration of the running version.
 
 ### 4.1. deployOnStartup
 
-Khi deployOnStartup bật, Host tìm các ứng dụng đã được cấu hình để triển khai trong quá trình Tomcat khởi động. Nếu tắt, các ứng dụng trong appBase không được tự động triển khai ở bước startup đó.
+When `deployOnStartup` is enabled, the Host discovers configured applications to deploy during Tomcat startup. When disabled, applications in `appBase` are not automatically deployed during that startup phase.
 
-Thuộc tính này hữu ích khi muốn kiểm soát rõ ứng dụng nào được deploy hoặc khi hệ thống dùng cơ chế triển khai riêng.
+This attribute is useful when you want explicit control over which applications get deployed or when the system uses a dedicated deployment mechanism.
 
 ### 4.2. autoDeploy
 
-autoDeploy cho phép Tomcat phát hiện ứng dụng mới hoặc thay đổi liên quan đến artifact trong appBase khi server đang chạy.
+`autoDeploy` allows Tomcat to detect new applications or changes to artifacts in `appBase` while the server is running.
 
-Ví dụ, khi WAR mới được đưa vào appBase, Host có thể phát hiện và triển khai ứng dụng. Hành vi theo dõi phụ thuộc background processing và cấu hình Host.
+For example, when a new WAR is placed into `appBase`, the Host can detect and deploy the application. Monitoring behavior depends on background processing and Host configuration.
 
-Trong production, autoDeploy cần được cân nhắc cùng quy trình phát hành. Nếu người dùng hoặc tiến trình không đáng tin cậy có thể ghi vào appBase, họ có thể kích hoạt triển khai code mới trong tiến trình Tomcat. Vì vậy, appBase phải được bảo vệ bằng quyền filesystem và quy trình phát hành có kiểm soát.
+In production, `autoDeploy` must be weighed against the release process. If untrusted users or processes can write to `appBase`, they could trigger deployment of new code inside the Tomcat process. Therefore, `appBase` must be protected with filesystem permissions and a controlled release process.
 
 ### 4.3. unpackWARs
 
-Khi unpackWARs bật, Tomcat giải nén WAR vào thư mục ứng dụng trong appBase. Khi tắt, Tomcat có thể chạy ứng dụng trực tiếp từ WAR.
+When `unpackWARs` is enabled, Tomcat unpacks the WAR into an application directory in `appBase`. When disabled, Tomcat can run the application directly from the WAR.
 
-| unpackWARs | Kết quả |
+| unpackWARs | Result |
 |---|---|
-| true | WAR được giải nén thành thư mục cùng tên |
-| false | Ứng dụng được chạy trực tiếp từ WAR nếu cấu hình và loại ứng dụng hỗ trợ |
+| `true` | The WAR is unpacked into a directory of the same name |
+| `false` | The application runs directly from the WAR if supported by the configuration and application type |
 
-Giải nén WAR giúp việc truy cập tài nguyên và quan sát cấu trúc ứng dụng dễ dàng hơn. Chạy trực tiếp từ WAR giảm số lượng file triển khai trên filesystem, nhưng cần kiểm tra cách ứng dụng và các công cụ vận hành truy cập tài nguyên.
+Unpacking the WAR makes resource access and inspecting the application structure easier. Running directly from the WAR reduces the number of deployed files on the filesystem, though you must verify how the application and operational tools access resources.
 
-Không nên tự xóa thư mục đã giải nén khi Tomcat đang sử dụng nó. Hãy thực hiện redeploy hoặc undeploy theo quy trình phù hợp.
+Do not manually delete the unpacked directory while Tomcat is using it. Perform redeploy or undeploy through the appropriate procedure.
 
-## 5. Context path được suy ra từ tên artifact
+## 5. Context path derived from artifact name
 
-Khi triển khai tự động từ appBase, Tomcat sử dụng tên WAR hoặc thư mục để suy ra Context path.
+When deploying automatically from `appBase`, Tomcat uses the WAR or directory name to derive the Context path.
 
-Ví dụ:
+Example:
 
 ~~~text
 orders.war       -> /orders
 admin.war        -> /admin
-ROOT.war         -> Context gốc
+ROOT.war         -> Root context
 reports/         -> /reports
 ~~~
 
-Tên Context ảnh hưởng URL public của ứng dụng. Khi đổi tên artifact, URL có thể thay đổi nếu không có cấu hình deployment riêng.
+The Context name affects the application's public URL. Renaming the artifact can change the URL if there is no separate deployment configuration.
 
-### 5.1. Tên có dấu phiên bản song song
+### 5.1. Names with parallel version markers
 
-Tomcat hỗ trợ parallel deployment bằng cách đặt version vào tên ứng dụng với dấu phân cách **##**.
+Tomcat supports parallel deployment by placing a version in the application name with the **##** delimiter.
 
-Ví dụ:
+Example:
 
 ~~~text
 webapps/
@@ -299,26 +299,26 @@ webapps/
 └── orders##002.war
 ~~~
 
-Cả hai artifact cùng thuộc Context path **/orders**, nhưng có version khác nhau. Cơ chế parallel deployment cho phép các phiên bản ứng dụng cùng tồn tại trong thời gian chuyển đổi. Session hiện có có thể tiếp tục gắn với phiên bản đã tạo session đó, trong khi request mới được định tuyến theo quy tắc chọn phiên bản hiện hành của Tomcat.
+Both artifacts belong to Context path **/orders**, but have different versions. Parallel deployment allows application versions to coexist during a transition period. Existing sessions can stay attached to the version that created them, while new requests are routed according to Tomcat's active version selection rules.
 
-Cơ chế này hữu ích cho triển khai chuyển phiên bản mà không buộc mọi session cũ bị mất ngay lập tức. Tuy nhiên, cần kiểm tra tương thích session, serialization và tài nguyên dùng chung giữa các phiên bản.
+This mechanism is useful for versioned rollouts without forcing all existing sessions to be lost immediately. However, you must verify session compatibility, serialization, and shared resources between versions.
 
-### 5.2. Tránh đổi tên tùy tiện
+### 5.2. Avoid arbitrary renaming
 
-Nếu ứng dụng được gọi từ reverse proxy, OAuth redirect URI, cookie path hoặc link nội bộ, đổi Context path có thể ảnh hưởng nhiều thành phần.
+If the application is accessed through a reverse proxy, OAuth redirect URI, cookie path, or internal links, changing the Context path can impact multiple components.
 
-Trước khi đổi tên WAR hoặc thư mục, hãy kiểm tra:
+Before renaming a WAR or directory, check:
 
-- URL được công bố cho client.
-- Cấu hình reverse proxy và load balancer.
-- Redirect URI của hệ thống đăng nhập.
-- Cookie path và session behavior.
-- Các lời gọi giữa những ứng dụng khác.
-- Health check và monitoring endpoint.
+- Public URLs exposed to clients.
+- Reverse proxy and load balancer configurations.
+- Login system redirect URIs.
+- Cookie paths and session behavior.
+- Calls from other applications.
+- Health check and monitoring endpoints.
 
-## 6. Context descriptor trong META-INF/context.xml
+## 6. Context descriptor in META-INF/context.xml
 
-Một ứng dụng có thể đóng gói Context descriptor tại:
+An application can package a Context descriptor at:
 
 ~~~text
 orders.war
@@ -326,9 +326,9 @@ orders.war
     └── context.xml
 ~~~
 
-Khi Tomcat cho phép xử lý descriptor nhúng, file này cung cấp cấu hình Context cùng với ứng dụng.
+When Tomcat permits processing embedded descriptors, this file supplies Context configuration alongside the application.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Context>
@@ -348,47 +348,47 @@ Ví dụ:
 </Context>
 ~~~
 
-Ví dụ minh họa một Context resource. Các thuộc tính pool và factory phụ thuộc phiên bản pool được dùng; mật khẩu trong ví dụ chỉ là placeholder. Production nên lấy bí mật từ cơ chế quản lý secret phù hợp và giới hạn quyền truy cập descriptor.
+This example illustrates a Context resource. Pool attributes and the factory depend on the pool implementation used; the password in the example is merely a placeholder. Production should obtain secrets from an appropriate secret management mechanism and restrict access to the descriptor.
 
-### 6.1. Không đặt path tùy ý trong META-INF/context.xml
+### 6.1. Do not set an arbitrary path in META-INF/context.xml
 
-Khi Context được triển khai tự động từ WAR hoặc thư mục trong appBase, Context path được suy ra từ tên artifact. Vì vậy, không nên đặt thuộc tính path trong META-INF/context.xml để cố ép URL.
+When a Context is deployed automatically from a WAR or directory in `appBase`, the Context path is derived from the artifact name. Therefore, do not set the `path` attribute in `META-INF/context.xml` to try to force a URL.
 
-Ví dụ nên dùng:
+Recommended usage:
 
 ~~~xml
 <Context>
-    <!-- Resource, Environment và cấu hình Context -->
+    <!-- Resource, Environment, and Context configuration -->
 </Context>
 ~~~
 
-Tên WAR **orders.war** sẽ xác định Context path **/orders**.
+The WAR name **orders.war** determines the Context path **/orders**.
 
 ### 6.2. deployXML
 
-Thuộc tính **deployXML** của Host kiểm soát việc Tomcat có xử lý Context descriptor nhúng trong ứng dụng hay không. Trong cấu hình Host chuẩn, giá trị mặc định thường cho phép xử lý; người vận hành có thể tắt để hạn chế việc ứng dụng tự cung cấp cấu hình Context.
+The **deployXML** attribute of `Host` controls whether Tomcat processes Context descriptors embedded inside applications. In a standard Host configuration, the default usually permits processing; operators can disable it to restrict applications from supplying their own Context configuration.
 
-Khi deployXML tắt, Tomcat không sử dụng META-INF/context.xml của ứng dụng theo cách triển khai thông thường. Điều này hữu ích khi muốn tập trung quyền quản lý cấu hình Context vào người vận hành.
+When `deployXML` is disabled, Tomcat does not use the application's `META-INF/context.xml` under standard deployment behavior. This is useful when operators want centralized control over Context configuration.
 
-Cần kiểm tra đúng phiên bản và cấu hình Host trước khi dựa vào hành vi này.
+Verify the exact Tomcat version and Host configuration before relying on this behavior.
 
-### 6.3. Context descriptor nhúng và cấu hình môi trường
+### 6.3. Embedded Context descriptors and environment configuration
 
-Đưa cấu hình môi trường vào WAR có thể làm artifact gắn chặt với một môi trường cụ thể. Ví dụ, URL database của development khác production.
+Putting environment configuration inside the WAR can tightly couple the artifact to a specific environment. For example, a development database URL differs from production.
 
-Có thể giữ descriptor nhúng cho cấu hình mặc định không nhạy cảm, còn cấu hình môi trường đặt trong descriptor bên ngoài appBase. Cách tổ chức phải nhất quán với quy trình phát hành và chính sách bảo mật.
+You can keep the embedded descriptor for non-sensitive defaults while placing environment-specific configuration in a descriptor outside `appBase`. The layout must align with your release workflow and security policy.
 
-## 7. Context descriptor bên ngoài ứng dụng
+## 7. External Context descriptors
 
-Tomcat cho phép đặt Context descriptor riêng trong thư mục cấu hình của Host:
+Tomcat allows placing a separate Context descriptor in the Host's configuration directory:
 
 ~~~text
 $CATALINA_BASE/conf/Catalina/localhost/orders.xml
 ~~~
 
-Với Engine **Catalina**, Host **localhost**, tên file **orders.xml** ánh xạ đến Context path **/orders**.
+With Engine **Catalina** and Host **localhost**, the filename **orders.xml** maps to Context path **/orders**.
 
-Ví dụ descriptor bên ngoài trỏ đến WAR đặt ngoài appBase:
+Example external descriptor pointing to a WAR placed outside `appBase`:
 
 ~~~xml
 <Context
@@ -410,78 +410,78 @@ Ví dụ descriptor bên ngoài trỏ đến WAR đặt ngoài appBase:
 </Context>
 ~~~
 
-Đây là ví dụ cấu hình. Trong production, không nên lưu mật khẩu dạng rõ trong file nếu có cơ chế secret tốt hơn. Cần bảo vệ file descriptor bằng quyền filesystem phù hợp.
+This is a configuration example. In production, do not store plaintext passwords in files if a better secret mechanism is available. Protect the descriptor file with appropriate filesystem permissions.
 
-### 7.1. Tên file quyết định Context path
+### 7.1. Filename determines the Context path
 
-Ví dụ:
+Example:
 
 | Context descriptor | Context path |
 |---|---|
-| orders.xml | /orders |
-| admin.xml | /admin |
-| ROOT.xml | Context gốc |
+| `orders.xml` | `/orders` |
+| `admin.xml` | `/admin` |
+| `ROOT.xml` | Root context |
 
-Không cần khai báo path trong Context descriptor bên ngoài. Tomcat suy ra Context path từ tên file descriptor theo quy tắc đặt tên.
+There is no need to declare `path` in an external Context descriptor. Tomcat derives the Context path from the descriptor filename according to naming rules.
 
-### 7.2. docBase khi ứng dụng nằm ngoài appBase
+### 7.2. docBase when the application is outside appBase
 
-Nếu WAR hoặc thư mục ứng dụng nằm ngoài appBase, descriptor bên ngoài cần chỉ rõ docBase.
+If the WAR or application directory resides outside `appBase`, the external descriptor must explicitly specify `docBase`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Context docBase="/srv/tomcat-apps/orders" />
 ~~~
 
-docBase có thể trỏ đến thư mục exploded hoặc WAR. Đường dẫn phải tồn tại, process Tomcat phải có quyền đọc và các file cần thiết phải sẵn sàng trước khi Context khởi động.
+`docBase` can point to an exploded directory or a WAR. The path must exist, the Tomcat process must have read permissions, and the required files must be ready before the Context starts.
 
-### 7.3. Không khai báo docBase thừa cho ứng dụng đã được nhận diện trong appBase
+### 7.3. Do not declare a redundant docBase for apps already discovered in appBase
 
-Khi WAR hoặc thư mục được triển khai trực tiếp từ appBase, Tomcat có thể suy ra docBase từ artifact. Việc khai báo thêm một Context descriptor tham chiếu lại cùng artifact có thể tạo ra cách triển khai chồng chéo hoặc khiến Host nhận diện ứng dụng theo nhiều nguồn.
+When a WAR or directory is deployed directly from `appBase`, Tomcat can infer `docBase` from the artifact. Adding another Context descriptor referencing the same artifact can create overlapping deployments or cause the Host to recognize the application from multiple sources.
 
-Hãy chọn một nguồn triển khai rõ ràng:
+Choose one clear deployment source:
 
-- Artifact trong appBase với Context path suy ra từ tên.
-- Hoặc descriptor bên ngoài appBase trỏ đến một docBase đặt riêng.
+- An artifact in `appBase` with a Context path derived from its name.
+- Or a descriptor outside `appBase` pointing to a separately placed `docBase`.
 
-Nếu cần dùng descriptor bên ngoài nhưng docBase vẫn nằm trong appBase, hãy tuân thủ chính xác hướng dẫn của phiên bản Tomcat và tránh để cùng ứng dụng bị phát hiện như một deployment thứ hai.
+If you must use an external descriptor whose `docBase` remains inside `appBase`, strictly follow the documentation for your Tomcat version and avoid having the same application detected as a second deployment.
 
-### 7.4. External descriptor và META-INF/context.xml
+### 7.4. External descriptors and META-INF/context.xml
 
-Nếu tồn tại descriptor bên ngoài trong configBase, nó là nơi quản lý cấu hình Context của ứng dụng trong môi trường đó. Hai thuộc tính Host có vai trò khác nhau: **deployXML** quyết định có xử lý descriptor nhúng hay không; **copyXML** quyết định có sao chép descriptor nhúng vào configBase khi deploy hay không. Khi copyXML tắt, descriptor nhúng có thể được sử dụng trực tiếp từ ứng dụng thay vì được sao chép. Khi đã có descriptor bên ngoài cho Context, hãy xem đó là nguồn cấu hình được quản lý tại máy chủ và không giả định descriptor nhúng sẽ ghi đè nó.
+If an external descriptor exists in `configBase`, it is where the Context configuration for that application in that environment is managed. Two Host attributes have distinct roles: **deployXML** determines whether to process an embedded descriptor; **copyXML** determines whether to copy the embedded descriptor into `configBase` on deployment. When `copyXML` is disabled, the embedded descriptor may be used directly from the application rather than being copied. Once an external descriptor exists for a Context, treat it as the server-managed configuration source and do not assume the embedded descriptor will override it.
 
-Vì vậy, không nên giả định thay đổi META-INF/context.xml trong WAR sẽ luôn được áp dụng ngay khi ứng dụng đang chạy. Khi thay đổi Context descriptor, cần redeploy hoặc reload theo đúng cơ chế và kiểm tra file descriptor hiệu lực mà Host đang sử dụng.
+Therefore, do not assume changes to `META-INF/context.xml` inside a WAR will always take effect immediately on a running application. When modifying a Context descriptor, redeploy or reload via the proper mechanism and check the effective descriptor file the Host is using.
 
-## 8. Phân biệt server.xml, Context descriptor và WEB-INF/web.xml
+## 8. Distinguishing server.xml, Context descriptors, and WEB-INF/web.xml
 
-Ba loại file có phạm vi cấu hình khác nhau:
+The three file types have different configuration scopes:
 
-| File | Vị trí | Phạm vi |
+| File | Location | Scope |
 |---|---|---|
-| server.xml | conf/server.xml | Server, Service, Connector, Engine, Host và các thành phần cấp máy chủ |
-| Context descriptor | META-INF/context.xml hoặc conf/[engine]/[host]/[context].xml | Một Context cụ thể, cấu hình Tomcat cho ứng dụng |
-| WEB-INF/web.xml | WEB-INF/web.xml trong ứng dụng | Servlet, Filter, Listener, URL mapping và deployment metadata theo Servlet |
+| `server.xml` | `conf/server.xml` | Server, Service, Connector, Engine, Host, and server-level components |
+| Context descriptor | `META-INF/context.xml` or `conf/[engine]/[host]/[context].xml` | A specific Context, Tomcat configuration for an application |
+| `WEB-INF/web.xml` | `WEB-INF/web.xml` inside the application | Servlets, Filters, Listeners, URL mappings, and Servlet deployment metadata |
 
-Ví dụ:
+Example:
 
-- Đổi cổng HTTP 8080 thành 8081 là việc của Connector trong server.xml.
-- Đổi appBase của một Host là việc cấu hình Host.
-- Khai báo DataSource JNDI hoặc thuộc tính Context là việc của Context descriptor.
-- Ánh xạ /api/orders đến OrderServlet là việc của WEB-INF/web.xml hoặc cơ chế đăng ký Servlet tương ứng.
+- Changing HTTP port 8080 to 8081 belongs to `Connector` in `server.xml`.
+- Changing a Host's `appBase` belongs to `Host` configuration.
+- Declaring a JNDI `DataSource` or Context attributes belongs to a Context descriptor.
+- Mapping `/api/orders` to `OrderServlet` belongs to `WEB-INF/web.xml` or the corresponding Servlet registration mechanism.
 
-Không nên đưa mọi cấu hình ứng dụng vào server.xml. Đặc biệt, cấu hình Context trực tiếp trong server.xml thường làm quá trình deploy/redeploy khó quản lý hơn. Dùng Context descriptor riêng giúp tách cấu hình ứng dụng khỏi cấu hình máy chủ.
+Do not put all application configuration into `server.xml`. In particular, configuring a Context directly in `server.xml` typically makes deploy/redeploy harder to manage. Using separate Context descriptors decouples application configuration from server configuration.
 
-## 9. Ví dụ triển khai WAR bằng appBase
+## 9. Example: deploying a WAR via appBase
 
-Giả sử Tomcat có:
+Assume Tomcat has:
 
-- CATALINA_BASE: **/opt/tomcat-instance**
+- `CATALINA_BASE`: **/opt/tomcat-instance**
 - Host: **localhost**
-- appBase: **webapps**
+- `appBase`: **webapps**
 - Artifact: **orders.war**
 
-Cấu trúc:
+Structure:
 
 ~~~text
 /opt/tomcat-instance/
@@ -491,7 +491,7 @@ Cấu trúc:
     └── orders.war
 ~~~
 
-Host trong server.xml:
+Host in `server.xml`:
 
 ~~~xml
 <Host
@@ -502,16 +502,16 @@ Host trong server.xml:
     unpackWARs="true" />
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Build WAR từ source code.
-2. Kiểm tra cấu trúc và dependency trong WAR.
-3. Đưa WAR vào appBase theo quy trình phát hành.
-4. Tomcat phát hiện WAR ở startup hoặc qua autoDeploy.
-5. Tomcat tạo Context với path **/orders**.
-6. Nếu unpackWARs bật, Tomcat giải nén ứng dụng thành thư mục **webapps/orders**.
-7. Container đọc metadata, khởi tạo ứng dụng và ghi log deploy.
-8. Gửi request kiểm tra endpoint của ứng dụng.
+1. Build the WAR from source code.
+2. Verify the structure and dependencies inside the WAR.
+3. Deliver the WAR into `appBase` via the release process.
+4. Tomcat detects the WAR at startup or via `autoDeploy`.
+5. Tomcat creates the Context with path **/orders**.
+6. If `unpackWARs` is enabled, Tomcat unpacks the application into **webapps/orders**.
+7. The container reads metadata, initializes the application, and logs the deployment.
+8. Send a request to verify the application endpoint.
 
 URL:
 
@@ -519,13 +519,13 @@ URL:
 http://localhost:8080/orders/
 ~~~
 
-Không cần khai báo thêm docBase trong Context descriptor nếu Tomcat đã triển khai WAR trực tiếp từ appBase theo cách này.
+No additional `docBase` needs to be declared in a Context descriptor if Tomcat already deploys the WAR directly from `appBase` in this way.
 
-## 10. Ví dụ triển khai từ thư mục bên ngoài appBase
+## 10. Example: deploying from a directory outside appBase
 
-Một số hệ thống đặt artifact ở thư mục riêng để phân quyền và quản lý release.
+Some systems place artifacts in a separate directory for permissions and release management.
 
-Ví dụ:
+Example:
 
 ~~~text
 /srv/tomcat-apps/
@@ -551,197 +551,196 @@ Descriptor:
 <Context docBase="/srv/tomcat-apps/orders/current" />
 ~~~
 
-Ở đây:
+Here:
 
-- Tên file **orders.xml** xác định Context path **/orders**.
-- docBase trỏ đến thư mục ứng dụng.
-- Thư mục ứng dụng nằm ngoài appBase nên không bị Host tự phát hiện như một artifact khác trong webapps.
-- Process Tomcat cần quyền đọc toàn bộ ứng dụng và quyền ghi vào các thư mục runtime cần thiết như work, temp hoặc log theo cấu hình.
+- The filename **orders.xml** determines the Context path **/orders**.
+- `docBase` points to the application directory.
+- Because the application directory is outside `appBase`, the Host does not auto-discover it as another artifact inside `webapps`.
+- The Tomcat process needs read permission for the entire application and write permission for required runtime directories such as `work`, `temp`, or logs per configuration.
 
-Cách này tách artifact khỏi thư mục cấu hình máy chủ. Nó phù hợp khi quy trình phát hành quản lý release directory và descriptor bên ngoài.
+This approach separates artifacts from the server configuration directory. It is suitable when the release process manages a release directory and external descriptors.
 
-Khi thay đổi thư mục current hoặc docBase, cần thực hiện theo quy trình redeploy/reload có kiểm soát để Context nạp đúng phiên bản.
+When changing the `current` directory or `docBase`, follow a controlled redeploy/reload workflow so the Context loads the right version.
 
-## 11. Quy trình deploy production có kiểm soát
+## 11. Controlled production deployment workflow
 
-Một quy trình phát hành WAR an toàn nên có các bước rõ ràng:
+A safe WAR release workflow should include clear steps:
 
-### 11.1. Chuẩn bị artifact
+### 11.1. Preparing the artifact
 
-- Build từ commit hoặc tag đã được duyệt.
-- Kiểm tra dependency và Servlet namespace tương thích với Tomcat mục tiêu.
-- Kiểm tra WEB-INF/web.xml và META-INF/context.xml nếu có.
-- Chạy test và kiểm tra nội dung WAR.
-- Tạo checksum để nhận diện đúng artifact.
-- Lưu bản WAR trước đó để rollback.
+- Build from an approved commit or tag.
+- Verify dependencies and Servlet namespace compatibility with the target Tomcat.
+- Inspect `WEB-INF/web.xml` and `META-INF/context.xml` if present.
+- Run tests and verify WAR contents.
+- Generate a checksum to identify the exact artifact.
+- Retain the previous WAR for rollback.
 
-### 11.2. Đưa artifact vào vị trí staging
+### 11.2. Placing the artifact in a staging location
 
-Không nên copy file lớn trực tiếp vào tên WAR cuối cùng trong appBase khi Tomcat đang bật autoDeploy, vì Tomcat có thể phát hiện file khi nó chưa được ghi xong.
+Do not copy a large file directly to the final WAR name inside `appBase` while Tomcat has `autoDeploy` enabled, because Tomcat may detect the file before writing finishes.
 
-Một cách triển khai là:
+One deployment approach is:
 
-1. Upload WAR vào thư mục staging nằm ngoài appBase.
-2. Kiểm tra checksum và kích thước.
-3. Đảm bảo file đã được ghi hoàn tất.
-4. Thực hiện chuyển file vào vị trí cuối cùng theo thao tác rename/replace phù hợp với filesystem và quy trình vận hành.
-5. Theo dõi log để xác nhận Tomcat nhận đúng artifact.
+1. Upload the WAR to a staging directory outside `appBase`.
+2. Verify checksum and file size.
+3. Ensure the file write is complete.
+4. Move the file into its final location using a rename/replace operation appropriate for the filesystem and operational process.
+5. Monitor logs to confirm Tomcat picks up the right artifact.
 
-Nếu không thể dùng thao tác thay thế nguyên tử trên filesystem, hãy dùng quy trình undeploy/deploy có kiểm soát hoặc tạm dừng cơ chế autoDeploy trong cửa sổ phát hành.
+If an atomic filesystem replacement is not possible, use a controlled undeploy/deploy workflow or pause `autoDeploy` during the release window.
 
-### 11.3. Theo dõi quá trình khởi động Context
+### 11.3. Monitoring Context startup
 
-Sau khi deploy, kiểm tra:
+After deploying, verify:
 
-- Log Catalina và log ứng dụng.
-- Context có trạng thái started hay không.
-- Servlet, Filter và Listener có khởi tạo thành công không.
-- JNDI Resource và dependency có kết nối được không.
-- Request health check trả kết quả đúng.
-- Access log ghi nhận request vào Context mới.
+- Catalina logs and application logs.
+- Whether the Context is in the `started` state.
+- Whether Servlets, Filters, and Listeners initialized successfully.
+- Whether JNDI Resources and dependencies are reachable.
+- That health check requests return expected results.
+- That access logs record requests hitting the new Context.
 
-Không nên chỉ dựa vào việc file WAR đã xuất hiện trong appBase để kết luận ứng dụng đã sẵn sàng.
+Do not rely solely on the WAR file appearing in `appBase` to conclude the application is ready.
 
 ### 11.4. Rollback
 
-Nếu phiên bản mới không khởi động hoặc lỗi nghiệp vụ:
+If the new version fails to start or exhibits business errors:
 
-1. Ngừng nhận traffic hoặc đưa instance ra khỏi load balancer nếu quy trình yêu cầu.
-2. Ghi nhận log và trạng thái lỗi trước khi thay đổi.
-3. Redeploy artifact trước đó hoặc chuyển docBase về release đã biết tốt.
-4. Reload/restart Context theo quy trình triển khai.
-5. Kiểm tra health endpoint, session và kết nối dependency.
-6. Đưa instance trở lại phục vụ khi đạt tiêu chí readiness.
+1. Stop receiving traffic or remove the instance from the load balancer if required by procedure.
+2. Capture logs and error state before making changes.
+3. Redeploy the previous artifact or switch `docBase` back to a known good release.
+4. Reload/restart the Context according to the deployment workflow.
+5. Verify health endpoints, sessions, and dependency connections.
+6. Return the instance to service once readiness criteria are met.
 
-Không nên xóa thủ công thư mục work hoặc thư mục ứng dụng đang chạy để rollback. Dùng cơ chế undeploy/redeploy hoặc thao tác phát hành được kiểm soát.
+Do not manually delete the `work` directory or a running application directory to roll back. Use undeploy/redeploy mechanisms or controlled release operations.
 
-## 12. Quyền filesystem và bảo mật triển khai
+## 12. Filesystem permissions and deployment security
 
-Tomcat chạy dưới một tài khoản hệ điều hành. Tài khoản này cần quyền phù hợp với artifact và thư mục runtime.
+Tomcat runs under an operating system account. This account needs appropriate permissions for artifacts and runtime directories.
 
-| Đường dẫn | Quyền thường cần |
+| Path | Permissions typically needed |
 |---|---|
-| appBase hoặc docBase | Đọc file WAR và nội dung ứng dụng |
-| Context descriptor | Đọc cấu hình Context |
-| conf | Đọc cấu hình máy chủ và ứng dụng |
-| work | Ghi dữ liệu biên dịch và runtime theo nhu cầu |
-| temp | Ghi file tạm |
-| logs | Ghi log nếu dùng file handler |
-| upload directory | Chỉ ghi nếu ứng dụng cần nhận upload |
+| `appBase` or `docBase` | Read WAR files and application contents |
+| Context descriptor | Read Context configuration |
+| `conf` | Read server and application configuration |
+| `work` | Write compilation and runtime data as needed |
+| `temp` | Write temporary files |
+| `logs` | Write logs if using file handlers |
+| Upload directory | Write only if the application needs to accept uploads |
 
-Nguyên tắc:
+Principles:
 
-- Không chạy Tomcat bằng tài khoản có quyền quản trị hệ điều hành nếu không cần thiết.
-- Chỉ tài khoản phát hành được phép ghi vào appBase hoặc thư mục release.
-- Không để người dùng web truy cập trực tiếp file cấu hình, WAR hoặc secret.
-- Hạn chế quyền đọc Context descriptor vì có thể chứa thông tin kết nối và cấu hình nhạy cảm.
-- Không để Manager application mở công khai nếu không có kiểm soát xác thực, mạng và TLS.
-- Kiểm tra quyền ghi vào upload directory để tránh upload file tùy ý vào thư mục triển khai.
-- Không cho phép ứng dụng tự ghi code hoặc JAR vào classpath đang chạy.
+- Do not run Tomcat under an OS administrator account unless necessary.
+- Only the release account should be allowed to write to `appBase` or release directories.
+- Do not let web users access configuration files, WARs, or secrets directly.
+- Restrict read permissions on Context descriptors because they may contain connection details and sensitive configuration.
+- Do not leave the Manager application publicly exposed without authentication, network controls, and TLS.
+- Restrict write permissions on upload directories to prevent arbitrary file uploads into deployment directories.
+- Do not allow the application to write code or JARs into the running classpath.
 
-## 13. Các lỗi triển khai thường gặp
+## 13. Common deployment errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Ứng dụng không xuất hiện sau deploy | WAR đặt sai appBase hoặc Host không scan | Kiểm tra appBase, Host và log startup |
-| URL trả 404 | Context path suy ra khác tên URL đang gọi | Kiểm tra tên WAR/thư mục/descriptor |
-| Context không khởi động | Lỗi web.xml, classloading hoặc init | Đọc log Context startup và stack trace |
-| WAR không giải nén | unpackWARs tắt hoặc quyền filesystem thiếu | Kiểm tra Host config và quyền thư mục |
-| Thay đổi WAR không được nhận | autoDeploy tắt hoặc artifact không được phát hiện | Kiểm tra deployOnStartup, autoDeploy và log HostConfig |
-| Context descriptor không có hiệu lực | Sai vị trí, sai tên file hoặc deployXML bị tắt | Kiểm tra configBase, tên Context và cấu hình Host |
-| Ứng dụng chạy sai docBase | Descriptor trỏ nhầm WAR/thư mục | Kiểm tra đường dẫn và quyền đọc |
-| Hai ứng dụng dùng cùng Context path | Nhiều nguồn deploy chồng chéo | Kiểm tra WAR, thư mục và descriptor cùng tên |
-| Ứng dụng dùng cấu hình cũ | Descriptor hiệu lực khác file vừa sửa | Kiểm tra external descriptor và quá trình redeploy |
-| ClassNotFoundException | Thiếu JAR hoặc class không đúng vị trí | Kiểm tra WEB-INF/classes và WEB-INF/lib |
-| NoClassDefFoundError javax/jakarta | Dependency không tương thích Servlet API | Kiểm tra namespace và phiên bản thư viện |
-| Ứng dụng khởi động nhưng request lỗi | Dependency, JNDI, database hoặc cấu hình runtime sai | Kiểm tra application log và health check |
-| Tomcat không đọc được artifact | User hệ điều hành thiếu quyền | Kiểm tra owner, group và permission |
-| WAR bị deploy khi upload chưa xong | Copy trực tiếp vào appBase khi autoDeploy đang bật | Dùng staging và chuyển file sau khi xác minh hoàn tất |
+| Application does not appear after deploy | WAR placed in wrong `appBase` or Host did not scan | Check `appBase`, Host, and startup logs |
+| URL returns 404 | Derived Context path differs from called URL | Check WAR/directory/descriptor name |
+| Context fails to start | `web.xml`, classloading, or init error | Read Context startup logs and stack traces |
+| WAR is not unpacked | `unpackWARs` disabled or missing filesystem permissions | Check Host config and directory permissions |
+| WAR changes are not picked up | `autoDeploy` disabled or artifact not detected | Check `deployOnStartup`, `autoDeploy`, and `HostConfig` logs |
+| Context descriptor has no effect | Wrong location, wrong filename, or `deployXML` disabled | Check `configBase`, Context name, and Host config |
+| Application runs wrong `docBase` | Descriptor points to wrong WAR/directory | Check path and read permissions |
+| Two applications use the same Context path | Multiple overlapping deployment sources | Check WARs, directories, and descriptors with the same name |
+| Application uses old configuration | Effective descriptor differs from recently edited file | Check external descriptor and redeploy process |
+| `ClassNotFoundException` | Missing JAR or class in wrong location | Check `WEB-INF/classes` and `WEB-INF/lib` |
+| `NoClassDefFoundError` `javax`/`jakarta` | Dependency incompatible with Servlet API | Check namespace and library versions |
+| Application starts but requests fail | Wrong dependency, JNDI, database, or runtime config | Check application logs and health checks |
+| Tomcat cannot read artifact | OS user lacks permissions | Check owner, group, and permissions |
+| WAR deployed before upload finished | Direct copy into `appBase` while `autoDeploy` is enabled | Use staging and move file after verifying completion |
 
-### 13.1. Kiểm tra log
+### 13.1. Checking logs
 
-Các log thường cần xem:
+Logs typically worth inspecting:
 
-- catalina.out hoặc file log tương đương trên hệ điều hành.
-- localhost log của Host.
-- Log của ứng dụng.
-- Access log để xác nhận request đã đến Context.
-- Log của reverse proxy nếu Tomcat nằm sau proxy.
+- `catalina.out` or the equivalent OS log file.
+- The Host's `localhost` log.
+- Application logs.
+- Access logs to confirm requests reached the Context.
+- Reverse proxy logs if Tomcat sits behind a proxy.
 
-Thông báo deploy thường cho biết Tomcat đang triển khai WAR hay thư mục nào. Nếu Context startup thất bại, cần tìm exception đầu tiên trong chuỗi log thay vì chỉ nhìn lỗi cuối cùng ở trình duyệt.
+Deploy messages usually indicate which WAR or directory Tomcat is deploying. If Context startup fails, find the first exception in the log chain rather than only looking at the final error in the browser.
 
-### 13.2. Kiểm tra Context path và artifact
+### 13.2. Checking Context path and artifact
 
-Nếu URL trả 404:
+If a URL returns 404:
 
-1. Xác định Host nhận request.
-2. Xác định tên WAR/thư mục hoặc tên Context descriptor.
-3. Kiểm tra Context path suy ra.
-4. Kiểm tra docBase có tồn tại.
-5. Xác nhận Context đã start.
-6. Kiểm tra servlet mapping trong WEB-INF/web.xml hoặc đăng ký bằng API.
-7. Kiểm tra reverse proxy có rewrite URL hay không.
+1. Identify the Host receiving the request.
+2. Identify the WAR/directory name or Context descriptor name.
+3. Check the derived Context path.
+4. Verify `docBase` exists.
+5. Confirm the Context has started.
+6. Check servlet mappings in `WEB-INF/web.xml` or programmatic API registrations.
+7. Check whether the reverse proxy rewrites the URL.
 
-Không nên đổi tên WAR ngay lập tức nếu chưa kiểm tra redirect URI, cookie path và routing ở các lớp phía trước.
+Do not rename the WAR immediately without checking redirect URIs, cookie paths, and routing in upstream layers.
 
-## 14. Chọn cách triển khai phù hợp
+## 14. Choosing the right deployment approach
 
-| Cách triển khai | Khi phù hợp | Điểm cần quản lý |
+| Deployment approach | When appropriate | Things to manage |
 |---|---|---|
-| WAR trong appBase | Quy trình đơn giản, artifact đóng gói rõ ràng | Tên file, autoDeploy, unpackWARs và quyền appBase |
-| Thư mục exploded trong appBase | Phát triển hoặc hệ thống triển khai quản lý thư mục | Tính nhất quán file, quyền ghi và redeploy |
-| WAR ngoài appBase + Context descriptor ngoài | Tách artifact khỏi thư mục máy chủ, quản lý release riêng | docBase, quyền đọc và vòng đời Context |
-| Thư mục ngoài appBase + Context descriptor ngoài | Release directory hoặc symlink được quản lý bởi quy trình phát hành | Đường dẫn docBase và reload/rollback |
-| WAR có META-INF/context.xml | Muốn đóng gói cấu hình Context mặc định cùng ứng dụng | deployXML, khác biệt môi trường và secret |
+| WAR in `appBase` | Simple workflow, clearly packaged artifact | Filename, `autoDeploy`, `unpackWARs`, and `appBase` permissions |
+| Exploded directory in `appBase` | Development or directory-managed deployment systems | File consistency, write permissions, and redeploy |
+| WAR outside `appBase` + external Context descriptor | Separating artifacts from server directories, separate release management | `docBase`, read permissions, and Context lifecycle |
+| Directory outside `appBase` + external Context descriptor | Release directory or symlink managed by release pipeline | `docBase` path and reload/rollback |
+| WAR with `META-INF/context.xml` | Packaging default Context config with the application | `deployXML`, environment differences, and secrets |
 
-Không có một cách triển khai phù hợp cho mọi hệ thống. Điều quan trọng là chọn một nguồn triển khai rõ ràng, quản lý Context path nhất quán và kiểm soát quyền ghi vào nơi Tomcat phát hiện ứng dụng.
+No single deployment approach fits every system. What matters is choosing one clear deployment source, managing Context paths consistently, and controlling write access where Tomcat discovers applications.
 
-## 15. Checklist trước và sau khi deploy
+## 15. Pre- and post-deployment checklist
 
-### Trước khi deploy
+### Before deployment
 
-- [ ] WAR được build từ phiên bản source đã xác định.
-- [ ] Cấu trúc WAR đúng và có dependency cần thiết.
-- [ ] Servlet API namespace tương thích với Tomcat.
-- [ ] Context path được xác định từ tên artifact hoặc descriptor.
-- [ ] docBase và appBase trỏ đến đúng vị trí.
-- [ ] Context descriptor đúng tên, đúng Host và đúng quyền truy cập.
-- [ ] Không có hai nguồn deploy ngoài ý muốn cho cùng Context.
-- [ ] Tài khoản Tomcat có quyền đọc artifact và quyền ghi runtime cần thiết.
-- [ ] Bí mật và cấu hình môi trường được quản lý an toàn.
-- [ ] Có artifact trước đó để rollback.
+- [ ] WAR built from an identified source version.
+- [ ] WAR structure is valid and includes required dependencies.
+- [ ] Servlet API namespace is compatible with Tomcat.
+- [ ] Context path determined from artifact or descriptor name.
+- [ ] `docBase` and `appBase` point to the correct locations.
+- [ ] Context descriptor has the right name, Host, and access permissions.
+- [ ] No two unintended deployment sources exist for the same Context.
+- [ ] Tomcat account has read access to artifacts and required runtime write permissions.
+- [ ] Secrets and environment configuration are managed securely.
+- [ ] Previous artifact is available for rollback.
 
-### Sau khi deploy
+### After deployment
 
-- [ ] Log xác nhận Context được deploy và start thành công.
-- [ ] Servlet, Filter, Listener và resource được khởi tạo đúng.
-- [ ] JNDI resource và dependency hoạt động.
-- [ ] Health/readiness endpoint trả kết quả mong đợi.
-- [ ] URL public ánh xạ đúng Context path.
-- [ ] Session và cookie hoạt động theo chính sách.
-- [ ] Access log và application log có dữ liệu.
-- [ ] Không có lỗi classloading hoặc deployment warning chưa xử lý.
-- [ ] Có thể rollback về artifact trước đó.
+- [ ] Logs confirm the Context deployed and started successfully.
+- [ ] Servlets, Filters, Listeners, and resources initialized properly.
+- [ ] JNDI resources and dependencies are operational.
+- [ ] Health/readiness endpoints return expected results.
+- [ ] Public URLs map to the correct Context path.
+- [ ] Sessions and cookies behave according to policy.
+- [ ] Access logs and application logs contain entries.
+- [ ] No unresolved classloading errors or deployment warnings.
+- [ ] Able to roll back to the previous artifact.
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-Triển khai ứng dụng Tomcat xoay quanh ba thành phần:
+Tomcat application deployment revolves around three elements:
 
-- **WAR hoặc thư mục exploded** chứa nội dung web application.
-- **appBase/docBase** xác định nơi Tomcat tìm và đọc nội dung ứng dụng.
-- **Context descriptor** mô tả cấu hình Tomcat cho một Context; tên descriptor bên ngoài thường xác định Context path.
+- **WAR or exploded directory** contains the web application content.
+- **appBase/docBase** determines where Tomcat locates and reads application content.
+- **Context descriptor** describes Tomcat configuration for a Context; an external descriptor filename typically determines the Context path.
 
-Hãy nhớ các quy tắc chính:
+Remember the core rules:
 
-- WAR đặt trong appBase thường được triển khai theo tên file.
-- ROOT.war đại diện cho Context gốc.
-- unpackWARs điều khiển việc giải nén WAR.
-- deployOnStartup điều khiển triển khai khi Tomcat khởi động.
-- autoDeploy điều khiển phát hiện ứng dụng khi Tomcat đang chạy.
-- META-INF/context.xml là descriptor nhúng tùy chọn; deployXML ảnh hưởng việc Tomcat xử lý nó.
-- Descriptor bên ngoài thường nằm dưới conf/[engine]/[host]/ và có tên gắn với Context path.
-- docBase trỏ đến WAR hoặc thư mục ứng dụng; không khai báo thừa khi Tomcat đã suy ra artifact từ appBase.
-- server.xml, Context descriptor và WEB-INF/web.xml có phạm vi khác nhau.
+- A WAR placed in `appBase` is usually deployed according to its filename.
+- `ROOT.war` represents the root Context.
+- `unpackWARs` controls WAR unpacking.
+- `deployOnStartup` controls deployment when Tomcat starts.
+- `autoDeploy` controls application discovery while Tomcat is running.
+- `META-INF/context.xml` is an optional embedded descriptor; `deployXML` affects whether Tomcat processes it.
+- External descriptors typically reside under `conf/[engine]/[host]/` and have names tied to the Context path.
+- `docBase` points to a WAR or application directory; do not declare it redundantly when Tomcat already derives the artifact from `appBase`.
+- `server.xml`, Context descriptors, and `WEB-INF/web.xml` have distinct scopes.
 
-Khi triển khai có kiểm soát, xác minh Context đã khởi động và giữ sẵn artifact rollback, Tomcat có thể vận hành WAR và ứng dụng exploded ổn định qua nhiều lần phát hành.
-
+With controlled deployments, verification that the Context has started, and a rollback artifact kept ready, Tomcat can run WARs and exploded applications reliably across many releases.
